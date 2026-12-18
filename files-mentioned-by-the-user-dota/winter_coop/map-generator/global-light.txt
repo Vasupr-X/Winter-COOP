@@ -1,0 +1,68 @@
+"CMapEntity"
+			{
+				"id" "elementid" "7b311595-24df-4c2d-bf1b-ef5518b60bf0"
+				"origin" "vector3" "64 128 16"
+				"angles" "qangle" "66 330 0"
+				"scales" "vector3" "1 1 1"
+				"nodeID" "int" "2"
+				"referenceID" "uint64" "0x38d43ba1938fa686"
+				"children" "element_array" 
+				[
+				]
+				"editorOnly" "bool" "0"
+				"force_hidden" "bool" "0"
+				"variableTargetKeys" "string_array" 
+				[
+				]
+				"variableNames" "string_array" 
+				[
+				]
+				"relayPlugData" "DmePlugList"
+				{
+					"id" "elementid" "adca047b-9622-4d2f-b7c3-4e2d258d3ec5"
+					"names" "string_array" 
+					[
+					]
+					"dataTypes" "int_array" 
+					[
+					]
+					"plugTypes" "int_array" 
+					[
+					]
+					"descriptions" "string_array" 
+					[
+					]
+				}
+
+				"connectionsData" "element_array" 
+				[
+				]
+				"entity_properties" "EditGameClassProps"
+				{
+					"id" "elementid" "82814676-dd1a-40e8-8c67-347484dbf99b"
+					"classname" "string" "env_global_light"
+					"targetname" "string" ""
+					"StartDisabled" "string" "0"
+					"ambientangles" "string" "0 107 0"
+					"color" "string" "194 181 181 0"
+					"ambientcolor1" "string" "84 142 254 0"
+					"ambientscale1" "string" "1.750000"
+					"ambientcolor2" "string" "184 212 248 0"
+					"ambientscale2" "string" "0.500000"
+					"groundscale" "string" "0.500000"
+					"specularangles" "string" "64 283 0"
+					"specularpower" "string" "14"
+					"specularcolor" "string" "161 193 181 0"
+					"fov" "string" "5"
+					"nearz" "string" "4"
+					"enableshadows" "string" "1"
+					"lightscale" "string" "5.000000"
+					"vscripts" "string" ""
+					"fow_darkness" "string" "2.7"
+					"background_clear_not_required" "string" "0"
+					"ambientcolor3" "string" "184 212 248 0"
+				}
+
+				"hitNormal" "vector3" "0 0 1"
+				"isProceduralEntity" "bool" "0"
+			}

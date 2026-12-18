@@ -1,0 +1,421 @@
+{
+  "groups": {
+    "Primal Beast": [
+      "Onslaught",
+      "Trample",
+      "Uproar",
+      "Pulverize"
+    ],
+    "Sven": [
+      "Storm Hammer",
+      "Warcry",
+      "God's Strength"
+    ],
+    "Pudge": [
+      "Meat Hook",
+      "Rot",
+      "Dismember"
+    ],
+    "Lycan": [
+      "Summon Wolves",
+      "Howl",
+      "Shapeshift"
+    ],
+    "Earth Spirit": [
+      "Boulder Smash",
+      "Rolling Boulder",
+      "Geomagnetic Grip",
+      "Magnetize"
+    ],
+    "Bounty Hunter": [
+      "Shuriken Toss",
+      "Shadow Walk"
+    ],
+    "Juggernaut": [
+      "Blade Fury",
+      "Healing Ward",
+      "Omnislash"
+    ],
+    "Templar Assassin": [
+      "Refraction",
+      "Meld",
+      "Psionic Trap"
+    ],
+    "Drow Ranger": [
+      "Gust",
+      "Multishot"
+    ],
+    "Faceless Void": [
+      "Time Walk",
+      "Time Dilation",
+      "Chronosphere"
+    ],
+    "Silencer": [
+      "Arcane Curse",
+      "Last Word",
+      "Global Silence"
+    ],
+    "Puck": [
+      "Illusory Orb",
+      "Waning Rift",
+      "Phase Shift",
+      "Dream Coil"
+    ],
+    "Lich": [
+      "Frost Blast",
+      "Frost Shield",
+      "Sinister Gaze",
+      "Chain Frost"
+    ],
+    "Chen": [
+      "Penitence",
+      "Hand of God"
+    ],
+    "Techies": [
+      "Sticky Bomb",
+      "Reactive Tazer",
+      "Blast Off!",
+      "Proximity Mines"
+    ],
+    "Brewmaster": [
+      "Thunder Clap",
+      "Cinder Brew",
+      "Drunken Brawler",
+      "Primal Split"
+    ],
+    "Io": [
+      "Tether",
+      "Spirits",
+      "Overcharge",
+      "Relocate"
+    ],
+    "Batrider": [
+      "Sticky Napalm",
+      "Flamebreak",
+      "Firefly",
+      "Flaming Lasso"
+    ],
+    "Bane": [
+      "Brain Sap",
+      "Nightmare",
+      "Fiend's Grip"
+    ]
+  },
+  "approved": [
+    {
+      "B": "R0017",
+      "D": "Onslaught",
+      "E": "Blade Fury"
+    },
+    {
+      "B": "R0124",
+      "D": "Flaming Lasso",
+      "E": "Trample"
+    },
+    {
+      "B": "R0272",
+      "D": "Storm Hammer",
+      "E": "Omnislash"
+    },
+    {
+      "B": "R0290",
+      "D": "Storm Hammer",
+      "E": "Frost Blast"
+    },
+    {
+      "B": "R0301",
+      "D": "Storm Hammer",
+      "E": "Proximity Mines"
+    },
+    {
+      "B": "R0310",
+      "D": "Storm Hammer",
+      "E": "Sticky Napalm"
+    },
+    {
+      "B": "R0473",
+      "D": "Meat Hook",
+      "E": "Chain Frost"
+    },
+    {
+      "B": "R0481",
+      "D": "Meat Hook",
+      "E": "Proximity Mines"
+    },
+    {
+      "B": "R0495",
+      "D": "Meat Hook",
+      "E": "Brain Sap"
+    },
+    {
+      "B": "R0508",
+      "D": "Blade Fury",
+      "E": "Rot"
+    },
+    {
+      "B": "R0509",
+      "D": "Healing Ward",
+      "E": "Rot"
+    },
+    {
+      "B": "R0524",
+      "D": "Illusory Orb",
+      "E": "Rot"
+    },
+    {
+      "B": "R0554",
+      "D": "Nightmare",
+      "E": "Rot"
+    },
+    {
+      "B": "R0611",
+      "D": "Dismember",
+      "E": "Brain Sap"
+    },
+    {
+      "B": "R0621",
+      "D": "Summon Wolves",
+      "E": "Blade Fury"
+    },
+    {
+      "B": "R0623",
+      "D": "Summon Wolves",
+      "E": "Omnislash"
+    },
+    {
+      "B": "R0624",
+      "D": "Summon Wolves",
+      "E": "Refraction"
+    },
+    {
+      "B": "R0630",
+      "D": "Summon Wolves",
+      "E": "Time Walk"
+    },
+    {
+      "B": "R0657",
+      "D": "Summon Wolves",
+      "E": "Tether"
+    },
+    {
+      "B": "R0658",
+      "D": "Summon Wolves",
+      "E": "Spirits"
+    },
+    {
+      "B": "R0663",
+      "D": "Summon Wolves",
+      "E": "Firefly"
+    },
+    {
+      "B": "R0734",
+      "D": "Shapeshift",
+      "E": "Refraction"
+    },
+    {
+      "B": "R0773",
+      "D": "Shapeshift",
+      "E": "Firefly"
+    },
+    {
+      "B": "R0789",
+      "D": "Gust",
+      "E": "Boulder Smash"
+    },
+    {
+      "B": "R0805",
+      "D": "Chain Frost",
+      "E": "Boulder Smash"
+    },
+    {
+      "B": "R0854",
+      "D": "Rolling Boulder",
+      "E": "Frost Shield"
+    },
+    {
+      "B": "R0875",
+      "D": "Rolling Boulder",
+      "E": "Firefly"
+    },
+    {
+      "B": "R0936",
+      "D": "Healing Ward",
+      "E": "Magnetize"
+    },
+    {
+      "B": "R0940",
+      "D": "Psionic Trap",
+      "E": "Magnetize"
+    },
+    {
+      "B": "R1028",
+      "D": "Shuriken Toss",
+      "E": "Brain Sap"
+    },
+    {
+      "B": "R1035",
+      "D": "Meld",
+      "E": "Shadow Walk"
+    },
+    {
+      "B": "R1184",
+      "D": "Healing Ward",
+      "E": "Global Silence"
+    },
+    {
+      "B": "R1190",
+      "D": "Healing Ward",
+      "E": "Frost Shield"
+    },
+    {
+      "B": "R1198",
+      "D": "Healing Ward",
+      "E": "Reactive Tazer"
+    },
+    {
+      "B": "R1211",
+      "D": "Healing Ward",
+      "E": "Firefly"
+    },
+    {
+      "B": "R1249",
+      "D": "Primal Split",
+      "E": "Omnislash"
+    },
+    {
+      "B": "R1301",
+      "D": "Brain Sap",
+      "E": "Refraction"
+    },
+    {
+      "B": "R1344",
+      "D": "Meld",
+      "E": "Nightmare"
+    },
+    {
+      "B": "R1377",
+      "D": "Spirits",
+      "E": "Psionic Trap"
+    },
+    {
+      "B": "R1381",
+      "D": "Psionic Trap",
+      "E": "Flamebreak"
+    },
+    {
+      "B": "R1451",
+      "D": "Gust",
+      "E": "Cinder Brew"
+    },
+    {
+      "B": "R1498",
+      "D": "Multishot",
+      "E": "Flamebreak"
+    },
+    {
+      "B": "R1502",
+      "D": "Multishot",
+      "E": "Brain Sap"
+    },
+    {
+      "B": "R1541",
+      "D": "Arcane Curse",
+      "E": "Time Dilation"
+    },
+    {
+      "B": "R1596",
+      "D": "Chronosphere",
+      "E": "Proximity Mines"
+    },
+    {
+      "B": "R1607",
+      "D": "Chronosphere",
+      "E": "Firefly"
+    },
+    {
+      "B": "R1611",
+      "D": "Chronosphere",
+      "E": "Nightmare"
+    },
+    {
+      "B": "R1681",
+      "D": "Last Word",
+      "E": "Frost Blast"
+    },
+    {
+      "B": "R1702",
+      "D": "Last Word",
+      "E": "Flamebreak"
+    },
+    {
+      "B": "R1720",
+      "D": "Global Silence",
+      "E": "Hand of God"
+    },
+    {
+      "B": "R1739",
+      "D": "Nightmare",
+      "E": "Global Silence"
+    },
+    {
+      "B": "R1752",
+      "D": "Illusory Orb",
+      "E": "Proximity Mines"
+    },
+    {
+      "B": "R1758",
+      "D": "Illusory Orb",
+      "E": "Spirits"
+    },
+    {
+      "B": "R1764",
+      "D": "Illusory Orb",
+      "E": "Flaming Lasso"
+    },
+    {
+      "B": "R1826",
+      "D": "Dream Coil",
+      "E": "Frost Shield"
+    },
+    {
+      "B": "R1842",
+      "D": "Dream Coil",
+      "E": "Spirits"
+    },
+    {
+      "B": "R1860",
+      "D": "Proximity Mines",
+      "E": "Frost Blast"
+    },
+    {
+      "B": "R1866",
+      "D": "Spirits",
+      "E": "Frost Blast"
+    },
+    {
+      "B": "R1882",
+      "D": "Reactive Tazer",
+      "E": "Frost Shield"
+    },
+    {
+      "B": "R1899",
+      "D": "Nightmare",
+      "E": "Frost Shield"
+    },
+    {
+      "B": "R1941",
+      "D": "Chain Frost",
+      "E": "Sticky Napalm"
+    },
+    {
+      "B": "R1942",
+      "D": "Chain Frost",
+      "E": "Flamebreak"
+    },
+    {
+      "B": "R1947",
+      "D": "Chain Frost",
+      "E": "Nightmare"
+    }
+  ]
+}

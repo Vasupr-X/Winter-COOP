@@ -1,0 +1,7 @@
+"CustomHeroList"
+{
+ "npc_dota_hero_primal_beast" "1"
+ "npc_dota_hero_pudge" "1"
+ "npc_dota_hero_lion" "1"
+ "npc_dota_hero_tiny" "1"
+}

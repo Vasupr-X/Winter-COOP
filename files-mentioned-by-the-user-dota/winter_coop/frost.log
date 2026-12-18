@@ -1,0 +1,12 @@
+Creating render device for graphics adapter 0 'NVIDIA GeForce RTX 4060 Ti' [VendorId 0x10DE / DeviceId 0x2803]: 32.0.16.1714
+- dota_addons\winter_coop\materials\wc_frost\court.vmat
+  +- dota_addons\winter_coop\materials\wc_frost\court_tga_d97bc73d.vtex
+       Read 1 Input(s): 88ms
+       Generated Mips and Output: 1834ms
+       Encoding 4096x4096x1 texture to DXT1 (Q=3): 2366ms
+     0/   1 (elapsed  5.034):  D:\SteamLibrary\steamapps\common\dota 2 beta\content\dota_addons\winter_coop\materials\wc_frost\court.vmat
+Compile of 1 file(s) matching nonrecursive specification "D:/SteamLibrary/steamapps/common/dota 2 beta/content/dota_addons/winter_coop/materials/wc_frost/court.vmat" took 5.034 seconds
+
+-----------------------------------------------------------------
+ OK: 2 compiled, 0 failed, 0 skipped, 0m:05s
+-----------------------------------------------------------------

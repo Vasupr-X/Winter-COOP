@@ -1,0 +1,67 @@
+local X=require("winter.pack_common")
+local C=require("winter.third_cfg")
+local B=require("winter.hunter")
+local J=require("winter.swordsman")
+local Z={B=B,J=J}
+local art={spinJ="juggernaut/juggernaut_blade_fury",
+ toss="bounty_hunter/bounty_hunter_shuriken_toss_main",coin="bounty_hunter/bounty_hunter_track_reward",
+ scroll="bounty_hunter/bounty_hunter_track_scroll",cut="bounty_hunter/bounty_hunter_jinada",
+ lunge="pangolier/pangolier_swashbuckler_dash",wind="windrunner/windrunner_windrun",
+ swingJ="juggernaut/jugg_attack_blur",flashJ="juggernaut/juggernaut_crit_tgt",
+ pulseJ="necrolyte/necrolyte_pulse_friend",healJ="necrolyte/necrolyte_pulse_friend_explosion"
+}
+for k,path in pairs(art) do X.fx[k]="particles/units/heroes/hero_"..path..".vpcf" end
+X.models.cheese="models/props_gameplay/cheese.vmdl"
+function Z.precache(ctx)
+ for _,k in ipairs({"juggernaut","bounty_hunter","necrolyte"}) do
+  PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx)
+ end
+ for _,item in ipairs(require("winter.potions").items) do PrecacheItemByNameSync(item,ctx) end
+end
+function Z.init(mode,s,mods)
+ for _,k in ipairs({"poison","mark","slow3","cheese","client","stance","series","dash"}) do
+  LinkLuaModifier("modifier_wc_"..k,"wc_third",LUA_MODIFIER_MOTION_NONE)
+ end
+ B.state=s
+ ListenToGameEvent("npc_spawned",function(e)
+  local u=EntIndexToHScript(e.entindex)
+  if X.valid(u) and u.GetUnitName and u:GetUnitName()=="npc_dota_juggernaut_healing_ward" then
+   J.wards[u]=true
+   X.log("WARD_SPAWN",u,nil,u:GetClassname(),u:GetPlayerOwnerID())
+  end
+ end,nil)
+ mode:SetModifyGoldFilter(function(_,e)
+  local m=mods[e.player_id_const]
+  if m and m.kind=="bounty_hunter" and e.reason_const==DOTA_ModifyGold_AbilityGold and e.gold>0 and m.jinPending and m.jinPending.released and X.valid(m.jinPending.target) and m.jinPending.target.winterFoe then
+   -- Creeps have no wallet. Settle this attack once from the original gold_steal value.
+   X.log("JINADA_NATIVE",m.h,nil,e.gold)
+   e.gold=0
+  end
+  return true
+ end,Z)
+end
+function Z.swap(h,base,key,on)
+ local o=h:FindAbilityByName(base)
+ if not o then return end
+ local a=h:FindAbilityByName(key)
+ if on and not a then a=h:AddAbility(key) end
+ if not a then return end
+ if on and not o:IsHidden() then
+  a:SetLevel(math.max(1,o:GetLevel()))
+  h:SwapAbilities(base,key,false,true)
+  o:SetHidden(true) a:SetHidden(false)
+ elseif not on and o:IsHidden() then
+  h:SwapAbilities(base,key,true,false)
+  o:SetHidden(false) a:SetHidden(true)
+ end
+ return a
+end
+function Z.sync(m)
+ if m.kind=="bounty_hunter" then B.sync(m,Z.swap)
+ elseif m.kind=="juggernaut" then J.sync(m,Z.swap) end
+end
+function Z.status(m)
+ if m.kind=="bounty_hunter" then return B.status(m) end
+ if m.kind=="juggernaut" then return J.status(m) end
+end
+return Z

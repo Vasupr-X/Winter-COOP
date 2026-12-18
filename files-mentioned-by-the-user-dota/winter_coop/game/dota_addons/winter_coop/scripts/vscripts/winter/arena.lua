@@ -1,0 +1,111 @@
+local C=require("winter.combat")
+local A={}
+local function point(x,y)
+ return GetGroundPosition(Vector(x,y,256),nil)
+end
+function A.init()
+ local best=99999
+ for x=-1024,1024,128 do for y=-1024,1024,128 do
+  local p=point(x,y)
+  if x*x+y*y<best and GridNav:IsTraversable(p) and not GridNav:IsBlocked(p) then
+   A.center=p best=x*x+y*y
+  end
+ end end
+ assert(A.center,"No walkable arena centre")
+ print("[Winter] centre "..A.center.x.." "..A.center.y.." "..A.center.z)
+end
+function A.spot(i,n,r)
+ for k=0,31 do
+  local angle=math.pi*2*i/n+math.floor(k/2)*0.13*(k%2==0 and 1 or -1)
+  local range=r*(1-0.15*math.floor(k/8))
+  local p=point(A.center.x+range*math.cos(angle),A.center.y+range*math.sin(angle))
+  if GridNav:IsTraversable(p) and not GridNav:IsBlocked(p) and GridNav:CanFindPath(A.center,p) then return p end
+ end
+ return A.center
+end
+local cfg=require("winter.run").config
+local function free(p,team)
+ for _,h in pairs(team) do if h:IsAlive() and (h:GetAbsOrigin()-p):Length2D()<420 then return false end end
+ return true
+end
+local function close(p)
+ ParticleManager:DestroyParticle(p.fx,true) ParticleManager:ReleaseParticleIndex(p.fx)
+end
+function A.queue(trial,n,index,team,t,captain)
+ for i=1,n do
+  for j=0,11 do
+   local p=A.spot(i+index*.37+j*n/12,n,1900+((i+index)%3)*300)
+   if free(p,team) then
+    local fx=ParticleManager:CreateParticle("particles/items2_fx/teleport_start.vpcf",PATTACH_WORLDORIGIN,nil)
+    ParticleManager:SetParticleControl(fx,0,p) ParticleManager:SetParticleControl(fx,1,p)
+    if i==1 then EmitSoundOnLocationWithCaster(p,"Hero_Muerta.Ofrenda.Spawn",select(2,next(team))) end
+    table.insert(A.pending,{p=p,at=t+cfg.warning+.07*i,kind=captain or trial.pool[1+(i-1+index)%#trial.pool],fx=fx})
+    break
+   end
+  end
+ end
+ print("[WC] wave "..index.." scheduled "..n)
+end
+function A.update(team,t)
+ for i=#A.pending,1,-1 do
+  local q=A.pending[i]
+  if t>=q.at then
+   if free(q.p,team) then
+    A.spawn(q.kind,1,1,1,q.p)
+    close(q) table.remove(A.pending,i)
+   else q.at=t+.5 end
+  end
+ end
+end
+function A.clear()
+ local pack=require("winter.pack_common") pack.epoch=pack.epoch+1
+ for _,p in ipairs(A.pending or {}) do close(p) end
+ A.pending={}
+ C.clear()
+ for _,u in ipairs(A.units or {}) do
+  if not u:IsNull() then require("winter.wardrobe").clear(u) UTIL_Remove(u) end
+ end
+ A.units={} A.foes={}
+end
+function A.place(h,id)
+ FindClearSpaceForUnit(h,A.spot(id,4,270),true)
+ h:SetHealth(h:GetMaxHealth()) h:SetMana(h:GetMaxMana())
+ PlayerResource:SetCameraTarget(id,h)
+ GameRules:GetGameModeEntity():SetContextThink("winter_camera_"..id,function()
+  PlayerResource:SetCameraTarget(id,nil)
+ end,0.65)
+end
+function A.spawn(kind,i,n,r,pos)
+ local u=CreateUnitByName("npc_winter_"..kind,pos or A.spot(i,n,r),true,nil,nil,DOTA_TEAM_BADGUYS)
+ assert(u,"Missing winter unit "..kind)
+ table.insert(A.units,u) C.setup(u,kind)
+ if kind~="ice" then u.winterFoe=true table.insert(A.foes,u) end
+ return u
+end
+function A.start(trial,count,team,t)
+ A.clear()
+ A.queue(trial,cfg.start+count,0,team,t)
+end
+function A.step(team,order)
+ local left=0
+ for _,u in ipairs(A.foes) do
+  if not u:IsNull() and u:IsAlive() then
+   left=left+1
+   if order and not u:HasModifier("modifier_wc_rage") and not u:HasModifier("modifier_wc_flight") then
+    local closest,range=nil,math.huge
+    for _,h in pairs(team) do
+     if h:IsAlive() then
+      local d=(u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()
+      if d<range then closest=h range=d end
+     end
+    end
+    if closest then
+     if not C.order(u,closest,range,A.foes) and (u:GetAttackTarget()~=closest or range>260) then u:MoveToTargetToAttack(closest) end
+    end
+   end
+  end
+ end
+ return left
+end
+return A
+

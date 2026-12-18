@@ -1,0 +1,11 @@
+Creating render device for graphics adapter 0 'NVIDIA GeForce RTX 4060 Ti' [VendorId 0x10DE / DeviceId 0x2803]: 32.0.16.1714
+- dota_addons\winter_coop\materials\overviews\winter_coliseum.vmat
+  +- dota_addons\winter_coop\materials\overviews\winter_coliseum_tga_1a1e5769.vtex
+       Read 1 Input(s): 8ms
+       Generated Mips and Output: 4ms
+     - Found DXT5 texture with solid 255 alpha! Saving as a DXT1!
+       Encoding 512x512x1 texture to DXT1 (Q=3): 5ms
+
+-----------------------------------------------------------------
+ OK: 2 compiled, 0 failed, 0 skipped, 0m:00s
+-----------------------------------------------------------------

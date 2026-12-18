@@ -1,0 +1,9 @@
+12/15 21:33:30 [EngineServiceManager] Mounting addon 'winter_coop'
+12/15 21:35:01 [VScript] [Winter] 0.1 team life and trial tests passed
+12/15 21:35:31 [VScript] [Winter] centre 0 0 26.73046875
+12/15 21:35:35 [VScript] [Winter] joined 0 npc_dota_hero_sven
+12/15 21:35:47 [VScript] [Winter] wolf enemies=5 ice=0
+12/15 21:35:58 [VScript] [Winter] QA cleared 1 lives=2 alive=1
+12/15 21:36:08 [VScript] [Winter] snow enemies=3 ice=8
+12/15 21:36:18 [VScript] [Winter] QA cleared 2 lives=2 alive=1
+12/15 21:36:18 [VScript] [Winter] won

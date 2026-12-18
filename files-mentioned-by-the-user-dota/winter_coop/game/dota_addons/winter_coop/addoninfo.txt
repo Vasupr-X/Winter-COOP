@@ -1,0 +1,8 @@
+"AddonInfo"
+{
+ "maps" "winter_coliseum"
+ "IsPlayable" "1"
+ "PenaltiesEnabled" "0"
+ "winter_coliseum" { "MaxPlayers" "4" }
+}
+

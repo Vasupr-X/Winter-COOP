@@ -1,0 +1,41 @@
+"DOTAAbilities"
+{
+ "Version" "1"
+ "raid_reverse_hook"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "raid/skills"
+  "AbilityTextureName" "pudge_meat_hook"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT"
+  "AbilityCastRange" "1300"
+  "AbilityCastPoint" "0"
+  "AbilityCooldown" "18 15 12 9"
+  "AbilityManaCost" "90"
+  "MaxLevel" "4"
+ }
+ "raid_finger"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "raid/skills"
+  "AbilityTextureName" "lion_finger_of_death"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT"
+  "AbilityCastRange" "890"
+  "AbilityCastPoint" "0"
+  "AbilityCooldown" "60 40 22"
+  "AbilityManaCost" "150"
+  "AbilityType" "DOTA_ABILITY_TYPE_ULTIMATE"
+  "MaxLevel" "3"
+ }
+ "raid_frog"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "raid/skills"
+  "AbilityTextureName" "lion_voodoo"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT"
+  "AbilityCastRange" "800"
+  "AbilityCastPoint" "0"
+  "AbilityCooldown" "10"
+  "AbilityManaCost" "40"
+  "MaxLevel" "1"
+ }
+}

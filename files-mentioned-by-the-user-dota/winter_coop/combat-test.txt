@@ -1,0 +1,57 @@
+12/16 21:26:35 [VScript] [Winter] four gift logic checks passed
+12/16 21:26:35 [VScript] [Winter] personal life and trial tests passed
+12/16 21:26:35 [VScript] [Winter] state 2
+12/16 21:27:05 [VScript] [Winter] state 4
+12/16 21:27:05 [VScript] [Winter] state 5
+12/16 21:27:05 [VScript] [Winter] state 6
+12/16 21:27:05 [VScript] [Winter] state 7
+12/16 21:27:05 [VScript] [Winter] state 8
+12/16 21:27:05 [VScript] [Winter] state 10
+12/16 21:27:05 [VScript] [Winter] centre 0 0 128
+12/16 21:27:05 [VScript] [Winter] nav Vector 00000000001557F0 [0.000000 -5350.000000 -97.000000] path=true
+12/16 21:27:05 [VScript] [Winter] nav Vector 00000000001559E8 [140.000000 -4408.000000 15.000000] path=true
+12/16 21:27:05 [VScript] [Winter] nav Vector 0000000000155BE0 [0.000000 -3500.000000 4.000000] path=true
+12/16 21:27:05 [VScript] [Winter] nav Vector 0000000000155DD0 [0.000000 5120.000000 26.000000] path=true
+12/16 21:27:05 [VScript] [Winter] nav Vector 0000000000155FC0 [-4800.000000 0.000000 -1.000000] path=true
+12/16 21:27:05 [VScript] [Winter] nav Vector 00000000001561B8 [4800.000000 0.000000 -1.000000] path=true
+12/16 21:27:05 [VScript] [Winter] nav Vector 00000000001563A8 [0.000000 -1200.000000 77.500000] path=true
+12/16 21:27:05 [VScript] [Winter] nav Vector 00000000001565A0 [0.000000 0.000000 128.000000] path=true
+12/16 21:27:06 [VScript] [Winter] joined 0 npc_dota_hero_sven
+12/16 21:27:07 [VScript] [Winter] wolf enemies=5 ice=0
+12/16 21:27:09 [VScript] [WC] cast blood
+12/16 21:27:21 [VScript] [WC] cast blood
+12/16 21:27:21 [VScript] [Winter] down 0 lives=2
+12/16 21:27:25 [VScript] [Winter] revived 0
+12/16 21:27:28 [VScript] [Winter] ghost enemies=5 ice=0
+12/16 21:27:30 [VScript] [WC] cast prophet
+12/16 21:27:44 [VScript] [Winter] won
+12/16 21:29:53 [VScript] [Winter] four gift logic checks passed
+12/16 21:29:53 [VScript] [Winter] personal life and trial tests passed
+12/16 21:29:53 [VScript] [Winter] state 2
+12/16 21:30:23 [VScript] [Winter] state 4
+12/16 21:30:23 [VScript] [Winter] state 5
+12/16 21:30:23 [VScript] [Winter] state 6
+12/16 21:30:23 [VScript] [Winter] state 7
+12/16 21:30:23 [VScript] [Winter] state 8
+12/16 21:30:23 [VScript] [Winter] state 10
+12/16 21:30:23 [VScript] [Winter] centre 0 0 128
+12/16 21:30:23 [VScript] [Winter] nav Vector 000000000015FAC0 [0.000000 -5350.000000 -97.000000] path=true
+12/16 21:30:23 [VScript] [Winter] nav Vector 000000000015FCB8 [140.000000 -4408.000000 15.000000] path=true
+12/16 21:30:23 [VScript] [Winter] nav Vector 000000000015FEB0 [0.000000 -3500.000000 4.000000] path=true
+12/16 21:30:23 [VScript] [Winter] nav Vector 00000000001600A0 [0.000000 5120.000000 26.000000] path=true
+12/16 21:30:23 [VScript] [Winter] nav Vector 0000000000160290 [-4800.000000 0.000000 -1.000000] path=true
+12/16 21:30:23 [VScript] [Winter] nav Vector 0000000000160488 [4800.000000 0.000000 -1.000000] path=true
+12/16 21:30:23 [VScript] [Winter] nav Vector 0000000000160678 [0.000000 -1200.000000 77.500000] path=true
+12/16 21:30:23 [VScript] [Winter] nav Vector 0000000000160870 [0.000000 0.000000 128.000000] path=true
+12/16 21:30:23 [VScript] [WC] outfit sven 6
+12/16 21:30:23 [VScript] [Winter] gifts sven
+12/16 21:30:23 [VScript] [Winter] joined 0 npc_dota_hero_sven
+12/16 21:30:24 [VScript] [Winter] wolf enemies=5 ice=0
+12/16 21:30:26 [VScript] [WC] outfit blood 7
+12/16 21:30:26 [VScript] [WC] cast blood
+12/16 21:30:30 [VScript] [Winter] effect sven 2
+12/16 21:30:39 [VScript] [WC] cast blood
+12/16 21:30:43 [VScript] [Winter] ghost enemies=5 ice=0
+12/16 21:30:45 [VScript] [WC] outfit prophet 5
+12/16 21:30:45 [VScript] [WC] cast prophet
+12/16 21:30:59 [VScript] [Winter] won

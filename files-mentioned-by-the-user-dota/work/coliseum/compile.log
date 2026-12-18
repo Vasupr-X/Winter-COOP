@@ -1,0 +1,126 @@
+Creating render device for graphics adapter 0 'NVIDIA GeForce RTX 4060 Ti' [VendorId 0x10DE / DeviceId 0x2803]: 32.0.16.1714
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/luminaire.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/luminaire.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/luminaire.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/luminaire.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/luminaire.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/luminaire.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/luminaire.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/primary_white.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/primary_white.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/primary_white.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/primary_white.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/primary_white.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/primary_white.vmat!
+No valid vcs file found for shader generic.vfx
+CMaterial2::LoadShadersAndSetupModes(1663): Error creating shader generic.vfx for material materials/dev/primary_white.vmat!
+Failed loading resource "soundevents/soundevents_dota_staging.vsndevts_c" (ERROR_FILEOPEN: File not found)
+Failed loading resource "soundevents/soundevents_test.vsndevts_c" (ERROR_FILEOPEN: File not found)
+- dota_addons\winter_coop\maps\winter_coliseum.vmap
+Initialized Embree v4.04.00.
+Parse error on scripts/surfaceproperties_steamaudio.txt: Failed to open file
+Parse error on scripts/surfaceproperties_steamaudio.txt: Failed to open file
+[CDataModel::Unserialize] Forced dmxconvert - Finished [d:\steamlibrary\steamapps\common\dota 2 beta\content\dota\maps\prefabs\basic_entities.vmap] in 0.07 secs. Please re-save or upconvert this asset!
+Settling physics objects...
+no objects to settle
+Preprocessing Lights [0....1....2....3....4....5....6....7....8....9....] Done (0.00 seconds)
+Building map "maps\winter_coliseum"...
+
+
+... Building 'world'
+Loading Map...
+Done (0.32 seconds)                    
+Building ray trace environment...
+Wrote C:\Users\user\AppData\Local\Temp\dota_addons\winter_coop\maps\winter_coliseum.rte
+Wrote C:\Users\user\AppData\Local\Temp\dota_addons\winter_coop\maps\winter_coliseum.viscfg
+Done (0.00 seconds)                    
+  +- dota_addons\winter_coop\maps\winter_coliseum\world_visibility.vvis
+Building map visibility
+
+Loading kd-trees
+Successfully read C:\Users\user\AppData\Local\Temp\dota_addons\winter_coop\maps\winter_coliseum.rte
+Successfully unserialized ray tracing environment.
+Convert RTE with 3912 triangles in 0.01s
+Loaded 0 LOS hints from d:\steamlibrary\steamapps\common\dota 2 beta\game\dota_addons\winter_coop\maps\winter_coliseum.los! (0.0 seconds)
+Loaded 0 LOS hints from D:\SteamLibrary\steamapps\common\dota 2 beta\content\dota_addons\winter_coop\maps\winter_coliseum.los! (0.0 seconds)
+Wrote vis resource 467 bytes bytes
+Visibility complete in 0.01s.
+Splitting geometry using visibility...[0....1....2....3....4....5....6....7....8....9....] Done (0.00 seconds)
+Found 0/3912 triangles outside of vis, 8/3912 with too many overlaps
+Clustering 3 meshes with no vis membership (volume size 1024, max 2048 triangles, from game default)
+Building render clusters... 3 meshes, 8 triangles... 1 clusters (0.00 seconds)
+Splitting geometry using visibility...[0....1....2....3....4....5....6....7....8....9....] Done (0.00 seconds)
+Building render clusters... 0 meshes, 0 triangles... 1 clusters (0.00 seconds)
+Splitting geometry using visibility...[0....1....2....3....4....5....6....7....8....9....] Done (0.00 seconds)
+Building render clusters... 0 meshes, 0 triangles... 1 clusters (0.00 seconds)
+Created 0+0 overlay sceneobjects for 0 meshes in 0 groups, 0 materials
+Created 0+0 overlay sceneobjects for 0 meshes in 0 groups, 0 materials
+  +- dota_addons\winter_coop\maps\winter_coliseum\worldnodes\n0_lr0_agg_merge_mod_dire_temple_000_nowalk_0.vmdl
+  +- dota_addons\winter_coop\maps\winter_coliseum\worldnodes\n0_lr0_agg_merge_mod_radiant_snow_default_001_0.vmdl
+  +- dota_addons\winter_coop\maps\winter_coliseum\worldnodes\n0_lr0_agg_merge_mod_radiant_temple_001b_0.vmdl
+  +- dota_addons\winter_coop\maps\winter_coliseum\worldnodes\n0_lr0_agg_merge_stone_path001_vertical_winter_0.vmdl
+  +- dota_addons\winter_coop\maps\winter_coliseum\worldnodes\n0_lr0_agg_merge_stone_path001_winter_0.vmdl
+  +- dota_addons\winter_coop\maps\winter_coliseum\worldnodes\n0_lr0_agg_merge_stone_path008_winter_0.vmdl
+  +- dota_addons\winter_coop\maps\winter_coliseum\worldnodes\n0_lr0_c2_s_cb_mesh.vmdl
+Generated 6 aggregates, 56 total fragments.  Deduplicated 0 bytes -> 0 bytes of vertex albedo and 0 bytes -> 0 bytes of vertex emissive
+ Mesh Memory Stats
+ __________ Aggregates __________
+    |  agg | fragmt | unique | instnc | meshlt ( V, T) |                vertex |                 index |       instance stream | material
+    |   12 |     56 |     56 |      0 |      0 (-2147483648,-2147483648) |      7716 (277.78 KB) |     11628 ( 23.26 KB) |                     - | TOTAL
+    |    1 |     18 |     18 |      0 |      0 ( 0, 0) |      2564 ( 92.30 KB) |      3852 (  7.70 KB) |                     - | materials/blends/mod_radiant_snow_default_001.vmat
+    |    1 |     10 |     10 |      0 |      0 ( 0, 0) |      1792 ( 64.51 KB) |      2736 (  5.47 KB) |                     - | materials/blends/mod_dire_temple_000_nowalk.vmat
+    |    1 |      9 |      9 |      0 |      0 ( 0, 0) |      1440 ( 51.84 KB) |      2160 (  4.32 KB) |                     - | materials/blends/mod_radiant_temple_001b.vmat
+    |    1 |      9 |      9 |      0 |      0 ( 0, 0) |      1368 ( 49.25 KB) |      2052 (  4.10 KB) |                     - | materials/blends/stone_path001_winter.vmat
+    |    1 |      6 |      6 |      0 |      0 ( 0, 0) |       456 ( 16.42 KB) |       684 (  1.37 KB) |                     - | materials/blends/stone_path008_winter.vmat
+    |    1 |      4 |      4 |      0 |      0 ( 0, 0) |        96 (  3.46 KB) |       144 (288 bytes) |                     - | materials/blends/stone_path001_vertical_winter.vmat
+ __________ SceneObjects __________
+    | obj |                vertex |                 index | material
+    |   1 |        84 (  3.02 KB) |       108 (216 bytes) | materials/blends/mod_riverbed_ice_000.vmat
+    |   0 |        84 (  3.02 KB) |       108 (216 bytes) | TOTAL
+ Aggregate Rejections (first failing reason per object)
+ __________ Rejected props (0) __________
+ __________ Rejected meshes (0) __________
+    ( run with -spew_aggregate_rejects to list the individual objects )
+  +- dota_addons\winter_coop\maps\winter_coliseum\worldnodes\n0.vwnod
+  +- dota_addons\winter_coop\maps\winter_coliseum\entities\default_ents.vents
+  +- dota_addons\winter_coop\maps\winter_coliseum\world.vwrld
+  +- dota_addons\winter_coop\maps\winter_coliseum\worldnodes\n0.vrman
+
+
+... Building 'phys'
+  +- dota_addons\winter_coop\maps\winter_coliseum\world_physics.vmdl
+  +- dota_addons\winter_coop\maps\winter_coliseum\world_physics.vrman
+
+
+... Building 'vis'
+
+
+... Building 'gridnav'
+Generating height map took 0.4s for 8648 cells, 6821 flat
+  +- dota_addons\winter_coop\maps\winter_coliseum\world.vrman
+--> Map build finished.
+Pack winter_coliseum.vpk (D:\SteamLibrary\steamapps\common\dota 2 beta\game\dota_addons\winter_coop\maps\winter_coliseum.vpk):
+Hashing metadata...Writing...Hashing embedded chunk (508728 bytes)
+Attempting to load signing keys.
+Couldn't load public key D:\SteamLibrary\steamapps\common\dota 2 beta\src\devtools\bin\certificates\game\dota/vpk.publickey.vdf, will not sign D:\SteamLibrary\steamapps\common\dota 2 beta\game\dota_addons\winter_coop\maps\winter_coliseum.vpk.
+Not signing; keys not set.
+VPK: Wrote file D:\SteamLibrary\steamapps\common\dota 2 beta\game\dota_addons\winter_coop\maps\winter_coliseum.vpk Length 510006 MD5 61333b550435abafe15eb642a13f5130 
+VPK: Check file D:\SteamLibrary\steamapps\common\dota 2 beta\game\dota_addons\winter_coop\maps\winter_coliseum.vpk Length 510006 MD5 61333b550435abafe15eb642a13f5130 
+ Done.
+
+-----------------------------------------------------------------
+ OK: 16 compiled, 0 failed, 0 skipped, 0m:05s
+-----------------------------------------------------------------

@@ -1,0 +1,136 @@
+local X=require("winter.pack_common")
+local C=require("winter.second_cfg")
+local Y={cfg=C,limit={bane=4,pudge=3,lycan=3,templar_assassin=3,lich=3,drow_ranger=4}}
+local art={iceCore="lich/lich_chain_frost_c",iceRing="lich/lich_chain_frost_rings",hook="pudge/pudge_meathook",hookhit="pudge/pudge_meathook_impact",rot="pudge/pudge_rot",
+ wolves="lycan/lycan_summon_wolves_spawn",rage="troll_warlord/troll_warlord_battletrance_buff",ragecast="troll_warlord/troll_warlord_battletrance_cast",
+ snowroll="tusk/tusk_snowball",snowend="tusk/tusk_snowball_destroy",nova="lich/lich_frost_nova",orb="lich/lich_chain_frost",orbHit="lich/lich_chain_frost_explode",
+ frostbite="crystalmaiden/maiden_frostbite",frosthit="drow/drow_frost_arrow_explosion",heavy="windrunner/windrunner_spell_powershot",shard="tusk/tusk_ice_shards_model",
+ embrace="winter_wyvern/wyvern_cold_embrace_buff"}
+for k,path in pairs(art) do X.fx[k]="particles/units/heroes/hero_"..path..".vpcf" end
+X.models.snow="models/particle/snowball.vmdl"
+local P=require("winter.second_pudge")
+local L=require("winter.second_lycan")
+local I=require("winter.second_lich")
+local D=require("winter.second_drow")
+Y.pudge=P Y.lycan=L Y.lich=I Y.drow=D
+function Y.precache(ctx)
+ PrecacheModel("models/heroes/tiny/tiny_01/tiny_empty.vmdl",ctx)
+ PrecacheUnitByNameSync("npc_wc_ball",ctx)
+ for _,k in ipairs({"tusk","crystalmaiden","pudge","lycan","troll_warlord","drowranger","lich","winter_wyvern"}) do
+  PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx)
+ end
+ require("winter.partners").precache(ctx)
+end
+function Y.test()
+ local h={GetHealthPercent=function() return 50 end,GetPlayerOwnerID=function() return 1 end,GetTeamNumber=function() return 2 end}
+ assert(D.bonus(h)==math.min(C.drow_ranger.cap,50*C.drow_ranger.ratio))
+ local wolf={IsNull=function() return false end,IsAlive=function() return true end,IsIllusion=function() return false end,
+  GetTeamNumber=h.GetTeamNumber,GetPlayerOwnerID=h.GetPlayerOwnerID,GetUnitName=function() return "npc_dota_lycan_wolf4" end}
+ assert(L.own(h,wolf))
+ wolf.wcSpent=true assert(not L.own(h,wolf)) wolf.wcSpent=false
+ wolf.GetPlayerOwnerID=function() return 2 end assert(not L.own(h,wolf))
+ wolf.GetPlayerOwnerID=h.GetPlayerOwnerID wolf.IsAlive=function() return false end assert(not L.own(h,wolf))
+ local m={kind="pudge",h=h,belly={{at=X.now()+C.pudge.digest}},GetStackCount=function() return 3 end}
+ assert(Y.status(m):find("1/4"))
+ assert(C.lich.ice*C.lich.regen==25 and #C.partners.heroes==4)
+ print("[WC] second logic checks passed")
+end
+function Y.init(mode)
+ for _,name in ipairs({"inside","rage","orbit","satellite","arrows","bite_ice"}) do
+  LinkLuaModifier("modifier_wc_"..name,"wc_second",LUA_MODIFIER_MOTION_NONE)
+ end
+ mode:SetExecuteOrderFilter(function(_,e)
+  if e.order_type==DOTA_UNIT_ORDER_ATTACK_TARGET then
+   for _,idx in pairs(e.units or {}) do
+    local h=EntIndexToHScript(idx)
+    if h and h.wcLiftTarget and not h.wcLiftTarget:IsNull() and h.wcLiftTarget:entindex()==e.entindex_target then return false end
+   end
+  end
+  if require("winter.roster").bossOrder(e) or require("winter.roster").steer(e) then return false end
+  if e.order_type==DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION then
+   for _,idx in pairs(e.units or {}) do
+    local h=EntIndexToHScript(idx)
+    local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
+    if X.valid(h) and h:FindAbilityByName("wc_snow") and (not X.valid(a) or a:GetAbilityName()=="wc_snow") and e.position_x and e.position_y then
+     h.wcVector=Vector(e.position_x,e.position_y,e.position_z or 0)
+     X.log("VECTOR_ORDER",h,nil,h.wcVector)
+    end
+   end
+  end
+  if (e.issuer_player_id_const or -1)<0 then return true end
+  for _,idx in pairs(e.units or {}) do
+   local u=EntIndexToHScript(idx)
+   if X.valid(u) and u.HasModifier and not u.wcRageOrder and u:HasModifier("modifier_wc_rage") then return false end
+  end
+  return true
+ end,Y)
+end
+local function swap(m,key,k,alt,enabled)
+ local h=m.h
+ local o=h:FindAbilityByName(k)
+ if (m[key] or false)==enabled then
+  local a=enabled and h:FindAbilityByName(alt)
+  if a and o and a:GetLevel()>o:GetLevel() then o:SetLevel(a:GetLevel()) end
+  return
+ end
+ if not o or o:GetLevel()==0 then return end
+ local a=h:FindAbilityByName(alt) or h:AddAbility(alt)
+ if not a then return end
+ local prev=enabled and o or a
+ local curr=enabled and a or o
+ if not enabled and alt=="wc_heavy" and a:GetToggleState() then a:ToggleAbility() end
+ curr:SetLevel(prev:GetLevel())
+ local cd=prev:GetCooldownTimeRemaining()
+ h:SwapAbilities(k,alt,not enabled,enabled)
+ prev:SetHidden(true) curr:SetHidden(false)
+ curr:EndCooldown() if cd>0 then curr:StartCooldown(cd) end
+ m[key]=enabled
+ X.log("SWAP2",h,nil,alt,enabled)
+end
+function Y.sync(m)
+ local h=m.h
+ if m.kind=="pudge" then
+  swap(m,"hookSwap","pudge_meat_hook","wc_reverse_hook",m.on[1]==1)
+  if m.on[3]==0 then P.empty(m,"off") end
+ elseif m.kind=="lich" then
+  if h.wcOrbit and m.on[3]==1 then return end
+  if m.on[3]==0 then I.finish(h) end
+  swap(m,"snowSwap","lich_frost_nova","wc_snow",m.on[1]==1)
+  swap(m,"orbSwap","lich_chain_frost","wc_orbit",m.on[3]==1)
+ elseif m.kind=="drow_ranger" then
+  local o=h:FindAbilityByName("drow_ranger_multishot")
+  local a=h:FindAbilityByName("wc_heavy")
+  if not a and m.on[3]==1 then a=h:AddAbility("wc_heavy") end
+  if a and o then
+   if m.on[3]==0 and a:GetToggleState() then a:ToggleAbility() end
+   if a:GetLevel()~=o:GetLevel() then a:SetLevel(o:GetLevel()) end
+   a:SetHidden(m.on[3]==0) a:SetActivated(m.on[3]==1)
+   o:SetActivated(not a:GetToggleState())
+  end
+  D.mode(m,m.on[3]==1 and a and a:GetToggleState() or false)
+ end
+end
+function Y.status(m)
+ local h=m.h
+ if m.kind=="pudge" then
+  local t={}
+  for _,v in ipairs(m.belly or {}) do table.insert(t,math.max(0,math.ceil(v.at-X.now()))) end
+  return "Внутри "..#t.."/"..C.pudge.slots.."   +"..m:GetStackCount().." силы\n"..table.concat(t," / ")..(#t>0 and " с" or "")
+ elseif m.kind=="lich" then
+  if h.wcOrbit then
+   return "Q • перескоки: "..h.wcOrbit.left.."   W • выйти"
+  end
+ elseif m.kind=="lycan" then
+  local cd=math.ceil((m.rageAt or -100)-X.now())
+  return h:HasModifier("modifier_wc_rage") and "Бешенство • цель выбирается автоматически" or cd>0 and "Бешенство через "..cd.." с" or "Для бешенства нужна форма волка"
+ elseif m.kind=="drow_ranger" then
+  return (m:has("drow_ranger",3) and (m.power and "Пробивающая стрела" or "Multishot") or "")..(m:has("drow_ranger",4) and string.format("  Урон атак +%.1f%%",D.bonus(h)) or "")
+ end
+ return ""
+end
+function Y.cleanup(m,reason)
+ if not m then return end
+ if m.kind=="pudge" and reason then P.empty(m,reason) end
+ if m.kind=="lich" then I.finish(m.h) end
+end
+return Y

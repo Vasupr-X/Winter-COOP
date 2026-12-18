@@ -1,0 +1,217 @@
+return function(R)
+local X,C=R.X,R.config.void
+local M={} R.modules.faceless_void=M
+local run=require("winter.run")
+local back=R.mod("backtrack",{MODIFIER_PROPERTY_AVOID_DAMAGE})
+function back:GetModifierAvoidDamage(e)
+ if IsServer() and e.damage>0 and not self:GetParent():PassivesDisabled() and RollPercentage(C.chance) then
+  X.pop("walk7",nil,nil,self:GetParent()) return 1
+ end
+ return 0
+end
+local scar=R.mod("scar",{MODIFIER_PROPERTY_COOLDOWN_PERCENTAGE,MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT})
+function scar:RemoveOnDeath() return false end
+function scar:GetModifierPercentageCooldown() return 100*(1-1.25^self:GetStackCount()) end
+function scar:GetModifierMoveSpeedBonus_Percentage() return 100*(.75^self:GetStackCount()-1) end
+function scar:GetModifierAttackSpeedBonus_Constant() return -(self.penalty or 0) end
+function scar:OnCreated() if IsServer() then self:StartIntervalThink(.3) end end
+function scar:OnIntervalThink()
+ self.penalty=(self:GetParent():GetAttackSpeed()*100+(self.penalty or 0))*(1-.75^self:GetStackCount())
+end
+local function account(id,s)
+ s.credits=s.credits or {} s.credits[id]=s.credits[id] or {scars=0}
+ return s.credits[id]
+end
+function R.loan(m)
+ local s=R.game local h=m.h local b=account(h:GetPlayerOwnerID(),s)
+ if m.on[4]==0 or s.phase~="rest" or b.debt or b.round==s.round then return "Кредит доступен один раз в перерыве" end
+ b.debt=run.config.reward b.round=s.round
+ h:ModifyGold(b.debt,true,DOTA_ModifyGold_Unspecified)
+ X.log("LOAN",h,nil,b.debt)
+ return "Получено "..b.debt
+end
+R.mod("echo7",nil,{[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_UNSELECTABLE]=true,[MODIFIER_STATE_COMMAND_RESTRICTED]=true,[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true})
+local function image(h,p,life)
+ local u=(CreateIllusions(h,h,{duration=life,outgoing_damage=0,incoming_damage=0},1,0,false,false) or {})[1]
+ if u then
+  u:SetAbsOrigin(p) u:SetIdleAcquire(false) u:SetAcquisitionRange(0)
+  R.buff(h,u,"echo7",life)
+  X.pop("walk7",nil,nil,u)
+ end
+ return u
+end
+function R.settle(h,id,s)
+ local b=account(id,s)
+ if not b.debt or s.round<=b.round then return end
+ local n=math.min(b.debt,h:GetGold())
+ if n>0 then h:SpendGold(n,DOTA_ModifyGold_Unspecified) end
+ if n<b.debt then
+  if run.hearts(s,id)>0 then s.lives[id]=run.hearts(s,id)-1
+  else b.scars=b.scars+1 R.buff(h,h,"scar",-1):SetStackCount(b.scars) end
+ end
+ b.debt=nil X.log("REPAY",h,nil,n,b.scars)
+ local u=image(h,h:GetAbsOrigin()+Vector(120,0,0),.8)
+ if u then u:FaceTowards(h:GetAbsOrigin()) u:StartGesture(ACT_DOTA_ATTACK) end
+ X.pop("cut",nil,nil,h)
+end
+local dilate=R.mod("dilate",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
+function dilate:GetModifierMoveSpeedBonus_Percentage() return self:GetParent():GetTeamNumber()==self:GetCaster():GetTeamNumber() and C.speed or -C.speed end
+R.skill("dilate","faceless_void_time_dilation",function(m,a,o,h)
+ local p=h:GetAbsOrigin() local r=R.val(o,"radius",775)
+ X.ring(h,p,r,.5)
+ for _,v in ipairs(X.all(h,p,r,true)) do
+  local bad=v.winterFoe==true
+  if bad or v:GetTeamNumber()==h:GetTeamNumber() then
+   local n=0
+   for _,b in ipairs(v:FindAllModifiers()) do
+    if b:IsDebuff()==bad and b:GetRemainingTime()>0 and not b:GetName():find("^modifier_wc_") then
+     b:SetDuration(b:GetRemainingTime()+C.extend,true) n=n+1
+    end
+   end
+   R.buff(h,v,"dilate",4,a)
+   if bad and n>0 then X.hurt(h,a,v,n*C.per) end
+  end
+ end
+end)
+local zones=R.mod("ledger",{MODIFIER_PROPERTY_MIN_HEALTH,MODIFIER_EVENT_ON_TAKEDAMAGE,MODIFIER_EVENT_ON_HEALTH_GAINED})
+function zones:GetMinHealth() return 1 end
+function zones:OnCreated() if IsServer() then self.base=self:GetParent():GetHealth() self.losses={} self.pending={} end end
+function zones:OnHealthGained(e)
+ if IsServer() and e.unit==self:GetParent() then self.base=self.base+(e.gain or 0) end
+end
+function zones:OnTakeDamage(e)
+ if not IsServer() or e.unit~=self:GetParent() then return end
+ local u=e.attacker
+ if X.valid(u) and u:GetTeamNumber()~=e.unit:GetTeamNumber() then self.losses[u]=(self.losses[u] or 0)+e.damage
+ else self.base=self.base-e.damage end
+ X.log("ZONE_DAMAGE",u,e.unit,e.damage,e.unit:GetHealth())
+end
+function zones:OnDestroy()
+ if not IsServer() then return end
+ local h=self:GetParent()
+ if not X.live(h) then return end
+ local hp=self.base
+ for u,n in pairs(self.losses) do if X.live(u) then hp=hp-n end end
+ X.log("ZONE_RESOLVE",h,nil,hp)
+ if hp<=0 then h:Kill(self:GetAbility(),nil) return end
+ h:SetHealth(math.min(h:GetMaxHealth(),math.ceil(hp)))
+ for _,b in pairs(self.pending) do
+  if X.live(b.u) then
+   local mod=h:AddNewModifier(b.u,X.valid(b.a) and b.a or nil,b.name,{duration=b.life})
+   if mod then mod:SetStackCount(b.n) end
+  end
+ end
+end
+R.skill("zone","faceless_void_chronosphere",function(m,a,o,h,u,p)
+ local endAt=X.now()+C.duration
+ local fx=X.particle("zone7",p,C.zone)
+ local inside={}
+ X.timer(h,0,function()
+  if X.now()>=endAt then return end
+  R.allies(h,p,C.zone,function(v)
+   if not X.valid(inside[v]) then inside[v]=R.buff(h,v,"ledger",endAt-X.now()+.1,a) end
+  end)
+  for v,b in pairs(inside) do
+   if not X.live(v) or not X.valid(b) or (v:GetAbsOrigin()-p):Length2D()>C.zone then
+    if X.valid(b) then b:Destroy() end inside[v]=nil
+   else
+    for _,mod in ipairs(v:FindAllModifiers()) do
+     local src=mod:GetCaster()
+     if mod:IsDebuff() and X.live(src) and src.winterFoe and mod:GetRemainingTime()>0 and not mod:GetName():find("motion") then
+      b.pending[mod:GetName()..src:entindex()]={u=src,a=mod:GetAbility(),name=mod:GetName(),life=mod:GetRemainingTime(),n=mod:GetStackCount()}
+      mod:Destroy()
+     end
+    end
+   end
+  end
+  return .03
+ end,function() X.cut(fx) for _,b in pairs(inside) do if X.valid(b) then b:Destroy() end end end)
+end)
+local waves={}
+function R.timeRate(p,t)
+ for w in pairs(waves) do if math.abs((p-w.p):Length2D()-w.r)<120 then return C.slow end end
+ return 1
+end
+local function accelerate(h,v)
+ local left=1
+ X.timer(h,.1,function()
+  if not X.live(v) then return end
+  for i=0,v:GetAbilityCount()-1 do
+   local a=v:GetAbilityByIndex(i)
+   if a and a:GetCooldownTimeRemaining()>0 then
+    local cd=a:GetCooldownTimeRemaining()-.1*C.cd
+    a:EndCooldown() if cd>0 then a:StartCooldown(cd) end
+   end
+  end
+  left=left-.1 if left>.01 then return .1 end
+ end)
+end
+function M.cast(m,e,h,on)
+ if e.unit~=h then return end
+ if on[2]==1 then
+  local w={p=h:GetAbsOrigin(),r=0} waves[w]=true
+  local t=X.now() local seen={} local fx=X.particle("ring",w.p,1)
+  X.timer(h,0,function()
+   w.r=(X.now()-t)*C.rate ParticleManager:SetParticleControl(fx,1,Vector(w.r,w.r,w.r))
+   for _,u in ipairs(X.all(h,w.p,w.r+30,true)) do
+    if not seen[u] and (u:GetAbsOrigin()-w.p):Length2D()>=w.r-70 then
+     seen[u]=true
+     if u.winterFoe then u:AddNewModifier(h,e.ability,"modifier_stunned",{duration=C.stop})
+     elseif u:IsRealHero() then accelerate(h,u) end
+    end
+   end
+   if w.r<C.wave then return .03 end
+  end,function() waves[w]=nil X.cut(fx) end)
+ end
+ if e.ability:GetAbilityName()=="faceless_void_time_walk" then
+  local q=e.ability:GetCursorPosition()
+  for _,u in ipairs(m.past or {}) do
+   if X.live(u) then
+    local p=u:GetAbsOrigin() local t=X.now() local fx=X.particle("walk7",nil,nil,u)
+    X.timer(h,0,function()
+     if not X.live(u) then return end
+     local f=math.min(1,(X.now()-t)/.38)
+     u:SetAbsOrigin(p+(q-p)*f+Vector(0,0,360*f*(1-f)))
+     if f<1 then return .02 end
+     FindClearSpaceForUnit(u,q,true)
+     if h:HasScepter() then
+      local a=h:FindAbilityByName("faceless_void_time_lock")
+      X.area(h,a,q,350,(h:GetAverageTrueAttackDamage(nil)+a:GetSpecialValueFor("bonus_damage"))*C.landing)
+     end
+    end,function() X.cut(fx) end)
+   end
+  end
+ end
+end
+function M.cleanup(m)
+ for _,u in ipairs(m.past or {}) do X.remove(u) end
+ m.past={}
+end
+function M.tick(m,e,h,on)
+ if not h:IsAlive() or on[1]==0 then M.cleanup(m) m.nextPast=nil return end
+ local t=X.now() m.past=m.past or {} m.nextPast=m.nextPast or t+C.interval
+ if t>=m.nextPast then
+  m.nextPast=t+C.interval
+  if #m.past>=C.copies then X.remove(table.remove(m.past,1)) end
+  table.insert(m.past,image(h,h:GetAbsOrigin(),C.life))
+ end
+ for _,u in ipairs(m.past) do
+  if X.live(u) and t>=(u.nextHit or -1) then
+   for _,v in ipairs(X.all(h,u:GetAbsOrigin(),u:Script_GetAttackRange())) do
+    if v.winterFoe then
+     u.nextHit=t+u:GetSecondsPerAttack(false)
+     u:FaceTowards(v:GetAbsOrigin()) u:StartGesture(ACT_DOTA_ATTACK) u:PerformAttack(v,true,true,true,false,false,false,false) break
+    end
+   end
+  end
+ end
+end
+function M.sync(m,e,h,on)
+ R.swap(m,"dilate",true) R.swap(m,"zone",on[3]==1)
+ if X.live(h) and not h:HasModifier("modifier_wc_backtrack") then R.buff(h,h,"backtrack",-1) end
+end
+function M.status(m)
+ local b=account(m.h:GetPlayerOwnerID(),R.game)
+ return b.debt and "Долг "..b.debt or (R.game.phase=="rest" and m.on[4]==1 and "Кредит • -wc loan" or "")
+end
+end

@@ -1,0 +1,131 @@
+		]
+		"editorOnly" "bool" "0"
+		"force_hidden" "bool" "0"
+		"variableTargetKeys" "string_array" 
+		[
+		]
+		"variableNames" "string_array" 
+		[
+		]
+		"relayPlugData" "DmePlugList"
+		{
+			"id" "elementid" "f1dfb5c8-4772-4180-8a1b-207a5a0b8371"
+			"names" "string_array" 
+			[
+			]
+			"dataTypes" "int_array" 
+			[
+			]
+			"plugTypes" "int_array" 
+			[
+			]
+			"descriptions" "string_array" 
+			[
+			]
+		}
+
+		"connectionsData" "element_array" 
+		[
+		]
+		"entity_properties" "EditGameClassProps"
+		{
+			"id" "elementid" "28b3fb73-aeb3-4628-b554-b4e667484249"
+			"classname" "string" "worldspawn"
+			"targetname" "string" ""
+			"message" "string" ""
+			"skyname" "string" "materials/skybox/sky_tintable_01"
+			"chaptertitle" "string" ""
+			"startdark" "string" "0"
+			"gametitle" "string" "0"
+			"pvstype" "string" "0"
+			"newunit" "string" "0"
+			"maxpropscreenwidth" "string" "-1"
+			"minpropscreenwidth" "string" "0"
+			"vrchaperone" "string" "0"
+			"vrmovement" "string" "0"
+			"OptimizedHeightFieldName" "string" ""
+			"AllowHeightFog" "string" "0"
+			"HeightFogWorldScale" "string" "456"
+			"HeightFogAdjustment" "string" "-160"
+			"HeightFogScale" "string" "128"
+			"HeightFogScale1" "string" "0.85"
+			"HeightFogScale2" "string" "0.85"
+			"HeightFogDrawScale1" "string" "1000"
+			"HeightFogDrawScale2" "string" "0.09"
+			"HeightFogScrollDir1" "string" "-0.047 0.074 0"
+			"HeightFogScrollDir2" "string" "-0.114 0.02 0"
+			"HeightFogTexture" "string" "materials/effects/fow_clouds_00.vtex"
+			"HeightFogMaskTexture" "string" "materials/effects/fog_world_00.vtex"
+			"prefab_has_runtime_entity_by_default" "string" "0"
+		}
+
+		"nextDecalID" "int" "0"
+		"fixupEntityNames" "bool" "1"
+		"mapUsageType" "string" "standard"
+	}
+
+	"visbility" "CVisibilityMgr"
+	{
+		"id" "elementid" "bd1f67ff-3a84-40a6-a5fa-38bc837b8493"
+		"origin" "vector3" "0 0 0"
+		"angles" "qangle" "0 0 0"
+		"scales" "vector3" "1 1 1"
+		"nodeID" "int" "0"
+		"referenceID" "uint64" "0x0"
+		"children" "element_array" 
+		[
+		]
+		"editorOnly" "bool" "0"
+		"force_hidden" "bool" "0"
+		"variableTargetKeys" "string_array" 
+		[
+		]
+		"variableNames" "string_array" 
+		[
+		]
+		"nodes" "element_array" 
+		[
+		]
+		"hiddenFlags" "int_array" 
+		[
+		]
+	}
+
+	"mapVariables" "CMapVariableSet"
+	{
+		"id" "elementid" "ac16b4e7-1d46-436d-b522-3159122b2f89"
+		"variableNames" "string_array" 
+		[
+		]
+		"variableValues" "string_array" 
+		[
+		]
+		"variableEditorOverrides" "string_array" 
+		[
+		]
+		"m_ChoiceGroups" "element_array" 
+		[
+		]
+		"variableTypeNames" "string_array" 
+		[
+		]
+	}
+
+	"rootSelectionSet" "CMapSelectionSet"
+	{
+		"id" "elementid" "992f8ae1-2725-44b6-b6be-54b99dfc97e5"
+		"children" "element_array" 
+		[
+		]
+		"setType" "int" "0"
+		"selectionSetName" "string" ""
+		"selectionSetData" "element" ""
+	}
+
+	"m_ReferencedMeshSnapshots" "element_array" 
+	[
+	]
+	"m_bIsCordoning" "bool" "0"
+	"m_bCordonsVisible" "bool" "0"
+}
+

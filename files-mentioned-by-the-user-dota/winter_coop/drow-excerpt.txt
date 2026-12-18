@@ -1,0 +1,23 @@
+12/15 21:51:10 [EngineServiceManager] Mounting addon 'winter_coop'
+12/15 21:51:23 [VScript] [Winter] 0.2 team life and trial tests passed
+12/15 21:51:23 [VScript] [Winter] state 2
+12/15 21:51:53 [VScript] [Winter] state 4
+12/15 21:52:08 [VScript] [Winter] state 5
+12/15 21:52:08 [VScript] [Winter] state 6
+12/15 21:52:08 [VScript] [Winter] state 7
+12/15 21:52:08 [VScript] [Winter] state 8
+12/15 21:52:08 [VScript] [Winter] state 10
+12/15 21:52:08 [VScript] [Winter] centre 0 0 26.73046875
+12/15 21:52:10 [VScript] [Winter] gifts drow_ranger
+12/15 21:52:10 [VScript] [Winter] joined 0 npc_dota_hero_drow_ranger
+12/15 21:52:26 [VScript] [Winter] start by 0
+12/15 21:52:38 [VScript] [Winter] wolf enemies=5 ice=0
+12/15 21:52:58 [VScript] [Winter] snow enemies=3 ice=8
+12/15 21:53:20 [VScript] [Winter] down 0 lives=2
+12/15 21:53:38 [VScript] [Winter] won
+12/15 21:54:07 [EngineServiceManager] Unmounting addon 'winter_coop'
+12/15 21:55:08 [EngineServiceManager] Mounting addon 'winter_coop'
+12/15 21:55:14 [VScript] [Winter] four gift logic checks passed
+12/15 21:55:14 [VScript] [Winter] 0.2 team life and trial tests passed
+12/15 21:55:14 [VScript] [Winter] state 2
+12/15 21:55:22 [VScript] [Winter] state 4

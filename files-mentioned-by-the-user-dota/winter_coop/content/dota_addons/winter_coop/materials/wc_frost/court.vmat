@@ -1,0 +1,5 @@
+Layer0
+{
+ shader "global_lit_simple.vfx"
+ TextureColor "materials/wc_frost/court.tga"
+}

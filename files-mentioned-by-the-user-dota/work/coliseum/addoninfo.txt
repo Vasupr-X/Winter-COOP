@@ -1,0 +1,7 @@
+"AddonInfo"
+{
+ "maps" "temple_colosseum"
+ "IsPlayable" "1"
+ "PenaltiesEnabled" "0"
+ "temple_colosseum" { "MaxPlayers" "4" }
+}

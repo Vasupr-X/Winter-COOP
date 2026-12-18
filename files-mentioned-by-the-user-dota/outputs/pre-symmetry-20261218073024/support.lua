@@ -1,0 +1,409 @@
+return function(R)
+local X,C=R.X,R.C
+local B,I,F={},{},{}
+R.modules.brewmaster=B R.modules.wisp=I R.modules.batrider=F
+local hidden=R.mod("element",nil,{[MODIFIER_STATE_OUT_OF_GAME]=true,[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_STUNNED]=true,[MODIFIER_STATE_UNSELECTABLE]=true})
+local drunk=R.mod("drunk",{MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE,MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
+function drunk:GetModifierIncomingDamage_Percentage() return -50 end
+function drunk:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()-C.variance end
+local used={}
+R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
+ local q=X.safe(h,h:GetAbsOrigin(),p)
+ if GridNav:IsTraversable(p) and not GridNav:IsBlocked(p) and GridNav:CanFindPath(h:GetAbsOrigin(),p) then q=p end
+ X.arc(h,a,h,q,.55,340,function() o:OnSpellStart() end)
+end,true)
+local clock=R.mod("brewclock")
+function clock:GetTexture() return "brewmaster_cinder_brew" end
+local function available(u)
+ if not X.live(u) or u:HasModifier("modifier_wc_element") then return false end
+ for _,k in ipairs({"earth","storm","fire","void"}) do if not used[k] then return true end end
+ return false
+end
+local element=R.skill("element","brewmaster_primal_split",function(m,a,o,h,u)
+ local options={}
+ for _,k in ipairs({"earth","storm","fire","void"}) do if not used[k] then table.insert(options,k) end end
+ local function refund()
+  a:RefundManaCost() a:EndCooldown()
+  a:SetCurrentAbilityCharges(math.min(4,a:GetCurrentAbilityCharges()+1))
+ end
+ if not available(u) then refund() return end
+ local k=options[RandomInt(1,#options)]
+ local b=CreateUnitByName("npc_dota_brewmaster_"..k.."_"..math.min(3,a:GetLevel()),u:GetAbsOrigin(),true,u,u,u:GetTeamNumber())
+ if not b then refund() return end
+ for i=0,5 do
+  local ab=b:GetAbilityByIndex(i)
+  if ab and ab:GetLevel()==0 then ab:SetLevel(1) end
+ end
+ local id=u:GetPlayerOwnerID()
+ if id<0 and u.wcPartner then id=h:GetPlayerOwnerID() end
+ if id>=0 then b:SetOwner(u) b:SetControllableByPlayer(id,true) end
+ used[k]=b
+ local hp=u:GetHealth() local q=u:GetAbsOrigin()
+ local lock=R.buff(h,u,"element",C.split+.3,a)
+ if not lock then used[k]=nil X.remove(b) refund() return end
+ local t=X.now()+C.split
+ local killed=false
+ X.timer(h,0,function()
+  if not X.live(b) then killed=true return end
+  if not X.live(u) or u.wcGone or not X.valid(lock) or X.now()>=t then return end
+  q=b:GetAbsOrigin() u:SetAbsOrigin(q)
+  return .04
+ end,function()
+  used[k]=nil X.remove(b)
+  if X.valid(u) then
+   u:RemoveNoDraw() require("winter.wardrobe").hide(u,false)
+   X.release(u,lock)
+   if X.live(u) then u:SetHealth(math.max(1,math.min(u:GetMaxHealth(),math.floor(hp*(killed and 1-C.penalty or 1))))) end
+   X.log("SPLIT_END",h,u,k,hp,killed,u:GetHealth())
+  end
+ end)
+ u:AddNoDraw() require("winter.wardrobe").hide(u,true)
+ X.log("SPLIT",h,u,k,hp)
+end,true)
+function element:CastFilterResultTarget(u)
+ if not u:IsRealHero() or u:GetTeamNumber()~=self:GetCaster():GetTeamNumber() or (IsServer() and not available(u)) then return UF_FAIL_CUSTOM end
+ return UF_SUCCESS
+end
+function element:GetCustomCastErrorTarget() return "Нет свободной стихии или цель недоступна" end
+function element:OnAbilityPhaseStart() return available(self:GetCursorTarget()) end
+function B.sync(m,e,h,on)
+ if on[2]==0 then m.brewAt=nil h:RemoveModifierByName("modifier_wc_brewclock") end
+ R.swap(m,"clap",on[1]==1) R.swap(m,"element",on[4]==1)
+end
+function B.tick(m,e,h,on)
+ if on[3]==0 then h:RemoveModifierByName("modifier_wc_drunk") return end
+ if not h:IsAlive() or X.now()<(m.sleepCheck or -1) then return end
+ m.sleepCheck=X.now()+C.check
+ R.buff(h,h,"drunk",C.check+.5):SetStackCount(RandomInt(0,C.variance*2))
+ if h:IsMoving() and RollPercentage(C.sleep) then h:AddNewModifier(h,nil,"modifier_stunned",{duration=C.nap}) h:StartGesture(ACT_DOTA_DISABLED) end
+end
+function B.land(m,e,h,on)
+ if on[3]==1 and e.attacker==h and e.target then
+  for _,u in ipairs(X.all(h,e.target:GetAbsOrigin(),C.splash,true)) do
+   if u~=h and u~=e.target and (u.winterFoe or u:IsRealHero()) then X.hurt(h,h:FindAbilityByName("brewmaster_drunken_brawler"),u,(e.damage or 0)*.5,true) end
+  end
+ end
+end
+local io=R.mod("charge",{MODIFIER_PROPERTY_HEALTH_BONUS,MODIFIER_PROPERTY_MANA_BONUS,MODIFIER_PROPERTY_MODEL_SCALE,MODIFIER_EVENT_ON_HEALTH_GAINED,MODIFIER_EVENT_ON_MANA_GAINED})
+function io:GetModifierHealthBonus() return (self.hp or 0)*self:GetStackCount()/C.limit*C.resources end
+function io:GetModifierManaBonus() return (self.mp or 0)*self:GetStackCount()/C.limit*C.resources end
+function io:GetModifierModelScale() return self:GetStackCount()/C.limit*C.size*100 end
+function io:GetTexture() return "wisp_overcharge" end
+local giving=false
+local function transfer(b,e,hp)
+ if not IsServer() or giving or b.adjust or e.unit~=b:GetParent() or not b.m then return end
+ local links=b.m.links or {}
+ local n=0 for _ in pairs(links) do n=n+1 end
+ if n==0 then return end
+ local amount=(e.gain or 0)*C.transfer/math.max(1,n/3)
+ giving=true
+ local ok,msg=pcall(function()
+  for v in pairs(links) do if X.live(v) then
+   if hp then v:Heal(amount,b:GetAbility()) else v:GiveMana(amount) end
+   X.log("TRANSFER",e.unit,v,hp,amount)
+  end end
+ end)
+ giving=false
+ if not ok then print("[WC] "..tostring(msg)) end
+end
+function io:OnHealthGained(e) transfer(self,e,true) end
+function io:OnManaGained(e) transfer(self,e,false) end
+local spirit=R.mod("bigspirit",{MODIFIER_PROPERTY_MODEL_SCALE},{[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY]=true})
+function spirit:GetModifierModelScale() return 55 end
+local function unlink(m,u)
+ X.cut(m.links[u]) m.links[u]=nil
+end
+R.skill("link","wisp_tether",function() end,true)
+R.skill("inward","wisp_spirits_in",function(m) m.rad=-1 end,true)
+R.skill("outward","wisp_spirits_out",function(m) m.rad=1 end,true)
+R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
+ if u==h or m.rotating then return end
+ local life=R.val(o,"spirit_duration",15)
+ local lock=R.buff(h,h,"bigspirit",life,a)
+ local start=X.now() local ang=0 local r=300 local t=start local hits={}
+ m.rotating=true m.rad=0
+ local disabled={}
+ for _,k in ipairs({"wc_charge","wc_move","wisp_relocate","wisp_overcharge"}) do
+  local ab=h:FindAbilityByName(k)
+  if ab and ab:IsActivated() then disabled[ab]=true ab:SetActivated(false) end
+ end
+ X.timer(h,0,function()
+  if not X.live(h) or not X.live(u) or u.wcGone or not X.valid(lock) or m.on[2]==0 then return end
+  local dt=X.now()-t t=X.now()
+  ang=ang+dt*C.orbit r=math.max(130,math.min(700,r+dt*m.rad*220))
+  local p=GetGroundPosition(u:GetAbsOrigin()+Vector(math.cos(ang),math.sin(ang),0)*r,h)
+  h:SetAbsOrigin(p)
+  R.foes(h,p,R.val(o,"hero_hit_radius",110)*(1+(m.heat or 0)*C.size/C.limit),function(v)
+   if (hits[v] or -1)<t then
+    hits[v]=t+C.collision X.pop("healJ",nil,nil,v)
+    X.hurt(h,a,v,5*R.val(o,"hero_damage",100))
+   end
+  end)
+  return .025
+ end,function()
+  m.rotating=nil
+  for ab in pairs(disabled) do if X.valid(ab) and not ab:IsHidden() then ab:SetActivated(true) end end
+  X.release(h,lock)
+ end)
+end)
+R.skill("charge","wisp_overcharge",function(m,a,o,h)
+ if not a:GetToggleState() and (m.heat or 0)>=C.critical and h:IsAlive() and m.on[3]==1 then a:ToggleAbility() return end
+ m.hot=a:GetToggleState()
+ if m.hot then
+  o:OnSpellStart()
+  local b=h:FindModifierByName("modifier_wisp_overcharge")
+  if b then b:SetDuration(-1,true) end
+ else h:RemoveModifierByName("modifier_wisp_overcharge") end
+end,"toggle")
+R.skill("move","wisp_relocate",function(m,a,o,h,u,p)
+ if not GridNav:IsTraversable(p) or GridNav:IsBlocked(p) or not GridNav:CanFindPath(h:GetAbsOrigin(),p) then return end
+ local list={}
+ for v in pairs(m.links or {}) do list[v]=true end
+ R.allies(h,h:GetAbsOrigin(),1400,function(v) if v:HasModifier("modifier_wisp_tether_haste") then list[v]=true end end)
+ FindClearSpaceForUnit(h,p,true)
+ for v in pairs(list) do if X.live(v) then FindClearSpaceForUnit(v,p,true) end end
+ X.pop("rift",p,300)
+end,true)
+function I.sync(m,e,h,on)
+ for i,k in ipairs({"link","rotate","charge","move"}) do R.swap(m,k,on[i]==1) end
+ for _,k in ipairs({"inward","outward"}) do
+  local a=R.swap(m,k,on[2]==1)
+  if a and on[2]==1 then a:SetActivated(m.rotating==true) end
+ end
+end
+function I.tick(m,e,h,on)
+ require("winter.wardrobe").refreshIo(h)
+ local now=X.now() local dt=math.min(.3,now-(m.clock or now)) m.clock=now
+ local tether=h:FindAbilityByName("wisp_tether")
+ local range=tether and tether:GetCastRange(h:GetAbsOrigin(),nil) or 1000
+ if range<=0 then range=1000 end
+ m.links=m.links or {}
+ if X.live(h) and on[1]==1 then
+  R.allies(h,h:GetAbsOrigin(),range,function(u)
+   if u~=h and not u.wcGone and not m.links[u] then
+    m.links[u]=R.line("link",h:GetAbsOrigin(),u:GetAbsOrigin())
+    X.log("TETHER",h,u)
+   end
+  end)
+ end
+ for u,id in pairs(m.links) do
+  if not X.live(h) or not X.live(u) or u.wcGone or on[1]==0 or (u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()>range then unlink(m,u)
+  else
+   ParticleManager:SetParticleControl(id,0,h:GetAbsOrigin()+Vector(0,0,85))
+   ParticleManager:SetParticleControl(id,1,u:GetAbsOrigin()+Vector(0,0,85))
+  end
+ end
+ if not X.live(h) then
+  m.heat=0 m.hot=false
+  local a=h:FindAbilityByName("wc_charge")
+  if a and a:GetToggleState() then a:ToggleAbility() end
+  return
+ end
+ local b=h:FindModifierByName("modifier_wc_charge") or R.buff(h,h,"charge",-1,h:FindAbilityByName("wisp_tether"))
+ b.m=m
+ if not b.hp then b.hp=h:GetMaxHealth() b.mp=h:GetMaxMana() end
+ m.heat=on[3]==1 and math.max(0,(m.heat or 0)+dt*(m.hot and C.rise or -C.fall)) or 0
+ if math.floor(m.heat)~=b:GetStackCount() then
+  local hp,mp=h:GetHealth()-h:GetMaxHealth(),h:GetMana()-h:GetMaxMana()
+  b.adjust=true b:SetStackCount(math.floor(m.heat)) h:CalculateStatBonus(true)
+  h:SetHealth(math.max(1,hp+h:GetMaxHealth())) h:SetMana(math.max(0,mp+h:GetMaxMana())) b.adjust=nil
+ end
+ if m.heat>=C.limit then
+  m.heat=0 m.hot=false
+  local a=h:FindAbilityByName("wc_charge")
+  X.pop("nuke",h:GetAbsOrigin(),C.blastRange)
+  X.area(h,a,h:GetAbsOrigin(),C.blastRange,C.blast)
+  for v in pairs(m.links or {}) do X.hurt(h,a,v,C.blast) end
+  R.allies(h,h:GetAbsOrigin(),1400,function(v) if v~=h and not (m.links or {})[v] and v:HasModifier("modifier_wisp_tether_haste") then X.hurt(h,a,v,C.blast) end end)
+  h:ForceKill(false)
+ end
+end
+function I.status(m)
+ local n=math.min(10,math.floor((m.heat or 0)/10))
+ return "Перегрузка "..string.rep("■",n)..string.rep("□",10-n).." "..math.floor(m.heat or 0).."%"
+end
+local fire=R.mod("flightfire",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE})
+function fire:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()*C.haste end
+function fire:GetModifierSpellAmplify_Percentage() return self:GetStackCount()*C.amp end
+local function ignite(m,p,r)
+ for _,b in ipairs(m.oil or {}) do
+  if not b.fire and (p-b.p):Length2D()<=r+b.r then
+   b.fire=true b.fx=X.particle("oilFire",b.p,b.r)
+   for i=1,6 do
+    local ang=i*math.pi/3
+    table.insert(b.flames,X.particle("oilFire",GetGroundPosition(b.p+Vector(math.cos(ang),math.sin(ang),0)*b.r*.58,m.h),b.r*.4))
+   end
+   ignite(m,b.p,b.r)
+  end
+ end
+end
+R.skill("fire","batrider_firefly",function(m,a,o,h)
+ m.flying=a:GetToggleState()
+ if m.flying then
+  o:OnSpellStart()
+  local b=h:FindModifierByName("modifier_batrider_firefly")
+  if b then b:SetDuration(-1,true) end
+  R.buff(h,h,"flightfire",-1,a) m.costAt=X.now()+1
+ else
+  h:RemoveModifierByName("modifier_wc_flightfire")
+  h:RemoveModifierByName("modifier_batrider_firefly")
+ end
+end,"toggle")
+function F.sync(m,e,h,on) R.swap(m,"fire",on[3]==1) end
+local function explode(m,h,a,p)
+ local r=a:GetSpecialValueFor("explosion_radius")
+ X.pop("blastBat",p,r) ignite(m,p,r)
+ EmitSoundOnLocationWithCaster(p,"Hero_Batrider.Flamebreak.Impact",h)
+ R.foes(h,p,r,function(v)
+  local pos=v:GetAbsOrigin()
+  local dir=pos-p dir.z=0
+  if dir:Length2D()<1 then dir=h:GetForwardVector() end
+  X.hurt(h,a,v,a:GetSpecialValueFor("damage_impact"))
+  if X.live(v) then
+   local life=a:GetSpecialValueFor("damage_duration")
+   local dps=a:GetSpecialValueFor("damage_per_second")
+   local fire=X.particle("fire5",nil,nil,v)
+   local ticks=0
+   X.timer(h,1,function()
+    if not X.live(v) then return end
+    X.hurt(h,a,v,dps) ticks=ticks+1
+    if ticks<life then return 1 end
+   end,function() X.cut(fire) end)
+   local q=X.safe(v,pos,pos+dir:Normalized()*a:GetSpecialValueFor("knockback_distance"))
+   X.arc(h,a,v,q,a:GetSpecialValueFor("knockback_duration"),a:GetSpecialValueFor("knockback_height"),function() end)
+  end
+ end)
+ if m.on[2]==1 then F.children(m,h,a,p) end
+end
+local function fling(m,h,a,u,d)
+ local p=u:GetAbsOrigin()
+ X.arc(h,a,u,X.safe(u,p,p+d*C.throw),.68,260,function(pos)
+  local spell=h:FindAbilityByName("batrider_flamebreak")
+  if spell and spell:GetLevel()>0 then explode(m,h,spell,pos) end
+ end)
+end
+function F.cast(m,e,h,on)
+ if e.unit~=h then return end
+ local a=e.ability local k=a:GetAbilityName() local p=GetGroundPosition(a:GetCursorPosition(),h)
+ if k=="batrider_sticky_napalm" and on[1]==1 then
+  m.oil=m.oil or {}
+  local b={r=R.val(a,"radius",375),p=p,a=a,finish=X.now()+C.puddle,epoch=X.epoch}
+  b.flames={}
+  table.insert(m.oil,b)
+  X.timer(h,C.puddle,function() end,function()
+   b.dead=true X.remove(b.pool) X.cut(b.ring) X.cut(b.fx)
+   for _,fx in ipairs(b.flames) do X.cut(fx) end
+  end)
+  b.pool=X.prop("pool",p+Vector(0,0,4),1)
+  X.log("OIL_POOL",h,nil,p,b.r,C.puddle,X.valid(b.pool))
+  if X.valid(b.pool) then
+   local span=b.pool:GetBoundingMaxs()-b.pool:GetBoundingMins()
+   b.pool:SetModelScale(math.min(12,2*b.r/math.max(1,span.x,span.y)))
+   b.pool:SetRenderColor(48,24,10)
+  end
+  b.ring=X.particle("ring",p,b.r) X.pop("oil",p,b.r)
+  b.smoke=X.particle("oilSmoke",p,b.r)
+  X.timer(h,0,function()
+   if b.dead or b.fire or X.now()>=b.finish then return end
+   for i=0,6 do
+    local ang=i*math.pi/3
+    X.pop("oilSpot",p+Vector(math.cos(ang),math.sin(ang),0)*(i==6 and 0 or b.r*.59),b.r*.38)
+   end
+   return .8
+  end,function() X.cut(b.smoke) end)
+  for _,v in ipairs(m.oil) do if v.fire then ignite(m,v.p,v.r) end end
+
+ elseif k=="batrider_flamebreak" then
+  X.timer(h,(p-h:GetAbsOrigin()):Length2D()/R.val(a,"speed",1200),function()
+   ignite(m,p,R.val(a,"explosion_radius",400))
+   if on[2]==1 then F.children(m,h,a,p) end
+  end)
+ elseif k=="batrider_flaming_lasso" and on[4]==1 then
+  F.spin(m,h,a,e.target or a:GetCursorTarget())
+ end
+end
+function F.children(m,h,a,p)
+   for i=1,C.children do
+    local ang=math.pi*2*i/C.children
+    local dir=Vector(math.cos(ang),math.sin(ang),0)
+    local q=GetGroundPosition(p+dir*C.scatter,h)
+    local bottle=X.prop("molotov",p+Vector(0,0,85),1.6)
+    X.log("FLAME_CHILD",h,nil,i,p,q,X.valid(bottle))
+    local fx=X.particle("pitchTrail",p)
+    local fire=X.particle("oilFire",p,60)
+    local marker=X.particle("ring",q,220)
+    local t=X.now()
+    X.timer(h,0,function()
+     local f=math.min(1,(X.now()-t)/.78)
+     local at=p+(q-p)*f+Vector(0,0,85*(1-f)+1120*f*(1-f))
+     if X.valid(bottle) then bottle:SetAbsOrigin(at) bottle:SetAngles(f*540,VectorToAngles(dir).y,0) end
+     ParticleManager:SetParticleControl(fx,0,at)
+     ParticleManager:SetParticleControl(fire,0,at)
+     if f<1 then return .025 end
+     X.pop("blastBat",q,220) ignite(m,q,220)
+     EmitSoundOnLocationWithCaster(q,"Hero_Batrider.Flamebreak.Impact",h)
+     X.log("FLAME_LAND",h,nil,i,q)
+     R.foes(h,q,220,function(v)
+      X.hurt(h,a,v,R.val(a,"damage_impact",120)*.6)
+      X.arc(h,a,v,X.safe(v,v:GetAbsOrigin(),v:GetAbsOrigin()+dir*180),.3,60,function() end)
+     end)
+    end,function() X.cut(fx) X.cut(fire) X.cut(marker) X.remove(bottle) end)
+   end
+end
+function F.spin(m,h,a,u)
+  if not X.live(u) or u.boss then return end
+  local t=X.now() local delta=u:GetAbsOrigin()-h:GetAbsOrigin()
+  local leash=R.line("ropeBat",h:GetAbsOrigin(),u:GetAbsOrigin())
+  local initial=math.atan2(delta.y,delta.x) local ang=initial local hits={} local extended=false
+  X.timer(h,.04,function()
+   if not X.live(h) or not X.live(u) then return end
+   if not u:HasModifier("modifier_batrider_flaming_lasso") then
+    if X.now()-t>.15 then fling(m,h,a,u,Vector(-math.sin(ang),math.cos(ang),0)) end
+    return
+   end
+   if not extended then u:FindModifierByName("modifier_batrider_flaming_lasso"):SetDuration(7.5,true) extended=true end
+   local dt=X.now()-t
+   ang=initial+C.spin*(dt+.095*dt*dt)
+   ParticleManager:SetParticleControl(leash,0,h:GetAbsOrigin()+Vector(0,0,100))
+   ParticleManager:SetParticleControl(leash,1,u:GetAbsOrigin()+Vector(0,0,80))
+   local p=h:GetAbsOrigin()+Vector(math.cos(ang),math.sin(ang),0)*(math.min(delta:Length2D(),140)+C.rope*(1-math.exp(-dt*.47)))
+   u:SetAbsOrigin(GetGroundPosition(p,u))
+   R.foes(h,p,130,function(v)
+    if v~=u and (hits[v] or -1)<X.now() then X.hurt(h,a,v,120) hits[v]=X.now()+.6 end
+   end)
+   return .025
+  end,function() X.cut(leash) end)
+end
+function F.tick(m,e,h,on)
+ if not h:IsAlive() then
+  m.flying=false
+  local a=h:FindAbilityByName("wc_fire")
+  if a and a:GetToggleState() then a:ToggleAbility() end
+ end
+ if m.flying and X.now()>=m.costAt then
+  m.costAt=X.now()+1
+  local b=h:FindModifierByName("modifier_wc_flightfire")
+  if b then b:IncrementStackCount() end
+  ApplyDamage({victim=h,attacker=h,ability=h:FindAbilityByName("wc_fire"),damage=h:GetMaxHealth()*C.cost,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION})
+ end
+ if not m.oil or (m.oilAt or -1)>X.now() then return end
+ m.oilAt=X.now()+C.oilTick
+ local targets={}
+ for i=#m.oil,1,-1 do
+  local b=m.oil[i]
+  if b.dead or b.epoch~=X.epoch or b.finish<=X.now() then table.remove(m.oil,i) end
+ end
+ if h:HasModifier("modifier_batrider_firefly") then ignite(m,h:GetAbsOrigin(),100) end
+ for _,b in ipairs(m.oil) do
+  if b.fire then R.flash(h,"fire5",b.p,b.p+Vector(0,0,45)) end
+  R.foes(h,b.p,b.r,function(u) if not targets[u] or b.fire then targets[u]=b end end)
+ end
+ for v,b in pairs(targets) do
+  local key="modifier_batrider_sticky_napalm"
+  local old=v:GetModifierStackCount(key,h)
+  local mod=v:AddNewModifier(h,b.a,key,{duration=R.val(b.a,"duration",6)})
+  if mod then mod:SetStackCount(math.min(10,old+1)) end
+  if b.fire then X.hurt(h,b.a,v,C.burn*C.oilTick) end
+ end
+end
+end

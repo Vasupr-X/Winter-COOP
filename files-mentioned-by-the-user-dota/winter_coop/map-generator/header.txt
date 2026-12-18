@@ -1,0 +1,37 @@
+<!-- dmx encoding keyvalues2 4 format vmap 41 -->
+"CMapRootElement"
+{
+	"id" "elementid" "2d7e8390-8c78-4011-ab44-99ce91ba4e85"
+	"isprefab" "bool" "0"
+	"editorbuild" "int" "6957"
+	"editorversion" "int" "400"
+	"showgrid" "bool" "1"
+	"snaprotationangle" "int" "15"
+	"gridspacing" "float" "64"
+	"show3dgrid" "bool" "1"
+	"defaultcamera" "CStoredCamera"
+	{
+		"id" "elementid" "347f5284-a5ef-4af0-85bc-55e990633455"
+		"position" "vector3" "-472.2153320312 -491.2788391113 359.8273010254"
+		"lookat" "vector3" "-471.6690368652 -490.5157165527 359.4820251465"
+	}
+
+	"3dcameras" "CStoredCameras"
+	{
+		"id" "elementid" "a95fda20-08dd-4885-8d73-0003fbac79f3"
+		"activecamera" "int" "-1"
+		"cameras" "element_array" 
+		[
+		]
+	}
+
+	"world" "CMapWorld"
+	{
+		"id" "elementid" "35b2104b-8212-4698-9794-1e5ea40c9034"
+		"origin" "vector3" "0 0 0"
+		"angles" "qangle" "0 0 0"
+		"scales" "vector3" "1 1 1"
+		"nodeID" "int" "1"
+		"referenceID" "uint64" "0x0"
+		"children" "element_array" 
+		[

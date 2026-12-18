@@ -1,0 +1,150 @@
+return function(R)
+local X,C=R.X,R.config.chen
+local M={} R.modules.chen=M
+local range=R.mod("flock",{MODIFIER_PROPERTY_ATTACK_RANGE_BONUS})
+function range:GetModifierAttackRangeBonus() return self:GetStackCount() end
+local vet=R.mod("vet",{MODIFIER_PROPERTY_HEALTH_BONUS,MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE,MODIFIER_PROPERTY_MODEL_SCALE})
+function vet:GetModifierHealthBonus() return self:GetStackCount()*C.hp end
+function vet:GetModifierBaseAttack_BonusDamage() return self:GetStackCount()*C.damage end
+function vet:GetModifierModelScale() return math.min(60,self:GetStackCount()*C.size) end
+local shield=R.mod("excess",{MODIFIER_PROPERTY_INCOMING_DAMAGE_CONSTANT})
+function shield:GetModifierIncomingDamageConstant(e)
+ local n=self:GetStackCount()
+ if not IsServer() then return n end
+ local stop=math.min(n,e.damage)
+ self:SetStackCount(math.floor(n-stop))
+ if self:GetStackCount()==0 then self:Destroy() end
+ return -stop
+end
+local aura=R.mod("favor",{MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS})
+function aura:GetModifierPhysicalArmorBonus() return self:GetStackCount() end
+local function heal(m,v,n,a,already)
+ if not X.live(v) then return end
+ local excess=math.max(0,n+v:GetHealth()-v:GetMaxHealth())
+ if not already then v:Heal(n,a) end
+ if m.on[4]==1 and excess>0 then
+  local b=v:FindModifierByName("modifier_wc_excess") or R.buff(m.h,v,"excess",-1,a)
+  b:SetStackCount(math.floor(math.min(v:GetMaxHealth()*C.barrier,b:GetStackCount()+excess*C.convert)))
+ end
+end
+local function pen(m,v,from)
+ local h=m.h local a=h:FindAbilityByName("chen_penitence")
+ local p=v:GetAbsOrigin()
+ local fx=X.particle("pen7",from) local last=X.now()
+ X.timer(h,0,function()
+  if X.live(v) then p=v:GetAbsOrigin() end
+  local now=X.now() local d=p-from local step=(now-last)*R.val(a,"speed",1200) last=now
+  if d:Length2D()>step+12 then
+   from=from+d:Normalized()*step
+   ParticleManager:SetParticleControl(fx,0,from+Vector(0,0,85)) return .02
+  end
+  X.pop("penhit",p,C.area)
+  local n=C.power*a:GetLevel()
+  for _,u in ipairs(X.all(h,p,C.area,true)) do
+   if u.winterFoe then
+    u:AddNewModifier(h,a,"modifier_chen_penitence",{duration=R.val(a,"duration",6)})
+    X.hurt(h,a,u,n)
+   elseif u:GetTeamNumber()==h:GetTeamNumber() then heal(m,u,n,a) end
+  end
+ end,function() X.cut(fx) end)
+end
+R.skill("pen","chen_penitence",function(m,a,o,h,u) pen(m,u,h:GetAbsOrigin()) end)
+local function count(m)
+ local n=0 for u in pairs(m.flock or {}) do if X.live(u) then n=n+1 end end return n
+end
+local tame=R.skill("tame","chen_holy_persuasion",function(m,a,o,h,u)
+ if not X.ordinary(u) or count(m)>=(m.on[2]==1 and C.max or C.base) then a:EndCooldown() h:GiveMana(a:GetManaCost(a:GetLevel()-1)) return end
+ u:Stop() u:SetTeam(h:GetTeamNumber()) u:SetIdleAcquire(false)
+ u.winterFoe=nil u.wcTamed=h
+ for _,list in ipairs({m.arena.foes,m.arena.units}) do for i=#list,1,-1 do if list[i]==u then table.remove(list,i) end end end
+ m.flock=m.flock or {} m.flock[u]=0
+ X.pop("penhit",u:GetAbsOrigin(),120) X.log("TAME",h,u,count(m))
+end)
+function tame:CastFilterResultTarget(u)
+ if IsServer() and (not X.ordinary(u) or u.wcTamed) then return UF_FAIL_CUSTOM end
+ return UF_SUCCESS
+end
+function tame:GetCustomCastErrorTarget() return "Нужен обычный противник" end
+R.skill("favor","chen_divine_favor",function(m,a,o,h,u)
+ m.bless=u m.favorEnd=X.now()+R.val(o,"duration",8)
+ X.pop("healJ",nil,nil,u)
+end,true)
+function M.sync(m,e,h,on)
+ for _,k in ipairs({"pen","tame","favor"}) do R.swap(m,k,true) end
+ local o=h:FindAbilityByName("chen_zealot")
+ if o and o:IsActivated() then o:SetActivated(false) h:RemoveModifierByName("modifier_chen_zealot_aura") end
+ h:RemoveModifierByName("modifier_chen_divine_favor_aura")
+end
+function M.death(m,e,h,on)
+ local u=e.unit
+ if not m.flock then return end
+ if m.flock[u] then
+  m.flock[u]=nil
+  if on[1]==1 then
+   local p=u:GetAbsOrigin()
+   for _,v in ipairs(X.all(h,p,C.reach)) do if v.winterFoe then pen(m,v,p) break end end
+  end
+ elseif e.attacker and m.flock[e.attacker] and u.winterFoe and not u.wcPractice and on[2]==1 then
+  local v=e.attacker m.flock[v]=m.flock[v]+1
+  X.log("VETERAN",h,v,m.flock[v])
+ end
+end
+function M.hurt(m,e,h,on)
+ if on[3]==1 and X.live(m.bless) and e.unit.winterFoe and (e.attacker==h or (m.flock and m.flock[e.attacker])) then
+  heal(m,m.bless,e.damage*C.link,h:FindAbilityByName("chen_divine_favor"))
+ end
+end
+function M.cast(m,e,h,on)
+ local a=e.ability
+ if e.unit==h and a:GetAbilityName()=="chen_hand_of_god" and on[4]==1 then
+  R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
+   heal(m,v,a:GetSpecialValueFor("heal_amount"),a,true)
+  end)
+ end
+end
+function M.tick(m,e,h,on)
+ local p=h:GetAbsOrigin() local t=X.now() local n=0 local i=0
+ local a=h:FindAbilityByName("chen_divine_favor")
+ local pulse=t>=(m.pulse or -1)
+ if pulse then m.pulse=t+1 end
+ for u,kills in pairs(m.flock or {}) do
+  if not X.live(u) then m.flock[u]=nil
+  else
+   i=i+1
+   local size=math.floor(kills/C.threshold)
+   if size>0 and on[2]==1 then
+    local b=u:FindModifierByName("modifier_wc_vet") or R.buff(h,u,"vet",-1)
+    if b:GetStackCount()~=size then b:SetStackCount(size) end
+   elseif on[2]==0 then u:RemoveModifierByName("modifier_wc_vet") end
+   local d=(u:GetAbsOrigin()-p):Length2D()
+   if d<=C.aura then n=n+C.creep end
+   if not u:IsStunned() then
+    local target
+    if d<C.reach then for _,v in ipairs(X.all(h,p,C.reach)) do if v.winterFoe and not v.wcPractice then target=v break end end end
+    if target then if u:GetAttackTarget()~=target then u:MoveToTargetToAttack(target) end
+    else
+     local q=p+Vector(math.cos(i*2.4),math.sin(i*2.4),0)*225
+     if (u:GetAbsOrigin()-q):Length2D()>85 then u:MoveToPosition(q) end
+    end
+   end
+  end
+ end
+ if not h:IsAlive() then return end
+ for _,u in ipairs(X.all(h,p,math.max(C.aura,R.val(a,"aura_radius",1200)),true)) do
+  if u:GetTeamNumber()==h:GetTeamNumber() then
+   local d=(u:GetAbsOrigin()-p):Length2D()
+   if u~=h and u:IsRealHero() and not u:IsIllusion() and d<=C.aura then n=n+C.hero end
+   if d<=R.val(a,"aura_radius",1200) then
+    local mult=(on[3]==0 and u==m.bless and t<m.favorEnd) and C.favor or 1
+    R.buff(h,u,"favor",.45,a):SetStackCount(R.val(a,"armor",3)*mult)
+    if pulse then heal(m,u,R.val(a,"heal_rate",6)*mult,a) end
+   end
+  end
+ end
+ R.buff(h,h,"flock",.5):SetStackCount(n)
+end
+function M.cleanup(m)
+ for u in pairs(m.flock or {}) do X.remove(u) end
+end
+function M.status(m) return "Паства  "..count(m).."  •  Дальность +"..m.h:GetModifierStackCount("modifier_wc_flock",m.h) end
+end

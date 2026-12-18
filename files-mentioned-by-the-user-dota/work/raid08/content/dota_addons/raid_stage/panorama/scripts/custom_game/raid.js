@@ -1,0 +1,80 @@
+(function () {
+    "use strict";
+    var state, pending = false, ticket = 0;
+    var descriptions = {
+        item_boots:"Скорость передвижения", item_chainmail:"Броня", item_blades_of_attack:"Урон с руки",
+        item_ogre_axe:"Сила", item_staff_of_wizardry:"Интеллект", item_morbid_mask:"Вампиризм от атак",
+        item_platemail:"Броня", item_hyperstone:"Скорость атаки", item_point_booster:"Здоровье и мана"
+    };
+    function click(panel, fn) { panel.SetPanelEvent("onactivate", fn); }
+    function make(parent,type,cls) {
+        var el = $.CreatePanel(type,parent,"");
+        el.AddClass(cls);
+        return el;
+    }
+    function label(parent,cls,text) { make(parent,"Label",cls).text = text; }
+    function sync() { GameEvents.SendCustomGameEventToServer("raid_action",{action:"sync"}); }
+    function send(action,slot,rev) {
+        if (pending || state.rev !== rev) return;
+        pending = true;
+        var id = ++ticket;
+        $("#Notice").text = "Ждём ответа…";
+        GameEvents.SendCustomGameEventToServer("raid_action",{action:action,slot:slot,rev:rev});
+        $.Schedule(2,function () {
+            if (pending && ticket === id) { pending = false; sync(); }
+        });
+    }
+    function card(s,i,shop) {
+        var c = make($("#Cards"),"Panel","Card");
+        var icon = s["icon"+i], price = s["price"+i], bought = !!s["owned"+i];
+        label(c,"Tag",shop ? "ТОВАР  0"+i : "ДАР  0"+i);
+        var img = make(c,shop ? "DOTAItemImage" : "DOTAAbilityImage","Icon");
+        if (shop) {
+            img.AddClass("Goods");
+            img.itemname = icon;
+            img.SetPanelEvent("onmouseover",function () { $.DispatchEvent("DOTAShowAbilityTooltip",img,icon); });
+            img.SetPanelEvent("onmouseout",function () { $.DispatchEvent("DOTAHideAbilityTooltip",img); });
+        } else img.abilityname = icon;
+        label(c,"Name",s["title"+i]);
+        label(c,"Desc",shop ? descriptions[icon] : s["desc"+i]);
+        var b = make(c,"Button","Pick");
+        var poor = shop && price > s.gold;
+        b.enabled = !poor && !bought;
+        label(b,"Action",!shop ? "Выбрать" : bought ? "Уже куплено" :
+            poor ? "Не хватает "+(price-s.gold)+"  •  "+price : "Купить  •  "+price+" зол.");
+        click(b,function () { send(shop ? "buy" : "choose",i,s.rev); });
+    }
+    function show(on) {
+        $("#Shade").visible = on;
+        $("#Resume").visible = !on && (state.mode==="choose" || state.mode==="shop");
+    }
+    function render(s) {
+        if (state && s.rev < state.rev) return;
+        pending = false;
+        state = s;
+        var shop = s.mode==="shop", choose = s.mode==="choose";
+        $("#Track").visible = true;
+        $("#Progress").text = "РЕЙД   "+s.room+" / 4    •    ЖИЗНИ  "+s.lives;
+        var hints = {wizard:"Подойди к Shitty Wizard",exit:"Подойди к лавочнику  •  "+s.gold+" зол.",
+            choose:"Выбери дар волшебника",shop:"Лавка  •  "+s.gold+" зол.",won:"Огр побеждён",lost:"Жизни закончились"};
+        $("#Task").text = hints[s.mode] || s.objective;
+        $("#ReturnText").text = shop ? "Открыть лавку" : "Вернуться к дарам";
+        show((shop || choose) && (!!s.open || $("#Shade").visible));
+        $("#Cards").RemoveAndDeleteChildren();
+        if (!shop && !choose) return;
+        $("#Kicker").text = shop ? "КОМНАТА  "+s.room+"  ПРОЙДЕНА" : "SHITTY WIZARD";
+        $("#Heading").text = shop ? "Лавка" : "Дар волшебника";
+        $("#Detail").text = shop ? "В кошельке  •  "+s.gold+" зол." :
+            s.count===1 ? "Подтверди дар, чтобы начать бой" : "Выбери одно улучшение до конца рейда";
+        for (var i=1;i<=s.count;i++) card(s,i,shop);
+        $("#Next").visible = shop;
+        $("#NextText").text = s.room===3 ? "К огру  →" : "В следующую комнату  →";
+        $("#Notice").text = s.message || (shop ? "Дальше  •  "+s.nextRoom.split(" • ")[0] : "После выбора начнётся бой");
+    }
+    $("#Track").visible = false;
+    click($("#Close"),function () { show(false); });
+    click($("#Resume"),function () { show(true); });
+    click($("#Next"),function () { send("next",0,state.rev); });
+    GameEvents.Subscribe("raid_state",render);
+    sync();
+})();

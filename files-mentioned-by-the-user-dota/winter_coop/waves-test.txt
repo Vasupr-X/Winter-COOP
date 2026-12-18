@@ -1,0 +1,111 @@
+12/16 21:42:46 [VScript] [Winter] four gift logic checks passed
+12/16 21:42:46 [VScript] [Winter] personal life and trial tests passed
+12/16 21:42:46 [VScript] [Winter] state 2
+12/16 21:43:16 [VScript] [Winter] state 4
+12/16 21:43:16 [VScript] [Winter] state 5
+12/16 21:43:16 [VScript] [Winter] state 6
+12/16 21:43:16 [VScript] [Winter] state 7
+12/16 21:43:16 [VScript] [Winter] state 8
+12/16 21:43:16 [VScript] [Winter] state 10
+12/16 21:43:17 [VScript] [Winter] centre 0 0 128
+12/16 21:43:17 [VScript] [Winter] nav Vector 0000000000165688 [0.000000 -5350.000000 -97.000000] path=true
+12/16 21:43:17 [VScript] [Winter] nav Vector 0000000000165880 [140.000000 -4408.000000 15.000000] path=true
+12/16 21:43:17 [VScript] [Winter] nav Vector 0000000000165A78 [0.000000 -3500.000000 4.000000] path=true
+12/16 21:43:17 [VScript] [Winter] nav Vector 0000000000165C68 [0.000000 5120.000000 26.000000] path=true
+12/16 21:43:17 [VScript] [Winter] nav Vector 0000000000165E58 [-4800.000000 0.000000 -1.000000] path=true
+12/16 21:43:17 [VScript] [Winter] nav Vector 0000000000166050 [4800.000000 0.000000 -1.000000] path=true
+12/16 21:43:17 [VScript] [Winter] nav Vector 0000000000166240 [0.000000 -1200.000000 77.500000] path=true
+12/16 21:43:17 [VScript] [Winter] nav Vector 0000000000166438 [0.000000 0.000000 128.000000] path=true
+12/16 21:43:17 [VScript] [WC] outfit sven 6
+12/16 21:43:17 [VScript] [Winter] gifts sven
+12/16 21:43:17 [VScript] [Winter] joined 0 npc_dota_hero_sven
+12/16 21:43:19 [VScript] [Winter] effect sven 2
+12/16 21:43:20 [VScript] [WC] wave target=500 distance=140 dt=0.13333129882813 hpLost=141
+12/16 21:43:20 [VScript] [WC] wave target=501 distance=380 dt=0.39999771118164 hpLost=141
+12/16 21:43:20 [VScript] [WC] wave target=487 distance=620 dt=0.63333129882813 hpLost=141
+12/16 21:43:20 [VScript] [WC] wave target=488 distance=860 dt=0.89999771118164 hpLost=141
+12/16 21:43:23 [VScript] [WC] wave target=500 distance=140 dt=0.13333511352539 hpLost=141
+12/16 21:43:23 [VScript] [WC] wave target=501 distance=380 dt=0.40000152587891 hpLost=141
+12/16 21:43:23 [VScript] [WC] wave target=487 distance=620 dt=0.63333511352539 hpLost=141
+12/16 21:43:24 [VScript] [WC] wave target=488 distance=860 dt=0.90000152587891 hpLost=141
+12/16 21:43:26 [VScript] [WC] wave 0 scheduled 11
+12/16 21:43:28 [VScript] [WC] wave 3 scheduled 1
+12/16 21:43:28 [VScript] [WC] vhoul 489 passive 1
+12/16 21:43:28 [VScript] [WC] vhoul 492 passive 1
+12/16 21:43:29 [VScript] [WC] vhoul 504 passive 1
+12/16 21:43:29 [VScript] [WC] vhoul 508 passive 1
+12/16 21:43:30 [VScript] [WC] outfit blood 7
+12/16 21:43:30 [VScript] [WC] cast blood
+12/16 21:43:34 [VScript] [WC] wave target=491 distance=181 dt=0.16666412353516 hpLost=141
+12/16 21:43:34 [VScript] [WC] wave target=507 distance=354 dt=0.36666488647461 hpLost=141
+12/16 21:43:35 [VScript] [WC] wave target=359 distance=626 dt=0.66666412353516 hpLost=141
+12/16 21:43:37 [VScript] [WC] wave target=506 distance=90 dt=0.066665649414063 hpLost=97
+12/16 21:43:38 [VScript] [WC] wave target=510 distance=175 dt=0.16666793823242 hpLost=65
+12/16 21:43:38 [VScript] [WC] wave target=503 distance=168 dt=0.16666793823242 hpLost=141
+12/16 21:43:38 [VScript] [WC] wave 1 scheduled 5
+12/16 21:43:38 [VScript] [WC] wave target=504 distance=505 dt=0.53333282470703 hpLost=97
+12/16 21:43:40 [VScript] [WC] vhoul 369 passive 1
+12/16 21:43:40 [VScript] [WC] vhoul 372 passive 1
+12/16 21:43:41 [VScript] [WC] wave target=494 distance=11 dt=0.033332824707031 hpLost=113
+12/16 21:43:41 [VScript] [WC] wave target=359 distance=175 dt=0.16666793823242 hpLost=113
+12/16 21:43:42 [VScript] [WC] cast blood
+12/16 21:43:44 [VScript] [WC] wave target=494 distance=11 dt=0.033332824707031 hpLost=113
+12/16 21:43:44 [VScript] [WC] wave target=359 distance=175 dt=0.16666412353516 hpLost=113
+12/16 21:43:45 [VScript] [WC] wave target=371 distance=476 dt=0.5 hpLost=113
+12/16 21:43:47 [VScript] [WC] wave target=494 distance=11 dt=0.033332824707031 hpLost=113
+12/16 21:43:48 [VScript] [WC] wave target=359 distance=175 dt=0.16666793823242 hpLost=113
+12/16 21:43:49 [VScript] [WC] wave 2 scheduled 5
+12/16 21:43:53 [VScript] [WC] wave 0 scheduled 11
+12/16 21:43:55 [VScript] [WC] wave 3 scheduled 1
+12/16 21:43:57 [VScript] [WC] outfit prophet 5
+12/16 21:43:58 [VScript] [WC] cast prophet
+12/16 21:44:01 [VScript] [WC] wave target=396 distance=89 dt=0.066665649414063 hpLost=141
+12/16 21:44:01 [VScript] [WC] wave target=404 distance=175 dt=0.16667175292969 hpLost=141
+12/16 21:44:01 [VScript] [WC] wave target=397 distance=160 dt=0.16667175292969 hpLost=141
+12/16 21:44:02 [VScript] [WC] wave target=394 distance=628 dt=0.63333129882813 hpLost=141
+12/16 21:44:05 [VScript] [WC] wave 1 scheduled 5
+12/16 21:44:05 [VScript] [WC] wave target=398 distance=112 dt=0.099998474121094 hpLost=141
+12/16 21:44:05 [VScript] [WC] wave target=395 distance=177 dt=0.16667175292969 hpLost=141
+12/16 21:44:05 [VScript] [WC] wave target=400 distance=165 dt=0.16667175292969 hpLost=60
+12/16 21:44:05 [VScript] [WC] wave target=399 distance=232 dt=0.23333740234375 hpLost=60
+12/16 21:44:09 [VScript] [WC] wave target=402 distance=22 dt=0.033332824707031 hpLost=141
+12/16 21:44:09 [VScript] [WC] wave target=405 distance=86 dt=0.066665649414063 hpLost=141
+12/16 21:44:09 [VScript] [WC] wave target=401 distance=139 dt=0.13333129882813 hpLost=141
+12/16 21:44:09 [VScript] [WC] wave target=403 distance=164 dt=0.16666412353516 hpLost=141
+12/16 21:44:12 [VScript] [WC] wave target=385 distance=0 dt=0.033332824707031 hpLost=141
+12/16 21:44:12 [VScript] [WC] wave target=394 distance=72 dt=0.066665649414063 hpLost=141
+12/16 21:44:12 [VScript] [WC] wave target=401 distance=102 dt=0.099998474121094 hpLost=44
+12/16 21:44:16 [VScript] [WC] wave target=385 distance=178 dt=0.16667175292969 hpLost=136
+12/16 21:44:16 [VScript] [WC] wave target=394 distance=166 dt=0.16667175292969 hpLost=141
+12/16 21:44:16 [VScript] [WC] wave 2 scheduled 5
+12/16 21:44:17 [VScript] [Winter] won
+12/16 21:46:33 [VScript] [Winter] four gift logic checks passed
+12/16 21:46:33 [VScript] [Winter] personal life and trial tests passed
+12/16 21:46:33 [VScript] [Winter] state 2
+12/16 21:47:03 [VScript] [Winter] state 4
+12/16 21:47:03 [VScript] [Winter] state 5
+12/16 21:47:03 [VScript] [Winter] state 6
+12/16 21:47:03 [VScript] [Winter] state 7
+12/16 21:47:03 [VScript] [Winter] state 8
+12/16 21:47:03 [VScript] [Winter] state 10
+12/16 21:47:03 [VScript] [Winter] centre 0 0 128
+12/16 21:47:03 [VScript] [Winter] nav Vector 000000000016B010 [0.000000 -5350.000000 -97.000000] path=true
+12/16 21:47:03 [VScript] [Winter] nav Vector 000000000016B208 [140.000000 -4408.000000 15.000000] path=true
+12/16 21:47:03 [VScript] [Winter] nav Vector 000000000016B400 [0.000000 -3500.000000 4.000000] path=true
+12/16 21:47:03 [VScript] [Winter] nav Vector 000000000016B5F0 [0.000000 5120.000000 26.000000] path=true
+12/16 21:47:03 [VScript] [Winter] nav Vector 000000000016B7E0 [-4800.000000 0.000000 -1.000000] path=true
+12/16 21:47:03 [VScript] [Winter] nav Vector 000000000016B9D8 [4800.000000 0.000000 -1.000000] path=true
+12/16 21:47:03 [VScript] [Winter] nav Vector 000000000016BBC8 [0.000000 -1200.000000 77.500000] path=true
+12/16 21:47:03 [VScript] [Winter] nav Vector 000000000016BDC0 [0.000000 0.000000 128.000000] path=true
+12/16 21:47:04 [VScript] [WC] outfit bounty_hunter 6
+12/16 21:47:04 [VScript] [Winter] gifts bounty_hunter
+12/16 21:47:04 [VScript] [Winter] joined 0 npc_dota_hero_bounty_hunter
+12/16 21:47:05 [VScript] [WC] wave 0 scheduled 0
+12/16 21:47:05 [VScript] [WC] wave 3 scheduled 1
+12/16 21:47:07 [VScript] [WC] outfit prophet 5
+12/16 21:47:08 [VScript] [WC] cast prophet
+12/16 21:47:29 [VScript] [WC] cast prophet
+12/16 21:47:42 [VScript] [WC] cast prophet
+12/16 21:47:43 [VScript] [Winter] effect bounty_hunter 3
+12/16 21:47:43 [VScript] [Winter] effect bounty_hunter 4
+12/16 21:48:00 [VScript] [Winter] won

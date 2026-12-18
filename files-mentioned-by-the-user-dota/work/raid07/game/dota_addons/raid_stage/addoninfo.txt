@@ -1,0 +1,9 @@
+"AddonInfo"
+{
+ "maps" "arenas/meadow dota"
+ "IsPlayable" "1"
+ "MinimalPrecache" "0"
+ "PenaltiesEnabled" "0"
+ "arenas/meadow" { "MaxPlayers" "1" }
+ "dota" { "MaxPlayers" "1" }
+}

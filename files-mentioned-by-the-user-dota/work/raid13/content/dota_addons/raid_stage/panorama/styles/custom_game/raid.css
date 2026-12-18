@@ -1,0 +1,66 @@
+.RaidRoot, #Shade { width:100%; height:100%; }
+#Shade { background-color:#030912cc; }
+#Track { margin-top:105px; margin-left:24px; width:298px; padding:14px 18px; background-color:#08151fef; border-left:3px solid #d6af67; flow-children:down; }
+Label { color:#e4eced; font-size:19px; font-family:Radiance; }
+#Progress, #Kicker, .Tag { color:#edc489; font-size:16px; font-weight:bold; letter-spacing:2px; }
+#Task { margin-top:6px; width:100%; }
+#Window { align:center center; background-color:gradient(linear,0% 0%,0% 100%,from(#182f3c),to(#08131e)); border:1px solid #cda772; box-shadow:#000000aa 0px 8px 34px 0px; }
+#Body { flow-children:down; padding:36px 44px; }
+#Body > Label, .Card > Label, #Cards, .Icon { horizontal-align:center; text-align:center; }
+#Heading, .Name { font-family:Reaver; font-weight:bold; color:#fff1d2; }
+#Heading { font-size:40px; margin-top:6px; }
+#Detail { color:#bcd3db; margin-top:6px; font-size:21px; }
+#Cards { flow-children:right-wrap; margin-top:26px; }
+.Card { flow-children:down; width:295px; height:344px; margin:0px 7px; padding:19px; background-color:#10212c; border:1px solid #45606b; border-top:3px solid #68c7b5; }
+.Card:hover { background-color:#193442; border-color:#efc687; }
+.Icon { width:78px; height:78px; margin:15px 0px; border:2px solid #ceab73; }
+.Goods { width:108px; }
+.Name { font-size:23px; }
+.Desc { color:#bfd1da; margin-top:8px; width:100%; }
+Button { background-color:gradient(linear,0% 0%,0% 100%,from(#26655f),to(#133f41)); border:1px solid #59978e; height:44px; }
+Button Label { align:center center; font-weight:bold; color:#e9fff8; }
+Button:hover { brightness:1.45; }
+Button:active { brightness:0.85; }
+Button:disabled { saturation:0; brightness:0.58; }
+.Pick { width:100%; vertical-align:bottom; }
+#Notice { margin-top:15px; height:28px; color:#ffda90; }
+#Next { horizontal-align:center; width:340px; border-color:#d6aa63; background-color:#68491f; }
+#Close { horizontal-align:right; width:42px; margin:10px; background-color:#00000000; border:0px; }
+#Close Label { font-size:32px; color:#d5c8ac; }
+#Resume { margin-top:12px; width:100%; }
+.Desc { height:fill-parent-flow(1); font-size:18px; }
+#Controls { horizontal-align:center; flow-children:right; }
+#Refresh { width:280px; margin-right:12px; }
+.Offer { height:249px; padding:12px; margin-bottom:10px; }
+.Offer .Tag { visibility:collapse; }
+.Offer .Goods { margin:2px 0px 8px 0px; width:92px; height:67px; }
+.Offer .Name { font-size:21px; }
+.Offer .Desc { margin-top:5px; }
+
+
+
+#Brief { horizontal-align:center; margin-top:100px; flow-children:down; width:640px; padding:16px;
+ background-color:gradient(linear,0% 0%,100% 0%,from(#06101b00),color-stop(0.23,#06101bea),color-stop(0.77,#06101bea),to(#06101b00)); }
+#Brief Label { horizontal-align:center; text-align:center; }
+#Chapter { color:#7de2c7; font-weight:bold; letter-spacing:3px; font-size:16px; }
+#RoomName { color:#ffe2ae; font-family:Reaver; font-size:34px; font-weight:bold; }
+#Goal { font-size:21px; }
+#Timer { font-size:42px; color:#ffdd85; font-weight:bold; }
+
+#Bonuses { color:#86e5ce; font-size:17px; margin-top:5px; }
+#Sockets { width:240px; margin-right:12px; background-color:#403565; border-color:#c49dec; }
+.Socket { height:32px; width:100%; margin-top:4px; }
+.Socket Label { font-size:17px; }
+.Equipment .Goods { width:62px; height:45px; margin:0px 0px 4px 0px; }
+.Equipment .Name { font-size:18px; }
+.Equipment .Desc { margin-top:2px; color:#d5b3ff; font-size:16px; }
+
+#Scroll, #Held { horizontal-align:center; width:560px; background-color:#48376b; border-color:#a98dd4; }
+#Held:disabled { brightness:1; saturation:1; }
+.ToolRow { flow-children:right; horizontal-align:center; }
+.Tool { width:114px; height:30px; margin:0px 3px; }
+.Tool Label { font-size:16px; }
+.SocketName { margin-top:5px; font-size:17px; color:#e4c4ff; }
+.Offer .Desc { font-size:17px; }
+.Offer .Name { font-size:19px; }
+.Equipment .Name { font-size:17px; }

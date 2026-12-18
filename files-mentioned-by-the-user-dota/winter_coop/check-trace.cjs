@@ -1,0 +1,13 @@
+const fs=require('fs'),assert=require('assert')
+for(const p of ['addon_game_mode.lua','modifier_wc_trace.lua','winter/dev.lua','winter/gifts.lua','winter/trace.lua','wc_pack.lua','winter/pack.lua','winter/pack_common.lua','winter/pack_config.lua','winter/pack_sven.lua','winter/pack_beast.lua','winter/pack_tech.lua','winter/arena.lua','winter/check_pack.lua','winter/wardrobe.lua','wc_second.lua','winter/partners.lua','winter/second.lua','winter/second_lich.lua','winter/second_pudge.lua','winter/second_drow.lua','winter/second_lycan.lua','winter/second_cfg.lua','winter/combat.lua','wc_third.lua','winter/check_gifts.lua','winter/third_cfg.lua','winter/hunter.lua','winter/swordsman.lua','winter/third.lua','winter/roster.lua','winter/bane.lua','winter/earth_spirit.lua','winter/faceless_void.lua','winter/chen.lua','winter/roster_cfg.lua','winter/mages.lua','winter/support.lua','winter/assassin.lua','winter/potions.lua','wc_roster.lua']){
+ const s=fs.readFileSync(__dirname+'/game/dota_addons/winter_coop/scripts/vscripts/'+p,'utf8').replace(/"(?:[^"\\]|\\.)*"|--[^\n]*/g,'')
+ const stack=[]
+ for(const [w] of s.matchAll(/\b(?:function|if|do|end)\b|[(){}\[\]]/g)){
+ if(['end',')','}',']'].includes(w))assert.equal(stack.pop(),w,p)
+ else stack.push({'(':')','{':'}','[':']'}[w]||'end')
+ }
+ assert.equal(stack.length,0,p)
+ console.log('balanced',p)
+}
+
+

@@ -1,0 +1,193 @@
+local C={zones={},units={"wolf","alpha","vhoul","blood","ghost","wraith","prophet"}}
+-- Experimental encounter tuning
+local cfg={captainAt=14,riteRadius=600,riteDelay=2.9,riteDamage=120,riteSilence=3,
+ radius=340,step=100,growth=65,limit=740,duration=9,spirits=4,speed=1.6,
+ hit=95,damage=65,silence=1.5,slow=-18,attackSlow=-30,period=12,siphonRange=480,
+ aura=760,bonus=20,chance=25,weaken=-25,resist=-15,debuff=4}
+C.cfg=cfg
+local pm=ParticleManager
+local mu="particles/units/heroes/hero_muerta/muerta_calling_"
+local art={portal="particles/items2_fx/teleport_start.vpcf",spirit=mu.."run_model.vpcf",impact=mu.."impact.vpcf",trail=mu.."trail.vpcf",
+ shock="particles/units/heroes/hero_magnataur/magnataur_shockwave.vpcf",blood="particles/units/heroes/hero_bloodseeker/bloodseeker_bloodritual_ring.vpcf",
+ prophet="particles/units/heroes/hero_muerta/muerta_calling_aoe.vpcf",spawn="particles/items2_fx/teleport_end.vpcf"}
+local function valid(u) return u and not u:IsNull() and u:IsAlive() end
+local function remove(p) pm:DestroyParticle(p,true) pm:ReleaseParticleIndex(p) end
+local function effect(name,pos)
+ local p=pm:CreateParticle(art[name],PATTACH_WORLDORIGIN,nil)
+ pm:SetParticleControl(p,0,pos)
+ return p
+end
+function C.precache(ctx)
+ PrecacheModel("models/events/dark_carnival/crate_drop_minigame/crate_drop_sticky_bomb.vmdl",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_winter_wyvern/wyvern_cold_embrace_buff_model.vpcf",ctx)
+ for _,k in ipairs({"muerta","magnataur","sven","winter_wyvern","techies","lycan"}) do PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx) end
+ for _,n in ipairs(C.units) do PrecacheUnitByNameSync("npc_winter_"..n,ctx) end
+ for _,p in pairs(art) do PrecacheResource("particle",p,ctx) end
+end
+function C.init()
+ for _,n in ipairs({"rescue","frozen","vigor","pack","bite","frail","chill","rest","gas"}) do
+  LinkLuaModifier("modifier_wc_"..n,"winter/combat",LUA_MODIFIER_MOTION_NONE)
+ end
+end
+modifier_wc_rescue=class({})
+function modifier_wc_rescue:DeclareFunctions() return {MODIFIER_PROPERTY_MIN_HEALTH,MODIFIER_EVENT_ON_TAKEDAMAGE} end
+function modifier_wc_rescue:GetMinHealth() return 1 end
+function modifier_wc_rescue:OnCreated() if IsServer() then self:StartIntervalThink(.15) end end
+function modifier_wc_rescue:OnIntervalThink()
+ if not self:GetParent():HasModifier("modifier_lich_frost_shield") then self:Destroy() end
+end
+function modifier_wc_rescue:OnTakeDamage(e)
+ if not IsServer() or e.unit~=self:GetParent() or e.unit:GetHealth()>1 then return end
+ if require("winter.second_lycan").immortal(e.unit) then return end
+ e.unit.wcSavedAt=GameRules:GetGameTime()
+ e.unit:AddNewModifier(self:GetCaster(),self:GetAbility(),"modifier_wc_frozen",{duration=require("winter.second_cfg").lich.ice})
+ require("winter.trace").event("EMBRACE",self:GetCaster(),e.unit,e.unit:GetHealth())
+ self:Destroy()
+end
+modifier_wc_frozen=class({})
+function modifier_wc_frozen:CheckState() return {[MODIFIER_STATE_STUNNED]=true} end
+function modifier_wc_frozen:DeclareFunctions() return {MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PHYSICAL,MODIFIER_PROPERTY_HEALTH_REGEN_PERCENTAGE} end
+function modifier_wc_frozen:GetAbsoluteNoDamagePhysical() return 1 end
+function modifier_wc_frozen:GetModifierHealthRegenPercentage() return require("winter.second_cfg").lich.regen end
+function modifier_wc_frozen:GetEffectName() return "particles/units/heroes/hero_winter_wyvern/wyvern_cold_embrace_buff_model.vpcf" end
+function modifier_wc_frozen:OnCreated()
+ if not IsServer() then return end
+ local u=self:GetParent()
+ u:EmitSound("Hero_Winter_Wyvern.ColdEmbrace.Cast")
+ self:AddParticle(require("winter.pack_common").particle("embrace",nil,nil,u),false,false,-1,false,false)
+end
+modifier_wc_vigor=class({})
+function modifier_wc_vigor:IsPurgable() return false end
+function modifier_wc_vigor:RemoveOnDeath() return false end
+function modifier_wc_vigor:DeclareFunctions() return {MODIFIER_PROPERTY_EXTRA_HEALTH_PERCENTAGE} end
+function modifier_wc_vigor:GetModifierExtraHealthPercentage() return self:GetStackCount() end
+modifier_wc_gas=class({})
+function modifier_wc_gas:OnCreated(k) if IsServer() then self:SetStackCount(-k.slow) end end
+function modifier_wc_gas:DeclareFunctions() return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE} end
+function modifier_wc_gas:GetModifierMoveSpeedBonus_Percentage() return -self:GetStackCount() end
+modifier_wc_pack=class({})
+function modifier_wc_pack:DeclareFunctions() return {MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE} end
+function modifier_wc_pack:GetModifierBaseDamageOutgoing_Percentage() return cfg.bonus end
+modifier_wc_frail=class({})
+function modifier_wc_frail:DeclareFunctions() return {MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS} end
+function modifier_wc_frail:GetModifierMagicalResistanceBonus() return cfg.resist end
+modifier_wc_chill=class({})
+function modifier_wc_chill:DeclareFunctions() return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT} end
+function modifier_wc_chill:GetModifierMoveSpeedBonus_Percentage() return cfg.slow end
+function modifier_wc_chill:GetModifierAttackSpeedBonus_Constant() return cfg.attackSlow end
+modifier_wc_bite=class({})
+function modifier_wc_bite:DeclareFunctions() return {MODIFIER_EVENT_ON_ATTACK_LANDED,MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE} end
+function modifier_wc_bite:GetModifierBaseDamageOutgoing_Percentage() if not self:GetParent().winterFoe then return cfg.weaken end end
+function modifier_wc_bite:OnAttackLanded(e)
+ if not IsServer() or e.attacker~=self:GetParent() or not e.target:IsRealHero() then return end
+ local k=e.attacker.wc
+ if k=="wraith" or (k=="alpha" and RollPercentage(cfg.chance)) then
+  e.target:AddNewModifier(e.attacker,nil,k=="alpha" and "modifier_wc_bite" or "modifier_wc_frail",{duration=cfg.debuff})
+ end
+end
+modifier_wc_rest=class({})
+function modifier_wc_rest:CheckState() return {[MODIFIER_STATE_SILENCED]=true,[MODIFIER_STATE_MUTED]=true,[MODIFIER_STATE_INVULNERABLE]=true} end
+function C.setup(u,k)
+ u.wc=k
+ u.captain=k=="blood" or k=="prophet"
+ u.nextSpell=0
+ if u.captain then require("winter.wardrobe").equip(u,k) end
+ for i=0,u:GetAbilityCount()-1 do local a=u:GetAbilityByIndex(i) if a and a:GetLevel()==0 then a:SetLevel(1) end end
+ if k=="alpha" or k=="wraith" then u:AddNewModifier(u,nil,"modifier_wc_bite",{}) end
+ if k=="vhoul" then local a=u:FindAbilityByName("gnoll_assassin_envenomed_weapon") print("[WC] vhoul "..u:entindex().." passive "..(a and a:GetLevel() or -1)) end
+ local p=effect("spawn",u:GetAbsOrigin())
+ pm:ReleaseParticleIndex(p)
+end
+local function zone(u,h,t)
+ local blood=u.wc=="blood"
+ local pos=h:GetAbsOrigin()
+ local radius=blood and cfg.riteRadius*.75 or cfg.radius
+ local z={owner=u,pos=pos,r=radius,blood=blood,at=t,last=t,ends=t+(blood and cfg.riteDelay*1.5 or cfg.duration),fx=effect(u.wc,pos),spirits={},hits={}}
+ pm:SetParticleControl(z.fx,1,Vector(radius,radius,radius))
+ if not blood then u:EmitSound("Hero_Muerta.Revenants.Cast") u:EmitSound("Hero_Muerta.Revenants") end
+ table.insert(C.zones,z)
+ print("[WC] cast "..u.wc)
+end
+local function clean(z)
+ remove(z.fx)
+ for _,e in ipairs(z.spirits) do if not e.hidden then remove(e.fx) remove(e.trail) end end
+ if not z.blood and not z.owner:IsNull() then z.owner:StopSound("Hero_Muerta.Revenants") z.owner:EmitSound("Hero_Muerta.Revenants.End") end
+end
+function C.clear() for _,z in ipairs(C.zones) do clean(z) end C.zones={} end
+local function strike(z,h)
+ if not z.blood then pm:ReleaseParticleIndex(effect("impact",h:GetAbsOrigin())) h:EmitSound("Hero_Muerta.Revenants.Damage.Hero") end
+ ApplyDamage({victim=h,attacker=z.owner,damage=z.blood and cfg.riteDamage or cfg.damage,damage_type=z.blood and DAMAGE_TYPE_PURE or DAMAGE_TYPE_MAGICAL})
+ if valid(h) then h:AddNewModifier(z.owner,nil,"modifier_silence",{duration=z.blood and cfg.riteSilence or cfg.silence}) end
+end
+function C.tick(team,t)
+ for i=#C.zones,1,-1 do
+  local z=C.zones[i]
+  local inside=false
+  if valid(z.owner) then
+   for _,h in pairs(team) do
+    if valid(h) and (h:GetAbsOrigin()-z.pos):Length2D()<=z.r then
+     inside=true
+     if not z.blood then h:AddNewModifier(z.owner,nil,"modifier_wc_chill",{duration=.3})
+     elseif t>=z.ends then strike(z,h) end
+    end
+   end
+  end
+  if not valid(z.owner) or t>=z.ends then clean(z) table.remove(C.zones,i)
+  elseif not z.blood then
+   z.r=math.max(cfg.radius,math.min(cfg.limit,z.r+(inside and 1 or -1)*cfg.growth*(t-z.last)))
+   z.last=t
+   pm:SetParticleControl(z.fx,1,Vector(z.r,z.r,z.r))
+   local n=cfg.spirits+math.floor((z.r-cfg.radius)/cfg.step)
+   while #z.spirits>n do local old=table.remove(z.spirits) remove(old.fx) remove(old.trail) end
+   for j=1,n do
+    local e=z.spirits[j]
+    local phase=(j-1)*math.pi*2/n
+    if not e then e={fx=effect("spirit",z.pos),trail=effect("trail",z.pos),phase=phase} z.spirits[j]=e end
+    e.phase=e.phase+(phase-e.phase)*.12
+    local prev=e.prev or z.pos
+    local rate=require("winter.roster").timeRate(prev,t)
+    e.delay=(e.delay or 0)+(t-(e.clock or t))*(1-rate) e.clock=t
+    local a=(t-z.at-e.delay)*cfg.speed+e.phase
+    local v=GetGroundPosition(z.pos+Vector(math.cos(a),math.sin(a),0)*z.r,nil)
+    local f=Vector(-math.sin(a),math.cos(a),0)
+    local target,source=require("winter.roster").redirect(e,prev,z.owner)
+    if target then
+     local diff=target:GetAbsOrigin()-prev
+     f=diff:Normalized()
+     v=prev+f*math.min(diff:Length(),720*rate*math.min(.1,t-(e.redirectClock or t)))
+     e.redirectClock=t
+     if diff:Length2D()<55 then
+      strike({owner=source,blood=false},target)
+      e.spent=true
+     end
+    end
+    e.prev=v
+    if e.spent and not e.hidden then
+     remove(e.fx) remove(e.trail) e.hidden=true
+    end
+    if not e.spent then
+    pm:SetParticleControl(e.fx,0,v) pm:SetParticleControlForward(e.fx,0,f)
+    pm:SetParticleControl(e.trail,0,v)
+    if not target then for _,h in pairs(team) do
+     if valid(h) and (z.hits[h] or 0)<=t and (h:GetAbsOrigin()-v):Length2D()<cfg.hit then strike(z,h) z.hits[h]=t+1 end
+    end end end
+   end
+  end
+ end
+end
+function C.order(u,h,range,foes)
+ local t=GameRules:GetGameTime()
+ if u.wc=="alpha" then
+  for _,v in ipairs(foes) do if valid(v) and (v:GetAbsOrigin()-u:GetAbsOrigin()):Length2D()<cfg.aura then v:AddNewModifier(v,nil,"modifier_wc_pack",{duration=1}) end end
+ end
+ if not u.captain then return false end
+ if u:IsStunned() or u:IsSilenced() or u:IsChanneling() then return true end
+ local blood=u.wc=="blood"
+ local a=u:FindAbilityByName(blood and "bloodseeker_bloodrage" or "death_prophet_spirit_siphon")
+ if a and a:IsFullyCastable() and ((blood and not u.raged and u:GetHealthPercent()<=50) or (not blood and range<cfg.siphonRange)) then
+  u:CastAbilityOnTarget(blood and u or h,a,-1) u.raged=true return true
+ end
+ if t>=u.nextSpell then zone(u,h,t) u.nextSpell=t+cfg.period end
+ return false
+end
+return C

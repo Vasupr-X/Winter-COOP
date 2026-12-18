@@ -1,0 +1,29 @@
+<root>
+ <styles><include src="file://{resources}/styles/custom_game/raid.css" /></styles>
+ <scripts><include src="file://{resources}/scripts/custom_game/raid.js" /></scripts>
+ <Panel class="RaidRoot" hittest="false">
+  <Panel id="Track" hittest="false">
+   <Label id="Progress" />
+   <Label id="Task" /><Label id="Bonuses" />
+   <Button id="Resume"><Label id="ReturnText" /></Button>
+  </Panel>
+  <Panel id="Brief" hittest="false" hittestchildren="false" visible="false">
+   <Label id="Chapter" /><Label id="RoomName" /><Label id="Goal" /><Label id="Timer" />
+  </Panel>
+  <Panel id="Shade" visible="false" hittest="true">
+   <Panel id="Window">
+    <Panel id="Body">
+     <Label id="Kicker" />
+     <Label id="Heading" />
+     <Label id="Detail" />
+     <Panel id="Cards" />
+     <Button id="Scroll"><Label id="ScrollText" /></Button><Button id="Held"><Label id="HeldText" /></Button>
+     <Label id="Notice" />
+     <Panel id="Controls"><Button id="Refresh"><Label id="Fee" /></Button><Button id="Sockets"><Label id="TabText" /></Button><Button id="Next"><Label id="NextText" /></Button></Panel>
+    </Panel>
+    <Button id="Close"><Label text="×" /></Button>
+   </Panel>
+  </Panel>
+ </Panel>
+</root>
+

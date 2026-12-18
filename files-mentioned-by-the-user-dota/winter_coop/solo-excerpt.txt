@@ -1,0 +1,17 @@
+12/15 21:39:54 [EngineServiceManager] Mounting addon 'winter_coop'
+12/15 21:40:00 [VScript] [Winter] 0.1 team life and trial tests passed
+12/15 21:40:00 [VScript] [Winter] state 2
+12/15 21:40:30 [VScript] [Winter] state 4
+12/15 21:41:50 [VScript] [Winter] state 5
+12/15 21:41:50 [VScript] [Winter] state 6
+12/15 21:41:50 [VScript] [Winter] state 7
+12/15 21:41:50 [VScript] [Winter] state 8
+12/15 21:41:50 [VScript] [Winter] state 10
+12/15 21:41:51 [VScript] [Winter] centre 0 0 26.73046875
+12/15 21:42:01 [VScript] [Winter] no hero after selection, spawning Primal Beast
+12/15 21:42:01 [VScript] [Winter] joined 0 npc_dota_hero_primal_beast
+12/15 21:42:43 [VScript] [Winter] start by 0
+12/15 21:42:55 [VScript] [Winter] wolf enemies=5 ice=0
+12/15 21:43:47 [VScript] [Winter] snow enemies=3 ice=8
+12/15 21:44:14 [VScript] [Winter] down 0 lives=2
+12/15 21:44:18 [VScript] [Winter] revived 0

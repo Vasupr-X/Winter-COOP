@@ -1,0 +1,54 @@
+const fs=require('fs'),path=require('path')
+const dir=path.join(__dirname,'../content/dota_addons/winter_coop/materials/wc_frost')
+fs.mkdirSync(dir,{recursive:true})
+const N=4096,buf=Buffer.alloc(18+3*N*N)
+buf[2]=2;buf.writeUInt16LE(N,12);buf.writeUInt16LE(N,14);buf[16]=24;buf[17]=32
+const {floor,abs,min,max,sqrt,cos,sin,atan2,hypot}=Math
+function rnd(x,y){let a=Math.imul(x,377991)+Math.imul(y,184339);a=Math.imul(a^(a>>>13),0x45d9f3b);return ((a^(a>>>16))>>>0)/4294967296}
+function mix(a,b,t){return a+(b-a)*t}
+function sat(t){return min(1,max(0,t))}
+function noise(x,y,s){x/=s;y/=s;let i=floor(x),j=floor(y),u=x-i,v=y-j;return mix(mix(rnd(i,j),rnd(i+1,j),u),mix(rnd(i,j+1),rnd(i+1,j+1),u),v)-.5}
+const seam=(x,w)=>abs(x-w*Math.round(x/w))
+for(let j=0,p=18;j<N;j++)for(let i=0;i<N;i++){
+ let x=i*3-6144,y=6144-j*3,X=abs(x),Y=abs(y),r=max(X,Y,(X+Y)*.70710678),l=min(X,Y)
+ let grain=rnd(i,j)-.5,fine=noise(x,y,18),n=noise(x,y,75),broad=noise(x,y,270)
+ let drift=noise(x+y*.36,y*1.7,480)+.62*broad+.38*n+.23*fine+.12*grain
+ let wall=r<4000?(l>560?4000-r:hypot(4000-r,560-l)):min((y< -4000?1280:1000)-l,(y< -4000?5900:5560)-r)
+ let bridge=l<332&&r<1512&&r>=1000
+ let edge=min(abs(r-1340),abs(r-1000))
+ let amount=.14+drift+sat(1-wall/500)*.94+sat(1-edge/170)*.72-(l<330?.34:0)
+ if(r<1000)amount=drift-.22+sat((r-820)/180)*.75
+ if(bridge)amount=drift-.39+sat((l-190)/120)*.68
+ let u=x+6*fine+4*n,v=y+4*n+3*fine
+ if(bridge){u=l;v=r}
+ let row=floor(v/96),col=u+row*81,dx=seam(col,172),dy=seam(v,96)
+ let bevel=min(dx,dy,(dx+dy-8)*.72),stone=116+38*(rnd(floor(col/172),row)-.5)+22*n+21*fine+13*grain-51*sat(1-bevel/6)+17*sat(1-abs(bevel-9)/4)
+ let R=stone*.87,G=stone,B=stone*1.16
+ if(r>1000&&r<1340&&!bridge){
+  let crack=sat(1-abs(noise(x+14*n,y+8*fine,105)+.16*fine)*32)
+  let shine=55*broad+36*n+17*fine+64*crack+12*grain+23*noise(x,y+x*.45,43)
+  R=83+shine;G=124+shine;B=151+shine;amount=drift-.62+sat(1-edge/82)*.96
+ }
+ if(r<886){
+  let d=hypot(x,y),a=atan2(y,x),leaf=abs(d-391-238*cos(8*a))
+  if(min(abs(d-756),abs(d-713),abs(d-120),leaf)<10||abs(d-733)<15&&cos(64*a)>.1){
+   R=198+fine*25;G=171+fine*25;B=114;amount-=.4
+  }
+ }
+ if(y< -4298&&y> -4518&&X<530){
+  let a=X<280?140:420,h=max(abs(X-a),abs(y+4408))
+  if(h<108){amount=-1;let rim=abs(h-87)<9||abs(abs(X-a)+abs(y+4408)-60)<7
+   R=rim?245:34;G=rim?191:79;B=rim?95:102}
+ }
+ let snow=sat(.5+amount*3),light=157+44*broad+27*n+17*fine+13*grain+8*noise(x,y*4+x,95)-28*sat(1-abs(amount+.13)*8)
+ if(bridge||y< -4650&&y> -5034&&X<1280){let lip=seam(bridge?r-1000:Y-4650,64);light-=19*sat(1-lip/9)}
+ let warm=0
+ for(let [a,b] of [[662,3730],[785,4530],[397,994],[475,4690],[680,4390]]){
+  if((b===4690&&y<4000)||(b===4390&&y>-4000))continue
+  warm=max(warm,sat(1-((l-a)**2+(max(X,Y)-b)**2)/132000)**2)
+ }
+ for(let z of [mix(B,light+18,snow)-53*warm,mix(G,light+9,snow)+5*warm,mix(R,light-7,snow)+74*warm])buf[p++]=min(255,max(0,z*[0.60,0.73,0.81][p%3===1?0:p%3===2?1:2]))
+}
+fs.writeFileSync(path.join(dir,'court.tga'),buf)
+fs.writeFileSync(path.join(dir,'court.vmat'),'Layer0\n{\n shader "global_lit_simple.vfx"\n TextureColor "materials/wc_frost/court.tga"\n}\n')
+

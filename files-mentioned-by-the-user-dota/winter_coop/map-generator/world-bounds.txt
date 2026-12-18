@@ -1,0 +1,49 @@
+"CMapEntity"
+			{
+				"id" "elementid" "96d323c3-8fa3-4da0-b528-05cf65372b1c"
+				"origin" "vector3" "0 0 256"
+				"angles" "qangle" "0 0 0"
+				"scales" "vector3" "1 1 1"
+				"nodeID" "int" "4"
+				"referenceID" "uint64" "0x4"
+				"children" "element_array" 
+				[
+				]
+				"editorOnly" "bool" "0"
+				"force_hidden" "bool" "0"
+				"variableTargetKeys" "string_array" 
+				[
+				]
+				"variableNames" "string_array" 
+				[
+				]
+				"relayPlugData" "DmePlugList"
+				{
+					"id" "elementid" "7101a98c-6870-43a1-a9c6-8f6fe3646af5"
+					"names" "string_array" 
+					[
+					]
+					"dataTypes" "int_array" 
+					[
+					]
+					"plugTypes" "int_array" 
+					[
+					]
+					"descriptions" "string_array" 
+					[
+					]
+				}
+
+				"connectionsData" "element_array" 
+				[
+				]
+				"entity_properties" "EditGameClassProps"
+				{
+					"id" "elementid" "32f6f91b-7381-43df-94b2-43c4f52f7153"
+					"classname" "string" "world_bounds"
+"min" "string" "-6200 -6200 0"
+"max" "string" "6200 6200 0"
+}
+"hitNormal" "vector3" "0 0 1"
+"isProceduralEntity" "bool" "0"
+}

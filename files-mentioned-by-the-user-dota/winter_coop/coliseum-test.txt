@@ -1,0 +1,116 @@
+12/16 06:46:13 [VScript] [Winter] four gift logic checks passed
+12/16 06:46:13 [VScript] [Winter] 0.2 team life and trial tests passed
+12/16 06:46:13 [VScript] [Winter] state 2
+12/16 06:46:43 [VScript] [Winter] state 4
+12/16 06:46:43 [VScript] [Winter] state 5
+12/16 06:46:43 [VScript] [Winter] state 6
+12/16 06:46:43 [VScript] [Winter] state 7
+12/16 06:46:43 [VScript] [Winter] state 8
+12/16 06:46:43 [VScript] [Winter] state 10
+12/16 06:46:43 [VScript] [Winter] centre 0 0 130
+12/16 06:46:43 [VScript] [Winter] nav Vector 000000000013A2D8 [0.000000 -5350.000000 -96.000000] path=false
+12/16 06:46:43 [VScript] [Winter] nav Vector 000000000013A4D0 [140.000000 -4408.000000 16.000000] path=false
+12/16 06:46:43 [VScript] [Winter] nav Vector 000000000013A6C8 [0.000000 -3500.000000 5.000000] path=false
+12/16 06:46:43 [VScript] [Winter] nav Vector 000000000013A8C0 [0.000000 5120.000000 48.000000] path=false
+12/16 06:46:43 [VScript] [Winter] nav Vector 000000000013AAB8 [-4800.000000 0.000000 0.000977] path=false
+12/16 06:46:43 [VScript] [Winter] nav Vector 000000000013ACB0 [4800.000000 0.000000 0.000977] path=false
+12/16 06:46:43 [VScript] [Winter] nav Vector 000000000013AE98 [0.000000 -1200.000000 32.000000] path=false
+12/16 06:46:43 [VScript] [Winter] nav Vector 000000000013B090 [0.000000 0.000000 130.000000] path=true
+12/16 06:46:48 [VScript] [Winter] joined 0 npc_dota_hero_sven
+12/16 06:50:21 [VScript] [Winter] four gift logic checks passed
+12/16 06:50:21 [VScript] [Winter] 0.2 team life and trial tests passed
+12/16 06:50:21 [VScript] [Winter] state 2
+12/16 06:50:51 [VScript] [Winter] state 4
+12/16 06:50:51 [VScript] [Winter] state 5
+12/16 06:50:51 [VScript] [Winter] state 6
+12/16 06:50:51 [VScript] [Winter] state 7
+12/16 06:50:51 [VScript] [Winter] state 8
+12/16 06:50:51 [VScript] [Winter] state 10
+12/16 06:50:51 [VScript] [Winter] centre 0 0 130
+12/16 06:50:51 [VScript] [Winter] nav Vector 000000000013B800 [0.000000 -5350.000000 -96.000000] path=true
+12/16 06:50:51 [VScript] [Winter] nav Vector 000000000013B9F8 [140.000000 -4408.000000 16.000000] path=true
+12/16 06:50:51 [VScript] [Winter] nav Vector 000000000013BBF0 [0.000000 -3500.000000 5.000000] path=true
+12/16 06:50:51 [VScript] [Winter] nav Vector 000000000013BDE0 [0.000000 5120.000000 27.000000] path=true
+12/16 06:50:51 [VScript] [Winter] nav Vector 000000000013BFD0 [-4800.000000 0.000000 0.000977] path=true
+12/16 06:50:51 [VScript] [Winter] nav Vector 000000000013C1C0 [4800.000000 0.000000 0.000977] path=true
+12/16 06:50:51 [VScript] [Winter] nav Vector 000000000013C3A8 [0.000000 -1200.000000 80.124023] path=true
+12/16 06:50:51 [VScript] [Winter] nav Vector 000000000013C5A0 [0.000000 0.000000 130.000000] path=true
+12/16 06:50:51 [VScript] [Winter] joined 0 npc_dota_hero_sven
+12/16 06:52:43 [VScript] [Winter] gate open
+12/16 06:52:43 [VScript] [Winter] exit path true
+12/16 06:52:55 [VScript] [Winter] wolf enemies=5 ice=0
+12/16 06:53:27 [VScript] [Winter] down 0 lives=2
+12/16 06:53:31 [VScript] [Winter] revived 0
+
+--- Сборка без дубликатов basic_entities ---
+12/16 07:11:43 [ResourceSystem] Failed loading resource "maps/winter_coliseum/fog_opacity_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/16 07:11:43 [ResourceSystem] Failed loading resource "maps/winter_coliseum/fog_flow_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/16 07:11:43 [ResourceSystem] Failed loading resource "maps/winter_coliseum/water_flow_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/16 07:11:43 [VScript] [Winter] four gift logic checks passed
+12/16 07:11:43 [VScript] [Winter] 0.2 team life and trial tests passed
+12/16 07:11:43 [VScript] [Winter] state 2
+12/16 07:12:13 [VScript] [Winter] state 4
+12/16 07:12:13 [VScript] [Winter] state 5
+12/16 07:12:14 [VScript] [Winter] state 6
+12/16 07:12:14 [VScript] [Winter] state 7
+12/16 07:12:14 [VScript] [Winter] state 8
+12/16 07:12:14 [VScript] [Winter] state 10
+12/16 07:12:14 [VScript] [Winter] centre 0 0 130
+12/16 07:12:14 [VScript] [Winter] nav Vector 000000000013B5C0 [0.000000 -5350.000000 -96.000000] path=true
+12/16 07:12:14 [VScript] [Winter] nav Vector 000000000013B7B8 [140.000000 -4408.000000 16.000000] path=true
+12/16 07:12:14 [VScript] [Winter] nav Vector 000000000013B9B0 [0.000000 -3500.000000 5.000000] path=true
+12/16 07:12:14 [VScript] [Winter] nav Vector 000000000013BBA0 [0.000000 5120.000000 27.000000] path=true
+12/16 07:12:14 [VScript] [Winter] nav Vector 000000000013BD90 [-4800.000000 0.000000 0.000977] path=true
+12/16 07:12:14 [VScript] [Winter] nav Vector 000000000013BF80 [4800.000000 0.000000 0.000977] path=true
+12/16 07:12:14 [VScript] [Winter] nav Vector 000000000013C168 [0.000000 -1200.000000 80.124023] path=true
+12/16 07:12:14 [VScript] [Winter] nav Vector 000000000013C360 [0.000000 0.000000 130.000000] path=true
+12/16 07:12:14 [VScript] [Winter] joined 0 npc_dota_hero_sven
+12/16 07:12:27 [VScript] [Winter] gate open
+12/16 07:12:28 [VScript] [Winter] exit path true
+12/16 07:12:40 [VScript] [Winter] wolf enemies=5 ice=0
+12/16 07:13:08 [VScript] [Winter] down 0 lives=2
+12/16 07:13:12 [VScript] [Winter] revived 0
+12/16 07:13:51 [ResourceSystem] Failed loading resource "maps/winter_coliseum/fog_opacity_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/16 07:13:51 [ResourceSystem] Failed loading resource "maps/winter_coliseum/fog_flow_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/16 07:13:51 [ResourceSystem] Failed loading resource "maps/winter_coliseum/water_flow_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/16 07:13:51 [VScript] [Winter] four gift logic checks passed
+12/16 07:13:51 [VScript] [Winter] 0.2 team life and trial tests passed
+12/16 07:13:51 [VScript] [Winter] state 2
+12/16 07:14:21 [VScript] [Winter] state 4
+12/16 07:15:09 [VScript] [Winter] solo timeout, native random pick
+12/16 07:15:09 [VScript] [Winter] state 5
+12/16 07:15:10 [VScript] [Winter] state 6
+12/16 07:15:10 [VScript] [Winter] state 7
+12/16 07:15:10 [VScript] [Winter] state 8
+12/16 07:15:10 [VScript] [Winter] state 10
+12/16 07:15:10 [VScript] [Winter] centre 0 0 130
+12/16 07:15:10 [VScript] [Winter] nav Vector 000000000013B560 [0.000000 -5350.000000 -96.000000] path=true
+12/16 07:15:10 [VScript] [Winter] nav Vector 000000000013B758 [140.000000 -4408.000000 16.000000] path=true
+12/16 07:15:10 [VScript] [Winter] nav Vector 000000000013B950 [0.000000 -3500.000000 5.000000] path=true
+12/16 07:15:10 [VScript] [Winter] nav Vector 000000000013BB40 [0.000000 5120.000000 27.000000] path=true
+12/16 07:15:10 [VScript] [Winter] nav Vector 000000000013BD30 [-4800.000000 0.000000 0.000977] path=true
+12/16 07:15:10 [VScript] [Winter] nav Vector 000000000013BF20 [4800.000000 0.000000 0.000977] path=true
+12/16 07:15:10 [VScript] [Winter] nav Vector 000000000013C108 [0.000000 -1200.000000 80.124023] path=true
+12/16 07:15:10 [VScript] [Winter] nav Vector 000000000013C300 [0.000000 0.000000 130.000000] path=true
+12/16 07:15:10 [VScript] [Winter] joined 0 npc_dota_hero_sven
+12/16 07:17:24 [ResourceSystem] Failed loading resource "maps/winter_coliseum/fog_opacity_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/16 07:17:24 [ResourceSystem] Failed loading resource "maps/winter_coliseum/fog_flow_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/16 07:17:24 [ResourceSystem] Failed loading resource "maps/winter_coliseum/water_flow_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/16 07:17:24 [VScript] [Winter] four gift logic checks passed
+12/16 07:17:24 [VScript] [Winter] 0.2 team life and trial tests passed
+12/16 07:17:24 [VScript] [Winter] state 2
+12/16 07:18:27 [VScript] [Winter] state 5
+12/16 07:18:27 [VScript] [Winter] state 6
+12/16 07:18:27 [VScript] [Winter] state 7
+12/16 07:18:27 [VScript] [Winter] state 8
+12/16 07:18:27 [VScript] [Winter] state 10
+12/16 07:18:27 [VScript] [Winter] centre 0 0 130
+12/16 07:18:27 [VScript] [Winter] nav Vector 000000000013B758 [0.000000 -5350.000000 -96.000000] path=true
+12/16 07:18:27 [VScript] [Winter] nav Vector 000000000013B950 [140.000000 -4408.000000 16.000000] path=true
+12/16 07:18:27 [VScript] [Winter] nav Vector 000000000013BB48 [0.000000 -3500.000000 5.000000] path=true
+12/16 07:18:27 [VScript] [Winter] nav Vector 000000000013BD38 [0.000000 5120.000000 27.000000] path=true
+12/16 07:18:27 [VScript] [Winter] nav Vector 000000000013BF28 [-4800.000000 0.000000 0.000977] path=true
+12/16 07:18:27 [VScript] [Winter] nav Vector 000000000013C118 [4800.000000 0.000000 0.000977] path=true
+12/16 07:18:27 [VScript] [Winter] nav Vector 000000000013C300 [0.000000 -1200.000000 80.124023] path=true
+12/16 07:18:27 [VScript] [Winter] nav Vector 000000000013C4F8 [0.000000 0.000000 130.000000] path=true
+12/16 07:18:29 [VScript] [Winter] joined 0 npc_dota_hero_pudge

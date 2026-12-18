@@ -1,0 +1,17 @@
+<root>
+<styles><include src="file://{resources}/styles/custom_game/winter.css"/></styles>
+<scripts><include src="file://{resources}/scripts/custom_game/winter.js"/></scripts>
+<Panel class="Winter" hittest="false">
+<Panel id="Board" hittest="false"><Label id="Chapter"/><Label id="Title"/><Label id="Task"/><Label id="Team"/><Label id="Revive"/><Button id="Start"><Label text="Начать испытания"/></Button></Panel>
+<Panel id="Gifts" hittest="false">
+<Label id="GiftsTitle" text="СУВЕНИРЫ   /   ПРОВЕРКА"/>
+<Button id="Gift1"><Label id="Desc1"/></Button>
+<Button id="Gift2"><Label id="Desc2"/></Button>
+<Button id="Gift3"><Label id="Desc3"/></Button>
+<Button id="Gift4"><Label id="Desc4"/></Button>
+<Button id="Gift5"><Label id="Desc5"/></Button>
+<Button id="Gift6"><Label id="Desc6" text="Рывок во время Blade Fury"/></Button>
+<Label id="Status"/>
+</Panel></Panel></root>
+
+

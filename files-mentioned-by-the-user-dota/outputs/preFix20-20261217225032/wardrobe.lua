@@ -1,0 +1,132 @@
+local sets={
+bounty_hunter={"models/items/bounty_hunter/bh_prince_of_ratsia_armor/bh_prince_of_ratsia_armor.vmdl","models/items/bounty_hunter/bh_prince_of_ratsia_back/bh_prince_of_ratsia_back.vmdl","models/items/bounty_hunter/bh_prince_of_ratsia_head/bh_prince_of_ratsia_head.vmdl","models/items/bounty_hunter/bh_prince_of_ratsia_offhand_weapon/bh_prince_of_ratsia_offhand_weapon.vmdl","models/items/bounty_hunter/bh_prince_of_ratsia_shoulder/bh_prince_of_ratsia_shoulder.vmdl","models/items/bounty_hunter/bh_prince_of_ratsia_weapon/bh_prince_of_ratsia_weapon.vmdl"},
+primal_beast={"models/items/primal_beast/frostivus_pb/frostivus_pb_arms.vmdl","models/items/primal_beast/frostivus_pb/frostivus_pb_back.vmdl","models/items/primal_beast/frostivus_pb/frostivus_pb_head.vmdl","models/items/primal_beast/frostivus_pb/frostivus_pb_legs.vmdl"},
+sven={"models/items/sven/frostivus2018_sven_icewrack_guardian_arms/frostivus2018_sven_icewrack_guardian_arms.vmdl","models/items/sven/frostivus2018_sven_icewrack_guardian_back/frostivus2018_sven_icewrack_guardian_back.vmdl","models/items/sven/frostivus2018_sven_icewrack_guardian_belt/frostivus2018_sven_icewrack_guardian_belt.vmdl","models/items/sven/frostivus2018_sven_icewrack_guardian_head/frostivus2018_sven_icewrack_guardian_head.vmdl","models/items/sven/frostivus2018_sven_icewrack_guardian_shoulder/frostivus2018_sven_icewrack_guardian_shoulder.vmdl","models/items/sven/frostivus2018_sven_icewrack_guardian_weapon/frostivus2018_sven_icewrack_guardian_weapon.vmdl"},
+pudge={"models/items/pudge/frostivus2018_pudge_walrus_slaughterer_arms/frostivus2018_pudge_walrus_slaughterer_arms.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_back/frostivus2018_pudge_walrus_slaughterer_back.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_belt/frostivus2018_pudge_walrus_slaughterer_belt.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_head/frostivus2018_pudge_walrus_slaughterer_head.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_off_hand/frostivus2018_pudge_walrus_slaughterer_off_hand.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_shoulder/frostivus2018_pudge_walrus_slaughterer_shoulder.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_weapon/frostivus2018_pudge_walrus_slaughterer_weapon.vmdl"},
+lycan={"models/items/lycan/frostivus2018_lycan_savage_beast_armor/frostivus2018_lycan_savage_beast_armor.vmdl","models/items/lycan/frostivus2018_lycan_savage_beast_belt/frostivus2018_lycan_savage_beast_belt.vmdl","models/items/lycan/frostivus2018_lycan_savage_beast_head/frostivus2018_lycan_savage_beast_head.vmdl","models/items/lycan/frostivus2018_lycan_savage_beast_shoulders/frostivus2018_lycan_savage_beast_shoulders.vmdl","models/items/lycan/frostivus2018_lycan_savage_beast_weapon/frostivus2018_lycan_savage_beast_weapon.vmdl"},
+juggernaut={"models/items/juggernaut/frostivus2018_jugg_northern_wanderer_arms/frostivus2018_jugg_northern_wanderer_arms.vmdl","models/items/juggernaut/frostivus2018_jugg_northern_wanderer_back/frostivus2018_jugg_northern_wanderer_back.vmdl","models/items/juggernaut/frostivus2018_jugg_northern_wanderer_head/frostivus2018_jugg_northern_wanderer_head.vmdl","models/items/juggernaut/frostivus2018_jugg_northern_wanderer_legs/frostivus2018_jugg_northern_wanderer_legs.vmdl","models/items/juggernaut/frostivus2018_jugg_northern_wanderer_weapon/frostivus2018_jugg_northern_wanderer_weapon.vmdl"},
+drow_ranger={"models/items/drow/ice_bracers.vmdl","models/items/drow/ice_cape.vmdl","models/items/drow/ice_greaves.vmdl"},
+silencer={"models/items/silencer/frostivus2018_silencer_high_priest_arms/frostivus2018_silencer_high_priest_arms.vmdl","models/items/silencer/frostivus2018_silencer_high_priest_belt/frostivus2018_silencer_high_priest_belt.vmdl","models/items/silencer/frostivus2018_silencer_high_priest_head/frostivus2018_silencer_high_priest_head.vmdl","models/items/silencer/frostivus2018_silencer_high_priest_off_hand/frostivus2018_silencer_high_priest_off_hand.vmdl","models/items/silencer/frostivus2018_silencer_high_priest_shoulder/frostivus2018_silencer_high_priest_shoulder.vmdl","models/items/silencer/frostivus2018_silencer_high_priest_weapon/frostivus2018_silencer_high_priest_weapon.vmdl"},
+rubick={"models/items/rubick/nutcracker_back/nutcracker_back.vmdl","models/items/rubick/nutcracker_head/nutcracker_head.vmdl","models/items/rubick/nutcracker_shoulder/nutcracker_shoulder.vmdl","models/items/rubick/nutcracker_weapon/nutcracker_weapon.vmdl"},
+puck={"models/items/puck/puck_snowflake_elf_back/puck_snowflake_elf_back.vmdl","models/items/puck/puck_snowflake_elf_head/puck_snowflake_elf_head.vmdl","models/items/puck/puck_snowflake_elf_tail/puck_snowflake_elf_tail.vmdl"},
+lich={"models/items/lich/frostivus2018_lich_frozenworlds_arms/frostivus2018_lich_frozenworlds_arms.vmdl","models/items/lich/frostivus2018_lich_frozenworlds_back/frostivus2018_lich_frozenworlds_back.vmdl","models/items/lich/frostivus2018_lich_frozenworlds_belt/frostivus2018_lich_frozenworlds_belt.vmdl","models/items/lich/frostivus2018_lich_frozenworlds_head/frostivus2018_lich_frozenworlds_head.vmdl","models/items/lich/frostivus2018_lich_frozenworlds_neck/frostivus2018_lich_frozenworlds_neck.vmdl"},
+techies={"models/items/techies/frostivus2018_techies_squad_penguins_back/frostivus2018_techies_squad_penguins_back.vmdl","models/items/techies/frostivus2018_techies_squad_penguins_head/frostivus2018_techies_squad_penguins_head.vmdl","models/items/techies/frostivus2018_techies_squad_penguins_mount/frostivus2018_techies_squad_penguins_mount.vmdl","models/items/techies/frostivus2018_techies_squad_penguins_shoulder/frostivus2018_techies_squad_penguins_shoulder.vmdl","models/items/techies/frostivus2018_techies_squad_penguins_weapon/frostivus2018_techies_squad_penguins_weapon.vmdl"},
+brewmaster={"models/items/brewmaster/gifts_of_the_northern_lands_arms/gifts_of_the_northern_lands_arms.vmdl","models/items/brewmaster/gifts_of_the_northern_lands_back/gifts_of_the_northern_lands_back.vmdl","models/items/brewmaster/gifts_of_the_northern_lands_head/gifts_of_the_northern_lands_head.vmdl","models/items/brewmaster/gifts_of_the_northern_lands_off_hand/gifts_of_the_northern_lands_off_hand.vmdl","models/items/brewmaster/gifts_of_the_northern_lands_shoulder/gifts_of_the_northern_lands_shoulder.vmdl","models/items/brewmaster/gifts_of_the_northern_lands_weapon/gifts_of_the_northern_lands_weapon.vmdl"},
+blood={"models/items/blood_seeker/frostivus2018_bs_iceblood_hound_arms/frostivus2018_bs_iceblood_hound_arms.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_back/frostivus2018_bs_iceblood_hound_back.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_belt/frostivus2018_bs_iceblood_hound_belt.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_head/frostivus2018_bs_iceblood_hound_head.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_off_hand/frostivus2018_bs_iceblood_hound_off_hand.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_shoulder/frostivus2018_bs_iceblood_hound_shoulder.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_weapon/frostivus2018_bs_iceblood_hound_weapon.vmdl"},
+prophet={"models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_armor/frostivus2018_dp_mistress_of_the_blizzard_armor.vmdl","models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_belt/frostivus2018_dp_mistress_of_the_blizzard_belt.vmdl","models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_head/frostivus2018_dp_mistress_of_the_blizzard_head.vmdl","models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_misc/frostivus2018_dp_mistress_of_the_blizzard_misc.vmdl","models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_skirt/frostivus2018_dp_mistress_of_the_blizzard_skirt.vmdl"}
+}
+
+local baseModels={
+ primal_beast="models/heroes/primal_beast/primal_beast_base.vmdl",
+ sven="models/heroes/sven/sven.vmdl",
+ pudge="models/heroes/pudge/pudge.vmdl",
+ lycan="models/heroes/lycan/lycan.vmdl",
+ bounty_hunter="models/heroes/bounty_hunter/bounty_hunter.vmdl",
+ juggernaut="models/heroes/juggernaut/juggernaut.vmdl",
+ templar_assassin="models/heroes/lanaya/lanaya.vmdl",
+ drow_ranger="models/heroes/drow/drow_base.vmdl",
+ silencer="models/heroes/silencer/silencer.vmdl",
+ rubick="models/heroes/rubick/rubick.vmdl",
+ puck="models/heroes/puck/puck.vmdl",
+ lich="models/heroes/lich/lich.vmdl",
+ techies="models/heroes/techies/techies.vmdl",
+ brewmaster="models/heroes/brewmaster/brewmaster.vmdl",
+ wisp="models/heroes/wisp/wisp.vmdl",
+ batrider="models/heroes/batrider/batrider.vmdl",
+}
+-- Fixed base pieces for slots not covered by a winter set.
+sets.templar_assassin={"models/heroes/lanaya/lanaya_hair.vmdl","models/heroes/lanaya/lanaya_cowl_shoulder.vmdl","models/heroes/lanaya/lanaya_bracers_skirt.vmdl"}
+sets.batrider={"models/heroes/batrider/batrider_head.vmdl","models/heroes/batrider/batrider_cloak.vmdl","models/heroes/batrider/batrider_belt.vmdl","models/heroes/batrider/batrider_mount.vmdl"}
+sets.wisp={"models/items/io/io_ti7/io_ti7.vmdl"}
+local cubeGlow="particles/econ/items/wisp/wisp_ambient_ti7.vpcf"
+local function glow(h,part)
+ if h.wcCubePart==part then return end
+ if h.wcCubeFX then
+  ParticleManager:DestroyParticle(h.wcCubeFX,true)
+  ParticleManager:ReleaseParticleIndex(h.wcCubeFX)
+  h.wcCubeFX=nil
+ end
+ h.wcCubePart=part
+ if part then h.wcCubeFX=ParticleManager:CreateParticle(cubeGlow,PATTACH_ABSORIGIN_FOLLOW,part) end
+end
+for _,slot in ipairs({"weapon","quiver","armor","haircowl"}) do
+ table.insert(sets.drow_ranger,"models/heroes/drow/drow_"..slot..".vmdl")
+end
+local W={}
+local wearable={dota_item_wearable=true,econ_wearable=true,wearable_item_server=true}
+local function strip(h)
+ local log=require("winter.trace").event
+ local seen={}
+ local function discard(e)
+  if seen[e] or e:IsNull() then return end
+  seen[e]=true
+  log("WARDROBE_STRIP",h,nil,e:GetClassname(),e:entindex(),e:GetModelName())
+  e:AddEffects(32)
+  UTIL_Remove(e)
+ end
+ local child=h:FirstMoveChild()
+ while child do
+  local peer=child:NextMovePeer()
+  if wearable[child:GetClassname()] then discard(child) end
+  child=peer
+ end
+ local now=GameRules:GetGameTime()
+ if h.wcScan and h.wcScan>now then return end
+ h.wcScan=now+1
+ for class in pairs(wearable) do
+  for _,e in pairs(Entities:FindAllByClassname(class) or {}) do
+   if not e:IsNull() and (e:GetMoveParent()==h or (not e:GetMoveParent() and e:GetOwnerEntity()==h)) then discard(e) end
+  end
+ end
+ local model=h:GetModelName()
+ if h.wcSeenModel~=model then
+  h.wcSeenModel=model
+  log("WARDROBE_MODEL",h,nil,model,h.wcHide)
+ end
+ for _,m in pairs(h:FindAllModifiers()) do
+  if not m:IsNull() and m.IsCosmetic and m:IsCosmetic() then
+   log("WARDROBE_FX",h,nil,m:GetName())
+   m:Destroy()
+  end
+ end
+end
+function W.precache(ctx)
+ PrecacheResource("particle",cubeGlow,ctx)
+ for _,list in pairs(sets) do for _,m in ipairs(list) do PrecacheModel(m,ctx) end end
+end
+function W.clear(h)
+ glow(h,nil)
+ for _,e in pairs(h.wcOutfit or {}) do if not e:IsNull() then UTIL_Remove(e) end end
+ h.wcOutfit=nil h.wcScan=nil h.wcSeenModel=nil
+end
+function W.hide(h,hidden)
+ if not h.wcOutfit then return end
+ h.wcHide=hidden
+ if hidden then glow(h,nil) end
+ for _,e in pairs(h.wcOutfit) do
+  if not e:IsNull() then
+   if hidden then e:AddEffects(32) else e:RemoveEffects(32) end
+  end
+ end
+end
+function W.equip(h,k)
+ local list=sets[k]
+ if not list then return end
+ if k~="blood" and k~="prophet" then
+  strip(h)
+  if not h.wcHide and not h:HasModifier("modifier_lycan_shapeshift") and (h:GetModelName() or ""):find("^models/items/") then
+   local base=baseModels[k]
+   if base then h:SetOriginalModel(base) h:SetModel(base) end
+  end
+ end
+ h.wcOutfit=h.wcOutfit or {}
+ for i,m in ipairs(list) do
+  local old=h.wcOutfit[i]
+  if not old or old:IsNull() then
+   local e=SpawnEntityFromTableSynchronous("prop_dynamic",{model=m,solid=0,origin=h:GetAbsOrigin()})
+   if e then e:FollowEntity(h,true) h.wcOutfit[i]=e if h.wcHide then e:AddEffects(32) end end
+  end
+ end
+ if k=="wisp" and not h.wcHide then glow(h,h.wcOutfit[1]) end
+end
+return W

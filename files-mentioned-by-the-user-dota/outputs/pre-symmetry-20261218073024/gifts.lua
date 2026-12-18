@@ -1,0 +1,317 @@
+local G={}
+local R=require("winter.roster")
+local Z=require("winter.third")
+G.discount=Z.B.discount
+local Y=require("winter.second")
+local Pack=require("winter.pack")
+local T=require("winter.trace")
+local B,J,D,S="bounty_hunter","juggernaut","drow_ranger","silencer"
+local names={bane=true,earth_spirit=true,faceless_void=true,chen=true,wisp=true,puck=true,batrider=true,templar_assassin=true,lycan=true,lich=true,sven=true,primal_beast=true,techies=true,rubick=true,brewmaster=true,pudge=true,[B]=true,[J]=true,[D]=true,[S]=true}
+local function now() return GameRules:GetGameTime() end
+local function live(u) return u and not u:IsNull() and u:IsAlive() end
+local function enemy(u) return live(u) and u.winterFoe end
+local function skill(h,k)
+ local a=h:FindAbilityByName(k)
+ if a and a:GetLevel()>0 then return a end
+end
+local function near(h,p,r,friendly)
+ return FindUnitsInRadius(h:GetTeamNumber(),p,nil,r,friendly and DOTA_UNIT_TARGET_TEAM_FRIENDLY or DOTA_UNIT_TARGET_TEAM_ENEMY,
+ friendly and DOTA_UNIT_TARGET_HERO or DOTA_UNIT_TARGET_ALL,DOTA_UNIT_TARGET_FLAG_NONE,FIND_CLOSEST,false)
+end
+local function hit(h,u,n,a,physical)
+ if enemy(u) then ApplyDamage({victim=u,attacker=h,damage=n,ability=a,damage_type=physical and DAMAGE_TYPE_PHYSICAL or DAMAGE_TYPE_MAGICAL}) end
+end
+local function bonus(name,property,method)
+ local m=class({})
+ _G[name]=m
+ function m:IsHidden() return true end
+ function m:IsPurgable() return false end
+ function m:DeclareFunctions() return {property} end
+ m[method]=function(self) return self:GetStackCount() end
+end
+bonus("modifier_winter_mind",MODIFIER_PROPERTY_STATS_INTELLECT_BONUS,"GetModifierBonusStats_Intellect")
+
+modifier_winter_mute=class({})
+function modifier_winter_mute:IsHidden() return true end
+function modifier_winter_mute:CheckState() return {[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_SILENCED]=true} end
+local function grant(h,u,name,n,d)
+ local mod=u:AddNewModifier(h,nil,name,{duration=d})
+ if mod then mod:SetStackCount(n) end
+end
+modifier_winter_gifts=class({})
+local M=modifier_winter_gifts
+G.classes={modifier_winter_gifts=M,modifier_winter_mind=modifier_winter_mind,modifier_winter_mute=modifier_winter_mute}
+function M:IsHidden() return true end
+function M:IsPurgable() return false end
+function M:RemoveOnDeath() return false end
+function M:DeclareFunctions()
+ return {MODIFIER_EVENT_ON_ATTACK,MODIFIER_EVENT_ON_ATTACK_FAIL,MODIFIER_PROPERTY_PROJECTILE_NAME,MODIFIER_PROPERTY_MIN_HEALTH,MODIFIER_EVENT_ON_TAKEDAMAGE,MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE,MODIFIER_PROPERTY_STATS_STRENGTH_BONUS,MODIFIER_EVENT_ON_ATTACK_LANDED,MODIFIER_EVENT_ON_ATTACK_START,MODIFIER_EVENT_ON_ABILITY_EXECUTED,MODIFIER_EVENT_ON_DEATH,
+ MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT,
+ MODIFIER_PROPERTY_STATS_INTELLECT_BONUS,MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE}
+end
+function M:OnCreated()
+ self.h=self:GetParent()
+ self.kind=self.h:GetUnitName():sub(15)
+ self.limit=Y.limit[self.kind] or 4
+ self.on={1,1,1,1}
+ for i=self.limit+1,4 do self.on[i]=0 end
+ self.stance=1 self.power=false self.temp={} self.perm=0 self.chain=0 self.buff={} self.marks={} self.pockets={} self.frost={} self.words={}
+ if not IsServer() then return end
+ self:SetHasCustomTransmitterData(true)
+ self:StartIntervalThink((self.kind==J or self.kind==B or self.kind=="sven" or self.kind=="primal_beast" or self.kind=="pudge") and .03 or .2)
+end
+function M:AddCustomTransmitterData()
+ return {bits=table.concat(self.on),stance=self.stance,power=self.power and 1 or 0,extra=self.extra or 0,intel=self.perm+#self.temp}
+end
+function M:HandleCustomTransmitterData(d)
+ self.on={}
+ for i=1,4 do self.on[i]=tonumber(tostring(d.bits):sub(i,i)) end
+ self.stance=d.stance self.power=d.power==1 self.extra=d.extra self.perm=d.intel
+end
+function M:has(k,i) return self.kind==k and self.on and self.on[i]==1 end
+function M:GetModifierConstantHealthRegen() if self.kind=="pudge" and self.belly then return #self.belly*Y.cfg.pudge.regen end end
+function M:CheckState()
+ if self.kind==B and self.on and self.on[3]==1 and self.h:HasModifier("modifier_bounty_hunter_wind_walk") then return {[MODIFIER_STATE_NO_UNIT_COLLISION]=true} end
+ return {}
+end
+function M:GetModifierBonusStats_Intellect() if self.kind==S then return self.perm+#self.temp end end
+function M:GetModifierTotalDamageOutgoing_Percentage(e)
+ if not IsServer() or not enemy(e.target) then return end
+ if self:has(D,4) and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK and skill(self.h,"drow_ranger_marksmanship") then return Y.drow.bonus(self.h) end
+ if self.kind==J and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then
+  return Z.J.bonus(self,e.target)
+ end
+end
+function M:GetMinHealth()
+ if IsServer() and self.kind=="lycan" and Y.lycan.wolf(self) then return 1 end
+end
+function M:OnTakeDamage(e)
+ if IsServer() then R.call(self,"hurt",e) end
+ if IsServer() and e.unit==self.h and self:has("lycan",2) then Y.lycan.save(self) end
+ if IsServer() and e.unit==self.h then self.focusAt=now() end
+end
+function M:GetModifierSpellAmplify_Percentage()
+ if self:has("rubick",3) and skill(self.h,"rubick_arcane_supremacy") then return math.min(R.C.focus,math.floor(now()-(self.focusAt or now()))) end
+end
+function M:GetModifierBonusStats_Strength() return self:GetStackCount() end
+function M:record(i,target)
+ if self.arena then T.event("GIFT",self.h,target,i,table.concat(self.on)) end
+ self.seen=self.seen or {}
+ if not self.arena or self.seen[i] then return end
+ self.seen[i]=true
+ print("[Winter] effect "..self.kind.." "..i)
+end
+function M:GetModifierProjectileName()
+ if self:has("techies",1) or (self.kind==D and self.power) then return require("winter.pack_common").fx.empty end
+end
+function M:OnAttack(e)
+ if not IsServer() or e.attacker~=self.h then return end
+ R.call(self,"attack",e)
+ if self.kind==J and self.focus and self.focus~=e.target then Z.J.reset(self) end
+ if self.kind==B and self.jinPending and self.jinPending.target==e.target then
+  self.jinPending.record=e.record
+  self.jinPending.released=true
+ end
+ if self.kind==D then Y.drow.launch(self,e) else Pack.attack(self,e) end
+end
+function M:OnAttackFail(e)
+ if IsServer() and e.attacker==self.h and self.kind==B then self.jinPending=nil end
+ if IsServer() and e.attacker==self.h and self.bombs and self.bombs[e.record] then self.bombs[e.record].failed=true end
+end
+function M:OnAttackStart(e)
+ if not IsServer() or e.attacker~=self.h then return end
+ local h=self.h
+ R.call(self,"start",e)
+ if self:has("techies",1) then require("winter.pack_tech").prime(self) end
+ if self.kind==D and self.power then
+  h:StartGestureWithPlaybackRate(ACT_DOTA_CHANNEL_ABILITY_3,1/math.max(.3,h:GetSecondsPerAttack(false)))
+  require("winter.pack_common").pop("draw",nil,nil,h)
+ end
+ if self.kind==B then Z.B.start(self,e) end
+ if self.kind==D then
+  local a=skill(h,"drow_ranger_frost_arrows")
+  self.arrow=a and (a:GetAutoCastState() or h:GetCurrentActiveAbility()==a) and a:IsFullyCastable()
+ end
+end
+function M:OnAttackLanded(e)
+ if not IsServer() then return end
+ local h,u=self.h,e.target
+ R.call(self,"land",e)
+ if self.kind==J then Z.J.landed(self,e) end
+ if e.attacker~=h or not u or u:IsNull() then return end
+ if self.kind=="techies" or u.winterFoe or u.wcDummy then Pack.landed(self,e) end
+ if not u.winterFoe then return end
+ if self.kind==B then Z.B.landed(self,e) end
+ if self.kind==D then
+  local shot=self.shots and self.shots[e.record]
+  if shot and shot.ice and not shot.landed then shot.landed=true Y.drow.stack(self,u) end
+ elseif self.kind=="lycan" then Y.lycan.activate(self,false) end
+end
+function M:word(u,a,seen)
+ if not enemy(u) or seen[u] then return end
+ seen[u]=true
+ local curse=u:FindModifierByName("modifier_silencer_curse_of_the_silent")
+ if curse then curse:SetDuration(curse:GetRemainingTime()+2,true) end
+ if self.words[u] then R.X.cut(self.words[u].fx) end
+ self.words[u]={at=now()+2,seen=seen,a=a,fx=R.X.particle("wordfx",nil,nil,u)}
+ u:AddNewModifier(self.h,a,"modifier_silence",{duration=2})
+end
+function M:OnAbilityExecuted(e)
+ if not IsServer() or not e.ability or e.ability:IsItem() then return end
+ local h,a,u=self.h,e.ability,e.target
+ local k=a:GetAbilityName()
+ R.call(self,"cast",e)
+ if self.buff[e.unit] then self.buff[e.unit]=math.min(now()+12,self.buff[e.unit]+1.5) end
+ if e.unit~=h then return end
+ if (k=="pudge_dismember" or k=="lich_frost_shield") and not u then u=a:GetCursorTarget() end
+ if k=="sven_warcry" and self.kind=="sven" then
+  self.crySeen=false self.cryEnd=now()+a:GetSpecialValueFor("duration")
+  self.swingAt=now()
+  T.event("WARCRY_START",h,nil,self.cryEnd)
+ end
+ if self:has("pudge",3) and k=="pudge_dismember" then Y.pudge.eat(self,u,a) end
+ if self:has("lich",2) and k=="lich_frost_shield" and live(u) and u:IsRealHero() then
+  u:AddNewModifier(h,a,"modifier_wc_rescue",{duration=a:GetSpecialValueFor("duration")})
+ end
+ local p=h:GetAbsOrigin()
+ if k=="bounty_hunter_wind_walk" then self.pockets={}
+ elseif (k=="drow_ranger_wave_of_silence" or k=="drow_ranger_gust") and self:has(D,2) then
+  Y.drow.wall(self,a)
+ elseif k=="silencer_curse_of_the_silent" or k=="silencer_arcane_curse" then
+  local q=a:GetCursorPosition()
+  if self:has(S,1) then for _,v in ipairs(near(h,q,425,true)) do self.buff[v]=now()+6 end end
+  local w=skill(h,"silencer_last_word")
+  if w then
+   local targets=near(h,q,425)
+   for _,v in ipairs(targets) do if enemy(v) then self:word(v,w,{}) break end end
+  end
+ elseif k=="silencer_last_word" and enemy(u) then self:word(u,a,{})
+ elseif k=="silencer_global_silence" then
+  self.global=now()+3+a:GetLevel()
+  R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) v:AddNewModifier(h,a,"modifier_winter_mute",{duration=3+a:GetLevel()}) end)
+ end
+end
+function M:OnDeath(e)
+ if IsServer() then R.call(self,"death",e) end
+ if IsServer() and e.unit==self.h then Y.cleanup(self,"death") end
+ if not IsServer() or e.unit.wcPractice or not e.unit.winterFoe then return end
+ local h=self.h
+ if self.kind==S then
+  if e.attacker==h and skill(h,"silencer_glaives_of_wisdom") then table.insert(self.temp,now()+35) table.insert(self.temp,now()+35) end
+  if self:has(S,4) and now()<(self.global or 0) then self:record(4) self.perm=self.perm+1 end
+  h:CalculateStatBonus(true)
+ elseif self.kind==B then Z.B.kill(self,e.unit) end
+end
+function M:OnIntervalThink()
+ local h,t=self.h,now()
+ if self.kind=="lycan" then
+  require("winter.wardrobe").hide(h,h:HasModifier("modifier_lycan_shapeshift"))
+ elseif self.kind=="pudge" then Y.pudge.tick(self) end
+ if self.kind=="rubick" then self.focusAt=self.focusAt or t end
+ if self:has("brewmaster",2) and live(h) then
+  self.brewAt=self.brewAt or t+R.C.brew
+  local clock=h:FindModifierByName("modifier_wc_brewclock") or R.buff(h,h,"brewclock",-1,nil)
+  if clock then clock:SetStackCount(math.ceil(math.max(0,self.brewAt-t))) end
+  if t>=self.brewAt then self.brewAt=t+R.C.brew self:record(2)
+   h:StartGesture(ACT_DOTA_CAST_ABILITY_2)
+   h:EmitSound("Hero_Brewmaster.CinderBrew.Cast")
+   require("winter.potions").drop(h,h:GetAbsOrigin(),R.C.healthChance)
+  end
+ end
+ R.call(self,"tick")
+ Pack.tick(self)
+ if self.kind==B then Z.B.tick(self)
+ elseif self.kind==J then Z.J.tick(self,Z.swap)
+ elseif self.kind==S then
+  while self.temp[1] and self.temp[1]<=t do table.remove(self.temp,1) h:CalculateStatBonus(true) end
+  if self:has(S,2) and #self.temp>0 and live(h) then
+   for _,v in ipairs(near(h,h:GetAbsOrigin(),900,true)) do if v~=h then self:record(2) grant(h,v,"modifier_winter_mind",math.floor(#self.temp/2),0.45) end end
+  end
+  for v,untilTime in pairs(self.buff) do
+   if live(v) and t<untilTime then self:record(1,v) v:Heal(9,nil) else self.buff[v]=nil end
+  end
+  for u,w in pairs(self.words) do
+   if not enemy(u) then R.X.cut(w.fx) self.words[u]=nil
+   elseif t>=w.at then
+    R.X.cut(w.fx) R.X.pop("wordhit",nil,nil,u) u:EmitSound("Hero_Silencer.LastWord.Damage")
+    self.words[u]=nil
+    for _,v in ipairs(near(h,u:GetAbsOrigin(),390)) do
+     if self:has(S,3) then if enemy(v) and not w.seen[v] then self:record(3) end if not self.words[v] then self:word(v,w.a,w.seen) end end
+     hit(h,v,45*w.a:GetLevel(),w.a)
+    end
+   end
+  end
+ end
+end
+function M:action()
+ local h=self.h
+ if not live(h) or h:IsStunned() or h:IsHexed() or h:IsChanneling() then return end
+ if self:has("lycan",1) then Y.lycan.activate(self,true)
+ elseif self:has(D,3) then
+  local a=h:FindAbilityByName("wc_heavy")
+  if a and a:IsActivated() then a:ToggleAbility() end
+ end
+end
+-- Temporary alpha upgrades, no inventory items.
+local function alpha(h)
+ if not h:HasModifier("modifier_item_ultimate_scepter_consumed") then
+  h:AddNewModifier(h,nil,"modifier_item_ultimate_scepter_consumed",{})
+ end
+ if not h:HasModifier("modifier_item_aghanims_shard") then
+  h:AddNewModifier(h,nil,"modifier_item_aghanims_shard",{})
+ end
+end
+function G.prepare(h)
+ if not h or h:IsNull() or h.wcGone or not h:IsAlive() then return end
+ local ok,err=pcall(alpha,h)
+ if not ok and err~=h.wcUpgradeError then h.wcUpgradeError=err T.note("ERROR","alpha",err) end
+ local dressed,msg=pcall(require("winter.wardrobe").equip,h,h:GetUnitName():sub(15))
+ if not dressed and msg~=h.wcDressError then h.wcDressError=msg T.note("ERROR","wardrobe",msg) end
+end
+function G.attach(h,arena)
+ G.prepare(h)
+ h:AddNewModifier(h,nil,"modifier_wc_trace",{})
+ local k=h:GetUnitName():sub(15)
+ if not names[k] then return end
+ local m=h:AddNewModifier(h,nil,"modifier_winter_gifts",{})
+ m.arena=arena
+ print("[Winter] gifts "..k)
+ return m
+end
+function G.init(s,team)
+ local mods={}
+ G.mods=mods
+ CustomGameEventManager:RegisterListener("winter_action",function(_,args)
+  local id=args.PlayerID
+  local m=mods[id]
+  if not m or not team[id] or GameRules:IsGamePaused() or now()<(m.next or 0) then return end
+  m.next=now()+0.12
+  local i=tonumber(args.slot)
+  if s.phase=="lobby" and i and i>=1 and i<=m.limit and m.on[i] then
+   m.on[i]=1-m.on[i]
+  elseif i==5 then m:action() end
+  G.sync(id,m)
+ end)
+end
+function G.sync(id,m)
+ local ok,err=pcall(function() Pack.sync(m) Y.sync(m) Z.sync(m) R.call(m,"sync") end)
+ if not ok and m.packError~=err then m.packError=err T.note("ERROR","swap",m.kind,err) end
+ local sig=table.concat(m.on)..":"..m.stance..":"..tostring(m.power)..":"..(#m.temp+m.perm)
+ if sig~=m.sig then T.event("FLAGS",m.h,nil,sig) m.sig=sig m:SendBuffRefreshToClients() end
+ local p=PlayerResource:GetPlayer(id)
+ if p then CustomGameEventManager:Send_ServerToPlayer(p,"winter_gifts",{hero=m.kind,flags=table.concat(m.on),stance=m.stance,power=m.power and 1 or 0,intel=#m.temp+m.perm,status=R.call(m,"status") or Z.status(m) or Y.status(m),limit=m.limit,fan=m.kind=="primal_beast" and require("winter.pack_config").primal_beast or nil}) end
+end
+for _,key in ipairs({"OnAttack","OnAttackFail","OnAttackStart","OnAttackLanded","OnTakeDamage","OnAbilityExecuted","OnDeath","OnIntervalThink","action"}) do
+ local fn=M[key]
+ if fn then
+  M[key]=function(self,...)
+   local ok,err=pcall(fn,self,...)
+   if not ok then T.note("ERROR",self.kind,key,err) error(err,0) end
+  end
+ end
+end
+return G
+
+
+
+

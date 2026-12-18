@@ -1,0 +1,7 @@
+Creating render device for graphics adapter 0 'NVIDIA GeForce RTX 4060 Ti' [VendorId 0x10DE / DeviceId 0x2803]: 32.0.16.1714
+- dota_addons\winter_coop\panorama\scripts\custom_game\winter.js
+
+-----------------------------------------------------------------
+ OK: 1 compiled, 0 failed, 0 skipped, 0m:00s
+-----------------------------------------------------------------
+Leaked KeyValues blocks: 174

@@ -1,0 +1,295 @@
+"DOTAAbilities"
+{
+ "Version" "1"
+ "wc_sven_storm_bolt"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_pack"
+  "AbilityTextureName" "sven_storm_bolt"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET"
+  "MaxLevel" "4"
+  "AbilityCooldown" "21 18 15 12"
+  "AbilityManaCost" "110"
+  "AbilityCastRange" "600"
+  "AbilityCastPoint" "0.2"
+  "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1"
+  "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
+  "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"
+ }
+ "wc_sven_gods_strength"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_pack"
+  "AbilityTextureName" "sven_gods_strength"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT"
+  "MaxLevel" "3"
+  "AbilityCooldown" "110 105 100"
+  "AbilityManaCost" "100 125 150"
+  "AbilityCastRange" "450"
+  "AbilityCastPoint" "0.3"
+  "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_4"
+  "AbilityType" "ABILITY_TYPE_ULTIMATE"
+ }
+ "wc_techies_sticky_bomb"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_pack"
+  "AbilityTextureName" "techies_sticky_bomb"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_PASSIVE"
+  "MaxLevel" "4"
+  "AbilityCooldown" "0"
+  "AbilityManaCost" "0"
+  "AbilityCastRange" "0"
+  "AbilityCastPoint" "0"
+  "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
+ }
+ "wc_techies_reactive_tazer"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_pack"
+  "AbilityTextureName" "techies_reactive_tazer"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET"
+  "MaxLevel" "4"
+  "AbilityCooldown" "26 22 18 14"
+  "AbilityManaCost" "60"
+  "AbilityCastRange" "600"
+  "AbilityCastPoint" "0.1"
+  "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_2"
+  "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY"
+  "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO"
+ }
+ "wc_techies_suicide"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_pack"
+  "AbilityTextureName" "techies_suicide"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE"
+  "MaxLevel" "4"
+  "AbilityCooldown" "40 35 30 25"
+  "AbilityManaCost" "0"
+  "AbilityCastRange" "900"
+  "AbilityCastPoint" "0.3"
+  "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_3"
+ }
+ "wc_techies_land_mines"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_pack"
+  "AbilityTextureName" "techies_land_mines"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE"
+  "MaxLevel" "3"
+  "AbilityCooldown" "14 13 12"
+  "AbilityManaCost" "125 175 225"
+  "AbilityCastRange" "500"
+  "AbilityCastPoint" "0.2"
+  "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1"
+  "AbilityType" "ABILITY_TYPE_ULTIMATE"
+ }
+ "wc_primal_beast_trample"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_pack"
+  "AbilityTextureName" "primal_beast_trample"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE"
+  "MaxLevel" "4"
+  "AbilityCooldown" "30 27 24 21"
+  "AbilityManaCost" "100"
+  "AbilityCastRange" "750"
+  "AbilityCastPoint" "0.1"
+  "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_4"
+ }
+ "wc_primal_beast_rock_throw"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_pack"
+  "AbilityTextureName" "primal_beast_rock_throw"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT"
+  "MaxLevel" "1"
+  "AbilityCooldown" "20"
+  "AbilityManaCost" "85"
+  "AbilityCastRange" "1800"
+  "AbilityCastPoint" "0.25"
+  "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1"
+ }
+ "wc_primal_beast_pulverize"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_pack"
+  "AbilityTextureName" "primal_beast_pulverize"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_PASSIVE"
+  "MaxLevel" "3"
+  "AbilityCooldown" "0"
+  "AbilityManaCost" "0"
+  "AbilityCastRange" "0"
+  "AbilityCastPoint" "0"
+  "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
+  "AbilityType" "ABILITY_TYPE_ULTIMATE"
+ }
+ "wc_reverse_hook"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_second"
+  "AbilityTextureName" "pudge_meat_hook"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_ALT_CASTABLE"
+  "MaxLevel" "4"
+  "AbilityCastRange" "1400"
+  "AbilityCastPoint" "0.3"
+  "AbilityCooldown" "18 16 14 12"
+  "AbilityManaCost" "120"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1"
+ }
+ "wc_snow"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_second"
+  "AbilityTextureName" "lich_frost_nova"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_VECTOR_TARGETING"
+  "MaxLevel" "4"
+  "AbilityCastRange" "650"
+  "AbilityCastPoint" "0.3"
+  "AbilityCooldown" "7"
+  "AbilityManaCost" "105 120 135 150"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1"
+  "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
+  "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"
+ }
+ "wc_jump"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_second"
+  "AbilityTextureName" "lich_chain_frost"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_HIDDEN | DOTA_ABILITY_BEHAVIOR_NOT_LEARNABLE"
+  "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_BOTH"
+  "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"
+  "AbilityCastRange" "900"
+  "MaxLevel" "1"
+  "AbilityCastPoint" "0"
+ }
+ "wc_exit"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_second"
+  "AbilityTextureName" "lich_frost_shield"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE | DOTA_ABILITY_BEHAVIOR_HIDDEN | DOTA_ABILITY_BEHAVIOR_NOT_LEARNABLE"
+  "MaxLevel" "1"
+ }
+ "wc_orbit"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_second"
+  "AbilityTextureName" "lich_chain_frost"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET"
+  "MaxLevel" "3"
+  "AbilityCastRange" "750"
+  "AbilityCastPoint" "0.3"
+  "AbilityCooldown" "100 80 60"
+  "AbilityManaCost" "180 300 420"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_6"
+  "AbilityType" "ABILITY_TYPE_ULTIMATE"
+  "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_BOTH"
+  "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"
+ }
+ "wc_heavy"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_second"
+  "AbilityTextureName" "windrunner_powershot"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_TOGGLE | DOTA_ABILITY_BEHAVIOR_IMMEDIATE"
+  "MaxLevel" "4"
+  "AbilityCastRange" "0"
+  "AbilityCastPoint" "0"
+  "AbilityCooldown" "0"
+  "AbilityManaCost" "0"
+ }
+ "wc_client"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_third"
+  "AbilityTextureName" "bounty_hunter_track"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_PASSIVE | DOTA_ABILITY_BEHAVIOR_INNATE_UI"
+  "MaxLevel" "1"
+  "Innate" "1"
+ }
+ "wc_track"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_third"
+  "AbilityTextureName" "bounty_hunter_track"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_PASSIVE"
+  "MaxLevel" "3"
+  "AbilityType" "ABILITY_TYPE_ULTIMATE"
+ }
+ "wc_toss"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_third"
+  "AbilityTextureName" "bounty_hunter_shuriken_toss"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET"
+  "MaxLevel" "4"
+  "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
+  "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"
+  "AbilityUnitDamageType" "DAMAGE_TYPE_MAGICAL"
+  "AbilityCastPoint" "0.3"
+  "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1"
+  "AbilityCastRange" "375 425 475 525"
+  "AbilityManaCost" "75 85 95 105"
+  "AbilityCooldown" "5"
+  "HasScepterUpgrade" "1"
+ }
+ "wc_dash"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_third"
+  "AbilityTextureName" "juggernaut_blade_fury"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_IMMEDIATE | DOTA_ABILITY_BEHAVIOR_ROOT_DISABLES"
+  "MaxLevel" "4"
+  "AbilityCastPoint" "0"
+  "AbilityCastRange" "900"
+  "AbilityCooldown" "0" "AbilityCharges" "2" "AbilityChargeRestoreTime" "15 13 11 9"
+ }
+ "wc_dance"
+ {
+  "BaseClass" "ability_lua"
+  "ScriptFile" "wc_third"
+  "AbilityTextureName" "juggernaut_blade_dance"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE"
+  "MaxLevel" "4"
+  "AbilityCooldown" "3"
+  "AbilityCastPoint" "0"
+ }
+ "wc_borrow" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "rubick_spell_steal" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_ALT_CASTABLE" "MaxLevel" "4" "AbilityCastRange" "1000" "AbilityCooldown" "8" "AbilityManaCost" "25" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_7" }
+ "wc_lift" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "rubick_telekinesis" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_AUTOCAST" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_BOTH" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1" }
+ "wc_fade" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "rubick_fade_bolt" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_3" }
+ "wc_orb" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "puck_illusory_orb" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1" }
+ "wc_jaunt" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "puck_ethereal_jaunt" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_INVALID" }
+ "wc_phase" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "puck_phase_shift" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_BOTH" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_3" }
+ "wc_shiftcoil" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "puck_dream_coil" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT" "MaxLevel" "4" "AbilityCastRange" "1000" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_5" }
+ "wc_anchor" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "puck_dream_coil" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT" "MaxLevel" "3" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_5" }
+ "wc_clap" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "brewmaster_thunder_clap" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT" "MaxLevel" "4" "AbilityCastRange" "750" "AbilityCooldown" "12" "AbilityManaCost" "90" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1" }
+ "wc_element" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "brewmaster_primal_split" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" "MaxLevel" "4" "AbilityCastRange" "800" "AbilityCooldown" "0" "AbilityManaCost" "100" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCharges" "4" "AbilityChargeRestoreTime" "30" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_4" }
+ "wc_link" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "wisp_tether" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_PASSIVE" "MaxLevel" "4" "AbilityCastRange" "1000" "AbilityCooldown" "0.4" "AbilityManaCost" "15" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_INVALID" }
+ "wc_rotate" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "wisp_spirits" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_INVALID" }
+ "wc_inward" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "wisp_spirits_in" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_INVALID" }
+ "wc_outward" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "wisp_spirits_out" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_INVALID" }
+ "wc_charge" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "wisp_overcharge" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_TOGGLE | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_INVALID" }
+ "wc_move" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "wisp_relocate" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT" "MaxLevel" "4" "AbilityCastRange" "25000" "AbilityCooldown" "0" "AbilityManaCost" "50" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCharges" "4" "AbilityChargeRestoreTime" "30" "AbilityCastAnimation" "ACT_INVALID" }
+ "wc_fire" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "batrider_firefly" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_TOGGLE | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_3" }
+ "wc_pen" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "chen_penitence" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_BOTH" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1" }
+ "wc_tame" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "chen_holy_persuasion" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"  }
+ "wc_favor" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "chen_divine_favor" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" "MaxLevel" "4" "AbilityCastRange" "800" "AbilityCooldown" "30" "AbilityManaCost" "50" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_2" }
+ "wc_dilate" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "faceless_void_time_dilation" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_NO_TARGET" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_2" }
+ "wc_zone" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "faceless_void_chronosphere" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_4" }
+ "wc_rolling" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "earth_spirit_rolling_boulder" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_2" }
+ "wc_gripstone" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "earth_spirit_geomagnetic_grip" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_POINT" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_BOTH" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_3" }
+ "wc_allyrock" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "earth_spirit_petrify" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_6" }
+ "wc_weak" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "bane_enfeeble" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_PASSIVE" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_FRIENDLY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1" }
+ "wc_sap" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "bane_brain_sap" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_BOTH" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_2" }
+ "wc_gripboss" { "BaseClass" "ability_lua" "ScriptFile" "wc_roster" "AbilityTextureName" "bane_fiends_grip" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_CHANNELLED" "MaxLevel" "4" "AbilityCastRange" "900" "AbilityCooldown" "0" "AbilityManaCost" "0" "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY" "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC" "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_4" }
+}

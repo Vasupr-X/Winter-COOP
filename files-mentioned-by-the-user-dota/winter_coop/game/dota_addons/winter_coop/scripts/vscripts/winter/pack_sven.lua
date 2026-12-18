@@ -1,0 +1,187 @@
+local X=require("winter.pack_common")
+local C=X.cfg.sven
+local S={}
+function S.bolt(a)
+ local h=a:GetCaster()
+ local o=X.original(a)
+ local ctx={cost=a:GetManaCost(a:GetLevel()-1)*C.mana,epoch=X.epoch,seen={},index=0}
+ local fly
+ local function nextTarget(target,q)
+  X.timer(h,C.repeatDelay,function()
+   if not X.live(h) or not X.valid(a) or not a:IsActivated() then return end
+   local fallback
+   for _,v in ipairs(X.all(h,q,C.bounce,true)) do
+    if v~=target and (v~=h or not h:HasScepter()) and (v.winterFoe or (v:IsRealHero() and v:GetTeamNumber()==h:GetTeamNumber())) and not v:IsMagicImmune() then
+     if not ctx.seen[v] then fly(target,v,q) return end
+     fallback=fallback or v
+    end
+   end
+   if fallback then ctx.seen={[target]=true} fly(target,fallback,q) else X.log("CHAIN_END",h,nil,ctx.index) end
+  end)
+ end
+ fly=function(from,u,p)
+  if u==h and h:HasScepter() then return end
+  if not X.live(h) or not X.live(u) or h.wcGone or ctx.epoch~=X.epoch or not a:IsActivated() then return end
+  if ctx.index>0 then
+   if h:GetMana()<ctx.cost then X.log("NO_MANA",h,u,ctx.cost) return end
+   local before=h:GetMana()
+   h:SpendMana(ctx.cost,a)
+   X.log("BOUNCE_COST",h,u,before-h:GetMana())
+  end
+  local ride=h:HasScepter() and u~=h
+  local speed=o:GetSpecialValueFor("bolt_speed")
+  if ride then
+   -- Let the native ability own its projectile, flight state, impact and damage.
+   local start=X.now()
+   local deadline=start+(u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()/speed
+   local last=u:GetAbsOrigin()
+   h:SetCursorCastTarget(u)
+   o:OnSpellStart()
+   ctx.index=ctx.index+1 ctx.seen[u]=true
+   X.log("BOLT_NATIVE",h,u,ctx.index)
+   local hidden=false
+   X.timer(h,.02,function()
+    if not X.live(h) or X.now()-start>6 then return end
+    if X.live(u) then last=u:GetAbsOrigin() end
+    if h:HasModifier("modifier_sven_stormbolt_hide") then hidden=true return .02 end
+    if not hidden and X.now()<deadline+.06 then return .02 end
+    local distance=(last-h:GetAbsOrigin()):Length2D()
+    X.log("BOLT_ARRIVAL",h,u,hidden,distance)
+    if distance>300 then return end
+    -- The native explosion affects enemies. Only the friendly direct hit is extra.
+    if X.live(u) and u~=h and u:GetTeamNumber()==h:GetTeamNumber() then
+     u:AddNewModifier(h,a,"modifier_stunned",{duration=o:GetSpecialValueFor("bolt_stun_duration")})
+     X.hurt(h,a,u,(o:GetAbilityDamage()+o:GetSpecialValueFor("scepter_bonus_damage"))*C.friendly)
+    end
+    nextTarget(u,last)
+   end)
+   return
+  end
+  local id=ProjectileManager:CreateTrackingProjectile({Target=u,Source=X.valid(from) and from or h,Ability=a,
+   EffectName=X.fx.bolt,iMoveSpeed=speed,bDodgeable=true,bProvidesVision=true,iVisionRadius=225,iVisionTeamNumber=h:GetTeamNumber(),
+   vSourceLoc=p,iSourceAttachment=DOTA_PROJECTILE_ATTACHMENT_HITLOCATION})
+  ctx.index=ctx.index+1
+  h:EmitSound("Hero_Sven.StormBolt")
+  X.log("BOLT",h,u,id,ctx.index,ride)
+  a.links=a.links or {}
+  a.links[id]=function(target,pos)
+   a.links[id]=nil
+   if not X.live(h) or not X.live(target) or ctx.epoch~=X.epoch or h.wcGone then return end
+   local q=target:GetAbsOrigin()
+   ctx.seen[target]=true
+   local r=o:GetSpecialValueFor("bolt_aoe")
+   local damage=o:GetAbilityDamage()+(h:HasScepter() and o:GetSpecialValueFor("scepter_bonus_damage") or 0)
+   EmitSoundOnLocationWithCaster(q,"Hero_Sven.StormBoltImpact",h)
+   X.pop("impact",q,r)
+   local stun=o:GetSpecialValueFor("bolt_stun_duration")
+   X.area(h,a,q,r,damage,stun)
+   if target:GetTeamNumber()==h:GetTeamNumber() then
+    target:AddNewModifier(h,a,"modifier_stunned",{duration=stun})
+    X.hurt(h,a,target,damage*C.friendly)
+   end
+   nextTarget(target,q)
+  end
+  local timeout=X.now()+6
+  X.timer(h,0,function()
+   if not a.links[id] or X.now()>timeout or not X.live(h) then return end
+   return .02
+  end,function() if X.valid(a) then a.links[id]=nil end end)
+ end
+ fly(h,a:GetCursorTarget(),h:GetAbsOrigin())
+end
+function S.inWave(along,lateral,last,dist)
+ return along>=last-1 and along<=dist and lateral<=C.width/2
+end
+function S.wave(m,e)
+ local h,u=m.h,e.target
+ local a=h:FindAbilityByName("sven_great_cleave")
+ if not a or a:GetLevel()<1 then return end
+ m.swings=((m.swings or 0)+1)%C.third
+ if m.swings~=0 then return end
+ m:record(2,u)
+ local dir=u:GetAbsOrigin()-h:GetAbsOrigin()
+ dir.z=0
+ dir=dir:Length2D()>1 and dir:Normalized() or h:GetForwardVector()
+ local p=h:GetAbsOrigin()
+ local damage=((e.original_damage or 0)>0 and e.original_damage or h:GetAverageTrueAttackDamage(u))*a:GetSpecialValueFor("great_cleave_damage")/100
+ local start=X.now()
+ local seen,last={},0
+ local fronts={}
+ for i=-1,1 do
+  local off=Vector(-dir.y,dir.x,0)*(i*C.width/3)+Vector(0,0,55)
+  local fx=X.particle("wave",p+off)
+  ParticleManager:SetParticleControl(fx,1,dir*C.speed)
+  ParticleManager:SetParticleControlForward(fx,0,dir)
+  table.insert(fronts,{fx,off})
+ end
+ h:EmitSound("Hero_Sven.GreatCleave")
+ X.log("WAVE_CREATE",h,u,damage,dir,C.width)
+ X.timer(h,0,function()
+  local dist=math.min(C.length,(X.now()-start)*C.speed)
+  local q=p+dir*dist
+  for _,f in ipairs(fronts) do ParticleManager:SetParticleControl(f[1],0,GetGroundPosition(q,h)+f[2]) end
+  for _,v in ipairs(X.all(h,q,C.width/2+dist-last)) do
+   local d=v:GetAbsOrigin()-p
+   local along=d:Dot(dir)
+   if v.winterFoe and not seen[v] and S.inWave(along,(d-dir*along):Length2D(),last,dist) then
+    seen[v]=true
+    X.pop("slash",nil,nil,v) v:EmitSound("Hero_Sven.GreatCleave")
+    X.log("WAVE_HIT",h,v,along)
+    X.hurt(h,a,v,damage,true)
+   end
+  end
+  last=dist
+  if dist<C.length then return .025 end
+ end,function() for _,f in ipairs(fronts) do X.cut(f[1]) end end)
+end
+function S.tick(m)
+ local h,t=m.h,X.now()
+ local p=h:GetAbsOrigin()
+ local moved=m.lastStep and (p-m.lastStep):Length2D() or 0
+ m.lastStep=p
+ if m.on[3]~=1 then return end
+ local active=h:HasModifier("modifier_sven_warcry") or h:HasModifier("modifier_sven_warcry_barrier")
+ if active then m.crySeen=true end
+ -- Fallback for builds where the self buff has no exposed modifier.
+ if not active and (m.crySeen or t>=(m.cryEnd or 0)) then return end
+ if moved>1 and moved<96 then m.stride=t+.06 end
+ if t>(m.stride or -1) or t<(m.swingAt or -1) or h:IsStunned() or h:IsDisarmed() or h:IsChanneling() or h:IsHexed() then return end
+ local dir=h:GetForwardVector()
+ for _,v in ipairs(X.all(h,p,C.reach)) do
+  local delta=v:GetAbsOrigin()-p
+  if (v.winterFoe or v.wcDummy) and delta:Dot(dir)>=C.cone*delta:Length2D() and not v:IsAttackImmune() then
+   local delay=math.max(.03,h:GetSecondsPerAttack(false))
+   m.swingAt=t+delay
+   m:record(3,v)
+   local hp=v:GetHealth()
+   h:PerformAttack(v,true,true,true,false,false,false,true)
+   X.log("WARCRY_ATTACK",h,v,hp,X.valid(v) and v:GetHealth(),delay,dir,moved)
+   h:EmitSound("Hero_Sven.GreatCleave")
+   h:StartGestureWithPlaybackRate(ACT_DOTA_ATTACK,math.min(4,math.max(1,.8/delay)))
+   local slash=X.particle("slash",nil,nil,h)
+   ParticleManager:SetParticleControlForward(slash,0,dir)
+   ParticleManager:SetParticleControl(slash,1,p+dir*C.reach)
+   ParticleManager:ReleaseParticleIndex(slash)
+   X.pop("swing",nil,nil,h)
+   break
+  end
+ end
+end
+function S.dummy(a)
+ local h=a:GetCaster()
+ local o=X.original(a)
+ if C.keepGod then
+  local ok,err=pcall(function() o:OnSpellStart() end)
+  if not ok then print("[WC] ERROR native gods strength "..tostring(err)) end
+  if not h:HasModifier("modifier_sven_gods_strength") then h:AddNewModifier(h,o,"modifier_sven_gods_strength",{duration=C.godLife}) end
+ else h:EmitSound("Hero_Sven.GodsStrength") end
+ local u=CreateUnitByName("npc_wc_target",a:GetCursorPosition(),true,nil,nil,DOTA_TEAM_BADGUYS)
+ if not u then return end
+ u.wcDummy=true
+ u:SetBaseMaxHealth(C.hits) u:SetMaxHealth(C.hits) u:SetHealth(C.hits)
+ u:AddNewModifier(h,a,"modifier_wc_target",{duration=C.dummyLife})
+ X.log("DUMMY",h,u,u:GetHealth())
+ X.timer(h,C.dummyLife,function() end,function() X.remove(u) end)
+end
+return S
+

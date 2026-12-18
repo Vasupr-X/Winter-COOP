@@ -1,0 +1,4 @@
+"HeroList"
+{
+ "npc_dota_hero_primal_beast" "1"
+}

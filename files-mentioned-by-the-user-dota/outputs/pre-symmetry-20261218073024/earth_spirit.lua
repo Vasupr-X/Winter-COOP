@@ -1,0 +1,292 @@
+return function(R)
+local M,X,C={},R.X,R.config.earth R.modules.earth_spirit=M
+local function flat(p) return Vector(p.x,p.y,0) end
+local function norm(p) return flat(p):Normalized() end
+local function zero() return Vector(0,0,0) end
+local magnets={}
+function R.redirect(e,p,owner)
+ if e.spent then return end
+ if e.redirect then
+  if not X.live(e.redirect) or not X.live(e.sender) then e.spent=true return end
+  return e.redirect,e.sender
+ end
+ for u,b in pairs(magnets) do
+  if not X.live(u) or not X.live(b.h) or b.untilTime<=X.now() then magnets[u]=nil
+  elseif (u:GetAbsOrigin()-p):Length2D()<=b.r and X.live(owner) then
+   e.redirect=b.friend and owner or u e.sender=b.h
+   X.log("REDIRECT",b.h,e.redirect,b.friend)
+   return e.redirect,b.h
+  end
+ end
+end
+local shot=R.mod("kick",{MODIFIER_PROPERTY_ATTACK_RANGE_BONUS,MODIFIER_PROPERTY_PROJECTILE_NAME,MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE})
+function shot:GetModifierAttackRangeBonus() return math.max(0,self:GetAbility():GetSpecialValueFor("rock_distance")-self:GetParent():GetBaseAttackRange()) end
+function shot:GetModifierProjectileName() return X.fx.empty end
+function shot:GetModifierTotalDamageOutgoing_Percentage(e) if not e.inflictor and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then return -100 end end
+local slow=R.mod("rockslow",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
+function slow:GetModifierMoveSpeedBonus_Percentage() return -self:GetAbility():GetSpecialValueFor("move_slow")*C.slow end
+R.mod("rolling",nil,{[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_SILENCED]=true})
+local function add(m,u)
+ m.rocks=m.rocks or {}
+ for _,b in ipairs(m.rocks) do if b.u==u then return b end end
+ local b={u=u,v=zero(),contacts={},hits={},t=X.now()}
+ table.insert(m.rocks,b)
+ if #m.rocks>C.limit then local old=table.remove(m.rocks,1) X.remove(old.u) end
+ return b
+end
+function R.stoneListener()
+ ListenToGameEvent("npc_spawned",function(e)
+  local u=EntIndexToHScript(e.entindex)
+  if not X.valid(u) or not u.GetUnitName or u:GetUnitName()~="npc_dota_earth_spirit_stone" then return end
+  local h=u:GetOwnerEntity()
+  if not X.valid(h) and u:GetPlayerOwnerID()>=0 then h=PlayerResource:GetSelectedHeroEntity(u:GetPlayerOwnerID()) end
+  if X.valid(h) and h.FindModifierByName then
+   local m=h:FindModifierByName("modifier_winter_gifts")
+   if m and m.kind=="earth_spirit" then add(m,u) end
+  end
+ end,nil)
+end
+local function nearest(m,p,r)
+ local pick
+ for _,b in ipairs(m.rocks or {}) do
+  if X.live(b.u) then
+   local d=(p-b.u:GetAbsOrigin()):Length2D()
+   if d<=r then r=d pick=b end
+  end
+ end
+ return pick
+end
+local function launch(m,b,dir,attack)
+ local h=m.h local o=h:FindAbilityByName("earth_spirit_boulder_smash")
+ b.chain=nil b.v=dir*R.val(o,"speed",900) b.left=o:GetSpecialValueFor("rock_distance")
+ b.damage=attack or o:GetSpecialValueFor("rock_damage") b.attack=attack b.hits={}
+ h:EmitSound("Hero_EarthSpirit.BoulderSmash.Target")
+end
+function M.start(m,e,h,on)
+ if on[1]==1 and X.live(e.target) then h:StartGesture(ACT_DOTA_CAST_ABILITY_1) end
+end
+function M.attack(m,e,h,on)
+ if on[1]==0 or not X.live(e.target) then return end
+ local d=norm(e.target:GetAbsOrigin()-h:GetAbsOrigin())
+ local p=h:GetAbsOrigin()+d*72
+ local o=h:FindAbilityByName("earth_spirit_stone_caller")
+ h:SetCursorPosition(p)
+ o:OnSpellStart()
+ local b=nearest(m,p,140)
+ if not b then
+  local u=CreateUnitByName("npc_dota_earth_spirit_stone",p,false,h,h,h:GetTeamNumber())
+  if not u then return end
+  u:SetModel("models/heroes/earth_spirit/stonesummon.vmdl")
+  u:AddNewModifier(h,o,"modifier_earth_spirit_stone_thinker",{duration=60})
+  b=add(m,u)
+ end
+ launch(m,b,d,h:GetAverageTrueAttackDamage(e.target))
+end
+function M.cast(m,e,h,on)
+ if e.unit~=h then return end
+ local k=e.ability:GetAbilityName()
+ if k=="earth_spirit_boulder_smash" and on[2]==1 then
+  local b=nearest(m,h:GetAbsOrigin(),230)
+  if b and (not e.target or e.target==b.u) then
+   local d=norm(e.ability:GetCursorPosition()-h:GetAbsOrigin())
+   X.timer(h,.04,function()
+    if X.live(b.u) then b.u:RemoveModifierByName("modifier_earth_spirit_boulder_smash") launch(m,b,d) end
+   end)
+  end
+ end
+end
+function R.steer(e)
+ if e.order_type~=DOTA_UNIT_ORDER_MOVE_TO_POSITION and e.order_type~=DOTA_UNIT_ORDER_ATTACK_MOVE and e.order_type~=DOTA_UNIT_ORDER_MOVE_TO_TARGET and e.order_type~=DOTA_UNIT_ORDER_ATTACK_TARGET then return end
+ for _,idx in pairs(e.units or {}) do
+  local h=EntIndexToHScript(idx)
+  if X.valid(h) and h.wcRoll then
+   local u=(e.entindex_target or -1)>0 and EntIndexToHScript(e.entindex_target)
+   local p=X.valid(u) and u:GetAbsOrigin() or Vector(e.position_x,e.position_y,0)
+   h.wcRoll.aim=norm(p-h:GetAbsOrigin())
+   return true
+  end
+ end
+ return false
+end
+local function collision(m,b,c,roller)
+ local p=b.u:GetAbsOrigin() local d=flat(c.u:GetAbsOrigin()-p)
+ local n=d:Length2D()
+ if n>C.release then b.contacts[c]=nil end
+ if n>C.contact or b.contacts[c] then return end
+ local axis=n>.01 and d:Normalized() or b.v:Normalized()
+ local speed=(b.v-c.v):Dot(axis)
+ if speed<=0 then return end
+ b.contacts[c]=true
+ local f=1-C.loss
+ local reach=math.max(b.left or 0,c.left or 0)
+ local first=roller or not (b.chain or c.chain)
+ if first then
+  local boost=roller and 1 or 1.5
+  reach=1850*boost speed=speed*1.85*boost
+ end
+ if roller then
+  b.v=norm(b.v-axis*(2*b.v:Dot(axis)))*C.speed
+  b.aim=b.v:Normalized() b.finish=b.finish+C.extra
+  X.log("ROLL_EXTEND",m.h,c.u,C.extra,b.finish-X.now())
+ else
+  b.v=(b.v-axis*(b.v-c.v):Dot(axis))*f b.left=reach*f b.chain=true
+ end
+ c.v=(c.v+axis*speed)*f c.left=reach*f c.chain=true
+ local q=p+d*.5
+ X.pop("wave8",q,C.wave)
+ EmitSoundOnLocationWithCaster(q,"Hero_EarthSpirit.StoneRemnant.Impact",m.h)
+ X.area(m.h,m.h:FindAbilityByName("earth_spirit_stone_caller"),q,C.wave,C.impact)
+end
+local function blocked(p,q)
+ return not GridNav:IsTraversable(q) or GridNav:IsBlocked(q) or math.abs(GetGroundHeight(q,nil)-p.z)>120
+end
+local function wall(b,p,q)
+ local normal=zero()
+ for i=0,15 do
+  local a=i*math.pi/8
+  local ray=Vector(math.cos(a),math.sin(a),0)
+  if blocked(p,q+ray*48) then normal=normal-ray end
+ end
+ local dir=norm(b.v)
+ if normal:Length2D()<.01 then normal=-dir else normal=norm(normal) end
+ if dir:Dot(normal)>=0 then normal=-dir end
+ local out=norm(dir-normal*(2*dir:Dot(normal)))
+ if blocked(p,p+out*32) then out=-dir end
+ local f=1-C.loss
+ if not b.wall then
+  b.left=(b.left or b.v:Length2D()^2/(2*C.drag))*f
+  b.v=out*b.v:Length2D()*f b.wall=true b.chain=true
+ else b.v=out*b.v:Length2D() end
+ if b.v:Length2D()<60 or b.left<12 or blocked(p,p+out*16) then b.v=zero() end
+end
+local function update(m,dt)
+ local h=m.h local a=h:FindAbilityByName("earth_spirit_boulder_smash")
+ local rocks=m.rocks or {}
+ for i=#rocks,1,-1 do if not X.live(rocks[i].u) then table.remove(rocks,i) end end
+ for i,b in ipairs(rocks) do
+  local p=b.u:GetAbsOrigin()
+  if b.v:Length2D()>1 then
+   local step=math.min(b.left or 99999,b.v:Length2D()*dt)
+   local q=GetGroundPosition(p+norm(b.v)*step,h)
+   local obstacle
+   for j=1,math.ceil(step/16) do
+    local test=p+norm(b.v)*math.min(step,j*16)
+    if blocked(p,test) then obstacle=test break end
+   end
+   if obstacle then
+    if m.on[2]==1 then wall(b,p,obstacle) else b.v=zero() end
+   else
+    b.wall=nil b.u:SetAbsOrigin(q)
+    if b.left then b.left=b.left-step if b.left<=.001 then b.v=zero() end
+    else b.v=norm(b.v)*math.max(0,b.v:Length2D()-C.drag*dt) end
+    R.foes(h,q,R.val(a,"radius",160),function(v)
+     if not b.hits[v] and b.damage then
+      b.hits[v]=true
+      R.buff(h,v,"rockslow",R.val(a,"duration",2),a)
+      X.hurt(h,a,v,b.damage,b.attack~=nil)
+     end
+    end)
+   end
+  end
+  if m.on[2]==1 then for j=i+1,#rocks do collision(m,b,rocks[j],false) end end
+ end
+ local b=h.wcRoll
+ if not b then return end
+ if m.on[2]==1 then for _,c in ipairs(rocks) do collision(m,b,c,true) end end
+ local v=norm(b.v)
+ local turn=math.acos(math.min(1,math.max(-1,v:Dot(b.aim))))
+ local ang=math.min(turn,C.turn*dt)*(v.x*b.aim.y-v.y*b.aim.x<0 and -1 or 1)
+ v=v*math.cos(ang)+Vector(-v.y,v.x,0)*math.sin(ang)
+ local p=h:GetAbsOrigin()
+ local q=GetGroundPosition(p+v*C.speed*dt,h)
+ if not GridNav:IsTraversable(q) or GridNav:IsBlocked(q) or math.abs(q.z-p.z)>120 then
+  v=-v b.aim=v q=p
+ end
+ b.v=v*C.speed h:SetForwardVector(v) h:SetAbsOrigin(q)
+ if X.valid(b.shell) then b.shell:SetAbsOrigin(q+Vector(0,0,85)) b.shell:SetAngles((X.now()-b.start)*520,VectorToAngles(v).y,0) end
+ ParticleManager:SetParticleControl(b.fx,0,q+Vector(0,0,85))
+ ParticleManager:SetParticleControlForward(b.fx,0,v)
+ R.foes(h,q,145,function(u)
+  if (b.hits[u] or -1)<X.now() then
+   b.hits[u]=X.now()+.85
+   h:EmitSound("Hero_EarthSpirit.RollingBoulder.Damage")
+   X.hurt(h,b.a,u,R.val(b.a,"damage",100))
+   if X.live(u) and not u.boss then u:AddNewModifier(h,b.a,"modifier_stunned",{duration=.45}) end
+  end
+ end)
+end
+R.skill("rolling","earth_spirit_rolling_boulder",function(m,a,o,h,u,p)
+ if h.wcRoll then return end
+ local v=norm(p-h:GetAbsOrigin()) if v:Length2D()==0 then v=h:GetForwardVector() end
+ local b={u=h,aim=v,v=v*C.speed,start=X.now(),finish=X.now()+C.time,contacts={},hits={},a=o}
+ b.fx=X.particle("roll8",h:GetAbsOrigin())
+ b.shell=X.prop("shell8",h:GetAbsOrigin()+Vector(0,0,85),1)
+ local lock=R.buff(h,h,"rolling",-1,a)
+ h.wcRoll=b
+ X.timer(h,0,function()
+  if not X.live(h) or not m.on or not X.valid(lock) or X.now()>=b.finish or h:IsStunned() or h:IsRooted() or h:IsCurrentlyHorizontalMotionControlled() or h:IsCurrentlyVerticalMotionControlled() or m.on[4]==0 then return end
+  return .02
+ end,function()
+  X.cut(b.fx) X.remove(b.shell)
+  if X.valid(h) then
+   h.wcRoll=nil h:StopSound("Hero_EarthSpirit.RollingBoulder.Loop")
+   h:RemoveNoDraw() require("winter.wardrobe").hide(h,false)
+   X.release(h,lock) X.pop("form8",h:GetAbsOrigin(),125)
+  end
+ end)
+ h:Stop() h:EmitSound("Hero_EarthSpirit.RollingBoulder.Loop")
+ if X.valid(b.shell) then h:AddNoDraw() require("winter.wardrobe").hide(h,true) end
+end)
+R.skill("allyrock","earth_spirit_petrify",function(m,a,o,h,u)
+ if u and u:GetTeamNumber()==h:GetTeamNumber() then h:SetCursorCastTarget(u) o:OnSpellStart() end
+end)
+R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,h,u,p)
+ if not u or u:GetUnitName()=="npc_dota_earth_spirit_stone" then
+  local b=nearest(m,u and u:GetAbsOrigin() or p,190)
+  if b then b.v=zero() h:SetCursorPosition(b.u:GetAbsOrigin()) end
+  o:OnSpellStart() return
+ end
+ local friend=u:GetTeamNumber()==h:GetTeamNumber()
+ local function apply()
+  local life=friend and C.ally or C.enemy
+  magnets[u]={friend=friend,h=h,r=friend and C.repel or C.attract,untilTime=X.now()+life}
+  local fx=X.particle("mark8",nil,nil,u)
+  X.timer(h,life,function() end,function() X.cut(fx) end)
+ end
+ apply()
+ if friend and u~=h then X.arc(h,a,u,h:GetAbsOrigin(),.4,65,function() end) end
+end)
+function M.sync(m,e,h,on)
+ R.swap(m,"rolling",on[4]==1) R.swap(m,"gripstone",on[3]==1) R.swap(m,"allyrock",h:HasScepter())
+ if on[1]==1 and X.live(h) and not h:HasModifier("modifier_wc_kick") then
+  h:SetAttackCapability(DOTA_UNIT_CAP_RANGED_ATTACK)
+  R.buff(h,h,"kick",-1,h:FindAbilityByName("earth_spirit_boulder_smash"))
+ elseif on[1]==0 then h:RemoveModifierByName("modifier_wc_kick") h:SetAttackCapability(DOTA_UNIT_CAP_MELEE_ATTACK) end
+ if not m.physics then
+  m.physics=true local t=X.now()
+  X.timer(h,0,function()
+   if not m.on or not X.live(h) then return end
+   local dt=math.min(.065,X.now()-t) t=X.now()
+   update(m,dt) return .02
+  end,function() m.physics=nil end)
+ end
+end
+function M.tick(m,e,h,on)
+ if on[1]==1 then
+  m.mags=m.mags or {}
+  R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
+   local b=v:FindModifierByName("modifier_earth_spirit_magnetize")
+   if b then
+    m.mags[v]=m.mags[v] or X.now()
+    if X.now()-m.mags[v]>=C.magnet then b:Destroy() m.mags[v]=nil end
+   else m.mags[v]=nil end
+  end)
+ end
+end
+function M.cleanup(m)
+ for _,b in ipairs(m.rocks or {}) do X.remove(b.u) end
+end
+function M.status(m)
+ if m.h.wcRoll then return string.format("Качение %.1f с",math.max(0,m.h.wcRoll.finish-X.now())) end
+end
+end

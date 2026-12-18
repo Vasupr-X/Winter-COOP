@@ -1,0 +1,170 @@
+return function(R)
+local X,C=R.X,R.C
+local A,L={},{}
+R.modules.templar_assassin=A R.modules.lycan=L R.traps={}
+local shields={"dark_seer_ion_shell","arc_warden_magnetic_field","void_spirit_resonant_pulse","abaddon_aphotic_shield","ember_spirit_flame_guard","ogre_magi_smash","lich_frost_shield","omniknight_guardian_angel","oracle_false_promise"}
+function R.precache(ctx)
+ PrecacheUnitByNameSync("npc_dota_lycan_spirit_wolf",ctx)
+ for _,k in ipairs({"earth","storm","fire","void"}) do
+  for i=1,3 do PrecacheUnitByNameSync("npc_dota_brewmaster_"..k.."_"..i,ctx) end
+ end
+ for _,k in ipairs({"dark_seer","arc_warden","void_spirit","abaddon","ember_spirit","ogre_magi","lich","omniknight","oracle"}) do
+  PrecacheUnitByNameSync("npc_dota_hero_"..k,ctx)
+ end
+end
+local function shield(h)
+ if RandomInt(1,#shields+1)==1 then return end
+ h:RemoveModifierByName("modifier_templar_assassin_refraction_absorb")
+ h:RemoveModifierByName("modifier_templar_assassin_refraction")
+ local k=shields[RollPercentage(C.rare) and #shields or RandomInt(1,#shields-1)]
+ local a=h:FindAbilityByName(k) or h:AddAbility(k)
+ if not a then print("[WC] shield unavailable "..k) return end
+ a:SetHidden(true) a:SetLevel(math.max(1,a:GetMaxLevel()))
+ h:SetCursorPosition(h:GetAbsOrigin()) h:SetCursorCastTarget(h)
+ a:OnSpellStart()
+ X.log("SHIELD",h,h,k)
+end
+R.mod("shadow",nil,{[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_COMMAND_RESTRICTED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_INVISIBLE]=true})
+local function meld(u)
+ local a=u:FindAbilityByName("templar_assassin_meld")
+ if a and not u:HasModifier("modifier_templar_assassin_meld") then a:OnSpellStart() end
+end
+local function clone(m,h)
+ local list=m.images or {} m.images=list
+ for i=#list,1,-1 do if not X.live(list[i]) then table.remove(list,i) end end
+ local units=CreateIllusions(h,h,{duration=3600,outgoing_damage=0,incoming_damage=0},1,0,false,false)
+ local u=units and units[1]
+ if not X.live(u) then return end
+ if #list>=C.copies then X.remove(table.remove(list,1)) end
+ table.insert(list,u) u.wcImage=h
+ X.timer(h,.3,function()
+  if X.live(h) and X.live(u) and m.on[2]==1 then return .3 end
+ end,function() X.remove(u) end)
+ u:SetIdleAcquire(false) u:SetAcquisitionRange(0) u:Stop()
+ u:SetAbsOrigin(h:GetAbsOrigin())
+ R.buff(h,u,"shadow",-1)
+ meld(u)
+ X.log("MELD_COPY",h,u,#list)
+end
+function A.cast(m,e,h,on)
+ if e.unit~=h then return end
+ local k=e.ability:GetAbilityName()
+ if k=="templar_assassin_refraction" and on[1]==1 then X.timer(h,.02,function() if X.live(h) then shield(h) end end)
+ elseif k=="templar_assassin_meld" then
+  m.meld=true
+  if on[2]==1 then clone(m,h) end
+ end
+end
+function A.start(m,e,h)
+ m.meld=h:HasModifier("modifier_templar_assassin_meld")
+end
+function A.attack(m,e,h,on)
+ if not m.meld or on[2]==0 then return end
+ m.meld=nil
+ for _,u in ipairs(m.images or {}) do
+  if X.live(u) then
+   local targets={}
+   R.foes(u,u:GetAbsOrigin(),u:Script_GetAttackRange(),function(v) if not v:IsAttackImmune() then table.insert(targets,v) end end)
+   if #targets>0 then
+    local v=targets[RandomInt(1,#targets)]
+    u:FaceTowards(v:GetAbsOrigin()) u:StartGesture(ACT_DOTA_ATTACK)
+    u:PerformAttack(v,true,true,true,false,true,false,false)
+    X.log("MELD_SHOT",u,v)
+    X.timer(h,.35,function() if X.live(u) then meld(u) end end)
+   end
+  end
+ end
+end
+function A.tick(m,e,h,on)
+ if m.images and (not X.live(h) or on[2]==0 or h.wcGone) then
+  for _,u in ipairs(m.images) do X.remove(u) end
+  m.images=nil
+ end
+end
+function A.land(m,e,h,on)
+ local u,v=e.attacker,e.target
+ if on[3]==0 or (u~=h and u.wcImage~=h) or not X.valid(v) or not v.winterFoe then return end
+ local a=u:FindAbilityByName("templar_assassin_psi_blades")
+ if not a or a:GetLevel()==0 or u:PassivesDisabled() then return end
+ local range=a:GetSpecialValueFor("attack_spill_range")
+ local width=a:GetSpecialValueFor("attack_spill_width")
+ local amount=(e.damage or 0)*a:GetSpecialValueFor("attack_spill_pct")/100
+ if range<=0 or amount<=0 then return end
+ local p=v:GetAbsOrigin()
+ local dir=p-u:GetAbsOrigin() dir.z=0 dir=dir:Normalized()
+ local remaining,hit={},{[v]=true}
+ for t in pairs(R.traps) do
+  if not X.live(t) then R.traps[t]=nil
+  elseif t:GetOwnerEntity()==h or t:GetPlayerOwnerID()==h:GetPlayerOwnerID() then remaining[t]=true end
+ end
+ local function nearest(first)
+  local best,dist=nil,range+.001
+  for t in pairs(remaining) do
+   local d=t:GetAbsOrigin()-p d.z=0
+   local n=d:Length2D()
+   local along=d:Dot(dir)
+   local nearestPoint=math.max(0,math.min(range,along))
+   if first then
+    local offset=(d-dir*nearestPoint):Length2D()
+    if offset<=2*width and nearestPoint<dist then best=t dist=nearestPoint end
+   elseif n<dist then best=t dist=n end
+  end
+  return best
+ end
+ local function segment(native,nextTrap)
+  local q=nextTrap and nextTrap:GetAbsOrigin() or p+dir*range
+  if not native then local beam=R.line("psi",p+Vector(0,0,85),q+Vector(0,0,85)) X.timer(h,.50,function() end,function() X.cut(beam) end) X.log("PRISM",u,nil,p,q,width,amount) end
+  for _,enemy in ipairs(FindUnitsInLine(h:GetTeamNumber(),p,q,nil,width,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES)) do
+   if enemy.winterFoe and not native and (not C.oncePerRayChain or not hit[enemy]) then
+    ApplyDamage({attacker=u,victim=enemy,ability=a,damage=amount,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION})
+   end
+   hit[enemy]=true
+  end
+ end
+ local t=nearest(true)
+ if not t then return end
+ segment(true)
+ while t do
+  remaining[t]=nil p=t:GetAbsOrigin()
+  t=nearest(false)
+  if t then local d=t:GetAbsOrigin()-p d.z=0 if d:Length2D()>0 then dir=d:Normalized() end end
+  segment(false,t)
+ end
+end
+local pack=R.mod("packwolf",{MODIFIER_PROPERTY_HEALTH_BONUS,MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE})
+function pack:GetModifierHealthBonus() return self:GetStackCount()*C.hp end
+function pack:GetModifierBaseAttack_BonusDamage() return self:GetStackCount()*C.damage end
+function pack:GetTexture() return "lycan_summon_wolves" end
+R.mod("specter",nil,{[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_UNSELECTABLE]=true,[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true})
+function L.death(m,e,h,on)
+ if on[3]==0 or e.attacker~=h or not e.unit.winterFoe or e.unit.wcPractice or not X.live(h) then return end
+ m.kills=(m.kills or 0)+1
+ if m.kills<C.wolfKills then return end
+ m.kills=0 m.ghosts=m.ghosts or {}
+ local u=CreateUnitByName("npc_dota_lycan_spirit_wolf",h:GetAbsOrigin(),true,h,h,h:GetTeamNumber())
+ if not u then return end
+ u.wcGhost=true u:SetIdleAcquire(false)
+ R.buff(h,u,"specter",C.wolfTime+.5)
+ if #m.ghosts>=C.wolves then X.remove(table.remove(m.ghosts,1)) end
+ table.insert(m.ghosts,u)
+ local t=X.now()+C.wolfTime
+ X.timer(h,.1,function()
+  if X.live(h) and X.live(u) and X.now()<t and on[3]==1 then
+   if (u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()>250 then u:MoveToPosition(h:GetAbsOrigin()) end
+   return .4
+  end
+ end,function() X.remove(u) end)
+ X.log("SPIRIT_WOLF",h,u,#m.ghosts)
+end
+function L.tick(m,e,h,on)
+ if not m.ghosts then return end
+ for i=#m.ghosts,1,-1 do if not X.live(m.ghosts[i]) then table.remove(m.ghosts,i) end end
+ local n=#m.ghosts
+ if n~=m.wolfCount then
+  m.wolfCount=n
+  if n==0 then h:RemoveModifierByName("modifier_wc_packwolf")
+  elseif X.live(h) then R.buff(h,h,"packwolf",-1):SetStackCount(n) end
+  h:CalculateStatBonus(true)
+ end
+end
+end

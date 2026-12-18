@@ -1,0 +1,23 @@
+.Winter { width:100%; height:100%; }
+#Board { flow-children:down; horizontal-align:center; margin-top:76px; width:440px; padding:12px; background-color:gradient(linear,0% 0%,0% 100%,from(#0c2236ed),to(#0c1a2bcc)); border-top:2px solid #a6eaff; }
+Label { horizontal-align:center; color:#dfedf7; font-size:19px; font-family:Radiance; }
+#Chapter { color:#9edff5; letter-spacing:3px; font-size:15px; }
+#Title { font-size:27px; color:#fff2cf; font-weight:bold; margin:4px 0px; }
+#Team { color:#afecde; margin-top:5px; font-size:17px; }
+
+#Revive {color:#ffd693; margin-top:4px;}
+#Start { horizontal-align:center; margin-top:10px; padding:7px 25px; background-color:#26647c; border:1px solid #88ddff; }
+#Start:hover { brightness:1.5; }
+#Start:active {brightness:0.8;}
+#Start Label {font-weight:bold;}
+
+#Gifts {horizontal-align:right; margin-right:18px; margin-top:176px; width:342px; padding:12px; flow-children:down; background-color:#0a1c2cf0; border-top:2px solid #90def1;}
+#GiftsTitle {color:#ade4ff;letter-spacing:2px;margin-bottom:8px;}
+#Gifts Button {width:100%;margin-top:4px;padding:8px;background-color:#162d40;}
+#Gifts Button Label {horizontal-align:left;font-size:17px;color:#a6bace;}
+#Gifts Button.Chosen {background-color:#1d474c;}
+#Gifts Button.Chosen Label {color:#d1ffeb;}
+#Gifts #Gift5, #Gifts #Gift6 {background-color:#405580;}
+#Gifts #Gift5 Label, #Gifts #Gift6 Label {color:white;}
+#Gifts Button:hover {brightness:1.55;}
+#Status {margin-top:6px;color:#ffdc9c;font-size:15px;}
