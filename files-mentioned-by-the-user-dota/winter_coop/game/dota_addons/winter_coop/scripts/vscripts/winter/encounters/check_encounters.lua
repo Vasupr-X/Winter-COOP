@@ -140,9 +140,11 @@ return function()
  assert(voidSnap.nearestAllyDistance==400)
  assert(snap.enemyCountsByKind.tinker==2)
 
- -- 6. Boss phases & external controller overrides (selectBossAttack + selectTarget + selectUnitBehavior)
+ -- 6. Boss phases, interruption, death, unit_damaged & external controller overrides
  local bossUnit={id=99,unitName="npc_boss_razor",alive=true,hp=1000,maxHp=1000,pos={x=0,y=200,z=0}}
  local executed={}
+ local interruptedReason=nil
+ local seenEvents=0
  M:registerBoss({
   id="razor",kind="razor",entity=bossUnit,initialPhase="p1",globalAttackGap=1,
   phases={
@@ -151,12 +153,15 @@ return function()
   },
   patterns={
    {id="plasma_field",phases={"p1","p2"},cooldown=5,priority=10,execute=function() executed[#executed+1]="plasma_field" end},
-   {id="static_link",phases={"p1","p2"},cooldown=5,priority=5,execute=function() executed[#executed+1]="static_link" end},
+   {id="static_link",phases={"p1","p2"},cooldown=5,duration=6,priority=5,
+    execute=function() executed[#executed+1]="static_link" end,
+    onInterrupt=function(boss,reason) interruptedReason=reason end},
   },
  })
  -- Swap in custom external controller that forces lower-priority static_link and targets hero1
  M:setController({
   name="mock_director",
+  onEvent=function(self,ctx,ev) seenEvents=seenEvents+1 end,
   selectBossAttack=function(self,boss,eligible)
    for _,p in ipairs(eligible) do if p.id=="static_link" then return p.id,{preferredHero=hero1} end end
    return eligible[1].id
@@ -170,6 +175,11 @@ return function()
  clock=clock+2
  M:update(clock)
  assert(executed[1]=="static_link","External controller must override boss attack selection")
+ assert(M:interruptBossAttack("razor","friendly_smash",hero0)==true,"interruptBossAttack should cancel active attack")
+ assert(interruptedReason=="friendly_smash","onInterrupt callback must receive reason")
+ assert(M.events:count("boss_attack_interrupted")==1)
+ M.world:recordUnitDamage(bossUnit,200,hero0,"test_smash")
+ assert(M.events:count("unit_damaged")==1 and seenEvents>0,"unit_damaged and director onEvent expected")
  bossUnit.hp=400 -- drop to 40% HP -> mandatory p2 transition
  clock=clock+2
  M:update(clock)
@@ -177,6 +187,11 @@ return function()
  M:stepEnemies(team,true)
  assert(spawned[1].stopped==true,"External selectUnitBehavior must be able to hold tinker")
  assert(mockArena.foes[1].lastTarget==hero1,"External selectTarget must redirect wolf to hero1")
+ assert(not M.bosses:allDead())
+ bossUnit.alive=false
+ clock=clock+1
+ M:update(clock)
+ assert(M.bosses:allDead() and M.events:count("boss_died")==1,"Boss death must emit boss_died and set allDead()")
 
  -- 7. Scoped cleanup & reset
  local timerCancelled=false

@@ -92,7 +92,8 @@ local function tick()
   left=Encounters:stepEnemies(team,t>=nextOrder)
   if t>=nextOrder then nextOrder=t+0.8 end
   local cfg=R.config
-  s.returning=t>=s.untilTime
+  local bossCleared=Encounters:isBossFight() and Encounters:isComplete()
+  s.returning=not Encounters:isBossFight() and t>=s.untilTime
   local home=0
   for _,h in pairs(team) do
    if h:IsAlive() and s.returning and (h:GetAbsOrigin()-A.center):Length2D()<=cfg.safeRadius then
@@ -100,9 +101,9 @@ local function tick()
     h:AddNewModifier(h,nil,"modifier_invulnerable",{duration=0.35})
    end
   end
-  if s.returning and home==alive and alive>0 then
+  if bossCleared or (s.returning and home==alive and alive>0) then
    s.returning=false
-   Encounters:finish("cleared") R.advance(s,t)
+   Encounters:finish(bossCleared and "boss_defeated" or "cleared") R.advance(s,t)
    for id,h in pairs(team) do
     if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
     h:ModifyGold(R.config.reward,true,DOTA_ModifyGold_Unspecified)
@@ -149,10 +150,15 @@ function Activate()
  if not encOk then print("[WC] ERROR encounter self-test "..tostring(encErr)) end
  ListenToGameEvent("entity_hurt",function(e)
   local u=e.entindex_killed and EntIndexToHScript(e.entindex_killed)
-  if not u or u:IsNull() or not u:IsRealHero() or u:GetTeamNumber()~=good then return end
+  if not u or u:IsNull() then return end
   local atk=e.entindex_attacker and EntIndexToHScript(e.entindex_attacker)
   local inf=e.entindex_inflictor and EntIndexToHScript(e.entindex_inflictor)
-  Encounters.world:recordHeroDamage(u:entindex(),e.damage or 0,atk,inf and not inf:IsNull() and inf:GetAbilityName() or nil)
+  local infName=inf and not inf:IsNull() and inf:GetAbilityName() or nil
+  if u:IsRealHero() and u:GetTeamNumber()==good then
+   Encounters.world:recordHeroDamage(u:entindex(),e.damage or 0,atk,infName)
+  elseif u.winterFoe then
+   Encounters.world:recordUnitDamage(u,e.damage or 0,atk,infName)
+  end
  end,nil)
  ListenToGameEvent("entity_killed",function(e)
   local u=e.entindex_killed and EntIndexToHScript(e.entindex_killed)

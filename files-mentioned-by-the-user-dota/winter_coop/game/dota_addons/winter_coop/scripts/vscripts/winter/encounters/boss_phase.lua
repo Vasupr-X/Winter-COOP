@@ -54,6 +54,7 @@ function BossPhase:registerBoss(spec)
   id=spec.id,
   entity=spec.entity,
   kind=spec.kind or spec.id,
+  alive=true,
   phase=spec.initialPhase or "phase_1",
   phaseEnteredAt=now,
   registeredAt=now,
@@ -105,6 +106,35 @@ function BossPhase:getBosses()
  local out={}
  for _,b in pairs(self.bosses) do out[#out+1]=b end
  return out
+end
+
+function BossPhase:aliveCount()
+ local n=0
+ for _,b in pairs(self.bosses) do
+  if b.alive and isAlive(b.entity) then n=n+1 end
+ end
+ return n
+end
+
+function BossPhase:allDead()
+ local total=0
+ for _,b in pairs(self.bosses) do
+  total=total+1
+  if b.alive and isAlive(b.entity) then return false end
+ end
+ return total>0
+end
+
+function BossPhase:setPatternCooldown(id,patternId,cdSec)
+ local boss=self.bosses[id]
+ if not boss then return end
+ boss.cooldowns[patternId]=self.timeFn()+(cdSec or 0)
+end
+
+function BossPhase:setBusy(id,duration)
+ local boss=self.bosses[id]
+ if not boss then return end
+ boss.busyUntil=self.timeFn()+(duration or 0)
 end
 
 function BossPhase:setPhase(id,nextPhase,reason)
@@ -162,7 +192,10 @@ end
 
 function BossPhase:getEligiblePatterns(id,world,t)
  local boss=self.bosses[id]
- if not boss or not isAlive(boss.entity) then return {} end
+ if not boss or not boss.alive or not isAlive(boss.entity) then return {} end
+ if boss.activeAttack then return {} end
+ if boss.entity.IsStunned and boss.entity:IsStunned() then return {} end
+ if boss.entity.IsHexed and boss.entity:IsHexed() then return {} end
  local now=t or self.timeFn()
  if now<boss.busyUntil then return {} end
  if now-boss.lastAttackAt<boss.globalAttackGap then return {} end
@@ -223,11 +256,37 @@ function BossPhase:finishAttack(id,patternId)
  end
 end
 
--- Evaluates mandatory phase transitions, closes expired windows, and asks external selector for boss phase/attack.
+function BossPhase:interruptAttack(id,reason,source)
+ local boss=self.bosses[id]
+ if not boss or not boss.activeAttack then return false end
+ local atk=boss.activeAttack
+ local pat=boss.patterns[atk.id]
+ boss.activeAttack=nil
+ boss.busyUntil=0
+ if pat and pat.onInterrupt then
+  local ok,err=pcall(pat.onInterrupt,boss,reason or "interrupted",source)
+  if not ok then print("[WC][BossPhase] onInterrupt error ("..id.."/"..atk.id.."): "..tostring(err)) end
+ end
+ if self.events then
+  self.events:emit("boss_attack_interrupted",{bossId=id,kind=boss.kind,patternId=atk.id,phase=boss.phase,reason=reason or "interrupted",source=source})
+ end
+ return true
+end
+
+-- Evaluates boss deaths, mandatory phase transitions, expired windows, and external attack/phase selection.
 function BossPhase:tick(world,director,ctx,t)
  local now=t or self.timeFn()
  for id,boss in pairs(self.bosses) do
-  if isAlive(boss.entity) then
+  if not isAlive(boss.entity) then
+   if boss.alive then
+    boss.alive=false
+    if boss.activeAttack then self:interruptAttack(id,"boss_died",nil) end
+    if boss.window then self:setWindow(id,nil) end
+    if self.events then
+     self.events:emit("boss_died",{bossId=id,kind=boss.kind,phase=boss.phase,unit=boss.entity})
+    end
+   end
+  else
    if boss.window and now>=boss.window.expiresAt then
     self:setWindow(id,nil)
    end
