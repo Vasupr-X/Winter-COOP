@@ -117,6 +117,14 @@ function WorldState:recordUnitDeath(unit,attacker)
  end
 end
 
+function WorldState:recordUnitDamage(unit,amount,attacker,abilityName)
+ if not unit then return end
+ self:invalidate()
+ if self.events then
+  self.events:emit("unit_damaged",{unit=unit,kind=unit.wc or unit.kind or nil,category=unit.wcCategory or (unit.boss and "boss" or nil),amount=amount or 0,source=attacker,ability=abilityName})
+ end
+end
+
 function WorldState:recordAbilityCast(caster,abilityName,target,pos)
  local t=self.timeFn()
  self.recentCasts[#self.recentCasts+1]={t=t,caster=caster,ability=abilityName,target=target,pos=pos}
@@ -319,6 +327,7 @@ function WorldState:getSnapshot(ctx,force)
    evacuationOpen=ctx.runState and ctx.runState.returning==true or false,
    waveCount=enc.wave or 0,
    captainSpawned=enc.captainSpawned==true,
+   allBossesDead=self.bosses and self.bosses:allDead() or false,
   },
   heroes=heroes,
   heroCount=#heroes,
