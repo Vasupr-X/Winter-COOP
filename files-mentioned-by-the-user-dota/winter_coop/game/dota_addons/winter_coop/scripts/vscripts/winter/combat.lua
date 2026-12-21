@@ -118,9 +118,11 @@ local function zone(u,h,t)
  pm:SetParticleControl(z.fx,1,Vector(radius,radius,radius))
  if not blood then u:EmitSound("Hero_Muerta.Revenants.Cast") u:EmitSound("Hero_Muerta.Revenants") end
  table.insert(C.zones,z)
+ if C.onZoneChange then pcall(C.onZoneChange,"created",z) end
  print("[WC] cast "..u.wc)
 end
 local function clean(z)
+ if C.onZoneChange then pcall(C.onZoneChange,"removed",z) end
  remove(z.fx)
  for _,e in ipairs(z.spirits) do if not e.hidden then remove(e.fx) remove(e.trail) end end
  if not z.blood and not z.owner:IsNull() then z.owner:StopSound("Hero_Muerta.Revenants") z.owner:EmitSound("Hero_Muerta.Revenants.End") end
@@ -170,6 +172,7 @@ function C.tick(team,t)
   elseif not z.blood then
    z.r=math.max(cfg.radius,math.min(cfg.limit,z.r+(inside and 1 or -1)*cfg.growth*(t-z.last)))
    z.last=t
+   if C.onZoneChange and math.abs(z.r-(z.lastSyncR or 0))>=12 then z.lastSyncR=z.r pcall(C.onZoneChange,"updated",z) end
    pm:SetParticleControl(z.fx,1,Vector(z.r,z.r,z.r))
    local n=cfg.spirits+math.floor((z.r-cfg.radius)/cfg.step)
    while #z.spirits>n do local old=table.remove(z.spirits) if not old.hidden then remove(old.fx) remove(old.trail) end end

@@ -4,6 +4,7 @@ local G
 local R=require("winter.run")
 local A=require("winter.arena")
 local Mode=require("winter.mode_cfg")
+local Encounters=require("winter.encounters.manager").new()
 local good,bad=DOTA_TEAM_GOODGUYS,DOTA_TEAM_BADGUYS
 local s,team=R.new(),{}
 local participants,nextOrder,last=0,0,""
@@ -71,11 +72,12 @@ local function tick()
   if not h:IsAlive() and not h:IsReincarnating() then
    if not s.dead[id] then
     h.deathPlace=h:GetAbsOrigin() R.down(s,id,t) s.revision=(s.revision or 0)+1
+    Encounters.world:recordHeroDown(id,h,R.hearts(s,id))
     print("[Winter] down "..id.." lives="..R.hearts(s,id))
    end
    if s.waiting[id] and t>=s.waiting[id] then
     h:RespawnHero(false,false)
-    if h:IsAlive() then print("[Winter] revived "..id) end
+    if h:IsAlive() then Encounters.world:recordHeroRevive(id,h) print("[Winter] revived "..id) end
    end
   end
   if h:IsAlive() or h:IsReincarnating() then
@@ -86,18 +88,10 @@ local function tick()
  local left=0
  if R.wipe(s,alive) then s.phase="lost"
  elseif s.phase=="fight" then
-  A.update(team,t)
-  local trial=R.trials[s.round]
-  if not s.captain and t>=s.captainTime then A.queue(trial,1,3,team,t,trial.captain) s.captain=true end
-  left=A.step(team,t>=nextOrder)
+  Encounters:update(t)
+  left=Encounters:stepEnemies(team,t>=nextOrder)
   if t>=nextOrder then nextOrder=t+0.8 end
   local cfg=R.config
-  if t>=s.nextWave and left+#A.pending<cfg.cap then
-   local n=math.min(cfg.reinforce+participants+math.floor(s.wave/2),cfg.cap-left-#A.pending)
-   s.wave=s.wave+1
-   A.queue(trial,n,s.wave,team,t)
-   s.nextWave=t+math.max(cfg.minInterval,cfg.interval-s.wave)
-  end
   s.returning=t>=s.untilTime
   local home=0
   for _,h in pairs(team) do
@@ -108,7 +102,7 @@ local function tick()
   end
   if s.returning and home==alive and alive>0 then
    s.returning=false
-   A.clear() R.advance(s,t)
+   Encounters:finish("cleared") R.advance(s,t)
    for id,h in pairs(team) do
     if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
     h:ModifyGold(R.config.reward,true,DOTA_ModifyGold_Unspecified)
@@ -136,19 +130,36 @@ local function tick()
   for _,mod in pairs(G.mods) do
    if mod.kind=="bounty_hunter" then require("winter.hunter").reset(mod) end
   end
-  A.start(R.trials[s.round],participants,team,t)
-  s.untilTime=t+R.config.duration s.nextWave=t+R.config.interval s.wave=0
+  local enc=Encounters:start(R.trials[s.round],participants,t)
+  s.untilTime=enc and enc.endsAt or (t+R.config.duration) s.nextWave=t+R.config.interval s.wave=0
   s.phase="fight" left=#A.foes
  end
  if s.phase=="won" or s.phase=="lost" then
   for _,mod in pairs(G.mods) do require("winter.second").cleanup(mod,"cleanup") end
-  A.clear() s.finish=t+5 print("[Winter] "..s.phase)
+  Encounters:abort(s.phase) s.finish=t+5 print("[Winter] "..s.phase)
  end
  hud(t,left,alive)
  return 0.2
 end
 function Activate()
  C.init() R.test() Mode.test()
+ Encounters:bind({arena=A,combat=C,run=R,runState=s,team=team})
+ GameRules.WinterEncounters=Encounters
+ local encOk,encErr=pcall(require("winter.encounters.check_encounters"))
+ if not encOk then print("[WC] ERROR encounter self-test "..tostring(encErr)) end
+ ListenToGameEvent("entity_hurt",function(e)
+  local u=e.entindex_killed and EntIndexToHScript(e.entindex_killed)
+  if not u or u:IsNull() or not u:IsRealHero() or u:GetTeamNumber()~=good then return end
+  local atk=e.entindex_attacker and EntIndexToHScript(e.entindex_attacker)
+  local inf=e.entindex_inflictor and EntIndexToHScript(e.entindex_inflictor)
+  Encounters.world:recordHeroDamage(u:entindex(),e.damage or 0,atk,inf and not inf:IsNull() and inf:GetAbilityName() or nil)
+ end,nil)
+ ListenToGameEvent("entity_killed",function(e)
+  local u=e.entindex_killed and EntIndexToHScript(e.entindex_killed)
+  if not u or u:IsNull() or not u.winterFoe then return end
+  local atk=e.entindex_attacker and EntIndexToHScript(e.entindex_attacker)
+  Encounters.world:recordUnitDeath(u,atk)
+ end,nil)
  for _,name in ipairs({"modifier_winter_gifts","modifier_winter_mind","modifier_winter_mute"}) do
   LinkLuaModifier(name,LUA_MODIFIER_MOTION_NONE)
  end

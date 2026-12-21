@@ -81,19 +81,20 @@ function A.place(h,id)
   PlayerResource:SetCameraTarget(id,nil)
  end,0.65)
 end
-function A.spawn(kind,i,n,r,pos)
+function A.spawn(kind,i,n,r,pos,opts)
  local u=CreateUnitByName("npc_winter_"..kind,pos or A.spot(i,n,r),true,nil,nil,DOTA_TEAM_BADGUYS)
  assert(u,"Missing winter unit "..kind)
  table.insert(A.units,u) C.setup(u,kind)
  require("winter.trace").entityCreate(u,"foe:"..kind,nil)
  if kind~="ice" then u.winterFoe=true table.insert(A.foes,u) end
+ if opts and opts.onSpawn then opts.onSpawn(u) end
  return u
 end
 function A.start(trial,count,team,t)
  A.clear()
  A.queue(trial,cfg.start+count,0,team,t)
 end
-function A.step(team,order)
+function A.step(team,order,behaviorHook)
  local left=0
  for _,u in ipairs(A.foes) do
   if not u:IsNull() and u:IsAlive() then
@@ -106,7 +107,18 @@ function A.step(team,order)
       if d<range then closest=h range=d end
      end
     end
-    if closest then
+    local handled=false
+    if behaviorHook then
+     local ok,didHandle,overrideTarget=pcall(behaviorHook,u,closest,range)
+     if ok then
+      if overrideTarget and not overrideTarget:IsNull() and overrideTarget:IsAlive() then
+       closest=overrideTarget
+       range=(u:GetAbsOrigin()-closest:GetAbsOrigin()):Length2D()
+      end
+      handled=didHandle==true
+     end
+    end
+    if not handled and closest then
      if not C.order(u,closest,range,A.foes) and (u:GetAttackTarget()~=closest or range>260) then u:MoveToTargetToAttack(closest) end
     end
    end

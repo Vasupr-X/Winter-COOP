@@ -1,5 +1,28 @@
 # HANDOFF — Winter Coop
 
+## Текущая ветка: `feat/encounter-infrastructure` (2026-12-21)
+
+- **Задача:** Общая программная инфраструктура обычных столкновений и боссов с подготовкой интерфейсов для будущего AI Director (по заданию `winter-coop-encounters-task.md`).
+- **Базовый коммит (`main`):** `f38d2b7`
+- **Документация интерфейсов:** [docs/ENCOUNTER_INFRASTRUCTURE.md](docs/ENCOUNTER_INFRASTRUCTURE.md)
+- **Реализованные модули (`scripts/vscripts/winter/encounters/`):**
+  - `events.lua` — шина событий и ограниченная история (256 записей) с зеркалированием в `winter.trace`.
+  - `objects.lua` — реестр интерактивных объектов арены (включая сегментированное HP) и активных `hazards` с автоочисткой.
+  - `boss_phase.lua` — менеджер фаз и паттернов атак боссов (неизменяемые обязательные переходы + внешний выбор допустимых атак/фаз).
+  - `world_state.lua` — кэшируемая (`0.2s`) модель состояния мира (герои, враги, боссы, объекты, hazards, окружение, семантические провайдеры).
+  - `director_api.lua` — контракт внешнего контроллера, жёсткие лимиты безопасности (`maxTotalEnemies`, `perKindCap`), журнал решений, хуки `selectTarget`/`selectUnitBehavior`/`selectBossAttack`/`selectBossPhase`.
+  - `scripted_controller.lua` — простой сценарный контроллер по умолчанию (воспроизводит текущие волны/капитанов и базовый выбор атак боссов).
+  - `registry.lua` — реестр столкновений (автоматически регистрирует `wolf` и `ghost` из `winter.run.trials`).
+  - `manager.lua` — единый фасад `EncounterManager` (`GameRules.WinterEncounters`).
+  - `check_encounters.lua` — изолированный самотест инфраструктуры (вызывается через `pcall` при `Activate()`).
+- **Минимальные интеграционные правки:** `addon_game_mode.lua`, `winter/arena.lua`, `winter/combat.lua`, `check-trace.cjs`.
+- **Не затронуто (строго по ограничениям):** способности играбельных героев, тестовый режим (`mode_cfg.lua`, `dev.lua`), интерфейс подарков (`gifts.lua`, `winter.js`), ростер (`herolist.txt`), карта и `hall.lua`. Полноценный AI Director не реализовывался.
+- **Локальная проверка в Dota 2:** см. раздел 8 в [docs/ENCOUNTER_INFRASTRUCTURE.md](docs/ENCOUNTER_INFRASTRUCTURE.md).
+
+---
+
+## Предыдущая контрольная точка на `main` (`f38d2b7`, 2026-12-21)
+
 - **Задача:** Аудит 20 героев по Ревизии 2 базы знаний (21.12.2026), разделение `game` / `test` режимов, актуализация ростера до 18 активных героев (+ отложенные Rubick/Bane), расширение системы диагностики.
 - **Дата:** 2026-12-21
 - **Ветка:** `main`
