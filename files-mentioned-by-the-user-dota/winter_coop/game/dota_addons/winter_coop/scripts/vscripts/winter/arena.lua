@@ -82,9 +82,11 @@ function A.place(h,id)
  end,0.65)
 end
 function A.spawn(kind,i,n,r,pos,opts)
- local u=CreateUnitByName("npc_winter_"..kind,pos or A.spot(i,n,r),true,nil,nil,DOTA_TEAM_BADGUYS)
- assert(u,"Missing winter unit "..kind)
+ local unitName=(opts and opts.unitName) or ("npc_winter_"..kind)
+ local u=CreateUnitByName(unitName,pos or A.spot(i,n,r),true,nil,nil,DOTA_TEAM_BADGUYS)
+ assert(u,"Missing winter unit "..unitName)
  table.insert(A.units,u) C.setup(u,kind)
+ if opts and opts.boss then u.boss=true end
  require("winter.trace").entityCreate(u,"foe:"..kind,nil)
  if kind~="ice" then u.winterFoe=true table.insert(A.foes,u) end
  if opts and opts.onSpawn then opts.onSpawn(u) end
@@ -99,7 +101,7 @@ function A.step(team,order,behaviorHook)
  for _,u in ipairs(A.foes) do
   if not u:IsNull() and u:IsAlive() then
    left=left+1
-   if order and not u:HasModifier("modifier_wc_rage") and not u:HasModifier("modifier_wc_flight") then
+   if order and not u.wcBusy and not u:HasModifier("modifier_wc_rage") and not u:HasModifier("modifier_wc_flight") then
     local closest,range=nil,math.huge
     for _,h in pairs(team) do
      if h:IsAlive() then

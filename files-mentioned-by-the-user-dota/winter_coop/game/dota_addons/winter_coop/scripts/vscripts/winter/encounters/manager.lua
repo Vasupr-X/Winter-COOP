@@ -57,6 +57,12 @@ function Manager.new(deps)
  },Manager)
 
  director:setController(deps.controller or ScriptedController.new())
+ events:on("*",function(ev)
+  if ev.kind=="director_decision" or not self.active or not self.active.active then return end
+  local ctx=self:_buildContext()
+  local snap=self:getWorldSnapshot(false)
+  self.director:onEvent(ctx,ev,snap)
+ end)
  return self
 end
 
@@ -117,6 +123,23 @@ end
 
 function Manager:getState()
  return self.active
+end
+
+function Manager:isBossFight()
+ return self.active~=nil and self.active.active and self.active.kind=="boss"
+end
+
+function Manager:isComplete(world)
+ if not self.active or not self.active.active then return false end
+ local def=self.active.definition
+ if def and def.isComplete then
+  local ok,res=pcall(def.isComplete,self,self.active,world or self:getWorldSnapshot(false))
+  if ok then return res==true end
+ end
+ if self.active.kind=="boss" then
+  return self.bosses:allDead()
+ end
+ return false
 end
 
 function Manager:_buildContext(participants)
@@ -356,6 +379,7 @@ function Manager:spawnUnit(kind,pos,opts)
   u=opts.mockSpawner(kind,pos,opts)
  end
  if u then
+  if opts.boss then u.boss=true end
   u.wcCategory=opts.category or (u.boss and "boss" or (u.captain and "captain" or "ordinary"))
   u.wcRole=opts.role or u.wcCategory
   u.wcGroupId=opts.groupId
@@ -541,5 +565,6 @@ function Manager:registerHazard(spec) return self.objects:registerHazard(spec) e
 function Manager:removeHazard(id,reason) return self.objects:removeHazard(id,reason) end
 function Manager:registerBoss(spec) return self.bosses:registerBoss(spec) end
 function Manager:setBossPhase(id,phase,reason) return self.bosses:setPhase(id,phase,reason) end
+function Manager:interruptBossAttack(id,reason,source) return self.bosses:interruptAttack(id,reason,source) end
 
 return Manager
