@@ -94,11 +94,12 @@
   if(!state || !cards[state.hero]){ $("#Gifts").visible=false;return; }
   const hero=state.hero,j=hero==="juggernaut",d=hero==="drow_ranger";
   const flag=i=>String(state.flags).charAt(i-1)==="1";
+  const canPick=open||+state.testMode===1;
   const active=(d&&flag(3))||(hero==="lycan"&&flag(1)),dash=false;
-  $("#Gifts").visible=open||active||dash||hero==="silencer"||!!state.status;
-  $("#GiftsTitle").visible=open;
+  $("#Gifts").visible=canPick||active||dash||hero==="silencer"||!!state.status;
+  $("#GiftsTitle").visible=canPick;
   for(let i=1;i<=4;i++){
-   $("#Gift"+i).visible=open&&i<=cards[hero].length;
+   $("#Gift"+i).visible=canPick&&i<=cards[hero].length;
    if(i>cards[hero].length)continue;
    $("#Desc"+i).text=(flag(i)?"✓  ":"—  ")+cards[hero][i-1];
    $("#Gift"+i).SetHasClass("Chosen",flag(i));
@@ -106,7 +107,7 @@
   $("#Gift5").visible=active;
   $("#Gift6").visible=dash;
   $("#Desc5").text=hero==="lycan"?"Войти в бешенство":(+state.power?"Вернуть обычную стрельбу":"Включить пробивающие стрелы");
-  $("#Status").text=state.status|| (hero==="silencer"?"Доп. интеллект   +"+state.intel:open?"Выберите не более двух подарков":active?"Сначала изучите способность":"");
+  $("#Status").text=state.status|| (hero==="silencer"?"Доп. интеллект   +"+state.intel:+state.testMode===1?"Тестовый режим • все подарки доступны":open?"Выберите не более двух подарков":active?"Сначала изучите способность":"");
  }
  GameEvents.Subscribe("winter_state",function(s){open=s.phase==="lobby";render();});
  let previewing=false;

@@ -16,7 +16,7 @@ function L.init(R)
  function b:IsHidden() return true end
 end
 function L.populate(m)
- if not C.lab or not require("winter.more_cfg").testShop or not m.arena or not m.arena.center or L.busy or L.ready then return end
+ if not C.lab or not require("winter.mode_cfg").cfg().rubickLab or not m.arena or not m.arena.center or L.busy or L.ready then return end
  L.busy=true
  local center=m.arena.center
  local function group(row)
@@ -32,6 +32,7 @@ function L.populate(m)
     local u=CreateUnitByName(name,p,false,nil,nil,DOTA_TEAM_GOODGUYS)
     if X.valid(u) then
      u.wcLab=k L.copies[u]=k
+     require("winter.trace").entityCreate(u,"rubick_lab:"..k,nil)
      u:SetForwardVector(Vector(0,-1,0))
      u:SetIdleAcquire(false) u:SetAcquisitionRange(0)
      u:SetBaseDamageMin(0) u:SetBaseDamageMax(0) u:SetDeathXP(0)

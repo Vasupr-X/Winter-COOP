@@ -1,4 +1,5 @@
 local G={}
+local Mode=require("winter.mode_cfg")
 local R=require("winter.roster")
 local Z=require("winter.third")
 G.discount=Z.B.discount
@@ -53,7 +54,7 @@ function M:OnCreated()
  self.h=self:GetParent()
  self.kind=self.h:GetUnitName():sub(15)
  self.limit=Y.limit[self.kind] or 4
- self.on={1,1,0,0}
+ self.on=Mode.defaultFlags(self.limit)
  for i=self.limit+1,4 do self.on[i]=0 end
  self.stance=1 self.power=false self.temp={} self.perm=0 self.chain=0 self.buff={} self.marks={} self.pockets={} self.frost={} self.words={}
  if not IsServer() then return end
@@ -256,20 +257,44 @@ function M:action()
   if a and a:IsActivated() then a:ToggleAbility() end
  end
 end
--- Temporary alpha upgrades, no inventory items.
-local function alpha(h)
- if R.config.testShop and not h.wcTestGold and h:GetPlayerOwnerID()>=0 and not h:IsIllusion() then
-  h:SetGold(0,false) h:SetGold(99999,true) h.wcTestGold=true
+-- Test-mode-only upgrades (gold, Aghanim's Blessing, Shard). Never applied in game mode.
+local function testUpgrades(h)
+ local cfg=Mode.cfg()
+ if not Mode.isTest() then return end
+ if cfg.startGold and not h.wcTestGold and h:GetPlayerOwnerID()>=0 and not h:IsIllusion() then
+  h:SetGold(0,false) h:SetGold(cfg.startGold,true) h.wcTestGold=true
  end
- if not h:HasModifier("modifier_item_aghanims_shard") then
+ if cfg.autoScepter and not h.wcDisableScepter and not h:HasModifier("modifier_item_ultimate_scepter_consumed") then
+  h:AddNewModifier(h,nil,"modifier_item_ultimate_scepter_consumed",{})
+ end
+ if cfg.autoShard and not h.wcDisableShard and not h:HasModifier("modifier_item_aghanims_shard") then
   h:AddNewModifier(h,nil,"modifier_item_aghanims_shard",{})
  end
+end
+function G.applyLoadout(h)
+ if not h or h:IsNull() then return end
+ local cfg=Mode.cfg()
+ for level=h:GetLevel()+1,cfg.startLevel do h:HeroLevelUp(false) end
+ if cfg.startLevel>1 then
+  for i=0,5 do
+   local a=h:GetAbilityByIndex(i)
+   if a and not a:IsHidden() and a:GetMaxLevel()>0 then a:SetLevel(a:GetMaxLevel()) end
+  end
+ end
+ if cfg.hpBonus and cfg.hpBonus>0 then
+  local buff=h:AddNewModifier(h,nil,"modifier_wc_vigor",{})
+  if buff then buff:SetStackCount(cfg.hpBonus) end
+ end
+ testUpgrades(h)
+ h:CalculateStatBonus(true)
+ h:SetHealth(h:GetMaxHealth())
+ h:SetMana(h:GetMaxMana())
 end
 function G.prepare(h)
  if h and (h.wcLab or h.wcSon) then return end
  if not h or h:IsNull() or h.wcGone or not h:IsAlive() then return end
- local ok,err=pcall(alpha,h)
- if not ok and err~=h.wcUpgradeError then h.wcUpgradeError=err T.note("ERROR","alpha",err) end
+ local ok,err=pcall(testUpgrades,h)
+ if not ok and err~=h.wcUpgradeError then h.wcUpgradeError=err T.note("ERROR","testUpgrades",err) end
  local dressed,msg=pcall(require("winter.wardrobe").equip,h,h:GetUnitName():sub(15))
  if not dressed and msg~=h.wcDressError then h.wcDressError=msg T.note("ERROR","wardrobe",msg) end
 end
@@ -280,7 +305,8 @@ function G.attach(h,arena)
  if not names[k] then return end
  local m=h:AddNewModifier(h,nil,"modifier_winter_gifts",{})
  m.arena=arena
- print("[Winter] gifts "..k)
+ T.gifts(h,m)
+ print("[Winter] gifts "..k.." mode="..Mode.current.." flags="..table.concat(m.on))
  return m
 end
 function G.init(s,team)
@@ -296,8 +322,10 @@ function G.init(s,team)
   if not m or not team[id] or GameRules:IsGamePaused() or now()<(m.next or 0) then return end
   m.next=now()+0.12
   local i=tonumber(args.slot)
-  if s.phase=="lobby" and i and i>=1 and i<=m.limit and m.on[i] then
-   if m.on[i]==1 or m.on[1]+m.on[2]+m.on[3]+m.on[4]<2 then m.on[i]=1-m.on[i] end
+  local canToggle=Mode.cfg().allowToggleAnytime or s.phase=="lobby"
+  if canToggle and i and i>=1 and i<=m.limit and m.on[i] then
+   local activeCount=m.on[1]+m.on[2]+m.on[3]+m.on[4]
+   if m.on[i]==1 or activeCount<Mode.maxGifts() then m.on[i]=1-m.on[i] end
   elseif i==5 then m:action() end
   G.sync(id,m)
  end)
@@ -305,10 +333,12 @@ end
 function G.sync(id,m)
  local ok,err=pcall(function() Pack.sync(m) Y.sync(m) Z.sync(m) R.call(m,"sync") end)
  if not ok and m.packError~=err then m.packError=err T.note("ERROR","swap",m.kind,err) end
- local sig=table.concat(m.on)..":"..m.stance..":"..tostring(m.power)..":"..(#m.temp+m.perm)
- if sig~=m.sig then T.event("FLAGS",m.h,nil,sig) m.sig=sig m:SendBuffRefreshToClients() end
+ local scepter=m.h.HasScepter and (m.h:HasScepter() and 1 or 0) or 0
+ local shard=m.h:HasModifier("modifier_item_aghanims_shard") and 1 or 0
+ local sig=table.concat(m.on)..":"..m.stance..":"..tostring(m.power)..":"..(#m.temp+m.perm)..":"..scepter..":"..shard
+ if sig~=m.sig then T.event("FLAGS",m.h,nil,sig) T.gifts(m.h,m) m.sig=sig m:SendBuffRefreshToClients() end
  local p=PlayerResource:GetPlayer(id)
- if p then CustomGameEventManager:Send_ServerToPlayer(p,"winter_gifts",{hero=m.kind,flags=table.concat(m.on),stance=m.stance,power=m.power and 1 or 0,intel=#m.temp+m.perm,status=R.call(m,"status") or Z.status(m) or Y.status(m),limit=m.limit,fan=m.kind=="primal_beast" and require("winter.pack_config").primal_beast or nil}) end
+ if p then CustomGameEventManager:Send_ServerToPlayer(p,"winter_gifts",{hero=m.kind,flags=table.concat(m.on),stance=m.stance,power=m.power and 1 or 0,intel=#m.temp+m.perm,status=R.call(m,"status") or Z.status(m) or Y.status(m),limit=m.limit,testMode=Mode.isTest() and 1 or 0,maxGifts=Mode.maxGifts(),fan=m.kind=="primal_beast" and require("winter.pack_config").primal_beast or nil}) end
 end
 for _,key in ipairs({"OnAttack","OnAttackFail","OnAttackStart","OnAttackLanded","OnTakeDamage","OnAbilityExecuted","OnDeath","OnIntervalThink","action"}) do
  local fn=M[key]

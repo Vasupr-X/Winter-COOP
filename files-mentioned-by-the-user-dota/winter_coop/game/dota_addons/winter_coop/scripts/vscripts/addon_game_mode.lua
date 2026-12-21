@@ -3,6 +3,7 @@ local H=require("winter.hall")
 local G
 local R=require("winter.run")
 local A=require("winter.arena")
+local Mode=require("winter.mode_cfg")
 local good,bad=DOTA_TEAM_GOODGUYS,DOTA_TEAM_BADGUYS
 local s,team=R.new(),{}
 local participants,nextOrder,last=0,0,""
@@ -36,12 +37,7 @@ local function register()
    if h and player and not h:IsNull() and h:IsAlive() then
     team[id]=h participants=participants+1
     G.mods[id]=G.attach(h,A)
-    for level=h:GetLevel()+1,R.config.level do h:HeroLevelUp(false) end
-    for i=0,5 do local a=h:GetAbilityByIndex(i)
-     if a and not a:IsHidden() and a:GetMaxLevel()>0 then a:SetLevel(a:GetMaxLevel()) end
-    end
-    local buff=h:AddNewModifier(h,nil,"modifier_wc_vigor",{})
-    buff:SetStackCount(R.config.hp) h:CalculateStatBonus(true)
+    G.applyLoadout(h)
     if H.open then A.place(h,id) else H.spawn(h,id,participants) end
     local fx=ParticleManager:CreateParticleForPlayer(snow,PATTACH_ABSORIGIN_FOLLOW,h,PlayerResource:GetPlayer(id))
     ParticleManager:ReleaseParticleIndex(fx)
@@ -64,8 +60,10 @@ local function tick()
   s.outfitAt=t+.75
   for _,hero in pairs(team) do G.prepare(hero) end
  end
- local goodPartners,msg=pcall(require("winter.partners").tick,A,participants,s.phase,t)
- if not goodPartners and msg~=s.partnerError then print("[WC] ERROR partners "..tostring(msg)) s.partnerError=msg end
+ if Mode.cfg().dummy or Mode.cfg().partners then
+  local goodPartners,msg=pcall(require("winter.partners").tick,A,participants,s.phase,t)
+  if not goodPartners and msg~=s.partnerError then print("[WC] ERROR partners "..tostring(msg)) s.partnerError=msg end
+ end
  if participants==0 then return 0.25 end
  if s.phase=="lobby" then s.ready=H.tick(team,participants,t) if H.open then s.phase="prepare" s.untilTime=t+R.config.prepare end hud(t,0,participants) return 0.1 end
  local alive=0
@@ -120,11 +118,15 @@ local function tick()
  elseif s.phase=="rest" and t<s.untilTime then
   local used={} local count=0
   for _,h in pairs(team) do
-   h:AddNewModifier(h,nil,"modifier_wc_rest",{duration=.35})
+   if Mode.cfg().freezeRest then
+    h:AddNewModifier(h,nil,"modifier_wc_rest",{duration=.35})
+   end
    for i,p in ipairs(H.pads) do if not used[i] and (h:GetAbsOrigin()-p.v):Length2D()<114 then used[i]=true count=count+1 break end end
-   for i=0,h:GetAbilityCount()-1 do
-    local a=h:GetAbilityByIndex(i)
-    if a and a:GetCooldownTimeRemaining()>0 then a:StartCooldown(a:GetCooldownTimeRemaining()+math.max(0,t-(s.restTick or t))) end
+   if Mode.cfg().freezeRest then
+    for i=0,h:GetAbilityCount()-1 do
+     local a=h:GetAbilityByIndex(i)
+     if a and a:GetCooldownTimeRemaining()>0 then a:StartCooldown(a:GetCooldownTimeRemaining()+math.max(0,t-(s.restTick or t))) end
+    end
    end
   end
   s.restTick=t
@@ -146,7 +148,7 @@ local function tick()
  return 0.2
 end
 function Activate()
- C.init() R.test()
+ C.init() R.test() Mode.test()
  for _,name in ipairs({"modifier_winter_gifts","modifier_winter_mind","modifier_winter_mute"}) do
   LinkLuaModifier(name,LUA_MODIFIER_MOTION_NONE)
  end
@@ -182,7 +184,8 @@ function Activate()
  GameRules:SetPreGameTime(0)
  GameRules:SetShowcaseTime(0)
  GameRules:SetGoldPerTick(0)
- if require("winter.more_cfg").testShop then GameRules:SetUseUniversalShopMode(true) end
+ if Mode.cfg().universalShop then GameRules:SetUseUniversalShopMode(true) end
+ print("[Winter] mode="..Mode.current.." maxGifts="..Mode.maxGifts().." universalShop="..tostring(Mode.cfg().universalShop))
  if mode.SetBuybackEnabled then mode:SetBuybackEnabled(false) end
  mode:SetDaynightCycleDisabled(true)
  GameRules:SetTimeOfDay(0.77)

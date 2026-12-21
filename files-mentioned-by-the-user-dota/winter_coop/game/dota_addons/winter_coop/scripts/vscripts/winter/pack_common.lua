@@ -45,17 +45,28 @@ function X.area(h,a,p,r,n,stun)
  X.log("AREA",h,nil,a:GetAbilityName(),p,r,count)
 end
 function X.particle(key,p,r,owner)
- local id=ParticleManager:CreateParticle(X.fx[key],owner and PATTACH_ABSORIGIN_FOLLOW or PATTACH_WORLDORIGIN,owner)
+ local path=X.fx[key]
+ local id=ParticleManager:CreateParticle(path,owner and PATTACH_ABSORIGIN_FOLLOW or PATTACH_WORLDORIGIN,owner)
  if not owner then ParticleManager:SetParticleControl(id,0,p) end
  if r then ParticleManager:SetParticleControl(id,1,Vector(r,r,r)) end
+ require("winter.trace").particleCreate(id,key,path,owner,p,r)
  return id
 end
-function X.pop(...) ParticleManager:ReleaseParticleIndex(X.particle(...)) end
-function X.cut(id) if id then ParticleManager:DestroyParticle(id,false) ParticleManager:ReleaseParticleIndex(id) end end
-function X.prop(k,p,scale)
- return SpawnEntityFromTableSynchronous("prop_dynamic",{model=X.models[k],solid=0,origin=p,modelscale=scale})
+function X.pop(key,p,r,owner)
+ local path=X.fx[key]
+ local id=ParticleManager:CreateParticle(path,owner and PATTACH_ABSORIGIN_FOLLOW or PATTACH_WORLDORIGIN,owner)
+ if not owner then ParticleManager:SetParticleControl(id,0,p) end
+ if r then ParticleManager:SetParticleControl(id,1,Vector(r,r,r)) end
+ require("winter.trace").particlePop(id,key,path,owner,p,r)
+ ParticleManager:ReleaseParticleIndex(id)
 end
-function X.remove(o) if X.valid(o) then UTIL_Remove(o) end end
+function X.cut(id) if id then require("winter.trace").particleDestroy(id) ParticleManager:DestroyParticle(id,false) ParticleManager:ReleaseParticleIndex(id) end end
+function X.prop(k,p,scale)
+ local e=SpawnEntityFromTableSynchronous("prop_dynamic",{model=X.models[k],solid=0,origin=p,modelscale=scale})
+ require("winter.trace").entityCreate(e,"prop:"..tostring(k),nil)
+ return e
+end
+function X.remove(o) if X.valid(o) then require("winter.trace").entityRemove(o,"remove") UTIL_Remove(o) end end
 function X.now() return GameRules:GetGameTime() end
 function X.timer(h,delay,f,finish)
  local epoch=X.epoch

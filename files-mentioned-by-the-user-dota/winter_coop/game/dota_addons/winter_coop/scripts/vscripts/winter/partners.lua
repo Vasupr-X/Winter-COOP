@@ -1,5 +1,7 @@
 local X=require("winter.pack_common")
 local C=require("winter.second_cfg").partners
+local Mode=require("winter.mode_cfg")
+local T=require("winter.trace")
 local P={enabled=true,units={}}
 function P.precache(ctx)
  for _,k in ipairs(C.heroes) do PrecacheUnitByNameSync("npc_dota_hero_"..k,ctx) end
@@ -43,21 +45,33 @@ local function tickOne(s,t)
   end
  end
 end
-function P.tick(A,count,phase,t)
- if not X.live(P.dummy) then
-  if not P.respawn then P.respawn=t+(P.dummy and 3 or 0) end
-  if t>=P.respawn then
-   X.remove(P.dummy)
-   local u=CreateUnitByName("npc_wc_practice",A.center+Vector(0,250,0),true,nil,nil,DOTA_TEAM_BADGUYS)
-   if u then
-    P.dummy=u P.respawn=nil u.winterFoe=true u.wcPractice=true u.boss=true
-    u:SetBaseMaxHealth(20000) u:SetMaxHealth(20000) u:SetHealth(20000)
-    u:SetIdleAcquire(false)
-    X.log("PRACTICE",u,nil,u:GetHealth())
-   end
-  end
+function P.spawnDummy(A,pos)
+ local cfg=Mode.cfg()
+ if not cfg.dummy then return nil end
+ X.remove(P.dummy) P.dummy=nil P.respawn=nil
+ local where=pos or (A.center+Vector(0,250,0))
+ local u=CreateUnitByName("npc_wc_practice",where,true,nil,nil,DOTA_TEAM_BADGUYS)
+ if u then
+  local hp=cfg.dummyHP or 20000
+  P.dummy=u u.winterFoe=true u.wcPractice=true u.boss=true
+  u:SetBaseMaxHealth(hp) u:SetMaxHealth(hp) u:SetHealth(hp)
+  u:SetIdleAcquire(false)
+  T.entityCreate(u,"dummy",nil)
+  X.log("PRACTICE",u,nil,u:GetHealth())
  end
- local active=P.enabled and count==1 and PlayerResource:GetPlayerCountForTeam(DOTA_TEAM_GOODGUYS)==1 and phase~="lost" and phase~="won"
+ return u
+end
+function P.tick(A,count,phase,t)
+ local cfg=Mode.cfg()
+ if cfg.dummy then
+  if not X.live(P.dummy) then
+   if not P.respawn then P.respawn=t+(P.dummy and 3 or 0) end
+   if t>=P.respawn then P.spawnDummy(A) end
+  end
+ elseif P.dummy then
+  X.remove(P.dummy) P.dummy=nil P.respawn=nil
+ end
+ local active=cfg.partners and P.enabled and count==1 and PlayerResource:GetPlayerCountForTeam(DOTA_TEAM_GOODGUYS)==1 and phase~="lost" and phase~="won"
  for i,k in ipairs(C.heroes) do
   local s=P.units[i]
   if not active then
@@ -67,6 +81,7 @@ function P.tick(A,count,phase,t)
    local u=CreateUnitByName("npc_dota_hero_"..k,p,true,nil,nil,DOTA_TEAM_GOODGUYS)
    if u then
     u.wcPartner=true P.units[i]={unit=u,home=p} reset(u,p)
+    T.entityCreate(u,"partner:"..k,nil)
     X.log("PARTNER",u,nil,i,p,u:IsRealHero())
    end
   else

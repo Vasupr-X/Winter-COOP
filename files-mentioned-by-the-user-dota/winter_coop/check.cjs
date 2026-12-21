@@ -1,9 +1,13 @@
 const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
 const read=f=>fs.readFileSync(__dirname+"/"+f,"utf8");
 const root="game/dota_addons/winter_coop/", ui="content/dota_addons/winter_coop/panorama/";
-const roster=read(root+"scripts/npc/herolist.txt").match(/npc_dota_hero_\w+/g);
-assert.equal(new Set(roster).size,20);
-assert(!roster.includes("npc_dota_hero_tiny"));
+const rosterRaw=read(root+"scripts/npc/herolist.txt");
+const roster=[...rosterRaw.matchAll(/"(npc_dota_hero_\w+)"\s+"1"/g)].map(m=>m[1]);
+const deferred=[...rosterRaw.matchAll(/"(npc_dota_hero_\w+)"\s+"0"/g)].map(m=>m[1]);
+assert.equal(new Set(roster).size,18);
+assert.equal(new Set(deferred).size,2);
+assert(deferred.includes("npc_dota_hero_rubick") && deferred.includes("npc_dota_hero_bane"));
+assert(!roster.includes("npc_dota_hero_tiny") && !roster.includes("npc_dota_hero_chaos_knight") && !roster.includes("npc_dota_hero_spectre"));
 const panels={};
 for(const m of read(ui+"layout/custom_game/winter.xml").matchAll(/id="(\w+)"/g)) panels["#"+m[1]]={};
 let render,start,sent,payload;
@@ -24,7 +28,7 @@ for(const [phase,expected] of Object.entries({lobby:"Встаньте",prepare:"
  assert(panels["#Task"].text.startsWith(expected));
  assert(panels["#Team"].text.includes("3 / 4") && panels["#Team"].text.endsWith("2"));
 }
-console.log("OK: 20 heroes, 6 HUD phases, start and revive, team count and lives");
+console.log("OK: 18 active + 2 deferred heroes, 6 HUD phases, start and revive, team count and lives");
 
 const mode=read(root+"scripts/vscripts/addon_game_mode.lua");
 assert(!/ForceKill|SetCustomGameForceHero|QA cleared/.test(mode),"Test code left in addon");

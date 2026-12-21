@@ -59,13 +59,19 @@ function A.update(team,t)
 end
 function A.clear()
  local pack=require("winter.pack_common") pack.epoch=pack.epoch+1
+ local T=require("winter.trace")
  for _,p in ipairs(A.pending or {}) do close(p) end
  A.pending={}
  C.clear()
  for _,u in ipairs(A.units or {}) do
-  if not u:IsNull() then require("winter.wardrobe").clear(u) UTIL_Remove(u) end
+  if not u:IsNull() then
+   T.entityRemove(u,"arena_clear")
+   require("winter.wardrobe").clear(u)
+   UTIL_Remove(u)
+  end
  end
  A.units={} A.foes={}
+ T.auditCleanup("arena_clear")
 end
 function A.place(h,id)
  FindClearSpaceForUnit(h,A.spot(id,4,270),true)
@@ -79,6 +85,7 @@ function A.spawn(kind,i,n,r,pos)
  local u=CreateUnitByName("npc_winter_"..kind,pos or A.spot(i,n,r),true,nil,nil,DOTA_TEAM_BADGUYS)
  assert(u,"Missing winter unit "..kind)
  table.insert(A.units,u) C.setup(u,kind)
+ require("winter.trace").entityCreate(u,"foe:"..kind,nil)
  if kind~="ice" then u.winterFoe=true table.insert(A.foes,u) end
  return u
 end
