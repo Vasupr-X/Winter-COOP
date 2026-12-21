@@ -10,25 +10,27 @@ local s,team=R.new(),{}
 local participants,nextOrder,last=0,0,""
 local snow="particles/rain_fx/snow.vpcf"
 function Precache(ctx) require("winter.roster").precache(ctx) require("winter.third").precache(ctx) require("winter.second").precache(ctx) require("winter.pack_common").precache(ctx) H.precache(ctx)
- C.precache(ctx) require("winter.wardrobe").precache(ctx)
+ C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx)
  PrecacheResource("particle",snow,ctx)
 end
 local function hud(t,left,alive)
  local trial=R.trials[s.round]
+ local encState=Encounters:getState()
+ local title=(encState and encState.active and encState.title) or (trial and trial.title) or ""
  local secs=math.max(0,math.ceil((s.untilTime or t)-t))
  local revive=0
  for _,at in pairs(s.waiting) do
   local dt=math.max(1,math.ceil(at-t))
   if revive==0 or dt<revive then revive=dt end
  end
- local key=table.concat({revive,s.ready or 0,s.phase,s.round,s.revision or 0,alive,secs,left},":")
+ local key=table.concat({revive,s.ready or 0,s.phase,s.round,s.revision or 0,alive,secs,left,title},":")
  if key==last and t<(s.sync or 0) then return end
  last=key s.sync=t+.25
  for id,m in pairs(G.mods) do G.sync(id,m) end
  for id in pairs(team) do
  local player=PlayerResource:GetPlayer(id)
  if player then CustomGameEventManager:Send_ServerToPlayer(player,"winter_state",{phase=s.phase,round=math.min(s.round,#R.trials),
-  title=trial and trial.title or "",lives=R.hearts(s,id),alive=alive,revive=s.waiting[id] and math.max(1,math.ceil(s.waiting[id]-t)) or 0,ready=s.ready or 0,count=participants,returning=s.returning and 1 or 0,seconds=secs,left=left}) end end
+  title=title,lives=R.hearts(s,id),alive=alive,revive=s.waiting[id] and math.max(1,math.ceil(s.waiting[id]-t)) or 0,ready=s.ready or 0,count=participants,returning=s.returning and 1 or 0,seconds=secs,left=left}) end end
 end
 local function register()
  for id=0,23 do
@@ -148,6 +150,9 @@ function Activate()
  GameRules.WinterEncounters=Encounters
  local encOk,encErr=pcall(require("winter.encounters.check_encounters"))
  if not encOk then print("[WC] ERROR encounter self-test "..tostring(encErr)) end
+ require("winter.bosses.ogre_duo").init()
+ local ogreOk,ogreErr=pcall(require("winter.bosses.check_ogre_duo"))
+ if not ogreOk then print("[WC] ERROR ogre duo self-test "..tostring(ogreErr)) end
  ListenToGameEvent("entity_hurt",function(e)
   local u=e.entindex_killed and EntIndexToHScript(e.entindex_killed)
   if not u or u:IsNull() then return end

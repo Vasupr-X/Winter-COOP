@@ -1,6 +1,21 @@
 # HANDOFF — Winter Coop
 
-## Текущая ветка: `feat/encounter-infrastructure` (2026-12-21)
+## Текущая ветка: `feat/boss-ogre-duo` (2026-12-21)
+
+- **Задача:** Реализация босса 2.4.1 «Ogre Brute и Ogre Frostmage (Громила и Чародей)» на базе инфраструктуры `feat/encounter-infrastructure` (`86d9cc9`), без слияния в `main`.
+- **Отдельный коммит исправлений инфраструктуры:** `fcb4294` (`fix(encounters): add boss death/interrupt lifecycle, busy guard, unit damage events, and boss victory completion`) — можно перенести (cherry-pick) на `feat/encounter-infrastructure` или `main` независимо от реализации боссов.
+- **Документация босса:** [docs/BOSS_OGRE_DUO.md](docs/BOSS_OGRE_DUO.md)
+- **Реализованные файлы босса (`winter/bosses/`):**
+  - `ogre_duo_cfg.lua` — все настраиваемые числа (`П/В`) и таблица ресурсов.
+  - `ogre_duo_modifiers.lua` + `wc_ogre_duo.lua` — AoE базовой атаки Громилы (с дружественным уроном по Чародею), единый переносимый Морозный щит, Обморожение и состояние поддержания Луча исцеления.
+  - `ogre_duo.lua` — регистрация босса `ogre_duo`, прыжок с 2 камнями на героя, 4 последовательных растущих борозды, прерываемый луч лечения без траты HP, переносимый щит (максимум у одного), фронтальный толчок, очистка.
+  - `check_ogre_duo.lua` — изолированный самотест критериев §2.4.1.
+  - KV/локализация/подключение: `npc_units_custom.txt`, `addon_russian.txt`, `addon_game_mode.lua`, `dev.lua` (тест-команда `-wc boss ogre_duo`), `check-trace.cjs`.
+- **Не затронуто:** способности 18/20 играбельных героев, логика `mode_cfg.lua`, интерфейс подарков `gifts.lua`/`winter.js`, карта и `main`.
+
+---
+
+## Базовая ветка инфраструктуры: `feat/encounter-infrastructure` (`86d9cc9`, 2026-12-21)
 
 - **Задача:** Общая программная инфраструктура обычных столкновений и боссов с подготовкой интерфейсов для будущего AI Director (по заданию `winter-coop-encounters-task.md`).
 - **Базовый коммит (`main`):** `f38d2b7`

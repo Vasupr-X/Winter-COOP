@@ -102,7 +102,7 @@ return function(s,team,A,G,R,H)
     say("hero NAME/N | next | gift 1-4 [on/off] | only 1-4 | gifts on/off")
     say("heal/refresh | level [30] | gold [99999] | item NAME | aghs [on/off] | shard [on/off]")
     say("enemy TYPE [N] | captain [blood/prophet] | ally [HERO] | allies [on/off] | dummy [here] | line | clear")
-    say("round 1/2 | repeat | hearts N | vigor PCT | reset (Rubick) | ichor (Bane)")
+    say("round 1/2 | repeat | boss [ogre_duo] | hearts N | vigor PCT | reset (Rubick) | ichor (Bane)")
    end
    return
   end
@@ -349,6 +349,25 @@ return function(s,team,A,G,R,H)
   elseif cmd=="clear" then
    A.clear()
    say("Cleared arena test units")
+  elseif cmd=="boss" then
+   local EM=GameRules.WinterEncounters
+   local bossId=(arg~="" and arg) or "ogre_duo"
+   if not EM or not EM.registry.get(bossId) then
+    say("Unknown boss encounter: "..tostring(bossId))
+    return
+   end
+   if not H.open then
+    for _,g in ipairs(H.gates) do if g.e then UTIL_Remove(g.e) end end
+    for _,b in ipairs(H.blocks) do UTIL_Remove(b) end
+    H.open=true
+   end
+   local count=0
+   for _,hero in pairs(team) do if hero and not hero:IsNull() then count=count+1 end end
+   s.returning=false s.finish=nil
+   local enc=EM:start(bossId,math.max(1,count),GameRules:GetGameTime())
+   s.untilTime=enc and enc.endsAt or (GameRules:GetGameTime()+300)
+   s.phase="fight"
+   say("Boss started: "..(enc and enc.title or bossId))
   elseif cmd=="round" or cmd=="repeat" then
    n=cmd=="repeat" and s.round or n
    if not R.trials[n] then return end

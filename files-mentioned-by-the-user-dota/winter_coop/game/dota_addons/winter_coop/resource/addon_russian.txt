@@ -145,5 +145,13 @@
  "DOTA_Tooltip_ability_wc_sap_Description" "Похищение эффектов"
  "DOTA_Tooltip_ability_wc_gripboss" "Хватка"
  "DOTA_Tooltip_ability_wc_gripboss_Description" "Хватка"
+ "npc_winter_ogre_brute" "Огр-Громила"
+ "npc_winter_ogre_frostmage" "Огр-Чародей"
+ "DOTA_Tooltip_modifier_wc_ogre_frost_shield" "Морозный щит"
+ "DOTA_Tooltip_modifier_wc_ogre_frost_shield_Description" "Увеличивает броню и замедляет атакующих героев. В любой момент действует только на одного из огров."
+ "DOTA_Tooltip_modifier_wc_ogre_frost_slow" "Обморожение"
+ "DOTA_Tooltip_modifier_wc_ogre_frost_slow_Description" "Скорость передвижения и атаки снижена после удара по морозному щиту."
+ "DOTA_Tooltip_modifier_wc_ogre_channel" "Луч исцеления"
+ "DOTA_Tooltip_modifier_wc_ogre_channel_Description" "Чародей поддерживает исцеляющий луч на Громилу и не может двигаться или атаковать."
  }
 }
