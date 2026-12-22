@@ -74,24 +74,35 @@ function S.tick(m,e,h,on)
 end
 local air=R.mod("air",{MODIFIER_PROPERTY_VISUAL_Z_DELTA},{[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_UNSELECTABLE]=true})
 function air:GetVisualZDelta() return math.min(1,self:GetElapsedTime()*2)*950 end
-local function land(m)
+local function clearBombs(list)
+ if not list then return end
+ for i=#list,1,-1 do
+  local b=list[i]
+  b.cancelled=true
+  X.cut(b.marker) X.cut(b.ring) X.cut(b.proj) X.cut(b.trail) X.cut(b.glow)
+  X.remove(b.model)
+  table.remove(list,i)
+ end
+end
+local function land(m,reason)
  local h=m.h local s=m.air
  if not s or not X.valid(h) then return end
  m.air=nil
+ if reason=="cleanup" or h.wcGone then clearBombs(s.bombs) end
  h:RemoveModifierByName("modifier_wc_air")
  h:SwapAbilities(s.slot,"wc_salvo",true,false)
  s.e:SetHidden(false) s.a:SetHidden(true)
  for a in pairs(s.saved) do if X.valid(a) then a:SetActivated(true) a:SetHidden(false) end end
  if X.live(h) then FindClearSpaceForUnit(h,s.p,true) X.pop("blastBat",h:GetAbsOrigin(),220) end
 end
-F.cleanup=land
+F.cleanup=function(m) land(m,"cleanup") end
 R.skill("airraid","batrider_flamebreak",function(m,a,o,h)
  if m.air then return end
  local e=h:GetAbilityByIndex(2)
  local b=h:FindAbilityByName("wc_salvo") or h:AddAbility("wc_salvo")
  if not e or not b then return end
  b:SetLevel(a:GetLevel())
- local s={slot=e:GetAbilityName(),e=e,a=b,p=h:GetAbsOrigin(),saved={}}
+ local s={slot=e:GetAbilityName(),e=e,a=b,p=h:GetAbsOrigin(),saved={},bombs={}}
  m.air=s
  for i=0,5 do
   local k=h:GetAbilityByIndex(i)
@@ -108,18 +119,72 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
  p=GetGroundPosition(p,h)
  if not GridNav:IsTraversable(p) or GridNav:IsBlocked(p) then a:EndCooldown() return end
  m.air.p=p
+ local radius=R.val(o,"explosion_radius",400)
+ local fallTime=cfg.air.fallTime or 0.85
+ local stagger=cfg.air.stagger or 0.22
+ local skyH=cfg.air.skyHeight or 1050
+ local skyDrift=cfg.air.skyDrift or 240
+ local scale=cfg.air.bombScale or 2.2
+ local bombs=m.air.bombs
+ -- Tint each staggered ring slightly differently so simultaneous falling zones stay cleanly readable
+ local tints={Vector(255,95,30),Vector(255,145,45),Vector(255,190,65)}
  for i=1,3 do
-  local theta=i*2.094
-  local q=p+Vector(math.cos(theta),math.sin(theta),0)*cfg.air.spacing
-  local t=X.now()+i*.14
-  X.ring(h,q,R.val(o,"explosion_radius",400),.7+.14*i)
-  local fx=X.particle("mini",q+Vector(0,0,850))
-  X.timer(h,.14*i,function()
-   local f=math.min(1,(X.now()-t)/.7)
-   ParticleManager:SetParticleControl(fx,0,q+Vector(0,0,850*(1-f)))
-   if f<1 then return .03 end
-   F.explode(m,h,o,q)
-  end,function() X.cut(fx) end)
+  local theta=(i-1)*2.0944+0.35
+  local offsetDir=Vector(math.cos(theta),math.sin(theta),0)
+  local q=GetGroundPosition(p+offsetDir*cfg.air.spacing,h)
+  local delay=(i-1)*stagger
+  local skyOrigin=q-offsetDir*skyDrift+Vector(0,0,skyH)
+  local bomb={cancelled=false}
+  bombs[#bombs+1]=bomb
+  -- Crisp ground AoE warning indicators (Call Down marker + ground boundary ring)
+  bomb.marker=X.particle("calldownMarker",q,radius)
+  ParticleManager:SetParticleControl(bomb.marker,1,Vector(radius,radius,-radius))
+  bomb.ring=X.particle("ring",q,radius)
+  ParticleManager:SetParticleControl(bomb.ring,2,tints[i] or tints[1])
+  local function cleanupBomb()
+   X.cut(bomb.marker) X.cut(bomb.ring) X.cut(bomb.proj) X.cut(bomb.trail) X.cut(bomb.glow)
+   X.remove(bomb.model)
+   bomb.marker=nil bomb.ring=nil bomb.proj=nil bomb.trail=nil bomb.glow=nil bomb.model=nil
+  end
+  X.timer(h,delay,function()
+   if bomb.cancelled or not X.valid(h) or h.wcGone then cleanupBomb() return end
+   local dropStart=X.now()
+   local totalDist=(q-skyOrigin):Length()
+   local projSpeed=totalDist/math.max(0.1,fallTime)
+   local flightDir=(q-skyOrigin):Normalized()
+   local yaw=VectorToAngles(Vector(flightDir.x,flightDir.y,0)).y
+   EmitSoundOnLocationWithCaster(q,"Hero_Batrider.Flamebreak.Cast",h)
+   -- Physical Molotov bomb model + fiery trail + Flamebreak projectile particle synced to fallTime
+   bomb.model=X.prop("molotov",skyOrigin,scale)
+   bomb.trail=X.particle("pitchTrail",skyOrigin)
+   bomb.glow=X.particle("fire5",skyOrigin)
+   bomb.proj=X.particle("mini",skyOrigin)
+   ParticleManager:SetParticleControl(bomb.proj,0,skyOrigin)
+   ParticleManager:SetParticleControl(bomb.proj,1,q)
+   ParticleManager:SetParticleControl(bomb.proj,2,Vector(projSpeed,0,0))
+   X.log("SALVO_DROP",h,nil,i,q,radius,fallTime)
+   X.timer(h,0,function()
+    if bomb.cancelled or not X.valid(h) or h.wcGone then return end
+    local f=math.min(1,(X.now()-dropStart)/fallTime)
+    -- Smooth gravity-accelerated descent curve synced to exact landing at f=1
+    local horiz=skyOrigin+(q-skyOrigin)*f
+    local z=skyOrigin.z*(1-f*f)+q.z*(f*f)
+    local curPos=Vector(horiz.x,horiz.y,z)
+    if X.valid(bomb.model) then
+     bomb.model:SetAbsOrigin(curPos)
+     bomb.model:SetAngles(f*640,yaw,0)
+    end
+    ParticleManager:SetParticleControl(bomb.trail,0,curPos)
+    ParticleManager:SetParticleControl(bomb.glow,0,curPos)
+    if f<1 then return .02 end
+    cleanupBomb()
+    F.explode(m,h,o,q)
+   end,function()
+    cleanupBomb()
+   end)
+  end,function()
+   if bomb.cancelled then cleanupBomb() end
+  end)
  end
 end,true)
 end

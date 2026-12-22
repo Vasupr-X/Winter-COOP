@@ -52,6 +52,7 @@ X.fx.oilSpot="particles/units/heroes/hero_batrider/batrider_stickynapalm_impact_
 X.fx.oilSmoke="particles/units/heroes/hero_batrider/batrider_stickynapalm_smoke.vpcf"
 X.fx.ropeBat="particles/units/heroes/hero_batrider/batrider_flaming_lasso.vpcf"
 X.fx.blastBat="particles/units/heroes/hero_batrider/batrider_flamebreak_explosion.vpcf"
+X.fx.calldownMarker="particles/units/heroes/hero_gyrocopter/gyro_calldown_marker.vpcf"
 -- Registry shared by spell and modifier scripts.
 local R={config=require("winter.more_cfg"),X=X,C=C,domes={},modules={},spells={},mods={}}
 function R.mod(name,props,state)

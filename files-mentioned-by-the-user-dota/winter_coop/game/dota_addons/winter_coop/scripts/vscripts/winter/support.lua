@@ -262,9 +262,11 @@ function I.status(m)
  local n=math.min(10,math.floor((m.heat or 0)/10))
  return "Перегрузка "..string.rep("■",n)..string.rep("□",10-n).." "..math.floor(m.heat or 0).."%"
 end
-local fire=R.mod("flightfire",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE})
+local fire=R.mod("flightfire",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE,MODIFIER_PROPERTY_IGNORE_MOVESPEED_LIMIT,MODIFIER_PROPERTY_MOVESPEED_LIMIT})
 function fire:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()*C.haste end
 function fire:GetModifierSpellAmplify_Percentage() return self:GetStackCount()*C.amp end
+function fire:GetModifierIgnoreMovespeedLimit() return 1 end
+function fire:GetModifierMoveSpeed_Limit() return 900 end
 local function ignite(m,p,r)
  for _,b in ipairs(m.oil or {}) do
   if not b.fire and (p-b.p):Length2D()<=r+b.r then
@@ -316,7 +318,7 @@ local function explode(m,h,a,p,small)
    X.arc(h,a,v,q,a:GetSpecialValueFor("knockback_duration"),a:GetSpecialValueFor("knockback_height"),function() end)
   end
  end)
- if not small and m.on[2]==1 then F.children(m,h,a,p) end
+ -- Legacy secondary bottles (F.children) cancelled per KB 3.19.2; aerial bombardment uses modes.lua salvo.
 end
 local function fling(m,h,a,u,d,speed)
  local p=u:GetAbsOrigin()

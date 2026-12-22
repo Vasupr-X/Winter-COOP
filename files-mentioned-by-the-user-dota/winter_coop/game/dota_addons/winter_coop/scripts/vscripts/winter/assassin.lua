@@ -82,6 +82,16 @@ function A.tick(m,e,h,on)
   for _,u in ipairs(m.images) do X.remove(u) end
   m.images=nil
  end
+ if m.rays and (on[4]==0 or h.wcGone) then
+  rays.clearAll(m)
+ end
+end
+function A.cleanup(m)
+ if m.images then
+  for _,u in ipairs(m.images) do X.remove(u) end
+  m.images=nil
+ end
+ rays.clearAll(m)
 end
 function A.land(m,e,h,on)
  local u,v=e.attacker,e.target
