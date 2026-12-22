@@ -233,8 +233,8 @@ local function prepare(ctx,boss,point,time,gesture)
  local dir=dist2D(origin,point)>1 and flatDir(origin,point) or u:GetForwardVector()
  log("prepare",atk.id,origin,point,time)
  u:Stop()
+ u.wcDestination=nil
  u.wcBusy=true
- u:FaceTowards(origin+dir*300)
  u:SetForwardVector(dir)
  u:AddNewModifier(u,nil,"modifier_wc_ogre_lock",{})
  atk.locked=true
@@ -247,7 +247,6 @@ end
 local function execute(boss,atk)
  if not atk or boss.activeAttack~=atk or not isAlive(boss.entity) then return false end
  log("drift",atk.id,dist2D(atk.origin,boss.entity:GetAbsOrigin()),atk.dir:Dot(boss.entity:GetForwardVector()))
- boss.entity:SetForwardVector(atk.dir)
  atk.locked=false
  log("execute",atk.id,boss.entity:GetAbsOrigin(),boss.entity:GetForwardVector())
  return true
@@ -436,7 +435,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
    if f<1 then return 0.02 end
   end,function(aborted)
    cutParticle(teleFx) teleFx=nil
-   ctx.manager:removeHazard(hzId,aborted and "aborted" or "landed")
+   if not ctx.cleaned then ctx.manager:removeHazard(hzId,aborted and "aborted" or "landed") end
    if isValid(brute) then
     if cancelled or aborted then return end
     if isAlive(brute) then FindClearSpaceForUnit(brute,GetGroundPosition(dest,brute),true) end
@@ -471,7 +470,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
     local rockProp=SpawnEntityFromTableSynchronous("prop_dynamic",{
      model=C.assets.rockModel,solid=0,origin=landPos+Vector(0,0,120),modelscale=1.15,
     })
-    ctx.manager:trackEntity(rockProp,"ogre_rock")
+
     local rockFx=createParticle(C.assets.rockTrail,landPos+Vector(0,0,120))
 
     local rStart=now()
@@ -485,7 +484,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
     end,function(rockAborted)
      cutParticle(rockRing) cutParticle(rockFx)
      if isValid(rockProp) then UTIL_Remove(rockProp) end
-     ctx.manager:removeHazard(rHzId,rockAborted and "aborted" or "impact")
+     if not ctx.cleaned then ctx.manager:removeHazard(rHzId,rockAborted and "aborted" or "impact") end
      if rockAborted or ctx.cleaned then return end
      popParticle(C.assets.rockImpact,targetPt,nil,B.rockRadius)
      EmitSoundOnLocationWithCaster(targetPt,C.assets.rockImpactSound,brute)
@@ -542,18 +541,20 @@ local function spawnGrowingFissure(ctx,brute,startPos,dir)
   local q=GetGroundPosition and GetGroundPosition(Vector(seg.x,seg.y,seg.z),brute) or Vector(seg.x,seg.y,seg.z)
   local blocked=GridNav and (GridNav:IsBlocked(q) or not GridNav:IsTraversable(q))
   if not blocked then
-   local blocker=SpawnEntityFromTableSynchronous("point_simple_obstruction",{origin=q,block_fow=0,enabled=1,BlockNav=1})
+   -- A nav cell intersecting the caster hull ejects the locked ogre.
+   local clear=not isAlive(brute) or dist2D(q,brute:GetAbsOrigin())>brute:GetHullRadius()+46
+   local blocker=clear and SpawnEntityFromTableSynchronous("point_simple_obstruction",{origin=q,block_fow=0,enabled=1,BlockNav=1})
    if blocker then
     DoEntFireByInstanceHandle(blocker,"Enable","",0,nil,nil)
     wallBlockers[#wallBlockers+1]=blocker
-    ctx.manager:trackEntity(blocker,"ogre_fissure_blocker")
+    -- The wall object owns its blockers and props.
    end
    local prop=SpawnEntityFromTableSynchronous("prop_dynamic",{
     model=C.assets.fissureModel,solid=0,origin=q,angles=Vector(0,VectorToAngles(dir).y,0),modelscale=1.25,
    })
    if prop then
     wallProps[#wallProps+1]=prop
-    ctx.manager:trackEntity(prop,"ogre_fissure_prop")
+
    end
    local fx=createParticle(C.assets.fissureHit,q,nil,B.fissureWidth)
    if fx then wallFx[#wallFx+1]=fx end
@@ -710,7 +711,6 @@ local function executeMageHealBeam(ctx,boss,hint,world)
     ctx.manager:interruptBossAttack("ogre_frostmage","range_break")
     return nil
    end
-   mage:SetForwardVector(flatDir(mage:GetAbsOrigin(),brute:GetAbsOrigin()))
    local hp=brute:GetHealth()
    brute:Heal(M.healPerSec*M.healTickInterval,mage)
    log("heal",brute:GetHealth()-hp)
@@ -825,7 +825,7 @@ local function executeMageFrostPush(ctx,boss,hint,world)
   recover(ctx,boss)
  end,function(aborted)
   cutParticle(warn)
-  if aborted then ctx.manager:removeHazard(hzId,"aborted") end
+  if aborted and not ctx.cleaned then ctx.manager:removeHazard(hzId,"aborted") end
   if aborted and isValid(mage) then mage.wcBusy=nil end
  end)
 end
@@ -840,7 +840,7 @@ function OgreDuo.precache(ctx)
  for _,m in ipairs({C.assets.bruteModel,C.assets.mageModel,C.assets.rockModel,C.assets.fissureModel}) do
   PrecacheModel(m,ctx)
  end
- for _,p in ipairs({C.assets.ring,C.assets.slam,C.assets.rockTrail,C.assets.rockImpact,C.assets.fissureHit,C.assets.fissure,C.assets.healBeam,C.assets.frostShield,C.assets.frostNova,C.assets.pushWave}) do
+ for _,p in ipairs({C.assets.ring,C.assets.slam,C.assets.rockTrail,C.assets.rockImpact,C.assets.fissureHit,C.assets.fissure,C.assets.healBeam,C.assets.frostShield,C.assets.armorStatus,C.assets.frostNova,C.assets.pushWave}) do
   PrecacheResource("particle",p,ctx)
  end
  for _,s in ipairs(C.assets.soundFiles) do
@@ -860,7 +860,7 @@ function OgreDuo.debugCommand(manager,arg,h)
  if arg=="off" or arg=="on" then
   ctx.manual=arg=="off"
   for _,u in ipairs({ctx.brute,ctx.mage}) do
-   if isAlive(u) and not u.wcBusy then u:Stop() end
+   if isAlive(u) and not u.wcBusy then u:Stop() u.wcDestination=nil end
   end
   log("auto",arg)
   return "Ogre auto: "..arg
@@ -901,20 +901,27 @@ local function setupOrders(ctx)
  end
  setup(b,C.encounter.bruteHull,"ogre_brute")
  setup(m,C.encounter.mageHull,"ogre_frostmage")
- local nextOrder=0
+ -- Preserve the current path until the destination actually changes.
+ local function travel(u,goal)
+  if u.wcDestination and dist2D(u.wcDestination,goal)<64 and u:IsMoving() then return end
+  if dist2D(u:GetAbsOrigin(),goal)<16 then return end
+  u.wcDestination=goal
+  u:MoveToPosition(goal)
+ end
+ local function halt(u)
+  if u.wcDestination then u:Stop() u.wcDestination=nil end
+ end
+ local nextOrder,nextMelee=0,0
  runTimer(ctx,0.1,function()
   for _,u in ipairs({b,m}) do
    if isAlive(u) and u.wcBusy then
     local actor=ctx.manager.bosses:getBoss(u==b and "ogre_brute" or "ogre_frostmage")
     local atk=actor.activeAttack
     if not atk then release(actor)
-    elseif atk.dir and (not ctx.healBeam or u==b) then
-     if atk.locked and dist2D(atk.origin,u:GetAbsOrigin())>0.5 then u:SetAbsOrigin(atk.origin) end
-     u:SetForwardVector(atk.dir)
     end
    end
   end
-  if ctx.manual or now()<nextOrder then return 0.05 end
+  if ctx.manual or now()<nextOrder then return 0.1 end
   nextOrder=now()+0.4
   local heroes=aliveHeroesFromWorld(nil,ctx.manager.team)
   local anchor=isAlive(b) and b or m
@@ -928,20 +935,22 @@ local function setupOrders(ctx)
   if not target then return 0.05 end
   local q=target:GetAbsOrigin()
   if anchor==b and not b.wcBusy and not b:IsStunned() then
-   if dist2D(p,q)>C.brute.smashReach then b:MoveToPosition(q) else b:Stop() end
+   if dist2D(p,q)>C.brute.smashReach then travel(b,q) else halt(b) end
   end
   if isAlive(m) and not m.wcBusy and not m:IsStunned() then
    local mp=m:GetAbsOrigin()
    local goal=anchor==b and p+flatDir(q,p)*C.encounter.supportDistance or q+flatDir(q,mp)*380
    if dist2D(mp,q)<150 then
-    m:Stop()
-    m:FaceTowards(q)
-    if not m:IsDisarmed() and m:IsAttackReady() then m:PerformAttack(target,true,true,false,false,false,false,false) end
-   elseif dist2D(mp,goal)>150 then
-    m:MoveToPosition(safeGround(m,mp,goal))
+    halt(m)
+    if not m:IsDisarmed() and now()>=nextMelee then
+     m:FaceTowards(q)
+     nextMelee=now()+m:GetSecondsPerAttack(false)
+     m:PerformAttack(target,true,true,false,false,false,false,false)
+    end
+   elseif dist2D(mp,goal)>(m.wcDestination and 110 or 150) then
+    travel(m,safeGround(m,mp,goal))
    else
-    m:Stop()
-    m:FaceTowards(q)
+    halt(m)
    end
   end
   return 0.05

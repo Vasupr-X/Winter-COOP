@@ -108,7 +108,8 @@ return {
   fissureHit="particles/units/heroes/hero_primal_beast/primal_beast_pulverize_hit.vpcf",
   fissure="particles/units/heroes/hero_earthshaker/earthshaker_fissure.vpcf",
   healBeam="particles/units/heroes/hero_pugna/pugna_life_drain.vpcf",
-  frostShield="particles/units/heroes/hero_lich/lich_chain_frost_rings.vpcf",
+  frostShield="particles/neutral_fx/ogre_magi_frost_armor.vpcf",
+  armorStatus="particles/status_fx/status_effect_frost_armor.vpcf",
   frostNova="particles/units/heroes/hero_lich/lich_frost_nova.vpcf",
   pushWave="particles/units/heroes/hero_magnataur/magnataur_shockwave.vpcf",
 

@@ -7,8 +7,8 @@
     $("#Revive").visible=s.revive>0;
     $("#Revive").text=s.revive>0?"Ближайшее возрождение через "+s.revive+" с":"";
     $("#Chapter").text="ЗИМНИЕ ИСПЫТАНИЯ   /   0"+s.round;
-    $("#Title").text=({won:"Победа команды",lost:"Команда пала"})[s.phase] || s.title;
-    $("#Task").text=({lobby:"Встаньте на разные плиты  "+s.ready+" / "+s.count,fight:s.returning===1?"Все на центральный помост!":s.seconds+" с  •  Врагов "+s.left,prepare:"До старта  •  "+s.seconds+" с",rest:"Передышка  •  "+s.seconds+" с",won:"Оба испытания пройдены",lost:"Возрождений не осталось"})[s.phase];
+    $("#Title").text=({test_idle:"Тестовая арена",won:"Победа команды",lost:"Команда пала"})[s.phase] || s.title;
+    $("#Task").text=({test_idle:"Бой остановлен. Выберите босса в панели тестов.",lobby:"Встаньте на разные плиты  "+s.ready+" / "+s.count,fight:s.returning===1?"Все на центральный помост!":s.seconds+" с  •  Врагов "+s.left,prepare:"До старта  •  "+s.seconds+" с",rest:"Передышка  •  "+s.seconds+" с",won:"Оба испытания пройдены",lost:"Возрождений не осталось"})[s.phase];
     $("#Team").text="В строю  "+s.alive+" / "+s.count+"      Ваши возрождения  "+s.lives;
  });
 })();
@@ -139,3 +139,83 @@
  });
 })();
 
+
+(function(){
+ const page=$.GetContextPanel();
+ const catalog=[{id:"ogre_duo",title:"Громила и Чародей",pairs:[
+  [["smash","Удар дубиной"],["heal","Лечение"]],
+  [["leap","Прыжок"],["shield","Ледяная броня"]],
+  [["fissure","Разломы"],["push","Толчок"]]
+ ]}];
+ let root,body,toggle,mode,logging,status,choice,list,skills,selected=catalog[0],state={};
+ function make(type,parent,id,style){
+  const p=$.CreatePanel(type,parent,id);
+  Object.keys(style).forEach(function(k){p.style[k]=style[k];});
+  return p;
+ }
+ function label(parent,text,color){
+  const l=make("Label",parent,"",{fontSize:"16px",color:color||"#e2f2ff",verticalAlign:"center",horizontalAlign:"center"});
+  l.hittest=false;l.text=text;return l;
+ }
+ function button(parent,title,width,fn,bg){
+  const b=make("Button",parent,"",{width:width+"px",height:"34px",margin:"2px",backgroundColor:bg||"#203e54",border:"1px solid #51819a"});
+  b.SetPanelEvent("onactivate",fn);
+  b.SetPanelEvent("onmouseover",function(){b.style.brightness="1.55";});
+  b.SetPanelEvent("onmouseout",function(){b.style.brightness="1";});
+  return label(b,title);
+ }
+ function send(action){
+  GameEvents.SendCustomGameEventToServer("winter_test_action",{action:action,boss:selected.id});
+ }
+ function row(parent){
+  return make("Panel",parent,"",{flowChildren:"right"});
+ }
+ function action(parent,key,title,width,color){
+  return button(parent,title,width,function(){send(key);},color);
+ }
+ function selectBoss(boss){
+  selected=boss;list.visible=false;choice.text=boss.title+"    ▾";
+  skills.RemoveAndDeleteChildren();
+  boss.pairs.forEach(function(pair){
+   const line=row(skills);
+   pair.forEach(function(item){action(line,item[0],item[1],144);});
+  });
+ }
+ function build(){
+  root=make("Panel",page,"WinterTests",{flowChildren:"down",marginLeft:"16px",marginTop:"146px"});
+  root.hittest=false;
+  toggle=button(root,"ТЕСТЫ  +",102,function(){
+   body.visible=!body.visible;toggle.text=body.visible?"СВЕРНУТЬ  −":"ТЕСТЫ  +";
+  },"#195269");
+  body=make("Panel",root,"WinterTools",{flowChildren:"down",backgroundColor:"#091a29fa",borderTop:"2px solid #79ccdf",padding:"10px"});
+  body.visible=false;
+  status=label(body,"СТОЛКНОВЕНИЯ","#89dbef");
+  choice=button(body,"",292,function(){list.visible=!list.visible;});
+  list=make("Panel",body,"",{flowChildren:"down"});
+  catalog.forEach(function(boss){button(list,boss.title,292,function(){selectBoss(boss);},"#285c68");});
+  const run=row(body);
+  action(run,"start","Запуск",86,"#206651");
+  action(run,"restart","Перезапуск",116);
+  action(run,"stop","Стоп",82,"#703a40");
+  mode=button(body,"",292,function(){send(+state.manual?"auto":"manual");});
+  const heading=row(body);
+  ["ГРОМИЛА","ЧАРОДЕЙ"].forEach(function(name){
+   const l=label(heading,name,"#f1ce96");l.style.width="148px";l.style.textAlign="center";l.style.marginTop="8px";
+  });
+  skills=make("Panel",body,"",{flowChildren:"down"});
+  selectBoss(selected);
+  const health=row(body);health.style.marginTop="8px";
+  action(health,"healPlayer","Лечить героя",144,"#184943");
+  action(health,"healBoss","Лечить боссов",144,"#184943");
+  logging=button(body,"",292,function(){send(+state.logging?"nolog":"log");});
+  action(body,"clear","Очистить арену",292,"#553540");
+ }
+ GameEvents.Subscribe("winter_state",function(s){
+  if(+s.test!==1){if(root)root.visible=false;return;}
+  if(!root)build();
+  root.visible=true;state=s;
+  status.text=+s.duo?"БОЙ   /   ВРАГОВ "+s.left:"ТЕСТ СТОЛКНОВЕНИЙ";
+  mode.text=+s.duo?(+s.manual?"Автономность выкл.   •   Включить":"Автономность вкл.   •   Выключить"):"Сначала запустите бой";
+  logging.text=+s.logging?"Журнал включён   •   Отключить":"Включить журнал";
+ });
+})();

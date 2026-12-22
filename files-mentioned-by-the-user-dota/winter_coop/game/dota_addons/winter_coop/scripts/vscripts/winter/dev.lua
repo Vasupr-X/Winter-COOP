@@ -37,16 +37,22 @@ return function(s,team,A,G,R,H)
  local activeHeroes,deferredHeroes=Mode.roster()
  local function isDeferred(short) return Mode.deferred[short]==true end
 
- ListenToGameEvent("player_chat",function(e)
-  local id=e.playerid
+ local function allowed(id)
+  return Mode.current=="test" and Mode.cfg().testCommands and
+   (IsInToolsMode() or id==0 or PlayerResource:GetPlayerCountForTeam(DOTA_TEAM_GOODGUYS)==1)
+ end
+
+ -- Both entry points use the live hero table, including after ReplaceHeroWith.
+ local function dispatch(id,text,source)
   local h=team[id]
-  if not h or h:IsNull() then return end
-  local testAllowed=Mode.cfg().testCommands and (IsInToolsMode() or id==0 or PlayerResource:GetPlayerCountForTeam(DOTA_TEAM_GOODGUYS)==1)
-  local cmd,arg,arg2=e.text:match("^%-wc%s+(%w+)%s*([%w_]*)%s*([%w_]*)")
+  if not h or h:IsNull() or type(text)~="string" then return end
+  local testAllowed=allowed(id)
+  local cmd,arg,arg2=text:match("^%s*%-wc%s+(%w+)%s*([%w_]*)%s*([%w_]*)")
   if not cmd then return end
+  if testAllowed then print("[WC][Test]",source,id,cmd,arg,arg2) end
   local n=tonumber(arg)
   local n2=tonumber(arg2)
-  local function say(text) Say(h,"[WC] "..text,true) end
+  local function say(text) Say(team[id],"[WC] "..text,true) end
 
   -- Read-only / gameplay / diagnostic commands available in both modes
   if cmd=="mode" then
@@ -72,7 +78,7 @@ return function(s,team,A,G,R,H)
    return
   end
   if cmd=="mark" or cmd=="state" then
-   local noteText=e.text:sub(10):gsub("[%c]"," "):sub(1,160)
+   local noteText=text:sub(10):gsub("[%c]"," "):sub(1,160)
    T.note(cmd=="mark" and "MARK" or "CHECK",id,Mode.current,s.phase,s.round,noteText)
    local seq=T.seq
    T.snapshot(h)
@@ -347,39 +353,76 @@ return function(s,team,A,G,R,H)
     u:AddNewModifier(h,nil,"modifier_stunned",{duration=15})
     if i==1 then h:MoveToTargetToAttack(u) end
    end
-  elseif cmd=="clear" then
-   A.clear()
-   say("Cleared arena test units")
   elseif cmd=="ogre" then
    say(require("winter.bosses.ogre_duo").debugCommand(GameRules.WinterEncounters,arg,h))
-  elseif cmd=="boss" then
+  elseif cmd=="boss" or cmd=="clear" then
    local EM=GameRules.WinterEncounters
-   local bossId=(arg~="" and arg) or "ogre_duo"
-   if not EM or not EM.registry.get(bossId) then
-    say("Unknown boss encounter: "..tostring(bossId))
+   if not EM then say("Менеджер столкновений недоступен") return end
+   if arg=="heal" and cmd=="boss" then
+    for _,boss in ipairs(EM.bosses:getBosses()) do
+     local u=boss.entity
+     if u and not u:IsNull() and u:IsAlive() then u:SetHealth(u:GetMaxHealth()) end
+    end
+    say("Здоровье живых боссов восстановлено")
     return
    end
+   local stop=cmd=="clear" or arg=="stop"
+   local bossId=(arg=="restart" and arg2 or arg)
+   if bossId=="" then bossId="ogre_duo" end
+   local def=not stop and EM.registry.get(bossId)
+   if not stop and (not def or def.kind~="boss") then say("Неизвестный босс: "..bossId) return end
+   if EM:getState() then EM:abort(stop and "test_stop" or "test_restart") else A.clear() end
+   s.finish=nil s.returning=false s.restTick=nil s.untilTime=nil
+   s.testBoss=nil s.phase="test_idle"
+   if stop then say("Арена очищена") return end
    if not H.open then
-    for _,g in ipairs(H.gates) do if g.e then UTIL_Remove(g.e) end end
-    for _,b in ipairs(H.blocks) do UTIL_Remove(b) end
+    for _,gate in ipairs(H.gates) do if gate.e and not gate.e:IsNull() then UTIL_Remove(gate.e) end end
+    for _,block in ipairs(H.blocks) do if not block:IsNull() then UTIL_Remove(block) end end
     H.open=true
    end
    local count=0
-   for _,hero in pairs(team) do if hero and not hero:IsNull() then count=count+1 end end
-   s.returning=false s.finish=nil
+   for pid,hero in pairs(team) do
+    if hero and not hero:IsNull() then
+     count=count+1
+     if not hero:IsAlive() then hero:RespawnHero(false,false) end
+     R.up(s,pid) hero.deathPlace=nil
+     if hero:IsAlive() then A.place(hero,pid) end
+    end
+   end
    local enc=EM:start(bossId,math.max(1,count),GameRules:GetGameTime())
-   s.untilTime=enc and enc.endsAt or (GameRules:GetGameTime()+300)
-   s.phase="fight"
-   say("Boss started: "..(enc and enc.title or bossId))
+   if not enc or EM.bosses:aliveCount()==0 then
+    EM:abort("spawn_failed") say("Не удалось создать боссов") return
+   end
+   s.testBoss=bossId s.untilTime=enc.endsAt s.phase="fight"
+   print("[WC][Test] started",bossId,EM.bosses:aliveCount(),#A.foes)
+   say("Запуск: "..enc.title)
   elseif cmd=="round" or cmd=="repeat" then
    n=cmd=="repeat" and s.round or n
    if not R.trials[n] then return end
-   A.clear() s.round=n s.returning=false s.finish=nil
+   if GameRules.WinterEncounters:getState() then GameRules.WinterEncounters:abort("test_round") end
+   s.testBoss=nil A.clear() s.round=n s.returning=false s.finish=nil
    s.phase="prepare" s.untilTime=GameRules:GetGameTime()+1
    if not H.open then
     for _,g in ipairs(H.gates) do if g.e then UTIL_Remove(g.e) end end
     for _,b in ipairs(H.blocks) do UTIL_Remove(b) end H.open=true
    end
   end
+ end
+ ListenToGameEvent("player_chat",function(e)
+  dispatch(tonumber(e.playerid or e.PlayerID),e.text,"chat")
  end,nil)
+ if Mode.current~="test" or not Mode.cfg().testCommands then return end
+ -- Only expose named operations. Never execute arbitrary client-supplied chat.
+ local actions={start="boss ogre_duo",restart="boss restart ogre_duo",stop="boss stop",
+  auto="ogre on",manual="ogre off",healBoss="boss heal",healPlayer="heal",
+  log="log on",nolog="log off",clear="clear"}
+ for _,name in ipairs({"smash","leap","fissure","heal","shield","push"}) do
+  actions[name]="ogre "..name
+ end
+ CustomGameEventManager:RegisterListener("winter_test_action",function(_,args)
+  local id=tonumber(args.PlayerID)
+  local command=actions[args.action]
+  if not id or not command or not allowed(id) then return end
+  dispatch(id,"-wc "..command,"panel")
+ end)
 end

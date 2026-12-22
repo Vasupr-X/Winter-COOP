@@ -20,8 +20,15 @@ local Shield=modifier_wc_ogre_frost_shield
 function Shield:IsHidden() return false end
 function Shield:IsPurgable() return false end
 function Shield:GetTexture() return "ogre_magi_frost_armor" end
-function Shield:GetEffectName() return C.assets.frostShield end
-function Shield:GetEffectAttachType() return PATTACH_ABSORIGIN_FOLLOW end
+function Shield:GetStatusEffectName() return C.assets.armorStatus end
+function Shield:StatusEffectPriority() return 10 end
+function Shield:OnCreated()
+ if not IsServer() then return end
+ local u=self:GetParent()
+ local fx=ParticleManager:CreateParticle(C.assets.frostShield,PATTACH_ABSORIGIN_FOLLOW,u)
+ ParticleManager:SetParticleControlEnt(fx,0,u,PATTACH_POINT_FOLLOW,"attach_hitloc",u:GetAbsOrigin(),true)
+ self:AddParticle(fx,false,false,-1,false,false)
+end
 function Shield:DeclareFunctions()
  return {MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS,MODIFIER_EVENT_ON_ATTACK_LANDED}
 end
