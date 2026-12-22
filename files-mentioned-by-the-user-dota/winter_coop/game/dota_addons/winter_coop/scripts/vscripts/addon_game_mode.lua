@@ -184,8 +184,11 @@ function Activate()
  local TestTools=require("winter.test_tools").init({runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters})
  require("winter.encounters.pack_all").init(TestTools)
  require("winter.bosses.ogre_duo").init()
+ require("winter.hero_polish_test_tools").init(TestTools)
  local ogreOk,ogreErr=pcall(require("winter.bosses.check_ogre_duo"))
  if not ogreOk then print("[WC] ERROR ogre duo self-test "..tostring(ogreErr)) end
+ local hpOk,hpErr=pcall(require("winter.check_hero_polish"))
+ if not hpOk then print("[WC] ERROR hero polish self-test "..tostring(hpErr)) end
  local ttOk,ttErr=pcall(require("winter.check_test_tools"))
  if not ttOk then print("[WC] ERROR test tools self-test "..tostring(ttErr)) end
  local mechOk,mechErr=pcall(require("winter.encounters.check_mechanical"))
