@@ -21,8 +21,13 @@ function I.tick(m,e,h,on)
 end
 function I.cast(m,e,h,on)
  if e.unit~=h or on[4]~=1 or not X.live(h) or e.ability:GetAbilityName()=="wc_exit" then return end
- if e.ability:GetManaCost(math.max(0,e.ability:GetLevel()-1))>0 then
-  h:SetHealth(math.max(1,math.floor(h:GetHealth()*(1-cfg.lich.cost))))
+ local rawCost=e.ability:GetManaCost(math.max(0,e.ability:GetLevel()-1))
+ if rawCost>0 then
+  if e.ability:IsItem() then
+   h:SetHealth(math.max(1,math.floor(h:GetHealth()-math.min(rawCost,math.max(0,h:GetHealth()-1)))))
+  else
+   h:SetHealth(math.max(1,math.floor(h:GetHealth()*(1-cfg.lich.cost))))
+  end
  end
 end
 function I.hurt(m,e,h,on)

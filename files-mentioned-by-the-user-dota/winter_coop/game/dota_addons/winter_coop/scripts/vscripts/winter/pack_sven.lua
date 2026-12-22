@@ -50,7 +50,7 @@ function S.bolt(a)
     if distance>300 then return end
     -- The native explosion affects enemies. Only the friendly direct hit is extra.
     if X.live(u) and u~=h and u:GetTeamNumber()==h:GetTeamNumber() then
-     u:AddNewModifier(h,a,"modifier_stunned",{duration=o:GetSpecialValueFor("bolt_stun_duration")})
+     u:AddNewModifier(h,a,"modifier_stunned",{duration=o:GetSpecialValueFor("bolt_stun_duration")*C.friendly})
      X.hurt(h,a,u,(o:GetAbilityDamage()+o:GetSpecialValueFor("scepter_bonus_damage"))*C.friendly)
     end
     nextTarget(u,last)
@@ -76,7 +76,7 @@ function S.bolt(a)
    local stun=o:GetSpecialValueFor("bolt_stun_duration")
    X.area(h,a,q,r,damage,stun)
    if target:GetTeamNumber()==h:GetTeamNumber() then
-    target:AddNewModifier(h,a,"modifier_stunned",{duration=stun})
+    target:AddNewModifier(h,a,"modifier_stunned",{duration=stun*C.friendly})
     X.hurt(h,a,target,damage*C.friendly)
    end
    nextTarget(target,q)

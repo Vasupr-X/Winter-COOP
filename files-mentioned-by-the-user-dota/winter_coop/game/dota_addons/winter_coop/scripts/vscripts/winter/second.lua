@@ -15,6 +15,9 @@ local D=require("winter.second_drow")
 Y.pudge=P Y.lycan=L Y.lich=I Y.drow=D
 function Y.precache(ctx)
  PrecacheModel("models/heroes/tiny/tiny_01/tiny_empty.vmdl",ctx)
+ PrecacheModel("models/props_frostivus/frostivus_snowman.vmdl",ctx)
+ PrecacheResource("particle","particles/econ/events/frostivus/frostivus_snowman_cast.vpcf",ctx)
+ PrecacheResource("particle","particles/hw_fx/snowball_summon_aoe_snow_burst.vpcf",ctx)
  PrecacheUnitByNameSync("npc_wc_ball",ctx)
  for _,k in ipairs({"tusk","crystalmaiden","pudge","lycan","troll_warlord","drowranger","lich","winter_wyvern"}) do
   PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx)

@@ -165,7 +165,11 @@ function M:word(u,a,seen)
  u:AddNewModifier(self.h,a,"modifier_silence",{duration=2})
 end
 function M:OnAbilityExecuted(e)
- if not IsServer() or not e.ability or e.ability:IsItem() then return end
+ if not IsServer() or not e.ability then return end
+ if e.ability:IsItem() then
+  if self.kind=="lich" and e.unit==self.h then R.call(self,"cast",e) end
+  return
+ end
  local h,a,u=self.h,e.ability,e.target
  local k=a:GetAbilityName()
  R.call(self,"cast",e)

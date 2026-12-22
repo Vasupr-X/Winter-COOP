@@ -17,6 +17,7 @@ return {
  lich={distance=950,speed=960,radius=185,damage=180,push=250,allowCaptain=true,aim=6,pushTime=.35,pushHeight=85,
   ice=5,regen=5,stun=1.6,orbit=155,rotation=3,range=900,resist=35,
   slow=65,invulnerable=false,repeatMana=0},
- drow_ranger={stacks=3,life=6,freeze=1.5,wallTime=4,segments=17,spacing=60,wallDistance=760,damage=75,
-  stepRate=.03,interval=2.75,range=2600,ratio=.9,cap=90}
+ drow_ranger={stacks=3,life=6,freeze=3.0,wallTime=4,segments=17,spacing=60,wallDistance=760,damage=75,
+  stepRate=.03,interval=2.75,range=2600,ratio=.9,cap=90,
+  snowBaseScale=.48,snowBaseZ=16,snowMidScale=.36,snowMidZ=58,snowmanScale=.95}
 }

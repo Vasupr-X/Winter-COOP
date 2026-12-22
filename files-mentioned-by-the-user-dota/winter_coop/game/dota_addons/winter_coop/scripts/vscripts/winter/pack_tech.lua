@@ -85,7 +85,7 @@ function B.launch(m,e)
   X.log("BOMB_DETONATE",h,u,b.record,q)
   require("winter.waves").emit(h,q,1,C.bombDamage[b.level])
   X.area(h,a,q,C.bombRadius,C.bombDamage[b.level])
- end,function() X.cut(trail) X.cut(fuse) X.remove(obj) m.bombs[b.record]=nil end)
+ end,function() X.cut(trail) X.cut(fuse) X.remove(obj) if m.bombs then m.bombs[b.record]=nil end end)
  if X.valid(obj) then
   trail=X.particle("cartTrail",nil,nil,obj)
   obj:SetModelScale(C.scale)

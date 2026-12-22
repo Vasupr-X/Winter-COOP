@@ -8,6 +8,15 @@ function modifier_wc_gust_ice:CheckState()
 end
 local M=require("winter.complex_cfg").mark
 X.models.snowman="models/props_frostivus/frostivus_snowman.vmdl"
+X.fx.snowForm="particles/econ/events/frostivus/frostivus_snowman_cast.vpcf"
+X.fx.snowBreak="particles/hw_fx/snowball_summon_aoe_snow_burst.vpcf"
+local function clearSnowParts(u)
+ if not u or not u.wcSnowParts then return end
+ for _,obj in ipairs(u.wcSnowParts) do X.remove(obj) end
+ u.wcSnowParts=nil
+ u.wcSnowToken=(u.wcSnowToken or 0)+1
+end
+D.clearSnowParts=clearSnowParts
 function D.bonus(m,u)
  local v=m.marks[u]
  return v and v.at>X.now() and M.crit or 0
@@ -41,9 +50,29 @@ end
 function modifier_wc_bite_ice:OnIntervalThink()
  X.hurt(self:GetCaster(),self:GetAbility(),self:GetParent(),M.dps*.5)
 end
+function modifier_wc_bite_ice:OnDestroy()
+ if not IsServer() then return end
+ local u=self:GetParent()
+ local h=self:GetCaster()
+ if X.valid(u) then
+  local pos=u:GetAbsOrigin()
+  clearSnowParts(u)
+  X.pop("snowBreak",pos,140)
+  X.pop("snowend",pos,120)
+  EmitSoundOnLocationWithCaster(pos,"Hero_Tusk.Snowball.ProjectileHit",X.valid(h) and h or u)
+  X.log("SNOWMAN_SHATTER",h,u,pos)
+ end
+end
 modifier_wc_arrows=class({})
 function modifier_wc_arrows:IsDebuff() return true end
 function modifier_wc_arrows:GetTexture() return "drow_ranger_frost_arrows" end
+function modifier_wc_arrows:OnDestroy()
+ if not IsServer() then return end
+ local u=self:GetParent()
+ if X.valid(u) and not u:HasModifier("modifier_wc_bite_ice") then
+  clearSnowParts(u)
+ end
+end
 function modifier_wc_bite_ice:GetTexture() return "crystal_maiden_frostbite" end
 function modifier_wc_bite_ice:CheckState() return {[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_DISARMED]=true} end
 function modifier_wc_bite_ice:GetEffectName() return X.fx.frostbite end
@@ -54,21 +83,47 @@ function D.stack(m,u)
  local b=u:AddNewModifier(h,a,"modifier_wc_arrows",{duration=C.life})
  if not b then return end
  b:IncrementStackCount()
- X.remove(u.wcSnowPart)
- local full=b:GetStackCount()>=C.stacks
- local obj=X.prop(full and "snowman" or "snow",u:GetAbsOrigin(),full and .66 or .18*b:GetStackCount())
- u.wcSnowPart=obj
- local endAt=X.now()+(full and C.freeze or C.life)
+ local stacks=b:GetStackCount()
+ clearSnowParts(u)
+ local parts={}
+ local offsets={}
+ local pos=u:GetAbsOrigin()
+ local full=stacks>=C.stacks
+ if full then
+  -- Stack 3: full snowman encasing target + Frostbite freeze (~3s)
+  local sm=X.prop("snowman",pos,C.snowmanScale or .95)
+  if X.valid(sm) then parts[#parts+1]=sm offsets[#offsets+1]=0 end
+ else
+  -- Stack 1: bottom snow sphere at feet
+  local base=X.prop("snow",pos+Vector(0,0,C.snowBaseZ or 16),C.snowBaseScale or .48)
+  if X.valid(base) then parts[#parts+1]=base offsets[#offsets+1]=(C.snowBaseZ or 16) end
+  if stacks>=2 then
+   -- Stack 2: middle snow sphere stacked above bottom sphere
+   local mid=X.prop("snow",pos+Vector(0,0,C.snowMidZ or 58),C.snowMidScale or .36)
+   if X.valid(mid) then parts[#parts+1]=mid offsets[#offsets+1]=(C.snowMidZ or 58) end
+  end
+ end
+ u.wcSnowParts=parts
+ local token=(u.wcSnowToken or 0)+1
+ u.wcSnowToken=token
+ local endAt=X.now()+(full and C.freeze or C.life)+.1
  X.timer(h,0,function()
-  if not X.live(u) or not X.valid(obj) or u.wcSnowPart~=obj or X.now()>=endAt then return end
-  obj:SetAbsOrigin(u:GetAbsOrigin()) return .05
- end,function() X.remove(obj) end)
- X.log("ICE_STACK",h,u,b:GetStackCount())
- if b:GetStackCount()>=C.stacks then
-  b:Destroy()
+  if not X.live(u) or u.wcSnowToken~=token or X.now()>=endAt then return end
+  local cur=u:GetAbsOrigin()
+  for idx,obj in ipairs(parts) do
+   if X.valid(obj) then obj:SetAbsOrigin(cur+Vector(0,0,offsets[idx] or 0)) end
+  end
+  return .05
+ end,function()
+  if u.wcSnowToken==token then clearSnowParts(u) else for _,obj in ipairs(parts) do X.remove(obj) end end
+ end)
+ X.pop("frosthit",nil,nil,u)
+ X.log("ICE_STACK",h,u,stacks)
+ if full then
   u:AddNewModifier(h,a,"modifier_wc_bite_ice",{duration=C.freeze})
-  X.pop("frosthit",nil,nil,u)
-  u:EmitSound("Hero_DrowRanger.FrostArrows")
+  b:Destroy()
+  X.pop("snowForm",pos,120)
+  u:EmitSound("Hero_CrystalMaiden.Frostbite")
   X.log("FROZEN",h,u,C.freeze)
  end
 end
