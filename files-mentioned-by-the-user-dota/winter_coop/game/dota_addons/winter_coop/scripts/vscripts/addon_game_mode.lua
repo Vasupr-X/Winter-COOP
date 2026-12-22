@@ -10,7 +10,7 @@ local s,team=R.new(),{}
 local participants,nextOrder,last=0,0,""
 local snow="particles/rain_fx/snow.vpcf"
 function Precache(ctx) require("winter.roster").precache(ctx) require("winter.third").precache(ctx) require("winter.second").precache(ctx) require("winter.pack_common").precache(ctx) H.precache(ctx)
- C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.mechanical").precache(ctx)
+ C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx)
  PrecacheResource("particle",snow,ctx)
 end
 local function hud(t,left,alive)
@@ -182,12 +182,13 @@ function Activate()
  require("winter.roster").init(s)
  G.init(s,team)
  local TestTools=require("winter.test_tools").init({runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters})
- require("winter.encounters.classic_test_tools").init(TestTools)
- require("winter.encounters.mechanical").init(TestTools)
+ require("winter.encounters.pack_all").init(TestTools)
  local ttOk,ttErr=pcall(require("winter.check_test_tools"))
  if not ttOk then print("[WC] ERROR test tools self-test "..tostring(ttErr)) end
  local mechOk,mechErr=pcall(require("winter.encounters.check_mechanical"))
  if not mechOk then print("[WC] ERROR mechanical self-test "..tostring(mechErr)) end
+ local allEncOk,allEncErr=pcall(require("winter.encounters.check_all_encounters"))
+ if not allEncOk then print("[WC] ERROR all encounters self-test "..tostring(allEncErr)) end
  require("winter.dev")(s,team,A,G,R,H)
  local ok,err=pcall(require("winter.check_gifts"))
  if not ok then print("[Winter] gift test failed "..tostring(err)) end

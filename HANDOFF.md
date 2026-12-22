@@ -6,9 +6,10 @@
 - **База:** `feat/encounter-mechanical` (`5223e0b`) + merge `chore/dota2-reference-kb` (`059d046`), без слияния в `main`.
 - **Статус этапов:**
   - [x] Интеграция справочной базы Dota 2 (`docs/reference/dota2/`, `docs/technical-findings/`) и обновление правил.
-  - [ ] Ревизия 3 существующих столкновений (Волки, Духи, Механика).
-  - [ ] Реализация 6 новых столкновений (Медведи, Тролли, Каменные, Крылатые, Лес, Meepo).
-  - [ ] Общая интеграция, статические проверки и финальный отчёт.
+  - [x] Ревизия 3 существующих столкновений (Волки, Духи, Механика) + регистрация в `WinterTestTools`.
+  - [x] Реализация 6 новых столкновений (Медведи, Тролли, Каменные, Крылатые, Лес, Meepo) + регистрация в `WinterTestTools`.
+  - [x] Общая интеграция (`pack_all.lua`, `check_all_encounters.lua`, `npc_units_custom.txt`, `addon_russian.txt`, `addon_game_mode.lua`, `check-trace.cjs`), статические проверки и передача локальному Codex.
+- **Документация всех 9 столкновений:** [ENCOUNTER_WOLF.md](docs/ENCOUNTER_WOLF.md), [ENCOUNTER_GHOST.md](docs/ENCOUNTER_GHOST.md), [ENCOUNTER_TROLLS.md](docs/ENCOUNTER_TROLLS.md), [ENCOUNTER_STONE.md](docs/ENCOUNTER_STONE.md), [ENCOUNTER_WINGED.md](docs/ENCOUNTER_WINGED.md), [ENCOUNTER_BEARS.md](docs/ENCOUNTER_BEARS.md), [ENCOUNTER_MEEPO.md](docs/ENCOUNTER_MEEPO.md), [ENCOUNTER_MECHANICAL.md](docs/ENCOUNTER_MECHANICAL.md), [ENCOUNTER_FOREST.md](docs/ENCOUNTER_FOREST.md), [DEV_PANEL_CONTRACT.md](docs/DEV_PANEL_CONTRACT.md), [technical-findings/normal-encounters-findings.md](docs/technical-findings/normal-encounters-findings.md).
 
 ---
 
