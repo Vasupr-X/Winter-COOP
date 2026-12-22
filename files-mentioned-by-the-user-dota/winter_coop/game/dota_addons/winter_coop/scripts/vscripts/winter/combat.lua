@@ -9,6 +9,12 @@ local pm=ParticleManager
 local mu="particles/units/heroes/hero_muerta/muerta_calling_"
 local art={portal="particles/items2_fx/teleport_start.vpcf",spirit=mu.."run_model.vpcf",impact=mu.."impact.vpcf",trail=mu.."trail.vpcf",
  shock="particles/units/heroes/hero_magnataur/magnataur_shockwave.vpcf",blood="particles/units/heroes/hero_bloodseeker/bloodseeker_bloodritual_ring.vpcf",
+ bloodExplode="particles/units/heroes/hero_bloodseeker/bloodseeker_bloodritual_explode.vpcf",
+ bloodImpact="particles/units/heroes/hero_bloodseeker/bloodseeker_bloodritual_impact.vpcf",
+ bloodRage="particles/units/heroes/hero_bloodseeker/bloodseeker_bloodrage.vpcf",
+ siphon="particles/units/heroes/hero_death_prophet/death_prophet_spiritsiphon.vpcf",
+ frail="particles/units/heroes/hero_visage/visage_grave_chill_tgt.vpcf",
+ alphaAura="particles/units/heroes/hero_lycan/lycan_howl_buff.vpcf",
  prophet="particles/units/heroes/hero_muerta/muerta_calling_aoe.vpcf",spawn="particles/items2_fx/teleport_end.vpcf"}
 local function valid(u) return u and not u:IsNull() and u:IsAlive() end
 local function remove(p) pm:DestroyParticle(p,true) pm:ReleaseParticleIndex(p) end
@@ -20,7 +26,7 @@ end
 function C.precache(ctx)
  PrecacheModel("models/events/dark_carnival/crate_drop_minigame/crate_drop_sticky_bomb.vmdl",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_winter_wyvern/wyvern_cold_embrace_buff_model.vpcf",ctx)
- for _,k in ipairs({"muerta","magnataur","sven","winter_wyvern","techies","lycan"}) do PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx) end
+ for _,k in ipairs({"muerta","magnataur","sven","winter_wyvern","techies","lycan","bloodseeker","death_prophet"}) do PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx) end
  for _,n in ipairs(C.units) do PrecacheUnitByNameSync("npc_winter_"..n,ctx) end
  for _,p in pairs(art) do PrecacheResource("particle",p,ctx) end
 end
@@ -104,22 +110,45 @@ function C.setup(u,k)
  u.captain=k=="blood" or k=="prophet"
  u.nextSpell=0
  if u.captain then require("winter.wardrobe").equip(u,k) end
- for i=0,u:GetAbilityCount()-1 do local a=u:GetAbilityByIndex(i) if a and a:GetLevel()==0 then a:SetLevel(1) end end
- if k=="alpha" or k=="wraith" then u:AddNewModifier(u,nil,"modifier_wc_bite",{}) end
+ for i=0,u:GetAbilityCount()-1 do
+  local a=u:GetAbilityByIndex(i)
+  if a then
+   if a:GetLevel()==0 then a:SetLevel(1) end
+   if a.RefreshCharges then pcall(a.RefreshCharges,a) end
+  end
+ end
+ if k=="alpha" then
+  u:AddNewModifier(u,nil,"modifier_wc_bite",{})
+  local afx=pm:CreateParticle(art.alphaAura,PATTACH_ABSORIGIN_FOLLOW,u)
+  pm:ReleaseParticleIndex(afx)
+ elseif k=="wraith" then
+  u:AddNewModifier(u,nil,"modifier_wc_bite",{})
+ end
  if k=="vhoul" then local a=u:FindAbilityByName("gnoll_assassin_envenomed_weapon") print("[WC] vhoul "..u:entindex().." passive "..(a and a:GetLevel() or -1)) end
  local p=effect("spawn",u:GetAbsOrigin())
  pm:ReleaseParticleIndex(p)
 end
 local function zone(u,h,t)
  local blood=u.wc=="blood"
- local pos=h:GetAbsOrigin()
+ local pos=(h and h.GetAbsOrigin and GetGroundPosition(h:GetAbsOrigin(),nil)) or (h and h.x and GetGroundPosition(h,nil)) or GetGroundPosition(u:GetAbsOrigin(),nil)
  local radius=blood and cfg.riteRadius*.75 or cfg.radius
- local z={owner=u,pos=pos,r=radius,blood=blood,at=t,last=t,ends=t+(blood and cfg.riteDelay*1.5 or cfg.duration),fx=effect(u.wc,pos),spirits={},hits={}}
- pm:SetParticleControl(z.fx,1,Vector(radius,radius,radius))
- if not blood then u:EmitSound("Hero_Muerta.Revenants.Cast") u:EmitSound("Hero_Muerta.Revenants") end
+ if u.FaceTowards then u:FaceTowards(pos) end
+ if u.StartGesture then pcall(function() u:StartGesture(ACT_DOTA_CAST_ABILITY_2) end) end
+ local fx=effect(u.wc,pos)
+ pm:SetParticleControl(fx,1,Vector(radius,radius,radius))
+ if blood then
+  pm:SetParticleControl(fx,3,pos)
+  u:EmitSound("Hero_Bloodseeker.BloodRite.Cast")
+  EmitSoundOnLocationWithCaster(pos,"Hero_Bloodseeker.BloodRite",u)
+ else
+  u:EmitSound("Hero_Muerta.Revenants.Cast")
+  u:EmitSound("Hero_Muerta.Revenants")
+ end
+ local z={owner=u,pos=pos,r=radius,blood=blood,at=t,last=t,ends=t+(blood and cfg.riteDelay*1.5 or cfg.duration),fx=fx,spirits={},hits={}}
  table.insert(C.zones,z)
  if C.onZoneChange then pcall(C.onZoneChange,"created",z) end
  print("[WC] cast "..u.wc)
+ return z
 end
 local function clean(z)
  if C.onZoneChange then pcall(C.onZoneChange,"removed",z) end
@@ -129,7 +158,12 @@ local function clean(z)
 end
 function C.clear() for _,z in ipairs(C.zones) do clean(z) end C.zones={} end
 local function strike(z,h)
- if not z.blood then pm:ReleaseParticleIndex(effect("impact",h:GetAbsOrigin())) h:EmitSound("Hero_Muerta.Revenants.Damage.Hero") end
+ if z.blood then
+  pm:ReleaseParticleIndex(effect("bloodImpact",h:GetAbsOrigin()))
+ else
+  pm:ReleaseParticleIndex(effect("impact",h:GetAbsOrigin()))
+  h:EmitSound("Hero_Muerta.Revenants.Damage.Hero")
+ end
  ApplyDamage({victim=h,attacker=z.owner,damage=z.blood and cfg.riteDamage or cfg.damage,damage_type=z.blood and DAMAGE_TYPE_PURE or DAMAGE_TYPE_MAGICAL})
  if valid(h) then h:AddNewModifier(z.owner,nil,"modifier_silence",{duration=z.blood and cfg.riteSilence or cfg.silence}) end
 end
@@ -160,6 +194,12 @@ function C.tick(team,t)
   local z=C.zones[i]
   local inside=false
   if valid(z.owner) then
+   if z.blood and t>=z.ends then
+    local ex=effect("bloodExplode",z.pos)
+    pm:SetParticleControl(ex,1,Vector(z.r,z.r,z.r))
+    pm:ReleaseParticleIndex(ex)
+    EmitSoundOnLocationWithCaster(z.pos,"Hero_Bloodseeker.BloodRite.Silence",z.owner)
+   end
    for _,h in pairs(team) do
     if valid(h) and (h:GetAbsOrigin()-z.pos):Length2D()<=z.r then
      inside=true
@@ -213,9 +253,30 @@ function C.order(u,h,range,foes)
  local blood=u.wc=="blood"
  local a=u:FindAbilityByName(blood and "bloodseeker_bloodrage" or "death_prophet_spirit_siphon")
  if a and a:IsFullyCastable() and ((blood and not u.raged and u:GetHealthPercent()<=50) or (not blood and range<cfg.siphonRange)) then
-  u:CastAbilityOnTarget(blood and u or h,a,-1) u.raged=true return true
+  u:CastAbilityOnTarget(blood and u or h,a,-1)
+  if blood then u.raged=true u:EmitSound("Hero_Bloodseeker.BloodRage") end
+  return true
  end
  if t>=u.nextSpell then zone(u,h,t) u.nextSpell=t+cfg.period end
  return false
+end
+function C.forceZone(u,targetOrPos)
+ if not valid(u) then return false,"Капитан не найден или мёртв" end
+ zone(u,targetOrPos or u,GameRules:GetGameTime())
+ return true,"Применена зона ("..tostring(u.wc)..")"
+end
+function C.forceCaptainSpell(u,target)
+ if not valid(u) then return false,"Капитан не найден или мёртв" end
+ local blood=u.wc=="blood"
+ local a=u:FindAbilityByName(blood and "bloodseeker_bloodrage" or "death_prophet_spirit_siphon")
+ if not a then return false,"Способность не найдена" end
+ if a:GetLevel()==0 then a:SetLevel(1) end
+ a:EndCooldown()
+ if a.RefreshCharges then pcall(a.RefreshCharges,a) end
+ local dst=blood and u or target
+ if not valid(dst) then return false,"Нет живой цели для способности" end
+ u:CastAbilityOnTarget(dst,a,-1)
+ if blood then u.raged=true u:EmitSound("Hero_Bloodseeker.BloodRage") end
+ return true,"Применено: "..a:GetAbilityName()
 end
 return C

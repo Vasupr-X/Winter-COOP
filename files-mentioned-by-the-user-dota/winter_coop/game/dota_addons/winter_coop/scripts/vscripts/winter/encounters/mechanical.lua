@@ -574,7 +574,8 @@ local function spawnRocketProjectile(tinker,startPos,dir)
   local gpNow=groundPos(proj.pos,ent)
   proj.pos={x=gpNow.x or proj.pos.x,y=gpNow.y or proj.pos.y,z=gpNow.z or proj.pos.z or 0}
   if isValid(ent) and ent.SetAbsOrigin then
-   ent:SetAbsOrigin(gpNow)
+   local flyPos=toVector({x=proj.pos.x,y=proj.pos.y,z=proj.pos.z+(C.rocket.heightOffset or 75)})
+   ent:SetAbsOrigin(flyPos)
    if ent.SetForwardVector then ent:SetForwardVector(toVector(dir)) end
   end
 

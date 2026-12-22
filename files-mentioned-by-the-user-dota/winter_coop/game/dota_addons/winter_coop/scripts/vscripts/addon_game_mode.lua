@@ -182,6 +182,7 @@ function Activate()
  require("winter.roster").init(s)
  G.init(s,team)
  local TestTools=require("winter.test_tools").init({runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters})
+ require("winter.encounters.classic_test_tools").init(TestTools)
  require("winter.encounters.mechanical").init(TestTools)
  local ttOk,ttErr=pcall(require("winter.check_test_tools"))
  if not ttOk then print("[WC] ERROR test tools self-test "..tostring(ttErr)) end

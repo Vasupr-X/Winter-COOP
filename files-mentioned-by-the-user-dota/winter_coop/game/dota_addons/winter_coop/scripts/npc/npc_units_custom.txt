@@ -5,7 +5,8 @@
  {
  "BaseClass" "npc_dota_creature"
  "Model" "models/creeps/neutral_creeps/n_creep_worg_small/n_creep_worg_small.vmdl"
- "ModelScale" "1.1"
+ "SoundSet" "n_creep_Melee"
+ "ModelScale" "1.05"
  "Level" "3"
  "StatusHealth" "380"
  "AttackCapabilities" "DOTA_UNIT_CAP_MELEE_ATTACK"
@@ -71,7 +72,8 @@
  {
  "BaseClass" "npc_dota_creature"
  "Model" "models/creeps/neutral_creeps/n_creep_worg_large/n_creep_worg_large.vmdl"
- "ModelScale" "1.15"
+ "SoundSet" "n_creep_Melee"
+ "ModelScale" "1.38"
  "Level" "3"
  "StatusHealth" "850"
  "AttackCapabilities" "DOTA_UNIT_CAP_MELEE_ATTACK"
@@ -93,6 +95,7 @@
  {
  "BaseClass" "npc_dota_creature"
  "Model" "models/creeps/neutral_creeps/n_creep_gnoll/n_creep_gnoll.vmdl"
+ "SoundSet" "n_creep_Ranged"
  "ModelScale" "1"
  "Level" "3"
  "StatusHealth" "380"
@@ -118,8 +121,9 @@
 "npc_winter_ghost"
  {
  "BaseClass" "npc_dota_creature"
- "Model" "models/creeps/neutral_creeps/n_creep_ghost_b/n_creep_ghost_b.vmdl"
- "ModelScale" "0.86"
+ "Model" "models/creeps/neutral_creeps/n_creep_ghost_a/n_creep_ghost_a.vmdl"
+ "SoundSet" "n_creep_Melee"
+ "ModelScale" "0.88"
  "Level" "3"
  "StatusHealth" "340"
  "AttackCapabilities" "DOTA_UNIT_CAP_MELEE_ATTACK"
@@ -140,8 +144,9 @@
 "npc_winter_wraith"
  {
  "BaseClass" "npc_dota_creature"
- "Model" "models/creeps/neutral_creeps/n_creep_ghost_a/n_creep_ghost_a.vmdl"
- "ModelScale" "1.45"
+ "Model" "models/creeps/neutral_creeps/n_creep_ghost_b/n_creep_ghost_b.vmdl"
+ "SoundSet" "n_creep_Melee"
+ "ModelScale" "1.40"
  "Level" "3"
  "StatusHealth" "750"
  "AttackCapabilities" "DOTA_UNIT_CAP_MELEE_ATTACK"
@@ -163,6 +168,7 @@
  {
  "BaseClass" "npc_dota_creature"
  "Model" "models/heroes/blood_seeker/blood_seeker.vmdl"
+ "SoundSet" "Hero_Bloodseeker"
  "ModelScale" "1.35"
  "Level" "3"
  "StatusHealth" "2100"
@@ -187,6 +193,7 @@
  {
  "BaseClass" "npc_dota_creature"
  "Model" "models/heroes/death_prophet/death_prophet.vmdl"
+ "SoundSet" "Hero_DeathProphet"
  "ModelScale" "1.35"
  "Level" "3"
  "StatusHealth" "1900"
@@ -281,6 +288,7 @@
  {
   "BaseClass" "npc_dota_creature"
   "Model" "models/creeps/darkreef/gaoler/darkreef_gaoler.vmdl"
+  "SoundSet" "n_creep_Melee"
   "ModelScale" "0.72"
   "Level" "3"
   "StatusHealth" "420"
@@ -304,6 +312,7 @@
  {
   "BaseClass" "npc_dota_creature"
   "Model" "models/heroes/rattletrap/rattletrap.vmdl"
+  "SoundSet" "Hero_Rattletrap"
   "ModelScale" "1.05"
   "Level" "5"
   "StatusHealth" "1150"
@@ -327,6 +336,7 @@
  {
   "BaseClass" "npc_dota_creature"
   "Model" "models/heroes/tinker/tinker.vmdl"
+  "SoundSet" "Hero_Tinker"
   "ModelScale" "1.25"
   "Level" "8"
   "StatusHealth" "1950"
