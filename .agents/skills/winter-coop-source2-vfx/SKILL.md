@@ -39,6 +39,6 @@ description: 'Проверка эффектов и ресурсов Source 2 п�
 
 ## Техническая процедура Winter Coop
 
-Для изменённой ссылки проверь исходный asset в дереве `content/dota_addons/winter_coop` или в Resource/Asset Browser, а также установку ресурса в `game/dota_addons/winter_coop`. Для Panorama отдельно сверяй исходник и реально установленный скомпилированный ресурс. Для каждой частицы проследи precache → создание/attachment → обновление CP → уничтожение и release тем владельцем, который её создал.
+Перед подбором моделей, частиц, звуков, `ACT_DOTA_*` и Control Points выборочно сверяйся с `docs/reference/dota2/INDEX.md` (`resources/units.csv`, `resources/assets.csv`, `resources/control_points.csv`, `resources/EFFECTS_AND_ANIMATION.md`), не загружая справочник целиком; проектные находки фиксируй в `docs/technical-findings/`. Для изменённой ссылки проверь исходный asset в дереве `content/dota_addons/winter_coop` или в Resource/Asset Browser, а также установку ресурса в `game/dota_addons/winter_coop`. Для Panorama отдельно сверяй исходник и реально установленный скомпилированный ресурс. Для каждой частицы проследи precache → создание/attachment → обновление CP → уничтожение и release тем владельцем, который её создал.
 
 Открой [проектные примеры и детали](references/project-notes.md) только для соответствующего сценария.

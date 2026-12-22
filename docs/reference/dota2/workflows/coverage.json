@@ -1,0 +1,146 @@
+{
+  "datasets": {
+    "base": {
+      "units": 325,
+      "abilities": 0,
+      "lua_scanned": 0,
+      "lua_tree_only": 0,
+      "assets": 14984,
+      "references": 782
+    },
+    "midway": {
+      "units": 136,
+      "abilities": 318,
+      "lua_scanned": 30,
+      "lua_tree_only": 0,
+      "assets": 129,
+      "references": 540
+    },
+    "conquest": {
+      "units": 14,
+      "abilities": 12,
+      "lua_scanned": 35,
+      "lua_tree_only": 0,
+      "assets": 0,
+      "references": 169
+    },
+    "overthrow": {
+      "units": 15,
+      "abilities": 8,
+      "lua_scanned": 19,
+      "lua_tree_only": 0,
+      "assets": 0,
+      "references": 63
+    },
+    "hero_demo": {
+      "units": 0,
+      "abilities": 0,
+      "lua_scanned": 6,
+      "lua_tree_only": 0,
+      "assets": 0,
+      "references": 21
+    },
+    "workshop_testbed": {
+      "units": 0,
+      "abilities": 0,
+      "lua_scanned": 6,
+      "lua_tree_only": 0,
+      "assets": 0,
+      "references": 0
+    },
+    "siltbreaker": {
+      "units": 184,
+      "abilities": 235,
+      "lua_scanned": 94,
+      "lua_tree_only": 379,
+      "assets": 0,
+      "references": 1709
+    },
+    "frostivus2017": {
+      "units": 30,
+      "abilities": 101,
+      "lua_scanned": 25,
+      "lua_tree_only": 99,
+      "assets": 0,
+      "references": 1069
+    },
+    "frosthaven": {
+      "units": 59,
+      "abilities": 231,
+      "lua_scanned": 18,
+      "lua_tree_only": 0,
+      "assets": 0,
+      "references": 1143
+    },
+    "aghanim2020": {
+      "units": 183,
+      "abilities": 570,
+      "lua_scanned": 174,
+      "lua_tree_only": 477,
+      "assets": 1592,
+      "references": 961
+    },
+    "continuum": {
+      "units": 380,
+      "abilities": 1207,
+      "lua_scanned": 373,
+      "lua_tree_only": 838,
+      "assets": 3949,
+      "references": 2398
+    },
+    "diretide2020": {
+      "units": 31,
+      "abilities": 30,
+      "lua_scanned": 11,
+      "lua_tree_only": 62,
+      "assets": 433,
+      "references": 152
+    },
+    "diretide2022": {
+      "units": 41,
+      "abilities": 43,
+      "lua_scanned": 16,
+      "lua_tree_only": 108,
+      "assets": 740,
+      "references": 254
+    },
+    "dark_moon": {
+      "units": 58,
+      "abilities": 205,
+      "lua_scanned": 28,
+      "lua_tree_only": 50,
+      "assets": 0,
+      "references": 331
+    },
+    "dark_moon_later": {
+      "units": 58,
+      "abilities": 193,
+      "lua_scanned": 87,
+      "lua_tree_only": 0,
+      "assets": 321,
+      "references": 437
+    }
+  },
+  "totals": {
+    "units": 1514,
+    "unit_models_current_base_or_midway": 1292,
+    "asset_rows": 22148,
+    "asset_unique_paths": 19752,
+    "resource_references": 10029,
+    "activity_occurrences": 3945,
+    "control_point_occurrences": 824,
+    "ability_rows": 3153,
+    "lua_index": 2935,
+    "lua_scanned": 922,
+    "source_files": 1062,
+    "cosmetic_model_rows": 926,
+    "cosmetic_itemdefs": 482,
+    "cosmetic_courier_rows": 668,
+    "round_rows": 45,
+    "round_spawn_rows": 259,
+    "historical_attachment_rows": 17,
+    "api_declaration_rows": 155,
+    "activity_enum_rows": 298,
+    "asset_current_rows": 15904
+  }
+}

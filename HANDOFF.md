@@ -1,14 +1,38 @@
 # HANDOFF — Winter Coop
 
-## Текущая ветка: `feat/encounter-mechanical` (2026-12-22)
+## Текущая ветка: `feat/normal-encounters-all` (2026-12-22)
+
+- **Задача:** Завершение полного блока из 9 обычных столкновений Winter Coop + интеграция справочной базы Dota 2 (`chore/dota2-reference-kb`, `059d046`) + универсальный тестовый инструментарий (`GameRules.WinterTestTools`).
+- **База:** `feat/encounter-mechanical` (`5223e0b`) + merge `chore/dota2-reference-kb` (`059d046`), без слияния в `main`.
+- **Статус этапов:**
+  - [x] Интеграция справочной базы Dota 2 (`docs/reference/dota2/`, `docs/technical-findings/`) и обновление правил.
+  - [ ] Ревизия 3 существующих столкновений (Волки, Духи, Механика).
+  - [ ] Реализация 6 новых столкновений (Медведи, Тролли, Каменные, Крылатые, Лес, Meepo).
+  - [ ] Общая интеграция, статические проверки и финальный отчёт.
+
+---
+
+## Справочная база Dota 2
+
+Начинай с [README](docs/reference/dota2/README.md) и [INDEX](docs/reference/dota2/INDEX.md). Это справочник по Dota 2 и Source 2 для разработки Winter Coop. Открывай только разделы по текущей задаче.
+
+- Модели, частицы, звуки, анимации и другие ассеты сначала ищи в [каталоге ресурсов](docs/reference/dota2/resources/README.md).
+- Для сложной механики сначала ищи решения в [техническом справочнике](docs/reference/dota2/technical/) и [индексе исходных Lua-реализаций Valve](docs/reference/dota2/pve/lua_index.csv).
+- Для противников, боссов и столкновений используй [архив официальных PvE-ивентов](docs/reference/dota2/pve/MECHANICS.md) как технический референс.
+- Перед изменением героя сверь его [стандартные способности](docs/reference/dota2/heroes/), включая innate, Aghanim’s Scepter и Shard.
+- При пробеле или расхождении адресно сверь текущие игровые файлы, официальную документацию и, при необходимости, первичные интернет-источники.
+
+Утверждённые решения владельца и [спецификация Winter Coop](Winter_Coop_Knowledge_Base.md) определяют дизайн. Git-коммит показывает фактическую реализацию, а игровой тест подтверждает наблюдаемое поведение конкретной сборки. Проектный опыт записывай в [практические заметки Winter Coop](docs/technical-findings/README.md) отдельно от справочной базы.
+
+---
+
+## Предыдущая ветка: `feat/encounter-mechanical` (`5223e0b`, 2026-12-22)
 
 - **Задачи:**
-  1. Серверное ядро универсальной панели разработчика (`winter/test_tools.lua` + контракт Panorama [docs/DEV_PANEL_CONTRACT.md](docs/DEV_PANEL_CONTRACT.md)) без редактирования клиентской Panorama (согласовано с параллельной работой локального Codex).
-  2. Первое обычное столкновение **Механическая мастерская (§2.3.8)** — Galvanite Gaoler, Clockwerk, Tinker (Ког + 2 с удержание + дискретное лечение Clockwerk + прямолинейная ракета без самонаведения + Rearm 1 ур. без сброса КД) с полной регистрацией независимого тестирования в `WinterTestTools`.
-- **База:** `feat/encounter-infrastructure` (`86d9cc9`) + фикс инфраструктуры `48c8704` (cherry-pick `fcb4294`) + экспериментальные Skills из `chore/agent-skills` (`6ae311d`), без слияния в `main`.
-- **Обязательный стандарт для будущего контента:** зафиксировано в [AGENTS.md](AGENTS.md), [docs/ENCOUNTER_INFRASTRUCTURE.md](docs/ENCOUNTER_INFRASTRUCTURE.md), [docs/DEV_PANEL_CONTRACT.md](docs/DEV_PANEL_CONTRACT.md) и проектных Skills (`winter-coop-boss`, `winter-coop-verify`) — каждое новое столкновение и босс обязаны регистрировать независимые инструменты тестирования в `GameRules.WinterTestTools`.
+  1. Серверное ядро универсальной панели разработчика (`winter/test_tools.lua` + контракт Panorama [docs/DEV_PANEL_CONTRACT.md](docs/DEV_PANEL_CONTRACT.md)) без редактирования клиентской Panorama.
+  2. Обычное столкновение **Механическая мастерская (§2.3.8)** — Galvanite Gaoler, Clockwerk, Tinker с полной регистрацией в `WinterTestTools`.
+- **Обязательный стандарт для будущего контента:** зафиксировано в [AGENTS.md](AGENTS.md), [docs/ENCOUNTER_INFRASTRUCTURE.md](docs/ENCOUNTER_INFRASTRUCTURE.md), [docs/DEV_PANEL_CONTRACT.md](docs/DEV_PANEL_CONTRACT.md) и проектных Skills (`winter-coop-boss`, `winter-coop-verify`).
 - **Документация:** [docs/DEV_PANEL_CONTRACT.md](docs/DEV_PANEL_CONTRACT.md), [docs/ENCOUNTER_MECHANICAL.md](docs/ENCOUNTER_MECHANICAL.md).
-- **Не затронуто:** Panorama-файлы (`content/.../panorama/*`), Ogre Duo, способности 18/20 героев, `mode_cfg.lua`, `gifts.lua`, `herolist.txt`, карта, `hall.lua` и `main`.
 
 ---
 
@@ -18,23 +42,11 @@
 - **Базовый коммит (`main`):** `f38d2b7`
 - **Документация интерфейсов:** [docs/ENCOUNTER_INFRASTRUCTURE.md](docs/ENCOUNTER_INFRASTRUCTURE.md)
 - **Реализованные модули (`scripts/vscripts/winter/encounters/`):**
-  - `events.lua` — шина событий и ограниченная история (256 записей) с зеркалированием в `winter.trace`.
-  - `objects.lua` — реестр интерактивных объектов арены (включая сегментированное HP) и активных `hazards` с автоочисткой.
-  - `boss_phase.lua` — менеджер фаз и паттернов атак боссов (неизменяемые обязательные переходы + внешний выбор допустимых атак/фаз).
-  - `world_state.lua` — кэшируемая (`0.2s`) модель состояния мира (герои, враги, боссы, объекты, hazards, окружение, семантические провайдеры).
-  - `director_api.lua` — контракт внешнего контроллера, жёсткие лимиты безопасности (`maxTotalEnemies`, `perKindCap`), журнал решений, хуки `selectTarget`/`selectUnitBehavior`/`selectBossAttack`/`selectBossPhase`.
-  - `scripted_controller.lua` — простой сценарный контроллер по умолчанию (воспроизводит текущие волны/капитанов и базовый выбор атак боссов).
-  - `registry.lua` — реестр столкновений (автоматически регистрирует `wolf` и `ghost` из `winter.run.trials`).
-  - `manager.lua` — единый фасад `EncounterManager` (`GameRules.WinterEncounters`).
-  - `check_encounters.lua` — изолированный самотест инфраструктуры (вызывается через `pcall` при `Activate()`).
-- **Минимальные интеграционные правки:** `addon_game_mode.lua`, `winter/arena.lua`, `winter/combat.lua`, `check-trace.cjs`.
-- **Не затронуто (строго по ограничениям):** способности играбельных героев, тестовый режим (`mode_cfg.lua`, `dev.lua`), интерфейс подарков (`gifts.lua`, `winter.js`), ростер (`herolist.txt`), карта и `hall.lua`. Полноценный AI Director не реализовывался.
-- **Локальная проверка в Dota 2:** см. раздел 8 в [docs/ENCOUNTER_INFRASTRUCTURE.md](docs/ENCOUNTER_INFRASTRUCTURE.md).
+  - `events.lua`, `objects.lua`, `boss_phase.lua`, `world_state.lua`, `director_api.lua`, `scripted_controller.lua`, `registry.lua`, `manager.lua`, `check_encounters.lua`.
 
 ---
 
 ## Предыдущая контрольная точка на `main` (`f38d2b7`, 2026-12-21)
-
 - **Задача:** Аудит 20 героев по Ревизии 2 базы знаний (21.12.2026), разделение `game` / `test` режимов, актуализация ростера до 18 активных героев (+ отложенные Rubick/Bane), расширение системы диагностики.
 - **Дата:** 2026-12-21
 - **Ветка:** `main`
