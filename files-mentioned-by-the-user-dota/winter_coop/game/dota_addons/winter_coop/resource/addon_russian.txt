@@ -145,5 +145,14 @@
  "DOTA_Tooltip_ability_wc_sap_Description" "Похищение эффектов"
  "DOTA_Tooltip_ability_wc_gripboss" "Хватка"
  "DOTA_Tooltip_ability_wc_gripboss_Description" "Хватка"
+ "npc_winter_gaoler" "Гальванит-тюремщик"
+ "npc_winter_clockwerk" "Механический страж Clockwerk"
+ "npc_winter_tinker" "Капитан Tinker"
+ "npc_winter_cog_proj" "Энергоког"
+ "npc_winter_missile_proj" "Ракета Tinker"
+ "DOTA_Tooltip_modifier_wc_test_godmode" "Бессмертие (тест)"
+ "DOTA_Tooltip_modifier_wc_test_godmode_Description" "Здоровье героя не опускается ниже 1 в тестовом режиме."
+ "DOTA_Tooltip_modifier_wc_test_no_cd" "Без перезарядок (тест)"
+ "DOTA_Tooltip_modifier_wc_test_no_cd_Description" "Способности и предметы не уходят на перезарядку в тестовом режиме."
  }
 }

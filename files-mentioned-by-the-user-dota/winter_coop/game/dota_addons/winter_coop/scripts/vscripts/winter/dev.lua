@@ -102,7 +102,8 @@ return function(s,team,A,G,R,H)
     say("hero NAME/N | next | gift 1-4 [on/off] | only 1-4 | gifts on/off")
     say("heal/refresh | level [30] | gold [99999] | item NAME | aghs [on/off] | shard [on/off]")
     say("enemy TYPE [N] | captain [blood/prophet] | ally [HERO] | allies [on/off] | dummy [here] | line | clear")
-    say("round 1/2 | repeat | hearts N | vigor PCT | reset (Rubick) | ichor (Bane)")
+    say("round 1/2 | repeat | encounter ID | boss ID | halfhp | god | wtf | ai on/off | dev ACTION [ARG]")
+    say("hearts N | vigor PCT | reset (Rubick) | ichor (Bane)")
    end
    return
   end
@@ -301,12 +302,19 @@ return function(s,team,A,G,R,H)
    local kind=arg
    local count=math.max(1,math.min(10,n2 or 1))
    if cmd=="captain" then
-    kind=(arg=="prophet" or arg=="blood") and arg or "blood"
+    kind=(arg=="prophet" or arg=="blood" or arg=="tinker") and arg or "blood"
+   end
+   local TT=GameRules and GameRules.WinterTestTools
+   if TT and TT.unitCatalog[kind] then
+    local ok,msg=TT:execute(id,"unit.spawn",{kind=kind,side="enemy",count=count})
+    say(msg or (ok and ("Spawned "..count.."x "..kind) or "Spawn failed"))
+    return
    end
    local validUnit=false
    for _,k in ipairs(require("winter.combat").units) do if k==kind then validUnit=true break end end
    if not validUnit then
-    say("Units: "..table.concat(require("winter.combat").units,", "))
+    local list=TT and TT.unitCatalogOrder or require("winter.combat").units
+    say("Units: "..table.concat(list,", "))
     return
    end
    local basePos=h:GetAbsOrigin()+h:GetForwardVector()*420
@@ -347,8 +355,47 @@ return function(s,team,A,G,R,H)
     if i==1 then h:MoveToTargetToAttack(u) end
    end
   elseif cmd=="clear" then
-   A.clear()
-   say("Cleared arena test units")
+   local TT=GameRules and GameRules.WinterTestTools
+   if TT then
+    local _,msg=TT:execute(id,"debug.clear_arena",{})
+    say(msg or "Cleared arena test units")
+   else
+    A.clear()
+    say("Cleared arena test units")
+   end
+  elseif cmd=="halfhp" then
+   local TT=GameRules and GameRules.WinterTestTools
+   if TT then local _,msg=TT:execute(id,"hero.half_hp",{}) say(msg) end
+  elseif cmd=="god" then
+   local TT=GameRules and GameRules.WinterTestTools
+   if TT then local _,msg=TT:execute(id,"rule.godmode",{enabled=arg~="" and arg or "toggle"}) say(msg) end
+  elseif cmd=="wtf" then
+   local TT=GameRules and GameRules.WinterTestTools
+   if TT then local _,msg=TT:execute(id,"rule.free_spells",{enabled=arg~="" and arg or "toggle"}) say(msg) end
+  elseif cmd=="ai" then
+   local TT=GameRules and GameRules.WinterTestTools
+   if TT then local _,msg=TT:execute(id,"rule.toggle_enemy_ai",{enabled=arg~="" and arg or "toggle"}) say(msg) end
+  elseif cmd=="timescale" then
+   local TT=GameRules and GameRules.WinterTestTools
+   if TT then local _,msg=TT:execute(id,"rule.timescale",{scale=tonumber(arg) or 1.0}) say(msg) end
+  elseif cmd=="encounter" or cmd=="boss" then
+   local TT=GameRules and GameRules.WinterTestTools
+   local eid=(arg~="" and arg) or (cmd=="encounter" and "mechanical" or "")
+   if TT then
+    local _,msg=TT:execute(id,cmd=="boss" and "boss.start" or "encounter.start",{encounterId=eid,bossId=eid})
+    say(msg)
+   end
+  elseif cmd=="dev" then
+   local TT=GameRules and GameRules.WinterTestTools
+   local actionId,param1=e.text:match("^%-wc%s+dev%s+([%w_%.]+)%s*([%w_%-%.]*)")
+   if not TT or not actionId then say("Usage: -wc dev <actionId> [arg]") return end
+   local p={}
+   if param1 and param1~="" then
+    local num=tonumber(param1)
+    if num then p.count=num p.pct=num p.level=num p.hearts=num p.scale=num else p.enabled=param1 p.state=param1 p.kind=param1 p.hero=param1 end
+   end
+   local _,msg=TT:execute(id,actionId,p)
+   say(msg)
   elseif cmd=="round" or cmd=="repeat" then
    n=cmd=="repeat" and s.round or n
    if not R.trials[n] then return end

@@ -193,6 +193,7 @@ end
 function BossPhase:getEligiblePatterns(id,world,t)
  local boss=self.bosses[id]
  if not boss or not boss.alive or not isAlive(boss.entity) then return {} end
+ if self.aiPaused or boss.aiPaused then return {} end
  if boss.activeAttack then return {} end
  if boss.entity.IsStunned and boss.entity:IsStunned() then return {} end
  if boss.entity.IsHexed and boss.entity:IsHexed() then return {} end

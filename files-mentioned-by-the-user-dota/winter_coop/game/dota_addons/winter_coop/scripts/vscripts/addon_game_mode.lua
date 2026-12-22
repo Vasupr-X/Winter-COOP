@@ -10,25 +10,27 @@ local s,team=R.new(),{}
 local participants,nextOrder,last=0,0,""
 local snow="particles/rain_fx/snow.vpcf"
 function Precache(ctx) require("winter.roster").precache(ctx) require("winter.third").precache(ctx) require("winter.second").precache(ctx) require("winter.pack_common").precache(ctx) H.precache(ctx)
- C.precache(ctx) require("winter.wardrobe").precache(ctx)
+ C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.mechanical").precache(ctx)
  PrecacheResource("particle",snow,ctx)
 end
 local function hud(t,left,alive)
  local trial=R.trials[s.round]
+ local encState=Encounters:getState()
+ local title=(encState and encState.active and encState.title) or (trial and trial.title) or ""
  local secs=math.max(0,math.ceil((s.untilTime or t)-t))
  local revive=0
  for _,at in pairs(s.waiting) do
   local dt=math.max(1,math.ceil(at-t))
   if revive==0 or dt<revive then revive=dt end
  end
- local key=table.concat({revive,s.ready or 0,s.phase,s.round,s.revision or 0,alive,secs,left},":")
+ local key=table.concat({revive,s.ready or 0,s.phase,s.round,s.revision or 0,alive,secs,left,title},":")
  if key==last and t<(s.sync or 0) then return end
  last=key s.sync=t+.25
  for id,m in pairs(G.mods) do G.sync(id,m) end
  for id in pairs(team) do
  local player=PlayerResource:GetPlayer(id)
  if player then CustomGameEventManager:Send_ServerToPlayer(player,"winter_state",{phase=s.phase,round=math.min(s.round,#R.trials),
-  title=trial and trial.title or "",lives=R.hearts(s,id),alive=alive,revive=s.waiting[id] and math.max(1,math.ceil(s.waiting[id]-t)) or 0,ready=s.ready or 0,count=participants,returning=s.returning and 1 or 0,seconds=secs,left=left}) end end
+  title=title,lives=R.hearts(s,id),alive=alive,revive=s.waiting[id] and math.max(1,math.ceil(s.waiting[id]-t)) or 0,ready=s.ready or 0,count=participants,returning=s.returning and 1 or 0,seconds=secs,left=left}) end end
 end
 local function register()
  for id=0,23 do
@@ -178,7 +180,14 @@ function Activate()
   if id>=0 and (team[id]==h or PlayerResource:GetSelectedHeroEntity(id)==h) then G.prepare(h) end
  end,nil)
  require("winter.roster").init(s)
- G.init(s,team) require("winter.dev")(s,team,A,G,R,H)
+ G.init(s,team)
+ local TestTools=require("winter.test_tools").init({runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters})
+ require("winter.encounters.mechanical").init(TestTools)
+ local ttOk,ttErr=pcall(require("winter.check_test_tools"))
+ if not ttOk then print("[WC] ERROR test tools self-test "..tostring(ttErr)) end
+ local mechOk,mechErr=pcall(require("winter.encounters.check_mechanical"))
+ if not mechOk then print("[WC] ERROR mechanical self-test "..tostring(mechErr)) end
+ require("winter.dev")(s,team,A,G,R,H)
  local ok,err=pcall(require("winter.check_gifts"))
  if not ok then print("[Winter] gift test failed "..tostring(err)) end
  local pass,why=pcall(function() require("winter.check_pack")() end)
