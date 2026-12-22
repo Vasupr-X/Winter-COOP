@@ -1,0 +1,1260 @@
+-- Boss 2.4.2: Treant Protector — Босс леса.
+-- Built on top of winter/encounters/* infrastructure without implementing AI Director
+-- and without inventing unapproved between-phases filler abilities (§2.4.2).
+local C=require("winter.bosses.treant_cfg")
+local Mods=require("winter.bosses.treant_modifiers")
+local Registry=require("winter.encounters.registry")
+
+local TreantBoss={}
+
+local function now()
+ if GameRules and GameRules.GetGameTime then return GameRules:GetGameTime() end
+ return 0
+end
+
+local function isValid(u)
+ return u~=nil and (type(u)~="userdata" or not u:IsNull())
+end
+
+local function isAlive(u)
+ if not isValid(u) then return false end
+ if u.IsAlive then return u:IsAlive() end
+ return u.alive~=false
+end
+
+local function getPos(u)
+ if not isValid(u) then return {x=0,y=0,z=0} end
+ if u.GetAbsOrigin then
+  local p=u:GetAbsOrigin()
+  return {x=p.x,y=p.y,z=p.z}
+ end
+ return u.pos or {x=0,y=0,z=0}
+end
+
+local function toVector(p)
+ if Vector then return Vector(p.x or 0,p.y or 0,p.z or 0) end
+ return {x=p.x or 0,y=p.y or 0,z=p.z or 0}
+end
+
+local function dist2D(a,b)
+ local dx=(a.x or 0)-(b.x or 0)
+ local dy=(a.y or 0)-(b.y or 0)
+ return math.sqrt(dx*dx+dy*dy)
+end
+
+local function flatDir(from,to)
+ local dx=(to.x or 0)-(from.x or 0)
+ local dy=(to.y or 0)-(from.y or 0)
+ local len=math.sqrt(dx*dx+dy*dy)
+ if len<1 then return {x=1,y=0,z=0} end
+ return {x=dx/len,y=dy/len,z=0}
+end
+
+local function groundPos(p,unit)
+ local v=toVector(p)
+ if GetGroundPosition then return GetGroundPosition(v,unit) end
+ return v
+end
+
+local function createParticle(path,pos,owner,radius)
+ if not ParticleManager or not path then return nil end
+ local id=ParticleManager:CreateParticle(path,owner and PATTACH_ABSORIGIN_FOLLOW or PATTACH_WORLDORIGIN,owner)
+ if not owner and pos then ParticleManager:SetParticleControl(id,0,toVector(pos)) end
+ if radius then ParticleManager:SetParticleControl(id,1,Vector(radius,radius,radius)) end
+ return id
+end
+
+local function popParticle(path,pos,owner,radius)
+ local id=createParticle(path,pos,owner,radius)
+ if id and ParticleManager then ParticleManager:ReleaseParticleIndex(id) end
+end
+
+local function cutParticle(id)
+ if id and ParticleManager then
+  pcall(function()
+   ParticleManager:DestroyParticle(id,false)
+   ParticleManager:ReleaseParticleIndex(id)
+  end)
+ end
+end
+
+local function playSound(soundName,unit,pos)
+ if not soundName then return end
+ if isValid(unit) and unit.EmitSound then
+  pcall(function() unit:EmitSound(soundName) end)
+ elseif EmitSoundOnLocationWithCaster and pos then
+  pcall(function() EmitSoundOnLocationWithCaster(toVector(pos),soundName,unit) end)
+ end
+end
+
+local function runTimer(ctx,delay,fn,finish)
+ local cancelled=false
+ local cancel=function() cancelled=true end
+ ctx.manager:trackTimer(cancel)
+ if not GameRules or not GameRules.GetGameModeEntity then return cancel end
+ GameRules:GetGameModeEntity():SetContextThink(DoUniqueString("wc_treant"),function()
+  if cancelled or ctx.cleaned then
+   if finish then pcall(finish,true) end
+   return nil
+  end
+  if GameRules:IsGamePaused() then return 0.03 end
+  local ok,nextDelay=pcall(fn)
+  if not ok then
+   print("[WC][Treant] timer error: "..tostring(nextDelay))
+   if finish then pcall(finish,true) end
+   return nil
+  end
+  if nextDelay then return nextDelay end
+  if finish then pcall(finish,false) end
+  return nil
+ end,delay)
+ return cancel
+end
+
+local function aliveHeroesFromWorld(world,team)
+ local out={}
+ if world and world.heroes then
+  for _,hs in ipairs(world.heroes) do
+   if hs.alive and isAlive(hs.entity) then
+    local invul=hs.status and hs.status.invulnerable
+    if not invul then
+     out[#out+1]={
+      entity=hs.entity,
+      playerId=hs.playerId or 0,
+      hp=hs.hp or (hs.entity.GetHealth and hs.entity:GetHealth() or 0),
+      maxHp=hs.maxHp or (hs.entity.GetMaxHealth and hs.entity:GetMaxHealth() or 1),
+      pos=hs.pos or getPos(hs.entity),
+     }
+    end
+   end
+  end
+ elseif team then
+  for id,h in pairs(team) do
+   if isAlive(h) and not (h.IsInvulnerable and h:IsInvulnerable()) then
+    out[#out+1]={
+     entity=h,
+     playerId=id,
+     hp=h.GetHealth and h:GetHealth() or (h.hp or 0),
+     maxHp=h.GetMaxHealth and h:GetMaxHealth() or (h.maxHp or 1),
+     pos=getPos(h),
+    }
+   end
+  end
+ end
+ return out
+end
+
+-- =========================================================================
+-- Pure / Testable Core Mechanics (exercised by check_treant.lua)
+-- =========================================================================
+
+-- Distance from point p to 2D line segment [a, b].
+function TreantBoss.pointToSegmentDist2D(p,a,b)
+ local px,py=(p.x or 0),(p.y or 0)
+ local ax,ay=(a.x or 0),(a.y or 0)
+ local bx,by=(b.x or 0),(b.y or 0)
+ local abx,aby=bx-ax,by-ay
+ local lenSq=abx*abx+aby*aby
+ if lenSq<1e-6 then
+  local dx,dy=px-ax,py-ay
+  return math.sqrt(dx*dx+dy*dy)
+ end
+ local t=((px-ax)*abx+(py-ay)*aby)/lenSq
+ if t<0 then t=0 elseif t>1 then t=1 end
+ local cx,cy=ax+abx*t,ay+aby*t
+ local dx,dy=px-cx,py-cy
+ return math.sqrt(dx*dx+dy*dy)
+end
+
+-- Deterministic arena forest layout with guaranteed center clearance, hero clearance, and spacing.
+function TreantBoss.generateForestLayout(center,heroPositions,cfg,canWalkFn)
+ local F=cfg or C.forest
+ local cx,cy,cz=(center.x or 0),(center.y or 0),(center.z or 0)
+ local positions={}
+ local minSpace=F.minTreeSpacing or 240
+ local centerClear=F.centerClearRadius or 360
+ local heroClear=F.heroClearRadius or 250
+
+ local function isFree(p)
+  if dist2D(p,{x=cx,y=cy,z=cz})<centerClear then return false end
+  for _,hp in ipairs(heroPositions or {}) do
+   if dist2D(p,hp)<heroClear then return false end
+  end
+  for _,ep in ipairs(positions) do
+   if dist2D(p,ep)<minSpace then return false end
+  end
+  if canWalkFn and not canWalkFn(p) then return false end
+  return true
+ end
+
+ for ringIdx,ring in ipairs(F.rings or {}) do
+  local count=ring.count or 8
+  local r=ring.radius or (520*ringIdx)
+  local off=ring.angleOffset or 0
+  for i=1,count do
+   local angle=off+(i-1)*(math.pi*2/count)
+   local p={x=cx+math.cos(angle)*r,y=cy+math.sin(angle)*r,z=cz}
+   if isFree(p) then
+    positions[#positions+1]=p
+   end
+  end
+ end
+ return positions
+end
+
+-- Returns alive trees (both ordinary and enchanted provide stealth canopy cover).
+local function collectAliveTrees(trees,ordinaryOnly)
+ local out={}
+ for _,tr in ipairs(trees or {}) do
+  if tr.alive and (not ordinaryOnly or not tr.enchanted) then
+   out[#out+1]=tr
+  end
+ end
+ return out
+end
+
+-- Checks if position pos is within treeCoverRadius of at least one alive tree.
+function TreantBoss.isUnderTreeCover(pos,trees,radius)
+ local r=radius or C.ambush.treeCoverRadius
+ for _,tr in ipairs(trees or {}) do
+  if tr.alive and dist2D(pos,tr.pos)<=r then
+   return true,tr
+  end
+ end
+ return false,nil
+end
+
+-- BFS stealth path over alive trees: Treant can move from startPos to ambush strike range of targetPos
+-- without ever leaving treeCoverRadius (adjacent trees are connected when dist <= chainStepRadius).
+-- Returns { treeIds = {...}, waypoints = {...} } or nil if no stealth route exists.
+function TreantBoss.findStealthPath(startPos,targetPos,trees,cfg)
+ local A=cfg or C.ambush
+ local coverR=A.treeCoverRadius or 285
+ local entryR=A.entryGraceRadius or coverR
+ local stepR=A.chainStepRadius or (coverR*2)
+ local strikeReach=coverR+(A.strikeRange or 210)
+ local alive=collectAliveTrees(trees,false)
+ if #alive==0 then return nil end
+
+ -- Quick check: already under cover AND target is directly within stealth strike reach
+ if dist2D(startPos,targetPos)<=A.strikeRange and TreantBoss.isUnderTreeCover(startPos,alive,entryR) then
+  return {treeIds={},waypoints={}}
+ end
+
+ local queue={}
+ local visited={}
+ local parent={}
+ local head=1
+
+ for i,tr in ipairs(alive) do
+  if dist2D(startPos,tr.pos)<=entryR then
+   visited[i]=true
+   parent[i]=0
+   queue[#queue+1]=i
+  end
+ end
+ if #queue==0 then return nil end
+
+ local goalIdx=nil
+ while head<=#queue do
+  local cur=queue[head]
+  head=head+1
+  local curTree=alive[cur]
+  if dist2D(curTree.pos,targetPos)<=strikeReach then
+   goalIdx=cur
+   break
+  end
+  for nxt,other in ipairs(alive) do
+   if not visited[nxt] and dist2D(curTree.pos,other.pos)<=stepR then
+    visited[nxt]=true
+    parent[nxt]=cur
+    queue[#queue+1]=nxt
+   end
+  end
+ end
+
+ if not goalIdx then return nil end
+ local rev={}
+ local cur=goalIdx
+ while cur and cur>0 do
+  rev[#rev+1]=alive[cur]
+  cur=parent[cur]
+ end
+ local treeIds,waypoints={},{}
+ for i=#rev,1,-1 do
+  treeIds[#treeIds+1]=rev[i].id
+  waypoints[#waypoints+1]=rev[i].pos
+ end
+ return {treeIds=treeIds,waypoints=waypoints}
+end
+
+-- Select ambush target strictly by lowest ABSOLUTE current HP (not HP%).
+-- Example (§2.4.2): 1300/1300 has higher priority than 1400/2800.
+-- Skips heroes unreachable in stealth; returns nil if NO hero is stealth-reachable.
+function TreantBoss.selectAmbushTarget(bossPos,heroes,trees,cfg,hint)
+ local A=cfg or C.ambush
+ local candidates={}
+ for _,h in ipairs(heroes or {}) do
+  local hp=h.hp or (h.entity and h.entity.GetHealth and h.entity:GetHealth() or 0)
+  local pos=h.pos or (h.entity and getPos(h.entity))
+  local alive=(h.alive~=false) and (not h.entity or isAlive(h.entity))
+  if alive and pos and hp>0 then
+   candidates[#candidates+1]={
+    hero=h,
+    entity=h.entity or h,
+    hp=hp,
+    pos=pos,
+    dist=dist2D(bossPos,pos),
+    playerId=h.playerId or 0,
+   }
+  end
+ end
+ if #candidates==0 then return nil end
+
+ -- Sort by absolute current HP ascending, then distance, then playerId for determinism
+ table.sort(candidates,function(a,b)
+  if a.hp~=b.hp then return a.hp<b.hp end
+  if math.abs(a.dist-b.dist)>1 then return a.dist<b.dist end
+  return a.playerId<b.playerId
+ end)
+
+ -- Note: even if external controller passes a hint, immutable §2.4.2 rule enforces lowest absolute HP first.
+ -- Hint may only break ties among equal-HP reachable heroes.
+ if hint and hint.target then
+  local minHp=candidates[1].hp
+  for i=2,#candidates do
+   if candidates[i].hp==minHp and (candidates[i].entity==hint.target or candidates[i].hero==hint.target) then
+    local picked=table.remove(candidates,i)
+    table.insert(candidates,1,picked)
+    break
+   end
+  end
+ end
+
+ for _,cand in ipairs(candidates) do
+  local path=TreantBoss.findStealthPath(bossPos,cand.pos,trees,A)
+  if path then
+   return {
+    hero=cand.hero,
+    entity=cand.entity,
+    hp=cand.hp,
+    pos=cand.pos,
+    path=path,
+   }
+  end
+ end
+ return nil
+end
+
+-- Choose up to `count` (3) alive non-enchanted ordinary trees with good spatial spread across the arena.
+function TreantBoss.selectEnchantedTrees(trees,count,cfg)
+ local E=cfg or C.enchanted
+ local want=count or E.treeCount or 3
+ local pool=collectAliveTrees(trees,true)
+ if #pool==0 then return {} end
+ if #pool<=want then return pool end
+
+ -- Deterministic farthest-point greedy selection so enchanted trees are spread out and readable
+ local picked={pool[1]}
+ local used={[1]=true}
+ while #picked<want do
+  local bestIdx,bestMinDist=nil,-1
+  for i=1,#pool do
+   if not used[i] then
+    local minD=math.huge
+    for _,p in ipairs(picked) do
+     local d=dist2D(pool[i].pos,p.pos)
+     if d<minD then minD=d end
+    end
+    if minD>bestMinDist then
+     bestMinDist=minD
+     bestIdx=i
+    end
+   end
+  end
+  if not bestIdx then break end
+  used[bestIdx]=true
+  picked[#picked+1]=pool[bestIdx]
+ end
+ return picked
+end
+
+-- Pure additive non-depleting Living Armor block formula (§2.4.2).
+function TreantBoss.computeLivingArmorBlock(activeEnchantedCount,cfg)
+ local E=cfg or C.enchanted
+ local n=math.max(0,math.floor(activeEnchantedCount or 0))
+ return n*(E.blockPerTree or 95)
+end
+
+-- Count currently alive enchanted trees in ctx.
+function TreantBoss.countActiveEnchantedTrees(ctx)
+ local n=0
+ for _,et in pairs(ctx.enchantedTrees or {}) do
+  if et.alive then n=n+1 end
+ end
+ return n
+end
+
+-- Sync Treant's reinforced Living Armor modifier stack count with live enchanted trees.
+-- Immediately removes the modifier when 0 enchanted trees remain.
+function TreantBoss.syncLivingArmor(ctx)
+ local boss=ctx.boss
+ local count=TreantBoss.countActiveEnchantedTrees(ctx)
+ ctx.livingArmorStacks=count
+ ctx.livingArmorBlock=TreantBoss.computeLivingArmorBlock(count,C.enchanted)
+ if isValid(boss) and isAlive(boss) then
+  if count>0 then
+   local mod=boss.FindModifierByName and boss:FindModifierByName("modifier_wc_treant_living_armor")
+   if not mod and boss.AddNewModifier then
+    mod=boss:AddNewModifier(boss,nil,"modifier_wc_treant_living_armor",{})
+   end
+   if mod and mod.SetStackCount then
+    mod:SetStackCount(count)
+   end
+  else
+   if boss.RemoveModifierByName then
+    boss:RemoveModifierByName("modifier_wc_treant_living_armor")
+   end
+  end
+ end
+ if ctx.manager and ctx.manager.events then
+  ctx.manager.events:emit("treant_living_armor_updated",{
+   bossId=C.boss.id,
+   activeTrees=count,
+   block=ctx.livingArmorBlock,
+  })
+ end
+ return ctx.livingArmorBlock
+end
+
+-- Atomic, idempotent destruction of one ordinary forest tree -> spawns 1 hostile Ent.
+-- Guarantees removal + ent spawn happen once (no duplicates from DoT ticks or double events).
+function TreantBoss.destroyOrdinaryTree(ctx,treeOrId,cause,attacker)
+ local tr=type(treeOrId)=="string" and (ctx.treeById and ctx.treeById[treeOrId]) or treeOrId
+ if not tr or not tr.alive or tr.enchanted or tr.entSpawned then
+  return false,nil
+ end
+ -- Mark atomically BEFORE any engine calls or event emissions
+ tr.alive=false
+ tr.entSpawned=true
+
+ if isValid(tr.entity) and UTIL_Remove then
+  pcall(UTIL_Remove,tr.entity)
+ end
+ tr.entity=nil
+
+ local ent=nil
+ if ctx.manager then
+  local pos=groundPos(tr.pos,nil)
+  ent=ctx.manager:spawnUnit("treant_ent",pos,{
+   category="ordinary",
+   role="ent",
+   tags={"boss_treant","ent"},
+   limits={perKindCap={treant_ent=C.encounter.maxEnts}},
+   mockSpawner=ctx.mockEntSpawner,
+  })
+  if ent then
+   popParticle(C.assets.particles.entSpawn,pos,nil,140)
+   playSound(C.assets.sounds.treeBreak,ent,pos)
+  end
+  if ctx.manager.events then
+   ctx.manager.events:emit("tree_destroyed",{
+    id=tr.id,
+    kind="ordinary_tree",
+    pos=tr.pos,
+    cause=cause or "cut",
+    source=attacker,
+    entSpawned=ent~=nil,
+   })
+  end
+ end
+ return true,ent
+end
+
+-- Rate-limited incidental destruction of a nearby ordinary tree on damaging hero ability (§2.4.2).
+-- rollFn optional for deterministic testing (returns [0, 1)).
+function TreantBoss.tryAbilityTreeBreak(ctx,impactPos,casterKey,abilityName,damage,nowTime,rollFn)
+ local F=C.forest
+ if not F.abilityBreakEnabled or not impactPos or not abilityName or abilityName=="" then
+  return false,nil
+ end
+ if (damage or 0)<(F.abilityBreakMinDamage or 0) then
+  return false,nil
+ end
+ local t=nowTime or now()
+ ctx.abilityBreakGate=ctx.abilityBreakGate or {}
+ local key=tostring(casterKey or "unknown")..":"..tostring(abilityName)
+ local nextAllowed=ctx.abilityBreakGate[key] or 0
+ if t<nextAllowed then
+  return false,nil
+ end
+
+ -- Find nearest alive non-enchanted ordinary tree within abilityBreakRadius
+ local bestTree,bestDist=nil,(F.abilityBreakRadius or 260)
+ for _,tr in ipairs(ctx.forestTrees or {}) do
+  if tr.alive and not tr.enchanted and not tr.entSpawned then
+   local d=dist2D(impactPos,tr.pos)
+   if d<=bestDist then
+    bestDist=d
+    bestTree=tr
+   end
+  end
+ end
+ if not bestTree then return false,nil end
+
+ -- Apply throttle regardless of roll so rapid DoT ticks cannot brute-force the chance
+ ctx.abilityBreakGate[key]=t+(F.abilityBreakCooldown or 1.25)
+ local roll=rollFn and rollFn() or math.random()
+ if roll>(F.abilityBreakChance or 0.35) then
+  return false,nil
+ end
+
+ local ok,ent=TreantBoss.destroyOrdinaryTree(ctx,bestTree,"ability_damage",casterKey)
+ return ok,bestTree,ent
+end
+
+-- Apply 1 segment hit to an Enchanted Tree; destroys object and recalculates Living Armor on 0 segments.
+-- Never creates a replacement enchanted tree (§2.4.2).
+function TreantBoss.onEnchantedTreeHit(ctx,objId,attacker)
+ local et=ctx.enchantedTrees and ctx.enchantedTrees[objId]
+ if not et or not et.alive then return false end
+ local destroyed=ctx.manager:damageObject(objId,1,attacker,true)
+ local obj=ctx.manager.objects:getObject(objId)
+ if not destroyed and obj and isValid(et.entity) and et.entity.SetHealth then
+  local rem=math.max(1,obj.segments or 1)
+  pcall(function() et.entity:SetHealth(rem) end)
+ end
+ return destroyed
+end
+
+-- =========================================================================
+-- Runtime Helpers: Forest, Ambush Phase, Enchanted Trees + Vines
+-- =========================================================================
+
+local function removeTempTreeSilent(tr)
+ if isValid(tr.entity) and UTIL_Remove then
+  pcall(UTIL_Remove,tr.entity)
+ end
+ tr.entity=nil
+end
+
+local function spawnArenaForest(ctx,world)
+ ctx.forestTrees={}
+ ctx.treeById={}
+ local center=(ctx.manager.arena and ctx.manager.arena.center) or {x=0,y=0,z=0}
+ local heroPositions={}
+ for _,h in ipairs(aliveHeroesFromWorld(world,ctx.manager.team)) do
+  heroPositions[#heroPositions+1]=h.pos
+ end
+
+ local canWalkFn=nil
+ if GridNav and GridNav.IsTraversable then
+  canWalkFn=function(p)
+   local gp=groundPos(p,nil)
+   return GridNav:IsTraversable(gp) and not GridNav:IsBlocked(gp)
+  end
+ end
+
+ local positions=TreantBoss.generateForestLayout(center,heroPositions,C.forest,canWalkFn)
+ for i,p in ipairs(positions) do
+  local gp=groundPos(p,nil)
+  local ent=nil
+  if CreateTempTreeWithModel then
+   local ok,res=pcall(CreateTempTreeWithModel,gp,C.forest.treeDuration,C.assets.models.ordinaryTree)
+   if ok then ent=res end
+  end
+  if not ent and CreateTempTree then
+   local ok,res=pcall(CreateTempTree,gp,C.forest.treeDuration)
+   if ok then ent=res end
+  end
+  local id="treant_tree_"..i
+  local rec={
+   id=id,
+   entity=ent,
+   pos={x=gp.x or p.x,y=gp.y or p.y,z=gp.z or p.z or 0},
+   alive=true,
+   enchanted=false,
+   entSpawned=false,
+  }
+  ctx.forestTrees[#ctx.forestTrees+1]=rec
+  ctx.treeById[id]=rec
+ end
+
+ if ctx.manager and ctx.manager.events then
+  ctx.manager.events:emit("treant_forest_spawned",{count=#ctx.forestTrees})
+ end
+end
+
+local function syncCutOrdinaryTrees(ctx)
+ for _,tr in ipairs(ctx.forestTrees or {}) do
+  if tr.alive and not tr.enchanted and not tr.entSpawned then
+   if tr.entity~=nil then
+    local gone=not isValid(tr.entity)
+    if not gone and tr.entity.IsStanding and not tr.entity:IsStanding() then
+     gone=true
+    end
+    if gone then
+     TreantBoss.destroyOrdinaryTree(ctx,tr,"cut_detected",nil)
+    end
+   end
+  end
+ end
+end
+
+local function endAmbush(ctx,reason)
+ local boss=ctx.boss
+ if ctx.ambushCancel then
+  pcall(ctx.ambushCancel)
+  ctx.ambushCancel=nil
+ end
+ ctx.ambushState=nil
+ if isValid(boss) then
+  boss.wcBusy=false
+  if boss.RemoveModifierByName then
+   boss:RemoveModifierByName("modifier_wc_treant_guise")
+  end
+ end
+ if ctx.manager and ctx.manager.bosses then
+  local b=ctx.manager.bosses:getBoss(C.boss.id)
+  if b and b.phase=="ambush" then
+   ctx.manager.bosses:setPhase(C.boss.id,"prowl",reason or "ambush_ended")
+  end
+  if b and b.activeAttack and b.activeAttack.id=="ambush" then
+   ctx.manager.bosses:finishAttack(C.boss.id,"ambush")
+  end
+  if reason=="ambush_strike" and C.ambush.recoveryDuration>0 then
+   ctx.manager.bosses:setWindow(C.boss.id,{kind="recovery",duration=C.ambush.recoveryDuration})
+  end
+ end
+end
+
+local function executeAmbush(ctx,bossState,hint,world)
+ local boss=ctx.boss
+ if not isAlive(boss) then
+  ctx.manager.bosses:finishAttack(C.boss.id,"ambush")
+  return
+ end
+ local heroes=aliveHeroesFromWorld(world,ctx.manager.team)
+ local plan=TreantBoss.selectAmbushTarget(getPos(boss),heroes,ctx.forestTrees,C.ambush,hint)
+ if not plan then
+  ctx.manager.events:emit("treant_ambush_aborted",{reason="no_reachable_target"})
+  ctx.manager.bosses:finishAttack(C.boss.id,"ambush")
+  return
+ end
+
+ ctx.manager.bosses:setPhase(C.boss.id,"ambush","ambush_started")
+ boss.wcBusy=true
+ if boss.AddNewModifier then
+  boss:AddNewModifier(boss,nil,"modifier_wc_treant_guise",{duration=C.ambush.maxStalkDuration+0.5})
+ end
+ popParticle(C.assets.particles.guiseCast,getPos(boss),boss,220)
+ playSound(C.assets.sounds.guise,boss,getPos(boss))
+
+ local startedAt=now()
+ local state={
+  target=plan.entity,
+  waypoints=plan.path.waypoints or {},
+  wpIndex=1,
+  startedAt=startedAt,
+ }
+ ctx.ambushState=state
+
+ ctx.manager.events:emit("treant_ambush_started",{
+  target=plan.entity,
+  targetHp=plan.hp,
+  waypointCount=#state.waypoints,
+ })
+
+ ctx.ambushCancel=runTimer(ctx,C.ambush.thinkInterval,function()
+  if ctx.cleaned or not isAlive(boss) then
+   endAmbush(ctx,"boss_dead")
+   return nil
+  end
+  if boss.IsStunned and boss:IsStunned() or (boss.IsHexed and boss:IsHexed()) then
+   ctx.manager.events:emit("treant_ambush_aborted",{reason="interrupted"})
+   endAmbush(ctx,"interrupted")
+   return nil
+  end
+  if now()-state.startedAt>=C.ambush.maxStalkDuration then
+   ctx.manager.events:emit("treant_ambush_aborted",{reason="timeout"})
+   endAmbush(ctx,"timeout")
+   return nil
+  end
+
+  local bPos=getPos(boss)
+  -- Verify Treant is still under live tree cover; cutting trees around him exposes him!
+  if not TreantBoss.isUnderTreeCover(bPos,ctx.forestTrees,C.ambush.entryGraceRadius) then
+   ctx.manager.events:emit("treant_ambush_aborted",{reason="exposed_by_tree_cut"})
+   endAmbush(ctx,"exposed_by_tree_cut")
+   return nil
+  end
+
+  -- Revalidate stealth reachability (adapts if trees were cut or hero moved away)
+  local freshSnap=ctx.manager:getWorldSnapshot(false)
+  local liveHeroes=aliveHeroesFromWorld(freshSnap,ctx.manager.team)
+  local nextPlan=TreantBoss.selectAmbushTarget(bPos,liveHeroes,ctx.forestTrees,C.ambush,nil)
+  if not nextPlan then
+   ctx.manager.events:emit("treant_ambush_aborted",{reason="route_broken"})
+   endAmbush(ctx,"route_broken")
+   return nil
+  end
+  state.target=nextPlan.entity
+  state.waypoints=nextPlan.path.waypoints or {}
+  state.wpIndex=1
+
+  local tPos=getPos(state.target)
+  local dTarget=dist2D(bPos,tPos)
+  if dTarget<=C.ambush.strikeRange then
+   -- Strike from stealth -> root target + reveal Treant!
+   if boss.StartGesture then pcall(function() boss:StartGesture(ACT_DOTA_ATTACK) end) end
+   playSound(C.assets.sounds.ambushStrike,boss,tPos)
+   popParticle(C.assets.particles.ambushRoot,tPos,state.target,180)
+   if ApplyDamage then
+    ApplyDamage({
+     victim=state.target,
+     attacker=boss,
+     damage=C.ambush.strikeDamage,
+     damage_type=DAMAGE_TYPE_MAGICAL,
+    })
+   end
+   if isAlive(state.target) and state.target.AddNewModifier then
+    state.target:AddNewModifier(boss,nil,"modifier_wc_treant_ambush_root",{duration=C.ambush.rootDuration})
+   end
+   ctx.manager.events:emit("treant_ambush_strike",{
+    target=state.target,
+    damage=C.ambush.strikeDamage,
+    rootDuration=C.ambush.rootDuration,
+   })
+   endAmbush(ctx,"ambush_strike")
+   return nil
+  end
+
+  -- Advance physically along tree-cover waypoints toward the target (no teleport!)
+  local moveDest=tPos
+  if #state.waypoints>0 then
+   local wp=state.waypoints[state.wpIndex]
+   while wp and dist2D(bPos,wp)<120 and state.wpIndex<#state.waypoints do
+    state.wpIndex=state.wpIndex+1
+    wp=state.waypoints[state.wpIndex]
+   end
+   if wp and dist2D(bPos,wp)>=120 then
+    moveDest=wp
+   end
+  end
+  if boss.MoveToPosition then
+   boss:MoveToPosition(groundPos(moveDest,boss))
+  end
+  return C.ambush.thinkInterval
+ end,function(wasCancelled)
+  if wasCancelled and isValid(boss) then
+   boss.wcBusy=false
+   if boss.RemoveModifierByName then boss:RemoveModifierByName("modifier_wc_treant_guise") end
+  end
+ end)
+end
+
+-- Spawn a Nature's Grasp vine line from an alive Enchanted Tree toward a hero.
+local function launchVineFromTree(ctx,et,world)
+ if ctx.cleaned or not et.alive or not isAlive(ctx.boss) then return end
+ local heroes=aliveHeroesFromWorld(world,ctx.manager.team)
+ if #heroes==0 then return end
+
+ -- Cycle targets deterministically across enchanted trees so all players feel pressure
+ et.vineShot=(et.vineShot or 0)+1
+ table.sort(heroes,function(a,b) return dist2D(et.pos,a.pos)<dist2D(et.pos,b.pos) end)
+ local chosen=heroes[1+((et.vineShot-1)%#heroes)]
+ local dir=flatDir(et.pos,chosen.pos)
+ local startPos=groundPos({x=et.pos.x+dir.x*60,y=et.pos.y+dir.y*60,z=et.pos.z},nil)
+ local endPos=groundPos({
+  x=et.pos.x+dir.x*(C.enchanted.vineLength+60),
+  y=et.pos.y+dir.y*(C.enchanted.vineLength+60),
+  z=et.pos.z,
+ },nil)
+
+ local t0=now()
+ local activeAt=t0+C.enchanted.vineTelegraph
+ local expiresAt=activeAt+C.enchanted.vineDuration
+
+ local particles={}
+ -- Telegraph + vine segment markers along the line
+ local steps=math.max(3,math.floor(C.enchanted.vineLength/180))
+ for s=0,steps do
+  local f=s/steps
+  local sp=groundPos({
+   x=startPos.x+(endPos.x-startPos.x)*f,
+   y=startPos.y+(endPos.y-startPos.y)*f,
+   z=startPos.z,
+  },nil)
+  local fx=createParticle(C.assets.particles.telegraphRing,sp,nil,C.enchanted.vineWidth*0.65)
+  if fx then particles[#particles+1]=fx end
+ end
+ playSound(C.assets.sounds.vineCast,et.entity,et.pos)
+
+ local vineId="treant_vine_"..tostring(ctx.vineSeq)
+ ctx.vineSeq=ctx.vineSeq+1
+ local hz=ctx.manager:registerHazard({
+  id=vineId,
+  kind="natures_grasp_vine",
+  shape="line",
+  pos={x=startPos.x,y=startPos.y,z=startPos.z},
+  endPos={x=endPos.x,y=endPos.y,z=endPos.z},
+  width=C.enchanted.vineWidth,
+  radius=C.enchanted.vineWidth*0.5,
+  owner=ctx.boss,
+  createdAt=t0,
+  expiresAt=expiresAt,
+  dps=C.enchanted.vineDps,
+  severity=2,
+  telegraph=true,
+  tags={"boss_treant","natures_grasp"},
+  particles=particles,
+  meta={treeId=et.id},
+ })
+
+ local vineFx={}
+ local activated=false
+ local halfW=C.enchanted.vineWidth*0.5
+ local tickDmg=C.enchanted.vineDps*C.enchanted.vineTickInterval
+
+ runTimer(ctx,C.enchanted.vineTelegraph,function()
+  if ctx.cleaned or not isAlive(ctx.boss) then return nil end
+  local cur=now()
+  if cur>=expiresAt then return nil end
+  if not activated then
+   activated=true
+   if hz then
+    ctx.manager.objects:updateHazard(vineId,{telegraph=false})
+   end
+   for s=0,steps do
+    local f=s/steps
+    local sp=groundPos({
+     x=startPos.x+(endPos.x-startPos.x)*f,
+     y=startPos.y+(endPos.y-startPos.y)*f,
+     z=startPos.z,
+    },nil)
+    local fx=createParticle(C.assets.particles.vineLine,sp,nil,C.enchanted.vineWidth*0.5)
+    if fx then
+     if hz and hz.particles then
+      hz.particles[#hz.particles+1]=fx
+     else
+      vineFx[#vineFx+1]=fx
+      ctx.manager:trackParticle(fx)
+     end
+    end
+   end
+  end
+
+  local live=aliveHeroesFromWorld(ctx.manager:getWorldSnapshot(false),ctx.manager.team)
+  for _,h in ipairs(live) do
+   if TreantBoss.pointToSegmentDist2D(h.pos,startPos,endPos)<=halfW then
+    if ApplyDamage then
+     ApplyDamage({
+      victim=h.entity,
+      attacker=ctx.boss,
+      damage=tickDmg,
+      damage_type=DAMAGE_TYPE_MAGICAL,
+     })
+    end
+    if isAlive(h.entity) and h.entity.AddNewModifier then
+     h.entity:AddNewModifier(ctx.boss,nil,"modifier_wc_treant_vine_slow",{duration=C.enchanted.vineTickInterval+0.2})
+    end
+   end
+  end
+  return C.enchanted.vineTickInterval
+ end,function()
+  for i=1,#vineFx do cutParticle(vineFx[i]) end
+  vineFx={}
+  if hz and ctx.manager and ctx.manager.objects then
+   ctx.manager:removeHazard(vineId,"vine_ended")
+  end
+ end)
+end
+
+local function endEnchantedPhase(ctx,reason)
+ if ctx.enchantedTimerCancel then
+  pcall(ctx.enchantedTimerCancel)
+  ctx.enchantedTimerCancel=nil
+ end
+ -- Destroy any remaining enchanted trees cleanly (if ending by timeout / boss death / abort)
+ local ids={}
+ for id,et in pairs(ctx.enchantedTrees or {}) do
+  if et.alive then ids[#ids+1]=id end
+ end
+ for i=1,#ids do
+  local et=ctx.enchantedTrees[ids[i]]
+  if et then
+   et.suppressEnt=true
+   ctx.manager:destroyObject(ids[i],reason or "phase_ended",nil)
+  end
+ end
+ ctx.enchantedTrees={}
+ TreantBoss.syncLivingArmor(ctx)
+
+ if ctx.manager and ctx.manager.bosses then
+  local b=ctx.manager.bosses:getBoss(C.boss.id)
+  if b and b.phase=="enchanted_grove" then
+   ctx.manager.bosses:setPhase(C.boss.id,"prowl",reason or "enchanted_phase_ended")
+  end
+  -- Full cooldown starts when the enchanted phase ends (never instant replacement!)
+  ctx.manager.bosses:setPatternCooldown(C.boss.id,"enchant_trees",C.enchanted.cooldown)
+ end
+end
+
+local function executeEnchantTrees(ctx,bossState,hint,world)
+ local boss=ctx.boss
+ if not isAlive(boss) then
+  ctx.manager.bosses:finishAttack(C.boss.id,"enchant_trees")
+  return
+ end
+ local chosen=TreantBoss.selectEnchantedTrees(ctx.forestTrees,C.enchanted.treeCount,C.enchanted)
+ if #chosen==0 then
+  ctx.manager.events:emit("treant_enchant_skipped",{reason="no_ordinary_trees"})
+  ctx.manager.bosses:finishAttack(C.boss.id,"enchant_trees")
+  return
+ end
+
+ ctx.manager.bosses:setPhase(C.boss.id,"enchanted_grove","enchant_trees_started")
+ ctx.enchantedTrees={}
+ playSound(C.assets.sounds.enchantCast,boss,getPos(boss))
+ popParticle(C.assets.particles.enchantAura,getPos(boss),boss,360)
+
+ for idx,tr in ipairs(chosen) do
+  -- Convert ordinary tree to enchanted tree WITHOUT triggering ordinary-tree Ent spawn
+  tr.enchanted=true
+  removeTempTreeSilent(tr)
+
+  local pos=groundPos(tr.pos,nil)
+  local unit=nil
+  if CreateUnitByName then
+   unit=CreateUnitByName("npc_winter_enchanted_tree",pos,false,nil,nil,DOTA_TEAM_BADGUYS)
+  end
+  local objId="treant_enchanted_"..tostring(ctx.enchantSeq)
+  ctx.enchantSeq=ctx.enchantSeq+1
+
+  local particles={}
+  local auraFx=createParticle(C.assets.particles.enchantAura,pos,unit,155)
+  if auraFx then particles[#particles+1]=auraFx end
+  local tetherFx=createParticle(C.assets.particles.tether,pos,nil,nil)
+  if tetherFx and ParticleManager then
+   ParticleManager:SetParticleControl(tetherFx,0,toVector(pos))
+   ParticleManager:SetParticleControl(tetherFx,1,toVector(getPos(boss)))
+   particles[#particles+1]=tetherFx
+  end
+
+  local et={
+   id=objId,
+   treeRec=tr,
+   entity=unit,
+   pos={x=pos.x or tr.pos.x,y=pos.y or tr.pos.y,z=pos.z or tr.pos.z or 0},
+   alive=true,
+   tetherFx=tetherFx,
+   vineShot=idx-1,
+   suppressEnt=false,
+  }
+  ctx.enchantedTrees[objId]=et
+
+  if isValid(unit) then
+   if unit.SetBaseMaxHealth then unit:SetBaseMaxHealth(C.enchanted.hitSegments) end
+   if unit.SetMaxHealth then unit:SetMaxHealth(C.enchanted.hitSegments) end
+   if unit.SetHealth then unit:SetHealth(C.enchanted.hitSegments) end
+   unit.wcOnSegmentHit=function(attacker)
+    TreantBoss.onEnchantedTreeHit(ctx,objId,attacker)
+   end
+   if unit.AddNewModifier then
+    unit:AddNewModifier(boss,nil,"modifier_wc_treant_enchanted_tree",{})
+   end
+  end
+
+  ctx.manager:registerObject({
+   id=objId,
+   kind="enchanted_tree",
+   tag="tree",
+   entity=unit,
+   pos=et.pos,
+   radius=120,
+   segments=C.enchanted.hitSegments,
+   maxSegments=C.enchanted.hitSegments,
+   targetable=true,
+   destructible=true,
+   state="enchanted",
+   owner=boss,
+   particles=particles,
+   cleanupEntity=true,
+   meta={treeId=tr.id,slot=idx},
+   onDestroy=function(obj,reason,killer)
+    et.alive=false
+    tr.alive=false
+    tr.enchanted=false
+    playSound(C.assets.sounds.enchantDestroy,nil,et.pos)
+    TreantBoss.syncLivingArmor(ctx)
+    if C.enchanted.spawnRegularEntOnDestroy and not et.suppressEnt and reason=="destroyed" and not ctx.cleaned then
+     ctx.manager:spawnUnit("treant_ent",groundPos(et.pos,nil),{
+      category="ordinary",
+      role="ent",
+      tags={"boss_treant","ent"},
+      limits={perKindCap={treant_ent=C.encounter.maxEnts}},
+      mockSpawner=ctx.mockEntSpawner,
+     })
+    end
+    if not ctx.cleaned and TreantBoss.countActiveEnchantedTrees(ctx)==0 then
+     endEnchantedPhase(ctx,"all_enchanted_trees_destroyed")
+    end
+   end,
+  })
+ end
+
+ TreantBoss.syncLivingArmor(ctx)
+ ctx.manager.events:emit("treant_enchanted_trees_created",{
+  count=TreantBoss.countActiveEnchantedTrees(ctx),
+  block=ctx.livingArmorBlock,
+ })
+
+ local phaseEndAt=now()+C.enchanted.phaseMaxDuration
+ local nextVineAt=now()+C.enchanted.vineInterval
+
+ ctx.enchantedTimerCancel=runTimer(ctx,0.25,function()
+  if ctx.cleaned or not isAlive(boss) then
+   endEnchantedPhase(ctx,"boss_dead")
+   return nil
+  end
+  if TreantBoss.countActiveEnchantedTrees(ctx)==0 then
+   endEnchantedPhase(ctx,"all_enchanted_trees_destroyed")
+   return nil
+  end
+  local cur=now()
+  if cur>=phaseEndAt then
+   endEnchantedPhase(ctx,"phase_timeout")
+   return nil
+  end
+  -- Update tether endpoint to follow Treant
+  local bPos=toVector(getPos(boss))
+  for _,et in pairs(ctx.enchantedTrees) do
+   if et.alive and et.tetherFx and ParticleManager then
+    ParticleManager:SetParticleControl(et.tetherFx,1,bPos)
+   end
+  end
+  -- Fire Nature's Grasp vine every 2.0 seconds from each alive Enchanted Tree (§2.4.2)
+  if cur>=nextVineAt then
+   nextVineAt=cur+C.enchanted.vineInterval
+   local snap=ctx.manager:getWorldSnapshot(false)
+   for _,et in pairs(ctx.enchantedTrees) do
+    if et.alive then
+     launchVineFromTree(ctx,et,snap)
+    end
+   end
+  end
+  return 0.25
+ end)
+end
+
+-- =========================================================================
+-- Encounter Definition & Registration
+-- =========================================================================
+
+function TreantBoss.buildDefinition()
+ return {
+  id=C.encounter.id,
+  title=C.encounter.title,
+  kind="boss",
+  duration=C.encounter.duration,
+  limits={
+   maxTotalEnemies=C.encounter.maxTotalEnemies,
+   perKindCap={treant_ent=C.encounter.maxEnts},
+  },
+  onStart=function(manager,state)
+   local ctx={
+    manager=manager,
+    state=state,
+    cleaned=false,
+    boss=nil,
+    forestTrees={},
+    treeById={},
+    enchantedTrees={},
+    abilityBreakGate={},
+    enchantSeq=1,
+    vineSeq=1,
+    livingArmorStacks=0,
+    livingArmorBlock=0,
+    eventTokens={},
+    gameEventListeners={},
+   }
+   state.treantCtx=ctx
+
+   local center=(manager.arena and manager.arena.center) or {x=0,y=0,z=0}
+   local spawnPos=groundPos({x=(center.x or 0),y=(center.y or 0)+C.boss.spawnDist,z=(center.z or 0)},nil)
+
+   local boss=manager:spawnUnit(C.boss.kind,spawnPos,{
+    boss=true,
+    category="boss",
+    role="boss_treant",
+    bypassLimits=true,
+    tags={"boss","treant"},
+   })
+   ctx.boss=boss
+
+   -- Spawn temporary arena forest (ordinary cuttable trees)
+   spawnArenaForest(ctx,manager:getWorldSnapshot(true))
+
+   -- Listen to standard Dota tree_cut events (Quelling Blade, Tango, Batrider, Force Staff, etc.)
+   if ListenToGameEvent then
+    local lid=ListenToGameEvent("tree_cut",function(e)
+     if ctx.cleaned then return end
+     local cutPos={x=e.tree_x or 0,y=e.tree_y or 0,z=0}
+     local best,bestD=nil,C.forest.treeCutMatchRadius
+     for _,tr in ipairs(ctx.forestTrees) do
+      if tr.alive and not tr.enchanted and not tr.entSpawned then
+       local d=dist2D(cutPos,tr.pos)
+       if d<=bestD then bestD=d best=tr end
+      end
+     end
+     if best then
+      TreantBoss.destroyOrdinaryTree(ctx,best,"tree_cut",nil)
+     end
+    end,nil)
+    ctx.gameEventListeners[#ctx.gameEventListeners+1]=lid
+   end
+
+   -- Listen to unit_damaged for configurable ability-damage incidental tree felling (§2.4.2)
+   ctx.eventTokens[#ctx.eventTokens+1]={
+    kind="unit_damaged",
+    token=manager.events:on("unit_damaged",function(ev)
+     if ctx.cleaned then return end
+     local d=ev.data or {}
+     local abilityName=d.ability
+     if not abilityName or abilityName=="" then return end
+     local src=d.source
+     if not isValid(src) or (src.GetTeamNumber and src:GetTeamNumber()~=DOTA_TEAM_GOODGUYS) then return end
+     local victim=d.unit
+     if not isValid(victim) then return end
+     local casterKey=src.entindex and src:entindex() or tostring(src)
+     TreantBoss.tryAbilityTreeBreak(ctx,getPos(victim),casterKey,abilityName,d.amount or 0,now())
+    end),
+   }
+
+   -- Clean up enchanted trees and ambush state immediately if Treant dies
+   ctx.eventTokens[#ctx.eventTokens+1]={
+    kind="boss_died",
+    token=manager.events:on("boss_died",function(ev)
+     if ev.data and ev.data.bossId==C.boss.id then
+      endAmbush(ctx,"boss_died")
+      endEnchantedPhase(ctx,"boss_died")
+     end
+    end),
+   }
+
+   -- Register Treant in BossPhase (AI Director compatible: chooses only among eligible patterns)
+   manager:registerBoss({
+    id=C.boss.id,
+    kind=C.boss.kind,
+    entity=boss,
+    initialPhase="prowl",
+    globalAttackGap=C.boss.globalAttackGap,
+    phases={
+     {id="prowl",mandatory=false},
+     {id="ambush",mandatory=false},
+     {id="enchanted_grove",mandatory=false},
+    },
+    patterns={
+     {
+      id="ambush",
+      phases={"prowl"},
+      cooldown=C.ambush.cooldown,
+      initialDelay=C.ambush.initialDelay,
+      duration=C.ambush.maxStalkDuration+0.6,
+      priority=10,
+      tags={"stealth","root","tree_dependent"},
+      canExecute=function(bState,world)
+       if not isAlive(boss) then return false end
+       local heroes=aliveHeroesFromWorld(world,manager.team)
+       return TreantBoss.selectAmbushTarget(getPos(boss),heroes,ctx.forestTrees,C.ambush,nil)~=nil
+      end,
+      execute=function(bState,hint,world)
+       executeAmbush(ctx,bState,hint,world)
+      end,
+      onInterrupt=function(bState,reason)
+       endAmbush(ctx,reason)
+      end,
+     },
+     {
+      id="enchant_trees",
+      phases={"prowl"},
+      cooldown=C.enchanted.cooldown,
+      initialDelay=C.enchanted.initialDelay,
+      duration=C.enchanted.castDuration,
+      priority=12,
+      tags={"shield","objects","vines","tree_dependent"},
+      canExecute=function(bState,world)
+       if not isAlive(boss) then return false end
+       if TreantBoss.countActiveEnchantedTrees(ctx)>0 then return false end
+       return #TreantBoss.selectEnchantedTrees(ctx.forestTrees,1,C.enchanted)>0
+      end,
+      execute=function(bState,hint,world)
+       executeEnchantTrees(ctx,bState,hint,world)
+      end,
+      onInterrupt=function(bState,reason)
+       -- Cast interrupt stops cast only; active enchanted trees are cleared on boss death/cleanup
+      end,
+     },
+    },
+   })
+  end,
+
+  onTick=function(manager,state,dt,world)
+   local ctx=state.treantCtx
+   if not ctx or ctx.cleaned then return end
+   syncCutOrdinaryTrees(ctx)
+  end,
+
+  onCleanup=function(manager,state,reason)
+   local ctx=state and state.treantCtx
+   if not ctx or ctx.cleaned then return end
+   ctx.cleaned=true
+
+   endAmbush(ctx,reason)
+   endEnchantedPhase(ctx,reason)
+
+   for _,rec in ipairs(ctx.eventTokens or {}) do
+    manager.events:off(rec.kind,rec.token)
+   end
+   ctx.eventTokens={}
+
+   if StopListeningToGameEvent then
+    for _,lid in ipairs(ctx.gameEventListeners or {}) do
+     pcall(StopListeningToGameEvent,lid)
+    end
+   end
+   ctx.gameEventListeners={}
+
+   -- Remove all remaining temporary ordinary trees cleanly without spawning ents
+   for _,tr in ipairs(ctx.forestTrees or {}) do
+    tr.alive=false
+    tr.entSpawned=true
+    removeTempTreeSilent(tr)
+   end
+   ctx.forestTrees={}
+   ctx.treeById={}
+  end,
+ }
+end
+
+function TreantBoss.precache(ctx)
+ for _,unitName in ipairs(C.assets.units) do
+  PrecacheUnitByNameSync(unitName,ctx)
+ end
+ for _,modelPath in pairs(C.assets.models) do
+  PrecacheResource("model",modelPath,ctx)
+ end
+ for _,fxPath in pairs(C.assets.particles) do
+  PrecacheResource("particle",fxPath,ctx)
+ end
+ for _,snd in ipairs(C.assets.soundfiles) do
+  PrecacheResource("soundfile",snd,ctx)
+ end
+end
+
+function TreantBoss.init()
+ Mods.init()
+ Registry.register(TreantBoss.buildDefinition())
+end
+
+return TreantBoss

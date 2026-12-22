@@ -145,5 +145,18 @@
  "DOTA_Tooltip_ability_wc_sap_Description" "Похищение эффектов"
  "DOTA_Tooltip_ability_wc_gripboss" "Хватка"
  "DOTA_Tooltip_ability_wc_gripboss_Description" "Хватка"
+ "npc_winter_treant_boss" "Treant Protector — Хранитель леса"
+ "npc_winter_treant_ent" "Лесной энт"
+ "npc_winter_enchanted_tree" "Зачарованное дерево"
+ "DOTA_Tooltip_modifier_wc_treant_guise" "Покров природы"
+ "DOTA_Tooltip_modifier_wc_treant_guise_Description" "Скрывается среди живых деревьев и готовит засаду. Удар из невидимости опутывает цель."
+ "DOTA_Tooltip_modifier_wc_treant_ambush_root" "Опутывание из засады"
+ "DOTA_Tooltip_modifier_wc_treant_ambush_root_Description" "Обездвижен ударом Хранителя леса из невидимости."
+ "DOTA_Tooltip_modifier_wc_treant_living_armor" "Живая броня"
+ "DOTA_Tooltip_modifier_wc_treant_living_armor_Description" "Постоянный неистощаемый блок урона, поддерживаемый живыми зачарованными деревьями."
+ "DOTA_Tooltip_modifier_wc_treant_enchanted_tree" "Зачарованное дерево"
+ "DOTA_Tooltip_modifier_wc_treant_enchanted_tree_Description" "Поддерживает Живую броню Хранителя леса и выпускает лозы. Разрушается серией ударов."
+ "DOTA_Tooltip_modifier_wc_treant_vine_slow" "Хватка природы"
+ "DOTA_Tooltip_modifier_wc_treant_vine_slow_Description" "Скорость передвижения снижена лозами зачарованного дерева."
  }
 }
