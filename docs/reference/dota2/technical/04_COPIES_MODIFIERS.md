@@ -1,0 +1,36 @@
+# Копии, summons, модификаторы и взаимодействия
+[DECL] [api_index.csv](api_index.csv). Это техническое разделение, не перечень стандартных способностей.
+
+## Семантические различия
+| Тип | Что это даёт | На что нельзя рассчитывать |
+|---|---|---|
+| Иллюзия | `CreateIllusions(owner, heroToCopy, modifierKeys, numIllusions, padding, scramblePosition, findClearSpace)`; штатная семантика illusion. `MakeIllusion()` есть в API. | Работоспособность всех активных способностей, полный набор статов/инвентаря/кастомных модификаторов, видимость и шкала HP как у нормального юнита. |
+| Обычный NPC с моделью героя | `CreateUnitByName` + собственный KV, Model, AI и custom abilities. | Автоматическое наследование талантов, innate и Aghanim, визуальный и механический клон реального героя. |
+| Экземпляр героя | API создания героя (`CreateHeroForPlayer`) связан с контроллером игрока; обычное создание unit по hero classname — отдельный эксперимент. | Не заменять выбранного героя и не нарушать PlayerResource, таблицы respawn, owner/XP по ошибке. Проверить IsRealHero, IsClone, IsIllusion, IsConsideredHero и логи. Не считать, что доступен универсальный clone API. |
+| Специальный нативный дубликат | Arc Warden / Meepo / Monkey King — свои механизмы движка. | Эквивалентность между этими клонами, перенос конкретной нативной ability на чужого героя. |
+
+[CODE] [Arc Warden boss + clone в Continuum — exact KV](../resources/SHORTLIST.md) и [encounter_boss_arc_warden.lua](https://github.com/SteamTracking/GameTracking-Dota2/blob/e793776d4038bc76f48779af9bf009db19d64247/game/dota_addons/aghanim/scripts/vscripts/encounters/2021/encounter_boss_arc_warden.lua#L14): отдельные spawner/unit definitions, boss encounter различает required/secondary kills и хранит места телепорта. Это не доказательство внутренней реализации Tempest Double.
+[CODE] [encounter_primal_beast.lua](https://github.com/SteamTracking/GameTracking-Dota2/blob/e793776d4038bc76f48779af9bf009db19d64247/game/dota_addons/aghanim/scripts/vscripts/encounters/2021/encounter_primal_beast.lua#L134) — создаются разные NPC-копии Aghanim и camera dummy, под конкретные цели сцены. Источник не универсален для игрока.
+[DECL] CreateHeroForPlayer в описании связан с назначением героя игроку. Для босса-копии сначала протестировать isolated enemy team, без привязки к реальным player ID.
+
+### Monkey King и улучшение Void в Winter Coop
+Не определять природу солдата по синей/обычной полоске HP, ауры, имени или модели. Нативный код Monkey King в доступных Lua не установлен. Утверждение «это точно обычный NPC» или «это полноценная штатная иллюзия» без теста неверифицировано. Три независимые оси: внутренний тип и owner, поведение атак/предметов, клиентское представление. На живом оригинале и кастомном экземпляре логировать IsIllusion/IsRealHero/IsClone (если метод доступен на handle), GetUnitName, BaseClass из KV, team, owner, XP/death, selectable, attack damage, proc behavior, реакцию на dispel и порядок очистки. У Void цель — сохранить правильное поведение улучшения, затем объяснить различие отображения, а не переименовать тип вслепую. 
+   
+## Модификаторы и события
+- `LinkLuaModifier` (правильный путь), `AddNewModifier`, `DeclareFunctions`, `CheckState`, `OnCreated`, `OnRefresh`, `OnDestroy`, `StartIntervalThink`. Свойства модификаторов могут вызываться на клиенте — авторитетный side effect только IsServer. Не делать damage в getter, который может вызываться неоднократно.
+- Различать stacking: один экземпляр с stack count, refresh существующего modifier, несколько экземпляров с MODIFIER_ATTRIBUTE_MULTIPLE, отдельно по caster. Отдельно решить duration, dispel, death, reincarnation, bounces. Нужен unit test с двумя разными источниками.
+- Для on-hit событий `OnAttackRecord`, `OnAttackLanded`, `OnAttackRecordDestroy`; для любых damage — `OnTakeDamage`, фильтр. Нулевой урон и флаги reflection/HP loss/attack проверять отдельно.
+- `GameRules:GetGameModeEntity():SetExecuteOrderFilter`, `SetDamageFilter`, `SetModifierGainedFilter`, `SetTrackingProjectileFilter`. Один router распределяет правила по проекту; не перезаписывать filter, созданный другим файлом. [ModDota: filters](https://moddota.com/scripting/using-dota-filters). [CODE] [addon_game_mode.lua](https://github.com/SteamTracking/GameTracking-Dota2/blob/e793776d4038bc76f48779af9bf009db19d64247/game/dota_addons/aghanim/scripts/vscripts/addon_game_mode.lua#L1) содержит настройку игрового режима и фильтры, конкретные методы искать прямо в файле. Возвращать true для разрешённых действий. Не запускать второе ApplyDamage внутри filter без защиты от рекурсии.
+- [CODE] [modifier_ascension_crit.lua](https://github.com/SteamTracking/GameTracking-Dota2/blob/e793776d4038bc76f48779af9bf009db19d64247/game/dota_addons/aghanim/scripts/vscripts/modifiers/modifier_ascension_crit.lua#L1) — образец элитного эффекта на событиях боя. Отдельная сложность — отсутствие crit animation у чужой модели.
+
+## Summon/ownership
+`CreateUnitByName(unitName, position, findClearSpace, npcOwner, entityOwner, teamNumber)`. Разделять логического хозяина/владельца движка, команду, возможность выделения/управления, reward beneficiary и lifecycle. `SetOwner`, `SetControllableByPlayer` — не путать булевый параметр с универсальным «сделать доступным» без чтения сигнатуры; проверить selection & orders. [ModDota: unit-producing buildings](https://moddota.com/units/unit-producing-buildings).
+Для Chen: registry по owner id, max alive, death cleanup, leash, приоритет опасных целей, не награждать за убитых собственных существ. Для финального босса: чужие призывы/иллюзии наследуют team босса, но не права игрока; не используют GameRules callbacks награждения игрока.
+
+## Копирование сборки — план проверки
+1. Снимок на конец обычных раундов: abilities/levels, cooldowns и charges (где возможно), talents/innate, items/slots/charges, Scepter/Shard, выбранные подарки и накопленные кастомные состояния. Не выводить сборку из имени героя.
+2. Создать копию на отдельной команде; перенести разрешённые эффекты через white-list. Не делать рекурсивных копий при способности/предмете, который снова призывает героя. Для передачи владельца использовать собственный logical owner id, не PlayerResource slot реального игрока.
+3. Подмена предметов на боссовских аналогах допустима лишь по explicit policy. Обнаружить способности с hardcoded owner, зависимостью от реального героя, ToT, buyback, глобальным счётчиком, эффектом на всю карту. Не превращать отладочную копию в игрока по ошибке.
+4. Финальный контроль: здоровье/ресурсы, regen, атака, умения, видимый каст, смерть, награды, очистка. Если копия Бейна использует числовую симметрию, перенести конкретное состояние конфигурации, а не произвольное усреднение. Arc Warden/Rubick — дополнительный recursion depth и таблица разрешённых источников.
+
+[CODE HIST] [conjure_image_lua.lua](https://github.com/SteamTracking/GameTracking-Dota2/blob/80bac95a98ba23cf1cd380fe528027a5a0dc403e/game/dota_addons/frostivus_2017/scripts/vscripts/heroes/conjure_image_lua.lua#L7) — ручное создание unit по имени мастера, присвоение HP/mana/armor/base stats, установка modifier_illusion и вызов MakeIllusion. Код ссылается на собственный IllusionManager, использует старые методы и не является актуальным recipe, но показывает, что способ спавна и флаг иллюзии — отдельные операции.
