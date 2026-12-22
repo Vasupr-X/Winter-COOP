@@ -26,7 +26,7 @@
  "DOTA_Tooltip_ability_wc_frozen_sleep" "Ледяной кошмар"
  "DOTA_Tooltip_ability_wc_frozen_sleep_Description" "Сфера погружает каждую цель в сон и больше к ней не возвращается."
  "DOTA_Tooltip_ability_wc_momentum" "Неудержимый натиск"
- "DOTA_Tooltip_ability_wc_momentum_Description" "Двигайтесь 10 секунд до скорости 400. Натиск отбрасывает врагов. Предел скорости 750."
+ "DOTA_Tooltip_ability_wc_momentum_Description" "Двигайтесь 10 секунд до скорости 400. Натиск отбрасывает врагов. Предел скорости 950."
  "DOTA_Tooltip_ability_wc_primal_beast_trample" "Trample • Верхом"
  "DOTA_Tooltip_ability_wc_primal_beast_trample_Description" "Прыжок с ударом Trample. Ближайший союзный герой в радиусе 275 садится на спину на 10 с. На это же время продлевается топот."
  "DOTA_Tooltip_ability_wc_primal_beast_rock_throw" "Rock Throw • Живой снаряд"

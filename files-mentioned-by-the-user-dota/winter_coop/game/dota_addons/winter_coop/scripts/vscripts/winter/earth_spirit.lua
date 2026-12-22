@@ -4,6 +4,24 @@ local function flat(p) return Vector(p.x,p.y,0) end
 local function norm(p) return flat(p):Normalized() end
 local function zero() return Vector(0,0,0) end
 local magnets={}
+local magnetSeq=0
+local function clearMagnet(u)
+ local old=magnets[u]
+ if not old then return end
+ magnets[u]=nil
+ X.cut(old.fx)
+ X.cut(old.ringFx)
+end
+function M.getMagnetState(u)
+ local b=magnets[u]
+ if not b then return nil end
+ local rem=math.max(0,(b.untilTime or 0)-X.now())
+ if rem<=0 then clearMagnet(u) return nil end
+ return {friend=b.friend,mode=b.friend and "push" or "pull",radius=b.r,remaining=rem}
+end
+function M.getDurations()
+ return {enemy=C.enemy,ally=C.ally}
+end
 function R.redirect(e,p,owner)
  if e.spent then return end
  if e.redirect then
@@ -11,7 +29,7 @@ function R.redirect(e,p,owner)
   return e.redirect,e.sender
  end
  for u,b in pairs(magnets) do
-  if not X.live(u) or not X.live(b.h) or b.untilTime<=X.now() then magnets[u]=nil
+  if not X.live(u) or not X.live(b.h) or b.untilTime<=X.now() then clearMagnet(u)
   elseif (u:GetAbsOrigin()-p):Length2D()<=b.r and X.live(owner) then
    e.redirect=b.friend and owner or u e.sender=b.h
    X.log("REDIRECT",b.h,e.redirect,b.friend)
@@ -37,7 +55,7 @@ function R.intercept(k)
  local path=flat(dst:GetAbsOrigin()-p)
  local magnet,field,best
  for u,b in pairs(magnets) do
-  if not X.live(u) or b.untilTime<=X.now() or not X.live(b.h) then magnets[u]=nil
+  if not X.live(u) or b.untilTime<=X.now() or not X.live(b.h) then clearMagnet(u)
   elseif (b.friend and dst==u and src:GetTeamNumber()~=u:GetTeamNumber()) or (not b.friend and u~=src and u~=dst) then
    local delta=flat(u:GetAbsOrigin()-p)
    local f=math.max(0,math.min(1,delta:Dot(path)/math.max(1,path:Dot(path))))
@@ -50,36 +68,72 @@ function R.intercept(k)
  local dmg=attack and src:GetAverageTrueAttackDamage(dst) or a:GetAbilityDamage()
  local visual=attack and src:GetRangedProjectileName() or X.fx.magnetBolt
  if not visual or visual=="" then visual=X.fx.arrow9 end
+ local isPush=field.friend==true
  local id=ParticleManager:CreateParticle(visual,PATTACH_WORLDORIGIN,nil)
- local tracer=X.particle("mark8",p)
+ local tracer=X.particle(isPush and "pen7" or "mark8",p)
+ local initGoal=dst:GetAbsOrigin()+Vector(0,0,80)
+ local initDir=(initGoal-p):Normalized()
  ParticleManager:SetParticleControl(id,0,p)
+ ParticleManager:SetParticleControl(id,1,initGoal)
+ ParticleManager:SetParticleControl(id,2,Vector(speed,0,0))
+ ParticleManager:SetParticleControlForward(id,0,initDir)
+ ParticleManager:SetParticleControl(tracer,0,p)
+ ParticleManager:SetParticleControl(tracer,1,initGoal)
+ ParticleManager:SetParticleControl(tracer,2,Vector(speed,0,0))
+ local beamFx=nil
  local last=X.now() local turned=false local target=dst
  X.timer(field.h,0,function()
   if not X.live(target) then return end
-  local t=X.now() local step=math.min(.08,t-last)*speed last=t
+  local t=X.now() local dt=math.min(.05,math.max(.005,t-last)) local step=dt*speed last=t
   if not turned and X.live(magnet) and field.untilTime>=t and (magnet:GetAbsOrigin()-p):Length2D()<=field.r+step then
-   turned=true target=field.friend and src or magnet
+   turned=true target=isPush and src or magnet
    if not X.live(target) then return end
-   X.pop("wave8",p,95) X.log("REDIRECT",src,target,attack)
+   if isPush then
+    -- Distinct outward repel impulse visual from ally back toward attacker
+    X.pop("form8",p,110)
+    EmitSoundOnLocationWithCaster(p,"Hero_EarthSpirit.BoulderSmash.Target",field.h)
+    beamFx=R.line("link",magnet:GetAbsOrigin()+Vector(0,0,80),p)
+   else
+    -- Distinct inward magnetic pull visual toward magnetized enemy
+    X.pop("wave8",p,115)
+    EmitSoundOnLocationWithCaster(p,"Hero_EarthSpirit.Magnetize.Cast",field.h)
+    beamFx=R.line("gripPull",p,target:GetAbsOrigin()+Vector(0,0,80))
+   end
+   X.log("REDIRECT",src,target,attack,isPush and "push" or "pull")
   end
   local q=target:GetAbsOrigin()+Vector(0,0,80)
-  local d=q-p local dir=d:Normalized()
-  p=p+dir*math.min(step,d:Length())
+  local d=q-p local dist=d:Length() local dir=dist>0.01 and (d/dist) or initDir
+  local move=math.min(step,dist)
+  p=p+dir*move
   ParticleManager:SetParticleControl(id,0,p)
   ParticleManager:SetParticleControl(id,1,q)
-  ParticleManager:SetParticleControl(tracer,0,p)
+  ParticleManager:SetParticleControl(id,2,Vector(speed,0,0))
   ParticleManager:SetParticleControlForward(id,0,dir)
-  if d:Length()>step+12 then return .015 end
+  ParticleManager:SetParticleControl(tracer,0,p)
+  ParticleManager:SetParticleControl(tracer,1,q)
+  ParticleManager:SetParticleControl(tracer,2,Vector(speed,0,0))
+  ParticleManager:SetParticleControlForward(tracer,0,dir)
+  if beamFx then
+   if isPush and X.live(magnet) then
+    ParticleManager:SetParticleControl(beamFx,0,magnet:GetAbsOrigin()+Vector(0,0,80))
+    ParticleManager:SetParticleControl(beamFx,1,p)
+   else
+    ParticleManager:SetParticleControl(beamFx,0,p)
+    ParticleManager:SetParticleControl(beamFx,1,q)
+   end
+  end
+  if dist>step+18 then return .02 end
   local owner=turned and field.h or src
   local hp=target:GetHealth()
   if not X.valid(owner) then return end
+  if isPush then X.pop("form8",q,85) else X.pop("wave8",q,95) end
   if attack then
    ApplyDamage({victim=target,attacker=owner,damage=dmg,damage_type=DAMAGE_TYPE_PHYSICAL})
   elseif X.valid(a) then
    X.area(owner,a,target:GetAbsOrigin(),R.val(a,"bolt_aoe",250),dmg,R.val(a,"bolt_stun_duration",1))
   end
   X.log("MAGNET_HIT",owner,target,dmg,turned,hp,X.valid(target) and target:GetHealth() or 0)
- end,function() X.cut(id) X.cut(tracer) end)
+ end,function() X.cut(id) X.cut(tracer) X.cut(beamFx) end)
  return true
 end
 local shot=R.mod("kick",{MODIFIER_PROPERTY_ATTACK_RANGE_BONUS,MODIFIER_PROPERTY_PROJECTILE_NAME,MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE})
@@ -131,18 +185,14 @@ end
 function M.attack(m,e,h,on)
  if on[1]==0 or not X.live(e.target) then return end
  local d=norm(e.target:GetAbsOrigin()-h:GetAbsOrigin())
- local p=h:GetAbsOrigin()+d*72
+ local p=GetGroundPosition(h:GetAbsOrigin()+d*72,h)
  local o=h:FindAbilityByName("earth_spirit_stone_caller")
- h:SetCursorPosition(p)
- o:OnSpellStart()
- local b=nearest(m,p,140)
- if not b then
-  local u=CreateUnitByName("npc_dota_earth_spirit_stone",p,false,h,h,h:GetTeamNumber())
-  if not u then return end
-  u:SetModel("models/heroes/earth_spirit/stonesummon.vmdl")
-  u:AddNewModifier(h,o,"modifier_earth_spirit_stone_thinker",{duration=60})
-  b=add(m,u)
- end
+ -- Create attack stone directly without consuming manual Stone Remnant charges (KB 3.5.1)
+ local u=CreateUnitByName("npc_dota_earth_spirit_stone",p,false,h,h,h:GetTeamNumber())
+ if not u then return end
+ u:SetModel("models/heroes/earth_spirit/stonesummon.vmdl")
+ u:AddNewModifier(h,o,"modifier_earth_spirit_stone_thinker",{duration=60})
+ local b=add(m,u)
  launch(m,b,d,h:GetAverageTrueAttackDamage(e.target))
 end
 function M.cast(m,e,h,on)
@@ -325,12 +375,16 @@ R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,h,u,p)
   b.v=zero() b.left=0 b.pull=(b.pull or 0)+1
   local token=b.pull local seen={} local last=X.now()
   local speed=o:GetSpecialValueFor("pull_units_per_second")
+  local pullFx=R.line("gripPull",h:GetAbsOrigin()+Vector(0,0,80),b.u:GetAbsOrigin()+Vector(0,0,60))
+  h:EmitSound("Hero_EarthSpirit.GeomagneticGrip.Cast")
   X.timer(h,0,function()
    if b.pull~=token or not X.live(h) or not X.live(b.u) or b.v:Length2D()>1 then return end
    local start=b.u:GetAbsOrigin() local d=flat(h:GetAbsOrigin()-start)
    local t=X.now() local step=math.min(d:Length2D(),speed*(t-last)) last=t
    local q=GetGroundPosition(start+norm(d)*step,h)
    b.u:SetAbsOrigin(q)
+   ParticleManager:SetParticleControl(pullFx,0,h:GetAbsOrigin()+Vector(0,0,80))
+   ParticleManager:SetParticleControl(pullFx,1,q+Vector(0,0,60))
    R.foes(h,q,o:GetSpecialValueFor("radius"),function(v)
     if seen[v] then return end
     seen[v]=true
@@ -339,19 +393,55 @@ R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,h,u,p)
    end)
    if d:Length2D()>step+32 then return .015 end
    X.log("GRIP_STONE",h,b.u,q)
-  end)
+  end,function() X.cut(pullFx) end)
   return
  end
  local friend=u:GetTeamNumber()==h:GetTeamNumber()
- X.log("MAGNET_APPLY",h,u,friend)
+ X.log("MAGNET_APPLY",h,u,friend,friend and C.ally or C.enemy)
  local function apply()
+  clearMagnet(u)
+  magnetSeq=magnetSeq+1
+  local token=magnetSeq
   local life=friend and C.ally or C.enemy
-  magnets[u]={friend=friend,h=h,r=friend and C.repel or C.attract,untilTime=X.now()+life}
-  local fx=X.particle("mark8",nil,nil,u)
-  X.timer(h,life,function() end,function() X.cut(fx) end)
+  local rad=friend and C.repel or C.attract
+  local uPos=u:GetAbsOrigin()
+  -- Distinct cast onset visual & audio
+  X.pop("gripCaster",h:GetAbsOrigin()+Vector(0,0,75))
+  R.flash(h,friend and "link" or "gripPull",h:GetAbsOrigin()+Vector(0,0,80),uPos+Vector(0,0,80))
+  if friend then
+   X.pop("form8",uPos,rad)
+   u:EmitSound("Hero_EarthSpirit.GeomagneticGrip.Cast")
+  else
+   X.pop("wave8",uPos,rad)
+   u:EmitSound("Hero_EarthSpirit.GeomagneticGrip.Target")
+  end
+  local fx=friend and X.particle("gripAlly",uPos,rad,u) or X.particle("mark8",nil,nil,u)
+  local ringFx=X.particle("ring",uPos,rad)
+  ParticleManager:SetParticleControl(ringFx,2,friend and Vector(60,220,255) or Vector(255,70,110))
+  local entry={friend=friend,h=h,r=rad,untilTime=X.now()+life,fx=fx,ringFx=ringFx,token=token}
+  magnets[u]=entry
+  X.timer(h,0.05,function()
+   if magnets[u]~=entry or not X.live(u) or not X.live(h) or X.now()>=entry.untilTime then return end
+   local pos=u:GetAbsOrigin()
+   ParticleManager:SetParticleControl(ringFx,0,pos)
+   if friend then ParticleManager:SetParticleControl(fx,0,pos) end
+   return 0.05
+  end,function()
+   if magnets[u]==entry then clearMagnet(u) else X.cut(fx) X.cut(ringFx) end
+  end)
  end
  apply()
- if friend and u~=h then X.arc(h,a,u,h:GetAbsOrigin(),.4,65,function() end) end
+ if friend and u~=h then
+  local pullFx=R.line("link",h:GetAbsOrigin()+Vector(0,0,80),u:GetAbsOrigin()+Vector(0,0,80))
+  local pullTimerDone=false
+  X.timer(h,0,function()
+   if pullTimerDone or not X.live(h) or not X.live(u) then return end
+   ParticleManager:SetParticleControl(pullFx,0,h:GetAbsOrigin()+Vector(0,0,80))
+   ParticleManager:SetParticleControl(pullFx,1,u:GetAbsOrigin()+Vector(0,0,80))
+   return .02
+  end,function() X.cut(pullFx) end)
+  X.arc(h,a,u,h:GetAbsOrigin(),.4,65,function() pullTimerDone=true end,function() pullTimerDone=true end)
+ end
 end)
 function M.sync(m,e,h,on)
  R.swap(m,"rolling",on[4]==1) R.swap(m,"gripstone",on[3]==1) R.swap(m,"allyrock",h:HasScepter())
@@ -383,6 +473,9 @@ function M.tick(m,e,h,on)
 end
 function M.cleanup(m)
  for _,b in ipairs(m.rocks or {}) do X.remove(b.u) end
+ for u,b in pairs(magnets) do
+  if b.h==m.h then clearMagnet(u) end
+ end
 end
 function M.status(m)
  if m.h.wcRoll then return string.format("Качение %.1f с",math.max(0,m.h.wcRoll.finish-X.now())) end

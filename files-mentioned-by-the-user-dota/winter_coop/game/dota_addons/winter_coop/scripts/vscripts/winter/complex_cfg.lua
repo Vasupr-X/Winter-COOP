@@ -1,5 +1,5 @@
 return {
- run={threshold=400,seconds=10,cap=750,gain=70,loss=180,recontact=1.2},
+ run={threshold=400,seconds=10,cap=950,gain=70,loss=180,recontact=1.2},
  pressure={life=3,curve={{1,50},{3,25},{5,0},{10,-25},{15,-50}}},
  waves={share=.30,damage=.60,child=.25,step=.03,
  -- range, speed, full width, fractional loss per second

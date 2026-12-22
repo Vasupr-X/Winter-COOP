@@ -69,12 +69,14 @@ function P.tick(m,e,h,on)
  elseif moved then b.lastWalk=t end
  local moving=b.lastWalk~=nil and t-b.lastWalk<=.15
  local actual=h:GetMoveSpeedModifier(h:GetBaseMoveSpeed(),false)
- if not b.initial then b.initial=actual end
+ local baseWithoutMomentum=math.max(100,actual-(b:GetStackCount() or 0))
+ if not b.initial then b.initial=baseWithoutMomentum end
  if moving then
   local first=math.min(C.seconds,(b.time or 0)+dt)-math.min(C.seconds,b.time or 0)
   b.time=math.min(C.seconds+1,(b.time or 0)+dt)
   local rate=math.max(0,C.threshold-b.initial)/C.seconds
-  b.bonus=math.min(math.max(0,C.cap-b.initial),(b.bonus or 0)+first*rate+(dt-first)*C.gain)
+  local maxBonus=math.max(0,C.cap-baseWithoutMomentum)
+  b.bonus=math.min(maxBonus,(b.bonus or 0)+first*rate+(dt-first)*C.gain)
  else
   b.time=0 b.bonus=math.max(0,(b.bonus or 0)-C.loss*dt)
   if b.bonus==0 then b.initial=nil end
