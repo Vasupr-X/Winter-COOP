@@ -2,6 +2,7 @@
 -- Built on winter/encounters/* infrastructure + integrated with Universal Test Tools (winter/test_tools.lua).
 -- Supports both full encounter waves and standalone unit/ability testing without starting a full encounter.
 local C=require("winter.encounters.mechanical_cfg")
+local Mods=require("winter.encounters.mechanical_modifiers")
 local Registry=require("winter.encounters.registry")
 
 local Mechanical={
@@ -367,8 +368,7 @@ local function spawnCogProjectile(tinker,startPos,dir)
   if isValid(ent) then
    if ent.SetForwardVector then ent:SetForwardVector(toVector(dir)) end
    if ent.AddNewModifier then
-    ent:AddNewModifier(tinker,nil,"modifier_invulnerable",{})
-    ent:AddNewModifier(tinker,nil,"modifier_no_healthbar",{})
+    ent:AddNewModifier(tinker,nil,"modifier_wc_mech_projectile",{})
    end
   end
  end
@@ -508,8 +508,7 @@ local function spawnRocketProjectile(tinker,startPos,dir)
   if isValid(ent) then
    if ent.SetForwardVector then ent:SetForwardVector(toVector(dir)) end
    if ent.AddNewModifier then
-    ent:AddNewModifier(tinker,nil,"modifier_invulnerable",{})
-    ent:AddNewModifier(tinker,nil,"modifier_no_healthbar",{})
+    ent:AddNewModifier(tinker,nil,"modifier_wc_mech_projectile",{})
    end
   end
  end
@@ -1073,6 +1072,7 @@ function Mechanical.precache(ctx)
 end
 
 function Mechanical.init(testTools)
+ Mods.init()
  Registry.register(Mechanical.buildDefinition())
  Mechanical.registerTestTools(testTools or (GameRules and GameRules.WinterTestTools))
 end

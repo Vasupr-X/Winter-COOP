@@ -6,6 +6,7 @@
   1. Серверное ядро универсальной панели разработчика (`winter/test_tools.lua` + контракт Panorama [docs/DEV_PANEL_CONTRACT.md](docs/DEV_PANEL_CONTRACT.md)) без редактирования клиентской Panorama (согласовано с параллельной работой локального Codex).
   2. Первое обычное столкновение **Механическая мастерская (§2.3.8)** — Galvanite Gaoler, Clockwerk, Tinker (Ког + 2 с удержание + дискретное лечение Clockwerk + прямолинейная ракета без самонаведения + Rearm 1 ур. без сброса КД) с полной регистрацией независимого тестирования в `WinterTestTools`.
 - **База:** `feat/encounter-infrastructure` (`86d9cc9`) + фикс инфраструктуры `48c8704` (cherry-pick `fcb4294`) + экспериментальные Skills из `chore/agent-skills` (`6ae311d`), без слияния в `main`.
+- **Обязательный стандарт для будущего контента:** зафиксировано в [AGENTS.md](AGENTS.md), [docs/ENCOUNTER_INFRASTRUCTURE.md](docs/ENCOUNTER_INFRASTRUCTURE.md), [docs/DEV_PANEL_CONTRACT.md](docs/DEV_PANEL_CONTRACT.md) и проектных Skills (`winter-coop-boss`, `winter-coop-verify`) — каждое новое столкновение и босс обязаны регистрировать независимые инструменты тестирования в `GameRules.WinterTestTools`.
 - **Документация:** [docs/DEV_PANEL_CONTRACT.md](docs/DEV_PANEL_CONTRACT.md), [docs/ENCOUNTER_MECHANICAL.md](docs/ENCOUNTER_MECHANICAL.md).
 - **Не затронуто:** Panorama-файлы (`content/.../panorama/*`), Ogre Duo, способности 18/20 героев, `mode_cfg.lua`, `gifts.lua`, `herolist.txt`, карта, `hall.lua` и `main`.
 

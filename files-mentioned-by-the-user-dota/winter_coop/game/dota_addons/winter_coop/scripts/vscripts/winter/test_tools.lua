@@ -794,6 +794,13 @@ function TT:_registerCoreActions()
  })
 
  self:registerAction({
+  id="hero.level_max",label="Максимальный уровень (30)",category="heroes",requiresTarget="hero",
+  run=function(ctx)
+   return ctx.tools:execute(ctx.playerId,"hero.set_level",{level=30})
+  end,
+ })
+
+ self:registerAction({
   id="hero.set_level",label="Задать уровень",category="heroes",requiresTarget="hero",
   params={{name="level",type="number",default=30,min=1,max=30}},
   run=function(ctx,params)
@@ -1047,6 +1054,20 @@ function TT:_registerCoreActions()
  })
 
  self:registerAction({
+  id="encounter.cast_ability",label="Применить особую способность столкновения",category="encounters",
+  params={{name="actionId",type="string"},{name="abilityId",type="string"}},
+  run=function(ctx,params)
+   if params.actionId and params.actionId~="" and ctx.tools.actions[params.actionId] then
+    return ctx.tools:execute(ctx.playerId,params.actionId,params)
+   end
+   if params.abilityId and params.abilityId~="" then
+    return ctx.tools:execute(ctx.playerId,"unit.cast_ability",params)
+   end
+   return false,"Укажите actionId или abilityId способности"
+  end,
+ })
+
+ self:registerAction({
   id="encounter.toggle_ai",label="Вкл/выкл ИИ противников",category="encounters",
   params={{name="enabled",type="string",default="toggle"}},
   run=function(ctx,params)
@@ -1154,6 +1175,14 @@ function TT:_registerCoreActions()
    if not b.phases[ph] then return false,"Неизвестная фаза: "..ph end
    ctx.encounters.bosses:setPhase(b.id,ph,"dev_forced")
    return true,"Фаза босса: "..ph
+  end,
+ })
+
+ self:registerAction({
+  id="boss.heal",label="Восстановить HP босса",category="bosses",requiresTarget="boss",
+  params={{name="bossId",type="string"}},
+  run=function(ctx,params)
+   return ctx.tools:execute(ctx.playerId,"boss.set_hp_pct",{bossId=params.bossId,pct=100})
   end,
  })
 
