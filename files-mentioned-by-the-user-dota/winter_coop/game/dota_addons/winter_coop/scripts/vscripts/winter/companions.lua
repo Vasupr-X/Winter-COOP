@@ -38,10 +38,17 @@ end
 function I.status(m,e,h,on)
  if on[4]==1 and not h.wcOrbit then return "MP "..h:GetHealth().." / "..h:GetMaxHealth() end
 end
+local PJ=require("winter.ai.pudge_junior_ai")
 X.models.son="models/heroes/pudge_cute/pudge_cute.vmdl"
 local pieces={"arms","costume","hair","hook","offhand","weapon"}
 for _,k in ipairs(pieces) do X.models["toy"..k]="models/heroes/pudge_cute/pudge_cute_"..k..".vmdl" end
+function P.getAI(m)
+ return m and m.sonAI or nil
+end
 function P.cleanup(m)
+ local A=require("winter.arena")
+ if m.son and A.unregisterCombatAlly then A.unregisterCombatAlly(m.son) end
+ if m.sonAI then m.sonAI:reset(nil) m.sonAI=nil end
  for _,v in ipairs(m.toys or {}) do X.remove(v) end
  X.remove(m.son) m.son=nil m.toys=nil
 end
@@ -50,61 +57,59 @@ function P.tick(m,e,h,on)
  if on[4]==0 then if m.son then P.cleanup(m) end return end
  local t=X.now()
  if t<(m.nextSon or 0) then return end
- m.nextSon=t+cfg.son.reaction
+ m.nextSon=t+PJ.cfg.evalInterval
  if not X.valid(m.son) then
   if not X.live(h) then return end
-  local s=CreateUnitByName("npc_dota_hero_pudge",h:GetAbsOrigin()+RandomVector(150),true,h,h,h:GetTeamNumber())
+  local spawnPos=GetGroundPosition(h:GetAbsOrigin()+RandomVector(220),h)
+  local s=CreateUnitByName("npc_dota_hero_pudge",spawnPos,true,h,h,h:GetTeamNumber())
   if not X.valid(s) then return end
-  s.wcSon=true m.son=s m.toys={}
-  s:SetOwner(h) s:SetControllableByPlayer(h:GetPlayerOwnerID(),true)
+  s.wcSon=true s.wcAutonomousAlly=true m.son=s m.toys={}
+  -- Autonomous ally per KB §3.3.1: do NOT grant direct player manual control!
+  s:SetOwner(h)
+  s:SetIdleAcquire(false)
   s:SetOriginalModel(X.models.son) s:SetModel(X.models.son) s:SetModelScale(.67)
   for _,k in ipairs(pieces) do
    local part=X.prop("toy"..k,s:GetAbsOrigin(),.67)
    if X.valid(part) then m.toys[#m.toys+1]=part part:FollowEntity(s,true) end
   end
+  m.sonAI=PJ.createAI()
+  local A=require("winter.arena")
+  if A.registerCombatAlly then A.registerCombatAlly(s) end
+  X.log("PUDGE_JUNIOR_SPAWN",h,s,spawnPos)
  end
  local s=m.son
  if not X.live(s) then
+  if m.sonAI and m.sonAI.current then m.sonAI:_stopCurrent(nil,"dead") end
   m.sonDue=m.sonDue or t+cfg.son.respawn
-  if t>=m.sonDue and X.live(h) then s:RespawnHero(false,false) FindClearSpaceForUnit(s,h:GetAbsOrigin(),true) m.sonDue=nil end
+  if t>=m.sonDue and X.live(h) then
+   -- Respawn preserves Pudge Junior's own inventory/items per KB §3.3.1
+   s:RespawnHero(false,false)
+   FindClearSpaceForUnit(s,GetGroundPosition(h:GetAbsOrigin()+RandomVector(220),h),true)
+   m.sonDue=nil
+   if m.sonAI then m.sonAI:reset(nil) end
+   X.log("PUDGE_JUNIOR_RESPAWN",h,s)
+  end
   return
  end
  for _,k in ipairs(keys) do
   local a,o=s:FindAbilityByName(k),h:FindAbilityByName(k)
   if a and o and a:GetLevel()~=o:GetLevel() then a:SetLevel(o:GetLevel()) end
  end
- if not X.live(h) or s:IsChanneling() or s:GetCurrentActiveAbility() or s.wcReverse then return end
- local p=h:GetAbsOrigin() local dist=(s:GetAbsOrigin()-p):Length2D()
- local target=h:GetAttackTarget()
- for _,v in ipairs(X.all(s,s:GetAbsOrigin(),450)) do
-  if v.winterFoe and v:IsCastingAbility() and RollPercentage(75) then s:MoveToPosition(s:GetAbsOrigin()+RandomVector(320)) return end
- end
- if s:GetHealthPercent()<20 then s:MoveToPosition(p-h:GetForwardVector()*300)
- elseif dist>750 then s:MoveToPosition(p)
- elseif X.live(target) and target.winterFoe and s:GetAttackTarget()~=target then s:MoveToTargetToAttack(target)
- elseif not X.live(target) and dist>250 then s:MoveToPosition(p) end
+ if not m.sonAI then m.sonAI=PJ.createAI() end
+ if s:IsStunned() or s:IsHexed() or s:HasModifier("modifier_wc_flight") or s:IsCurrentlyHorizontalMotionControlled() or s:IsCurrentlyVerticalMotionControlled() then return end
+ local ctx=PJ.perceive(m,s,h,m.sonAI)
+ m.sonAI:step(ctx)
 end
 function P.cast(m,e,h,on)
  if on[4]~=1 or e.unit~=h or not X.live(m.son) then return end
  local k=e.ability:GetAbilityName()
- local s=m.son local u=e.target or e.ability:GetCursorTarget() local p=e.ability:GetCursorPosition()
- local reverse=k=="wc_reverse_hook" and e.ability:ShouldAltCast()
- if k=="wc_reverse_hook" then k="pudge_meat_hook" end
- X.timer(h,cfg.son.reaction,function()
-  if not X.live(s) or s~=m.son or s:IsChanneling() then return end
-  local a=s:FindAbilityByName(k)
-  if not a or a:GetLevel()<1 or not a:IsFullyCastable() then return end
-  local id=h:GetPlayerOwnerID()
-  if k=="pudge_meat_hook" then
-   for _,v in ipairs(X.all(s,p,500)) do if v.winterFoe and v~=u then p=v:GetAbsOrigin() break end end
-   if reverse then
-    local alt=s:FindAbilityByName("wc_reverse_hook") or s:AddAbility("wc_reverse_hook")
-    if alt then alt:SetLevel(a:GetLevel()) alt:SetActivated(true) s.wcForceHook=true a=alt end
-   end
-   s:CastAbilityOnPosition(p,a,id)
-  elseif k=="pudge_dismember" and X.live(u) then s:CastAbilityOnTarget(u,a,id)
-  elseif k=="pudge_rot" and a:GetToggleState()~=e.ability:GetToggleState() then a:ToggleAbility()
-  elseif k=="pudge_flesh_heap" then s:CastAbilityNoTarget(a,id) end
- end)
+ local u=e.target or e.ability:GetCursorTarget()
+ if k=="pudge_meat_hook" or k=="wc_reverse_hook" then
+  -- Record father's Hook as a situational signal so Pudge Junior's Utility AI can take a clear parallel lane
+  -- instead of blindly hooking into father's back (KB §3.3.1)
+  m.lastFatherHookAt=X.now()
+  m.lastFatherHookTarget=u
+  m.lastFatherReverseHook=(k=="wc_reverse_hook" and e.ability.ShouldAltCast and e.ability:ShouldAltCast()) or false
+ end
 end
 end

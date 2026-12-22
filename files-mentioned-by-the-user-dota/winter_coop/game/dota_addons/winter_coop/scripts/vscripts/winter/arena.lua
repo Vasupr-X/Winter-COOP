@@ -96,8 +96,22 @@ function A.start(trial,count,team,t)
  A.clear()
  A.queue(trial,cfg.start+count,0,team,t)
 end
+A.combatAllies=A.combatAllies or {}
+function A.registerCombatAlly(u)
+ if not u or u:IsNull() then return end
+ for _,x in ipairs(A.combatAllies) do if x==u then return end end
+ table.insert(A.combatAllies,u)
+end
+function A.unregisterCombatAlly(u)
+ for i=#A.combatAllies,1,-1 do
+  if A.combatAllies[i]==u or A.combatAllies[i]:IsNull() then table.remove(A.combatAllies,i) end
+ end
+end
 function A.step(team,order,behaviorHook)
  local left=0
+ for i=#A.combatAllies,1,-1 do
+  if A.combatAllies[i]:IsNull() then table.remove(A.combatAllies,i) end
+ end
  for _,u in ipairs(A.foes) do
   if not u:IsNull() and u:IsAlive() then
    left=left+1
@@ -107,6 +121,13 @@ function A.step(team,order,behaviorHook)
      if h:IsAlive() then
       local d=(u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()
       if d<range then closest=h range=d end
+     end
+    end
+    -- Autonomous combat allies (e.g. Pudge Junior) are valid enemy combat targets without being player slots (KB §3.3.1)
+    for _,ally in ipairs(A.combatAllies) do
+     if not ally:IsNull() and ally:IsAlive() and not ally:IsInvulnerable() and not ally:IsOutOfGame() then
+      local d=(u:GetAbsOrigin()-ally:GetAbsOrigin()):Length2D()
+      if d<range then closest=ally range=d end
      end
     end
     local handled=false

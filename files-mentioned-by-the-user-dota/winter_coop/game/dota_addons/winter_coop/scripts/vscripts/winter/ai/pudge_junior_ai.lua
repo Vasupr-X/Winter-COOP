@@ -1,0 +1,700 @@
+-- Pudge Junior (Пудж Младший) Autonomous Ally Utility AI (KB §3.3 & §3.3.1).
+-- Built on top of reusable winter/ai/utility_ai.lua.
+-- Features:
+--  * Situational Meat Hook evaluation (clear lane check, father/ally blocking penalty + lateral reposition,
+--    parallel offset when assisting father's Hook — NO crude global ban on father Pudge!).
+--  * Threat & telegraph dodging with human-like reaction delay (300-650ms).
+--  * Low-HP retreat, Rot safety toggle, Dismember, Flesh Heap, normal Dota 2 melee attack cycle.
+--  * Anti-clumping flanking follow position (never hugs father's heels or blocks corridors).
+--  * Out-of-combat peaceful exploration/curiosity around preparation zone (yields immediately to combat/father).
+local UtilityAI=require("winter.ai.utility_ai")
+
+local PJ={}
+
+PJ.cfg={
+ evalInterval=0.22,
+ hysteresisBonus=0.12,
+ respawnTime=70,
+
+ -- Hook geometry & situational scoring (provisional / tunable)
+ hookMinRange=260,
+ hookMaxRange=1220,
+ hookWidth=100,
+ hookLinePad=68,
+ hookParallelOffset=145,
+ repositionSideDist=220,
+ fatherAssistWindow=1.6,
+
+ -- Combat ranges & thresholds
+ rotEngageRange=240,
+ dismemberRange=235,
+ meleeChaseRange=1150,
+ retreatHpPct=28,
+ safeHpPct=50,
+ threatReactionDelay=0.38,
+ hazardDodgeStep=275,
+ moveOrderThrottle=0.38,
+ attackOrderThrottle=0.45,
+
+ -- Follow & peaceful curiosity
+ followMinDist=220,
+ followIdealDist=310,
+ followMaxDist=660,
+ leashMaxDist=1080,
+ peacefulRadius=480,
+ peacefulCommitMin=2.5,
+ peacefulCommitMax=4.8,
+}
+
+local function vec(x,y,z)
+ if Vector then return Vector(x or 0,y or 0,z or 0) end
+ return {x=x or 0,y=y or 0,z=z or 0}
+end
+
+local function posOf(u)
+ if not u then return nil end
+ if u.GetAbsOrigin then return u:GetAbsOrigin() end
+ return u.pos
+end
+
+local function dist2D(a,b)
+ if not a or not b then return math.huge end
+ local dx=(a.x or 0)-(b.x or 0)
+ local dy=(a.y or 0)-(b.y or 0)
+ return math.sqrt(dx*dx+dy*dy)
+end
+
+local function norm2D(dx,dy)
+ local l=math.sqrt(dx*dx+dy*dy)
+ if l<0.001 then return 1,0,0 end
+ return dx/l,dy/l,l
+end
+
+local function isValid(u)
+ return u~=nil and (type(u)~="userdata" or not u:IsNull())
+end
+
+local function isAlive(u)
+ if not isValid(u) then return false end
+ if u.IsAlive then return u:IsAlive() end
+ return u.alive~=false
+end
+
+local function isNavFree(p)
+ if not GridNav then return true end
+ return GridNav:IsTraversable(p) and not GridNav:IsBlocked(p)
+end
+
+local function clampGround(p,u)
+ if GetGroundPosition then return GetGroundPosition(p,u) end
+ return p
+end
+
+-- =========================================================================
+-- Pure Geometric Hook Evaluation (Unit-Testable!)
+-- Evaluates whether a Hook from sonPos -> targetPos has a clear lane,
+-- or whether father Pudge / another ally / another enemy blocks the trajectory.
+-- NEVER globally bans father Pudge; instead computes a situational penalty
+-- and an intelligent lateral reposition coordinate to clear the line of fire.
+-- =========================================================================
+function PJ.evaluateHookShot(sonPos,targetPos,blockers,fatherEntity,cfg)
+ cfg=cfg or PJ.cfg
+ local dx=(targetPos.x or 0)-(sonPos.x or 0)
+ local dy=(targetPos.y or 0)-(sonPos.y or 0)
+ local ux,uy,dist=norm2D(dx,dy)
+ if dist<(cfg.hookMinRange or 260) then
+  return {clear=false,reason="too_close",dist=dist,score=0}
+ end
+ if dist>(cfg.hookMaxRange or 1220) then
+  return {clear=false,reason="too_far",dist=dist,score=0}
+ end
+
+ local halfWidth=(cfg.hookWidth or 100)+(cfg.hookLinePad or 68)
+ local blockedByFather=false
+ local blockedByAlly=false
+ local blockedByEnemy=false
+ local blockerSide=1
+
+ for _,b in ipairs(blockers or {}) do
+  local bp=posOf(b)
+  if bp then
+   local bx=(bp.x or 0)-(sonPos.x or 0)
+   local by=(bp.y or 0)-(sonPos.y or 0)
+   local along=bx*ux+by*uy
+   if along>35 and along<dist-35 then
+    local perp=bx*(-uy)+by*ux -- signed lateral offset
+    if math.abs(perp)<=halfWidth then
+     local isFather=(fatherEntity~=nil and b==fatherEntity)
+     local sameTeam=(b.team~=nil and b.team=="ally") or (b.isAlly==true) or isFather
+     if isFather then
+      blockedByFather=true
+      blockerSide=(perp>=0) and -1 or 1 -- step opposite to father's side
+     elseif sameTeam then
+      blockedByAlly=true
+      blockerSide=(perp>=0) and -1 or 1
+     else
+      blockedByEnemy=true
+     end
+    end
+   end
+  end
+ end
+
+ local sideDist=cfg.repositionSideDist or 220
+ local repoX=(sonPos.x or 0)+(-uy)*blockerSide*sideDist
+ local repoY=(sonPos.y or 0)+(ux)*blockerSide*sideDist
+ local repoPos=vec(repoX,repoY,sonPos.z or 0)
+
+ if blockedByFather then
+  return {
+   clear=false,
+   blockedByFather=true,
+   blockedByAlly=true,
+   dist=dist,
+   score=0.04,
+   reason="father_in_hook_lane",
+   repositionPos=repoPos,
+  }
+ end
+ if blockedByAlly then
+  return {
+   clear=false,
+   blockedByAlly=true,
+   dist=dist,
+   score=0.06,
+   reason="ally_in_hook_lane",
+   repositionPos=repoPos,
+  }
+ end
+ if blockedByEnemy then
+  return {
+   clear=false,
+   blockedByEnemy=true,
+   dist=dist,
+   score=0.22,
+   reason="other_enemy_in_hook_lane",
+   repositionPos=repoPos,
+  }
+ end
+
+ -- Clear shot: ideal mid-range 450..950 scores highest
+ local rangeFit=1.0-math.min(0.45,math.abs(dist-680)/900)
+ return {
+  clear=true,
+  dist=dist,
+  score=0.72+0.25*rangeFit,
+  reason="clear_hook_lane",
+  aimPos=targetPos,
+  repositionPos=nil,
+ }
+end
+
+-- Compute a clean flanking follow position relative to father so Junior never clumps at 0 units
+-- or lines up directly behind father's hook path.
+function PJ.computeFlankFollowPos(fatherPos,fatherFwd,sonPos,cfg)
+ cfg=cfg or PJ.cfg
+ local fx,fy=norm2D(fatherFwd and fatherFwd.x or 1,fatherFwd and fatherFwd.y or 0)
+ local rx,ry=-fy,fx
+ -- Keep Junior on whichever lateral side he is already closer to (prevents crossing back and forth!)
+ local relX=(sonPos.x or 0)-(fatherPos.x or 0)
+ local relY=(sonPos.y or 0)-(fatherPos.y or 0)
+ local side=(relX*rx+relY*ry)>=0 and 1 or -1
+ local ideal=cfg.followIdealDist or 310
+ local gx=(fatherPos.x or 0)+rx*side*(ideal*0.78)-fx*(ideal*0.42)
+ local gy=(fatherPos.y or 0)+ry*side*(ideal*0.78)-fy*(ideal*0.42)
+ return vec(gx,gy,fatherPos.z or 0)
+end
+
+-- Pick best hook target & shot evaluation across candidate enemies
+function PJ.selectBestHook(ctx,cfg)
+ cfg=cfg or PJ.cfg
+ local son=ctx.son
+ local sonPos=posOf(son)
+ if not sonPos then return nil end
+ local enemies=ctx.enemies or {}
+ local father=ctx.father
+ local forced=ctx.forcedTarget
+ local bestClear,bestBlocked=nil,nil
+
+ for _,enemy in ipairs(enemies) do
+  if isAlive(enemy) and (not forced or enemy==forced) then
+   local ep=posOf(enemy)
+   if ep then
+    local blockers={}
+    if isAlive(father) then blockers[#blockers+1]=father end
+    for _,ally in ipairs(ctx.allies or {}) do
+     if ally~=son and ally~=father and isAlive(ally) then blockers[#blockers+1]=ally end
+    end
+    for _,other in ipairs(enemies) do
+     if other~=enemy and isAlive(other) then blockers[#blockers+1]=other end
+    end
+    local eval=PJ.evaluateHookShot(sonPos,ep,blockers,father,cfg)
+    local priorityBonus=0
+    if forced and enemy==forced then priorityBonus=priorityBonus+0.30 end
+    if ctx.fatherTarget and enemy==ctx.fatherTarget then priorityBonus=priorityBonus+0.12 end
+    if enemy.captain or enemy.boss then priorityBonus=priorityBonus+0.08 end
+    if ctx.fatherHookAt and (ctx.now-ctx.fatherHookAt)<=(cfg.fatherAssistWindow or 1.6) and enemy~=ctx.fatherHookTarget then
+     -- Encourage hooking a neighboring target in parallel when father just hooked
+     priorityBonus=priorityBonus+0.10
+    end
+    local total=eval.score+priorityBonus
+    if eval.clear then
+     if not bestClear or total>bestClear.total then
+      bestClear={target=enemy,eval=eval,total=total}
+     end
+    elseif (eval.blockedByFather or eval.blockedByAlly) and eval.repositionPos then
+     if not bestBlocked or (0.72+priorityBonus)>bestBlocked.total then
+      bestBlocked={target=enemy,eval=eval,total=0.72+priorityBonus}
+     end
+    end
+   end
+  end
+ end
+ return bestClear,bestBlocked
+end
+
+-- Check active hazards & enemy cast telegraphs threatening Junior
+function PJ.findActiveThreat(ctx,cfg)
+ cfg=cfg or PJ.cfg
+ local sonPos=posOf(ctx.son)
+ if not sonPos then return nil end
+ local bestThreat=nil
+ for _,hz in ipairs(ctx.hazards or {}) do
+  local hp=hz.pos
+  local rad=(hz.radius or 220)+75
+  if hp then
+   local d=dist2D(sonPos,hp)
+   if d<=rad then
+    local sev=(hz.severity or 3)
+    if not bestThreat or sev>bestThreat.severity then
+     bestThreat={pos=hp,radius=rad,severity=sev,kind=hz.kind or "hazard",id=hz.id or "hz"}
+    end
+   end
+  end
+ end
+ for _,e in ipairs(ctx.enemies or {}) do
+  if isAlive(e) and e.IsCastingAbility and e:IsCastingAbility() then
+   local ep=posOf(e)
+   local d=dist2D(sonPos,ep)
+   if d<=420 then
+    if not bestThreat or 2.5>bestThreat.severity then
+     bestThreat={pos=ep,radius=420,severity=2.5,kind="enemy_cast",id="cast_"..tostring(e.entindex and e:entindex() or 0)}
+    end
+   end
+  end
+ end
+ return bestThreat
+end
+
+local function isAbilityReady(u,name)
+ if not isAlive(u) or not u.FindAbilityByName then return false,nil end
+ local a=u:FindAbilityByName(name)
+ if not a or a:GetLevel()<1 then return false,nil end
+ if a.IsFullyCastable and not a:IsFullyCastable() then return false,a end
+ if a.GetCooldownTimeRemaining and a:GetCooldownTimeRemaining()>0.05 then return false,a end
+ return true,a
+end
+
+local function issueMove(son,pos,ai,throttle)
+ if not isAlive(son) or not son.MoveToPosition then return end
+ local t=ai:now()
+ local gap=throttle or PJ.cfg.moveOrderThrottle
+ local lastPos=ai.memory.lastMovePos
+ if lastPos and dist2D(lastPos,pos)<32 and (t-(ai.memory.lastMoveAt or -100))<gap then return end
+ if (t-(ai.memory.lastMoveAt or -100))<gap*0.6 then return end
+ local goal=clampGround(pos,son)
+ if isNavFree(goal) then
+  son:MoveToPosition(goal)
+  ai.memory.lastMovePos=goal
+  ai.memory.lastMoveAt=t
+ end
+end
+
+local function issueAttack(son,target,ai)
+ if not isAlive(son) or not isAlive(target) or not son.MoveToTargetToAttack then return end
+ local t=ai:now()
+ if ai.memory.lastAtkTarget==target and (t-(ai.memory.lastAtkAt or -100))<PJ.cfg.attackOrderThrottle then
+  if son.GetAttackTarget and son:GetAttackTarget()==target then return end
+ end
+ son:MoveToTargetToAttack(target)
+ ai.memory.lastAtkTarget=target
+ ai.memory.lastAtkAt=t
+end
+
+-- Execute Hook (supports both standard Hook and father's alt-cast Reverse Hook)
+function PJ.castHookOn(ctx,targetPos,useReverse)
+ local son,father=ctx.son,ctx.father
+ if not isAlive(son) then return false,"dead" end
+ local ready,a=isAbilityReady(son,"pudge_meat_hook")
+ if not ready then return false,"cooldown" end
+ local castAb=a
+ if useReverse and son.FindAbilityByName then
+  local alt=son:FindAbilityByName("wc_reverse_hook") or (son.AddAbility and son:AddAbility("wc_reverse_hook"))
+  if alt then
+   alt:SetLevel(a:GetLevel())
+   alt:SetActivated(true)
+   son.wcForceHook=true
+   castAb=alt
+  end
+ end
+ local pid=(father and father.GetPlayerOwnerID) and father:GetPlayerOwnerID() or -1
+ local aim=clampGround(targetPos,son)
+ if son.CastAbilityOnPosition then
+  son:CastAbilityOnPosition(aim,castAb,pid)
+ end
+ return true,"hook_cast"
+end
+
+-- Sync Pudge Junior's Rot toggle safely (auto-ON near enemies when healthy, auto-OFF when safe or low HP)
+function PJ.syncRot(ctx,wantOn)
+ local son=ctx.son
+ if not isAlive(son) or not son.FindAbilityByName then return end
+ local rot=son:FindAbilityByName("pudge_rot")
+ if not rot or rot:GetLevel()<1 or not rot.GetToggleState or not rot.ToggleAbility then return end
+ if rot:GetToggleState()~=wantOn then
+  rot:ToggleAbility()
+ end
+end
+
+-- Build a complete UtilityAI instance configured for Pudge Junior
+function PJ.createAI(opts)
+ opts=opts or {}
+ local cfg=opts.cfg or PJ.cfg
+ local ai=UtilityAI.new({
+  id="pudge_junior",
+  timeFn=opts.timeFn,
+  evaluateInterval=cfg.evalInterval,
+  hysteresisBonus=cfg.hysteresisBonus,
+  actions={
+   -- 1. Dodge visible telegraph / hazard with realistic human reaction delay
+   {
+    id="dodge_hazard",label="Уклонение от угрозы",minCommit=0.65,interruptThreshold=0.45,cooldown=0.6,
+    evaluate=function(ctx,st)
+     local threat=PJ.findActiveThreat(ctx,cfg)
+     if not threat then st.memory.threatSeenAt=nil return 0 end
+     local t=st:now()
+     if st.memory.threatId~=threat.id then
+      st.memory.threatId=threat.id
+      st.memory.threatSeenAt=t
+     end
+     -- Human-like delayed reaction (300-500ms), not instant inhuman frame-0 dodge
+     if (t-(st.memory.threatSeenAt or t))<(cfg.threatReactionDelay or 0.38) then
+      return 0
+     end
+     local sp=posOf(ctx.son)
+     local ux,uy=norm2D((sp.x or 0)-(threat.pos.x or 0),(sp.y or 0)-(threat.pos.y or 0))
+     local step=cfg.hazardDodgeStep or 275
+     local dest=vec((sp.x or 0)+ux*step,(sp.y or 0)+uy*step,sp.z or 0)
+     if not isNavFree(dest) then
+      -- Try lateral escape if direct backstep hits a wall
+      dest=vec((sp.x or 0)+(-uy)*step,(sp.y or 0)+ux*step,sp.z or 0)
+     end
+     local score=0.92+math.min(0.28,(threat.severity or 2)*0.07)
+     return score,{pos=dest,threat=threat},"hazard:"..tostring(threat.kind)
+    end,
+    start=function(ctx,payload,st)
+     PJ.syncRot(ctx,false)
+     issueMove(ctx.son,payload.pos,st,0.15)
+    end,
+    tick=function(ctx,payload,st)
+     if not isAlive(ctx.son) then return "done" end
+     if dist2D(posOf(ctx.son),payload.pos)<=65 then return "done" end
+     issueMove(ctx.son,payload.pos,st,0.28)
+     return "running"
+    end,
+   },
+
+   -- 2. Retreat when critically low HP while enemies are close
+   {
+    id="retreat_low_hp",label="Отход при низком HP",minCommit=1.1,interruptThreshold=0.35,
+    evaluate=function(ctx,st)
+     local hpPct=ctx.hpPct or 100
+     if hpPct>(cfg.retreatHpPct or 28) then return 0 end
+     if #(ctx.enemies or {})==0 then return 0 end
+     local fp=posOf(ctx.father)
+     local sp=posOf(ctx.son)
+     local dest
+     if fp and ctx.fatherFwd then
+      dest=vec((fp.x or 0)-(ctx.fatherFwd.x or 1)*320,(fp.y or 0)-(ctx.fatherFwd.y or 0)*320,fp.z or 0)
+     elseif sp and ctx.nearestEnemy then
+      local ep=posOf(ctx.nearestEnemy)
+      local ux,uy=norm2D((sp.x or 0)-(ep.x or 0),(sp.y or 0)-(ep.y or 0))
+      dest=vec((sp.x or 0)+ux*380,(sp.y or 0)+uy*380,sp.z or 0)
+     else
+      return 0
+     end
+     return 0.96,{pos=dest},"low_hp:"..tostring(math.floor(hpPct)).."%"
+    end,
+    start=function(ctx,payload,st)
+     PJ.syncRot(ctx,false)
+     issueMove(ctx.son,payload.pos,st,0.2)
+    end,
+    tick=function(ctx,payload,st)
+     if not isAlive(ctx.son) or (ctx.hpPct or 100)>=(cfg.safeHpPct or 50) then return "done" end
+     issueMove(ctx.son,payload.pos,st,0.35)
+     return "running"
+    end,
+   },
+
+   -- 3. Dismember nearby high-priority enemy
+   {
+    id="cast_dismember",label="Применение Dismember",minCommit=1.2,interruptThreshold=0.50,cooldown=1.0,
+    evaluate=function(ctx,st)
+     if (ctx.hpPct or 100)<(cfg.retreatHpPct or 28) then return 0 end
+     local ready=isAbilityReady(ctx.son,"pudge_dismember")
+     if not ready then return 0 end
+     local sp=posOf(ctx.son)
+     local target=ctx.forcedTarget or ctx.fatherTarget or ctx.nearestEnemy
+     if not isAlive(target) then return 0 end
+     local d=dist2D(sp,posOf(target))
+     if d>(cfg.dismemberRange or 235) then return 0 end
+     if target.boss then return 0.62,{target=target},"dismember_boss" end
+     return 0.88,{target=target},"dismember_in_range"
+    end,
+    start=function(ctx,payload)
+     local ready,a=isAbilityReady(ctx.son,"pudge_dismember")
+     if ready and isAlive(payload.target) and ctx.son.CastAbilityOnTarget then
+      local pid=(ctx.father and ctx.father.GetPlayerOwnerID) and ctx.father:GetPlayerOwnerID() or -1
+      ctx.son:CastAbilityOnTarget(payload.target,a,pid)
+     end
+    end,
+    tick=function(ctx)
+     if not isAlive(ctx.son) then return "done" end
+     if ctx.son.IsChanneling and ctx.son:IsChanneling() then return "running" end
+     return "done"
+    end,
+   },
+
+   -- 4. Smart Meat Hook (clear lane verified; avoids father Pudge via situational evaluation)
+   {
+    id="cast_hook",label="Умный Meat Hook",minCommit=0.75,interruptThreshold=0.45,cooldown=0.8,
+    evaluate=function(ctx,st)
+     local ready=isAbilityReady(ctx.son,"pudge_meat_hook")
+     if not ready then return 0 end
+     local bestClear=PJ.selectBestHook(ctx,cfg)
+     if not bestClear then return 0 end
+     local useReverse=(ctx.fatherAltHook==true)
+     return bestClear.total,{target=bestClear.target,pos=bestClear.eval.aimPos,reverse=useReverse},bestClear.eval.reason.." d="..math.floor(bestClear.eval.dist)
+    end,
+    start=function(ctx,payload)
+     local aim=payload.pos or (isAlive(payload.target) and posOf(payload.target))
+     if aim then PJ.castHookOn(ctx,aim,payload.reverse) end
+    end,
+    tick=function(ctx,payload,st)
+     if (st:now()-(st.current and st.current.startedAt or st:now()))>=0.55 then return "done" end
+     return "running"
+    end,
+   },
+
+   -- 5. Reposition laterally when father Pudge / ally blocks an otherwise juicy Hook line!
+   {
+    id="reposition_for_hook",label="Обход для чистого Hook",minCommit=0.70,interruptThreshold=0.30,cooldown=1.2,
+    evaluate=function(ctx,st)
+     local ready=isAbilityReady(ctx.son,"pudge_meat_hook")
+     if not ready then return 0 end
+     local bestClear,bestBlocked=PJ.selectBestHook(ctx,cfg)
+     if bestClear or not bestBlocked then return 0 end
+     if not isNavFree(bestBlocked.eval.repositionPos) then return 0 end
+     return 0.78,{target=bestBlocked.target,pos=bestBlocked.eval.repositionPos},"sidestep_"..tostring(bestBlocked.eval.reason)
+    end,
+    start=function(ctx,payload,st)
+     issueMove(ctx.son,payload.pos,st,0.2)
+    end,
+    tick=function(ctx,payload,st)
+     if not isAlive(ctx.son) then return "done" end
+     if dist2D(posOf(ctx.son),payload.pos)<=55 then return "done" end
+     issueMove(ctx.son,payload.pos,st,0.3)
+     return "running"
+    end,
+   },
+
+   -- 6. Defensive Flesh Heap (Meat Shield) when engaging or taking damage
+   {
+    id="cast_flesh_heap",label="Активация Meat Shield",minCommit=0.35,interruptThreshold=0.30,cooldown=1.5,
+    evaluate=function(ctx,st)
+     local ready=isAbilityReady(ctx.son,"pudge_flesh_heap")
+     if not ready then return 0 end
+     local nearCount=0
+     local sp=posOf(ctx.son)
+     for _,e in ipairs(ctx.enemies or {}) do
+      if isAlive(e) and dist2D(sp,posOf(e))<=480 then nearCount=nearCount+1 end
+     end
+     if nearCount==0 and (ctx.hpPct or 100)>75 then return 0 end
+     return 0.76,{},("meat_shield near=%d hp=%d%%"):format(nearCount,math.floor(ctx.hpPct or 100))
+    end,
+    start=function(ctx)
+     local ready,a=isAbilityReady(ctx.son,"pudge_flesh_heap")
+     if ready and ctx.son.CastAbilityNoTarget then
+      local pid=(ctx.father and ctx.father.GetPlayerOwnerID) and ctx.father:GetPlayerOwnerID() or -1
+      ctx.son:CastAbilityNoTarget(a,pid)
+     end
+    end,
+    tick=function() return "done" end,
+   },
+
+   -- 7. Normal Dota 2 melee attack cycle (MoveToTargetToAttack — no fake direct damage)
+   {
+    id="melee_attack",label="Ближний бой (автоатаки)",minCommit=0.75,interruptThreshold=0.28,
+    evaluate=function(ctx,st)
+     local target=nil
+     if isAlive(ctx.forcedTarget) then target=ctx.forcedTarget
+     elseif isAlive(ctx.fatherTarget) and dist2D(posOf(ctx.son),posOf(ctx.fatherTarget))<=(cfg.meleeChaseRange or 1150) then target=ctx.fatherTarget
+     elseif isAlive(ctx.nearestEnemy) and dist2D(posOf(ctx.son),posOf(ctx.nearestEnemy))<=(cfg.meleeChaseRange or 1150) then target=ctx.nearestEnemy end
+     if not target then return 0 end
+     local d=dist2D(posOf(ctx.son),posOf(target))
+     local score=0.58+math.max(0,0.16*(1-d/1150))+(target==ctx.forcedTarget and 0.25 or 0)
+     return score,{target=target},"attack_d="..math.floor(d)
+    end,
+    start=function(ctx,payload,st)
+     issueAttack(ctx.son,payload.target,st)
+    end,
+    tick=function(ctx,payload,st)
+     if not isAlive(ctx.son) or not isAlive(payload.target) then return "done" end
+     issueAttack(ctx.son,payload.target,st)
+     return "running"
+    end,
+   },
+
+   -- 8. Follow father with flanking offset (prevents hugging/blocking corridors)
+   {
+    id="follow_father",label="Сопровождение отца",minCommit=0.60,interruptThreshold=0.25,
+    evaluate=function(ctx,st)
+     if not isAlive(ctx.father) then return 0 end
+     local sp,fp=posOf(ctx.son),posOf(ctx.father)
+     local d=dist2D(sp,fp)
+     if d>(cfg.leashMaxDist or 1080) then
+      return 0.90,{pos=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)},"leash_return d="..math.floor(d)
+     end
+     if d>(cfg.followMaxDist or 660) then
+      return 0.68,{pos=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)},"catch_up d="..math.floor(d)
+     end
+     if #(ctx.enemies or {})>0 and d<(cfg.followMinDist or 220)*0.65 then
+      return 0.42,{pos=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)},"anti_clump_spread"
+     end
+     return 0
+    end,
+    start=function(ctx,payload,st)
+     issueMove(ctx.son,payload.pos,st,0.25)
+    end,
+    tick=function(ctx,payload,st)
+     if not isAlive(ctx.son) then return "done" end
+     if dist2D(posOf(ctx.son),payload.pos)<=75 then return "done" end
+     issueMove(ctx.son,payload.pos,st,0.35)
+     return "running"
+    end,
+   },
+
+   -- 9. Peaceful out-of-combat curiosity & lively idle behavior (KB §3.3.1)
+   {
+    id="peaceful_explore",label="Мирное исследование",minCommit=cfg.peacefulCommitMin or 2.5,interruptThreshold=0.22,cooldown=1.2,
+    evaluate=function(ctx,st)
+     if #(ctx.enemies or {})>0 or ctx.forcedTarget then return 0 end
+     if not isAlive(ctx.father) then return 0 end
+     local fp=posOf(ctx.father)
+     local sp=posOf(ctx.son)
+     if dist2D(sp,fp)>(cfg.followMaxDist or 660) then return 0 end
+     -- Pick a nearby point of interest around father (allies, shop/arena landmarks, or short curiosity stroll)
+     local candidates={}
+     for _,ally in ipairs(ctx.allies or {}) do
+      if ally~=ctx.son and ally~=ctx.father and isAlive(ally) then
+       local ap=posOf(ally)
+       if dist2D(fp,ap)<=(cfg.peacefulRadius or 480) then
+        candidates[#candidates+1]={pos=vec(ap.x+110,ap.y-90,ap.z),lookAt=ap,kind="inspect_ally"}
+       end
+      end
+     end
+     local idx=((st.memory.exploreIdx or 0)%6)+1
+     local ang=idx*1.0472+0.4
+     local rad=210+(idx%3)*85
+     local strollPos=vec((fp.x or 0)+math.cos(ang)*rad,(fp.y or 0)+math.sin(ang)*rad,fp.z or 0)
+     if isNavFree(strollPos) then
+      candidates[#candidates+1]={pos=strollPos,lookAt=fp,kind="stroll_around_zone"}
+     end
+     if #candidates==0 then return 0 end
+     local pick=candidates[((st.memory.exploreIdx or 0)%#candidates)+1]
+     return 0.32,pick,"peaceful:"..pick.kind
+    end,
+    start=function(ctx,payload,st)
+     st.memory.exploreIdx=(st.memory.exploreIdx or 0)+1
+     PJ.syncRot(ctx,false)
+     issueMove(ctx.son,payload.pos,st,0.25)
+    end,
+    tick=function(ctx,payload,st)
+     if #(ctx.enemies or {})>0 then return "done" end
+     if not isAlive(ctx.son) then return "done" end
+     local sp=posOf(ctx.son)
+     if dist2D(sp,payload.pos)<=85 then
+      if payload.lookAt and ctx.son.FaceTowards then
+       ctx.son:FaceTowards(payload.lookAt)
+      end
+      return "done"
+     end
+     return "running"
+    end,
+   },
+  },
+ })
+ return ai
+end
+
+-- Build live perception context from Dota 2 world for Pudge Junior
+function PJ.perceive(m,son,father,ai)
+ local X=require("winter.pack_common")
+ local t=ai:now()
+ local sp=son:GetAbsOrigin()
+ local enemies={}
+ local allies={}
+ local nearestEnemy,nearestDist=nil,math.huge
+ for _,u in ipairs(X.all(son,sp,1400,true)) do
+  if isAlive(u) and u~=son and not u.wcInside and not u:IsOutOfGame() then
+   if u.winterFoe then
+    enemies[#enemies+1]=u
+    local d=dist2D(sp,u:GetAbsOrigin())
+    if d<nearestDist then nearestEnemy=u nearestDist=d end
+   elseif u:GetTeamNumber()==son:GetTeamNumber() and (u:IsRealHero() or u.wcSon) then
+    allies[#allies+1]=u
+   end
+  end
+ end
+
+ local hazards={}
+ local EM=GameRules and GameRules.WinterEncounters
+ if EM and EM.objects and EM.objects.getHazards then
+  hazards=EM.objects:getHazards() or {}
+ end
+
+ local forced=ai.forcedTarget
+ if forced and not isAlive(forced) then
+  ai.forcedTarget=nil
+  forced=nil
+ end
+
+ local fatherTarget=(isAlive(father) and father.GetAttackTarget) and father:GetAttackTarget() or nil
+ if fatherTarget and (not isAlive(fatherTarget) or not fatherTarget.winterFoe) then fatherTarget=nil end
+
+ -- Manage Rot continuously based on immediate proximity & safety
+ local shouldRot=false
+ if ai.enabled and (son:GetHealthPercent() or 100)>(PJ.cfg.retreatHpPct+8) and nearestEnemy and nearestDist<=PJ.cfg.rotEngageRange then
+  shouldRot=true
+ end
+ PJ.syncRot({son=son},shouldRot)
+
+ return {
+  now=t,
+  son=son,
+  father=father,
+  fatherFwd=isAlive(father) and father:GetForwardVector() or vec(1,0,0),
+  fatherTarget=fatherTarget,
+  fatherAltHook=m and m.on and m.on[1]==1 and m.lastFatherReverseHook==true,
+  fatherHookAt=m and m.lastFatherHookAt or nil,
+  fatherHookTarget=m and m.lastFatherHookTarget or nil,
+  enemies=enemies,
+  allies=allies,
+  nearestEnemy=nearestEnemy,
+  hazards=hazards,
+  forcedTarget=forced,
+  hpPct=son:GetHealthPercent() or 100,
+ }
+end
+
+return PJ
