@@ -10,7 +10,7 @@ local s,team=R.new(),{}
 local participants,nextOrder,last=0,0,""
 local snow="particles/rain_fx/snow.vpcf"
 function Precache(ctx) require("winter.roster").precache(ctx) require("winter.third").precache(ctx) require("winter.second").precache(ctx) require("winter.pack_common").precache(ctx) H.precache(ctx)
- C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx)
+ C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx)
  PrecacheResource("particle",snow,ctx)
 end
 local function hud(t,left,alive)
@@ -183,6 +183,9 @@ function Activate()
  G.init(s,team)
  local TestTools=require("winter.test_tools").init({runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters})
  require("winter.encounters.pack_all").init(TestTools)
+ require("winter.bosses.ogre_duo").init()
+ local ogreOk,ogreErr=pcall(require("winter.bosses.check_ogre_duo"))
+ if not ogreOk then print("[WC] ERROR ogre duo self-test "..tostring(ogreErr)) end
  local ttOk,ttErr=pcall(require("winter.check_test_tools"))
  if not ttOk then print("[WC] ERROR test tools self-test "..tostring(ttErr)) end
  local mechOk,mechErr=pcall(require("winter.encounters.check_mechanical"))

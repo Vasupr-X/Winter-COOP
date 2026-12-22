@@ -191,5 +191,13 @@
  "DOTA_Tooltip_modifier_wc_mushroom_rot_slow" "Споровое облако"
  "DOTA_Tooltip_modifier_wc_megameepo_stack" "Стопка MegaMeepo"
  "DOTA_Tooltip_modifier_wc_meepo_hole" "Нора Meepo"
+ "npc_winter_ogre_brute" "Огр-Громила"
+ "npc_winter_ogre_frostmage" "Огр-Чародей"
+ "DOTA_Tooltip_modifier_wc_ogre_frost_shield" "Ледяной щит огра"
+ "DOTA_Tooltip_modifier_wc_ogre_frost_shield_Description" "Дополнительная броня. Атакующие замедляются."
+ "DOTA_Tooltip_modifier_wc_ogre_frost_slow" "Озноб"
+ "DOTA_Tooltip_modifier_wc_ogre_frost_slow_Description" "Скорость передвижения и атаки снижены."
+ "DOTA_Tooltip_modifier_wc_ogre_channel" "Лечебный луч"
+ "DOTA_Tooltip_modifier_wc_ogre_channel_Description" "Огр-Чародей поддерживает лечение Громилы. Прерывается оглушением или ударом Громилы."
  }
 }
