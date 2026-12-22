@@ -1,11 +1,13 @@
 local X=require("winter.pack_common")
 local C=require("winter.second_cfg").lycan
 local L={}
+
 local function own(h,u)
  return X.live(u) and not u.wcGhost and (u:GetUnitName():find("^npc_dota_lycan_wolf%d+$") or u:GetUnitName()=="npc_dota_lycan_spirit_wolf") and u:GetTeamNumber()==h:GetTeamNumber()
   and u:GetPlayerOwnerID()==h:GetPlayerOwnerID() and not u:IsIllusion() and not u.wcSpent
 end
 L.own=own
+
 function L.wolf(m)
  local h=m.h
  if not m:has("lycan",2) or not X.live(h) then return end
@@ -14,10 +16,22 @@ function L.wolf(m)
   if own(h,u) then m.sacrifice=u return u end
  end
 end
+
+function L.wolves(h,radius)
+ local out={}
+ if not X.live(h) then return out end
+ local r=radius or FIND_UNITS_EVERYWHERE
+ for _,u in ipairs(FindUnitsInRadius(h:GetTeamNumber(),h:GetAbsOrigin(),nil,r,DOTA_UNIT_TARGET_TEAM_FRIENDLY,DOTA_UNIT_TARGET_BASIC,0,FIND_CLOSEST,false)) do
+  if own(h,u) then out[#out+1]=u end
+ end
+ return out
+end
+
 function L.immortal(h)
  local r=h:FindModifierByName("modifier_wc_rage")
  return r and r.origin
 end
+
 function L.save(m)
  local h=m.h
  if h:GetHealth()>1 or L.immortal(h) or h:HasModifier("modifier_wc_rescue") or h.wcSavedAt==X.now() then return end
@@ -32,10 +46,306 @@ function L.save(m)
  X.pop("wolves",nil,nil,h) h:EmitSound("Hero_Lycan.SummonWolves")
  X.log("SACRIFICE",h,u,p,h:GetHealth(),u:IsAlive())
 end
+
+-- =========================================================================
+-- Gift 4: Predator Pounce (Напрыгивание) + Phantom Rush-style Auto-Cast
+-- =========================================================================
+
+modifier_wc_pounce_leap=class({})
+function modifier_wc_pounce_leap:IsHidden() return true end
+function modifier_wc_pounce_leap:IsPurgable() return false end
+function modifier_wc_pounce_leap:CheckState()
+ return {
+  [MODIFIER_STATE_NO_UNIT_COLLISION]=true,
+  [MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY]=true,
+  [MODIFIER_STATE_ROOTED]=true,
+  [MODIFIER_STATE_DISARMED]=true,
+  [MODIFIER_STATE_COMMAND_RESTRICTED]=true,
+ }
+end
+
+modifier_wc_pounce_rush=class({})
+function modifier_wc_pounce_rush:IsPurgable() return true end
+function modifier_wc_pounce_rush:GetTexture() return "lycan_feral_impulse" end
+function modifier_wc_pounce_rush:DeclareFunctions() return {MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT} end
+function modifier_wc_pounce_rush:GetModifierAttackSpeedBonus_Constant() return C.pounce.rushAsBonus end
+
+local function pounceValidTarget(unit,target)
+ if not X.live(unit) or not X.live(target) or unit==target then return false end
+ if target.wcInside or target:IsOutOfGame() or target:IsInvulnerable() or target:IsAttackImmune() then return false end
+ if target:GetTeamNumber()==unit:GetTeamNumber() then return false end
+ return target.winterFoe or target:IsHero() or target:IsCreep()
+end
+
+function L.computePounceDamage(ownerHero,leaper,target)
+ local pc=C.pounce
+ local isWolf=(leaper~=ownerHero)
+ local atk=leaper.GetAverageTrueAttackDamage and leaper:GetAverageTrueAttackDamage(target) or 60
+ local str=(ownerHero and ownerHero.GetStrength) and ownerHero:GetStrength() or 0
+ if isWolf then
+  return math.max(1,math.floor(atk*pc.wolfDamageRatio+str*pc.bonusStrMult*pc.wolfStrRatio+0.5))
+ end
+ return math.max(1,math.floor(atk*pc.bonusAttackPct+str*pc.bonusStrMult+0.5))
+end
+
+function L.canPounce(leaper,target,ownerHero,nowTime,opts)
+ opts=opts or {}
+ local pc=C.pounce
+ if not pounceValidTarget(leaper,target) then return false,"invalid_target" end
+ if leaper:IsStunned() or leaper:IsRooted() or leaper:IsHexed() or leaper:IsChanneling() then return false,"cc" end
+ if leaper:HasModifier("modifier_wc_pounce_leap") or leaper:HasModifier("modifier_wc_flight") then return false,"already_leaping" end
+ if leaper:IsCurrentlyHorizontalMotionControlled() or leaper:IsCurrentlyVerticalMotionControlled() then return false,"motion_controlled" end
+ local t=nowTime or X.now()
+ local cdUntil=leaper.wcPounceCdUntil or 0
+ if t<cdUntil then return false,"cooldown" end
+ if leaper==ownerHero and not opts.ignoreAbilityCd then
+  local ab=ownerHero:FindAbilityByName("wc_lycan_pounce")
+  if ab and ab:GetCooldownTimeRemaining()>0.05 then return false,"ability_cooldown" end
+ end
+ local d=(target:GetAbsOrigin()-leaper:GetAbsOrigin()):Length2D()
+ local minR=opts.minRangeOverride or pc.minRange
+ local maxR=opts.maxRangeOverride or pc.maxRange
+ if not opts.ignoreMinRange then
+  local meleeGuard=(leaper.Script_GetAttackRange and leaper:Script_GetAttackRange() or 150)+55
+  if d<math.max(minR,meleeGuard) then return false,"too_close" end
+ end
+ if d>maxR then return false,"too_far" end
+ return true,nil,d
+end
+
+function L.isAutoPounceEnabled(h)
+ if not X.valid(h) then return false end
+ local a=h:FindAbilityByName("wc_lycan_pounce")
+ if not a or a:IsHidden() or not a:IsActivated() then return false end
+ if a.GetAutoCastState then return a:GetAutoCastState() end
+ return h.wcPounceAuto~=false
+end
+
+function L.setAutoPounce(h,enabled)
+ if not X.valid(h) then return false end
+ local a=h:FindAbilityByName("wc_lycan_pounce")
+ local want=enabled
+ if want==nil then want=not L.isAutoPounceEnabled(h) end
+ h.wcPounceAuto=want
+ if a and a.GetAutoCastState and a.ToggleAutoCast then
+  if a:GetAutoCastState()~=want then a:ToggleAutoCast() end
+ end
+ return want
+end
+
+function L.startPounce(ownerHero,leaper,target,ability,opts)
+ opts=opts or {}
+ local pc=C.pounce
+ local tNow=X.now()
+ local ok,reason,dist=L.canPounce(leaper,target,ownerHero,tNow,opts)
+ if not ok then return false,reason end
+ local isWolf=(leaper~=ownerHero)
+ local cd=isWolf and pc.wolfCooldown or pc.cooldown
+ leaper.wcPounceCdUntil=tNow+cd
+ leaper.wcPounceLastOrderAt=tNow
+ if not isWolf and X.valid(ability) and not opts.alreadyStartedCd then
+  ability:StartCooldown(cd)
+ end
+ local startPos=leaper:GetAbsOrigin()
+ local targetPos=target:GetAbsOrigin()
+ local delta=targetPos-startPos
+ delta.z=0
+ local dir=delta:Length2D()>1 and delta:Normalized() or leaper:GetForwardVector()
+ local travelDist=math.max(1,delta:Length2D()-pc.landingOffset)
+ local duration=math.max(pc.minTime,math.min(pc.maxTime,travelDist/pc.speed))
+ local arcH=isWolf and pc.wolfArcHeight or pc.arcHeight
+ local lock=leaper:AddNewModifier(ownerHero,ability,"modifier_wc_pounce_leap",{duration=duration+0.25})
+ if not lock then
+  leaper.wcPounceCdUntil=0
+  return false,"lock_failed"
+ end
+ leaper:Stop()
+ leaper:SetForwardVector(dir)
+ local leapAct=isWolf and ACT_DOTA_RUN or (leaper:HasModifier("modifier_lycan_shapeshift") and ACT_DOTA_RUN or ACT_DOTA_CAST_ABILITY_4)
+ leaper:StartGestureWithPlaybackRate(leapAct,math.max(0.8,math.min(2.4,0.55/duration)))
+ X.pop("wolves",startPos,nil,nil)
+ leaper:EmitSound(isWolf and "Lycan_Wolf.Attack" or "Hero_Lycan.Shapeshift.Cast")
+ X.log("POUNCE_START",leaper,target,dist,duration,isWolf)
+
+ local startTime=tNow
+ local lastGoal=X.safe(leaper,startPos,targetPos-dir*pc.landingOffset)
+ local arrived=false
+
+ X.timer(ownerHero,0,function()
+  if not X.live(leaper) or not X.valid(lock) then return end
+  if leaper:IsStunned() or leaper:IsHexed() then return end
+  local cur=X.now()
+  local f=math.min(1,(cur-startTime)/duration)
+  if X.live(target) and not target:IsOutOfGame() then
+   local tp=target:GetAbsOrigin()
+   local dVec=tp-startPos
+   dVec.z=0
+   if dVec:Length2D()>1 and (tp-targetPos):Length2D()<=pc.maxRange then
+    local nDir=dVec:Normalized()
+    local candidateGoal=tp-nDir*pc.landingOffset
+    if (candidateGoal-lastGoal):Length2D()>24 then
+     lastGoal=X.safe(leaper,startPos,candidateGoal)
+     dir=nDir
+     leaper:SetForwardVector(dir)
+    end
+   end
+  end
+  local pos=startPos+(lastGoal-startPos)*f
+  local groundZ=GetGroundHeight(pos,leaper)
+  pos.z=groundZ+4*arcH*f*(1-f)
+  leaper:SetAbsOrigin(pos)
+  if f<1 then return 0.02 end
+  arrived=true
+ end,function()
+  if X.valid(leaper) then
+   leaper:FadeGesture(leapAct)
+   if X.valid(lock) then lock:Destroy() end
+   FindClearSpaceForUnit(leaper,GetGroundPosition(leaper:GetAbsOrigin(),leaper),true)
+  end
+  if not arrived or not X.live(leaper) then return end
+  if not X.live(target) or target:IsOutOfGame() or target:IsInvulnerable() then return end
+  local landDist=(target:GetAbsOrigin()-leaper:GetAbsOrigin()):Length2D()
+  if landDist>pc.landingHitRadius+pc.landingOffset then
+   X.log("POUNCE_MISS",leaper,target,landDist)
+   return
+  end
+  local face=target:GetAbsOrigin()-leaper:GetAbsOrigin()
+  face.z=0
+  if face:Length2D()>1 then leaper:SetForwardVector(face:Normalized()) end
+  leaper:StartGesture(ACT_DOTA_ATTACK)
+  leaper:AddNewModifier(ownerHero,ability,"modifier_wc_pounce_rush",{duration=pc.rushDuration})
+  X.pop("wolves",nil,nil,target)
+  leaper:EmitSound(isWolf and "Lycan_Wolf.Attack" or "Hero_Lycan.Attack")
+  local dmg=L.computePounceDamage(ownerHero,leaper,target)
+  local wasAlive=X.live(target)
+  X.hurt(leaper,ability or ownerHero:FindAbilityByName("lycan_feral_impulse"),target,dmg,true)
+  local killed=wasAlive and not X.live(target)
+  X.log("POUNCE_LAND",leaper,target,dmg,killed,isWolf)
+  if killed then
+   leaper.wcPounceCdUntil=0
+   if not isWolf and X.valid(ability) then ability:EndCooldown() end
+   X.log("POUNCE_KILL_RESET",leaper,target,isWolf)
+  elseif X.live(target) and not leaper:HasModifier("modifier_wc_rage") then
+   leaper:MoveToTargetToAttack(target)
+  end
+ end)
+ return true,"ok"
+end
+
+function L.packPounce(ownerHero,target,ability)
+ local pc=C.pounce
+ local count=0
+ for _,wolf in ipairs(L.wolves(ownerHero,pc.wolfAssistRange)) do
+  local ok=L.startPounce(ownerHero,wolf,target,ability,{minRangeOverride=pc.minRange*0.75,maxRangeOverride=pc.maxRange+150})
+  if ok then count=count+1 end
+ end
+ return count
+end
+
+function L.onAttackOrder(unit,target)
+ if not X.live(unit) or not X.live(target) then return false end
+ local ownerHero=unit
+ local isWolf=false
+ if not unit:IsRealHero() then
+  local pid=unit.GetPlayerOwnerID and unit:GetPlayerOwnerID() or -1
+  if pid>=0 and PlayerResource then
+   local h=PlayerResource:GetSelectedHeroEntity(pid)
+   if X.live(h) and own(h,unit) then ownerHero=h isWolf=true else return false end
+  else return false end
+ end
+ local m=ownerHero:FindModifierByName("modifier_winter_gifts")
+ if not m or not m:has("lycan",4) then return false end
+ if not L.isAutoPounceEnabled(ownerHero) then return false end
+ local t=X.now()
+ if t-(unit.wcPounceLastOrderAt or -100)<C.pounce.orderThrottle then return false end
+ local ab=ownerHero:FindAbilityByName("wc_lycan_pounce")
+ local ok=L.startPounce(ownerHero,unit,target,ab)
+ if ok and not isWolf then
+  L.packPounce(ownerHero,target,ab)
+ end
+ return ok
+end
+
+function L.tick(m)
+ local h=m.h
+ if not m:has("lycan",4) or not X.live(h) then return end
+ if not L.isAutoPounceEnabled(h) then return end
+ local ab=h:FindAbilityByName("wc_lycan_pounce")
+ if not ab or ab:IsHidden() then return end
+ local t=X.now()
+ -- Check Lycan if actively chasing an attack target
+ local target=h:GetAttackTarget()
+ if X.live(target) and not h:HasModifier("modifier_wc_pounce_leap") and t-(h.wcPounceLastOrderAt or -100)>=C.pounce.orderThrottle then
+  if L.startPounce(h,h,target,ab) then
+   L.packPounce(h,target,ab)
+  end
+ end
+ -- Check wolves independently for their own attack targets
+ for _,wolf in ipairs(L.wolves(h,C.pounce.wolfAssistRange+350)) do
+  if not wolf:HasModifier("modifier_wc_pounce_leap") and t-(wolf.wcPounceLastOrderAt or -100)>=C.pounce.orderThrottle then
+   local wt=wolf:GetAttackTarget()
+   if X.live(wt) then
+    L.startPounce(h,wolf,wt,ab)
+   end
+  end
+ end
+end
+
+wc_lycan_pounce=class({})
+function wc_lycan_pounce:GetCastRange() return C.pounce.maxRange end
+function wc_lycan_pounce:GetCooldown() return C.pounce.cooldown end
+function wc_lycan_pounce:CastFilterResultTarget(u)
+ local h=self:GetCaster()
+ if u==h or u:GetTeamNumber()==h:GetTeamNumber() then return UF_FAIL_FRIENDLY end
+ return UF_SUCCESS
+end
+function wc_lycan_pounce:OnSpellStart()
+ if not IsServer() then return end
+ local h=self:GetCaster()
+ local u=self:GetCursorTarget()
+ if not X.live(h) or not X.live(u) then self:EndCooldown() return end
+ local ok=L.startPounce(h,h,u,self,{ignoreMinRange=true,ignoreAbilityCd=true,alreadyStartedCd=true})
+ if not ok then
+  self:EndCooldown()
+  return
+ end
+ L.packPounce(h,u,self)
+end
+
+-- =========================================================================
+-- Gift 1: Frenzy (Бешенство) — Fixed ally/enemy targeting & attack animation sync
+-- =========================================================================
+
 local function candidate(h,u)
  return X.live(u) and h~=u and not u.wcInside and not u:IsOutOfGame() and not u:IsInvulnerable()
   and (u.winterFoe or u:IsRealHero()) and not u:IsAttackImmune()
 end
+
+function L.selectRageTarget(h,units,currentTarget,searchRadius,closeRadius)
+ local closeR=closeRadius or C.rageCloseRange
+ local maxR=searchRadius or C.search
+ local closePool,farPool={},{}
+ local hPos=h:GetAbsOrigin()
+ for _,u in ipairs(units or {}) do
+  if candidate(h,u) then
+   local d=(u:GetAbsOrigin()-hPos):Length2D()
+   if d<=maxR then
+    if d<=closeR then closePool[#closePool+1]=u else farPool[#farPool+1]=u end
+   end
+  end
+ end
+ local pool=#closePool>0 and closePool or farPool
+ if #pool==0 then return nil end
+ if #pool==1 then return pool[1] end
+ -- Avoid getting stuck forever on the same allied target when other valid targets exist
+ if currentTarget and currentTarget:GetTeamNumber()==h:GetTeamNumber() then
+  local alt={}
+  for _,u in ipairs(pool) do if u~=currentTarget then alt[#alt+1]=u end end
+  if #alt>0 then return alt[RandomInt(1,#alt)] end
+ end
+ return pool[RandomInt(1,#pool)]
+end
+
 modifier_wc_rage=class({})
 local R=modifier_wc_rage
 function R:IsPurgable() return false end
@@ -49,10 +359,12 @@ function R:CheckState() return {[MODIFIER_STATE_SILENCED]=true,[MODIFIER_STATE_M
 function R:OnCreated(k)
  if not IsServer() then return end
  self.origin=k.origin==1 self.epoch=X.epoch
+ self.swing=nil self.target=nil self.retargetAt=0
+ self.lastOrderAt=0 self.lastOrderTarget=nil
  local h=self:GetParent()
  h:Stop() h:EmitSound("Hero_TrollWarlord.BattleTrance.Cast")
  X.pop("ragecast",nil,nil,h)
- self:StartIntervalThink(.1)
+ self:StartIntervalThink(.05)
  X.log("RAGE",self:GetCaster(),h,self.origin)
 end
 function R:OnDestroy()
@@ -60,7 +372,11 @@ function R:OnDestroy()
  local h=self:GetParent()
  h.wcRageUntil=X.now()+C.immune
  h:SetForceAttackTarget(nil)
- if X.live(h) then h:Stop() end
+ if X.valid(h) then
+  h:FadeGesture(ACT_DOTA_ATTACK)
+  if X.live(h) then h:Stop() end
+ end
+ self.swing=nil
  X.log("RAGE_END",self:GetCaster(),h)
 end
 function R:spread(u)
@@ -74,50 +390,124 @@ end
 function R:OnAttackLanded(e)
  if IsServer() and e.attacker==self:GetParent() then self:spread(e.target) end
 end
+
+function R:cancelSwing(h)
+ if self.swing then
+  self.swing=nil
+  if X.valid(h) then h:FadeGesture(ACT_DOTA_ATTACK) end
+ end
+end
+
 function R:Drive()
  local h=self:GetParent()
+ local t=X.now()
  if self.epoch~=X.epoch or not X.valid(self:GetCaster()) or self:GetCaster().wcGone then self:Destroy() return end
- if h:IsStunned() or h:IsOutOfGame() then return end
- if not candidate(h,self.target) then
-  h:SetForceAttackTarget(nil)
-  local list={}
-  for _,u in ipairs(X.all(h,h:GetAbsOrigin(),C.search,true)) do if candidate(h,u) then table.insert(list,u) end end
-  if #list==0 then return end
-  self.target=list[RandomInt(1,#list)]
-  X.log("RAGE_TARGET",h,self.target)
- end
- local u=self.target
- if u:GetTeamNumber()~=h:GetTeamNumber() then
-  h:SetForceAttackTarget(u)
-  if h:GetAttackTarget()~=u then h:MoveToTargetToAttack(u) end
+ if h:IsStunned() or h:IsOutOfGame() or h:IsHexed() or h:HasModifier("modifier_wc_pounce_leap") or h:HasModifier("modifier_wc_flight") then
+  self:cancelSwing(h)
   return
  end
- -- Allied targets cannot be ordered as ordinary attack targets above deny HP.
- local p=u:GetAbsOrigin()
- if (p-h:GetAbsOrigin()):Length2D()>h:Script_GetAttackRange()+40 then h:MoveToPosition(p) return end
- if h:IsDisarmed() or X.now()<(self.next or -100) then return end
- self.next=X.now()+h:GetSecondsPerAttack(false)
- h:Stop() h:FaceTowards(p) h:StartGesture(ACT_DOTA_ATTACK)
- local n=h:GetAverageTrueAttackDamage(u)
- local function strike()
-  if not X.valid(self) or not X.live(h) or not candidate(h,u) then return end
-  X.pop("ragecast",nil,nil,u)
-  X.hurt(h,self:GetAbility(),u,n,true)
-  self:spread(u)
+
+ -- Resolve in-progress synchronized ally attack swing before issuing any movement/retarget orders
+ if self.swing then
+  local sw=self.swing
+  if not candidate(h,sw.target) or h:IsDisarmed() then
+   self:cancelSwing(h)
+  else
+   if not sw.hit and t>=sw.hitAt then
+    sw.hit=true
+    local u=sw.target
+    local reach=h:Script_GetAttackRange()+C.rageAllyHitLeeway
+    if (u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()<=reach then
+     local dmg=h:GetAverageTrueAttackDamage(u)
+     local function strike()
+      if not X.valid(self) or not X.live(h) or not candidate(h,u) then return end
+      X.pop("ragecast",nil,nil,u)
+      u:EmitSound("Hero_Lycan.Attack")
+      X.hurt(h,self:GetAbility(),u,dmg,true)
+      self:spread(u)
+     end
+     if h:IsRangedAttacker() then
+      local fx=X.particle("ragecast",h:GetAbsOrigin())
+      local start=X.now() local from=h:GetAbsOrigin()
+      local d=(from-u:GetAbsOrigin()):Length2D()/math.max(500,h:GetProjectileSpeed())
+      X.timer(h,0,function()
+       if not X.live(u) then return end
+       local f=math.min(1,(X.now()-start)/math.max(.04,d))
+       ParticleManager:SetParticleControl(fx,0,from+(u:GetAbsOrigin()-from)*f+Vector(0,0,80))
+       if f<1 then return .025 end
+       strike()
+      end,function() X.cut(fx) end)
+     else
+      strike()
+     end
+    end
+   end
+   if t<sw.endAt then return end
+   self.swing=nil
+  end
  end
- if h:IsRangedAttacker() then
-  local fx=X.particle("ragecast",h:GetAbsOrigin())
-  local start=X.now() local from=h:GetAbsOrigin()
-  local d=(from-p):Length2D()/math.max(500,h:GetProjectileSpeed())
-  X.timer(h,0,function()
-   if not X.live(u) then return end
-   local f=math.min(1,(X.now()-start)/math.max(.04,d))
-   ParticleManager:SetParticleControl(fx,0,from+(u:GetAbsOrigin()-from)*f+Vector(0,0,80))
-   if f<1 then return .025 end
-   strike()
-  end,function() X.cut(fx) end)
- else strike() end
+
+ local needPick=not candidate(h,self.target)
+ if not needPick then
+  local curDist=(self.target:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()
+  if curDist>C.search+150 then needPick=true
+  elseif t>=(self.retargetAt or 0) then needPick=true end
+ end
+ if needPick then
+  h:SetForceAttackTarget(nil)
+  local units=X.all(h,h:GetAbsOrigin(),C.search,true)
+  local chosen=L.selectRageTarget(h,units,self.target,C.search,C.rageCloseRange)
+  if not chosen then self.target=nil return end
+  if chosen~=self.target then
+   self.target=chosen
+   self.lastOrderTarget=nil
+   X.log("RAGE_TARGET",h,self.target)
+  end
+  self.retargetAt=t+C.rageRetargetInterval
+ end
+
+ local u=self.target
+ if not candidate(h,u) then return end
+
+ -- Enemy target: use native Dota 2 attack cycle via ForceAttackTarget without order spam
+ if u:GetTeamNumber()~=h:GetTeamNumber() then
+  h:SetForceAttackTarget(u)
+  if self.lastOrderTarget~=u or (t-(self.lastOrderAt or 0))>=C.rageEnemyOrderGap then
+   if h:GetAttackTarget()~=u then
+    h:MoveToTargetToAttack(u)
+   end
+   self.lastOrderTarget=u
+   self.lastOrderAt=t
+  end
+  return
+ end
+
+ -- Allied target (approved feature): chase smoothly with throttled move orders, then run synced attack-point swing
+ h:SetForceAttackTarget(nil)
+ local p=u:GetAbsOrigin()
+ local dist=(p-h:GetAbsOrigin()):Length2D()
+ local atkRange=h:Script_GetAttackRange()+35
+ if dist>atkRange then
+  if (t-(self.lastOrderAt or 0))>=C.rageMoveOrderGap or self.lastOrderTarget~=u then
+   h:MoveToPosition(p)
+   self.lastOrderAt=t
+   self.lastOrderTarget=u
+  end
+  return
+ end
+ if h:IsDisarmed() or t<(self.next or -100) then return end
+ local spa=math.max(.25,h:GetSecondsPerAttack(false))
+ local bat=math.max(.5,h:GetBaseAttackTime())
+ local rawPoint=(h.GetAttackAnimationPoint and h:GetAttackAnimationPoint()) or .33
+ local animPoint=math.max(.12,math.min(spa*.48,rawPoint*(spa/bat)))
+ local rate=math.min(3.5,math.max(.85,bat/spa))
+ self.next=t+spa
+ self.swing={target=u,hitAt=t+animPoint,endAt=t+spa,hit=false}
+ h:Stop()
+ h:FaceTowards(p)
+ h:StartGestureWithPlaybackRate(ACT_DOTA_ATTACK,rate)
 end
+
 function L.activate(m,manual)
  local h=m.h
  if not m:has("lycan",1) or manual~=C.manual or not X.live(h) or not h:HasModifier("modifier_lycan_shapeshift") or h:HasModifier("modifier_wc_rage") or X.now()<(m.rageAt or -100) then return end
@@ -125,6 +515,7 @@ function L.activate(m,manual)
  m.rageAt=X.now()+C.cooldown
  h:AddNewModifier(h,h:FindAbilityByName("lycan_shapeshift"),"modifier_wc_rage",{duration=C.duration,origin=1})
 end
+
 function R:OnIntervalThink()
  local h=self:GetParent()
  h.wcRageOrder=true
@@ -135,4 +526,5 @@ function R:OnIntervalThink()
   if X.valid(self) then self:Destroy() end
  end
 end
+
 return L

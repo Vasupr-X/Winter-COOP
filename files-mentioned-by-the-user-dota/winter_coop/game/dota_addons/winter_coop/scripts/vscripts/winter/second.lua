@@ -1,6 +1,6 @@
 local X=require("winter.pack_common")
 local C=require("winter.second_cfg")
-local Y={cfg=C,limit={bane=4,pudge=4,lycan=3,templar_assassin=4,lich=4,bounty_hunter=3,drow_ranger=4}}
+local Y={cfg=C,limit={bane=4,pudge=4,lycan=4,templar_assassin=4,lich=4,bounty_hunter=3,drow_ranger=4}}
 local art={shardBase="tusk/tusk_ice_shards_base",shardCrystal="tusk/tusk_ice_shards_crystal",iceCore="lich/lich_chain_frost_c",iceRing="lich/lich_chain_frost_rings",hook="pudge/pudge_meathook",hookhit="pudge/pudge_meathook_impact",rot="pudge/pudge_rot",
  wolves="lycan/lycan_summon_wolves_spawn",rage="troll_warlord/troll_warlord_battletrance_buff",ragecast="troll_warlord/troll_warlord_battletrance_cast",
  snowroll="tusk/tusk_snowball",snowend="tusk/tusk_snowball_destroy",nova="lich/lich_frost_nova",orb="lich/lich_chain_frost",orbHit="lich/lich_chain_frost_explode",
@@ -36,14 +36,18 @@ function Y.test()
  print("[WC] second logic checks passed")
 end
 function Y.init(mode)
- for _,name in ipairs({"gust_ice","inside","rage","orbit","satellite","arrows","bite_ice"}) do
+ for _,name in ipairs({"gust_ice","inside","rage","pounce_leap","pounce_rush","orbit","satellite","arrows","bite_ice"}) do
   LinkLuaModifier("modifier_wc_"..name,"wc_second",LUA_MODIFIER_MOTION_NONE)
  end
  mode:SetExecuteOrderFilter(function(_,e)
   if e.order_type==DOTA_UNIT_ORDER_ATTACK_TARGET then
+   local target=(e.entindex_target or -1)>0 and EntIndexToHScript(e.entindex_target)
    for _,idx in pairs(e.units or {}) do
     local h=EntIndexToHScript(idx)
     if h and h.wcLiftTarget and not h.wcLiftTarget:IsNull() and h.wcLiftTarget:entindex()==e.entindex_target then return false end
+    if X.valid(h) and X.live(target) and not h:HasModifier("modifier_wc_rage") then
+     L.onAttackOrder(h,target)
+    end
    end
   end
   if require("winter.roster").bossOrder(e) or require("winter.roster").steer(e) then return false end
@@ -108,6 +112,20 @@ function Y.sync(m)
    o:SetActivated(not a:GetToggleState())
   end
   D.mode(m,m.on[3]==1 and a and a:GetToggleState() or false)
+ elseif m.kind=="lycan" then
+  local a=h:FindAbilityByName("wc_lycan_pounce")
+  if not a and m.on[4]==1 then
+   a=h:AddAbility("wc_lycan_pounce")
+   if a then
+    a:SetLevel(1)
+    if a.GetAutoCastState and not a:GetAutoCastState() then a:ToggleAutoCast() end
+   end
+  end
+  if a then
+   if a:GetLevel()<1 and m.on[4]==1 then a:SetLevel(1) end
+   a:SetHidden(m.on[4]==0)
+   a:SetActivated(m.on[4]==1)
+  end
  end
 end
 function Y.status(m)
@@ -122,7 +140,12 @@ function Y.status(m)
   end
  elseif m.kind=="lycan" then
   local cd=math.ceil((m.rageAt or -100)-X.now())
-  return h:HasModifier("modifier_wc_rage") and "Бешенство • цель выбирается автоматически" or cd>0 and "Бешенство через "..cd.." с" or "Для бешенства нужна форма волка"
+  local rageTxt=h:HasModifier("modifier_wc_rage") and "Бешенство • цель выбирается автоматически" or cd>0 and "Бешенство через "..cd.." с" or "Для бешенства нужна форма волка"
+  if m:has("lycan",4) then
+   local autoTxt=L.isAutoPounceEnabled(h) and "Авто-прыжок ВКЛ" or "Авто-прыжок ВЫКЛ"
+   return rageTxt.."   |   Наскок: "..autoTxt
+  end
+  return rageTxt
  elseif m.kind=="drow_ranger" then
   return (m:has("drow_ranger",3) and (m.power and "Пробивающая стрела" or "Multishot") or "")..(m:has("drow_ranger",4) and ("  Метки "..(m.markCount or 0)) or "")
  end

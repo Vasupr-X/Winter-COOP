@@ -59,7 +59,7 @@ function M:OnCreated()
  self.stance=1 self.power=false self.temp={} self.perm=0 self.chain=0 self.buff={} self.marks={} self.pockets={} self.frost={} self.words={}
  if not IsServer() then return end
  self:SetHasCustomTransmitterData(true)
- self:StartIntervalThink((self.kind==J or self.kind==B or self.kind=="sven" or self.kind=="primal_beast" or self.kind=="pudge") and .03 or .2)
+ self:StartIntervalThink((self.kind==J or self.kind==B or self.kind=="sven" or self.kind=="primal_beast" or self.kind=="pudge" or self.kind=="lycan") and .03 or .2)
 end
 function M:AddCustomTransmitterData()
  return {bits=table.concat(self.on),stance=self.stance,power=self.power and 1 or 0,extra=self.extra or 0,intel=self.perm+#self.temp}
@@ -213,6 +213,7 @@ function M:OnIntervalThink()
  local h,t=self.h,now()
  if self.kind=="lycan" then
   require("winter.wardrobe").hide(h,h:HasModifier("modifier_lycan_shapeshift"))
+  Y.lycan.tick(self)
  elseif self.kind=="pudge" then Y.pudge.tick(self) end
  if self.kind=="rubick" then self.focusAt=self.focusAt or t end
  if self:has("brewmaster",2) and live(h) then
