@@ -549,9 +549,14 @@ local function spawnArenaForest(ctx,world)
 
  local canWalkFn=nil
  if GridNav and GridNav.IsTraversable then
+  local centerVec=groundPos(center,nil)
+  local maxZ=C.forest.maxElevationDelta or 110
   canWalkFn=function(p)
    local gp=groundPos(p,nil)
-   return GridNav:IsTraversable(gp) and not GridNav:IsBlocked(gp)
+   if not GridNav:IsTraversable(gp) or GridNav:IsBlocked(gp) then return false end
+   if GridNav.CanFindPath and not GridNav:CanFindPath(centerVec,gp) then return false end
+   if math.abs((gp.z or 0)-(centerVec.z or 0))>maxZ then return false end
+   return true
   end
  end
 
@@ -607,6 +612,14 @@ local function endAmbush(ctx,reason)
   pcall(ctx.ambushCancel)
   ctx.ambushCancel=nil
  end
+ if ctx.ambushStrikeCancel then
+  pcall(ctx.ambushStrikeCancel)
+  ctx.ambushStrikeCancel=nil
+ end
+ if ctx.ambushTelegraphFx then
+  cutParticle(ctx.ambushTelegraphFx)
+  ctx.ambushTelegraphFx=nil
+ end
  ctx.ambushState=nil
  if isValid(boss) then
   boss.wcBusy=false
@@ -622,7 +635,7 @@ local function endAmbush(ctx,reason)
   if b and b.activeAttack and b.activeAttack.id=="ambush" then
    ctx.manager.bosses:finishAttack(C.boss.id,"ambush")
   end
-  if reason=="ambush_strike" and C.ambush.recoveryDuration>0 then
+  if (reason=="ambush_strike" or reason=="ambush_dodged") and C.ambush.recoveryDuration>0 then
    ctx.manager.bosses:setWindow(C.boss.id,{kind="recovery",duration=C.ambush.recoveryDuration})
   end
  end
@@ -705,27 +718,55 @@ local function executeAmbush(ctx,bossState,hint,world)
   local tPos=getPos(state.target)
   local dTarget=dist2D(bPos,tPos)
   if dTarget<=C.ambush.strikeRange then
-   -- Strike from stealth -> root target + reveal Treant!
+   -- Stop, face target, reveal, and play synced windup animation before applying root + damage
+   local strikeTarget=state.target
+   if boss.Stop then boss:Stop() end
+   if boss.FaceTowards then boss:FaceTowards(toVector(tPos)) end
+   if boss.RemoveModifierByName then boss:RemoveModifierByName("modifier_wc_treant_guise") end
    if boss.StartGesture then pcall(function() boss:StartGesture(ACT_DOTA_ATTACK) end) end
-   playSound(C.assets.sounds.ambushStrike,boss,tPos)
-   popParticle(C.assets.particles.ambushRoot,tPos,state.target,180)
-   if ApplyDamage then
-    ApplyDamage({
-     victim=state.target,
-     attacker=boss,
-     damage=C.ambush.strikeDamage,
-     damage_type=DAMAGE_TYPE_MAGICAL,
-    })
-   end
-   if isAlive(state.target) and state.target.AddNewModifier then
-    state.target:AddNewModifier(boss,nil,"modifier_wc_treant_ambush_root",{duration=C.ambush.rootDuration})
-   end
-   ctx.manager.events:emit("treant_ambush_strike",{
-    target=state.target,
-    damage=C.ambush.strikeDamage,
-    rootDuration=C.ambush.rootDuration,
-   })
-   endAmbush(ctx,"ambush_strike")
+   ctx.ambushTelegraphFx=createParticle(C.assets.particles.telegraphRing,groundPos(tPos,nil),nil,C.ambush.strikeHitRadius*0.55)
+   ctx.ambushCancel=nil
+   ctx.ambushStrikeCancel=runTimer(ctx,C.ambush.strikeWindup or 0.5,function()
+    if ctx.ambushTelegraphFx then cutParticle(ctx.ambushTelegraphFx) ctx.ambushTelegraphFx=nil end
+    if ctx.cleaned or not isAlive(boss) or (boss.IsStunned and boss:IsStunned()) or (boss.IsHexed and boss:IsHexed()) then
+     endAmbush(ctx,"interrupted")
+     return nil
+    end
+    local hit=false
+    if isAlive(strikeTarget) then
+     local curTargetPos=getPos(strikeTarget)
+     if dist2D(getPos(boss),curTargetPos)<=(C.ambush.strikeHitRadius or 320) then
+      hit=true
+      playSound(C.assets.sounds.ambushStrike,boss,curTargetPos)
+      popParticle(C.assets.particles.ambushRoot,curTargetPos,strikeTarget,180)
+      if ApplyDamage then
+       ApplyDamage({
+        victim=strikeTarget,
+        attacker=boss,
+        damage=C.ambush.strikeDamage,
+        damage_type=DAMAGE_TYPE_MAGICAL,
+       })
+      end
+      if isAlive(strikeTarget) and strikeTarget.AddNewModifier then
+       strikeTarget:AddNewModifier(boss,nil,"modifier_wc_treant_ambush_root",{duration=C.ambush.rootDuration})
+      end
+      ctx.manager.events:emit("treant_ambush_strike",{
+       target=strikeTarget,
+       damage=C.ambush.strikeDamage,
+       rootDuration=C.ambush.rootDuration,
+      })
+     else
+      ctx.manager.events:emit("treant_ambush_dodged",{target=strikeTarget})
+     end
+    end
+    endAmbush(ctx,hit and "ambush_strike" or "ambush_dodged")
+    return nil
+   end,function(wasCancelled)
+    if wasCancelled and ctx.ambushTelegraphFx then
+     cutParticle(ctx.ambushTelegraphFx)
+     ctx.ambushTelegraphFx=nil
+    end
+   end)
    return nil
   end
 
@@ -870,7 +911,23 @@ local function launchVineFromTree(ctx,et,world)
  end)
 end
 
+local function clearEnchantCastTelegraphs(ctx)
+ if ctx.enchantCastCancel then
+  pcall(ctx.enchantCastCancel)
+  ctx.enchantCastCancel=nil
+ end
+ for i=1,#(ctx.enchantCastFx or {}) do
+  cutParticle(ctx.enchantCastFx[i])
+ end
+ ctx.enchantCastFx={}
+ if isValid(ctx.boss) and ctx.boss.wcEnchantCasting then
+  ctx.boss.wcEnchantCasting=false
+  ctx.boss.wcBusy=false
+ end
+end
+
 local function endEnchantedPhase(ctx,reason)
+ clearEnchantCastTelegraphs(ctx)
  if ctx.enchantedTimerCancel then
   pcall(ctx.enchantedTimerCancel)
   ctx.enchantedTimerCancel=nil
@@ -913,137 +970,181 @@ local function executeEnchantTrees(ctx,bossState,hint,world)
   return
  end
 
- ctx.manager.bosses:setPhase(C.boss.id,"enchanted_grove","enchant_trees_started")
+ ctx.manager.bosses:setPhase(C.boss.id,"enchanted_grove","enchant_trees_cast_started")
  ctx.enchantedTrees={}
+ boss.wcBusy=true
+ boss.wcEnchantCasting=true
+ if boss.Stop then boss:Stop() end
+ if boss.StartGesture then pcall(function() boss:StartGesture(ACT_DOTA_CAST_ABILITY_4) end) end
  playSound(C.assets.sounds.enchantCast,boss,getPos(boss))
  popParticle(C.assets.particles.enchantAura,getPos(boss),boss,360)
 
- for idx,tr in ipairs(chosen) do
-  -- Convert ordinary tree to enchanted tree WITHOUT triggering ordinary-tree Ent spawn
-  tr.enchanted=true
-  removeTempTreeSilent(tr)
-
-  local pos=groundPos(tr.pos,nil)
-  local unit=nil
-  if CreateUnitByName then
-   unit=CreateUnitByName("npc_winter_enchanted_tree",pos,false,nil,nil,DOTA_TEAM_BADGUYS)
-  end
-  local objId="treant_enchanted_"..tostring(ctx.enchantSeq)
-  ctx.enchantSeq=ctx.enchantSeq+1
-
-  local particles={}
-  local auraFx=createParticle(C.assets.particles.enchantAura,pos,unit,155)
-  if auraFx then particles[#particles+1]=auraFx end
-  local tetherFx=createParticle(C.assets.particles.tether,pos,nil,nil)
-  if tetherFx and ParticleManager then
-   ParticleManager:SetParticleControl(tetherFx,0,toVector(pos))
-   ParticleManager:SetParticleControl(tetherFx,1,toVector(getPos(boss)))
-   particles[#particles+1]=tetherFx
-  end
-
-  local et={
-   id=objId,
-   treeRec=tr,
-   entity=unit,
-   pos={x=pos.x or tr.pos.x,y=pos.y or tr.pos.y,z=pos.z or tr.pos.z or 0},
-   alive=true,
-   tetherFx=tetherFx,
-   vineShot=idx-1,
-   suppressEnt=false,
-  }
-  ctx.enchantedTrees[objId]=et
-
-  if isValid(unit) then
-   if unit.SetBaseMaxHealth then unit:SetBaseMaxHealth(C.enchanted.hitSegments) end
-   if unit.SetMaxHealth then unit:SetMaxHealth(C.enchanted.hitSegments) end
-   if unit.SetHealth then unit:SetHealth(C.enchanted.hitSegments) end
-   unit.wcOnSegmentHit=function(attacker)
-    TreantBoss.onEnchantedTreeHit(ctx,objId,attacker)
-   end
-   if unit.AddNewModifier then
-    unit:AddNewModifier(boss,nil,"modifier_wc_treant_enchanted_tree",{})
-   end
-  end
-
-  ctx.manager:registerObject({
-   id=objId,
-   kind="enchanted_tree",
-   tag="tree",
-   entity=unit,
-   pos=et.pos,
-   radius=120,
-   segments=C.enchanted.hitSegments,
-   maxSegments=C.enchanted.hitSegments,
-   targetable=true,
-   destructible=true,
-   state="enchanted",
-   owner=boss,
-   particles=particles,
-   cleanupEntity=true,
-   meta={treeId=tr.id,slot=idx},
-   onDestroy=function(obj,reason,killer)
-    et.alive=false
-    tr.alive=false
-    tr.enchanted=false
-    playSound(C.assets.sounds.enchantDestroy,nil,et.pos)
-    TreantBoss.syncLivingArmor(ctx)
-    if C.enchanted.spawnRegularEntOnDestroy and not et.suppressEnt and reason=="destroyed" and not ctx.cleaned then
-     ctx.manager:spawnUnit("treant_ent",groundPos(et.pos,nil),{
-      category="ordinary",
-      role="ent",
-      tags={"boss_treant","ent"},
-      limits={perKindCap={treant_ent=C.encounter.maxEnts}},
-      mockSpawner=ctx.mockEntSpawner,
-     })
-    end
-    if not ctx.cleaned and TreantBoss.countActiveEnchantedTrees(ctx)==0 then
-     endEnchantedPhase(ctx,"all_enchanted_trees_destroyed")
-    end
-   end,
-  })
+ -- Readable windup telegraph on the 3 chosen ordinary trees before transformation
+ ctx.enchantCastFx={}
+ for _,tr in ipairs(chosen) do
+  local fx=createParticle(C.assets.particles.telegraphRing,groundPos(tr.pos,nil),nil,160)
+  if fx then ctx.enchantCastFx[#ctx.enchantCastFx+1]=fx end
  end
 
- TreantBoss.syncLivingArmor(ctx)
- ctx.manager.events:emit("treant_enchanted_trees_created",{
-  count=TreantBoss.countActiveEnchantedTrees(ctx),
-  block=ctx.livingArmorBlock,
- })
-
- local phaseEndAt=now()+C.enchanted.phaseMaxDuration
- local nextVineAt=now()+C.enchanted.vineInterval
-
- ctx.enchantedTimerCancel=runTimer(ctx,0.25,function()
+ ctx.enchantCastCancel=runTimer(ctx,C.enchanted.castDuration or 1.2,function()
+  ctx.enchantCastCancel=nil
+  for i=1,#(ctx.enchantCastFx or {}) do cutParticle(ctx.enchantCastFx[i]) end
+  ctx.enchantCastFx={}
+  if isValid(boss) then
+   boss.wcEnchantCasting=false
+   boss.wcBusy=false
+  end
   if ctx.cleaned or not isAlive(boss) then
-   endEnchantedPhase(ctx,"boss_dead")
+   endEnchantedPhase(ctx,"cast_interrupted")
    return nil
   end
-  if TreantBoss.countActiveEnchantedTrees(ctx)==0 then
-   endEnchantedPhase(ctx,"all_enchanted_trees_destroyed")
-   return nil
-  end
-  local cur=now()
-  if cur>=phaseEndAt then
-   endEnchantedPhase(ctx,"phase_timeout")
-   return nil
-  end
-  -- Update tether endpoint to follow Treant
-  local bPos=toVector(getPos(boss))
-  for _,et in pairs(ctx.enchantedTrees) do
-   if et.alive and et.tetherFx and ParticleManager then
-    ParticleManager:SetParticleControl(et.tetherFx,1,bPos)
+
+  local spawnedCount=0
+  for idx,tr in ipairs(chosen) do
+   if tr.alive and not tr.enchanted then
+    -- Convert ordinary tree to enchanted tree WITHOUT triggering ordinary-tree Ent spawn
+    tr.enchanted=true
+    removeTempTreeSilent(tr)
+
+    local pos=groundPos(tr.pos,nil)
+    local unit=nil
+    if CreateUnitByName then
+     unit=CreateUnitByName("npc_winter_enchanted_tree",pos,false,nil,nil,DOTA_TEAM_BADGUYS)
+    end
+    local objId="treant_enchanted_"..tostring(ctx.enchantSeq)
+    ctx.enchantSeq=ctx.enchantSeq+1
+    spawnedCount=spawnedCount+1
+
+    local particles={}
+    local auraFx=createParticle(C.assets.particles.enchantAura,pos,unit,155)
+    if auraFx then particles[#particles+1]=auraFx end
+    local tetherFx=createParticle(C.assets.particles.tether,pos,nil,nil)
+    if tetherFx and ParticleManager then
+     ParticleManager:SetParticleControl(tetherFx,0,toVector(pos))
+     ParticleManager:SetParticleControl(tetherFx,1,toVector(getPos(boss)))
+     particles[#particles+1]=tetherFx
+    end
+
+    local et={
+     id=objId,
+     treeRec=tr,
+     entity=unit,
+     pos={x=pos.x or tr.pos.x,y=pos.y or tr.pos.y,z=pos.z or tr.pos.z or 0},
+     alive=true,
+     tetherFx=tetherFx,
+     vineShot=idx-1,
+     suppressEnt=false,
+    }
+    ctx.enchantedTrees[objId]=et
+
+    if isValid(unit) then
+     if unit.SetBaseMaxHealth then unit:SetBaseMaxHealth(C.enchanted.hitSegments) end
+     if unit.SetMaxHealth then unit:SetMaxHealth(C.enchanted.hitSegments) end
+     if unit.SetHealth then unit:SetHealth(C.enchanted.hitSegments) end
+     unit.wcOnSegmentHit=function(attacker)
+      TreantBoss.onEnchantedTreeHit(ctx,objId,attacker)
+     end
+     if unit.AddNewModifier then
+      unit:AddNewModifier(boss,nil,"modifier_wc_treant_enchanted_tree",{})
+     end
+    end
+
+    ctx.manager:registerObject({
+     id=objId,
+     kind="enchanted_tree",
+     tag="tree",
+     entity=unit,
+     pos=et.pos,
+     radius=120,
+     segments=C.enchanted.hitSegments,
+     maxSegments=C.enchanted.hitSegments,
+     targetable=true,
+     destructible=true,
+     state="enchanted",
+     owner=boss,
+     particles=particles,
+     cleanupEntity=true,
+     meta={treeId=tr.id,slot=idx},
+     onDestroy=function(obj,reason,killer)
+      et.alive=false
+      tr.alive=false
+      tr.enchanted=false
+      playSound(C.assets.sounds.enchantDestroy,nil,et.pos)
+      TreantBoss.syncLivingArmor(ctx)
+      if C.enchanted.spawnRegularEntOnDestroy and not et.suppressEnt and reason=="destroyed" and not ctx.cleaned then
+       ctx.manager:spawnUnit("treant_ent",groundPos(et.pos,nil),{
+        category="ordinary",
+        role="ent",
+        tags={"boss_treant","ent"},
+        limits={perKindCap={treant_ent=C.encounter.maxEnts}},
+        mockSpawner=ctx.mockEntSpawner,
+       })
+      end
+      if not ctx.cleaned and TreantBoss.countActiveEnchantedTrees(ctx)==0 then
+       endEnchantedPhase(ctx,"all_enchanted_trees_destroyed")
+      end
+     end,
+    })
    end
   end
-  -- Fire Nature's Grasp vine every 2.0 seconds from each alive Enchanted Tree (§2.4.2)
-  if cur>=nextVineAt then
-   nextVineAt=cur+C.enchanted.vineInterval
-   local snap=ctx.manager:getWorldSnapshot(false)
+
+  if spawnedCount==0 then
+   endEnchantedPhase(ctx,"trees_cut_during_cast")
+   return nil
+  end
+
+  TreantBoss.syncLivingArmor(ctx)
+  ctx.manager.events:emit("treant_enchanted_trees_created",{
+   count=TreantBoss.countActiveEnchantedTrees(ctx),
+   block=ctx.livingArmorBlock,
+  })
+
+  local phaseEndAt=now()+C.enchanted.phaseMaxDuration
+  local nextVineAt=now()+C.enchanted.vineInterval
+
+  ctx.enchantedTimerCancel=runTimer(ctx,0.25,function()
+   if ctx.cleaned or not isAlive(boss) then
+    endEnchantedPhase(ctx,"boss_dead")
+    return nil
+   end
+   if TreantBoss.countActiveEnchantedTrees(ctx)==0 then
+    endEnchantedPhase(ctx,"all_enchanted_trees_destroyed")
+    return nil
+   end
+   local cur=now()
+   if cur>=phaseEndAt then
+    endEnchantedPhase(ctx,"phase_timeout")
+    return nil
+   end
+   -- Update tether endpoint to follow Treant
+   local bPos=toVector(getPos(boss))
    for _,et in pairs(ctx.enchantedTrees) do
-    if et.alive then
-     launchVineFromTree(ctx,et,snap)
+    if et.alive and et.tetherFx and ParticleManager then
+     ParticleManager:SetParticleControl(et.tetherFx,1,bPos)
     end
    end
+   -- Fire Nature's Grasp vine every 2.0 seconds from each alive Enchanted Tree (§2.4.2)
+   if cur>=nextVineAt then
+    nextVineAt=cur+C.enchanted.vineInterval
+    local snap=ctx.manager:getWorldSnapshot(false)
+    for _,et in pairs(ctx.enchantedTrees) do
+     if et.alive then
+      launchVineFromTree(ctx,et,snap)
+     end
+    end
+   end
+   return 0.25
+  end)
+  return nil
+ end,function(wasCancelled)
+  if wasCancelled then
+   for i=1,#(ctx.enchantCastFx or {}) do cutParticle(ctx.enchantCastFx[i]) end
+   ctx.enchantCastFx={}
+   if isValid(boss) and boss.wcEnchantCasting then
+    boss.wcEnchantCasting=false
+    boss.wcBusy=false
+   end
   end
-  return 0.25
  end)
 end
 
@@ -1192,7 +1293,12 @@ function TreantBoss.buildDefinition()
        executeEnchantTrees(ctx,bState,hint,world)
       end,
       onInterrupt=function(bState,reason)
-       -- Cast interrupt stops cast only; active enchanted trees are cleared on boss death/cleanup
+       if ctx.boss and ctx.boss.wcEnchantCasting then
+        clearEnchantCastTelegraphs(ctx)
+        if ctx.manager and ctx.manager.bosses then
+         ctx.manager.bosses:setPhase(C.boss.id,"prowl",reason or "cast_interrupted")
+        end
+       end
       end,
      },
     },
