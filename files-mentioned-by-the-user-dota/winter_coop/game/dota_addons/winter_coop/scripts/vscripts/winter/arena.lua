@@ -101,7 +101,7 @@ function A.step(team,order,behaviorHook)
  for _,u in ipairs(A.foes) do
   if not u:IsNull() and u:IsAlive() then
    left=left+1
-   if order and not u.wcBusy and not u:HasModifier("modifier_wc_rage") and not u:HasModifier("modifier_wc_flight") then
+   if order and not u.wcDuo and not u.wcBusy and not u:HasModifier("modifier_wc_rage") and not u:HasModifier("modifier_wc_flight") then
     local closest,range=nil,math.huge
     for _,h in pairs(team) do
      if h:IsAlive() then

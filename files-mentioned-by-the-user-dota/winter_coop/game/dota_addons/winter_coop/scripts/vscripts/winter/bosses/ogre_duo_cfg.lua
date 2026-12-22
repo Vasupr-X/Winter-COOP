@@ -4,6 +4,9 @@ return {
  encounter={
   id="ogre_duo",
   title="Громила и Чародей",
+  recovery=1.55,
+  supportDistance=480,
+  bruteHull=88, mageHull=64,
   spawnOffset=340, -- initial horizontal separation from arena center (П)
  },
  brute={
@@ -15,7 +18,8 @@ return {
   -- 2. Slow leap to target area + 2 rocks per alive hero
   leapCooldown=13.0,          -- (В)
   leapInitialDelay=5.0,       -- (П)
-  leapWindup=0.90,            -- readable windup telegraph before jump (П)
+  smashWindup=1.25, smashReach=175,
+  leapWindup=1.35,            -- readable windup telegraph before jump (П)
   leapDuration=1.15,          -- airborne arc time (П)
   leapHeight=340,             -- peak Z arc height (П)
   leapMinRange=260,           -- avoid jumping in place (У principle)
@@ -36,7 +40,7 @@ return {
   fissureCooldown=19.0,       -- (В)
   fissureInitialDelay=11.0,   -- (П)
   fissureCount=4,             -- (У: 4 sequential slams = 4 fissures)
-  fissureWindup=0.65,         -- per-slam readable telegraph (П)
+  fissureWindup=1.25,         -- per-slam readable telegraph (П)
   fissurePause=1.25,          -- time between consecutive slams (В)
   fissureSegments=8,          -- physical segments per growing fissure (В)
   fissureStepLength=115,      -- distance between segments (~920 total length) (В)
@@ -77,7 +81,8 @@ return {
   pushCooldown=10.5,          -- (В)
   pushInitialDelay=4.5,       -- (П)
   pushRange=540,              -- trigger distance to hero (П)
-  pushWindup=0.75,            -- readable frontal telegraph (П)
+  supportWindup=1.1,
+  pushWindup=1.25,            -- readable frontal telegraph (П)
   pushLength=520,             -- frontal zone length (П)
   pushWidth=210,              -- frontal zone half-width (П)
   pushDamage=155,             -- (В)
@@ -90,8 +95,8 @@ return {
  },
  assets={
   -- Verified models in repo/Dota 2
-  bruteModel="models/creeps/neutral_creeps/n_creep_ogre_lrg/n_creep_ogre_lrg.vmdl",
-  mageModel="models/creeps/neutral_creeps/n_creep_ogre_med/n_creep_ogre_med.vmdl",
+  bruteModel="models/creeps/neutral_creeps/n_creep_ogre_med/n_creep_ogre_med.vmdl",
+  mageModel="models/creeps/neutral_creeps/n_creep_ogre_lrg/n_creep_ogre_lrg.vmdl",
   rockModel="models/particle/tiny_rocks.vmdl",
   fissureModel="models/props_debris/riveredge_rocks_small001_snow.vmdl",
 

@@ -102,6 +102,7 @@ return function(s,team,A,G,R,H)
     say("hero NAME/N | next | gift 1-4 [on/off] | only 1-4 | gifts on/off")
     say("heal/refresh | level [30] | gold [99999] | item NAME | aghs [on/off] | shard [on/off]")
     say("enemy TYPE [N] | captain [blood/prophet] | ally [HERO] | allies [on/off] | dummy [here] | line | clear")
+    say("ogre off/on | smash | leap | fissure | heal | shield | push")
     say("round 1/2 | repeat | boss [ogre_duo] | hearts N | vigor PCT | reset (Rubick) | ichor (Bane)")
    end
    return
@@ -349,6 +350,8 @@ return function(s,team,A,G,R,H)
   elseif cmd=="clear" then
    A.clear()
    say("Cleared arena test units")
+  elseif cmd=="ogre" then
+   say(require("winter.bosses.ogre_duo").debugCommand(GameRules.WinterEncounters,arg,h))
   elseif cmd=="boss" then
    local EM=GameRules.WinterEncounters
    local bossId=(arg~="" and arg) or "ogre_duo"

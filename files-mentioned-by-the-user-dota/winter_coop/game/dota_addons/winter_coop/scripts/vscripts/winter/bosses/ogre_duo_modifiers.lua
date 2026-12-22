@@ -2,37 +2,16 @@
 local C=require("winter.bosses.ogre_duo_cfg")
 local M={}
 
--- 1. Ogre Brute passive AoE basic attack (hits heroes in area AND intentionally hits Frostmage).
-modifier_wc_ogre_brute_cleave=class({})
-local Cleave=modifier_wc_ogre_brute_cleave
-function Cleave:IsHidden() return true end
-function Cleave:IsPurgable() return false end
-function Cleave:DeclareFunctions() return {MODIFIER_EVENT_ON_ATTACK_LANDED} end
-function Cleave:OnAttackLanded(e)
- if not IsServer() then return end
- local brute=self:GetParent()
- if e.attacker~=brute or not e.target or e.target:IsNull() or not brute:IsAlive() then return end
- local impactPos=e.target:GetAbsOrigin()
- local radius=C.brute.basicAoeRadius
- local baseDmg=e.original_damage or e.damage or brute:GetAverageTrueAttackDamage(e.target)
- local splashDmg=baseDmg*C.brute.basicAoeDamagePct
- local fx=ParticleManager:CreateParticle(C.assets.slam,PATTACH_WORLDORIGIN,nil)
- ParticleManager:SetParticleControl(fx,0,impactPos)
- ParticleManager:SetParticleControl(fx,1,Vector(radius,radius,radius))
- ParticleManager:ReleaseParticleIndex(fx)
- brute:EmitSound(C.assets.smashSound)
- -- Damage all heroes in AoE (excluding primary target to avoid double-hitting it)
- local heroes=FindUnitsInRadius(brute:GetTeamNumber(),impactPos,nil,radius,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_ANY_ORDER,false)
- for _,u in ipairs(heroes) do
-  if u and not u:IsNull() and u:IsAlive() and u~=e.target then
-   ApplyDamage({victim=u,attacker=brute,damage=splashDmg,damage_type=DAMAGE_TYPE_PHYSICAL})
-  end
- end
- -- Intentional friendly-fire boss interaction: check if Ogre Frostmage is inside the smash AoE
- local cb=brute.wcOgreOnBruteAreaHit
- if cb then
-  pcall(cb,impactPos,radius,baseDmg*C.brute.friendlyDamageFactor,"basic_aoe")
- end
+-- Scripted swings and casts own facing until recovery. PerformAttack remains available.
+modifier_wc_ogre_lock=class({})
+function modifier_wc_ogre_lock:IsHidden() return true end
+function modifier_wc_ogre_lock:IsPurgable() return false end
+function modifier_wc_ogre_lock:DeclareFunctions()
+ return {MODIFIER_PROPERTY_DISABLE_TURNING}
+end
+function modifier_wc_ogre_lock:GetModifierDisableTurning() return 1 end
+function modifier_wc_ogre_lock:CheckState()
+ return {[MODIFIER_STATE_ROOTED]=true}
 end
 
 -- 2. Single transferable Frost Shield (Neutral Ogre Ice Armor reference).
@@ -84,7 +63,7 @@ end
 
 function M.init()
  for _,name in ipairs({
-  "modifier_wc_ogre_brute_cleave",
+  "modifier_wc_ogre_lock",
   "modifier_wc_ogre_frost_shield",
   "modifier_wc_ogre_frost_slow",
   "modifier_wc_ogre_channel",
