@@ -167,6 +167,7 @@ function Activate()
  if not encOk then print("[WC] ERROR encounter self-test "..tostring(encErr)) end
  require("winter.bosses.treant").init()
  require("winter.bosses.pack_extra").init()
+ require("winter.ai.mirror_copies").init()
  local BossAI=require("winter.ai.boss_ai").new()
  local dir=Encounters:useAIDirector(true)
  dir:setBossAI(BossAI)
