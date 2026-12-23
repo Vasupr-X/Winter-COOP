@@ -47,7 +47,7 @@
   }
   if(typeof GameUI==="undefined"||typeof GameUI.IsKeyDown!=="function")return;
   let down=false;
-  try {down=GameUI.IsKeyDown("W");} catch(err){return;}
+  try {down=GameUI.IsKeyDown(typeof KEY_W==="number"?KEY_W:33);} catch(err){return;}
   if(down){
    const xy=GameUI.GetCursorPosition(),root=$.GetContextPanel();
    if(!origin){
@@ -238,10 +238,10 @@
  }
  GameEvents.Subscribe("winter_state",function(s){
   if(+s.test!==1){opened=false;if(root)root.visible=false;return;}
-  if(!root)build();root.visible=true;
+  if(!root){build();request(true);}root.visible=true;
  });
  GameEvents.Subscribe("wc_dev_state",function(e){
-  if(!root||!opened)return;
+  if(!root)return;
   if(e.section){
    const arr=parts[e.section]||(parts[e.section]=[]);
    values(e.rows).forEach(function(x,i){arr[+e.offset-1+i]=x;});
@@ -250,6 +250,10 @@
    manifest=e.manifest;
    if(+e.chunked)Object.keys(parts).forEach(function(k){manifest[k]=parts[k];});
    parts={};draw();
+   const counts=values(manifest.categories).map(function(c){
+    return c.id+"="+values(manifest.actions).filter(function(a){return a.category===c.id;}).length;
+   });
+   $.Msg("[WC] Panorama R6 tabs ",counts.join(" "));
   }
   if(e.feedback){feedback.text=e.feedback;feedback.style.color=+e.success?"#adf0cc":"#ff9984";}
   if(e.state){

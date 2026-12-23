@@ -64,7 +64,7 @@ return function()
    },
   })
   local manifest=tools:buildManifest(0)
-  assert(#manifest.categories==6,"Manifest must expose all 6 Dev Panel sections")
+  assert(#manifest.categories==12,"Manifest must expose all 12 Dev Panel sections")
   assert(tools:execute(0,"sample.ping",{})==true and fired==true,"Registered provider action must execute")
 
   -- 5. Target requirement validation

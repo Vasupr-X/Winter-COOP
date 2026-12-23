@@ -17,6 +17,11 @@ local ExtraBosses = require("winter.bosses.pack_extra")
 local M = {}
 
 local function reg(tt, spec)
+ spec.providerId = "ai_r6_systems"
+ spec.run = function(ctx, params)
+  ctx.params = params or {}
+  return spec.handler(ctx)
+ end
  tt:registerAction(spec)
 end
 
@@ -24,7 +29,8 @@ function M.init(tt)
  if not tt then return end
 
  -- Live provider state exported to Panorama diagnostics bar
- tt:registerProvider("ai_r6_systems", {
+ tt:registerProvider({
+  id = "ai_r6_systems", category = "ai_director",
   label = "AI & R6 Systems",
   getState = function()
    local mgr = tt.encounters
@@ -176,7 +182,14 @@ function M.init(tt)
   label = "Собрать кампанию 3 Актов",
   category = "economy",
   handler = function()
+   if tt.s and tt.s.phase=="fight" then return false,"Сначала остановите бой" end
    local st = Progression.buildCampaign()
+   if tt.s and tt.s.phase~="lobby" then
+    tt.s.campaign=true
+    tt.s.round=1
+    tt.s.phase="prepare"
+    tt.s.untilTime=GameRules:GetGameTime()+tt.run.config.prepare
+   end
    return true, "Кампания создана: " .. #st.stages .. " этапов, старт=" .. tostring(st.stages[1].encounterId)
   end,
  })
@@ -486,11 +499,9 @@ function M.init(tt)
   id = "ai.mirror.start_final",
   label = "Запустить финального босса: Зеркальные Копии",
   category = "mirror",
-  handler = function()
+  handler = function(ctx)
    if not tt.encounters then return false, "EncounterManager недоступен" end
-   tt.encounters:start("boss_mirror_copies", 1, GameRules and GameRules:GetGameTime() or 0)
-   if tt.s then tt.s.phase = "fight" tt.s.testBoss = true end
-   return true, "Финальный бой: Зеркальные Копии запущен!"
+   return tt:execute(ctx.playerId,"boss.start",{bossId="boss_mirror_copies"})
   end,
  })
 
