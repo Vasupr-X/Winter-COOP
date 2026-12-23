@@ -4,13 +4,14 @@ local G
 local R=require("winter.run")
 local A=require("winter.arena")
 local Mode=require("winter.mode_cfg")
+local Evac=require("winter.evacuation")
 local Encounters=require("winter.encounters.manager").new()
 local good,bad=DOTA_TEAM_GOODGUYS,DOTA_TEAM_BADGUYS
 local s,team=R.new(),{}
 local participants,nextOrder,last=0,0,""
 local snow="particles/rain_fx/snow.vpcf"
 function Precache(ctx) require("winter.roster").precache(ctx) require("winter.third").precache(ctx) require("winter.second").precache(ctx) require("winter.pack_common").precache(ctx) H.precache(ctx)
- C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx) require("winter.bosses.treant").precache(ctx) require("winter.bosses.pack_extra").precache(ctx)
+ C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx) require("winter.bosses.treant").precache(ctx) require("winter.bosses.pack_extra").precache(ctx) Evac.precache(ctx)
  PrecacheResource("particle",snow,ctx)
 end
 local function hud(t,left,alive)
@@ -100,16 +101,18 @@ local function tick()
   if t>=nextOrder then nextOrder=t+0.8 end
   local cfg=R.config
   local bossCleared=Encounters:isBossFight() and Encounters:isComplete()
-  s.returning=not Encounters:isBossFight() and t>=s.untilTime
-  local home=0
-  for _,h in pairs(team) do
-   if h:IsAlive() and s.returning and (h:GetAbsOrigin()-A.center):Length2D()<=cfg.safeRadius then
-    home=home+1
-    h:AddNewModifier(h,nil,"modifier_invulnerable",{duration=0.35})
-   end
+  local evacNow=not Encounters:isBossFight() and t>=s.untilTime
+  if evacNow and not s.returning then
+   s.returning=true
+   Evac.start({center=A.center,now=t,director=Encounters:getController(),world=Encounters:getWorldSnapshot(false)})
   end
-  if bossCleared or (s.returning and home==alive and alive>0) then
+  local allSafe=false
+  if s.returning then
+   allSafe=Evac.tick(team,s,R,t)
+  end
+  if bossCleared or (s.returning and allSafe) then
    s.returning=false
+   Evac.cleanup("cleared")
    Encounters:finish(bossCleared and "boss_defeated" or "cleared")
    if s.testBoss then
     s.phase="test_idle" s.testBoss=nil s.untilTime=nil
@@ -148,6 +151,7 @@ local function tick()
   s.phase="fight" left=#A.foes
  end
  if s.phase=="won" or s.phase=="lost" then
+  Evac.cleanup(s.phase)
   for _,mod in pairs(G.mods) do require("winter.second").cleanup(mod,"cleanup") end
   Encounters:abort(s.phase) s.finish=t+5 print("[Winter] "..s.phase)
  end
@@ -155,8 +159,9 @@ local function tick()
  return 0.2
 end
 function Activate()
- C.init() R.test() Mode.test()
+ C.init() R.test() Mode.test() Evac.init()
  Encounters:bind({arena=A,combat=C,run=R,runState=s,team=team})
+ Encounters.world:setDoorPositions(Evac.getSafeRoomPositions(A.center))
  GameRules.WinterEncounters=Encounters
  local encOk,encErr=pcall(require("winter.encounters.check_encounters"))
  if not encOk then print("[WC] ERROR encounter self-test "..tostring(encErr)) end

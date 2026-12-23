@@ -233,5 +233,11 @@
  "DOTA_Tooltip_modifier_wc_razor_link_buff" "Static Link (усиление)"
  "DOTA_Tooltip_modifier_wc_enigma_malefice" "Malefice"
  "DOTA_Tooltip_modifier_wc_et_sleep" "Echo Stomp (сон)"
+ "npc_winter_old_year" "Старый Год"
+ "npc_winter_greevil" "Грявол-похититель"
+ "DOTA_Tooltip_modifier_wc_greevil_latched" "Сцепившийся грявол"
+ "DOTA_Tooltip_modifier_wc_greevil_latched_Description" "Нанесите 3 автоатаки, чтобы сбить грявола."
+ "DOTA_Tooltip_modifier_wc_greevil_drag" "Тащат к Старому Году"
+ "DOTA_Tooltip_modifier_wc_greevil_drag_Description" "Гряволы тащат вас к верхним вратам Старого Года. Бейте их автоатаками или зовите союзников!"
  }
 }
