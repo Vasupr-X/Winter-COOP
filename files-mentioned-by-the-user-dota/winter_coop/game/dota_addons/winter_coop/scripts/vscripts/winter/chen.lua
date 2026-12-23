@@ -18,6 +18,10 @@ function shield:GetModifierIncomingDamageConstant(e)
 end
 local aura=R.mod("favor",{MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS})
 function aura:GetModifierPhysicalArmorBonus() return self:GetStackCount() end
+-- R5 §13.17: tamed creeps receive +25% base HP & +25% base attack damage
+local tamedBoost=R.mod("tamed_boost",{MODIFIER_PROPERTY_EXTRA_HEALTH_PERCENTAGE,MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE})
+function tamedBoost:GetModifierExtraHealthPercentage() return 25 end
+function tamedBoost:GetModifierBaseDamageOutgoing_Percentage() return 25 end
 local function heal(m,v,n,a,already)
  if not X.live(v) then return end
  local excess=math.max(0,n+v:GetHealth()-v:GetMaxHealth())
@@ -55,7 +59,9 @@ end
 local tame=R.skill("tame","chen_holy_persuasion",function(m,a,o,h,u)
  if not X.ordinary(u) or count(m)>=(m.on[2]==1 and C.max or C.base) then a:EndCooldown() h:GiveMana(a:GetManaCost(a:GetLevel()-1)) return end
  u:Stop() u:SetTeam(h:GetTeamNumber()) u:SetIdleAcquire(false)
- u.winterFoe=nil u.wcTamed=h
+ u.winterFoe=nil u.wcTamed=h u.wcChenState="FOLLOW"
+ R.buff(h,u,"tamed_boost",-1,a)
+ if u.SetHealth and u.GetMaxHealth then u:SetHealth(u:GetMaxHealth()) end
  for _,list in ipairs({m.arena.foes,m.arena.units}) do for i=#list,1,-1 do if list[i]==u then table.remove(list,i) end end end
  m.flock=m.flock or {} m.flock[u]=0
  X.pop("penhit",u:GetAbsOrigin(),120) X.log("TAME",h,u,count(m))
@@ -67,6 +73,11 @@ end
 function tame:GetCustomCastErrorTarget() return "Нужен обычный противник" end
 R.skill("favor","chen_divine_favor",function(m,a,o,h,u)
  m.bless=u m.favorEnd=X.now()+R.val(o,"duration",8)
+ -- R5/R6 explicit 30s cooldown when Gift 3 link is active
+ if m.on[3]==1 and a and a.EndCooldown and a.StartCooldown then
+  a:EndCooldown()
+  a:StartCooldown(30)
+ end
  X.pop("healJ",nil,nil,u)
 end,true)
 function M.sync(m,e,h,on)
@@ -118,13 +129,30 @@ function M.tick(m,e,h,on)
    elseif on[2]==0 then u:RemoveModifierByName("modifier_wc_vet") end
    local d=(u:GetAbsOrigin()-p):Length2D()
    if d<=C.aura then n=n+C.creep end
-   if not u:IsStunned() then
-    local target
-    if d<C.reach then for _,v in ipairs(X.all(h,p,C.reach)) do if v.winterFoe and not v.wcPractice then target=v break end end end
-    if target then if u:GetAttackTarget()~=target then u:MoveToTargetToAttack(target) end
+   -- 05_ALLIES.md 4-state Discipline FSM strictly within 1200 radius of Chen's current position
+   local leash=1200
+   local totalFlock=math.max(1,count(m))
+   local angle=(i-1)/totalFlock*math.pi*2
+   local formPos=p+Vector(math.cos(angle),math.sin(angle),0)*240
+   if u:IsStunned() or u:IsHexed() or u:IsRooted() then
+    u.wcChenState="SUSPENDED"
+   elseif d>leash then
+    u.wcChenState="RETURN"
+    u:MoveToPosition(formPos)
+   else
+    local target,bestD=nil,1e9
+    for _,v in ipairs(X.all(h,p,leash)) do
+     if v.winterFoe and not v.wcPractice and X.live(v) then
+      local vd=(v:GetAbsOrigin()-u:GetAbsOrigin()):Length2D()
+      if vd<bestD then bestD=vd target=v end
+     end
+    end
+    if target then
+     u.wcChenState="ENGAGE"
+     if u:GetAttackTarget()~=target then u:MoveToTargetToAttack(target) end
     else
-     local q=p+Vector(math.cos(i*2.4),math.sin(i*2.4),0)*225
-     if (u:GetAbsOrigin()-q):Length2D()>85 then u:MoveToPosition(q) end
+     u.wcChenState="FOLLOW"
+     if (u:GetAbsOrigin()-formPos):Length2D()>85 then u:MoveToPosition(formPos) end
     end
    end
   end

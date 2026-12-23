@@ -144,6 +144,24 @@ function S.tick(m)
  if active then m.crySeen=true end
  -- Fallback for builds where the self buff has no exposed modifier.
  if not active and (m.crySeen or t>=(m.cryEnd or 0)) then return end
+ -- R6 §14.3: Warcry soft creep-push (non-phased, no damage, no stun, never pushes bosses)
+ if moved>2 and not h:IsStunned() and not h:IsRooted() then
+  local fwd=h:GetForwardVector()
+  for _,v in ipairs(X.all(h,p,175)) do
+   if v.winterFoe and not v.boss and not v.wcPractice and X.live(v) then
+    local rel=v:GetAbsOrigin()-p
+    rel.z=0
+    local dist=rel:Length2D()
+    if dist>1 and dist<165 and rel:Dot(fwd)>=-0.2*dist then
+     local side=Vector(-fwd.y,fwd.x,0)
+     local sign=(rel:Dot(side)>=0) and 1 or -1
+     local pushDir=(side*sign*0.75+rel:Normalized()*0.25):Normalized()
+     local dest=GetGroundPosition(v:GetAbsOrigin()+pushDir*55,v)
+     FindClearSpaceForUnit(v,dest,false)
+    end
+   end
+  end
+ end
  if moved>1 and moved<96 then m.stride=t+.06 end
  if t>(m.stride or -1) or t<(m.swingAt or -1) or h:IsStunned() or h:IsDisarmed() or h:IsChanneling() or h:IsHexed() then return end
  local dir=h:GetForwardVector()

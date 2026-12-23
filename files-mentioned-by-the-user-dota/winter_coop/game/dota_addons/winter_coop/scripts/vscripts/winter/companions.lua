@@ -3,12 +3,23 @@ local X=R.X
 local cfg=require("winter.complex_cfg")
 local I,P={},{}
 R.modules.lich=I R.modules.pudge=P
-local life=R.mod("blue",{MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING,MODIFIER_EVENT_ON_MANA_GAINED})
+local life=R.mod("blue",{MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING,MODIFIER_EVENT_ON_MANA_GAINED,MODIFIER_PROPERTY_DISABLE_HEALING})
 function life:GetTexture() return "lich_frost_nova" end
 function life:GetModifierPercentageManacostStacking() return 100 end
+-- R6 §3.14: Lich Gift 4 blocks ordinary HP healing/regen except mana-linked heals, spell leech, and Frost Shield (W) cocoon.
+function life:GetDisableHealing()
+ if self.allowHeal then return 0 end
+ local p=self:GetParent()
+ if p and not p:IsNull() and (p:HasModifier("modifier_lich_frost_shield") or p:HasModifier("modifier_wc_embrace")) then return 0 end
+ return 1
+end
 function life:OnManaGained(e)
  if not IsServer() or self.adjust or e.unit~=self:GetParent() then return end
- if e.gain and e.gain>0 then e.unit:Heal(e.gain,nil) end
+ if e.gain and e.gain>0 then
+  self.allowHeal=true
+  e.unit:Heal(e.gain,nil)
+  self.allowHeal=nil
+ end
 end
 function I.tick(m,e,h,on)
  if on[4]~=1 then h:RemoveModifierByName("modifier_wc_blue") return end
@@ -32,7 +43,10 @@ function I.cast(m,e,h,on)
 end
 function I.hurt(m,e,h,on)
  if on[4]==1 and e.attacker==h and e.unit.winterFoe and X.valid(e.inflictor) and not e.inflictor:IsItem() and X.live(h) then
+  local b=h:FindModifierByName("modifier_wc_blue")
+  if b then b.allowHeal=true end
   h:Heal(e.damage*cfg.lich.leech,e.inflictor)
+  if b then b.allowHeal=nil end
  end
 end
 function I.status(m,e,h,on)
@@ -94,6 +108,18 @@ function P.tick(m,e,h,on)
  for _,k in ipairs(keys) do
   local a,o=s:FindAbilityByName(k),h:FindAbilityByName(k)
   if a and o and a:GetLevel()~=o:GetLevel() then a:SetLevel(o:GetLevel()) end
+ end
+ -- Sync father Gift 1 (wc_reverse_hook) onto Pudge Junior when father has Gift 1 enabled.
+ if on[1]==1 then
+  local fo=h:FindAbilityByName("wc_reverse_hook")
+  local sa=s:FindAbilityByName("wc_reverse_hook") or s:AddAbility("wc_reverse_hook")
+  if fo and sa then
+   if sa:GetLevel()~=math.max(1,fo:GetLevel()) then sa:SetLevel(math.max(1,fo:GetLevel())) end
+   sa:SetHidden(false) sa:SetActivated(true)
+  end
+ else
+  local sa=s:FindAbilityByName("wc_reverse_hook")
+  if sa then sa:SetHidden(true) sa:SetActivated(false) end
  end
  if not m.sonAI then m.sonAI=PJ.createAI() end
  if s:IsStunned() or s:IsHexed() or s:HasModifier("modifier_wc_flight") or s:IsCurrentlyHorizontalMotionControlled() or s:IsCurrentlyVerticalMotionControlled() then return end

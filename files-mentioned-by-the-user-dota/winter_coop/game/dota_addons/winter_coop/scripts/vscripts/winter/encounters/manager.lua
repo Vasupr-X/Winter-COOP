@@ -6,6 +6,7 @@ local BossPhase=require("winter.encounters.boss_phase")
 local WorldState=require("winter.encounters.world_state")
 local DirectorAPI=require("winter.encounters.director_api")
 local ScriptedController=require("winter.encounters.scripted_controller")
+local HordeAI=require("winter.ai.horde_ai")
 local Registry=require("winter.encounters.registry")
 
 local Manager={}
@@ -47,6 +48,7 @@ function Manager.new(deps)
   bosses=bosses,
   world=world,
   director=director,
+  hordeAI=HordeAI.new({timeFn=timeFn}),
   registry=Registry,
   active=nil,
   lastTickAt=nil,
@@ -499,6 +501,9 @@ function Manager:stepEnemies(team,shouldOrder)
    dist=(u:GetAbsOrigin()-chosenTarget:GetAbsOrigin()):Length2D()
   end
   local cmd=self.director:selectUnitBehavior(u,chosenTarget,dist,ctx,world)
+  if not cmd and self.hordeAI and self.hordeAI.enabled then
+   cmd=self.hordeAI:decide(u,chosenTarget,dist,world)
+  end
   if cmd and applyBehaviorCommand(u,cmd,chosenTarget) then
    return true,chosenTarget
   end
@@ -562,6 +567,7 @@ function Manager:cleanup(reason)
  self.tempEntities={}
  self.objects:clearAll(why)
  self.bosses:clearAll()
+ if self.hordeAI then self.hordeAI:reset() end
  self.zoneIds={}
  if self.arena and self.arena.clear then self.arena.clear() end
  self.world:invalidate()

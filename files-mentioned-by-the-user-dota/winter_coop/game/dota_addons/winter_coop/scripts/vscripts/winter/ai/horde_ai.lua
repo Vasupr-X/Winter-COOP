@@ -1,0 +1,505 @@
+-- Group & Normal Enemy AI (HordeAI) for Winter Coop.
+-- Implements 04_HORDES.md: Vermintide two-zone movement, perimeter Slot Manager
+-- (inner + overflow rings, cross-target contention, TTL release, deadzone tolerance),
+-- role differentiation (melee / ranged / caster / support / captain),
+-- Attack Tokens for dangerous abilities, spatial bucketing & staggered time-slicing.
+local Trace = require("winter.trace")
+
+local HordeAI = {}
+HordeAI.__index = HordeAI
+
+HordeAI.DEFAULTS = {
+ nearZoneRadius = 480,
+ innerRingRadius = 118,
+ overflowRingRadius = 225,
+ hullRadius = 32,
+ slotGap = 22,
+ slotTTL = 2.6,
+ slotMoveTolerance = 78, -- deadzone preventing micro-jitter [П]
+ crossTargetMinSep = 96, -- cross-target spatial contention distance [П]
+ rangedMinDist = 360,
+ rangedIdealDist = 520,
+ rangedMaxDist = 660,
+ casterIdealDist = 620,
+ supportOrbitDist = 420,
+ cellSize = 300,
+ maxUnitsPerSlice = 18,
+ overloadThreshold = 48,
+ tokenPools = {
+  dangerous_ability = { cap = 2, ttl = 2.6 },
+  captain_signature = { cap = 1, ttl = 3.2 },
+  ranged_volley = { cap = 3, ttl = 1.8 },
+ },
+}
+
+local function defaultTime()
+ if GameRules and GameRules.GetGameTime then return GameRules:GetGameTime() end
+ return 0
+end
+
+local function isValid(u)
+ return u ~= nil and (not u.IsNull or not u:IsNull())
+end
+
+local function isAlive(u)
+ if not isValid(u) then return false end
+ if u.IsAlive then return u:IsAlive() end
+ return u.alive ~= false
+end
+
+local function getPos(u)
+ if not isValid(u) then return { x = 0, y = 0, z = 0 } end
+ if u.GetAbsOrigin then
+  local p = u:GetAbsOrigin()
+  return { x = p.x, y = p.y, z = p.z }
+ end
+ return u.pos or { x = 0, y = 0, z = 0 }
+end
+
+local function dist2D(a, b)
+ local dx = (a.x or 0) - (b.x or 0)
+ local dy = (a.y or 0) - (b.y or 0)
+ return math.sqrt(dx * dx + dy * dy)
+end
+
+local function toVec(p)
+ if Vector then return Vector(p.x or 0, p.y or 0, p.z or 0) end
+ return { x = p.x or 0, y = p.y or 0, z = p.z or 0 }
+end
+
+local function unitKey(u)
+ if not u then return "nil" end
+ if u.entindex then return tostring(u:entindex()) end
+ return tostring(u.id or u)
+end
+
+-- Infer combat role from explicit unit tag or known Winter Coop enemy kinds.
+function HordeAI.inferRole(u)
+ if not u then return "melee" end
+ if u.wcRole and u.wcRole ~= "ordinary" then return u.wcRole end
+ if u.captain or u.wcCategory == "captain" then return "captain" end
+ local k = tostring(u.wc or u.kind or "")
+ if k == "tinker" or k == "prophet" or k == "shaman" or k == "troll_priest" or k == "treant_mage" or k == "meepo_caster" then
+  return "caster"
+ elseif k == "troll_healer" or k == "support" or k == "enchanter" then
+  return "support"
+ elseif k == "vhoul" or k == "ghost" or k == "archer" or k == "harpy" or k == "troll_archer" or k == "winged_ranged" then
+  return "ranged"
+ end
+ return "melee"
+end
+
+function HordeAI.new(opts)
+ opts = opts or {}
+ local cfg = {}
+ for k, v in pairs(HordeAI.DEFAULTS) do cfg[k] = v end
+ for k, v in pairs(opts.cfg or {}) do cfg[k] = v end
+ return setmetatable({
+  cfg = cfg,
+  timeFn = opts.timeFn or defaultTime,
+  enabled = true,
+  slots = {}, -- [targetKey] = { inner = { [idx] = rec }, overflow = { [idx] = rec } }
+  unitSlot = {}, -- [uKey] = { targetKey, ring, idx, pos, expiresAt }
+  tokens = {}, -- [poolName] = { [uKey] = expiresAt }
+  grid = {}, -- spatial hash rebuilt per tick
+  gridBuiltAt = -100,
+  sliceCursor = 0,
+  diagnostics = {}, -- [uKey] = last decision summary
+  overloaded = false,
+ }, HordeAI)
+end
+
+function HordeAI:reset()
+ self.slots = {}
+ self.unitSlot = {}
+ self.tokens = {}
+ self.grid = {}
+ self.gridBuiltAt = -100
+ self.sliceCursor = 0
+ self.diagnostics = {}
+ self.overloaded = false
+end
+
+function HordeAI:setEnabled(on)
+ self.enabled = on == true
+end
+
+-- =========================================================================
+-- Spatial Bucketing (Anti-O(N^2))
+-- =========================================================================
+
+local function cellKey(cx, cy)
+ return tostring(cx) .. ":" .. tostring(cy)
+end
+
+function HordeAI:_rebuildGrid(world, now)
+ if now - self.gridBuiltAt < 0.18 then return end
+ self.gridBuiltAt = now
+ self.grid = {}
+ local cs = self.cfg.cellSize
+ local enemies = (world and world.enemies) or {}
+ self.overloaded = #enemies > self.cfg.overloadThreshold
+ for _, e in ipairs(enemies) do
+  if e.alive and e.pos then
+   local cx = math.floor(e.pos.x / cs)
+   local cy = math.floor(e.pos.y / cs)
+   local k = cellKey(cx, cy)
+   local bucket = self.grid[k]
+   if not bucket then bucket = {} self.grid[k] = bucket end
+   bucket[#bucket + 1] = e
+  end
+ end
+end
+
+function HordeAI:queryNearbyEnemies(pos, radius)
+ local cs = self.cfg.cellSize
+ local rCells = math.ceil((radius or 300) / cs)
+ local cx0 = math.floor((pos.x or 0) / cs)
+ local cy0 = math.floor((pos.y or 0) / cs)
+ local out = {}
+ for dx = -rCells, rCells do
+  for dy = -rCells, rCells do
+   local bucket = self.grid[cellKey(cx0 + dx, cy0 + dy)]
+   if bucket then
+    for i = 1, #bucket do
+     local e = bucket[i]
+     if dist2D(pos, e.pos) <= radius then
+      out[#out + 1] = e
+     end
+    end
+   end
+  end
+ end
+ return out
+end
+
+-- =========================================================================
+-- Attack Token Manager (Separate from Positioning Slots)
+-- =========================================================================
+
+function HordeAI:pruneTokens(now)
+ now = now or self.timeFn()
+ for poolName, holders in pairs(self.tokens) do
+  for uKey, exp in pairs(holders) do
+   if exp <= now then holders[uKey] = nil end
+  end
+ end
+end
+
+function HordeAI:requestAttackToken(unit, poolName, now)
+ now = now or self.timeFn()
+ self:pruneTokens(now)
+ local spec = self.cfg.tokenPools[poolName or "dangerous_ability"]
+ if not spec then return true end
+ local holders = self.tokens[poolName]
+ if not holders then holders = {} self.tokens[poolName] = holders end
+ local uKey = unitKey(unit)
+ if holders[uKey] and holders[uKey] > now then
+  return true
+ end
+ local count = 0
+ for _ in pairs(holders) do count = count + 1 end
+ if count >= spec.cap then return false end
+ holders[uKey] = now + spec.ttl
+ return true
+end
+
+function HordeAI:releaseAttackToken(unit, poolName)
+ local uKey = unitKey(unit)
+ if poolName then
+  if self.tokens[poolName] then self.tokens[poolName][uKey] = nil end
+ else
+  for _, holders in pairs(self.tokens) do holders[uKey] = nil end
+ end
+end
+
+-- =========================================================================
+-- Vermintide Perimeter Slot Manager
+-- =========================================================================
+
+local function ringSlotCount(self, radius)
+ local denom = math.max(24, 2 * self.cfg.hullRadius + self.cfg.slotGap)
+ return math.max(5, math.floor((2 * math.pi * radius) / denom))
+end
+
+local function slotWorldPos(tPos, radius, idx, total)
+ local angle = ((idx - 1) / math.max(1, total)) * math.pi * 2
+ return {
+  x = tPos.x + math.cos(angle) * radius,
+  y = tPos.y + math.sin(angle) * radius,
+  z = tPos.z or 0,
+ }
+end
+
+function HordeAI:releaseSlot(unit)
+ local uKey = unitKey(unit)
+ local rec = self.unitSlot[uKey]
+ if not rec then return end
+ local tTable = self.slots[rec.targetKey]
+ if tTable and tTable[rec.ring] and tTable[rec.ring][rec.idx] and tTable[rec.ring][rec.idx].uKey == uKey then
+  tTable[rec.ring][rec.idx] = nil
+ end
+ self.unitSlot[uKey] = nil
+end
+
+function HordeAI:_pruneSlots(now)
+ for uKey, rec in pairs(self.unitSlot) do
+  local u = rec.unit
+  local invalid = not isAlive(u) or (u.IsStunned and u:IsStunned()) or (u.IsRooted and u:IsRooted()) or rec.expiresAt <= now
+  if invalid then
+   local tTable = self.slots[rec.targetKey]
+   if tTable and tTable[rec.ring] and tTable[rec.ring][rec.idx] and tTable[rec.ring][rec.idx].uKey == uKey then
+    tTable[rec.ring][rec.idx] = nil
+   end
+   self.unitSlot[uKey] = nil
+  end
+ end
+end
+
+local function hasCrossTargetContention(self, candidatePos, ownTargetKey, world)
+ if self.overloaded or not world then return false end
+ for _, h in ipairs(world.heroes or {}) do
+  if h.alive then
+   local hk = unitKey(h.entity or h.playerId)
+   if hk ~= ownTargetKey and dist2D(candidatePos, h.pos) < self.cfg.crossTargetMinSep then
+    return true
+   end
+  end
+ end
+ for _, hz in ipairs(world.hazards or {}) do
+  if hz.pos and dist2D(candidatePos, hz.pos) < (hz.radius or 0) + 32 then
+   return true
+  end
+ end
+ return false
+end
+
+function HordeAI:acquireSlot(unit, target, world, now)
+ now = now or self.timeFn()
+ self:_pruneSlots(now)
+ local uKey = unitKey(unit)
+ local tKey = unitKey(target)
+ local uPos = getPos(unit)
+ local tPos = getPos(target)
+
+ local existing = self.unitSlot[uKey]
+ if existing and existing.targetKey == tKey then
+  local r = existing.ring == "inner" and self.cfg.innerRingRadius or self.cfg.overflowRingRadius
+  local total = ringSlotCount(self, r)
+  existing.pos = slotWorldPos(tPos, r, existing.idx, total)
+  existing.expiresAt = now + self.cfg.slotTTL
+  return existing
+ end
+ if existing then self:releaseSlot(unit) end
+
+ local tTable = self.slots[tKey]
+ if not tTable then
+  tTable = { inner = {}, overflow = {} }
+  self.slots[tKey] = tTable
+ end
+
+ local rings = {
+  { name = "inner", radius = self.cfg.innerRingRadius },
+  { name = "overflow", radius = self.cfg.overflowRingRadius },
+ }
+
+ for _, ringSpec in ipairs(rings) do
+  local total = ringSlotCount(self, ringSpec.radius)
+  local bestIdx, bestDist, bestPos = nil, 1e9, nil
+  for i = 1, total do
+   if not tTable[ringSpec.name][i] then
+    local p = slotWorldPos(tPos, ringSpec.radius, i, total)
+    if not hasCrossTargetContention(self, p, tKey, world) then
+     local d = dist2D(uPos, p)
+     if d < bestDist then
+      bestDist = d
+      bestIdx = i
+      bestPos = p
+     end
+    end
+   end
+  end
+  if bestIdx then
+   local rec = {
+    uKey = uKey,
+    unit = unit,
+    targetKey = tKey,
+    ring = ringSpec.name,
+    idx = bestIdx,
+    pos = bestPos,
+    expiresAt = now + self.cfg.slotTTL,
+   }
+   tTable[ringSpec.name][bestIdx] = rec
+   self.unitSlot[uKey] = rec
+   return rec
+  end
+ end
+ return nil
+end
+
+-- =========================================================================
+-- Per-Unit Role Decision
+-- =========================================================================
+
+local function findNearestHazardEscape(uPos, world)
+ if not world then return nil end
+ for _, hz in ipairs(world.hazards or {}) do
+  if hz.pos and (hz.radius or 0) > 0 then
+   local d = dist2D(uPos, hz.pos)
+   if d < hz.radius + 45 then
+    local dx = uPos.x - hz.pos.x
+    local dy = uPos.y - hz.pos.y
+    local len = math.max(1, math.sqrt(dx * dx + dy * dy))
+    return {
+     x = hz.pos.x + (dx / len) * (hz.radius + 110),
+     y = hz.pos.y + (dy / len) * (hz.radius + 110),
+     z = uPos.z or 0,
+    }
+   end
+  end
+ end
+ return nil
+end
+
+function HordeAI:decide(unit, target, dist, world)
+ if not self.enabled or not isAlive(unit) or not isAlive(target) then return nil end
+ if unit.boss then return nil end -- Bosses use BossAI / Author Script
+ local now = (world and world.time) or self.timeFn()
+ self:_rebuildGrid(world, now)
+
+ local role = HordeAI.inferRole(unit)
+ local uKey = unitKey(unit)
+ local uPos = getPos(unit)
+ local tPos = getPos(target)
+ dist = dist or dist2D(uPos, tPos)
+ local cmd = nil
+ local reason = "default"
+
+ -- Hazard sidestep for non-overloaded ranged/caster/support units
+ if not self.overloaded and (role == "ranged" or role == "caster" or role == "support") then
+  local esc = findNearestHazardEscape(uPos, world)
+  if esc then
+   cmd = { action = "move", pos = toVec(esc) }
+   reason = "hazard_sidestep"
+  end
+ end
+
+ if not cmd and role == "melee" then
+  if dist <= self.cfg.nearZoneRadius then
+   local slot = self:acquireSlot(unit, target, world, now)
+   if slot then
+    local slotDist = dist2D(uPos, slot.pos)
+    if slot.ring == "inner" and dist <= self.cfg.innerRingRadius + 48 then
+     cmd = { action = "attack", target = target }
+     reason = "slot_inner_attack"
+    elseif slotDist > self.cfg.slotMoveTolerance then
+     cmd = { action = "move", pos = toVec(slot.pos) }
+     reason = "slot_" .. slot.ring .. "_move"
+    else
+     cmd = { action = "attack", target = target }
+     reason = "slot_hold_attack"
+    end
+   else
+    cmd = { action = "attack", target = target }
+    reason = "slots_full_fallback"
+   end
+  else
+   -- Far zone: standard Dota pathing
+   self:releaseSlot(unit)
+   cmd = nil
+   reason = "far_zone_pathing"
+  end
+ elseif not cmd and (role == "ranged" or role == "caster") then
+  local minD = role == "caster" and (self.cfg.casterIdealDist - 140) or self.cfg.rangedMinDist
+  local maxD = role == "caster" and (self.cfg.casterIdealDist + 140) or self.cfg.rangedMaxDist
+  if dist < minD then
+   local dx = uPos.x - tPos.x
+   local dy = uPos.y - tPos.y
+   local len = math.max(1, math.sqrt(dx * dx + dy * dy))
+   local step = math.min(240, minD - dist + 90)
+   cmd = {
+    action = "retreat",
+    pos = toVec({ x = uPos.x + (dx / len) * step, y = uPos.y + (dy / len) * step, z = uPos.z }),
+   }
+   reason = role .. "_kite_back"
+  elseif dist <= maxD then
+   if role == "caster" and not self:requestAttackToken(unit, "dangerous_ability", now) then
+    cmd = { action = "attack", target = target }
+    reason = "caster_wait_token"
+   else
+    cmd = { action = "attack", target = target }
+    reason = role .. "_engage_band"
+   end
+  else
+   cmd = nil
+   reason = role .. "_advance"
+  end
+ elseif not cmd and role == "support" then
+  -- Stay near an ally captain or wounded ally when available
+  local anchor = nil
+  local nearby = self:queryNearbyEnemies(uPos, 900)
+  for _, ally in ipairs(nearby) do
+   if ally.entity ~= unit and (ally.category == "captain" or (ally.hpPct or 100) < 75) then
+    anchor = ally
+    break
+   end
+  end
+  if anchor and dist2D(uPos, anchor.pos) > self.cfg.supportOrbitDist then
+   cmd = { action = "move", pos = toVec(anchor.pos) }
+   reason = "support_escort_ally"
+  elseif dist < 340 then
+   local dx = uPos.x - tPos.x
+   local dy = uPos.y - tPos.y
+   local len = math.max(1, math.sqrt(dx * dx + dy * dy))
+   cmd = { action = "retreat", pos = toVec({ x = uPos.x + (dx / len) * 200, y = uPos.y + (dy / len) * 200, z = uPos.z }) }
+   reason = "support_maintain_backline"
+  else
+   cmd = { action = "attack", target = target }
+   reason = "support_assist"
+  end
+ elseif not cmd and role == "captain" then
+  -- Captains keep clean tactical engagement and coordinate signature abilities via token
+  local hasToken = self:requestAttackToken(unit, "captain_signature", now)
+  cmd = nil -- let unit's signature combat.order execute while recording token state
+  reason = hasToken and "captain_token_ready" or "captain_token_queued"
+ end
+
+ local slot = self.unitSlot[uKey]
+ self.diagnostics[uKey] = {
+  role = role,
+  reason = reason,
+  action = cmd and cmd.action or "native",
+  dist = math.floor(dist),
+  slotRing = slot and slot.ring or "none",
+  slotIdx = slot and slot.idx or 0,
+  overloaded = self.overloaded,
+  t = now,
+ }
+ Trace.log("horde", 3, "UNIT", uKey, "role=" .. role, "reason=" .. reason, "dist=" .. math.floor(dist))
+ return cmd
+end
+
+function HordeAI:getUnitDiagnostics(unit)
+ return self.diagnostics[unitKey(unit)]
+end
+
+function HordeAI:getSummary()
+ local slotCount, tokenCount = 0, 0
+ for _ in pairs(self.unitSlot) do slotCount = slotCount + 1 end
+ for _, holders in pairs(self.tokens) do
+  for _ in pairs(holders) do tokenCount = tokenCount + 1 end
+ end
+ local roleCounts = {}
+ for _, d in pairs(self.diagnostics) do
+  roleCounts[d.role] = (roleCounts[d.role] or 0) + 1
+ end
+ return {
+  enabled = self.enabled,
+  activeSlots = slotCount,
+  activeTokens = tokenCount,
+  overloaded = self.overloaded,
+  roles = roleCounts,
+ }
+end
+
+return HordeAI
