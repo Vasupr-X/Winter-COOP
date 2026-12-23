@@ -1,0 +1,117 @@
+-- R6 3-Act Campaign Progression Orchestrator.
+-- Connects Acts I-III (9 normal encounters, 2 regular bosses, Act I mini-game,
+-- Act II Mandatory 3-Round Duel Tournament, Final Mirror Copies Boss),
+-- Economy fight budgets, Rest NPC scheduling, and 1st-wipe rescue vs 2nd-wipe defeat.
+local RNG = require("winter.rng")
+local Economy = require("winter.economy")
+local NPCs = require("winter.npcs")
+local CommonGifts = require("winter.common_gifts")
+local Duels = require("winter.duels")
+local Trace = require("winter.trace")
+
+local Progression = {}
+
+Progression.NORMAL_POOL = {
+ "wolves", "ghosts", "mechanical", "bears", "trolls", "golems", "winged", "forest", "meepo",
+}
+
+Progression.REGULAR_BOSS_POOL = {
+ "boss_ogre_duo", "boss_treant", "boss_elder_titan", "boss_ancient_apparition",
+ "boss_jakiro", "boss_enigma", "boss_razor",
+}
+
+Progression.state = {
+ active = false,
+ act = 1,
+ stageIndex = 1,
+ fightIndex = 0, -- 1..11 pre-final fights for Economy.CFG.fightBudgets
+ normalIndex = 0, -- 1..9 normal encounters for Rest NPC schedule
+ stages = {},
+}
+
+function Progression.buildCampaign(rng)
+ rng = rng or RNG.stream("director")
+ local normals = rng:shuffle(Progression.NORMAL_POOL)
+ local bosses = rng:shuffle(Progression.REGULAR_BOSS_POOL)
+ local stages = {
+  -- Act I: 3 normal + Boss 1 + Mini-game (Gift 2 unlock)
+  { act = 1, kind = "normal", encounterId = normals[1], fightIndex = 1, normalIndex = 1 },
+  { act = 1, kind = "normal", encounterId = normals[2], fightIndex = 2, normalIndex = 2 },
+  { act = 1, kind = "normal", encounterId = normals[3], fightIndex = 3, normalIndex = 3 },
+  { act = 1, kind = "boss", encounterId = bosses[1], fightIndex = 4 },
+  { act = 1, kind = "minigame", encounterId = "act1_minigame", grantsGift = 2 },
+  -- Act II: 3 normal + Boss 2 + Mandatory 3-Round Duel Tournament (Gift 3 unlock)
+  { act = 2, kind = "normal", encounterId = normals[4], fightIndex = 5, normalIndex = 4 },
+  { act = 2, kind = "normal", encounterId = normals[5], fightIndex = 6, normalIndex = 5 },
+  { act = 2, kind = "normal", encounterId = normals[6], fightIndex = 7, normalIndex = 6 },
+  { act = 2, kind = "boss", encounterId = bosses[2], fightIndex = 8, grantsGift = 3 },
+  { act = 2, kind = "duels", encounterId = "act2_duels" },
+  -- Act III: 3 normal + Fixed Final Boss (Mirror Copies)
+  { act = 3, kind = "normal", encounterId = normals[7], fightIndex = 9, normalIndex = 7 },
+  { act = 3, kind = "normal", encounterId = normals[8], fightIndex = 10, normalIndex = 8 },
+  { act = 3, kind = "normal", encounterId = normals[9], fightIndex = 11, normalIndex = 9 },
+  { act = 3, kind = "final_boss", encounterId = "boss_mirror_copies" },
+ }
+ Progression.state = {
+  active = true,
+  act = 1,
+  stageIndex = 1,
+  fightIndex = 0,
+  normalIndex = 0,
+  stages = stages,
+ }
+ return Progression.state
+end
+
+function Progression.currentStage()
+ return Progression.state.stages[Progression.state.stageIndex]
+end
+
+function Progression.advanceStage(stars, killRatio, teamState)
+ local st = Progression.currentStage()
+ if not st then return nil, "campaign_complete" end
+ local payouts = {}
+ if st.fightIndex then
+  Progression.state.fightIndex = st.fightIndex
+  for pid, info in pairs(teamState or {}) do
+   local gold = Economy.computeFightReward(
+    st.fightIndex,
+    stars or 2,
+    killRatio or 1.0,
+    info.hearts or 3,
+    CommonGifts.has(pid, "heritage")
+   )
+   payouts[pid] = gold
+  end
+  NPCs.timberOnFightComplete()
+ end
+ local restNpcs = {}
+ if st.normalIndex then
+  Progression.state.normalIndex = st.normalIndex
+  restNpcs = NPCs.getRestNpcsForStage(st.normalIndex, st.act)
+ end
+ Progression.state.stageIndex = Progression.state.stageIndex + 1
+ local nextSt = Progression.currentStage()
+ if nextSt then
+  Progression.state.act = nextSt.act
+ else
+  Progression.state.active = false
+ end
+ Trace.log("economy", 1, "STAGE_ADVANCE", "done=" .. tostring(st.encounterId), "next=" .. tostring(nextSt and nextSt.encounterId or "VICTORY"))
+ return nextSt, { payouts = payouts, restNpcs = restNpcs }
+end
+
+function Progression.getDiagnostics()
+ local cur = Progression.currentStage()
+ return {
+  active = Progression.state.active,
+  act = Progression.state.act,
+  stageIndex = Progression.state.stageIndex,
+  totalStages = #Progression.state.stages,
+  current = cur and cur.encounterId or "none",
+  currentKind = cur and cur.kind or "none",
+  activeRestNpcs = NPCs.state.activeRestNpcs,
+ }
+end
+
+return Progression
