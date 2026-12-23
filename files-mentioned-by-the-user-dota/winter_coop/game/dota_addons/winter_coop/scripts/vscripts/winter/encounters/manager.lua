@@ -121,6 +121,19 @@ function Manager:getController()
  return self.director:getController()
 end
 
+function Manager:useAIDirector(enable)
+ if enable then
+  local AIDirector=require("winter.ai.director")
+  self.aiDirector=self.aiDirector or AIDirector.new()
+  self.director:setController(self.aiDirector)
+  return self.aiDirector
+ else
+  self.scriptedController=self.scriptedController or ScriptedController.new()
+  self.director:setController(self.scriptedController)
+  return self.scriptedController
+ end
+end
+
 function Manager:getState()
  return self.active
 end
