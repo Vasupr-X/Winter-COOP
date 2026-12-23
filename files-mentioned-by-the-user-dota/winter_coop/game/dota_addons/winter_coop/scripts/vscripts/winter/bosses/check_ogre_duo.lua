@@ -6,6 +6,11 @@ return function()
  local C=require("winter.bosses.ogre_duo_cfg")
  local Manager=require("winter.encounters.manager")
 
+ -- The front rectangle includes its boundary, never the rear or side strips.
+ local L,W=C.mage.pushLength,C.mage.pushWidth
+ assert(OgreDuo.inPushZone(0,0) and OgreDuo.inPushZone(L,-W) and OgreDuo.inPushZone(L,W))
+ assert(not OgreDuo.inPushZone(-1,0) and not OgreDuo.inPushZone(L+1,0))
+ assert(not OgreDuo.inPushZone(L/2,W+1) and not OgreDuo.inPushZone(L/2,-W-1))
  -- 1. Verify 2 rocks per alive hero (2 for 1 hero, 8 for 4 heroes)
  local r1=OgreDuo.computeRocksForHeroes({x=0,y=0,z=0},{{x=300,y=0,z=0}},C.brute)
  assert(#r1==2,"1 hero must produce 2 rocks")
@@ -76,9 +81,7 @@ return function()
  M.bosses:tick(M:getWorldSnapshot(true),M.director,M:_buildContext(),clock)
  assert(M.bosses:aliveCount()==0 and M.bosses:allDead(),"Fight completes when both ogres die")
  assert(M.events:count("boss_died")==2)
- -- 6. Verify Brute basic attack stun & anti-jitter action lock configuration
- assert((C.brute.basicStunDuration or 0)>0,"Brute basic attack must stun heroes")
- assert(modifier_wc_ogre_action_lock~=nil,"Ogre action lock modifier must exist")
 
+ assert(C.brute.basicStunDuration>0 and modifier_wc_ogre_action_lock~=nil)
  print("[WC] ogre duo boss self-test passed")
 end

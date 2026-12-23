@@ -7,8 +7,8 @@
     $("#Revive").visible=s.revive>0;
     $("#Revive").text=s.revive>0?"Ближайшее возрождение через "+s.revive+" с":"";
     $("#Chapter").text="ЗИМНИЕ ИСПЫТАНИЯ   /   0"+s.round;
-    $("#Title").text=({won:"Победа команды",lost:"Команда пала"})[s.phase] || s.title;
-    $("#Task").text=({lobby:"Встаньте на разные плиты  "+s.ready+" / "+s.count,fight:s.returning===1?"Все на центральный помост!":s.seconds+" с  •  Врагов "+s.left,prepare:"До старта  •  "+s.seconds+" с",rest:"Передышка  •  "+s.seconds+" с",won:"Оба испытания пройдены",lost:"Возрождений не осталось"})[s.phase];
+    $("#Title").text=({test_idle:"Тестовая арена",won:"Победа команды",lost:"Команда пала"})[s.phase] || s.title;
+    $("#Task").text=({test_idle:"Бой остановлен. Выберите босса в панели тестов.",lobby:"Встаньте на разные плиты  "+s.ready+" / "+s.count,fight:s.returning===1?"Все на центральный помост!":s.seconds+" с  •  Врагов "+s.left,prepare:"До старта  •  "+s.seconds+" с",rest:"Передышка  •  "+s.seconds+" с",won:"Оба испытания пройдены",lost:"Возрождений не осталось"})[s.phase];
     $("#Team").text="В строю  "+s.alive+" / "+s.count+"      Ваши возрождения  "+s.lives;
  });
 })();
@@ -139,3 +139,120 @@
  });
 })();
 
+
+(function(){
+ const page=$.GetContextPanel();
+ function make(type,parent,id,style){
+  const p=$.CreatePanel(type,parent,id);
+  Object.keys(style).forEach(function(k){p.style[k]=style[k];});
+  return p;
+ }
+ function label(parent,text,color){
+  const l=make("Label",parent,"",{fontSize:"16px",color:color||"#e2f2ff",verticalAlign:"center",horizontalAlign:"center"});
+  l.hittest=false;l.text=text;return l;
+ }
+ function button(parent,title,width,fn,bg){
+  const b=make("Button",parent,"",{width:width+"px",height:"34px",margin:"2px",backgroundColor:bg||"#203e54",border:"1px solid #51819a"});
+  b.SetPanelEvent("onactivate",fn);
+  b.SetPanelEvent("onmouseover",function(){b.style.brightness="1.55";});
+  b.SetPanelEvent("onmouseout",function(){b.style.brightness="1";});
+  return label(b,title);
+ }
+ let root,body,toggle,tabs,actions,detail,status,feedback,diag,manifest,state={},parts={},category="heroes",opened=false;
+ function values(x){return Object.keys(x||{}).sort(function(a,b){return +a- +b;}).map(function(k){return x[k];});}
+ function request(full){GameEvents.SendCustomGameEventToServer("wc_dev_request_state",{includeManifest:full?1:0,chunked:1});}
+ function poll(){if(opened)request(!manifest);$.Schedule(opened?1:3,poll);}
+ function row(parent){return make("Panel",parent,"",{flowChildren:"right"});}
+ function reset(p){p.RemoveAndDeleteChildren();}
+ function choose(a){
+  reset(detail);
+  const fields={};
+  values(a.params).forEach(function(f){
+   const line=row(detail);
+   label(line,f.label+"  ","#aac9e0").style.width="124px";
+   const entry=make("TextEntry",line,"",{width:"202px",height:"32px",fontSize:"16px",color:"#ffffff",backgroundColor:"#101c27"});
+   let opts=values(f.options),key=f.name;
+   const bosses=values(state.bosses);
+   if(key==="hero")opts=values(manifest.heroes.active).concat(values(manifest.heroes.deferred));
+   if(key==="kind")opts=values(manifest.unitCatalog).map(function(u){return u.kind;});
+   if(key==="encounterId")opts=values(manifest.encounters).map(function(u){return u.id;});
+   if(key==="bossId")opts=values(["boss.select","boss.start"].indexOf(a.id)>=0?manifest.bosses:bosses).map(function(u){return u.id;});
+   if(key==="patternId"||key==="phase")opts=[].concat.apply([],bosses.map(function(b){return values(key==="phase"?b.phases:b.patterns);}));
+   if(key==="enabled"||key==="state")opts=["toggle","on","off"];
+   if(f.type==="boolean")opts=["false","true"];
+   if(key==="side")opts=["enemy","ally"];
+   entry.text=String(f.default!=null?f.default:opts.length?opts[0]:f.min!=null?f.min:"");
+   if(opts.length)button(line,"›",44,function(){entry.text=String(opts[(opts.indexOf(entry.text)+1)%opts.length]);});
+   fields[key]={entry:entry,type:f.type};
+  });
+  function fire(){
+   const params={};
+   for(const k in fields){
+    const f=fields[k],x=f.entry.text;
+    if(x==="")continue;
+    if(f.type==="number"&&!isFinite(+x)){feedback.text="Введите число в "+k;return;}
+    params[k]=f.type==="number"?+x:x;
+   }
+   const unit=Players.GetLocalPlayerPortraitUnit();
+   const payload={actionId:a.id,params:params};
+   if(unit>=0&&unit!==Players.GetPlayerHeroEntityIndex(Players.GetLocalPlayer()))payload.targetEntIndex=unit;
+   feedback.text="Выполняется…";
+   GameEvents.SendCustomGameEventToServer("wc_dev_action",payload);
+  }
+  if(Object.keys(fields).length)button(detail,"Выполнить • "+a.label,380,fire,"#235e55");
+  else fire();
+ }
+ function draw(){
+  reset(tabs);reset(actions);reset(detail);
+  let group;
+  values(manifest.categories).forEach(function(c,i){
+   if(i%3===0)group=row(tabs);
+   button(group,c.label,124,function(){category=c.id;draw();},category===c.id?"#87632f":"#203e54");
+  });
+  values(manifest.actions).forEach(function(a){
+   if(a.category===category)button(actions,a.label,380,function(){choose(a);});
+  });
+ }
+ function build(){
+  root=make("Panel",page,"WinterTests",{flowChildren:"down",marginLeft:"16px",marginTop:"146px"});
+  root.hittest=false;
+  toggle=button(root,"ТЕСТЫ  +",100,function(){
+   opened=!opened;body.visible=opened;toggle.text=opened?"СВЕРНУТЬ":"ТЕСТЫ  +";
+   if(opened){manifest=null;parts={};reset(actions);reset(detail);reset(tabs);request(true);}
+  });
+  body=make("Panel",root,"",{flowChildren:"down",width:"414px",maxHeight:"690px",padding:"10px",backgroundColor:"#0b1926f9",border:"1px solid #5685a0"});
+  body.visible=false;
+  status=label(body,"Загрузка…","#ffc478");
+  tabs=make("Panel",body,"",{flowChildren:"down"});
+  actions=make("Panel",body,"",{flowChildren:"down",width:"100%",height:"310px",overflow:"squish scroll"});
+  detail=make("Panel",body,"",{flowChildren:"down",width:"100%",maxHeight:"158px",overflow:"squish scroll"});
+  feedback=label(body,"Для выбора цели выделите юнита","#b0e8c9");
+  diag=label(body,"","#a9d8fa");
+  [diag,feedback,status].forEach(function(l){l.style.width="100%";l.style.maxHeight="52px";l.style.whiteSpace="normal";});
+  $.Schedule(3,poll);
+ }
+ GameEvents.Subscribe("winter_state",function(s){
+  if(+s.test!==1){opened=false;if(root)root.visible=false;return;}
+  if(!root)build();root.visible=true;
+ });
+ GameEvents.Subscribe("wc_dev_state",function(e){
+  if(!root||!opened)return;
+  if(e.section){
+   const arr=parts[e.section]||(parts[e.section]=[]);
+   values(e.rows).forEach(function(x,i){arr[+e.offset-1+i]=x;});
+  }
+  if(e.manifest){
+   manifest=e.manifest;
+   if(+e.chunked)Object.keys(parts).forEach(function(k){manifest[k]=parts[k];});
+   parts={};draw();
+  }
+  if(e.feedback){feedback.text=e.feedback;feedback.style.color=+e.success?"#adf0cc":"#ff9984";}
+  if(e.state){
+   state=e.state;
+   const p=(state.providerStates||{}).hero_pudge_junior_tools;
+   const enc=state.encounter;
+   status.text=(enc?enc.title+" • "+enc.enemyCount:"Тестовая арена")+"  /  ИИ боссов "+(+(state.rules||{}).bossAutoAttacks?"вкл":"выкл")+"  /  Лог "+(+(state.debug||{}).logOn?"вкл":"выкл");
+   diag.text=p&&+p.active?"Пудж Мл. • "+p.currentAction+" → "+(p.currentTarget||"—")+" • "+p.currentReason:values(state.bosses).map(function(b){return b.id+" "+b.hp+"/"+b.maxHp;}).join("   ");
+  }
+ });
+})();

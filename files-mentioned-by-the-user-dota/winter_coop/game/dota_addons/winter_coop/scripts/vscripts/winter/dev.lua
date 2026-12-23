@@ -378,6 +378,14 @@ return function(s,team,A,G,R,H)
   elseif cmd=="timescale" then
    local TT=GameRules and GameRules.WinterTestTools
    if TT then local _,msg=TT:execute(id,"rule.timescale",{scale=tonumber(arg) or 1.0}) say(msg) end
+  elseif cmd=="ogre" then
+   local TT=GameRules.WinterTestTools
+   local ids={smash="brute_smash",leap="brute_leap",fissure="brute_fissures",heal="mage_heal",shield="mage_shield",push="mage_push"}
+   local _,msg=TT:execute(id,ids[arg] and ("ogre.force_"..ids[arg]) or "boss.toggle_auto",{enabled=arg})
+   say(msg)
+  elseif cmd=="boss" and (arg=="stop" or arg=="restart" or arg=="heal") then
+   local _,msg=GameRules.WinterTestTools:execute(id,arg=="heal" and "encounter.heal_foes" or ("boss."..arg),{bossId=arg2})
+   say(msg)
   elseif cmd=="encounter" or cmd=="boss" then
    local TT=GameRules and GameRules.WinterTestTools
    local eid=(arg~="" and arg) or (cmd=="encounter" and "mechanical" or "")

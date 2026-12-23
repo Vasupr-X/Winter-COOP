@@ -2,7 +2,7 @@ local X=require("winter.pack_common")
 local C=require("winter.complex_cfg").beam
 local A={}
 X.fx.ray="particles/units/heroes/hero_puck/puck_dreamcoil_tether.vpcf"
-X.fx.rayCap="particles/units/heroes/hero_templar_assassin/templar_assassin_psi_blades_explode.vpcf"
+X.fx.rayCap="particles/units/heroes/hero_templar_assassin/templar_assassin_psi_blade_impact.vpcf"
 
 local function flatDir(v)
  local d=Vector(v.x,v.y,0)

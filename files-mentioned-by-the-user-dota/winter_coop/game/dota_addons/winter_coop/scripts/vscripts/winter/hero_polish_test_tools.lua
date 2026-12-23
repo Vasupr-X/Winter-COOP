@@ -3,11 +3,13 @@
 local M={}
 
 local function isValid(u)
- return u~=nil and (type(u)~="userdata" or not u:IsNull())
+ return u~=nil and (not u.IsNull or not u:IsNull())
 end
 
 local function isAlive(u)
- return isValid(u) and (u.IsAlive and u:IsAlive() or u.alive~=false)
+ if not isValid(u) then return false end
+ if u.IsAlive then return u:IsAlive() end
+ return u.alive~=false
 end
 
 local function getHeroMod(ctx,expectedKind)
@@ -20,12 +22,12 @@ local function getHeroMod(ctx,expectedKind)
 end
 
 local function findNearestEnemy(hero,ctx,radius)
- if isAlive(ctx.targetUnit) and ctx.targetUnit.winterFoe then return ctx.targetUnit end
+ if isAlive(ctx.targetUnit) and (ctx.targetUnit.winterFoe or ctx.targetUnit.wcDummy) then return ctx.targetUnit end
  if not isAlive(hero) then return nil end
  local X=require("winter.pack_common")
  local best,bestD=nil,radius or 1400
  for _,u in ipairs(X.all(hero,hero:GetAbsOrigin(),radius or 1400)) do
-  if isAlive(u) and u.winterFoe then
+  if isAlive(u) and (u.winterFoe or u.wcDummy) then
    local d=(u:GetAbsOrigin()-hero:GetAbsOrigin()):Length2D()
    if d<bestD then best=u bestD=d end
   end
@@ -33,6 +35,10 @@ local function findNearestEnemy(hero,ctx,radius)
  return best
 end
 
+local function ogre(ctx,name)
+ local msg=require("winter.bosses.ogre_duo").debugCommand(ctx.encounters,name,ctx.hero)
+ return msg=="smash" or msg=="leap_rocks" or msg=="four_fissures" or msg=="heal_beam" or msg=="frost_push" or msg=="frost_shield",msg
+end
 function M.init(TT)
  if not TT then return end
 
@@ -83,40 +89,34 @@ function M.init(TT)
     end,
    },
    {
-    id="ogre.force_brute_leap",label="Громила: Прыжок + камни",category="bosses",requiresTarget="encounter",
+    id="ogre.force_brute_smash",label="Громила: удар и оглушение",category="bosses",requiresTarget="encounter",
     run=function(ctx)
-     local ok=ctx.encounters and ctx.encounters:forceBossAttack("ogre_brute","leap_rocks",{})
-     return ok~=false,ok and "Запущен прыжок Громилы" or "Громила не активен"
+     return ogre(ctx,"smash")
+    end,
+   },
+   {
+    id="ogre.force_brute_leap",label="Громила: Прыжок + камни",category="bosses",requiresTarget="encounter",
+    run=function(ctx) return ogre(ctx,"leap")
     end,
    },
    {
     id="ogre.force_brute_fissures",label="Громила: 4 разлома",category="bosses",requiresTarget="encounter",
-    run=function(ctx)
-     local ok=ctx.encounters and ctx.encounters:forceBossAttack("ogre_brute","four_fissures",{})
-     return ok~=false,ok and "Запущены 4 разлома Громилы" or "Громила не активен"
+    run=function(ctx) return ogre(ctx,"fissure")
     end,
    },
    {
     id="ogre.force_mage_heal",label="Чародей: Луч лечения",category="bosses",requiresTarget="encounter",
-    run=function(ctx)
-     local ok=ctx.encounters and ctx.encounters:forceBossAttack("ogre_frostmage","heal_beam",{})
-     return ok~=false,ok and "Запущен луч лечения Чародея" or "Чародей не активен"
+    run=function(ctx) return ogre(ctx,"heal")
     end,
    },
    {
     id="ogre.force_mage_push",label="Чародей: Морозный толчок",category="bosses",requiresTarget="encounter",
-    run=function(ctx)
-     local ok=ctx.encounters and ctx.encounters:forceBossAttack("ogre_frostmage","frost_push",{})
-     return ok~=false,ok and "Запущен фронтальный толчок Чародея" or "Чародей не активен"
+    run=function(ctx) return ogre(ctx,"push")
     end,
    },
    {
     id="ogre.force_mage_shield",label="Чародей: Перебросить щит",category="bosses",requiresTarget="encounter",
-    params={{name="targetBoss",type="string",default="" }},
-    run=function(ctx,params)
-     local hint=(params.targetBoss and params.targetBoss~="") and {targetBoss=params.targetBoss} or {}
-     local ok=ctx.encounters and ctx.encounters:forceBossAttack("ogre_frostmage","frost_shield",hint)
-     return ok~=false,ok and "Щит переброшен" or "Чародей не активен"
+    run=function(ctx) return ogre(ctx,"shield")
     end,
    },
   },
@@ -156,6 +156,19 @@ function M.init(TT)
      elseif params.enabled=="off" or params.enabled==false or params.enabled=="0" then want=false end
      local state=L.setAutoPounce(ctx.hero,want)
      return true,"Авто-наскок Lycan: "..(state and "ВКЛ" or "ВЫКЛ")
+    end,
+   },
+   {
+    id="lycan.spawn_wolves",label="Lycan: призвать волков",category="heroes",requiresTarget="hero",
+    run=function(ctx)
+     local m,err=getHeroMod(ctx,"lycan")
+     if not m then return false,err end
+     local h=ctx.hero
+     local ab=h:FindAbilityByName("lycan_summon_wolves")
+     if not ab or ab:GetLevel()<1 then return false,"Сначала изучите способность" end
+     ab:EndCooldown()
+     h:CastAbilityNoTarget(ab,ctx.playerId)
+     return true,"Отдан приказ на применение"
     end,
    },
    {
@@ -255,7 +268,9 @@ function M.init(TT)
      local ab=h:FindAbilityByName("wc_gripstone")
      if not ab then return false,"Способность wc_gripstone не найдена" end
      ab:EndCooldown()
-     h:SetCursorCastTarget(h)
+     local ally=ctx.targetUnit
+     if not isAlive(ally) or ally:GetTeamNumber()~=h:GetTeamNumber() then ally=h end
+     h:SetCursorCastTarget(ally)
      ab:OnSpellStart()
      local shooterPos=GetGroundPosition(h:GetAbsOrigin()+h:GetForwardVector()*480,h)
      ctx.tools:spawnCatalogUnit("vhoul","enemy",1,h,shooterPos)
@@ -279,6 +294,19 @@ function M.init(TT)
    return {active=true,wallCount=m.rays and #m.rays or 0}
   end,
   actions={
+   {
+    id="ta.place_prism",label="TA: поставить призму перед собой",category="heroes",requiresTarget="hero",
+    run=function(ctx)
+     local m,err=getHeroMod(ctx,"templar_assassin")
+     if not m then return false,err end
+     local h=ctx.hero
+     local ab=h:FindAbilityByName("templar_assassin_psionic_trap")
+     if not ab or ab:GetLevel()<1 then return false,"Сначала изучите способность" end
+     ab:EndCooldown()
+     h:CastAbilityOnPosition(GetGroundPosition(h:GetAbsOrigin()+h:GetForwardVector()*400,h),ab,ctx.playerId)
+     return true,"Отдан приказ на применение"
+    end,
+   },
    {
     id="ta.test_wall_burst",label="TA: Тестовый веер стен (проверка слияния)",category="heroes",requiresTarget="hero",
     run=function(ctx)
@@ -414,8 +442,7 @@ function M.init(TT)
      if not salvo then return false,"Способность wc_salvo не найдена" end
      salvo:EndCooldown()
      local dropPos=GetGroundPosition(h:GetAbsOrigin()+h:GetForwardVector()*520,h)
-     h:SetCursorPosition(dropPos)
-     salvo:OnSpellStart()
+     h:CastAbilityOnPosition(dropPos,salvo,ctx.playerId)
      return true,"Запущен тестовый залп 3 бомб Batrider"
     end,
    },
@@ -430,6 +457,7 @@ function M.init(TT)
   if not m then return nil,nil,nil,err end
   if m.on[4]~=1 then m.on[4]=1 ctx.gifts.sync(ctx.playerId,m) end
   if not isAlive(m.son) then
+   m.nextSon=nil
    require("winter.roster").call(m,"tick")
   end
   if not isAlive(m.son) then return m,nil,nil,"Пудж Младший сейчас не активен или мёртв" end
@@ -454,6 +482,13 @@ function M.init(TT)
    return diag
   end,
   actions={
+   {
+    id="pudge_junior.spawn",label="Пудж Мл.: создать",category="heroes",requiresTarget="hero",
+    run=function(ctx)
+     local _,son,ai,err=getPudgeJunior(ctx)
+     return ai~=nil,err or "Пудж-младший активен"
+    end,
+   },
    {
     id="pudge_junior.toggle_ai",label="Пудж Мл.: Вкл/выкл ИИ",category="heroes",requiresTarget="hero",
     params={{name="enabled",type="string",default="toggle"}},

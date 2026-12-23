@@ -1,0 +1,42 @@
+022b162bdd2c229f71922b6eed5d295d6a8dde4f fix/ogre-tempo
+f38d2b796445f9e38dc33f10aef3b407de8aa69d origin
+6ae311dcc349cb1f37f0ce04339db69847950164 origin/chore/agent-skills
+059d0468168d1cff4f5bdc13ea61fae3aabe141a origin/chore/dota2-reference-kb
+4822b5cb19a1651c66ae980d98d1c490dd22d549 origin/feat/boss-ogre-duo
+ee76eb8d1e6af9917b54099ff39f0cb5564abe16 origin/feat/boss-treant
+86d9cc9739a50de0496296fb93ab3bf3f8ea7579 origin/feat/encounter-infrastructure
+5223e0b9946dc946192fba7768ea3af8655509aa origin/feat/encounter-mechanical
+bf7507c3c46f75255341752cec8b000eaa007533 origin/feat/hero-polish-and-pudge-ai
+c767dd1694dd4831b4fd7d7f6f9b92341b66d165 origin/feat/normal-encounters-all
+f38d2b796445f9e38dc33f10aef3b407de8aa69d origin/main
+767fb4d3d2865b7cc2bc26b99ffcc3afef7f8eb3 bf7507c3c46f75255341752cec8b000eaa007533 ee76eb8d1e6af9917b54099ff39f0cb5564abe16 Integrate Treant with all encounters, hero polish and Utility AI
+bf7507c3c46f75255341752cec8b000eaa007533 6d19002883e09eb78eedd45489fa08096d268fd4 feat(test-tools,verify): register hero polish, Ogre Duo, and Pudge Junior AI tools, add self-tests and handoff docs
+6d19002883e09eb78eedd45489fa08096d268fd4 ce0f46d92a5719e2807ebd8bb7db1062e1e5d894 feat(ai,pudge-junior): build reusable Utility AI engine and Pudge Junior autonomous combat/peaceful AI with enemy targeting
+ce0f46d92a5719e2807ebd8bb7db1062e1e5d894 4a6f53e8bf9425c6a6b4c5c71085616d6f9ce868 fix(ogre-duo): add Brute basic attack stun, sync cast animations/recovery, and eliminate turn jitter with action lock
+4a6f53e8bf9425c6a6b4c5c71085616d6f9ce868 c6cbbe828d6fd88779176ad7efebc213795a5324 feat(drow,lich,sven,techies): fix Drow 3-part snowman assembly/shatter/3s freeze, Lich item resource cost, and Sven 50% ally stun
+c6cbbe828d6fd88779176ad7efebc213795a5324 f1678f0ec405ba233c3cb1c848bbb3e654b216aa feat(ta,batrider): fix Psi Blades wall clumping/overlap and overhaul Batrider bombardment visuals & ground AoE indicators
+f1678f0ec405ba233c3cb1c848bbb3e654b216aa 6e2e174025621063eed42eb0f37b9da5655405ed feat(earth-spirit,primal-beast): set Polarity 7s/5s with distinct pull/push VFX and raise Primal Beast max speed +200 to 950
+6e2e174025621063eed42eb0f37b9da5655405ed c767dd1694dd4831b4fd7d7f6f9b92341b66d165 feat(lycan): implement 4th gift Pounce with wolf pack auto-cast and fix Frenzy animation/targeting
+c767dd1694dd4831b4fd7d7f6f9b92341b66d165 fa7fba492f20b305e3a7bb9bf283c6c750a33f04 feat(encounters): implement remaining 6 normal encounters (Bears, Trolls, Stone, Winged, Forest, Meepo) and integrate all 9 with WinterTestTools
+fa7fba492f20b305e3a7bb9bf283c6c750a33f04 751df7092a5d74f3c76f11ec6e525219679b0f39 feat(encounters): polish Wolf, Ghost, and Mechanical VFX/SFX/models and register classic test tools
+751df7092a5d74f3c76f11ec6e525219679b0f39 5223e0b9946dc946192fba7768ea3af8655509aa 059d0468168d1cff4f5bdc13ea61fae3aabe141a Merge remote-tracking branch 'origin/chore/dota2-reference-kb' into feat/normal-encounters-all
+059d0468168d1cff4f5bdc13ea61fae3aabe141a f38d2b796445f9e38dc33f10aef3b407de8aa69d Integrate Dota 2 reference knowledge base
+5223e0b9946dc946192fba7768ea3af8655509aa 62effaa63e4e07effe9d458f0aaef0e638361f47 fix(mechanical): add linked projectile modifier, complete test tool aliases, and mandate universal test tools in docs/skills
+62effaa63e4e07effe9d458f0aaef0e638361f47 d2966e5e3245b631f57cb7cd1738aaea24b0ed91 feat(encounters): add universal test tools registry and Mechanical encounter (2.3.8)
+d2966e5e3245b631f57cb7cd1738aaea24b0ed91 48c8704734b37610f4e90ecf89af786990488188 6ae311dcc349cb1f37f0ce04339db69847950164 Merge branch 'chore/agent-skills' into feat/encounter-mechanical
+48c8704734b37610f4e90ecf89af786990488188 86d9cc9739a50de0496296fb93ab3bf3f8ea7579 fix(encounters): add boss death/interrupt lifecycle, busy guard, unit damage events, and boss victory completion
+ee76eb8d1e6af9917b54099ff39f0cb5564abe16 6779d04e46449567bc46a57fc4a4a5e1b34bd74d fix(boss-treant): sync ambush/enchant cast windups, pace, and arena elevation filter
+022b162bdd2c229f71922b6eed5d295d6a8dde4f 830ccf62f408c997a7d764f2df125d2eeb676769 fix(ogre-duo): isolate restarts, stabilize orders, show Ice Armor and expose Panorama tests
+6779d04e46449567bc46a57fc4a4a5e1b34bd74d fefb6b3b1a1a7ca518183e73df2587631caceac5 feat(boss): implement Treant Protector forest boss encounter (2.4.2)
+fefb6b3b1a1a7ca518183e73df2587631caceac5 5ef56127d3756b951a3f7fc29f8a5beaa194abe3 6ae311dcc349cb1f37f0ce04339db69847950164 Merge branch 'chore/agent-skills' into feat/boss-treant
+5ef56127d3756b951a3f7fc29f8a5beaa194abe3 86d9cc9739a50de0496296fb93ab3bf3f8ea7579 fix(encounters): add boss death/interrupt lifecycle, busy guard, unit damage events, and boss victory completion
+6ae311dcc349cb1f37f0ce04339db69847950164 54929d7b0fb407e6ac6d1486d6c2c0867f09d756 docs(skills): point winter-coop-boss to Winter_Coop_Knowledge_Base sections
+830ccf62f408c997a7d764f2df125d2eeb676769 4822b5cb19a1651c66ae980d98d1c490dd22d549 fix(ogre-duo): lock telegraphs, pace attacks and isolate six test commands
+54929d7b0fb407e6ac6d1486d6c2c0867f09d756 f38d2b796445f9e38dc33f10aef3b407de8aa69d Add experimental Winter Coop agent skills
+4822b5cb19a1651c66ae980d98d1c490dd22d549 fcb4294c4f162d6826e2c087545a77c9c975c239 feat(boss): implement Ogre Brute & Ogre Frostmage duo encounter (2.4.1)
+fcb4294c4f162d6826e2c087545a77c9c975c239 86d9cc9739a50de0496296fb93ab3bf3f8ea7579 fix(encounters): add boss death/interrupt lifecycle, busy guard, unit damage events, and boss victory completion
+86d9cc9739a50de0496296fb93ab3bf3f8ea7579 f38d2b796445f9e38dc33f10aef3b407de8aa69d feat(winter_coop): add modular encounter, boss-phase, and AI Director hook infrastructure
+f38d2b796445f9e38dc33f10aef3b407de8aa69d bc959ff674e94c1d3c6f33503a1f58516804266b chore(winter_coop): separate game/test modes, update 18-hero roster, expand diagnostics and audit
+bc959ff674e94c1d3c6f33503a1f58516804266b 1d81248d2648ceb04c89c033ae048c6958234587 Update Winter Coop knowledge base to revision 2
+1d81248d2648ceb04c89c033ae048c6958234587 e84b72caef02df46a876f665f0d9706038517731 Add Winter Coop knowledge base
+e84b72caef02df46a876f665f0d9706038517731 571e7219c63cfbfe2960dc9c397a108b65a8d289 test: test commit

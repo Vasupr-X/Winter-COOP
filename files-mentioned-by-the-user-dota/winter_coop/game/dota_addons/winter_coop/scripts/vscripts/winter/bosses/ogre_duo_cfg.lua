@@ -4,22 +4,24 @@ return {
  encounter={
   id="ogre_duo",
   title="Громила и Чародей",
+  recovery=1.55,
+  supportDistance=480,
+  bruteHull=88, mageHull=64,
   spawnOffset=340, -- initial horizontal separation from arena center (П)
  },
  brute={
-  -- 1. Basic AoE smash (hits AND stuns heroes per §9, AND can hit Frostmage to interrupt heal)
+  -- 1. Basic AoE smash (hits heroes AND can hit Frostmage to interrupt heal)
+  basicStunDuration=0.85,
   basicAoeRadius=235,         -- (П)
   basicAoeDamagePct=0.75,     -- secondary targets take 75% of attack damage (П)
-  basicStunDuration=0.85,     -- (П) stun heroes on basic attack impact
-  basicImpactForwardOffset=115, -- forward club impact anchor synced to attack animation (П)
   friendlyDamageFactor=1.0,   -- friendly-fire damage multiplier on Frostmage (П)
 
   -- 2. Slow leap to target area + 2 rocks per alive hero
   leapCooldown=13.0,          -- (В)
   leapInitialDelay=5.0,       -- (П)
-  leapWindup=0.90,            -- readable windup telegraph before jump (П)
+  smashWindup=1.25, smashReach=175,
+  leapWindup=1.35,            -- readable windup telegraph before jump (П)
   leapDuration=1.15,          -- airborne arc time (П)
-  leapRecovery=0.45,          -- clean landing recovery before resuming movement (П)
   leapHeight=340,             -- peak Z arc height (П)
   leapMinRange=260,           -- avoid jumping in place (У principle)
   leapMaxRange=1150,          -- (П)
@@ -39,9 +41,8 @@ return {
   fissureCooldown=19.0,       -- (В)
   fissureInitialDelay=11.0,   -- (П)
   fissureCount=4,             -- (У: 4 sequential slams = 4 fissures)
-  fissureWindup=0.65,         -- per-slam readable telegraph (П)
+  fissureWindup=1.25,         -- per-slam readable telegraph (П)
   fissurePause=1.25,          -- time between consecutive slams (В)
-  fissureRecovery=0.35,       -- recovery after final slam (П)
   fissureSegments=8,          -- physical segments per growing fissure (В)
   fissureStepLength=115,      -- distance between segments (~920 total length) (В)
   fissureStepTime=0.075,      -- progressive growth step interval (~0.6s full grow) (В)
@@ -58,12 +59,12 @@ return {
   healCooldown=16.0,          -- (В)
   healInitialDelay=8.0,       -- (П)
   healTriggerHpPct=92,        -- only channel when Brute is missing HP (П)
+  healTurnThresholdDeg=12,
   healDuration=5.5,           -- channel duration (В)
   healPerSec=280,             -- HP restored to Brute per second (В)
   healTickInterval=0.25,      -- (П)
   healCastRange=1100,         -- max range to start channel (П)
   healBreakRange=1500,        -- range at which beam breaks (П)
-  healTurnThresholdDeg=12,    -- minimum angle change before re-facing (anti-jitter) (П)
   interruptOnBruteHit=true,   -- (У: Brute attack interrupts heal)
   interruptOnStun=true,       -- hard CC (stun/hex/silence) interrupts heal (В)
   interruptDamageThreshold=0, -- 0 = chip AoE damage alone does NOT interrupt; >0 = cumulative damage cap (В)
@@ -72,7 +73,6 @@ return {
   -- 2. Single transferable Frost Shield (Neutral Ogre Ice Armor style, no mana limit)
   shieldCooldown=9.0,         -- minimum pause between transfers (В)
   shieldInitialDelay=1.5,     -- (П)
-  shieldCastLock=0.35,        -- clean cast animation hold (П)
   shieldArmor=12,             -- bonus physical armor (В)
   shieldSlowMS=-25,           -- attacker move speed slow % (В)
   shieldSlowAS=-25,           -- attacker attack speed slow (В)
@@ -83,8 +83,8 @@ return {
   pushCooldown=10.5,          -- (В)
   pushInitialDelay=4.5,       -- (П)
   pushRange=540,              -- trigger distance to hero (П)
-  pushWindup=0.75,            -- readable frontal telegraph (П)
-  pushRecovery=0.35,          -- clean follow-through recovery (П)
+  supportWindup=1.1,
+  pushWindup=1.25,            -- readable frontal telegraph (П)
   pushLength=520,             -- frontal zone length (П)
   pushWidth=210,              -- frontal zone half-width (П)
   pushDamage=155,             -- (В)
@@ -97,8 +97,8 @@ return {
  },
  assets={
   -- Verified models in repo/Dota 2
-  bruteModel="models/creeps/neutral_creeps/n_creep_ogre_lrg/n_creep_ogre_lrg.vmdl",
-  mageModel="models/creeps/neutral_creeps/n_creep_ogre_med/n_creep_ogre_med.vmdl",
+  bruteModel="models/creeps/neutral_creeps/n_creep_ogre_med/n_creep_ogre_med.vmdl",
+  mageModel="models/creeps/neutral_creeps/n_creep_ogre_lrg/n_creep_ogre_lrg.vmdl",
   rockModel="models/particle/tiny_rocks.vmdl",
   fissureModel="models/props_debris/riveredge_rocks_small001_snow.vmdl",
 
@@ -110,7 +110,8 @@ return {
   fissureHit="particles/units/heroes/hero_primal_beast/primal_beast_pulverize_hit.vpcf",
   fissure="particles/units/heroes/hero_earthshaker/earthshaker_fissure.vpcf",
   healBeam="particles/units/heroes/hero_pugna/pugna_life_drain.vpcf",
-  frostShield="particles/units/heroes/hero_lich/lich_chain_frost_rings.vpcf",
+  frostShield="particles/neutral_fx/ogre_magi_frost_armor.vpcf",
+  armorStatus="particles/status_fx/status_effect_frost_armor.vpcf",
   frostNova="particles/units/heroes/hero_lich/lich_frost_nova.vpcf",
   pushWave="particles/units/heroes/hero_magnataur/magnataur_shockwave.vpcf",
 

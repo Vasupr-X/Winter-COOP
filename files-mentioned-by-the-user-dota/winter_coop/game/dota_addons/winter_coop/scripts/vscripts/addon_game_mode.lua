@@ -29,7 +29,7 @@ local function hud(t,left,alive)
  for id,m in pairs(G.mods) do G.sync(id,m) end
  for id in pairs(team) do
  local player=PlayerResource:GetPlayer(id)
- if player then CustomGameEventManager:Send_ServerToPlayer(player,"winter_state",{phase=s.phase,round=math.min(s.round,#R.trials),
+ if player then CustomGameEventManager:Send_ServerToPlayer(player,"winter_state",{phase=s.phase,test=Mode.cfg().testCommands and 1 or 0,round=math.min(s.round,#R.trials),
   title=title,lives=R.hearts(s,id),alive=alive,revive=s.waiting[id] and math.max(1,math.ceil(s.waiting[id]-t)) or 0,ready=s.ready or 0,count=participants,returning=s.returning and 1 or 0,seconds=secs,left=left}) end end
 end
 local function register()
@@ -88,7 +88,12 @@ local function tick()
   end
  end
  local left=0
- if R.wipe(s,alive) then s.phase="lost"
+ if s.phase=="test_idle" then hud(t,0,alive) return 0.1
+ elseif s.testBoss and R.wipe(s,alive) then
+  Encounters:abort("test_wipe")
+  s.phase="test_idle" s.testBoss=nil s.untilTime=nil
+  hud(t,0,alive) return 0.1
+ elseif R.wipe(s,alive) then s.phase="lost"
  elseif s.phase=="fight" then
   Encounters:update(t)
   left=Encounters:stepEnemies(team,t>=nextOrder)
@@ -105,7 +110,12 @@ local function tick()
   end
   if bossCleared or (s.returning and home==alive and alive>0) then
    s.returning=false
-   Encounters:finish(bossCleared and "boss_defeated" or "cleared") R.advance(s,t)
+   Encounters:finish(bossCleared and "boss_defeated" or "cleared")
+   if s.testBoss then
+    s.phase="test_idle" s.testBoss=nil s.untilTime=nil
+    hud(t,0,alive) return 0.1
+   end
+   R.advance(s,t)
    for id,h in pairs(team) do
     if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
     h:ModifyGold(R.config.reward,true,DOTA_ModifyGold_Unspecified)

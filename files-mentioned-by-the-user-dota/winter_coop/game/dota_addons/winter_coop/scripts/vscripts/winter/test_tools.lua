@@ -22,7 +22,7 @@ local function now()
 end
 
 local function isValid(u)
- return u~=nil and (type(u)~="userdata" or not u:IsNull())
+ return u~=nil and (not u.IsNull or not u:IsNull())
 end
 
 local function isAlive(u)
@@ -555,8 +555,8 @@ function TT:buildLiveState(playerId)
     phases=b.phaseOrder or {},
     patterns=patIds,
     alive=isAlive(b.entity),
-    hp=b.entity and b.entity.GetHealth and b.entity:GetHealth() or (b.entity and b.entity.hp or 0),
-    maxHp=b.entity and b.entity.GetMaxHealth and b.entity:GetMaxHealth() or (b.entity and b.entity.maxHp or 1),
+    hp=isValid(b.entity) and b.entity.GetHealth and b.entity:GetHealth() or (isValid(b.entity) and b.entity.hp or 0),
+    maxHp=isValid(b.entity) and b.entity.GetMaxHealth and b.entity:GetMaxHealth() or (isValid(b.entity) and b.entity.maxHp or 1),
     aiPaused=b.aiPaused==true,
     activeAttack=b.activeAttack and b.activeAttack.id or nil,
    }
@@ -623,16 +623,39 @@ function TT:registerPanoramaListeners()
  self.listenersRegistered=true
  CustomGameEventManager:RegisterListener("wc_dev_request_state",function(_,ev)
   local pid=ev and ev.PlayerID
-  if pid==nil then return end
-  self:pushState(pid,ev.includeManifest~=0)
+  if pid==nil or not self:isAllowed(pid) then return end
+  self:pushState(pid,tonumber(ev.includeManifest)~=0 and tonumber(ev.chunked)~=1)
+  if tonumber(ev.includeManifest)~=0 and tonumber(ev.chunked)==1 then
+   local pl=PlayerResource:GetPlayer(pid)
+   local m=self:buildManifest(pid)
+   -- Keep each Panorama event below network message limits.
+   for _,key in ipairs({"categories","encounters","bosses","unitCatalog","providers","actions"}) do
+    local list=m[key]
+    m[key]=nil
+    for i=1,#list,4 do
+     local chunk={}
+     for n=i,math.min(i+3,#list) do chunk[#chunk+1]=list[n] end
+     CustomGameEventManager:Send_ServerToPlayer(pl,"wc_dev_state",{section=key,offset=i,rows=chunk})
+    end
+   end
+   CustomGameEventManager:Send_ServerToPlayer(pl,"wc_dev_state",{manifest=m,chunked=1})
+  end
  end)
  CustomGameEventManager:RegisterListener("wc_dev_action",function(_,ev)
   local pid=ev and ev.PlayerID
   if pid==nil then return end
+  if not self:isAllowed(pid) or type(ev.actionId)~="string" or (ev.params and type(ev.params)~="table") then return end
   local actionId=ev and ev.actionId
   local params=(ev and ev.params) or {}
-  if ev and ev.targetEntIndex then params.targetEntIndex=ev.targetEntIndex end
-  self:execute(pid,actionId,params)
+  for _,field in ipairs(self.actions[actionId] and self.actions[actionId].params or {}) do
+   if field.type=="boolean" then
+    local x=params[field.name]
+    params[field.name]=x==true or x=="true" or x==1 or x=="1"
+   end
+  end
+  if ev and ev.targetEntIndex then params.targetEntIndex=tonumber(ev.targetEntIndex) end
+  local ok,msg=self:execute(pid,actionId,params)
+  CustomGameEventManager:Send_ServerToPlayer(PlayerResource:GetPlayer(pid),"wc_dev_state",{feedback=tostring(msg),success=ok and 1 or 0})
  end)
 end
 
@@ -994,7 +1017,20 @@ function TT:_registerCoreActions()
    local EM=ctx.encounters
    local eid=(params.encounterId and params.encounterId~="") and params.encounterId or ctx.tools.selectedEncounter[ctx.playerId]
    if not EM or not eid or not EM.registry.get(eid) then return false,"Укажите зарегистрированное столкновение" end
+   if EM:getState() then EM:abort("test_restart") end
    ctx.tools:_openHallIfNeeded()
+   local boss=EM.registry.get(eid).kind=="boss"
+   if ctx.runState then ctx.runState.testBoss=boss and eid or nil end
+   if boss then
+    ctx.tools.rules.bossAutoAttacks=true
+    EM.bosses.aiPaused=false
+    for id,h in pairs(ctx.team or {}) do
+     if isValid(h) then
+      if not h:IsAlive() then h:RespawnHero(false,false) ctx.run.up(ctx.runState,id) end
+      FindClearSpaceForUnit(h,ctx.arena.center+Vector((id-1)*120,-520,0),true)
+     end
+    end
+   end
    ctx.tools.selectedEncounter[ctx.playerId]=eid
    local pCount=0
    for _,h in pairs(ctx.team or {}) do if isValid(h) then pCount=pCount+1 end end
@@ -1009,7 +1045,7 @@ function TT:_registerCoreActions()
   id="encounter.stop",label="Остановить столкновение",category="encounters",requiresTarget="encounter",
   run=function(ctx)
    ctx.encounters:abort("dev_stop")
-   if ctx.runState then ctx.runState.phase="rest" ctx.runState.untilTime=now()+9999 end
+   if ctx.runState then ctx.runState.phase="test_idle" ctx.runState.testBoss=nil ctx.runState.untilTime=nil end
    return true,"Столкновение остановлено"
   end,
  })
@@ -1018,6 +1054,7 @@ function TT:_registerCoreActions()
   id="encounter.restart",label="Перезапустить столкновение",category="encounters",
   run=function(ctx)
    local EM=ctx.encounters
+   if EM and EM:getState() and EM:isBossFight() then return ctx.tools:execute(ctx.playerId,"encounter.start",{encounterId=EM:getState().id}) end
    if EM and EM:getState() then
     local enc=EM:reset(nil,now())
     if ctx.runState and enc then ctx.runState.phase="fight" ctx.runState.untilTime=enc.endsAt end
@@ -1057,7 +1094,7 @@ function TT:_registerCoreActions()
   id="encounter.cast_ability",label="Применить особую способность столкновения",category="encounters",
   params={{name="actionId",type="string"},{name="abilityId",type="string"}},
   run=function(ctx,params)
-   if params.actionId and params.actionId~="" and ctx.tools.actions[params.actionId] then
+   if params.actionId and params.actionId~="encounter.cast_ability" and ctx.tools.actions[params.actionId] then
     return ctx.tools:execute(ctx.playerId,params.actionId,params)
    end
    if params.abilityId and params.abilityId~="" then
@@ -1093,8 +1130,8 @@ function TT:_registerCoreActions()
   run=function(ctx)
    if ctx.encounters and ctx.encounters:getState() then ctx.encounters:abort("dev_clear")
    elseif ctx.arena and ctx.arena.clear then ctx.arena.clear() end
-   ctx.tools.spawnedUnits={}
-   if ctx.runState and ctx.runState.phase=="fight" then ctx.runState.phase="rest" ctx.runState.untilTime=now()+9999 end
+   ctx.tools:execute(ctx.playerId,"unit.clear_all",{})
+   if ctx.runState and ctx.runState.phase=="fight" then ctx.runState.phase="test_idle" ctx.runState.testBoss=nil ctx.runState.untilTime=nil end
    return true,"Столкновение очищено"
   end,
  })
@@ -1147,6 +1184,7 @@ function TT:_registerCoreActions()
    local b=ctx.boss
    local pid=tostring(params.patternId or "")
    if pid=="" or not b.patterns[pid] then return false,"Неизвестный паттерн босса: "..pid end
+   if b.activeAttack then return false,"Дождитесь завершения предыдущей атаки" end
    local world=ctx.encounters:getWorldSnapshot(true)
    local ok,err=ctx.encounters.bosses:executeAttack(b.id,pid,{forced=true,target=ctx.hero},world)
    if not ok then return false,tostring(err) end
@@ -1206,6 +1244,9 @@ function TT:_registerCoreActions()
    local want=not ctx.tools.rules.bossAutoAttacks
    if params.enabled=="on" or params.enabled==true or params.enabled==1 then want=true
    elseif params.enabled=="off" or params.enabled==false or params.enabled==0 then want=false end
+   if ctx.encounterState and ctx.encounterState.ogreCtx then
+    require("winter.bosses.ogre_duo").debugCommand(ctx.encounters,want and "on" or "off",ctx.hero)
+   end
    ctx.tools.rules.bossAutoAttacks=want
    if ctx.encounters and ctx.encounters.bosses then
     ctx.encounters.bosses.aiPaused=not want
@@ -1268,6 +1309,9 @@ function TT:_registerCoreActions()
   id="unit.remove",label="Удалить выбранного юнита",category="units",requiresTarget="unit",
   run=function(ctx)
    local u=ctx.targetUnit
+   local tracked=false
+   for _,test in ipairs(ctx.tools.spawnedUnits) do if test==u then tracked=true break end end
+   if not tracked then return false,"Можно удалять только созданных панелью юнитов" end
    if UTIL_Remove then pcall(UTIL_Remove,u) else u.alive=false end
    ctx.tools.selectedUnit[ctx.playerId]=nil
    return true,"Юнит удалён"
@@ -1372,6 +1416,7 @@ function TT:_registerCoreActions()
    ctx.tools.rules.timescale=1.0
    if ctx.arena then ctx.arena.aiPaused=false end
    if ctx.encounters and ctx.encounters.bosses then ctx.encounters.bosses.aiPaused=false end
+   if ctx.encounterState and ctx.encounterState.ogreCtx then require("winter.bosses.ogre_duo").debugCommand(ctx.encounters,"on",ctx.hero) end
    if SendToServerConsole and IsInToolsMode and IsInToolsMode() then SendToServerConsole("host_timescale 1.0") end
    return true,"Стандартные правила тестирования восстановлены"
   end,
