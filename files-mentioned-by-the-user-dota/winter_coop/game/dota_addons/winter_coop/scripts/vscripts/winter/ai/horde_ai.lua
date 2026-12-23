@@ -69,6 +69,7 @@ end
 
 local function unitKey(u)
  if not u then return "nil" end
+ if type(u)=="number" or type(u)=="string" then return tostring(u) end
  if u.entindex then return tostring(u:entindex()) end
  return tostring(u.id or u)
 end

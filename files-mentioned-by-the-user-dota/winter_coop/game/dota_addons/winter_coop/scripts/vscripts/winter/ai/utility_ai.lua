@@ -48,6 +48,7 @@ function UtilityAI:registerAction(spec)
   id=spec.id,
   label=spec.label or spec.id,
   minCommit=spec.minCommit or 0.5,
+  emergency=spec.emergency,
   interruptThreshold=spec.interruptThreshold or 0.30,
   cooldown=spec.cooldown or 0,
   evaluate=spec.evaluate,
@@ -219,7 +220,7 @@ function UtilityAI:step(ctx)
  local committed=(t<self.current.commitUntil)
  local margin=committed and (self.current.action.interruptThreshold or 0.30) or 0.02
 
- if (not curRow) or (best.score>=curScore+margin) then
+ if best.spec.emergency or (not curRow) or (best.score>=curScore+margin) then
   self:_startAction(ctx,best.spec,best.payload,best.score,best.reason,summary)
  end
  return self.current and self.current.action.id or nil

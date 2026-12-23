@@ -5,7 +5,7 @@ local Combat=require("winter.combat")
 local M={}
 
 local function isAlive(u)
- return u~=nil and (type(u)~="userdata" or not u:IsNull()) and (not u.IsAlive or u:IsAlive())
+ return u~=nil and (not u.IsNull or not u:IsNull()) and (not u.IsAlive or u:IsAlive())
 end
 
 local function findUnitByKind(ctx,kind)

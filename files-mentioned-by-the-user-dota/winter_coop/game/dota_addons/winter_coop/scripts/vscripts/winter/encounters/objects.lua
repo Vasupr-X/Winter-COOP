@@ -9,7 +9,7 @@ local function defaultTime()
 end
 
 local function isValidEntity(ent)
- return ent~=nil and (type(ent)~="userdata" or not ent:IsNull())
+ return ent~=nil and (not ent.IsNull or not ent:IsNull())
 end
 
 local function removeEntitySafe(ent,reason)

@@ -217,9 +217,21 @@ function B.sync(m,swap)
  end
 end
 local function native(a) return a:GetCaster():FindAbilityByName("bounty_hunter_shuriken_toss") end
-function wc_toss:GetCastRange(p,u) return native(self):GetCastRange(p,u) end
-function wc_toss:GetCooldown(i) return native(self):GetCooldown(i) end
-function wc_toss:GetManaCost(i) return native(self):GetManaCost(i) end
+function wc_toss:GetCastRange(p,u)
+ local orig=native(self)
+ if orig and orig.GetCastRange then return orig:GetCastRange(p,u) end
+ return self.BaseClass.GetCastRange(self,p,u)
+end
+function wc_toss:GetCooldown(i)
+ local orig=native(self)
+ if orig and orig.GetCooldown then return orig:GetCooldown(i) end
+ return self.BaseClass.GetCooldown(self,i)
+end
+function wc_toss:GetManaCost(i)
+ local orig=native(self)
+ if orig and orig.GetManaCost then return orig:GetManaCost(i) end
+ return self.BaseClass.GetManaCost(self,i)
+end
 local function impact(a,s,u,path)
  if not X.live(u) or u:IsMagicImmune() or s.hits[u] then return end
  s.hits[u]=true

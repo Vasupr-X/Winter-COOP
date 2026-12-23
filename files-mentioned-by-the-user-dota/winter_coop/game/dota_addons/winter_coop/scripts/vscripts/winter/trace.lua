@@ -180,7 +180,7 @@ function T.particleDestroy(id)
 end
 
 function T.entityCreate(ent, tag, owner)
- if not ent or ent:IsNull() then return end
+ if not ent or not ent.entindex or not ent.IsNull or ent:IsNull() then return end
  safe(function()
   local idx = ent:entindex()
   local info = { ent = ent, tag = tostring(tag or ent:GetClassname()), name = ent.GetUnitName and ent:GetUnitName() or ent:GetClassname(), owner = unit(owner), at = now() }
@@ -192,7 +192,7 @@ function T.entityCreate(ent, tag, owner)
 end
 
 function T.entityRemove(ent, reason)
- if not ent then return end
+ if not ent or not ent.entindex or not ent.IsNull then return end
  safe(function()
   local valid = not ent:IsNull()
   local idx = valid and ent:entindex() or nil

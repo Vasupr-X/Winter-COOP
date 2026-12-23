@@ -8,7 +8,7 @@ function E.now()
 end
 
 function E.isValid(u)
- return u~=nil and (type(u)~="userdata" or not u:IsNull())
+ return u~=nil and (not u.IsNull or not u:IsNull())
 end
 
 function E.isAlive(u)

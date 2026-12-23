@@ -233,6 +233,7 @@ function Manager:start(defOrTrial,participants,t)
   evacuationEmitted=false,
  }
  self.lastTickAt=now
+ require("winter.common_gifts").onFightStart(self.team)
 
  local ctx=self:_buildContext(self.active.participants)
  if def.onStart then
@@ -501,7 +502,7 @@ function Manager:stepEnemies(team,shouldOrder)
    dist=(u:GetAbsOrigin()-chosenTarget:GetAbsOrigin()):Length2D()
   end
   local cmd=self.director:selectUnitBehavior(u,chosenTarget,dist,ctx,world)
-  if not cmd and self.hordeAI and self.hordeAI.enabled then
+  if not cmd and chosenTarget==defaultTarget and self.hordeAI and self.hordeAI.enabled then
    cmd=self.hordeAI:decide(u,chosenTarget,dist,world)
   end
   if cmd and applyBehaviorCommand(u,cmd,chosenTarget) then

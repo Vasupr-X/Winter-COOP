@@ -406,7 +406,7 @@ function PJ.createAI(opts)
 
    -- 2. Retreat when critically low HP while enemies are close
    {
-    id="retreat_low_hp",label="Отход при низком HP",minCommit=1.1,interruptThreshold=0.35,
+    id="retreat_low_hp",emergency=true,label="Отход при низком HP",minCommit=1.1,interruptThreshold=0.35,
     evaluate=function(ctx,st)
      local hpPct=ctx.hpPct or 100
      if hpPct>(cfg.retreatHpPct or 28) then return 0 end

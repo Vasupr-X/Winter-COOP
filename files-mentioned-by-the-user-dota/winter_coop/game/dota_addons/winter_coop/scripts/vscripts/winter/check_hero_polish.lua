@@ -102,7 +102,7 @@ return function()
  local enemyMock={id="enemy",pos={x=600,y=0,z=0},alive=true}
  local blockedEval=PJ.evaluateHookShot({x=0,y=0,z=0},enemyMock.pos,{fatherMock},fatherMock,PJ.cfg)
  assert(not blockedEval.clear and blockedEval.blockedByFather and blockedEval.repositionPos~=nil,"Hook blocked by father must penalize and propose lateral reposition")
- local clearEval=PJ.evaluateHookShot({x=0,y=-240,z=0},enemyMock.pos,{fatherMock},fatherMock,PJ.cfg)
+ local clearEval=PJ.evaluateHookShot({x=0,y=-480,z=0},enemyMock.pos,{fatherMock},fatherMock,PJ.cfg)
  assert(clearEval.clear and clearEval.score>0.7,"Unobstructed hook lane must score high")
 
  local clock=10

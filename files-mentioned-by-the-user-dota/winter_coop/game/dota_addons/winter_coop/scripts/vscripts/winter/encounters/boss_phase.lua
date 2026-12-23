@@ -11,7 +11,7 @@ end
 
 local function isAlive(u)
  if not u then return false end
- if type(u)=="userdata" and u:IsNull() then return false end
+ if u.IsNull and u:IsNull() then return false end
  if u.IsAlive then return u:IsAlive() end
  return u.alive~=false
 end
