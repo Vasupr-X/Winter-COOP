@@ -1023,10 +1023,12 @@ function TT:_registerCoreActions()
    local EM=ctx.encounters
    local eid=(params.encounterId and params.encounterId~="") and params.encounterId or ctx.tools.selectedEncounter[ctx.playerId]
    if not EM or not eid or not EM.registry.get(eid) then return false,"Укажите зарегистрированное столкновение" end
+   require("winter.duels").stop()
+   require("winter.evacuation").cleanup("test_restart")
    if EM:getState() then EM:abort("test_restart") end
    ctx.tools:_openHallIfNeeded()
    local boss=EM.registry.get(eid).kind=="boss"
-   if ctx.runState then ctx.runState.testBoss=boss and eid or nil end
+   if ctx.runState then ctx.runState.campaign=nil ctx.runState.tournament=nil ctx.runState.testBoss=boss and eid or nil end
    if boss then
     ctx.tools.rules.bossAutoAttacks=true
     EM.bosses.aiPaused=false

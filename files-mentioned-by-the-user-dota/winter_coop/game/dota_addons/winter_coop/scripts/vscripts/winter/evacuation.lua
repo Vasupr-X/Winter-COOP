@@ -209,7 +209,7 @@ function Evac.start(opts)
  Evac.cleanup("restart")
  local center = opts.center or { x = 0, y = 0, z = 0 }
  local now = opts.now or (GameRules and GameRules:GetGameTime() or 0)
- local roomId = opts.safeRoomId
+ local roomId = opts.safeRoomId or (opts.director and opts.director.selectedSafeRoom)
  if not roomId and opts.director and opts.director.selectSafeRoom then
   roomId = opts.director:selectSafeRoom(opts.world)
  end
@@ -302,17 +302,19 @@ function Evac.tick(team, runState, runModule, now)
   if isAlive(h) then
    aliveCount = aliveCount + 1
    local hp = h:GetAbsOrigin()
-   local inSafe = dist2D(hp, room.pos) <= room.radius
-   if inSafe then
+   local hk = heroKey(h)
+   local inside = dist2D(hp, room.pos) <= room.radius
+   local carrying = Evac.state.ai:getLatchedCount(hk) > 0
+   local inSafe = inside and not carrying
+   if inside and carrying then
+    local exit = Vector(room.pos.x, room.pos.y, 0)
+    local inward = (-exit):Normalized()
+    local edge = exit + inward * (room.radius + h:GetHullRadius() + 8)
+    FindClearSpaceForUnit(h, GetGroundPosition(edge, h), true)
+    hp = h:GetAbsOrigin()
+   elseif inSafe then
     safeCount = safeCount + 1
     h:AddNewModifier(h, nil, "modifier_invulnerable", { duration = 0.35 })
-    -- Reaching safe room detaches latched Greevils cleanly
-    local hk = heroKey(h)
-    for _, rec in ipairs(Evac.state.greevils) do
-     if rec.state == "latched" and rec.latchedHeroKey == hk then
-      Evac.detachGreevil(rec, false, now)
-     end
-    end
    end
    heroInfos[#heroInfos + 1] = {
     key = heroKey(h),

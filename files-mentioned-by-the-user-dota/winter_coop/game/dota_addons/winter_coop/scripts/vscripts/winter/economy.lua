@@ -63,7 +63,7 @@ function Economy.reset()
 end
 
 -- Exact R6 §4.2 Fight Reward Calculation: 40% completion / 20% kills / 40% non-linear stars.
--- Zero-heart players get 0% gold (unless Heritage common gift saves 50%).
+-- Zero-heart players get 0% gold.
 function Economy.computeFightReward(fightIndex, stars, killRatio, heartsLeft, hasHeritage)
  local budget = Economy.CFG.fightBudgets[fightIndex] or Economy.CFG.fightBudgets[#Economy.CFG.fightBudgets]
  stars = math.max(0, math.min(3, math.floor(tonumber(stars) or 0)))
@@ -73,9 +73,6 @@ function Economy.computeFightReward(fightIndex, stars, killRatio, heartsLeft, ha
  local starGold = budget * (Economy.CFG.starShares[stars] or 0)
  local gross = math.floor(completionGold + killGold + starGold + 0.5)
  if (heartsLeft or 0) <= 0 then
-  if hasHeritage then
-   return math.floor(gross * 0.50 + 0.5), { gross = gross, zeroHeartPenalty = true, heritageSaved = true }
-  end
   return 0, { gross = gross, zeroHeartPenalty = true, heritageSaved = false }
  end
  return gross, { gross = gross, completion = completionGold, kills = killGold, stars = starGold }

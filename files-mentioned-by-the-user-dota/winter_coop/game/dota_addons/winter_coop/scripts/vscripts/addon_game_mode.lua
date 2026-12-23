@@ -4,6 +4,9 @@ local G
 local R=require("winter.run")
 local A=require("winter.arena")
 local Mode=require("winter.mode_cfg")
+local Commons=require("winter.common_gifts")
+local Campaign=require("winter.progression")
+local Duels=require("winter.duels")
 local Evac=require("winter.evacuation")
 local Encounters=require("winter.encounters.manager").new()
 local good,bad=DOTA_TEAM_GOODGUYS,DOTA_TEAM_BADGUYS
@@ -30,7 +33,7 @@ local function hud(t,left,alive)
  for id,m in pairs(G.mods) do G.sync(id,m) end
  for id in pairs(team) do
  local player=PlayerResource:GetPlayer(id)
- if player then CustomGameEventManager:Send_ServerToPlayer(player,"winter_state",{phase=s.phase,test=Mode.cfg().testCommands and 1 or 0,round=math.min(s.round,#R.trials),
+ if player then CustomGameEventManager:Send_ServerToPlayer(player,"winter_state",{phase=s.phase,test=Mode.cfg().testCommands and 1 or 0,round=s.round,
   title=title,lives=R.hearts(s,id),alive=alive,revive=s.waiting[id] and math.max(1,math.ceil(s.waiting[id]-t)) or 0,ready=s.ready or 0,count=participants,returning=s.returning and 1 or 0,seconds=secs,left=left}) end end
 end
 local function register()
@@ -50,6 +53,24 @@ local function register()
   end
  end
 end
+local function advanceCampaign(t,failed)
+ local results={}
+ for id in pairs(team) do results[id]={hearts=R.hearts(s,id)} end
+ local stage,reward=Campaign.advanceStage(failed and 0 or s.lastStars,s.killRatio,results)
+ if not failed then
+  for id,gold in pairs(reward.payouts) do
+   team[id]:ModifyGold(gold,true,DOTA_ModifyGold_Unspecified)
+  end
+ end
+ s.lastStars=nil
+ s.killRatio=nil
+ s.round=Campaign.state.stageIndex
+ s.phase=stage and "rest" or "won"
+ s.untilTime=t+R.config.rest
+ s.restTick=nil
+ return stage
+end
+
 local function tick()
  if GameRules:State_Get()>=DOTA_GAMERULES_STATE_POST_GAME then return end
  if GameRules:IsGamePaused() or GameRules:State_Get()<DOTA_GAMERULES_STATE_GAME_IN_PROGRESS then return 0.25 end
@@ -69,12 +90,26 @@ local function tick()
   if not goodPartners and msg~=s.partnerError then print("[WC] ERROR partners "..tostring(msg)) s.partnerError=msg end
  end
  if participants==0 then return 0.25 end
- if s.phase=="lobby" then s.ready=H.tick(team,participants,t) if H.open then s.phase="prepare" s.untilTime=t+R.config.prepare end hud(t,0,participants) return 0.1 end
+ if Duels.state.active then
+  Duels.tick(team,t)
+  if not Duels.state.active then
+   if s.tournament then s.tournament=nil advanceCampaign(t,false) end
+   for _,hero in pairs(team) do
+    if not hero:IsAlive() then hero:RespawnHero(false,false) end
+   end
+  end
+  hud(t,0,participants)
+  return 0.1
+ end
+ if s.phase=="lobby" then s.ready=H.tick(team,participants,t) if H.open then Campaign.buildCampaign() s.campaign=true s.phase="prepare" s.untilTime=t+R.config.prepare end hud(t,0,participants) return 0.1 end
  local alive=0
  for id,h in pairs(team) do
   if not h:IsAlive() and not h:IsReincarnating() then
    if not s.dead[id] then
-    h.deathPlace=h:GetAbsOrigin() R.down(s,id,t) s.revision=(s.revision or 0)+1
+    local room=s.returning and Evac.state.safeRoom
+    h.deathPlace=room and Vector(room.pos.x,room.pos.y,room.pos.z) or h:GetAbsOrigin()
+    if s.phase=="fight" then Commons.onDeath(team,id) end
+    R.down(s,id,t) s.revision=(s.revision or 0)+1
     Encounters.world:recordHeroDown(id,h,R.hearts(s,id))
     print("[Winter] down "..id.." lives="..R.hearts(s,id))
    end
@@ -94,7 +129,23 @@ local function tick()
   Encounters:abort("test_wipe")
   s.phase="test_idle" s.testBoss=nil s.untilTime=nil
   hud(t,0,alive) return 0.1
- elseif R.wipe(s,alive) then s.phase="lost"
+ elseif R.wipe(s,alive) then
+  local ids={}
+  for id in pairs(team) do ids[#ids+1]=id end
+  local rescued=R.handleWipe(s,ids)
+  Evac.cleanup("wipe")
+  s.returning=false
+  Encounters:abort("wipe")
+  if rescued then
+   for id,h in pairs(team) do
+    local cost=require("winter.economy").CFG.heartCost
+    h:ModifyGold(-math.min(h:GetGold(),cost),false,DOTA_ModifyGold_Unspecified)
+    h.deathPlace=nil
+    h:RespawnHero(false,false)
+    FindClearSpaceForUnit(h,H.pads[id%4+1].v,true)
+   end
+   if s.campaign then advanceCampaign(t,true) else s.phase="test_idle" end
+  end
  elseif s.phase=="fight" then
   Encounters:update(t)
   left=Encounters:stepEnemies(team,t>=nextOrder)
@@ -103,6 +154,7 @@ local function tick()
   local bossCleared=Encounters:isBossFight() and Encounters:isComplete()
   local evacNow=not Encounters:isBossFight() and t>=s.untilTime
   if evacNow and not s.returning then
+   Encounters:cancelReinforcements()
    s.returning=true
    Evac.start({center=A.center,now=t,director=Encounters:getController(),world=Encounters:getWorldSnapshot(false)})
   end
@@ -113,15 +165,15 @@ local function tick()
   if bossCleared or (s.returning and allSafe) then
    s.returning=false
    Evac.cleanup("cleared")
+   Commons.onFightEnd(team)
    Encounters:finish(bossCleared and "boss_defeated" or "cleared")
    if s.testBoss then
     s.phase="test_idle" s.testBoss=nil s.untilTime=nil
     hud(t,0,alive) return 0.1
    end
-   R.advance(s,t)
+   if s.campaign then advanceCampaign(t,false) else s.phase="test_idle" end
    for id,h in pairs(team) do
     if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
-    h:ModifyGold(R.config.reward,true,DOTA_ModifyGold_Unspecified)
     require("winter.roster").settle(h,id,s)
    end
   end
@@ -146,7 +198,17 @@ local function tick()
   for _,mod in pairs(G.mods) do
    if mod.kind=="bounty_hunter" then require("winter.hunter").reset(mod) end
   end
-  local enc=Encounters:start(R.trials[s.round],participants,t)
+  local stage=s.campaign and Campaign.currentStage()
+  if stage and stage.kind=="minigame" then
+   -- Keep the intermission until the dedicated minigame is available.
+   stage=advanceCampaign(t,false)
+  end
+  if stage and stage.kind=="duels" then
+   local tournament=Duels.start(team,t,A.center)
+   if tournament.active then s.tournament=true else advanceCampaign(t,false) end
+   return 0.1
+  end
+  local enc=Encounters:start(stage and stage.encounterId or R.trials[s.round],participants,t)
   s.untilTime=enc and enc.endsAt or (t+R.config.duration) s.nextWave=t+R.config.interval s.wave=0
   s.phase="fight" left=#A.foes
  end

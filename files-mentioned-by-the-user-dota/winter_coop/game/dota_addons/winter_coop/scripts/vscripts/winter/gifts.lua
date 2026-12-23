@@ -46,7 +46,7 @@ function M:IsHidden() return true end
 function M:IsPurgable() return false end
 function M:RemoveOnDeath() return false end
 function M:DeclareFunctions()
- return {MODIFIER_PROPERTY_ATTACK_POINT_CONSTANT,MODIFIER_EVENT_ON_ATTACK,MODIFIER_EVENT_ON_ATTACK_FAIL,MODIFIER_PROPERTY_PROJECTILE_NAME,MODIFIER_PROPERTY_MIN_HEALTH,MODIFIER_EVENT_ON_TAKEDAMAGE,MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE,MODIFIER_PROPERTY_STATS_STRENGTH_BONUS,MODIFIER_EVENT_ON_ATTACK_LANDED,MODIFIER_EVENT_ON_ATTACK_START,MODIFIER_EVENT_ON_ABILITY_EXECUTED,MODIFIER_EVENT_ON_DEATH,
+ return {MODIFIER_EVENT_ON_SPENT_MANA,MODIFIER_PROPERTY_ATTACK_POINT_CONSTANT,MODIFIER_EVENT_ON_ATTACK,MODIFIER_EVENT_ON_ATTACK_FAIL,MODIFIER_PROPERTY_PROJECTILE_NAME,MODIFIER_PROPERTY_MIN_HEALTH,MODIFIER_EVENT_ON_TAKEDAMAGE,MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE,MODIFIER_PROPERTY_STATS_STRENGTH_BONUS,MODIFIER_EVENT_ON_ATTACK_LANDED,MODIFIER_EVENT_ON_ATTACK_START,MODIFIER_EVENT_ON_ABILITY_EXECUTED,MODIFIER_EVENT_ON_DEATH,
  MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT,
  MODIFIER_PROPERTY_STATS_INTELLECT_BONUS,MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE}
 end
@@ -93,8 +93,16 @@ function M:OnTakeDamage(e)
  if IsServer() and e.unit==self.h and self:has("lycan",2) then Y.lycan.save(self) end
  if IsServer() and e.unit==self.h then self.focusAt=now() end
 end
+local Commons=require("winter.common_gifts")
+function M:OnSpentMana(e)
+ if not IsServer() or e.unit~=self.h or not e.ability or e.ability:IsItem() or (e.cost or 0)<=0 or bit.band(e.ability:GetBehaviorInt(),DOTA_ABILITY_BEHAVIOR_TOGGLE)~=0 then return end
+ if Commons.spent(self.h:GetPlayerOwnerID(),e.cost or 0,now()) then self.h:GiveMana(e.cost) end
+end
 function M:GetModifierSpellAmplify_Percentage()
- if self:has("rubick",3) and skill(self.h,"rubick_arcane_supremacy") then return math.min(R.C.focus,math.floor(now()-(self.focusAt or now()))) end
+ local st=self.h and Commons.playerState[self.h:GetPlayerOwnerID()]
+ local bonus=st and st.amp or 0
+ if self:has("rubick",3) and skill(self.h,"rubick_arcane_supremacy") then bonus=bonus+math.min(R.C.focus,math.floor(now()-(self.focusAt or now()))) end
+ return bonus
 end
 function M:GetModifierBonusStats_Strength() return self:GetStackCount() end
 function M:record(i,target)

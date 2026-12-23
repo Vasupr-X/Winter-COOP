@@ -1,7 +1,7 @@
 -- Pure-Lua self-test suite for R6 Content & Mechanics:
 -- Extra Bosses math, Evacuation/Greevils, 8 Common Gifts, 267+7 Snowflakes & Auto-Replace,
 -- Economy 600g->45k & strict 3% Scepter invariant, all 9 NPCs, and 3-Act Progression.
-return function()
+local function run()
  local ET = require("winter.bosses.elder_titan")
  local AA = require("winter.bosses.ancient_apparition")
  local Razor = require("winter.bosses.razor")
@@ -38,10 +38,23 @@ return function()
  assert(CommonGifts.grant(0, "merchants_favor", 2, "game") == true, "3rd total gift can be a Common Gift")
  assert(CommonGifts.grant(0, "flawless", 2, "game") == false, "Game mode must cap total gifts at 3")
 
+ CommonGifts.reset()
+ assert(CommonGifts.grant(0,"flawless",0,"game"))
+ local team={[0]={}}
+ CommonGifts.onFightStart(team)
+ CommonGifts.onFightEnd(team)
+ CommonGifts.onFightStart(team)
+ CommonGifts.onDeath(team,0)
+ CommonGifts.onFightEnd(team)
+ assert(CommonGifts.ensure(0).amp==2)
+ CommonGifts.reset()
  -- 4. Snowflakes: exact 267 personal + 7 common (1,096 variants) + Auto-Replace (§13.22)
  Snowflakes.reset()
  assert(#Snowflakes.Data.PERSONAL == 267, "Must have exact 267 personal snowflake types (got " .. #Snowflakes.Data.PERSONAL .. ")")
  assert(#Snowflakes.Data.COMMON == 7, "Must have exact 7 common-gift snowflake types")
+ for _,def in ipairs(Snowflakes.Data.COMMON) do
+  for i,r in ipairs(Snowflakes.Data.RARITIES) do assert(Snowflakes.createInstance(def.id,r.id).value==def.levels[i]) end
+ end
  local baseFlake = Snowflakes.createInstance("sf_sven_storm_hammer_aoe", "epic", "def_fragile")
  local it = Snowflakes.registerItem(0, "item_broadsword", baseFlake)
  local replaced = Snowflakes.onGiftAcquired(0, 1)
@@ -56,7 +69,7 @@ return function()
  assert(Economy.computeFightReward(1, 3, 1.0, 3, false) == 1400)
  assert(Economy.computeFightReward(1, 0, 1.0, 3, false) == 840) -- 40% + 20% = 60% of 1400
  assert(Economy.computeFightReward(1, 3, 1.0, 0, false) == 0, "0 hearts must give 0 gold")
- assert(Economy.computeFightReward(1, 3, 1.0, 0, true) == 700, "Heritage must save 50% gold at 0 hearts")
+ assert(Economy.computeFightReward(1, 3, 1.0, 0, true) == 0, "Inheritance upgrades snowflakes, not payouts")
  assert(Economy.computeRerollCost(1, 0, 0) == 100 and Economy.computeRerollCost(1, 2, 0) == 200) -- 100 + 60 + 40
  local wNoShard = Economy.getSpecialOfferWeights(false)
  local wWithShard = Economy.getSpecialOfferWeights(true)
@@ -97,4 +110,18 @@ return function()
  assert(#camp.stages == 14 and camp.stages[14].encounterId == "boss_mirror_copies", "Campaign must have 14 stages ending in Mirror Copies")
 
  print("[WC] R6 systems pure-Lua self-tests passed")
+end
+
+return function()
+ local gifts=require("winter.common_gifts")
+ local flakes=require("winter.snowflakes")
+ local shop=require("winter.economy")
+ local npcs=require("winter.npcs")
+ local campaign=require("winter.progression")
+ local rng=require("winter.rng")
+ local a,b,c,d,e,f,g=gifts.playerState,flakes.playerItems,flakes.nextUid,shop.shops,npcs.state,campaign.state,rng.streams
+ gifts.playerState,flakes.playerItems,shop.shops,rng.streams={},{},{},{}
+ local ok,err=pcall(run)
+ gifts.playerState,flakes.playerItems,flakes.nextUid,shop.shops,npcs.state,campaign.state,rng.streams=a,b,c,d,e,f,g
+ if not ok then error(err) end
 end

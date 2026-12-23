@@ -107,13 +107,14 @@ end
 
 -- Exact 7 Common-Gift Snowflake types (x 4 rarities = 28 variants)
 Data.COMMON = {
- { id = "sf_common_merchants_favor", scope = "common", commonGift = "merchants_favor", statKey = "extra_discount_pct", baseValue = 3, label = "Милость торговца: доп. скидка" },
- { id = "sf_common_rune_stash", scope = "common", commonGift = "rune_stash", statKey = "rune_cd_reduce_pct", baseValue = 8, label = "Заначка рун: ускорение зарядки" },
- { id = "sf_common_roomy_backpack", scope = "common", commonGift = "roomy_backpack", statKey = "backpack_stats_pct", baseValue = 6, label = "Вместительный рюкзак: бонус характеристик" },
- { id = "sf_common_flawless", scope = "common", commonGift = "flawless", statKey = "flawless_amp_pct", baseValue = 5, label = "Безупречный: усиление урона" },
- { id = "sf_common_panic_attack", scope = "common", commonGift = "panic_attack", statKey = "panic_dur_sec", baseValue = 0.8, label = "Паническая атака: продление" },
- { id = "sf_common_heritage", scope = "common", commonGift = "heritage", statKey = "heritage_armor_amp", baseValue = 4, label = "Наследие: стойкость команды" },
- { id = "sf_common_guardian_golem", scope = "common", commonGift = "guardian_golem", statKey = "golem_hp_dmg_pct", baseValue = 15, label = "Голем-хранитель: усиление голема" },
+ { id="sf_common_flawless_amp", scope="common", commonGift="flawless", statKey="flawless_amp", baseValue=0.25, levels={0.25,0.5,0.75,1.0}, label="Усиление заклинаний за бой" },
+ { id="sf_common_panic_attack_heal", scope="common", commonGift="panic_attack", statKey="panic_attack_heal", baseValue=0.1, levels={0.1,0.2,0.3,0.4}, label="Лечение за убийство" },
+ { id="sf_common_panic_attack_cd", scope="common", commonGift="panic_attack", statKey="panic_attack_cd", baseValue=-5, levels={-5,-10,-15,-20}, label="Перезарядка паники" },
+ { id="sf_common_guardian_golem_hp", scope="common", commonGift="guardian_golem", statKey="guardian_golem_hp", baseValue=50, levels={50,100,150,200}, label="Здоровье голема" },
+ { id="sf_common_guardian_golem_damage", scope="common", commonGift="guardian_golem", statKey="guardian_golem_damage", baseValue=5, levels={5,10,15,20}, label="Урон голема" },
+ { id="sf_common_guardian_golem_armor", scope="common", commonGift="guardian_golem", statKey="guardian_golem_armor", baseValue=1, levels={1,2,3,4}, label="Броня голема" },
+ { id="sf_common_second_wind_interval", scope="common", commonGift="second_wind", statKey="second_wind_interval", baseValue=-2, levels={-2,-3,-4,-5}, label="Интервал бесплатного применения" },
+
 }
 
 Data.COMMON_BY_ID = {}

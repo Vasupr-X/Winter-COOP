@@ -25,6 +25,7 @@ end
 
 function Snowflakes.computeValue(flakeDef, rarityId)
  local r = Data.RARITY_BY_ID[rarityId or "common"] or Data.RARITIES[1]
+ if flakeDef and flakeDef.levels then return flakeDef.levels[r.tier] end
  return (flakeDef and flakeDef.baseValue or 0) * r.mult
 end
 
