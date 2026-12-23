@@ -10,7 +10,7 @@ local s,team=R.new(),{}
 local participants,nextOrder,last=0,0,""
 local snow="particles/rain_fx/snow.vpcf"
 function Precache(ctx) require("winter.roster").precache(ctx) require("winter.third").precache(ctx) require("winter.second").precache(ctx) require("winter.pack_common").precache(ctx) H.precache(ctx)
- C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx)
+ C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx) require("winter.bosses.treant").precache(ctx)
  PrecacheResource("particle",snow,ctx)
 end
 local function hud(t,left,alive)
@@ -150,6 +150,9 @@ function Activate()
  GameRules.WinterEncounters=Encounters
  local encOk,encErr=pcall(require("winter.encounters.check_encounters"))
  if not encOk then print("[WC] ERROR encounter self-test "..tostring(encErr)) end
+ require("winter.bosses.treant").init()
+ local treantOk,treantErr=pcall(require("winter.bosses.check_treant"))
+ if not treantOk then print("[WC] ERROR treant boss self-test "..tostring(treantErr)) end
  ListenToGameEvent("entity_hurt",function(e)
   local u=e.entindex_killed and EntIndexToHScript(e.entindex_killed)
   if not u or u:IsNull() then return end

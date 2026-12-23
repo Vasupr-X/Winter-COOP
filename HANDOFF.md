@@ -132,3 +132,37 @@
 ## 4. Следующий шаг
 
 Распределить 18 активных героев между агентами по пакетам (см. раздел 5 в [docs/AUDIT_2026-12-21.md](docs/AUDIT_2026-12-21.md)), выделяя отдельный фокус на критические баги (Batrider `F.children` + MS cap, Pudge Junior ИИ по §3.3.1, Lich Жизненная мана, Juggernaut, Silencer, Puck Shard, Io, Earth Spirit, Lycan подарок 4, Faceless Void) и общий пакет косметики/прекеша (`wardrobe.lua`, `npc_heroes_custom.txt`).
+## Текущая ветка: `feat/boss-treant` (2026-12-22)
+
+- **Задача:** Реализация босса 2.4.2 «Treant Protector — босс леса» на базе `feat/encounter-infrastructure` (`86d9cc9`) + фикс инфраструктуры `5ef5612` (cherry-pick `fcb4294`) + экспериментальные Skills из `chore/agent-skills` (`6ae311d`), без слияния в `main`.
+- **Документация босса:** [docs/BOSS_TREANT.md](docs/BOSS_TREANT.md)
+- **Реализованные файлы босса (`winter/bosses/`):**
+  - `treant_cfg.lua` — все настраиваемые числа (`П/В`), таблица ресурсов `assets` и явно оставленный открытым слот `betweenPhasesActivity = nil` (§2.4.2).
+  - `treant_modifiers.lua` + `wc_treant.lua` — скрытность Nature's Guise с хождением сквозь деревья, опутывание из засады, неистощаемый аддитивный Living Armor (`MODIFIER_PROPERTY_TOTAL_CONSTANT_BLOCK`), сегментированное HP зачарованного дерева (по 1 делению за удар) и замедление лоз Nature's Grasp.
+  - `treant.lua` — регистрация босса `treant`, временный лес арены, атомарный спавн энтов при рубке/разрушении обычных деревьев (с rate-limit для способностей), фаза засады с выбором цели по наименьшему **абсолютному** текущему HP и проверкой скрытного маршрута, фаза до 3 зачарованных деревьев с лозами каждые 2 с и синхронизацией Living Armor без мгновенной замены, детерминированная очистка.
+  - `check_treant.lua` — изолированный самотест критериев §2.4.2.
+  - KV/локализация/подключение: `npc_units_custom.txt`, `addon_russian.txt`, `addon_game_mode.lua`, `dev.lua` (тест-команда `-wc boss treant`), `check-trace.cjs`.
+- **Не затронуто:** способности 18/20 играбельных героев, `mode_cfg.lua`, `gifts.lua`/`winter.js`, `herolist.txt`, карта, `hall.lua` и `main`.
+
+---
+
+## Базовая ветка инфраструктуры: `feat/encounter-infrastructure` (`86d9cc9`, 2026-12-21)
+
+- **Задача:** Общая программная инфраструктура обычных столкновений и боссов с подготовкой интерфейсов для будущего AI Director (по заданию `winter-coop-encounters-task.md`).
+- **Базовый коммит (`main`):** `f38d2b7`
+- **Документация интерфейсов:** [docs/ENCOUNTER_INFRASTRUCTURE.md](docs/ENCOUNTER_INFRASTRUCTURE.md)
+- **Реализованные модули (`scripts/vscripts/winter/encounters/`):**
+  - `events.lua` — шина событий и ограниченная история (256 записей) с зеркалированием в `winter.trace`.
+  - `objects.lua` — реестр интерактивных объектов арены (включая сегментированное HP) и активных `hazards` с автоочисткой.
+  - `boss_phase.lua` — менеджер фаз и паттернов атак боссов (неизменяемые обязательные переходы + внешний выбор допустимых атак/фаз).
+  - `world_state.lua` — кэшируемая (`0.2s`) модель состояния мира (герои, враги, боссы, объекты, hazards, окружение, семантические провайдеры).
+  - `director_api.lua` — контракт внешнего контроллера, жёсткие лимиты безопасности (`maxTotalEnemies`, `perKindCap`), журнал решений, хуки `selectTarget`/`selectUnitBehavior`/`selectBossAttack`/`selectBossPhase`.
+  - `scripted_controller.lua` — простой сценарный контроллер по умолчанию (воспроизводит текущие волны/капитанов и базовый выбор атак боссов).
+  - `registry.lua` — реестр столкновений (автоматически регистрирует `wolf` и `ghost` из `winter.run.trials`).
+  - `manager.lua` — единый фасад `EncounterManager` (`GameRules.WinterEncounters`).
+  - `check_encounters.lua` — изолированный самотест инфраструктуры (вызывается через `pcall` при `Activate()`).
+- **Минимальные интеграционные правки:** `addon_game_mode.lua`, `winter/arena.lua`, `winter/combat.lua`, `check-trace.cjs`.
+- **Не затронуто (строго по ограничениям):** способности играбельных героев, тестовый режим (`mode_cfg.lua`, `dev.lua`), интерфейс подарков (`gifts.lua`, `winter.js`), ростер (`herolist.txt`), карта и `hall.lua`. Полноценный AI Director не реализовывался.
+- **Локальная проверка в Dota 2:** см. раздел 8 в [docs/ENCOUNTER_INFRASTRUCTURE.md](docs/ENCOUNTER_INFRASTRUCTURE.md).
+
+---
