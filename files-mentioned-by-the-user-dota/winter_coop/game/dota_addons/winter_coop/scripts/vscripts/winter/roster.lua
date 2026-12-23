@@ -92,12 +92,12 @@ function R.skill(key,base,cast,custom)
  R.spells[key]=base
  local function orig(a) return a:GetCaster():FindAbilityByName(base) end
  if key=="rotate" or key=="phase" or key=="clap" then
-  function cl:GetCooldown(i) local o=orig(self) return o and o:GetCooldown(i) or 0 end
-  function cl:GetManaCost(i) local o=orig(self) return o and o:GetManaCost(i) or 0 end
+  function cl:GetCooldown(i) local o=orig(self) return o and o.GetCooldown and o:GetCooldown(i) or self.BaseClass.GetCooldown(self,i) end
+  function cl:GetManaCost(i) local o=orig(self) return o and o.GetManaCost and o:GetManaCost(i) or self.BaseClass.GetManaCost(self,i) end
  elseif not custom then
-  function cl:GetCooldown(i) local o=orig(self) return o and o:GetCooldown(i) or 0 end
-  function cl:GetManaCost(i) local o=orig(self) return o and o:GetManaCost(i) or 0 end
-  function cl:GetCastRange(p,u) local o=orig(self) return o and o:GetCastRange(p,u) or 0 end
+  function cl:GetCooldown(i) local o=orig(self) return o and o.GetCooldown and o:GetCooldown(i) or self.BaseClass.GetCooldown(self,i) end
+  function cl:GetManaCost(i) local o=orig(self) return o and o.GetManaCost and o:GetManaCost(i) or self.BaseClass.GetManaCost(self,i) end
+  function cl:GetCastRange(p,u) local o=orig(self) return o and o.GetCastRange and o:GetCastRange(p,u) or self.BaseClass.GetCastRange(self,p,u) end
  end
  if key=="sap" or key=="gripboss" then
   local function numbers(a)
@@ -108,15 +108,15 @@ function R.skill(key,base,cast,custom)
   function cl:GetCooldown(i)
    local n=numbers(self)
    if n then return key=="sap" and n.cd or n.ult end
-   return orig(self):GetCooldown(i)
+   return (orig(self) and orig(self).GetCooldown and orig(self):GetCooldown(i) or self.BaseClass.GetCooldown(self,i))
   end
   function cl:GetManaCost(i)
    local n=numbers(self)
-   return n and n.cost or orig(self):GetManaCost(i)
+   return n and n.cost or (orig(self) and orig(self).GetManaCost and orig(self):GetManaCost(i) or self.BaseClass.GetManaCost(self,i))
   end
   function cl:GetCastRange(p,u)
    local n=numbers(self)
-   return n and (n.cast-self:GetCaster():GetCastRangeBonus()) or orig(self):GetCastRange(p,u)
+   return n and (n.cast-self:GetCaster():GetCastRangeBonus()) or (orig(self) and orig(self).GetCastRange and orig(self):GetCastRange(p,u) or self.BaseClass.GetCastRange(self,p,u))
   end
  end
  local function fire(a)
