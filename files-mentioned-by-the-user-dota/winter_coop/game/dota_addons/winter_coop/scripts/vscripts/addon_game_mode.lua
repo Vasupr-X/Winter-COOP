@@ -219,6 +219,10 @@ function Activate()
  if not mechOk then print("[WC] ERROR mechanical self-test "..tostring(mechErr)) end
  local allEncOk,allEncErr=pcall(require("winter.encounters.check_all_encounters"))
  if not allEncOk then print("[WC] ERROR all encounters self-test "..tostring(allEncErr)) end
+ local aiOk,aiErr=pcall(require("winter.check_ai_systems"))
+ if not aiOk then print("[WC] ERROR ai systems self-test "..tostring(aiErr)) end
+ local r6Ok,r6Err=pcall(require("winter.check_r6_systems"))
+ if not r6Ok then print("[WC] ERROR r6 systems self-test "..tostring(r6Err)) end
  require("winter.dev")(s,team,A,G,R,H)
  local ok,err=pcall(require("winter.check_gifts"))
  if not ok then print("[Winter] gift test failed "..tostring(err)) end
