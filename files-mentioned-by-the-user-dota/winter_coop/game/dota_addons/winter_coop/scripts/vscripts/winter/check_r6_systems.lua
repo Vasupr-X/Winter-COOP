@@ -55,11 +55,17 @@ local function run()
  for _,def in ipairs(Snowflakes.Data.COMMON) do
   for i,r in ipairs(Snowflakes.Data.RARITIES) do assert(Snowflakes.createInstance(def.id,r.id).value==def.levels[i]) end
  end
- local baseFlake = Snowflakes.createInstance("sf_sven_storm_hammer_aoe", "epic", "def_fragile")
+ assert(#Snowflakes.Data.PERSONAL_BY_HERO.sven==16)
+ assert(Snowflakes.createInstance("sf_sven_3","legendary").value==-4)
+ assert(Snowflakes.createInstance("sf_lich_12","epic").secondary==15)
+ for _,def in ipairs(Snowflakes.Data.PERSONAL) do
+  for i,r in ipairs(Snowflakes.Data.RARITIES) do assert(Snowflakes.createInstance(def.id,r.id).value==def.levels[i]) end
+ end
+ local baseFlake = Snowflakes.createInstance("sf_lich_2", "epic", "def_fragile")
  local it = Snowflakes.registerItem(0, "item_broadsword", baseFlake)
  local replaced = Snowflakes.onGiftAcquired(0, 1)
- assert(replaced == 1, "Acquiring Sven Gift 1 must auto-replace sf_sven_storm_hammer_aoe")
- assert(it.sockets[1].flakeId == "sf_sven_g1_bounce_range", "Auto-replace must swap to gift-aligned snowflake")
+ assert(replaced == 1, "Acquiring Lich Gift 1 must auto-replace sf_lich_2")
+ assert(it.sockets[1].flakeId == "sf_lich_4", "Auto-replace must swap to gift-aligned snowflake")
  assert(it.sockets[1].rarity == "epic" and it.sockets[1].defect and it.sockets[1].defect.id == "def_fragile", "Auto-replace must preserve rarity & defect")
 
  -- 5. Economy: 600g -> 45,000g curve, reroll formula, strict 3% Scepter invariant

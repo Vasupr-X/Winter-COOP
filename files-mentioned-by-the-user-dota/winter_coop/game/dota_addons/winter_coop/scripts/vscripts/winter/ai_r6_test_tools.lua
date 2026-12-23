@@ -16,6 +16,14 @@ local ExtraBosses = require("winter.bosses.pack_extra")
 
 local M = {}
 
+local function shopContext(ctx,hero,shard)
+ local st=CommonGifts.ensure(ctx.playerId)
+ local mod=ctx.gifts and ctx.gifts.mods[ctx.playerId]
+ local personal={}
+ for i=1,4 do personal[i]=mod and mod.on and mod.on[i]==1 or false end
+ return {hero=hero,personalGifts=personal,commonGifts=st.active,ownsShard=shard}
+end
+
 local function reg(tt, spec)
  spec.providerId = "ai_r6_systems"
  spec.run = function(ctx, params)
@@ -99,8 +107,9 @@ function M.init(tt)
   },
   handler = function(ctx)
    local heroKind = ctx.hero and ctx.hero:GetUnitName():gsub("^npc_dota_hero_", "") or "sven"
-   local pool = Snowflakes.getEligiblePool({ hero = heroKind })
-   local def = (#pool > 0) and pool[1] or Snowflakes.Data.PERSONAL[1]
+   local pool = Snowflakes.getEligiblePool(shopContext(ctx,heroKind))
+   if #pool==0 then return false,"Нет подходящих снежинок" end
+   local def=RNG.stream("snowflakes"):pick(pool)
    local inst = Snowflakes.createInstance(def.id, ctx.params.rarity or "rare", nil)
    local rec = Snowflakes.registerItem(ctx.playerId, ctx.params.itemName or "item_broadsword", inst)
    return true, "Создан " .. rec.uid .. ": " .. inst.label .. " (" .. inst.rarity .. ")"
@@ -131,7 +140,7 @@ function M.init(tt)
   handler = function(ctx)
    local heroKind = ctx.hero and ctx.hero:GetUnitName():gsub("^npc_dota_hero_", "") or "sven"
    local ownsShard = ctx.params.ownsShard == true or ctx.params.ownsShard == "true"
-   local shop = Economy.generateShop(ctx.playerId, ctx.params.act or 1, { hero = heroKind, ownsShard = ownsShard }, {})
+   local shop = Economy.generateShop(ctx.playerId, ctx.params.act or 1, shopContext(ctx,heroKind,ownsShard), {})
    local names = {}
    for i = 1, 3 do names[#names + 1] = shop.columns[i].itemId .. "(" .. shop.columns[i].price .. "g)" end
    return true, "Акт " .. shop.act .. ": " .. table.concat(names, ", ")
@@ -145,7 +154,7 @@ function M.init(tt)
   handler = function(ctx)
    local heroKind = ctx.hero and ctx.hero:GetUnitName():gsub("^npc_dota_hero_", "") or "sven"
    local gold = ctx.hero and ctx.hero.GetGold and ctx.hero:GetGold() or 99999
-   local shop, err, cost = Economy.rerollShop(ctx.playerId, gold, { hero = heroKind }, {})
+   local shop, err, cost = Economy.rerollShop(ctx.playerId, gold, shopContext(ctx,heroKind), {})
    if not shop then return false, "Реролл отклонён: " .. tostring(err) end
    return true, "Реролл выполнен (стоимость=" .. tostring(cost) .. "g, счётчик=" .. tostring(shop.rerolls) .. ")"
   end,

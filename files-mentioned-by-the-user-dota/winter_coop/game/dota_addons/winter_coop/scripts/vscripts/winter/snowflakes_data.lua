@@ -16,96 +16,294 @@ Data.RARITIES = {
 Data.RARITY_BY_ID = {}
 for _, r in ipairs(Data.RARITIES) do Data.RARITY_BY_ID[r.id] = r end
 
--- Exact 18 Approved Playable Heroes (R6 §13.1-§13.18) with their R6 snowflake type counts summing to 267.
--- 15 heroes x 15 types = 225, plus 3 heroes x 14 types = 42 -> 225 + 42 = 267 exact personal snowflake types!
-local HERO_SCHEMAS = {
- { hero = "sven", count = 15, base = { "storm_hammer_dmg", "storm_hammer_aoe", "storm_hammer_cd", "great_cleave_pct", "great_cleave_dist", "warcry_armor", "warcry_ms", "gods_strength_dmg", "gods_strength_dur" },
-   gifts = { { 1, "bounce_range", "storm_hammer_aoe" }, { 1, "bounce_mana_save" }, { 2, "cleave_wave_width", "great_cleave_dist" }, { 3, "warcry_stride_as", "warcry_ms" }, { 4, "ult_kill_extend", "gods_strength_dur" }, { 4, "ult_cleave_crit" } } },
- { hero = "axe", count = 15, base = { "call_radius", "call_armor", "hunger_dps", "hunger_slow", "helix_chance", "helix_dmg", "culling_threshold", "culling_ms", "armor_aura" },
-   gifts = { { 1, "call_taunt_amp", "call_radius" }, { 2, "hunger_spread", "hunger_dps" }, { 3, "helix_bleed", "helix_dmg" }, { 3, "helix_radius" }, { 4, "culling_chain", "culling_threshold" }, { 4, "culling_shield" } } },
- { hero = "juggernaut", count = 15, base = { "fury_dps", "fury_ms", "ward_heal", "ward_radius", "dance_crit", "dance_chance", "omni_slashes", "omni_bonus_as", "blade_cd" },
-   gifts = { { 1, "fury_pulse_dmg", "fury_dps" }, { 2, "ward_follow_speed", "ward_radius" }, { 3, "crit_bleed", "dance_crit" }, { 3, "crit_lifesteal" }, { 4, "omni_bounce_range", "omni_slashes" }, { 4, "omni_finisher" } } },
- { hero = "windranger", count = 15, base = { "shackle_dur", "shackle_angle", "powershot_dmg", "powershot_width", "windrun_evasion", "windrun_ms", "focus_as", "focus_cd", "arrow_range" },
-   gifts = { { 1, "shackle_chain", "shackle_angle" }, { 2, "powershot_pierce", "powershot_dmg" }, { 3, "windrun_gale", "windrun_ms" }, { 3, "windrun_slow" }, { 4, "focus_move_amp", "focus_as" }, { 4, "focus_armor_shred" } } },
- { hero = "bane", count = 15, base = { "enfeeble_amp", "enfeeble_dur", "brain_sap_dmg", "brain_sap_heal", "nightmare_dur", "nightmare_radius", "fiends_grip_dps", "fiends_grip_dur", "cast_range" },
-   gifts = { { 1, "enfeeble_aoe", "enfeeble_amp" }, { 2, "sap_chain", "brain_sap_dmg" }, { 3, "nightmare_pulse", "nightmare_dur" }, { 3, "nightmare_shield" }, { 4, "grip_illusion_amp", "fiends_grip_dps" }, { 4, "grip_mana_drain" } } },
- { hero = "pudge", count = 15, base = { "hook_dmg", "hook_speed", "rot_dps", "rot_radius", "heap_str", "heap_block", "dismember_dps", "dismember_heal", "hook_cd" },
-   gifts = { { 1, "reverse_hook_range", "hook_speed" }, { 2, "rot_frost_slow", "rot_radius" }, { 3, "belly_digest_dmg", "dismember_dps" }, { 3, "belly_capacity_heal" }, { 4, "junior_hook_cd", "hook_cd" }, { 4, "junior_stat_share" } } },
- { hero = "lycan", count = 15, base = { "wolves_hp", "wolves_dmg", "howl_armor", "howl_dmg", "feral_regen", "feral_amp", "shapeshift_crit", "shapeshift_dur", "pack_ms" },
-   gifts = { { 1, "wolf_bite_bleed", "wolves_dmg" }, { 2, "howl_fear_amp", "howl_armor" }, { 3, "feral_pack_lifesteal", "feral_regen" }, { 3, "feral_cleave" }, { 4, "pounce_leap_dmg", "shapeshift_crit" }, { 4, "pounce_cd" } } },
- { hero = "templar_assassin", count = 15, base = { "refraction_inst", "refraction_dmg", "meld_shred", "meld_dmg", "psi_range", "psi_spill", "trap_slow", "trap_dmg", "trap_cd" },
-   gifts = { { 1, "refraction_pulse", "refraction_inst" }, { 2, "meld_blink_strike", "meld_dmg" }, { 3, "psi_wide_beam", "psi_spill" }, { 3, "psi_crit" }, { 4, "trap_chain_detonate", "trap_dmg" }, { 4, "trap_silence" } } },
- { hero = "lich", count = 15, base = { "nova_dmg", "nova_aoe", "shield_resist", "shield_pulse", "gaze_dur", "gaze_pull", "chain_bounces", "chain_dmg", "frost_slow" },
-   gifts = { { 1, "snowball_width", "nova_aoe" }, { 2, "cocoon_heal_amp", "shield_resist" }, { 3, "orbit_speed_dmg", "chain_dmg" }, { 3, "orbit_bounces" }, { 4, "blood_mana_leech", "gaze_dur" }, { 4, "blood_mana_cap" } } },
- { hero = "bounty_hunter", count = 15, base = { "shuriken_dmg", "shuriken_bounce", "jinada_dmg", "jinada_gold", "shadow_walk_dmg", "shadow_walk_slow", "track_gold", "track_ms", "track_amp" },
-   gifts = { { 1, "shuriken_multi_split", "shuriken_bounce" }, { 2, "jinada_steal_amp", "jinada_gold" }, { 3, "shadow_ambush_stun", "shadow_walk_dmg" }, { 3, "shadow_cd" }, { 4, "cheese_heal_amp", "track_gold" }, { 4, "cheese_aura" } } },
- { hero = "drow_ranger", count = 15, base = { "frost_arrow_dmg", "frost_arrow_slow", "gust_width", "gust_silence", "multishot_waves", "multishot_dmg", "marksmanship_agi", "marksmanship_proc", "attack_range" },
-   gifts = { { 1, "frost_shatter_aoe", "frost_arrow_dmg" }, { 2, "gust_ice_wall", "gust_width" }, { 3, "heavy_arrow_pierce", "multishot_dmg" }, { 3, "heavy_arrow_crit" }, { 4, "marksman_frost_aura", "marksmanship_agi" }, { 4, "marksman_cd" } } },
- { hero = "tusk", count = 15, base = { "shards_dmg", "shards_dur", "snowball_dmg", "snowball_speed", "tag_team_dmg", "tag_team_slow", "punch_crit", "punch_stun", "kick_dist" },
-   gifts = { { 1, "shards_arena_ring", "shards_dur" }, { 2, "snowball_giant_aoe", "snowball_dmg" }, { 3, "tag_team_aura_amp", "tag_team_dmg" }, { 3, "tag_team_cd" }, { 4, "punch_shockwave", "punch_crit" }, { 4, "punch_lifesteal" } } },
- { hero = "faceless_void", count = 15, base = { "time_walk_range", "time_walk_cd", "dilation_slow", "dilation_dps", "time_lock_chance", "time_lock_dmg", "chrono_radius", "chrono_dur", "backtrack_pct" },
-   gifts = { { 1, "time_walk_echo", "time_walk_range" }, { 2, "dilation_debt_amp", "dilation_dps" }, { 3, "time_lock_aoe", "time_lock_dmg" }, { 3, "time_lock_as" }, { 4, "chrono_ally_haste", "chrono_radius" }, { 4, "chrono_cd" } } },
- { hero = "earthshaker", count = 15, base = { "fissure_dmg", "fissure_dur", "totem_bonus", "totem_cd", "aftershock_radius", "aftershock_dmg", "echo_dmg", "echo_radius", "fissure_len" },
-   gifts = { { 1, "fissure_quake_line", "fissure_dmg" }, { 2, "totem_leap_aoe", "totem_bonus" }, { 3, "aftershock_pulse", "aftershock_radius" }, { 3, "aftershock_stun" }, { 4, "echo_double_wave", "echo_dmg" }, { 4, "echo_cd" } } },
- { hero = "phoenix", count = 15, base = { "dive_dmg", "dive_slow", "spirits_dmg", "spirits_as_slow", "sun_ray_dmg", "sun_ray_heal", "nova_dps", "nova_hits", "nova_radius" },
-   gifts = { { 1, "dive_blaze_trail", "dive_dmg" }, { 2, "spirits_extra_orb", "spirits_dmg" }, { 3, "sun_ray_wide_beam", "sun_ray_heal" }, { 3, "sun_ray_hp_cost" }, { 4, "nova_ally_rebirth", "nova_hits" }, { 4, "nova_stun" } } },
- { hero = "primal_beast", count = 14, base = { "onslaught_dmg", "onslaught_dist", "trample_dmg", "trample_radius", "uproar_armor", "uproar_dmg", "pulverize_dmg", "pulverize_aoe" },
-   gifts = { { 1, "onslaught_wall_slam", "onslaught_dmg" }, { 2, "trample_quake", "trample_dmg" }, { 3, "uproar_roar_wave", "uproar_armor" }, { 3, "uproar_stack_cap" }, { 4, "pulverize_radius_950", "pulverize_aoe" }, { 4, "pulverize_cd" } } },
- { hero = "chen", count = 14, base = { "penitence_dmg", "penitence_aoe", "persuasion_hp", "persuasion_dmg", "favor_armor", "favor_heal", "hand_heal", "hand_cd" },
-   gifts = { { 1, "penitence_martyr", "penitence_aoe" }, { 2, "veteran_scale_amp", "persuasion_dmg" }, { 3, "favor_damage_link", "favor_heal" }, { 3, "favor_cd_reduce" }, { 4, "overheal_barrier", "hand_heal" }, { 4, "overheal_cap" } } },
- { hero = "slardar", count = 14, base = { "sprint_ms", "sprint_armor", "crush_dmg", "crush_radius", "bash_dmg", "bash_hits", "haze_armor", "haze_dur" },
-   gifts = { { 1, "sprint_puddle_trail", "sprint_ms" }, { 2, "crush_double_slam", "crush_dmg" }, { 3, "bash_tidal_wave", "bash_dmg" }, { 3, "bash_as" }, { 4, "haze_aoe_spread", "haze_armor" }, { 4, "haze_amp" } } },
-}
-
--- Build exact 267 personal snowflake catalog + auto-replacement table (§13.22).
+-- R6 §13.4–21. IDs are section-local row numbers; no inferred rarity multipliers.
 Data.PERSONAL = {}
 Data.PERSONAL_BY_ID = {}
 Data.PERSONAL_BY_HERO = {}
-Data.AUTO_REPLACE = {} -- [baseFlakeId] = { [giftIndex] = replacementFlakeId }
-
-for _, schema in ipairs(HERO_SCHEMAS) do
- local hero = schema.hero
- Data.PERSONAL_BY_HERO[hero] = {}
- for idx, slug in ipairs(schema.base) do
-  local id = "sf_" .. hero .. "_" .. slug
-  local entry = {
-   id = id,
-   scope = "personal",
-   hero = hero,
-   requiresGift = nil,
-   statKey = slug,
-   baseValue = 10 + (idx % 4) * 3,
-   label = hero .. ": " .. slug,
-  }
-  Data.PERSONAL[#Data.PERSONAL + 1] = entry
-  Data.PERSONAL_BY_ID[id] = entry
-  Data.PERSONAL_BY_HERO[hero][#Data.PERSONAL_BY_HERO[hero] + 1] = entry
- end
- for idx, gSpec in ipairs(schema.gifts) do
-  local giftIndex, slug, replacesBaseSlug = gSpec[1], gSpec[2], gSpec[3]
-  local id = "sf_" .. hero .. "_g" .. tostring(giftIndex) .. "_" .. slug
-  local replacesId = replacesBaseSlug and ("sf_" .. hero .. "_" .. replacesBaseSlug) or nil
-  local entry = {
-   id = id,
-   scope = "personal",
-   hero = hero,
-   requiresGift = giftIndex,
-   replacesId = replacesId,
-   statKey = slug,
-   baseValue = 12 + (idx % 3) * 4,
-   label = hero .. " (Дар " .. tostring(giftIndex) .. "): " .. slug,
-  }
-  Data.PERSONAL[#Data.PERSONAL + 1] = entry
-  Data.PERSONAL_BY_ID[id] = entry
-  Data.PERSONAL_BY_HERO[hero][#Data.PERSONAL_BY_HERO[hero] + 1] = entry
-  if replacesId then
-   Data.AUTO_REPLACE[replacesId] = Data.AUTO_REPLACE[replacesId] or {}
-   Data.AUTO_REPLACE[replacesId][giftIndex] = id
-  end
- end
+Data.AUTO_REPLACE = {}
+local function row(hero,n,label,levels,gift,pending,secondary)
+ local key=hero.."_"..n
+ local id="sf_"..key
+ local def={id=id,hero=hero,scope="personal",statKey=key,label=label,baseValue=levels[1],levels=levels,requiresGift=gift,pending=pending,secondary=secondary}
+ Data.PERSONAL[#Data.PERSONAL+1]=def
+ Data.PERSONAL_BY_ID[id]=def
+ local pool=Data.PERSONAL_BY_HERO[hero] or {}
+ pool[#pool+1]=def
+ Data.PERSONAL_BY_HERO[hero]=pool
 end
-
--- Exact 7 Common-Gift Snowflake types (x 4 rarities = 28 variants)
+row("primal_beast",1,"Q Onslaught · Урон",{30,45,60,75},nil)
+row("primal_beast",2,"Q · Оглушение, с",{0.1,0.2,0.3,0.4},nil)
+row("primal_beast",3,"Q · КД, с",{-1,-2,-3,-4},nil)
+row("primal_beast",4,"Q · Ускорение разгона, %",{10,15,20,25},1)
+row("primal_beast",5,"Q · Максимальная скорость",{25,50,75,100},1)
+row("primal_beast",6,"W Trample · Множитель урона атаки, п.п.",{5,7.5,10,12.5},nil)
+row("primal_beast",7,"W · Длительность, с",{0.5,0.75,1,1.25},nil)
+row("primal_beast",8,"W · КД, с",{-1,-2,-3,-4},nil)
+row("primal_beast",9,"W · Дальность прыжка",{75,125,175,225},2)
+row("primal_beast",10,"W · Длительность перевозки, с",{1,1.5,2,2.5},2)
+row("primal_beast",11,"E Uproar · Броня за стак",{0.5,0.75,1,1.25},nil)
+row("primal_beast",12,"E · Длительность усиления, с",{1,1.5,2,2.5},nil)
+row("primal_beast",13,"Rock Throw · Урон",{40,60,80,100},nil)
+row("primal_beast",14,"R Pulverize · Урон за удар",{20,30,40,50},nil)
+row("primal_beast",15,"R · Длительность, с",{0.25,0.5,0.75,1},nil)
+row("primal_beast",16,"R · КД, с",{-2,-3,-4,-5},nil)
+row("primal_beast",17,"R · Шанс пассивного срабатывания, п.п.",{2,3,4,5},4)
+row("primal_beast",18,"Innate Colossal · Эффективность, %",{10,15,20,25},nil)
+row("sven",1,"Q Storm Hammer · Урон",{40,60,80,100},nil)
+row("sven",2,"Q · Оглушение, с",{0.1,0.2,0.3,0.4},nil)
+row("sven",3,"Q · КД, с",{-1,-2,-3,-4},nil)
+row("sven",4,"Q · Дальность отскока",{50,75,100,125},1)
+row("sven",5,"Q · Число отскоков",{1,2,3,4},1)
+row("sven",6,"W Great Cleave · Прорубание, п.п.",{5,10,15,20},nil)
+row("sven",7,"W · Дальность прорубания",{50,75,100,125},nil)
+row("sven",8,"W · Конечная ширина",{25,50,75,100},nil)
+row("sven",9,"W · Дальность волны",{100,150,200,250},2)
+row("sven",10,"E Warcry · Броня",{2,3,4,5},nil)
+row("sven",11,"E · Скорость передвижения, п.п.",{3,4,5,6},nil)
+row("sven",12,"E · Длительность, с",{1,1.5,2,2.5},nil)
+row("sven",13,"R God's Strength · Доп. урон, п.п.",{10,15,20,25},nil)
+row("sven",14,"R · Длительность, с",{2,3,4,5},nil)
+row("sven",15,"R · КД, с",{-5,-7.5,-10,-12.5},nil)
+row("sven",16,"Innate · Эффективность взаимосвязанной брони/урона, %",{10,15,20,25},nil)
+row("pudge",1,"Q Meat Hook · Урон",{40,60,80,100},nil)
+row("pudge",2,"Q · Дальность",{75,125,175,225},nil)
+row("pudge",3,"Q · КД, с",{-1,-2,-3,-4},nil)
+row("pudge",4,"W Rot · Урон/с",{10,15,20,25},nil)
+row("pudge",5,"W · Радиус",{20,30,40,50},nil)
+row("pudge",6,"W · Замедление, п.п.",{3,4,5,6},nil)
+row("pudge",7,"W · Жизнь оставленного облака, с",{0.5,1,1.5,2},2)
+row("pudge",8,"E Meat Shield · Блок",{5,7.5,10,12.5},nil)
+row("pudge",9,"E · Длительность, с",{1,1.5,2,2.5},nil)
+row("pudge",10,"E · КД, с",{-1,-2,-3,-4},nil)
+row("pudge",11,"E Junior · КД возрождения Младшего, с",{-1,-2,-3,-5},4)
+row("pudge",12,"R Dismember · Множитель силы в уроне, п.п.",{5,7.5,10,12.5},nil)
+row("pudge",13,"R · Длительность, с",{0.25,0.5,0.75,1},nil)
+row("pudge",14,"R · КД, с",{-2,-3,-4,-5},nil)
+row("pudge",15,"R Желудок · Реген HP/с за проглоченную цель",{2,3,4,5},3)
+row("pudge",16,"R Желудок · Доп. постоянная сила за переваривание",{0.25,0.5,0.75,1},3)
+row("pudge",17,"Innate Flesh Heap · Эффективность накопления, %",{10,15,20,25},nil,true)
+row("lycan",1,"Q Summon Wolves · HP волков",{50,75,100,125},nil)
+row("lycan",2,"Q · Урон волков",{5,10,15,20},nil)
+row("lycan",3,"Q · КД, с",{-1,-2,-3,-4},nil)
+row("lycan",4,"W Howl · Снижение брони",{1,1.5,2,2.5},nil)
+row("lycan",5,"W · Снижение урона атаки, п.п.",{3,4,5,6},nil)
+row("lycan",6,"W · Длительность, с",{1,1.5,2,2.5},nil)
+row("lycan",7,"E Feral Impulse · Бонус базового урона, п.п.",{3,5,7,9},nil)
+row("lycan",8,"E · Реген HP/с",{1,2,3,4},nil)
+row("lycan",9,"R Shapeshift · Длительность, с",{2,3,4,5},nil)
+row("lycan",10,"R · Множитель крита, п.п.",{10,15,20,25},nil)
+row("lycan",11,"R · КД, с",{-5,-7.5,-10,-12.5},nil)
+row("lycan",12,"R · Урон в бешенстве, %",{5,10,15,20},1)
+row("lycan",13,"Призрачные волки · Жизнь, с",{2,4,6,8},3)
+row("lycan",14,"Призрачные волки · Эффективность общего бонуса HP и урона, %",{5,10,15,20},3)
+row("lycan",15,"Хищный наскок · Максимальная дальность",{50,75,100,125},4)
+row("lycan",16,"Хищный наскок · Доп. множитель атаки, п.п.",{5,10,15,20},4)
+row("earth_spirit",1,"Q Boulder Smash · Урон",{30,45,60,75},nil)
+row("earth_spirit",2,"Q · Дальность полёта",{100,150,200,250},nil)
+row("earth_spirit",3,"Q · Замедление, п.п.",{3,4,5,6},nil)
+row("earth_spirit",4,"Q · КД, с",{-0.5,-1,-1.5,-2},nil)
+row("earth_spirit",5,"W Rolling Boulder · Множитель силы, п.п.",{15,25,35,45},nil)
+row("earth_spirit",6,"W · Оглушение, с",{0.1,0.15,0.2,0.25},nil)
+row("earth_spirit",7,"W · Дальность",{50,100,150,200},nil)
+row("earth_spirit",8,"W · Длительность управляемого качения, с",{1,1.5,2,2.5},4)
+row("earth_spirit",9,"E Geomagnetic Grip · Урон",{40,60,80,100},nil)
+row("earth_spirit",10,"E · Дальность применения",{50,75,100,125},nil)
+row("earth_spirit",11,"E · Радиус полярности",{25,50,75,100},3)
+row("earth_spirit",12,"E · Длительность полярности, с",{0.5,0.75,1,1.25},3)
+row("earth_spirit",13,"R Magnetize · Урон/с",{10,15,20,25},nil)
+row("earth_spirit",14,"R · Исходный радиус",{25,50,75,100},nil)
+row("earth_spirit",15,"R · КД, с",{-3,-5,-7,-9},nil)
+row("bounty_hunter",1,"Q Shuriken Toss · Урон",{30,45,60,75},nil)
+row("bounty_hunter",2,"Q · Дальность применения",{50,75,100,125},nil)
+row("bounty_hunter",3,"Q · КД, с",{-0.25,-0.5,-0.75,-1},nil)
+row("bounty_hunter",4,"W Jinada · Урон",{20,30,40,50},nil)
+row("bounty_hunter",5,"W · КД, с",{-0.25,-0.5,-0.75,-1},nil)
+row("bounty_hunter",6,"W · Эффективность яда (все составляющие), %",{5,10,15,20},2)
+row("bounty_hunter",7,"E Shadow Walk · Оглушение, с",{0.1,0.2,0.3,0.4},nil)
+row("bounty_hunter",8,"E · КД, с",{-1,-2,-3,-4},nil)
+row("bounty_hunter",9,"E · Скорость накопления крита, %",{5,10,15,20},3)
+row("bounty_hunter",10,"R Track · Длительность метки, с",{2,3,4,5},nil)
+row("bounty_hunter",11,"R · Эффективность восстановления HP от сыра, %",{10,15,20,25},4)
+row("juggernaut",1,"Q Blade Fury · Урон/с",{15,20,25,30},nil)
+row("juggernaut",2,"Q · КД, с",{-1,-2,-3,-4},nil)
+row("juggernaut",3,"Q · Дальность броска меча",{75,125,175,225},1)
+row("juggernaut",4,"W Healing Ward · Лечение % макс. HP/с, п.п.",{0.2,0.3,0.4,0.5},nil)
+row("juggernaut",5,"W · Радиус",{25,50,75,100},nil)
+row("juggernaut",6,"W · Длительность, с",{2,3,4,5},nil)
+row("juggernaut",7,"E Blade Dance · Шанс крита, п.п.",{2,3,4,5},nil)
+row("juggernaut",8,"E · Множитель крита, п.п.",{10,15,20,25},nil)
+row("juggernaut",9,"E · Лечение от контратаки, %",{5,10,15,20},2)
+row("juggernaut",10,"E · Уклонение, п.п.",{2,3,4,5},2)
+row("juggernaut",11,"R Omnislash · Доп. урон",{10,15,20,25},nil)
+row("juggernaut",12,"R · Длительность, с",{0.25,0.5,0.75,1},nil)
+row("juggernaut",13,"R · КД, с",{-5,-7.5,-10,-12.5},nil)
+row("juggernaut",14,"R · Дальность ручного рывка",{50,100,150,200},3)
+row("juggernaut",15,"Innate Острота меча · Эффективность положительных стаков, %",{5,10,15,20},nil)
+row("templar_assassin",1,"Q Refraction · Доп. урон атаки",{10,15,20,25},nil)
+row("templar_assassin",2,"Q · Число защитных зарядов",{1,2,3,4},nil)
+row("templar_assassin",3,"Q · КД, с",{-1,-2,-3,-4},nil)
+row("templar_assassin",4,"Q · Эффективность случайного щита, %",{5,10,15,20},1)
+row("templar_assassin",5,"W Meld · Доп. урон",{25,40,55,70},nil)
+row("templar_assassin",6,"W · Снижение брони",{1,1.5,2,2.5},nil)
+row("templar_assassin",7,"W · КД, с",{-0.5,-1,-1.5,-2},nil)
+row("templar_assassin",8,"E Psi Blades · Дальность атаки",{15,25,35,45},nil)
+row("templar_assassin",9,"E · Дальность вторичного луча",{50,100,150,200},nil)
+row("templar_assassin",10,"E · Жизнь материализованной стены, с",{0.5,0.75,1,1.25},4)
+row("templar_assassin",11,"R Psionic Trap · Урон",{40,60,80,100},nil)
+row("templar_assassin",12,"R · Замедление, п.п.",{3,4,5,6},nil)
+row("templar_assassin",13,"R · КД, с",{-0.25,-0.5,-0.75,-1},nil)
+row("templar_assassin",14,"Innate Inner Peace · Эффективность медитации (HP и мана), %",{10,15,20,25},nil)
+row("drow_ranger",1,"Q Frost Arrows · Доп. урон",{5,10,15,20},nil)
+row("drow_ranger",2,"Q · Замедление, п.п.",{3,4,5,6},nil)
+row("drow_ranger",3,"Q · Длительность обездвиживания снеговиком, с",{0.25,0.5,0.75,1},1)
+row("drow_ranger",4,"W Gust · Дальность применения",{50,100,150,200},nil)
+row("drow_ranger",5,"W · КД, с",{-1,-2,-3,-4},nil)
+row("drow_ranger",6,"W · Длительность ледяной стены, с",{0.5,1,1.5,2},2)
+row("drow_ranger",7,"E Multishot · Множитель урона, п.п.",{5,10,15,20},nil)
+row("drow_ranger",8,"E · Дальность полёта",{50,100,150,200},nil)
+row("drow_ranger",9,"E · КД, с",{-1,-2,-3,-4},nil)
+row("drow_ranger",10,"R Marksmanship · Шанс срабатывания, п.п.",{2,3,4,5},nil)
+row("drow_ranger",11,"R · Доп. урон",{10,15,20,25},nil)
+row("drow_ranger",12,"R · Множитель крита по мишени, п.п.",{25,50,75,100},4)
+row("drow_ranger",13,"Innate Precision Aura · Эффективность, %",{5,10,15,20},nil)
+row("faceless_void",1,"Q Time Walk · Дальность",{50,75,100,125},nil)
+row("faceless_void",2,"Q · Окно отката урона, с",{0.2,0.3,0.4,0.5},nil)
+row("faceless_void",3,"Q · КД, с",{-0.25,-0.5,-0.75,-1},nil)
+row("faceless_void",4,"W Time Dilation · Урон за дебафф",{5,10,15,20},nil)
+row("faceless_void",5,"W · Усиление изменения длительности эффектов, %",{5,10,15,20},nil)
+row("faceless_void",6,"W · Радиус",{25,50,75,100},nil)
+row("faceless_void",7,"W · КД, с",{-1,-2,-3,-4},nil)
+row("faceless_void",8,"E Time Lock · Шанс, п.п.",{1,2,3,4},nil)
+row("faceless_void",9,"E · Урон",{10,15,20,25},nil)
+row("faceless_void",10,"E · Оглушение, с",{0.05,0.1,0.15,0.2},nil)
+row("faceless_void",11,"R Chronosphere · Радиус",{25,50,75,100},nil)
+row("faceless_void",12,"R · Длительность, с",{0.25,0.5,0.75,1},nil)
+row("faceless_void",13,"R · КД, с",{-5,-7.5,-10,-12.5},nil)
+row("faceless_void",14,"Пульсация · Радиус",{25,50,75,100},2)
+row("faceless_void",15,"Пульсация · Эффективность ускорения КД, %",{5,10,15,20},2)
+row("faceless_void",16,"Innate Backtrack · Шанс, п.п.",{1,1.5,2,2.5},nil)
+row("silencer",1,"Q Arcane Curse · Урон/с (и наследуемое лечение)",{5,10,15,20},nil)
+row("silencer",2,"Q · Радиус",{25,50,75,100},nil)
+row("silencer",3,"Q · Длительность, с",{1,1.5,2,2.5},nil)
+row("silencer",4,"Q · КД, с",{-1,-2,-3,-4},nil)
+row("silencer",5,"W Glaives of Wisdom · Множитель INT, п.п.",{5,10,15,20},nil)
+row("silencer",6,"W · Жизнь временного INT, с",{2,4,6,8},nil)
+row("silencer",7,"W · INT за убийство",{0.25,0.5,0.75,1},nil)
+row("silencer",8,"E Last Word · Урон",{30,45,60,75},nil)
+row("silencer",9,"E · Множитель разницы INT (коэффициент)",{0.1,0.2,0.3,0.4},nil)
+row("silencer",10,"E · Радиус (в т.ч. распространения цепи)",{25,50,75,100},nil)
+row("silencer",11,"E · КД, с",{-1,-2,-3,-4},nil)
+row("silencer",12,"R Global Silence · Длительность, с",{0.25,0.5,0.75,1},nil)
+row("silencer",13,"R · КД, с",{-5,-7.5,-10,-12.5},nil)
+row("silencer",14,"Innate Suppression · Эффективность, %",{5,10,15,20},nil)
+row("puck",1,"Q Illusory Orb · Урон",{30,45,60,75},nil)
+row("puck",2,"Q · Дальность полёта",{100,150,200,250},nil)
+row("puck",3,"Q · КД, с",{-0.5,-1,-1.5,-2},nil)
+row("puck",4,"W Waning Rift · Урон",{30,45,60,75},nil)
+row("puck",5,"W · Радиус",{25,50,75,100},nil)
+row("puck",6,"W · КД, с",{-1,-2,-3,-4},nil)
+row("puck",7,"W · Жизнь купола, с",{0.5,0.75,1,1.25},2)
+row("puck",8,"E Phase Shift · Длительность, с",{0.15,0.25,0.35,0.45},nil)
+row("puck",9,"E · КД, с",{-0.25,-0.5,-0.75,-1},nil)
+row("puck",10,"E · Радиус перемещения целей",{25,50,75,100},3)
+row("puck",11,"R Dream Coil · Начальный урон И урон разрыва (каждый)",{40,60,80,100},nil)
+row("puck",12,"R · Радиус захвата",{25,50,75,100},nil)
+row("puck",13,"R · Длительность, с",{0.5,0.75,1,1.25},nil)
+row("puck",14,"R · КД, с",{-3,-5,-7,-9},nil)
+row("puck",15,"Innate · Восстановление HP И маны, п.п.",{0.2,0.3,0.4,0.5},nil)
+row("lich",1,"Q Frost Blast · Урон по области",{30,45,60,75},nil)
+row("lich",2,"Q · Радиус",{25,50,75,100},nil)
+row("lich",3,"Q · КД, с",{-0.5,-1,-1.5,-2},nil)
+row("lich",4,"Q · Дальность снежного кома",{75,125,175,225},1)
+row("lich",5,"W Frost Shield · Урон/с",{10,15,20,25},nil)
+row("lich",6,"W · Длительность, с",{1,1.5,2,2.5},nil)
+row("lich",7,"W · КД, с",{-1,-2,-3,-4},nil)
+row("lich",8,"W · Лечение в коконе, п.п. макс. HP",{2,3,4,5},2)
+row("lich",9,"E Sinister Gaze · Длительность, с",{0.1,0.2,0.3,0.4},nil)
+row("lich",10,"E · КД, с",{-1,-2,-3,-4},nil)
+row("lich",11,"E · Эффективность восстановления маны, %",{5,10,15,20},nil)
+row("lich",12,"R Chain Frost · Начальный урон / прирост урона за отскок (одна снежинка)",{40,60,80,100},nil,nil,{5,10,15,20})
+row("lich",13,"R · Дальность отскока",{50,75,100,125},nil)
+row("lich",14,"R · КД, с",{-3,-5,-7,-9},nil)
+row("lich",15,"R · Сопротивление урону союзной цели, п.п.",{2,3,4,5},3)
+row("chen",1,"Q Penitence · Урон И лечение (каждое)",{25,40,55,70},nil)
+row("chen",2,"Q · Бонус скорости атаки",{10,15,20,25},nil)
+row("chen",3,"Q · Радиус",{25,50,75,100},nil)
+row("chen",4,"Q · КД, с",{-1,-2,-3,-4},nil)
+row("chen",5,"W Holy Persuasion · Общий бонус базовых характеристик единой снежинкой, п.п.",{5,10,15,20},nil)
+row("chen",6,"W · КД, с",{-1,-2,-3,-4},nil)
+row("chen",7,"W · Эффективность ветерана, %",{5,10,15,20},2)
+row("chen",8,"E Аура · Броня",{0.5,1,1.5,2},nil)
+row("chen",9,"E · Реген HP/с",{1,2,3,4},nil)
+row("chen",10,"E · Доля урона в лечение цели связи, п.п.",{1,2,3,4},3)
+row("chen",11,"R Hand of God · Мгновенное лечение",{40,60,80,100},nil)
+row("chen",12,"R · Лечение/с",{5,10,15,20},nil)
+row("chen",13,"R · КД, с",{-3,-5,-7,-9},nil)
+row("techies",1,"Q Sticky Bomb · Урон",{40,60,80,100},nil)
+row("techies",2,"Q · Радиус",{25,50,75,100},nil)
+row("techies",3,"Q · КД, с",{-0.5,-1,-1.5,-2},nil)
+row("techies",4,"W Reactive Tazer · Радиус",{25,50,75,100},nil)
+row("techies",5,"W · Скорость передвижения, п.п.",{3,4,5,6},nil)
+row("techies",6,"W · КД, с",{-1,-2,-3,-4},nil)
+row("techies",7,"W · Эффективность урона взрывных импульсов, %",{10,15,20,25},2)
+row("techies",8,"E Blast Off · Урон",{50,75,100,125},nil)
+row("techies",9,"E · Радиус",{25,50,75,100},nil)
+row("techies",10,"E · Оглушение, с",{0.1,0.2,0.3,0.4},nil)
+row("techies",11,"R Proximity Mines · Урон",{50,75,100,125},nil)
+row("techies",12,"R · Радиус",{25,50,75,100},nil)
+row("techies",13,"R · Восстановление заряда, с",{-1,-2,-3,-4},nil)
+row("techies",14,"Innate M.A.D. · Коэффициент регена от макс. маны/с, п.п.",{0.01,0.02,0.03,0.04},nil)
+row("techies",15,"Innate/бочка · Коэффициент урона бочки от макс. маны, п.п.",{2,3,4,5},nil)
+row("brewmaster",1,"Q Thunder Clap · Урон",{30,45,60,75},nil)
+row("brewmaster",2,"Q · Радиус",{25,50,75,100},nil)
+row("brewmaster",3,"Q · КД, с",{-1,-2,-3,-4},nil)
+row("brewmaster",4,"Q · Дальность прыжка",{75,125,175,225},1)
+row("brewmaster",5,"W Cinder Brew · Урон горения",{30,45,60,75},nil)
+row("brewmaster",6,"W · Радиус",{25,50,75,100},nil)
+row("brewmaster",7,"W · КД, с",{-1,-2,-3,-4},nil)
+row("brewmaster",8,"W · Эффективность напитков (восстановление), %",{5,10,15,20},2)
+row("brewmaster",9,"E Drunken Brawler · Эффективность стоек, %",{5,10,15,20},nil)
+row("brewmaster",10,"E · Длительность Brewed Up, с",{0.5,1,1.5,2},nil)
+row("brewmaster",11,"E · Урон пьяных атак, %",{5,10,15,20},3)
+row("brewmaster",12,"R Primal Split · HP элементалей",{100,150,200,250},nil)
+row("brewmaster",13,"R · Урон атаки элементалей",{10,15,20,25},nil)
+row("brewmaster",14,"R · Длительность, с",{1,2,3,4},nil)
+row("brewmaster",15,"R · КД, с",{-5,-7.5,-10,-12.5},nil)
+row("wisp",1,"Q Tether · Эффективность передачи HP/маны, %",{5,10,15,20},nil)
+row("wisp",2,"Q · Дальность разрыва",{50,100,150,200},nil)
+row("wisp",3,"Q · Скорость передвижения, п.п.",{2,3,4,5},nil)
+row("wisp",4,"W Spirits · Урон",{10,15,20,25},nil)
+row("wisp",5,"W · Радиус столкновения",{10,15,20,25},nil)
+row("wisp",6,"W · КД, с",{-1,-2,-3,-4},nil)
+row("wisp",7,"E Overcharge · Скорость атаки",{10,15,20,25},nil)
+row("wisp",8,"E · Усиление заклинаний, п.п.",{1,2,3,4},nil)
+row("wisp",9,"E · Длительность, с",{0.5,1,1.5,2},nil)
+row("wisp",10,"E · Эффективность роста HP/маны, %",{5,10,15,20},3)
+row("wisp",11,"R Relocate · КД (в подарке восстановление зарядов), с",{-5,-7.5,-10,-12.5},nil)
+row("wisp",12,"R · Задержка каста, с",{-0.25,-0.5,-0.75,-1},nil)
+row("wisp",13,"Innate Equilibrium · Эффективность обоих направлений, %",{5,10,15,20},nil)
+row("batrider",1,"Q Sticky Napalm · Доп. урон за стак",{2,3,4,5},nil)
+row("batrider",2,"Q · Радиус",{25,50,75,100},nil)
+row("batrider",3,"Q · КД, с",{-0.25,-0.5,-0.75,-1},nil)
+row("batrider",4,"Q · Жизнь масляной лужи, с",{1,2,3,4},1)
+row("batrider",5,"W Flamebreak · Урон горения",{20,30,40,50},nil)
+row("batrider",6,"W · Радиус взрыва",{25,50,75,100},nil)
+row("batrider",7,"W · КД, с",{-1,-2,-3,-4},nil)
+row("batrider",8,"W · Длительность бомбардировки, с",{1,2,3,4},2)
+row("batrider",9,"E Firefly · Урон/с",{10,15,20,25},nil)
+row("batrider",10,"E · Ширина следа",{20,30,40,50},nil)
+row("batrider",11,"E · КД, с",{-2,-3,-4,-5},nil)
+row("batrider",12,"E · Эффективность накопления бонусов (MS и spell amp), %",{5,10,15,20},3)
+row("batrider",13,"R Flaming Lasso · Урон (базовый параметр, проверить единицу)",{30,45,60,75},nil)
+row("batrider",14,"R · Длительность, с",{0.25,0.5,0.75,1},nil)
+row("batrider",15,"R · КД, с",{-3,-5,-7,-9},nil)
+row("batrider",16,"Innate Smoldering Resin · Множитель урона, п.п.",{2,3,4,5},nil)
+Data.AUTO_REPLACE["sf_earth_spirit_7"]={[Data.PERSONAL_BY_ID["sf_earth_spirit_8"].requiresGift]="sf_earth_spirit_8"}
+Data.AUTO_REPLACE["sf_juggernaut_12"]={[Data.PERSONAL_BY_ID["sf_juggernaut_14"].requiresGift]="sf_juggernaut_14"}
+Data.AUTO_REPLACE["sf_templar_assassin_2"]={[Data.PERSONAL_BY_ID["sf_templar_assassin_4"].requiresGift]="sf_templar_assassin_4"}
+Data.AUTO_REPLACE["sf_lich_2"]={[Data.PERSONAL_BY_ID["sf_lich_4"].requiresGift]="sf_lich_4"}
+Data.AUTO_REPLACE["sf_brewmaster_9"]={[Data.PERSONAL_BY_ID["sf_brewmaster_11"].requiresGift]="sf_brewmaster_11"}
+Data.AUTO_REPLACE["sf_wisp_9"]={[Data.PERSONAL_BY_ID["sf_wisp_10"].requiresGift]="sf_wisp_10"}
 Data.COMMON = {
  { id="sf_common_flawless_amp", scope="common", commonGift="flawless", statKey="flawless_amp", baseValue=0.25, levels={0.25,0.5,0.75,1.0}, label="Усиление заклинаний за бой" },
  { id="sf_common_panic_attack_heal", scope="common", commonGift="panic_attack", statKey="panic_attack_heal", baseValue=0.1, levels={0.1,0.2,0.3,0.4}, label="Лечение за убийство" },

@@ -344,6 +344,12 @@ function G.init(s,team)
  end)
 end
 function G.sync(id,m)
+ if m.on and id~=nil and m.snowFlags~=table.concat(m.on) then
+  m.snowFlags=table.concat(m.on)
+  for i=1,4 do
+   if m.on[i]==1 then require("winter.snowflakes").onGiftAcquired(id,i,m.kind) end
+  end
+ end
  local ok,err=pcall(function() Pack.sync(m) Y.sync(m) Z.sync(m) R.call(m,"sync") end)
  if not ok and m.packError~=err then m.packError=err T.note("ERROR","swap",m.kind,err) end
  local scepter=m.h.HasScepter and (m.h:HasScepter() and 1 or 0) or 0

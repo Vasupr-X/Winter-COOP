@@ -34,6 +34,7 @@ function Snowflakes.isCompatible(flakeId, heroCtx)
  local def = Snowflakes.getById(flakeId)
  if not def then return false, "unknown_snowflake" end
  heroCtx = heroCtx or {}
+ if def.pending then return false,"pending_spec" end
  if def.scope == "personal" then
   if heroCtx.hero and def.hero ~= heroCtx.hero then
    return false, "wrong_hero"
@@ -103,6 +104,7 @@ function Snowflakes.createInstance(flakeId, rarityId, defectId)
   flakeId = def.id,
   rarity = r.id,
   value = Snowflakes.computeValue(def, r.id),
+  secondary=def.secondary and def.secondary[r.tier],
   statKey = def.statKey,
   label = def.label,
   defect = defect,
@@ -174,7 +176,7 @@ end
 
 -- R6 §13.22 Automatic In-Place Transformation when hero acquires a personal gift!
 -- Preserves exact rarity and any attached defect while swapping to the gift-aligned snowflake.
-function Snowflakes.onGiftAcquired(playerId, giftIndex)
+function Snowflakes.onGiftAcquired(playerId, giftIndex, hero)
  local inv = Snowflakes.playerItems[playerId]
  if not inv then return 0 end
  local transformed = 0
@@ -185,7 +187,7 @@ function Snowflakes.onGiftAcquired(playerId, giftIndex)
     local newId = repMap and repMap[giftIndex]
     if newId then
      local newDef = Snowflakes.getById(newId)
-     if newDef then
+     if newDef and (not hero or newDef.hero==hero) then
       local oldId = sock.flakeId
       sock.flakeId = newDef.id
       sock.statKey = newDef.statKey
@@ -228,6 +230,7 @@ function Snowflakes.aggregateStats(playerId)
    if sock.kind == "snowflake" then
     totals.snowflakeCount = totals.snowflakeCount + 1
     totals.stats[sock.statKey] = (totals.stats[sock.statKey] or 0) + (sock.value or 0)
+    if sock.secondary then totals.stats[sock.statKey.."_secondary"]=(totals.stats[sock.statKey.."_secondary"] or 0)+sock.secondary end
     if sock.defect then
      totals.defects[sock.defect.stat] = (totals.defects[sock.defect.stat] or 0) + (sock.defect.value or 0)
     end
