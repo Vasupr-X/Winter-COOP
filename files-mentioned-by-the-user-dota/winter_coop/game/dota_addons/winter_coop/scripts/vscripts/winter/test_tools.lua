@@ -14,6 +14,12 @@ TT.CATEGORIES={
  {id="units",label="Юниты",order=4},
  {id="rules",label="Правила игры",order=5},
  {id="debug",label="Отладка",order=6},
+ {id="economy",label="Экономика",order=7},
+ {id="npcs",label="NPC / События",order=8},
+ {id="evacuation",label="Эвакуация",order=9},
+ {id="ai_director",label="AI Директор",order=10},
+ {id="group_ai",label="Групповой ИИ",order=11},
+ {id="mirror",label="Копии / Дуэли",order=12},
 }
 
 local function now()

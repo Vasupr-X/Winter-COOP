@@ -10,7 +10,6 @@
 <Button id="Gift3"><Label id="Desc3"/></Button>
 <Button id="Gift4"><Label id="Desc4"/></Button>
 <Button id="Gift5"><Label id="Desc5"/></Button>
-<Button id="Gift6"><Label id="Desc6" text="Рывок во время Blade Fury"/></Button>
 <Label id="Status"/>
 </Panel></Panel></root>
 

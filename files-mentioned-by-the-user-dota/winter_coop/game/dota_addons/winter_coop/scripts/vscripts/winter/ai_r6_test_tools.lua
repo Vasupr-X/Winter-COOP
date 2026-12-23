@@ -1,0 +1,566 @@
+-- Universal Test Tools registrations for all R6 & AI systems:
+-- Common Gifts (8), Snowflakes (267+7), Economy/Shop, 9 NPCs, Evacuation/Greevils,
+-- AI Director (A/B toggle, pacing/motif overrides), Horde Group AI, Bosses (all 7 + Final Mirror),
+-- PlayerProfiler synthetic profiles & Duel Tournament, RNG Seed, and Subsystem Logs.
+local RNG = require("winter.rng")
+local Trace = require("winter.trace")
+local CommonGifts = require("winter.common_gifts")
+local Snowflakes = require("winter.snowflakes")
+local Economy = require("winter.economy")
+local NPCs = require("winter.npcs")
+local Evac = require("winter.evacuation")
+local Duels = require("winter.duels")
+local Profiler = require("winter.ai.player_profiler")
+local Progression = require("winter.progression")
+local ExtraBosses = require("winter.bosses.pack_extra")
+
+local M = {}
+
+local function reg(tt, spec)
+ tt:registerAction(spec)
+end
+
+function M.init(tt)
+ if not tt then return end
+
+ -- Live provider state exported to Panorama diagnostics bar
+ tt:registerProvider("ai_r6_systems", {
+  label = "AI & R6 Systems",
+  getState = function()
+   local mgr = tt.encounters
+   local ctrl = mgr and mgr:getController()
+   local dirDiag = ctrl and ctrl.getDiagnostics and ctrl:getDiagnostics() or { controller = ctrl and ctrl.name or "none" }
+   local snap = mgr and mgr:getWorldSnapshot(false)
+   local tel = snap and snap.telemetry or {}
+   local hordeDiag = mgr and mgr.hordeAI and mgr.hordeAI:getSummary() or {}
+   local evacDiag = Evac.getDiagnostics()
+   local progDiag = Progression.getDiagnostics()
+   return {
+    controller = dirDiag.controller or "none",
+    pacingState = dirDiag.pacingState or "-",
+    motif = dirDiag.motif or "-",
+    intensity = math.floor((tel.intensity or 0) * 100),
+    threat = math.floor((tel.upcomingThreat or 0) * 100),
+    reserve = math.floor((tel.teamReserve or 1) * 100),
+    hordeOn = hordeDiag.enabled and 1 or 0,
+    hordeSlots = hordeDiag.activeSlots or 0,
+    hordeTokens = hordeDiag.activeTokens or 0,
+    evacActive = evacDiag.active and 1 or 0,
+    evacRoom = evacDiag.safeRoomId or "-",
+    evacLatched = evacDiag.latchedTotal or 0,
+    seed = RNG.getSeed(),
+    act = progDiag.act or 1,
+    stage = progDiag.current or "-",
+   }
+  end,
+ })
+
+ -- =========================================================================
+ -- 1. Heroes: 8 Common Gifts & 267+7 Snowflakes
+ -- =========================================================================
+ local commonGiftIds = {}
+ for _, g in ipairs(CommonGifts.CATALOG) do commonGiftIds[#commonGiftIds + 1] = g.id end
+
+ reg(tt, {
+  id = "r6.common_gift.grant",
+  label = "Выдать общий дар (R6)",
+  category = "heroes",
+  params = { { name = "giftId", label = "Общий дар", type = "string", options = commonGiftIds, default = commonGiftIds[1] } },
+  handler = function(ctx)
+   local ok, err = CommonGifts.grant(ctx.playerId, ctx.params.giftId, 0, "test")
+   return ok, ok and ("Выдан общий дар: " .. tostring(ctx.params.giftId)) or ("Ошибка: " .. tostring(err))
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.common_gift.revoke",
+  label = "Снять общий дар (R6)",
+  category = "heroes",
+  params = { { name = "giftId", label = "Общий дар", type = "string", options = commonGiftIds, default = commonGiftIds[1] } },
+  handler = function(ctx)
+   CommonGifts.revoke(ctx.playerId, ctx.params.giftId)
+   return true, "Снят общий дар: " .. tostring(ctx.params.giftId)
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.snowflake.roll_item",
+  label = "Выдать компонент со снежинкой",
+  category = "heroes",
+  params = {
+   { name = "itemName", label = "Предмет", type = "string", default = "item_broadsword" },
+   { name = "rarity", label = "Редкость", type = "string", options = { "common", "rare", "epic", "legendary" }, default = "rare" },
+  },
+  handler = function(ctx)
+   local heroKind = ctx.hero and ctx.hero:GetUnitName():gsub("^npc_dota_hero_", "") or "sven"
+   local pool = Snowflakes.getEligiblePool({ hero = heroKind })
+   local def = (#pool > 0) and pool[1] or Snowflakes.Data.PERSONAL[1]
+   local inst = Snowflakes.createInstance(def.id, ctx.params.rarity or "rare", nil)
+   local rec = Snowflakes.registerItem(ctx.playerId, ctx.params.itemName or "item_broadsword", inst)
+   return true, "Создан " .. rec.uid .. ": " .. inst.label .. " (" .. inst.rarity .. ")"
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.snowflake.summary",
+  label = "Сводка снежинок героя",
+  category = "heroes",
+  handler = function(ctx)
+   local agg = Snowflakes.aggregateStats(ctx.playerId)
+   return true, string.format("Снежинок=%d, Пассив.усил=+%d%%, Каталог=%d+%d", agg.snowflakeCount, agg.passiveAmpPct, #Snowflakes.Data.PERSONAL, #Snowflakes.Data.COMMON)
+  end,
+ })
+
+ -- =========================================================================
+ -- 2. Economy & Component Shop
+ -- =========================================================================
+ reg(tt, {
+  id = "r6.econ.shop_gen",
+  label = "Сгенерировать лавку компонентов",
+  category = "economy",
+  params = {
+   { name = "act", label = "Акт (1-3)", type = "number", min = 1, max = 3, default = 1 },
+   { name = "ownsShard", label = "Есть Shard", type = "boolean", default = false },
+  },
+  handler = function(ctx)
+   local heroKind = ctx.hero and ctx.hero:GetUnitName():gsub("^npc_dota_hero_", "") or "sven"
+   local ownsShard = ctx.params.ownsShard == true or ctx.params.ownsShard == "true"
+   local shop = Economy.generateShop(ctx.playerId, ctx.params.act or 1, { hero = heroKind, ownsShard = ownsShard }, {})
+   local names = {}
+   for i = 1, 3 do names[#names + 1] = shop.columns[i].itemId .. "(" .. shop.columns[i].price .. "g)" end
+   return true, "Акт " .. shop.act .. ": " .. table.concat(names, ", ")
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.econ.shop_reroll",
+  label = "Реролл лавки (B+30n+10n²)",
+  category = "economy",
+  handler = function(ctx)
+   local heroKind = ctx.hero and ctx.hero:GetUnitName():gsub("^npc_dota_hero_", "") or "sven"
+   local gold = ctx.hero and ctx.hero.GetGold and ctx.hero:GetGold() or 99999
+   local shop, err, cost = Economy.rerollShop(ctx.playerId, gold, { hero = heroKind }, {})
+   if not shop then return false, "Реролл отклонён: " .. tostring(err) end
+   return true, "Реролл выполнен (стоимость=" .. tostring(cost) .. "g, счётчик=" .. tostring(shop.rerolls) .. ")"
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.econ.buy_heart",
+  label = "Купить сердце (800g)",
+  category = "economy",
+  handler = function(ctx)
+   if not tt.run or not tt.s then return false, "Нет runState" end
+   local h = tt.run.addHeart(tt.s, ctx.playerId, 1)
+   return true, "Сердец теперь: " .. tostring(h) .. "/5 (цена 800g)"
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.econ.fight_reward",
+  label = "Проверить награду боя (1-11)",
+  category = "economy",
+  params = {
+   { name = "fight", label = "Бой (1-11)", type = "number", min = 1, max = 11, default = 1 },
+   { name = "stars", label = "Звёзды (0-3)", type = "number", min = 0, max = 3, default = 3 },
+  },
+  handler = function(ctx)
+   local hearts = (tt.run and tt.s) and tt.run.hearts(tt.s, ctx.playerId) or 3
+   local gold = Economy.computeFightReward(ctx.params.fight or 1, ctx.params.stars or 3, 1.0, hearts, CommonGifts.has(ctx.playerId, "heritage"))
+   return true, string.format("Бой #%d (%d★, сердец=%d) => %dg", ctx.params.fight or 1, ctx.params.stars or 3, hearts, gold)
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.campaign.build",
+  label = "Собрать кампанию 3 Актов",
+  category = "economy",
+  handler = function()
+   local st = Progression.buildCampaign()
+   return true, "Кампания создана: " .. #st.stages .. " этапов, старт=" .. tostring(st.stages[1].encounterId)
+  end,
+ })
+
+ -- =========================================================================
+ -- 3. All 9 Approved NPCs
+ -- =========================================================================
+ reg(tt, {
+  id = "r6.npc.mephisto_roll",
+  label = "Мефистофель: предложить 2 сделки",
+  category = "npcs",
+  handler = function(ctx)
+   local v = NPCs.rollMephistoVisit(ctx.playerId)
+   return true, "Сделки: [1] " .. v.offers[1].label .. " | [2] " .. v.offers[2].label
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.npc.mephisto_accept",
+  label = "Мефистофель: принять сделку #1",
+  category = "npcs",
+  handler = function(ctx)
+   local v = NPCs.state.mephistoOffers[ctx.playerId] or NPCs.rollMephistoVisit(ctx.playerId)
+   local ok, res = NPCs.acceptMephistoDeal(ctx.playerId, v.offers[1].id)
+   return ok, ok and ("Принято: " .. res.label) or ("Отклонено: " .. tostring(res))
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.npc.yaykin_egg",
+  label = "Яйкин: взять яйцо",
+  category = "npcs",
+  params = { { name = "double", label = "Акт II x2 риск", type = "boolean", default = false } },
+  handler = function(ctx)
+   local dbl = ctx.params.double == true or ctx.params.double == "true"
+   local st = NPCs.yaykinTakeEgg(ctx.playerId, dbl and 2 or 1, dbl)
+   return true, string.format("Яйцо взято: награда +%dg / штраф -%dg", st.reward, st.penalty)
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.npc.oracle_predict",
+  label = "Оракул: предсказать звёзды (0-3)",
+  category = "npcs",
+  params = { { name = "stars", label = "Прогноз звёзд", type = "number", min = 0, max = 3, default = 3 } },
+  handler = function(ctx)
+   local s = NPCs.oraclePredict(ctx.playerId, ctx.params.stars or 3)
+   return true, "Оракул записал прогноз: " .. tostring(s) .. "★"
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.npc.oracle_resolve",
+  label = "Оракул: выдать карту при совпадении",
+  category = "npcs",
+  params = { { name = "actual", label = "Факт. звёзды", type = "number", min = 0, max = 3, default = 3 } },
+  handler = function(ctx)
+   local card, hit = NPCs.oracleResolve(ctx.playerId, ctx.params.actual or 3)
+   return true, hit and ("Совпало! Карта: " .. card.label) or "Прогноз не совпал"
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.npc.timber_buy",
+  label = "Тимберсоу: купить стак Reactive Armor",
+  category = "npcs",
+  handler = function(ctx)
+   local ok, res, cost = NPCs.timberBuyStack(ctx.playerId, 99999)
+   return ok, ok and ("Стаков=" .. tostring(res) .. "/20 (цена=" .. tostring(cost) .. "g)") or ("Лимит: " .. tostring(res))
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.npc.ogre_tester",
+  label = "Огр-Маг: удар по силомеру (x5 тест)",
+  category = "npcs",
+  params = { { name = "forceX5", label = "Форсировать x5", type = "boolean", default = true } },
+  handler = function(ctx)
+   local forced = (ctx.params.forceX5 == true or ctx.params.forceX5 == "true") and 5 or nil
+   local mult, won, warn = NPCs.ogreTesterSpellHit(ctx.playerId, nil, forced)
+   return true, won and ("Выпало x5! " .. warn) or ("Выпало x" .. tostring(mult))
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.npc.ogre_swap",
+  label = "Огр-Маг: подтвердить обмен STR↔INT",
+  category = "npcs",
+  handler = function(ctx)
+   local ok, err = NPCs.ogreConfirmStrIntSwap(ctx.playerId, ctx.hero)
+   return ok, ok and "Сила и Интеллект необратимо обменяны!" or ("Недоступно: " .. tostring(err))
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.npc.phoenix_start",
+  label = "Феникс: запустить защиту яйца (20 ударов)",
+  category = "npcs",
+  handler = function()
+   local p = NPCs.phoenixStart(GameRules and GameRules:GetGameTime() or 0)
+   return true, "Событие Феникса активно: ударов=" .. p.hitsLeft .. ", burnDps=" .. p.burnDps
+  end,
+ })
+
+ -- =========================================================================
+ -- 4. Evacuation, Old Year & 16 Tactical Greevils
+ -- =========================================================================
+ reg(tt, {
+  id = "r6.evac.start",
+  label = "Запустить эвакуацию (16 гряволов + Старый Год)",
+  category = "evacuation",
+  params = { { name = "room", label = "Комната", type = "string", options = { "auto", "left", "right", "bottom" }, default = "auto" } },
+  handler = function(ctx)
+   local r = ctx.params.room
+   if r == "auto" then r = nil end
+   local mgr = tt.encounters
+   local st = Evac.start({
+    center = tt.arena and tt.arena.center or { x = 0, y = 0, z = 0 },
+    safeRoomId = r,
+    director = mgr and mgr:getController(),
+    world = mgr and mgr:getWorldSnapshot(false),
+   })
+   if tt.s then tt.s.returning = true end
+   return true, "Эвакуация открыта -> " .. tostring(st.safeRoomId) .. " (гряволов=" .. #st.greevils .. ")"
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.evac.latch_one",
+  label = "Прицепить грявола к герою (тест перетягивания)",
+  category = "evacuation",
+  handler = function(ctx)
+   if not Evac.state.active or #Evac.state.greevils == 0 then return false, "Сначала запустите эвакуацию" end
+   for _, rec in ipairs(Evac.state.greevils) do
+    if rec.state == "free" then
+     local ok = Evac.latchGreevil(rec, ctx.hero, GameRules and GameRules:GetGameTime() or 0)
+     if ok then return true, "Грявол " .. rec.id .. " прицеплен (слот=" .. tostring(rec.slotIdx) .. ")" end
+    end
+   end
+   return false, "Нет свободных гряволов или достигнут кап 4"
+  end,
+ })
+
+ reg(tt, {
+  id = "r6.evac.stop",
+  label = "Остановить и очистить эвакуацию",
+  category = "evacuation",
+  handler = function()
+   Evac.cleanup("dev_stop")
+   if tt.s then tt.s.returning = false end
+   return true, "Эвакуация очищена (0 гряволов, 0 модификаторов)"
+  end,
+ })
+
+ -- =========================================================================
+ -- 5. AI Director (A/B Switch, Pacing/Motif Overrides & Inspection)
+ -- =========================================================================
+ reg(tt, {
+  id = "ai.director.mode",
+  label = "Переключить контроллер (AI Director / Scripted)",
+  category = "ai_director",
+  params = { { name = "mode", label = "Контроллер", type = "string", options = { "ai_director", "scripted_controller" }, default = "ai_director" } },
+  handler = function(ctx)
+   local mgr = tt.encounters
+   if not mgr then return false, "EncounterManager недоступен" end
+   local useAI = (ctx.params.mode == "ai_director")
+   mgr:useAIDirector(useAI)
+   return true, "Активный контроллер: " .. (useAI and "ai_director" or "scripted_controller")
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.director.pacing",
+  label = "Задать фазу темпа AI Director",
+  category = "ai_director",
+  params = { { name = "state", label = "Фаза", type = "string", options = { "OPEN", "RISE", "CREST", "DRAIN", "SPACE", "EVAC", "clear" }, default = "CREST" } },
+  handler = function(ctx)
+   local ctrl = tt.encounters and tt.encounters:getController()
+   if not ctrl or not ctrl.forcePacingState then return false, "Включите ai_director" end
+   local st = ctx.params.state
+   ctrl:forcePacingState(st ~= "clear" and st or nil, GameRules and GameRules:GetGameTime() or 0)
+   return true, "Фаза темпа: " .. tostring(st)
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.director.motif",
+  label = "Задать мотив AI Director",
+  category = "ai_director",
+  params = { { name = "motif", label = "Мотив", type = "string", options = { "pressure", "crisis", "cooperation", "triumph", "respite", "clear" }, default = "cooperation" } },
+  handler = function(ctx)
+   local ctrl = tt.encounters and tt.encounters:getController()
+   if not ctrl or not ctrl.forceMotif then return false, "Включите ai_director" end
+   local m = ctx.params.motif
+   ctrl:forceMotif(m ~= "clear" and m or nil)
+   return true, "Мотив: " .. tostring(m)
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.director.inspect",
+  label = "Диагностика AI Director (метрики и лог)",
+  category = "ai_director",
+  handler = function()
+   local mgr = tt.encounters
+   local ctrl = mgr and mgr:getController()
+   local snap = mgr and mgr:getWorldSnapshot(true)
+   local tel = snap and snap.telemetry or {}
+   local d = ctrl and ctrl.getDiagnostics and ctrl:getDiagnostics() or {}
+   return true, string.format("%s | %s/%s | I=%.2f T=%.2f R=%.2f | res=%d",
+    tostring(d.controller or "?"), tostring(d.pacingState or "-"), tostring(d.motif or "-"),
+    tel.intensity or 0, tel.upcomingThreat or 0, tel.teamReserve or 1, d.reservedCount or 0)
+  end,
+ })
+
+ -- =========================================================================
+ -- 6. Group / Horde AI Inspector
+ -- =========================================================================
+ reg(tt, {
+  id = "ai.horde.toggle",
+  label = "Вкл/Выкл Групповой ИИ (HordeAI)",
+  category = "group_ai",
+  params = { { name = "enabled", label = "Состояние", type = "string", options = { "toggle", "on", "off" }, default = "toggle" } },
+  handler = function(ctx)
+   local h = tt.encounters and tt.encounters.hordeAI
+   if not h then return false, "HordeAI недоступен" end
+   local v = ctx.params.enabled
+   if v == "on" then h:setEnabled(true)
+   elseif v == "off" then h:setEnabled(false)
+   else h:setEnabled(not h.enabled) end
+   return true, "HordeAI: " .. (h.enabled and "ВКЛ" or "ВЫКЛ")
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.horde.summary",
+  label = "Сводка слотов, токенов и ролей HordeAI",
+  category = "group_ai",
+  handler = function()
+   local h = tt.encounters and tt.encounters.hordeAI
+   if not h then return false, "HordeAI недоступен" end
+   local s = h:getSummary()
+   return true, string.format("HordeAI=%s | слоты=%d | токены=%d | перегрузка=%s",
+    tostring(s.enabled), s.activeSlots, s.activeTokens, tostring(s.overloaded))
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.horde.inspect_unit",
+  label = "Инспектор выделенного юнита",
+  category = "group_ai",
+  handler = function(ctx)
+   local h = tt.encounters and tt.encounters.hordeAI
+   local u = ctx.targetUnit
+   if not u then return false, "Выделите вражеского юнита" end
+   local d = h and h:getUnitDiagnostics(u)
+   if not d then return true, "Юнит без записи HordeAI (роль=" .. tostring(u.wcRole or u.wc or "?") .. ")" end
+   return true, string.format("роль=%s | %s | слот=%s#%d | dist=%d", d.role, d.reason, d.slotRing, d.slotIdx, d.dist)
+  end,
+ })
+
+ -- =========================================================================
+ -- 7. Mirror Copies, Synthetic Profiles & Act II Duel Tournament
+ -- =========================================================================
+ reg(tt, {
+  id = "ai.mirror.load_profile",
+  label = "Загрузить синтетический профиль игрока",
+  category = "mirror",
+  params = { { name = "profile", label = "Профиль", type = "string", options = { "aggressive_brawler", "cautious_kiter", "team_peeler", "ability_combo_burst" }, default = "aggressive_brawler" } },
+  handler = function(ctx)
+   local heroName = ctx.hero and ctx.hero:GetUnitName() or "npc_dota_hero_sven"
+   local p = Profiler.shared:loadSyntheticProfile(ctx.playerId, ctx.params.profile, heroName)
+   if not p then return false, "Неизвестный профиль" end
+   local s = Profiler.shared:getSummary(ctx.playerId)
+   return true, string.format("Профиль %s: dist=%.0f, retreat=%.0f%%, delay=%.2fs", ctx.params.profile, s.preferredRange, s.retreatHpPct, s.reactionDelay)
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.mirror.compare_synthetic",
+  label = "Сравнить 2 профиля на одном герое (TVD)",
+  category = "mirror",
+  params = {
+   { name = "a", label = "Профиль A", type = "string", options = { "aggressive_brawler", "cautious_kiter", "team_peeler", "ability_combo_burst" }, default = "aggressive_brawler" },
+   { name = "b", label = "Профиль B", type = "string", options = { "aggressive_brawler", "cautious_kiter", "team_peeler", "ability_combo_burst" }, default = "cautious_kiter" },
+  },
+  handler = function(ctx)
+   local tmp = Profiler.new()
+   tmp:loadSyntheticProfile("A", ctx.params.a, "npc_dota_hero_sven")
+   tmp:loadSyntheticProfile("B", ctx.params.b, "npc_dota_hero_sven")
+   local cmp = tmp:compareProfiles("A", "B", "duel")
+   return true, string.format("TVD=%.2f | Δdist=%.0f | Δretreat=%.0f%%", cmp.tvd, cmp.rangeDelta, cmp.retreatDelta)
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.duels.start",
+  label = "Запустить турнир дуэлей Акта II (3 раунда)",
+  category = "mirror",
+  handler = function()
+   local st = Duels.start(tt.team, GameRules and GameRules:GetGameTime() or 0, tt.arena and tt.arena.center)
+   return true, "Турнир дуэлей запущен: раунд 1/" .. tostring(#st.rounds)
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.mirror.start_final",
+  label = "Запустить финального босса: Зеркальные Копии",
+  category = "mirror",
+  handler = function()
+   if not tt.encounters then return false, "EncounterManager недоступен" end
+   tt.encounters:start("boss_mirror_copies", 1, GameRules and GameRules:GetGameTime() or 0)
+   if tt.s then tt.s.phase = "fight" tt.s.testBoss = true end
+   return true, "Финальный бой: Зеркальные Копии запущен!"
+  end,
+ })
+
+ -- =========================================================================
+ -- 8. Debug: Deterministic RNG Seed & Per-Subsystem Log Levels
+ -- =========================================================================
+ reg(tt, {
+  id = "debug.rng.seed",
+  label = "Задать RNG Seed (детерминизм)",
+  category = "debug",
+  params = { { name = "seed", label = "Seed", type = "number", default = 20261223 } },
+  handler = function(ctx)
+   local s = RNG.setSeed(ctx.params.seed or 20261223)
+   return true, "RNG Seed установлен: " .. tostring(s)
+  end,
+ })
+
+ reg(tt, {
+  id = "debug.trace.category",
+  label = "Уровень логов подсистемы (0-3)",
+  category = "debug",
+  params = {
+   { name = "category", label = "Подсистема", type = "string", options = { "all", "director", "horde", "boss", "greevil", "mirror", "economy", "npc", "combat", "nav" }, default = "director" },
+   { name = "level", label = "Уровень (0-3)", type = "number", min = 0, max = 3, default = 2 },
+  },
+  handler = function(ctx)
+   local lv = Trace.setCategoryLevel(ctx.params.category, ctx.params.level)
+   if lv == nil then return false, "Неизвестная подсистема" end
+   return true, "Лог [" .. tostring(ctx.params.category) .. "] = L" .. tostring(lv)
+  end,
+ })
+
+ -- Quick Boss Ability Triggers for the 5 new R6 bosses
+ reg(tt, {
+  id = "boss.extra.et_splitter",
+  label = "Elder Titan: Earth Splitter (3 паттерна)",
+  category = "bosses",
+  params = { { name = "pattern", label = "Паттерн", type = "string", options = { "single_line", "cross_split", "radial_fissure" }, default = "cross_split" } },
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.etState
+   if not st then return false, "Сначала запустите boss_elder_titan" end
+   ExtraBosses.elder_titan.castEarthSplitter(tt.encounters, st, ctx.params.pattern, ctx.hero and ctx.hero:GetAbsOrigin())
+   return true, "Elder Titan кастует Earth Splitter (" .. tostring(ctx.params.pattern) .. ")"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.aa_blasts",
+  label = "AA: Mini Ice Blast (1-5 снарядов)",
+  category = "bosses",
+  params = { { name = "count", label = "Кол-во (1-5)", type = "number", min = 1, max = 5, default = 3 } },
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.aaState
+   if not st then return false, "Сначала запустите boss_ancient_apparition" end
+   ExtraBosses.ancient_apparition.castMiniIceBlasts(tt.encounters, st, ctx.params.count)
+   return true, "AA выпустил Mini Ice Blast x" .. tostring(ctx.params.count)
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.razor_plasma",
+  label = "Razor: синхронный Plasma Field",
+  category = "bosses",
+  handler = function()
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.razorState
+   if not st then return false, "Сначала запустите boss_razor" end
+   ExtraBosses.razor.castSyncedPlasmaField(tt.encounters, st)
+   return true, "Razor + генераторы выпустили Plasma Field"
+  end,
+ })
+end
+
+return M

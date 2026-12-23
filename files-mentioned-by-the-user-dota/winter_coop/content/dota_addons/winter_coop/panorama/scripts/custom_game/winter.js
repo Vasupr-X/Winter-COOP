@@ -8,7 +8,7 @@
     $("#Revive").text=s.revive>0?"Ближайшее возрождение через "+s.revive+" с":"";
     $("#Chapter").text="ЗИМНИЕ ИСПЫТАНИЯ   /   0"+s.round;
     $("#Title").text=({test_idle:"Тестовая арена",won:"Победа команды",lost:"Команда пала"})[s.phase] || s.title;
-    $("#Task").text=({test_idle:"Бой остановлен. Выберите босса в панели тестов.",lobby:"Встаньте на разные плиты  "+s.ready+" / "+s.count,fight:s.returning===1?"Все на центральный помост!":s.seconds+" с  •  Врагов "+s.left,prepare:"До старта  •  "+s.seconds+" с",rest:"Передышка  •  "+s.seconds+" с",won:"Оба испытания пройдены",lost:"Возрождений не осталось"})[s.phase];
+    $("#Task").text=({test_idle:"Бой остановлен. Выберите босса в панели тестов.",lobby:"Встаньте на разные плиты  "+s.ready+" / "+s.count,fight:s.returning===1?"Бегите в открытую безопасную комнату!":s.seconds+" с  •  Врагов "+s.left,prepare:"До старта  •  "+s.seconds+" с",rest:"Передышка  •  "+s.seconds+" с",won:"Испытания завершены!",lost:"Возрождений не осталось"})[s.phase];
     $("#Team").text="В строю  "+s.alive+" / "+s.count+"      Ваши возрождения  "+s.lives;
  });
 })();
@@ -31,8 +31,8 @@
   lich:["Frost Blast • векторный снежный ком","Frost Shield • спасение один раз","Chain Frost • ручные перелёты","Единая мана • 15% за заклинание"],
   sven:["Storm Hammer • цепь за ½ маны","Great Cleave • волна каждый 3-й удар","Warcry • атаки на ходу","God’s Strength • урон ↔ защита"],
   techies:["Sticky Bomb • липучки вместо пуль","Reactive Tazer • 7 растущих разрядов","Blast Off! • курсор, стоп: -wc stop","Proximity Mines • критичность волн"],
-  primal_beast:["Onslaught • разгон 400 → 750","Trample • прыжок с пассажиром","Rock Throw • веер из 6 бросков","Pulverize • 20% на один захват"],
-  bounty_hunter:["Сюрикен • раздвоение","Jinada • смесь ядов","Shadow Walk • критический удар"],
+  primal_beast:["Onslaught • разгон 400 → 950","Trample • прыжок с пассажиром","Rock Throw • веер из 6 бросков","Pulverize • 20% на один захват"],
+  bounty_hunter:["Сюрикен • раздвоение","Jinada • смесь ядов","Shadow Walk • критический удар","Cheese • сыр за серию"],
   juggernaut:["Blade Fury • меч-бумеранг","Blade Dance • три стойки","Вард • атаки лечат команду","Omnislash • четыре рывка"],
   drow_ranger:["Лёд • оковы за 3 стрелы","Gust • урон и ледяная стена","Multishot • пробивающая атака","Метки • критический урон 500%"],
   silencer:["Проклятие • лечение союзников","Глефы • безмолвие","Last Word • цепь взрывов","Немая армия • повтор движения"]
@@ -86,17 +86,17 @@
   if(aiming)sample();
  });
  $("#Gifts").visible=false;
- for(let i=1;i<=6;i++){
+ for(let i=1;i<=5;i++){
   const n=i;
   $("#Gift"+i).SetPanelEvent("onactivate",function(){GameEvents.SendCustomGameEventToServer("winter_action",{slot:n});});
  }
  function render(){
   if(!state || !cards[state.hero]){ $("#Gifts").visible=false;return; }
-  const hero=state.hero,j=hero==="juggernaut",d=hero==="drow_ranger";
+  const hero=state.hero,d=hero==="drow_ranger";
   const flag=i=>String(state.flags).charAt(i-1)==="1";
   const canPick=open||+state.testMode===1;
-  const active=(d&&flag(3))||(hero==="lycan"&&flag(1)),dash=false;
-  $("#Gifts").visible=canPick||active||dash||hero==="silencer"||!!state.status;
+  const active=(d&&flag(3))||(hero==="lycan"&&flag(1));
+  $("#Gifts").visible=canPick||active||hero==="silencer"||!!state.status;
   $("#GiftsTitle").visible=canPick;
   for(let i=1;i<=4;i++){
    $("#Gift"+i).visible=canPick&&i<=cards[hero].length;
@@ -105,7 +105,6 @@
    $("#Gift"+i).SetHasClass("Chosen",flag(i));
   }
   $("#Gift5").visible=active;
-  $("#Gift6").visible=dash;
   $("#Desc5").text=hero==="lycan"?"Войти в бешенство":(+state.power?"Вернуть обычную стрельбу":"Включить пробивающие стрелы");
   $("#Status").text=state.status|| (hero==="silencer"?"Доп. интеллект   +"+state.intel:+state.testMode===1?"Тестовый режим • все подарки доступны":open?"Выберите не более двух подарков":active?"Сначала изучите способность":"");
  }
@@ -158,7 +157,7 @@
   b.SetPanelEvent("onmouseout",function(){b.style.brightness="1";});
   return label(b,title);
  }
- let root,body,toggle,tabs,actions,detail,status,feedback,diag,manifest,state={},parts={},category="heroes",opened=false;
+ let root,body,toggle,searchEntry,tabs,actions,detail,status,feedback,diag,manifest,state={},parts={},category="heroes",opened=false,query="";
  function values(x){return Object.keys(x||{}).sort(function(a,b){return +a- +b;}).map(function(k){return x[k];});}
  function request(full){GameEvents.SendCustomGameEventToServer("wc_dev_request_state",{includeManifest:full?1:0,chunked:1});}
  function poll(){if(opened)request(!manifest);$.Schedule(opened?1:3,poll);}
@@ -206,29 +205,35 @@
   reset(tabs);reset(actions);reset(detail);
   let group;
   values(manifest.categories).forEach(function(c,i){
-   if(i%3===0)group=row(tabs);
-   button(group,c.label,124,function(){category=c.id;draw();},category===c.id?"#87632f":"#203e54");
+   if(i%4===0)group=row(tabs);
+   button(group,c.label,96,function(){category=c.id;query="";if(searchEntry)searchEntry.text="";draw();},category===c.id?"#87632f":"#203e54");
   });
+  const q=String(query||"").toLowerCase();
   values(manifest.actions).forEach(function(a){
-   if(a.category===category)button(actions,a.label,380,function(){choose(a);});
+   const matchQ=q!==""&&(String(a.label||"").toLowerCase().indexOf(q)>=0||String(a.id||"").toLowerCase().indexOf(q)>=0);
+   if(q!==""?matchQ:a.category===category)button(actions,a.label,388,function(){choose(a);});
   });
  }
  function build(){
-  root=make("Panel",page,"WinterTests",{flowChildren:"down",marginLeft:"16px",marginTop:"146px"});
+  root=make("Panel",page,"WinterTests",{flowChildren:"down",marginLeft:"16px",marginTop:"124px"});
   root.hittest=false;
-  toggle=button(root,"ТЕСТЫ  +",100,function(){
+  toggle=button(root,"ТЕСТЫ  +",104,function(){
    opened=!opened;body.visible=opened;toggle.text=opened?"СВЕРНУТЬ":"ТЕСТЫ  +";
    if(opened){manifest=null;parts={};reset(actions);reset(detail);reset(tabs);request(true);}
   });
-  body=make("Panel",root,"",{flowChildren:"down",width:"414px",maxHeight:"690px",padding:"10px",backgroundColor:"#0b1926f9",border:"1px solid #5685a0"});
+  body=make("Panel",root,"",{flowChildren:"down",width:"424px",maxHeight:"740px",padding:"10px",backgroundColor:"#0b1926f9",border:"1px solid #5685a0"});
   body.visible=false;
   status=label(body,"Загрузка…","#ffc478");
+  const sRow=row(body);
+  searchEntry=make("TextEntry",sRow,"",{width:"328px",height:"30px",fontSize:"15px",color:"#ffffff",backgroundColor:"#101c27",marginBottom:"4px"});
+  searchEntry.placeholder="Поиск действия…";
+  button(sRow,"Найти",64,function(){query=searchEntry.text||"";if(manifest)draw();},"#23506b");
   tabs=make("Panel",body,"",{flowChildren:"down"});
-  actions=make("Panel",body,"",{flowChildren:"down",width:"100%",height:"310px",overflow:"squish scroll"});
+  actions=make("Panel",body,"",{flowChildren:"down",width:"100%",height:"260px",overflow:"squish scroll"});
   detail=make("Panel",body,"",{flowChildren:"down",width:"100%",maxHeight:"158px",overflow:"squish scroll"});
   feedback=label(body,"Для выбора цели выделите юнита","#b0e8c9");
   diag=label(body,"","#a9d8fa");
-  [diag,feedback,status].forEach(function(l){l.style.width="100%";l.style.maxHeight="52px";l.style.whiteSpace="normal";});
+  [diag,feedback,status].forEach(function(l){l.style.width="100%";l.style.maxHeight="58px";l.style.whiteSpace="normal";});
   $.Schedule(3,poll);
  }
  GameEvents.Subscribe("winter_state",function(s){
@@ -250,9 +255,11 @@
   if(e.state){
    state=e.state;
    const p=(state.providerStates||{}).hero_pudge_junior_tools;
+   const ai=(state.providerStates||{}).ai_r6_systems||{};
    const enc=state.encounter;
-   status.text=(enc?enc.title+" • "+enc.enemyCount:"Тестовая арена")+"  /  ИИ боссов "+(+(state.rules||{}).bossAutoAttacks?"вкл":"выкл")+"  /  Лог "+(+(state.debug||{}).logOn?"вкл":"выкл");
-   diag.text=p&&+p.active?"Пудж Мл. • "+p.currentAction+" → "+(p.currentTarget||"—")+" • "+p.currentReason:values(state.bosses).map(function(b){return b.id+" "+b.hp+"/"+b.maxHp;}).join("   ");
+   status.text=(enc?enc.title+" • "+enc.enemyCount:"Тестовая арена")+" | "+String(ai.controller||"-")+" ("+String(ai.pacingState||"-")+"/"+String(ai.motif||"-")+") | Seed "+String(ai.seed||"-");
+   const aiLine="I:"+String(ai.intensity||0)+"% T:"+String(ai.threat||0)+"% R:"+String(ai.reserve||100)+"% • Слоты:"+String(ai.hordeSlots||0)+" Ток:"+String(ai.hordeTokens||0)+(+ai.evacActive?" • Эвак:"+ai.evacRoom+"("+ai.evacLatched+")":"");
+   diag.text=p&&+p.active?"Пудж Мл. • "+p.currentAction+" → "+(p.currentTarget||"—")+" | "+aiLine:aiLine;
   }
  });
 })();

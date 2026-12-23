@@ -17,7 +17,7 @@ Label { horizontal-align:center; color:#dfedf7; font-size:19px; font-family:Radi
 #Gifts Button Label {horizontal-align:left;font-size:17px;color:#a6bace;}
 #Gifts Button.Chosen {background-color:#1d474c;}
 #Gifts Button.Chosen Label {color:#d1ffeb;}
-#Gifts #Gift5, #Gifts #Gift6 {background-color:#405580;}
-#Gifts #Gift5 Label, #Gifts #Gift6 Label {color:white;}
+#Gifts #Gift5 {background-color:#405580;}
+#Gifts #Gift5 Label {color:white;}
 #Gifts Button:hover {brightness:1.55;}
 #Status {margin-top:6px;color:#ffdc9c;font-size:15px;}

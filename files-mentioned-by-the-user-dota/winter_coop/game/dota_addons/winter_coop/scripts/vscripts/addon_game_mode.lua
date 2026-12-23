@@ -208,6 +208,7 @@ function Activate()
  require("winter.encounters.pack_all").init(TestTools)
  require("winter.bosses.ogre_duo").init()
  require("winter.hero_polish_test_tools").init(TestTools)
+ require("winter.ai_r6_test_tools").init(TestTools)
  local ogreOk,ogreErr=pcall(require("winter.bosses.check_ogre_duo"))
  if not ogreOk then print("[WC] ERROR ogre duo self-test "..tostring(ogreErr)) end
  local hpOk,hpErr=pcall(require("winter.check_hero_polish"))
