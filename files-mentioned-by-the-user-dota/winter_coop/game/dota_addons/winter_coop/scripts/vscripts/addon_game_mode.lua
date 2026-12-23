@@ -182,7 +182,7 @@ function Activate()
   Encounters.world:recordUnitDeath(u,atk)
  end,nil)
  for _,name in ipairs({"modifier_winter_gifts","modifier_winter_mind","modifier_winter_mute"}) do
-  LinkLuaModifier(name,LUA_MODIFIER_MOTION_NONE)
+  LinkLuaModifier(name,name,LUA_MODIFIER_MOTION_NONE)
  end
  G=require("winter.gifts")
  require("winter.pack").init(team)
