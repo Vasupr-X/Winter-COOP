@@ -32,27 +32,27 @@ if(!support && mat!==rock){
 all.push(arr(arr(a,'vector3',pos),'vector2',uv))
 }
 function oct(r,z,h,m){let t=r*k;slab(-r,r,-t,t,z,h,m);slab(-t,t,-r,-t,z,h,m,-r,r);slab(-r,r,t,r,z,h,m,-t,t)}
-oct(4000,-160,-6,snow);oct(1360,-6,0,ice);oct(1000,0,128,pave);oct(886,128,130,tile);
-for(let i=0;i<8;i++){
+// Flat combat bowl. The four trapezoids share diagonal edges on the slopes.
+// slab() keeps the original walkable backing one unit below every finish.
+slab(-3000,3000,-3000,3000,-320,-128,snow);
+for(let i=0;i<8;i+=2){
  ang=i*Math.PI/4;
- for(let j=0;j<5;j++){
- let t=1340+j*532,w=t*k,v=(t+532)*k,b=t+(j?0:Math.sin(i*5)*18);
- slab(-b*k,b*k,b,t+532,-10,2,j>=3||((i+j)%5===0)?snow:(j%2?pave:tile),-v,v);
+ slab(-3000,3000,3000,3800,-320,-128,pave,-3800,3800,0);
+ slab(-3800,3800,3800,4000,-200,0,snow,-4000,4000);
+ const doorway=i===4?1280:1000;
+ for(const side of [-1,1]){
+  const wing=(x0,x1,y0,y1,z,h,m)=>slab(side<0?-x1:x0,side<0?-x0:x1,y0,y1,z,h,m);
+  const a=side<0?-4000:doorway,b=side<0?-doorway:4000;
+  slab(a,b,4000,5000,-200,0,snow,side<0?-5000:a,side<0?b:5000);
+  wing(doorway,5144,5000,5288,-200,480,rock);
+  wing(doorway,5144,4992,5297,480,512,snow);
+  for(let x=doorway+240;x<4900;x+=520){
+   wing(x-70,x+70,4940,5130,0,560,rock);
+   wing(x-86,x+86,4924,5146,560,583,snow);
+  }
+  wing(560,doorway,3980,4210,-180,340,rock);
+  wing(560,doorway,3980,4210,340,361,snow);
  }
- let edge=4000*k;
- for(let side of [-1,1]){
- let l=i%2?0:560;
- function wall(a,b,z,h,m,y=4000,depth=288){slab(side<0?-b:a,side<0?-a:b,y,y+depth,z,h,m)}
- let high=i===4?238:480;
- wall(l,edge+108,-160,high,rock);
- wall(l,edge+108,high,high+32,snow,3992,305);
- wall(l,edge+80,-8,68,trim,3960,68);
- for(let j=l+70;j<edge;j+=520){wall(j-70,j+70,0,high+80,rock,3940,190);wall(j-86,j+86,high+80,high+103,snow,3924,222)}
- }
- if(i%2)continue;
- // Regular 64-unit treads across the full width, including former side strips.
- for(let j=0;j<8;j++)slab(-332,332,1000+j*64,1064+j*64,-16,116-j*15,pave);
- slab(-332,332,1512,3910,2,5,'stone_path001_vertical_winter');
  let start=i===4,w=start?1280:1000,end=start?5900:5560;
  if(i===0){for(let j=0;j<4;j++)slab(-535+j*35,535-j*35,4680+j*50,5460-j*25,0,9+j*9,j%2?trim:tile)};slab(-w,w,4000,end,-200,start?-96:0,pave);
  if(start){

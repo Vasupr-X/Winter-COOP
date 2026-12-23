@@ -66,10 +66,10 @@ function H.init()
     fire(at(s*662,3730,4))
     if i~=4 then prop("tree",at(s*792,5200,0),yaw,1.1) end
     prop("lamp",at(s*785,4530,4),yaw,1.4)
-    prop("rocks",at(s*394,1390,4),yaw,0.64)
-    prop("lamp",at(s*365,976,128),yaw,1)
+    prop("rocks",at(s*394,1390,-124),yaw,0.64)
+    prop("lamp",at(s*365,976,-128),yaw,1)
    else
-    prop("rocks",at(s*188,1365,1),yaw+s*32,0.5)
+    prop("rocks",at(s*188,1365,-127),yaw+s*32,0.5)
    end
   end
  end
@@ -101,7 +101,7 @@ function H.init()
   local v=Vector(x,-4060,4)
   table.insert(H.gates,{e=prop("gate",v,0,0.78),v=v})
  end
- for _,xy in ipairs({{0,-5350},{140,-4408},{0,-3500},{0,5120},{-4800,0},{4800,0},{0,-1200},{0,0}}) do
+ for _,xy in ipairs({{0,-5350},{140,-4408},{0,-3500},{0,5120},{-4800,0},{4800,0},{0,-1200},{0,0},{-4550,0},{4550,0},{0,-4550},{0,4720}}) do
   local p=ground(xy[1],xy[2])
   print("[Winter] nav "..tostring(p).." path="..tostring(GridNav:CanFindPath(p,ground(0,0))))
  end
