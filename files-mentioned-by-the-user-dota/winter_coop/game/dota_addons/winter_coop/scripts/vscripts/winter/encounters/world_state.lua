@@ -1,5 +1,6 @@
 -- World State perception model for encounters, bosses, and future AI Director.
 -- Event-updated counters + lazily cached snapshots (configurable TTL) to stay lightweight on Source 2.
+local Observer=require("winter.ai.observer")
 local WorldState={}
 WorldState.__index=WorldState
 
@@ -50,6 +51,7 @@ function WorldState.new(refs)
   counters={heroDowns=0,heroRevives=0,enemiesKilled=0,totalHeroDamage=0},
   unavailableZones={}, -- e.g., collapsed arena tiles for Elder Titan
   semanticProviders={}, -- extensible hooks for §8.6 semantic facts (Void debt, Lich resource, etc.)
+  observer=refs.observer or Observer.new(refs.observerOpts),
  },WorldState)
 end
 
@@ -64,6 +66,7 @@ function WorldState:reset()
  self.recentCasts={}
  self.unavailableZones={}
  self.counters={heroDowns=0,heroRevives=0,enemiesKilled=0,totalHeroDamage=0}
+ if self.observer then self.observer:reset() end
 end
 
 -- Register an extensible semantic provider: fn(hero, heroSnap, context) -> table|nil
@@ -78,21 +81,46 @@ function WorldState:setUnavailableZone(id,zoneSpec)
  self:invalidate()
 end
 
-function WorldState:recordHeroDamage(heroKey,amount,attacker,abilityName)
+function WorldState:recordHeroDamage(heroKey,amount,attacker,abilityName,maxHp)
  local t=self.timeFn()
  local dmg=amount or 0
  self.heroDamage[heroKey]=self.heroDamage[heroKey] or {}
  local list=self.heroDamage[heroKey]
  list[#list+1]={t=t,dmg=dmg}
  self.counters.totalHeroDamage=self.counters.totalHeroDamage+dmg
+ if self.observer then self.observer:onHeroDamage(heroKey,dmg,attacker,abilityName,maxHp) end
  self:invalidate()
  if self.events then
   self.events:emit("hero_damaged",{heroKey=heroKey,amount=dmg,source=attacker,ability=abilityName})
  end
 end
 
+function WorldState:recordHeroHeal(heroKey,amount)
+ if self.observer then self.observer:onHeroHeal(heroKey,amount) end
+ self:invalidate()
+end
+
+function WorldState:recordHeroCC(heroKey,duration)
+ if self.observer then self.observer:onHeroCC(heroKey,duration) end
+ self:invalidate()
+end
+
+function WorldState:recordTargetSwitch()
+ if self.observer then self.observer:onTargetSwitch() end
+end
+
+function WorldState:setDoorPositions(doors)
+ if self.observer then self.observer:setDoorPositions(doors) end
+end
+
+function WorldState:getLocalPerception(unit,radius)
+ return Observer.localPerception(self.cached,unit,radius)
+end
+
 function WorldState:recordHeroDown(playerId,hero,heartsLeft)
  self.counters.heroDowns=self.counters.heroDowns+1
+ local heroKey=hero and hero.entindex and hero:entindex() or playerId
+ if self.observer then self.observer:onHeroDown(heroKey) end
  self:invalidate()
  if self.events then
   self.events:emit("hero_down",{playerId=playerId,unit=hero,heartsLeft=heartsLeft})
@@ -101,6 +129,8 @@ end
 
 function WorldState:recordHeroRevive(playerId,hero)
  self.counters.heroRevives=self.counters.heroRevives+1
+ local heroKey=hero and hero.entindex and hero:entindex() or playerId
+ if self.observer then self.observer:onHeroRevive(heroKey) end
  self:invalidate()
  if self.events then
   self.events:emit("hero_revived",{playerId=playerId,unit=hero})
@@ -353,6 +383,9 @@ function WorldState:getSnapshot(ctx,force)
   },
   recentEvents=self.events and self.events:recent(10) or {},
  }
+ if self.observer then
+  snap.telemetry=self.observer:update(snap)
+ end
  self.cached=snap
  self.cachedAt=now
  return snap

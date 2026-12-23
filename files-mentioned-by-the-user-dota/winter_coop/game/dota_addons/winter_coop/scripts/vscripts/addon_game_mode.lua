@@ -170,7 +170,7 @@ function Activate()
   local inf=e.entindex_inflictor and EntIndexToHScript(e.entindex_inflictor)
   local infName=inf and not inf:IsNull() and inf:GetAbilityName() or nil
   if u:IsRealHero() and u:GetTeamNumber()==good then
-   Encounters.world:recordHeroDamage(u:entindex(),e.damage or 0,atk,infName)
+   Encounters.world:recordHeroDamage(u:entindex(),e.damage or 0,atk,infName,u:GetMaxHealth())
   elseif u.winterFoe then
    Encounters.world:recordUnitDamage(u,e.damage or 0,atk,infName)
   end
