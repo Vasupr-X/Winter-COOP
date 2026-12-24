@@ -322,7 +322,41 @@ if class then
    end
   end
  end
+ local function feedProfiler(h, actionKind, target, ability)
+  if not IsServer() or not h or h:IsNull() or not h:IsRealHero() then return end
+  local pid = h:GetPlayerOwnerID()
+  if not pid or pid < 0 then return end
+  local okP, Profiler = pcall(require, "winter.ai.player_profiler")
+  if not okP or not Profiler or not Profiler.shared then return end
+  local dist = nil
+  if target and not target:IsNull() and target.GetAbsOrigin then
+   dist = (h:GetAbsOrigin() - target:GetAbsOrigin()):Length2D()
+  end
+  local hpPct = h:GetHealthPercent()
+  local coarse = hpPct < 35 and "low_hp" or "neutral"
+  local bucket = (GameRules and GameRules.WinterEncounters and GameRules.WinterEncounters:isBossFight()) and "pve_boss" or "pve_normal"
+  Profiler.shared:recordOpportunity(pid, {
+   heroName = h:GetUnitName(),
+   bucket = bucket,
+   coarseCtx = coarse,
+   chosenAction = actionKind,
+   range = dist,
+   hpPct = hpPct,
+   time = now(),
+  })
+ end
  function M:OnAbilityExecuted(e)
+  if IsServer() and e.unit == self:GetParent() and e.ability and not e.ability:IsNull() then
+   local ab = e.ability
+   local act = "cast_damage"
+   local name = ab:GetAbilityName() or ""
+   if string.find(name, "stun", 1, true) or string.find(name, "hook", 1, true) or string.find(name, "hex", 1, true) or string.find(name, "gust", 1, true) or string.find(name, "fissure", 1, true) then
+    act = "cast_control"
+   elseif string.find(name, "shield", 1, true) or string.find(name, "heal", 1, true) or string.find(name, "warcry", 1, true) or string.find(name, "shift", 1, true) or string.find(name, "tether", 1, true) then
+    act = "cast_defensive"
+   end
+   feedProfiler(e.unit, act, e.target, ab)
+  end
   observe(self, function(k)
    local g = k.unit and not k.unit:IsNull() and k.unit:FindModifierByName("modifier_winter_gifts")
    local bits = g and g.on and table.concat(g.on) or "-"
@@ -336,6 +370,11 @@ if class then
   observe(self, function(k) write("DAMAGE", unit(k.attacker), unit(k.unit), label(k.inflictor), "raw", k.original_damage, "actual", k.damage, "hp", k.unit:GetHealth(), "type", k.damage_type) end, e)
  end
  function M:OnAttack(e)
+  if IsServer() and e.attacker == self:GetParent() and e.target and not e.target:IsNull() then
+   local d = (e.attacker:GetAbsOrigin() - e.target:GetAbsOrigin()):Length2D()
+   local act = d <= 320 and "engage_melee" or "kite_range"
+   feedProfiler(e.attacker, act, e.target, nil)
+  end
   observe(self, function(k) write("ATTACK", unit(k.attacker), unit(k.target), k.record) end, e)
  end
  function M:OnDeath(e)

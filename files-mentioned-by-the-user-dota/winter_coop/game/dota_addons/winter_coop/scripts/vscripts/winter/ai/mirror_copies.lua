@@ -273,10 +273,11 @@ function Mirror.init()
    encState.mirrorState = { copies = copies, teamBoard = {} }
    Trace.log("mirror", 1, "MIRROR_START", "copies=" .. #copies)
   end,
-  onTick = function(mgr, encState, world, dt)
+  onTick = function(mgr, encState, dt, world)
    local st = encState.mirrorState
    if not st then return end
-   local now = world.time or GameRules:GetGameTime()
+   world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
+   local now = (world and world.time) or GameRules:GetGameTime()
    -- Prune expired team board requests
    for i = #st.teamBoard, 1, -1 do
     if st.teamBoard[i].expiresAt <= now then table.remove(st.teamBoard, i) end

@@ -5,6 +5,11 @@ local R=require("winter.run")
 local A=require("winter.arena")
 local Mode=require("winter.mode_cfg")
 local Evac=require("winter.evacuation")
+local Progression=require("winter.progression")
+local Economy=require("winter.economy")
+local NPCs=require("winter.npcs")
+local CommonGifts=require("winter.common_gifts")
+local Duels=require("winter.duels")
 local Encounters=require("winter.encounters.manager").new()
 local good,bad=DOTA_TEAM_GOODGUYS,DOTA_TEAM_BADGUYS
 local s,team=R.new(),{}
@@ -42,6 +47,9 @@ local function register()
     team[id]=h participants=participants+1
     G.mods[id]=G.attach(h,A)
     G.applyLoadout(h)
+    if not Mode.cfg().testCommands and h.SetGold then
+     h:SetGold(Economy.CFG.startingGold,false)
+    end
     if H.open then A.place(h,id) else H.spawn(h,id,participants) end
     local fx=ParticleManager:CreateParticleForPlayer(snow,PATTACH_ABSORIGIN_FOLLOW,h,PlayerResource:GetPlayer(id))
     ParticleManager:ReleaseParticleIndex(fx)
@@ -94,10 +102,30 @@ local function tick()
   Encounters:abort("test_wipe")
   s.phase="test_idle" s.testBoss=nil s.untilTime=nil
   hud(t,0,alive) return 0.1
- elseif R.wipe(s,alive) then s.phase="lost"
+ elseif R.wipe(s,alive) then
+  local ids={} for id in pairs(team) do ids[#ids+1]=id end
+  local rescued,why=R.handleWipe(s,ids)
+  Evac.cleanup(why)
+  Encounters:abort(why)
+  if rescued then
+   for id,h in pairs(team) do
+    if not h:IsAlive() then h:RespawnHero(false,false) end
+    A.place(h,id)
+    h:SetHealth(h:GetMaxHealth()) h:SetMana(h:GetMaxMana())
+   end
+   s.phase="rest" s.untilTime=t+R.config.rest
+   print("[Winter] 1st wipe recovery -> rest phase")
+  end
+ elseif s.phase=="duels" then
+  local done=Duels.tick(team,t)
+  if done then
+   Progression.advanceStage(3,1.0,{})
+   s.phase="rest" s.untilTime=t+R.config.rest
+  end
  elseif s.phase=="fight" then
   Encounters:update(t)
   left=Encounters:stepEnemies(team,t>=nextOrder)
+  for id,h in pairs(team) do CommonGifts.tickGuardianGolem(id,h,A.foes,t) end
   if t>=nextOrder then nextOrder=t+0.8 end
   local cfg=R.config
   local bossCleared=Encounters:isBossFight() and Encounters:isComplete()
@@ -118,10 +146,24 @@ local function tick()
     s.phase="test_idle" s.testBoss=nil s.untilTime=nil
     hud(t,0,alive) return 0.1
    end
-   R.advance(s,t)
+   local downs=Encounters.world and Encounters.world.counters and Encounters.world.counters.heroDowns or 0
+   local stars=downs==0 and 3 or (downs<=1 and 2 or (downs<=3 and 1 or 0))
+   R.recordStars(s,stars)
+   local teamState={}
+   for id in pairs(team) do teamState[id]={hearts=R.hearts(s,id)} end
+   local nextSt,res=Progression.advanceStage(stars,1.0,teamState)
+   s.round=Progression.state.stageIndex or (s.round+1)
+   s.act=Progression.state.act or 1
+   if not nextSt then s.phase="won"
+   else s.phase="rest" s.untilTime=t+R.config.rest end
    for id,h in pairs(team) do
     if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
-    h:ModifyGold(R.config.reward,true,DOTA_ModifyGold_Unspecified)
+    local payout=(res and res.payouts and res.payouts[id]) or (R.config.reward*R.goldMultiplierFor(s,id))
+    if payout>0 then h:ModifyGold(payout,true,DOTA_ModifyGold_Unspecified) end
+    local yDelta=NPCs.yaykinSettle(id)
+    if yDelta~=0 then h:ModifyGold(yDelta,true,DOTA_ModifyGold_Unspecified) end
+    NPCs.oracleResolve(id,stars)
+    Economy.generateShop(id,s.act or 1,{hero=h:GetUnitName():gsub("^npc_dota_hero_",""),ownsShard=h:HasModifier("modifier_item_aghanims_shard")},{})
     require("winter.roster").settle(h,id,s)
    end
   end
@@ -143,12 +185,26 @@ local function tick()
   if count>=participants then s.untilTime=t end
  elseif t>=s.untilTime and alive>0 then
   s.restTick=nil s.captain=false s.captainTime=t+C.cfg.captainAt
+  CommonGifts.onFightStart()
   for _,mod in pairs(G.mods) do
    if mod.kind=="bounty_hunter" then require("winter.hunter").reset(mod) end
   end
-  local enc=Encounters:start(R.trials[s.round],participants,t)
-  s.untilTime=enc and enc.endsAt or (t+R.config.duration) s.nextWave=t+R.config.interval s.wave=0
-  s.phase="fight" left=#A.foes
+  if not Progression.state.active or #Progression.state.stages==0 then
+   Progression.buildCampaign()
+  end
+  local st=Progression.currentStage()
+  if st and st.kind=="duels" then
+   Duels.start(team,t,A.center)
+   s.phase="duels" s.untilTime=t+180
+  elseif st and st.kind=="minigame" then
+   Progression.advanceStage(3,1.0,{})
+   s.phase="rest" s.untilTime=t+R.config.rest
+  else
+   local targetDef=(st and st.encounterId) or R.trials[s.round] or "wolves"
+   local enc=Encounters:start(targetDef,participants,t)
+   s.untilTime=enc and enc.endsAt or (t+R.config.duration) s.nextWave=t+R.config.interval s.wave=0
+   s.phase="fight" left=#A.foes
+  end
  end
  if s.phase=="won" or s.phase=="lost" then
   Evac.cleanup(s.phase)

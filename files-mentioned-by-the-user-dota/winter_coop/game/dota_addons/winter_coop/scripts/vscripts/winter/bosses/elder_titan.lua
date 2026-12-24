@@ -319,10 +319,11 @@ function ET.init()
     },
    })
   end,
-  onTick = function(mgr, encState, world, dt)
+  onTick = function(mgr, encState, dt, world)
    local st = encState.etState
    if not st or not isAlive(st.boss) then return end
-   local now = world.time or GameRules:GetGameTime()
+   world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
+   local now = (world and world.time) or GameRules:GetGameTime()
    if now >= st.nextChasmCheck then
     st.nextChasmCheck = now + ET.CFG.chasmCheckInterval
     ET.checkChasmFalls(mgr, st)

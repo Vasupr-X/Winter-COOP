@@ -255,10 +255,11 @@ function Enigma.init()
     },
    })
   end,
-  onTick = function(mgr, encState, world, dt)
+  onTick = function(mgr, encState, dt, world)
    local st = encState.enigmaState
    if not st or not isAlive(st.boss) then return end
-   local now = world.time or GameRules:GetGameTime()
+   world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
+   local now = (world and world.time) or GameRules:GetGameTime()
    if now < st.nextActionAt then return end
    local bState = mgr.bosses:getBoss("enigma")
    local eligible = mgr.bosses:getEligiblePatterns("enigma", now)
