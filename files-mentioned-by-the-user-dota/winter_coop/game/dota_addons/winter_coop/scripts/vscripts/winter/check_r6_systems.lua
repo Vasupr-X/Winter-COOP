@@ -18,7 +18,11 @@ local function run()
  local tileCnt = 0
  for _ in pairs(grid) do tileCnt = tileCnt + 1 end
  assert(tileCnt == 25, "ET 5x5 collapsible tile grid must have 25 tiles")
- assert(#ET.getSplitterAngles("single_line", 0) == 1 and #ET.getSplitterAngles("cross_split", 0) == 4 and #ET.getSplitterAngles("radial_fissure", 0) == 6)
+ local split=require("winter.bosses.titan_splitter")
+ local origin=Vector(0,0,128)
+ assert(#split.build(ET.CFG,origin,origin,"single_line")==4*math.ceil(2*ET.CFG.north/ET.CFG.splitterLength))
+ assert(#split.build(ET.CFG,origin,origin,"cross_split")==4)
+ assert(#split.build(ET.CFG,origin,origin,"radial_fissure")==4*#ET.CFG.squareRadii)
  assert(AA.miniBlastCountForHp(95) == 1 and AA.miniBlastCountForHp(50) == 3 and AA.miniBlastCountForHp(10) == 5, "AA Mini Ice Blasts must scale 1..5")
  assert(Razor.computeChainDamage(400, 1) == 400 and Razor.computeChainDamage(400, 4) == 100, "Razor Chained Basic Attack must redistribute D / N")
 

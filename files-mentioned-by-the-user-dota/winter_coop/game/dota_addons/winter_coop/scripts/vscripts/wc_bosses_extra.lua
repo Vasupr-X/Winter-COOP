@@ -125,3 +125,10 @@ function modifier_wc_et_sleep:GetTexture() return "elder_titan_echo_stomp" end
 function modifier_wc_et_sleep:CheckState()
  return { [MODIFIER_STATE_STUNNED] = true, [MODIFIER_STATE_NIGHTMARED] = true }
 end
+
+function modifier_wc_et_sleep:DeclareFunctions() return {MODIFIER_EVENT_ON_TAKEDAMAGE} end
+function modifier_wc_et_sleep:OnTakeDamage(e)
+ if not IsServer() or e.unit~=self:GetParent() or self:GetElapsedTime()<.2 then return end
+ self.wake=(self.wake or 0)+e.damage
+ if self.wake>=250 then self:Destroy() end
+end

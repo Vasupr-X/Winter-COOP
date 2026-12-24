@@ -678,6 +678,17 @@ local function installMockDota()
         contextThinks = contextThinks,
         doubleDestroyedParticles = doubleDestroyedParticles,
         getParticlesCreated = function() return totalParticlesCreated end,
+        assertTitanCleanup = function()
+            for id,fx in pairs(activeParticles) do
+                assert(fx.released,"live FX "..id.." "..tostring(fx.path))
+            end
+            for _,u in ipairs(unitList) do
+                local n=u:GetUnitName()
+                if n=="npc_winter_et_spirit" or n=="prop_dynamic" or n=="npc_winter_elder_titan_boss" then
+                    assert(u:IsNull(),"retained "..n)
+                end
+            end
+        end,
         resetParticleStats = function()
             totalParticlesCreated = 0
             for i = #doubleDestroyedParticles, 1, -1 do doubleDestroyedParticles[i] = nil end
@@ -749,6 +760,10 @@ do
                 "winter/pack_sven.lua",
                 "winter/pack_pb.lua",
                 "winter/pack_chen.lua",
+                "winter/bosses/elder_titan.lua",
+                "winter/bosses/titan_spirit.lua",
+                "winter/bosses/titan_floor.lua",
+                "winter/bosses/titan_splitter.lua",
                 "winter/pack_techies.lua",
             }
             for _, rel in ipairs(probeFiles) do
@@ -891,6 +906,11 @@ do
                 end
             end
 
+            if bid=="elder_titan" then
+                local st=assert(mgr.active.etState)
+                local diag=mgr.bosses:getBoss(bid).diag
+                assert(not st.error and not mgr.active.tickError and diag.casts>0 and diag.errors==0,st.error or mgr.active.tickError or diag.lastError or "ET dispatch")
+            end
             local createdFx = env.getParticlesCreated()
             mgr:abort("smoke_cleanup")
 
@@ -943,6 +963,187 @@ do
 end
 
 -- ============================================================================
+-- Exercise the isolated floor and one projection without a director decision.
+do
+    local env=installMockDota()
+    local ok,err=pcall(function()
+        local ET=require("winter.bosses.elder_titan")
+        local F=require("winter.bosses.titan_floor")
+        local S=require("winter.bosses.titan_spirit")
+        local Run=require("winter.run")
+        local m=require("winter.encounters.manager").new()
+        local p=Vector(0,0,128)
+        local b=env.makeUnit(ET.CFG.unitName,p,DOTA_TEAM_BADGUYS,false,-1)
+        local h=env.makeUnit("npc_dota_hero_sven",Vector(480,0,128),DOTA_TEAM_GOODGUYS,true,0)
+        local team={[0]=h}
+        local run=Run.new()
+        m:bind({arena={center=p,foes={}},run=Run,runState=run,team=team})
+        local st={manager=m,team=team,boss=b,center=p,effects=ET,cfg=ET.CFG,fx=ET.ASSETS,inside=ET.isInsideTile,
+            falls={},tiles=ET.buildTileGrid(p),spirits={},sources={},floor=F,damage=ApplyDamage}
+        local tile=st.tiles.et_tile_1_0
+        st.tiles={[tile.id]=tile}
+        F.mount(tile,st.cfg)
+        local sp=S.send(st,h:GetAbsOrigin())
+        assert(sp.unit:GetAbsOrigin().x==0)
+        env.advanceTime(.25)
+        assert(not S.move(st,sp,sp.dest) and sp.unit:GetAbsOrigin().x==225)
+        env.advanceTime(.4)
+        assert(S.move(st,sp,sp.dest) and sp.touched[h])
+        S.windup(st,sp.unit,sp)
+        assert(tile.state=="warning" and F.support(st,sp.dest))
+        env.advanceTime(st.cfg.echoStompWindup)
+        S.finish(st,st.sources[1],true)
+        assert(tile.collapsed and not F.support(st,sp.dest))
+        assert(F.support(st,Vector(480,0,400)))
+        F.tick(m,st)
+        assert(h:HasModifier("modifier_wc_et_fall"))
+        require("winter.bosses.titan_modifiers")
+        local released=false
+        local fall=setmetatable({
+            GetParent=function() return h end,
+            ApplyVerticalMotionController=function() return true end,
+        },{__index=modifier_wc_et_fall})
+        function h:RemoveVerticalMotionController(controller) released=controller==fall end
+        fall:OnCreated()
+        fall:UpdateVerticalMotion(h,ET.CFG.dropTime/2)
+        assert(math.abs(h:GetAbsOrigin().z-48)<.01)
+        fall:OnDestroy()
+        assert(released)
+        env.advanceTime(.5)
+        F.tick(m,st)
+        assert(not h:IsAlive() and h.deathPlace and F.support(st,h.deathPlace))
+        local count=Run.hearts(run,0)
+        Run.down(run,0,1)
+        Run.down(run,0,2)
+        assert(Run.hearts(run,0)==count-1)
+        env.advanceTime(st.cfg.restoreTime)
+        F.tick(m,st)
+        assert(F.support(st,sp.dest) and not tile.parts[1].pit)
+        local slab,unit=tile.parts[1].slab,sp.unit
+        S.dispose(sp)
+        F.clear(m,st)
+        assert(slab:IsNull() and unit:IsNull() and #env.doubleDestroyedParticles==0)
+    end)
+    record(ok and "PASS" or "FAIL","L2_ET_SINGLE",ok and "flight, stomp, fall, down guard, restore, disposal" or tostring(err))
+end
+
+-- Exercise the registered encounter, including transitions which the generic
+-- 12 second boss smoke cannot distinguish by counting particles.
+do
+    local env=installMockDota()
+    local ok,err=pcall(function()
+        local ET=require("winter.bosses.elder_titan")
+        local Run=require("winter.run")
+        local m=require("winter.encounters.manager").new()
+        local team={}
+        local center=Vector(0,0,128)
+        local arena={center=center,foes={},pending={},clear=function() end}
+        for i,p in ipairs({Vector(960,0,128),Vector(0,-960,128),Vector(-960,0,128),Vector(0,960,128)}) do
+            team[i]=env.makeUnit("npc_dota_hero_sven",p,DOTA_TEAM_GOODGUYS,true,i)
+        end
+        m:bind({arena=arena,team=team,run=Run,runState=Run.new()})
+        ET.init()
+        local function start()
+            m:start("boss_elder_titan",4,env.getTime())
+            local st=assert(m.active.etState)
+            assert(st.tiles.et_tile_0_0.parts and m.bosses:getBoss("elder_titan"))
+            return st
+        end
+        local st=start()
+        local tt=require("winter.test_tools").new({team=team,run=Run,runState=m.runState,arena=arena,encounters=m})
+        require("winter.ai_r6_test_tools").init(tt)
+        local function step(n)
+            for i=1,n do
+                env.advanceTime(.05)
+                assert(not st.error,st.error)
+            end
+        end
+        assert(tt:execute(0,"boss.extra.et_spirits",{}))
+        assert(#st.spirits==6 and not ET.castEarthSplitter(m,st,"cross_split"))
+        local first=st.spirits[1].unit
+        step(4)
+        assert(st.stage=="out" and (first:GetAbsOrigin()-st.boss:GetAbsOrigin()):Length2D()>0)
+        step(36)
+        assert(st.stage=="stomp" and #st.sources==7)
+        assert(team[4]:HasModifier("modifier_wc_et_order_body"))
+        assert(team[1]:HasModifier("modifier_wc_et_order_spirit"))
+        local hits=0
+        for _,sp in ipairs(st.spirits) do if next(sp.touched) then hits=hits+1 end end
+        assert(hits>=4)
+        step(30)
+        assert(st.stage=="back" and st.tiles.et_tile_2_0.collapsed)
+        assert(not st.tiles.et_tile_0_1.collapsed and team[1]:HasModifier("modifier_wc_et_sleep"))
+        step(44)
+        assert(first:IsNull() and #st.spirits==0 and not st.boss.wcBusy)
+        assert(st.success>=hits and st.success<=6)
+        require("winter.bosses.titan_modifiers")
+        assert(modifier_wc_et_order_body:GetModifierPhysicalArmorBase()==-100)
+        assert(modifier_wc_et_order_spirit:GetModifierMagicalResistanceBaseReduction()==100)
+        local bonus=setmetatable({GetStackCount=function() return st.success end},{__index=modifier_wc_et_return})
+        assert(bonus:GetModifierPhysicalArmorBonus()==9*st.success)
+        assert(bonus:GetModifierPreAttack_BonusDamage()==80*st.success)
+        assert(not team[4]:HasModifier("modifier_wc_et_order_spirit"))
+        assert(st.boss:FindModifierByName("modifier_wc_et_return"):GetStackCount()==st.success)
+        step(130)
+        for _,t in pairs(st.tiles) do assert(t.state=="solid") end
+        for _,h in pairs(team) do h:RespawnHero() end
+        for _,pattern in ipairs({"cross_split","single_line","radial_fissure"}) do
+            local before=#env.damageEvents
+            assert(tt:execute(0,"boss.extra.et_splitter",{pattern=pattern}))
+            local l=st.split.lines
+            if pattern=="cross_split" then
+                team[1]:SetAbsOrigin(st.boss:GetAbsOrigin()+Vector(500,139,0))
+                team[2]:SetAbsOrigin(st.boss:GetAbsOrigin()+Vector(500,141,0))
+            elseif pattern=="single_line" then
+                assert(l[1].dir.y==-1 and l[1].a.y==ET.CFG.north)
+                team[1]:SetAbsOrigin(Vector(480,0,128))
+            else
+                assert(l[5].delay<l[4].delay)
+                team[1]:SetAbsOrigin(Vector(420,0,128))
+            end
+            step(40)
+            assert(#env.damageEvents==before,"early splitter")
+            step(190)
+            assert(not st.split and not st.boss.wcBusy)
+            local amount,miss=0,0
+            for i=before+1,#env.damageEvents do
+                local e=env.damageEvents[i]
+                if e.victim==team[1] then amount=amount+e.damage end
+                if e.victim==team[2] then miss=miss+e.damage end
+            end
+            assert(amount==ET.CFG.splitterDamage,pattern.." amount="..amount)
+            if pattern=="cross_split" then assert(miss==0) end
+            for _,t in pairs(st.tiles) do assert(not t.collapsed) end
+        end
+        m:abort("restart")
+        for _,when in ipairs({1,42,72}) do
+            for _,h in pairs(team) do h:RespawnHero() end
+            st=start()
+            assert(ET.castAstralSpirits(m,st))
+            local u=st.spirits[1].unit
+            step(when)
+            m:abort("interrupt")
+            assert(st.closed and u:IsNull() and not next(m.world.unavailableZones))
+            for _,h in pairs(team) do assert(not h:HasModifier("modifier_wc_et_order_spirit")) end
+        end
+        st=start()
+        assert(ET.castEarthSplitter(m,st,"radial_fissure"))
+        step(24)
+        m:abort("interrupt_split")
+        assert(not ET.castAstralSpirits(m,st))
+        for _,h in pairs(team) do h:RespawnHero() end
+        st=start()
+        assert(ET.castAstralSpirits(m,st))
+        step(10)
+        st.boss:ForceKill(false)
+        m:update(env.getTime())
+        assert(st.closed)
+        m:abort("death")
+        env.assertTitanCleanup()
+        assert(#env.doubleDestroyedParticles==0)
+    end)
+    record(ok and "PASS" or "FAIL","L2_ET_FULL",ok and "six projections, auras, returns, three split patterns, abort" or tostring(err))
+end
 -- SMOKE 6: Duels Team Hostility & Mirror Copies Source 2 uint64 GetBehavior()
 -- ============================================================================
 do

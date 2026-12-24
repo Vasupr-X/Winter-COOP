@@ -543,6 +543,15 @@ function M.init(tt)
   end,
  })
 
+ reg(tt, {
+  id="boss.extra.et_spirits",label="Elder Titan: духи и совместный топот",category="bosses",
+  handler=function()
+   local st=tt.encounters and tt.encounters.active and tt.encounters.active.etState
+   if not st then return false,"Сначала запустите boss_elder_titan" end
+   if not ExtraBosses.elder_titan.castAstralSpirits(tt.encounters,st) then return false,"Титан занят или нет целей" end
+   return true,"Духи направлены к игрокам"
+  end,
+ })
  -- Quick Boss Ability Triggers for the 5 new R6 bosses
  reg(tt, {
   id = "boss.extra.et_splitter",
@@ -552,7 +561,9 @@ function M.init(tt)
   handler = function(ctx)
    local st = tt.encounters and tt.encounters.active and tt.encounters.active.etState
    if not st then return false, "Сначала запустите boss_elder_titan" end
-   ExtraBosses.elder_titan.castEarthSplitter(tt.encounters, st, ctx.params.pattern, ctx.hero and ctx.hero:GetAbsOrigin())
+   if not ExtraBosses.elder_titan.castEarthSplitter(tt.encounters,st,ctx.params.pattern) then
+    return false,"Титан занят или узор неизвестен"
+   end
    return true, "Elder Titan кастует Earth Splitter (" .. tostring(ctx.params.pattern) .. ")"
   end,
  })
