@@ -34,7 +34,13 @@ end
 local function pen(m,v,from)
  local h=m.h local a=h:FindAbilityByName("chen_penitence")
  local p=v:GetAbsOrigin()
- local fx=X.particle("pen7",from) local last=X.now()
+ -- R7 §17.3.14: Explicit visible Penitence projectile particle + cast/impact sounds!
+ local fx=ParticleManager:CreateParticle("particles/units/heroes/hero_chen/chen_penitence_proj.vpcf",PATTACH_WORLDORIGIN,nil)
+ ParticleManager:SetParticleControl(fx,0,from+Vector(0,0,85))
+ ParticleManager:SetParticleControl(fx,1,p+Vector(0,0,85))
+ ParticleManager:SetParticleControl(fx,2,Vector(R.val(a,"speed",1200),0,0))
+ h:EmitSound("Hero_Chen.PenitenceCast")
+ local last=X.now()
  X.timer(h,0,function()
   if X.live(v) then p=v:GetAbsOrigin() end
   local now=X.now() local d=p-from local step=(now-last)*R.val(a,"speed",1200) last=now
@@ -42,6 +48,7 @@ local function pen(m,v,from)
    from=from+d:Normalized()*step
    ParticleManager:SetParticleControl(fx,0,from+Vector(0,0,85)) return .02
   end
+  EmitSoundOnLocationWithCaster(p,"Hero_Chen.PenitenceImpact",h)
   X.pop("penhit",p,C.area)
   local n=C.power*a:GetLevel()
   for _,u in ipairs(X.all(h,p,C.area,true)) do
@@ -129,11 +136,12 @@ function M.tick(m,e,h,on)
    elseif on[2]==0 then u:RemoveModifierByName("modifier_wc_vet") end
    local d=(u:GetAbsOrigin()-p):Length2D()
    if d<=C.aura then n=n+C.creep end
-   -- 05_ALLIES.md 4-state Discipline FSM strictly within 1200 radius of Chen's current position
+   -- 05_ALLIES.md + R7 §17.3.14: 4-state Discipline FSM strictly within 1200 radius with widened loose formation!
    local leash=1200
    local totalFlock=math.max(1,count(m))
    local angle=(i-1)/totalFlock*math.pi*2
-   local formPos=p+Vector(math.cos(angle),math.sin(angle),0)*240
+   local ringRadius=(i%2==0) and 480 or 370 -- R7 widened staggered spacing (prevents tight clumping)
+   local formPos=p+Vector(math.cos(angle),math.sin(angle),0)*ringRadius
    if u:IsStunned() or u:IsHexed() or u:IsRooted() then
     u.wcChenState="SUSPENDED"
    elseif d>leash then
