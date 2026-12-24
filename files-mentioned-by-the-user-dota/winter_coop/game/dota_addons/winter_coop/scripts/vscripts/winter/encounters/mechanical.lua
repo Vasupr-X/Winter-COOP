@@ -4,6 +4,7 @@
 local C=require("winter.encounters.mechanical_cfg")
 local Mods=require("winter.encounters.mechanical_modifiers")
 local Registry=require("winter.encounters.registry")
+local Spatial=require("winter.spatial")
 
 local Mechanical={
  runtime={
@@ -162,6 +163,7 @@ function Mechanical.stepLinearProjectile(proj,dt,canStepFn)
   proj.moving=false
   return false
  end
+ proj.prevPos={x=proj.pos.x or 0,y=proj.pos.y or 0,z=proj.pos.z or 0}
  proj.pos=nextPos
  proj.traveled=(proj.traveled or 0)+step
  return proj.moving
@@ -211,17 +213,16 @@ function Mechanical.resolveCogInteraction(cogState,target,cfg)
 end
 
 -- Straight-line Rocket collision check against opposing heroes (no homing).
+-- R7 + CIA Technical Research: swept segment-circle hit detection prevents fast rockets from tunneling between ticks
+-- and deterministically picks the FIRST hero along prevPos -> pos.
 function Mechanical.checkRocketHit(proj,heroes,hitRadius)
  local r=hitRadius or C.rocket.hitRadius or 115
- for _,h in ipairs(heroes or {}) do
-  if isAlive(h) then
-   local invul=h.IsInvulnerable and h:IsInvulnerable() or false
-   if not invul and dist2D(proj.pos,getPos(h))<=r then
-    return h
-   end
-  end
- end
- return nil
+ local startPos=proj.prevPos or proj.pos
+ local hitHero=Spatial.firstSweptHit(startPos,proj.pos,heroes,r,function(h)
+  if not isAlive(h) then return false end
+  return not (h.IsInvulnerable and h:IsInvulnerable())
+ end,getPos)
+ return hitHero
 end
 
 -- =========================================================================

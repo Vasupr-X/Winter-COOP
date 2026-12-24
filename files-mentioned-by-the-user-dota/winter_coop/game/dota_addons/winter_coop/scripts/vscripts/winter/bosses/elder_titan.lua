@@ -2,6 +2,7 @@
 -- Collapsible arena tiles (chasms costing 1 heart), 6 Astral Spirits + Echo Stomp,
 -- and 3 Earth Splitter patterns (single_line, cross_split, radial_fissure).
 local Registry = require("winter.encounters.registry")
+local Spatial = require("winter.spatial")
 local Trace = require("winter.trace")
 
 local ET = {}
@@ -61,7 +62,11 @@ function ET.buildTileGrid(center)
     gy = gy,
     center = tileWorldCenter(center, gx, gy),
     halfSize = ET.CFG.tileSize * 0.5,
+    state = "solid", -- solid | warning | collapsed | restoring
     collapsed = false,
+    prop = nil,
+    blocker = nil,
+    fx = nil,
    }
   end
  end
@@ -80,6 +85,19 @@ function ET.collapseTile(mgr, st, tileId)
  -- Never collapse center tile (0,0) so at least one safe refuge exists
  if tile.gx == 0 and tile.gy == 0 then return false end
  tile.collapsed = true
+ tile.state = "collapsed"
+ -- Spawn visible dark chasm marker + nav obstruction so players see the hole and NPCs avoid walking straight into it
+ if SpawnEntityFromTableSynchronous and Vector then
+  local origin = Vector(tile.center.x, tile.center.y, tile.center.z or 0)
+  tile.blocker = SpawnEntityFromTableSynchronous("point_simple_obstruction", { origin = origin, block_fow = 0 })
+  if tile.blocker and mgr then mgr:trackEntity(tile.blocker, "et_chasm_blocker") end
+ end
+ if ParticleManager and Vector then
+  local fx = ParticleManager:CreateParticle(ET.ASSETS.chasmFx, PATTACH_WORLDORIGIN, nil)
+  ParticleManager:SetParticleControl(fx, 0, Vector(tile.center.x, tile.center.y, (tile.center.z or 0) + 12))
+  tile.fx = fx
+  if mgr then mgr:trackParticle(fx) end
+ end
  if mgr and mgr.world then
   mgr.world:setUnavailableZone(tileId, { pos = tile.center, radius = tile.halfSize, kind = "chasm" })
  end
@@ -98,27 +116,43 @@ function ET.collapseTile(mgr, st, tileId)
  return true
 end
 
+function ET.restoreTile(mgr, st, tileId)
+ local tile = st.tiles and st.tiles[tileId]
+ if not tile or not tile.collapsed then return false end
+ tile.collapsed = false
+ tile.state = "solid"
+ if tile.blocker and not tile.blocker:IsNull() and UTIL_Remove then
+  pcall(UTIL_Remove, tile.blocker)
+ end
+ tile.blocker = nil
+ if tile.fx and ParticleManager then
+  ParticleManager:DestroyParticle(tile.fx, false)
+  ParticleManager:ReleaseParticleIndex(tile.fx)
+ end
+ tile.fx = nil
+ if mgr and mgr.world then mgr.world:setUnavailableZone(tileId, nil) end
+ if mgr and mgr.objects then mgr.objects:removeHazard(tileId, "tile_restored") end
+ return true
+end
+
 function ET.checkChasmFalls(mgr, st)
  if not st or not st.tiles then return 0 end
  local falls = 0
  for id, h in pairs((mgr and mgr.team) or {}) do
   if isAlive(h) then
    local p = h:GetAbsOrigin()
-   for _, tile in pairs(st.tiles) do
-    if tile.collapsed and ET.isInsideTile(p, tile) then
-     falls = falls + 1
-     -- Falling into a chasm kills the hero (consumes 1 heart via standard Run.down!)
-     if st.boss and isAlive(st.boss) then
-      h:Kill(nil, st.boss)
-     else
-      h:ForceKill(false)
-     end
-     -- Relocate respawn anchor onto center safe tile
-     local safePos = tileWorldCenter(st.center, 0, 0)
-     h.deathPlace = Vector and Vector(safePos.x, safePos.y, safePos.z) or safePos
-     Trace.log("boss", 1, "ET_CHASM_FALL", "player=" .. tostring(id), "tile=" .. tile.id)
-     break
+   local supported, tile = Spatial.hasFloorSupport(p, st.tiles, 56, st.center and st.center.z)
+   if not supported and tile then
+    falls = falls + 1
+    -- Falling into a chasm kills the hero ONCE (consumes 1 heart via standard Run.down!)
+    local safePos = tileWorldCenter(st.center, 0, 0)
+    h.deathPlace = Vector and Vector(safePos.x, safePos.y, safePos.z) or safePos
+    if st.boss and isAlive(st.boss) then
+     h:Kill(nil, st.boss)
+    else
+     h:ForceKill(false)
     end
+    Trace.log("boss", 1, "ET_CHASM_FALL", "player=" .. tostring(id), "tile=" .. tile.id)
    end
   end
  end
@@ -241,13 +275,21 @@ function ET.castEarthSplitter(mgr, st, pattern, targetPos)
  st.boss:SetContextThink(DoUniqueString("et_split"), function()
   if not active or not isAlive(st.boss) then return nil end
   if st.boss.EmitSound then st.boss:EmitSound(ET.ASSETS.soundDestroy) end
-  -- Collapse one outer tile along the first fissure line
-  local dir = Vector(math.cos(angles[1]), math.sin(angles[1]), 0)
-  local hitTilePos = origin + dir * (ET.CFG.tileSize * 1.4)
-  for id, tile in pairs(st.tiles or {}) do
-   if not tile.collapsed and ET.isInsideTile(hitTilePos, tile) then
-    ET.collapseTile(mgr, st, id)
-    break
+  -- Collapse outer tiles intersected along EVERY splitter fissure line (CIA research §4.3 fix)
+  local collapsedThisCast = 0
+  for _, ang in ipairs(angles) do
+   local dir = Vector(math.cos(ang), math.sin(ang), 0)
+   for distStep = ET.CFG.tileSize, ET.CFG.tileSize * 2.2, ET.CFG.tileSize * 0.6 do
+    local samplePos = origin + dir * distStep
+    for id, tile in pairs(st.tiles or {}) do
+     if not tile.collapsed and ET.isInsideTile(samplePos, tile) then
+      if ET.collapseTile(mgr, st, id) then
+       collapsedThisCast = collapsedThisCast + 1
+       break
+      end
+     end
+    end
+    if collapsedThisCast >= math.min(4, #angles) then break end
    end
   end
   for _, h in pairs(mgr.team or {}) do
@@ -342,6 +384,11 @@ function ET.init()
    elseif patId == "splitter_radial" then ET.castEarthSplitter(mgr, st, "radial_fissure", hint and hint.pos) end
   end,
   onCleanup = function(mgr, encState)
+   if encState.etState and encState.etState.tiles then
+    for id in pairs(encState.etState.tiles) do
+     ET.restoreTile(mgr, encState.etState, id)
+    end
+   end
    encState.etState = nil
   end,
  })
