@@ -84,7 +84,7 @@ function HordeAI.inferRole(u)
   return "caster"
  elseif k == "troll_healer" or k == "support" or k == "enchanter" then
   return "support"
- elseif k == "vhoul" or k == "ghost" or k == "archer" or k == "harpy" or k == "troll_archer" or k == "winged_ranged" then
+ elseif k == "vhoul" or k == "archer" or k == "harpy" or k == "troll_archer" or k == "winged_ranged" then
   return "ranged"
  end
  return "melee"

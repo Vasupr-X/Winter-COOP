@@ -58,7 +58,16 @@ function Duels.generateSchedule(playerIds)
  return {}
 end
 
+-- Change only the entity team, never the player slot or lobby assignment.
+local function restoreSides()
+ for h,side in pairs(Duels.state.originalSides or {}) do
+  if not h:IsNull() then h:SetTeam(side) end
+ end
+ Duels.state.originalSides = {}
+end
+
 function Duels.start(team, now, center)
+ restoreSides()
  now = now or (GameRules and GameRules:GetGameTime() or 0)
  local ids = {}
  for id, h in pairs(team or {}) do
@@ -96,6 +105,7 @@ local function refreshHeroForDuel(h, pos)
 end
 
 function Duels._setupRound(team, roundIdx, now)
+ restoreSides()
  local pairsList = Duels.state.rounds[roundIdx]
  if not pairsList then
   Duels.state.active = false
@@ -116,8 +126,13 @@ function Duels._setupRound(team, roundIdx, now)
   local hB = team and team[pB]
   refreshHeroForDuel(hA, { x = ar.x - Duels.CFG.spawnOffset, y = ar.y, z = ar.z })
   refreshHeroForDuel(hB, { x = ar.x + Duels.CFG.spawnOffset, y = ar.y, z = ar.z })
+  if hA and hB and not hA:IsNull() and not hB:IsNull() and hA:GetTeamNumber()==hB:GetTeamNumber() then
+   local side = hB:GetTeamNumber()
+   Duels.state.originalSides[hB] = side
+   hB:SetTeam(side==DOTA_TEAM_GOODGUYS and DOTA_TEAM_BADGUYS or DOTA_TEAM_GOODGUYS)
+  end
   Duels.state.activePairs[#Duels.state.activePairs + 1] = {
-   a = pA, b = pB, winner = nil, finished = false,
+   a = pA, b = pB, heroA = hA, heroB = hB, winner = nil, finished = false,
   }
  end
  Trace.log("mirror", 1, "DUEL_ROUND", "round=" .. roundIdx, "pairs=" .. #pairsList)
@@ -154,6 +169,10 @@ function Duels.tick(team, now)
   if not pair.finished then
    local hA = team and team[pair.a]
    local hB = team and team[pair.b]
+   if pair.b ~= "sparring_bot" and (pair.heroA ~= hA or pair.heroB ~= hB) then
+    Duels.stop()
+    return false
+   end
    local aliveA = hA and (not hA.IsNull or not hA:IsNull()) and (not hA.IsAlive or hA:IsAlive())
    local aliveB = hB and (not hB.IsNull or not hB:IsNull()) and (not hB.IsAlive or hB:IsAlive())
    if pair.b == "sparring_bot" then
@@ -175,6 +194,7 @@ function Duels.tick(team, now)
   if Duels.state.round < #Duels.state.rounds then
    Duels._setupRound(team, Duels.state.round + 1, now)
   else
+   restoreSides()
    Duels.state.active = false
    Trace.log("mirror", 1, "DUELS_COMPLETE", "rounds=" .. #Duels.state.rounds)
    return true
@@ -184,6 +204,7 @@ function Duels.tick(team, now)
 end
 
 function Duels.stop()
+ restoreSides()
  Duels.state.active = false
  Duels.state.activePairs = {}
 end

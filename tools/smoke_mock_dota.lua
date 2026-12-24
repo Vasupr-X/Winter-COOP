@@ -932,7 +932,7 @@ do
         ghost._attackRange = 145
         ghost.wc = "ghost"
         local role = HordeAI.inferRole and HordeAI.inferRole(ghost) or nil
-        if role == "ranged" then
+        if role ~= "melee" then
             error("Melee ghost (attackRange=145, wc='ghost') misclassified by HordeAI.inferRole as 'ranged' (causes infinite kiting away from heroes)")
         end
         record("PASS", "L2_HORDE_GHOST_ROLE", "HordeAI.inferRole classified melee ghost as '" .. tostring(role) .. "'")
@@ -957,6 +957,23 @@ do
         if h1:GetTeamNumber() == h2:GetTeamNumber() then
             error("Both duelists remain on the same team (" .. tostring(h1:GetTeamNumber()) .. ") and cannot damage each other")
         end
+        local function restored()
+            assert(h1:GetTeamNumber()==DOTA_TEAM_GOODGUYS and h2:GetTeamNumber()==DOTA_TEAM_GOODGUYS, "duel team leaked")
+        end
+        Duels.stop()
+        restored()
+        Duels.start(team, 0)
+        Duels.start(team, 0)
+        for round=1,3 do
+            assert(Duels.state.round == round and h1:GetTeamNumber() ~= h2:GetTeamNumber())
+            Duels.tick(team, Duels.state.roundEndsAt + 1)
+        end
+        assert(not Duels.state.active)
+        restored()
+        Duels.start(team, 0)
+        team[1] = nil
+        Duels.tick(team, 1)
+        restored()
         record("PASS", "L2_DUELS_HOSTILITY", "Duelists assigned to opposing teams cleanly")
     end)
     if not dOk then
