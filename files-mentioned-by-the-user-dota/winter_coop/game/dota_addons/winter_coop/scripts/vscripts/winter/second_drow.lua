@@ -89,19 +89,17 @@ function D.stack(m,u)
  local offsets={}
  local pos=u:GetAbsOrigin()
  local full=stacks>=C.stacks
+ -- R7 §17.3.9: Keep all 3 progressive snow spheres cleanly stacked vertically (bottom -> mid -> head)
+ -- so lower spheres never vanish on stack 3 and silhouette stays readable!
+ local base=X.prop("snow",pos+Vector(0,0,18),0.50)
+ if X.valid(base) then parts[#parts+1]=base offsets[#offsets+1]=18 end
+ if stacks>=2 then
+  local mid=X.prop("snow",pos+Vector(0,0,58),0.38)
+  if X.valid(mid) then parts[#parts+1]=mid offsets[#offsets+1]=58 end
+ end
  if full then
-  -- Stack 3: full snowman encasing target + Frostbite freeze (~3s)
-  local sm=X.prop("snowman",pos,C.snowmanScale or .95)
-  if X.valid(sm) then parts[#parts+1]=sm offsets[#offsets+1]=0 end
- else
-  -- Stack 1: bottom snow sphere at feet
-  local base=X.prop("snow",pos+Vector(0,0,C.snowBaseZ or 16),C.snowBaseScale or .48)
-  if X.valid(base) then parts[#parts+1]=base offsets[#offsets+1]=(C.snowBaseZ or 16) end
-  if stacks>=2 then
-   -- Stack 2: middle snow sphere stacked above bottom sphere
-   local mid=X.prop("snow",pos+Vector(0,0,C.snowMidZ or 58),C.snowMidScale or .36)
-   if X.valid(mid) then parts[#parts+1]=mid offsets[#offsets+1]=(C.snowMidZ or 58) end
-  end
+  local head=X.prop("snow",pos+Vector(0,0,90),0.27)
+  if X.valid(head) then parts[#parts+1]=head offsets[#offsets+1]=90 end
  end
  u.wcSnowParts=parts
  local token=(u.wcSnowToken or 0)+1
@@ -150,41 +148,46 @@ function wc_heavy:OnToggle()
   m:SendBuffRefreshToClients()
  end
 end
+-- R7 §17.3.9: Backwards Sliding Multishot replaces cancelled Heavy Multishot (Gift 3).
+-- Drow slides opposite cursor aim (~2.5s, MS + 150 [П]) leaving an icy trail while firing native Multishot.
+-- Ordinary & sliding Multishot NEVER trigger or consume 500% Marksmanship marks!
+function D.startSlideMultishot(m,a)
+ if not m or m.on[3]~=1 or not X.live(m.h) then return end
+ local h=m.h
+ local dur=2.5 -- [П]
+ local started=X.now()
+ local aimPos=a and a.GetCursorPosition and a:GetCursorPosition() or (h:GetAbsOrigin()+h:GetForwardVector()*500)
+ local dir=aimPos-h:GetAbsOrigin() dir.z=0
+ dir=dir:Length2D()>1 and dir:Normalized() or h:GetForwardVector()
+ local slideDir=-dir
+ local fxTrail=X.particle("frosthit",h:GetAbsOrigin())
+ local lastT=started
+ X.timer(h,0.03,function()
+  local t=X.now()
+  if not X.live(h) or (t-started)>=dur or h:IsStunned() or h:IsRooted() then return end
+  local dt=math.min(0.08,t-lastT) lastT=t
+  local speed=(h.GetIdealSpeed and h:GetIdealSpeed() or 320)+150 -- [П] currentMS + 150
+  local cur=h:GetAbsOrigin()
+  local nextP=X.safe(h,cur,cur+slideDir*(speed*dt))
+  h:SetAbsOrigin(nextP)
+  ParticleManager:SetParticleControl(fxTrail,0,nextP+Vector(0,0,20))
+  return 0.03
+ end,function()
+  X.cut(fxTrail)
+  if X.live(h) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
+ end)
+ X.log("SLIDE_MULTISHOT",h,nil,dur)
+end
+
 function D.launch(m,e)
+ -- R7 §17.3.9: Direct auto-attacks only; Multishot NEVER triggers or consumes 500% Marksmanship marks.
  local h,u=m.h,e.target
  if not X.live(u) or not u.winterFoe then return end
  if not e.record then m.fallback=(m.fallback or 0)-1 e.record=m.fallback end
  m.shots=m.shots or {}
  if m.shots[e.record] then return end
- local ice=m.arrow
- local s={ice=ice,epoch=X.epoch}
- local record=e.record
- m.shots[e.record]=s
- X.timer(h,6,function() end,function() if m.shots then m.shots[record]=nil end end)
- if not m.power or (m.shotAt and X.now()-m.shotAt<.075) then return end
- local a=h:FindAbilityByName("wc_heavy")
- local o=h:FindAbilityByName("drow_ranger_multishot")
- if not a or not o or o:GetLevel()<1 then return end
- m.shotAt=X.now()
- local dir=u:GetAbsOrigin()-h:GetAbsOrigin() dir.z=0 dir=dir:Normalized()
- local width=o:GetSpecialValueFor("arrow_width")
- local speed=o:GetSpecialValueFor("arrow_speed")
- local range=C.range
- h:FadeGesture(ACT_DOTA_CHANNEL_ABILITY_3)
- local bonus=m.on[4]==1 and D.bonus(m,u) or 0
- s.crit=bonus
- local base=h:GetAverageTrueAttackDamage(u)*(1+bonus/100)
- s.primary=u s.seen={} s.m=m s.base=base
- s.extra=base*o:GetSpecialValueFor("wave_count")*o:GetSpecialValueFor("arrow_damage_pct")/100
- a.shots=a.shots or {} a.shots[e.record]=s
- local id=ProjectileManager:CreateLinearProjectile({Ability=a,Source=h,EffectName=X.fx.heavy,
-  vSpawnOrigin=h:GetAbsOrigin()+Vector(0,0,85),fDistance=range,fStartRadius=width,fEndRadius=width,
-  vVelocity=dir*speed,bDeleteOnHit=false,bHasFrontalCone=false,iUnitTargetTeam=DOTA_UNIT_TARGET_TEAM_ENEMY,
-  iUnitTargetType=DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,iUnitTargetFlags=DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,
-  ExtraData={record=e.record}})
- h:EmitSound("Hero_DrowRanger.Multishot.Attack")
- X.log("PIERCE",h,u,id,e.record,base,s.extra,bonus)
- X.timer(h,range/speed+.35,function() end,function() if X.valid(a) then a.shots[record]=nil end end)
+ m.shots[e.record]={ice=m.arrow,epoch=X.epoch}
+ X.timer(h,6,function() end,function() if m.shots then m.shots[e.record]=nil end end)
 end
 function wc_heavy:OnProjectileHit_ExtraData(u,p,k)
  local s=self.shots and self.shots[tonumber(k.record)]
@@ -247,8 +250,19 @@ function D.wall(m,a)
    X.log("WALL_CLEAR",h,nil,#blocks)
    X.timer(h,.12,function() probe("WALL_REOPEN") end)
   end)
-  for i=1,C.segments do
-   local q=GetGroundPosition(center+side*((i-(C.segments+1)/2)*C.spacing),h)
+  -- R7 §17.3.9: Build Gust Ice Wall in «П» (U-shape): front crossbar + left/right wings turning back toward Drow!
+  local pts={}
+  local segs=math.max(5,C.segments)
+  local halfW=(segs-1)/2*C.spacing
+  for i=1,segs do
+   pts[#pts+1]=center+side*((i-(segs+1)/2)*C.spacing)
+  end
+  for w=1,3 do
+   pts[#pts+1]=center-side*halfW-dir*(w*C.spacing)
+   pts[#pts+1]=center+side*halfW-dir*(w*C.spacing)
+  end
+  for _,rawPos in ipairs(pts) do
+   local q=GetGroundPosition(rawPos,h)
    if GridNav:IsTraversable(q) and not GridNav:IsBlocked(q) then
     table.insert(cells,q)
     local model=CreateUnitByName("npc_wc_gust_ice",q,false,nil,nil,DOTA_TEAM_NEUTRALS)
@@ -261,7 +275,6 @@ function D.wall(m,a)
     end
     table.insert(fx,X.particle("shardBase",q,64))
     table.insert(fx,X.particle("shardCrystal",q,64))
-    
     local b=SpawnEntityFromTableSynchronous("point_simple_obstruction",{origin=q,block_fow=0,enabled=1,BlockNav=1})
     if b then
      table.insert(blocks,b)

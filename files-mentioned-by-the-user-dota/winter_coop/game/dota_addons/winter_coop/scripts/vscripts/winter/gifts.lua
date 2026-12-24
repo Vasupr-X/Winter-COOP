@@ -155,13 +155,20 @@ function M:OnAttackLanded(e)
   if shot and shot.ice and not shot.landed then shot.landed=true Y.drow.stack(self,u) end
  elseif self.kind=="lycan" then Y.lycan.activate(self,false) end
 end
-function M:word(u,a,seen)
+-- R7 §17.3.11: Pure-Lua diminishing multiplier for Silencer Last Word chain (100/50/25...% capped at 200% total).
+function G.lastWordChainScale(hitIndex)
+ local k=math.max(1,math.floor(tonumber(hitIndex) or 1))
+ if k>5 then return 0 end
+ return 0.5^(k-1)
+end
+
+function M:word(u,a,seen,chainId,hitCounts)
  if not enemy(u) or seen[u] then return end
  seen[u]=true
  local curse=u:FindModifierByName("modifier_silencer_curse_of_the_silent")
  if curse then curse:SetDuration(curse:GetRemainingTime()+2,true) end
  if self.words[u] then R.X.cut(self.words[u].fx) end
- self.words[u]={at=now()+2,seen=seen,a=a,fx=R.X.particle("wordfx",nil,nil,u)}
+ self.words[u]={at=now()+2,seen=seen,a=a,chainId=chainId or DoUniqueString("lw_chain"),hitCounts=hitCounts or {},fx=R.X.particle("wordfx",nil,nil,u)}
  u:AddNewModifier(self.h,a,"modifier_silence",{duration=2})
 end
 function M:OnAbilityExecuted(e)
@@ -187,8 +194,12 @@ function M:OnAbilityExecuted(e)
  end
  local p=h:GetAbsOrigin()
  if k=="bounty_hunter_wind_walk" then self.pockets={}
+ elseif k=="lycan_howl" and self:has("lycan",1) then
+  Y.lycan.onHowl(self,a)
  elseif (k=="drow_ranger_wave_of_silence" or k=="drow_ranger_gust") and self:has(D,2) then
   Y.drow.wall(self,a)
+ elseif k=="drow_ranger_multishot" and self:has(D,3) then
+  Y.drow.startSlideMultishot(self,a)
  elseif k=="silencer_curse_of_the_silent" or k=="silencer_arcane_curse" then
   local q=a:GetCursorPosition()
   if self:has(S,1) then for _,v in ipairs(near(h,q,425,true)) do self.buff[v]=now()+6 end end
@@ -200,6 +211,7 @@ function M:OnAbilityExecuted(e)
  elseif k=="silencer_last_word" and enemy(u) then self:word(u,a,{})
  elseif k=="silencer_global_silence" then
   self.global=now()+3+a:GetLevel()
+  self.globalMoveDist=0 self.globalExtUsed=0 self.globalLastPos=h:GetAbsOrigin()
   R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) v:AddNewModifier(h,a,"modifier_winter_mute",{duration=3+a:GetLevel()}) end)
  end
 end
@@ -240,14 +252,39 @@ function M:OnIntervalThink()
   for v,untilTime in pairs(self.buff) do
    if live(v) and t<untilTime then self:record(1,v) v:Heal(9,nil) else self.buff[v]=nil end
   end
+  -- R7 §17.3.11: Silent Army gentle movement extension (+0.25s per 300u, capped at +1.5s, ignores teleports/forced motion)
+  if self:has(S,4) and self.global and t<self.global and live(h) and not h:IsCurrentlyHorizontalMotionControlled() then
+   local curPos=h:GetAbsOrigin()
+   if self.globalLastPos then
+    local step=(curPos-self.globalLastPos):Length2D()
+    if step>5 and step<350 then
+     self.globalMoveDist=(self.globalMoveDist or 0)+step
+     while self.globalMoveDist>=300 and (self.globalExtUsed or 0)<1.5 do
+      self.globalMoveDist=self.globalMoveDist-300
+      self.globalExtUsed=(self.globalExtUsed or 0)+0.25
+      self.global=self.global+0.25
+      R.foes(h,curPos,FIND_UNITS_EVERYWHERE,function(v)
+       local mm=v:FindModifierByName("modifier_winter_mute")
+       if mm then mm:SetDuration(mm:GetRemainingTime()+0.25,true) end
+      end)
+     end
+    end
+   end
+   self.globalLastPos=curPos
+  end
   for u,w in pairs(self.words) do
    if not enemy(u) then R.X.cut(w.fx) self.words[u]=nil
    elseif t>=w.at then
     R.X.cut(w.fx) R.X.pop("wordhit",nil,nil,u) u:EmitSound("Hero_Silencer.LastWord.Damage")
     self.words[u]=nil
     for _,v in ipairs(near(h,u:GetAbsOrigin(),390)) do
-     if self:has(S,3) then if enemy(v) and not w.seen[v] then self:record(3) end if not self.words[v] then self:word(v,w.a,w.seen) end end
-     hit(h,v,45*w.a:GetLevel(),w.a)
+     if self:has(S,3) then
+      if enemy(v) and not w.seen[v] then self:record(3) end
+      if not self.words[v] then self:word(v,w.a,w.seen,w.chainId,w.hitCounts) end
+     end
+     w.hitCounts[v]=(w.hitCounts[v] or 0)+1
+     local mult=G.lastWordChainScale(w.hitCounts[v])
+     if mult>0 then hit(h,v,45*w.a:GetLevel()*mult,w.a) end
     end
    end
   end

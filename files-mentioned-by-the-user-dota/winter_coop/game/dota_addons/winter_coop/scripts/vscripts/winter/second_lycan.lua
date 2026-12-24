@@ -11,8 +11,11 @@ L.own=own
 function L.wolf(m)
  local h=m.h
  if not m:has("lycan",2) or not X.live(h) then return end
- if own(h,m.sacrifice) then return m.sacrifice end
- for _,u in ipairs(FindUnitsInRadius(h:GetTeamNumber(),h:GetAbsOrigin(),nil,FIND_UNITS_EVERYWHERE,DOTA_UNIT_TARGET_TEAM_FRIENDLY,DOTA_UNIT_TARGET_BASIC,0,FIND_CLOSEST,false)) do
+ -- R7 §17.3.4: Sacrifice uses a nearby normal active wolf (~600 radius [П]), never ghost wolves!
+ local sacRadius=600
+ if own(h,m.sacrifice) and (m.sacrifice:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()<=sacRadius then return m.sacrifice end
+ m.sacrifice=nil
+ for _,u in ipairs(FindUnitsInRadius(h:GetTeamNumber(),h:GetAbsOrigin(),nil,sacRadius,DOTA_UNIT_TARGET_TEAM_FRIENDLY,DOTA_UNIT_TARGET_BASIC,0,FIND_CLOSEST,false)) do
   if own(h,u) then m.sacrifice=u return u end
  end
 end
@@ -77,15 +80,12 @@ local function pounceValidTarget(unit,target)
  return target.winterFoe or target:IsHero() or target:IsCreep()
 end
 
+-- R7 §17.3.4: Pounce bonus damage equals regular Feral Impulse bonus damage for the leaper (NOT doubling total damage!).
 function L.computePounceDamage(ownerHero,leaper,target)
- local pc=C.pounce
- local isWolf=(leaper~=ownerHero)
- local atk=leaper.GetAverageTrueAttackDamage and leaper:GetAverageTrueAttackDamage(target) or 60
- local str=(ownerHero and ownerHero.GetStrength) and ownerHero:GetStrength() or 0
- if isWolf then
-  return math.max(1,math.floor(atk*pc.wolfDamageRatio+str*pc.bonusStrMult*pc.wolfStrRatio+0.5))
- end
- return math.max(1,math.floor(atk*pc.bonusAttackPct+str*pc.bonusStrMult+0.5))
+ local baseAtk=leaper.GetAverageTrueAttackDamage and leaper:GetAverageTrueAttackDamage(target) or 60
+ local fi=ownerHero and ownerHero.FindAbilityByName and ownerHero:FindAbilityByName("lycan_feral_impulse")
+ local fiPct=(fi and fi:GetLevel()>0) and (fi:GetSpecialValueFor("bonus_damage") or 24) or 24
+ return math.max(1,math.floor(baseAtk*(fiPct/100)+0.5))
 end
 
 function L.canPounce(leaper,target,ownerHero,nowTime,opts)
@@ -352,9 +352,22 @@ function R:IsPurgable() return false end
 function R:GetTexture() return "troll_warlord_battle_trance" end
 function R:GetEffectName() return X.fx.rage end
 function R:GetEffectAttachType() return PATTACH_ABSORIGIN_FOLLOW end
-function R:DeclareFunctions() return {MODIFIER_PROPERTY_MIN_HEALTH,MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE,MODIFIER_EVENT_ON_ATTACK_LANDED} end
+-- R7 §17.3.4: Frenzy moved from Shapeshift to Howl (applies to Lycan + active wolves for Howl duration).
+function L.onHowl(m,a)
+ if not m or m.on[1]~=1 or not X.live(m.h) then return end
+ local h=m.h
+ local dur=math.max(4,a and a:GetSpecialValueFor("howl_duration") or 6)
+ h:AddNewModifier(h,a,"modifier_wc_rage",{duration=dur,origin=1})
+ for _,w in ipairs(L.wolves(h,2000)) do
+  w:AddNewModifier(h,a,"modifier_wc_rage",{duration=dur,origin=0})
+ end
+ X.log("HOWL_FRENZY",h,nil,dur)
+end
+
+function R:DeclareFunctions() return {MODIFIER_PROPERTY_MIN_HEALTH,MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE,MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT,MODIFIER_EVENT_ON_ATTACK_LANDED} end
 function R:GetMinHealth() if self.origin then return 1 end end
 function R:GetModifierPreAttack_BonusDamage() return C.damage end
+function R:GetModifierAttackSpeedBonus_Constant() return 80 end
 function R:CheckState() return {[MODIFIER_STATE_SILENCED]=true,[MODIFIER_STATE_MUTED]=true,[MODIFIER_STATE_TAUNTED]=true} end
 function R:OnCreated(k)
  if not IsServer() then return end

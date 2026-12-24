@@ -145,14 +145,36 @@ function P.tick(m)
  m.nextGas=t+C.tick
  local a=h:FindAbilityByName("pudge_rot")
  m.gas=m.gas or {}
- if a and h:IsAlive() and m.on[2]==1 and a:GetToggleState() then
+ -- R7 §17.3.3: Rot Gift 2 — passive permanent aura around Pudge (damages/slows foes, no self-damage)
+ -- + active gas push forward (13s CD [П]) leaving ONE enlarged stationary cloud (~6s, slows allies without dmg).
+ if a and a:GetLevel()>0 and h:IsAlive() and m.on[2]==1 then
   local p=h:GetAbsOrigin()
-  local old=m.gas[#m.gas]
-  if not old or old.epoch~=X.epoch or t>=old.at or (old.p-p):Length2D()>=C.space then
-   local fx=X.particle("rot",p,C.radius)
-   table.insert(m.gas,{p=p,at=t+C.cloud,epoch=X.epoch})
-   X.timer(h,C.cloud,function() end,function() X.cut(fx) end)
-   X.log("ROT_CLOUD",h,nil,p)
+  local auraR=math.max(250,a:GetSpecialValueFor("rot_radius") or 250)
+  local rotDps=math.max(30,a:GetSpecialValueFor("rot_damage") or 60)
+  for _,u in ipairs(X.all(h,p,auraR)) do
+   if u.winterFoe and X.live(u) then
+    X.hurt(h,a,u,rotDps*C.tick)
+    u:AddNewModifier(h,a,"modifier_pudge_rot_slow",{duration=0.4})
+   end
+  end
+  if a:GetToggleState() then
+   a:ToggleAbility()
+   if t>=(m.rotPushReadyAt or 0) then
+    m.rotPushReadyAt=t+13.0 -- [П] 12-15s CD
+    local cloudDur=6.0 -- R7 §17.3.3 ~6s stationary enlarged cloud
+    local cloudR=math.max(380,C.radius*1.35)
+    local fx=X.particle("rot",p,cloudR)
+    table.insert(m.gas,{p=p,r=cloudR,at=t+cloudDur,epoch=X.epoch})
+    X.timer(h,cloudDur,function() end,function() X.cut(fx) end)
+    -- Push Pudge forward via gas burst
+    local fwd=h:GetForwardVector() fwd.z=0
+    if fwd:Length2D()>0.1 then
+     local dest=X.safe(h,p,p+fwd:Normalized()*420)
+     X.arc(h,a,h,dest,0.32,75,function() end)
+    end
+    h:EmitSound("Hero_Pudge.Rot")
+    X.log("ROT_GAS_PUSH",h,nil,p)
+   end
   end
  end
  local seen={}

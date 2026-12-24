@@ -173,10 +173,16 @@ local function nearest(m,p,r)
  end
  return pick
 end
+-- R7 §17.3.5: Pure-Lua auto-attack stone physical decay (15% per consecutive hit down to 44% floor, no target cap).
+function M.stoneDecayMultiplier(hitIndex)
+ local k=math.max(1,math.floor(tonumber(hitIndex) or 1))
+ return math.max(0.44,0.85^(k-1))
+end
+
 local function launch(m,b,dir,attack)
  local h=m.h local o=h:FindAbilityByName("earth_spirit_boulder_smash")
  b.chain=nil b.v=dir*R.val(o,"speed",900) b.left=o:GetSpecialValueFor("rock_distance")
- b.damage=attack or o:GetSpecialValueFor("rock_damage") b.attack=attack b.hits={}
+ b.damage=attack or o:GetSpecialValueFor("rock_damage") b.attack=attack b.hits={} b.hitCount=0
  h:EmitSound("Hero_EarthSpirit.BoulderSmash.Target")
 end
 function M.start(m,e,h,on)
@@ -233,9 +239,11 @@ local function collision(m,b,c,roller)
  local f=1-C.loss
  local reach=math.max(b.left or 0,c.left or 0)
  if roller then
+  -- R7 §17.3.5: Contact with Stone Remnant during Rolling Boulder adds bonus roll damage instead of extending duration!
   b.v=norm(b.v-axis*(2*b.v:Dot(axis)))*C.speed
-  b.aim=b.v:Normalized() b.finish=b.finish+C.extra
-  X.log("ROLL_EXTEND",m.h,c.u,C.extra,b.finish-X.now())
+  b.aim=b.v:Normalized()
+  b.rollBonusDmg=(b.rollBonusDmg or 0)+C.impact
+  X.log("ROLL_STONE_AMP",m.h,c.u,b.rollBonusDmg)
   c.v=(c.v+axis*speed*1.85)*f c.left=1850*f
  else
   -- Apply launch gain to the incoming stone, independent of array order.
@@ -305,8 +313,18 @@ local function update(m,dt)
     R.foes(h,q,R.val(a,"radius",160),function(v)
      if not b.hits[v] and b.damage then
       b.hits[v]=true
+      b.hitCount=(b.hitCount or 0)+1
       R.buff(h,v,"rockslow",R.val(a,"duration",2),a)
-      X.hurt(h,a,v,b.damage,b.attack~=nil)
+      local mult=b.attack and M.stoneDecayMultiplier(b.hitCount) or 1.0
+      local dmg=b.damage*mult
+      X.hurt(h,a,v,dmg,b.attack~=nil)
+      -- R7 §17.3.5: 40% lifesteal efficiency on auto-attack stone physical hits (separate from magical billiard shockwaves)
+      if b.attack and X.live(h) then
+       local lsPct=0.10 -- baseline 40% lifesteal scaling when hero holds lifesteal items
+       if h:HasItemInInventory("item_lifesteal") or h:HasItemInInventory("item_satanic") or h:HasItemInInventory("item_vladmir") then
+        h:Heal(dmg*lsPct*0.40,a)
+       end
+      end
      end
     end)
    end

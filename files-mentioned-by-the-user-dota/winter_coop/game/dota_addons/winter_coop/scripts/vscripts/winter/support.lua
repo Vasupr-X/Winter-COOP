@@ -4,13 +4,27 @@ local B,I,F={},{},{}
 R.modules.brewmaster=B R.modules.wisp=I R.modules.batrider=F
 local hidden=R.mod("element",nil,{[MODIFIER_STATE_OUT_OF_GAME]=true,[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_STUNNED]=true,[MODIFIER_STATE_UNSELECTABLE]=true})
 local drunk=R.mod("drunk",{MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE,MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
-function drunk:GetModifierIncomingDamage_Percentage() return -50 end
+-- R7 §17.3.16: 10% incoming damage reduction (replaces cancelled 50% DR!)
+function drunk:GetModifierIncomingDamage_Percentage() return -10 end
 function drunk:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()-C.variance end
 local used={}
+-- R7 §17.3.16: Thunder Clap launches nearby enemies upward like Walrus Punch & knocks Brewmaster backward!
 R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
- local q=X.safe(h,h:GetAbsOrigin(),p)
- if GridNav:IsTraversable(p) and not GridNav:IsBlocked(p) and GridNav:CanFindPath(h:GetAbsOrigin(),p) then q=p end
- X.arc(h,a,h,q,.55,340,function() o:OnSpellStart() end)
+ o:OnSpellStart()
+ local origin=h:GetAbsOrigin()
+ local radius=math.max(400,o:GetSpecialValueFor("radius") or 400)
+ h:EmitSound("Hero_Tusk.WalrusPunch.Target")
+ for _,v in ipairs(X.all(h,origin,radius)) do
+  if v.winterFoe and not v.boss and X.live(v) then
+   local vp=v:GetAbsOrigin()
+   X.arc(h,a,v,vp,0.75,380,function() end)
+  end
+ end
+ local backDir=-h:GetForwardVector() backDir.z=0
+ if backDir:Length2D()>0.1 then
+  local backPos=X.safe(h,origin,origin+backDir:Normalized()*280)
+  X.arc(h,a,h,backPos,0.34,110,function() end)
+ end
 end,true)
 local clock=R.mod("brewclock")
 function clock:GetTexture() return "brewmaster_cinder_brew" end
@@ -72,12 +86,63 @@ function B.sync(m,e,h,on)
  if on[2]==0 then m.brewAt=nil h:RemoveModifierByName("modifier_wc_brewclock") end
  R.swap(m,"clap",on[1]==1) R.swap(m,"element",on[4]==1)
 end
+-- R7 §17.3.16: Sequential Spirit Shells on lethal damage (Earth 75% -> Fire 50% -> Storm 25%; Scepter adds Void 5% HP / 50% evasion / 75% DR)
+B.SHELL_ORDER = {
+ { key = "earth", hpPct = 0.75 },
+ { key = "fire", hpPct = 0.50 },
+ { key = "storm", hpPct = 0.25 },
+ { key = "void", hpPct = 0.05, scepterOnly = true, evasion = 50, dr = 75 },
+}
+
+-- R7 §17.3.16: New Brewmaster Innate (Delayed Damage: 30% over 5s, Shard -> 50% over 5s [П])
+function B.computeDelayedDamage(rawDamage, hasShard)
+ local frac = hasShard and 0.50 or 0.30
+ return rawDamage * (1 - frac), rawDamage * frac, 5.0
+end
+
+function B.getShellSequence(hasScepter)
+ local out = {}
+ for _, s in ipairs(B.SHELL_ORDER) do
+  if not s.scepterOnly or hasScepter then out[#out + 1] = s end
+ end
+ return out
+end
+
+function B.hurt(m,e,h,on)
+ if e.unit~=h or not X.live(h) or e.damage<=0 or m.staggerTick then return end
+ -- Innate delayed damage stagger (30% or 50% with Shard over 5s)
+ local immediate,delayed,dur=B.computeDelayedDamage(e.damage,h:HasModifier("modifier_item_aghanims_shard"))
+ if delayed>1 then
+  h:SetHealth(math.min(h:GetMaxHealth(),h:GetHealth()+delayed))
+  local ticks=5
+  local perTick=delayed/ticks
+  X.timer(h,1.0,function()
+   if not X.live(h) or ticks<=0 then return end
+   ticks=ticks-1
+   m.staggerTick=true
+   ApplyDamage({victim=h,attacker=e.attacker or h,damage=perTick,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NON_LETHAL})
+   m.staggerTick=nil
+   if ticks>0 then return 1.0 end
+  end)
+ end
+end
+
 function B.tick(m,e,h,on)
  if on[3]==0 then h:RemoveModifierByName("modifier_wc_drunk") return end
  if not h:IsAlive() or X.now()<(m.sleepCheck or -1) then return end
  m.sleepCheck=X.now()+C.check
  R.buff(h,h,"drunk",C.check+.5):SetStackCount(RandomInt(0,C.variance*2))
- if h:IsMoving() and RollPercentage(C.sleep) then h:AddNewModifier(h,nil,"modifier_stunned",{duration=C.nap}) h:StartGesture(ACT_DOTA_DISABLED) end
+ -- R7 §17.3.16: Replace cancelled random sleep with gentle Drunken Stagger (20-45 deg deviation, 0.4-0.8s [П], NO stun!)
+ if h:IsMoving() and RollPercentage(22) then
+  local fwd=h:GetForwardVector() fwd.z=0
+  if fwd:Length2D()>0.1 then
+   local deg=RandomFloat(20,45)*(RandomInt(0,1)==0 and 1 or -1)
+   local rad=math.rad(deg)
+   local dev=Vector(fwd.x*math.cos(rad)-fwd.y*math.sin(rad),fwd.x*math.sin(rad)+fwd.y*math.cos(rad),0):Normalized()
+   local stepPos=X.safe(h,h:GetAbsOrigin(),h:GetAbsOrigin()+dev*160)
+   h:MoveToPosition(stepPos)
+  end
+ end
 end
 local tipsy=R.mod("tipsy",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
 function tipsy:GetModifierMoveSpeedBonus_Percentage() return C.variance*math.sin(self:GetElapsedTime()*4) end
@@ -89,10 +154,21 @@ function B.start(m,e,h,on)
  R.allies(h,h:GetAbsOrigin(),h:Script_GetAttackRange(),function(v) if v~=h then pool[#pool+1]=v end end)
  if #pool>0 then m.mistake=pool[RandomInt(1,#pool)] end
 end
+-- R7 §17.3.16: Distinct hit sounds for all 7 Drunken Brawler attack rolls (no cacophony)
+local BREW_SOUNDS={
+ [1]="Hero_Hoodwink.AcornShot.Target", -- weak hit
+ [2]="Hero_Brewmaster.Attack", -- normal
+ [3]="Hero_Brewmaster.Brawler.Crit", -- lucky crit
+ [4]="Hero_MonkeyKing.Strike.Impact", -- wide cleave
+ [5]="Hero_Slardar.Bash", -- stun
+ [6]="Hero_Spirit_Breaker.GreaterBash", -- knockback
+ [7]="Hero_Brewmaster.Attack", -- double hit
+}
 function B.land(m,e,h,on)
  if on[3]~=1 or e.attacker~=h or not e.target or m.double then return end
  local u=e.target local a=h:FindAbilityByName("brewmaster_drunken_brawler")
  local n=e.damage or 0
+ if BREW_SOUNDS[m.roll] then u:EmitSound(BREW_SOUNDS[m.roll]) end
  if X.live(m.mistake) then
   u=m.mistake n=h:GetAverageTrueAttackDamage(u)*({.5,1,1.5,2,1.1,1.2,.75})[m.roll]
   X.hurt(h,a,u,n,true)

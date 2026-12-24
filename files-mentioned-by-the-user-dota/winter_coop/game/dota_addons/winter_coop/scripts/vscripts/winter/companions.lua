@@ -105,21 +105,30 @@ function P.tick(m,e,h,on)
   end
   return
  end
+ -- R7 §17.3.3: Sync father's actual hero level AND strictly only learned abilities (level 0 if unlearned!)
+ if s.HeroLevelUp and h.GetLevel then
+  while s:GetLevel()<h:GetLevel() do s:HeroLevelUp(false) end
+ end
  for _,k in ipairs(keys) do
   local a,o=s:FindAbilityByName(k),h:FindAbilityByName(k)
-  if a and o and a:GetLevel()~=o:GetLevel() then a:SetLevel(o:GetLevel()) end
+  if a and o then
+   local wantLvl=o:GetLevel()
+   if a:GetLevel()~=wantLvl then a:SetLevel(wantLvl) end
+   a:SetActivated(wantLvl>0)
+  end
  end
- -- Sync father Gift 1 (wc_reverse_hook) onto Pudge Junior when father has Gift 1 enabled.
- if on[1]==1 then
+ -- Sync father Gift 1 (wc_reverse_hook) onto Pudge Junior ONLY if father learned Hook and has Gift 1.
+ local hookO=h:FindAbilityByName("pudge_meat_hook")
+ if on[1]==1 and hookO and hookO:GetLevel()>0 then
   local fo=h:FindAbilityByName("wc_reverse_hook")
   local sa=s:FindAbilityByName("wc_reverse_hook") or s:AddAbility("wc_reverse_hook")
   if fo and sa then
-   if sa:GetLevel()~=math.max(1,fo:GetLevel()) then sa:SetLevel(math.max(1,fo:GetLevel())) end
+   if sa:GetLevel()~=hookO:GetLevel() then sa:SetLevel(hookO:GetLevel()) end
    sa:SetHidden(false) sa:SetActivated(true)
   end
  else
   local sa=s:FindAbilityByName("wc_reverse_hook")
-  if sa then sa:SetHidden(true) sa:SetActivated(false) end
+  if sa then sa:SetLevel(0) sa:SetHidden(true) sa:SetActivated(false) end
  end
  if not m.sonAI then m.sonAI=PJ.createAI() end
  if s:IsStunned() or s:IsHexed() or s:HasModifier("modifier_wc_flight") or s:IsCurrentlyHorizontalMotionControlled() or s:IsCurrentlyVerticalMotionControlled() then return end

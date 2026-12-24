@@ -125,7 +125,16 @@ function A.land(m,e,h,on)
  end
  local function segment(native)
   local q=p+dir*range
-  if on[4]==1 then rays.add(m,a,p,q,e.damage or 0) end
+  local lineHits=FindUnitsInLine(h:GetTeamNumber(),p,q,nil,width,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES)
+  local spillTriggered=false
+  for _,enemy in ipairs(lineHits) do
+   if enemy.winterFoe and enemy~=v then spillTriggered=true break end
+  end
+  -- R7 §17.3.8: Materialized Psi Blades wall ONLY spawns when Psi Blades spill actually hits another target, with 4s internal CD [П]!
+  if on[4]==1 and spillTriggered and X.now()>=(m.nextPsiWallAt or 0) then
+   m.nextPsiWallAt=X.now()+4.0
+   rays.add(m,a,p,q,e.damage or 0)
+  end
   if not native and on[4]~=1 then
    local start,finish=p+Vector(0,0,85),q+Vector(0,0,85)
    for i=0,3 do
@@ -136,7 +145,7 @@ function A.land(m,e,h,on)
    end
    X.log("PRISM",u,nil,p,q,width,amount)
   end
-  for _,enemy in ipairs(FindUnitsInLine(h:GetTeamNumber(),p,q,nil,width,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES)) do
+  for _,enemy in ipairs(lineHits) do
    if enemy.winterFoe and not native and (not C.oncePerRayChain or not hit[enemy]) then
     ApplyDamage({attacker=u,victim=enemy,ability=a,damage=amount,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION})
    end
