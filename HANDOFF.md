@@ -23,3 +23,6 @@
 - **Static checks (`S`):** Passed on all Lua/KV/XML/JS/CSS files (0 errors).
 - **Pure-Lua self-tests (`U`):** Prepared & wired into `Activate()` (`check_ai_systems.lua`, `check_r6_systems.lua`, `check_r7_reworks.lua`); Lua interpreter is not installed on this remote workstation, so they run automatically on Dota 2 launch.
 - **Real Dota 2 gameplay (`T`):** Pending local Workshop Tools installation & owner playtest. Do NOT merge into `main` until local Dota 2 verification passes!
+
+## Local R7 integration
+Branch integration/r7-local, runtime commit 55570d75afd1ecec891426aecd4cfab43a22299e, parents 85dd2a1 and ea64a2a. Local install verified by SHA-256. No Dota client launch. See docs/SPEC_MATRIX_R7.md, final section, for offline results and limitations. Resume with owner logs, Io lethal damage handling, mirror targeting, campaign and the remaining per-hero audit.

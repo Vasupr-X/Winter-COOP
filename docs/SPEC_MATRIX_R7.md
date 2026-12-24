@@ -30,3 +30,22 @@ Verification labels: `S` = Static syntax/balance/reference check (passed here); 
 | 20 | Brewmaster Clap knockup, 10% DR/Stagger/7 SFX, Shells & Innate | §17.3.16 | Walrus-Punch Clap + self-knockback; 10% DR + Drunken Stagger + 7 distinct sounds; 75/50/25% + Scepter Void 5% shells; 30%/50% Delayed Damage innate | `S` (pending `T`) |
 | 21 | Io Multi-Tether 150%, Empathy 70/30 & Portal Pair (18:53 MSK) | §17.3.17 | Full `winter/io_r7.lua` + `support.lua`: controllable 3 links (150% split), exact 70/30 damage/duration Empathy (zero recursion), Portal Pair + 300+400=700 spatial Tether & exit lockout | `S`, `U` (pending `T`) |
 | 22 | R7 Snowflakes Conflict Map & Truthful Panorama Cards | §17.6, §17.4 | Excluded cancelled R6 snowflakes via `Snowflakes.R7_EXCLUDED`; updated `winter.js` cards & added R7 diagnostic actions | `S`, `U` (pending `T`) |
+
+## Локальная интеграция 55570d7 — границы проверки
+
+Статусы ниже уточняют отчёт удалённой ветки. U относится только к конкретным автономным сценариям. Движок не запускался.
+
+| Область | Проверка | Остаток |
+|---|---|---|
+| Сборка | 131 файл Lua 5.1, статические require, баланс скобок NPC KV, node --check, штатная компиляция JS. SHA-256 совпал для 148 игровых и 9 редакторских файлов | Проверить загрузку в клиенте и доступность вкладок |
+| §17.2 | Сигнатуры пяти боссов и копий сверены с manager. Автономно прошли AI, R6, R7 и encounters.check_encounters | Фазы, выходы, стек приказов, хват гряволов, смерть и переходы проверить в игре |
+| Копии | Запись частот конкретных применений проверена Lua. Исполнитель учитывает доступные предметы и заклинания | Не гарантирована корректность сложных целей, векторных заклинаний и полнота имитации |
+| Экономика | Согласованы переходы R6, награды, магазин, расчёты NPC, убран вызов отсутствующего tickGuardianGolem | Неполная мини-игра и дуэли. Сквозной путь покупок, NPC и фактического применения всех снежинок не подтверждён |
+| §17.3 и §17.5 | Автономно проверены пересечения, остаточный радиус, опора, расчёт отбрасывания Techies, деление урона и расстояния Io, блокировка повторного входа | Не подтверждены все 18 комплектов, эффекты, приказы и серверные значения. Эмпатия использует восстановление после урона, проверить летальный удар. Общая геометрия не означает перенос всех нативных снарядов |
+| §17.6 | Исправлены ID, проверены 12 типов Void, блокировка роста Io, сохранение обычного E. Не выдавать старые Relocate с портальным подарком | Требуют согласования привязки Brewmaster, Relocate и правила импульса. Исторический объём R6 не равен активному пулу |
+
+### Ручная проверка
+
+Запуск из консоли — dota_launch_custom_game winter_coop winter_coliseum
+
+В чате включить -wc log on, затем -wc heroes и -wc hero wisp. В разделе героев выполнить проверки Эмпатии и Tether, в отладке — swept. Проверить реальные связи и порталы отдельно. Сравнить обычное столкновение -wc encounter bears с включённым и выключенным режиссёром. После -wc boss stop проверить -wc boss boss_elder_titan, -wc boss restart и отдельно -wc boss boss_mirror_copies. Для полного цикла начать новый матч без принудительного запуска боя.
