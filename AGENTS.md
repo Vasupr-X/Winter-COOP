@@ -84,3 +84,24 @@ Full regulation: [`docs/QUALITY_PROCESS.md`](docs/QUALITY_PROCESS.md). Every rul
     * Do not create competing per-boss/per-encounter Panorama panels; extend the shared server registry and keep chat commands (`dev.lua`) routed through the same server handlers.
 15. **Mandatory Independent Review Before Packaging for Playtest:**
     * Every vertical slice must undergo an independent review checking **both** code/technical correctness AND compliance with approved game design, original Dota 2 resources, research traceability, and cleanup before entering an owner Playtest Package (`docs/QUALITY_PROCESS.md` §6).
+
+---
+
+## 4. Hybrid Autonomous Coordinator Model (`RemoteWork` + Batched Local Codex)
+
+To maximize autonomous delivery speed without fragmenting reviews or wasting local Codex cycles on intermediate checks, Winter Coop operates under the following strict division of responsibilities (`docs/QUALITY_PROCESS.md` §9):
+
+16. **Primary Development Coordinator (`RemoteWork`):**
+    * The remote workstation agent (`RemoteWork`) is the **Primary Development Coordinator**.
+    * It autonomously decomposes large goals into parallel, non-conflicting vertical slices, spawns `wc-implementer` subagents for scoped implementation and read-only independent `wc-reviewer` subagents for code + game-design review, runs `L1_STATIC` + `L2_MOCK_LUA`, executes bounded fix + re-review loops (**max 2–3 iterations** per slice), integrates approved slices into a Playtest Package branch, and pushes the package to `origin`.
+17. **Local Codex Engaged Once Per Playtest Package (`L3_ENGINE_TECH` Only):**
+    * **Local Codex is NOT invoked for intermediate checks** or per-slice progress reviews.
+    * Local Codex is engaged **only once per finished Playtest Package** for `L3_ENGINE_TECH`: original Valve asset verification in VPK / Asset Browser, Workshop Tools compilation of Panorama / VMAP, and safe local installation when needed (`tools/install_local.ps1`).
+18. **Batched Codex L3 Verification Requests & Reuse:**
+    * All unverified asset, animation, particle Control Point, sound, or Source 2 engine questions accumulated across a Playtest Package MUST be aggregated into **ONE batched L3 Request Packet** (never scattered across intermediate messages).
+    * Every verified answer from Codex `L3_ENGINE_TECH` MUST be persisted into `docs/technical-findings/` with explicit evidence labels so neither agent re-asks or re-investigates already-verified facts.
+19. **Strict Epistemic Honesty:**
+    * Never present assumptions about Valve VPK resources, animations, particles, Control Points, or Source 2 engine behavior as verified facts.
+    * Explicitly label unverified engine/VPK assumptions as pending Codex `L3_ENGINE_TECH` verification and include them in the package's batched L3 Request Packet.
+20. **Owner-Only `L4_AUTHOR_PLAYTEST` (Zero Exceptions):**
+    * Neither the Coordinator, its subagents (`wc-implementer`, `wc-reviewer`), nor Local Codex may ever launch Dota 2 for gameplay acceptance. The owner exclusively performs `L4_AUTHOR_PLAYTEST` after safe local install (`tools/install_local.ps1` with automatic backup and mandatory SHA-256 verification).

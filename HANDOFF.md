@@ -1,3 +1,16 @@
+# R7 — актуальная точка передачи (Playtest Package 1 готов к Codex L3 → Owner L4)
+
+- **Актуальная ветка пакета:** `origin/feat/pkg1-boss-quality-and-process` (от `origin/integration/r7-local` `4d3aaa75ffc2ec6901f974fa3a665c11db846679`; `main` не менялся).
+- **Модель работы:** закреплена в `AGENTS.md` (§4, правила 16–20) и `docs/QUALITY_PROCESS.md` (§9). `RemoteWork` — основной координатор (субагенты `wc-implementer` + независимый read-only `wc-reviewer`, `L1`+`L2`); Codex вызывается **один раз на готовый пакет** для `L3_ENGINE_TECH` (проверка VPK/CP/звуков + компиляция + установка через `tools/install_local.ps1`); владелец выполняет `L4_AUTHOR_PLAYTEST`.
+- **Пакет 1 (восстановление качества боссов + безопасный установщик):** см. [docs/PLAYTEST_PACKAGE_1_BOSSES.md](docs/PLAYTEST_PACKAGE_1_BOSSES.md) — включает `Ogre Duo`, `Treant`, `Ancient Apparition`, `Enigma`, `Razor` (строго без Eye of the Storm), безопасный установщик `tools/install_local.ps1` и 5 новых постоянных L2 регрессионных проверок. **`elder_titan.lua` не изменялся**, чтобы не конфликтовать с работой Codex.
+- **Верификация Пакета 1:**
+  - `L1_STATIC`: `0 FAIL` в файлах пакета (`2 FAIL` по репо вне пакета: `hookParallelOffset` и `elder_titan.lua`).
+  - `L2_MOCK_LUA`: **`22 PASS / 0 FAIL / 0 WARN`** + `tests/boss_dispatch.lua` (`PASS`).
+  - Независимое Red-Team ревью (`wc-reviewer`): **`APPROVE_FOR_PLAYTEST`** (после 1 цикла исправления 5 найденных блокеров).
+  - `L3_ENGINE_TECH`: единый пакетный запрос для Codex оформлен в `docs/PLAYTEST_PACKAGE_1_BOSSES.md` §3 (ответы сохранить в `docs/technical-findings/`).
+  - `L4_AUTHOR_PLAYTEST`: карточка проверки владельца — в `docs/PLAYTEST_PACKAGE_1_BOSSES.md` §4.
+
+## Запись предыдущей интеграции Codex (`4d3aaa7`)
 # R7 — техническая интеграция 24.12.2026
 
 Рабочая ветка `origin/integration/r7-local`. Игровой SHA `1330e605f43ec5c11edd9a2f282876a26572b308`. Документация следует отдельным коммитом. Получать HEAD ветки через git fetch и сверять git ls-remote. Main не менялся.

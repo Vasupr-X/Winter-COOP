@@ -17,12 +17,16 @@ local PackExtra = {
 local MODIFIERS = {
  "modifier_wc_boss_no_hpbar",
  "modifier_wc_bone_chill",
+ "modifier_wc_aa_snowman_hits",
  "modifier_wc_cold_feet_boss",
  "modifier_wc_boss_frozen",
  "modifier_wc_aa_no_heal",
  "modifier_wc_razor_link",
  "modifier_wc_razor_link_buff",
+ "modifier_wc_razor_gen_channeling",
+ "modifier_wc_razor_chain_proc",
  "modifier_wc_enigma_malefice",
+ "modifier_wc_enigma_blackhole_pull",
  "modifier_wc_et_sleep",
 }
 

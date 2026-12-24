@@ -63,23 +63,32 @@ end
 
 local function runTimer(ctx,delay,fn,finish)
  local cancelled=false
- local cancel=function() cancelled=true end
+ local done=false
+ local function runFinish(aborted)
+  if done then return end
+  done=true
+  if finish then pcall(finish,aborted) end
+ end
+ local cancel=function()
+  cancelled=true
+  runFinish(true)
+ end
  ctx.manager:trackTimer(cancel)
  if not GameRules or not GameRules.GetGameModeEntity then return cancel end
  GameRules:GetGameModeEntity():SetContextThink(DoUniqueString("wc_ogre"),function()
   if cancelled or ctx.cleaned then
-   if finish then pcall(finish,true) end
+   runFinish(true)
    return nil
   end
   if GameRules:IsGamePaused() then return 0.03 end
   local ok,nextDelay=pcall(fn)
   if not ok then
    print("[WC][OgreDuo] timer error: "..tostring(nextDelay))
-   if finish then pcall(finish,true) end
+   runFinish(true)
    return nil
   end
   if nextDelay then return nextDelay end
-  if finish then pcall(finish,false) end
+  runFinish(false)
   return nil
  end,delay)
  return cancel
@@ -373,7 +382,9 @@ local function smash(ctx,boss,hint,world)
   end
   applyBruteFriendlyHit(ctx,p,B.basicAoeRadius,base*B.friendlyDamageFactor,"basic_aoe")
   recover(ctx,boss)
- end,function() cutParticle(ring) end)
+ end,function()
+  if ring then cutParticle(ring) ring=nil end
+ end)
 end
 
 -- Ogre Brute Patterns
@@ -415,12 +426,29 @@ local function executeBruteLeap(ctx,boss,hint,world)
  })
 
  local cancelled=false
- boss.meta.cancelLeap=function()
-  cancelled=true
-   cutParticle(teleFx) teleFx=nil
-  ctx.manager:removeHazard(hzId,"cancelled")
-  if isValid(brute) then brute:FadeGesture(ACT_DOTA_FLAIL) brute.wcBusy=nil end
+ local flightStarted=false
+ local hzRemoved=false
+ local function clearLeapTelegraph(reason)
+  if teleFx then
+   cutParticle(teleFx)
+   teleFx=nil
+  end
+  if not hzRemoved then
+   hzRemoved=true
+   if not ctx.cleaned then ctx.manager:removeHazard(hzId,reason or "aborted") end
+  end
  end
+
+ local function cancelLeap()
+  cancelled=true
+  clearLeapTelegraph("cancelled")
+  if isValid(brute) then
+   brute:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
+   brute:FadeGesture(ACT_DOTA_FLAIL)
+   brute.wcBusy=nil
+  end
+ end
+ boss.meta.cancelLeap=cancelLeap
 
  -- Windup -> Airborne Arc -> Landing Impact + 2 Rocks per Hero
  runTimer(ctx,B.leapWindup,function()
@@ -429,6 +457,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
   brute:StartGesture(ACT_DOTA_FLAIL)
   local arcStart=brute:GetAbsOrigin()
   local flightStart=now()
+  flightStarted=true
   runTimer(ctx,0,function()
    if cancelled or not isAlive(brute) then return end
    local f=math.min(1,(now()-flightStart)/B.leapDuration)
@@ -438,8 +467,8 @@ local function executeBruteLeap(ctx,boss,hint,world)
    brute:SetAbsOrigin(pos)
    if f<1 then return 0.02 end
   end,function(aborted)
-   cutParticle(teleFx) teleFx=nil
-   if not ctx.cleaned then ctx.manager:removeHazard(hzId,aborted and "aborted" or "landed") end
+   clearLeapTelegraph((aborted or cancelled) and "aborted" or "landed")
+   if boss.meta.cancelLeap==cancelLeap then boss.meta.cancelLeap=nil end
    if isValid(brute) then
     brute:FadeGesture(ACT_DOTA_FLAIL)
     if cancelled or aborted then return end
@@ -488,8 +517,9 @@ local function executeBruteLeap(ctx,boss,hint,world)
      if rockFx and ParticleManager then ParticleManager:SetParticleControl(rockFx,0,p) end
      if f<1 then return 0.025 end
     end,function(rockAborted)
-     cutParticle(rockRing) cutParticle(rockFx)
-     if isValid(rockProp) then UTIL_Remove(rockProp) end
+     if rockRing then cutParticle(rockRing) rockRing=nil end
+     if rockFx then cutParticle(rockFx) rockFx=nil end
+     if isValid(rockProp) then UTIL_Remove(rockProp) rockProp=nil end
      if not ctx.cleaned then ctx.manager:removeHazard(rHzId,rockAborted and "aborted" or "impact") end
      if rockAborted or ctx.cleaned then return end
      popParticle(C.assets.rockImpact,targetPt,nil,B.rockRadius)
@@ -500,6 +530,15 @@ local function executeBruteLeap(ctx,boss,hint,world)
     end)
    end
   end)
+ end,function(aborted)
+  if not flightStarted then
+   clearLeapTelegraph(aborted and "aborted" or "cancelled")
+   if boss.meta.cancelLeap==cancelLeap then boss.meta.cancelLeap=nil end
+   if isValid(brute) then
+    brute:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
+    if aborted or cancelled then brute.wcBusy=nil end
+   end
+  end
  end)
 end
 
@@ -541,6 +580,7 @@ local function spawnGrowingFissure(ctx,brute,startPos,dir)
  brute:EmitSound(C.assets.fissureSound)
  local idx=0
  runTimer(ctx,0,function()
+  if ctx.cleaned or not fisObj.alive then return nil end
   idx=idx+1
   local seg=segs[idx]
   if not seg then return nil end
@@ -602,13 +642,29 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
  local slamIdx=0
  local lastAngle=nil
  local cancelled=false
- boss.meta.cancelFissures=function()
-  cancelled=true
-  if isValid(brute) then brute:FadeGesture(ACT_DOTA_FLAIL) brute.wcBusy=nil end
+ local activeMarks=nil
+ local function clearMarks(tbl)
+  if not tbl then return end
+  for i=#tbl,1,-1 do
+   cutParticle(tbl[i])
+   tbl[i]=nil
+  end
  end
+ local function cancelFissures()
+  cancelled=true
+  clearMarks(activeMarks)
+  activeMarks=nil
+  if isValid(brute) then
+   brute:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
+   brute:FadeGesture(ACT_DOTA_FLAIL)
+   brute.wcBusy=nil
+  end
+ end
+ boss.meta.cancelFissures=cancelFissures
 
  local function doOneSlam()
   if cancelled or ctx.cleaned or not isAlive(brute) then
+   if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
    if isValid(brute) then brute:FadeGesture(ACT_DOTA_FLAIL) brute.wcBusy=nil end
    return
   end
@@ -631,6 +687,7 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
   for i,q in ipairs(OgreDuo.computeFissureSegments(origin,dir,B)) do
    marks[i]=mark(ctx,Vector(q.x,q.y,q.z),B.fissureWidth,B.fissureWindup+(i-1)*B.fissureStepTime)
   end
+  activeMarks=marks
 
   runTimer(ctx,B.fissureWindup,function()
    if not execute(boss,atk) then return end
@@ -639,12 +696,17 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
    if slamIdx<B.fissureCount then
     runTimer(ctx,B.fissurePause,doOneSlam)
    else
+    if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
     recover(ctx,boss)
 
    end
   end,function(aborted)
-   for _,fx in ipairs(marks) do cutParticle(fx) end
-   if aborted and isValid(brute) then brute.wcBusy=nil end
+   clearMarks(marks)
+   if activeMarks==marks then activeMarks=nil end
+   if aborted then
+    if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
+    if isValid(brute) then brute.wcBusy=nil end
+   end
   end)
  end
 
@@ -660,7 +722,7 @@ local function stopHealBeam(ctx,reason)
  local beam=ctx.healBeam
  if not beam then return end
  ctx.healBeam=nil
- cutParticle(beam.fx)
+ if beam.fx then cutParticle(beam.fx) beam.fx=nil end
  if isValid(ctx.mage) then
 
   ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2)
@@ -820,7 +882,9 @@ local function executeMageFrostPush(ctx,boss,hint,world)
   if waveFx and ParticleManager then
    ParticleManager:SetParticleControl(waveFx,1,dir*1100)
    ParticleManager:SetParticleControlForward(waveFx,0,dir)
-   runTimer(ctx,0.45,function() cutParticle(waveFx) end)
+   runTimer(ctx,0.45,function() end,function()
+    if waveFx then cutParticle(waveFx) waveFx=nil end
+   end)
   end
   mage:EmitSound(C.assets.pushSound)
 
@@ -841,7 +905,7 @@ local function executeMageFrostPush(ctx,boss,hint,world)
   end
   recover(ctx,boss)
  end,function(aborted)
-  for _,fx in ipairs(warn) do cutParticle(fx) end
+  for i=#warn,1,-1 do cutParticle(warn[i]) warn[i]=nil end
   if aborted and not ctx.cleaned then ctx.manager:removeHazard(hzId,"aborted") end
   if aborted and isValid(mage) then mage.wcBusy=nil end
  end)
@@ -1014,7 +1078,7 @@ function OgreDuo.buildDefinition()
    ctx.mage=mage
 
    -- Register Ogre Brute in BossPhase
-   manager:registerBoss({
+   ctx.bruteBoss=manager:registerBoss({
     id="ogre_brute",kind="ogre_brute",entity=brute,
     initialPhase="duo_active",globalAttackGap=C.brute.globalAttackGap,
     phases={{id="duo_active",mandatory=false}},
@@ -1131,6 +1195,11 @@ function OgreDuo.buildDefinition()
    local ctx=state and state.ogreCtx
    if not ctx or ctx.cleaned then return end
    ctx.cleaned=true
+   local bruteBoss=ctx.bruteBoss or (manager.bosses and manager.bosses:getBoss("ogre_brute"))
+   if bruteBoss and bruteBoss.meta then
+    if bruteBoss.meta.cancelLeap then bruteBoss.meta.cancelLeap() end
+    if bruteBoss.meta.cancelFissures then bruteBoss.meta.cancelFissures() end
+   end
    stopHealBeam(ctx,reason or "cleanup")
    for _,pair in ipairs(ctx.eventTokens or {}) do
     manager.events:off(pair[1],pair[2])
@@ -1141,16 +1210,16 @@ function OgreDuo.buildDefinition()
     ctx.brute.wcDuo=nil
     if ctx.brute.RemoveModifierByName then
      ctx.brute:RemoveModifierByName("modifier_wc_ogre_frost_shield")
-      ctx.brute:RemoveModifierByName("modifier_wc_ogre_action_lock")
+     ctx.brute:RemoveModifierByName("modifier_wc_ogre_action_lock")
     end
    end
    if isValid(ctx.mage) then
     ctx.mage.wcBusy=nil ctx.mage.wcDuo=nil
-    ctx.mage:RemoveModifierByName("modifier_wc_ogre_action_lock")
     if ctx.mage.RemoveModifierByName then
+     ctx.mage:RemoveModifierByName("modifier_wc_ogre_action_lock")
      ctx.mage:RemoveModifierByName("modifier_wc_ogre_frost_shield")
-     ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2)
-  ctx.mage:RemoveModifierByName("modifier_wc_ogre_channel")
+     if ctx.mage.FadeGesture then ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+     ctx.mage:RemoveModifierByName("modifier_wc_ogre_channel")
     end
    end
   end,

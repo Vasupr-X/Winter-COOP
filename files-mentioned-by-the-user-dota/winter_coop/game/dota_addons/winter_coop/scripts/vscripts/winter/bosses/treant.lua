@@ -89,23 +89,32 @@ end
 
 local function runTimer(ctx,delay,fn,finish)
  local cancelled=false
- local cancel=function() cancelled=true end
+ local done=false
+ local function runFinish(aborted)
+  if done then return end
+  done=true
+  if finish then pcall(finish,aborted) end
+ end
+ local cancel=function()
+  cancelled=true
+  runFinish(true)
+ end
  ctx.manager:trackTimer(cancel)
  if not GameRules or not GameRules.GetGameModeEntity then return cancel end
  GameRules:GetGameModeEntity():SetContextThink(DoUniqueString("wc_treant"),function()
   if cancelled or ctx.cleaned then
-   if finish then pcall(finish,true) end
+   runFinish(true)
    return nil
   end
   if GameRules:IsGamePaused() then return 0.03 end
   local ok,nextDelay=pcall(fn)
   if not ok then
    print("[WC][Treant] timer error: "..tostring(nextDelay))
-   if finish then pcall(finish,true) end
+   runFinish(true)
    return nil
   end
   if nextDelay then return nextDelay end
-  if finish then pcall(finish,false) end
+  runFinish(false)
   return nil
  end,delay)
  return cancel
@@ -720,11 +729,14 @@ local function executeAmbush(ctx,bossState,hint,world)
   if dTarget<=C.ambush.strikeRange then
    -- Stop, face target, reveal, and play synced windup animation before applying root + damage
    local strikeTarget=state.target
+   local strikeOrigin=groundPos(bPos,boss)
+   local strikeRadius=C.ambush.strikeHitRadius or 320
    if boss.Stop then boss:Stop() end
    if boss.FaceTowards then boss:FaceTowards(toVector(tPos)) end
    if boss.RemoveModifierByName then boss:RemoveModifierByName("modifier_wc_treant_guise") end
    if boss.StartGesture then pcall(function() boss:StartGesture(ACT_DOTA_ATTACK) end) end
-   ctx.ambushTelegraphFx=createParticle(C.assets.particles.telegraphRing,groundPos(tPos,nil),nil,C.ambush.strikeHitRadius*0.55)
+   if ctx.ambushTelegraphFx then cutParticle(ctx.ambushTelegraphFx) ctx.ambushTelegraphFx=nil end
+   ctx.ambushTelegraphFx=createParticle(C.assets.particles.telegraphRing,strikeOrigin,nil,strikeRadius)
    ctx.ambushCancel=nil
    ctx.ambushStrikeCancel=runTimer(ctx,C.ambush.strikeWindup or 0.5,function()
     if ctx.ambushTelegraphFx then cutParticle(ctx.ambushTelegraphFx) ctx.ambushTelegraphFx=nil end
@@ -735,7 +747,7 @@ local function executeAmbush(ctx,bossState,hint,world)
     local hit=false
     if isAlive(strikeTarget) then
      local curTargetPos=getPos(strikeTarget)
-     if dist2D(getPos(boss),curTargetPos)<=(C.ambush.strikeHitRadius or 320) then
+     if dist2D(strikeOrigin,curTargetPos)<=strikeRadius then
       hit=true
       playSound(C.assets.sounds.ambushStrike,boss,curTargetPos)
       popParticle(C.assets.particles.ambushRoot,curTargetPos,strikeTarget,180)
@@ -815,9 +827,14 @@ local function launchVineFromTree(ctx,et,world)
  local t0=now()
  local activeAt=t0+C.enchanted.vineTelegraph
  local expiresAt=activeAt+C.enchanted.vineDuration
+ local halfW=C.enchanted.vineWidth*0.5
 
- local particles={}
- -- Telegraph + vine segment markers along the line
+ local teleFx={}
+ local function clearTeleFx()
+  for i=1,#teleFx do ctx.manager:releaseParticle(teleFx[i]) end
+  teleFx={}
+ end
+ -- Telegraph segment markers along the line (exact match with pointToSegmentDist2D <= halfW)
  local steps=math.max(3,math.floor(C.enchanted.vineLength/180))
  for s=0,steps do
   local f=s/steps
@@ -826,8 +843,11 @@ local function launchVineFromTree(ctx,et,world)
    y=startPos.y+(endPos.y-startPos.y)*f,
    z=startPos.z,
   },nil)
-  local fx=createParticle(C.assets.particles.telegraphRing,sp,nil,C.enchanted.vineWidth*0.65)
-  if fx then particles[#particles+1]=fx end
+  local fx=createParticle(C.assets.particles.telegraphRing,sp,nil,halfW)
+  if fx then
+   teleFx[#teleFx+1]=fx
+   ctx.manager:trackParticle(fx)
+  end
  end
  playSound(C.assets.sounds.vineCast,et.entity,et.pos)
 
@@ -840,7 +860,7 @@ local function launchVineFromTree(ctx,et,world)
   pos={x=startPos.x,y=startPos.y,z=startPos.z},
   endPos={x=endPos.x,y=endPos.y,z=endPos.z},
   width=C.enchanted.vineWidth,
-  radius=C.enchanted.vineWidth*0.5,
+  radius=halfW,
   owner=ctx.boss,
   createdAt=t0,
   expiresAt=expiresAt,
@@ -848,13 +868,12 @@ local function launchVineFromTree(ctx,et,world)
   severity=2,
   telegraph=true,
   tags={"boss_treant","natures_grasp"},
-  particles=particles,
+  particles={},
   meta={treeId=et.id},
  })
 
  local vineFx={}
  local activated=false
- local halfW=C.enchanted.vineWidth*0.5
  local tickDmg=C.enchanted.vineDps*C.enchanted.vineTickInterval
 
  runTimer(ctx,C.enchanted.vineTelegraph,function()
@@ -863,9 +882,11 @@ local function launchVineFromTree(ctx,et,world)
   if cur>=expiresAt then return nil end
   if not activated then
    activated=true
+   clearTeleFx()
    if hz then
     ctx.manager.objects:updateHazard(vineId,{telegraph=false})
    end
+   local hzOwned=hz and ctx.manager.objects and ctx.manager.objects.hazards and ctx.manager.objects.hazards[vineId]==hz
    for s=0,steps do
     local f=s/steps
     local sp=groundPos({
@@ -873,9 +894,9 @@ local function launchVineFromTree(ctx,et,world)
      y=startPos.y+(endPos.y-startPos.y)*f,
      z=startPos.z,
     },nil)
-    local fx=createParticle(C.assets.particles.vineLine,sp,nil,C.enchanted.vineWidth*0.5)
+    local fx=createParticle(C.assets.particles.vineLine,sp,nil,halfW)
     if fx then
-     if hz and hz.particles then
+     if hzOwned and hz.particles then
       hz.particles[#hz.particles+1]=fx
      else
       vineFx[#vineFx+1]=fx
@@ -903,6 +924,7 @@ local function launchVineFromTree(ctx,et,world)
   end
   return C.enchanted.vineTickInterval
  end,function()
+  clearTeleFx()
   for i=1,#vineFx do ctx.manager:releaseParticle(vineFx[i]) end
   vineFx={}
   if hz and ctx.manager and ctx.manager.objects then
@@ -1099,7 +1121,8 @@ local function executeEnchantTrees(ctx,bossState,hint,world)
    block=ctx.livingArmorBlock,
   })
 
-  local phaseEndAt=now()+C.enchanted.phaseMaxDuration
+  local maxDur=C.enchanted.phaseMaxDuration
+  local phaseEndAt=(type(maxDur)=="number" and maxDur>0) and (now()+maxDur) or nil
   local nextVineAt=now()+C.enchanted.vineInterval
 
   ctx.enchantedTimerCancel=runTimer(ctx,0.25,function()
@@ -1112,7 +1135,7 @@ local function executeEnchantTrees(ctx,bossState,hint,world)
     return nil
    end
    local cur=now()
-   if cur>=phaseEndAt then
+   if phaseEndAt and cur>=phaseEndAt then
     endEnchantedPhase(ctx,"phase_timeout")
     return nil
    end

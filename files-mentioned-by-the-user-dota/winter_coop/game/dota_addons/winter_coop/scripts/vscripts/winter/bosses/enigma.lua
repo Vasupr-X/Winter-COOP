@@ -32,6 +32,8 @@ Enigma.CFG = {
 Enigma.ASSETS = {
  pulseFx = "particles/units/heroes/hero_enigma/enigma_midnight_pulse.vpcf",
  holeFx = "particles/units/heroes/hero_enigma/enigma_blackhole.vpcf",
+ maleficeProjFx = "particles/units/heroes/hero_enigma/enigma_base_attack_eidolon.vpcf",
+ telegraphFx = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
  soundMalefice = "Hero_Enigma.Malefice",
  soundPulse = "Hero_Enigma.Midnight_Pulse",
  soundHole = "Hero_Enigma.Black_Hole",
@@ -39,6 +41,12 @@ Enigma.ASSETS = {
 
 local function isAlive(u)
  return u and not u:IsNull() and u:IsAlive()
+end
+
+local function stopHoleSound(boss)
+ if not boss or boss:IsNull() then return end
+ if boss.StopSound then pcall(function() boss:StopSound(Enigma.ASSETS.soundHole) end) end
+ if StopSoundOn then pcall(StopSoundOn, Enigma.ASSETS.soundHole, boss) end
 end
 
 function Enigma.spawnEidolon(mgr, st, pos, greater)
@@ -64,17 +72,41 @@ end
 function Enigma.castMaleficeProjectile(mgr, st, target)
  if not st or not isAlive(st.boss) or not isAlive(target) then return false end
  if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundMalefice) end
- local cur = st.boss:GetAbsOrigin()
+ local cur = st.boss:GetAbsOrigin() + Vector(0, 0, 96)
+ local dst0 = target:GetAbsOrigin() + Vector(0, 0, 64)
+ local fx = nil
+ if ParticleManager then
+  fx = ParticleManager:CreateParticle(Enigma.ASSETS.maleficeProjFx, PATTACH_WORLDORIGIN, nil)
+  ParticleManager:SetParticleControl(fx, 0, cur)
+  ParticleManager:SetParticleControl(fx, 1, dst0)
+  ParticleManager:SetParticleControl(fx, 2, Vector(Enigma.CFG.maleficeSpeed, 0, 0))
+  ParticleManager:SetParticleControl(fx, 3, cur)
+  mgr:trackParticle(fx)
+ end
+ local function releaseProj()
+  if fx then
+   mgr:releaseParticle(fx)
+   fx = nil
+  end
+ end
  local active = true
- mgr:trackTimer(function() active = false end)
+ local expiresAt = GameRules:GetGameTime() + 4.0
+ mgr:trackTimer(function()
+  active = false
+  releaseProj()
+ end)
  Driver.think(mgr,st,DoUniqueString("enigma_malefice"), function()
-  if not active or not isAlive(st.boss) or not isAlive(target) then return nil end
-  local dst = target:GetAbsOrigin()
+  if not active or not isAlive(st.boss) or not isAlive(target) or GameRules:GetGameTime() >= expiresAt then
+   releaseProj()
+   return nil
+  end
+  local dst = target:GetAbsOrigin() + Vector(0, 0, 64)
   local d = dst - cur
   d.z = 0
   local dist = d:Length2D()
   local step = Enigma.CFG.maleficeSpeed * 0.05
   if dist <= step + 48 then
+   releaseProj()
    target:AddNewModifier(st.boss, nil, "modifier_wc_enigma_malefice", {
     duration = Enigma.CFG.maleficeDuration,
     damage = Enigma.CFG.maleficeDamage,
@@ -83,6 +115,12 @@ function Enigma.castMaleficeProjectile(mgr, st, target)
    return nil
   end
   cur = cur + d:Normalized() * step
+  cur.z = dst.z
+  if fx and ParticleManager then
+   ParticleManager:SetParticleControl(fx, 0, cur)
+   ParticleManager:SetParticleControl(fx, 1, dst)
+   ParticleManager:SetParticleControl(fx, 3, cur)
+  end
   return 0.05
  end, 0.05)
  Trace.log("boss", 2, "ENIGMA_MALEFICE", "target=" .. tostring(target:GetUnitName()))
@@ -169,13 +207,56 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
   severity = 4,
   expiresAt = now + Enigma.CFG.blackHoleWindup + Enigma.CFG.blackHoleDuration,
  })
+ local teleFx = nil
+ if ParticleManager then
+  teleFx = ParticleManager:CreateParticle(Enigma.ASSETS.telegraphFx, PATTACH_WORLDORIGIN, nil)
+  ParticleManager:SetParticleControl(teleFx, 0, cur)
+  ParticleManager:SetParticleControl(teleFx, 1, Vector(Enigma.CFG.blackHoleRadius, 1, 1))
+  mgr:trackParticle(teleFx)
+ end
+ local fx = nil
+ local soundStarted = false
+ local function releaseTele()
+  if teleFx then
+   mgr:releaseParticle(teleFx)
+   teleFx = nil
+  end
+ end
+ local function clearPullModifiers(team)
+  for _, h in pairs(team or {}) do
+   if h and not h:IsNull() and h.RemoveModifierByName then
+    h:RemoveModifierByName("modifier_wc_enigma_blackhole_pull")
+   end
+  end
+ end
+ local function endHole()
+  releaseTele()
+  if fx then
+   mgr:releaseParticle(fx)
+   fx = nil
+  end
+  if soundStarted then
+   soundStarted = false
+   st.holeSoundPlaying = false
+   stopHoleSound(st.boss)
+  end
+  clearPullModifiers(mgr.team)
+ end
  local active = true
- mgr:trackTimer(function() active = false end)
+ mgr:trackTimer(function()
+  active = false
+  endHole()
+ end)
  Driver.think(mgr,st,DoUniqueString("enigma_bh_windup"), function()
-  if not active or not isAlive(st.boss) then return nil end
+  releaseTele()
+  if not active or not isAlive(st.boss) then
+   mgr.objects:removeHazard(hid, "blackhole_aborted")
+   return nil
+  end
   if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundHole) end
+  soundStarted = true
+  st.holeSoundPlaying = true
   local endsAt = GameRules:GetGameTime() + Enigma.CFG.blackHoleDuration
-  local fx = nil
   if ParticleManager then
    fx = ParticleManager:CreateParticle(Enigma.ASSETS.holeFx, PATTACH_WORLDORIGIN, nil)
    ParticleManager:SetParticleControl(fx, 0, cur)
@@ -183,9 +264,7 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
   end
   Driver.think(mgr,st,DoUniqueString("enigma_bh_move"), function()
    if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
-    if fx and ParticleManager then
-     mgr:releaseParticle(fx)
-    end
+    endHole()
     mgr.objects:removeHazard(hid, "blackhole_ended")
     return nil
    end
@@ -199,6 +278,9 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
      rel.z = 0
      local dist = rel:Length2D()
      if dist <= Enigma.CFG.blackHoleRadius then
+      if h.AddNewModifier then
+       h:AddNewModifier(st.boss, nil, "modifier_wc_enigma_blackhole_pull", { duration = 0.25 })
+      end
       if dist > 40 then
        local pulled = GetGroundPosition(h:GetAbsOrigin() + rel:Normalized() * (Enigma.CFG.blackHolePullSpeed * dt), h)
        FindClearSpaceForUnit(h, pulled, false)
@@ -221,6 +303,8 @@ function Enigma.precache(ctx)
  PrecacheUnitByNameSync(Enigma.CFG.greaterEidolonUnitName, ctx)
  PrecacheResource("particle", Enigma.ASSETS.pulseFx, ctx)
  PrecacheResource("particle", Enigma.ASSETS.holeFx, ctx)
+ PrecacheResource("particle", Enigma.ASSETS.maleficeProjFx, ctx)
+ PrecacheResource("particle", Enigma.ASSETS.telegraphFx, ctx)
  PrecacheResource("soundfile", "soundevents/game_sounds_heroes/game_sounds_enigma.vsndevts", ctx)
 end
 
@@ -260,7 +344,14 @@ function Enigma.init()
   end,
   onTick = function(mgr, encState, dt, world)
    local st = encState.enigmaState
-   if not st or not isAlive(st.boss) then return end
+   if not st then return end
+   if not isAlive(st.boss) then
+    if st.holeSoundPlaying then
+     st.holeSoundPlaying = false
+     stopHoleSound(st.boss)
+    end
+    return
+   end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
    local now = GameRules:GetGameTime()
    local bState=mgr.bosses:getBoss("enigma")
@@ -283,6 +374,11 @@ function Enigma.init()
    end)
   end,
   onCleanup = function(mgr, encState)
+   local st = encState.enigmaState
+   if st and st.boss then
+    st.holeSoundPlaying = false
+    stopHoleSound(st.boss)
+   end
    encState.enigmaState = nil
   end,
  })

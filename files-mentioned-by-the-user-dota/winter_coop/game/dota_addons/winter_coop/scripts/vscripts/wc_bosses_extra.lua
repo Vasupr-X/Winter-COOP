@@ -17,11 +17,80 @@ function modifier_wc_bone_chill:IsHidden() return false end
 function modifier_wc_bone_chill:IsDebuff() return true end
 function modifier_wc_bone_chill:IsPurgable() return true end
 function modifier_wc_bone_chill:GetTexture() return "ancient_apparition_chilling_touch" end
+function modifier_wc_bone_chill:OnCreated(kv)
+ if not IsServer() then return end
+ self.dpsPerStack = tonumber(kv and kv.dps_per_stack) or 3
+ self:StartIntervalThink(1.0)
+end
+function modifier_wc_bone_chill:OnIntervalThink()
+ if not IsServer() then return end
+ local p = self:GetParent()
+ if not p or p:IsNull() or not p:IsAlive() then
+  self:StartIntervalThink(-1)
+  self:Destroy()
+  return
+ end
+ local stacks = self:GetStackCount() or 0
+ if stacks <= 0 then return end
+ local c = self:GetCaster()
+ local attacker = (c and not c:IsNull()) and c or p
+ -- Periodic DoT only; strictly never calls AA.addBoneChill (no self-stacking per KB §2.4.4).
+ ApplyDamage({
+  victim = p,
+  attacker = attacker,
+  damage = stacks * (self.dpsPerStack or 3),
+  damage_type = DAMAGE_TYPE_MAGICAL,
+  damage_flags = DOTA_DAMAGE_FLAG_NONE,
+ })
+end
 function modifier_wc_bone_chill:DeclareFunctions()
  return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE }
 end
 function modifier_wc_bone_chill:GetModifierMoveSpeedBonus_Percentage()
  return -math.min(40, self:GetStackCount() * 2)
+end
+
+-- Segmented 6-hit Snowman modifier (KB §2.4.4 / R7_AUDIT_RECONCILIATION.md:30):
+-- Immune to raw damage & spell bursts; strictly decrements 1 hit per real enemy attack.
+modifier_wc_aa_snowman_hits = class({})
+function modifier_wc_aa_snowman_hits:IsHidden() return false end
+function modifier_wc_aa_snowman_hits:IsDebuff() return false end
+function modifier_wc_aa_snowman_hits:IsPurgable() return false end
+function modifier_wc_aa_snowman_hits:GetTexture() return "ancient_apparition_ice_vortex" end
+function modifier_wc_aa_snowman_hits:CheckState()
+ return {
+  [MODIFIER_STATE_ROOTED] = true,
+  [MODIFIER_STATE_DISARMED] = true,
+  [MODIFIER_STATE_MAGIC_IMMUNE] = true,
+ }
+end
+function modifier_wc_aa_snowman_hits:DeclareFunctions()
+ return {
+  MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PHYSICAL,
+  MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_MAGICAL,
+  MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PURE,
+  MODIFIER_EVENT_ON_ATTACK_LANDED,
+ }
+end
+function modifier_wc_aa_snowman_hits:GetAbsoluteNoDamagePhysical() return 1 end
+function modifier_wc_aa_snowman_hits:GetAbsoluteNoDamageMagical() return 1 end
+function modifier_wc_aa_snowman_hits:GetAbsoluteNoDamagePure() return 1 end
+function modifier_wc_aa_snowman_hits:OnAttackLanded(e)
+ if not IsServer() then return end
+ local parent = self:GetParent()
+ if not parent or parent:IsNull() or not parent:IsAlive() or not e or e.target ~= parent then return end
+ local attacker = e.attacker
+ if not attacker or attacker:IsNull() or attacker:GetTeamNumber() == parent:GetTeamNumber() then return end
+ if type(parent.wcOnSegmentHit) == "function" then
+  pcall(parent.wcOnSegmentHit, attacker)
+  return
+ end
+ local nextHp = (parent:GetHealth() or 1) - 1
+ if nextHp <= 0 then
+  parent:ForceKill(false)
+ else
+  parent:SetHealth(nextHp)
+ end
 end
 
 modifier_wc_cold_feet_boss = class({})
@@ -124,4 +193,61 @@ function modifier_wc_et_sleep:IsPurgable() return true end
 function modifier_wc_et_sleep:GetTexture() return "elder_titan_echo_stomp" end
 function modifier_wc_et_sleep:CheckState()
  return { [MODIFIER_STATE_STUNNED] = true, [MODIFIER_STATE_NIGHTMARED] = true }
+end
+
+-- Moving Black Hole hold/disable modifier (KB §2.4.6): visibly disables and flails heroes inside the vortex.
+modifier_wc_enigma_blackhole_pull = class({})
+function modifier_wc_enigma_blackhole_pull:IsHidden() return false end
+function modifier_wc_enigma_blackhole_pull:IsDebuff() return true end
+function modifier_wc_enigma_blackhole_pull:IsPurgable() return false end
+function modifier_wc_enigma_blackhole_pull:GetTexture() return "enigma_black_hole" end
+function modifier_wc_enigma_blackhole_pull:CheckState()
+ return {
+  [MODIFIER_STATE_STUNNED] = true,
+  [MODIFIER_STATE_COMMAND_RESTRICTED] = true,
+ }
+end
+function modifier_wc_enigma_blackhole_pull:DeclareFunctions()
+ return { MODIFIER_PROPERTY_OVERRIDE_ANIMATION }
+end
+function modifier_wc_enigma_blackhole_pull:GetOverrideAnimation()
+ return ACT_DOTA_FLAIL
+end
+
+-- Razor Generator channeling Static Link (KB §2.4.7): untargetable & attack-immune while active, not invulnerable.
+modifier_wc_razor_gen_channeling = class({})
+function modifier_wc_razor_gen_channeling:IsHidden() return false end
+function modifier_wc_razor_gen_channeling:IsDebuff() return false end
+function modifier_wc_razor_gen_channeling:IsPurgable() return false end
+function modifier_wc_razor_gen_channeling:GetTexture() return "razor_static_link" end
+function modifier_wc_razor_gen_channeling:CheckState()
+ return {
+  [MODIFIER_STATE_ATTACK_IMMUNE] = true,
+  [MODIFIER_STATE_UNTARGETABLE] = true,
+ }
+end
+
+-- Native basic-attack hook for Razor's Chained Basic Attack (KB §2.4.7):
+-- Triggers Razor's generator network pulse only when Razor lands a real basic attack on an enemy hero (non-recursive).
+modifier_wc_razor_chain_proc = class({})
+function modifier_wc_razor_chain_proc:IsHidden() return true end
+function modifier_wc_razor_chain_proc:IsDebuff() return false end
+function modifier_wc_razor_chain_proc:IsPurgable() return false end
+function modifier_wc_razor_chain_proc:DeclareFunctions()
+ return { MODIFIER_EVENT_ON_ATTACK_LANDED }
+end
+function modifier_wc_razor_chain_proc:OnAttackLanded(e)
+ if not IsServer() then return end
+ local parent = self:GetParent()
+ if not parent or parent:IsNull() or not parent:IsAlive() or not e or e.attacker ~= parent then return end
+ local target = e.target
+ if not target or target:IsNull() or not target:IsAlive() then return end
+ if target:GetTeamNumber() == parent:GetTeamNumber() then return end
+ if target.IsHero and not target:IsHero() then return end
+ if parent._wcChainProcGuard then return end
+ if type(parent.wcOnAttackLanded) == "function" then
+  parent._wcChainProcGuard = true
+  pcall(parent.wcOnAttackLanded, target)
+  parent._wcChainProcGuard = false
+ end
 end

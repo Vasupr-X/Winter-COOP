@@ -2,7 +2,7 @@ local Driver=require("winter.bosses.cast_driver")
 -- R6 §2.4.7 Boss: Razor
 -- 8 Perimeter Generators, untargetable Static Link stealing damage to Razor,
 -- synchronized Plasma Fields (boss + active generators), and Chained Basic Attack
--- with D/N damage redistribution across N chained heroes.
+-- with D/N damage redistribution across N live generators.
 -- STRICTLY NO Eye of the Storm per approved R6 spec!
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
@@ -15,6 +15,7 @@ Razor.CFG = {
  duration = 300,
  generatorCount = 8, -- R6 §2.4.7: 8 perimeter generators
  generatorOrbitRadius = 1150, -- [П]
+ generatorZoneRadius = 480, -- [П] visible generator zone radius (slight adjacent overlap for multi-hit test)
  generatorHp = 1200, -- [П]
  staticLinkBreakDist = 760, -- [П]
  staticLinkDuration = 7.0,
@@ -23,15 +24,14 @@ Razor.CFG = {
  plasmaGenRadius = 360, -- [П]
  plasmaWindup = 1.1,
  plasmaDamage = 210,
- chainAttackDamage = 360, -- base D redistributed as D / N across N chained heroes!
- chainAttackRadius = 460,
- chainAttackCd = 2.4,
+ chainAttackDamage = 360, -- base D redistributed as D / N across N live generators!
 }
 
 Razor.ASSETS = {
  plasmaFx = "particles/units/heroes/hero_razor/razor_plasmafield.vpcf",
  linkFx = "particles/units/heroes/hero_razor/razor_static_link.vpcf",
  chainFx = "particles/units/heroes/hero_razor/razor_base_attack_impact.vpcf",
+ zoneFx = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
  soundPlasma = "Ability.PlasmaField",
  soundLink = "Ability.static.start",
 }
@@ -40,14 +40,24 @@ local function isAlive(u)
  return u and not u:IsNull() and u:IsAlive()
 end
 
--- Pure-Lua testable D/N damage redistribution helper (R6 §2.4.7).
-function Razor.computeChainDamage(baseDamage, chainedCount)
- local n = math.max(1, math.floor(tonumber(chainedCount) or 1))
- return (tonumber(baseDamage) or Razor.CFG.chainAttackDamage) / n
+local function stopLinkSound(caster)
+ if not caster or caster:IsNull() then return end
+ if caster.StopSound then pcall(function() caster:StopSound(Razor.ASSETS.soundLink) end) end
+ if StopSoundOn then pcall(StopSoundOn, Razor.ASSETS.soundLink, caster) end
+end
+
+-- Pure-Lua testable D/N power redistribution helper (KB §2.4.7).
+-- N = liveGenCount; returns D / N when N > 0, and 0 when N <= 0 (no ghost hits, no div-by-zero).
+function Razor.computeChainDamage(totalDamage, liveGenCount)
+ local n = math.floor(tonumber(liveGenCount) or 0)
+ if n <= 0 then return 0 end
+ return (tonumber(totalDamage) or Razor.CFG.chainAttackDamage) / n
 end
 
 function Razor.spawnGenerators(mgr, st)
  st.generators = {}
+ st.genZoneFx = {}
+ st.genObjIds = {}
  local c = st.center
  for i = 1, Razor.CFG.generatorCount do
   local ang = (i - 1) / Razor.CFG.generatorCount * math.pi * 2
@@ -59,12 +69,23 @@ function Razor.spawnGenerators(mgr, st)
    g:SetMaxHealth(Razor.CFG.generatorHp)
    g:SetHealth(Razor.CFG.generatorHp)
    mgr:trackEntity(g, "razor_generator")
+   local objId = "razor_gen_" .. i
    mgr.objects:registerObject({
-    id = "razor_gen_" .. i,
+    id = objId,
     kind = "razor_generator",
     entity = g,
     pos = { x = pos.x, y = pos.y, z = pos.z },
+    radius = Razor.CFG.generatorZoneRadius,
    })
+   local zfx = nil
+   if ParticleManager then
+    zfx = ParticleManager:CreateParticle(Razor.ASSETS.zoneFx, PATTACH_WORLDORIGIN, nil)
+    ParticleManager:SetParticleControl(zfx, 0, pos)
+    ParticleManager:SetParticleControl(zfx, 1, Vector(Razor.CFG.generatorZoneRadius, 1, 1))
+    mgr:trackParticle(zfx)
+   end
+   st.genZoneFx[g] = zfx
+   st.genObjIds[g] = objId
    st.generators[#st.generators + 1] = g
   end
  end
@@ -72,29 +93,122 @@ function Razor.spawnGenerators(mgr, st)
  return #st.generators
 end
 
-function Razor.castStaticLink(mgr, st, target)
- if not st or not isAlive(st.boss) or not isAlive(target) then return false end
- if st.boss.EmitSound then st.boss:EmitSound(Razor.ASSETS.soundLink) end
+local function isGenFree(st, g)
+ if not isAlive(g) then return false end
+ if st.activeLinkGens and st.activeLinkGens[g] then return false end
+ if g.HasModifier and g:HasModifier("modifier_wc_razor_gen_channeling") then return false end
+ return true
+end
+
+-- Strictly selects a FREE alive generator whose zone covers `target` (KB §2.4.7: no boss fallback, no double-cast on busy generator).
+local function pickLinkCaster(st, target)
+ if not st or not isAlive(target) then return nil end
+ local tPos = target:GetAbsOrigin()
+ local bestFree, bestFreeDist = nil, math.huge
+ for _, g in ipairs(st.generators or {}) do
+  if isGenFree(st, g) then
+   local d = (g:GetAbsOrigin() - tPos):Length2D()
+   if d <= Razor.CFG.generatorZoneRadius and d < bestFreeDist then
+    bestFreeDist = d
+    bestFree = g
+   end
+  end
+ end
+ return bestFree
+end
+
+-- Finds a valid (freeGenerator, aliveHero) pair where the hero stands inside the generator's zone.
+function Razor.findValidLinkPair(st, world, preferredTarget, team)
+ if not st then return nil, nil end
+ if isAlive(preferredTarget) then
+  local g = pickLinkCaster(st, preferredTarget)
+  if g then return g, preferredTarget end
+ end
+ local bestGen, bestHero, bestDist = nil, nil, math.huge
+ local function checkHero(h)
+  if not isAlive(h) then return end
+  local hPos = h:GetAbsOrigin()
+  for _, g in ipairs(st.generators or {}) do
+   if isGenFree(st, g) then
+    local d = (g:GetAbsOrigin() - hPos):Length2D()
+    if d <= Razor.CFG.generatorZoneRadius and d < bestDist then
+     bestDist = d
+     bestGen = g
+     bestHero = h
+    end
+   end
+  end
+ end
+ if world and world.heroes then
+  for _, hr in ipairs(world.heroes) do
+   if hr and hr.alive ~= false then checkHero(hr.entity) end
+  end
+ end
+ if not bestGen and team then
+  for _, h in pairs(team) do
+   checkHero(h)
+  end
+ end
+ return bestGen, bestHero
+end
+
+function Razor.castStaticLink(mgr, st, target, world)
+ if not st or not isAlive(st.boss) then return false end
+ local caster, chosenTarget = Razor.findValidLinkPair(st, world, target, mgr and mgr.team)
+ if not caster or not chosenTarget then return false end
+ target = chosenTarget
+ st.activeLinkGens = st.activeLinkGens or {}
+ st.activeLinkGens[caster] = true
+ local objId = st.genObjIds and st.genObjIds[caster] or nil
+ if caster.AddNewModifier then
+  caster:AddNewModifier(st.boss, nil, "modifier_wc_razor_gen_channeling", { duration = Razor.CFG.staticLinkDuration + 0.5 })
+ end
+ if objId and mgr.objects then
+  mgr.objects:updateObjectState(objId, { state = "channeling", targetable = false })
+ end
+ if caster.EmitSound then caster:EmitSound(Razor.ASSETS.soundLink) end
  local endsAt = GameRules:GetGameTime() + Razor.CFG.staticLinkDuration
  local debuff = target:FindModifierByName("modifier_wc_razor_link")
   or target:AddNewModifier(st.boss, nil, "modifier_wc_razor_link", { duration = Razor.CFG.staticLinkDuration + 6 })
+ -- Stolen damage ALWAYS transfers to Razor (st.boss), never the channeling generator (KB §2.4.7).
  local buff = st.boss:FindModifierByName("modifier_wc_razor_link_buff")
   or st.boss:AddNewModifier(st.boss, nil, "modifier_wc_razor_link_buff", { duration = Razor.CFG.staticLinkDuration + 6 })
  local fx = nil
  if ParticleManager then
-  fx = ParticleManager:CreateParticle(Razor.ASSETS.linkFx, PATTACH_POINT_FOLLOW, st.boss)
-  ParticleManager:SetParticleControlEnt(fx, 0, st.boss, PATTACH_POINT_FOLLOW, "attach_static", st.boss:GetAbsOrigin(), true)
+  fx = ParticleManager:CreateParticle(Razor.ASSETS.linkFx, PATTACH_POINT_FOLLOW, caster)
+  ParticleManager:SetParticleControlEnt(fx, 0, caster, PATTACH_POINT_FOLLOW, "attach_hitloc", caster:GetAbsOrigin(), true)
   ParticleManager:SetParticleControlEnt(fx, 1, target, PATTACH_POINT_FOLLOW, "attach_hitloc", target:GetAbsOrigin(), true)
   mgr:trackParticle(fx)
  end
+ local linkRec = { caster = caster, objId = objId, cleaned = false }
+ local function endLink()
+  if linkRec.cleaned then return end
+  linkRec.cleaned = true
+  if st.activeLinkGens then st.activeLinkGens[caster] = nil end
+  if fx then
+   mgr:releaseParticle(fx)
+   fx = nil
+  end
+  stopLinkSound(caster)
+  if caster and not caster:IsNull() and caster.RemoveModifierByName then
+   caster:RemoveModifierByName("modifier_wc_razor_gen_channeling")
+  end
+  if objId and mgr.objects then
+   mgr.objects:updateObjectState(objId, { state = "active", targetable = true })
+  end
+ end
+ linkRec.endLink = endLink
+ st.activeLinks = st.activeLinks or {}
+ st.activeLinks[#st.activeLinks + 1] = linkRec
  local active = true
- mgr:trackTimer(function() active = false end)
+ mgr:trackTimer(function()
+  active = false
+  endLink()
+ end)
  Driver.think(mgr,st,DoUniqueString("razor_link"), function()
-  if not active or not isAlive(st.boss) or not isAlive(target) or GameRules:GetGameTime() >= endsAt
-   or (st.boss:GetAbsOrigin() - target:GetAbsOrigin()):Length2D() > Razor.CFG.staticLinkBreakDist then
-   if fx and ParticleManager then
-    mgr:releaseParticle(fx)
-   end
+  if not active or not isAlive(st.boss) or not isAlive(caster) or not isAlive(target) or GameRules:GetGameTime() >= endsAt
+   or (caster:GetAbsOrigin() - target:GetAbsOrigin()):Length2D() > Razor.CFG.staticLinkBreakDist then
+   endLink()
    return nil
   end
   local delta = math.floor(Razor.CFG.staticLinkStealPerSec * 0.5)
@@ -102,7 +216,7 @@ function Razor.castStaticLink(mgr, st, target)
   if buff and not buff:IsNull() then buff:SetStackCount(buff:GetStackCount() + delta) end
   return 0.5
  end, 0.5)
- Trace.log("boss", 2, "RAZOR_STATIC_LINK", "target=" .. tostring(target:GetUnitName()))
+ Trace.log("boss", 2, "RAZOR_STATIC_LINK", "caster=" .. tostring(caster:GetUnitName()), "target=" .. tostring(target:GetUnitName()))
  return true
 end
 
@@ -153,31 +267,68 @@ function Razor.castSyncedPlasmaField(mgr, st)
  return true
 end
 
--- R6 §2.4.7: Chained Basic Attack redistributes total D across N nearby chained heroes as D / N.
+-- KB §2.4.7: Chained Basic Attack triggers ONLY when primaryTarget is inside >=1 live generator zone.
+-- Every alive generator strikes every alive hero inside its own zone for D / N (overlapping zones hit multiple times, no recursion).
 function Razor.fireChainedAttack(mgr, st, primaryTarget)
- if not st or not isAlive(st.boss) or not isAlive(primaryTarget) then return false, 0 end
- local chained = { primaryTarget }
- local seen = { [primaryTarget] = true }
- local origin = primaryTarget:GetAbsOrigin()
- for _, h in pairs(mgr.team or {}) do
-  if isAlive(h) and not seen[h] and (h:GetAbsOrigin() - origin):Length2D() <= Razor.CFG.chainAttackRadius then
-   seen[h] = true
-   chained[#chained + 1] = h
+ if not st or st._chainFiring or not isAlive(st.boss) or not isAlive(primaryTarget) then return false, 0 end
+ local liveGens = {}
+ for _, g in ipairs(st.generators or {}) do
+  if isAlive(g) then liveGens[#liveGens + 1] = g end
+ end
+ local liveCount = #liveGens
+ if liveCount == 0 then return false, 0 end
+ local primaryPos = primaryTarget:GetAbsOrigin()
+ local inAnyZone = false
+ for _, g in ipairs(liveGens) do
+  if (primaryPos - g:GetAbsOrigin()):Length2D() <= Razor.CFG.generatorZoneRadius then
+   inAnyZone = true
+   break
   end
  end
+ if not inAnyZone then return false, 0 end
+ if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_ATTACK) end
  local buff = st.boss:FindModifierByName("modifier_wc_razor_link_buff")
  local bonus = buff and not buff:IsNull() and buff:GetStackCount() or 0
- local perHeroDmg = Razor.computeChainDamage(Razor.CFG.chainAttackDamage + bonus, #chained)
- for _, h in ipairs(chained) do
-  if ParticleManager then
-   local hit = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_ABSORIGIN_FOLLOW, h)
-   ParticleManager:SetParticleControlEnt(hit, 0, h, PATTACH_POINT_FOLLOW, "attach_hitloc", h:GetAbsOrigin(), true)
-   ParticleManager:ReleaseParticleIndex(hit)
+ local perGenDmg = Razor.computeChainDamage(Razor.CFG.chainAttackDamage + bonus, liveCount)
+ if perGenDmg <= 0 then return false, 0 end
+ st._chainFiring = true
+ local hits = 0
+ local ok, err = pcall(function()
+  for _, g in ipairs(liveGens) do
+   local gPos = g:GetAbsOrigin()
+   for _, h in pairs(mgr.team or {}) do
+    if isAlive(h) and (h:GetAbsOrigin() - gPos):Length2D() <= Razor.CFG.generatorZoneRadius then
+     hits = hits + 1
+     if ParticleManager then
+      local beam = ParticleManager:CreateParticle(Razor.ASSETS.linkFx, PATTACH_POINT_FOLLOW, g)
+      ParticleManager:SetParticleControlEnt(beam, 0, g, PATTACH_POINT_FOLLOW, "attach_hitloc", gPos, true)
+      ParticleManager:SetParticleControlEnt(beam, 1, h, PATTACH_POINT_FOLLOW, "attach_hitloc", h:GetAbsOrigin(), true)
+      mgr:trackParticle(beam)
+      local function releaseBeam()
+       if beam then
+        mgr:releaseParticle(beam)
+        beam = nil
+       end
+      end
+      mgr:trackTimer(releaseBeam)
+      Driver.think(mgr, st, DoUniqueString("razor_chain_beam"), function()
+       releaseBeam()
+       return nil
+      end, 0.35)
+
+      local hit = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_ABSORIGIN_FOLLOW, h)
+      ParticleManager:SetParticleControlEnt(hit, 0, h, PATTACH_POINT_FOLLOW, "attach_hitloc", h:GetAbsOrigin(), true)
+      ParticleManager:ReleaseParticleIndex(hit)
+     end
+     Driver.damage({ victim = h, attacker = st.boss, damage = perGenDmg, damage_type = DAMAGE_TYPE_PHYSICAL })
+    end
+   end
   end
-  Driver.damage({ victim = h, attacker = st.boss, damage = perHeroDmg, damage_type = DAMAGE_TYPE_PHYSICAL })
- end
- Trace.log("boss", 2, "RAZOR_CHAIN_ATTACK", "n=" .. #chained, "perHero=" .. math.floor(perHeroDmg))
- return true, perHeroDmg
+ end)
+ st._chainFiring = false
+ if not ok then error(err) end
+ Trace.log("boss", 2, "RAZOR_CHAIN_ATTACK", "gens=" .. liveCount, "hits=" .. hits, "perGen=" .. math.floor(perGenDmg))
+ return true, perGenDmg
 end
 
 function Razor.precache(ctx)
@@ -186,6 +337,7 @@ function Razor.precache(ctx)
  PrecacheUnitByNameSync(Razor.CFG.generatorUnitName, ctx)
  PrecacheResource("particle", Razor.ASSETS.plasmaFx, ctx)
  PrecacheResource("particle", Razor.ASSETS.linkFx, ctx)
+ PrecacheResource("particle", Razor.ASSETS.zoneFx, ctx)
  PrecacheResource("soundfile", "soundevents/game_sounds_heroes/game_sounds_razor.vsndevts", ctx)
 end
 
@@ -208,10 +360,19 @@ function Razor.init()
     boss = boss,
     center = { x = c.x, y = c.y, z = c.z },
     generators = {},
+    genZoneFx = {},
+    genObjIds = {},
+    activeLinks = {},
+    activeLinkGens = {},
     nextActionAt = GameRules:GetGameTime() + 2.5,
-    nextChainAt = GameRules:GetGameTime() + 2.0,
    }
    Razor.spawnGenerators(mgr, st)
+   boss.wcOnAttackLanded = function(victim)
+    Razor.fireChainedAttack(mgr, st, victim)
+   end
+   if boss.AddNewModifier then
+    boss:AddNewModifier(boss, nil, "modifier_wc_razor_chain_proc", {})
+   end
    encState.razorState = st
    Driver.register(mgr,{
     id = "razor",
@@ -220,36 +381,74 @@ function Razor.init()
     phases = { { id = "storm_grid", minHpPct = 0 } },
     -- Strictly NO Eye of the Storm per R6 §2.4.7!
     patterns = {
-     { id = "static_link", cooldown = 11, priority = 1.8 },
+     {
+      id = "static_link",
+      cooldown = 11,
+      priority = 1.8,
+      canExecute = function(_, world)
+       local g, h = Razor.findValidLinkPair(st, world, nil, mgr.team)
+       return g ~= nil and h ~= nil
+      end,
+     },
      { id = "synced_plasma_field", cooldown = 9, priority = 1.9, major = true },
     },
    })
   end,
   onTick = function(mgr, encState, dt, world)
    local st = encState.razorState
-   if not st or not isAlive(st.boss) then return end
+   if not st then return end
+   -- Release ground zone rings as soon as a generator dies
+   if st.genZoneFx then
+    for _, g in ipairs(st.generators or {}) do
+     if not isAlive(g) and st.genZoneFx[g] then
+      mgr:releaseParticle(st.genZoneFx[g])
+      st.genZoneFx[g] = nil
+     end
+    end
+   end
+   if not isAlive(st.boss) then
+    for _, rec in ipairs(st.activeLinks or {}) do
+     if rec.endLink then rec.endLink() end
+    end
+    st.activeLinks = {}
+    st.activeLinkGens = {}
+    return
+   end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
    local now = GameRules:GetGameTime()
    local bState=mgr.bosses:getBoss("razor")
    local targets=Driver.tick(mgr,bState,world,now)
-   if targets and now >= st.nextChainAt then
-    st.nextChainAt = now + Razor.CFG.chainAttackCd
-    local primary = targets[1].entity
-    if isAlive(primary) then Razor.fireChainedAttack(mgr, st, primary) end
-   end
    if not targets or now < st.nextActionAt then return end
    local patId,hint=Driver.choose(mgr,bState,world,now,targets)
    if not patId then return end
    st.nextActionAt = now + 3.8
    Driver.issue(mgr,bState,patId,hint.target,function()
-   if patId == "static_link" and hint and hint.target then
-    return Razor.castStaticLink(mgr, st, hint.target)
+   if patId == "static_link" then
+    return Razor.castStaticLink(mgr, st, hint and hint.target, world)
    elseif patId == "synced_plasma_field" then
     return Razor.castSyncedPlasmaField(mgr, st)
    end
    end)
   end,
   onCleanup = function(mgr, encState)
+   local st = encState.razorState
+   if st then
+    for _, rec in ipairs(st.activeLinks or {}) do
+     if rec.endLink then rec.endLink() end
+    end
+    st.activeLinks = {}
+    st.activeLinkGens = {}
+    if st.boss and not st.boss:IsNull() then
+     st.boss.wcOnAttackLanded = nil
+    end
+    stopLinkSound(st.boss)
+    if st.genZoneFx then
+     for g, zfx in pairs(st.genZoneFx) do
+      if zfx then mgr:releaseParticle(zfx) end
+      st.genZoneFx[g] = nil
+     end
+    end
+   end
    encState.razorState = nil
   end,
  })
