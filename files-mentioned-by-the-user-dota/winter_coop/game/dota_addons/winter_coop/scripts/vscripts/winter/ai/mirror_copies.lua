@@ -88,7 +88,11 @@ function Mirror.spawnCopyEntity(snapshot, pos)
   for pid = 0, 3 do copy:SetControllableByPlayer(pid, false) end
  end
  if copy.HeroLevelUp then
-  while copy:GetLevel() < (snapshot.level or 1) do copy:HeroLevelUp(false) end
+  while copy:GetLevel() < (snapshot.level or 1) do
+   local before=copy:GetLevel()
+   copy:HeroLevelUp(false)
+   if copy:GetLevel()<=before then break end
+  end
  end
  for _, ab in ipairs(snapshot.abilities or {}) do
   local a = copy:FindAbilityByName(ab.name)
@@ -209,21 +213,38 @@ local function executeAction(copyState, action, targetHero, summary)
   local dest = Vector(uPos.x + (dx / len) * 320, uPos.y + (dy / len) * 320, uPos.z or 0)
   u:MoveToPosition(dest)
  elseif action == "cast_damage" or action == "cast_control" or action == "cast_defensive" or action == "peel_ally" then
-  -- Find first ready non-passive hero ability
-  local casted = false
-  if u.GetAbilityCount then
-   for i = 0, math.min(5, u:GetAbilityCount() - 1) do
-    local ab = u:GetAbilityByIndex(i)
-    if ab and not ab:IsNull() and ab:GetLevel() > 0 and ab:IsFullyCastable() and not ab:IsPassive() then
-     local beh = ab:GetBehavior()
-     local isNoTarget = bit and bit.band and bit.band(beh, DOTA_ABILITY_BEHAVIOR_NO_TARGET) ~= 0
-     local isPoint = bit and bit.band and bit.band(beh, DOTA_ABILITY_BEHAVIOR_POINT) ~= 0
-     local isUnit = bit and bit.band and bit.band(beh, DOTA_ABILITY_BEHAVIOR_UNIT_TARGET) ~= 0
-     if isNoTarget then u:CastAbilityNoTarget(ab, -1) casted = true break
-     elseif isUnit then u:CastAbilityOnTarget(tEnt, ab, -1) casted = true break
-     elseif isPoint then u:CastAbilityOnPosition(tEnt:GetAbsOrigin(), ab, -1) casted = true break end
-    end
+  local casted=false
+  local counts=(summary.castCounts or {})[action=="peel_ally" and "cast_control" or action] or {}
+  local options={}
+  local function consider(ab,item)
+   if not ab or ab:IsNull() or ab:IsHidden() or not ab:IsActivated() or not ab:IsFullyCastable() then return end
+   local weight=counts[ab:GetAbilityName()] or 0
+   if item and weight==0 then return end
+   if not item and ab:GetLevel()<1 then return end
+   local beh=ab:GetBehaviorInt()
+   if bit.band(beh,DOTA_ABILITY_BEHAVIOR_PASSIVE+DOTA_ABILITY_BEHAVIOR_TOGGLE)~=0 then return end
+   options[#options+1]={ability=ab,behavior=beh,weight=weight,index=#options}
+  end
+  for i=0,u:GetAbilityCount()-1 do consider(u:GetAbilityByIndex(i),false) end
+  for i=0,5 do consider(u:GetItemInSlot(i),true) end
+  table.sort(options,function(a,b)
+   if a.weight==b.weight then return a.index<b.index end
+   return a.weight>b.weight
+  end)
+  local victim=action=="cast_defensive" and u or tEnt
+  for _,opt in ipairs(options) do
+   local ab,beh=opt.ability,opt.behavior
+   local range=ab:GetCastRange(u:GetAbsOrigin(),victim)
+   local inRange=range<=0 or (victim:GetAbsOrigin()-u:GetAbsOrigin()):Length2D()<=range+u:GetCastRangeBonus()
+   if bit.band(beh,DOTA_ABILITY_BEHAVIOR_NO_TARGET)~=0 then
+    u:CastAbilityNoTarget(ab,-1) casted=true
+   elseif inRange and bit.band(beh,DOTA_ABILITY_BEHAVIOR_UNIT_TARGET)~=0 then
+    local team=victim==u and DOTA_UNIT_TARGET_TEAM_FRIENDLY or DOTA_UNIT_TARGET_TEAM_ENEMY
+    if bit.band(ab:GetAbilityTargetTeam(),team)~=0 then u:CastAbilityOnTarget(victim,ab,-1) casted=true end
+   elseif inRange and bit.band(beh,DOTA_ABILITY_BEHAVIOR_POINT)~=0 then
+    u:CastAbilityOnPosition(victim:GetAbsOrigin(),ab,-1) casted=true
    end
+   if casted then break end
   end
   if not casted then u:MoveToTargetToAttack(tEnt) end
  else
@@ -273,10 +294,11 @@ function Mirror.init()
    encState.mirrorState = { copies = copies, teamBoard = {} }
    Trace.log("mirror", 1, "MIRROR_START", "copies=" .. #copies)
   end,
-  onTick = function(mgr, encState, world, dt)
+  onTick = function(mgr, encState, dt, world)
    local st = encState.mirrorState
    if not st then return end
-   local now = world.time or GameRules:GetGameTime()
+   world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
+   local now = (world and world.time) or GameRules:GetGameTime()
    -- Prune expired team board requests
    for i = #st.teamBoard, 1, -1 do
     if st.teamBoard[i].expiresAt <= now then table.remove(st.teamBoard, i) end

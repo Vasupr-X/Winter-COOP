@@ -1,16 +1,31 @@
 return function(R)
 local X,C=R.X,R.C
+local IoR7=require("winter.io_r7")
 local B,I,F={},{},{}
 R.modules.brewmaster=B R.modules.wisp=I R.modules.batrider=F
 local hidden=R.mod("element",nil,{[MODIFIER_STATE_OUT_OF_GAME]=true,[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_STUNNED]=true,[MODIFIER_STATE_UNSELECTABLE]=true})
 local drunk=R.mod("drunk",{MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE,MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
-function drunk:GetModifierIncomingDamage_Percentage() return -50 end
+-- R7 §17.3.16: 10% incoming damage reduction (replaces cancelled 50% DR!)
+function drunk:GetModifierIncomingDamage_Percentage() return -10 end
 function drunk:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()-C.variance end
 local used={}
+-- R7 §17.3.16: Thunder Clap launches nearby enemies upward like Walrus Punch & knocks Brewmaster backward!
 R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
- local q=X.safe(h,h:GetAbsOrigin(),p)
- if GridNav:IsTraversable(p) and not GridNav:IsBlocked(p) and GridNav:CanFindPath(h:GetAbsOrigin(),p) then q=p end
- X.arc(h,a,h,q,.55,340,function() o:OnSpellStart() end)
+ o:OnSpellStart()
+ local origin=h:GetAbsOrigin()
+ local radius=math.max(400,o:GetSpecialValueFor("radius") or 400)
+ h:EmitSound("Hero_Tusk.WalrusPunch.Target")
+ for _,v in ipairs(X.all(h,origin,radius)) do
+  if v.winterFoe and not v.boss and X.live(v) then
+   local vp=v:GetAbsOrigin()
+   X.arc(h,a,v,vp,0.75,380,function() end)
+  end
+ end
+ local backDir=-h:GetForwardVector() backDir.z=0
+ if backDir:Length2D()>0.1 then
+  local backPos=X.safe(h,origin,origin+backDir:Normalized()*280)
+  X.arc(h,a,h,backPos,0.34,110,function() end)
+ end
 end,true)
 local clock=R.mod("brewclock")
 function clock:GetTexture() return "brewmaster_cinder_brew" end
@@ -72,12 +87,63 @@ function B.sync(m,e,h,on)
  if on[2]==0 then m.brewAt=nil h:RemoveModifierByName("modifier_wc_brewclock") end
  R.swap(m,"clap",on[1]==1) R.swap(m,"element",on[4]==1)
 end
+-- R7 §17.3.16: Sequential Spirit Shells on lethal damage (Earth 75% -> Fire 50% -> Storm 25%; Scepter adds Void 5% HP / 50% evasion / 75% DR)
+B.SHELL_ORDER = {
+ { key = "earth", hpPct = 0.75 },
+ { key = "fire", hpPct = 0.50 },
+ { key = "storm", hpPct = 0.25 },
+ { key = "void", hpPct = 0.05, scepterOnly = true, evasion = 50, dr = 75 },
+}
+
+-- R7 §17.3.16: New Brewmaster Innate (Delayed Damage: 30% over 5s, Shard -> 50% over 5s [П])
+function B.computeDelayedDamage(rawDamage, hasShard)
+ local frac = hasShard and 0.50 or 0.30
+ return rawDamage * (1 - frac), rawDamage * frac, 5.0
+end
+
+function B.getShellSequence(hasScepter)
+ local out = {}
+ for _, s in ipairs(B.SHELL_ORDER) do
+  if not s.scepterOnly or hasScepter then out[#out + 1] = s end
+ end
+ return out
+end
+
+function B.hurt(m,e,h,on)
+ if e.unit~=h or not X.live(h) or e.damage<=0 or m.staggerTick then return end
+ -- Innate delayed damage stagger (30% or 50% with Shard over 5s)
+ local immediate,delayed,dur=B.computeDelayedDamage(e.damage,h:HasModifier("modifier_item_aghanims_shard"))
+ if delayed>1 then
+  h:SetHealth(math.min(h:GetMaxHealth(),h:GetHealth()+delayed))
+  local ticks=5
+  local perTick=delayed/ticks
+  X.timer(h,1.0,function()
+   if not X.live(h) or ticks<=0 then return end
+   ticks=ticks-1
+   m.staggerTick=true
+   ApplyDamage({victim=h,attacker=e.attacker or h,damage=perTick,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NON_LETHAL})
+   m.staggerTick=nil
+   if ticks>0 then return 1.0 end
+  end)
+ end
+end
+
 function B.tick(m,e,h,on)
  if on[3]==0 then h:RemoveModifierByName("modifier_wc_drunk") return end
  if not h:IsAlive() or X.now()<(m.sleepCheck or -1) then return end
  m.sleepCheck=X.now()+C.check
  R.buff(h,h,"drunk",C.check+.5):SetStackCount(RandomInt(0,C.variance*2))
- if h:IsMoving() and RollPercentage(C.sleep) then h:AddNewModifier(h,nil,"modifier_stunned",{duration=C.nap}) h:StartGesture(ACT_DOTA_DISABLED) end
+ -- R7 §17.3.16: Replace cancelled random sleep with gentle Drunken Stagger (20-45 deg deviation, 0.4-0.8s [П], NO stun!)
+ if h:IsMoving() and RollPercentage(22) then
+  local fwd=h:GetForwardVector() fwd.z=0
+  if fwd:Length2D()>0.1 then
+   local deg=RandomFloat(20,45)*(RandomInt(0,1)==0 and 1 or -1)
+   local rad=math.rad(deg)
+   local dev=Vector(fwd.x*math.cos(rad)-fwd.y*math.sin(rad),fwd.x*math.sin(rad)+fwd.y*math.cos(rad),0):Normalized()
+   local stepPos=X.safe(h,h:GetAbsOrigin(),h:GetAbsOrigin()+dev*160)
+   h:MoveToPosition(stepPos)
+  end
+ end
 end
 local tipsy=R.mod("tipsy",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
 function tipsy:GetModifierMoveSpeedBonus_Percentage() return C.variance*math.sin(self:GetElapsedTime()*4) end
@@ -89,10 +155,21 @@ function B.start(m,e,h,on)
  R.allies(h,h:GetAbsOrigin(),h:Script_GetAttackRange(),function(v) if v~=h then pool[#pool+1]=v end end)
  if #pool>0 then m.mistake=pool[RandomInt(1,#pool)] end
 end
+-- R7 §17.3.16: Distinct hit sounds for all 7 Drunken Brawler attack rolls (no cacophony)
+local BREW_SOUNDS={
+ [1]="Hero_Hoodwink.AcornShot.Target", -- weak hit
+ [2]="Hero_Brewmaster.Attack", -- normal
+ [3]="Hero_Brewmaster.Brawler.Crit", -- lucky crit
+ [4]="Hero_MonkeyKing.Strike.Impact", -- wide cleave
+ [5]="Hero_Slardar.Bash", -- stun
+ [6]="Hero_Spirit_Breaker.GreaterBash", -- knockback
+ [7]="Hero_Brewmaster.Attack", -- double hit
+}
 function B.land(m,e,h,on)
  if on[3]~=1 or e.attacker~=h or not e.target or m.double then return end
  local u=e.target local a=h:FindAbilityByName("brewmaster_drunken_brawler")
  local n=e.damage or 0
+ if BREW_SOUNDS[m.roll] then u:EmitSound(BREW_SOUNDS[m.roll]) end
  if X.live(m.mistake) then
   u=m.mistake n=h:GetAverageTrueAttackDamage(u)*({.5,1,1.5,2,1.1,1.2,.75})[m.roll]
   X.hurt(h,a,u,n,true)
@@ -110,23 +187,27 @@ function B.land(m,e,h,on)
   m.double=nil
  end
 end
-local io=R.mod("charge",{MODIFIER_PROPERTY_HEALTH_BONUS,MODIFIER_PROPERTY_MANA_BONUS,MODIFIER_PROPERTY_MODEL_SCALE,MODIFIER_EVENT_ON_HEALTH_GAINED,MODIFIER_EVENT_ON_MANA_GAINED})
-function io:GetModifierHealthBonus() return (self.hp or 0)*self:GetStackCount()/C.limit*C.resources end
-function io:GetModifierManaBonus() return (self.mp or 0)*self:GetStackCount()/C.limit*C.resources end
-function io:GetModifierModelScale() return self:GetStackCount()/C.limit*C.size*100 end
-function io:GetTexture() return "wisp_overcharge" end
+-- R7 §17.3.17 Io (Confirmed Dec 24, 18:53 MSK):
+-- Gift 1: Q Controllable Multi-Tether (up to 3 allies, toggle per ally, 150% split transfer)
+-- Gift 2: W Big Orbital Spirit (cancelled growth removed)
+-- Gift 3: Innate Equilibrium "Эмпатия" (70/30 damage & individual duration split, zero recursion; E Overcharge stays standard!)
+-- Gift 4: R Relocate Portal Pair (A <-> B with shared winter/spatial.lua Tether length & exit lockout)
+local io=R.mod("charge",{MODIFIER_EVENT_ON_HEALTH_GAINED,MODIFIER_EVENT_ON_MANA_GAINED,MODIFIER_EVENT_ON_TAKEDAMAGE})
+function io:GetTexture() return "wisp_tether" end
 local giving=false
 local function transfer(b,e,hp)
- if not IsServer() or giving or b.adjust or e.unit~=b:GetParent() or not b.m then return end
+ if not IsServer() or giving or e.unit~=b:GetParent() or not b.m then return end
  local links=b.m.links or {}
- local n=0 for _ in pairs(links) do n=n+1 end
+ local n=0 for v in pairs(links) do if X.live(v) then n=n+1 end end
  if n==0 then return end
- local amount=(e.gain or 0)*C.transfer/math.max(1,n/3)
+ local share=IoR7.transferSharePerAlly(n)
+ local amount=(e.gain or 0)*share
+ if amount<=0 then return end
  giving=true
  local ok,msg=pcall(function()
   for v in pairs(links) do if X.live(v) then
    if hp then v:Heal(amount,b:GetAbility()) else v:GiveMana(amount) end
-   X.log("TRANSFER",e.unit,v,hp,amount)
+   X.log("TRANSFER",e.unit,v,hp,amount,share)
   end end
  end)
  giving=false
@@ -134,12 +215,57 @@ local function transfer(b,e,hp)
 end
 function io:OnHealthGained(e) transfer(self,e,true) end
 function io:OnManaGained(e) transfer(self,e,false) end
+function io:OnTakeDamage(e)
+ if not IsServer() or IoR7.empathyGuard or not self.m or self.m.on[3]~=1 then return end
+ local h=self:GetParent()
+ if not X.live(h) or (e.damage or 0)<=1 then return end
+ local links=self.m.links or {}
+ local allyList={}
+ for v in pairs(links) do if X.live(v) then allyList[#allyList+1]=v end end
+ if #allyList==0 then return end
+ local isIo=(e.unit==h)
+ local isLinkedAlly=(not isIo and links[e.unit]~=nil)
+ if not isIo and not isLinkedAlly then return end
+ local split=IoR7.computeEmpathySplit(e.damage,isIo,isLinkedAlly and e.unit or nil,allyList)
+ local origKeep=isIo and split.io or (split.allies[e.unit] or e.damage)
+ local refund=math.max(0,e.damage-origKeep)
+ IoR7.empathyGuard=true
+ pcall(function()
+  if refund>0 and X.live(e.unit) then
+   e.unit:SetHealth(math.min(e.unit:GetMaxHealth(),e.unit:GetHealth()+refund))
+  end
+  if not isIo and split.io>0 and X.live(h) then
+   ApplyDamage({victim=h,attacker=e.attacker or h,damage=split.io,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS})
+  end
+  for _,ally in ipairs(allyList) do
+   if ally~=e.unit and (split.allies[ally] or 0)>0 and X.live(ally) then
+    ApplyDamage({victim=ally,attacker=e.attacker or h,damage=split.allies[ally],damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS})
+   end
+  end
+ end)
+ IoR7.empathyGuard=false
+end
 local spirit=R.mod("bigspirit",{MODIFIER_PROPERTY_MODEL_SCALE},{[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY]=true})
 function spirit:GetModifierModelScale() return 55 end
 local function unlink(m,u)
- X.cut(m.links[u]) m.links[u]=nil
+ if m.links and m.links[u] then X.cut(m.links[u]) m.links[u]=nil end
+ if m.linksExit and m.linksExit[u] then X.cut(m.linksExit[u]) m.linksExit[u]=nil end
 end
-R.skill("link","wisp_tether",function() end,true)
+-- R7 §17.3.17 Q Tether: controllable multi-links (cast on ally toggles link on/off, max 3 allies)
+R.skill("link","wisp_tether",function(m,a,o,h,u)
+ if not X.live(u) or u==h or u:GetTeamNumber()~=h:GetTeamNumber() then return end
+ m.links=m.links or {} m.linksExit=m.linksExit or {}
+ if m.links[u] then
+  unlink(m,u)
+  X.log("TETHER_BREAK",h,u)
+  return
+ end
+ local cnt=0 for v in pairs(m.links) do if X.live(v) then cnt=cnt+1 else unlink(m,v) end end
+ if cnt>=IoR7.CFG.maxLinks then return end
+ m.links[u]=R.line("link",h:GetAbsOrigin(),u:GetAbsOrigin())
+ h:EmitSound("Hero_Wisp.Tether")
+ X.log("TETHER_ADD",h,u,cnt+1)
+end,true)
 R.skill("inward","wisp_spirits_in",function(m) m.rad=-1 end,true)
 R.skill("outward","wisp_spirits_out",function(m) m.rad=1 end,true)
 R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
@@ -149,7 +275,7 @@ R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
  local start=X.now() local ang=0 local r=300 local t=start local hits={}
  m.rotating=true m.rad=0
  local disabled={}
- for _,k in ipairs({"wc_charge","wc_move","wisp_relocate","wisp_overcharge"}) do
+ for _,k in ipairs({"wc_move","wisp_relocate","wisp_overcharge"}) do
   local ab=h:FindAbilityByName(k)
   if ab and ab:IsActivated() then disabled[ab]=true ab:SetActivated(false) end
  end
@@ -159,7 +285,7 @@ R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
   ang=ang+dt*C.orbit r=math.max(130,math.min(700,r+dt*m.rad*220))
   local p=GetGroundPosition(u:GetAbsOrigin()+Vector(math.cos(ang),math.sin(ang),0)*r,h)
   h:SetAbsOrigin(p)
-  R.foes(h,p,R.val(o,"hero_hit_radius",110)*(1+(m.heat or 0)*C.size/C.limit),function(v)
+  R.foes(h,p,R.val(o,"hero_hit_radius",110)*1.35,function(v)
    if (hits[v] or -1)<t then
     hits[v]=t+C.collision X.pop("healJ",nil,nil,v)
     X.hurt(h,a,v,5*R.val(o,"hero_damage",100))
@@ -172,26 +298,25 @@ R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
   X.release(h,lock)
  end)
 end)
-R.skill("charge","wisp_overcharge",function(m,a,o,h)
- if not a:GetToggleState() and (m.heat or 0)>=C.critical and h:IsAlive() and m.on[3]==1 then a:ToggleAbility() return end
- m.hot=a:GetToggleState()
- if m.hot then
-  o:OnSpellStart()
-  local b=h:FindModifierByName("modifier_wisp_overcharge")
-  if b then b:SetDuration(-1,true) end
- else h:RemoveModifierByName("modifier_wisp_overcharge") end
-end,"toggle")
+-- R7 §17.3.17 R Relocate: Portal Pair (A <-> B) placed on ground using shared winter/spatial.lua!
 R.skill("move","wisp_relocate",function(m,a,o,h,u,p)
- if not GridNav:IsTraversable(p) or GridNav:IsBlocked(p) or not GridNav:CanFindPath(h:GetAbsOrigin(),p) then return end
- local list={}
- for v in pairs(m.links or {}) do list[v]=true end
- R.allies(h,h:GetAbsOrigin(),1400,function(v) if v:HasModifier("modifier_wisp_tether_haste") then list[v]=true end end)
- FindClearSpaceForUnit(h,p,true)
- for v in pairs(list) do if X.live(v) then FindClearSpaceForUnit(v,p,true) end end
- X.pop("rift",p,300)
+ if not GridNav:IsTraversable(p) or GridNav:IsBlocked(p) then return end
+ local ownerKey=h:entindex()
+ local pair,err=IoR7.placePortal(ownerKey,{x=p.x,y=p.y,z=p.z},X.now())
+ if not pair then return end
+ if m.portalFxA then X.cut(m.portalFxA) m.portalFxA=nil end
+ if m.portalFxB then X.cut(m.portalFxB) m.portalFxB=nil end
+ if pair.a then m.portalFxA=X.particle("rift",Vector(pair.a.x,pair.a.y,pair.a.z),135) end
+ if pair.b then m.portalFxB=X.particle("rift",Vector(pair.b.x,pair.b.y,pair.b.z),135) end
+ h:EmitSound("Hero_Wisp.Relocate")
+ X.log("IO_PORTAL",h,nil,pair.gen,pair.active)
 end,true)
 function I.sync(m,e,h,on)
- for i,k in ipairs({"link","rotate","charge","move"}) do R.swap(m,k,on[i]==1) end
+ -- E Overcharge remains standard (Gift 3 is Innate Equilibrium "Эмпатия"!)
+ R.swap(m,"link",on[1]==1)
+ R.swap(m,"rotate",on[2]==1)
+ R.swap(m,"charge",false)
+ R.swap(m,"move",on[4]==1)
  for _,k in ipairs({"inward","outward"}) do
   local a=R.swap(m,k,on[2]==1)
   if a and on[2]==1 then a:SetActivated(m.rotating==true) end
@@ -199,38 +324,64 @@ function I.sync(m,e,h,on)
 end
 function I.tick(m,e,h,on)
  require("winter.wardrobe").refreshIo(h)
- local now=X.now() local dt=math.min(.3,now-(m.clock or now)) m.clock=now
+ local now=X.now()
  local tether=h:FindAbilityByName("wisp_tether")
  local range=tether and tether:GetCastRange(h:GetAbsOrigin(),nil) or 1000
  if range<=0 then range=1000 end
- m.links=m.links or {}
- if X.live(h) and on[1]==1 then
-  R.allies(h,h:GetAbsOrigin(),range,function(u)
-   if u~=h and not u.wcGone and not m.links[u] then
-    m.links[u]=R.line("link",h:GetAbsOrigin(),u:GetAbsOrigin())
-    X.log("TETHER",h,u)
+ m.links=m.links or {} m.linksExit=m.linksExit or {}
+ local ownerKey=h:entindex()
+ local pair=IoR7.activePortals[ownerKey]
+ if pair and (now>=pair.expiresAt or on[4]==0 or not X.live(h)) then
+  IoR7.clearPortals(ownerKey)
+  if m.portalFxA then X.cut(m.portalFxA) m.portalFxA=nil end
+  if m.portalFxB then X.cut(m.portalFxB) m.portalFxB=nil end
+  pair=nil
+ end
+ -- Portal traversal check for allied heroes (with per-unit exit lockout & Greevil safety guard)
+ if pair and pair.active then
+  R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(ally)
+   if X.live(ally) then
+    local ap=ally:GetAbsOrigin()
+    local latched=ally:HasModifier("modifier_wc_greevil_drag")
+    local tp,dest=IoR7.stepUnitPortalCheck(pair,ally:entindex(),{x=ap.x,y=ap.y,z=ap.z},latched)
+    if tp and dest then
+     local gp=GetGroundPosition(Vector(dest.x,dest.y,dest.z),ally)
+     FindClearSpaceForUnit(ally,gp,true)
+     X.pop("rift",gp,120)
+    end
    end
   end)
  end
+ -- Portal-aware Tether length & dual-segment visuals (R7 §17.3.17: e.g. 300 + 400 = 700 stays linked!)
+ local hp=h:GetAbsOrigin()
  for u,id in pairs(m.links) do
-  if not X.live(h) or not X.live(u) or u.wcGone or on[1]==0 or (u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()>range then unlink(m,u)
+  local effDist,mode,pPair=IoR7.effectiveTetherDistance({x=hp.x,y=hp.y,z=hp.z},X.live(u) and u:GetAbsOrigin() or hp)
+  if not X.live(h) or not X.live(u) or u.wcGone or on[1]==0 or effDist>range then
+   unlink(m,u)
   else
-   ParticleManager:SetParticleControl(id,0,h:GetAbsOrigin()+Vector(0,0,85))
-   ParticleManager:SetParticleControl(id,1,u:GetAbsOrigin()+Vector(0,0,85))
+   local up=u:GetAbsOrigin()
+   if mode=="direct" or not pPair then
+    if m.linksExit[u] then X.cut(m.linksExit[u]) m.linksExit[u]=nil end
+    ParticleManager:SetParticleControl(id,0,hp+Vector(0,0,85))
+    ParticleManager:SetParticleControl(id,1,up+Vector(0,0,85))
+   else
+    local entP=(mode=="a_to_b") and pPair.a or pPair.b
+    local extP=(mode=="a_to_b") and pPair.b or pPair.a
+    ParticleManager:SetParticleControl(id,0,hp+Vector(0,0,85))
+    ParticleManager:SetParticleControl(id,1,Vector(entP.x,entP.y,entP.z+85))
+    if not m.linksExit[u] then m.linksExit[u]=R.line("link",Vector(extP.x,extP.y,extP.z),up) end
+    ParticleManager:SetParticleControl(m.linksExit[u],0,Vector(extP.x,extP.y,extP.z+85))
+    ParticleManager:SetParticleControl(m.linksExit[u],1,up+Vector(0,0,85))
+   end
   end
  end
- if not X.live(h) then
-  m.heat=0 m.hot=false
-  local a=h:FindAbilityByName("wc_charge")
-  if a and a:GetToggleState() then a:ToggleAbility() end
-  return
- end
+ if not X.live(h) then return end
  if h:HasShard() and tether and now>=(m.tetherTick or -1) then
   local period=R.val(tether,"tick_rate",.5)
   m.tetherTick=now+period
   local seen={}
   for ally in pairs(m.links) do
-   for _,enemy in ipairs(FindUnitsInLine(h:GetTeamNumber(),h:GetAbsOrigin(),ally:GetAbsOrigin(),nil,60,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,0)) do
+   for _,enemy in ipairs(FindUnitsInLine(h:GetTeamNumber(),hp,ally:GetAbsOrigin(),nil,60,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,0)) do
     if enemy.winterFoe and not seen[enemy] then
      seen[enemy]=true
      local dealt=ApplyDamage({victim=enemy,attacker=h,ability=tether,damage=period*R.val(tether,"damage",120),damage_type=DAMAGE_TYPE_MAGICAL})
@@ -239,28 +390,13 @@ function I.tick(m,e,h,on)
    end
   end
  end
- local b=h:FindModifierByName("modifier_wc_charge") or R.buff(h,h,"charge",-1,h:FindAbilityByName("wisp_tether"))
- b.m=m
- if not b.hp then b.hp=h:GetMaxHealth() b.mp=h:GetMaxMana() end
- m.heat=on[3]==1 and math.max(0,(m.heat or 0)+dt*(m.hot and C.rise or -C.fall)) or 0
- if math.floor(m.heat)~=b:GetStackCount() then
-  local hp,mp=h:GetHealth()-h:GetMaxHealth(),h:GetMana()-h:GetMaxMana()
-  b.adjust=true b:SetStackCount(math.floor(m.heat)) h:CalculateStatBonus(true)
-  h:SetHealth(math.max(1,hp+h:GetMaxHealth())) h:SetMana(math.max(0,mp+h:GetMaxMana())) b.adjust=nil
- end
- if m.heat>=C.limit then
-  m.heat=0 m.hot=false
-  local a=h:FindAbilityByName("wc_charge")
-  X.pop("nuke",h:GetAbsOrigin(),C.blastRange)
-  X.area(h,a,h:GetAbsOrigin(),C.blastRange,C.blast)
-  for v in pairs(m.links or {}) do X.hurt(h,a,v,C.blast) end
-  R.allies(h,h:GetAbsOrigin(),1400,function(v) if v~=h and not (m.links or {})[v] and v:HasModifier("modifier_wisp_tether_haste") then X.hurt(h,a,v,C.blast) end end)
-  h:ForceKill(false)
- end
+ local b=h:FindModifierByName("modifier_wc_charge") or R.buff(h,h,"charge",-1,tether)
+ if b then b.m=m end
 end
 function I.status(m)
- local n=math.min(10,math.floor((m.heat or 0)/10))
- return "Перегрузка "..string.rep("■",n)..string.rep("□",10-n).." "..math.floor(m.heat or 0).."%"
+ local cnt=0 for v in pairs(m.links or {}) do if X.live(v) then cnt=cnt+1 end end
+ local pct=math.floor(IoR7.transferSharePerAlly(cnt)*100)
+ return "Связи "..cnt.."/3 • Передача "..pct.."% • "..(m.on[3]==1 and "Эмпатия 70/30" or "Equilibrium")
 end
 local fire=R.mod("flightfire",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE,MODIFIER_PROPERTY_IGNORE_MOVESPEED_LIMIT,MODIFIER_PROPERTY_MOVESPEED_LIMIT})
 function fire:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()*C.haste end

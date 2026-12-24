@@ -147,7 +147,7 @@ function L.finish(h)
  local s=h.wcOrbit
  if not s then return end
  h.wcOrbit=nil
- detach(s) X.cut(s.fx) X.cut(s.trail) X.cut(s.core) X.cut(s.ring)
+ detach(s) X.cut(s.fx) X.cut(s.trail) X.cut(s.core) X.cut(s.ring) X.remove(s.orbModel)
  h:RemoveModifierByName("modifier_wc_orbit")
  h:StopSound("Hero_Lich.ChainFrostLoop")
  h:RemoveNoDraw()
@@ -175,46 +175,65 @@ end
 function wc_orbit:OnSpellStart()
  local h,u=self:GetCaster(),self:GetCursorTarget()
  local o=h:FindAbilityByName("lich_chain_frost")
- local s={target=u,left=o:GetSpecialValueFor("jumps"),jumps=0}
+ local s={target=u,left=o:GetSpecialValueFor("jumps"),jumps=0,lastCenter=u:GetAbsOrigin()}
  h.wcOrbit=s
  local ok,msg=pcall(panel,h,s)
  if not ok then L.finish(h) print("[WC] ERROR panel "..tostring(msg)) return end
+ -- R7 §17.3.13: Visible glowing ice sphere model representing Lich while orbiting!
+ s.orbModel=CreateUnitByName("npc_wc_ball",h:GetAbsOrigin(),false,nil,nil,h:GetTeamNumber())
+ if X.valid(s.orbModel) then
+  s.orbModel:AddNewModifier(h,self,"modifier_wc_sticky_visual",{})
+  s.orbModel:SetModelScale(0.85)
+  s.orbModel:SetRenderColor(115,215,255)
+ end
  local last=X.now() local flight=0
  X.timer(h,0,function()
   local target=s.target
   if h.wcOrbit~=s or not X.live(h) or not h:HasModifier("modifier_wc_orbit") or h:HasModifier("modifier_wc_flight") then return end
   local t=X.now() local dt=t-last last=t
   local p=h:GetAbsOrigin()
+  -- R7 §17.3.13: If current target died, orbit smoothly around its death location preserving manual next-target cast!
+  local center=s.lastCenter or p
   if not legal(h,target) then
    if s.left<=0 then return end
-   if s.target then detach(s) s.target=nil flight=s.jumps s.arrived=t s.jump:SetActivated(true) end
-   return .02
-  end
-  local center=target:GetAbsOrigin()
-  if not s.arrived then
-   local delta=center-p
-   local speed=o:GetSpecialValueFor(s.jumps==0 and "initial_projectile_speed" or "projectile_speed")
-   if flight==s.jumps then
-    flight=flight+1
-    ProjectileManager:CreateTrackingProjectile({Source=h,Target=target,Ability=self,EffectName=X.fx.orb,iMoveSpeed=speed,bDodgeable=false,bProvidesVision=false,vSourceLoc=p+Vector(0,0,110)})
-   end
-   if delta:Length2D()<=speed*dt+15 then
-    p=center s.arrived=t s.jumps=s.jumps+1
-    h:SetAbsOrigin(p)
-    X.pop("orbHit",center,150)
-    target:EmitSound(target:IsRealHero() and "Hero_Lich.ChainFrostImpact.Hero" or "Hero_Lich.ChainFrostImpact.Creep")
-    if target.winterFoe then X.hurt(h,self,target,o:GetSpecialValueFor("damage")+(s.jumps-1)*o:GetSpecialValueFor("bonus_jump_damage")) end
-    X.log("ORBIT_TARGET",h,target,s.jumps,s.left)
-    if s.left<=0 then return end
-    if not X.live(target) then return .02 end
-    s.buff=target:AddNewModifier(h,self,"modifier_wc_satellite",{})
+   if s.target then
+    detach(s)
+    s.target=nil
+    flight=s.jumps
+    s.arrived=s.arrived or t
     s.jump:SetActivated(true)
-   else p=p+delta:Normalized()*speed*dt end
+   end
+   local angle=(t-(s.arrived or t))*C.rotation
+   p=center+Vector(math.cos(angle),math.sin(angle),0)*C.orbit
   else
-   local angle=(t-s.arrived)*C.rotation
-   p=center+Vector(math.cos(angle),math.sin(angle),0)*C.orbit*math.min(1,(t-s.arrived)*5)
+   center=target:GetAbsOrigin()
+   s.lastCenter=center
+   if not s.arrived then
+    local delta=center-p
+    local speed=o:GetSpecialValueFor(s.jumps==0 and "initial_projectile_speed" or "projectile_speed")
+    if flight==s.jumps then
+     flight=flight+1
+     ProjectileManager:CreateTrackingProjectile({Source=h,Target=target,Ability=self,EffectName=X.fx.orb,iMoveSpeed=speed,bDodgeable=false,bProvidesVision=false,vSourceLoc=p+Vector(0,0,110)})
+    end
+    if delta:Length2D()<=speed*dt+15 then
+     p=center s.arrived=t s.jumps=s.jumps+1
+     h:SetAbsOrigin(p)
+     X.pop("orbHit",center,150)
+     target:EmitSound(target:IsRealHero() and "Hero_Lich.ChainFrostImpact.Hero" or "Hero_Lich.ChainFrostImpact.Creep")
+     if target.winterFoe then X.hurt(h,self,target,o:GetSpecialValueFor("damage")+(s.jumps-1)*o:GetSpecialValueFor("bonus_jump_damage")) end
+     X.log("ORBIT_TARGET",h,target,s.jumps,s.left)
+     if s.left<=0 then return end
+     if not X.live(target) then return .02 end
+     s.buff=target:AddNewModifier(h,self,"modifier_wc_satellite",{})
+     s.jump:SetActivated(true)
+    else p=p+delta:Normalized()*speed*dt end
+   else
+    local angle=(t-s.arrived)*C.rotation
+    p=center+Vector(math.cos(angle),math.sin(angle),0)*C.orbit*math.min(1,(t-s.arrived)*5)
+   end
   end
   local world=p+Vector(0,0,110)
+  if X.valid(s.orbModel) then s.orbModel:SetAbsOrigin(world) end
   for _,id in ipairs({s.core,s.ring}) do
    ParticleManager:SetParticleControl(id,0,world)
    ParticleManager:SetParticleControlForward(id,0,(p-h:GetAbsOrigin()):Normalized())

@@ -118,23 +118,89 @@ local function step(s)
  end
  for i=#list,1,-1 do if list[i].energy==0 then X.cut(list[i].fx) table.remove(list,i) end end
 end
+-- R7 §17.3.15: Techies Gift 4 Proximity Mine Pinball Knockback (replaces cancelled nuclear energy waves).
+W.MINE_CFG = {
+ speed = 1250, -- [П]
+ height = 200, -- [П]
+ maxDistFactor = 1.20, -- 600 at 500 blast radius [П]
+ fullForceInner = 150, -- [П]
+ edgeForceRatio = 0.50, -- [П]
+ nextMineTolerance = 1.15, -- +15% distance tolerance to reach next live mine [П]
+ maxChainHops = 6, -- anti-loop guard
+}
+
+-- Pure-Lua testable knockback vector & mine-to-mine steering helper (R7 §17.3.15).
+function W.computeMineKnockback(blastPos, targetPos, blastRadius, otherMines)
+ blastRadius = math.max(100, tonumber(blastRadius) or 500)
+ local dx = (targetPos.x or 0) - (blastPos.x or 0)
+ local dy = (targetPos.y or 0) - (blastPos.y or 0)
+ local dist = math.sqrt(dx * dx + dy * dy)
+ local maxDist = blastRadius * W.MINE_CFG.maxDistFactor
+ local frac = 1.0
+ if dist > W.MINE_CFG.fullForceInner then
+  local t = math.min(1.0, (dist - W.MINE_CFG.fullForceInner) / math.max(1, blastRadius - W.MINE_CFG.fullForceInner))
+  frac = 1.0 - (1.0 - W.MINE_CFG.edgeForceRatio) * t
+ end
+ local knockDist = maxDist * frac
+ local reachMax = knockDist * W.MINE_CFG.nextMineTolerance
+
+ -- Pick nearest reachable live Proximity Mine (excluding the detonating blastPos)
+ local bestMine, bestMineDist = nil, 1e9
+ for _, mPos in ipairs(otherMines or {}) do
+  local mdx = (mPos.x or 0) - (targetPos.x or 0)
+  local mdy = (mPos.y or 0) - (targetPos.y or 0)
+  local md = math.sqrt(mdx * mdx + mdy * mdy)
+  local sepFromBlast = math.sqrt(((mPos.x or 0) - (blastPos.x or 0))^2 + ((mPos.y or 0) - (blastPos.y or 0))^2)
+  if sepFromBlast > 80 and md >= 60 and md <= reachMax and md < bestMineDist then
+   bestMineDist = md
+   bestMine = mPos
+  end
+ end
+ if bestMine then
+  return { x = bestMine.x, y = bestMine.y, z = bestMine.z or targetPos.z or 0 }, true, bestMineDist
+ end
+ local dirX, dirY = 1, 0
+ if dist > 1 then dirX, dirY = dx / dist, dy / dist end
+ return { x = (targetPos.x or 0) + dirX * knockDist, y = (targetPos.y or 0) + dirY * knockDist, z = targetPos.z or 0 }, false, knockDist
+end
+
+function W.mineKnockback(h, a, blastPos, radius, sourceMine)
+ local otherMines = {}
+ for u in pairs(mines) do
+  if not X.valid(u) or not X.live(u) then mines[u] = nil
+  elseif u ~= sourceMine and (u:GetOwnerEntity() == h or u:GetPlayerOwnerID() == h:GetPlayerOwnerID()) then
+   local mp = u:GetAbsOrigin()
+   otherMines[#otherMines + 1] = { x = mp.x, y = mp.y, z = mp.z }
+  end
+ end
+ local victims = X.all(h, blastPos, radius, true)
+ for _, v in ipairs(victims) do
+  local isEnemy = v.winterFoe == true
+  local isAllyHero = v:IsRealHero() and not v:IsIllusion() and v:GetTeamNumber() == h:GetTeamNumber()
+  if X.live(v) and (isEnemy or isAllyHero) and not v.boss then
+   local nowT = X.now()
+   if (v.wcMineHopResetAt or 0) < nowT then v.wcMineHops = 0 end
+   if (v.wcMineHops or 0) < W.MINE_CFG.maxChainHops then
+    v.wcMineHops = (v.wcMineHops or 0) + 1
+    v.wcMineHopResetAt = nowT + 4.0
+    local vp = v:GetAbsOrigin()
+    local destTbl, toMine, d = W.computeMineKnockback(blastPos, vp, radius, otherMines)
+    local dest = X.safe(v, vp, Vector(destTbl.x, destTbl.y, destTbl.z))
+    local dur = math.max(0.18, math.min(0.65, d / W.MINE_CFG.speed))
+    X.arc(h, a, v, dest, dur, W.MINE_CFG.height, function() end)
+    X.log("MINE_PINBALL", h, v, toMine and "to_mine" or "radial", math.floor(d))
+   end
+  end
+ end
+end
+
 function W.emit(h,p,k,damage)
+ -- R7 §17.3.15: Only Proximity Mines (k==4) trigger Mine Pinball Knockback; old nuclear waves are cancelled.
  local m=h:FindModifierByName("modifier_winter_gifts")
- if not m or not m:has("techies",4) or damage<=0 then return end
- m.fronts=m.fronts or {list={},seq=0,h=h,count=0,peak=0,nukes=0}
- local s=m.fronts
- if s.secondary then return end
- spawn(s,p,k,C.share*damage)
- if s.running then return end
- s.running=true
- X.timer(h,C.step,function()
-  if not X.valid(m) or m.on[4]~=1 then return end
-  step(s)
-  if #s.list>0 then return C.step end
- end,function()
-  for _,v in ipairs(s.list) do X.cut(v.fx) end
-  s.list={} s.running=nil
- end)
+ if not m or not m:has("techies",4) or k~=4 then return end
+ local a=h:FindAbilityByName("techies_land_mines")
+ local radius=math.max(400,a and a:GetSpecialValueFor("radius") or 500)
+ W.mineKnockback(h,a,p,radius,origin(h,p))
 end
 function W.hurt(m,e,h,on)
  if on[4]~=1 or not X.valid(e.inflictor) or not X.valid(e.unit) or e.unit==h then return end
@@ -154,27 +220,7 @@ function W.hurt(m,e,h,on)
  if k==2 and X.live(m.carrier) then p=m.carrier:GetAbsOrigin() end
  W.emit(h,p,k,math.max(a:GetSpecialValueFor("damage"),e.original_damage or 0))
 end
-function W.cast(m,e,h,on)
- if e.unit~=h or on[4]~=1 then return end
- local a=e.ability local k=native[a:GetAbilityName()]
- if not k or k==4 then return end
- local carrier=e.target or a:GetCursorTarget() or h
- local p=a:GetCursorPosition()
- local delay
- if k==1 then delay=a:GetSpecialValueFor("duration")+(p-h:GetAbsOrigin()):Length2D()/1000
- elseif k==2 then m.carrier=carrier delay=a:GetSpecialValueFor("duration")
- elseif k==3 then delay=a:GetSpecialValueFor("duration") end
- local start=X.now()
- X.timer(h,math.max(.15,delay)+.12,function()
-  if not X.valid(a) or not X.valid(m) or not X.live(h) then return end
-  if m.lastBlast and (m.lastBlast[k] or -1)>=start then return end
-  if k==2 and X.live(carrier) then p=carrier:GetAbsOrigin() elseif k==3 then p=h:GetAbsOrigin() end
-  W.emit(h,p,k,a:GetSpecialValueFor("damage"))
- end)
-end
-function W.status(m)
- local s=m.fronts local sum=0
- for _,v in ipairs(s and s.list or {}) do sum=sum+(v.energy or v.n) end
- return ("Waves %d | E %.1f | detonations %d | peak %.1f | nuclear %d"):format(s and #s.list or 0,sum,s and s.count or 0,s and s.peak or 0,s and s.nukes or 0)
-end
+-- Pinball starts on actual mine damage only.
+function W.cast() end
+function W.status() return "Proximity Mines • Pinball" end
 return W

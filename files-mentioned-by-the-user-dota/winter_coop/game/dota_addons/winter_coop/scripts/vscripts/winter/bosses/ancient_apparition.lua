@@ -194,10 +194,11 @@ function AA.init()
     },
    })
   end,
-  onTick = function(mgr, encState, world, dt)
+  onTick = function(mgr, encState, dt, world)
    local st = encState.aaState
    if not st or not isAlive(st.boss) then return end
-   local now = world.time or GameRules:GetGameTime()
+   world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
+   local now = (world and world.time) or GameRules:GetGameTime()
    -- Tick Ice Vortices & enforce 2.0s linger after Snowman death
    if now >= st.nextVortexTick then
     st.nextVortexTick = now + 0.5

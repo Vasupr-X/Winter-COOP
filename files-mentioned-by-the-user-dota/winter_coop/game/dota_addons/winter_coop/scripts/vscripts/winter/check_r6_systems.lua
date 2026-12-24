@@ -53,13 +53,13 @@ local function run()
  assert(#Snowflakes.Data.PERSONAL == 267, "Must have exact 267 personal snowflake types (got " .. #Snowflakes.Data.PERSONAL .. ")")
  assert(#Snowflakes.Data.COMMON == 7, "Must have exact 7 common-gift snowflake types")
  for _,def in ipairs(Snowflakes.Data.COMMON) do
-  for i,r in ipairs(Snowflakes.Data.RARITIES) do assert(Snowflakes.createInstance(def.id,r.id).value==def.levels[i]) end
+  for i,r in ipairs(Snowflakes.Data.RARITIES) do assert(Snowflakes.computeValue(def,r.id)==def.levels[i]) end
  end
  assert(#Snowflakes.Data.PERSONAL_BY_HERO.sven==16)
  assert(Snowflakes.createInstance("sf_sven_3","legendary").value==-4)
  assert(Snowflakes.createInstance("sf_lich_12","epic").secondary==15)
  for _,def in ipairs(Snowflakes.Data.PERSONAL) do
-  for i,r in ipairs(Snowflakes.Data.RARITIES) do assert(Snowflakes.createInstance(def.id,r.id).value==def.levels[i]) end
+  for i,r in ipairs(Snowflakes.Data.RARITIES) do assert(Snowflakes.computeValue(def,r.id)==def.levels[i]) end
  end
  local baseFlake = Snowflakes.createInstance("sf_lich_2", "epic", "def_fragile")
  local it = Snowflakes.registerItem(0, "item_broadsword", baseFlake)

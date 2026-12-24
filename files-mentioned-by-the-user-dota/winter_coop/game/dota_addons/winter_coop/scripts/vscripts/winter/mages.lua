@@ -191,11 +191,17 @@ R.skill("jaunt","puck_ethereal_jaunt",function(m,a,o,h)
  if not s or X.now()>=s.finish then return end
  local p=h:GetAbsOrigin()
  local dest=s.p
+ local nowT=X.now()
  s.p=Vector(p.x,p.y,p.z) s.dir=-s.dir s.seen={}
- s.last=X.now() s.finish=s.last+s.life
+ s.last=nowT
+ -- R7 §17.3.12: ONLY the first swap refreshes full Orb duration; subsequent swaps preserve remaining time!
+ if not s.swappedOnce then
+  s.swappedOnce=true
+  s.finish=nowT+s.life
+ end
  FindClearSpaceForUnit(h,dest,true)
  s.restart() X.pop("rift",p,160)
- X.log("JAUNT",h,nil,p,dest,s.dir)
+ X.log("JAUNT",h,nil,p,dest,s.dir,s.finish-nowT)
 end,true)
 R.mod("exile",{}, {[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_OUT_OF_GAME]=true,[MODIFIER_STATE_STUNNED]=true,[MODIFIER_STATE_UNSELECTABLE]=true})
 R.skill("phase","puck_phase_shift",function(m,a,o,h)
@@ -247,7 +253,7 @@ local function bind(m,c,initial)
 end
 R.mod("leashP",nil,{[MODIFIER_STATE_TETHERED]=true})
 R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
- local c={o=o,p=p,t=X.now()+o:GetSpecialValueFor("coil_duration"),links={},seen={},epoch=X.epoch}
+ local c={o=o,origin=p,p=p,t=X.now()+o:GetSpecialValueFor("coil_duration"),links={},seen={},epoch=X.epoch}
  m.coil=c c.id=X.particle("coil",p)
  h:EmitSound("Hero_Puck.Dream_Coil")
  bind(m,c,true)
@@ -257,7 +263,8 @@ R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
   if X.now()>=c.t or m.coil~=c then return end
   if count>0 and X.now()>=nextMove then
    count=count-1 nextMove=nextMove+period
-   local dest=X.safe(h,c.p,c.p+RandomVector(RandomInt(450,950)))
+   -- R7 §17.3.12: Final evenly-spaced pulse pulls all tethered targets back to original cast point!
+   local dest=(count==0) and c.origin or X.safe(h,c.p,c.p+RandomVector(RandomInt(450,950)))
    local delta=dest-c.p c.p=dest ParticleManager:SetParticleControl(c.id,0,dest)
    for v,fx in pairs(c.links) do if X.live(v) then
     FindClearSpaceForUnit(v,v:GetAbsOrigin()+delta,true)

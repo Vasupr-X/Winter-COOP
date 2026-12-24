@@ -1,29 +1,25 @@
-# Winter Coop — Handoff State
+# Winter Coop — Handoff State (R7 Iteration)
 
-- **Active Development Branch:** `feat/ai-systems-and-r6-integration`
-- **Base Commit:** `63aca20d56d31d64ad1ad8da24f7d3d685d8c393` (`integration/winter-test`)
+- **Active Development Branch:** `feat/r7-reworks-and-polish`
+- **Base Commit:** `1388629158b5d0c3a44eccba0668f537d4b05e16` (`origin/chore/knowledge-base-r7`, built on `35b7697` + R7 KB + CIA Research)
 - **Repository:** `https://github.com/Vasupr-X/Winter-COOP.git`
-- **Scope:** Full R6 (`Winter_Coop_Knowledge_Base.md`) & AI Research (`docs/research/Winter_Coop_AI_Research/`) integration, including non-rubber-banding AI Director, Group/Horde AI, Boss AI + all 7 regular bosses, R6 Evacuation + 16 Tactical Greevils + Old Year, PlayerProfiler + Act II Duel Tournament + Final Mirror Copies Boss, 8 Common Gifts, 267+7 Snowflakes, R6 Economy/Shop, all 9 NPCs, 3-Act Progression, and Comprehensive Panorama Dev Panel.
+- **Scope:** Fixing every critical §17.2 playtest defect, adding shared spatial/physics primitives (`winter/spatial.lua`), completing all approved R7 hero reworks (§17.3.1–§17.3.17 including confirmed Io 18:53 MSK), applying the §17.6 snowflake conflict map, updating Panorama cards & test tools, and adding pure-Lua R7 regression self-tests.
 
-## What Was Delivered on `feat/ai-systems-and-r6-integration`
-1. **Stage 1 (`4a0e151`)**: `docs/SPEC_MATRIX_R6.md`, `docs/AI_ARCHITECTURE.md`, deterministic seeded `winter/rng.lua`, categorized `winter/trace.lua` (fixing multiplayer `observe()` bug), `winter/run.lua` (1st-wipe rescue vs 2nd-wipe defeat & 0-heart gold rule), fixed duplicate `ItemKillable` in `npc_items_custom.txt` and 3-arg `LinkLuaModifier` in `addon_game_mode.lua`.
-2. **Stage 2 (`8ec1700`)**: `winter/ai/observer.lua` + `winter/encounters/world_state.lua` (3 separate Director metrics `intensity`/`upcomingThreat`/`teamReserve`, 30s door-proximity history, Alien: Isolation `localPerception()` isolation).
-3. **Stage 3 (`d6982b4`)**: `winter/ai/director.lua` (timed-colosseum pacing FSM `OPEN→RISE→CREST→DRAIN→SPACE→EVAC→DONE`, 5 motifs, 8-step candidate pipeline, atomic transactional spawn reservations, weighted-random safe-room selection, zero rubber-banding, A/B switch with `ScriptedController`).
-4. **Stage 4 (`299dc41`)**: `winter/ai/horde_ai.lua` (Vermintide two-zone Slot Manager, 5 combat roles, Attack Tokens, spatial hash grid, overload degradation), Chen 4-state Discipline FSM + R5 +25% base stats + 30s Gift 3 CD, Sven R6 Warcry soft creep-push, Pudge Junior Reverse Hook sync, Lich Gift 4 base heal block, Bounty Hunter 4-gift cap fix.
-5. **Stage 5 (`cf31c23`)**: `winter/ai/boss_ai.lua` + remaining 5 approved regular bosses (`elder_titan.lua`, `ancient_apparition.lua`, `jakiro.lua`, `enigma.lua`, `razor.lua`, `pack_extra.lua`, `wc_bosses_extra.lua`) + unit KVs & Russian localization.
-6. **Stage 6 (`b3d0c4e`)**: `winter/evacuation.lua` + `wc_evacuation.lua` + `winter/ai/greevil_ai.lua` replacing cancelled center-platform return with 3 equidistant safe rooms, Old Year (Winter Wraith King), and 16 tactical unkillable Greevils (4 visual colors, cap 4/hero, 4 distinct offsets, 3-hit detach + 1s stun, 550 drag speed, ally Pudge Hook preservation).
-7. **Stage 7 (`a0f00c3`)**: `winter/ai/player_profiler.lua` (smoothed categorical frequency model, opportunity denominators, 4 synthetic test profiles + TVD comparison), `winter/duels.lua` (Act II mandatory 3-round Duel Tournament), `winter/ai/mirror_copies.lua` (Final Boss Mirror Copies with independent enemy hero entities & Team Request Board).
-8. **Stage 8 (`c39880e`)**: `winter/common_gifts.lua` (all 8 Common Gifts + Guardian Golem AI + 3-total/max-2-personal rules), `winter/snowflakes_data.lua` + `winter/snowflakes.lua` (exact 267 personal + 7 common = 1,096 variants, auto-replacement §13.22, passive amplifiers, defects & standalone negatives), `winter/economy.lua` (600g→45k curve, 40/20/40 split, 3-col shop, reroll `B+30n+10n²`, strict 3% Scepter invariant), `winter/npcs.lua` (all 9 approved NPCs), `winter/progression.lua` (3-Act campaign orchestrator).
-9. **Stage 9**: `winter/ai_r6_test_tools.lua` + `winter/test_tools.lua` + `winter.xml` / `winter.js` / `winter.css` (12 Dev Panel categories, live search bar, live AI/Horde/Evac/Seed telemetry bar, stale UI string fixes).
-10. **Stage 10**: Pure-Lua self-tests (`winter/check_ai_systems.lua`, `winter/check_r6_systems.lua`), `docs/MAP_COLISEUM_R6_HAMMER.md`, full static verification pass, and regular push to `origin`.
+## Key Commits on `feat/r7-reworks-and-polish`
+1. `32a55e2` — **Stage R7-1 (§17.2 Critical Integration Fixes)**: fixed reversed `onTick(mgr, encState, dt, world)` on all 5 new bosses (`elder_titan`, `ancient_apparition`, `jakiro`, `enigma`, `razor`) and `mirror_copies`; wired live PvE `PlayerProfiler` ingestion in `trace.lua`; wired `Progression`, `Economy`, `NPCs`, `CommonGifts`, `Duels`, and `Run.handleWipe` into `addon_game_mode.lua`.
+2. `9325c8e` — **Stage R7-2 (Shared Spatial Primitives)**: created `winter/spatial.lua` (analytical swept segment-circle hit detection, portal-aware `effectiveDistance`/`residualRadii`, `hasFloorSupport`, `cubicBezier`); upgraded `mechanical.lua` Tinker rockets against tunneling and `elder_titan.lua` with visible chasm FX, `point_simple_obstruction` blockers, all-line collapse, and cleanup restore.
+3. `c190c4b` — **Stage R7-3 (Heroes Pack A)**: Sven 4-bounce zero-mana Storm Hammer from previous impact, Primal Beast 3× Trample jump landing push & extended 2nd Rock Throw bounce, Juggernaut per-ally 3rd-hit Ward + detached curving/returning Blade Fury ring + 4-charge Omnislash, Techies Gift 4 Mine Pinball knockback, Chen visible Penitence VFX & widened loose formation.
+4. `1142ae5` — **Stages R7-4 & R7-5 (Heroes Pack B & C)**: Pudge Rot passive aura + active gas push/6s stationary cloud, Pudge Junior exact father level & learned-only abilities, Lycan Frenzy on Howl + 600r normal-wolf sacrifice + FI Pounce bonus, Drow 3-sphere Snowman + «П» Gust wall + Backwards Sliding Multishot (never triggers Marksmanship), TA spill-only Psi Blades wall + 4s CD, Lich visible orb + dead-target orbit, Earth Spirit roll damage + 15%→44% stone decay, Faceless Void MK-soldier copies + Reverse Time Walk + Pulse removed, Silencer Last Word 100/50/25% cap 200% + Silent Army movement ext cap +1.5s, Puck 1st-swap-only Orb refresh + Coil origin pull, Brewmaster Walrus-Punch Clap + 10% DR/Drunken Stagger/7 sounds + sequential shells + 30%/50% Delayed Damage innate.
+5. `1e97286` — **Stage R7-6 (Io Confirmed R7 Spec 18:53 MSK)**: `winter/io_r7.lua` + `winter/support.lua` implementing controllable Multi-Tether (150% split equally), Big Orbital Spirit W, Innate Equilibrium "Эмпатия" (exact 70/30 damage & fractional individual duration split, zero recursion), and Portal Pair R Relocate using shared `winter/spatial.lua` (`300+400=700` Tether through portals, dual-segment visuals, exit lockout, Greevil safety guard).
+6. Stage R7-7 & R7-8 — R7 §17.6 snowflake exclusions (`Snowflakes.R7_EXCLUDED`), truthful R7 Panorama card texts (`winter.js`), R7 diagnostic actions (`ai_r6_test_tools.lua`), pure-Lua regression suite (`winter/check_r7_reworks.lua`), `docs/SPEC_MATRIX_R7.md`, and full static verification.
 
-## Remaining Local Verification Steps (Dota 2 Client / Hammer — Not Available on Remote Workstation)
-1. Install addon into local Dota 2 Workshop Tools and launch in `test` mode (`-console`), confirming `[WC] AI systems pure-Lua self-tests passed` and `[WC] R6 systems pure-Lua self-tests passed` in `console.log` with zero script errors.
-2. Open the expanded `ТЕСТЫ +` Panorama panel and verify each new tab (`Экономика`, `NPC / События`, `Эвакуация`, `AI Директор`, `Групповой ИИ`, `Копии / Дуэли`, `Боссы`, `Отладка`).
-3. Perform in-game visual & gameplay playtesting (`E`/`A`) of:
-   - AI Director vs Scripted A/B comparison;
-   - All 5 new bosses' animations, particles, soundevents, and hitboxes;
-   - R6 Evacuation with 16 Greevils, 3 auto-attack detaches, Old Year 1-hit kill + safe-room revive, and ally Pudge Hook latch preservation;
-   - Mirror Copies same-hero synthetic profile A/B behavior (`aggressive_brawler` vs `cautious_kiter`).
-4. Optional Hammer map update following `docs/MAP_COLISEUM_R6_HAMMER.md`.
-5. Do NOT merge `feat/ai-systems-and-r6-integration` into `main` until local in-game playtesting passes!
+## Open Questions Awaiting Owner Design Decision (NOT Invented)
+- **Faceless Void Gift 2 replacement (§17.3.10):** Pulse is cleanly removed; no unapproved replacement was added.
+- **Io Portal open rules (§17.3.17):** Whether heroes with latched Greevils, enemies, or native projectiles may pass through portals (`IoR7.CFG.allowHeroWithGreevilsThroughPortal = false` `[П]` safe default).
+- **Bounty Hunter & Batrider (§17.3.6, §17.3.18):** Preserved at R6 per instruction until owner reviews them.
+- **Snowflake final catalog count (§17.6):** Historical 267 R6 IDs preserved; R7 cancelled entries filtered via `Snowflakes.R7_EXCLUDED` until new replacement equivalents are approved.
+
+## Verification Status (Honest Separation)
+- **Static checks (`S`):** Passed on all Lua/KV/XML/JS/CSS files (0 errors).
+- **Pure-Lua self-tests (`U`):** Prepared & wired into `Activate()` (`check_ai_systems.lua`, `check_r6_systems.lua`, `check_r7_reworks.lua`); Lua interpreter is not installed on this remote workstation, so they run automatically on Dota 2 launch.
+- **Real Dota 2 gameplay (`T`):** Pending local Workshop Tools installation & owner playtest. Do NOT merge into `main` until local Dota 2 verification passes!

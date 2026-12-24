@@ -154,6 +154,12 @@ function Profiler:recordOpportunity(playerId, opts)
  local coarseCtx = opts.coarseCtx or "neutral"
  local fineCtx = tostring(p.buildRev) .. ":" .. coarseCtx .. ":" .. tostring(opts.fineTag or "std")
  local chosen = opts.chosenAction or "hold_attack"
+ if opts.castName then
+  p.castCounts=p.castCounts or {}
+  local counts=p.castCounts[chosen] or {}
+  counts[opts.castName]=(counts[opts.castName] or 0)+w
+  p.castCounts[chosen]=counts
+ end
 
  p.fineCounts[fineCtx] = p.fineCounts[fineCtx] or {}
  p.fineCounts[fineCtx][chosen] = (p.fineCounts[fineCtx][chosen] or 0) + w
@@ -270,6 +276,7 @@ function Profiler:getSummary(playerId)
   retreatHpPct = p.retreatCount > 0 and (p.retreatHpSum / p.retreatCount) or 30,
   reactionDelay = p.reactionCount > 0 and (p.reactionSum / p.reactionCount) or 0.22,
   targetBias = bestTarget,
+  castCounts=p.castCounts,
   distribution = self:getActionDistribution(playerId, "neutral", "std"),
  }
 end

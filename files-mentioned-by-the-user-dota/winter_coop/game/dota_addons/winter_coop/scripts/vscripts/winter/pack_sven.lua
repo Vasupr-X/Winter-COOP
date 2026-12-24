@@ -4,9 +4,12 @@ local S={}
 function S.bolt(a)
  local h=a:GetCaster()
  local o=X.original(a)
- local ctx={cost=a:GetManaCost(a:GetLevel()-1)*C.mana,epoch=X.epoch,seen={},index=0}
+ -- R7 §17.3.2: Strictly 4 additional bounces after the initial hit (5 total hits),
+ -- each flying from the previous impact location with ZERO extra mana cost!
+ local ctx={maxBounces=4,epoch=X.epoch,seen={},index=0}
  local fly
  local function nextTarget(target,q)
+  if ctx.index>ctx.maxBounces then X.log("CHAIN_END",h,nil,ctx.index) return end
   X.timer(h,C.repeatDelay,function()
    if not X.live(h) or not X.valid(a) or not a:IsActivated() then return end
    local fallback
@@ -22,13 +25,8 @@ function S.bolt(a)
  fly=function(from,u,p)
   if u==h and h:HasScepter() then return end
   if not X.live(h) or not X.live(u) or h.wcGone or ctx.epoch~=X.epoch or not a:IsActivated() then return end
-  if ctx.index>0 then
-   if h:GetMana()<ctx.cost then X.log("NO_MANA",h,u,ctx.cost) return end
-   local before=h:GetMana()
-   h:SpendMana(ctx.cost,a)
-   X.log("BOUNCE_COST",h,u,before-h:GetMana())
-  end
-  local ride=h:HasScepter() and u~=h
+  -- No extra mana cost on R7 4-bounce chain!
+  local ride=h:HasScepter() and u~=h and ctx.index==0
   local speed=o:GetSpecialValueFor("bolt_speed")
   if ride then
    -- Let the native ability own its projectile, flight state, impact and damage.
@@ -57,9 +55,11 @@ function S.bolt(a)
    end)
    return
   end
-  local id=ProjectileManager:CreateTrackingProjectile({Target=u,Source=X.valid(from) and from or h,Ability=a,
+  -- Fly explicitly from the previous hit location p (never snapping back to Sven when from died!)
+  local srcEnt=(X.valid(from) and from~=h) and from or nil
+  local id=ProjectileManager:CreateTrackingProjectile({Target=u,Source=srcEnt or h,Ability=a,
    EffectName=X.fx.bolt,iMoveSpeed=speed,bDodgeable=true,bProvidesVision=true,iVisionRadius=225,iVisionTeamNumber=h:GetTeamNumber(),
-   vSourceLoc=p,iSourceAttachment=DOTA_PROJECTILE_ATTACHMENT_HITLOCATION})
+   vSourceLoc=p+Vector(0,0,80),iSourceAttachment=srcEnt and DOTA_PROJECTILE_ATTACHMENT_HITLOCATION or DOTA_PROJECTILE_ATTACHMENT_NONE})
   ctx.index=ctx.index+1
   h:EmitSound("Hero_Sven.StormBolt")
   X.log("BOLT",h,u,id,ctx.index,ride)

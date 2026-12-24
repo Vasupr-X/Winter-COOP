@@ -29,11 +29,35 @@ function Snowflakes.computeValue(flakeDef, rarityId)
  return (flakeDef and flakeDef.baseValue or 0) * r.mult
 end
 
+-- R7 §17.6 Conflict Map R6 -> R7: cancelled snowflakes excluded from active drop/compatibility
+-- while keeping historical 267 R6 IDs intact in snowflakes_data.lua.
+Snowflakes.R7_EXCLUDED = {
+ sf_faceless_void_5=true, sf_faceless_void_7=true,
+ sf_faceless_void_14=true, sf_faceless_void_15=true,
+ sf_wisp_10=true, sf_pudge_17=true,
+
+ sf_faceless_void_dilation_slow = true,
+ sf_faceless_void_g2_dilation_debt_amp = true,
+ sf_drow_ranger_g3_heavy_arrow_pierce = true,
+ sf_drow_ranger_g3_heavy_arrow_crit = true,
+ sf_pudge_heap_str = true,
+ sf_pudge_g2_rot_frost_slow = true,
+ sf_wisp_overcharge_growth = true,
+ sf_wisp_relocate_charges = true,
+ sf_techies_g4_nuclear_wave = true,
+}
+
+function Snowflakes.isExcludedInR7(flakeId)
+ return Snowflakes.R7_EXCLUDED[flakeId] == true
+end
+
 -- Check whether a snowflake is compatible with a hero's current hero kind, personal gifts, and common gifts.
 function Snowflakes.isCompatible(flakeId, heroCtx)
+ if Snowflakes.isExcludedInR7(flakeId) then return false, "excluded_in_r7" end
  local def = Snowflakes.getById(flakeId)
  if not def then return false, "unknown_snowflake" end
  heroCtx = heroCtx or {}
+ if heroCtx.personalGifts and heroCtx.personalGifts[4] and (flakeId=="sf_wisp_11" or flakeId=="sf_wisp_12") then return false,"portal_rebind_pending" end
  if def.pending then return false,"pending_spec" end
  if def.scope == "personal" then
   if heroCtx.hero and def.hero ~= heroCtx.hero then
@@ -49,7 +73,7 @@ function Snowflakes.isCompatible(flakeId, heroCtx)
   local repMap = Data.AUTO_REPLACE[flakeId]
   if repMap and heroCtx.personalGifts then
    for gIdx in pairs(repMap) do
-    if heroCtx.personalGifts[gIdx] then
+    if heroCtx.personalGifts[gIdx] and not Snowflakes.isExcludedInR7(repMap[gIdx]) then
      return false, "superseded_by_gift"
     end
    end
@@ -90,6 +114,7 @@ function Snowflakes.rollRarity(rng)
 end
 
 function Snowflakes.createInstance(flakeId, rarityId, defectId)
+ if Snowflakes.isExcludedInR7(flakeId) then return nil end
  local def = Snowflakes.getById(flakeId)
  if not def then return nil end
  local r = Data.RARITY_BY_ID[rarityId or "common"] or Data.RARITIES[1]
@@ -187,7 +212,7 @@ function Snowflakes.onGiftAcquired(playerId, giftIndex, hero)
     local newId = repMap and repMap[giftIndex]
     if newId then
      local newDef = Snowflakes.getById(newId)
-     if newDef and (not hero or newDef.hero==hero) then
+     if newDef and not Snowflakes.isExcludedInR7(newId) and (not hero or newDef.hero==hero) then
       local oldId = sock.flakeId
       sock.flakeId = newDef.id
       sock.statKey = newDef.statKey
@@ -227,7 +252,7 @@ function Snowflakes.aggregateStats(playerId)
  for _, item in pairs(inv) do
   totals.passiveAmpPct = totals.passiveAmpPct + (item.passiveAmpPct or 0)
   for _, sock in ipairs(item.sockets or {}) do
-   if sock.kind == "snowflake" then
+   if sock.kind == "snowflake" and not Snowflakes.isExcludedInR7(sock.flakeId) then
     totals.snowflakeCount = totals.snowflakeCount + 1
     totals.stats[sock.statKey] = (totals.stats[sock.statKey] or 0) + (sock.value or 0)
     if sock.secondary then totals.stats[sock.statKey.."_secondary"]=(totals.stats[sock.statKey.."_secondary"] or 0)+sock.secondary end

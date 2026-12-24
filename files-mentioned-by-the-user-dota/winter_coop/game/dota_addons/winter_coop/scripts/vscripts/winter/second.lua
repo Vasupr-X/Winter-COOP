@@ -105,16 +105,15 @@ function Y.sync(m)
   swap(m,"snowSwap","lich_frost_nova","wc_snow",m.on[1]==1)
   swap(m,"orbSwap","lich_chain_frost","wc_orbit",m.on[3]==1)
  elseif m.kind=="drow_ranger" then
+  -- R7 §17.3.9: Keep native drow_ranger_multishot active (Backwards Sliding Multishot replaces cancelled Heavy Multishot!)
   local o=h:FindAbilityByName("drow_ranger_multishot")
   local a=h:FindAbilityByName("wc_heavy")
-  if not a and m.on[3]==1 then a=h:AddAbility("wc_heavy") end
-  if a and o then
-   if m.on[3]==0 and a:GetToggleState() then a:ToggleAbility() end
-   if a:GetLevel()~=math.max(1,o:GetLevel()) then a:SetLevel(math.max(1,o:GetLevel())) end
-   a:SetHidden(m.on[3]==0) a:SetActivated(m.on[3]==1)
-   o:SetActivated(not a:GetToggleState())
+  if a then
+   if a:GetToggleState() then a:ToggleAbility() end
+   a:SetHidden(true) a:SetActivated(false)
   end
-  D.mode(m,m.on[3]==1 and a and a:GetToggleState() or false)
+  if o then o:SetActivated(true) end
+  D.mode(m,false)
  elseif m.kind=="lycan" then
   local a=h:FindAbilityByName("wc_lycan_pounce")
   if not a and m.on[4]==1 then

@@ -1,0 +1,147 @@
+-- R7 §17.3.17 Io Complete Rework (Confirmed Dec 24, 18:53 MSK):
+--   Q Tether: controllable multi-links (up to 3 allies, toggle per-ally), 150% total heal/mana transfer split equally
+--   W Spirits: 1 big orbital spirit (R6 preserved, cancelled growth removed)
+--   Innate Equilibrium ("Эмпатия"): exact 70/30 bidirectional network split for damage & individual modifier durations
+--   R Relocate: Portal Pair (A <-> B) built on shared winter/spatial.lua with exit lockout & portal-aware Tether length
+local Spatial = require("winter.spatial")
+local Trace = require("winter.trace")
+
+local IoR7 = {}
+
+IoR7.CFG = {
+ maxLinks = 3, -- Io + up to 3 allies = 4 heroes total
+ totalTransferEfficiency = 1.50, -- 150% split equally: 1->150%, 2->75%, 3->50%
+ portalMinSeparation = 300, -- [П]
+ portalTriggerRadius = 110, -- [П]
+ portalExitLockoutRadius = 175, -- prevents infinite ping-pong until unit walks outside [П]
+ portalDuration = 25.0, -- [П]
+ allowHeroWithGreevilsThroughPortal = false, -- [П] open design decision; never silently strips Greevils!
+}
+
+IoR7.empathyGuard = false -- strict anti-recursion guard
+IoR7.activePortals = {} -- [ownerKey] = { gen, a, b, active, expiresAt, lockouts = { [unitKey] = exitPortalId } }
+
+-- Exact R7 §17.3.17 Q Tether per-ally heal/mana transfer multiplier.
+function IoR7.transferSharePerAlly(linkCount)
+ local n = math.max(0, math.min(IoR7.CFG.maxLinks, math.floor(tonumber(linkCount) or 0)))
+ if n <= 0 then return 0 end
+ return IoR7.CFG.totalTransferEfficiency / n
+end
+
+-- Exact R7 §17.3.17 Innate Equilibrium ("Эмпатия") 70/30 split for damage AND individual modifier durations.
+-- originalId: id of unit hit originally (either "io" or one of linkedAllyIds)
+-- linkedAllyIds: array of currently linked ally IDs (1..3)
+-- Returns table { io = val, allies = { [allyId] = val }, total = sum }
+function IoR7.computeEmpathySplit(amount, isIoOriginal, originalAllyId, linkedAllyIds)
+ amount = tonumber(amount) or 0
+ local allies = linkedAllyIds or {}
+ local n = #allies
+ local out = { io = 0, allies = {}, total = amount }
+ if n == 0 or amount <= 0 then
+  if isIoOriginal then out.io = amount else out.allies[originalAllyId] = amount end
+  return out
+ end
+ if isIoOriginal then
+  -- Io keeps 70% + 15% = 85%; 15% split equally among all linked allies
+  out.io = amount * 0.85
+  local share = (amount * 0.15) / n
+  for _, aid in ipairs(allies) do out.allies[aid] = share end
+ else
+  -- Original linked ally keeps 70% + (15% / n); Io takes 15%; other linked allies take 15% / n
+  out.io = amount * 0.15
+  local share = (amount * 0.15) / n
+  for _, aid in ipairs(allies) do
+   if aid == originalAllyId then
+    out.allies[aid] = amount * 0.70 + share
+   else
+    out.allies[aid] = share
+   end
+  end
+ end
+ return out
+end
+
+-- =========================================================================
+-- Portal Pair State Machine (Shared Space Logic via winter/spatial.lua)
+-- =========================================================================
+
+function IoR7.placePortal(ownerKey, pos, now)
+ now = now or 0
+ local p = IoR7.activePortals[ownerKey]
+ if not p then
+  p = { ownerKey = ownerKey, gen = 1, a = nil, b = nil, active = false, expiresAt = now + IoR7.CFG.portalDuration, lockouts = {}, nextSlot = "a" }
+  IoR7.activePortals[ownerKey] = p
+ end
+ -- Reject placing second end closer than portalMinSeparation to existing end
+ local other = (p.nextSlot == "a") and p.b or p.a
+ if other and Spatial.dist2D(pos, other) < IoR7.CFG.portalMinSeparation then
+  return nil, "too_close_to_other_portal"
+ end
+ p.gen = p.gen + 1
+ p.lockouts = {} -- clean generation reset
+ local copy = { x = pos.x or 0, y = pos.y or 0, z = pos.z or 0 }
+ if p.nextSlot == "a" then
+  p.a = copy
+  p.nextSlot = "b"
+ else
+  p.b = copy
+  p.nextSlot = "a"
+ end
+ p.active = (p.a ~= nil and p.b ~= nil)
+ p.expiresAt = now + IoR7.CFG.portalDuration
+ Trace.log("combat", 2, "IO_PORTAL_PLACE", tostring(ownerKey), "gen=" .. p.gen, "active=" .. tostring(p.active))
+ return p, nil
+end
+
+function IoR7.clearPortals(ownerKey)
+ if ownerKey then
+  IoR7.activePortals[ownerKey] = nil
+ else
+  IoR7.activePortals = {}
+ end
+end
+
+function IoR7.getActivePortalList()
+ local out = {}
+ for _, p in pairs(IoR7.activePortals) do
+  if p.active then out[#out + 1] = p end
+ end
+ return out
+end
+
+-- Compute portal-aware Tether length between Io and an ally (R7 §17.3.17: e.g. 300 + 400 = 700!).
+function IoR7.effectiveTetherDistance(ioPos, allyPos, portalsOverride)
+ return Spatial.effectiveDistance(ioPos, allyPos, portalsOverride or IoR7.getActivePortalList())
+end
+
+-- Pure-Lua testable portal traversal check with per-unit exit lockout preventing infinite ping-pong!
+-- Returns: shouldTeleport (bool), destPos ({x,y,z}), exitEnd ("a"|"b")
+function IoR7.stepUnitPortalCheck(pair, unitKey, unitPos, hasLatchedGreevils)
+ if not pair or not pair.active or not pair.a or not pair.b then return false, nil, nil end
+ if hasLatchedGreevils and not IoR7.CFG.allowHeroWithGreevilsThroughPortal then
+  return false, nil, nil
+ end
+ local lockedEnd = pair.lockouts[unitKey]
+ if lockedEnd then
+  local lockPos = (lockedEnd == "a") and pair.a or pair.b
+  if Spatial.dist2D(unitPos, lockPos) > IoR7.CFG.portalExitLockoutRadius then
+   pair.lockouts[unitKey] = nil
+  else
+   return false, nil, nil
+  end
+ end
+ if Spatial.dist2D(unitPos, pair.a) <= IoR7.CFG.portalTriggerRadius then
+  pair.lockouts[unitKey] = "b"
+  local offX = (unitPos.x or 0) - pair.a.x
+  local offY = (unitPos.y or 0) - pair.a.y
+  return true, { x = pair.b.x + offX * 0.25, y = pair.b.y + offY * 0.25, z = pair.b.z }, "b"
+ elseif Spatial.dist2D(unitPos, pair.b) <= IoR7.CFG.portalTriggerRadius then
+  pair.lockouts[unitKey] = "a"
+  local offX = (unitPos.x or 0) - pair.b.x
+  local offY = (unitPos.y or 0) - pair.b.y
+  return true, { x = pair.a.x + offX * 0.25, y = pair.a.y + offY * 0.25, z = pair.a.z }, "a"
+ end
+ return false, nil, nil
+end
+
+return IoR7

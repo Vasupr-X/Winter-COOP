@@ -1,5 +1,6 @@
 local X=require("winter.pack_common")
 local C=require("winter.third_cfg")
+local Spatial=require("winter.spatial")
 local J={wards={}}
 wc_dash=class({})
 wc_dance=class({})
@@ -85,29 +86,33 @@ local function ward(m,e)
  for w in pairs(J.wards) do
   if not X.live(w) then J.wards[w]=nil
   elseif (w:GetOwnerEntity()==h or w:GetPlayerOwnerID()==h:GetPlayerOwnerID()) and (w:GetAbsOrigin()-user:GetAbsOrigin()):Length2D()<=r then
-   w.wcHits=w.wcHits or {}
-   local prev=w.wcHits[user]
-   if not prev or ((not e.record or prev.record~=e.record) and X.now()>=prev.at+C.pulseCD) then
-    w.wcHits[user]={record=e.record,at=X.now()}
-    m:record(3,user)
-    w:EmitSound("Hero_Necrolyte.DeathPulse")
-    local p=w:GetAbsOrigin()+Vector(0,0,65)
-    X.pop("healJ",nil,nil,w) X.pop("ring",w:GetAbsOrigin(),r)
-    for _,v in ipairs(FindUnitsInRadius(h:GetTeamNumber(),w:GetAbsOrigin(),nil,r,DOTA_UNIT_TARGET_TEAM_FRIENDLY,DOTA_UNIT_TARGET_HERO,DOTA_UNIT_TARGET_FLAG_INVULNERABLE,FIND_ANY_ORDER,false)) do
-     if v:IsRealHero() and not v:IsIllusion() then
-      local before=v:GetHealth()
-      v:Heal(C.pulse,a)
-      X.log("WARD_PULSE",user,v,e.record,w:entindex(),v:GetHealth()-before)
-      local fx=X.particle("pulseJ",p)
-      local t=X.now()
-      X.timer(h,0,function()
-       if not X.live(v) then return end
-       local k=math.min(1,(X.now()-t)/.25)
-       ParticleManager:SetParticleControl(fx,0,p+(v:GetAbsOrigin()+Vector(0,0,90)-p)*k)
-       if k<1 then return .025 end
-       X.pop("healJ",nil,nil,v)
-      end,function() X.cut(fx) end)
-     end
+   -- R7 §17.3.7: Healing Ward pulses independently on EVERY 3rd auto-attack of EACH ally!
+   w.wcAllyHits=w.wcAllyHits or {}
+   w.wcAllyRecs=w.wcAllyRecs or {}
+   if e.record and w.wcAllyRecs[user]==e.record then return end
+   w.wcAllyRecs[user]=e.record
+   w.wcAllyHits[user]=(w.wcAllyHits[user] or 0)+1
+   if (w.wcAllyHits[user]%3)~=0 then return end
+   local baseHealPct=math.max(2,a:GetSpecialValueFor("heal_per_sec") or 3)
+   m:record(3,user)
+   w:EmitSound("Hero_Necrolyte.DeathPulse")
+   local p=w:GetAbsOrigin()+Vector(0,0,65)
+   X.pop("healJ",nil,nil,w) X.pop("ring",w:GetAbsOrigin(),r)
+   for _,v in ipairs(FindUnitsInRadius(h:GetTeamNumber(),w:GetAbsOrigin(),nil,r,DOTA_UNIT_TARGET_TEAM_FRIENDLY,DOTA_UNIT_TARGET_HERO,DOTA_UNIT_TARGET_FLAG_INVULNERABLE,FIND_ANY_ORDER,false)) do
+    if v:IsRealHero() and not v:IsIllusion() then
+     local before=v:GetHealth()
+     local pulseHeal=math.max(C.pulse or 40,v:GetMaxHealth()*(baseHealPct/100)*1.5)
+     v:Heal(pulseHeal,a)
+     X.log("WARD_PULSE",user,v,e.record,w:entindex(),v:GetHealth()-before)
+     local fx=X.particle("pulseJ",p)
+     local t=X.now()
+     X.timer(h,0,function()
+      if not X.live(v) then return end
+      local k=math.min(1,(X.now()-t)/.25)
+      ParticleManager:SetParticleControl(fx,0,p+(v:GetAbsOrigin()+Vector(0,0,90)-p)*k)
+      if k<1 then return .025 end
+      X.pop("healJ",nil,nil,v)
+     end,function() X.cut(fx) end)
     end
    end
   end
@@ -132,33 +137,63 @@ function J.landed(m,e)
  end
  ward(m,e)
 end
-X.models.sword="models/heroes/juggernaut/jugg_sword.vmdl"
-function modifier_wc_dash:CheckState() return {[MODIFIER_STATE_DISARMED]=true} end
+-- R7 §17.3.7: Detached native Blade Fury spinning ring (NO extra sword/hero model!)
+-- Moves along an outgoing cubic Bezier arc and smoothly returns to Juggernaut over full Blade Fury duration.
 function wc_dash:OnSpellStart()
- local h=self:GetCaster() local p=h:GetAbsOrigin() local m=h:FindModifierByName("modifier_winter_gifts")
+ local h=self:GetCaster() local startP=h:GetAbsOrigin() local m=h:FindModifierByName("modifier_winter_gifts")
  local o=h:FindAbilityByName("juggernaut_blade_fury")
- local q=p+(self:GetCursorPosition()-p):Normalized()*C.reach
- local obj=X.prop("sword",p,1.3) local fx=X.particle("spinJ",p,185)
- local lock=h:AddNewModifier(h,self,"modifier_wc_dash",{duration=5})
- local back=false local hit={} local t=X.now() local last=t m.sword=true
- h:EmitSound("Hero_Juggernaut.BladeFury.Impact")
+ local radius=math.max(250,o and o:GetSpecialValueFor("blade_fury_radius") or 260)
+ local totalDur=math.max(3.5,o and o:GetSpecialValueFor("duration") or 5.0)
+ local dps=math.max(90,o and o:GetSpecialValueFor("blade_fury_damage") or 120)*1.5 -- R7 §17.3.7 150% [П]
+ local dir=(self:GetCursorPosition()-startP) dir.z=0
+ dir=dir:Length2D()>1 and dir:Normalized() or h:GetForwardVector()
+ local side=Vector(-dir.y,dir.x,0)
+ local apex=startP+dir*(C.reach or 750)
+ local ctrl1=startP+dir*((C.reach or 750)*0.38)+side*260
+ local ctrl2=startP+dir*((C.reach or 750)*0.82)+side*220
+ local p=startP
+ local fx=ParticleManager:CreateParticle("particles/units/heroes/hero_juggernaut/juggernaut_blade_fury.vpcf",PATTACH_WORLDORIGIN,nil)
+ ParticleManager:SetParticleControl(fx,0,p+Vector(0,0,70))
+ ParticleManager:SetParticleControl(fx,5,Vector(radius,0,0))
+ local t0=X.now() local nextDmg=t0 local last=t0 m.sword=true
+ h:EmitSound("Hero_Juggernaut.BladeFuryStart")
  X.timer(h,0,function()
-  if not X.live(h) or X.now()-t>5 then return end
-  if back then q=h:GetAbsOrigin() end
-  local dt=X.now()-last last=X.now()
-  local step=math.min(C.speed*dt,(q-p):Length2D())
-  p=p+(q-p):Normalized()*step
-  local pos=GetGroundPosition(p,h)+Vector(0,0,85)
-  if X.valid(obj) then obj:SetAbsOrigin(pos) obj:SetAngles(0,(last-t)*1080,0) end
+  local now=X.now() local elapsed=now-t0
+  if not X.live(h) or elapsed>=totalDur then return end
+  local dt=now-last last=now
+  local half=totalDur*0.52
+  if elapsed<=half then
+   local frac=elapsed/half
+   local b=Spatial.cubicBezier(startP,ctrl1,ctrl2,apex,frac)
+   p=Vector(b.x,b.y,startP.z)
+  else
+   -- Smooth continuous return toward Juggernaut's current moving position
+   local retFrac=(elapsed-half)/(totalDur-half)
+   local target=h:GetAbsOrigin()
+   local toH=target-p toH.z=0
+   local dist=toH:Length2D()
+   local retSpeed=math.max(520,dist/math.max(0.08,totalDur-elapsed))
+   if dist>20 then p=p+toH:Normalized()*math.min(dist,retSpeed*dt) end
+   if retFrac>0.96 and dist<=45 then return end
+  end
+  local pos=GetGroundPosition(p,h)+Vector(0,0,70)
   ParticleManager:SetParticleControl(fx,0,pos)
-  for _,u in ipairs(X.all(h,p,185)) do if u.winterFoe and not hit[u] then
-   hit[u]=true X.hurt(h,self,u,math.max(1,o:GetSpecialValueFor("blade_fury_damage"),h:GetAverageTrueAttackDamage(u)))
-  end end
-  if (q-p):Length2D()<30 then if back then return end back=true hit={} end
-  return .02
+  if now>=nextDmg then
+   nextDmg=now+0.25
+   for _,u in ipairs(X.all(h,p,radius)) do
+    if u.winterFoe and not u:IsMagicImmune() then
+     X.hurt(h,self,u,dps*0.25)
+    end
+   end
+  end
+  return .03
  end,function()
-  X.cut(fx) X.remove(obj) if X.valid(lock) then lock:Destroy() end
-  m.sword=nil if X.valid(h) then h:StopSound("Hero_Juggernaut.BladeFury.Impact") end
+  X.cut(fx)
+  m.sword=nil
+  if X.valid(h) then
+   h:StopSound("Hero_Juggernaut.BladeFuryStart")
+   h:EmitSound("Hero_Juggernaut.BladeFuryStop")
+  end
  end)
 end
 wc_steps=class({})
@@ -169,9 +204,11 @@ function wc_steps:GetManaCost(i)
 end
 function wc_steps:OnSpellStart()
  local h=self:GetCaster() local o=h:FindAbilityByName("juggernaut_omni_slash")
+ -- R7 §17.3.7: 4 point-target charges with reduced 20s per-charge recovery [П]
+ local chargeCd=20.0
  if not self.untilTime or X.now()>=self.untilTime or self.remaining<=0 then
   self.remaining=C.dashes self.untilTime=X.now()+C.window
-  self.cd=X.now()+o:GetCooldown(self:GetLevel()-1)
+  self.cd=X.now()+chargeCd*(C.dashes or 4)*0.5
   local stamp=self.untilTime
   X.timer(h,C.window,function() if X.valid(self) and self.untilTime==stamp and self.remaining>0 then self.remaining=0 self:StartCooldown(math.max(0,self.cd-X.now())) end end)
  end

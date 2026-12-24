@@ -6,8 +6,10 @@ local A=require("winter.arena")
 local Mode=require("winter.mode_cfg")
 local Commons=require("winter.common_gifts")
 local Campaign=require("winter.progression")
-local Duels=require("winter.duels")
 local Evac=require("winter.evacuation")
+local Economy=require("winter.economy")
+local NPCs=require("winter.npcs")
+local Duels=require("winter.duels")
 local Encounters=require("winter.encounters.manager").new()
 local good,bad=DOTA_TEAM_GOODGUYS,DOTA_TEAM_BADGUYS
 local s,team=R.new(),{}
@@ -45,6 +47,9 @@ local function register()
     team[id]=h participants=participants+1
     G.mods[id]=G.attach(h,A)
     G.applyLoadout(h)
+    if not Mode.cfg().testCommands and h.SetGold then
+     h:SetGold(Economy.CFG.startingGold,false)
+    end
     if H.open then A.place(h,id) else H.spawn(h,id,participants) end
     local fx=ParticleManager:CreateParticleForPlayer(snow,PATTACH_ABSORIGIN_FOLLOW,h,PlayerResource:GetPlayer(id))
     ParticleManager:ReleaseParticleIndex(fx)
@@ -64,6 +69,7 @@ local function advanceCampaign(t,failed)
  end
  s.lastStars=nil
  s.killRatio=nil
+ s.act=Campaign.state.act
  s.round=Campaign.state.stageIndex
  s.phase=stage and "rest" or "won"
  s.untilTime=t+R.config.rest
@@ -171,9 +177,16 @@ local function tick()
     s.phase="test_idle" s.testBoss=nil s.untilTime=nil
     hud(t,0,alive) return 0.1
    end
+   local downs=Encounters.world and Encounters.world.counters and Encounters.world.counters.heroDowns or 0
+   local stars=downs==0 and 3 or (downs<=1 and 2 or (downs<=3 and 1 or 0))
+   R.recordStars(s,stars)
    if s.campaign then advanceCampaign(t,false) else s.phase="test_idle" end
    for id,h in pairs(team) do
     if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
+    local yDelta=NPCs.yaykinSettle(id)
+    if yDelta~=0 then h:ModifyGold(yDelta,true,DOTA_ModifyGold_Unspecified) end
+    NPCs.oracleResolve(id,stars)
+    Economy.generateShop(id,s.act or 1,{hero=h:GetUnitName():gsub("^npc_dota_hero_",""),ownsShard=h:HasModifier("modifier_item_aghanims_shard")},{})
     require("winter.roster").settle(h,id,s)
    end
   end
@@ -285,6 +298,8 @@ function Activate()
  if not aiOk then print("[WC] ERROR ai systems self-test "..tostring(aiErr)) end
  local r6Ok,r6Err=pcall(require("winter.check_r6_systems"))
  if not r6Ok then print("[WC] ERROR r6 systems self-test "..tostring(r6Err)) end
+ local r7Ok,r7Err=pcall(require("winter.check_r7_reworks"))
+ if not r7Ok then print("[WC] ERROR r7 reworks self-test "..tostring(r7Err)) end
  require("winter.dev")(s,team,A,G,R,H)
  local ok,err=pcall(require("winter.check_gifts"))
  if not ok then print("[Winter] gift test failed "..tostring(err)) end

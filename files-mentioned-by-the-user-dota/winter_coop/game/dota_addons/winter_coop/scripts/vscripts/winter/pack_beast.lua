@@ -62,8 +62,19 @@ function P.leap(a)
  X.arc(h,a,h,q,C.time,C.height,function(p)
   local duration=o:GetSpecialValueFor("duration")
   local r=o:GetSpecialValueFor("effect_radius")
-  X.pop("step",p,r) h:EmitSound("Hero_PrimalBeast.Trample")
-  X.area(h,a,p,r,o:GetSpecialValueFor("base_damage")+h:GetAverageTrueAttackDamage(nil)*o:GetSpecialValueFor("attack_damage")/100)
+  -- R7 §17.3.1: Heavy Trample jump landing pushes enemies aside and deals 3x normal trample stomp damage!
+  X.pop("slam",p,r) X.pop("step",p,r)
+  h:EmitSound("Hero_PrimalBeast.Pulverize.Impact")
+  h:EmitSound("Hero_PrimalBeast.Trample")
+  local singleStomp=o:GetSpecialValueFor("base_damage")+h:GetAverageTrueAttackDamage(nil)*o:GetSpecialValueFor("attack_damage")/100
+  X.area(h,a,p,r,singleStomp*3)
+  for _,v in ipairs(X.all(h,p,r)) do
+   if v.winterFoe and not v.boss and X.live(v) then
+    local rel=v:GetAbsOrigin()-p rel.z=0
+    local pushDir=rel:Length2D()>1 and rel:Normalized() or RandomVector(1)
+    FindClearSpaceForUnit(v,GetGroundPosition(v:GetAbsOrigin()+pushDir*145,v),false)
+   end
+  end
   local candidates=X.all(h,p,C.pick,true)
   if not C.nearest then
    table.sort(candidates,function(x,y) return x:entindex()<y:entindex() end)
@@ -118,7 +129,8 @@ function P.throw(a)
   if GridNav:IsBlocked(q) or not GridNav:IsTraversable(q) then q=X.safe(h,p,q) end
   local function first(pos)
    hit(pos,false)
-   local to=X.safe(h,pos,pos+axis*C.bounce)
+   -- R7 §17.3.1: second bounce travels slightly farther (1.25x [П]) with heavier impact feel
+   local to=X.safe(h,pos,pos+axis*(C.bounce*1.25))
    if (to-pos):Length2D()<20 then return end
    local function second(goal) hit(goal,true) end
    if u then

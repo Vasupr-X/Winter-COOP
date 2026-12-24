@@ -30,11 +30,13 @@ function R.loan(m)
  X.log("LOAN",h,nil,b.debt)
  return "Получено "..b.debt
 end
-R.mod("echo7",nil,{[MODIFIER_STATE_NO_HEALTH_BAR]=true,[MODIFIER_STATE_ATTACK_IMMUNE]=true,[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_UNSELECTABLE]=true,[MODIFIER_STATE_COMMAND_RESTRICTED]=true,[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true})
+R.mod("echo7",nil,{[MODIFIER_STATE_NO_HEALTH_BAR]=true,[MODIFIER_STATE_NOT_ON_MINIMAP]=true,[MODIFIER_STATE_ATTACK_IMMUNE]=true,[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_UNSELECTABLE]=true,[MODIFIER_STATE_COMMAND_RESTRICTED]=true,[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true})
 local function image(h,p,life)
  local u=(CreateIllusions(h,h,{duration=life,outgoing_damage=0,incoming_damage=0},1,0,false,false) or {})[1]
  if u then
-  u:SetRenderColor(135,180,255) u:SetAbsOrigin(p) u:SetIdleAcquire(false) u:SetAcquisitionRange(0)
+  -- R7 §17.3.10: Monkey King Soldier unselectable translucent temporal copy look
+  u:SetRenderColor(120,175,255) u:SetAbsOrigin(p) u:SetIdleAcquire(false) u:SetAcquisitionRange(0)
+  if u.AddNewModifier then u:AddNewModifier(h,nil,"modifier_monkey_king_fur_army_soldier_in_position",{duration=life}) end
   R.buff(h,u,"echo7",life)
   X.pop("walk7",nil,nil,u)
  end
@@ -103,7 +105,8 @@ function zones:OnDestroy()
  end
 end
 R.skill("zone","faceless_void_chronosphere",function(m,a,o,h,u,p)
- local endAt=X.now()+C.duration
+ -- R7 §17.3.10: Lengthened Time Zone duration so the gift feels impactful [П]
+ local endAt=X.now()+math.max(8.0,(C.duration or 5)*1.5)
  local fx=X.particle("zone7",p,C.zone)
  local inside={}
  X.timer(h,0,function()
@@ -148,26 +151,15 @@ local function accelerate(h,v)
 end
 function M.cast(m,e,h,on)
  if e.unit~=h then return end
- if on[2]==1 then
-  local w={p=h:GetAbsOrigin(),r=0} waves[w]=true
-  local t=X.now() local seen={} local fx=X.particle("ring",w.p,1)
-  X.timer(h,0,function()
-   w.r=(X.now()-t)*C.rate ParticleManager:SetParticleControl(fx,1,Vector(w.r,w.r,w.r))
-   for _,u in ipairs(X.all(h,w.p,w.r+30,true)) do
-    if not seen[u] and (u:GetAbsOrigin()-w.p):Length2D()>=w.r-70 then
-     seen[u]=true X.pop("walk7",nil,nil,u)
-     if u.winterFoe then u:AddNewModifier(h,e.ability,"modifier_stunned",{duration=C.stop})
-     elseif u:IsRealHero() then accelerate(h,u) end
-    end
-   end
-   if w.r<C.wave then return .03 end
-  end,function() waves[w]=nil X.cut(fx) end)
- end
- if e.ability:GetAbilityName()=="faceless_void_time_walk" then
+ -- R7 §17.3.10: Gift 2 Pulse is CANCELLED (removed cleanly; do not invent unapproved replacement!).
+ local abName=e.ability:GetAbilityName()
+ if abName=="faceless_void_time_walk" then
   local q=e.ability:GetCursorPosition()
   for _,u in ipairs(m.past or {}) do
    if X.live(u) then
-    local p=u:GetAbsOrigin() local t=X.now() local fx=X.particle("walk7",nil,nil,u)
+    local p=u:GetAbsOrigin()
+    u.wcPreWalkPos=Vector(p.x,p.y,p.z) -- saved for Reverse Time Walk (R7 §17.3.10)
+    local t=X.now() local fx=X.particle("walk7",nil,nil,u)
     X.timer(h,0,function()
      if not X.live(u) then return end
      local f=math.min(1,(X.now()-t)/.38)
@@ -179,6 +171,14 @@ function M.cast(m,e,h,on)
       X.area(h,a,q,350,(h:GetAverageTrueAttackDamage(nil)+a:GetSpecialValueFor("bonus_damage"))*C.landing)
      end
     end,function() X.cut(fx) end)
+   end
+  end
+ elseif abName=="faceless_void_time_walk_reverse" then
+  -- R7 §17.3.10: Reverse Time Walk returns EXISTING copies to their pre-walk positions without spawning new ones or resetting lifetime!
+  for _,u in ipairs(m.past or {}) do
+   if X.live(u) and u.wcPreWalkPos then
+    FindClearSpaceForUnit(u,u.wcPreWalkPos,true)
+    X.pop("walk7",u.wcPreWalkPos,120)
    end
   end
  end
