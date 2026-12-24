@@ -169,6 +169,11 @@ function Razor.fireChainedAttack(mgr, st, primaryTarget)
  local bonus = buff and not buff:IsNull() and buff:GetStackCount() or 0
  local perHeroDmg = Razor.computeChainDamage(Razor.CFG.chainAttackDamage + bonus, #chained)
  for _, h in ipairs(chained) do
+  if ParticleManager then
+   local hit = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_ABSORIGIN_FOLLOW, h)
+   ParticleManager:SetParticleControlEnt(hit, 0, h, PATTACH_POINT_FOLLOW, "attach_hitloc", h:GetAbsOrigin(), true)
+   ParticleManager:ReleaseParticleIndex(hit)
+  end
   Driver.damage({ victim = h, attacker = st.boss, damage = perHeroDmg, damage_type = DAMAGE_TYPE_PHYSICAL })
  end
  Trace.log("boss", 2, "RAZOR_CHAIN_ATTACK", "n=" .. #chained, "perHero=" .. math.floor(perHeroDmg))

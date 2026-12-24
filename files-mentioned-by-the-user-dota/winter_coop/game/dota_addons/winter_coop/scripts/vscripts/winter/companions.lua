@@ -10,7 +10,7 @@ function life:GetModifierPercentageManacostStacking() return 100 end
 function life:GetDisableHealing()
  if self.allowHeal then return 0 end
  local p=self:GetParent()
- if p and not p:IsNull() and (p:HasModifier("modifier_lich_frost_shield") or p:HasModifier("modifier_wc_embrace")) then return 0 end
+ if p and not p:IsNull() and (p:HasModifier("modifier_lich_frost_shield") or p:HasModifier("modifier_wc_frozen")) then return 0 end
  return 1
 end
 function life:OnManaGained(e)

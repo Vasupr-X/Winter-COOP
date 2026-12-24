@@ -351,7 +351,7 @@ local function update(m,dt)
   if (b.hits[u] or -1)<X.now() then
    b.hits[u]=X.now()+.85
    h:EmitSound("Hero_EarthSpirit.RollingBoulder.Damage")
-   X.hurt(h,b.a,u,R.val(b.a,"damage",100))
+   X.hurt(h,b.a,u,R.val(b.a,"damage",100)+(b.rollBonusDmg or 0))
    if X.live(u) and not u.boss then u:AddNewModifier(h,b.a,"modifier_stunned",{duration=.45}) end
   end
  end)

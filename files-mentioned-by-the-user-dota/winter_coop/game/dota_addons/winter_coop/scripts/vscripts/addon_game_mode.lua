@@ -18,6 +18,9 @@ local snow="particles/rain_fx/snow.vpcf"
 function Precache(ctx) require("winter.roster").precache(ctx) require("winter.third").precache(ctx) require("winter.second").precache(ctx) require("winter.pack_common").precache(ctx) H.precache(ctx)
  C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx) require("winter.bosses.treant").precache(ctx) require("winter.bosses.pack_extra").precache(ctx) Evac.precache(ctx)
  PrecacheResource("particle",snow,ctx)
+ for _,unit in ipairs({"npc_dota_hero_pudge","npc_dota_earth_spirit_stone","npc_dota_warlock_golem_2"}) do
+  PrecacheUnitByNameSync(unit,ctx)
+ end
 end
 local function hud(t,left,alive)
  local trial=R.trials[s.round]
@@ -113,7 +116,7 @@ local function tick()
   if not h:IsAlive() and not h:IsReincarnating() then
    if not s.dead[id] then
     local room=s.returning and Evac.state.safeRoom
-    h.deathPlace=room and Vector(room.pos.x,room.pos.y,room.pos.z) or h:GetAbsOrigin()
+    h.deathPlace=room and Vector(room.pos.x,room.pos.y,room.pos.z) or h.deathPlace or h:GetAbsOrigin()
     if s.phase=="fight" then Commons.onDeath(team,id) end
     R.down(s,id,t) s.revision=(s.revision or 0)+1
     Encounters.world:recordHeroDown(id,h,R.hearts(s,id))
@@ -238,7 +241,7 @@ function Activate()
  Encounters:bind({arena=A,combat=C,run=R,runState=s,team=team})
  Encounters.world:setDoorPositions(Evac.getSafeRoomPositions(A.center))
  GameRules.WinterEncounters=Encounters
- local encOk,encErr=pcall(require("winter.encounters.check_encounters"))
+ local encOk,encErr=pcall(function() return require("winter.encounters.check_encounters")() end)
  if not encOk then print("[WC] ERROR encounter self-test "..tostring(encErr)) end
  require("winter.bosses.treant").init()
  require("winter.bosses.pack_extra").init()
@@ -246,7 +249,7 @@ function Activate()
  local BossAI=require("winter.ai.boss_ai").new()
  local dir=Encounters:useAIDirector(true)
  dir:setBossAI(BossAI)
- local treantOk,treantErr=pcall(require("winter.bosses.check_treant"))
+ local treantOk,treantErr=pcall(function() return require("winter.bosses.check_treant")() end)
  if not treantOk then print("[WC] ERROR treant boss self-test "..tostring(treantErr)) end
  ListenToGameEvent("entity_hurt",function(e)
   local u=e.entindex_killed and EntIndexToHScript(e.entindex_killed)
@@ -282,26 +285,28 @@ function Activate()
  local TestTools=require("winter.test_tools").init({runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters})
  require("winter.encounters.pack_all").init(TestTools)
  require("winter.bosses.ogre_duo").init()
- require("winter.hero_polish_test_tools").init(TestTools)
- require("winter.ai_r6_test_tools").init(TestTools)
- local ogreOk,ogreErr=pcall(require("winter.bosses.check_ogre_duo"))
+ for _,provider in ipairs({"winter.hero_polish_test_tools","winter.ai_r6_test_tools"}) do
+  local registered,why=pcall(function() require(provider).init(TestTools) end)
+  if not registered then print("[WC] ERROR registering "..provider.." "..tostring(why)) end
+ end
+ local ogreOk,ogreErr=pcall(function() return require("winter.bosses.check_ogre_duo")() end)
  if not ogreOk then print("[WC] ERROR ogre duo self-test "..tostring(ogreErr)) end
- local hpOk,hpErr=pcall(require("winter.check_hero_polish"))
+ local hpOk,hpErr=pcall(function() return require("winter.check_hero_polish")() end)
  if not hpOk then print("[WC] ERROR hero polish self-test "..tostring(hpErr)) end
- local ttOk,ttErr=pcall(require("winter.check_test_tools"))
+ local ttOk,ttErr=pcall(function() return require("winter.check_test_tools")() end)
  if not ttOk then print("[WC] ERROR test tools self-test "..tostring(ttErr)) end
- local mechOk,mechErr=pcall(require("winter.encounters.check_mechanical"))
+ local mechOk,mechErr=pcall(function() return require("winter.encounters.check_mechanical")() end)
  if not mechOk then print("[WC] ERROR mechanical self-test "..tostring(mechErr)) end
- local allEncOk,allEncErr=pcall(require("winter.encounters.check_all_encounters"))
+ local allEncOk,allEncErr=pcall(function() return require("winter.encounters.check_all_encounters")() end)
  if not allEncOk then print("[WC] ERROR all encounters self-test "..tostring(allEncErr)) end
- local aiOk,aiErr=pcall(require("winter.check_ai_systems"))
+ local aiOk,aiErr=pcall(function() return require("winter.check_ai_systems")() end)
  if not aiOk then print("[WC] ERROR ai systems self-test "..tostring(aiErr)) end
- local r6Ok,r6Err=pcall(require("winter.check_r6_systems"))
+ local r6Ok,r6Err=pcall(function() return require("winter.check_r6_systems")() end)
  if not r6Ok then print("[WC] ERROR r6 systems self-test "..tostring(r6Err)) end
- local r7Ok,r7Err=pcall(require("winter.check_r7_reworks"))
+ local r7Ok,r7Err=pcall(function() return require("winter.check_r7_reworks")() end)
  if not r7Ok then print("[WC] ERROR r7 reworks self-test "..tostring(r7Err)) end
  require("winter.dev")(s,team,A,G,R,H)
- local ok,err=pcall(require("winter.check_gifts"))
+ local ok,err=pcall(function() return require("winter.check_gifts")() end)
  if not ok then print("[Winter] gift test failed "..tostring(err)) end
  local pass,why=pcall(function() require("winter.check_pack")() end)
  if not pass then print("[WC] ERROR pack test "..tostring(why)) end
@@ -310,7 +315,7 @@ function Activate()
  local mode=GameRules:GetGameModeEntity()
  require("winter.third").init(mode,s,G.mods)
  require("winter.second").init(mode)
- local okSecond,secondErr=pcall(require("winter.second").test)
+ local okSecond,secondErr=pcall(function() return require("winter.second").test() end)
  if not okSecond then print("[WC] ERROR second tests "..tostring(secondErr)) end
  LinkLuaModifier("modifier_wc_trace","modifier_wc_trace",LUA_MODIFIER_MOTION_NONE)
  require("winter.trace").init(mode,team)

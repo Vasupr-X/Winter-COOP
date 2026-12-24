@@ -116,7 +116,13 @@ function Evac.latchGreevil(rec, hero, now)
  rec.hits = 0
  if rec.unit and not rec.unit:IsNull() then
   rec.unit:RemoveModifierByName("modifier_wc_greevil_free")
-  rec.unit:AddNewModifier(rec.unit, nil, "modifier_wc_greevil_latched", {})
+  local latch = rec.unit:AddNewModifier(rec.unit, nil, "modifier_wc_greevil_latched", {})
+  if latch and latch.AddParticle and ParticleManager then
+   local fx = ParticleManager:CreateParticle(Evac.ASSETS.latchFx, PATTACH_ABSORIGIN_FOLLOW, rec.unit)
+   ParticleManager:SetParticleControlEnt(fx, 0, rec.unit, PATTACH_ABSORIGIN_FOLLOW, "", rec.unit:GetAbsOrigin(), true)
+   ParticleManager:SetParticleControlEnt(fx, 1, hero, PATTACH_ABSORIGIN_FOLLOW, "", hero:GetAbsOrigin(), true)
+   latch:AddParticle(fx, false, false, -1, false, false)
+  end
   local pos = hero:GetAbsOrigin() + Vector(offset.x, offset.y, 0)
   rec.unit:SetAbsOrigin(GetGroundPosition(pos, rec.unit))
  end
