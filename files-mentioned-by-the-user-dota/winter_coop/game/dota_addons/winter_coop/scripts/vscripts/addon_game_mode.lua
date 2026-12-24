@@ -279,6 +279,8 @@ function Activate()
  if not aiOk then print("[WC] ERROR ai systems self-test "..tostring(aiErr)) end
  local r6Ok,r6Err=pcall(require("winter.check_r6_systems"))
  if not r6Ok then print("[WC] ERROR r6 systems self-test "..tostring(r6Err)) end
+ local r7Ok,r7Err=pcall(require("winter.check_r7_reworks"))
+ if not r7Ok then print("[WC] ERROR r7 reworks self-test "..tostring(r7Err)) end
  require("winter.dev")(s,team,A,G,R,H)
  local ok,err=pcall(require("winter.check_gifts"))
  if not ok then print("[Winter] gift test failed "..tostring(err)) end
