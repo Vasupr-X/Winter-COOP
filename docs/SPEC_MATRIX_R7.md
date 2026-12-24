@@ -1,3 +1,7 @@
+## Elder Titan · приоритетная поправка b00879c
+
+[Срез и приёмка](technical-findings/ELDER_TITAN_R7.md). L1_AUTHOR_RULING_ET PASS, L2_ET_SINGLE / L2_ET_FULL / L2_BOSS_RUNTIME_ELDER_TITAN PASS, L3 PARTIAL (ресурсы и установка), L4 PENDING. Прежняя строка об обрушении от Earth Splitter относится к исходному коду. Скриптовая опора распространяется на героев центральной сетки, нативная геометрия не вырезана. Независимое ревью ожидается.
+
 <a id="r7-tech"></a>
 # Поправки к матрице для 1330e60 · 24.12.2026
 
