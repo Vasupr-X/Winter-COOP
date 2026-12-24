@@ -561,6 +561,47 @@ function M.init(tt)
    return true, "Razor + генераторы выпустили Plasma Field"
   end,
  })
+
+ -- =========================================================================
+ -- 9. R7 Regression Diagnostics (Io Empathy/Portals, Spatial Swept, Techies Pinball)
+ -- =========================================================================
+ reg(tt, {
+  id = "r7.io.empathy_check",
+  label = "R7 Io: проверить Эмпатию 70/30 (1000 урона / 3 связи)",
+  category = "heroes",
+  handler = function()
+   local IoR7 = require("winter.io_r7")
+   local sp = IoR7.computeEmpathySplit(1000, false, "a1", { "a1", "a2", "a3" })
+   return true, string.format("Эмпатия (3 связи): цель=%.0f Io=%.0f a2=%.0f a3=%.0f (передача %.0f%%)",
+    sp.allies.a1, sp.io, sp.allies.a2, sp.allies.a3, IoR7.transferSharePerAlly(3) * 100)
+  end,
+ })
+
+ reg(tt, {
+  id = "r7.io.portal_tether_check",
+  label = "R7 Io: проверить Tether через портал (300+400=700)",
+  category = "heroes",
+  handler = function()
+   local IoR7 = require("winter.io_r7")
+   local pair = { a = { x = 300, y = 0, z = 0 }, b = { x = 5000, y = 0, z = 0 }, active = true }
+   local d, mode = IoR7.effectiveTetherDistance({ x = 0, y = 0, z = 0 }, { x = 5400, y = 0, z = 0 }, { pair })
+   return true, string.format("Эффективная длина Tether=%.0f (маршрут=%s, физ.=5400)", d, tostring(mode))
+  end,
+ })
+
+ reg(tt, {
+  id = "r7.spatial.swept_check",
+  label = "R7 Spatial: тест проскока ракеты (swept hit)",
+  category = "debug",
+  handler = function()
+   local Spatial = require("winter.spatial")
+   local hit = Spatial.firstSweptHit({ x = 0, y = 0, z = 0 }, { x = 1000, y = 0, z = 0 }, {
+    { id = "far", pos = { x = 700, y = 0, z = 0 } },
+    { id = "near", pos = { x = 300, y = 0, z = 0 } },
+   }, 80)
+   return hit ~= nil and hit.id == "near", "Первая цель на отрезке: " .. tostring(hit and hit.id or "nil")
+  end,
+ })
 end
 
 return M

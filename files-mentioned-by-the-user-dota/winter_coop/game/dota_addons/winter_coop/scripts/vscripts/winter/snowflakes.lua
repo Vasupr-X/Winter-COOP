@@ -28,10 +28,29 @@ function Snowflakes.computeValue(flakeDef, rarityId)
  return (flakeDef and flakeDef.baseValue or 0) * r.mult
 end
 
+-- R7 §17.6 Conflict Map R6 -> R7: cancelled snowflakes excluded from active drop/compatibility
+-- while keeping historical 267 R6 IDs intact in snowflakes_data.lua.
+Snowflakes.R7_EXCLUDED = {
+ sf_faceless_void_dilation_slow = true,
+ sf_faceless_void_g2_dilation_debt_amp = true,
+ sf_drow_ranger_g3_heavy_arrow_pierce = true,
+ sf_drow_ranger_g3_heavy_arrow_crit = true,
+ sf_pudge_heap_str = true,
+ sf_pudge_g2_rot_frost_slow = true,
+ sf_wisp_overcharge_growth = true,
+ sf_wisp_relocate_charges = true,
+ sf_techies_g4_nuclear_wave = true,
+}
+
+function Snowflakes.isExcludedInR7(flakeId)
+ return Snowflakes.R7_EXCLUDED[flakeId] == true
+end
+
 -- Check whether a snowflake is compatible with a hero's current hero kind, personal gifts, and common gifts.
 function Snowflakes.isCompatible(flakeId, heroCtx)
  local def = Snowflakes.getById(flakeId)
  if not def then return false, "unknown_snowflake" end
+ if Snowflakes.isExcludedInR7(flakeId) then return false, "excluded_in_r7" end
  heroCtx = heroCtx or {}
  if def.scope == "personal" then
   if heroCtx.hero and def.hero ~= heroCtx.hero then
