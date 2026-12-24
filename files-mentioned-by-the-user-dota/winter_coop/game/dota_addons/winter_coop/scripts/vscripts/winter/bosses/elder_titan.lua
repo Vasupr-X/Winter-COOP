@@ -126,9 +126,8 @@ function ET.restoreTile(mgr, st, tileId)
   pcall(UTIL_Remove, tile.blocker)
  end
  tile.blocker = nil
- if tile.fx and ParticleManager then
-  ParticleManager:DestroyParticle(tile.fx, false)
-  ParticleManager:ReleaseParticleIndex(tile.fx)
+ if tile.fx and mgr then
+  mgr:releaseParticle(tile.fx)
  end
  tile.fx = nil
  if mgr and mgr.world then mgr.world:setUnavailableZone(tileId, nil) end
@@ -314,6 +313,7 @@ function ET.castEarthSplitter(mgr, st, pattern, targetPos)
 end
 
 function ET.precache(ctx)
+ PrecacheResource("particle", ET.ASSETS.chasmFx, ctx)
  PrecacheUnitByNameSync(ET.CFG.unitName, ctx)
  PrecacheUnitByNameSync(ET.CFG.spiritUnitName, ctx)
  PrecacheResource("particle", ET.ASSETS.stompFx, ctx)

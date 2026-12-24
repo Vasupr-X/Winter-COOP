@@ -117,8 +117,7 @@ function Enigma.castMidnightPulse(mgr, st, pos)
  Driver.think(mgr,st,DoUniqueString("enigma_pulse"), function()
   if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
    if fx and ParticleManager then
-    ParticleManager:DestroyParticle(fx, false)
-    ParticleManager:ReleaseParticleIndex(fx)
+    mgr:releaseParticle(fx)
    end
    return nil
   end
@@ -185,8 +184,7 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
   Driver.think(mgr,st,DoUniqueString("enigma_bh_move"), function()
    if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
     if fx and ParticleManager then
-     ParticleManager:DestroyParticle(fx, false)
-     ParticleManager:ReleaseParticleIndex(fx)
+     mgr:releaseParticle(fx)
     end
     mgr.objects:removeHazard(hid, "blackhole_ended")
     return nil

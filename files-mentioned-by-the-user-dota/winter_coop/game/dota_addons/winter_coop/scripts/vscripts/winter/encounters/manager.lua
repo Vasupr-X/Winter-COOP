@@ -536,6 +536,26 @@ function Manager:trackParticle(id)
  return id
 end
 
+-- Unregister before engine calls. Cleanup and the natural end share one owner.
+function Manager:releaseParticle(id)
+ for i=#self.tempParticles,1,-1 do
+  if self.tempParticles[i]==id then
+   table.remove(self.tempParticles,i)
+   local ok,T=pcall(require,"winter.trace")
+   if ok and T and T.particleDestroy then T.particleDestroy(id) end
+   if ParticleManager then
+    local done,err=pcall(function()
+     ParticleManager:DestroyParticle(id,false)
+     ParticleManager:ReleaseParticleIndex(id)
+    end)
+    if not done then print("[WC][Encounter] particle cleanup: "..tostring(err)) end
+   end
+   return true
+  end
+ end
+ return false
+end
+
 function Manager:trackTimer(cancelFn)
  if type(cancelFn)=="function" then self.tempTimers[#self.tempTimers+1]=cancelFn end
  return cancelFn
@@ -552,16 +572,8 @@ function Manager:cleanup(reason)
   pcall(self.tempTimers[i],why)
  end
  self.tempTimers={}
- for i=#self.tempParticles,1,-1 do
-  local id=self.tempParticles[i]
-  local ok,T=pcall(require,"winter.trace")
-  if ok and T and T.particleDestroy then T.particleDestroy(id) end
-  if ParticleManager then
-   pcall(function()
-    ParticleManager:DestroyParticle(id,false)
-    ParticleManager:ReleaseParticleIndex(id)
-   end)
-  end
+ while #self.tempParticles>0 do
+  self:releaseParticle(self.tempParticles[#self.tempParticles])
  end
  self.tempParticles={}
  for i=#self.tempEntities,1,-1 do

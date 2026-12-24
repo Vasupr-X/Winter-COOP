@@ -903,7 +903,7 @@ local function launchVineFromTree(ctx,et,world)
   end
   return C.enchanted.vineTickInterval
  end,function()
-  for i=1,#vineFx do cutParticle(vineFx[i]) end
+  for i=1,#vineFx do ctx.manager:releaseParticle(vineFx[i]) end
   vineFx={}
   if hz and ctx.manager and ctx.manager.objects then
    ctx.manager:removeHazard(vineId,"vine_ended")

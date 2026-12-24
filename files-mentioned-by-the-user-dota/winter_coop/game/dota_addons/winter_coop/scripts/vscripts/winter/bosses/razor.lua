@@ -93,8 +93,7 @@ function Razor.castStaticLink(mgr, st, target)
   if not active or not isAlive(st.boss) or not isAlive(target) or GameRules:GetGameTime() >= endsAt
    or (st.boss:GetAbsOrigin() - target:GetAbsOrigin()):Length2D() > Razor.CFG.staticLinkBreakDist then
    if fx and ParticleManager then
-    ParticleManager:DestroyParticle(fx, false)
-    ParticleManager:ReleaseParticleIndex(fx)
+    mgr:releaseParticle(fx)
    end
    return nil
   end
@@ -177,6 +176,7 @@ function Razor.fireChainedAttack(mgr, st, primaryTarget)
 end
 
 function Razor.precache(ctx)
+ PrecacheResource("particle", Razor.ASSETS.chainFx, ctx)
  PrecacheUnitByNameSync(Razor.CFG.unitName, ctx)
  PrecacheUnitByNameSync(Razor.CFG.generatorUnitName, ctx)
  PrecacheResource("particle", Razor.ASSETS.plasmaFx, ctx)

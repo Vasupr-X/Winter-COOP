@@ -212,8 +212,7 @@ function AA.init()
      if rec.deadAt and now - rec.deadAt >= AA.CFG.vortexLinger then
       mgr.objects:removeHazard(rec.vortexId, "vortex_linger_ended")
       if rec.fx and ParticleManager then
-       ParticleManager:DestroyParticle(rec.fx, false)
-       ParticleManager:ReleaseParticleIndex(rec.fx)
+       mgr:releaseParticle(rec.fx)
       end
       table.remove(st.snowmen, i)
      else
