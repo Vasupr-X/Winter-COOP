@@ -219,10 +219,8 @@ end
 local function mark(ctx,p,r,seconds)
  local q=GetGroundPosition(p,nil)
  log("area",q,r,seconds)
- if not DebugDrawCircle then return createParticle(C.assets.ring,q,nil,r) end
- for _,inset in ipairs({0,3}) do
-  DebugDrawCircle(q+Vector(0,0,6),Vector(255,160,20),0,r-inset,true,seconds)
- end
+ -- The attack timer owns the warning through impact or cancellation.
+ return createParticle(C.assets.ring,q,nil,r)
 end
 
 -- Keep the phase manager's attack token until recovery ends.
@@ -784,23 +782,22 @@ local function executeMageFrostPush(ctx,boss,hint,world)
 
  local atk=prepare(ctx,boss,origin+dir*M.pushLength,M.pushWindup,ACT_DOTA_CAST_ABILITY_1)
  local side=Vector(-dir.y,dir.x,0)
- local warn
+ local warn={}
  local function edge(a,b)
-  for _,z in ipairs({5,8}) do
-   DebugDrawLine(GetGroundPosition(a,nil)+Vector(0,0,z),GetGroundPosition(b,nil)+Vector(0,0,z),70,215,255,true,M.pushWindup)
+  local lift=Vector(0,0,8)
+  local fx=createParticle(C.assets.pushEdge,GetGroundPosition(a,nil)+lift)
+  if fx then
+   warn[#warn+1]=fx
+   ParticleManager:SetParticleControl(fx,1,GetGroundPosition(b,nil)+lift)
   end
  end
- if DebugDrawLine then
-  local corner=origin-side*M.pushWidth
-  for _,v in ipairs({dir*M.pushLength,side*(2*M.pushWidth),dir*(-M.pushLength),side*(-2*M.pushWidth)}) do
-   edge(corner,corner+v)
-   corner=corner+v
-  end
-  local tip=origin+dir*(M.pushLength*0.8)
-  for _,sign in ipairs({-1,1}) do edge(tip,tip-dir*95+side*(sign*80)) end
- else
-  warn=createParticle(C.assets.ring,origin+dir*(M.pushLength/2),nil,M.pushWidth)
+ local corner=origin-side*M.pushWidth
+ for _,v in ipairs({dir*M.pushLength,side*(2*M.pushWidth),dir*(-M.pushLength),side*(-2*M.pushWidth)}) do
+  edge(corner,corner+v)
+  corner=corner+v
  end
+ local tip=origin+dir*(M.pushLength*0.8)
+ for _,sign in ipairs({-1,1}) do edge(tip,tip-dir*95+side*(sign*80)) end
  log("push_bounds",origin,origin+dir*M.pushLength,M.pushWidth)
  local hzId="ogre_push_"..tostring(ctx.seq+1) ctx.seq=ctx.seq+1
  ctx.manager:registerHazard({
@@ -844,7 +841,7 @@ local function executeMageFrostPush(ctx,boss,hint,world)
   end
   recover(ctx,boss)
  end,function(aborted)
-  cutParticle(warn)
+  for _,fx in ipairs(warn) do cutParticle(fx) end
   if aborted and not ctx.cleaned then ctx.manager:removeHazard(hzId,"aborted") end
   if aborted and isValid(mage) then mage.wcBusy=nil end
  end)
@@ -860,7 +857,7 @@ function OgreDuo.precache(ctx)
  for _,m in ipairs({C.assets.bruteModel,C.assets.mageModel,C.assets.rockModel,C.assets.fissureModel}) do
   PrecacheModel(m,ctx)
  end
- for _,p in ipairs({C.assets.ring,C.assets.slam,C.assets.rockTrail,C.assets.rockImpact,C.assets.fissureHit,C.assets.fissure,C.assets.healBeam,C.assets.frostShield,C.assets.armorStatus,C.assets.frostNova,C.assets.pushWave}) do
+ for _,p in ipairs({C.assets.pushEdge,C.assets.ring,C.assets.slam,C.assets.rockTrail,C.assets.rockImpact,C.assets.fissureHit,C.assets.fissure,C.assets.healBeam,C.assets.frostShield,C.assets.armorStatus,C.assets.frostNova,C.assets.pushWave}) do
   PrecacheResource("particle",p,ctx)
  end
  for _,s in ipairs(C.assets.soundFiles) do
