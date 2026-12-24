@@ -1,3 +1,4 @@
+local Driver=require("winter.bosses.cast_driver")
 -- R6 §2.4.7 Boss: Razor
 -- 8 Perimeter Generators, untargetable Static Link stealing damage to Razor,
 -- synchronized Plasma Fields (boss + active generators), and Chained Basic Attack
@@ -88,7 +89,7 @@ function Razor.castStaticLink(mgr, st, target)
  end
  local active = true
  mgr:trackTimer(function() active = false end)
- st.boss:SetContextThink(DoUniqueString("razor_link"), function()
+ Driver.think(mgr,st,DoUniqueString("razor_link"), function()
   if not active or not isAlive(st.boss) or not isAlive(target) or GameRules:GetGameTime() >= endsAt
    or (st.boss:GetAbsOrigin() - target:GetAbsOrigin()):Length2D() > Razor.CFG.staticLinkBreakDist then
    if fx and ParticleManager then
@@ -136,14 +137,14 @@ function Razor.castSyncedPlasmaField(mgr, st)
  end
  local active = true
  mgr:trackTimer(function() active = false end)
- st.boss:SetContextThink(DoUniqueString("razor_plasma"), function()
+ Driver.think(mgr,st,DoUniqueString("razor_plasma"), function()
   if not active or not isAlive(st.boss) then return nil end
   local hitOnce = {}
   for _, src in ipairs(sources) do
    for id, h in pairs(mgr.team or {}) do
     if isAlive(h) and not hitOnce[id] and (h:GetAbsOrigin() - src.pos):Length2D() <= src.radius then
      hitOnce[id] = true
-     ApplyDamage({ victim = h, attacker = st.boss, damage = Razor.CFG.plasmaDamage, damage_type = DAMAGE_TYPE_MAGICAL })
+     Driver.damage({ victim = h, attacker = st.boss, damage = Razor.CFG.plasmaDamage, damage_type = DAMAGE_TYPE_MAGICAL })
     end
    end
   end
@@ -169,7 +170,7 @@ function Razor.fireChainedAttack(mgr, st, primaryTarget)
  local bonus = buff and not buff:IsNull() and buff:GetStackCount() or 0
  local perHeroDmg = Razor.computeChainDamage(Razor.CFG.chainAttackDamage + bonus, #chained)
  for _, h in ipairs(chained) do
-  ApplyDamage({ victim = h, attacker = st.boss, damage = perHeroDmg, damage_type = DAMAGE_TYPE_PHYSICAL })
+  Driver.damage({ victim = h, attacker = st.boss, damage = perHeroDmg, damage_type = DAMAGE_TYPE_PHYSICAL })
  end
  Trace.log("boss", 2, "RAZOR_CHAIN_ATTACK", "n=" .. #chained, "perHero=" .. math.floor(perHeroDmg))
  return true, perHeroDmg
@@ -207,7 +208,7 @@ function Razor.init()
    }
    Razor.spawnGenerators(mgr, st)
    encState.razorState = st
-   mgr.bosses:registerBoss({
+   Driver.register(mgr,{
     id = "razor",
     kind = "razor",
     entity = boss,
@@ -223,24 +224,25 @@ function Razor.init()
    local st = encState.razorState
    if not st or not isAlive(st.boss) then return end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
-   local now = (world and world.time) or GameRules:GetGameTime()
-   if now >= st.nextChainAt then
+   local now = GameRules:GetGameTime()
+   local bState=mgr.bosses:getBoss("razor")
+   local targets=Driver.tick(mgr,bState,world,now)
+   if targets and now >= st.nextChainAt then
     st.nextChainAt = now + Razor.CFG.chainAttackCd
-    local primary = world.heroes and world.heroes[1] and world.heroes[1].entity
+    local primary = targets[1].entity
     if isAlive(primary) then Razor.fireChainedAttack(mgr, st, primary) end
    end
-   if now < st.nextActionAt then return end
-   local bState = mgr.bosses:getBoss("razor")
-   local eligible = mgr.bosses:getEligiblePatterns("razor", now)
-   local patId, hint = mgr.director:selectBossAttack(bState, eligible, { manager = mgr }, world)
+   if not targets or now < st.nextActionAt then return end
+   local patId,hint=Driver.choose(mgr,bState,world,now,targets)
    if not patId then return end
-   mgr.bosses:markPatternUsed("razor", patId, now)
    st.nextActionAt = now + 3.8
+   Driver.issue(mgr,bState,patId,hint.target,function()
    if patId == "static_link" and hint and hint.target then
-    Razor.castStaticLink(mgr, st, hint.target)
+    return Razor.castStaticLink(mgr, st, hint.target)
    elseif patId == "synced_plasma_field" then
-    Razor.castSyncedPlasmaField(mgr, st)
+    return Razor.castSyncedPlasmaField(mgr, st)
    end
+   end)
   end,
   onCleanup = function(mgr, encState)
    encState.razorState = nil

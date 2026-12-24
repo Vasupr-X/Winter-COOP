@@ -1,3 +1,4 @@
+local Driver=require("winter.bosses.cast_driver")
 -- R6 §2.4.4 Boss: Ancient Apparition
 -- Segmented-HP Snowmen spawned on Ice Vortex (vortex lingers 2s after Snowman death),
 -- scaling 1..5 Mini Ice Blast projectiles (NO instant shatter kill),
@@ -133,7 +134,7 @@ function AA.castMiniIceBlasts(mgr, st, countOverride)
   })
   local active = true
   mgr:trackTimer(function() active = false end)
-  st.boss:SetContextThink(DoUniqueString("aa_blast"), function()
+  Driver.think(mgr,st,DoUniqueString("aa_blast"), function()
    if not active or not isAlive(st.boss) then return nil end
    if ParticleManager then
     local fx = ParticleManager:CreateParticle(AA.ASSETS.blastFx, PATTACH_WORLDORIGIN, nil)
@@ -143,7 +144,7 @@ function AA.castMiniIceBlasts(mgr, st, countOverride)
    for _, h in pairs(mgr.team or {}) do
     if isAlive(h) and (h:GetAbsOrigin() - targetPos):Length2D() <= AA.CFG.miniBlastRadius then
      -- Strictly NO shatter instant-kill threshold per R6 §2.4.4!
-     ApplyDamage({ victim = h, attacker = st.boss, damage = AA.CFG.miniBlastDamage, damage_type = DAMAGE_TYPE_MAGICAL })
+     Driver.damage({ victim = h, attacker = st.boss, damage = AA.CFG.miniBlastDamage, damage_type = DAMAGE_TYPE_MAGICAL })
      h:AddNewModifier(st.boss, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
      AA.addBoneChill(st.boss, h, AA.CFG.boneChillStacksPerHit)
     end
@@ -179,7 +180,7 @@ function AA.init()
    mgr:trackEntity(boss, "boss_aa")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
    encState.aaState = { boss = boss, snowmen = {}, nextActionAt = GameRules:GetGameTime() + 2.5, nextVortexTick = GameRules:GetGameTime() + 1.0 }
-   mgr.bosses:registerBoss({
+   Driver.register(mgr,{
     id = "ancient_apparition",
     kind = "ancient_apparition",
     entity = boss,
@@ -198,7 +199,9 @@ function AA.init()
    local st = encState.aaState
    if not st or not isAlive(st.boss) then return end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
-   local now = (world and world.time) or GameRules:GetGameTime()
+   local now = GameRules:GetGameTime()
+   local bState=mgr.bosses:getBoss("ancient_apparition")
+   local targets=Driver.tick(mgr,bState,world,now)
    -- Tick Ice Vortices & enforce 2.0s linger after Snowman death
    if now >= st.nextVortexTick then
     st.nextVortexTick = now + 0.5
@@ -216,26 +219,25 @@ function AA.init()
      else
       for _, h in pairs(mgr.team or {}) do
        if isAlive(h) and (h:GetAbsOrigin() - rec.pos):Length2D() <= AA.CFG.vortexRadius then
-        ApplyDamage({ victim = h, attacker = st.boss, damage = AA.CFG.vortexSlowDamage * 0.5, damage_type = DAMAGE_TYPE_MAGICAL })
+        Driver.damage({ victim = h, attacker = st.boss, damage = AA.CFG.vortexSlowDamage * 0.5, damage_type = DAMAGE_TYPE_MAGICAL })
         AA.addBoneChill(st.boss, h, 2)
        end
       end
      end
     end
    end
-   if now < st.nextActionAt then return end
-   local bState = mgr.bosses:getBoss("ancient_apparition")
-   local eligible = mgr.bosses:getEligiblePatterns("ancient_apparition", now)
-   local patId, hint = mgr.director:selectBossAttack(bState, eligible, { manager = mgr }, world)
+   if not targets or now < st.nextActionAt then return end
+   local patId,hint=Driver.choose(mgr,bState,world,now,targets)
    if not patId then return end
-   mgr.bosses:markPatternUsed("ancient_apparition", patId, now)
    st.nextActionAt = now + 3.6
+   Driver.issue(mgr,bState,patId,hint.target,function()
    if patId == "snowman_vortex" then
     local p = hint and hint.pos and Vector(hint.pos.x, hint.pos.y, hint.pos.z) or nil
-    AA.spawnSnowmanVortex(mgr, st, p)
+    return AA.spawnSnowmanVortex(mgr, st, p)
    elseif patId == "mini_ice_blast" then
-    AA.castMiniIceBlasts(mgr, st)
+    return AA.castMiniIceBlasts(mgr, st)
    end
+   end)
   end,
   onCleanup = function(mgr, encState)
    encState.aaState = nil

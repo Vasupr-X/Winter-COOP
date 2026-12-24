@@ -309,11 +309,18 @@ function Manager:update(t)
  local def=self.active.definition
  if def and def.onTick then
   local ok,err=pcall(def.onTick,self,self.active,dt,world)
-  if not ok then print("[WC][Encounter] def.onTick error: "..tostring(err)) end
+  if not ok then
+   if self.active.tickError~=tostring(err) or now>=(self.active.nextErrorLog or 0) then
+    print("[WC][Encounter] def.onTick error: "..tostring(err))
+    self.active.tickError=tostring(err)
+    self.active.nextErrorLog=now+5
+   end
+  end
  end
 
  -- Boss phase & attack selection tick
  self.bosses:tick(world,self.director,ctx,now)
+ require("winter.bosses.cast_driver").report(self,now)
 
  -- Controller tick (Scripted or future AI Director)
  self.director:onTick(ctx,world,dt)

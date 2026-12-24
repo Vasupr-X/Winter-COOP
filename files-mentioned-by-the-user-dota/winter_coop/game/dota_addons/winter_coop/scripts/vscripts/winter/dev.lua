@@ -378,6 +378,11 @@ return function(s,team,A,G,R,H)
   elseif cmd=="timescale" then
    local TT=GameRules and GameRules.WinterTestTools
    if TT then local _,msg=TT:execute(id,"rule.timescale",{scale=tonumber(arg) or 1.0}) say(msg) end
+  elseif cmd=="bossdiag" then
+   local driver=require("winter.bosses.cast_driver")
+   driver.enabled=arg=="on"
+   say("BossDiag "..(driver.enabled and "ON" or "OFF"))
+   print("[WC][BossDiag] enabled="..tostring(driver.enabled))
   elseif cmd=="ogre" then
    local TT=GameRules.WinterTestTools
    local ids={smash="brute_smash",leap="brute_leap",fissure="brute_fissures",heal="mage_heal",shield="mage_shield",push="mage_push"}

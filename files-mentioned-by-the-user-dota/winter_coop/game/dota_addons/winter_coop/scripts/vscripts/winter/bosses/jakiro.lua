@@ -1,3 +1,4 @@
+local Driver=require("winter.bosses.cast_driver")
 -- R6 §2.4.5 Boss: Jakiro
 -- Dual independent heads (Fire Head & Ice Head) laying progressive Macropyre & Ice Path trails
 -- plus continuous sweeping Dual Breath cone.
@@ -45,6 +46,26 @@ local function isAlive(u)
  return u and not u:IsNull() and u:IsAlive()
 end
 
+local function trailFx(st,asset,startPos,endPos,duration)
+ if not ParticleManager then return end
+ local fx=ParticleManager:CreateParticle(asset,PATTACH_WORLDORIGIN,nil)
+ st.effects=st.effects or {}
+ st.effects[fx]=GameRules:GetGameTime()+duration
+ ParticleManager:SetParticleControl(fx,0,startPos)
+ ParticleManager:SetParticleControl(fx,1,endPos)
+ ParticleManager:SetParticleControl(fx,2,Vector(duration,0,0))
+ return fx
+end
+local function expire(st,now)
+ for fx,deadline in pairs(st.effects or {}) do
+  if now>=deadline then
+   st.effects[fx]=nil
+   ParticleManager:DestroyParticle(fx,false)
+   ParticleManager:ReleaseParticleIndex(fx)
+  end
+ end
+end
+
 function Jakiro.castMacropyreTrail(mgr, st, targetPos)
  if not st or not isAlive(st.boss) then return false end
  local origin = st.boss:GetAbsOrigin()
@@ -55,7 +76,7 @@ function Jakiro.castMacropyreTrail(mgr, st, targetPos)
  local seg = 0
  local active = true
  mgr:trackTimer(function() active = false end)
- st.boss:SetContextThink(DoUniqueString("jakiro_macro"), function()
+ Driver.think(mgr,st,DoUniqueString("jakiro_macro"), function()
   if not active or not isAlive(st.boss) then return nil end
   seg = seg + 1
   local pos = origin + dir * (seg * Jakiro.CFG.macropyreStepDist)
@@ -71,6 +92,8 @@ function Jakiro.castMacropyreTrail(mgr, st, targetPos)
    expiresAt = now + Jakiro.CFG.macropyreDuration,
   })
   st.trails[#st.trails + 1] = { kind = "fire", pos = pos, radius = Jakiro.CFG.macropyreRadius, expiresAt = now + Jakiro.CFG.macropyreDuration }
+  local half=dir*(Jakiro.CFG.macropyreStepDist*0.5)
+  trailFx(st,Jakiro.ASSETS.macroFx,pos-half,pos+half,Jakiro.CFG.macropyreDuration)
   if seg < Jakiro.CFG.macropyreSegments then return Jakiro.CFG.macropyreStepDelay end
   return nil
  end, 0.05)
@@ -88,7 +111,7 @@ function Jakiro.castIcePathTrail(mgr, st, targetPos)
  local seg = 0
  local active = true
  mgr:trackTimer(function() active = false end)
- st.boss:SetContextThink(DoUniqueString("jakiro_ice"), function()
+ Driver.think(mgr,st,DoUniqueString("jakiro_ice"), function()
   if not active or not isAlive(st.boss) then return nil end
   seg = seg + 1
   local pos = origin + dir * (seg * Jakiro.CFG.icePathStepDist)
@@ -112,6 +135,8 @@ function Jakiro.castIcePathTrail(mgr, st, targetPos)
    expiresAt = now + Jakiro.CFG.icePathWindup + Jakiro.CFG.icePathDuration,
    frozen = {},
   }
+  local half=dir*(Jakiro.CFG.icePathStepDist*0.5)
+  trailFx(st,Jakiro.ASSETS.iceFx,pos-half,pos+half,Jakiro.CFG.icePathWindup+Jakiro.CFG.icePathDuration)
   if seg < Jakiro.CFG.icePathSegments then return Jakiro.CFG.icePathStepDelay end
   return nil
  end, 0.05)
@@ -124,11 +149,12 @@ function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
  local origin = st.boss:GetAbsOrigin()
  local baseAng = targetPos and math.atan2((targetPos.y or 0) - origin.y, (targetPos.x or 0) - origin.x) or 0
  local startAng = baseAng - Jakiro.CFG.dualBreathArcRad * 0.5
+ local beam
  local startedAt = GameRules:GetGameTime()
  if st.boss.EmitSound then st.boss:EmitSound(Jakiro.ASSETS.soundBreath) end
  local active = true
  mgr:trackTimer(function() active = false end)
- st.boss:SetContextThink(DoUniqueString("jakiro_sweep"), function()
+ Driver.think(mgr,st,DoUniqueString("jakiro_sweep"), function()
   if not active or not isAlive(st.boss) then return nil end
   local now = GameRules:GetGameTime()
   local frac = (now - startedAt) / Jakiro.CFG.dualBreathDuration
@@ -136,6 +162,13 @@ function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
   local ang = startAng + Jakiro.CFG.dualBreathArcRad * frac
   local dir = Vector(math.cos(ang), math.sin(ang), 0)
   local curOrigin = st.boss:GetAbsOrigin()
+  local mouth=curOrigin+Vector(0,0,110)
+  local tip=curOrigin+dir*Jakiro.CFG.dualBreathRange
+  if not beam then beam=trailFx(st,Jakiro.ASSETS.breathFx,mouth,tip,Jakiro.CFG.dualBreathDuration)
+  elseif st.effects[beam] then
+   ParticleManager:SetParticleControl(beam,0,mouth)
+   ParticleManager:SetParticleControl(beam,1,tip)
+  end
   for _, h in pairs(mgr.team or {}) do
    if isAlive(h) then
     local rel = h:GetAbsOrigin() - curOrigin
@@ -144,7 +177,7 @@ function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
     if dist > 1 and dist <= Jakiro.CFG.dualBreathRange then
      local dot = (rel.x * dir.x + rel.y * dir.y) / dist
      if dot >= 0.90 then -- ~25 deg cone around sweeping beam
-      ApplyDamage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.dualBreathDps * 0.2, damage_type = DAMAGE_TYPE_MAGICAL })
+      Driver.damage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.dualBreathDps * 0.2, damage_type = DAMAGE_TYPE_MAGICAL })
      end
     end
    end
@@ -187,7 +220,7 @@ function Jakiro.init()
     nextSweepAt = now + 8.5,
     nextTrailTick = now + 0.5,
    }
-   mgr.bosses:registerBoss({
+   Driver.register(mgr,{
     id = "jakiro",
     kind = "jakiro",
     entity = boss,
@@ -203,7 +236,10 @@ function Jakiro.init()
    local st = encState.jakiroState
    if not st or not isAlive(st.boss) then return end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
-   local now = (world and world.time) or GameRules:GetGameTime()
+   local now = GameRules:GetGameTime()
+   local bState=mgr.bosses:getBoss("jakiro")
+   local targets=Driver.tick(mgr,bState,world,now)
+   expire(st,now)
    -- Tick active fire & ice trails
    if now >= st.nextTrailTick then
     st.nextTrailTick = now + 0.35
@@ -215,11 +251,11 @@ function Jakiro.init()
       for id, h in pairs(mgr.team or {}) do
        if isAlive(h) and (h:GetAbsOrigin() - tr.pos):Length2D() <= tr.radius then
         if tr.kind == "fire" then
-         ApplyDamage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.macropyreDps * 0.35, damage_type = DAMAGE_TYPE_MAGICAL })
+         Driver.damage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.macropyreDps * 0.35, damage_type = DAMAGE_TYPE_MAGICAL })
         elseif tr.kind == "ice" and now >= (tr.armedAt or 0) and not tr.frozen[id] then
          tr.frozen[id] = true
          h:AddNewModifier(st.boss, nil, "modifier_wc_boss_frozen", { duration = Jakiro.CFG.icePathStun })
-         ApplyDamage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.icePathDamage, damage_type = DAMAGE_TYPE_MAGICAL })
+         Driver.damage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.icePathDamage, damage_type = DAMAGE_TYPE_MAGICAL })
         end
        end
       end
@@ -227,24 +263,26 @@ function Jakiro.init()
     end
    end
    -- Independent Fire Head & Ice Head scheduling (R6 §2.4.5)
-   local heroes = world.heroes or {}
+   if not targets then return end
+   local heroes = targets
    local targetA = heroes[1] and heroes[1].pos or nil
    local targetB = (heroes[2] or heroes[1]) and (heroes[2] or heroes[1]).pos or nil
    if now >= st.nextSweepAt then
     st.nextSweepAt = now + Jakiro.CFG.sweepCd
-    Jakiro.castSweepingDualBreath(mgr, st, targetA)
+    Driver.issue(mgr,bState,"dual_breath_sweep",heroes[1].entity,function() return Jakiro.castSweepingDualBreath(mgr, st, targetA) end)
    else
     if now >= st.nextFireHeadAt then
      st.nextFireHeadAt = now + Jakiro.CFG.fireHeadCd
-     Jakiro.castMacropyreTrail(mgr, st, targetA)
+     Driver.issue(mgr,bState,"macropyre_trail",heroes[1].entity,function() return Jakiro.castMacropyreTrail(mgr, st, targetA) end)
     end
     if now >= st.nextIceHeadAt then
      st.nextIceHeadAt = now + Jakiro.CFG.iceHeadCd
-     Jakiro.castIcePathTrail(mgr, st, targetB)
+     Driver.issue(mgr,bState,"ice_path_trail",(heroes[2] or heroes[1]).entity,function() return Jakiro.castIcePathTrail(mgr, st, targetB) end)
     end
    end
   end,
   onCleanup = function(mgr, encState)
+   if encState.jakiroState then expire(encState.jakiroState,math.huge) end
    encState.jakiroState = nil
   end,
  })

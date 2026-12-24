@@ -1,3 +1,4 @@
+local Driver=require("winter.bosses.cast_driver")
 -- R6 §2.4.3 Boss: Elder Titan
 -- Collapsible arena tiles (chasms costing 1 heart), 6 Astral Spirits + Echo Stomp,
 -- and 3 Earth Splitter patterns (single_line, cross_split, radial_fissure).
@@ -206,7 +207,7 @@ function ET.castEchoStomp(mgr, st)
  end
  local timerActive = true
  mgr:trackTimer(function() timerActive = false end)
- st.boss:SetContextThink(DoUniqueString("et_stomp"), function()
+ Driver.think(mgr,st,DoUniqueString("et_stomp"), function()
   if not timerActive or not isAlive(st.boss) then return nil end
   for _, pos in ipairs(sources) do
    if ParticleManager then
@@ -217,7 +218,7 @@ function ET.castEchoStomp(mgr, st)
    for _, h in pairs(mgr.team or {}) do
     if isAlive(h) and (h:GetAbsOrigin() - pos):Length2D() <= ET.CFG.echoStompRadius then
      h:AddNewModifier(st.boss, nil, "modifier_wc_et_sleep", { duration = ET.CFG.echoStompSleep })
-     ApplyDamage({ victim = h, attacker = st.boss, damage = ET.CFG.echoStompDamage, damage_type = DAMAGE_TYPE_PHYSICAL })
+     Driver.damage({ victim = h, attacker = st.boss, damage = ET.CFG.echoStompDamage, damage_type = DAMAGE_TYPE_PHYSICAL })
     end
    end
   end
@@ -272,7 +273,7 @@ function ET.castEarthSplitter(mgr, st, pattern, targetPos)
 
  local active = true
  mgr:trackTimer(function() active = false end)
- st.boss:SetContextThink(DoUniqueString("et_split"), function()
+ Driver.think(mgr,st,DoUniqueString("et_split"), function()
   if not active or not isAlive(st.boss) then return nil end
   if st.boss.EmitSound then st.boss:EmitSound(ET.ASSETS.soundDestroy) end
   -- Collapse outer tiles intersected along EVERY splitter fissure line (CIA research §4.3 fix)
@@ -301,7 +302,7 @@ function ET.castEarthSplitter(mgr, st, pattern, targetPos)
      local along = rel.x * d.x + rel.y * d.y
      local perp = math.abs(rel.x * (-d.y) + rel.y * d.x)
      if along >= 0 and along <= ET.CFG.splitterLength and perp <= ET.CFG.splitterWidth * 0.5 then
-      ApplyDamage({ victim = h, attacker = st.boss, damage = ET.CFG.splitterDamage, damage_type = DAMAGE_TYPE_MAGICAL })
+      Driver.damage({ victim = h, attacker = st.boss, damage = ET.CFG.splitterDamage, damage_type = DAMAGE_TYPE_MAGICAL })
       break
      end
     end
@@ -344,7 +345,7 @@ function ET.init()
     nextChasmCheck = GameRules:GetGameTime() + 0.5,
    }
    encState.etState = st
-   mgr.bosses:registerBoss({
+   Driver.register(mgr,{
     id = "elder_titan",
     kind = "elder_titan",
     entity = boss,
@@ -365,23 +366,24 @@ function ET.init()
    local st = encState.etState
    if not st or not isAlive(st.boss) then return end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
-   local now = (world and world.time) or GameRules:GetGameTime()
+   local now = GameRules:GetGameTime()
+   local bState=mgr.bosses:getBoss("elder_titan")
+   local targets=Driver.tick(mgr,bState,world,now)
    if now >= st.nextChasmCheck then
     st.nextChasmCheck = now + ET.CFG.chasmCheckInterval
     ET.checkChasmFalls(mgr, st)
    end
-   if now < st.nextActionAt then return end
-   local bState = mgr.bosses:getBoss("elder_titan")
-   local eligible = mgr.bosses:getEligiblePatterns("elder_titan", now)
-   local patId, hint = mgr.director:selectBossAttack(bState, eligible, { manager = mgr }, world)
+   if not targets or now < st.nextActionAt then return end
+   local patId,hint=Driver.choose(mgr,bState,world,now,targets)
    if not patId then return end
-   mgr.bosses:markPatternUsed("elder_titan", patId, now)
    st.nextActionAt = now + 4.2
-   if patId == "astral_spirits" then ET.castAstralSpirits(mgr, st)
-   elseif patId == "echo_stomp" then ET.castEchoStomp(mgr, st)
-   elseif patId == "splitter_line" then ET.castEarthSplitter(mgr, st, "single_line", hint and hint.pos)
-   elseif patId == "splitter_cross" then ET.castEarthSplitter(mgr, st, "cross_split", hint and hint.pos)
-   elseif patId == "splitter_radial" then ET.castEarthSplitter(mgr, st, "radial_fissure", hint and hint.pos) end
+   Driver.issue(mgr,bState,patId,hint.target,function()
+   if patId == "astral_spirits" then return ET.castAstralSpirits(mgr, st)
+   elseif patId == "echo_stomp" then return ET.castEchoStomp(mgr, st)
+   elseif patId == "splitter_line" then return ET.castEarthSplitter(mgr, st, "single_line", hint and hint.pos)
+   elseif patId == "splitter_cross" then return ET.castEarthSplitter(mgr, st, "cross_split", hint and hint.pos)
+   elseif patId == "splitter_radial" then return ET.castEarthSplitter(mgr, st, "radial_fissure", hint and hint.pos) end
+   end)
   end,
   onCleanup = function(mgr, encState)
    if encState.etState and encState.etState.tiles then

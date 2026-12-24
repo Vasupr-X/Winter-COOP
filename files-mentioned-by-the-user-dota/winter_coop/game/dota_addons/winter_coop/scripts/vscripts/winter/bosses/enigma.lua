@@ -1,3 +1,4 @@
+local Driver=require("winter.bosses.cast_driver")
 -- R6 §2.4.6 Boss: Enigma
 -- Pure caster boss: Malefice projectile, Midnight Pulse spawning 1 Eidolon/tick/hero inside,
 -- Eidolon Merge into Greater Eidolons, and a Moving Black Hole vortex.
@@ -66,7 +67,7 @@ function Enigma.castMaleficeProjectile(mgr, st, target)
  local cur = st.boss:GetAbsOrigin()
  local active = true
  mgr:trackTimer(function() active = false end)
- st.boss:SetContextThink(DoUniqueString("enigma_malefice"), function()
+ Driver.think(mgr,st,DoUniqueString("enigma_malefice"), function()
   if not active or not isAlive(st.boss) or not isAlive(target) then return nil end
   local dst = target:GetAbsOrigin()
   local d = dst - cur
@@ -113,7 +114,7 @@ function Enigma.castMidnightPulse(mgr, st, pos)
  end
  local active = true
  mgr:trackTimer(function() active = false end)
- st.boss:SetContextThink(DoUniqueString("enigma_pulse"), function()
+ Driver.think(mgr,st,DoUniqueString("enigma_pulse"), function()
   if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
    if fx and ParticleManager then
     ParticleManager:DestroyParticle(fx, false)
@@ -124,7 +125,7 @@ function Enigma.castMidnightPulse(mgr, st, pos)
   -- R6 §2.4.6: 1 Eidolon per tick per hero standing inside Midnight Pulse
   for _, h in pairs(mgr.team or {}) do
    if isAlive(h) and (h:GetAbsOrigin() - pos):Length2D() <= Enigma.CFG.pulseRadius then
-    ApplyDamage({ victim = h, attacker = st.boss, damage = h:GetMaxHealth() * 0.04, damage_type = DAMAGE_TYPE_PURE })
+    Driver.damage({ victim = h, attacker = st.boss, damage = h:GetMaxHealth() * 0.04, damage_type = DAMAGE_TYPE_PURE })
     Enigma.spawnEidolon(mgr, st, h:GetAbsOrigin() + RandomVector(120), false)
    end
   end
@@ -171,7 +172,7 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
  })
  local active = true
  mgr:trackTimer(function() active = false end)
- st.boss:SetContextThink(DoUniqueString("enigma_bh_windup"), function()
+ Driver.think(mgr,st,DoUniqueString("enigma_bh_windup"), function()
   if not active or not isAlive(st.boss) then return nil end
   if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundHole) end
   local endsAt = GameRules:GetGameTime() + Enigma.CFG.blackHoleDuration
@@ -181,7 +182,7 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
    ParticleManager:SetParticleControl(fx, 0, cur)
    mgr:trackParticle(fx)
   end
-  st.boss:SetContextThink(DoUniqueString("enigma_bh_move"), function()
+  Driver.think(mgr,st,DoUniqueString("enigma_bh_move"), function()
    if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
     if fx and ParticleManager then
      ParticleManager:DestroyParticle(fx, false)
@@ -204,7 +205,7 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
        local pulled = GetGroundPosition(h:GetAbsOrigin() + rel:Normalized() * (Enigma.CFG.blackHolePullSpeed * dt), h)
        FindClearSpaceForUnit(h, pulled, false)
       end
-      ApplyDamage({ victim = h, attacker = st.boss, damage = Enigma.CFG.blackHoleDps * dt, damage_type = DAMAGE_TYPE_PURE })
+      Driver.damage({ victim = h, attacker = st.boss, damage = Enigma.CFG.blackHoleDps * dt, damage_type = DAMAGE_TYPE_PURE })
      end
     end
    end
@@ -242,7 +243,7 @@ function Enigma.init()
    mgr:trackEntity(boss, "boss_enigma")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
    encState.enigmaState = { boss = boss, eidolons = {}, nextActionAt = GameRules:GetGameTime() + 2.5 }
-   mgr.bosses:registerBoss({
+   Driver.register(mgr,{
     id = "enigma",
     kind = "enigma",
     entity = boss,
@@ -250,7 +251,11 @@ function Enigma.init()
     patterns = {
      { id = "malefice", cooldown = 7, priority = 1.5, prefersRanged = true },
      { id = "midnight_pulse", cooldown = 11, priority = 1.8, prefersCluster = true },
-     { id = "eidolon_merge", cooldown = 13, priority = 1.4 },
+     { id = "eidolon_merge", canExecute=function()
+      local n=0
+      for _,e in ipairs(encState.enigmaState.eidolons) do if isAlive(e) and not e.wcGreater then n=n+1 end end
+      return n>=Enigma.CFG.mergeThreshold
+     end, cooldown = 13, priority = 1.4 },
      { id = "moving_black_hole", cooldown = 18, priority = 2.0, major = true, prefersCluster = true },
     },
    })
@@ -259,24 +264,25 @@ function Enigma.init()
    local st = encState.enigmaState
    if not st or not isAlive(st.boss) then return end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
-   local now = (world and world.time) or GameRules:GetGameTime()
-   if now < st.nextActionAt then return end
-   local bState = mgr.bosses:getBoss("enigma")
-   local eligible = mgr.bosses:getEligiblePatterns("enigma", now)
-   local patId, hint = mgr.director:selectBossAttack(bState, eligible, { manager = mgr }, world)
+   local now = GameRules:GetGameTime()
+   local bState=mgr.bosses:getBoss("enigma")
+   local targets=Driver.tick(mgr,bState,world,now)
+   if not targets or now < st.nextActionAt then return end
+   local patId,hint=Driver.choose(mgr,bState,world,now,targets)
    if not patId then return end
-   mgr.bosses:markPatternUsed("enigma", patId, now)
    st.nextActionAt = now + 3.8
+   Driver.issue(mgr,bState,patId,hint.target,function()
    if patId == "malefice" and hint and hint.target then
-    Enigma.castMaleficeProjectile(mgr, st, hint.target)
+    return Enigma.castMaleficeProjectile(mgr, st, hint.target)
    elseif patId == "midnight_pulse" then
     local p = hint and hint.pos and Vector(hint.pos.x, hint.pos.y, hint.pos.z) or st.boss:GetAbsOrigin()
-    Enigma.castMidnightPulse(mgr, st, p)
+    return Enigma.castMidnightPulse(mgr, st, p)
    elseif patId == "eidolon_merge" then
-    Enigma.tryEidolonMerge(mgr, st)
+    return Enigma.tryEidolonMerge(mgr, st)
    elseif patId == "moving_black_hole" then
-    Enigma.castMovingBlackHole(mgr, st, nil, hint and hint.pos)
+    return Enigma.castMovingBlackHole(mgr, st, nil, hint and hint.pos)
    end
+   end)
   end,
   onCleanup = function(mgr, encState)
    encState.enigmaState = nil

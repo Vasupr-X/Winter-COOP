@@ -142,7 +142,10 @@ function A.step(team,order,behaviorHook)
      end
     end
     if not handled and closest then
-     if not C.order(u,closest,range,A.foes) and (u:GetAttackTarget()~=closest or range>260) then u:MoveToTargetToAttack(closest) end
+     if not C.order(u,closest,range,A.foes) and (u:GetAttackTarget()~=closest or range>260) then
+      if u.boss then u.wcDiagOrders=(u.wcDiagOrders or 0)+1 end
+      u:MoveToTargetToAttack(closest)
+     end
     end
    end
   end

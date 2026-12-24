@@ -320,7 +320,7 @@ function BossPhase:tick(world,director,ctx,t)
     end
    end
    -- 3. Attack pattern selection via external controller or default highest-priority eligible pattern
-   local eligible=self:getEligiblePatterns(id,world,now)
+   local eligible=not boss.meta.localSchedule and self:getEligiblePatterns(id,world,now) or {}
    if #eligible>0 then
     local chosenId,hint=nil,nil
     if director and director.selectBossAttack then
