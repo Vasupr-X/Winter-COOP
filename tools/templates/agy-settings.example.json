@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/settings.json",
   "$comment": "OPTIONAL tightened example template for manual review by owner (Doniala). NEVER applied automatically. Replace <USERNAME> and <REPO_ROOT> and verify exact enum values for toolPermission/artifactReviewPolicy against https://antigravity.google/schemas/v1/settings.json before use. Save strictly as UTF-8 WITHOUT BOM.",
   "agentMode": "accept-edits",
-  "toolPermission": "ask",
-  "artifactReviewPolicy": "ask",
+  "toolPermission": "request-review",
+  "artifactReviewPolicy": "request-review",
   "allowNonWorkspaceAccess": false,
   "permissions": {
     "allow": [
