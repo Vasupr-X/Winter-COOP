@@ -12,6 +12,7 @@ Duels.CFG = {
  arenaA = { x = -1400, y = 0, z = 0 },
  arenaB = { x = 1400, y = 0, z = 0 },
  spawnOffset = 520,
+ sparringThinkInterval = 0.5,
 }
 
 Duels.state = {
@@ -22,7 +23,54 @@ Duels.state = {
  startedAt = 0,
  roundEndsAt = 0,
  activePairs = {},
+ originalSides = {},
+ savedWinterFoe = {},
+ sparringUnit = nil,
+ sparringNextActAt = nil,
+ outcomes = {},
 }
+
+local NIL_SENTINEL = {}
+local VALID_ACTIONS = {}
+for _, a in ipairs(Profiler.ACTIONS or {}) do
+ VALID_ACTIONS[a] = true
+end
+
+local function isFiniteNumber(n)
+ return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
+end
+
+local function isValidPlayerId(pid)
+ return isFiniteNumber(pid) and pid >= 0 and math.floor(pid) == pid
+end
+
+local function isValidEntity(h)
+ return h ~= nil and (not h.IsNull or not h:IsNull())
+end
+
+local function isAlive(h)
+ return isValidEntity(h) and (not h.IsAlive or h:IsAlive())
+end
+
+local function dist2D(a, b)
+ if not a or not b then return nil end
+ local dx = (a.x or 0) - (b.x or 0)
+ local dy = (a.y or 0) - (b.y or 0)
+ return math.sqrt(dx * dx + dy * dy)
+end
+
+local function getHpPctSafe(h)
+ if not isValidEntity(h) then return nil end
+ if h.GetHealthPercent then
+  local pct = h:GetHealthPercent()
+  if isFiniteNumber(pct) then return pct end
+ end
+ if h.GetHealth and h.GetMaxHealth then
+  local mx = h:GetMaxHealth() or 0
+  if mx > 0 then return ((h:GetHealth() or 0) / mx) * 100 end
+ end
+ return nil
+end
 
 -- Generate exact 3-round round-robin schedule for up to 4 players.
 function Duels.generateSchedule(playerIds)
@@ -59,19 +107,181 @@ function Duels.generateSchedule(playerIds)
 end
 
 -- Change only the entity team, never the player slot or lobby assignment.
+local function saveWinterFoe(h)
+ if not isValidEntity(h) then return end
+ Duels.state.savedWinterFoe = Duels.state.savedWinterFoe or {}
+ if Duels.state.savedWinterFoe[h] == nil then
+  if h.winterFoe == nil then
+   Duels.state.savedWinterFoe[h] = NIL_SENTINEL
+  else
+   Duels.state.savedWinterFoe[h] = h.winterFoe
+  end
+ end
+ h.winterFoe = true
+end
+
+local function restoreWinterFoeFor(h)
+ local saved = Duels.state.savedWinterFoe
+ if not h or not saved or saved[h] == nil then return end
+ local prev = saved[h]
+ saved[h] = nil
+ if isValidEntity(h) then
+  if prev == NIL_SENTINEL then
+   h.winterFoe = nil
+  else
+   h.winterFoe = prev
+  end
+ end
+end
+
+local function restoreWinterFoe()
+ for h, prev in pairs(Duels.state.savedWinterFoe or {}) do
+  if isValidEntity(h) then
+   if prev == NIL_SENTINEL then
+    h.winterFoe = nil
+   else
+    h.winterFoe = prev
+   end
+  end
+ end
+ Duels.state.savedWinterFoe = {}
+end
+
+local function restoreSideFor(h)
+ local sides = Duels.state.originalSides
+ if not h or not sides or sides[h] == nil then return end
+ local side = sides[h]
+ sides[h] = nil
+ if isValidEntity(h) and h.SetTeam then h:SetTeam(side) end
+end
+
 local function restoreSides()
- for h,side in pairs(Duels.state.originalSides or {}) do
-  if not h:IsNull() then h:SetTeam(side) end
+ for h, side in pairs(Duels.state.originalSides or {}) do
+  if isValidEntity(h) and h.SetTeam then h:SetTeam(side) end
  end
  Duels.state.originalSides = {}
 end
 
-function Duels.start(team, now, center)
+local function removeSparringUnit()
+ local u = Duels.state.sparringUnit
+ Duels.state.sparringUnit = nil
+ Duels.state.sparringNextActAt = nil
+ Duels.state.sparringCycle = nil
+ if isValidEntity(u) then
+  if UTIL_Remove then
+   local ok, err = pcall(UTIL_Remove, u)
+   if not ok then
+    Trace.log("mirror", 1, "SPARRING_REMOVE_ERR", tostring(err))
+    if u.ForceKill then u:ForceKill(false) end
+   end
+  elseif u.ForceKill then
+   u:ForceKill(false)
+  end
+ end
+end
+
+local function restoreRoundState()
+ removeSparringUnit()
+ restoreWinterFoe()
  restoreSides()
+end
+
+local function isHeroInUnfinishedPair(h)
+ if not h then return false end
+ for _, p in ipairs(Duels.state.activePairs or {}) do
+  if not p.finished and (p.heroA == h or p.heroB == h) then
+   return true
+  end
+ end
+ return false
+end
+
+local function findActiveOpponentPair(playerId)
+ for _, p in ipairs(Duels.state.activePairs or {}) do
+  if not p.finished then
+   if p.a == playerId then return p.heroA, p.heroB end
+   if p.b == playerId then return p.heroB, p.heroA end
+  end
+ end
+ return nil, nil
+end
+
+local function spawnSparringBot(hero, playerId, pos)
+ local badTeam = DOTA_TEAM_BADGUYS or 3
+ local bot = nil
+ local okMod, Mirror = pcall(require, "winter.ai.mirror_copies")
+ if okMod and type(Mirror) == "table" and Mirror.captureBuildSnapshot and Mirror.spawnCopyEntity then
+  local okSnap, snap = pcall(Mirror.captureBuildSnapshot, hero, playerId)
+  if okSnap and snap then
+   local okSpawn, spawned = pcall(Mirror.spawnCopyEntity, snap, pos)
+   if okSpawn and isValidEntity(spawned) then
+    bot = spawned
+   elseif not okSpawn then
+    Trace.log("mirror", 1, "SPARRING_SPAWN_ERR", tostring(spawned))
+   end
+  elseif not okSnap then
+   Trace.log("mirror", 1, "SPARRING_SNAP_ERR", tostring(snap))
+  end
+ elseif not okMod then
+  Trace.log("mirror", 1, "SPARRING_REQ_ERR", tostring(Mirror))
+ end
+ if not bot and CreateUnitByName then
+  local unitName = (hero and hero.GetUnitName and hero:GetUnitName()) or "npc_dota_hero_sven"
+  local spawnPos = Vector and Vector(pos.x or 0, pos.y or 0, pos.z or 0) or pos
+  local spawned = CreateUnitByName(unitName, spawnPos, true, nil, nil, badTeam)
+  if isValidEntity(spawned) then
+   bot = spawned
+   if bot.SetControllableByPlayer then
+    for pid = 0, 3 do bot:SetControllableByPlayer(pid, false) end
+   end
+   if bot.SetHealth and bot.GetMaxHealth then bot:SetHealth(bot:GetMaxHealth()) end
+   if bot.SetMana and bot.GetMaxMana then bot:SetMana(bot:GetMaxMana()) end
+  end
+ end
+ if bot then
+  if bot.GetTeamNumber and bot.SetTeam and bot:GetTeamNumber() ~= badTeam then
+   bot:SetTeam(badTeam)
+  end
+  bot.winterFoe = true
+  bot.wcSparringBot = true
+ end
+ return bot
+end
+
+local function tickSparringBot(bot, playerHero, now)
+ if not isAlive(bot) or not isAlive(playerHero) then return end
+ if now < (Duels.state.sparringNextActAt or 0) then return end
+ Duels.state.sparringNextActAt = now + (Duels.CFG.sparringThinkInterval or 0.5)
+ local acted = false
+ local okMod, Mirror = pcall(require, "winter.ai.mirror_copies")
+ if okMod and type(Mirror) == "table" and Mirror.executeAction and bot.IsAlive ~= nil and playerHero.IsAlive ~= nil then
+  local botHp = getHpPctSafe(bot) or 100
+  local action
+  if botHp < 40 then
+   action = "cast_defensive"
+  else
+   local cycle = (Duels.state.sparringCycle or 0) + 1
+   Duels.state.sparringCycle = cycle
+   action = (cycle % 2 == 1) and "cast_damage" or "cast_control"
+  end
+  local okAct, res = pcall(Mirror.executeAction, bot, action, playerHero, {})
+  if okAct and res then
+   acted = true
+  elseif not okAct then
+   Trace.log("mirror", 1, "SPARRING_ACT_ERR", tostring(res))
+  end
+ end
+ if not acted and bot.MoveToTargetToAttack then
+  bot:MoveToTargetToAttack(playerHero)
+ end
+end
+
+function Duels.start(team, now, center)
+ restoreRoundState()
  now = now or (GameRules and GameRules:GetGameTime() or 0)
  local ids = {}
  for id, h in pairs(team or {}) do
-  if h and (not h.IsNull or not h:IsNull()) then ids[#ids + 1] = id end
+  if isValidEntity(h) then ids[#ids + 1] = id end
  end
  local schedule = Duels.generateSchedule(ids)
  Duels.state = {
@@ -82,6 +292,11 @@ function Duels.start(team, now, center)
   startedAt = now,
   roundEndsAt = now + Duels.CFG.roundDuration,
   activePairs = {},
+  originalSides = {},
+  savedWinterFoe = {},
+  sparringUnit = nil,
+  sparringNextActAt = nil,
+  outcomes = {},
   center = center or { x = 0, y = 0, z = 0 },
  }
  for _, id in ipairs(ids) do Duels.state.scores[id] = 0 end
@@ -93,9 +308,29 @@ function Duels.start(team, now, center)
 end
 
 local function refreshHeroForDuel(h, pos)
- if not h or (h.IsNull and h:IsNull()) then return end
+ if not isValidEntity(h) then return end
  if h.IsAlive and not h:IsAlive() and h.RespawnHero then
   h:RespawnHero(false, false)
+ end
+ if h.Purge then
+  h:Purge(true, true, false, true, true)
+ end
+ if h.GetAbilityByIndex then
+  for slot = 0, 15 do
+   local ab = h:GetAbilityByIndex(slot)
+   if isValidEntity(ab) and ab.EndCooldown then
+    local lvl = ab.GetLevel and ab:GetLevel() or 1
+    if lvl > 0 then ab:EndCooldown() end
+   end
+  end
+ end
+ if h.GetItemInSlot then
+  for slot = 0, 8 do
+   local it = h:GetItemInSlot(slot)
+   if isValidEntity(it) and it.EndCooldown then
+    it:EndCooldown()
+   end
+  end
  end
  if h.SetHealth and h.GetMaxHealth then h:SetHealth(h:GetMaxHealth()) end
  if h.SetMana and h.GetMaxMana then h:SetMana(h:GetMaxMana()) end
@@ -105,7 +340,7 @@ local function refreshHeroForDuel(h, pos)
 end
 
 function Duels._setupRound(team, roundIdx, now)
- restoreSides()
+ restoreRoundState()
  local pairsList = Duels.state.rounds[roundIdx]
  if not pairsList then
   Duels.state.active = false
@@ -119,17 +354,41 @@ function Duels._setupRound(team, roundIdx, now)
   { x = c.x + Duels.CFG.arenaA.x, y = c.y + Duels.CFG.arenaA.y, z = c.z or 0 },
   { x = c.x + Duels.CFG.arenaB.x, y = c.y + Duels.CFG.arenaB.y, z = c.z or 0 },
  }
+ local goodTeam = DOTA_TEAM_GOODGUYS or 2
+ local badTeam = DOTA_TEAM_BADGUYS or 3
  for i, pair in ipairs(pairsList) do
   local ar = arenas[((i - 1) % #arenas) + 1]
   local pA, pB = pair[1], pair[2]
+  local posA = { x = ar.x - Duels.CFG.spawnOffset, y = ar.y, z = ar.z }
+  local posB = { x = ar.x + Duels.CFG.spawnOffset, y = ar.y, z = ar.z }
   local hA = team and team[pA]
-  local hB = team and team[pB]
-  refreshHeroForDuel(hA, { x = ar.x - Duels.CFG.spawnOffset, y = ar.y, z = ar.z })
-  refreshHeroForDuel(hB, { x = ar.x + Duels.CFG.spawnOffset, y = ar.y, z = ar.z })
-  if hA and hB and not hA:IsNull() and not hB:IsNull() and hA:GetTeamNumber()==hB:GetTeamNumber() then
+  local hB = nil
+  local isSparring = (pB == "sparring_bot")
+  if isSparring then
+   if isValidEntity(hA) then
+    refreshHeroForDuel(hA, posA)
+    hB = spawnSparringBot(hA, pA, posB)
+    if hB then
+     Duels.state.sparringUnit = hB
+     Duels.state.sparringNextActAt = now or 0
+     refreshHeroForDuel(hB, posB)
+    end
+   end
+  else
+   hB = team and team[pB]
+   refreshHeroForDuel(hA, posA)
+   refreshHeroForDuel(hB, posB)
+  end
+  if isValidEntity(hA) then saveWinterFoe(hA) end
+  if isValidEntity(hB) and not isSparring then saveWinterFoe(hB) end
+  if isValidEntity(hA) and isValidEntity(hB)
+   and hA.GetTeamNumber and hB.GetTeamNumber and hB.SetTeam
+   and hA:GetTeamNumber() == hB:GetTeamNumber() then
    local side = hB:GetTeamNumber()
-   Duels.state.originalSides[hB] = side
-   hB:SetTeam(side==DOTA_TEAM_GOODGUYS and DOTA_TEAM_BADGUYS or DOTA_TEAM_GOODGUYS)
+   if not isSparring then
+    Duels.state.originalSides[hB] = side
+   end
+   hB:SetTeam(side == goodTeam and badTeam or goodTeam)
   end
   Duels.state.activePairs[#Duels.state.activePairs + 1] = {
    a = pA, b = pB, heroA = hA, heroB = hB, winner = nil, finished = false,
@@ -139,24 +398,88 @@ function Duels._setupRound(team, roundIdx, now)
  return true
 end
 
-function Duels.recordDuelSample(playerId, chosenAction, range, hpPct, now)
- Profiler.shared:recordOpportunity(playerId, {
+function Duels.recordDuelSample(playerId, chosenAction, range, hpPct, now, castName)
+ if not isValidPlayerId(playerId) then return false end
+ local safeCast = (type(castName) == "string" and castName ~= "") and castName or nil
+ local safeTime = isFiniteNumber(now) and now or nil
+ return Profiler.shared:recordOpportunity(playerId, {
   bucket = "pvp_duel",
   coarseCtx = (hpPct and hpPct < 35) and "low_hp" or "duel",
   chosenAction = chosenAction,
+  castName = safeCast,
   range = range,
   hpPct = hpPct,
-  time = now,
- })
+  time = safeTime,
+ }) == true
 end
 
-function Duels.resolvePair(pairIdx, winnerId)
+function Duels.recordEvent(playerId, actionKind, castName, now)
+ if not Duels.state.active then return false end
+ if not isValidPlayerId(playerId) then return false end
+ if not VALID_ACTIONS[actionKind] then return false end
+ if Duels.state.scores and Duels.state.scores[playerId] == nil then return false end
+ local selfHero, oppHero = findActiveOpponentPair(playerId)
+ local hpPct = getHpPctSafe(selfHero)
+ local range = nil
+ if isValidEntity(selfHero) and isValidEntity(oppHero) and selfHero.GetAbsOrigin and oppHero.GetAbsOrigin then
+  range = dist2D(selfHero:GetAbsOrigin(), oppHero:GetAbsOrigin())
+ end
+ local safeTime = isFiniteNumber(now) and now or (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or nil
+ return Duels.recordDuelSample(playerId, actionKind, range, hpPct, safeTime, castName)
+end
+
+function Duels.resolvePair(pairIdx, winnerId, now)
  local p = Duels.state.activePairs[pairIdx]
  if not p or p.finished then return false end
  p.finished = true
  p.winner = winnerId
  if winnerId ~= nil and Duels.state.scores[winnerId] ~= nil then
   Duels.state.scores[winnerId] = Duels.state.scores[winnerId] + 1
+ end
+ local outcomeResults = {}
+ if p.a ~= nil and winnerId ~= nil then
+  outcomeResults[p.a] = (winnerId == p.a) and "win" or "loss"
+ end
+ if p.b ~= nil and winnerId ~= nil then
+  outcomeResults[p.b] = (winnerId == p.b) and "win" or "loss"
+ end
+ local outcome = {
+  round = Duels.state.round,
+  pairIdx = pairIdx,
+  a = p.a,
+  b = p.b,
+  winner = winnerId,
+  loser = (winnerId == p.a) and p.b or ((winnerId == p.b) and p.a or nil),
+  results = outcomeResults,
+  time = isFiniteNumber(now) and now or (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or nil,
+ }
+ Duels.state.outcomes = Duels.state.outcomes or {}
+ Duels.state.outcomes[#Duels.state.outcomes + 1] = outcome
+ for pid, res in pairs(outcomeResults) do
+  if isValidPlayerId(pid) then
+   local prof = Profiler.shared:ensureProfile(pid)
+   if res == "win" then
+    prof.duelWins = (prof.duelWins or 0) + 1
+   else
+    prof.duelLosses = (prof.duelLosses or 0) + 1
+   end
+  end
+ end
+ Trace.log("mirror", 1, "DUEL_RESULT",
+  "round=" .. tostring(outcome.round),
+  "a=" .. tostring(p.a),
+  "b=" .. tostring(p.b),
+  "winner=" .. tostring(winnerId))
+ if p.heroB and p.heroB == Duels.state.sparringUnit then
+  removeSparringUnit()
+ end
+ if p.heroA and not isHeroInUnfinishedPair(p.heroA) then
+  restoreWinterFoeFor(p.heroA)
+  restoreSideFor(p.heroA)
+ end
+ if p.heroB and p.b ~= "sparring_bot" and not isHeroInUnfinishedPair(p.heroB) then
+  restoreWinterFoeFor(p.heroB)
+  restoreSideFor(p.heroB)
  end
  return true
 end
@@ -169,23 +492,43 @@ function Duels.tick(team, now)
   if not pair.finished then
    local hA = team and team[pair.a]
    local hB = team and team[pair.b]
-   if pair.b ~= "sparring_bot" and (pair.heroA ~= hA or pair.heroB ~= hB) then
+   if pair.heroA ~= hA or (pair.b ~= "sparring_bot" and pair.heroB ~= hB) then
     Duels.stop()
     return false
    end
-   local aliveA = hA and (not hA.IsNull or not hA:IsNull()) and (not hA.IsAlive or hA:IsAlive())
-   local aliveB = hB and (not hB.IsNull or not hB:IsNull()) and (not hB.IsAlive or hB:IsAlive())
+   local aliveA = isAlive(hA)
    if pair.b == "sparring_bot" then
-    if now >= Duels.state.roundEndsAt then Duels.resolvePair(i, pair.a) end
-   elseif not aliveA and aliveB then
-    Duels.resolvePair(i, pair.b)
-   elseif aliveA and not aliveB then
-    Duels.resolvePair(i, pair.a)
-   elseif now >= Duels.state.roundEndsAt then
-    -- Higher HP% wins timeout
-    local pctA = hA and hA.GetHealthPercent and hA:GetHealthPercent() or 50
-    local pctB = hB and hB.GetHealthPercent and hB:GetHealthPercent() or 50
-    Duels.resolvePair(i, pctA >= pctB and pair.a or pair.b)
+    local bot = pair.heroB
+    if bot then
+     local aliveBot = isAlive(bot)
+     if not aliveA and aliveBot then
+      Duels.resolvePair(i, pair.b, now)
+     elseif aliveA and not aliveBot then
+      Duels.resolvePair(i, pair.a, now)
+     elseif not aliveA and not aliveBot then
+      Duels.resolvePair(i, pair.a, now)
+     elseif now >= Duels.state.roundEndsAt then
+      local pctA = getHpPctSafe(hA) or 50
+      local pctB = getHpPctSafe(bot) or 50
+      Duels.resolvePair(i, pctA >= pctB and pair.a or pair.b, now)
+     else
+      tickSparringBot(bot, hA, now)
+     end
+    else
+     if now >= Duels.state.roundEndsAt then Duels.resolvePair(i, pair.a, now) end
+    end
+   else
+    local aliveB = isAlive(hB)
+    if not aliveA and aliveB then
+     Duels.resolvePair(i, pair.b, now)
+    elseif aliveA and not aliveB then
+     Duels.resolvePair(i, pair.a, now)
+    elseif now >= Duels.state.roundEndsAt then
+     -- Higher HP% wins timeout
+     local pctA = getHpPctSafe(hA) or 50
+     local pctB = getHpPctSafe(hB) or 50
+     Duels.resolvePair(i, pctA >= pctB and pair.a or pair.b, now)
+    end
    end
   end
   if not pair.finished then allDone = false end
@@ -194,7 +537,7 @@ function Duels.tick(team, now)
   if Duels.state.round < #Duels.state.rounds then
    Duels._setupRound(team, Duels.state.round + 1, now)
   else
-   restoreSides()
+   restoreRoundState()
    Duels.state.active = false
    Trace.log("mirror", 1, "DUELS_COMPLETE", "rounds=" .. #Duels.state.rounds)
    return true
@@ -204,7 +547,7 @@ function Duels.tick(team, now)
 end
 
 function Duels.stop()
- restoreSides()
+ restoreRoundState()
  Duels.state.active = false
  Duels.state.activePairs = {}
 end
@@ -215,6 +558,8 @@ function Duels.getDiagnostics()
   round = Duels.state.round,
   totalRounds = #Duels.state.rounds,
   scores = Duels.state.scores,
+  outcomes = Duels.state.outcomes or {},
+  sparringActive = isValidEntity(Duels.state.sparringUnit),
  }
 end
 
