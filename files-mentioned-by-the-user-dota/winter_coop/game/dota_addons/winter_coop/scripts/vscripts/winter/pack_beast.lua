@@ -1,30 +1,93 @@
 local X=require("winter.pack_common")
 local C=X.cfg.primal_beast
 local P={}
-function P.tick(m)
- local h=m.h
- if m.on[1]~=1 or not (h:HasModifier("modifier_primal_beast_onslaught_movement_adjustable") or h:HasModifier("modifier_primal_beast_onslaught_movement")) then return end
- local a=h:FindAbilityByName("primal_beast_onslaught")
- local p=h:GetAbsOrigin()
- for _,u in ipairs(X.all(h,p,C.eat)) do
-  if X.ordinary(u) and not u.wcEaten then
-   u.wcEaten=true
-   m:record(1,u)
-   X.pop("eat",u:GetAbsOrigin(),C.eat)
-   u:EmitSound("Hero_PrimalBeast.Onslaught.Hit")
-   u:AddNoDraw() u:Kill(a,h)
-   if not X.live(u) then
-    local b=h:AddNewModifier(h,a,"modifier_wc_feast",{duration=C.life})
-    b:SetStackCount(b:GetStackCount()+C.str) h:CalculateStatBonus(true)
-    X.log("EAT",h,u,b:GetStackCount(),h:GetStrength())
-    X.timer(h,C.life,function()
-     if X.valid(b) then b:SetStackCount(math.max(0,b:GetStackCount()-C.str)) h:CalculateStatBonus(true) end
-    end)
-   else u:RemoveNoDraw() u.wcEaten=nil end
-  end
+local activeByHero=setmetatable({},{__mode="k"})
+local function getState(h)
+ local state=activeByHero[h]
+ if not state then state={pushes={},cancelled=false,leaping=false} activeByHero[h]=state end
+ return state
+end
+local function clearIfIdle(h,state)
+ if not state.cancelled and not state.leaping and not state.detachRider and not next(state.pushes) and activeByHero[h]==state then
+  activeByHero[h]=nil
  end
 end
-local function rider(h,a,v)
+local function isMotionControlled(v)
+ return (v.IsCurrentlyHorizontalMotionControlled and v:IsCurrentlyHorizontalMotionControlled())
+  or (v.IsCurrentlyVerticalMotionControlled and v:IsCurrentlyVerticalMotionControlled())
+end
+local function isBossUnit(v)
+ return v.boss or v.winterBoss or (v.IsBoss and v:IsBoss())
+end
+local function pushUnit(h,state,v,dir)
+ local prev=state.pushes[v]
+ if prev then prev.cancelled=true end
+ local rec={cancelled=false}
+ state.pushes[v]=rec
+ local totalDist=C.tramplePushDist or 145
+ local dur=math.max(0.02,C.tramplePushDur or 0.22)
+ local tick=math.max(0.01,C.tramplePushTick or 0.02)
+ local maxStep=C.tramplePushMaxStep or 28
+ local speed=totalDist/dur
+ local moved=0
+ local startAt=X.now()
+ local lastAt=startAt
+ local maxDur=dur*2.5
+ local settle=true
+ X.timer(h,tick,function()
+  if state.cancelled or rec.cancelled or not X.live(v) or isMotionControlled(v) then settle=false return end
+  local nowT=X.now()
+  local dt=math.max(0,nowT-lastAt)
+  lastAt=nowT
+  if nowT-startAt>maxDur then return end
+  local rem=totalDist-moved
+  if rem<=0.1 then return end
+  local step=math.min(rem,maxStep,speed*dt)
+  if step<=0 then return tick end
+  local cur=v:GetAbsOrigin()
+  local safeDest=X.safe(v,cur,cur+dir*step)
+  local actual=(safeDest-cur):Length2D()
+  if actual<=0.1 then return end
+  v:SetAbsOrigin(safeDest)
+  moved=moved+actual
+  if moved>=totalDist-0.1 then return end
+  return tick
+ end,function()
+  if state.pushes[v]==rec then state.pushes[v]=nil end
+  if settle and not rec.cancelled and not state.cancelled and X.live(v) and not isMotionControlled(v) then
+   FindClearSpaceForUnit(v,GetGroundPosition(v:GetAbsOrigin(),v),false)
+  end
+  clearIfIdle(h,state)
+ end)
+end
+function P.cleanup(m)
+ local h=m and m.h
+ if not h then return end
+ local state=activeByHero[h]
+ activeByHero[h]=nil
+ if state then
+  state.cancelled=true
+  if state.detachRider then
+   local detach=state.detachRider
+   state.detachRider=nil
+   detach()
+  end
+  if state.leaping and X.valid(h) and h.HasModifier and h:HasModifier("modifier_wc_flight") and h.RemoveModifierByName then
+   h:RemoveModifierByName("modifier_wc_flight")
+  end
+  state.leaping=false
+  state.leapToken=nil
+  for v,rec in pairs(state.pushes) do
+   rec.cancelled=true
+   state.pushes[v]=nil
+   if X.valid(v) and X.live(v) and not isMotionControlled(v) then
+    FindClearSpaceForUnit(v,GetGroundPosition(v:GetAbsOrigin(),v),false)
+   end
+  end
+ end
+ if X.valid(h) and h.wcPassenger then h.wcPassenger=nil end
+end
+local function rider(h,a,v,state)
  if v.wcRiding or v:HasModifier("modifier_wc_flight") then return false end
  local lock=v:AddNewModifier(h,a,"modifier_wc_passenger",{duration=C.ride+.15})
  if not lock then return false end
@@ -40,39 +103,58 @@ local function rider(h,a,v)
  v:SetLocalOrigin(seat)
  X.log("MOUNT",h,v,v:GetAbsOrigin())
  local last=h:GetAbsOrigin()
- X.timer(h,.03,function()
-  if not X.live(h) or not X.live(v) or not X.valid(lock) or X.now()>=endTime or not h.wcPassenger then return end
-  last=h:GetAbsOrigin()
-  return .03
- end,function()
-  if X.valid(h) then h.wcPassenger=nil last=h:GetAbsOrigin() end
+ local detached=false
+ local function detach()
+  if detached then return end
+  detached=true
+  if state.detachRider==detach then state.detachRider=nil end
+  if X.valid(h) then
+   if h.wcPassenger==v then h.wcPassenger=nil end
+   last=h:GetAbsOrigin()
+  end
   if X.valid(v) then
    v.wcRiding=nil v:SetParent(nil,"") v:SetAbsOrigin(last)
    X.release(v,lock)
    X.log("RELEASE",h,v,v:GetAbsOrigin())
   end
- end)
+  clearIfIdle(h,state)
+ end
+ state.detachRider=detach
+ X.timer(h,.03,function()
+  if state.cancelled or detached or not X.live(h) or not X.live(v) or not X.valid(lock) or X.now()>=endTime or not h.wcPassenger then return end
+  last=h:GetAbsOrigin()
+  return .03
+ end,detach)
  return true
 end
 function P.leap(a)
  local h=a:GetCaster()
  local o=X.original(a)
  local q=X.safe(h,h:GetAbsOrigin(),a:GetCursorPosition())
+ local state=getState(h)
+ local leapToken={}
+ state.leaping=true
+ state.leapToken=leapToken
  h:StartGesture(ACT_DOTA_CAST_ABILITY_4)
- X.arc(h,a,h,q,C.time,C.height,function(p)
+ local started=X.arc(h,a,h,q,C.time,C.height,function(p)
+  if state.cancelled or not X.live(h) then return end
+  if not activeByHero[h] then activeByHero[h]=state end
   local duration=o:GetSpecialValueFor("duration")
   local r=o:GetSpecialValueFor("effect_radius")
-  -- R7 §17.3.1: Heavy Trample jump landing pushes enemies aside and deals 3x normal trample stomp damage!
+  -- R7 §17.3.1: Heavy Trample jump landing smoothly pushes normal enemies aside and deals 3x normal trample stomp damage!
   X.pop("slam",p,r) X.pop("step",p,r)
   h:EmitSound("Hero_PrimalBeast.Pulverize.Impact")
   h:EmitSound("Hero_PrimalBeast.Trample")
+  if ScreenShake then ScreenShake(p,8,90,0.28,700,0,true) end
   local singleStomp=o:GetSpecialValueFor("base_damage")+h:GetAverageTrueAttackDamage(nil)*o:GetSpecialValueFor("attack_damage")/100
   X.area(h,a,p,r,singleStomp*3)
   for _,v in ipairs(X.all(h,p,r)) do
-   if v.winterFoe and not v.boss and X.live(v) then
+   if v.winterFoe and not isBossUnit(v) and not v.wcPractice and not v.wcDummy and X.live(v) and not isMotionControlled(v) then
     local rel=v:GetAbsOrigin()-p rel.z=0
-    local pushDir=rel:Length2D()>1 and rel:Normalized() or RandomVector(1)
-    FindClearSpaceForUnit(v,GetGroundPosition(v:GetAbsOrigin()+pushDir*145,v),false)
+    local pushDir=rel:Length2D()>1 and rel:Normalized() or (RandomVector and RandomVector(1) or Vector(1,0,0))
+    pushDir.z=0
+    pushDir=pushDir:Length2D()>0.01 and pushDir:Normalized() or Vector(1,0,0)
+    pushUnit(h,state,v,pushDir)
    end
   end
   local candidates=X.all(h,p,C.pick,true)
@@ -80,11 +162,19 @@ function P.leap(a)
    table.sort(candidates,function(x,y) return x:entindex()<y:entindex() end)
   end
   for _,u in ipairs(candidates) do
-   if h~=u and u:GetTeamNumber()==h:GetTeamNumber() and u:IsRealHero() and not u:IsIllusion() and rider(h,a,u) then duration=duration+C.ride break end
+   if h~=u and u:GetTeamNumber()==h:GetTeamNumber() and u:IsRealHero() and not u:IsIllusion() and rider(h,a,u,state) then duration=duration+C.ride break end
   end
   local m=h:AddNewModifier(h,o,"modifier_primal_beast_trample",{duration=duration})
   X.log("TRAMPLE",h,nil,X.valid(m),duration)
+  clearIfIdle(h,state)
+ end,function()
+  if state.leapToken==leapToken then state.leaping=false state.leapToken=nil end
+  clearIfIdle(h,state)
  end)
+ if not started then
+  if state.leapToken==leapToken then state.leaping=false state.leapToken=nil end
+  clearIfIdle(h,state)
+ end
 end
 function P.throw(a)
  local h=a:GetCaster()
@@ -102,10 +192,16 @@ function P.throw(a)
  for _,v in ipairs(X.all(h,p,C.grab,true)) do
   if #units<6 and v~=h and not v.wcRiding and not v.wcInside and not v:HasModifier("modifier_wc_flight") and (X.ordinary(v) or (v:IsRealHero() and v:GetTeamNumber()==h:GetTeamNumber())) then table.insert(units,v) end
  end
+ local shaken={}
  local function hit(q,second)
   local r=o:GetSpecialValueFor("impact_radius")
-  X.pop("crash",q,r)
+  X.pop("crash",q,r) X.pop("slam",q,second and r*0.85 or r)
   EmitSoundOnLocationWithCaster(q,"Hero_PrimalBeast.RockThrow.Impact",h)
+  local key=second and true or false
+  if not shaken[key] and ScreenShake then
+   shaken[key]=true
+   ScreenShake(q,second and 6 or 8,90,second and 0.20 or 0.28,700,0,true)
+  end
   X.area(h,a,q,r,damage*(second and C.bounceFactor or 1),o:GetSpecialValueFor("stun_duration"))
   X.log("ROCK_LAND",h,nil,q,second)
  end
