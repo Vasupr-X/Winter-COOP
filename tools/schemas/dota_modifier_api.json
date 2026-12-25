@@ -1,6 +1,28 @@
 {
   "schemaVersion": 1,
-  "sourceNote": "Valve Dota 2 Lua Modifier API mapping derived from ModDota/Valve documentation. Entries in needsL3Verification have not yet been cross-verified against a live VPK export.",
+  "sourceNote": "Valve Dota 2 Lua Modifier API mapping derived from ModDota/Valve documentation. Entries in needsL3Verification still require behavioral/signature verification; see l3BinarySymbolChecks for partial patch-7052 DLL string evidence.",
+  "l3BinarySymbolChecks": {
+    "patchVersion": "7052",
+    "checkedDate": "2026-12-25",
+    "status": "L3_BINARY_SYMBOL_PRESENT",
+    "method": "Null-terminated ASCII string scan of local server.dll and client.dll without loading binaries (Codex L3-for-Donya.md).",
+    "caveat": "Partial L3 confirmation ONLY: presence of constant and callback strings in server.dll/client.dll does NOT prove Lua binding registration, parameter signatures, return types, or runtime semantics. Behavioral verification remains open.",
+    "entries": {
+      "MODIFIER_PROPERTY_MOVESPEED_MAX_OVERRIDE": { "callback": "GetModifierMoveSpeed_MaxOverride", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_PROPERTY_ATTACK_POINT_CONSTANT": { "callback": "GetModifierAttackPointConstant", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_PROPERTY_DISABLE_TURNING": { "callback": "GetModifierDisableTurning", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_PROPERTY_MAGICAL_RESISTANCE_DIRECT_MODIFICATION": { "callback": "GetModifierMagicalResistanceDirectModification", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BASE_REDUCTION": { "callback": "GetModifierMagicalResistanceBaseReduction", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_PROPERTY_PHYSICAL_ARMOR_BASE_PERCENTAGE": { "callback": "GetModifierPhysicalArmorBase_Percentage", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING": { "callback": "GetModifierPercentageManacostStacking", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL": { "callback": "GetModifierOverrideAbilitySpecial", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE": { "callback": "GetModifierOverrideAbilitySpecialValue", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_PROPERTY_IGNORE_MOVESPEED_LIMIT": { "callback": "GetModifierIgnoreMovespeedLimit", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_EVENT_ON_HEALTH_GAINED": { "callback": "OnHealthGained", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_EVENT_ON_MANA_GAINED": { "callback": "OnManaGained", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
+      "MODIFIER_EVENT_ON_MODIFIER_ADDED": { "callback": "OnModifierAdded", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false }
+    }
+  },
   "needsL3Verification": [
     "MODIFIER_PROPERTY_MOVESPEED_MAX_OVERRIDE",
     "MODIFIER_PROPERTY_ATTACK_POINT_CONSTANT",

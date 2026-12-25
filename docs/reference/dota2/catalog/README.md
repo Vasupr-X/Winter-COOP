@@ -35,6 +35,16 @@ powershell -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1
 powershell -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoot "C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta" -OutDir "docs\reference\dota2\catalog\auto" -S2VCli "C:\Tools\Source2Viewer-CLI.exe"
 ```
 
+### Resume / re-export ONLY missing or incomplete categories (preserves already-FULL files byte-for-byte!)
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoot "C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta" -OutDir "<existing_auto_dir>" -ResumeMissingOnly
+```
+Or explicitly target specific categories (`vpk_paths`, `items_subset`, `portraits_base`, `vmdl_meta`, `vpcf_raw_meta`, `soundevents_index`):
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoot "C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta" -OutDir "<existing_auto_dir>" -Categories vmdl_meta,vpcf_raw_meta,soundevents_index
+```
+*(Already-`FULL` files such as `vpk_paths.txt`, `items_subset.json`, and `portraits_base.json` are NEVER overwritten when omitted.)*
+
 ### Dry validation (no files written)
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -WhatIf
@@ -63,10 +73,10 @@ powershell -ExecutionPolicy Bypass -File tools/export_vmap_manifest.ps1
 | Tool Available | `vpk_paths.txt` | `items_subset.json` / `portraits_base.json` | `vmdl_meta.json` / `vpcf_raw_meta.json` / `soundevents_index.json` |
 | :--- | :--- | :--- | :--- |
 | **`Source2Viewer-CLI.exe` / `Decompiler.exe`** | `FULL` (native PS VPK v2 reader) | `FULL` (loose file, native VPK extraction, or S2V CLI) | Best available (`FULL` / `PARTIAL` depending on CLI output format; decompiled into a temp dir deleted in `finally`) |
-| **Workshop Tools `resourceinfo.exe` only** | `FULL` (native PS VPK v2 reader) | `FULL` (loose file or native VPK extraction) | `PARTIAL` / `UNAVAILABLE` (CLI output format varies by engine build — verify against real output on the Dota 2 PC) |
-| **No decompiler tool** | `FULL` (native PS VPK v2 reader if `pak01_dir.vpk` exists) | `FULL` (if loose or in VPK) | `UNAVAILABLE` (entries populated with `null`/empty arrays and `source: "no_decompiler_tool"`) |
+| **Workshop Tools `resourceinfo.exe` only** | `FULL` (native PS VPK v2 reader) | `FULL` (loose file or native VPK extraction) | Invoked via `System.Diagnostics.Process` with `-game "<DotaRoot>\game\dota" -i "<tmpBin.*_c>" -all` and `WorkingDirectory=<DotaRoot>\game\bin\win64`. Errors separated strictly into `GAME_CONTEXT_ERROR` (`gameinfo.gi`), `MISSING_IN_VPK`, `TOOL_ERROR`, `PARSED_RERL_ONLY`, `PARTIAL_EMPTY`, `PARSE_FAILED` (never misclassified as `missing_tool`). |
+| **No decompiler tool** | `FULL` (native PS VPK v2 reader if `pak01_dir.vpk` exists) | `FULL` (if loose or in VPK) | `UNAVAILABLE` (`source: "missing_tool"` ONLY when neither `Source2Viewer-CLI` nor `resourceinfo.exe` exists) |
 
-> **Unverified on remote workstation (pending first Codex L3 run):** Exact `Source2Viewer-CLI.exe` / `resourceinfo.exe` text dump formats against live Dota 2 compiled `*_c` resources (`vmdl_c`, `vpcf_c`, `vsndevts_c`) have not yet been executed on a Dota 2 installation. After the first Codex run, inspect `export_meta.json.extraction_capabilities` and `warnings` honestly.
+> **Patch 7052 status:** First local Codex run verified `vpk_paths` (105,920 paths), `items_subset` (4,722 items), and `portraits_base` (61 entries), and surfaced the `resourceinfo.exe` `gameinfo.gi` bug + 2 missing VPCF paths (`particles/crownfall_palace_brazier_fire.vpcf` regex artifact removed from `filter_manifest.json`; `ancient_apparition_ice_vortex.vpcf` corrected to VPK-verified `ancient_ice_vortex.vpcf`). Use `-ResumeMissingOnly` after updating to re-export ONLY `vmdl_meta`, `vpcf_raw_meta`, and `soundevents_index`.
 
 ---
 

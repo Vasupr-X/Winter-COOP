@@ -251,6 +251,8 @@ $mutPath = Join-Path $evidenceDir "mutation_tests_stdout.txt"
 $mutExitPath = Join-Path $evidenceDir "mutation_tests_exit.txt"
 $instTestPath = Join-Path $evidenceDir "installer_tests_stdout.txt"
 $instTestExitPath = Join-Path $evidenceDir "installer_tests_exit.txt"
+$catTestPath = Join-Path $evidenceDir "catalog_exporter_tests_stdout.txt"
+$catTestExitPath = Join-Path $evidenceDir "catalog_exporter_tests_exit.txt"
 $promptPath = Join-Path $evidenceDir "review_prompt.txt"
 $summaryPath = Join-Path $evidenceDir "review_summary.md"
 
@@ -314,6 +316,23 @@ if (Test-Path -LiteralPath $instTestScript) {
 Write-Utf8NoBom $instTestPath $instTestCombined
 Write-Utf8NoBom $instTestExitPath ([string]$instTestExit)
 
+# Run raw tools/test_catalog_exporter.ps1 (catalog exporter regression harness) if present
+$catTestScript = Join-Path $PSScriptRoot "test_catalog_exporter.ps1"
+$catTestExit = 0
+$catTestCombined = "[SKIP] tools/test_catalog_exporter.ps1 not present"
+if (Test-Path -LiteralPath $catTestScript) {
+    $psExe = (Get-Command "powershell.exe" -ErrorAction SilentlyContinue)
+    $psPath = if ($psExe) { $psExe.Source } else { "powershell.exe" }
+    $catRes = Invoke-ProcessCaptured $psPath @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $catTestScript) $resolvedRepoRoot 120
+    $catTestExit = $catRes.exit_code
+    $catTestCombined = $catRes.stdout
+    if (-not [string]::IsNullOrWhiteSpace($catRes.stderr)) {
+        $catTestCombined += "`n--- STDERR ---`n" + $catRes.stderr
+    }
+}
+Write-Utf8NoBom $catTestPath $catTestCombined
+Write-Utf8NoBom $catTestExitPath ([string]$catTestExit)
+
 $fullDiffBytes = [System.Text.Encoding]::UTF8.GetByteCount($diffRes.stdout)
 $codeDiffBytes = [System.Text.Encoding]::UTF8.GetByteCount($diffCodeRes.stdout)
 $diffGuidance = if ($fullDiffBytes -gt 120000) {
@@ -337,6 +356,7 @@ Read the RAW unparaphrased evidence files directly:
 - Validators stdout (exit=$valExit): $valPath
 - Mutation self-test harness stdout (exit=$mutExit): $mutPath
 - Installer rollback/recovery test stdout (exit=$instTestExit): $instTestPath
+- Catalog exporter regression test stdout (exit=$catTestExit): $catTestPath
 $diffGuidance
 
 Audit STRICTLY against:
@@ -382,8 +402,8 @@ if ($DryRun) {
     exit 0
 }
 
-if ($valExit -ne 0 -or $mutExit -ne 0 -or $instTestExit -ne 0) {
-    Write-Output "[FAIL] Pre-review verification failed (validators_exit=$valExit, mutation_exit=$mutExit, installer_test_exit=$instTestExit). Refusing to run approval review or write review JSON."
+if ($valExit -ne 0 -or $mutExit -ne 0 -or $instTestExit -ne 0 -or $catTestExit -ne 0) {
+    Write-Output "[FAIL] Pre-review verification failed (validators_exit=$valExit, mutation_exit=$mutExit, installer_test_exit=$instTestExit, catalog_test_exit=$catTestExit). Refusing to run approval review or write review JSON."
     Write-Output "[INFO] Inspect raw outputs in: $evidenceDir"
     exit 1
 }

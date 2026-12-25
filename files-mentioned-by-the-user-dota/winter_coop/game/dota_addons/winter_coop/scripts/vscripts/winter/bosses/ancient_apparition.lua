@@ -34,7 +34,7 @@ AA.CFG = {
 }
 
 AA.ASSETS = {
- vortexFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_vortex.vpcf",
+ vortexFx = "particles/units/heroes/hero_ancient_apparition/ancient_ice_vortex.vpcf",
  blastFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_blast_explode.vpcf",
  snowballFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_base_attack.vpcf",
  telegraphFx = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
