@@ -1,0 +1,9 @@
+"DOTAUnits"
+{
+    "Version" "1"
+
+    "npc_winter_fixture_boss"
+    {
+        "BaseClass" "npc_dota_creature"
+    }
+}
