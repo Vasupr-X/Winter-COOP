@@ -292,7 +292,7 @@ local function finishRestorative(st)
     end
    end
   end
-  local restored=Floor.restoreAll(st.manager,st)
+  local restored=Floor.restoreAll(st.manager,st,{animate=true,origin=r.pos})
   st.floorCycle=(st.floorCycle or 1)+1
   Spirit.cancelStaleStomps(st)
   st.bonusStacks=0
@@ -505,7 +505,7 @@ function ET.init()
     affected={},falls={},damage=Driver.damage,auraAt=0,
    }
    encState.etState = st
-   for _,tile in pairs(st.tiles) do Floor.mount(tile,st.cfg) end
+   for _,tile in pairs(st.tiles) do Floor.mount(tile,st.cfg,st.manager) end
    Driver.register(mgr,{
     id = "elder_titan",
     kind = "elder_titan",
