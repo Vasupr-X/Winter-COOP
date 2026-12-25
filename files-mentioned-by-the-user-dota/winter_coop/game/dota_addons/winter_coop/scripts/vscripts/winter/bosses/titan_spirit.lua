@@ -133,7 +133,7 @@ function Spirit.windup(st,u,isSpirit,radius,windup,hazardKind,severity)
  if isSpiritFlag then
   for _,t in ipairs(st.floor.tilesInArea(st,pos,radius)) do
    if not t.collapsed and not (live(st.boss) and st.inside(st.boss:GetAbsOrigin(),t)) then
-    if st.floor.warn(t,record.id) then
+    if st.floor.warn(t,record.id,st.manager) then
      record.tiles[t]=true
     end
    end
@@ -158,7 +158,7 @@ function Spirit.cleanupWindup(st,record)
  record.effects={}
  if st and st.floor then
   for tile in pairs(record.tiles or {}) do
-   st.floor.cancel(tile,record.id)
+   st.floor.cancel(tile,record.id,st.manager)
   end
  end
  record.tiles={}
