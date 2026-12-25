@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Regression test harness for tools/install_local.ps1 and tools/process_handoff.ps1.
 .DESCRIPTION
@@ -240,6 +240,14 @@ try {
     Assert-Test ($r8c.exit_code -ne 0 -and $r8c.stdout.Contains("Guard 2 FAILED")) `
         "guard2_rejects_gitignored_file_in_game_scope" "exit=$($r8c.exit_code)"
 
+    # 8c-ok: Positive approved path — valid review on clean repo MUST succeed and commit!
+    $r8ok = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installScript,
+        "-DotaRoot", $fakeDota, "-RepoRoot", $gitRepo, "-BackupDir", $backupRoot,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified", "-ReviewFile", $goodRevPath, "-RequestId", "good-rev", "-SkipOriginCheck")
+    $r8okLive = Get-Content -Raw (Join-Path $liveAddon "scripts\vscripts\addon_game_mode.lua")
+    Assert-Test ($r8ok.exit_code -eq 0 -and $r8ok.stdout.Contains("[STATUS] COMMITTED") -and $r8okLive.Contains("GIT V1")) `
+        "guard2_approves_valid_review_and_commits" "exit=$($r8ok.exit_code), committed=$($r8ok.stdout.Contains('[STATUS] COMMITTED'))"
+
     # 8d: Post-review commit touching tools/ rejected by Guard 2
     Write-Utf8 (Join-Path $gitRepo "tools\dummy.ps1") "# tampered after review`n"
     $null = Run-Git $gitRepo @("add", "tools/dummy.ps1")
@@ -249,6 +257,41 @@ try {
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified", "-ReviewFile", $goodRevPath, "-SkipOriginCheck")
     Assert-Test ($r8d.exit_code -ne 0 -and $r8d.stdout.Contains("Guard 2 FAILED")) `
         "guard2_rejects_post_review_tools_change" "exit=$($r8d.exit_code)"
+
+    # Test 9: Stale install.lock from dead PID is reclaimed so crash recovery restores __prev_ cleanly
+    $cTxId3 = "20261225_000003_cccccccc"
+    $prevStaleDir = Join-Path $parentAddon ("winter_coop.__prev_" + $cTxId3)
+    Write-Utf8 (Join-Path $prevStaleDir "scripts\vscripts\addon_game_mode.lua") "-- RECOVERED AFTER STALE LOCK`n"
+    Write-Utf8 (Join-Path $backupRoot "install.lock") (@{ pid = 999999; req_id = "dead-run"; created_utc = "2026-12-25T00:00:00Z"; user = $env:USERNAME } | ConvertTo-Json)
+    Write-Utf8 (Join-Path $backupRoot "install_tx.json") (@{
+        schema_version = 1; tx_id = $cTxId3; state = "SWAPPED"; backup_dir = $backupRoot
+        targets = @(@{
+            name = "game"; target_rel_path = "game\dota_addons\winter_coop"
+            target_dir = $liveAddon
+            staging_dir = (Join-Path $parentAddon ("winter_coop.__staging_" + $cTxId3))
+            prev_dir = $prevStaleDir
+            existed_before = $true; swapped_prev = $true; swapped_new = $true
+        })
+    } | ConvertTo-Json -Depth 6)
+    $r9 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installScript,
+        "-DotaRoot", $fakeDota, "-RepoRoot", $fakeRepo, "-BackupDir", $backupRoot,
+        "-RequestId", "test-stale-lock", "-ForceReinstall")
+    $r9Live = Get-Content -Raw (Join-Path $liveAddon "scripts\vscripts\addon_game_mode.lua")
+    Assert-Test ($r9.exit_code -ne 0 -and $r9.stdout.Contains("Reclaiming stale lock") -and $r9Live.Contains("RECOVERED AFTER STALE LOCK")) `
+        "crash_recovery_reclaims_stale_lock_and_restores_prev" `
+        "exit=$($r9.exit_code), reclaimed=$($r9.stdout.Contains('Reclaiming stale lock')), restored=$($r9Live.Contains('RECOVERED AFTER STALE LOCK'))"
+
+    # Test 10: ROLLBACK_INCOMPLETE journal is NEVER relabelled ROLLED_BACK on next run
+    Write-Utf8 (Join-Path $backupRoot "install_tx.json") (@{
+        schema_version = 1; tx_id = "20261225_000004_dddddddd"; state = "ROLLBACK_INCOMPLETE"; backup_dir = $backupRoot; targets = @()
+    } | ConvertTo-Json -Depth 4)
+    $r10 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installScript,
+        "-DotaRoot", $fakeDota, "-RepoRoot", $fakeRepo, "-BackupDir", $backupRoot,
+        "-RequestId", "test-incomplete-state", "-ForceReinstall")
+    $txAfter10 = Get-Content -Raw (Join-Path $backupRoot "install_tx.json") | ConvertFrom-Json
+    Assert-Test ($r10.exit_code -ne 0 -and $r10.stdout.Contains("[STATUS] ROLLBACK_INCOMPLETE") -and $txAfter10.state -eq "ROLLBACK_INCOMPLETE") `
+        "crash_recovery_refuses_rollback_incomplete_state" `
+        "exit=$($r10.exit_code), statusIncomplete=$($r10.stdout.Contains('[STATUS] ROLLBACK_INCOMPLETE')), txStateUnchanged=$($txAfter10.state)"
 
     Write-Output "--- Installer Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }

@@ -3,6 +3,8 @@
   "policy": "Curated human/agent-verified Control Point semantics layer. NEVER overwritten by tools/export_dota2_catalog.ps1.",
   "evidence_legend": {
     "VERIFIED_L3": "Confirmed via local ResourceInfo / Source2Viewer / VPK inspection on the Dota 2 workstation (no Dota client launch).",
+    "VERIFIED_L3_PARTIAL": "Asset path verified present in local pak01_dir.vpk (L3), while one or more individual Control Point bindings still await full Particle Editor / vpcf_raw_meta.json confirmation.",
+    "USED_IN_ADDON_CHECK_L4": "Control Point assignment currently used in addon Lua code and observed in L4 playtest, pending full L3 vpcf_raw_meta.json cross-check.",
     "EXISTS_IN_PAK01_L3_CP_PARTIAL": "Asset path verified present in local pak01_dir.vpk, but full CP bindings still require vpcf_raw_meta.json or Particle Editor inspection.",
     "UNVERIFIED_CP": "CP semantics (such as radius scaling) NOT yet confirmed in pak01_dir.vpk / Particle Editor; pending Codex L3 auto-export.",
     "UNVERIFIED_PAK01_PRESENCE": "Asset existence in current pak01_dir.vpk not yet confirmed locally by Codex L3.",

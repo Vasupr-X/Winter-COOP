@@ -437,30 +437,51 @@ function Acquire-InstallLock([string]$ResolvedBackupDir, [string]$EffectiveReqId
     $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($payload)
 
     $fs = $null
-    try {
-        $fs = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
-        $fs.Write($bytes, 0, $bytes.Length)
-        $fs.Flush()
-        $fs.Close()
-        $fs = $null
-        return [ordered]@{ acquired = $true; path = $lockPath }
-    } catch [System.IO.IOException] {
-        $existingInfo = ""
+    $staleWarnMsg = ""
+    for ($lockTry = 1; $lockTry -le 2; $lockTry++) {
         try {
-            if (Safe-TestPath $lockPath) {
-                $existingInfo = (Get-Content -LiteralPath $lockPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue).Trim()
-            }
-        } catch {
-            $existingInfo = "(unreadable)"
-        }
-        Write-Fail "Another install may be in progress or a stale lock exists: $lockPath"
-        if ($existingInfo) {
-            Write-Fail "Lock contents: $existingInfo"
-        }
-        exit 1
-    } finally {
-        if ($null -ne $fs) {
+            $fs = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+            $fs.Write($bytes, 0, $bytes.Length)
+            $fs.Flush()
             $fs.Close()
+            $fs = $null
+            return [ordered]@{ acquired = $true; path = $lockPath; stale_warning = $staleWarnMsg }
+        } catch [System.IO.IOException] {
+            $existingInfo = ""
+            $staleReclaimed = $false
+            try {
+                if (Safe-TestPath $lockPath) {
+                    $existingInfo = (Get-Content -LiteralPath $lockPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue).Trim()
+                    if ($lockTry -eq 1 -and -not [string]::IsNullOrWhiteSpace($existingInfo)) {
+                        $lockDoc = $existingInfo | ConvertFrom-Json -ErrorAction SilentlyContinue
+                        if ($null -ne $lockDoc -and (Test-HasProperty $lockDoc "pid")) {
+                            $lockPid = 0
+                            if ([int]::TryParse([string]$lockDoc.pid, [ref]$lockPid) -and $lockPid -gt 0 -and $lockPid -ne $PID) {
+                                $aliveProc = Get-Process -Id $lockPid -ErrorAction SilentlyContinue
+                                if ($null -eq $aliveProc) {
+                                    $staleWarnMsg = "Stale install.lock detected from dead PID $lockPid ($lockPath). Reclaiming stale lock so crash recovery can proceed."
+                                    Remove-Item -LiteralPath $lockPath -Force -ErrorAction Stop
+                                    $staleReclaimed = $true
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch {
+                if (-not $existingInfo) { $existingInfo = "(unreadable)" }
+            }
+            if ($staleReclaimed) { continue }
+            Write-Fail "Another install may be in progress or an unreadable lock exists: $lockPath (if confirmed dead, inspect install_tx.json and remove the lock manually)."
+            if ($existingInfo) {
+                Write-Fail "Lock contents: $existingInfo"
+            }
+            Write-Output "[STATUS] FAILED_PRECONDITION"
+            exit 1
+        } finally {
+            if ($null -ne $fs) {
+                $fs.Close()
+                $fs = $null
+            }
         }
     }
 }
@@ -839,6 +860,13 @@ function Recover-UnfinishedTransaction([string]$ResolvedBackupDir, [string]$Reso
             }
         }
         return
+    }
+
+    if ($state -eq "ROLLBACK_INCOMPLETE" -or ($state -ne "PREPARED" -and $state -ne "SWAPPED")) {
+        $bkInfo = if (Test-HasProperty $tx "backup_dir") { [string]$tx.backup_dir } else { "<unknown>" }
+        Write-Fail "Refusing automatic recovery for install_tx.json in state '$state' (backup_dir='$bkInfo'). Manual inspection or restore from backup is required; journal left untouched."
+        Write-Output "[STATUS] ROLLBACK_INCOMPLETE"
+        exit 1
     }
 
     $txId = if (Test-HasProperty $tx "tx_id") { [string]$tx.tx_id } else { "" }
@@ -1390,6 +1418,7 @@ $lockInfo = $null
 try {
     if (-not $WhatIf) {
         $lockInfo = Acquire-InstallLock $resolvedBackupDir $effectiveReqId
+        if ($lockInfo -and $lockInfo.stale_warning) { Write-Warn $lockInfo.stale_warning }
         Recover-UnfinishedTransaction $resolvedBackupDir $resolvedDotaRoot
     }
 
@@ -1799,7 +1828,7 @@ try {
                     tx_id = $txId
                     req_id = $effectiveReqId
                     reviewed_commit_sha = $effectiveReviewedSha
-                    status = "FAILED_ROLLED_BACK"
+                    status = if ($rollbackErrors.Count -eq 0) { "FAILED_ROLLED_BACK" } else { "ROLLBACK_INCOMPLETE" }
                     error = $errMsg
                     rollback_errors = @($rollbackErrors.ToArray())
                     verification_passed = $false
@@ -1842,8 +1871,10 @@ try {
             foreach ($re in $rollbackErrors) {
                 Write-Fail "Rollback error: $re"
             }
+            Write-Output "[STATUS] ROLLBACK_INCOMPLETE"
+        } else {
+            Write-Output "[STATUS] FAILED_ROLLED_BACK"
         }
-        Write-Output "[STATUS] FAILED_ROLLED_BACK"
         if (Safe-TestPath $backupFolder) { Write-Output "[BACKUP_DIR] $backupFolder" }
         exit 1
     }

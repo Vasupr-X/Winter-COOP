@@ -204,15 +204,20 @@ function Write-ResultJson(
     Write-Output "[INFO] Result written: $PathOut"
 }
 
-# 1. Resolve RepoRoot & RequestFile
+# 1. Resolve RepoRoot & RequestFile (script checkout must match RepoRoot so checked tools/ == executed tools/)
+$scriptRepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..")).TrimEnd('\', '/')
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
-    $resolvedRepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..")).TrimEnd('\', '/')
+    $resolvedRepoRoot = $scriptRepoRoot
 } else {
     if (-not (Test-Path -LiteralPath $RepoRoot)) {
         Write-Output "[FAIL] Specified -RepoRoot does not exist: $RepoRoot"
         exit 1
     }
     $resolvedRepoRoot = [System.IO.Path]::GetFullPath($RepoRoot).TrimEnd('\', '/')
+    if (-not $resolvedRepoRoot.Equals($scriptRepoRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Output "[FAIL] SECURITY VIOLATION: -RepoRoot '$resolvedRepoRoot' does not match script checkout '$scriptRepoRoot'. Run tools/process_handoff.ps1 from the target checkout itself."
+        exit 1
+    }
 }
 
 $hasReqFile = -not [string]::IsNullOrWhiteSpace($RequestFile)
@@ -506,7 +511,7 @@ if ($null -eq $installExit) { $installExit = 1 }
 $parsedStatus = ""
 $parsedBackupDir = ""
 foreach ($l in $installLines) {
-    if ($l -cmatch '^\[STATUS\]\s+(COMMITTED|SKIPPED_ALREADY_APPLIED|FAILED_ROLLED_BACK|WHATIF|ROLLED_BACK)$') {
+    if ($l -cmatch '^\[STATUS\]\s+(COMMITTED|SKIPPED_ALREADY_APPLIED|FAILED_ROLLED_BACK|ROLLBACK_INCOMPLETE|FAILED_PRECONDITION|WHATIF|ROLLED_BACK)$') {
         $parsedStatus = $Matches[1]
     } elseif ($l -cmatch '^\[BACKUP_DIR\]\s+(.+)$') {
         $parsedBackupDir = $Matches[1].Trim()
@@ -531,10 +536,14 @@ if ($installExit -eq 0 -and ($parsedStatus -eq "COMMITTED" -or $parsedStatus -eq
     exit 0
 }
 
-$finalFailStatus = "FAILED_ROLLED_BACK"
+$finalFailStatus = if ($parsedStatus -in @("FAILED_ROLLED_BACK", "ROLLBACK_INCOMPLETE", "FAILED_PRECONDITION", "ROLLED_BACK")) {
+    $parsedStatus
+} else {
+    "FAILED_UNKNOWN"
+}
 Write-ResultJson -PathOut $resolvedResultFile -ResReqId $reqIdVal -ResBranch $branchVal `
     -InstalledSha $installedCommitSha -ReviewedSha ($reviewedCommitSha.ToLowerInvariant()) `
     -ValidatorsExit 0 -InstallStatus $finalFailStatus -BackupPath $parsedBackupDir `
     -ReviewFamily $reviewFamily -VmapChanged $vmapChangedBool -L3Tasks $l3TaskList -DryRun $false
-Write-Output "[FAIL] Handoff '$reqIdVal' failed (installExit=$installExit, status=$parsedStatus)."
+Write-Output "[FAIL] Handoff '$reqIdVal' failed (installExit=$installExit, status=$finalFailStatus)."
 exit 1
