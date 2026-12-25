@@ -41,6 +41,11 @@ Evac.ASSETS = {
 
 Evac.state = {
  active = false,
+ gen = 0,
+ center = nil,
+ team = nil,
+ runState = nil,
+ runModule = nil,
  safeRoomId = nil,
  safeRoom = nil,
  oldYear = nil,
@@ -50,10 +55,22 @@ Evac.state = {
  ai = GreevilAI.new(),
  lastAiTick = 0,
  lastDragTick = 0,
+ lastTickAt = 0,
  startedAt = 0,
  deliveries = 0,
  rescues = 0,
 }
+
+local EVAC_THINK_KEY = "wc_evac_drag_think"
+local TICK_EPS = 1e-4
+
+local function getModeEntity()
+ if GameRules and GameRules.GetGameModeEntity then
+  local ok, mode = pcall(GameRules.GetGameModeEntity, GameRules)
+  if ok and mode and mode.SetContextThink then return mode end
+ end
+ return nil
+end
 
 local function isAlive(u)
  return u and not u:IsNull() and u:IsAlive()
@@ -63,6 +80,24 @@ local function dist2D(a, b)
  local dx = (a.x or 0) - (b.x or 0)
  local dy = (a.y or 0) - (b.y or 0)
  return math.sqrt(dx * dx + dy * dy)
+end
+
+local function isInsideAnySafeRoom(pos)
+ if not pos then return false end
+ if Evac.state.safeRoom and Evac.state.safeRoom.pos then
+  if dist2D(pos, Evac.state.safeRoom.pos) <= Evac.state.safeRoom.radius then
+   return true
+  end
+ end
+ local c = Evac.state.center
+ local cx, cy = c and c.x or 0, c and c.y or 0
+ for _, spec in pairs(Evac.CFG.safeRooms) do
+  local roomPos = { x = cx + spec.x, y = cy + spec.y }
+  if dist2D(pos, roomPos) <= spec.radius then
+   return true
+  end
+ end
+ return false
 end
 
 function Evac.getSafeRoomPositions(center)
@@ -117,10 +152,11 @@ function Evac.latchGreevil(rec, hero, now)
  if rec.unit and not rec.unit:IsNull() then
   rec.unit:RemoveModifierByName("modifier_wc_greevil_free")
   local latch = rec.unit:AddNewModifier(rec.unit, nil, "modifier_wc_greevil_latched", {})
+  -- UNVERIFIED_VPK: verify "attach_hitloc" attachment exists on greevil.vmdl and slark_pounce_leash CP0/CP1 mapping
   if latch and latch.AddParticle and ParticleManager then
    local fx = ParticleManager:CreateParticle(Evac.ASSETS.latchFx, PATTACH_ABSORIGIN_FOLLOW, rec.unit)
-   ParticleManager:SetParticleControlEnt(fx, 0, rec.unit, PATTACH_ABSORIGIN_FOLLOW, "", rec.unit:GetAbsOrigin(), true)
-   ParticleManager:SetParticleControlEnt(fx, 1, hero, PATTACH_ABSORIGIN_FOLLOW, "", hero:GetAbsOrigin(), true)
+   ParticleManager:SetParticleControlEnt(fx, 0, rec.unit, PATTACH_POINT_FOLLOW, "attach_hitloc", rec.unit:GetAbsOrigin(), true)
+   ParticleManager:SetParticleControlEnt(fx, 1, hero, PATTACH_POINT_FOLLOW, "attach_hitloc", hero:GetAbsOrigin(), true)
    latch:AddParticle(fx, false, false, -1, false, false)
   end
   local pos = hero:GetAbsOrigin() + Vector(offset.x, offset.y, 0)
@@ -224,11 +260,16 @@ function Evac.start(opts)
  local roomPos = { x = center.x + spec.x, y = center.y + spec.y, z = spec.z or 0 }
 
  Evac.state.active = true
+ Evac.state.center = { x = center.x or 0, y = center.y or 0, z = center.z or 0 }
+ Evac.state.team = opts.team
+ Evac.state.runState = opts.runState
+ Evac.state.runModule = opts.runModule
  Evac.state.safeRoomId = spec.id
  Evac.state.safeRoom = { id = spec.id, label = spec.label, pos = roomPos, radius = spec.radius }
  Evac.state.startedAt = now
  Evac.state.lastAiTick = now
  Evac.state.lastDragTick = now
+ Evac.state.lastTickAt = now
  Evac.state.deliveries = 0
  Evac.state.rescues = 0
  Evac.state.ai:reset()
@@ -259,8 +300,58 @@ function Evac.start(opts)
   end
  end
 
+ local mode = getModeEntity()
+ if mode then
+  local myGen = Evac.state.gen
+  mode:SetContextThink(EVAC_THINK_KEY, function()
+   if not Evac.state.active or Evac.state.gen ~= myGen then return nil end
+   local t = GameRules and GameRules:GetGameTime() or 0
+   if Evac.state.team then
+    local ok, err = pcall(Evac.tick, Evac.state.team, Evac.state.runState, Evac.state.runModule, t)
+    if not ok then
+     Trace.log("greevil", 1, "EVAC_THINK_ERR", tostring(err))
+    end
+   end
+   if not Evac.state.active or Evac.state.gen ~= myGen then return nil end
+   return Evac.CFG.dragTickInterval
+  end, Evac.CFG.dragTickInterval)
+ end
+
  Trace.log("greevil", 1, "EVAC_START", "room=" .. spec.id, "greevils=" .. #Evac.state.greevils)
  return Evac.state
+end
+
+local function checkJumpSegment(unit, fromPos, toPos)
+ local dx = toPos.x - fromPos.x
+ local dy = toPos.y - fromPos.y
+ local segLen = math.sqrt(dx * dx + dy * dy)
+ local startZ = fromPos.z or 0
+ if GetGroundPosition then
+  local gv0 = GetGroundPosition(Vector(fromPos.x, fromPos.y, startZ), unit)
+  if gv0 and gv0.z ~= nil then startZ = gv0.z end
+ end
+ local lastPos = { x = fromPos.x, y = fromPos.y, z = startZ }
+ local steps = math.max(1, math.ceil(segLen / 32))
+ for i = 1, steps do
+  local frac = i / steps
+  local sx = fromPos.x + dx * frac
+  local sy = fromPos.y + dy * frac
+  local sv = Vector(sx, sy, lastPos.z)
+  if GetGroundPosition then
+   sv = GetGroundPosition(sv, unit)
+  end
+  local sz = sv.z or lastPos.z
+  if GridNav then
+   local okTrav = (not GridNav.IsTraversable) or GridNav:IsTraversable(sv)
+   local isBlk = GridNav.IsBlocked and GridNav:IsBlocked(sv)
+   local tooSteep = math.abs(sz - lastPos.z) > 110
+   if not okTrav or isBlk or tooSteep then
+    return lastPos, true
+   end
+  end
+  lastPos = { x = sx, y = sy, z = sz }
+ end
+ return lastPos, false
 end
 
 local function stepJump(rec, team, dt, now)
@@ -268,26 +359,29 @@ local function stepJump(rec, team, dt, now)
  if not j then return end
  if now < j.launchAt then return end -- 0.25s windup
  local step = Evac.state.ai.cfg.jumpSpeed * dt
- j.traveled = j.traveled + step
  local nx = j.pos.x + j.dir.x * step
  local ny = j.pos.y + j.dir.y * step
- j.pos = { x = nx, y = ny, z = j.pos.z }
+ local nextPos, hitObstacle = checkJumpSegment(rec.unit, j.pos, { x = nx, y = ny, z = j.pos.z })
+ j.traveled = j.traveled + dist2D(j.pos, nextPos)
+ j.pos = { x = nextPos.x, y = nextPos.y, z = nextPos.z }
+ rec.pos = { x = nextPos.x, y = nextPos.y, z = nextPos.z }
  if rec.unit and not rec.unit:IsNull() then
-  rec.unit:SetAbsOrigin(GetGroundPosition(Vector(nx, ny, j.pos.z), rec.unit))
+  rec.unit:SetAbsOrigin(GetGroundPosition(Vector(nextPos.x, nextPos.y, nextPos.z), rec.unit))
  end
- -- Check collision with any alive hero outside safe room
+ -- Check collision with any alive hero outside all safe rooms
  for _, h in pairs(team or {}) do
   if isAlive(h) then
    local hp = h:GetAbsOrigin()
-   if dist2D(j.pos, hp) <= 105 then
-    if Evac.latchGreevil(rec, h, now) then
+   if not isInsideAnySafeRoom(hp) and dist2D(j.pos, hp) <= 105 then
+    local _, blockedLOS = checkJumpSegment(rec.unit, j.pos, { x = hp.x, y = hp.y, z = j.pos.z })
+    if not blockedLOS and Evac.latchGreevil(rec, h, now) then
      rec.jump = nil
      return
     end
    end
   end
  end
- if j.traveled >= j.distance then
+ if hitObstacle or j.traveled >= j.distance then
   rec.state = "free"
   rec.jump = nil
   rec.nextJumpAt = now + Evac.state.ai.cfg.jumpCooldown
@@ -297,10 +391,22 @@ end
 -- Main Evacuation tick. Returns allSafe (bool), safeCount, aliveCount.
 function Evac.tick(team, runState, runModule, now)
  if not Evac.state.active then return false, 0, 0 end
+ if team ~= nil then Evac.state.team = team end
+ if runState ~= nil then Evac.state.runState = runState end
+ if runModule ~= nil then Evac.state.runModule = runModule end
  now = now or (GameRules and GameRules:GetGameTime() or 0)
  local room = Evac.state.safeRoom
  local oyPos = Evac.state.oldYear and not Evac.state.oldYear:IsNull() and Evac.state.oldYear:GetAbsOrigin()
   or Vector(Evac.CFG.oldYearPos.x, Evac.CFG.oldYearPos.y, Evac.CFG.oldYearPos.z)
+
+ -- Detach any Greevils still latched to heroes who died outside Old Year (or became null/removed)
+ for _, rec in ipairs(Evac.state.greevils) do
+  if rec.state == "latched" and not isAlive(rec.latchedHero) then
+   local deadHk = rec.latchedHeroKey
+   Evac.detachGreevil(rec, false, now)
+   Trace.log("greevil", 2, "DETACH_HERO_DEAD", "hero=" .. tostring(deadHk))
+  end
+ end
 
  local aliveCount, safeCount = 0, 0
  local heroInfos = {}
@@ -313,9 +419,14 @@ function Evac.tick(team, runState, runModule, now)
    local carrying = Evac.state.ai:getLatchedCount(hk) > 0
    local inSafe = inside and not carrying
    if inside and carrying then
+    local c = Evac.state.center
+    local centerVec = Vector(c and c.x or 0, c and c.y or 0, 0)
     local exit = Vector(room.pos.x, room.pos.y, 0)
-    local inward = (-exit):Normalized()
-    local edge = exit + inward * (room.radius + h:GetHullRadius() + 8)
+    local diff = centerVec - exit
+    diff.z = 0
+    local inward = diff:Length2D() > 0.001 and diff:Normalized() or Vector(0, 1, 0)
+    local hull = (h.GetHullRadius and h:GetHullRadius()) or 24
+    local edge = exit + inward * (room.radius + hull + 8)
     FindClearSpaceForUnit(h, GetGroundPosition(edge, h), true)
     hp = h:GetAbsOrigin()
    elseif inSafe then
@@ -323,7 +434,7 @@ function Evac.tick(team, runState, runModule, now)
     h:AddNewModifier(h, nil, "modifier_invulnerable", { duration = 0.35 })
    end
    heroInfos[#heroInfos + 1] = {
-    key = heroKey(h),
+    key = hk,
     entity = h,
     pos = { x = hp.x, y = hp.y, z = hp.z },
     alive = true,
@@ -333,9 +444,11 @@ function Evac.tick(team, runState, runModule, now)
   end
  end
 
- -- 1. Drag & latch position update (preserves Greevils & hit counts during ally Pudge Hook!)
- local dragDt = math.max(0.02, math.min(0.25, now - Evac.state.lastDragTick))
- if dragDt >= Evac.CFG.dragTickInterval then
+ -- 1. Drag & latch position update (idempotent via lastTickAt so 20 Hz thinker & 5 Hz loop never double-step)
+ local rawDt = now - (Evac.state.lastTickAt or now)
+ if rawDt >= (Evac.CFG.dragTickInterval - TICK_EPS) then
+  local dragDt = math.min(0.25, rawDt)
+  Evac.state.lastTickAt = now
   Evac.state.lastDragTick = now
   for _, hInfo in ipairs(heroInfos) do
    if not hInfo.inSafeRoom then
@@ -392,7 +505,7 @@ function Evac.tick(team, runState, runModule, now)
  end
 
  -- 2. Pack Coordinator AI tick
- if now - Evac.state.lastAiTick >= Evac.CFG.aiTickInterval then
+ if (now - (Evac.state.lastAiTick or now)) >= (Evac.CFG.aiTickInterval - TICK_EPS) then
   Evac.state.lastAiTick = now
   for _, rec in ipairs(Evac.state.greevils) do
    if rec.unit and not rec.unit:IsNull() then
@@ -429,10 +542,25 @@ end
 
 function Evac.cleanup(reason)
  Evac.state.active = false
+ Evac.state.gen = (Evac.state.gen or 0) + 1
+ local mode = getModeEntity()
+ if mode then
+  pcall(mode.SetContextThink, mode, EVAC_THINK_KEY, nil, 0)
+ end
+ Evac.state.center = nil
+ Evac.state.team = nil
+ Evac.state.runState = nil
+ Evac.state.runModule = nil
+ Evac.state.safeRoomId = nil
+ Evac.state.safeRoom = nil
+ Evac.state.lastAiTick = 0
+ Evac.state.lastDragTick = 0
+ Evac.state.lastTickAt = 0
  if Evac.state.beaconFx and ParticleManager then
-  ParticleManager:DestroyParticle(Evac.state.beaconFx, false)
-  ParticleManager:ReleaseParticleIndex(Evac.state.beaconFx)
+  local fx = Evac.state.beaconFx
   Evac.state.beaconFx = nil
+  ParticleManager:DestroyParticle(fx, false)
+  ParticleManager:ReleaseParticleIndex(fx)
  end
  if Evac.state.oldYear and not Evac.state.oldYear:IsNull() and UTIL_Remove then
   pcall(UTIL_Remove, Evac.state.oldYear)
@@ -442,8 +570,13 @@ function Evac.cleanup(reason)
   if rec.latchedHero and not rec.latchedHero:IsNull() then
    rec.latchedHero:RemoveModifierByName("modifier_wc_greevil_drag")
   end
-  if rec.unit and not rec.unit:IsNull() and UTIL_Remove then
-   pcall(UTIL_Remove, rec.unit)
+  if rec.unit and not rec.unit:IsNull() then
+   if rec.unit.RemoveModifierByName then
+    rec.unit:RemoveModifierByName("modifier_wc_greevil_latched")
+   end
+   if UTIL_Remove then
+    pcall(UTIL_Remove, rec.unit)
+   end
   end
  end
  Evac.state.greevils = {}
