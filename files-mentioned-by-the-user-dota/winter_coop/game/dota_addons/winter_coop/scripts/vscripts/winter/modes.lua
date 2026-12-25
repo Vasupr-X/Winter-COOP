@@ -146,21 +146,32 @@ local function clearBombs(list)
   b.cancelled=true
   X.cut(b.marker) X.cut(b.ring) X.cut(b.proj) X.cut(b.trail) X.cut(b.glow)
   X.remove(b.model)
+  b.marker=nil b.ring=nil b.proj=nil b.trail=nil b.glow=nil b.model=nil
   table.remove(list,i)
  end
 end
 local function land(m,reason)
- local h=m.h local s=m.air
- if not s or not X.valid(h) then return end
+ local s=m and m.air
+ if not s then return end
  m.air=nil
- if reason=="cleanup" or h.wcGone then clearBombs(s.bombs) end
+ local h=m.h
+ if reason=="cleanup" or (X.valid(h) and h.wcGone) then clearBombs(s.bombs) end
+ if not X.valid(h) then return end
  h:RemoveModifierByName("modifier_wc_air")
- h:SwapAbilities(s.slot,"wc_salvo",true,false)
- s.e:SetHidden(false) s.a:SetHidden(true)
+ if X.valid(s.e) and X.valid(s.a) then
+  h:SwapAbilities(s.slot,"wc_salvo",true,false)
+ end
+ if X.valid(s.e) then s.e:SetHidden(false) s.e:SetActivated(true) end
+ if X.valid(s.a) then s.a:SetHidden(true) end
  for a in pairs(s.saved) do if X.valid(a) then a:SetActivated(true) a:SetHidden(false) end end
  if X.live(h) then FindClearSpaceForUnit(h,s.p,true) X.pop("blastBat",h:GetAbsOrigin(),220) end
+ if reason~="cleanup" and F.sync and m.on then F.sync(m,nil,h,m.on) end
 end
-F.cleanup=function(m) land(m,"cleanup") end
+local prevCleanup=F.cleanup
+F.cleanup=function(m)
+ land(m,"cleanup")
+ if prevCleanup then prevCleanup(m) end
+end
 R.skill("airraid","batrider_flamebreak",function(m,a,o,h)
  if m.air then return end
  local e=h:GetAbilityByIndex(2)
