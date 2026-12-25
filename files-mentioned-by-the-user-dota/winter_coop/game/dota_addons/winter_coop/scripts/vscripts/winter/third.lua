@@ -40,6 +40,12 @@ function Z.init(mode,s,mods)
   return true
  end,Z)
 end
+local function copyCooldown(prev,curr)
+ if not prev or not curr or not prev.GetCooldownTimeRemaining then return end
+ local cd=prev:GetCooldownTimeRemaining() or 0
+ if curr.EndCooldown then curr:EndCooldown() end
+ if cd>0 and curr.StartCooldown then curr:StartCooldown(cd) end
+end
 function Z.swap(h,base,key,on)
  local o=h:FindAbilityByName(base)
  if not o then return end
@@ -48,9 +54,11 @@ function Z.swap(h,base,key,on)
  if not a then return end
  if on and not o:IsHidden() then
   a:SetLevel(math.max(1,o:GetLevel()))
+  copyCooldown(o,a)
   h:SwapAbilities(base,key,false,true)
   o:SetHidden(true) a:SetHidden(false)
  elseif not on and o:IsHidden() then
+  copyCooldown(a,o)
   h:SwapAbilities(base,key,true,false)
   o:SetHidden(false) a:SetHidden(true)
  end
@@ -63,5 +71,8 @@ end
 function Z.status(m)
  if m.kind=="bounty_hunter" then return B.status(m) end
  if m.kind=="juggernaut" then return J.status(m) end
+end
+function Z.cleanup(m)
+ if m and m.kind=="juggernaut" then J.cleanup(m) end
 end
 return Z
