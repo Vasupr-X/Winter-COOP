@@ -17,8 +17,22 @@ function S:GetModifierEvasion_Constant()
  if self:GetStackCount()==2 and not self:GetParent():PassivesDisabled() then return C.evasion end
 end
 function S:OnDestroy() if IsServer() then X.cut(self.wind) end end
-function modifier_wc_series:GetTexture() return "juggernaut_blade_dance" end
+function modifier_wc_series:IsHidden() return false end
+function modifier_wc_series:GetTexture() return "juggernaut_duelist" end
 function modifier_wc_series:IsPurgable() return false end
+function modifier_wc_series:IsDebuff() return (self.dull or 0)==1 end
+function modifier_wc_series:OnCreated(kv)
+ if IsServer() then
+  self.dull=(kv and tonumber(kv.dull)==1) and 1 or 0
+  if self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
+ end
+end
+function modifier_wc_series:AddCustomTransmitterData()
+ return {dull=self.dull or 0}
+end
+function modifier_wc_series:HandleCustomTransmitterData(d)
+ self.dull=(d and d.dull==1) and 1 or 0
+end
 function modifier_wc_dash:IsPurgable() return false end
 function modifier_wc_dash:GetTexture() return "juggernaut_blade_fury" end
 function modifier_wc_dash:DeclareFunctions() return {MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE} end
@@ -26,7 +40,9 @@ function modifier_wc_dash:GetModifierTotalDamageOutgoing_Percentage(e)
  if self.auto and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then return self.auto-100 end
 end
 function modifier_wc_dash:CheckState()
- return {[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY]=true,[MODIFIER_STATE_COMMAND_RESTRICTED]=true}
+ local st={[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY]=true,[MODIFIER_STATE_COMMAND_RESTRICTED]=true}
+ if C.omniInvuln then st[MODIFIER_STATE_INVULNERABLE]=true end
+ return st
 end
 function wc_dance:GetAbilityTextureName()
  local m=self:GetCaster():FindModifierByName("modifier_wc_stance")
@@ -65,17 +81,69 @@ function wc_dance:OnSpellStart()
  m:record(2)
  X.log("STANCE",h,nil,m.stance,h:HasModifier("modifier_juggernaut_blade_dance"))
 end
+local function maxOmni() return C.maxCharges or 4 end
+local function restoreTime() return C.chargeRestoreTime or 20.0 end
+local function updateOmni(m)
+ if not m then return maxOmni(),nil end
+ local cap=maxOmni()
+ local step=restoreTime()
+ if m.omniCharges==nil then m.omniCharges=cap m.omniNextRestoreAt=nil end
+ local now=X.now()
+ while m.omniCharges<cap and m.omniNextRestoreAt and now>=m.omniNextRestoreAt do
+  m.omniCharges=m.omniCharges+1
+  if m.omniCharges<cap then
+   m.omniNextRestoreAt=m.omniNextRestoreAt+step
+  else
+   m.omniNextRestoreAt=nil
+  end
+ end
+ if m.omniCharges<cap and not m.omniNextRestoreAt then
+  m.omniNextRestoreAt=now+step
+ end
+ if m.omniCharges>=cap then
+  m.omniCharges=cap
+  m.omniNextRestoreAt=nil
+ end
+ return m.omniCharges,m.omniNextRestoreAt
+end
+local function syncSeries(m)
+ local h=m.h
+ if not X.valid(h) then return end
+ local n=m.chain or 0
+ local mod=h:FindModifierByName("modifier_wc_series")
+ if n==0 or not h:IsAlive() then
+  if mod then h:RemoveModifierByName("modifier_wc_series") end
+  return
+ end
+ local wantDull=n<0 and 1 or 0
+ local stacks=math.abs(n)
+ local changed=false
+ if mod and (mod.dull or 0)~=wantDull then
+  h:RemoveModifierByName("modifier_wc_series")
+  mod=nil
+ end
+ if not mod then
+  mod=h:AddNewModifier(h,nil,"modifier_wc_series",{dull=wantDull})
+  changed=true
+ end
+ if mod then
+  if (mod.dull or 0)~=wantDull then mod.dull=wantDull changed=true end
+  if mod:GetStackCount()~=stacks then mod:SetStackCount(stacks) changed=true end
+  if changed and mod.SendBuffRefreshToClients then mod:SendBuffRefreshToClients() end
+ end
+end
 function J.reset(m)
  m.focus=nil m.chain=0
- m.h:RemoveModifierByName("modifier_wc_series")
+ if X.valid(m.h) then m.h:RemoveModifierByName("modifier_wc_series") end
 end
 function J.bonus(m,u)
- if not m.h:PassivesDisabled() then return C.stackDamage*m.chain end
+ if not m.h:PassivesDisabled() then return C.stackDamage*(m.chain or 0) end
 end
 local function series(m,u)
- if m.reply or m.sword or m.h:PassivesDisabled() then return end
+ if m.reply or m.h:PassivesDisabled() then return end
  if m.focus then m.chain=math.max(-C.maxStacks,math.min(C.maxStacks,m.chain+(m.focus==u and -1 or 1))) end
  m.focus=u
+ syncSeries(m)
 end
 local function ward(m,e)
  local h,user=m.h,e.attacker
@@ -93,7 +161,10 @@ local function ward(m,e)
    w.wcAllyRecs[user]=e.record
    w.wcAllyHits[user]=(w.wcAllyHits[user] or 0)+1
    if (w.wcAllyHits[user]%3)~=0 then return end
-   local baseHealPct=math.max(2,a:GetSpecialValueFor("heal_per_sec") or 3)
+   local healPct=a:GetSpecialValueFor("healing_ward_heal_amount") or 0
+   if healPct<=0 then healPct=a:GetSpecialValueFor("heal_per_sec") or 0 end
+   if healPct<=0 then healPct=2 end
+   local baseHealPct=math.max(2,healPct)
    m:record(3,user)
    w:EmitSound("Hero_Necrolyte.DeathPulse")
    local p=w:GetAbsOrigin()+Vector(0,0,65)
@@ -121,7 +192,7 @@ end
 function J.landed(m,e)
  local h,u=m.h,e.attacker
  if u==h and e.target and e.target.winterFoe then series(m,e.target) end
- if not m.sword and h:GetAttackTarget()==u and e.target==h and m.on[2]==1 and m.stance==1 and h:HasModifier("modifier_wc_stance") and X.live(u) and u.winterFoe and X.live(h)
+ if h:GetAttackTarget()==u and e.target==h and m.on[2]==1 and m.stance==1 and h:HasModifier("modifier_wc_stance") and X.live(u) and u.winterFoe and X.live(h)
   and not h:IsStunned() and not h:IsDisarmed() and not h:PassivesDisabled() and not m.reply and not u.wcReply
   and (u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()<=C.counterRange and X.now()>=(m.counter or -1) and RollPercentage(C.counterChance) then
   m.counter=X.now()+C.counterCD
@@ -137,8 +208,45 @@ function J.landed(m,e)
  end
  ward(m,e)
 end
+local function stopFury(m,entry,token)
+ if not entry or entry.stopped then return end
+ entry.stopped=true
+ if m and m.furies then m.furies[token]=nil end
+ X.cut(entry.fx)
+ if not m or not m.furies or not next(m.furies) then
+  if m then m.furies=nil m.sword=nil end
+  local h=entry.hero or (m and m.h)
+  if X.valid(h) then
+   h:StopSound("Hero_Juggernaut.BladeFuryStart")
+   h:EmitSound("Hero_Juggernaut.BladeFuryStop")
+  end
+ end
+end
+local function stopOmniDash(m,entry,token)
+ if not entry or entry.stopped then return end
+ entry.stopped=true
+ if m and m.omniDashes then m.omniDashes[token]=nil end
+ X.cut(entry.fx)
+ if X.valid(entry.mod) then entry.mod:Destroy() end
+ if m and m.omniDashes and not next(m.omniDashes) then m.omniDashes=nil end
+end
+function wc_dash:GetManaCost(i)
+ local c=self:GetCaster()
+ local o=c and c:FindAbilityByName("juggernaut_blade_fury")
+ if o and o.GetManaCost then return o:GetManaCost(i) end
+ if self.BaseClass and self.BaseClass.GetManaCost then return self.BaseClass.GetManaCost(self,i) end
+ return 0
+end
+function wc_dash:GetCooldown(i)
+ local c=self:GetCaster()
+ local o=c and c:FindAbilityByName("juggernaut_blade_fury")
+ if o and o.GetCooldown then return o:GetCooldown(i) end
+ if self.BaseClass and self.BaseClass.GetCooldown then return self.BaseClass.GetCooldown(self,i) end
+ return 0
+end
 -- R7 §17.3.7: Detached native Blade Fury spinning ring (NO extra sword/hero model!)
 -- Moves along an outgoing cubic Bezier arc and smoothly returns to Juggernaut over full Blade Fury duration.
+-- [В] Native vector targeting control for arc direction remains pending owner ruling; alternateCurve [П] used meanwhile.
 function wc_dash:OnSpellStart()
  local h=self:GetCaster() local startP=h:GetAbsOrigin() local m=h:FindModifierByName("modifier_winter_gifts")
  local o=h:FindAbilityByName("juggernaut_blade_fury")
@@ -148,35 +256,55 @@ function wc_dash:OnSpellStart()
  local dir=(self:GetCursorPosition()-startP) dir.z=0
  dir=dir:Length2D()>1 and dir:Normalized() or h:GetForwardVector()
  local side=Vector(-dir.y,dir.x,0)
- local apex=startP+dir*(C.reach or 750)
- local ctrl1=startP+dir*((C.reach or 750)*0.38)+side*260
- local ctrl2=startP+dir*((C.reach or 750)*0.82)+side*220
- local p=startP
- local fx=ParticleManager:CreateParticle("particles/units/heroes/hero_juggernaut/juggernaut_blade_fury.vpcf",PATTACH_WORLDORIGIN,nil)
+ local startGround=GetGroundPosition(startP,h)
+ local reach=C.reach or 900
+ local curveSign=(C.dashCurveSign or 1)>=0 and 1 or -1
+ if C.alternateCurve and m then
+  m.dashCastCount=(m.dashCastCount or 0)+1
+  if (m.dashCastCount%2)==0 then curveSign=-curveSign end
+ end
+ local apex=GetGroundPosition(startGround+dir*reach,h)
+ local ctrl1=startGround+dir*(reach*0.38)+side*((C.dashCurveOffset1 or 260)*curveSign)
+ local ctrl2=startGround+dir*(reach*0.82)+side*((C.dashCurveOffset2 or 220)*curveSign)
+ local p=startGround
+ local fxPath=X.fx.spinJ or "particles/units/heroes/hero_juggernaut/juggernaut_blade_fury.vpcf"
+ local fx=ParticleManager:CreateParticle(fxPath,PATTACH_WORLDORIGIN,nil)
  ParticleManager:SetParticleControl(fx,0,p+Vector(0,0,70))
  ParticleManager:SetParticleControl(fx,5,Vector(radius,0,0))
- local t0=X.now() local nextDmg=t0 local last=t0 m.sword=true
+ local t0=X.now() local nextDmg=t0 local last=t0
+ local token=DoUniqueString("wc_fury")
+ local entry={fx=fx,hero=h,stopped=false}
+ if m then
+  m.furies=m.furies or {}
+  m.furies[token]=entry
+  m.sword=true
+ end
  h:EmitSound("Hero_Juggernaut.BladeFuryStart")
  X.timer(h,0,function()
+  if entry.stopped then return end
   local now=X.now() local elapsed=now-t0
   if not X.live(h) or elapsed>=totalDur then return end
-  local dt=now-last last=now
+  local dt=math.max(0,now-last) last=now
   local half=totalDur*0.52
   if elapsed<=half then
    local frac=elapsed/half
-   local b=Spatial.cubicBezier(startP,ctrl1,ctrl2,apex,frac)
-   p=Vector(b.x,b.y,startP.z)
+   local b=Spatial.cubicBezier(startGround,ctrl1,ctrl2,apex,frac)
+   p=GetGroundPosition(Vector(b.x,b.y,startGround.z),h)
   else
-   -- Smooth continuous return toward Juggernaut's current moving position
+   -- Smooth continuous return toward Juggernaut's current moving position with clamped velocity
    local retFrac=(elapsed-half)/(totalDur-half)
-   local target=h:GetAbsOrigin()
+   local target=GetGroundPosition(h:GetAbsOrigin(),h)
    local toH=target-p toH.z=0
    local dist=toH:Length2D()
-   local retSpeed=math.max(520,dist/math.max(0.08,totalDur-elapsed))
-   if dist>20 then p=p+toH:Normalized()*math.min(dist,retSpeed*dt) end
+   local minRet=C.minReturnSpeed or 520
+   local maxRet=C.maxReturnSpeed or 1200
+   local retSpeed=math.max(minRet,math.min(maxRet,dist/math.max(0.08,totalDur-elapsed)))
+   if dt>0 and dist>20 then
+    p=GetGroundPosition(p+toH:Normalized()*math.min(dist,retSpeed*dt),h)
+   end
    if retFrac>0.96 and dist<=45 then return end
   end
-  local pos=GetGroundPosition(p,h)+Vector(0,0,70)
+  local pos=p+Vector(0,0,70)
   ParticleManager:SetParticleControl(fx,0,pos)
   if now>=nextDmg then
    nextDmg=now+0.25
@@ -188,46 +316,106 @@ function wc_dash:OnSpellStart()
   end
   return .03
  end,function()
-  X.cut(fx)
-  m.sword=nil
-  if X.valid(h) then
-   h:StopSound("Hero_Juggernaut.BladeFuryStart")
-   h:EmitSound("Hero_Juggernaut.BladeFuryStop")
-  end
+  stopFury(m,entry,token)
  end)
 end
 wc_steps=class({})
 function wc_steps:GetManaCost(i)
- if self.untilTime and X.now()<self.untilTime and self.remaining>0 then return 0 end
- local o=self:GetCaster():FindAbilityByName("juggernaut_omni_slash")
- return o and o:GetManaCost(i) or 0
+ local c=self:GetCaster()
+ local o=c and c:FindAbilityByName("juggernaut_omni_slash")
+ local baseMana=o and o.GetManaCost and o:GetManaCost(i) or 0
+ if baseMana>0 then return math.floor(baseMana/maxOmni()) end
+ return 0
+end
+function wc_steps:GetCooldown(i)
+ return restoreTime()
+end
+function wc_steps:CastFilterResultLocation(loc)
+ if IsServer() then
+  local h=self:GetCaster()
+  local m=h and h:FindModifierByName("modifier_winter_gifts")
+  local charges=updateOmni(m)
+  if charges<=0 then return UF_FAIL_CUSTOM end
+ end
+ return UF_SUCCESS
+end
+function wc_steps:GetCustomCastErrorLocation(loc)
+ return "Нет зарядов Omnislash"
 end
 function wc_steps:OnSpellStart()
- local h=self:GetCaster() local o=h:FindAbilityByName("juggernaut_omni_slash")
- -- R7 §17.3.7: 4 point-target charges with reduced 20s per-charge recovery [П]
- local chargeCd=20.0
- if not self.untilTime or X.now()>=self.untilTime or self.remaining<=0 then
-  self.remaining=C.dashes self.untilTime=X.now()+C.window
-  self.cd=X.now()+chargeCd*(C.dashes or 4)*0.5
-  local stamp=self.untilTime
-  X.timer(h,C.window,function() if X.valid(self) and self.untilTime==stamp and self.remaining>0 then self.remaining=0 self:StartCooldown(math.max(0,self.cd-X.now())) end end)
+ local h=self:GetCaster()
+ local m=h:FindModifierByName("modifier_winter_gifts")
+ if not m then return end
+ -- R7 §17.3.7: Genuine 4 independent point-target charges, 20s per-charge recovery [П] (no fake 7s window)
+ local charges,nextAt=updateOmni(m)
+ if charges<=0 then
+  if nextAt then self:EndCooldown() self:StartCooldown(math.max(0,nextAt-X.now())) end
+  return
  end
- self.remaining=self.remaining-1
- local p=h:GetAbsOrigin() local q=X.safe(h,p,p+(self:GetCursorPosition()-p):Normalized()*C.reach)
- self:EndCooldown() self:StartCooldown(self.remaining>0 and C.dashGap or math.max(0,self.cd-X.now()))
- local t=X.now() local seen={} local fx=X.particle("lunge",p)
+ m.omniCharges=charges-1
+ if not m.omniNextRestoreAt then
+  m.omniNextRestoreAt=X.now()+restoreTime()
+ end
+ self:EndCooldown()
+ self:StartCooldown(m.omniCharges>0 and (C.dashGap or .35) or math.max(0,m.omniNextRestoreAt-X.now()))
+ local p=GetGroundPosition(h:GetAbsOrigin(),h)
+ local delta=self:GetCursorPosition()-p delta.z=0
+ local dir=delta:Length2D()>1 and delta:Normalized() or h:GetForwardVector()
+ local q=X.safe(h,p,p+dir*(C.reach or 900))
+ local dashDur=C.omniDashDur or .23
+ local hitRadius=C.omniHitRadius or 185
+ local mod=h:AddNewModifier(h,self,"modifier_wc_dash",{duration=dashDur+0.05})
+ if h.StartGesture then h:StartGesture(ACT_DOTA_ATTACK) end
+ h:EmitSound("Hero_Juggernaut.OmniSlash")
+ local t=X.now() local seen={} local hitSfx=false local fx=X.particle("lunge",p)
+ local token=DoUniqueString("wc_omni")
+ local entry={fx=fx,mod=mod,stopped=false}
+ m.omniDashes=m.omniDashes or {}
+ m.omniDashes[token]=entry
  X.timer(h,0,function()
-  if not X.live(h) then return end
-  local f=math.min(1,(X.now()-t)/.23)
-  local pos=p+(q-p)*f h:SetAbsOrigin(pos) ParticleManager:SetParticleControl(fx,0,pos)
-  for _,u in ipairs(X.all(h,pos,185)) do if u.winterFoe and not seen[u] then
-   seen[u]=true X.pop("flashJ",nil,nil,u) X.hurt(h,self,u,h:GetAverageTrueAttackDamage(u),true)
-  end end
+  if entry.stopped or not X.live(h) then return end
+  local f=math.min(1,(X.now()-t)/dashDur)
+  local pos=GetGroundPosition(p+(q-p)*f,h)
+  h:SetAbsOrigin(pos) ParticleManager:SetParticleControl(fx,0,pos)
+  for _,u in ipairs(X.all(h,pos,hitRadius)) do
+   if u.winterFoe and not seen[u] then
+    seen[u]=true X.pop("flashJ",nil,nil,u)
+    if not hitSfx then hitSfx=true h:EmitSound("Hero_Juggernaut.Attack") end
+    X.hurt(h,self,u,h:GetAverageTrueAttackDamage(u),true)
+   end
+  end
   if f<1 then return .015 end
- end,function() X.cut(fx) if X.live(h) then FindClearSpaceForUnit(h,h:GetAbsOrigin(),true) end end)
+ end,function()
+  local wasStopped=entry.stopped
+  stopOmniDash(m,entry,token)
+  if not wasStopped and X.live(h) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
+ end)
+end
+function J.cleanup(m)
+ if not m then return end
+ if m.furies then
+  local tokens={}
+  for token in pairs(m.furies) do tokens[#tokens+1]=token end
+  for _,token in ipairs(tokens) do stopFury(m,m.furies[token],token) end
+ end
+ m.sword=nil
+ if m.omniDashes then
+  local tokens={}
+  for token in pairs(m.omniDashes) do tokens[#tokens+1]=token end
+  for _,token in ipairs(tokens) do stopOmniDash(m,m.omniDashes[token],token) end
+ end
+ if X.valid(m.h) then
+  m.h:RemoveModifierByName("modifier_wc_dash")
+  m.h:StopSound("Hero_Juggernaut.BladeFuryStart")
+ end
+ m.omniCharges=nil
+ m.omniNextRestoreAt=nil
+ J.reset(m)
 end
 function J.tick(m,swap)
- if not m.h:IsAlive() then J.reset(m) end
+ if not X.valid(m.h) then return end
+ if not m.h:IsAlive() then J.reset(m) else syncSeries(m) end
+ if m.on and m.on[4]==1 then updateOmni(m) end
 end
 function J.sync(m,swap)
  local h=m.h
@@ -235,7 +423,13 @@ function J.sync(m,swap)
  local old=h:FindAbilityByName("juggernaut_bladeform")
  if old then old:SetActivated(false) h:RemoveModifierByName("modifier_juggernaut_bladeform") end
  swap(h,"juggernaut_blade_fury","wc_dash",m.on[1]==1)
- swap(h,"juggernaut_omni_slash","wc_steps",m.on[4]==1)
+ local steps=swap(h,"juggernaut_omni_slash","wc_steps",m.on[4]==1)
+ if m.on[4]==1 then
+  local charges,nextAt=updateOmni(m)
+  if steps and charges==0 and nextAt and steps.GetCooldownTimeRemaining and steps:GetCooldownTimeRemaining()<=0 then
+   steps:StartCooldown(math.max(0,nextAt-X.now()))
+  end
+ end
  local o=h:FindAbilityByName("juggernaut_blade_dance")
  local a=swap(h,"juggernaut_blade_dance","wc_dance",m.on[2]==1)
  if a and o and m.on[2]==1 and o:GetLevel()~=a:GetLevel() then o:SetLevel(a:GetLevel()) end
@@ -244,6 +438,19 @@ function J.sync(m,swap)
 end
 function J.status(m)
  local names={"Контратака","Защита","Критические удары"}
- return (m.on[2]==1 and names[m.stance] or "")..("  •  Острота "..m.chain)
+ local parts={}
+ if m.on and m.on[2]==1 then parts[#parts+1]=names[m.stance] or names[1] end
+ parts[#parts+1]="Острота "..(m.chain or 0)
+ if m.on and m.on[4]==1 then
+  local charges,nextAt=updateOmni(m)
+  local cap=maxOmni()
+  if charges<cap and nextAt then
+   local rem=math.max(0,math.ceil(nextAt-X.now()))
+   parts[#parts+1]=string.format("Omnislash %d/%d (%dс)",charges,cap,rem)
+  else
+   parts[#parts+1]=string.format("Omnislash %d/%d",charges,cap)
+  end
+ end
+ return table.concat(parts,"  •  ")
 end
 return J
