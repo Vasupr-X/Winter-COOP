@@ -103,8 +103,9 @@ function A.land(m,e,h,on)
  local amount=(e.damage or 0)*a:GetSpecialValueFor("attack_spill_pct")/100
  if range<=0 or amount<=0 then return end
  local p=v:GetAbsOrigin()
- local dir=p-u:GetAbsOrigin() dir.z=0 dir=dir:Normalized()
- local remaining,hit={},{[v]=true}
+ local rawDir=p-u:GetAbsOrigin() rawDir.z=0
+ local dir=rawDir:Length2D()>0.001 and rawDir:Normalized() or Vector(1,0,0)
+ local remaining,hit,visited={},{[v]=true},{}
  for t in pairs(R.traps) do
   if not X.live(t) then R.traps[t]=nil
   elseif t:GetOwnerEntity()==h or t:GetPlayerOwnerID()==h:GetPlayerOwnerID() then remaining[t]=true end
@@ -112,36 +113,46 @@ function A.land(m,e,h,on)
  local function nearest(first)
   local best,dist=nil,range+.001
   for t in pairs(remaining) do
-   local d=t:GetAbsOrigin()-p d.z=0
-   local n=d:Length2D()
-   local along=d:Dot(dir)
-   local nearestPoint=math.max(0,math.min(range,along))
-   if first then
-    local offset=(d-dir*nearestPoint):Length2D()
-    if offset<=2*width and nearestPoint<dist then best=t dist=nearestPoint end
-   elseif n<dist then best=t dist=n end
+   if not X.live(t) then
+    remaining[t]=nil
+   else
+    local d=t:GetAbsOrigin()-p d.z=0
+    local n=d:Length2D()
+    if first then
+     local along=d:Dot(dir)
+     if along>=0 and along<=range then
+      local offset=(d-dir*along):Length2D()
+      if offset<=2*width and along<dist then best=t dist=along end
+     end
+    elseif n<dist then
+     best=t dist=n
+    end
+   end
   end
   return best
  end
- local function segment(native)
-  local q=p+dir*range
+ local function segment(native,segLen)
+  local len=(segLen and segLen>0) and segLen or range
+  local q=p+dir*len
   local lineHits=FindUnitsInLine(h:GetTeamNumber(),p,q,nil,width,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES)
   local spillTriggered=false
   for _,enemy in ipairs(lineHits) do
    if enemy.winterFoe and enemy~=v then spillTriggered=true break end
   end
   -- R7 §17.3.8: Materialized Psi Blades wall ONLY spawns when Psi Blades spill actually hits another target, with 4s internal CD [П]!
-  if on[4]==1 and spillTriggered and X.now()>=(m.nextPsiWallAt or 0) then
+  if on[4]==1 and spillTriggered and len>=24 and X.now()>=(m.nextPsiWallAt or 0) then
    m.nextPsiWallAt=X.now()+4.0
    rays.add(m,a,p,q,e.damage or 0)
   end
-  if not native and on[4]~=1 then
+  if not native then
    local start,finish=p+Vector(0,0,85),q+Vector(0,0,85)
-   for i=0,3 do
-    X.timer(h,i*.23,function()
-     local beam=R.line("psi",start,finish)
-     X.timer(h,.31,function() end,function() X.cut(beam) end)
-    end)
+   local function spawnPulse()
+    local beam=R.line("psi",start,finish)
+    X.timer(h,.31,function() end,function() X.cut(beam) end)
+   end
+   spawnPulse()
+   for i=1,3 do
+    X.timer(h,i*.23,spawnPulse)
    end
    X.log("PRISM",u,nil,p,q,width,amount)
   end
@@ -153,12 +164,30 @@ function A.land(m,e,h,on)
   end
  end
  local t=on[3]==1 and nearest(true)
- segment(true)
- while t do
-  remaining[t]=nil p=t:GetAbsOrigin()
-  t=nearest(false)
-  if t then local d=t:GetAbsOrigin()-p d.z=0 if d:Length2D()>0 then dir=d:Normalized() end end
-  segment(false)
+ segment(true,range)
+ local bounces,maxBounces=0,32
+ while t and bounces<maxBounces and not visited[t] do
+  bounces=bounces+1
+  visited[t]=true
+  remaining[t]=nil
+  local prevP=p
+  p=t:GetAbsOrigin()
+  local nextT=nearest(false)
+  local segLen=range
+  if nextT then
+   local d=nextT:GetAbsOrigin()-p d.z=0
+   local len=d:Length2D()
+   if len>0.001 then
+    dir=d/len
+    segLen=len
+   end
+  else
+   local d=p-prevP d.z=0
+   local len=d:Length2D()
+   if len>0.001 then dir=d/len end
+  end
+  segment(false,segLen)
+  t=nextT
  end
 end
 local pack=R.mod("packwolf",{MODIFIER_PROPERTY_HEALTH_BONUS,MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE})
