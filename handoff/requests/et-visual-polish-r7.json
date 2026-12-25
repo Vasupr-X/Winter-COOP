@@ -1,0 +1,19 @@
+{
+    "schema_version":  1,
+    "req_id":  "et-visual-polish-r7",
+    "branch":  "dev/r7-trunk",
+    "slice":  "Elder Titan Visual Polish (Part A Lua/VFX/SFX + Part B build.cjs deep abyss shaft)",
+    "include_content":  false,
+    "vmap_changed":  true,
+    "expected_vpk_sha256":  "D023A99998F94B031C4D8C5556422505781D63008F158DE05F71775492F42E10",
+    "playtest_card":  "",
+    "l3_tasks":  [
+                     "Run node files-mentioned-by-the-user-dota/winter_coop/map-generator/build.cjs and compile winter_coliseum.vmap -\u003e winter_coliseum.vpk via resourcecompiler -f -noassetbuild",
+                     "Verify byte-identical GNV/VHCG/TRM vs previous VPK (if mod_dire_rockwall_000 alters outer-ring gridnav, keep support backing as snow while keeping visible rim mod_dire_rockwall_000)",
+                     "Verify materials/models/solids/black.vmat compiles cleanly on world CMapMesh without warnings/gloss (fallback: WC_ABYSS_MAT=materials/wc_frost/abyss.vmat with unlit.vfx)",
+                     "Run ResourceInfo on compiled winter_coliseum.vpk confirming 25 et_tile_* func_brush intact, no -832 floor slab, shaft depth \u003e= 1900u, and world_bounds safe at z=-2048",
+                     "Re-run tools/export_dota2_catalog.ps1 -ResumeMissingOnly to confirm non-looping \u0026 CP semantics of dust_impact.vpcf, dust_impact_large.vpcf, winter_effects_snow_kickup.vpcf, and aghanim_self_frost_mist.vpcf",
+                     "Install updated addon + compiled VPK via tools/process_handoff.ps1 (or install_local.ps1 after committing compiled VMAP/VPK) for owner L4 playtest"
+                 ],
+    "created_utc":  "2026-12-25T21:21:17.0403166Z"
+}

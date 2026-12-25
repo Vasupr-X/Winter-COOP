@@ -1,0 +1,14 @@
+{
+    "schema_version":  1,
+    "req_id":  "et-visual-polish-r7",
+    "base_ref":  "0086646",
+    "reviewed_commit_sha":  "5c2649f7c3fe651c6592e70261cfe49544fc0b12",
+    "reviewed_tree_sha":  "5c08e7d9800fea8820ddd9067c703d8f842b1b72",
+    "verdict":  "APPROVE_FOR_PLAYTEST",
+    "reviewer_model":  "claude-opus-5-5-high",
+    "review_family":  "CROSS_FAMILY_CLAUDE",
+    "attempts":  2,
+    "validators_exit":  0,
+    "timestamp_utc":  "2026-12-25T21:20:33.8702052Z",
+    "summary_path":  "handoff/reviews/et-visual-polish-r7.md"
+}
