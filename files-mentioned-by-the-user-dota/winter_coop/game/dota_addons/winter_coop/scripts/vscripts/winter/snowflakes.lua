@@ -35,6 +35,9 @@ Snowflakes.R7_EXCLUDED = {
  sf_faceless_void_5=true, sf_faceless_void_7=true,
  sf_faceless_void_14=true, sf_faceless_void_15=true,
  sf_wisp_10=true, sf_pudge_17=true,
+ -- Brewmaster R7 §17.3.16 / §17.6: cancelled leap Q, legacy R Primal Split, and E drunk-attack rebind pending
+ sf_brewmaster_4=true, sf_brewmaster_11=true,
+ sf_brewmaster_12=true, sf_brewmaster_13=true, sf_brewmaster_14=true, sf_brewmaster_15=true,
 
  sf_faceless_void_dilation_slow = true,
  sf_faceless_void_g2_dilation_debt_amp = true,
