@@ -386,9 +386,9 @@ if (-not $curBranchRes.ok -or $curBranchRes.output -eq "HEAD" -or $curBranchRes.
     exit 1
 }
 
-$statusRes = Invoke-GitCapture $resolvedRepoRoot @("status", "--porcelain")
+$statusRes = Invoke-GitCapture $resolvedRepoRoot @("status", "--porcelain", "--", ".", ":!handoff/results/")
 if (-not $statusRes.ok -or -not [string]::IsNullOrWhiteSpace($statusRes.output)) {
-    Write-Output "[FAIL] Guard 1 FAILED: Working tree is dirty. Commit or clean before processing handoff."
+    Write-Output "[FAIL] Guard 1 FAILED: Working tree is dirty (excluding handoff/results/). Commit or clean before processing handoff."
     exit 1
 }
 

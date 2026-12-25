@@ -816,7 +816,28 @@ function Recover-UnfinishedTransaction([string]$ResolvedBackupDir, [string]$Reso
     }
 
     $state = if (Test-HasProperty $tx "state") { [string]$tx.state } else { "" }
-    if ($state -eq "COMMITTED" -or $state -eq "ROLLED_BACK") {
+    if ($state -eq "ROLLED_BACK") {
+        return
+    }
+    if ($state -eq "COMMITTED") {
+        # Best-effort cleanup of leftover post-commit __prev_ / __staging_ folders only; never touch live targetDir.
+        $cTxId = if (Test-HasProperty $tx "tx_id") { [string]$tx.tx_id } else { "" }
+        if ((Test-ValidTxId $cTxId) -and (Test-HasProperty $tx "targets")) {
+            foreach ($ct in @($tx.targets)) {
+                $cRel = [string]$ct.target_rel_path
+                if ($AllowedTargetRelPaths -notcontains $cRel) { continue }
+                $cTarget = Normalize-FullPath (Join-Path $ResolvedDotaRoot $cRel)
+                $cParent = Split-Path -Path $cTarget -Parent
+                $cPrev = Normalize-FullPath (Join-Path $cParent ("winter_coop.__prev_" + $cTxId))
+                $cStaging = Normalize-FullPath (Join-Path $cParent ("winter_coop.__staging_" + $cTxId))
+                if (Safe-TestPath $cPrev) {
+                    try { Remove-DirectoryStrictlyInside $cPrev $cParent "winter_coop.__prev_" } catch {}
+                }
+                if (Safe-TestPath $cStaging) {
+                    try { Remove-DirectoryStrictlyInside $cStaging $cParent "winter_coop.__staging_" } catch {}
+                }
+            }
+        }
         return
     }
 
@@ -877,6 +898,9 @@ function Recover-UnfinishedTransaction([string]$ResolvedBackupDir, [string]$Reso
                 }
                 [System.IO.Directory]::Move($prevDir, $targetDir)
                 Write-Warn "Recovered target [$relPath]: restored previous directory."
+            } elseif ($state -eq "SWAPPED" -and [bool]$t.existed_before) {
+                $bkInfo = if (Test-HasProperty $tx "backup_dir") { [string]$tx.backup_dir } else { "<unknown>" }
+                throw "Unrecoverable SWAPPED transaction for [$relPath]: existed_before=true but '$prevDir' is missing. Refuse to claim ROLLED_BACK; inspect live addon or restore manually from backup '$bkInfo'."
             } elseif ($state -eq "SWAPPED" -and -not [bool]$t.existed_before -and (Safe-TestPath $targetDir)) {
                 Assert-NoReparsePoint $targetDir
                 if (Safe-TestPath $failedDir) {
@@ -1634,17 +1658,6 @@ try {
             }
         }
 
-        # Guard 3 Step F: Remove __prev_<txId> (backup stays safely in backupFolder!)
-        foreach ($te in $txTargets) {
-            if (Safe-TestPath $te.prev_dir) {
-                try {
-                    Remove-DirectoryStrictlyInside $te.prev_dir $te.parent_dir "winter_coop.__prev_"
-                } catch {
-                    Write-Warn "Could not remove old swapped folder '$($te.prev_dir)': $($_.Exception.Message)"
-                }
-            }
-        }
-
         $gameFp = ($txTargets | Where-Object { $_.name -eq "game" } | Select-Object -First 1).source_fingerprint
         $contentTe = $txTargets | Where-Object { $_.name -eq "content" } | Select-Object -First 1
         $contentFp = if ($null -ne $contentTe) { [string]$contentTe.source_fingerprint } else { "" }
@@ -1671,7 +1684,7 @@ try {
         $installManifestPath = Join-Path $backupFolder "install_manifest.json"
         Write-Utf8NoBom $installManifestPath ($installManifestObj | ConvertTo-Json -Depth 10)
 
-        # Guard 4: Record COMMITTED entry in external applied_ledger.json
+        # Guard 4: Record COMMITTED entry in external applied_ledger.json BEFORE removing __prev_<txId>
         $ledgerObj = Load-AppliedLedger $ledgerPath
         $ledgerObj.entries[$ledgerKey] = [ordered]@{
             req_id = $effectiveReqId
@@ -1686,7 +1699,19 @@ try {
         }
         Save-AppliedLedger $ledgerPath $ledgerObj
 
+        # Persist COMMITTED journal BEFORE deleting __prev_<txId> so rollback never loses the previous install
         & $writeTx "COMMITTED" ""
+
+        # Guard 3 Step F (strictly post-COMMITTED best-effort cleanup): Remove __prev_<txId>
+        foreach ($te in $txTargets) {
+            if (Safe-TestPath $te.prev_dir) {
+                try {
+                    Remove-DirectoryStrictlyInside $te.prev_dir $te.parent_dir "winter_coop.__prev_"
+                } catch {
+                    Write-Warn "Post-commit cleanup warning: could not remove old swapped folder '$($te.prev_dir)': $($_.Exception.Message)"
+                }
+            }
+        }
 
         Write-Output "[PASS] Install committed atomically. Verified $totalVerifiedFiles file(s) with SHA-256 parity."
         Write-Output "[STATUS] COMMITTED"
@@ -1706,14 +1731,17 @@ try {
         foreach ($te in $revTargets) {
             try {
                 if ([bool]$te.swapped_new) {
-                    if (Safe-TestPath $te.target_dir) {
-                        Assert-NoReparsePoint $te.target_dir
-                        if (Safe-TestPath $te.failed_dir) {
-                            Remove-DirectoryStrictlyInside $te.failed_dir $te.parent_dir "winter_coop.__failed_"
+                    if ([bool]$te.existed_before) {
+                        if (-not ([bool]$te.swapped_prev -and (Safe-TestPath $te.prev_dir))) {
+                            throw "Cannot safely roll back [$($te.name)]: existed_before=true but prev_dir '$($te.prev_dir)' is missing. Preserving live directory; inspect backup '$backupFolder'."
                         }
-                        [System.IO.Directory]::Move($te.target_dir, $te.failed_dir)
-                    }
-                    if ([bool]$te.existed_before -and [bool]$te.swapped_prev -and (Safe-TestPath $te.prev_dir)) {
+                        if (Safe-TestPath $te.target_dir) {
+                            Assert-NoReparsePoint $te.target_dir
+                            if (Safe-TestPath $te.failed_dir) {
+                                Remove-DirectoryStrictlyInside $te.failed_dir $te.parent_dir "winter_coop.__failed_"
+                            }
+                            [System.IO.Directory]::Move($te.target_dir, $te.failed_dir)
+                        }
                         [System.IO.Directory]::Move($te.prev_dir, $te.target_dir)
                         $restoreCheck = Verify-DirectoryAgainstExpected $te.target_dir $te.existing_entries
                         if (-not $restoreCheck.passed) {
@@ -1721,6 +1749,13 @@ try {
                         }
                         Write-Warn "Auto-rolled back [$($te.name)] -> original files verified byte-for-byte ($($restoreCheck.verified_count) file(s))."
                     } else {
+                        if (Safe-TestPath $te.target_dir) {
+                            Assert-NoReparsePoint $te.target_dir
+                            if (Safe-TestPath $te.failed_dir) {
+                                Remove-DirectoryStrictlyInside $te.failed_dir $te.parent_dir "winter_coop.__failed_"
+                            }
+                            [System.IO.Directory]::Move($te.target_dir, $te.failed_dir)
+                        }
                         Write-Warn "Auto-rolled back [$($te.name)] -> removed newly created folder."
                     }
                 } elseif ([bool]$te.swapped_prev) {

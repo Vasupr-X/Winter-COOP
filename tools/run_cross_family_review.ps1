@@ -208,12 +208,12 @@ if ($headRes.exit_code -ne 0 -or $treeRes.exit_code -ne 0) {
 $reviewedCommitSha = $headRes.stdout.Trim().ToLowerInvariant()
 $reviewedTreeSha = $treeRes.stdout.Trim().ToLowerInvariant()
 
-$dirtyGameRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "status", "--porcelain", "--", $GameScopePath) $resolvedRepoRoot 30
+$dirtyGameRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "status", "--porcelain", "--", $GameScopePath, "tools/") $resolvedRepoRoot 30
 if (-not [string]::IsNullOrWhiteSpace($dirtyGameRes.stdout)) {
     if ($DryRun) {
-        Write-Output "[WARN] Uncommitted changes exist under '$GameScopePath' (allowed in -DryRun only; real review will refuse)."
+        Write-Output "[WARN] Uncommitted changes exist under '$GameScopePath' or 'tools/' (allowed in -DryRun only; real review will refuse)."
     } else {
-        Write-Output "[FAIL] Refusing to produce immutable review JSON while '$GameScopePath' has uncommitted changes:"
+        Write-Output "[FAIL] Refusing to produce immutable review JSON while '$GameScopePath' or 'tools/' has uncommitted changes:"
         Write-Output $dirtyGameRes.stdout.Trim()
         exit 1
     }
@@ -247,6 +247,10 @@ $logPath = Join-Path $evidenceDir "git_log.txt"
 $statusPath = Join-Path $evidenceDir "git_status.txt"
 $valPath = Join-Path $evidenceDir "validators_stdout.txt"
 $valExitPath = Join-Path $evidenceDir "validators_exit.txt"
+$mutPath = Join-Path $evidenceDir "mutation_tests_stdout.txt"
+$mutExitPath = Join-Path $evidenceDir "mutation_tests_exit.txt"
+$instTestPath = Join-Path $evidenceDir "installer_tests_stdout.txt"
+$instTestExitPath = Join-Path $evidenceDir "installer_tests_exit.txt"
 $promptPath = Join-Path $evidenceDir "review_prompt.txt"
 $summaryPath = Join-Path $evidenceDir "review_summary.md"
 
@@ -276,6 +280,40 @@ if (Test-Path -LiteralPath $validatorsScript) {
 Write-Utf8NoBom $valPath $valCombined
 Write-Utf8NoBom $valExitPath ([string]$valExit)
 
+# Run raw tools/test_validators.ps1 (mutation self-test harness) if present
+$mutScript = Join-Path $PSScriptRoot "test_validators.ps1"
+$mutExit = 0
+$mutCombined = "[SKIP] tools/test_validators.ps1 not present"
+if (Test-Path -LiteralPath $mutScript) {
+    $psExe = (Get-Command "powershell.exe" -ErrorAction SilentlyContinue)
+    $psPath = if ($psExe) { $psExe.Source } else { "powershell.exe" }
+    $mutRes = Invoke-ProcessCaptured $psPath @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $mutScript) $resolvedRepoRoot 120
+    $mutExit = $mutRes.exit_code
+    $mutCombined = $mutRes.stdout
+    if (-not [string]::IsNullOrWhiteSpace($mutRes.stderr)) {
+        $mutCombined += "`n--- STDERR ---`n" + $mutRes.stderr
+    }
+}
+Write-Utf8NoBom $mutPath $mutCombined
+Write-Utf8NoBom $mutExitPath ([string]$mutExit)
+
+# Run raw tools/test_installer.ps1 (installer rollback/recovery/guard harness) if present
+$instTestScript = Join-Path $PSScriptRoot "test_installer.ps1"
+$instTestExit = 0
+$instTestCombined = "[SKIP] tools/test_installer.ps1 not present"
+if (Test-Path -LiteralPath $instTestScript) {
+    $psExe = (Get-Command "powershell.exe" -ErrorAction SilentlyContinue)
+    $psPath = if ($psExe) { $psExe.Source } else { "powershell.exe" }
+    $instRes = Invoke-ProcessCaptured $psPath @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $instTestScript) $resolvedRepoRoot 120
+    $instTestExit = $instRes.exit_code
+    $instTestCombined = $instRes.stdout
+    if (-not [string]::IsNullOrWhiteSpace($instRes.stderr)) {
+        $instTestCombined += "`n--- STDERR ---`n" + $instRes.stderr
+    }
+}
+Write-Utf8NoBom $instTestPath $instTestCombined
+Write-Utf8NoBom $instTestExitPath ([string]$instTestExit)
+
 $fullDiffBytes = [System.Text.Encoding]::UTF8.GetByteCount($diffRes.stdout)
 $codeDiffBytes = [System.Text.Encoding]::UTF8.GetByteCount($diffCodeRes.stdout)
 $diffGuidance = if ($fullDiffBytes -gt 120000) {
@@ -297,6 +335,8 @@ Read the RAW unparaphrased evidence files directly:
 - Commit log: $logPath
 - Git status: $statusPath
 - Validators stdout (exit=$valExit): $valPath
+- Mutation self-test harness stdout (exit=$mutExit): $mutPath
+- Installer rollback/recovery test stdout (exit=$instTestExit): $instTestPath
 $diffGuidance
 
 Audit STRICTLY against:
@@ -342,9 +382,9 @@ if ($DryRun) {
     exit 0
 }
 
-if ($valExit -ne 0) {
-    Write-Output "[FAIL] tools/run_validators.ps1 failed (exit=$valExit). Refusing to run approval review or write review JSON."
-    Write-Output "[INFO] Inspect raw validator output in: $valPath"
+if ($valExit -ne 0 -or $mutExit -ne 0 -or $instTestExit -ne 0) {
+    Write-Output "[FAIL] Pre-review verification failed (validators_exit=$valExit, mutation_exit=$mutExit, installer_test_exit=$instTestExit). Refusing to run approval review or write review JSON."
+    Write-Output "[INFO] Inspect raw outputs in: $evidenceDir"
     exit 1
 }
 
