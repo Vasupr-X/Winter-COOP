@@ -655,6 +655,14 @@ local function testTemplarAssassin(env)
     env.clearLogs()
     taMod.land(m, { attacker = ta, target = v0, damage = 200 }, ta, m.on)
     assert(m.rays == nil, "G4 must NOT spawn materialized wall without a secondary spill hit")
+
+    -- (c1b) Only a trap behind the primary target (along < 0) must NOT trigger any prism bounce
+    R.traps = {}
+    local onlyBehind = makeTrap(-100, 0)
+    env.clearLogs()
+    taMod.land(m, { attacker = ta, target = v0, damage = 200 }, ta, m.on)
+    assert(#psiBeams() == 0, "Backward-only trap (along < 0) must NOT trigger prism bounce")
+    onlyBehind:RemoveSelf()
     v0:RemoveSelf()
 
     -- (c2) Core fix: G3+G4 BOTH active along Z-shaped 3-prism chain (t1 -> t2 -> t3 -> exit)

@@ -271,6 +271,7 @@ local function installMockDota()
     local customEventListeners = {}
     local linkedModifiers = {}
     local unitList = {}
+    local spawnedProps = {}
 
     -- Globals & Constants
     class = function(base) return base or {} end
@@ -671,6 +672,15 @@ local function installMockDota()
         local e = makeUnit(cls, kv and kv.origin or Vector(0,0,128), DOTA_TEAM_NEUTRALS, false, -1)
         function e:SetEnabled() end
         function e:FireOutput() end
+        if cls == "prop_dynamic" then
+            e._model = kv and kv.model or nil
+            spawnedProps[#spawnedProps + 1] = {
+                ent = e,
+                cls = cls,
+                model = kv and kv.model or nil,
+                targetname = kv and kv.targetname or nil,
+            }
+        end
         return e
     end
     EntIndexToHScript = function(idx) return entitiesByIdx[idx] end
@@ -980,6 +990,7 @@ local function installMockDota()
         end,
         damageEvents = damageEvents,
         linkedModifiers = linkedModifiers,
+        spawnedProps = spawnedProps,
     }
     return env
 end
@@ -2711,6 +2722,10 @@ local suites = {
     { mod = "winter.check_ai_systems" },
     { mod = "winter.check_r6_systems" },
     { mod = "winter.check_r7_reworks" },
+    { mod = "winter.check_techies_pinball" },
+    { mod = "winter.check_earth_spirit_r7" },
+    { mod = "winter.check_drow_r7" },
+    { mod = "winter.check_chen_ta_r7" },
     { mod = "winter.check_test_tools" },
     { mod = "winter.check_gifts", pre = function() require("winter.gifts") end },
     { mod = "winter.check_pack" },
@@ -2721,7 +2736,13 @@ for _, s in ipairs(suites) do
     local ok, err = pcall(function()
         if s.pre then s.pre() end
         local fn = require(modName)
-        if type(fn) == "function" then fn() end
+        if type(fn) == "function" then
+            fn()
+        elseif type(fn) == "table" and type(fn.run) == "function" then
+            fn.run()
+        else
+            error("self-test module exported neither function nor .run(): " .. tostring(modName))
+        end
     end)
     if not ok then
         record("FAIL", "L2_SUITE_" .. modName:gsub("%.", "_"):upper(), tostring(err))
@@ -2965,6 +2986,583 @@ do
         assert(env.countLiveParticles() == 0, "Leaked Razor particles after abort: " .. env.countLiveParticles())
     end)
     record(ok and "PASS" or "FAIL", "L2_BOSS_PKG1_RAZOR_NETWORK", ok and "Razor zone-gated Static Link, D/N overlap chain, and full sound/particle/modifier cleanup passed" or tostring(err))
+end
+
+-- ============================================================================
+-- SMOKE 9: Playtest Package 2 Independent QA (ET Cosmetics Pilot & Cross-Hero Black-Box)
+-- ============================================================================
+do
+    -- 9A: L2_PKG2_ET_COSMETICS_PILOT
+    local env = installMockDota()
+    local ok, err = pcall(function()
+        local npcUnitsPath = addonRoot .. "/scripts/npc/npc_units_custom.txt"
+        local fh = assert(io.open(npcUnitsPath, "rb"), "Missing npc_units_custom.txt at " .. npcUnitsPath)
+        local rawUnits = fh:read("*a")
+        fh:close()
+
+        -- Helper: extract raw brace-balanced KV block for a unit name (ignores // line comments)
+        local function extractRawBlock(text, blockKey)
+            local needle = '"' .. blockKey .. '"'
+            local searchFrom = 1
+            while true do
+                local s, e = text:find(needle, searchFrom, true)
+                if not s then return nil end
+                local lineStart = text:sub(1, s):match(".*\n()") or 1
+                local prefix = text:sub(lineStart, s - 1)
+                if not prefix:find("//", 1, true) then
+                    local openBrace = text:find("{", e + 1, true)
+                    if openBrace then
+                        local between = text:sub(e + 1, openBrace - 1)
+                        if between:match("^[%s]*$") then
+                            local depth = 0
+                            local i, n = openBrace, #text
+                            while i <= n do
+                                local ch = text:sub(i, i)
+                                if ch == "/" and text:sub(i + 1, i + 1) == "/" then
+                                    local nl = text:find("\n", i, true)
+                                    i = nl and (nl + 1) or (n + 1)
+                                elseif ch == '"' then
+                                    i = i + 1
+                                    while i <= n do
+                                        local c = text:sub(i, i)
+                                        if c == "\\" then i = i + 2
+                                        elseif c == '"' then i = i + 1; break
+                                        else i = i + 1 end
+                                    end
+                                elseif ch == "{" then
+                                    depth = depth + 1
+                                    i = i + 1
+                                elseif ch == "}" then
+                                    depth = depth - 1
+                                    if depth == 0 then
+                                        return text:sub(openBrace, i), text:find(needle, i + 1, true) ~= nil
+                                    end
+                                    i = i + 1
+                                else
+                                    i = i + 1
+                                end
+                            end
+                        end
+                    end
+                end
+                searchFrom = e + 1
+            end
+        end
+
+        local expectedItemDefs = { 26892, 26893, 26894, 26896, 26897 }
+        local expectedIdSet = {}
+        for _, id in ipairs(expectedItemDefs) do expectedIdSet[id] = true end
+        local excludedIdSet = { [26895] = true, [26924] = true }
+
+        -- Verify parsed KV structure
+        local units = parseKVFile(npcUnitsPath)
+        local et = assert(type(units.npc_winter_elder_titan_boss) == "table" and units.npc_winter_elder_titan_boss,
+            "npc_winter_elder_titan_boss missing in npc_units_custom.txt")
+        assert(et.DisableWearables == nil,
+            "npc_winter_elder_titan_boss must NOT set DisableWearables (found " .. tostring(et.DisableWearables) .. ")")
+        assert(type(et.Creature) == "table" and type(et.Creature.AttachWearables) == "table",
+            "npc_winter_elder_titan_boss missing Creature.AttachWearables block")
+
+        local foundIds = {}
+        for k, entry in pairs(et.Creature.AttachWearables) do
+            assert(type(entry) == "table", "AttachWearables entry '" .. tostring(k) .. "' must be a table")
+            local idNum = tonumber(entry.ItemDef)
+            assert(idNum ~= nil, "AttachWearables entry '" .. tostring(k) .. "' missing numeric ItemDef")
+            assert(not excludedIdSet[idNum], "Excluded ItemDef present in ET AttachWearables: " .. tostring(idNum))
+            foundIds[#foundIds + 1] = idNum
+        end
+        table.sort(foundIds)
+        assert(#foundIds == #expectedItemDefs,
+            string.format("Expected exact %d ItemDefs in ET AttachWearables, got %d", #expectedItemDefs, #foundIds))
+        for i, id in ipairs(expectedItemDefs) do
+            assert(foundIds[i] == id,
+                string.format("ET AttachWearables ItemDef mismatch at index %d: expected %d, got %d", i, id, foundIds[i]))
+        end
+
+        -- Verify raw KV block has no duplicate Wearable keys, no DisableWearables, and no excluded IDs
+        local etRaw, etDup = extractRawBlock(rawUnits, "npc_winter_elder_titan_boss")
+        assert(etRaw ~= nil, "Failed to extract raw KV block for npc_winter_elder_titan_boss")
+        assert(not etDup, "Duplicate npc_winter_elder_titan_boss key detected in raw KV")
+        assert(not etRaw:find('"DisableWearables"', 1, true), "Raw ET block must not contain DisableWearables")
+        for exId in pairs(excludedIdSet) do
+            assert(not etRaw:find(tostring(exId), 1, true), "Excluded ID " .. tostring(exId) .. " found in raw ET block")
+        end
+
+        -- Pilot scope guard: NO other unit in npc_units_custom.txt has AttachWearables or ET wearable/excluded IDs
+        local sawSpirit = false
+        for unitName, def in pairs(units) do
+            if type(def) == "table" and unitName ~= "npc_winter_elder_titan_boss" then
+                if unitName == "npc_winter_et_spirit" then sawSpirit = true end
+                local hasAttach = (def.AttachWearables ~= nil)
+                    or (type(def.Creature) == "table" and def.Creature.AttachWearables ~= nil)
+                assert(not hasAttach, "Pilot scope violated: '" .. tostring(unitName) .. "' has AttachWearables")
+                local unitRaw = extractRawBlock(rawUnits, unitName)
+                if unitRaw then
+                    assert(not unitRaw:find('"AttachWearables"', 1, true),
+                        "Pilot scope violated in raw KV: '" .. tostring(unitName) .. "' contains AttachWearables")
+                    for id in pairs(expectedIdSet) do
+                        assert(not unitRaw:find('"' .. tostring(id) .. '"', 1, true),
+                            "Pilot scope violated: '" .. tostring(unitName) .. "' references ET ItemDef " .. tostring(id))
+                    end
+                    for exId in pairs(excludedIdSet) do
+                        assert(not unitRaw:find('"' .. tostring(exId) .. '"', 1, true),
+                            "Pilot scope violated: '" .. tostring(unitName) .. "' references excluded ID " .. tostring(exId))
+                    end
+                end
+            end
+        end
+        assert(sawSpirit, "npc_winter_et_spirit missing from npc_units_custom.txt")
+        assert(units.npc_winter_et_spirit.Creature == nil, "npc_winter_et_spirit must not have Creature block")
+
+        -- Iteration-1 portrait guard: scripts/npc/portraits.txt must NOT exist yet
+        local portraitsPath = addonRoot .. "/scripts/npc/portraits.txt"
+        local pfh = io.open(portraitsPath, "rb")
+        if pfh then
+            pfh:close()
+            error("Iteration-1 portrait guard violated: portraits.txt must not exist yet at " .. portraitsPath)
+        end
+
+        -- Expected 5 Frostivus 2018 Forgemaster .vmdl paths
+        local expectedGearModels = {}
+        local expectedGearSet = {}
+        for _, slot in ipairs({ "weapon", "back", "arm", "head", "shoulder" }) do
+            local item = "frostivus_2018forgemaster_" .. slot
+            local path = "models/items/elder_titan/" .. item .. "/" .. item .. ".vmdl"
+            expectedGearModels[#expectedGearModels + 1] = path
+            expectedGearSet[path] = true
+        end
+
+        -- Behavioral runtime check
+        local ET = require("winter.bosses.elder_titan")
+        local Manager = require("winter.encounters.manager")
+        local Run = require("winter.run")
+        local center = Vector(0, 0, -128)
+        local function makeEtMgr()
+            local mgr = Manager.new()
+            local hero = env.makeUnit("npc_dota_hero_sven", Vector(-960, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
+            mgr:bind({ arena = { center = center, foes = {}, pending = {}, clear = function() end }, team = { [0] = hero }, run = Run, runState = Run.new() })
+            return mgr
+        end
+        local function countTempTag(mgr, tag)
+            local c = 0
+            for _, rec in ipairs(mgr.tempEntities or {}) do
+                if rec.tag == tag then c = c + 1 end
+            end
+            return c
+        end
+
+        -- Default mode: useNativeWearables == true -> 0 prop_dynamic et_equipment spawned
+        assert(ET.CFG.useNativeWearables == true,
+            "Expected default ET.CFG.useNativeWearables == true, got " .. tostring(ET.CFG.useNativeWearables))
+        ET.init()
+        local mgr1 = makeEtMgr()
+        mgr1:start("boss_elder_titan", 1, env.getTime())
+        assert(#env.spawnedProps == 0,
+            "Expected 0 prop_dynamic spawned with useNativeWearables=true, got " .. tostring(#env.spawnedProps))
+        assert(countTempTag(mgr1, "et_equipment") == 0,
+            "Expected 0 tempEntities tagged 'et_equipment' with useNativeWearables=true")
+        mgr1:abort("et_cosmetics_native_test")
+        env.assertTitanCleanup()
+        assert(env.countLiveParticles() == 0, "Leaked particles after native-wearables ET abort")
+
+        -- Rollback mode: temporarily set ET.CFG.useNativeWearables = false (always restored!)
+        local origUseNative = ET.CFG.useNativeWearables
+        local rbOk, rbErr = pcall(function()
+            ET.CFG.useNativeWearables = false
+            local mgr2 = makeEtMgr()
+            mgr2:start("boss_elder_titan", 1, env.getTime())
+            assert(#env.spawnedProps == 5,
+                "Expected 5 prop_dynamic spawned with useNativeWearables=false, got " .. tostring(#env.spawnedProps))
+            assert(countTempTag(mgr2, "et_equipment") == 5,
+                "Expected 5 tempEntities tagged 'et_equipment' with useNativeWearables=false")
+            local seenModels = {}
+            for _, rec in ipairs(env.spawnedProps) do
+                assert(expectedGearSet[rec.model], "Unexpected ET prop_dynamic model: " .. tostring(rec.model))
+                assert(not seenModels[rec.model], "Duplicate ET prop_dynamic model: " .. tostring(rec.model))
+                seenModels[rec.model] = true
+                assert(not rec.ent:IsNull(), "ET equipment prop_dynamic unexpectedly null before abort")
+            end
+            mgr2:abort("et_cosmetics_rollback_test")
+            assert(#mgr2.tempEntities == 0, "tempEntities not cleared after ET rollback abort")
+            for _, rec in ipairs(env.spawnedProps) do
+                assert(rec.ent:IsNull(), "ET equipment prop_dynamic leaked after abort: " .. tostring(rec.model))
+            end
+            env.assertTitanCleanup()
+            assert(env.countLiveParticles() == 0, "Leaked particles after rollback ET abort")
+        end)
+        ET.CFG.useNativeWearables = origUseNative
+        if not rbOk then error("Rollback test failed: " .. tostring(rbErr), 0) end
+        assert(ET.CFG.useNativeWearables == true, "ET.CFG.useNativeWearables was not restored to true")
+
+        -- Verify ET.precache(ctx) precaches all 5 Forgemaster .vmdl model paths
+        local origPrecache = PrecacheResource
+        local precachedModels = {}
+        local pcOk, pcErr = pcall(function()
+            PrecacheResource = function(resType, path, _)
+                if resType == "model" then precachedModels[path] = true end
+            end
+            ET.precache({})
+        end)
+        PrecacheResource = origPrecache
+        if not pcOk then error("ET.precache failed: " .. tostring(pcErr), 0) end
+        for _, path in ipairs(expectedGearModels) do
+            assert(precachedModels[path], "ET.precache did not precache gear model: " .. path)
+        end
+    end)
+    record(ok and "PASS" or "FAIL", "L2_PKG2_ET_COSMETICS_PILOT",
+        ok and "ET KV exact 5 ItemDefs, pilot scope guard, no portraits.txt, native(0 props)/rollback(5 props + abort cleanup), and 5 precached gear .vmdls passed" or tostring(err))
+end
+
+do
+    -- 9B: L2_PKG2_HERO_BLACKBOX_QA (independent black-box checks across Drow, Chen, ES, Techies, TA)
+    local failures = {}
+    local function subcheck(name, fn)
+        local ok, err = pcall(fn)
+        if not ok then
+            failures[#failures + 1] = "[" .. name .. "] " .. tostring(err)
+        end
+    end
+
+    local function captureNpcSpawned(fn)
+        local listeners = {}
+        local origListen = ListenToGameEvent
+        ListenToGameEvent = function(ev, cb, ctx)
+            if ev == "npc_spawned" then listeners[#listeners + 1] = cb end
+            return origListen(ev, cb, ctx)
+        end
+        local ok, err = pcall(fn)
+        ListenToGameEvent = origListen
+        if not ok then error(err, 0) end
+        return function(unit)
+            for _, cb in ipairs(listeners) do cb({ entindex = unit:entindex() }) end
+        end
+    end
+
+    -- 1. Drow status & #Gift5 cleanup in winter.js
+    subcheck("Drow", function()
+        installMockDota()
+        local Second = require("winter.second")
+        local mG3 = {
+            kind = "drow_ranger",
+            on = { 0, 0, 1, 0 },
+            has = function(self, k, i) return k == "drow_ranger" and self.on[i] == 1 end,
+        }
+        local stG3 = Second.status(mG3)
+        assert(not stG3:find("Пробивающая стрела", 1, true),
+            "Drow G3 status still contains obsolete 'Пробивающая стрела': " .. tostring(stG3))
+        assert(stG3:find("Скользящий обстрел", 1, true),
+            "Drow G3 status missing 'Скользящий обстрел': " .. tostring(stG3))
+
+        local mNone = {
+            kind = "drow_ranger",
+            on = { 0, 0, 0, 0 },
+            has = function(self, k, i) return k == "drow_ranger" and self.on[i] == 1 end,
+        }
+        local stNone = Second.status(mNone)
+        assert(not stNone:find("Пробивающая стрела", 1, true) and not stNone:find("Скользящий обстрел", 1, true),
+            "Drow status with G3 off unexpected: " .. tostring(stNone))
+
+        local mBoth = {
+            kind = "drow_ranger",
+            on = { 0, 0, 1, 1 },
+            markCount = 2,
+            has = function(self, k, i) return k == "drow_ranger" and self.on[i] == 1 end,
+        }
+        local stBoth = Second.status(mBoth)
+        assert(stBoth:find("Скользящий обстрел", 1, true) and stBoth:find("Метки 2", 1, true),
+            "Drow G3+G4 status missing expected text: " .. tostring(stBoth))
+        assert(not stBoth:find("Пробивающая стрела", 1, true),
+            "Drow G3+G4 status contains obsolete 'Пробивающая стрела': " .. tostring(stBoth))
+
+        local jsPath = repoRoot .. "/files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/panorama/scripts/custom_game/winter.js"
+        local fh = assert(io.open(jsPath, "rb"), "Missing winter.js at " .. jsPath)
+        local js = fh:read("*a")
+        fh:close()
+        local activeExpr = assert(js:match("const%s+active%s*=%s*([^;\r\n]+);"),
+            "Could not find 'const active = ...;' expression in winter.js")
+        assert(not activeExpr:find("drow_ranger", 1, true),
+            "winter.js #Gift5 active expression still references drow_ranger: " .. activeExpr)
+        assert(activeExpr:find("lycan", 1, true) and activeExpr:find("flag(1)", 1, true),
+            "winter.js #Gift5 active expression missing expected lycan&&flag(1): " .. activeExpr)
+        local desc5Line = assert(js:match('%$%("#Desc5"%)%.text%s*=%s*([^;\r\n]+);'),
+            "Could not find #Desc5 text assignment in winter.js")
+        assert(not desc5Line:find("drow_ranger", 1, true),
+            "winter.js #Desc5 still references drow_ranger: " .. desc5Line)
+    end)
+
+    -- 2. Chen Level-0 Divine Favor negative check + Level-1 positive & boundary + de-level cleanup (n=4 party)
+    subcheck("Chen", function()
+        local env = installMockDota()
+        local R = require("winter.roster")
+        local M = assert(R.modules.chen, "winter.roster missing chen module")
+        local chen = env.makeUnit("npc_dota_hero_chen", Vector(0, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+        local ally1 = env.makeUnit("npc_dota_hero_sven", Vector(300, 0, 128), DOTA_TEAM_GOODGUYS, true, 1)
+        local allyEdge = env.makeUnit("npc_dota_hero_lycan", Vector(1199, 0, 128), DOTA_TEAM_GOODGUYS, true, 2)
+        local allyFar = env.makeUnit("npc_dota_hero_drow_ranger", Vector(1250, 0, 128), DOTA_TEAM_GOODGUYS, true, 3)
+        ally1:SetHealth(1000)
+        local favor = chen:AddAbility("chen_divine_favor", { level = 0, specials = { aura_radius = 1200, armor = 3, heal_rate = 6 } })
+        local m = { h = chen, on = { 0, 0, 1, 1 } }
+
+        -- Negative: Level 0 grants 0 modifier_wc_favor and 0 heal even when G3 & G4 are enabled
+        M.tick(m, {}, chen, m.on)
+        env.advanceTime(1.1)
+        M.tick(m, {}, chen, m.on)
+        for label, u in pairs({ chen = chen, ally1 = ally1, allyEdge = allyEdge, allyFar = allyFar }) do
+            assert(not u:HasModifier("modifier_wc_favor"),
+                "Chen L0 Divine Favor leaked modifier_wc_favor onto " .. label .. " with on[3]=1,on[4]=1")
+        end
+        assert(ally1:GetHealth() == 1000, "Chen L0 Divine Favor unexpectedly healed ally1 (hp=" .. tostring(ally1:GetHealth()) .. ")")
+
+        -- Positive & radius boundary: Level 1 grants modifier_wc_favor within 1200u, NOT at 1250u
+        favor:SetLevel(1)
+        env.advanceTime(1.1)
+        M.tick(m, {}, chen, m.on)
+        assert(chen:HasModifier("modifier_wc_favor") and chen:FindModifierByName("modifier_wc_favor"):GetStackCount() == 3,
+            "Chen L1 did not grant armor=3 modifier_wc_favor to self")
+        assert(ally1:HasModifier("modifier_wc_favor") and ally1:FindModifierByName("modifier_wc_favor"):GetStackCount() == 3,
+            "Chen L1 did not grant armor=3 modifier_wc_favor to ally1 at 300u")
+        assert(allyEdge:HasModifier("modifier_wc_favor"),
+            "Chen L1 did not grant modifier_wc_favor to ally at 1199u (inside 1200u)")
+        assert(not allyFar:HasModifier("modifier_wc_favor"),
+            "Chen L1 granted modifier_wc_favor to ally at 1250u (outside 1200u)")
+        assert(ally1:GetHealth() > 1000, "Chen L1 Divine Favor pulse did not heal ally1")
+
+        -- De-level back to 0: clears modifier_wc_favor cleanly
+        favor:SetLevel(0)
+        M.tick(m, {}, chen, m.on)
+        assert(not chen:HasModifier("modifier_wc_favor") and not ally1:HasModifier("modifier_wc_favor") and not allyEdge:HasModifier("modifier_wc_favor"),
+            "Chen de-level to L0 left lingering modifier_wc_favor on allies")
+        M.cleanup(m)
+    end)
+
+    -- 3. Earth Spirit G1 vs manual Boulder Smash (behavioral damageEvents) + Voodoo Mask negative check
+    subcheck("EarthSpirit", function()
+        local env = installMockDota()
+        local R = require("winter.roster")
+        local M = assert(R.modules.earth_spirit, "winter.roster missing earth_spirit module")
+
+        -- Formula sanity & boundary
+        assert(M.computeG1StoneDamage(120, 200) > 120,
+            "Expected computeG1StoneDamage(120, 200) > 120, got " .. tostring(M.computeG1StoneDamage(120, 200)))
+        assert(M.computeG1StoneDamage(120, 0) == 120,
+            "Expected computeG1StoneDamage(120, 0) == 120, got " .. tostring(M.computeG1StoneDamage(120, 0)))
+
+        -- Lifesteal negative (item_voodoo_mask spell lifesteal must NOT count) vs positive
+        local emptyHero = env.makeUnit("npc_dota_hero_earth_spirit", Vector(0, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+        assert(M.computeLifestealPct(emptyHero) == 0, "Expected 0 lifesteal for empty hero")
+        local voodooHero = env.makeUnit("npc_dota_hero_earth_spirit", Vector(0, 0, 128), DOTA_TEAM_GOODGUYS, true, 1)
+        voodooHero._items[1] = { GetAbilityName = function() return "item_voodoo_mask" end, IsNull = function() return false end }
+        assert(M.computeLifestealPct(voodooHero) == 0,
+            "item_voodoo_mask (spell lifesteal) must return 0 in computeLifestealPct, got " .. tostring(M.computeLifestealPct(voodooHero)))
+        local morbidHero = env.makeUnit("npc_dota_hero_earth_spirit", Vector(0, 0, 128), DOTA_TEAM_GOODGUYS, true, 2)
+        morbidHero._items[1] = { GetAbilityName = function() return "item_lifesteal" end, IsNull = function() return false end }
+        local morbidPct = M.computeLifestealPct(morbidHero)
+        assert(morbidPct > 0, "Expected > 0 lifesteal for item_lifesteal")
+        morbidHero._items[2] = { GetAbilityName = function() return "item_voodoo_mask" end, IsNull = function() return false end }
+        assert(M.computeLifestealPct(morbidHero) == morbidPct,
+            "Adding item_voodoo_mask changed physical computeLifestealPct")
+
+        -- Behavioral test: G1 auto-attack stone vs manual Boulder Smash stone
+        local fireSpawn = captureNpcSpawned(function() R.init({}) end)
+        local origCreate = CreateUnitByName
+        local hero = env.makeUnit("npc_dota_hero_earth_spirit", Vector(0, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+        hero.GetAverageTrueAttackDamage = function() return 200 end
+        hero.SetAttackCapability = function() end
+        hero.SwapAbilities = function() end
+        hero.HasScepter = function() return false end
+        local smashAb = hero:AddAbility("earth_spirit_boulder_smash", {
+            level = 1,
+            specials = { rock_damage = 120, rock_distance = 2000, speed = 900, radius = 160, duration = 2 },
+        })
+        smashAb.GetCursorPosition = function() return Vector(400, 0, 128) end
+        local mod = hero:AddNewModifier(hero, nil, "modifier_winter_gifts", {})
+        mod.h = hero
+        mod.kind = "earth_spirit"
+        mod.on = { 1, 1, 0, 0 }
+        local m = mod
+
+        local createOk, createErr = pcall(function()
+            CreateUnitByName = function(name, pos, a, b, c, team)
+                local u = origCreate(name, pos, a, b, c, team)
+                if name == "npc_dota_earth_spirit_stone" then
+                    u.SetModel = function() end
+                    u.GetOwnerEntity = function() return hero end
+                    u.GetPlayerOwnerID = function() return 0 end
+                end
+                return u
+            end
+
+            local foe1 = env.makeUnit("npc_winter_wolf", Vector(300, 0, 128), DOTA_TEAM_BADGUYS, false, -1)
+            foe1.winterFoe = true
+            M.sync(m, {}, hero, { 1, 1, 0, 0 })
+            local dmgBeforeG1 = #env.damageEvents
+            M.attack(m, { target = foe1 }, hero, { 1, 0, 0, 0 })
+            for _ = 1, 15 do env.advanceTime(0.05); env.stepModeThinks() end
+            local g1Hit = env.damageEvents[dmgBeforeG1 + 1]
+            assert(g1Hit and g1Hit.victim == foe1, "G1 attack stone did not hit foe1")
+            assert(g1Hit.damage > 120,
+                "Expected G1 attack stone damage > 120 (atk=200), got " .. tostring(g1Hit.damage))
+
+            -- Manual Boulder Smash on a fresh stationary stone (same hero atk=200, rock_damage=120)
+            foe1:ForceKill(false)
+            local foe2 = env.makeUnit("npc_winter_wolf", Vector(300, 0, 128), DOTA_TEAM_BADGUYS, false, -1)
+            foe2.winterFoe = true
+            local stone = CreateUnitByName("npc_dota_earth_spirit_stone", Vector(80, 0, 128), false, hero, hero, DOTA_TEAM_GOODGUYS)
+            fireSpawn(stone)
+            local dmgBeforeManual = #env.damageEvents
+            M.cast(m, { unit = hero, ability = smashAb, target = stone }, hero, { 0, 1, 0, 0 })
+            for _ = 1, 15 do env.advanceTime(0.05); env.stepModeThinks() end
+            local manualHit = env.damageEvents[dmgBeforeManual + 1]
+            assert(manualHit and manualHit.victim == foe2, "Manual Boulder Smash stone did not hit foe2")
+            assert(manualHit.damage == 120,
+                "Manual Boulder Smash must stay at 120 (no attack damage added), got " .. tostring(manualHit.damage))
+        end)
+        CreateUnitByName = origCreate
+        M.cleanup(m)
+        m.on = nil
+        env.advanceTime(0.05); env.stepModeThinks()
+        if not createOk then error(createErr, 0) end
+        assert(#env.doubleDestroyedParticles == 0, "Double particle destroy in EarthSpirit test")
+        assert(env.countLiveParticles() == 0, "Leaked particles in EarthSpirit test")
+    end)
+
+    -- 4. Techies G4 real W.tick dead mine launch + 0 damage (on[4]==1 vs on[4]==0 + foreign mine)
+    subcheck("Techies", function()
+        local env = installMockDota()
+        local W = require("winter.waves")
+
+        local function makeMine(owner, ownerId, pos)
+            local mine = env.makeUnit("npc_dota_techies_land_mine", pos, DOTA_TEAM_GOODGUYS, false, ownerId)
+            mine.GetOwnerEntity = function() return owner end
+            return mine
+        end
+
+        local techies = env.makeUnit("npc_dota_hero_techies", Vector(250, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+        techies:AddAbility("techies_land_mines", { level = 1, specials = { radius = 500 } })
+        local other = env.makeUnit("npc_dota_hero_techies", Vector(-500, 0, 128), DOTA_TEAM_GOODGUYS, true, 1)
+        local startPos = techies:GetAbsOrigin()
+        local dmgBefore = #env.damageEvents
+
+        -- Negative: on[4] == 0 with dead owned mine launches nothing
+        local mOff = { h = techies, on = { 0, 0, 0, 0 } }
+        local deadMineOff = makeMine(techies, 0, Vector(100, 0, 128))
+        W.observe(deadMineOff)
+        deadMineOff:ForceKill(false)
+        W.tick(mOff, {}, techies, mOff.on)
+        assert(not techies:HasModifier("modifier_wc_flight"), "Techies launched with on[4]==0")
+        for _ = 1, 16 do env.advanceTime(0.05); env.stepModeThinks() end
+        assert((techies:GetAbsOrigin() - startPos):Length2D() < 1, "Techies moved with on[4]==0")
+        assert(#env.damageEvents == dmgBefore, "Unexpected damage events with on[4]==0")
+
+        -- Negative: foreign dead mine with on[4] == 1 launches nothing
+        local mOn = { h = techies, on = { 0, 0, 0, 1 } }
+        local foreignMine = makeMine(other, 1, Vector(150, 0, 128))
+        W.observe(foreignMine)
+        foreignMine:ForceKill(false)
+        W.tick(mOn, {}, techies, mOn.on)
+        assert(not techies:HasModifier("modifier_wc_flight"), "Techies launched by foreign hero's mine")
+
+        -- Positive: on[4] == 1 with dead owned mine launches Techies and deals 0 damage
+        local deadMineOn = makeMine(techies, 0, Vector(100, 0, 128))
+        W.observe(deadMineOn)
+        deadMineOn:ForceKill(false)
+        W.tick(mOn, {}, techies, mOn.on)
+        assert(techies:HasModifier("modifier_wc_flight"), "Techies did NOT launch on dead owned mine with on[4]==1")
+        for _ = 1, 20 do env.advanceTime(0.05); env.stepModeThinks() end
+        assert((techies:GetAbsOrigin() - startPos):Length2D() > 50,
+            "Techies did not travel during G4 pinball launch")
+        assert(not techies:HasModifier("modifier_wc_flight"), "Techies flight modifier leaked after landing")
+        assert(#env.damageEvents == dmgBefore,
+            "Techies G4 dead-mine launch must deal 0 damage, got " .. tostring(#env.damageEvents - dmgBefore))
+        assert(#env.doubleDestroyedParticles == 0, "Double particle destroy in Techies test")
+        assert(env.countLiveParticles() == 0, "Leaked particles in Techies test")
+    end)
+
+    -- 5. Templar Assassin G3+G4 Psi Blades trap bounce creates prism "psi" particles (not suppressed by G4)
+    subcheck("TA", function()
+        local psiPath = "particles/units/heroes/hero_templar_assassin/templar_assassin_psi_blade.vpcf"
+        local rayPath = "particles/units/heroes/hero_puck/puck_dreamcoil_tether.vpcf"
+
+        local function runTaCase(onFlags)
+            local env = installMockDota()
+            local R = require("winter.roster")
+            local A = assert(R.modules.templar_assassin, "winter.roster missing templar_assassin module")
+            local fireSpawn = captureNpcSpawned(function() R.init({}) end)
+
+            local ta = env.makeUnit("npc_dota_hero_templar_assassin", Vector(0, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+            ta.PassivesDisabled = function() return false end
+            ta:AddAbility("templar_assassin_psi_blades", {
+                level = 1,
+                specials = { attack_spill_range = 600, attack_spill_width = 100, attack_spill_pct = 100 },
+            })
+            local enemy1 = env.makeUnit("npc_winter_wolf", Vector(200, 0, 128), DOTA_TEAM_BADGUYS, false, -1)
+            enemy1.winterFoe = true
+            local enemy2 = env.makeUnit("npc_winter_wolf", Vector(450, 200, 128), DOTA_TEAM_BADGUYS, false, -1)
+            enemy2.winterFoe = true
+
+            local function makeTrap(pos, owner, ownerId)
+                local t = env.makeUnit("npc_dota_templar_assassin_psionic_trap", pos, DOTA_TEAM_GOODGUYS, false, ownerId)
+                t.GetOwnerEntity = function() return owner end
+                fireSpawn(t)
+                return t
+            end
+            local otherHero = env.makeUnit("npc_dota_hero_templar_assassin", Vector(-500, 0, 128), DOTA_TEAM_GOODGUYS, true, 2)
+            makeTrap(Vector(350, 0, 128), otherHero, 2) -- foreign trap must be ignored
+            makeTrap(Vector(450, 0, 128), ta, 0)        -- bounce 1 (perpendicular to +Y)
+            makeTrap(Vector(450, 300, 128), ta, 0)      -- bounce 2 (continues +Y)
+
+            local m = { h = ta, on = onFlags }
+            local dmgBefore = #env.damageEvents
+            A.land(m, { attacker = ta, target = enemy1, damage = 200 }, ta, onFlags)
+            local initDmg = #env.damageEvents - dmgBefore
+            local initDmgHit = env.damageEvents[dmgBefore + 1]
+
+            -- Advance 1.3s to execute all 3 delayed prism pulses (0.23, 0.46, 0.69) + fade timers (0.31s)
+            for _ = 1, 26 do env.advanceTime(0.05); env.stepModeThinks() end
+
+            local psiCount, rayCount = 0, 0
+            for _, p in pairs(env.activeParticles) do
+                if p.path == psiPath then psiCount = psiCount + 1
+                elseif p.path == rayPath then rayCount = rayCount + 1 end
+            end
+
+            A.cleanup(m)
+            for _ = 1, 10 do env.advanceTime(0.05); env.stepModeThinks() end
+            local liveAfter = env.countLiveParticles()
+            local doubleAfter = #env.doubleDestroyedParticles
+            return psiCount, rayCount, initDmg, initDmgHit, liveAfter, doubleAfter, enemy2
+        end
+
+        -- Negative: G3 OFF + G4 ON -> no trap bounce, no prism psi, no wall ray, no bounce damage
+        local psi0, ray0, dmg0, _, live0, dbl0 = runTaCase({ 0, 0, 0, 1 })
+        assert(psi0 == 0 and ray0 == 0 and dmg0 == 0,
+            string.format("G3=0,G4=1 unexpectedly bounced/spawned (psi=%d ray=%d dmg=%d)", psi0, ray0, dmg0))
+        assert(live0 == 0 and dbl0 == 0, "Leaked/double-destroyed particles in TA G3=0,G4=1 case")
+
+        -- Positive G3 only: 2 bounce segments * 4 pulses = 8 psi, 0 wall rays, enemy2 damaged
+        local psi1, ray1, dmg1, hit1, live1, dbl1, e2_1 = runTaCase({ 0, 0, 1, 0 })
+        assert(psi1 == 8 and ray1 == 0,
+            string.format("G3=1,G4=0 expected psi=8 ray=0, got psi=%d ray=%d", psi1, ray1))
+        assert(dmg1 == 1 and hit1.victim == e2_1 and hit1.damage == 200,
+            "G3=1,G4=0 did not deal expected 200 bounce spill damage to enemy2")
+        assert(live1 == 0 and dbl1 == 0, "Leaked/double-destroyed particles in TA G3=1,G4=0 case")
+
+        -- Positive G3+G4: prism psi beams NOT suppressed (8 prism + 1 wall transition = 9), wall ray spawned (2 tether beams)
+        local psi2, ray2, dmg2, hit2, live2, dbl2, e2_2 = runTaCase({ 0, 0, 1, 1 })
+        assert(psi2 == 9,
+            string.format("G3=1,G4=1 expected 9 'psi' particles (8 prism + 1 wall transition), got %d", psi2))
+        assert(ray2 == 2,
+            string.format("G3=1,G4=1 expected 2 'ray' tether particles for materialized Psi wall, got %d", ray2))
+        assert(dmg2 == 1 and hit2.victim == e2_2 and hit2.damage == 200,
+            "G3=1,G4=1 did not deal expected 200 bounce spill damage to enemy2")
+        assert(live2 == 0 and dbl2 == 0,
+            string.format("Leaked/double-destroyed particles in TA G3=1,G4=1 case (live=%d dbl=%d)", live2, dbl2))
+    end)
+
+    local ok = (#failures == 0)
+    record(ok and "PASS" or "FAIL", "L2_PKG2_HERO_BLACKBOX_QA",
+        ok and "Drow status/#Gift5, Chen L0/L1/boundary, EarthSpirit G1 vs manual + Voodoo Mask, Techies G4 0-dmg launch, and TA G3+G4 prism psi passed"
+           or table.concat(failures, " | "))
 end
 
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))

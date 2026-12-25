@@ -111,21 +111,29 @@ function A.land(m,e,h,on)
   elseif t:GetOwnerEntity()==h or t:GetPlayerOwnerID()==h:GetPlayerOwnerID() then remaining[t]=true end
  end
  local function nearest(first)
-  local best,dist=nil,range+.001
+  local best,dist,bestAlign,bestId=nil,range+.001,-math.huge,math.huge
   for t in pairs(remaining) do
    if not X.live(t) then
     remaining[t]=nil
    else
     local d=t:GetAbsOrigin()-p d.z=0
     local n=d:Length2D()
+    local metric,align=nil,d:Dot(dir)
     if first then
-     local along=d:Dot(dir)
+     local along=align
      if along>=0 and along<=range then
       local offset=(d-dir*along):Length2D()
-      if offset<=2*width and along<dist then best=t dist=along end
+      if offset<=2*width then metric=along end
      end
-    elseif n<dist then
-     best=t dist=n
+    elseif n<=range then
+     metric=n
+    end
+    if metric then
+     local id=t.entindex and t:entindex() or 0
+     if metric<dist-1e-4
+      or (math.abs(metric-dist)<=1e-4 and (align>bestAlign+1e-4 or (math.abs(align-bestAlign)<=1e-4 and id<bestId))) then
+      best,dist,bestAlign,bestId=t,metric,align,id
+     end
     end
    end
   end

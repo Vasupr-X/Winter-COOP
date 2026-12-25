@@ -149,7 +149,7 @@ function Y.status(m)
   end
   return rageTxt
  elseif m.kind=="drow_ranger" then
-  return (m:has("drow_ranger",3) and (m.power and "Пробивающая стрела" or "Multishot") or "")..(m:has("drow_ranger",4) and ("  Метки "..(m.markCount or 0)) or "")
+  return (m:has("drow_ranger",3) and "Скользящий обстрел" or "")..(m:has("drow_ranger",4) and ("  Метки "..(m.markCount or 0)) or "")
  end
  return ""
 end

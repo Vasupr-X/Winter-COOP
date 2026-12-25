@@ -301,11 +301,7 @@ end
 function M:action()
  local h=self.h
  if not live(h) or h:IsStunned() or h:IsHexed() or h:IsChanneling() then return end
- if self:has("lycan",1) then Y.lycan.activate(self,true)
- elseif self:has(D,3) then
-  local a=h:FindAbilityByName("wc_heavy")
-  if a and a:IsActivated() then a:ToggleAbility() end
- end
+ if self:has("lycan",1) then Y.lycan.activate(self,true) end
 end
 -- Test-mode-only upgrades (gold, Aghanim's Blessing, Shard). Never applied in game mode.
 local function testUpgrades(h)
