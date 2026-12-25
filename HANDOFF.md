@@ -1,6 +1,14 @@
 # Winter Coop — Актуальная точка передачи (`dev/r7-trunk`)
 
-- **Единая рабочая основа (`ACTIVE_BASE`):** `dev/r7-trunk` (`main` не изменялся).
+- **Единая рабочая основа (`ACTIVE_BASE`):** `dev/r7-trunk` (`main` не изменялся, остаётся на `f38d2b7`).
+- **Последний проверенный коммит (`reviewed_commit_sha`):** `00f2b0b68f1fd0f23e94cd4e5baa613b6c276a59` — одобрен живым кросс-семейным ревью `claude-opus-5-5-high` (`CROSS_FAMILY_CLAUDE`, `APPROVE_FOR_PLAYTEST`, попытка 1/3, см. [infra-r7-phases012.json](handoff/reviews/infra-r7-phases012.json) и [infra-r7-phases012.md](handoff/reviews/infra-r7-phases012.md)).
+- **Выполненные фазы на `dev/r7-trunk`:**
+  - **Фаза 0:** единая база `dev/r7-trunk`, починен `hookParallelOffset` (`L1_STATIC = 0 FAIL`), роли `.agents/agents/{wc-researcher,wc-implementer,wc-qa,wc-reviewer,wc-source2}.md`, зафиксирована приёмка Elder Titan `4c47c1c` (19/20).
+  - **Фаза 1:** `tools/schemas/dota_modifier_api.json` + `tools/validate_modifier_api.lua`, строгий Client-VM гейт всех 17 `LinkLuaModifier` файлов + 12 прямых `check_*.lua`, починенные fail-closed правила L1, мутационный стенд `tools/test_validators.ps1` (`13/13 PASS`), нециклический `handoff/` + 4-guard атомарный `tools/install_local.ps1` + `tools/process_handoff.ps1` + `tools/test_installer.ps1` (`14/14 PASS`), обёртка кросс-семейного ревью `tools/run_cross_family_review.ps1`.
+  - **Фаза 2 (готова к разовому запуску Codex L3):** `tools/export_dota2_catalog.ps1` + `tools/export_vmap_manifest.ps1` + `docs/reference/dota2/catalog/filter_manifest.json` + `docs/reference/dota2/catalog/annotated/*`.
+  - **Дизайн следующего игрового пакета (Source 2 Expert):** [ELDER_TITAN_VISUAL_POLISH_DESIGN.md](docs/technical-findings/ELDER_TITAN_VISUAL_POLISH_DESIGN.md) и [COSMETICS_AND_PORTRAITS_PLAN.md](docs/technical-findings/COSMETICS_AND_PORTRAITS_PLAN.md).
+- **Разовая задача Codex (`L3_ENGINE_TECH`):** выполнить `powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoot "<путь к dota 2 beta>"` и передать сводку извлечённого `auto/`-слоя (или проверить список `needsL3Verification` в `tools/schemas/dota_modifier_api.json`).
+- **Примечание для L4:** единственное изменение в игровом коде в этом пакете — client-side stub в `modifier_wc_trace.lua` (скрытый модификатор трассировки больше не тянет `winter.trace` на Client VM).
 - **Объединённые базы:** `integration/elder-titan-r7` (`4c47c1c`, включая Hammer-пол `708fa05`/`7858463` и мульти-духов `48c131b`) + `feat/pkg1-boss-quality-and-process` (`66e86a7`, включая фиксы `Ogre Duo`, `Treant`, `AA`, `Enigma`, `Razor`, `.agents/agents/*` и `tools/install_local.ps1`).
 - **Приёмка Elder Titan (`4c47c1c`, `L4_AUTHOR_PLAYTEST`):** владелец подтвердил **19 из 20 пунктов чек-листа**, все проверенные боевые механики приняты. Портрет остаётся `UNVERIFIED`. 3 визуальных замечания (предупреждение плит, видимость помещения вместо пропасти, анимация подъёма плит при восстановительном топоте) вынесены в **следующий игровой пакет визуального завершения ET** (боевую логику не перерабатывать).
 - **Очередь передачи задач и результатов (без циклических SHA-коммитов):**

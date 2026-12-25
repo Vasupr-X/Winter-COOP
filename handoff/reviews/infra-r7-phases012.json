@@ -1,0 +1,14 @@
+{
+    "schema_version":  1,
+    "req_id":  "infra-r7-phases012",
+    "base_ref":  "6c61f4f",
+    "reviewed_commit_sha":  "00f2b0b68f1fd0f23e94cd4e5baa613b6c276a59",
+    "reviewed_tree_sha":  "874d9ff9099251c5dbdee3c56f9c7ad6cfcaa3c1",
+    "verdict":  "APPROVE_FOR_PLAYTEST",
+    "reviewer_model":  "claude-opus-5-5-high",
+    "review_family":  "CROSS_FAMILY_CLAUDE",
+    "attempts":  1,
+    "validators_exit":  0,
+    "timestamp_utc":  "2026-12-25T20:14:18.5486820Z",
+    "summary_path":  "handoff/reviews/infra-r7-phases012.md"
+}
