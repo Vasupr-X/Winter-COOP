@@ -22,8 +22,11 @@ AA.CFG = {
  vortexLinger = 2.0, -- R6 §2.4.4: Ice Vortex remains 2s after Snowman dies
  vortexSlowDamage = 65, -- [П]
  miniBlastWindup = 1.45, -- [П]
+ miniBlastStagger = 0.45, -- sequential stagger between 1..5 blasts [П]
  miniBlastRadius = 260, -- [П]
+ miniBlastRadiusStep = 35, -- escalating radius per shot in series [П]
  miniBlastDamage = 240, -- [П]
+ miniBlastDmgStep = 40, -- escalating damage per shot in series [П]
  noHealDuration = 6.0, -- [П] (strictly NO shatter kill!)
  boneChillStacksPerHit = 5, -- 4 hits -> 20 stacks [П]
  boneChillThreshold = 20, -- R6 §2.4.4: 20 stacks trigger Cold Feet
@@ -32,6 +35,16 @@ AA.CFG = {
  coldFeetBreakDist = 740,
  coldFeetFreeze = 3.0,
 }
+
+AA.PHASE_CFG = {
+ phase_1 = { actionInterval = 4.0, blastCooldown = 9.0, vortexCooldown = 12.0, minBlasts = 1, maxBlasts = 2 },
+ phase_2 = { actionInterval = 3.2, blastCooldown = 7.5, vortexCooldown = 10.5, minBlasts = 3, maxBlasts = 4 },
+ phase_3 = { actionInterval = 2.5, blastCooldown = 6.0, vortexCooldown = 9.0, minBlasts = 4, maxBlasts = 5 },
+}
+
+function AA.getPhaseConfig(phaseId)
+ return AA.PHASE_CFG[phaseId] or AA.PHASE_CFG.phase_1
+end
 
 AA.ASSETS = {
  vortexFx = "particles/units/heroes/hero_ancient_apparition/ancient_ice_vortex.vpcf",
@@ -44,6 +57,14 @@ AA.ASSETS = {
 
 local function isAlive(u)
  return u and not u:IsNull() and u:IsAlive()
+end
+
+local function clearBlastHazards(mgr, st, reason)
+ if not st or not mgr or not mgr.objects then return end
+ for hid in pairs(st.blastHazardIds or {}) do
+  mgr.objects:removeHazard(hid, reason or "aa_blast_cleanup")
+ end
+ st.blastHazardIds = {}
 end
 
 local function cleanupSnowmen(mgr, st, reason)
@@ -155,6 +176,7 @@ end
 function AA.spawnSnowmanVortex(mgr, st, pos)
  if not st or not isAlive(st.boss) then return false end
  pos = pos or (st.boss:GetAbsOrigin() + RandomVector(450))
+ if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_1) end
  if st.boss.EmitSound then st.boss:EmitSound(AA.ASSETS.soundVortex) end
  local sm = CreateUnitByName(AA.CFG.snowmanUnitName, pos, true, st.boss, st.boss, DOTA_TEAM_BADGUYS)
  if not sm or sm:IsNull() then return false end
@@ -222,37 +244,64 @@ end
 function AA.castMiniIceBlasts(mgr, st, countOverride)
  if not st or not isAlive(st.boss) then return false end
  local hpPct = st.boss:GetHealthPercent()
+ local bState = mgr and mgr.bosses and mgr.bosses:getBoss("ancient_apparition")
  local count = countOverride or AA.miniBlastCountForHp(hpPct)
- local heroes = {}
- for _, h in pairs(mgr.team or {}) do
-  if isAlive(h) then heroes[#heroes + 1] = h end
+ if not countOverride and bState and bState.phase then
+  local pCfg = AA.getPhaseConfig(bState.phase)
+  count = math.max(pCfg.minBlasts, math.min(pCfg.maxBlasts, count))
  end
- if #heroes == 0 then return false end
+ count = math.max(1, math.min(5, math.floor(tonumber(count) or 1)))
+ local aliveNow = false
+ for _, h in pairs(mgr.team or {}) do
+  if isAlive(h) then aliveNow = true break end
+ end
+ if not aliveNow then return false end
+ if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_4) end
  if st.boss.EmitSound then st.boss:EmitSound(AA.ASSETS.soundBlast) end
- local now = GameRules:GetGameTime()
- for i = 1, count do
+ st.blastHazardIds = st.blastHazardIds or {}
+ st.blastSeq = (st.blastSeq or 0) + 1
+ local seriesId = st.blastSeq
+ local active = true
+ mgr:trackTimer(function()
+  active = false
+ end)
+
+ local function launchShot(i)
+  if not active or not isAlive(st.boss) then return end
+  local heroes = {}
+  for _, h in pairs(mgr.team or {}) do
+   if isAlive(h) then heroes[#heroes + 1] = h end
+  end
+  if #heroes == 0 then return end
   local targetH = heroes[((i - 1) % #heroes) + 1]
   local offset = i > #heroes and Vector(math.cos(i * 1.9) * 240, math.sin(i * 1.9) * 240, 0) or Vector(0, 0, 0)
   local targetPos = targetH:GetAbsOrigin() + offset
   local startPos = st.boss:GetAbsOrigin() + Vector(0, 0, 96)
   local endPos = targetPos + Vector(0, 0, 48)
   local windup = AA.CFG.miniBlastWindup
+  local radius = AA.CFG.miniBlastRadius + (i - 1) * AA.CFG.miniBlastRadiusStep
+  local damage = AA.CFG.miniBlastDamage + (i - 1) * AA.CFG.miniBlastDmgStep
+  local startedAt = GameRules:GetGameTime()
+  local hid = "aa_blast_" .. seriesId .. "_" .. i .. "_" .. math.floor(startedAt * 10)
+  st.blastHazardIds[hid] = true
+  if st.boss.FaceTowards then st.boss:FaceTowards(targetPos) end
+  if i > 1 and st.boss.EmitSound then st.boss:EmitSound(AA.ASSETS.soundBlast) end
   mgr.objects:registerHazard({
-   id = "aa_blast_" .. i .. "_" .. math.floor(now * 10),
+   id = hid,
    kind = "aa_mini_ice_blast",
    shape = "circle",
    pos = { x = targetPos.x, y = targetPos.y, z = targetPos.z },
-   radius = AA.CFG.miniBlastRadius,
+   radius = radius,
    telegraph = true,
    severity = 3,
-   expiresAt = now + windup,
+   expiresAt = startedAt + windup,
   })
   local teleFx = nil
   local projFx = nil
   if ParticleManager then
    teleFx = ParticleManager:CreateParticle(AA.ASSETS.telegraphFx, PATTACH_WORLDORIGIN, nil)
    ParticleManager:SetParticleControl(teleFx, 0, targetPos)
-   ParticleManager:SetParticleControl(teleFx, 1, Vector(AA.CFG.miniBlastRadius, 1, 1))
+   ParticleManager:SetParticleControl(teleFx, 1, Vector(radius, 1, 1))
    mgr:trackParticle(teleFx)
 
    local speed = math.max(200, (targetPos - startPos):Length2D() / math.max(0.1, windup))
@@ -273,15 +322,20 @@ function AA.castMiniIceBlasts(mgr, st, countOverride)
     projFx = nil
    end
   end
-  local active = true
-  local startedAt = now
+  local function clearShotHazard(reason)
+   if st.blastHazardIds then st.blastHazardIds[hid] = nil end
+   if mgr and mgr.objects then mgr.objects:removeHazard(hid, reason or "aa_blast_ended") end
+  end
+  local shotActive = true
   mgr:trackTimer(function()
-   active = false
+   shotActive = false
    releaseCastFx()
+   clearShotHazard("aa_blast_aborted")
   end)
   Driver.think(mgr, st, DoUniqueString("aa_blast"), function()
-   if not active or not isAlive(st.boss) then
+   if not active or not shotActive or not isAlive(st.boss) then
     releaseCastFx()
+    clearShotHazard("aa_blast_cancelled")
     return nil
    end
    local elapsed = GameRules:GetGameTime() - startedAt
@@ -295,15 +349,16 @@ function AA.castMiniIceBlasts(mgr, st, countOverride)
     return 0.05
    end
    releaseCastFx()
+   clearShotHazard("aa_blast_impact")
    if ParticleManager then
     local fx = ParticleManager:CreateParticle(AA.ASSETS.blastFx, PATTACH_WORLDORIGIN, nil)
     ParticleManager:SetParticleControl(fx, 0, targetPos)
     ParticleManager:ReleaseParticleIndex(fx)
    end
    for _, h in pairs(mgr.team or {}) do
-    if isAlive(h) and (h:GetAbsOrigin() - targetPos):Length2D() <= AA.CFG.miniBlastRadius then
+    if isAlive(h) and (h:GetAbsOrigin() - targetPos):Length2D() <= radius then
      -- Strictly NO shatter instant-kill threshold per R6 §2.4.4!
-     Driver.damage({ victim = h, attacker = st.boss, damage = AA.CFG.miniBlastDamage, damage_type = DAMAGE_TYPE_MAGICAL })
+     Driver.damage({ victim = h, attacker = st.boss, damage = damage, damage_type = DAMAGE_TYPE_MAGICAL })
      h:AddNewModifier(st.boss, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
      AA.addBoneChill(st.boss, h, AA.CFG.boneChillStacksPerHit)
     end
@@ -311,7 +366,18 @@ function AA.castMiniIceBlasts(mgr, st, countOverride)
    return nil
   end, 0.05)
  end
- Trace.log("boss", 2, "AA_MINI_BLASTS", "count=" .. count)
+
+ -- Sequential escalating 1..5 series (KB §2.4.4): shot 1 launches immediately, shots 2..N stagger cleanly.
+ launchShot(1)
+ for i = 2, count do
+  local shotIdx = i
+  local delay = (shotIdx - 1) * AA.CFG.miniBlastStagger
+  Driver.think(mgr, st, DoUniqueString("aa_blast_launch"), function()
+   launchShot(shotIdx)
+   return nil
+  end, delay)
+ end
+ Trace.log("boss", 2, "AA_MINI_BLASTS", "count=" .. count, "stagger=" .. AA.CFG.miniBlastStagger)
  return true
 end
 
@@ -340,7 +406,7 @@ function AA.init()
    boss.wcCategory = "boss"
    mgr:trackEntity(boss, "boss_aa")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
-   encState.aaState = { boss = boss, snowmen = {}, nextActionAt = GameRules:GetGameTime() + 2.5, nextVortexTick = GameRules:GetGameTime() + 1.0 }
+   encState.aaState = { boss = boss, snowmen = {}, blastHazardIds = {}, blastSeq = 0, lastPhase = "phase_1", nextActionAt = GameRules:GetGameTime() + 2.5, nextVortexTick = GameRules:GetGameTime() + 1.0 }
    Driver.register(mgr,{
     id = "ancient_apparition",
     kind = "ancient_apparition",
@@ -351,8 +417,8 @@ function AA.init()
      { id = "phase_3", minHpPct = 0 },
     },
     patterns = {
-     { id = "snowman_vortex", cooldown = 11, priority = 1.8 },
-     { id = "mini_ice_blast", cooldown = 8, priority = 1.7, major = true, prefersRanged = true },
+     { id = "snowman_vortex", cooldown = AA.PHASE_CFG.phase_1.vortexCooldown, priority = 1.8 },
+     { id = "mini_ice_blast", cooldown = AA.PHASE_CFG.phase_1.blastCooldown, priority = 1.7, major = true, prefersRanged = true },
     },
    })
   end,
@@ -360,6 +426,7 @@ function AA.init()
    local st = encState.aaState
    if not st then return end
    if not isAlive(st.boss) then
+    clearBlastHazards(mgr, st, "aa_boss_died")
     cleanupSnowmen(mgr, st, "aa_boss_died")
     return
    end
@@ -367,6 +434,14 @@ function AA.init()
    local now = GameRules:GetGameTime()
    local bState=mgr.bosses:getBoss("ancient_apparition")
    local targets=Driver.tick(mgr,bState,world,now)
+   local pCfg = AA.getPhaseConfig(bState and bState.phase)
+   if bState and bState.phase ~= st.lastPhase then
+    st.lastPhase = bState.phase
+    if bState.patterns then
+     if bState.patterns.mini_ice_blast then bState.patterns.mini_ice_blast.cooldown = pCfg.blastCooldown end
+     if bState.patterns.snowman_vortex then bState.patterns.snowman_vortex.cooldown = pCfg.vortexCooldown end
+    end
+   end
    -- Snowman periodic snowball attacks (KB §2.4.4)
    for _, rec in ipairs(st.snowmen) do
     if isAlive(rec.unit) and now >= (rec.nextSnowballAt or 0) then
@@ -414,7 +489,7 @@ function AA.init()
    if not targets or now < st.nextActionAt then return end
    local patId,hint=Driver.choose(mgr,bState,world,now,targets)
    if not patId then return end
-   st.nextActionAt = now + 3.6
+   st.nextActionAt = now + pCfg.actionInterval
    Driver.issue(mgr,bState,patId,hint.target,function()
    if patId == "snowman_vortex" then
     local p = hint and hint.pos and Vector(hint.pos.x, hint.pos.y, hint.pos.z) or nil
@@ -425,6 +500,7 @@ function AA.init()
    end)
   end,
   onCleanup = function(mgr, encState)
+   clearBlastHazards(mgr, encState.aaState, "aa_encounter_cleanup")
    cleanupSnowmen(mgr, encState.aaState, "aa_encounter_cleanup")
    encState.aaState = nil
   end,

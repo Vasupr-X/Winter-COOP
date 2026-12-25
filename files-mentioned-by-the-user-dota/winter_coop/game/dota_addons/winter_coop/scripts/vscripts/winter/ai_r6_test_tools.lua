@@ -625,6 +625,143 @@ function M.init(tt)
   end,
  })
 
+ reg(tt, {
+  id = "boss.extra.jakiro_macropyre",
+  label = "Jakiro: след Macropyre",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.jakiroState
+   if not st then return false, "Сначала запустите boss_jakiro" end
+   local pos = ctx.hero and ctx.hero.GetAbsOrigin and ctx.hero:GetAbsOrigin() or nil
+   if not ExtraBosses.jakiro.castMacropyreTrail(tt.encounters, st, pos) then
+    return false, "Jakiro не может применить Macropyre"
+   end
+   return true, "Jakiro начал телеграф Macropyre"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.jakiro_ice_path",
+  label = "Jakiro: след Ice Path",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.jakiroState
+   if not st then return false, "Сначала запустите boss_jakiro" end
+   local pos = ctx.hero and ctx.hero.GetAbsOrigin and ctx.hero:GetAbsOrigin() or nil
+   if not ExtraBosses.jakiro.castIcePathTrail(tt.encounters, st, pos) then
+    return false, "Jakiro не может применить Ice Path"
+   end
+   return true, "Jakiro начал телеграф Ice Path"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.jakiro_dual_breath",
+  label = "Jakiro: вращающийся Dual Breath",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.jakiroState
+   if not st then return false, "Сначала запустите boss_jakiro" end
+   local pos = ctx.hero and ctx.hero.GetAbsOrigin and ctx.hero:GetAbsOrigin() or nil
+   if not ExtraBosses.jakiro.castSweepingDualBreath(tt.encounters, st, pos) then
+    return false, "Jakiro не может применить Dual Breath"
+   end
+   return true, "Jakiro начал вращающийся Dual Breath"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.enigma_malefice",
+  label = "Enigma: снаряд Malefice",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.enigmaState
+   if not st then return false, "Сначала запустите boss_enigma" end
+   local target = ctx.targetUnit or ctx.hero
+   if not target then return false, "Нет цели для Malefice" end
+   if not ExtraBosses.enigma.castMaleficeProjectile(tt.encounters, st, target) then
+    return false, "Enigma не может выпустить Malefice"
+   end
+   return true, "Enigma выпустила снаряд Malefice"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.enigma_midnight_pulse",
+  label = "Enigma: Midnight Pulse",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.enigmaState
+   if not st then return false, "Сначала запустите boss_enigma" end
+   local pos = ctx.hero and ctx.hero.GetAbsOrigin and ctx.hero:GetAbsOrigin() or nil
+   if not ExtraBosses.enigma.castMidnightPulse(tt.encounters, st, pos) then
+    return false, "Enigma не может применить Midnight Pulse"
+   end
+   return true, "Enigma активировала Midnight Pulse"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.enigma_eidolon_merge",
+  label = "Enigma: слияние эйдолонов",
+  category = "bosses",
+  handler = function()
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.enigmaState
+   if not st then return false, "Сначала запустите boss_enigma" end
+   local ok, groups = ExtraBosses.enigma.tryEidolonMerge(tt.encounters, st)
+   if not ok then
+    return false, "Недостаточно эйдолонов для слияния (нужно 3 ниже макс. уровня)"
+   end
+   return true, "Enigma слила групп эйдолонов: " .. tostring(groups or 1)
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.enigma_black_hole",
+  label = "Enigma: движущаяся Black Hole",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.enigmaState
+   if not st then return false, "Сначала запустите boss_enigma" end
+   local pos = ctx.hero and ctx.hero.GetAbsOrigin and ctx.hero:GetAbsOrigin() or nil
+   if not ExtraBosses.enigma.castMovingBlackHole(tt.encounters, st, nil, pos) then
+    return false, "Enigma не может применить Black Hole"
+   end
+   return true, "Enigma запустила движущуюся Black Hole"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.aa_snowman",
+  label = "AA: призвать снеговика на Ice Vortex",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.aaState
+   if not st then return false, "Сначала запустите boss_ancient_apparition" end
+   local base = ctx.hero and ctx.hero.GetAbsOrigin and ctx.hero:GetAbsOrigin() or nil
+   local pos = base and (Vector and (base + Vector(180, 0, 0)) or base) or nil
+   if not ExtraBosses.ancient_apparition.spawnSnowmanVortex(tt.encounters, st, pos) then
+    return false, "AA не может призвать снеговика"
+   end
+   return true, "AA призвал снеговика на Ice Vortex"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.razor_static_link",
+  label = "Razor: Static Link от генератора",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.razorState
+   if not st then return false, "Сначала запустите boss_razor" end
+   local world = tt.encounters:getWorldSnapshot(false)
+   if not ExtraBosses.razor.castStaticLink(tt.encounters, st, ctx.hero, world) then
+    return false, "Нет свободного генератора рядом с героем"
+   end
+   return true, "Генератор Razor применил Static Link"
+  end,
+ })
+
  -- =========================================================================
  -- 9. R7 Regression Diagnostics (Io Empathy/Portals, Spatial Swept, Techies Pinball)
  -- =========================================================================
