@@ -8,7 +8,13 @@ let idx = 10;
 let mats=fs.readFileSync('mats.txt','utf8');
 let ang=0,k=Math.SQRT2-1;
 function xy(x,y){return [x*Math.cos(ang)-y*Math.sin(ang),x*Math.sin(ang)+y*Math.cos(ang)]}
-let snow='mod_radiant_snow_default_001',pave='stone_path001_winter',ice='mod_riverbed_ice_000',rock='mod_dire_temple_000_nowalk',trim='mod_radiant_temple_001b',tile='stone_path008_winter';
+let snow='mod_radiant_snow_default_001',pave='stone_path001_winter',ice='mod_riverbed_ice_000',rock='mod_dire_temple_000_nowalk',rim='mod_dire_rockwall_000',trim='mod_radiant_temple_001b',tile='stone_path008_winter';
+const abyssMat=process.env.WC_ABYSS_MAT||'materials/models/solids/black.vmat';
+if(!abyssMat.startsWith('materials/wc_frost/')&&!mats.includes(abyssMat))throw Error(abyssMat);
+function abyssSlab(x0,x1,y0,y1,z,h){
+ slab(x0,x1,y0,y1,z,h,rock,x0,x1,h,true);
+ all[all.length-1]=all[all.length-1].replace('materials/blends/'+rock+'.vmat',abyssMat);
+}
 function slab(x0,x1,y0,y1,z,h,mat,b=x0,c=x1,top=h,support=false){
 if(!support && mat!==rock && h-z>2) slab(x0,x1,y0,y1,z,h-1,mat,b,c,top-1,true);
 let m='materials/blends/'+mat+'.vmat';if(!mats.includes(m))throw Error(m);
@@ -37,12 +43,16 @@ function oct(r,z,h,m){let t=r*k;slab(-r,r,-t,t,z,h,m);slab(-t,t,-r,-t,z,h,m,-r,r
 // ET floor: permanent world geometry stops at the aperture. Each visible
 // tile is a named Hammer brush with the same world-space UV as the court.
 function court(){
+ // Top surface stays court.vmat (face 0); vertical chasm rim (-128..-288) uses dark rockwall instead of white snow.
  for(const [a,b,c,d] of [[-3000,-1200,-3000,3000],[1200,3000,-3000,3000],[-1200,1200,-3000,-1200],[-1200,1200,1200,3000]])
-  slab(a,b,c,d,-896,-128,snow);
+  slab(a,b,c,d,-288,-128,rim);
  // Preserve gridnav independently of moving render geometry.
  slab(-1200,1200,-1200,1200,-131,-129,snow,-1200,1200,-129,true);
  all[all.length-1]=all[all.length-1].replace('materials/blends/'+snow+'.vmat','materials/tools/dota_nav_walkable.vmat');
- slab(-1200,1200,-1200,1200,-896,-832,rock,-1200,1200,-832,true);
+ // Deep black abyss shaft (-288..-2048, 1920u below -128) strictly outside [-1200,1200] so 25 et_tile_* drop freely.
+ for(const [a,b,c,d] of [[-1264,-1200,-1264,1264],[1200,1264,-1264,1264],[-1200,1200,-1264,-1200],[-1200,1200,1200,1264]])
+  abyssSlab(a,b,c,d,-2048,-288);
+ abyssSlab(-1264,1264,-1264,1264,-2112,-2048);
  const template=read('global-light.txt');
  for(let i=-2;i<=2;i++) for(let j=-2;j<=2;j++){
   const x=i*480,y=j*480,name='et_tile_'+i+'_'+j;
