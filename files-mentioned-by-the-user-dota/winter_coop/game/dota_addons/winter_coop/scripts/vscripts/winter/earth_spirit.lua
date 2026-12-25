@@ -1,5 +1,49 @@
 return function(R)
 local M,X,C={},R.X,R.config.earth R.modules.earth_spirit=M
+-- R7 §17.3.5: Preliminary [П] G1 auto-attack stone parameters (verify values in L4 playtest & live KV export).
+M.CFG={
+ g1HandRatio=0.25,            -- [П] fraction of hero average true attack damage added to rock_damage
+ g1HandCapMultiplier=1.50,    -- [П] optional cap multiplier vs auto-attack damage (disabled until L4 tuning)
+ applyG1Cap=false,            -- [П] when true, clamps G1 base stone damage to atk * g1HandCapMultiplier
+ g1FallbackRockDamage=120,    -- [П] fallback rock_damage when Boulder Smash is missing or level 0
+ g1FallbackRockDistance=2000, -- [П] fallback travel distance when Boulder Smash is missing or level 0 (KV ref: 2000)
+ g1DecayStep=0.85,            -- R7 §17.3.5: -15% per consecutive stone hit
+ g1DecayFloor=0.44,           -- R7 §17.3.5: ~44% minimum decay multiplier
+ g1LifestealEfficiency=0.40,  -- [П] R7 §17.3.5: 40% physical lifesteal efficiency on G1 stone hits
+ -- Crit & lifesteal item constants below are [П] reference values (unverified against live VPK KV export).
+ critSources={
+  {item="item_greater_crit",chance=0.30,mult=2.25}, -- Daedalus [П]
+  {item="item_lesser_crit",chance=0.30,mult=1.60},  -- Crystalys [П]
+ },
+ bloodthornDebuff="modifier_item_bloodthorn_debuff",
+ bloodthornDebuffMult=1.40, -- Bloodthorn Soul Rend guaranteed physical crit on target [П]
+ lifestealItems={
+  {item="item_lifesteal",pct=0.18},                    -- Morbid Mask [П]
+  {item="item_mask_of_madness",pct=0.24},              -- Mask of Madness [П]
+  {item="item_satanic",pct=0.30},                      -- Satanic passive [П]
+  {item="item_vladmir",pct=0.20,group="vladmir"},      -- Vladmir's Offering [П] (deduped with aura modifier)
+  {item="item_paladin_sword",pct=0.16},                -- Paladin Sword [П]
+ },
+ lifestealModifiers={
+  {modifier="modifier_item_satanic_unholy",pct=1.70},                 -- Satanic active (+170% -> 200% total) [П]
+  {modifier="modifier_item_vladmir_aura",pct=0.20,group="vladmir"},   -- Vladmir's aura [П]
+ },
+}
+local function hasHeroItem(hero,itemName)
+ if not hero then return false end
+ if hero.GetItemInSlot then
+  local neutralSlot=DOTA_ITEM_NEUTRAL_SLOT or 16 -- unverified vs live Valve slot enum on newer patches
+  for _,slot in ipairs({0,1,2,3,4,5,neutralSlot}) do
+   local it=hero:GetItemInSlot(slot)
+   if it and not (it.IsNull and it:IsNull()) then
+    local n=(it.GetAbilityName and it:GetAbilityName()) or (it.GetName and it:GetName())
+    if n==itemName then return true end
+   end
+  end
+  return false
+ end
+ return hero.HasItemInInventory and hero:HasItemInInventory(itemName) or false
+end
 local function flat(p) return Vector(p.x,p.y,0) end
 local function norm(p) return flat(p):Normalized() end
 local function zero() return Vector(0,0,0) end
@@ -176,13 +220,70 @@ end
 -- R7 §17.3.5: Pure-Lua auto-attack stone physical decay (15% per consecutive hit down to 44% floor, no target cap).
 function M.stoneDecayMultiplier(hitIndex)
  local k=math.max(1,math.floor(tonumber(hitIndex) or 1))
- return math.max(0.44,0.85^(k-1))
+ return math.max(M.CFG.g1DecayFloor,M.CFG.g1DecayStep^(k-1))
+end
+-- R7 §17.3.5: G1 attack-stone base damage = Boulder Smash rock_damage + g1HandRatio * attackDamage.
+function M.computeG1StoneDamage(rockDamage,attackDamage)
+ local rock=tonumber(rockDamage) or 0
+ if rock<=0 then rock=M.CFG.g1FallbackRockDamage end
+ local atk=math.max(0,tonumber(attackDamage) or 0)
+ local baseDmg=rock+atk*M.CFG.g1HandRatio
+ if M.CFG.applyG1Cap and atk>0 then
+  baseDmg=math.min(baseDmg,atk*M.CFG.g1HandCapMultiplier)
+ end
+ return baseDmg
+end
+-- R7 §17.3.5: Evaluate physical crit for G1 stone hits (highest proc multiplier wins, never multiplicative stacking).
+-- item_revenants_brooch is intentionally excluded. Bloodthorn debuff is checked on target if provided.
+function M.rollG1Crit(hero,target,rollFn)
+ if not hero then return 1.0,false end
+ local rng=rollFn or math.random
+ local bestMult=1.0
+ for _,src in ipairs(M.CFG.critSources) do
+  if hasHeroItem(hero,src.item) then
+   if rng()<src.chance and src.mult>bestMult then bestMult=src.mult end
+  end
+ end
+ if target and target.HasModifier and target:HasModifier(M.CFG.bloodthornDebuff) then
+  if M.CFG.bloodthornDebuffMult>bestMult then bestMult=M.CFG.bloodthornDebuffMult end
+ end
+ return bestMult,bestMult>1.0
+end
+-- R7 §17.3.5: Sum physical lifesteal sources on hero (excluding spell lifesteal such as item_voodoo_mask).
+function M.computeLifestealPct(hero)
+ if not hero then return 0 end
+ local total=0
+ local seenGroups={}
+ for _,src in ipairs(M.CFG.lifestealItems) do
+  if hasHeroItem(hero,src.item) then
+   if not src.group or not seenGroups[src.group] then
+    total=total+src.pct
+    if src.group then seenGroups[src.group]=true end
+   end
+  end
+ end
+ for _,src in ipairs(M.CFG.lifestealModifiers) do
+  if hero.HasModifier and hero:HasModifier(src.modifier) then
+   if not src.group or not seenGroups[src.group] then
+    total=total+src.pct
+    if src.group then seenGroups[src.group]=true end
+   end
+  end
+ end
+ return total
 end
 
 local function launch(m,b,dir,attack)
  local h=m.h local o=h:FindAbilityByName("earth_spirit_boulder_smash")
- b.chain=nil b.v=dir*R.val(o,"speed",900) b.left=o:GetSpecialValueFor("rock_distance")
- b.damage=attack or o:GetSpecialValueFor("rock_damage") b.attack=attack b.hits={} b.hitCount=0
+ local learned=o and (not o.GetLevel or o:GetLevel()>0)
+ local rockDmg=learned and o:GetSpecialValueFor("rock_damage") or 0
+ if rockDmg<=0 then rockDmg=M.CFG.g1FallbackRockDamage end
+ local rockDist=learned and o:GetSpecialValueFor("rock_distance") or 0
+ if rockDist<=0 then rockDist=M.CFG.g1FallbackRockDistance end
+ local speed=(o and R.val(o,"speed",900)) or 900
+ b.chain=nil b.v=dir*speed b.left=rockDist
+ b.damage=(attack~=nil) and M.computeG1StoneDamage(rockDmg,attack) or rockDmg
+ b.attack=attack b.hits={} b.hitCount=0
  h:EmitSound("Hero_EarthSpirit.BoulderSmash.Target")
 end
 function M.start(m,e,h,on)
@@ -310,20 +411,31 @@ local function update(m,dt)
     b.wall=nil b.u:SetAbsOrigin(q)
     if b.left then b.left=b.left-step if b.left<=.001 then b.v=zero() end
     else b.v=norm(b.v)*math.max(0,b.v:Length2D()-C.drag*dt) end
-    R.foes(h,q,R.val(a,"radius",160),function(v)
-     if not b.hits[v] and b.damage then
+    local radius=(a and R.val(a,"radius",160)) or 160
+    local slowDur=(a and R.val(a,"duration",2)) or 2
+    R.foes(h,q,radius,function(v)
+     if not b.hits[v] and b.damage and X.live(v) then
       b.hits[v]=true
       b.hitCount=(b.hitCount or 0)+1
-      R.buff(h,v,"rockslow",R.val(a,"duration",2),a)
-      local mult=b.attack and M.stoneDecayMultiplier(b.hitCount) or 1.0
-      local dmg=b.damage*mult
-      X.hurt(h,a,v,dmg,b.attack~=nil)
-      -- R7 §17.3.5: 40% lifesteal efficiency on auto-attack stone physical hits (separate from magical billiard shockwaves)
-      if b.attack and X.live(h) then
-       local lsPct=0.10 -- baseline 40% lifesteal scaling when hero holds lifesteal items
-       if h:HasItemInInventory("item_lifesteal") or h:HasItemInInventory("item_satanic") or h:HasItemInInventory("item_vladmir") then
-        h:Heal(dmg*lsPct*0.40,a)
+      R.buff(h,v,"rockslow",slowDur,a)
+      if b.attack~=nil then
+       local mult=M.stoneDecayMultiplier(b.hitCount)
+       local critMult,isCrit=M.rollG1Crit(h,v)
+       local dmg=b.damage*mult*critMult
+       local hpBefore=v:GetHealth()
+       local dealt=ApplyDamage({victim=v,attacker=h,ability=a,damage=dmg,damage_type=DAMAGE_TYPE_PHYSICAL})
+       if type(dealt)~="number" or dealt<0 then
+        dealt=math.max(0,hpBefore-(X.valid(v) and v:GetHealth() or 0))
        end
+       X.log("HIT",h,v,a and a:GetAbilityName() or "earth_spirit_boulder_smash",dmg,dealt,hpBefore,X.valid(v) and v:GetHealth() or 0)
+       if isCrit then X.log("G1_CRIT",h,v,critMult,dealt) end
+       -- R7 §17.3.5: 40% physical lifesteal efficiency on G1 stone hits (never on magical billiard shockwaves).
+       if X.live(h) and dealt>0 then
+        local lsPct=M.computeLifestealPct(h)
+        if lsPct>0 then h:Heal(dealt*lsPct*M.CFG.g1LifestealEfficiency,a) end
+       end
+      else
+       X.hurt(h,a,v,b.damage,false)
       end
      end
     end)
