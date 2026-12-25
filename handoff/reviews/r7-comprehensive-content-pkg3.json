@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "req_id": "r7-comprehensive-content-pkg3",
+    "base_ref": "664ae25",
+    "reviewed_commit_sha": "a112c5a384e39ddee2107e9069d46826c45c65e0",
+    "reviewed_tree_sha": "6b60c88ec6a5630899120a71b65b38216ec8e19b",
+    "verdict": "APPROVE_FOR_PLAYTEST",
+    "reviewer_model": "wc-reviewer (pro, read-only; fallback after claude-opus-5-5-high / claude-sonnet-5-5-high 429 5h quota)",
+    "review_family": "SAME_FAMILY_FALLBACK",
+    "attempts": 3,
+    "validators_exit": 0,
+    "timestamp_utc": "2026-12-25T23:01:30.0000000Z",
+    "summary_path": "handoff/reviews/r7-comprehensive-content-pkg3.md"
+}

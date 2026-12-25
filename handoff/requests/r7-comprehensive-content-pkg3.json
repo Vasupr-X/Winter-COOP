@@ -1,0 +1,19 @@
+{
+    "schema_version":  1,
+    "req_id":  "r7-comprehensive-content-pkg3",
+    "branch":  "dev/r7-trunk",
+    "slice":  "Playtest Package 3 (Unified Batch incl. Pkg 2): ET Visual+Cosmetics Pilot, All R7 Heroes (Io/Pudge/Brewmaster/Sven/Juggernaut/Lycan/Puck/Silencer/PB/Void/Lich/Batrider + Pkg2 5), Bosses (Mirror Copies/Jakiro/Enigma/Razor/AA/Ogre), Direction C 7052 Catalog, Direction D (Evac/Duels/Economy/NPCs/Progression)",
+    "include_content":  true,
+    "vmap_changed":  true,
+    "expected_vpk_sha256":  "D023A99998F94B031C4D8C5556422505781D63008F158DE05F71775492F42E10",
+    "playtest_card":  "HANDOFF.md",
+    "l3_tasks":  [
+                     "ET Part B map: run node files-mentioned-by-the-user-dota/winter_coop/map-generator/build.cjs and compile winter_coliseum.vmap -\u003e winter_coliseum.vpk via resourcecompiler -f -noassetbuild; verify byte-identical GNV/VHCG/TRM (keep support backing as snow if mod_dire_rockwall_000 alters outer-ring gridnav), 25 et_tile_* intact, no -832 floor slab, shaft depth \u003e= 1900u, clean materials/models/solids/black.vmat compile (fallback: WC_ABYSS_MAT=materials/wc_frost/abyss.vmat)",
+                     "Panorama content: compile updated panorama/scripts/custom_game/winter.js (Drow #Gift5 removal; include_content=true) in Workshop Tools with zero JS/XML errors",
+                     "Patch 7052 catalog resume: run tools/export_dota2_catalog.ps1 -ResumeMissingOnly to populate vmdl_meta/vpcf_raw_meta/soundevents_index and verify non-looping \u0026 CP semantics of ET Part A VPCFs (dust_impact, dust_impact_large, winter_effects_snow_kickup, aghanim_self_frost_mist) plus soundevents Hero_Lycan.PreAttack, Hero_Puck.Phase_Shift, Hero_Pudge.Rot and VPCFs arc_warden_magnetic.vpcf, enigma_base_attack.vpcf",
+                     "Modifier API \u0026 DLL check: verify MODIFIER_PROPERTY_HP_REGEN_AMPLIFY_PERCENTAGE (added to tools/schemas/dota_modifier_api.json under needsL3Verification) in server.dll/client.dll and live Lua behavior on Pudge modifier_wc_rot_self",
+                     "Engine console/log check (no gameplay): spawn npc_winter_elder_titan_boss (useNativeWearables=true) and confirm zero Creature.AttachWearables/ItemDef/missing-model errors, zero et_equipment prop_dynamic, zero orphaned dota_item_wearable after -wc boss restart/stop; verify zero Client-VM errors across all 17 LinkLuaModifier files, zero missing-texture errors (sven_wrath_of_god, chen_hand_of_god, chen_divine_favor), live 2-pass SetDamageFilter (Brewmaster+Io), and AddItemByName behavior on full inventory",
+                     "Batched local install: after committing compiled VMAP/VPK/Panorama, install addon + content via tools/process_handoff.ps1 -ReqId r7-comprehensive-content-pkg3 (or tools/install_local.ps1 -IncludeContent) with SHA-256 verification and backup for owner L4 playtest"
+                 ],
+    "created_utc":  "2026-12-25T23:39:02.0507907Z"
+}
