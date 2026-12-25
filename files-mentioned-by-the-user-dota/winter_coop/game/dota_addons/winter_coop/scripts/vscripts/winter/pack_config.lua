@@ -1,5 +1,6 @@
 return {
- sven={bounce=650,mana=.5,friendly=.5,repeatDelay=.16,third=3,width=370,speed=950,length=1100,reach=350,cone=.35,
+ sven={bounce=650,mana=.5,friendly=.5,repeatDelay=.16,anchorLife=6.5,third=3,width=370,speed=950,length=1100,reach=350,cone=.35,
+  pushSpeed=420,pushMaxStep=15,pushRadius=175,pushInner=165,
   dummyLife=24,hits=16,bonus=12,bonusLife=35,keepGod=true,godLife=30,place=450},
  techies={scale=.78,bombSpeed=900,stickHeight=124,arc=85,fuse=.65,bombRadius=260,bombDamage={50,70,90,110},
   pulses=7,gap=1.75,first=.75,growth=.50,pulseDamage={60,90,120,150},

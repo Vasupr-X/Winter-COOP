@@ -28,6 +28,8 @@ local function define(k,i)
   end
   function cl:GetAOERadius() return X.original(self):GetSpecialValueFor("bolt_aoe") end
   function cl:GetCastRange(p,u) return self:GetCaster():HasScepter() and 780 or 600 end
+  function cl:GetCooldown(i) local o=X.original(self) return o and o.GetCooldown and o:GetCooldown(i) or self.BaseClass.GetCooldown(self,i) end
+  function cl:GetManaCost(i) local o=X.original(self) return o and o.GetManaCost and o:GetManaCost(i) or self.BaseClass.GetManaCost(self,i) end
  elseif k=="techies_suicide" then
   function cl:GetManaCost() local _,mp=B.cost(self:GetCaster()) return mp end
   function cl:OnAbilityPhaseStart()
@@ -95,7 +97,7 @@ function W.landed(m,e)
  elseif m:has("primal_beast",4) and e.target.winterFoe then P.slam(m,e.target) end
 end
 function W.init(team)
- for _,k in ipairs({"flight","feast","target","training","sticky_visual","passenger"}) do LinkLuaModifier("modifier_wc_"..k,"wc_pack",LUA_MODIFIER_MOTION_NONE) end
+ for _,k in ipairs({"flight","feast","target","training","sticky_visual","passenger","sven_anchor"}) do LinkLuaModifier("modifier_wc_"..k,"wc_pack",LUA_MODIFIER_MOTION_NONE) end
  CustomGameEventManager:RegisterListener("wc_cursor",function(_,args)
   local h=team[args.PlayerID]
   if not X.live(h) then return end
@@ -146,6 +148,15 @@ modifier_wc_sticky_visual=class({})
 function modifier_wc_sticky_visual:IsPurgable() return false end
 function modifier_wc_sticky_visual:IsHidden() return true end
 function modifier_wc_sticky_visual:CheckState()
+ return {[MODIFIER_STATE_UNSELECTABLE]=true,[MODIFIER_STATE_INVULNERABLE]=true,
+ [MODIFIER_STATE_NO_HEALTH_BAR]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true,
+ [MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY]=true,[MODIFIER_STATE_UNTARGETABLE]=true,
+ [MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_COMMAND_RESTRICTED]=true}
+end
+modifier_wc_sven_anchor=class({})
+function modifier_wc_sven_anchor:IsPurgable() return false end
+function modifier_wc_sven_anchor:IsHidden() return true end
+function modifier_wc_sven_anchor:CheckState()
  return {[MODIFIER_STATE_UNSELECTABLE]=true,[MODIFIER_STATE_INVULNERABLE]=true,
  [MODIFIER_STATE_NO_HEALTH_BAR]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true,
  [MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY]=true,[MODIFIER_STATE_UNTARGETABLE]=true,

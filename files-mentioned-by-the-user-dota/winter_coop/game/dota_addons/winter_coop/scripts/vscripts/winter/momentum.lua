@@ -109,26 +109,101 @@ function P.tick(m,e,h,on)
  for u,v in pairs(b.hit) do if v<=t then b.hit[u]=nil end end
 end
 function P.status(m) if m.on[1]==1 then return ("Onslaught %d / %d  %s"):format(m.speed or 0,C.cap,m.running and "ON" or ("%.1f / %d s"):format(math.min(C.seconds,m.walkTime or 0),C.seconds)) end end
-local B=R.mod("pressure",{MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE,MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS,MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS})
-function B:GetTexture() return "sven_gods_strength" end
-function B:GetModifierBaseDamageOutgoing_Percentage() return self:GetStackCount()-50 end
-function B:GetModifierPhysicalArmorBonus() return self:GetParent():GetPhysicalArmorBaseValue()*(50-self:GetStackCount())/100 end
-function B:GetModifierMagicalResistanceBonus() return self:GetParent():GetBaseMagicalResistanceValue()*(50-self:GetStackCount())/100 end
-function S.attack(m,e,h,on)
- if on[4]==1 and e.target==h and e.attacker and e.attacker.winterFoe then
-  m.pressure=m.pressure or {} m.pressure[e.attacker]=X.now()+cfg.pressure.life
- end
-end
-function S.tick(m,e,h,on)
- if on[4]~=1 or not X.live(h) then h:RemoveModifierByName("modifier_wc_pressure") return end
- local n=0
- for u,t in pairs(m.pressure or {}) do if X.live(u) and t>X.now() then n=n+1 else m.pressure[u]=nil end end
- local v=50 local curve=cfg.pressure.curve
+-- R7 §17.3.2: Sven G4 Innate (sven_wrath_of_god) Armor <-> Attack coupling [П].
+-- Cached values updated strictly in S.tick (zero recursion inside modifier property getters).
+S.CFG=cfg.pressure
+local function clamp(x,lo,hi) return math.max(lo,math.min(hi,x)) end
+local function pressureCurve(n)
+ local curve=S.CFG.curve
+ local v=curve[1][2]
  for i=2,#curve do
   local a,b=curve[i-1],curve[i]
   if n>a[1] then v=a[2]+(b[2]-a[2])*math.min(1,(n-a[1])/(b[1]-a[1])) end
  end
- local b=h:FindModifierByName("modifier_wc_pressure") or R.buff(h,h,"pressure",-1,nil)
- if b then b:SetStackCount(math.floor(50+v+.5)) end
+ return v
+end
+local B=R.mod("pressure",{MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE,MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE,MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS,MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS})
+function B:IsHidden() return false end
+function B:GetTexture() return "sven_wrath_of_god" end
+function B:OnCreated()
+ self.dmgPct=0 self.dmgBonus=0 self.armorBonus=0 self.mrBonus=0
+ if IsServer() and self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
+end
+function B:AddCustomTransmitterData()
+ return {dmgPct=self.dmgPct or 0,dmgBonus=self.dmgBonus or 0,armorBonus=self.armorBonus or 0,mrBonus=self.mrBonus or 0}
+end
+function B:HandleCustomTransmitterData(d)
+ if not d then return end
+ self.dmgPct=d.dmgPct or 0
+ self.dmgBonus=d.dmgBonus or 0
+ self.armorBonus=d.armorBonus or 0
+ self.mrBonus=d.mrBonus or 0
+end
+function B:GetModifierBaseDamageOutgoing_Percentage() return self.dmgPct or 0 end
+function B:GetModifierPreAttack_BonusDamage() return self.dmgBonus or 0 end
+function B:GetModifierPhysicalArmorBonus() return self.armorBonus or 0 end
+function B:GetModifierMagicalResistanceBonus() return self.mrBonus or 0 end
+function S.attack(m,e,h,on)
+ if on[4]==1 and e.target==h and e.attacker and e.attacker.winterFoe then
+  m.pressure=m.pressure or {} m.pressure[e.attacker]=X.now()+S.CFG.life
+ end
+end
+function S.tick(m,e,h,on)
+ if on[4]~=1 or not X.live(h) then
+  m.pressure=nil m.svenInnate=nil
+  h:RemoveModifierByName("modifier_wc_pressure")
+  return
+ end
+ if m._inPressureTick then return end
+ m._inPressureTick=true
+ local ok,err=pcall(function()
+  local pc=S.CFG
+  local t=X.now()
+  local n=0
+  for u,exp in pairs(m.pressure or {}) do
+   if X.live(u) and exp>t then n=n+1 else m.pressure[u]=nil end
+  end
+  local v=pressureCurve(n)
+  local b=h:FindModifierByName("modifier_wc_pressure") or R.buff(h,h,"pressure",-1,nil)
+  if not b then return end
+  -- Strip our own modifier's previous contribution so there is zero feedback loop.
+  local prevPct=b.dmgPct or 0
+  local prevFlat=b.dmgBonus or 0
+  local prevArmor=b.armorBonus or 0
+  local rawAtk=(h.GetAverageTrueAttackDamage and h:GetAverageTrueAttackDamage(nil)) or 0
+  local baseMin=(h.GetBaseDamageMin and h:GetBaseDamageMin()) or rawAtk
+  local baseMax=(h.GetBaseDamageMax and h:GetBaseDamageMax()) or baseMin
+  local baseAtk=0.5*(baseMin+baseMax)
+  local extAtk=rawAtk-prevFlat-baseAtk*(prevPct/100)
+  local atkGain=clamp(extAtk-baseAtk,0,pc.maxAtkGain or 600)
+  local baseArmor=(h.GetPhysicalArmorBaseValue and h:GetPhysicalArmorBaseValue()) or 0
+  local rawArmor=(h.GetPhysicalArmorValue and h:GetPhysicalArmorValue(false)) or baseArmor
+  local extArmor=math.max(0,rawArmor-prevArmor)
+  local extArmorGain=clamp(extArmor-baseArmor,0,pc.maxArmorInput or 80)
+  local baseMR=(h.GetBaseMagicalResistanceValue and h:GetBaseMagicalResistanceValue()) or 25
+  local dmgPct=clamp(v,pc.minDmgPct or -50,pc.maxDmgPct or 50)
+  local dmgBonus=clamp(extArmorGain*(pc.dmgPerArmor or 0),0,pc.maxDmgBonus or 120)
+  local armorFromAtk=clamp(atkGain*(pc.armorPerAtkGain or 0),0,pc.maxArmorFromAtk or 18)
+  local armorFromCurve=(-v)*(pc.armorPerCurvePct or 0.16)
+  local armorBonus=clamp(armorFromAtk+armorFromCurve,pc.minArmorTotal or -8,pc.maxArmorTotal or 28)
+  local mrBonus=clamp(baseMR*(-v)/100,-baseMR,baseMR)
+  local changed=math.abs((b.dmgPct or 0)-dmgPct)>=0.05
+   or math.abs((b.dmgBonus or 0)-dmgBonus)>=0.05
+   or math.abs((b.armorBonus or 0)-armorBonus)>=0.05
+   or math.abs((b.mrBonus or 0)-mrBonus)>=0.05
+  b.dmgPct=dmgPct b.dmgBonus=dmgBonus b.armorBonus=armorBonus b.mrBonus=mrBonus
+  if b:GetStackCount()~=n then b:SetStackCount(n) end
+  m.svenInnate={attackers=n,atkGain=atkGain,extArmorGain=extArmorGain,dmgPct=dmgPct,dmgBonus=dmgBonus,armorBonus=armorBonus,mrBonus=mrBonus}
+  if changed and b.SendBuffRefreshToClients then b:SendBuffRefreshToClients() end
+ end)
+ m._inPressureTick=nil
+ if not ok then error(err,0) end
+end
+function S.status(m)
+ if not m or not m.on or m.on[4]~=1 then return end
+ local st=m.svenInnate
+ if not st then return "Innate • броня ↔ сила атаки" end
+ return ("Innate • %d atk • Урон %+.0f%% / %+.0f • Броня %+.1f • МР %+.1f%%"):format(
+  st.attackers or 0,st.dmgPct or 0,st.dmgBonus or 0,st.armorBonus or 0,st.mrBonus or 0)
 end
 end
