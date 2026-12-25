@@ -77,11 +77,7 @@ function Spirit.windup(st,u,sp)
  if sp then
   for _,t in pairs(st.tiles) do
    if not t.collapsed and not st.inside(st.boss:GetAbsOrigin(),t) and (pos-t.center):Length2D()<=c.echoStompRadius then
-    t.state="warning"
-    record.tiles[t]=true
-    for _,part in ipairs(t.parts) do
-     if part.slab.SetRenderColor then part.slab:SetRenderColor(255,136,68) end
-    end
+    if st.floor.warn(t,record.id) then record.tiles[t]=true end
    end
   end
  end
@@ -95,13 +91,9 @@ function Spirit.finish(st,r,impact)
  r.effects={}
  local strike=impact and live(r.unit)
  for tile in pairs(r.tiles) do
-  for _,part in ipairs(tile.parts) do
-   if part.slab.SetRenderColor then part.slab:SetRenderColor(255,255,255) end
-  end
-  if not tile.collapsed then
-   tile.state="solid"
-   if strike then st.floor.drop(st.manager,st,tile) end
-  end
+  local pending=tile.warnings[r.id]
+  st.floor.cancel(tile,r.id)
+  if pending and strike then st.floor.drop(st.manager,st,tile) end
  end
  if not strike then return end
  st.effects.stompImpact(r.pos,r.spirit,st.cfg.echoStompRadius)

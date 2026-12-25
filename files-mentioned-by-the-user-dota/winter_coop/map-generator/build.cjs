@@ -34,7 +34,32 @@ all.push(arr(arr(a,'vector3',pos),'vector2',uv))
 function oct(r,z,h,m){let t=r*k;slab(-r,r,-t,t,z,h,m);slab(-t,t,-r,-t,z,h,m,-r,r);slab(-r,r,t,r,z,h,m,-t,t)}
 // Flat combat bowl. The four trapezoids share diagonal edges on the slopes.
 // slab() keeps the original walkable backing one unit below every finish.
-slab(-3000,3000,-3000,3000,-320,-128,snow);
+// ET floor: permanent world geometry stops at the aperture. Each visible
+// tile is a named Hammer brush with the same world-space UV as the court.
+function court(){
+ for(const [a,b,c,d] of [[-3000,-1200,-3000,3000],[1200,3000,-3000,3000],[-1200,1200,-3000,-1200],[-1200,1200,1200,3000]])
+  slab(a,b,c,d,-896,-128,snow);
+ // Preserve gridnav independently of moving render geometry.
+ slab(-1200,1200,-1200,1200,-131,-129,snow,-1200,1200,-129,true);
+ all[all.length-1]=all[all.length-1].replace('materials/blends/'+snow+'.vmat','materials/tools/dota_nav_walkable.vmat');
+ slab(-1200,1200,-1200,1200,-896,-832,rock,-1200,1200,-832,true);
+ const template=read('global-light.txt');
+ for(let i=-2;i<=2;i++) for(let j=-2;j<=2;j++){
+  const x=i*480,y=j*480,name='et_tile_'+i+'_'+j;
+  slab(x-240,x+240,y-240,y+240,-208,-128,pave);
+  const mesh=all.pop();all.pop(); // discard duplicate navigation backing
+  const ent=template.replace(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/g,()=>uid())
+   .replace(/"origin" "vector3" ".*"/,'"origin" "vector3" "'+[x,y,-168].join(' ')+'"')
+   .replace(/"angles" "qangle" ".*"/,'"angles" "qangle" "0 0 0"')
+   .replace(/"nodeID" "int" ".*"/,'"nodeID" "int" "'+idx+++'"')
+   .replace(/"referenceID" "uint64" ".*"/,'"referenceID" "uint64" "0x'+idx.toString(16)+'"')
+   .replace(/"classname"[\s\S]*?"vscripts" "string" ""[\s\S]*?\n\s*}/,
+    '"classname" "string" "func_brush"\n"targetname" "string" "'+name+'"\n"Solidity" "string" "1"\n"ScriptedMovement" "string" "1"\n"StartDisabled" "string" "0"\n"disableshadows" "string" "1"\n"rendermode" "string" "0"\n"rendercolor" "string" "255 255 255"\n"renderamt" "string" "255"\n}')
+   .replace(/("children" "element_array"\s*\[)\s*\]/,'$1\n'+mesh+'\n]');
+  all.push(ent);
+ }
+}
+court();
 for(let i=0;i<8;i+=2){
  ang=i*Math.PI/4;
  slab(-3000,3000,3000,3800,-320,-128,pave,-3800,3800,0);

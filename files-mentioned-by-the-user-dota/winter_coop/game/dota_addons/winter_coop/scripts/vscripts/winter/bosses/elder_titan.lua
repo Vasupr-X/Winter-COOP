@@ -17,8 +17,7 @@ ET.CFG = {
  spiritCount = 6, -- R6 §2.4.3: 6 Astral Spirits
  speed=900, touchRadius=275, touchDamage=50, auraRadius=375, orderPct=100,
  buffDuration=10, bonusDamage=80, bonusArmor=9,
- restoreTime=8, dropTime=.42, dropDepth=320, footRadius=56, -- test timings
- slab="models/wc_et/slab.vmdl", pit="models/wc_et/pit.vmdl",
+ dropTime=.42, dropDepth=320, footRadius=56, -- test timings
  echoStompWindup = 1.6, -- [П]
  echoStompRadius = 420, -- [П]
  echoStompDamage = 240, -- [П]
@@ -74,9 +73,7 @@ function ET.buildTileGrid(center)
     halfSize = ET.CFG.tileSize * 0.5,
     state = "solid", -- solid | warning | collapsed | restoring
     collapsed = false,
-    prop = nil,
-    blocker = nil,
-    fx = nil,
+    warnings = {},
    }
   end
  end
@@ -109,8 +106,9 @@ local Spirit=require("winter.bosses.titan_spirit")
 local Split=require("winter.bosses.titan_splitter")
 local function now() return GameRules:GetGameTime() end
 local gear={}
-for _,slot in ipairs({"hammer","totem","bracer","hair","shoulder"}) do
- gear[#gear+1]="models/heroes/elder_titan/elder_titan_"..slot..".vmdl"
+for _,slot in ipairs({"weapon","back","arm","head","shoulder"}) do
+ local item="frostivus_2018forgemaster_"..slot
+ gear[#gear+1]="models/items/elder_titan/"..item.."/"..item..".vmdl"
 end
 local function free(st) return st and not st.closed and isAlive(st.boss) and not st.stage and not st.split end
 
@@ -288,8 +286,7 @@ function ET.precache(ctx)
  PrecacheUnitByNameSync(ET.CFG.unitName,ctx)
  PrecacheUnitByNameSync(ET.CFG.spiritUnitName,ctx)
  for _,path in ipairs(gear) do PrecacheResource("model",path,ctx) end
- PrecacheResource("model",ET.CFG.slab,ctx)
- PrecacheResource("model",ET.CFG.pit,ctx)
+ Floor.precache(ctx)
  PrecacheResource("particle",ET.ASSETS.stompFx,ctx)
  PrecacheResource("particle",ET.ASSETS.splitterFx,ctx)
  PrecacheResource("particle",ET.ASSETS.ambient,ctx)
@@ -374,11 +371,7 @@ function ET.init()
    local now = GameRules:GetGameTime()
    local bState=mgr.bosses:getBoss("elder_titan")
    if st.closed then return end
-   local phase=bState.phase
    local targets=Driver.tick(mgr,bState,world,now)
-   if phase~=bState.phase then
-    for id,t in pairs(st.tiles) do if t.collapsed then Floor.restore(mgr,st,id) end end
-   end
    if mgr.arena and mgr.arena.aiPaused then return end
    if not targets or not free(st) or now<st.nextActionAt then return end
    local pat,hint=Driver.choose(mgr,bState,world,now,targets)

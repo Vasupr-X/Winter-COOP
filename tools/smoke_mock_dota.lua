@@ -595,8 +595,30 @@ local function installMockDota()
         SetTableValue = function() end,
         GetTableValue = function() return nil end,
     }
+    -- Map-owned entities outlive an encounter. Bind only names present in Hammer.
+    local brushes={}
+    DoEntFireByInstanceHandle=function(u,input)
+        assert(input=="Enable" or input=="Disable")
+        u.hidden=input=="Disable"
+    end
     Entities = {
-        FindByName = function() return nil end,
+        FindByName = function(_,_,name)
+            local x,y=name:match("^et_tile_([%d%-]+)_([%d%-]+)$")
+            if not x then return nil end
+            if not brushes[name] then
+                local fh=assert(io.open(repoRoot.."/files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/maps/winter_coliseum.vmap","rb"))
+                local source=fh:read("*a")
+                fh:close()
+                for gx,gy in source:gmatch('"targetname" "string" "et_tile_([%d%-]+)_([%d%-]+)"') do
+                    local id="et_tile_"..gx.."_"..gy
+                    assert(not brushes[id],"duplicate "..id)
+                    local u=makeUnit(id,Vector(480*tonumber(gx),480*tonumber(gy),-168),DOTA_TEAM_NEUTRALS,false,-1)
+                    function u:SetRenderColor(r,g,b) self.tint={r,g,b} end
+                    brushes[id]=u
+                end
+            end
+            return brushes[name]
+        end,
         FindByClassname = function() return nil end,
         FindAllByClassname = function() return {} end,
         FindAllInSphere = function() return {} end,
@@ -972,9 +994,9 @@ do
         local S=require("winter.bosses.titan_spirit")
         local Run=require("winter.run")
         local m=require("winter.encounters.manager").new()
-        local p=Vector(0,0,128)
+        local p=Vector(0,0,-128)
         local b=env.makeUnit(ET.CFG.unitName,p,DOTA_TEAM_BADGUYS,false,-1)
-        local h=env.makeUnit("npc_dota_hero_sven",Vector(480,0,128),DOTA_TEAM_GOODGUYS,true,0)
+        local h=env.makeUnit("npc_dota_hero_sven",Vector(480,0,-128),DOTA_TEAM_GOODGUYS,true,0)
         local team={[0]=h}
         local run=Run.new()
         m:bind({arena={center=p,foes={}},run=Run,runState=run,team=team})
@@ -982,7 +1004,12 @@ do
             falls={},tiles=ET.buildTileGrid(p),spirits={},sources={},floor=F,damage=ApplyDamage}
         local tile=st.tiles.et_tile_1_0
         st.tiles={[tile.id]=tile}
-        F.mount(tile,st.cfg)
+        assert(F.mount(tile,st.cfg))
+        assert(F.warn(tile,"a") and F.warn(tile,"b"))
+        F.cancel(tile,"a")
+        assert(tile.crack and tile.brush.tint[2]==136)
+        F.cancel(tile,"b")
+        assert(not tile.crack and tile.brush.tint[2]==255)
         local sp=S.send(st,h:GetAbsOrigin())
         assert(sp.unit:GetAbsOrigin().x==0)
         env.advanceTime(.25)
@@ -1006,7 +1033,7 @@ do
         function h:RemoveVerticalMotionController(controller) released=controller==fall end
         fall:OnCreated()
         fall:UpdateVerticalMotion(h,ET.CFG.dropTime/2)
-        assert(math.abs(h:GetAbsOrigin().z-48)<.01)
+        assert(math.abs(h:GetAbsOrigin().z+208)<.01)
         fall:OnDestroy()
         assert(released)
         env.advanceTime(.5)
@@ -1016,13 +1043,15 @@ do
         Run.down(run,0,1)
         Run.down(run,0,2)
         assert(Run.hearts(run,0)==count-1)
-        env.advanceTime(st.cfg.restoreTime)
+        env.advanceTime(60)
         F.tick(m,st)
-        assert(F.support(st,sp.dest) and not tile.parts[1].pit)
-        local slab,unit=tile.parts[1].slab,sp.unit
+        assert(not F.support(st,sp.dest) and tile.brush.hidden and tile.brush:GetAbsOrigin().z<-832)
+        assert(F.restoreAll(m,st)==1 and F.restoreAll(m,st)==0)
+        assert(F.support(st,sp.dest) and not tile.brush.hidden and tile.brush:GetAbsOrigin().z==-168)
+        local slab,unit=tile.brush,sp.unit
         S.dispose(sp)
         F.clear(m,st)
-        assert(slab:IsNull() and unit:IsNull() and #env.doubleDestroyedParticles==0)
+        assert(not slab:IsNull() and unit:IsNull() and #env.doubleDestroyedParticles==0)
     end)
     record(ok and "PASS" or "FAIL","L2_ET_SINGLE",ok and "flight, stomp, fall, down guard, restore, disposal" or tostring(err))
 end
@@ -1036,9 +1065,9 @@ do
         local Run=require("winter.run")
         local m=require("winter.encounters.manager").new()
         local team={}
-        local center=Vector(0,0,128)
+        local center=Vector(0,0,-128)
         local arena={center=center,foes={},pending={},clear=function() end}
-        for i,p in ipairs({Vector(960,0,128),Vector(0,-960,128),Vector(-960,0,128),Vector(0,960,128)}) do
+        for i,p in ipairs({Vector(960,0,-128),Vector(0,-960,-128),Vector(-960,0,-128),Vector(0,960,-128)}) do
             team[i]=env.makeUnit("npc_dota_hero_sven",p,DOTA_TEAM_GOODGUYS,true,i)
         end
         m:bind({arena=arena,team=team,run=Run,runState=Run.new()})
@@ -1046,7 +1075,7 @@ do
         local function start()
             m:start("boss_elder_titan",4,env.getTime())
             local st=assert(m.active.etState)
-            assert(st.tiles.et_tile_0_0.parts and m.bosses:getBoss("elder_titan"))
+            assert(st.tiles.et_tile_0_0.brush and m.bosses:getBoss("elder_titan"))
             return st
         end
         local st=start()
@@ -1084,7 +1113,11 @@ do
         assert(bonus:GetModifierPreAttack_BonusDamage()==80*st.success)
         assert(not team[4]:HasModifier("modifier_wc_et_order_spirit"))
         assert(st.boss:FindModifierByName("modifier_wc_et_return"):GetStackCount()==st.success)
-        step(130)
+        step(190)
+        local stats=st.floor.stats(st)
+        assert(stats.open>0 and stats.total==25 and stats.fraction==stats.open/25)
+        assert(st.floor.restoreAll(m,st)==stats.open)
+        assert(not next(m.world.unavailableZones))
         for _,t in pairs(st.tiles) do assert(t.state=="solid") end
         for _,h in pairs(team) do h:RespawnHero() end
         for _,pattern in ipairs({"cross_split","single_line","radial_fissure"}) do
@@ -1096,10 +1129,10 @@ do
                 team[2]:SetAbsOrigin(st.boss:GetAbsOrigin()+Vector(500,141,0))
             elseif pattern=="single_line" then
                 assert(l[1].dir.y==-1 and l[1].a.y==ET.CFG.north)
-                team[1]:SetAbsOrigin(Vector(480,0,128))
+                team[1]:SetAbsOrigin(Vector(480,0,-128))
             else
                 assert(l[5].delay<l[4].delay)
-                team[1]:SetAbsOrigin(Vector(420,0,128))
+                team[1]:SetAbsOrigin(Vector(420,0,-128))
             end
             step(40)
             assert(#env.damageEvents==before,"early splitter")

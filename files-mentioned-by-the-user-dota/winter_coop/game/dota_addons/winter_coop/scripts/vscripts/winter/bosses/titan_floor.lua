@@ -1,32 +1,80 @@
--- Support is owned by the encounter, not by Dota's baked walk mesh.
+-- Hammer owns the brush entities. Never enqueue them for entity cleanup.
+-- The invisible nav sheet is independent of the visible, moving floor.
 local F={}
 local function now() return GameRules:GetGameTime() end
 local function live(u) return u and not u:IsNull() and u:IsAlive() end
 local function ground(p) return GetGroundPosition(Vector(p.x,p.y,256),nil) end
-local function prop(path,p,scale)
- local u=SpawnEntityFromTableSynchronous("prop_dynamic",{model=path,origin=p,solid=0,modelscale=scale})
- assert(u and not u:IsNull(),"ET failed to spawn "..path)
- if u.SetModelScale then u:SetModelScale(scale) end
- return u
+local cracks="particles/units/heroes/hero_elder_titan/elder_titan_echo_stomp_cracks.vpcf"
+local rubble="particles/units/heroes/hero_elder_titan/elder_titan_echo_stomp_debris_large.vpcf"
+local function valid(u) return u and not u:IsNull() end
+function F.precache(ctx)
+ PrecacheResource("particle",cracks,ctx)
+ PrecacheResource("particle",rubble,ctx)
 end
-local function move(u,p)
- if u and not u:IsNull() then u:SetAbsOrigin(p) end
+local function fx(path,t)
+ local id=ParticleManager:CreateParticle(path,PATTACH_WORLDORIGIN,nil)
+ ParticleManager:SetParticleControl(id,0,t.center+Vector(0,0,3))
+ ParticleManager:SetParticleControl(id,1,Vector(t.halfSize,t.halfSize,0))
+ return id
+end
+local function input(t,command)
+ DoEntFireByInstanceHandle(t.brush,command,"",0,nil,nil)
 end
 function F.mount(t,c)
- local p=ground(t.center)
- t.center=p
- t.parts={}
- -- Subdivide only near a change in elevation. Sample each piece independently.
- local n=1
- for x=-1,1 do for y=-1,1 do
-  if math.abs(ground(p+Vector(x*(t.halfSize-1),y*(t.halfSize-1),0)).z-p.z)>8 then n=4 end
- end end
- for i=1,n do for j=1,n do
-  local q=ground(p+Vector((i-.5-n/2)*c.tileSize/n,(j-.5-n/2)*c.tileSize/n,0))
-  local part={base=q+Vector(0,0,6),scale=c.tileSize/(480*n)}
-  table.insert(t.parts,part)
-  part.slab=prop(c.slab,part.base,part.scale)
- end end
+ local b=Entities:FindByName(nil,t.id)
+ if not valid(b) then
+  for _,u in ipairs(Entities:FindAllByClassname("func_brush")) do
+   if u:GetName():sub(-#t.id)==t.id then b=u break end
+  end
+ end
+ t.home=Vector(t.gx*480,t.gy*480,-168)
+ if not valid(b) or (b:GetAbsOrigin()-t.home):Length2D()>1 or c.tileSize~=480 then
+  print("[WC][ET] unbound Hammer brush "..t.id..", disabled floor damage")
+  return false
+ end
+ t.center=t.home+Vector(0,0,40)
+ t.brush=b
+ t.warnings={}
+ b:SetAbsOrigin(t.home)
+ if b.SetRenderColor then b:SetRenderColor(255,255,255) end
+ input(t,"Enable")
+ return true
+end
+local function resetWarning(t)
+ if t.crack then
+  ParticleManager:DestroyParticle(t.crack,true)
+  ParticleManager:ReleaseParticleIndex(t.crack)
+  t.crack=nil
+ end
+ t.warnings={}
+ if valid(t.brush) and t.brush.SetRenderColor then t.brush:SetRenderColor(255,255,255) end
+ if not t.collapsed then t.state="solid" end
+end
+-- Overlapping windups share a single crack. Each source cancels its own key.
+function F.warn(t,key)
+ if not t or t.collapsed or not valid(t.brush) then return false end
+ t.warnings[key]=true
+ if t.state~="warning" then
+  t.state="warning"
+  if t.brush.SetRenderColor then t.brush:SetRenderColor(255,136,68) end
+  t.crack=fx(cracks,t)
+ end
+ return true
+end
+function F.cancel(t,key)
+ if not t.warnings then return end
+ t.warnings[key]=nil
+ if not next(t.warnings) then resetWarning(t) end
+end
+function F.stats(st)
+ local total,open=0,0
+ for _,t in pairs(st.tiles) do
+  if valid(t.brush) then
+   total=total+1
+   if t.collapsed then open=open+1 end
+  end
+ end
+ return {total=total,open=open,fraction=total>0 and open/total or 0}
 end
 function F.support(st,p)
  local c=st.cfg
@@ -42,27 +90,30 @@ function F.support(st,p)
  if math.max(math.abs(p.x-st.center.x),math.abs(p.y-st.center.y))>=edge then return true end
  return not hit,hit
 end
-function F.restore(m,st,id)
- local t=st.tiles[id]
- if not t then return end
- for _,part in ipairs(t.parts or {}) do
-  if part.slab.SetModelScale then part.slab:SetModelScale(part.scale) end
-  move(part.slab,part.base)
-  if part.pit and not part.pit:IsNull() then UTIL_Remove(part.pit) end
-  part.pit=nil
+-- One transaction for the whole field. No phase/age/percentage policy here.
+function F.restoreAll(m,st)
+ local restored=0
+ for id,t in pairs(st.tiles) do
+  resetWarning(t)
+  if t.collapsed then
+   if valid(t.brush) then
+    t.brush:SetAbsOrigin(t.home)
+    input(t,"Enable")
+   end
+   m.world:setUnavailableZone(id,nil)
+   m.objects:removeHazard(id,"restored")
+   restored=restored+1
+  end
+  t.collapsed=false t.state="solid" t.openAt=nil t.hidden=nil
  end
- if t.collapsed then
-  m.world:setUnavailableZone(id,nil)
-  m.objects:removeHazard(id,"restored")
- end
- t.collapsed=false t.state="solid" t.openAt=nil t.offset=nil
+ return restored
 end
 function F.drop(m,st,t)
- if t.collapsed or st.inside(st.boss:GetAbsOrigin(),t) then return false end
+ if not t or st.closed or st.tiles[t.id]~=t or not valid(t.brush) or t.collapsed
+    or not live(st.boss) or st.inside(st.boss:GetAbsOrigin(),t) then return false end
+ resetWarning(t)
  t.collapsed=true t.state="collapsed" t.openAt=now()
- for _,part in ipairs(t.parts) do
-  part.pit=prop(st.cfg.pit,part.base-Vector(0,0,3),part.scale)
- end
+ ParticleManager:ReleaseParticleIndex(fx(rubble,t))
  m.world:setUnavailableZone(t.id,{pos=t.center,radius=t.halfSize,kind="chasm",halfSize=t.halfSize})
  m.objects:registerHazard({id=t.id,kind="et_chasm",shape="square",pos=t.center,
   width=t.halfSize*2,radius=t.halfSize,severity=4,telegraph=false})
@@ -81,22 +132,19 @@ local function refuge(st,p)
 end
 function F.tick(m,st)
  local c=st.cfg
- for id,t in pairs(st.tiles) do
-  if t.collapsed then
-   local age=now()-t.openAt
-   if age>=c.restoreTime then F.restore(m,st,id)
-   else
-    local rise=(c.restoreTime-age)/c.dropTime
-    local amount=math.min(1,(age/c.dropTime)^2,rise)
-    if rise<1 then t.state="restoring" end
-    if t.offset~=amount then
-     for _,part in ipairs(t.parts) do
-      -- Pull edges apart while the slab sinks behind the dark interior.
-      if part.slab.SetModelScale then part.slab:SetModelScale(part.scale*(1-.35*amount)) end
-      move(part.slab,part.base-Vector(0,0,amount*amount*96))
-     end
-     t.offset=amount
-    end
+ local time=now()
+ for _,t in pairs(st.tiles) do
+  if t.collapsed and not t.hidden then
+   if not valid(t.brush) then
+    F.restoreAll(m,st)
+    print("[WC][ET] missing brush during collapse "..t.id)
+    return
+   end
+   local k=math.min(1,(time-t.openAt)/c.dropTime)
+   t.brush:SetAbsOrigin(t.home-Vector(0,0,768*k*k))
+   if k>=1 then
+    input(t,"Disable")
+    t.hidden=true
    end
   end
  end
@@ -128,13 +176,7 @@ function F.tick(m,st)
  end
 end
 function F.clear(m,st)
- for id,t in pairs(st.tiles) do
-  F.restore(m,st,id)
-  for _,part in ipairs(t.parts or {}) do
-   if part.slab and not part.slab:IsNull() then UTIL_Remove(part.slab) end
-  end
-  t.parts={}
- end
+ F.restoreAll(m,st)
  for h,f in pairs(st.falls) do
   if live(h) then
    h:RemoveModifierByName("modifier_wc_et_fall")
