@@ -481,6 +481,7 @@ foreach ($lf in $luaFiles) {
     $lines = $clean -split "`r?`n"
     foreach ($dm in [regex]::Matches($clean, 'ParticleManager:DestroyParticle\s*\(\s*([^,\)\s]+)')) {
         $arg = $dm.Groups[1].Value.Trim()
+        $argBase = ($arg -replace '\[.*$', '').Trim()
         $pos = $dm.Index
         $inHelper = $false
         foreach ($hr in $helperRanges) {
@@ -490,6 +491,8 @@ foreach ($lf in $luaFiles) {
             }
         }
         if ($inHelper) { continue }
+        # Only flag if this variable or table was tracked via :trackParticle()
+        if (-not ($trackedVars.Contains($arg) -or $trackedTables.Contains($argBase))) { continue }
 
         $ln = Get-LineNumber $clean $pos
         # Require an explicit :untrackParticle(<same arg>) BEFORE this DestroyParticle in the same function block
@@ -502,7 +505,7 @@ foreach ($lf in $luaFiles) {
         $untrackPattern = ':untrackParticle\s*\(\s*' + [regex]::Escape($arg) + '\s*\)'
         if ($precedingLines -notmatch $untrackPattern) {
             $doubleRelFails++
-            Add-Finding "FAIL" "L1_PARTICLE_DOUBLE_RELEASE" "File tracks particles via :trackParticle() AND manually calls ParticleManager:DestroyParticle($arg, ...) without a preceding :untrackParticle($arg) in the same function" "${rel}:$ln"
+            Add-Finding "FAIL" "L1_PARTICLE_DOUBLE_RELEASE" "Tracked particle '$arg' manually destroyed via ParticleManager:DestroyParticle($arg, ...) without a preceding :untrackParticle($arg) in the same function" "${rel}:$ln"
         }
     }
 }

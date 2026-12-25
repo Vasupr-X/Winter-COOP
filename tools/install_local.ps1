@@ -388,7 +388,7 @@ function Invoke-GitCapture([string]$RepoPath, [string[]]$GitArgs) {
 function Get-GitMetadata([string]$RepoPath, [bool]$AllowDirtyFlag) {
     $branchRes = Invoke-GitCapture $RepoPath @("rev-parse", "--abbrev-ref", "HEAD")
     $shaRes = Invoke-GitCapture $RepoPath @("rev-parse", "HEAD")
-    $statusRes = Invoke-GitCapture $RepoPath @("status", "--porcelain")
+    $statusRes = Invoke-GitCapture $RepoPath @("status", "--porcelain", "--", ".", ":!handoff/results/")
 
     $branch = if ($branchRes.ok -and $branchRes.output) { $branchRes.output } else { "unknown" }
     $headSha = if ($shaRes.ok -and $shaRes.output) { $shaRes.output } else { "unknown" }
@@ -901,7 +901,7 @@ function Recover-UnfinishedTransaction([string]$ResolvedBackupDir, [string]$Reso
             } elseif ($state -eq "SWAPPED" -and [bool]$t.existed_before) {
                 $bkInfo = if (Test-HasProperty $tx "backup_dir") { [string]$tx.backup_dir } else { "<unknown>" }
                 throw "Unrecoverable SWAPPED transaction for [$relPath]: existed_before=true but '$prevDir' is missing. Refuse to claim ROLLED_BACK; inspect live addon or restore manually from backup '$bkInfo'."
-            } elseif ($state -eq "SWAPPED" -and -not [bool]$t.existed_before -and (Safe-TestPath $targetDir)) {
+            } elseif (($state -eq "SWAPPED" -or $state -eq "PREPARED") -and -not [bool]$t.existed_before -and (Safe-TestPath $targetDir)) {
                 Assert-NoReparsePoint $targetDir
                 if (Safe-TestPath $failedDir) {
                     Remove-DirectoryStrictlyInside $failedDir $parentDir "winter_coop.__failed_"
@@ -997,22 +997,29 @@ function Invoke-VerifyReviewFile([string]$ReviewPath, [string]$RepoPath, [string
         throw "Guard 2 FAILED: reviewed_commit_sha '$reviewedCommitSha' is not an ancestor of HEAD ($($GitMeta.head_sha))."
     }
 
-    # Immutability proof: game files must NOT have changed since reviewed_commit_sha!
-    $diffRes = Invoke-GitCapture $RepoPath @("diff", "--name-only", "${reviewedCommitSha}..HEAD", "--", $GameScopePath)
+    # Immutability proof: neither game files nor tools/ (validators/installer/schemas) may change after reviewed_commit_sha!
+    $diffRes = Invoke-GitCapture $RepoPath @("diff", "--name-only", "${reviewedCommitSha}..HEAD", "--", $GameScopePath, "tools/")
     if (-not $diffRes.ok) {
         throw "Guard 2 FAILED: git diff failed while verifying immutability: $($diffRes.stderr)"
     }
     if (-not [string]::IsNullOrWhiteSpace($diffRes.output)) {
-        throw "Guard 2 FAILED: Game files changed after reviewed_commit_sha '$reviewedCommitSha':`n$($diffRes.output)"
+        throw "Guard 2 FAILED: Game or tools/ files changed after reviewed_commit_sha '$reviewedCommitSha':`n$($diffRes.output)"
     }
 
-    # Also reject uncommitted modifications inside game scope
-    $dirtyGameRes = Invoke-GitCapture $RepoPath @("status", "--porcelain", "--", $GameScopePath)
+    # Also reject uncommitted modifications AND gitignored/untracked junk inside game scope or tools/
+    $dirtyGameRes = Invoke-GitCapture $RepoPath @("status", "--ignored", "--porcelain", "--", $GameScopePath)
     if (-not $dirtyGameRes.ok) {
         throw "Guard 2 FAILED: git status failed on game scope: $($dirtyGameRes.stderr)"
     }
     if (-not [string]::IsNullOrWhiteSpace($dirtyGameRes.output)) {
-        throw "Guard 2 FAILED: Uncommitted modifications exist in '$GameScopePath' relative to reviewed commit:`n$($dirtyGameRes.output)"
+        throw "Guard 2 FAILED: Uncommitted or gitignored files exist in '$GameScopePath' relative to reviewed commit:`n$($dirtyGameRes.output)"
+    }
+    $dirtyToolsRes = Invoke-GitCapture $RepoPath @("status", "--porcelain", "--", "tools/")
+    if (-not $dirtyToolsRes.ok) {
+        throw "Guard 2 FAILED: git status failed on tools/: $($dirtyToolsRes.stderr)"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($dirtyToolsRes.output)) {
+        throw "Guard 2 FAILED: Uncommitted modifications exist in 'tools/' relative to reviewed commit:`n$($dirtyToolsRes.output)"
     }
 
     $reviewerModel = if (Test-HasProperty $reviewObj "reviewer_model") { [string]$reviewObj.reviewer_model } else { "unknown" }

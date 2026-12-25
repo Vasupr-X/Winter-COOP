@@ -181,6 +181,7 @@ function ET.clearCrack(mgr, fx)
     if fx then
         mgr:untrackParticle(fx)
         local fx2 = ParticleManager:CreateParticle(ET.ASSETS.crackFx, PATTACH_WORLDORIGIN, nil)
+        mgr:trackParticle(fx2)
         ParticleManager:DestroyParticle(fx2, false)
     end
 end

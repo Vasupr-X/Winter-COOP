@@ -14,7 +14,7 @@
 
 ## 1. Фактическое состояние репозитория (`6c61f4f`)
 
-1. **Phase-2 каталог `docs/reference/dota2/catalog/items_subset.json` и скрипт `tools/export_dota2_catalog.ps1` на `6c61f4f` отсутствуют** `[PRACTICALLY_CONFIRMED]` (проверено поиском по всему дереву `E:\Projects\tempdoner`, ссылка в `HANDOFF.md` ведёт на ещё не экспортированный файл).
+1. **Детерминированный скрипт экспорта Phase 2 (`tools/export_dota2_catalog.ps1`) подготовлен на `dev/r7-trunk`**, но авто-извлечённый каталог `docs/reference/dota2/catalog/auto/items_subset.json` ещё требует разового локального запуска Codex против `pak01_dir` `[PRACTICALLY_CONFIRMED]`.
 2. **Все 5 `.vmdl`-моделей комплекта подтверждены в локальном `pak01_dir` Codex'ом** (`ELDER_TITAN_FLOOR_R7.md:11`) `[PRACTICALLY_CONFIRMED]`:
    - `models/items/elder_titan/frostivus_2018forgemaster_weapon/frostivus_2018forgemaster_weapon.vmdl`
    - `models/items/elder_titan/frostivus_2018forgemaster_back/frostivus_2018forgemaster_back.vmdl`

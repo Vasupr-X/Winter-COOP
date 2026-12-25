@@ -420,14 +420,20 @@ if (-not $ancCheck.ok) {
     exit 1
 }
 
-# Immutability proof: NO game changes allowed after reviewed_commit_sha!
-$immutDiff = Invoke-GitCapture $resolvedRepoRoot @("diff", "--name-only", "${reviewedCommitSha}..HEAD", "--", $GameScopePath)
+# Immutability proof: NO game or tools/ changes allowed after reviewed_commit_sha, and NO gitignored files in game scope!
+$immutDiff = Invoke-GitCapture $resolvedRepoRoot @("diff", "--name-only", "${reviewedCommitSha}..HEAD", "--", $GameScopePath, "tools/")
 if (-not $immutDiff.ok -or -not [string]::IsNullOrWhiteSpace($immutDiff.output)) {
-    Write-Output "[FAIL] Guard 2 FAILED: Immutability broken — files under '$GameScopePath' changed after $reviewedCommitSha!"
+    Write-Output "[FAIL] Guard 2 FAILED: Immutability broken — files under '$GameScopePath' or 'tools/' changed after $reviewedCommitSha!"
     if ($immutDiff.output) { Write-Output $immutDiff.output }
     exit 1
 }
-Write-Output "[INFO] Immutability verified: git diff ${reviewedCommitSha}..HEAD -- $GameScopePath is EMPTY."
+$ignoredGame = Invoke-GitCapture $resolvedRepoRoot @("status", "--ignored", "--porcelain", "--", $GameScopePath)
+if (-not $ignoredGame.ok -or -not [string]::IsNullOrWhiteSpace($ignoredGame.output)) {
+    Write-Output "[FAIL] Guard 2 FAILED: Uncommitted or gitignored files exist under '$GameScopePath'!"
+    if ($ignoredGame.output) { Write-Output $ignoredGame.output }
+    exit 1
+}
+Write-Output "[INFO] Immutability verified: git diff ${reviewedCommitSha}..HEAD -- $GameScopePath tools/ is EMPTY and no ignored files exist in game scope."
 
 if ($reviewFamily -eq "SAME_FAMILY_FALLBACK") {
     Write-Output "[WARN] =================================================================="

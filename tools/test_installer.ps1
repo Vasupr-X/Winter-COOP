@@ -56,6 +56,25 @@ function Run-Ps([string[]]$ArgsList) {
     return @{ exit_code = $p.ExitCode; stdout = $out; stderr = $err }
 }
 
+function Run-Git([string]$RepoDir, [string[]]$GitArgs) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = (Get-Command "git").Source
+    $allArgs = @("-C", $RepoDir) + $GitArgs
+    $psi.Arguments = ($allArgs | ForEach-Object {
+        if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+    }) -join " "
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $out = $p.StandardOutput.ReadToEnd()
+    $err = $p.StandardError.ReadToEnd()
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) { throw "git $($GitArgs -join ' ') failed ($($p.ExitCode)): $err" }
+    return $out.Trim()
+}
+
 function Write-Utf8([string]$Path, [string]$Text) {
     $parent = Split-Path -Parent $Path
     if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
@@ -162,6 +181,74 @@ try {
     Assert-Test ($r6.exit_code -ne 0 -and $r6.stdout.Contains("SECURITY VIOLATION: Disallowed/unknown key 'command'")) `
         "handoff_rejects_unknown_command_key" `
         "exit=$($r6.exit_code), rejectedCommandKey=$($r6.stdout.Contains(""SECURITY VIOLATION: Disallowed/unknown key 'command'""))"
+
+    # Test 7: Guard 4 reinstalls cleanly when live folder was manually deleted (must NOT falsely skip!)
+    Remove-Item -LiteralPath (Join-Path $backupRoot "install_tx.json") -Force
+    Remove-Item -LiteralPath $liveAddon -Recurse -Force
+    $r7 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installScript,
+        "-DotaRoot", $fakeDota, "-RepoRoot", $fakeRepo, "-BackupDir", $backupRoot,
+        "-RequestId", "test-clean-v2")
+    $r7Exists = Test-Path -LiteralPath (Join-Path $liveAddon "scripts\vscripts\addon_game_mode.lua")
+    Assert-Test ($r7.exit_code -eq 0 -and $r7Exists -and -not $r7.stdout.Contains("ALREADY_APPLIED")) `
+        "reinstall_when_live_folder_deleted" `
+        "exit=$($r7.exit_code), restoredLive=$r7Exists, skipped=$($r7.stdout.Contains('ALREADY_APPLIED'))"
+
+    # Test 8: Real temporary git repo verifying Guard 1 (wrong branch) & Guard 2 (wrong verdict, post-review tools/ edit, gitignored junk in game folder)
+    $gitRepo = Join-Path $tmpRoot "git_repo"
+    $gitAddon = Join-Path $gitRepo "files-mentioned-by-the-user-dota\winter_coop\game\dota_addons\winter_coop"
+    Write-Utf8 (Join-Path $gitRepo ".gitignore") "*.tmp`n"
+    Write-Utf8 (Join-Path $gitAddon "scripts\vscripts\addon_game_mode.lua") "-- GIT V1`n"
+    Write-Utf8 (Join-Path $gitRepo "tools\dummy.ps1") "# v1`n"
+    $null = Run-Git $gitRepo @("init", "-b", "dev/r7-trunk")
+    $null = Run-Git $gitRepo @("config", "core.autocrlf", "false")
+    $null = Run-Git $gitRepo @("config", "user.email", "test@example.com")
+    $null = Run-Git $gitRepo @("config", "user.name", "Test")
+    $null = Run-Git $gitRepo @("add", "-A")
+    $null = Run-Git $gitRepo @("commit", "-m", "init")
+    $revSha = Run-Git $gitRepo @("rev-parse", "HEAD")
+    $revTree = Run-Git $gitRepo @("rev-parse", "HEAD^{tree}")
+
+    $revDir = Join-Path $gitRepo "handoff\reviews"
+    $badVerdictPath = Join-Path $revDir "bad-verdict.json"
+    Write-Utf8 $badVerdictPath (@{ schema_version=1; req_id="bad-verdict"; base_ref="dev/r7-trunk"; reviewed_commit_sha=$revSha; reviewed_tree_sha=$revTree; verdict="CHANGES_REQUESTED"; reviewer_model="claude-opus-5-5-high"; review_family="CROSS_FAMILY_CLAUDE"; attempts=1; validators_exit=0; timestamp_utc="2026-12-25T00:00:00Z"; summary_path="handoff/reviews/bad-verdict.md" } | ConvertTo-Json)
+    $goodRevPath = Join-Path $revDir "good-rev.json"
+    Write-Utf8 $goodRevPath (@{ schema_version=1; req_id="good-rev"; base_ref="dev/r7-trunk"; reviewed_commit_sha=$revSha; reviewed_tree_sha=$revTree; verdict="APPROVE_FOR_PLAYTEST"; reviewer_model="claude-opus-5-5-high"; review_family="CROSS_FAMILY_CLAUDE"; attempts=1; validators_exit=0; timestamp_utc="2026-12-25T00:00:00Z"; summary_path="handoff/reviews/good-rev.md" } | ConvertTo-Json)
+    $null = Run-Git $gitRepo @("add", "handoff/reviews/")
+    $null = Run-Git $gitRepo @("commit", "-m", "add reviews")
+
+    # 8a: Wrong branch rejected
+    $r8a = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installScript,
+        "-DotaRoot", $fakeDota, "-RepoRoot", $gitRepo, "-BackupDir", $backupRoot,
+        "-ExpectedBranch", "main", "-RequireClean", "-SkipOriginCheck")
+    Assert-Test ($r8a.exit_code -ne 0 -and $r8a.stdout.Contains("Guard 1 FAILED")) `
+        "guard1_rejects_wrong_branch" "exit=$($r8a.exit_code)"
+
+    # 8b: CHANGES_REQUESTED verdict rejected
+    $r8b = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installScript,
+        "-DotaRoot", $fakeDota, "-RepoRoot", $gitRepo, "-BackupDir", $backupRoot,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified", "-ReviewFile", $badVerdictPath, "-SkipOriginCheck")
+    Assert-Test ($r8b.exit_code -ne 0 -and $r8b.stdout.Contains("Guard 2 FAILED")) `
+        "guard2_rejects_changes_requested_verdict" "exit=$($r8b.exit_code)"
+
+    # 8c: Gitignored junk inside game folder rejected by Guard 2
+    $junkFile = Join-Path $gitAddon "unreviewed.tmp"
+    Write-Utf8 $junkFile "junk"
+    $r8c = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installScript,
+        "-DotaRoot", $fakeDota, "-RepoRoot", $gitRepo, "-BackupDir", $backupRoot,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified", "-ReviewFile", $goodRevPath, "-SkipOriginCheck")
+    Remove-Item -LiteralPath $junkFile -Force
+    Assert-Test ($r8c.exit_code -ne 0 -and $r8c.stdout.Contains("Guard 2 FAILED")) `
+        "guard2_rejects_gitignored_file_in_game_scope" "exit=$($r8c.exit_code)"
+
+    # 8d: Post-review commit touching tools/ rejected by Guard 2
+    Write-Utf8 (Join-Path $gitRepo "tools\dummy.ps1") "# tampered after review`n"
+    $null = Run-Git $gitRepo @("add", "tools/dummy.ps1")
+    $null = Run-Git $gitRepo @("commit", "-m", "tamper tools")
+    $r8d = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $installScript,
+        "-DotaRoot", $fakeDota, "-RepoRoot", $gitRepo, "-BackupDir", $backupRoot,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified", "-ReviewFile", $goodRevPath, "-SkipOriginCheck")
+    Assert-Test ($r8d.exit_code -ne 0 -and $r8d.stdout.Contains("Guard 2 FAILED")) `
+        "guard2_rejects_post_review_tools_change" "exit=$($r8d.exit_code)"
 
     Write-Output "--- Installer Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }
