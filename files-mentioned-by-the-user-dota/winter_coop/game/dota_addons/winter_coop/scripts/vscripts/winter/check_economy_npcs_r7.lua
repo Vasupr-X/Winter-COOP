@@ -365,11 +365,34 @@ local function runInner()
   local resFull = Economy.purchaseShopSlot(20, 3, fullHero)
   assert(resFull.ok == false and resFull.reason == "inventory_full" and fullHero:GetGold() == offer3.price + 50 and not offer3.purchased, "Explicit AddItemByName false must refund gold and leave slot unbought")
 
-  -- Special slot purchase (standalone snowflake)
+  -- Live Dota 2 AddItemByName returns nil when inventory is full -> MUST also refund gold and NOT register phantom snowflakes!
+  local nilHero = makeHero({ gold = offer3.price + 50 })
+  nilHero.AddItemByName = function() return nil end
+  local flakeCountBefore = 0
+  for _ in pairs(Snowflakes.playerItems[20] or {}) do flakeCountBefore = flakeCountBefore + 1 end
+  local resNil = Economy.purchaseShopSlot(20, 3, nilHero)
+  local flakeCountAfter = 0
+  for _ in pairs(Snowflakes.playerItems[20] or {}) do flakeCountAfter = flakeCountAfter + 1 end
+  assert(resNil.ok == false and resNil.reason == "inventory_full" and nilHero:GetGold() == offer3.price + 50 and not offer3.purchased, "AddItemByName nil must refund gold and leave slot unbought")
+  assert(flakeCountAfter == flakeCountBefore, "AddItemByName nil must NOT register phantom snowflakes")
+
+  -- Special slot purchase (standalone snowflake, passive_amp, defect_remover)
   shop.specials[1] = { kind = "snowflake", flakeId = "sf_sven_1", rarity = "rare", label = "Test Flake", price = 700, locked = false, purchased = false }
   local specHero = makeHero({ gold = 1000 })
   local resSpec = Economy.purchaseShopSlot(20, 1, specHero, "specials")
   assert(resSpec.ok == true and specHero:GetGold() == 300 and #shop.purchasedSnowflakes == 1 and shop.specials[1].purchased == true, "Special snowflake purchase must deduct gold and record snowflake")
+
+  -- passive_amp upgrades owned item passiveAmpPct; defect_remover rejects cleanly if no defect, removes defect when present
+  shop.specials[2] = { kind = "passive_amp", ampPct = 15, label = "Amp", price = 200, locked = false, purchased = false }
+  local resAmp = Economy.purchaseShopSlot(20, 2, specHero, "specials")
+  assert(resAmp.ok == true and resAmp.snowflakeItem and (resAmp.snowflakeItem.passiveAmpPct or 0) >= 15 and specHero:GetGold() == 100, "passive_amp must upgrade item passiveAmpPct")
+
+  shop.specials[3] = { kind = "defect_remover", label = "Cleanse", price = 50, locked = false, purchased = false }
+  local resNoDef = Economy.purchaseShopSlot(20, 3, specHero, "specials")
+  assert(resNoDef.ok == false and resNoDef.reason == "no_defect_to_remove" and specHero:GetGold() == 100 and not shop.specials[3].purchased, "defect_remover without defect must NOT deduct gold")
+  resAmp.snowflakeItem.defect = { id = "def_armor", value = -2 }
+  local resDef = Economy.purchaseShopSlot(20, 3, specHero, "specials")
+  assert(resDef.ok == true and resAmp.snowflakeItem.defect == nil and specHero:GetGold() == 50, "defect_remover must remove defect and deduct gold")
 
   -- ----------------------------------------------------------------------
   -- (e) NPCs: Yaykin boss-only settle + Oracle all 5 card effects

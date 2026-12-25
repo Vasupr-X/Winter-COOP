@@ -343,6 +343,28 @@ function Economy.purchaseShopSlot(pid, slotIndex, hero, section)
  if gold < price then
   return { ok = false, reason = "not_enough_gold", price = price, gold = gold }
  end
+ local itemName = offer.itemName or offer.itemId
+ local targetFlakeItem = nil
+ if not itemName and (offer.kind == "passive_amp" or offer.kind == "defect_remover") then
+  local pItems = Snowflakes.playerItems and Snowflakes.playerItems[pid] or {}
+  local uids = {}
+  for uid in pairs(pItems) do uids[#uids + 1] = uid end
+  table.sort(uids)
+  for _, uid in ipairs(uids) do
+   local rec = pItems[uid]
+   if offer.kind == "defect_remover" then
+    if rec and rec.defect ~= nil then targetFlakeItem = rec break end
+   else
+    if rec and (not targetFlakeItem or (rec.passiveAmpPct or 0) < (targetFlakeItem.passiveAmpPct or 0)) then
+     targetFlakeItem = rec
+    end
+   end
+  end
+  if not targetFlakeItem then
+   return { ok = false, reason = (offer.kind == "defect_remover") and "no_defect_to_remove" or "no_eligible_item" }
+  end
+ end
+
  local spendReason = rawget(_G, "DOTA_ModifyGold_PurchaseItem") or rawget(_G, "DOTA_ModifyGold_Unspecified") or 0
  local spentVia = nil
  if hero.SpendGold then
@@ -355,12 +377,11 @@ function Economy.purchaseShopSlot(pid, slotIndex, hero, section)
   return { ok = false, reason = "cannot_spend_gold" }
  end
 
- local itemName = offer.itemName or offer.itemId
  local grantedItem = nil
  local flakeRec = nil
  if itemName and hero.AddItemByName then
   grantedItem = hero:AddItemByName(itemName)
-  if grantedItem == false then
+  if not grantedItem then
    if hero.ModifyGold and price > 0 then
     hero:ModifyGold(price, true, rawget(_G, "DOTA_ModifyGold_Unspecified") or 0)
    end
@@ -376,6 +397,12 @@ function Economy.purchaseShopSlot(pid, slotIndex, hero, section)
     shop.ownedRecipes[rName] = true
    end
   end
+ elseif offer.kind == "passive_amp" and targetFlakeItem then
+  targetFlakeItem.passiveAmpPct = (targetFlakeItem.passiveAmpPct or 0) + (tonumber(offer.ampPct) or 10)
+  flakeRec = targetFlakeItem
+ elseif offer.kind == "defect_remover" and targetFlakeItem then
+  targetFlakeItem.defect = nil
+  flakeRec = targetFlakeItem
  elseif offer.kind == "snowflake" and offer.flakeId then
   shop.purchasedSnowflakes = shop.purchasedSnowflakes or {}
   shop.purchasedSnowflakes[#shop.purchasedSnowflakes + 1] = {

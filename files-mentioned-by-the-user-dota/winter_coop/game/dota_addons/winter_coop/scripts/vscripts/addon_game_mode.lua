@@ -125,7 +125,10 @@ local function tick()
    if not s.dead[id] then
     local room=s.returning and Evac.state.safeRoom
     h.deathPlace=room and Vector(room.pos.x,room.pos.y,room.pos.z) or h.deathPlace or h:GetAbsOrigin()
-    if s.phase=="fight" then Commons.onDeath(team,id) end
+    if s.phase=="fight" then
+     Commons.onDeath(team,id)
+     pcall(NPCs.yaykinOnHeroDeath,id)
+    end
     R.down(s,id,t) s.revision=(s.revision or 0)+1
     Encounters.world:recordHeroDown(id,h,R.hearts(s,id))
     print("[Winter] down "..id.." lives="..R.hearts(s,id))
@@ -151,6 +154,7 @@ local function tick()
   for id in pairs(team) do ids[#ids+1]=id end
   local rescued=R.handleWipe(s,ids)
   Evac.cleanup("wipe")
+  pcall(Commons.clearCombatEffects)
   s.returning=false
   Encounters:abort("wipe")
   if rescued then
@@ -351,10 +355,11 @@ function Activate()
    local brewMod=roster.modules and roster.modules.brewmaster
    -- Strict 2-pass filter: Pass 1 Brewmaster (prevent Io from splitting stagger ticks or cancelled lethal Spirit Shell hits!)
    local isBrewStagger=false
+   local vIdx=ft and ft.entindex_victim_const
    if brewMod and brewMod.filterDamage then
     for _,mod in pairs(G.mods) do
      if mod and mod.kind=="brewmaster" then
-      if mod.staggerTick then isBrewStagger=true end
+      if mod.staggerTick and mod.h and mod.h.entindex and vIdx==mod.h:entindex() then isBrewStagger=true end
       local ok,res=pcall(brewMod.filterDamage,mod,ft)
       if ok and type(res)=="table" and res.allow==false then return false end
      end

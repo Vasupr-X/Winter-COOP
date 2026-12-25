@@ -459,14 +459,18 @@ function CommonGifts.getExtraBackpackSlots(pid)
  return 0
 end
 
+function CommonGifts.clearCombatEffects()
+ for id, st in pairs(CommonGifts.playerState) do
+  clearGolems(st)
+  clearPanicBuff(st, id)
+ end
+end
+
 function CommonGifts.onFightEnd(team)
  for id in pairs(team or {}) do
   local st = CommonGifts.ensure(id)
   if st.active.flawless and not st.died then st.amp = st.amp + CommonGifts.BY_ID.flawless.amp + (stats(id).flawless_amp or 0) end
  end
- for id, st in pairs(CommonGifts.playerState) do
-  clearGolems(st)
-  clearPanicBuff(st, id)
- end
+ CommonGifts.clearCombatEffects()
 end
 return CommonGifts

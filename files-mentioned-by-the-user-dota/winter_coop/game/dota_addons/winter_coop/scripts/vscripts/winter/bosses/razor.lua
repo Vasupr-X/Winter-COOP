@@ -200,11 +200,14 @@ function Razor.castStaticLink(mgr, st, target, world)
  end
  if caster.EmitSound then caster:EmitSound(Razor.ASSETS.soundLink) end
  local endsAt = GameRules:GetGameTime() + Razor.CFG.staticLinkDuration
+ local linkDur = Razor.CFG.staticLinkDuration + 6
  local debuff = target:FindModifierByName("modifier_wc_razor_link")
-  or target:AddNewModifier(st.boss, nil, "modifier_wc_razor_link", { duration = Razor.CFG.staticLinkDuration + 6 })
+  or target:AddNewModifier(st.boss, nil, "modifier_wc_razor_link", { duration = linkDur })
+ if debuff and not debuff:IsNull() and debuff.SetDuration then debuff:SetDuration(linkDur, true) end
  -- Stolen damage ALWAYS transfers to Razor (st.boss), never the channeling generator (KB §2.4.7).
  local buff = st.boss:FindModifierByName("modifier_wc_razor_link_buff")
-  or st.boss:AddNewModifier(st.boss, nil, "modifier_wc_razor_link_buff", { duration = Razor.CFG.staticLinkDuration + 6 })
+  or st.boss:AddNewModifier(st.boss, nil, "modifier_wc_razor_link_buff", { duration = linkDur })
+ if buff and not buff:IsNull() and buff.SetDuration then buff:SetDuration(linkDur, true) end
  local fx = nil
  if ParticleManager then
   fx = ParticleManager:CreateParticle(Razor.ASSETS.linkFx, PATTACH_POINT_FOLLOW, caster)
@@ -255,10 +258,10 @@ end
 function Razor.castSyncedPlasmaField(mgr, st)
  if not st or not isAlive(st.boss) then return false end
  if st.boss.EmitSound then st.boss:EmitSound(Razor.ASSETS.soundPlasma) end
- local sources = { { pos = st.boss:GetAbsOrigin(), radius = Razor.CFG.plasmaRadius } }
+ local sources = { { entity = st.boss, pos = st.boss:GetAbsOrigin(), radius = Razor.CFG.plasmaRadius } }
  for _, g in ipairs(st.generators or {}) do
   if isAlive(g) then
-   sources[#sources + 1] = { pos = g:GetAbsOrigin(), radius = Razor.CFG.plasmaGenRadius }
+   sources[#sources + 1] = { entity = g, pos = g:GetAbsOrigin(), radius = Razor.CFG.plasmaGenRadius }
   end
  end
  local now = GameRules:GetGameTime()
@@ -299,10 +302,12 @@ function Razor.castSyncedPlasmaField(mgr, st)
   clearPlasmaHazards(mgr, st, "plasma_detonated", castHazardIds)
   local hitOnce = {}
   for _, src in ipairs(sources) do
-   for id, h in pairs(mgr.team or {}) do
-    if isAlive(h) and not hitOnce[id] and (h:GetAbsOrigin() - src.pos):Length2D() <= src.radius then
-     hitOnce[id] = true
-     Driver.damage({ victim = h, attacker = st.boss, damage = Razor.CFG.plasmaDamage, damage_type = DAMAGE_TYPE_MAGICAL })
+   if isAlive(src.entity) then
+    for id, h in pairs(mgr.team or {}) do
+     if isAlive(h) and not hitOnce[id] and (h:GetAbsOrigin() - src.pos):Length2D() <= src.radius then
+      hitOnce[id] = true
+      Driver.damage({ victim = h, attacker = st.boss, damage = Razor.CFG.plasmaDamage, damage_type = DAMAGE_TYPE_MAGICAL })
+     end
     end
    end
   end

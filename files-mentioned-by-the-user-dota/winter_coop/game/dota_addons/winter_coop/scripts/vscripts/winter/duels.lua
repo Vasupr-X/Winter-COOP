@@ -523,6 +523,8 @@ function Duels.tick(team, now)
      Duels.resolvePair(i, pair.b, now)
     elseif aliveA and not aliveB then
      Duels.resolvePair(i, pair.a, now)
+    elseif not aliveA and not aliveB then
+     Duels.resolvePair(i, pair.a, now)
     elseif now >= Duels.state.roundEndsAt then
      -- Higher HP% wins timeout
      local pctA = getHpPctSafe(hA) or 50
