@@ -349,6 +349,7 @@ function wc_steps:OnSpellStart()
  -- R7 §17.3.7: Genuine 4 independent point-target charges, 20s per-charge recovery [П] (no fake 7s window)
  local charges,nextAt=updateOmni(m)
  if charges<=0 then
+  if self.RefundManaCost then self:RefundManaCost() end
   if nextAt then self:EndCooldown() self:StartCooldown(math.max(0,nextAt-X.now())) end
   return
  end
@@ -426,8 +427,13 @@ function J.sync(m,swap)
  local steps=swap(h,"juggernaut_omni_slash","wc_steps",m.on[4]==1)
  if m.on[4]==1 then
   local charges,nextAt=updateOmni(m)
-  if steps and charges==0 and nextAt and steps.GetCooldownTimeRemaining and steps:GetCooldownTimeRemaining()<=0 then
-   steps:StartCooldown(math.max(0,nextAt-X.now()))
+  if steps then
+   local rem=(steps.GetCooldownTimeRemaining and steps:GetCooldownTimeRemaining()) or 0
+   if charges==0 and nextAt then
+    if rem<=0 then steps:StartCooldown(math.max(0,nextAt-X.now())) end
+   elseif charges>0 and rem>(C.dashGap or .35)+0.05 and steps.EndCooldown then
+    steps:EndCooldown()
+   end
   end
  end
  local o=h:FindAbilityByName("juggernaut_blade_dance")

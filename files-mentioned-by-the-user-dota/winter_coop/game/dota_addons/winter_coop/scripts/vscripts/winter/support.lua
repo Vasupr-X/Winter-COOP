@@ -794,7 +794,7 @@ end
 function io:GetModifierIncomingDamage_Percentage(e)
  if not IsServer() or not e or not self.m or not self.m.on or self.m.on[3]~=1 then return 0 end
  local m=self.m
- if m.empathyFilterWired or IoR7.empathyGuard or m.empathyGuard then return 0 end
+ if IoR7.damageFilterInstalled or m.empathyFilterWired or IoR7.empathyGuard or m.empathyGuard then return 0 end
  local h=self:GetParent()
  if not X.live(h) or (e.target and e.target~=h) then return 0 end
  local raw=tonumber(e.damage) or 0
@@ -811,7 +811,7 @@ end
 function io:OnTakeDamage(e)
  if not IsServer() or not self.m or not self.m.on or self.m.on[3]~=1 then return end
  local m=self.m
- if m.empathyFilterWired or IoR7.empathyGuard or m.empathyGuard then return end
+ if IoR7.damageFilterInstalled or m.empathyFilterWired or IoR7.empathyGuard or m.empathyGuard then return end
  local h=self:GetParent()
  if not X.live(h) or (e.damage or 0)<=1 then return end
  local pre=m.empathyPreReduced
@@ -850,6 +850,7 @@ function I.filterDamage(m,e)
  local attacker=e.attacker or (e.entindex_attacker_const and e.entindex_attacker_const>0 and EntIndexToHScript(e.entindex_attacker_const))
  local inflictor=e.inflictor or (e.entindex_inflictor_const and e.entindex_inflictor_const>0 and EntIndexToHScript(e.entindex_inflictor_const))
  if not X.live(h) or not X.live(victim) or not canReceiveEmpathy(victim) then return pass end
+ if victim:GetTeamNumber()~=h:GetTeamNumber() or (victim.IsRealHero and not victim:IsRealHero()) then return pass end
  local allyList,linkSet=getActiveLinks(m,h)
  if #allyList==0 then return pass end
  local isIo=(victim==h)
@@ -874,8 +875,17 @@ function I.filterModifierGained(m,filterTable)
  local caster=filterTable.caster or (filterTable.entindex_caster_const and filterTable.entindex_caster_const>0 and EntIndexToHScript(filterTable.entindex_caster_const)) or parent
  local ability=filterTable.ability or (filterTable.entindex_ability_const and filterTable.entindex_ability_const>0 and EntIndexToHScript(filterTable.entindex_ability_const))
  if not X.live(h) or not X.live(parent) then return true end
- if X.valid(ability) and ability.GetBehaviorInt and bit and DOTA_ABILITY_BEHAVIOR_AURA then
-  if bit.band(ability:GetBehaviorInt(),DOTA_ABILITY_BEHAVIOR_AURA)~=0 then return true end
+ if parent:GetTeamNumber()~=h:GetTeamNumber() or (parent.IsRealHero and not parent:IsRealHero()) then return true end
+ if caster==parent then return true end
+ if X.valid(ability) and ability.GetBehaviorInt and bit then
+  local beh=ability:GetBehaviorInt()
+  if type(beh)=="number" then
+   local blockMask=(DOTA_ABILITY_BEHAVIOR_AURA or 0)+(DOTA_ABILITY_BEHAVIOR_AOE or 0)+(DOTA_ABILITY_BEHAVIOR_PASSIVE or 0)+(DOTA_ABILITY_BEHAVIOR_TOGGLE or 0)
+   if blockMask>0 and bit.band(beh,blockMask)~=0 then return true end
+   local unitMask=(DOTA_ABILITY_BEHAVIOR_UNIT_TARGET or 0)
+   local nonUnitMask=(DOTA_ABILITY_BEHAVIOR_NO_TARGET or 0)+(DOTA_ABILITY_BEHAVIOR_POINT or 0)
+   if nonUnitMask>0 and bit.band(beh,nonUnitMask)~=0 and (unitMask==0 or bit.band(beh,unitMask)==0) then return true end
+  end
  end
  local allyList,linkSet=getActiveLinks(m,h)
  if #allyList==0 then return true end
@@ -900,7 +910,11 @@ function I.filterModifierGained(m,filterTable)
   m.empathyModGuard=true
   local ok,err=pcall(function()
    for _,c in ipairs(copies) do
-    c.target:AddNewModifier(caster,X.valid(ability) and ability or nil,modName,{duration=c.duration})
+    local existing=c.target.FindModifierByName and c.target:FindModifierByName(modName)
+    local rem=(existing and existing.GetRemainingTime and existing:GetRemainingTime()) or -1
+    if rem<c.duration then
+     c.target:AddNewModifier(caster,X.valid(ability) and ability or nil,modName,{duration=c.duration})
+    end
    end
   end)
   IoR7.empathyModGuard=false
@@ -1025,7 +1039,7 @@ local function stepPortals(m,h,on)
  if pair.active then
   local tpFxKey=(X.fx and X.fx.portalTp) and "portalTp" or "rift"
   R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(ally)
-   if X.live(ally) then
+   if X.live(ally) and not (ally==h and m.rotating) then
     local ap=ally:GetAbsOrigin()
     local latched=ally:HasModifier("modifier_wc_greevil_drag")
     local tp,dest=IoR7.stepUnitPortalCheck(pair,ally:entindex(),{x=ap.x,y=ap.y,z=ap.z},latched)

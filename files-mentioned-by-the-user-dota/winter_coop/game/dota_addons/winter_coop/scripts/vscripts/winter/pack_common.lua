@@ -32,7 +32,7 @@ function X.hurt(h,a,u,n,physical)
  if not X.live(u) then return end
  local hp=u:GetHealth()
  local dealt=ApplyDamage({victim=u,attacker=h,ability=a,damage=n,damage_type=physical and DAMAGE_TYPE_PHYSICAL or DAMAGE_TYPE_MAGICAL})
- X.log("HIT",h,u,a:GetAbilityName(),n,dealt,hp,X.valid(u) and u:GetHealth())
+ X.log("HIT",h,u,(a and a.GetAbilityName and a:GetAbilityName()) or "-",n,dealt,hp,X.valid(u) and u:GetHealth())
 end
 function X.area(h,a,p,r,n,stun)
  local count=0

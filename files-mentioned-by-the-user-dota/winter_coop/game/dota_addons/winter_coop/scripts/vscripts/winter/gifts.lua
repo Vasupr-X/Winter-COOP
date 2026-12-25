@@ -218,9 +218,14 @@ function M:OnAbilityExecuted(e)
   end
  elseif k=="silencer_last_word" and enemy(u) then self:word(u,a,{})
  elseif k=="silencer_global_silence" then
-  self.global=now()+3+a:GetLevel()
+  local dur=(a and a.GetSpecialValueFor and (a:GetSpecialValueFor("tooltip_duration") or 0)) or 0
+  if dur<=0 and a and a.GetSpecialValueFor then dur=a:GetSpecialValueFor("duration") or 0 end
+  if dur<=0 then dur=3+a:GetLevel() end
+  self.global=now()+dur
   self.globalMoveDist=0 self.globalExtUsed=0 self.globalLastPos=h:GetAbsOrigin()
-  R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) v:AddNewModifier(h,a,"modifier_winter_mute",{duration=3+a:GetLevel()}) end)
+  if self:has(S,4) then
+   R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) v:AddNewModifier(h,a,"modifier_winter_mute",{duration=dur}) end)
+  end
  end
 end
 function M:OnDeath(e)
@@ -257,8 +262,17 @@ function M:OnIntervalThink()
  elseif self.kind==J then Z.J.tick(self,Z.swap)
  elseif self.kind==S then
   while self.temp[1] and self.temp[1]<=t do table.remove(self.temp,1) h:CalculateStatBonus(true) end
-  for v,untilTime in pairs(self.buff) do
-   if live(v) and t<untilTime then self:record(1,v) v:Heal(9,nil) else self.buff[v]=nil end
+  if self:has(S,1) then
+   local curse=skill(h,"silencer_curse_of_the_silent") or skill(h,"silencer_arcane_curse")
+   local sMod=R.modules and R.modules.silencer
+   for v,untilTime in pairs(self.buff) do
+    if live(v) and t<untilTime then
+     self:record(1,v)
+     if sMod and sMod.healCurseAlly then sMod.healCurseAlly(h,v,curse,0.2) else v:Heal(9,nil) end
+    else self.buff[v]=nil end
+   end
+  else
+   for v in pairs(self.buff) do self.buff[v]=nil end
   end
   -- R7 §17.3.11: Silent Army gentle movement extension (+0.25s per 300u, capped at +1.5s, ignores teleports/forced motion)
   if self:has(S,4) and self.global and t<self.global and live(h) and not h:IsCurrentlyHorizontalMotionControlled() then

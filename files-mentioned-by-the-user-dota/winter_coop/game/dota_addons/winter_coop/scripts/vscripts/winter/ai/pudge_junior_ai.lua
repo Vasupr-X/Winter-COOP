@@ -437,6 +437,11 @@ function PJ.castHookOn(ctx,targetPos,useReverse)
  end
  if useReverse and castName=="wc_reverse_hook" then
   son.wcForceHook=true
+  local nowT=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+  son.wcForceHookUntil=nowT+0.8
+ else
+  son.wcForceHook=nil
+  son.wcForceHookUntil=nil
  end
  local pid=(father and father.GetPlayerOwnerID) and father:GetPlayerOwnerID() or -1
  local aim=clampGround(targetPos,son)

@@ -5,7 +5,7 @@ local P={}
 P.CFG={
  innateStrBonusPct=0.50,    -- [П] +50% Strength from bonus/non-base sources
  rotHealReductionPct=-25,   -- [П] -25% incoming heal amplification while passive Rot runs
- rotRegenReductionPct=-25,  -- [П] -25% HP regen amplification while passive Rot runs (pending L1 schema entry)
+ rotRegenReductionPct=-25,  -- [П] -25% HP regen amplification while passive Rot runs
  rotPushCooldown=13.0,      -- [П] 12-15s CD for active gas push forward
  rotCloudRadiusMin=380,     -- [П] minimum radius for enlarged stationary gas cloud
  rotCloudRadiusMult=1.35,   -- [П] multiplier over C.radius for stationary cloud
@@ -107,7 +107,8 @@ function wc_reverse_hook:GetCooldown(l) return self:GetCaster():FindAbilityByNam
 function wc_reverse_hook:OnSpellStart()
  local h=self:GetCaster()
  local o=h:FindAbilityByName("pudge_meat_hook")
- local forced=h.wcForceHook h.wcForceHook=nil
+ local forced=h.wcForceHook and (not h.wcForceHookUntil or X.now()<=h.wcForceHookUntil)
+ h.wcForceHook=nil h.wcForceHookUntil=nil
  if not forced and not self:ShouldAltCast() then
   X.log("NATIVE_HOOK",h,nil,self:GetCursorPosition())
   o:OnSpellStart()
@@ -274,6 +275,33 @@ function P.tick(m)
   stopPassiveRot(m)
  end
  local t=X.now()
+ -- Handle Rot toggle immediately (do not wait for 0.2s C.tick throttle, preventing native Rot self-damage/sound leak!)
+ if passiveOn and a.GetToggleState and a:GetToggleState() then
+  a:ToggleAbility()
+  if h.EmitSound and m.rotSoundOn then h:EmitSound("Hero_Pudge.Rot") end
+  local channeling=(h.IsChanneling and h:IsChanneling()) and true or false
+  if not channeling and t>=(m.rotPushReadyAt or 0) then
+   local p=h:GetAbsOrigin()
+   m.rotPushReadyAt=t+P.CFG.rotPushCooldown
+   if a.StartCooldown then a:StartCooldown(P.CFG.rotPushCooldown) end
+   m.gas=m.gas or {}
+   local cloudDur=C.cloud
+   local cloudR=math.max(P.CFG.rotCloudRadiusMin,C.radius*P.CFG.rotCloudRadiusMult)
+   local fx=X.particle("rot",p,cloudR)
+   local cloud={p=p,r=cloudR,at=t+cloudDur,epoch=X.epoch,fx=fx,level=a:GetLevel()}
+   table.insert(m.gas,cloud)
+   X.timer(h,cloudDur,function() end,function()
+    if cloud.fx then X.cut(cloud.fx) cloud.fx=nil end
+   end)
+   -- Push Pudge forward via gas burst (skipped while channeling Dismember so it never interrupts channel)
+   local fwd=h:GetForwardVector() fwd.z=0
+   if fwd:Length2D()>0.1 then
+    local dest=X.safe(h,p,p+fwd:Normalized()*P.CFG.rotPushDist)
+    X.arc(h,a,h,dest,P.CFG.rotPushTime,P.CFG.rotPushHeight,function() end)
+   end
+   X.log("ROT_GAS_PUSH",h,nil,p)
+  end
+ end
  if t<(m.nextGas or -100) then return end
  m.nextGas=t+C.tick
  m.gas=m.gas or {}
@@ -288,27 +316,6 @@ function P.tick(m)
    if u.winterFoe and X.live(u) then
     X.hurt(h,a,u,rotDps*C.tick)
     u:AddNewModifier(h,a,"modifier_pudge_rot_slow",{duration=0.4})
-   end
-  end
-  if a:GetToggleState() then
-   a:ToggleAbility()
-   if t>=(m.rotPushReadyAt or 0) then
-    m.rotPushReadyAt=t+P.CFG.rotPushCooldown
-    local cloudDur=C.cloud
-    local cloudR=math.max(P.CFG.rotCloudRadiusMin,C.radius*P.CFG.rotCloudRadiusMult)
-    local fx=X.particle("rot",p,cloudR)
-    local cloud={p=p,r=cloudR,at=t+cloudDur,epoch=X.epoch,fx=fx,level=a:GetLevel()}
-    table.insert(m.gas,cloud)
-    X.timer(h,cloudDur,function() end,function()
-     if cloud.fx then X.cut(cloud.fx) cloud.fx=nil end
-    end)
-    -- Push Pudge forward via gas burst (do not re-emit looping Hero_Pudge.Rot owned by passive aura)
-    local fwd=h:GetForwardVector() fwd.z=0
-    if fwd:Length2D()>0.1 then
-     local dest=X.safe(h,p,p+fwd:Normalized()*P.CFG.rotPushDist)
-     X.arc(h,a,h,dest,P.CFG.rotPushTime,P.CFG.rotPushHeight,function() end)
-    end
-    X.log("ROT_GAS_PUSH",h,nil,p)
    end
   end
  end

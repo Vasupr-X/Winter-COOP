@@ -21,6 +21,14 @@ function Precache(ctx) require("winter.roster").precache(ctx) require("winter.th
  for _,unit in ipairs({"npc_dota_hero_pudge","npc_dota_earth_spirit_stone","npc_dota_warlock_golem_2"}) do
   PrecacheUnitByNameSync(unit,ctx)
  end
+ local rosterPre=require("winter.roster")
+ if rosterPre.modules and rosterPre.modules.faceless_void and rosterPre.modules.faceless_void.precache then
+  rosterPre.modules.faceless_void.precache(ctx)
+ end
+ require("winter.ai.mirror_copies").precache(ctx)
+ for _,heroSfx in ipairs({"brewmaster","hoodwink","monkey_king","slardar","spirit_breaker","puck","silencer"}) do
+  PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..heroSfx..".vsndevts",ctx)
+ end
 end
 local function hud(t,left,alive)
  local trial=R.trials[s.round]
@@ -318,14 +326,17 @@ function Activate()
  print("[Winter] personal life and trial tests passed")
  local mode=GameRules:GetGameModeEntity()
  if mode.SetDamageFilter then
+  require("winter.io_r7").damageFilterInstalled=true
   mode:SetDamageFilter(function(_,ft)
    local roster=require("winter.roster")
    local ioMod=roster.modules and roster.modules.wisp
-   if ioMod and ioMod.filterDamage then
-    for _,mod in pairs(G.mods) do
-     if mod and mod.kind=="wisp" and mod.on and mod.on[3]==1 then
-      pcall(ioMod.filterDamage,mod,ft)
-     end
+   local brewMod=roster.modules and roster.modules.brewmaster
+   for _,mod in pairs(G.mods) do
+    if mod and mod.kind=="wisp" and mod.on and mod.on[3]==1 and ioMod and ioMod.filterDamage then
+     pcall(ioMod.filterDamage,mod,ft)
+    elseif mod and mod.kind=="brewmaster" and brewMod and brewMod.filterDamage then
+     local ok,res=pcall(brewMod.filterDamage,mod,ft)
+     if ok and type(res)=="table" and res.allow==false then return false end
     end
    end
    return true

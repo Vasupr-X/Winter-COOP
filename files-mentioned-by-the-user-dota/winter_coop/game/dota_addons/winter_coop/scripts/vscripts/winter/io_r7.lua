@@ -66,13 +66,34 @@ function IoR7.computeEmpathySplit(amount, isIoOriginal, originalAllyId, linkedAl
 end
 
 -- Pure-Lua eligibility check for Empathy modifier duration splitting (R7 §17.3.17).
--- Excludes internal trackers, permanent/aura modifiers (duration <= 0), items, and native Io modifiers.
+-- Excludes internal trackers, permanent/aura/AoE modifiers, items, consumables, hero self-states/transformations,
+-- KV-dependent knockbacks, and native Io modifiers.
+IoR7.damageFilterInstalled = IoR7.damageFilterInstalled or false
+local PROHIBITED_EMPATHY_MODS = {
+ modifier_flask_healing = true,
+ modifier_clarity_potion = true,
+ modifier_tango_heal = true,
+ modifier_bottle_regeneration = true,
+ modifier_knockback = true,
+ modifier_eul_cyclone = true,
+ modifier_invulnerable = true,
+ modifier_magic_immune = true,
+ modifier_black_king_bar_immune = true,
+ modifier_juggernaut_omnislash = true,
+ modifier_juggernaut_blade_fury = true,
+ modifier_lycan_shapeshift = true,
+ modifier_sven_warcry = true,
+ modifier_bounty_hunter_wind_walk = true,
+ modifier_abaddon_borrowed_time = true,
+ modifier_dazzle_shallow_grave = true,
+}
 function IoR7.isEmpathyEligibleModifier(modName, duration, opts)
  if type(modName) ~= "string" or modName == "" then return false end
  local dur = tonumber(duration) or -1
  if dur <= 0 then return false end
  if opts and (opts.isAura or opts.isAoeSecondary) then return false end
- if modName:find("^modifier_wc_") or modName:find("^modifier_winter_") or modName:find("^modifier_item_") or modName:find("^modifier_wisp_") or modName:find("^modifier_fountain_") or modName:find("^modifier_aura_") then
+ if PROHIBITED_EMPATHY_MODS[modName] then return false end
+ if modName:find("^modifier_wc_") or modName:find("^modifier_winter_") or modName:find("^modifier_item_") or modName:find("^modifier_wisp_") or modName:find("^modifier_fountain_") or modName:find("^modifier_aura_") or modName:find("^modifier_rune_") then
   return false
  end
  return true

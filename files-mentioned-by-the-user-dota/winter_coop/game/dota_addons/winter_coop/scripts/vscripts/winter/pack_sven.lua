@@ -27,7 +27,7 @@ function S.bolt(a)
   if not X.live(h) or not X.live(u) or h.wcGone or ctx.epoch~=X.epoch or not a:IsActivated() then return end
   -- No extra mana cost on R7 4-bounce chain!
   local ride=h:HasScepter() and u~=h and ctx.index==0
-  local speed=o:GetSpecialValueFor("bolt_speed")
+  local speed=math.max(1,tonumber(o:GetSpecialValueFor("bolt_speed")) or 1000)
   if ride then
    -- Let the native ability own its projectile, flight state, impact and damage.
    local start=X.now()
@@ -126,7 +126,7 @@ function S.bolt(a)
   end
   local timeout=X.now()+6
   X.timer(h,0,function()
-   if not a.links[id] or X.now()>timeout or not X.live(h) then return end
+   if not X.valid(a) or not a.links or not a.links[id] or X.now()>timeout or not X.live(h) then return end
    return .02
   end,function()
    if X.valid(a) and a.links then a.links[id]=nil end

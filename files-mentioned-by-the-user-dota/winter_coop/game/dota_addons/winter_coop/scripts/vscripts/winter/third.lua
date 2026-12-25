@@ -54,11 +54,11 @@ function Z.swap(h,base,key,on)
  if not a then return end
  if on and not o:IsHidden() then
   a:SetLevel(math.max(1,o:GetLevel()))
-  copyCooldown(o,a)
+  if key~="wc_steps" then copyCooldown(o,a) end
   h:SwapAbilities(base,key,false,true)
   o:SetHidden(true) a:SetHidden(false)
  elseif not on and o:IsHidden() then
-  copyCooldown(a,o)
+  if key~="wc_steps" then copyCooldown(a,o) end
   h:SwapAbilities(base,key,true,false)
   o:SetHidden(false) a:SetHidden(true)
  end
