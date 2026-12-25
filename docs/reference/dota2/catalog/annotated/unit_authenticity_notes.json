@@ -1,0 +1,171 @@
+{
+  "schema_version": "1.0.0",
+  "policy": "Curated human/agent-verified unit, animation, cosmetic, and creature-attachment authenticity notes. NEVER overwritten by tools/export_dota2_catalog.ps1.",
+  "units": {
+    "npc_winter_elder_titan_boss": {
+      "model": "models/heroes/elder_titan/elder_titan.vmdl",
+      "source_script": "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/elder_titan.lua",
+      "evidence_refs": [
+        "docs/technical-findings/ELDER_TITAN_R7.md §5, §6, §8",
+        "docs/technical-findings/ELDER_TITAN_FLOOR_R7.md"
+      ],
+      "verified_sequences_l3": [
+        {
+          "activity": "ACT_DOTA_CAST_ABILITY_1",
+          "frame_count": 63,
+          "fps": 30,
+          "approx_duration_s": 2.1,
+          "status": "VERIFIED_L3_BASE_SLICE_b00879c"
+        },
+        {
+          "activity": "ACT_DOTA_ANCESTRAL_SPIRIT",
+          "frame_count": null,
+          "fps": null,
+          "status": "VERIFIED_L3_PRESENCE_b00879c"
+        },
+        {
+          "activity": "ACT_DOTA_CAST_ABILITY_5",
+          "frame_count": null,
+          "fps": null,
+          "status": "VERIFIED_L3_PRESENCE_b00879c"
+        }
+      ],
+      "cosmetic_set": {
+        "name": "Frostivus 2018 — Blades of the Terraforge",
+        "pieces": [
+          "models/items/elder_titan/frostivus_2018forgemaster_weapon/frostivus_2018forgemaster_weapon.vmdl",
+          "models/items/elder_titan/frostivus_2018forgemaster_back/frostivus_2018forgemaster_back.vmdl",
+          "models/items/elder_titan/frostivus_2018forgemaster_arm/frostivus_2018forgemaster_arm.vmdl",
+          "models/items/elder_titan/frostivus_2018forgemaster_head/frostivus_2018forgemaster_head.vmdl",
+          "models/items/elder_titan/frostivus_2018forgemaster_shoulder/frostivus_2018forgemaster_shoulder.vmdl"
+        ],
+        "pak01_status": "VERIFIED_L3_IN_PAK01_DIR_7858463",
+        "attachment_method": "prop_dynamic + FollowEntity(boss, true) in elder_titan.lua:484-489",
+        "notes": "npc_dota_creature does not equip default hero wearables. Bone-following during movement/casts still requires visual confirmation at L4."
+      },
+      "portrait_status": "UNVERIFIED",
+      "l4_playtest_status": "PARTIAL_ACCEPTED_COMBAT_OK",
+      "l4_open_visual_items": [
+        "Tile destruction warning looks too primitive (yellowish tint before drop)",
+        "Room interior visible beneath broken tiles instead of deep abyss",
+        "Restorative stomp restores tiles instantaneously without rise animation from depth"
+      ],
+      "soundevent_status": "PARTIAL_L3_BASE_SOUNDS_CHECKED_b00879c_FULL_EVENT_AUDIT_OPEN"
+    },
+    "npc_winter_et_spirit": {
+      "model": "models/heroes/elder_titan/ancestral_spirit.vmdl",
+      "source_script": "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/titan_spirit.lua",
+      "evidence_refs": [
+        "docs/technical-findings/ELDER_TITAN_R7.md §8"
+      ],
+      "verified_sequences_l3": [
+        {
+          "activity": "ACT_DOTA_CAST_ABILITY_1",
+          "frame_count": 73,
+          "fps": 30,
+          "approx_duration_s": 2.4333,
+          "status": "VERIFIED_L3_BASE_SLICE_b00879c"
+        }
+      ]
+    },
+    "npc_winter_ogre_brute": {
+      "model": "models/creeps/neutral_creeps/n_creep_ogre_med/n_creep_ogre_med.vmdl",
+      "source_script": "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/ogre_duo.lua",
+      "evidence_refs": [
+        "docs/reference/dota2/resources/units.csv (npc_dota_neutral_ogre_mauler, KV_CURRENT)",
+        "docs/technical-findings/hero-polish-and-pudge-ai-findings.md §6"
+      ],
+      "start_gesture_call_count_in_file": 4,
+      "notes": "Shared script ogre_duo.lua contains 4 StartGesture calls and 2 prop_dynamic spawns across Brute & Frostmage. Requires L4 verification of stun timing and zero jitter."
+    },
+    "npc_winter_ogre_frostmage": {
+      "model": "models/creeps/neutral_creeps/n_creep_ogre_lrg/n_creep_ogre_lrg.vmdl",
+      "source_script": "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/ogre_duo.lua",
+      "evidence_refs": [
+        "docs/reference/dota2/resources/units.csv (npc_dota_neutral_ogre_magi, KV_CURRENT)",
+        "docs/technical-findings/hero-polish-and-pudge-ai-findings.md §6"
+      ],
+      "start_gesture_call_count_in_file": 4,
+      "notes": "Shares ogre_duo.lua with npc_winter_ogre_brute; Heal Beam lock uses SetForwardVector with >12 deg threshold."
+    },
+    "npc_winter_ghost": {
+      "model": "models/creeps/neutral_creeps/n_creep_ghost_a/n_creep_ghost_a.vmdl",
+      "model_scale": 0.88,
+      "evidence_refs": [
+        "docs/technical-findings/normal-encounters-findings.md §3"
+      ],
+      "notes": "Swapped with npc_winter_wraith so small ghost uses n_creep_ghost_a.vmdl (scale 0.88) and large wraith uses n_creep_ghost_b.vmdl (scale 1.40)."
+    },
+    "npc_winter_wraith": {
+      "model": "models/creeps/neutral_creeps/n_creep_ghost_b/n_creep_ghost_b.vmdl",
+      "model_scale": 1.40,
+      "evidence_refs": [
+        "docs/technical-findings/normal-encounters-findings.md §3"
+      ],
+      "notes": "Swapped with npc_winter_ghost per owner manual test and units.csv (KV_CURRENT)."
+    }
+  },
+  "engine_and_attachment_notes": [
+    {
+      "topic": "npc_dota_creature wearables: AttachWearables KV vs prop_dynamic",
+      "status": "CODE_PATTERN_ACTIVE_L4_CHECK_OPEN",
+      "evidence_refs": [
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/elder_titan.lua (lines 483-489)",
+        "docs/technical-findings/ELDER_TITAN_FLOOR_R7.md"
+      ],
+      "summary": "npc_dota_creature does not automatically instantiate default hero econ wearables. Elder Titan currently spawns each Frostivus 2018 piece as prop_dynamic (solid=0) and calls FollowEntity(boss, true). Compare against AttachWearables KV or CBaseAnimating bone attachment during L3/L4 portrait & movement verification."
+    },
+    {
+      "topic": "No built-in modifier_no_healthbar in Dota 2 VScript",
+      "status": "CONFIRMED_CODE_AND_API",
+      "evidence_refs": [
+        "docs/technical-findings/normal-encounters-findings.md §1"
+      ],
+      "summary": "Use a linked Lua modifier returning MODIFIER_STATE_NO_HEALTH_BAR (plus INVULNERABLE / UNSELECTABLE / NO_UNIT_COLLISION as needed) for unit-projectiles and dummy visuals."
+    }
+  ],
+  "bosses_with_zero_start_gesture": {
+    "audit_method": "Static regex scan of StartGesture across worktree boss scripts (chore/infra-p2-catalog)",
+    "status": "STATIC_AUDIT_GAP_NEEDS_ANIMATION_PASS",
+    "count": 4,
+    "entries": [
+      {
+        "unit_name": "npc_winter_aa_boss",
+        "model": "models/heroes/ancient_apparition/ancient_apparition.vmdl",
+        "script": "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/ancient_apparition.lua",
+        "start_gesture_calls": 0,
+        "act_dota_refs": 0
+      },
+      {
+        "unit_name": "npc_winter_enigma_boss",
+        "model": "models/heroes/enigma/enigma.vmdl",
+        "script": "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/enigma.lua",
+        "start_gesture_calls": 0,
+        "act_dota_refs": 0
+      },
+      {
+        "unit_name": "npc_winter_jakiro_boss",
+        "model": "models/heroes/jakiro/jakiro.vmdl",
+        "script": "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/jakiro.lua",
+        "start_gesture_calls": 0,
+        "act_dota_refs": 0
+      },
+      {
+        "unit_name": "npc_winter_old_year",
+        "model": "models/heroes/wraith_king/wraith_king.vmdl",
+        "script": "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/evacuation.lua",
+        "secondary_script": "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/wc_evacuation.lua",
+        "start_gesture_calls": 0,
+        "act_dota_refs": 0
+      }
+    ],
+    "comparison_counts": {
+      "elder_titan.lua": 1,
+      "titan_spirit.lua": 1,
+      "titan_splitter.lua": 1,
+      "ogre_duo.lua": 4,
+      "treant.lua": 4,
+      "razor.lua": 2
+    }
+  }
+}
