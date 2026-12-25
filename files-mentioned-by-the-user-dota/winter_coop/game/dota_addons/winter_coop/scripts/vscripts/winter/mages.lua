@@ -157,6 +157,13 @@ R.skill("fade","rubick_fade_bolt",function(m,a,o,h,u)
  end)
 end)
 function B.status(m) return m.note or "Концентрация +"..math.min(C.focus,math.floor(X.now()-(m.focusAt or X.now()))).."%   Отскоки +"..(m.extraBolt or 0) end
+local function cleanupOrb(m,s)
+ if not s or s.cleaned then return end
+ s.cleaned=true s.cancelled=true
+ if s.fx then X.cut(s.fx) s.fx=nil end
+ if s.visual then ProjectileManager:DestroyLinearProjectile(s.visual) s.visual=nil end
+ if m and m.orb==s then m.orb=nil end
+end
 R.skill("orb","puck_illusory_orb",function(m,a,o,h,u,p)
  local pos=h:GetAbsOrigin() local d=p-pos d.z=0
  if d:Length2D()<1 then d=h:GetForwardVector() else d=d:Normalized() end
@@ -164,6 +171,7 @@ R.skill("orb","puck_illusory_orb",function(m,a,o,h,u,p)
  local finish=X.now()+o:GetSpecialValueFor("max_distance")/speed
  local s={dir=d,p=pos,seen={},finish=finish,life=finish-X.now()} m.orb=s
  local fx=X.particle("orbBall",pos+Vector(0,0,90))
+ s.fx=fx
  local function visual()
   return ProjectileManager:CreateLinearProjectile({Ability=a,Source=h,EffectName=X.fx.orbLinear,
    vSpawnOrigin=s.p+Vector(0,0,90),vVelocity=s.dir*speed,fDistance=s.life*speed,
@@ -176,7 +184,7 @@ R.skill("orb","puck_illusory_orb",function(m,a,o,h,u,p)
  s.visual=visual()
  s.last=X.now()
  X.timer(h,0,function()
-  if not X.live(h) or m.orb~=s or X.now()>=s.finish or m.on[1]==0 then return end
+  if not X.live(h) or s.cancelled or m.orb~=s or X.now()>=s.finish or m.on[1]==0 then return end
   local t=X.now() s.p=s.p+s.dir*speed*(t-s.last) s.last=t
   ParticleManager:SetParticleControl(fx,0,s.p+Vector(0,0,90))
   AddFOWViewer(h:GetTeamNumber(),s.p,400,.15,false)
@@ -184,7 +192,7 @@ R.skill("orb","puck_illusory_orb",function(m,a,o,h,u,p)
    if not s.seen[v] then s.seen[v]=true X.hurt(h,a,v,o:GetSpecialValueFor("damage")) end
   end)
   return .02
- end,function() X.cut(fx) if s.visual then ProjectileManager:DestroyLinearProjectile(s.visual) end if m.orb==s then m.orb=nil end end)
+ end,function() cleanupOrb(m,s) end)
 end)
 R.skill("jaunt","puck_ethereal_jaunt",function(m,a,o,h)
  local s=m.orb
@@ -204,40 +212,187 @@ R.skill("jaunt","puck_ethereal_jaunt",function(m,a,o,h)
  X.log("JAUNT",h,nil,p,dest,s.dir,s.finish-nowT)
 end,true)
 R.mod("exile",{}, {[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_OUT_OF_GAME]=true,[MODIFIER_STATE_STUNNED]=true,[MODIFIER_STATE_UNSELECTABLE]=true})
-R.skill("phase","puck_phase_shift",function(m,a,o,h)
+local function hasShard(h)
+ if not X.valid(h) then return false end
+ if h.HasModifier and h:HasModifier("modifier_item_aghanims_shard") then return true end
+ if h.HasShard and h:HasShard() then return true end
+ return false
+end
+local function restorePhaseUnit(v,k,showFx)
+ if k.restored then return end
+ k.restored=true
+ if X.valid(k.b) then k.b:Destroy() k.b=nil end
+ if X.valid(v) then
+  if k.noDraw then v:RemoveNoDraw() k.noDraw=false end
+  if X.live(v) then
+   FindClearSpaceForUnit(v,k.p,true)
+   if showFx then X.pop("rift",v:GetAbsOrigin(),110) end
+  end
+ end
+end
+local function clearPhaseShots(state)
+ if not state or not state.shotIds then return end
+ local shots=X.valid(state.ability) and state.ability.wcPhaseShots
+ for id in pairs(state.shotIds) do
+  local rec=shots and shots[id]
+  if rec then rec.resolved=true shots[id]=nil end
+  state.shotIds[id]=nil
+ end
+end
+local function releasePhaseIfDone(m,state)
+ if not state or (state.shotIds and next(state.shotIds)) then return end
+ if m and m.phases then m.phases[state]=nil end
+ if m and m.phase==state then m.phase=nil end
+end
+local function cleanupPhase(m,state)
+ if not state then return end
+ state.cancelled=true
+ for v,k in pairs(state.units) do restorePhaseUnit(v,k,false) end
+ clearPhaseShots(state)
+ if m and m.phases then m.phases[state]=nil end
+ if m and m.phase==state then m.phase=nil end
+end
+local phaseSkill=R.skill("phase","puck_phase_shift",function(m,a,o,h)
  local units={} local d=R.val(o,"duration",3)
+ local state={units=units,ability=a,epoch=X.epoch,cancelled=false,shotIds={}}
+ m.phases=m.phases or {} m.phases[state]=true m.phase=state
+ -- UNVERIFIED_VPK: Hero_Puck.Phase_Shift soundevent & game_sounds_puck.vsndevts precache pending L3 check.
+ if h.EmitSound then h:EmitSound("Hero_Puck.Phase_Shift") end
  R.foes(h,h:GetAbsOrigin(),550,function(v)
   if not v.boss then
-   units[v]={b=R.buff(h,v,"exile",d+.1,a),p=v:GetAbsOrigin()}
-   ProjectileManager:ProjectileDodge(v) v:AddNoDraw() X.pop("rift",v:GetAbsOrigin(),110)
+   local p=v:GetAbsOrigin()
+   units[v]={b=R.buff(h,v,"exile",d+.1,a),p=p,noDraw=true}
+   ProjectileManager:ProjectileDodge(v) v:AddNoDraw() X.pop("rift",p,110)
   end
  end)
  X.timer(h,d,function() end,function()
-  for v,k in pairs(units) do
-   if X.valid(k.b) then k.b:Destroy() end
-   if X.valid(v) then v:RemoveNoDraw() if X.live(v) then FindClearSpaceForUnit(v,k.p,true) end end
+  local showFx=not state.cancelled and state.epoch==X.epoch and X.valid(h) and not h.wcGone
+  for v,k in pairs(units) do restorePhaseUnit(v,k,showFx) end
+  if not showFx or not X.live(h) or not hasShard(h) then
+   releasePhaseIfDone(m,state)
+   return
   end
-  if not X.live(h) or h.wcGone or not h:HasShard() then return end
+  local range=(h.Script_GetAttackRange and h:Script_GetAttackRange()) or 550
+  -- UNVERIFIED_VPK: puck_base_attack.vpcf precache/CPs & Source==Target self-hit projectile visual pending L3 check.
+  local effect=(h.GetRangedProjectileName and h:GetRangedProjectileName()) or ""
+  if effect=="" then effect="particles/units/heroes/hero_puck/puck_base_attack.vpcf" end
+  local speed=(h.GetProjectileSpeed and h:GetProjectileSpeed()) or 900
+  if speed<=0 then speed=900 end
+  local attach=DOTA_PROJECTILE_ATTACHMENT_HITLOCATION or 0
+  if X.valid(a) then a.wcPhaseShots=a.wcPhaseShots or {} end
   for v in pairs(units) do if X.live(v) then
+   local srcPos=v:GetAbsOrigin()
    local pool={}
-   R.foes(h,v:GetAbsOrigin(),h:Script_GetAttackRange(),function(u) if u~=v then pool[#pool+1]=u end end)
+   R.foes(h,srcPos,range,function(u)
+    if u~=v and X.live(u) and not (u.IsAttackImmune and u:IsAttackImmune()) then pool[#pool+1]=u end
+   end)
+   local targets={}
    for i=1,math.min(2,#pool) do
-    local u=table.remove(pool,RandomInt(1,#pool))
-    h:PerformAttack(u,true,true,true,false,true,false,false)
+    targets[#targets+1]=table.remove(pool,RandomInt(1,#pool))
+   end
+   -- R7 §17.3.12: Shard attacks originate FROM each returning enemy v (prefer u ~= v, fall back to v if alone).
+   if #targets==0 and not (v.IsAttackImmune and v:IsAttackImmune()) then targets[1]=v end
+   for _,u in ipairs(targets) do
+    if X.valid(a) then
+     a.wcPhaseShotSeq=(a.wcPhaseShotSeq or 0)+1
+     local shotId=a.wcPhaseShotSeq
+     a.wcPhaseShots[shotId]={caster=h,m=m,state=state,epoch=state.epoch,resolved=false}
+     state.shotIds[shotId]=true
+     ProjectileManager:CreateTrackingProjectile({
+      Target=u,Source=v,Ability=a,EffectName=effect,
+      iMoveSpeed=speed,bDodgeable=true,bProvidesVision=false,bIsAttack=true,
+      iSourceAttachment=attach,vSourceLoc=srcPos+Vector(0,0,90),
+      ExtraData={wcPhaseShot=shotId}
+     })
+     X.timer(h,6,function() end,function()
+      if X.valid(a) and a.wcPhaseShots then
+       local rec=a.wcPhaseShots[shotId]
+       if rec and not rec.resolved then rec.resolved=true a.wcPhaseShots[shotId]=nil end
+      end
+      state.shotIds[shotId]=nil
+      releasePhaseIfDone(m,state)
+     end)
+    end
    end
   end end
+  releasePhaseIfDone(m,state)
  end)
 end)
+function phaseSkill:OnProjectileHit_ExtraData(target,loc,extra)
+ local id=extra and tonumber(extra.wcPhaseShot)
+ local shot=id and self.wcPhaseShots and self.wcPhaseShots[id]
+ if not shot then return true end
+ self.wcPhaseShots[id]=nil
+ if shot.state and shot.state.shotIds then shot.state.shotIds[id]=nil end
+ releasePhaseIfDone(shot.m,shot.state)
+ if shot.resolved or shot.epoch~=X.epoch then return true end
+ shot.resolved=true
+ if shot.state and shot.state.cancelled then return true end
+ local h=shot.caster
+ if not X.live(h) or h.wcGone or not X.live(target) then return true end
+ if target.IsAttackImmune and target:IsAttackImmune() then return true end
+ h:PerformAttack(target,true,true,true,false,false,false,false)
+ return true
+end
+local function cleanupDome(m,dEntry)
+ if not dEntry or dEntry.cleaned then return end
+ dEntry.cleaned=true
+ if dEntry.id then X.cut(dEntry.id) dEntry.id=nil end
+ if dEntry.dome then
+  for i=#R.domes,1,-1 do
+   if R.domes[i]==dEntry.dome then table.remove(R.domes,i) end
+  end
+  dEntry.dome=nil
+ end
+ if m and m.domes then m.domes[dEntry]=nil end
+end
 function P.cast(m,e,h,on)
  if e.unit~=h then return end
  local a=e.ability local k=a:GetAbilityName()
  if k=="puck_waning_rift" and on[2]==1 then
   X.timer(h,.03,function()
    local p=h:GetAbsOrigin() local r=R.val(a,"radius",400)*.5
-   table.insert(R.domes,{h=h,p=p,r=r,t=X.now()+C.dome,a=a,epoch=X.epoch})
+   local dome={h=h,p=p,r=r,t=X.now()+C.dome,a=a,epoch=X.epoch}
+   table.insert(R.domes,dome)
    local id=X.particle("dome",p,r)
-   X.timer(h,C.dome,function() end,function() X.cut(id) end)
+   local dEntry={id=id,dome=dome}
+   m.domes=m.domes or {} m.domes[dEntry]=true
+   X.timer(h,C.dome,function() end,function() cleanupDome(m,dEntry) end)
   end)
+ end
+end
+local function cleanupCoil(m,c)
+ if not c or c.cleaned then return end
+ c.cleaned=true c.cancelled=true
+ if c.id then X.cut(c.id) c.id=nil end
+ if c.links then
+  for v,fx in pairs(c.links) do
+   X.cut(fx) c.links[v]=nil
+   if X.valid(v) then v:RemoveModifierByName("modifier_wc_leashP") end
+  end
+ end
+ if m and m.coil==c then m.coil=nil end
+end
+function P.cleanup(m)
+ if not m then return end
+ if m.orb then cleanupOrb(m,m.orb) end
+ if X.valid(m.h) then
+  local j=m.h:FindAbilityByName("wc_jaunt")
+  if j then j:SetActivated(false) end
+ end
+ if m.phases then
+  local list={}
+  for state in pairs(m.phases) do list[#list+1]=state end
+  for _,state in ipairs(list) do cleanupPhase(m,state) end
+  m.phases=nil
+ end
+ m.phase=nil
+ if m.coil then cleanupCoil(m,m.coil) end
+ if m.domes then
+  local list={}
+  for dEntry in pairs(m.domes) do list[#list+1]=dEntry end
+  for _,dEntry in ipairs(list) do cleanupDome(m,dEntry) end
+  m.domes=nil
  end
 end
 local function bind(m,c,initial)
@@ -260,7 +415,7 @@ R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
  local nextShot=X.now() local broken={}
  local count=RandomInt(4,5) local period=(c.t-X.now())/(count+1) local nextMove=X.now()+period
  X.timer(h,0,function()
-  if X.now()>=c.t or m.coil~=c then return end
+  if X.now()>=c.t or c.cancelled or m.coil~=c then return end
   if count>0 and X.now()>=nextMove then
    count=count-1 nextMove=nextMove+period
    -- R7 §17.3.12: Final evenly-spaced pulse pulls all tethered targets back to original cast point!
@@ -291,11 +446,7 @@ R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
    else ParticleManager:SetParticleControl(fx,1,v:GetAbsOrigin()+Vector(0,0,90)) end
   end
   return .03
- end,function()
-  X.cut(c.id)
-  for v,fx in pairs(c.links) do X.cut(fx) if X.valid(v) then v:RemoveModifierByName("modifier_wc_leashP") end end
-  if m.coil==c then m.coil=nil end
- end)
+ end,function() cleanupCoil(m,c) end)
 end)
 R.skill("shiftcoil","puck_dream_coil",function(m,a,o,h,u,p)
  local c=m.coil
@@ -316,7 +467,7 @@ function P.sync(m,e,h,on)
  local a=R.swap(m,"jaunt",on[1]==1)
  if a and on[1]==1 then a:SetActivated(m.orb~=nil) end
  R.swap(m,"phase",on[3]==1)
- if m.coil and (m.coil.t<X.now() or m.coil.epoch~=X.epoch or not h:IsAlive() or on[4]==0) then m.coil=nil end
+ if m.coil and (m.coil.t<X.now() or m.coil.epoch~=X.epoch or not h:IsAlive() or on[4]==0) then cleanupCoil(m,m.coil) end
  if on[4]==1 then R.swap(m,"anchor",true) end
  R.swap(m,"shiftcoil",false)
  if on[4]==0 then R.swap(m,"anchor",false) end

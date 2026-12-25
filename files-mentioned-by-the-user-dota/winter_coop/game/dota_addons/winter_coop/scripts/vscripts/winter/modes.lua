@@ -10,6 +10,71 @@ local vow=R.skill("vow","silencer_glaives_of_wisdom",function(m,a,o,h)
   h:RemoveModifierByName("modifier_wc_vow") a:StartCooldown(cfg.silence.cd)
  end
 end,"toggle")
+-- [П] Delegate mana cost to base Glaives of Wisdom so wc_vow never costs 0 mana.
+function vow:GetManaCost(i)
+ local h=self.GetCaster and self:GetCaster()
+ local o=h and h:FindAbilityByName("silencer_glaives_of_wisdom")
+ local cost=o and o.GetManaCost and o:GetManaCost(i) or 0
+ return (cost and cost>0) and cost or 15
+end
+local curseFx=setmetatable({},{__mode="k"})
+function S.healCurseAlly(h,v,a,dt)
+ if not X.live(v) or not dt or dt<=0 then return 0 end
+ if not X.valid(a) and X.valid(h) then
+  a=h:FindAbilityByName("silencer_curse_of_the_silent") or h:FindAbilityByName("silencer_arcane_curse")
+ end
+ local dps=(X.valid(a) and a.GetSpecialValueFor and a:GetSpecialValueFor("damage")) or 0
+ if dps<=0 then dps=45 end
+ local amount=dps*dt
+ v:Heal(amount,a)
+ local t=X.now()
+ local bucket=h and curseFx[h]
+ if h and (not bucket or bucket.epoch~=X.epoch) then
+  bucket=setmetatable({epoch=X.epoch},{__mode="k"})
+  curseFx[h]=bucket
+ end
+ local rec=bucket and bucket[v]
+ local fresh=not rec or not rec.started or (t-(rec.lastTick or t))>math.max(1.0,dt*3)
+ if fresh then
+  rec={started=true,fxAt=t,lastTick=t}
+  if bucket then bucket[v]=rec end
+  X.pop("healJ",nil,nil,v)
+  -- UNVERIFIED_VPK: Hero_Silencer.Curse.Cast soundevent & game_sounds_silencer.vsndevts precache pending L3 check.
+  if v.EmitSound then v:EmitSound("Hero_Silencer.Curse.Cast") end
+ else
+  rec.lastTick=t
+  if (t-(rec.fxAt or -1e9))>=1.0-1e-6 then
+   X.pop("healJ",nil,nil,v)
+   rec.fxAt=t
+  end
+ end
+ return amount
+end
+function S.cleanup(m)
+ if not m then return end
+ if m.buff then
+  for v in pairs(m.buff) do m.buff[v]=nil end
+ end
+ if m.words then
+  for u,w in pairs(m.words) do
+   if w and w.fx then X.cut(w.fx) w.fx=nil end
+   m.words[u]=nil
+  end
+ end
+ if m.army then
+  for u in pairs(m.army) do
+   if X.live(u) then u:Stop() end
+   m.army[u]=nil
+  end
+ end
+ if m.h then
+  curseFx[m.h]=nil
+  if X.valid(m.h) then m.h:RemoveModifierByName("modifier_wc_vow") end
+ end
+ m.curseHealFx=nil
+ m.vow=false
+ m.moveP=nil
+end
 local v=R.mod("vow")
 function v:GetTexture() return "silencer_global_silence" end
 -- Keep the toggle usable: disable the other spell slots only.
