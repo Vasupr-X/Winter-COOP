@@ -230,10 +230,12 @@ $tempRoot = if ($env:TEMP) { $env:TEMP } else { [System.IO.Path]::GetTempPath() 
 $evidenceDir = [System.IO.Path]::GetFullPath((Join-Path $tempRoot ("wc_review_" + $ReqId)))
 if (-not (Test-Path -LiteralPath $evidenceDir)) {
     New-Item -ItemType Directory -Path $evidenceDir -Force | Out-Null
+} else {
+    Get-ChildItem -LiteralPath $evidenceDir -Filter "attempt_*.txt" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
 $diffRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "diff", "${BaseRef}..HEAD") $resolvedRepoRoot 60
-$diffCodeRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "diff", "${BaseRef}..HEAD", "--", ":!*.json", ":!docs/technical-findings/*.md") $resolvedRepoRoot 60
+$diffCodeRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "diff", "${BaseRef}..HEAD", "--", ":!docs/reference/dota2/catalog/*.json", ":!docs/reference/dota2/catalog/**/*.json", ":!docs/technical-findings/*.md") $resolvedRepoRoot 60
 $statRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "diff", "--stat", "${BaseRef}..HEAD") $resolvedRepoRoot 60
 $logRes  = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "log", "--oneline", "${BaseRef}..HEAD") $resolvedRepoRoot 60
 $statShortRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "status", "--short") $resolvedRepoRoot 30
@@ -340,6 +342,12 @@ if ($DryRun) {
     exit 0
 }
 
+if ($valExit -ne 0) {
+    Write-Output "[FAIL] tools/run_validators.ps1 failed (exit=$valExit). Refusing to run approval review or write review JSON."
+    Write-Output "[INFO] Inspect raw validator output in: $valPath"
+    exit 1
+}
+
 $agyCmd = Get-Command "agy" -ErrorAction SilentlyContinue
 if (-not $agyCmd) {
     Write-Output "[FAIL] agy CLI not found on PATH."
@@ -423,6 +431,12 @@ if ($null -eq $chosenVerdict) {
 }
 
 Write-Utf8NoBom $summaryPath $chosenStdout
+$durableSummaryPath = [System.IO.Path]::ChangeExtension($resolvedOutJson, ".md")
+Write-Utf8NoBom $durableSummaryPath $chosenStdout
+$summaryRel = $durableSummaryPath
+if ($durableSummaryPath.StartsWith($resolvedRepoRoot + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
+    $summaryRel = $durableSummaryPath.Substring($resolvedRepoRoot.Length + 1).Replace('\', '/')
+}
 
 $reviewObj = [ordered]@{
     schema_version = 1
@@ -434,14 +448,15 @@ $reviewObj = [ordered]@{
     reviewer_model = $chosenModel
     review_family = $chosenFamily
     attempts = $totalAttempts
+    validators_exit = $valExit
     timestamp_utc = (Get-Date).ToUniversalTime().ToString("o")
-    summary_path = $summaryPath
+    summary_path = $summaryRel
 }
 Write-Utf8NoBom $resolvedOutJson (($reviewObj | ConvertTo-Json -Depth 6) + "`n")
 
 Write-Output "[PASS] Review saved (UTF-8 no BOM): $resolvedOutJson"
-Write-Output "[INFO] verdict=$chosenVerdict, model=$chosenModel, review_family=$chosenFamily, attempts=$totalAttempts"
-Write-Output "[INFO] summary_path=$summaryPath"
+Write-Output "[INFO] verdict=$chosenVerdict, model=$chosenModel, review_family=$chosenFamily, attempts=$totalAttempts, validators_exit=$valExit"
+Write-Output "[INFO] summary_path=$summaryRel"
 
 if ($chosenVerdict -eq "CHANGES_REQUESTED") {
     exit 2

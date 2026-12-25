@@ -556,6 +556,9 @@ local function installMockDota()
         function u:IsAttackImmune() return false end
         function u:IsOutOfGame() return false end
         function u:IsRooted() return false end
+        function u:IsCurrentlyHorizontalMotionControlled() return false end
+        function u:IsCurrentlyVerticalMotionControlled() return false end
+        function u:InterruptMotionControllers(_) end
         function u:GetHealth() return self._hp end
         function u:GetMaxHealth() return self._maxHp end
         function u:GetHealthPercent() return (self._maxHp > 0) and (self._hp / self._maxHp * 100) or 0 end
@@ -685,6 +688,36 @@ local function installMockDota()
                     or (targetTeam == DOTA_UNIT_TARGET_TEAM_FRIENDLY and u._team == teamNum)
                 if okTeam and (u._pos - pos):Length2D() <= (radius or 0) then
                     out[#out + 1] = u
+                end
+            end
+        end
+        return out
+    end
+
+    FindUnitsInLine = function(teamNum, startPos, endPos, _, width, targetTeam, _, _)
+        local out = {}
+        local seg = endPos - startPos
+        local segLenSq = seg.x * seg.x + seg.y * seg.y
+        local halfW = tonumber(width) or 0
+        for _, u in ipairs(unitList) do
+            if not u._null and u._alive then
+                local okTeam = (targetTeam == DOTA_UNIT_TARGET_TEAM_BOTH)
+                    or (targetTeam == DOTA_UNIT_TARGET_TEAM_ENEMY and u._team ~= teamNum)
+                    or (targetTeam == DOTA_UNIT_TARGET_TEAM_FRIENDLY and u._team == teamNum)
+                if okTeam then
+                    local rel = u._pos - startPos
+                    local t = 0
+                    if segLenSq > 1e-6 then
+                        t = (rel.x * seg.x + rel.y * seg.y) / segLenSq
+                        if t < 0 then t = 0 elseif t > 1 then t = 1 end
+                    end
+                    local cx = startPos.x + seg.x * t
+                    local cy = startPos.y + seg.y * t
+                    local dx = u._pos.x - cx
+                    local dy = u._pos.y - cy
+                    if (dx * dx + dy * dy) <= (halfW * halfW) then
+                        out[#out + 1] = u
+                    end
                 end
             end
         end
@@ -992,7 +1025,7 @@ local function runClientVmAllLinked(runtimeLinked)
     local clientStrippedKeys = {
         "IsServer", "IsClient", "GameRules", "Entities", "ParticleManager", "CreateUnitByName",
         "CreateUnitByNameAsync", "SpawnEntityFromTableSynchronous", "UTIL_Remove", "UTIL_RemoveImmediate",
-        "DoEntFireByInstanceHandle", "GridNav", "ApplyDamage", "FindUnitsInRadius",
+        "DoEntFireByInstanceHandle", "GridNav", "ApplyDamage", "FindUnitsInRadius", "FindUnitsInLine",
         "EmitSoundOn", "EmitSoundOnLocationWithCaster", "StopSoundOn", "ListenToGameEvent",
         "CustomGameEventManager", "CustomNetTables", "PlayerResource", "ProjectileManager",
         "EntIndexToHScript", "SendToServerConsole", "Say", "LinkLuaModifier",

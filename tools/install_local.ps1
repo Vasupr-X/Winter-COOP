@@ -98,6 +98,7 @@ $AllowedReviewKeys = @(
     "reviewer_model",
     "review_family",
     "attempts",
+    "validators_exit",
     "timestamp_utc",
     "summary_path"
 )
