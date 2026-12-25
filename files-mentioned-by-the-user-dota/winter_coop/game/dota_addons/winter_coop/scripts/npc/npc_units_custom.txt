@@ -1008,6 +1008,17 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "26892" }
+    "Wearable2" { "ItemDef" "26893" }
+    "Wearable3" { "ItemDef" "26894" }
+    "Wearable4" { "ItemDef" "26896" }
+    "Wearable5" { "ItemDef" "26897" }
+   }
+  }
  }
  "npc_winter_et_spirit"
  {

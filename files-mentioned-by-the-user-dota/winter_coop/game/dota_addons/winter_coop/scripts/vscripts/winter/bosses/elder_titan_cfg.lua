@@ -69,4 +69,5 @@ return {
  riseOvershoot = 24, -- [П] brief upward overshoot above t.home.z before heavy settle
  risePeakU = 0.76, -- [П] normalized time u at peak overshoot (remaining 0.24 = settle)
  screenShakeMinInterval = 0.12, -- [П] throttle window to avoid stacking 25 simultaneous shakes
+ useNativeWearables = true, -- [П] pilot: use Creature.AttachWearables in npc_units_custom.txt (rollback requires removing AttachWearables KV too)
 }
