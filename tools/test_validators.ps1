@@ -53,11 +53,13 @@ function New-FixtureCopy([string]$CaseName) {
 }
 
 function Assert-Replace([string]$FilePath, [string]$OldText, [string]$NewText) {
-    $raw = [System.IO.File]::ReadAllText($FilePath)
-    if (-not $raw.Contains($OldText)) {
+    $raw = [System.IO.File]::ReadAllText($FilePath).Replace("`r`n", "`n")
+    $oldNorm = $OldText.Replace("`r`n", "`n")
+    $newNorm = $NewText.Replace("`r`n", "`n")
+    if (-not $raw.Contains($oldNorm)) {
         throw "Mutation target string not found in '$FilePath': $OldText"
     }
-    $updated = $raw.Replace($OldText, $NewText)
+    $updated = $raw.Replace($oldNorm, $newNorm)
     [System.IO.File]::WriteAllText($FilePath, $updated, (New-Object System.Text.UTF8Encoding($false)))
 }
 
