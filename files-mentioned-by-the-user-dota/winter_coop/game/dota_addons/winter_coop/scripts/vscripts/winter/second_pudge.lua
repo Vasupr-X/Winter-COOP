@@ -1,6 +1,107 @@
 local X=require("winter.pack_common")
 local C=require("winter.second_cfg").pudge
 local P={}
+-- Preliminary R7 §17.3.3 tuning ([П] — not final balance)
+P.CFG={
+ innateStrBonusPct=0.50,    -- [П] +50% Strength from bonus/non-base sources
+ rotHealReductionPct=-25,   -- [П] -25% incoming heal amplification while passive Rot runs
+ rotRegenReductionPct=-25,  -- [П] -25% HP regen amplification while passive Rot runs (pending L1 schema entry)
+ rotPushCooldown=13.0,      -- [П] 12-15s CD for active gas push forward
+ rotCloudRadiusMin=380,     -- [П] minimum radius for enlarged stationary gas cloud
+ rotCloudRadiusMult=1.35,   -- [П] multiplier over C.radius for stationary cloud
+ rotPushDist=420,           -- [П] gas push forward distance
+ rotPushTime=0.32,          -- [П] gas push arc duration
+ rotPushHeight=75,          -- [П] gas push arc height
+ rotAuraMinRadius=250,      -- [П] minimum passive Rot aura radius
+ rotAuraMinDps=30,          -- [П] minimum passive Rot aura DPS
+}
+if LinkLuaModifier then
+ LinkLuaModifier("modifier_wc_pudge_innate","wc_second",LUA_MODIFIER_MOTION_NONE)
+ LinkLuaModifier("modifier_wc_rot_self","wc_second",LUA_MODIFIER_MOTION_NONE)
+end
+modifier_wc_pudge_innate=class({})
+function modifier_wc_pudge_innate:IsHidden() return false end
+function modifier_wc_pudge_innate:IsDebuff() return false end
+function modifier_wc_pudge_innate:IsPurgable() return false end
+function modifier_wc_pudge_innate:RemoveOnDeath() return false end
+function modifier_wc_pudge_innate:GetTexture() return "pudge_flesh_heap" end
+function modifier_wc_pudge_innate:DeclareFunctions() return {MODIFIER_PROPERTY_STATS_STRENGTH_BONUS} end
+function modifier_wc_pudge_innate:GetModifierBonusStats_Strength() return self:GetStackCount() end
+modifier_wc_rot_self=class({})
+function modifier_wc_rot_self:IsHidden() return false end
+function modifier_wc_rot_self:IsDebuff() return true end
+function modifier_wc_rot_self:IsPurgable() return false end
+function modifier_wc_rot_self:GetTexture() return "pudge_rot" end
+-- Pending Coordinator schema addition of MODIFIER_PROPERTY_HP_REGEN_AMPLIFY_PERCENTAGE (flagged needsL3Verification).
+function modifier_wc_rot_self:DeclareFunctions() return {MODIFIER_PROPERTY_HEAL_AMPLIFY_PERCENTAGE_TARGET} end
+function modifier_wc_rot_self:GetModifierHealAmplify_PercentageTarget() return P.CFG.rotHealReductionPct end
+function modifier_wc_rot_self:GetModifierHPRegenAmplify_Percentage() return P.CFG.rotRegenReductionPct end
+function P.computeInnateBonusStr(baseStr,totalStr,lastAppliedBonus)
+ local base=math.max(0,tonumber(baseStr) or 0)
+ local total=tonumber(totalStr) or 0
+ local applied=math.max(0,tonumber(lastAppliedBonus) or 0)
+ local rawTotal=total-applied
+ local sourceStr=math.max(0,rawTotal-base)
+ return math.floor(sourceStr*(P.CFG.innateStrBonusPct or 0.50)+0.5)
+end
+local function syncInnateStr(m)
+ local h=m and m.h
+ if not X.live(h) or not h.GetStrength or not h.GetBaseStrength then return end
+ local mod=h.FindModifierByName and h:FindModifierByName("modifier_wc_pudge_innate")
+ local applied=(mod and (m.innateBonusStr or 0)) or 0
+ local target=P.computeInnateBonusStr(h:GetBaseStrength(),h:GetStrength(),applied)
+ if target>0 then
+  if not mod and h.AddNewModifier then
+   mod=h:AddNewModifier(h,nil,"modifier_wc_pudge_innate",{})
+  end
+  if mod then
+   if mod:GetStackCount()~=target or m.innateBonusStr~=target then
+    mod:SetStackCount(target)
+    m.innateBonusStr=target
+    if h.CalculateStatBonus then h:CalculateStatBonus(true) end
+   end
+  end
+ else
+  if mod and mod.Destroy then mod:Destroy() end
+  if (m.innateBonusStr or 0)~=0 then
+   m.innateBonusStr=0
+   if h.CalculateStatBonus then h:CalculateStatBonus(true) end
+  end
+ end
+end
+local function stopPassiveRot(m)
+ if not m then return end
+ local h=m.h
+ if m.rotFx then
+  X.cut(m.rotFx)
+  m.rotFx=nil
+  m.rotFxRadius=nil
+ end
+ if m.rotSoundOn then
+  if X.valid(h) and h.StopSound then h:StopSound("Hero_Pudge.Rot") end
+  m.rotSoundOn=nil
+ end
+ if X.valid(h) and h.RemoveModifierByName and (not h.HasModifier or h:HasModifier("modifier_wc_rot_self")) then
+  h:RemoveModifierByName("modifier_wc_rot_self")
+ end
+end
+local function startPassiveRot(m,a,auraR)
+ local h=m.h
+ if not m.rotFx then
+  m.rotFx=X.particle("rot",nil,auraR,h)
+  m.rotFxRadius=auraR
+ elseif m.rotFxRadius~=auraR and ParticleManager then
+  ParticleManager:SetParticleControl(m.rotFx,1,Vector(auraR,auraR,auraR))
+  m.rotFxRadius=auraR
+ end
+ if not m.rotSoundOn and h.EmitSound then
+  h:EmitSound("Hero_Pudge.Rot")
+  m.rotSoundOn=true
+ end
+ if h.AddNewModifier and (not h.HasModifier or not h:HasModifier("modifier_wc_rot_self")) then
+  h:AddNewModifier(h,a,"modifier_wc_rot_self",{})
+ end
+end
 wc_reverse_hook=class({})
 function wc_reverse_hook:GetCastRange(p,u) return self:GetCaster():FindAbilityByName("pudge_meat_hook"):GetCastRange(p,u) end
 function wc_reverse_hook:GetCooldown(l) return self:GetCaster():FindAbilityByName("pudge_meat_hook"):GetCooldown(l) end
@@ -99,18 +200,21 @@ end
 local function detach(list,u)
  for i=#list,1,-1 do if list[i]==u then table.remove(list,i) end end
 end
-function P.eat(m,u,a)
+function P.eat(m,u,a,opts)
  local h=m.h
  m.belly=m.belly or {}
  if not X.live(u) or not X.ordinary(u) or u.wcInside or #m.belly>=C.slots or u:HasModifier("modifier_wc_flight") then return end
  local mod=u:AddNewModifier(h,a,"modifier_wc_inside",{})
  if not mod then return end
  u.wcInside=true u:AddNoDraw()
- detach(m.arena.units,u) detach(m.arena.foes,u)
+ if m.arena then
+  if m.arena.units then detach(m.arena.units,u) end
+  if m.arena.foes then detach(m.arena.foes,u) end
+ end
  table.insert(m.belly,{u=u,at=X.now()+C.digest,a=a})
  h:EmitSound("Hero_Pudge.Swallow") X.pop("hookhit",nil,nil,h)
  X.log("SWALLOW",h,u,#m.belly)
- X.timer(h,.08,function() if X.valid(u) and h:IsChanneling() and u.wcInside then h:InterruptChannel() end end)
+ -- R7 §17.3.3 [У]: Devour NEVER interrupts Pudge's active pudge_dismember channel (opts reserved for callers).
 end
 function P.empty(m,reason)
  local h=m.h
@@ -130,27 +234,57 @@ function P.empty(m,reason)
        X.log("DIGEST",h,u,m:GetStackCount())
       end
      end
-     table.insert(m.arena.units,u)
-     if X.live(u) then table.insert(m.arena.foes,u) X.log("SPIT",h,u,reason) end
+     if m.arena and m.arena.units then table.insert(m.arena.units,u) end
+     if X.live(u) then
+      if m.arena and m.arena.foes then table.insert(m.arena.foes,u) end
+      X.log("SPIT",h,u,reason)
+     end
     end
    end
   end
  end
 end
+function P.cleanup(m,reason)
+ if not m then return end
+ stopPassiveRot(m)
+ for i=#(m.gas or {}),1,-1 do
+  local c=m.gas[i]
+  if c.fx then
+   X.cut(c.fx)
+   c.fx=nil
+  end
+  table.remove(m.gas,i)
+ end
+ if reason then P.empty(m,reason) end
+ if reason=="cleanup" or reason=="switch" then
+  local h=m.h
+  if X.valid(h) and h.RemoveModifierByName then
+   h:RemoveModifierByName("modifier_wc_pudge_innate")
+  end
+  m.innateBonusStr=0
+ end
+end
 function P.tick(m)
  local h=m.h
+ if not X.valid(h) then stopPassiveRot(m) return end
  if m.belly then P.empty(m,not h:IsAlive() and "death" or nil) end
+ syncInnateStr(m)
+ local a=h.FindAbilityByName and h:FindAbilityByName("pudge_rot")
+ local passiveOn=a and a:GetLevel()>0 and h:IsAlive() and m.on and m.on[2]==1
+ if not passiveOn then
+  stopPassiveRot(m)
+ end
  local t=X.now()
  if t<(m.nextGas or -100) then return end
  m.nextGas=t+C.tick
- local a=h:FindAbilityByName("pudge_rot")
  m.gas=m.gas or {}
- -- R7 §17.3.3: Rot Gift 2 — passive permanent aura around Pudge (damages/slows foes, no self-damage)
- -- + active gas push forward (13s CD [П]) leaving ONE enlarged stationary cloud (~6s, slows allies without dmg).
- if a and a:GetLevel()>0 and h:IsAlive() and m.on[2]==1 then
+ -- R7 §17.3.3: Rot Gift 2 — passive permanent aura around Pudge (damages/slows foes, no self-damage, reduces heal/regen)
+ -- + active gas push forward (12-15s CD [П]) leaving ONE enlarged stationary cloud (C.cloud, slows allies without dmg).
+ if passiveOn then
   local p=h:GetAbsOrigin()
-  local auraR=math.max(250,a:GetSpecialValueFor("rot_radius") or 250)
-  local rotDps=math.max(30,a:GetSpecialValueFor("rot_damage") or 60)
+  local auraR=math.max(P.CFG.rotAuraMinRadius,a:GetSpecialValueFor("rot_radius") or P.CFG.rotAuraMinRadius)
+  local rotDps=math.max(P.CFG.rotAuraMinDps,a:GetSpecialValueFor("rot_damage") or 60)
+  startPassiveRot(m,a,auraR)
   for _,u in ipairs(X.all(h,p,auraR)) do
    if u.winterFoe and X.live(u) then
     X.hurt(h,a,u,rotDps*C.tick)
@@ -160,19 +294,21 @@ function P.tick(m)
   if a:GetToggleState() then
    a:ToggleAbility()
    if t>=(m.rotPushReadyAt or 0) then
-    m.rotPushReadyAt=t+13.0 -- [П] 12-15s CD
-    local cloudDur=6.0 -- R7 §17.3.3 ~6s stationary enlarged cloud
-    local cloudR=math.max(380,C.radius*1.35)
+    m.rotPushReadyAt=t+P.CFG.rotPushCooldown
+    local cloudDur=C.cloud
+    local cloudR=math.max(P.CFG.rotCloudRadiusMin,C.radius*P.CFG.rotCloudRadiusMult)
     local fx=X.particle("rot",p,cloudR)
-    table.insert(m.gas,{p=p,r=cloudR,at=t+cloudDur,epoch=X.epoch})
-    X.timer(h,cloudDur,function() end,function() X.cut(fx) end)
-    -- Push Pudge forward via gas burst
+    local cloud={p=p,r=cloudR,at=t+cloudDur,epoch=X.epoch,fx=fx,level=a:GetLevel()}
+    table.insert(m.gas,cloud)
+    X.timer(h,cloudDur,function() end,function()
+     if cloud.fx then X.cut(cloud.fx) cloud.fx=nil end
+    end)
+    -- Push Pudge forward via gas burst (do not re-emit looping Hero_Pudge.Rot owned by passive aura)
     local fwd=h:GetForwardVector() fwd.z=0
     if fwd:Length2D()>0.1 then
-     local dest=X.safe(h,p,p+fwd:Normalized()*420)
-     X.arc(h,a,h,dest,0.32,75,function() end)
+     local dest=X.safe(h,p,p+fwd:Normalized()*P.CFG.rotPushDist)
+     X.arc(h,a,h,dest,P.CFG.rotPushTime,P.CFG.rotPushHeight,function() end)
     end
-    h:EmitSound("Hero_Pudge.Rot")
     X.log("ROT_GAS_PUSH",h,nil,p)
    end
   end
@@ -180,14 +316,20 @@ function P.tick(m)
  local seen={}
  for i=#m.gas,1,-1 do
   local c=m.gas[i]
-  if t>=c.at or c.epoch~=X.epoch then table.remove(m.gas,i)
+  if t>=c.at or c.epoch~=X.epoch then
+   if c.fx then X.cut(c.fx) c.fx=nil end
+   table.remove(m.gas,i)
   else
-   for _,u in ipairs(X.all(h,c.p,C.radius,true)) do
+   for _,u in ipairs(X.all(h,c.p,c.r,true)) do
     if u~=h and (u.winterFoe or u:IsRealHero()) and (seen[u] or 0)<C.overlap then
      seen[u]=(seen[u] or 0)+1
      local friend=u:GetTeamNumber()==h:GetTeamNumber()
      u:AddNewModifier(h,a,"modifier_wc_gas",{duration=C.tick+.15,slow=friend and -C.slow/2 or -C.slow})
-     if not friend then X.hurt(h,a,u,C.dps[a:GetLevel()]*C.tick) end
+     if not friend then
+      local rotLvl=(a and a:GetLevel()>0) and a:GetLevel() or c.level or 1
+      local dps=C.dps[math.min(#C.dps,math.max(1,rotLvl))] or 0
+      X.hurt(h,a,u,dps*C.tick)
+     end
     end
    end
   end

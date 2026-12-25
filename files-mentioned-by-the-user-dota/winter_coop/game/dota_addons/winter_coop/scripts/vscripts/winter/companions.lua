@@ -60,13 +60,92 @@ function P.getAI(m)
  return m and m.sonAI or nil
 end
 function P.cleanup(m)
+ if not m then return end
+ local s=m.son
+ if X.valid(s) and s.FindAbilityByName then
+  local rot=s:FindAbilityByName("pudge_rot")
+  if rot and rot.GetToggleState and rot.ToggleAbility and rot:GetToggleState() then
+   rot:ToggleAbility()
+  end
+  if s.StopSound then s:StopSound("Hero_Pudge.Rot") end
+  if s.RemoveModifierByName then s:RemoveModifierByName("modifier_pudge_rot") end
+ end
  local A=require("winter.arena")
  if m.son and A.unregisterCombatAlly then A.unregisterCombatAlly(m.son) end
  if m.sonAI then m.sonAI:reset(nil) m.sonAI=nil end
  for _,v in ipairs(m.toys or {}) do X.remove(v) end
- X.remove(m.son) m.son=nil m.toys=nil
+ X.remove(m.son) m.son=nil m.toys=nil m.sonHookSwap=nil m.sonDue=nil m.nextSon=nil
+ m.lastFatherCast=nil m.lastFatherHookAt=nil m.lastFatherHookTarget=nil m.lastFatherReverseHook=nil
+ m.lastFatherRotAt=nil m.lastFatherDismemberAt=nil m.lastFatherDismemberTarget=nil m.lastFatherFleshHeapAt=nil
 end
 local keys={"pudge_meat_hook","pudge_rot","pudge_flesh_heap","pudge_dismember"}
+local function syncSonHook(m,s,h,wantAlt)
+ local o=s:FindAbilityByName("pudge_meat_hook")
+ local hookO=h:FindAbilityByName("pudge_meat_hook")
+ local hookLvl=hookO and hookO:GetLevel() or 0
+ local fo=wantAlt and hookLvl>0 and h:FindAbilityByName("wc_reverse_hook") or nil
+ if fo then
+  local a=s:FindAbilityByName("wc_reverse_hook") or (s.AddAbility and s:AddAbility("wc_reverse_hook"))
+  if a then
+   if a:GetLevel()~=hookLvl then a:SetLevel(hookLvl) end
+   if not m.sonHookSwap then
+    local cd=(o and o.GetCooldownTimeRemaining and o:GetCooldownTimeRemaining()) or 0
+    if s.SwapAbilities and o then s:SwapAbilities("pudge_meat_hook","wc_reverse_hook",false,true) end
+    if o and o.SetHidden then o:SetHidden(true) end
+    if o and o.SetActivated then o:SetActivated(false) end
+    if a.SetHidden then a:SetHidden(false) end
+    if a.SetActivated then a:SetActivated(true) end
+    if a.EndCooldown then a:EndCooldown() end
+    if cd>0 and a.StartCooldown then a:StartCooldown(cd) end
+    m.sonHookSwap=true
+   else
+    if a.SetHidden then a:SetHidden(false) end
+    if a.SetActivated then a:SetActivated(true) end
+    if o and o.SetHidden then o:SetHidden(true) end
+    if o and o.SetActivated then o:SetActivated(false) end
+   end
+  end
+ else
+  local a=s:FindAbilityByName("wc_reverse_hook")
+  if m.sonHookSwap and a and o then
+   local cd=(a.GetCooldownTimeRemaining and a:GetCooldownTimeRemaining()) or 0
+   if s.SwapAbilities then s:SwapAbilities("pudge_meat_hook","wc_reverse_hook",true,false) end
+   if a.SetHidden then a:SetHidden(true) end
+   if a.SetActivated then a:SetActivated(false) end
+   if a.SetLevel then a:SetLevel(0) end
+   if o.SetHidden then o:SetHidden(false) end
+   if o.SetActivated then o:SetActivated(hookLvl>0) end
+   if o.EndCooldown then o:EndCooldown() end
+   if cd>0 and o.StartCooldown then o:StartCooldown(cd) end
+   m.sonHookSwap=false
+  elseif a then
+   if a.SetLevel then a:SetLevel(0) end
+   if a.SetHidden then a:SetHidden(true) end
+   if a.SetActivated then a:SetActivated(false) end
+  end
+  if o then
+   if o.SetHidden then o:SetHidden(false) end
+   if o.SetActivated then o:SetActivated(hookLvl>0) end
+  end
+ end
+end
+function P.recordFatherCast(m,abilityName,target,isReverse)
+ if not m or type(abilityName)~="string" then return end
+ local nowT=X.now()
+ m.lastFatherCast={ability=abilityName,target=target,at=nowT}
+ if abilityName=="pudge_meat_hook" or abilityName=="wc_reverse_hook" then
+  m.lastFatherHookAt=nowT
+  m.lastFatherHookTarget=target
+  m.lastFatherReverseHook=isReverse==true
+ elseif abilityName=="pudge_rot" then
+  m.lastFatherRotAt=nowT
+ elseif abilityName=="pudge_dismember" then
+  m.lastFatherDismemberAt=nowT
+  m.lastFatherDismemberTarget=target
+ elseif abilityName=="pudge_flesh_heap" then
+  m.lastFatherFleshHeapAt=nowT
+ end
+end
 function P.tick(m,e,h,on)
  if on[4]==0 then if m.son then P.cleanup(m) end return end
  local t=X.now()
@@ -77,7 +156,7 @@ function P.tick(m,e,h,on)
   local spawnPos=GetGroundPosition(h:GetAbsOrigin()+RandomVector(220),h)
   local s=CreateUnitByName("npc_dota_hero_pudge",spawnPos,true,h,h,h:GetTeamNumber())
   if not X.valid(s) then return end
-  s.wcSon=true s.wcAutonomousAlly=true m.son=s m.toys={}
+  s.wcSon=true s.wcAutonomousAlly=true m.son=s m.toys={} m.sonHookSwap=false
   -- Autonomous ally per KB §3.3.1: do NOT grant direct player manual control!
   s:SetOwner(h)
   s:SetIdleAcquire(false)
@@ -93,6 +172,7 @@ function P.tick(m,e,h,on)
  end
  local s=m.son
  if not X.live(s) then
+  if s.StopSound then s:StopSound("Hero_Pudge.Rot") end
   if m.sonAI and m.sonAI.current then m.sonAI:_stopCurrent(nil,"dead") end
   m.sonDue=m.sonDue or t+cfg.son.respawn
   if t>=m.sonDue and X.live(h) then
@@ -114,37 +194,21 @@ function P.tick(m,e,h,on)
   if a and o then
    local wantLvl=o:GetLevel()
    if a:GetLevel()~=wantLvl then a:SetLevel(wantLvl) end
-   a:SetActivated(wantLvl>0)
+   if k~="pudge_meat_hook" then a:SetActivated(wantLvl>0) end
   end
  end
- -- Sync father Gift 1 (wc_reverse_hook) onto Pudge Junior ONLY if father learned Hook and has Gift 1.
- local hookO=h:FindAbilityByName("pudge_meat_hook")
- if on[1]==1 and hookO and hookO:GetLevel()>0 then
-  local fo=h:FindAbilityByName("wc_reverse_hook")
-  local sa=s:FindAbilityByName("wc_reverse_hook") or s:AddAbility("wc_reverse_hook")
-  if fo and sa then
-   if sa:GetLevel()~=hookO:GetLevel() then sa:SetLevel(hookO:GetLevel()) end
-   sa:SetHidden(false) sa:SetActivated(true)
-  end
- else
-  local sa=s:FindAbilityByName("wc_reverse_hook")
-  if sa then sa:SetLevel(0) sa:SetHidden(true) sa:SetActivated(false) end
- end
+ -- Sync father Gift 1 (wc_reverse_hook) onto Pudge Junior with clean swap & cooldown transfer.
+ syncSonHook(m,s,h,on[1]==1)
  if not m.sonAI then m.sonAI=PJ.createAI() end
  if s:IsStunned() or s:IsHexed() or s:HasModifier("modifier_wc_flight") or s:IsCurrentlyHorizontalMotionControlled() or s:IsCurrentlyVerticalMotionControlled() then return end
  local ctx=PJ.perceive(m,s,h,m.sonAI)
  m.sonAI:step(ctx)
 end
 function P.cast(m,e,h,on)
- if on[4]~=1 or e.unit~=h or not X.live(m.son) then return end
+ if on[4]~=1 or e.unit~=h or not X.live(m.son) or not e.ability then return end
  local k=e.ability:GetAbilityName()
- local u=e.target or e.ability:GetCursorTarget()
- if k=="pudge_meat_hook" or k=="wc_reverse_hook" then
-  -- Record father's Hook as a situational signal so Pudge Junior's Utility AI can take a clear parallel lane
-  -- instead of blindly hooking into father's back (KB §3.3.1)
-  m.lastFatherHookAt=X.now()
-  m.lastFatherHookTarget=u
-  m.lastFatherReverseHook=(k=="wc_reverse_hook" and e.ability.ShouldAltCast and e.ability:ShouldAltCast()) or false
- end
+ local u=e.target or (e.ability.GetCursorTarget and e.ability:GetCursorTarget())
+ local isRev=(k=="wc_reverse_hook" and e.ability.ShouldAltCast and e.ability:ShouldAltCast()) or false
+ P.recordFatherCast(m,k,u,isRev)
 end
 end

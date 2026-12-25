@@ -80,7 +80,9 @@ function modifier_wc_vigor:RemoveOnDeath() return false end
 function modifier_wc_vigor:DeclareFunctions() return {MODIFIER_PROPERTY_EXTRA_HEALTH_PERCENTAGE} end
 function modifier_wc_vigor:GetModifierExtraHealthPercentage() return self:GetStackCount() end
 modifier_wc_gas=class({})
-function modifier_wc_gas:OnCreated(k) if IsServer() then self:SetStackCount(-k.slow) end end
+function modifier_wc_gas:IsDebuff() return true end
+function modifier_wc_gas:GetTexture() return "pudge_rot" end
+function modifier_wc_gas:OnCreated(k) if IsServer() and k and k.slow then self:SetStackCount(-k.slow) end end
 function modifier_wc_gas:DeclareFunctions() return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE} end
 function modifier_wc_gas:GetModifierMoveSpeedBonus_Percentage() return -self:GetStackCount() end
 modifier_wc_pack=class({})
