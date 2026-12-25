@@ -8,6 +8,7 @@ function vet:GetModifierHealthBonus() return self:GetStackCount()*C.hp end
 function vet:GetModifierBaseAttack_BonusDamage() return self:GetStackCount()*C.damage end
 function vet:GetModifierModelScale() return math.min(60,self:GetStackCount()*C.size) end
 local shield=R.mod("excess",{MODIFIER_PROPERTY_INCOMING_DAMAGE_CONSTANT})
+function shield:GetTexture() return "chen_hand_of_god" end
 function shield:GetModifierIncomingDamageConstant(e)
  local n=self:GetStackCount()
  if not IsServer() then return n end
@@ -17,7 +18,10 @@ function shield:GetModifierIncomingDamageConstant(e)
  return -stop
 end
 local aura=R.mod("favor",{MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS})
+function aura:GetTexture() return "chen_divine_favor" end
 function aura:GetModifierPhysicalArmorBonus() return self:GetStackCount() end
+local favorLink=R.mod("favor_link")
+function favorLink:GetTexture() return "chen_divine_favor" end
 -- R5 §13.17: tamed creeps receive +25% base HP & +25% base attack damage
 local tamedBoost=R.mod("tamed_boost",{MODIFIER_PROPERTY_EXTRA_HEALTH_PERCENTAGE,MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE})
 function tamedBoost:GetModifierExtraHealthPercentage() return 25 end
@@ -78,12 +82,26 @@ function tame:CastFilterResultTarget(u)
  return UF_SUCCESS
 end
 function tame:GetCustomCastErrorTarget() return "Нужен обычный противник" end
+local function clearBless(m)
+ local u=m.bless
+ if u and X.valid(u) then u:RemoveModifierByName("modifier_wc_favor_link") end
+ if m.blessFx then X.cut(m.blessFx) m.blessFx=nil end
+ m.bless=nil m.favorEnd=nil m.blessLink=nil
+end
 R.skill("favor","chen_divine_favor",function(m,a,o,h,u)
- m.bless=u m.favorEnd=X.now()+R.val(o,"duration",8)
+ clearBless(m)
+ if not X.live(u) then return end
+ m.bless=u m.favorEnd=X.now()+(o and R.val(o,"duration",8) or 8)
  -- R5/R6 explicit 30s cooldown when Gift 3 link is active
- if m.on[3]==1 and a and a.EndCooldown and a.StartCooldown then
-  a:EndCooldown()
-  a:StartCooldown(30)
+ if m.on[3]==1 then
+  m.blessLink=true
+  R.buff(h,u,"favor_link",-1,a)
+  if a and a.EndCooldown and a.StartCooldown then
+   a:EndCooldown()
+   a:StartCooldown(30)
+  end
+ else
+  m.blessLink=false
  end
  X.pop("healJ",nil,nil,u)
 end,true)
@@ -92,9 +110,11 @@ function M.sync(m,e,h,on)
  local o=h:FindAbilityByName("chen_zealot")
  if o and o:IsActivated() then o:SetActivated(false) h:RemoveModifierByName("modifier_chen_zealot_aura") end
  h:RemoveModifierByName("modifier_chen_divine_favor_aura")
+ if on[3]~=1 or not X.live(m.bless) then clearBless(m) end
 end
 function M.death(m,e,h,on)
  local u=e.unit
+ if u and u==m.bless then clearBless(m) end
  if not m.flock then return end
  if m.flock[u] then
   m.flock[u]=nil
@@ -108,7 +128,12 @@ function M.death(m,e,h,on)
  end
 end
 function M.hurt(m,e,h,on)
- if on[3]==1 and X.live(m.bless) and e.unit.winterFoe and (e.attacker==h or (m.flock and m.flock[e.attacker])) then
+ if on[3]~=1 then
+  if m.bless and m.blessLink~=false then clearBless(m) end
+  return
+ end
+ if m.bless and not X.live(m.bless) then clearBless(m) return end
+ if X.live(m.bless) and e.unit.winterFoe and (e.attacker==h or (m.flock and m.flock[e.attacker])) then
   heal(m,m.bless,e.damage*C.link,h:FindAbilityByName("chen_divine_favor"))
  end
 end
@@ -165,21 +190,54 @@ function M.tick(m,e,h,on)
    end
   end
  end
+ if m.bless then
+  if not X.live(m.bless) then clearBless(m)
+  elseif on[3]~=1 and (m.blessLink~=false or t>=(m.favorEnd or 0)) then clearBless(m)
+  elseif on[3]==1 and not m.blessLink then
+   m.blessLink=true
+   R.buff(h,m.bless,"favor_link",-1,a)
+  end
+ end
  if not h:IsAlive() then return end
- for _,u in ipairs(X.all(h,p,math.max(C.aura,R.val(a,"aura_radius",1200)),true)) do
+ local favorOn=a and a:GetLevel()>0
+ local auraRadius=a and R.val(a,"aura_radius",1200) or 1200
+ local searchRadius=math.max(C.aura,auraRadius)
+ local activeFavor={}
+ if not favorOn and m.favorUnits then
+  for u in pairs(m.favorUnits) do
+   if X.valid(u) then u:RemoveModifierByName("modifier_wc_favor") end
+  end
+  m.favorUnits=nil
+ end
+ for _,u in ipairs(X.all(h,p,searchRadius,true)) do
   if u:GetTeamNumber()==h:GetTeamNumber() then
    local d=(u:GetAbsOrigin()-p):Length2D()
    if u~=h and u:IsRealHero() and not u:IsIllusion() and d<=C.aura then n=n+C.hero end
-   if d<=R.val(a,"aura_radius",1200) then
-    local mult=(on[3]==0 and u==m.bless and t<m.favorEnd) and C.favor or 1
-    R.buff(h,u,"favor",.45,a):SetStackCount(R.val(a,"armor",3)*mult)
+   if favorOn and d<=auraRadius then
+    local mult=(on[3]==0 and u==m.bless and m.favorEnd and t<m.favorEnd) and C.favor or 1
+    local fb=R.buff(h,u,"favor",.45,a)
+    if fb then fb:SetStackCount(R.val(a,"armor",3)*mult) end
     if pulse then heal(m,u,R.val(a,"heal_rate",6)*mult,a) end
+    activeFavor[u]=true
+   elseif not favorOn then
+    u:RemoveModifierByName("modifier_wc_favor")
    end
   end
+ end
+ if favorOn then
+  for u in pairs(m.favorUnits or {}) do
+   if not activeFavor[u] and X.valid(u) then u:RemoveModifierByName("modifier_wc_favor") end
+  end
+  m.favorUnits=activeFavor
  end
  R.buff(h,h,"flock",.5):SetStackCount(n)
 end
 function M.cleanup(m)
+ clearBless(m)
+ for u in pairs(m.favorUnits or {}) do
+  if X.valid(u) then u:RemoveModifierByName("modifier_wc_favor") end
+ end
+ m.favorUnits=nil
  for u in pairs(m.flock or {}) do X.remove(u) end
 end
 function M.status(m) return "Паства  "..count(m).."  •  Дальность +"..m.h:GetModifierStackCount("modifier_wc_flock",m.h) end
