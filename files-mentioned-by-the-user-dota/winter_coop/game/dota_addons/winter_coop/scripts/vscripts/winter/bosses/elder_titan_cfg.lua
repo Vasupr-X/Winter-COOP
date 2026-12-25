@@ -48,4 +48,25 @@ return {
  laneSpacing = 960, -- [П]
  squareRadii = { 950, 420 }, -- [П]
  layerGap = 0.55, -- [П]
+ -- Part A visual polish parameters (owner-approved preliminary values [П], combat invariants unchanged)
+ allowBrushTilt = false, -- [П] disabled until separate L4 check on Source 2 func_brush lighting
+ spawnAbyssMist = true, -- [П] local edge mist under collapsed tiles (complements Part B deep shaft)
+ dropOffset = 820, -- [П] vertical collapse travel below t.home.z before Disable
+ warnStage1End = 0.55, -- [П] Fracture stage window end (seconds)
+ warnStage2End = 1.15, -- [П] Instability stage window end (seconds)
+ warnStage1Color = { 215, 210, 205 }, -- [П] cool cracked-stone tint (replaces flat yellow 255,136,68)
+ warnStage2Color = { 182, 174, 166 }, -- [П] darkening instability tint
+ warnStage3Color = { 148, 136, 126 }, -- [П] deep pre-collapse stone fracture tint
+ warnStage1Sag = 0, -- [П] base Z sag in stage 1
+ warnStage2Sag = 10, -- [П] max base Z sag in stage 2
+ warnStage3Sag = 24, -- [П] max base Z sag in stage 3 (exposes stone tile edge)
+ warnDustInterval = 0.28, -- [П] stage 2 edge dust pulse interval (seconds)
+ warnMaxDustPulses = 2, -- [П] cap stage 2 dust pulses per warning lifecycle
+ riseStartOffset = 768, -- [П] rise start depth below t.home.z when hidden
+ riseDuration = 0.80, -- [П] individual tile rise + settle duration (seconds)
+ riseWaveSpeed = 2400, -- [П] radial wave propagation speed from Titan origin (units/s)
+ riseMaxDelay = 0.55, -- [П] cap on radial wave start delay (seconds)
+ riseOvershoot = 24, -- [П] brief upward overshoot above t.home.z before heavy settle
+ risePeakU = 0.76, -- [П] normalized time u at peak overshoot (remaining 0.24 = settle)
+ screenShakeMinInterval = 0.12, -- [П] throttle window to avoid stacking 25 simultaneous shakes
 }
