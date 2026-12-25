@@ -382,17 +382,25 @@ local function runInner()
   local resSpec = Economy.purchaseShopSlot(20, 1, specHero, "specials")
   assert(resSpec.ok == true and specHero:GetGold() == 300 and #shop.purchasedSnowflakes == 1 and shop.specials[1].purchased == true, "Special snowflake purchase must deduct gold and record snowflake")
 
-  -- passive_amp upgrades owned item passiveAmpPct; defect_remover rejects cleanly if no defect, removes defect when present
-  shop.specials[2] = { kind = "passive_amp", ampPct = 15, label = "Amp", price = 200, locked = false, purchased = false }
+  -- passive_amp upgrades owned item passiveAmpPct via real Snowflakes API;
+  -- defect_remover rejects cleanly if no socket defect exists, then removes real socket defect via Snowflakes.removeDefect!
+  shop.specials[2] = { kind = "passive_amp", rarity = "rare", ampPct = 20, label = "Amp", price = 200, locked = false, purchased = false }
   local resAmp = Economy.purchaseShopSlot(20, 2, specHero, "specials")
-  assert(resAmp.ok == true and resAmp.snowflakeItem and (resAmp.snowflakeItem.passiveAmpPct or 0) >= 15 and specHero:GetGold() == 100, "passive_amp must upgrade item passiveAmpPct")
+  assert(resAmp.ok == true and resAmp.snowflakeItem and (resAmp.snowflakeItem.passiveAmpPct or 0) > 0 and specHero:GetGold() == 100, "passive_amp must upgrade item passiveAmpPct")
 
   shop.specials[3] = { kind = "defect_remover", label = "Cleanse", price = 50, locked = false, purchased = false }
+  -- Ensure no existing item for pid=20 has a socket defect before negative test
+  for _, rec in pairs(Snowflakes.playerItems[20] or {}) do
+   for _, sock in ipairs(rec.sockets or {}) do sock.defect = nil end
+  end
   local resNoDef = Economy.purchaseShopSlot(20, 3, specHero, "specials")
-  assert(resNoDef.ok == false and resNoDef.reason == "no_defect_to_remove" and specHero:GetGold() == 100 and not shop.specials[3].purchased, "defect_remover without defect must NOT deduct gold")
-  resAmp.snowflakeItem.defect = { id = "def_armor", value = -2 }
+  assert(resNoDef.ok == false and resNoDef.reason == "no_defect_to_remove" and specHero:GetGold() == 100 and not shop.specials[3].purchased, "defect_remover without socket defect must NOT deduct gold")
+  local defId = Snowflakes.Data.DEFECTS[1].id
+  local defSock = Snowflakes.createInstance("sf_sven_1", "common", defId)
+  local defItem = Snowflakes.registerItem(20, "item_chainmail", defSock)
+  assert(defItem.sockets[1].defect ~= nil and next(Snowflakes.aggregateStats(20).defects) ~= nil, "Setup: real socket defect must appear in aggregateStats")
   local resDef = Economy.purchaseShopSlot(20, 3, specHero, "specials")
-  assert(resDef.ok == true and resAmp.snowflakeItem.defect == nil and specHero:GetGold() == 50, "defect_remover must remove defect and deduct gold")
+  assert(resDef.ok == true and defItem.sockets[1].defect == nil and next(Snowflakes.aggregateStats(20).defects) == nil and specHero:GetGold() == 50, "defect_remover must remove real socket defect via Snowflakes.removeDefect and deduct gold")
 
   -- ----------------------------------------------------------------------
   -- (e) NPCs: Yaykin boss-only settle + Oracle all 5 card effects

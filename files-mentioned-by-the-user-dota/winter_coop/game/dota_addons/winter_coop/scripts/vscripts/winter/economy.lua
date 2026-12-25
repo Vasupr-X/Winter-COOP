@@ -345,6 +345,7 @@ function Economy.purchaseShopSlot(pid, slotIndex, hero, section)
  end
  local itemName = offer.itemName or offer.itemId
  local targetFlakeItem = nil
+ local targetSocketIdx = nil
  if not itemName and (offer.kind == "passive_amp" or offer.kind == "defect_remover") then
   local pItems = Snowflakes.playerItems and Snowflakes.playerItems[pid] or {}
   local uids = {}
@@ -353,7 +354,16 @@ function Economy.purchaseShopSlot(pid, slotIndex, hero, section)
   for _, uid in ipairs(uids) do
    local rec = pItems[uid]
    if offer.kind == "defect_remover" then
-    if rec and rec.defect ~= nil then targetFlakeItem = rec break end
+    if rec and rec.sockets then
+     for sIdx, sock in ipairs(rec.sockets) do
+      if sock and sock.defect ~= nil then
+       targetFlakeItem = rec
+       targetSocketIdx = sIdx
+       break
+      end
+     end
+    end
+    if targetFlakeItem then break end
    else
     if rec and (not targetFlakeItem or (rec.passiveAmpPct or 0) < (targetFlakeItem.passiveAmpPct or 0)) then
      targetFlakeItem = rec
@@ -398,10 +408,14 @@ function Economy.purchaseShopSlot(pid, slotIndex, hero, section)
    end
   end
  elseif offer.kind == "passive_amp" and targetFlakeItem then
-  targetFlakeItem.passiveAmpPct = (targetFlakeItem.passiveAmpPct or 0) + (tonumber(offer.ampPct) or 10)
+  if Snowflakes.applyPassiveAmplifier and offer.rarity then
+   Snowflakes.applyPassiveAmplifier(pid, targetFlakeItem.uid, offer.rarity)
+  else
+   targetFlakeItem.passiveAmpPct = (targetFlakeItem.passiveAmpPct or 0) + (tonumber(offer.ampPct) or 10)
+  end
   flakeRec = targetFlakeItem
- elseif offer.kind == "defect_remover" and targetFlakeItem then
-  targetFlakeItem.defect = nil
+ elseif offer.kind == "defect_remover" and targetFlakeItem and targetSocketIdx then
+  Snowflakes.removeDefect(pid, targetFlakeItem.uid, targetSocketIdx)
   flakeRec = targetFlakeItem
  elseif offer.kind == "snowflake" and offer.flakeId then
   shop.purchasedSnowflakes = shop.purchasedSnowflakes or {}
