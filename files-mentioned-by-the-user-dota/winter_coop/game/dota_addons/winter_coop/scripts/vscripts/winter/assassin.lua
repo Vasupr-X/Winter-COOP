@@ -106,9 +106,10 @@ function A.land(m,e,h,on)
  local rawDir=p-u:GetAbsOrigin() rawDir.z=0
  local dir=rawDir:Length2D()>0.001 and rawDir:Normalized() or Vector(1,0,0)
  local remaining,hit,visited={},{[v]=true},{}
+ local hid=h.GetPlayerOwnerID and h:GetPlayerOwnerID() or -1
  for t in pairs(R.traps) do
   if not X.live(t) then R.traps[t]=nil
-  elseif t:GetOwnerEntity()==h or t:GetPlayerOwnerID()==h:GetPlayerOwnerID() then remaining[t]=true end
+  elseif t:GetOwnerEntity()==h or (hid>=0 and t.GetPlayerOwnerID and t:GetPlayerOwnerID()==hid) then remaining[t]=true end
  end
  local function nearest(first)
   local best,dist,bestAlign,bestId=nil,range+.001,-math.huge,math.huge

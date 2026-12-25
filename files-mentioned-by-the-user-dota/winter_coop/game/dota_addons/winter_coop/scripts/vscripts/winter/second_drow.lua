@@ -199,7 +199,9 @@ function D.startSlideMultishot(m,a)
  X.timer(h,0.03,function()
   if state.cleaned or m.slideState~=state then return end
   local t=X.now()
-  if not X.live(h) or m.on[3]~=1 or (t-started)>=dur or h:IsStunned() or h:IsRooted() then return end
+  if not X.live(h) or m.on[3]~=1 or (t-started)>=dur or h:IsStunned() or h:IsRooted()
+   or (h.IsCurrentlyHorizontalMotionControlled and h:IsCurrentlyHorizontalMotionControlled())
+   or (h.IsCurrentlyVerticalMotionControlled and h:IsCurrentlyVerticalMotionControlled()) then return end
   ticks=ticks+1
   local channeling=(h.IsChanneling and h:IsChanneling()) and true or false
   if channeling then

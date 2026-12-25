@@ -16,6 +16,7 @@ M.CFG={
   {item="item_lesser_crit",chance=0.30,mult=1.60},  -- Crystalys [П]
  },
  bloodthornDebuff="modifier_item_bloodthorn_debuff",
+ bloodthornDebuffs={"modifier_bloodthorn_debuff","modifier_item_bloodthorn_debuff"}, -- check both Valve & legacy names until L3 KV verification
  bloodthornDebuffMult=1.40, -- Bloodthorn Soul Rend guaranteed physical crit on target [П]
  lifestealItems={
   {item="item_lifesteal",pct=0.18},                    -- Morbid Mask [П]
@@ -244,8 +245,12 @@ function M.rollG1Crit(hero,target,rollFn)
    if rng()<src.chance and src.mult>bestMult then bestMult=src.mult end
   end
  end
- if target and target.HasModifier and target:HasModifier(M.CFG.bloodthornDebuff) then
-  if M.CFG.bloodthornDebuffMult>bestMult then bestMult=M.CFG.bloodthornDebuffMult end
+ if target and target.HasModifier then
+  local hasBloodthorn=false
+  for _,modName in ipairs(M.CFG.bloodthornDebuffs or {M.CFG.bloodthornDebuff}) do
+   if target:HasModifier(modName) then hasBloodthorn=true break end
+  end
+  if hasBloodthorn and M.CFG.bloodthornDebuffMult>bestMult then bestMult=M.CFG.bloodthornDebuffMult end
  end
  return bestMult,bestMult>1.0
 end

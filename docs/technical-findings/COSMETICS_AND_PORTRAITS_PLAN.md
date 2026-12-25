@@ -1,6 +1,6 @@
 # Косметические наборы и анимированные портреты — план пилота на 1 боссе (Elder Titan)
 
-**Статус:** Фаза 0 + Фаза 1 реализованы на `dev/r7-trunk` (пилотная ветка `feat/pilot-et-cosmetics`), ожидается L3/L4-проверка пилота.  
+**Статус:** Фаза 0 + Фаза 1 реализованы на `dev/r7-trunk` (интегрировано в Playtest Package 2), ожидается батчевая L3/L4-проверка пилота.  
 **Жёсткая граница охвата:** **строго 1 пилотный босс — `npc_winter_elder_titan_boss`** (комплект *Frostivus 2018 Blades of the Terraforge*). **НЕ** трогать других боссов (`aa`, `treant`, `ogre_duo`, `razor`, `enigma`, `jakiro`), **НЕ** трогать `npc_heroes_custom.txt` и `winter/wardrobe.lua` до завершения L3+L4 пилота.
 
 ### Легенда эпистемических тегов
@@ -12,9 +12,9 @@
 
 ---
 
-## 1. Фактическое состояние репозитория (`6c61f4f`)
+## 1. Фактическое состояние репозитория (`dev/r7-trunk`)
 
-1. **Скрипт экспорта Phase 2 (`tools/export_dota2_catalog.ps1`) подготовлен на `dev/r7-trunk`, а проверка по патчу `7052` (`items_subset.json` и `portraits_base.json`) выполнена вне данного worktree-чекаута** (в текущем чекауте папка `docs/reference/dota2/catalog/auto/` отсутствует; значения `ItemDef` и камеры ниже зафиксированы по данным верификации Координатора для патча `7052`).
+1. **Скрипт экспорта Phase 2 (`tools/export_dota2_catalog.ps1`) и локальный кэш патча `7052` (`local_vpk_cache/auto-7052/auto/items_subset.json` и `portraits_base.json`, gitignored)** использованы для верификации всех 5 `ItemDef` и базовой камеры портрета.
 2. **Все 5 `.vmdl`-моделей комплекта подтверждены в локальном `pak01_dir` Codex'ом** (`ELDER_TITAN_FLOOR_R7.md:11`) `[PRACTICALLY_CONFIRMED]`:
    - `models/items/elder_titan/frostivus_2018forgemaster_weapon/frostivus_2018forgemaster_weapon.vmdl`
    - `models/items/elder_titan/frostivus_2018forgemaster_back/frostivus_2018forgemaster_back.vmdl`
@@ -27,8 +27,8 @@
    - `Wearable3` — **Weapon:** `26894` (`frostivus_2018forgemaster_weapon.vmdl`)
    - `Wearable4` — **Arms:** `26896` (`frostivus_2018forgemaster_arm.vmdl`)
    - `Wearable5` — **Back:** `26897` (`frostivus_2018forgemaster_back.vmdl`)
-   - **Исключено:** `26895` (Loading Screen), `26924` (Bundle *Blades of the Terraforge*). На `npc_winter_elder_titan_boss` флаг `DisableWearables` **не** ставится.
-   - *(Сырые поля `visuals` / `asset_modifier` / particle-стили в текущем чекауте не прочитаны напрямую — проверить поведение эффектов в L3/L4 `[HYPOTHESIS]`.)*
+   - **Исключено:** `26924` (Bundle *Blades of the Terraforge* — подтверждён в `items_subset.json`); `26895` отсутствует в отфильтрованном `items_subset.json` (не является wearable) и не подключается. На `npc_winter_elder_titan_boss` флаг `DisableWearables` **не** ставится.
+   - У всех 5 wearable-записей в `items_subset.json` патча `7052` подтверждено `"styles": []` и `"visual_modifiers": []` (`[PRACTICALLY_CONFIRMED]`); поведение в живом движке проверяется на L3/L4 `[HYPOTHESIS]`.
 4. **Реализация Elder Titan после Фазы 1 (`npc_units_custom.txt:985-1022`, `elder_titan_cfg.lua:72`, `elder_titan.lua:90-94, 483-494`):**
    - `BaseClass: "npc_dota_creature"`, `Model: "models/heroes/elder_titan/elder_titan.vmdl"`, `ModelScale: "1.55"`, `ConsideredHero: "1"`.
    - В `npc_winter_elder_titan_boss` добавлен блок `"Creature" { "AttachWearables" { "Wearable1".."Wearable5" } }` с 5 подтверждёнными `ItemDef` (`26892`, `26893`, `26894`, `26896`, `26897`).
@@ -85,7 +85,7 @@
 ## 4. Пошаговый план пилота (строго по воротам L3 → L4)
 
 ### Фаза 0 — Офлайн-подготовка L3 — `[ВЫПОЛНЕНО на dev/r7-trunk, данные патча 7052]`
-1. [x] По данным патча `7052` (`items_subset.json`) зафиксированы все **5** `ItemDef` комплекта *Blades of the Terraforge* (`Head=26892`, `Shoulder=26893`, `Weapon=26894`, `Arms=26896`, `Back=26897`; исключены loading screen `26895` и bundle `26924`). *(В текущем worktree-чекауте сырой `items_subset.json` не присутствует — наличие/поведение `visuals`/`asset_modifier`/стилей проверить на L3/L4.)*
+1. [x] По данным `local_vpk_cache/auto-7052/auto/items_subset.json` зафиксированы все **5** `ItemDef` комплекта *Blades of the Terraforge* (`Head=26892`, `Shoulder=26893`, `Weapon=26894` с `slot: null`, `Arms=26896`, `Back=26897`; `"styles": []`, `"visual_modifiers": []`; bundle `26924` исключён, `26895` отсутствует в wearable-подмножестве).
 2. [x] Для `npc_winter_elder_titan_boss` (`npc_dota_creature`) принята схема `"Creature" { "AttachWearables" { "Wearable1".."Wearable5" { "ItemDef" "..." } } }` без `DisableWearables`. *(Фактический парсинг живым движком проверить на L3/L4 `[HYPOTHESIS]`.)*
 3. [x] По данным патча `7052` (`portraits_base.json`) подтверждена базовая запись `"models/heroes/elder_titan/elder_titan.vmdl"`: `PortraitPosition "184.21 -118.40 194.59"`, `PortraitAngles "356.47 143.29 350.00"`, `PortraitFOV "18"`. *(ModelDoc `attach_portrait` не проверялся в этом чекауте — оценить в L4.)*
 
@@ -93,13 +93,13 @@
 1. [x] В `npc_units_custom.txt` (строго внутри `npc_winter_elder_titan_boss`) добавлен блок `"Creature" { "AttachWearables" { ... } }` с 5 `ItemDef` (`26892`, `26893`, `26894`, `26896`, `26897`).
 2. [x] В `elder_titan_cfg.lua` добавлен флаг `useNativeWearables = true` `[П]`; в `elder_titan.lua` спавн 5 `prop_dynamic` обёрнут в `if not ET.CFG.useNativeWearables then ... end`, а `PrecacheResource("model", path, ctx)` для `gear` сохранён. *(Откат требует одновременного удаления `AttachWearables` из `npc_units_custom.txt` и выставления `useNativeWearables = false`!)*
 3. [x] `scripts/npc/portraits.txt` **не** создавался в итерации 1 — сначала проверяется нативное наследование с `AttachWearables`.
-4. [ ] *(Отдельно после пилота / вне allowlist этого коммита)* Добавить выделенную L1-проверку связки `useNativeWearables` ↔ `AttachWearables` (в этом пилоте прогнаны существующие L1/L2 проверки `tools/run_validators.ps1`; `wardrobe.lua`, `npc_heroes_custom.txt` и другие боссы не затронуты).
+4. [x] Добавлена независимая L2-проверка `L2_PKG2_ET_COSMETICS_PILOT` в `tools/smoke_mock_dota.lua` (проверяет точные 5 `ItemDef`, отсутствие `DisableWearables`, пилотную границу на других юнитах, отсутствие `portraits.txt`, 0 `et_equipment` при `useNativeWearables = true`, 5 `et_equipment` + очистку при `false`, и прекэш 5 `.vmdl`). `wardrobe.lua`, `npc_heroes_custom.txt` и другие боссы не затронуты.
 
 ### Фаза 2 — Критерии прохождения L3 и L4 (гейт до масштабирования)
 
 **`L3_ENGINE_TECH`:**
-- [ ] Все 5 `ItemDef` совпали с `model_player` из `items_subset.json` (0 Loading Screen / чужих стилей).
-- [ ] `L1_STATIC` и `L2_MOCK_LUA` зелёные; проверено, что при `useNativeWearables = true` `elder_titan.lua` не создаёт сущностей `"et_equipment"`.
+- [x] Все 5 `ItemDef` совпали с `model_player` из `local_vpk_cache/auto-7052/auto/items_subset.json` (0 Loading Screen / чужих стилей).
+- [x] `L1_STATIC` и `L2_MOCK_LUA` зелёные; проверено (`L2_PKG2_ET_COSMETICS_PILOT`), что при `useNativeWearables = true` `elder_titan.lua` не создаёт сущностей `"et_equipment"`.
 - [ ] В логах локальной загрузки карты/спавна босса нет ошибок `ItemDef` / missing model / wearable KV parse errors.
 
 **`L4_AUTHOR_PLAYTEST` (владелец, антиформализм: KV-запись ≠ качество!):**
@@ -128,5 +128,3 @@
 - `tools/smoke_mock_dota.lua` (стр. 611–632, 1054–1064, 1094–1096, 1532, 1674)
 - `docs/technical-findings/ELDER_TITAN_FLOOR_R7.md`, `docs/technical-findings/ELDER_TITAN_R7.md`, `Winter_Coop_Knowledge_Base.md` (§17.8, стр. 2979–3023)
 - `docs/reference/dota2/resources/EFFECTS_AND_ANIMATION.md`, `assets.csv`, `resource_references.csv`
-
-Готово к сохранению Координатором в `docs/technical-findings/`.

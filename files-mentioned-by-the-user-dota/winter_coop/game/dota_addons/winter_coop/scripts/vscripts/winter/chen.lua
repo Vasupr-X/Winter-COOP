@@ -110,7 +110,7 @@ function M.sync(m,e,h,on)
  local o=h:FindAbilityByName("chen_zealot")
  if o and o:IsActivated() then o:SetActivated(false) h:RemoveModifierByName("modifier_chen_zealot_aura") end
  h:RemoveModifierByName("modifier_chen_divine_favor_aura")
- if on[3]~=1 or not X.live(m.bless) then clearBless(m) end
+ if (on[3]~=1 and m.blessLink~=false) or not X.live(m.bless) or (on[3]~=1 and X.now()>=(m.favorEnd or 0)) then clearBless(m) end
 end
 function M.death(m,e,h,on)
  local u=e.unit

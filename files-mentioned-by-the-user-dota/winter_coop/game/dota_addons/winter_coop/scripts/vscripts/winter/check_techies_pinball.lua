@@ -489,6 +489,23 @@ local function run()
   assert(not foreignMod:IsNull() and foreignTarget:FindModifierByName("modifier_wc_flight") == foreignMod, "3b: non-pinball flight must not be destroyed")
   assert(countPinballLogs(foreignTarget) == 0, "3b: non-pinball flight must not be replaced by pinball")
 
+  -- 3b2. If hop 1's own modifier_wc_flight ended externally and a FOREIGN modifier_wc_flight attached before tick cleanup,
+  --      mine 2 MUST NOT destroy the foreign modifier_wc_flight.
+  resetScenario()
+  h, landMines, giftMod, on = makeTechies(-1500, 0)
+  local hijackTarget = mock.makeUnit({ name = "npc_wc_creep", x = 50, y = 0, team = 3, winterFoe = true })
+  local hm1 = mock.makeUnit({ name = "npc_dota_techies_land_mine", x = 0, y = 0, team = 2, owner = h, ownerID = 0, register = false })
+  W.observe(hm1); hm1._alive = false; hm1._null = true
+  W.tick(giftMod, nil, h, on)
+  assert(hijackTarget.wcMinePinballActive == true and hijackTarget.wcMineFlightMod ~= nil, "3b2: hop 1 should launch target")
+  hijackTarget.wcMineFlightMod:Destroy()
+  local foreignMod2 = hijackTarget:AddNewModifier(h, landMines, "modifier_wc_flight", { duration = 2.0 })
+  local hm2 = mock.makeUnit({ name = "npc_dota_techies_land_mine", x = hijackTarget:GetAbsOrigin().x - 30, y = 0, team = 2, owner = h, ownerID = 0, register = false })
+  W.observe(hm2); hm2._alive = false; hm2._null = true
+  W.tick(giftMod, nil, h, on)
+  assert(not foreignMod2:IsNull() and hijackTarget:FindModifierByName("modifier_wc_flight") == foreignMod2, "3b2: foreign modifier_wc_flight must survive stale pinball fallback")
+  assert(countPinballLogs(hijackTarget) == 1, "3b2: mine 2 must not hijack unit held by foreign flight")
+
   -- 3c. Simultaneous dual-mine death in same tick launches BOTH clusters (mineKnockback must not drop unprocessed dead mine).
   resetScenario()
   h, landMines, giftMod, on = makeTechies(-2000, 0)

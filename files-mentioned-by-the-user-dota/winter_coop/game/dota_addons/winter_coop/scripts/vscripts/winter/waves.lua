@@ -339,11 +339,15 @@ local function launchPinball(h, a, v, blastPos, radius, otherMines)
  end
  if active then
   local prevMod = v.wcMineFlightMod
-  if not X.valid(prevMod) and v.FindModifierByName then
-   prevMod = v:FindModifierByName("modifier_wc_flight")
+  if X.valid(prevMod) then
+   prevMod:Destroy()
+   v.wcMineFlightMod = nil
+  else
+   v.wcMineFlightMod = nil
+   if v:HasModifier("modifier_wc_flight") then
+    return false
+   end
   end
-  if X.valid(prevMod) then prevMod:Destroy() end
-  v.wcMineFlightMod = nil
  elseif v:HasModifier("modifier_wc_flight") then
   return false
  end
