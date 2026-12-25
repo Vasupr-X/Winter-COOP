@@ -1,4 +1,4 @@
-local cfg=require("winter.bosses.elder_titan").CFG
+local cfg=require("winter.bosses.elder_titan_cfg")
 local root="particles/units/heroes/hero_elder_titan/elder_titan_"
 
 modifier_wc_et_projection=class({})
@@ -35,7 +35,7 @@ local function order(effect)
 end
 modifier_wc_et_order_body=order("physical")
 function modifier_wc_et_order_body:DeclareFunctions() return {MODIFIER_PROPERTY_PHYSICAL_ARMOR_BASE_PERCENTAGE} end
-function modifier_wc_et_order_body:GetModifierPhysicalArmorBase() return -cfg.orderPct end
+function modifier_wc_et_order_body:GetModifierPhysicalArmorBase_Percentage() return math.max(0,100-(cfg.orderPct or 100)) end
 modifier_wc_et_order_spirit=order("magical")
 function modifier_wc_et_order_spirit:DeclareFunctions() return {MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BASE_REDUCTION} end
 function modifier_wc_et_order_spirit:GetModifierMagicalResistanceBaseReduction() return cfg.orderPct end

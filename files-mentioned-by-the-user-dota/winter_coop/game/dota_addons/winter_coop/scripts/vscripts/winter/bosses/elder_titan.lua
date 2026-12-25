@@ -1,65 +1,16 @@
 local Driver=require("winter.bosses.cast_driver")
--- R6 §2.4.3 + R7 Multi-Spirit Rework Boss: Elder Titan
--- Persistent collapsible arena tiles (chasms costing 1 heart), ~6 independent Astral Spirits
--- with Echo Stomp + return damage accumulation, Restorative Echo Stomp at >50% floor loss,
--- and 3 Earth Splitter patterns (single_line, cross_split, radial_fissure).
+-- R6 §2.4.3 + R7 Multi-Spirit & Hammer Floor Rework Boss: Elder Titan
+-- Persistent collapsible Hammer func_brush arena tiles (chasms costing 1 heart),
+-- ~6 independent Astral Spirits with Echo Stomp + return damage accumulation,
+-- Restorative Echo Stomp at >50% floor loss, and 3 Earth Splitter patterns
+-- (single_line, cross_split, radial_fissure).
 local Registry = require("winter.encounters.registry")
 
 local Trace = require("winter.trace")
 
 local ET = {}
 
-ET.CFG = {
- unitName = "npc_winter_elder_titan_boss",
- spiritUnitName = "npc_winter_et_spirit",
- duration = 300,
- tileSize = 480, -- [П]
- gridHalf = 2, -- 5x5 collapsible tile grid [П]
- spiritCount = 6, -- [П] ~6 Astral Spirits (1 per living hero + distinct arena anchors)
- minSpiritSeparation = 380, -- [П] minimum separation between planned spirit destinations
- minSpiritStompSeparation = 260, -- [П] anti-clustering distance between simultaneous stomps
- spiritMinSeekTime = 0.45, -- [П] minimum pursue seek duration before stomp
- spiritMaxChaseTime = 3.2, -- [П] cap chase duration to prevent infinite kiting
- spiritStompTriggerRange = 240, -- [П] hero proximity trigger range for pursue spirits
- spiritAnchorStagger = 0.25, -- [П] independent stagger delay across anchor spirits
- spiritCastInterval = 14, -- [П] astral_spirits pattern cooldown
- speed = 900, -- [П]
- touchRadius = 275, -- [П]
- touchDamage = 50, -- [П] pass-through chip damage only (never grants Titan buff stacks)
- auraRadius = 375, -- [П]
- orderPct = 100, -- [П]
- bonusDamagePerHero = 35, -- [П] pre-attack bonus damage per unique stomp-hit hero returned
- bonusArmorPerHero = 0, -- [П] bonus armor per unique stomp-hit hero returned
- bonusDamage = 35, -- [П] alias for bonusDamagePerHero
- bonusArmor = 0, -- [П] alias for bonusArmorPerHero
- dropTime = 0.42, -- [П]
- dropDepth = 320, -- [П]
- footRadius = 56, -- [П]
- slab = "models/wc_et/slab.vmdl",
- pit = "models/wc_et/pit.vmdl",
- echoStompWindup = 1.6, -- [П] spirit Echo Stomp windup
- echoStompRadius = 380, -- [П] spirit Echo Stomp radius
- echoStompDamage = 240, -- [П] spirit Echo Stomp magical damage
- echoStompSleep = 2.6, -- [П] spirit Echo Stomp sleep duration
- restorativeThreshold = 0.50, -- AUTHORITATIVE: strictly > 50% destroyed destructible tiles
- restorativeStompWindup = 2.2, -- [П] Titan Restorative Echo Stomp windup
- restorativeStompRadius = 850, -- [П] Titan Restorative Echo Stomp large AoE radius
- restorativeStompDamage = 320, -- [П] Titan Restorative Echo Stomp physical damage
- restorativeStompStun = 2.0, -- [П] Titan Restorative Echo Stomp true stun duration
- restorativeRetryDelay = 1.5, -- [П] retry delay if Restorative Echo Stomp is interrupted
- splitterWindup = 2.4, -- [П]
- splitterLength = 1900, -- [П]
- splitterWidth = 280, -- [П]
- splitterDamage = 380, -- [П]
- splitSpeed = 1100, -- [П]
- castPoint = 0.4, -- [П]
- slow = 50, -- [П]
- slowDuration = 5, -- [П]
- north = 4000, -- [П]
- laneSpacing = 960, -- [П]
- squareRadii = { 950, 420 }, -- [П]
- layerGap = 0.55, -- [П]
-}
+ET.CFG = require("winter.bosses.elder_titan_cfg")
 
 ET.ASSETS = {
  stompFx = "particles/units/heroes/hero_elder_titan/elder_titan_echo_stomp_physical.vpcf",
@@ -102,12 +53,9 @@ function ET.buildTileGrid(center)
     center = tileWorldCenter(center, gx, gy),
     halfSize = ET.CFG.tileSize * 0.5,
     destructible = true,
-    warnCount = 0,
     state = "solid", -- solid | warning | collapsed
     collapsed = false,
-    prop = nil,
-    blocker = nil,
-    fx = nil,
+    warnings = {},
    }
   end
  end
@@ -140,8 +88,9 @@ local Spirit=require("winter.bosses.titan_spirit")
 local Split=require("winter.bosses.titan_splitter")
 local function now() return GameRules:GetGameTime() end
 local gear={}
-for _,slot in ipairs({"hammer","totem","bracer","hair","shoulder"}) do
- gear[#gear+1]="models/heroes/elder_titan/elder_titan_"..slot..".vmdl"
+for _,slot in ipairs({"weapon","back","arm","head","shoulder"}) do
+ local item="frostivus_2018forgemaster_"..slot
+ gear[#gear+1]="models/items/elder_titan/"..item.."/"..item..".vmdl"
 end
 local function bossFree(st)
  return st and not st.closed and isAlive(st.boss)
@@ -345,6 +294,7 @@ local function finishRestorative(st)
   end
   local restored=Floor.restoreAll(st.manager,st)
   st.floorCycle=(st.floorCycle or 1)+1
+  Spirit.cancelStaleStomps(st)
   st.bonusStacks=0
   b:RemoveModifierByName("modifier_wc_et_return")
   st.restorativeRetryAt=0
@@ -489,8 +439,7 @@ function ET.precache(ctx)
  PrecacheUnitByNameSync(ET.CFG.unitName,ctx)
  PrecacheUnitByNameSync(ET.CFG.spiritUnitName,ctx)
  for _,path in ipairs(gear) do PrecacheResource("model",path,ctx) end
- PrecacheResource("model",ET.CFG.slab,ctx)
- PrecacheResource("model",ET.CFG.pit,ctx)
+ Floor.precache(ctx)
  PrecacheResource("particle",ET.ASSETS.stompFx,ctx)
  PrecacheResource("particle",ET.ASSETS.splitterFx,ctx)
  PrecacheResource("particle",ET.ASSETS.ambient,ctx)

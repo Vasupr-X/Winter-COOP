@@ -107,6 +107,7 @@ function Spirit.windup(st,u,isSpirit,radius,windup,hazardKind,severity)
   spirit=isSpiritFlag,
   radius=radius,
   windup=windup,
+  cycleId=st.floorCycle or 1,
   tiles={},
   effects={},
   id=DoUniqueString(hazardKind),
@@ -132,7 +133,7 @@ function Spirit.windup(st,u,isSpirit,radius,windup,hazardKind,severity)
  if isSpiritFlag then
   for _,t in ipairs(st.floor.tilesInArea(st,pos,radius)) do
    if not t.collapsed and not (live(st.boss) and st.inside(st.boss:GetAbsOrigin(),t)) then
-    if st.floor.setWarning(t,true,record.id) then
+    if st.floor.warn(t,record.id) then
      record.tiles[t]=true
     end
    end
@@ -157,7 +158,7 @@ function Spirit.cleanupWindup(st,record)
  record.effects={}
  if st and st.floor then
   for tile in pairs(record.tiles or {}) do
-   st.floor.setWarning(tile,false,record.id)
+   st.floor.cancel(tile,record.id)
   end
  end
  record.tiles={}
@@ -215,8 +216,16 @@ function Spirit.finishStomp(st,sp,impact)
  if not record then return 0 end
  sp.stompRecord=nil
  sp.stompDue=nil
+ local stale=record.cycleId and record.cycleId<(st.floorCycle or 1)
+ local pendingTiles={}
+ for tile in pairs(record.tiles or {}) do
+  if tile.warnings and tile.warnings[record.id] then
+   pendingTiles[#pendingTiles+1]=tile
+  end
+ end
+ table.sort(pendingTiles,function(a,b) return tostring(a.id)<tostring(b.id) end)
  Spirit.cleanupWindup(st,record)
- local strike=impact and live(sp.unit)
+ local strike=impact and not stale and live(sp.unit)
  if not strike then return 0 end
  if live(sp.unit) then
   sp.unit:EmitSound(st.fx.soundStomp)
@@ -224,7 +233,7 @@ function Spirit.finishStomp(st,sp,impact)
   st.boss:EmitSound(st.fx.soundStomp)
  end
  st.effects.stompImpact(record.pos,true,record.radius)
- for _,t in ipairs(st.floor.tilesInArea(st,record.pos,record.radius)) do
+ for _,t in ipairs(pendingTiles) do
   st.floor.drop(st.manager,st,t)
  end
  local hitNew=0
@@ -251,6 +260,26 @@ function Spirit.finishStomp(st,sp,impact)
  if sp.pose and not sp.pose:IsNull() then sp.pose:SetStackCount(1) end
  sound(sp.unit,"Return")
  return hitNew
+end
+
+-- Cancel spirits winding up from a prior floorCycle so freshly restored Hammer brushes are not immediately re-broken.
+function Spirit.cancelStaleStomps(st)
+ local cancelled=0
+ local currentCycle=(st and st.floorCycle) or 1
+ for _,sp in ipairs((st and st.spirits) or {}) do
+  if sp.state=="stomp" and sp.stompRecord and (sp.stompRecord.cycleId or 1)<currentCycle then
+   Spirit.finishStomp(st,sp,false)
+   if live(sp.unit) and sp.unit.FadeGesture then
+    sp.unit:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
+   end
+   sp.state="return"
+   sp.last=now()
+   if sp.pose and not sp.pose:IsNull() then sp.pose:SetStackCount(1) end
+   sound(sp.unit,"Return")
+   cancelled=cancelled+1
+  end
+ end
+ return cancelled
 end
 
 function Spirit.tick(st,sp)

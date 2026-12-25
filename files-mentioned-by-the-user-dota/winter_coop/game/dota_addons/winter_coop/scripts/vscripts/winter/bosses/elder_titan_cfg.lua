@@ -1,0 +1,51 @@
+-- Pure-data configuration table for Elder Titan (safe for both Server and Client VMs).
+-- Keep free of require() calls, server globals, and side effects.
+return {
+ unitName = "npc_winter_elder_titan_boss",
+ spiritUnitName = "npc_winter_et_spirit",
+ duration = 300,
+ tileSize = 480, -- [П]
+ gridHalf = 2, -- 5x5 collapsible Hammer func_brush tile grid [П]
+ spiritCount = 6, -- [П] ~6 Astral Spirits (1 per living hero + distinct arena anchors)
+ minSpiritSeparation = 380, -- [П] minimum separation between planned spirit destinations
+ minSpiritStompSeparation = 260, -- [П] anti-clustering distance between simultaneous stomps
+ spiritMinSeekTime = 0.45, -- [П] minimum pursue seek duration before stomp
+ spiritMaxChaseTime = 3.2, -- [П] cap chase duration to prevent infinite kiting
+ spiritStompTriggerRange = 240, -- [П] hero proximity trigger range for pursue spirits
+ spiritAnchorStagger = 0.25, -- [П] independent stagger delay across anchor spirits
+ spiritCastInterval = 14, -- [П] astral_spirits pattern cooldown
+ speed = 900, -- [П]
+ touchRadius = 275, -- [П]
+ touchDamage = 50, -- [П] pass-through chip damage only (never grants Titan buff stacks)
+ auraRadius = 375, -- [П]
+ orderPct = 100, -- [П]
+ bonusDamagePerHero = 35, -- [П] pre-attack bonus damage per unique stomp-hit hero returned
+ bonusArmorPerHero = 0, -- [П] bonus armor per unique stomp-hit hero returned
+ bonusDamage = 35, -- [П] alias for bonusDamagePerHero
+ bonusArmor = 0, -- [П] alias for bonusArmorPerHero
+ dropTime = 0.42, -- [П]
+ dropDepth = 320, -- [П]
+ footRadius = 56, -- [П]
+ echoStompWindup = 1.6, -- [П] spirit Echo Stomp windup
+ echoStompRadius = 380, -- [П] spirit Echo Stomp radius
+ echoStompDamage = 240, -- [П] spirit Echo Stomp magical damage
+ echoStompSleep = 2.6, -- [П] spirit Echo Stomp sleep duration
+ restorativeThreshold = 0.50, -- AUTHORITATIVE: strictly > 50% destroyed destructible tiles
+ restorativeStompWindup = 2.2, -- [П] Titan Restorative Echo Stomp windup
+ restorativeStompRadius = 850, -- [П] Titan Restorative Echo Stomp large AoE radius
+ restorativeStompDamage = 320, -- [П] Titan Restorative Echo Stomp physical damage
+ restorativeStompStun = 2.0, -- [П] Titan Restorative Echo Stomp true stun duration
+ restorativeRetryDelay = 1.5, -- [П] retry delay if Restorative Echo Stomp is interrupted
+ splitterWindup = 2.4, -- [П]
+ splitterLength = 1900, -- [П]
+ splitterWidth = 280, -- [П]
+ splitterDamage = 380, -- [П]
+ splitSpeed = 1100, -- [П]
+ castPoint = 0.4, -- [П]
+ slow = 50, -- [П]
+ slowDuration = 5, -- [П]
+ north = 4000, -- [П]
+ laneSpacing = 960, -- [П]
+ squareRadii = { 950, 420 }, -- [П]
+ layerGap = 0.55, -- [П]
+}

@@ -1,42 +1,50 @@
-# Elder Titan Multi-Spirit & Restorative Stomp Update (`feat/elder-titan-multi-spirit-update`)
+# Elder Titan R7 · Интеграция Multi-Spirit + Hammer Floor (`integration/elder-titan-r7`)
 
-- **Активная ветка:** `feat/elder-titan-multi-spirit-update`
-- **База:** `origin/feat/elder-titan-r7-slice` (`3ce7a3a`, базовый игровой коммит `b00879cfe39283ef6a33128fb9ef04038541d816`)
-- **Commit SHA (реализация, тесты, KB/SPEC/findings):** `e70086682a8d15744f2cc99876310d5a9e12218f` (не объединено с `main` и `integration/r7-local`)
-- **Подробная сводка, таблица `[П]`, контракт пола и чек-листы:** [docs/technical-findings/ELDER_TITAN_R7.md](docs/technical-findings/ELDER_TITAN_R7.md) | [Winter_Coop_Knowledge_Base.md §17.8](Winter_Coop_Knowledge_Base.md) | [docs/SPEC_MATRIX_R7.md](docs/SPEC_MATRIX_R7.md)
+- **Активная интеграционная ветка:** `integration/elder-titan-r7`
+- **Объединённые ветки:** `feat/elder-titan-multi-spirit-update` (`48c131b`, игровой коммит `e700866`) + `origin/fix/et-hammer-floor-r7` (`708fa05`, игровой коммит `7858463`) поверх `origin/feat/elder-titan-r7-slice` (`3ce7a3a`)
+- **Commit SHA (интеграция, фиксы Client-VM/Natural Order, L2-регрессии):** `<pending push SHA>` (не объединено с `main` и `integration/r7-local`)
+- **Подробная сводка, таблица `[П]`, контракт Hammer-пола и чек-листы:** [docs/technical-findings/ELDER_TITAN_R7.md](docs/technical-findings/ELDER_TITAN_R7.md) | [docs/technical-findings/ELDER_TITAN_FLOOR_R7.md](docs/technical-findings/ELDER_TITAN_FLOOR_R7.md) | [Winter_Coop_Knowledge_Base.md §17.8](Winter_Coop_Knowledge_Base.md) | [docs/SPEC_MATRIX_R7.md](docs/SPEC_MATRIX_R7.md)
 
-## Что изменено (по утверждённому решению владельца от 25.12.2026, §17.8)
-- **~6 независимых астральных духов (`ET.planSpirits`, `titan_spirit.lua`):** по 1 преследователю на живого героя + разнесённые опорные точки без слипания (`minSpiritSeparation = 380`, `minSpiritStompSeparation = 260`); независимый жизненный цикл `seek → stomp → return → dispose` без общей синхронизации.
-- **Строгий возвратный бафф (`elder_titan.lua`, `titan_modifiers.lua`):** пролётное касание (`touchDamage = 50`) не начисляет стаки; бонус к урону (`modifier_wc_et_return`, `+35` `[П]` за стак) начисляется **строго на физическом возврате духа** за каждого уникального героя, поражённого его Echo Stomp (без двойного подсчёта).
-- **Постоянное разрушение пола и строгий порог `> 50%` (`titan_floor.lua`):** отменены 8-секундный таймер авто-восстановления и сброс плит при смене HP-фазы; `Floor.drop` идемпотентен (повторный удар по разрушенной плите не увеличивает счётчик и не дублирует `part.pit`); ref-counted подсветка предупреждений `tile.warnCount`; строгий порог `destroyed * 2 > total` (`12/24` = false, `13/24` = true).
-- **Восстановительный Echo Stomp Титана (`ET.castRestorativeStomp`):** приоритетно запускается при `> 50%` разрушенной поверхности; радиус `850` `[П]`, физический урон `320` `[П]` + истинное оглушение `modifier_wc_et_stun` (`2.0` с `[П]`, `ACT_DOTA_DISABLED`), плиты не разрушает, восстанавливает все плиты (`Floor.restoreAll`), сбрасывает `bonusStacks = 0` и переводит счётчик `floorCycle` (защита от запоздавших духов предыдущего цикла); при прерывании контролем (stun/hex) не сбрасывает пол/стаки и повторяет попытку через `1.5` с `[П]`.
-- **Natural Order и 3 узора Earth Splitter (`cross_split`, `single_line`, `radial_fissure`):** сохранены; Earth Splitter никогда не разрушает пол.
-- **TestTools (`ai_r6_test_tools.lua`):** `boss.extra.et_spirits`, `boss.extra.et_restorative_stomp`, `boss.extra.et_floor_status`, `boss.extra.et_splitter`.
-
-## Затронутые файлы (0 правок в карте/материалах/моделях — без конфликтов с Codex)
-- Код и тесты (7): `winter/bosses/elder_titan.lua`, `winter/bosses/titan_floor.lua`, `winter/bosses/titan_spirit.lua`, `winter/bosses/titan_modifiers.lua`, `winter/bosses/titan_splitter.lua`, `winter/ai_r6_test_tools.lua`, `tools/smoke_mock_dota.lua`.
-- Документация (4): `Winter_Coop_Knowledge_Base.md`, `docs/technical-findings/ELDER_TITAN_R7.md`, `docs/SPEC_MATRIX_R7.md`, `HANDOFF.md`.
-- **Явная гарантия отсутствия коллизий с Codex:** внесено **0 правок** в `.vmap`, `.vmat`, `.vmdl` и `models/wc_et/*`; `titan_spirit.lua` не обращается к `tile.parts`; контракт `titan_floor.lua` (`F.mount`, `F.drop`, `F.restore`, `F.restoreAll`, `F.setWarning`, `F.tilesInArea`, `F.getDestructionStats`, `F.support`, `F.tick`, `F.clear`) стабилен и задокументирован.
+## Что объединено и исправлено в `integration/elder-titan-r7`
+- **Движимый Hammer-пол `func_brush` (`7858463`, сохранён 100% байт-в-байт):** 25 именованных кистей `et_tile_<gx>_<gy>` с бесшовным `court.vmat`, видимым дном `-832`, `F.mount`/`F.warn`/`F.cancel`/`F.drop`/`F.tick`/`F.restoreAll`/`F.stats`/`F.clear`, прекешем `elder_titan_echo_stomp_cracks.vpcf` и `elder_titan_echo_stomp_debris_large.vpcf`, без авто-восстановления и без удаления сущностей карты; `winter_coliseum.vmap`, `winter_coliseum.vpk`, `map-generator/build.cjs` и `ELDER_TITAN_FLOOR_R7.md` не менялись.
+- **~6 независимых астральных духов + возвратный бафф + восстановительный Echo Stomp (`§17.8`):** `ET.planSpirits` (1 преследователь на живого героя + разнесённые опорные точки), независимый цикл `seek → stomp → return → dispose` поверх нативных `F.warn`/`F.cancel`, пролётное касание = 0 стаков, бонус урона (`modifier_wc_et_return`, `+35` `[П]` за уникального героя под Echo Stomp) строго на физическом возврате, строгий порог `> 50%` (`F.stats` + `F.getDestructionStats`), восстановительный Echo Stomp Титана (`850` `[П]`, физ. урон + `modifier_wc_et_stun`, сброс стаков и `Floor.restoreAll`), отмена устаревших замахов духов в момент восстановления (`Spirit.cancelStaleStomps`, чтобы не ломать только что восстановленные кисти без трещин), комплект **Frostivus 2018 Blades of the Terraforge** и 3 узора Earth Splitter без разрушения пола.
+- **Фикс безопасности Client VM (`winter/bosses/elder_titan_cfg.lua` + `titan_modifiers.lua`):** вынесена чистая таблица данных `elder_titan_cfg.lua` (0 `require`, 0 серверных глобалов, без устаревших `slab`/`pit`); `titan_modifiers.lua:1` больше не подтягивает 7 серверных модулей и не загрязняет `_G.modifier_wc_trace` на клиенте.
+- **Фикс callback Natural Order (`titan_modifiers.lua`):** `modifier_wc_et_order_body` переведён с несуществующего `GetModifierPhysicalArmorBase` на реальный callback Valve **`GetModifierPhysicalArmorBase_Percentage`** с возвратом оставшегося процента базовой брони `math.max(0, 100 - (cfg.orderPct or 100))` (`0` при `orderPct = 100` ⇒ -100% базовой брони).
 
 ## Верификация (честное 4-уровневое разделение)
-- **`L1_STATIC`:** 0 новых падений (`1 FAIL, 1 WARN, 9 PASS` через `powershell -ExecutionPolicy Bypass -File tools/run_validators.ps1`; 136 Lua, 5 KV; `L1_AUTHOR_RULING_ET PASS`; pre-existing FAIL — Pudge Junior `hookParallelOffset`; pre-existing WARN — глобальный `tick()` 5 Гц).
-- **`L2_MOCK_LUA`:** **`23 PASS, 0 FAIL`** (`L2_TEST_TOOLS_CONTRACT` 217/12, `L2_BOSS_RUNTIME_ELDER_TITAN`, `L2_ET_SINGLE`, `L2_ET_FULL`, `L2_ET_MULTI_SPIRIT_DISTRIBUTION`, `L2_ET_INDEPENDENT_STOMP_AND_BUFF`, `L2_ET_FLOOR_ACCUMULATION_AND_THRESHOLD`, `L2_ET_EDGE_CASES_AND_CLEANUP`).
-- **`L3_ENGINE_TECH`:** **`PENDING_CODEX`** (см. чек-лист ниже; Dota 2 не запускалась).
+- **`L1_STATIC`:** 0 новых падений (`1 FAIL, 1 WARN, 9 PASS` через `powershell -ExecutionPolicy Bypass -File tools/run_validators.ps1`; 137 Lua, 5 KV; `L1_AUTHOR_RULING_ET PASS`; pre-existing FAIL — Pudge Junior `hookParallelOffset`; pre-existing WARN — глобальный `tick()` 5 Гц).
+- **`L2_MOCK_LUA`:** **`24 PASS, 0 FAIL`** (`L2_TEST_TOOLS_CONTRACT` 217/12, `L2_BOSS_RUNTIME_ELDER_TITAN`, `L2_ET_SINGLE`, `L2_ET_FULL`, `L2_ET_MULTI_SPIRIT_DISTRIBUTION`, `L2_ET_INDEPENDENT_STOMP_AND_BUFF`, `L2_ET_FLOOR_ACCUMULATION_AND_THRESHOLD`, `L2_ET_EDGE_CASES_AND_CLEANUP` с проверкой `Spirit.cancelStaleStomps`, а также новый **`L2_ET_CLIENT_VM_AND_NATURAL_ORDER`**).
+- **`L3_ENGINE_TECH`:** **`PARTIAL`** (карта, VPK и зимний сет уже подтверждены Codex в `7858463`/`708fa05`; остаток — установка объединённых скриптов + быстрая проверка 4 клиентских/ресурсных деталей ниже; Dota 2 агентами не запускалась).
 - **`L4_AUTHOR_PLAYTEST`:** **`PENDING_OWNER`**.
 
-## Единый чек-лист Codex L3 (Unified Codex L3 Action List)
-1. Починить чёрный материал плит (`models/wc_et/slab.vmdl`) и обеспечить видимую геометрию/материалы провала (`models/wc_et/pit.vmdl`, `.vmat`/освещение) поверх сохранённого API `titan_floor.lua`.
-2. Проверить локальный `pak01_dir.vpk` на зимний косметический сет Elder Titan вместо дефолтного `gear` (+ прекеш).
-3. Проверить `ACT_DOTA_DISABLED` (`modifier_wc_et_stun`) на моделях героев игроков (без T-pose/зависания).
-4. Проверить масштабирование CP1 частиц при радиусе `850` (`elder_titan_echo_stomp_physical.vpcf` и `darkmoon_generic_aoe.vpcf`, плюс `380` для духов).
-5. Проверить все звуки Elder Titan по `game_sounds_elder_titan.vsndevts_c`.
-6. Проверить callback-методы Natural Order (`titan_modifiers.lua:36-41`, pre-existing из `3ce7a3a`): убедиться в Workshop Tools / инспекторе клиента, что `modifier_wc_et_order_body` (`MODIFIER_PROPERTY_PHYSICAL_ARMOR_BASE_PERCENTAGE`, сейчас `GetModifierPhysicalArmorBase() -> -100` вместо `GetModifierPhysicalArmorBase_Percentage()`) реально снижает базовую броню героев, и проверить `modifier_wc_et_order_spirit` (`GetModifierMagicalResistanceBaseReduction`).
-7. Проверить загрузку `titan_modifiers.lua:1` на клиентской VM (`client` VM): убедиться в консоли Dota 2, что `require("winter.bosses.elder_titan").CFG` не даёт клиентских Lua-ошибок, `modifier_wc_et_return` отображает `+35 * stacks` бонусного урона в HUD-тултипе Elder Titan, а `modifier_wc_et_stun` рендерит `particles/generic_gameplay/generic_stunned.vpcf` над головой.
-8. Выполнить сборку ассетов в Source 2 Workshop Tools и безопасную локальную установку через `tools/install_local.ps1` с проверкой SHA-256.
+## Дедуплицированный статус L3 и минимальный остаток для локального Codex
+
+### Уже выполнено Codex (`7858463` / `708fa05` — повторно делать НЕ нужно)
+- 25 подвижных Hammer `func_brush` секций пола с бесшовным `court.vmat` и видимым дном `-832`;
+- Скомпилированный `winter_coliseum.vpk` (SHA-256 `D023A99998F94B031C4D8C5556422505781D63008F158DE05F71775492F42E10`, байт-в-байт сохранён в `integration/elder-titan-r7`);
+- Подтверждённый в `pak01_dir` зимний комплект **Frostivus 2018 Blades of the Terraforge** (`arm`, `back`, `head`, `shoulder`, `weapon`);
+- Подтверждённые в `pak01_dir` частицы `elder_titan_echo_stomp_cracks.vpcf` и `elder_titan_echo_stomp_debris_large.vpcf`.
+
+### Уже исправлено и проверено локально в `integration/elder-titan-r7` (L1 + L2)
+- Реальный callback Natural Order `GetModifierPhysicalArmorBase_Percentage() -> 0` (старый `GetModifierPhysicalArmorBase` удалён);
+- Полная изоляция клиентской VM через чистую таблицу `winter/bosses/elder_titan_cfg.lua` (проверено строгим тестом `L2_ET_CLIENT_VM_AND_NATURAL_ORDER`);
+- Отмена устаревших замахов духов при завершении Restorative Echo Stomp (`Spirit.cancelStaleStomps`).
+
+### Минимальные оставшиеся действия локального Codex (без запуска Dota 2)
+1. **Локальная установка без перекомпиляции карты:** развернуть обновлённые Lua-скрипты (`elder_titan_cfg.lua`, `elder_titan.lua`, `titan_floor.lua`, `titan_spirit.lua`, `titan_modifiers.lua`, `titan_splitter.lua`, `ai_r6_test_tools.lua`) и проверить, что уже установленные `winter_coliseum.vmap`/`winter_coliseum.vpk` совпадают по SHA-256 с `integration/elder-titan-r7` (пересборка VMAP **не требуется** — `winter_coliseum.vmap` и `winter_coliseum.vpk` байт-в-байт идентичны `7858463`).
+2. **Офлайн-проверка ресурсов по `pak01_dir.vpk` / `ResourceInfo` (только непокрытый остаток):**
+   - Наличие `particles/generic_gameplay/generic_stunned.vpcf` в `pak01_dir.vpk`;
+   - CP1-контракт частиц `elder_titan_echo_stomp_physical.vpcf` и `darkmoon_generic_aoe.vpcf` для радиуса `850` (и `380` для Echo Stomp духов);
+   - Наличие всех используемых ключей `Hero_ElderTitan.*` в `game_sounds_elder_titan.vsndevts_c` (включая `EchoStomp.Channel`, `AncestralSpirit.{Cast,Spawn,Loop,Return,Buff,Damage}`).
+
+*(Живые проверки в клиенте — реальная дельта брони/маг. сопротивления от Natural Order в HUD, визуальный размер CP1 на 850, следование Frostivus-сета `FollowEntity`, работа `Enable`/`Disable` кистей и анимация `ACT_DOTA_DISABLED` на героях — строго относятся к ручной приёмке автора `L4_AUTHOR_PLAYTEST`.)*
 
 ---
 
-## Предыдущая передача (`feat/elder-titan-r7-slice`)
+## Архив: Elder Titan · Hammer R7 (`fix/et-hammer-floor-r7`)
+Ветка `fix/et-hammer-floor-r7`, игровой коммит `785846305592a66fcbe93a7d23c2714e9d262207`, документация `708fa05`. Интегрирована в `integration/elder-titan-r7`. [Контракт и доказательства L3](docs/technical-findings/ELDER_TITAN_FLOOR_R7.md).
+
+## Архив: предыдущая передача (`feat/elder-titan-r7-slice`)
 
 # Elder Titan R7 · передача на независимое ревью
 
