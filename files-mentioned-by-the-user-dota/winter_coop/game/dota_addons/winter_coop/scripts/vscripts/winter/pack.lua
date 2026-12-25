@@ -97,7 +97,7 @@ function W.landed(m,e)
  elseif m:has("primal_beast",4) and e.target.winterFoe then P.slam(m,e.target) end
 end
 function W.init(team)
- for _,k in ipairs({"flight","feast","target","training","sticky_visual","passenger","sven_anchor"}) do LinkLuaModifier("modifier_wc_"..k,"wc_pack",LUA_MODIFIER_MOTION_NONE) end
+ for _,k in ipairs({"flight","target","training","sticky_visual","passenger","sven_anchor"}) do LinkLuaModifier("modifier_wc_"..k,"wc_pack",LUA_MODIFIER_MOTION_NONE) end
  CustomGameEventManager:RegisterListener("wc_cursor",function(_,args)
   local h=team[args.PlayerID]
   if not X.live(h) then return end
@@ -113,11 +113,6 @@ function modifier_wc_flight:IsPurgable() return false end
 function modifier_wc_flight:CheckState()
  return {[MODIFIER_STATE_STUNNED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY]=true}
 end
-modifier_wc_feast=class({})
-function modifier_wc_feast:IsPurgable() return false end
-function modifier_wc_feast:GetTexture() return "primal_beast_onslaught" end
-function modifier_wc_feast:DeclareFunctions() return {MODIFIER_PROPERTY_STATS_STRENGTH_BONUS} end
-function modifier_wc_feast:GetModifierBonusStats_Strength() return self:GetStackCount() end
 modifier_wc_training=class({})
 function modifier_wc_training:IsPurgable() return false end
 function modifier_wc_training:GetTexture() return "sven_gods_strength" end

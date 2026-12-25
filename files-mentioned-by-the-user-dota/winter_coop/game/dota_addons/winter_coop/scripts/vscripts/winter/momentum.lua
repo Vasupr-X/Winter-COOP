@@ -93,11 +93,15 @@ function P.tick(m,e,h,on)
  end
  b.hit=b.hit or {}
  local touching={}
+ local shaken=false
  R.foes(h,p,R.val(a,"knockback_radius",190),function(u)
   touching[u]=true
   if (b.touch and b.touch[u]) or (b.hit[u] or 0)>t then return end
   b.hit[u]=t+C.recontact
-  X.pop("eat",u:GetAbsOrigin(),190) u:EmitSound("Hero_PrimalBeast.Onslaught.Hit")
+  local upos=u:GetAbsOrigin()
+  -- R7 §17.3.1: Heavy Onslaught collision feedback (impact + shockwave FX, camera shake, hit SFX)
+  X.pop("eat",upos,190) X.pop("slam",upos,190) u:EmitSound("Hero_PrimalBeast.Onslaught.Hit")
+  if not shaken and ScreenShake then shaken=true ScreenShake(upos,8,90,0.28,700,0,true) end
   X.hurt(h,a,u,a:GetSpecialValueFor("knockback_damage"),true)
   if X.live(u) and not u.boss then
    local d=R.val(a,"knockback_duration",.2)
