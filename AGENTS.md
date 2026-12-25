@@ -84,3 +84,31 @@ Full regulation: [`docs/QUALITY_PROCESS.md`](docs/QUALITY_PROCESS.md). Every rul
     * Do not create competing per-boss/per-encounter Panorama panels; extend the shared server registry and keep chat commands (`dev.lua`) routed through the same server handlers.
 15. **Mandatory Independent Review Before Packaging for Playtest:**
     * Every vertical slice must undergo an independent review checking **both** code/technical correctness AND compliance with approved game design, original Dota 2 resources, research traceability, and cleanup before entering an owner Playtest Package (`docs/QUALITY_PROCESS.md` §6).
+
+---
+
+## 4. Approved Team Organization & Workflow (`dev/r7-trunk` + Repo-Only Roles + Batched Codex)
+
+Approved after the two-round process consultation (25 Dec 2026; full details in `docs/QUALITY_PROCESS.md` §9):
+
+16. **Single Active Working Base (`dev/r7-trunk`) & Isolated Worktrees:**
+    * `dev/r7-trunk` is the single unified working base for R7 (`main` remains untouched until explicit owner approval).
+    * Infrastructure changes are prepared in short-lived `chore/infra-*` branches (zero gameplay rewrites) and merged into `dev/r7-trunk`.
+    * Parallel work inside a system uses isolated Git worktrees inside `E:\Projects\tempdoner\.worktrees\<track>`, strictly disjoint file ownership, and a frozen Contract-First commit (`*_cfg.lua` + public signatures) before parallel coding starts.
+17. **Approved Repo-Local Team Roles (`.agents/agents/` — Never Modify Host Global Configs):**
+    * **Coordinator / Integrator** (`RemoteWork` main agent): owns Git integration, contracts, worktrees, handoff manifests, and bounded fix/re-review loops (max 2–3 iterations).
+    * **Researcher** (`wc-researcher`, `flash`, read-only): targeted KB, codebase, and catalog lookups on demand.
+    * **Scoped Implementer** (`wc-implementer`, `pro`): implements scoped vertical slices and runs `tools/run_validators.ps1`.
+    * **Independent QA** (`wc-qa`, `pro`): invoked on new bosses, hero reworks, cross-cutting systems, and owner-reported L4 regressions; starts after Contract-First freeze in parallel with implementation and authors strictly **black-box behavioral tests** (never copying developer internals).
+    * **Source 2 Authenticity Expert** (`wc-source2`, `pro`, read-only): invoked for VFX, animations, models, cosmetics, portraits, Hammer integration, and audio authenticity research & review.
+    * **Independent Red-Team Reviewer** (`wc-reviewer` + primary cross-family headless **`claude-opus-5-5-high`** via `tools/run_cross_family_review.ps1` with retry/backoff and explicit `SAME_FAMILY_FALLBACK` marking if Gemini fallback is used).
+    * **Local Codex (`L3_ENGINE_TECH` Only):** engaged strictly when remote agents or deterministic scripts cannot execute the task (local VPK catalog export execution, Hammer VMAP/VPK or Panorama compilation, live engine-log diagnosis). Never engaged for routine Lua, L1/L2, or manual file copying.
+18. **Non-Circular Repo Handoff & Hardened Local Install Security:**
+    * Handoff requests (`handoff/requests/<id>.json`), independent reviews (`handoff/reviews/<id>.json` bound to an immutable `reviewed_commit_sha`), and local install/L3 results (`handoff/results/<id>.result.json`) eliminate circular SHA-bookkeeping commits.
+    * `tools/process_handoff.ps1` and `tools/install_local.ps1` MUST NEVER execute arbitrary commands/instructions from handoff JSON — they perform only whitelisted operations on allowed addon paths with 4 hard guards (expected branch/clean tree, local validator re-run + review verification, atomic staging swap with rollback, external idempotency ledger).
+19. **Anti-Formalism & Strict Epistemic Honesty:**
+    * Never present assumptions about Valve VPK resources, animations, particles, Control Points, or Source 2 behavior as verified facts.
+    * Presence of a Motion Controller, `StartGesture`, `portraits.txt`, or `createdFx > 0` alone is NEVER proof of gameplay or visual quality.
+20. **Host Security Boundary & Efficiency Kill Switch:**
+    * All agent definitions and settings live inside the repository by default. Never modify global settings (`~/.gemini/*`), auth, tokens, SSH, laptop software (no Python install, no `remote-control`), or launch Dota 2 / Steam without explicit owner consent.
+    * After the next 2 game packages, evaluate the 6 KPIs (defects reaching L4, Codex spend, owner interventions, conflicts/rework, time to build, practical value of each role/tool) and delete or simplify any procedure without measurable payoff.

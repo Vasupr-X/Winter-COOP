@@ -90,17 +90,19 @@
 - `boss.extra.et_floor_status` — «Elder Titan: состояние пола и стаков» (вывод `Пол: X/Y (Z%) | стаки=N | духи=M | цикл=C`)
 - `boss.extra.et_splitter` — «Elder Titan: Earth Splitter (3 паттерна)» (`pattern`: `single_line`, `cross_split`, `radial_fissure`)
 
-## 5. 4-уровневый статус верификации (`integration/elder-titan-r7`)
+## 5. 4-уровневый статус верификации (`dev/r7-trunk` / приёмка `4c47c1c`)
 
-- **`L1_STATIC`:** 0 новых падений (`1 FAIL, 1 WARN, 9 PASS` через `powershell -ExecutionPolicy Bypass -File tools/run_validators.ps1`; **137 Lua**, 5 KV; `L1_AUTHOR_RULING_ET PASS`; единственный оставшийся FAIL — несвязанный до-существующий `hookParallelOffset` у Pudge Junior; единственный WARN — глобальный `tick()` 5 Гц).
-- **`L2_MOCK_LUA`:** **`24 PASS, 0 FAIL`** (включая `L2_TEST_TOOLS_CONTRACT` по 217 действиям / 12 категориям, `L2_BOSS_RUNTIME_ELDER_TITAN`, обновлённые Hammer `func_brush` тесты `L2_ET_SINGLE` и `L2_ET_FULL`, а также 5 регрессионных тестов §17.8:
-  - `L2_ET_MULTI_SPIRIT_DISTRIBUTION` — 1 и 4 героя на реальных координатах Hammer (`z = -128`), ровно 6 духов, соблюдение `minSpiritSeparation`;
-  - `L2_ET_INDEPENDENT_STOMP_AND_BUFF` — разнесённый по времени старт топотов, `pass-through = 0` стаков, строгое начисление на возврате `2 → 5 → 6`, отсутствие двойного учёта касание+топот;
-  - `L2_ET_FLOOR_ACCUMULATION_AND_THRESHOLD` — проверка `F.stats(st).total == 25`, отсутствие авто-восстановления (кисть скрыта и `z < -832`) и сброса по смене HP-фазы, идемпотентность `Floor.drop`, ровно `50%` (`12/24`) = `false` vs `> 50%` (`13/24`) = `true`, авто-запуск Restorative Echo Stomp, `modifier_wc_et_stun` + `ACT_DOTA_DISABLED`, возврат Hammer-кистей в `z == -168`, сброс стаков и цикл 2;
-  - `L2_ET_EDGE_CASES_AND_CLEANUP` — прерывание восстановительного топота станом без сброса пола/стаков + повтор через `restorativeRetryDelay`, отбрасывание устаревших стаков запоздавшего духа из цикла 1, отмена замахивающегося духа через `Spirit.cancelStaleStomps` без повторного обрушения свежевосстановленных кистей, чистый `abort`/смерть во всех промежуточных состояниях и 0 двойных освобождений частиц;
-  - `L2_ET_CLIENT_VM_AND_NATURAL_ORDER` — строгая симуляция Client VM (`IsServer=false`, `IsClient=true`, без серверных глобалов): `titan_modifiers.lua` грузит только `elder_titan_cfg.lua`, 0 серверных модулей, `_G.modifier_wc_trace == nil`, `modifier_wc_et_return` даёт `175` при 5 стаках, `modifier_wc_et_order_body:GetModifierPhysicalArmorBase_Percentage() == 0` (и старый `GetModifierPhysicalArmorBase == nil`), `modifier_wc_et_order_spirit == 100`, `modifier_wc_et_stun` возвращает `generic_stunned.vpcf` и `ACT_DOTA_DISABLED`).
-- **`L3_ENGINE_TECH`:** **`PARTIAL`** — Hammer-пол, `winter_coliseum.vpk`, комплект Frostivus 2018 и частицы трещин/обломков уже подтверждены Codex в `7858463`/`708fa05` (см. [ELDER_TITAN_FLOOR_R7.md](ELDER_TITAN_FLOOR_R7.md)); остаётся локальная установка обновлённых скриптов и точечная проверка 4 деталей ниже.
-- **`L4_AUTHOR_PLAYTEST`:** **`PENDING_OWNER`** (Dota 2 агентами не запускалась).
+- **`L1_STATIC`:** **`0 FAIL`** на `dev/r7-trunk` (исправлен `hookParallelOffset` у Pudge Junior; `L1_AUTHOR_RULING_ET PASS` с fail-closed проверкой `titan_splitter.lua`).
+- **`L2_MOCK_LUA`:** **`PASS`** (все 7 тестов Elder Titan + Client-VM + Natural Order + 5 регрессий боссов Пакета 1).
+- **`L3_ENGINE_TECH`:** **`PARTIAL`** — Hammer-пол, `winter_coliseum.vpk` (`D023A999...`), комплект Frostivus 2018 и частицы трещин/обломков подтверждены Codex в `7858463`/`708fa05`.
+- **`L4_AUTHOR_PLAYTEST` (проверка владельца на сборке `4c47c1c`, 25.12.2026):** **`PARTIAL_ACCEPTED_COMBAT_OK`**
+  - **Подтверждено 19 из 20 пунктов чек-листа — все проверенные боевые механики Elder Titan приняты.** (Боевую логику больше не перерабатывать!)
+  - **Не подтверждено:** анимированный портрет (`UNVERIFIED` — вынесен в отдельное исследование косметики и портретов).
+  - **3 визуальных замечания владельца на следующий игровой пакет (визуальное завершение Elder Titan):**
+    1. Предупреждение разрушения плиты выглядит слишком примитивно: желтоватая подсветка с последующим проваливанием.
+    2. Под разрушенными плитами видно помещение вместо глубокой пропасти.
+    3. При восстановительном топоте плиты мгновенно появляются на своих местах без убедительной анимации подъёма из глубины.
+  - Техническое решение по этим 3 пунктам (с разделением удалённой Lua/VFX-реализации и локальных Hammer-операций): [ELDER_TITAN_VISUAL_POLISH_DESIGN.md](ELDER_TITAN_VISUAL_POLISH_DESIGN.md).
 
 ## 6. Дедуплицированный статус L3 и остаток для локального Codex
 

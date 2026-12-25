@@ -104,6 +104,15 @@ return function()
  assert(not blockedEval.clear and blockedEval.blockedByFather and blockedEval.repositionPos~=nil,"Hook blocked by father must penalize and propose lateral reposition")
  local clearEval=PJ.evaluateHookShot({x=0,y=-480,z=0},enemyMock.pos,{fatherMock},fatherMock,PJ.cfg)
  assert(clearEval.clear and clearEval.score>0.7,"Unobstructed hook lane must score high")
+ -- Parallel offset hook when assisting father's recent Hook throw (applies PJ.cfg.hookParallelOffset)
+ local assistSon={pos={x=0,y=260,z=0},alive=true}
+ local assistBest=PJ.selectBestHook({
+  now=10.5,son=assistSon,father=fatherMock,fatherFwd={x=1,y=0,z=0},
+  fatherHookAt=10.0,fatherHookTarget=enemyMock,
+  enemies={enemyMock},allies={fatherMock},
+ },PJ.cfg)
+ assert(assistBest and assistBest.eval.clear and assistBest.eval.reason=="parallel_assist_hook","Father assist must produce parallel offset hook")
+ assert(math.abs((assistBest.eval.aimPos.y or 0)-(enemyMock.pos.y or 0))==PJ.cfg.hookParallelOffset,"Parallel hook aim must offset by hookParallelOffset ("..tostring(PJ.cfg.hookParallelOffset)..")")
 
  local clock=10
  local ai=PJ.createAI({timeFn=function() return clock end})

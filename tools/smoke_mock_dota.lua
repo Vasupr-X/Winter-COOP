@@ -420,10 +420,18 @@ local function installMockDota()
         function u:SetPhysicalArmorBaseValue() end
         function u:SetBaseMagicalResistanceValue() end
         function u:SetBaseMoveSpeed(s) self._moveSpeed = s end
+        function u:GetBaseMoveSpeed() return self._moveSpeed end
         function u:GetIdealSpeed() return self._moveSpeed end
-        function u:SetModelScale() end
+        function u:GetModelName() return "models/test/mock_unit.vmdl" end
+        function u:GetModelScale() return self._modelScale or 1.0 end
+        function u:SetModelScale(s) self._modelScale = s end
         function u:SetRenderColor() end
-        function u:SetHullRadius() end
+        function u:GetHullRadius() return self._hull or 32 end
+        function u:SetHullRadius(r) self._hull = r end
+        function u:IsMoving() return false end
+        function u:IsDisarmed() return false end
+        function u:GetAverageTrueAttackDamage() return 70 end
+        function u:GetSecondsPerAttack() return 1.5 end
         function u:SetMinimumGoldBounty() end
         function u:SetMaximumGoldBounty() end
         function u:SetDeathXP() end
@@ -479,6 +487,9 @@ local function installMockDota()
         end
         function u:SetControllableByPlayer() end
         function u:SetOwner() end
+        function u:SetIdleAcquire() end
+        function u:SetAcquisitionRange() end
+        function u:SetAngles() end
         entitiesByIdx[idx] = u
         unitList[#unitList + 1] = u
         return u
@@ -699,6 +710,38 @@ local function installMockDota()
         makeUnit = makeUnit,
         makeAbility = makeAbility,
         contextThinks = contextThinks,
+        stepModeThinks = function()
+            local keys = {}
+            for k in pairs(contextThinks) do keys[#keys + 1] = k end
+            for _, k in ipairs(keys) do
+                local th = contextThinks[k]
+                if th and now >= th.nextAt then
+                    local ok, nxt = pcall(th.fn)
+                    if not ok then
+                        contextThinks[k] = nil
+                        error("Mode think error (" .. tostring(k) .. "): " .. tostring(nxt))
+                    elseif type(nxt) == "number" then
+                        th.nextAt = now + nxt
+                    else
+                        contextThinks[k] = nil
+                    end
+                end
+            end
+        end,
+        activeParticles = activeParticles,
+        countLiveParticles = function()
+            local c = 0
+            for _, p in pairs(activeParticles) do
+                if not p.destroyed and not p.released then c = c + 1 end
+            end
+            return c
+        end,
+        soundsStarted = soundsStarted,
+        soundsStopped = soundsStopped,
+        hasStoppedSound = function(name)
+            for _, s in ipairs(soundsStopped) do if s == name then return true end end
+            return false
+        end,
         doubleDestroyedParticles = doubleDestroyedParticles,
         getParticlesCreated = function() return totalParticlesCreated end,
         assertTitanCleanup = function()
@@ -1812,6 +1855,243 @@ for _, modName in ipairs(suites) do
     else
         record("PASS", "L2_SUITE_" .. modName:gsub("%.", "_"):upper(), "Passed in isolated Lua 5.1 / LuaJIT Mock runtime")
     end
+end
+
+-- ============================================================================
+-- SMOKE 8: Boss Quality Package 1 Permanent Regression Checks
+-- (Ogre Duo onStart + leapWindup/frostPush cleanup, Treant live run + vines,
+--  AA 6-hit OnAttackLanded + Bone Chill DoT + boss-death vortex cleanup,
+--  Enigma BH sound/hold/Malefice VFX, Razor zone Static Link + D/N overlap)
+-- ============================================================================
+do
+    -- 8A: Ogre Duo full onStart + leapWindup death/abort + frost_push waveFx abort
+    local env = installMockDota()
+    local ok, err = pcall(function()
+        local Manager = require("winter.encounters.manager")
+        local Arena = require("winter.arena")
+        local Combat = require("winter.combat")
+        local Run = require("winter.run")
+        Arena.center = Vector(0, 0, 128); Arena.foes = {}; Arena.pending = {}; Arena.units = {}
+        Arena.clear = function() Arena.foes = {}; Arena.pending = {}; Arena.units = {} end
+        local hero = env.makeUnit("npc_dota_hero_sven", Vector(350, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+        local mgr = Manager.new()
+        mgr:bind({ arena = Arena, combat = Combat, run = Run, runState = Run.new(), team = { [0] = hero } })
+        require("winter.bosses.ogre_duo").init()
+        mgr:start("ogre_duo", 1, env.getTime())
+        local w = mgr:getWorldSnapshot(true)
+        local b = mgr.bosses:getBoss("ogre_brute")
+        local m = mgr.bosses:getBoss("ogre_frostmage")
+        assert(b and b.entity and b.patterns and b.patterns["leap_rocks"], "Ogre Brute leap_rocks pattern missing")
+        assert(m and m.entity and m.patterns and m.patterns["frost_push"], "Ogre Frostmage frost_push pattern missing")
+        -- Verify OgreDuo.onStart completed cleanly (no swallowed error before applySingleShield!)
+        assert(b.entity:HasModifier("modifier_wc_ogre_frost_shield"), "OgreDuo.onStart failed before applySingleShield")
+        env.resetParticleStats()
+        -- Test 1: leapWindup Brute death + abort -> 0 leaked particles
+        mgr.bosses:executeAttack("ogre_brute", "leap_rocks", { pos = hero:GetAbsOrigin() }, w, env.getTime())
+        assert(env.getParticlesCreated() > 0, "leap_rocks created no telegraph particle")
+        b.entity:ForceKill(false)
+        for _ = 1, 20 do env.advanceTime(0.1); env.stepModeThinks() end
+        -- Test 2: frost_push waveFx mid-flight abort -> 0 leaked particles
+        mgr.bosses:executeAttack("ogre_frostmage", "frost_push", { pos = hero:GetAbsOrigin(), target = hero }, w, env.getTime())
+        for _ = 1, 14 do env.advanceTime(0.1); env.stepModeThinks() end
+        mgr:abort("ogre_pkg1_cleanup_test")
+        env.stepModeThinks()
+        assert(#env.doubleDestroyedParticles == 0, "Double particle destroy in Ogre Duo cleanup")
+        assert(env.countLiveParticles() == 0, "Leaked live particles after Ogre Duo leapWindup+frostPush abort: " .. env.countLiveParticles())
+    end)
+    record(ok and "PASS" or "FAIL", "L2_BOSS_PKG1_OGRE_LEAP_CLEANUP", ok and "Ogre Duo onStart + leapWindup death + frostPush abort left 0 leaked particles and 0 double-releases" or tostring(err))
+end
+
+do
+    -- 8B: Treant live Enchanted Phase no-timeout (>35s) + vine telegraph & cleanup
+    local env = installMockDota()
+    local ok, err = pcall(function()
+        local cfg = require("winter.bosses.treant_cfg")
+        assert(cfg.enchanted.phaseMaxDuration == nil or cfg.enchanted.phaseMaxDuration <= 0,
+            "Treant Enchanted Phase must not expire by timer while trees live (KB §2.4.2)")
+        local Manager = require("winter.encounters.manager")
+        local Arena = require("winter.arena")
+        local Combat = require("winter.combat")
+        local Run = require("winter.run")
+        Arena.center = Vector(0, 0, 128); Arena.foes = {}; Arena.pending = {}; Arena.units = {}
+        Arena.clear = function() Arena.foes = {}; Arena.pending = {}; Arena.units = {} end
+        local hero = env.makeUnit("npc_dota_hero_sven", Vector(300, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+        local mgr = Manager.new()
+        mgr:bind({ arena = Arena, combat = Combat, run = Run, runState = Run.new(), team = { [0] = hero } })
+        require("winter.bosses.treant").init()
+        mgr:start("treant", 1, env.getTime())
+        local w = mgr:getWorldSnapshot(true)
+        local tb = mgr.bosses:getBoss(cfg.boss.id)
+        assert(tb and tb.patterns and tb.patterns["enchant_trees"], "Treant enchant_trees pattern missing")
+        env.resetParticleStats()
+        mgr.bosses:executeAttack(cfg.boss.id, "enchant_trees", { pos = hero:GetAbsOrigin() }, w, env.getTime())
+        -- Advance 32s (> old 26s timeout!) and ensure no runtime crash & cleanup is clean
+        for _ = 1, 64 do
+            env.advanceTime(0.5)
+            env.stepModeThinks()
+            mgr:update(env.getTime())
+        end
+        mgr:abort("treant_pkg1_cleanup_test")
+        env.stepModeThinks()
+        assert(#env.doubleDestroyedParticles == 0, "Double particle destroy in Treant cleanup")
+        assert(env.countLiveParticles() == 0, "Leaked live particles after Treant abort: " .. env.countLiveParticles())
+    end)
+    record(ok and "PASS" or "FAIL", "L2_BOSS_PKG1_TREANT_SPEC", ok and "Treant live Enchanted Phase (>30s), Ambush/Vine cleanup left 0 leaked particles and 0 double-releases" or tostring(err))
+end
+
+do
+    -- 8C: AA 6-hit Snowman OnAttackLanded (with negative cases) + Bone Chill non-self-stacking DoT + boss-death cleanup
+    local env = installMockDota()
+    local ok, err = pcall(function()
+        require("wc_bosses_extra")
+        local Manager = require("winter.encounters.manager")
+        local Arena = require("winter.arena")
+        local Combat = require("winter.combat")
+        local Run = require("winter.run")
+        Arena.center = Vector(0, 0, 128); Arena.foes = {}; Arena.pending = {}; Arena.units = {}
+        Arena.clear = function() Arena.foes = {}; Arena.pending = {}; Arena.units = {} end
+        local hero = env.makeUnit("npc_dota_hero_sven", Vector(220, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+        local allyMob = env.makeUnit("npc_winter_aa_boss", Vector(100, 0, 128), DOTA_TEAM_BADGUYS, false, -1)
+        local otherUnit = env.makeUnit("npc_dota_hero_lycan", Vector(500, 0, 128), DOTA_TEAM_GOODGUYS, true, 1)
+        local mgr = Manager.new()
+        mgr:bind({ arena = Arena, combat = Combat, run = Run, runState = Run.new(), team = { [0] = hero } })
+        local AA = require("winter.bosses.ancient_apparition")
+        AA.init()
+        mgr:start("boss_ancient_apparition", 1, env.getTime())
+        local st = mgr.active.aaState
+        env.resetParticleStats()
+        AA.spawnSnowmanVortex(mgr, st, Vector(200, 100, 128))
+        local rec = st.snowmen and st.snowmen[#st.snowmen]
+        assert(rec and rec.unit, "Snowman did not spawn")
+        local sm = rec.unit
+        assert(sm:HasModifier("modifier_wc_aa_snowman_hits"), "Snowman missing modifier_wc_aa_snowman_hits")
+        assert(modifier_wc_aa_snowman_hits.GetAbsoluteNoDamagePhysical() == 1, "Snowman must block normal physical damage")
+        assert(modifier_wc_aa_snowman_hits.GetAbsoluteNoDamageMagical() == 1, "Snowman must block normal magical damage")
+        assert(modifier_wc_aa_snowman_hits.GetAbsoluteNoDamagePure() == 1, "Snowman must block normal pure damage")
+        -- Exercise real OnAttackLanded with negative cases first (wrong target, same-team attacker)
+        local hitMod = setmetatable({ GetParent = function() return sm end }, { __index = modifier_wc_aa_snowman_hits })
+        hitMod:OnAttackLanded({ target = otherUnit, attacker = hero })
+        hitMod:OnAttackLanded({ target = sm, attacker = allyMob })
+        assert(sm:GetHealth() == 6 and sm:IsAlive(), "Snowman took damage from wrong target or same-team attacker!")
+        for hit = 1, 5 do
+            hitMod:OnAttackLanded({ target = sm, attacker = hero })
+            assert(sm:IsAlive(), "Snowman died prematurely on hit " .. hit .. "/6")
+        end
+        hitMod:OnAttackLanded({ target = sm, attacker = hero })
+        assert(not sm:IsAlive(), "Snowman survived 6th segmented hit via OnAttackLanded")
+        -- Exercise Bone Chill periodic DoT: deals damage, does NOT self-stack, safe when caster is dead/null
+        local bcMod = setmetatable({
+            _stacks = 5,
+            dpsPerStack = 3,
+            GetParent = function() return hero end,
+            GetCaster = function() return st.boss end,
+            GetStackCount = function(self) return self._stacks end,
+            Destroy = function() end,
+        }, { __index = modifier_wc_bone_chill })
+        local dmgBefore = #env.damageEvents
+        bcMod:OnIntervalThink()
+        assert(#env.damageEvents == dmgBefore + 1, "Bone Chill OnIntervalThink did not deal periodic DoT")
+        assert(bcMod:GetStackCount() == 5, "Bone Chill DoT self-stacked!")
+        -- Spawn another snowman, then kill AA boss -> onTick must clean up snowman vortex particles
+        AA.spawnSnowmanVortex(mgr, st, Vector(300, 100, 128))
+        st.boss:ForceKill(false)
+        env.advanceTime(0.2); mgr:update(env.getTime())
+        -- Also test dead caster safety in Bone Chill OnIntervalThink
+        bcMod:OnIntervalThink()
+        mgr:abort("aa_6hit_test")
+        assert(#env.doubleDestroyedParticles == 0, "Double particle destroy in AA test")
+        assert(env.countLiveParticles() == 0, "Leaked AA particles after boss death + abort: " .. env.countLiveParticles())
+    end)
+    record(ok and "PASS" or "FAIL", "L2_BOSS_PKG1_AA_SNOWMAN_6HITS", ok and "AA 6-hit OnAttackLanded (with negative cases), Bone Chill DoT, and boss-death cleanup passed" or tostring(err))
+end
+
+do
+    -- 8D: Enigma Black Hole looping sound stop + hold modifier + Malefice VFX + 0 leaked particles
+    local env = installMockDota()
+    local ok, err = pcall(function()
+        local Manager = require("winter.encounters.manager")
+        local Arena = require("winter.arena")
+        local Combat = require("winter.combat")
+        local Run = require("winter.run")
+        Arena.center = Vector(0, 0, 128); Arena.foes = {}; Arena.pending = {}; Arena.units = {}
+        Arena.clear = function() Arena.foes = {}; Arena.pending = {}; Arena.units = {} end
+        local hero = env.makeUnit("npc_dota_hero_sven", Vector(120, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+        local mgr = Manager.new()
+        mgr:bind({ arena = Arena, combat = Combat, run = Run, runState = Run.new(), team = { [0] = hero } })
+        local Enigma = require("winter.bosses.enigma")
+        Enigma.init()
+        mgr:start("boss_enigma", 1, env.getTime())
+        local st = mgr.active.enigmaState
+        env.resetParticleStats()
+        Enigma.castMaleficeProjectile(mgr, st, hero)
+        assert(env.getParticlesCreated() > 0, "Enigma Malefice projectile created 0 particles")
+        Enigma.castMovingBlackHole(mgr, st, Vector(0, 0, 128), Vector(200, 0, 128))
+        for _ = 1, 25 do env.advanceTime(0.1) end
+        assert(hero:HasModifier("modifier_wc_enigma_blackhole_pull"), "Hero inside Moving Black Hole did not receive hold/disable modifier")
+        mgr:abort("enigma_cleanup_test")
+        assert(env.hasStoppedSound(Enigma.ASSETS.soundHole), "Enigma Black Hole looping sound was NOT stopped on cleanup")
+        assert(#env.doubleDestroyedParticles == 0, "Double particle destroy in Enigma test")
+        assert(env.countLiveParticles() == 0, "Leaked Enigma particles after abort: " .. env.countLiveParticles())
+    end)
+    record(ok and "PASS" or "FAIL", "L2_BOSS_PKG1_ENIGMA_BH_AND_MALEFICE", ok and "Enigma Malefice VFX, Black Hole hold modifier, sound stop, and 0 leaked particles passed" or tostring(err))
+end
+
+do
+    -- 8E: Razor zone-gated Static Link (rejects center arena!) + ON_ATTACK_LANDED D/N chain + multi-zone overlap + cleanup
+    local env = installMockDota()
+    local ok, err = pcall(function()
+        require("wc_bosses_extra")
+        local Manager = require("winter.encounters.manager")
+        local Arena = require("winter.arena")
+        local Combat = require("winter.combat")
+        local Run = require("winter.run")
+        Arena.center = Vector(0, 0, 128); Arena.foes = {}; Arena.pending = {}; Arena.units = {}
+        Arena.clear = function() Arena.foes = {}; Arena.pending = {}; Arena.units = {} end
+        local heroFar = env.makeUnit("npc_dota_hero_sven", Vector(0, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+        local mgr = Manager.new()
+        mgr:bind({ arena = Arena, combat = Combat, run = Run, runState = Run.new(), team = { [0] = heroFar } })
+        local Razor = require("winter.bosses.razor")
+        Razor.init()
+        assert(Razor.computeChainDamage(200, 8) == 25, "D/N chain damage expected 25 for 200/8")
+        assert(Razor.computeChainDamage(200, 0) == 0, "D/N chain damage expected 0 for N=0")
+        mgr:start("boss_razor", 1, env.getTime())
+        local st = mgr.active.razorState
+        assert(#(st.generators or {}) == 8, "Expected 8 perimeter generators")
+        -- Hero at center (outside all generator zones) -> Static Link MUST reject and chained attack deals 0
+        local linkRejected = Razor.castStaticLink(mgr, st, heroFar)
+        assert(not linkRejected, "Razor Static Link should reject target in center arena outside all generator zones")
+        local dmgBefore = #env.damageEvents
+        Razor.fireChainedAttack(mgr, st, heroFar)
+        assert(#env.damageEvents == dmgBefore, "Razor chained attack fired on hero outside all generator zones!")
+        -- Move hero to midpoint between generator 1 and generator 2 (overlapping zone test if adjacent zones overlap!)
+        local g1, g2 = st.generators[1], st.generators[2]
+        local mid = Vector((g1:GetAbsOrigin().x + g2:GetAbsOrigin().x) * 0.5, (g1:GetAbsOrigin().y + g2:GetAbsOrigin().y) * 0.5, 128)
+        heroFar:SetAbsOrigin(mid)
+        local inZones = 0
+        for _, g in ipairs(st.generators) do
+            if (g:GetAbsOrigin() - mid):Length2D() <= Razor.CFG.generatorZoneRadius then inZones = inZones + 1 end
+        end
+        assert(inZones >= 1, "Midpoint should be inside at least 1 generator zone")
+        Razor.fireChainedAttack(mgr, st, heroFar)
+        assert(#env.damageEvents - dmgBefore == inZones,
+            string.format("Expected %d chained hits (one per covering zone), got %d", inZones, #env.damageEvents - dmgBefore))
+        -- Now Static Link on hero inside generator zone MUST succeed & mark generator untargetable
+        local linkOk = Razor.castStaticLink(mgr, st, heroFar)
+        assert(linkOk, "Razor Static Link failed for hero inside generator zone")
+        local anyChan = false
+        for _, g in ipairs(st.generators) do
+            if g:HasModifier("modifier_wc_razor_gen_channeling") then anyChan = true end
+        end
+        assert(anyChan, "No Razor generator received modifier_wc_razor_gen_channeling on Static Link")
+        mgr:abort("razor_cleanup_test")
+        assert(env.hasStoppedSound(Razor.ASSETS.soundLink), "Razor Static Link sound was NOT stopped on cleanup")
+        for _, g in ipairs(st.generators) do
+            assert(not g:HasModifier("modifier_wc_razor_gen_channeling"), "Generator channeling modifier leaked after cleanup")
+        end
+        assert(#env.doubleDestroyedParticles == 0, "Double particle destroy in Razor test")
+        assert(env.countLiveParticles() == 0, "Leaked Razor particles after abort: " .. env.countLiveParticles())
+    end)
+    record(ok and "PASS" or "FAIL", "L2_BOSS_PKG1_RAZOR_NETWORK", ok and "Razor zone-gated Static Link, D/N overlap chain, and full sound/particle/modifier cleanup passed" or tostring(err))
 end
 
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))

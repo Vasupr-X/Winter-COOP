@@ -205,6 +205,33 @@ function PJ.computeFlankFollowPos(fatherPos,fatherFwd,sonPos,cfg)
  return vec(gx,gy,fatherPos.z or 0)
 end
 
+-- Compute a parallel-offset Hook aim point when assisting father's recent Hook throw,
+-- shifting laterally by cfg.hookParallelOffset perpendicular to father's hook direction
+-- and checking the shifted lane for obstacles via PJ.evaluateHookShot.
+function PJ.computeParallelHookAim(sonPos,fatherPos,fatherFwd,targetPos,blockers,fatherEntity,cfg)
+ cfg=cfg or PJ.cfg
+ local offset=cfg.hookParallelOffset or 145
+ if offset<=0 or not sonPos or not targetPos then return nil end
+ local fx,fy=norm2D(
+  fatherFwd and fatherFwd.x or ((targetPos.x or 0)-(fatherPos and fatherPos.x or sonPos.x or 0)),
+  fatherFwd and fatherFwd.y or ((targetPos.y or 0)-(fatherPos and fatherPos.y or sonPos.y or 0))
+ )
+ local rx,ry=-fy,fx
+ local refX=(sonPos.x or 0)-(fatherPos and fatherPos.x or sonPos.x or 0)
+ local refY=(sonPos.y or 0)-(fatherPos and fatherPos.y or sonPos.y or 0)
+ local primarySide=(refX*rx+refY*ry)>=0 and 1 or -1
+ for _,side in ipairs({primarySide,-primarySide}) do
+  local aim=vec((targetPos.x or 0)+rx*side*offset,(targetPos.y or 0)+ry*side*offset,targetPos.z or 0)
+  local eval=PJ.evaluateHookShot(sonPos,aim,blockers,fatherEntity,cfg)
+  if eval.clear then
+   eval.parallelOffset=offset*side
+   eval.reason="parallel_assist_hook"
+   return eval
+  end
+ end
+ return nil
+end
+
 -- Pick best hook target & shot evaluation across candidate enemies
 function PJ.selectBestHook(ctx,cfg)
  cfg=cfg or PJ.cfg
@@ -213,6 +240,8 @@ function PJ.selectBestHook(ctx,cfg)
  if not sonPos then return nil end
  local enemies=ctx.enemies or {}
  local father=ctx.father
+ local fatherPos=posOf(father)
+ local fatherAssist=ctx.fatherHookAt and ctx.now and (ctx.now-ctx.fatherHookAt)<=(cfg.fatherAssistWindow or 1.6)
  local forced=ctx.forcedTarget
  local bestClear,bestBlocked=nil,nil
 
@@ -233,9 +262,14 @@ function PJ.selectBestHook(ctx,cfg)
     if forced and enemy==forced then priorityBonus=priorityBonus+0.30 end
     if ctx.fatherTarget and enemy==ctx.fatherTarget then priorityBonus=priorityBonus+0.12 end
     if enemy.captain or enemy.boss then priorityBonus=priorityBonus+0.08 end
-    if ctx.fatherHookAt and (ctx.now-ctx.fatherHookAt)<=(cfg.fatherAssistWindow or 1.6) and enemy~=ctx.fatherHookTarget then
-     -- Encourage hooking a neighboring target in parallel when father just hooked
-     priorityBonus=priorityBonus+0.10
+    if fatherAssist then
+     local parallelEval=PJ.computeParallelHookAim(sonPos,fatherPos,ctx.fatherFwd,ep,blockers,father,cfg)
+     if parallelEval and (not eval.clear or enemy==ctx.fatherHookTarget) then
+      eval=parallelEval
+      priorityBonus=priorityBonus+0.12
+     elseif enemy~=ctx.fatherHookTarget then
+      priorityBonus=priorityBonus+0.10
+     end
     end
     local total=eval.score+priorityBonus
     if eval.clear then

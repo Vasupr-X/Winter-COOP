@@ -1,0 +1,15 @@
+# Winter Coop repository hygiene
+*.bundle
+*.tmp
+*.bak.*
+.worktrees/
+local_vpk_cache/
+
+# Auto-exported Dota 2 Valve catalog cache (kept out of git until distribution/private-cache policy is confirmed)
+docs/reference/dota2/catalog/auto/
+
+# Prevent accidental commit of extracted Valve binary assets outside the addon's own compiled folders
+tools/validator_fixtures/_tmp/
+**/*.vsnd_c
+**/*.vtex_c
+**/*.vpcf_c

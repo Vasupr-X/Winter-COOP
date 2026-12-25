@@ -1,0 +1,37 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/settings.json",
+  "agentMode": "accept-edits",
+  "toolPermission": "always-proceed",
+  "artifactReviewPolicy": "always-proceed",
+  "sharedServer": "auto-start",
+  "notifications": true,
+  "allowNonWorkspaceAccess": false,
+  "permissions": {
+    "allow": [
+      "read_file(/Projects/tempdoner)",
+      "write_file(/Projects/tempdoner)",
+      "read_file(/Users/RemoteWork/AppData/Local/Temp)",
+      "write_file(/Users/RemoteWork/AppData/Local/Temp)",
+      "read_file(/Users/RemoteWork/.gemini/antigravity-cli/brain)",
+      "write_file(/Users/RemoteWork/.gemini/antigravity-cli/brain)",
+      "read_file(/Users/RemoteWork/tools)",
+      "read_url(antigravity.google)",
+      "read_url(github.com)"
+    ],
+    "ask": [
+      "command(regex:(?is).*\\bgit\\s+push\\b[^;\\r\\n]*\\s+(?:origin\\s+)?(?:HEAD:)?main(?:\\s|$|;).*)",
+      "command(regex:(?is).*\\bgit\\s+branch\\s+(?-i:-D)(?:\\s|$|;).*)"
+    ],
+    "deny": [
+      "command(regex:(?is).*\\bgit\\s+push\\b[^;\\r\\n]*\\s+(--force|-f|--force-with-lease)(?:\\s|$|;).*)",
+      "command(regex:(?is).*\\bgit\\s+reset\\s+--hard\\b.*)",
+      "command(regex:(?is).*\\bgit\\s+clean\\s+-[a-z]*f.*)",
+      "command(regex:(?is).*\\b(format-volume|diskpart|bcdedit|reg\\s+(add|delete)|net\\s+user|icacls|set-acl|takeown|runas|shutdown|restart-computer|stop-computer)\\b.*)",
+      "command(regex:(?is).*(\\b(dota2(\\.exe)?|steam(\\.exe)?)\\b|steam://).*)",
+      "command(regex:(?is).*(\\.ssh|antigravity-cli[/\\\\]settings\\.json).*)",
+      "read_file(/Users/RemoteWork/.ssh)",
+      "write_file(/Users/RemoteWork/.ssh)",
+      "write_file(/Users/RemoteWork/.gemini/antigravity-cli/settings.json)"
+    ]
+  }
+}
