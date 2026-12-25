@@ -9,22 +9,72 @@ local drunk=R.mod("drunk",{MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE,MODIFIER
 function drunk:GetModifierIncomingDamage_Percentage() return -10 end
 function drunk:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()-C.variance end
 local used={}
+-- R7 §17.3.16: Configurable Brewmaster R7 parameters ([П] pending owner L4 tuning)
+B.CFG={
+ clapBonusDamage=80,
+ clapMinRadius=400,
+ clapLaunchDuration=0.75,
+ clapLaunchHeight=380,
+ clapKnockbackDist=280,
+ clapKnockbackDur=0.34,
+ clapKnockbackHeight=110,
+ staggerFracBase=0.30,
+ staggerFracShard=0.50,
+ staggerDuration=5.0,
+ staggerTickInterval=0.5,
+ driftChancePct=22,
+ driftAngleMinDeg=20,
+ driftAngleMaxDeg=45,
+ driftAngleDeg=28,
+ driftDurMin=0.4,
+ driftDurMax=0.8,
+ driftStepSpeed=160,
+ driftStepInterval=0.05,
+ shellDefaultDuration=16.0,
+ shellTickInterval=0.05,
+}
+-- Linked via wc_roster (Client VM safe pure callbacks)
+local brewShellGuard=R.mod("brew_shell_guard",{MODIFIER_PROPERTY_MIN_HEALTH})
+function brewShellGuard:IsHidden() return true end
+function brewShellGuard:RemoveOnDeath() return false end
+function brewShellGuard:GetTexture() return "brewmaster_primal_split" end
+function brewShellGuard:GetMinHealth()
+ if not IsServer() then return end
+ local p=self:GetParent()
+ local m=self.m or (p and p.FindModifierByName and p:FindModifierByName("modifier_winter_gifts"))
+ if m and B.canTriggerShells(m) then return 1 end
+end
+local brewStaggerMod=R.mod("brew_stagger",{})
+function brewStaggerMod:IsHidden() return false end
+function brewStaggerMod:IsDebuff() return true end
+function brewStaggerMod:GetTexture() return "brewmaster_drunken_brawler" end
+local brewVoidShell=R.mod("brew_void_shell",{MODIFIER_PROPERTY_EVASION_CONSTANT,MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE})
+function brewVoidShell:IsHidden() return false end
+function brewVoidShell:GetTexture() return "brewmaster_primal_split" end
+function brewVoidShell:GetModifierEvasion_Constant() return self.evasion or 50 end
+function brewVoidShell:GetModifierIncomingDamage_Percentage() return -(self.dr or 75) end
 -- R7 §17.3.16: Thunder Clap launches nearby enemies upward like Walrus Punch & knocks Brewmaster backward!
 R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
- o:OnSpellStart()
+ if o and o.OnSpellStart then o:OnSpellStart() end
  local origin=h:GetAbsOrigin()
- local radius=math.max(400,o:GetSpecialValueFor("radius") or 400)
+ local radius=math.max(B.CFG.clapMinRadius,(o and o.GetSpecialValueFor and o:GetSpecialValueFor("radius")) or B.CFG.clapMinRadius)
  h:EmitSound("Hero_Tusk.WalrusPunch.Target")
+ X.pop("slam",origin,radius)
+ X.pop("ring",origin,radius)
  for _,v in ipairs(X.all(h,origin,radius)) do
-  if v.winterFoe and not v.boss and X.live(v) then
-   local vp=v:GetAbsOrigin()
-   X.arc(h,a,v,vp,0.75,380,function() end)
+  if v.winterFoe and X.live(v) then
+   if B.CFG.clapBonusDamage>0 then X.hurt(h,a,v,B.CFG.clapBonusDamage,false) end
+   if not v.boss and X.live(v) then
+    local vp=v:GetAbsOrigin()
+    X.pop("brewpop",vp,96)
+    X.arc(h,a,v,vp,B.CFG.clapLaunchDuration,B.CFG.clapLaunchHeight,function() end)
+   end
   end
  end
  local backDir=-h:GetForwardVector() backDir.z=0
  if backDir:Length2D()>0.1 then
-  local backPos=X.safe(h,origin,origin+backDir:Normalized()*280)
-  X.arc(h,a,h,backPos,0.34,110,function() end)
+  local backPos=X.safe(h,origin,origin+backDir:Normalized()*B.CFG.clapKnockbackDist)
+  X.arc(h,a,h,backPos,B.CFG.clapKnockbackDur,B.CFG.clapKnockbackHeight,function() end)
  end
 end,true)
 local clock=R.mod("brewclock")
@@ -81,12 +131,6 @@ function element:CastFilterResultTarget(u)
 end
 function element:GetCustomCastErrorTarget() return "Нет свободной стихии или цель недоступна" end
 function element:OnAbilityPhaseStart() return available(self:GetCursorTarget()) end
-function B.sync(m,e,h,on)
- local stance=h:FindAbilityByName("brewmaster_drunken_brawler")
- if stance then stance:SetActivated(on[3]~=1) end
- if on[2]==0 then m.brewAt=nil h:RemoveModifierByName("modifier_wc_brewclock") end
- R.swap(m,"clap",on[1]==1) R.swap(m,"element",on[4]==1)
-end
 -- R7 §17.3.16: Sequential Spirit Shells on lethal damage (Earth 75% -> Fire 50% -> Storm 25%; Scepter adds Void 5% HP / 50% evasion / 75% DR)
 B.SHELL_ORDER = {
  { key = "earth", hpPct = 0.75 },
@@ -97,8 +141,8 @@ B.SHELL_ORDER = {
 
 -- R7 §17.3.16: New Brewmaster Innate (Delayed Damage: 30% over 5s, Shard -> 50% over 5s [П])
 function B.computeDelayedDamage(rawDamage, hasShard)
- local frac = hasShard and 0.50 or 0.30
- return rawDamage * (1 - frac), rawDamage * frac, 5.0
+ local frac = hasShard and B.CFG.staggerFracShard or B.CFG.staggerFracBase
+ return rawDamage * (1 - frac), rawDamage * frac, B.CFG.staggerDuration
 end
 
 function B.getShellSequence(hasScepter)
@@ -109,39 +153,461 @@ function B.getShellSequence(hasScepter)
  return out
 end
 
-function B.hurt(m,e,h,on)
- if e.unit~=h or not X.live(h) or e.damage<=0 or m.staggerTick then return end
- -- Innate delayed damage stagger (30% or 50% with Shard over 5s)
- local immediate,delayed,dur=B.computeDelayedDamage(e.damage,h:HasModifier("modifier_item_aghanims_shard"))
- if delayed>1 then
-  h:SetHealth(math.min(h:GetMaxHealth(),h:GetHealth()+delayed))
-  local ticks=5
-  local perTick=delayed/ticks
-  X.timer(h,1.0,function()
-   if not X.live(h) or ticks<=0 then return end
-   ticks=ticks-1
-   m.staggerTick=true
-   ApplyDamage({victim=h,attacker=e.attacker or h,damage=perTick,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NON_LETHAL})
-   m.staggerTick=nil
-   if ticks>0 then return 1.0 end
-  end)
+local function hideWardrobe(u,hide)
+ local ok,wd=pcall(require,"winter.wardrobe")
+ if ok and wd and wd.hide then pcall(wd.hide,u,hide) end
+end
+
+local function clearDrift(m)
+ if not m then return end
+ m.driftUntil=nil
+ m.driftDir=nil
+ m.driftLastAt=nil
+ m.driftActive=nil
+ m.driftToken=(m.driftToken or 0)+1
+end
+
+local function clearStagger(m)
+ if not m then return end
+ m.staggerPool=0
+ m.staggerEntries=nil
+ m.staggerLastAt=nil
+ m.staggerRunning=nil
+ m.staggerTick=nil
+ m.staggerToken=(m.staggerToken or 0)+1
+ if X.valid(m.h) and m.h.RemoveModifierByName then m.h:RemoveModifierByName("modifier_wc_brew_stagger") end
+end
+
+local function syncStaggerMod(h,pool)
+ if not X.valid(h) then return end
+ if pool and pool>0.01 then
+  local mod=(h.FindModifierByName and h:FindModifierByName("modifier_wc_brew_stagger")) or R.buff(h,h,"brew_stagger",-1,nil)
+  if mod then mod:SetStackCount(math.max(1,math.ceil(pool))) end
+ else
+  if h.RemoveModifierByName then h:RemoveModifierByName("modifier_wc_brew_stagger") end
  end
 end
 
+local function enqueueStagger(m,h,delayed,dur,attacker)
+ if not m or not X.live(h) or delayed<=0 then return end
+ dur=math.max(0.1,dur or B.CFG.staggerDuration)
+ m.staggerEntries=m.staggerEntries or {}
+ m.staggerEntries[#m.staggerEntries+1]={remaining=delayed,rate=delayed/dur,attacker=attacker}
+ m.staggerPool=(m.staggerPool or 0)+delayed
+ syncStaggerMod(h,m.staggerPool)
+ if m.staggerRunning then return end
+ m.staggerRunning=true
+ m.staggerLastAt=X.now()
+ local token=(m.staggerToken or 0)+1
+ m.staggerToken=token
+ X.timer(h,B.CFG.staggerTickInterval,function()
+  if m.staggerToken~=token or m.shellState or not X.live(h) then return end
+  local entries=m.staggerEntries
+  if not entries or #entries==0 then return end
+  local now=X.now()
+  local dt=math.max(0.01,math.min(B.CFG.staggerDuration,now-(m.staggerLastAt or now)))
+  m.staggerLastAt=now
+  local totalTick=0
+  local totalRem=0
+  local lastAttacker=nil
+  local nextEntries={}
+  for _,en in ipairs(entries) do
+   local take=math.min(en.remaining,en.rate*dt)
+   if take>0 then
+    totalTick=totalTick+take
+    if X.valid(en.attacker) then lastAttacker=en.attacker end
+   end
+   local rem=en.remaining-take
+   if rem>0.01 then
+    en.remaining=rem
+    totalRem=totalRem+rem
+    nextEntries[#nextEntries+1]=en
+   end
+  end
+  m.staggerEntries=nextEntries
+  m.staggerPool=totalRem
+  if totalTick>0 then
+   m.staggerTick=true
+   local ok,err=pcall(ApplyDamage,{
+    victim=h,
+    attacker=X.valid(lastAttacker) and lastAttacker or h,
+    damage=totalTick,
+    damage_type=DAMAGE_TYPE_PURE,
+    damage_flags=DOTA_DAMAGE_FLAG_NON_LETHAL+DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS,
+   })
+   m.staggerTick=nil
+   if not ok then print("[WC] ERROR brew stagger "..tostring(err)) end
+  end
+  if totalRem<=0.01 or not X.live(h) then return end
+  syncStaggerMod(h,totalRem)
+  return B.CFG.staggerTickInterval
+ end,function()
+  if m.staggerToken==token then clearStagger(m) end
+ end)
+end
+
+local function consumeSplitCooldown(split)
+ if not X.valid(split) then return end
+ local lvl=math.max(1,(split.GetLevel and split:GetLevel()) or 1)
+ local cd=0
+ if split.GetCooldown then
+  cd=split:GetCooldown(lvl-1) or 0
+  if cd<=0 then cd=split:GetCooldown(lvl) or 0 end
+ end
+ if cd>0 and split.StartCooldown then
+  split:StartCooldown(cd)
+ elseif split.UseResources then
+  split:UseResources(false,false,false,true)
+ end
+end
+
+local function spawnShellUnit(h,st,index,pos)
+ local spec=st.seq[index]
+ if not spec then return nil,nil end
+ local unitName="npc_dota_brewmaster_"..spec.key.."_"..st.splitLvl
+ local shell=CreateUnitByName(unitName,pos,true,h,h,h:GetTeamNumber())
+ if not X.valid(shell) then return nil,nil end
+ for i=0,5 do
+  local ab=shell.GetAbilityByIndex and shell:GetAbilityByIndex(i)
+  if ab and ab.GetLevel and ab:GetLevel()==0 and ab.SetLevel then ab:SetLevel(1) end
+ end
+ local id=h.GetPlayerOwnerID and h:GetPlayerOwnerID() or -1
+ if id>=0 then
+  if shell.SetOwner then shell:SetOwner(h) end
+  if shell.SetControllableByPlayer then shell:SetControllableByPlayer(id,true) end
+ end
+ local shellMaxHp=math.max(1,math.floor(st.maxHp*spec.hpPct+0.5))
+ if shell.SetBaseMaxHealth then shell:SetBaseMaxHealth(shellMaxHp) end
+ if shell.SetMaxHealth then shell:SetMaxHealth(shellMaxHp) end
+ if shell.SetHealth then shell:SetHealth(shellMaxHp) end
+ shell.wcBrewShell=true
+ shell.wcBrewOwner=h
+ shell.wcBrewShellKey=spec.key
+ local vm=nil
+ if spec.key=="void" then
+  local rem=math.max(0.1,st.endTime-X.now()+0.5)
+  vm=R.buff(h,shell,"brew_void_shell",rem,st.ability)
+  if vm then vm.evasion=spec.evasion or 50 vm.dr=spec.dr or 75 end
+ end
+ X.log("BREW_SHELL_SPAWN",h,shell,spec.key,index,#st.seq,shellMaxHp,math.max(0,st.endTime-X.now()))
+ return shell,vm
+end
+
+local function finishSpiritShells(m,st,alive,pos,reason,shellHp)
+ if not st or st.finished then return end
+ st.finished=true
+ if m.shellState==st then m.shellState=nil end
+ m.shellToken=(m.shellToken or 0)+1
+ if X.valid(st.voidMod) then st.voidMod:Destroy() st.voidMod=nil end
+ local oldUnit=st.unit
+ st.unit=nil
+ if X.valid(oldUnit) then
+  if oldUnit.RemoveModifierByName then oldUnit:RemoveModifierByName("modifier_wc_brew_void_shell") end
+  X.remove(oldUnit)
+ end
+ clearStagger(m)
+ clearDrift(m)
+ local h=m.h
+ if X.valid(h) then
+  if h.RemoveNoDraw then h:RemoveNoDraw() end
+  hideWardrobe(h,false)
+  local finalPos=pos or st.lastPos or h:GetAbsOrigin()
+  if finalPos then
+   if GetGroundPosition then finalPos=GetGroundPosition(finalPos,h) end
+   h:SetAbsOrigin(finalPos)
+  end
+  if X.valid(st.lock) then X.release(h,st.lock) end
+  if h.RemoveModifierByName then h:RemoveModifierByName("modifier_wc_element") end
+  if alive then
+   if X.live(h) and shellHp and shellHp>0 then
+    h:SetHealth(math.max(1,math.min(h:GetMaxHealth(),math.floor(shellHp))))
+   end
+  elseif reason~="cleanup" and X.live(h) then
+   h:ForceKill(false)
+  end
+ end
+ X.log("BREW_SHELL_END",h,nil,reason,alive,st.index,#st.seq)
+end
+
+local function advanceSpiritShell(m,st,deadPos)
+ if not st or st.finished or m.shellState~=st then return end
+ local pos=deadPos or st.lastPos or (X.valid(m.h) and m.h:GetAbsOrigin())
+ if X.valid(st.voidMod) then st.voidMod:Destroy() st.voidMod=nil end
+ local oldUnit=st.unit
+ st.unit=nil
+ if X.valid(oldUnit) then
+  pos=oldUnit:GetAbsOrigin() or pos
+  if oldUnit.RemoveModifierByName then oldUnit:RemoveModifierByName("modifier_wc_brew_void_shell") end
+  X.remove(oldUnit)
+ end
+ -- Shared non-resetting timer: if expired, return Brewmaster alive at dead shell position.
+ if X.now()>=st.endTime then
+  finishSpiritShells(m,st,true,pos,"timer_expired",nil)
+  return
+ end
+ if st.index>=#st.seq then
+  finishSpiritShells(m,st,false,pos,"last_shell_died",nil)
+  return
+ end
+ local nextIdx=st.index+1
+ local nextShell,vm=spawnShellUnit(m.h,st,nextIdx,pos)
+ if not nextShell then
+  finishSpiritShells(m,st,true,pos,"spawn_failed",nil)
+  return
+ end
+ st.index=nextIdx
+ st.unit=nextShell
+ st.voidMod=vm
+ st.lastPos=pos
+ if X.valid(m.h) then m.h:SetAbsOrigin(pos) end
+end
+
+function B.canTriggerShells(m)
+ if not m or not m.on or m.on[4]~=1 or m.shellState then return false,nil end
+ local h=m.h
+ if not X.live(h) then return false,nil end
+ if h.PassivesDisabled and h:PassivesDisabled() then return false,nil end
+ local split=h.FindAbilityByName and h:FindAbilityByName("brewmaster_primal_split")
+ if not X.valid(split) or (split.GetLevel and (split:GetLevel() or 0)<=0) then return false,nil end
+ if split.IsCooldownReady and not split:IsCooldownReady() then return false,nil end
+ if split.GetCooldownTimeRemaining and (split:GetCooldownTimeRemaining() or 0)>0 then return false,nil end
+ return true,split
+end
+
+function B.enterSpiritShells(m,splitAbility)
+ if not m or m.shellState then return false end
+ local h=m.h
+ if not X.live(h) then return false end
+ local split=splitAbility or (h.FindAbilityByName and h:FindAbilityByName("brewmaster_primal_split"))
+ local hasScepter=h.HasScepter and h:HasScepter() or false
+ local seq=B.getShellSequence(hasScepter)
+ if #seq==0 then return false end
+ local dur=(X.valid(split) and split.GetSpecialValueFor and split:GetSpecialValueFor("duration")) or 0
+ if dur<=0 then dur=B.CFG.shellDefaultDuration end
+ local startTime=X.now()
+ local endTime=startTime+dur
+ local startPos=h:GetAbsOrigin()
+ local splitLvl=math.max(1,math.min(3,(X.valid(split) and split.GetLevel and split:GetLevel()) or 1))
+ local token=(m.shellToken or 0)+1
+ m.shellToken=token
+ local st={
+  token=token,
+  epoch=X.epoch,
+  seq=seq,
+  index=1,
+  unit=nil,
+  voidMod=nil,
+  endTime=endTime,
+  startTime=startTime,
+  maxHp=math.max(1,h:GetMaxHealth() or 1),
+  splitLvl=splitLvl,
+  lastPos=startPos,
+  lock=nil,
+  ability=split,
+  finished=false,
+ }
+ -- Spawn shell #1 before hiding Brewmaster so a spawn failure never leaves hero stuck out-of-game.
+ local shell,vm=spawnShellUnit(h,st,1,startPos)
+ if not shell then return false end
+ st.unit=shell
+ st.voidMod=vm
+ local lock=R.buff(h,h,"element",dur+0.5,split)
+ if not lock then
+  if X.valid(vm) then vm:Destroy() end
+  X.remove(shell)
+  return false
+ end
+ st.lock=lock
+ m.shellState=st
+ clearStagger(m)
+ clearDrift(m)
+ consumeSplitCooldown(split)
+ if h.AddNoDraw then h:AddNoDraw() end
+ hideWardrobe(h,true)
+ X.timer(h,B.CFG.shellTickInterval,function()
+  if st.finished or m.shellState~=st or m.shellToken~=token then return end
+  if not X.valid(h) then return end
+  local curUnit=st.unit
+  if X.now()>=st.endTime then
+   local pos=(X.valid(curUnit) and curUnit:GetAbsOrigin()) or st.lastPos or h:GetAbsOrigin()
+   local shp=(X.live(curUnit) and curUnit.GetHealth and curUnit:GetHealth()) or nil
+   finishSpiritShells(m,st,true,pos,"timer_expired",shp)
+   return
+  end
+  if not X.live(curUnit) then
+   advanceSpiritShell(m,st,st.lastPos)
+   if st.finished then return end
+  else
+   st.lastPos=curUnit:GetAbsOrigin()
+   h:SetAbsOrigin(st.lastPos)
+  end
+  return B.CFG.shellTickInterval
+ end,function()
+  if not st.finished then finishSpiritShells(m,st,true,st.lastPos,"aborted",nil) end
+ end)
+ return true
+end
+
+local function ensureShellGuard(m,h,on)
+ if not X.valid(h) then return end
+ if on[4]==1 then
+  local guard=(h.FindModifierByName and h:FindModifierByName("modifier_wc_brew_shell_guard")) or R.buff(h,h,"brew_shell_guard",-1,nil)
+  if guard then guard.m=m end
+ elseif h.RemoveModifierByName then
+  h:RemoveModifierByName("modifier_wc_brew_shell_guard")
+ end
+end
+
+function B.sync(m,e,h,on)
+ local stance=h:FindAbilityByName("brewmaster_drunken_brawler")
+ if stance then stance:SetActivated(on[3]~=1) end
+ if on[2]==0 then m.brewAt=nil h:RemoveModifierByName("modifier_wc_brewclock") end
+ if on[3]==0 then clearDrift(m) h:RemoveModifierByName("modifier_wc_drunk") end
+ R.swap(m,"clap",on[1]==1)
+ -- R7 §17.3.16: keep native brewmaster_primal_split intact (never swap to legacy wc_element).
+ R.swap(m,"element",false)
+ ensureShellGuard(m,h,on)
+ if on[4]==0 and m.shellState then
+  finishSpiritShells(m,m.shellState,true,m.shellState.lastPos,"cleanup",nil)
+ end
+end
+
+-- Pre-damage hook for addon_game_mode.lua:SetDamageFilter (R7 §17.3.16).
+-- Defers 30% (50% with Shard [П] per KB §17.3.16) BEFORE HP hits 0 and triggers G4 Spirit Shells on lethal hits.
+function B.filterDamage(m,e)
+ local raw=tonumber(e and e.damage) or 0
+ local pass={allow=true,originalDamage=raw,immediateDamage=raw,deferredDamage=0,triggeredShells=false,applied=false}
+ if not m or not e then return pass end
+ m.brewFilterWired=true
+ if m.staggerTick or raw<=0 then return pass end
+ local h=m.h
+ local victim=e.victim or (e.entindex_victim_const and e.entindex_victim_const>0 and EntIndexToHScript(e.entindex_victim_const))
+ local attacker=e.attacker or (e.entindex_attacker_const and e.entindex_attacker_const>0 and EntIndexToHScript(e.entindex_attacker_const))
+ if victim~=h or not X.live(h) then return pass end
+ if m.shellState then return pass end
+ local passivesOff=h.PassivesDisabled and h:PassivesDisabled() or false
+ local immediate,delayed,dur=raw,0,B.CFG.staggerDuration
+ if not passivesOff then
+  local hasShard=h.HasModifier and h:HasModifier("modifier_item_aghanims_shard") or false
+  immediate,delayed,dur=B.computeDelayedDamage(raw,hasShard)
+ end
+ local curHp=h:GetHealth() or 0
+ if immediate>=curHp then
+  local canShell,split=B.canTriggerShells(m)
+  if canShell and B.enterSpiritShells(m,split) then
+   e.damage=0
+   return {allow=false,originalDamage=raw,immediateDamage=0,deferredDamage=0,triggeredShells=true,applied=true}
+  end
+  e.damage=immediate
+  return {allow=true,originalDamage=raw,immediateDamage=immediate,deferredDamage=0,triggeredShells=false,applied=(delayed>0)}
+ end
+ if delayed>0 then
+  e.damage=immediate
+  enqueueStagger(m,h,delayed,dur,attacker)
+  return {allow=true,originalDamage=raw,immediateDamage=immediate,deferredDamage=delayed,triggeredShells=false,applied=true}
+ end
+ return pass
+end
+
+function B.hurt(m,e,h,on)
+ if not m or m.brewFilterWired then return end
+ if e.unit~=h or not X.live(h) or (e.damage or 0)<=0 or m.staggerTick or m.shellState then return end
+ if h.PassivesDisabled and h:PassivesDisabled() then return end
+ -- If modifier_wc_brew_shell_guard clamped HP to 1 on a lethal hit, enter Spirit Shells instead of healing!
+ if h:GetHealth()<=1 then
+  local canShell,split=B.canTriggerShells(m)
+  if canShell then B.enterSpiritShells(m,split) end
+  return
+ end
+ -- Fallback innate delayed damage stagger (30% or 50% with Shard over 5s [П]) when SetDamageFilter is not wired.
+ local hasShard=h.HasModifier and h:HasModifier("modifier_item_aghanims_shard") or false
+ local _,delayed,dur=B.computeDelayedDamage(e.damage,hasShard)
+ if delayed>1 then
+  h:SetHealth(math.min(h:GetMaxHealth(),h:GetHealth()+delayed))
+  enqueueStagger(m,h,delayed,dur,e.attacker)
+ end
+end
+
+function B.death(m,e,h,on)
+ if not m or not e then return end
+ local st=m.shellState
+ if st and st.unit and e.unit==st.unit then
+  advanceSpiritShell(m,st,X.valid(e.unit) and e.unit:GetAbsOrigin() or st.lastPos)
+  return
+ end
+ if e.unit==h then
+  clearStagger(m)
+  clearDrift(m)
+  if m.shellState then finishSpiritShells(m,m.shellState,false,m.shellState.lastPos,"cleanup",nil) end
+ end
+end
+
+function B.cleanup(m)
+ if not m then return end
+ clearStagger(m)
+ clearDrift(m)
+ m.brewAt=nil
+ m.mistake=nil
+ if m.shellState then
+  finishSpiritShells(m,m.shellState,true,m.shellState.lastPos,"cleanup",nil)
+ end
+ local h=m.h
+ if X.valid(h) and h.RemoveModifierByName then
+  h:RemoveModifierByName("modifier_wc_element")
+  h:RemoveModifierByName("modifier_wc_brew_stagger")
+  h:RemoveModifierByName("modifier_wc_brew_void_shell")
+  h:RemoveModifierByName("modifier_wc_brew_shell_guard")
+  h:RemoveModifierByName("modifier_wc_drunk")
+  h:RemoveModifierByName("modifier_wc_brewclock")
+ end
+end
+
+local function canStaggerDrift(h)
+ if not X.live(h) then return false end
+ if h.IsStunned and h:IsStunned() then return false end
+ if h.IsRooted and h:IsRooted() then return false end
+ if h.IsOutOfGame and h:IsOutOfGame() then return false end
+ if h.IsCurrentlyHorizontalMotionControlled and h:IsCurrentlyHorizontalMotionControlled() then return false end
+ if h.IsCurrentlyVerticalMotionControlled and h:IsCurrentlyVerticalMotionControlled() then return false end
+ if h.HasModifier and h:HasModifier("modifier_wc_flight") then return false end
+ return true
+end
+
 function B.tick(m,e,h,on)
- if on[3]==0 then h:RemoveModifierByName("modifier_wc_drunk") return end
- if not h:IsAlive() or X.now()<(m.sleepCheck or -1) then return end
+ if on[3]==0 then clearDrift(m) h:RemoveModifierByName("modifier_wc_drunk") return end
+ if not X.live(h) or m.shellState then clearDrift(m) return end
+ if X.now()<(m.sleepCheck or -1) then return end
  m.sleepCheck=X.now()+C.check
  R.buff(h,h,"drunk",C.check+.5):SetStackCount(RandomInt(0,C.variance*2))
- -- R7 §17.3.16: Replace cancelled random sleep with gentle Drunken Stagger (20-45 deg deviation, 0.4-0.8s [П], NO stun!)
- if h:IsMoving() and RollPercentage(22) then
+ -- R7 §17.3.16: Replace cancelled random sleep with gentle lateral Drunken Stagger (20-45 deg, 0.4-0.8s [П], NO MoveToPosition order hijack!)
+ if h:IsMoving() and canStaggerDrift(h) and RollPercentage(B.CFG.driftChancePct) then
   local fwd=h:GetForwardVector() fwd.z=0
   if fwd:Length2D()>0.1 then
-   local deg=RandomFloat(20,45)*(RandomInt(0,1)==0 and 1 or -1)
+   local fwdN=fwd:Normalized()
+   local deg=RandomFloat(B.CFG.driftAngleMinDeg,B.CFG.driftAngleMaxDeg)*(RandomInt(0,1)==0 and 1 or -1)
    local rad=math.rad(deg)
-   local dev=Vector(fwd.x*math.cos(rad)-fwd.y*math.sin(rad),fwd.x*math.sin(rad)+fwd.y*math.cos(rad),0):Normalized()
-   local stepPos=X.safe(h,h:GetAbsOrigin(),h:GetAbsOrigin()+dev*160)
-   h:MoveToPosition(stepPos)
+   local perp=Vector(-fwdN.y,fwdN.x,0):Normalized()
+   m.driftDir=perp*math.sin(rad)
+   m.driftUntil=X.now()+RandomFloat(B.CFG.driftDurMin,B.CFG.driftDurMax)
+   m.driftLastAt=X.now()
+   if not m.driftActive then
+    m.driftActive=true
+    local token=(m.driftToken or 0)+1
+    m.driftToken=token
+    X.timer(h,B.CFG.driftStepInterval,function()
+     if m.driftToken~=token or on[3]~=1 or m.shellState or not canStaggerDrift(h) or not h:IsMoving() then return end
+     local now=X.now()
+     if not m.driftUntil or now>=m.driftUntil or not m.driftDir then return end
+     local dt=math.max(0.01,math.min(0.15,now-(m.driftLastAt or now)))
+     m.driftLastAt=now
+     local cur=h:GetAbsOrigin()
+     local safePos=X.safe(h,cur,cur+m.driftDir*(B.CFG.driftStepSpeed*dt))
+     h:SetAbsOrigin(safePos)
+     if now<m.driftUntil then return B.CFG.driftStepInterval end
+    end,function()
+     if m.driftToken==token then clearDrift(m) end
+    end)
+   end
   end
  end
 end
@@ -169,16 +635,16 @@ function B.land(m,e,h,on)
  if on[3]~=1 or e.attacker~=h or not e.target or m.double then return end
  local u=e.target local a=h:FindAbilityByName("brewmaster_drunken_brawler")
  local n=e.damage or 0
- if BREW_SOUNDS[m.roll] then u:EmitSound(BREW_SOUNDS[m.roll]) end
+ if BREW_SOUNDS[m.roll] and X.live(u) then u:EmitSound(BREW_SOUNDS[m.roll]) end
  if X.live(m.mistake) then
   u=m.mistake n=h:GetAverageTrueAttackDamage(u)*({.5,1,1.5,2,1.1,1.2,.75})[m.roll]
   X.hurt(h,a,u,n,true)
  end
  m.mistake=nil
- if m.roll==4 then
+ if m.roll==4 and X.valid(u) then
   for _,v in ipairs(X.all(h,u:GetAbsOrigin(),C.splash)) do if v~=u and v.winterFoe then X.hurt(h,a,v,n,true) end end
- elseif m.roll==5 then u:AddNewModifier(h,a,"modifier_stunned",{duration=.8})
- elseif m.roll==6 and not u.boss then
+ elseif m.roll==5 and X.live(u) then u:AddNewModifier(h,a,"modifier_stunned",{duration=.8})
+ elseif m.roll==6 and not u.boss and X.live(u) then
   local p=h:GetAbsOrigin()
   u:AddNewModifier(h,a,"modifier_knockback",{duration=.3,knockback_duration=.3,knockback_distance=240,knockback_height=60,center_x=p.x,center_y=p.y,center_z=p.z})
  elseif m.roll==7 and X.live(u) then
