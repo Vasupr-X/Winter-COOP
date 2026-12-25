@@ -481,11 +481,15 @@ function ET.init()
    boss.wcCategory = "boss"
    mgr:trackEntity(boss, "boss_elder_titan")
    -- npc_dota_creature does not equip the default hero wearables.
-   for _,path in ipairs(gear) do
-    local item=SpawnEntityFromTableSynchronous("prop_dynamic",{model=path,solid=0,origin=boss:GetAbsOrigin()})
-    if item then
-     mgr:trackEntity(item,"et_equipment")
-     if item.FollowEntity then item:FollowEntity(boss,true) end
+   -- Pilot: when useNativeWearables is true, Creature.AttachWearables in npc_units_custom.txt handles cosmetics.
+   -- Rollback coupling: setting useNativeWearables = false requires removing AttachWearables KV too.
+   if not ET.CFG.useNativeWearables then
+    for _,path in ipairs(gear) do
+     local item=SpawnEntityFromTableSynchronous("prop_dynamic",{model=path,solid=0,origin=boss:GetAbsOrigin()})
+     if item then
+      mgr:trackEntity(item,"et_equipment")
+      if item.FollowEntity then item:FollowEntity(boss,true) end
+     end
     end
    end
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
