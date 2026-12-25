@@ -1,14 +1,155 @@
 -- Winter Coop L2 Mock-Dota Lua 5.1 / LuaJIT Smoke & Contract Test Suite
 -- Executes real game modules against a faithful Mock Dota 2 VScript API.
--- Usage: <lua5.1|luajit> tools/smoke_mock_dota.lua [repo_root]
+-- Usage: <lua5.1|luajit> tools/smoke_mock_dota.lua [repo_root] [--json <path>] [--only-client-vm]
 -- Fail Fast: exits non-zero if any FAIL check triggers.
 
-local repoRoot = (arg and arg[1]) or "."
+local repoRoot = "."
+local jsonOutPath = nil
+local onlyClientVm = false
+do
+    local i = 1
+    while arg and i <= #arg do
+        local a = arg[i]
+        if a == "--json" then
+            i = i + 1
+            jsonOutPath = arg[i]
+        elseif a == "--only-client-vm" then
+            onlyClientVm = true
+        elseif not a:match("^%-%-") then
+            repoRoot = a
+        end
+        i = i + 1
+    end
+end
 repoRoot = repoRoot:gsub("\\", "/"):gsub("/+$", "")
 local addonRoot = repoRoot .. "/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop"
 local vscripts = addonRoot .. "/scripts/vscripts"
 
 package.path = vscripts .. "/?.lua;" .. vscripts .. "/?/init.lua;" .. repoRoot .. "/?.lua;" .. package.path
+
+local function listVscriptsLuaFiles(dir)
+    local files = {}
+    local isWin = package.config:sub(1, 1) == "\\"
+    local cmd
+    if isWin then
+        local winDir = dir:gsub("/", "\\"):gsub("'", "''")
+        cmd = 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath \'' .. winDir .. '\' -Recurse -Filter *.lua | Sort-Object FullName | ForEach-Object { $_.FullName }"'
+    else
+        cmd = 'find "' .. dir .. '" -type f -name "*.lua" 2>/dev/null | sort'
+    end
+    local p = io.popen(cmd, "r")
+    if not p then error("Failed to enumerate lua files under " .. dir) end
+    for line in p:lines() do
+        local clean = line:gsub("\r$", ""):gsub("\\", "/")
+        if #clean > 0 then files[#files + 1] = clean end
+    end
+    p:close()
+    table.sort(files)
+    if #files == 0 then
+        error("No .lua files enumerated under " .. dir .. " (fail-closed guard)")
+    end
+    return files
+end
+
+local function stripLuaComments(src)
+    local out = {}
+    local i, n = 1, #src
+    while i <= n do
+        local ch = src:sub(i, i)
+        if ch == '"' or ch == "'" then
+            local q, start = ch, i
+            i = i + 1
+            while i <= n do
+                local c = src:sub(i, i)
+                if c == "\\" then i = i + 2
+                elseif c == q then i = i + 1; break
+                else i = i + 1 end
+            end
+            out[#out + 1] = src:sub(start, i - 1)
+        elseif ch == "[" then
+            local eqs = src:match("^%[(=*)%[", i)
+            if eqs then
+                local closePat = "]" .. eqs .. "]"
+                local closeIdx = src:find(closePat, i + #eqs + 2, true)
+                local stop = closeIdx and (closeIdx + #closePat - 1) or n
+                out[#out + 1] = src:sub(i, stop)
+                i = stop + 1
+            else
+                out[#out + 1] = ch
+                i = i + 1
+            end
+        elseif ch == "-" and src:sub(i + 1, i + 1) == "-" then
+            local eqs = src:match("^%-%-%[(=*)%[", i)
+            if eqs then
+                local closePat = "]" .. eqs .. "]"
+                local closeIdx = src:find(closePat, i + #eqs + 4, true)
+                local stop = closeIdx and (closeIdx + #closePat - 1) or n
+                out[#out + 1] = src:sub(i, stop):gsub("[^\n]", " ")
+                i = stop + 1
+            else
+                local nl = src:find("\n", i, true)
+                local stop = nl and (nl - 1) or n
+                out[#out + 1] = string.rep(" ", stop - i + 1)
+                i = stop + 1
+            end
+        else
+            out[#out + 1] = ch
+            i = i + 1
+        end
+    end
+    return table.concat(out)
+end
+
+local function jsonEscape(s)
+    return (tostring(s or "")
+        :gsub("\\", "\\\\")
+        :gsub('"', '\\"')
+        :gsub("\r", "\\r")
+        :gsub("\n", "\\n")
+        :gsub("\t", "\\t"))
+end
+
+local function writeJsonReport(path, resList, pCount, fCount, wCount)
+    local out = {
+        "{",
+        string.format('  "l2_pass": %d,', pCount),
+        string.format('  "l2_fail": %d,', fCount),
+        string.format('  "l2_warn": %d,', wCount),
+        '  "findings": [',
+    }
+    for i, r in ipairs(resList) do
+        local comma = (i < #resList) and "," or ""
+        out[#out + 1] = string.format(
+            '    {"severity":"%s","ruleId":"%s","location":"%s","message":"%s"}%s',
+            jsonEscape(r.severity),
+            jsonEscape(r.id),
+            jsonEscape("L2_MOCK_LUA"),
+            jsonEscape(r.msg),
+            comma
+        )
+    end
+    out[#out + 1] = "  ]"
+    out[#out + 1] = "}"
+    local fh = assert(io.open(path, "wb"))
+    fh:write(table.concat(out, "\n") .. "\n")
+    fh:close()
+end
+
+local strictEnumGuardMT = {
+    __index = function(_, k)
+        if type(k) == "string" and (
+            k:match("^MODIFIER_PROPERTY_")
+            or k:match("^MODIFIER_EVENT_")
+            or k:match("^MODIFIER_STATE_")
+            or k:match("^ACT_DOTA_")
+            or k:match("^DOTA_DAMAGE_")
+            or k:match("^DOTA_ABILITY_BEHAVIOR_")
+        ) then
+            error("Undefined Dota enum global read: " .. k, 2)
+        end
+        return nil
+    end,
+}
 
 -- Minimal Valve KeyValues parser for LoadKeyValues()
 local function parseKVFile(fullPath)
@@ -99,10 +240,18 @@ end
 -- Faithful Mock Dota 2 VScript Environment Factory
 -- ============================================================================
 local function installMockDota()
+    -- Remove strict _G metatable while resetting globals & package.loaded cleanly
+    setmetatable(_G, nil)
     -- Reset loaded winter/addon modules so each major check can start clean
     for k in pairs(package.loaded) do
         if k == "addon_game_mode" or k:match("^winter%.") or k:match("^wc_") or k:match("^modifier_") then
             package.loaded[k] = nil
+        end
+    end
+    -- Reset leaked custom modifier/ability globals between test blocks
+    for k in pairs(_G) do
+        if type(k) == "string" and (k:match("^modifier_wc_") or k:match("^modifier_winter_") or k:match("^wc_")) then
+            rawset(_G, k, nil)
         end
     end
 
@@ -200,9 +349,16 @@ local function installMockDota()
         "MODIFIER_STATE_FAKE_ALLY","MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY",
         "MODIFIER_STATE_TRUESIGHT_IMMUNE","MODIFIER_STATE_UNTARGETABLE","MODIFIER_STATE_DEBUFF_IMMUNE",
         "MODIFIER_STATE_TETHERED","MODIFIER_STATE_NO_HEALTH_BAR_FOR_ENEMIES","MODIFIER_STATE_FEARED",
-        "MODIFIER_STATE_TAUNTED","MODIFIER_STATE_CANNOT_BE_MOTION_CONTROLLED",
+        "MODIFIER_STATE_TAUNTED","MODIFIER_STATE_CANNOT_BE_MOTION_CONTROLLED","MODIFIER_STATE_ALLOW_PATHING_THROUGH_TREES",
         "MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE","MODIFIER_PROPERTY_MOVESPEED_BONUS_CONSTANT",
-        "MODIFIER_PROPERTY_MOVESPEED_ABSOLUTE","MODIFIER_PROPERTY_MOVESPEED_LIMIT",
+        "MODIFIER_PROPERTY_MOVESPEED_ABSOLUTE","MODIFIER_PROPERTY_MOVESPEED_LIMIT","MODIFIER_PROPERTY_MOVESPEED_MAX_OVERRIDE",
+        "MODIFIER_PROPERTY_IGNORE_MOVESPEED_LIMIT","MODIFIER_PROPERTY_ATTACK_POINT_CONSTANT",
+        "MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE","MODIFIER_PROPERTY_DISABLE_TURNING",
+        "MODIFIER_PROPERTY_EVASION_CONSTANT","MODIFIER_PROPERTY_INCOMING_DAMAGE_CONSTANT",
+        "MODIFIER_PROPERTY_MAGICAL_RESISTANCE_DIRECT_MODIFICATION","MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING",
+        "MODIFIER_PROPERTY_MISS_PERCENTAGE","MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL",
+        "MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE","MODIFIER_PROPERTY_PROJECTILE_NAME",
+        "MODIFIER_PROPERTY_TOTAL_CONSTANT_BLOCK",
         "MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT","MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE",
         "MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE","MODIFIER_PROPERTY_DAMAGEOUTGOING_PERCENTAGE",
         "MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE","MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS",
@@ -231,6 +387,7 @@ local function installMockDota()
         "MODIFIER_EVENT_ON_ABILITY_FULLY_CAST","MODIFIER_EVENT_ON_UNIT_MOVED","MODIFIER_EVENT_ON_ORDER",
         "MODIFIER_EVENT_ON_HEAL_RECEIVED","MODIFIER_EVENT_ON_SPENT_MANA","MODIFIER_EVENT_ON_RESPAWN",
         "MODIFIER_EVENT_ON_ATTACK_FAIL","MODIFIER_EVENT_ON_MODEL_CHANGED","MODIFIER_EVENT_ON_STATE_CHANGED",
+        "MODIFIER_EVENT_ON_HEALTH_GAINED","MODIFIER_EVENT_ON_MANA_GAINED","MODIFIER_EVENT_ON_MODIFIER_ADDED",
         "DOTA_UNIT_TARGET_FLAG_DEAD","DOTA_UNIT_TARGET_FLAG_NOT_ILLUSIONS","DOTA_UNIT_TARGET_FLAG_NO_INVIS",
         "DOTA_UNIT_TARGET_FLAG_FOW_VISIBLE","DOTA_UNIT_TARGET_FLAG_OUT_OF_WORLD",
         "DOTA_UNIT_TARGET_BUILDING","DOTA_UNIT_TARGET_CREEP","DOTA_UNIT_TARGET_MECHANICAL",
@@ -239,13 +396,16 @@ local function installMockDota()
         "DOTA_ABILITY_BEHAVIOR_DONT_RESUME_ATTACK","DOTA_ABILITY_BEHAVIOR_NOT_LEARNABLE",
         "DOTA_ABILITY_BEHAVIOR_ROOT_DISABLES","DOTA_ABILITY_BEHAVIOR_UNRESTRICTED",
         "DOTA_ABILITY_BEHAVIOR_VECTOR_TARGETING","DOTA_ABILITY_BEHAVIOR_ALT_CASTABLE",
-        "DOTA_PROJECTILE_ATTACHMENT_ATTACK_1","DOTA_PROJECTILE_ATTACHMENT_ATTACK_2",
+        "DOTA_PROJECTILE_ATTACHMENT_ATTACK_1","DOTA_PROJECTILE_ATTACHMENT_ATTACK_2","DOTA_PROJECTILE_ATTACHMENT_NONE",
         "DOTA_PROJECTILE_ATTACHMENT_HITLOCATION","DOTA_DAMAGE_FLAG_HPLOSS","DOTA_DAMAGE_FLAG_REFLECTION",
         "DOTA_DAMAGE_FLAG_IGNORES_BASE_PHYSICAL_ARMOR","DOTA_DAMAGE_FLAG_BYPASSES_INVULNERABILITY",
         "DOTA_DAMAGE_FLAG_BYPASSES_BLOCK","DOTA_DAMAGE_FLAG_NO_DAMAGE_MULTIPLIERS",
+        "DOTA_DAMAGE_CATEGORY_ATTACK","FIND_UNITS_EVERYWHERE",
+        "UF_SUCCESS","UF_FAIL_CUSTOM","UF_FAIL_FRIENDLY",
         "DOTA_UNIT_ORDER_HOLD_POSITION","DOTA_UNIT_ORDER_STOP","DOTA_UNIT_ORDER_CAST_TOGGLE",
         "DOTA_UNIT_ORDER_CAST_TARGET_TREE","DOTA_UNIT_ORDER_ATTACK_MOVE","DOTA_UNIT_ORDER_MOVE_TO_TARGET",
         "DOTA_UNIT_ORDER_PICKUP_ITEM","DOTA_UNIT_ORDER_GIVE_ITEM","DOTA_UNIT_ORDER_PURCHASE_ITEM",
+        "DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION",
         "ACT_DOTA_RUN","ACT_DOTA_IDLE","ACT_DOTA_DIE","ACT_DOTA_FLAIL","ACT_DOTA_SPAWN","ACT_DOTA_DISABLED",
         "ACT_DOTA_VICTORY","ACT_DOTA_DEFEAT","ACT_DOTA_TELEPORT_END","ACT_DOTA_OVERRIDE_ABILITY_1",
         "ACT_DOTA_OVERRIDE_ABILITY_2","ACT_DOTA_OVERRIDE_ABILITY_3","ACT_DOTA_OVERRIDE_ABILITY_4",
@@ -260,8 +420,9 @@ local function installMockDota()
         "PATTACH_OVERHEAD_FOLLOW","PATTACH_EYES_FOLLOW","PATTACH_ROOTBONE_FOLLOW","PATTACH_RENDERORIGIN_FOLLOW",
     }
     for idx, ename in ipairs(dotaEnums) do
-        if _G[ename] == nil then _G[ename] = 1000 + idx end
+        if rawget(_G, ename) == nil then rawset(_G, ename, 1000 + idx) end
     end
+    setmetatable(_G, strictEnumGuardMT)
 
     -- Vector implementation
     local VecMT = {}
@@ -766,22 +927,202 @@ local function installMockDota()
 end
 
 -- ============================================================================
+-- Helper: L2_CLIENT_VM_ALL_LINKED (strict Client VM isolation for every linked file)
+-- ============================================================================
+local function runClientVmAllLinked(runtimeLinked)
+    local okList, allLuaFiles = pcall(listVscriptsLuaFiles, vscripts)
+    if not okList then
+        record("FAIL", "L2_CLIENT_VM_ALL_LINKED", "Failed to enumerate scripts/vscripts: " .. tostring(allLuaFiles))
+        return
+    end
+    local uniqueFiles = {}
+    local seen = {}
+    local function addLinked(rawPath)
+        if type(rawPath) ~= "string" or rawPath == "" then return end
+        local norm = rawPath:gsub("\\", "/"):gsub("^/+", ""):gsub("%.lua$", "")
+        if not seen[norm] then
+            seen[norm] = true
+            uniqueFiles[#uniqueFiles + 1] = norm
+        end
+    end
+    for _, info in pairs(runtimeLinked or {}) do
+        addLinked(info and info.file)
+    end
+    for _, fullPath in ipairs(allLuaFiles) do
+        local fh = io.open(fullPath, "rb")
+        if fh then
+            local clean = stripLuaComments(fh:read("*a"))
+            fh:close()
+            for modPath in clean:gmatch('LinkLuaModifier%s*%([^,]+,%s*"([^"]+)"') do
+                addLinked(modPath)
+            end
+        end
+    end
+    table.sort(uniqueFiles)
+    if #uniqueFiles == 0 then
+        record("FAIL", "L2_CLIENT_VM_ALL_LINKED", "No LinkLuaModifier files discovered (fail-closed guard)")
+        return
+    end
+
+    local coreServerModules = {
+        "winter.bosses.elder_titan", "winter.bosses.titan_floor",
+        "winter.bosses.titan_spirit", "winter.bosses.titan_splitter",
+        "winter.encounters.manager", "winter.encounters.pack_all",
+        "winter.bosses.ogre_duo", "winter.bosses.treant",
+        "winter.bosses.ancient_apparition", "winter.bosses.jakiro",
+        "winter.bosses.enigma", "winter.bosses.razor",
+        "winter.test_tools", "winter.dev", "winter.evacuation",
+        "winter.ai.boss_ai", "winter.ai.director",
+        "winter.ai.horde_ai", "winter.ai.mirror_copies",
+    }
+    local restrictedTraceModules = {
+        "winter.trace", "winter.ai.pudge_junior_ai", "winter.ai.utility_ai",
+    }
+    -- Known legacy shared hero-pack wrappers pending a separate Client-VM split slice.
+    -- Kept strictly as explicit WARN (never silently hidden), while all other/new files hard-FAIL.
+    local legacySharedWrappers = {
+        modifier_winter_gifts = true,
+        modifier_winter_mind = true,
+        modifier_winter_mute = true,
+        wc_pack = true,
+        wc_roster = true,
+        wc_second = true,
+        wc_third = true,
+    }
+    local clientStrippedKeys = {
+        "IsServer", "IsClient", "GameRules", "Entities", "ParticleManager", "CreateUnitByName",
+        "CreateUnitByNameAsync", "SpawnEntityFromTableSynchronous", "UTIL_Remove", "UTIL_RemoveImmediate",
+        "DoEntFireByInstanceHandle", "GridNav", "ApplyDamage", "FindUnitsInRadius",
+        "EmitSoundOn", "EmitSoundOnLocationWithCaster", "StopSoundOn", "ListenToGameEvent",
+        "CustomGameEventManager", "CustomNetTables", "PlayerResource", "ProjectileManager",
+        "EntIndexToHScript", "SendToServerConsole", "Say", "LinkLuaModifier",
+        "PrecacheResource", "PrecacheUnitByNameSync", "PrecacheItemByNameSync",
+    }
+
+    local hardFails = {}
+    local legacyWarns = {}
+
+    for _, relNoExt in ipairs(uniqueFiles) do
+        local fullPath = vscripts .. "/" .. relNoExt .. ".lua"
+        local savedLoaded = {}
+        for k, v in pairs(package.loaded) do savedLoaded[k] = v end
+        local savedMT = getmetatable(_G)
+        setmetatable(_G, nil)
+        local savedGlobals = {}
+        for _, k in ipairs(clientStrippedKeys) do savedGlobals[k] = rawget(_G, k) end
+        local savedModGlobals = {}
+        for k, v in pairs(_G) do
+            if type(k) == "string" and (k:match("^modifier_") or k:match("^wc_")) then
+                savedModGlobals[k] = v
+                rawset(_G, k, nil)
+            end
+        end
+
+        local loadOk, loadErr = pcall(function()
+            for k in pairs(package.loaded) do
+                if k == "addon_game_mode" or k:match("^winter%.") or k:match("^wc_") or k:match("^modifier_") then
+                    package.loaded[k] = nil
+                end
+            end
+            for _, k in ipairs(clientStrippedKeys) do rawset(_G, k, nil) end
+            rawset(_G, "IsServer", function() return false end)
+            rawset(_G, "IsClient", function() return true end)
+            setmetatable(_G, strictEnumGuardMT)
+
+            local chunk, cerr = loadfile(fullPath)
+            if not chunk then error("loadfile failed: " .. tostring(cerr)) end
+            chunk()
+
+            for _, srv in ipairs(coreServerModules) do
+                if package.loaded[srv] ~= nil then
+                    error("pulled server module '" .. srv .. "' on Client VM")
+                end
+            end
+            local tracePulled = {}
+            for _, tr in ipairs(restrictedTraceModules) do
+                if package.loaded[tr] ~= nil then
+                    tracePulled[#tracePulled + 1] = tr
+                end
+            end
+            if #tracePulled > 0 then
+                if legacySharedWrappers[relNoExt] then
+                    legacyWarns[#legacyWarns + 1] = relNoExt .. " -> [" .. table.concat(tracePulled, ", ") .. "]"
+                else
+                    error("pulled server/trace module(s) on Client VM: " .. table.concat(tracePulled, ", "))
+                end
+            end
+        end)
+
+        setmetatable(_G, nil)
+        for k in pairs(package.loaded) do package.loaded[k] = nil end
+        for k, v in pairs(savedLoaded) do package.loaded[k] = v end
+        for k in pairs(_G) do
+            if type(k) == "string" and (k:match("^modifier_") or k:match("^wc_")) then
+                rawset(_G, k, nil)
+            end
+        end
+        for k, v in pairs(savedModGlobals) do rawset(_G, k, v) end
+        for _, k in ipairs(clientStrippedKeys) do rawset(_G, k, savedGlobals[k]) end
+        setmetatable(_G, savedMT)
+
+        if not loadOk then
+            hardFails[#hardFails + 1] = relNoExt .. ": " .. tostring(loadErr)
+        end
+    end
+
+    if #legacyWarns > 0 then
+        record("WARN", "L2_CLIENT_VM_LEGACY_SERVER_PULL", string.format("%d legacy shared hero-pack wrapper(s) pull winter.trace/AI modules on Client VM (pending split): %s", #legacyWarns, table.concat(legacyWarns, "; ")))
+    end
+    if #hardFails > 0 then
+        record("FAIL", "L2_CLIENT_VM_ALL_LINKED", string.format("%d/%d linked modifier file(s) failed strict Client VM isolation: %s", #hardFails, #uniqueFiles, table.concat(hardFails, " | ")))
+    else
+        record("PASS", "L2_CLIENT_VM_ALL_LINKED", string.format("All %d linked Lua modifier files loaded cleanly in strict Client VM with 0 core server module pulls (%d legacy shared trace/AI WARNs)", #uniqueFiles, #legacyWarns))
+    end
+end
+
+if onlyClientVm then
+    installMockDota()
+    runClientVmAllLinked({})
+    print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))
+    if jsonOutPath then writeJsonReport(jsonOutPath, results, passCount, failCount, warnCount) end
+    if failCount > 0 then os.exit(1) end
+    os.exit(0)
+end
+
+-- ============================================================================
 -- SMOKE 1: Activate() Full Boot & TestTools Manifest Contract
 -- ============================================================================
 do
     local env = installMockDota()
+    local capturedLogs = {}
+    local activateErrors = {}
+    local origPrint = print
+    print = function(...)
+        local parts = {}
+        for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+        local line = table.concat(parts, "\t")
+        capturedLogs[#capturedLogs + 1] = line
+        if line:find("[WC] ERROR", 1, true) or line:find("[Winter] gift test failed", 1, true) then
+            activateErrors[#activateErrors + 1] = line
+        end
+    end
     local loadOk, loadErr = pcall(function()
         require("addon_game_mode")
         assert(type(Activate) == "function", "Activate() global not defined")
         Activate()
     end)
+    print = origPrint
+    for _, ln in ipairs(capturedLogs) do origPrint(ln) end
+
     if not loadOk then
         record("FAIL", "L2_ACTIVATE_BOOT", "Activate() crashed on boot: " .. tostring(loadErr))
+    elseif #activateErrors > 0 then
+        record("FAIL", "L2_ACTIVATE_BOOT", string.format("Activate() logged %d swallowed error(s): %s", #activateErrors, table.concat(activateErrors, " | ")))
     else
         if not env.contextThinks["winter_director"] then
             record("FAIL", "L2_ACTIVATE_BOOT", "Activate() returned without registering SetContextThink('winter_director', tick)")
         else
-            record("PASS", "L2_ACTIVATE_BOOT", "Activate() completed cleanly and registered winter_director tick")
+            record("PASS", "L2_ACTIVATE_BOOT", "Activate() completed cleanly with 0 [WC] ERROR lines and registered winter_director tick")
         end
 
         -- SMOKE 2: Validate WinterTestTools manifest & every action contract
@@ -811,58 +1152,63 @@ do
             end
         end
 
-        -- SMOKE 2B: Runtime LinkLuaModifier Integrity Check (catches typos like Lich's 'modifier_wc_embrace')
+        -- SMOKE 2B: Full-Codebase Runtime LinkLuaModifier Integrity Check
         do
             local missingMods = {}
             local seenMissing = {}
-            local probeFiles = {
-                "winter/companions.lua",
-                "winter/support.lua",
-                "winter/swordsman.lua",
-                "winter/mages.lua",
-                "winter/second.lua",
-                "winter/second_lycan.lua",
-                "winter/second_brew.lua",
-                "winter/pack_sven.lua",
-                "winter/pack_pb.lua",
-                "winter/pack_chen.lua",
-                "winter/bosses/elder_titan.lua",
-                "winter/bosses/titan_spirit.lua",
-                "winter/bosses/titan_floor.lua",
-                "winter/bosses/titan_splitter.lua",
-                "winter/pack_techies.lua",
-            }
-            for _, rel in ipairs(probeFiles) do
-                local fh = io.open(vscripts .. "/" .. rel, "rb")
-                if fh then
-                    local txt = fh:read("*a")
-                    fh:close()
-                    for mname in txt:gmatch('HasModifier%s*%(%s*"(modifier_wc_[%w_]+)"') do
-                        if not env.linkedModifiers[mname] and not seenMissing[mname] then
-                            seenMissing[mname] = true
-                            missingMods[#missingMods + 1] = mname .. " (" .. rel .. ")"
-                        end
+            local okFiles, allFiles = pcall(listVscriptsLuaFiles, vscripts)
+            if not okFiles then
+                record("FAIL", "L2_MODIFIER_LINK_INTEGRITY", "Failed to enumerate scripts/vscripts: " .. tostring(allFiles))
+            else
+                local scanned = 0
+                for _, fullPath in ipairs(allFiles) do
+                    local rel = fullPath
+                    if fullPath:sub(1, #vscripts + 1):lower() == (vscripts .. "/"):lower() then
+                        rel = fullPath:sub(#vscripts + 2)
                     end
-                    for mname in txt:gmatch('FindModifierByName%s*%(%s*"(modifier_wc_[%w_]+)"') do
-                        if not env.linkedModifiers[mname] and not seenMissing[mname] then
-                            seenMissing[mname] = true
-                            missingMods[#missingMods + 1] = mname .. " (" .. rel .. ")"
-                        end
-                    end
-                    for mname in txt:gmatch('AddNewModifier%s*%([^,]+,[^,]+,%s*"(modifier_wc_[%w_]+)"') do
-                        if not env.linkedModifiers[mname] and not seenMissing[mname] then
-                            seenMissing[mname] = true
-                            missingMods[#missingMods + 1] = mname .. " (" .. rel .. ")"
+                    if not rel:match("check_[^/]*%.lua$") then
+                        scanned = scanned + 1
+                        local fh = io.open(fullPath, "rb")
+                        if fh then
+                            local txt = stripLuaComments(fh:read("*a"))
+                            fh:close()
+                            for mname in txt:gmatch('HasModifier%s*%(%s*"(modifier_wc_[%w_]+)"') do
+                                if not env.linkedModifiers[mname] and not seenMissing[mname] then
+                                    seenMissing[mname] = true
+                                    missingMods[#missingMods + 1] = mname .. " (" .. rel .. ")"
+                                end
+                            end
+                            for mname in txt:gmatch('FindModifierByName%s*%(%s*"(modifier_wc_[%w_]+)"') do
+                                if not env.linkedModifiers[mname] and not seenMissing[mname] then
+                                    seenMissing[mname] = true
+                                    missingMods[#missingMods + 1] = mname .. " (" .. rel .. ")"
+                                end
+                            end
+                            for mname in txt:gmatch('RemoveModifierByName%s*%(%s*"(modifier_wc_[%w_]+)"') do
+                                if not env.linkedModifiers[mname] and not seenMissing[mname] then
+                                    seenMissing[mname] = true
+                                    missingMods[#missingMods + 1] = mname .. " (" .. rel .. ")"
+                                end
+                            end
+                            for mname in txt:gmatch('AddNewModifier%s*%([^,]+,[^,]+,%s*"(modifier_wc_[%w_]+)"') do
+                                if not env.linkedModifiers[mname] and not seenMissing[mname] then
+                                    seenMissing[mname] = true
+                                    missingMods[#missingMods + 1] = mname .. " (" .. rel .. ")"
+                                end
+                            end
                         end
                     end
                 end
-            end
-            if #missingMods > 0 then
-                record("FAIL", "L2_MODIFIER_LINK_INTEGRITY", "References unregistered custom modifiers (not registered via LinkLuaModifier during Activate): " .. table.concat(missingMods, ", "))
-            else
-                record("PASS", "L2_MODIFIER_LINK_INTEGRITY", "All probed custom modifier_wc_* references match runtime LinkLuaModifier registrations")
+                if #missingMods > 0 then
+                    record("FAIL", "L2_MODIFIER_LINK_INTEGRITY", "References unregistered custom modifiers (not registered via LinkLuaModifier during Activate): " .. table.concat(missingMods, ", "))
+                else
+                    record("PASS", "L2_MODIFIER_LINK_INTEGRITY", string.format("Scanned %d runtime Lua files; all custom modifier_wc_* references match runtime LinkLuaModifier registrations", scanned))
+                end
             end
         end
+
+        -- SMOKE 2C: Strict Client-VM Isolation for ALL linked Lua modifier files
+        runClientVmAllLinked(env.linkedModifiers)
 
         -- SMOKE 3: Progression <-> Registry Pool Integrity (always run independently so Activate crash doesn't hide pool bugs)
     end
@@ -1835,18 +2181,27 @@ do
 end
 
 -- ============================================================================
--- SMOKE 7: Existing Pure-Lua Regression Suites
+-- SMOKE 7: All Pure-Lua Self-Test Suites (outside Activate() pcall!)
 -- ============================================================================
 local suites = {
-    "winter.encounters.check_encounters",
-    "winter.check_ai_systems",
-    "winter.check_r6_systems",
-    "winter.check_r7_reworks",
-    "winter.check_test_tools",
+    { mod = "winter.encounters.check_encounters" },
+    { mod = "winter.bosses.check_treant" },
+    { mod = "winter.bosses.check_ogre_duo" },
+    { mod = "winter.check_hero_polish", pre = function() require("winter.bosses.ogre_duo_modifiers") end },
+    { mod = "winter.encounters.check_mechanical" },
+    { mod = "winter.encounters.check_all_encounters" },
+    { mod = "winter.check_ai_systems" },
+    { mod = "winter.check_r6_systems" },
+    { mod = "winter.check_r7_reworks" },
+    { mod = "winter.check_test_tools" },
+    { mod = "winter.check_gifts", pre = function() require("winter.gifts") end },
+    { mod = "winter.check_pack" },
 }
-for _, modName in ipairs(suites) do
+for _, s in ipairs(suites) do
+    local modName = s.mod
     installMockDota()
     local ok, err = pcall(function()
+        if s.pre then s.pre() end
         local fn = require(modName)
         if type(fn) == "function" then fn() end
     end)
@@ -2095,5 +2450,6 @@ do
 end
 
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))
+if jsonOutPath then writeJsonReport(jsonOutPath, results, passCount, failCount, warnCount) end
 if failCount > 0 then os.exit(1) end
 os.exit(0)

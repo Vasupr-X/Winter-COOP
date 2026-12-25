@@ -10,7 +10,7 @@
 param(
     [string]$RepoRoot = "",
     [string]$LuaExe = "",
-    [switch]$JsonSummary
+    [string]$JsonSummary = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,6 +53,81 @@ function Get-RelPath([string]$FullPath) {
         return $FullPath.Substring($RepoRoot.Length).TrimStart('\','/') -replace '\\','/'
     }
     return $FullPath -replace '\\','/'
+}
+
+# ---------------------------------------------------------------------------
+# Helper: Strip Lua comments while preserving strings and line numbers
+# ---------------------------------------------------------------------------
+function Remove-LuaComments([string]$Src) {
+    if ([string]::IsNullOrEmpty($Src)) { return "" }
+    $sb = New-Object System.Text.StringBuilder($Src.Length)
+    $i = 0
+    $n = $Src.Length
+    while ($i -lt $n) {
+        $ch = $Src[$i]
+        if ($ch -eq '"' -or $ch -eq "'") {
+            $q = $ch
+            [void]$sb.Append($ch)
+            $i++
+            while ($i -lt $n) {
+                $c = $Src[$i]
+                [void]$sb.Append($c)
+                if ($c -eq '\' -and ($i + 1) -lt $n) {
+                    $i++
+                    [void]$sb.Append($Src[$i])
+                    $i++
+                } elseif ($c -eq $q) {
+                    $i++
+                    break
+                } else {
+                    $i++
+                }
+            }
+            continue
+        }
+        if ($ch -eq '[') {
+            $m = [regex]::Match($Src.Substring($i), '^\[(=*)\[')
+            if ($m.Success) {
+                $closeTok = "]" + $m.Groups[1].Value + "]"
+                $closeIdx = $Src.IndexOf($closeTok, $i + $m.Length, [System.StringComparison]::Ordinal)
+                $stop = if ($closeIdx -ge 0) { $closeIdx + $closeTok.Length } else { $n }
+                [void]$sb.Append($Src.Substring($i, $stop - $i))
+                $i = $stop
+                continue
+            }
+        }
+        if ($ch -eq '-' -and ($i + 1) -lt $n -and $Src[$i + 1] -eq '-') {
+            $m = [regex]::Match($Src.Substring($i), '^--\[(=*)\[')
+            if ($m.Success) {
+                $closeTok = "]" + $m.Groups[1].Value + "]"
+                $closeIdx = $Src.IndexOf($closeTok, $i + $m.Length, [System.StringComparison]::Ordinal)
+                $stop = if ($closeIdx -ge 0) { $closeIdx + $closeTok.Length } else { $n }
+                for ($k = $i; $k -lt $stop; $k++) {
+                    if ($Src[$k] -eq "`n") { [void]$sb.Append("`n") }
+                    elseif ($Src[$k] -eq "`r") { [void]$sb.Append("`r") }
+                    else { [void]$sb.Append(' ') }
+                }
+                $i = $stop
+                continue
+            }
+            while ($i -lt $n -and $Src[$i] -ne "`n" -and $Src[$i] -ne "`r") {
+                [void]$sb.Append(' ')
+                $i++
+            }
+            continue
+        }
+        [void]$sb.Append($ch)
+        $i++
+    }
+    return $sb.ToString()
+}
+
+function Get-LineNumber([string]$Text, [int]$Offset) {
+    $line = 1
+    for ($k = 0; $k -lt $Offset -and $k -lt $Text.Length; $k++) {
+        if ($Text[$k] -eq "`n") { $line++ }
+    }
+    return $line
 }
 
 # ---------------------------------------------------------------------------
@@ -250,14 +325,21 @@ if (-not $luaBin) {
     $isLuajitCli = ($luaBin -match "luajit-cli\.exe$")
     $isLuac = ($luaBin -match "luac")
     foreach ($lf in $luaFiles) {
-        if ($isLuajitCli -or $isLuac) {
-            $err = & $luaBin -p $lf.FullName 2>&1
-        } else {
-            # Standard lua5.1 / luajit via assert(loadfile(...))
-            $escaped = $lf.FullName -replace '\\','\\\\'
-            $err = & $luaBin -e "assert(loadfile('$escaped'))" 2>&1
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            if ($isLuajitCli -or $isLuac) {
+                $err = & $luaBin -p $lf.FullName 2>&1
+            } else {
+                # Standard lua5.1 / luajit via assert(loadfile(...))
+                $escaped = $lf.FullName -replace '\\','\\\\'
+                $err = & $luaBin -e "assert(loadfile('$escaped'))" 2>&1
+            }
+            $parseRc = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
         }
-        if ($LASTEXITCODE -ne 0) {
+        if ($parseRc -ne 0) {
             $syntaxFails++
             Add-Finding "FAIL" "L1_LUA_SYNTAX" "Lua 5.1 syntax error: $($err -join ' ')" (Get-RelPath $lf.FullName)
         }
@@ -350,19 +432,78 @@ if ($precacheFails -eq 0) {
 }
 
 # ---------------------------------------------------------------------------
-# L1.5 Particle Double-Release Hazard Check
+# L1.5 Particle Double-Release Hazard Check (per-variable / per-callsite, comment-safe)
 # ---------------------------------------------------------------------------
 $doubleRelFails = 0
 foreach ($lf in $luaFiles) {
     $rel = Get-RelPath $lf.FullName
     if ($rel -match 'check_.*\.lua$' -or $rel -match 'manager\.lua$') { continue }
-    $txt = $fileTexts[$lf.FullName]
-    $tracksFx = ($txt -match ':trackParticle\s*\(')
-    $manualDestroy = ($txt -match 'ParticleManager:DestroyParticle\s*\(')
-    $hasUntrack = ($txt -match ':untrackParticle\s*\(|:releaseParticle\s*\(')
-    if ($tracksFx -and $manualDestroy -and -not $hasUntrack) {
-        $doubleRelFails++
-        Add-Finding "FAIL" "L1_PARTICLE_DOUBLE_RELEASE" "File tracks particles via :trackParticle() AND manually calls ParticleManager:DestroyParticle() without untracking (risk of destroying recycled Source 2 particle IDs)" $rel
+    $clean = Remove-LuaComments $fileTexts[$lf.FullName]
+    $trackMatches = [regex]::Matches($clean, ':trackParticle\s*\(\s*([^,\)\s]+)')
+    if ($trackMatches.Count -eq 0) { continue }
+
+    $trackedVars = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($tm in $trackMatches) {
+        [void]$trackedVars.Add($tm.Groups[1].Value.Trim())
+    }
+    # Also capture table names that store tracked particle vars (e.g., teleFx[#teleFx+1]=fx)
+    $trackedTables = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($tv in $trackedVars) {
+        foreach ($am in [regex]::Matches($clean, '(\w+)\s*\[\s*[^\]]+\s*\]\s*=\s*' + [regex]::Escape($tv) + '\b')) {
+            [void]$trackedTables.Add($am.Groups[1].Value)
+        }
+    }
+
+    # Collect standalone helper functions wrapping ParticleManager:DestroyParticle(param, ...)
+    $helperRanges = New-Object System.Collections.ArrayList
+    $helperFns = @{}
+    foreach ($hm in [regex]::Matches($clean, '(?m)^\s*local\s+function\s+(\w+)\s*\(\s*(\w+)\s*\)([\s\S]*?)^\s*end\s*$')) {
+        $fnName = $hm.Groups[1].Value
+        $paramName = $hm.Groups[2].Value
+        $body = $hm.Groups[3].Value
+        if ($body -match ('ParticleManager:DestroyParticle\s*\(\s*' + [regex]::Escape($paramName) + '\b')) {
+            $helperFns[$fnName] = $true
+            [void]$helperRanges.Add(@{ Start = $hm.Index; End = ($hm.Index + $hm.Length); Param = $paramName })
+            # Verify no callsite of this helper passes a tracked variable or tracked particle table
+            foreach ($cm in [regex]::Matches($clean, '\b' + [regex]::Escape($fnName) + '\s*\(\s*([^,\)\s]+)')) {
+                $arg = $cm.Groups[1].Value.Trim()
+                $argBase = ($arg -replace '\[.*$', '').Trim()
+                if ($trackedVars.Contains($arg) -or $trackedTables.Contains($argBase)) {
+                    $ln = Get-LineNumber $clean $cm.Index
+                    $doubleRelFails++
+                    Add-Finding "FAIL" "L1_PARTICLE_DOUBLE_RELEASE" "Tracked particle '$arg' passed to manual destroy helper '$fnName()' (risk of double-destroying recycled Source 2 particle IDs)" "${rel}:$ln"
+                }
+            }
+        }
+    }
+
+    # Check every direct ParticleManager:DestroyParticle(arg, ...) callsite individually
+    $lines = $clean -split "`r?`n"
+    foreach ($dm in [regex]::Matches($clean, 'ParticleManager:DestroyParticle\s*\(\s*([^,\)\s]+)')) {
+        $arg = $dm.Groups[1].Value.Trim()
+        $pos = $dm.Index
+        $inHelper = $false
+        foreach ($hr in $helperRanges) {
+            if ($pos -ge $hr.Start -and $pos -le $hr.End -and $arg -eq $hr.Param) {
+                $inHelper = $true
+                break
+            }
+        }
+        if ($inHelper) { continue }
+
+        $ln = Get-LineNumber $clean $pos
+        # Require an explicit :untrackParticle(<same arg>) BEFORE this DestroyParticle in the same function block
+        # (:releaseParticle does NOT guard a manual DestroyParticle — it destroys AND releases!)
+        $funcStartLine = 0
+        for ($k = $ln - 1; $k -ge 0; $k--) {
+            if ($lines[$k] -match '^\s*(local\s+)?function\b') { $funcStartLine = $k; break }
+        }
+        $precedingLines = ($lines[$funcStartLine..($ln - 1)] -join "`n")
+        $untrackPattern = ':untrackParticle\s*\(\s*' + [regex]::Escape($arg) + '\s*\)'
+        if ($precedingLines -notmatch $untrackPattern) {
+            $doubleRelFails++
+            Add-Finding "FAIL" "L1_PARTICLE_DOUBLE_RELEASE" "File tracks particles via :trackParticle() AND manually calls ParticleManager:DestroyParticle($arg, ...) without a preceding :untrackParticle($arg) in the same function" "${rel}:$ln"
+        }
     }
 }
 if ($doubleRelFails -eq 0) {
@@ -441,12 +582,13 @@ foreach ($lf in $luaFiles) {
     $rel = Get-RelPath $lf.FullName
     if ($rel -match 'check_.*\.lua$') { continue }
     $txt = $fileTexts[$lf.FullName]
-    $assetsMatch = [regex]::Match($txt, '(\w+)\.ASSETS\s*=\s*\{([\s\S]*?)\n\}')
+    $assetsMatch = [regex]::Match($txt, '(\w+)\.ASSETS\s*=\s*\{([\s\S]*?)\r?\n\}')
     if ($assetsMatch.Success) {
         $tblPrefix = $assetsMatch.Groups[1].Value
         $body = $assetsMatch.Groups[2].Value
         $codeOnly = $txt.Replace($assetsMatch.Value, "")
-        $codeOnly = [regex]::Replace($codeOnly, 'function\s+[A-Za-z0-9_.:]*precache\s*\([\s\S]*?\nend', '')
+        $codeOnly = Remove-LuaComments $codeOnly
+        $codeOnly = [regex]::Replace($codeOnly, 'function\s+[A-Za-z0-9_.:]*precache\s*\([\s\S]*?\r?\nend', '')
         foreach ($am in [regex]::Matches($body, '(\w+Fx)\s*=\s*"(particles/[^"]+\.vpcf)"')) {
             $key = $am.Groups[1].Value
             if ($codeOnly -notmatch "\b$([regex]::Escape($key))\b") {
@@ -490,17 +632,62 @@ if ($deadFound -eq 0) {
 # ---------------------------------------------------------------------------
 $bootFails = 0
 if ($fileTexts.ContainsKey($agmPath)) {
-    $agmLines = $fileTexts[$agmPath] -split "`r?`n"
+    $agmClean = Remove-LuaComments $fileTexts[$agmPath]
+    $agmLines = $agmClean -split "`r?`n"
     $inActivate = $false
+    $optionalTables = New-Object 'System.Collections.Generic.HashSet[string]'
+    $activeLoopVars = New-Object 'System.Collections.Generic.List[object]'
+    $blockDepth = 0
     for ($li = 0; $li -lt $agmLines.Count; $li++) {
         $ln = $agmLines[$li]
-        if ($ln -match '^\s*function\s+Activate\s*\(') { $inActivate = $true; continue }
-        if ($inActivate -and $ln -match '^end\s*$') { $inActivate = $false; break }
-        if ($inActivate) {
-            if (($ln -match 'require\s*\(\s*"[^"]*(?:_test_tools|check_[^"]*)"\s*\)') -and ($ln -notmatch '\bpcall\b')) {
-                $bootFails++
-                Add-Finding "FAIL" "L1_BOOT_UNISOLATED_OPTIONAL" "Optional test/self-test module called in Activate() without pcall isolation (can block user-build startup!): $($ln.Trim())" "$(Get-RelPath $agmPath):$($li+1)"
+        if (-not $inActivate) {
+            if ($ln -match '^\s*function\s+Activate\s*\(') {
+                $inActivate = $true
+                $blockDepth = 1
             }
+            continue
+        }
+        # Track local tables containing optional _test_tools / check_ module names
+        $tblAssign = [regex]::Match($ln, '\blocal\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\{([^}]*)\}')
+        if ($tblAssign.Success -and $tblAssign.Groups[2].Value -match '(?:_test_tools|check_)') {
+            [void]$optionalTables.Add($tblAssign.Groups[1].Value)
+        }
+        # Detect inline or table-driven loops iterating over optional provider/check modules
+        $loopStart = [regex]::Match($ln, '\bfor\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*,\s*)?([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(?:i?pairs)\s*\(\s*([^)]+)\)')
+        if ($loopStart.Success) {
+            $iterVar = $loopStart.Groups[1].Value
+            $iterExpr = $loopStart.Groups[2].Value.Trim()
+            $isOptLoop = ($iterExpr -match '(?:_test_tools|check_)') -or $optionalTables.Contains($iterExpr)
+            if ($isOptLoop) {
+                [void]$activeLoopVars.Add(@{ Var = $iterVar; Depth = ($blockDepth + 1) })
+            }
+        }
+        # Check direct literal require("..._test_tools|check_...") without pcall
+        if (($ln -match 'require\s*\(\s*["''][^"'']*(?:_test_tools|check_[^"'']*)["'']\s*\)') -and ($ln -notmatch '\bpcall\b')) {
+            $bootFails++
+            Add-Finding "FAIL" "L1_BOOT_UNISOLATED_OPTIONAL" "Optional test/self-test module called in Activate() without pcall isolation (can block user-build startup!): $($ln.Trim())" "$(Get-RelPath $agmPath):$($li+1)"
+        }
+        # Check loop-variable require(var) over optional provider/check modules without pcall
+        foreach ($lv in $activeLoopVars) {
+            $reqVarPat = '\brequire\s*\(\s*' + [regex]::Escape($lv.Var) + '\s*\)'
+            if (($ln -match $reqVarPat) -and ($ln -notmatch '\bpcall\b')) {
+                $bootFails++
+                Add-Finding "FAIL" "L1_BOOT_UNISOLATED_OPTIONAL" "Optional test/self-test module variable '$($lv.Var)' required in Activate() loop without pcall isolation: $($ln.Trim())" "$(Get-RelPath $agmPath):$($li+1)"
+            }
+        }
+        # Maintain simple block depth (ignore 'do' paired with for/while on same line)
+        $lineForDepth = [regex]::Replace($ln, '(["''])(?:\\.|(?!\1).)*\1', '""')
+        $opens = ([regex]::Matches($lineForDepth, '\b(function|if|for|while|repeat)\b')).Count
+        $closes = ([regex]::Matches($lineForDepth, '\b(end|until)\b')).Count
+        $blockDepth += ($opens - $closes)
+        for ($ai = $activeLoopVars.Count - 1; $ai -ge 0; $ai--) {
+            if ($blockDepth -lt $activeLoopVars[$ai].Depth) {
+                $activeLoopVars.RemoveAt($ai)
+            }
+        }
+        if ($blockDepth -le 0) {
+            $inActivate = $false
+            break
         }
     }
 }
@@ -509,17 +696,43 @@ if ($bootFails -eq 0) {
 }
 
 # ---------------------------------------------------------------------------
-# L1.9 Recorded Author Ruling Guardrail — Elder Titan (R7_AUDIT_RECONCILIATION.md)
+# L1.9 Recorded Author Ruling Guardrail — Elder Titan (R7_AUDIT_RECONCILIATION.md) — FAIL-CLOSED
 # ---------------------------------------------------------------------------
 $etPath = Join-Path $Vscripts "winter\bosses\elder_titan.lua"
-if ($fileTexts.ContainsKey($etPath)) {
-    $etTxt = $fileTexts[$etPath]
-    $splitterMatch = [regex]::Match($etTxt, 'function\s+[A-Za-z0-9_.:]*castEarthSplitter[\s\S]*?\nend')
-    if ($splitterMatch.Success -and ($splitterMatch.Value -match 'collapseTile')) {
-        Add-Finding "FAIL" "L1_AUTHOR_RULING_ET" "elder_titan.lua calls collapseTile inside castEarthSplitter, violating the recorded author ruling (only Astral Spirit Echo Stomp may temporarily destroy floor)" (Get-RelPath $etPath)
-    } else {
-        Add-Finding "PASS" "L1_AUTHOR_RULING_ET" "Elder Titan Earth Splitter does not destroy floor tiles" (Get-RelPath $etPath)
+$splitterPath = Join-Path $Vscripts "winter\bosses\titan_splitter.lua"
+$etRulingFails = 0
+$forbiddenFloorPattern = '\b(collapseTile|setUnavailableZone)\b|\b[Ff]loor\.drop\b'
+
+if (-not $fileTexts.ContainsKey($etPath)) {
+    $etRulingFails++
+    Add-Finding "FAIL" "L1_AUTHOR_RULING_ET" "Missing required Elder Titan anchor file 'winter/bosses/elder_titan.lua' (fail-closed guard)" "scripts/vscripts/winter/bosses/elder_titan.lua"
+} else {
+    $etClean = Remove-LuaComments $fileTexts[$etPath]
+    $splitterMatch = [regex]::Match($etClean, 'function\s+[A-Za-z0-9_.:]*castEarthSplitter\s*\([\s\S]*?\r?\nend\b')
+    if (-not $splitterMatch.Success) {
+        $etRulingFails++
+        Add-Finding "FAIL" "L1_AUTHOR_RULING_ET" "Missing required anchor function 'castEarthSplitter' in elder_titan.lua (fail-closed guard)" (Get-RelPath $etPath)
+    } elseif ($splitterMatch.Value -match $forbiddenFloorPattern) {
+        $etRulingFails++
+        Add-Finding "FAIL" "L1_AUTHOR_RULING_ET" "elder_titan.lua calls forbidden floor-destruction API '$($Matches[0])' inside castEarthSplitter, violating the recorded author ruling (only Astral Spirit Echo Stomp may temporarily destroy floor)" (Get-RelPath $etPath)
     }
+}
+
+if (-not $fileTexts.ContainsKey($splitterPath)) {
+    $etRulingFails++
+    Add-Finding "FAIL" "L1_AUTHOR_RULING_ET" "Missing required Elder Titan splitter anchor file 'winter/bosses/titan_splitter.lua' (fail-closed guard)" "scripts/vscripts/winter/bosses/titan_splitter.lua"
+} else {
+    $spClean = Remove-LuaComments $fileTexts[$splitterPath]
+    $spHit = [regex]::Match($spClean, $forbiddenFloorPattern)
+    if ($spHit.Success) {
+        $hitLine = Get-LineNumber $spClean $spHit.Index
+        $etRulingFails++
+        Add-Finding "FAIL" "L1_AUTHOR_RULING_ET" "titan_splitter.lua calls forbidden floor-destruction API '$($spHit.Value)', violating the recorded author ruling (only Astral Spirit Echo Stomp may temporarily destroy floor)" "$(Get-RelPath $splitterPath):$hitLine"
+    }
+}
+
+if ($etRulingFails -eq 0) {
+    Add-Finding "PASS" "L1_AUTHOR_RULING_ET" "Elder Titan Earth Splitter (elder_titan.lua + titan_splitter.lua) verified present and free of floor-destruction calls" "winter/bosses/{elder_titan,titan_splitter}.lua"
 }
 
 # ---------------------------------------------------------------------------
@@ -529,22 +742,36 @@ $fails = @($findings | Where-Object Severity -eq "FAIL")
 $warns = @($findings | Where-Object Severity -eq "WARN")
 $passes = @($findings | Where-Object Severity -eq "PASS")
 
+Write-Output "=== L1_STATIC Validator ($RepoRoot) ==="
+foreach ($f in $findings) {
+    $loc = if ($f.Location) { " [$($f.Location)]" } else { "" }
+    Write-Output ("[{0}] {1}{2}: {3}" -f $f.Severity, $f.RuleId, $loc, $f.Message)
+}
+Write-Output ("--- L1_STATIC Summary: {0} FAIL, {1} WARN, {2} PASS ---" -f $fails.Count, $warns.Count, $passes.Count)
+
 if ($JsonSummary) {
-    [PSCustomObject]@{
-        Tier = "L1_STATIC"
-        RepoRoot = $RepoRoot
-        FailCount = $fails.Count
-        WarnCount = $warns.Count
-        PassCount = $passes.Count
-        Findings = $findings
-    } | ConvertTo-Json -Depth 5
-} else {
-    Write-Output "=== L1_STATIC Validator ($RepoRoot) ==="
-    foreach ($f in $findings) {
-        $loc = if ($f.Location) { " [$($f.Location)]" } else { "" }
-        Write-Output ("[{0}] {1}{2}: {3}" -f $f.Severity, $f.RuleId, $loc, $f.Message)
+    $outFindings = @($findings | ForEach-Object {
+        [ordered]@{
+            severity = $_.Severity
+            ruleId   = $_.RuleId
+            location = $_.Location
+            message  = $_.Message
+        }
+    })
+    $payload = [ordered]@{
+        l1_pass  = $passes.Count
+        l1_fail  = $fails.Count
+        l1_warn  = $warns.Count
+        l2_pass  = 0
+        l2_fail  = 0
+        findings = $outFindings
     }
-    Write-Output ("--- L1_STATIC Summary: {0} FAIL, {1} WARN, {2} PASS ---" -f $fails.Count, $warns.Count, $passes.Count)
+    $jsonDir = Split-Path -Parent $JsonSummary
+    if ($jsonDir -and -not (Test-Path $jsonDir)) {
+        New-Item -ItemType Directory -Path $jsonDir -Force | Out-Null
+    }
+    $jsonText = $payload | ConvertTo-Json -Depth 6
+    [System.IO.File]::WriteAllText($JsonSummary, $jsonText, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 if ($fails.Count -gt 0) { exit 1 }

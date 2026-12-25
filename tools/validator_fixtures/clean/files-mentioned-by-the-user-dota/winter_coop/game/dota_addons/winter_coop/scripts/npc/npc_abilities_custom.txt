@@ -1,0 +1,13 @@
+"DOTAAbilities"
+{
+    "Version" "1"
+
+    "wc_fixture_strike"
+    {
+        "BaseClass"        "ability_lua"
+        "ScriptFile"       "wc_fixture_strike"
+        "AbilityBehavior"  "DOTA_ABILITY_BEHAVIOR_NO_TARGET"
+        "AbilityManaCost"  "25"
+        "AbilityCooldown"  "5"
+    }
+}
