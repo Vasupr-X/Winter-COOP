@@ -201,7 +201,8 @@ function NPCs.yaykinOnHeroDeath(playerId)
  return false
 end
 
-function NPCs.yaykinSettle(playerId)
+function NPCs.yaykinSettle(playerId, isBossStage)
+ if isBossStage == false then return 0, "not_boss_stage" end
  local st = NPCs.state.yaykin[playerId]
  if not st or st.settled then return 0 end
  st.settled = true
@@ -235,6 +236,192 @@ function NPCs.oracleResolve(playerId, actualStars, rng)
   return card, true
  end
  return nil, false
+end
+
+local function clearOracleCombatBuff(playerId)
+ local st = NPCs.state.oracle[playerId]
+ if not st then return end
+ local eff = st.activeEffect
+ st.activeEffect = nil
+ st.directKillGoldBonusPct = nil
+ if not eff then return end
+ local hero = eff.hero
+ if hero and (not hero.IsNull or not hero:IsNull()) then
+  if eff.dStr and hero.GetBaseStrength and hero.SetBaseStrength then
+   hero:SetBaseStrength(math.max(1, hero:GetBaseStrength() - eff.dStr))
+  end
+  if eff.dAgi and hero.GetBaseAgility and hero.SetBaseAgility then
+   hero:SetBaseAgility(math.max(1, hero:GetBaseAgility() - eff.dAgi))
+  end
+  if eff.dInt and hero.GetBaseIntellect and hero.SetBaseIntellect then
+   hero:SetBaseIntellect(math.max(1, hero:GetBaseIntellect() - eff.dInt))
+  end
+  if eff.dDmgMin and hero.GetBaseDamageMin and hero.SetBaseDamageMin then
+   hero:SetBaseDamageMin(math.max(0, hero:GetBaseDamageMin() - eff.dDmgMin))
+  end
+  if eff.dDmgMax and hero.GetBaseDamageMax and hero.SetBaseDamageMax then
+   hero:SetBaseDamageMax(math.max(0, hero:GetBaseDamageMax() - eff.dDmgMax))
+  end
+  if eff.dArmor and hero.GetPhysicalArmorBaseValue and hero.SetPhysicalArmorBaseValue then
+   hero:SetPhysicalArmorBaseValue(hero:GetPhysicalArmorBaseValue() - eff.dArmor)
+  end
+  if eff.dMr and hero.GetBaseMagicalResistanceValue and hero.SetBaseMagicalResistanceValue then
+   hero:SetBaseMagicalResistanceValue(hero:GetBaseMagicalResistanceValue() - eff.dMr)
+  end
+  if (eff.dStr or eff.dAgi or eff.dInt) and hero.CalculateStatBonus then
+   hero:CalculateStatBonus(true)
+  end
+ end
+end
+
+function NPCs.oracleOnFightComplete()
+ for pid, st in pairs(NPCs.state.oracle) do
+  local eff = st.activeEffect
+  if eff and eff.fightsLeft ~= nil then
+   eff.fightsLeft = eff.fightsLeft - 1
+   if eff.fightsLeft <= 0 then
+    clearOracleCombatBuff(pid)
+    st.activeCard = nil
+   end
+  end
+ end
+end
+
+function NPCs.applyFoolCreepKillBonus(playerId, baseCreepGold)
+ local st = NPCs.state.oracle[playerId]
+ local pct = st and st.directKillGoldBonusPct or 0
+ if pct <= 0 then return 0 end
+ pct = math.min(50, pct)
+ return math.floor((tonumber(baseCreepGold) or 0) * pct / 100 + 0.5)
+end
+
+function NPCs.applyOracleCard(pid, hero, card, runState, Run)
+ if not card or not card.id then
+  return false, { reason = "no_card" }
+ end
+ local st = NPCs.state.oracle[pid]
+ if not st then
+  st = {}
+  NPCs.state.oracle[pid] = st
+ end
+ -- KB §15.5: Oracle card effects do not stack with the previous active card.
+ clearOracleCombatBuff(pid)
+ st.activeCard = card
+
+ local validHero = hero and (not hero.IsNull or not hero:IsNull())
+ if card.id == "the_fool" then
+  local capPct = math.min(50, card.directKillGoldCapPct or 50)
+  st.directKillGoldBonusPct = capPct
+  st.activeEffect = { cardId = "the_fool", directKillGoldCapPct = capPct, fightsLeft = 1 }
+  Trace.log("npc", 1, "ORACLE_APPLY", "player=" .. tostring(pid), "the_fool", "capPct=" .. tostring(capPct))
+  return true, { cardId = "the_fool", directKillGoldCapPct = capPct }
+
+ elseif card.id == "the_emperor" then
+  local pct = card.allStatsPct or 12
+  local dmgPct = card.dmgPct or 10
+  local eff = { cardId = "the_emperor", allStatsPct = pct, dmgPct = dmgPct, fightsLeft = 1, hero = validHero and hero or nil }
+  if validHero then
+   if hero.GetBaseStrength and hero.SetBaseStrength then
+    eff.dStr = math.floor(hero:GetBaseStrength() * pct / 100 + 0.5)
+    hero:SetBaseStrength(hero:GetBaseStrength() + eff.dStr)
+   end
+   if hero.GetBaseAgility and hero.SetBaseAgility then
+    eff.dAgi = math.floor(hero:GetBaseAgility() * pct / 100 + 0.5)
+    hero:SetBaseAgility(hero:GetBaseAgility() + eff.dAgi)
+   end
+   if hero.GetBaseIntellect and hero.SetBaseIntellect then
+    eff.dInt = math.floor(hero:GetBaseIntellect() * pct / 100 + 0.5)
+    hero:SetBaseIntellect(hero:GetBaseIntellect() + eff.dInt)
+   end
+   if hero.GetBaseDamageMin and hero.SetBaseDamageMin then
+    eff.dDmgMin = math.floor(hero:GetBaseDamageMin() * dmgPct / 100 + 0.5)
+    hero:SetBaseDamageMin(hero:GetBaseDamageMin() + eff.dDmgMin)
+   end
+   if hero.GetBaseDamageMax and hero.SetBaseDamageMax then
+    eff.dDmgMax = math.floor(hero:GetBaseDamageMax() * dmgPct / 100 + 0.5)
+    hero:SetBaseDamageMax(hero:GetBaseDamageMax() + eff.dDmgMax)
+   end
+   if (eff.dStr or eff.dAgi or eff.dInt) and hero.CalculateStatBonus then
+    hero:CalculateStatBonus(true)
+   end
+  end
+  st.activeEffect = eff
+  Trace.log("npc", 1, "ORACLE_APPLY", "player=" .. tostring(pid), "the_emperor", "pct=" .. tostring(pct))
+  return true, {
+   cardId = "the_emperor",
+   allStatsPct = pct,
+   dmgPct = dmgPct,
+   dStr = eff.dStr or 0,
+   dAgi = eff.dAgi or 0,
+   dInt = eff.dInt or 0,
+   dDmgMin = eff.dDmgMin or 0,
+   dDmgMax = eff.dDmgMax or 0,
+  }
+
+ elseif card.id == "the_hermit" then
+  local armorBonus = card.armor or 8
+  local mrBonus = card.magicResist or 20
+  local eff = { cardId = "the_hermit", armor = armorBonus, magicResist = mrBonus, fightsLeft = 1, hero = validHero and hero or nil }
+  if validHero then
+   if hero.GetPhysicalArmorBaseValue and hero.SetPhysicalArmorBaseValue then
+    eff.dArmor = armorBonus
+    hero:SetPhysicalArmorBaseValue(hero:GetPhysicalArmorBaseValue() + armorBonus)
+   end
+   if hero.GetBaseMagicalResistanceValue and hero.SetBaseMagicalResistanceValue then
+    local curMr = hero:GetBaseMagicalResistanceValue()
+    local nextMr = math.min(90, curMr + mrBonus)
+    eff.dMr = nextMr - curMr
+    hero:SetBaseMagicalResistanceValue(nextMr)
+   end
+  end
+  st.activeEffect = eff
+  Trace.log("npc", 1, "ORACLE_APPLY", "player=" .. tostring(pid), "the_hermit", "armor=" .. tostring(armorBonus), "mr=" .. tostring(mrBonus))
+  return true, { cardId = "the_hermit", armor = armorBonus, magicResist = mrBonus, dArmor = eff.dArmor or 0, dMr = eff.dMr or 0 }
+
+ elseif card.id == "wheel_of_fortune" then
+  local freeRerolls = card.freeRerolls or 2
+  local extraSlots = 1
+  st.pendingFreeRerolls = (st.pendingFreeRerolls or 0) + freeRerolls
+  st.pendingExtraSpecialSlots = (st.pendingExtraSpecialSlots or 0) + extraSlots
+  local shopUpdated = false
+  local okE, Economy = pcall(require, "winter.economy")
+  if okE and Economy and Economy.shops and Economy.shops[pid] then
+   local shop = Economy.shops[pid]
+   shop.freeRerollsLeft = (shop.freeRerollsLeft or 0) + freeRerolls
+   shop.extraSpecialSlots = (shop.extraSpecialSlots or 0) + extraSlots
+   shopUpdated = true
+  end
+  st.activeEffect = { cardId = "wheel_of_fortune", freeRerolls = freeRerolls, extraSpecialSlots = extraSlots }
+  Trace.log("npc", 1, "ORACLE_APPLY", "player=" .. tostring(pid), "wheel_of_fortune", "freeRerolls=" .. tostring(freeRerolls))
+  return true, { cardId = "wheel_of_fortune", freeRerolls = freeRerolls, extraSpecialSlots = extraSlots, shopUpdated = shopUpdated }
+
+ elseif card.id == "the_star" then
+  local goldFallback = card.heartOrGold or 900
+  local grantedHeart = false
+  local goldGranted = 0
+  local heartsNow = nil
+  if runState and Run and Run.hearts and Run.addHeart then
+   local maxH = (Run.config and Run.config.maxHearts) or 5
+   local curH = Run.hearts(runState, pid)
+   if curH < maxH then
+    heartsNow = Run.addHeart(runState, pid, 1)
+    grantedHeart = true
+   else
+    heartsNow = curH
+   end
+  end
+  if not grantedHeart then
+   goldGranted = goldFallback
+   if validHero and hero.ModifyGold then
+    hero:ModifyGold(goldGranted, true, rawget(_G, "DOTA_ModifyGold_Unspecified") or 0)
+   end
+  end
+  st.activeEffect = { cardId = "the_star", grantedHeart = grantedHeart, goldGranted = goldGranted, hearts = heartsNow }
+  Trace.log("npc", 1, "ORACLE_APPLY", "player=" .. tostring(pid), "the_star", "heart=" .. tostring(grantedHeart), "gold=" .. tostring(goldGranted))
+  return true, { cardId = "the_star", grantedHeart = grantedHeart, goldGranted = goldGranted, hearts = heartsNow }
+ end
+
+ return false, { reason = "unknown_card", cardId = card.id }
 end
 
 -- =========================================================================
