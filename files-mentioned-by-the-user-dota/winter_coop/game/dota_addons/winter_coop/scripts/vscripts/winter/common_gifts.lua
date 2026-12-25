@@ -20,20 +20,79 @@ for _, g in ipairs(CommonGifts.CATALOG) do
  CommonGifts.BY_ID[g.id] = g
 end
 
+CommonGifts.CFG = {
+ panicTriggerPct = 35,     -- [П] Coordinator brief override (KB §14.1 lists 20% + 120s CD + self-fear Shukuchi)
+ panicCooldown = 20.0,     -- [П]
+ panicDuration = 3.0,      -- [П]
+ panicMsBonusPct = 35,     -- [П]
+ panicHealPct = 15,        -- [П]
+ panicShieldPct = 10,      -- [П]
+ maxStoredRunes = 3,       -- [П]
+ extraBackpackSlots = 3,   -- Dota 2 backpack slots 6..8 passive-enabled
+}
+
+CommonGifts.RUNE_KINDS = {
+ double_damage = { id = "double_damage", enumName = "DOTA_RUNE_DOUBLEDAMAGE", label = "Double Damage" },
+ haste         = { id = "haste",         enumName = "DOTA_RUNE_HASTE",        label = "Haste" },
+ arcane        = { id = "arcane",        enumName = "DOTA_RUNE_ARCANE",       label = "Arcane" },
+ regeneration  = { id = "regeneration",  enumName = "DOTA_RUNE_REGENERATION", label = "Regeneration" },
+ shield        = { id = "shield",        enumName = "DOTA_RUNE_SHIELD",       label = "Shield" },
+ illusion      = { id = "illusion",      enumName = "DOTA_RUNE_ILLUSION",     label = "Illusion" },
+ invisibility  = { id = "invisibility",  enumName = "DOTA_RUNE_INVISIBILITY", label = "Invisibility" },
+}
+
 CommonGifts.playerState = {}
+local nextPanicToken = 0
 local function clearGolems(st)
- for _,g in ipairs(st.golems) do if not g:IsNull() and UTIL_Remove then UTIL_Remove(g) end end
- st.golems={}
+ if not st or not st.golems then return 0 end
+ local removed = 0
+ for _, g in ipairs(st.golems) do
+  if g and (not g.IsNull or not g:IsNull()) then
+   if UTIL_Remove then
+    UTIL_Remove(g)
+    removed = removed + 1
+   elseif g.RemoveSelf then
+    g:RemoveSelf()
+    removed = removed + 1
+   elseif g.ForceKill then
+    g:ForceKill(false)
+    removed = removed + 1
+   end
+  end
+ end
+ st.golems = {}
+ return removed
+end
+local function clearPanicBuff(st, playerId)
+ if not st or not st.panicBuff then return false end
+ local pb = st.panicBuff
+ st.panicBuff = nil
+ local hero = pb.hero
+ if hero and (not hero.IsNull or not hero:IsNull()) then
+  if hero.SetContextThink then
+   hero:SetContextThink("wc_panic_attack_end", nil, 0)
+  end
+  if pb.origMs ~= nil and hero.SetBaseMoveSpeed then
+   hero:SetBaseMoveSpeed(pb.origMs)
+  end
+ end
+ Trace.log("combat", 2, "PANIC_ATTACK_END", "player=" .. tostring(playerId))
+ return true
 end
 function CommonGifts.reset()
- for _,st in pairs(CommonGifts.playerState) do clearGolems(st) end
- CommonGifts.playerState={}
+ for id, st in pairs(CommonGifts.playerState) do
+  clearGolems(st)
+  clearPanicBuff(st, id)
+ end
+ CommonGifts.playerState = {}
 end
 function CommonGifts.ensure(playerId)
- local st=CommonGifts.playerState[playerId]
+ local st = CommonGifts.playerState[playerId]
  if not st then
-  st={active={},golems={},amp=0}
-  CommonGifts.playerState[playerId]=st
+  st = { active = {}, golems = {}, amp = 0, runeStash = {} }
+  CommonGifts.playerState[playerId] = st
+ elseif not st.runeStash then
+  st.runeStash = {}
  end
  return st
 end
@@ -80,6 +139,8 @@ function CommonGifts.revoke(playerId, giftId)
  st.active[giftId] = nil
  if giftId=="guardian_golem" then clearGolems(st) end
  if giftId=="flawless" then st.amp=0 end
+ if giftId=="panic_attack" then clearPanicBuff(st, playerId); st.panicCooldownUntil=nil end
+ if giftId=="rune_stash" then st.runeStash={}; st.activeRune=nil end
  return true
 end
 
@@ -139,10 +200,273 @@ function CommonGifts.onDeath(team,id)
  CommonGifts.ensure(id).died=true
  summon(team)
 end
+function CommonGifts.upgradeHeritageSnowflake(pid, itemSlot)
+ if not CommonGifts.has(pid, "heritage") then
+  return { upgraded = false, reason = "no_heritage" }
+ end
+ local Snowflakes = require("winter.snowflakes")
+ local inv = Snowflakes.playerItems[pid]
+ if not inv or not next(inv) then
+  return { upgraded = false, reason = "no_items" }
+ end
+ local Data = Snowflakes.Data
+ local sortedUids = {}
+ for uid in pairs(inv) do sortedUids[#sortedUids + 1] = uid end
+ table.sort(sortedUids, function(a, b)
+  local na = tonumber(tostring(a):match("^it_(%d+)$"))
+  local nb = tonumber(tostring(b):match("^it_(%d+)$"))
+  if na and nb then return na < nb end
+  return tostring(a) < tostring(b)
+ end)
+
+ local chosenItem = nil
+ local lowestTier = math.huge
+ local function findLowestUpgradeable(item)
+  local bestTier = nil
+  for _, sock in ipairs(item and item.sockets or {}) do
+   if sock.kind == "snowflake" and sock.flakeId and not Snowflakes.isExcludedInR7(sock.flakeId) then
+    local rar = Data.RARITY_BY_ID[sock.rarity or "common"]
+    if rar and rar.tier < #Data.RARITIES then
+     if not bestTier or rar.tier < bestTier then bestTier = rar.tier end
+    end
+   end
+  end
+  return bestTier
+ end
+
+ if itemSlot ~= nil then
+  chosenItem = inv[itemSlot]
+  if not chosenItem and type(itemSlot) == "number" then
+   local uid = sortedUids[itemSlot]
+   chosenItem = uid and inv[uid] or nil
+  end
+  if not chosenItem then
+   return { upgraded = false, reason = "invalid_slot" }
+  end
+  lowestTier = findLowestUpgradeable(chosenItem)
+  if not lowestTier then
+   return { upgraded = false, reason = "no_upgradeable_snowflake" }
+  end
+ else
+  for _, uid in ipairs(sortedUids) do
+   local item = inv[uid]
+   local tier = findLowestUpgradeable(item)
+   if tier and tier < lowestTier then
+    lowestTier = tier
+    chosenItem = item
+   end
+  end
+  if not chosenItem then
+   return { upgraded = false, reason = "no_upgradeable_snowflake" }
+  end
+ end
+
+ local upgrades = {}
+ local summaryFrom, summaryTo = nil, nil
+ local summaryTier = math.huge
+ -- KB §14.1: upgrade all upgradeable snowflakes on the chosen item by +1 rarity;
+ -- IV (legendary) stays unchanged and attached defects / standalone negatives persist.
+ for idx, sock in ipairs(chosenItem.sockets or {}) do
+  if sock.kind == "snowflake" and sock.flakeId and not Snowflakes.isExcludedInR7(sock.flakeId) then
+   local rar = Data.RARITY_BY_ID[sock.rarity or "common"]
+   if rar and rar.tier < #Data.RARITIES then
+    local nextRar = Data.RARITIES[rar.tier + 1]
+    local def = Snowflakes.getById(sock.flakeId)
+    local fromId = rar.id
+    sock.rarity = nextRar.id
+    if def then
+     sock.value = Snowflakes.computeValue(def, nextRar.id)
+     sock.secondary = def.secondary and def.secondary[nextRar.tier] or nil
+    end
+    upgrades[#upgrades + 1] = { socketIndex = idx, flakeId = sock.flakeId, from = fromId, to = nextRar.id }
+    if rar.tier < summaryTier then
+     summaryTier = rar.tier
+     summaryFrom = fromId
+     summaryTo = nextRar.id
+    end
+   end
+  end
+ end
+
+ if #upgrades == 0 then
+  return { upgraded = false, reason = "no_upgradeable_snowflake" }
+ end
+ Trace.log("combat", 1, "HERITAGE_UPGRADE", "player=" .. tostring(pid), "item=" .. tostring(chosenItem.uid), tostring(summaryFrom) .. "->" .. tostring(summaryTo), "count=" .. #upgrades)
+ return {
+  upgraded = true,
+  item = chosenItem,
+  from = summaryFrom,
+  to = summaryTo,
+  upgrades = upgrades,
+  count = #upgrades,
+ }
+end
+
+function CommonGifts.onHeroDamaged(pid, hero, now)
+ if not CommonGifts.has(pid, "panic_attack") then
+  return false, "no_panic_attack"
+ end
+ if not hero or (hero.IsNull and hero:IsNull()) then
+  return false, "no_hero"
+ end
+ local st = CommonGifts.ensure(pid)
+ now = tonumber(now) or (GameRules and GameRules:GetGameTime() or 0)
+ if st.panicBuff and now >= st.panicBuff.expiresAt then
+  clearPanicBuff(st, pid)
+ end
+ if st.panicCooldownUntil and now < st.panicCooldownUntil then
+  return false, "cooldown"
+ end
+ local hpPct = 100
+ if hero.GetHealthPercent then
+  hpPct = hero:GetHealthPercent()
+ elseif hero.GetHealth and hero.GetMaxHealth and hero:GetMaxHealth() > 0 then
+  hpPct = hero:GetHealth() / hero:GetMaxHealth() * 100
+ end
+ if hpPct > CommonGifts.CFG.panicTriggerPct then
+  return false, "hp_above_threshold"
+ end
+
+ local bonus = stats(pid)
+ local cd = math.max(1.0, CommonGifts.CFG.panicCooldown + (bonus.panic_attack_cd or 0))
+ local maxHp = hero.GetMaxHealth and hero:GetMaxHealth() or 0
+ local healAmt = math.floor(maxHp * (CommonGifts.CFG.panicHealPct / 100) + 0.5)
+ local shieldAmt = math.floor(maxHp * (CommonGifts.CFG.panicShieldPct / 100) + 0.5)
+ if healAmt > 0 then
+  if hero.Heal then
+   hero:Heal(healAmt, nil)
+  elseif hero.SetHealth and hero.GetHealth and maxHp > 0 then
+   hero:SetHealth(math.min(maxHp, hero:GetHealth() + healAmt))
+  end
+ end
+
+ local origMs = nil
+ if hero.GetBaseMoveSpeed and hero.SetBaseMoveSpeed then
+  origMs = hero:GetBaseMoveSpeed()
+  local boostedMs = math.floor(origMs * (1 + CommonGifts.CFG.panicMsBonusPct / 100) + 0.5)
+  hero:SetBaseMoveSpeed(boostedMs)
+ end
+
+ nextPanicToken = nextPanicToken + 1
+ local token = nextPanicToken
+ local dur = CommonGifts.CFG.panicDuration
+ local buff = {
+  token = token,
+  startedAt = now,
+  expiresAt = now + dur,
+  heal = healAmt,
+  shield = shieldAmt,
+  msBonusPct = CommonGifts.CFG.panicMsBonusPct,
+  origMs = origMs,
+  hero = hero,
+ }
+ st.panicBuff = buff
+ st.panicCooldownUntil = now + cd
+
+ if origMs ~= nil and hero.SetContextThink then
+  hero:SetContextThink("wc_panic_attack_end", function()
+   local cur = CommonGifts.playerState[pid]
+   if cur and cur.panicBuff and cur.panicBuff.token == token then
+    clearPanicBuff(cur, pid)
+   end
+   return nil
+  end, dur)
+ end
+
+ Trace.log("combat", 1, "PANIC_ATTACK", "player=" .. tostring(pid), "hpPct=" .. tostring(hpPct), "heal=" .. tostring(healAmt), "shield=" .. tostring(shieldAmt), "cd=" .. tostring(cd))
+ return true, buff
+end
+
+function CommonGifts.storeRune(pid, runeKind)
+ if not CommonGifts.has(pid, "rune_stash") then
+  return false, "no_rune_stash"
+ end
+ local st = CommonGifts.ensure(pid)
+ st.runeStash = st.runeStash or {}
+ if #st.runeStash >= CommonGifts.CFG.maxStoredRunes then
+  return false, "stash_full"
+ end
+ local def = nil
+ if runeKind == nil then
+  local keys = {}
+  for k in pairs(CommonGifts.RUNE_KINDS) do keys[#keys + 1] = k end
+  table.sort(keys)
+  local rng = require("winter.rng").stream("combat")
+  def = CommonGifts.RUNE_KINDS[rng:pick(keys)]
+ elseif type(runeKind) == "string" then
+  def = CommonGifts.RUNE_KINDS[runeKind]
+ elseif type(runeKind) == "number" then
+  for _, candidate in pairs(CommonGifts.RUNE_KINDS) do
+   if rawget(_G, candidate.enumName) == runeKind then def = candidate break end
+  end
+ end
+ if not def then
+  return false, "unknown_rune"
+ end
+ local entry = { kind = def.id, enumName = def.enumName, label = def.label }
+ st.runeStash[#st.runeStash + 1] = entry
+ Trace.log("combat", 1, "RUNE_STASH_STORE", "player=" .. tostring(pid), def.id, "count=" .. #st.runeStash)
+ return true, entry
+end
+
+function CommonGifts.consumeRune(pid, hero)
+ if not CommonGifts.has(pid, "rune_stash") then
+  return false, "no_rune_stash"
+ end
+ local st = CommonGifts.ensure(pid)
+ if not st.runeStash or #st.runeStash == 0 then
+  return false, "empty_stash"
+ end
+ if not hero or (hero.IsNull and hero:IsNull()) then
+  return false, "no_hero"
+ end
+ local entry = table.remove(st.runeStash, 1)
+ local effect = { kind = entry.kind, enumName = entry.enumName, label = entry.label, healed = 0, manaRestored = 0, modifierUnverified = true }
+ -- Zero unlinked/unverified Valve rune modifiers; apply safe direct restores where unambiguous.
+ if entry.kind == "regeneration" then
+  if hero.GetMaxHealth and hero.GetHealth then
+   local missHp = math.max(0, hero:GetMaxHealth() - hero:GetHealth())
+   if missHp > 0 then
+    if hero.Heal then hero:Heal(missHp, nil) elseif hero.SetHealth then hero:SetHealth(hero:GetMaxHealth()) end
+    effect.healed = missHp
+   end
+  end
+  if hero.GetMaxMana and hero.GetMana and hero.SetMana then
+   local missMp = math.max(0, hero:GetMaxMana() - hero:GetMana())
+   if missMp > 0 then
+    hero:SetMana(hero:GetMaxMana())
+    effect.manaRestored = missMp
+   end
+  end
+  effect.modifierUnverified = false
+ elseif entry.kind == "arcane" then
+  if hero.GetMaxMana and hero.GetMana and hero.SetMana then
+   local gain = math.floor(hero:GetMaxMana() * 0.40 + 0.5)
+   local nextMp = math.min(hero:GetMaxMana(), hero:GetMana() + gain)
+   effect.manaRestored = math.max(0, nextMp - hero:GetMana())
+   hero:SetMana(nextMp)
+  end
+ end
+ st.activeRune = effect
+ Trace.log("combat", 1, "RUNE_STASH_CONSUME", "player=" .. tostring(pid), entry.kind, "left=" .. #st.runeStash)
+ return true, entry.kind, effect
+end
+
+function CommonGifts.getExtraBackpackSlots(pid)
+ if CommonGifts.has(pid, "roomy_backpack") then
+  return CommonGifts.CFG.extraBackpackSlots
+ end
+ return 0
+end
+
 function CommonGifts.onFightEnd(team)
- for id in pairs(team) do
-  local st=CommonGifts.ensure(id)
-  if st.active.flawless and not st.died then st.amp=st.amp+CommonGifts.BY_ID.flawless.amp+(stats(id).flawless_amp or 0) end
+ for id in pairs(team or {}) do
+  local st = CommonGifts.ensure(id)
+  if st.active.flawless and not st.died then st.amp = st.amp + CommonGifts.BY_ID.flawless.amp + (stats(id).flawless_amp or 0) end
+ end
+ for id, st in pairs(CommonGifts.playerState) do
+  clearGolems(st)
+  clearPanicBuff(st, id)
  end
 end
 return CommonGifts

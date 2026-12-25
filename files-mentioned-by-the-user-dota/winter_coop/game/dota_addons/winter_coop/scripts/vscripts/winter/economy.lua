@@ -27,6 +27,7 @@ Economy.CFG = {
  defectRemoverCost = 600,
  shardCost = 1400,
  scepterBaseCost = 4200, -- 5-10% discount => 3780..3990g
+ bhDiscountCapPct = 25,  -- mirrors winter/third_cfg.lua discountCap
 }
 
 -- Component-only catalog tiered across Acts I-III with recipe groups for x3 synergy weighting.
@@ -168,6 +169,7 @@ local function rollSpecialSlot(heroCtx, rng, discountPct)
  elseif kind == "shard" then
   return {
    kind = "shard",
+   itemName = "item_aghanims_shard",
    label = "Aghanim's Shard",
    price = math.floor(Economy.CFG.shardCost * (1 - (discountPct or 0)) + 0.5),
    locked = false,
@@ -179,12 +181,50 @@ local function rollSpecialSlot(heroCtx, rng, discountPct)
   local cost = math.floor(Economy.CFG.scepterBaseCost * (1 - sDisc) + 0.5)
   return {
    kind = "scepter",
+   itemName = "item_ultimate_scepter",
    label = "Aghanim's Scepter (скидка)",
    price = cost,
    locked = false,
    purchased = false,
   }
  end
+end
+
+local function findComponentById(itemId)
+ for _, comp in ipairs(Economy.COMPONENTS) do
+  if comp.id == itemId then return comp end
+ end
+ return nil
+end
+
+local function mergeRecipes(a, b)
+ local out = {}
+ if a then
+  for k, v in pairs(a) do if v then out[k] = true end end
+ end
+ if b then
+  for k, v in pairs(b) do if v then out[k] = true end end
+ end
+ return out
+end
+
+local function resolveDiscount(playerId, heroCtx, hero)
+ local hasFavor = CommonGifts.has(playerId, "merchants_favor")
+ local favorFrac = hasFavor and (CommonGifts.BY_ID.merchants_favor.shopDiscount or 0) or 0
+ local bhPct = 0
+ local liveHero = hero or (heroCtx and heroCtx.heroEntity)
+ if heroCtx and heroCtx.bhDiscountPct ~= nil then
+  bhPct = tonumber(heroCtx.bhDiscountPct) or 0
+ elseif liveHero then
+  local okG, gifts = pcall(require, "winter.gifts")
+  if okG and gifts and type(gifts.discount) == "function" then
+   local okD, val = pcall(gifts.discount, liveHero)
+   if okD and type(val) == "number" then bhPct = val end
+  end
+ end
+ bhPct = math.max(0, math.min(Economy.CFG.bhDiscountCapPct, bhPct))
+ local totalFrac = math.max(0, math.min(0.90, favorFrac + (bhPct / 100)))
+ return totalFrac, bhPct, hasFavor
 end
 
 local function hasOwnedRecipeOverlap(comp, ownedComponents)
@@ -209,6 +249,7 @@ local function rollComponentSlot(act, heroCtx, ownedRecipes, rng, discountPct)
  local socket, sockTag = Snowflakes.rollComponentSocket(heroCtx, rng)
  return {
   itemId = comp.id,
+  itemName = comp.id,
   baseCost = comp.cost,
   price = price,
   varianceTag = varTag,
@@ -219,28 +260,33 @@ local function rollComponentSlot(act, heroCtx, ownedRecipes, rng, discountPct)
  }
 end
 
-function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng)
+function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng, hero)
  rng = rng or RNG.stream("economy")
  act = math.max(1, math.min(3, math.floor(tonumber(act) or 1)))
- local hasFavor = CommonGifts.has(playerId, "merchants_favor")
- local discount = hasFavor and CommonGifts.BY_ID.merchants_favor.shopDiscount or 0
+ local prevShop = Economy.shops[playerId]
+ local mergedRecipes = mergeRecipes(prevShop and prevShop.ownedRecipes, ownedRecipes)
+ local discount, bhPct, hasFavor = resolveDiscount(playerId, heroCtx, hero)
  local shop = {
   playerId = playerId,
   act = act,
   rerolls = 0,
   freeRerollsLeft = hasFavor and CommonGifts.BY_ID.merchants_favor.freeRerolls or 0,
   discountPct = discount,
+  bhDiscountPct = bhPct,
+  extraSpecialSlots = 0,
+  ownedRecipes = mergedRecipes,
+  purchasedSnowflakes = {},
   columns = {},
   specials = {},
  }
  for c = 1, 3 do
-  shop.columns[c] = rollComponentSlot(act, heroCtx, ownedRecipes, rng, discount)
+  shop.columns[c] = rollComponentSlot(act, heroCtx, mergedRecipes, rng, discount)
  end
  for s = 1, 3 do
   shop.specials[s] = rollSpecialSlot(heroCtx, rng, discount)
  end
  Economy.shops[playerId] = shop
- Trace.log("economy", 2, "SHOP_GEN", "player=" .. tostring(playerId), "act=" .. act)
+ Trace.log("economy", 2, "SHOP_GEN", "player=" .. tostring(playerId), "act=" .. act, "bhDisc=" .. tostring(bhPct))
  return shop
 end
 
@@ -254,7 +300,7 @@ function Economy.toggleLock(playerId, section, idx)
  return slot.locked
 end
 
-function Economy.rerollShop(playerId, goldAvailable, heroCtx, ownedRecipes, rng)
+function Economy.rerollShop(playerId, goldAvailable, heroCtx, ownedRecipes, rng, hero)
  local shop = Economy.shops[playerId]
  if not shop then return nil, "no_shop" end
  local cost = Economy.computeRerollCost(shop.act, shop.rerolls, shop.freeRerollsLeft)
@@ -265,18 +311,82 @@ function Economy.rerollShop(playerId, goldAvailable, heroCtx, ownedRecipes, rng)
  else
   shop.rerolls = shop.rerolls + 1
  end
+ if (heroCtx and heroCtx.bhDiscountPct ~= nil) or hero or (heroCtx and heroCtx.heroEntity) then
+  shop.discountPct, shop.bhDiscountPct = resolveDiscount(playerId, heroCtx, hero)
+ end
+ shop.ownedRecipes = mergeRecipes(shop.ownedRecipes, ownedRecipes)
  for c = 1, 3 do
   if not shop.columns[c] or not shop.columns[c].locked then
-   shop.columns[c] = rollComponentSlot(shop.act, heroCtx, ownedRecipes, rng, shop.discountPct)
+   shop.columns[c] = rollComponentSlot(shop.act, heroCtx, shop.ownedRecipes, rng, shop.discountPct)
   end
  end
- for s = 1, 3 do
+ local specialCount = 3 + (shop.extraSpecialSlots or 0)
+ for s = 1, specialCount do
   if not shop.specials[s] or not shop.specials[s].locked then
    shop.specials[s] = rollSpecialSlot(heroCtx, rng, shop.discountPct)
   end
  end
  Trace.log("economy", 2, "SHOP_REROLL", "player=" .. tostring(playerId), "cost=" .. cost)
  return shop, nil, cost
+end
+
+function Economy.purchaseShopSlot(pid, slotIndex, hero, section)
+ local shop = Economy.shops[pid]
+ if not shop then return { ok = false, reason = "no_shop" } end
+ local list = (section == "specials") and shop.specials or shop.columns
+ local offer = list and list[slotIndex]
+ if not offer then return { ok = false, reason = "invalid_slot" } end
+ if offer.purchased then return { ok = false, reason = "already_purchased" } end
+ if not hero or (hero.IsNull and hero:IsNull()) then return { ok = false, reason = "no_hero" } end
+ local price = math.max(0, math.floor(tonumber(offer.price) or 0))
+ local gold = hero.GetGold and hero:GetGold() or 0
+ if gold < price then
+  return { ok = false, reason = "not_enough_gold", price = price, gold = gold }
+ end
+ local spendReason = rawget(_G, "DOTA_ModifyGold_PurchaseItem") or rawget(_G, "DOTA_ModifyGold_Unspecified") or 0
+ local spentVia = nil
+ if hero.SpendGold then
+  hero:SpendGold(price, spendReason)
+  spentVia = "spend"
+ elseif hero.ModifyGold then
+  hero:ModifyGold(-price, false, spendReason)
+  spentVia = "modify"
+ else
+  return { ok = false, reason = "cannot_spend_gold" }
+ end
+
+ local itemName = offer.itemName or offer.itemId
+ local grantedItem = nil
+ local flakeRec = nil
+ if itemName and hero.AddItemByName then
+  grantedItem = hero:AddItemByName(itemName)
+  if grantedItem == false then
+   if hero.ModifyGold and price > 0 then
+    hero:ModifyGold(price, true, rawget(_G, "DOTA_ModifyGold_Unspecified") or 0)
+   end
+   return { ok = false, reason = "inventory_full" }
+  end
+ end
+ if itemName then
+  flakeRec = Snowflakes.registerItem(pid, itemName, offer.socket)
+  local comp = findComponentById(itemName)
+  if comp and comp.recipes then
+   shop.ownedRecipes = shop.ownedRecipes or {}
+   for _, rName in ipairs(comp.recipes) do
+    shop.ownedRecipes[rName] = true
+   end
+  end
+ elseif offer.kind == "snowflake" and offer.flakeId then
+  shop.purchasedSnowflakes = shop.purchasedSnowflakes or {}
+  shop.purchasedSnowflakes[#shop.purchasedSnowflakes + 1] = {
+   flakeId = offer.flakeId,
+   rarity = offer.rarity,
+   label = offer.label,
+  }
+ end
+ offer.purchased = true
+ Trace.log("economy", 1, "SHOP_PURCHASE", "player=" .. tostring(pid), "slot=" .. tostring(slotIndex), "item=" .. tostring(itemName or offer.kind), "price=" .. tostring(price), "via=" .. tostring(spentVia))
+ return { ok = true, offer = offer, item = grantedItem, snowflakeItem = flakeRec }
 end
 
 return Economy

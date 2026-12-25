@@ -20,6 +20,37 @@ Progression.REGULAR_BOSS_POOL = {
  "boss_jakiro", "boss_enigma", "boss_razor",
 }
 
+Progression.FINAL_BOSS_ID = "boss_mirror_copies"
+
+function Progression.isFinalBossStage(stage)
+ if not stage then return false end
+ return stage.kind == "final_boss" or stage.encounterId == Progression.FINAL_BOSS_ID
+end
+
+function Progression.validateRegistryPool(Registry)
+ Registry = Registry or require("winter.encounters.registry")
+ if not Registry or type(Registry.get) ~= "function" then
+  return false, { "registry_invalid" }
+ end
+ local missing = {}
+ local seen = {}
+ local function check(id)
+  if not seen[id] then
+   seen[id] = true
+   if not Registry.get(id) then
+    missing[#missing + 1] = id
+   end
+  end
+ end
+ for _, id in ipairs(Progression.NORMAL_POOL) do check(id) end
+ for _, id in ipairs(Progression.REGULAR_BOSS_POOL) do check(id) end
+ check(Progression.FINAL_BOSS_ID)
+ if #missing > 0 then
+  return false, missing
+ end
+ return true, nil
+end
+
 Progression.state = {
  active = false,
  act = 1,
@@ -50,7 +81,7 @@ function Progression.buildCampaign(rng)
   { act = 3, kind = "normal", encounterId = normals[7], fightIndex = 9, normalIndex = 7 },
   { act = 3, kind = "normal", encounterId = normals[8], fightIndex = 10, normalIndex = 8 },
   { act = 3, kind = "normal", encounterId = normals[9], fightIndex = 11, normalIndex = 9 },
-  { act = 3, kind = "final_boss", encounterId = "boss_mirror_copies" },
+  { act = 3, kind = "final_boss", encounterId = Progression.FINAL_BOSS_ID },
  }
  Progression.state = {
   active = true,
@@ -67,9 +98,15 @@ function Progression.currentStage()
  return Progression.state.stages[Progression.state.stageIndex]
 end
 
-function Progression.advanceStage(stars, killRatio, teamState)
+function Progression.advanceStage(stars, killRatio, teamState, failed)
  local st = Progression.currentStage()
  if not st then return nil, "campaign_complete" end
+ if failed == true and Progression.isFinalBossStage(st) then
+  Progression.state.act = st.act
+  Progression.state.active = true
+  Trace.log("economy", 1, "STAGE_RETRY_FINAL", "stage=" .. tostring(st.encounterId))
+  return st, { payouts = {}, restNpcs = {}, finalWipe = true, retry = true }
+ end
  local payouts = {}
  if st.fightIndex then
   Progression.state.fightIndex = st.fightIndex
@@ -84,6 +121,9 @@ function Progression.advanceStage(stars, killRatio, teamState)
    payouts[pid] = gold
   end
   NPCs.timberOnFightComplete()
+  NPCs.oracleOnFightComplete()
+ elseif Progression.isFinalBossStage(st) then
+  NPCs.oracleOnFightComplete()
  end
  local restNpcs = {}
  if st.normalIndex then
