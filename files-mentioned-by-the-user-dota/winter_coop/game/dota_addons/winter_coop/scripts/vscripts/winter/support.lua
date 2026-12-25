@@ -192,20 +192,82 @@ end
 -- Gift 2: W Big Orbital Spirit (cancelled growth removed)
 -- Gift 3: Innate Equilibrium "Эмпатия" (70/30 damage & individual duration split, zero recursion; E Overcharge stays standard!)
 -- Gift 4: R Relocate Portal Pair (A <-> B with shared winter/spatial.lua Tether length & exit lockout)
-local io=R.mod("charge",{MODIFIER_EVENT_ON_HEALTH_GAINED,MODIFIER_EVENT_ON_MANA_GAINED,MODIFIER_EVENT_ON_TAKEDAMAGE})
+local io=R.mod("charge",{MODIFIER_EVENT_ON_HEALTH_GAINED,MODIFIER_EVENT_ON_MANA_GAINED,MODIFIER_EVENT_ON_TAKEDAMAGE,MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE,MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
 function io:GetTexture() return "wisp_tether" end
 local giving=false
+local function canReceiveEmpathy(u)
+ if not X.live(u) or u.wcGone then return false end
+ if u.IsInvulnerable and u:IsInvulnerable() then return false end
+ if u.IsOutOfGame and u:IsOutOfGame() then return false end
+ return true
+end
+local function getActiveLinks(m,h)
+ local list,set={},{}
+ if not m or not X.valid(h) then return list,set end
+ if m.on and m.on[1]==1 then
+  for v in pairs(m.links or {}) do
+   if X.live(v) and not v.wcGone then
+    set[v]=true
+    list[#list+1]=v
+   end
+  end
+  return list,set
+ end
+ -- Standalone G3 (on[3]==1, on[1]==0): track native wisp_tether target
+ local hasNative=h.HasModifier and h:HasModifier("modifier_wisp_tether")
+ local nt=m.nativeTetherTarget
+ if nt and X.live(nt) and not nt.wcGone and nt~=h then
+  local ntHasHaste=nt.HasModifier and nt:HasModifier("modifier_wisp_tether_haste")
+  local withinGrace=(X.now()-(m.nativeTetherCastAt or -10))<=1.0
+  if hasNative or ntHasHaste or withinGrace then
+   set[nt]=true
+   list[#list+1]=nt
+   return list,set
+  else
+   m.nativeTetherTarget=nil
+  end
+ end
+ if X.valid(h) then
+  R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(ally)
+   if ally~=h and X.live(ally) and not ally.wcGone and ally.HasModifier and ally:HasModifier("modifier_wisp_tether_haste") then
+    local hm=ally.FindModifierByName and ally:FindModifierByName("modifier_wisp_tether_haste")
+    local caster=hm and hm.GetCaster and hm:GetCaster()
+    if (caster and caster==h) or (not caster and hasNative) then
+     if not set[ally] then set[ally]=true list[#list+1]=ally end
+    end
+   end
+  end)
+ end
+ return list,set
+end
+local function unlink(m,u)
+ if m.links and m.links[u] then X.cut(m.links[u]) m.links[u]=nil end
+ if m.linksExit and m.linksExit[u] then X.cut(m.linksExit[u]) m.linksExit[u]=nil end
+end
+local function clearAllLinks(m)
+ if not m then return end
+ local keys={}
+ for u in pairs(m.links or {}) do keys[#keys+1]=u end
+ for _,u in ipairs(keys) do unlink(m,u) end
+ local exitKeys={}
+ for u in pairs(m.linksExit or {}) do exitKeys[#exitKeys+1]=u end
+ for _,u in ipairs(exitKeys) do X.cut(m.linksExit[u]) m.linksExit[u]=nil end
+end
+local function clearPortalFx(m)
+ if m.portalFxA then X.cut(m.portalFxA) m.portalFxA=nil end
+ if m.portalFxB then X.cut(m.portalFxB) m.portalFxB=nil end
+end
 local function transfer(b,e,hp)
- if not IsServer() or giving or e.unit~=b:GetParent() or not b.m then return end
+ if not IsServer() or giving or e.unit~=b:GetParent() or not b.m or not b.m.on or b.m.on[1]~=1 then return end
  local links=b.m.links or {}
- local n=0 for v in pairs(links) do if X.live(v) then n=n+1 end end
+ local n=0 for v in pairs(links) do if X.live(v) and not v.wcGone then n=n+1 end end
  if n==0 then return end
  local share=IoR7.transferSharePerAlly(n)
  local amount=(e.gain or 0)*share
  if amount<=0 then return end
  giving=true
  local ok,msg=pcall(function()
-  for v in pairs(links) do if X.live(v) then
+  for v in pairs(links) do if X.live(v) and not v.wcGone then
    if hp then v:Heal(amount,b:GetAbility()) else v:GiveMana(amount) end
    X.log("TRANSFER",e.unit,v,hp,amount,share)
   end end
@@ -213,46 +275,178 @@ local function transfer(b,e,hp)
  giving=false
  if not ok then print("[WC] "..tostring(msg)) end
 end
-function io:OnHealthGained(e) transfer(self,e,true) end
-function io:OnManaGained(e) transfer(self,e,false) end
-function io:OnTakeDamage(e)
- if not IsServer() or IoR7.empathyGuard or not self.m or self.m.on[3]~=1 then return end
- local h=self:GetParent()
- if not X.live(h) or (e.damage or 0)<=1 then return end
- local links=self.m.links or {}
- local allyList={}
- for v in pairs(links) do if X.live(v) then allyList[#allyList+1]=v end end
- if #allyList==0 then return end
- local isIo=(e.unit==h)
- local isLinkedAlly=(not isIo and links[e.unit]~=nil)
- if not isIo and not isLinkedAlly then return end
- local split=IoR7.computeEmpathySplit(e.damage,isIo,isLinkedAlly and e.unit or nil,allyList)
- local origKeep=isIo and split.io or (split.allies[e.unit] or e.damage)
- local refund=math.max(0,e.damage-origKeep)
+local function applyEmpathyRedirects(m,h,attacker,inflictor,redirects)
+ if #redirects==0 then return end
  IoR7.empathyGuard=true
- pcall(function()
-  if refund>0 and X.live(e.unit) then
-   e.unit:SetHealth(math.min(e.unit:GetMaxHealth(),e.unit:GetHealth()+refund))
-  end
-  if not isIo and split.io>0 and X.live(h) then
-   ApplyDamage({victim=h,attacker=e.attacker or h,damage=split.io,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS})
-  end
-  for _,ally in ipairs(allyList) do
-   if ally~=e.unit and (split.allies[ally] or 0)>0 and X.live(ally) then
-    ApplyDamage({victim=ally,attacker=e.attacker or h,damage=split.allies[ally],damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS})
+ m.empathyGuard=true
+ local ok,err=pcall(function()
+  for _,r in ipairs(redirects) do
+   if r.damage>0 and canReceiveEmpathy(r.target) then
+    ApplyDamage({victim=r.target,attacker=attacker or h,ability=X.valid(inflictor) and inflictor or nil,damage=r.damage,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS})
    end
   end
  end)
  IoR7.empathyGuard=false
+ m.empathyGuard=false
+ if not ok then print("[WC] empathy redirect error: "..tostring(err)) end
+end
+local function buildEmpathyRedirects(h,victim,isIo,split,allyList)
+ local redirects={}
+ if not isIo and (split.io or 0)>0 and canReceiveEmpathy(h) then
+  redirects[#redirects+1]={target=h,damage=split.io}
+ end
+ for _,ally in ipairs(allyList) do
+  local share=split.allies[ally] or 0
+  if ally~=victim and share>0 and canReceiveEmpathy(ally) then
+   redirects[#redirects+1]={target=ally,damage=share}
+  end
+ end
+ return redirects
+end
+local function syncChargeModifier(m,h,on)
+ if not X.valid(h) then return end
+ if (on[1]==1 or on[3]==1) and X.live(h) then
+  local tether=h:FindAbilityByName("wisp_tether")
+  local b=h:FindModifierByName("modifier_wc_charge") or R.buff(h,h,"charge",-1,tether)
+  if b then b.m=m end
+ else
+  h:RemoveModifierByName("modifier_wc_charge")
+ end
+end
+function io:OnHealthGained(e) transfer(self,e,true) end
+function io:OnManaGained(e) transfer(self,e,false) end
+function io:GetModifierMoveSpeedBonus_Percentage()
+ if not IsServer() or not self.m or not self.m.on or self.m.on[1]~=1 then return 0 end
+ local cnt=0
+ for v in pairs(self.m.links or {}) do if X.live(v) and not v.wcGone then cnt=cnt+1 end end
+ if cnt<=0 then return 0 end
+ local h=self:GetParent()
+ local tether=h and h:FindAbilityByName("wisp_tether")
+ local ms=tether and tether:GetSpecialValueFor("movespeed") or 0
+ return ms>0 and ms or 0
+end
+function io:GetModifierIncomingDamage_Percentage(e)
+ if not IsServer() or not e or not self.m or not self.m.on or self.m.on[3]~=1 then return 0 end
+ local m=self.m
+ if m.empathyFilterWired or IoR7.empathyGuard or m.empathyGuard then return 0 end
+ local h=self:GetParent()
+ if not X.live(h) or (e.target and e.target~=h) then return 0 end
+ local raw=tonumber(e.damage) or 0
+ if raw<=1 then return 0 end
+ local allyList=getActiveLinks(m,h)
+ if #allyList==0 then return 0 end
+ local split=IoR7.computeEmpathySplit(raw,true,nil,allyList)
+ local origKeep=split.io or raw
+ local redPct=((origKeep/raw)-1)*100
+ if redPct>=0 then return 0 end
+ m.empathyPreReduced={at=X.now(),attacker=e.attacker,inflictor=e.inflictor,split=split,allyList=allyList}
+ return redPct
+end
+function io:OnTakeDamage(e)
+ if not IsServer() or not self.m or not self.m.on or self.m.on[3]~=1 then return end
+ local m=self.m
+ if m.empathyFilterWired or IoR7.empathyGuard or m.empathyGuard then return end
+ local h=self:GetParent()
+ if not X.live(h) or (e.damage or 0)<=1 then return end
+ local pre=m.empathyPreReduced
+ if pre and e.unit==h and (X.now()-pre.at)<=0.1 and (not pre.attacker or not e.attacker or pre.attacker==e.attacker) then
+  m.empathyPreReduced=nil
+  local redirects=buildEmpathyRedirects(h,h,true,pre.split,pre.allyList)
+  applyEmpathyRedirects(m,h,e.attacker or pre.attacker,e.inflictor or pre.inflictor,redirects)
+  return
+ end
+ if pre and (X.now()-pre.at)>0.1 then m.empathyPreReduced=nil end
+ local allyList,linkSet=getActiveLinks(m,h)
+ if #allyList==0 then return end
+ local isIo=(e.unit==h)
+ local isLinkedAlly=(not isIo and linkSet[e.unit]==true)
+ if not isIo and not isLinkedAlly then return end
+ local split=IoR7.computeEmpathySplit(e.damage,isIo,isLinkedAlly and e.unit or nil,allyList)
+ local origKeep=isIo and split.io or (split.allies[e.unit] or e.damage)
+ local refund=math.max(0,e.damage-origKeep)
+ local redirects=buildEmpathyRedirects(h,e.unit,isIo,split,allyList)
+ if refund>0 and X.live(e.unit) then
+  e.unit:SetHealth(math.min(e.unit:GetMaxHealth(),e.unit:GetHealth()+refund))
+ end
+ applyEmpathyRedirects(m,h,e.attacker,e.inflictor,redirects)
+end
+-- Pre-damage Empathy interception for SetDamageFilter (R7 §17.3.17).
+-- Accepts either a Dota 2 SetDamageFilter table (entindex_*_const, damage) or a direct unit table (victim, attacker, inflictor, damage).
+-- Mutates e.damage = primaryDamage BEFORE HP hits 0 and redirects remaining network share under recursion guard.
+function I.filterDamage(m,e)
+ local raw=tonumber(e and e.damage) or 0
+ local pass={primaryDamage=raw,originalDamage=raw,redirects={},applied=false}
+ if not m or not e then return pass end
+ m.empathyFilterWired=true
+ if IoR7.empathyGuard or m.empathyGuard or not m.on or m.on[3]~=1 or raw<=0 then return pass end
+ local h=m.h
+ local victim=e.victim or (e.entindex_victim_const and e.entindex_victim_const>0 and EntIndexToHScript(e.entindex_victim_const))
+ local attacker=e.attacker or (e.entindex_attacker_const and e.entindex_attacker_const>0 and EntIndexToHScript(e.entindex_attacker_const))
+ local inflictor=e.inflictor or (e.entindex_inflictor_const and e.entindex_inflictor_const>0 and EntIndexToHScript(e.entindex_inflictor_const))
+ if not X.live(h) or not X.live(victim) or not canReceiveEmpathy(victim) then return pass end
+ local allyList,linkSet=getActiveLinks(m,h)
+ if #allyList==0 then return pass end
+ local isIo=(victim==h)
+ local isLinkedAlly=(not isIo and linkSet[victim]==true)
+ if not isIo and not isLinkedAlly then return pass end
+ local split=IoR7.computeEmpathySplit(raw,isIo,isLinkedAlly and victim or nil,allyList)
+ local primaryDamage=isIo and split.io or (split.allies[victim] or raw)
+ local redirects=buildEmpathyRedirects(h,victim,isIo,split,allyList)
+ e.damage=primaryDamage
+ applyEmpathyRedirects(m,h,attacker,inflictor,redirects)
+ return {primaryDamage=primaryDamage,originalDamage=raw,redirects=redirects,applied=true}
+end
+-- Empathy modifier duration split helper for SetModifierGainedFilter (R7 §17.3.17).
+-- Returns allow (bool), plan ({ primaryDuration, originalDuration, copies, applied } | nil).
+function I.filterModifierGained(m,filterTable)
+ if not m or not filterTable or IoR7.empathyModGuard or m.empathyModGuard or not m.on or m.on[3]~=1 then return true end
+ local dur=tonumber(filterTable.duration) or -1
+ local modName=filterTable.name_const or filterTable.name
+ if not IoR7.isEmpathyEligibleModifier(modName,dur,filterTable) then return true end
+ local h=m.h
+ local parent=filterTable.parent or (filterTable.entindex_parent_const and filterTable.entindex_parent_const>0 and EntIndexToHScript(filterTable.entindex_parent_const))
+ local caster=filterTable.caster or (filterTable.entindex_caster_const and filterTable.entindex_caster_const>0 and EntIndexToHScript(filterTable.entindex_caster_const)) or parent
+ local ability=filterTable.ability or (filterTable.entindex_ability_const and filterTable.entindex_ability_const>0 and EntIndexToHScript(filterTable.entindex_ability_const))
+ if not X.live(h) or not X.live(parent) then return true end
+ if X.valid(ability) and ability.GetBehaviorInt and bit and DOTA_ABILITY_BEHAVIOR_AURA then
+  if bit.band(ability:GetBehaviorInt(),DOTA_ABILITY_BEHAVIOR_AURA)~=0 then return true end
+ end
+ local allyList,linkSet=getActiveLinks(m,h)
+ if #allyList==0 then return true end
+ local isIo=(parent==h)
+ local isLinkedAlly=(not isIo and linkSet[parent]==true)
+ if not isIo and not isLinkedAlly then return true end
+ local split=IoR7.computeEmpathySplit(dur,isIo,isLinkedAlly and parent or nil,allyList)
+ local primaryDur=isIo and split.io or (split.allies[parent] or dur)
+ filterTable.duration=primaryDur
+ local copies={}
+ if not isIo and (split.io or 0)>0 and canReceiveEmpathy(h) then
+  copies[#copies+1]={target=h,duration=split.io}
+ end
+ for _,ally in ipairs(allyList) do
+  local share=split.allies[ally] or 0
+  if ally~=parent and share>0 and canReceiveEmpathy(ally) then
+   copies[#copies+1]={target=ally,duration=share}
+  end
+ end
+ if #copies>0 then
+  IoR7.empathyModGuard=true
+  m.empathyModGuard=true
+  local ok,err=pcall(function()
+   for _,c in ipairs(copies) do
+    c.target:AddNewModifier(caster,X.valid(ability) and ability or nil,modName,{duration=c.duration})
+   end
+  end)
+  IoR7.empathyModGuard=false
+  m.empathyModGuard=false
+  if not ok then print("[WC] empathy modifier split error: "..tostring(err)) end
+ end
+ return true,{primaryDuration=primaryDur,originalDuration=dur,copies=copies,applied=true}
 end
 local spirit=R.mod("bigspirit",{MODIFIER_PROPERTY_MODEL_SCALE},{[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY]=true})
 function spirit:GetModifierModelScale() return 55 end
-local function unlink(m,u)
- if m.links and m.links[u] then X.cut(m.links[u]) m.links[u]=nil end
- if m.linksExit and m.linksExit[u] then X.cut(m.linksExit[u]) m.linksExit[u]=nil end
-end
 -- R7 §17.3.17 Q Tether: controllable multi-links (cast on ally toggles link on/off, max 3 allies)
-R.skill("link","wisp_tether",function(m,a,o,h,u)
+local linkAbility=R.skill("link","wisp_tether",function(m,a,o,h,u)
  if not X.live(u) or u==h or u:GetTeamNumber()~=h:GetTeamNumber() then return end
  m.links=m.links or {} m.linksExit=m.linksExit or {}
  if m.links[u] then
@@ -260,16 +454,47 @@ R.skill("link","wisp_tether",function(m,a,o,h,u)
   X.log("TETHER_BREAK",h,u)
   return
  end
- local cnt=0 for v in pairs(m.links) do if X.live(v) then cnt=cnt+1 else unlink(m,v) end end
+ local cnt=0 for v in pairs(m.links) do if X.live(v) and not v.wcGone then cnt=cnt+1 else unlink(m,v) end end
  if cnt>=IoR7.CFG.maxLinks then return end
- m.links[u]=R.line("link",h:GetAbsOrigin(),u:GetAbsOrigin())
+ local hp=h:GetAbsOrigin() local up=u:GetAbsOrigin()
+ m.links[u]=R.line("link",hp+Vector(0,0,85),up+Vector(0,0,85))
+ syncChargeModifier(m,h,m.on)
  h:EmitSound("Hero_Wisp.Tether")
  X.log("TETHER_ADD",h,u,cnt+1)
 end,true)
+function linkAbility:GetCooldown(i)
+ local cd=self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)
+ return (cd and cd>0) and cd or 0.4
+end
+function linkAbility:GetManaCost(i)
+ local mc=self.BaseClass and self.BaseClass.GetManaCost and self.BaseClass.GetManaCost(self,i)
+ return (mc and mc>0) and mc or 15
+end
+function linkAbility:CastFilterResultTarget(u)
+ local h=self:GetCaster()
+ if not u or u:IsNull() or u==h or u:GetTeamNumber()~=h:GetTeamNumber() then return UF_FAIL_CUSTOM end
+ if (u.IsRealHero and not u:IsRealHero()) or (u.IsIllusion and u:IsIllusion()) then return UF_FAIL_CUSTOM end
+ if IsServer() then
+  local m=h:FindModifierByName("modifier_winter_gifts")
+  if m and m.links and not m.links[u] then
+   local cnt=0
+   for v in pairs(m.links) do if X.live(v) and not v.wcGone then cnt=cnt+1 end end
+   if cnt>=IoR7.CFG.maxLinks then return UF_FAIL_CUSTOM end
+  end
+ end
+ return UF_SUCCESS
+end
+function linkAbility:GetCustomCastErrorTarget(u)
+ local h=self:GetCaster()
+ if not u or u:IsNull() or u==h then return "Нельзя связать себя" end
+ if u:GetTeamNumber()~=h:GetTeamNumber() then return "Цель должна быть союзником" end
+ if (u.IsRealHero and not u:IsRealHero()) or (u.IsIllusion and u:IsIllusion()) then return "Только союзные герои" end
+ return "Максимум 3 связи"
+end
 R.skill("inward","wisp_spirits_in",function(m) m.rad=-1 end,true)
 R.skill("outward","wisp_spirits_out",function(m) m.rad=1 end,true)
-R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
- if u==h or m.rotating then return end
+local rotateAbility=R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
+ if u==h or m.rotating or not X.live(u) or u:GetTeamNumber()~=h:GetTeamNumber() then return end
  local life=R.val(o,"spirit_duration",15)
  local lock=R.buff(h,h,"bigspirit",life,a)
  local start=X.now() local ang=0 local r=300 local t=start local hits={}
@@ -279,6 +504,7 @@ R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
   local ab=h:FindAbilityByName(k)
   if ab and ab:IsActivated() then disabled[ab]=true ab:SetActivated(false) end
  end
+ m.rotatingDisabled=disabled
  X.timer(h,0,function()
   if not X.live(h) or not X.live(u) or u.wcGone or not X.valid(lock) or m.on[2]==0 then return end
   local dt=X.now()-t t=X.now()
@@ -294,23 +520,150 @@ R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
   return .025
  end,function()
   m.rotating=nil
-  for ab in pairs(disabled) do if X.valid(ab) and not ab:IsHidden() then ab:SetActivated(true) end end
+  local restore=m.rotatingDisabled or disabled
+  m.rotatingDisabled=nil
+  for ab in pairs(restore) do if X.valid(ab) and not ab:IsHidden() then ab:SetActivated(true) end end
   X.release(h,lock)
  end)
 end)
+function rotateAbility:CastFilterResultTarget(u)
+ local h=self:GetCaster()
+ if not u or u:IsNull() or u==h or u:GetTeamNumber()~=h:GetTeamNumber() then return UF_FAIL_CUSTOM end
+ if (u.IsRealHero and not u:IsRealHero()) or (u.IsIllusion and u:IsIllusion()) then return UF_FAIL_CUSTOM end
+ if IsServer() then
+  local m=h:FindModifierByName("modifier_winter_gifts")
+  if m and m.rotating then return UF_FAIL_CUSTOM end
+ end
+ return UF_SUCCESS
+end
+function rotateAbility:GetCustomCastErrorTarget(u)
+ local h=self:GetCaster()
+ if not u or u:IsNull() or u==h then return "Нельзя выбрать себя" end
+ if u:GetTeamNumber()~=h:GetTeamNumber() then return "Цель должна быть союзником" end
+ if (u.IsRealHero and not u:IsRealHero()) or (u.IsIllusion and u:IsIllusion()) then return "Только союзные герои" end
+ return "Уже в форме духа"
+end
+local function stepPortals(m,h,on)
+ if not m or not X.valid(h) then return false end
+ local now=X.now()
+ local ownerKey=h:entindex()
+ local pair=IoR7.activePortals[ownerKey]
+ if not pair then m.portals=nil return false end
+ if now>=pair.expiresAt or not on or on[4]==0 or not X.live(h) then
+  IoR7.clearPortals(ownerKey)
+  m.portals=nil
+  clearPortalFx(m)
+  return false
+ end
+ m.portals=pair
+ if pair.active then
+  local tpFxKey=(X.fx and X.fx.portalTp) and "portalTp" or "rift"
+  R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(ally)
+   if X.live(ally) then
+    local ap=ally:GetAbsOrigin()
+    local latched=ally:HasModifier("modifier_wc_greevil_drag")
+    local tp,dest=IoR7.stepUnitPortalCheck(pair,ally:entindex(),{x=ap.x,y=ap.y,z=ap.z},latched)
+    if tp and dest then
+     local gp=GetGroundPosition(Vector(dest.x,dest.y,dest.z),ally)
+     FindClearSpaceForUnit(ally,gp,true)
+     X.pop(tpFxKey,gp,IoR7.CFG.portalTriggerRadius)
+    end
+   end
+  end)
+ end
+ return true
+end
+local function ensurePortalThinker(m,h)
+ if m.portalThinkActive then return end
+ m.portalThinkActive=true
+ local gen=(m.portalThinkGen or 0)+1
+ m.portalThinkGen=gen
+ X.timer(h,IoR7.CFG.portalTick,function()
+  if m.portalThinkGen~=gen or not X.live(h) then return end
+  if stepPortals(m,h,m.on) then return IoR7.CFG.portalTick end
+ end,function()
+  if m.portalThinkGen==gen then m.portalThinkActive=false end
+ end)
+end
 -- R7 §17.3.17 R Relocate: Portal Pair (A <-> B) placed on ground using shared winter/spatial.lua!
-R.skill("move","wisp_relocate",function(m,a,o,h,u,p)
+local moveAbility=R.skill("move","wisp_relocate",function(m,a,o,h,u,p)
  if not GridNav:IsTraversable(p) or GridNav:IsBlocked(p) then return end
  local ownerKey=h:entindex()
  local pair,err=IoR7.placePortal(ownerKey,{x=p.x,y=p.y,z=p.z},X.now())
  if not pair then return end
- if m.portalFxA then X.cut(m.portalFxA) m.portalFxA=nil end
- if m.portalFxB then X.cut(m.portalFxB) m.portalFxB=nil end
- if pair.a then m.portalFxA=X.particle("rift",Vector(pair.a.x,pair.a.y,pair.a.z),135) end
- if pair.b then m.portalFxB=X.particle("rift",Vector(pair.b.x,pair.b.y,pair.b.z),135) end
+ m.portals=pair
+ clearPortalFx(m)
+ -- Persistent ring VFX: uses X.fx.portal if registered by roster.lua, else precached X.fx.dome (arc_warden_magnetic.vpcf, UNVERIFIED_CP)
+ local portalFxKey=(X.fx and X.fx.portal) and "portal" or "dome"
+ local fxR=IoR7.CFG.portalTriggerRadius
+ if pair.a then m.portalFxA=X.particle(portalFxKey,Vector(pair.a.x,pair.a.y,pair.a.z),fxR) end
+ if pair.b then m.portalFxB=X.particle(portalFxKey,Vector(pair.b.x,pair.b.y,pair.b.z),fxR) end
+ ensurePortalThinker(m,h)
  h:EmitSound("Hero_Wisp.Relocate")
  X.log("IO_PORTAL",h,nil,pair.gen,pair.active)
 end,true)
+function moveAbility:GetCooldown(i)
+ return IoR7.CFG.portalCooldown
+end
+function moveAbility:CastFilterResultLocation(p)
+ if not p then return UF_FAIL_CUSTOM end
+ if IsServer() then
+  if GridNav and (not GridNav:IsTraversable(p) or GridNav:IsBlocked(p)) then return UF_FAIL_CUSTOM end
+  local h=self:GetCaster()
+  local m=h and h:FindModifierByName("modifier_winter_gifts")
+  local pair=m and m.portals or (h and IoR7.activePortals[h:entindex()] or nil)
+  local ok=IoR7.canPlacePortal(pair,{x=p.x,y=p.y,z=p.z},X.now())
+  if not ok then return UF_FAIL_CUSTOM end
+ end
+ return UF_SUCCESS
+end
+function moveAbility:GetCustomCastErrorLocation()
+ return "Точка недоступна или слишком близко к другому порталу"
+end
+function I.cast(m,e,h,on)
+ if not m or not e or e.unit~=h or not e.ability then return end
+ local k=e.ability:GetAbilityName()
+ if k=="wisp_tether" and (not on or on[1]==0) then
+  local target=e.target or (e.ability.GetCursorTarget and e.ability:GetCursorTarget())
+  if X.live(target) and target~=h and target:GetTeamNumber()==h:GetTeamNumber() then
+   m.nativeTetherTarget=target
+   m.nativeTetherCastAt=X.now()
+  end
+ elseif k=="wisp_tether_break" then
+  m.nativeTetherTarget=nil
+  m.nativeTetherCastAt=nil
+ end
+end
+function I.cleanup(m)
+ if not m then return end
+ m.portalThinkGen=(m.portalThinkGen or 0)+1
+ m.portalThinkActive=false
+ local h=m.h
+ local ownerKey=(X.valid(h) and h:entindex()) or (m.portals and m.portals.ownerKey)
+ if ownerKey~=nil then IoR7.clearPortals(ownerKey) end
+ m.portals=nil
+ clearPortalFx(m)
+ clearAllLinks(m)
+ m.nativeTetherTarget=nil
+ m.nativeTetherCastAt=nil
+ m.empathyPreReduced=nil
+ m.empathyGuard=false
+ m.empathyModGuard=false
+ m.rotating=nil
+ if m.rotatingDisabled then
+  for ab in pairs(m.rotatingDisabled) do
+   if X.valid(ab) and not ab:IsHidden() then ab:SetActivated(true) end
+  end
+  m.rotatingDisabled=nil
+ end
+ if X.valid(h) then
+  h:RemoveModifierByName("modifier_wc_charge")
+  h:RemoveModifierByName("modifier_wc_bigspirit")
+ end
+end
+function I.death(m,e,h,on)
+ if e and e.unit==h then I.cleanup(m) end
+end
 function I.sync(m,e,h,on)
  -- E Overcharge remains standard (Gift 3 is Innate Equilibrium "Эмпатия"!)
  R.swap(m,"link",on[1]==1)
@@ -321,42 +674,31 @@ function I.sync(m,e,h,on)
   local a=R.swap(m,k,on[2]==1)
   if a and on[2]==1 then a:SetActivated(m.rotating==true) end
  end
+ if on[1]==0 then clearAllLinks(m) end
+ if on[4]==0 then
+  m.portalThinkGen=(m.portalThinkGen or 0)+1
+  m.portalThinkActive=false
+  IoR7.clearPortals(h:entindex())
+  m.portals=nil
+  clearPortalFx(m)
+ end
+ syncChargeModifier(m,h,on)
 end
 function I.tick(m,e,h,on)
  require("winter.wardrobe").refreshIo(h)
+ if not X.live(h) then I.cleanup(m) return end
  local now=X.now()
  local tether=h:FindAbilityByName("wisp_tether")
  local range=tether and tether:GetCastRange(h:GetAbsOrigin(),nil) or 1000
  if range<=0 then range=1000 end
  m.links=m.links or {} m.linksExit=m.linksExit or {}
- local ownerKey=h:entindex()
- local pair=IoR7.activePortals[ownerKey]
- if pair and (now>=pair.expiresAt or on[4]==0 or not X.live(h)) then
-  IoR7.clearPortals(ownerKey)
-  if m.portalFxA then X.cut(m.portalFxA) m.portalFxA=nil end
-  if m.portalFxB then X.cut(m.portalFxB) m.portalFxB=nil end
-  pair=nil
- end
- -- Portal traversal check for allied heroes (with per-unit exit lockout & Greevil safety guard)
- if pair and pair.active then
-  R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(ally)
-   if X.live(ally) then
-    local ap=ally:GetAbsOrigin()
-    local latched=ally:HasModifier("modifier_wc_greevil_drag")
-    local tp,dest=IoR7.stepUnitPortalCheck(pair,ally:entindex(),{x=ap.x,y=ap.y,z=ap.z},latched)
-    if tp and dest then
-     local gp=GetGroundPosition(Vector(dest.x,dest.y,dest.z),ally)
-     FindClearSpaceForUnit(ally,gp,true)
-     X.pop("rift",gp,120)
-    end
-   end
-  end)
- end
+ if on[1]==0 then clearAllLinks(m) end
+ stepPortals(m,h,on)
  -- Portal-aware Tether length & dual-segment visuals (R7 §17.3.17: e.g. 300 + 400 = 700 stays linked!)
  local hp=h:GetAbsOrigin()
  for u,id in pairs(m.links) do
   local effDist,mode,pPair=IoR7.effectiveTetherDistance({x=hp.x,y=hp.y,z=hp.z},X.live(u) and u:GetAbsOrigin() or hp)
-  if not X.live(h) or not X.live(u) or u.wcGone or on[1]==0 or effDist>range then
+  if not X.live(u) or u.wcGone or on[1]==0 or effDist>range then
    unlink(m,u)
   else
    local up=u:GetAbsOrigin()
@@ -369,34 +711,50 @@ function I.tick(m,e,h,on)
     local extP=(mode=="a_to_b") and pPair.b or pPair.a
     ParticleManager:SetParticleControl(id,0,hp+Vector(0,0,85))
     ParticleManager:SetParticleControl(id,1,Vector(entP.x,entP.y,entP.z+85))
-    if not m.linksExit[u] then m.linksExit[u]=R.line("link",Vector(extP.x,extP.y,extP.z),up) end
+    if not m.linksExit[u] then m.linksExit[u]=R.line("link",Vector(extP.x,extP.y,extP.z+85),up+Vector(0,0,85)) end
     ParticleManager:SetParticleControl(m.linksExit[u],0,Vector(extP.x,extP.y,extP.z+85))
     ParticleManager:SetParticleControl(m.linksExit[u],1,up+Vector(0,0,85))
    end
   end
  end
- if not X.live(h) then return end
- if h:HasShard() and tether and now>=(m.tetherTick or -1) then
+ if h:HasShard() and on[1]==1 and tether and now>=(m.tetherTick or -1) then
   local period=R.val(tether,"tick_rate",.5)
   m.tetherTick=now+period
   local seen={}
+  local segDmg=period*R.val(tether,"damage",120)
+  local healPct=R.val(tether,"damage_to_heal",50)/100
   for ally in pairs(m.links) do
-   for _,enemy in ipairs(FindUnitsInLine(h:GetTeamNumber(),hp,ally:GetAbsOrigin(),nil,60,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,0)) do
-    if enemy.winterFoe and not seen[enemy] then
-     seen[enemy]=true
-     local dealt=ApplyDamage({victim=enemy,attacker=h,ability=tether,damage=period*R.val(tether,"damage",120),damage_type=DAMAGE_TYPE_MAGICAL})
-     h:Heal(dealt*R.val(tether,"damage_to_heal",50)/100,tether)
+   if X.live(ally) then
+    local up=ally:GetAbsOrigin()
+    local _,mode,pPair=IoR7.effectiveTetherDistance({x=hp.x,y=hp.y,z=hp.z},{x=up.x,y=up.y,z=up.z})
+    local segments={}
+    if mode=="direct" or not pPair then
+     segments[1]={hp,up}
+    else
+     local entP=(mode=="a_to_b") and pPair.a or pPair.b
+     local extP=(mode=="a_to_b") and pPair.b or pPair.a
+     segments[1]={hp,Vector(entP.x,entP.y,entP.z)}
+     segments[2]={Vector(extP.x,extP.y,extP.z),up}
+    end
+    for _,seg in ipairs(segments) do
+     for _,enemy in ipairs(FindUnitsInLine(h:GetTeamNumber(),seg[1],seg[2],nil,60,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,0)) do
+      if enemy.winterFoe and not seen[enemy] then
+       seen[enemy]=true
+       local dealt=ApplyDamage({victim=enemy,attacker=h,ability=tether,damage=segDmg,damage_type=DAMAGE_TYPE_MAGICAL})
+       h:Heal(dealt*healPct,tether)
+      end
+     end
     end
    end
   end
  end
- local b=h:FindModifierByName("modifier_wc_charge") or R.buff(h,h,"charge",-1,tether)
- if b then b.m=m end
+ syncChargeModifier(m,h,on)
 end
 function I.status(m)
- local cnt=0 for v in pairs(m.links or {}) do if X.live(v) then cnt=cnt+1 end end
- local pct=math.floor(IoR7.transferSharePerAlly(cnt)*100)
- return "Связи "..cnt.."/3 • Передача "..pct.."% • "..(m.on[3]==1 and "Эмпатия 70/30" or "Equilibrium")
+ local list=getActiveLinks(m,m.h)
+ local cnt=#list
+ local pct=(m.on and m.on[1]==1) and math.floor(IoR7.transferSharePerAlly(cnt)*100) or 0
+ return "Связи "..cnt.."/3 • Передача "..pct.."% • "..((m.on and m.on[3]==1) and "Эмпатия 70/30" or "Equilibrium")
 end
 local fire=R.mod("flightfire",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE,MODIFIER_PROPERTY_IGNORE_MOVESPEED_LIMIT,MODIFIER_PROPERTY_MOVESPEED_LIMIT})
 function fire:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()*C.haste end

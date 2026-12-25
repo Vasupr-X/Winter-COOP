@@ -5,20 +5,24 @@
 --   R Relocate: Portal Pair (A <-> B) built on shared winter/spatial.lua with exit lockout & portal-aware Tether length
 local Spatial = require("winter.spatial")
 local Trace = require("winter.trace")
+local RosterCfg = require("winter.roster_cfg")
 
 local IoR7 = {}
 
 IoR7.CFG = {
- maxLinks = 3, -- Io + up to 3 allies = 4 heroes total
+ maxLinks = RosterCfg.links or 3, -- Io + up to 3 allies = 4 heroes total
  totalTransferEfficiency = 1.50, -- 150% split equally: 1->150%, 2->75%, 3->50%
- portalMinSeparation = 300, -- [П]
- portalTriggerRadius = 110, -- [П]
- portalExitLockoutRadius = 175, -- prevents infinite ping-pong until unit walks outside [П]
- portalDuration = 25.0, -- [П]
+ portalMinSeparation = RosterCfg.portalMinSeparation or 300, -- [П]
+ portalTriggerRadius = RosterCfg.portalTriggerRadius or 110, -- [П]
+ portalExitLockoutRadius = RosterCfg.portalExitLockoutRadius or 175, -- prevents infinite ping-pong until unit walks outside [П]
+ portalDuration = RosterCfg.portalDuration or 25.0, -- [П]
+ portalCooldown = RosterCfg.portalCooldown or 12.0, -- [П]
+ portalTick = RosterCfg.portalTick or 0.05, -- [П] 20 Hz active portal traversal poll
  allowHeroWithGreevilsThroughPortal = false, -- [П] open design decision; never silently strips Greevils!
 }
 
-IoR7.empathyGuard = false -- strict anti-recursion guard
+IoR7.empathyGuard = false -- strict anti-recursion guard (damage)
+IoR7.empathyModGuard = false -- strict anti-recursion guard (modifier duration split)
 IoR7.activePortals = {} -- [ownerKey] = { gen, a, b, active, expiresAt, lockouts = { [unitKey] = exitPortalId } }
 
 -- Exact R7 §17.3.17 Q Tether per-ally heal/mana transfer multiplier.
@@ -61,21 +65,52 @@ function IoR7.computeEmpathySplit(amount, isIoOriginal, originalAllyId, linkedAl
  return out
 end
 
+-- Pure-Lua eligibility check for Empathy modifier duration splitting (R7 §17.3.17).
+-- Excludes internal trackers, permanent/aura modifiers (duration <= 0), items, and native Io modifiers.
+function IoR7.isEmpathyEligibleModifier(modName, duration, opts)
+ if type(modName) ~= "string" or modName == "" then return false end
+ local dur = tonumber(duration) or -1
+ if dur <= 0 then return false end
+ if opts and (opts.isAura or opts.isAoeSecondary) then return false end
+ if modName:find("^modifier_wc_") or modName:find("^modifier_winter_") or modName:find("^modifier_item_") or modName:find("^modifier_wisp_") or modName:find("^modifier_fountain_") or modName:find("^modifier_aura_") then
+  return false
+ end
+ return true
+end
+
 -- =========================================================================
 -- Portal Pair State Machine (Shared Space Logic via winter/spatial.lua)
 -- =========================================================================
 
+-- Check whether a portal end can be placed at pos without violating minimum separation.
+-- Accepts either a portal pair table (e.g. m.portals) or an ownerKey in IoR7.activePortals.
+function IoR7.canPlacePortal(pairOrOwner, pos, now)
+ if not pos then return false, "invalid_position" end
+ local p = (type(pairOrOwner) == "table") and pairOrOwner or (pairOrOwner ~= nil and IoR7.activePortals[pairOrOwner] or nil)
+ if not p then return true, nil end
+ if p.expiresAt and now and now >= p.expiresAt then return true, nil end
+ local other = (p.nextSlot == "a") and p.b or p.a
+ if other and Spatial.dist2D(pos, other) < IoR7.CFG.portalMinSeparation then
+  return false, "too_close_to_other_portal"
+ end
+ return true, nil
+end
+
 function IoR7.placePortal(ownerKey, pos, now)
  now = now or 0
  local p = IoR7.activePortals[ownerKey]
+ if p and p.expiresAt and now >= p.expiresAt then
+  IoR7.activePortals[ownerKey] = nil
+  p = nil
+ end
  if not p then
   p = { ownerKey = ownerKey, gen = 1, a = nil, b = nil, active = false, expiresAt = now + IoR7.CFG.portalDuration, lockouts = {}, nextSlot = "a" }
   IoR7.activePortals[ownerKey] = p
  end
  -- Reject placing second end closer than portalMinSeparation to existing end
- local other = (p.nextSlot == "a") and p.b or p.a
- if other and Spatial.dist2D(pos, other) < IoR7.CFG.portalMinSeparation then
-  return nil, "too_close_to_other_portal"
+ local okPlace, reason = IoR7.canPlacePortal(p, pos, now)
+ if not okPlace then
+  return nil, reason
  end
  p.gen = p.gen + 1
  p.lockouts = {} -- clean generation reset
