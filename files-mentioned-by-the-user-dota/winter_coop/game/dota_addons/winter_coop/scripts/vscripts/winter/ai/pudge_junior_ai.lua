@@ -24,6 +24,7 @@ PJ.cfg={
  hookParallelOffset=145,
  repositionSideDist=220,
  fatherAssistWindow=1.6,
+ fatherImitateWindow=2.5,
 
  -- Combat ranges & thresholds
  rotEngageRange=240,
@@ -225,6 +226,9 @@ function PJ.computeParallelHookAim(sonPos,fatherPos,fatherFwd,targetPos,blockers
   local eval=PJ.evaluateHookShot(sonPos,aim,blockers,fatherEntity,cfg)
   if eval.clear then
    eval.parallelOffset=offset*side
+   eval.directAimPos=targetPos
+   eval.flankPos=vec((sonPos.x or 0)+rx*side*offset,(sonPos.y or 0)+ry*side*offset,sonPos.z or 0)
+   eval.parallelSide=side
    eval.reason="parallel_assist_hook"
    return eval
   end
@@ -257,7 +261,8 @@ function PJ.selectBestHook(ctx,cfg)
     for _,other in ipairs(enemies) do
      if other~=enemy and isAlive(other) then blockers[#blockers+1]=other end
     end
-    local eval=PJ.evaluateHookShot(sonPos,ep,blockers,father,cfg)
+    local directEval=PJ.evaluateHookShot(sonPos,ep,blockers,father,cfg)
+    local eval=directEval
     local priorityBonus=0
     if forced and enemy==forced then priorityBonus=priorityBonus+0.30 end
     if ctx.fatherTarget and enemy==ctx.fatherTarget then priorityBonus=priorityBonus+0.12 end
@@ -265,6 +270,11 @@ function PJ.selectBestHook(ctx,cfg)
     if fatherAssist then
      local parallelEval=PJ.computeParallelHookAim(sonPos,fatherPos,ctx.fatherFwd,ep,blockers,father,cfg)
      if parallelEval and (not eval.clear or enemy==ctx.fatherHookTarget) then
+      parallelEval.directClear=directEval.clear
+      parallelEval.directEval=directEval
+      if parallelEval.flankPos then
+       parallelEval.flankClear=PJ.evaluateHookShot(parallelEval.flankPos,ep,blockers,father,cfg).clear
+      end
       eval=parallelEval
       priorityBonus=priorityBonus+0.12
      elseif enemy~=ctx.fatherHookTarget then
@@ -299,20 +309,34 @@ function PJ.findActiveThreat(ctx,cfg)
   if hp then
    local d=dist2D(sonPos,hp)
    if d<=rad then
-    local sev=(hz.severity or 3)
+    local sev=(hz.severity or (hz.telegraph and 3 or 3))
     if not bestThreat or sev>bestThreat.severity then
-     bestThreat={pos=hp,radius=rad,severity=sev,kind=hz.kind or "hazard",id=hz.id or "hz"}
+     bestThreat={pos=hp,radius=rad,severity=sev,kind=hz.kind or (hz.telegraph and "telegraph" or "hazard"),id=hz.id or "hz"}
     end
    end
   end
  end
  for _,e in ipairs(ctx.enemies or {}) do
-  if isAlive(e) and e.IsCastingAbility and e:IsCastingAbility() then
+  if isAlive(e) then
    local ep=posOf(e)
-   local d=dist2D(sonPos,ep)
-   if d<=420 then
-    if not bestThreat or 2.5>bestThreat.severity then
-     bestThreat={pos=ep,radius=420,severity=2.5,kind="enemy_cast",id="cast_"..tostring(e.entindex and e:entindex() or 0)}
+   local atk=e.activeAttack or (ctx.bossAttacks and ctx.bossAttacks[e]) or nil
+   if atk or e.wcBusy==true then
+    local atkPos=(type(atk)=="table" and (atk.pos or atk.targetPos or atk.origin or (atk.hint and atk.hint.pos))) or ep
+    local atkRad=(type(atk)=="table" and tonumber(atk.radius)) or 420
+    if atkPos and dist2D(sonPos,atkPos)<=atkRad+75 then
+     local sev=(type(atk)=="table" and tonumber(atk.severity)) or 3.0
+     if not bestThreat or sev>bestThreat.severity then
+      local atkId=(type(atk)=="table" and atk.id) or (e.entindex and e:entindex() or 0)
+      bestThreat={pos=atkPos,radius=atkRad+75,severity=sev,kind=atk and "boss_lua_attack" or "boss_busy_windup",id="lua_atk_"..tostring(atkId)}
+     end
+    end
+   end
+   if e.IsCastingAbility and e:IsCastingAbility() then
+    local d=dist2D(sonPos,ep)
+    if d<=420 then
+     if not bestThreat or 2.5>bestThreat.severity then
+      bestThreat={pos=ep,radius=420,severity=2.5,kind="enemy_cast",id="cast_"..tostring(e.entindex and e:entindex() or 0)}
+     end
     end
    end
   end
@@ -320,13 +344,43 @@ function PJ.findActiveThreat(ctx,cfg)
  return bestThreat
 end
 
+local function isAbilityObjReady(a)
+ if not a or (a:GetLevel() or 0)<1 then return false end
+ if a.IsActivated and not a:IsActivated() then return false end
+ if a.IsFullyCastable and not a:IsFullyCastable() then return false end
+ if a.GetCooldownTimeRemaining and a:GetCooldownTimeRemaining()>0.05 then return false end
+ return true
+end
+
 local function isAbilityReady(u,name)
  if not isAlive(u) or not u.FindAbilityByName then return false,nil end
  local a=u:FindAbilityByName(name)
- if not a or a:GetLevel()<1 then return false,nil end
- if a.IsFullyCastable and not a:IsFullyCastable() then return false,a end
- if a.GetCooldownTimeRemaining and a:GetCooldownTimeRemaining()>0.05 then return false,a end
+ if not isAbilityObjReady(a) then return false,a end
  return true,a
+end
+
+-- Resolve whichever Hook ability Junior currently has active (swapped wc_reverse_hook vs pudge_meat_hook)
+-- so readiness/cooldown checks ALWAYS target the exact ability being cast.
+function PJ.getActiveHookAbility(son,preferReverse)
+ if not isAlive(son) or not son.FindAbilityByName then return nil,nil end
+ local alt=son:FindAbilityByName("wc_reverse_hook")
+ local base=son:FindAbilityByName("pudge_meat_hook")
+ local altLvl=alt and (alt:GetLevel() or 0) or 0
+ local baseLvl=base and (base:GetLevel() or 0) or 0
+ local altSwapped=alt and altLvl>=1 and alt.IsHidden~=nil and not alt:IsHidden() and (not alt.IsActivated or alt:IsActivated())
+ local baseHidden=base and base.IsHidden~=nil and base:IsHidden()
+ if altSwapped and (baseHidden or preferReverse) then return alt,"wc_reverse_hook" end
+ if altSwapped and baseLvl<1 then return alt,"wc_reverse_hook" end
+ if base and baseLvl>=1 and not baseHidden then return base,"pudge_meat_hook" end
+ if alt and altLvl>=1 and (not alt.IsHidden or not alt:IsHidden()) and (not alt.IsActivated or alt:IsActivated()) then return alt,"wc_reverse_hook" end
+ if base and baseLvl>=1 then return base,"pudge_meat_hook" end
+ return nil,nil
+end
+
+local function isActiveHookReady(son,preferReverse)
+ local ab,name=PJ.getActiveHookAbility(son,preferReverse)
+ if not ab then return false,nil,nil end
+ return isAbilityObjReady(ab),ab,name
 end
 
 local function issueMove(son,pos,ai,throttle)
@@ -355,21 +409,34 @@ local function issueAttack(son,target,ai)
  ai.memory.lastAtkAt=t
 end
 
--- Execute Hook (supports both standard Hook and father's alt-cast Reverse Hook)
+-- Execute Hook (checks cooldown & casts the SAME active hook ability: swapped wc_reverse_hook or pudge_meat_hook)
 function PJ.castHookOn(ctx,targetPos,useReverse)
  local son,father=ctx.son,ctx.father
  if not isAlive(son) then return false,"dead" end
- local ready,a=isAbilityReady(son,"pudge_meat_hook")
- if not ready then return false,"cooldown" end
- local castAb=a
- if useReverse and son.FindAbilityByName then
-  local alt=son:FindAbilityByName("wc_reverse_hook") or (son.AddAbility and son:AddAbility("wc_reverse_hook"))
-  if alt then
-   alt:SetLevel(a:GetLevel())
-   alt:SetActivated(true)
-   son.wcForceHook=true
+ local ready,castAb,castName=isActiveHookReady(son,useReverse==true)
+ if not ready or not castAb then return false,"cooldown" end
+ if useReverse and castName=="pudge_meat_hook" and son.FindAbilityByName then
+  local alt=son:FindAbilityByName("wc_reverse_hook")
+  if alt and (alt:GetLevel() or 0)>=1 then
+   if not isAbilityObjReady(alt) then return false,"cooldown" end
    castAb=alt
+   castName="wc_reverse_hook"
+  elseif son.AddAbility then
+   local added=son:AddAbility("wc_reverse_hook")
+   if added then
+    local cd=(castAb.GetCooldownTimeRemaining and castAb:GetCooldownTimeRemaining()) or 0
+    added:SetLevel(castAb:GetLevel())
+    if added.SetHidden then added:SetHidden(false) end
+    if added.SetActivated then added:SetActivated(true) end
+    if cd>0 and added.StartCooldown then added:StartCooldown(cd) end
+    if not isAbilityObjReady(added) then return false,"cooldown" end
+    castAb=added
+    castName="wc_reverse_hook"
+   end
   end
+ end
+ if useReverse and castName=="wc_reverse_hook" then
+  son.wcForceHook=true
  end
  local pid=(father and father.GetPlayerOwnerID) and father:GetPlayerOwnerID() or -1
  local aim=clampGround(targetPos,son)
@@ -478,12 +545,14 @@ function PJ.createAI(opts)
      local ready=isAbilityReady(ctx.son,"pudge_dismember")
      if not ready then return 0 end
      local sp=posOf(ctx.son)
-     local target=ctx.forcedTarget or ctx.fatherTarget or ctx.nearestEnemy
+     local fatherDisRecent=ctx.fatherDismemberAt and ctx.now and (ctx.now-ctx.fatherDismemberAt)<=(cfg.fatherImitateWindow or 2.5)
+     local target=ctx.forcedTarget or (fatherDisRecent and isAlive(ctx.fatherDismemberTarget) and ctx.fatherDismemberTarget) or ctx.fatherTarget or ctx.nearestEnemy
      if not isAlive(target) then return 0 end
      local d=dist2D(sp,posOf(target))
      if d>(cfg.dismemberRange or 235) then return 0 end
-     if target.boss then return 0.62,{target=target},"dismember_boss" end
-     return 0.88,{target=target},"dismember_in_range"
+     local imitateBonus=fatherDisRecent and 0.14 or 0
+     if target.boss then return 0.62+imitateBonus,{target=target},fatherDisRecent and "imitate_dismember_boss" or "dismember_boss" end
+     return 0.88+imitateBonus,{target=target},fatherDisRecent and "imitate_dismember" or "dismember_in_range"
     end,
     start=function(ctx,payload)
      local ready,a=isAbilityReady(ctx.son,"pudge_dismember")
@@ -503,15 +572,19 @@ function PJ.createAI(opts)
    {
     id="cast_hook",label="Умный Meat Hook",minCommit=0.75,interruptThreshold=0.45,cooldown=0.8,
     evaluate=function(ctx,st)
-     local ready=isAbilityReady(ctx.son,"pudge_meat_hook")
+     local useReverse=(ctx.fatherAltHook==true)
+     local ready=isActiveHookReady(ctx.son,useReverse)
      if not ready then return 0 end
      local bestClear=PJ.selectBestHook(ctx,cfg)
      if not bestClear then return 0 end
-     local useReverse=(ctx.fatherAltHook==true)
-     return bestClear.total,{target=bestClear.target,pos=bestClear.eval.aimPos,reverse=useReverse},bestClear.eval.reason.." d="..math.floor(bestClear.eval.dist)
+     if bestClear.eval.reason=="parallel_assist_hook" and bestClear.eval.directClear==false then
+      return 0
+     end
+     local aimPos=bestClear.eval.directAimPos or (isAlive(bestClear.target) and posOf(bestClear.target)) or bestClear.eval.aimPos
+     return bestClear.total,{target=bestClear.target,pos=aimPos,reverse=useReverse},bestClear.eval.reason.." d="..math.floor(bestClear.eval.dist)
     end,
     start=function(ctx,payload)
-     local aim=payload.pos or (isAlive(payload.target) and posOf(payload.target))
+     local aim=(isAlive(payload.target) and posOf(payload.target)) or payload.pos
      if aim then PJ.castHookOn(ctx,aim,payload.reverse) end
     end,
     tick=function(ctx,payload,st)
@@ -524,9 +597,18 @@ function PJ.createAI(opts)
    {
     id="reposition_for_hook",label="Обход для чистого Hook",minCommit=0.70,interruptThreshold=0.30,cooldown=1.2,
     evaluate=function(ctx,st)
-     local ready=isAbilityReady(ctx.son,"pudge_meat_hook")
+     local useReverse=(ctx.fatherAltHook==true)
+     local ready=isActiveHookReady(ctx.son,useReverse)
      if not ready then return 0 end
      local bestClear,bestBlocked=PJ.selectBestHook(ctx,cfg)
+     if bestClear and bestClear.eval.reason=="parallel_assist_hook" and bestClear.eval.directClear==false then
+      local movePos=(bestClear.eval.flankClear and bestClear.eval.flankPos) or (bestClear.eval.directEval and bestClear.eval.directEval.repositionPos) or bestClear.eval.flankPos
+      if not movePos or not isNavFree(movePos) then
+       local fallback=bestClear.eval.directEval and bestClear.eval.directEval.repositionPos
+       if fallback and isNavFree(fallback) then movePos=fallback else return 0 end
+      end
+      return 0.78,{target=bestClear.target,pos=movePos},"flank_parallel_hook"
+     end
      if bestClear or not bestBlocked then return 0 end
      if not isNavFree(bestBlocked.eval.repositionPos) then return 0 end
      return 0.78,{target=bestBlocked.target,pos=bestBlocked.eval.repositionPos},"sidestep_"..tostring(bestBlocked.eval.reason)
@@ -553,8 +635,10 @@ function PJ.createAI(opts)
      for _,e in ipairs(ctx.enemies or {}) do
       if isAlive(e) and dist2D(sp,posOf(e))<=480 then nearCount=nearCount+1 end
      end
-     if nearCount==0 and (ctx.hpPct or 100)>75 then return 0 end
-     return 0.76,{},("meat_shield near=%d hp=%d%%"):format(nearCount,math.floor(ctx.hpPct or 100))
+     local fatherHeapRecent=ctx.fatherFleshHeapAt and ctx.now and (ctx.now-ctx.fatherFleshHeapAt)<=(cfg.fatherImitateWindow or 2.5)
+     if nearCount==0 and (ctx.hpPct or 100)>75 and not fatherHeapRecent then return 0 end
+     local score=0.76+(fatherHeapRecent and 0.12 or 0)
+     return score,{},(fatherHeapRecent and "imitate_meat_shield" or "meat_shield")..(" near=%d hp=%d%%"):format(nearCount,math.floor(ctx.hpPct or 100))
     end,
     start=function(ctx)
      local ready,a=isAbilityReady(ctx.son,"pudge_flesh_heap")
@@ -692,9 +776,17 @@ function PJ.perceive(m,son,father,ai)
  end
 
  local hazards={}
+ local bossAttacks={}
  local EM=GameRules and GameRules.WinterEncounters
  if EM and EM.objects and EM.objects.getHazards then
   hazards=EM.objects:getHazards() or {}
+ end
+ if EM and EM.bosses and EM.bosses.bosses then
+  for _,b in pairs(EM.bosses.bosses) do
+   if b and b.alive~=false and b.activeAttack and isAlive(b.entity) then
+    bossAttacks[b.entity]=b.activeAttack
+   end
+  end
  end
 
  local forced=ai.forcedTarget
@@ -706,9 +798,11 @@ function PJ.perceive(m,son,father,ai)
  local fatherTarget=(isAlive(father) and father.GetAttackTarget) and father:GetAttackTarget() or nil
  if fatherTarget and (not isAlive(fatherTarget) or not fatherTarget.winterFoe) then fatherTarget=nil end
 
- -- Manage Rot continuously based on immediate proximity & safety
+ -- Manage Rot continuously based on immediate proximity, father imitation & safety
+ local fatherRotRecent=m and m.lastFatherRotAt and (t-m.lastFatherRotAt)<=(PJ.cfg.fatherImitateWindow or 2.5)
+ local rotRange=fatherRotRecent and (PJ.cfg.rotEngageRange*1.4) or PJ.cfg.rotEngageRange
  local shouldRot=false
- if ai.enabled and (son:GetHealthPercent() or 100)>(PJ.cfg.retreatHpPct+8) and nearestEnemy and nearestDist<=PJ.cfg.rotEngageRange then
+ if ai.enabled and (son:GetHealthPercent() or 100)>(PJ.cfg.retreatHpPct+8) and nearestEnemy and nearestDist<=rotRange then
   shouldRot=true
  end
  PJ.syncRot({son=son},shouldRot)
@@ -722,10 +816,16 @@ function PJ.perceive(m,son,father,ai)
   fatherAltHook=m and m.on and m.on[1]==1 and m.lastFatherReverseHook==true,
   fatherHookAt=m and m.lastFatherHookAt or nil,
   fatherHookTarget=m and m.lastFatherHookTarget or nil,
+  fatherRotAt=m and m.lastFatherRotAt or nil,
+  fatherDismemberAt=m and m.lastFatherDismemberAt or nil,
+  fatherDismemberTarget=m and m.lastFatherDismemberTarget or nil,
+  fatherFleshHeapAt=m and m.lastFatherFleshHeapAt or nil,
+  fatherCast=m and m.lastFatherCast or nil,
   enemies=enemies,
   allies=allies,
   nearestEnemy=nearestEnemy,
   hazards=hazards,
+  bossAttacks=bossAttacks,
   forcedTarget=forced,
   hpPct=son:GetHealthPercent() or 100,
  }
