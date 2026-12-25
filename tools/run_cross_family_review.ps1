@@ -32,7 +32,7 @@ param(
     [string]$RepoRoot = "",
     [string]$OutReviewJson = "",
     [int]$MaxRetries = 3,
-    [int]$TimeoutSec = 180,
+    [int]$TimeoutSec = 240,
     [switch]$DryRun
 )
 
@@ -134,8 +134,11 @@ function Invoke-ProcessCaptured([string]$ExePath, [string[]]$ArgList, [string]$W
 
 function Test-FatalStderr([string]$StderrText) {
     if ([string]::IsNullOrWhiteSpace($StderrText)) { return $null }
-    $fatalPattern = '(?i)(loadCodeAssist|(?<!\w)fatal\b|panic:|connection\s+(refused|reset|closed)|context\s+deadline\s+exceeded|timed\s+out|rate\s+limit|quota\s+exceeded|unauthorized|forbidden|authentication\s+failed|invalid\s+model|unknown\s+model|\bEOF\b|(?m)^\s*error[:\s])'
-    $m = [regex]::Match($StderrText, $fatalPattern)
+    # Ignore benign startup warning when agy proceeds and produces a valid verdict
+    $filtered = [regex]::Replace($StderrText, '(?m)^\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\s+FetchAvailableModels failed:[^\r\n]*\r?\n?', '')
+    if ([string]::IsNullOrWhiteSpace($filtered)) { return $null }
+    $fatalPattern = '(?i)(no\s+output\s+produced|required\s+the\s+"?command"?\s+permission|DEADLINE_EXCEEDED|print\s+timeout|Eligibility\s+check\s+failed|(?<!\w)fatal\b|panic:|connection\s+(refused|reset|closed)|context\s+deadline\s+exceeded|timed\s+out|rate\s+limit|quota\s+exceeded|unauthorized|forbidden|authentication\s+failed|invalid\s+model|unknown\s+model|(?m)^\s*error[:\s])'
+    $m = [regex]::Match($filtered, $fatalPattern)
     if ($m.Success) { return $m.Value }
     return $null
 }
@@ -230,11 +233,13 @@ if (-not (Test-Path -LiteralPath $evidenceDir)) {
 }
 
 $diffRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "diff", "${BaseRef}..HEAD") $resolvedRepoRoot 60
+$diffCodeRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "diff", "${BaseRef}..HEAD", "--", ":!*.json", ":!docs/technical-findings/*.md") $resolvedRepoRoot 60
 $statRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "diff", "--stat", "${BaseRef}..HEAD") $resolvedRepoRoot 60
 $logRes  = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "log", "--oneline", "${BaseRef}..HEAD") $resolvedRepoRoot 60
 $statShortRes = Invoke-ProcessCaptured $gitCmd.Source @("-C", $resolvedRepoRoot, "status", "--short") $resolvedRepoRoot 30
 
 $diffPath = Join-Path $evidenceDir "git_diff.patch"
+$diffCodePath = Join-Path $evidenceDir "git_diff_code.patch"
 $statPath = Join-Path $evidenceDir "git_diff_stat.txt"
 $logPath = Join-Path $evidenceDir "git_log.txt"
 $statusPath = Join-Path $evidenceDir "git_status.txt"
@@ -244,6 +249,7 @@ $promptPath = Join-Path $evidenceDir "review_prompt.txt"
 $summaryPath = Join-Path $evidenceDir "review_summary.md"
 
 Write-Utf8NoBom $diffPath $diffRes.stdout
+Write-Utf8NoBom $diffCodePath $diffCodeRes.stdout
 Write-Utf8NoBom $statPath $statRes.stdout
 Write-Utf8NoBom $logPath $logRes.stdout
 Write-Utf8NoBom $statusPath $statShortRes.stdout
@@ -268,16 +274,28 @@ if (Test-Path -LiteralPath $validatorsScript) {
 Write-Utf8NoBom $valPath $valCombined
 Write-Utf8NoBom $valExitPath ([string]$valExit)
 
+$fullDiffBytes = [System.Text.Encoding]::UTF8.GetByteCount($diffRes.stdout)
+$codeDiffBytes = [System.Text.Encoding]::UTF8.GetByteCount($diffCodeRes.stdout)
+$diffGuidance = if ($fullDiffBytes -gt 120000) {
+    "- Code/script/rule diff patch (${codeDiffBytes} bytes — start here for fast focused audit): $diffCodePath`n- Full diff patch including large JSON/docs (${fullDiffBytes} bytes — spot-check selectively via read_file): $diffPath"
+} else {
+    "- Full diff patch (${fullDiffBytes} bytes): $diffPath"
+}
+
 $reviewPrompt = @"
-You are the Independent Red-Team Reviewer for Winter Coop (read-only plan mode).
+You are the Independent Red-Team Reviewer for Winter Coop (headless read-only plan mode).
 Review commit $reviewedCommitSha (tree $reviewedTreeSha) against base ref $BaseRef for request '$ReqId'.
 
-Read the RAW unparaphrased evidence files directly (do NOT edit any file):
-- Diff patch: $diffPath
+CRITICAL HEADLESS TOOL RULE:
+- NEVER call run_command, bash, powershell, or any command-execution tool. Command tools are disabled in headless mode and invoking one immediately aborts your turn with empty output!
+- Use ONLY read_file (never edit files, never run commands). Keep your reads targeted so you finish well inside the ${TimeoutSec}s timeout.
+
+Read the RAW unparaphrased evidence files directly:
 - Diff stat:  $statPath
 - Commit log: $logPath
 - Git status: $statusPath
 - Validators stdout (exit=$valExit): $valPath
+$diffGuidance
 
 Audit STRICTLY against:
 1. Approved design (Winter_Coop_Knowledge_Base.md / latest owner rulings — flag unapproved changes or contradictions).
@@ -287,7 +305,7 @@ Audit STRICTLY against:
 5. Evidence honesty (L1/L2/L3/L4 strictly separated; tests must verify real behavior and negative cases).
 6. If validators exit != 0 or critical bugs/security issues exist, you MUST issue CHANGES_REQUESTED.
 
-List concrete findings with file:line references.
+List concrete findings with file:line references (concise, focused on real defects/risks).
 End your response with EXACTLY one standalone verdict line:
 VERDICT: APPROVE_FOR_PLAYTEST
 or
@@ -295,7 +313,7 @@ VERDICT: CHANGES_REQUESTED
 "@
 Write-Utf8NoBom $promptPath $reviewPrompt
 
-$compactPrompt = "Independent read-only Red-Team review for Winter Coop req '$ReqId' (commit $reviewedCommitSha vs $BaseRef). Read instructions and raw evidence paths in '$promptPath', inspect the referenced diff/status/validator files (do NOT edit any file), list concrete file:line findings, and end with one exact standalone line: VERDICT: APPROVE_FOR_PLAYTEST or VERDICT: CHANGES_REQUESTED"
+$compactPrompt = "Headless read-only Red-Team review for Winter Coop req '$ReqId' (commit $reviewedCommitSha vs $BaseRef). CRITICAL: NEVER call run_command or any shell/command tool (it auto-denies and aborts headless turns); use ONLY read_file. Read '$promptPath', inspect the referenced evidence files (do NOT edit any file), list concrete file:line findings concisely, and end with one exact standalone line: VERDICT: APPROVE_FOR_PLAYTEST or VERDICT: CHANGES_REQUESTED"
 
 Write-Output "=== Winter Coop Cross-Family Review Wrapper ==="
 Write-Output "[INFO] req_id              : $ReqId"
