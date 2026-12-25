@@ -1,3 +1,43 @@
+# Elder Titan Multi-Spirit & Restorative Stomp Update (`feat/elder-titan-multi-spirit-update`)
+
+- **Активная ветка:** `feat/elder-titan-multi-spirit-update`
+- **База:** `origin/feat/elder-titan-r7-slice` (`3ce7a3a`, базовый игровой коммит `b00879cfe39283ef6a33128fb9ef04038541d816`)
+- **Commit SHA (реализация, тесты, KB/SPEC/findings):** `e70086682a8d15744f2cc99876310d5a9e12218f` (не объединено с `main` и `integration/r7-local`)
+- **Подробная сводка, таблица `[П]`, контракт пола и чек-листы:** [docs/technical-findings/ELDER_TITAN_R7.md](docs/technical-findings/ELDER_TITAN_R7.md) | [Winter_Coop_Knowledge_Base.md §17.8](Winter_Coop_Knowledge_Base.md) | [docs/SPEC_MATRIX_R7.md](docs/SPEC_MATRIX_R7.md)
+
+## Что изменено (по утверждённому решению владельца от 25.12.2026, §17.8)
+- **~6 независимых астральных духов (`ET.planSpirits`, `titan_spirit.lua`):** по 1 преследователю на живого героя + разнесённые опорные точки без слипания (`minSpiritSeparation = 380`, `minSpiritStompSeparation = 260`); независимый жизненный цикл `seek → stomp → return → dispose` без общей синхронизации.
+- **Строгий возвратный бафф (`elder_titan.lua`, `titan_modifiers.lua`):** пролётное касание (`touchDamage = 50`) не начисляет стаки; бонус к урону (`modifier_wc_et_return`, `+35` `[П]` за стак) начисляется **строго на физическом возврате духа** за каждого уникального героя, поражённого его Echo Stomp (без двойного подсчёта).
+- **Постоянное разрушение пола и строгий порог `> 50%` (`titan_floor.lua`):** отменены 8-секундный таймер авто-восстановления и сброс плит при смене HP-фазы; `Floor.drop` идемпотентен (повторный удар по разрушенной плите не увеличивает счётчик и не дублирует `part.pit`); ref-counted подсветка предупреждений `tile.warnCount`; строгий порог `destroyed * 2 > total` (`12/24` = false, `13/24` = true).
+- **Восстановительный Echo Stomp Титана (`ET.castRestorativeStomp`):** приоритетно запускается при `> 50%` разрушенной поверхности; радиус `850` `[П]`, физический урон `320` `[П]` + истинное оглушение `modifier_wc_et_stun` (`2.0` с `[П]`, `ACT_DOTA_DISABLED`), плиты не разрушает, восстанавливает все плиты (`Floor.restoreAll`), сбрасывает `bonusStacks = 0` и переводит счётчик `floorCycle` (защита от запоздавших духов предыдущего цикла); при прерывании контролем (stun/hex) не сбрасывает пол/стаки и повторяет попытку через `1.5` с `[П]`.
+- **Natural Order и 3 узора Earth Splitter (`cross_split`, `single_line`, `radial_fissure`):** сохранены; Earth Splitter никогда не разрушает пол.
+- **TestTools (`ai_r6_test_tools.lua`):** `boss.extra.et_spirits`, `boss.extra.et_restorative_stomp`, `boss.extra.et_floor_status`, `boss.extra.et_splitter`.
+
+## Затронутые файлы (0 правок в карте/материалах/моделях — без конфликтов с Codex)
+- Код и тесты (7): `winter/bosses/elder_titan.lua`, `winter/bosses/titan_floor.lua`, `winter/bosses/titan_spirit.lua`, `winter/bosses/titan_modifiers.lua`, `winter/bosses/titan_splitter.lua`, `winter/ai_r6_test_tools.lua`, `tools/smoke_mock_dota.lua`.
+- Документация (4): `Winter_Coop_Knowledge_Base.md`, `docs/technical-findings/ELDER_TITAN_R7.md`, `docs/SPEC_MATRIX_R7.md`, `HANDOFF.md`.
+- **Явная гарантия отсутствия коллизий с Codex:** внесено **0 правок** в `.vmap`, `.vmat`, `.vmdl` и `models/wc_et/*`; `titan_spirit.lua` не обращается к `tile.parts`; контракт `titan_floor.lua` (`F.mount`, `F.drop`, `F.restore`, `F.restoreAll`, `F.setWarning`, `F.tilesInArea`, `F.getDestructionStats`, `F.support`, `F.tick`, `F.clear`) стабилен и задокументирован.
+
+## Верификация (честное 4-уровневое разделение)
+- **`L1_STATIC`:** 0 новых падений (`1 FAIL, 1 WARN, 9 PASS` через `powershell -ExecutionPolicy Bypass -File tools/run_validators.ps1`; 136 Lua, 5 KV; `L1_AUTHOR_RULING_ET PASS`; pre-existing FAIL — Pudge Junior `hookParallelOffset`; pre-existing WARN — глобальный `tick()` 5 Гц).
+- **`L2_MOCK_LUA`:** **`23 PASS, 0 FAIL`** (`L2_TEST_TOOLS_CONTRACT` 217/12, `L2_BOSS_RUNTIME_ELDER_TITAN`, `L2_ET_SINGLE`, `L2_ET_FULL`, `L2_ET_MULTI_SPIRIT_DISTRIBUTION`, `L2_ET_INDEPENDENT_STOMP_AND_BUFF`, `L2_ET_FLOOR_ACCUMULATION_AND_THRESHOLD`, `L2_ET_EDGE_CASES_AND_CLEANUP`).
+- **`L3_ENGINE_TECH`:** **`PENDING_CODEX`** (см. чек-лист ниже; Dota 2 не запускалась).
+- **`L4_AUTHOR_PLAYTEST`:** **`PENDING_OWNER`**.
+
+## Единый чек-лист Codex L3 (Unified Codex L3 Action List)
+1. Починить чёрный материал плит (`models/wc_et/slab.vmdl`) и обеспечить видимую геометрию/материалы провала (`models/wc_et/pit.vmdl`, `.vmat`/освещение) поверх сохранённого API `titan_floor.lua`.
+2. Проверить локальный `pak01_dir.vpk` на зимний косметический сет Elder Titan вместо дефолтного `gear` (+ прекеш).
+3. Проверить `ACT_DOTA_DISABLED` (`modifier_wc_et_stun`) на моделях героев игроков (без T-pose/зависания).
+4. Проверить масштабирование CP1 частиц при радиусе `850` (`elder_titan_echo_stomp_physical.vpcf` и `darkmoon_generic_aoe.vpcf`, плюс `380` для духов).
+5. Проверить все звуки Elder Titan по `game_sounds_elder_titan.vsndevts_c`.
+6. Проверить callback-методы Natural Order (`titan_modifiers.lua:36-41`, pre-existing из `3ce7a3a`): убедиться в Workshop Tools / инспекторе клиента, что `modifier_wc_et_order_body` (`MODIFIER_PROPERTY_PHYSICAL_ARMOR_BASE_PERCENTAGE`, сейчас `GetModifierPhysicalArmorBase() -> -100` вместо `GetModifierPhysicalArmorBase_Percentage()`) реально снижает базовую броню героев, и проверить `modifier_wc_et_order_spirit` (`GetModifierMagicalResistanceBaseReduction`).
+7. Проверить загрузку `titan_modifiers.lua:1` на клиентской VM (`client` VM): убедиться в консоли Dota 2, что `require("winter.bosses.elder_titan").CFG` не даёт клиентских Lua-ошибок, `modifier_wc_et_return` отображает `+35 * stacks` бонусного урона в HUD-тултипе Elder Titan, а `modifier_wc_et_stun` рендерит `particles/generic_gameplay/generic_stunned.vpcf` над головой.
+8. Выполнить сборку ассетов в Source 2 Workshop Tools и безопасную локальную установку через `tools/install_local.ps1` с проверкой SHA-256.
+
+---
+
+## Предыдущая передача (`feat/elder-titan-r7-slice`)
+
 # Elder Titan R7 · передача на независимое ревью
 
 Ветка `origin/feat/elder-titan-r7-slice`, игровой SHA `b00879cfe39283ef6a33128fb9ef04038541d816`, основание `4d3aaa75ffc2ec6901f974fa3a665c11db846679`. Следующий коммит только документация. Не объединено с main и integration/r7-local.
