@@ -1,6 +1,9 @@
 return function(R)
 local X,C=R.X,R.config.void
 local M={} R.modules.faceless_void=M
+function M.precache(ctx)
+ PrecacheUnitByNameSync("npc_dota_hero_monkey_king",ctx)
+end
 local run=require("winter.run")
 local back=R.mod("backtrack",{MODIFIER_PROPERTY_AVOID_DAMAGE})
 function back:GetModifierAvoidDamage(e)
@@ -104,13 +107,26 @@ function zones:OnDestroy()
   end
  end
 end
+local function closeZone(m,z)
+ if not z or z.closed then return end
+ z.closed=true z.active=false
+ if z.fx then local fx=z.fx z.fx=nil X.cut(fx) end
+ for v,b in pairs(z.inside or {}) do
+  if X.valid(b) then b:Destroy() end
+  z.inside[v]=nil
+ end
+ if m and m.zones then m.zones[z]=nil end
+end
 R.skill("zone","faceless_void_chronosphere",function(m,a,o,h,u,p)
  -- R7 §17.3.10: Lengthened Time Zone duration so the gift feels impactful [П]
  local endAt=X.now()+math.max(8.0,(C.duration or 5)*1.5)
  local fx=X.particle("zone7",p,C.zone)
  local inside={}
+ local z={fx=fx,inside=inside,active=true}
+ m.zones=m.zones or {}
+ m.zones[z]=true
  X.timer(h,0,function()
-  if X.now()>=endAt then return end
+  if not z.active or X.now()>=endAt then return end
   R.allies(h,p,C.zone,function(v)
    if not X.valid(inside[v]) then inside[v]=R.buff(h,v,"ledger",endAt-X.now()+.1,a) end
   end)
@@ -128,7 +144,7 @@ R.skill("zone","faceless_void_chronosphere",function(m,a,o,h,u,p)
    end
   end
   return .03
- end,function() X.cut(fx) for _,b in pairs(inside) do if X.valid(b) then b:Destroy() end end end)
+ end,function() closeZone(m,z) end)
 end)
 local waves={}
 function R.timeRate(p,t)
@@ -150,27 +166,33 @@ local function accelerate(h,v)
  end)
 end
 function M.cast(m,e,h,on)
- if e.unit~=h then return end
+ if not m or not e or e.unit~=h or not e.ability then return end
  -- R7 §17.3.10: Gift 2 Pulse is CANCELLED (removed cleanly; do not invent unapproved replacement!).
  local abName=e.ability:GetAbilityName()
+ if abName=="wc_pulse" then return end
  if abName=="faceless_void_time_walk" then
   local q=e.ability:GetCursorPosition()
+  m.walkFx=m.walkFx or {}
+  local walkGen=m.walkGen or 0
   for _,u in ipairs(m.past or {}) do
    if X.live(u) then
     local p=u:GetAbsOrigin()
     u.wcPreWalkPos=Vector(p.x,p.y,p.z) -- saved for Reverse Time Walk (R7 §17.3.10)
     local t=X.now() local fx=X.particle("walk7",nil,nil,u)
+    m.walkFx[fx]=true
     X.timer(h,0,function()
-     if not X.live(u) then return end
+     if (m.walkGen or 0)~=walkGen or not X.live(u) then return end
      local f=math.min(1,(X.now()-t)/.38)
      u:SetAbsOrigin(p+(q-p)*f+Vector(0,0,360*f*(1-f)))
      if f<1 then return .02 end
      FindClearSpaceForUnit(u,q,true)
      if h:HasScepter() then
       local a=h:FindAbilityByName("faceless_void_time_lock")
-      X.area(h,a,q,350,(h:GetAverageTrueAttackDamage(nil)+a:GetSpecialValueFor("bonus_damage"))*C.landing)
+      if a then X.area(h,a,q,350,(h:GetAverageTrueAttackDamage(nil)+a:GetSpecialValueFor("bonus_damage"))*C.landing) end
      end
-    end,function() X.cut(fx) end)
+    end,function()
+     if m.walkFx and m.walkFx[fx] then m.walkFx[fx]=nil X.cut(fx) end
+    end)
    end
   end
  elseif abName=="faceless_void_time_walk_reverse" then
@@ -183,17 +205,37 @@ function M.cast(m,e,h,on)
   end
  end
 end
-function M.cleanup(m)
+local function clearPast(m)
+ if not m then return end
+ m.walkGen=(m.walkGen or 0)+1
+ if m.walkFx then
+  local ids={}
+  for id in pairs(m.walkFx) do ids[#ids+1]=id end
+  m.walkFx={}
+  for _,id in ipairs(ids) do X.cut(id) end
+ end
  for _,u in ipairs(m.past or {}) do X.remove(u) end
  m.past={}
+ m.nextPast=nil
+end
+function M.cleanup(m)
+ if not m then return end
+ clearPast(m)
+ local activeZones={}
+ for z in pairs(m.zones or {}) do activeZones[#activeZones+1]=z end
+ for _,z in ipairs(activeZones) do closeZone(m,z) end
+ m.zones={}
+ m.nextPast=nil
+ if X.valid(m.h) and m.h.RemoveModifierByName then m.h:RemoveModifierByName("modifier_wc_backtrack") end
 end
 function M.tick(m,e,h,on)
- if not h:IsAlive() or on[1]==0 then M.cleanup(m) m.nextPast=nil return end
+ if not X.live(h) or not on or on[1]==0 then clearPast(m) return end
  local t=X.now() m.past=m.past or {} m.nextPast=m.nextPast or t+C.interval
  if t>=m.nextPast then
   m.nextPast=t+C.interval
   if #m.past>=C.copies then X.remove(table.remove(m.past,1)) end
-  table.insert(m.past,image(h,h:GetAbsOrigin(),C.life))
+  local copy=image(h,h:GetAbsOrigin(),C.life)
+  if copy then table.insert(m.past,copy) end
  end
  for _,u in ipairs(m.past) do
   if X.live(u) and t>=(u.nextHit or -1) then
@@ -207,6 +249,10 @@ function M.tick(m,e,h,on)
  end
 end
 function M.sync(m,e,h,on)
+ if not m then return end
+ on=on or m.on or {}
+ -- R7 §17.3.10: Legacy G2 Pulse (slot 2) is cancelled; toggling on[2]==1 in test mode must be a safe no-op.
+ if on[2]==1 and R.spells and R.spells.pulse then R.swap(m,"pulse",false) end
  R.swap(m,"dilate",true) R.swap(m,"zone",on[3]==1)
  if X.live(h) and not h:HasModifier("modifier_wc_backtrack") then R.buff(h,h,"backtrack",-1) end
 end
