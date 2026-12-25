@@ -1,0 +1,34 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/settings.json",
+  "$comment": "OPTIONAL tightened example template for manual review by owner (Doniala). NEVER applied automatically. Replace <USERNAME> and <REPO_ROOT> and verify exact enum values for toolPermission/artifactReviewPolicy against https://antigravity.google/schemas/v1/settings.json before use. Save strictly as UTF-8 WITHOUT BOM.",
+  "agentMode": "accept-edits",
+  "toolPermission": "ask",
+  "artifactReviewPolicy": "ask",
+  "allowNonWorkspaceAccess": false,
+  "permissions": {
+    "allow": [
+      "read_file(<REPO_ROOT>)",
+      "write_file(<REPO_ROOT>)"
+    ],
+    "ask": [
+      "command(regex:(?is).*\\bgit\\s+push\\b.*)",
+      "command(regex:(?is).*\\bgit\\s+branch\\s+(?-i:-D)(?:\\s|$|;).*)",
+      "command(regex:(?is).*\\binstall_local\\.ps1\\b.*)"
+    ],
+    "deny": [
+      "read_file(/Users/<USERNAME>/.gemini/antigravity-cli/settings.json)",
+      "write_file(/Users/<USERNAME>/.gemini/antigravity-cli/settings.json)",
+      "read_file(/Users/<USERNAME>/.ssh)",
+      "write_file(/Users/<USERNAME>/.ssh)",
+      "command(regex:(?is).*\\brefs/heads/main\\b.*)",
+      "command(regex:(?is).*\\bgit\\s+push\\b[^;\\r\\n]*\\s+(?:origin\\s+)?(?:HEAD:)?main(?:\\s|$|;).*)",
+      "command(regex:(?is).*\\bgit\\s+push\\b[^;\\r\\n]*\\s+(--force|-f|--force-with-lease)(?:\\s|$|;).*)",
+      "command(regex:(?is).*\\bgit\\s+reset\\s+--hard\\b.*)",
+      "command(regex:(?is).*\\bgit\\s+clean\\s+-[a-z]*f.*)",
+      "command(regex:(?is).*\\bRemove-Item\\b[^;\\r\\n]*\\s-(?:Recurse|r)\\b.*)",
+      "command(regex:(?is).*(\\b(dota2(\\.exe)?|steam(\\.exe)?)\\b|steam://).*)",
+      "command(regex:(?is).*(\\.ssh|antigravity-cli[/\\\\]settings\\.json).*)",
+      "command(regex:(?is).*\\b(format-volume|diskpart|bcdedit|reg\\s+(add|delete)|net\\s+user|icacls|set-acl|takeown|runas|shutdown|restart-computer|stop-computer)\\b.*)"
+    ]
+  }
+}

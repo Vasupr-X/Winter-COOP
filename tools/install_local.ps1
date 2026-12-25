@@ -1,43 +1,80 @@
 <#
 .SYNOPSIS
-    Safe local installer for Winter Coop (Dota 2 custom game addon).
+    Safe hardened local installer for Winter Coop (Dota 2 custom game addon).
 .DESCRIPTION
-    Safely installs Winter Coop from this repository into a local Dota 2 installation
-    with automatic timestamped backup, deterministic copying scoped strictly to
-    dota_addons\winter_coop, mandatory SHA-256 verification of every installed file,
-    dry-run (-WhatIf) SHA-256 diff preview, and verified rollback (-Rollback).
+    Installs Winter Coop from this repository into a local Dota 2 installation
+    with 4 hard safety guards:
+      1. Branch / clean-tree / origin-sync validation.
+      2. Verified review-file & immutability check (git diff reviewed_commit_sha..HEAD
+         on files-mentioned-by-the-user-dota/ must be empty).
+      3. Atomic same-volume staging copy, full SHA-256 parity check BEFORE touching
+         live winter_coop, transaction journal (install_tx.json), Dota 2 process
+         check, timestamped backup, rename swap, crash recovery, and automatic
+         rollback on any failure (including dual game+content swap rollback).
+      4. Concurrent-run lock (install.lock) and external idempotency ledger
+         (applied_ledger.json) keyed by "<RequestId>|<ReviewedCommitSha>" with
+         live SHA-256 fingerprint verification.
 
+    Strictly operates only on hardcoded game\dota_addons\winter_coop and
+    (optionally) content\dota_addons\winter_coop inside -DotaRoot.
+    Never executes arbitrary commands from JSON and never launches Dota 2.
     Compatible with Windows PowerShell 5.1. Requires no Administrator privileges.
-    Never launches Dota 2 and never touches unrelated Steam/Valve files.
 .PARAMETER DotaRoot
-    Path to the Dota 2 installation root ("dota 2 beta"). Auto-detected from common
-    Steam locations if omitted.
+    Path to the Dota 2 installation root ("dota 2 beta"). Auto-detected if omitted.
 .PARAMETER RepoRoot
     Path to the Winter Coop repository root. Defaults to parent of tools/.
 .PARAMETER BackupDir
-    Directory where timestamped backups and manifests are stored.
-    Defaults to <DotaRoot>\winter_coop_backups (or %LOCALAPPDATA%\WinterCoopBackups
-    if <DotaRoot> is not writable).
+    Alias: -BackupRoot. Directory for timestamped backups, install.lock,
+    install_tx.json, and applied_ledger.json.
 .PARAMETER IncludeContent
     Also installs content\dota_addons\winter_coop alongside game\dota_addons\winter_coop.
 .PARAMETER WhatIf
-    Dry-run mode. Displays planned backup, file counts, and SHA-256 diff without
-    creating or modifying any files in the destination.
+    Dry-run mode. Displays planned backup, guards, and SHA-256 diff without modifying files.
 .PARAMETER Rollback
-    Path to a previous backup folder created by this script. Restores the backed-up
-    files and verifies SHA-256 hashes against backup_manifest.json.
+    Path to a previous backup folder created by this script. Restores backed-up files
+    and verifies SHA-256 hashes against backup_manifest.json.
 .PARAMETER AllowDirty
-    Acknowledges uncommitted git changes without emitting a dirty-tree warning.
-    Git branch, HEAD SHA, and dirty status are always recorded in manifests.
+    Acknowledges uncommitted git changes when -RequireClean is not set.
+.PARAMETER ExpectedBranch
+    Guard 1: Require HEAD to be on this exact branch (rejects detached HEAD).
+.PARAMETER RequireClean
+    Guard 1: Reject any uncommitted changes (overrides -AllowDirty).
+.PARAMETER RequireOriginSync
+    Guard 1: Require HEAD to be an ancestor of origin/<branch> (skipped only if -SkipOriginCheck).
+.PARAMETER SkipOriginCheck
+    Skips the origin/<branch> ancestry check (intended for offline unit tests only).
+.PARAMETER ReviewFile
+    Guard 2: Path to handoff/reviews/<req_id>.json binding approval to an immutable commit.
+.PARAMETER RequireVerified
+    Guard 2: Require a valid -ReviewFile with verdict APPROVE_FOR_PLAYTEST and clean
+    immutability diff on files-mentioned-by-the-user-dota/.
+.PARAMETER RequestId
+    Guard 4: Declarative handoff request ID used in applied_ledger.json key.
+.PARAMETER ExpectedVpkSha256
+    Optional 64-hex SHA-256 expected for maps\winter_coliseum.vpk (checked in staging and live).
+.PARAMETER ForceReinstall
+    Guard 4: Bypass applied_ledger.json idempotency skip and reinstall anyway.
+.PARAMETER IgnoreDotaProcess
+    Skips running dota2 process check (intended for unit tests only).
 #>
 param(
     [string]$DotaRoot = "",
     [string]$RepoRoot = "",
-    [string]$BackupDir = "",
+    [Alias("BackupRoot")][string]$BackupDir = "",
     [switch]$IncludeContent,
     [switch]$WhatIf,
     [string]$Rollback = "",
-    [switch]$AllowDirty
+    [switch]$AllowDirty,
+    [string]$ExpectedBranch = "",
+    [switch]$RequireClean,
+    [switch]$RequireOriginSync,
+    [switch]$SkipOriginCheck,
+    [string]$ReviewFile = "",
+    [switch]$RequireVerified,
+    [string]$RequestId = "",
+    [string]$ExpectedVpkSha256 = "",
+    [switch]$ForceReinstall,
+    [switch]$IgnoreDotaProcess
 )
 
 Set-StrictMode -Version Latest
@@ -47,6 +84,25 @@ $AllowedTargetRelPaths = @(
     "game\dota_addons\winter_coop",
     "content\dota_addons\winter_coop"
 )
+$AllowedReviewFamilies = @(
+    "CROSS_FAMILY_CLAUDE",
+    "SAME_FAMILY_FALLBACK"
+)
+$AllowedReviewKeys = @(
+    "schema_version",
+    "req_id",
+    "base_ref",
+    "reviewed_commit_sha",
+    "reviewed_tree_sha",
+    "verdict",
+    "reviewer_model",
+    "review_family",
+    "attempts",
+    "timestamp_utc",
+    "summary_path"
+)
+$GameScopePath = "files-mentioned-by-the-user-dota/"
+$ExpectedVpkRelPath = "maps\winter_coliseum.vpk"
 
 function Write-Info([string]$Message) {
     Write-Output "[INFO] $Message"
@@ -58,6 +114,11 @@ function Write-Warn([string]$Message) {
 
 function Write-Fail([string]$Message) {
     Write-Output "[FAIL] $Message"
+}
+
+function Test-HasProperty($Obj, [string]$Name) {
+    if ($null -eq $Obj) { return $false }
+    return ($null -ne $Obj.PSObject.Properties[$Name])
 }
 
 function Normalize-FullPath([string]$PathValue) {
@@ -86,6 +147,14 @@ function Assert-InsideDirectory([string]$CandidatePath, [string]$AllowedRoot) {
     }
 }
 
+function Assert-NoReparsePoint([string]$PathValue) {
+    if (-not (Safe-TestPath $PathValue)) { return }
+    $item = Get-Item -LiteralPath $PathValue -Force -ErrorAction Stop
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "SAFETY VIOLATION: Refusing to traverse or delete reparse point/symlink: '$PathValue'"
+    }
+}
+
 function Assert-SafeAddonTarget([string]$TargetDir, [string]$ResolvedDotaRoot, [string]$ExpectedRelPath) {
     if ($AllowedTargetRelPaths -notcontains $ExpectedRelPath) {
         throw "SAFETY VIOLATION: Disallowed target relative path '$ExpectedRelPath'."
@@ -107,6 +176,34 @@ function Safe-TestPath([string]$PathValue) {
     }
 }
 
+function Test-ValidRequestId([string]$Val) {
+    if ([string]::IsNullOrWhiteSpace($Val)) { return $false }
+    if ($Val.Contains("..")) { return $false }
+    return ($Val -cmatch '^[a-zA-Z0-9._-]+$')
+}
+
+function Test-ValidBranchName([string]$Val) {
+    if ([string]::IsNullOrWhiteSpace($Val)) { return $false }
+    if ($Val.StartsWith("-") -or $Val.StartsWith("/") -or $Val.EndsWith("/") -or $Val.EndsWith(".lock")) { return $false }
+    if ($Val.Contains("..") -or $Val.Contains("//") -or $Val.Contains("@{")) { return $false }
+    return ($Val -cmatch '^[a-zA-Z0-9._/-]+$')
+}
+
+function Test-ValidSha256([string]$Val) {
+    if ([string]::IsNullOrWhiteSpace($Val)) { return $false }
+    return ($Val -cmatch '^[0-9a-fA-F]{64}$')
+}
+
+function Test-ValidCommitSha([string]$Val) {
+    if ([string]::IsNullOrWhiteSpace($Val)) { return $false }
+    return ($Val -cmatch '^[0-9a-fA-F]{40}$')
+}
+
+function Test-ValidTxId([string]$Val) {
+    if ([string]::IsNullOrWhiteSpace($Val)) { return $false }
+    return ($Val -cmatch '^[a-zA-Z0-9_]+$')
+}
+
 function Write-Utf8NoBom([string]$FilePath, [string]$Content) {
     $parent = Split-Path -Path $FilePath -Parent
     if ($parent -and -not (Safe-TestPath $parent)) {
@@ -116,10 +213,61 @@ function Write-Utf8NoBom([string]$FilePath, [string]$Content) {
     [System.IO.File]::WriteAllText($FilePath, $Content, $utf8NoBom)
 }
 
+function Write-JsonAtomic([string]$FilePath, [string]$Content) {
+    $parent = Split-Path -Path $FilePath -Parent
+    if ($parent -and -not (Safe-TestPath $parent)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    $tmpPath = Join-Path $parent (".tmp_" + [Guid]::NewGuid().ToString("N") + ".json")
+    try {
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($tmpPath, $Content, $utf8NoBom)
+        if (Safe-TestPath $FilePath) {
+            [System.IO.File]::Replace($tmpPath, $FilePath, [NullString]::Value, $true)
+        } else {
+            [System.IO.File]::Move($tmpPath, $FilePath)
+        }
+    } finally {
+        if (Safe-TestPath $tmpPath) {
+            Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Quote-ProcessArg([string]$Arg) {
+    if ($null -eq $Arg) { return '""' }
+    if ($Arg.Length -gt 0 -and $Arg -notmatch '[\s"]') {
+        return $Arg
+    }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $backslashes = 0
+    for ($i = 0; $i -lt $Arg.Length; $i++) {
+        $ch = $Arg[$i]
+        if ($ch -eq '\') {
+            $backslashes++
+        } elseif ($ch -eq '"') {
+            [void]$sb.Append('\', ($backslashes * 2) + 1)
+            [void]$sb.Append('"')
+            $backslashes = 0
+        } else {
+            if ($backslashes -gt 0) {
+                [void]$sb.Append('\', $backslashes)
+                $backslashes = 0
+            }
+            [void]$sb.Append($ch)
+        }
+    }
+    if ($backslashes -gt 0) {
+        [void]$sb.Append('\', $backslashes * 2)
+    }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
 function Find-DotaRoot {
     $candidates = New-Object System.Collections.Generic.List[string]
 
-    # 1. Inspect Steam registry & libraryfolders.vdf (user-level HKCU, no admin required)
     try {
         $reg = Get-ItemProperty -Path "HKCU:\Software\Valve\Steam" -Name "SteamPath" -ErrorAction SilentlyContinue
         if ($reg -and $reg.SteamPath) {
@@ -143,7 +291,6 @@ function Find-DotaRoot {
         # Ignore registry/ACL read issues cleanly
     }
 
-    # 2. Common Steam installation locations
     $defaults = @(
         "C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta",
         "C:\Program Files\Steam\steamapps\common\dota 2 beta",
@@ -180,7 +327,6 @@ function Resolve-BackupDir([string]$ExplicitBackupDir, [string]$ResolvedDotaRoot
         return $preferred
     }
 
-    # Check writability without leaving artifacts (only if parent exists)
     try {
         if (Safe-TestPath $preferred) {
             $probe = Join-Path $preferred (".wc_write_probe_" + [Guid]::NewGuid().ToString("N"))
@@ -206,27 +352,35 @@ function Resolve-BackupDir([string]$ExplicitBackupDir, [string]$ResolvedDotaRoot
 function Invoke-GitCapture([string]$RepoPath, [string[]]$GitArgs) {
     $gitCmd = Get-Command "git" -ErrorAction SilentlyContinue
     if (-not $gitCmd) {
-        return [ordered]@{ ok = $false; output = "" }
+        return [ordered]@{ ok = $false; exit_code = -1; output = ""; stderr = "git not found" }
     }
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $gitCmd.Source
-        $argList = @("-C", "`"$RepoPath`"") + $GitArgs
-        $psi.Arguments = ($argList -join " ")
+        $allArgs = @("-C", $RepoPath) + $GitArgs
+        $quotedArgs = @()
+        foreach ($a in $allArgs) {
+            $quotedArgs += (Quote-ProcessArg ([string]$a))
+        }
+        $psi.Arguments = ($quotedArgs -join " ")
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $proc = [System.Diagnostics.Process]::Start($psi)
-        $stdout = $proc.StandardOutput.ReadToEnd()
-        $null = $proc.StandardError.ReadToEnd()
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
         $proc.WaitForExit()
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
         return [ordered]@{
             ok = ($proc.ExitCode -eq 0)
+            exit_code = $proc.ExitCode
             output = $stdout.Trim()
+            stderr = $stderr.Trim()
         }
     } catch {
-        return [ordered]@{ ok = $false; output = "" }
+        return [ordered]@{ ok = $false; exit_code = -1; output = ""; stderr = $_.Exception.Message }
     }
 }
 
@@ -248,7 +402,73 @@ function Get-GitMetadata([string]$RepoPath, [bool]$AllowDirtyFlag) {
         head_sha = $headSha
         dirty = $isDirty
         dirty_file_count = $dirtyLines.Count
+        dirty_ok = [bool]$statusRes.ok
+        branch_ok = [bool]$branchRes.ok
+        sha_ok = [bool]$shaRes.ok
         allow_dirty = $AllowDirtyFlag
+    }
+}
+
+function Assert-DotaNotRunning([bool]$IgnoreFlag) {
+    if ($IgnoreFlag) {
+        Write-Warn "Skipping dota2 process check (-IgnoreDotaProcess specified)."
+        return
+    }
+    $procs = @(Get-Process -Name "dota2" -ErrorAction SilentlyContinue)
+    if ($procs.Count -gt 0) {
+        $pids = (@($procs | ForEach-Object { $_.Id }) -join ", ")
+        Write-Fail "Refusing to modify addon while dota2.exe is running (PID: $pids). Close Dota 2 first."
+        exit 1
+    }
+}
+
+function Acquire-InstallLock([string]$ResolvedBackupDir, [string]$EffectiveReqId) {
+    if (-not (Safe-TestPath $ResolvedBackupDir)) {
+        New-Item -ItemType Directory -Path $ResolvedBackupDir -Force | Out-Null
+    }
+    $lockPath = Join-Path $ResolvedBackupDir "install.lock"
+    $payload = [ordered]@{
+        pid = $PID
+        req_id = $EffectiveReqId
+        created_utc = (Get-Date).ToUniversalTime().ToString("o")
+        user = $env:USERNAME
+    } | ConvertTo-Json -Depth 4
+    $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($payload)
+
+    $fs = $null
+    try {
+        $fs = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $fs.Write($bytes, 0, $bytes.Length)
+        $fs.Flush()
+        $fs.Close()
+        $fs = $null
+        return [ordered]@{ acquired = $true; path = $lockPath }
+    } catch [System.IO.IOException] {
+        $existingInfo = ""
+        try {
+            if (Safe-TestPath $lockPath) {
+                $existingInfo = (Get-Content -LiteralPath $lockPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue).Trim()
+            }
+        } catch {
+            $existingInfo = "(unreadable)"
+        }
+        Write-Fail "Another install may be in progress or a stale lock exists: $lockPath"
+        if ($existingInfo) {
+            Write-Fail "Lock contents: $existingInfo"
+        }
+        exit 1
+    } finally {
+        if ($null -ne $fs) {
+            $fs.Close()
+        }
+    }
+}
+
+function Release-InstallLock($LockInfo) {
+    if ($null -eq $LockInfo) { return }
+    if (-not [bool]$LockInfo.acquired) { return }
+    if (Safe-TestPath $LockInfo.path) {
+        Remove-Item -LiteralPath $LockInfo.path -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -279,6 +499,26 @@ function Get-DirectoryInventory([string]$DirPath) {
     return ,$results.ToArray()
 }
 
+function Get-InventoryFingerprint($Inventory) {
+    $items = @($Inventory | Where-Object { $null -ne $_ })
+    if ($items.Count -eq 0) { return "" }
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $items) {
+        $normRel = ([string]$item.relative_path).Replace('\', '/').ToLowerInvariant()
+        $lines.Add("$normRel`:$(([string]$item.sha256).ToUpperInvariant())")
+    }
+    $sorted = $lines | Sort-Object
+    $text = ($sorted -join "`n") + "`n"
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hashBytes = $sha.ComputeHash($bytes)
+        return ([System.BitConverter]::ToString($hashBytes).Replace("-", "").ToUpperInvariant())
+    } finally {
+        $sha.Dispose()
+    }
+}
+
 function ConvertTo-ManifestFileEntries($Inventory) {
     $entries = @()
     foreach ($item in @($Inventory)) {
@@ -292,18 +532,82 @@ function ConvertTo-ManifestFileEntries($Inventory) {
     return ,$entries
 }
 
-function Remove-EmptySubdirectories([string]$RootDir) {
+function Remove-EmptySubdirectories([string]$RootDir, [switch]$IncludeForce) {
     if (-not (Safe-TestPath $RootDir)) { return }
-    $dirs = @(Get-ChildItem -LiteralPath $RootDir -Directory -Recurse -ErrorAction SilentlyContinue)
-    if ($dirs.Count -eq 0) { return }
-    $sorted = $dirs | Sort-Object { $_.FullName.Length } -Descending
+    if ($IncludeForce) {
+        $dirs = @(Get-ChildItem -LiteralPath $RootDir -Directory -Recurse -Force -ErrorAction SilentlyContinue)
+    } else {
+        $dirs = @(Get-ChildItem -LiteralPath $RootDir -Directory -Recurse -ErrorAction SilentlyContinue)
+    }
+    if (@($dirs).Count -eq 0) { return }
+    $sorted = @($dirs) | Sort-Object { $_.FullName.Length } -Descending
     foreach ($d in $sorted) {
         Assert-InsideDirectory $d.FullName $RootDir
+        Assert-NoReparsePoint $d.FullName
         $children = @(Get-ChildItem -LiteralPath $d.FullName -Force -ErrorAction SilentlyContinue)
-        if ($children.Count -eq 0) {
+        if (@($children).Count -eq 0) {
             Remove-Item -LiteralPath $d.FullName -Force
         }
     }
+}
+
+function Remove-DirectoryStrictlyInside([string]$DirPath, [string]$AllowedParent, [string]$ExpectedLeafPrefix) {
+    if (-not (Safe-TestPath $DirPath)) { return }
+    $normDir = Normalize-FullPath $DirPath
+    $normParent = Normalize-FullPath $AllowedParent
+    Assert-InsideDirectory $normDir $normParent
+    $leaf = Split-Path -Path $normDir -Leaf
+    if (-not $leaf.StartsWith($ExpectedLeafPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "SAFETY VIOLATION: Refusing to delete directory '$normDir' (leaf does not start with '$ExpectedLeafPrefix')."
+    }
+    Assert-NoReparsePoint $normDir
+    $files = @(Get-ChildItem -LiteralPath $normDir -File -Recurse -Force -ErrorAction Stop)
+    foreach ($f in $files) {
+        Assert-InsideDirectory $f.FullName $normDir
+        if (($f.Attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
+            $f.Attributes = [System.IO.FileAttributes]::Normal
+        }
+        Remove-Item -LiteralPath $f.FullName -Force
+    }
+    Remove-EmptySubdirectories $normDir -IncludeForce
+    Remove-Item -LiteralPath $normDir -Force
+}
+
+function Copy-DirectoryToStaging(
+    [string]$SourceDir,
+    $SourceInventory,
+    [string]$StagingDir,
+    [string]$AllowedParent,
+    [string]$ExpectedLeafPrefix
+) {
+    $normStaging = Normalize-FullPath $StagingDir
+    $normParent = Normalize-FullPath $AllowedParent
+    Assert-InsideDirectory $normStaging $normParent
+    $leaf = Split-Path -Path $normStaging -Leaf
+    if (-not $leaf.StartsWith($ExpectedLeafPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "SAFETY VIOLATION: Invalid staging directory name '$normStaging'."
+    }
+    if (Safe-TestPath $normStaging) {
+        throw "SAFETY VIOLATION: Staging directory already exists: '$normStaging'."
+    }
+    Assert-NoReparsePoint $normParent
+    New-Item -ItemType Directory -Path $normStaging -Force | Out-Null
+
+    $copiedCount = 0
+    foreach ($item in @($SourceInventory)) {
+        if ($null -eq $item) { continue }
+        $rel = [string]$item.relative_path
+        $destFile = Join-Path $normStaging $rel
+        Assert-InsideDirectory $destFile $normStaging
+        $destParent = Split-Path -Path $destFile -Parent
+        if (-not (Safe-TestPath $destParent)) {
+            New-Item -ItemType Directory -Path $destParent -Force | Out-Null
+        }
+        $srcFile = Join-Path $SourceDir $rel
+        Copy-Item -LiteralPath $srcFile -Destination $destFile -Force
+        $copiedCount++
+    }
+    return $copiedCount
 }
 
 function Copy-DirectoryDeterministic(
@@ -337,7 +641,6 @@ function Copy-DirectoryDeterministic(
         $copiedCount++
     }
 
-    # Remove stale files strictly inside TargetDir (never outside winter_coop)
     $staleRemoved = 0
     $existingNow = Get-DirectoryInventory $TargetDir
     foreach ($cur in @($existingNow)) {
@@ -414,6 +717,20 @@ function Verify-DirectoryAgainstExpected([string]$TargetDir, $ExpectedEntries) {
     }
 }
 
+function Verify-VpkSha256([string]$GameDir, [string]$ExpectedHash) {
+    if ([string]::IsNullOrWhiteSpace($ExpectedHash)) {
+        return [ordered]@{ checked = $false; passed = $true; actual = "" }
+    }
+    $vpkPath = Join-Path $GameDir $ExpectedVpkRelPath
+    Assert-InsideDirectory $vpkPath $GameDir
+    if (-not (Safe-TestPath $vpkPath)) {
+        return [ordered]@{ checked = $true; passed = $false; actual = "MISSING" }
+    }
+    $actual = (Get-FileHash -LiteralPath $vpkPath -Algorithm SHA256).Hash.ToUpperInvariant()
+    $ok = $actual.Equals($ExpectedHash.ToUpperInvariant(), [System.StringComparison]::OrdinalIgnoreCase)
+    return [ordered]@{ checked = $true; passed = $ok; actual = $actual }
+}
+
 function Compute-DiffSummary($SourceInventory, $TargetInventory) {
     $targetMap = @{}
     foreach ($t in @($TargetInventory)) {
@@ -455,7 +772,238 @@ function Compute-DiffSummary($SourceInventory, $TargetInventory) {
     }
 }
 
-function Invoke-RollbackMode([string]$BackupFolderArg, [string]$ExplicitDotaRoot, [bool]$DryRun) {
+function Load-AppliedLedger([string]$LedgerPath) {
+    if (-not (Safe-TestPath $LedgerPath)) {
+        return @{ schema_version = 1; entries = @{} }
+    }
+    $raw = Get-Content -LiteralPath $LedgerPath -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        return @{ schema_version = 1; entries = @{} }
+    }
+    $parsed = $raw | ConvertFrom-Json
+    $entriesMap = @{}
+    if ((Test-HasProperty $parsed "entries") -and $null -ne $parsed.entries) {
+        foreach ($prop in $parsed.entries.PSObject.Properties) {
+            $entriesMap[$prop.Name] = $prop.Value
+        }
+    }
+    return @{ schema_version = 1; entries = $entriesMap }
+}
+
+function Save-AppliedLedger([string]$LedgerPath, $LedgerObj) {
+    $orderedEntries = [ordered]@{}
+    foreach ($k in ($LedgerObj.entries.Keys | Sort-Object)) {
+        $orderedEntries[$k] = $LedgerObj.entries[$k]
+    }
+    $out = [ordered]@{
+        schema_version = 1
+        entries = $orderedEntries
+    }
+    Write-JsonAtomic $LedgerPath ($out | ConvertTo-Json -Depth 10)
+}
+
+function Recover-UnfinishedTransaction([string]$ResolvedBackupDir, [string]$ResolvedDotaRoot) {
+    $txPath = Join-Path $ResolvedBackupDir "install_tx.json"
+    if (-not (Safe-TestPath $txPath)) { return }
+
+    $tx = $null
+    try {
+        $tx = Get-Content -LiteralPath $txPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Write-Fail "Unreadable install_tx.json detected at '$txPath'. Refusing to proceed until manually inspected."
+        exit 1
+    }
+
+    $state = if (Test-HasProperty $tx "state") { [string]$tx.state } else { "" }
+    if ($state -eq "COMMITTED" -or $state -eq "ROLLED_BACK") {
+        return
+    }
+
+    $txId = if (Test-HasProperty $tx "tx_id") { [string]$tx.tx_id } else { "" }
+    if (-not (Test-ValidTxId $txId)) {
+        Write-Fail "Unfinished install_tx.json (state='$state') has invalid tx_id '$txId'. Refusing auto-recovery."
+        exit 1
+    }
+
+    Write-Warn "Unfinished transaction detected in '$txPath' (tx_id=$txId, state=$state). Attempting safe rollback recovery..."
+    if (Test-HasProperty $tx "targets") {
+        $targets = @($tx.targets)
+    } else {
+        $targets = @()
+    }
+    $expectedPrevLeaf = "winter_coop.__prev_" + $txId
+    $expectedStagingLeaf = "winter_coop.__staging_" + $txId
+    $expectedFailedLeaf = "winter_coop.__failed_" + $txId
+
+    try {
+        # Validate every target path strictly BEFORE mutating anything
+        foreach ($t in $targets) {
+            $relPath = [string]$t.target_rel_path
+            if ($AllowedTargetRelPaths -notcontains $relPath) {
+                throw "Disallowed target_rel_path '$relPath' in install_tx.json."
+            }
+            $expectedTarget = Normalize-FullPath (Join-Path $ResolvedDotaRoot $relPath)
+            $parentDir = Split-Path -Path $expectedTarget -Parent
+            $expectedPrev = Normalize-FullPath (Join-Path $parentDir $expectedPrevLeaf)
+            $expectedStaging = Normalize-FullPath (Join-Path $parentDir $expectedStagingLeaf)
+            if (-not (Normalize-FullPath ([string]$t.target_dir)).Equals($expectedTarget, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "target_dir mismatch in install_tx.json for '$relPath'."
+            }
+            if (-not (Normalize-FullPath ([string]$t.prev_dir)).Equals($expectedPrev, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "prev_dir mismatch in install_tx.json for '$relPath'."
+            }
+            if (-not (Normalize-FullPath ([string]$t.staging_dir)).Equals($expectedStaging, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "staging_dir mismatch in install_tx.json for '$relPath'."
+            }
+        }
+
+        [array]::Reverse($targets)
+        foreach ($t in $targets) {
+            $relPath = [string]$t.target_rel_path
+            $targetDir = Normalize-FullPath (Join-Path $ResolvedDotaRoot $relPath)
+            $parentDir = Split-Path -Path $targetDir -Parent
+            $prevDir = Join-Path $parentDir $expectedPrevLeaf
+            $stagingDir = Join-Path $parentDir $expectedStagingLeaf
+            $failedDir = Join-Path $parentDir $expectedFailedLeaf
+
+            if (Safe-TestPath $prevDir) {
+                if (Safe-TestPath $targetDir) {
+                    Assert-NoReparsePoint $targetDir
+                    if (Safe-TestPath $failedDir) {
+                        Remove-DirectoryStrictlyInside $failedDir $parentDir "winter_coop.__failed_"
+                    }
+                    [System.IO.Directory]::Move($targetDir, $failedDir)
+                }
+                [System.IO.Directory]::Move($prevDir, $targetDir)
+                Write-Warn "Recovered target [$relPath]: restored previous directory."
+            } elseif ($state -eq "SWAPPED" -and -not [bool]$t.existed_before -and (Safe-TestPath $targetDir)) {
+                Assert-NoReparsePoint $targetDir
+                if (Safe-TestPath $failedDir) {
+                    Remove-DirectoryStrictlyInside $failedDir $parentDir "winter_coop.__failed_"
+                }
+                [System.IO.Directory]::Move($targetDir, $failedDir)
+                Write-Warn "Recovered target [$relPath]: removed newly created directory (did not exist before crash)."
+            }
+
+            if (Safe-TestPath $stagingDir) {
+                Remove-DirectoryStrictlyInside $stagingDir $parentDir "winter_coop.__staging_"
+            }
+            if (Safe-TestPath $failedDir) {
+                Remove-DirectoryStrictlyInside $failedDir $parentDir "winter_coop.__failed_"
+            }
+        }
+
+        $recoveredObj = [ordered]@{
+            schema_version = 1
+            tx_id = $txId
+            state = "ROLLED_BACK"
+            recovered_from_state = $state
+            recovered_utc = (Get-Date).ToUniversalTime().ToString("o")
+            note = "Auto-recovered from unfinished transaction."
+        }
+        Write-JsonAtomic $txPath ($recoveredObj | ConvertTo-Json -Depth 6)
+        Write-Fail "Unfinished transaction $txId was rolled back safely. Inspect state and re-run installer."
+        exit 1
+    } catch {
+        Write-Fail "Auto-recovery of unfinished transaction $txId FAILED: $($_.Exception.Message)"
+        exit 1
+    }
+}
+
+function Invoke-VerifyReviewFile([string]$ReviewPath, [string]$RepoPath, [string]$ExpectedReqId, $GitMeta) {
+    if (-not (Safe-TestPath $ReviewPath)) {
+        throw "Guard 2 FAILED: Review file does not exist: $ReviewPath"
+    }
+    $reviewObj = Get-Content -LiteralPath $ReviewPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($null -eq $reviewObj) {
+        throw "Guard 2 FAILED: Empty or invalid review JSON: $ReviewPath"
+    }
+
+    foreach ($prop in $reviewObj.PSObject.Properties) {
+        if ($AllowedReviewKeys -notcontains $prop.Name) {
+            throw "Guard 2 FAILED: Disallowed/unknown key '$($prop.Name)' in review JSON."
+        }
+    }
+
+    if (-not (Test-HasProperty $reviewObj "schema_version") -or [int]$reviewObj.schema_version -ne 1) {
+        throw "Guard 2 FAILED: Unsupported review schema_version (expected 1)."
+    }
+
+    $revReqId = if (Test-HasProperty $reviewObj "req_id") { [string]$reviewObj.req_id } else { "" }
+    if (-not (Test-ValidRequestId $revReqId)) {
+        throw "Guard 2 FAILED: Invalid req_id in review JSON: '$revReqId'."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedReqId) -and $revReqId -cne $ExpectedReqId) {
+        throw "Guard 2 FAILED: Review req_id '$revReqId' does not match requested '$ExpectedReqId'."
+    }
+
+    $verdict = if (Test-HasProperty $reviewObj "verdict") { [string]$reviewObj.verdict } else { "" }
+    if ($verdict -cne "APPROVE_FOR_PLAYTEST") {
+        throw "Guard 2 FAILED: Review verdict is '$verdict' (must be exact 'APPROVE_FOR_PLAYTEST')."
+    }
+
+    $reviewFamily = if (Test-HasProperty $reviewObj "review_family") { [string]$reviewObj.review_family } else { "" }
+    if ($AllowedReviewFamilies -notcontains $reviewFamily) {
+        throw "Guard 2 FAILED: Invalid review_family '$reviewFamily'."
+    }
+
+    $reviewedCommitSha = if (Test-HasProperty $reviewObj "reviewed_commit_sha") { [string]$reviewObj.reviewed_commit_sha } else { "" }
+    if (-not (Test-ValidCommitSha $reviewedCommitSha)) {
+        throw "Guard 2 FAILED: Invalid reviewed_commit_sha '$reviewedCommitSha' (expected 40 hex chars)."
+    }
+
+    $reviewedTreeSha = if (Test-HasProperty $reviewObj "reviewed_tree_sha") { [string]$reviewObj.reviewed_tree_sha } else { "" }
+    if (-not (Test-ValidCommitSha $reviewedTreeSha)) {
+        throw "Guard 2 FAILED: Invalid reviewed_tree_sha '$reviewedTreeSha' (expected 40 hex chars)."
+    }
+
+    $commitType = Invoke-GitCapture $RepoPath @("cat-file", "-t", $reviewedCommitSha)
+    if (-not $commitType.ok -or $commitType.output -ne "commit") {
+        throw "Guard 2 FAILED: reviewed_commit_sha '$reviewedCommitSha' does not exist as a commit in this repository."
+    }
+
+    $actualTree = Invoke-GitCapture $RepoPath @("rev-parse", "${reviewedCommitSha}^{tree}")
+    if (-not $actualTree.ok -or -not $actualTree.output.Equals($reviewedTreeSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Guard 2 FAILED: reviewed_tree_sha mismatch for '$reviewedCommitSha' (expected=$reviewedTreeSha, actual=$($actualTree.output))."
+    }
+
+    $ancRes = Invoke-GitCapture $RepoPath @("merge-base", "--is-ancestor", $reviewedCommitSha, "HEAD")
+    if (-not $ancRes.ok) {
+        throw "Guard 2 FAILED: reviewed_commit_sha '$reviewedCommitSha' is not an ancestor of HEAD ($($GitMeta.head_sha))."
+    }
+
+    # Immutability proof: game files must NOT have changed since reviewed_commit_sha!
+    $diffRes = Invoke-GitCapture $RepoPath @("diff", "--name-only", "${reviewedCommitSha}..HEAD", "--", $GameScopePath)
+    if (-not $diffRes.ok) {
+        throw "Guard 2 FAILED: git diff failed while verifying immutability: $($diffRes.stderr)"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($diffRes.output)) {
+        throw "Guard 2 FAILED: Game files changed after reviewed_commit_sha '$reviewedCommitSha':`n$($diffRes.output)"
+    }
+
+    # Also reject uncommitted modifications inside game scope
+    $dirtyGameRes = Invoke-GitCapture $RepoPath @("status", "--porcelain", "--", $GameScopePath)
+    if (-not $dirtyGameRes.ok) {
+        throw "Guard 2 FAILED: git status failed on game scope: $($dirtyGameRes.stderr)"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($dirtyGameRes.output)) {
+        throw "Guard 2 FAILED: Uncommitted modifications exist in '$GameScopePath' relative to reviewed commit:`n$($dirtyGameRes.output)"
+    }
+
+    $reviewerModel = if (Test-HasProperty $reviewObj "reviewer_model") { [string]$reviewObj.reviewer_model } else { "unknown" }
+    return [ordered]@{
+        req_id = $revReqId
+        verdict = $verdict
+        review_family = $reviewFamily
+        reviewer_model = $reviewerModel
+        reviewed_commit_sha = $reviewedCommitSha.ToLowerInvariant()
+        reviewed_tree_sha = $reviewedTreeSha.ToLowerInvariant()
+    }
+}
+
+function Invoke-RollbackMode([string]$BackupFolderArg, [string]$ExplicitDotaRoot, [bool]$DryRun, [bool]$IgnoreDotaFlag) {
+    Assert-DotaNotRunning $IgnoreDotaFlag
+
     if (-not (Safe-TestPath $BackupFolderArg)) {
         Write-Fail "Rollback backup folder does not exist: $BackupFolderArg"
         exit 1
@@ -476,7 +1024,7 @@ function Invoke-RollbackMode([string]$BackupFolderArg, [string]$ExplicitDotaRoot
     $targetDotaRoot = ""
     if (-not [string]::IsNullOrWhiteSpace($ExplicitDotaRoot)) {
         $targetDotaRoot = Normalize-FullPath $ExplicitDotaRoot
-    } elseif ($manifest.dota_root) {
+    } elseif ((Test-HasProperty $manifest "dota_root") -and $manifest.dota_root) {
         $targetDotaRoot = Normalize-FullPath ([string]$manifest.dota_root)
     } else {
         $detected = Find-DotaRoot
@@ -499,7 +1047,6 @@ function Invoke-RollbackMode([string]$BackupFolderArg, [string]$ExplicitDotaRoot
 
     $targets = @($manifest.targets)
 
-    # Step 1: Verify backup integrity BEFORE modifying destination
     foreach ($t in $targets) {
         $relPath = [string]$t.target_rel_path
         if ($AllowedTargetRelPaths -notcontains $relPath) {
@@ -514,9 +1061,6 @@ function Invoke-RollbackMode([string]$BackupFolderArg, [string]$ExplicitDotaRoot
                     $backupVerify = Verify-DirectoryAgainstExpected $backupTargetDir @()
                     if (-not $backupVerify.passed) {
                         Write-Fail "Backup integrity verification FAILED for empty target '$($t.name)'! Aborting rollback without modifying destination."
-                        foreach ($m in $backupVerify.mismatches) {
-                            Write-Fail "  [$($m.reason)] $($m.relative_path) expected=$($m.expected_sha256) actual=$($m.actual_sha256)"
-                        }
                         exit 1
                     }
                 }
@@ -546,7 +1090,6 @@ function Invoke-RollbackMode([string]$BackupFolderArg, [string]$ExplicitDotaRoot
         exit 0
     }
 
-    # Step 2: Restore each target and verify SHA-256 against backup_manifest.json
     $totalVerified = 0
     foreach ($t in $targets) {
         $relPath = [string]$t.target_rel_path
@@ -610,6 +1153,7 @@ function Invoke-RollbackMode([string]$BackupFolderArg, [string]$ExplicitDotaRoot
     }
 
     Write-Output "[PASS] Rollback succeeded and verified $totalVerified file(s) against backup_manifest.json."
+    Write-Output "[STATUS] ROLLED_BACK"
     exit 0
 }
 
@@ -618,10 +1162,28 @@ function Invoke-RollbackMode([string]$BackupFolderArg, [string]$ExplicitDotaRoot
 # ============================================================================
 
 if (-not [string]::IsNullOrWhiteSpace($Rollback)) {
-    Invoke-RollbackMode -BackupFolderArg $Rollback -ExplicitDotaRoot $DotaRoot -DryRun ([bool]$WhatIf)
+    Invoke-RollbackMode -BackupFolderArg $Rollback -ExplicitDotaRoot $DotaRoot -DryRun ([bool]$WhatIf) -IgnoreDotaFlag ([bool]$IgnoreDotaProcess)
 }
 
-# 1. Resolve RepoRoot and validate source directories BEFORE touching anything
+# Validate declarative parameters strictly before touching anything
+if (-not [string]::IsNullOrWhiteSpace($RequestId) -and -not (Test-ValidRequestId $RequestId)) {
+    Write-Fail "Invalid -RequestId '$RequestId' (allowed: ^[a-zA-Z0-9._-]+$, no '..')."
+    exit 1
+}
+if (-not [string]::IsNullOrWhiteSpace($ExpectedBranch) -and -not (Test-ValidBranchName $ExpectedBranch)) {
+    Write-Fail "Invalid -ExpectedBranch '$ExpectedBranch'."
+    exit 1
+}
+if (-not [string]::IsNullOrWhiteSpace($ExpectedVpkSha256) -and -not (Test-ValidSha256 $ExpectedVpkSha256)) {
+    Write-Fail "Invalid -ExpectedVpkSha256 '$ExpectedVpkSha256' (expected 64 hex chars)."
+    exit 1
+}
+if ($RequireVerified -and [string]::IsNullOrWhiteSpace($ReviewFile)) {
+    Write-Fail "Guard 2 FAILED: -RequireVerified requires -ReviewFile."
+    exit 1
+}
+
+# 1. Resolve RepoRoot and validate source directories
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
     $resolvedRepoRoot = Normalize-FullPath (Join-Path $PSScriptRoot "..")
 } else {
@@ -636,7 +1198,6 @@ $addonSourceBase = Join-Path $resolvedRepoRoot "files-mentioned-by-the-user-dota
 $gameSourceDir = Join-Path $addonSourceBase "game\dota_addons\winter_coop"
 if (-not (Safe-TestPath $gameSourceDir)) {
     Write-Fail "Required source addon folder not found: $gameSourceDir"
-    Write-Fail "Verify -RepoRoot points to the Winter Coop repository root."
     exit 1
 }
 
@@ -665,16 +1226,13 @@ $resolvedDotaRoot = ""
 if ([string]::IsNullOrWhiteSpace($DotaRoot)) {
     $detected = Find-DotaRoot
     if (-not $detected) {
-        Write-Fail "Could not auto-detect Dota 2 installation ('dota 2 beta')."
-        Write-Output "Pass -DotaRoot explicitly, for example:"
-        Write-Output '  powershell -ExecutionPolicy Bypass -File tools/install_local.ps1 -DotaRoot "C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta"'
+        Write-Fail "Could not auto-detect Dota 2 installation ('dota 2 beta'). Pass -DotaRoot explicitly."
         exit 1
     }
     $resolvedDotaRoot = $detected
 } else {
     if (-not (Safe-TestPath $DotaRoot)) {
         Write-Fail "Specified -DotaRoot does not exist: $DotaRoot"
-        Write-Output "Provide an existing Dota 2 'dota 2 beta' root folder."
         exit 1
     }
     $resolvedDotaRoot = Normalize-FullPath $DotaRoot
@@ -689,206 +1247,563 @@ if (-not (Safe-TestPath (Join-Path $resolvedDotaRoot "game"))) {
     $leafName = Split-Path -Path $resolvedDotaRoot -Leaf
     if ($leafName -ieq "game" -or (Safe-TestPath (Join-Path $resolvedDotaRoot "dota_addons"))) {
         $suggestedParent = Split-Path -Path $resolvedDotaRoot -Parent
-        Write-Fail "Specified -DotaRoot appears to point to the 'game' subfolder instead of the Dota 2 root ('dota 2 beta'): $resolvedDotaRoot"
-        Write-Output "Pass the parent 'dota 2 beta' folder instead, for example:"
-        Write-Output "  -DotaRoot `"$suggestedParent`""
+        Write-Fail "Specified -DotaRoot appears to point to 'game' instead of 'dota 2 beta'. Pass: -DotaRoot `"$suggestedParent`""
     } else {
         Write-Fail "Specified -DotaRoot does not contain a 'game' subdirectory: $resolvedDotaRoot"
-        Write-Output "Pass the Dota 2 installation root folder ('dota 2 beta') that contains 'game\dota_addons'."
     }
     exit 1
 }
 
-# 3. Collect git metadata and inspect source/existing target inventories
+# 3. Guard 1: Wrong branch / detached HEAD / dirty tree / origin sync
 $gitMeta = Get-GitMetadata $resolvedRepoRoot ([bool]$AllowDirty)
 $resolvedBackupDir = Resolve-BackupDir $BackupDir $resolvedDotaRoot ([bool]$WhatIf)
-$timestampTag = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss_fff")
-$backupFolder = Join-Path $resolvedBackupDir ("backup_" + $timestampTag)
-$suffix = 1
-while (Safe-TestPath $backupFolder) {
-    $backupFolder = Join-Path $resolvedBackupDir ("backup_" + $timestampTag + "_" + $suffix)
-    $suffix++
-}
 
-Write-Output "=== Winter Coop Safe Local Installer ==="
+Write-Output "=== Winter Coop Hardened Local Installer ==="
 Write-Info "RepoRoot      : $resolvedRepoRoot"
 Write-Info "DotaRoot      : $resolvedDotaRoot"
-Write-Info "BackupFolder  : $backupFolder"
+Write-Info "BackupRoot    : $resolvedBackupDir"
 Write-Info "IncludeContent: $([bool]$IncludeContent)"
 Write-Info "Git           : branch=$($gitMeta.branch), head=$($gitMeta.head_sha), dirty=$($gitMeta.dirty) ($($gitMeta.dirty_file_count) path(s))"
 
-if ($gitMeta.dirty -and -not $AllowDirty) {
-    Write-Warn "Repository has $($gitMeta.dirty_file_count) uncommitted change(s). Dirty state will be recorded in manifests (pass -AllowDirty to acknowledge)."
-}
-
-$preparedTargets = New-Object System.Collections.Generic.List[object]
-foreach ($spec in $targetSpecs) {
-    $srcInv = Get-DirectoryInventory $spec.source_dir
-    if (@($srcInv).Count -eq 0) {
-        Write-Fail "Source directory contains no files: $($spec.source_dir)"
+if (-not [string]::IsNullOrWhiteSpace($ExpectedBranch)) {
+    if (-not $gitMeta.branch_ok -or $gitMeta.branch -eq "unknown" -or $gitMeta.branch -eq "HEAD") {
+        Write-Fail "Guard 1 FAILED: Repository HEAD is detached or unreadable (expected branch '$ExpectedBranch')."
         exit 1
     }
-    $targetDir = Normalize-FullPath (Join-Path $resolvedDotaRoot $spec.rel_path)
-    Assert-SafeAddonTarget $targetDir $resolvedDotaRoot $spec.rel_path
-    $existedBefore = Safe-TestPath $targetDir
-    $existingInv = Get-DirectoryInventory $targetDir
-    $diff = Compute-DiffSummary $srcInv $existingInv
-
-    $preparedTargets.Add([ordered]@{
-        name = $spec.name
-        rel_path = $spec.rel_path
-        source_dir = $spec.source_dir
-        target_dir = $targetDir
-        existed_before = $existedBefore
-        source_inventory = $srcInv
-        existing_inventory = $existingInv
-        diff = $diff
-    })
-}
-
-# 4. Dry-run (-WhatIf) reporting
-if ($WhatIf) {
-    Write-Output ""
-    Write-Output "[WHATIF] Planned operations (no files will be created or modified):"
-    Write-Output "  Planned backup folder : $backupFolder"
-    foreach ($pt in $preparedTargets) {
-        $d = $pt.diff
-        Write-Output "  Target [$($pt.name)] -> $($pt.target_dir)"
-        Write-Output "    Existing files to back up : $(@($pt.existing_inventory).Count) (folder exists=$($pt.existed_before))"
-        Write-Output "    Source files to install   : $(@($pt.source_inventory).Count)"
-        Write-Output "    SHA-256 diff              : added=$($d.added.Count), modified=$($d.modified.Count), unchanged=$($d.unchanged.Count), stale_to_remove=$($d.stale.Count)"
-        foreach ($p in ($d.added | Select-Object -First 10)) { Write-Output "      + ADD  $p" }
-        if ($d.added.Count -gt 10) { Write-Output "      ... (+$($d.added.Count - 10) more added)" }
-        foreach ($p in ($d.modified | Select-Object -First 10)) { Write-Output "      ~ MOD  $p" }
-        if ($d.modified.Count -gt 10) { Write-Output "      ... (+$($d.modified.Count - 10) more modified)" }
-        foreach ($p in ($d.stale | Select-Object -First 10)) { Write-Output "      - DEL  $p" }
-        if ($d.stale.Count -gt 10) { Write-Output "      ... (+$($d.stale.Count - 10) more stale)" }
+    if ($gitMeta.branch -cne $ExpectedBranch) {
+        Write-Fail "Guard 1 FAILED: Current branch '$($gitMeta.branch)' does not match expected branch '$ExpectedBranch'."
+        exit 1
     }
-    Write-Output "[WHATIF] Dry-run finished cleanly. Destination was not modified."
-    exit 0
 }
 
-# 5. Create timestamped full backup BEFORE copying a single file
-New-Item -ItemType Directory -Path $backupFolder -Force | Out-Null
-$backupTargetManifests = @()
-$totalBackedUp = 0
+if ($RequireClean) {
+    if (-not $gitMeta.dirty_ok) {
+        Write-Fail "Guard 1 FAILED: Could not verify clean git status."
+        exit 1
+    }
+    if ($gitMeta.dirty) {
+        Write-Fail "Guard 1 FAILED: Working tree has $($gitMeta.dirty_file_count) uncommitted change(s) (-RequireClean enforced)."
+        exit 1
+    }
+} elseif ($gitMeta.dirty -and -not $AllowDirty) {
+    Write-Warn "Repository has $($gitMeta.dirty_file_count) uncommitted change(s). Dirty state will be recorded in manifests."
+}
 
-foreach ($pt in $preparedTargets) {
-    $existingFiles = @($pt.existing_inventory)
-    if ($pt.existed_before) {
-        $backupDestDir = Join-Path $backupFolder $pt.rel_path
-        New-Item -ItemType Directory -Path $backupDestDir -Force | Out-Null
-        foreach ($ef in $existingFiles) {
-            if ($null -eq $ef) { continue }
-            $bFile = Join-Path $backupDestDir $ef.relative_path
-            Assert-InsideDirectory $bFile $backupDestDir
-            $bParent = Split-Path -Path $bFile -Parent
-            if (-not (Safe-TestPath $bParent)) {
-                New-Item -ItemType Directory -Path $bParent -Force | Out-Null
-            }
-            Copy-Item -LiteralPath $ef.full_path -Destination $bFile -Force
+if ($RequireOriginSync -and -not $SkipOriginCheck) {
+    $syncBranch = if (-not [string]::IsNullOrWhiteSpace($ExpectedBranch)) { $ExpectedBranch } else { $gitMeta.branch }
+    if (-not (Test-ValidBranchName $syncBranch) -or $syncBranch -eq "HEAD" -or $syncBranch -eq "unknown") {
+        Write-Fail "Guard 1 FAILED: Cannot verify origin sync for branch '$syncBranch'."
+        exit 1
+    }
+    $remoteRef = "refs/remotes/origin/$syncBranch"
+    $refCheck = Invoke-GitCapture $resolvedRepoRoot @("rev-parse", "--verify", $remoteRef)
+    if (-not $refCheck.ok) {
+        Write-Fail "Guard 1 FAILED: Remote tracking ref '$remoteRef' not found locally. Run 'git fetch origin' first."
+        exit 1
+    }
+    $ancCheck = Invoke-GitCapture $resolvedRepoRoot @("merge-base", "--is-ancestor", "HEAD", $remoteRef)
+    if (-not $ancCheck.ok) {
+        Write-Fail "Guard 1 FAILED: HEAD ($($gitMeta.head_sha)) is not pushed/ancestor of '$remoteRef'."
+        exit 1
+    }
+    Write-Info "Guard 1 passed: HEAD is synced with origin/$syncBranch."
+} elseif ($RequireOriginSync -and $SkipOriginCheck) {
+    Write-Warn "Guard 1 origin sync check skipped (-SkipOriginCheck specified)."
+}
+
+# 4. Guard 2: Verify review file & immutability
+$reviewMeta = $null
+if (-not [string]::IsNullOrWhiteSpace($ReviewFile)) {
+    try {
+        $reviewMeta = Invoke-VerifyReviewFile -ReviewPath $ReviewFile -RepoPath $resolvedRepoRoot -ExpectedReqId $RequestId -GitMeta $gitMeta
+        Write-Info "Guard 2 passed: verdict=$($reviewMeta.verdict), reviewed_commit=$($reviewMeta.reviewed_commit_sha), family=$($reviewMeta.review_family), model=$($reviewMeta.reviewer_model)"
+        if ($reviewMeta.review_family -eq "SAME_FAMILY_FALLBACK") {
+            Write-Warn "=================================================================="
+            Write-Warn "REVIEW USED SAME_FAMILY_FALLBACK ($($reviewMeta.reviewer_model))!"
+            Write-Warn "Cross-family Claude review was unavailable for this approval."
+            Write-Warn "=================================================================="
         }
-        # Verify backup integrity before modifying destination
-        $expectedBackupEntries = ConvertTo-ManifestFileEntries $existingFiles
-        $backupCheck = Verify-DirectoryAgainstExpected $backupDestDir $expectedBackupEntries
-        if (-not $backupCheck.passed) {
-            Write-Fail "Backup integrity verification FAILED for [$($pt.name)]! Aborting BEFORE touching destination."
+    } catch {
+        Write-Fail $_.Exception.Message
+        exit 1
+    }
+}
+
+$effectiveReqId = if (-not [string]::IsNullOrWhiteSpace($RequestId)) {
+    $RequestId
+} elseif ($null -ne $reviewMeta) {
+    [string]$reviewMeta.req_id
+} else {
+    ""
+}
+$effectiveReviewedSha = if ($null -ne $reviewMeta) {
+    [string]$reviewMeta.reviewed_commit_sha
+} else {
+    [string]$gitMeta.head_sha
+}
+$ledgerKey = if (-not [string]::IsNullOrWhiteSpace($effectiveReqId)) {
+    "$effectiveReqId|$effectiveReviewedSha"
+} else {
+    "manual|$effectiveReviewedSha"
+}
+$ledgerPath = Join-Path $resolvedBackupDir "applied_ledger.json"
+
+# Check Dota 2 process early before mutating anything (also guard -WhatIf? No, skip process stop in -WhatIf unless not dry-run)
+if (-not $WhatIf) {
+    Assert-DotaNotRunning ([bool]$IgnoreDotaProcess)
+}
+
+# 5. Acquire lock (outside -WhatIf) and check crash recovery + idempotency
+$lockInfo = $null
+try {
+    if (-not $WhatIf) {
+        $lockInfo = Acquire-InstallLock $resolvedBackupDir $effectiveReqId
+        Recover-UnfinishedTransaction $resolvedBackupDir $resolvedDotaRoot
+    }
+
+    # Build source & live inventories
+    $preparedTargets = New-Object System.Collections.Generic.List[object]
+    foreach ($spec in $targetSpecs) {
+        $srcInv = Get-DirectoryInventory $spec.source_dir
+        if (@($srcInv).Count -eq 0) {
+            Write-Fail "Source directory contains no files: $($spec.source_dir)"
             exit 1
         }
-        $totalBackedUp += $backupCheck.verified_count
+        $targetDir = Normalize-FullPath (Join-Path $resolvedDotaRoot $spec.rel_path)
+        Assert-SafeAddonTarget $targetDir $resolvedDotaRoot $spec.rel_path
+        $existedBefore = Safe-TestPath $targetDir
+        $existingInv = Get-DirectoryInventory $targetDir
+        $diff = Compute-DiffSummary $srcInv $existingInv
+
+        $preparedTargets.Add([ordered]@{
+            name = $spec.name
+            rel_path = $spec.rel_path
+            source_dir = $spec.source_dir
+            target_dir = $targetDir
+            parent_dir = (Split-Path -Path $targetDir -Parent)
+            existed_before = $existedBefore
+            source_inventory = $srcInv
+            source_fingerprint = (Get-InventoryFingerprint $srcInv)
+            existing_inventory = $existingInv
+            existing_fingerprint = (Get-InventoryFingerprint $existingInv)
+            diff = $diff
+        })
     }
 
-    $backupTargetManifests += [ordered]@{
-        name = $pt.name
-        target_rel_path = $pt.rel_path
-        existed_before = [bool]$pt.existed_before
-        file_count = $existingFiles.Count
-        files = (ConvertTo-ManifestFileEntries $existingFiles)
-    }
-}
+    $gameTarget = $preparedTargets | Where-Object { $_.name -eq "game" } | Select-Object -First 1
+    $contentTarget = $preparedTargets | Where-Object { $_.name -eq "content" } | Select-Object -First 1
 
-$backupManifestObj = [ordered]@{
-    schema_version = 1
-    created_utc = (Get-Date).ToUniversalTime().ToString("o")
-    dota_root = $resolvedDotaRoot
-    repo_root = $resolvedRepoRoot
-    include_content = [bool]$IncludeContent
-    git = $gitMeta
-    total_backed_up_files = $totalBackedUp
-    targets = $backupTargetManifests
-}
+    # Guard 4: Idempotency check against applied_ledger.json + live SHA-256 fingerprint
+    $canSkipViaLedger = (-not $ForceReinstall) -and ((-not [string]::IsNullOrWhiteSpace($effectiveReqId)) -or (-not $gitMeta.dirty))
+    if ($canSkipViaLedger -and (Safe-TestPath $ledgerPath)) {
+        $ledgerObj = Load-AppliedLedger $ledgerPath
+        if ($ledgerObj.entries.ContainsKey($ledgerKey)) {
+            $entry = $ledgerObj.entries[$ledgerKey]
+            $entryStatus = if (Test-HasProperty $entry "status") { [string]$entry.status } else { "" }
+            $entryGameFp = if (Test-HasProperty $entry "tree_sha256") { [string]$entry.tree_sha256 } else { "" }
+            $entryIncludeContent = if (Test-HasProperty $entry "include_content") { [bool]$entry.include_content } else { $false }
+            $entryContentFp = if (Test-HasProperty $entry "content_tree_sha256") { [string]$entry.content_tree_sha256 } else { "" }
+            $entryBackupDir = if (Test-HasProperty $entry "backup_dir") { [string]$entry.backup_dir } else { "" }
 
-$backupManifestPath = Join-Path $backupFolder "backup_manifest.json"
-Write-Utf8NoBom $backupManifestPath ($backupManifestObj | ConvertTo-Json -Depth 10)
-Write-Info "Backup completed and verified ($totalBackedUp file(s)) -> $backupManifestPath"
+            $gameMatchesLive = ($entryStatus -eq "COMMITTED") -and $gameTarget.existed_before -and
+                (-not [string]::IsNullOrWhiteSpace($entryGameFp)) -and
+                $gameTarget.existing_fingerprint.Equals($entryGameFp, [System.StringComparison]::OrdinalIgnoreCase)
 
-# 6. Copy files deterministically and perform mandatory SHA-256 verification
-$allVerified = $true
-$totalVerifiedFiles = 0
-$allMismatches = @()
-$installTargetManifests = @()
+            $contentMatchesLive = $true
+            if ($IncludeContent) {
+                $contentMatchesLive = $entryIncludeContent -and $contentTarget.existed_before -and
+                    (-not [string]::IsNullOrWhiteSpace($entryContentFp)) -and
+                    $contentTarget.existing_fingerprint.Equals($entryContentFp, [System.StringComparison]::OrdinalIgnoreCase)
+            }
 
-foreach ($pt in $preparedTargets) {
-    $srcEntries = ConvertTo-ManifestFileEntries $pt.source_inventory
-    $copyRes = Copy-DirectoryDeterministic $pt.source_dir $pt.source_inventory $pt.target_dir $resolvedDotaRoot $pt.rel_path
-    $verifyRes = Verify-DirectoryAgainstExpected $pt.target_dir $srcEntries
+            $vpkMatchesLive = $true
+            if (-not [string]::IsNullOrWhiteSpace($ExpectedVpkSha256)) {
+                $vpkCheckLive = Verify-VpkSha256 $gameTarget.target_dir $ExpectedVpkSha256
+                $vpkMatchesLive = [bool]$vpkCheckLive.passed
+            }
 
-    if (-not $verifyRes.passed) {
-        $allVerified = $false
-        foreach ($m in $verifyRes.mismatches) {
-            $allMismatches += [ordered]@{
-                target = $pt.name
-                relative_path = $m.relative_path
-                reason = $m.reason
-                expected_sha256 = $m.expected_sha256
-                actual_sha256 = $m.actual_sha256
+            if ($gameMatchesLive -and $contentMatchesLive -and $vpkMatchesLive) {
+                Write-Output "[SKIPPED_ALREADY_APPLIED] Ledger key '$ledgerKey' is COMMITTED and live SHA-256 fingerprint matches ($entryGameFp)."
+                Write-Output "[STATUS] SKIPPED_ALREADY_APPLIED"
+                if ($entryBackupDir) { Write-Output "[BACKUP_DIR] $entryBackupDir" }
+                exit 0
+            } else {
+                Write-Info "Ledger key '$ledgerKey' exists, but live addon fingerprint/options differ (will reinstall)."
             }
         }
     }
 
-    $totalVerifiedFiles += $verifyRes.verified_count
-    $installTargetManifests += [ordered]@{
-        name = $pt.name
-        source_dir = $pt.source_dir
-        target_dir = $pt.target_dir
-        file_count = $srcEntries.Count
-        verified_file_count = $verifyRes.verified_count
-        stale_removed_count = $copyRes.stale_removed_count
-        verification_passed = [bool]$verifyRes.passed
-        files = $srcEntries
+    # Prepare backup folder path
+    $timestampTag = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss_fff")
+    $backupFolder = Join-Path $resolvedBackupDir ("backup_" + $timestampTag)
+    $suffix = 1
+    while (Safe-TestPath $backupFolder) {
+        $backupFolder = Join-Path $resolvedBackupDir ("backup_" + $timestampTag + "_" + $suffix)
+        $suffix++
     }
 
-    Write-Info "Installed [$($pt.name)]: copied=$($copyRes.copied_count), stale_removed=$($copyRes.stale_removed_count), sha256_verified=$($verifyRes.verified_count)/$($srcEntries.Count)."
-}
-
-$installManifestObj = [ordered]@{
-    schema_version = 1
-    installed_utc = (Get-Date).ToUniversalTime().ToString("o")
-    dota_root = $resolvedDotaRoot
-    repo_root = $resolvedRepoRoot
-    backup_folder = $backupFolder
-    include_content = [bool]$IncludeContent
-    git = $gitMeta
-    verification_passed = $allVerified
-    verified_file_count = $totalVerifiedFiles
-    mismatches = $allMismatches
-    targets = $installTargetManifests
-}
-
-$installManifestPath = Join-Path $backupFolder "install_manifest.json"
-Write-Utf8NoBom $installManifestPath ($installManifestObj | ConvertTo-Json -Depth 10)
-
-if (-not $allVerified) {
-    Write-Fail "Mandatory SHA-256 verification FAILED! ($($allMismatches.Count) mismatch(es))"
-    foreach ($m in $allMismatches) {
-        Write-Fail "  [$($m.target)][$($m.reason)] $($m.relative_path) expected=$($m.expected_sha256) actual=$($m.actual_sha256)"
+    if ($WhatIf) {
+        Write-Output ""
+        Write-Output "[WHATIF] Planned atomic install (no files will be created or modified):"
+        Write-Output "  Ledger key            : $ledgerKey"
+        Write-Output "  Planned backup folder : $backupFolder"
+        foreach ($pt in $preparedTargets) {
+            $d = $pt.diff
+            Write-Output "  Target [$($pt.name)] -> $($pt.target_dir)"
+            Write-Output "    Existing files to back up : $(@($pt.existing_inventory).Count) (folder exists=$($pt.existed_before))"
+            Write-Output "    Source files to stage     : $(@($pt.source_inventory).Count)"
+            Write-Output "    SHA-256 diff              : added=$($d.added.Count), modified=$($d.modified.Count), unchanged=$($d.unchanged.Count), stale_to_remove=$($d.stale.Count)"
+        }
+        Write-Output "[WHATIF] Dry-run finished cleanly. Destination was not modified."
+        Write-Output "[STATUS] WHATIF"
+        exit 0
     }
-    Write-Output ""
-    Write-Output "To roll back to the previous verified state, run:"
-    Write-Output "  powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -DotaRoot `"$resolvedDotaRoot`" -Rollback `"$backupFolder`""
-    exit 1
-}
 
-Write-Output "[PASS] Install completed. Verified $totalVerifiedFiles file(s) with SHA-256 match."
-Write-Info "Install manifest: $installManifestPath"
-exit 0
+    # Guard 3 Step A: Stage FULL copy into same-volume __staging_<txId> & verify SHA-256 BEFORE touching live!
+    $txId = (Get-Date).ToUniversalTime().ToString("yyyyMMdd_HHmmss_fff") + "_" + ([Guid]::NewGuid().ToString("N").Substring(0, 8))
+    $txPath = Join-Path $resolvedBackupDir "install_tx.json"
+    $txTargets = New-Object System.Collections.Generic.List[object]
+
+    try {
+        foreach ($pt in $preparedTargets) {
+            Assert-InsideDirectory $pt.parent_dir $resolvedDotaRoot
+            if (-not (Safe-TestPath $pt.parent_dir)) {
+                New-Item -ItemType Directory -Path $pt.parent_dir -Force | Out-Null
+            }
+            $stagingDir = Normalize-FullPath (Join-Path $pt.parent_dir ("winter_coop.__staging_" + $txId))
+            $prevDir = Normalize-FullPath (Join-Path $pt.parent_dir ("winter_coop.__prev_" + $txId))
+            $failedDir = Normalize-FullPath (Join-Path $pt.parent_dir ("winter_coop.__failed_" + $txId))
+
+            $txEntry = [ordered]@{
+                name = $pt.name
+                target_rel_path = $pt.rel_path
+                target_dir = $pt.target_dir
+                parent_dir = $pt.parent_dir
+                staging_dir = $stagingDir
+                prev_dir = $prevDir
+                failed_dir = $failedDir
+                existed_before = [bool]$pt.existed_before
+                swapped_prev = $false
+                swapped_new = $false
+                source_entries = (ConvertTo-ManifestFileEntries $pt.source_inventory)
+                existing_entries = (ConvertTo-ManifestFileEntries $pt.existing_inventory)
+                source_fingerprint = $pt.source_fingerprint
+            }
+            $txTargets.Add($txEntry)
+
+            $copiedCount = Copy-DirectoryToStaging -SourceDir $pt.source_dir -SourceInventory $pt.source_inventory -StagingDir $stagingDir -AllowedParent $pt.parent_dir -ExpectedLeafPrefix "winter_coop.__staging_"
+            $stageVerify = Verify-DirectoryAgainstExpected $stagingDir $txEntry.source_entries
+            if (-not $stageVerify.passed) {
+                throw "Staging SHA-256 parity FAILED for [$($pt.name)] ($($stageVerify.mismatches.Count) mismatch(es)). Live addon was NOT touched."
+            }
+            if ($pt.name -eq "game" -and -not [string]::IsNullOrWhiteSpace($ExpectedVpkSha256)) {
+                $vpkStage = Verify-VpkSha256 $stagingDir $ExpectedVpkSha256
+                if (-not $vpkStage.passed) {
+                    throw "Staging VPK SHA-256 check FAILED for '$ExpectedVpkRelPath' (expected=$ExpectedVpkSha256, actual=$($vpkStage.actual)). Live addon was NOT touched."
+                }
+            }
+            Write-Info "Staged [$($pt.name)]: copied=$copiedCount, sha256_verified=$($stageVerify.verified_count)/$($txEntry.source_entries.Count) -> $stagingDir"
+        }
+
+        # Guard 3 Step B: Create timestamped backup copy & verify backup integrity BEFORE swap
+        New-Item -ItemType Directory -Path $backupFolder -Force | Out-Null
+        $backupTargetManifests = @()
+        $totalBackedUp = 0
+
+        foreach ($pt in $preparedTargets) {
+            $existingFiles = @($pt.existing_inventory)
+            if ($pt.existed_before) {
+                $backupDestDir = Join-Path $backupFolder $pt.rel_path
+                New-Item -ItemType Directory -Path $backupDestDir -Force | Out-Null
+                foreach ($ef in $existingFiles) {
+                    if ($null -eq $ef) { continue }
+                    $bFile = Join-Path $backupDestDir $ef.relative_path
+                    Assert-InsideDirectory $bFile $backupDestDir
+                    $bParent = Split-Path -Path $bFile -Parent
+                    if (-not (Safe-TestPath $bParent)) {
+                        New-Item -ItemType Directory -Path $bParent -Force | Out-Null
+                    }
+                    Copy-Item -LiteralPath $ef.full_path -Destination $bFile -Force
+                }
+                $expectedBackupEntries = ConvertTo-ManifestFileEntries $existingFiles
+                $backupCheck = Verify-DirectoryAgainstExpected $backupDestDir $expectedBackupEntries
+                if (-not $backupCheck.passed) {
+                    throw "Backup integrity verification FAILED for [$($pt.name)]. Live addon was NOT touched."
+                }
+                $totalBackedUp += $backupCheck.verified_count
+            }
+            $backupTargetManifests += [ordered]@{
+                name = $pt.name
+                target_rel_path = $pt.rel_path
+                existed_before = [bool]$pt.existed_before
+                file_count = $existingFiles.Count
+                files = (ConvertTo-ManifestFileEntries $existingFiles)
+            }
+        }
+
+        $backupManifestObj = [ordered]@{
+            schema_version = 1
+            created_utc = (Get-Date).ToUniversalTime().ToString("o")
+            dota_root = $resolvedDotaRoot
+            repo_root = $resolvedRepoRoot
+            include_content = [bool]$IncludeContent
+            req_id = $effectiveReqId
+            reviewed_commit_sha = $effectiveReviewedSha
+            git = $gitMeta
+            total_backed_up_files = $totalBackedUp
+            targets = $backupTargetManifests
+        }
+        $backupManifestPath = Join-Path $backupFolder "backup_manifest.json"
+        Write-Utf8NoBom $backupManifestPath ($backupManifestObj | ConvertTo-Json -Depth 10)
+        Write-Info "Backup completed and verified ($totalBackedUp file(s)) -> $backupManifestPath"
+
+        # Guard 3 Step C: Write transaction journal state = PREPARED
+        $writeTx = {
+            param([string]$TxState, [string]$ErrorText)
+            $txTargetRecords = @()
+            foreach ($te in $txTargets) {
+                $txTargetRecords += [ordered]@{
+                    name = $te.name
+                    target_rel_path = $te.target_rel_path
+                    target_dir = $te.target_dir
+                    staging_dir = $te.staging_dir
+                    prev_dir = $te.prev_dir
+                    existed_before = [bool]$te.existed_before
+                    swapped_prev = [bool]$te.swapped_prev
+                    swapped_new = [bool]$te.swapped_new
+                }
+            }
+            $txDoc = [ordered]@{
+                schema_version = 1
+                tx_id = $txId
+                req_id = $effectiveReqId
+                reviewed_commit_sha = $effectiveReviewedSha
+                installed_commit_sha = $gitMeta.head_sha
+                backup_dir = $backupFolder
+                state = $TxState
+                updated_utc = (Get-Date).ToUniversalTime().ToString("o")
+                error = $ErrorText
+                targets = $txTargetRecords
+            }
+            Write-JsonAtomic $txPath ($txDoc | ConvertTo-Json -Depth 8)
+        }
+        & $writeTx "PREPARED" ""
+
+        # Guard 3 Step D: Atomic same-volume rename swap (all targets!)
+        foreach ($te in $txTargets) {
+            Assert-SafeAddonTarget $te.target_dir $resolvedDotaRoot $te.target_rel_path
+            if ($te.existed_before -and (Safe-TestPath $te.target_dir)) {
+                [System.IO.Directory]::Move($te.target_dir, $te.prev_dir)
+                $te.swapped_prev = $true
+            }
+            [System.IO.Directory]::Move($te.staging_dir, $te.target_dir)
+            $te.swapped_new = $true
+            Write-Info "Swapped [$($te.name)]: staging -> live ($($te.target_dir))."
+        }
+        & $writeTx "SWAPPED" ""
+
+        # Guard 3 Step E: Final SHA-256 verification on live destination (+ optional VPK SHA-256)
+        $totalVerifiedFiles = 0
+        $installTargetManifests = @()
+        $vpkVerified = $false
+        foreach ($te in $txTargets) {
+            $liveVerify = Verify-DirectoryAgainstExpected $te.target_dir $te.source_entries
+            if (-not $liveVerify.passed) {
+                $firstMis = $liveVerify.mismatches[0]
+                throw "Post-swap SHA-256 verification FAILED for [$($te.name)]: [$($firstMis.reason)] $($firstMis.relative_path)"
+            }
+            if ($te.name -eq "game" -and -not [string]::IsNullOrWhiteSpace($ExpectedVpkSha256)) {
+                $vpkLive = Verify-VpkSha256 $te.target_dir $ExpectedVpkSha256
+                if (-not $vpkLive.passed) {
+                    throw "Post-swap VPK SHA-256 verification FAILED for '$ExpectedVpkRelPath' (expected=$ExpectedVpkSha256, actual=$($vpkLive.actual))."
+                }
+                $vpkVerified = $true
+                Write-Info "Verified live VPK SHA-256: $ExpectedVpkRelPath = $($vpkLive.actual)"
+            }
+            $totalVerifiedFiles += $liveVerify.verified_count
+            $installTargetManifests += [ordered]@{
+                name = $te.name
+                source_dir = ($preparedTargets | Where-Object { $_.name -eq $te.name } | Select-Object -First 1).source_dir
+                target_dir = $te.target_dir
+                file_count = $te.source_entries.Count
+                verified_file_count = $liveVerify.verified_count
+                tree_sha256 = $te.source_fingerprint
+                verification_passed = $true
+                files = $te.source_entries
+            }
+        }
+
+        # Guard 3 Step F: Remove __prev_<txId> (backup stays safely in backupFolder!)
+        foreach ($te in $txTargets) {
+            if (Safe-TestPath $te.prev_dir) {
+                try {
+                    Remove-DirectoryStrictlyInside $te.prev_dir $te.parent_dir "winter_coop.__prev_"
+                } catch {
+                    Write-Warn "Could not remove old swapped folder '$($te.prev_dir)': $($_.Exception.Message)"
+                }
+            }
+        }
+
+        $gameFp = ($txTargets | Where-Object { $_.name -eq "game" } | Select-Object -First 1).source_fingerprint
+        $contentTe = $txTargets | Where-Object { $_.name -eq "content" } | Select-Object -First 1
+        $contentFp = if ($null -ne $contentTe) { [string]$contentTe.source_fingerprint } else { "" }
+
+        $installManifestObj = [ordered]@{
+            schema_version = 1
+            installed_utc = (Get-Date).ToUniversalTime().ToString("o")
+            tx_id = $txId
+            req_id = $effectiveReqId
+            reviewed_commit_sha = $effectiveReviewedSha
+            review_family = if ($null -ne $reviewMeta) { [string]$reviewMeta.review_family } else { "" }
+            dota_root = $resolvedDotaRoot
+            repo_root = $resolvedRepoRoot
+            backup_folder = $backupFolder
+            include_content = [bool]$IncludeContent
+            git = $gitMeta
+            tree_sha256 = $gameFp
+            content_tree_sha256 = $contentFp
+            vpk_sha256_verified = $vpkVerified
+            verification_passed = $true
+            verified_file_count = $totalVerifiedFiles
+            targets = $installTargetManifests
+        }
+        $installManifestPath = Join-Path $backupFolder "install_manifest.json"
+        Write-Utf8NoBom $installManifestPath ($installManifestObj | ConvertTo-Json -Depth 10)
+
+        # Guard 4: Record COMMITTED entry in external applied_ledger.json
+        $ledgerObj = Load-AppliedLedger $ledgerPath
+        $ledgerObj.entries[$ledgerKey] = [ordered]@{
+            req_id = $effectiveReqId
+            reviewed_commit_sha = $effectiveReviewedSha
+            installed_commit_sha = $gitMeta.head_sha
+            status = "COMMITTED"
+            include_content = [bool]$IncludeContent
+            tree_sha256 = $gameFp
+            content_tree_sha256 = $contentFp
+            backup_dir = $backupFolder
+            timestamp_utc = (Get-Date).ToUniversalTime().ToString("o")
+        }
+        Save-AppliedLedger $ledgerPath $ledgerObj
+
+        & $writeTx "COMMITTED" ""
+
+        Write-Output "[PASS] Install committed atomically. Verified $totalVerifiedFiles file(s) with SHA-256 parity."
+        Write-Output "[STATUS] COMMITTED"
+        Write-Output "[BACKUP_DIR] $backupFolder"
+        Write-Info "Install manifest: $installManifestPath"
+        exit 0
+    } catch {
+        $errMsg = $_.Exception.Message
+        Write-Fail "Install failed: $errMsg"
+        Write-Warn "Initiating automatic rollback of transaction $txId..."
+
+        # Roll back in reverse order so dual game+content swap always restores cleanly
+        $revTargets = @($txTargets.ToArray())
+        [array]::Reverse($revTargets)
+        $rollbackErrors = New-Object System.Collections.Generic.List[string]
+
+        foreach ($te in $revTargets) {
+            try {
+                if ([bool]$te.swapped_new) {
+                    if (Safe-TestPath $te.target_dir) {
+                        Assert-NoReparsePoint $te.target_dir
+                        if (Safe-TestPath $te.failed_dir) {
+                            Remove-DirectoryStrictlyInside $te.failed_dir $te.parent_dir "winter_coop.__failed_"
+                        }
+                        [System.IO.Directory]::Move($te.target_dir, $te.failed_dir)
+                    }
+                    if ([bool]$te.existed_before -and [bool]$te.swapped_prev -and (Safe-TestPath $te.prev_dir)) {
+                        [System.IO.Directory]::Move($te.prev_dir, $te.target_dir)
+                        $restoreCheck = Verify-DirectoryAgainstExpected $te.target_dir $te.existing_entries
+                        if (-not $restoreCheck.passed) {
+                            throw "Restored directory SHA-256 check failed for [$($te.name)]."
+                        }
+                        Write-Warn "Auto-rolled back [$($te.name)] -> original files verified byte-for-byte ($($restoreCheck.verified_count) file(s))."
+                    } else {
+                        Write-Warn "Auto-rolled back [$($te.name)] -> removed newly created folder."
+                    }
+                } elseif ([bool]$te.swapped_prev) {
+                    if ((Safe-TestPath $te.prev_dir) -and -not (Safe-TestPath $te.target_dir)) {
+                        [System.IO.Directory]::Move($te.prev_dir, $te.target_dir)
+                        Write-Warn "Auto-rolled back [$($te.name)] -> restored previous directory."
+                    }
+                }
+            } catch {
+                $rollbackErrors.Add("[$($te.name)] $($_.Exception.Message)")
+            }
+
+            try {
+                if (Safe-TestPath $te.staging_dir) {
+                    Remove-DirectoryStrictlyInside $te.staging_dir $te.parent_dir "winter_coop.__staging_"
+                }
+            } catch {
+                $rollbackErrors.Add("[$($te.name) staging cleanup] $($_.Exception.Message)")
+            }
+            try {
+                if (Safe-TestPath $te.failed_dir) {
+                    Remove-DirectoryStrictlyInside $te.failed_dir $te.parent_dir "winter_coop.__failed_"
+                }
+            } catch {
+                $rollbackErrors.Add("[$($te.name) failed cleanup] $($_.Exception.Message)")
+            }
+        }
+
+        if (Safe-TestPath $backupFolder) {
+            try {
+                $failManifest = [ordered]@{
+                    schema_version = 1
+                    installed_utc = (Get-Date).ToUniversalTime().ToString("o")
+                    tx_id = $txId
+                    req_id = $effectiveReqId
+                    reviewed_commit_sha = $effectiveReviewedSha
+                    status = "FAILED_ROLLED_BACK"
+                    error = $errMsg
+                    rollback_errors = @($rollbackErrors.ToArray())
+                    verification_passed = $false
+                }
+                Write-Utf8NoBom (Join-Path $backupFolder "install_manifest.json") ($failManifest | ConvertTo-Json -Depth 6)
+            } catch {}
+        }
+
+        try {
+            $txTargetRecords = @()
+            foreach ($te in $txTargets) {
+                $txTargetRecords += [ordered]@{
+                    name = $te.name
+                    target_rel_path = $te.target_rel_path
+                    target_dir = $te.target_dir
+                    staging_dir = $te.staging_dir
+                    prev_dir = $te.prev_dir
+                    existed_before = [bool]$te.existed_before
+                    swapped_prev = [bool]$te.swapped_prev
+                    swapped_new = [bool]$te.swapped_new
+                }
+            }
+            $txDoc = [ordered]@{
+                schema_version = 1
+                tx_id = $txId
+                req_id = $effectiveReqId
+                reviewed_commit_sha = $effectiveReviewedSha
+                installed_commit_sha = $gitMeta.head_sha
+                backup_dir = $backupFolder
+                state = if ($rollbackErrors.Count -eq 0) { "ROLLED_BACK" } else { "ROLLBACK_INCOMPLETE" }
+                updated_utc = (Get-Date).ToUniversalTime().ToString("o")
+                error = $errMsg
+                rollback_errors = @($rollbackErrors.ToArray())
+                targets = $txTargetRecords
+            }
+            Write-JsonAtomic $txPath ($txDoc | ConvertTo-Json -Depth 8)
+        } catch {}
+
+        if ($rollbackErrors.Count -gt 0) {
+            foreach ($re in $rollbackErrors) {
+                Write-Fail "Rollback error: $re"
+            }
+        }
+        Write-Output "[STATUS] FAILED_ROLLED_BACK"
+        if (Safe-TestPath $backupFolder) { Write-Output "[BACKUP_DIR] $backupFolder" }
+        exit 1
+    }
+} finally {
+    Release-InstallLock $lockInfo
+}
