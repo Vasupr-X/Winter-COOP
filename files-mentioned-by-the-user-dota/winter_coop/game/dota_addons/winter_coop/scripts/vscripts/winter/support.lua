@@ -1241,14 +1241,51 @@ function fire:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()
 function fire:GetModifierSpellAmplify_Percentage() return self:GetStackCount()*C.amp end
 function fire:GetModifierIgnoreMovespeedLimit() return 1 end
 function fire:GetModifierMoveSpeed_Limit() return 900 end
+local function destroyPuddle(b)
+ if not b or b.dead then return end
+ b.dead=true
+ if b.tiles then
+  for i=#b.tiles,1,-1 do
+   X.remove(b.tiles[i])
+   b.tiles[i]=nil
+  end
+ end
+ if b.ring then X.cut(b.ring) b.ring=nil end
+ if b.smoke then X.cut(b.smoke) b.smoke=nil end
+ if b.fx then X.cut(b.fx) b.fx=nil end
+ if b.flames then
+  for i=#b.flames,1,-1 do
+   X.cut(b.flames[i])
+   b.flames[i]=nil
+  end
+ end
+end
+local function ensurePuddleFlames(m,b)
+ if not b or b.dead or not b.fire then return end
+ b.flames=b.flames or {}
+ if not b.fx then
+  b.fx=X.particle("oilFire",b.p,b.r)
+ end
+ for i=1,6 do
+  if not b.flames[i] then
+   local ang=i*math.pi/3
+   b.flames[i]=X.particle("oilFire",GetGroundPosition(b.p+Vector(math.cos(ang),math.sin(ang),0)*b.r*.58,m.h),b.r*.4)
+  end
+ end
+end
+local function finishLasso(m,rec,u)
+ if not rec or rec.finished then return end
+ rec.finished=true
+ rec.cancelled=true
+ if rec.leash then X.cut(rec.leash) rec.leash=nil end
+ if m and m.lassos then m.lassos[rec]=nil end
+ if X.live(u) then FindClearSpaceForUnit(u,GetGroundPosition(u:GetAbsOrigin(),u),true) end
+end
 local function ignite(m,p,r)
  for _,b in ipairs(m.oil or {}) do
-  if not b.fire and (p-b.p):Length2D()<=r+b.r then
-   b.fire=true b.fx=X.particle("oilFire",b.p,b.r)
-   for i=1,6 do
-    local ang=i*math.pi/3
-    table.insert(b.flames,X.particle("oilFire",GetGroundPosition(b.p+Vector(math.cos(ang),math.sin(ang),0)*b.r*.58,m.h),b.r*.4))
-   end
+  if not b.dead and not b.fire and (p-b.p):Length2D()<=r+b.r then
+   b.fire=true
+   ensurePuddleFlames(m,b)
    ignite(m,b.p,b.r)
   end
  end
@@ -1310,10 +1347,7 @@ function F.cast(m,e,h,on)
   local b={r=R.val(a,"radius",375),p=p,a=a,finish=X.now()+C.puddle,epoch=X.epoch}
   b.flames={}
   table.insert(m.oil,b)
-  X.timer(h,C.puddle,function() end,function()
-   b.dead=true for _,piece in ipairs(b.tiles or {}) do X.remove(piece) end X.cut(b.ring) X.cut(b.fx)
-   for _,fx in ipairs(b.flames) do X.cut(fx) end
-  end)
+  X.timer(h,C.puddle,function() end,function() destroyPuddle(b) end)
   b.tiles={}
   for i=0,6 do
    local angle=i*math.pi/3+.12*math.sin(3.1*i)
@@ -1345,8 +1379,8 @@ function F.cast(m,e,h,on)
     X.pop("oilSpot",p+Vector(math.cos(ang),math.sin(ang),0)*(i==6 and 0 or b.r*.59),b.r*.38)
    end
    return .8
-  end,function() X.cut(b.smoke) end)
-  for _,v in ipairs(m.oil) do if v.fire then ignite(m,v.p,v.r) end end
+  end,function() if b.smoke then X.cut(b.smoke) b.smoke=nil end end)
+  for _,v in ipairs(m.oil) do if v.fire and not v.dead then ignite(m,v.p,v.r) end end
 
  elseif k=="batrider_flamebreak" then
   X.timer(h,(p-h:GetAbsOrigin()):Length2D()/R.val(a,"speed",1200),function()
@@ -1384,28 +1418,65 @@ function F.children(m,h,a,p)
    end
 end
 function F.spin(m,h,a,u)
-  if not X.live(u) or u.boss then return end
+  if not X.live(h) or not X.live(u) or u.boss then return end
   local t=X.now() local delta=u:GetAbsOrigin()-h:GetAbsOrigin()
-  local leash=R.line("ropeBat",h:GetAbsOrigin(),u:GetAbsOrigin())
+  local rec={u=u,leash=R.line("ropeBat",h:GetAbsOrigin(),u:GetAbsOrigin()),cancelled=false,finished=false}
+  m.lassos=m.lassos or {}
+  m.lassos[rec]=true
   local initial=math.atan2(delta.y,delta.x) local ang=initial local hits={} local extended=false
   X.timer(h,.04,function()
-   if not X.live(h) or not X.live(u) then return end
+   if rec.cancelled or not X.live(h) or not X.live(u) then return end
    if not u:HasModifier("modifier_batrider_flaming_lasso") then
     if X.now()-t>.15 then local dt=math.min(C.spinLife,X.now()-t) fling(m,h,a,u,Vector(-math.sin(ang),math.cos(ang),0),(C.rope+C.growth*dt)*C.spin*(1+.19*dt)) end
     return
    end
-   if not extended then u:FindModifierByName("modifier_batrider_flaming_lasso"):SetDuration(7.5,true) extended=true end
+   if not extended then
+    local mod=u:FindModifierByName("modifier_batrider_flaming_lasso")
+    if mod then mod:SetDuration(7.5,true) end
+    extended=true
+   end
    local dt=X.now()-t
    ang=initial+C.spin*(dt+.095*dt*dt)
-   ParticleManager:SetParticleControl(leash,0,h:GetAbsOrigin()+Vector(0,0,100))
-   ParticleManager:SetParticleControl(leash,1,u:GetAbsOrigin()+Vector(0,0,80))
    local p=h:GetAbsOrigin()+Vector(math.cos(ang),math.sin(ang),0)*(C.rope+C.growth*dt)
-   u:SetAbsOrigin(GetGroundPosition(p,u))
-   R.foes(h,p,130,function(v)
+   local curPos=u:GetAbsOrigin()
+   local safePos=X.safe(u,curPos,GetGroundPosition(p,u))
+   u:SetAbsOrigin(safePos)
+   if rec.leash then
+    ParticleManager:SetParticleControl(rec.leash,0,h:GetAbsOrigin()+Vector(0,0,100))
+    ParticleManager:SetParticleControl(rec.leash,1,safePos+Vector(0,0,80))
+   end
+   R.foes(h,safePos,130,function(v)
     if v~=u and (hits[v] or -1)<X.now() then X.hurt(h,a,v,120) hits[v]=X.now()+.6 end
    end)
    return .025
-  end,function() X.cut(leash) end)
+  end,function() finishLasso(m,rec,u) end)
+end
+function F.cleanup(m)
+ if not m then return end
+ if m.oil then
+  for i=#m.oil,1,-1 do
+   destroyPuddle(m.oil[i])
+   m.oil[i]=nil
+  end
+  m.oil=nil
+ end
+ if m.lassos then
+  local pending={}
+  for rec in pairs(m.lassos) do pending[#pending+1]=rec end
+  for _,rec in ipairs(pending) do finishLasso(m,rec,rec.u) end
+  m.lassos=nil
+ end
+ m.air=nil
+ m.flying=false
+ m.costAt=nil
+ local h=m.h
+ if X.valid(h) then
+  h:RemoveModifierByName("modifier_wc_air")
+  h:RemoveModifierByName("modifier_wc_flightfire")
+  h:RemoveModifierByName("modifier_batrider_firefly")
+  local a=h:FindAbilityByName("wc_fire")
+  if a and a.GetToggleState and a:GetToggleState() then a:ToggleAbility() end
+ end
 end
 function F.tick(m,e,h,on)
  if not h:IsAlive() then
@@ -1413,30 +1484,37 @@ function F.tick(m,e,h,on)
   local a=h:FindAbilityByName("wc_fire")
   if a and a:GetToggleState() then a:ToggleAbility() end
  end
- if m.flying and X.now()>=m.costAt then
-  m.costAt=X.now()+1
-  local b=h:FindModifierByName("modifier_wc_flightfire")
-  if b then b:IncrementStackCount() end
-  ApplyDamage({victim=h,attacker=h,ability=h:FindAbilityByName("wc_fire"),damage=h:GetMaxHealth()*C.cost,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION})
+ local inAir=m.air~=nil or (h.HasModifier and h:HasModifier("modifier_wc_air"))
+ if m.flying then
+  if inAir then
+   m.costAt=math.max(m.costAt or 0,X.now()+1)
+  elseif X.now()>=(m.costAt or 0) then
+   m.costAt=X.now()+1
+   local b=h:FindModifierByName("modifier_wc_flightfire")
+   if b then b:IncrementStackCount() end
+   ApplyDamage({
+    victim=h,
+    attacker=h,
+    ability=h:FindAbilityByName("wc_fire"),
+    damage=h:GetMaxHealth()*C.cost,
+    damage_type=DAMAGE_TYPE_PURE,
+    damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_NON_LETHAL+DOTA_DAMAGE_FLAG_HPLOSS,
+   })
+  end
  end
  if not m.oil or (m.oilAt or -1)>X.now() then return end
  m.oilAt=X.now()+C.oilTick
  local targets={}
  for i=#m.oil,1,-1 do
   local b=m.oil[i]
-  if b.dead or b.epoch~=X.epoch or b.finish<=X.now() then table.remove(m.oil,i) end
+  if b.dead or b.epoch~=X.epoch or b.finish<=X.now() then
+   destroyPuddle(b)
+   table.remove(m.oil,i)
+  end
  end
  if h:HasModifier("modifier_batrider_firefly") then ignite(m,h:GetAbsOrigin(),100) end
  for _,b in ipairs(m.oil) do
-  if b.fire then
-   for j=0,12 do
-    local ang=j*math.pi/4
-    local r=j==0 and 0 or (j<=8 and .76 or .38)*b.r
-    local q=GetGroundPosition(b.p+Vector(math.cos(ang),math.sin(ang),0)*r,h)+Vector(0,0,12)
-    local fire=X.particle("oilFire",q,b.r*.32)
-    X.timer(h,math.min(C.oilTick*1.6,b.finish-X.now()),function() end,function() X.cut(fire) end)
-   end
-  end
+  if b.fire then ensurePuddleFlames(m,b) end
   R.foes(h,b.p,b.r,function(u) if not targets[u] or b.fire then targets[u]=b end end)
  end
  for v,b in pairs(targets) do
