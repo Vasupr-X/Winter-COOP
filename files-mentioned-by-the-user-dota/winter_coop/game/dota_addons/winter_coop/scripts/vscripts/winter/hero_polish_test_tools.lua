@@ -201,22 +201,19 @@ function M.init(TT)
     end,
    },
    {
-    id="lycan.trigger_frenzy",label="Lycan: Активировать Бешенство (в форме волка)",category="heroes",requiresTarget="hero",
+    id="lycan.trigger_frenzy",label="Lycan: Активировать Бешенство (Howl)",category="heroes",requiresTarget="hero",
     run=function(ctx)
      local m,err=getHeroMod(ctx,"lycan")
      if not m then return false,err end
      local h=ctx.hero
      m.on[1]=1
      ctx.gifts.sync(ctx.playerId,m)
-     local shape=h:FindAbilityByName("lycan_shapeshift")
-     if shape and not h:HasModifier("modifier_lycan_shapeshift") then
-      if shape:GetLevel()<1 then shape:SetLevel(1) end
-      shape:EndCooldown()
-      shape:OnSpellStart()
-     end
+     local howl=h:FindAbilityByName("lycan_howl")
+     if howl and howl:GetLevel()<1 then howl:SetLevel(1) end
+     if howl then howl:EndCooldown() end
      m.rageAt=0
-     require("winter.second_lycan").activate(m,true)
-     return true,"Бешенство Lycan активировано"
+     require("winter.second_lycan").onHowl(m,howl)
+     return true,"Бешенство Lycan (Howl) активировано"
     end,
    },
   },

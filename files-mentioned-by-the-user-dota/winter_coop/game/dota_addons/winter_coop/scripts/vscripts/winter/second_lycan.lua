@@ -31,8 +31,71 @@ function L.wolves(h,radius)
 end
 
 function L.immortal(h)
- local r=h:FindModifierByName("modifier_wc_rage")
- return r and r.origin
+ -- R7 §17.3.4: Howl Frenzy grants no death immunity; Gift 2 Wolf Sacrifice & Lich rescue stay allowed.
+ return false
+end
+
+-- =========================================================================
+-- R7 Innate: Shared Vampiric Utility Mark on Lycan's attacked enemy target
+-- =========================================================================
+
+if LinkLuaModifier then LinkLuaModifier("modifier_wc_vampiric_mark","wc_second",LUA_MODIFIER_MOTION_NONE) end
+
+modifier_wc_vampiric_mark=class({})
+local VM=modifier_wc_vampiric_mark
+function VM:IsHidden() return false end
+function VM:IsDebuff() return true end
+function VM:IsPurgable() return true end
+function VM:GetTexture() return "lycan_feral_impulse" end
+function VM:DeclareFunctions() return {MODIFIER_EVENT_ON_TAKEDAMAGE} end
+function VM:OnTakeDamage(e)
+ if not IsServer() or not e or self.healing then return end
+ local parent=self:GetParent()
+ local caster=self:GetCaster()
+ local attacker=e.attacker
+ local dmg=e.damage or 0
+ if e.unit~=parent or dmg<=0 or not X.valid(parent) or not X.valid(caster) or not X.live(attacker) then return end
+ if attacker==parent or attacker:GetTeamNumber()~=caster:GetTeamNumber() or parent:GetTeamNumber()==caster:GetTeamNumber() then return end
+ -- Allied heroes and allied player-owned summons only (skip towers/buildings/wards/lane creeps).
+ if (attacker.IsBuilding and attacker:IsBuilding()) or (attacker.IsWard and attacker:IsWard()) or (attacker.IsOther and attacker:IsOther()) then return end
+ local hasTypeQuery=attacker.IsHero or attacker.IsSummoned or attacker.IsCreep or attacker.GetPlayerOwnerID
+ if hasTypeQuery then
+  local isHero=attacker.IsHero and attacker:IsHero()
+  local isSummon=(attacker.IsSummoned and attacker:IsSummoned()) or (attacker.GetPlayerOwnerID and attacker:GetPlayerOwnerID()>=0)
+  if not isHero and not isSummon then return end
+ end
+ -- Attack/physical damage only; reject spell-category damage even when inflictor is nil.
+ local isAttack
+ if DOTA_DAMAGE_CATEGORY_ATTACK~=nil and e.damage_category~=nil then
+  isAttack=(e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK)
+ else
+  isAttack=(e.inflictor==nil) and (e.damage_type==nil or e.damage_type==DAMAGE_TYPE_PHYSICAL)
+ end
+ if not isAttack then return end
+ local heal=dmg*(C.vampiricMarkPct or 0.10)
+ if heal<=0 or not attacker.Heal then return end
+ self.healing=true
+ local ok,err=pcall(attacker.Heal,attacker,heal,self:GetAbility())
+ self.healing=false
+ if not ok then error(err,0) end
+end
+
+function L.onAttackLanded(m,target)
+ if not m or not X.live(m.h) or not X.live(target) then return false end
+ local h=m.h
+ if target==h or target:GetTeamNumber()==h:GetTeamNumber() then return false end
+ if h.IsIllusion and h:IsIllusion() then return false end
+ if (target.IsBuilding and target:IsBuilding()) or (target.IsWard and target:IsWard()) or (target.IsOther and target:IsOther()) then return false end
+ if target.IsOutOfGame and target:IsOutOfGame() then return false end
+ local dur=C.vampiricMarkDuration or 1.5
+ local ab=h.FindAbilityByName and h:FindAbilityByName("lycan_feral_impulse") or nil
+ local existing=target.FindModifierByName and target:FindModifierByName("modifier_wc_vampiric_mark")
+ if existing and existing.GetCaster and existing:GetCaster()==h and existing.SetDuration then
+  existing:SetDuration(dur,true)
+  return true
+ end
+ local mod=target.AddNewModifier and target:AddNewModifier(h,ab,"modifier_wc_vampiric_mark",{duration=dur})
+ return mod~=nil
 end
 
 function L.save(m)
@@ -164,15 +227,17 @@ function L.startPounce(ownerHero,leaper,target,ability,opts)
  local leapAct=isWolf and ACT_DOTA_RUN or (leaper:HasModifier("modifier_lycan_shapeshift") and ACT_DOTA_RUN or ACT_DOTA_CAST_ABILITY_4)
  leaper:StartGestureWithPlaybackRate(leapAct,math.max(0.8,math.min(2.4,0.55/duration)))
  X.pop("wolves",startPos,nil,nil)
- leaper:EmitSound(isWolf and "Lycan_Wolf.Attack" or "Hero_Lycan.Shapeshift.Cast")
+ leaper:EmitSound(isWolf and "Lycan_Wolf.Attack" or (pc.pounceSound or "Hero_Lycan.PreAttack"))
  X.log("POUNCE_START",leaper,target,dist,duration,isWolf)
 
  local startTime=tNow
  local lastGoal=X.safe(leaper,startPos,targetPos-dir*pc.landingOffset)
  local arrived=false
+ local pounceToken=(leaper.wcPounceToken or 0)+1
+ leaper.wcPounceToken=pounceToken
 
  X.timer(ownerHero,0,function()
-  if not X.live(leaper) or not X.valid(lock) then return end
+  if not X.live(leaper) or not X.valid(lock) or leaper.wcPounceToken~=pounceToken then return end
   if leaper:IsStunned() or leaper:IsHexed() then return end
   local cur=X.now()
   local f=math.min(1,(cur-startTime)/duration)
@@ -352,40 +417,40 @@ function R:IsPurgable() return false end
 function R:GetTexture() return "troll_warlord_battle_trance" end
 function R:GetEffectName() return X.fx.rage end
 function R:GetEffectAttachType() return PATTACH_ABSORIGIN_FOLLOW end
--- R7 §17.3.4: Frenzy moved from Shapeshift to Howl (applies to Lycan + active wolves for Howl duration).
+-- R7 §17.3.4: Frenzy moved from Shapeshift to Howl (applies to Lycan + active wolves for Howl duration, no MinHealth=1).
 function L.onHowl(m,a)
- if not m or m.on[1]~=1 or not X.live(m.h) then return end
+ local hasGift=m and ((m.has and m:has("lycan",1)) or (not m.has and m.on and m.on[1]==1))
+ if not hasGift or not X.live(m.h) then return end
  local h=m.h
  local dur=math.max(4,a and a:GetSpecialValueFor("howl_duration") or 6)
- h:AddNewModifier(h,a,"modifier_wc_rage",{duration=dur,origin=1})
+ h:AddNewModifier(h,a,"modifier_wc_rage",{duration=dur})
  for _,w in ipairs(L.wolves(h,2000)) do
-  w:AddNewModifier(h,a,"modifier_wc_rage",{duration=dur,origin=0})
+  w:AddNewModifier(h,a,"modifier_wc_rage",{duration=dur})
  end
  X.log("HOWL_FRENZY",h,nil,dur)
 end
 
-function R:DeclareFunctions() return {MODIFIER_PROPERTY_MIN_HEALTH,MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE,MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT,MODIFIER_EVENT_ON_ATTACK_LANDED} end
-function R:GetMinHealth() if self.origin then return 1 end end
+function R:DeclareFunctions() return {MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE,MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT,MODIFIER_EVENT_ON_ATTACK_LANDED} end
 function R:GetModifierPreAttack_BonusDamage() return C.damage end
 function R:GetModifierAttackSpeedBonus_Constant() return 80 end
 function R:CheckState() return {[MODIFIER_STATE_SILENCED]=true,[MODIFIER_STATE_MUTED]=true,[MODIFIER_STATE_TAUNTED]=true} end
 function R:OnCreated(k)
  if not IsServer() then return end
- self.origin=k.origin==1 self.epoch=X.epoch
+ self.epoch=X.epoch
  self.swing=nil self.target=nil self.retargetAt=0
  self.lastOrderAt=0 self.lastOrderTarget=nil
  local h=self:GetParent()
  h:Stop() h:EmitSound("Hero_TrollWarlord.BattleTrance.Cast")
  X.pop("ragecast",nil,nil,h)
  self:StartIntervalThink(.05)
- X.log("RAGE",self:GetCaster(),h,self.origin)
+ X.log("RAGE",self:GetCaster(),h)
 end
 function R:OnDestroy()
  if not IsServer() then return end
  local h=self:GetParent()
- h.wcRageUntil=X.now()+C.immune
- h:SetForceAttackTarget(nil)
  if X.valid(h) then
+  h.wcRageUntil=X.now()+C.immune
+  if h.SetForceAttackTarget then h:SetForceAttackTarget(nil) end
   h:FadeGesture(ACT_DOTA_ATTACK)
   if X.live(h) then h:Stop() end
  end
@@ -522,11 +587,54 @@ function R:Drive()
 end
 
 function L.activate(m,manual)
+ local hasGift=m and ((m.has and m:has("lycan",1)) or (not m.has and m.on and m.on[1]==1))
+ if not hasGift or manual~=C.manual or not X.live(m.h) then return end
  local h=m.h
- if not m:has("lycan",1) or manual~=C.manual or not X.live(h) or not h:HasModifier("modifier_lycan_shapeshift") or h:HasModifier("modifier_wc_rage") or X.now()<(m.rageAt or -100) then return end
- if not manual and not RollPercentage(C.trigger) then return end
+ if h:HasModifier("modifier_wc_rage") or X.now()<(m.rageAt or -100) then return end
  m.rageAt=X.now()+C.cooldown
- h:AddNewModifier(h,h:FindAbilityByName("lycan_shapeshift"),"modifier_wc_rage",{duration=C.duration,origin=1})
+ L.onHowl(m,h.FindAbilityByName and h:FindAbilityByName("lycan_howl") or nil)
+end
+
+local function removeMod(u,name)
+ if not X.valid(u) then return end
+ if u.RemoveModifierByName then
+  u:RemoveModifierByName(name)
+ elseif u.FindModifierByName then
+  local mod=u:FindModifierByName(name)
+  if mod and mod.Destroy then mod:Destroy() end
+ end
+end
+
+function L.cleanup(m)
+ if not m then return end
+ local h=m.h
+ m.sacrifice=nil
+ m.rageAt=nil
+ if not X.valid(h) then return end
+ local mods={"modifier_wc_rage","modifier_wc_pounce_leap","modifier_wc_pounce_rush"}
+ h.wcPounceToken=(h.wcPounceToken or 0)+1
+ for _,name in ipairs(mods) do removeMod(h,name) end
+ h.wcPounceCdUntil=nil
+ h.wcPounceLastOrderAt=nil
+ h.wcRageOrder=nil
+ h.wcRageUntil=nil
+ h.wcSavedAt=nil
+ if h.SetForceAttackTarget then h:SetForceAttackTarget(nil) end
+ if FindUnitsInRadius and FIND_UNITS_EVERYWHERE and DOTA_UNIT_TARGET_TEAM_FRIENDLY and DOTA_UNIT_TARGET_BASIC and FIND_CLOSEST
+  and h.GetTeamNumber and h.GetAbsOrigin and h.GetPlayerOwnerID then
+  local list=FindUnitsInRadius(h:GetTeamNumber(),h:GetAbsOrigin(),nil,FIND_UNITS_EVERYWHERE,DOTA_UNIT_TARGET_TEAM_FRIENDLY,DOTA_UNIT_TARGET_BASIC,0,FIND_CLOSEST,false)
+  for _,u in ipairs(list or {}) do
+   if own(h,u) then
+    u.wcPounceToken=(u.wcPounceToken or 0)+1
+    for _,name in ipairs(mods) do removeMod(u,name) end
+    u.wcPounceCdUntil=nil
+    u.wcPounceLastOrderAt=nil
+    u.wcRageOrder=nil
+    u.wcRageUntil=nil
+    if u.SetForceAttackTarget then u:SetForceAttackTarget(nil) end
+   end
+  end
+ end
 end
 
 function R:OnIntervalThink()
