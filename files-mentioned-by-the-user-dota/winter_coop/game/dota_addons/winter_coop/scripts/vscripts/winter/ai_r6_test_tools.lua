@@ -544,12 +544,44 @@ function M.init(tt)
  })
 
  reg(tt, {
-  id="boss.extra.et_spirits",label="Elder Titan: духи и совместный топот",category="bosses",
-  handler=function()
-   local st=tt.encounters and tt.encounters.active and tt.encounters.active.etState
-   if not st then return false,"Сначала запустите boss_elder_titan" end
-   if not ExtraBosses.elder_titan.castAstralSpirits(tt.encounters,st) then return false,"Титан занят или нет целей" end
-   return true,"Духи направлены к игрокам"
+  id = "boss.extra.et_spirits",
+  label = "Elder Titan: призыв духов (Astral Spirit)",
+  category = "bosses",
+  handler = function()
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.etState
+   if not st then return false, "Сначала запустите boss_elder_titan" end
+   if not ExtraBosses.elder_titan.castAstralSpirits(tt.encounters, st) then
+    return false, "Титан занят, духи уже активны или нет целей"
+   end
+   return true, "Призвано духов: " .. tostring(#st.spirits)
+  end,
+ })
+ reg(tt, {
+  id = "boss.extra.et_restorative_stomp",
+  label = "Elder Titan: восстановительный топот (Restorative Stomp)",
+  category = "bosses",
+  handler = function()
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.etState
+   if not st then return false, "Сначала запустите boss_elder_titan" end
+   if not ExtraBosses.elder_titan.castRestorativeStomp(tt.encounters, st, true) then
+    return false, "Титан занят или оглушён"
+   end
+   return true, "Elder Titan кастует восстановительный Echo Stomp"
+  end,
+ })
+ reg(tt, {
+  id = "boss.extra.et_floor_status",
+  label = "Elder Titan: состояние пола и стаков",
+  category = "bosses",
+  handler = function()
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.etState
+   if not st then return false, "Сначала запустите boss_elder_titan" end
+   local stats = ExtraBosses.elder_titan.getFloorStats(st)
+   return true, string.format(
+    "Пол: %d/%d (%.0f%%) | стаки=%d | духи=%d | цикл=%d",
+    stats.destroyed, stats.total, stats.ratio * 100,
+    st.bonusStacks or 0, #(st.spirits or {}), st.floorCycle or 1
+   )
   end,
  })
  -- Quick Boss Ability Triggers for the 5 new R6 bosses

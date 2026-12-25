@@ -66,7 +66,7 @@ end
 function S.clear(st)
  if not st.split then return end
  for _,l in ipairs(st.split.lines) do retire(st,l,true) end
- if live(st.boss) then
+ if st.boss and not st.boss:IsNull() then
   st.boss:StopSound("Hero_ElderTitan.EarthSplitter.Projectile")
   st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
   st.boss.wcBusy=nil

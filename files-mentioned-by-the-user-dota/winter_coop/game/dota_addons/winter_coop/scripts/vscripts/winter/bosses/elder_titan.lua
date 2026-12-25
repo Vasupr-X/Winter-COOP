@@ -1,6 +1,7 @@
 local Driver=require("winter.bosses.cast_driver")
--- R6 §2.4.3 Boss: Elder Titan
--- Collapsible arena tiles (chasms costing 1 heart), 6 Astral Spirits + Echo Stomp,
+-- R6 §2.4.3 + R7 Multi-Spirit Rework Boss: Elder Titan
+-- Persistent collapsible arena tiles (chasms costing 1 heart), ~6 independent Astral Spirits
+-- with Echo Stomp + return damage accumulation, Restorative Echo Stomp at >50% floor loss,
 -- and 3 Earth Splitter patterns (single_line, cross_split, radial_fissure).
 local Registry = require("winter.encounters.registry")
 
@@ -14,22 +15,50 @@ ET.CFG = {
  duration = 300,
  tileSize = 480, -- [П]
  gridHalf = 2, -- 5x5 collapsible tile grid [П]
- spiritCount = 6, -- R6 §2.4.3: 6 Astral Spirits
- speed=900, touchRadius=275, touchDamage=50, auraRadius=375, orderPct=100,
- buffDuration=10, bonusDamage=80, bonusArmor=9,
- restoreTime=8, dropTime=.42, dropDepth=320, footRadius=56, -- test timings
- slab="models/wc_et/slab.vmdl", pit="models/wc_et/pit.vmdl",
- echoStompWindup = 1.6, -- [П]
- echoStompRadius = 420, -- [П]
- echoStompDamage = 240, -- [П]
- echoStompSleep = 2.6, -- [П]
+ spiritCount = 6, -- [П] ~6 Astral Spirits (1 per living hero + distinct arena anchors)
+ minSpiritSeparation = 380, -- [П] minimum separation between planned spirit destinations
+ minSpiritStompSeparation = 260, -- [П] anti-clustering distance between simultaneous stomps
+ spiritMinSeekTime = 0.45, -- [П] minimum pursue seek duration before stomp
+ spiritMaxChaseTime = 3.2, -- [П] cap chase duration to prevent infinite kiting
+ spiritStompTriggerRange = 240, -- [П] hero proximity trigger range for pursue spirits
+ spiritAnchorStagger = 0.25, -- [П] independent stagger delay across anchor spirits
+ spiritCastInterval = 14, -- [П] astral_spirits pattern cooldown
+ speed = 900, -- [П]
+ touchRadius = 275, -- [П]
+ touchDamage = 50, -- [П] pass-through chip damage only (never grants Titan buff stacks)
+ auraRadius = 375, -- [П]
+ orderPct = 100, -- [П]
+ bonusDamagePerHero = 35, -- [П] pre-attack bonus damage per unique stomp-hit hero returned
+ bonusArmorPerHero = 0, -- [П] bonus armor per unique stomp-hit hero returned
+ bonusDamage = 35, -- [П] alias for bonusDamagePerHero
+ bonusArmor = 0, -- [П] alias for bonusArmorPerHero
+ dropTime = 0.42, -- [П]
+ dropDepth = 320, -- [П]
+ footRadius = 56, -- [П]
+ slab = "models/wc_et/slab.vmdl",
+ pit = "models/wc_et/pit.vmdl",
+ echoStompWindup = 1.6, -- [П] spirit Echo Stomp windup
+ echoStompRadius = 380, -- [П] spirit Echo Stomp radius
+ echoStompDamage = 240, -- [П] spirit Echo Stomp magical damage
+ echoStompSleep = 2.6, -- [П] spirit Echo Stomp sleep duration
+ restorativeThreshold = 0.50, -- AUTHORITATIVE: strictly > 50% destroyed destructible tiles
+ restorativeStompWindup = 2.2, -- [П] Titan Restorative Echo Stomp windup
+ restorativeStompRadius = 850, -- [П] Titan Restorative Echo Stomp large AoE radius
+ restorativeStompDamage = 320, -- [П] Titan Restorative Echo Stomp physical damage
+ restorativeStompStun = 2.0, -- [П] Titan Restorative Echo Stomp true stun duration
+ restorativeRetryDelay = 1.5, -- [П] retry delay if Restorative Echo Stomp is interrupted
  splitterWindup = 2.4, -- [П]
  splitterLength = 1900, -- [П]
  splitterWidth = 280, -- [П]
  splitterDamage = 380, -- [П]
- splitSpeed=1100,castPoint=.4,slow=50,slowDuration=5,
- north=4000,laneSpacing=960,squareRadii={950,420},layerGap=.55, -- provisional layout
-
+ splitSpeed = 1100, -- [П]
+ castPoint = 0.4, -- [П]
+ slow = 50, -- [П]
+ slowDuration = 5, -- [П]
+ north = 4000, -- [П]
+ laneSpacing = 960, -- [П]
+ squareRadii = { 950, 420 }, -- [П]
+ layerGap = 0.55, -- [П]
 }
 
 ET.ASSETS = {
@@ -72,7 +101,9 @@ function ET.buildTileGrid(center)
     gy = gy,
     center = tileWorldCenter(center, gx, gy),
     halfSize = ET.CFG.tileSize * 0.5,
-    state = "solid", -- solid | warning | collapsed | restoring
+    destructible = true,
+    warnCount = 0,
+    state = "solid", -- solid | warning | collapsed
     collapsed = false,
     prop = nil,
     blocker = nil,
@@ -112,112 +143,231 @@ local gear={}
 for _,slot in ipairs({"hammer","totem","bracer","hair","shoulder"}) do
  gear[#gear+1]="models/heroes/elder_titan/elder_titan_"..slot..".vmdl"
 end
-local function free(st) return st and not st.closed and isAlive(st.boss) and not st.stage and not st.split end
+local function bossFree(st)
+ return st and not st.closed and isAlive(st.boss)
+  and not st.split and not st.restorative
+  and now()>=(st.castLockUntil or 0)
+end
 
--- Stable around the boss, so neighbouring destinations really are adjacent.
-function ET.destinations(st)
- local pts={}
+function ET.getFloorStats(st)
+ return Floor.getDestructionStats(st)
+end
+
+local function clampArenaPoint(st,p)
+ local c=st.center
+ local maxBound=(st.cfg.gridHalf+0.35)*st.cfg.tileSize
+ local x=math.max(c.x-maxBound,math.min(c.x+maxBound,p.x))
+ local y=math.max(c.y-maxBound,math.min(c.y+maxBound,p.y))
+ return GetGroundPosition(Vector(x,y,c.z or 128),nil)
+end
+
+local function minDistToPoints(p,pts)
+ local best=math.huge
+ for _,q in ipairs(pts) do
+  local d=(p-q):Length2D()
+  if d<best then best=d end
+ end
+ return best
+end
+
+-- Plan ~6 independent spirits: 1 pursuer per living hero + distinct arena anchor points.
+function ET.planSpirits(st)
+ local heroes={}
  local o=st.boss:GetAbsOrigin()
  for id,h in pairs(st.team) do
   if isAlive(h) then
-   local p=h:GetAbsOrigin()
-   pts[#pts+1]={id=id,p=p,angle=math.atan2(p.y-o.y,p.x-o.x)}
+   local p=GetGroundPosition(h:GetAbsOrigin(),nil)
+   heroes[#heroes+1]={id=tostring(id),hero=h,pos=p,angle=math.atan2(p.y-o.y,p.x-o.x)}
   end
  end
- table.sort(pts,function(a,b) return a.angle<b.angle or (a.angle==b.angle and a.id<b.id) end)
- local goals,gaps={},{}
- for i=1,math.min(4,#pts) do goals[i]=GetGroundPosition(pts[i].p,nil) end
- local n=#goals
- if n>1 then
-  for i=1,(n==2 and 1 or n) do
-   local a,b=goals[i],goals[i%n+1]
-   gaps[#gaps+1]={p=GetGroundPosition((a+b)*.5,nil),d=(a-b):Length2D(),index=i}
+ table.sort(heroes,function(a,b) return a.angle<b.angle or (a.angle==b.angle and a.id<b.id) end)
+ if #heroes==0 then return {} end
+
+ local targetTotal=math.max(st.cfg.spiritCount or 6,#heroes)
+ local plans,chosen={},{}
+ for _,rec in ipairs(heroes) do
+  plans[#plans+1]={
+   dest=rec.pos,
+   targetHero=rec.hero,
+   mode="pursue",
+   index=#plans+1,
+   anchorDelay=0,
+  }
+  chosen[#chosen+1]=rec.pos
+ end
+
+ if #plans<targetTotal then
+  local candidates={}
+  local keySeq=0
+  local function addCand(pos,prio)
+   keySeq=keySeq+1
+   candidates[#candidates+1]={pos=clampArenaPoint(st,pos),prio=prio,key=keySeq,used=false}
   end
-  table.sort(gaps,function(a,b) return a.d>b.d or (a.d==b.d and a.index<b.index) end)
-  for i=1,math.min(2,#gaps) do
-   if #goals<st.cfg.spiritCount then goals[#goals+1]=gaps[i].p end
+
+  -- 1. Midpoints between adjacent living heroes (when >= 2 heroes).
+  local nh=#heroes
+  if nh>=2 then
+   local edgeCount=(nh==2) and 1 or nh
+   for i=1,edgeCount do
+    local a,b=heroes[i].pos,heroes[(i%nh)+1].pos
+    addCand((a+b)*0.5,1)
+   end
   end
+
+  -- 2. Centers of intact destructible tiles (excluding Titan's current tile).
+  local tileList={}
+  for _,t in pairs(st.tiles or {}) do
+   if Floor.isDestructible(t) and not t.collapsed and not ET.isInsideTile(o,t) then
+    tileList[#tileList+1]=t
+   end
+  end
+  table.sort(tileList,function(a,b) return tostring(a.id)<tostring(b.id) end)
+  for _,t in ipairs(tileList) do
+   addCand(Vector(t.center.x,t.center.y,t.center.z or 128),2)
+  end
+
+  -- 3. Compass ring points around arena center (clamped inside tile bounds).
+  local c=st.center
+  for _,r in ipairs({st.cfg.tileSize*1.4,st.cfg.tileSize*2.0}) do
+   for k=0,7 do
+    local ang=k*(math.pi/4)
+    addCand(Vector(c.x+math.cos(ang)*r,c.y+math.sin(ang)*r,c.z or 128),3)
+   end
+  end
+
+  local minSep=st.cfg.minSpiritSeparation or 380
+  local stagger=st.cfg.spiritAnchorStagger or 0.25
+  local anchorIdx=0
+  while #plans<targetTotal do
+   local bestMid,bestMidDist=nil,-1
+   local bestTile,bestTileDist=nil,-1
+   local bestSep,bestSepDist=nil,-1
+   local bestAny,bestAnyDist=nil,-1
+   for _,cand in ipairs(candidates) do
+    if not cand.used then
+     local d=minDistToPoints(cand.pos,chosen)
+     if d>bestAnyDist or (math.abs(d-bestAnyDist)<1e-6 and bestAny and cand.key<bestAny.key) then
+      bestAny,bestAnyDist=cand,d
+     end
+     if d>=minSep then
+      if cand.prio==1 then
+       if d>bestMidDist or (math.abs(d-bestMidDist)<1e-6 and bestMid and cand.key<bestMid.key) then
+        bestMid,bestMidDist=cand,d
+       end
+      elseif cand.prio==2 then
+       if d>bestTileDist or (math.abs(d-bestTileDist)<1e-6 and bestTile and cand.key<bestTile.key) then
+        bestTile,bestTileDist=cand,d
+       end
+      end
+      if d>bestSepDist or (math.abs(d-bestSepDist)<1e-6 and bestSep and (cand.prio<bestSep.prio or (cand.prio==bestSep.prio and cand.key<bestSep.key))) then
+       bestSep,bestSepDist=cand,d
+      end
+     end
+    end
+   end
+   local pick=bestMid or bestTile or bestSep or bestAny
+   if not pick then break end
+   pick.used=true
+   anchorIdx=anchorIdx+1
+   plans[#plans+1]={
+    dest=pick.pos,
+    targetHero=nil,
+    mode="anchor",
+    index=#plans+1,
+    anchorDelay=(anchorIdx-1)*stagger,
+   }
+   chosen[#chosen+1]=pick.pos
+  end
+ end
+
+ return plans
+end
+
+function ET.destinations(st)
+ local goals={}
+ for _,plan in ipairs(ET.planSpirits(st)) do
+  goals[#goals+1]=plan.dest
  end
  return goals
 end
 
 function ET.castAstralSpirits(m,st)
- if not free(st) then return false end
- local goals=ET.destinations(st)
- if #goals==0 then return false end
- st.stage="out"
+ if not bossFree(st) or #st.spirits>0 then return false end
+ local plans=ET.planSpirits(st)
+ if #plans==0 then return false end
+ st.castLockUntil=now()+st.cfg.castPoint
  st.boss:Stop()
  st.boss.wcBusy=true
- st.boss:AddNewModifier(st.boss,nil,"modifier_wc_et_cast_lock",{})
+ st.boss:AddNewModifier(st.boss,nil,"modifier_wc_et_cast_lock",{duration=st.cfg.castPoint})
  st.boss:StartGesture(ACT_DOTA_ANCESTRAL_SPIRIT)
  st.boss:EmitSound("Hero_ElderTitan.AncestralSpirit.Cast")
- for _,p in ipairs(goals) do Spirit.send(st,p) end
- Trace.log("boss",2,"ET_OUT",#goals)
+ for _,plan in ipairs(plans) do Spirit.send(st,plan) end
+ Trace.log("boss",2,"ET_OUT",#plans)
  return true
 end
-local function channel(st)
- st.stage="stomp"
- st.due=now()+st.cfg.echoStompWindup
- st.boss:Stop()
- st.boss:EmitSound("Hero_ElderTitan.EchoStomp.Channel")
- Spirit.windup(st,st.boss,false)
- for _,sp in ipairs(st.spirits) do
-  if isAlive(sp.unit) then Spirit.windup(st,sp.unit,true) end
- end
-end
-local function interrupt(st)
- for _,r in ipairs(st.sources) do Spirit.finish(st,r,false) end
- st.sources={}
- if isAlive(st.boss) then
-  st.boss:StopSound("Hero_ElderTitan.EchoStomp.Channel")
+
+local function interruptRestorative(st)
+ local r=st.restorative
+ if not r then return end
+ st.restorative=nil
+ Spirit.cleanupWindup(st,r)
+ if st.boss and not st.boss:IsNull() then
   st.boss:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
   st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
   st.boss.wcBusy=nil
  end
- for _,sp in ipairs(st.spirits) do Spirit.dispose(sp) end
- st.stage=nil st.spirits={}
+ st.restorativeRetryAt=now()+(st.cfg.restorativeRetryDelay or 1.5)
 end
-local function advance(st)
- local b=st.boss
- if st.stage=="out" then
-  local arrived=true
-  for _,sp in ipairs(st.spirits) do
-   if not Spirit.move(st,sp,sp.dest) then arrived=false end
-  end
-  if arrived then channel(st) end
- elseif st.stage=="stomp" and now()>=st.due then
-  b:StopSound("Hero_ElderTitan.EchoStomp.Channel")
-  b:EmitSound(st.fx.soundStomp)
-  for _,r in ipairs(st.sources) do Spirit.finish(st,r,true) end
-  st.sources={}
+
+local function finishRestorative(st)
+ local r=st.restorative
+ if not r then return end
+ st.restorative=nil
+ Spirit.cleanupWindup(st,r)
+ if isAlive(st.boss) then
+  local b=st.boss
   b:RemoveModifierByName("modifier_wc_et_cast_lock")
   b.wcBusy=nil
-  st.stage="back"
-  st.success=0
-  b:EmitSound("Hero_ElderTitan.AncestralSpirit.Return")
-  for _,sp in ipairs(st.spirits) do
-   sp.last=now()
-   if sp.pose and not sp.pose:IsNull() then sp.pose:SetStackCount(1) end
-  end
- elseif st.stage=="back" then
-  for i=#st.spirits,1,-1 do
-   local sp=st.spirits[i]
-   if Spirit.move(st,sp,b:GetAbsOrigin()) then
-    if isAlive(sp.unit) and next(sp.touched) then
-     st.success=st.success+1
-     local buff=b:AddNewModifier(b,nil,"modifier_wc_et_return",{duration=st.cfg.buffDuration})
-     if buff then buff:SetStackCount(st.success) end
-     b:EmitSound("Hero_ElderTitan.AncestralSpirit.Buff")
+  b:EmitSound(st.fx.soundStomp)
+  ET.stompImpact(r.pos,false,r.radius)
+  for _,h in pairs(st.team) do
+   if isAlive(h) and (h:GetAbsOrigin()-r.pos):Length2D()<=r.radius then
+    st.damage({
+     victim=h,
+     attacker=b,
+     damage=st.cfg.restorativeStompDamage,
+     damage_type=DAMAGE_TYPE_PHYSICAL,
+    })
+    if isAlive(h) then
+     h:AddNewModifier(b,nil,"modifier_wc_et_stun",{duration=st.cfg.restorativeStompStun})
     end
-    Spirit.dispose(sp)
-    table.remove(st.spirits,i)
    end
   end
-  if #st.spirits==0 then
-   st.stage=nil b.wcBusy=nil
-   Trace.log("boss",2,"ET_RETURN",st.success)
-  end
+  local restored=Floor.restoreAll(st.manager,st)
+  st.floorCycle=(st.floorCycle or 1)+1
+  st.bonusStacks=0
+  b:RemoveModifierByName("modifier_wc_et_return")
+  st.restorativeRetryAt=0
+  Trace.log("boss",2,"ET_RESTORATIVE_DONE",restored)
  end
+end
+
+function ET.castRestorativeStomp(m,st,force)
+ if not bossFree(st) then return false end
+ if st.boss:IsStunned() or st.boss:IsHexed() then return false end
+ if not force then
+  local stats=Floor.getDestructionStats(st)
+  if not stats.exceedsThreshold then return false end
+ end
+ local b=st.boss
+ b:Stop()
+ b.wcBusy=true
+ b:AddNewModifier(b,nil,"modifier_wc_et_cast_lock",{})
+ local r=Spirit.windup(st,b,false,st.cfg.restorativeStompRadius,st.cfg.restorativeStompWindup,"et_restorative_stomp",4)
+ r.due=now()+st.cfg.restorativeStompWindup
+ st.restorative=r
+ Trace.log("boss",2,"ET_RESTORATIVE_START",r.radius)
+ return true
 end
 
 local function aura(st,h,name,inside)
@@ -227,8 +377,15 @@ local function aura(st,h,name,inside)
  elseif mod then mod:Destroy() end
 end
 local function clearHero(h)
- if h:IsNull() then return end
- for _,name in ipairs({"modifier_wc_et_sleep","modifier_wc_et_slow","modifier_wc_et_order_body","modifier_wc_et_order_spirit","modifier_wc_et_fall"}) do
+ if not h or h:IsNull() then return end
+ for _,name in ipairs({
+  "modifier_wc_et_sleep",
+  "modifier_wc_et_stun",
+  "modifier_wc_et_slow",
+  "modifier_wc_et_order_body",
+  "modifier_wc_et_order_spirit",
+  "modifier_wc_et_fall",
+ }) do
   h:RemoveModifierByName(name)
  end
 end
@@ -258,29 +415,73 @@ local function updateOrder(st)
 end
 
 function ET.castEarthSplitter(m,st,pattern)
- if not free(st) then return false end
+ if not bossFree(st) then return false end
  return Split.launch(st,pattern)
 end
 local function close(st)
  if not st or st.closed then return end
  st.closed=true
- interrupt(st)
+ interruptRestorative(st)
+ for _,sp in ipairs(st.spirits) do Spirit.dispose(sp,st) end
+ st.spirits={}
  Split.clear(st)
  Floor.clear(st.manager,st)
+ if st.boss and not st.boss:IsNull() then
+  st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
+  st.boss:RemoveModifierByName("modifier_wc_et_return")
+  st.boss.wcBusy=nil
+ end
+ st.castLockUntil=0
+ st.bonusStacks=0
  for h in pairs(st.affected) do clearHero(h) end
+ for _,h in pairs(st.team or {}) do clearHero(h) end
+ st.affected={}
 end
 local function frame(st)
  if st.closed then return end
  if not isAlive(st.boss) then close(st) return end
  if GameRules:IsGamePaused() then return .03 end
- if st.boss:IsStunned() or st.boss:IsHexed() then
-  if st.stage and st.stage~="back" then interrupt(st) end
-  if st.split and not st.split.started then Split.clear(st) end
+ local tNow=now()
+ if st.castLockUntil and st.castLockUntil>0 and tNow>=st.castLockUntil then
+  st.castLockUntil=0
+  if not st.split and not st.restorative then
+   st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
+   st.boss.wcBusy=nil
+  end
  end
- if st.stage then advance(st) end
+ if st.boss:IsStunned() or st.boss:IsHexed() then
+  if st.restorative then interruptRestorative(st) end
+  if st.split and not st.split.started then Split.clear(st) end
+  if st.castLockUntil and st.castLockUntil>0 then
+   st.castLockUntil=0
+   st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
+   st.boss.wcBusy=nil
+  end
+ end
+ if st.restorative and tNow>=st.restorative.due then
+  finishRestorative(st)
+ end
+ for i=#st.spirits,1,-1 do
+  local sp=st.spirits[i]
+  local done,hitCount=Spirit.tick(st,sp)
+  if done then
+   if isAlive(st.boss) and sp.state=="return" then
+    st.totalSpiritReturns=(st.totalSpiritReturns or 0)+1
+    if hitCount>0 and sp.stompCycleId==st.floorCycle then
+     st.bonusStacks=(st.bonusStacks or 0)+hitCount
+     local buff=st.boss:AddNewModifier(st.boss,nil,"modifier_wc_et_return",{})
+     if buff then buff:SetStackCount(st.bonusStacks) end
+     st.boss:EmitSound("Hero_ElderTitan.AncestralSpirit.Buff")
+     Trace.log("boss",2,"ET_RETURN",st.bonusStacks)
+    end
+   end
+   Spirit.dispose(sp,st)
+   table.remove(st.spirits,i)
+  end
+ end
  if st.split then Split.tick(st) end
  Floor.tick(st.manager,st)
- if now()>=st.auraAt then updateOrder(st) st.auraAt=now()+.1 end
+ if tNow>=st.auraAt then updateOrder(st) st.auraAt=tNow+.1 end
  return .03
 end
 
@@ -297,6 +498,7 @@ function ET.precache(ctx)
  PrecacheResource("particle",ET.ASSETS.bodyCast,ctx)
  PrecacheResource("particle",ET.ASSETS.spiritCast,ctx)
  PrecacheResource("particle",ET.ASSETS.ring,ctx)
+ PrecacheResource("particle","particles/generic_gameplay/generic_stunned.vpcf",ctx)
  for _,suffix in ipairs({"natural_order_magical","natural_order_physical","ancestral_spirit_buff"}) do
   PrecacheResource("particle","particles/units/heroes/hero_elder_titan/elder_titan_"..suffix..".vpcf",ctx)
  end
@@ -305,7 +507,15 @@ end
 
 function ET.init()
  LinkLuaModifier("modifier_wc_et_fall","winter/bosses/titan_modifiers",LUA_MODIFIER_MOTION_VERTICAL)
- for _,name in ipairs({"modifier_wc_et_cast_lock","modifier_wc_et_projection","modifier_wc_et_return","modifier_wc_et_order_body","modifier_wc_et_order_spirit","modifier_wc_et_slow"}) do
+ for _,name in ipairs({
+  "modifier_wc_et_cast_lock",
+  "modifier_wc_et_projection",
+  "modifier_wc_et_return",
+  "modifier_wc_et_order_body",
+  "modifier_wc_et_order_spirit",
+  "modifier_wc_et_slow",
+  "modifier_wc_et_stun",
+ }) do
   LinkLuaModifier(name,"winter/bosses/titan_modifiers",LUA_MODIFIER_MOTION_NONE)
  end
  Registry.register({
@@ -336,8 +546,14 @@ function ET.init()
     tiles = ET.buildTileGrid({ x = c.x, y = c.y, z = c.z }),
     spirits = {},
     nextActionAt = GameRules:GetGameTime() + 3.0,
+    floorCycle = 1,
+    bonusStacks = 0,
+    totalSpiritReturns = 0,
+    castLockUntil = 0,
+    restorative = nil,
+    restorativeRetryAt = 0,
     effects=ET,cfg=ET.CFG,fx=ET.ASSETS,team=mgr.team,manager=mgr,floor=Floor,inside=ET.isInsideTile,
-    sources={},affected={},falls={},damage=Driver.damage,auraAt=0,
+    affected={},falls={},damage=Driver.damage,auraAt=0,
    }
    encState.etState = st
    for _,tile in pairs(st.tiles) do Floor.mount(tile,st.cfg) end
@@ -350,11 +566,10 @@ function ET.init()
      { id = "phase_2", minHpPct = 0 },
     },
     patterns = {
-     { id = "astral_spirits", cooldown = 18, priority = 2.0 },
-     { id = "echo_stomp", cooldown = 11, priority = 1.6, prefersMelee = true },
-     { id = "splitter_line", cooldown = 9, priority = 1.4, major = true },
-     { id = "splitter_cross", cooldown = 14, priority = 1.7, major = true, prefersCluster = true },
-     { id = "splitter_radial", cooldown = 18, priority = 1.9, major = true, phaseTag = "phase_2" },
+     { id = "astral_spirits", cooldown = ET.CFG.spiritCastInterval, priority = 2.0 },
+     { id = "splitter_line", cooldown = 11, priority = 1.5, major = true },
+     { id = "splitter_cross", cooldown = 13, priority = 1.7, major = true, prefersCluster = true },
+     { id = "splitter_radial", cooldown = 15, priority = 1.8, major = true },
     },
    })
    boss:SetContextThink(DoUniqueString("et_frame"),function()
@@ -371,30 +586,36 @@ function ET.init()
    if not st then return end
    if not isAlive(st.boss) then close(st) return end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
-   local now = GameRules:GetGameTime()
+   local tNow = GameRules:GetGameTime()
    local bState=mgr.bosses:getBoss("elder_titan")
    if st.closed then return end
-   local phase=bState.phase
-   local targets=Driver.tick(mgr,bState,world,now)
-   if phase~=bState.phase then
-    for id,t in pairs(st.tiles) do if t.collapsed then Floor.restore(mgr,st,id) end end
+   local targets=Driver.tick(mgr,bState,world,tNow)
+   if (mgr.arena and mgr.arena.aiPaused) or (mgr.bosses and mgr.bosses.aiPaused) or (bState and bState.aiPaused) or st.boss.wcAiPaused then
+    return
    end
-   if mgr.arena and mgr.arena.aiPaused then return end
-   if not targets or not free(st) or now<st.nextActionAt then return end
-   local pat,hint=Driver.choose(mgr,bState,world,now,targets)
+   if bossFree(st) and not st.boss:IsStunned() and not st.boss:IsHexed() and tNow>=(st.restorativeRetryAt or 0) then
+    local stats=Floor.getDestructionStats(st)
+    if stats.exceedsThreshold then
+     if ET.castRestorativeStomp(mgr,st,false) then
+      st.nextActionAt=tNow+2.5
+     end
+     return
+    end
+   end
+   if not targets or not bossFree(st) or tNow<st.nextActionAt then return end
+   local pat,hint=Driver.choose(mgr,bState,world,tNow,targets)
    if not pat then return end
-   local joint=pat=="astral_spirits" or pat=="echo_stomp"
+   if pat=="astral_spirits" and #st.spirits>0 then
+    mgr.bosses:setPatternCooldown(bState.id,"astral_spirits",1.5)
+    return
+   end
    local patterns={splitter_line="single_line",splitter_cross="cross_split",splitter_radial="radial_fissure"}
    local issued=Driver.issue(mgr,bState,pat,hint.target,function()
-    if joint then return ET.castAstralSpirits(mgr,st) end
+    if pat=="astral_spirits" then return ET.castAstralSpirits(mgr,st) end
     return ET.castEarthSplitter(mgr,st,patterns[pat])
    end)
    if issued then
-    st.nextActionAt=now+4.2
-    if joint then
-     local paired=pat=="echo_stomp" and "astral_spirits" or "echo_stomp"
-     mgr.bosses:setPatternCooldown(bState.id,paired,bState.patterns[paired].cooldown)
-    end
+    st.nextActionAt=tNow+4.2
    end
   end,
   onCleanup=function(mgr,state)

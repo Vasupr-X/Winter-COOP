@@ -12,10 +12,84 @@ end
 local function move(u,p)
  if u and not u:IsNull() then u:SetAbsOrigin(p) end
 end
+local function tint(t,r,g,b)
+ for _,part in ipairs(t.parts or {}) do
+  if part.slab and not part.slab:IsNull() and part.slab.SetRenderColor then
+   part.slab:SetRenderColor(r,g,b)
+  end
+ end
+end
+function F.isDestructible(t)
+ return t~=nil and t.destructible~=false
+end
+local function countWarners(t)
+ local n=0
+ for _ in pairs(t.warners or {}) do n=n+1 end
+ return n
+end
+function F.setWarning(t,active,warnerId)
+ if not t then return false end
+ t.warners=t.warners or {}
+ local key=warnerId or "_default"
+ if active then
+  if t.collapsed or not F.isDestructible(t) then return false end
+  t.warners[key]=true
+  t.warnCount=countWarners(t)
+  t.state="warning"
+  tint(t,255,136,68)
+  return true
+ end
+ t.warners[key]=nil
+ t.warnCount=countWarners(t)
+ if t.warnCount==0 then
+  tint(t,255,255,255)
+  if not t.collapsed then t.state="solid" end
+ end
+ return true
+end
+function F.tilesInArea(st,pos,radius)
+ local out={}
+ local r2=radius*radius
+ for _,t in pairs(st.tiles or {}) do
+  if F.isDestructible(t) then
+   local dx=pos.x-t.center.x
+   local dy=pos.y-t.center.y
+   if dx*dx+dy*dy<=r2 then out[#out+1]=t end
+  end
+ end
+ table.sort(out,function(a,b) return tostring(a.id)<tostring(b.id) end)
+ return out
+end
+function F.getDestructionStats(st)
+ local total,destroyed=0,0
+ for _,t in pairs((st and st.tiles) or {}) do
+  if F.isDestructible(t) then
+   total=total+1
+   if t.collapsed then destroyed=destroyed+1 end
+  end
+ end
+ local ratio=total>0 and (destroyed/total) or 0
+ local threshold=(st and st.cfg and st.cfg.restorativeThreshold) or 0.5
+ local exceeds
+ if math.abs(threshold-0.5)<1e-9 then
+  exceeds=total>0 and (destroyed*2>total)
+ else
+  exceeds=total>0 and (ratio>threshold+1e-9)
+ end
+ return {
+  destroyed=destroyed,
+  total=total,
+  ratio=ratio,
+  threshold=threshold,
+  exceedsThreshold=exceeds,
+ }
+end
 function F.mount(t,c)
  local p=ground(t.center)
  t.center=p
  t.parts={}
+ t.warners={}
+ t.warnCount=0
  -- Subdivide only near a change in elevation. Sample each piece independently.
  local n=1
  for x=-1,1 do for y=-1,1 do
@@ -44,24 +118,47 @@ function F.support(st,p)
 end
 function F.restore(m,st,id)
  local t=st.tiles[id]
- if not t then return end
+ if not t then return false end
+ local wasCollapsed=t.collapsed==true
+ t.warners={}
+ t.warnCount=0
  for _,part in ipairs(t.parts or {}) do
-  if part.slab.SetModelScale then part.slab:SetModelScale(part.scale) end
-  move(part.slab,part.base)
+  if part.slab and not part.slab:IsNull() then
+   if part.slab.SetRenderColor then part.slab:SetRenderColor(255,255,255) end
+   if part.slab.SetModelScale then part.slab:SetModelScale(part.scale) end
+   move(part.slab,part.base)
+  end
   if part.pit and not part.pit:IsNull() then UTIL_Remove(part.pit) end
   part.pit=nil
  end
- if t.collapsed then
+ if wasCollapsed then
   m.world:setUnavailableZone(id,nil)
   m.objects:removeHazard(id,"restored")
  end
  t.collapsed=false t.state="solid" t.openAt=nil t.offset=nil
+ return wasCollapsed
+end
+function F.restoreAll(m,st)
+ local restored=0
+ for id,t in pairs(st.tiles or {}) do
+  if t.collapsed and F.restore(m,st,id) then
+   restored=restored+1
+  end
+ end
+ return restored
 end
 function F.drop(m,st,t)
- if t.collapsed or st.inside(st.boss:GetAbsOrigin(),t) then return false end
- t.collapsed=true t.state="collapsed" t.openAt=now()
- for _,part in ipairs(t.parts) do
-  part.pit=prop(st.cfg.pit,part.base-Vector(0,0,3),part.scale)
+ if not t or t.destructible==false or t.collapsed or (st.boss and not st.boss:IsNull() and st.boss:IsAlive() and st.inside(st.boss:GetAbsOrigin(),t)) then
+  return false
+ end
+ t.warners={}
+ t.warnCount=0
+ tint(t,255,255,255)
+ t.collapsed=true t.state="collapsed" t.openAt=now() t.offset=nil
+ for _,part in ipairs(t.parts or {}) do
+  if not part.pit or part.pit:IsNull() then
+   part.pit=prop(st.cfg.pit,part.base-Vector(0,0,3),part.scale)
+  end
  end
  m.world:setUnavailableZone(t.id,{pos=t.center,radius=t.halfSize,kind="chasm",halfSize=t.halfSize})
  m.objects:registerHazard({id=t.id,kind="et_chasm",shape="square",pos=t.center,
@@ -69,34 +166,35 @@ function F.drop(m,st,t)
  return true
 end
 local function refuge(st,p)
- local best,dist
+ local best,dist,fallback,fallbackDist
  for _,t in pairs(st.tiles) do
   local q=t.center
   local d=(p-q):Length2D()
-  if t.state=="solid" and (not dist or d<dist) and GridNav:IsTraversable(q) and not GridNav:IsBlocked(q) then
-   best,dist=q,d
+  if not t.collapsed and GridNav:IsTraversable(q) and not GridNav:IsBlocked(q) then
+   if t.state=="solid" and (not dist or d<dist) then
+    best,dist=q,d
+   elseif not fallbackDist or d<fallbackDist then
+    fallback,fallbackDist=q,d
+   end
   end
  end
- return best or ground(st.boss:GetAbsOrigin())
+ return best or fallback or (live(st.boss) and ground(st.boss:GetAbsOrigin()) or ground(st.center))
 end
 function F.tick(m,st)
  local c=st.cfg
- for id,t in pairs(st.tiles) do
+ for _,t in pairs(st.tiles) do
   if t.collapsed then
-   local age=now()-t.openAt
-   if age>=c.restoreTime then F.restore(m,st,id)
-   else
-    local rise=(c.restoreTime-age)/c.dropTime
-    local amount=math.min(1,(age/c.dropTime)^2,rise)
-    if rise<1 then t.state="restoring" end
-    if t.offset~=amount then
-     for _,part in ipairs(t.parts) do
-      -- Pull edges apart while the slab sinks behind the dark interior.
+   local age=math.max(0,now()-(t.openAt or now()))
+   local amount=math.min(1,(age/c.dropTime)^2)
+   if t.offset~=amount then
+    for _,part in ipairs(t.parts or {}) do
+     -- Pull edges apart while the slab sinks behind the dark interior.
+     if part.slab and not part.slab:IsNull() then
       if part.slab.SetModelScale then part.slab:SetModelScale(part.scale*(1-.35*amount)) end
       move(part.slab,part.base-Vector(0,0,amount*amount*96))
      end
-     t.offset=amount
     end
+    t.offset=amount
    end
   end
  end

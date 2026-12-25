@@ -14,14 +14,15 @@ function modifier_wc_et_projection:CheckState()
 end
 
 modifier_wc_et_return=class({})
+function modifier_wc_et_return:IsPurgable() return false end
 function modifier_wc_et_return:GetTexture() return "elder_titan_ancestral_spirit" end
 function modifier_wc_et_return:GetEffectName() return root.."ancestral_spirit_buff.vpcf" end
 function modifier_wc_et_return:GetEffectAttachType() return PATTACH_ABSORIGIN_FOLLOW end
 function modifier_wc_et_return:DeclareFunctions()
  return {MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS,MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE}
 end
-function modifier_wc_et_return:GetModifierPhysicalArmorBonus() return cfg.bonusArmor*self:GetStackCount() end
-function modifier_wc_et_return:GetModifierPreAttack_BonusDamage() return cfg.bonusDamage*self:GetStackCount() end
+function modifier_wc_et_return:GetModifierPhysicalArmorBonus() return (cfg.bonusArmorPerHero or 0)*self:GetStackCount() end
+function modifier_wc_et_return:GetModifierPreAttack_BonusDamage() return (cfg.bonusDamagePerHero or cfg.bonusDamage or 35)*self:GetStackCount() end
 
 local function order(effect)
  local m=class({})
@@ -76,4 +77,23 @@ function modifier_wc_et_cast_lock:IsHidden() return true end
 function modifier_wc_et_cast_lock:IsPurgable() return false end
 function modifier_wc_et_cast_lock:CheckState()
  return {[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_DISARMED]=true}
+end
+
+-- Titan's Restorative Echo Stomp true stun (does NOT wake on damage).
+modifier_wc_et_stun=class({})
+function modifier_wc_et_stun:IsDebuff() return true end
+function modifier_wc_et_stun:IsStunDebuff() return true end
+function modifier_wc_et_stun:IsPurgable() return false end
+function modifier_wc_et_stun:IsPurgeException() return true end
+function modifier_wc_et_stun:GetTexture() return "elder_titan_echo_stomp" end
+function modifier_wc_et_stun:GetEffectName() return "particles/generic_gameplay/generic_stunned.vpcf" end
+function modifier_wc_et_stun:GetEffectAttachType() return PATTACH_OVERHEAD_FOLLOW end
+function modifier_wc_et_stun:CheckState()
+ return {[MODIFIER_STATE_STUNNED]=true}
+end
+function modifier_wc_et_stun:DeclareFunctions()
+ return {MODIFIER_PROPERTY_OVERRIDE_ANIMATION}
+end
+function modifier_wc_et_stun:GetOverrideAnimation()
+ return ACT_DOTA_DISABLED
 end
