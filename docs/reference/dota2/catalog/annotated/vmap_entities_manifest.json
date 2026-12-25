@@ -1,0 +1,727 @@
+{
+    "schema_version":  "1.0.0",
+    "generator":  "tools/export_vmap_manifest.ps1",
+    "source_vmap":  "files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/maps/winter_coliseum.vmap",
+    "source_sha256":  "4F0D1ED819F4EE76A22CF8C595CF14AFEF114D2DCAB1DFB52072F3396FBD852F",
+    "dmx_header":  "\u003c!-- dmx encoding keyvalues2 4 format vmap 41 --\u003e",
+    "named_entity_count":  25,
+    "environment_entity_count":  4,
+    "entity_counts_by_class":  {
+                                   "ent_dota_lightinfo":  1,
+                                   "env_global_light":  1,
+                                   "func_brush":  25,
+                                   "world_bounds":  1,
+                                   "worldspawn":  1
+                               },
+    "et_tile_grid_summary":  {
+                                 "et_tile_count":  25,
+                                 "expected_complete_5x5":  true,
+                                 "missing_tiles":  [
+
+                                                   ],
+                                 "gx_min":  -2,
+                                 "gx_max":  2,
+                                 "gy_min":  -2,
+                                 "gy_max":  2,
+                                 "origin_x_unique_sorted":  [
+                                                                -960,
+                                                                -480,
+                                                                0,
+                                                                480,
+                                                                960
+                                                            ],
+                                 "origin_y_unique_sorted":  [
+                                                                -960,
+                                                                -480,
+                                                                0,
+                                                                480,
+                                                                960
+                                                            ],
+                                 "origin_z_unique_sorted":  [
+                                                                -168
+                                                            ]
+                             },
+    "entities":  [
+                     {
+                         "targetname":  "et_tile_0_0",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "1b079dbf-492d-467d-8b80-72149689b4e6",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_0_1",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  0,
+                                        "y":  480,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "c60e059b-34b0-49fa-9223-30ea3c45505b",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_0_-1",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  0,
+                                        "y":  -480,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "5059d27e-d31b-4b40-b3a6-7b12300b1b73",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_0_2",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  0,
+                                        "y":  960,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "9150fd8e-d9d6-42b0-b676-ce19c8c0973c",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_0_-2",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  0,
+                                        "y":  -960,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "9068b8cb-b275-488b-8815-e1e59ff1b3a6",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_1_0",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  480,
+                                        "y":  0,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "6724f90e-e1f6-42d4-9559-9efded573361",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_-1_0",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  -480,
+                                        "y":  0,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "a2bffe9d-a6aa-42d5-952e-8082c4b62573",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_1_1",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  480,
+                                        "y":  480,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "daccfb40-5316-4645-a926-7e44ac322206",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_1_-1",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  480,
+                                        "y":  -480,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "e92e3d3f-1796-4e35-84b9-f2f9e992087d",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_-1_1",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  -480,
+                                        "y":  480,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "c76746c1-96d7-43fb-94e7-1e0d3afab0cc",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_-1_-1",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  -480,
+                                        "y":  -480,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "907828f6-3bf9-493b-a75d-d48b38b96132",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_1_2",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  480,
+                                        "y":  960,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "50f910ff-2777-4615-9f41-6aa19788876d",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_1_-2",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  480,
+                                        "y":  -960,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "3f76bcd1-22d6-4167-808b-4b7594838799",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_-1_2",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  -480,
+                                        "y":  960,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "eef5ef86-3e43-4d19-873c-0876c3acaab1",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_-1_-2",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  -480,
+                                        "y":  -960,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "e056291f-1452-4856-a4af-c2889d7ec1dd",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_2_0",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  960,
+                                        "y":  0,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "3549517a-aefd-457d-b161-f3a9181d5cae",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_-2_0",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  -960,
+                                        "y":  0,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "77ab5468-984d-48fa-8f43-dd89fc1ab8e8",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_2_1",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  960,
+                                        "y":  480,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "8bee2547-243b-45d3-8b1f-375a3414de01",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_2_-1",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  960,
+                                        "y":  -480,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "02cc60c7-07c5-41a3-879e-81bd7418f20f",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_-2_1",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  -960,
+                                        "y":  480,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "33ead436-0510-46c8-8b38-4147563522f8",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_-2_-1",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  -960,
+                                        "y":  -480,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "192e394d-3bf8-48c4-980e-c7ace3ce0b82",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_2_2",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  960,
+                                        "y":  960,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "eabc0cfd-b72a-4172-95fa-f11d5590a03e",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_2_-2",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  960,
+                                        "y":  -960,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "247043cb-55dd-4bfd-a5dc-62adfdb3febc",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_-2_2",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  -960,
+                                        "y":  960,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "5401a170-fcb4-4076-966b-00e045117d54",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     },
+                     {
+                         "targetname":  "et_tile_-2_-2",
+                         "classname":  "func_brush",
+                         "origin":  {
+                                        "x":  -960,
+                                        "y":  -960,
+                                        "z":  -168
+                                    },
+                         "angles":  {
+                                        "x":  0,
+                                        "y":  0,
+                                        "z":  0
+                                    },
+                         "element_id":  "364778f5-f51a-4178-aab2-fcb39c1f9386",
+                         "properties":  {
+                                            "Solidity":  "1",
+                                            "ScriptedMovement":  "1",
+                                            "StartDisabled":  "0",
+                                            "disableshadows":  "1",
+                                            "rendermode":  "0",
+                                            "rendercolor":  "255 255 255",
+                                            "renderamt":  "255"
+                                        }
+                     }
+                 ],
+    "environment_entities":  [
+                                 {
+                                     "targetname":  "",
+                                     "classname":  "ent_dota_lightinfo",
+                                     "origin":  {
+                                                    "x":  0,
+                                                    "y":  0,
+                                                    "z":  256
+                                                },
+                                     "angles":  {
+                                                    "x":  0,
+                                                    "y":  0,
+                                                    "z":  0
+                                                },
+                                     "element_id":  "2f2f393f-c40e-4ce1-94ff-15b3b075ddc2",
+                                     "properties":  {
+                                                        "weather_type":  "0",
+                                                        "weather_effect":  "particles/rain_fx/winter_terrain.vpcf",
+                                                        "outer_radius":  "11000",
+                                                        "inner_radius":  "100"
+                                                    }
+                                 },
+                                 {
+                                     "targetname":  "",
+                                     "classname":  "env_global_light",
+                                     "origin":  {
+                                                    "x":  64,
+                                                    "y":  128,
+                                                    "z":  16
+                                                },
+                                     "angles":  {
+                                                    "x":  66,
+                                                    "y":  330,
+                                                    "z":  0
+                                                },
+                                     "element_id":  "7b311595-24df-4c2d-bf1b-ef5518b60bf0",
+                                     "properties":  {
+                                                        "StartDisabled":  "0",
+                                                        "enableshadows":  "1",
+                                                        "lightscale":  "5.000000",
+                                                        "fow_darkness":  "2.7"
+                                                    }
+                                 },
+                                 {
+                                     "targetname":  "",
+                                     "classname":  "world_bounds",
+                                     "origin":  {
+                                                    "x":  0,
+                                                    "y":  0,
+                                                    "z":  256
+                                                },
+                                     "angles":  {
+                                                    "x":  0,
+                                                    "y":  0,
+                                                    "z":  0
+                                                },
+                                     "element_id":  "96d323c3-8fa3-4da0-b528-05cf65372b1c",
+                                     "properties":  {
+                                                        "min":  "-6200 -6200 0",
+                                                        "max":  "6200 6200 0"
+                                                    }
+                                 },
+                                 {
+                                     "targetname":  "",
+                                     "classname":  "worldspawn",
+                                     "origin":  {
+                                                    "x":  0,
+                                                    "y":  0,
+                                                    "z":  0
+                                                },
+                                     "angles":  {
+                                                    "x":  0,
+                                                    "y":  0,
+                                                    "z":  0
+                                                },
+                                     "element_id":  "35b2104b-8212-4698-9794-1e5ea40c9034",
+                                     "properties":  {
+                                                        "skyname":  "materials/skybox/sky_tintable_01"
+                                                    }
+                                 }
+                             ]
+}

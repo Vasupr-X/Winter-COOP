@@ -1,0 +1,128 @@
+{
+  "schema_version": "1.0.0",
+  "policy": "Curated human/agent-verified Control Point semantics layer. NEVER overwritten by tools/export_dota2_catalog.ps1.",
+  "evidence_legend": {
+    "VERIFIED_L3": "Confirmed via local ResourceInfo / Source2Viewer / VPK inspection on the Dota 2 workstation (no Dota client launch).",
+    "EXISTS_IN_PAK01_L3_CP_PARTIAL": "Asset path verified present in local pak01_dir.vpk, but full CP bindings still require vpcf_raw_meta.json or Particle Editor inspection.",
+    "UNVERIFIED_CP": "CP semantics (such as radius scaling) NOT yet confirmed in pak01_dir.vpk / Particle Editor; pending Codex L3 auto-export.",
+    "UNVERIFIED_PAK01_PRESENCE": "Asset existence in current pak01_dir.vpk not yet confirmed locally by Codex L3.",
+    "STATIC_HYPOTHESIS_UNVERIFIED_L3": "Observed in addon Lua code only; requires L3/L4 confirmation."
+  },
+  "entries": {
+    "particles/units/heroes/hero_elder_titan/elder_titan_earth_splitter.vpcf": {
+      "status": "VERIFIED_L3_PARTIAL",
+      "used_by": [
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/elder_titan.lua",
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/titan_splitter.lua"
+      ],
+      "evidence_refs": [
+        "docs/technical-findings/ELDER_TITAN_R7.md §8 (Codex L3 check on b00879c)"
+      ],
+      "control_points": {
+        "CP0": {
+          "meaning": "Start position of the Earth Splitter crack",
+          "status": "USED_IN_ADDON_CHECK_L4",
+          "addon_usage": "ParticleManager:SetParticleControl(fx, 0, startPos)"
+        },
+        "CP1": {
+          "meaning": "Target / end position of the Earth Splitter crack",
+          "status": "STATIC_HYPOTHESIS_UNVERIFIED_L3",
+          "addon_usage": "ParticleManager:SetParticleControl(fx, 1, startPos) in elder_titan.lua:81 — verify start/end orientation in L3/L4"
+        },
+        "CP3": {
+          "meaning": "Vector(0, delay, 0) — CP3.y controls fissure crack delay duration in seconds",
+          "status": "VERIFIED_L3",
+          "addon_usage": "ParticleManager:SetParticleControl(fx, 3, Vector(0, delay, 0)) in elder_titan.lua:82"
+        }
+      },
+      "notes": "CP3.y duration parameter was explicitly confirmed at L3 during base slice b00879c."
+    },
+    "particles/units/heroes/hero_elder_titan/elder_titan_echo_stomp_cracks.vpcf": {
+      "status": "EXISTS_IN_PAK01_L3_CP_PARTIAL",
+      "used_by": [
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/titan_floor.lua"
+      ],
+      "evidence_refs": [
+        "docs/technical-findings/ELDER_TITAN_FLOOR_R7.md (7858463)",
+        "docs/technical-findings/ELDER_TITAN_R7.md §6"
+      ],
+      "control_points": {},
+      "notes": "Confirmed present in local pak01_dir.vpk by Codex (7858463). Used by Floor.warn as the shared warning crack particle. Exact CP bindings pending vpcf_raw_meta.json auto-export."
+    },
+    "particles/units/heroes/hero_elder_titan/elder_titan_echo_stomp_debris_large.vpcf": {
+      "status": "EXISTS_IN_PAK01_L3_CP_PARTIAL",
+      "used_by": [
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/titan_floor.lua"
+      ],
+      "evidence_refs": [
+        "docs/technical-findings/ELDER_TITAN_FLOOR_R7.md (7858463)",
+        "docs/technical-findings/ELDER_TITAN_R7.md §6"
+      ],
+      "control_points": {},
+      "notes": "Confirmed present in local pak01_dir.vpk by Codex (7858463). Used by Floor.drop when a Hammer func_brush tile collapses. Exact CP bindings pending vpcf_raw_meta.json auto-export."
+    },
+    "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf": {
+      "status": "UNVERIFIED_CP",
+      "used_by": [
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/elder_titan.lua",
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/ogre_duo_cfg.lua",
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/pack_common.lua"
+      ],
+      "evidence_refs": [
+        "docs/technical-findings/ELDER_TITAN_R7.md §6"
+      ],
+      "control_points": {
+        "CP1": {
+          "meaning": "Suspected AoE radius scaling (e.g. 850 / 380) — NOT yet verified in pak01_dir.vpk / Particle Editor",
+          "status": "UNVERIFIED_CP"
+        }
+      },
+      "notes": "Pending Codex L3 check via tools/export_dota2_catalog.ps1 (vpcf_raw_meta.json) and/or Workshop Tools Particle Editor."
+    },
+    "particles/units/heroes/hero_elder_titan/elder_titan_echo_stomp_physical.vpcf": {
+      "status": "UNVERIFIED_CP",
+      "used_by": [
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/elder_titan.lua",
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/titan_spirit.lua"
+      ],
+      "evidence_refs": [
+        "docs/technical-findings/ELDER_TITAN_R7.md §6"
+      ],
+      "control_points": {
+        "CP1": {
+          "meaning": "Suspected stomp radius scaling (e.g. 850 / 380) — NOT yet verified in pak01_dir.vpk / Particle Editor",
+          "status": "UNVERIFIED_CP"
+        }
+      },
+      "notes": "Pending Codex L3 check via tools/export_dota2_catalog.ps1 (vpcf_raw_meta.json) and/or Workshop Tools Particle Editor."
+    },
+    "particles/generic_gameplay/generic_stunned.vpcf": {
+      "status": "UNVERIFIED_PAK01_PRESENCE",
+      "used_by": [
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/elder_titan.lua",
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/titan_modifiers.lua"
+      ],
+      "evidence_refs": [
+        "docs/technical-findings/ELDER_TITAN_R7.md §6"
+      ],
+      "control_points": {},
+      "notes": "Presence in current pak01_dir.vpk explicitly listed as open Codex L3 check in ELDER_TITAN_R7.md §6."
+    },
+    "particles/units/heroes/hero_earth_spirit/espirit_geomagentic_grip_target.vpcf": {
+      "status": "STATIC_HYPOTHESIS_UNVERIFIED_L3",
+      "used_by": [
+        "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/earth_spirit.lua"
+      ],
+      "evidence_refs": [
+        "docs/technical-findings/hero-polish-and-pudge-ai-findings.md §2, §8"
+      ],
+      "control_points": {
+        "CP2": {
+          "meaning": "Vector(speed, 0, 0) hypothesis for tracking projectile particle speed — static observation only",
+          "status": "STATIC_HYPOTHESIS_UNVERIFIED_L3"
+        }
+      },
+      "notes": "Note exact Valve spelling 'geomagentic' (typo in original Valve path). Verify rendering and CP2 behavior in L3/L4."
+    }
+  }
+}
