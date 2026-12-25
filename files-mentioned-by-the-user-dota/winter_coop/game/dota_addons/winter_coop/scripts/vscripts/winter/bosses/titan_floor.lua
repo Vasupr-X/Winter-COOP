@@ -318,7 +318,9 @@ function F.restoreAll(m,st,opts)
  local startOffset=c.riseStartOffset or 768
  for id,t in pairs(st.tiles) do
   local wasCollapsed=t.collapsed==true
+  local preRestoreZ=valid(t.brush) and t.brush:GetAbsOrigin().z or (t.home.z-startOffset)
   releaseChasmFx(t)
+  resetWarning(t,t.cfg or c)
   if wasCollapsed then
    m.world:setUnavailableZone(id,nil)
    m.objects:removeHazard(id,"restored")
@@ -327,12 +329,11 @@ function F.restoreAll(m,st,opts)
   t.collapsed=false
   t.openAt=nil
   t.dropStartZ=nil
-  resetWarning(t,t.cfg or c)
   if animate then
    if wasCollapsed then
     if valid(t.brush) then
      local delay=math.min(maxDelay,waveSpeed>0 and (dist2D(t.center,origin)/waveSpeed) or 0)
-     local startZ=t.hidden and (t.home.z-startOffset) or t.brush:GetAbsOrigin().z
+     local startZ=t.hidden and (t.home.z-startOffset) or preRestoreZ
      t.state="rising"
      t.rise={
       startAt=time+delay,

@@ -2570,6 +2570,19 @@ do
                 string.format("Test E2: drop mid-rising snapped up from %.2f to %.2f", zAtDrop, zNext))
             assert(waitHidden(m, st, t2), "Test E2: re-dropped tile did not finish falling to hidden")
             assert(t2.brush:GetAbsOrigin().z < t2.home.z - cfg.dropOffset + 1)
+
+            -- E3: F.restoreAll({animate=true}) on a mid-collapse tile (not hidden, z < -250) MUST rise from current Z (never teleport to -168!)
+            local t3 = assert(st.tiles["et_tile_0_-1"])
+            assert(F.drop(m, st, t3) == true)
+            stepTick(m, st, 0.24)
+            local zMidDrop = t3.brush:GetAbsOrigin().z
+            assert(t3.collapsed and not t3.brush.hidden and zMidDrop < -250,
+                "Test E3: expected mid-collapse tile below -250, got " .. tostring(zMidDrop))
+            assert(F.restoreAll(m, st, { animate = true, origin = Vector(0, 960, -128) }) == 2)
+            assert(t3.state == "rising" and t3.rise ~= nil, "Test E3: mid-collapse tile must enter rising")
+            assert(math.abs(t3.rise.startZ - zMidDrop) < 1e-3 and t3.brush:GetAbsOrigin().z < -250,
+                string.format("Test E3: mid-collapse tile teleported on restoreAll (pre=%.2f startZ=%.2f cur=%.2f)",
+                    zMidDrop, t3.rise.startZ, t3.brush:GetAbsOrigin().z))
             m:abort("test_e")
         end
 
