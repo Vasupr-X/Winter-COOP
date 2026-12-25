@@ -21,17 +21,36 @@ function life:OnManaGained(e)
   self.allowHeal=nil
  end
 end
+function I.sync(m,e,h,on)
+ h=h or (m and m.h)
+ on=on or (m and m.on)
+ if not X.valid(h) then return end
+ if not on or on[4]~=1 then
+  h:RemoveModifierByName("modifier_wc_blue")
+  return
+ end
+ if X.live(h) and not h:HasModifier("modifier_wc_blue") then
+  R.buff(h,h,"blue",-1,nil)
+ end
+end
+function I.cleanup(m)
+ local h=m and m.h
+ if X.valid(h) then h:RemoveModifierByName("modifier_wc_blue") end
+end
 function I.tick(m,e,h,on)
- if on[4]~=1 then h:RemoveModifierByName("modifier_wc_blue") return end
+ if not on or on[4]~=1 then if X.valid(h) then h:RemoveModifierByName("modifier_wc_blue") end return end
  if not X.live(h) then return end
  local b=h:FindModifierByName("modifier_wc_blue") or R.buff(h,h,"blue",-1,nil)
  if not b then return end
- b.adjust=true
- h:SetMana(h:GetMaxMana()*h:GetHealth()/h:GetMaxHealth())
- b.adjust=nil
+ local maxHp=h:GetMaxHealth()
+ if maxHp and maxHp>0 then
+  b.adjust=true
+  h:SetMana(h:GetMaxMana()*h:GetHealth()/maxHp)
+  b.adjust=nil
+ end
 end
 function I.cast(m,e,h,on)
- if e.unit~=h or on[4]~=1 or not X.live(h) or e.ability:GetAbilityName()=="wc_exit" then return end
+ if not e or e.unit~=h or not on or on[4]~=1 or not X.live(h) or not e.ability or e.ability:GetAbilityName()=="wc_exit" then return end
  local rawCost=e.ability:GetManaCost(math.max(0,e.ability:GetLevel()-1))
  if rawCost>0 then
   if e.ability:IsItem() then
@@ -42,7 +61,7 @@ function I.cast(m,e,h,on)
  end
 end
 function I.hurt(m,e,h,on)
- if on[4]==1 and e.attacker==h and e.unit.winterFoe and X.valid(e.inflictor) and not e.inflictor:IsItem() and X.live(h) then
+ if on and on[4]==1 and e and e.attacker==h and X.valid(e.unit) and e.unit.winterFoe and X.valid(e.inflictor) and not e.inflictor:IsItem() and X.live(h) and e.damage and e.damage>0 then
   local b=h:FindModifierByName("modifier_wc_blue")
   if b then b.allowHeal=true end
   h:Heal(e.damage*cfg.lich.leech,e.inflictor)
@@ -50,7 +69,14 @@ function I.hurt(m,e,h,on)
  end
 end
 function I.status(m,e,h,on)
- if on[4]==1 and not h.wcOrbit then return "MP "..h:GetHealth().." / "..h:GetMaxHealth() end
+ h=h or (m and m.h)
+ on=on or (m and m.on)
+ if on and on[4]==1 and X.valid(h) and not h.wcOrbit then
+  local hp=math.floor(h:GetHealth())
+  local maxHp=math.floor(h:GetMaxHealth())
+  local cost=hp-math.max(1,math.floor(hp*(1-cfg.lich.cost)))
+  return "MP "..hp.."/"..maxHp.." · стоимость "..cost
+ end
 end
 local PJ=require("winter.ai.pudge_junior_ai")
 X.models.son="models/heroes/pudge_cute/pudge_cute.vmdl"

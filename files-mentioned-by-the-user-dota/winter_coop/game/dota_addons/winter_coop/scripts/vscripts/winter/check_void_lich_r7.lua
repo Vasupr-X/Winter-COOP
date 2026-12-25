@@ -1,0 +1,777 @@
+-- Self-contained Lua 5.1/LuaJIT behavioral test suite for Faceless Void & Lich R7 fixes (§17.3.10, §17.3.13).
+-- Exposes: return { run = function() ... end }
+-- Strictly restores all _G and package.loaded state on exit.
+local function makeVec(x, y, z)
+ local v = { x = x or 0, y = y or 0, z = z or 0 }
+ local mt
+ mt = {
+  __add = function(a, b) return makeVec(a.x + b.x, a.y + b.y, a.z + b.z) end,
+  __sub = function(a, b) return makeVec(a.x - b.x, a.y - b.y, a.z - b.z) end,
+  __mul = function(a, s)
+   if type(a) == "number" then return makeVec(a * s.x, a * s.y, a * s.z) end
+   return makeVec(a.x * s, a.y * s, a.z * s)
+  end,
+  __index = {
+   Length2D = function(s) return math.sqrt(s.x * s.x + s.y * s.y) end,
+   Length = function(s) return math.sqrt(s.x * s.x + s.y * s.y + s.z * s.z) end,
+   Normalized = function(s)
+    local l = math.sqrt(s.x * s.x + s.y * s.y + s.z * s.z)
+    if l < 1e-6 then return makeVec(1, 0, 0) end
+    return makeVec(s.x / l, s.y / l, s.z / l)
+   end,
+  },
+ }
+ return setmetatable(v, mt)
+end
+
+local function runSuite()
+ local now = 50.0
+ local nextEntIdx = 1
+ local nextFxId = 1
+ local nextUnique = 1
+ local activeFx = {}
+ local doubleCutFx = {}
+ local precachedUnits = {}
+ local createdUnits = {}
+ local removedUnits = {}
+ local timers = {}
+ local damageLog = {}
+ local logs = {}
+ local swapCalls = {}
+ local allUnits = {}
+
+ local function countActiveFx()
+  local c = 0
+  for _ in pairs(activeFx) do c = c + 1 end
+  return c
+ end
+
+ local function countActiveTimers()
+  local c = 0
+  for _, t in pairs(timers) do if t.active then c = c + 1 end end
+  return c
+ end
+
+ local function stepTimers(targetNow)
+  while true do
+   local earliest = nil
+   for _, t in pairs(timers) do
+    if t.active and t.nextAt <= targetNow then
+     if not earliest or t.nextAt < earliest.nextAt then earliest = t end
+    end
+   end
+   if not earliest then break end
+   now = earliest.nextAt
+   local ok, nxt = pcall(earliest.fn)
+   if not ok then error(nxt) end
+   if nxt then
+    earliest.nextAt = now + nxt
+   else
+    earliest.active = false
+    if earliest.finish then earliest.finish() end
+   end
+  end
+  now = targetNow
+ end
+
+ local function makeMod(name, parent, caster, ability, duration)
+  local mod = {
+   _name = name,
+   _parent = parent,
+   _caster = caster,
+   _ability = ability,
+   _duration = duration or -1,
+   _stacks = 0,
+   _null = false,
+  }
+  local cls = _G[name]
+  if type(cls) == "table" then
+   setmetatable(mod, { __index = cls })
+  end
+  function mod:IsNull() return self._null end
+  function mod:GetName() return self._name end
+  function mod:GetParent() return self._parent end
+  function mod:GetCaster() return self._caster end
+  function mod:GetAbility() return self._ability end
+  function mod:GetStackCount() return self._stacks end
+  function mod:SetStackCount(n) self._stacks = n end
+  function mod:GetRemainingTime() return self._duration end
+  function mod:IsDebuff() return false end
+  function mod:Destroy()
+   if self._null then return end
+   self._null = true
+   if self._parent and self._parent._mods[self._name] == self then
+    self._parent._mods[self._name] = nil
+   end
+   if self.OnDestroy then self:OnDestroy() end
+  end
+  if mod.OnCreated then mod:OnCreated() end
+  return mod
+ end
+
+ local function makeAbility(name, opts)
+  opts = opts or {}
+  local ab = {
+   _name = name,
+   _level = opts.level or 1,
+   _manaCost = opts.manaCost or 0,
+   _hidden = opts.hidden or false,
+   _activated = (opts.activated ~= false),
+   _caster = opts.caster,
+   _cursorTarget = opts.cursorTarget,
+   _cursorPos = opts.cursorPos or makeVec(0, 0, 0),
+   _specials = opts.specials or {},
+   _isItem = opts.isItem or false,
+   _null = false,
+   _cdEnded = 0,
+   _onSpellStartCalls = 0,
+  }
+  function ab:IsNull() return self._null end
+  function ab:GetAbilityName() return self._name end
+  function ab:GetLevel() return self._level end
+  function ab:SetLevel(lv) self._level = lv end
+  function ab:GetManaCost() return self._manaCost end
+  function ab:GetCooldown() return opts.cd or 0 end
+  function ab:GetCooldownTimeRemaining() return opts.cdLeft or 0 end
+  function ab:EndCooldown() self._cdEnded = self._cdEnded + 1 end
+  function ab:StartCooldown() end
+  function ab:GetCastRange() return opts.castRange or 900 end
+  function ab:GetSpecialValueFor(k) return self._specials[k] or 0 end
+  function ab:GetCaster() return self._caster end
+  function ab:GetCursorTarget() return self._cursorTarget end
+  function ab:GetCursorPosition() return self._cursorPos end
+  function ab:IsHidden() return self._hidden end
+  function ab:SetHidden(v) self._hidden = v end
+  function ab:IsActivated() return self._activated end
+  function ab:SetActivated(v) self._activated = v end
+  function ab:IsItem() return self._isItem end
+  function ab:OnSpellStart() self._onSpellStartCalls = self._onSpellStartCalls + 1 end
+  return ab
+ end
+
+ local function makeUnit(name, pos, opts)
+  opts = opts or {}
+  local idx = nextEntIdx
+  nextEntIdx = nextEntIdx + 1
+  local u = {
+   _idx = idx,
+   _name = name,
+   _pos = pos or makeVec(0, 0, 0),
+   _team = opts.team or 2,
+   _hp = opts.hp or 1000,
+   _maxHp = opts.maxHp or 1000,
+   _mana = opts.mana or 500,
+   _maxMana = opts.maxMana or 500,
+   _alive = (opts.alive ~= false),
+   _null = false,
+   _isHero = (opts.isHero ~= false),
+   _isIllusion = opts.isIllusion or false,
+   _hasScepter = opts.scepter or false,
+   _playerId = opts.playerId or 0,
+   _mods = {},
+   _abilities = {},
+   _abilityList = {},
+   _heals = {},
+   _manaGained = {},
+   _noDraw = false,
+   winterFoe = opts.winterFoe or false,
+   boss = opts.boss or false,
+   captain = opts.captain or false,
+  }
+  allUnits[#allUnits + 1] = u
+  function u:entindex() return self._idx end
+  function u:GetUnitName() return self._name end
+  function u:GetAbsOrigin() return self._pos end
+  function u:SetAbsOrigin(p) self._pos = p end
+  function u:SetAngles() end
+  function u:SetModelScale() end
+  function u:SetRenderColor() end
+  function u:SetIdleAcquire() end
+  function u:SetAcquisitionRange() end
+  function u:FaceTowards() end
+  function u:StartGesture() end
+  function u:PerformAttack() end
+  function u:AddNoDraw() self._noDraw = true end
+  function u:RemoveNoDraw() self._noDraw = false end
+  function u:GetTeamNumber() return self._team end
+  function u:GetPlayerOwnerID() return self._playerId end
+  function u:GetHealth() return self._hp end
+  function u:GetMaxHealth() return self._maxHp end
+  function u:SetHealth(v)
+   self._hp = math.max(0, math.min(self._maxHp, v))
+   if self._hp <= 0 then self._alive = false end
+  end
+  function u:Heal(amt)
+   self._heals[#self._heals + 1] = amt
+   self._hp = math.min(self._maxHp, self._hp + amt)
+  end
+  function u:GetMana() return self._mana end
+  function u:GetMaxMana() return self._maxMana end
+  function u:SetMana(v) self._mana = math.max(0, math.min(self._maxMana, v)) end
+  function u:GiveMana(amt)
+   self._manaGained[#self._manaGained + 1] = amt
+   self._mana = math.min(self._maxMana, self._mana + amt)
+  end
+  function u:HasScepter() return self._hasScepter end
+  function u:IsAlive() return self._alive and not self._null end
+  function u:IsNull() return self._null end
+  function u:IsRealHero() return self._isHero end
+  function u:IsIllusion() return self._isIllusion end
+  function u:IsMagicImmune() return false end
+  function u:PassivesDisabled() return false end
+  function u:Script_GetAttackRange() return 150 end
+  function u:GetSecondsPerAttack() return 1.0 end
+  function u:GetAverageTrueAttackDamage() return 100 end
+  function u:EmitSound() end
+  function u:StopSound() end
+  function u:HasModifier(n) return self._mods[n] ~= nil end
+  function u:FindModifierByName(n) return self._mods[n] end
+  function u:FindAllModifiers()
+   local out = {}
+   for _, m in pairs(self._mods) do out[#out + 1] = m end
+   return out
+  end
+  function u:AddNewModifier(caster, ability, n, kv)
+   local mod = makeMod(n, self, caster, ability, kv and kv.duration or -1)
+   self._mods[n] = mod
+   return mod
+  end
+  function u:RemoveModifierByName(n)
+   local mod = self._mods[n]
+   if mod then mod:Destroy() end
+  end
+  function u:FindAbilityByName(n) return self._abilities[n] end
+  function u:AddAbility(n)
+   local ab = makeAbility(n, { caster = self })
+   self._abilities[n] = ab
+   self._abilityList[#self._abilityList + 1] = ab
+   return ab
+  end
+  function u:GetAbilityByIndex(i) return self._abilityList[i + 1] end
+  function u:SwapAbilities(a, b, showA, showB)
+   if self._abilities[a] then self._abilities[a]:SetHidden(not showA) end
+   if self._abilities[b] then self._abilities[b]:SetHidden(not showB) end
+  end
+  function u:RemoveSelf()
+   self._null = true
+   self._alive = false
+   removedUnits[#removedUnits + 1] = self
+  end
+  return u
+ end
+
+ -- Install isolated mock Source 2 globals
+ _G.class = function(base)
+  local c = {}
+  c.__index = c
+  if base then setmetatable(c, { __index = base }) end
+  return c
+ end
+ _G.Vector = makeVec
+ _G.VectorToAngles = function() return { x = 0, y = 0, z = 0 } end
+ _G.IsServer = function() return true end
+ _G.IsClient = function() return false end
+ _G.RollPercentage = function() return false end
+ _G.DoUniqueString = function(prefix)
+  nextUnique = nextUnique + 1
+  return (prefix or "u") .. "_" .. tostring(nextUnique)
+ end
+ _G.GetGroundPosition = function(p) return makeVec(p.x, p.y, p.z or 0) end
+ _G.FindClearSpaceForUnit = function(u, p) u:SetAbsOrigin(p) end
+ _G.GridNav = {
+  IsTraversable = function() return true end,
+  IsBlocked = function() return false end,
+ }
+ _G.PrecacheUnitByNameSync = function(name, ctx)
+  precachedUnits[#precachedUnits + 1] = { name = name, ctx = ctx }
+ end
+ _G.CreateUnitByName = function(name, pos, _, _, _, team)
+  local u = makeUnit(name, pos, { team = team or 2, isHero = false })
+  createdUnits[#createdUnits + 1] = u
+  return u
+ end
+ _G.CreateIllusions = function(owner, unit, kv, count)
+  local out = {}
+  for i = 1, (count or 1) do
+   local ill = makeUnit(unit:GetUnitName(), unit:GetAbsOrigin(), {
+    team = owner:GetTeamNumber(),
+    isHero = true,
+    isIllusion = true,
+   })
+   ill._duration = kv and kv.duration or -1
+   createdUnits[#createdUnits + 1] = ill
+   out[#out + 1] = ill
+  end
+  return out
+ end
+ _G.UTIL_Remove = function(u)
+  if u and u.RemoveSelf then u:RemoveSelf() end
+ end
+ _G.EmitSoundOnLocationWithCaster = function() end
+ _G.GameRules = {
+  GetGameTime = function() return now end,
+  IsGamePaused = function() return false end,
+  GetGameModeEntity = function()
+   return {
+    SetContextThink = function(_, name, fn, delay)
+     timers[name] = { name = name, fn = fn, nextAt = now + (delay or 0), active = true }
+    end,
+   }
+  end,
+ }
+ _G.ParticleManager = {
+  CreateParticle = function(_, path)
+   local id = nextFxId
+   nextFxId = nextFxId + 1
+   activeFx[id] = path
+   return id
+  end,
+  SetParticleControl = function() end,
+  SetParticleControlForward = function() end,
+  DestroyParticle = function(_, id)
+   if activeFx[id] == nil then
+    doubleCutFx[#doubleCutFx + 1] = id
+   end
+   activeFx[id] = nil
+  end,
+  ReleaseParticleIndex = function() end,
+ }
+ _G.ProjectileManager = {
+  CreateTrackingProjectile = function() end,
+ }
+ _G.ApplyDamage = function(tbl)
+  local dmg = tonumber(tbl.damage) or 0
+  damageLog[#damageLog + 1] = { victim = tbl.victim, attacker = tbl.attacker, damage = dmg }
+  if tbl.victim and tbl.victim:IsAlive() then
+   tbl.victim:SetHealth(tbl.victim:GetHealth() - dmg)
+  end
+  return dmg
+ end
+ _G.FindUnitsInRadius = function(team, pos, _, radius, targetTeam)
+  local out = {}
+  for _, u in ipairs(allUnits) do
+   if u:IsAlive() then
+    local teamOk = (targetTeam == 3) or (targetTeam == 2 and u:GetTeamNumber() ~= team) or (targetTeam == 1 and u:GetTeamNumber() == team)
+    if teamOk and (u:GetAbsOrigin() - pos):Length2D() <= radius then
+     out[#out + 1] = u
+    end
+   end
+  end
+  return out
+ end
+
+ _G.UF_SUCCESS = 0
+ _G.UF_FAIL_CUSTOM = 1
+ _G.DAMAGE_TYPE_MAGICAL = 2
+ _G.DAMAGE_TYPE_PHYSICAL = 1
+ _G.DOTA_UNIT_TARGET_TEAM_FRIENDLY = 1
+ _G.DOTA_UNIT_TARGET_TEAM_ENEMY = 2
+ _G.DOTA_UNIT_TARGET_TEAM_BOTH = 3
+ _G.DOTA_UNIT_TARGET_HERO = 1
+ _G.DOTA_UNIT_TARGET_BASIC = 2
+ _G.DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES = 128
+ _G.FIND_CLOSEST = 0
+ _G.PATTACH_WORLDORIGIN = 0
+ _G.PATTACH_ABSORIGIN_FOLLOW = 1
+ _G.ACT_DOTA_ATTACK = 1503
+ _G.DOTA_ModifyGold_Unspecified = 0
+ _G.MODIFIER_PROPERTY_AVOID_DAMAGE = 1
+ _G.MODIFIER_PROPERTY_COOLDOWN_PERCENTAGE = 2
+ _G.MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE = 3
+ _G.MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT = 4
+ _G.MODIFIER_PROPERTY_MIN_HEALTH = 5
+ _G.MODIFIER_EVENT_ON_TAKEDAMAGE = 6
+ _G.MODIFIER_EVENT_ON_HEALTH_GAINED = 7
+ _G.MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING = 8
+ _G.MODIFIER_EVENT_ON_MANA_GAINED = 9
+ _G.MODIFIER_PROPERTY_DISABLE_HEALING = 10
+ _G.MODIFIER_PROPERTY_MODEL_CHANGE = 11
+ _G.MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE = 12
+ _G.MODIFIER_STATE_NO_HEALTH_BAR = 13
+ _G.MODIFIER_STATE_NOT_ON_MINIMAP = 14
+ _G.MODIFIER_STATE_ATTACK_IMMUNE = 15
+ _G.MODIFIER_STATE_INVULNERABLE = 16
+ _G.MODIFIER_STATE_UNSELECTABLE = 17
+ _G.MODIFIER_STATE_COMMAND_RESTRICTED = 18
+ _G.MODIFIER_STATE_ROOTED = 19
+ _G.MODIFIER_STATE_NO_UNIT_COLLISION = 20
+ _G.MODIFIER_STATE_MUTED = 21
+ _G.MODIFIER_STATE_DISARMED = 22
+
+ -- Stub shared helpers used by faceless_void, companions, and second_lich
+ package.loaded["winter.wardrobe"] = { hide = function() end }
+ package.loaded["winter.ai.pudge_junior_ai"] = { cfg = { evalInterval = 0.2 } }
+ package.loaded["winter.run"] = { config = { reward = 200 }, hearts = function() return 3 end }
+ package.loaded["winter.trace"] = {
+  event = function() end,
+  particleCreate = function() end,
+  particlePop = function() end,
+  particleDestroy = function() end,
+  entityCreate = function() end,
+  entityRemove = function() end,
+ }
+
+ local X
+ X = {
+  epoch = 1,
+  models = {},
+  fx = {
+   walk7 = "particles/units/heroes/hero_faceless_void/faceless_void_time_walk.vpcf",
+   zone7 = "particles/units/heroes/hero_faceless_void/faceless_void_chronocube.vpcf",
+   snowroll = "particles/units/heroes/hero_tusk/tusk_snowball.vpcf",
+   snowend = "particles/units/heroes/hero_tusk/tusk_snowball_destroy.vpcf",
+   nova = "particles/units/heroes/hero_lich/lich_frost_nova.vpcf",
+   orb = "particles/units/heroes/hero_lich/lich_chain_frost.vpcf",
+   orbHit = "particles/units/heroes/hero_lich/lich_chain_frost_explode.vpcf",
+   iceCore = "particles/units/heroes/hero_lich/lich_chain_frost_c.vpcf",
+   iceRing = "particles/units/heroes/hero_lich/lich_chain_frost_rings.vpcf",
+  },
+  log = function(tag, a, b, c) logs[#logs + 1] = { tag = tag, a = a, b = b, c = c } end,
+  valid = function(u) return u and not u:IsNull() end,
+  live = function(u) return u and not u:IsNull() and u:IsAlive() end,
+  now = function() return now end,
+  particle = function(key) return ParticleManager:CreateParticle(X.fx[key] or key) end,
+  pop = function(key)
+   local id = ParticleManager:CreateParticle(X.fx[key] or key)
+   ParticleManager:DestroyParticle(id, false)
+  end,
+  cut = function(id) if id then ParticleManager:DestroyParticle(id, false) end end,
+  remove = function(u) if X.valid(u) then UTIL_Remove(u) end end,
+  safe = function(_, _, q) return q end,
+  lock = function(h, a, u, d) return u:AddNewModifier(h, a, "modifier_wc_flight", { duration = d }) end,
+  release = function(u, m) if m and not m:IsNull() then m:Destroy() end end,
+  timer = function(h, delay, f, finish)
+   local name = DoUniqueString("wc_pack")
+   timers[name] = { name = name, fn = f, finish = finish, h = h, nextAt = now + (delay or 0), active = true }
+  end,
+  all = function(h, p, r, both)
+   return FindUnitsInRadius(h:GetTeamNumber(), p, nil, r, both and DOTA_UNIT_TARGET_TEAM_BOTH or DOTA_UNIT_TARGET_TEAM_ENEMY)
+  end,
+  hurt = function(h, a, u, n) return ApplyDamage({ victim = u, attacker = h, ability = a, damage = n }) end,
+  area = function(h, a, p, r, n, stun)
+   for _, u in ipairs(X.all(h, p, r)) do
+    if u.winterFoe and not u:IsMagicImmune() then
+     if stun then u:AddNewModifier(h, a, "modifier_stunned", { duration = stun }) end
+     X.hurt(h, a, u, n)
+    end
+   end
+  end,
+  ring = function() end,
+ }
+ package.loaded["winter.pack_common"] = X
+
+ local spells = {}
+ local R = {
+  X = X,
+  config = require("winter.more_cfg"),
+  game = { phase = "fight", round = 1, lives = {} },
+  modules = {},
+  spells = {},
+  mods = {},
+ }
+ function R.mod(name)
+  local k = "modifier_wc_" .. name
+  local b = class({})
+  _G[k] = b
+  R.mods[k] = b
+  return b
+ end
+ function R.buff(h, u, key, d, a)
+  return u:AddNewModifier(h, a, "modifier_wc_" .. key, { duration = d })
+ end
+ function R.val(a, k, f)
+  local n = a:GetSpecialValueFor(k)
+  return n > 0 and n or f
+ end
+ function R.allies(h, p, r, fn)
+  for _, u in ipairs(X.all(h, p, r, true)) do
+   if u:IsRealHero() and not u:IsIllusion() and u:GetTeamNumber() == h:GetTeamNumber() then fn(u) end
+  end
+ end
+ function R.skill(key, base, cast)
+  local cl = class({})
+  cl._cast = cast
+  _G["wc_" .. key] = cl
+  spells[key] = cl
+  R.spells[key] = base
+  return cl
+ end
+ function R.swap(m, key, on)
+  swapCalls[#swapCalls + 1] = { key = key, on = on }
+  local ab = m.h:FindAbilityByName("wc_" .. key)
+  if on and not ab then ab = m.h:AddAbility("wc_" .. key) end
+  if ab then ab:SetHidden(not on) end
+  return ab
+ end
+
+ -- Force fresh loads of the modules under test
+ package.loaded["winter.faceless_void"] = nil
+ package.loaded["winter.companions"] = nil
+ package.loaded["winter.second_lich"] = nil
+ require("winter.faceless_void")(R)
+ require("winter.companions")(R)
+ local secondLich = require("winter.second_lich")
+
+ local V = R.modules.faceless_void
+ local I = R.modules.lich
+ assert(V and V.precache and V.cleanup and V.sync and V.tick and V.cast, "Faceless Void hooks missing")
+ assert(I and I.sync and I.cleanup and I.tick and I.hurt and I.status, "Lich hooks missing")
+
+ -- =========================================================================
+ -- (a) Faceless Void R7 tests
+ -- =========================================================================
+ do
+  -- 1. V.precache(ctx) precaches npc_dota_hero_monkey_king
+  local fakeCtx = { tag = "test_ctx" }
+  V.precache(fakeCtx)
+  assert(#precachedUnits == 1 and precachedUnits[1].name == "npc_dota_hero_monkey_king" and precachedUnits[1].ctx == fakeCtx,
+   "V.precache must call PrecacheUnitByNameSync('npc_dota_hero_monkey_king', ctx)")
+
+  -- 2. Cancelled G2 (on[2] = 1) is safely a no-op
+  local hv = makeUnit("npc_dota_hero_faceless_void", makeVec(0, 0, 0), { team = 2 })
+  local tw = makeAbility("faceless_void_time_walk", { caster = hv, cursorPos = makeVec(300, 0, 0) })
+  local twRev = makeAbility("faceless_void_time_walk_reverse", { caster = hv })
+  local pulse = makeAbility("wc_pulse", { caster = hv })
+  hv._abilities.faceless_void_time_walk = tw
+  hv._abilities.faceless_void_time_walk_reverse = twRev
+  hv._abilities.wc_pulse = pulse
+  local mv = { h = hv, on = { 0, 1, 0, 0 } }
+
+  swapCalls = {}
+  R.spells.pulse = "legacy_pulse_base"
+  V.sync(mv, nil, hv, mv.on)
+  R.spells.pulse = nil
+  local sawPulseOff, sawZoneOff = false, false
+  for _, sc in ipairs(swapCalls) do
+   if sc.key == "pulse" then
+    assert(sc.on == false, "Legacy pulse slot must never be enabled when on[2]==1")
+    sawPulseOff = true
+   end
+   if sc.key == "zone" and sc.on == false then sawZoneOff = true end
+  end
+  assert(sawPulseOff and sawZoneOff, "V.sync with on[2]==1 must keep pulse/zone disabled")
+  assert(hv:HasModifier("modifier_wc_backtrack"), "V.sync must keep backtrack passive on Void")
+
+  V.tick(mv, nil, hv, mv.on)
+  V.cast(mv, { unit = hv, ability = pulse }, hv, mv.on)
+  V.cast(mv, { unit = hv, ability = tw }, hv, mv.on)
+  assert(#(mv.past or {}) == 0 and countActiveFx() == 0 and countActiveTimers() == 0,
+   "Cancelled G2 (on[2]==1) must spawn 0 copies, 0 FX, and 0 timers")
+
+  -- 3. Active G1 copy + Time Walk + Reverse Time Walk + active G3 Time Zone + V.cleanup(m)
+  mv.on = { 1, 0, 1, 0 }
+  V.sync(mv, nil, hv, mv.on)
+  V.tick(mv, nil, hv, mv.on) -- sets m.nextPast = now + C.interval
+  now = now + R.config.void.interval + 0.01
+  V.tick(mv, nil, hv, mv.on) -- spawns 1 MK-style Void copy
+  assert(#mv.past == 1, "G1 tick must spawn 1 copy")
+  local copy = mv.past[1]
+  copy:SetAbsOrigin(makeVec(50, 0, 0))
+  assert(copy:HasModifier("modifier_monkey_king_fur_army_soldier_in_position"), "Copy must use Monkey King soldier modifier")
+
+  -- Cast Time Walk (starts walk FX + timer) and Reverse Time Walk (returns existing copy without spawning new one)
+  V.cast(mv, { unit = hv, ability = tw }, hv, mv.on)
+  assert(countActiveFx() == 1, "Time Walk must track active walk7 FX on copy")
+  local revStartCount = #mv.past
+  V.cast(mv, { unit = hv, ability = twRev }, hv, mv.on)
+  assert(#mv.past == revStartCount and (copy:GetAbsOrigin() - makeVec(50, 0, 0)):Length2D() < 1,
+   "Reverse Time Walk must return existing copy to wcPreWalkPos without spawning new ones")
+
+  -- Cast Time Zone (G3) -> lengthened duration (>= 8.0s), creates zone7 FX + ledger modifier on Void
+  spells.zone._cast(mv, nil, nil, hv, nil, makeVec(0, 0, 0))
+  assert(countActiveFx() == 2, "Active walk7 + zone7 must give 2 active FX before cleanup")
+  stepTimers(now + 0.01)
+  assert(hv:HasModifier("modifier_wc_ledger"), "Time Zone must attach modifier_wc_ledger to ally inside zone")
+
+  -- Verify toggling G1 off in V.tick clears copies without killing active Time Zone
+  V.tick(mv, nil, hv, { 0, 0, 1, 0 })
+  assert(#mv.past == 0 and copy:IsNull(), "Toggling G1 off must remove active Void copies")
+  assert(countActiveFx() == 1 and hv:HasModifier("modifier_wc_ledger"), "Toggling G1 off must NOT destroy active G3 Time Zone")
+
+  -- Re-spawn a copy and cast another Time Walk, then run full V.cleanup(mv)
+  mv.on = { 1, 0, 1, 0 }
+  V.tick(mv, nil, hv, mv.on)
+  now = now + R.config.void.interval + 0.01
+  V.tick(mv, nil, hv, mv.on)
+  assert(#mv.past == 1)
+  local copy2 = mv.past[1]
+  V.cast(mv, { unit = hv, ability = tw }, hv, mv.on)
+  assert(countActiveFx() == 2)
+
+  V.cleanup(mv)
+  assert(#mv.past == 0 and copy2:IsNull(), "V.cleanup must remove all active copies")
+  assert(countActiveFx() == 0, "V.cleanup must immediately cut ALL active walk/zone FX (0 leaks)")
+  assert(not hv:HasModifier("modifier_wc_ledger"), "V.cleanup must destroy active Time Zone ledger modifiers")
+  assert(not hv:HasModifier("modifier_wc_backtrack"), "V.cleanup must remove backtrack on hero switch/match end")
+  assert(mv.nextPast == nil, "V.cleanup must reset transient nextPast state")
+  stepTimers(now + 12.0)
+  assert(countActiveTimers() == 0 and countActiveFx() == 0 and #doubleCutFx == 0,
+   "After V.cleanup and timer drain: 0 timers, 0 FX, 0 double-destroys")
+ end
+
+ -- =========================================================================
+ -- (b) Lich R7 tests
+ -- =========================================================================
+ do
+  local hl = makeUnit("npc_dota_hero_lich", makeVec(0, 0, 0), { team = 2, hp = 1000, maxHp = 1000, mana = 600, maxMana = 600 })
+  local ml = { h = hl, on = { 1, 1, 1, 1 } }
+  local nova = makeAbility("lich_frost_nova", { caster = hl, manaCost = 100, specials = { aoe_damage = 120 } })
+  local itemAb = makeAbility("item_dagon", { caster = hl, isItem = true })
+  hl._abilities.lich_frost_nova = nova
+
+  -- 1. I.sync immediately attaches and removes modifier_wc_blue without calling I.tick
+  I.sync(ml, nil, hl, ml.on)
+  local blue = hl:FindModifierByName("modifier_wc_blue")
+  assert(blue ~= nil, "I.sync with on[4]==1 must attach modifier_wc_blue immediately")
+
+  -- Preserve modifier_wc_frozen healing cocoon fix (companions.lua:13)
+  assert(blue:GetDisableHealing() == 1, "Vital Mana must block ordinary healing outside cocoon")
+  hl:AddNewModifier(hl, nil, "modifier_lich_frost_shield", { duration = 5 })
+  assert(blue:GetDisableHealing() == 0, "Vital Mana must allow healing during modifier_lich_frost_shield")
+  hl:RemoveModifierByName("modifier_lich_frost_shield")
+  hl:AddNewModifier(hl, nil, "modifier_wc_frozen", { duration = 5 })
+  assert(blue:GetDisableHealing() == 0, "Vital Mana must allow healing during modifier_wc_frozen cocoon")
+  hl:RemoveModifierByName("modifier_wc_frozen")
+
+  -- Dynamic status readout with spell cost
+  local st1 = I.status(ml)
+  assert(st1 == "MP 1000/1000 · стоимость 150", "Unexpected Vital Mana status: " .. tostring(st1))
+  hl:SetHealth(400)
+  assert(I.status(ml) == "MP 400/1000 · стоимость 60", "Status must reflect dynamic spell cost")
+  hl:SetHealth(1)
+  assert(I.status(ml) == "MP 1/1000 · стоимость 0", "At 1 HP spell cost must floor to 0")
+  hl.wcOrbit = {}
+  assert(I.status(ml) == nil, "I.status must defer to orbit HUD while orbiting")
+  hl.wcOrbit = nil
+  hl:SetHealth(500)
+
+  -- Toggling G4 off via I.sync IMMEDIATELY removes modifier_wc_blue (no 0.2s tick lag!)
+  ml.on = { 1, 1, 1, 0 }
+  I.sync(ml, nil, hl, ml.on)
+  assert(not hl:HasModifier("modifier_wc_blue"), "I.sync must remove modifier_wc_blue immediately when on[4]~=1")
+
+  -- Re-enable and verify I.hurt null/invalid guards + valid spell leech
+  ml.on = { 1, 1, 1, 1 }
+  I.sync(ml, nil, hl, ml.on)
+  I.hurt(ml, nil, hl, ml.on)
+  I.hurt(ml, { attacker = hl, unit = nil, inflictor = nova, damage = 200 }, hl, ml.on)
+  local nullUnit = makeUnit("npc_dead", makeVec(0, 0, 0), { team = 3, winterFoe = true })
+  nullUnit._null = true
+  I.hurt(ml, { attacker = hl, unit = nullUnit, inflictor = nova, damage = 200 }, hl, ml.on)
+  I.hurt(ml, { attacker = hl, unit = makeUnit("npc_foe", makeVec(0, 0, 0), { team = 3, winterFoe = true }), inflictor = nova, damage = nil }, hl, ml.on)
+  I.hurt(ml, { attacker = hl, unit = makeUnit("npc_foe", makeVec(0, 0, 0), { team = 3, winterFoe = true }), inflictor = itemAb, damage = 200 }, hl, ml.on)
+  assert(#hl._heals == 0, "Invalid/nil/null/item hurt events must produce 0 heals without crashing")
+
+  local foe = makeUnit("npc_dota_creep_badguys_melee", makeVec(100, 0, 0), { team = 3, isHero = false, winterFoe = true })
+  I.hurt(ml, { attacker = hl, unit = foe, inflictor = nova, damage = 200 }, hl, ml.on)
+  assert(#hl._heals == 1 and math.abs(hl._heals[1] - 24) < 0.01, "Valid spell hit must leech 12% (24 HP)")
+  assert(hl:FindModifierByName("modifier_wc_blue").allowHeal == nil, "allowHeal flag must be cleared after spell leech")
+
+  -- I.cleanup removes modifier_wc_blue cleanly
+  I.cleanup(ml)
+  assert(not hl:HasModifier("modifier_wc_blue"), "I.cleanup must remove modifier_wc_blue")
+  I.cleanup(nil)
+
+  -- 2. second_lich.lua wc_snow rejects boss & disallowed captain (no direct o:OnSpellStart() bypass)
+  local snow = setmetatable(makeAbility("wc_snow", { caster = hl, manaCost = 100 }), { __index = _G.wc_snow })
+  snow.OnSpellStart = nil
+  local boss = makeUnit("npc_wc_boss_test", makeVec(150, 0, 0), { team = 3, isHero = false, winterFoe = true, boss = true })
+  snow._cursorTarget = boss
+  snow._cursorPos = makeVec(400, 0, 0)
+  assert(snow:CastFilterResultTarget(boss) == UF_FAIL_CUSTOM, "wc_snow must reject boss in CastFilterResultTarget")
+  local manaBefore = #hl._manaGained
+  snow:OnSpellStart()
+  assert(nova._onSpellStartCalls == 0, "wc_snow must NOT bypass directly to lich_frost_nova:OnSpellStart() on boss")
+  assert(snow._cdEnded == 1 and #hl._manaGained == manaBefore + 1, "Rejected boss cast must reset CD and refund mana when Vital Mana is OFF")
+
+  -- Vital Mana ON must NOT refund mana via GiveMana (prevents free HP heal exploit)
+  hl:AddNewModifier(hl, nil, "modifier_wc_blue", { duration = -1 })
+  local manaBeforeBlue = #hl._manaGained
+  local healsBeforeBlue = #hl._heals
+  snow:OnSpellStart()
+  assert(nova._onSpellStartCalls == 0 and #hl._manaGained == manaBeforeBlue and #hl._heals == healsBeforeBlue,
+   "Rejected boss cast under Vital Mana must NOT call GiveMana or heal")
+  hl:RemoveModifierByName("modifier_wc_blue")
+
+  -- Disallowed captain check (temporarily toggle allowCaptain = false)
+  local lichCfg = require("winter.second_cfg").lich
+  local savedAllowCaptain = lichCfg.allowCaptain
+  lichCfg.allowCaptain = false
+  local cap = makeUnit("npc_wc_captain_test", makeVec(150, 0, 0), { team = 3, isHero = false, winterFoe = true, captain = true })
+  snow._cursorTarget = cap
+  assert(snow:CastFilterResultTarget(cap) == UF_FAIL_CUSTOM, "wc_snow must reject disallowed captain in CastFilterResultTarget")
+  snow:OnSpellStart()
+  assert(nova._onSpellStartCalls == 0, "wc_snow must NOT bypass directly to o:OnSpellStart() on disallowed captain")
+  lichCfg.allowCaptain = savedAllowCaptain
+
+  -- Normal enemy target still rolls snowball, deals combined AoE damage, and cleans up FX/ball
+  local normal = makeUnit("npc_dota_creep_badguys_melee", makeVec(150, 0, 0), { team = 3, hp = 1000, maxHp = 1000, isHero = false, winterFoe = true })
+  snow._cursorTarget = normal
+  snow._cursorPos = makeVec(500, 0, 0)
+  assert(snow:CastFilterResultTarget(normal) == UF_SUCCESS, "wc_snow must accept normal winterFoe target")
+  damageLog = {}
+  createdUnits = {}
+  snow:OnSpellStart()
+  assert(#createdUnits == 1 and createdUnits[1]:GetUnitName() == "npc_wc_ball", "Valid wc_snow cast must spawn npc_wc_ball")
+  local ball = createdUnits[1]
+  stepTimers(now + 2.0)
+  assert(ball:IsNull() and countActiveFx() == 0 and countActiveTimers() == 0, "Snowball must remove ball and cut FX on completion")
+  local normalHits = 0
+  for _, d in ipairs(damageLog) do
+   if d.victim == normal and d.damage == (lichCfg.damage + 120) then normalHits = normalHits + 1 end
+  end
+  assert(normalHits == 1, "Normal wc_snow cast must hit target once with combined snowball + Frost Nova AoE damage")
+
+  -- 3. Lich wc_orbit spawns visible npc_wc_ball, orbits lastCenter on target death, and cleans up cleanly
+  local orbitTarget = makeUnit("npc_dota_creep_badguys_melee", makeVec(120, 0, 0), { team = 3, hp = 500, maxHp = 500, isHero = false, winterFoe = true })
+  local cf = makeAbility("lich_chain_frost", { caster = hl, specials = { jumps = 3, initial_projectile_speed = 900, projectile_speed = 900, damage = 100, bonus_jump_damage = 20 } })
+  hl._abilities.lich_chain_frost = cf
+  hl._abilityList = { nova, cf, makeAbility("a3", { caster = hl }), makeAbility("a4", { caster = hl }), makeAbility("a5", { caster = hl }), makeAbility("a6", { caster = hl }) }
+  local orb = setmetatable(makeAbility("wc_orbit", { caster = hl, cursorTarget = orbitTarget }), { __index = _G.wc_orbit })
+  orb.OnSpellStart = nil
+  createdUnits = {}
+  orb:OnSpellStart()
+  assert(hl.wcOrbit and hl.wcOrbit.orbModel and hl.wcOrbit.orbModel:GetUnitName() == "npc_wc_ball", "wc_orbit must spawn visible npc_wc_ball")
+  local orbModel = hl.wcOrbit.orbModel
+  local deathPos = makeVec(240, 60, 0)
+  orbitTarget:SetAbsOrigin(deathPos)
+  orbitTarget._alive = false
+  stepTimers(now + 0.05)
+  assert(hl.wcOrbit and hl.wcOrbit.target == nil and hl.wcOrbit.arrived ~= nil,
+   "When orbit target dies, Lich must keep orbiting around lastCenter awaiting manual jump")
+  assert((hl.wcOrbit.lastCenter - deathPos):Length2D() < 1 or (hl.wcOrbit.lastCenter - makeVec(120, 0, 0)):Length2D() < 1)
+  secondLich.finish(hl)
+  assert(hl.wcOrbit == nil and orbModel:IsNull(), "L.finish must clear wcOrbit and remove npc_wc_ball")
+  stepTimers(now + 0.1)
+  assert(countActiveFx() == 0 and countActiveTimers() == 0 and #doubleCutFx == 0,
+   "After Lich orbit finish: 0 active FX, 0 timers, 0 double-destroys")
+ end
+
+ print("[WC] Faceless Void & Lich R7 regression tests passed (MK precache, G2 no-op, cleanup, Vital Mana sync/hurt/status/cocoon, wc_snow boss/captain reject, wc_orbit ball)")
+end
+
+local function run()
+ local savedG = {}
+ for k, v in pairs(_G) do savedG[k] = v end
+ local savedLoaded = {}
+ for k, v in pairs(package.loaded) do savedLoaded[k] = v end
+
+ local ok, err = pcall(runSuite)
+
+ for k in pairs(_G) do
+  if savedG[k] == nil then _G[k] = nil end
+ end
+ for k, v in pairs(savedG) do
+  _G[k] = v
+ end
+ for k in pairs(package.loaded) do
+  if savedLoaded[k] == nil then package.loaded[k] = nil end
+ end
+ for k, v in pairs(savedLoaded) do
+  package.loaded[k] = v
+ end
+
+ if not ok then error(err, 0) end
+end
+
+return { run = run }

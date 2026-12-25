@@ -5,6 +5,17 @@ local function legal(h,u)
  return X.live(h) and X.live(u) and not u.wcInside and u~=h and (u.winterFoe or (u:IsRealHero() and u:GetTeamNumber()==h:GetTeamNumber()))
 end
 wc_snow=class({})
+function wc_snow:CastFilterResultTarget(u)
+ local h=self:GetCaster()
+ if not X.valid(u) or u==h then return UF_FAIL_CUSTOM end
+ if IsServer() and (not legal(h,u) or u.boss or (u.captain and not C.allowCaptain)) then return UF_FAIL_CUSTOM end
+ return UF_SUCCESS
+end
+function wc_snow:GetCustomCastErrorTarget(u)
+ if X.valid(u) and u.boss then return "Нельзя выбрать босса" end
+ if X.valid(u) and u.captain and not C.allowCaptain then return "Нельзя выбрать капитана" end
+ return "Недопустимая цель"
+end
 function wc_snow:OnSpellStart()
  local h,u=self:GetCaster(),self:GetCursorTarget()
  local o=h:FindAbilityByName("lich_frost_nova")
@@ -16,10 +27,18 @@ function wc_snow:OnSpellStart()
  end
  X.log("VECTOR_CAST",h,u,point)
  if not legal(h,u) then return end
- if u.boss or (u.captain and not C.allowCaptain) then o:OnSpellStart() return end
+ if u.boss or (u.captain and not C.allowCaptain) then
+  self:EndCooldown()
+  local mc=self.GetManaCost and self:GetManaCost(math.max(0,(self.GetLevel and self:GetLevel() or 1)-1)) or 0
+  if mc>0 and not h:HasModifier("modifier_wc_blue") then h:GiveMana(mc) end
+  X.log("SNOW_REJECT",h,u,u.boss and "boss" or "captain")
+  return
+ end
  local p=u:GetAbsOrigin()
  if not point or (point-p):Length2D()<1 then
-  self:EndCooldown() h:GiveMana(self:GetManaCost(self:GetLevel()-1))
+  self:EndCooldown()
+  local mc=self.GetManaCost and self:GetManaCost(math.max(0,(self.GetLevel and self:GetLevel() or 1)-1)) or 0
+  if mc>0 and not h:HasModifier("modifier_wc_blue") then h:GiveMana(mc) end
   print("[WC] ERROR missing vector order") return
  end
  local d=point-p d.z=0 d=d:Normalized()
@@ -71,7 +90,7 @@ function wc_snow:OnSpellStart()
   if hit then
    X.pop("snowend",pos,C.radius) X.pop("nova",pos,C.radius)
    EmitSoundOnLocationWithCaster(pos,"Hero_Tusk.Snowball.ProjectileHit",h)
-   X.area(h,self,pos,C.radius,C.damage+o:GetSpecialValueFor("aoe_damage"),C.stun)
+   X.area(h,self,pos,C.radius,C.damage+(o and o:GetSpecialValueFor("aoe_damage") or 0),C.stun)
   end
   X.log("SNOW_RELEASE",h,nil,count,pos,hit)
  end)
