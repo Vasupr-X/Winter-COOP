@@ -51,7 +51,7 @@
 
 ### 3.1. Проверка существования ассетов в VPK (повышенный риск выделен)
 1. **[ВЫСОКИЙ РИСК]** `particles/units/heroes/hero_enigma/enigma_base_attack_eidolon.vpcf` (`enigma.lua:35`) — проверить наличие в актуальном VPK (в `npc_units_custom.txt:1144` используется `enigma_base_attack.vpcf`).
-2. **[ИСПРАВЛЕНО ПО L3 ПАТЧА 7052]** `particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_vortex.vpcf` отсутствовал в `pak01_dir.vpk` (7052); в `ancient_apparition.lua:37` и `filter_manifest.json` заменён на подтверждённый путь из `vpk_paths.txt:81970`: `particles/units/heroes/hero_ancient_apparition/ancient_ice_vortex.vpcf`. Семантика `CP5 = Vector(300, 0, 0)` остаётся на проверке после повторного экспорта `vpcf_raw_meta.json`.
+2. **[ИСПРАВЛЕНО ПО L3 ПАТЧА 7052]** `particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_vortex.vpcf` отсутствовал в локальном `pak01_dir.vpk` (патч 7052, приватный экспорт `vpk_paths.txt` вне git); в `ancient_apparition.lua:37` и `filter_manifest.json` заменён на подтверждённый путь `particles/units/heroes/hero_ancient_apparition/ancient_ice_vortex.vpcf`. Семантика `CP5 = Vector(300, 0, 0)` остаётся на проверке после повторного экспорта `vpcf_raw_meta.json`.
 3. Проверить наличие в VPK:
    - `particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf`
    - `particles/units/heroes/hero_ancient_apparition/ancient_apparition_base_attack.vpcf`, `ancient_apparition_ice_blast_explode.vpcf`

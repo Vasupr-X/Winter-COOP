@@ -738,14 +738,14 @@ function Split-ResourceInfoBlocks([string]$Text) {
     if ([string]::IsNullOrWhiteSpace($Text)) {
         return [ordered]@{ blocks = $blocks; recognized_header = $false; full_text = "" }
     }
-    if ($Text -match '(?im)(?:^|\n)\s*(?:---\s*)?(?:Block:\s*)?(?:RERL|RED2|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM)\b|Resource\s+Type:|<!--\s*kv3\b') {
+    if ($Text -cmatch '(?m)(?:^|\n)\s*(?:={2,}\s*|-{2,}\s*|Block\s*[:=]\s*)(?:Block\s*[:=]\s*)?(?:RERL|RED2|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM)\b' -or $Text -match '(?im)Resource\s+Type:|<!--\s*kv3\b') {
         $recognized = $true
     }
     $lines = $Text -split '\r?\n'
     $curBlock = $null
     $sbMap = @{}
     foreach ($line in $lines) {
-        if ($line -match '^\s*(?:={2,}\s*|-{2,}\s*)?(?:Block\s*[:=]\s*)?(RERL|RED2|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM)\b(?:\s*\([^)]*\))?(?:\s*[:=-]+\s*.*)?\s*$') {
+        if ($line -cmatch '^\s*(?:={2,}\s*|-{2,}\s*|Block\s*[:=]\s*)(?:Block\s*[:=]\s*)?(RERL|RED2|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM)\b(?:\s*\([^)]*\))?(?:\s*[:=-]+\s*.*)?\s*$') {
             $curBlock = $Matches[1].ToUpperInvariant()
             if (-not $sbMap.ContainsKey($curBlock)) {
                 $sbMap[$curBlock] = New-Object System.Text.StringBuilder
@@ -1144,7 +1144,71 @@ if (-not $filterObj.heroes -or -not $filterObj.shortlist) {
 $steamInfPath = Join-Path $DotaRoot "game\dota\steam.inf"
 $steamInfo = Read-SteamInf $steamInfPath
 $pakDirPath = Join-Path $DotaRoot "game\dota\pak01_dir.vpk"
+$currentPakSha256 = if (Test-Path -LiteralPath $pakDirPath -PathType Leaf) {
+    (Get-FileHash -LiteralPath $pakDirPath -Algorithm SHA256).Hash.ToUpperInvariant()
+} else { $null }
 $tools = Find-Tools -Root $DotaRoot -ExplicitS2V $S2VCli
+$FilterDependentCategories = @("items_subset", "portraits_base", "vmdl_meta", "vpcf_raw_meta", "soundevents_index")
+
+function Get-CategoryProvenance($MetaObj, [string]$CatName) {
+    $cap = $null
+    if ($null -ne $MetaObj -and (Test-HasProperty $MetaObj "extraction_capabilities") -and (Test-HasProperty $MetaObj.extraction_capabilities $CatName)) {
+        $cap = $MetaObj.extraction_capabilities.$CatName
+    }
+    if ($null -ne $cap -and (Test-HasProperty $cap "provenance") -and $null -ne $cap.provenance) {
+        return $cap.provenance
+    }
+    if ($null -ne $MetaObj) {
+        return [ordered]@{
+            patch_version          = if (Test-HasProperty $MetaObj "patch_version") { [string]$MetaObj.patch_version } else { $null }
+            client_version         = if (Test-HasProperty $MetaObj "client_version") { [string]$MetaObj.client_version } else { $null }
+            server_version         = if (Test-HasProperty $MetaObj "server_version") { [string]$MetaObj.server_version } else { $null }
+            pak01_dir_sha256       = if (Test-HasProperty $MetaObj "pak01_dir_sha256") { [string]$MetaObj.pak01_dir_sha256 } else { $null }
+            filter_manifest_sha256 = if (Test-HasProperty $MetaObj "filter_manifest_sha256") { [string]$MetaObj.filter_manifest_sha256 } else { $null }
+        }
+    }
+    return $null
+}
+
+function Stamp-CategoryProvenance([System.Collections.IDictionary]$CapObj, [string]$CatName) {
+    $prov = [ordered]@{
+        patch_version    = $steamInfo.patch_version
+        client_version   = $steamInfo.client_version
+        server_version   = $steamInfo.server_version
+        pak01_dir_sha256 = $currentPakSha256
+    }
+    if ($FilterDependentCategories -contains $CatName) {
+        $prov["filter_manifest_sha256"] = $filterSha256
+    }
+    $CapObj["provenance"] = $prov
+    return $CapObj
+}
+
+function Preserve-CategoryCapability($PriorMetaObj, [string]$CatName, [string]$FallbackNote) {
+    $prov = Get-CategoryProvenance $PriorMetaObj $CatName
+    $prevCap = $null
+    if ($null -ne $PriorMetaObj -and (Test-HasProperty $PriorMetaObj "extraction_capabilities") -and (Test-HasProperty $PriorMetaObj.extraction_capabilities $CatName)) {
+        $prevCap = $PriorMetaObj.extraction_capabilities.$CatName
+    }
+    $out = [ordered]@{
+        status = if ($null -ne $prevCap -and (Test-HasProperty $prevCap "status")) { [string]$prevCap.status } else { "FULL" }
+        method = if ($null -ne $prevCap -and (Test-HasProperty $prevCap "method")) { [string]$prevCap.method } else { "preserved" }
+        notes  = if ($null -ne $prevCap -and (Test-HasProperty $prevCap "notes")) { [string]$prevCap.notes } else { $FallbackNote }
+    }
+    if ($null -ne $prov) {
+        $provCopy = [ordered]@{
+            patch_version    = if (Test-HasProperty $prov "patch_version") { [string]$prov.patch_version } else { $null }
+            client_version   = if (Test-HasProperty $prov "client_version") { [string]$prov.client_version } else { $null }
+            server_version   = if (Test-HasProperty $prov "server_version") { [string]$prov.server_version } else { $null }
+            pak01_dir_sha256 = if (Test-HasProperty $prov "pak01_dir_sha256") { [string]$prov.pak01_dir_sha256 } else { $null }
+        }
+        if ($FilterDependentCategories -contains $CatName) {
+            $provCopy["filter_manifest_sha256"] = if (Test-HasProperty $prov "filter_manifest_sha256") { [string]$prov.filter_manifest_sha256 } else { $null }
+        }
+        $out["provenance"] = $provCopy
+    }
+    return $out
+}
 
 # ==============================================================================
 # 2. Freshness check mode (-CheckFreshnessOnly)
@@ -1170,8 +1234,29 @@ if ($CheckFreshnessOnly) {
     if ([string]$meta.server_version -ne [string]$steamInfo.server_version) {
         $reasons.Add("server_version ($($meta.server_version) != $($steamInfo.server_version))")
     }
+    if ($null -ne $currentPakSha256 -and (Test-HasProperty $meta "pak01_dir_sha256") -and [string]$meta.pak01_dir_sha256 -ne [string]$currentPakSha256) {
+        $reasons.Add("pak01_dir_sha256 changed ($($meta.pak01_dir_sha256) != $currentPakSha256)")
+    }
     if ([string]$meta.filter_manifest_sha256 -ne [string]$filterSha256) {
         $reasons.Add("filter_manifest_sha256 changed ($($meta.filter_manifest_sha256) != $filterSha256)")
+    }
+    foreach ($cat in $AllCategories) {
+        $prov = Get-CategoryProvenance $meta $cat
+        if ($null -eq $prov) { continue }
+        $pPatch = if (Test-HasProperty $prov "patch_version") { [string]$prov.patch_version } else { "" }
+        $pClient = if (Test-HasProperty $prov "client_version") { [string]$prov.client_version } else { "" }
+        $pServer = if (Test-HasProperty $prov "server_version") { [string]$prov.server_version } else { "" }
+        $pPak = if (Test-HasProperty $prov "pak01_dir_sha256") { [string]$prov.pak01_dir_sha256 } else { "" }
+        if ($pPatch -ne [string]$steamInfo.patch_version -or $pClient -ne [string]$steamInfo.client_version -or $pServer -ne [string]$steamInfo.server_version) {
+            $reasons.Add("category '$cat' stale game version ($pPatch/$pClient/$pServer != $($steamInfo.patch_version)/$($steamInfo.client_version)/$($steamInfo.server_version))")
+        } elseif ($null -ne $currentPakSha256 -and $pPak -and $pPak -ne [string]$currentPakSha256) {
+            $reasons.Add("category '$cat' stale pak01_dir_sha256")
+        } elseif ($FilterDependentCategories -contains $cat) {
+            $pFilt = if (Test-HasProperty $prov "filter_manifest_sha256") { [string]$prov.filter_manifest_sha256 } else { "" }
+            if ($pFilt -ne [string]$filterSha256) {
+                $reasons.Add("category '$cat' stale filter_manifest_sha256 ($pFilt != $filterSha256)")
+            }
+        }
     }
     if ($reasons.Count -gt 0) {
         Write-Output ("STALE: " + ($reasons -join "; "))
@@ -1230,6 +1315,37 @@ function Resolve-SelectedCategories([string[]]$RawCategories, [switch]$ResumeFla
         }
     }
 
+    $invalidationNotes = New-Object System.Collections.Generic.List[string]
+    $gameBuildChanged = $false
+    if ($null -ne $priorMeta -and $null -ne $steamInfo) {
+        $prevPatch = if (Test-HasProperty $priorMeta "patch_version") { [string]$priorMeta.patch_version } else { "" }
+        $prevClient = if (Test-HasProperty $priorMeta "client_version") { [string]$priorMeta.client_version } else { "" }
+        $prevServer = if (Test-HasProperty $priorMeta "server_version") { [string]$priorMeta.server_version } else { "" }
+        $prevPak = if (Test-HasProperty $priorMeta "pak01_dir_sha256") { [string]$priorMeta.pak01_dir_sha256 } else { "" }
+        if ($prevPatch -ne [string]$steamInfo.patch_version -or $prevClient -ne [string]$steamInfo.client_version -or $prevServer -ne [string]$steamInfo.server_version) {
+            $gameBuildChanged = $true
+            $invalidationNotes.Add("Game build changed ($prevPatch/$prevClient/$prevServer -> $($steamInfo.patch_version)/$($steamInfo.client_version)/$($steamInfo.server_version))")
+        } elseif ($null -ne $currentPakSha256 -and $prevPak -and $prevPak -ne [string]$currentPakSha256) {
+            $gameBuildChanged = $true
+            $invalidationNotes.Add("pak01_dir_sha256 changed ($prevPak -> $currentPakSha256)")
+        }
+    }
+
+    if ($gameBuildChanged) {
+        if ($ResumeFlag) {
+            # Never mix categories across different Dota 2 patches/VPK builds: force all 6 categories to re-run
+            foreach ($ac in $AllCategories) { [void]$selected.Add($ac) }
+            $invalidationNotes.Add("-ResumeMissingOnly invalidated all categories to prevent cross-patch mixing.")
+            return [ordered]@{
+                run_set            = $selected
+                prior_meta         = $priorMeta
+                invalidation_notes = @($invalidationNotes.ToArray())
+            }
+        } elseif (-not $explicitAll -and $selected.Count -lt $AllCategories.Count) {
+            throw ("Refusing partial -Categories run across different Dota 2 build/VPK (" + ($invalidationNotes -join "; ") + "). Re-run with -Categories all or -ResumeMissingOnly to prevent mixed-patch catalog data.")
+        }
+    }
+
     if ($ResumeFlag) {
         $toRun = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($cat in $AllCategories) {
@@ -1237,13 +1353,29 @@ function Resolve-SelectedCategories([string[]]$RawCategories, [switch]$ResumeFla
             $catFile = Join-Path $TargetOutDir $CategoryFileMap[$cat]
             $fileOk = (Test-Path -LiteralPath $catFile -PathType Leaf) -and ((Get-Item -LiteralPath $catFile).Length -gt 0)
             $prevFull = $false
+            $provFresh = $true
             if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "extraction_capabilities") -and (Test-HasProperty $priorMeta.extraction_capabilities $cat)) {
                 $prevCap = $priorMeta.extraction_capabilities.$cat
                 if ((Test-HasProperty $prevCap "status") -and [string]$prevCap.status -eq "FULL") {
                     $prevFull = $true
                 }
             }
-            if (-not ($fileOk -and $prevFull)) {
+            if ($prevFull -and $null -ne $steamInfo) {
+                $prov = Get-CategoryProvenance $priorMeta $cat
+                if ($null -ne $prov) {
+                    $pPatch = if (Test-HasProperty $prov "patch_version") { [string]$prov.patch_version } else { "" }
+                    $pPak = if (Test-HasProperty $prov "pak01_dir_sha256") { [string]$prov.pak01_dir_sha256 } else { "" }
+                    if ($pPatch -ne [string]$steamInfo.patch_version -or ($null -ne $currentPakSha256 -and $pPak -and $pPak -ne [string]$currentPakSha256)) {
+                        $provFresh = $false
+                    } elseif ($FilterDependentCategories -contains $cat) {
+                        $pFilt = if (Test-HasProperty $prov "filter_manifest_sha256") { [string]$prov.filter_manifest_sha256 } else { "" }
+                        if ($pFilt -ne [string]$filterSha256) {
+                            $provFresh = $false
+                        }
+                    }
+                }
+            }
+            if (-not ($fileOk -and $prevFull -and $provFresh)) {
                 [void]$toRun.Add($cat)
             }
         }
@@ -1251,14 +1383,16 @@ function Resolve-SelectedCategories([string[]]$RawCategories, [switch]$ResumeFla
     }
 
     return [ordered]@{
-        run_set    = $selected
-        prior_meta = $priorMeta
+        run_set            = $selected
+        prior_meta         = $priorMeta
+        invalidation_notes = @($invalidationNotes.ToArray())
     }
 }
 
 $catPlan = Resolve-SelectedCategories -RawCategories $Categories -ResumeFlag:$ResumeMissingOnly -TargetOutDir $OutDir
 $runSet = $catPlan.run_set
 $priorMeta = $catPlan.prior_meta
+$invalidationNotes = @($catPlan.invalidation_notes)
 $categoriesRun = @($AllCategories | Where-Object { $runSet.Contains($_) })
 $categoriesPreserved = @($AllCategories | Where-Object { -not $runSet.Contains($_) })
 
@@ -1627,7 +1761,7 @@ try {
                 if ($res.timed_out) {
                     return [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "resourceinfo_timeout"; exit_code = -1; stderr_snippet = "resourceinfo.exe timed out after ${ToolTimeoutSec}s"; text = $null }
                 }
-                if (Test-GameContextError $combinedDiag) {
+                if (($res.exit_code -ne 0 -or [string]::IsNullOrWhiteSpace($res.stdout)) -and (Test-GameContextError $combinedDiag)) {
                     $gcErr = [ordered]@{
                         ok             = $false
                         status         = "GAME_CONTEXT_ERROR"
@@ -1951,6 +2085,15 @@ try {
     }
 
     # --- 4g. export_meta.json ---
+    foreach ($inote in $invalidationNotes) { $warnings.Add($inote) }
+    foreach ($cat in $AllCategories) {
+        if (-not $caps.Contains($cat)) { continue }
+        if ($runSet.Contains($cat)) {
+            $caps[$cat] = Stamp-CategoryProvenance $caps[$cat] $cat
+        } elseif ([string]$caps[$cat].method -ne "preserved_missing") {
+            $caps[$cat] = Preserve-CategoryCapability $priorMeta $cat ("Preserved existing " + $CategoryFileMap[$cat] + " untouched.")
+        }
+    }
     $primaryTool = if ($tools.s2v_cli) { "Source2Viewer-CLI" } elseif ($tools.resourceinfo) { "resourceinfo.exe" } elseif ($vpkReaderUsed -ne "none") { $vpkReaderUsed } else { "text_only" }
     $metaPayload = [ordered]@{
         schema_version          = "1.0.0"

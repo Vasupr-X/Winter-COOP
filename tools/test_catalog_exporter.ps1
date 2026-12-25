@@ -46,13 +46,28 @@ function Write-Utf8([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText($Path, $Text, $utf8NoBom)
 }
 
+function Quote-TestArg([string]$Arg) {
+    if ($null -eq $Arg) { return '""' }
+    if ($Arg.Length -gt 0 -and $Arg -notmatch '[\s"]') { return $Arg }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $bs = 0
+    for ($i = 0; $i -lt $Arg.Length; $i++) {
+        $ch = $Arg[$i]
+        if ($ch -eq '\') { $bs++ }
+        elseif ($ch -eq '"') { [void]$sb.Append('\', ($bs * 2) + 1); [void]$sb.Append('"'); $bs = 0 }
+        else { if ($bs -gt 0) { [void]$sb.Append('\', $bs); $bs = 0 }; [void]$sb.Append($ch) }
+    }
+    if ($bs -gt 0) { [void]$sb.Append('\', $bs * 2) }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
 function Run-Exporter([string[]]$ArgsList) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $psExe
     $all = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $exporterScript) + $ArgsList
-    $psi.Arguments = ($all | ForEach-Object {
-        if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
-    }) -join " "
+    $psi.Arguments = ($all | ForEach-Object { Quote-TestArg ([string]$_) }) -join " "
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.UseShellExecute = $false
@@ -155,6 +170,8 @@ public class MockResourceInfo {
             Console.Error.WriteLine("FATAL ERROR: Application unable to load gameinfo.gi file from directory \"dota\"");
             return 1;
         }
+        string countPath = Path.Combine(gameDir, "invocation_count.log");
+        File.AppendAllText(countPath, "1\n");
         if (File.Exists(Path.Combine(gameDir, "force_gameinfo_fail.flag"))) {
             Console.Error.WriteLine("FATAL ERROR: Application unable to load gameinfo.gi file from directory \"dota\"");
             return 1;
@@ -216,6 +233,7 @@ public class MockResourceInfo {
             Console.WriteLine("  models/events/crownfall/survivors/particles/crownfall_palace_brazier_fire.vpcf_c");
             Console.WriteLine("  sounds/weapons/hero/ancient_apparition/ice_vortex.vsnd_c");
             Console.WriteLine("--- Block: DATA ---");
+            Console.WriteLine("data = \"harmless lowercase body key must not split DATA block\"");
             Console.WriteLine("m_nControlPointNumber = 0");
             Console.WriteLine("m_nRadiusControlPoint = 5");
             Console.WriteLine("m_nCPField = 9");
@@ -274,7 +292,8 @@ public class MockResourceInfo {
 try {
     Write-Output "=== Winter Coop Catalog Exporter Regression Test Harness ==="
 
-    $mockDota = Join-Path $tmpRoot "dota_mock"
+    # Include spaces & parentheses in mock DotaRoot to exercise real Program Files (x86) quoting!
+    $mockDota = Join-Path $tmpRoot "dota 2 (beta) mock"
     $gameDota = Join-Path $mockDota "game\dota"
     $binWin64 = Join-Path $mockDota "game\bin\win64"
     $mockResInfo = Join-Path $binWin64 "resourceinfo.exe"
@@ -322,19 +341,22 @@ try {
     }
     Write-Utf8 $manifestPath ($manifestObj | ConvertTo-Json -Depth 6)
 
-    # T1: Exact runtime gameinfo.gi reproduction (Codex defect!)
+    # T1: Exact runtime gameinfo.gi reproduction (Codex defect!) + verify 1-call circuit breaker!
     $flagPath = Join-Path $gameDota "force_gameinfo_fail.flag"
+    $countLog = Join-Path $gameDota "invocation_count.log"
+    if (Test-Path -LiteralPath $countLog) { Remove-Item -LiteralPath $countLog -Force }
     Write-Utf8 $flagPath "1"
     $outGi = Join-Path $tmpRoot "out_gi_runtime"
     $r1 = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outGi, "-FilterManifest", $manifestPath)
     Remove-Item -LiteralPath $flagPath -Force
     if ($r1.exit_code -ne 0) { Write-Output "T1_DEBUG exit=$($r1.exit_code) STDOUT=$($r1.stdout) STDERR=$($r1.stderr)" }
+    $t1Invocations = if (Test-Path -LiteralPath $countLog) { @(Get-Content -LiteralPath $countLog).Count } else { 0 }
     $meta1 = Get-Content -Raw (Join-Path $outGi "export_meta.json") | ConvertFrom-Json
     $vmdl1 = Get-Content -Raw (Join-Path $outGi "vmdl_meta.json") | ConvertFrom-Json
     $et1 = $vmdl1.entries."models/heroes/elder_titan/elder_titan.vmdl"
-    Assert-Test ($r1.exit_code -eq 0 -and $et1.extraction_status -eq "GAME_CONTEXT_ERROR" -and $et1.source -eq "game_context_error" -and $et1.stderr_snippet.Contains("gameinfo.gi") -and $meta1.error_breakdown.game_context_error -ge 3 -and $meta1.error_breakdown.missing_tool -eq 0) `
-        "gameinfo_gi_runtime_reproduction" `
-        "status=$($et1.extraction_status), source=$($et1.source), game_ctx_errs=$($meta1.error_breakdown.game_context_error), missing_tool=$($meta1.error_breakdown.missing_tool)"
+    Assert-Test ($r1.exit_code -eq 0 -and $t1Invocations -eq 1 -and $et1.extraction_status -eq "GAME_CONTEXT_ERROR" -and $et1.source -eq "game_context_error" -and $et1.stderr_snippet.Contains("gameinfo.gi") -and $meta1.error_breakdown.game_context_error -ge 3 -and $meta1.error_breakdown.missing_tool -eq 0) `
+        "gameinfo_gi_runtime_reproduction_and_circuit_breaker" `
+        "invocations=$t1Invocations, status=$($et1.extraction_status), source=$($et1.source), game_ctx_errs=$($meta1.error_breakdown.game_context_error), missing_tool=$($meta1.error_breakdown.missing_tool)"
 
     # T2: Missing gameinfo.gi preflight detection
     $giPath = Join-Path $gameDota "gameinfo.gi"
@@ -421,17 +443,40 @@ try {
         "explicit_categories_subset_preserves_others" `
         "run=$($meta6b.categories_run -join ','), preserved=$($meta6b.categories_preserved -join ',')"
 
+    # T6c: Cross-patch guard! Changing steam.inf to 7053 MUST reject partial -Categories and force full re-run in -ResumeMissingOnly
+    Write-Utf8 (Join-Path $gameDota "steam.inf") "ClientVersion=7053`nServerVersion=7053`nPatchVersion=7053`nappID=570`n"
+    $r6cPartial = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-Categories", "vmdl_meta")
+    $r6cResume = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-ResumeMissingOnly")
+    $meta6c = Get-Content -Raw (Join-Path $outResume "export_meta.json") | ConvertFrom-Json
+    Assert-Test ($r6cPartial.exit_code -ne 0 -and $r6cResume.exit_code -eq 0 -and $meta6c.categories_run.Count -eq 6 -and $meta6c.categories_preserved.Count -eq 0 -and $meta6c.patch_version -eq "7053") `
+        "cross_patch_invalidates_resume_and_blocks_partial" `
+        "partialExit=$($r6cPartial.exit_code), resumeRun=$($meta6c.categories_run.Count), preserved=$($meta6c.categories_preserved.Count)"
+
+    # T6d: Filter change on same patch 7053: partial -Categories MUST report STALE on freshness; -ResumeMissingOnly preserves vpk_paths and refreshes filter-dependent categories to FRESH!
+    $manifestObj.cosmetic_tags = @("frostivus", "winter")
+    Write-Utf8 $manifestPath ($manifestObj | ConvertTo-Json -Depth 6)
+    $shaVpk6dBefore = (Get-FileHash -LiteralPath (Join-Path $outResume "vpk_paths.txt") -Algorithm SHA256).Hash
+    $r6dPartial = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-Categories", "vmdl_meta")
+    $r6dFreshAfterPartial = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-CheckFreshnessOnly")
+    $r6dResume = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-ResumeMissingOnly")
+    $shaVpk6dAfter = (Get-FileHash -LiteralPath (Join-Path $outResume "vpk_paths.txt") -Algorithm SHA256).Hash
+    $r6dFreshAfterResume = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-CheckFreshnessOnly")
+    $meta6d = Get-Content -Raw (Join-Path $outResume "export_meta.json") | ConvertFrom-Json
+    Assert-Test ($r6dPartial.exit_code -eq 0 -and $r6dFreshAfterPartial.exit_code -eq 2 -and $r6dResume.exit_code -eq 0 -and $shaVpk6dBefore -eq $shaVpk6dAfter -and ($meta6d.categories_preserved -contains "vpk_paths") -and ($meta6d.categories_run -contains "items_subset") -and $r6dFreshAfterResume.exit_code -eq 0) `
+        "filter_change_honest_freshness_and_vpk_preserved_resume" `
+        "freshAfterPartial=$($r6dFreshAfterPartial.exit_code), freshAfterResume=$($r6dFreshAfterResume.exit_code), vpkPreserved=$($shaVpk6dBefore -eq $shaVpk6dAfter), run=$($meta6d.categories_run -join ',')"
+
     # T7: -WhatIf and -CheckFreshnessOnly (FRESH=0, STALE=2)
     $rWhatIf = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-WhatIf")
     $rFresh = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-CheckFreshnessOnly")
-    Write-Utf8 (Join-Path $gameDota "steam.inf") "ClientVersion=7053`nServerVersion=7053`nPatchVersion=7053`nappID=570`n"
+    Write-Utf8 (Join-Path $gameDota "steam.inf") "ClientVersion=7054`nServerVersion=7054`nPatchVersion=7054`nappID=570`n"
     $rStale = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-CheckFreshnessOnly")
     Assert-Test ($rWhatIf.exit_code -eq 0 -and $rWhatIf.stdout.Contains("gameinfo.gi:") -and $rFresh.exit_code -eq 0 -and $rStale.exit_code -eq 2) `
         "whatif_and_freshness_checks" `
         "whatif=$($rWhatIf.exit_code), fresh=$($rFresh.exit_code), stale=$($rStale.exit_code)"
 
     # T8: Hard sanitizer rejects leaked disallowed file in OutDir
-    Write-Utf8 (Join-Path $gameDota "steam.inf") "ClientVersion=7052`nServerVersion=7052`nPatchVersion=7052`nappID=570`n"
+    Write-Utf8 (Join-Path $gameDota "steam.inf") "ClientVersion=7053`nServerVersion=7053`nPatchVersion=7053`nappID=570`n"
     Write-Utf8 (Join-Path $outResume "items_game.txt") "LEAK"
     $rSan = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-Categories", "vmdl_meta")
     Assert-Test ($rSan.exit_code -ne 0) `

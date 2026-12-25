@@ -5,7 +5,7 @@
     "patchVersion": "7052",
     "checkedDate": "2026-12-25",
     "status": "L3_BINARY_SYMBOL_PRESENT",
-    "method": "Null-terminated ASCII string scan of local server.dll and client.dll without loading binaries (Codex L3-for-Donya.md).",
+    "method": "Null-terminated ASCII string scan of local server.dll and client.dll without loading binaries (private local Codex L3 report, not committed to repo).",
     "caveat": "Partial L3 confirmation ONLY: presence of constant and callback strings in server.dll/client.dll does NOT prove Lua binding registration, parameter signatures, return types, or runtime semantics. Behavioral verification remains open.",
     "entries": {
       "MODIFIER_PROPERTY_MOVESPEED_MAX_OVERRIDE": { "callback": "GetModifierMoveSpeed_MaxOverride", "constantInServerDll": true, "constantInClientDll": true, "callbackInServerDll": true, "callbackInClientDll": true, "behaviorVerified": false },
