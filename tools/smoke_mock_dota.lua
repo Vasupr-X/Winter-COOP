@@ -264,6 +264,7 @@ local function installMockDota()
     local totalParticlesCreated = 0
     local soundsStarted = {}
     local soundsStopped = {}
+    local screenShakes = {}
     local damageEvents = {}
     local contextThinks = {}
     local gameEventListeners = {}
@@ -736,6 +737,18 @@ local function installMockDota()
     EmitSoundOn = function(s, _) soundsStarted[#soundsStarted + 1] = s end
     EmitSoundOnLocationWithCaster = function(_, s, _) soundsStarted[#soundsStarted + 1] = s end
     StopSoundOn = function(s, _) soundsStopped[#soundsStopped + 1] = s end
+    ScreenShake = function(center, amplitude, frequency, duration, radius, command, airShake)
+        screenShakes[#screenShakes + 1] = {
+            time = now,
+            center = center,
+            amplitude = amplitude,
+            frequency = frequency,
+            duration = duration,
+            radius = radius,
+            command = command,
+            airShake = airShake,
+        }
+    end
     ExecuteOrderFromTable = function() end
     DebugDrawCircle = function() end
     DebugDrawLine = function() end
@@ -805,7 +818,13 @@ local function installMockDota()
     local brushes={}
     DoEntFireByInstanceHandle=function(u,input)
         assert(input=="Enable" or input=="Disable")
-        u.hidden=input=="Disable"
+        if input=="Enable" then
+            u.hidden=false
+            u.enableCount=(u.enableCount or 0)+1
+        else
+            u.hidden=true
+            u.disableCount=(u.disableCount or 0)+1
+        end
     end
     Entities = {
         FindByName = function(_,_,name)
@@ -819,7 +838,12 @@ local function installMockDota()
                     local id="et_tile_"..gx.."_"..gy
                     assert(not brushes[id],"duplicate "..id)
                     local u=makeUnit(id,Vector(480*tonumber(gx),480*tonumber(gy),-168),DOTA_TEAM_NEUTRALS,false,-1)
+                    u.angles={0,0,0}
+                    u.enableCount=0
+                    u.disableCount=0
                     function u:SetRenderColor(r,g,b) self.tint={r,g,b} end
+                    function u:SetAbsAngles(p,y,r) self.angles={p,y,r} end
+                    function u:GetAbsAngles() return self.angles[1],self.angles[2],self.angles[3] end
                     brushes[id]=u
                 end
             end
@@ -932,6 +956,7 @@ local function installMockDota()
         end,
         soundsStarted = soundsStarted,
         soundsStopped = soundsStopped,
+        screenShakes = screenShakes,
         hasStoppedSound = function(name)
             for _, s in ipairs(soundsStopped) do if s == name then return true end end
             return false
@@ -1026,7 +1051,7 @@ local function runClientVmAllLinked(runtimeLinked)
         "IsServer", "IsClient", "GameRules", "Entities", "ParticleManager", "CreateUnitByName",
         "CreateUnitByNameAsync", "SpawnEntityFromTableSynchronous", "UTIL_Remove", "UTIL_RemoveImmediate",
         "DoEntFireByInstanceHandle", "GridNav", "ApplyDamage", "FindUnitsInRadius", "FindUnitsInLine",
-        "EmitSoundOn", "EmitSoundOnLocationWithCaster", "StopSoundOn", "ListenToGameEvent",
+        "EmitSoundOn", "EmitSoundOnLocationWithCaster", "StopSoundOn", "ScreenShake", "ListenToGameEvent",
         "CustomGameEventManager", "CustomNetTables", "PlayerResource", "ProjectileManager",
         "EntIndexToHScript", "SendToServerConsole", "Say", "LinkLuaModifier",
         "PrecacheResource", "PrecacheUnitByNameSync", "PrecacheItemByNameSync",
@@ -1430,7 +1455,7 @@ do
         assert(F.mount(tile,st.cfg))
         assert(F.warn(tile,"a") and F.warn(tile,"b"))
         F.cancel(tile,"a")
-        assert(tile.crack and tile.brush.tint[2]==136)
+        assert(tile.crack and tile.brush.tint[2]==st.cfg.warnStage1Color[2])
         F.cancel(tile,"b")
         assert(not tile.crack and tile.brush.tint[2]==255)
         local sp=S.send(st,h:GetAbsOrigin())
@@ -1440,7 +1465,7 @@ do
         env.advanceTime(.4)
         assert(S.move(st,sp,sp.dest) and sp.touched[h] and S.countStompHits(sp)==0)
         assert(S.startStomp(st,sp))
-        assert(tile.state=="warning" and next(tile.warnings) and tile.crack and tile.brush.tint[2]==136 and F.support(st,sp.dest))
+        assert(tile.state=="warning" and next(tile.warnings) and tile.crack and tile.brush.tint[2]==st.cfg.warnStage1Color[2] and F.support(st,sp.dest))
         env.advanceTime(st.cfg.echoStompWindup)
         S.finishStomp(st,sp,true)
         assert(tile.collapsed and not next(tile.warnings) and not tile.crack and not F.support(st,sp.dest))
@@ -1472,7 +1497,7 @@ do
         F.tick(m,st)
         assert(tile.collapsed and not F.support(st,sp.dest) and tile.brush.hidden and tile.brush:GetAbsOrigin().z<-832)
         assert(F.restoreAll(m,st)==1 and F.restoreAll(m,st)==0)
-        assert(F.support(st,sp.dest) and not tile.collapsed and not tile.brush.hidden and tile.brush:GetAbsOrigin().z==-168)
+        assert(F.support(st,sp.dest) and not tile.collapsed and tile.state=="solid" and not tile.brush.hidden and tile.brush:GetAbsOrigin().z==-168)
         local slab,unit=tile.brush,sp.unit
         S.dispose(sp,st)
         F.clear(m,st)
@@ -1552,12 +1577,35 @@ do
         assert(dStats.destroyed==stats.open and dStats.total==25 and dStats.ratio==stats.fraction)
         local okStatus,statusMsg=tt:execute(0,"boss.extra.et_floor_status",{})
         assert(okStatus and type(statusMsg)=="string")
+        local wasCollapsed={}
+        for id,t in pairs(st.tiles) do if t.collapsed then wasCollapsed[id]=true end end
+        assert(next(wasCollapsed),"expected at least one collapsed tile before restorative stomp")
         assert(tt:execute(0,"boss.extra.et_restorative_stomp",{}))
         assert(st.restorative~=nil)
-        step(50)
+        for _=1,90 do
+            env.advanceTime(.03)
+            assert(not st.error,st.error)
+            if st.restorative==nil then break end
+        end
         assert(st.restorative==nil and Floor.getDestructionStats(st).destroyed==0 and st.floor.stats(st).open==0)
         assert(not next(m.world.unavailableZones))
+        for _,hz in pairs((m.objects and m.objects.hazards) or {}) do
+            assert(hz.kind~="et_chasm","leaked et_chasm hazard immediately after restorative stomp")
+        end
+        for id,t in pairs(st.tiles) do
+            assert(Floor.support(st,t.center)==true,"missing immediate support on "..id)
+            assert(not t.collapsed,"tile remained collapsed after restorative stomp: "..id)
+            if wasCollapsed[id] then
+                assert(t.state=="rising","expected rising state on restored tile "..id..", got "..tostring(t.state))
+            end
+        end
         assert(st.bonusStacks==0 and not st.boss:HasModifier("modifier_wc_et_return"))
+        local settleSteps=math.ceil((st.cfg.riseMaxDelay+st.cfg.riseDuration+0.1)/0.03)
+        for _=1,settleSteps do
+            env.advanceTime(.03)
+            Floor.tick(m,st)
+            assert(not st.error,st.error)
+        end
         for _,t in pairs(st.tiles) do assert(t.state=="solid" and not t.brush.hidden and t.brush:GetAbsOrigin().z==-168) end
         for _,h in pairs(team) do h:RespawnHero() end
         for _,pattern in ipairs({"cross_split","single_line","radial_fissure"}) do
@@ -1889,8 +1937,11 @@ do
         local dmgBefore=#env.damageEvents
         m:update(env.getTime())
         assert(st.restorative~=nil,"onTick must automatically trigger restorative stomp at >50%")
-        -- Advance through windup
-        for _=1,50 do env.advanceTime(0.05); assert(not st.error,st.error) end
+        -- Advance through windup (step 0.03s to observe immediate post-finishRestorative state)
+        for _=1,90 do
+            env.advanceTime(0.03); assert(not st.error,st.error)
+            if st.restorative==nil then break end
+        end
         assert(st.restorative==nil)
         -- Check large-radius physical damage + true stun (NOT sleep!) on hNear; 0 on hFar
         local nearDmg,farDmg=0,0
@@ -1905,11 +1956,29 @@ do
         require("winter.bosses.titan_modifiers")
         assert(modifier_wc_et_stun:CheckState()[MODIFIER_STATE_STUNNED]==true)
         assert(modifier_wc_et_stun:GetOverrideAnimation()==ACT_DOTA_DISABLED)
-        -- Check ALL Hammer brushes restored to z==-168 and enabled, 0 tiles destroyed by Titan, stacks reset, floorCycle incremented
+        -- Immediately after finishRestorative: logical support & hazards cleared, collapsed tiles are rising
         local sAfter=Floor.getDestructionStats(st)
         assert(sAfter.destroyed==0 and Floor.stats(st).open==0 and st.floorCycle==2)
-        assert(not brush1.hidden and brush1:GetAbsOrigin().z==-168)
+        assert(not next(m.world.unavailableZones),"leaked unavailableZones immediately after restorative stomp")
+        for _,hz in pairs((m.objects and m.objects.hazards) or {}) do
+            assert(hz.kind~="et_chasm","leaked et_chasm hazard immediately after restorative stomp")
+        end
+        for _,t in pairs(st.tiles) do
+            assert(Floor.support(st,t.center)==true,"missing immediate support on "..t.id)
+            assert(not t.collapsed,"tile remained collapsed after restorative stomp: "..t.id)
+        end
+        for i=1,13 do
+            assert(ordered[i].state=="rising","expected rising state on collapsed tile "..ordered[i].id..", got "..tostring(ordered[i].state))
+        end
         assert(st.bonusStacks==0 and not st.boss:HasModifier("modifier_wc_et_return"))
+        -- Advance past full radial wave settle window: ALL 25 Hammer brushes solid, enabled, at z==-168
+        local settleSteps=math.ceil((st.cfg.riseMaxDelay+st.cfg.riseDuration+0.1)/0.03)
+        for _=1,settleSteps do
+            env.advanceTime(0.03); Floor.tick(m,st); assert(not st.error,st.error)
+        end
+        for _,t in pairs(st.tiles) do
+            assert(t.state=="solid" and not t.brush.hidden and t.brush:GetAbsOrigin().z==-168,"tile did not settle: "..t.id)
+        end
 
         -- Next cycle: new destruction & stack accumulation work cleanly in cycle 2
         assert(Floor.drop(m,st,ordered[1])==true and Floor.getDestructionStats(st).destroyed==1)
@@ -2042,15 +2111,30 @@ do
             assert(Spirit.startStomp(st,spMid)==true)
             assert(spMid.state=="stomp" and st.tiles.et_tile_1_0.state=="warning" and st.tiles.et_tile_1_0.crack~=nil)
             -- Let restorative stomp finish (1.2s remaining < 1.6s spirit stomp windup)
-            for _=1,30 do
-                env.advanceTime(0.05)
+            for _=1,50 do
+                env.advanceTime(0.03)
                 if st.restorative==nil then break end
             end
             assert(st.restorative==nil and st.floorCycle==2)
             -- Stale mid-stomp spirit must have been cancelled and transitioned to return immediately!
             assert(spMid.state=="return" and spMid.stompRecord==nil and Spirit.countStompHits(spMid)==0)
             assert(st.tiles.et_tile_1_0.state=="solid" and not st.tiles.et_tile_1_0.collapsed and not st.tiles.et_tile_1_0.crack)
-            assert(st.tiles.et_tile_2_2.state=="solid" and not st.tiles.et_tile_2_2.brush.hidden and st.tiles.et_tile_2_2.brush:GetAbsOrigin().z==-168)
+            -- Immediately after restorative stomp: logical open==0, support==true, no hazards, collapsed tile is rising
+            assert(Floor.stats(st).open==0 and Floor.support(st,st.tiles.et_tile_2_2.center)==true)
+            assert(not next(m.world.unavailableZones),"leaked unavailableZones in case2b")
+            for _,hz in pairs((m.objects and m.objects.hazards) or {}) do
+                assert(hz.kind~="et_chasm","leaked et_chasm hazard in case2b")
+            end
+            assert(not st.tiles.et_tile_2_2.collapsed and st.tiles.et_tile_2_2.state=="rising","case2b collapsed tile must be rising immediately, got "..tostring(st.tiles.et_tile_2_2.state))
+            -- Advance past radial wave settle window: ALL 25 brushes solid, enabled, z==-168
+            local settleSteps=math.ceil((st.cfg.riseMaxDelay+st.cfg.riseDuration+0.1)/0.03)
+            for _=1,settleSteps do
+                env.advanceTime(0.03)
+                Floor.tick(m,st)
+            end
+            for _,t in pairs(st.tiles) do
+                assert(t.state=="solid" and not t.brush.hidden and t.brush:GetAbsOrigin().z==-168,"case2b tile did not settle: "..t.id)
+            end
             -- Advance past the old spirit windup time & let spirit return: ZERO tiles re-collapsed, 0 stacks!
             for _=1,80 do
                 env.advanceTime(0.05)
@@ -2114,7 +2198,7 @@ do
     local clientStrippedKeys={
         "IsServer","IsClient","GameRules","Entities","ParticleManager","CreateUnitByName",
         "SpawnEntityFromTableSynchronous","UTIL_Remove","DoEntFireByInstanceHandle",
-        "GridNav","ApplyDamage","modifier_wc_trace",
+        "GridNav","ApplyDamage","ScreenShake","modifier_wc_trace",
         "modifier_wc_et_projection","modifier_wc_et_return","modifier_wc_et_order_body",
         "modifier_wc_et_order_spirit","modifier_wc_et_slow","modifier_wc_et_fall",
         "modifier_wc_et_cast_lock","modifier_wc_et_stun",
@@ -2160,6 +2244,394 @@ do
     for _,k in ipairs(clientStrippedKeys) do _G[k]=savedGlobals[k] end
 
     record(ok and "PASS" or "FAIL","L2_ET_CLIENT_VM_AND_NATURAL_ORDER",ok and "titan_modifiers loads cleanly in strict Client VM with 0 server modules and valid Natural Order callback" or tostring(err))
+end
+
+-- ============================================================================
+-- ET VISUAL POLISH PART A: Black-Box Behavioral Suite (Tests A - F)
+-- ============================================================================
+do
+    local env = installMockDota()
+    local ok, err = pcall(function()
+        local ET = require("winter.bosses.elder_titan")
+        local F = require("winter.bosses.titan_floor")
+        local Run = require("winter.run")
+        local cfg = require("winter.bosses.elder_titan_cfg")
+        local center = Vector(0, 0, -128)
+
+        local function sameRgb(a, b)
+            return a ~= nil and b ~= nil and a[1] == b[1] and a[2] == b[2] and a[3] == b[3]
+        end
+        local function assertNotYellow(tint, label)
+            assert(tint ~= nil, label .. ": missing brush tint")
+            assert(not (tint[1] == 255 and tint[2] == 136 and tint[3] == 68),
+                label .. ": legacy flat yellow (255,136,68) is forbidden")
+        end
+        local function assertAnglesZero(brush, label)
+            local p, y, r = brush:GetAbsAngles()
+            assert(p == 0 and y == 0 and r == 0 and brush.angles[1] == 0 and brush.angles[2] == 0 and brush.angles[3] == 0,
+                string.format("%s: expected angles {0,0,0}, got {%s,%s,%s}", label, tostring(p), tostring(y), tostring(r)))
+        end
+        local function assertNoEtChasm(m, label)
+            assert(not next(m.world.unavailableZones), label .. ": leaked unavailableZones")
+            for _, hz in pairs((m.objects and m.objects.hazards) or {}) do
+                assert(hz.kind ~= "et_chasm", label .. ": leaked et_chasm hazard " .. tostring(hz.id))
+            end
+        end
+        local function assertAllTilesSolid(st, label)
+            local count = 0
+            for id, t in pairs(st.tiles) do
+                count = count + 1
+                assert(t.state == "solid", label .. ": " .. id .. " state=" .. tostring(t.state))
+                assert(not t.collapsed, label .. ": " .. id .. " remained collapsed")
+                assert(not t.brush.hidden, label .. ": " .. id .. " brush remained hidden")
+                assert(t.brush:GetAbsOrigin().z == -168, label .. ": " .. id .. " z=" .. tostring(t.brush:GetAbsOrigin().z))
+                assert(t.rise == nil, label .. ": " .. id .. " retained t.rise")
+                assert(t.crack == nil, label .. ": " .. id .. " retained t.crack")
+                assert(t.chasmFx == nil, label .. ": " .. id .. " retained t.chasmFx")
+                assert(t.warnStartedAt == nil, label .. ": " .. id .. " retained t.warnStartedAt")
+                assert(not next(t.warnings or {}), label .. ": " .. id .. " retained warnings")
+                assert(sameRgb(t.brush.tint, { 255, 255, 255 }), label .. ": " .. id .. " tint not reset")
+                assertAnglesZero(t.brush, label .. " " .. id)
+            end
+            assert(count == 25, label .. ": expected 25 tiles, got " .. count)
+        end
+        local function makeEncounter(heroPositions)
+            local m = require("winter.encounters.manager").new()
+            local team = {}
+            for i, pos in ipairs(heroPositions) do
+                team[i] = env.makeUnit("npc_dota_hero_sven", pos, DOTA_TEAM_GOODGUYS, true, i)
+            end
+            m:bind({ arena = { center = center, foes = {}, pending = {}, clear = function() end }, team = team, run = Run, runState = Run.new() })
+            ET.init()
+            m:start("boss_elder_titan", #heroPositions, env.getTime())
+            return m, assert(m.active.etState), team
+        end
+        local function stepTick(m, st, totalSec)
+            local steps = math.max(1, math.floor(totalSec / 0.03 + 0.5))
+            for _ = 1, steps do
+                env.advanceTime(0.03)
+                F.tick(m, st)
+                assert(not st.error, st.error)
+            end
+        end
+        local function waitHidden(m, st, t, maxSec)
+            local steps = math.ceil((maxSec or (st.cfg.dropTime + 0.2)) / 0.03)
+            for _ = 1, steps do
+                env.advanceTime(0.03)
+                F.tick(m, st)
+                if t.brush.hidden then return true end
+            end
+            return t.brush.hidden == true
+        end
+
+        -- Test A: 3-Stage Warning Progression (solo n=1)
+        do
+            local m, st = makeEncounter({ Vector(-960, 0, -128) })
+            local t = assert(st.tiles.et_tile_1_0)
+            local shakesBefore = #env.screenShakes
+            assert(st.cfg.allowBrushTilt == false, "Test A: contract requires allowBrushTilt == false")
+            assert(F.warn(t, "stage_a", m) == true)
+
+            -- Stage 1 (~0.20s)
+            stepTick(m, st, 0.20)
+            assertNotYellow(t.brush.tint, "Test A stage 1")
+            assert(sameRgb(t.brush.tint, cfg.warnStage1Color), "Test A stage 1 tint mismatch")
+            assertAnglesZero(t.brush, "Test A stage 1")
+            local z1 = t.brush:GetAbsOrigin().z
+            assert(#env.screenShakes == shakesBefore, "Test A: ScreenShake must NOT fire during stage 1")
+
+            -- Stage 2 (~0.80s total)
+            local fxBeforeS2 = env.getParticlesCreated()
+            stepTick(m, st, 0.60)
+            assertNotYellow(t.brush.tint, "Test A stage 2")
+            assert(sameRgb(t.brush.tint, cfg.warnStage2Color), "Test A stage 2 tint mismatch")
+            assertAnglesZero(t.brush, "Test A stage 2")
+            local z2 = t.brush:GetAbsOrigin().z
+            assert(z2 < z1, string.format("Test A: expected z_stage2 < z_stage1 (got %.2f >= %.2f)", z2, z1))
+            local s2FxDelta = env.getParticlesCreated() - fxBeforeS2
+            assert(s2FxDelta <= cfg.warnMaxDustPulses * 4 + 1, "Test A: stage 2 dust exceeded pulse cap: " .. s2FxDelta)
+
+            -- Stage 3 (~1.35s total)
+            stepTick(m, st, 0.55)
+            assertNotYellow(t.brush.tint, "Test A stage 3")
+            assert(sameRgb(t.brush.tint, cfg.warnStage3Color), "Test A stage 3 tint mismatch")
+            assertAnglesZero(t.brush, "Test A stage 3")
+            local z3 = t.brush:GetAbsOrigin().z
+            assert(z3 < z2, string.format("Test A: expected z_stage3 < z_stage2 (got %.2f >= %.2f)", z3, z2))
+            assert(z3 <= -168 - 10, string.format("Test A: expected z_stage3 <= -178, got %.2f", z3))
+            assert(#env.screenShakes > shakesBefore, "Test A: expected ScreenShake to fire during stage 3")
+            local sh = env.screenShakes[#env.screenShakes]
+            assert(sh.amplitude and sh.amplitude > 0 and sh.duration and sh.duration > 0 and sh.radius and sh.radius > 0,
+                "Test A: invalid ScreenShake parameters in stage 3")
+            assert((sh.center - t.center):Length2D() < 1, "Test A: ScreenShake center must be at warned tile")
+
+            F.cancel(t, "stage_a", m)
+            assertAllTilesSolid(st, "Test A cleanup")
+            m:abort("test_a")
+        end
+
+        -- Test B: Ref-Counting Overlap & Clean Cancel (solo n=1)
+        do
+            local m, st = makeEncounter({ Vector(-960, 0, -128) })
+            local t = assert(st.tiles.et_tile_1_0)
+            local liveBefore = env.countLiveParticles()
+            local fxBefore = env.getParticlesCreated()
+            assert(F.warn(t, "k1", m) == true)
+            local startedAt = t.warnStartedAt
+            assert(startedAt ~= nil, "Test B: warnStartedAt must be recorded on first warn")
+            assert(t.crack ~= nil and t.state == "warning")
+            assert(env.getParticlesCreated() > fxBefore, "Test B: first warn must spawn crack FX")
+
+            stepTick(m, st, 0.60)
+            local fxBeforeK2 = env.getParticlesCreated()
+            assert(F.warn(t, "k2", m) == true)
+            assert(env.getParticlesCreated() == fxBeforeK2, "Test B: overlapping warn must NOT spawn duplicate crack FX")
+            assert(t.warnStartedAt == startedAt, "Test B: overlapping warn must NOT reset warnStartedAt")
+
+            F.cancel(t, "k1", m)
+            stepTick(m, st, 0.03)
+            assert(t.state == "warning" and t.crack ~= nil, "Test B: cancelling k1 must leave warning active for k2")
+            assert(t.warnStartedAt == startedAt, "Test B: cancelling k1 must preserve warnStartedAt")
+            assert(sameRgb(t.brush.tint, cfg.warnStage2Color), "Test B: tint must remain stage 2 while k2 holds warning")
+
+            F.cancel(t, "k2", m)
+            local pos = t.brush:GetAbsOrigin()
+            assert(pos.x == t.home.x and pos.y == t.home.y and pos.z == -168, "Test B: final cancel must reset brush to t.home")
+            assert(sameRgb(t.brush.tint, { 255, 255, 255 }), "Test B: final cancel must reset tint to (255,255,255)")
+            assert(t.crack == nil and t.state == "solid" and t.warnStartedAt == nil, "Test B: final cancel must clear warning state")
+            assert(env.countLiveParticles() == liveBefore, "Test B: leaked tracked warning particles after final cancel")
+            -- Idempotent extra cancel must not double-release
+            F.cancel(t, "k2", m)
+            assert(#env.doubleDestroyedParticles == 0, "Test B: double-destroy on repeat cancel")
+            m:abort("test_b")
+        end
+
+        -- Test C: Collapse + Chasm Mist + Drop From Current Z (solo n=1)
+        do
+            local m, st = makeEncounter({ Vector(-960, 0, -128) })
+            local t = assert(st.tiles["et_tile_-1_0"])
+            assert(cfg.spawnAbyssMist == true, "Test C: contract freezes spawnAbyssMist == true")
+            assert(F.warn(t, "c1", m) == true)
+            stepTick(m, st, 1.35)
+            local zBeforeDrop = t.brush:GetAbsOrigin().z
+            assert(zBeforeDrop < -168, "Test C: expected warned tile to sag below -168 before drop")
+            local disableBefore = t.brush.disableCount
+
+            assert(F.drop(m, st, t) == true)
+            assert(t.collapsed == true and t.state == "collapsed")
+            assert(t.crack == nil and not next(t.warnings or {}), "Test C: drop must clear warning state")
+            assert(t.chasmFx ~= nil, "Test C: drop must create t.chasmFx when spawnAbyssMist == true")
+
+            -- First tick must descend from current sagging height, never snapping back up
+            stepTick(m, st, 0.03)
+            local zFirstDropTick = t.brush:GetAbsOrigin().z
+            assert(zFirstDropTick < zBeforeDrop,
+                string.format("Test C: drop snapped up instead of falling from %.2f (got %.2f)", zBeforeDrop, zFirstDropTick))
+
+            assert(waitHidden(m, st, t), "Test C: collapsed tile did not become hidden")
+            assert(t.brush.disableCount > disableBefore, "Test C: Disable input was not fired on hidden tile")
+            assert(t.brush:GetAbsOrigin().z < t.home.z - cfg.dropOffset + 1,
+                string.format("Test C: expected z < %.2f, got %.2f", t.home.z - cfg.dropOffset + 1, t.brush:GetAbsOrigin().z))
+            assert(F.drop(m, st, t) == false, "Test C: repeat drop on collapsed tile must return false")
+            m:abort("test_c")
+        end
+
+        -- Test D: Animated Radial Wave Restore + Overshoot + Settle (party n=4)
+        do
+            local m, st, team = makeEncounter({
+                Vector(-960, 0, -128),
+                Vector(0, -960, -128),
+                Vector(-480, 480, -128),
+                Vector(480, -480, -128),
+            })
+            local tNear = assert(st.tiles.et_tile_0_0)
+            local tFar = assert(st.tiles.et_tile_2_2)
+            assert(F.drop(m, st, tNear) == true and F.drop(m, st, tFar) == true)
+            assert(waitHidden(m, st, tNear) and waitHidden(m, st, tFar))
+            assert(tNear.chasmFx ~= nil and tFar.chasmFx ~= nil, "Test D: expected chasmFx on collapsed tiles")
+            local enableNearBefore = tNear.brush.enableCount
+            local enableFarBefore = tFar.brush.enableCount
+            local startZ = tNear.home.z - cfg.riseStartOffset
+
+            assert(F.restoreAll(m, st, { animate = true, origin = Vector(0, 0, -128) }) == 2)
+            -- Immediate post-restore logical integrity
+            assert(F.stats(st).open == 0 and F.getDestructionStats(st).destroyed == 0, "Test D: open must be 0 immediately")
+            assert(F.support(st, tNear.center) == true and F.support(st, tFar.center) == true, "Test D: logical support must be instant")
+            assert(tNear.chasmFx == nil and tFar.chasmFx == nil, "Test D: chasmFx must be released immediately on restore")
+            assertNoEtChasm(m, "Test D immediate")
+            assert(tNear.state == "rising" and tFar.state == "rising", "Test D: both tiles must enter rising state")
+            assert(not tNear.collapsed and not tFar.collapsed, "Test D: collapsed must be cleared immediately")
+
+            -- Place two heroes directly onto the rising tiles: they must NOT fall or take modifier_wc_et_fall
+            team[1]:SetAbsOrigin(tNear.center)
+            team[2]:SetAbsOrigin(tFar.center)
+
+            local nearStartTime, farStartTime
+            local sawFarHiddenWhileNearRising = false
+            local nearMaxZ, farMaxZ = -9999, -9999
+            local t0 = env.getTime()
+            local totalSteps = math.ceil((cfg.riseMaxDelay + cfg.riseDuration + 0.3) / 0.03)
+            local repeatChecked = false
+            for _ = 1, totalSteps do
+                env.advanceTime(0.03)
+                F.tick(m, st)
+                local elapsed = env.getTime() - t0
+                local zN = tNear.brush:GetAbsOrigin().z
+                local zF = tFar.brush:GetAbsOrigin().z
+                if not nearStartTime and not tNear.brush.hidden and zN > startZ then
+                    nearStartTime = elapsed
+                    if not repeatChecked then
+                        repeatChecked = true
+                        assert(F.restoreAll(m, st, { animate = true, origin = Vector(0, 0, -128) }) == 0,
+                            "Test D: repeat animated restoreAll must not reset already rising tiles")
+                    end
+                end
+                if not farStartTime and not tFar.brush.hidden and zF > startZ then
+                    farStartTime = elapsed
+                end
+                if nearStartTime and not farStartTime and tFar.brush.hidden then
+                    sawFarHiddenWhileNearRising = true
+                end
+                if not tNear.brush.hidden and zN > nearMaxZ then nearMaxZ = zN end
+                if not tFar.brush.hidden and zF > farMaxZ then farMaxZ = zF end
+                for i = 1, 4 do
+                    assert(team[i]:IsAlive(), "Test D: hero " .. i .. " died during animated restore")
+                    assert(not team[i]:HasModifier("modifier_wc_et_fall"), "Test D: hero " .. i .. " fell during animated restore")
+                end
+            end
+
+            assert(nearStartTime ~= nil and farStartTime ~= nil, "Test D: both tiles must start rising")
+            assert(nearStartTime < farStartTime,
+                string.format("Test D: near tile must rise strictly before far tile (near=%.2f far=%.2f)", nearStartTime, farStartTime))
+            assert(sawFarHiddenWhileNearRising, "Test D: far tile must stay hidden while waiting for its radial delay")
+            assert(tNear.brush.enableCount > enableNearBefore and tFar.brush.enableCount > enableFarBefore,
+                "Test D: Enable input must fire when rising starts")
+            assert(nearMaxZ > -168 + 5 and farMaxZ > -168 + 5,
+                string.format("Test D: expected overshoot > -163 (nearMax=%.2f farMax=%.2f)", nearMaxZ, farMaxZ))
+            assertAllTilesSolid(st, "Test D settled")
+            assert(F.restoreAll(m, st, { animate = true, origin = Vector(0, 0, -128) }) == 0,
+                "Test D: repeat restore on solid field must return 0")
+            m:abort("test_d")
+        end
+
+        -- Test E: Edge Cases During Rising (solo n=1)
+        do
+            -- E1: Cycle-2 warn arriving mid-rising must NOT cancel rise and must become warning+crack once settled
+            local m, st = makeEncounter({ Vector(-960, 0, -128) })
+            local t1 = assert(st.tiles["et_tile_-1_0"])
+            assert(F.drop(m, st, t1) == true)
+            assert(waitHidden(m, st, t1))
+            assert(F.restoreAll(m, st, { animate = true, origin = Vector(-480, 0, -128) }) == 1)
+            stepTick(m, st, 0.15)
+            local zMid = t1.brush:GetAbsOrigin().z
+            assert(t1.state == "rising" and t1.rise ~= nil and not t1.brush.hidden and zMid < -250,
+                "Test E1: expected tile mid-rising below -250, got " .. tostring(zMid))
+
+            assert(F.warn(t1, "cyc2", m) == true)
+            assert(t1.rise ~= nil and t1.state == "rising", "Test E1: warn mid-rising must NOT cancel rise")
+            stepTick(m, st, 0.03)
+            assert(t1.brush:GetAbsOrigin().z > zMid, "Test E1: tile must continue rising after cycle-2 warn")
+
+            local settleSteps = math.ceil((cfg.riseDuration + 0.3) / 0.03)
+            for _ = 1, settleSteps do
+                env.advanceTime(0.03)
+                F.tick(m, st)
+                if t1.rise == nil then break end
+            end
+            assert(t1.rise == nil, "Test E1: tile must finish rising")
+            assert(t1.state == "warning" and t1.crack ~= nil, "Test E1: deferred cycle-2 warning must activate crack after rise")
+            F.cancel(t1, "cyc2", m)
+            assertAllTilesSolid(st, "Test E1 cleanup")
+
+            -- E2: F.drop arriving mid-rising (~z=-400) cancels t.rise and drops from current Z (no snap to -168)
+            local t2 = assert(st.tiles.et_tile_1_0)
+            assert(F.drop(m, st, t2) == true)
+            assert(waitHidden(m, st, t2))
+            assert(F.restoreAll(m, st, { animate = true, origin = Vector(480, 0, -128) }) == 1)
+            local hitMid = false
+            for _ = 1, 30 do
+                env.advanceTime(0.03)
+                F.tick(m, st)
+                if not t2.brush.hidden and t2.brush:GetAbsOrigin().z >= -500 then
+                    hitMid = true
+                    break
+                end
+            end
+            assert(hitMid, "Test E2: failed to capture tile mid-rising near z=-400")
+            local zAtDrop = t2.brush:GetAbsOrigin().z
+            assert(t2.state == "rising" and t2.rise ~= nil and zAtDrop <= -250 and zAtDrop >= -600,
+                "Test E2: unexpected mid-rise height " .. tostring(zAtDrop))
+            assert(F.drop(m, st, t2) == true)
+            assert(t2.rise == nil and t2.collapsed == true and t2.state == "collapsed",
+                "Test E2: drop mid-rising must cancel t.rise and collapse tile")
+            stepTick(m, st, 0.03)
+            local zNext = t2.brush:GetAbsOrigin().z
+            assert(zNext < zAtDrop,
+                string.format("Test E2: drop mid-rising snapped up from %.2f to %.2f", zAtDrop, zNext))
+            assert(waitHidden(m, st, t2), "Test E2: re-dropped tile did not finish falling to hidden")
+            assert(t2.brush:GetAbsOrigin().z < t2.home.z - cfg.dropOffset + 1)
+            m:abort("test_e")
+        end
+
+        -- Test F: Abort / Restart / Clear / Boss Death Mid-State Zero Leaks (party n=4)
+        do
+            local function setupMixedStates()
+                local m, st = makeEncounter({
+                    Vector(-960, 0, -128),
+                    Vector(0, -960, -128),
+                    Vector(-480, 480, -128),
+                    Vector(480, -480, -128),
+                })
+                local tRise = assert(st.tiles.et_tile_0_0)
+                local tHid = assert(st.tiles.et_tile_2_2)
+                local tDrop = assert(st.tiles["et_tile_-1_0"])
+                local tWarn = assert(st.tiles.et_tile_1_0)
+                assert(F.drop(m, st, tRise) == true and F.drop(m, st, tHid) == true)
+                assert(waitHidden(m, st, tRise) and waitHidden(m, st, tHid))
+                assert(F.restoreAll(m, st, { animate = true, origin = Vector(0, 0, -128) }) == 2)
+                assert(F.warn(tWarn, "f_warn", m) == true)
+                stepTick(m, st, 0.45)
+                assert(F.drop(m, st, tDrop) == true)
+                stepTick(m, st, 0.15)
+                -- Verify all three active lifecycle states exist simultaneously
+                assert(tWarn.state == "warning" and tWarn.crack ~= nil, "Test F setup: missing warning tile")
+                assert(tDrop.collapsed and not tDrop.brush.hidden and tDrop.chasmFx ~= nil and tDrop.brush:GetAbsOrigin().z < -168, "Test F setup: missing dropping tile")
+                assert(tRise.state == "rising" and tRise.rise ~= nil and not tRise.brush.hidden, "Test F setup: missing rising tile")
+                return m, st
+            end
+
+            -- F1: F.clear(m, st)
+            local m1, st1 = setupMixedStates()
+            F.clear(m1, st1)
+            assertAllTilesSolid(st1, "Test F1 clear")
+            assertNoEtChasm(m1, "Test F1 clear")
+            m1:abort("test_f1")
+            assertNoEtChasm(m1, "Test F1 post-abort")
+
+            -- F2: m:abort() + clean restart
+            local m2, st2 = setupMixedStates()
+            m2:abort("test_f2_abort")
+            assertAllTilesSolid(st2, "Test F2 abort")
+            assertNoEtChasm(m2, "Test F2 abort")
+            m2:start("boss_elder_titan", 4, env.getTime())
+            assertAllTilesSolid(assert(m2.active.etState), "Test F2 restart")
+            m2:abort("test_f2_restart_done")
+
+            -- F3: boss death mid-all-states
+            local m3, st3 = setupMixedStates()
+            st3.boss:ForceKill(false)
+            m3:update(env.getTime())
+            assert(st3.closed, "Test F3: encounter must close on boss death")
+            assertAllTilesSolid(st3, "Test F3 death")
+            assertNoEtChasm(m3, "Test F3 death")
+            m3:abort("test_f3_death")
+        end
+
+        env.assertTitanCleanup()
+        assert(#env.doubleDestroyedParticles == 0, "Double particle destroy detected in Part A suite")
+    end)
+    record(ok and "PASS" or "FAIL", "L2_ET_VISUAL_POLISH_PART_A",
+        ok and "3-stage warning, ref-counting, chasm mist, drop-from-current-z, animated radial wave + overshoot, mid-rise edge cases, and zero-leak cleanup passed" or tostring(err))
 end
 -- SMOKE 6: Duels Team Hostility & Mirror Copies Source 2 uint64 GetBehavior()
 -- ============================================================================
