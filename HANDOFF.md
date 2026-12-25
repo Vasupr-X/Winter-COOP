@@ -1,3 +1,9 @@
+# Elder Titan · Hammer R7
+
+Ветка `fix/et-hammer-floor-r7`, игровая версия `785846305592a66fcbe93a7d23c2714e9d262207`. [Контракт и приёмка](docs/technical-findings/ELDER_TITAN_FLOOR_R7.md). L2 19/19, L3 карта установлена, L1 прежний FAIL Младшего, L4 ожидается. Не возвращать таймер или восстановление при смене фазы. Доняла подключает самостоятельные топоты и общий восстановительный удар через st.floor.stats и restoreAll. Совместить изменения titan_spirit.lua и elder_titan.lua вручную при пересечении веток.
+
+## Архив
+
 # Elder Titan R7 · передача на независимое ревью
 
 Ветка `origin/feat/elder-titan-r7-slice`, игровой SHA `b00879cfe39283ef6a33128fb9ef04038541d816`, основание `4d3aaa75ffc2ec6901f974fa3a665c11db846679`. Следующий коммит только документация. Не объединено с main и integration/r7-local.
