@@ -230,7 +230,11 @@ local function tick()
  end
  if s.phase=="won" or s.phase=="lost" then
   Evac.cleanup(s.phase)
-  for _,mod in pairs(G.mods) do require("winter.second").cleanup(mod,"cleanup") end
+  for _,mod in pairs(G.mods) do
+   pcall(function() require("winter.second").cleanup(mod,"cleanup") end)
+   pcall(function() require("winter.third").cleanup(mod) end)
+   pcall(function() require("winter.roster").call(mod,"cleanup") end)
+  end
   Encounters:abort(s.phase) s.finish=t+5 print("[Winter] "..s.phase)
  end
  hud(t,left,alive)
@@ -313,6 +317,35 @@ function Activate()
  s.phase="lobby"
  print("[Winter] personal life and trial tests passed")
  local mode=GameRules:GetGameModeEntity()
+ if mode.SetDamageFilter then
+  mode:SetDamageFilter(function(_,ft)
+   local roster=require("winter.roster")
+   local ioMod=roster.modules and roster.modules.wisp
+   if ioMod and ioMod.filterDamage then
+    for _,mod in pairs(G.mods) do
+     if mod and mod.kind=="wisp" and mod.on and mod.on[3]==1 then
+      pcall(ioMod.filterDamage,mod,ft)
+     end
+    end
+   end
+   return true
+  end,{})
+ end
+ if mode.SetModifierGainedFilter then
+  mode:SetModifierGainedFilter(function(_,ft)
+   local roster=require("winter.roster")
+   local ioMod=roster.modules and roster.modules.wisp
+   if ioMod and ioMod.filterModifierGained then
+    for _,mod in pairs(G.mods) do
+     if mod and mod.kind=="wisp" and mod.on and mod.on[3]==1 then
+      local ok,keep=pcall(ioMod.filterModifierGained,mod,ft)
+      if ok and keep==false then return false end
+     end
+    end
+   end
+   return true
+  end,{})
+ end
  require("winter.third").init(mode,s,G.mods)
  require("winter.second").init(mode)
  local okSecond,secondErr=pcall(function() return require("winter.second").test() end)

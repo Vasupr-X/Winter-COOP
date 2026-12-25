@@ -142,7 +142,7 @@ function Y.status(m)
   end
  elseif m.kind=="lycan" then
   local cd=math.ceil((m.rageAt or -100)-X.now())
-  local rageTxt=h:HasModifier("modifier_wc_rage") and "Бешенство • цель выбирается автоматически" or cd>0 and "Бешенство через "..cd.." с" or "Для бешенства нужна форма волка"
+  local rageTxt=h:HasModifier("modifier_wc_rage") and "Бешенство • цель выбирается автоматически" or cd>0 and "Бешенство через "..cd.." с" or "Бешенство активируется через Howl"
   if m:has("lycan",4) then
    local autoTxt=L.isAutoPounceEnabled(h) and "Авто-прыжок ВКЛ" or "Авто-прыжок ВЫКЛ"
    return rageTxt.."   |   Наскок: "..autoTxt
@@ -155,7 +155,8 @@ function Y.status(m)
 end
 function Y.cleanup(m,reason)
  if not m then return end
- if m.kind=="pudge" and reason then P.empty(m,reason) end
+ if m.kind=="pudge" then P.cleanup(m,reason) end
  if m.kind=="lich" then I.finish(m.h) end
+ if m.kind=="lycan" then L.cleanup(m) end
 end
 return Y

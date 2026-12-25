@@ -161,7 +161,7 @@ function M:OnAttackLanded(e)
   local shot=self.shots and self.shots[e.record]
   Y.drow.consume(self,u)
   if shot and shot.ice and not shot.landed then shot.landed=true Y.drow.stack(self,u) end
- elseif self.kind=="lycan" then Y.lycan.activate(self,false) end
+ elseif self.kind=="lycan" then Y.lycan.onAttackLanded(self,u) end
 end
 -- R7 §17.3.11: Pure-Lua diminishing multiplier for Silencer Last Word chain (100/50/25...% capped at 200% total).
 function G.lastWordChainScale(hitIndex)

@@ -32,8 +32,7 @@ function modifier_wc_rot_self:IsHidden() return false end
 function modifier_wc_rot_self:IsDebuff() return true end
 function modifier_wc_rot_self:IsPurgable() return false end
 function modifier_wc_rot_self:GetTexture() return "pudge_rot" end
--- Pending Coordinator schema addition of MODIFIER_PROPERTY_HP_REGEN_AMPLIFY_PERCENTAGE (flagged needsL3Verification).
-function modifier_wc_rot_self:DeclareFunctions() return {MODIFIER_PROPERTY_HEAL_AMPLIFY_PERCENTAGE_TARGET} end
+function modifier_wc_rot_self:DeclareFunctions() return {MODIFIER_PROPERTY_HEAL_AMPLIFY_PERCENTAGE_TARGET,MODIFIER_PROPERTY_HP_REGEN_AMPLIFY_PERCENTAGE} end
 function modifier_wc_rot_self:GetModifierHealAmplify_PercentageTarget() return P.CFG.rotHealReductionPct end
 function modifier_wc_rot_self:GetModifierHPRegenAmplify_Percentage() return P.CFG.rotRegenReductionPct end
 function P.computeInnateBonusStr(baseStr,totalStr,lastAppliedBonus)
