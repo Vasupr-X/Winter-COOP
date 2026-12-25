@@ -1,0 +1,18 @@
+{
+    "schema_version":  1,
+    "req_id":  "pkg2-et-cosmetics-and-heroes-r7",
+    "branch":  "dev/r7-trunk",
+    "slice":  "Playtest Package 2: ET Visual Polish + ET Native Cosmetics Pilot + R7 Hero Fixes (Techies G4, ES G1, Drow G2/G3+UI, Chen, TA)",
+    "include_content":  true,
+    "vmap_changed":  true,
+    "expected_vpk_sha256":  "D023A99998F94B031C4D8C5556422505781D63008F158DE05F71775492F42E10",
+    "playtest_card":  "docs/technical-findings/COSMETICS_AND_PORTRAITS_PLAN.md",
+    "l3_tasks":  [
+                     "ET Part B map: run node files-mentioned-by-the-user-dota/winter_coop/map-generator/build.cjs and compile winter_coliseum.vmap -\u003e winter_coliseum.vpk via resourcecompiler -f -noassetbuild; verify byte-identical GNV/VHCG/TRM (keep support backing as snow if mod_dire_rockwall_000 alters outer-ring gridnav), 25 et_tile_* intact, no -832 floor slab, shaft depth \u003e= 1900u, clean materials/models/solids/black.vmat compile (fallback: WC_ABYSS_MAT=materials/wc_frost/abyss.vmat)",
+                     "Panorama content: compile updated panorama/scripts/custom_game/winter.js (Drow #Gift5 removal; include_content=true) in Workshop Tools with zero JS/XML errors",
+                     "Patch 7052 catalog resume: run tools/export_dota2_catalog.ps1 -ResumeMissingOnly to populate vmdl_meta/vpcf_raw_meta/soundevents_index and verify non-looping \u0026 CP semantics of ET Part A VPCFs (dust_impact, dust_impact_large, winter_effects_snow_kickup, aghanim_self_frost_mist) plus optional Drow/TA/ET VMDL/VPCF checks",
+                     "Engine console/log check (no gameplay): spawn npc_winter_elder_titan_boss (useNativeWearables=true) and confirm zero Creature.AttachWearables/ItemDef/missing-model errors, zero et_equipment prop_dynamic, zero orphaned dota_item_wearable after -wc boss restart/stop; verify zero Client-VM errors on wc_roster/wc_second/wc_pack and zero missing-texture errors for chen_hand_of_god/chen_divine_favor",
+                     "Batched local install: after committing compiled VMAP/VPK/Panorama, install addon + content via tools/process_handoff.ps1 (or tools/install_local.ps1 -IncludeContent) with SHA-256 verification and backup for owner L4 playtest"
+                 ],
+    "created_utc":  "2026-12-25T22:10:05.4127451Z"
+}

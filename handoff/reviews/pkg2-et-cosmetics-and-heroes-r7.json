@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "req_id": "pkg2-et-cosmetics-and-heroes-r7",
+    "base_ref": "bf1eda7",
+    "reviewed_commit_sha": "4d3130543732dce03db9cbfd54d852e10b7e4aff",
+    "reviewed_tree_sha": "f27dcc1b74e3d7f3a33e163aceeaae0273c4a03d",
+    "verdict": "APPROVE_FOR_PLAYTEST",
+    "reviewer_model": "wc-reviewer+wc-source2 (pro; fallback after claude-opus-5-5-high 429 quota)",
+    "review_family": "SAME_FAMILY_FALLBACK",
+    "attempts": 2,
+    "validators_exit": 0,
+    "timestamp_utc": "2026-12-25T22:09:00.0000000Z",
+    "summary_path": "handoff/reviews/pkg2-et-cosmetics-and-heroes-r7.md"
+}
