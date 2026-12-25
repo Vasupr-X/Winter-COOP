@@ -1,7 +1,18 @@
 # Winter Coop — Актуальная точка передачи (`dev/r7-trunk`)
 
 - **Единая рабочая основа (`ACTIVE_BASE`):** `dev/r7-trunk` (`main` не изменялся, остаётся на `f38d2b7`).
-- **Последний проверенный коммит (`reviewed_commit_sha`):** `00f2b0b68f1fd0f23e94cd4e5baa613b6c276a59` — одобрен живым кросс-семейным ревью `claude-opus-5-5-high` (`CROSS_FAMILY_CLAUDE`, `APPROVE_FOR_PLAYTEST`, попытка 1/3, см. [infra-r7-phases012.json](handoff/reviews/infra-r7-phases012.json) и [infra-r7-phases012.md](handoff/reviews/infra-r7-phases012.md)).
+- **Последний проверенный коммит (`reviewed_commit_sha`):** `b350eeaaabfb428638c008cf5c5c242f293eac00` — одобрен живым кросс-семейным ревью `claude-opus-5-5-high` (`CROSS_FAMILY_CLAUDE`, `APPROVE_FOR_PLAYTEST`, попытка 1/3, см. [catalog-exporter-7052-fix.json](handoff/reviews/catalog-exporter-7052-fix.json) и [catalog-exporter-7052-fix.md](handoff/reviews/catalog-exporter-7052-fix.md)).
+- **Исправление экспортёра каталога по итогам первого L3-прогона патча 7052 (`b350eea`):**
+  - Исправлен вызов `resourceinfo.exe` (`-game "<DotaRoot>\game\dota" -i "<tmpBin.*_c>" -all`, `WorkingDirectory = <DotaRoot>\game\bin\win64`, `System.Diagnostics.Process` с `ReadToEndAsync` и таймаутом, circuit breaker при ошибке `gameinfo.gi`).
+  - Разделены классы ошибок: `missing_tool`, `MISSING_IN_VPK`, `GAME_CONTEXT_ERROR`, `TOOL_ERROR`, `PARSED_RERL_ONLY`, `PARTIAL_EMPTY`, `PARSE_FAILED`.
+  - Добавлены режимы `-ResumeMissingOnly` и `-Categories` с per-category provenance и защитой от смешивания патчей/фильтров + стенд `tools/test_catalog_exporter.ps1` (`14/14 PASS`).
+  - Устранены оба отсутствующих пути частиц (удалён regex-артефакт `particles/crownfall_palace_brazier_fire.vpcf` из `filter_manifest.json`; в `ancient_apparition.lua:37` и `filter_manifest.json` исправлен путь на подтверждённый `ancient_ice_vortex.vpcf`).
+  - В `tools/schemas/dota_modifier_api.json` зафиксировано частичное L3-подтверждение (`L3_BINARY_SYMBOL_PRESENT`) для 13 записей `needsL3Verification` по `server.dll`/`client.dll` патча 7052 (проверка сигнатур и поведения Lua остаётся открытой).
+- **Разовая задача Codex (`L3_ENGINE_TECH`) после пулла `dev/r7-trunk`:**
+  - Доэкспортировать недостающие категории (сохранив `vpk_paths.txt`, и при смене `filter_manifest.json` обновив зависимые категории):
+    `powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoot "<путь к dota 2 beta>" -OutDir "<существующая папка auto>" -ResumeMissingOnly`
+  - (Или только 3 недостающие категории: `-Categories vmdl_meta,vpcf_raw_meta,soundevents_index`, учитывая что `-CheckFreshnessOnly` честно отметит `items_subset`/`portraits_base` как `STALE` из-за правки `filter_manifest.json`.)
+- **Предыдущий базовый инфраструктурный коммит (`00f2b0b`):** одобрен `claude-opus-5-5-high` ([infra-r7-phases012.json](handoff/reviews/infra-r7-phases012.json), [infra-r7-phases012.md](handoff/reviews/infra-r7-phases012.md)).
 - **Выполненные фазы на `dev/r7-trunk`:**
   - **Фаза 0:** единая база `dev/r7-trunk`, починен `hookParallelOffset` (`L1_STATIC = 0 FAIL`), роли `.agents/agents/{wc-researcher,wc-implementer,wc-qa,wc-reviewer,wc-source2}.md`, зафиксирована приёмка Elder Titan `4c47c1c` (19/20).
   - **Фаза 1:** `tools/schemas/dota_modifier_api.json` + `tools/validate_modifier_api.lua`, строгий Client-VM гейт всех 17 `LinkLuaModifier` файлов + 12 прямых `check_*.lua`, починенные fail-closed правила L1, мутационный стенд `tools/test_validators.ps1` (`13/13 PASS`), нециклический `handoff/` + 4-guard атомарный `tools/install_local.ps1` + `tools/process_handoff.ps1` + `tools/test_installer.ps1` (`14/14 PASS`), обёртка кросс-семейного ревью `tools/run_cross_family_review.ps1`.

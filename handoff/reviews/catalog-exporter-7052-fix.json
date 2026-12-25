@@ -1,0 +1,14 @@
+{
+    "schema_version":  1,
+    "req_id":  "catalog-exporter-7052-fix",
+    "base_ref":  "66064fc",
+    "reviewed_commit_sha":  "b350eeaaabfb428638c008cf5c5c242f293eac00",
+    "reviewed_tree_sha":  "9bc3a3c47926c70fafbb88b2a4181dce81ef8c58",
+    "verdict":  "APPROVE_FOR_PLAYTEST",
+    "reviewer_model":  "claude-opus-5-5-high",
+    "review_family":  "CROSS_FAMILY_CLAUDE",
+    "attempts":  1,
+    "validators_exit":  0,
+    "timestamp_utc":  "2026-12-25T21:00:21.6137263Z",
+    "summary_path":  "handoff/reviews/catalog-exporter-7052-fix.md"
+}
