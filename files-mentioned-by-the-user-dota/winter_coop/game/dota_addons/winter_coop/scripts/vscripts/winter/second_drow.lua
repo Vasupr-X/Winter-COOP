@@ -148,33 +148,88 @@ function wc_heavy:OnToggle()
   m:SendBuffRefreshToClients()
  end
 end
+local function flatNorm(v)
+ if not v then return nil end
+ local f=Vector(v.x or 0,v.y or 0,0)
+ if f:Length2D()<=1e-3 then return nil end
+ return f:Normalized()
+end
 -- R7 §17.3.9: Backwards Sliding Multishot replaces cancelled Heavy Multishot (Gift 3).
--- Drow slides opposite cursor aim (~2.5s, MS + 150 [П]) leaving an icy trail while firing native Multishot.
+-- Drow slides opposite live facing (~2.5s, MS + 150 [П]) leaving a capped icy ground trail while firing native Multishot.
 -- Ordinary & sliding Multishot NEVER trigger or consume 500% Marksmanship marks!
 function D.startSlideMultishot(m,a)
  if not m or m.on[3]~=1 or not X.live(m.h) then return end
  local h=m.h
+ if m.slideState and m.slideState.cleanup then m.slideState.cleanup(true) end
  local dur=2.5 -- [П]
+ local trailGap=0.12
+ local trailCap=8
+ local graceTicks=1
  local started=X.now()
- local aimPos=a and a.GetCursorPosition and a:GetCursorPosition() or (h:GetAbsOrigin()+h:GetForwardVector()*500)
- local dir=aimPos-h:GetAbsOrigin() dir.z=0
- dir=dir:Length2D()>1 and dir:Normalized() or h:GetForwardVector()
- local slideDir=-dir
- local fxTrail=X.particle("frosthit",h:GetAbsOrigin())
+ local aimPos=a and a.GetCursorPosition and a:GetCursorPosition() or nil
+ local initDir=aimPos and flatNorm(aimPos-h:GetAbsOrigin()) or flatNorm(h:GetForwardVector()) or Vector(1,0,0)
+ local slideDir=Vector(-initDir.x,-initDir.y,0)
+ local trailFx={}
+ local state={
+  token=(m.slideToken or 0)+1,
+  slideDir=slideDir,
+  trailFx=trailFx,
+  trailSpawned=0,
+  active=true,
+  cleaned=false,
+  startedChanneling=(h.IsChanneling and h:IsChanneling()) and true or false,
+ }
+ m.slideToken=state.token
+ m.slideState=state
+ local function cleanup(superseded)
+  if state.cleaned then return end
+  state.cleaned=true
+  state.active=false
+  for i=#trailFx,1,-1 do
+   X.cut(trailFx[i])
+   trailFx[i]=nil
+  end
+  if m.slideState==state then m.slideState=nil end
+  if not superseded and X.live(h) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
+ end
+ state.cleanup=cleanup
  local lastT=started
+ local nextTrail=started
+ local ticks=0
  X.timer(h,0.03,function()
+  if state.cleaned or m.slideState~=state then return end
   local t=X.now()
-  if not X.live(h) or (t-started)>=dur or h:IsStunned() or h:IsRooted() then return end
-  local dt=math.min(0.08,t-lastT) lastT=t
+  if not X.live(h) or m.on[3]~=1 or (t-started)>=dur or h:IsStunned() or h:IsRooted() then return end
+  ticks=ticks+1
+  local channeling=(h.IsChanneling and h:IsChanneling()) and true or false
+  if channeling then
+   state.startedChanneling=true
+  elseif state.startedChanneling or ticks>graceTicks then
+   return
+  else
+   lastT=t
+   return 0.03
+  end
+  local dt=math.max(0,math.min(0.08,t-lastT)) lastT=t
+  local liveFwd=flatNorm(h:GetForwardVector())
+  if liveFwd then slideDir=Vector(-liveFwd.x,-liveFwd.y,0) end
+  state.slideDir=slideDir
   local speed=(h.GetIdealSpeed and h:GetIdealSpeed() or 320)+150 -- [П] currentMS + 150
   local cur=h:GetAbsOrigin()
   local nextP=X.safe(h,cur,cur+slideDir*(speed*dt))
   h:SetAbsOrigin(nextP)
-  ParticleManager:SetParticleControl(fxTrail,0,nextP+Vector(0,0,20))
+  if t>=nextTrail then
+   nextTrail=t+trailGap
+   if #trailFx>=trailCap then X.cut(table.remove(trailFx,1)) end
+   local fxId=X.particle("snowBreak",GetGroundPosition(nextP,h))
+   if fxId~=nil then
+    trailFx[#trailFx+1]=fxId
+    state.trailSpawned=state.trailSpawned+1
+   end
+  end
   return 0.03
  end,function()
-  X.cut(fxTrail)
-  if X.live(h) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
+  cleanup(false)
  end)
  X.log("SLIDE_MULTISHOT",h,nil,dur)
 end
@@ -213,7 +268,7 @@ end
 function D.wall(m,a)
  local h=m.h
  local p=h:GetAbsOrigin()
- local dir=a:GetCursorPosition()-p dir.z=0 dir=dir:Normalized()
+ local dir=flatNorm(a:GetCursorPosition()-p) or flatNorm(h:GetForwardVector()) or Vector(1,0,0)
  local side=Vector(-dir.y,dir.x,0)
  local center=GetGroundPosition(p+dir*C.wallDistance,h)
  local blocks,fx,models={},{},{}
@@ -253,16 +308,20 @@ function D.wall(m,a)
   -- R7 §17.3.9: Build Gust Ice Wall in «П» (U-shape): front crossbar + left/right wings turning back toward Drow!
   local pts={}
   local segs=math.max(5,C.segments)
+  local wingCount=3
+  local wingLen=wingCount*C.spacing
   local halfW=(segs-1)/2*C.spacing
+  local leftNormal=Vector(-side.x,-side.y,0)
   for i=1,segs do
-   pts[#pts+1]=center+side*((i-(segs+1)/2)*C.spacing)
+   pts[#pts+1]={pos=center+side*((i-(segs+1)/2)*C.spacing),normal=dir}
   end
-  for w=1,3 do
-   pts[#pts+1]=center-side*halfW-dir*(w*C.spacing)
-   pts[#pts+1]=center+side*halfW-dir*(w*C.spacing)
+  for w=1,wingCount do
+   pts[#pts+1]={pos=center-side*halfW-dir*(w*C.spacing),normal=leftNormal}
+   pts[#pts+1]={pos=center+side*halfW-dir*(w*C.spacing),normal=side}
   end
-  for _,rawPos in ipairs(pts) do
-   local q=GetGroundPosition(rawPos,h)
+  for _,entry in ipairs(pts) do
+   local q=GetGroundPosition(entry.pos,h)
+   local nrm=entry.normal
    if GridNav:IsTraversable(q) and not GridNav:IsBlocked(q) then
     table.insert(cells,q)
     local model=CreateUnitByName("npc_wc_gust_ice",q,false,nil,nil,DOTA_TEAM_NEUTRALS)
@@ -271,7 +330,7 @@ function D.wall(m,a)
      model:AddNewModifier(h,a,"modifier_wc_gust_ice",{})
      model:SetHullRadius(C.spacing/2+1)
      model:SetAbsOrigin(q)
-     model:SetAngles(0,VectorToAngles(dir).y,0)
+     model:SetAngles(0,VectorToAngles(nrm).y,0)
     end
     table.insert(fx,X.particle("shardBase",q,64))
     table.insert(fx,X.particle("shardCrystal",q,64))
@@ -279,7 +338,7 @@ function D.wall(m,a)
     if b then
      table.insert(blocks,b)
      local shard=X.particle("shard",q,64)
-     ParticleManager:SetParticleControlForward(shard,0,dir)
+     ParticleManager:SetParticleControlForward(shard,0,nrm)
      table.insert(fx,shard)
      DoEntFireByInstanceHandle(b,"Enable","",0,nil,nil)
     end
@@ -288,9 +347,20 @@ function D.wall(m,a)
   EmitSoundOnLocationWithCaster(center,"Hero_Tusk.IceShards",h)
   X.log("WALL",h,nil,#blocks,#models,center)
   X.timer(h,.12,function() probe("WALL_NAV") end)
-  for _,u in ipairs(X.all(h,center,C.spacing*C.segments/2+80,true)) do
+  local pad=60
+  local searchRadius=math.sqrt((halfW+pad)^2+(wingLen+pad)^2)+20
+  for _,u in ipairs(X.all(h,center,searchRadius,true)) do
    local q=u:GetAbsOrigin()
-   if math.abs((q-center):Dot(dir))<60 and not u:HasModifier("modifier_wc_flight") then FindClearSpaceForUnit(u,q,true) end
+   local dVec=q-center
+   local along=dVec:Dot(dir)
+   local across=dVec:Dot(side)
+   local onCrossbar=math.abs(along)<pad and math.abs(across)<=(halfW+pad)
+   local inWingDepth=along>=-wingLen-pad and along<=pad
+   local onLeftWing=inWingDepth and math.abs(across+halfW)<pad
+   local onRightWing=inWingDepth and math.abs(across-halfW)<pad
+   if (onCrossbar or onLeftWing or onRightWing) and not u:HasModifier("modifier_wc_flight") then
+    FindClearSpaceForUnit(u,q,true)
+   end
   end
  end)
 end
