@@ -88,6 +88,10 @@ function W.tick(m)
  if not X.live(m.h) then return end
  if m.kind=="sven" then S.tick(m) end
 end
+function W.cleanup(m)
+ if not m then return end
+ if m.kind=="primal_beast" and P.cleanup then P.cleanup(m) end
+end
 function W.attack(m,e)
  if m:has("techies",1) and e.attacker==m.h then B.launch(m,e) end
 end

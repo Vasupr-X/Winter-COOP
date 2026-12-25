@@ -72,7 +72,7 @@ end
 local function advanceCampaign(t,failed)
  local results={}
  for id in pairs(team) do results[id]={hearts=R.hearts(s,id)} end
- local stage,reward=Campaign.advanceStage(failed and 0 or s.lastStars,s.killRatio,results)
+ local stage,reward=Campaign.advanceStage(failed and 0 or s.lastStars,s.killRatio,results,failed)
  if not failed then
   for id,gold in pairs(reward.payouts) do
    team[id]:ModifyGold(gold,true,DOTA_ModifyGold_Unspecified)
@@ -190,14 +190,25 @@ local function tick()
    end
    local downs=Encounters.world and Encounters.world.counters and Encounters.world.counters.heroDowns or 0
    local stars=downs==0 and 3 or (downs<=1 and 2 or (downs<=3 and 1 or 0))
+   local wasBoss=bossCleared==true
+   local cnt=Encounters.world and Encounters.world.counters
+   if wasBoss then
+    s.killRatio=1.0
+   elseif cnt and (cnt.spawned or 0)>0 then
+    s.killRatio=math.max(0,math.min(1,(cnt.kills or 0)/cnt.spawned))
+   end
    R.recordStars(s,stars)
    if s.campaign then advanceCampaign(t,false) else s.phase="test_idle" end
    for id,h in pairs(team) do
     if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
-    local yDelta=NPCs.yaykinSettle(id)
+    local yDelta=NPCs.yaykinSettle(id,wasBoss)
     if yDelta~=0 then h:ModifyGold(yDelta,true,DOTA_ModifyGold_Unspecified) end
-    NPCs.oracleResolve(id,stars)
-    Economy.generateShop(id,s.act or 1,{hero=h:GetUnitName():gsub("^npc_dota_hero_",""),ownsShard=h:HasModifier("modifier_item_aghanims_shard")},{})
+    if wasBoss and Commons.has(id,"heritage") then
+     pcall(Commons.upgradeHeritageSnowflake,id,nil)
+    end
+    local card,hit=NPCs.oracleResolve(id,stars)
+    Economy.generateShop(id,s.act or 1,{hero=h:GetUnitName():gsub("^npc_dota_hero_",""),ownsShard=h:HasModifier("modifier_item_aghanims_shard")},{},nil,h)
+    if hit and card then pcall(NPCs.applyOracleCard,id,h,card,s,R) end
     require("winter.roster").settle(h,id,s)
    end
   end
@@ -241,6 +252,7 @@ local function tick()
   for _,mod in pairs(G.mods) do
    pcall(function() require("winter.second").cleanup(mod,"cleanup") end)
    pcall(function() require("winter.third").cleanup(mod) end)
+   pcall(function() require("winter.pack").cleanup(mod) end)
    pcall(function() require("winter.roster").call(mod,"cleanup") end)
   end
   Encounters:abort(s.phase) s.finish=t+5 print("[Winter] "..s.phase)
@@ -271,6 +283,7 @@ function Activate()
   local infName=inf and not inf:IsNull() and inf:GetAbilityName() or nil
   if u:IsRealHero() and u:GetTeamNumber()==good then
    Encounters.world:recordHeroDamage(u:entindex(),e.damage or 0,atk,infName,u:GetMaxHealth())
+   if s.phase=="fight" then pcall(Commons.onHeroDamaged,u:GetPlayerOwnerID(),u,GameRules:GetGameTime()) end
   elseif u.winterFoe then
    Encounters.world:recordUnitDamage(u,e.damage or 0,atk,infName)
   end
@@ -297,6 +310,11 @@ function Activate()
  local TestTools=require("winter.test_tools").init({runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters})
  require("winter.encounters.pack_all").init(TestTools)
  require("winter.bosses.ogre_duo").init()
+ local poolOk,poolMissing=pcall(function()
+  local okPool,missing=Campaign.validateRegistryPool(require("winter.encounters.registry"))
+  if not okPool then print("[WC] ERROR missing campaign registry entries: "..table.concat(missing or {},", ")) end
+ end)
+ if not poolOk then print("[WC] ERROR validating campaign registry pool "..tostring(poolMissing)) end
  for _,provider in ipairs({"winter.hero_polish_test_tools","winter.ai_r6_test_tools"}) do
   local registered,why=pcall(function() require(provider).init(TestTools) end)
   if not registered then print("[WC] ERROR registering "..provider.." "..tostring(why)) end
@@ -331,12 +349,23 @@ function Activate()
    local roster=require("winter.roster")
    local ioMod=roster.modules and roster.modules.wisp
    local brewMod=roster.modules and roster.modules.brewmaster
-   for _,mod in pairs(G.mods) do
-    if mod and mod.kind=="wisp" and mod.on and mod.on[3]==1 and ioMod and ioMod.filterDamage then
-     pcall(ioMod.filterDamage,mod,ft)
-    elseif mod and mod.kind=="brewmaster" and brewMod and brewMod.filterDamage then
-     local ok,res=pcall(brewMod.filterDamage,mod,ft)
-     if ok and type(res)=="table" and res.allow==false then return false end
+   -- Strict 2-pass filter: Pass 1 Brewmaster (prevent Io from splitting stagger ticks or cancelled lethal Spirit Shell hits!)
+   local isBrewStagger=false
+   if brewMod and brewMod.filterDamage then
+    for _,mod in pairs(G.mods) do
+     if mod and mod.kind=="brewmaster" then
+      if mod.staggerTick then isBrewStagger=true end
+      local ok,res=pcall(brewMod.filterDamage,mod,ft)
+      if ok and type(res)=="table" and res.allow==false then return false end
+     end
+    end
+   end
+   -- Pass 2 Io Empathy (only on non-stagger live damage)
+   if not isBrewStagger and ioMod and ioMod.filterDamage then
+    for _,mod in pairs(G.mods) do
+     if mod and mod.kind=="wisp" and mod.on and mod.on[3]==1 then
+      pcall(ioMod.filterDamage,mod,ft)
+     end
     end
    end
    return true

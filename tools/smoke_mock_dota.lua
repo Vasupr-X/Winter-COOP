@@ -2736,6 +2736,11 @@ local suites = {
     { mod = "winter.check_primal_beast_r7" },
     { mod = "winter.check_void_lich_r7" },
     { mod = "winter.check_mirror_copies_r7" },
+    { mod = "winter.check_bosses_r7" },
+    { mod = "winter.check_evacuation_r7" },
+    { mod = "winter.check_duels_r7" },
+    { mod = "winter.check_economy_npcs_r7" },
+    { mod = "winter.check_batrider_r7" },
     { mod = "winter.check_test_tools" },
     { mod = "winter.check_gifts", pre = function() require("winter.gifts") end },
     { mod = "winter.check_pack" },
@@ -3573,6 +3578,73 @@ do
     record(ok and "PASS" or "FAIL", "L2_PKG2_HERO_BLACKBOX_QA",
         ok and "Drow status/#Gift5, Chen L0/L1/boundary, EarthSpirit G1 vs manual + Voodoo Mask, Techies G4 0-dmg launch, and TA G3+G4 prism psi passed"
            or table.concat(failures, " | "))
+end
+
+do
+    -- 9C: Cross-hero 2-pass SetDamageFilter regression (Io Empathy + tethered Brewmaster stagger & Spirit Shells)
+    local env = installMockDota()
+    local ok, err = pcall(function()
+        local capturedDamageFilter = nil
+        local mode = GameRules:GetGameModeEntity()
+        mode.SetDamageFilter = function(_, fn) capturedDamageFilter = fn end
+        dofile(vscripts .. "/addon_game_mode.lua")
+        Activate()
+        assert(type(capturedDamageFilter) == "function", "Activate() did not register SetDamageFilter")
+
+        local G = require("winter.gifts")
+        local Roster = require("winter.roster")
+        local ioHero = env.makeUnit("npc_dota_hero_wisp", Vector(0, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+        local brewHero = env.makeUnit("npc_dota_hero_brewmaster", Vector(200, 0, 128), DOTA_TEAM_GOODGUYS, true, 1)
+        local foe = env.makeUnit("npc_winter_ghost", Vector(350, 0, 128), DOTA_TEAM_BADGUYS, false, -1)
+        ioHero._hp = 2000; ioHero._maxHp = 2000
+        brewHero._hp = 2000; brewHero._maxHp = 2000
+        local splitAb = brewHero:AddAbility("brewmaster_primal_split", { level = 1 })
+        splitAb._cd = 0
+
+        local ioMod = { kind = "wisp", h = ioHero, on = { 1, 0, 1, 0 }, links = { [brewHero] = true } }
+        local brewMod = { kind = "brewmaster", h = brewHero, on = { 0, 0, 0, 1 } }
+        G.mods = { [0] = ioMod, [1] = brewMod }
+
+        -- Case 1: Non-lethal 1000 dmg on tethered Brewmaster -> Pass 1 Brewmaster defers 30% (300),
+        -- Pass 2 Io splits remaining 700 (Io gets 15% = 105, Brew keeps 595).
+        local dmgBefore = #env.damageEvents
+        local ft1 = { entindex_victim_const = brewHero:entindex(), entindex_attacker_const = foe:entindex(), damage = 1000 }
+        local allow1 = capturedDamageFilter(nil, ft1)
+        assert(allow1 == true, "Non-lethal hit must be allowed")
+        assert(math.abs(ft1.damage - 595) < 0.1, "Expected Brewmaster post-2-pass primary damage=595, got " .. tostring(ft1.damage))
+        local ioDmg1 = 0
+        for i = dmgBefore + 1, #env.damageEvents do
+            if env.damageEvents[i].victim == ioHero then ioDmg1 = ioDmg1 + env.damageEvents[i].damage end
+        end
+        assert(math.abs(ioDmg1 - 105) < 0.1, "Expected Io redirected share=105, got " .. tostring(ioDmg1))
+
+        -- Simulate stagger tick arriving back through SetDamageFilter -> Io MUST NOT double-split!
+        local dmgBeforeStag = #env.damageEvents
+        brewMod.staggerTick = true
+        local ftStag = { entindex_victim_const = brewHero:entindex(), entindex_attacker_const = foe:entindex(), damage = 60 }
+        local allowStag = capturedDamageFilter(nil, ftStag)
+        brewMod.staggerTick = false
+        assert(allowStag == true and math.abs(ftStag.damage - 60) < 0.01, "Brewmaster stagger tick must NOT be re-split by Io")
+        for i = dmgBeforeStag + 1, #env.damageEvents do
+            assert(env.damageEvents[i].victim ~= ioHero, "Io must NOT take redirected damage from Brewmaster stagger tick!")
+        end
+
+        -- Case 2: Lethal 600 dmg on tethered Brewmaster at 350 HP -> Pass 1 Brewmaster enters Spirit Shells (allow=false)
+        -- and Pass 2 Io MUST NOT redirect any ghost damage!
+        brewHero._hp = 350
+        local dmgBeforeLethal = #env.damageEvents
+        local ftLethal = { entindex_victim_const = brewHero:entindex(), entindex_attacker_const = foe:entindex(), damage = 600 }
+        local allowLethal = capturedDamageFilter(nil, ftLethal)
+        assert(allowLethal == false and ftLethal.damage == 0, "Lethal hit triggering Spirit Shells must return allow=false, damage=0")
+        for i = dmgBeforeLethal + 1, #env.damageEvents do
+            assert(env.damageEvents[i].victim ~= ioHero, "Io must take 0 ghost damage from a cancelled lethal Spirit Shell hit!")
+        end
+        if Roster.modules and Roster.modules.brewmaster and Roster.modules.brewmaster.cleanup then
+            Roster.modules.brewmaster.cleanup(brewMod)
+        end
+    end)
+    record(ok and "PASS" or "FAIL", "L2_WAVE2_IO_BREW_DAMAGE_FILTER",
+        ok and "2-pass SetDamageFilter prevented Io double-split on Brewmaster stagger ticks and 0 ghost damage on Spirit Shell lethal save" or tostring(err))
 end
 
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))

@@ -42,7 +42,7 @@ function X.area(h,a,p,r,n,stun)
    X.hurt(h,a,u,n) count=count+1
   end
  end
- X.log("AREA",h,nil,a:GetAbilityName(),p,r,count)
+ X.log("AREA",h,nil,(a and a.GetAbilityName and a:GetAbilityName()) or "-",p,r,count)
 end
 function X.particle(key,p,r,owner)
  local path=X.fx[key]
