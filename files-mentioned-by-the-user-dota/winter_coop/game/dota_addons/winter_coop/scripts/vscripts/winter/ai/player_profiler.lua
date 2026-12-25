@@ -304,5 +304,39 @@ function Profiler:compareProfiles(playerIdA, playerIdB, ctx)
  }
 end
 
+local function recordMatchActionImpl(target, playerId, actionKind, castName, time)
+ if not target or not target.recordOpportunity then return false end
+ if type(playerId) ~= "number" or playerId < 0 or playerId ~= playerId or playerId == math.huge or playerId == -math.huge then
+  return false
+ end
+ if math.floor(playerId) ~= playerId then return false end
+ if type(actionKind) ~= "string" then return false end
+ local validAction = false
+ for _, a in ipairs(Profiler.ACTIONS) do
+  if a == actionKind then
+   validAction = true
+   break
+  end
+ end
+ if not validAction then return false end
+ local safeCast = (type(castName) == "string" and castName ~= "") and castName or nil
+ local safeTime = (type(time) == "number" and time == time and time ~= math.huge and time ~= -math.huge) and time or nil
+ local ok, res = pcall(target.recordOpportunity, target, playerId, {
+  chosenAction = actionKind,
+  castName = safeCast,
+  time = safeTime,
+  bucket = "pve_normal",
+  coarseCtx = "neutral",
+ })
+ return ok and res == true
+end
+
+function Profiler.recordMatchAction(playerId, actionKind, castName, time)
+ return recordMatchActionImpl(Profiler.shared, playerId, actionKind, castName, time)
+end
+
 Profiler.shared = Profiler.new()
+Profiler.shared.recordMatchAction = function(self, playerId, actionKind, castName, time)
+ return recordMatchActionImpl(self, playerId, actionKind, castName, time)
+end
 return Profiler

@@ -14,6 +14,7 @@ local Mirror = {}
 Mirror.CFG = {
  decisionInterval = 0.20,
  requestTTL = 2.5,
+ peelRequestCooldown = 1.5,
  styleWeight = 1.45,
  continuityBonus = 0.18,
  teamSignalWeight = 0.40,
@@ -23,6 +24,257 @@ Mirror.CFG = {
 
 local function isAlive(u)
  return u and (not u.IsNull or not u:IsNull()) and (not u.IsAlive or u:IsAlive())
+end
+
+local function getHpPct(u)
+ if not u then return 0 end
+ if u.GetHealthPercent then return u:GetHealthPercent() end
+ if u.GetHealth and u.GetMaxHealth then
+  local mx = u:GetMaxHealth() or 0
+  return mx > 0 and ((u:GetHealth() or 0) / mx) * 100 or 0
+ end
+ return u.hpPct or 100
+end
+
+local function isUnitHardCCed(u)
+ if not u then return true end
+ if u.IsStunned and u:IsStunned() then return true end
+ if u.IsHexed and u:IsHexed() then return true end
+ if u.IsChanneling and u:IsChanneling() then return true end
+ return false
+end
+
+local function isUnitSilenced(u)
+ return u ~= nil and u.IsSilenced ~= nil and u:IsSilenced() == true
+end
+
+local function getBehaviorInt(ab)
+ if not ab then return 0 end
+ if ab.GetBehaviorInt then
+  local ok, val = pcall(ab.GetBehaviorInt, ab)
+  if ok and type(val) == "number" then return val end
+ end
+ if ab.GetBehavior then
+  local ok, val = pcall(ab.GetBehavior, ab)
+  if ok then
+   if type(val) == "number" then return val end
+   if type(val) == "userdata" then
+    local okNum, num = pcall(tonumber, val)
+    if okNum and type(num) == "number" then return num end
+   end
+  end
+ end
+ return 0
+end
+
+local function getTargetTeam(ab)
+ if not ab or not ab.GetAbilityTargetTeam then return nil end
+ local ok, val = pcall(ab.GetAbilityTargetTeam, ab)
+ if ok and type(val) == "number" then return val end
+ return nil
+end
+
+local function getAbilityManaCost(ab)
+ if not ab or not ab.GetManaCost then return 0 end
+ local ok, mc = pcall(ab.GetManaCost, ab, -1)
+ if ok and type(mc) == "number" then return mc end
+ ok, mc = pcall(ab.GetManaCost, ab)
+ if ok and type(mc) == "number" then return mc end
+ return 0
+end
+
+local function hasBit(mask, flag)
+ if not bit or not bit.band or type(mask) ~= "number" or type(flag) ~= "number" or flag == 0 then
+  return false
+ end
+ return bit.band(mask, flag) ~= 0
+end
+
+local function isCastableCandidate(u, ab, isItem)
+ if not ab or (ab.IsNull and ab:IsNull()) then return false, 0 end
+ if ab.IsHidden and ab:IsHidden() then return false, 0 end
+ if ab.IsActivated and not ab:IsActivated() then return false, 0 end
+ if ab.IsPassive and ab:IsPassive() then return false, 0 end
+ if not isItem and (ab.GetLevel and ab:GetLevel() or 0) < 1 then return false, 0 end
+ if ab.GetCooldownTimeRemaining and ab:GetCooldownTimeRemaining() > 0 then return false, 0 end
+ if ab.IsCooldownReady and not ab:IsCooldownReady() then return false, 0 end
+ if u and u.GetMana then
+  local manaCost = getAbilityManaCost(ab)
+  if manaCost > 0 and (u:GetMana() or 0) < manaCost then return false, 0 end
+ end
+ if ab.IsFullyCastable and not ab:IsFullyCastable() then return false, 0 end
+ local beh = getBehaviorInt(ab)
+ if hasBit(beh, DOTA_ABILITY_BEHAVIOR_PASSIVE) or hasBit(beh, DOTA_ABILITY_BEHAVIOR_TOGGLE) then
+  return false, beh
+ end
+ return true, beh
+end
+
+local function getAbilityNameSafe(ab)
+ if not ab then return "" end
+ if ab.GetAbilityName then return ab:GetAbilityName() or "" end
+ if ab.GetName then return ab:GetName() or "" end
+ return ""
+end
+
+local CONTROL_PATTERNS = {
+ "stun", "storm_bolt", "chaos_bolt", "hook", "hex", "gust", "fissure",
+ "shackle", "impale", "frostbite", "sleep", "silence", "roar", "ravage",
+ "black_hole", "chronosphere", "tornado", "cyclone", "sheepstick", "orchid", "abyssal",
+}
+
+local DEFENSIVE_PATTERNS = {
+ "shield", "heal", "warcry", "shift", "tether", "armor", "guard", "barrier",
+ "shell", "grave", "borrowed_time", "black_king_bar", "ghost", "glimmer",
+ "mekansm", "guardian_greaves", "pipe", "crimson", "lotus",
+}
+
+local function matchAnyPattern(name, list)
+ for _, pat in ipairs(list) do
+  if string.find(name, pat, 1, true) then return true end
+ end
+ return false
+end
+
+local function getItemCastWeight(countsByAction, abName)
+ local best = 0
+ for _, key in ipairs({ "cast_control", "cast_defensive", "cast_damage" }) do
+  local bucket = countsByAction and countsByAction[key]
+  local w = bucket and bucket[abName] or 0
+  if w > best then best = w end
+ end
+ return best
+end
+
+local function classifyAbilityAction(ab, abName, countsByAction)
+ local bestKey, bestW = nil, 0
+ for _, key in ipairs({ "cast_control", "cast_defensive", "cast_damage" }) do
+  local bucket = countsByAction and countsByAction[key]
+  local w = bucket and bucket[abName] or 0
+  if w > bestW then bestKey, bestW = key, w end
+ end
+ if bestKey then return bestKey end
+ if matchAnyPattern(abName, CONTROL_PATTERNS) then return "cast_control" end
+ if matchAnyPattern(abName, DEFENSIVE_PATTERNS) then return "cast_defensive" end
+ local tt = getTargetTeam(ab)
+ if tt and hasBit(tt, DOTA_UNIT_TARGET_TEAM_FRIENDLY) and not hasBit(tt, DOTA_UNIT_TARGET_TEAM_ENEMY) then
+  return "cast_defensive"
+ end
+ return "cast_damage"
+end
+
+local function getItemSlots()
+ local neutralSlot = DOTA_ITEM_NEUTRAL_SLOT or 16 -- unverified vs live Valve slot constant if global missing
+ return { 0, 1, 2, 3, 4, 5, neutralSlot }
+end
+
+local function pruneTeamBoard(teamBoard, now)
+ if type(teamBoard) ~= "table" then return end
+ for i = #teamBoard, 1, -1 do
+  local req = teamBoard[i]
+  if not req or (req.expiresAt or 0) <= now then
+   table.remove(teamBoard, i)
+  end
+ end
+end
+
+local function postTeamRequest(teamBoard, fromId, kind, now, cooldownMap, cooldownSec)
+ if type(teamBoard) ~= "table" or not fromId or not kind then return false end
+ pruneTeamBoard(teamBoard, now)
+ for _, req in ipairs(teamBoard) do
+  if req.fromId == fromId and req.kind == kind and req.expiresAt > now then
+   return false
+  end
+ end
+ if cooldownMap and now < (cooldownMap[kind] or 0) then
+  return false
+ end
+ teamBoard[#teamBoard + 1] = {
+  fromId = fromId,
+  kind = kind,
+  expiresAt = now + Mirror.CFG.requestTTL,
+ }
+ if cooldownMap and cooldownSec and cooldownSec > 0 then
+  cooldownMap[kind] = now + cooldownSec
+ end
+ return true
+end
+
+local function copyPlainValue(v, seen)
+ local t = type(v)
+ if t == "number" or t == "string" or t == "boolean" then return v end
+ if t ~= "table" then return nil end
+ if v.IsNull or v.GetAbsOrigin then return nil end -- never retain entity/modifier handles
+ seen = seen or {}
+ if seen[v] then return nil end
+ seen[v] = true
+ local out = {}
+ for k, val in pairs(v) do
+  local kt = type(k)
+  if kt == "number" or kt == "string" then
+   local copied = copyPlainValue(val, seen)
+   if copied ~= nil then out[k] = copied end
+  end
+ end
+ seen[v] = nil
+ return out
+end
+
+local function captureGiftFlags(hero, playerId)
+ if hero and type(hero.wcGifts) == "table" then
+  return copyPlainValue(hero.wcGifts) or {}
+ end
+ local giftsMod = package.loaded["winter.gifts"]
+ local mod = giftsMod and giftsMod.mods and playerId ~= nil and giftsMod.mods[playerId] or nil
+ if mod and type(mod.on) == "table" then
+  return copyPlainValue(mod.on) or {}
+ end
+ if hero and hero.FindModifierByName then
+  local hm = hero:FindModifierByName("modifier_winter_gifts")
+  if hm and type(hm.on) == "table" then
+   return copyPlainValue(hm.on) or {}
+  end
+ end
+ return {}
+end
+
+function Mirror.getAbilityReadiness(u, summary)
+ local readiness = {
+  hasDamageReady = false,
+  hasControlReady = false,
+  hasDefensiveReady = false,
+ }
+ if not isAlive(u) or isUnitHardCCed(u) or isUnitSilenced(u) then
+  return readiness
+ end
+ local countsByAction = (type(summary) == "table" and summary.castCounts) or {}
+ local function inspect(ab, isItem)
+  local ok = isCastableCandidate(u, ab, isItem)
+  if not ok then return end
+  local abName = getAbilityNameSafe(ab)
+  if isItem and getItemCastWeight(countsByAction, abName) == 0 then return end
+  local cls = classifyAbilityAction(ab, abName, countsByAction)
+  if cls == "cast_control" then readiness.hasControlReady = true
+  elseif cls == "cast_defensive" then readiness.hasDefensiveReady = true
+  else readiness.hasDamageReady = true end
+ end
+ if u.GetAbilityCount and u.GetAbilityByIndex then
+  for i = 0, u:GetAbilityCount() - 1 do
+   inspect(u:GetAbilityByIndex(i), false)
+  end
+ end
+ if u.GetItemInSlot then
+  for _, slot in ipairs(getItemSlots()) do
+   inspect(u:GetItemInSlot(slot), true)
+  end
+ end
+ return readiness
+end
+
+function Mirror.precache(ctx)
+ -- No custom Mirror Copy spawn FX asset is bound yet (avoid unverified VPK paths).
+ -- Safe Precache(ctx) hook for addon_game_mode.lua integration.
+ return true
 end
 
 local function dist2D(a, b)
@@ -46,10 +298,12 @@ function Mirror.captureBuildSnapshot(hero, playerId)
  local unitName = hero and (hero.GetUnitName and hero:GetUnitName() or hero.unitName) or "npc_dota_hero_sven"
  local level = hero and (hero.GetLevel and hero:GetLevel() or hero.level) or 18
  local abilities, items = {}, {}
- if hero and hero.GetAbilityCount then
+ local neutralItem = nil
+ local hasScepter, hasShard = false, false
+ if hero and hero.GetAbilityCount and hero.GetAbilityByIndex then
   for i = 0, math.min(5, hero:GetAbilityCount() - 1) do
    local a = hero:GetAbilityByIndex(i)
-   if a and not a:IsNull() then
+   if a and (not a.IsNull or not a:IsNull()) then
     abilities[#abilities + 1] = { name = a:GetAbilityName(), level = a:GetLevel() }
    end
   end
@@ -57,17 +311,38 @@ function Mirror.captureBuildSnapshot(hero, playerId)
  if hero and hero.GetItemInSlot then
   for slot = 0, 5 do
    local it = hero:GetItemInSlot(slot)
-   if it and not it:IsNull() then
-    items[#items + 1] = it:GetAbilityName()
+   if it and (not it.IsNull or not it:IsNull()) then
+    items[#items + 1] = getAbilityNameSafe(it)
    end
   end
+  local neutralSlot = DOTA_ITEM_NEUTRAL_SLOT or 16 -- unverified vs live Valve slot constant if global missing
+  local nit = hero:GetItemInSlot(neutralSlot)
+  if nit and (not nit.IsNull or not nit:IsNull()) then
+   local nName = getAbilityNameSafe(nit)
+   if nName ~= "" then neutralItem = nName end
+  end
  end
+ if hero then
+  if hero.HasScepter and hero:HasScepter() then
+   hasScepter = true
+  elseif hero.HasModifier and hero:HasModifier("modifier_item_ultimate_scepter_consumed") then
+   hasScepter = true
+  end
+  if hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard") then
+   hasShard = true
+  end
+ end
+ local giftFlags = captureGiftFlags(hero, playerId)
  return {
   playerId = playerId,
   unitName = unitName,
   level = level,
   abilities = abilities,
   items = items,
+  neutralItem = neutralItem,
+  hasScepter = hasScepter,
+  hasShard = hasShard,
+  giftFlags = giftFlags,
   copiedFromOriginal = false, -- strict guarantee: no handle reference retained
  }
 end
@@ -82,7 +357,12 @@ function Mirror.spawnCopyEntity(snapshot, pos)
  copy.boss = true
  copy.wc = "mirror_copy"
  copy.wcCategory = "boss"
+ copy.wcDuo = true
+ copy.wcAiPaused = true
  copy.wcMirrorOf = snapshot.playerId
+ if snapshot.giftFlags and next(snapshot.giftFlags) ~= nil then
+  copy.wcMirrorGiftFlags = copyPlainValue(snapshot.giftFlags)
+ end
  if copy.SetControllableByPlayer then
   -- Strictly ensure no Radiant player has control rights
   for pid = 0, 3 do copy:SetControllableByPlayer(pid, false) end
@@ -99,7 +379,20 @@ function Mirror.spawnCopyEntity(snapshot, pos)
   if a and ab.level and ab.level > 0 then a:SetLevel(ab.level) end
  end
  for _, itemName in ipairs(snapshot.items or {}) do
-  if copy.AddItemByName then copy:AddItemByName(itemName) end
+  if copy.AddItemByName and itemName ~= "" then copy:AddItemByName(itemName) end
+ end
+ if snapshot.neutralItem and snapshot.neutralItem ~= "" and copy.AddItemByName then
+  copy:AddItemByName(snapshot.neutralItem)
+ end
+ if snapshot.hasScepter and copy.AddNewModifier then
+  if not (copy.HasModifier and copy:HasModifier("modifier_item_ultimate_scepter_consumed")) then
+   copy:AddNewModifier(copy, nil, "modifier_item_ultimate_scepter_consumed", {})
+  end
+ end
+ if snapshot.hasShard and copy.AddNewModifier then
+  if not (copy.HasModifier and copy:HasModifier("modifier_item_aghanims_shard")) then
+   copy:AddNewModifier(copy, nil, "modifier_item_aghanims_shard", {})
+  end
  end
  if copy.SetHealth and copy.GetMaxHealth then copy:SetHealth(copy:GetMaxHealth()) end
  if copy.SetMana and copy.GetMaxMana then copy:SetMana(copy:GetMaxMana()) end
@@ -121,14 +414,25 @@ function Mirror.scoreActions(copyState, worldCtx, profiler, teamBoard)
  local hasControlReady = worldCtx.hasControlReady ~= false
  local hasDefensiveReady = worldCtx.hasDefensiveReady == true
 
- -- Check active Team Request Board signals
+ -- Check active Team Request Board signals (prune expired and dedup per requester/kind)
  local boardBoost = {}
  local now = worldCtx.time or 0
+ pruneTeamBoard(teamBoard, now)
+ local seenReq = {}
  for _, req in ipairs(teamBoard or {}) do
-  if req.expiresAt > now and req.fromId ~= copyState.id then
-   if req.kind == "peel_request" then boardBoost.peel_ally = (boardBoost.peel_ally or 0) + 1.0 end
-   if req.kind == "focus_target" then boardBoost.cast_damage = (boardBoost.cast_damage or 0) + 0.8 end
-   if req.kind == "combo_setup" then boardBoost.cast_control = (boardBoost.cast_control or 0) + 0.9 end
+  if req.expiresAt > now and req.fromId ~= copyState.id and req.kind then
+   local byKind = seenReq[req.kind]
+   if not byKind then
+    byKind = {}
+    seenReq[req.kind] = byKind
+   end
+   local senderKey = req.fromId ~= nil and req.fromId or "__anon"
+   if not byKind[senderKey] then
+    byKind[senderKey] = true
+    if req.kind == "peel_request" then boardBoost.peel_ally = (boardBoost.peel_ally or 0) + 1.0 end
+    if req.kind == "focus_target" then boardBoost.cast_damage = (boardBoost.cast_damage or 0) + 0.8 end
+    if req.kind == "combo_setup" then boardBoost.cast_control = (boardBoost.cast_control or 0) + 0.9 end
+   end
   end
  end
 
@@ -199,10 +503,16 @@ local function selectTargetForBias(copyPos, heroes, bias)
  return best
 end
 
-local function executeAction(copyState, action, targetHero, summary)
- local u = copyState.entity
- if not isAlive(u) or not targetHero or not isAlive(targetHero.entity) then return end
- local tEnt = targetHero.entity
+local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summaryOrTime)
+ local isEntityArg = type(copyStateOrEntity) == "userdata"
+  or (type(copyStateOrEntity) == "table" and copyStateOrEntity.entity == nil and copyStateOrEntity.IsAlive ~= nil)
+ local u = isEntityArg and copyStateOrEntity or (copyStateOrEntity and copyStateOrEntity.entity)
+ local isTargetEntity = type(targetHeroOrEntity) == "userdata"
+  or (type(targetHeroOrEntity) == "table" and targetHeroOrEntity.entity == nil and targetHeroOrEntity.IsAlive ~= nil)
+ local tEnt = isTargetEntity and targetHeroOrEntity or (targetHeroOrEntity and targetHeroOrEntity.entity)
+ local summary = type(summaryOrTime) == "table" and summaryOrTime or {}
+ if not isAlive(u) or isUnitHardCCed(u) or not tEnt or not isAlive(tEnt) then return false end
+ if action == "cast_offense" then action = "cast_damage" end
  local uPos = getPos(u)
  local tPos = getPos(tEnt)
 
@@ -211,45 +521,129 @@ local function executeAction(copyState, action, targetHero, summary)
   local dy = uPos.y - tPos.y
   local len = math.max(1, math.sqrt(dx * dx + dy * dy))
   local dest = Vector(uPos.x + (dx / len) * 320, uPos.y + (dy / len) * 320, uPos.z or 0)
-  u:MoveToPosition(dest)
+  if u.MoveToPosition then u:MoveToPosition(dest) end
+  return true
  elseif action == "cast_damage" or action == "cast_control" or action == "cast_defensive" or action == "peel_ally" then
-  local casted=false
-  local counts=(summary.castCounts or {})[action=="peel_ally" and "cast_control" or action] or {}
-  local options={}
-  local function consider(ab,item)
-   if not ab or ab:IsNull() or ab:IsHidden() or not ab:IsActivated() or not ab:IsFullyCastable() then return end
-   local weight=counts[ab:GetAbilityName()] or 0
-   if item and weight==0 then return end
-   if not item and ab:GetLevel()<1 then return end
-   local beh=ab:GetBehaviorInt()
-   if bit.band(beh,DOTA_ABILITY_BEHAVIOR_PASSIVE+DOTA_ABILITY_BEHAVIOR_TOGGLE)~=0 then return end
-   options[#options+1]={ability=ab,behavior=beh,weight=weight,index=#options}
-  end
-  for i=0,u:GetAbilityCount()-1 do consider(u:GetAbilityByIndex(i),false) end
-  for i=0,5 do consider(u:GetItemInSlot(i),true) end
-  table.sort(options,function(a,b)
-   if a.weight==b.weight then return a.index<b.index end
-   return a.weight>b.weight
-  end)
-  local victim=action=="cast_defensive" and u or tEnt
-  for _,opt in ipairs(options) do
-   local ab,beh=opt.ability,opt.behavior
-   local range=ab:GetCastRange(u:GetAbsOrigin(),victim)
-   local inRange=range<=0 or (victim:GetAbsOrigin()-u:GetAbsOrigin()):Length2D()<=range+u:GetCastRangeBonus()
-   if bit.band(beh,DOTA_ABILITY_BEHAVIOR_NO_TARGET)~=0 then
-    u:CastAbilityNoTarget(ab,-1) casted=true
-   elseif inRange and bit.band(beh,DOTA_ABILITY_BEHAVIOR_UNIT_TARGET)~=0 then
-    local team=victim==u and DOTA_UNIT_TARGET_TEAM_FRIENDLY or DOTA_UNIT_TARGET_TEAM_ENEMY
-    if bit.band(ab:GetAbilityTargetTeam(),team)~=0 then u:CastAbilityOnTarget(victim,ab,-1) casted=true end
-   elseif inRange and bit.band(beh,DOTA_ABILITY_BEHAVIOR_POINT)~=0 then
-    u:CastAbilityOnPosition(victim:GetAbsOrigin(),ab,-1) casted=true
+  local casted = false
+  if not isUnitSilenced(u) then
+   local counts = (summary.castCounts or {})[action == "peel_ally" and "cast_control" or action] or {}
+   local options = {}
+   local function consider(ab, isItem)
+    local ok, beh = isCastableCandidate(u, ab, isItem)
+    if not ok then return end
+    local abName = getAbilityNameSafe(ab)
+    local weight = counts[abName] or 0
+    if isItem and weight == 0 then return end
+    options[#options + 1] = { ability = ab, behavior = beh, weight = weight, index = #options }
    end
-   if casted then break end
+   if u.GetAbilityCount and u.GetAbilityByIndex then
+    for i = 0, u:GetAbilityCount() - 1 do consider(u:GetAbilityByIndex(i), false) end
+   end
+   if u.GetItemInSlot then
+    for _, slot in ipairs(getItemSlots()) do consider(u:GetItemInSlot(slot), true) end
+   end
+   table.sort(options, function(a, b)
+    if a.weight == b.weight then return a.index < b.index end
+    return a.weight > b.weight
+   end)
+   local victim = action == "cast_defensive" and u or tEnt
+   local vPos = getPos(victim)
+   local dist = dist2D(uPos, vPos)
+   local castBonus = (u.GetCastRangeBonus and u:GetCastRangeBonus()) or 0
+   for _, opt in ipairs(options) do
+    local ab, beh = opt.ability, opt.behavior
+    local range = 0
+    if ab.GetCastRange then
+     local okR, r = pcall(ab.GetCastRange, ab, u.GetAbsOrigin and u:GetAbsOrigin() or Vector(uPos.x, uPos.y, uPos.z), victim)
+     if okR and type(r) == "number" then range = r end
+    end
+    local inRange = range <= 0 or dist <= range + castBonus
+    if hasBit(beh, DOTA_ABILITY_BEHAVIOR_NO_TARGET) and u.CastAbilityNoTarget then
+     u:CastAbilityNoTarget(ab, -1)
+     casted = true
+    elseif inRange and hasBit(beh, DOTA_ABILITY_BEHAVIOR_UNIT_TARGET) and u.CastAbilityOnTarget then
+     local wantTeam = victim == u and DOTA_UNIT_TARGET_TEAM_FRIENDLY or DOTA_UNIT_TARGET_TEAM_ENEMY
+     local targetTeam = getTargetTeam(ab)
+     if targetTeam == nil or hasBit(targetTeam, wantTeam) then
+      u:CastAbilityOnTarget(victim, ab, -1)
+      casted = true
+     end
+    elseif inRange and hasBit(beh, DOTA_ABILITY_BEHAVIOR_POINT) and u.CastAbilityOnPosition then
+     local targetPos = victim.GetAbsOrigin and victim:GetAbsOrigin() or Vector(vPos.x, vPos.y, vPos.z)
+     u:CastAbilityOnPosition(targetPos, ab, -1)
+     casted = true
+    end
+    if casted then break end
+   end
   end
-  if not casted then u:MoveToTargetToAttack(tEnt) end
+  if not casted and u.MoveToTargetToAttack then u:MoveToTargetToAttack(tEnt) end
+  return true
  else
-  u:MoveToTargetToAttack(tEnt)
+  if u.MoveToTargetToAttack then u:MoveToTargetToAttack(tEnt) end
+  return true
  end
+end
+
+Mirror.executeAction = executeAction
+
+local function buildBossPatterns(mgr, encState, cState)
+ local function runPattern(patId, actionName, boardKind, boss, hint, world)
+  local now = (world and world.time) or (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+  local summary = Profiler.shared:getSummary(cState.profilePlayerId) or { targetBias = "nearest", reactionDelay = 0.20 }
+  local targetH = nil
+  if hint and hint.target and isAlive(hint.target) then
+   targetH = { entity = hint.target, pos = getPos(hint.target), alive = true }
+  else
+   targetH = selectTargetForBias(getPos(cState.entity), world and world.heroes, summary.targetBias)
+  end
+  if boardKind and encState.mirrorState and encState.mirrorState.teamBoard then
+   postTeamRequest(encState.mirrorState.teamBoard, cState.id, boardKind, now, cState.requestCooldowns, Mirror.CFG.peelRequestCooldown)
+  end
+  if targetH then
+   cState.lastAction = actionName
+   executeAction(cState, actionName, targetH, summary)
+  end
+  if mgr and mgr.bosses and mgr.bosses.finishAttack then
+   mgr.bosses:finishAttack(boss.id, patId)
+  end
+ end
+ local function canRun(boss)
+  return isAlive(boss and boss.entity)
+ end
+ return {
+  {
+   id = "cast_offense",
+   cooldown = 3.0,
+   duration = 0.25,
+   priority = 1.4,
+   canExecute = canRun,
+   execute = function(boss, hint, world) runPattern("cast_offense", "cast_damage", nil, boss, hint, world) end,
+  },
+  {
+   id = "cast_control",
+   cooldown = 5.0,
+   duration = 0.25,
+   priority = 1.5,
+   canExecute = canRun,
+   execute = function(boss, hint, world) runPattern("cast_control", "cast_control", nil, boss, hint, world) end,
+  },
+  {
+   id = "peel_ally",
+   cooldown = 4.0,
+   duration = 0.25,
+   priority = 1.2,
+   canExecute = canRun,
+   execute = function(boss, hint, world) runPattern("peel_ally", "peel_ally", "peel_request", boss, hint, world) end,
+  },
+  {
+   id = "focus_target",
+   cooldown = 4.0,
+   duration = 0.25,
+   priority = 1.3,
+   canExecute = canRun,
+   execute = function(boss, hint, world) runPattern("focus_target", "engage_melee", "focus_target", boss, hint, world) end,
+  },
+ }
 end
 
 function Mirror.init()
@@ -261,6 +655,7 @@ function Mirror.init()
   onStart = function(mgr, encState)
    local c = mgr.arena and mgr.arena.center or Vector(0, 0, 0)
    local copies = {}
+   encState.mirrorState = { copies = copies, teamBoard = {} }
    local idx = 0
    for pid, h in pairs(mgr.team or {}) do
     if h and (not h.IsNull or not h:IsNull()) then
@@ -270,6 +665,8 @@ function Mirror.init()
      local pos = { x = c.x + math.cos(ang) * 700, y = c.y + math.sin(ang) * 700, z = c.z or 0 }
      local copy = Mirror.spawnCopyEntity(snap, pos)
      if copy then
+      copy.wcDuo = true
+      copy.wcAiPaused = true
       mgr:trackEntity(copy, "mirror_copy_" .. tostring(pid))
       if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = copy end
       local cState = {
@@ -278,6 +675,7 @@ function Mirror.init()
        entity = copy,
        snapshot = snap,
        lastAction = nil,
+       requestCooldowns = {},
        nextDecisionAt = GameRules:GetGameTime() + 0.5,
       }
       copies[#copies + 1] = cState
@@ -285,13 +683,13 @@ function Mirror.init()
        id = cState.id,
        kind = "mirror_copy",
        entity = copy,
+       meta = { localSchedule = true },
        phases = { { id = "mirror_fight", minHpPct = 0 } },
-       patterns = {},
+       patterns = buildBossPatterns(mgr, encState, cState),
       })
      end
     end
    end
-   encState.mirrorState = { copies = copies, teamBoard = {} }
    Trace.log("mirror", 1, "MIRROR_START", "copies=" .. #copies)
   end,
   onTick = function(mgr, encState, dt, world)
@@ -299,37 +697,41 @@ function Mirror.init()
    if not st then return end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
    local now = (world and world.time) or GameRules:GetGameTime()
-   -- Prune expired team board requests
-   for i = #st.teamBoard, 1, -1 do
-    if st.teamBoard[i].expiresAt <= now then table.remove(st.teamBoard, i) end
-   end
+   -- Prune expired team board requests before posting or scoring
+   pruneTeamBoard(st.teamBoard, now)
    local allyUnderFire = false
    for _, cs in ipairs(st.copies) do
-    if isAlive(cs.entity) and cs.entity:GetHealthPercent() < 42 then
+    if isAlive(cs.entity) and getHpPct(cs.entity) < 42 then
      allyUnderFire = true
-     st.teamBoard[#st.teamBoard + 1] = { fromId = cs.id, kind = "peel_request", expiresAt = now + Mirror.CFG.requestTTL }
+     cs.requestCooldowns = cs.requestCooldowns or {}
+     postTeamRequest(st.teamBoard, cs.id, "peel_request", now, cs.requestCooldowns, Mirror.CFG.peelRequestCooldown)
     end
    end
    for _, cs in ipairs(st.copies) do
     if isAlive(cs.entity) and now >= cs.nextDecisionAt then
-     cs.hpPct = cs.entity:GetHealthPercent()
+     cs.hpPct = getHpPct(cs.entity)
      local summary = Profiler.shared:getSummary(cs.profilePlayerId) or { targetBias = "nearest", reactionDelay = 0.20 }
-     local targetH = selectTargetForBias(getPos(cs.entity), world.heroes, summary.targetBias)
-     if targetH then
-      local action, score = Mirror.scoreActions(cs, {
-       time = now,
-       targetDist = dist2D(getPos(cs.entity), targetH.pos),
-       allyUnderFire = allyUnderFire,
-       hasDamageReady = true,
-       hasControlReady = true,
-       hasDefensiveReady = cs.hpPct < 55,
-      }, Profiler.shared, st.teamBoard)
-      cs.lastAction = action
-      cs.lastScore = score
-      -- Reaction delay models observed player latency
-      cs.nextDecisionAt = now + math.max(Mirror.CFG.decisionInterval, summary.reactionDelay or 0.2)
-      executeAction(cs, action, targetH, summary)
-      Trace.log("mirror", 3, "MIRROR_ACT", cs.id, action, string.format("score=%.2f", score))
+     if isUnitHardCCed(cs.entity) then
+      cs.nextDecisionAt = now + Mirror.CFG.decisionInterval
+     else
+      local targetH = selectTargetForBias(getPos(cs.entity), world.heroes, summary.targetBias)
+      if targetH then
+       local readiness = Mirror.getAbilityReadiness(cs.entity, summary)
+       local action, score = Mirror.scoreActions(cs, {
+        time = now,
+        targetDist = dist2D(getPos(cs.entity), targetH.pos),
+        allyUnderFire = allyUnderFire,
+        hasDamageReady = readiness.hasDamageReady,
+        hasControlReady = readiness.hasControlReady,
+        hasDefensiveReady = readiness.hasDefensiveReady,
+       }, Profiler.shared, st.teamBoard)
+       cs.lastAction = action
+       cs.lastScore = score
+       -- Reaction delay models observed player latency
+       cs.nextDecisionAt = now + math.max(Mirror.CFG.decisionInterval, summary.reactionDelay or 0.2)
+       executeAction(cs, action, targetH, summary)
+       Trace.log("mirror", 3, "MIRROR_ACT", cs.id, action, string.format("score=%.2f", score))
+      end
      end
     end
    end
