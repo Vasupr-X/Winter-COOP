@@ -21,18 +21,20 @@ Enigma.CFG = {
  pulseTick = 1.2, -- spawns 1 Eidolon per tick per hero standing inside (R6 §2.4.6)
  pulseMaxEidolons = 18,
  mergeThreshold = 3, -- 3 surviving Eidolons merge into 1 Greater Eidolon [П]
+ maxMergeTier = 2, -- cap re-merge tier to prevent unbounded stat overflow [П]
  blackHoleWindup = 1.35,
  blackHoleDuration = 4.5,
  blackHoleRadius = 420,
  blackHoleMoveSpeed = 145, -- Moving Black Hole! (R6 §2.4.6)
  blackHolePullSpeed = 240,
  blackHoleDps = 175,
+ arenaMaxRadius = 820, -- fallback walkable arena bound for Moving Black Hole [П]
 }
 
 Enigma.ASSETS = {
  pulseFx = "particles/units/heroes/hero_enigma/enigma_midnight_pulse.vpcf",
  holeFx = "particles/units/heroes/hero_enigma/enigma_blackhole.vpcf",
- maleficeProjFx = "particles/units/heroes/hero_enigma/enigma_base_attack_eidolon.vpcf",
+ maleficeProjFx = "particles/units/heroes/hero_enigma/enigma_base_attack.vpcf",
  telegraphFx = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
  soundMalefice = "Hero_Enigma.Malefice",
  soundPulse = "Hero_Enigma.Midnight_Pulse",
@@ -49,7 +51,35 @@ local function stopHoleSound(boss)
  if StopSoundOn then pcall(StopSoundOn, Enigma.ASSETS.soundHole, boss) end
 end
 
-function Enigma.spawnEidolon(mgr, st, pos, greater)
+local function eidolonTier(e)
+ if not e then return 0 end
+ if e.wcMergeTier ~= nil then return e.wcMergeTier end
+ return e.wcGreater and 1 or 0
+end
+
+local function clampToArena(mgr, pos, fallbackPos)
+ local c = (mgr and mgr.arena and mgr.arena.center) or Vector(0, 0, pos.z or 0)
+ local maxR = (mgr and mgr.arena and (mgr.arena.safeRadius or mgr.arena.radius))
+  or (mgr and mgr.run and mgr.run.config and mgr.run.config.safeRadius)
+  or Enigma.CFG.arenaMaxRadius
+ local dx = pos.x - c.x
+ local dy = pos.y - c.y
+ local dist = math.sqrt(dx * dx + dy * dy)
+ local candidate = pos
+ if dist > maxR and dist > 0 then
+  local scale = maxR / dist
+  candidate = Vector(c.x + dx * scale, c.y + dy * scale, pos.z or c.z or 0)
+ end
+ if GridNav and GridNav.IsTraversable then
+  if not GridNav:IsTraversable(candidate) or (GridNav.IsBlocked and GridNav:IsBlocked(candidate)) then
+   if fallbackPos then return fallbackPos end
+   return Vector(c.x, c.y, pos.z or c.z or 0)
+  end
+ end
+ return candidate
+end
+
+function Enigma.spawnEidolon(mgr, st, pos, greater, tier)
  if not st or not isAlive(st.boss) then return nil end
  st.eidolons = st.eidolons or {}
  local live = 0
@@ -60,9 +90,26 @@ function Enigma.spawnEidolon(mgr, st, pos, greater)
  local uname = greater and Enigma.CFG.greaterEidolonUnitName or Enigma.CFG.eidolonUnitName
  local e = CreateUnitByName(uname, pos, true, st.boss, st.boss, DOTA_TEAM_BADGUYS)
  if not e or e:IsNull() then return nil end
+ local resolvedTier = greater and math.min(Enigma.CFG.maxMergeTier, math.max(1, tonumber(tier) or 1)) or 0
  e.winterFoe = true
  e.wc = greater and "greater_eidolon" or "eidolon"
  e.wcGreater = greater == true
+ e.wcMergeTier = resolvedTier
+ if resolvedTier > 1 then
+  local mult = 1 + 0.5 * (resolvedTier - 1)
+  local maxHp = (e.GetMaxHealth and e:GetMaxHealth()) or 1450
+  local scaledHp = math.floor(maxHp * mult)
+  if e.SetBaseMaxHealth then e:SetBaseMaxHealth(scaledHp) end
+  if e.SetMaxHealth then e:SetMaxHealth(scaledHp) end
+  if e.SetHealth then e:SetHealth(scaledHp) end
+  if e.SetBaseDamageMin and e.GetBaseDamageMin then
+   e:SetBaseDamageMin(math.floor((e:GetBaseDamageMin() or 82) * mult))
+  end
+  if e.SetBaseDamageMax and e.GetBaseDamageMax then
+   e:SetBaseDamageMax(math.floor((e:GetBaseDamageMax() or 96) * mult))
+  end
+  if e.SetModelScale then e:SetModelScale(1.55 + 0.25 * (resolvedTier - 1)) end
+ end
  mgr:trackEntity(e, e.wc)
  if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = e end
  st.eidolons[#st.eidolons + 1] = e
@@ -71,6 +118,8 @@ end
 
 function Enigma.castMaleficeProjectile(mgr, st, target)
  if not st or not isAlive(st.boss) or not isAlive(target) then return false end
+ if st.boss.FaceTowards then st.boss:FaceTowards(target:GetAbsOrigin()) end
+ if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_1) end
  if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundMalefice) end
  local cur = st.boss:GetAbsOrigin() + Vector(0, 0, 96)
  local dst0 = target:GetAbsOrigin() + Vector(0, 0, 64)
@@ -130,6 +179,7 @@ end
 function Enigma.castMidnightPulse(mgr, st, pos)
  if not st or not isAlive(st.boss) then return false end
  pos = pos or st.boss:GetAbsOrigin()
+ if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_3) end
  if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundPulse) end
  local now = GameRules:GetGameTime()
  local endsAt = now + Enigma.CFG.pulseDuration
@@ -173,28 +223,77 @@ function Enigma.castMidnightPulse(mgr, st, pos)
 end
 
 function Enigma.tryEidolonMerge(mgr, st)
- if not st or not isAlive(st.boss) then return false end
- local small = {}
+ if not st or not isAlive(st.boss) then return false, 0 end
+ local eligible = {}
+ local aliveList = {}
  for _, e in ipairs(st.eidolons or {}) do
-  if isAlive(e) and not e.wcGreater then small[#small + 1] = e end
+  if isAlive(e) then
+   aliveList[#aliveList + 1] = e
+   if eidolonTier(e) < Enigma.CFG.maxMergeTier then
+    eligible[#eligible + 1] = e
+   end
+  end
  end
- if #small < Enigma.CFG.mergeThreshold then return false end
- local mergePos = small[1]:GetAbsOrigin()
- for i = 1, Enigma.CFG.mergeThreshold do
-  local e = small[i]
-  if e and not e:IsNull() and UTIL_Remove then pcall(UTIL_Remove, e) end
+ st.eidolons = aliveList
+ if #eligible < Enigma.CFG.mergeThreshold then return false, 0 end
+ local used = {}
+ local mergedCount = 0
+ local threshold = Enigma.CFG.mergeThreshold
+ local removed = {}
+ for i = 1, #eligible do
+  local anchor = eligible[i]
+  if not used[anchor] and isAlive(anchor) then
+   local aPos = anchor:GetAbsOrigin()
+   local candidates = {}
+   for j = i + 1, #eligible do
+    local other = eligible[j]
+    if not used[other] and isAlive(other) then
+     candidates[#candidates + 1] = { e = other, d = (other:GetAbsOrigin() - aPos):Length2D() }
+    end
+   end
+   if #candidates >= threshold - 1 then
+    table.sort(candidates, function(x, y) return x.d < y.d end)
+    local group = { anchor }
+    local maxTier = eidolonTier(anchor)
+    used[anchor] = true
+    removed[anchor] = true
+    for k = 1, threshold - 1 do
+     local mate = candidates[k].e
+     used[mate] = true
+     removed[mate] = true
+     group[#group + 1] = mate
+     local t = eidolonTier(mate)
+     if t > maxTier then maxTier = t end
+    end
+    local nextTier = math.min(Enigma.CFG.maxMergeTier, maxTier + 1)
+    for k = 1, #group do
+     local e = group[k]
+     if e and not e:IsNull() and UTIL_Remove then pcall(UTIL_Remove, e) end
+    end
+    Enigma.spawnEidolon(mgr, st, aPos, true, nextTier)
+    mergedCount = mergedCount + 1
+   end
+  end
  end
- Enigma.spawnEidolon(mgr, st, mergePos, true)
- Trace.log("boss", 2, "ENIGMA_EIDOLON_MERGE", "merged=" .. Enigma.CFG.mergeThreshold)
- return true
+ if mergedCount == 0 then return false, 0 end
+ local kept = {}
+ for _, e in ipairs(st.eidolons) do
+  if not removed[e] and isAlive(e) then kept[#kept + 1] = e end
+ end
+ st.eidolons = kept
+ Trace.log("boss", 2, "ENIGMA_EIDOLON_MERGE", "groups=" .. mergedCount, "threshold=" .. threshold)
+ return true, mergedCount
 end
 
 function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
  if not st or not isAlive(st.boss) then return false end
  local cur = startPos or (st.boss:GetAbsOrigin() + st.boss:GetForwardVector() * 350)
+ cur = clampToArena(mgr, cur, mgr.arena and mgr.arena.center or cur)
  local dir = targetPos and (Vector(targetPos.x, targetPos.y, cur.z) - cur) or Vector(1, 0, 0)
  dir.z = 0
  dir = dir:Length2D() > 1 and dir:Normalized() or Vector(1, 0, 0)
+ if st.boss.FaceTowards then st.boss:FaceTowards(cur + dir * 200) end
+ if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_4) end
  local now = GameRules:GetGameTime()
  local hid = "enigma_blackhole_" .. math.floor(now * 10)
  mgr.objects:registerHazard({
@@ -269,7 +368,7 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
     return nil
    end
    local dt = 0.1
-   cur = cur + dir * (Enigma.CFG.blackHoleMoveSpeed * dt)
+   cur = clampToArena(mgr, cur + dir * (Enigma.CFG.blackHoleMoveSpeed * dt), cur)
    if fx and ParticleManager then ParticleManager:SetParticleControl(fx, 0, cur) end
    mgr.objects:updateHazard(hid, { pos = { x = cur.x, y = cur.y, z = cur.z }, telegraph = false })
    for _, h in pairs(mgr.team or {}) do
@@ -335,7 +434,7 @@ function Enigma.init()
      { id = "midnight_pulse", cooldown = 11, priority = 1.8, prefersCluster = true },
      { id = "eidolon_merge", canExecute=function()
       local n=0
-      for _,e in ipairs(encState.enigmaState.eidolons) do if isAlive(e) and not e.wcGreater then n=n+1 end end
+      for _,e in ipairs(encState.enigmaState.eidolons) do if isAlive(e) and eidolonTier(e)<Enigma.CFG.maxMergeTier then n=n+1 end end
       return n>=Enigma.CFG.mergeThreshold
      end, cooldown = 13, priority = 1.4 },
      { id = "moving_black_hole", cooldown = 18, priority = 2.0, major = true, prefersCluster = true },

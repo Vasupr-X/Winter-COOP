@@ -662,10 +662,32 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
  end
  boss.meta.cancelFissures=cancelFissures
 
+ local function isHardCC(u)
+  return isValid(u) and ((u.IsStunned and u:IsStunned()) or (u.IsHexed and u:IsHexed()))
+ end
+ local function stopForHardCC()
+  clearMarks(activeMarks)
+  activeMarks=nil
+  if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
+  local reason=(isValid(brute) and brute.IsHexed and brute:IsHexed()) and "hex" or "stun"
+  if isValid(brute) then
+   brute:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
+   brute:FadeGesture(ACT_DOTA_FLAIL)
+   brute.wcBusy=nil
+  end
+  if ctx.manager and ctx.manager.interruptBossAttack and boss.activeAttack then
+   ctx.manager:interruptBossAttack("ogre_brute",reason)
+  end
+ end
+
  local function doOneSlam()
   if cancelled or ctx.cleaned or not isAlive(brute) then
    if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
    if isValid(brute) then brute:FadeGesture(ACT_DOTA_FLAIL) brute.wcBusy=nil end
+   return
+  end
+  if isHardCC(brute) then
+   stopForHardCC()
    return
   end
   slamIdx=slamIdx+1
@@ -692,6 +714,10 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
   runTimer(ctx,B.fissureWindup,function()
    if not execute(boss,atk) then return end
    if cancelled or ctx.cleaned or not isAlive(brute) then return end
+   if isHardCC(brute) then
+    stopForHardCC()
+    return
+   end
    spawnGrowingFissure(ctx,brute,origin,dir)
    if slamIdx<B.fissureCount then
     runTimer(ctx,B.fissurePause,doOneSlam)

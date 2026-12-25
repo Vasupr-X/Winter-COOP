@@ -46,6 +46,38 @@ local function stopLinkSound(caster)
  if StopSoundOn then pcall(StopSoundOn, Razor.ASSETS.soundLink, caster) end
 end
 
+local function clearPlasmaHazards(mgr, st, reason, onlyIds)
+ if not mgr or not mgr.objects then return end
+ if onlyIds then
+  for i = 1, #onlyIds do
+   local hid = onlyIds[i]
+   if st and st.plasmaHazardIds then st.plasmaHazardIds[hid] = nil end
+   mgr.objects:removeHazard(hid, reason or "razor_plasma_cleared")
+  end
+  return
+ end
+ local ids = {}
+ local seen = {}
+ if st and st.plasmaHazardIds then
+  for hid in pairs(st.plasmaHazardIds) do
+   if not seen[hid] then
+    seen[hid] = true
+    ids[#ids + 1] = hid
+   end
+  end
+ end
+ for _, h in ipairs(mgr.objects:getHazards({ kind = "razor_plasma_field" }) or {}) do
+  if h and h.id and not seen[h.id] then
+   seen[h.id] = true
+   ids[#ids + 1] = h.id
+  end
+ end
+ for i = 1, #ids do
+  mgr.objects:removeHazard(ids[i], reason or "razor_plasma_cleared")
+ end
+ if st then st.plasmaHazardIds = {} end
+end
+
 -- Pure-Lua testable D/N power redistribution helper (KB §2.4.7).
 -- N = liveGenCount; returns D / N when N > 0, and 0 when N <= 0 (no ghost hits, no div-by-zero).
 function Razor.computeChainDamage(totalDamage, liveGenCount)
@@ -230,9 +262,15 @@ function Razor.castSyncedPlasmaField(mgr, st)
   end
  end
  local now = GameRules:GetGameTime()
+ st.plasmaHazardIds = st.plasmaHazardIds or {}
+ st.plasmaSeq = (st.plasmaSeq or 0) + 1
+ local castHazardIds = {}
  for i, src in ipairs(sources) do
+  local hid = "razor_plasma_" .. st.plasmaSeq .. "_" .. i .. "_" .. math.floor(now * 10)
+  st.plasmaHazardIds[hid] = true
+  castHazardIds[#castHazardIds + 1] = hid
   mgr.objects:registerHazard({
-   id = "razor_plasma_" .. i .. "_" .. math.floor(now * 10),
+   id = hid,
    kind = "razor_plasma_field",
    shape = "circle",
    pos = { x = src.pos.x, y = src.pos.y, z = src.pos.z },
@@ -249,9 +287,16 @@ function Razor.castSyncedPlasmaField(mgr, st)
   end
  end
  local active = true
- mgr:trackTimer(function() active = false end)
+ mgr:trackTimer(function()
+  active = false
+  clearPlasmaHazards(mgr, st, "plasma_aborted", castHazardIds)
+ end)
  Driver.think(mgr,st,DoUniqueString("razor_plasma"), function()
-  if not active or not isAlive(st.boss) then return nil end
+  if not active or not isAlive(st.boss) then
+   clearPlasmaHazards(mgr, st, "razor_boss_died", castHazardIds)
+   return nil
+  end
+  clearPlasmaHazards(mgr, st, "plasma_detonated", castHazardIds)
   local hitOnce = {}
   for _, src in ipairs(sources) do
    for id, h in pairs(mgr.team or {}) do
@@ -364,6 +409,8 @@ function Razor.init()
     genObjIds = {},
     activeLinks = {},
     activeLinkGens = {},
+    plasmaHazardIds = {},
+    plasmaSeq = 0,
     nextActionAt = GameRules:GetGameTime() + 2.5,
    }
    Razor.spawnGenerators(mgr, st)
@@ -407,6 +454,7 @@ function Razor.init()
     end
    end
    if not isAlive(st.boss) then
+    clearPlasmaHazards(mgr, st, "razor_boss_died")
     for _, rec in ipairs(st.activeLinks or {}) do
      if rec.endLink then rec.endLink() end
     end
@@ -433,6 +481,7 @@ function Razor.init()
   onCleanup = function(mgr, encState)
    local st = encState.razorState
    if st then
+    clearPlasmaHazards(mgr, st, "razor_cleanup")
     for _, rec in ipairs(st.activeLinks or {}) do
      if rec.endLink then rec.endLink() end
     end
