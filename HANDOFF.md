@@ -2,7 +2,7 @@
 
 - **Активная интеграционная ветка:** `integration/elder-titan-r7`
 - **Объединённые ветки:** `feat/elder-titan-multi-spirit-update` (`48c131b`, игровой коммит `e700866`) + `origin/fix/et-hammer-floor-r7` (`708fa05`, игровой коммит `7858463`) поверх `origin/feat/elder-titan-r7-slice` (`3ce7a3a`)
-- **Commit SHA (интеграция, фиксы Client-VM/Natural Order, L2-регрессии):** `<pending push SHA>` (не объединено с `main` и `integration/r7-local`)
+- **Commit SHA (интеграция, фиксы Client-VM/Natural Order, L2-регрессии):** `6e1c22dba33a7c2adb601ad170d06adc989103d1` (не объединено с `main` и `integration/r7-local`)
 - **Подробная сводка, таблица `[П]`, контракт Hammer-пола и чек-листы:** [docs/technical-findings/ELDER_TITAN_R7.md](docs/technical-findings/ELDER_TITAN_R7.md) | [docs/technical-findings/ELDER_TITAN_FLOOR_R7.md](docs/technical-findings/ELDER_TITAN_FLOOR_R7.md) | [Winter_Coop_Knowledge_Base.md §17.8](Winter_Coop_Knowledge_Base.md) | [docs/SPEC_MATRIX_R7.md](docs/SPEC_MATRIX_R7.md)
 
 ## Что объединено и исправлено в `integration/elder-titan-r7`
