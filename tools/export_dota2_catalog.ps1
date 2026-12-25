@@ -1191,21 +1191,30 @@ function Preserve-CategoryCapability($PriorMetaObj, [string]$CatName, [string]$F
         $prevCap = $PriorMetaObj.extraction_capabilities.$CatName
     }
     $out = [ordered]@{
-        status = if ($null -ne $prevCap -and (Test-HasProperty $prevCap "status")) { [string]$prevCap.status } else { "FULL" }
+        status = if ($null -ne $prevCap -and (Test-HasProperty $prevCap "status")) { [string]$prevCap.status } else { "UNKNOWN_PROVENANCE" }
         method = if ($null -ne $prevCap -and (Test-HasProperty $prevCap "method")) { [string]$prevCap.method } else { "preserved" }
         notes  = if ($null -ne $prevCap -and (Test-HasProperty $prevCap "notes")) { [string]$prevCap.notes } else { $FallbackNote }
     }
     if ($null -ne $prov) {
         $provCopy = [ordered]@{
-            patch_version    = if (Test-HasProperty $prov "patch_version") { [string]$prov.patch_version } else { $null }
-            client_version   = if (Test-HasProperty $prov "client_version") { [string]$prov.client_version } else { $null }
-            server_version   = if (Test-HasProperty $prov "server_version") { [string]$prov.server_version } else { $null }
-            pak01_dir_sha256 = if (Test-HasProperty $prov "pak01_dir_sha256") { [string]$prov.pak01_dir_sha256 } else { $null }
+            patch_version    = if (Test-HasProperty $prov "patch_version") { [string]$prov.patch_version } else { "UNKNOWN" }
+            client_version   = if (Test-HasProperty $prov "client_version") { [string]$prov.client_version } else { "UNKNOWN" }
+            server_version   = if (Test-HasProperty $prov "server_version") { [string]$prov.server_version } else { "UNKNOWN" }
+            pak01_dir_sha256 = if (Test-HasProperty $prov "pak01_dir_sha256") { [string]$prov.pak01_dir_sha256 } else { "UNKNOWN" }
         }
         if ($FilterDependentCategories -contains $CatName) {
-            $provCopy["filter_manifest_sha256"] = if (Test-HasProperty $prov "filter_manifest_sha256") { [string]$prov.filter_manifest_sha256 } else { $null }
+            $provCopy["filter_manifest_sha256"] = if (Test-HasProperty $prov "filter_manifest_sha256") { [string]$prov.filter_manifest_sha256 } else { "UNKNOWN" }
         }
         $out["provenance"] = $provCopy
+    } else {
+        $unkProv = [ordered]@{
+            patch_version    = "UNKNOWN"
+            client_version   = "UNKNOWN"
+            server_version   = "UNKNOWN"
+            pak01_dir_sha256 = "UNKNOWN"
+        }
+        if ($FilterDependentCategories -contains $CatName) { $unkProv["filter_manifest_sha256"] = "UNKNOWN" }
+        $out["provenance"] = $unkProv
     }
     return $out
 }
@@ -1306,16 +1315,28 @@ function Resolve-SelectedCategories([string[]]$RawCategories, [switch]$ResumeFla
     }
 
     $priorMeta = $null
+    $priorMetaCorrupt = $false
     $priorMetaPath = Join-Path $TargetOutDir "export_meta.json"
     if (Test-Path -LiteralPath $priorMetaPath -PathType Leaf) {
         try {
             $priorMeta = Get-Content -LiteralPath $priorMetaPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -eq $priorMeta) { $priorMetaCorrupt = $true }
         } catch {
             $priorMeta = $null
+            $priorMetaCorrupt = $true
         }
     }
 
+    $isPartialExplicit = (-not $ResumeFlag -and -not $explicitAll -and $selected.Count -lt $AllCategories.Count)
+    if ($isPartialExplicit -and ($null -eq $priorMeta -or $priorMetaCorrupt)) {
+        $why = if ($priorMetaCorrupt) { "existing export_meta.json is unreadable/corrupt" } else { "export_meta.json is missing in '$TargetOutDir'" }
+        throw "Refusing partial -Categories run because $why — provenance of preserved files cannot be verified. Run with -Categories all or -ResumeMissingOnly."
+    }
+
     $invalidationNotes = New-Object System.Collections.Generic.List[string]
+    if ($ResumeFlag -and ($null -eq $priorMeta -or $priorMetaCorrupt)) {
+        $invalidationNotes.Add("Prior export_meta.json missing or unreadable; -ResumeMissingOnly forcing full export of all categories.")
+    }
     $gameBuildChanged = $false
     if ($null -ne $priorMeta -and $null -ne $steamInfo) {
         $prevPatch = if (Test-HasProperty $priorMeta "patch_version") { [string]$priorMeta.patch_version } else { "" }
@@ -1364,8 +1385,10 @@ function Resolve-SelectedCategories([string[]]$RawCategories, [switch]$ResumeFla
                 $prov = Get-CategoryProvenance $priorMeta $cat
                 if ($null -ne $prov) {
                     $pPatch = if (Test-HasProperty $prov "patch_version") { [string]$prov.patch_version } else { "" }
+                    $pClient = if (Test-HasProperty $prov "client_version") { [string]$prov.client_version } else { "" }
+                    $pServer = if (Test-HasProperty $prov "server_version") { [string]$prov.server_version } else { "" }
                     $pPak = if (Test-HasProperty $prov "pak01_dir_sha256") { [string]$prov.pak01_dir_sha256 } else { "" }
-                    if ($pPatch -ne [string]$steamInfo.patch_version -or ($null -ne $currentPakSha256 -and $pPak -and $pPak -ne [string]$currentPakSha256)) {
+                    if ($pPatch -ne [string]$steamInfo.patch_version -or $pClient -ne [string]$steamInfo.client_version -or $pServer -ne [string]$steamInfo.server_version -or ($null -ne $currentPakSha256 -and $pPak -and $pPak -ne [string]$currentPakSha256)) {
                         $provFresh = $false
                     } elseif ($FilterDependentCategories -contains $cat) {
                         $pFilt = if (Test-HasProperty $prov "filter_manifest_sha256") { [string]$prov.filter_manifest_sha256 } else { "" }
@@ -1373,6 +1396,8 @@ function Resolve-SelectedCategories([string[]]$RawCategories, [switch]$ResumeFla
                             $provFresh = $false
                         }
                     }
+                } else {
+                    $provFresh = $false
                 }
             }
             if (-not ($fileOk -and $prevFull -and $provFresh)) {
@@ -1478,7 +1503,7 @@ $needVpkIndex = $runSet.Contains("vpk_paths") -or $runSet.Contains("items_subset
 try {
     # --- 4a. Read pak01_dir.vpk index (in memory; only write vpk_paths.txt if selected) ---
     if ($needVpkIndex -and (Test-Path -LiteralPath $pakDirPath -PathType Leaf)) {
-        $pakSha256 = (Get-FileHash -LiteralPath $pakDirPath -Algorithm SHA256).Hash.ToUpperInvariant()
+        $pakSha256 = $currentPakSha256
         Ensure-VpkReaderType
         $wantedExt = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($e in @("vmdl", "vmdl_c", "vpcf", "vpcf_c", "vsndevts", "vsndevts_c")) { [void]$wantedExt.Add($e) }

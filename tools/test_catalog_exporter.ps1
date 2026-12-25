@@ -466,6 +466,15 @@ try {
         "filter_change_honest_freshness_and_vpk_preserved_resume" `
         "freshAfterPartial=$($r6dFreshAfterPartial.exit_code), freshAfterResume=$($r6dFreshAfterResume.exit_code), vpkPreserved=$($shaVpk6dBefore -eq $shaVpk6dAfter), run=$($meta6d.categories_run -join ',')"
 
+    # T6e: Missing or corrupt export_meta.json MUST block partial -Categories (fail fast) and force full re-export in -ResumeMissingOnly
+    Write-Utf8 (Join-Path $outResume "export_meta.json") "{ CORRUPT META !!!"
+    $r6ePartial = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-Categories", "vmdl_meta")
+    $r6eResume = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-ResumeMissingOnly")
+    $meta6e = Get-Content -Raw (Join-Path $outResume "export_meta.json") | ConvertFrom-Json
+    Assert-Test ($r6ePartial.exit_code -ne 0 -and $r6ePartial.stderr.Contains("Refusing partial -Categories") -and $r6eResume.exit_code -eq 0 -and $meta6e.categories_run.Count -eq 6 -and $meta6e.categories_preserved.Count -eq 0) `
+        "corrupt_meta_blocks_partial_and_forces_full_resume" `
+        "partialExit=$($r6ePartial.exit_code), resumeRun=$($meta6e.categories_run.Count), preserved=$($meta6e.categories_preserved.Count)"
+
     # T7: -WhatIf and -CheckFreshnessOnly (FRESH=0, STALE=2)
     $rWhatIf = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-WhatIf")
     $rFresh = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-CheckFreshnessOnly")
@@ -475,13 +484,13 @@ try {
         "whatif_and_freshness_checks" `
         "whatif=$($rWhatIf.exit_code), fresh=$($rFresh.exit_code), stale=$($rStale.exit_code)"
 
-    # T8: Hard sanitizer rejects leaked disallowed file in OutDir
+    # T8: Hard sanitizer rejects leaked disallowed file in OutDir (assert exact sanitizer error)
     Write-Utf8 (Join-Path $gameDota "steam.inf") "ClientVersion=7053`nServerVersion=7053`nPatchVersion=7053`nappID=570`n"
     Write-Utf8 (Join-Path $outResume "items_game.txt") "LEAK"
     $rSan = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-Categories", "vmdl_meta")
-    Assert-Test ($rSan.exit_code -ne 0) `
+    Assert-Test ($rSan.exit_code -ne 0 -and $rSan.stderr.Contains("SAFETY SANITIZER FAILED")) `
         "sanitizer_fail_fast_on_disallowed_file" `
-        "exit=$($rSan.exit_code)"
+        "exit=$($rSan.exit_code), sanitizerMsg=$($rSan.stderr.Contains('SAFETY SANITIZER FAILED'))"
 
     Write-Output "--- Catalog Exporter Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }
