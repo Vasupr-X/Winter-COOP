@@ -390,6 +390,210 @@ function G.init(s,team)
   G.sync(id,m)
  end)
 end
+G.SLOT_META={
+ chen={
+  {title="Покаяние при гибели",summary="Помощь команде после смерти"},
+  {title="Ветераны",summary="До десяти усиленных существ"},
+  {title="Связь с союзником",summary="Общая поддержка и защита"},
+  {title="Барьер избытка",summary="Щит от избыточного лечения"},
+ },
+ faceless_void={
+  {title="Следы прошлого",summary="Неподконтрольные копии (солдаты MK); возврат при Reverse Time Walk"},
+  {title="Слот снят (R7)",summary="Слот освобождён в R7; новый подарок не утверждён",cancelled=1},
+  {title="Зона времени",summary="Усиленная длительность отложенного урона и эффектов"},
+  {title="Кредит времени",summary="Займ до потолка награды следующего раунда; при невыплате — сердце или шрам"},
+ },
+ earth_spirit={
+  {title="Удар статуей",summary="Спад урона до 44%"},
+  {title="Каменный бильярд",summary="Серия отскоков камней"},
+  {title="Полярность",summary="Притяжение и отталкивание"},
+  {title="Перекат",summary="Усиленный урон от камня"},
+ },
+ bane={
+  {title="Цепной кошмар",summary="Распространение Nightmare"},
+  {title="Присвоение эффектов",summary="Перенос баффов и дебаффов"},
+  {title="Галлюцинации",summary="Иллюзии врагов"},
+  {title="Числовая симметрия",summary="Выравнивание характеристик"},
+ },
+ rubick={
+  {title="Telekinesis",summary="25% шанс при атаке на Rubick"},
+  {title="Fade Bolt",summary="Рост числа отскоков"},
+  {title="Концентрация",summary="Усиление магии без урона"},
+  {title="Spell Steal",summary="Синтез двух заклинаний"},
+ },
+ puck={
+  {title="Illusory Orb",summary="1-й обмен обновляет длительность, далее обратный возврат"},
+  {title="Waning Rift",summary="Лечение и купол от снарядов"},
+  {title="Phase Shift",summary="Расширенная область"},
+  {title="Dream Coil",summary="Возврат целей в точку каста"},
+ },
+ brewmaster={
+  {title="Thunder Clap",summary="Ударная волна и отдача"},
+  {title="Зелья",summary="Выпадение каждые 60 с"},
+  {title="Хмель",summary="Защита и ритм ударов"},
+  {title="Primal Split",summary="Оболочки 75/50/25%"},
+ },
+ wisp={
+  {title="Tether",summary="До 3 связей (деление 150%)"},
+  {title="Spirits",summary="Один большой дух"},
+  {title="Equilibrium",summary="Эмпатия 70/30"},
+  {title="Relocate",summary="Пара порталов"},
+ },
+ batrider={
+  {title="Sticky Napalm",summary="Распространение огня"},
+  {title="Flamebreak",summary="Бомбардировка области"},
+  {title="Firefly",summary="Полёт за здоровье"},
+  {title="Flaming Lasso",summary="Вращение и бросок"},
+ },
+ templar_assassin={
+  {title="Refraction",summary="Случайная защита"},
+  {title="Meld",summary="Три копии при засаде"},
+  {title="Psionic Traps",summary="Псионические призмы"},
+  {title="Psi Blades",summary="Стена от реального spill"},
+ },
+ pudge={
+  {title="Meat Hook",summary="Альтернативное применение"},
+  {title="Rot",summary="Аура и газовый рывок/облако"},
+  {title="Dismember",summary="Поглощение: 4 места, +3 силы за 35 с"},
+  {title="Сынок",summary="Компаньон с уровнем и скиллами отца"},
+ },
+ lycan={
+  {title="Howl",summary="Заразное бешенство"},
+  {title="Жертва волка",summary="Спасение 40% HP (600r)"},
+  {title="Призрачные волки",summary="Призрачная стая"},
+  {title="Feral Impulse",summary="Наскок с бонусом FI"},
+ },
+ lich={
+  {title="Frost Blast",summary="Векторный снежный ком"},
+  {title="Frost Shield",summary="Однократное спасение союзника"},
+  {title="Chain Frost",summary="Шар-орбита после гибели цели"},
+  {title="Единая мана",summary="Единый синий ресурс HP/MP со стоимостью 15%"},
+ },
+ sven={
+  {title="Storm Hammer",summary="4 отскока без доп. маны"},
+  {title="Great Cleave",summary="Волна каждый 3-й удар"},
+  {title="Warcry",summary="Ускоренные атаки и мягкий проход"},
+  {title="Innate",summary="Двунаправленная связь брони и атаки"},
+ },
+ techies={
+  {title="Sticky Bomb",summary="Липучки вместо обычных выстрелов"},
+  {title="Reactive Tazer",summary="7 растущих разрядов"},
+  {title="Blast Off!",summary="Прыжок к курсору (стоп: -wc stop)"},
+  {title="Proximity Mines",summary="Отброс к соседней мине"},
+ },
+ primal_beast={
+  {title="Onslaught",summary="Разгон 400 → 950"},
+  {title="Trample",summary="Прыжок (3× урон и толчок)"},
+  {title="Rock Throw",summary="Веер из 6 камней"},
+  {title="Pulverize",summary="20% на один захват"},
+ },
+ bounty_hunter={
+  {title="Shuriken Toss",summary="Раздвоение сюрикена"},
+  {title="Jinada",summary="Смесь ядов (радиальное меню)"},
+  {title="Shadow Walk",summary="Критический удар и проход сквозь цели"},
+  {title="Скидка и сыр",summary="Скидка магазина (кап 25%) и сыр за серию"},
+ },
+ juggernaut={
+  {title="Blade Fury",summary="Кольцо-дуга с возвратом"},
+  {title="Blade Dance",summary="Три боевые стойки"},
+  {title="Healing Ward",summary="Импульс каждые 3 атаки союзника"},
+  {title="Omnislash",summary="4 заряда перемещения"},
+ },
+ drow_ranger={
+  {title="Frost Arrows",summary="Снеговик из 3 стаков (3 с)"},
+  {title="Gust",summary="Ледяная «П»-стена"},
+  {title="Multishot",summary="Скольжение назад при залпе"},
+  {title="Marksmanship",summary="Метки и крит 500% (автоатака)"},
+ },
+ silencer={
+  {title="Arcane Curse",summary="Лечение союзников"},
+  {title="Glaives of Wisdom",summary="Наложение безмолвия"},
+  {title="Last Word",summary="Цепь 100/50/25% (кап 200%)"},
+  {title="Global Silence",summary="Немая армия (+0.25с/300, кап +1.5с)"},
+ },
+}
+function G.buildSlots(kind,on,limit)
+ local meta=G.SLOT_META[kind] or {}
+ local count=math.max(0,math.min(4,tonumber(limit) or #meta or 4))
+ local out={}
+ for i=1,count do
+  local info=meta[i] or {title="Подарок "..i,summary=""}
+  local isCancelled=(info.cancelled==1) and 1 or 0
+  out[i]={
+   index=i,
+   title=info.title,
+   summary=info.summary,
+   active=(isCancelled==0 and on and on[i]==1) and 1 or 0,
+   cancelled=isCancelled,
+  }
+ end
+ return out
+end
+function G.hudData(pid)
+ local m=G.mods and G.mods[pid]
+ if not m or not m.h or (m.h.IsNull and m.h:IsNull()) then return nil end
+ local h=m.h
+ local hp=math.floor(tonumber(h.GetHealth and h:GetHealth()) or 0)
+ local maxHp=math.max(1,math.floor(tonumber(h.GetMaxHealth and h:GetMaxHealth()) or 1))
+ local mp=math.floor(tonumber(h.GetMana and h:GetMana()) or 0)
+ local maxMp=math.max(0,math.floor(tonumber(h.GetMaxMana and h:GetMaxMana()) or 0))
+ local level=math.floor(tonumber(h.GetLevel and h:GetLevel()) or 1)
+ local scepter=(h.HasScepter and h:HasScepter()) and 1 or 0
+ local shard=(h.HasModifier and h:HasModifier("modifier_item_aghanims_shard")) and 1 or 0
+ local vitalActive=(m.kind=="lich" and m.on and m.on[4]==1) and 1 or 0
+ local costFrac=0.15
+ local okCfg,ccfg=pcall(require,"winter.complex_cfg")
+ if okCfg and ccfg and ccfg.lich and ccfg.lich.cost then costFrac=ccfg.lich.cost end
+ local spellCost=vitalActive==1 and (hp-math.max(1,math.floor(hp*(1-costFrac)))) or 0
+ local on=m.on or {0,0,0,0}
+ local limit=m.limit or 4
+ local canToggle=(Mode.cfg().allowToggleAnytime or (R.game and R.game.phase=="lobby")) and 1 or 0
+ local statusText=R.call(m,"status") or Z.status(m) or Y.status(m) or ""
+ local voidLoan=nil
+ if m.kind=="faceless_void" and R.modules and R.modules.faceless_void and type(R.modules.faceless_void.loanState)=="function" then
+  local okL,lState=pcall(R.modules.faceless_void.loanState,m)
+  if okL then voidLoan=lState end
+ end
+ local metrics={}
+ if m.kind=="silencer" then metrics.intel=#(m.temp or {})+(m.perm or 0) end
+ if m.kind=="bounty_hunter" and type(G.discount)=="function" then
+  local okD,dVal=pcall(G.discount,h)
+  if okD and type(dVal)=="number" then metrics.shopDiscountPct=dVal end
+ end
+ if m.kind=="juggernaut" then metrics.stance=m.stance or 1 end
+ if m.kind=="drow_ranger" then metrics.power=m.power and 1 or 0 end
+ return {
+  hero={
+   kind=m.kind,
+   unitName=(h.GetUnitName and h:GetUnitName()) or ("npc_dota_hero_"..tostring(m.kind)),
+   level=level,
+   hp=hp,
+   maxHp=maxHp,
+   mana=vitalActive==1 and hp or mp,
+   maxMana=vitalActive==1 and maxHp or maxMp,
+   scepter=scepter,
+   shard=shard,
+   vitalMana={
+    active=vitalActive,
+    current=vitalActive==1 and hp or mp,
+    max=vitalActive==1 and maxHp or maxMp,
+    spellCost=spellCost,
+   },
+  },
+  personalGifts={
+   limit=limit,
+   maxAllowed=Mode.maxGifts(),
+   flags=table.concat({on[1] or 0,on[2] or 0,on[3] or 0,on[4] or 0}),
+   canToggle=canToggle,
+   slots=G.buildSlots(m.kind,on,limit),
+  },
+  abilityState={
+   statusText=tostring(statusText),
+   metrics=metrics,
+  },
+  voidLoan=voidLoan,
+ }
+end
 function G.sync(id,m)
  if m.on and id~=nil and m.snowFlags~=table.concat(m.on) then
   m.snowFlags=table.concat(m.on)
@@ -400,11 +604,27 @@ function G.sync(id,m)
  local ok,err=pcall(function() Pack.sync(m) Y.sync(m) Z.sync(m) R.call(m,"sync") end)
  if not ok and m.packError~=err then m.packError=err T.note("ERROR","swap",m.kind,err) end
  local scepter=m.h.HasScepter and (m.h:HasScepter() and 1 or 0) or 0
- local shard=m.h:HasModifier("modifier_item_aghanims_shard") and 1 or 0
+ local shard=(m.h.HasModifier and m.h:HasModifier("modifier_item_aghanims_shard")) and 1 or 0
  local sig=table.concat(m.on)..":"..m.stance..":"..tostring(m.power)..":"..(#m.temp+m.perm)..":"..scepter..":"..shard
  if sig~=m.sig then T.event("FLAGS",m.h,nil,sig) T.gifts(m.h,m) m.sig=sig m:SendBuffRefreshToClients() end
- local p=PlayerResource:GetPlayer(id)
- if p then CustomGameEventManager:Send_ServerToPlayer(p,"winter_gifts",{hero=m.kind,flags=table.concat(m.on),stance=m.stance,power=m.power and 1 or 0,intel=#m.temp+m.perm,status=R.call(m,"status") or Z.status(m) or Y.status(m),limit=m.limit,testMode=Mode.isTest() and 1 or 0,maxGifts=Mode.maxGifts(),fan=m.kind=="primal_beast" and require("winter.pack_config").primal_beast or nil}) end
+ local p=PlayerResource and PlayerResource.GetPlayer and PlayerResource:GetPlayer(id) or nil
+ if p and CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer then
+  CustomGameEventManager:Send_ServerToPlayer(p,"winter_gifts",{
+   hero=m.kind,
+   flags=table.concat(m.on),
+   stance=m.stance,
+   power=m.power and 1 or 0,
+   intel=#m.temp+m.perm,
+   status=R.call(m,"status") or Z.status(m) or Y.status(m),
+   limit=m.limit,
+   testMode=Mode.isTest() and 1 or 0,
+   maxGifts=Mode.maxGifts(),
+   scepter=scepter,
+   shard=shard,
+   slots=G.buildSlots(m.kind,m.on,m.limit or 4),
+   fan=m.kind=="primal_beast" and require("winter.pack_config").primal_beast or nil,
+  })
+ end
 end
 for _,key in ipairs({"OnAttack","OnAttackFail","OnAttackStart","OnAttackLanded","OnTakeDamage","OnAbilityExecuted","OnDeath","OnIntervalThink","action"}) do
  local fn=M[key]

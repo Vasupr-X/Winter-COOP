@@ -202,7 +202,7 @@ function NPCs.yaykinOnHeroDeath(playerId)
 end
 
 function NPCs.yaykinSettle(playerId, isBossStage)
- if isBossStage == false then return 0, "not_boss_stage" end
+ if isBossStage ~= true then return 0, "not_boss_stage" end
  local st = NPCs.state.yaykin[playerId]
  if not st or st.settled then return 0 end
  st.settled = true
@@ -287,12 +287,22 @@ function NPCs.oracleOnFightComplete()
  end
 end
 
-function NPCs.applyFoolCreepKillBonus(playerId, baseCreepGold)
+-- Returns capped (+50%) bonus gold for direct creep kills without mutating hero gold;
+-- safe if playerId or hero is nil/null/dead.
+function NPCs.applyFoolCreepKillBonus(playerId, baseCreepGold, hero)
+ if playerId == nil then return 0 end
+ if hero ~= nil then
+  if (hero.IsNull and hero:IsNull()) or (hero.IsAlive and not hero:IsAlive()) then
+   return 0
+  end
+ end
  local st = NPCs.state.oracle[playerId]
- local pct = st and st.directKillGoldBonusPct or 0
+ local pct = st and tonumber(st.directKillGoldBonusPct) or 0
  if pct <= 0 then return 0 end
+ local base = math.max(0, tonumber(baseCreepGold) or 0)
+ if base <= 0 then return 0 end
  pct = math.min(50, pct)
- return math.floor((tonumber(baseCreepGold) or 0) * pct / 100 + 0.5)
+ return math.floor(base * pct / 100 + 0.5)
 end
 
 function NPCs.applyOracleCard(pid, hero, card, runState, Run)
@@ -381,19 +391,34 @@ function NPCs.applyOracleCard(pid, hero, card, runState, Run)
  elseif card.id == "wheel_of_fortune" then
   local freeRerolls = card.freeRerolls or 2
   local extraSlots = 1
-  st.pendingFreeRerolls = (st.pendingFreeRerolls or 0) + freeRerolls
-  st.pendingExtraSpecialSlots = (st.pendingExtraSpecialSlots or 0) + extraSlots
   local shopUpdated = false
+  local specialCount = nil
   local okE, Economy = pcall(require, "winter.economy")
   if okE and Economy and Economy.shops and Economy.shops[pid] then
    local shop = Economy.shops[pid]
    shop.freeRerollsLeft = (shop.freeRerollsLeft or 0) + freeRerolls
    shop.extraSpecialSlots = (shop.extraSpecialSlots or 0) + extraSlots
+   local heroCtx = nil
+   if validHero then
+    local shortName = hero.GetUnitName and hero:GetUnitName():gsub("^npc_dota_hero_", "") or nil
+    local hasShard = hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard") == true or false
+    heroCtx = { hero = shortName, ownsShard = hasShard }
+   end
+   if type(Economy.unlockExtraSpecialSlots) == "function" then
+    local _, totalSpecials = Economy.unlockExtraSpecialSlots(pid, heroCtx, RNG.stream("npc"))
+    specialCount = totalSpecials
+   else
+    specialCount = #shop.specials
+   end
    shopUpdated = true
+  else
+   -- Persist pending bonus so the next Economy.generateShop consumes and clears it.
+   st.pendingFreeRerolls = (st.pendingFreeRerolls or 0) + freeRerolls
+   st.pendingExtraSpecialSlots = (st.pendingExtraSpecialSlots or 0) + extraSlots
   end
-  st.activeEffect = { cardId = "wheel_of_fortune", freeRerolls = freeRerolls, extraSpecialSlots = extraSlots }
-  Trace.log("npc", 1, "ORACLE_APPLY", "player=" .. tostring(pid), "wheel_of_fortune", "freeRerolls=" .. tostring(freeRerolls))
-  return true, { cardId = "wheel_of_fortune", freeRerolls = freeRerolls, extraSpecialSlots = extraSlots, shopUpdated = shopUpdated }
+  st.activeEffect = { cardId = "wheel_of_fortune", freeRerolls = freeRerolls, extraSpecialSlots = extraSlots, shopUpdated = shopUpdated }
+  Trace.log("npc", 1, "ORACLE_APPLY", "player=" .. tostring(pid), "wheel_of_fortune", "freeRerolls=" .. tostring(freeRerolls), "shopUpdated=" .. tostring(shopUpdated))
+  return true, { cardId = "wheel_of_fortune", freeRerolls = freeRerolls, extraSpecialSlots = extraSlots, shopUpdated = shopUpdated, specialCount = specialCount }
 
  elseif card.id == "the_star" then
   local goldFallback = card.heartOrGold or 900
@@ -411,9 +436,11 @@ function NPCs.applyOracleCard(pid, hero, card, runState, Run)
    end
   end
   if not grantedHeart then
-   goldGranted = goldFallback
    if validHero and hero.ModifyGold then
+    goldGranted = goldFallback
     hero:ModifyGold(goldGranted, true, rawget(_G, "DOTA_ModifyGold_Unspecified") or 0)
+   else
+    goldGranted = 0
    end
   end
   st.activeEffect = { cardId = "the_star", grantedHeart = grantedHeart, goldGranted = goldGranted, hearts = heartsNow }
@@ -466,14 +493,21 @@ end
 -- Ogre Magi Strength-Tester (discrete spell hits -> exact x5 free irreversible STR<->INT swap)
 -- =========================================================================
 
+-- Exact KB §15.6 Ogre Magi Strength-Tester weights: x1/x2/x3/x4/x5 = 40/30/20/7/3%
+NPCs.OGRE_MULT_WEIGHTS = {
+ { m = 1, weight = 40 },
+ { m = 2, weight = 30 },
+ { m = 3, weight = 20 },
+ { m = 4, weight = 7 },
+ { m = 5, weight = 3 },
+}
+
 function NPCs.ogreTesterSpellHit(playerId, rng, forcedMult)
  rng = rng or RNG.stream("npc")
  local st = NPCs.state.ogreTester[playerId] or { hits = 0, wonX5 = false, swapped = false }
  NPCs.state.ogreTester[playerId] = st
  st.hits = st.hits + 1
- local mult = forcedMult or rng:weightedPick({
-  { m = 1, weight = 45 }, { m = 2, weight = 25 }, { m = 3, weight = 15 }, { m = 4, weight = 10 }, { m = 5, weight = 5 },
- }, function(x) return x.weight end).m
+ local mult = forcedMult or rng:weightedPick(NPCs.OGRE_MULT_WEIGHTS, function(x) return x.weight end).m
  if mult == 5 then
   st.wonX5 = true
   Trace.log("npc", 1, "OGRE_TESTER_X5", "player=" .. tostring(playerId), "hits=" .. st.hits)
