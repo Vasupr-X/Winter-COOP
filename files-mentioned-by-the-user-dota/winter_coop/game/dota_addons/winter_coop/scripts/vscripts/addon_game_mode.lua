@@ -305,7 +305,7 @@ function Activate()
  if Evac.setHooks then
   Evac.setHooks({
    onEvacStart=function(opts) OldYear.onEvacuationStart(opts) end,
-   onEvacCleanup=function(reason) OldYear.onEvacuationEnd({reason=reason}) end,
+   onEvacCleanup=function(opts) OldYear.onEvacuationEnd(opts) end,
   })
  end
  Encounters:bind({arena=A,combat=C,run=R,runState=s,team=team})

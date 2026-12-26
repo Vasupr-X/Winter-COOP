@@ -399,8 +399,8 @@ end
 
 -- Per-unit Arena.step behaviorHook: routes Elder Titan around collapsed/rising pits
 -- using the Lua tile-graph A* solver and holds safely at the intact rim when surrounded.
-function ET.steerBehavior(st, boss, target, range)
- if not st or st.closed or not isAlive(boss) or boss.wcBusy or st.split or st.restorative then
+function ET.steerBehavior(st, boss, target, range, ctx)
+ if not st or st.closed or not isAlive(boss) or boss.wcBusy or st.restorative then
   return false
  end
  if not isAlive(target) then return false end
@@ -408,13 +408,37 @@ function ET.steerBehavior(st, boss, target, range)
  local fromPos = boss:GetAbsOrigin()
  local toPos = target:GetAbsOrigin()
  local nav = st.floorNav
- local crosses = nav and nav:segmentCrossesPit(fromPos, toPos, margin)
-  or Floor.segmentCrossesPit(st, fromPos, toPos, margin)
- if not crosses then
+ local function pointInPit(p)
+  if nav then return nav:isPointInPit(p, margin) end
+  return Floor.isPointInPit(st, p, margin)
+ end
+ local function segCrosses(a, b)
+  if nav then return nav:segmentCrossesPit(a, b, margin) end
+  return Floor.segmentCrossesPit(st, a, b, margin)
+ end
+ local function findPath(a, b)
+  if nav then return nav:findSafePath(a, b, margin) end
+  return Floor.findSafePath(st, a, b, margin)
+ end
+ local function clearPitState()
   st.pitPath = nil
   st.pitPathIndex = 1
   st.pitGoalKey = nil
   st.pitHoldingAtRim = false
+ end
+ local dist = tonumber(range)
+ if dist == nil then
+  dist = (toPos - fromPos):Length2D()
+ end
+ local attackRange = (boss.Script_GetAttackRange and boss:Script_GetAttackRange()) or (st.cfg and st.cfg.attackRange) or 175
+ local meleeReach = math.max(attackRange, 180) + 60
+ local bossSafe = not pointInPit(fromPos)
+ if bossSafe and dist <= meleeReach then
+  clearPitState()
+  return false
+ end
+ if not segCrosses(fromPos, toPos) then
+  clearPitState()
   return false
  end
  local tNow = now()
@@ -425,15 +449,63 @@ function ET.steerBehavior(st, boss, target, range)
   or st.pitPathRev ~= rev
   or tNow >= (st.pitRepathAt or 0)
  if needRepath then
-  st.pitPath = nav and nav:findSafePath(fromPos, toPos, margin)
-   or Floor.findSafePath(st, fromPos, toPos, margin)
+  st.pitPath = findPath(fromPos, toPos)
   st.pitPathIndex = 1
   st.pitGoalKey = goalKey
   st.pitPathRev = rev
   st.pitRepathAt = tNow + ((st.cfg and st.cfg.pitRepathInterval) or 0.25)
  end
+ local reach = (st.cfg and st.cfg.pitWaypointReach) or 96
  local path = st.pitPath
  if not path or #path == 0 then
+  -- Target is unreachable across pits: pick the closest reachable live hero instead of freezing.
+  local pool = (ctx and ctx.heroes) or st.team or {}
+  local seen = { [target] = true }
+  local alts = {}
+  for _, h in pairs(pool) do
+   if h and not seen[h] and isAlive(h) then
+    seen[h] = true
+    local hPos = h:GetAbsOrigin()
+    local d = (hPos - fromPos):Length2D()
+    local sortId = tostring((h.entindex and h:entindex()) or h)
+    alts[#alts + 1] = { hero = h, pos = hPos, dist = d, id = sortId }
+   end
+  end
+  table.sort(alts, function(a, b)
+   if math.abs(a.dist - b.dist) > 1e-6 then return a.dist < b.dist end
+   return a.id < b.id
+  end)
+  for _, cand in ipairs(alts) do
+   local altHero, altPos, altDist = cand.hero, cand.pos, cand.dist
+   if not segCrosses(fromPos, altPos) or (bossSafe and altDist <= meleeReach) then
+    clearPitState()
+    local curAtk = boss.GetAttackTarget and boss:GetAttackTarget()
+    if boss.MoveToTargetToAttack and (curAtk ~= altHero or altDist > 260) then
+     if boss.boss then boss.wcDiagOrders = (boss.wcDiagOrders or 0) + 1 end
+     boss:MoveToTargetToAttack(altHero)
+    end
+    return true
+   end
+   local altPath = findPath(fromPos, altPos)
+   if altPath and #altPath > 0 then
+    local altIdx = 1
+    while altIdx < #altPath and (altPath[altIdx] - fromPos):Length2D() <= reach do
+     altIdx = altIdx + 1
+    end
+    local altWp = altPath[altIdx]
+    if altWp then
+     st.pitPath = altPath
+     st.pitPathIndex = altIdx
+     st.pitGoalKey = bossGridCellKey(st, altPos)
+     st.pitPathRev = rev
+     st.pitRepathAt = tNow + ((st.cfg and st.cfg.pitRepathInterval) or 0.25)
+     st.pitHoldingAtRim = false
+     if boss.MoveToPosition then boss:MoveToPosition(altWp) end
+     boss.wcDiagPitDetours = (boss.wcDiagPitDetours or 0) + 1
+     return true
+    end
+   end
+  end
   st.pitHoldingAtRim = true
   if boss.Stop then boss:Stop() end
   if boss.FaceTowards then
@@ -447,7 +519,6 @@ function ET.steerBehavior(st, boss, target, range)
   return true
  end
  st.pitHoldingAtRim = false
- local reach = (st.cfg and st.cfg.pitWaypointReach) or 96
  local idx = st.pitPathIndex or 1
  while idx < #path and (path[idx] - fromPos):Length2D() <= reach do
   idx = idx + 1
@@ -455,6 +526,10 @@ function ET.steerBehavior(st, boss, target, range)
  st.pitPathIndex = idx
  local wp = path[idx]
  if wp then
+  if idx == #path and bossSafe and (wp - fromPos):Length2D() <= reach and dist <= meleeReach then
+   clearPitState()
+   return false
+  end
   if boss.MoveToPosition then boss:MoveToPosition(wp) end
   boss.wcDiagPitDetours = (boss.wcDiagPitDetours or 0) + 1
   return true
@@ -531,7 +606,14 @@ local function frame(st)
  if st.split then Split.tick(st) end
  Floor.tick(st.manager,st)
  -- 30 Hz safety rim-clamp prevents Elder Titan momentum/overshoot from stepping into open pits.
- if not st.closed and isAlive(st.boss) and not st.boss.wcForcedMotion and not st.boss:HasModifier("modifier_wc_et_fall") then
+ local externallyControlled = st.boss.wcForcedMotion
+  or (st.boss.IsCurrentlyHorizontalMotionControlled and st.boss:IsCurrentlyHorizontalMotionControlled())
+  or (st.boss.HasModifier and (
+   st.boss:HasModifier("modifier_wc_et_fall")
+   or st.boss:HasModifier("modifier_pudge_meat_hook")
+   or st.boss:HasModifier("modifier_wc_flight")
+  ))
+ if not st.closed and isAlive(st.boss) and not externallyControlled then
   local bPos=st.boss:GetAbsOrigin()
   local margin=(st.cfg and (st.cfg.pitMargin or st.cfg.footRadius)) or 56
   local nav=st.floorNav

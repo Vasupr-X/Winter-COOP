@@ -38,6 +38,17 @@ local function releaseHorizontal(mod, parent)
  end
 end
 
+local function canClearSpace(mod, unit)
+ if not unit or unit:IsNull() then return false end
+ if unit.IsAlive and not unit:IsAlive() then return false end
+ if mod and mod._interrupted then return false end
+ if isExternalForcedMotion(unit) then return false end
+ if unit.IsCurrentlyHorizontalMotionControlled and unit:IsCurrentlyHorizontalMotionControlled() then
+  return false
+ end
+ return FindClearSpaceForUnit ~= nil
+end
+
 local function stopInterval(mod)
  if mod and mod.StartIntervalThink then
   mod:StartIntervalThink(-1)
@@ -72,6 +83,9 @@ modifier_wc_greevil_latched = class({})
 function modifier_wc_greevil_latched:IsHidden() return false end
 function modifier_wc_greevil_latched:IsPurgable() return false end
 function modifier_wc_greevil_latched:GetTexture() return "slark_pounce" end
+function modifier_wc_greevil_latched:GetMotionPriority()
+ return rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_LOW") or 1
+end
 -- Collision is OFF when latched so heroes can click & hit all 4 Greevils cleanly!
 function modifier_wc_greevil_latched:CheckState()
  return {
@@ -116,6 +130,7 @@ end
 function modifier_wc_greevil_latched:OnCreated(kv)
  if not IsServer() then return end
  self.wcMotionDriven = true
+ self._interrupted = false
  self:ApplyParams(kv)
  self.ownsMotion = false
  local parent = self:GetParent()
@@ -172,6 +187,7 @@ end
 function modifier_wc_greevil_latched:OnHorizontalMotionInterrupted()
  if not IsServer() then return end
  self.ownsMotion = false
+ self._interrupted = true
  if self.StartIntervalThink then
   self:StartIntervalThink(0.05)
  end
@@ -195,6 +211,7 @@ function modifier_wc_greevil_latched:OnIntervalThink()
   self.ownsMotion = self:ApplyHorizontalMotionController() == true
  end
  if self.ownsMotion then
+  self._interrupted = false
   stopInterval(self)
  end
 end
@@ -206,7 +223,7 @@ function modifier_wc_greevil_latched:OnDestroy()
  releaseHorizontal(self, parent)
  if parent and not parent:IsNull() then
   parent.wcLatchedHero = nil
-  if parent:IsAlive() and FindClearSpaceForUnit then
+  if canClearSpace(self, parent) then
    FindClearSpaceForUnit(parent, parent:GetAbsOrigin(), true)
   end
  end
@@ -227,6 +244,8 @@ function modifier_wc_greevil_latched:OnAttackLanded(e)
   cb(parent, atk)
  elseif GameRules and GameRules.WinterEvacuation and GameRules.WinterEvacuation.onGreevilAutoAttackHit then
   GameRules.WinterEvacuation.onGreevilAutoAttackHit(parent, atk)
+ else
+  print("[WC] WARN modifier_wc_greevil_latched:OnAttackLanded missing handler (no parent.wcEvacOnHit or GameRules.WinterEvacuation)")
  end
 end
 
@@ -252,7 +271,7 @@ function modifier_wc_greevil_stunned:GetOverrideAnimation() return ACT_DOTA_DISA
 --    Smoothly drags the hero toward the north Old Year kill zone at constant
 --    440 u/s regardless of whether 1, 2, 3, or 4 Greevils are latched.
 --    Respects GridNav:IsTraversable & not GridNav:IsBlocked & GetGroundPosition,
---    smoothly orients forward vector, and suspends cleanly during Pudge Hook
+--    leaves hero facing free for self-rescue, and releases cleanly during Pudge Hook
 --    or any external forced motion without detaching Greevils!
 -- =========================================================================
 modifier_wc_greevil_drag = class({})
@@ -260,6 +279,9 @@ function modifier_wc_greevil_drag:IsHidden() return false end
 function modifier_wc_greevil_drag:IsDebuff() return true end
 function modifier_wc_greevil_drag:IsPurgable() return false end
 function modifier_wc_greevil_drag:GetTexture() return "slark_pounce" end
+function modifier_wc_greevil_drag:GetMotionPriority()
+ return rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_LOW") or 1
+end
 function modifier_wc_greevil_drag:CheckState()
  -- Leash restricts blink/movement spells while latched (R6 §16.6 / Package 5 §21).
  return { [MODIFIER_STATE_TETHERED] = true }
@@ -291,6 +313,7 @@ end
 function modifier_wc_greevil_drag:OnCreated(kv)
  if not IsServer() then return end
  self.wcMotionDriven = true
+ self._interrupted = false
  self:ApplyParams(kv)
  self.ownsMotion = false
  self.suspended = false
@@ -320,8 +343,13 @@ function modifier_wc_greevil_drag:UpdateHorizontalMotion(me, dt)
   return
  end
  if isExternalForcedMotion(me) then
-  -- Suspend cleanly during Pudge Hook / forced flight without detaching Greevils!
+  -- Release horizontal controller immediately so Pudge Hook / forced flight moves hero freely;
+  -- 0.05s OnIntervalThink re-acquires cleanly once external forced motion clears.
   self.suspended = true
+  releaseHorizontal(self, me)
+  if self.StartIntervalThink then
+   self:StartIntervalThink(0.05)
+  end
   return
  end
  self.suspended = false
@@ -346,24 +374,6 @@ function modifier_wc_greevil_drag:UpdateHorizontalMotion(me, dt)
   return
  end
  me:SetAbsOrigin(nextPos)
-
- -- Smoothly orient hero forward vector along dragDir
- if me.SetForwardVector then
-  local fwd = me.GetForwardVector and me:GetForwardVector() or nil
-  if fwd then
-   local alpha = math.min(1, effDt * 12)
-   local fx = (fwd.x or ndx) + (ndx - (fwd.x or ndx)) * alpha
-   local fy = (fwd.y or ndy) + (ndy - (fwd.y or ndy)) * alpha
-   local fl = math.sqrt(fx * fx + fy * fy)
-   if fl > 0.001 then
-    me:SetForwardVector(Vector(fx / fl, fy / fl, 0))
-   else
-    me:SetForwardVector(Vector(ndx, ndy, 0))
-   end
-  else
-   me:SetForwardVector(Vector(ndx, ndy, 0))
-  end
- end
 end
 
 function modifier_wc_greevil_drag:OnHorizontalMotionInterrupted()
@@ -371,6 +381,7 @@ function modifier_wc_greevil_drag:OnHorizontalMotionInterrupted()
  -- External forced motion (e.g. Pudge Meat Hook) suspends drag WITHOUT detaching Greevils!
  self.ownsMotion = false
  self.suspended = true
+ self._interrupted = true
  if self.StartIntervalThink then
   self:StartIntervalThink(0.05)
  end
@@ -401,6 +412,7 @@ function modifier_wc_greevil_drag:OnIntervalThink()
  end
  if self.ownsMotion then
   self.suspended = false
+  self._interrupted = false
   stopInterval(self)
  end
 end
@@ -412,7 +424,7 @@ function modifier_wc_greevil_drag:OnDestroy()
  releaseHorizontal(self, parent)
  if parent and not parent:IsNull() then
   parent.wcGreevilDragDir = nil
-  if parent:IsAlive() and not isExternalForcedMotion(parent) and FindClearSpaceForUnit then
+  if canClearSpace(self, parent) then
    FindClearSpaceForUnit(parent, parent:GetAbsOrigin(), true)
   end
  end

@@ -14,7 +14,7 @@ if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_enigma_malefice_push", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_HORIZONTAL or 1)
  LinkLuaModifier("modifier_wc_enigma_bh_mover", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_HORIZONTAL or 1)
  LinkLuaModifier("modifier_wc_enigma_bh_victim", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_HORIZONTAL or 1)
- LinkLuaModifier("modifier_wc_enigma_scepter_pull", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_HORIZONTAL or 1)
+ LinkLuaModifier("modifier_wc_enigma_scepter_pull", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_NONE or 0)
 end
 
 local Enigma = {}

@@ -424,6 +424,45 @@ local function testPitAvoidance(env)
  assert(not nav:segmentCrossesPit(boss:GetAbsOrigin(), boss._orders[1].pos, margin), "First detour leg must clear all pits")
  assert((boss.wcDiagPitDetours or 0) >= 1, "Expected wcDiagPitDetours increment")
 
+ -- 2b. Regression (M1): Pit detour must remain active while st.split is running (only boss.wcBusy blocks steering).
+ st.split = { started = true }
+ st.pitPath = nil
+ boss._orders = {}
+ Arena.step(team, true)
+ assert(#boss._orders == 1 and boss._orders[1].kind == "move", "Titan must still detour around pits during active st.split")
+ boss.wcBusy = true
+ assert(ET.steerBehavior(st, boss, hero, (hero:GetAbsOrigin() - boss:GetAbsOrigin()):Length2D()) == false,
+  "boss.wcBusy must still block steering during actual cast lock")
+ boss.wcBusy = nil
+ st.split = nil
+
+ -- 2c. Regression (C1): Hero standing inside pitMargin=56 of pit edge must still be attacked when Titan is in melee reach and safe.
+ hero:SetAbsOrigin(makeVec(265, 0, -128)) -- inside 56u margin of pit (0,0) edge at x=240
+ boss:SetAbsOrigin(makeVec(360, 0, -128)) -- feet safe (outside x=296), dist = 95 <= meleeReach
+ st.lastSafePos = boss:GetAbsOrigin()
+ assert(nav:isPointInPit(hero:GetAbsOrigin(), margin) == true, "Edge hero setup must lie inside pit margin")
+ assert(nav:isPointInPit(boss:GetAbsOrigin(), margin) == false, "Titan feet must be safe outside pit margin")
+ boss._orders = {}
+ Arena.step(team, true)
+ assert(#boss._orders == 1 and boss._orders[1].kind == "attack" and boss._orders[1].target == hero,
+  "Titan must attack pit-edge hero when in melee reach and feet are safe")
+ -- Final-waypoint melee reach case: at goal cell center within melee reach, attack instead of looping MoveToPosition.
+ boss._attackTarget = nil
+ boss:SetAbsOrigin(makeVec(480, 0, -128)) -- dist = 215 <= 240
+ st.pitPath = { makeVec(480, 0, -128) }
+ st.pitPathIndex = 1
+ st.pitGoalKey = "1:0"
+ st.pitPathRev = st.floorRevision or 0
+ st.pitRepathAt = env.now + 10.0
+ boss._orders = {}
+ Arena.step(team, true)
+ assert(#boss._orders == 1 and boss._orders[1].kind == "attack" and boss._orders[1].target == hero,
+  "Titan at final waypoint within melee reach must attack instead of moving to its own cell center")
+ st.pitPath = nil
+ boss._attackTarget = nil
+ hero:SetAbsOrigin(makeVec(480, 0, -128))
+ boss:SetAbsOrigin(makeVec(-480, 0, -128))
+
  -- 3. Strict diagonal no-corner-cutting check: collapse (1,0) and (0,1); path from (0,0) to (480,480) must detour.
  mgr:abort("diag_check_reset")
  mgr:start("boss_elder_titan", 1, env.now)
@@ -466,9 +505,60 @@ local function testPitAvoidance(env)
  assert(#boss._faceCalls >= 1, "Surrounded Titan must face the unreachable target")
  assert((boss.wcDiagPitHolds or 0) >= 1, "Expected wcDiagPitHolds increment")
 
- -- 5. 30 Hz safety rim-clamp pushes overshooting Titan back to nearest intact rim (no arena-wide teleport).
- boss:SetAbsOrigin(makeVec(260, 0, -128)) -- 20u past intact (0,0) right edge (240), inside 56u margin of pit (1,0) at x=240..720!
+ -- 4b. Regression (M2): Closer hero #1 stranded in a moat -> Titan retargets reachable hero #2 instead of freezing!
+ mgr:abort("moat_retarget_reset")
+ mgr:start("boss_elder_titan", 1, env.now)
+ st = assert(mgr.active.etState)
+ boss = st.boss
+ nav = st.floorNav
+ boss:SetAbsOrigin(makeVec(-480, 0, -128))
+ st.lastSafePos = boss:GetAbsOrigin()
+ local strandedHero = env.makeUnit("npc_dota_hero_lina", makeVec(480, 0, -128), DOTA_TEAM_GOODGUYS, true, 0) -- dist=960
+ local reachableHero = env.makeUnit("npc_dota_hero_sven", makeVec(-480, 1050, -128), DOTA_TEAM_GOODGUYS, true, 1) -- dist=1050 > 960
+ for dx = 0, 2 do
+  for dy = -1, 1 do
+   if not (dx == 1 and dy == 0) then
+    assert(Floor.drop(mgr, st, st.tiles["et_tile_" .. dx .. "_" .. dy]) == true)
+   end
+  end
+ end
+ assert(nav:findSafePath(boss:GetAbsOrigin(), strandedHero:GetAbsOrigin(), margin) == nil, "Hero #1 must be stranded in moat")
+ local multiTeam = { [0] = strandedHero, [1] = reachableHero }
+ st.team = multiTeam
+ boss._orders = {}
+ Arena.step(multiTeam, true)
+ assert(#boss._orders == 1 and boss._orders[1].kind == "attack" and boss._orders[1].target == reachableHero,
+  "Titan must retarget reachable hero #2 when closer hero #1 is stranded in a moat")
+ -- Restore team/state setup expected by steps 5-8 below (surrounded Titan at 0,0)
+ mgr:abort("moat_step5_reset")
+ mgr:start("boss_elder_titan", 1, env.now)
+ st = assert(mgr.active.etState)
+ boss = st.boss
+ nav = st.floorNav
+ boss:SetAbsOrigin(makeVec(0, 0, -128))
+ st.lastSafePos = boss:GetAbsOrigin()
+ hero:SetAbsOrigin(makeVec(960, 0, -128))
+ for dx = -1, 1 do
+  for dy = -1, 1 do
+   if not (dx == 0 and dy == 0) then
+    assert(Floor.drop(mgr, st, st.tiles["et_tile_" .. dx .. "_" .. dy]) == true)
+   end
+  end
+ end
+
+ -- 5. 30 Hz safety rim-clamp skips externally motion-controlled boss, then clamps free boss cleanly.
+ boss:SetAbsOrigin(makeVec(260, 0, -128))
  boss.wcDiagRimClamps = 0
+ boss.IsCurrentlyHorizontalMotionControlled = function() return true end
+ env.advance(0.06, 0.03)
+ assert(boss.wcDiagRimClamps == 0, "30 Hz rim-clamp must skip while horizontal-motion-controlled")
+ boss.IsCurrentlyHorizontalMotionControlled = function() return false end
+ for _, extMod in ipairs({ "modifier_pudge_meat_hook", "modifier_wc_flight" }) do
+  boss:AddNewModifier(boss, nil, extMod, {})
+  env.advance(0.06, 0.03)
+  assert(boss.wcDiagRimClamps == 0, "30 Hz rim-clamp must skip during " .. extMod)
+  boss:RemoveModifierByName(extMod)
+ end
  env.advance(0.06, 0.03)
  local clampedPos = boss:GetAbsOrigin()
  assert(not nav:isPointInPit(clampedPos, margin), "30 Hz rim-clamp must pull Titan out of pit margin: x=" .. tostring(clampedPos.x))

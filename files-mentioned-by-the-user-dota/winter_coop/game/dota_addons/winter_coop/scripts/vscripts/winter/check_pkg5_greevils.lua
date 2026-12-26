@@ -438,8 +438,12 @@ local function runTests()
   local movedY = hero:GetAbsOrigin().y - startY
   assertNear(movedY, 440 * dt, 1e-3, "drag step for count=" .. count .. " must be exactly 440*dt")
   speedsByCount[count] = movedY / dt
-  assert(hero:GetForwardVector().x < startFwdX and hero:GetForwardVector().y > 0,
-   "drag must smoothly orient hero forward vector toward north Old Year")
+  assertNear(hero:GetForwardVector().x, startFwdX, 1e-5,
+   "drag must NOT override hero forward vector (keeps self-rescue turning free)")
+  assertNear(hero:GetForwardVector().y, 0, 1e-5,
+   "drag must leave hero facing Y unchanged")
+  assert(hero.wcGreevilDragDir and hero.wcGreevilDragDir.y > 0.99,
+   "drag must keep updating hero.wcGreevilDragDir for latched Greevils")
   assert(hero:GetAbsOrigin().z == 128, "drag must ground-snap via GetGroundPosition")
  end
  assertNear(speedsByCount[1], speedsByCount[2], 1e-3, "1 vs 2 Greevils drag speed must be identical")
@@ -478,25 +482,29 @@ local function runTests()
  assertNear(hero:GetAbsOrigin().z, 256, 1e-5, "drag must apply GetGroundPosition Z height")
  env.resetTerrain()
 
- -- Pudge Meat Hook suspends drag WITHOUT detaching Greevils, then resumes cleanly
+ -- Pudge Meat Hook IMMEDIATELY releases drag horizontal controller WITHOUT detaching Greevils, then resumes cleanly
+ local lowPrio = rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_LOW") or 1
+ assert(dragMod:GetMotionPriority() == lowPrio, "drag must declare DOTA_MOTION_CONTROLLER_PRIORITY_LOW")
+ local preHookRemoved = hero._hmcRemoved
  local hookMod = hero:AddNewModifier(ally, nil, "modifier_pudge_meat_hook", {})
  local hookedStartY = hero:GetAbsOrigin().y
  dragMod:UpdateHorizontalMotion(hero, 0.05)
  assert(dragMod.suspended == true, "drag must mark suspended during modifier_pudge_meat_hook")
+ assert(dragMod.ownsMotion == false and hero._hmcActive == false and hero._hmcRemoved == preHookRemoved + 1,
+  "drag must immediately release horizontal motion controller when Pudge Hook is active")
+ assert(dragMod._interval > 0, "drag must schedule 0.05s retry interval think after releasing controller")
  assertNear(hero:GetAbsOrigin().y, hookedStartY, 1e-5, "drag must NOT move hero during Pudge Hook")
  assert(Evac.state.ai:getLatchedCount(hero:entindex()) == 4, "Pudge Hook must NOT detach Greevils")
 
- -- Simulate engine calling OnHorizontalMotionInterrupted
- hero._hmcActive = false
- hero._hmcOwner = nil
+ -- Simulate engine calling OnHorizontalMotionInterrupted while suspended
  dragMod:OnHorizontalMotionInterrupted()
- assert(dragMod.ownsMotion == false and dragMod.suspended == true and dragMod._interval > 0,
-  "OnHorizontalMotionInterrupted must suspend and schedule retry think without destroying drag")
+ assert(dragMod.ownsMotion == false and dragMod.suspended == true and dragMod._interrupted == true and dragMod._interval > 0,
+  "OnHorizontalMotionInterrupted must suspend, mark _interrupted, and schedule retry think without destroying drag")
  dragMod:OnIntervalThink() -- Hook still active -> stays suspended!
  assert(dragMod.ownsMotion == false and dragMod.suspended == true, "Must remain suspended while Hook active")
  hookMod:Destroy()
- dragMod:OnIntervalThink() -- Hook gone -> resumes cleanly!
- assert(dragMod.ownsMotion == true and dragMod.suspended == false and dragMod._interval == -1,
+ dragMod:OnIntervalThink() -- Hook gone -> resumes cleanly and clears _interrupted!
+ assert(dragMod.ownsMotion == true and dragMod.suspended == false and dragMod._interrupted == false and dragMod._interval == -1,
   "drag must re-acquire horizontal motion controller after Hook ends")
  local resumeY = hero:GetAbsOrigin().y
  dragMod:UpdateHorizontalMotion(hero, 0.05)
@@ -509,6 +517,7 @@ local function runTests()
  local g1 = Evac.state.greevils[1]
  local latch1 = g1.unit:FindModifierByName("modifier_wc_greevil_latched")
  assert(latch1 ~= nil and latch1.ownsMotion == true, "latched Greevil must own horizontal motion controller")
+ assert(latch1:GetMotionPriority() == lowPrio, "latched Greevil must declare DOTA_MOTION_CONTROLLER_PRIORITY_LOW")
  assert(latch1:GetMinHealth() == 1, "Latched Greevil must be unkillable (MIN_HEALTH=1)")
  assert(latch1:GetOverrideAnimation() == ACT_DOTA_RUN, "Latched Greevil must play ACT_DOTA_RUN while dragging")
  local lDecl = latch1:DeclareFunctions()
@@ -636,6 +645,99 @@ local function runTests()
   "Evac.start must spawn Old Year using active ArenaCfg profile")
  Evac.cleanup("arena_scale_test")
  ArenaCfg.ACTIVE_PROFILE = origProfile
+
+ -- -------------------------------------------------------------------------
+ -- (e) Interrupted FindClearSpaceForUnit guard, missing handler WARN,
+ --     safe-room eject guard, and Old Year singleton adoption
+ -- -------------------------------------------------------------------------
+ do
+  -- Interrupted drag & latched destroyed without resuming must skip FindClearSpaceForUnit
+  local guardHero = env.makeUnit("npc_dota_hero_sven", makeVec(0, 0, 128), DOTA_TEAM_GOODGUYS, { isRealHero = true })
+  local guardDrag = guardHero:AddNewModifier(guardHero, nil, "modifier_wc_greevil_drag", {})
+  guardDrag:OnHorizontalMotionInterrupted()
+  env.clearFindClearCalls()
+  guardDrag:Destroy()
+  assert(#env.getFindClearCalls() == 0, "Interrupted drag OnDestroy must NOT call FindClearSpaceForUnit")
+
+  local guardGreev = env.makeUnit("npc_winter_greevil", makeVec(100, 0, 128), DOTA_TEAM_BADGUYS)
+  local guardLatch = guardGreev:AddNewModifier(guardGreev, nil, "modifier_wc_greevil_latched", {})
+  guardLatch:OnHorizontalMotionInterrupted()
+  env.clearFindClearCalls()
+  guardLatch:Destroy()
+  assert(#env.getFindClearCalls() == 0, "Interrupted latched OnDestroy must NOT call FindClearSpaceForUnit")
+
+  -- OnAttackLanded without parent.wcEvacOnHit or GameRules.WinterEvacuation prints WARN safely
+  local origWE = GameRules.WinterEvacuation
+  GameRules.WinterEvacuation = nil
+  local warnLines = {}
+  local origPrint = _G.print
+  _G.print = function(...) warnLines[#warnLines + 1] = tostring((...)) end
+  local orphanG = env.makeUnit("npc_winter_greevil", makeVec(0, 0, 128), DOTA_TEAM_BADGUYS)
+  local orphanL = orphanG:AddNewModifier(orphanG, nil, "modifier_wc_greevil_latched", {})
+  orphanL:OnAttackLanded({ target = orphanG, attacker = guardHero })
+  _G.print = origPrint
+  GameRules.WinterEvacuation = origWE
+  local sawWarn = false
+  for _, line in ipairs(warnLines) do
+   if line:find("[WC] WARN", 1, true) then sawWarn = true end
+  end
+  assert(sawWarn, "Missing OnAttackLanded handler must print [WC] WARN")
+
+  -- Old Year singleton adoption: 0 duplicate CreateUnitByName spawns, survives Evac.cleanup
+  local origCreate = _G.CreateUnitByName
+  local oldYearCreateCalls = 0
+  _G.CreateUnitByName = function(name, pos, a, b, c, t)
+   if name == Evac.CFG.oldYearUnitName then oldYearCreateCalls = oldYearCreateCalls + 1 end
+   return origCreate(name, pos, a, b, c, t)
+  end
+  local singletonOy = env.makeUnit(Evac.CFG.oldYearUnitName, makeVec(0, 5160, 36), DOTA_TEAM_BADGUYS)
+  local ensureCalls = 0
+  GameRules.WinterOldYear = {
+   ensureSpawned = function()
+    ensureCalls = ensureCalls + 1
+    return singletonOy
+   end,
+  }
+  Evac.start({ center = { x = 0, y = 0, z = 0 }, safeRoomId = "bottom", now = 40.0, team = { [0] = guardHero } })
+  assert(ensureCalls == 1, "Evac.start must adopt GameRules.WinterOldYear.ensureSpawned")
+  assert(oldYearCreateCalls == 0, "Evac.start must NOT spawn duplicate npc_winter_old_year when singleton exists")
+  assert(Evac.state.oldYear == singletonOy and Evac.state.oldYearOwned == false)
+
+  -- Safe-room eject skips FindClearSpaceForUnit while hero is hooked or horizontal-motion-controlled
+  guardHero:SetAbsOrigin(makeVec(0, -4550, 128))
+  assert(Evac.latchGreevil(Evac.state.greevils[1], guardHero, 40.0))
+  env.clearFindClearCalls()
+  guardHero:AddNewModifier(guardHero, nil, "modifier_pudge_meat_hook", {})
+  Evac.tick({ [0] = guardHero }, nil, nil, 40.1)
+  assert(#env.getFindClearCalls() == 0, "Safe-room eject must NOT call FindClearSpaceForUnit during Hook")
+  guardHero:RemoveModifierByName("modifier_pudge_meat_hook")
+  guardHero:AddNewModifier(guardHero, nil, "modifier_wc_flight", {})
+  Evac.tick({ [0] = guardHero }, nil, nil, 40.2)
+  assert(#env.getFindClearCalls() == 0, "Safe-room eject must NOT call FindClearSpaceForUnit during modifier_wc_flight")
+  guardHero:RemoveModifierByName("modifier_wc_flight")
+  Evac.tick({ [0] = guardHero }, nil, nil, 40.3)
+  assert(#env.getFindClearCalls() == 0, "Safe-room eject must NOT call FindClearSpaceForUnit while horizontal-motion-controlled")
+
+  Evac.cleanup("singleton_survives")
+  assert(not singletonOy:IsNull() and singletonOy:IsAlive(), "Adopted Old Year singleton MUST survive Evac.cleanup")
+
+  -- opts.oldYear adoption also avoids duplicate spawn and survives cleanup
+  oldYearCreateCalls = 0
+  GameRules.WinterOldYear = nil
+  Evac.start({ center = { x = 0, y = 0, z = 0 }, safeRoomId = "bottom", now = 41.0, team = {}, oldYear = singletonOy })
+  assert(oldYearCreateCalls == 0 and Evac.state.oldYear == singletonOy and Evac.state.oldYearOwned == false)
+  Evac.cleanup("opts_oldyear_survives")
+  assert(not singletonOy:IsNull() and singletonOy:IsAlive(), "opts.oldYear MUST survive Evac.cleanup")
+
+  -- Standalone fallback (no singleton, no opts.oldYear) spawns owned unit and removes it on cleanup
+  oldYearCreateCalls = 0
+  Evac.start({ center = { x = 0, y = 0, z = 0 }, safeRoomId = "bottom", now = 42.0, team = {} })
+  local fallbackOy = Evac.state.oldYear
+  assert(oldYearCreateCalls == 1 and Evac.state.oldYearOwned == true and fallbackOy ~= nil)
+  Evac.cleanup("fallback_removed")
+  assert(fallbackOy:IsNull(), "Owned fallback Old Year must be removed on Evac.cleanup")
+  _G.CreateUnitByName = origCreate
+ end
 end
 
 local M = {}

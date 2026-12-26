@@ -31,6 +31,27 @@ local function releaseHorizontal(mod, parent)
  end
 end
 
+local function hasExternalForcedMotion(unit)
+ if not unit or unit:IsNull() then return false end
+ if unit.IsCurrentlyHorizontalMotionControlled and unit:IsCurrentlyHorizontalMotionControlled() then
+  return true
+ end
+ if unit.HasModifier then
+  if unit:HasModifier("modifier_pudge_meat_hook") or unit:HasModifier("modifier_wc_flight") then
+   return true
+  end
+ end
+ return false
+end
+
+local function canClearSpace(mod, unit)
+ if not unit or unit:IsNull() then return false end
+ if unit.IsAlive and not unit:IsAlive() then return false end
+ if mod and mod._interrupted then return false end
+ if hasExternalForcedMotion(unit) then return false end
+ return FindClearSpaceForUnit ~= nil
+end
+
 -- =========================================================================
 -- 1. Linear Malefice Debuff (§10.1): strictly 2 triggers, each stuns, damages,
 --    and pushes 300u away from Enigma's CURRENT position at that trigger moment.
@@ -109,18 +130,25 @@ function modifier_wc_enigma_malefice_debuff:TriggerProc()
    local fl = math.sqrt(dx * dx + dy * dy)
    if fl > 0.001 then dx, dy = dx / fl, dy / fl else dx, dy = 1, 0 end
   end
-  parent:AddNewModifier(caster, nil, "modifier_wc_enigma_malefice_push", {
-   duration = self.pushDur or 0.25,
-   dir_x = dx,
-   dir_y = dy,
-   distance = self.pushDist or 300,
-   center_x = self.centerX or 0,
-   center_y = self.centerY or 0,
-   court_limit = self.courtLimit or 2780,
-  })
+  local inBlackHole = parent.HasModifier and (
+   parent:HasModifier("modifier_wc_enigma_bh_victim")
+   or parent:HasModifier("modifier_wc_enigma_blackhole_pull")
+  )
+  if not inBlackHole then
+   parent:AddNewModifier(caster, nil, "modifier_wc_enigma_malefice_push", {
+    duration = self.pushDur or 0.25,
+    dir_x = dx,
+    dir_y = dy,
+    distance = self.pushDist or 300,
+    center_x = self.centerX or 0,
+    center_y = self.centerY or 0,
+    court_limit = self.courtLimit or 2780,
+   })
+  end
  end
  if self.ticksDone >= (self.maxTicks or 2) then
   self:StartIntervalThink(-1)
+  self:Destroy()
  end
 end
 
@@ -132,11 +160,15 @@ modifier_wc_enigma_malefice_push = class({})
 function modifier_wc_enigma_malefice_push:IsHidden() return true end
 function modifier_wc_enigma_malefice_push:IsDebuff() return true end
 function modifier_wc_enigma_malefice_push:IsPurgable() return false end
+function modifier_wc_enigma_malefice_push:GetMotionPriority()
+ return rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_HIGH") or 3
+end
 
 function modifier_wc_enigma_malefice_push:OnCreated(kv)
  if not IsServer() then return end
  local parent = self:GetParent()
  if not parent or parent:IsNull() then return end
+ self._interrupted = false
  local dx = tonumber(kv and kv.dir_x) or 1
  local dy = tonumber(kv and kv.dir_y) or 0
  local len = math.sqrt(dx * dx + dy * dy)
@@ -191,6 +223,7 @@ end
 
 function modifier_wc_enigma_malefice_push:OnHorizontalMotionInterrupted()
  self.ownsMotion = false
+ self._interrupted = true
  if IsServer() then self:Destroy() end
 end
 
@@ -198,7 +231,7 @@ function modifier_wc_enigma_malefice_push:OnDestroy()
  if not IsServer() then return end
  local parent = self:GetParent()
  releaseHorizontal(self, parent)
- if parent and not parent:IsNull() and parent:IsAlive() and FindClearSpaceForUnit then
+ if canClearSpace(self, parent) then
   FindClearSpaceForUnit(parent, parent:GetAbsOrigin(), true)
  end
 end
@@ -210,6 +243,9 @@ end
 modifier_wc_enigma_bh_mover = class({})
 function modifier_wc_enigma_bh_mover:IsHidden() return true end
 function modifier_wc_enigma_bh_mover:IsPurgable() return false end
+function modifier_wc_enigma_bh_mover:GetMotionPriority()
+ return rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_LOW") or 1
+end
 
 function modifier_wc_enigma_bh_mover:CheckState()
  return {
@@ -257,7 +293,12 @@ function modifier_wc_enigma_bh_mover:UpdateHorizontalMotion(me, dt)
   me:SetAbsOrigin(nextPos)
   self.reachedBoundary = true
   local cb = me.wcOnBoundary
-  if type(cb) == "function" then pcall(cb) end
+  if type(cb) == "function" then
+   local okCb, errCb = pcall(cb)
+   if not okCb then
+    print("[WC] ERROR enigma bh_mover wcOnBoundary: " .. tostring(errCb))
+   end
+  end
   self:Destroy()
   return
  end
@@ -287,6 +328,9 @@ modifier_wc_enigma_bh_victim = class({})
 function modifier_wc_enigma_bh_victim:IsHidden() return true end
 function modifier_wc_enigma_bh_victim:IsDebuff() return true end
 function modifier_wc_enigma_bh_victim:IsPurgable() return false end
+function modifier_wc_enigma_bh_victim:GetMotionPriority()
+ return rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_HIGHEST") or 4
+end
 
 function modifier_wc_enigma_bh_victim:CheckState()
  return {
@@ -305,6 +349,7 @@ end
 
 function modifier_wc_enigma_bh_victim:OnCreated(kv)
  if not IsServer() then return end
+ self._interrupted = false
  self:ApplyParams(kv)
  if not self.ownsMotion and self.ApplyHorizontalMotionController then
   self.ownsMotion = self:ApplyHorizontalMotionController()
@@ -363,6 +408,7 @@ end
 
 function modifier_wc_enigma_bh_victim:OnHorizontalMotionInterrupted()
  self.ownsMotion = false
+ self._interrupted = true
  if IsServer() then self:Destroy() end
 end
 
@@ -370,14 +416,16 @@ function modifier_wc_enigma_bh_victim:OnDestroy()
  if not IsServer() then return end
  local parent = self:GetParent()
  releaseHorizontal(self, parent)
- if parent and not parent:IsNull() and parent:IsAlive() and FindClearSpaceForUnit then
+ if canClearSpace(self, parent) then
   FindClearSpaceForUnit(parent, parent:GetAbsOrigin(), true)
  end
 end
 
 -- =========================================================================
 -- 5. Scepter Gravity Pull During Eidolon Merge (§10.5): wide 2500u pull,
---    ~150 u/s resistible speed, ZERO damage, ZERO stun/root/silence/lock!
+--    ~150 u/s resistible speed via 30 Hz OnIntervalThink (NO horizontal
+--    motion controller so walking resists naturally!), ZERO damage,
+--    ZERO stun/root/silence/lock!
 -- =========================================================================
 modifier_wc_enigma_scepter_pull = class({})
 function modifier_wc_enigma_scepter_pull:IsHidden() return false end
@@ -385,13 +433,15 @@ function modifier_wc_enigma_scepter_pull:IsDebuff() return true end
 function modifier_wc_enigma_scepter_pull:IsPurgable() return false end
 function modifier_wc_enigma_scepter_pull:GetTexture() return "enigma_black_hole" end
 
--- Strictly NO CheckState disables: heroes can freely walk, cast, and resist.
+-- Strictly NO CheckState disables and NO ApplyHorizontalMotionController:
+-- heroes can freely walk, cast, and resist.
 
 function modifier_wc_enigma_scepter_pull:OnCreated(kv)
  if not IsServer() then return end
  self:ApplyParams(kv)
- if not self.ownsMotion and self.ApplyHorizontalMotionController then
-  self.ownsMotion = self:ApplyHorizontalMotionController()
+ self._lastThinkAt = (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or nil
+ if self.StartIntervalThink then
+  self:StartIntervalThink(0.03)
  end
 end
 
@@ -408,8 +458,9 @@ function modifier_wc_enigma_scepter_pull:ApplyParams(kv)
  self.courtLimit = math.max(400, tonumber(kv and kv.court_limit) or 2780)
 end
 
-function modifier_wc_enigma_scepter_pull:UpdateHorizontalMotion(me, dt)
+function modifier_wc_enigma_scepter_pull:OnIntervalThink()
  if not IsServer() then return end
+ local me = self:GetParent()
  if not me or me:IsNull() or not me:IsAlive() then
   self:Destroy()
   return
@@ -417,6 +468,19 @@ function modifier_wc_enigma_scepter_pull:UpdateHorizontalMotion(me, dt)
  local caster = self:GetCaster()
  if not caster or caster:IsNull() or not caster:IsAlive() then
   self:Destroy()
+  return
+ end
+ local now = (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or nil
+ local dt = 0.03
+ if now and self._lastThinkAt then
+  local elapsed = now - self._lastThinkAt
+  if elapsed > 0 then
+   dt = math.min(0.1, elapsed)
+  end
+ end
+ if now then self._lastThinkAt = now end
+ if hasExternalForcedMotion(me)
+  or (me.HasModifier and me:HasModifier("modifier_wc_enigma_bh_victim")) then
   return
  end
  local cur = me:GetAbsOrigin()
@@ -428,25 +492,31 @@ function modifier_wc_enigma_scepter_pull:UpdateHorizontalMotion(me, dt)
   self:Destroy()
   return
  end
- if dist <= 80 then return end
- local step = math.min(dist - 80, (self.pullSpeed or 150) * math.max(0, dt or 0))
- local nx, ny = clampCourt(
-  cur.x + (dx / dist) * step,
-  cur.y + (dy / dist) * step,
-  self.centerX or 0, self.centerY or 0, self.courtLimit or 2780
- )
+ if dist <= 40 then return end
+ local step = math.min(dist - 40, (self.pullSpeed or 150) * dt)
+ local nx = cur.x + (dx / dist) * step
+ local ny = cur.y + (dy / dist) * step
+ local cx, cy, lim = self.centerX or 0, self.centerY or 0, self.courtLimit or 2780
+ local curInside = math.abs(cur.x - cx) <= lim and math.abs(cur.y - cy) <= lim
+ if curInside then
+  nx, ny = clampCourt(nx, ny, cx, cy, lim)
+ else
+  -- Never teleport a unit outside the court: only permit steps moving inward.
+  local curDistC = math.max(math.abs(cur.x - cx), math.abs(cur.y - cy))
+  local nextDistC = math.max(math.abs(nx - cx), math.abs(ny - cy))
+  if nextDistC > curDistC then
+   return
+  end
+ end
  local nextPos = Vector(nx, ny, cur.z or 0)
  if not isWalkable(nextPos) then return end
  snapGround(nextPos, me)
  me:SetAbsOrigin(nextPos)
 end
 
-function modifier_wc_enigma_scepter_pull:OnHorizontalMotionInterrupted()
- self.ownsMotion = false
- if IsServer() then self:Destroy() end
-end
-
 function modifier_wc_enigma_scepter_pull:OnDestroy()
  if not IsServer() then return end
- releaseHorizontal(self, self:GetParent())
+ if self.StartIntervalThink then
+  self:StartIntervalThink(-1)
+ end
 end

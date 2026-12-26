@@ -508,7 +508,11 @@ local function runTests()
   assert(env.links.modifier_wc_enigma_malefice_push ~= nil, "malefice_push must be linked")
   assert(env.links.modifier_wc_enigma_bh_mover.motion == LUA_MODIFIER_MOTION_HORIZONTAL)
   assert(env.links.modifier_wc_enigma_bh_victim.motion == LUA_MODIFIER_MOTION_HORIZONTAL)
-  assert(env.links.modifier_wc_enigma_scepter_pull.motion == LUA_MODIFIER_MOTION_HORIZONTAL)
+  assert(env.links.modifier_wc_enigma_scepter_pull.motion == LUA_MODIFIER_MOTION_NONE,
+   "scepter_pull must link with LUA_MODIFIER_MOTION_NONE so walking resists pull")
+  assert(modifier_wc_enigma_bh_victim:GetMotionPriority() == (rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_HIGHEST") or 4))
+  assert(modifier_wc_enigma_malefice_push:GetMotionPriority() == (rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_HIGH") or 3))
+  assert(modifier_wc_enigma_bh_mover:GetMotionPriority() == (rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_LOW") or 1))
 
   -- Dodge test: sidestep off the linear cast path -> 0 debuff, clean projectile expiry at 1.20s
   st.boss:SetAbsOrigin(makeVec(0, 650, 128))
@@ -558,9 +562,47 @@ local function runTests()
   push2:UpdateHorizontalMotion(hero, 0.25)
   assertNear(hero:GetAbsOrigin().x, 420, 0.5, "Malefice trigger 2 must push hero 300u back from new Enigma pos")
 
-  -- Strictly 2 triggers max!
+  -- Strictly 2 triggers max, and destroys immediately after final trigger!
+  assert(debuffInst._destroyed == true, "Malefice debuff must Destroy() immediately after final tick")
   debuffInst:OnIntervalThink()
   assert(#env.damageEvents == 2, "Malefice must NEVER fire a 3rd trigger")
+
+  -- Malefice skips applying push while victim is inside Black Hole (bh_victim or blackhole_pull)
+  local bhHero = env.makeUnit("npc_dota_hero_axe", makeVec(400, 650, 128), 2, true, 2)
+  bhHero:AddNewModifier(st.boss, nil, "modifier_wc_enigma_bh_victim", { duration = 1 })
+  local bhDebuff = bindModInstance(modifier_wc_enigma_malefice_debuff, bhHero, st.boss)
+  bhDebuff:OnCreated(debuffKv)
+  assert(not bhHero:HasModifier("modifier_wc_enigma_malefice_push"), "Malefice must skip push during bh_victim")
+  bhHero:RemoveModifierByName("modifier_wc_enigma_bh_victim")
+  bhHero:AddNewModifier(st.boss, nil, "modifier_wc_enigma_blackhole_pull", { duration = 1 })
+  local bhDebuff2 = bindModInstance(modifier_wc_enigma_malefice_debuff, bhHero, st.boss)
+  bhDebuff2:OnCreated(debuffKv)
+  assert(not bhHero:HasModifier("modifier_wc_enigma_malefice_push"), "Malefice must skip push during blackhole_pull")
+
+  -- Safe FindClearSpaceForUnit guard: skip on interrupted, hook, flight, or active horizontal motion control
+  env.clearSpaceCalls = {}
+  local guardHero = env.makeUnit("npc_dota_hero_tidehunter", makeVec(0, 0, 128), 2, true, 3)
+  local intPush = bindModInstance(modifier_wc_enigma_malefice_push, guardHero, st.boss)
+  intPush:OnCreated({ dir_x = 1, dir_y = 0, distance = 200, duration = 0.25, center_x = 0, center_y = 0, court_limit = ArenaCfg.courtLimit() })
+  intPush:OnHorizontalMotionInterrupted()
+  assert(intPush._interrupted == true, "OnHorizontalMotionInterrupted must set _interrupted=true")
+  assert(#env.clearSpaceCalls == 0, "Interrupted malefice_push must NOT call FindClearSpaceForUnit")
+  guardHero:AddNewModifier(st.boss, nil, "modifier_pudge_meat_hook", { duration = 1 })
+  local hookPush = bindModInstance(modifier_wc_enigma_malefice_push, guardHero, st.boss)
+  hookPush:OnCreated({ dir_x = 1, dir_y = 0, distance = 200, duration = 0.25, center_x = 0, center_y = 0, court_limit = ArenaCfg.courtLimit() })
+  hookPush:Destroy()
+  assert(#env.clearSpaceCalls == 0, "malefice_push must NOT call FindClearSpaceForUnit during Pudge Hook")
+  guardHero:RemoveModifierByName("modifier_pudge_meat_hook")
+  guardHero.IsCurrentlyHorizontalMotionControlled = function() return true end
+  local hmcVic = bindModInstance(modifier_wc_enigma_bh_victim, guardHero, st.boss)
+  hmcVic:OnCreated({ pull_speed = 240, radius = 420, center_x = 0, center_y = 0, court_limit = ArenaCfg.courtLimit() })
+  hmcVic:Destroy()
+  assert(#env.clearSpaceCalls == 0, "bh_victim must NOT call FindClearSpaceForUnit while horizontal-motion-controlled")
+  guardHero.IsCurrentlyHorizontalMotionControlled = function() return false end
+  local intVic = bindModInstance(modifier_wc_enigma_bh_victim, guardHero, st.boss)
+  intVic:OnCreated({ pull_speed = 240, radius = 420, center_x = 0, center_y = 0, court_limit = ArenaCfg.courtLimit() })
+  intVic:OnHorizontalMotionInterrupted()
+  assert(intVic._interrupted == true and #env.clearSpaceCalls == 0, "Interrupted bh_victim must NOT call FindClearSpaceForUnit")
 
   -- Arena clamp test near courtLimit
   local lim = ArenaCfg.courtLimit()
@@ -651,6 +693,22 @@ local function runTests()
   assert(not hero:HasModifier("modifier_wc_enigma_bh_victim"))
   assert(#mgr.objects:getHazards({ kind = "enigma_black_hole" }) == 0, "Black Hole hazard must be removed at boundary")
   assert(#env.doubleDestroyed == 0)
+
+  -- Verify wcOnBoundary callback errors are logged instead of silently swallowed
+  local errDummy = env.makeUnit("npc_dota_thinker", makeVec(lim - 10, 0, 128), 3, false, -1)
+  errDummy.wcOnBoundary = function() error("boundary_cb_boom") end
+  local printed = {}
+  local origPrint = _G.print
+  _G.print = function(...) printed[#printed + 1] = tostring((...)) end
+  local errMover = bindModInstance(modifier_wc_enigma_bh_mover, errDummy, st.boss)
+  errMover:OnCreated({ dir_x = 1, dir_y = 0, speed = 200, center_x = 0, center_y = 0, court_limit = lim })
+  errMover:UpdateHorizontalMotion(errDummy, 0.2)
+  _G.print = origPrint
+  local sawLog = false
+  for _, line in ipairs(printed) do
+   if line:find("boundary_cb_boom", 1, true) then sawLog = true end
+  end
+  assert(sawLog and errMover._destroyed == true, "bh_mover must log wcOnBoundary error and still destroy")
   mgr:abort("enigma_bh_done")
  end
 
@@ -698,14 +756,59 @@ local function runTests()
   assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero inside 2500u must receive Scepter pull")
   assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero outside 2500u must NOT receive Scepter pull")
 
-  -- Verify Scepter pull is resistible (~150 u/s), 0 damage, 0 stun/root/silence/command-restriction
+  -- Verify Scepter pull is resistible (~150 u/s via 30 Hz OnIntervalThink, NO horizontal motion controller),
+  -- 0 damage, 0 stun/root/silence/command-restriction, skips when externally controlled, never teleports outside court.
   assert(modifier_wc_enigma_scepter_pull.CheckState == nil, "Scepter pull must NOT declare disabling CheckState")
+  assert(modifier_wc_enigma_scepter_pull.UpdateHorizontalMotion == nil, "Scepter pull must NOT use HorizontalMotionController")
   local spKv = heroIn:FindModifierByName("modifier_wc_enigma_scepter_pull")._kv
   local spMod = bindModInstance(modifier_wc_enigma_scepter_pull, heroIn, st.boss)
+  local spApplyCalls = 0
+  spMod.ApplyHorizontalMotionController = function() spApplyCalls = spApplyCalls + 1; return true end
   spMod:OnCreated(spKv)
-  spMod:UpdateHorizontalMotion(heroIn, 1.0)
-  assertNear(heroIn:GetAbsOrigin().x, 1650, 1.0, "Scepter pull speed must be ~150 u/s toward Enigma")
+  assert(spApplyCalls == 0, "Scepter pull must NEVER call ApplyHorizontalMotionController")
+  assertNear(spMod._thinkInterval, 0.03, 1e-4, "Scepter pull must run on 0.03s interval think")
+
+  -- Skip tick while externally horizontal-motion-controlled or hooked/flight/bh_victim
+  local savedNow = env.now
+  heroIn.IsCurrentlyHorizontalMotionControlled = function() return true end
+  env.now = env.now + 0.03
+  spMod:OnIntervalThink()
+  assertNear(heroIn:GetAbsOrigin().x, 1800, 1e-3, "Scepter pull must skip when horizontal-motion-controlled")
+  heroIn.IsCurrentlyHorizontalMotionControlled = function() return false end
+  for _, blocker in ipairs({ "modifier_pudge_meat_hook", "modifier_wc_flight", "modifier_wc_enigma_bh_victim" }) do
+   heroIn:AddNewModifier(st.boss, nil, blocker, { duration = 0.5 })
+   env.now = env.now + 0.03
+   spMod:OnIntervalThink()
+   assertNear(heroIn:GetAbsOrigin().x, 1800, 1e-3, "Scepter pull must skip during " .. blocker)
+   heroIn:RemoveModifierByName(blocker)
+  end
+
+  -- Pull smoothly when free (10 ticks * 0.03s * 150 u/s = 45u)
+  for _ = 1, 10 do
+   env.now = env.now + 0.03
+   spMod:OnIntervalThink()
+  end
+  assertNear(heroIn:GetAbsOrigin().x, 1755, 0.5, "Scepter pull speed must be ~150 u/s toward Enigma via OnIntervalThink")
   assert(#env.damageEvents == 0, "Scepter gravity pull must deal ZERO damage")
+
+  -- Clamp pull distance to dist - 40 (no overshoot through Enigma)
+  local closeHero = env.makeUnit("npc_dota_hero_sven", makeVec(42, 650, 128), 2, true, 4)
+  local closeSp = bindModInstance(modifier_wc_enigma_scepter_pull, closeHero, st.boss)
+  closeSp:OnCreated(spKv)
+  env.now = env.now + 0.03
+  closeSp:OnIntervalThink()
+  assertNear(closeHero:GetAbsOrigin().x, 40, 0.5, "Scepter pull must stop at 40u from Enigma")
+
+  -- Outside court: pulling inward steps smoothly by step without teleporting to courtLimit
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
+  local outHero = env.makeUnit("npc_dota_hero_lina", makeVec(lim + 200, 650, 128), 2, true, 5)
+  local outSp = bindModInstance(modifier_wc_enigma_scepter_pull, outHero, st.boss)
+  outSp:OnCreated({ pull_speed = 150, radius = lim + 1000, center_x = 0, center_y = 0, court_limit = lim })
+  env.now = env.now + 0.03
+  outSp:OnIntervalThink()
+  assertNear(outHero:GetAbsOrigin().x, lim + 200 - 4.5, 0.5, "Unit outside court pulled inward must NOT teleport to courtLimit")
+  env.now = savedNow
 
   -- At t=0.30s: still 4 eidolons (not instantaneous!)
   env.advance(0.30)

@@ -134,6 +134,7 @@ Evac.state = {
  safeRoomId = nil,
  safeRoom = nil,
  oldYear = nil,
+ oldYearOwned = false,
  beaconFx = nil,
  greevils = {}, -- list of records
  greevilByEnt = {}, -- [ent] = rec
@@ -472,15 +473,32 @@ function Evac.start(opts)
   Evac.state.beaconFx = fx
  end
 
- -- Spawn Old Year (Winter Wraith King) at top gate
+ -- Adopt singleton Old Year (Winter Wraith King) if available; only spawn fallback when absent (standalone tests).
+ local oy = nil
+ local oyOwned = false
+ if opts.oldYear and not opts.oldYear:IsNull() then
+  oy = opts.oldYear
+  oyOwned = false
+ elseif GameRules and GameRules.WinterOldYear and GameRules.WinterOldYear.ensureSpawned then
+  local okOy, singleton = pcall(GameRules.WinterOldYear.ensureSpawned, center)
+  if okOy and singleton and not singleton:IsNull() then
+   oy = singleton
+   oyOwned = false
+  elseif not okOy then
+   Trace.log("greevil", 1, "EVAC_OLDYEAR_ERR", tostring(singleton))
+  end
+ end
  if CreateUnitByName then
-  local oyPos = Vector(center.x + geom.oldYearPos.x, center.y + geom.oldYearPos.y, geom.oldYearPos.z)
-  local oy = CreateUnitByName(Evac.CFG.oldYearUnitName, GetGroundPosition(oyPos, nil), true, nil, nil, DOTA_TEAM_BADGUYS)
-  if oy and not oy:IsNull() then
-   oy.wcOldYear = true
-   oy:SetForwardVector(Vector(0, -1, 0))
-   Evac.state.oldYear = oy
-   if oy.EmitSound then oy:EmitSound(Evac.ASSETS.soundEvac) end
+  if not oy then
+   local oyPos = Vector(center.x + geom.oldYearPos.x, center.y + geom.oldYearPos.y, geom.oldYearPos.z)
+   local spawned = CreateUnitByName(Evac.CFG.oldYearUnitName, GetGroundPosition(oyPos, nil), true, nil, nil, DOTA_TEAM_BADGUYS)
+   if spawned and not spawned:IsNull() then
+    spawned.wcOldYear = true
+    spawned:SetForwardVector(Vector(0, -1, 0))
+    oy = spawned
+    oyOwned = true
+    if spawned.EmitSound then spawned:EmitSound(Evac.ASSETS.soundEvac) end
+   end
   end
   -- Spawn 16 spread unkillable Greevils (4 colors x 4)
   for i = 1, Evac.CFG.greevilCount do
@@ -488,6 +506,8 @@ function Evac.start(opts)
    if rec then Evac.state.greevils[#Evac.state.greevils + 1] = rec end
   end
  end
+ Evac.state.oldYear = oy
+ Evac.state.oldYearOwned = oyOwned
 
  local mode = getModeEntity()
  if mode then
@@ -619,16 +639,20 @@ function Evac.tick(team, runState, runModule, now)
     local carrying = Evac.state.ai:getLatchedCount(hk) > 0
     local inSafe = inside and not carrying
     if inside and carrying then
-     local c = Evac.state.center
-     local centerVec = Vector(c and c.x or 0, c and c.y or 0, 0)
-     local exit = Vector(room.pos.x, room.pos.y, 0)
-     local diff = centerVec - exit
-     diff.z = 0
-     local inward = diff:Length2D() > 0.001 and diff:Normalized() or Vector(0, 1, 0)
-     local hull = (h.GetHullRadius and h:GetHullRadius()) or 24
-     local edge = exit + inward * (room.radius + hull + 8)
-     FindClearSpaceForUnit(h, GetGroundPosition(edge, h), true)
-     hp = h:GetAbsOrigin()
+     local hooked = (h.HasModifier and (h:HasModifier("modifier_pudge_meat_hook") or h:HasModifier("modifier_wc_flight")))
+      or (h.IsCurrentlyHorizontalMotionControlled and h:IsCurrentlyHorizontalMotionControlled())
+     if isAlive(h) and not hooked and FindClearSpaceForUnit then
+      local c = Evac.state.center
+      local centerVec = Vector(c and c.x or 0, c and c.y or 0, 0)
+      local exit = Vector(room.pos.x, room.pos.y, 0)
+      local diff = centerVec - exit
+      diff.z = 0
+      local inward = diff:Length2D() > 0.001 and diff:Normalized() or Vector(0, 1, 0)
+      local hull = (h.GetHullRadius and h:GetHullRadius()) or 24
+      local edge = exit + inward * (room.radius + hull + 8)
+      FindClearSpaceForUnit(h, GetGroundPosition(edge, h), true)
+      hp = h:GetAbsOrigin()
+     end
     elseif inSafe then
      safeCount = safeCount + 1
      h:AddNewModifier(h, nil, "modifier_invulnerable", { duration = 0.35 })
@@ -808,10 +832,11 @@ function Evac.cleanup(reason)
   deliveries = Evac.state.deliveries,
   rescues = Evac.state.rescues,
  })
- if Evac.state.oldYear and not Evac.state.oldYear:IsNull() and UTIL_Remove then
+ if Evac.state.oldYearOwned == true and Evac.state.oldYear and not Evac.state.oldYear:IsNull() and UTIL_Remove then
   pcall(UTIL_Remove, Evac.state.oldYear)
  end
  Evac.state.oldYear = nil
+ Evac.state.oldYearOwned = false
  for _, rec in ipairs(Evac.state.greevils) do
   if rec.latchedHero and not rec.latchedHero:IsNull() then
    rec.latchedHero.wcGreevilDragDir = nil

@@ -31,6 +31,21 @@ local function releaseHorizontal(mod, parent)
  end
 end
 
+local function canClearSpace(mod, unit)
+ if not unit or (unit.IsNull and unit:IsNull()) then return false end
+ if unit.IsAlive and not unit:IsAlive() then return false end
+ if mod and mod._interrupted then return false end
+ if unit.HasModifier then
+  if unit:HasModifier("modifier_pudge_meat_hook") or unit:HasModifier("modifier_wc_flight") then
+   return false
+  end
+ end
+ if unit.IsCurrentlyHorizontalMotionControlled and unit:IsCurrentlyHorizontalMotionControlled() then
+  return false
+ end
+ return FindClearSpaceForUnit ~= nil
+end
+
 modifier_wc_tiny_knockback = class({})
 
 function modifier_wc_tiny_knockback:IsHidden() return true end
@@ -67,6 +82,7 @@ function modifier_wc_tiny_knockback:OnCreated(kv)
  self.targetY = ty
  self.elapsed = 0
  self._finished = false
+ self._interrupted = false
 
  if not self.ownsMotion and self.ApplyHorizontalMotionController then
   local ok = self:ApplyHorizontalMotionController()
@@ -113,6 +129,7 @@ end
 function modifier_wc_tiny_knockback:OnHorizontalMotionInterrupted()
  if not IsServer() then return end
  self.ownsMotion = false
+ self._interrupted = true
  if self.Destroy then self:Destroy() end
 end
 
@@ -122,9 +139,7 @@ function modifier_wc_tiny_knockback:OnDestroy()
  self._finished = true
  local parent = self:GetParent()
  releaseHorizontal(self, parent)
- if parent and (not parent.IsNull or not parent:IsNull()) and (not parent.IsAlive or parent:IsAlive()) then
-  if FindClearSpaceForUnit then
-   FindClearSpaceForUnit(parent, parent:GetAbsOrigin(), true)
-  end
+ if canClearSpace(self, parent) then
+  FindClearSpaceForUnit(parent, parent:GetAbsOrigin(), true)
  end
 end
