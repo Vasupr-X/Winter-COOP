@@ -92,10 +92,22 @@ local function run()
  assert(not Snowflakes.createInstance("sf_wisp_10","rare"))
  assert(Snowflakes.isCompatible("sf_wisp_9",{hero="wisp",personalGifts=gifts}))
  assert(not Snowflakes.isCompatible("sf_wisp_11",{hero="wisp",personalGifts=gifts}))
- local okVoid, whyVoid = Snowflakes.isCompatible("sf_faceless_void_dilation_slow", { hero = "faceless_void" })
- assert(not okVoid and whyVoid == "excluded_in_r7", "Cancelled Void Time Dilation snowflake must be excluded in R7")
- local okDrow, whyDrow = Snowflakes.isCompatible("sf_drow_ranger_g3_heavy_arrow_pierce", { hero = "drow_ranger", personalGifts = { [3] = true } })
- assert(not okDrow and whyDrow == "excluded_in_r7", "Cancelled Drow Heavy Multishot snowflake must be excluded in R7")
+ for _, realId in ipairs({
+  { id = "sf_faceless_void_5", hero = "faceless_void" },
+  { id = "sf_faceless_void_7", hero = "faceless_void" },
+  { id = "sf_faceless_void_14", hero = "faceless_void" },
+  { id = "sf_faceless_void_15", hero = "faceless_void" },
+  { id = "sf_pudge_17", hero = "pudge" },
+  { id = "sf_brewmaster_4", hero = "brewmaster" },
+  { id = "sf_techies_14", hero = "techies" },
+ }) do
+  local okEx, whyEx = Snowflakes.isCompatible(realId.id, { hero = realId.hero, personalGifts = gifts })
+  assert(not okEx and whyEx == "excluded_in_r7", realId.id .. " must be excluded in R7")
+ end
+ for _, staleId in ipairs({ "sf_faceless_void_dilation_slow", "sf_drow_ranger_g3_heavy_arrow_pierce" }) do
+  local okSt, whySt = Snowflakes.isCompatible(staleId, { hero = "faceless_void" })
+  assert(not okSt and whySt == "unknown_snowflake", "Stale descriptive ID " .. staleId .. " must return unknown_snowflake")
+ end
 
  print("[WC] R7 reworks & spatial regression self-tests passed")
 end

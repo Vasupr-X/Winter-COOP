@@ -21,18 +21,18 @@ NPCs.MASTER_SERVICES = {
  fill = { id = "fill", label = "Заполнить пустой сокет", cost = 800 },
 }
 
--- 2. Mephistopheles (appears after normal encounters 1, 4, 7) — exact 10-deal pool
+-- 2. Mephistopheles (appears after normal encounters 1, 4, 7) — exact 10-deal pool aligned to KB §15.5 (H8)
 NPCs.MEPHISTO_DEALS = {
+ { id = "glass_cannon", label = "+20% исходящего урона / +15% получаемого урона", bonus = { dmg_out_pct = 20 }, penalty = { dmg_in_pct = 15 } },
+ { id = "spell_overclock", label = "+20% урона заклинаний / -15 п.п. сопр. магии", bonus = { spell_amp_pct = 20 }, penalty = { magic_resist = -15 } },
+ { id = "titan_bulk", label = "+25% макс. HP / -15% скорости передвижения", bonus = { max_hp_pct = 25 }, penalty = { ms_pct = -15 } },
+ { id = "wide_reach", label = "+30% радиуса области / -25 скорости атаки", bonus = { aoe_radius_pct = 30 }, penalty = { attack_speed = -25 } },
+ { id = "arcane_surge", label = "-15% перезарядок / +25% стоимости маны", bonus = { cdr_pct = 15 }, penalty = { mana_cost_pct = 25 } },
+ { id = "frenzied_hands", label = "+60 скорости атаки / -20% урона атакой", bonus = { attack_speed = 60 }, penalty = { attack_dmg_pct = -20 } },
+ { id = "heavy_blows", label = "+30% урона атакой / -40 скорости атаки", bonus = { attack_dmg_pct = 30 }, penalty = { attack_speed = -40 } },
+ { id = "vital_mending", label = "+25% получаемого лечения / -15% макс. HP", bonus = { heal_amp_pct = 25 }, penalty = { max_hp_pct = -15 } },
  { id = "iron_shell", label = "+25 брони / -25% скорости поворота", bonus = { armor = 25 }, penalty = { turn_rate_pct = -25 } },
- { id = "blood_gold", label = "+2200 золота / -1 сердце", bonus = { gold = 2200 }, penalty = { hearts = -1 } },
- { id = "glass_cannon", label = "+30% исходящего урона / +20% получаемого урона", bonus = { dmg_out_pct = 30 }, penalty = { dmg_in_pct = 20 } },
- { id = "swift_pact", label = "+75 скорости передвижения / -200 макс. HP", bonus = { ms = 75 }, penalty = { max_hp = -200 } },
- { id = "arcane_surge", label = "-20% перезарядок / +35% стоимости маны", bonus = { cdr_pct = 20 }, penalty = { mana_cost_pct = 35 } },
- { id = "vampiric_debt", label = "+25% вампиризма / -50% регенерации HP", bonus = { lifesteal_pct = 25 }, penalty = { hp_regen_pct = -50 } },
- { id = "titan_bulk", label = "+700 макс. HP / -35 скорости передвижения", bonus = { max_hp = 700 }, penalty = { ms = -35 } },
- { id = "frenzied_hands", label = "+70 скорости атаки / -8 брони", bonus = { attack_speed = 70 }, penalty = { armor = -8 } },
- { id = "spell_overclock", label = "+28% урона заклинаний / -15% сопр. магии", bonus = { spell_amp_pct = 28 }, penalty = { magic_resist = -15 } },
- { id = "greed_curse", label = "+45% золота за бой / -15% всего лечения", bonus = { gold_pct = 45 }, penalty = { heal_amp_pct = -15 } },
+ { id = "magic_ward", label = "+25 п.п. сопр. магии / -30% получаемого лечения", bonus = { magic_resist = 25 }, penalty = { heal_amp_pct = -30 } },
 }
 
 -- 3. Oracle Diviner's Deck (exact 5 cards; The Fool strictly capped +50% on direct creep kills only!)
@@ -56,6 +56,7 @@ NPCs.OGRE_SWAP_WARNING = "Огр-Маг предлагает навсегда п
 
 NPCs.state = {
  activeRestNpcs = {},
+ masterUsed = {}, -- [playerId] = { [serviceId] = true } (1x per visit per service)
  mephistoOffers = {}, -- [playerId] = { offers = {d1, d2}, accepted = false }
  mephistoAccepted = {}, -- [playerId] = { deal, ... }
  yaykin = {}, -- [playerId] = { act, hasEgg, broken, doubled, settled }
@@ -68,6 +69,7 @@ NPCs.state = {
 function NPCs.reset()
  NPCs.state = {
   activeRestNpcs = {},
+  masterUsed = {},
   mephistoOffers = {},
   mephistoAccepted = {},
   yaykin = {},
@@ -78,6 +80,15 @@ function NPCs.reset()
  }
 end
 
+function NPCs.resetMasterVisit(playerId)
+ NPCs.state.masterUsed = NPCs.state.masterUsed or {}
+ if playerId ~= nil then
+  NPCs.state.masterUsed[playerId] = {}
+ else
+  NPCs.state.masterUsed = {}
+ end
+end
+
 -- Determine which Rest NPCs are present after normalEncounterIndex (1..9).
 function NPCs.getRestNpcsForStage(normalIndex, act)
  local list = { "merchants", "old_year", "oracle" }
@@ -86,6 +97,7 @@ function NPCs.getRestNpcsForStage(normalIndex, act)
  end
  if normalIndex == 2 or normalIndex == 5 or normalIndex == 8 then
   list[#list + 1] = "master"
+  NPCs.resetMasterVisit(nil)
  end
  if (act == 1 and normalIndex == 1) or (act == 2 and normalIndex == 4) then
   list[#list + 1] = "yaykin"
@@ -95,52 +107,145 @@ function NPCs.getRestNpcsForStage(normalIndex, act)
 end
 
 -- =========================================================================
--- Master Services (6 exact services)
+-- Master Services (6 exact services, 1x per service per visit — H4)
 -- =========================================================================
+
+local function deductMasterGold(hero, cost)
+ if cost <= 0 or not hero or (hero.IsNull and hero:IsNull()) then return true end
+ local reason = rawget(_G, "DOTA_ModifyGold_PurchaseItem") or rawget(_G, "DOTA_ModifyGold_Unspecified") or 0
+ if hero.SpendGold then
+  hero:SpendGold(cost, reason)
+  return true
+ elseif hero.ModifyGold then
+  hero:ModifyGold(-cost, false, reason)
+  return true
+ end
+ return false
+end
+
+local function cloneDefect(defect)
+ if type(defect) ~= "table" then return nil end
+ return { id = defect.id, label = defect.label, stat = defect.stat, value = defect.value }
+end
 
 function NPCs.useMasterService(playerId, serviceId, opts)
  opts = opts or {}
  local spec = NPCs.MASTER_SERVICES[serviceId]
  if not spec then return false, "unknown_service", 0 end
- local cost = spec.cost or math.floor((opts.basePrice or 1200) * (spec.costPct or 0.75) + 0.5)
- if (opts.gold or 0) < cost then return false, "not_enough_gold", cost end
+
+ NPCs.state.masterUsed = NPCs.state.masterUsed or {}
+ local used = NPCs.state.masterUsed[playerId]
+ if not used then
+  used = {}
+  NPCs.state.masterUsed[playerId] = used
+ end
+ if used[serviceId] then
+  return false, "already_used_this_visit", 0
+ end
+
  local inv = Snowflakes.playerItems[playerId] or {}
  local item = opts.itemUid and inv[opts.itemUid] or nil
+ local sockIdx = opts.socketIdx or 1
+ local cost = spec.cost
+ if not cost then
+  local basePrice = opts.basePrice
+  if not basePrice and item and item.sockets and item.sockets[sockIdx] then
+   local rarDef = Snowflakes.Data.RARITY_BY_ID[item.sockets[sockIdx].rarity or "common"]
+   basePrice = rarDef and rarDef.price or nil
+  end
+  cost = math.floor((basePrice or 1200) * (spec.costPct or 0.75) + 0.5)
+ end
+
+ local hero = opts.hero
+ local validHero = hero ~= nil and (not hero.IsNull or not hero:IsNull())
+ local availGold = opts.gold
+ if availGold == nil and validHero and hero.GetGold then
+  availGold = hero:GetGold()
+ end
+ if (availGold or 0) < cost then
+  return false, "not_enough_gold", cost
+ end
+
+ local resultVal = serviceId
+ local rng = opts.rng or RNG.stream("npc")
 
  if serviceId == "delete" then
-  if not item or not item.sockets[opts.socketIdx or 1] then return false, "no_socket", cost end
-  table.remove(item.sockets, opts.socketIdx or 1)
+  if not item or not item.sockets or not item.sockets[sockIdx] then return false, "no_socket", cost end
+  table.remove(item.sockets, sockIdx)
  elseif serviceId == "extract" then
-  if not item or not item.sockets[opts.socketIdx or 1] then return false, "no_socket", cost end
-  local extracted = table.remove(item.sockets, opts.socketIdx or 1)
-  return true, extracted, cost
+  if not item or not item.sockets or not item.sockets[sockIdx] then return false, "no_socket", cost end
+  local extracted = table.remove(item.sockets, sockIdx)
+  if playerId ~= nil and extracted.kind == "snowflake" and type(Snowflakes.addToStash) == "function" then
+   local stRec, stErr = Snowflakes.addToStash(playerId, extracted)
+   if not stRec then
+    table.insert(item.sockets, sockIdx, extracted)
+    return false, stErr or "stash_add_failed", cost
+   end
+  end
+  resultVal = extracted
  elseif serviceId == "replace" then
   if not item then return false, "no_item", cost end
+  if not item.sockets or #item.sockets == 0 then return false, "no_socket", cost end
   local pool = Snowflakes.getEligiblePool(opts.heroCtx or {})
-  local def = (#pool > 0) and RNG.stream("npc"):pick(pool) or Snowflakes.Data.PERSONAL[1]
-  local rar = (item.sockets[opts.socketIdx or 1] and item.sockets[opts.socketIdx or 1].rarity) or "rare"
-  item.sockets[opts.socketIdx or 1] = Snowflakes.createInstance(def.id, rar, nil)
+  for idx, sock in ipairs(item.sockets) do
+   local def = (#pool > 0) and rng:pick(pool) or Snowflakes.Data.PERSONAL[1]
+   local rar = (sock and sock.rarity) or "rare"
+   item.sockets[idx] = Snowflakes.createInstance(def.id, rar, nil)
+  end
  elseif serviceId == "destroy" then
   if not item then return false, "no_item", cost end
-  local saved = item.sockets
+  local saved = item.sockets or {}
+  if playerId ~= nil and type(Snowflakes.addToStash) == "function" then
+   for _, sock in ipairs(saved) do
+    if sock and sock.kind == "snowflake" then
+     Snowflakes.addToStash(playerId, sock)
+    end
+   end
+  end
   inv[opts.itemUid] = nil
-  return true, saved, cost
+  resultVal = saved
  elseif serviceId == "copy" then
-  if not item or not item.sockets[opts.socketIdx or 1] then return false, "no_socket", cost end
-  local src = item.sockets[opts.socketIdx or 1]
+  if not item or not item.sockets or not item.sockets[sockIdx] then return false, "no_socket", cost end
+  local src = item.sockets[sockIdx]
   item.sockets[#item.sockets + 1] = {
-   kind = src.kind, flakeId = src.flakeId, rarity = src.rarity,
-   value = src.value, statKey = src.statKey, label = src.label, defect = src.defect,
+   kind = src.kind,
+   flakeId = src.flakeId,
+   negativeId = src.negativeId,
+   rarity = src.rarity,
+   value = src.value,
+   secondary = src.secondary,
+   statKey = src.statKey,
+   stat = src.stat,
+   label = src.label,
+   defect = cloneDefect(src.defect),
   }
  elseif serviceId == "fill" then
   if not item then return false, "no_item", cost end
+  item.sockets = item.sockets or {}
+  local maxSockets = math.max(1, math.floor(tonumber(item.maxSockets) or 1))
+  if #item.sockets >= maxSockets then
+   return false, "socket_limit", cost
+  end
   local pool = Snowflakes.getEligiblePool(opts.heroCtx or {})
-  local def = (#pool > 0) and RNG.stream("npc"):pick(pool) or Snowflakes.Data.PERSONAL[1]
-  local rar = Snowflakes.rollRarity(RNG.stream("npc"))
-  item.sockets[#item.sockets + 1] = Snowflakes.createInstance(def.id, rar.id, nil)
+  while #item.sockets < maxSockets do
+   local def = (#pool > 0) and rng:pick(pool) or Snowflakes.Data.PERSONAL[1]
+   local rar = Snowflakes.rollRarity(rng)
+   item.sockets[#item.sockets + 1] = Snowflakes.createInstance(def.id, rar.id, nil)
+  end
  end
+
+ if validHero and cost > 0 then
+  deductMasterGold(hero, cost)
+ end
+ used[serviceId] = true
+
+ local refreshHero = validHero and hero or (Snowflakes.playerHeroes and Snowflakes.playerHeroes[playerId])
+ if refreshHero and (not refreshHero.IsNull or not refreshHero:IsNull()) and type(Snowflakes.applyToHero) == "function" then
+  pcall(Snowflakes.applyToHero, playerId, refreshHero)
+ end
+
  Trace.log("npc", 1, "MASTER", "player=" .. tostring(playerId), serviceId, "cost=" .. cost)
- return true, serviceId, cost
+ return true, resultVal, cost
 end
 
 -- =========================================================================
@@ -457,9 +562,12 @@ end
 -- =========================================================================
 
 function NPCs.timberStackCost(nextStackIndex)
- -- Stack 1 is FREE; stacks 2..20 sum strictly to <= 5200g (19 paid stacks averaging ~273g -> 270g each = 5130g <= 5200g).
+ -- KB §15.6 (H8): Stack 1 is FREE; paid stacks 1..18 (nextStackIndex 2..19) = 85 + 21*(i-1);
+ -- 19th paid stack (nextStackIndex 20) = 457g. Cumulative total = 0 + 4743 + 457 = 5200g exact.
  if nextStackIndex <= 1 then return 0 end
- return 270
+ if nextStackIndex >= 20 then return 457 end
+ local paidIdx = nextStackIndex - 1
+ return 85 + 21 * (paidIdx - 1)
 end
 
 function NPCs.timberBuyStack(playerId, goldAvailable)

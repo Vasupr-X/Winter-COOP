@@ -48,6 +48,72 @@ function Precache(ctx) require("winter.roster").precache(ctx) require("winter.th
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_walruspunch_tgt.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_walruskick_tgt.vpcf",ctx)
 end
+local function spendGoldSafe(h,amount)
+ local cost=math.max(0,math.floor(tonumber(amount) or 0))
+ if cost<=0 or not h or (h.IsNull and h:IsNull()) then return 0 end
+ local have=h.GetGold and h:GetGold() or 0
+ local loss=math.min(have,cost)
+ if loss<=0 then return 0 end
+ local reason=rawget(_G,"DOTA_ModifyGold_PurchaseItem") or DOTA_ModifyGold_Unspecified or 0
+ if h.SpendGold then h:SpendGold(loss,reason)
+ elseif h.ModifyGold then h:ModifyGold(-loss,false,reason) end
+ return loss
+end
+local function buildHeroCtx(id,h)
+ local pGifts={}
+ local mod=G and G.mods and G.mods[id]
+ if mod and mod.on then
+  for i=1,4 do if mod.on[i]==1 then pGifts[i]=true end end
+ end
+ local cGifts={}
+ local cState=Commons and Commons.playerState and Commons.playerState[id]
+ if cState and cState.active then
+  for k,v in pairs(cState.active) do if v then cGifts[k]=true end end
+ end
+ local ownedRecipes={}
+ if h and type(h.GetItemInSlot)=="function" and Economy and Economy.COMPONENTS then
+  local compById={}
+  for _,comp in ipairs(Economy.COMPONENTS) do compById[comp.id]=comp end
+  for slot=0,14 do
+   local it=h:GetItemInSlot(slot)
+   if it and (not it.IsNull or not it:IsNull()) then
+    local nm=(it.GetAbilityName and it:GetAbilityName()) or (it.GetName and it:GetName()) or it.name
+    local comp=nm and compById[nm]
+    if comp and comp.recipes then
+     for _,rName in ipairs(comp.recipes) do ownedRecipes[rName]=true end
+    end
+   end
+  end
+ end
+ local ownsShard=(h and h.HasModifier and h:HasModifier("modifier_item_aghanims_shard"))==true
+ local ownsScepter=(h and ((h.HasScepter and h:HasScepter()) or (h.HasModifier and h:HasModifier("modifier_item_ultimate_scepter_consumed"))))==true
+ return {
+  hero=(h and h.GetUnitName and h:GetUnitName():gsub("^npc_dota_hero_","")) or "",
+  ownsShard=ownsShard,
+  ownsScepter=ownsScepter,
+  personalGifts=pGifts,
+  commonGifts=cGifts,
+  heroEntity=h,
+ },ownedRecipes
+end
+local function reconcilePlayerInventory(id,itemName)
+ if id==nil or id<0 then return end
+ local h=team[id]
+ if h and not h:IsNull() and Snowflakes and Snowflakes.reconcileInventory then
+  pcall(Snowflakes.reconcileInventory,id,h,itemName and {itemName=itemName} or nil)
+ end
+end
+local function refreshRestShops()
+ for id,h in pairs(team) do
+  if h and not h:IsNull() then
+   reconcilePlayerInventory(id)
+   local heroCtx,ownedRecipes=buildHeroCtx(id,h)
+   Economy.generateShop(id,s.act or 1,heroCtx,ownedRecipes,nil,h,NPCs.state)
+   pcall(Snowflakes.applyToHero,id,h)
+  end
+ end
+ pcall(UISync.syncAll)
+end
 local function hud(t,left,alive)
  local trial=R.trials[s.round]
  local encState=Encounters:getState()
@@ -61,6 +127,7 @@ local function hud(t,left,alive)
  local key=table.concat({revive,s.ready or 0,s.phase,s.round,s.revision or 0,alive,secs,left,title},":")
  if key==last and t<(s.sync or 0) then return end
  last=key s.sync=t+.25
+ for id in pairs(team) do reconcilePlayerInventory(id) end
  for id,m in pairs(G.mods) do G.sync(id,m) end
  pcall(UISync.syncAll)
  for id in pairs(team) do
@@ -148,6 +215,7 @@ local function tick()
    for _,hero in pairs(team) do
     if not hero:IsAlive() then hero:RespawnHero(false,false) end
    end
+   if s.phase=="rest" then refreshRestShops() end
   end
   hud(t,0,participants)
   tickOldYear(t)
@@ -194,13 +262,14 @@ local function tick()
   Encounters:abort("wipe")
   if rescued then
    for id,h in pairs(team) do
-    local cost=require("winter.economy").CFG.heartCost
-    h:ModifyGold(-math.min(h:GetGold(),cost),false,DOTA_ModifyGold_Unspecified)
+    local cost=Economy.CFG.heartCost
+    spendGoldSafe(h,cost)
     h.deathPlace=nil
     h:RespawnHero(false,false)
     FindClearSpaceForUnit(h,H.pads[id%4+1].v,true)
    end
    if s.campaign then advanceCampaign(t,true) else s.phase="test_idle" end
+   if s.phase=="rest" then refreshRestShops() end
   end
  elseif s.phase=="fight" then
   Encounters:update(t)
@@ -241,19 +310,20 @@ local function tick()
    if s.phase~="won" then
     for id,h in pairs(team) do
      if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
+     reconcilePlayerInventory(id)
      local yDelta=NPCs.yaykinSettle(id,wasBoss)
      if yDelta and yDelta>0 then
       h:ModifyGold(yDelta,true,DOTA_ModifyGold_Unspecified)
      elseif yDelta and yDelta<0 and h.GetGold then
-      local loss=math.min(h:GetGold(),-yDelta)
-      if loss>0 then h:ModifyGold(-loss,false,DOTA_ModifyGold_Unspecified) end
+      spendGoldSafe(h,-yDelta)
      end
      if wasBoss and Commons.has(id,"heritage") and Commons.grantHeritageCharge then
       pcall(Commons.grantHeritageCharge,id,1)
      end
      local card,hit=NPCs.oracleResolve(id,stars)
      if hit and card then pcall(NPCs.applyOracleCard,id,h,card,s,R,{deferToNextShop=true}) end
-     Economy.generateShop(id,s.act or 1,{hero=h:GetUnitName():gsub("^npc_dota_hero_",""),ownsShard=h:HasModifier("modifier_item_aghanims_shard")},{},nil,h,NPCs.state)
+     local heroCtx,ownedRecipes=buildHeroCtx(id,h)
+     Economy.generateShop(id,s.act or 1,heroCtx,ownedRecipes,nil,h,NPCs.state)
      pcall(Snowflakes.applyToHero,id,h)
      require("winter.roster").settle(h,id,s)
     end
@@ -380,6 +450,16 @@ function Activate()
   if not h or h:IsNull() or not h:IsRealHero() or h:IsIllusion() or h:GetTeamNumber()~=good then return end
   local id=h:GetPlayerOwnerID()
   if id>=0 and (team[id]==h or PlayerResource:GetSelectedHeroEntity(id)==h) then G.prepare(h) end
+ end,nil)
+ -- C1: reconcile tracked snowflakes on native Dota 2 item purchases and combines.
+ -- UNVERIFIED_L3: verify event field names PlayerID/itemname in live engine logs.
+ ListenToGameEvent("dota_item_purchased",function(e)
+  local pid=e and (e.PlayerID or e.player_id)
+  reconcilePlayerInventory(pid,e and e.itemname)
+ end,nil)
+ ListenToGameEvent("dota_item_combined",function(e)
+  local pid=e and (e.PlayerID or e.player_id)
+  reconcilePlayerInventory(pid,e and e.itemname)
  end,nil)
  local UISyncRef=require("winter.ui_sync")
  RosterMod=require("winter.roster")

@@ -107,10 +107,61 @@ function Economy.rollPriceVariance(baseCost, rng, discountPct)
  return math.max(50, final), tag, mult
 end
 
+local function heroHasScepter(hero)
+ if not hero or (hero.IsNull and hero:IsNull()) then return false end
+ if hero.HasScepter then
+  local ok, v = pcall(hero.HasScepter, hero)
+  if ok and v == true then return true end
+ end
+ if hero.HasModifier then
+  local ok1, v1 = pcall(hero.HasModifier, hero, "modifier_item_ultimate_scepter_consumed")
+  if ok1 and v1 == true then return true end
+  local ok2, v2 = pcall(hero.HasModifier, hero, "modifier_item_ultimate_scepter")
+  if ok2 and v2 == true then return true end
+ end
+ return false
+end
+
+local function hasFreeInventorySlot(hero, itemName)
+ if not hero or type(hero.GetItemInSlot) ~= "function" then return true end
+ for slot = 0, 14 do
+  local it = hero:GetItemInSlot(slot)
+  if not it then return true end
+  if itemName and it.IsStackable then
+   local okSt, stackable = pcall(it.IsStackable, it)
+   if okSt and stackable == true then
+    local itName = (it.GetAbilityName and it:GetAbilityName()) or it.name
+    if itName == itemName then return true end
+   end
+  end
+ end
+ return false
+end
+
 -- Exact R6 §4.7 Special Offer Probability Table with STRICT 3% Scepter Invariant!
 -- Base weights: 45% snowflake / 25% passive amp / 15% defect remover / 12% shard / 3% scepter.
 -- If hero owns Shard, 12% redistributes ONLY to first 3 categories (45:25:15 -> total 97%), keeping Scepter STRICTLY 3%!
-function Economy.getSpecialOfferWeights(ownsShard)
+-- If hero already owns Scepter (H3), Scepter is excluded and its 3% redistributes proportionally to remaining categories.
+function Economy.getSpecialOfferWeights(ownsShard, ownsScepter)
+ if ownsScepter then
+  if not ownsShard then
+   local baseSum = 45.0 + 25.0 + 15.0 + 12.0 -- 97.0
+   local scale = 100.0 / baseSum
+   return {
+    { kind = "snowflake", weight = 45.0 * scale },
+    { kind = "passive_amp", weight = 25.0 * scale },
+    { kind = "defect_remover", weight = 15.0 * scale },
+    { kind = "shard", weight = 12.0 * scale },
+   }
+  end
+  local baseSum = 45.0 + 25.0 + 15.0 -- 85.0
+  local scale = 100.0 / baseSum
+  return {
+   { kind = "snowflake", weight = 45.0 * scale },
+   { kind = "passive_amp", weight = 25.0 * scale },
+   { kind = "defect_remover", weight = 15.0 * scale },
+  }
+ end
  if not ownsShard then
   return {
    { kind = "snowflake", weight = 45.0 },
@@ -131,7 +182,9 @@ function Economy.getSpecialOfferWeights(ownsShard)
 end
 
 local function rollSpecialSlot(heroCtx, rng, discountPct)
- local weights = Economy.getSpecialOfferWeights(heroCtx and heroCtx.ownsShard == true)
+ local ownsShard = heroCtx and heroCtx.ownsShard == true
+ local ownsScepter = (heroCtx and heroCtx.ownsScepter == true) or heroHasScepter(heroCtx and heroCtx.heroEntity)
+ local weights = Economy.getSpecialOfferWeights(ownsShard, ownsScepter)
  local pick = rng:weightedPick(weights, function(w) return w.weight end)
  local kind = pick and pick.kind or "snowflake"
  if kind == "snowflake" then
@@ -176,14 +229,14 @@ local function rollSpecialSlot(heroCtx, rng, discountPct)
    purchased = false,
   }
  else
-  -- Scepter: 5-10% discount => 3780..3990g
+  -- Scepter: 5-10% special discount => 3780..3990g, then apply player discountPct consistently (H3)
   local sDisc = rng:floatRange(0.05, 0.10)
-  local cost = math.floor(Economy.CFG.scepterBaseCost * (1 - sDisc) + 0.5)
+  local cost = math.floor(Economy.CFG.scepterBaseCost * (1 - sDisc) * (1 - (discountPct or 0)) + 0.5)
   return {
    kind = "scepter",
    itemName = "item_ultimate_scepter",
    label = "Aghanim's Scepter (скидка)",
-   price = cost,
+   price = math.max(50, cost),
    locked = false,
    purchased = false,
   }
@@ -265,6 +318,7 @@ local function copyHeroCtx(heroCtx)
  local copy = {
   hero = heroCtx.hero,
   ownsShard = heroCtx.ownsShard == true,
+  ownsScepter = heroCtx.ownsScepter == true,
  }
  if type(heroCtx.personalGifts) == "table" then
   copy.personalGifts = {}
@@ -519,6 +573,13 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
   if section ~= "specials" and (not snowMod or type(snowMod.registerItem) ~= "function") then
    return { ok = false, reason = "missing_effect_handler" }
   end
+  if section == "specials" and offer.kind == "scepter" and heroHasScepter(hero) then
+   return { ok = false, reason = "already_has_scepter" }
+  end
+  -- H2: pre-check inventory/backpack/stash slots (0..14) BEFORE deducting gold.
+  if not hasFreeInventorySlot(hero, itemName) then
+   return { ok = false, reason = "inventory_full" }
+  end
  elseif offer.kind == "passive_amp" or offer.kind == "defect_remover" then
   if offer.kind == "defect_remover" and (not snowMod or type(snowMod.removeDefect) ~= "function") then
    return { ok = false, reason = "missing_effect_handler" }
@@ -625,14 +686,40 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
    if not grantedItem then
     return false, "inventory_full"
    end
-   -- Opus M3: register bought components (even with empty socket so stashed snowflakes can be socketed later),
+   -- Opus M3 + C1: register bought components with live entindex (even with empty socket so stashed snowflakes can be socketed later),
    -- NEVER register consumable shard/scepter or specials as socketable items.
    if section ~= "specials" then
-    flakeRec = snowMod.registerItem(pid, itemName, offer.socket)
-    if not flakeRec then
-     if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
-     grantedItem = nil
-     return false, "register_item_failed"
+    local entIdx = nil
+    local grantedName = itemName
+    if type(grantedItem) == "table" or type(grantedItem) == "userdata" then
+     if grantedItem.entindex then
+      local okE, val = pcall(grantedItem.entindex, grantedItem)
+      if okE and type(val) == "number" then entIdx = val end
+     elseif grantedItem.GetEntityIndex then
+      local okE, val = pcall(grantedItem.GetEntityIndex, grantedItem)
+      if okE and type(val) == "number" then entIdx = val end
+     end
+     if grantedItem.GetAbilityName then
+      local okN, val = pcall(grantedItem.GetAbilityName, grantedItem)
+      if okN and type(val) == "string" and val ~= "" then grantedName = val end
+     end
+    end
+    if grantedName ~= itemName and type(hero.GetItemInSlot) == "function" and type(snowMod.reconcileInventory) == "function" then
+     local tempRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = -1, maxSockets = 1 })
+     if not tempRec then
+      if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
+      grantedItem = nil
+      return false, "register_item_failed"
+     end
+     local recRes = snowMod.reconcileInventory(pid, hero, { itemName = grantedName })
+     flakeRec = (recRes and recRes.crafted) or tempRec
+    else
+     flakeRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = entIdx, maxSockets = 1 })
+     if not flakeRec then
+      if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
+      grantedItem = nil
+      return false, "register_item_failed"
+     end
     end
    end
    local comp = findComponentById(itemName)

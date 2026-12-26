@@ -115,13 +115,21 @@ local function run()
  assert(y1Nil == 0 and y1Why == "not_boss_stage", "yaykinSettle must fail closed when isBossStage is nil")
  assert(NPCs.yaykinSettle(1, true) == -3000)
  local totalTimber = 0
+ local expectedTimberMarks = { [1] = 0, [6] = 635, [11] = 1795, [16] = 3480, [20] = 5200 }
  for s = 1, 20 do
   local ok, _, cost = NPCs.timberBuyStack(0, 99999)
   assert(ok)
   if s == 1 then assert(cost == 0, "1st Timbersaw stack must be free") end
+  if s >= 2 and s <= 19 then
+   assert(cost == 85 + 21 * (s - 2), "Timbersaw paid stack " .. tostring(s - 1) .. " must match 85+21*(i-1)")
+  end
+  if s == 20 then assert(cost == 457, "Timbersaw 19th paid stack (total 20) must cost 457g") end
   totalTimber = totalTimber + cost
+  if expectedTimberMarks[s] then
+   assert(totalTimber == expectedTimberMarks[s], "Timbersaw cumulative cost at stack " .. tostring(s) .. " must equal " .. tostring(expectedTimberMarks[s]) .. " (got " .. tostring(totalTimber) .. ")")
+  end
  end
- assert(totalTimber <= 5200, "Timbersaw 20 stacks total spend must not exceed 5200g")
+ assert(totalTimber == 5200, "Timbersaw 20 stacks total spend must equal exactly 5200g (got " .. tostring(totalTimber) .. ")")
  assert(not string.find(NPCs.OGRE_SWAP_WARNING, "%d"), "Ogre Magi STR<->INT warning must NOT contain numeric examples!")
  local ph = NPCs.phoenixStart(0)
  assert(ph.hitsLeft == 20 and ph.burnDps == 0, "Phoenix egg must require 20 hits with zero burn DoT")
@@ -129,6 +137,204 @@ local function run()
  -- 7. 3-Act Progression
  local camp = Progression.buildCampaign()
  assert(#camp.stages == 14 and camp.stages[14].encounterId == "boss_mirror_copies", "Campaign must have 14 stages ending in Mirror Copies")
+
+ -- 8. Shop Deep Audit Regressions (C1, C2, H2, H3, H4, H5, H6, H8)
+ local function makeShopHero(opts)
+  opts = opts or {}
+  local h = {
+   _pid = opts.pid or 0,
+   _gold = opts.gold or 0,
+   _scepter = opts.scepter == true,
+   _mods = {},
+   _slots = {},
+   _nextEnt = opts.startEnt or 500,
+   _spent = 0,
+  }
+  if opts.consumedScepter then h._mods["modifier_item_ultimate_scepter_consumed"] = true end
+  function h:IsNull() return false end
+  function h:GetPlayerOwnerID() return self._pid end
+  function h:GetGold() return self._gold end
+  function h:SpendGold(amt) self._gold = math.max(0, self._gold - amt); self._spent = self._spent + amt end
+  function h:ModifyGold(d) self._gold = math.max(0, self._gold + d) end
+  function h:HasScepter() return self._scepter end
+  function h:HasModifier(n) return self._mods[n] == true end
+  function h:GetItemInSlot(slot) return self._slots[slot] end
+  function h:AddItemByName(name)
+   for slot = 0, 14 do
+    if not self._slots[slot] then
+     self._nextEnt = self._nextEnt + 1
+     local ei = self._nextEnt
+     local item = {
+      _ent = ei,
+      _name = name,
+      IsNull = function() return false end,
+      entindex = function() return ei end,
+      GetAbilityName = function() return name end,
+     }
+     self._slots[slot] = item
+     return item
+    end
+   end
+   return nil
+  end
+  function h:RemoveItem(it)
+   for slot = 0, 14 do
+    if self._slots[slot] == it then self._slots[slot] = nil; return true end
+   end
+   return false
+  end
+  return h
+ end
+
+ -- H6: Every key in Snowflakes.R7_EXCLUDED must be a real sf_<hero>_<n> ID in Data.PERSONAL_BY_ID
+ for id, flag in pairs(Snowflakes.R7_EXCLUDED) do
+  if flag then
+   assert(Snowflakes.Data.PERSONAL_BY_ID[id] ~= nil, "R7_EXCLUDED contains non-existent key: " .. tostring(id))
+  end
+ end
+
+ -- C1: purchaseShopSlot passes entindex, reconcileInventory runs craftInherit on combine & prunes sold items
+ Snowflakes.reset()
+ Economy.reset()
+ local c1Hero = makeShopHero({ pid = 42, gold = 5000, startEnt = 100 })
+ local c1Shop = Economy.generateShop(42, 1, { hero = "sven" }, {}, require("winter.rng").newStream(901, "eco"))
+ c1Shop.columns[1] = { itemId = "item_blades_of_attack", itemName = "item_blades_of_attack", baseCost = 450, price = 400, varianceTag = "normal", socket = Snowflakes.createInstance("sf_sven_1", "common"), socketTag = "clean", locked = false, purchased = false }
+ c1Shop.columns[2] = { itemId = "item_chainmail", itemName = "item_chainmail", baseCost = 550, price = 500, varianceTag = "normal", socket = Snowflakes.createInstance("sf_sven_2", "rare"), socketTag = "clean", locked = false, purchased = false }
+ local buyA = Economy.purchaseShopSlot(42, 1, c1Hero, "columns")
+ local buyB = Economy.purchaseShopSlot(42, 2, c1Hero, "columns")
+ assert(buyA.ok and buyB.ok and buyA.snowflakeItem.entindex ~= nil and buyB.snowflakeItem.entindex ~= nil, "C1: purchaseShopSlot must store live entindex")
+ assert(buyA.snowflakeItem.maxSockets == 1 and buyB.snowflakeItem.maxSockets == 1, "C1/H5: basic components start with maxSockets=1")
+ -- Add pre-existing untracked branch and scan once so it enters seenUntracked
+ c1Hero:AddItemByName("item_branches")
+ local scan0 = Snowflakes.reconcileInventory(42, c1Hero)
+ assert(not scan0.changed, "C1: adding untracked item while tracked items exist must not trigger change")
+ -- Simulate native Dota 2 combine: remove both components, add new item_blade_mail (entindex 999)
+ c1Hero._slots[0] = nil
+ c1Hero._slots[1] = nil
+ c1Hero._slots[3] = { _ent = 999, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 999 end, GetAbilityName = function() return "item_blade_mail" end }
+ local scanCombine = Snowflakes.reconcileInventory(42, c1Hero, { itemName = "item_blade_mail" })
+ assert(scanCombine.changed and scanCombine.crafted ~= nil, "C1: reconcileInventory must auto-call craftInherit on combine")
+ assert(scanCombine.crafted.itemName == "item_blade_mail" and scanCombine.crafted.entindex == 999, "C1: crafted item must track combined name and entindex")
+ assert(#scanCombine.crafted.sockets == 2 and scanCombine.crafted.maxSockets == 2, "C1: crafted item must inherit both sockets and sum maxSockets=2")
+ assert(Snowflakes.playerItems[42][buyA.snowflakeItem.uid] == nil and Snowflakes.playerItems[42][buyB.snowflakeItem.uid] == nil, "C1: consumed component UIDs must be removed")
+ -- Simulate selling item_blade_mail while pre-existing item_branches remains -> must PRUNE, not mis-inherit!
+ c1Hero._slots[3] = nil
+ local scanSell = Snowflakes.reconcileInventory(42, c1Hero)
+ assert(scanSell.changed and scanSell.crafted == nil and #scanSell.pruned == 1, "C1: selling combined item with pre-existing untracked branch must prune cleanly")
+ assert(next(Snowflakes.playerItems[42]) == nil and Snowflakes.getStat(42, "sven_1") == 0, "C1: sold item must leave zero ghost snowflake stats")
+
+ -- C2: passive_amp NEVER multiplies hero ability snowflakes
+ Snowflakes.reset()
+ local c2Item = Snowflakes.registerItem(43, "item_platemail", Snowflakes.createInstance("sf_chen_8", "legendary"))
+ Snowflakes.applyPassiveAmplifier(43, c2Item.uid, "legendary") -- +40%
+ local c2Agg = Snowflakes.aggregateStats(43)
+ assert(c2Agg.passiveAmpPct == 40 and c2Agg.itemPassiveAmp[c2Item.uid] == 40, "C2: aggregateStats must track itemPassiveAmp per item")
+ assert(Snowflakes.getStat(43, "chen_8") == 2, "C2: getStat must NOT inflate hero snowflake chen_8 by passiveAmpPct")
+ local c2Payload = Snowflakes.computeModifierPayload(43)
+ assert(c2Payload.armor == 2, "C2: computeModifierPayload must NOT inflate hero snowflake armor by passiveAmpPct")
+
+ -- H2: inventory_full pre-check rejects BEFORE deducting gold
+ Economy.reset()
+ local h2Hero = makeShopHero({ pid = 44, gold = 2000 })
+ for slot = 0, 14 do
+  h2Hero._slots[slot] = { _ent = 800 + slot, _name = "item_branches", IsNull = function() return false end, entindex = function() return 800 + slot end, GetAbilityName = function() return "item_branches" end }
+ end
+ local h2Shop = Economy.generateShop(44, 1, { hero = "sven" }, {}, require("winter.rng").newStream(902, "eco"))
+ local h2Res = Economy.purchaseShopSlot(44, 1, h2Hero, "columns")
+ assert(h2Res.ok == false and h2Res.reason == "inventory_full" and h2Hero:GetGold() == 2000 and h2Hero._spent == 0 and not h2Shop.columns[1].purchased,
+  "H2: full inventory 0..14 must reject purchase BEFORE calling SpendGold")
+
+ -- H3: Scepter guard (HasScepter + consumed modifier) blocks offering & purchase, and applies discountPct
+ local wOwnsScep = Economy.getSpecialOfferWeights(false, true)
+ local wBoth = Economy.getSpecialOfferWeights(true, true)
+ local sumOs, sumBoth = 0, 0
+ for _, x in ipairs(wOwnsScep) do
+  assert(x.kind ~= "scepter", "H3: scepter must never be offered when ownsScepter=true")
+  sumOs = sumOs + x.weight
+ end
+ for _, x in ipairs(wBoth) do
+  assert(x.kind ~= "scepter" and x.kind ~= "shard", "H3: neither scepter nor shard may be offered when both owned")
+  sumBoth = sumBoth + x.weight
+ end
+ assert(math.abs(sumOs - 100.0) < 0.001 and math.abs(sumBoth - 100.0) < 0.001, "H3: redistributed weights must sum to 100")
+ local h3HeroCons = makeShopHero({ pid = 45, gold = 5000, consumedScepter = true })
+ local h3Shop = Economy.generateShop(45, 1, { hero = "sven", bhDiscountPct = 20 }, {}, require("winter.rng").newStream(903, "eco"))
+ h3Shop.specials[1] = { kind = "scepter", itemName = "item_ultimate_scepter", label = "Scepter", price = 3100, locked = false, purchased = false }
+ local h3Buy = Economy.purchaseShopSlot(45, 1, h3HeroCons, "specials")
+ assert(h3Buy.ok == false and h3Buy.reason == "already_has_scepter" and h3HeroCons:GetGold() == 5000, "H3: consumed Scepter modifier must block duplicate purchase")
+ local h3DiscShop = Economy.generateShop(45, 1, { hero = "sven", bhDiscountPct = 20 }, {}, require("winter.rng").newStream(904, "eco"))
+ local baseScepRng = { floatRange = function(_, a) return a end, weightedPick = function() return { kind = "scepter" } end }
+ local scepOffer = Economy.rollSpecialSlot({ hero = "sven", ownsScepter = false }, baseScepRng, 0.20)
+ -- 4200 * (1 - 0.05) * (1 - 0.20) = 3192
+ assert(scepOffer.kind == "scepter" and scepOffer.price == 3192, "H3: Scepter special offer must apply player discountPct consistently (got " .. tostring(scepOffer.price) .. ")")
+ assert(h3DiscShop ~= nil)
+
+ -- H5: onGiftAcquired transforms playerStash & socketFromStash enforces maxSockets cap
+ Snowflakes.reset()
+ local stLich = Snowflakes.addToStash(46, { kind = "snowflake", flakeId = "sf_lich_2", rarity = "epic", defect = "def_fragile" })
+ assert(stLich ~= nil)
+ local stReplaced = Snowflakes.onGiftAcquired(46, 1, "lich")
+ assert(stReplaced == 1 and Snowflakes.playerStash[46][1].flakeId == "sf_lich_4" and Snowflakes.playerStash[46][1].rarity == "epic" and Snowflakes.playerStash[46][1].defect.id == "def_fragile",
+  "H5: onGiftAcquired must auto-replace superseded snowflakes inside playerStash too")
+ local capItem = Snowflakes.registerItem(46, "item_chainmail", Snowflakes.createInstance("sf_sven_1", "common"), { maxSockets = 1 })
+ local stExtra = Snowflakes.addToStash(46, { kind = "snowflake", flakeId = "sf_sven_2", rarity = "common" })
+ local okCap, errCap = Snowflakes.socketFromStash(46, stExtra.stashUid, capItem.uid)
+ assert(not okCap and errCap == "socket_limit" and #capItem.sockets == 1 and #Snowflakes.getStash(46) == 2,
+  "H5: socketFromStash must reject when item hits maxSockets without consuming stash")
+
+ -- H4: Master services (gold deduction, stash routing, full-socket replace, copy secondary, fill maxSockets, 1x/visit)
+ Snowflakes.reset()
+ NPCs.reset()
+ local mHero = makeShopHero({ pid = 47, gold = 5000 })
+ local mItem = Snowflakes.registerItem(47, "item_sange", Snowflakes.createInstance("sf_lich_12", "epic", "def_fragile"), { maxSockets = 2 })
+ mItem.sockets[2] = Snowflakes.createInstance("sf_sven_1", "rare")
+ -- copy preserves secondary & deducts 75% of epic (1200 * 0.75 = 900)
+ local okCopy, _, copyCost = NPCs.useMasterService(47, "copy", { itemUid = mItem.uid, socketIdx = 1, hero = mHero, heroCtx = { hero = "lich" } })
+ assert(okCopy and copyCost == 900 and mHero:GetGold() == 4100 and #mItem.sockets == 3 and mItem.sockets[3].secondary == 15 and mItem.sockets[3].defect.id == "def_fragile",
+  "H4: copy must preserve secondary & defect and deduct exact 75% rarity price from hero")
+ -- 1x per visit blocks repeating copy, allows other services
+ local okCopyDup, errCopyDup = NPCs.useMasterService(47, "copy", { itemUid = mItem.uid, socketIdx = 1, hero = mHero })
+ assert(not okCopyDup and errCopyDup == "already_used_this_visit" and mHero:GetGold() == 4100, "H4: Master service must be 1x per service per visit")
+ -- replace swaps ALL sockets (preserving rarities)
+ local oldRar1, oldRar2, oldRar3 = mItem.sockets[1].rarity, mItem.sockets[2].rarity, mItem.sockets[3].rarity
+ local okRep, _, repCost = NPCs.useMasterService(47, "replace", { itemUid = mItem.uid, hero = mHero, heroCtx = { hero = "sven" } })
+ assert(okRep and repCost == 600 and mHero:GetGold() == 3500 and #mItem.sockets == 3, "H4: replace must succeed and deduct 600g")
+ assert(mItem.sockets[1].rarity == oldRar1 and mItem.sockets[2].rarity == oldRar2 and mItem.sockets[3].rarity == oldRar3, "H4: replace must preserve rarity across ALL sockets")
+ assert(Snowflakes.getById(mItem.sockets[2].flakeId).hero == "sven" and Snowflakes.getById(mItem.sockets[3].flakeId).hero == "sven", "H4: replace must swap ALL sockets, not just socket 1")
+ -- extract routes snowflake into playerStash
+ local stashBefore = #Snowflakes.getStash(47)
+ local okExt, extFlake, extCost = NPCs.useMasterService(47, "extract", { itemUid = mItem.uid, socketIdx = 1, hero = mHero })
+ assert(okExt and extCost == 300 and mHero:GetGold() == 3200 and #Snowflakes.getStash(47) == stashBefore + 1 and Snowflakes.getStash(47)[#Snowflakes.getStash(47)].flakeId == extFlake.flakeId,
+  "H4: extract must store extracted snowflake in playerStash")
+ -- fill enforces maxSockets
+ local fullItem = Snowflakes.registerItem(47, "item_gloves", Snowflakes.createInstance("sf_sven_1", "common"), { maxSockets = 1 })
+ local okFillBad, errFillBad = NPCs.useMasterService(47, "fill", { itemUid = fullItem.uid, hero = mHero, heroCtx = { hero = "sven" } })
+ assert(not okFillBad and errFillBad == "socket_limit" and mHero:GetGold() == 3200, "H4: fill must reject when maxSockets reached without deducting gold")
+ local emptyItem = Snowflakes.registerItem(47, "item_robe", nil, { maxSockets = 2 })
+ local okFillOk, _, fillCost = NPCs.useMasterService(47, "fill", { itemUid = emptyItem.uid, hero = mHero, heroCtx = { hero = "sven" } })
+ assert(okFillOk and fillCost == 800 and mHero:GetGold() == 2400 and #emptyItem.sockets == 2, "H4: fill must populate empty sockets up to maxSockets")
+ -- destroy routes surviving snowflakes into stash and removes item
+ local stashPreDest = #Snowflakes.getStash(47)
+ local okDest, _, destCost = NPCs.useMasterService(47, "destroy", { itemUid = emptyItem.uid, hero = mHero })
+ assert(okDest and destCost == 500 and mHero:GetGold() == 1900 and Snowflakes.playerItems[47][emptyItem.uid] == nil and #Snowflakes.getStash(47) == stashPreDest + 2,
+  "H4: destroy must save snowflakes to stash and remove item")
+ -- resetMasterVisit allows services again on next visit
+ NPCs.getRestNpcsForStage(5, 2)
+ assert(NPCs.state.masterUsed[47] == nil, "H4: new Master visit must reset per-visit usage flags")
+
+ -- H8: Mephistopheles 10 deals match KB §15.5 numbers
+ local mephById = {}
+ for _, d in ipairs(NPCs.MEPHISTO_DEALS) do mephById[d.id] = d end
+ assert(mephById.glass_cannon and mephById.glass_cannon.bonus.dmg_out_pct == 20 and mephById.glass_cannon.penalty.dmg_in_pct == 15)
+ assert(mephById.spell_overclock and mephById.spell_overclock.bonus.spell_amp_pct == 20 and mephById.spell_overclock.penalty.magic_resist == -15)
+ assert(mephById.titan_bulk and mephById.titan_bulk.bonus.max_hp_pct == 25 and mephById.titan_bulk.penalty.ms_pct == -15)
+ assert(mephById.wide_reach and mephById.wide_reach.bonus.aoe_radius_pct == 30 and mephById.wide_reach.penalty.attack_speed == -25)
+ assert(mephById.arcane_surge and mephById.arcane_surge.bonus.cdr_pct == 15 and mephById.arcane_surge.penalty.mana_cost_pct == 25)
+ assert(mephById.frenzied_hands and mephById.frenzied_hands.bonus.attack_speed == 60 and mephById.frenzied_hands.penalty.attack_dmg_pct == -20)
+ assert(mephById.heavy_blows and mephById.heavy_blows.bonus.attack_dmg_pct == 30 and mephById.heavy_blows.penalty.attack_speed == -40)
+ assert(mephById.vital_mending and mephById.vital_mending.bonus.heal_amp_pct == 25 and mephById.vital_mending.penalty.max_hp_pct == -15)
+ assert(mephById.iron_shell and mephById.iron_shell.bonus.armor == 25 and mephById.iron_shell.penalty.turn_rate_pct == -25)
+ assert(mephById.magic_ward and mephById.magic_ward.bonus.magic_resist == 25 and mephById.magic_ward.penalty.heal_amp_pct == -30)
 
  print("[WC] R6 systems pure-Lua self-tests passed")
 end
@@ -141,8 +347,9 @@ return function()
  local campaign=require("winter.progression")
  local rng=require("winter.rng")
  local a,b,c,d,e,f,g=gifts.playerState,flakes.playerItems,flakes.nextUid,shop.shops,npcs.state,campaign.state,rng.streams
- gifts.playerState,flakes.playerItems,shop.shops,rng.streams={},{},{},{}
+ local h,i,j,k=flakes.playerStash,flakes.nextStashUid,flakes.playerHeroes,flakes.seenUntracked
+ gifts.playerState,flakes.playerItems,flakes.playerStash,flakes.playerHeroes,flakes.seenUntracked,shop.shops,rng.streams={},{},{},{},{},{},{}
  local ok,err=pcall(run)
- gifts.playerState,flakes.playerItems,flakes.nextUid,shop.shops,npcs.state,campaign.state,rng.streams=a,b,c,d,e,f,g
+ gifts.playerState,flakes.playerItems,flakes.nextUid,flakes.playerStash,flakes.nextStashUid,flakes.playerHeroes,flakes.seenUntracked,shop.shops,npcs.state,campaign.state,rng.streams=a,b,c,h,i,j,k,d,e,f,g
  if not ok then error(err) end
 end

@@ -244,12 +244,14 @@ local function runInner()
 
   local okAmp, errAmp = Snowflakes.socketFromStash(0, stAmp.stashUid, itemP0.uid)
   assert(okAmp and errAmp == "ok" and itemP0.passiveAmpPct == 30 and #Snowflakes.getStash(0) == 0)
-  assert(math.abs(Snowflakes.getStat(0, "sven_1") - 78) < 1e-6, "getStat must apply +30% passiveAmpPct (60 -> 78)")
+  -- KB §15.3 (C2): item passive_amp boosts ONLY the amplified item's passive stats, NEVER hero snowflakes.
+  assert(math.abs(Snowflakes.getStat(0, "sven_1") - 60) < 1e-6, "getStat must NOT multiply hero snowflake sven_1 by passiveAmpPct (stays 60)")
   assert(Snowflakes.getStat(0, "missing_stat") == 0, "getStat must return 0 for missing statKey")
 
   local snap = Snowflakes.serializePlayer(0)
   assertPureData(snap, "winter_hud.snowflakes")
-  assert(snap.aggregate and math.abs(snap.aggregate.stats.sven_1 - 78) < 1e-6 and #snap.items == 1 and #snap.stash == 0)
+  assert(snap.aggregate and math.abs(snap.aggregate.stats.sven_1 - 60) < 1e-6 and snap.aggregate.passiveAmpPct == 30 and snap.aggregate.itemPassiveAmp[itemP0.uid] == 30 and #snap.items == 1 and #snap.stash == 0,
+   "serializePlayer must keep hero snowflake stats uninflated and track itemPassiveAmp per item")
 
   -- ----------------------------------------------------------------------
   -- (d) modifier_wc_snowflakes Runtime Application & Transmitter Round-Trip
@@ -267,15 +269,17 @@ local function runInner()
 
   local mod = Snowflakes.applyToHero(0, mHero)
   assert(mod ~= nil and mod._txEnabled == true and mHero:HasModifier("modifier_wc_snowflakes"))
-  -- Positive stats scaled by 1.5x; defects/negatives NOT scaled!
-  -- chen_8 armor = 2 * 1.5 = 3; def_fragile = -4 => net -1
-  assert(math.abs(mod:GetModifierPhysicalArmorBonus() - (-1.0)) < 1e-6, "Armor must combine amplified +3 and unamplified -4 = -1")
-  -- lycan_8 (4) + chen_9 (2) = 6 * 1.5 = 9 HP regen
-  assert(math.abs(mod:GetModifierConstantHealthRegen() - 9.0) < 1e-6, "HP regen must amplify to 9.0")
+  -- KB §15.3 (C2): passiveAmpPct is tracked per item only; hero snowflakes & defects are NOT amplified!
+  local mAgg = Snowflakes.aggregateStats(0)
+  assert(mAgg.passiveAmpPct == 50 and mAgg.itemPassiveAmp[mItem.uid] == 50, "itemPassiveAmp must track +50% on amplified item")
+  -- chen_8 armor = 2; def_fragile = -4 => net -2
+  assert(math.abs(mod:GetModifierPhysicalArmorBonus() - (-2.0)) < 1e-6, "Armor must combine unamplified +2 and unamplified -4 = -2")
+  -- lycan_8 (4) + chen_9 (2) = 6 HP regen (never inflated by item passiveAmpPct)
+  assert(math.abs(mod:GetModifierConstantHealthRegen() - 6.0) < 1e-6, "HP regen must remain unamplified 6.0")
   assert(math.abs(mod:GetModifierMoveSpeedBonus_Constant() - (-18.0)) < 1e-6, "Defect move_speed must remain -18 (not amplified)")
   assert(math.abs(mod:GetModifierDamageOutgoing_Percentage() - (-8.0)) < 1e-6, "Standalone outgoing_dmg_pct must remain -8 (not amplified)")
   assert(math.abs(mod:GetModifierConstantManaRegen() - (-3.0)) < 1e-6, "Standalone mana_regen must remain -3 (not amplified)")
-  assert(math.abs(mod:GetModifierMagicalResistanceBonus() - 15.0) < 1e-6, "Positive magic_resist must amplify 10 * 1.5 = 15")
+  assert(math.abs(mod:GetModifierMagicalResistanceBonus() - 10.0) < 1e-6, "Hero magic_resist snowflake must remain unamplified 10")
   assert(math.abs(mod:GetModifierPercentageManacostStacking() - (-12.0)) < 1e-6, "Mana tax defect +12% must map to -12 on manacost stacking")
 
   -- Simulate strict Client-VM load & CustomTransmitterData sync
@@ -313,13 +317,13 @@ local function runInner()
   assert(not preOk and preWhy == "panic_not_active", "onHeroKill must fail when panic buff is not active")
 
   local paItem = Snowflakes.registerItem(0, "item_sange", Snowflakes.createInstance("sf_common_panic_attack_heal", "legendary"))
-  Snowflakes.applyPassiveAmplifier(0, paItem.uid, "rare") -- +20% => 0.4 * 1.2 = 0.48 pp
+  Snowflakes.applyPassiveAmplifier(0, paItem.uid, "rare") -- +20% tracked on item_sange only (must NOT inflate hero snowflake 0.4 pp!)
   local pTriggered = CommonGifts.onHeroDamaged(0, pHero, simTime)
   assert(pTriggered == true and pHero:GetHealth() == 450)
   local kOk, kHeal, kPct = CommonGifts.onHeroKill(0, pHero, simTime + 1.0)
-  -- base 2.0% + 0.48% = 2.48% of 1000 = 25 HP
-  assert(kOk == true and kHeal == 25 and math.abs(kPct - 2.48) < 1e-6, "Kill heal must be 2% base + amplified sf_common_panic_attack_heal")
-  assert(pHero:GetHealth() == 475 and pHero._healLog[#pHero._healLog] == 25)
+  -- base 2.0% + 0.4% = 2.4% of 1000 = 24 HP
+  assert(kOk == true and kHeal == 24 and math.abs(kPct - 2.4) < 1e-6, "Kill heal must be 2% base + unamplified sf_common_panic_attack_heal (2.4%)")
+  assert(pHero:GetHealth() == 474 and pHero._healLog[#pHero._healLog] == 24)
   local expOk, expWhy = CommonGifts.onHeroKill(0, pHero, simTime + 5.0)
   assert(not expOk and expWhy == "panic_not_active", "onHeroKill must fail after panic buff expires")
 
@@ -335,8 +339,9 @@ local function runInner()
   assert(not badSlot.upgraded and badSlot.reason == "invalid_slot" and CommonGifts.getHeritageCharges(0) == 1, "Invalid slot must NOT burn heritage charge")
   local upOk = CommonGifts.upgradeHeritageSnowflake(0, hItem.uid, { hero = pHero })
   assert(upOk.upgraded and upOk.chargesLeft == 0 and CommonGifts.getHeritageCharges(0) == 0)
-  -- chen_8 rare = 1.0, passiveAmpPct from paItem = +20% => 1.2 armor reflected immediately
-  assert(math.abs(pHero:FindModifierByName("modifier_wc_snowflakes"):GetModifierPhysicalArmorBonus() - 1.2) < 1e-6)
+  -- chen_8 rare = 1.0 (NOT inflated by paItem's +20% item passiveAmpPct)
+  assert(math.abs(pHero:FindModifierByName("modifier_wc_snowflakes"):GetModifierPhysicalArmorBonus() - 1.0) < 1e-6)
+  assert(Snowflakes.aggregateStats(0).itemPassiveAmp[paItem.uid] == 20 and Snowflakes.aggregateStats(0).itemPassiveAmp[hItem.uid] == nil)
   local upAgain = CommonGifts.upgradeHeritageSnowflake(0, hItem.uid)
   assert(not upAgain.upgraded and upAgain.reason == "no_heritage_charges", "Second upgrade without new boss charge must be rejected")
 

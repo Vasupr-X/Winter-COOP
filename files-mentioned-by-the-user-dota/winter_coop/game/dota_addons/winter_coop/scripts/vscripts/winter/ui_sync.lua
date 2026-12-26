@@ -96,13 +96,40 @@ local function buildHeroCtx(deps, pid, hero)
   end
  end
  local ownsShard = (hero and hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard")) == true
+ local ownsScepter = (hero and ((hero.HasScepter and hero:HasScepter()) or (hero.HasModifier and hero:HasModifier("modifier_item_ultimate_scepter_consumed")))) == true
  return {
   hero = heroShortName(hero),
   ownsShard = ownsShard,
+  ownsScepter = ownsScepter,
   personalGifts = pGifts,
   commonGifts = cGifts,
   heroEntity = hero,
  }
+end
+
+local function collectOwnedRecipes(deps, hero)
+ local ownedRecipes = {}
+ local components = deps and deps.Economy and deps.Economy.COMPONENTS
+ if not hero or type(hero.GetItemInSlot) ~= "function" or type(components) ~= "table" then
+  return ownedRecipes
+ end
+ local compById = {}
+ for _, comp in ipairs(components) do
+  compById[comp.id] = comp
+ end
+ for slot = 0, 14 do
+  local it = hero:GetItemInSlot(slot)
+  if it and (not it.IsNull or not it:IsNull()) then
+   local name = (it.GetAbilityName and it:GetAbilityName()) or (it.GetName and it:GetName()) or it.name
+   local comp = name and compById[name]
+   if comp and comp.recipes then
+    for _, rName in ipairs(comp.recipes) do
+     ownedRecipes[rName] = true
+    end
+   end
+  end
+ end
+ return ownedRecipes
 end
 
 local function sendFeedback(pid, category, ok, reason, message)
@@ -300,7 +327,7 @@ local function checkGuard(pidRaw, eventKey, opts)
  if opts.ensureShop and deps.Economy and deps.Economy.shops then
   if not deps.Economy.shops[pid] and isTest and type(deps.Economy.generateShop) == "function" then
    local act = (deps.runState and deps.runState.act) or 1
-   deps.Economy.generateShop(pid, act, buildHeroCtx(deps, pid, hero), {}, nil, hero, deps.NPCs and deps.NPCs.state)
+   deps.Economy.generateShop(pid, act, buildHeroCtx(deps, pid, hero), collectOwnedRecipes(deps, hero), nil, hero, deps.NPCs and deps.NPCs.state)
   end
  end
  return true, hero, nil, nil
@@ -424,6 +451,9 @@ function UISync.syncPlayerShop(pid)
  local s = deps.runState or {}
  local Run = deps.Run
  local Economy = deps.Economy
+ if deps.Snowflakes and type(deps.Snowflakes.reconcileInventory) == "function" then
+  pcall(deps.Snowflakes.reconcileInventory, pid, hero)
+ end
  local shop = Economy and Economy.shops and Economy.shops[pid] or nil
  local isTest = isTestMode(deps)
 
@@ -571,7 +601,7 @@ function UISync.handleShopReroll(pid, _ev)
   return sendFeedback(pid, "shop", false, "cannot_spend_gold", "Невозможно списать золото")
  end
  local gold = hero.GetGold and hero:GetGold() or 0
- local newShop, rErr, cost = Economy.rerollShop(pid, gold, buildHeroCtx(deps, pid, hero), {}, nil, hero)
+ local newShop, rErr, cost = Economy.rerollShop(pid, gold, buildHeroCtx(deps, pid, hero), collectOwnedRecipes(deps, hero), nil, hero)
  if not newShop then
   return sendFeedback(pid, "shop", false, rErr or "reroll_failed", "Обновление не удалось: " .. tostring(rErr))
  end
