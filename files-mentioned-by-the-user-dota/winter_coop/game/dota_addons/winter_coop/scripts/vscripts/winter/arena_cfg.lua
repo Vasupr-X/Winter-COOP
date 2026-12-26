@@ -1,0 +1,144 @@
+-- Shared Arena Geometry Contract for Winter Coop R7 (Client & Server VM safe, zero require).
+-- Single source of truth for map dimensions, cardinal rooms, combat bounds, ET tile grid, and boss spawns.
+-- ACTIVE_PROFILE stays on "current_6000" while compiled winter_coliseum.vpk is 6000x6000;
+-- switching ACTIVE_PROFILE = "enlarged_9000" aligns all Lua systems immediately once local build.cjs
+-- (synced from build/r7-pkg3-875925c @ 19da7ab6) is updated and recompiled.
+
+local ArenaCfg = {}
+
+ArenaCfg.ACTIVE_PROFILE = "current_6000"
+
+ArenaCfg.PROFILES = {
+ current_6000 = {
+  id = "current_6000",
+  scaleFactor = 1.0,
+  map = {
+   courtHalf = 3000,
+   rampWidth = 800,
+   walkwayWidth = 200,
+   outerRingWidth = 1000,
+   coliseumHalf = 5000,
+   innerDoorHalf = 560,
+   roomDoorHalf = 1000,
+   startHallDoorHalf = 1280,
+   roomDepth = 1560,
+   startHallDepth = 1900,
+   worldBoundsHalf = 6200,
+   courtZ = -128,
+   upperZ = 0,
+   startPitZ = -96,
+  },
+  rooms = {
+   north = { x = 0, y = 4720, z = 36, throneY = 5160, killRadius = 330 },
+   left  = { x = -4550, y = 0, z = 0, shopX = -5210, radius = 540 },
+   right = { x = 4550, y = 0, z = 0, radius = 540 },
+   bottom = { x = 0, y = -4550, z = 0, radius = 540, spawnY = -5350, padY = -4408, gateY = -4060, padRadius = 114 },
+  },
+  combat = {
+   centerSearchHalf = 1024,
+   heroPlaceRadius = 270,
+   safeRadius = 1800,
+   courtPlayableMargin = 220,
+   waveSpawnRadii = { 1900, 2200, 2500 },
+   greevilRadii = { 1550, 2100 },
+   duelArenaOffsetX = 1400,
+   duelSpawnOffset = 520,
+  },
+  et = {
+   gridHalf = 2,
+   tileSize = 480,
+   floorZ = -128,
+   brushMidZ = -168,
+   pitFloorZ = -2048,
+   restorativeThreshold = 0.50,
+  },
+  bossSpawns = {
+   defaultOffsetY = 650,
+   ogreOffsetX = 340,
+   ogreOffsetY = 120,
+   treantOffsetY = 760,
+   mirrorRingRadius = 700,
+   razorOrbitRadius = 1150,
+   razorZoneRadius = 480,
+  },
+ },
+ -- Proposed 1.5x enlarged unified arena ([В] pending owner signoff + local build.cjs sync from 19da7ab6)
+ enlarged_9000 = {
+  id = "enlarged_9000",
+  scaleFactor = 1.5,
+  map = {
+   courtHalf = 4500,
+   rampWidth = 800,
+   walkwayWidth = 200,
+   outerRingWidth = 1000,
+   coliseumHalf = 6500,
+   innerDoorHalf = 560,
+   roomDoorHalf = 1000,
+   startHallDoorHalf = 1280,
+   roomDepth = 1560,
+   startHallDepth = 1900,
+   worldBoundsHalf = 7800,
+   courtZ = -128,
+   upperZ = 0,
+   startPitZ = -96,
+  },
+  rooms = {
+   north = { x = 0, y = 6220, z = 36, throneY = 6660, killRadius = 330 },
+   left  = { x = -6050, y = 0, z = 0, shopX = -6710, radius = 600 },
+   right = { x = 6050, y = 0, z = 0, radius = 600 },
+   bottom = { x = 0, y = -6050, z = 0, radius = 600, spawnY = -6850, padY = -5908, gateY = -5560, padRadius = 114 },
+  },
+  combat = {
+   centerSearchHalf = 1024,
+   heroPlaceRadius = 320,
+   safeRadius = 2800,
+   courtPlayableMargin = 260,
+   waveSpawnRadii = { 2600, 3000, 3400 },
+   greevilRadii = { 2200, 3000 },
+   duelArenaOffsetX = 2100,
+   duelSpawnOffset = 650,
+  },
+  et = {
+   gridHalf = 3,
+   tileSize = 512,
+   floorZ = -128,
+   brushMidZ = -168,
+   pitFloorZ = -2048,
+   restorativeThreshold = 0.50,
+  },
+  bossSpawns = {
+   defaultOffsetY = 900,
+   ogreOffsetX = 480,
+   ogreOffsetY = 160,
+   treantOffsetY = 1050,
+   mirrorRingRadius = 1050,
+   razorOrbitRadius = 1550,
+   razorZoneRadius = 640,
+  },
+ },
+}
+
+function ArenaCfg.active()
+ return ArenaCfg.PROFILES[ArenaCfg.ACTIVE_PROFILE] or ArenaCfg.PROFILES.current_6000
+end
+
+function ArenaCfg.courtLimit(margin)
+ local prof = ArenaCfg.active()
+ local m = tonumber(margin) or prof.combat.courtPlayableMargin or 220
+ return math.max(400, (prof.map.courtHalf or 3000) - m)
+end
+
+function ArenaCfg.clampPointToCourt(center, pos, margin)
+ if not pos then return pos end
+ local cx = center and center.x or 0
+ local cy = center and center.y or 0
+ local lim = ArenaCfg.courtLimit(margin)
+ local dx = math.max(-lim, math.min(lim, (pos.x or 0) - cx))
+ local dy = math.max(-lim, math.min(lim, (pos.y or 0) - cy))
+ if Vector then
+  return Vector(cx + dx, cy + dy, pos.z or 0)
+ end
+ return { x = cx + dx, y = cy + dy, z = pos.z or 0 }
+end
+
+return ArenaCfg
