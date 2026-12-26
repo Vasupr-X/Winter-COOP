@@ -278,7 +278,10 @@ function P.tick(m)
  -- Handle Rot toggle immediately (do not wait for 0.2s C.tick throttle, preventing native Rot self-damage/sound leak!)
  if passiveOn and a.GetToggleState and a:GetToggleState() then
   a:ToggleAbility()
-  if h.EmitSound and m.rotSoundOn then h:EmitSound("Hero_Pudge.Rot") end
+  if h.EmitSound and m.rotSoundOn then
+   if h.StopSound then h:StopSound("Hero_Pudge.Rot") end
+   h:EmitSound("Hero_Pudge.Rot")
+  end
   local channeling=(h.IsChanneling and h:IsChanneling()) and true or false
   if not channeling and t>=(m.rotPushReadyAt or 0) then
    local p=h:GetAbsOrigin()
