@@ -478,12 +478,21 @@ local function run()
    end
    assert(AA.getMiniBlastStepRadius(99) == 250, "getMiniBlastStepRadius must strictly cap at 250")
 
-   -- Verify all Mini Ice Blast VFX created and marker CP1 matches step radius
+   -- Verify single tracked Mini Ice Blast projectile FX per shot (NO stray ice_blast_initial tracer!)
+   -- and marker CP1 matches step radius + CP1 velocity matches (endPos - startPos) / windup
    local markers = env.fxByPath(AA.ASSETS.blastMarkerFx)
    local projs = env.fxByPath(AA.ASSETS.blastProjFx)
-   local launches = env.fxByPath(AA.ASSETS.blastLaunchFx)
+   local strays = env.fxByPath("particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_blast_initial.vpcf")
+   assert(AA.ASSETS.blastLaunchFx == nil, "Unused stray blastLaunchFx must be removed from AA.ASSETS")
+   assert(#strays == 0, "Expected 0 stray ice_blast_initial tracers, got " .. #strays)
    assert(#markers == #expected and markers[1].cps[1].x == 130 and markers[5].cps[1].x == 250, "Marker FX CP1 scale mismatch")
-   assert(#projs == #expected and #launches == #expected, "Missing Mini Ice Blast launch/flight VFX")
+   assert(#projs == #expected, "Expected exactly 1 tracked ice_blast_final FX per shot, got " .. #projs)
+   local startPos = st.boss:GetAbsOrigin() + makeVec(0, 0, 96)
+   local endPos = makeVec(hero:GetAbsOrigin().x, hero:GetAbsOrigin().y, hero:GetAbsOrigin().z + 48)
+   local wantVel = (endPos - startPos) * (1 / AA.CFG.miniBlastWindup)
+   local gotVel = projs[1].cps[1]
+   assert(gotVel and math.abs(gotVel.x - wantVel.x) < 0.05 and math.abs(gotVel.y - wantVel.y) < 0.05 and math.abs(gotVel.z - wantVel.z) < 0.05,
+    "Projectile CP1 must equal velocity (endPos - startPos) / windup, not raw targetPos")
 
    -- Abort cleanup test before dodge/hit subtests
    mgr:abort("aa_pkg5_cycle_done")

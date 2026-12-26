@@ -57,14 +57,13 @@ function AA.getPhaseConfig(phaseId)
  return AA.PHASE_CFG[phaseId] or AA.PHASE_CFG.phase_1
 end
 
--- All 7 VPCF paths verified present in patch 7052 vpk_paths.txt.
+-- All 6 VPCF paths verified present in patch 7052 vpk_paths.txt.
 -- NOTE (L3/L4 unverified): CP layouts on binary .vpcf_c files have not been inspected inside VPK;
 -- confirm visual scale/trajectory in owner L4 playtest (see CP assignments below).
 AA.ASSETS = {
  vortexFx = "particles/units/heroes/hero_ancient_apparition/ancient_ice_vortex.vpcf",
  blastFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_blast_explode.vpcf",
  blastProjFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_blast_final.vpcf",
- blastLaunchFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_blast_initial.vpcf",
  blastMarkerFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_blast_marker.vpcf",
  snowballFx = "particles/neutral_fx/tusk_frostmage_snowball.vpcf",
  snowballImpactFx = "particles/neutral_fx/tusk_frostmage_snowball_impact.vpcf",
@@ -452,19 +451,13 @@ function AA.fireMiniIceBlast(mgr, st, targetUnit, opts)
  local teleFx = nil
  local projFx = nil
  if ParticleManager then
-  local launchFx = ParticleManager:CreateParticle(AA.ASSETS.blastLaunchFx, PATTACH_WORLDORIGIN, nil)
-  ParticleManager:SetParticleControl(launchFx, 0, startPos)
-  ParticleManager:SetParticleControl(launchFx, 1, targetPos)
-  ParticleManager:ReleaseParticleIndex(launchFx)
-
   teleFx = ParticleManager:CreateParticle(AA.ASSETS.blastMarkerFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(teleFx, 0, targetPos)
   ParticleManager:SetParticleControl(teleFx, 1, Vector(radius, 1, 1))
   mgr:trackParticle(teleFx)
 
   local delta = endPos - startPos
-  local speed = math.max(200, delta:Length() / math.max(0.1, windup))
-  local vel = delta:Normalized() * speed
+  local vel = delta * (1 / math.max(0.1, windup))
   local scale = 0.6 + step * 0.16
   projFx = ParticleManager:CreateParticle(AA.ASSETS.blastProjFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(projFx, 0, startPos)
@@ -615,7 +608,6 @@ function AA.precache(ctx)
  PrecacheResource("particle", AA.ASSETS.vortexFx, ctx)
  PrecacheResource("particle", AA.ASSETS.blastFx, ctx)
  PrecacheResource("particle", AA.ASSETS.blastProjFx, ctx)
- PrecacheResource("particle", AA.ASSETS.blastLaunchFx, ctx)
  PrecacheResource("particle", AA.ASSETS.blastMarkerFx, ctx)
  PrecacheResource("particle", AA.ASSETS.snowballFx, ctx)
  PrecacheResource("particle", AA.ASSETS.snowballImpactFx, ctx)

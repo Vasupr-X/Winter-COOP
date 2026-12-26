@@ -447,14 +447,16 @@ local function runSuite()
   log = function() end,
   fx = {
    oilFire = "particles/units/heroes/hero_batrider/batrider_firefly_path_groundfire.vpcf",
+   oilFireB = "particles/units/heroes/hero_batrider/batrider_firefly_path_groundfire_b.vpcf",
+   oilPool = "particles/units/heroes/hero_batrider/batrider_oil_pool.vpcf",
+   oilPoolColor = "particles/units/heroes/hero_batrider/batrider_oil_pool_color.vpcf",
    oil = "particles/units/heroes/hero_batrider/batrider_stickynapalm_impact.vpcf",
-   oilSpot = "particles/units/heroes/hero_batrider/batrider_stickynapalm_impact_goop.vpcf",
    oilSmoke = "particles/units/heroes/hero_batrider/batrider_stickynapalm_smoke.vpcf",
    ring = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
    ropeBat = "particles/units/heroes/hero_batrider/batrider_flaming_lasso.vpcf",
    blastBat = "particles/units/heroes/hero_batrider/batrider_flamebreak_explosion.vpcf",
    calldownMarker = "particles/units/heroes/hero_gyrocopter/gyro_calldown_marker.vpcf",
-   pitchTrail = "particles/units/heroes/hero_batrider/batrider_flamebreak_trail_1.vpcf",
+   pitchTrail = "particles/units/heroes/hero_batrider/batrider_flamebreak.vpcf",
    fire5 = "particles/units/heroes/hero_batrider/batrider_firefly.vpcf",
    mini = "particles/units/heroes/hero_batrider/batrider_flamebreak.vpcf",
    link = "particles/units/heroes/hero_wisp/wisp_tether.vpcf",
@@ -463,7 +465,6 @@ local function runSuite()
    healJ = "particles/units/heroes/hero_necrolyte/necrolyte_pulse_friend_explosion.vpcf",
   },
   models = {
-   pool = "models/props_nature/puddles_goodside_00.vmdl",
    molotov = "models/heroes/batrider/batrider_molotov.vmdl",
   },
  }
@@ -813,30 +814,35 @@ local function runSuite()
   ab.napalm._cursorPos = makeVec(200, 0, 128)
   F.cast(m, { unit = h, ability = ab.napalm }, h, m.on)
   assert(m.oil and #m.oil == 1, "Expected 1 oil puddle after Napalm cast")
-  assert(countTable(activeProps) == 7, "Expected 7 puddle props")
+  assert(countTable(activeProps) == 0, "Cohesive oil puddle must spawn 0 water puddle props")
+  assert(countTable(activeParticles) == 3, "Unignited oil puddle must keep exactly 3 persistent FX (oilPool + oilPoolColor + oilSmoke)")
   assert(oilFireCreates == 0, "Unignited puddle must spawn 0 oilFire particles")
+  for _, rec in pairs(particleHistory) do
+   assert(rec.path ~= X.fx.ring, "Oil puddle must NOT spawn darkmoon_generic_aoe clutter")
+   assert(not tostring(rec.path):find("impact_goop", 1, true), "Oil puddle must NOT spam oilSpot goop bursts")
+  end
 
   -- Ignite puddle using Firefly modifier in F.tick
   h:SetAbsOrigin(makeVec(200, 0, 128))
   h:AddNewModifier(h, ab.firefly, "modifier_batrider_firefly", { duration = -1 })
   F.tick(m, nil, h, m.on)
   assert(m.oil[1].fire == true, "Puddle should ignite under Firefly")
-  assert(oilFireCreates == 7, "Ignited puddle must spawn exactly 7 persistent oilFire particles (1+6), got " .. tostring(oilFireCreates))
+  assert(oilFireCreates == 8, "Ignited puddle must spawn exactly 8 persistent groundfire particles (oilFire + oilFireB + 6 ring), got " .. tostring(oilFireCreates))
 
   -- Run 12 more 0.5s ticks (6 seconds total): MUST spawn 0 additional oilFire particles!
   for _ = 1, 12 do
    advance(0.5, 0.1)
    F.tick(m, nil, h, m.on)
   end
-  assert(oilFireCreates == 7, "Ignited puddle MUST NOT spam oilFire particles every 0.5s tick! got total=" .. tostring(oilFireCreates))
+  assert(oilFireCreates == 8, "Ignited puddle MUST NOT spam oilFire particles every 0.5s tick! got total=" .. tostring(oilFireCreates))
 
-  -- Refresh check when one flame slot is missing: restores only 1 (never > 7 active)
+  -- Refresh check when one flame slot is missing: restores only 1 (never > 8 active)
   local lost = m.oil[1].flames[3]
   m.oil[1].flames[3] = nil
   X.cut(lost)
   advance(0.55, 0.1)
   F.tick(m, nil, h, m.on)
-  assert(oilFireCreates == 8, "Expected only 1 missing flame slot refreshed, got total=" .. tostring(oilFireCreates))
+  assert(oilFireCreates == 9, "Expected only 1 missing flame slot refreshed, got total=" .. tostring(oilFireCreates))
 
   -- Let puddle expire naturally past C.puddle (9s) -> zero leaks, zero double-destroys
   advance(4.0, 0.2)

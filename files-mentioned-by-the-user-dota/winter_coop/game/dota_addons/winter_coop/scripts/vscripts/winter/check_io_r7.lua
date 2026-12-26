@@ -255,7 +255,14 @@ local function runSuite()
    fxCreated[#fxCreated + 1] = { id = id, path = path }
    return id
   end,
-  SetParticleControl = function() end,
+  SetParticleControl = function(_, id, cp, val)
+   for _, rec in ipairs(fxCreated) do
+    if rec.id == id then
+     rec.cps = rec.cps or {}
+     rec.cps[cp] = val
+    end
+   end
+  end,
   DestroyParticle = function(_, id) activeFx[id] = nil end,
   ReleaseParticleIndex = function() end,
  }
@@ -355,9 +362,16 @@ local function runSuite()
   valid = function(u) return u and not u:IsNull() end,
   live = function(u) return u and not u:IsNull() and u:IsAlive() end,
   now = function() return now end,
-  particle = function(key) return ParticleManager:CreateParticle(X.fx[key] or key) end,
-  pop = function(key)
+  particle = function(key, p, r)
    local id = ParticleManager:CreateParticle(X.fx[key] or key)
+   if p then ParticleManager:SetParticleControl(id, 0, p) end
+   if r then ParticleManager:SetParticleControl(id, 1, makeVec(r, r, r)) end
+   return id
+  end,
+  pop = function(key, p, r)
+   local id = ParticleManager:CreateParticle(X.fx[key] or key)
+   if p then ParticleManager:SetParticleControl(id, 0, p) end
+   if r then ParticleManager:SetParticleControl(id, 1, makeVec(r, r, r)) end
    ParticleManager:DestroyParticle(id, false)
   end,
   cut = function(id) if id then ParticleManager:DestroyParticle(id, false) end end,
@@ -735,6 +749,8 @@ local function runSuite()
   assert(m.portals and m.portals.active, "Single cast must immediately activate portal pair A+B")
   assert(countActiveFx() == 2, "Pair A+B must have exactly 2 persistent TI7 marker FX")
   assert(fxCreated[1].path == X.fx.portalA and fxCreated[2].path == X.fx.portalB, "Portal FX must use TI7 Arcana wisp_relocate_marker_ti7* particles")
+  assert(fxCreated[1].cps and fxCreated[1].cps[0] ~= nil and fxCreated[1].cps[1] == nil, "Portal A must set CP0 only (CP1 NOT polluted with 110)")
+  assert(fxCreated[2].cps and fxCreated[2].cps[0] ~= nil and fxCreated[2].cps[1] == nil, "Portal B must set CP0 only (CP1 NOT polluted with 110)")
   assert(countActiveTimers() == 1, "Portal placement must start exactly 1 high-frequency thinker")
 
   -- Fast hero steps into A; 0.05s thinker teleports hero to B and prevents ping-pong!
@@ -743,6 +759,11 @@ local function runSuite()
   a2:SetAbsOrigin(portalAVec)
   a2:AddNewModifier(h, nil, "modifier_wc_greevil_drag", { duration = 5 })
   stepTimers(now + 0.06)
+  for _, rec in ipairs(fxCreated) do
+   if rec.path == X.fx.portalTp or rec.path == X.fx.portalTpOut then
+    assert(rec.cps and rec.cps[1] == nil, "Portal teleport burst must NOT pollute CP1 with 110")
+   end
+  end
   assert((a1:GetAbsOrigin() - makeVec(1000, 0, 0)):Length2D() < 20, "0.05s portal thinker must teleport a1 from A to B")
   assert((a2:GetAbsOrigin() - portalAVec):Length2D() < 20, "Hero with Greevils must NOT be teleported through portal")
   local posAfterTp = a1:GetAbsOrigin()
@@ -766,10 +787,23 @@ local function runSuite()
   stepTimers(now + 0.10)
   assert(countActiveTimers() == 0, "Portal thinker must auto-stop after cleanup")
 
-  -- Verify expiry cleanup (single cast spawns full pair)
+  -- Verify Portal B seamless periodic visual refresh across full 25s lifetime + expiry cleanup
+  fxCreated = {}
   castAs(spells.move, h, nil, makeVec(1000, 0, 0))
   assert(countActiveFx() == 2 and countActiveTimers() == 1)
-  stepTimers(now + IoR7.CFG.portalDuration + 0.1)
+  local portalBCreates = 0
+  for step = 1, 24 do
+   stepTimers(now + 1.0)
+   assert(countActiveFx() == 2, "Exactly 2 persistent portal FX must stay active across 25s (step " .. step .. ", got " .. countActiveFx() .. ")")
+  end
+  for _, rec in ipairs(fxCreated) do
+   if rec.path == X.fx.portalB then
+    portalBCreates = portalBCreates + 1
+    assert(rec.cps and rec.cps[1] == nil, "Refreshed Portal B must NOT pollute CP1 with 110")
+   end
+  end
+  assert(portalBCreates >= 8, "Portal B must seamlessly refresh across 25s lifetime (got " .. portalBCreates .. " creates)")
+  stepTimers(now + IoR7.CFG.portalDuration - 24.0 + 0.2)
   assert(countActiveFx() == 0 and countActiveTimers() == 0 and IoR7.activePortals[h:entindex()] == nil, "Expired portals must clear FX, state, and auto-stop thinker")
  end
 

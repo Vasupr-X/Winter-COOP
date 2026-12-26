@@ -547,11 +547,14 @@ local function testCallingAndAlpha(env)
   end
  end
 
+ local ArenaCfg = require("winter.arena_cfg")
+ local wantMaxR = math.min(3000, ArenaCfg.courtLimit())
+ local wantMaxSpirits = math.min(18, 4 + math.floor((wantMaxR - 340) / 190))
  assert(#Combat.zones == 1, "The Calling must still be active at +40s while hero stays inside")
- assert(z.r == 3000, "The Calling must cap cleanly at maxRadius=3000, got " .. tostring(z.r))
- assert(aoeFx.cps[1] and math.abs(aoeFx.cps[1].x - 3000) < 0.01, "aoe FX CP1 must track live radius 3000")
- assert(indFx.cps[1] and math.abs(indFx.cps[1].x - 3000) < 0.01, "indicator FX CP1 must track live radius 3000")
- assert(#z.spirits == 18, "Expected spirit count to scale up to maxSpirits=18 at r=3000, got " .. tostring(#z.spirits))
+ assert(z.r == wantMaxR, "The Calling must clamp cleanly to min(3000, courtLimit())=" .. tostring(wantMaxR) .. ", got " .. tostring(z.r))
+ assert(aoeFx.cps[1] and math.abs(aoeFx.cps[1].x - wantMaxR) < 0.01, "aoe FX CP1 must track live clamped maxR")
+ assert(indFx.cps[1] and math.abs(indFx.cps[1].x - wantMaxR) < 0.01, "indicator FX CP1 must track live clamped maxR")
+ assert(#z.spirits == wantMaxSpirits, "Expected spirit count to scale up to " .. tostring(wantMaxSpirits) .. " at r=" .. tostring(wantMaxR) .. ", got " .. tostring(#z.spirits))
 
  -- Simulate spirit silence + unrelated silence from another caster
  local otherBoss = env.makeUnit("npc_winter_blood", makeVec(500, 0, 128), DOTA_TEAM_BADGUYS, false)
@@ -574,7 +577,7 @@ local function testCallingAndAlpha(env)
  env.setTime(exitTime + 1.5)
  Combat.tick(team, env.getTime())
  assert(#Combat.zones == 1, "Zone should still be holding at +1.5s after exit")
- assert(z.r == 3000, "Zone radius should hold during emptyFade=3.0s before shrinking, got " .. tostring(z.r))
+ assert(z.r == wantMaxR, "Zone radius should hold during emptyFade=3.0s before shrinking, got " .. tostring(z.r))
 
  -- Re-enter before emptyFade expires -> countdown resets and zone persists again!
  hero:SetAbsOrigin(makeVec(100, 0, 128))
@@ -597,13 +600,13 @@ local function testCallingAndAlpha(env)
  Combat.tick(team, exit2)
  env.setTime(exit2 + 2.5)
  Combat.tick(team, env.getTime())
- assert(#Combat.zones == 1 and z.r == 3000, "Zone must still hold at +2.5s empty")
+ assert(#Combat.zones == 1 and z.r == wantMaxR, "Zone must still hold at +2.5s empty")
  env.setTime(exit2 + 3.0)
  Combat.tick(team, env.getTime())
- assert(#Combat.zones == 1 and z.r == 3000 and z.shrinking == true, "Zone must start shrinking at +3.0s empty")
+ assert(#Combat.zones == 1 and z.r == wantMaxR and z.shrinking == true, "Zone must start shrinking at +3.0s empty")
  env.setTime(exit2 + 13.0)
  Combat.tick(team, env.getTime())
- assert(#Combat.zones == 1 and math.abs(z.r - 2100) < 0.01, "Zone must shrink at 90 u/s (expected 2100, got " .. tostring(z.r) .. ")")
+ assert(#Combat.zones == 1 and math.abs(z.r - (wantMaxR - 900)) < 0.01, "Zone must shrink at 90 u/s (expected " .. tostring(wantMaxR - 900) .. ", got " .. tostring(z.r) .. ")")
  for step = 1, 50 do
   env.setTime(exit2 + 13.0 + step * 0.5)
   Combat.tick(team, env.getTime())
@@ -666,10 +669,13 @@ local function testSpiritSiphon(env)
  assert(#Combat.siphons == 1, "C.order must start Spirit Siphon when hero is inside siphonRange")
  local sfx1 = env.findActiveFxByPath("particles/units/heroes/hero_death_prophet/death_prophet_spiritsiphon.vpcf")
  assert(sfx1 ~= nil, "Spirit Siphon must create death_prophet_spiritsiphon.vpcf")
- assert(sfx1.entBinds[0] and sfx1.entBinds[0].ent == dp and sfx1.entBinds[0].bone == "attach_hitloc",
-  "Siphon CP0 must attach to DP attach_hitloc")
- assert(sfx1.entBinds[1] and sfx1.entBinds[1].ent == hero and sfx1.entBinds[1].bone == "attach_hitloc",
-  "Siphon CP1 must attach to target hero attach_hitloc")
+ assert(sfx1.attach == PATTACH_ABSORIGIN_FOLLOW and sfx1.owner == dp, "Spirit Siphon must attach via PATTACH_ABSORIGIN_FOLLOW on DP")
+ assert(sfx1.entBinds[0] and sfx1.entBinds[0].ent == dp and sfx1.entBinds[0].attach == PATTACH_POINT_FOLLOW and sfx1.entBinds[0].bone == "attach_hitloc",
+  "Siphon CP0 must attach to DP attach_hitloc via PATTACH_POINT_FOLLOW")
+ assert(sfx1.entBinds[1] and sfx1.entBinds[1].ent == hero and sfx1.entBinds[1].attach == PATTACH_POINT_FOLLOW and sfx1.entBinds[1].bone == "attach_hitloc",
+  "Siphon CP1 must attach to target hero attach_hitloc via PATTACH_POINT_FOLLOW")
+ assert(sfx1.cps[5] and math.abs(sfx1.cps[5].x - 5.0) < 1e-4, "Siphon CP5 must set 5.0s duration")
+ assert(sfx1.cps[11] and sfx1.cps[11].x == 1, "Siphon CP11 must be initialized to Vector(1,0,0)")
  assert(hero:HasModifier("modifier_wc_spirit_siphon_slow"), "Target must receive modifier_wc_spirit_siphon_slow")
  assert(hero:FindModifierByName("modifier_wc_spirit_siphon_slow"):GetModifierMoveSpeedBonus_Percentage() == -15)
 

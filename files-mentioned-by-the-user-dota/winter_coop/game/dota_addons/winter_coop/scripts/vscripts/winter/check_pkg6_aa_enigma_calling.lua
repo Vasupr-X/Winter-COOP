@@ -640,25 +640,35 @@ local function testEnigma()
   mgr:start("boss_enigma", 2, env.now)
   local st = assert(mgr.active.enigmaState)
   st.boss:SetAbsOrigin(makeVec(0, 0, 128))
+  -- Owner-approved: <5 pairs (<10 eidolons) must NOT start merge/gravity pull!
   Enigma.spawnEidolon(mgr, st, makeVec(-100, 0, 128), false)
   Enigma.spawnEidolon(mgr, st, makeVec(100, 0, 128), false)
+  assert(not Enigma.tryEidolonMerge(mgr, st) and not st.merging, "Merge must NOT start with only 2 eidolons (1 pair)")
+  for i = 3, 10 do
+   Enigma.spawnEidolon(mgr, st, makeVec((i - 5) * 30, 0, 128), false)
+  end
 
-  local started = Enigma.tryEidolonMerge(mgr, st)
-  assert(started == true and st.merging == true)
+  local started, planned = Enigma.tryEidolonMerge(mgr, st)
+  assert(started == true and planned == 5 and st.merging == true, "10 tier-0 eidolons (5 pairs) must start merge")
+  assert(Enigma.CFG.mergeCadence == 1.4, "Enigma mergeCadence must be 1.4s")
   assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 3600u must be pulled (<=3750u)")
   assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 3900u must NOT be pulled (>3750u)")
 
-  -- Verify visual field & rings CP1 match 3750
-  local sawFieldCp, sawRingsCp = false, false
+  -- Verify visual field & rings CP1 match 3750 and perimeter FX clamps to min(3750, courtLimit)
+  local sawFieldCp, sawRingsCp, sawPerimCp = false, false, false
+  local wantPerimR = math.min(3750, ArenaCfg.courtLimit())
   for _, fx in ipairs(env.createdFx) do
    if fx.path == Enigma.ASSETS.scepterFieldFx and fx.cps[1] and math.abs(fx.cps[1].x - 3750) < 1e-3 then
     sawFieldCp = true
    elseif fx.path == Enigma.ASSETS.scepterRingsFx and fx.cps[1] and math.abs(fx.cps[1].x - 3750) < 1e-3 then
     sawRingsCp = true
+   elseif fx.path == Enigma.ASSETS.telegraphFx and fx.cps[1] and math.abs(fx.cps[1].x - wantPerimR) < 1e-3 then
+    sawPerimCp = true
    end
   end
   assert(sawFieldCp, "enigma_gravity_effect.vpcf CP1.x must be 3750")
   assert(sawRingsCp, "enigma_gravity_effect_rings.vpcf CP1.x must be 3750")
+  assert(sawPerimCp, "Readable gravity pull perimeter FX CP1.x must match min(3750, courtLimit)")
 
   -- Connector FX strictly only on heroIn (1 connector)
   local connCount = 0
@@ -678,6 +688,7 @@ local function testEnigma()
    StartIntervalThink = function() end,
    Destroy = function(s) s._destroyed = true end,
   }, { __index = modifier_wc_enigma_scepter_pull })
+  local savedNow = env.now
   spMod:OnCreated(spKv)
   -- Pull for 1.0s (20 ticks of 0.05s? Modifier clamps dt<=0.1, so 30Hz ticks: 33 * 0.03 = 0.99s -> ~148.5u)
   for _ = 1, 20 do
@@ -701,14 +712,21 @@ local function testEnigma()
    assertNear(heroIn:GetAbsOrigin().x, xBeforeBlock, 1e-3, "Must yield to " .. blocker)
    heroIn:RemoveModifierByName(blocker)
   end
+  env.now = savedNow
 
-  -- Finish merge -> cleans up pull modifier & all gravity FX immediately; merge burst clears after 1.0s
-  advance(1.0)
-  assert(st.merging == false, "Merge should finish cleanly after pair merges")
+  -- Continuous pull over 5 x 1.4s = 7.0s (still active at 6.9s, then 5th merge at 7.0s, finishes remaining t1 pairs at 9.8s)
+  advance(6.9)
+  assert(st.merging == true and st.mergePairsDone == 4, "Merge pull must stay active continuously across ~7.0s (4 merges at 6.9s, got " .. tostring(st.mergePairsDone) .. ")")
+  assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Pull modifier must remain active during 7.0s continuous pull")
+  advance(0.2)
+  assert(st.merging == true and st.mergePairsDone == 5, "5th sequential merge must complete at ~7.0s (got " .. tostring(st.mergePairsDone) .. ")")
+  advance(3.0) -- past 7 * 1.4s = 9.8s (5 t0->t1 + 2 t1->t2, zero tier-2 re-merge!)
+  assert(st.merging == false and st.mergePairsDone == 7, "Merge should finish cleanly after 7 merges (no tier-2 re-merge)")
   assert(not heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Pull modifier must clear on merge end")
   for _, fx in ipairs(env.createdFx) do
    if fx.path == Enigma.ASSETS.scepterFieldFx
     or fx.path == Enigma.ASSETS.scepterRingsFx
+    or fx.path == Enigma.ASSETS.telegraphFx
     or fx.path == Enigma.ASSETS.scepterConnectorFx then
     assert(fx.destroyed and fx.released, "Gravity FX must release immediately on merge end: " .. fx.path)
    end
@@ -717,9 +735,11 @@ local function testEnigma()
   assert(liveFxCount() == 0, "All FX (including merge burst) must release cleanly: " .. liveFxCount())
   assert(#env.doubleDestroyed == 0, "Double destroyed FX in Enigma test")
 
-  -- Also verify boss death cleanup mid-merge
-  Enigma.spawnEidolon(mgr, st, makeVec(-100, 0, 128), false)
-  Enigma.spawnEidolon(mgr, st, makeVec(100, 0, 128), false)
+  -- Also verify boss death cleanup mid-merge (10 tier-0 eidolons)
+  st.eidolons = {}
+  for i = 1, 10 do
+   Enigma.spawnEidolon(mgr, st, makeVec((i - 5) * 30, 0, 128), false)
+  end
   assert(Enigma.tryEidolonMerge(mgr, st) == true and st.merging == true)
   assert(liveFxCount() > 0)
   st.boss:ForceKill(false)
@@ -824,16 +844,20 @@ local function testCalling()
    if spec.victim and spec.victim:IsAlive() then spec.victim._hp = math.max(0, spec.victim._hp - spec.damage) end
    return spec.damage
   end
+  local forwardCalls = {}
   _G.ParticleManager = {
    CreateParticle = function(_, path)
     local id = nextFxId; nextFxId = nextFxId + 1
-    createdFx[id] = { id = id, path = path, cps = {}, destroyed = false, released = false }
+    createdFx[id] = { id = id, path = path, cps = {}, fwd = {}, destroyed = false, released = false }
     return id
    end,
    SetParticleControl = function(_, id, cp, val)
     if createdFx[id] then createdFx[id].cps[cp] = makeVec(val.x, val.y, val.z) end
    end,
-   SetParticleControlForward = function() end,
+   SetParticleControlForward = function(_, id, cp, val)
+    if createdFx[id] then createdFx[id].fwd[cp] = makeVec(val.x, val.y, val.z) end
+    forwardCalls[#forwardCalls + 1] = { id = id, path = createdFx[id] and createdFx[id].path, cp = cp, val = makeVec(val.x, val.y, val.z) }
+   end,
    DestroyParticle = function(_, id)
     local r = createdFx[id]
     if not r then doubleDestroy[#doubleDestroy + 1] = id return end
@@ -902,19 +926,43 @@ local function testCalling()
   local slow = assert(hero:FindModifierByName("modifier_wc_calling_slow"))
   assert(slow:GetModifierMoveSpeedBonus_Percentage() == -15, "Slow inside zone must be -15%")
 
-  -- Expand at 100 u/s: +1.9s -> r=530 -> 5 spirits uniformly spaced immediately!
-  now = now + 1.9
+  -- Expand smoothly at 100 u/s across n: 4 -> 5 boundary in 0.05s steps!
+  -- Verify NO teleport/snap of existing spirit #2 AND new spirit #5 spawns directly on perimeter r=z.r (not z.pos!)
+  for _ = 1, 37 do
+   now = now + 0.05
+   Combat.tick(team, now)
+  end
+  assert(#z.spirits == 4)
+  local sp2PhaseBefore = z.spirits[2].phase
+  now = now + 0.05 -- +1.90s total -> r=530 -> n jumps 4 -> 5!
   Combat.tick(team, now)
   assertNear(z.r, 530, 1e-2, "After 1.9s at 100 u/s radius must be 530")
+  assert(#z.spirits == 5, "Expected 5 spirits at r=530")
+  local targetPhase2 = (2 - 1) * (2 * math.pi / 5)
+  local stepMoved = math.abs(z.spirits[2].phase - sp2PhaseBefore)
+  assert(stepMoved <= Combat.cfg.phaseBlendSpeed * 0.05 + 1e-4, "Spirit #2 snapped instead of blending smoothly! delta=" .. tostring(stepMoved))
+  assert(math.abs(z.spirits[2].phase - targetPhase2) > 0.05, "Spirit #2 must converge gradually, not teleport on single 0.05s tick")
+  local sp5SpawnDist = (z.spirits[5].prev - z.pos):Length2D()
+  assertNear(sp5SpawnDist, z.r, 1e-2, "New spirit #5 must spawn directly on orbit perimeter r=z.r, not at center z.pos")
+  assert(createdFx[z.spirits[5].fx].fwd[0] ~= nil and createdFx[z.spirits[5].trail].fwd[0] ~= nil,
+   "Both spirit run_model and trail must receive tangent SetParticleControlForward")
+  -- After ~0.50s more of 0.05s ticks (spirit #4 shifts 3*pi/2 -> 6*pi/5 = 0.942 rad @ 2.5 rad/s -> ~0.38s), all 5 converge!
+  for _ = 1, 10 do
+   now = now + 0.05
+   Combat.tick(team, now)
+  end
   assertUniformSpirits(z, 5, 1e-3)
 
-  -- Expand to max r=3000 (need +24.7s from 530) -> 18 spirits uniformly spaced (2*pi/18)
+  -- Expand to inner_5280 arena-clamped max r = min(3000, 2440) = 2440 -> 15 spirits
+  local ArenaCfg = require("winter.arena_cfg")
+  local wantMaxR = math.min(3000, ArenaCfg.courtLimit())
+  local wantMaxSpirits = math.min(18, 4 + math.floor((wantMaxR - 340) / 190))
   for _ = 1, 25 do
    now = now + 1.0
    Combat.tick(team, now)
   end
-  assertNear(z.r, 3000, 1e-3, "Calling must cap cleanly at r=3000")
-  assertUniformSpirits(z, 18, 1e-3)
+  assertNear(z.r, wantMaxR, 1e-3, "Calling must clamp cleanly to min(3000, ArenaCfg.courtLimit())=" .. tostring(wantMaxR))
+  assertUniformSpirits(z, wantMaxSpirits, 1e-3)
 
   -- Spirit collision test: move hero directly onto spirit #1 -> exact 65 dmg + 1.5s silence!
   local sp1Pos = z.spirits[1].prev
@@ -932,9 +980,9 @@ local function testCalling()
   now = now + 0.1
   Combat.tick(team, now)
   assert(not hero:HasModifier("modifier_wc_calling_slow"), "Slow must clear on exit")
-  now = now + 2.5 -- 2.5s < 3.0s: STILL holding at 3000!
+  now = now + 2.5 -- 2.5s < 3.0s: STILL holding at wantMaxR!
   Combat.tick(team, now)
-  assertNear(z.r, 3000, 1e-3, "Zone must hold at 3000 during 3.0s empty timer")
+  assertNear(z.r, wantMaxR, 1e-3, "Zone must hold at maxR during 3.0s empty timer")
   assert(not z.shrinking, "Zone must NOT shrink before 3.0s empty")
 
   -- Re-enter at 2.5s -> resets empty timer!
@@ -950,13 +998,13 @@ local function testCalling()
   Combat.tick(team, now)
   now = exitAt + 2.9
   Combat.tick(team, now)
-  assertNear(z.r, 3000, 1e-3, "Fresh 3.0s empty timer must hold until 3.0s after re-exit")
+  assertNear(z.r, wantMaxR, 1e-3, "Fresh 3.0s empty timer must hold until 3.0s after re-exit")
   now = exitAt + 3.0
   Combat.tick(team, now)
-  assert(z.shrinking == true and math.abs(z.r - 3000) < 1e-3, "Must begin shrinking at exactly 3.0s empty")
-  now = exitAt + 13.0 -- 10s of shrink at 90 u/s = 900u shrunk -> 2100
+  assert(z.shrinking == true and math.abs(z.r - wantMaxR) < 1e-3, "Must begin shrinking at exactly 3.0s empty")
+  now = exitAt + 13.0 -- 10s of shrink at 90 u/s = 900u shrunk
   Combat.tick(team, now)
-  assertNear(z.r, 2100, 1e-2, "Must shrink at 90 u/s after 3.0s empty")
+  assertNear(z.r, wantMaxR - 900, 1e-2, "Must shrink at 90 u/s after 3.0s empty")
   assertUniformSpirits(z, #z.spirits, 1e-3)
 
   -- Continue shrinking until zone disappears at r<=0 -> 100% particle cleanup!

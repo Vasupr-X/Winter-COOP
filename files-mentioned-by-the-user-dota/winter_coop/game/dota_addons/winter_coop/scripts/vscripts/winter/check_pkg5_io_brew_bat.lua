@@ -481,12 +481,14 @@ local function runSuite()
    dome = "particles/units/heroes/hero_arc_warden/arc_warden_magnetic.vpcf",
    rift = "particles/units/heroes/hero_puck/puck_waning_rift.vpcf",
    oilFire = "particles/units/heroes/hero_batrider/batrider_firefly_path_groundfire.vpcf",
+   oilFireB = "particles/units/heroes/hero_batrider/batrider_firefly_path_groundfire_b.vpcf",
+   oilPool = "particles/units/heroes/hero_batrider/batrider_oil_pool.vpcf",
+   oilPoolColor = "particles/units/heroes/hero_batrider/batrider_oil_pool_color.vpcf",
    oil = "particles/units/heroes/hero_batrider/batrider_stickynapalm_impact.vpcf",
-   oilSpot = "particles/units/heroes/hero_batrider/batrider_stickynapalm_impact_goop.vpcf",
    oilSmoke = "particles/units/heroes/hero_batrider/batrider_stickynapalm_smoke.vpcf",
    ropeBat = "particles/units/heroes/hero_batrider/batrider_flaming_lasso.vpcf",
    blastBat = "particles/units/heroes/hero_batrider/batrider_flamebreak_explosion.vpcf",
-   pitchTrail = "particles/units/heroes/hero_batrider/batrider_flamebreak_trail_1.vpcf",
+   pitchTrail = "particles/units/heroes/hero_batrider/batrider_flamebreak.vpcf",
    calldownMarker = "particles/units/heroes/hero_gyrocopter/gyro_calldown_marker.vpcf",
    ring = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
    slam = "particles/units/heroes/hero_primal_beast/primal_beast_pulverize_hit.vpcf",
@@ -494,7 +496,6 @@ local function runSuite()
    fire5 = "particles/units/heroes/hero_batrider/batrider_firefly.vpcf",
   },
   models = {
-   pool = "models/props_nature/puddles_goodside_00.vmdl",
    molotov = "models/heroes/batrider/batrider_molotov.vmdl",
   },
   log = function() end,
@@ -983,74 +984,91 @@ local function runSuite()
   F.cast(bm, { unit = bat, ability = napalm }, bat, bm.on)
   napalm._cursorPos = makeVec(650, 0, 0)
   F.cast(bm, { unit = bat, ability = napalm }, bat, bm.on)
-  local sawOilPool = false
-  for _, fx in ipairs(fxCreated) do if fx.path == "particles/units/heroes/hero_batrider/batrider_oil_pool.vpcf" then sawOilPool = true end end
-  assert(sawOilPool, "Napalm must spawn native batrider_oil_pool.vpcf")
+  local sawOilPool, sawOilPoolColor = false, false
+  for _, fx in ipairs(fxCreated) do
+   if fx.path == "particles/units/heroes/hero_batrider/batrider_oil_pool.vpcf" then sawOilPool = true end
+   if fx.path == "particles/units/heroes/hero_batrider/batrider_oil_pool_color.vpcf" then sawOilPoolColor = true end
+   assert(fx.path ~= X.fx.ring, "Oil puddle must NOT spawn darkmoon_generic_aoe clutter")
+   assert(not tostring(fx.path):find("impact_goop", 1, true), "Oil puddle must NOT spawn oilSpot goop bursts")
+  end
+  assert(sawOilPool and sawOilPoolColor, "Napalm must spawn native batrider_oil_pool.vpcf + batrider_oil_pool_color.vpcf")
+  assert(countMap(activeProps) == 0, "Napalm must spawn 0 Radiant water puddle props")
 
   local foe = makeUnit("npc_dota_creep_badguys", DOTA_TEAM_BADGUYS, makeVec(-200, 0, 0), { isHero = false, hp = 500, winterFoe = true })
   F.explode(bm, bat, flame, makeVec(-200, 0, 0))
   assert(bm.oil[1].fire == true and bm.oil[2].fire ~= true, "Neighbor puddle must ignite staggered after 0.08s, not synchronously")
   advance(0.10, 0.02)
   assert(bm.oil[2].fire == true, "Neighbor puddle must ignite after 0.08s stagger")
+  local sawFireB = false
+  for _, fx in ipairs(fxCreated) do
+   if fx.path == "particles/units/heroes/hero_batrider/batrider_firefly_path_groundfire_b.vpcf" then sawFireB = true end
+  end
+  assert(sawFireB, "Ignited puddle must spawn cohesive batrider_firefly_path_groundfire_b.vpcf")
   local burnMod = foe:FindModifierByName("modifier_wc_bat_burn")
   assert(burnMod and burnMod:GetEffectName() == "particles/units/heroes/hero_batrider/batrider_flamebreak_debuff.vpcf", "Flamebreak burn must use modifier_wc_bat_burn with batrider_flamebreak_debuff.vpcf")
   local hpAfterHit = foe:GetHealth()
   advance(1.05, 0.05)
   assert(foe:GetHealth() < hpAfterHit, "modifier_wc_bat_burn must deal periodic DoT")
 
-  -- Cleanup order: DestroyParticle(false) BEFORE prop_remove (verify per puddle!)
+  -- Cleanup: soft DestroyParticle(false) on ALL puddle & fire FX, 0 props, 0 leaks
   eventOrder = {}
   F.cleanup(bm)
-  local sawFx, sawProp = false, false
+  local sawFx = false
   for _, ev in ipairs(eventOrder) do
    if ev:find("^fx_destroy:") then
     assert(ev:find(":false$"), "Puddle particles must use soft DestroyParticle(..., false)")
     sawFx = true
-   elseif ev == "prop_remove" then
-    sawProp = true
    end
   end
-  assert(sawFx and sawProp and eventOrder[1]:find("^fx_destroy:"), "Soft particle fadeout must precede tile removal")
+  assert(sawFx, "Expected soft DestroyParticle(..., false) events on puddle cleanup")
   assert(countMap(activeFx) == 0 and countMap(activeProps) == 0 and #doubleDestroyed == 0)
 
-  -- Single puddle strict ordering: ALL fx_destroy events happen strictly before ANY prop_remove
+  -- Single puddle soft fadeout check (0 puddle props, 0 leaks)
   napalm._cursorPos = makeVec(0, 0, 0)
   F.cast(bm, { unit = bat, ability = napalm }, bat, bm.on)
+  assert(countMap(activeProps) == 0 and countMap(activeFx) == 3, "Unignited puddle must have 0 props and 3 persistent FX")
   eventOrder = {}
   F.cleanup(bm)
-  local lastFxIdx, firstPropIdx = 0, math.huge
-  for i, ev in ipairs(eventOrder) do
+  for _, ev in ipairs(eventOrder) do
    if ev:find("^fx_destroy:") then
     assert(ev:find(":false$"), "Single puddle must use soft DestroyParticle(..., false)")
-    lastFxIdx = i
-   elseif ev == "prop_remove" and i < firstPropIdx then
-    firstPropIdx = i
    end
   end
-  assert(lastFxIdx > 0 and firstPropIdx < math.huge and lastFxIdx < firstPropIdx, "Soft particle fadeout must run BEFORE tile removal on puddle")
   assert(countMap(activeFx) == 0 and countMap(activeProps) == 0 and #doubleDestroyed == 0)
 
-  -- 2. Decluttered wc_salvo: 1 calldownMarker (1 CP1 write!), no overlapping ring, 1 molotov + 1 pitchTrail
+  -- 2. Decluttered wc_salvo: 3 calldownMarkers (CP1.z == +radius!), no rings, 1 molotov + 1 full parent batrider_flamebreak.vpcf (CP0..3), lower aerial Z=420 / skyH<=650
   fxCreated = {}
   fxCpWrites = {}
   airraid:OnSpellStart()
+  local airMod = assert(bat:FindModifierByName("modifier_wc_air"))
+  airMod.GetElapsedTime = function() return 1.0 end
+  assert(approx(airMod:GetVisualZDelta(), 420), "Batrider airraid VISUAL_Z_DELTA must be 420 (camera-readable), got " .. tostring(airMod:GetVisualZDelta()))
   salvo._cursorPos = makeVec(300, 300, 0)
   salvo:OnSpellStart()
   advance(0.05, 0.025) -- bomb 1 launched
-  local markerCount, ringCount, trailCount, glowCount, projCount = 0, 0, 0, 0, 0
+  local markerCount, ringCount, flamebreakCount, glowCount = 0, 0, 0, 0
   for _, fx in ipairs(fxCreated) do
    if fx.path == X.fx.calldownMarker then
     markerCount = markerCount + 1
     local cp1Count = 0
-    for _, w in ipairs(fxCpWrites[fx.id] or {}) do if w.cp == 1 then cp1Count = cp1Count + 1 end end
+    for _, w in ipairs(fxCpWrites[fx.id] or {}) do
+     if w.cp == 1 then
+      cp1Count = cp1Count + 1
+      assert(w.val and w.val.z > 0 and approx(w.val.z, w.val.x), "calldownMarker CP1.z must be positive +radius, not -radius")
+     end
+    end
     assert(cp1Count == 1, "calldownMarker must write CP1 exactly ONCE (no double CP1 write)")
    elseif fx.path == X.fx.ring then ringCount = ringCount + 1
-   elseif fx.path == X.fx.pitchTrail then trailCount = trailCount + 1
+   elseif fx.path == "particles/units/heroes/hero_batrider/batrider_flamebreak.vpcf" then
+    flamebreakCount = flamebreakCount + 1
+    local seen = {}
+    for _, w in ipairs(fxCpWrites[fx.id] or {}) do seen[w.cp] = w.val end
+    assert(seen[0] and seen[1] and seen[2] and seen[3], "Full parent batrider_flamebreak.vpcf must set CP0, CP1, CP2, CP3")
+    assert(seen[0].z <= 650 + 1e-2, "Salvo skyHeight must be lowered to <=650, got " .. tostring(seen[0].z))
    elseif fx.path == X.fx.fire5 then glowCount = glowCount + 1
-   elseif fx.path == "particles/units/heroes/hero_batrider/batrider_flamebreak.vpcf" then projCount = projCount + 1
    end
   end
-  assert(markerCount == 3 and ringCount == 0 and trailCount == 1 and glowCount == 0 and projCount == 0, "Decluttered salvo must emit 3 markers (no rings) and 1 trail (no glow/proj)")
+  assert(markerCount == 3 and ringCount == 0 and flamebreakCount == 1 and glowCount == 0, "Decluttered salvo must emit 3 markers (no rings) and 1 full parent batrider_flamebreak.vpcf (no fire5 glow)")
   F.cleanup(bm)
   assert(countMap(activeFx) == 0 and countMap(activeProps) == 0 and #doubleDestroyed == 0)
 
