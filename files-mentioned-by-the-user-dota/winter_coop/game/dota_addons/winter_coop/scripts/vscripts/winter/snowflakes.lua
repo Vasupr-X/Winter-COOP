@@ -62,6 +62,40 @@ local function isValidHero(hero)
  return hero ~= nil and (not hero.IsNull or not hero:IsNull())
 end
 
+local function getExtraBackpackSlots(playerId)
+ local okCG, CommonGifts = pcall(require, "winter.common_gifts")
+ if okCG and CommonGifts and type(CommonGifts.getExtraBackpackSlots) == "function" then
+  local okN, extra = pcall(CommonGifts.getExtraBackpackSlots, playerId)
+  if okN and type(extra) == "number" and extra > 0 then
+   return math.min(3, math.floor(extra))
+  end
+ end
+ return 0
+end
+
+local function isSlotActive(slot, extra)
+ return slot >= 0 and slot <= (5 + extra)
+end
+
+local function isItemActive(item, slotByEnt, extra)
+ if not item then return false, nil end
+ -- Backward compatibility: pure-Lua records registered without entindex remain active.
+ if item.entindex == nil then
+  return true, item.slot
+ end
+ if slotByEnt ~= nil then
+  local slot = slotByEnt[item.entindex]
+  if slot == nil then
+   return false, nil
+  end
+  return isSlotActive(slot, extra), slot
+ end
+ if type(item.slot) == "number" then
+  return isSlotActive(item.slot, extra), item.slot
+ end
+ return true, nil
+end
+
 local function hasGift(gifts, idx)
  if not gifts or idx == nil then return false end
  local v = gifts[idx]
@@ -297,6 +331,23 @@ local function getItemName(item)
  return nil
 end
 
+local function resolveLiveSlotMap(hero)
+ if not isValidHero(hero) or type(hero.GetItemInSlot) ~= "function" then
+  return nil
+ end
+ local slotByEnt = {}
+ for slot = 0, 14 do
+  local it = hero:GetItemInSlot(slot)
+  if it and (not it.IsNull or not it:IsNull()) then
+   local ei = getItemEntIndex(it)
+   if ei ~= nil then
+    slotByEnt[ei] = slot
+   end
+  end
+ end
+ return slotByEnt
+end
+
 function Snowflakes.registerItem(playerId, itemName, initialSocket, opts)
  opts = opts or {}
  Snowflakes.playerItems[playerId] = Snowflakes.playerItems[playerId] or {}
@@ -305,10 +356,17 @@ function Snowflakes.registerItem(playerId, itemName, initialSocket, opts)
  local maxSockets = tonumber(opts.maxSockets)
  if not maxSockets or maxSockets < 1 then maxSockets = 1 end
  maxSockets = math.floor(maxSockets)
+ local slot = (type(opts.slot) == "number") and math.floor(opts.slot) or nil
+ local active = true
+ if slot ~= nil then
+  active = isSlotActive(slot, getExtraBackpackSlots(playerId))
+ end
  local rec = {
   uid = uid,
   itemName = itemName,
   entindex = opts.entindex,
+  slot = slot,
+  active = active,
   maxSockets = maxSockets,
   sockets = {},
   passiveAmpPct = 0,
@@ -341,6 +399,7 @@ function Snowflakes.craftInherit(playerId, targetItemName, componentUids, opts)
  end
  local crafted = Snowflakes.registerItem(playerId, targetItemName, nil, {
   entindex = opts.entindex,
+  slot = opts.slot,
   maxSockets = math.floor(maxSockets),
  })
  for _, uid in ipairs(componentUids or {}) do
@@ -389,8 +448,6 @@ local function isNonSocketableItem(name)
  if type(name) ~= "string" or name == "" then return true end
  if NON_SOCKETABLE_ITEMS[name] then return true end
  if name:match("^item_recipe_") ~= nil then return true end
- if name:match("^item_ward_") ~= nil then return true end
- if name:match("observer") ~= nil or name:match("sentry") ~= nil then return true end
  if name:match("^item_dust") ~= nil or name:match("^item_smoke") ~= nil then return true end
  if name:match("^item_tango") ~= nil then return true end
  if name:match("^item_flask") ~= nil or name:match("^item_clarity") ~= nil then return true end
@@ -449,15 +506,26 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
   end
  end
 
+ local extra = getExtraBackpackSlots(playerId)
+ local slotActiveChanged = false
  local trackedEntIdx = {}
  local missingUids = {}
  for _, uid in ipairs(sortItemUids(inv)) do
   local rec = inv[uid]
   if rec and rec.entindex ~= nil then
    trackedEntIdx[rec.entindex] = uid
-   if liveByEntIdx[rec.entindex] == nil then
+   local liveEntry = liveByEntIdx[rec.entindex]
+   if liveEntry == nil then
     if not onlyUidSet or onlyUidSet[uid] then
      missingUids[#missingUids + 1] = uid
+    end
+   else
+    local prevActive = (rec.active == nil) and true or rec.active
+    local newActive = isSlotActive(liveEntry.slot, extra)
+    rec.slot = liveEntry.slot
+    rec.active = newActive
+    if prevActive ~= newActive then
+     slotActiveChanged = true
     end
    end
   end
@@ -465,7 +533,7 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
 
  local crafted = nil
  local pruned = {}
- local changed = false
+ local changed = slotActiveChanged
  if #missingUids > 0 then
   local allowCombine = (opts.allowCombine == true)
   local chosen = nil
@@ -507,7 +575,7 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
    end
   end
   if canInherit and chosen then
-   crafted = Snowflakes.craftInherit(playerId, chosen.itemName, missingUids, { entindex = chosen.entindex })
+   crafted = Snowflakes.craftInherit(playerId, chosen.itemName, missingUids, { entindex = chosen.entindex, slot = chosen.slot })
    trackedEntIdx[chosen.entindex] = crafted.uid
    changed = true
    Trace.log("economy", 1, "SNOWFLAKE_RECONCILE_CRAFT", "player=" .. tostring(playerId), chosen.itemName, "consumed=" .. tostring(#missingUids))
@@ -728,44 +796,51 @@ function Snowflakes.socketFromStash(pid, stashUid, targetItemUid, heroCtx)
  return false, "invalid_kind"
 end
 
-function Snowflakes.aggregateStats(playerId)
+function Snowflakes.aggregateStats(playerId, hero)
  -- KB §15.3 (C2): item passive_amp boosts ONLY the amplified item's positive passive stats,
  -- tracked per item in itemPassiveAmp (and summed in passiveAmpPct strictly as telemetry).
  -- Hero ability snowflakes in totals.stats are NEVER multiplied by passiveAmpPct.
+ -- KB §14.1 (H9): tracked items with entindex only contribute when inside slots 0..(5 + extraBackpackSlots).
  local totals = { stats = {}, defects = {}, passiveAmpPct = 0, itemPassiveAmp = {}, snowflakeCount = 0 }
  local inv = Snowflakes.playerItems[playerId] or {}
+ local extra = getExtraBackpackSlots(playerId)
+ local targetHero = hero
+ if targetHero == nil then targetHero = Snowflakes.playerHeroes[playerId] end
+ local slotByEnt = resolveLiveSlotMap(targetHero)
  for uid, item in pairs(inv) do
-  local amp = item.passiveAmpPct or 0
-  totals.passiveAmpPct = totals.passiveAmpPct + amp
-  if amp > 0 then
-   totals.itemPassiveAmp[uid] = amp
-  end
-  for _, sock in ipairs(item.sockets or {}) do
-   if sock.kind == "snowflake" and not Snowflakes.isExcludedInR7(sock.flakeId) then
-    totals.snowflakeCount = totals.snowflakeCount + 1
-    totals.stats[sock.statKey] = (totals.stats[sock.statKey] or 0) + (sock.value or 0)
-    if sock.secondary then totals.stats[sock.statKey.."_secondary"]=(totals.stats[sock.statKey.."_secondary"] or 0)+sock.secondary end
-    if sock.defect then
-     totals.defects[sock.defect.stat] = (totals.defects[sock.defect.stat] or 0) + (sock.defect.value or 0)
+  if isItemActive(item, slotByEnt, extra) then
+   local amp = item.passiveAmpPct or 0
+   totals.passiveAmpPct = totals.passiveAmpPct + amp
+   if amp > 0 then
+    totals.itemPassiveAmp[uid] = amp
+   end
+   for _, sock in ipairs(item.sockets or {}) do
+    if sock.kind == "snowflake" and not Snowflakes.isExcludedInR7(sock.flakeId) then
+     totals.snowflakeCount = totals.snowflakeCount + 1
+     totals.stats[sock.statKey] = (totals.stats[sock.statKey] or 0) + (sock.value or 0)
+     if sock.secondary then totals.stats[sock.statKey.."_secondary"]=(totals.stats[sock.statKey.."_secondary"] or 0)+sock.secondary end
+     if sock.defect then
+      totals.defects[sock.defect.stat] = (totals.defects[sock.defect.stat] or 0) + (sock.defect.value or 0)
+     end
+    elseif sock.kind == "negative" then
+     totals.defects[sock.stat] = (totals.defects[sock.stat] or 0) + (sock.value or 0)
     end
-   elseif sock.kind == "negative" then
-    totals.defects[sock.stat] = (totals.defects[sock.stat] or 0) + (sock.value or 0)
    end
   end
  end
  return totals
 end
 
-function Snowflakes.getStat(pid, statKey)
+function Snowflakes.getStat(pid, statKey, hero)
  if not statKey then return 0 end
- local agg = Snowflakes.aggregateStats(pid)
+ local agg = Snowflakes.aggregateStats(pid, hero)
  local raw = agg.stats[statKey]
  if raw == nil then return 0 end
  return raw
 end
 
-function Snowflakes.computeModifierPayload(pid)
- local agg = Snowflakes.aggregateStats(pid)
+function Snowflakes.computeModifierPayload(pid, hero)
+ local agg = Snowflakes.aggregateStats(pid, hero)
  local payload = { flakeCount = agg.snowflakeCount or 0 }
  for _, field in ipairs(MOD_FIELDS) do
   payload[field] = 0
@@ -795,7 +870,7 @@ end
 function Snowflakes.applyToHero(pid, hero)
  if not isValidHero(hero) then return nil, "no_hero" end
  Snowflakes.playerHeroes[pid] = hero
- local payload, hasAny = Snowflakes.computeModifierPayload(pid)
+ local payload, hasAny = Snowflakes.computeModifierPayload(pid, hero)
  if not hasAny and (payload.flakeCount or 0) == 0 then
   if hero.RemoveModifierByName then
    hero:RemoveModifierByName("modifier_wc_snowflakes")
@@ -817,8 +892,12 @@ function Snowflakes.applyToHero(pid, hero)
  return mod, payload
 end
 
-function Snowflakes.serializePlayer(pid)
- local agg = Snowflakes.aggregateStats(pid)
+function Snowflakes.serializePlayer(pid, hero)
+ local agg = Snowflakes.aggregateStats(pid, hero)
+ local extra = getExtraBackpackSlots(pid)
+ local targetHero = hero
+ if targetHero == nil then targetHero = Snowflakes.playerHeroes[pid] end
+ local slotByEnt = resolveLiveSlotMap(targetHero)
  local heroStats = {}
  for k, v in pairs(agg.stats) do
   heroStats[k] = v
@@ -827,6 +906,7 @@ function Snowflakes.serializePlayer(pid)
  local inv = Snowflakes.playerItems[pid] or {}
  for _, uid in ipairs(sortItemUids(inv)) do
   local rec = inv[uid]
+  local active, slot = isItemActive(rec, slotByEnt, extra)
   local socks = {}
   for i, s in ipairs(rec.sockets or {}) do
    socks[i] = {
@@ -846,6 +926,8 @@ function Snowflakes.serializePlayer(pid)
    uid = rec.uid,
    itemName = rec.itemName,
    entindex = rec.entindex,
+   slot = slot,
+   active = active and true or false,
    maxSockets = math.max(1, math.floor(tonumber(rec.maxSockets) or 1)),
    passiveAmpPct = rec.passiveAmpPct or 0,
    sockets = socks,
