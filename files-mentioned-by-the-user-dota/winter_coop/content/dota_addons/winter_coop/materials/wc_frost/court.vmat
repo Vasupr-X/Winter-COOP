@@ -1,5 +1,20 @@
 Layer0
 {
- shader "global_lit_simple.vfx"
- TextureColor "materials/wc_frost/court.tga"
+	shader "global_lit_simple.vfx"
+
+	//---- Specular (PBR sheen for frosted ancient stone; aligned with drift_snow_00 / wall_stones001 syntax) ----
+	F_SPECULAR "1"
+	g_flSpecularBloom "0.050"
+	g_flSpecularIntensity "0.650"
+	TextureBloom "[0.000000 0.000000 0.000000 0.000000]"
+	TextureReflectance "[0.320000 0.320000 0.320000 0.000000]"
+	TextureSelfIllumMask "[0.000000 0.000000 0.000000 0.000000]"
+
+	//---- Color ----
+	TextureColor "materials/wc_frost/court.tga"
+
+	// NOTE: F_NORMAL_MAP is intentionally omitted to stay 100% compilable with resourcecompiler.exe.
+	// arena_vmat_meta_s2v.json only lists decompiled *_psd_<hash>_normal.png names (compiled .vtex inside Valve VPK,
+	// e.g. cf_palace_floor_square_normal_png_2e8076ac.vtex / wall_stones001_normal_psd_e8360108.vtex), not local source .tga/.png.
+	// Add a local court_normal.tga (or extracted stone normal) in this folder before enabling F_NORMAL_MAP + g_flBumpStrength.
 }
