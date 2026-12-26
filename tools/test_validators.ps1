@@ -304,6 +304,58 @@ try {
 }
 
 # ---------------------------------------------------------------------------
+# 3b. StrictMode Empty / Single / Multi Selection Regression (inherited Set-StrictMode -Version Latest)
+# ---------------------------------------------------------------------------
+$smTmp0 = $null; $smTmp1 = $null; $smTmp2 = $null
+try {
+    $smTmp0 = New-FixtureCopy "strictmode_zero_fails"
+    $smTmp1 = New-FixtureCopy "strictmode_one_fail"
+    $smTmp2 = New-FixtureCopy "strictmode_multi_fails"
+
+    # 1 FAIL: passive ability with non-zero mana/cooldown (single Where-Object hit)
+    $ab1 = Join-Path $smTmp1 "$AddonRel\scripts\npc\npc_abilities_custom.txt"
+    Assert-Replace $ab1 "DOTA_ABILITY_BEHAVIOR_NO_TARGET" "DOTA_ABILITY_BEHAVIOR_PASSIVE"
+
+    # 2+ FAILs: passive ability conflict + Lua syntax error
+    $ab2 = Join-Path $smTmp2 "$AddonRel\scripts\npc\npc_abilities_custom.txt"
+    Assert-Replace $ab2 "DOTA_ABILITY_BEHAVIOR_NO_TARGET" "DOTA_ABILITY_BEHAVIOR_PASSIVE"
+    $lua2 = Join-Path $smTmp2 "$AddonRel\scripts\vscripts\wc_fixture_strike.lua"
+    Assert-Replace $lua2 "return true" "if then broken syntax"
+
+    $valScript = Join-Path $ToolsDir "validate_kv_and_static.ps1"
+    function Invoke-UnderInheritedStrictMode([string]$TargetRoot, [string]$OutJson) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $out = & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Set-StrictMode -Version Latest; `$ErrorActionPreference = 'Stop'; & '$valScript' -RepoRoot '$TargetRoot' -LuaExe '$luaBin' -JsonSummary '$OutJson'; exit `$LASTEXITCODE" 2>&1
+            return @{ exit_code = $LASTEXITCODE; output = ($out -join "`n") }
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+    }
+
+    $smJ0 = Join-Path $smTmp0 "_sm0.json"
+    $smJ1 = Join-Path $smTmp1 "_sm1.json"
+    $smJ2 = Join-Path $smTmp2 "_sm2.json"
+    $rSm0 = Invoke-UnderInheritedStrictMode $smTmp0 $smJ0
+    $rSm1 = Invoke-UnderInheritedStrictMode $smTmp1 $smJ1
+    $rSm2 = Invoke-UnderInheritedStrictMode $smTmp2 $smJ2
+
+    $ok0 = ($rSm0.exit_code -eq 0 -and (Test-Path $smJ0) -and (([System.IO.File]::ReadAllText($smJ0) | ConvertFrom-Json).l1_fail -eq 0))
+    $ok1 = ($rSm1.exit_code -eq 1 -and (Test-Path $smJ1) -and (([System.IO.File]::ReadAllText($smJ1) | ConvertFrom-Json).l1_fail -eq 1))
+    $ok2 = ($rSm2.exit_code -eq 1 -and (Test-Path $smJ2) -and (([System.IO.File]::ReadAllText($smJ2) | ConvertFrom-Json).l1_fail -ge 2))
+    if ($ok0 -and $ok1 -and $ok2) {
+        Record-Test "PASS" "strictmode_empty_single_multi_selections" "zeroExit=$($rSm0.exit_code), oneExit=$($rSm1.exit_code), multiExit=$($rSm2.exit_code) (no PropertyNotFoundStrict)"
+    } else {
+        Record-Test "FAIL" "strictmode_empty_single_multi_selections" "ok0=$ok0 (exit=$($rSm0.exit_code)), ok1=$ok1 (exit=$($rSm1.exit_code)), ok2=$ok2 (exit=$($rSm2.exit_code))"
+    }
+} finally {
+    foreach ($d in @($smTmp0, $smTmp1, $smTmp2)) {
+        if ($d -and (Test-Path $d)) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
+    }
+}
+
+# ---------------------------------------------------------------------------
 # 4. UNCOVERED_RULE Sanity Check
 # ---------------------------------------------------------------------------
 $coveredRules = New-Object 'System.Collections.Generic.HashSet[string]'

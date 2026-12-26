@@ -11,12 +11,21 @@ local EXPECTED_BASE_MODEL = "models/items/wraith_king/arcana/wraith_king_arcana.
 local EXPECTED_THRONE_MODEL = "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl"
 local EXPECTED_AMBIENT_FX = "particles/econ/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_ambient.vpcf"
 local EXPECTED_WEARABLES = {
- "models/items/wraith_king/frostivus_wraith_king_armor/frostivus_wraith_king_armor_refit.vmdl",
- "models/items/wraith_king/frostivus_wraith_king_arms/frostivus_wraith_king_arms_refit.vmdl",
- "models/items/wraith_king/frostivus_wraith_king_back/frostivus_wraith_king_back.vmdl",
- "models/items/wraith_king/frostivus_wraith_king_head/frostivus_wraith_king_head.vmdl",
- "models/items/wraith_king/frostivus_wraith_king_shoulder/frostivus_wraith_king_shoulder.vmdl",
- "models/items/wraith_king/frostivus_wraith_king_sword/frostivus_wraith_king_sword.vmdl",
+ "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_armor_refit.vmdl",
+ "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_arms_refit.vmdl",
+ "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_back.vmdl",
+ "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_head.vmdl",
+ "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_shoulder.vmdl",
+ "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_sword.vmdl",
+}
+local EXPECTED_ITEM_DEFS = {
+ arms = 24202,
+ armor = 24229,
+ back = 24230,
+ head = 24231,
+ shoulder = 24282,
+ weapon = 24300,
+ bundle = 24317,
 }
 
 local function makeVec(x, y, z)
@@ -56,7 +65,7 @@ local function makeEnv()
   "CreateUnitByName", "UTIL_Remove", "GridNav", "ParticleManager",
   "GameRules", "PlayerResource",
   "DOTA_TEAM_GOODGUYS", "DOTA_TEAM_BADGUYS", "DOTA_UNIT_CAP_MOVE_GROUND",
-  "PATTACH_WORLDORIGIN", "PATTACH_ABSORIGIN_FOLLOW", "LUA_MODIFIER_MOTION_NONE",
+  "PATTACH_WORLDORIGIN", "PATTACH_ABSORIGIN_FOLLOW", "PATTACH_POINT_FOLLOW", "LUA_MODIFIER_MOTION_NONE",
   "MODIFIER_STATE_INVULNERABLE", "MODIFIER_STATE_NO_HEALTH_BAR",
   "MODIFIER_STATE_COMMAND_RESTRICTED", "MODIFIER_STATE_DISARMED",
   "MODIFIER_STATE_ROOTED", "MODIFIER_STATE_NO_UNIT_COLLISION",
@@ -202,12 +211,18 @@ local function makeEnv()
     path = path,
     attach = attach,
     owner = owner,
+    cpEnts = {},
     destroyCount = 0,
     releaseCount = 0,
    }
    return id
   end,
   SetParticleControl = function() end,
+  SetParticleControlEnt = function(_, id, cp, ent, attachType, attachName, vec, lockOrient)
+   local fx = env.fxList[id]
+   assert(fx ~= nil, "SetParticleControlEnt called on unknown particle id " .. tostring(id))
+   fx.cpEnts[cp] = { ent = ent, attachType = attachType, attachName = attachName, vec = vec, lockOrient = lockOrient }
+  end,
   DestroyParticle = function(_, id)
    local fx = env.fxList[id]
    assert(fx ~= nil, "DestroyParticle called on unknown particle id " .. tostring(id))
@@ -236,6 +251,7 @@ local function makeEnv()
  rawset(_G, "DOTA_UNIT_CAP_MOVE_GROUND", 1)
  rawset(_G, "PATTACH_WORLDORIGIN", 2)
  rawset(_G, "PATTACH_ABSORIGIN_FOLLOW", 1)
+ rawset(_G, "PATTACH_POINT_FOLLOW", 4)
  rawset(_G, "LUA_MODIFIER_MOTION_NONE", 0)
  rawset(_G, "MODIFIER_STATE_INVULNERABLE", 1)
  rawset(_G, "MODIFIER_STATE_NO_HEALTH_BAR", 2)
@@ -268,7 +284,10 @@ local function testPrecacheAndCosmetics(env)
  OldYear.reset()
  env.props, env.units, env.precachedModels, env.precachedRes, env.fxList, env.fxSeq = {}, {}, {}, {}, {}, 0
 
- assert(OldYear.CFG.cosmetics.itemDefs == nil, "itemDefs must remain nil until L3 items_game.txt export")
+ assert(type(OldYear.CFG.cosmetics.itemDefs) == "table", "Confirmed King Kringle itemDefs table must be present")
+ for slot, expId in pairs(EXPECTED_ITEM_DEFS) do
+  assert(OldYear.CFG.cosmetics.itemDefs[slot] == expId, "Unexpected ItemDef for " .. slot .. ": " .. tostring(OldYear.CFG.cosmetics.itemDefs[slot]))
+ end
 
  OldYear.precache({})
  local modelSet = {}
@@ -306,8 +325,10 @@ local function testPrecacheAndCosmetics(env)
  assert(env.fxSeq == 1, "Expected exactly 1 ambient FX instance, got " .. env.fxSeq)
  local fx = env.fxList[1]
  assert(fx.path == EXPECTED_AMBIENT_FX, "Unexpected ambient FX path: " .. tostring(fx.path))
- assert(fx.attach == PATTACH_ABSORIGIN_FOLLOW, "Ambient FX must attach with PATTACH_ABSORIGIN_FOLLOW")
+ assert(fx.attach == PATTACH_POINT_FOLLOW, "Ambient FX must attach with PATTACH_POINT_FOLLOW")
  assert(fx.owner == oy, "Ambient FX must be owned by Old Year unit")
+ assert(fx.cpEnts[0] ~= nil and fx.cpEnts[0].ent == oy and fx.cpEnts[0].attachName == "attach_weapon",
+  "Ambient FX CP0 must bind to confirmed attach_weapon attachment point")
  assert(fx.destroyCount == 0 and fx.releaseCount == 0)
 
  local diag = OldYear.getDiagnostics()
@@ -329,24 +350,24 @@ local function testSeatedPoseFsmAndSequenceHook(env)
  assert(oy:GetAbsOrigin().y == 5142 and oy:GetAbsOrigin().z == 54,
   "Seated Old Year must sit inside throne at seatOffsetY=-18, seatOffsetZ=18")
  assert(oy:GetForwardVector().y < -0.99, "Seated Old Year must face south")
- assert(#oy._gestures == 1 and oy._gestures[1] == ACT_DOTA_TAUNT,
-  "Seated pose must start ACT_DOTA_TAUNT when sitSequence is nil")
+ assert(OldYear.CFG.thronePose.sitSequence == "wk_taunt_throne", "Default sitSequence must be confirmed wk_taunt_throne")
+ assert(oy._seq == "wk_taunt_throne" and #oy._seqCalls == 1,
+  "Seated pose must apply confirmed wk_taunt_throne sequence")
+ assert(#oy._gestures == 0, "Confirmed sitSequence must not stack ACT_DOTA_TAUNT gesture")
 
- -- Periodic sitRefreshInterval keeps seated pose active without stacking gestures
+ -- Periodic sitRefreshInterval keeps seated sequence active without stacking gestures
  env.now = 13.1
  assert(OldYear.tick(env.now) == "SEATED")
  assert(OldYear.isSeatedPoseActive() == true)
- assert(#oy._removedGestures == 1 and oy._removedGestures[1] == ACT_DOTA_TAUNT,
-  "Pose refresh must remove prior sit gesture before re-applying")
- assert(#oy._gestures == 2 and oy._gestures[2] == ACT_DOTA_TAUNT)
+ assert(oy._seq == "wk_taunt_throne" and #oy._seqCalls == 2)
+ assert(#oy._gestures == 0)
 
  -- SEATED -> RISING clears pose & steps off throne
  oy._setOriginCalls = {}
- oy._removedGestures = {}
  env.now = 15.0
  assert(OldYear.onEvacuationStart({ now = env.now }) == "RISING")
  assert(OldYear.isSeatedPoseActive() == false)
- assert(#oy._removedGestures == 1 and oy._removedGestures[1] == ACT_DOTA_TAUNT)
+ assert(oy._resetSeqCalls == 1 and oy._seq == nil, "RISING must call ResetSequence when wk_taunt_throne was applied")
  assert(#oy._setOriginCalls == 1 and oy._setOriginCalls[1].y == 5040 and oy._setOriginCalls[1].z == 36,
   "RISING must step off throne to standOffsetY=-120, standOffsetZ=0")
 
@@ -369,24 +390,29 @@ local function testSeatedPoseFsmAndSequenceHook(env)
  assert(OldYear.isSeatedPoseActive() == true)
  assert(oy:GetAbsOrigin().y == 5142 and oy:GetAbsOrigin().z == 54)
  assert(oy:GetForwardVector().y < -0.99)
- assert(oy._gestures[#oy._gestures] == ACT_DOTA_TAUNT)
+ assert(oy._seq == "wk_taunt_throne", "Returning to throne must re-apply wk_taunt_throne")
 
- -- Configurable sitSequence override hook
+ -- Fallback to ACT_DOTA_TAUNT if sitSequence is cleared to nil
  OldYear.reset()
  local savedSeq = OldYear.CFG.thronePose.sitSequence
  local ok, err = pcall(function()
-  OldYear.CFG.thronePose.sitSequence = "wk_arc_throne_sit_l3"
+  OldYear.CFG.thronePose.sitSequence = nil
   env.now = 30.0
   local u2 = OldYear.ensureSpawned({ x = 0, y = 0, z = 0 })
   assert(OldYear.isSeatedPoseActive() == true)
-  assert(u2._seq == "wk_arc_throne_sit_l3" and #u2._seqCalls == 1,
-   "sitSequence hook must call unit:SetSequence(sitSequence)")
-  assert(#u2._gestures == 0, "sitSequence override must not stack ACT_DOTA_TAUNT gesture")
+  assert(#u2._gestures == 1 and u2._gestures[1] == ACT_DOTA_TAUNT,
+   "Fallback seated pose must start ACT_DOTA_TAUNT when sitSequence is nil")
 
-  env.now = 31.0
+  env.now = 33.1
+  assert(OldYear.tick(env.now) == "SEATED")
+  assert(#u2._removedGestures == 1 and u2._removedGestures[1] == ACT_DOTA_TAUNT)
+  assert(#u2._gestures == 2 and u2._gestures[2] == ACT_DOTA_TAUNT)
+
+  u2._removedGestures = {}
+  env.now = 35.0
   assert(OldYear.onEvacuationStart({ now = env.now }) == "RISING")
   assert(OldYear.isSeatedPoseActive() == false)
-  assert(u2._resetSeqCalls == 1 and u2._seq == nil, "RISING must call ResetSequence when sitSequence was applied")
+  assert(#u2._removedGestures == 1 and u2._removedGestures[1] == ACT_DOTA_TAUNT)
  end)
  OldYear.CFG.thronePose.sitSequence = savedSeq
  if not ok then error(err, 0) end

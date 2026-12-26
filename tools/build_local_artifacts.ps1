@@ -34,6 +34,13 @@
     non-resourcecompiler executables require -AllowSyntheticCompilerForTest).
 .PARAMETER OutManifest
     Output build manifest path. Defaults to handoff/builds/<ReqId>.build.json.
+.PARAMETER ReuseManifest
+    Path to a prior valid provenance manifest (e.g. compiled on an earlier ancestor reviewed
+    commit). Verifies that EVERY compile input/dependency is byte-for-byte unchanged between
+    the prior reviewed commit, current reviewed commit, and live disk, that EVERY compiled
+    artifact on disk matches prior output_hashes, and that VMAP geometry passes, then emits a
+    new manifest bound to the current reviewed commit with an honest reused_from record
+    without re-running resourcecompiler.exe.
 .PARAMETER ProbeOnly
     Non-destructive diagnostic mode: runs preflight checks (gameinfo.gi, pak01_dir.vpk,
     resourcecompiler.exe, VMAP geometry, clean reviewed sources) and compiles a single
@@ -41,7 +48,8 @@
     deletes the scratch addon. Writes ZERO files to the repo or live winter_coop addon
     and does not write or delete -OutManifest.
 .PARAMETER AllowSyntheticCompilerForTest
-    Unit-test-only opt-in allowing a synthetic stub compiler via -CompilerExe.
+    Unit-test-only opt-in allowing a synthetic stub compiler via -CompilerExe (or reusing
+    a synthetic test manifest in -ReuseManifest unit tests).
     Recorded explicitly in tool_versions.resourcecompiler.synthetic = true.
 #>
 param(
@@ -56,6 +64,7 @@ param(
     [string[]]$CompileTargets = @("map", "panorama"),
     [string]$CompilerExe = "",
     [string]$OutManifest = "",
+    [string]$ReuseManifest = "",
     [switch]$ProbeOnly,
     [switch]$AllowSyntheticCompilerForTest
 )
@@ -213,8 +222,13 @@ if ($ReqId -cnotmatch '^[a-zA-Z0-9._-]+$' -or $ReqId.Contains("..")) {
     exit 1
 }
 
+$isReuseMode = -not [string]::IsNullOrWhiteSpace($ReuseManifest)
 if ($ProbeOnly -and $RunMapGen) {
     Write-Output "[FAIL] -ProbeOnly cannot be combined with -RunMapGen (probe must be strictly non-destructive)."
+    exit 1
+}
+if ($isReuseMode -and ($RunMapGen -or $ProbeOnly)) {
+    Write-Output "[FAIL] -ReuseManifest cannot be combined with -RunMapGen or -ProbeOnly."
     exit 1
 }
 
@@ -298,8 +312,19 @@ if ($resolvedOutManifest.Equals($resolvedReviewFile, [System.StringComparison]::
     exit 1
 }
 
-# Only delete any stale manifest AFTER validating params (and NEVER in -ProbeOnly mode)
-if (-not $ProbeOnly) {
+$resolvedReuseManifest = ""
+if ($isReuseMode) {
+    $resolvedReuseManifest = [System.IO.Path]::GetFullPath($ReuseManifest)
+    if (-not $resolvedReuseManifest.EndsWith(".build.json", [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-Path -LiteralPath $resolvedReuseManifest -PathType Leaf)) {
+        Write-Output "[FAIL] Invalid or missing -ReuseManifest '$resolvedReuseManifest' (must be an existing .build.json file)."
+        exit 1
+    }
+}
+$preserveOutOnError = ($ProbeOnly -or ($isReuseMode -and $resolvedOutManifest.Equals($resolvedReuseManifest, [System.StringComparison]::OrdinalIgnoreCase)))
+
+# Only delete any stale manifest AFTER validating params (and NEVER in -ProbeOnly or in-place -ReuseManifest mode)
+if (-not $preserveOutOnError) {
     Remove-StaleManifest $resolvedOutManifest
 }
 
@@ -353,6 +378,177 @@ try {
     $ancRes = Invoke-ContractGitCapture $resolvedRepoRoot @("merge-base", "--is-ancestor", $reviewedCommitSha, "HEAD")
     if (-not $ancRes.ok) {
         throw "reviewed_commit_sha '$reviewedCommitSha' is not an ancestor of HEAD."
+    }
+
+    if ($isReuseMode) {
+        Write-Output "[INFO] mode            : REUSE_VERIFIED_ARTIFACTS (from $resolvedReuseManifest)"
+
+        # Validate prior manifest strictly (no weakening: schema, non-synthetic, compile_exit_codes=0, profile match)
+        $priorRawObj = Get-Content -LiteralPath $resolvedReuseManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($null -eq $priorRawObj -or -not ($priorRawObj -is [System.Management.Automation.PSCustomObject])) {
+            throw "Reuse FAILED: Prior manifest is not a valid JSON object: '$resolvedReuseManifest'."
+        }
+        $priorCommitHint = if (Test-ContractHasProperty $priorRawObj "reviewed_commit_sha") { ([string]$priorRawObj.reviewed_commit_sha).ToLowerInvariant() } else { "" }
+        $priorTreeHint = if (Test-ContractHasProperty $priorRawObj "reviewed_tree_sha") { ([string]$priorRawObj.reviewed_tree_sha).ToLowerInvariant() } else { "" }
+        $priorReqHint = if (Test-ContractHasProperty $priorRawObj "req_id") { [string]$priorRawObj.req_id } else { "" }
+
+        $prior = Read-AndValidateBuildManifest -ManifestPath $resolvedReuseManifest `
+            -ExpectedReqId $priorReqHint `
+            -ExpectedReviewedCommitSha $priorCommitHint `
+            -ExpectedReviewedTreeSha $priorTreeHint `
+            -ExpectedProfile $GeometryProfile `
+            -AllowSyntheticManifestForTest:$AllowSyntheticCompilerForTest
+
+        if ($null -ne $prior.reused_from) {
+            throw "Reuse FAILED: Chained reuse is disallowed; supply the original compiled manifest."
+        }
+
+        # Prior commit MUST be an ancestor of current reviewed commit with matching tree
+        $priorTreeRes = Invoke-ContractGitCapture $resolvedRepoRoot @("rev-parse", "$($prior.reviewed_commit_sha)^{tree}")
+        if (-not $priorTreeRes.ok -or -not $priorTreeRes.output.Equals($prior.reviewed_tree_sha, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Reuse FAILED: Prior reviewed_tree_sha mismatch for '$($prior.reviewed_commit_sha)'."
+        }
+        $priorAncRes = Invoke-ContractGitCapture $resolvedRepoRoot @("merge-base", "--is-ancestor", $prior.reviewed_commit_sha, $reviewedCommitSha)
+        if (-not $priorAncRes.ok) {
+            throw "Reuse FAILED: Prior reviewed_commit_sha '$($prior.reviewed_commit_sha)' is not an ancestor of '$reviewedCommitSha'."
+        }
+
+        # tools/ and .gitattributes must have ZERO diffs/uncommitted changes after current reviewed commit
+        $toolsDiff = Get-GitDiffNameStatusEntries -RepoPath $resolvedRepoRoot -FromSha $reviewedCommitSha -ToRef "HEAD" -ScopePaths @("tools/", ".gitattributes")
+        if ($toolsDiff.Count -gt 0) {
+            throw "Reuse FAILED: 'tools/' or '.gitattributes' modified after $reviewedCommitSha."
+        }
+        $toolsDirty = Get-GitStatusEntries -RepoPath $resolvedRepoRoot -ScopePaths @("tools/", ".gitattributes") -IncludeIgnored
+        if ($toolsDirty.Count -gt 0) {
+            throw "Reuse FAILED: Uncommitted/ignored modifications in 'tools/' or '.gitattributes'."
+        }
+
+        # Verify ALL mandatory sources for prior.allowed_outputs are present in prior.source_hashes AND unchanged from prior commit -> current reviewed commit -> live disk
+        $mandatoryReuseSources = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        foreach ($ao in $prior.allowed_outputs) {
+            $rule = Get-DerivedArtifactRule $ao
+            if ($null -eq $rule) { throw "Reuse FAILED: Disallowed output in prior manifest: '$ao'." }
+            foreach ($imm in @($rule.immutable_source_inputs)) { [void]$mandatoryReuseSources.Add([string]$imm) }
+            foreach ($cin in @($rule.compile_inputs)) {
+                $cinStr = [string]$cin
+                if (-not $prior.allowed_output_set.Contains($cinStr)) { [void]$mandatoryReuseSources.Add($cinStr) }
+            }
+        }
+        foreach ($ms in $mandatoryReuseSources) {
+            if (-not $prior.source_hashes.ContainsKey($ms)) {
+                throw "Reuse FAILED: Mandatory compile input '$ms' missing from prior manifest source_hashes."
+            }
+        }
+
+        $allPriorSources = @($prior.source_hashes.Keys | Sort-Object)
+        $srcDiffBetweenCommits = Get-GitDiffNameStatusEntries -RepoPath $resolvedRepoRoot -FromSha $prior.reviewed_commit_sha -ToRef $reviewedCommitSha -ScopePaths $allPriorSources
+        if ($srcDiffBetweenCommits.Count -gt 0) {
+            $dLines = @($srcDiffBetweenCommits | ForEach-Object { $_.raw }) -join "; "
+            throw "Reuse FAILED: Compile input(s) changed between $($prior.reviewed_commit_sha) and $reviewedCommitSha (must recompile affected target): $dLines"
+        }
+
+        $verifiedSourceHashes = [ordered]@{}
+        foreach ($srcRel in $allPriorSources) {
+            Assert-LiveFileMatchesReviewedCommit -RepoPath $resolvedRepoRoot -ReviewedCommitSha $reviewedCommitSha -CanonRelPath $srcRel
+            $liveSha = Get-FileSha256Hex (ConvertTo-RepoAbsPath $resolvedRepoRoot $srcRel)
+            $expSha = [string]$prior.source_hashes[$srcRel]
+            if (-not $liveSha.Equals($expSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "Reuse FAILED: Live SHA-256 mismatch for source '$srcRel' (prior=$expSha, live=$liveSha)."
+            }
+            $verifiedSourceHashes[$srcRel] = $liveSha
+        }
+        Write-Output "[INFO] Reuse source check PASS ($($verifiedSourceHashes.Count) compile input(s) identical across $($prior.reviewed_commit_sha), $reviewedCommitSha, and disk)."
+
+        # Verify every compiled artifact in prior.allowed_outputs exists on disk with exact SHA-256, and every deleted_obsolete_outputs is absent
+        $verifiedOutputHashes = [ordered]@{}
+        foreach ($ao in ($prior.allowed_outputs | Sort-Object)) {
+            $absAo = ConvertTo-RepoAbsPath $resolvedRepoRoot $ao
+            if (-not (Test-Path -LiteralPath $absAo -PathType Leaf)) {
+                throw "Reuse FAILED: Previously compiled artifact missing on disk: '$ao'."
+            }
+            $liveAoSha = Get-FileSha256Hex $absAo
+            $expAoSha = [string]$prior.output_hashes[$ao]
+            if (-not $liveAoSha.Equals($expAoSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "Reuse FAILED: Artifact SHA-256 mismatch for '$ao' (prior=$expAoSha, live=$liveAoSha)."
+            }
+            $verifiedOutputHashes[$ao] = $liveAoSha
+        }
+        foreach ($delPath in $prior.deleted_obsolete_outputs) {
+            $absDel = ConvertTo-RepoAbsPath $resolvedRepoRoot $delPath
+            if (Test-Path -LiteralPath $absDel) {
+                throw "Reuse FAILED: Obsolete artifact '$delPath' still exists on disk."
+            }
+        }
+
+        # Verify NO unauthorized diffs or dirty files exist under files-mentioned-by-the-user-dota/
+        $gameScope = "$script:WcAddonBase/"
+        $reuseChangedMap = @{}
+        foreach ($de in (Get-GitDiffNameStatusEntries -RepoPath $resolvedRepoRoot -FromSha $reviewedCommitSha -ToRef "HEAD" -ScopePaths @($gameScope))) {
+            $reuseChangedMap[$de.path] = $de.status
+        }
+        foreach ($se in (Get-GitStatusEntries -RepoPath $resolvedRepoRoot -ScopePaths @($gameScope) -IncludeIgnored)) {
+            $reuseChangedMap[$se.path] = $se.status
+        }
+        $reuseDiffList = New-Object System.Collections.Generic.List[string]
+        foreach ($chgPath in ($reuseChangedMap.Keys | Sort-Object)) {
+            $chgStatus = $reuseChangedMap[$chgPath]
+            if ($chgStatus -ceq "D") {
+                if (-not $prior.deleted_obsolete_set.Contains($chgPath)) {
+                    throw "Reuse FAILED: Undeclared deleted file in '$gameScope': '$chgPath'."
+                }
+            } else {
+                if (-not $prior.allowed_output_set.Contains($chgPath)) {
+                    throw "Reuse FAILED: Undeclared modified/untracked file in '$gameScope' (status=$chgStatus): '$chgPath'."
+                }
+            }
+            $reuseDiffList.Add($chgPath)
+        }
+
+        # Re-run deterministic VMAP geometry verifier on live winter_coliseum.vmap
+        $verifierScript = Join-Path $PSScriptRoot "verify_vmap_geometry.ps1"
+        if (-not (Test-Path -LiteralPath $verifierScript -PathType Leaf)) {
+            throw "Geometry verifier missing: $verifierScript"
+        }
+        $psExe = (Get-Command "powershell.exe").Source
+        $verArgs = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $verifierScript, "-RepoRoot", $resolvedRepoRoot, "-ExpectedProfile", $GeometryProfile)
+        Write-Output "[INFO] Running live VMAP geometry check for reused artifacts..."
+        $verRes = Invoke-ToolProcess $psExe $verArgs $resolvedRepoRoot
+        if ($verRes.stdout) { Write-Output $verRes.stdout }
+        if ($verRes.exit_code -ne 0) {
+            throw "Reuse FAILED: VMAP geometry verification failed for profile '$GeometryProfile' (exit=$($verRes.exit_code)): $($verRes.stderr)"
+        }
+
+        $reusedDoc = [ordered]@{
+            schema_version = 1
+            req_id = $ReqId
+            reviewed_commit_sha = $reviewedCommitSha
+            reviewed_tree_sha = $reviewedTreeSha
+            geometry_profile = $GeometryProfile
+            source_hashes = $verifiedSourceHashes
+            commands = @($prior.commands)
+            tool_versions = $prior.tool_versions_obj
+            allowed_outputs = @($prior.allowed_outputs | Sort-Object)
+            output_hashes = $verifiedOutputHashes
+            deleted_obsolete_outputs = @($prior.deleted_obsolete_outputs | Sort-Object)
+            verification_results = [ordered]@{
+                pre_source_check = "PASS"
+                post_source_check = "PASS"
+                vmap_geometry = "PASS"
+                compile_exit_codes = $prior.compile_exit_codes_obj
+            }
+            diff_from_reviewed_tree = @($reuseDiffList.ToArray())
+            reused_from = [ordered]@{
+                prior_req_id = $prior.req_id
+                prior_reviewed_commit_sha = $prior.reviewed_commit_sha
+                prior_reviewed_tree_sha = $prior.reviewed_tree_sha
+                prior_manifest_sha256 = $prior.build_manifest_sha256
+                prior_created_utc = $prior.created_utc
+            }
+            created_utc = (Get-Date).ToUniversalTime().ToString("o")
+        }
+        Write-JsonAtomicNoBom $resolvedOutManifest (($reusedDoc | ConvertTo-Json -Depth 10) + "`n")
+        Write-Output "[PASS] Reused provenance manifest written: $resolvedOutManifest ($($verifiedOutputHashes.Count) verified artifact(s) reused from $($prior.reviewed_commit_sha), 0 recompilations)."
+        exit 0
     }
 
     # 3. Pre-build verification: clean tools/, clean game scope, exact reviewed source blobs & SHA-256 snapshot
@@ -930,7 +1126,7 @@ try {
     Write-Output "[PASS] Build provenance manifest written: $resolvedOutManifest ($($sortedAllowedOutputs.Count) output(s), $($preSourceHashes.Count) source(s))."
     exit 0
 } catch {
-    if (-not $ProbeOnly) {
+    if (-not $preserveOutOnError) {
         Remove-StaleManifest $resolvedOutManifest
     }
     Write-Output "[FAIL] Build aborted (no valid manifest written): $($_.Exception.Message)"

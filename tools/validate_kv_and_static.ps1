@@ -13,6 +13,7 @@ param(
     [string]$JsonSummary = ""
 )
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 if (-not $RepoRoot) {
@@ -255,13 +256,13 @@ function Parse-ValveKV {
     return Parse-Block "<root>" 0
 }
 
-$kvFiles = Get-ChildItem $NpcDir -Filter "*.txt" | Sort-Object Name
+$kvFiles = @(Get-ChildItem $NpcDir -Filter "*.txt" | Sort-Object Name)
 $parsedKv = @{}
-$kvErrorsBefore = ($findings | Where-Object Severity -eq "FAIL").Count
+$kvErrorsBefore = @($findings | Where-Object { $_.Severity -eq "FAIL" }).Count
 foreach ($f in $kvFiles) {
     $parsedKv[$f.Name] = Parse-ValveKV $f.FullName
 }
-if ((($findings | Where-Object Severity -eq "FAIL").Count) -eq $kvErrorsBefore) {
+if (@($findings | Where-Object { $_.Severity -eq "FAIL" }).Count -eq $kvErrorsBefore) {
     Add-Finding "PASS" "L1_KV_GRAMMAR" "All $($kvFiles.Count) NPC KeyValues files parsed with balanced braces and no duplicate sibling keys" "scripts/npc/"
 }
 
@@ -276,7 +277,7 @@ if ($parsedKv.ContainsKey("npc_units_custom.txt") -and $parsedKv["npc_units_cust
     }
 }
 
-$abErrorsBefore = ($findings | Where-Object Severity -eq "FAIL").Count
+$abErrorsBefore = @($findings | Where-Object { $_.Severity -eq "FAIL" }).Count
 if ($abKv -and $abKv.Contains("DOTAAbilities")) {
     $abilities = $abKv["DOTAAbilities"].Value
     $abRel = Get-RelPath (Join-Path $NpcDir "npc_abilities_custom.txt")
@@ -301,22 +302,22 @@ if ($abKv -and $abKv.Contains("DOTAAbilities")) {
         if ($beh -match "DOTA_ABILITY_BEHAVIOR_PASSIVE") {
             $mana = if ($props.Contains("AbilityManaCost")) { $props["AbilityManaCost"].Value.Trim() } else { "0" }
             $cd   = if ($props.Contains("AbilityCooldown")) { $props["AbilityCooldown"].Value.Trim() } else { "0" }
-            $hasMana = ($mana -split '\s+' | Where-Object { $_ -match '^[0-9.]+$' -and [double]$_ -gt 0 }).Count -gt 0
-            $hasCd   = ($cd   -split '\s+' | Where-Object { $_ -match '^[0-9.]+$' -and [double]$_ -gt 0 }).Count -gt 0
+            $hasMana = @($mana -split '\s+' | Where-Object { $_ -match '^[0-9.]+$' -and [double]$_ -gt 0 }).Count -gt 0
+            $hasCd   = @($cd   -split '\s+' | Where-Object { $_ -match '^[0-9.]+$' -and [double]$_ -gt 0 }).Count -gt 0
             if ($hasMana -or $hasCd) {
                 Add-Finding "FAIL" "L1_KV_PASSIVE_ACTIVE_CONFLICT" "Ability '$abName' is DOTA_ABILITY_BEHAVIOR_PASSIVE but declares active ManaCost='$mana' / Cooldown='$cd' (uncastable by player!)" "${abRel}:$line"
             }
         }
     }
 }
-if ((($findings | Where-Object Severity -eq "FAIL").Count) -eq $abErrorsBefore) {
+if (@($findings | Where-Object { $_.Severity -eq "FAIL" }).Count -eq $abErrorsBefore) {
     Add-Finding "PASS" "L1_KV_ABILITY_CONTRACT" "All custom abilities have valid ScriptFile paths and consistent PASSIVE/active KV flags" "npc_abilities_custom.txt"
 }
 
 # ---------------------------------------------------------------------------
 # L1.3 Real Lua 5.1 / LuaJIT Syntax Verification
 # ---------------------------------------------------------------------------
-$luaFiles = Get-ChildItem $Vscripts -Recurse -Filter "*.lua" | Sort-Object FullName
+$luaFiles = @(Get-ChildItem $Vscripts -Recurse -Filter "*.lua" | Sort-Object FullName)
 $luaBin = Resolve-LuaRuntime $LuaExe
 if (-not $luaBin) {
     Add-Finding "WARN" "L1_LUA_SYNTAX" "No Lua 5.1 / LuaJIT binary found; syntax parsing skipped" ""
@@ -327,6 +328,8 @@ if (-not $luaBin) {
     foreach ($lf in $luaFiles) {
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = "Continue"
+        $err = @()
+        $parseRc = 0
         try {
             if ($isLuajitCli -or $isLuac) {
                 $err = & $luaBin -p $lf.FullName 2>&1
@@ -478,7 +481,7 @@ foreach ($lf in $luaFiles) {
     }
 
     # Check every direct ParticleManager:DestroyParticle(arg, ...) callsite individually
-    $lines = $clean -split "`r?`n"
+    $lines = @($clean -split "`r?`n")
     foreach ($dm in [regex]::Matches($clean, 'ParticleManager:DestroyParticle\s*\(\s*([^,\)\s]+)')) {
         $arg = $dm.Groups[1].Value.Trim()
         $argBase = ($arg -replace '\[.*$', '').Trim()
@@ -523,7 +526,7 @@ $motionNoneCount = 0
 foreach ($lf in $luaFiles) {
     $rel = Get-RelPath $lf.FullName
     $txt = $fileTexts[$lf.FullName]
-    $lines = $txt -split "`r?`n"
+    $lines = @($txt -split "`r?`n")
 
     # DebugDraw in combat/boss files
     if ($rel -match 'winter/(bosses|encounters)/' -and $rel -notmatch 'check_') {
@@ -606,9 +609,9 @@ if ($unusedAssetFails -eq 0) {
 }
 
 # Dead-symbol check (strip comments & debug X.log lines so write-only / uncalled symbols are caught)
-$runtimeLines = foreach ($lf in ($luaFiles | Where-Object { $_.Name -notmatch '^check_' })) {
-    ($fileTexts[$lf.FullName] -split "`r?`n") | Where-Object { $_ -notmatch '^\s*--' -and $_ -notmatch 'X\.log\s*\(' }
-}
+$runtimeLines = @(foreach ($lf in @($luaFiles | Where-Object { $_.Name -notmatch '^check_' })) {
+    @($fileTexts[$lf.FullName] -split "`r?`n") | Where-Object { $_ -notmatch '^\s*--' -and $_ -notmatch 'X\.log\s*\(' }
+})
 $runtimeText = $runtimeLines -join "`n"
 $deadChecks = @(
     @{ Symbol = "nextShell";          Hint = "Brewmaster G4 nextShell/SHELL_ORDER helper defined in support.lua but never called by R ability" },
@@ -636,7 +639,7 @@ if ($deadFound -eq 0) {
 $bootFails = 0
 if ($fileTexts.ContainsKey($agmPath)) {
     $agmClean = Remove-LuaComments $fileTexts[$agmPath]
-    $agmLines = $agmClean -split "`r?`n"
+    $agmLines = @($agmClean -split "`r?`n")
     $inActivate = $false
     $optionalTables = New-Object 'System.Collections.Generic.HashSet[string]'
     $activeLoopVars = New-Object 'System.Collections.Generic.List[object]'
@@ -741,9 +744,9 @@ if ($etRulingFails -eq 0) {
 # ---------------------------------------------------------------------------
 # Output Summary
 # ---------------------------------------------------------------------------
-$fails = @($findings | Where-Object Severity -eq "FAIL")
-$warns = @($findings | Where-Object Severity -eq "WARN")
-$passes = @($findings | Where-Object Severity -eq "PASS")
+$fails = @($findings | Where-Object { $_.Severity -eq "FAIL" })
+$warns = @($findings | Where-Object { $_.Severity -eq "WARN" })
+$passes = @($findings | Where-Object { $_.Severity -eq "PASS" })
 
 Write-Output "=== L1_STATIC Validator ($RepoRoot) ==="
 foreach ($f in $findings) {

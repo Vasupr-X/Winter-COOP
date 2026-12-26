@@ -41,6 +41,7 @@ $script:WcAllowedBuildManifestKeys = @(
     "deleted_obsolete_outputs",
     "verification_results",
     "diff_from_reviewed_tree",
+    "reused_from",
     "created_utc"
 )
 
@@ -758,6 +759,51 @@ function Read-AndValidateBuildManifest(
         }
         $diffList.Add($canonDp)
     }
+    $reusedFrom = $null
+    if ((Test-ContractHasProperty $obj "reused_from") -and $null -ne $obj.reused_from) {
+        if (-not ($obj.reused_from -is [System.Management.Automation.PSCustomObject])) {
+            throw "Guard 2 FAILED: Build manifest reused_from must be a JSON object."
+        }
+        $allowedReusedKeys = @(
+            "prior_req_id",
+            "prior_reviewed_commit_sha",
+            "prior_reviewed_tree_sha",
+            "prior_manifest_sha256",
+            "prior_created_utc"
+        )
+        foreach ($rk in $obj.reused_from.PSObject.Properties) {
+            if ($allowedReusedKeys -notcontains $rk.Name) {
+                throw "Guard 2 FAILED: Disallowed/unknown key '$($rk.Name)' in build manifest reused_from."
+            }
+        }
+        foreach ($reqRk in $allowedReusedKeys) {
+            if (-not (Test-ContractHasProperty $obj.reused_from $reqRk) -or -not ($obj.reused_from.$reqRk -is [string]) -or [string]::IsNullOrWhiteSpace([string]$obj.reused_from.$reqRk)) {
+                throw "Guard 2 FAILED: Build manifest reused_from.$reqRk must be a non-empty string."
+            }
+        }
+        $pReqId = [string]$obj.reused_from.prior_req_id
+        $pCommit = ([string]$obj.reused_from.prior_reviewed_commit_sha).ToLowerInvariant()
+        $pTree = ([string]$obj.reused_from.prior_reviewed_tree_sha).ToLowerInvariant()
+        $pManSha = ([string]$obj.reused_from.prior_manifest_sha256).ToUpperInvariant()
+        $pCreated = [string]$obj.reused_from.prior_created_utc
+        if ($pReqId.Contains("..") -or ($pReqId -cnotmatch '^[a-zA-Z0-9._-]+$')) {
+            throw "Guard 2 FAILED: Build manifest reused_from.prior_req_id '$pReqId' is invalid."
+        }
+        if ($pCommit -cnotmatch '^[0-9a-f]{40}$' -or $pTree -cnotmatch '^[0-9a-f]{40}$') {
+            throw "Guard 2 FAILED: Build manifest reused_from commit/tree SHA format invalid."
+        }
+        if ($pManSha -cnotmatch '^[0-9A-F]{64}$') {
+            throw "Guard 2 FAILED: Build manifest reused_from.prior_manifest_sha256 format invalid."
+        }
+        $reusedFrom = [ordered]@{
+            prior_req_id = $pReqId
+            prior_reviewed_commit_sha = $pCommit
+            prior_reviewed_tree_sha = $pTree
+            prior_manifest_sha256 = $pManSha
+            prior_created_utc = $pCreated
+        }
+    }
+
     $createdUtc = if ((Test-ContractHasProperty $obj "created_utc") -and ($obj.created_utc -is [string])) { [string]$obj.created_utc } else { "" }
     if ([string]::IsNullOrWhiteSpace($createdUtc)) {
         throw "Guard 2 FAILED: Build manifest missing created_utc."
@@ -771,12 +817,16 @@ function Read-AndValidateBuildManifest(
         build_manifest_sha256 = $manifestSha256
         synthetic_used = $syntheticUsed
         source_hashes = $sourceHashes
+        commands = $cmdList
+        tool_versions_obj = $obj.tool_versions
+        compile_exit_codes_obj = $vr.compile_exit_codes
         allowed_outputs = @($allowedOutputs.ToArray())
         allowed_output_set = $allowedOutSet
         output_hashes = $outputHashes
         deleted_obsolete_outputs = @($deletedObsolete.ToArray())
         deleted_obsolete_set = $deletedObsoleteSet
         diff_from_reviewed_tree = @($diffList.ToArray())
+        reused_from = $reusedFrom
         created_utc = $createdUtc
     }
 }
@@ -896,6 +946,30 @@ function Assert-Guard2WithProvenance(
         $expSha = [string]$manifest.source_hashes[$srcRel]
         if (-not $liveSha.Equals($expSha, [System.StringComparison]::OrdinalIgnoreCase)) {
             throw "Guard 2 FAILED: Reviewed source SHA-256 mismatch for '$srcRel' (manifest=$expSha, live=$liveSha)."
+        }
+    }
+
+    # 3b. If manifest records honest artifact reuse (reused_from), verify prior reviewed commit is an ancestor
+    #     with matching tree AND zero diffs across every compile input in source_hashes between prior and current reviewed commits.
+    if ($null -ne $manifest.reused_from) {
+        $rf = $manifest.reused_from
+        $priorCommit = [string]$rf.prior_reviewed_commit_sha
+        $priorTree = [string]$rf.prior_reviewed_tree_sha
+        $priorTreeCheck = Invoke-ContractGitCapture $RepoPath @("rev-parse", "${priorCommit}^{tree}")
+        if (-not $priorTreeCheck.ok -or -not $priorTreeCheck.output.Equals($priorTree, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Guard 2 FAILED: reused_from.prior_reviewed_tree_sha mismatch for '$priorCommit'."
+        }
+        $priorAnc = Invoke-ContractGitCapture $RepoPath @("merge-base", "--is-ancestor", $priorCommit, $ReviewedCommitSha)
+        if (-not $priorAnc.ok) {
+            throw "Guard 2 FAILED: reused_from.prior_reviewed_commit_sha '$priorCommit' is not an ancestor of '$ReviewedCommitSha'."
+        }
+        $srcScopeList = @($manifest.source_hashes.Keys | Sort-Object)
+        if ($srcScopeList.Count -gt 0) {
+            $priorSrcDiff = Get-GitDiffNameStatusEntries -RepoPath $RepoPath -FromSha $priorCommit -ToRef $ReviewedCommitSha -ScopePaths $srcScopeList
+            if ($priorSrcDiff.Count -gt 0) {
+                $dLines = @($priorSrcDiff | ForEach-Object { $_.raw }) -join "; "
+                throw "Guard 2 FAILED: Cannot reuse artifacts from '$priorCommit' because compile input(s) changed before '$ReviewedCommitSha': $dLines"
+            }
         }
     }
 

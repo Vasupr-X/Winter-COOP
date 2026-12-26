@@ -792,6 +792,12 @@ local function runSuite()
   blockedPredicate = nil
   assert(vWall._pos.x < 120, "Void pull must stop before blocked GridNav cell (got " .. vWall._pos.x .. ")")
 
+  -- 8b. Verified L3 Void icon & sound contract (brewmaster_void_astral_pulse, never missing brewmaster_void_astral_pull)
+  assert(voidAb:GetAbilityTextureName() == "brewmaster_void_astral_pulse",
+   "wc_brew_void_pull icon must be confirmed brewmaster_void_astral_pulse, got " .. tostring(voidAb:GetAbilityTextureName()))
+  assert(modifier_wc_brew_void_pull and modifier_wc_brew_void_pull:GetTexture() == "brewmaster_void_astral_pulse",
+   "modifier_wc_brew_void_pull icon must be confirmed brewmaster_void_astral_pulse")
+
   -- 9. Cleanup restores native Primal Split and clears active Fire FX
   resetFxLogs()
   fireAb:OnSpellStart()

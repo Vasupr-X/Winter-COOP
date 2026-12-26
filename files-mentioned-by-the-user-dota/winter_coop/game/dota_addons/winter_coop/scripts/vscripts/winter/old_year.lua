@@ -50,16 +50,17 @@ OldYear.ASSETS = {
  -- Coordinator vpk_paths.txt:16719.
  thronePrimary = "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl",
  throneFallback = "models/events/crownfall/survivors/imperia_throne/imperia_throne.vmdl",
- -- Frostivus 2023 King Kringle Arcana-compatible _refit set (Coordinator vpk_paths.txt:16771-16779).
- wearableArmor = "models/items/wraith_king/frostivus_wraith_king_armor/frostivus_wraith_king_armor_refit.vmdl",
- wearableArms = "models/items/wraith_king/frostivus_wraith_king_arms/frostivus_wraith_king_arms_refit.vmdl",
- wearableBack = "models/items/wraith_king/frostivus_wraith_king_back/frostivus_wraith_king_back.vmdl",
- wearableHead = "models/items/wraith_king/frostivus_wraith_king_head/frostivus_wraith_king_head.vmdl",
- wearableShoulder = "models/items/wraith_king/frostivus_wraith_king_shoulder/frostivus_wraith_king_shoulder.vmdl",
- wearableSword = "models/items/wraith_king/frostivus_wraith_king_sword/frostivus_wraith_king_sword.vmdl",
- -- VERIFIED_MANIFEST assets.csv:9179; Coordinator vpk_paths.txt:70745.
- -- UNVERIFIED_L3: exact CP/attachment bone bindings on wraith_king_arcana.vmdl await L3 inspection.
+ -- Frostivus 2023 King Kringle Arcana-compatible _refit set (exact VPK directory models/items/wraith_king/frostivus_wraith_king/,
+ -- verified against local_vpk_cache/auto-7052/auto/vpk_paths.txt and Codex L3 items_game.txt check).
+ wearableArmor = "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_armor_refit.vmdl",
+ wearableArms = "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_arms_refit.vmdl",
+ wearableBack = "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_back.vmdl",
+ wearableHead = "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_head.vmdl",
+ wearableShoulder = "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_shoulder.vmdl",
+ wearableSword = "models/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_sword.vmdl",
+ -- VERIFIED_L3: frostivus_wraith_king_ambient.vpcf attaches to attach_weapon on wraith_king_arcana.vmdl.
  ambientFx = "particles/econ/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_ambient.vpcf",
+ ambientAttachPoint = "attach_weapon",
  soundFile = "soundevents/game_sounds_heroes/game_sounds_skeletonking.vsndevts",
  soundRise = "Hero_WraithKing.Reincarnate", -- UNVERIFIED_VPK: confirm volume/timing fits rising cue in L4
 }
@@ -82,9 +83,16 @@ OldYear.CFG = {
  cosmetics = {
   setName = "King Kringle (Frostivus 2023)",
   baseModel = OldYear.ASSETS.baseModel,
-  -- UNVERIFIED_L3: local items_subset.json does not include npc_dota_hero_skeleton_king.
-  -- Do NOT fabricate ItemDef IDs; awaiting Codex L3 items_game.txt export.
-  itemDefs = nil,
+  -- VERIFIED_L3: confirmed from Valve items_game.txt (Codex L3 Package 6.1 report).
+  itemDefs = {
+   arms = 24202,
+   armor = 24229,
+   back = 24230,
+   head = 24231,
+   shoulder = 24282,
+   weapon = 24300,
+   bundle = 24317,
+  },
   attachMode = "prop_dynamic_follow",
   wearables = {
    OldYear.ASSETS.wearableArmor,
@@ -97,14 +105,15 @@ OldYear.CFG = {
  },
  thronePose = {
   seatOffsetY = -18,         -- [П] seats Old Year inside throne seat facing south Vector(0, -1, 0)
-  seatOffsetZ = 18,          -- [П] vertical seat elevation inside throne (UNVERIFIED_L3: verify exact seat origin)
+  seatOffsetZ = 18,          -- [П] vertical seat elevation inside throne (L4 visual tuning)
   standOffsetY = -120,       -- [П] steps forward off throne when transitioning SEATED -> RISING
   standOffsetZ = 0,          -- [П] ground level off the throne dais
-  -- VERIFIED_ENUM activity_enums.csv:38 (ACT_DOTA_TAUNT = 1536), paired conceptually with wk_sk_arc_taunt_throne_model.vmdl / wk_taunt_throne_loadout.vpcf.
-  -- UNVERIFIED_L3: Codex L3 must run resourceinfo.exe on wraith_king_arcana.vmdl to verify exact sitting sequence/activity name.
+  -- VERIFIED_L3: wraith_king_arcana.vmdl confirmed sequences: wk_taunt_throne (in-game),
+  -- wk_taunt_throne_loadout (loadout screen), wk_taunt_throne_effigy (statue).
+  -- Use wk_taunt_throne for live in-game seated pose; ACT_DOTA_TAUNT remains fallback if sitSequence is cleared.
   sitActivity = rawget(_G, "ACT_DOTA_TAUNT") or 1536,
-  sitSequence = nil,         -- UNVERIFIED_L3: optional exact .vmdl sitting sequence name override (calls unit:SetSequence when set)
-  sitRefreshInterval = 3.0,  -- [П] keeps seated pose/gesture active while in SEATED
+  sitSequence = "wk_taunt_throne",
+  sitRefreshInterval = 3.0,  -- [П] keeps seated pose/sequence active while in SEATED
  },
 }
 
@@ -287,12 +296,17 @@ end
 local function attachAmbientFx(u)
  destroyAmbientFx()
  if not isValidEnt(u) or not ParticleManager or not ParticleManager.CreateParticle then return nil end
- local pattach = rawget(_G, "PATTACH_ABSORIGIN_FOLLOW")
-  or rawget(_G, "PATTACH_POINT_FOLLOW")
+ local attachPoint = OldYear.ASSETS.ambientAttachPoint or "attach_weapon"
+ local pattach = rawget(_G, "PATTACH_POINT_FOLLOW")
+  or rawget(_G, "PATTACH_ABSORIGIN_FOLLOW")
   or rawget(_G, "PATTACH_WORLDORIGIN")
   or 1
  local id = ParticleManager:CreateParticle(OldYear.ASSETS.ambientFx, pattach, u)
  if id ~= nil then
+  if ParticleManager.SetParticleControlEnt then
+   local origin = u.GetAbsOrigin and u:GetAbsOrigin() or makeVec(0, 0, 0)
+   pcall(ParticleManager.SetParticleControlEnt, ParticleManager, id, 0, u, pattach, attachPoint, origin, true)
+  end
   OldYear.state.ambientFx = id
  end
  return id

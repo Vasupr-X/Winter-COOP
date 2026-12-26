@@ -683,7 +683,7 @@ end
 wc_brew_void_pull = class({})
 
 function wc_brew_void_pull:GetAbilityTextureName()
- return "brewmaster_void_astral_pull"
+ return "brewmaster_void_astral_pulse"
 end
 
 function wc_brew_void_pull:GetBehavior()
@@ -753,8 +753,10 @@ function wc_brew_void_pull:OnSpellStart()
  -- UNVERIFIED_L3: CP layouts for Void Pulse / Ground Dark particles pending L3 check.
  popWorldFx(BrewCyclic.ASSETS.voidPulseFx, cursor, radius)
  popWorldFx(BrewCyclic.ASSETS.voidGroundFx, cursor, radius)
- -- UNVERIFIED_L3: sound event name pending verification against game_sounds_brewmaster.vsndevts.
- emitSafeSound(caster, "Hero_Brewmaster.Void.Pulse")
+ -- Verified native Brewmaster sound event from Valve aghanim2020/continuum (resource_references.csv:6108,
+ -- game_sounds_brewmaster.vsndevts); replaces unconfirmed Hero_Brewmaster.Void.Pulse until Void-specific
+ -- soundbank entries are exported locally.
+ emitSafeSound(caster, "Hero_Brewmaster.Brawler.Cast")
 
  if FindUnitsInRadius then
   local enemies = FindUnitsInRadius(

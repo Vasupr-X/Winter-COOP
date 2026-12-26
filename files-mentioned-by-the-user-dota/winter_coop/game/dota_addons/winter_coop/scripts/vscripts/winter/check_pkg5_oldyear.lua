@@ -103,6 +103,7 @@ local function makeEnv()
    _orders = {},
    _gestures = {},
    _removedGestures = {},
+   _resetSeqCalls = 0,
    _fades = {},
    _setOriginCalls = {},
    _followParent = nil,
@@ -134,7 +135,7 @@ local function makeEnv()
   function e:RemoveGesture(g) self._removedGestures[#self._removedGestures + 1] = g end
   function e:FadeGesture(g) self._fades[#self._fades + 1] = g end
   function e:SetSequence(seq) self._seq = seq end
-  function e:ResetSequence() self._seq = nil end
+  function e:ResetSequence() self._seq = nil; self._resetSeqCalls = (self._resetSeqCalls or 0) + 1 end
   function e:EmitSound(s) env.sounds[#env.sounds + 1] = s end
   function e:AddNewModifier(_, _, modName)
    local m = {
@@ -339,7 +340,7 @@ local function testSingletonAndFsm(env)
  assert(OldYear.onEvacuationStart({ now = env.now }) == "RISING")
  assert(OldYear.getState() == "RISING")
  assert(OldYear.isSeatedPoseActive() == false, "Seated pose must clear on RISING")
- assert(#oy._removedGestures >= 1, "Sit gesture must be removed on RISING")
+ assert(#oy._removedGestures >= 1 or (oy._resetSeqCalls >= 1 and oy._seq == nil), "Sit gesture or wk_taunt_throne sequence must be cleared on RISING")
  assert(#oy._setOriginCalls == 1 and oy._setOriginCalls[1].y == 5040 and oy._setOriginCalls[1].z == 36,
   "SEATED -> RISING must step forward off throne to standPos")
  assert(not oy:HasModifier("modifier_wc_old_year_seated"))

@@ -16,6 +16,7 @@ param(
     [switch]$SkipL2
 )
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 if (-not $RepoRoot) {

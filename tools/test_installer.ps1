@@ -1224,6 +1224,117 @@ try {
         "proto_reg8_cli_comma_targets_and_probe_only_non_destructive" `
         "probeExit=$($r8Probe.exit_code), cleanRepo=$r8ProbeCleanRepo, manKept=$r8ProbeManKept, liveKept=$r8ProbeLiveKept, scratch=$r8ProbeScratch, badComma=$($r8BadComma.exit_code), commaExit=$($r8Comma.exit_code), bothTargets=$r8BothTargets"
 
+    # REG #9: Integrated E2E process_handoff.ps1 -> REAL run_validators.ps1 -> REAL validate_kv_and_static.ps1 (inherited StrictMode!) -> REAL install_local.ps1 atomic COMMITTED
+    $r9Repo = Join-Path $tmpRoot "repo_r9_realval"
+    $r9Dota = Join-Path $tmpRoot "dota_r9_realval"
+    $r9Backup = Join-Path $tmpRoot "backup_r9_realval"
+    Seed-FakeDotaRoot $r9Dota
+    New-Item -ItemType Directory -Path $r9Backup -Force | Out-Null
+    $r9Info = Seed-ProvenanceRepo $r9Repo "enlarged_9000"
+    # Replace stub run_validators.ps1 with REAL run_validators.ps1 + REAL validate_kv_and_static.ps1 + REAL validate_modifier_api.lua + real KV/ET anchors
+    foreach ($realTool in @("run_validators.ps1", "validate_kv_and_static.ps1", "validate_modifier_api.lua")) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $realTool) -Destination (Join-Path $r9Repo "tools\$realTool") -Force
+    }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "schemas") -Destination (Join-Path $r9Repo "tools\schemas") -Recurse -Force
+    Write-Utf8 (Join-Path $r9Repo "tools\smoke_mock_dota.lua") "print('[PASS] Minimal L2 stub for E2E process_handoff test')`n"
+    Write-Utf8 (Join-Path $r9Info.game_dir "scripts\npc\npc_abilities_custom.txt") "`"DOTAAbilities`"`n{`n `"Version`" `"1`"`n `"wc_test_passive`" { `"BaseClass`" `"ability_lua`" `"ScriptFile`" `"addon_game_mode`" `"AbilityBehavior`" `"DOTA_ABILITY_BEHAVIOR_PASSIVE`" `"AbilityManaCost`" `"0`" `"AbilityCooldown`" `"0`" }`n}`n"
+    Write-Utf8 (Join-Path $r9Info.game_dir "scripts\vscripts\addon_game_mode.lua") "function Activate()`n return true`nend`n"
+    Write-Utf8 (Join-Path $r9Info.game_dir "scripts\vscripts\winter\bosses\elder_titan.lua") "local M = {}`nfunction M.castEarthSplitter()`n ParticleManager:CreateParticle('particles/test.vpcf', 0, nil)`nend`nreturn M`n"
+    Write-Utf8 (Join-Path $r9Info.game_dir "scripts\vscripts\winter\bosses\titan_splitter.lua") "local S = {}`nreturn S`n"
+    $null = Run-Git $r9Repo @("add", "-A")
+    $null = Run-Git $r9Repo @("commit", "-m", "wire real validators for integrated E2E test")
+    $r9Sha = Run-Git $r9Repo @("rev-parse", "HEAD")
+    $r9Tree = Run-Git $r9Repo @("rev-parse", "HEAD^{tree}")
+    $r9RevObj = Get-Content -LiteralPath $r9Info.rev_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $r9RevObj.reviewed_commit_sha = $r9Sha
+    $r9RevObj.reviewed_tree_sha = $r9Tree
+    Write-Utf8 $r9Info.rev_file (($r9RevObj | ConvertTo-Json -Depth 6) + "`n")
+    $null = Run-Git $r9Repo @("add", "handoff/")
+    $null = Run-Git $r9Repo @("commit", "-m", "update review SHA for real validator E2E test")
+    $r9Build = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $r9Repo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r9Repo, "-DotaRoot", $r9Dota,
+        "-GeometryProfile", "enlarged_9000", "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $r9Handoff = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $r9Repo "tools\process_handoff.ps1"),
+        "-RequestFile", $r9Info.req_file, "-BuildManifest", $r9Info.manifest_file,
+        "-DotaRoot", $r9Dota, "-BackupDir", $r9Backup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+    $r9LiveVpk = Join-Path $r9Dota "game\dota_addons\winter_coop\maps\winter_coliseum.vpk"
+    $r9RealL1Ran = $r9Handoff.stdout.Contains("=== L1_STATIC Validator") -and $r9Handoff.stdout.Contains("L1_KV_GRAMMAR")
+    $r9Committed = ($r9Handoff.exit_code -eq 0 -and $r9Handoff.stdout.Contains("[STATUS] COMMITTED") -and (Test-Path -LiteralPath $r9LiveVpk) -and ((Get-Content -Raw $r9LiveVpk) -ceq "COMPILED_VPK_V2_9000"))
+    Assert-Test ($r9Build.exit_code -eq 0 -and $r9RealL1Ran -and $r9Committed) `
+        "proto_reg9_integrated_real_validator_via_process_handoff" `
+        "buildExit=$($r9Build.exit_code), handoffExit=$($r9Handoff.exit_code), realL1Ran=$r9RealL1Ran, committed=$r9Committed"
+
+    # REG #10: Honest verified artifact reuse (-ReuseManifest) preserves Guard 2, blocks tampered artifacts, blocks changed compile inputs, blocks chained reuse
+    $r10Repo = Join-Path $tmpRoot "repo_r10_reuse"
+    $r10Dota = Join-Path $tmpRoot "dota_r10_reuse"
+    $r10Backup = Join-Path $tmpRoot "backup_r10_reuse"
+    Seed-FakeDotaRoot $r10Dota
+    New-Item -ItemType Directory -Path $r10Backup -Force | Out-Null
+    $r10Info = Seed-ProvenanceRepo $r10Repo "enlarged_9000"
+    # Step A: Initial compile on commit A
+    $r10BuildA = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $r10Repo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r10Repo, "-DotaRoot", $r10Dota,
+        "-GeometryProfile", "enlarged_9000", "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $r10PriorManCopy = Join-Path $tmpRoot "r10_prior.build.json"
+    Copy-Item -LiteralPath $r10Info.manifest_file -Destination $r10PriorManCopy -Force
+    $r10PriorSha = $r10Info.sha
+
+    # Step B: Commit a Lua-only fix (commit B) without touching any map/texture/panorama source!
+    Write-Utf8 (Join-Path $r10Info.game_dir "scripts\vscripts\addon_game_mode.lua") "-- PROV LUA V2 (L3 fix only)`n"
+    $null = Run-Git $r10Repo @("add", "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/addon_game_mode.lua")
+    $null = Run-Git $r10Repo @("commit", "-m", "lua-only fix after compile")
+    $r10ShaB = Run-Git $r10Repo @("rev-parse", "HEAD")
+    $r10TreeB = Run-Git $r10Repo @("rev-parse", "HEAD^{tree}")
+    $r10RevB = Get-Content -LiteralPath $r10Info.rev_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $r10RevB.reviewed_commit_sha = $r10ShaB
+    $r10RevB.reviewed_tree_sha = $r10TreeB
+    Write-Utf8 $r10Info.rev_file (($r10RevB | ConvertTo-Json -Depth 6) + "`n")
+    $null = Run-Git $r10Repo @("add", "handoff/reviews/prov-pkg61.json")
+    $null = Run-Git $r10Repo @("commit", "-m", "review commit B")
+
+    # In-place -ReuseManifest (NO -DotaRoot, NO compiler needed!)
+    $r10Reuse = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $r10Repo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r10Repo, "-GeometryProfile", "enlarged_9000",
+        "-ReuseManifest", $r10Info.manifest_file, "-AllowSyntheticCompilerForTest")
+    $r10ManB = if (Test-Path -LiteralPath $r10Info.manifest_file) { Get-Content -LiteralPath $r10Info.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $r10HasReusedFrom = ($null -ne $r10ManB -and $null -ne $r10ManB.reused_from -and $r10ManB.reused_from.prior_reviewed_commit_sha -ceq $r10PriorSha.ToLowerInvariant() -and $r10ManB.reviewed_commit_sha -ceq $r10ShaB.ToLowerInvariant())
+    $r10HandoffB = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $r10Repo "tools\process_handoff.ps1"),
+        "-RequestFile", $r10Info.req_file, "-BuildManifest", $r10Info.manifest_file,
+        "-DotaRoot", $r10Dota, "-BackupDir", $r10Backup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+
+    # Negative 1: Chained reuse disallowed
+    $r10ChainFail = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $r10Repo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r10Repo, "-GeometryProfile", "enlarged_9000",
+        "-ReuseManifest", $r10Info.manifest_file, "-OutManifest", "$tmpRoot\chain.build.json", "-AllowSyntheticCompilerForTest")
+
+    # Negative 2: Tampered compiled artifact on disk blocks -ReuseManifest
+    $r10VpkPath = Join-Path $r10Info.game_dir "maps\winter_coliseum.vpk"
+    Write-Utf8 $r10VpkPath "TAMPERED_VPK"
+    $r10TamperFail = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $r10Repo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r10Repo, "-GeometryProfile", "enlarged_9000",
+        "-ReuseManifest", $r10PriorManCopy, "-OutManifest", "$tmpRoot\tamper.build.json", "-AllowSyntheticCompilerForTest")
+    Write-Utf8 $r10VpkPath "COMPILED_VPK_V2_9000"
+
+    # Negative 3: Changing a Panorama source (winter.css) between commit A and commit C blocks -ReuseManifest!
+    Write-Utf8 (Join-Path $r10Info.content_dir "panorama\styles\custom_game\winter.css") "/* css v2 changed! */`n"
+    $null = Run-Git $r10Repo @("add", "files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/panorama/styles/custom_game/winter.css")
+    $null = Run-Git $r10Repo @("commit", "-m", "change panorama source")
+    $r10ShaC = Run-Git $r10Repo @("rev-parse", "HEAD")
+    $r10TreeC = Run-Git $r10Repo @("rev-parse", "HEAD^{tree}")
+    $r10RevC = Get-Content -LiteralPath $r10Info.rev_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $r10RevC.reviewed_commit_sha = $r10ShaC
+    $r10RevC.reviewed_tree_sha = $r10TreeC
+    Write-Utf8 $r10Info.rev_file (($r10RevC | ConvertTo-Json -Depth 6) + "`n")
+    $null = Run-Git $r10Repo @("add", "handoff/reviews/prov-pkg61.json")
+    $null = Run-Git $r10Repo @("commit", "-m", "review commit C")
+    $r10SrcChangedFail = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $r10Repo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r10Repo, "-GeometryProfile", "enlarged_9000",
+        "-ReuseManifest", $r10PriorManCopy, "-OutManifest", "$tmpRoot\srcchg.build.json", "-AllowSyntheticCompilerForTest")
+
+    Assert-Test ($r10BuildA.exit_code -eq 0 -and $r10Reuse.exit_code -eq 0 -and $r10HasReusedFrom -and $r10HandoffB.exit_code -eq 0 -and $r10HandoffB.stdout.Contains("[STATUS] COMMITTED") -and $r10ChainFail.exit_code -eq 1 -and $r10TamperFail.exit_code -eq 1 -and $r10SrcChangedFail.exit_code -eq 1 -and $r10SrcChangedFail.stdout.Contains("Compile input(s) changed")) `
+        "proto_reg10_reuse_manifest_honest_provenance_and_guards" `
+        "buildA=$($r10BuildA.exit_code), reuseExit=$($r10Reuse.exit_code), reusedFromOk=$r10HasReusedFrom, handoffB=$($r10HandoffB.exit_code), chainFail=$($r10ChainFail.exit_code), tamperFail=$($r10TamperFail.exit_code), srcChgFail=$($r10SrcChangedFail.exit_code)"
+
     # ========================================================================
     # Package 6.1 §3: AST Installer CLI Interface Regression Test
     # ========================================================================

@@ -444,7 +444,7 @@ function modifier_wc_brew_void_pull:IsDebuff() return true end
 function modifier_wc_brew_void_pull:IsPurgable() return false end
 function modifier_wc_brew_void_pull:IsStunDebuff() return true end
 function modifier_wc_brew_void_pull:RemoveOnDeath() return true end
-function modifier_wc_brew_void_pull:GetTexture() return "brewmaster_void_astral_pull" end
+function modifier_wc_brew_void_pull:GetTexture() return "brewmaster_void_astral_pulse" end
 
 function modifier_wc_brew_void_pull:DeclareFunctions()
  return {
