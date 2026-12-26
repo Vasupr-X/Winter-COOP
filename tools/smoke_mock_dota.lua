@@ -3148,6 +3148,14 @@ do
                 itemDefs = { 12810, 12811, 12812, 12813, 12814 },
                 excluded = {},
             },
+            npc_winter_blood = {
+                itemDefs = { 22806, 22807, 22808, 22809, 22810, 22811, 22812 },
+                excluded = {},
+            },
+            npc_winter_prophet = {
+                itemDefs = { 9657, 9658, 9685, 9686, 9687 },
+                excluded = {},
+            },
         }
         local globalOwnedIds = {}
         local globalExcludedIds = {}
@@ -3160,7 +3168,7 @@ do
             end
         end
 
-        -- Verify parsed KV structure for all 6 native-wearable bosses / Old Year
+        -- Verify parsed KV structure for all 8 native-wearable bosses / Old Year / captains (blood, prophet)
         local units = parseKVFile(npcUnitsPath)
         for unitName, spec in pairs(nativeWearableRoster) do
             local def = assert(type(units[unitName]) == "table" and units[unitName],
@@ -3196,14 +3204,14 @@ do
             end
         end
 
-        -- Scope guard: NO unit outside the 6 approved native-wearable bosses/Old Year has AttachWearables or excluded bundle IDs
+        -- Scope guard: NO unit outside the 8 approved native-wearable bosses/Old Year/captains has AttachWearables or excluded bundle IDs
         local sawSpirit = false
         for unitName, def in pairs(units) do
             if type(def) == "table" and nativeWearableRoster[unitName] == nil then
                 if unitName == "npc_winter_et_spirit" then sawSpirit = true end
                 local hasAttach = (def.AttachWearables ~= nil)
                     or (type(def.Creature) == "table" and def.Creature.AttachWearables ~= nil)
-                assert(not hasAttach, "Unexpected unit with AttachWearables outside approved 6-unit rollout: '" .. tostring(unitName) .. "'")
+                assert(not hasAttach, "Unexpected unit with AttachWearables outside approved 8-unit rollout: '" .. tostring(unitName) .. "'")
                 local unitRaw = extractRawBlock(rawUnits, unitName)
                 if unitRaw then
                     assert(not unitRaw:find('"AttachWearables"', 1, true),
@@ -3338,7 +3346,7 @@ do
         OldYear.reset()
     end)
     record(ok and "PASS" or "FAIL", "L2_PKG2_ET_COSMETICS_PILOT",
-        ok and "All 6 native-wearable bosses/Old Year KV non-bundle ItemDefs verified, zero duplicate prop_dynamic on OldYear/ET, ET rollback(5 props + abort cleanup), and 5 precached gear .vmdls passed" or tostring(err))
+        ok and "All 8 native-wearable bosses/Old Year/captains KV non-bundle ItemDefs verified, zero duplicate prop_dynamic on OldYear/ET, ET rollback(5 props + abort cleanup), and 5 precached gear .vmdls passed" or tostring(err))
 end
 
 do
@@ -4310,6 +4318,349 @@ do
     end)
     record(ok and "PASS" or "FAIL", "L2_PKG4_OPUS_SUPPORT_FIXES",
         ok and "Verified Opus Brew C1/M2 (no 1HP immortality, shell invuln) and Package 6 §6 Io Empathy (0 positive splits, self/friendly dmg split, HPLOSS/nil blocked, same-frame AoE dedup)" or tostring(err))
+end
+
+do
+    -- 10: L2_ROSTER_FIXES_PARITY (Bloodseeker/DP approved sets & no double outfit, Ogre SoundSet, Tiny stone,
+    -- Wardrobe.setColor propagation, Arena dead-enemy outfit cleanup, Duels ArenaCfg bounds, Drow wcPractice, BH jin max-stacks & CreateModifierThinker anchor)
+    local ok, err = pcall(function()
+        local savedG = {}
+        local savedLoaded = {}
+        local gKeys = {
+            "SpawnEntityFromTableSynchronous", "PrecacheModel", "Entities",
+            "UTIL_Remove", "CreateUnitByName", "CreateModifierThinker",
+            "FindClearSpaceForUnit", "GameRules", "ProjectileManager", "ApplyDamage",
+        }
+        local mKeys = {
+            "winter.wardrobe", "winter.trace", "winter.arena", "winter.combat",
+            "winter.duels", "winter.arena_cfg", "winter.second_drow", "winter.hunter",
+            "winter.pack_common", "winter.modifier_wc_bh_poisons", "winter.encounters.meepo",
+        }
+        for _, k in ipairs(gKeys) do savedG[k] = rawget(_G, k) end
+        for _, k in ipairs(mKeys) do savedLoaded[k] = package.loaded[k] end
+
+        local testOk, testErr = pcall(function()
+            local env = installMockDota()
+            local kvRoot = parseKVFile(addonRoot .. "/scripts/npc/npc_units_custom.txt")
+            local units = kvRoot.DOTAUnits or kvRoot
+
+            -- 1. KV parity: Bloodseeker Primeval Predator (22806..22812), DP Winter Revenant (9657,9658,9685,9686,9687), Ogre SoundSet, Tiny default stone
+            local function collectDefs(unitTbl)
+                local out = {}
+                local aw = unitTbl and unitTbl.Creature and unitTbl.Creature.AttachWearables
+                assert(type(aw) == "table", "Missing Creature.AttachWearables")
+                for _, entry in pairs(aw) do
+                    if type(entry) == "table" and entry.ItemDef then
+                        out[tostring(entry.ItemDef)] = true
+                    end
+                end
+                return out
+            end
+            local bloodDefs = collectDefs(units.npc_winter_blood)
+            for _, def in ipairs({ "22806", "22807", "22808", "22809", "22810", "22811", "22812" }) do
+                assert(bloodDefs[def], "npc_winter_blood missing Primeval Predator ItemDef " .. def)
+            end
+            local dpDefs = collectDefs(units.npc_winter_prophet)
+            for _, def in ipairs({ "9657", "9658", "9685", "9686", "9687" }) do
+                assert(dpDefs[def], "npc_winter_prophet missing Winter Revenant ItemDef " .. def)
+            end
+            assert(units.npc_winter_ogre_brute.SoundSet == "n_creep_Melee", "npc_winter_ogre_brute must use SoundSet n_creep_Melee")
+            assert(units.npc_winter_ogre_frostmage.SoundSet == "n_creep_Ranged", "npc_winter_ogre_frostmage must use SoundSet n_creep_Ranged")
+            assert(units.npc_winter_tiny.Model == "models/heroes/tiny/tiny_04/tiny_04.vmdl", "npc_winter_tiny must remain default stone tiny_04")
+
+            -- 2. Wardrobe: precache approved sets, zero double runtime outfit on blood/prophet, setColor propagation
+            package.loaded["winter.trace"] = { event = function() end, log = function() end, entityCreate = function() end, entityRemove = function() end, auditCleanup = function() end, particleCreate = function() end, particlePop = function() end, particleDestroy = function() end }
+            package.loaded["winter.wardrobe"] = nil
+            local spawnedPieces = {}
+            local precached = {}
+            local nextPieceId = 5000
+            SpawnEntityFromTableSynchronous = function(cls, kvTbl)
+                nextPieceId = nextPieceId + 1
+                local p = {
+                    _cls = cls, _model = kvTbl and kvTbl.model or "", _null = false, _idx = nextPieceId,
+                    IsNull = function(s) return s._null end,
+                    GetClassname = function(s) return s._cls end,
+                    GetModelName = function(s) return s._model end,
+                    entindex = function(s) return s._idx end,
+                    SetOwner = function(s, o) s._owner = o end,
+                    FollowEntity = function(s, par) s._parent = par end,
+                    SetRenderColor = function(s, r, g, b) s._color = { r, g, b } end,
+                    AddEffects = function() end,
+                    RemoveEffects = function() end,
+                    NextMovePeer = function() return nil end,
+                    GetMoveParent = function(s) return s._parent end,
+                    GetOwnerEntity = function(s) return s._owner end,
+                }
+                spawnedPieces[#spawnedPieces + 1] = p
+                return p
+            end
+            UTIL_Remove = function(e) if e then e._null = true end end
+            PrecacheModel = function(m) precached[m] = true end
+            Entities = { FindAllByClassname = function() return {} end }
+
+            local W = require("winter.wardrobe")
+            W.precache({})
+            for _, m in ipairs({
+                "models/items/blood_seeker/bloodseeker_relentless_hunter_head/bloodseeker_relentless_hunter_head.vmdl",
+                "models/items/blood_seeker/bloodseeker_relentless_hunter_arms/bloodseeker_relentless_hunter_arms.vmdl",
+                "models/items/blood_seeker/bloodseeker_relentless_hunter_back/bloodseeker_relentless_hunter_back.vmdl",
+                "models/items/blood_seeker/bloodseeker_relentless_hunter_belt/bloodseeker_relentless_hunter_belt.vmdl",
+                "models/items/blood_seeker/bloodseeker_relentless_hunter_shoulder/bloodseeker_relentless_hunter_shoulder.vmdl",
+                "models/items/blood_seeker/bloodseeker_relentless_hunter_off_hand/bloodseeker_relentless_hunter_off_hand.vmdl",
+                "models/items/blood_seeker/bloodseeker_relentless_hunter_weapon/bloodseeker_relentless_hunter_weapon.vmdl",
+                "models/items/death_prophet/woman_of_the_snow_belt/woman_of_the_snow_belt.vmdl",
+                "models/items/death_prophet/woman_of_the_snow_legs/woman_of_the_snow_legs.vmdl",
+                "models/items/death_prophet/woman_of_the_snow_misc/woman_of_the_snow_misc.vmdl",
+                "models/items/death_prophet/woman_of_the_snow_head/woman_of_the_snow_head.vmdl",
+                "models/items/death_prophet/woman_of_the_snow_armor/woman_of_the_snow_armor.vmdl",
+            }) do
+                assert(precached[m], "wardrobe.precache missing approved model: " .. m)
+            end
+
+            local function makeTestUnit(name, alive, isHero)
+                return {
+                    _name = name, _alive = alive ~= false, _null = false, _isHero = isHero == true,
+                    IsNull = function(s) return s._null end,
+                    IsAlive = function(s) return s._alive and not s._null end,
+                    IsRealHero = function(s) return s._isHero end,
+                    GetUnitName = function(s) return s._name end,
+                    GetAbsOrigin = function() return Vector(0, 0, 0) end,
+                    GetModelName = function() return "models/heroes/base.vmdl" end,
+                    SetOriginalModel = function() end,
+                    SetModel = function() end,
+                    SetRenderColor = function(s, r, g, b) s._color = { r, g, b } end,
+                    FindAllModifiers = function() return {} end,
+                    HasModifier = function() return false end,
+                    FirstMoveChild = function() return nil end,
+                    GetModifierStackCount = function() return 0 end,
+                    entindex = function() return 7001 end,
+                }
+            end
+
+            local bsUnit = makeTestUnit("npc_winter_blood", true, false)
+            local dpUnit = makeTestUnit("npc_winter_prophet", true, false)
+            W.equip(bsUnit, "blood")
+            W.equip(dpUnit, "prophet")
+            assert(#spawnedPieces == 0 and bsUnit.wcOutfit == nil and dpUnit.wcOutfit == nil,
+                "blood/prophet must NOT spawn duplicate runtime wearables on top of KV AttachWearables")
+
+            local svenU = makeTestUnit("npc_dota_hero_sven", true, true)
+            W.equip(svenU, "sven")
+            assert(svenU.wcOutfit and #svenU.wcOutfit == 6)
+            W.setColor(svenU, 120, 180, 255)
+            assert(svenU._color and svenU._color[1] == 120 and svenU._color[2] == 180 and svenU._color[3] == 255)
+            for _, p in ipairs(svenU.wcOutfit) do
+                assert(p._color and p._color[1] == 120 and p._color[2] == 180 and p._color[3] == 255, "setColor must propagate to existing pieces")
+            end
+            W.clear(svenU)
+            assert(svenU.wcColor == nil, "W.clear must reset wcColor")
+
+            local tintBeforeEquip = makeTestUnit("npc_winter_ursa", true, false)
+            W.setColor(tintBeforeEquip, 200, 90, 40)
+            assert(W.equipUnit(tintBeforeEquip) == 4)
+            for _, p in ipairs(tintBeforeEquip.wcOutfit) do
+                assert(p._color and p._color[1] == 200 and p._color[2] == 90 and p._color[3] == 40, "Newly spawned pieces must inherit saved wcColor")
+            end
+            W.clear(tintBeforeEquip)
+
+            -- 3. Arena mid-round dead non-hero enemy wearable cleanup
+            package.loaded["winter.combat"] = { order = function() return true end, setup = function() end, clear = function() end }
+            package.loaded["winter.arena"] = nil
+            local Arena = require("winter.arena")
+            local deadMob = makeTestUnit("npc_winter_ursa", true, false)
+            local liveMob = makeTestUnit("npc_winter_ursa", true, false)
+            local deadHero = makeTestUnit("npc_dota_hero_sven", false, true)
+            W.equipUnit(deadMob)
+            W.equipUnit(liveMob)
+            W.equip(deadHero, "sven")
+            local deadPieces = deadMob.wcOutfit
+            deadMob._alive = false
+            Arena.foes = { deadMob, liveMob, deadHero }
+            Arena.combatAllies = {}
+            Arena.step({}, false)
+            assert(deadMob.wcOutfit == nil, "Arena.step must clear wcOutfit on dead non-hero enemy")
+            for _, p in ipairs(deadPieces) do assert(p:IsNull(), "Dead enemy wearable piece must be removed") end
+            assert(liveMob.wcOutfit ~= nil, "Arena.step must keep wearables on alive enemy")
+            assert(deadHero.wcOutfit ~= nil, "Arena.step must NOT strip dead real hero wearables")
+            W.clear(liveMob); W.clear(deadHero)
+
+            -- 4. Duels reads ArenaCfg.active().combat dynamically across profiles
+            package.loaded["winter.arena_cfg"] = nil
+            package.loaded["winter.duels"] = nil
+            local ArenaCfg = require("winter.arena_cfg")
+            local Duels = require("winter.duels")
+            local savedProfile = ArenaCfg.ACTIVE_PROFILE
+            local placed = {}
+            FindClearSpaceForUnit = function(u, pos) placed[u] = { x = pos.x, y = pos.y, z = pos.z } end
+            local p0 = env.makeUnit("npc_dota_hero_sven", Vector(0, 0, 0), DOTA_TEAM_GOODGUYS, true, 0)
+            local p1 = env.makeUnit("npc_dota_hero_puck", Vector(0, 0, 0), DOTA_TEAM_GOODGUYS, true, 1)
+            local dTeam = { [0] = p0, [1] = p1 }
+            local profOk, profErr = pcall(function()
+                for _, tc in ipairs({
+                    { id = "inner_5280", offX = -1350, spawn = 500 },
+                    { id = "current_6000", offX = -1400, spawn = 520 },
+                    { id = "enlarged_9000", offX = -2100, spawn = 650 },
+                }) do
+                    ArenaCfg.ACTIVE_PROFILE = tc.id
+                    placed = {}
+                    Duels.start(dTeam, 10, { x = 0, y = 0, z = 0 })
+                    assert(placed[p0] and placed[p0].x == tc.offX - tc.spawn,
+                        string.format("Duels %s p0.x expected %d, got %s", tc.id, tc.offX - tc.spawn, tostring(placed[p0] and placed[p0].x)))
+                    assert(placed[p1] and placed[p1].x == tc.offX + tc.spawn,
+                        string.format("Duels %s p1.x expected %d, got %s", tc.id, tc.offX + tc.spawn, tostring(placed[p1] and placed[p1].x)))
+                    Duels.stop()
+                end
+            end)
+            ArenaCfg.ACTIVE_PROFILE = savedProfile
+            if not profOk then error(profErr, 0) end
+
+            -- 5. Drow wc_drow_slide_multishot OnProjectileHit_ExtraData accepts wcPractice dummy even without winterFoe
+            package.loaded["winter.pack_common"] = nil
+            package.loaded["winter.second_drow"] = nil
+            local X = require("winter.pack_common")
+            require("winter.second_drow")
+            local drow = env.makeUnit("npc_dota_hero_drow_ranger", Vector(0, 0, 0), DOTA_TEAM_GOODGUYS, true, 0)
+            local dummy = env.makeUnit("npc_wc_practice", Vector(200, 0, 0), DOTA_TEAM_BADGUYS, false)
+            dummy.wcPractice = true
+            dummy.winterFoe = false
+            local hpBefore = dummy:GetHealth()
+            local msAb = setmetatable({
+                _salvos = { s1 = { id = "s1", epoch = X.epoch, waveHits = {} } },
+                GetCaster = function() return drow end,
+            }, { __index = _G.wc_drow_slide_multishot })
+            local hitRet = msAb:OnProjectileHit_ExtraData(dummy, dummy:GetAbsOrigin(), { salvoId = "s1", wave = 1, dmgPct = 100, hasFrost = 0 })
+            assert(hitRet == true and dummy:GetHealth() < hpBefore, "Multishot projectile must damage wcPractice dummy without winterFoe")
+
+            -- 6. BH hunter.lua: jin preserves max stacks across mix switches & fly prefers CreateModifierThinker with fallback
+            package.loaded["winter.hunter"] = nil
+            local BH = require("winter.hunter")
+            local bhHero = env.makeUnit("npc_dota_hero_bounty_hunter", Vector(0, 0, 0), DOTA_TEAM_GOODGUYS, true, 0)
+            bhHero.PassivesDisabled = function() return false end
+            bhHero.GetCurrentActiveAbility = function() return nil end
+            bhHero.GetAverageTrueAttackDamage = function() return 100 end
+            bhHero.HasScepter = function() return false end
+            local jinAb = bhHero:AddAbility("bounty_hunter_jinada")
+            jinAb:SetLevel(1)
+            jinAb.IsCooldownReady = function() return true end
+            jinAb.GetAutoCastState = function() return true end
+            local tossOrig = bhHero:AddAbility("bounty_hunter_shuriken_toss")
+            tossOrig:SetLevel(1)
+            tossOrig._specials = { speed = 1000, bonus_damage = 50, bounce_aoe = 1200, slow_duration = 0.5, passthrough_width = 175 }
+            tossOrig.GetSpecialValueFor = function(s, k) return s._specials[k] or 0 end
+            local bhTarget = env.makeUnit("npc_winter_wolf", Vector(150, 0, 0), DOTA_TEAM_BADGUYS, false)
+            bhTarget.winterFoe = true
+            bhTarget.IsMagicImmune = function() return false end
+            bhTarget.TriggerSpellAbsorb = function() return false end
+            local bhTarget2 = env.makeUnit("npc_winter_wolf", Vector(350, 0, 0), DOTA_TEAM_BADGUYS, false)
+            bhTarget2.winterFoe = true
+            bhTarget2.IsMagicImmune = function() return false end
+            bhTarget2.TriggerSpellAbsorb = function() return false end
+            local bhMod = {
+                kind = "bounty_hunter", h = bhHero, on = { 1, 1, 1, 0 }, marks = { [bhTarget2] = env.getTime() + 10 },
+                mix = { 1, 1, 1 }, record = function() end,
+                IsNull = function() return false end,
+                has = function(s, k, i) return s.kind == k and s.on[i] == 1 end,
+            }
+            BH.start(bhMod, { target = bhTarget, record = 1 })
+            BH.landed(bhMod, { target = bhTarget, record = 1 })
+            assert(bhTarget:FindModifierByName("modifier_wc_poison_dot"):GetStackCount() == 3, "Initial 3x DoT mix must apply 3 stacks")
+            bhMod.mix = { 1, 2, 2 }
+            BH.start(bhMod, { target = bhTarget, record = 2 })
+            BH.landed(bhMod, { target = bhTarget, record = 2 })
+            assert(bhTarget:FindModifierByName("modifier_wc_poison_dot"):GetStackCount() == 3,
+                "Switching mix 3x DoT -> 1x DoT+2x Slow must preserve 3 DoT stacks via math.max")
+            assert(bhTarget:FindModifierByName("modifier_wc_poison_slow"):GetStackCount() == 2,
+                "Switching mix 3x DoT -> 1x DoT+2x Slow must apply 2 Slow stacks")
+
+            local thinkerCalls, unitAnchorCalls = 0, 0
+            local origCreate = CreateUnitByName
+            CreateModifierThinker = function(caster, ab, modName, kvTbl, pos)
+                thinkerCalls = thinkerCalls + 1
+                assert(modName == nil and kvTbl and kvTbl.duration == 8.0, "CreateModifierThinker anchor must pass nil modifier name and duration=8.0")
+                return {
+                    _pos = pos, _null = false,
+                    IsNull = function(s) return s._null end,
+                    SetAbsOrigin = function(s, p) s._pos = p end,
+                    GetAbsOrigin = function(s) return s._pos end,
+                }
+            end
+            CreateUnitByName = function(unitName, ...)
+                if unitName == "npc_dota_thinker" then unitAnchorCalls = unitAnchorCalls + 1 end
+                return origCreate(unitName, ...)
+            end
+            local prevAll = X.all
+            X.all = function() return { bhTarget2 } end
+            local wcTossAb = setmetatable({
+                IsNull = function() return false end,
+                GetCaster = function() return bhHero end,
+                GetCursorTarget = function() return bhTarget end,
+            }, { __index = _G.wc_toss })
+            local origBhFind = bhHero.FindModifierByName
+            bhHero.FindModifierByName = function(s, n)
+                if n == "modifier_winter_gifts" then return bhMod end
+                return origBhFind and origBhFind(s, n) or nil
+            end
+            local origApply = ApplyDamage
+            ApplyDamage = function(spec)
+                local d = origApply(spec)
+                if spec and spec.victim == bhTarget then
+                    bhTarget._alive = false
+                    bhTarget._hp = 0
+                end
+                return d
+            end
+            bhTarget:SetHealth(10)
+            wcTossAb:OnSpellStart()
+            wcTossAb:OnProjectileHit_ExtraData(bhTarget, bhTarget:GetAbsOrigin(), { flight = wcTossAb.serial })
+            assert(thinkerCalls == 1 and unitAnchorCalls == 0, "Dead-target bounce anchor must prefer CreateModifierThinker")
+            CreateModifierThinker = function() error("engine rejects nil") end
+            bhTarget:RespawnHero()
+            bhTarget:SetHealth(10)
+            bhMod.marks[bhTarget2] = env.getTime() + 10
+            wcTossAb:OnSpellStart()
+            wcTossAb:OnProjectileHit_ExtraData(bhTarget, bhTarget:GetAbsOrigin(), { flight = wcTossAb.serial })
+            ApplyDamage = origApply
+            assert(unitAnchorCalls == 1, "Dead-target bounce anchor must fall back to CreateUnitByName('npc_dota_thinker') if CreateModifierThinker errors")
+            X.all = prevAll
+            CreateUnitByName = origCreate
+            BH.cleanup(bhMod)
+
+            -- 7. Meepo wearables: flying arcEnt equipped & cleared on cleanup; stage-1 MegaMeepo equipped with npc_winter_meepo (6 pieces)
+            package.loaded["winter.encounters.meepo"] = nil
+            local Meepo = require("winter.encounters.meepo")
+            local mega = env.makeUnit("npc_winter_megameepo", Vector(0, 0, 0), DOTA_TEAM_BADGUYS, false)
+            mega.wc = "megameepo"
+            mega.SetModel = function(s, m) s._model = m end
+            Meepo.setupMega(mega)
+            local okF1, _, rec1 = Meepo.castMegaFling(mega, p0, false)
+            assert(okF1 and rec1 and rec1.arcEnt and rec1.arcEnt.wcOutfit and #rec1.arcEnt.wcOutfit == 6,
+                "Thrown Meepo arcEnt must be equipped with 6 Meepo wearables")
+            local arcPieces1 = rec1.arcEnt.wcOutfit
+            Meepo.clearAll()
+            for _, piece in ipairs(arcPieces1) do
+                assert(piece:IsNull(), "Thrown Meepo wearables must be removed on fling cleanup/clearAll")
+            end
+            Meepo.setupMega(mega)
+            local stMega = Meepo.runtime.megaState[mega]
+            stMega.stack = 2
+            local okF2, _, rec2 = Meepo.castMegaFling(mega, p0, false)
+            assert(okF2 and mega._model == "models/heroes/meepo/meepo.vmdl" and mega.wcOutfit and #mega.wcOutfit == 6,
+                "Stage-1 MegaMeepo must be equipped with 6 npc_winter_meepo wearables after SetModel(meepo.vmdl)")
+            local megaPieces = mega.wcOutfit
+            Meepo.clearAll()
+            W.clear(mega)
+            for _, piece in ipairs(megaPieces) do assert(piece:IsNull(), "Stage-1 MegaMeepo wearables must be removed on W.clear") end
+            if rec2 and rec2.arcEnt then
+                for _, piece in ipairs(rec2.arcEnt.wcOutfit or {}) do assert(piece:IsNull(), "rec2 arcEnt wearables leaked") end
+            end
+        end)
+
+        for _, k in ipairs(gKeys) do rawset(_G, k, savedG[k]) end
+        for _, k in ipairs(mKeys) do package.loaded[k] = savedLoaded[k] end
+        if not testOk then error(testErr, 0) end
+    end)
+    record(ok and "PASS" or "FAIL", "L2_ROSTER_FIXES_PARITY",
+        ok and "Primeval Predator 22806..22812, Winter Revenant 9657..9687, no double outfit, Ogre SoundSet, Tiny stone, setColor, Arena dead-enemy cleanup, Duels ArenaCfg, Drow wcPractice, BH max-stacks & CreateModifierThinker fallback, Meepo arcEnt & stage-1 wearables passed" or tostring(err))
 end
 
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))

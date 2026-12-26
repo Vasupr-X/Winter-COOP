@@ -367,6 +367,7 @@ function wc_drow_slide_multishot:OnSpellStart()
  local dur=C.slideDuration or 2.5
  local native=nativeMultishot(h)
  local lvl=math.max(1,math.min(4,(self.GetLevel and self:GetLevel()) or (native and native.GetLevel and native:GetLevel()) or 1))
+ -- Native Multishot fires 3 waves over 1.75s (~0.58s/wave); over our 2.5s slide channel, 4 waves (wave_count+1) keeps ~0.7s/wave pacing.
  local waveCount=math.max(1,math.floor(readNativeSpecial(native,"wave_count",3))+1)
  local arrowCount=math.max(1,math.floor(readNativeSpecial(native,"arrow_count_per_wave",4)))
  local arrowAngle=readNativeSpecial(native,"arrow_angle",50)
@@ -500,7 +501,7 @@ function wc_drow_slide_multishot:OnProjectileHit_ExtraData(u,p,extra)
  if not salvo or salvo.epoch~=X.epoch then return true end
  local h=self:GetCaster()
  if not X.valid(h) or h.wcGone then return true end
- if not X.live(u) or not u.winterFoe then return false end
+ if not X.live(u) or (not u.winterFoe and not u.wcPractice) then return false end
  local wave=tonumber(extra.wave) or 0
  local hits=salvo.waveHits[wave]
  if not hits then hits={} salvo.waveHits[wave]=hits end

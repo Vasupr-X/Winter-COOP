@@ -12,9 +12,12 @@ puck={"models/items/puck/puck_snowflake_elf_back/puck_snowflake_elf_back.vmdl","
 lich={"models/items/lich/frostivus2018_lich_frozenworlds_arms/frostivus2018_lich_frozenworlds_arms.vmdl","models/items/lich/frostivus2018_lich_frozenworlds_back/frostivus2018_lich_frozenworlds_back.vmdl","models/items/lich/frostivus2018_lich_frozenworlds_belt/frostivus2018_lich_frozenworlds_belt.vmdl","models/items/lich/frostivus2018_lich_frozenworlds_head/frostivus2018_lich_frozenworlds_head.vmdl","models/items/lich/frostivus2018_lich_frozenworlds_neck/frostivus2018_lich_frozenworlds_neck.vmdl"},
 techies={"models/items/techies/frostivus2018_techies_squad_penguins_back/frostivus2018_techies_squad_penguins_back.vmdl","models/items/techies/frostivus2018_techies_squad_penguins_head/frostivus2018_techies_squad_penguins_head.vmdl","models/items/techies/frostivus2018_techies_squad_penguins_mount/frostivus2018_techies_squad_penguins_mount.vmdl","models/items/techies/frostivus2018_techies_squad_penguins_shoulder/frostivus2018_techies_squad_penguins_shoulder.vmdl","models/items/techies/frostivus2018_techies_squad_penguins_weapon/frostivus2018_techies_squad_penguins_weapon.vmdl"},
 brewmaster={"models/items/brewmaster/gifts_of_the_northern_lands_arms/gifts_of_the_northern_lands_arms.vmdl","models/items/brewmaster/gifts_of_the_northern_lands_back/gifts_of_the_northern_lands_back.vmdl","models/items/brewmaster/gifts_of_the_northern_lands_head/gifts_of_the_northern_lands_head.vmdl","models/items/brewmaster/gifts_of_the_northern_lands_off_hand/gifts_of_the_northern_lands_off_hand.vmdl","models/items/brewmaster/gifts_of_the_northern_lands_shoulder/gifts_of_the_northern_lands_shoulder.vmdl","models/items/brewmaster/gifts_of_the_northern_lands_weapon/gifts_of_the_northern_lands_weapon.vmdl"},
-blood={"models/items/blood_seeker/frostivus2018_bs_iceblood_hound_arms/frostivus2018_bs_iceblood_hound_arms.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_back/frostivus2018_bs_iceblood_hound_back.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_belt/frostivus2018_bs_iceblood_hound_belt.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_head/frostivus2018_bs_iceblood_hound_head.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_off_hand/frostivus2018_bs_iceblood_hound_off_hand.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_shoulder/frostivus2018_bs_iceblood_hound_shoulder.vmdl","models/items/blood_seeker/frostivus2018_bs_iceblood_hound_weapon/frostivus2018_bs_iceblood_hound_weapon.vmdl"},
-prophet={"models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_armor/frostivus2018_dp_mistress_of_the_blizzard_armor.vmdl","models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_belt/frostivus2018_dp_mistress_of_the_blizzard_belt.vmdl","models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_head/frostivus2018_dp_mistress_of_the_blizzard_head.vmdl","models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_misc/frostivus2018_dp_mistress_of_the_blizzard_misc.vmdl","models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_skirt/frostivus2018_dp_mistress_of_the_blizzard_skirt.vmdl"}
+-- KB §2.3.1 Winter Lineage Primeval Predator (ItemDefs 22806..22812, patch 7052; attached via KV Creature.AttachWearables)
+blood={"models/items/blood_seeker/bloodseeker_relentless_hunter_head/bloodseeker_relentless_hunter_head.vmdl","models/items/blood_seeker/bloodseeker_relentless_hunter_arms/bloodseeker_relentless_hunter_arms.vmdl","models/items/blood_seeker/bloodseeker_relentless_hunter_back/bloodseeker_relentless_hunter_back.vmdl","models/items/blood_seeker/bloodseeker_relentless_hunter_belt/bloodseeker_relentless_hunter_belt.vmdl","models/items/blood_seeker/bloodseeker_relentless_hunter_shoulder/bloodseeker_relentless_hunter_shoulder.vmdl","models/items/blood_seeker/bloodseeker_relentless_hunter_off_hand/bloodseeker_relentless_hunter_off_hand.vmdl","models/items/blood_seeker/bloodseeker_relentless_hunter_weapon/bloodseeker_relentless_hunter_weapon.vmdl"},
+-- KB §2.3.2 Wail of the Winter Revenant (ItemDefs 9657,9658,9685,9686,9687, patch 7052; attached via KV Creature.AttachWearables)
+prophet={"models/items/death_prophet/woman_of_the_snow_belt/woman_of_the_snow_belt.vmdl","models/items/death_prophet/woman_of_the_snow_legs/woman_of_the_snow_legs.vmdl","models/items/death_prophet/woman_of_the_snow_misc/woman_of_the_snow_misc.vmdl","models/items/death_prophet/woman_of_the_snow_head/woman_of_the_snow_head.vmdl","models/items/death_prophet/woman_of_the_snow_armor/woman_of_the_snow_armor.vmdl"}
 }
+local nativeCreatureWearables={blood=true,prophet=true}
 
 local baseModels={
  primal_beast="models/heroes/primal_beast/primal_beast_base.vmdl",
@@ -118,6 +121,7 @@ local function spawnWearablePiece(h,m)
   e._wcOwnedWearable=true
   if e.SetOwner then pcall(e.SetOwner,e,h) end
   if e.FollowEntity then e:FollowEntity(h,true) end
+  if h.wcColor and e.SetRenderColor then e:SetRenderColor(h.wcColor[1],h.wcColor[2],h.wcColor[3]) end
   if h.wcHide and e.AddEffects then e:AddEffects(32) end
   return e
  end
@@ -182,11 +186,22 @@ function W.clear(h)
  if not h then return end
  glow(h,nil)
  for _,e in pairs(h.wcOutfit or {}) do if e and (not e.IsNull or not e:IsNull()) and UTIL_Remove then UTIL_Remove(e) end end
- h.wcOutfit=nil h.wcScan=nil h.wcSeenModel=nil
+ h.wcOutfit=nil h.wcScan=nil h.wcSeenModel=nil h.wcColor=nil
 end
-function W.equipUnit(u)
- if not u or (u.IsNull and u:IsNull()) or not u.GetUnitName then return 0 end
- local list=enemySets[u:GetUnitName()]
+function W.setColor(h,r,g,b)
+ if not h or (h.IsNull and h:IsNull()) or r==nil or g==nil or b==nil then return end
+ h.wcColor={r,g,b}
+ if h.SetRenderColor then h:SetRenderColor(r,g,b) end
+ for _,e in pairs(h.wcOutfit or {}) do
+  if e and (not e.IsNull or not e:IsNull()) and e.SetRenderColor then
+   e:SetRenderColor(r,g,b)
+  end
+ end
+end
+function W.equipUnit(u,overrideName)
+ if not u or (u.IsNull and u:IsNull()) then return 0 end
+ local unitName=overrideName or (u.GetUnitName and u:GetUnitName())
+ local list=unitName and enemySets[unitName]
  if not list then return 0 end
  u.wcOutfit=u.wcOutfit or {}
  local count=0
@@ -220,15 +235,13 @@ function W.hide(h,hidden)
  end
 end
 function W.equip(h,k)
- if k=="wisp" then return end -- Preserve engine wearables, ambient and arcana attachments.
+ if k=="wisp" or nativeCreatureWearables[k] then return end -- Preserve engine wearables; blood/prophet use KV Creature.AttachWearables (no duplicate runtime pieces).
  local list=sets[k]
  if not list then return end
- if k~="blood" and k~="prophet" then
-  strip(h)
-  if not h.wcHide and not h:HasModifier("modifier_lycan_shapeshift") and (h:GetModelName() or ""):find("^models/items/") then
-   local base=baseModels[k]
-   if base then h:SetOriginalModel(base) h:SetModel(base) end
-  end
+ strip(h)
+ if not h.wcHide and not h:HasModifier("modifier_lycan_shapeshift") and (h:GetModelName() or ""):find("^models/items/") then
+  local base=baseModels[k]
+  if base then h:SetOriginalModel(base) h:SetModel(base) end
  end
  h.wcOutfit=h.wcOutfit or {}
  for i,m in ipairs(list) do

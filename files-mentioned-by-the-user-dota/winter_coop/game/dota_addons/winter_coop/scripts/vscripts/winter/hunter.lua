@@ -278,24 +278,32 @@ function B.mix(m,n)
  while #m.mix>=3 do table.remove(m.mix,1) end
  table.insert(m.mix,n)
 end
+local function applyPoisonMod(u,caster,a,modName,countVal,extraKv)
+ local existing=u.FindModifierByName and u:FindModifierByName(modName)
+ local prevStacks=(existing and existing.GetStackCount and tonumber(existing:GetStackCount())) or 0
+ local stacks=math.max(prevStacks,countVal)
+ local kv={duration=4.0,stacks=stacks}
+ if extraKv then for k,v in pairs(extraKv) do kv[k]=v end end
+ local mod=u:AddNewModifier(caster,a,modName,kv)
+ if mod and mod.SetStackCount then mod:SetStackCount(stacks) end
+ return mod
+end
 local function jin(m,u,a)
  if not u.wcPractice then pay(m,u,a:GetSpecialValueFor("gold_steal"),"jinada") end
  if m.on[2]~=1 or not X.live(u) then return end
  local count={0,0,0}
  for _,i in ipairs(B.getMix(m)) do count[i]=count[i]+1 end
+ -- Preserve higher existing stacks on mix switch so switching from e.g. 3x DoT to 1x DoT+2x Slow never downgrades an active debuff.
  if count[1]>0 then
   local avgAtk=(m.h.GetAverageTrueAttackDamage and m.h:GetAverageTrueAttackDamage(u)) or 0
   local dmgPerStack=(tonumber(avgAtk) or 0)*0.20
-  local dotMod=u:AddNewModifier(m.h,a,"modifier_wc_poison_dot",{duration=4.0,dmg_per_stack=dmgPerStack,stacks=count[1]})
-  if dotMod and dotMod.SetStackCount then dotMod:SetStackCount(count[1]) end
+  applyPoisonMod(u,m.h,a,"modifier_wc_poison_dot",count[1],{dmg_per_stack=dmgPerStack})
  end
  if count[2]>0 then
-  local slowMod=u:AddNewModifier(m.h,a,"modifier_wc_poison_slow",{duration=4.0})
-  if slowMod and slowMod.SetStackCount then slowMod:SetStackCount(count[2]) end
+  applyPoisonMod(u,m.h,a,"modifier_wc_poison_slow",count[2],nil)
  end
  if count[3]>0 then
-  local vulnMod=u:AddNewModifier(m.h,a,"modifier_wc_poison_vuln",{duration=4.0})
-  if vulnMod and vulnMod.SetStackCount then vulnMod:SetStackCount(count[3]) end
+  applyPoisonMod(u,m.h,a,"modifier_wc_poison_vuln",count[3],nil)
  end
  m:record(2,u)
 end
@@ -432,9 +440,18 @@ local function fly(a,m,from,target,visited,isBounce,originPos)
  if X.live(from) then
   srcEnt=from
   srcAttach=from==h and DOTA_PROJECTILE_ATTACHMENT_ATTACK_1 or DOTA_PROJECTILE_ATTACHMENT_HITLOCATION
- elseif CreateUnitByName then
+ elseif CreateModifierThinker or CreateUnitByName then
   local anchorPos=startPos+Vector(0,0,80)
-  local aEnt=CreateUnitByName("npc_dota_thinker",anchorPos,false,h,h,h:GetTeamNumber())
+  local aEnt
+  -- UNVERIFIED_L3: CreateModifierThinker with nil modifier name gives an engine-timed 8s safety net; falls back to CreateUnitByName if unavailable or rejected.
+  if CreateModifierThinker then
+   local okT,tEnt=pcall(CreateModifierThinker,h,a,nil,{duration=8.0},anchorPos,h:GetTeamNumber(),false)
+   if okT and X.valid(tEnt) then aEnt=tEnt end
+  end
+  if not aEnt and CreateUnitByName then
+   local uEnt=CreateUnitByName("npc_dota_thinker",anchorPos,false,h,h,h:GetTeamNumber())
+   if X.valid(uEnt) then aEnt=uEnt end
+  end
   if X.valid(aEnt) then
    anchor=aEnt
    trackAnchor(m,aEnt)

@@ -61,8 +61,10 @@ local function cleanupFling(flingRec,reason)
  E.cancelBucket(flingRec.timers)
  if flingRec.teleFx then E.cutParticle(flingRec.teleFx,true) flingRec.teleFx=nil end
  if flingRec.arcFx then E.cutParticle(flingRec.arcFx,true) flingRec.arcFx=nil end
- if E.isValid(flingRec.arcEnt) and UTIL_Remove then
-  pcall(UTIL_Remove,flingRec.arcEnt)
+ if E.isValid(flingRec.arcEnt) then
+  local okW,wd=pcall(require,"winter.wardrobe")
+  if okW and wd and wd.clear then pcall(wd.clear,flingRec.arcEnt) end
+  if UTIL_Remove then pcall(UTIL_Remove,flingRec.arcEnt) end
  end
  flingRec.arcEnt=nil
  local EM=flingRec.manager or E.getEM()
@@ -224,6 +226,8 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
  if m then m:SetStackCount(newStack) end
  if newStack<=1 and mega.SetModel then
   pcall(function() mega:SetModel("models/heroes/meepo/meepo.vmdl") end)
+  local okW,wd=pcall(require,"winter.wardrobe")
+  if okW and wd and wd.equipUnit then pcall(wd.equipUnit,mega,"npc_winter_meepo") end
  end
 
  local origin=E.getPos(mega)
@@ -244,8 +248,12 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
  local arcEnt=nil
  if CreateUnitByName then
   arcEnt=CreateUnitByName("npc_winter_meepo",E.toVector(origin),false,mega,mega,teamNum)
-  if E.isValid(arcEnt) and arcEnt.AddNewModifier then
-   arcEnt:AddNewModifier(mega,nil,"modifier_wc_enc_helper_fly",{duration=C.megameepo.flingTravelTime+0.25})
+  if E.isValid(arcEnt) then
+   local okW,wd=pcall(require,"winter.wardrobe")
+   if okW and wd and wd.equipUnit then pcall(wd.equipUnit,arcEnt) end
+   if arcEnt.AddNewModifier then
+    arcEnt:AddNewModifier(mega,nil,"modifier_wc_enc_helper_fly",{duration=C.megameepo.flingTravelTime+0.25})
+   end
   end
  end
  local arcFx=E.createParticle(C.assets.particles.poof,origin,arcEnt,90,SESSION)
