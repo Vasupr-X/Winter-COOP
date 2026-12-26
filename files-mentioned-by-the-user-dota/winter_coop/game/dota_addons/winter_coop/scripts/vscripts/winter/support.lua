@@ -719,7 +719,7 @@ end
 -- R7 §17.3.17 Io (Confirmed Dec 24, 18:53 MSK):
 -- Gift 1: Q Controllable Multi-Tether (up to 3 allies, toggle per ally, 150% split transfer)
 -- Gift 2: W Big Orbital Spirit (cancelled growth removed)
--- Gift 3: Innate Equilibrium "Эмпатия" (70/30 damage & individual duration split, zero recursion; E Overcharge stays standard!)
+-- Gift 3: Innate Equilibrium "Эмпатия" (70/30 damage split: enemy/friendly/genuine self-damage, never HP costs; single-target negative debuff duration split ONLY — Package 6 §6 reversal: positive effects NEVER split!)
 -- Gift 4: R Relocate Portal Pair (A <-> B with shared winter/spatial.lua Tether length & exit lockout)
 local io=R.mod("charge",{MODIFIER_EVENT_ON_HEALTH_GAINED,MODIFIER_EVENT_ON_MANA_GAINED,MODIFIER_EVENT_ON_TAKEDAMAGE,MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE,MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
 function io:GetTexture() return "wisp_tether" end
@@ -729,6 +729,37 @@ local function canReceiveEmpathy(u)
  if u.IsInvulnerable and u:IsInvulnerable() then return false end
  if u.IsOutOfGame and u:IsOutOfGame() then return false end
  return true
+end
+local function hasDamageFlag(flags,flag)
+ if not flags or not flag or flag<=0 or flags<=0 then return false end
+ if bit and bit.band then return bit.band(flags,flag)~=0 end
+ return (math.floor(flags/flag)%2)==1
+end
+local function resolveInflictorName(inflictor)
+ if type(inflictor)=="string" then return inflictor end
+ if X.valid(inflictor) then
+  if inflictor.GetAbilityName then return inflictor:GetAbilityName() end
+  if inflictor.GetName then return inflictor:GetName() end
+ end
+ return nil
+end
+-- Package 6 §6: Empathy splits enemy, friendly (same-team attacker~=victim), and genuine self-damage,
+-- NEVER direct HP-as-ability-resource costs (Batrider wc_fire, Brewmaster staggerTick, self HPLOSS, wcHpCostDepth) or REFLECTION.
+-- UNVERIFIED_ENGINE: live Valve HPLOSS flag usage on Armlet/Soul Ring vs Rot/Blast Off pending L3 check.
+local function isExcludedEmpathyDamage(victim,attacker,inflictor,dmgFlags)
+ if not X.valid(attacker) then return true end
+ local reflFlag=rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0
+ if hasDamageFlag(dmgFlags,reflFlag) then return true end
+ if victim and (tonumber(victim.wcHpCostDepth) or 0)>0 then return true end
+ local vGifts=victim and victim.FindModifierByName and victim:FindModifierByName("modifier_winter_gifts")
+ if vGifts and vGifts.staggerTick then return true end
+ if attacker==victim then
+  local hpLossFlag=rawget(_G,"DOTA_DAMAGE_FLAG_HPLOSS") or 0
+  if hasDamageFlag(dmgFlags,hpLossFlag) then return true end
+  local abName=resolveInflictorName(inflictor)
+  if abName=="wc_fire" or abName=="batrider_firefly" then return true end
+ end
+ return false
 end
 local function getActiveLinks(m,h)
  local list,set={},{}
@@ -809,8 +840,12 @@ local function applyEmpathyRedirects(m,h,attacker,inflictor,redirects)
  if not X.valid(attacker) then return end
  local prevGlobal=IoR7.empathyGuard
  local prevMod=m.empathyGuard
+ local prevGDepth=IoR7.empathyDepth or 0
+ local prevMDepth=m.empathyDepth or 0
  IoR7.empathyGuard=true
  m.empathyGuard=true
+ IoR7.empathyDepth=prevGDepth+1
+ m.empathyDepth=prevMDepth+1
  local flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL") or 0)
  for _,r in ipairs(redirects) do
   if r.damage>0 and canReceiveEmpathy(r.target) then
@@ -820,6 +855,8 @@ local function applyEmpathyRedirects(m,h,attacker,inflictor,redirects)
  end
  IoR7.empathyGuard=prevGlobal
  m.empathyGuard=prevMod
+ IoR7.empathyDepth=prevGDepth
+ m.empathyDepth=prevMDepth
 end
 local function filterEligibleEmpathyAllies(allyList,primaryUnit)
  local eligible={}
@@ -868,9 +905,11 @@ end
 function io:GetModifierIncomingDamage_Percentage(e)
  if not IsServer() or not e or not self.m or not self.m.on or self.m.on[3]~=1 then return 0 end
  local m=self.m
- if IoR7.damageFilterInstalled or m.empathyFilterWired or IoR7.empathyGuard or m.empathyGuard then return 0 end
+ if IoR7.damageFilterInstalled or m.empathyFilterWired or IoR7.empathyGuard or m.empathyGuard or (IoR7.empathyDepth or 0)>0 or (m.empathyDepth or 0)>0 then return 0 end
  local h=self:GetParent()
  if not X.live(h) or (e.target and e.target~=h) then return 0 end
+ local dmgFlags=tonumber(e.damage_flags or e.damage_flags_const) or 0
+ if isExcludedEmpathyDamage(h,e.attacker,e.inflictor or e.ability,dmgFlags) then return 0 end
  local raw=tonumber(e.damage) or 0
  if raw<=1 then return 0 end
  local allyList=getActiveLinks(m,h)
@@ -879,20 +918,22 @@ function io:GetModifierIncomingDamage_Percentage(e)
  local origKeep=split.io or raw
  local redPct=((origKeep/raw)-1)*100
  if redPct>=0 then return 0 end
- m.empathyPreReduced={at=X.now(),attacker=e.attacker,inflictor=e.inflictor,split=split,allyList=allyList}
+ m.empathyPreReduced={at=X.now(),attacker=e.attacker,inflictor=e.inflictor or e.ability,split=split,allyList=allyList}
  return redPct
 end
 function io:OnTakeDamage(e)
  if not IsServer() or not self.m or not self.m.on or self.m.on[3]~=1 then return end
  local m=self.m
- if IoR7.damageFilterInstalled or m.empathyFilterWired or IoR7.empathyGuard or m.empathyGuard then return end
+ if IoR7.damageFilterInstalled or m.empathyFilterWired or IoR7.empathyGuard or m.empathyGuard or (IoR7.empathyDepth or 0)>0 or (m.empathyDepth or 0)>0 then return end
  local h=self:GetParent()
  if not X.live(h) or (e.damage or 0)<=1 then return end
+ local dmgFlags=tonumber(e.damage_flags or e.damage_flags_const) or 0
+ if isExcludedEmpathyDamage(e.unit,e.attacker,e.inflictor or e.ability,dmgFlags) then return end
  local pre=m.empathyPreReduced
  if pre and e.unit==h and (X.now()-pre.at)<=0.1 and (not pre.attacker or not e.attacker or pre.attacker==e.attacker) then
   m.empathyPreReduced=nil
   local redirects=buildEmpathyRedirects(h,h,true,pre.split,pre.allyList)
-  applyEmpathyRedirects(m,h,e.attacker or pre.attacker,e.inflictor or pre.inflictor,redirects)
+  applyEmpathyRedirects(m,h,e.attacker or pre.attacker,e.inflictor or e.ability or pre.inflictor,redirects)
   return
  end
  if pre and (X.now()-pre.at)>0.1 then m.empathyPreReduced=nil end
@@ -908,25 +949,27 @@ function io:OnTakeDamage(e)
  if refund>0 and X.live(e.unit) then
   e.unit:SetHealth(math.min(e.unit:GetMaxHealth(),e.unit:GetHealth()+refund))
  end
- applyEmpathyRedirects(m,h,e.attacker,e.inflictor,redirects)
+ applyEmpathyRedirects(m,h,e.attacker,e.inflictor or e.ability,redirects)
 end
--- Pre-damage Empathy interception for SetDamageFilter (R7 §17.3.17).
--- Accepts either a Dota 2 SetDamageFilter table (entindex_*_const, damage) or a direct unit table (victim, attacker, inflictor, damage).
+-- Pre-damage Empathy interception for SetDamageFilter (R7 §17.3.17, Package 6 §6).
+-- Splits incoming enemy damage, friendly damage (same-team attacker~=victim), and genuine self-damage.
+-- Never splits HP-as-ability-resource costs (Batrider wc_fire, Brewmaster staggerTick, self HPLOSS, wcHpCostDepth), REFLECTION, or re-entrant Empathy splits.
+-- Accepts either a Dota 2 SetDamageFilter table (entindex_*_const, damage, damage_flags) or a direct unit table (victim, attacker, inflictor/ability, damage, damage_flags).
 -- Mutates e.damage = primaryDamage BEFORE HP hits 0 and redirects remaining network share under recursion guard.
 function I.filterDamage(m,e)
  local raw=tonumber(e and e.damage) or 0
  local pass={primaryDamage=raw,originalDamage=raw,redirects={},applied=false}
  if not m or not e then return pass end
  m.empathyFilterWired=true
- if IoR7.empathyGuard or m.empathyGuard or not m.on or m.on[3]~=1 or raw<=0 then return pass end
+ if IoR7.empathyGuard or m.empathyGuard or (IoR7.empathyDepth or 0)>0 or (m.empathyDepth or 0)>0 or not m.on or m.on[3]~=1 or raw<=0 then return pass end
  local h=m.h
  local victim=e.victim or (e.entindex_victim_const and e.entindex_victim_const>0 and EntIndexToHScript(e.entindex_victim_const))
  local attacker=e.attacker or (e.entindex_attacker_const and e.entindex_attacker_const>0 and EntIndexToHScript(e.entindex_attacker_const))
- local inflictor=e.inflictor or (e.entindex_inflictor_const and e.entindex_inflictor_const>0 and EntIndexToHScript(e.entindex_inflictor_const))
+ local inflictor=e.inflictor or e.ability or (e.entindex_inflictor_const and e.entindex_inflictor_const>0 and EntIndexToHScript(e.entindex_inflictor_const))
+ local dmgFlags=tonumber(e.damage_flags or e.damage_flags_const) or 0
  if not X.live(h) or not X.live(victim) or not canReceiveEmpathy(victim) then return pass end
  if victim:GetTeamNumber()~=h:GetTeamNumber() or (victim.IsRealHero and not victim:IsRealHero()) then return pass end
- -- Opus 1b-Io M1/M6: only split damage from a valid ENEMY attacker (never self-damage Rot/Soul Ring, friendly damage, or nil attacker!)
- if not X.valid(attacker) or attacker==victim or (attacker.GetTeamNumber and attacker:GetTeamNumber()==victim:GetTeamNumber()) then return pass end
+ if isExcludedEmpathyDamage(victim,attacker,inflictor,dmgFlags) then return pass end
  local allyList,linkSet=getActiveLinks(m,h)
  if #allyList==0 then return pass end
  local isIo=(victim==h)
@@ -948,21 +991,33 @@ function I.filterDamage(m,e)
  applyEmpathyRedirects(m,h,attacker,inflictor,redirects)
  return {primaryDamage=primaryDamage,originalDamage=raw,redirects=redirects,applied=true}
 end
--- Empathy modifier duration split helper for SetModifierGainedFilter (R7 §17.3.17).
+-- Empathy modifier duration split helper for SetModifierGainedFilter (Package 6 §6 reversal).
+-- NEVER splits positive buffs/effects (ally-cast spells/items, self-casts, auras). ONLY splits single-target negative debuffs!
 -- Returns allow (bool), plan ({ primaryDuration, originalDuration, copies, applied } | nil).
 function I.filterModifierGained(m,filterTable)
  if not m or not filterTable or IoR7.empathyModGuard or m.empathyModGuard or not m.on or m.on[3]~=1 then return true end
  local dur=tonumber(filterTable.duration) or -1
  local modName=filterTable.name_const or filterTable.name
- if not IoR7.isEmpathyEligibleModifier(modName,dur,filterTable) then return true end
  local h=m.h
  local parent=filterTable.parent or (filterTable.entindex_parent_const and filterTable.entindex_parent_const>0 and EntIndexToHScript(filterTable.entindex_parent_const))
  local caster=filterTable.caster or (filterTable.entindex_caster_const and filterTable.entindex_caster_const>0 and EntIndexToHScript(filterTable.entindex_caster_const)) or parent
  local ability=filterTable.ability or (filterTable.entindex_ability_const and filterTable.entindex_ability_const>0 and EntIndexToHScript(filterTable.entindex_ability_const))
  if not X.live(h) or not X.live(parent) then return true end
  if parent:GetTeamNumber()~=h:GetTeamNumber() or (parent.IsRealHero and not parent:IsRealHero()) then return true end
- -- R7 §17.3.17 (Owner Section 12 ruling): split individual unit-target POSITIVE and negative effects from either team (self-casts still excluded!).
+ -- Package 6 §6 reversal: positive effects (ally-cast spells/items, self-casts, auras) are NEVER split under ANY circumstances!
  if not X.valid(caster) or caster==parent then return true end
+ local sameTeam=(caster.GetTeamNumber and parent.GetTeamNumber and caster:GetTeamNumber()==parent:GetTeamNumber()) or false
+ local isDebuffVal=filterTable.isDebuff
+ if isDebuffVal==nil then isDebuffVal=filterTable.is_debuff end
+ local clsOpts={
+  isAura=filterTable.isAura or filterTable.is_aura,
+  isAoeSecondary=filterTable.isAoeSecondary or filterTable.is_aoe_secondary,
+  isBuff=filterTable.isBuff or filterTable.is_buff,
+  isDebuff=isDebuffVal,
+  isSelf=(caster==parent),
+  sameTeam=sameTeam,
+ }
+ if not IoR7.classifyModifier(modName,dur,clsOpts) then return true end
  if X.valid(ability) and ability.GetBehaviorInt and bit then
   local beh=ability:GetBehaviorInt()
   if type(beh)=="number" then

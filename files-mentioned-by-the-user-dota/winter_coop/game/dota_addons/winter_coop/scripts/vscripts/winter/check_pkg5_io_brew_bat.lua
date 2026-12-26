@@ -1,6 +1,6 @@
 -- Self-contained Lua 5.1/LuaJIT behavioral test suite for Package 5 Wave 5A Track 3:
 --   (a) Io 1-cast Portal Pair + Benevolent Companion Arcana TI7 visuals + exit lockout + cleanup
---   (b) Io Empathy KB §17.3.17 positive targeted buffs + dedup ordering + strict exclusions
+--   (b) Io Empathy Package 6 §6 reversal: positive buffs NEVER split + dedup ordering + strict exclusions
 --   (c) Brewmaster Primal Split SetActivated guard + Walrus Launch & Walrus Kick (750u, clamped, upright)
 --   (d) Batrider cohesive Napalm/Flamebreak/Salvo + Boss Reverse-Spin Flaming Lasso (orbit + throw + cleanup)
 --   (e) Strict Client-VM load check for modifier_wc_walrus_motion & modifier_wc_lasso_reverse
@@ -782,7 +782,7 @@ local function runSuite()
  end
 
  -- =========================================================================
- -- (b) Io Empathy KB §17.3.17 Positive Targeted Buffs + Exclusions
+ -- (b) Io Empathy Package 6 §6: Positive Buffs NEVER Split + Exclusions + Self/Friendly Damage
  -- =========================================================================
  do
   resetWorld()
@@ -794,14 +794,21 @@ local function runSuite()
   local enemy = makeUnit("npc_dota_hero_axe", DOTA_TEAM_BADGUYS, makeVec(400, 0, 0))
   local im = { h = ioH, on = { 1, 0, 1, 0 }, links = { [a1] = 1, [a2] = 2, [a3] = 3 } }
 
-  -- Positive allowlisted single-target active item buff (modifier_item_glimmer_cape_fade) from ally a2 -> a1 MUST split!
-  local glimmerFt = { parent = a1, caster = a2, name_const = "modifier_item_glimmer_cape_fade", duration = 10.0 }
-  local allow, plan = I.filterModifierGained(im, glimmerFt)
-  assert(allow == true and plan and plan.applied == true, "KB §17.3.17: modifier_item_glimmer_cape_fade must split")
-  assert(approx(glimmerFt.duration, 7.5), "Primary ally must keep 7.5s (75%) of 10s Glimmer")
-  assert(ioH._mods.modifier_item_glimmer_cape_fade and approx(ioH._mods.modifier_item_glimmer_cape_fade._duration, 1.5), "Io must get 1.5s Glimmer")
-  assert(a2._mods.modifier_item_glimmer_cape_fade and approx(a2._mods.modifier_item_glimmer_cape_fade._duration, 0.5), "a2 must get 0.5s Glimmer")
-  assert(a3._mods.modifier_item_glimmer_cape_fade and approx(a3._mods.modifier_item_glimmer_cape_fade._duration, 0.5), "a3 must get 0.5s Glimmer")
+  -- Package 6 §6 reversal: positive buffs (Glimmer Cape, Solar Crest, Bloodlust, Pavise, Force Staff, Lotus, Overcharge) MUST NEVER split!
+  for _, pos in ipairs({
+   { parent = a1, caster = a2, name_const = "modifier_item_glimmer_cape_fade", duration = 10.0 },
+   { parent = a1, caster = a2, name_const = "modifier_item_solar_crest_armor_addition", duration = 8.0 },
+   { parent = a1, caster = a2, name_const = "modifier_item_pavise_shield", duration = 8.0 },
+   { parent = a1, caster = a2, name_const = "modifier_item_force_staff_active", duration = 3.0 },
+   { parent = a1, caster = a2, name_const = "modifier_item_lotus_orb_active", duration = 6.0 },
+   { parent = a1, caster = a2, name_const = "modifier_ogre_magi_bloodlust", duration = 30.0 },
+   { parent = a1, caster = ioH, name_const = "modifier_wisp_overcharge", duration = 8.0 },
+  }) do
+   local orig = pos.duration
+   local allow, plan = I.filterModifierGained(im, pos)
+   assert(allow == true and plan == nil and pos.duration == orig, "Package 6 §6: positive buff must NEVER split: " .. pos.name_const)
+   assert(ioH._mods[pos.name_const] == nil and a2._mods[pos.name_const] == nil and a3._mods[pos.name_const] == nil, "Package 6 §6: 0% propagated for " .. pos.name_const)
+  end
 
   -- Unlinked hero hitting same-frame nil-ability enemy stun MUST NOT burn dedup key for linked ally!
   local unlinkedStun = { parent = unlinked, caster = enemy, name_const = "modifier_stunned", duration = 4.0 }
@@ -825,9 +832,13 @@ local function runSuite()
    assert(okA == true and bp == nil and bad.duration == orig, "Excluded modifier must stay blocked: " .. bad.name_const)
   end
 
-  -- Damage filter still blocks self-damage and nil-attacker damage
-  local selfRes = I.filterDamage(im, { victim = a1, attacker = a1, damage = 200 })
-  assert(not selfRes.applied, "filterDamage must keep blocking self-damage")
+  -- Package 6 §6: genuine self-damage (no HPLOSS) splits; self HPLOSS cost and nil-attacker stay blocked!
+  local selfDmgFt = { victim = a1, attacker = a1, damage = 200 }
+  local selfRes = I.filterDamage(im, selfDmgFt)
+  assert(selfRes.applied == true and approx(selfDmgFt.damage, 150), "Package 6 §6: genuine self-damage (no HPLOSS) must split 75% on 3-link ally")
+  local hpCostFt = { victim = a1, attacker = a1, damage = 200, damage_flags = DOTA_DAMAGE_FLAG_HPLOSS }
+  local hpCostRes = I.filterDamage(im, hpCostFt)
+  assert(not hpCostRes.applied and approx(hpCostFt.damage, 200), "Package 6 §6: self HPLOSS cost must NOT split")
   local nilRes = I.filterDamage(im, { victim = a1, attacker = nil, damage = 200 })
   assert(not nilRes.applied, "filterDamage must keep blocking nil-attacker damage")
  end
@@ -1076,7 +1087,7 @@ local function runSuite()
   assert(#clientRequires == 2, "Expected only our 2 outer requires (0 inside modifier scripts on Client VM, got " .. table.concat(clientRequires, ", ") .. ")")
  end
 
- print("[WC] Package 5 Wave 5A Track 3 tests passed (Io 1-cast TI7 portals & KB §17.3.17 buffs, Brew Primal Split guard & Walrus 750u motion, Batrider visual cohesion & boss reverse-spin lasso)")
+ print("[WC] Package 5 Wave 5A Track 3 tests passed (Io 1-cast TI7 portals & Pkg 6 §6 Empathy reversal, Brew Primal Split guard & Walrus 750u motion, Batrider visual cohesion & boss reverse-spin lasso)")
 end
 
 local function run()
