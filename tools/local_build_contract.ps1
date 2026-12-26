@@ -46,6 +46,7 @@ $script:WcAllowedBuildManifestKeys = @(
 )
 
 $script:WcAllowedGeometryProfiles = @(
+    "inner_5280",
     "enlarged_9000",
     "current_6000"
 )

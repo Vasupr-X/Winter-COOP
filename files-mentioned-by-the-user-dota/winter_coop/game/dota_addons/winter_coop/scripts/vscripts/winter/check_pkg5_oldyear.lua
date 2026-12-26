@@ -81,7 +81,7 @@ local function makeEnv()
 
  local function restore()
   local ArenaCfg = package.loaded["winter.arena_cfg"]
-  if ArenaCfg then ArenaCfg.ACTIVE_PROFILE = "current_6000" end
+  if ArenaCfg then ArenaCfg.ACTIVE_PROFILE = "inner_5280" end
   for k in pairs(package.loaded) do
    if savedLoaded[k] == nil then package.loaded[k] = nil end
   end
@@ -316,10 +316,10 @@ local function testSingletonAndFsm(env)
  assert(wearableCount == 6, "Expected exactly 6 King Kringle wearables, got " .. wearableCount)
  assert(#env.units == 1, "Expected exactly 1 Old Year unit, got " .. #env.units)
  assert(firstThrone._model == "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl")
- assert(firstThrone:GetAbsOrigin().x == 0 and firstThrone:GetAbsOrigin().y == 5160 and firstThrone:GetAbsOrigin().z == 36)
+ assert(firstThrone:GetAbsOrigin().x == 0 and firstThrone:GetAbsOrigin().y == 5040 and firstThrone:GetAbsOrigin().z == 36)
  assert(env.units[1]:GetUnitName() == "npc_winter_old_year")
  assert(env.units[1]._model == "models/items/wraith_king/arcana/wraith_king_arcana.vmdl")
- assert(env.units[1]:GetAbsOrigin().y == 5142 and env.units[1]:GetAbsOrigin().z == 54)
+ assert(env.units[1]:GetAbsOrigin().y == 5022 and env.units[1]:GetAbsOrigin().z == 54)
  assert(math.abs(env.units[1]:GetForwardVector().x) < 1e-4 and env.units[1]:GetForwardVector().y < -0.99, "Seated Old Year must face south")
  assert(env.units[1]:HasModifier("modifier_wc_old_year_seated"))
  assert(not env.units[1]:HasModifier("modifier_wc_old_year_active"))
@@ -341,7 +341,7 @@ local function testSingletonAndFsm(env)
  assert(OldYear.getState() == "RISING")
  assert(OldYear.isSeatedPoseActive() == false, "Seated pose must clear on RISING")
  assert(#oy._removedGestures >= 1 or (oy._resetSeqCalls >= 1 and oy._seq == nil), "Sit gesture or wk_taunt_throne sequence must be cleared on RISING")
- assert(#oy._setOriginCalls == 1 and oy._setOriginCalls[1].y == 5040 and oy._setOriginCalls[1].z == 36,
+ assert(#oy._setOriginCalls == 1 and oy._setOriginCalls[1].y == 4920 and oy._setOriginCalls[1].z == 36,
   "SEATED -> RISING must step forward off throne to standPos")
  assert(not oy:HasModifier("modifier_wc_old_year_seated"))
  assert(oy:HasModifier("modifier_wc_old_year_active"))
@@ -355,38 +355,38 @@ local function testSingletonAndFsm(env)
  oy._setOriginCalls = {}
  env.now = 20.3
  assert(OldYear.tick(env.now) == "RISING")
- assert(#oy._orders >= 1 and oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 4960)
+ assert(#oy._orders >= 1 and oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 4840)
  assert(#oy._setOriginCalls == 0, "Old Year must walk via MoveToPosition, never SetAbsOrigin during step-off")
 
  -- Transition to EVACUATING at 0.8s
  env.now = 20.85
  assert(OldYear.tick(env.now) == "EVACUATING")
- assert(oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 4720)
+ assert(oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 4600)
  assert(#oy._fades >= 1, "Rise gesture should fade when entering EVACUATING")
 
  -- Simulate grounded walk to activePos & verify patrol repath without teleporting
- walkUnitToward(oy, makeVec(0, 4720, 36), 600)
+ walkUnitToward(oy, makeVec(0, 4600, 36), 600)
  env.now = 21.2
  assert(OldYear.tick(env.now) == "EVACUATING")
- assert(oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 4720)
+ assert(oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 4600)
  assert(#oy._setOriginCalls == 0, "Active patrol must never call SetAbsOrigin")
 
  -- Start RETURNING toward throne approach point (standPos)
  env.now = 25.0
  assert(OldYear.onEvacuationEnd({ now = env.now }) == "RETURNING")
- assert(oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 5040)
+ assert(oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 4920)
 
  -- Partial walk, still RETURNING
- walkUnitToward(oy, makeVec(0, 5040, 36), 200)
+ walkUnitToward(oy, makeVec(0, 4920, 36), 200)
  env.now = 25.5
  assert(OldYear.tick(env.now) == "RETURNING")
  assert(#oy._setOriginCalls == 0, "Returning walk must never call SetAbsOrigin")
 
  -- Finish walk into arrival radius -> clean SEATED transition mounted back onto throne seat
- walkUnitToward(oy, makeVec(0, 5040, 36), 400)
+ walkUnitToward(oy, makeVec(0, 4920, 36), 400)
  env.now = 26.2
  assert(OldYear.tick(env.now) == "SEATED")
- assert(#oy._setOriginCalls == 1 and oy._setOriginCalls[1].y == 5142 and oy._setOriginCalls[1].z == 54,
+ assert(#oy._setOriginCalls == 1 and oy._setOriginCalls[1].y == 5022 and oy._setOriginCalls[1].z == 54,
   "Arrival at throne approach must re-align cleanly onto throne seat")
  assert(OldYear.isSeatedPoseActive() == true, "Returned Old Year must re-apply seated pose")
  assert(oy:HasModifier("modifier_wc_old_year_seated"))
@@ -408,7 +408,7 @@ local function testSingletonAndFsm(env)
  env.now = 34.0
  assert(OldYear.onEvacuationEnd({ now = env.now }) == "RETURNING")
  -- Keep unit far away beyond returnTimeout -> anti-deadlock fallback returns to SEATED
- oy._pos = makeVec(0, 4720, 36)
+ oy._pos = makeVec(0, 4600, 36)
  env.now = 50.0
  assert(OldYear.tick(env.now) == "SEATED")
  assert(OldYear.getDiagnostics().returnTimeoutFallbacks == 1)
@@ -441,7 +441,7 @@ local function testSingletonAndFsm(env)
   assert(ft:GetAbsOrigin().y == 6660, "enlarged_9000 throne Y must be 6660, got " .. tostring(ft:GetAbsOrigin().y))
   assert(OldYear.resolveLayout({ x = 0, y = 0, z = 0 }).activePos.y == 6220)
  end)
- ArenaCfg.ACTIVE_PROFILE = "current_6000"
+ ArenaCfg.ACTIVE_PROFILE = "inner_5280"
  env.rejectPrimaryThrone = false
  OldYear.reset()
  if not ok then error(err, 0) end
@@ -453,7 +453,7 @@ local function testHallTreeSwapAndScaling(env)
  local OldYear = require("winter.old_year")
  OldYear.reset()
 
- -- current_6000 check
+ -- inner_5280 default check (current_6000 & enlarged_9000 also remain intact)
  env.props, env.units, env.precachedModels, env.cameraCalls = {}, {}, {}, {}
  Hall.precache({})
  for _, m in ipairs(env.precachedModels) do
@@ -477,9 +477,9 @@ local function testHallTreeSwapAndScaling(env)
  end
  assert(spawnedSnowPines > 0, "Expected ambient tree_pine_01_heavysnow.vmdl props in hall")
  assert(throneProps == 1, "Expected 1 throne prop from Hall.init, got " .. throneProps)
- assert(Hall.throne:GetAbsOrigin().y == 5160)
- assert(Hall.pads[1].v.y == -4408)
- assert(Hall.gates[1].v.y == -4060)
+ assert(Hall.throne:GetAbsOrigin().y == 5040)
+ assert(Hall.pads[1].v.y == -4288)
+ assert(Hall.gates[1].v.y == -3940)
 
  -- Adopting Hall.throne in OldYear.ensureSpawned spawns ZERO extra throne props (only 6 King Kringle wearables)
  local beforeProps = #env.props
@@ -508,7 +508,7 @@ local function testHallTreeSwapAndScaling(env)
    end
   end
  end)
- ArenaCfg.ACTIVE_PROFILE = "current_6000"
+ ArenaCfg.ACTIVE_PROFILE = "inner_5280"
  if not ok then error(err, 0) end
 end
 

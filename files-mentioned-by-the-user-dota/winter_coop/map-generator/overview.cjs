@@ -2,15 +2,17 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const profileArg = process.argv.slice(2).find(a => a.startsWith("--profile="));
-const profileName = profileArg ? profileArg.slice("--profile=".length) : (process.env.WC_MAP_PROFILE || "enlarged_9000");
-const enlarged = profileName !== "current_6000";
-const S = enlarged ? 1500 : 0;
+const profileName = profileArg ? profileArg.slice("--profile=".length) : (process.env.WC_MAP_PROFILE || "inner_5280");
+const isInner = profileName === "inner_5280";
+const enlarged = profileName === "enlarged_9000";
+const S = isInner ? -120 : (enlarged ? 1500 : 0);
 const scale = enlarged ? 1.5 : 1.0;
 
 const size = 512;
-const extent = enlarged ? 7800 : 6200;
+const extent = isInner ? 6144 : (enlarged ? 7800 : 6200);
 const overviewUnits = 1024; // Dota uses a 1024-unit reference image for overview scale.
 const corner = Math.SQRT2 - 1;
+const seam = (v, w) => Math.abs(v - w * Math.round(v / w));
 const output = path.join(__dirname, "../content/dota_addons/winter_coop/materials/overviews");
 const resource = path.join(__dirname, "../game/dota_addons/winter_coop/resource/overviews");
 const image = Buffer.alloc(18 + size * size * 3);
@@ -35,11 +37,25 @@ for (let row = 0; row < size; row++) {
         let rgb = [13, 22, 32];
         if (octagon(x, y, 4288 + S) || north || south || shop) rgb = [64, 83, 106];
         if (octagon(x, y, 4000 + S)) rgb = [141, 160, 177];
-        if (octagon(x, y, 1360 * scale)) rgb = [69, 135, 174];
-        if (octagon(x, y, 1000 * scale)) rgb = [208, 221, 231];
-        if (Math.min(Math.abs(x), Math.abs(y)) < 332 * scale &&
-            Math.max(Math.abs(x), Math.abs(y)) >= 980 * scale &&
-            Math.max(Math.abs(x), Math.abs(y)) < 1512 * scale) rgb = [175, 192, 207];
+        if (isInner) {
+            const sq = Math.max(Math.abs(x), Math.abs(y));
+            if (sq <= 2880) rgb = [86, 102, 118];
+            if (sq <= 2880 && sq >= 2838) rgb = [42, 54, 68];
+            if (sq <= 2640) {
+                rgb = [194, 208, 220];
+                if (Math.min(seam(x - 240, 480), seam(y - 240, 480)) < 16) rgb = [152, 168, 184];
+                const d = Math.hypot(x, y);
+                if (d < 520 && (Math.abs(d - 492) < 20 || Math.abs(d - 92) < 18)) rgb = [196, 168, 112];
+            }
+            if (Math.abs(sq - 2640) <= 44) rgb = [34, 44, 58];
+            if (Math.abs(sq - 2640) <= 18) rgb = [196, 162, 102];
+        } else {
+            if (octagon(x, y, 1360 * scale)) rgb = [69, 135, 174];
+            if (octagon(x, y, 1000 * scale)) rgb = [208, 221, 231];
+            if (Math.min(Math.abs(x), Math.abs(y)) < 332 * scale &&
+                Math.max(Math.abs(x), Math.abs(y)) >= 980 * scale &&
+                Math.max(Math.abs(x), Math.abs(y)) < 1512 * scale) rgb = [175, 192, 207];
+        }
         if (north && y > 4860 + S) rgb = [164, 135, 86];
         if (shop && Math.abs(x) > 4600 + S) rgb = x < 0 ? [149, 122, 91] : [104, 139, 173];
         if (south && y < -(4700 + S)) rgb = [123, 151, 170];
@@ -63,12 +79,14 @@ fs.writeFileSync(path.join(output, "winter_coliseum.vmat"), `"Layer0"
     "Texture" "materials/overviews/winter_coliseum.tga"
 }
 `);
+const overviewScale = 2 * extent / overviewUnits;
+const overviewScaleStr = Number.isInteger(overviewScale) ? overviewScale.toFixed(1) : String(overviewScale);
 fs.writeFileSync(path.join(resource, "winter_coliseum.txt"), `"winter_coliseum"
 {
     "material" "materials/overviews/winter_coliseum.vmat"
     "pos_x" "-${extent}"
     "pos_y" "${extent}"
-    "scale" "${2 * extent / overviewUnits}"
+    "scale" "${overviewScaleStr}"
 }
 `);
 

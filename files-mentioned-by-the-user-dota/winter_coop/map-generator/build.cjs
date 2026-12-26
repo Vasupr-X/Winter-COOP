@@ -1,12 +1,13 @@
 const fs=require('fs'),{randomUUID:uid}=require('crypto');
 const cliArgs=process.argv.slice(2);
-let profileName=process.env.WC_MAP_PROFILE||'enlarged_9000';
+let profileName=process.env.WC_MAP_PROFILE||'inner_5280';
 let outputArg=null;
 for(const arg of cliArgs){
  if(arg.startsWith('--profile='))profileName=arg.slice('--profile='.length);
  else if(!outputArg)outputArg=arg;
 }
 const PROFILES={
+ inner_5280:{courtHalf:2880,shift:-120,uvSpan:12288,etGridHalf:5,etTileSize:480,worldBoundsHalf:6144},
  current_6000:{courtHalf:3000,shift:0,uvSpan:12288,etGridHalf:2,etTileSize:480,worldBoundsHalf:6200},
  enlarged_9000:{courtHalf:4500,shift:1500,uvSpan:16384,etGridHalf:3,etTileSize:1216,worldBoundsHalf:7800},
 };
@@ -60,7 +61,8 @@ function court(){
  const C=P.courtHalf,G=P.etGridHalf,T=P.etTileSize,H=T/2,A=(2*G+1)*H,W=A+64;
  // Top surface stays court.vmat (face 0); vertical chasm rim (-128..-288) uses dark rockwall instead of white snow.
  // Preserves exact aaa4666 snow-nav-backing (slab(): mat===rim?snow:mat).
- // On enlarged_9000: C=4500, A=4256 (7x7 x 1216u = 8512x8512 destructible floor), indestructible rim = 244u per side.
+ // inner_5280: C=2880, A=2640 (11x11 x 480u = 5280x5280 destructible floor), indestructible rim = 240u per side.
+ // enlarged_9000: C=4500, A=4256 (7x7 x 1216u = 8512x8512 destructible floor), indestructible rim = 244u per side.
  for(const [a,b,c,d] of [[-C,-A,-C,C],[A,C,-C,C],[-A,A,-C,-A],[-A,A,A,C]])
   slab(a,b,c,d,-288,-128,rim);
  // Preserve gridnav independently of moving render geometry.

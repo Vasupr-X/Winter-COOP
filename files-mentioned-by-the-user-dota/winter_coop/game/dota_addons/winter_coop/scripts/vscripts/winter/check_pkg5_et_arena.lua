@@ -50,7 +50,7 @@ local function makeEnv()
   "DOTA_TEAM_GOODGUYS", "DOTA_TEAM_BADGUYS", "DOTA_TEAM_NEUTRALS",
   "DAMAGE_TYPE_PHYSICAL", "DAMAGE_TYPE_MAGICAL",
   "PATTACH_WORLDORIGIN", "PATTACH_ABSORIGIN_FOLLOW", "PATTACH_OVERHEAD_FOLLOW",
-  "LUA_MODIFIER_MOTION_NONE", "LUA_MODIFIER_MOTION_VERTICAL",
+  "LUA_MODIFIER_MOTION_NONE", "LUA_MODIFIER_MOTION_HORIZONTAL", "LUA_MODIFIER_MOTION_VERTICAL",
   "MODIFIER_STATE_STUNNED", "MODIFIER_STATE_NO_UNIT_COLLISION",
   "MODIFIER_STATE_COMMAND_RESTRICTED", "MODIFIER_STATE_DISARMED",
   "MODIFIER_STATE_FLYING", "MODIFIER_STATE_ROOTED",
@@ -61,7 +61,7 @@ local function makeEnv()
   "ACT_DOTA_ANCESTRAL_SPIRIT",
   "modifier_wc_et_projection", "modifier_wc_et_return", "modifier_wc_et_order_body",
   "modifier_wc_et_order_spirit", "modifier_wc_et_slow", "modifier_wc_et_fall",
-  "modifier_wc_et_cast_lock", "modifier_wc_et_stun", "modifier_wc_trace",
+  "modifier_wc_et_cast_lock", "modifier_wc_et_stun", "modifier_wc_et_splitter_pull", "modifier_wc_trace",
  }
  for _, k in ipairs(trackedGlobals) do
   savedG[k] = rawget(_G, k)
@@ -88,7 +88,7 @@ local function makeEnv()
 
  local function restore()
   local ArenaCfg = package.loaded["winter.arena_cfg"]
-  if ArenaCfg then ArenaCfg.ACTIVE_PROFILE = "current_6000" end
+  if ArenaCfg then ArenaCfg.ACTIVE_PROFILE = "inner_5280" end
   for k in pairs(package.loaded) do
    if savedLoaded[k] == nil then package.loaded[k] = nil end
   end
@@ -339,6 +339,7 @@ local function makeEnv()
  rawset(_G, "PATTACH_ABSORIGIN_FOLLOW", 1)
  rawset(_G, "PATTACH_OVERHEAD_FOLLOW", 3)
  rawset(_G, "LUA_MODIFIER_MOTION_NONE", 0)
+ rawset(_G, "LUA_MODIFIER_MOTION_HORIZONTAL", 1)
  rawset(_G, "LUA_MODIFIER_MOTION_VERTICAL", 2)
  rawset(_G, "MODIFIER_STATE_STUNNED", 1)
  rawset(_G, "MODIFIER_STATE_NO_UNIT_COLLISION", 2)
@@ -371,8 +372,8 @@ local function testPitAvoidance(env)
  local Floor = require("winter.bosses.titan_floor")
  require("winter.bosses.titan_modifiers")
 
- assert(ArenaCfg.ACTIVE_PROFILE == "current_6000", "Default ArenaCfg profile must stay current_6000")
- env.populateGridBrushes(2, 480, -168)
+ assert(ArenaCfg.ACTIVE_PROFILE == "inner_5280", "Default ArenaCfg profile must be inner_5280")
+ env.populateGridBrushes(5, 480, -168)
  Arena.center = makeVec(0, 0, -128)
  Arena.foes = {}
  Arena.pending = {}
@@ -398,7 +399,7 @@ local function testPitAvoidance(env)
 
  assert(nav:isTileBlockedForTitan(0, 0) == true, "Collapsed center tile must be blocked for Titan")
  assert(nav:isTileBlockedForTitan(1, 0) == false, "Intact tile must not be blocked")
- assert(nav:isTileBlockedForTitan(3, 0) == false, "Outer rim cell must remain walkable")
+ assert(nav:isTileBlockedForTitan(6, 0) == false, "Outer rim cell must remain walkable")
  assert(nav:isPointInPit(makeVec(0, 0, -128), margin) == true, "Center of pit must report in pit")
  assert(nav:isPointInPit(makeVec(260, 0, -128), margin) == true, "Point within 56u margin of pit edge must report in pit")
  assert(nav:isPointInPit(makeVec(300, 0, -128), margin) == false, "Point past 56u margin must be safe")
@@ -602,22 +603,74 @@ local function testArenaCfgScaling(env)
  local ET = require("winter.bosses.elder_titan")
  local Floor = require("winter.bosses.titan_floor")
 
- -- Verify current_6000 baseline first.
- assert(ArenaCfg.ACTIVE_PROFILE == "current_6000")
- assert(Arena.getConfig().map.courtHalf == 3000)
- assert(Arena.getSafeRadius() == 1800)
+ -- Verify inner_5280 default profile (11x11x480 = 5280x5280, +/-2640, rim 240u, world_bounds +/-6144).
+ assert(ArenaCfg.ACTIVE_PROFILE == "inner_5280")
+ assert(Arena.getConfig().map.courtHalf == 2640 and Arena.getConfig().map.courtMeshHalf == 2880)
+ assert(Arena.getConfig().map.worldBoundsHalf == 6144 and Arena.getConfig().map.coliseumHalf == 4880)
+ assert(Arena.getSafeRadius() == 2200)
  assert(Arena.getPlaceRadius() == 270)
- assert(Arena.getWaveSpawnRadii()[1] == 1900 and Arena.getWaveSpawnRadii()[2] == 2200 and Arena.getWaveSpawnRadii()[3] == 2500)
- assert(Arena.getRooms().north.y == 4720 and Arena.getRooms().left.x == -4550)
- assert(Run.config.safeRadius == 880 and Run.getSafeRadius() == 880)
- assert(Run.getCourtSafeRadius() == 1800 and Run.getCourtHalf() == 3000)
- assert(Run.getDuelArenaOffsetX() == 1400)
- local baseGrid = ET.buildTileGrid({ x = 0, y = 0, z = -128 })
- local baseCount = 0
- for _ in pairs(baseGrid) do baseCount = baseCount + 1 end
- assert(baseCount == 25 and baseGrid.et_tile_0_0.halfSize == 240, "current_6000 must build 5x5 grid with halfSize=240")
+ assert(Arena.getWaveSpawnRadii()[1] == 1600 and Arena.getWaveSpawnRadii()[2] == 1950 and Arena.getWaveSpawnRadii()[3] == 2250)
+ assert(Arena.getRooms().north.y == 4600 and Arena.getRooms().north.throneY == 5040)
+ assert(Arena.getRooms().left.x == -4430 and Arena.getRooms().left.shopX == -5090 and Arena.getRooms().right.x == 4430)
+ assert(Arena.getRooms().bottom.y == -4430 and Arena.getRooms().bottom.spawnY == -5230 and Arena.getRooms().bottom.padY == -4288 and Arena.getRooms().bottom.gateY == -3940)
+ assert(ArenaCfg.courtLimit() == 2440)
+ local clamped = ArenaCfg.clampPointToCourt({ x = 0, y = 0, z = -128 }, { x = 3200, y = -3200, z = -128 })
+ assert(clamped.x == 2440 and clamped.y == -2440, "clampPointToCourt must clamp inner_5280 to +/-2440")
+ assert(Run.getCourtHalf() == 2640 and Run.getCourtSafeRadius() == 2200 and Run.getCourtLimit() == 2440)
+ assert(Run.getDuelArenaOffsetX() == 1350)
+ local innerGrid = ET.buildTileGrid({ x = 0, y = 0, z = -128 })
+ local innerCount = 0
+ for _ in pairs(innerGrid) do innerCount = innerCount + 1 end
+ assert(innerCount == 121 and innerGrid.et_tile_5_5 ~= nil and innerGrid.et_tile_5_5.halfSize == 240,
+  "inner_5280 must build 11x11=121 tiles with halfSize=240")
+ local innerEff = ET.effectiveCfg(ET.CFG)
+ assert(innerEff.gridHalf == 5 and innerEff.tileSize == 480 and innerEff.rimWidth == 240 and innerEff.rimCenterOffset == 2760)
+ assert(innerEff.restorativeStompRadius == 950 and innerEff.spiritCount == 8 and innerEff.spiritCooldown == 9.0)
+ assert(innerEff.north == 2640 and innerEff.squareRadii[1] == 1800 and innerEff.squareRadii[2] == 900)
 
- -- Temporarily switch to enlarged_9000 and always restore.
+ -- Verify ArenaCfg.detectFromMap() checks et_tile_5_5 FIRST (even when et_tile_3_3 and et_tile_2_2 also exist).
+ local origDetectFind = _G.Entities.FindByName
+ _G.Entities.FindByName = function(_, _, name)
+  if name == "et_tile_5_5" or name == "et_tile_3_3" or name == "et_tile_2_2" then return { id = name } end
+  return nil
+ end
+ ArenaCfg.ACTIVE_PROFILE = "current_6000"
+ assert(ArenaCfg.detectFromMap() == "inner_5280" and ArenaCfg.ACTIVE_PROFILE == "inner_5280",
+  "detectFromMap must prioritize et_tile_5_5 -> inner_5280 over et_tile_3_3/et_tile_2_2")
+ _G.Entities.FindByName = function(_, _, name)
+  if name == "et_tile_3_3" or name == "et_tile_2_2" then return { id = name } end
+  return nil
+ end
+ assert(ArenaCfg.detectFromMap() == "enlarged_9000" and ArenaCfg.ACTIVE_PROFILE == "enlarged_9000",
+  "detectFromMap must auto-select enlarged_9000 when et_tile_3_3 exists without et_tile_5_5")
+ _G.Entities.FindByName = function(_, _, name)
+  return name == "et_tile_2_2" and { id = name } or nil
+ end
+ assert(ArenaCfg.detectFromMap() == "current_6000" and ArenaCfg.ACTIVE_PROFILE == "current_6000",
+  "detectFromMap must fall back to current_6000 when only et_tile_2_2 exists")
+ _G.Entities.FindByName = origDetectFind
+ ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+
+ -- Verify legacy current_6000 profile remains intact.
+ local okLegacy, errLegacy = pcall(function()
+  ArenaCfg.ACTIVE_PROFILE = "current_6000"
+  assert(Arena.getConfig().map.courtHalf == 3000)
+  assert(Arena.getSafeRadius() == 1800)
+  assert(Arena.getPlaceRadius() == 270)
+  assert(Arena.getWaveSpawnRadii()[1] == 1900 and Arena.getWaveSpawnRadii()[2] == 2200 and Arena.getWaveSpawnRadii()[3] == 2500)
+  assert(Arena.getRooms().north.y == 4720 and Arena.getRooms().left.x == -4550)
+  assert(Run.config.safeRadius == 880 and Run.getSafeRadius() == 880)
+  assert(Run.getCourtSafeRadius() == 1800 and Run.getCourtHalf() == 3000)
+  assert(Run.getDuelArenaOffsetX() == 1400)
+  local baseGrid = ET.buildTileGrid({ x = 0, y = 0, z = -128 })
+  local baseCount = 0
+  for _ in pairs(baseGrid) do baseCount = baseCount + 1 end
+  assert(baseCount == 25 and baseGrid.et_tile_0_0.halfSize == 240, "current_6000 must build 5x5 grid with halfSize=240")
+ end)
+ ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+ if not okLegacy then error(errLegacy, 0) end
+
+ -- Temporarily switch to enlarged_9000 and always restore to inner_5280.
  local ok, err = pcall(function()
   ArenaCfg.ACTIVE_PROFILE = "enlarged_9000"
   assert(Arena.getConfig().map.courtHalf == 4500)
@@ -700,20 +753,9 @@ local function testArenaCfgScaling(env)
   assert(effCfg.north == 5500, "enlarged_9000 ET effectiveCfg.north must equal 5500, got " .. tostring(effCfg.north))
   assert(effCfg.squareRadii and effCfg.squareRadii[1] == 2100 and effCfg.squareRadii[2] == 1050,
    "enlarged_9000 ET effectiveCfg.squareRadii must equal {2100, 1050}")
-
-  -- Verify ArenaCfg.detectFromMap() switches cleanly between enlarged_9000 (et_tile_3_3) and current_6000 (et_tile_2_2 only)
-  local origFind = _G.Entities.FindByName
-  _G.Entities.FindByName = function(_, _, name) return name == "et_tile_3_3" and { id = name } or nil end
-  ArenaCfg.ACTIVE_PROFILE = "current_6000"
-  assert(ArenaCfg.detectFromMap() == "enlarged_9000" and ArenaCfg.ACTIVE_PROFILE == "enlarged_9000",
-   "detectFromMap must auto-select enlarged_9000 when et_tile_3_3 exists")
-  _G.Entities.FindByName = function(_, _, name) return name == "et_tile_2_2" and { id = name } or nil end
-  assert(ArenaCfg.detectFromMap() == "current_6000" and ArenaCfg.ACTIVE_PROFILE == "current_6000",
-   "detectFromMap must fall back to current_6000 when only et_tile_2_2 exists")
-  _G.Entities.FindByName = origFind
  end)
- ArenaCfg.ACTIVE_PROFILE = "current_6000"
- assert(ArenaCfg.ACTIVE_PROFILE == "current_6000", "ArenaCfg.ACTIVE_PROFILE must be restored")
+ ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+ assert(ArenaCfg.ACTIVE_PROFILE == "inner_5280", "ArenaCfg.ACTIVE_PROFILE must be restored to inner_5280")
  if not ok then error(err, 0) end
 end
 
@@ -725,7 +767,7 @@ function M.run()
  end)
  env.restore()
  if not ok then error(err, 0) end
- print("[WC] check_pkg5_et_arena passed (ET pit avoidance, rim clamp, corner-cut guard, rising block, hero fall, ArenaCfg 6000/9000 scaling)")
+ print("[WC] check_pkg5_et_arena passed (inner_5280 default 11x11, detectFromMap priority, ET pit avoidance, rim clamp, corner-cut guard, rising block, hero fall, 6000/9000 compat)")
  return true
 end
 

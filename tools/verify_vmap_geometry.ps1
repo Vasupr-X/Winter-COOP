@@ -14,7 +14,7 @@
 .PARAMETER OverviewTxtPath
     Optional explicit path to resource/overviews/winter_coliseum.txt.
 .PARAMETER ExpectedProfile
-    Expected arena geometry profile: enlarged_9000 (default) or current_6000.
+    Expected arena geometry profile: inner_5280 (default), enlarged_9000, or current_6000.
 .PARAMETER JsonOut
     Optional path to write a UTF-8 no-BOM JSON verification summary.
 #>
@@ -22,8 +22,8 @@ param(
     [string]$RepoRoot = "",
     [string]$VmapPath = "",
     [string]$OverviewTxtPath = "",
-    [ValidateSet("enlarged_9000", "current_6000")]
-    [string]$ExpectedProfile = "enlarged_9000",
+    [ValidateSet("inner_5280", "enlarged_9000", "current_6000")]
+    [string]$ExpectedProfile = "inner_5280",
     [string]$JsonOut = ""
 )
 
@@ -65,6 +65,25 @@ function Write-Utf8NoBomLocal([string]$FilePath, [string]$Content) {
 }
 
 $Profiles = @{
+    "inner_5280" = @{
+        etGridHalf = 5
+        etTileSize = 480.0
+        tileHalf = 240.0
+        tileOriginZ = -168.0
+        tileMinZ = -208.0
+        tileMaxZ = -128.0
+        expectedTileCount = 121
+        worldBoundsMin = "-6144 -6144 0"
+        worldBoundsMax = "6144 6144 0"
+        courtHalf = 2880.0
+        apertureHalf = 2640.0
+        requireRockwallRim = $true
+        requireBlackAbyss = $true
+        requireNavWalkable = $true
+        overviewPosX = "-6144"
+        overviewPosY = "6144"
+        overviewScale = "12.0"
+    }
     "enlarged_9000" = @{
         etGridHalf = 3
         etTileSize = 1216.0

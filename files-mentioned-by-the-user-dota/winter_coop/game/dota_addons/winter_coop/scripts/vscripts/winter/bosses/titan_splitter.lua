@@ -8,6 +8,7 @@ function S.build(c,origin,center,pattern)
   local a,b=ground(p),ground(q)
   local delta=Vector(b.x-a.x,b.y-a.y,0)
   local len=delta:Length2D()
+  if len<1e-3 then return end
   lines[#lines+1]={a=a,b=b,dir=delta*(1/len),len=len,delay=delay}
  end
  local length=c.splitterLength
@@ -46,7 +47,8 @@ function S.launch(st,pattern)
  local b=st.boss
  local lines=S.build(st.cfg,b:GetAbsOrigin(),st.center,pattern)
  if #lines==0 then return false end
- st.split={lines=lines,at=now()+st.cfg.castPoint,hits={}}
+ st.castLockUntil=now()+st.cfg.castPoint
+ st.split={lines=lines,at=st.castLockUntil,hits={}}
  b.wcBusy=true
  b:Stop()
  b:AddNewModifier(b,nil,"modifier_wc_et_cast_lock",{})
@@ -58,7 +60,9 @@ end
 local function retire(st,l,abort)
  if l.id then st.manager.objects:removeHazard(l.id,"split_end") l.id=nil end
  if l.fx then
-  ParticleManager:DestroyParticle(l.fx,abort)
+  if abort then
+   ParticleManager:DestroyParticle(l.fx,true)
+  end
   ParticleManager:ReleaseParticleIndex(l.fx)
   l.fx=nil
  end
@@ -66,10 +70,13 @@ end
 function S.clear(st)
  if not st.split then return end
  for _,l in ipairs(st.split.lines) do retire(st,l,true) end
+ local busyElsewhere=st.restorative~=nil or now()<(st.castLockUntil or 0)
  if st.boss and not st.boss:IsNull() then
   st.boss:StopSound("Hero_ElderTitan.EarthSplitter.Projectile")
-  st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
-  st.boss.wcBusy=nil
+  if not busyElsewhere then
+   st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
+   st.boss.wcBusy=nil
+  end
  end
  st.split=nil
 end
@@ -87,8 +94,10 @@ function S.tick(st)
      radius=c.splitterWidth/2,width=c.splitterWidth,telegraph=true,severity=3,expiresAt=s.at+l.delay+c.splitterWindup})
     if not s.started then
      st.boss:EmitSound("Hero_ElderTitan.EarthSplitter.Projectile")
-     st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
-     st.boss.wcBusy=nil
+     if not st.restorative and now()>=(st.castLockUntil or 0) then
+      st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
+      st.boss.wcBusy=nil
+     end
      s.started=true
     end
     l.fx=st.effects.crack(l.a,c.splitterWindup)
@@ -99,18 +108,25 @@ function S.tick(st)
     l.done=true
     retire(st,l,false)
     for _,h in pairs(st.team) do
-     if live(h) and not s.hits[h] then
+     if live(h) and not s.hits[h] and not (h.IsOutOfGame and h:IsOutOfGame()) and not (h.IsInvulnerable and h:IsInvulnerable()) then
       local p=h:GetAbsOrigin()
       local q=S.closest(l,p)
       if (p-q):Length2D()<=c.splitterWidth*.5 then
        s.hits[h]=true
+       if h.Interrupt then h:Interrupt() end
        for _,kind in ipairs({DAMAGE_TYPE_PHYSICAL,DAMAGE_TYPE_MAGICAL}) do
         if live(h) then st.damage({victim=h,attacker=st.boss,damage=c.splitterDamage*.5,damage_type=kind}) end
        end
        if live(h) then
         local slow=h:AddNewModifier(st.boss,nil,"modifier_wc_et_slow",{duration=c.slowDuration})
         if slow then slow:SetStackCount(c.slow) end
-        if GridNav:IsTraversable(q) and not GridNav:IsBlocked(q) then FindClearSpaceForUnit(h,q,true) end
+        local safeFloor=(not st.floor or not st.floor.support or st.floor.support(st,q))
+        if safeFloor and GridNav:IsTraversable(q) and not GridNav:IsBlocked(q) then
+         h:AddNewModifier(st.boss,nil,"modifier_wc_et_splitter_pull",{
+          duration=c.splitterPullDuration or 0.22,
+          tx=q.x,ty=q.y,tz=q.z,
+         })
+        end
        end
       end
      end
@@ -119,6 +135,6 @@ function S.tick(st)
   end
  end
  if sound then st.boss:EmitSound(st.fx.soundDestroy) end
- if not pending then S.clear(st) st.boss.wcBusy=nil end
+ if not pending then S.clear(st) end
 end
 return S

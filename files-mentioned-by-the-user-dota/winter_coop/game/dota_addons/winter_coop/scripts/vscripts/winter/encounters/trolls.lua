@@ -2,6 +2,7 @@
 -- Ordinary Troll (MELEE, not ranged), Troll Healer (Voodoo Restoration at 50% radius + scaled VFX),
 -- Troll Caster (Dark Troll Summoner model, NO skeletons; slow ground-targeted linear net -> AoE root),
 -- Troll Thief (Shifty/Contrabandit model; Jinada hit-and-run gold steal, always rewards gold on kill).
+local ArenaCfg=require("winter.arena_cfg")
 local E=require("winter.encounters.common")
 local Registry=require("winter.encounters.registry")
 
@@ -256,13 +257,15 @@ function Trolls.castGroundNet(caster,targetPosOrHero)
   local dir=E.flatDir(origin,dst)
   dst={x=origin.x+dir.x*C.net.maxRange,y=origin.y+dir.y*C.net.maxRange,z=origin.z}
  end
- local fixedDest=E.groundPos(dst,nil)
+ local EM=E.getEM()
+ local arenaCenter=(EM and EM.arena and EM.arena.center) or nil
+ local clampedDst=ArenaCfg.clampPointToCourt(arenaCenter,dst)
+ local fixedDest=E.groundPos(clampedDst,nil)
  if caster.Stop then caster:Stop() end
  if caster.FaceTowards then caster:FaceTowards(fixedDest) end
  if caster.StartGesture then pcall(function() caster:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
 
  local travelTime=math.max(0.35,E.dist2D(origin,fixedDest)/C.net.speed)
- local EM=E.getEM()
  Trolls.runtime.netSeq=(Trolls.runtime.netSeq or 0)+1
  local netRec={
   id="troll_net_"..Trolls.runtime.netSeq,
@@ -532,7 +535,8 @@ function Trolls.buildDefinition()
         u.wcBusy=true
         local away=E.flatDir(E.getPos(h),E.getPos(u))
         local uPos=E.getPos(u)
-        local fleePos=E.groundPos({x=uPos.x+away.x*C.thief.fleeDistance,y=uPos.y+away.y*C.thief.fleeDistance,z=uPos.z},u)
+        local rawFlee={x=uPos.x+away.x*C.thief.fleeDistance,y=uPos.y+away.y*C.thief.fleeDistance,z=uPos.z}
+        local fleePos=E.groundPos(ArenaCfg.clampPointToCourt(manager.arena and manager.arena.center,rawFlee),u)
         if u.MoveToPosition then u:MoveToPosition(fleePos) end
        else
         u.wcBusy=false

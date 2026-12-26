@@ -32,7 +32,7 @@ Run.config = {
  interval = 12,
  minInterval = 8,
  cap = 64,
- safeRadius = 880, -- current_6000 legacy/Enigma BH clamp radius; use Run.getCourtSafeRadius() for ArenaCfg.combat.safeRadius (1800/2800)
+ safeRadius = 880, -- legacy/Enigma BH clamp radius; use Run.getCourtSafeRadius() for ArenaCfg.combat.safeRadius (2200 on inner_5280, 1800/2800 legacy)
 }
 
 function Run.getArenaConfig()
@@ -41,12 +41,20 @@ end
 
 function Run.getCourtHalf()
  local prof = ArenaCfg.active()
- return (prof.map and prof.map.courtHalf) or 3000
+ return (prof.map and prof.map.courtHalf) or 2640
+end
+
+function Run.getCourtLimit(margin)
+ return ArenaCfg.courtLimit(margin)
+end
+
+function Run.clampPointToCourt(center, pos, margin)
+ return ArenaCfg.clampPointToCourt(center, pos, margin)
 end
 
 function Run.getCourtSafeRadius()
  local prof = ArenaCfg.active()
- return (prof.combat and prof.combat.safeRadius) or 1800
+ return (prof.combat and prof.combat.safeRadius) or 2200
 end
 
 function Run.getSafeRadius()

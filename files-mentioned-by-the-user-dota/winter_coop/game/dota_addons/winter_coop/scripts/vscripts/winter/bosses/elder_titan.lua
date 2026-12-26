@@ -35,6 +35,9 @@ function ET.effectiveCfg(baseCfg)
   out.spiritCooldown = etProf.spiritCooldown
   out.spiritCastInterval = etProf.spiritCooldown
  end
+ if etProf.speed ~= nil then out.speed = etProf.speed end
+ if etProf.returnSpeed ~= nil then out.returnSpeed = etProf.returnSpeed end
+ if etProf.spiritAnchorStagger ~= nil then out.spiritAnchorStagger = etProf.spiritAnchorStagger end
  if etProf.north ~= nil then out.north = etProf.north end
  if etProf.squareRadii ~= nil then out.squareRadii = etProf.squareRadii end
  return out
@@ -126,7 +129,7 @@ for _,slot in ipairs({"weapon","back","arm","head","shoulder"}) do
 end
 local function bossFree(st)
  return st and not st.closed and isAlive(st.boss)
-  and not st.split and not st.restorative
+  and not (st.split and not st.split.started) and not st.restorative
   and now()>=(st.castLockUntil or 0)
 end
 
@@ -498,6 +501,7 @@ local function clearHero(h)
   "modifier_wc_et_order_body",
   "modifier_wc_et_order_spirit",
   "modifier_wc_et_fall",
+  "modifier_wc_et_splitter_pull",
  }) do
   h:RemoveModifierByName(name)
  end
@@ -528,7 +532,7 @@ local function updateOrder(st)
 end
 
 function ET.castEarthSplitter(m,st,pattern)
- if not bossFree(st) then return false end
+ if not bossFree(st) or st.split then return false end
  return Split.launch(st,pattern)
 end
 local function bossGridCellKey(st, pos)
@@ -694,6 +698,7 @@ local function close(st)
   st.boss:RemoveModifierByName("modifier_wc_et_return")
   st.boss.wcBusy=nil
   st.boss.wcBehaviorHook=nil
+  st.boss.wcEtState=nil
  end
  st.pitPath=nil
  st.pitPathIndex=1
@@ -713,7 +718,7 @@ local function frame(st)
  ET.recordHeroMotion(st,tNow)
  if st.castLockUntil and st.castLockUntil>0 and tNow>=st.castLockUntil then
   st.castLockUntil=0
-  if not st.split and not st.restorative then
+  if not (st.split and not st.split.started) and not st.restorative then
    st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
    st.boss.wcBusy=nil
   end
@@ -800,6 +805,7 @@ end
 
 function ET.init()
  LinkLuaModifier("modifier_wc_et_fall","winter/bosses/titan_modifiers",LUA_MODIFIER_MOTION_VERTICAL)
+ LinkLuaModifier("modifier_wc_et_splitter_pull","winter/bosses/titan_modifiers",LUA_MODIFIER_MOTION_HORIZONTAL)
  for _,name in ipairs({
   "modifier_wc_et_cast_lock",
   "modifier_wc_et_projection",
@@ -867,6 +873,7 @@ function ET.init()
     affected={},falls={},damage=Driver.damage,auraAt=0,
    }
    st.floorNav = Floor.bind(st)
+   boss.wcEtState = st
    boss.wcBehaviorHook = function(u, target, range)
     return ET.steerBehavior(st, u, target, range)
    end
@@ -881,7 +888,7 @@ function ET.init()
      { id = "phase_2", minHpPct = 0 },
     },
     patterns = {
-     { id = "astral_spirits", cooldown = effCfg.spiritCooldown or effCfg.spiritCastInterval or ET.CFG.spiritCooldown, priority = 2.0 },
+     { id = "astral_spirits", cooldown = effCfg.spiritCooldown or effCfg.spiritCastInterval or ET.CFG.spiritCooldown, priority = 3.5 },
      { id = "splitter_line", cooldown = 11, priority = 1.5, major = true },
      { id = "splitter_cross", cooldown = 13, priority = 1.7, major = true, prefersCluster = true },
      { id = "splitter_radial", cooldown = 15, priority = 1.8, major = true },
@@ -924,13 +931,17 @@ function ET.init()
     mgr.bosses:setPatternCooldown(bState.id,"astral_spirits",1.5)
     return
    end
+   if pat~="astral_spirits" and st.split then
+    mgr.bosses:setPatternCooldown(bState.id,pat,1.5)
+    return
+   end
    local patterns={splitter_line="single_line",splitter_cross="cross_split",splitter_radial="radial_fissure"}
    local issued=Driver.issue(mgr,bState,pat,hint.target,function()
     if pat=="astral_spirits" then return ET.castAstralSpirits(mgr,st) end
     return ET.castEarthSplitter(mgr,st,patterns[pat])
    end)
    if issued then
-    st.nextActionAt=tNow+4.2
+    st.nextActionAt=tNow+(pat=="astral_spirits" and 2.5 or 3.5)
    end
   end,
   onCleanup=function(mgr,state)

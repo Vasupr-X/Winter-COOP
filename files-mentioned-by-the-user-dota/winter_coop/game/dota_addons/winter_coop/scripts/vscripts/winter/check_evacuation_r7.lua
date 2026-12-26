@@ -491,7 +491,7 @@ local function run()
   local centerC = { x = 1000, y = 500, z = 0 }
   Evac.start({ center = centerC, safeRoomId = "left", now = 40.0 })
   local roomLeft = Evac.state.safeRoom.pos
-  assertNear(roomLeft.x, -3550, 1e-3, "Left room X with center=(1000,500)")
+  assertNear(roomLeft.x, -3430, 1e-3, "Left room X with center=(1000,500) on inner_5280 (-4430+1000)")
   assertNear(roomLeft.y, 500, 1e-3, "Left room Y with center=(1000,500)")
   local heroC = env.makeUnit("npc_dota_hero_pudge", makeVec(roomLeft.x, roomLeft.y, 128), { hull = 24 })
   assert(Evac.latchGreevil(Evac.state.greevils[1], heroC, 40.0))
