@@ -654,22 +654,22 @@ local function testArenaCfgScaling(env)
   Arena.pending = {}
   Arena.spot = origSpot
 
-  -- Verify TitanFloor + ET build 7x7 (49 tiles, tileSize=512) and mount matching Hammer brushes.
+  -- Verify TitanFloor + ET build 7x7 (49 tiles, tileSize=1216 per Package 6 [У]) and mount matching Hammer brushes.
   local bigGrid = ET.buildTileGrid({ x = 0, y = 0, z = -128 })
   local bigCount = 0
   for _ in pairs(bigGrid) do bigCount = bigCount + 1 end
   assert(bigCount == 49, "enlarged_9000 must build 7x7=49 tiles, got " .. tostring(bigCount))
-  assert(bigGrid["et_tile_-3_3"] ~= nil and bigGrid["et_tile_-3_3"].halfSize == 256, "7x7 corner tile must have halfSize=256")
-  assert(bigGrid["et_tile_-3_3"].center.x == -1536 and bigGrid["et_tile_-3_3"].center.y == 1536)
+  assert(bigGrid["et_tile_-3_3"] ~= nil and bigGrid["et_tile_-3_3"].halfSize == 608, "7x7 corner tile must have halfSize=608")
+  assert(bigGrid["et_tile_-3_3"].center.x == -3648 and bigGrid["et_tile_-3_3"].center.y == 3648)
 
-  env.populateGridBrushes(3, 512, -168)
+  env.populateGridBrushes(3, 1216, -168)
   local effCfg = ET.effectiveCfg(ET.CFG)
-  assert(effCfg.gridHalf == 3 and effCfg.tileSize == 512)
-  assert(Floor.mount(bigGrid["et_tile_-3_3"], effCfg) == true, "Floor.mount must bind 512u brush on enlarged_9000")
+  assert(effCfg.gridHalf == 3 and effCfg.tileSize == 1216)
+  assert(Floor.mount(bigGrid["et_tile_-3_3"], effCfg) == true, "Floor.mount must bind 1216u brush on enlarged_9000")
   -- Mismatched 480u cfg must be rejected on enlarged_9000.
   assert(Floor.mount(bigGrid["et_tile_0_0"], { tileSize = 480, gridHalf = 2 }) == false, "Floor.mount must reject mismatched 480u tileSize on enlarged_9000")
 
-  -- Verify 7x7 outer-rim routing works at gridHalf+1 = 4 (±2048).
+  -- Verify 7x7 outer-rim routing works around full collapsed column.
   local bigSt = {
    cfg = effCfg,
    center = makeVec(0, 0, -128),
@@ -680,22 +680,22 @@ local function testArenaCfgScaling(env)
    bigGrid["et_tile_0_" .. gy].state = "collapsed"
   end
   local nav = Floor.bind(bigSt)
-  local p7 = nav:findSafePath(makeVec(-512, 0, -128), makeVec(512, 0, -128), 56)
-  assert(p7 and #p7 >= 2, "7x7 full central barrier must route around via rim at ±2048")
+  local p7 = nav:findSafePath(makeVec(-1216, 0, -128), makeVec(1216, 0, -128), 56)
+  assert(p7 and #p7 >= 2, "7x7 full central barrier must route around via outer rim")
   local sawRim = false
-  local prev = makeVec(-512, 0, -128)
+  local prev = makeVec(-1216, 0, -128)
   for i, wp in ipairs(p7) do
    assert(not nav:isPointInPit(wp, 56), "7x7 detour waypoint " .. i .. " inside pit")
    assert(not nav:segmentCrossesPit(prev, wp, 56), "7x7 detour leg " .. i .. " crosses pit")
-   if math.abs(wp.y) >= 2000 then sawRim = true end
+   if math.abs(wp.y) >= 4260 then sawRim = true end
    prev = wp
   end
-  assert(sawRim, "7x7 full column collapse must route over outer rim ring (|y| >= 2000)")
+  assert(sawRim, "7x7 full column collapse must route over outer rim ring (|y| >= 4260)")
 
-  -- Verify ET Earth Splitter scales cleanly on enlarged_9000 (north=5500, squareRadii={1425, 630})
+  -- Verify ET Earth Splitter scales cleanly on enlarged_9000 (north=5500, squareRadii={2100, 1050})
   assert(effCfg.north == 5500, "enlarged_9000 ET effectiveCfg.north must equal 5500, got " .. tostring(effCfg.north))
-  assert(effCfg.squareRadii and effCfg.squareRadii[1] == 1425 and effCfg.squareRadii[2] == 630,
-   "enlarged_9000 ET effectiveCfg.squareRadii must equal {1425, 630}")
+  assert(effCfg.squareRadii and effCfg.squareRadii[1] == 2100 and effCfg.squareRadii[2] == 1050,
+   "enlarged_9000 ET effectiveCfg.squareRadii must equal {2100, 1050}")
 
   -- Verify ArenaCfg.detectFromMap() switches cleanly between enlarged_9000 (et_tile_3_3) and current_6000 (et_tile_2_2 only)
   local origFind = _G.Entities.FindByName

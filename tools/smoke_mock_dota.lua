@@ -845,7 +845,7 @@ local function installMockDota()
                 local source=fh:read("*a")
                 fh:close()
                 local hasTile3 = source:find('"targetname" "string" "et_tile_3_3"', 1, true) ~= nil
-                local vmapTileSize = hasTile3 and 512 or 480
+                local vmapTileSize = hasTile3 and 1216 or 480
                 for gx,gy in source:gmatch('"targetname" "string" "et_tile_([%d%-]+)_([%d%-]+)"') do
                     local id="et_tile_"..gx.."_"..gy
                     assert(not brushes[id],"duplicate "..id)

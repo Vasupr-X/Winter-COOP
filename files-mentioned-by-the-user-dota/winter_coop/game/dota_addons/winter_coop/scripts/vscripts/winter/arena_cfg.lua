@@ -1,8 +1,8 @@
 -- Shared Arena Geometry Contract for Winter Coop R7 (Client & Server VM safe, zero require).
 -- Single source of truth for map dimensions, cardinal rooms, combat bounds, ET tile grid, and boss spawns.
--- ACTIVE_PROFILE stays on "current_6000" while compiled winter_coliseum.vpk is 6000x6000;
--- switching ACTIVE_PROFILE = "enlarged_9000" aligns all Lua systems immediately once local build.cjs
--- (synced from build/r7-pkg3-875925c @ 19da7ab6) is updated and recompiled.
+-- Package 6 [У]: enlarged_9000 (9000x9000 central court, world_bounds +/-7800, ET 7x7x1216u) is owner-approved
+-- and default in map-generator/build.cjs. ACTIVE_PROFILE defaults to "current_6000" until ArenaCfg.detectFromMap()
+-- detects et_tile_3_3 on the compiled 9000x9000 VPK, preventing map/Lua coordinate drift across both VPK sizes.
 
 local ArenaCfg = {}
 
@@ -47,10 +47,15 @@ ArenaCfg.PROFILES = {
   et = {
    gridHalf = 2,
    tileSize = 480,
+   rimWidth = 1800,
+   rimCenterOffset = 1440,
    floorZ = -128,
    brushMidZ = -168,
    pitFloorZ = -2048,
    restorativeThreshold = 0.50,
+   restorativeStompRadius = 850,
+   spiritCount = 8,
+   spiritCooldown = 14.0,
   },
   bossSpawns = {
    defaultOffsetY = 650,
@@ -62,7 +67,7 @@ ArenaCfg.PROFILES = {
    razorZoneRadius = 480,
   },
  },
- -- Proposed 1.5x enlarged unified arena ([В] pending owner signoff + local build.cjs sync from 19da7ab6)
+ -- Owner-approved 1.5x enlarged unified arena (Package 6 [У]: 9000x9000 court, +/-7800 world bounds, 7x7x1216u ET floor)
  enlarged_9000 = {
   id = "enlarged_9000",
   scaleFactor = 1.5,
@@ -100,13 +105,18 @@ ArenaCfg.PROFILES = {
   },
   et = {
    gridHalf = 3,
-   tileSize = 512,
+   tileSize = 1216,
+   rimWidth = 244,
+   rimCenterOffset = 4378,
    floorZ = -128,
    brushMidZ = -168,
    pitFloorZ = -2048,
    restorativeThreshold = 0.50,
+   restorativeStompRadius = 1200,
+   spiritCount = 8,
+   spiritCooldown = 14.0,
    north = 5500,
-   squareRadii = { 1425, 630 },
+   squareRadii = { 2100, 1050 },
   },
   bossSpawns = {
    defaultOffsetY = 900,

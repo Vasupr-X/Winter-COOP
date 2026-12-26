@@ -41,8 +41,8 @@
 				{
 					"id" "elementid" "32f6f91b-7381-43df-94b2-43c4f52f7153"
 					"classname" "string" "world_bounds"
-"min" "string" "-6200 -6200 0"
-"max" "string" "6200 6200 0"
+"min" "string" "-7800 -7800 0"
+"max" "string" "7800 7800 0"
 }
 "hitNormal" "vector3" "0 0 1"
 "isProceduralEntity" "bool" "0"

@@ -1,5 +1,19 @@
 const fs=require('fs'),{randomUUID:uid}=require('crypto');
-const output = process.argv[2] ? require('path').resolve(process.argv[2]) : require('path').join(__dirname, '../content/dota_addons/winter_coop/maps/winter_coliseum.vmap');
+const cliArgs=process.argv.slice(2);
+let profileName=process.env.WC_MAP_PROFILE||'enlarged_9000';
+let outputArg=null;
+for(const arg of cliArgs){
+ if(arg.startsWith('--profile='))profileName=arg.slice('--profile='.length);
+ else if(!outputArg)outputArg=arg;
+}
+const PROFILES={
+ current_6000:{courtHalf:3000,shift:0,uvSpan:12288,etGridHalf:2,etTileSize:480,worldBoundsHalf:6200},
+ enlarged_9000:{courtHalf:4500,shift:1500,uvSpan:16384,etGridHalf:3,etTileSize:1216,worldBoundsHalf:7800},
+};
+const P=PROFILES[profileName];
+if(!P)throw Error('Unknown WC_MAP_PROFILE: '+profileName);
+const S=P.shift;
+const output = outputArg ? require('path').resolve(outputArg) : require('path').join(__dirname, '../content/dota_addons/winter_coop/maps/winter_coliseum.vmap');
 process.chdir(__dirname);
 const read = name => fs.readFileSync(name, "utf8").trimEnd();
 const base = read("mesh.txt");
@@ -25,7 +39,7 @@ let uv=[0,1,1,6,6,2,1,3,4,5,5,3,3,7,6,5,4,7,0,7,0,2,2,4].map((n,i)=>{
 let [x,y,t]=p[n],a=[5,0,3,0,4,0,5,3,4,1,3,1,5,1,3,4,1,2,2,5,0,2,4,2][i],s=mat===snow?600:384;
 if(!support && a===0){
  const [wx,wy]=xy(x,y);
- return '"'+(.5+wx/12288).toFixed(7)+' '+(.5-wy/12288).toFixed(7)+'"'
+ return '"'+(.5+wx/P.uvSpan).toFixed(7)+' '+(.5-wy/P.uvSpan).toFixed(7)+'"'
 }
 return '"'+f((a===2||a===3?y:x)/s)+' '+f(-(a<2?y:t)/s)+'"'});
 const arr=(s,t,v)=>s.replace(new RegExp('"data" "'+t+'_array"\\s*\\[[^\\]]+\\]'),'"data" "'+t+'_array" [ '+v.join(', ')+' ]');
@@ -43,20 +57,23 @@ function oct(r,z,h,m){let t=r*k;slab(-r,r,-t,t,z,h,m);slab(-t,t,-r,-t,z,h,m,-r,r
 // ET floor: permanent world geometry stops at the aperture. Each visible
 // tile is a named Hammer brush with the same world-space UV as the court.
 function court(){
+ const C=P.courtHalf,G=P.etGridHalf,T=P.etTileSize,H=T/2,A=(2*G+1)*H,W=A+64;
  // Top surface stays court.vmat (face 0); vertical chasm rim (-128..-288) uses dark rockwall instead of white snow.
- for(const [a,b,c,d] of [[-3000,-1200,-3000,3000],[1200,3000,-3000,3000],[-1200,1200,-3000,-1200],[-1200,1200,1200,3000]])
+ // Preserves exact aaa4666 snow-nav-backing (slab() line 19: mat===rim?snow:mat).
+ // On enlarged_9000: C=4500, A=4256 (7x7 x 1216u = 8512x8512 destructible floor), indestructible rim = 244u per side.
+ for(const [a,b,c,d] of [[-C,-A,-C,C],[A,C,-C,C],[-A,A,-C,-A],[-A,A,A,C]])
   slab(a,b,c,d,-288,-128,rim);
  // Preserve gridnav independently of moving render geometry.
- slab(-1200,1200,-1200,1200,-131,-129,snow,-1200,1200,-129,true);
+ slab(-A,A,-A,A,-131,-129,snow,-A,A,-129,true);
  all[all.length-1]=all[all.length-1].replace('materials/blends/'+snow+'.vmat','materials/tools/dota_nav_walkable.vmat');
- // Deep black abyss shaft (-288..-2048, 1920u below -128) strictly outside [-1200,1200] so 25 et_tile_* drop freely.
- for(const [a,b,c,d] of [[-1264,-1200,-1264,1264],[1200,1264,-1264,1264],[-1200,1200,-1264,-1200],[-1200,1200,1200,1264]])
+ // Deep black abyss shaft (-288..-2048, 1920u below -128) strictly outside [-A,A] so all et_tile_* drop freely.
+ for(const [a,b,c,d] of [[-W,-A,-W,W],[A,W,-W,W],[-A,A,-W,-A],[-A,A,A,W]])
   abyssSlab(a,b,c,d,-2048,-288);
- abyssSlab(-1264,1264,-1264,1264,-2112,-2048);
+ abyssSlab(-W,W,-W,W,-2112,-2048);
  const template=read('global-light.txt');
- for(let i=-2;i<=2;i++) for(let j=-2;j<=2;j++){
-  const x=i*480,y=j*480,name='et_tile_'+i+'_'+j;
-  slab(x-240,x+240,y-240,y+240,-208,-128,pave);
+ for(let i=-G;i<=G;i++) for(let j=-G;j<=G;j++){
+  const x=i*T,y=j*T,name='et_tile_'+i+'_'+j;
+  slab(x-H,x+H,y-H,y+H,-208,-128,pave);
   const mesh=all.pop();all.pop(); // discard duplicate navigation backing
   const ent=template.replace(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/g,()=>uid())
    .replace(/"origin" "vector3" ".*"/,'"origin" "vector3" "'+[x,y,-168].join(' ')+'"')
@@ -72,39 +89,42 @@ function court(){
 court();
 for(let i=0;i<8;i+=2){
  ang=i*Math.PI/4;
- slab(-3000,3000,3000,3800,-320,-128,pave,-3800,3800,0);
- slab(-3800,3800,3800,4000,-200,0,snow,-4000,4000);
+ slab(-P.courtHalf,P.courtHalf,P.courtHalf,3800+S,-320,-128,pave,-(3800+S),3800+S,0);
+ slab(-(3800+S),3800+S,3800+S,4000+S,-200,0,snow,-(4000+S),4000+S);
  const doorway=i===4?1280:1000;
  for(const side of [-1,1]){
   const wing=(x0,x1,y0,y1,z,h,m)=>slab(side<0?-x1:x0,side<0?-x0:x1,y0,y1,z,h,m);
-  const a=side<0?-4000:doorway,b=side<0?-doorway:4000;
-  slab(a,b,4000,5000,-200,0,snow,side<0?-5000:a,side<0?b:5000);
-  wing(doorway,5144,5000,5288,-200,480,rock);
-  wing(doorway,5144,4992,5297,480,512,snow);
-  for(let x=doorway+240;x<4900;x+=520){
-   wing(x-70,x+70,4940,5130,0,560,rock);
-   wing(x-86,x+86,4924,5146,560,583,snow);
+  const a=side<0?-(4000+S):doorway,b=side<0?-doorway:4000+S;
+  slab(a,b,4000+S,5000+S,-200,0,snow,side<0?-(5000+S):a,side<0?b:5000+S);
+  wing(doorway,5144+S,5000+S,5288+S,-200,480,rock);
+  wing(doorway,5144+S,4992+S,5297+S,480,512,snow);
+  for(let x=doorway+240;x<4900+S;x+=520){
+   wing(x-70,x+70,4940+S,5130+S,0,560,rock);
+   wing(x-86,x+86,4924+S,5146+S,560,583,snow);
   }
-  wing(560,doorway,3980,4210,-180,340,rock);
-  wing(560,doorway,3980,4210,340,361,snow);
+  wing(560,doorway,3980+S,4210+S,-180,340,rock);
+  wing(560,doorway,3980+S,4210+S,340,361,snow);
  }
- let start=i===4,w=start?1280:1000,end=start?5900:5560;
- if(i===0){for(let j=0;j<4;j++)slab(-535+j*35,535-j*35,4680+j*50,5460-j*25,0,9+j*9,j%2?trim:tile)};slab(-w,w,4000,end,-200,start?-96:0,pave);
+ let start=i===4,w=start?1280:1000,end=(start?5900:5560)+S;
+ if(i===0){for(let j=0;j<4;j++)slab(-535+j*35,535-j*35,4680+S+j*50,5460+S-j*25,0,9+j*9,j%2?trim:tile)};slab(-w,w,4000+S,end,-200,start?-96:0,pave);
  if(start){
- slab(-w,w,4000,4650,-108,4,tile);
- for(let j=0;j<6;j++)slab(-1280,1280,4650+j*64,4714+j*64,-120,-10-j*14,pave);
- for(let x of [-1280,997])slab(x,x+283,5050,5900,-96,-91,snow);
- for(let x of [-1200,792])slab(x,x+408,4040,4649,4,9,snow);
+ slab(-w,w,4000+S,4650+S,-108,4,tile);
+ for(let j=0;j<6;j++)slab(-1280,1280,4650+S+j*64,4714+S+j*64,-120,-10-j*14,pave);
+ for(let x of [-1280,997])slab(x,x+283,5050+S,end,-96,-91,snow);
+ for(let x of [-1200,792])slab(x,x+408,4040+S,4649+S,4,9,snow);
  
- for(let x of [-420,-140,140,420]){slab(x-108,x+108,4300,4516,4,11,trim);slab(x-88,x+88,4320,4496,11,16,snow)}
+ for(let x of [-420,-140,140,420]){slab(x-108,x+108,4300+S,4516+S,4,11,trim);slab(x-88,x+88,4320+S,4496+S,11,16,snow)}
  }
- for(let sign of [-1,1]){let x=sign*(w+108);slab(x-108,x+108,4210,end,-200,340,rock);slab(x-110,x+110,4210,end,340,361,snow)}
+ for(let sign of [-1,1]){let x=sign*(w+108);slab(x-108,x+108,4210+S,end,-200,340,rock);slab(x-110,x+110,4210+S,end,340,361,snow)}
  slab(-w-210,w+210,end,end+240,-200,start?150:410,rock);
  slab(-w-210,w+210,end,end+240,start?150:410,start?169:436,snow);
 }
-for (const name of ["global-light.txt", "dota-lighting.txt", "world-bounds.txt"]) all.push(read(name));
+for (const name of ["global-light.txt", "dota-lighting.txt"]) all.push(read(name));
+all.push(read("world-bounds.txt")
+ .replace(/"min" "string" ".*"/, '"min" "string" "-'+P.worldBoundsHalf+' -'+P.worldBoundsHalf+' 0"')
+ .replace(/"max" "string" ".*"/, '"max" "string" "'+P.worldBoundsHalf+' '+P.worldBoundsHalf+' 0"'));
 const result = [read("header.txt"), all.join(",\n"), read("footer.txt")].join("\n");
-fs.writeFileSync(output,result);console.log(all.length,'meshes')
+fs.writeFileSync(output,result);console.log(all.length,'meshes','profile='+profileName,'et='+(2*P.etGridHalf+1)+'x'+(2*P.etGridHalf+1)+'x'+P.etTileSize)
 
 
 

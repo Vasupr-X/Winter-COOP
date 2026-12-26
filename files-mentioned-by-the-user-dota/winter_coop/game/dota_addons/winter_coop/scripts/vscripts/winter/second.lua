@@ -63,13 +63,37 @@ function Y.init(mode)
    end
   end
   if require("winter.roster").bossOrder(e) or require("winter.roster").steer(e) then return false end
+  if (e.issuer_player_id_const or -1)>=0 and (
+   e.order_type==DOTA_UNIT_ORDER_CAST_TARGET or
+   e.order_type==DOTA_UNIT_ORDER_CAST_NO_TARGET or
+   e.order_type==DOTA_UNIT_ORDER_CAST_TOGGLE_AUTO
+  ) then
+   local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
+   if X.valid(a) and a.GetAbilityName and a:GetAbilityName()=="bounty_hunter_jinada" then
+    local okG,G=pcall(require,"winter.gifts")
+    local m=okG and G and G.mods and G.mods[e.issuer_player_id_const]
+    if m and m.bhWheelOpen and X.now()<=(m.bhWheelUntil or 0) then
+     return false
+    end
+   end
+  end
   if e.order_type==DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION then
    for _,idx in pairs(e.units or {}) do
     local h=EntIndexToHScript(idx)
     local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
-    if X.valid(h) and h:FindAbilityByName("wc_snow") and (not X.valid(a) or a:GetAbilityName()=="wc_snow") and e.position_x and e.position_y then
-     h.wcVector=Vector(e.position_x,e.position_y,e.position_z or 0) h.wcVectorAt=X.now()
-     X.log("VECTOR_ORDER",h,nil,h.wcVector)
+    if X.valid(h) and e.position_x and e.position_y then
+     local vec=Vector(e.position_x,e.position_y,e.position_z or 0)
+     local aName=X.valid(a) and a.GetAbilityName and a:GetAbilityName() or nil
+     if aName then
+      h.wcVectors=h.wcVectors or {}
+      h.wcVectors[aName]={ pos=vec, at=X.now() }
+     end
+     if h:FindAbilityByName("wc_snow") and (not aName or aName=="wc_snow") then
+      h.wcVector=vec h.wcVectorAt=X.now()
+      X.log("VECTOR_ORDER",h,nil,h.wcVector)
+     elseif aName then
+      X.log("VECTOR_ORDER",h,nil,aName,vec)
+     end
     end
    end
   end

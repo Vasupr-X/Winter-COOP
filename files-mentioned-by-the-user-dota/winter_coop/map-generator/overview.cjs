@@ -1,8 +1,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+const profileArg = process.argv.slice(2).find(a => a.startsWith("--profile="));
+const profileName = profileArg ? profileArg.slice("--profile=".length) : (process.env.WC_MAP_PROFILE || "enlarged_9000");
+const enlarged = profileName !== "current_6000";
+const S = enlarged ? 1500 : 0;
+const scale = enlarged ? 1.5 : 1.0;
+
 const size = 512;
-const extent = 6200;
+const extent = enlarged ? 7800 : 6200;
 const overviewUnits = 1024; // Dota uses a 1024-unit reference image for overview scale.
 const corner = Math.SQRT2 - 1;
 const output = path.join(__dirname, "../content/dota_addons/winter_coop/materials/overviews");
@@ -23,23 +29,23 @@ for (let row = 0; row < size; row++) {
     for (let col = 0; col < size; col++) {
         const x = (2 * (col + 0.5) / size - 1) * extent;
         const y = (1 - 2 * (row + 0.5) / size) * extent;
-        const north = y > 4000 && y < 5560 && Math.abs(x) < 1000;
-        const south = y < -4000 && y > -5900 && Math.abs(x) < 1280;
-        const shop = Math.abs(x) > 4000 && Math.abs(x) < 5560 && Math.abs(y) < 1000;
+        const north = y > 4000 + S && y < 5560 + S && Math.abs(x) < 1000;
+        const south = y < -(4000 + S) && y > -(5900 + S) && Math.abs(x) < 1280;
+        const shop = Math.abs(x) > 4000 + S && Math.abs(x) < 5560 + S && Math.abs(y) < 1000;
         let rgb = [13, 22, 32];
-        if (octagon(x, y, 4288) || north || south || shop) rgb = [64, 83, 106];
-        if (octagon(x, y, 4000)) rgb = [141, 160, 177];
-        if (octagon(x, y, 1360)) rgb = [69, 135, 174];
-        if (octagon(x, y, 1000)) rgb = [208, 221, 231];
-        if (Math.min(Math.abs(x), Math.abs(y)) < 332 &&
-            Math.max(Math.abs(x), Math.abs(y)) >= 980 &&
-            Math.max(Math.abs(x), Math.abs(y)) < 1512) rgb = [175, 192, 207];
-        if (north && y > 4860) rgb = [164, 135, 86];
-        if (shop && Math.abs(x) > 4600) rgb = x < 0 ? [149, 122, 91] : [104, 139, 173];
-        if (south && y < -4700) rgb = [123, 151, 170];
+        if (octagon(x, y, 4288 + S) || north || south || shop) rgb = [64, 83, 106];
+        if (octagon(x, y, 4000 + S)) rgb = [141, 160, 177];
+        if (octagon(x, y, 1360 * scale)) rgb = [69, 135, 174];
+        if (octagon(x, y, 1000 * scale)) rgb = [208, 221, 231];
+        if (Math.min(Math.abs(x), Math.abs(y)) < 332 * scale &&
+            Math.max(Math.abs(x), Math.abs(y)) >= 980 * scale &&
+            Math.max(Math.abs(x), Math.abs(y)) < 1512 * scale) rgb = [175, 192, 207];
+        if (north && y > 4860 + S) rgb = [164, 135, 86];
+        if (shop && Math.abs(x) > 4600 + S) rgb = x < 0 ? [149, 122, 91] : [104, 139, 173];
+        if (south && y < -(4700 + S)) rgb = [123, 151, 170];
         if (Math.min(Math.abs(x), Math.abs(y)) < 560 &&
-            Math.max(Math.abs(x), Math.abs(y)) >= 4000 &&
-            Math.max(Math.abs(x), Math.abs(y)) <= 4288) rgb = [141, 160, 177];
+            Math.max(Math.abs(x), Math.abs(y)) >= 4000 + S &&
+            Math.max(Math.abs(x), Math.abs(y)) <= 4288 + S) rgb = [141, 160, 177];
         const offset = 18 + 3 * (row * size + col);
         image[offset] = rgb[2];
         image[offset + 1] = rgb[1];

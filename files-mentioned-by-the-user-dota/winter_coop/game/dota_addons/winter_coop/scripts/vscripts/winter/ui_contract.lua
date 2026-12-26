@@ -33,6 +33,7 @@ C.EVENTS_C2S = {
 -- Legacy C2S events registered outside ui_sync.lua (e.g. gifts.lua)
 C.EVENTS_LEGACY_C2S = {
   BH_MIX             = "winter_mix",             -- { part=1|2|3 } (Jinada 3-sector poison wheel FIFO in gifts.lua)
+  BH_WHEEL_STATE     = "wc_bh_wheel_state",      -- { open=0|1 } (suppresses accidental Jinada Quickcast/autocast while W is held)
 }
 
 -- Server -> Client events
