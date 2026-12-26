@@ -966,10 +966,10 @@ function I.filterModifierGained(m,filterTable)
  if X.valid(ability) and ability.GetBehaviorInt and bit then
   local beh=ability:GetBehaviorInt()
   if type(beh)=="number" then
-   local blockMask=(DOTA_ABILITY_BEHAVIOR_AURA or 0)+(DOTA_ABILITY_BEHAVIOR_AOE or 0)+(DOTA_ABILITY_BEHAVIOR_PASSIVE or 0)+(DOTA_ABILITY_BEHAVIOR_TOGGLE or 0)
+   local blockMask=bit.bor(DOTA_ABILITY_BEHAVIOR_AURA or 0,DOTA_ABILITY_BEHAVIOR_AOE or 0,DOTA_ABILITY_BEHAVIOR_PASSIVE or 0,DOTA_ABILITY_BEHAVIOR_TOGGLE or 0)
    if blockMask>0 and bit.band(beh,blockMask)~=0 then return true end
    local unitMask=(DOTA_ABILITY_BEHAVIOR_UNIT_TARGET or 0)
-   local nonUnitMask=(DOTA_ABILITY_BEHAVIOR_NO_TARGET or 0)+(DOTA_ABILITY_BEHAVIOR_POINT or 0)
+   local nonUnitMask=bit.bor(DOTA_ABILITY_BEHAVIOR_NO_TARGET or 0,DOTA_ABILITY_BEHAVIOR_POINT or 0)
    if nonUnitMask>0 and bit.band(beh,nonUnitMask)~=0 and (unitMask==0 or bit.band(beh,unitMask)==0) then return true end
   end
  end

@@ -716,18 +716,13 @@ local function runSuite()
  end
 
  -- =========================================================================
- -- (f) G4 wc_move CastFilter, cooldown, persistent VFX, 20 Hz thinker, I.cleanup
+ -- (f) G4 wc_move Package 5 1-cast TI7 Arcana portal pair, CastFilter, cooldown, 20 Hz thinker, I.cleanup
  -- =========================================================================
  do
   local h, m, _, a1, a2 = setupScenario({ 1, 1, 1, 1 })
+  h:SetAbsOrigin(makeVec(0, 0, 0))
   spells.move._caster = h
   assert(approx(spells.move:GetCooldown(1), IoR7.CFG.portalCooldown) and IoR7.CFG.portalCooldown == 12.0, "wc_move cooldown must be 12.0s")
-
-  castAs(spells.move, h, nil, makeVec(0, 0, 0))
-  assert(m.portals and not m.portals.active, "Single portal end A created")
-  assert(countActiveFx() == 1, "Single portal A must have 1 persistent FX")
-  assert(fxCreated[1].path == X.fx.dome, "Portal FX must use persistent X.fx.dome, NOT burst X.fx.rift")
-  assert(countActiveTimers() == 1, "Portal placement must start exactly 1 high-frequency thinker")
 
   -- Reject too-close placement (<300) and blocked GridNav
   assert(spells.move:CastFilterResultLocation(makeVec(150, 0, 0)) == UF_FAIL_CUSTOM, "Too-close portal B must be rejected by CastFilterResultLocation")
@@ -735,19 +730,21 @@ local function runSuite()
   assert(spells.move:CastFilterResultLocation(makeVec(900, 0, 0)) == UF_FAIL_CUSTOM, "Blocked point must be rejected by CastFilterResultLocation")
   assert(spells.move:CastFilterResultLocation(makeVec(1000, 0, 0)) == UF_SUCCESS, "Valid distant portal B must pass CastFilterResultLocation")
 
-  -- Place B -> replaces FX cleanly (2 active FX, zero leaked FX, still exactly 1 thinker!)
+  -- Single cast places BOTH portal A (near Io) and portal B (at cursor 1000,0,0) immediately with TI7 Arcana markers!
   castAs(spells.move, h, nil, makeVec(1000, 0, 0))
-  assert(m.portals and m.portals.active, "Pair A+B must be active")
-  assert(countActiveFx() == 2, "Pair A+B must have exactly 2 active FX (no leak from A replacement)")
-  assert(countActiveTimers() == 1, "Placing B must NOT spawn a duplicate portal thinker")
+  assert(m.portals and m.portals.active, "Single cast must immediately activate portal pair A+B")
+  assert(countActiveFx() == 2, "Pair A+B must have exactly 2 persistent TI7 marker FX")
+  assert(fxCreated[1].path == X.fx.portalA and fxCreated[2].path == X.fx.portalB, "Portal FX must use TI7 Arcana wisp_relocate_marker_ti7* particles")
+  assert(countActiveTimers() == 1, "Portal placement must start exactly 1 high-frequency thinker")
 
   -- Fast hero steps into A; 0.05s thinker teleports hero to B and prevents ping-pong!
-  a1:SetAbsOrigin(makeVec(10, 0, 0))
-  a2:SetAbsOrigin(makeVec(10, 0, 0))
+  local portalAVec = makeVec(m.portals.a.x, m.portals.a.y, m.portals.a.z)
+  a1:SetAbsOrigin(portalAVec)
+  a2:SetAbsOrigin(portalAVec)
   a2:AddNewModifier(h, nil, "modifier_wc_greevil_drag", { duration = 5 })
   stepTimers(now + 0.06)
   assert((a1:GetAbsOrigin() - makeVec(1000, 0, 0)):Length2D() < 20, "0.05s portal thinker must teleport a1 from A to B")
-  assert(a2:GetAbsOrigin():Length2D() < 20, "Hero with Greevils must NOT be teleported through portal")
+  assert((a2:GetAbsOrigin() - portalAVec):Length2D() < 20, "Hero with Greevils must NOT be teleported through portal")
   local posAfterTp = a1:GetAbsOrigin()
   stepTimers(now + 0.15)
   assert((a1:GetAbsOrigin() - posAfterTp):Length2D() < 1, "Exit lockout must prevent ping-pong back to A")
@@ -769,8 +766,7 @@ local function runSuite()
   stepTimers(now + 0.10)
   assert(countActiveTimers() == 0, "Portal thinker must auto-stop after cleanup")
 
-  -- Verify expiry cleanup
-  castAs(spells.move, h, nil, makeVec(0, 0, 0))
+  -- Verify expiry cleanup (single cast spawns full pair)
   castAs(spells.move, h, nil, makeVec(1000, 0, 0))
   assert(countActiveFx() == 2 and countActiveTimers() == 1)
   stepTimers(now + IoR7.CFG.portalDuration + 0.1)

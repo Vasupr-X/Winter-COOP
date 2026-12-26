@@ -28,7 +28,11 @@ C.EVENTS_C2S = {
   VOID_LOAN_TAKE     = "wc_void_loan_take",      -- { amount? }
   COMMON_GIFT_ACTION = "wc_common_gift_action",  -- { action="consume_rune"|"heritage_upgrade", targetItemUid? }
   UI_REQUEST_SYNC    = "wc_ui_request_sync",     -- {}
-  BH_MIX             = "winter_mix",             -- { part=1|2|3 } (Jinada 3-sector poison wheel FIFO)
+}
+
+-- Legacy C2S events registered outside ui_sync.lua (e.g. gifts.lua)
+C.EVENTS_LEGACY_C2S = {
+  BH_MIX             = "winter_mix",             -- { part=1|2|3 } (Jinada 3-sector poison wheel FIFO in gifts.lua)
 }
 
 -- Server -> Client events

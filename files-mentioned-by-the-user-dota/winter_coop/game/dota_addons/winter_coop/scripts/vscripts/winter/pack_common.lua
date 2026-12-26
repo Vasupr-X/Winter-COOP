@@ -1,7 +1,7 @@
 local X={cfg=require("winter.pack_config"),log=require("winter.trace").event,epoch=0}
 X.fx={
  cartTrail="techies/techies_remote_bomb_trail",spark="techies/techies_tazer_explode_sphere_contact",draw="drow/drow_multishot_proj_launch",
- bolt="sven/sven_spell_storm_bolt",impact="sven/sven_storm_bolt_projectile_explosion",
+ bolt="sven/sven_spell_storm_bolt",boltLightning="sven/sven_spell_storm_bolt_lightning",impact="sven/sven_storm_bolt_projectile_explosion",
  wave="magnataur/magnataur_shockwave",slash="sven/sven_spell_great_cleave_gods_strength",
  buff="sven/sven_spell_gods_strength_small",swing="sven/sven_attack_blur",
  empty="particles/econ/attack/attack_modifier_empty",ring="particles/econ/events/darkmoon_2017/darkmoon_generic_aoe",

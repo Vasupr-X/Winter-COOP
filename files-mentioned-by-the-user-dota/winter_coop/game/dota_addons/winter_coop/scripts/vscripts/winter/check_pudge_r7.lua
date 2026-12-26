@@ -189,7 +189,11 @@ local function makeMockEnv()
         end,
         ReleaseParticleIndex = function(_, id)
             local p = particles[id]
-            if p then p.released = true end
+            if p then
+                p.released = true
+                -- One-shot particles released immediately without DestroyParticle are fire-and-forget.
+                if p.alive then p.alive = false end
+            end
         end,
     })
 
@@ -583,9 +587,9 @@ local function run()
         assert(pudge:HasModifier("modifier_wc_rot_self"), "Passive Rot must apply modifier_wc_rot_self on Pudge")
         assert(pudge:GetHealth() == pudgeHpBefore, "Passive Rot must NOT deal self-damage to Pudge")
 
-        local emitsOn, stopsOn = env.soundBalance(pudge, "Hero_Pudge.Rot")
-        assert(emitsOn == 1 and stopsOn == 0,
-            "Hero_Pudge.Rot must emit exactly ONCE (no duplicate looping sound on gas push), got emit=" .. emitsOn .. " stop=" .. stopsOn)
+        local emitsOn, _ = env.soundBalance(pudge, "Hero_Pudge.Rot")
+        assert(emitsOn == 0,
+            "Package 5 §14: Passive Rot must emit 0 Hero_Pudge.Rot sounds, got emit=" .. emitsOn)
 
         assert(#m.gas == 1, "Active gas push must spawn exactly 1 stationary cloud")
         local cloud = m.gas[1]
@@ -617,13 +621,13 @@ local function run()
         assert(#env.damageEvents > dmgBefore and foeInOuterCloud:GetHealth() < 1000,
             "Enemy in outer cloud band must take cloud damage")
 
-        -- Disable passive Rot -> VFX, SFX, modifier_wc_rot_self cleaned up cleanly
+        -- Disable passive Rot -> VFX, modifier_wc_rot_self cleaned up cleanly (still 0 Hero_Pudge.Rot emits)
         m.on[2] = 0
         P.tick(m)
         assert(m.rotFx == nil and not pudge:HasModifier("modifier_wc_rot_self"),
             "Disabling Rot gift must stop passive FX and remove modifier_wc_rot_self")
-        local emitsOff, stopsOff = env.soundBalance(pudge, "Hero_Pudge.Rot")
-        assert(emitsOff == 1 and stopsOff == 1, "Disabling Rot gift must stop Hero_Pudge.Rot cleanly")
+        local emitsOff, _ = env.soundBalance(pudge, "Hero_Pudge.Rot")
+        assert(emitsOff == 0, "Passive Rot must keep 0 Hero_Pudge.Rot emits after disabling")
 
         -- Re-enable then verify death stops passive Rot cleanly
         m.on[2] = 1
@@ -634,8 +638,8 @@ local function run()
         P.tick(m)
         assert(m.rotFx == nil and not pudge:HasModifier("modifier_wc_rot_self"),
             "Pudge death must stop passive Rot FX and remove modifier_wc_rot_self")
-        local emitsDead, stopsDead = env.soundBalance(pudge, "Hero_Pudge.Rot")
-        assert(emitsDead == 2 and stopsDead == 2, "Pudge death must stop Hero_Pudge.Rot cleanly")
+        local emitsDead, _ = env.soundBalance(pudge, "Hero_Pudge.Rot")
+        assert(emitsDead == 0, "Passive Rot must keep 0 Hero_Pudge.Rot emits after death")
 
         -- Cleanup tears down cloud FX and innate modifier with 0 active FX & 0 double-destroys
         pudge._alive = true

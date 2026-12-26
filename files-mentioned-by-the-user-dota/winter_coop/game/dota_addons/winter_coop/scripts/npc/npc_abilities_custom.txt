@@ -16,6 +16,7 @@
   "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1"
   "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
   "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"
+  "HasScepterUpgrade" "1"
  }
  "wc_techies_sticky_bomb"
  {
@@ -129,6 +130,7 @@
   "AbilityCastAnimation" "ACT_DOTA_CAST_ABILITY_1"
   "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
   "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"
+  "HasScepterUpgrade" "1"
  }
  "wc_jump"
  {
@@ -187,11 +189,16 @@
   "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
   "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"
   "AbilityUnitDamageType" "DAMAGE_TYPE_PHYSICAL"
-  "MaxLevel" "1"
+  "MaxLevel" "4"
   "AbilityCastRange" "760"
   "AbilityCastPoint" "0.05"
   "AbilityCooldown" "4.0"
   "AbilityManaCost" "0"
+  "AbilityValues"
+  {
+   "bonus_damage" "10 20 30 40"
+   "bonus_hp_regen" "2 4 6 8"
+  }
  }
  "wc_client"
  {

@@ -16,8 +16,17 @@ Y.pudge=P Y.lycan=L Y.lich=I Y.drow=D
 function Y.precache(ctx)
  PrecacheModel("models/heroes/tiny/tiny_01/tiny_empty.vmdl",ctx)
  PrecacheModel("models/props_frostivus/frostivus_snowman.vmdl",ctx)
+ PrecacheModel("models/particle/ice_shards.vmdl",ctx)
  PrecacheResource("particle","particles/econ/events/frostivus/frostivus_snowman_cast.vpcf",ctx)
  PrecacheResource("particle","particles/hw_fx/snowball_summon_aoe_snow_burst.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_ground_burst.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_base.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker_model.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker_ring.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_lich/lich_ambient_ball_glow.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_lich/lich_chain_frost_trail.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_ringmaster/ringmaster_innate_whoopee_cushion_cloud.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_ringmaster/ringmaster_innate_whoopee_cushion_burst.vpcf",ctx)
  PrecacheUnitByNameSync("npc_wc_ball",ctx)
  for _,k in ipairs({"tusk","crystalmaiden","pudge","lycan","troll_warlord","drowranger","lich","winter_wyvern"}) do
   PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx)
@@ -39,7 +48,7 @@ function Y.test()
  print("[WC] second logic checks passed")
 end
 function Y.init(mode)
- for _,name in ipairs({"gust_ice","inside","rage","pounce_leap","pounce_rush","orbit","satellite","arrows","bite_ice"}) do
+ for _,name in ipairs({"gust_ice","inside","rage","pounce_rush","orbit","satellite","arrows","bite_ice"}) do
   LinkLuaModifier("modifier_wc_"..name,"wc_second",LUA_MODIFIER_MOTION_NONE)
  end
  mode:SetExecuteOrderFilter(function(_,e)
@@ -115,18 +124,37 @@ function Y.sync(m)
   if o then o:SetActivated(true) end
   D.mode(m,false)
  elseif m.kind=="lycan" then
-  local a=h:FindAbilityByName("wc_lycan_pounce")
-  if not a and m.on[4]==1 then
-   a=h:AddAbility("wc_lycan_pounce")
+  local o=h:FindAbilityByName("lycan_feral_impulse")
+  local wantUnified=(m.on[4]==1)
+  if o and o:GetLevel()>0 then
+   local wasSwapped=m.pounceSwap or false
+   swap(m,"pounceSwap","lycan_feral_impulse","wc_lycan_pounce",wantUnified)
+   local a=h:FindAbilityByName("wc_lycan_pounce")
    if a then
-    a:SetLevel(1)
-    if a.GetAutoCastState and not a:GetAutoCastState() then a:ToggleAutoCast() end
+    if wantUnified then
+     if not wasSwapped and a.GetAutoCastState and not a:GetAutoCastState() then a:ToggleAutoCast() end
+     a:SetActivated(true)
+     o:SetActivated(false)
+    else
+     a:SetActivated(false)
+     o:SetActivated(true)
+    end
    end
-  end
-  if a then
-   if a:GetLevel()<1 and m.on[4]==1 then a:SetLevel(1) end
-   a:SetHidden(m.on[4]==0)
-   a:SetActivated(m.on[4]==1)
+  else
+   -- Fallback if Feral Impulse is unlearned (level 0): keep wc_lycan_pounce available when gift 4 is active without duplicating a learned slot.
+   local a=h:FindAbilityByName("wc_lycan_pounce")
+   if not a and wantUnified then
+    a=h:AddAbility("wc_lycan_pounce")
+    if a then
+     a:SetLevel(1)
+     if a.GetAutoCastState and not a:GetAutoCastState() then a:ToggleAutoCast() end
+    end
+   end
+   if a then
+    if a:GetLevel()<1 and wantUnified then a:SetLevel(1) end
+    a:SetHidden(not wantUnified)
+    a:SetActivated(wantUnified)
+   end
   end
  end
 end

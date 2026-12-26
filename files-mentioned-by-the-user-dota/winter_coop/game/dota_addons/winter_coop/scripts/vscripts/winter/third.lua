@@ -4,7 +4,13 @@ local B=require("winter.hunter")
 local J=require("winter.swordsman")
 local Z={B=B,J=J}
 local art={spinJ="juggernaut/juggernaut_blade_fury",
- toss="bounty_hunter/bounty_hunter_shuriken_toss_main",coin="bounty_hunter/bounty_hunter_track_reward",
+ toss="bounty_hunter/bounty_hunter_shuriken_toss_main",
+ surikenImpact="bounty_hunter/bounty_hunter_suriken_impact",
+ surikenBounce="bounty_hunter/bounty_hunter_suriken_toss_bounce",
+ trackCast="bounty_hunter/bounty_hunter_track_cast",
+ trackShield="bounty_hunter/bounty_hunter_track_shield",
+ trackTrail="bounty_hunter/bounty_hunter_track_trail",
+ coin="bounty_hunter/bounty_hunter_track_reward",
  scroll="bounty_hunter/bounty_hunter_track_scroll",cut="bounty_hunter/bounty_hunter_jinada",
  lunge="pangolier/pangolier_swashbuckler_dash",wind="windrunner/windrunner_windrun",
  swingJ="juggernaut/jugg_attack_blur",flashJ="juggernaut/juggernaut_crit_tgt",
@@ -73,6 +79,8 @@ function Z.status(m)
  if m.kind=="juggernaut" then return J.status(m) end
 end
 function Z.cleanup(m)
- if m and m.kind=="juggernaut" then J.cleanup(m) end
+ if not m then return end
+ if m.kind=="juggernaut" then J.cleanup(m)
+ elseif m.kind=="bounty_hunter" then B.cleanup(m) end
 end
 return Z

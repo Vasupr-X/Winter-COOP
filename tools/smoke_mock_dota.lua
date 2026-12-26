@@ -2745,6 +2745,10 @@ local suites = {
     { mod = "winter.check_snowflakes_r7" },
     { mod = "winter.check_ui_shop_loan_r7" },
     { mod = "winter.check_pkg4_crosscutting_r7" },
+    { mod = "winter.check_pkg5_drow_lich" },
+    { mod = "winter.check_pkg5_pudge_lycan" },
+    { mod = "winter.check_pkg5_io_brew_bat" },
+    { mod = "winter.check_pkg5_sven_bh" },
     { mod = "winter.check_test_tools" },
     { mod = "winter.check_gifts", pre = function() require("winter.gifts") end },
     { mod = "winter.check_pack" },
@@ -3958,10 +3962,21 @@ do
         local enemy = mkUnit(DOTA_TEAM_BADGUYS, true)
         local im = { h = ioH, on = { [1] = 1, [3] = 1 }, links = { [ally1] = 1, [ally2] = 2 } }
 
-        -- C1: Ally casting Glimmer/buff on linked ally1 MUST NOT split or shorten!
-        local allyBuffFt = { parent = ally1, caster = ally2, name_const = "modifier_glimmer_cape_fade", duration = 5.0 }
+        -- KB §17.3.17 (Package 5 §12 reconciliation): Single-target allied positive buff (e.g. Glimmer Cape)
+        -- MUST split duration across linked heroes (with 2 allies: 70% + 15%/2 = 77.5% -> 4.65s of 6.0s),
+        -- while self/passive/Io-native/Shallow Grave buffs MUST NOT split!
+        local allyBuffFt = { parent = ally1, caster = ally2, name_const = "modifier_item_glimmer_cape_fade", duration = 6.0 }
         local aAllow, aPlan = Io.filterModifierGained(im, allyBuffFt)
-        assert(aAllow == true and aPlan == nil and allyBuffFt.duration == 5.0, "Opus Io C1: allied buff must NEVER be shortened or split by Empathy")
+        assert(aAllow == true and aPlan and aPlan.applied == true and math.abs(allyBuffFt.duration - 4.65) < 0.01,
+            "KB §17.3.17: single-target allied Glimmer Cape buff must split 6.0s -> 4.65s (77.5%) primary + copies across 2 linked allies")
+        local selfBuffFt = { parent = ally1, caster = ally1, name_const = "modifier_item_glimmer_cape_fade", duration = 6.0 }
+        local sAllow, sPlan = Io.filterModifierGained(im, selfBuffFt)
+        assert(sAllow == true and sPlan == nil and selfBuffFt.duration == 6.0,
+            "Self-cast buff (caster==parent) must NOT split")
+        local passiveBuffFt = { parent = ally1, caster = ally2, name_const = "modifier_item_phase_boots", duration = 4.0 }
+        local pAllow, pPlan = Io.filterModifierGained(im, passiveBuffFt)
+        assert(pAllow == true and pPlan == nil and passiveBuffFt.duration == 4.0,
+            "Non-whitelisted item buff must NOT split")
 
         -- M1/M6: Self-damage and nil-attacker damage MUST NOT split!
         local selfDmgFt = { victim = ally1, attacker = ally1, damage = 200 }

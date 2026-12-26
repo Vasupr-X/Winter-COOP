@@ -686,13 +686,11 @@ local function runSuite()
   assert(#pops >= 3, "wc_clap must emit burst VFX pops (slam, ring, brewpop)")
   assert(foe:GetHealth() == 500 - B.CFG.clapBonusDamage, "wc_clap must deal clapBonusDamage to nearby foes")
   assert(boss:GetHealth() == 2000 - B.CFG.clapBonusDamage, "wc_clap must deal clapBonusDamage to bosses too")
-  local foeArc, bossArc, heroArc = false, false, false
-  for _, a in ipairs(arcs) do
-   if a.unit == foe then foeArc = true end
-   if a.unit == boss then bossArc = true end
-   if a.unit == h then heroArc = true end
-  end
-  assert(foeArc and not bossArc and heroArc, "wc_clap must launch non-boss foes and kick Brewmaster backward")
+  local foeLaunched = foe:HasModifier("modifier_wc_walrus_launch")
+  local bossLaunched = boss:HasModifier("modifier_wc_walrus_launch")
+  local heroKicked = h:HasModifier("modifier_wc_walrus_kick")
+  assert(foeLaunched and not bossLaunched and heroKicked,
+   "Package 5 §15: wc_clap must apply LUA_MODIFIER_MOTION_BOTH walrus launch to non-boss foes and walrus kick to Brewmaster")
   B.cleanup(m)
  end
 

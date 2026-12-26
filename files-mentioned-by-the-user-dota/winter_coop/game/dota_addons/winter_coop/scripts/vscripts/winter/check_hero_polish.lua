@@ -140,17 +140,19 @@ return function()
  ctxBlocked.hpPct=18
  local actRetreat=ai:step(ctxBlocked)
  assert(actRetreat=="retreat_low_hp","Low HP emergency must interrupt committed action, got: "..tostring(actRetreat))
- -- Case D: Out of combat -> peaceful_explore works & diagnostics log is populated
+ -- Case D: Out of combat -> Package 5 §14 boredom Utility AI chooses natural idle/bored action & populates diagnostics
  ai:reset(nil)
  clock=clock+2.0
  local ctxPeace={
   now=clock,son=mockSon,father=fatherMock,fatherFwd={x=1,y=0,z=0},
   enemies={},allies={fatherMock},nearestEnemy=nil,hazards={},hpPct=100,
  }
+ ai.memory.boredom=75
  local actPeace=ai:step(ctxPeace)
- assert(actPeace=="peaceful_explore","Out-of-combat Pudge Junior must engage peaceful exploration, got: "..tostring(actPeace))
+ assert(actPeace=="bored_reposition" or actPeace=="bored_lap_father" or actPeace=="bored_lap_ally" or actPeace=="bored_return_idle",
+  "Out-of-combat bored Pudge Junior must engage a bored_* Utility AI action, got: "..tostring(actPeace))
  local diag=ai:getDiagnostics()
- assert(diag.currentAction=="peaceful_explore" and #diag.recentDecisions>=1,"Diagnostics must record live action & decision log")
+ assert(diag.currentAction==actPeace and #diag.recentDecisions>=1,"Diagnostics must record live action & decision log")
 
  -- 8. Universal Test Tools registration check
  local TT=require("winter.test_tools").new({})

@@ -459,9 +459,11 @@ local function testSecondPudgeRotSound(env)
     })
     local m = { h = hero, on = { [2] = 1 }, gas = {} }
 
-    -- Tick 1: starts passive Rot (initial EmitSound sets m.rotSoundOn = true).
+    -- Package 5 §14: Passive Rot MUST be silent (zero Hero_Pudge.Rot EmitSound spam),
+    -- while toggling Rot still forces toggle off and triggers gas push cleanly.
     P.tick(m)
-    assert(m.rotSoundOn == true, "passive Rot tick must enable m.rotSoundOn")
+    assert(m.rotFx ~= nil, "passive Rot tick must attach m.rotFx")
+    assert(m.rotSoundOn ~= true, "Package 5 §14: passive Rot must NOT turn on looping Hero_Pudge.Rot sound")
 
     local function checkToggleSequence(label)
         local mark = #env.soundLog
@@ -469,45 +471,34 @@ local function testSecondPudgeRotSound(env)
         P.tick(m)
         assert(rot:GetToggleState() == false, label .. ": Rot toggle must be forced back off")
 
-        local seq = {}
+        local emitCount = 0
         for i = mark + 1, #env.soundLog do
             local ev = env.soundLog[i]
-            if ev.unit == hero and ev.sound == "Hero_Pudge.Rot" then
-                seq[#seq + 1] = ev.action
+            if ev.unit == hero and ev.sound == "Hero_Pudge.Rot" and ev.action == "emit" then
+                emitCount = emitCount + 1
             end
         end
-        assert(#seq == 2, label .. ": expected exactly 2 Hero_Pudge.Rot calls (stop, emit), got " .. #seq)
-        assert(seq[1] == "stop" and seq[2] == "emit",
-            label .. ": expected StopSound before EmitSound, got (" .. tostring(seq[1]) .. ", " .. tostring(seq[2]) .. ")")
+        assert(emitCount == 0, label .. ": Package 5 §14 passive Rot must emit 0 Hero_Pudge.Rot loops, got " .. emitCount)
     end
 
     -- First toggle (also triggers gas push).
     checkToggleSequence("toggle1")
 
-    -- Second toggle while gas push is on cooldown (must still StopSound before EmitSound).
+    -- Second toggle while gas push is on cooldown.
     env.setNow(env.getNow() + 1.0)
     checkToggleSequence("toggle2_cooldown")
 
-    -- Compute net active looping Rot sound balance: must be exactly 1 (never stacked).
-    local balance = 0
+    -- Total Hero_Pudge.Rot emits across entire passive Rot lifecycle MUST be 0.
+    local totalEmits = 0
     for _, ev in ipairs(env.soundLog) do
-        if ev.unit == hero and ev.sound == "Hero_Pudge.Rot" then
-            if ev.action == "emit" then balance = balance + 1
-            elseif ev.action == "stop" then balance = balance - 1 end
+        if ev.unit == hero and ev.sound == "Hero_Pudge.Rot" and ev.action == "emit" then
+            totalEmits = totalEmits + 1
         end
     end
-    assert(balance == 1, "active Hero_Pudge.Rot instance balance must stay 1, got " .. tostring(balance))
+    assert(totalEmits == 0, "Package 5 §14: passive Rot must emit 0 Hero_Pudge.Rot sounds, got " .. tostring(totalEmits))
 
-    -- Cleanup must stop the looping sound (balance back to 0) and release active FX.
+    -- Cleanup must release all active persistent FX cleanly.
     P.cleanup(m, "cleanup")
-    local endBalance = 0
-    for _, ev in ipairs(env.soundLog) do
-        if ev.unit == hero and ev.sound == "Hero_Pudge.Rot" then
-            if ev.action == "emit" then endBalance = endBalance + 1
-            elseif ev.action == "stop" then endBalance = endBalance - 1 end
-        end
-    end
-    assert(endBalance == 0, "P.cleanup must stop Hero_Pudge.Rot leaving balance 0, got " .. tostring(endBalance))
     assert(next(activeFx) == nil, "P.cleanup must release all Rot particle handles")
 end
 

@@ -231,7 +231,7 @@
  "npc_wc_gust_ice"
  {
   "BaseClass" "npc_dota_creature"
-  "Model" "models/heroes/crystal_maiden/crystal_maiden_ice.vmdl"
+  "Model" "models/particle/ice_shards.vmdl"
   "ModelScale" "1.3"
   "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
   "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
