@@ -608,8 +608,11 @@ function M.init(tt)
   handler = function(ctx)
    local st = tt.encounters and tt.encounters.active and tt.encounters.active.aaState
    if not st then return false, "Сначала запустите boss_ancient_apparition" end
-   ExtraBosses.ancient_apparition.castMiniIceBlasts(tt.encounters, st, ctx.params.count)
-   return true, "AA выпустил Mini Ice Blast x" .. tostring(ctx.params.count)
+   local count = (ctx.params and ctx.params.count ~= nil) and ctx.params.count or 3
+   if not ExtraBosses.ancient_apparition.castMiniIceBlasts(tt.encounters, st, count) then
+    return false, "AA не может выпустить Mini Ice Blast"
+   end
+   return true, "AA выпустил Mini Ice Blast x" .. tostring(count)
   end,
  })
 
@@ -620,7 +623,9 @@ function M.init(tt)
   handler = function()
    local st = tt.encounters and tt.encounters.active and tt.encounters.active.razorState
    if not st then return false, "Сначала запустите boss_razor" end
-   ExtraBosses.razor.castSyncedPlasmaField(tt.encounters, st)
+   if not ExtraBosses.razor.castSyncedPlasmaField(tt.encounters, st) then
+    return false, "Razor не может выпустить Plasma Field"
+   end
    return true, "Razor + генераторы выпустили Plasma Field"
   end,
  })
