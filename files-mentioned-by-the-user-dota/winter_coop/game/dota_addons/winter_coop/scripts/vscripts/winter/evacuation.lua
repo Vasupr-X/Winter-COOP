@@ -1,19 +1,48 @@
--- R6 §16 Evacuation System: 3 Equidistant Safe Rooms (Left, Right, Bottom),
+-- Package 5 §21 Evacuation System: 3 Equidistant Safe Rooms (Left, Right, Bottom),
 -- Old Year (Winter Wraith King) at top gate, and 16 Tactical Unkillable Greevils.
--- Replaces the cancelled center-platform return & Krampus.
+-- Arena geometry parameterized via winter.arena_cfg; dragging & latch follow use
+-- native LUA_MODIFIER_MOTION_HORIZONTAL controllers in Client-VM safe wc_evacuation.lua.
+local ArenaCfg = require("winter.arena_cfg")
 local GreevilAI = require("winter.ai.greevil_ai")
 local Trace = require("winter.trace")
 
 local Evac = {}
 
+local function buildSafeRoomSpecs(prof)
+ local r = prof and prof.rooms or {}
+ local left = r.left or { x = -4550, y = 0, z = 0, radius = 540 }
+ local right = r.right or { x = 4550, y = 0, z = 0, radius = 540 }
+ local bottom = r.bottom or { x = 0, y = -4550, z = 0, radius = 540 }
+ return {
+  left = { id = "left", label = "Левая безопасная комната", x = left.x, y = left.y, z = left.z or 0, radius = left.radius },
+  right = { id = "right", label = "Правая безопасная комната", x = right.x, y = right.y, z = right.z or 0, radius = right.radius },
+  bottom = { id = "bottom", label = "Нижняя безопасная комната", x = bottom.x, y = bottom.y, z = bottom.z or 0, radius = bottom.radius },
+ }
+end
+
+local function buildArenaGeometry()
+ local prof = ArenaCfg.active()
+ local r = prof and prof.rooms or {}
+ local north = r.north or { x = 0, y = 4720, z = 36, killRadius = 330 }
+ local c = prof and prof.combat or {}
+ local radii = c.greevilRadii or { 1550, 2100 }
+ return {
+  profileId = prof and prof.id or "current_6000",
+  scaleFactor = prof and prof.scaleFactor or 1.0,
+  safeRooms = buildSafeRoomSpecs(prof),
+  oldYearPos = { x = north.x or 0, y = north.y or 4720, z = north.z or 36 },
+  oldYearKillRadius = north.killRadius or 330,
+  greevilRadii = { radii[1] or 1550, radii[2] or 2100 },
+ }
+end
+
+local _initialGeom = buildArenaGeometry()
+
 Evac.CFG = {
- safeRooms = {
-  left = { id = "left", label = "Левая безопасная комната", x = -4550, y = 0, z = 0, radius = 540 },
-  right = { id = "right", label = "Правая безопасная комната", x = 4550, y = 0, z = 0, radius = 540 },
-  bottom = { id = "bottom", label = "Нижняя безопасная комната", x = 0, y = -4550, z = 0, radius = 540 },
- },
- oldYearPos = { x = 0, y = 4720, z = 36 },
- oldYearKillRadius = 330,
+ safeRooms = _initialGeom.safeRooms,
+ oldYearPos = _initialGeom.oldYearPos,
+ oldYearKillRadius = _initialGeom.oldYearKillRadius,
+ greevilRadii = _initialGeom.greevilRadii,
  oldYearUnitName = "npc_winter_old_year",
  greevilUnitName = "npc_winter_greevil",
  greevilCount = 16, -- 4 visual colors x 4
@@ -24,12 +53,68 @@ Evac.CFG = {
   { name = "gold", rgb = { 245, 200, 65 } },
  },
  maxLatchedPerHero = 4,
- hitsToDetach = 3, -- R6 §16.6: 3 valid auto-attacks detach
- detachStunDuration = 1.0, -- R6 §16.6: 1s stun on detach
- maxDragSpeed = 550, -- R6 §16.6: 25% per Greevil -> 550 u/s at 4 Greevils
+ freeSpeed = 440, -- Package 5 §21: free-roaming Greevil speed = 440 u/s
+ dragSpeed = 440, -- Package 5 §21: constant drag speed = 440 u/s for 1..4 Greevils (0 scaling)
+ maxDragSpeed = 440, -- Package 5 §21: kept equal to dragSpeed for backwards compatibility
+ hitsToDetach = 1, -- Package 5 §21: strictly 1 valid auto-attack detaches
+ detachHits = 1, -- Package 5 §21: alias for external callers
+ detachStunDuration = 1.0, -- Package 5 §21: 1.0s stun on detach
+ detachStun = 1.0, -- Package 5 §21: alias for external callers
  aiTickInterval = 0.15,
  dragTickInterval = 0.05,
 }
+
+-- Lifecycle hooks for winter/old_year.lua (registered via Evac.setHooks).
+Evac.hooks = {
+ onEvacStart = nil,
+ onHeroLatched = nil,
+ onHeroDetached = nil,
+ onOldYearDelivery = nil, -- return true to override default kill execution
+ onEvacCleanup = nil,
+}
+
+function Evac.setHooks(hooks)
+ if type(hooks) ~= "table" then return end
+ for k, fn in pairs(hooks) do
+  if Evac.hooks[k] ~= nil or k == "onEvacStart" or k == "onHeroLatched"
+   or k == "onHeroDetached" or k == "onOldYearDelivery" or k == "onEvacCleanup" then
+   Evac.hooks[k] = type(fn) == "function" and fn or nil
+  end
+ end
+end
+
+function Evac.clearHooks()
+ Evac.hooks = {
+  onEvacStart = nil,
+  onHeroLatched = nil,
+  onHeroDetached = nil,
+  onOldYearDelivery = nil,
+  onEvacCleanup = nil,
+ }
+end
+
+local function invokeHook(name, payload)
+ local fn = Evac.hooks and Evac.hooks[name]
+ if type(fn) ~= "function" then return nil end
+ local ok, res = pcall(fn, payload)
+ if not ok then
+  Trace.log("greevil", 1, "EVAC_HOOK_ERR", name, tostring(res))
+  return nil
+ end
+ return res
+end
+
+function Evac.getActiveArenaCfg()
+ return buildArenaGeometry()
+end
+
+function Evac.getOldYear()
+ return Evac.state.oldYear
+end
+
+function Evac.getOldYearKillRadius()
+ return buildArenaGeometry().oldYearKillRadius
+end
 
 Evac.ASSETS = {
  beaconFx = "particles/ui_mouseactions/range_finder_aoe.vpcf",
@@ -82,6 +167,23 @@ local function dist2D(a, b)
  return math.sqrt(dx * dx + dy * dy)
 end
 
+local function isMotionControlledMod(mod)
+ if not mod then return false end
+ return mod.wcMotionDriven == true
+  or type(mod.UpdateHorizontalMotion) == "function"
+  or type(mod.ApplyHorizontalMotionController) == "function"
+end
+
+local function resolveOldYearPos(geom)
+ geom = geom or buildArenaGeometry()
+ if Evac.state.oldYear and not Evac.state.oldYear:IsNull() then
+  return Evac.state.oldYear:GetAbsOrigin()
+ end
+ local c = Evac.state.center
+ local cx, cy = c and c.x or 0, c and c.y or 0
+ return Vector(cx + geom.oldYearPos.x, cy + geom.oldYearPos.y, geom.oldYearPos.z or 36)
+end
+
 local function isInsideAnySafeRoom(pos)
  if not pos then return false end
  if Evac.state.safeRoom and Evac.state.safeRoom.pos then
@@ -89,9 +191,10 @@ local function isInsideAnySafeRoom(pos)
    return true
   end
  end
+ local geom = buildArenaGeometry()
  local c = Evac.state.center
  local cx, cy = c and c.x or 0, c and c.y or 0
- for _, spec in pairs(Evac.CFG.safeRooms) do
+ for _, spec in pairs(geom.safeRooms) do
   local roomPos = { x = cx + spec.x, y = cy + spec.y }
   if dist2D(pos, roomPos) <= spec.radius then
    return true
@@ -101,18 +204,20 @@ local function isInsideAnySafeRoom(pos)
 end
 
 function Evac.getSafeRoomPositions(center)
+ local geom = buildArenaGeometry()
  local cx, cy = center and center.x or 0, center and center.y or 0
  local out = {}
- for id, spec in pairs(Evac.CFG.safeRooms) do
+ for id, spec in pairs(geom.safeRooms) do
   out[id] = { x = cx + spec.x, y = cy + spec.y, z = spec.z or 0 }
  end
  return out
 end
 
--- Pure-Lua testable drag speed formula: 25% per Greevil up to 550 u/s at 4 Greevils.
+-- Package 5 §21: constant 440 u/s drag speed for any latched count 1..4 (0 when unlatched; zero scaling).
 function Evac.computeDragSpeed(latchedCount)
  local n = math.max(0, math.min(Evac.CFG.maxLatchedPerHero, math.floor(tonumber(latchedCount) or 0)))
- return (n / Evac.CFG.maxLatchedPerHero) * Evac.CFG.maxDragSpeed
+ if n <= 0 then return 0 end
+ return Evac.CFG.dragSpeed
 end
 
 function Evac.precache(ctx)
@@ -125,10 +230,21 @@ function Evac.precache(ctx)
 end
 
 function Evac.init()
+ local geom = buildArenaGeometry()
+ Evac.CFG.safeRooms = geom.safeRooms
+ Evac.CFG.oldYearPos = geom.oldYearPos
+ Evac.CFG.oldYearKillRadius = geom.oldYearKillRadius
+ Evac.CFG.greevilRadii = geom.greevilRadii
  if LinkLuaModifier then
-  for _, name in ipairs({ "modifier_wc_greevil_free", "modifier_wc_greevil_latched", "modifier_wc_greevil_stunned", "modifier_wc_greevil_drag" }) do
-   LinkLuaModifier(name, "wc_evacuation", LUA_MODIFIER_MOTION_NONE)
-  end
+  local motionH = LUA_MODIFIER_MOTION_HORIZONTAL or 1
+  local motionNone = LUA_MODIFIER_MOTION_NONE or 0
+  LinkLuaModifier("modifier_wc_greevil_free", "wc_evacuation", motionNone)
+  LinkLuaModifier("modifier_wc_greevil_latched", "wc_evacuation", motionH)
+  LinkLuaModifier("modifier_wc_greevil_stunned", "wc_evacuation", motionNone)
+  LinkLuaModifier("modifier_wc_greevil_drag", "wc_evacuation", motionH)
+ end
+ if GameRules then
+  GameRules.WinterEvacuation = Evac
  end
 end
 
@@ -143,6 +259,8 @@ function Evac.latchGreevil(rec, hero, now)
  local hk = heroKey(hero)
  local slotIdx, offset = Evac.state.ai:allocateLatchSlot(hk, rec.id)
  if not slotIdx then return false end
+ local geom = buildArenaGeometry()
+ local oyPos = resolveOldYearPos(geom)
  rec.state = "latched"
  rec.latchedHero = hero
  rec.latchedHeroKey = hk
@@ -150,8 +268,17 @@ function Evac.latchGreevil(rec, hero, now)
  rec.offset = offset
  rec.hits = 0
  if rec.unit and not rec.unit:IsNull() then
+  rec.unit.wcLatchedHero = hero
+  rec.unit.wcEvacOnHit = Evac.onGreevilAutoAttackHit
   rec.unit:RemoveModifierByName("modifier_wc_greevil_free")
-  local latch = rec.unit:AddNewModifier(rec.unit, nil, "modifier_wc_greevil_latched", {})
+  local latchKv = {
+   hero_ent = hero.entindex and hero:entindex() or nil,
+   offset_x = offset.x,
+   offset_y = offset.y,
+   target_x = oyPos.x,
+   target_y = oyPos.y,
+  }
+  local latch = rec.unit:AddNewModifier(rec.unit, nil, "modifier_wc_greevil_latched", latchKv)
   -- UNVERIFIED_VPK: verify "attach_hitloc" attachment exists on greevil.vmdl and slark_pounce_leash CP0/CP1 mapping
   if latch and latch.AddParticle and ParticleManager then
    local fx = ParticleManager:CreateParticle(Evac.ASSETS.latchFx, PATTACH_ABSORIGIN_FOLLOW, rec.unit)
@@ -160,27 +287,58 @@ function Evac.latchGreevil(rec, hero, now)
    latch:AddParticle(fx, false, false, -1, false, false)
   end
   local pos = hero:GetAbsOrigin() + Vector(offset.x, offset.y, 0)
-  rec.unit:SetAbsOrigin(GetGroundPosition(pos, rec.unit))
+  if GetGroundPosition then pos = GetGroundPosition(pos, rec.unit) end
+  if not isMotionControlledMod(latch) or dist2D(rec.unit:GetAbsOrigin(), pos) > 220 then
+   rec.unit:SetAbsOrigin(pos)
+  end
  end
  local count = Evac.state.ai:getLatchedCount(hk)
+ local dragKv = {
+  drag_speed = Evac.CFG.dragSpeed,
+  target_x = oyPos.x,
+  target_y = oyPos.y,
+  target_z = oyPos.z or 36,
+  kill_radius = geom.oldYearKillRadius,
+ }
  local drag = hero:FindModifierByName("modifier_wc_greevil_drag")
-  or hero:AddNewModifier(hero, nil, "modifier_wc_greevil_drag", {})
- if drag then drag:SetStackCount(count) end
+ if drag then
+  if drag.ApplyParams then drag:ApplyParams(dragKv) end
+  drag:SetStackCount(count)
+ else
+  drag = hero:AddNewModifier(hero, nil, "modifier_wc_greevil_drag", dragKv)
+  if drag then drag:SetStackCount(count) end
+ end
+ invokeHook("onHeroLatched", {
+  hero = hero,
+  greevil = rec.unit,
+  greevilId = rec.id,
+  slotIdx = slotIdx,
+  latchedCount = count,
+  now = now or (GameRules and GameRules:GetGameTime() or 0),
+ })
  Trace.log("greevil", 2, "LATCH", rec.id, "hero=" .. tostring(hk), "slot=" .. slotIdx, "total=" .. count)
  return true
 end
 
-function Evac.detachGreevil(rec, stunned, now)
+function Evac.detachGreevil(rec, stunned, now, attackerHero)
  if not rec then return false end
  local hero = rec.latchedHero
  local hk = rec.latchedHeroKey
+ local rem = 0
  if hk then
   Evac.state.ai:releaseLatchSlot(hk, rec.id)
+  rem = Evac.state.ai:getLatchedCount(hk)
   if hero and not hero:IsNull() then
-   local rem = Evac.state.ai:getLatchedCount(hk)
    local drag = hero:FindModifierByName("modifier_wc_greevil_drag")
    if drag then
-    if rem <= 0 then drag:Destroy() else drag:SetStackCount(rem) end
+    if rem <= 0 then
+     drag:Destroy()
+     hero.wcGreevilDragDir = nil
+    else
+     drag:SetStackCount(rem)
+    end
+   elseif rem <= 0 then
+    hero.wcGreevilDragDir = nil
    end
   end
  end
@@ -192,14 +350,28 @@ function Evac.detachGreevil(rec, stunned, now)
  rec.hits = 0
  rec.nextJumpAt = (now or 0) + (stunned and (Evac.CFG.detachStunDuration + 1.5) or 1.0)
  if rec.unit and not rec.unit:IsNull() then
+  rec.unit.wcLatchedHero = nil
   rec.unit:RemoveModifierByName("modifier_wc_greevil_latched")
+  if rec.unit.SetBaseMoveSpeed then
+   rec.unit:SetBaseMoveSpeed(Evac.CFG.freeSpeed)
+  end
   rec.unit:AddNewModifier(rec.unit, nil, "modifier_wc_greevil_free", {})
   if stunned then
    rec.stunnedUntil = (now or 0) + Evac.CFG.detachStunDuration
+   if rec.unit.Stop then rec.unit:Stop() end
    rec.unit:AddNewModifier(rec.unit, nil, "modifier_wc_greevil_stunned", { duration = Evac.CFG.detachStunDuration })
    if rec.unit.EmitSound then rec.unit:EmitSound(Evac.ASSETS.soundDetach) end
   end
  end
+ invokeHook("onHeroDetached", {
+  hero = hero,
+  greevil = rec.unit,
+  greevilId = rec.id,
+  remainingCount = rem,
+  stunned = stunned == true,
+  attacker = attackerHero,
+  now = now or (GameRules and GameRules:GetGameTime() or 0),
+ })
  return true
 end
 
@@ -207,28 +379,36 @@ end
 function Evac.onGreevilAutoAttackHit(greevilUnit, attackerHero)
  local rec = Evac.state.greevilByEnt[greevilUnit]
  if not rec or rec.state ~= "latched" then return false end
+ local now = GameRules and GameRules:GetGameTime() or 0
  rec.hits = (rec.hits or 0) + 1
  if attackerHero and attackerHero ~= rec.latchedHero then
-  attackerHero.wcLastRescueAt = GameRules and GameRules:GetGameTime() or 0
+  attackerHero.wcLastRescueAt = now
  end
  if rec.hits >= Evac.CFG.hitsToDetach then
   Evac.state.rescues = Evac.state.rescues + 1
-  Evac.detachGreevil(rec, true, GameRules and GameRules:GetGameTime() or 0)
-  Trace.log("greevil", 2, "DETACH_3HITS", rec.id)
+  Evac.detachGreevil(rec, true, now, attackerHero)
+  Trace.log("greevil", 2, "DETACH_1HIT", rec.id)
   return true
  end
  return false
 end
 
-local function spawnGreevil(index, center)
+local function spawnGreevil(index, center, geom)
+ geom = geom or buildArenaGeometry()
  local color = Evac.CFG.greevilColors[((index - 1) % #Evac.CFG.greevilColors) + 1]
  local angle = (index - 1) / Evac.CFG.greevilCount * math.pi * 2
- local radius = 1550 + ((index % 2) * 550)
+ local rInner = geom.greevilRadii[1] or 1550
+ local rOuter = geom.greevilRadii[2] or 2100
+ local radius = (index % 2 == 0) and rInner or rOuter
  local pos = Vector(center.x + math.cos(angle) * radius, center.y + math.sin(angle) * radius, center.z or 0)
  pos = GetGroundPosition(pos, nil)
  local u = CreateUnitByName(Evac.CFG.greevilUnitName, pos, true, nil, nil, DOTA_TEAM_BADGUYS)
  if not u or u:IsNull() then return nil end
  u.wcGreevil = true
+ u.wcEvacOnHit = Evac.onGreevilAutoAttackHit
+ if u.SetBaseMoveSpeed then
+  u:SetBaseMoveSpeed(Evac.CFG.freeSpeed)
+ end
  u:SetRenderColor(color.rgb[1], color.rgb[2], color.rgb[3])
  u:AddNewModifier(u, nil, "modifier_wc_greevil_free", {})
  local rec = {
@@ -249,6 +429,15 @@ end
 function Evac.start(opts)
  opts = opts or {}
  Evac.cleanup("restart")
+ local geom = buildArenaGeometry()
+ Evac.CFG.safeRooms = geom.safeRooms
+ Evac.CFG.oldYearPos = geom.oldYearPos
+ Evac.CFG.oldYearKillRadius = geom.oldYearKillRadius
+ Evac.CFG.greevilRadii = geom.greevilRadii
+ if GameRules then
+  GameRules.WinterEvacuation = Evac
+ end
+
  local center = opts.center or { x = 0, y = 0, z = 0 }
  local now = opts.now or (GameRules and GameRules:GetGameTime() or 0)
  local roomId = opts.safeRoomId or (opts.director and opts.director.selectedSafeRoom)
@@ -256,7 +445,7 @@ function Evac.start(opts)
   roomId = opts.director:selectSafeRoom(opts.world)
  end
  roomId = roomId or "bottom"
- local spec = Evac.CFG.safeRooms[roomId] or Evac.CFG.safeRooms.bottom
+ local spec = geom.safeRooms[roomId] or geom.safeRooms.bottom
  local roomPos = { x = center.x + spec.x, y = center.y + spec.y, z = spec.z or 0 }
 
  Evac.state.active = true
@@ -285,7 +474,7 @@ function Evac.start(opts)
 
  -- Spawn Old Year (Winter Wraith King) at top gate
  if CreateUnitByName then
-  local oyPos = Vector(center.x + Evac.CFG.oldYearPos.x, center.y + Evac.CFG.oldYearPos.y, Evac.CFG.oldYearPos.z)
+  local oyPos = Vector(center.x + geom.oldYearPos.x, center.y + geom.oldYearPos.y, geom.oldYearPos.z)
   local oy = CreateUnitByName(Evac.CFG.oldYearUnitName, GetGroundPosition(oyPos, nil), true, nil, nil, DOTA_TEAM_BADGUYS)
   if oy and not oy:IsNull() then
    oy.wcOldYear = true
@@ -295,7 +484,7 @@ function Evac.start(opts)
   end
   -- Spawn 16 spread unkillable Greevils (4 colors x 4)
   for i = 1, Evac.CFG.greevilCount do
-   local rec = spawnGreevil(i, center)
+   local rec = spawnGreevil(i, center, geom)
    if rec then Evac.state.greevils[#Evac.state.greevils + 1] = rec end
   end
  end
@@ -317,7 +506,16 @@ function Evac.start(opts)
   end, Evac.CFG.dragTickInterval)
  end
 
- Trace.log("greevil", 1, "EVAC_START", "room=" .. spec.id, "greevils=" .. #Evac.state.greevils)
+ invokeHook("onEvacStart", {
+  oldYear = Evac.state.oldYear,
+  safeRoom = Evac.state.safeRoom,
+  center = Evac.state.center,
+  team = Evac.state.team,
+  profileId = geom.profileId,
+  now = now,
+ })
+
+ Trace.log("greevil", 1, "EVAC_START", "room=" .. spec.id, "profile=" .. geom.profileId, "greevils=" .. #Evac.state.greevils)
  return Evac.state
 end
 
@@ -395,9 +593,9 @@ function Evac.tick(team, runState, runModule, now)
  if runState ~= nil then Evac.state.runState = runState end
  if runModule ~= nil then Evac.state.runModule = runModule end
  now = now or (GameRules and GameRules:GetGameTime() or 0)
+ local geom = buildArenaGeometry()
  local room = Evac.state.safeRoom
- local oyPos = Evac.state.oldYear and not Evac.state.oldYear:IsNull() and Evac.state.oldYear:GetAbsOrigin()
-  or Vector(Evac.CFG.oldYearPos.x, Evac.CFG.oldYearPos.y, Evac.CFG.oldYearPos.z)
+ local oyPos = resolveOldYearPos(geom)
 
  -- Detach any Greevils still latched to heroes who died outside Old Year (or became null/removed)
  for _, rec in ipairs(Evac.state.greevils) do
@@ -460,7 +658,22 @@ function Evac.tick(team, runState, runModule, now)
     local latched = Evac.state.ai:getLatchedCount(hk)
     if latched > 0 then
      local hooked = h:HasModifier("modifier_pudge_meat_hook") or h:HasModifier("modifier_wc_flight")
-     if not hooked then
+     local drag = h.FindModifierByName and h:FindModifierByName("modifier_wc_greevil_drag") or nil
+     local motionDrivenDrag = isMotionControlledMod(drag)
+     if motionDrivenDrag then
+      -- Native LUA_MODIFIER_MOTION_HORIZONTAL drives smooth frame-by-frame drag at constant 440 u/s;
+      -- Evac.tick only keeps the drag target synced (ZERO 20 Hz FindClearSpaceForUnit snapping!).
+      if drag.ApplyParams then
+       drag:ApplyParams({
+        drag_speed = Evac.CFG.dragSpeed,
+        target_x = oyPos.x,
+        target_y = oyPos.y,
+        target_z = oyPos.z or 36,
+        kill_radius = geom.oldYearKillRadius,
+       })
+      end
+     elseif not hooked then
+      -- Headless mock fallback (when AddNewModifier stub does not instantiate Lua motion controller).
       local speed = Evac.computeDragSpeed(latched)
       local hp = h:GetAbsOrigin()
       local rel = oyPos - hp
@@ -478,16 +691,25 @@ function Evac.tick(team, runState, runModule, now)
        end
       end
      end
-     -- Keep all latched Greevils visually anchored on their 4 distinct clickable offsets (even during Pudge Hook!)
+     -- Keep latched Greevils synced ONLY when headless stub lacks native motion controller.
      local curPos = h:GetAbsOrigin()
      for _, rec in ipairs(Evac.state.greevils) do
       if rec.state == "latched" and rec.latchedHeroKey == hk and rec.unit and not rec.unit:IsNull() then
-       local off = rec.offset or { x = 64, y = 0 }
-       rec.unit:SetAbsOrigin(GetGroundPosition(curPos + Vector(off.x, off.y, 0), rec.unit))
+       local latchMod = rec.unit.FindModifierByName and rec.unit:FindModifierByName("modifier_wc_greevil_latched") or nil
+       if isMotionControlledMod(latchMod) then
+        if latchMod.ApplyParams then
+         latchMod:ApplyParams({ target_x = oyPos.x, target_y = oyPos.y })
+        end
+        local gp = rec.unit:GetAbsOrigin()
+        rec.pos = { x = gp.x, y = gp.y, z = gp.z }
+       else
+        local off = rec.offset or { x = 72, y = 0 }
+        rec.unit:SetAbsOrigin(GetGroundPosition(curPos + Vector(off.x, off.y, 0), rec.unit))
+       end
       end
      end
      -- Check delivery to Old Year (1-hit kill -> revive inside open safe room if >= 1 heart!)
-     if dist2D(curPos, oyPos) <= Evac.CFG.oldYearKillRadius then
+     if dist2D(curPos, oyPos) <= geom.oldYearKillRadius then
       Evac.state.deliveries = Evac.state.deliveries + 1
       for _, rec in ipairs(Evac.state.greevils) do
        if rec.state == "latched" and rec.latchedHeroKey == hk then
@@ -495,10 +717,18 @@ function Evac.tick(team, runState, runModule, now)
        end
       end
       h.deathPlace = Vector(room.pos.x, room.pos.y, room.pos.z)
-      if Evac.state.oldYear and not Evac.state.oldYear:IsNull() then
-       h:Kill(nil, Evac.state.oldYear)
-      else
-       h:ForceKill(false)
+      local handled = invokeHook("onOldYearDelivery", {
+       hero = h,
+       oldYear = Evac.state.oldYear,
+       safeRoom = room,
+       now = now,
+      })
+      if not handled then
+       if Evac.state.oldYear and not Evac.state.oldYear:IsNull() then
+        h:Kill(nil, Evac.state.oldYear)
+       else
+        h:ForceKill(false)
+       end
       end
       Trace.log("greevil", 1, "OLD_YEAR_DELIVERY", "hero=" .. tostring(hk))
      end
@@ -572,15 +802,24 @@ function Evac.cleanup(reason)
   ParticleManager:DestroyParticle(fx, false)
   ParticleManager:ReleaseParticleIndex(fx)
  end
+ invokeHook("onEvacCleanup", {
+  reason = reason or "done",
+  oldYear = Evac.state.oldYear,
+  deliveries = Evac.state.deliveries,
+  rescues = Evac.state.rescues,
+ })
  if Evac.state.oldYear and not Evac.state.oldYear:IsNull() and UTIL_Remove then
   pcall(UTIL_Remove, Evac.state.oldYear)
  end
  Evac.state.oldYear = nil
  for _, rec in ipairs(Evac.state.greevils) do
   if rec.latchedHero and not rec.latchedHero:IsNull() then
+   rec.latchedHero.wcGreevilDragDir = nil
    rec.latchedHero:RemoveModifierByName("modifier_wc_greevil_drag")
   end
   if rec.unit and not rec.unit:IsNull() then
+   rec.unit.wcLatchedHero = nil
+   rec.unit.wcEvacOnHit = nil
    if rec.unit.RemoveModifierByName then
     rec.unit:RemoveModifierByName("modifier_wc_greevil_latched")
    end
