@@ -144,6 +144,7 @@ function A.step(team,order,behaviorHook)
  for i=#A.combatAllies,1,-1 do
   if A.combatAllies[i]:IsNull() then table.remove(A.combatAllies,i) end
  end
+ local wd=nil
  for _,u in ipairs(A.foes) do
   if not u:IsNull() and u:IsAlive() then
    left=left+1
@@ -186,6 +187,10 @@ function A.step(team,order,behaviorHook)
      end
     end
    end
+  elseif not u:IsNull() and not u:IsAlive() and u.wcOutfit and not (u.IsRealHero and u:IsRealHero()) then
+   -- Clean up detached runtime wearables once when a non-hero enemy dies mid-round.
+   wd=wd or require("winter.wardrobe")
+   if wd and wd.clear then wd.clear(u) end
   end
  end
  return left

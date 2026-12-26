@@ -1,6 +1,7 @@
 -- R6 §1.3 & §17.3 Mandatory Act II 3-Round Duel Tournament.
 -- Schedules 2 simultaneous duels per round covering all 6 player pairs (P1vP2/P3vP4, P1vP3/P2vP4, P1vP4/P2vP3),
 -- does not consume Hearts, and feeds high-weight PvP decisions into PlayerProfiler.
+local ArenaCfg = require("winter.arena_cfg")
 local Profiler = require("winter.ai.player_profiler")
 local Trace = require("winter.trace")
 
@@ -9,11 +10,21 @@ local Duels = {}
 Duels.CFG = {
  roundDuration = 45, -- max seconds per duel round [П]
  prepDelay = 3.0,
- arenaA = { x = -1400, y = 0, z = 0 },
- arenaB = { x = 1400, y = 0, z = 0 },
- spawnOffset = 520,
+ arenaA = { x = -1350, y = 0, z = 0 }, -- fallback if ArenaCfg.active().combat is unavailable
+ arenaB = { x = 1350, y = 0, z = 0 },
+ spawnOffset = 500,
  sparringThinkInterval = 0.5,
 }
+
+local function resolveArenaLayout()
+ local prof = ArenaCfg and ArenaCfg.active and ArenaCfg.active() or nil
+ local combat = prof and prof.combat or nil
+ local offsetX = (combat and combat.duelArenaOffsetX) or Duels.CFG.arenaB.x
+ local spawnOffset = (combat and combat.duelSpawnOffset) or Duels.CFG.spawnOffset
+ local arenaA = (combat and combat.duelArenaOffsetX) and { x = -offsetX, y = 0, z = 0 } or Duels.CFG.arenaA
+ local arenaB = (combat and combat.duelArenaOffsetX) and { x = offsetX, y = 0, z = 0 } or Duels.CFG.arenaB
+ return arenaA, arenaB, spawnOffset
+end
 
 Duels.state = {
  active = false,
@@ -400,18 +411,19 @@ function Duels._setupRound(team, roundIdx, now)
  Duels.state.round = roundIdx
  Duels.state.roundEndsAt = (now or 0) + Duels.CFG.roundDuration
  Duels.state.activePairs = {}
+ local arenaA, arenaB, spawnOffset = resolveArenaLayout()
  local c = Duels.state.center or { x = 0, y = 0, z = 0 }
  local arenas = {
-  { x = c.x + Duels.CFG.arenaA.x, y = c.y + Duels.CFG.arenaA.y, z = c.z or 0 },
-  { x = c.x + Duels.CFG.arenaB.x, y = c.y + Duels.CFG.arenaB.y, z = c.z or 0 },
+  { x = c.x + arenaA.x, y = c.y + arenaA.y, z = c.z or 0 },
+  { x = c.x + arenaB.x, y = c.y + arenaB.y, z = c.z or 0 },
  }
  local goodTeam = DOTA_TEAM_GOODGUYS or 2
  local badTeam = DOTA_TEAM_BADGUYS or 3
  for i, pair in ipairs(pairsList) do
   local ar = arenas[((i - 1) % #arenas) + 1]
   local pA, pB = pair[1], pair[2]
-  local posA = { x = ar.x - Duels.CFG.spawnOffset, y = ar.y, z = ar.z }
-  local posB = { x = ar.x + Duels.CFG.spawnOffset, y = ar.y, z = ar.z }
+  local posA = { x = ar.x - spawnOffset, y = ar.y, z = ar.z }
+  local posB = { x = ar.x + spawnOffset, y = ar.y, z = ar.z }
   local hA = team and team[pA]
   local hB = nil
   local isSparring = (pB == "sparring_bot")

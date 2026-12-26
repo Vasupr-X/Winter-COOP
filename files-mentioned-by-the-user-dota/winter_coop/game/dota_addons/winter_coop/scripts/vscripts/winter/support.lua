@@ -1260,7 +1260,8 @@ local function stepPortals(m,h,on)
   return false
  end
  m.portals=pair
- -- Seamless periodic refresh of Portal B (finite native Relocate endpoint lifetime) before soft fadeout of old handle.
+ -- Seamless periodic refresh of Portal B (finite native Relocate endpoint lifetime) before soft fadeout of old handle via X.cut (DestroyParticle(..., false)).
+ -- Portal A (wisp_relocate_marker_ti7.vpcf) loops natively and stays live continuously; clearPortalFx resets both handles and portalFxBNextRefresh.
  if pair.b and m.portalFxBNextRefresh and now>=m.portalFxBNextRefresh then
   local oldB=m.portalFxB
   m.portalFxB=X.particle("portalB",Vector(pair.b.x,pair.b.y,pair.b.z),nil)

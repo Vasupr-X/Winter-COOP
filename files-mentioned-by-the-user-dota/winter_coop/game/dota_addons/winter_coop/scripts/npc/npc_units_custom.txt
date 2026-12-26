@@ -188,6 +188,19 @@
  "BountyGoldMax" "0"
  "Ability1" "bloodseeker_bloodrage"
  "StatusMana" "2000"
+ "Creature"
+ {
+  "AttachWearables"
+  {
+   "Wearable1" { "ItemDef" "22806" }
+   "Wearable2" { "ItemDef" "22807" }
+   "Wearable3" { "ItemDef" "22808" }
+   "Wearable4" { "ItemDef" "22809" }
+   "Wearable5" { "ItemDef" "22810" }
+   "Wearable6" { "ItemDef" "22811" }
+   "Wearable7" { "ItemDef" "22812" }
+  }
+ }
  }
 "npc_winter_prophet"
  {
@@ -213,6 +226,17 @@
  "BountyGoldMax" "0"
  "Ability1" "death_prophet_spirit_siphon"
  "StatusMana" "2000"
+ "Creature"
+ {
+  "AttachWearables"
+  {
+   "Wearable1" { "ItemDef" "9657" }
+   "Wearable2" { "ItemDef" "9658" }
+   "Wearable3" { "ItemDef" "9685" }
+   "Wearable4" { "ItemDef" "9686" }
+   "Wearable5" { "ItemDef" "9687" }
+  }
+ }
  }
  "npc_wc_target"
  {
@@ -867,6 +891,7 @@
  {
   "BaseClass" "npc_dota_creature"
   "Model" "models/creeps/neutral_creeps/n_creep_ogre_med/n_creep_ogre_med.vmdl"
+  "SoundSet" "n_creep_Melee"
   "ModelScale" "2.65"
   "Level" "15"
   "StatusHealth" "14000"
@@ -893,6 +918,7 @@
  {
   "BaseClass" "npc_dota_creature"
   "Model" "models/creeps/neutral_creeps/n_creep_ogre_lrg/n_creep_ogre_lrg.vmdl"
+  "SoundSet" "n_creep_Ranged"
   "ModelScale" "2.05"
   "Level" "15"
   "StatusHealth" "10500"

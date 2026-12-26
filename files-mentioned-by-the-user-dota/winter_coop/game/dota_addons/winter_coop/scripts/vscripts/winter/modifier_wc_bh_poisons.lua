@@ -71,7 +71,9 @@ function modifier_wc_poison_dot:OnCreated(kv)
   self._dmgPerStack = (tonumber(atk) or 0) * 0.20
  end
  if kv and tonumber(kv.stacks) and self.SetStackCount then
-  self:SetStackCount(math.max(0, math.floor(tonumber(kv.stacks))))
+  local prevStacks = (self.GetStackCount and tonumber(self:GetStackCount())) or 0
+  local nextStacks = math.max(0, math.floor(tonumber(kv.stacks)))
+  self:SetStackCount(math.max(prevStacks, nextStacks))
  end
  -- UNVERIFIED_L3: PATTACH_POINT_FOLLOW + attach_hitloc for venomancer_poison_debuff.vpcf (vpk_paths.txt:101508).
  attachTrackedFx(self, FX_POISON_DOT, false)
@@ -97,7 +99,9 @@ function modifier_wc_poison_dot:OnRefresh(kv)
   end
  end
  if kv and tonumber(kv.stacks) and self.SetStackCount then
-  self:SetStackCount(math.max(0, math.floor(tonumber(kv.stacks))))
+  local prevStacks = (self.GetStackCount and tonumber(self:GetStackCount())) or 0
+  local nextStacks = math.max(0, math.floor(tonumber(kv.stacks)))
+  self:SetStackCount(math.max(prevStacks, nextStacks))
  end
  if not self._thinkActive and self.StartIntervalThink then
   self._thinkActive = true
