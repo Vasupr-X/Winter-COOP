@@ -41,6 +41,13 @@ Enigma.ASSETS = {
  soundHole = "Hero_Enigma.Black_Hole",
 }
 
+local uidFallbackSeq = 0
+local function uniqueId(prefix)
+ if DoUniqueString then return DoUniqueString(prefix) end
+ uidFallbackSeq = uidFallbackSeq + 1
+ return tostring(prefix or "enigma_") .. uidFallbackSeq
+end
+
 local function isAlive(u)
  return u and not u:IsNull() and u:IsAlive()
 end
@@ -144,7 +151,7 @@ function Enigma.castMaleficeProjectile(mgr, st, target)
   active = false
   releaseProj()
  end)
- Driver.think(mgr,st,DoUniqueString("enigma_malefice"), function()
+ Driver.think(mgr,st,uniqueId("enigma_malefice"), function()
   if not active or not isAlive(st.boss) or not isAlive(target) or GameRules:GetGameTime() >= expiresAt then
    releaseProj()
    return nil
@@ -183,7 +190,7 @@ function Enigma.castMidnightPulse(mgr, st, pos)
  if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundPulse) end
  local now = GameRules:GetGameTime()
  local endsAt = now + Enigma.CFG.pulseDuration
- local hid = "enigma_pulse_" .. math.floor(now * 10)
+ local hid = uniqueId("enigma_pulse_")
  mgr.objects:registerHazard({
   id = hid,
   kind = "enigma_midnight_pulse",
@@ -202,7 +209,7 @@ function Enigma.castMidnightPulse(mgr, st, pos)
  end
  local active = true
  mgr:trackTimer(function() active = false end)
- Driver.think(mgr,st,DoUniqueString("enigma_pulse"), function()
+ Driver.think(mgr,st,uniqueId("enigma_pulse"), function()
   if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
    if fx and ParticleManager then
     mgr:releaseParticle(fx)
@@ -281,6 +288,15 @@ function Enigma.tryEidolonMerge(mgr, st)
   if not removed[e] and isAlive(e) then kept[#kept + 1] = e end
  end
  st.eidolons = kept
+ if mgr and mgr.arena and mgr.arena.foes then
+  local foes = mgr.arena.foes
+  for i = #foes, 1, -1 do
+   local f = foes[i]
+   if removed[f] or not f or (f.IsNull and f:IsNull()) then
+    table.remove(foes, i)
+   end
+  end
+ end
  Trace.log("boss", 2, "ENIGMA_EIDOLON_MERGE", "groups=" .. mergedCount, "threshold=" .. threshold)
  return true, mergedCount
 end
@@ -295,7 +311,7 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
  if st.boss.FaceTowards then st.boss:FaceTowards(cur + dir * 200) end
  if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_4) end
  local now = GameRules:GetGameTime()
- local hid = "enigma_blackhole_" .. math.floor(now * 10)
+ local hid = uniqueId("enigma_blackhole_")
  mgr.objects:registerHazard({
   id = hid,
   kind = "enigma_black_hole",
@@ -346,7 +362,7 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
   active = false
   endHole()
  end)
- Driver.think(mgr,st,DoUniqueString("enigma_bh_windup"), function()
+ Driver.think(mgr,st,uniqueId("enigma_bh_windup"), function()
   releaseTele()
   if not active or not isAlive(st.boss) then
    mgr.objects:removeHazard(hid, "blackhole_aborted")
@@ -361,7 +377,7 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
    ParticleManager:SetParticleControl(fx, 0, cur)
    mgr:trackParticle(fx)
   end
-  Driver.think(mgr,st,DoUniqueString("enigma_bh_move"), function()
+  Driver.think(mgr,st,uniqueId("enigma_bh_move"), function()
    if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
     endHole()
     mgr.objects:removeHazard(hid, "blackhole_ended")
@@ -382,7 +398,14 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
       end
       if dist > 40 then
        local pulled = GetGroundPosition(h:GetAbsOrigin() + rel:Normalized() * (Enigma.CFG.blackHolePullSpeed * dt), h)
-       FindClearSpaceForUnit(h, pulled, false)
+       local canMove = true
+       if GridNav then
+        if GridNav.IsTraversable and not GridNav:IsTraversable(pulled) then canMove = false end
+        if GridNav.IsBlocked and GridNav:IsBlocked(pulled) then canMove = false end
+       end
+       if canMove then
+        FindClearSpaceForUnit(h, pulled, false)
+       end
       end
       Driver.damage({ victim = h, attacker = st.boss, damage = Enigma.CFG.blackHoleDps * dt, damage_type = DAMAGE_TYPE_PURE })
      end

@@ -411,36 +411,39 @@ function Evac.tick(team, runState, runModule, now)
  local aliveCount, safeCount = 0, 0
  local heroInfos = {}
  for id, h in pairs(team or {}) do
-  if isAlive(h) then
+  local reincarnating = h and not h:IsNull() and not h:IsAlive() and h.IsReincarnating and h:IsReincarnating() == true
+  if isAlive(h) or reincarnating then
    aliveCount = aliveCount + 1
-   local hp = h:GetAbsOrigin()
-   local hk = heroKey(h)
-   local inside = dist2D(hp, room.pos) <= room.radius
-   local carrying = Evac.state.ai:getLatchedCount(hk) > 0
-   local inSafe = inside and not carrying
-   if inside and carrying then
-    local c = Evac.state.center
-    local centerVec = Vector(c and c.x or 0, c and c.y or 0, 0)
-    local exit = Vector(room.pos.x, room.pos.y, 0)
-    local diff = centerVec - exit
-    diff.z = 0
-    local inward = diff:Length2D() > 0.001 and diff:Normalized() or Vector(0, 1, 0)
-    local hull = (h.GetHullRadius and h:GetHullRadius()) or 24
-    local edge = exit + inward * (room.radius + hull + 8)
-    FindClearSpaceForUnit(h, GetGroundPosition(edge, h), true)
-    hp = h:GetAbsOrigin()
-   elseif inSafe then
-    safeCount = safeCount + 1
-    h:AddNewModifier(h, nil, "modifier_invulnerable", { duration = 0.35 })
+   if not reincarnating then
+    local hp = h:GetAbsOrigin()
+    local hk = heroKey(h)
+    local inside = dist2D(hp, room.pos) <= room.radius
+    local carrying = Evac.state.ai:getLatchedCount(hk) > 0
+    local inSafe = inside and not carrying
+    if inside and carrying then
+     local c = Evac.state.center
+     local centerVec = Vector(c and c.x or 0, c and c.y or 0, 0)
+     local exit = Vector(room.pos.x, room.pos.y, 0)
+     local diff = centerVec - exit
+     diff.z = 0
+     local inward = diff:Length2D() > 0.001 and diff:Normalized() or Vector(0, 1, 0)
+     local hull = (h.GetHullRadius and h:GetHullRadius()) or 24
+     local edge = exit + inward * (room.radius + hull + 8)
+     FindClearSpaceForUnit(h, GetGroundPosition(edge, h), true)
+     hp = h:GetAbsOrigin()
+    elseif inSafe then
+     safeCount = safeCount + 1
+     h:AddNewModifier(h, nil, "modifier_invulnerable", { duration = 0.35 })
+    end
+    heroInfos[#heroInfos + 1] = {
+     key = hk,
+     entity = h,
+     pos = { x = hp.x, y = hp.y, z = hp.z },
+     alive = true,
+     inSafeRoom = inSafe,
+     isRescuing = (now - (h.wcLastRescueAt or -10)) < 1.5,
+    }
    end
-   heroInfos[#heroInfos + 1] = {
-    key = hk,
-    entity = h,
-    pos = { x = hp.x, y = hp.y, z = hp.z },
-    alive = true,
-    inSafeRoom = inSafe,
-    isRescuing = (now - (h.wcLastRescueAt or -10)) < 1.5,
-   }
   end
  end
 
@@ -465,7 +468,14 @@ function Evac.tick(team, runState, runModule, now)
       local d = rel:Length2D()
       if d > 10 then
        local nextPos = GetGroundPosition(hp + rel:Normalized() * (speed * dragDt), h)
-       FindClearSpaceForUnit(h, nextPos, false)
+       local canMove = true
+       if GridNav then
+        if GridNav.IsTraversable and not GridNav:IsTraversable(nextPos) then canMove = false end
+        if GridNav.IsBlocked and GridNav:IsBlocked(nextPos) then canMove = false end
+       end
+       if canMove then
+        FindClearSpaceForUnit(h, nextPos, false)
+       end
       end
      end
      -- Keep all latched Greevils visually anchored on their 4 distinct clickable offsets (even during Pudge Hook!)

@@ -276,12 +276,47 @@ local function tickSparringBot(bot, playerHero, now)
  end
 end
 
-function Duels.start(team, now, center)
+local function resolveRunState(opts)
+ if opts and opts.runState then return opts.runState end
+ if GameRules then
+  if GameRules.WinterEncounters and GameRules.WinterEncounters.runState then
+   return GameRules.WinterEncounters.runState
+  end
+  if GameRules.WinterTestTools and GameRules.WinterTestTools.s then
+   return GameRules.WinterTestTools.s
+  end
+ end
+ return nil
+end
+
+local function resolveHall(opts)
+ if opts and opts.hall then return opts.hall end
+ if GameRules and GameRules.WinterTestTools and GameRules.WinterTestTools.hall then
+  return GameRules.WinterTestTools.hall
+ end
+ if package and package.loaded and package.loaded["winter.hall"] then
+  return package.loaded["winter.hall"]
+ end
+ return nil
+end
+
+local function clearStaleRunFlags(rs, id)
+ if not rs then return end
+ if rs.dead then rs.dead[id] = nil end
+ if rs.waiting then rs.waiting[id] = nil end
+end
+
+function Duels.start(team, now, center, opts)
  restoreRoundState()
  now = now or (GameRules and GameRules:GetGameTime() or 0)
  local ids = {}
  for id, h in pairs(team or {}) do
   if isValidEntity(h) then ids[#ids + 1] = id end
+ end
+ local rs = resolveRunState(opts)
+ local hall = resolveHall(opts)
+ for _, id in ipairs(ids) do
+  clearStaleRunFlags(rs, id)
  end
  local schedule = Duels.generateSchedule(ids)
  Duels.state = {
@@ -298,6 +333,8 @@ function Duels.start(team, now, center)
   sparringNextActAt = nil,
   outcomes = {},
   center = center or { x = 0, y = 0, z = 0 },
+  runState = rs,
+  hall = hall,
  }
  for _, id in ipairs(ids) do Duels.state.scores[id] = 0 end
  if Duels.state.active then
@@ -540,6 +577,36 @@ function Duels.tick(team, now)
    Duels._setupRound(team, Duels.state.round + 1, now)
   else
    restoreRoundState()
+   local rs = Duels.state.runState or resolveRunState()
+   local hall = Duels.state.hall or resolveHall()
+   local pads = hall and hall.pads
+   local c = Duels.state.center
+    or (GameRules and GameRules.WinterEncounters and GameRules.WinterEncounters.arena and GameRules.WinterEncounters.arena.center)
+    or { x = 0, y = 0, z = 0 }
+   local retIds = {}
+   for id, h in pairs(team or {}) do
+    if isValidEntity(h) and (not Duels.state.scores or Duels.state.scores[id] ~= nil) then
+     retIds[#retIds + 1] = id
+    end
+   end
+   table.sort(retIds, function(a, b) return tostring(a) < tostring(b) end)
+   for idx, id in ipairs(retIds) do
+    local h = team[id]
+    local pos = nil
+    if pads and #pads > 0 then
+     local slot = (type(id) == "number") and ((id % #pads) + 1) or (((idx - 1) % #pads) + 1)
+     local pad = pads[slot]
+     if pad and pad.v then
+      pos = { x = pad.v.x, y = pad.v.y, z = pad.v.z or 0 }
+     end
+    end
+    if not pos then
+     local offX = (#retIds > 1) and ((idx - 1) - (#retIds - 1) * 0.5) * 120 or 0
+     pos = { x = c.x + offX, y = c.y, z = c.z or 0 }
+    end
+    refreshHeroForDuel(h, pos)
+    clearStaleRunFlags(rs, id)
+   end
    Duels.state.active = false
    Trace.log("mirror", 1, "DUELS_COMPLETE", "rounds=" .. #Duels.state.rounds)
    return true
