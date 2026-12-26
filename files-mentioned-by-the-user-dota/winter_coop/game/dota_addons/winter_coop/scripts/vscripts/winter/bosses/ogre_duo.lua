@@ -30,6 +30,32 @@ local function isAlive(u)
  return u.alive~=false
 end
 
+local function isHardCC(u)
+ return isValid(u) and ((u.IsStunned and u:IsStunned()) or (u.IsHexed and u:IsHexed()))
+end
+
+local function isDebuffImmune(u)
+ if not isValid(u) then return false end
+ if u.IsDebuffImmune then return u:IsDebuffImmune() end
+ if u.IsMagicImmune then return u:IsMagicImmune() end
+ return false
+end
+
+local function stopSoundSafe(u,snd)
+ if not isValid(u) or not snd then return end
+ if StopSoundOn then pcall(StopSoundOn,snd,u) end
+ if u.StopSound then pcall(u.StopSound,u,snd) end
+end
+
+local function linkOgreMotionModifiers()
+ local link=rawget(_G,"LinkLuaModifier") or LinkLuaModifier
+ if type(link)~="function" then return end
+ local motionBoth=rawget(_G,"LUA_MODIFIER_MOTION_BOTH")
+ if motionBoth==nil then motionBoth=3 end
+ link("modifier_wc_ogre_leap_motion","winter/bosses/modifier_wc_ogre_motion",motionBoth)
+ link("modifier_wc_ogre_push_motion","winter/bosses/modifier_wc_ogre_motion",motionBoth)
+end
+
 local function flatDir(from,to)
  local dx=(to.x or 0)-(from.x or 0)
  local dy=(to.y or 0)-(from.y or 0)
@@ -193,7 +219,9 @@ end
 
 -- Decide which boss should receive the single transferable Frost Shield.
 -- Returns "ogre_brute" or "ogre_frostmage" or nil.
-function OgreDuo.chooseShieldRecipient(currentHolder,bruteAlive,bruteHpPct,mageAlive,mageHpPct,mageChanneling,hint,cfg)
+-- Optional pressure table ({ogre_brute=number, ogre_frostmage=number}) tracks recent damage taken
+-- so the shield reacts to real focus-fire instead of mechanically ping-ponging every cooldown.
+function OgreDuo.chooseShieldRecipient(currentHolder,bruteAlive,bruteHpPct,mageAlive,mageHpPct,mageChanneling,hint,cfg,pressure)
  local M=cfg or C.mage
  if hint and (hint.targetBoss=="ogre_brute" or hint.targetBoss=="ogre_frostmage") then
   if hint.targetBoss=="ogre_brute" and bruteAlive then return "ogre_brute" end
@@ -214,8 +242,18 @@ function OgreDuo.chooseShieldRecipient(currentHolder,bruteAlive,bruteHpPct,mageA
  elseif currentHolder=="ogre_frostmage" and bruteHpPct+gap<mageHpPct then
   return "ogre_brute"
  end
- -- Alternate if current holder is healthy enough and transfer cooldown elapsed
- return currentHolder=="ogre_brute" and "ogre_frostmage" or "ogre_brute"
+ if pressure then
+  local pThresh=M.shieldDamagePressureThreshold or 350
+  local bp=pressure.ogre_brute or 0
+  local mp=pressure.ogre_frostmage or 0
+  if currentHolder=="ogre_brute" and mp>0 and mp>=bp+pThresh then
+   return "ogre_frostmage"
+  elseif currentHolder=="ogre_frostmage" and bp>0 and bp>=mp+pThresh then
+   return "ogre_brute"
+  end
+ end
+ -- Hold current recipient when neither low-HP nor damage-pressure warrants switching.
+ return currentHolder
 end
 
 -- Determine whether an event should interrupt Frostmage's Heal Beam.
@@ -300,14 +338,14 @@ local function recover(ctx,boss)
  end)
 end
 
-local function applyBruteFriendlyHit(ctx,impactPos,radius,damage,sourceKind)
+local function applyBruteFriendlyHit(ctx,impactPos,radius,damage,sourceKind,damageType)
  local brute,mage=ctx.brute,ctx.mage
  if not isAlive(brute) or not isAlive(mage) then return false end
  local mp=mage:GetAbsOrigin()
  if dist2D(impactPos,mp)>radius then return false end
  local dealt=damage or 0
  if dealt>0 and ApplyDamage then
-  hit(mage,brute,dealt,DAMAGE_TYPE_PHYSICAL,sourceKind)
+  hit(mage,brute,dealt,damageType or DAMAGE_TYPE_PHYSICAL,sourceKind)
  end
  ctx.manager.events:emit("ogre_friendly_hit",{
   source=brute,target=mage,kind=sourceKind,damage=dealt,pos=mp,
@@ -321,14 +359,14 @@ end
 local function damageHeroesInCircle(attacker,center,radius,damage,stunDur,slowDur)
  if not FindUnitsInRadius then return 0 end
  local hitCount=0
- local targets=FindUnitsInRadius(attacker:GetTeamNumber(),center,nil,radius,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_NONE,FIND_ANY_ORDER,false)
+ local targets=FindUnitsInRadius(attacker:GetTeamNumber(),center,nil,radius,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_ANY_ORDER,false)
  for _,u in ipairs(targets) do
   if isAlive(u) and dist2D(u:GetAbsOrigin(),center)<=radius then
    hitCount=hitCount+1
    if damage and damage>0 then
     hit(u,attacker,damage,DAMAGE_TYPE_MAGICAL,"circle")
    end
-   if isAlive(u) and stunDur and stunDur>0 then
+   if isAlive(u) and stunDur and stunDur>0 and not isDebuffImmune(u) then
     u:AddNewModifier(attacker,nil,"modifier_stunned",{duration=stunDur})
    end
    if isAlive(u) and slowDur and slowDur>0 then
@@ -339,9 +377,47 @@ local function damageHeroesInCircle(attacker,center,radius,damage,stunDur,slowDu
  return hitCount
 end
 
+-- Launch a tracked frost-shard orb between ogres when transferring Frost Shield.
+local function launchShieldShard(ctx,fromUnit,toUnit)
+ if not ctx or ctx.cleaned or not ParticleManager then return end
+ if not isValid(fromUnit) or not isValid(toUnit) then return end
+ if not fromUnit.GetAbsOrigin or not toUnit.GetAbsOrigin then return end
+ local startPos=fromUnit:GetAbsOrigin()+Vector(0,0,100)
+ local targetPos=toUnit:GetAbsOrigin()+Vector(0,0,100)
+ local shardFx=createParticle(ctx.manager,C.assets.shieldShardFx,startPos)
+ if not shardFx then return end
+ ParticleManager:SetParticleControl(shardFx,0,startPos)
+ ParticleManager:SetParticleControl(shardFx,1,targetPos)
+ ParticleManager:SetParticleControl(shardFx,2,Vector(1200,0,0))
+ ParticleManager:SetParticleControl(shardFx,3,targetPos)
+ if not ctx.manager or not ctx.manager.trackTimer or not GameRules or not GameRules.GetGameModeEntity then
+  cutParticle(ctx.manager,shardFx)
+  return
+ end
+ local started=now()
+ local travel=0.35
+ runTimer(ctx,0,function()
+  if ctx.cleaned then return nil end
+  local f=math.min(1,(now()-started)/travel)
+  local dst=isValid(toUnit) and (toUnit:GetAbsOrigin()+Vector(0,0,100)) or targetPos
+  local p=startPos+(dst-startPos)*f
+  p.z=p.z+4*85*f*(1-f)
+  ParticleManager:SetParticleControl(shardFx,0,p)
+  ParticleManager:SetParticleControl(shardFx,1,dst)
+  ParticleManager:SetParticleControl(shardFx,3,dst)
+  if f<1 then return 0.03 end
+  return nil
+ end,function()
+  cutParticle(ctx.manager,shardFx)
+  shardFx=nil
+ end)
+end
+
 -- Enforces §2.4.1 strict single-holder invariant: at most ONE boss holds Frost Shield at any time.
 function OgreDuo.applySingleShield(ctx,targetBossId)
  local brute,mage=ctx.brute,ctx.mage
+ local prevHolder=ctx.shieldHolder
+ local prevUnit=(prevHolder=="ogre_brute") and brute or (prevHolder=="ogre_frostmage" and mage or nil)
  if isValid(brute) and brute.RemoveModifierByName then
   brute:RemoveModifierByName("modifier_wc_ogre_frost_shield")
  end
@@ -355,6 +431,17 @@ function OgreDuo.applySingleShield(ctx,targetBossId)
    holderUnit:AddNewModifier(mage or holderUnit,nil,"modifier_wc_ogre_frost_shield",{})
   end
   if holderUnit.EmitSound then holderUnit:EmitSound(C.assets.shieldSound) end
+  if prevHolder and prevHolder~=targetBossId then
+   local originUnit=isValid(prevUnit) and prevUnit or mage
+   launchShieldShard(ctx,originUnit,holderUnit)
+  end
+  if ParticleManager and holderUnit.GetAbsOrigin then
+   popParticle(C.assets.frostNova,holderUnit:GetAbsOrigin(),nil,160)
+  end
+  if ctx.shieldPressure then
+   ctx.shieldPressure.ogre_brute=0
+   ctx.shieldPressure.ogre_frostmage=0
+  end
   ctx.shieldHolder=targetBossId
   ctx.manager.events:emit("ogre_shield_transferred",{
    holder=targetBossId,
@@ -375,8 +462,19 @@ local function smash(ctx,boss,hint,world)
  local p=GetGroundPosition(origin+dir*math.min(B.smashReach,target and dist2D(origin,target:GetAbsOrigin()) or B.smashReach),b)
  local atk=prepare(ctx,boss,p,B.smashWindup,ACT_DOTA_ATTACK)
  local ring=mark(ctx,p,B.basicAoeRadius,B.smashWindup)
+ local cancelled=false
+ local function cancelSmash()
+  cancelled=true
+  if ring then cutParticle(ctx.manager,ring) ring=nil end
+  if isValid(b) then
+   if b.FadeGesture then b:FadeGesture(ACT_DOTA_ATTACK) end
+   b.wcBusy=nil
+  end
+  if boss.meta.cancelSmash==cancelSmash then boss.meta.cancelSmash=nil end
+ end
+ boss.meta.cancelSmash=cancelSmash
  runTimer(ctx,B.smashWindup,function()
-  if not execute(boss,atk) then return end
+  if cancelled or not execute(boss,atk) then return end
   if isAlive(target) then
    local d=dist2D(p,target:GetAbsOrigin())
    log("smash_distance",d,B.basicAoeRadius,d<=B.basicAoeRadius and "inside" or "outside")
@@ -395,16 +493,22 @@ local function smash(ctx,boss,hint,world)
     else
      hit(u,b,base*B.basicAoeDamagePct,DAMAGE_TYPE_PHYSICAL,"smash")
     end
-    if isAlive(u) and u:IsHero() and not u:IsMagicImmune() then
+    if isAlive(u) and u:IsHero() and not isDebuffImmune(u) then
      u:AddNewModifier(b,nil,"modifier_stunned",{duration=B.basicStunDuration})
      log("smash_stun",u:GetUnitName(),u:IsStunned())
     end
    end
   end
-  applyBruteFriendlyHit(ctx,p,B.basicAoeRadius,base*B.friendlyDamageFactor,"basic_aoe")
+  applyBruteFriendlyHit(ctx,p,B.basicAoeRadius,base*B.friendlyDamageFactor,"basic_aoe",DAMAGE_TYPE_PHYSICAL)
+  if boss.meta.cancelSmash==cancelSmash then boss.meta.cancelSmash=nil end
   recover(ctx,boss)
- end,function()
+ end,function(aborted)
   if ring then cutParticle(ctx.manager,ring) ring=nil end
+  if boss.meta.cancelSmash==cancelSmash then boss.meta.cancelSmash=nil end
+  if (aborted or cancelled) and isValid(b) then
+   if b.FadeGesture then b:FadeGesture(ACT_DOTA_ATTACK) end
+   b.wcBusy=nil
+  end
  end)
 end
 
@@ -448,6 +552,8 @@ local function executeBruteLeap(ctx,boss,hint,world)
 
  local cancelled=false
  local flightStarted=false
+ local leapFinished=false
+ local activeLeapMod=nil
  local hzRemoved=false
  local function clearLeapTelegraph(reason)
   if teleFx then
@@ -460,25 +566,129 @@ local function executeBruteLeap(ctx,boss,hint,world)
   end
  end
 
+ local function onLeapFinished(aborted)
+  if leapFinished then return end
+  leapFinished=true
+  activeLeapMod=nil
+  clearLeapTelegraph((aborted or cancelled) and "aborted" or "landed")
+  if boss.meta.cancelLeap then boss.meta.cancelLeap=nil end
+  if isValid(brute) then
+   brute:FadeGesture(ACT_DOTA_FLAIL)
+   if cancelled or aborted or ctx.cleaned then return end
+   if isAlive(brute) and FindClearSpaceForUnit then
+    FindClearSpaceForUnit(brute,GetGroundPosition(dest,brute),true)
+   end
+  end
+  if aborted or cancelled or ctx.cleaned or not isAlive(brute) then return end
+
+  brute:StartGesture(ACT_DOTA_ATTACK)
+  -- Landing smash (heroes + friendly fire to Frostmage)
+  local landPos=GetGroundPosition(dest,brute)
+  log("landing",landPos,brute:GetAbsOrigin(),B.leapRadius)
+  recover(ctx,boss)
+  popParticle(C.assets.slam,landPos,nil,B.leapRadius)
+  popParticle(C.assets.rockImpact,landPos,nil,B.leapRadius)
+  popParticle(POLISH_FX.groundImpact,landPos,nil,B.leapRadius)
+  brute:EmitSound(C.assets.smashSound)
+  damageHeroesInCircle(brute,landPos,B.leapRadius,B.leapDamage,B.leapStun)
+  applyBruteFriendlyHit(ctx,landPos,B.leapRadius,B.leapDamage*B.friendlyDamageFactor,"leap_impact",DAMAGE_TYPE_MAGICAL)
+
+  -- Spawn 2 arcing rocks per alive hero from impact point
+  local currentHeroes=aliveHeroesFromWorld(ctx.manager:getWorldSnapshot(true),ctx.manager.team)
+  local heroPositions={}
+  for _,h in ipairs(currentHeroes) do heroPositions[#heroPositions+1]=h:GetAbsOrigin() end
+  local rockSpecs=OgreDuo.computeRocksForHeroes(landPos,heroPositions,B)
+  if #rockSpecs>0 and brute.EmitSound then brute:EmitSound(C.assets.rockLaunchSound) end
+  for _,rs in ipairs(rockSpecs) do
+   local targetPt=safeGround(brute,landPos,Vector(rs.to.x,rs.to.y,rs.to.z),ctx.manager)
+   local rockRing=mark(ctx,targetPt,B.rockRadius,B.rockTravelTime)
+
+   local rHzId="ogre_rock_"..tostring(ctx.seq+1) ctx.seq=ctx.seq+1
+   ctx.manager:registerHazard({
+    id=rHzId,kind="ogre_rock",shape="circle",pos=targetPt,radius=B.rockRadius,
+    owner=brute,expiresAt=now()+B.rockTravelTime,telegraph=true,severity=3,
+    tags={"boss_ogre","rock"},
+   })
+   local rockProp=SpawnEntityFromTableSynchronous("prop_dynamic",{
+    model=C.assets.rockModel,solid=0,origin=landPos+Vector(0,0,120),modelscale=1.15,
+   })
+
+   local rockFx=createParticle(ctx.manager,C.assets.rockTrail,landPos+Vector(0,0,120))
+
+   local rStart=now()
+   runTimer(ctx,0,function()
+    local f=math.min(1,(now()-rStart)/B.rockTravelTime)
+    local p=landPos+(targetPt-landPos)*f
+    p.z=(GetGroundHeight and GetGroundHeight(p,brute) or p.z)+4*B.rockHeight*f*(1-f)
+    if isValid(rockProp) then rockProp:SetAbsOrigin(p) rockProp:SetAngles(540*f,270*f,0) end
+    if rockFx and ParticleManager then ParticleManager:SetParticleControl(rockFx,0,p) end
+    if f<1 then return 0.025 end
+   end,function(rockAborted)
+    if rockRing then cutParticle(ctx.manager,rockRing) rockRing=nil end
+    if rockFx then cutParticle(ctx.manager,rockFx) rockFx=nil end
+    if isValid(rockProp) then UTIL_Remove(rockProp) rockProp=nil end
+    if not ctx.cleaned then ctx.manager:removeHazard(rHzId,rockAborted and "aborted" or "impact") end
+    if rockAborted or ctx.cleaned then return end
+    popParticle(C.assets.rockImpact,targetPt,nil,B.rockRadius)
+    EmitSoundOnLocationWithCaster(targetPt,C.assets.rockImpactSound,brute)
+    if isValid(brute) then
+     damageHeroesInCircle(brute,targetPt,B.rockRadius,B.rockDamage,B.rockStun)
+    end
+   end)
+  end
+ end
+
  local function cancelLeap()
   cancelled=true
+  local mod=activeLeapMod
+  activeLeapMod=nil
+  if mod and (not mod.IsNull or not mod:IsNull()) and mod.Destroy then
+   mod._interrupted=true
+   mod:Destroy()
+  end
   clearLeapTelegraph("cancelled")
   if isValid(brute) then
    brute:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
    brute:FadeGesture(ACT_DOTA_FLAIL)
    brute.wcBusy=nil
   end
+  if boss.meta.cancelLeap==cancelLeap then boss.meta.cancelLeap=nil end
  end
  boss.meta.cancelLeap=cancelLeap
 
- -- Windup -> Airborne Arc -> Landing Impact + 2 Rocks per Hero
+ -- Windup -> Airborne Arc (LUA_MODIFIER_MOTION_BOTH with safe mock fallback) -> Landing Impact + 2 Rocks per Hero
  runTimer(ctx,B.leapWindup,function()
   if cancelled or not execute(boss,atk) then return end
   brute:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
   brute:StartGesture(ACT_DOTA_FLAIL)
+  if brute.EmitSound then brute:EmitSound(C.assets.leapTakeoffSound) end
   local arcStart=brute:GetAbsOrigin()
-  local flightStart=now()
+  local center=(ctx.manager and ctx.manager.arena and ctx.manager.arena.center) or Vector(0,0,0)
   flightStarted=true
+
+  local leapMod=brute.AddNewModifier and brute:AddNewModifier(brute,nil,"modifier_wc_ogre_leap_motion",{
+   duration=B.leapDuration+0.25,
+   leap_duration=B.leapDuration,
+   arc_height=B.leapHeight,
+   dest_x=dest.x,dest_y=dest.y,dest_z=dest.z,
+   center_x=center.x or 0,center_y=center.y or 0,
+   court_limit=ArenaCfg.courtLimit(),
+  }) or nil
+  local useMotion=leapMod and (not leapMod.IsNull or not leapMod:IsNull()) and leapMod._hActive==true and leapMod._vActive==true
+  if useMotion then
+   activeLeapMod=leapMod
+   leapMod.wcOnLand=function(landed)
+    onLeapFinished(not landed)
+   end
+   return
+  end
+  -- Safe fallback ONLY when mock/engine rejects motion controller so L2 tests & runtime never freeze.
+  if leapMod and (not leapMod.IsNull or not leapMod:IsNull()) and leapMod.Destroy then
+   leapMod._rejected=true
+   leapMod._interrupted=true
+   leapMod:Destroy()
+  end
+  local flightStart=now()
   runTimer(ctx,0,function()
    if cancelled or not isAlive(brute) then return end
    local f=math.min(1,(now()-flightStart)/B.leapDuration)
@@ -488,69 +698,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
    brute:SetAbsOrigin(pos)
    if f<1 then return 0.02 end
   end,function(aborted)
-   clearLeapTelegraph((aborted or cancelled) and "aborted" or "landed")
-   if boss.meta.cancelLeap==cancelLeap then boss.meta.cancelLeap=nil end
-   if isValid(brute) then
-    brute:FadeGesture(ACT_DOTA_FLAIL)
-    if cancelled or aborted then return end
-    if isAlive(brute) then FindClearSpaceForUnit(brute,GetGroundPosition(dest,brute),true) end
-   end
-   if aborted or cancelled or not isAlive(brute) then return end
-
-   brute:StartGesture(ACT_DOTA_ATTACK)
-   -- Landing smash (heroes + friendly fire to Frostmage)
-   local landPos=GetGroundPosition(dest,brute)
-   log("landing",landPos,brute:GetAbsOrigin(),B.leapRadius)
-   recover(ctx,boss)
-   popParticle(C.assets.slam,landPos,nil,B.leapRadius)
-   popParticle(C.assets.rockImpact,landPos,nil,B.leapRadius)
-   popParticle(POLISH_FX.groundImpact,landPos,nil,B.leapRadius)
-   brute:EmitSound(C.assets.smashSound)
-   damageHeroesInCircle(brute,landPos,B.leapRadius,B.leapDamage,B.leapStun)
-   applyBruteFriendlyHit(ctx,landPos,B.leapRadius,B.leapDamage*B.friendlyDamageFactor,"leap_impact")
-
-   -- Spawn 2 arcing rocks per alive hero from impact point
-   local currentHeroes=aliveHeroesFromWorld(ctx.manager:getWorldSnapshot(true),ctx.manager.team)
-   local heroPositions={}
-   for _,h in ipairs(currentHeroes) do heroPositions[#heroPositions+1]=h:GetAbsOrigin() end
-   local rockSpecs=OgreDuo.computeRocksForHeroes(landPos,heroPositions,B)
-   for _,rs in ipairs(rockSpecs) do
-    local targetPt=safeGround(brute,landPos,Vector(rs.to.x,rs.to.y,rs.to.z),ctx.manager)
-    local rockRing=mark(ctx,targetPt,B.rockRadius,B.rockTravelTime)
-
-    local rHzId="ogre_rock_"..tostring(ctx.seq+1) ctx.seq=ctx.seq+1
-    ctx.manager:registerHazard({
-     id=rHzId,kind="ogre_rock",shape="circle",pos=targetPt,radius=B.rockRadius,
-     owner=brute,expiresAt=now()+B.rockTravelTime,telegraph=true,severity=3,
-     tags={"boss_ogre","rock"},
-    })
-    local rockProp=SpawnEntityFromTableSynchronous("prop_dynamic",{
-     model=C.assets.rockModel,solid=0,origin=landPos+Vector(0,0,120),modelscale=1.15,
-    })
-
-    local rockFx=createParticle(ctx.manager,C.assets.rockTrail,landPos+Vector(0,0,120))
-
-    local rStart=now()
-    runTimer(ctx,0,function()
-     local f=math.min(1,(now()-rStart)/B.rockTravelTime)
-     local p=landPos+(targetPt-landPos)*f
-     p.z=(GetGroundHeight and GetGroundHeight(p,brute) or p.z)+4*B.rockHeight*f*(1-f)
-     if isValid(rockProp) then rockProp:SetAbsOrigin(p) rockProp:SetAngles(540*f,270*f,0) end
-     if rockFx and ParticleManager then ParticleManager:SetParticleControl(rockFx,0,p) end
-     if f<1 then return 0.025 end
-    end,function(rockAborted)
-     if rockRing then cutParticle(ctx.manager,rockRing) rockRing=nil end
-     if rockFx then cutParticle(ctx.manager,rockFx) rockFx=nil end
-     if isValid(rockProp) then UTIL_Remove(rockProp) rockProp=nil end
-     if not ctx.cleaned then ctx.manager:removeHazard(rHzId,rockAborted and "aborted" or "impact") end
-     if rockAborted or ctx.cleaned then return end
-     popParticle(C.assets.rockImpact,targetPt,nil,B.rockRadius)
-     EmitSoundOnLocationWithCaster(targetPt,C.assets.rockImpactSound,brute)
-     if isValid(brute) then
-      damageHeroesInCircle(brute,targetPt,B.rockRadius,B.rockDamage,B.rockStun)
-     end
-    end)
-   end
+   onLeapFinished(aborted)
   end)
  end,function(aborted)
   if not flightStarted then
@@ -589,7 +737,7 @@ local function spawnGrowingFissure(ctx,brute,startPos,dir)
  local fisObj=ctx.manager:registerObject({
   id=fisId,kind="ogre_fissure_wall",tag="fissure",
   pos=startPos,radius=B.fissureWidth,destructible=false,targetable=false,
-  meta={endPos=endPos,segments=#segs},
+  meta={endPos=endPos,segments=#segs,grownSegments=0},
   onDestroy=function()
    for _,b in ipairs(wallBlockers) do if isValid(b) then UTIL_Remove(b) end end
    for _,p in ipairs(wallProps) do if isValid(p) then UTIL_Remove(p) end end
@@ -599,15 +747,7 @@ local function spawnGrowingFissure(ctx,brute,startPos,dir)
   end,
  })
 
- -- Instantiate native Earthshaker Fissure VFX along the full rock ridge (tracked for clean abort).
- local fisLineFx=createParticle(ctx.manager,C.assets.fissure,startPos)
- if fisLineFx and ParticleManager then
-  ParticleManager:SetParticleControl(fisLineFx,0,startPos)
-  ParticleManager:SetParticleControl(fisLineFx,1,endPos)
-  ParticleManager:SetParticleControl(fisLineFx,2,Vector(totalGrowTime+B.fissureLife,0,0))
-  wallFx[#wallFx+1]=fisLineFx
- end
-
+ -- No premature full-920u earthshaker_fissure.vpcf on step 0: grow segment-by-segment per KB §2.4.1.
  brute:EmitSound(C.assets.fissureSound)
  local idx=0
  runTimer(ctx,0,function()
@@ -615,7 +755,10 @@ local function spawnGrowingFissure(ctx,brute,startPos,dir)
   idx=idx+1
   local seg=segs[idx]
   if not seg then return nil end
+  local prevRaw=(idx==1) and startPos or Vector(segs[idx-1].x,segs[idx-1].y,segs[idx-1].z)
+  local segStart=GetGroundPosition and GetGroundPosition(prevRaw,brute) or prevRaw
   local q=GetGroundPosition and GetGroundPosition(Vector(seg.x,seg.y,seg.z),brute) or Vector(seg.x,seg.y,seg.z)
+  fisObj.meta.grownSegments=idx
   local blocked=GridNav and (GridNav:IsBlocked(q) or not GridNav:IsTraversable(q))
   if not blocked then
    -- A nav cell intersecting the caster hull ejects the locked ogre.
@@ -627,32 +770,39 @@ local function spawnGrowingFissure(ctx,brute,startPos,dir)
     -- The wall object owns its blockers and props.
    end
    local prop=SpawnEntityFromTableSynchronous("prop_dynamic",{
-    model=C.assets.fissureModel,solid=0,origin=q,angles=Vector(0,VectorToAngles(dir).y,0),modelscale=1.25,
+    model=C.assets.fissureModel,solid=0,origin=q,angles=Vector(0,VectorToAngles(dir).y,0),modelscale=1.15,
    })
    if prop then
     wallProps[#wallProps+1]=prop
-
    end
-   local fx=createParticle(ctx.manager,C.assets.fissureHit,q,nil,B.fissureWidth)
-   if fx then wallFx[#wallFx+1]=fx end
+   -- Per-segment fissure ridge growing outward step-by-step (tracked for clean expiry/abort).
+   local remainingLife=(#segs-idx)*B.fissureStepTime+B.fissureLife
+   local segFx=createParticle(ctx.manager,C.assets.fissure,segStart)
+   if segFx and ParticleManager then
+    ParticleManager:SetParticleControl(segFx,0,segStart)
+    ParticleManager:SetParticleControl(segFx,1,q)
+    ParticleManager:SetParticleControl(segFx,2,Vector(remainingLife,0,0))
+    wallFx[#wallFx+1]=segFx
+   end
+   -- Single one-shot impact burst per emerging segment (released immediately).
+   popParticle(C.assets.fissureHit,q,nil,B.fissureWidth)
   end
 
   -- Damage, stun & safely push units out of the emerging wall segment
   if FindUnitsInRadius and isValid(brute) then
-   local near=FindUnitsInRadius(brute:GetTeamNumber(),q,nil,B.fissureWidth,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_NONE,FIND_ANY_ORDER,false)
+   local near=FindUnitsInRadius(brute:GetTeamNumber(),q,nil,B.fissureWidth,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_ANY_ORDER,false)
    for _,u in ipairs(near) do
     if isAlive(u) and dist2D(q,u:GetAbsOrigin())<=B.fissureWidth then
-
      if not hitUnits[u] then
       hitUnits[u]=true
       hit(u,brute,B.fissureDamage,DAMAGE_TYPE_MAGICAL,"fissure")
       if isAlive(u) then FindClearSpaceForUnit(u,u:GetAbsOrigin(),true) end
-      if isAlive(u) then u:AddNewModifier(brute,nil,"modifier_stunned",{duration=B.fissureStun}) end
+      if isAlive(u) and not isDebuffImmune(u) then u:AddNewModifier(brute,nil,"modifier_stunned",{duration=B.fissureStun}) end
      end
     end
    end
   end
-  if not mageHit and applyBruteFriendlyHit(ctx,q,B.fissureWidth,B.fissureDamage*B.friendlyDamageFactor,"fissure_segment") then
+  if not mageHit and applyBruteFriendlyHit(ctx,q,B.fissureWidth,B.fissureDamage*B.friendlyDamageFactor,"fissure_segment",DAMAGE_TYPE_MAGICAL) then
    mageHit=true
   end
 
@@ -674,6 +824,7 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
  local lastAngle=nil
  local cancelled=false
  local activeMarks=nil
+ local fissureAtk=boss.activeAttack
  local function clearMarks(tbl)
   if not tbl then return end
   for i=#tbl,1,-1 do
@@ -685,6 +836,7 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
   cancelled=true
   clearMarks(activeMarks)
   activeMarks=nil
+  if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
   if isValid(brute) then
    brute:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
    brute:FadeGesture(ACT_DOTA_FLAIL)
@@ -693,9 +845,17 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
  end
  boss.meta.cancelFissures=cancelFissures
 
- local function isHardCC(u)
-  return isValid(u) and ((u.IsStunned and u:IsStunned()) or (u.IsHexed and u:IsHexed()))
+ local function releaseIfStale()
+  if not ctx.cleaned and fissureAtk and boss.activeAttack==fissureAtk then
+   if isAlive(brute) then
+    recover(ctx,boss)
+   else
+    release(boss)
+    ctx.manager.bosses:finishAttack(boss.id,fissureAtk.id)
+   end
+  end
  end
+
  local function stopForHardCC()
   clearMarks(activeMarks)
   activeMarks=nil
@@ -713,8 +873,12 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
 
  local function doOneSlam()
   if cancelled or ctx.cleaned or not isAlive(brute) then
-   if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
-   if isValid(brute) then brute:FadeGesture(ACT_DOTA_FLAIL) brute.wcBusy=nil end
+   cancelFissures()
+   releaseIfStale()
+   return
+  end
+  if fissureAtk and boss.activeAttack~=fissureAtk then
+   cancelFissures()
    return
   end
   if isHardCC(brute) then
@@ -736,6 +900,7 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
   lastAngle=ang
 
   local atk=prepare(ctx,boss,origin+dir*300,B.fissureWindup,ACT_DOTA_CAST_ABILITY_1)
+  fissureAtk=atk
   local marks={}
   for i,q in ipairs(OgreDuo.computeFissureSegments(origin,dir,B)) do
    marks[i]=mark(ctx,Vector(q.x,q.y,q.z),B.fissureWidth,B.fissureWindup+(i-1)*B.fissureStepTime)
@@ -743,26 +908,38 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
   activeMarks=marks
 
   runTimer(ctx,B.fissureWindup,function()
-   if not execute(boss,atk) then return end
-   if cancelled or ctx.cleaned or not isAlive(brute) then return end
+   if cancelled or ctx.cleaned or not isAlive(brute) then
+    cancelFissures()
+    releaseIfStale()
+    return
+   end
+   if not execute(boss,atk) then
+    cancelFissures()
+    releaseIfStale()
+    return
+   end
    if isHardCC(brute) then
     stopForHardCC()
     return
    end
    spawnGrowingFissure(ctx,brute,origin,dir)
    if slamIdx<B.fissureCount then
-    runTimer(ctx,B.fissurePause,doOneSlam)
+    runTimer(ctx,B.fissurePause,doOneSlam,function(pauseAborted)
+     if pauseAborted then
+      cancelFissures()
+      releaseIfStale()
+     end
+    end)
    else
     if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
     recover(ctx,boss)
-
    end
   end,function(aborted)
    clearMarks(marks)
    if activeMarks==marks then activeMarks=nil end
    if aborted then
-    if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
-    if isValid(brute) then brute.wcBusy=nil end
+    cancelFissures()
+    releaseIfStale()
    end
   end)
  end
@@ -777,14 +954,19 @@ end
 -- Frostmage Ability #1: Interruptible Channeled Heal Beam to Ogre Brute (no self-HP cost)
 local function stopHealBeam(ctx,reason)
  local beam=ctx.healBeam
- if not beam then return end
+ if not beam then
+  if isValid(ctx.mage) then
+   if ctx.mage.FadeGesture then ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+   stopSoundSafe(ctx.mage,C.assets.healLoopSound)
+  end
+  return
+ end
  ctx.healBeam=nil
  if beam.fx then cutParticle(ctx.manager,beam.fx) beam.fx=nil end
  if isValid(ctx.mage) then
-
   ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2)
   ctx.mage:RemoveModifierByName("modifier_wc_ogre_channel")
-  ctx.mage:StopSound(C.assets.healLoopSound)
+  stopSoundSafe(ctx.mage,C.assets.healLoopSound)
  end
  if reason=="brute_friendly_hit" or reason=="stun" or reason=="hero_damage" then
   ctx.manager.bosses:setWindow("ogre_frostmage",{kind="heal_interrupted",duration=C.mage.interruptStaggerWindow})
@@ -870,22 +1052,51 @@ local function executeMageFrostShield(ctx,boss,hint,world)
  local bruteAlive=isAlive(brute)
  local bruteHp=bruteAlive and brute:GetHealthPercent() or 0
  local mageHp=mage:GetHealthPercent()
- local chosen=OgreDuo.chooseShieldRecipient(ctx.shieldHolder,bruteAlive,bruteHp,true,mageHp,ctx.healBeam~=nil,hint,C.mage)
+ local chosen=OgreDuo.chooseShieldRecipient(ctx.shieldHolder,bruteAlive,bruteHp,true,mageHp,ctx.healBeam~=nil,hint,C.mage,ctx.shieldPressure)
+ if not chosen or (chosen==ctx.shieldHolder and not (hint and hint.force)) then
+  ctx.manager.bosses:finishAttack("ogre_frostmage","frost_shield")
+  return
+ end
  local recipient=chosen=="ogre_brute" and brute or mage
  local atk=prepare(ctx,boss,recipient:GetAbsOrigin(),C.mage.supportWindup,ACT_DOTA_CAST_ABILITY_2)
+ local cancelled=false
+ local function cancelShield()
+  cancelled=true
+  if isValid(mage) then
+   if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+   mage.wcBusy=nil
+  end
+  if boss.meta.cancelShield==cancelShield then boss.meta.cancelShield=nil end
+ end
+ boss.meta.cancelShield=cancelShield
  runTimer(ctx,C.mage.supportWindup,function()
-  if not execute(boss,atk) then return end
+  if cancelled or not execute(boss,atk) then return end
   if chosen and isAlive(recipient) then log("shield",chosen,OgreDuo.applySingleShield(ctx,chosen)) end
+  if boss.meta.cancelShield==cancelShield then boss.meta.cancelShield=nil end
   recover(ctx,boss)
+ end,function(aborted)
+  if boss.meta.cancelShield==cancelShield then boss.meta.cancelShield=nil end
+  if (aborted or cancelled) and isValid(mage) then
+   if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+   mage.wcBusy=nil
+  end
  end)
-
 end
 
 function OgreDuo.inPushZone(along,lateral)
  return along>=0 and along<=C.mage.pushLength and math.abs(lateral)<=C.mage.pushWidth
 end
 
--- Frostmage Ability #3: Frontal Knockback Strike (can push hero into Brute's danger zone)
+function OgreDuo.inPushWaveFront(along,lateral,prevDist,curDist,cfg)
+ local M=cfg or C.mage
+ local L=M.pushLength or C.mage.pushLength
+ local W=M.pushWidth or C.mage.pushWidth
+ if along<0 or along>L or math.abs(lateral)>W then return false end
+ local minSlab=math.max(0,(prevDist or 0)-40)
+ return along<=curDist and along>=minSlab
+end
+
+-- Frostmage Ability #3: Frontal Knockback Strike (swept shockwave front synced with magnataur_shockwave.vpcf)
 local function executeMageFrostPush(ctx,boss,hint,world)
  local mage=ctx.mage
  if not isAlive(mage) then return end
@@ -898,70 +1109,178 @@ local function executeMageFrostPush(ctx,boss,hint,world)
   return
  end
  local dir=flatDir(origin,target:GetAbsOrigin())
+ local side=Vector(-dir.y,dir.x,0)
+ local waveSpeed=M.pushWaveSpeed or 1100
+ local waveDuration=M.pushLength/waveSpeed
+ local tickInterval=M.pushTickInterval or 0.03
 
  local atk=prepare(ctx,boss,origin+dir*M.pushLength,M.pushWindup,ACT_DOTA_CAST_ABILITY_1)
- local side=Vector(-dir.y,dir.x,0)
  local warn={}
- -- Native Ogre Bruiser ground telegraph debris & rocks along the frontal knockback lane.
- local steps={M.pushLength*0.28,M.pushLength*0.62,M.pushLength*0.92}
- for idx,d in ipairs(steps) do
-  local pt=GetGroundPosition(origin+dir*d,mage)
-  local fxDebris=createParticle(ctx.manager,POLISH_FX.telegraphDebris,pt,nil,M.pushWidth)
-  if fxDebris then warn[#warn+1]=fxDebris end
-  if idx<=2 then
-   local fxRocks=createParticle(ctx.manager,POLISH_FX.telegraphRocks,pt,nil,M.pushWidth)
-   if fxRocks then warn[#warn+1]=fxRocks end
+ -- Readable 520x420 frontal rectangle telegraph using native neutral ogre debris/rocks (NO wisp_tether!):
+ -- Side edge markers frame both lateral boundaries; center rocks + tip chevron show travel direction.
+ for _,frac in ipairs({0.20,0.60,1.00}) do
+  for _,sSign in ipairs({-1,1}) do
+   local edgePt=GetGroundPosition(origin+dir*(M.pushLength*frac)+side*(sSign*M.pushWidth),mage)
+   local fxEdge=createParticle(ctx.manager,POLISH_FX.telegraphDebris,edgePt,nil,72)
+   if fxEdge then warn[#warn+1]=fxEdge end
   end
+ end
+ for _,frac in ipairs({0.30,0.65}) do
+  local lanePt=GetGroundPosition(origin+dir*(M.pushLength*frac),mage)
+  local fxRocks=createParticle(ctx.manager,POLISH_FX.telegraphRocks,lanePt,nil,M.pushWidth*0.75)
+  if fxRocks then warn[#warn+1]=fxRocks end
+ end
+ for _,ptOffset in ipairs({
+  dir*(M.pushLength*0.88)+side*(M.pushWidth*0.45),
+  dir*(M.pushLength*0.88)-side*(M.pushWidth*0.45),
+  dir*M.pushLength,
+ }) do
+  local tipPt=GetGroundPosition(origin+ptOffset,mage)
+  local fxTip=createParticle(ctx.manager,POLISH_FX.telegraphDebris,tipPt,nil,90)
+  if fxTip then warn[#warn+1]=fxTip end
  end
  log("push_bounds",origin,origin+dir*M.pushLength,M.pushWidth)
  local hzId="ogre_push_"..tostring(ctx.seq+1) ctx.seq=ctx.seq+1
  ctx.manager:registerHazard({
   id=hzId,kind="ogre_frost_push",shape="line",
   pos=origin,endPos=origin+dir*M.pushLength,radius=M.pushWidth,width=M.pushWidth,
-  owner=mage,expiresAt=now()+M.pushWindup,telegraph=true,severity=3,
+  owner=mage,expiresAt=now()+M.pushWindup+waveDuration,telegraph=true,severity=3,
   tags={"boss_ogre","knockback"},
  })
 
- runTimer(ctx,M.pushWindup,function()
-  if not execute(boss,atk) then return end
-  ctx.manager:removeHazard(hzId,"executed")
+ local cancelled=false
+ local waveStarted=false
+ local waveFx=nil
+ local hzRemoved=false
+ local function clearWarn()
+  for i=#warn,1,-1 do cutParticle(ctx.manager,warn[i]) warn[i]=nil end
+ end
+ local function clearPushHazard(reason)
+  if not hzRemoved then
+   hzRemoved=true
+   if not ctx.cleaned then ctx.manager:removeHazard(hzId,reason or "aborted") end
+  end
+ end
+ local function cancelPush()
+  cancelled=true
+  clearWarn()
+  if waveFx then cutParticle(ctx.manager,waveFx) waveFx=nil end
+  clearPushHazard("cancelled")
+  if isValid(mage) then
+   if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_1) end
+   mage.wcBusy=nil
+  end
+  if boss.meta.cancelPush==cancelPush then boss.meta.cancelPush=nil end
+ end
+ boss.meta.cancelPush=cancelPush
 
-  if ctx.cleaned or not isAlive(mage) then return end
+ local function applyPushKnockback(u)
+  if BossImmunity.isBoss(u) then return end
+  if u.HasModifier and (u:HasModifier("modifier_pudge_meat_hook") or u:HasModifier("modifier_wc_flight")) then return end
+  local center=(ctx.manager and ctx.manager.arena and ctx.manager.arena.center) or Vector(0,0,0)
+  local pushMod=u.AddNewModifier and u:AddNewModifier(mage,nil,"modifier_wc_ogre_push_motion",{
+   duration=M.pushDuration+0.2,
+   push_duration=M.pushDuration,
+   distance=M.pushDistance,
+   arc_height=M.pushHeight,
+   dir_x=dir.x,dir_y=dir.y,
+   center_x=center.x or 0,center_y=center.y or 0,
+   court_limit=ArenaCfg.courtLimit(),
+   impact_fx=C.assets.frostNova,
+   impact_sound=C.assets.pushHitSound,
+   impact_radius=M.pushImpactRadius or 140,
+  }) or nil
+  local useMotion=pushMod and (not pushMod.IsNull or not pushMod:IsNull()) and pushMod._hActive==true and pushMod._vActive==true
+  if useMotion then return end
+  if pushMod and (not pushMod.IsNull or not pushMod:IsNull()) and pushMod.Destroy then
+   pushMod._rejected=true
+   pushMod._interrupted=true
+   pushMod:Destroy()
+  end
+  -- Safe fallback ONLY when mock/engine rejects motion controller.
+  local X=require("winter.pack_common")
+  local from=u:GetAbsOrigin()
+  local pushedTo=safeGround(u,from,from+dir*M.pushDistance,ctx.manager)
+  X.arc(mage,nil,u,pushedTo,M.pushDuration,M.pushHeight,function(landPos)
+   popParticle(C.assets.frostNova,landPos,nil,M.pushImpactRadius or 140)
+   if isValid(u) and u.EmitSound then u:EmitSound(C.assets.pushHitSound) end
+  end)
+ end
+
+ runTimer(ctx,M.pushWindup,function()
+  if cancelled or not execute(boss,atk) then return end
+  clearWarn()
+  if ctx.cleaned or not isAlive(mage) then
+   clearPushHazard("aborted")
+   return
+  end
 
   local castOrigin=origin
-  local hitPos=castOrigin+dir*(M.pushLength*0.5)
-  popParticle(C.assets.frostNova,hitPos,nil,M.pushWidth)
-  popParticle(POLISH_FX.groundImpact,hitPos,nil,M.pushWidth)
-  local waveFx=createParticle(ctx.manager,C.assets.pushWave,castOrigin)
+  local releasePos=castOrigin+dir*90
+  popParticle(C.assets.frostNova,releasePos,nil,M.pushWidth)
+  popParticle(POLISH_FX.groundImpact,releasePos,nil,M.pushWidth)
+  waveFx=createParticle(ctx.manager,C.assets.pushWave,castOrigin)
   if waveFx and ParticleManager then
-   ParticleManager:SetParticleControl(waveFx,1,dir*1100)
+   ParticleManager:SetParticleControl(waveFx,1,dir*waveSpeed)
    ParticleManager:SetParticleControlForward(waveFx,0,dir)
-   runTimer(ctx,0.45,function() end,function()
-    if waveFx then cutParticle(ctx.manager,waveFx) waveFx=nil end
-   end)
   end
   mage:EmitSound(C.assets.pushSound)
 
-  local hitUnits=FindUnitsInLine(mage:GetTeamNumber(),castOrigin,castOrigin+dir*M.pushLength,nil,M.pushWidth,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_NONE)
-  local X=require("winter.pack_common")
-  for _,u in ipairs(hitUnits) do
-   local delta=u:GetAbsOrigin()-origin
-   local along=delta:Dot(dir)
-   if isAlive(u) and OgreDuo.inPushZone(along,delta:Dot(side)) then
-    hit(u,mage,M.pushDamage,DAMAGE_TYPE_MAGICAL,"push")
-    if isAlive(u) then
-     u:AddNewModifier(mage,nil,"modifier_wc_ogre_frost_slow",{duration=M.pushSlowDuration})
-     local from=u:GetAbsOrigin()
-     local pushedTo=safeGround(u,from,from+dir*M.pushDistance,ctx.manager)
-     X.arc(mage,nil,u,pushedTo,M.pushDuration,M.pushHeight,function() end)
+  waveStarted=true
+  local hitSet={}
+  local prevDist=0
+  local waveStart=now()
+  runTimer(ctx,0,function()
+   if cancelled or ctx.cleaned or not isAlive(mage) then return nil end
+   local elapsed=math.max(0,now()-waveStart)
+   local curDist=math.min(M.pushLength,elapsed*waveSpeed)
+   if FindUnitsInLine then
+    local hitUnits=FindUnitsInLine(mage:GetTeamNumber(),castOrigin,castOrigin+dir*curDist,nil,M.pushWidth,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES)
+    for _,u in ipairs(hitUnits) do
+     if not hitSet[u] and isAlive(u) then
+      local delta=u:GetAbsOrigin()-castOrigin
+      local along=delta:Dot(dir)
+      local lateral=delta:Dot(side)
+      if OgreDuo.inPushWaveFront(along,lateral,prevDist,curDist,M) then
+       hitSet[u]=true
+       hit(u,mage,M.pushDamage,DAMAGE_TYPE_MAGICAL,"push")
+       if isAlive(u) then
+        u:AddNewModifier(mage,nil,"modifier_wc_ogre_frost_slow",{duration=M.pushSlowDuration})
+        popParticle(C.assets.frostNova,u:GetAbsOrigin(),nil,M.pushImpactRadius or 140)
+        if u.EmitSound then u:EmitSound(C.assets.pushHitSound) end
+        applyPushKnockback(u)
+       end
+      end
+     end
     end
    end
-  end
-  recover(ctx,boss)
+   prevDist=curDist
+   if curDist<M.pushLength then return tickInterval end
+   return nil
+  end,function(waveAborted)
+   if waveFx then cutParticle(ctx.manager,waveFx) waveFx=nil end
+   clearPushHazard((waveAborted or cancelled) and "aborted" or "executed")
+   if boss.meta.cancelPush==cancelPush then boss.meta.cancelPush=nil end
+   if waveAborted or cancelled or ctx.cleaned then
+    if isValid(mage) then
+     if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_1) end
+     mage.wcBusy=nil
+    end
+    return
+   end
+   if isAlive(mage) then recover(ctx,boss) end
+  end)
  end,function(aborted)
-  for i=#warn,1,-1 do cutParticle(ctx.manager,warn[i]) warn[i]=nil end
-  if aborted and not ctx.cleaned then ctx.manager:removeHazard(hzId,"aborted") end
-  if aborted and isValid(mage) then mage.wcBusy=nil end
+  clearWarn()
+  if not waveStarted then
+   if waveFx then cutParticle(ctx.manager,waveFx) waveFx=nil end
+   clearPushHazard(aborted and "aborted" or "cancelled")
+   if boss.meta.cancelPush==cancelPush then boss.meta.cancelPush=nil end
+   if (aborted or cancelled) and isValid(mage) then
+    if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_1) end
+    mage.wcBusy=nil
+   end
+  end
  end)
 end
 
@@ -975,11 +1294,17 @@ function OgreDuo.precache(ctx)
  for _,m in ipairs({C.assets.bruteModel,C.assets.mageModel,C.assets.rockModel,C.assets.fissureModel}) do
   PrecacheModel(m,ctx)
  end
- for _,p in ipairs({POLISH_FX.telegraphDebris,POLISH_FX.telegraphRocks,POLISH_FX.groundImpact,C.assets.pushEdge,C.assets.ring,C.assets.slam,C.assets.rockTrail,C.assets.rockImpact,C.assets.fissureHit,C.assets.fissure,C.assets.healBeam,C.assets.frostShield,C.assets.armorStatus,C.assets.frostNova,C.assets.pushWave}) do
+ for _,p in ipairs({POLISH_FX.telegraphDebris,POLISH_FX.telegraphRocks,POLISH_FX.groundImpact,C.assets.pushEdge,C.assets.ring,C.assets.slam,C.assets.rockTrail,C.assets.rockImpact,C.assets.fissureHit,C.assets.fissure,C.assets.healBeam,C.assets.frostShield,C.assets.shieldShardFx,C.assets.armorStatus,C.assets.frostNova,C.assets.pushWave}) do
   PrecacheResource("particle",p,ctx)
  end
  for _,s in ipairs(C.assets.soundFiles) do
   PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..s..".vsndevts",ctx)
+ end
+ PrecacheResource("soundfile","soundevents/game_sounds_creeps.vsndevts",ctx)
+ for _,sf in ipairs(C.assets.extraSoundFiles or {}) do
+  if sf~="soundevents/game_sounds_creeps.vsndevts" then
+   PrecacheResource("soundfile",sf,ctx)
+  end
  end
 end
 
@@ -988,10 +1313,37 @@ local commands={
  heal={"ogre_frostmage","heal_beam"},shield={"ogre_frostmage","frost_shield"},push={"ogre_frostmage","frost_push"}
 }
 
+local function cancelAllActive(ctx)
+ local manager=ctx.manager
+ local bruteBoss=ctx.bruteBoss or (manager and manager.bosses and manager.bosses:getBoss("ogre_brute"))
+ local mageBoss=ctx.mageBoss or (manager and manager.bosses and manager.bosses:getBoss("ogre_frostmage"))
+ if bruteBoss and bruteBoss.meta then
+  if bruteBoss.meta.cancelSmash then bruteBoss.meta.cancelSmash() end
+  if bruteBoss.meta.cancelLeap then bruteBoss.meta.cancelLeap() end
+  if bruteBoss.meta.cancelFissures then bruteBoss.meta.cancelFissures() end
+ end
+ if mageBoss and mageBoss.meta then
+  if mageBoss.meta.cancelPush then mageBoss.meta.cancelPush() end
+  if mageBoss.meta.cancelShield then mageBoss.meta.cancelShield() end
+ end
+ stopHealBeam(ctx,"cancelled")
+ if manager and manager.interruptBossAttack then
+  if bruteBoss and bruteBoss.activeAttack then manager:interruptBossAttack("ogre_brute","debug_cancel") end
+  if mageBoss and mageBoss.activeAttack then manager:interruptBossAttack("ogre_frostmage","debug_cancel") end
+ end
+ if bruteBoss then release(bruteBoss) end
+ if mageBoss then release(mageBoss) end
+end
+
 function OgreDuo.debugCommand(manager,arg,h)
  local state=manager and manager:getState()
  local ctx=state and state.ogreCtx
  if not ctx or ctx.cleaned then return "Start: -wc boss ogre_duo" end
+ if arg=="cancel" then
+  cancelAllActive(ctx)
+  log("cancel","all")
+  return "cancelled"
+ end
  if arg=="off" or arg=="on" then
   ctx.manual=arg=="off"
   for _,u in ipairs({ctx.brute,ctx.mage}) do
@@ -1001,13 +1353,16 @@ function OgreDuo.debugCommand(manager,arg,h)
   return "Ogre auto: "..arg
  end
  local c=commands[arg]
- if not c then return "-wc ogre off/on/smash/leap/fissure/heal/shield/push" end
+ if not c then return "-wc ogre off/on/cancel/smash/leap/fissure/heal/shield/push" end
  local boss=manager.bosses:getBoss(c[1])
  if not boss or not isAlive(boss.entity) then return "Boss dead" end
- if boss.activeAttack or boss.entity:IsStunned() or boss.entity:IsHexed() then return "Busy: "..c[1] end
+ if boss.activeAttack or isHardCC(boss.entity) then return "Busy: "..c[1] end
  if arg=="heal" and not isAlive(ctx.brute) then return "Brute dead" end
  local hint={target=h}
- if arg=="shield" then hint.targetBoss=ctx.shieldHolder=="ogre_brute" and "ogre_frostmage" or "ogre_brute" end
+ if arg=="shield" then
+  hint.targetBoss=ctx.shieldHolder=="ogre_brute" and "ogre_frostmage" or "ogre_brute"
+  hint.force=true
+ end
  local ok,err=manager.bosses:executeAttack(c[1],c[2],hint,manager:getWorldSnapshot(true))
  return ok and c[2] or tostring(err)
 end
@@ -1069,18 +1424,29 @@ local function setupOrders(ctx)
   end
   if not target then return 0.05 end
   local q=target:GetAbsOrigin()
-  if anchor==b and not b.wcBusy and not b:IsStunned() then
+  if anchor==b and not b.wcBusy and not isHardCC(b) then
    if dist2D(p,q)>C.brute.smashReach then travel(b,q) else halt(b) end
   end
-  if isAlive(m) and not m.wcBusy and not m:IsStunned() then
+  if isAlive(m) and not m.wcBusy and not isHardCC(m) then
    local mp=m:GetAbsOrigin()
    local goal=anchor==b and p+flatDir(q,p)*C.encounter.supportDistance or q+flatDir(q,mp)*380
    if dist2D(mp,q)<150 then
     halt(m)
-    if not m:IsDisarmed() and now()>=nextMelee then
+    if (not m.IsDisarmed or not m:IsDisarmed()) and not m.wcSwingPending and now()>=nextMelee then
      m:FaceTowards(q)
+     if m.StartGesture then m:StartGesture(ACT_DOTA_ATTACK) end
+     m.wcSwingPending=true
      nextMelee=now()+m:GetSecondsPerAttack(false)
-     m:PerformAttack(target,true,true,false,false,false,false,false)
+     local swingTarget=target
+     runTimer(ctx,0.42,function()
+      if ctx.manual or ctx.cleaned or not isAlive(m) or m.wcBusy or isHardCC(m) then return end
+      if m.IsDisarmed and m:IsDisarmed() then return end
+      if not isAlive(swingTarget) or dist2D(m:GetAbsOrigin(),swingTarget:GetAbsOrigin())>260 then return end
+      m:FaceTowards(swingTarget:GetAbsOrigin())
+      m:PerformAttack(swingTarget,true,true,false,false,false,false,false)
+     end,function()
+      if isValid(m) then m.wcSwingPending=nil end
+     end)
     end
    elseif dist2D(mp,goal)>(m.wcDestination and 110 or 150) then
     travel(m,safeGround(m,mp,goal,ctx.manager))
@@ -1113,6 +1479,7 @@ function OgreDuo.buildDefinition()
     brute=nil,
     mage=nil,
     shieldHolder=nil,
+    shieldPressure={ogre_brute=0,ogre_frostmage=0},
     healBeam=nil,
     seq=0,
     cleaned=false,
@@ -1150,6 +1517,7 @@ function OgreDuo.buildDefinition()
        return false
       end,
       execute=function(boss,hint,world) smash(ctx,boss,hint,world) end,
+      onInterrupt=function(boss) if boss.meta.cancelSmash then boss.meta.cancelSmash() end end,
      },
      {
       id="leap_rocks",phases={"duo_active"},
@@ -1173,7 +1541,7 @@ function OgreDuo.buildDefinition()
    })
 
    -- Register Ogre Frostmage in BossPhase
-   manager:registerBoss({
+   ctx.mageBoss=manager:registerBoss({
     id="ogre_frostmage",kind="ogre_frostmage",entity=mage,
     initialPhase="duo_active",globalAttackGap=C.mage.globalAttackGap,
     phases={{id="duo_active",mandatory=false}},
@@ -1194,7 +1562,7 @@ function OgreDuo.buildDefinition()
      {
       id="frost_push",phases={"duo_active"},
       cooldown=C.mage.pushCooldown,initialDelay=C.mage.pushInitialDelay,
-      duration=C.mage.pushWindup+3,priority=9,
+      duration=C.mage.pushWindup+C.mage.pushLength/(C.mage.pushWaveSpeed or 1100)+3,priority=9,
       tags={"knockback","frontal","synergy"},
       canExecute=function(boss,world)
        if not isAlive(ctx.mage) or world.aliveHeroCount==0 then return false end
@@ -1205,28 +1573,48 @@ function OgreDuo.buildDefinition()
        return false
       end,
       execute=function(boss,hint,world) executeMageFrostPush(ctx,boss,hint,world) end,
+      onInterrupt=function(boss) if boss.meta.cancelPush then boss.meta.cancelPush() end end,
      },
      {
       id="frost_shield",phases={"duo_active"},
       cooldown=C.mage.shieldCooldown,initialDelay=C.mage.shieldInitialDelay,
       duration=C.mage.supportWindup+3,priority=7,
       tags={"shield","armor","transferable"},
-      canExecute=function(boss,world) return isAlive(ctx.mage) end,
+      canExecute=function(boss,world)
+       if not isAlive(ctx.mage) then return false end
+       local bruteAlive=isAlive(ctx.brute)
+       local chosen=OgreDuo.chooseShieldRecipient(
+        ctx.shieldHolder,bruteAlive,bruteAlive and ctx.brute:GetHealthPercent() or 0,
+        true,ctx.mage:GetHealthPercent(),ctx.healBeam~=nil,nil,C.mage,ctx.shieldPressure
+       )
+       return chosen~=nil and chosen~=ctx.shieldHolder
+      end,
       execute=function(boss,hint,world) executeMageFrostShield(ctx,boss,hint,world) end,
+      onInterrupt=function(boss) if boss.meta.cancelShield then boss.meta.cancelShield() end end,
      },
     },
    })
 
-   -- Listen to unit_damaged for configurable hero damage interruption threshold during Heal Beam
+   -- Listen to unit_damaged for shield pressure tracking & Heal Beam interruption threshold
    local dmgToken=manager.events:on("unit_damaged",function(ev)
-    if ctx.cleaned or not ctx.healBeam or ev.data.unit~=ctx.mage then return end
+    if ctx.cleaned or not ev.data then return end
+    local unit=ev.data.unit
+    local amt=ev.data.amount or 0
+    if ctx.shieldPressure and amt>0 then
+     if unit==ctx.brute then
+      ctx.shieldPressure.ogre_brute=(ctx.shieldPressure.ogre_brute or 0)+amt
+     elseif unit==ctx.mage then
+      ctx.shieldPressure.ogre_frostmage=(ctx.shieldPressure.ogre_frostmage or 0)+amt
+     end
+    end
+    if not ctx.healBeam or unit~=ctx.mage then return end
     if ev.data.source==ctx.brute then
      if OgreDuo.shouldInterruptHeal("brute_friendly_hit",ctx.healBeam.damageAccum,C.mage) then
       manager:interruptBossAttack("ogre_frostmage","brute_friendly_hit",ctx.brute)
      end
      return
     end
-    ctx.healBeam.damageAccum=ctx.healBeam.damageAccum+(ev.data.amount or 0)
+    ctx.healBeam.damageAccum=ctx.healBeam.damageAccum+amt
     if OgreDuo.shouldInterruptHeal("hero_damage",ctx.healBeam.damageAccum,C.mage) then
      manager:interruptBossAttack("ogre_frostmage","hero_damage",ev.data.source)
     end
@@ -1255,10 +1643,17 @@ function OgreDuo.buildDefinition()
    ctx.cleaned=true
    local bruteBoss=ctx.bruteBoss or (manager.bosses and manager.bosses:getBoss("ogre_brute"))
    if bruteBoss and bruteBoss.meta then
+    if bruteBoss.meta.cancelSmash then bruteBoss.meta.cancelSmash() end
     if bruteBoss.meta.cancelLeap then bruteBoss.meta.cancelLeap() end
     if bruteBoss.meta.cancelFissures then bruteBoss.meta.cancelFissures() end
    end
+   local mageBoss=ctx.mageBoss or (manager.bosses and manager.bosses:getBoss("ogre_frostmage"))
+   if mageBoss and mageBoss.meta then
+    if mageBoss.meta.cancelPush then mageBoss.meta.cancelPush() end
+    if mageBoss.meta.cancelShield then mageBoss.meta.cancelShield() end
+   end
    stopHealBeam(ctx,reason or "cleanup")
+   stopSoundSafe(ctx.mage,C.assets.healLoopSound)
    for _,pair in ipairs(ctx.eventTokens or {}) do
     manager.events:off(pair[1],pair[2])
    end
@@ -1269,10 +1664,11 @@ function OgreDuo.buildDefinition()
     if ctx.brute.RemoveModifierByName then
      ctx.brute:RemoveModifierByName("modifier_wc_ogre_frost_shield")
      ctx.brute:RemoveModifierByName("modifier_wc_ogre_action_lock")
+     ctx.brute:RemoveModifierByName("modifier_wc_ogre_leap_motion")
     end
    end
    if isValid(ctx.mage) then
-    ctx.mage.wcBusy=nil ctx.mage.wcDuo=nil
+    ctx.mage.wcBusy=nil ctx.mage.wcDuo=nil ctx.mage.wcSwingPending=nil
     if ctx.mage.RemoveModifierByName then
      ctx.mage:RemoveModifierByName("modifier_wc_ogre_action_lock")
      ctx.mage:RemoveModifierByName("modifier_wc_ogre_frost_shield")
@@ -1286,6 +1682,7 @@ end
 
 function OgreDuo.init()
  Mods.init()
+ linkOgreMotionModifiers()
  Registry.register(OgreDuo.buildDefinition())
 end
 

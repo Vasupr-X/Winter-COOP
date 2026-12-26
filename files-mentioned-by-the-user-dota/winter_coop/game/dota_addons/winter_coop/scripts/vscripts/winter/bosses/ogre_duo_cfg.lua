@@ -72,12 +72,13 @@ return {
 
   -- 2. Single transferable Frost Shield (Neutral Ogre Ice Armor style, no mana limit)
   shieldCooldown=9.0,         -- minimum pause between transfers (В)
-  shieldInitialDelay=1.5,     -- (П)
+  shieldInitialDelay=9.0,     -- match cooldown so shield doesn't immediately bounce 1.5s after spawn (П)
   shieldArmor=12,             -- bonus physical armor (В)
   shieldSlowMS=-25,           -- attacker move speed slow % (В)
   shieldSlowAS=-25,           -- attacker attack speed slow (В)
   shieldSlowDuration=3.0,     -- attacker slow duration (В)
-  shieldSwitchHpGap=10,       -- HP% difference heuristic for default transfer (П)
+  shieldSwitchHpGap=10,       -- HP% difference threshold for pressure-aware transfer (П)
+  shieldDamagePressureThreshold=350, -- recent damage-taken delta before switching holder (П)
 
   -- 3. Frontal Knockback Strike (can push hero toward Brute's danger zone)
   pushCooldown=10.5,          -- (В)
@@ -87,10 +88,13 @@ return {
   pushWindup=1.25,            -- readable frontal telegraph (П)
   pushLength=520,             -- frontal zone length (П)
   pushWidth=210,              -- frontal zone half-width (П)
+  pushWaveSpeed=1100,         -- matches magnataur_shockwave travel speed (CP1 = dir * 1100) (П)
+  pushTickInterval=0.03,      -- ~33 Hz swept wave-front hit detector (П)
   pushDamage=155,             -- (В)
   pushDistance=400,           -- knockback distance (П)
   pushDuration=0.42,          -- knockback air/slide duration (П)
   pushHeight=95,              -- knockback arc height (П)
+  pushImpactRadius=140,       -- landing frost burst radius (П)
   pushSlowDuration=2.0,       -- brief chill after push (П)
 
   globalAttackGap=2.2,        -- (П)
@@ -112,18 +116,24 @@ return {
   fissure="particles/units/heroes/hero_earthshaker/earthshaker_fissure.vpcf",
   healBeam="particles/units/heroes/hero_pugna/pugna_life_drain.vpcf",
   frostShield="particles/neutral_fx/ogre_magi_frost_armor.vpcf",
+  shieldShardFx="particles/units/heroes/hero_lich/lich_chain_frost.vpcf",
   armorStatus="particles/status_fx/status_effect_frost_armor.vpcf",
   frostNova="particles/units/heroes/hero_lich/lich_frost_nova.vpcf",
   pushWave="particles/units/heroes/hero_magnataur/magnataur_shockwave.vpcf",
 
   -- Sounds
   soundFiles={"earthshaker","pugna","centaur","lich","primal_beast","magnataur"},
+  extraSoundFiles={"soundevents/game_sounds_creeps.vsndevts"},
   smashSound="n_creep_OgreBruiser.Smash.Stun",
+  leapTakeoffSound="Hero_PrimalBeast.Onslaught.Cast",
+  rockLaunchSound="Hero_PrimalBeast.RockThrow.Cast",
   rockImpactSound="Hero_PrimalBeast.RockThrow.Impact",
   fissureSound="Hero_EarthShaker.Fissure",
   healStartSound="Hero_Pugna.LifeDrain.Cast",
   healLoopSound="Hero_Pugna.LifeDrain.Loop",
   shieldSound="Hero_Lich.FrostArmor",
+  shieldHitSound="Hero_Lich.ChainFrostImpact.Hero",
   pushSound="Hero_Lich.FrostNova",
+  pushHitSound="Hero_Lich.ChainFrostImpact.Hero",
  },
 }

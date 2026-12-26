@@ -1,0 +1,895 @@
+-- Standalone L2 regression suite for Boss 2.4.1 (Ogre Brute & Ogre Frostmage) deep polish.
+-- Usage: luajit tools/check_ogre_polish.lua [repoRoot]
+
+local repoRoot = (arg and arg[1] or "."):gsub("\\", "/"):gsub("/+$", "")
+local vscripts = repoRoot .. "/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts"
+package.path = vscripts .. "/?.lua;" .. vscripts .. "/?/init.lua;" .. package.path
+
+local passed, failed = 0, 0
+local function check(name, fn)
+ local ok, err = pcall(fn)
+ if ok then
+  passed = passed + 1
+  print("[PASS] " .. name)
+ else
+  failed = failed + 1
+  print("[FAIL] " .. name .. ": " .. tostring(err))
+ end
+end
+
+local function makeVec(x, y, z)
+ local v = { x = x or 0, y = y or 0, z = z or 0 }
+ return setmetatable(v, {
+  __add = function(a, b) return makeVec(a.x + b.x, a.y + b.y, a.z + b.z) end,
+  __sub = function(a, b) return makeVec(a.x - b.x, a.y - b.y, a.z - b.z) end,
+  __mul = function(a, b)
+   if type(a) == "number" then return makeVec(a * b.x, a * b.y, a * b.z) end
+   return makeVec(a.x * b, a.y * b, a.z * b)
+  end,
+  __index = {
+   Length2D = function(self) return math.sqrt(self.x * self.x + self.y * self.y) end,
+   Normalized = function(self)
+    local l = math.sqrt(self.x * self.x + self.y * self.y)
+    if l < 1e-6 then return makeVec(1, 0, 0) end
+    return makeVec(self.x / l, self.y / l, 0)
+   end,
+   Dot = function(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end,
+  },
+ })
+end
+
+local function dist2D(a, b)
+ local dx, dy = (a.x or 0) - (b.x or 0), (a.y or 0) - (b.y or 0)
+ return math.sqrt(dx * dx + dy * dy)
+end
+
+local function snapshot(t)
+ local out = {}
+ for k, v in pairs(t) do out[k] = v end
+ return out
+end
+
+local function restore(t, snap)
+ for k in pairs(t) do if snap[k] == nil then t[k] = nil end end
+ for k, v in pairs(snap) do t[k] = v end
+end
+
+local function installMockEnv(opts)
+ opts = opts or {}
+ local clock = 10.0
+ local uniqueSeq = 0
+ local thinks = {}
+ local particles = {}
+ local particleSeq = 0
+ local particleEvents = {}
+ local doubleDestroyed = {}
+ local soundsPlayed = {}
+ local soundsStopped = {}
+ local stopSoundOnCalls = {}
+ local damages = {}
+ local units = {}
+ local props = {}
+ local linked = {}
+ local blockedFn = opts.blockedFn or function() return false end
+
+ local function resetStats()
+  particleEvents = {}
+  doubleDestroyed = {}
+  soundsPlayed = {}
+  soundsStopped = {}
+  stopSoundOnCalls = {}
+  damages = {}
+ end
+
+ local function liveParticles()
+  local n = 0
+  for _, p in pairs(particles) do
+   if not p.destroyed and not p.released then n = n + 1 end
+  end
+  return n
+ end
+
+ local function countFx(substr)
+  local n = 0
+  for _, ev in ipairs(particleEvents) do
+   if ev.kind == "create" and ev.path:find(substr, 1, true) then n = n + 1 end
+  end
+  return n
+ end
+
+ local function hasSound(list, name)
+  for _, s in ipairs(list) do if s == name then return true end end
+  return false
+ end
+
+ Vector = function(x, y, z) return makeVec(x, y, z) end
+ VectorToAngles = function(v) return makeVec(0, math.deg(math.atan2(v.y, v.x)), 0) end
+ DoUniqueString = function(p) uniqueSeq = uniqueSeq + 1; return tostring(p) .. "_" .. uniqueSeq end
+ IsServer = function() return true end
+ class = function(base) return base or {} end
+
+ DOTA_TEAM_GOODGUYS = 2
+ DOTA_TEAM_BADGUYS = 3
+ DOTA_TEAM_NEUTRALS = 4
+ DOTA_UNIT_TARGET_TEAM_ENEMY = 2
+ DOTA_UNIT_TARGET_TEAM_BOTH = 3
+ DOTA_UNIT_TARGET_HERO = 1
+ DOTA_UNIT_TARGET_BASIC = 18
+ DOTA_UNIT_TARGET_FLAG_NONE = 0
+ DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES = 16
+ FIND_ANY_ORDER = 0
+ FIND_CLOSEST = 1
+ DAMAGE_TYPE_PHYSICAL = 1
+ DAMAGE_TYPE_MAGICAL = 2
+ PATTACH_ABSORIGIN_FOLLOW = 1
+ PATTACH_WORLDORIGIN = 2
+ PATTACH_POINT_FOLLOW = 4
+ ACT_DOTA_ATTACK = 1503
+ ACT_DOTA_CAST_ABILITY_1 = 1510
+ ACT_DOTA_CAST_ABILITY_2 = 1511
+ ACT_DOTA_FLAIL = 1520
+ LUA_MODIFIER_MOTION_NONE = 0
+ LUA_MODIFIER_MOTION_HORIZONTAL = 1
+ LUA_MODIFIER_MOTION_VERTICAL = 2
+ LUA_MODIFIER_MOTION_BOTH = 3
+ MODIFIER_PROPERTY_DISABLE_TURNING = 1
+ MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS = 2
+ MODIFIER_EVENT_ON_ATTACK_LANDED = 3
+ MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE = 4
+ MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT = 5
+ MODIFIER_PROPERTY_OVERRIDE_ANIMATION = 6
+ MODIFIER_STATE_ROOTED = 1
+ MODIFIER_STATE_DISARMED = 2
+ MODIFIER_STATE_STUNNED = 3
+ MODIFIER_STATE_NO_UNIT_COLLISION = 4
+ MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY = 5
+ MODIFIER_STATE_COMMAND_RESTRICTED = 6
+ DOTA_MOTION_CONTROLLER_PRIORITY_HIGH = 3
+
+ LinkLuaModifier = function(name, file, motion)
+  linked[name] = { file = file, motion = motion }
+  if file == "winter/bosses/modifier_wc_ogre_motion" then
+   pcall(require, "winter.bosses.modifier_wc_ogre_motion")
+  end
+ end
+
+ GetGroundHeight = function(p) return 128 end
+ GetGroundPosition = function(p) return makeVec(p.x, p.y, 128) end
+ FindClearSpaceForUnit = function(u, p)
+  u._pos = makeVec(p.x, p.y, p.z or 128)
+  u._cleared = (u._cleared or 0) + 1
+ end
+ GridNav = {
+  IsBlocked = function(_, p) return blockedFn(p) end,
+  IsTraversable = function(_, p) return not blockedFn(p) end,
+ }
+ ParticleManager = {
+  CreateParticle = function(_, path, attach, owner)
+   particleSeq = particleSeq + 1
+   local id = particleSeq
+   particles[id] = { id = id, path = path, attach = attach, owner = owner, cps = {}, destroyed = false, released = false }
+   particleEvents[#particleEvents + 1] = { kind = "create", id = id, path = path, cp = particles[id].cps }
+   return id
+  end,
+  SetParticleControl = function(_, id, cp, val)
+   if particles[id] then particles[id].cps[cp] = val end
+  end,
+  SetParticleControlEnt = function(_, id, cp, ent)
+   if particles[id] then particles[id].cps[cp] = ent end
+  end,
+  SetParticleControlForward = function(_, id, cp, fwd)
+   if particles[id] then particles[id].fwd = fwd end
+  end,
+  DestroyParticle = function(_, id)
+   local p = particles[id]
+   if not p then return end
+   if p.destroyed then doubleDestroyed[#doubleDestroyed + 1] = id end
+   p.destroyed = true
+  end,
+  ReleaseParticleIndex = function(_, id)
+   local p = particles[id]
+   if p then p.released = true end
+  end,
+ }
+ StopSoundOn = function(snd, unit)
+  stopSoundOnCalls[#stopSoundOnCalls + 1] = { snd = snd, unit = unit }
+ end
+ EmitSoundOnLocationWithCaster = function(_, snd)
+  soundsPlayed[#soundsPlayed + 1] = snd
+ end
+ ApplyDamage = function(tbl)
+  damages[#damages + 1] = tbl
+  if tbl.victim and tbl.victim._hp then
+   tbl.victim._hp = math.max(0, tbl.victim._hp - (tbl.damage or 0))
+  end
+  return tbl.damage or 0
+ end
+ DoEntFireByInstanceHandle = function() end
+ UTIL_Remove = function(e) if e then e._null = true; e._alive = false end end
+ PrecacheUnitByNameSync = function() end
+ PrecacheModel = function() end
+ PrecacheResource = function() end
+
+ local function makeUnit(name, pos, team, isHero)
+  local u = {
+   _name = name,
+   _pos = makeVec(pos.x, pos.y, pos.z or 128),
+   _fwd = makeVec(1, 0, 0),
+   _team = team or DOTA_TEAM_BADGUYS,
+   _hero = isHero == true,
+   _alive = true,
+   _null = false,
+   _hp = 2000,
+   _maxHp = 2000,
+   _hull = name == "npc_winter_ogre_brute" and 88 or 64,
+   _mods = {},
+   _gestures = {},
+   _attacks = 0,
+   _stunned = false,
+   _hexed = false,
+   _disarmed = false,
+   _debuffImmune = false,
+   _magicImmuneCalled = false,
+   _motionReject = opts.rejectMotion == true,
+   _realMotion = opts.realMotion == true,
+  }
+  function u:GetUnitName() return self._name end
+  function u:GetAbsOrigin() return makeVec(self._pos.x, self._pos.y, self._pos.z) end
+  function u:SetAbsOrigin(p) self._pos = makeVec(p.x, p.y, p.z) end
+  function u:GetForwardVector() return makeVec(self._fwd.x, self._fwd.y, self._fwd.z) end
+  function u:SetForwardVector(v) self._fwd = v:Normalized() end
+  function u:FaceTowards(p) local d = p - self._pos; if d:Length2D() > 1 then self._fwd = d:Normalized() end end
+  function u:GetTeamNumber() return self._team end
+  function u:IsAlive() return self._alive and not self._null end
+  function u:IsNull() return self._null end
+  function u:IsHero() return self._hero end
+  function u:IsRealHero() return self._hero end
+  function u:GetHealth() return self._hp end
+  function u:GetMaxHealth() return self._maxHp end
+  function u:GetHealthPercent() return (self._hp / self._maxHp) * 100 end
+  function u:SetHealth(v) self._hp = v end
+  function u:Heal(v) self._hp = math.min(self._maxHp, self._hp + (v or 0)) end
+  function u:GetHullRadius() return self._hull end
+  function u:SetHullRadius(r) self._hull = r end
+  function u:GetModelName() return "mock.vmdl" end
+  function u:GetModelScale() return 1.0 end
+  function u:GetBaseMoveSpeed() return 200 end
+  function u:GetAbilityCount() return 0 end
+  function u:GetAbilityByIndex() return nil end
+  function u:FindAbilityByName() return nil end
+  function u:GetEntityIndex() return 1 end
+  function u:GetPlayerOwnerID() return 0 end
+  function u:SetMaxHealth(v) self._maxHp = v end
+  function u:SetBaseMaxHealth(v) self._maxHp = v end
+  function u:SetBaseDamageMin() end
+  function u:SetBaseDamageMax() end
+  function u:SetPhysicalArmorBaseValue() end
+  function u:SetBaseMagicalResistanceValue() end
+  function u:SetBaseMoveSpeed() end
+  function u:SetControllableByPlayer() end
+  function u:SetOwner() end
+  function u:GetSecondsPerAttack() return 1.65 end
+  function u:GetAverageTrueAttackDamage() return 140 end
+  function u:IsStunned() return self._stunned or self:HasModifier("modifier_stunned") end
+  function u:IsHexed() return self._hexed end
+  function u:IsSilenced() return false end
+  function u:IsDisarmed() return self._disarmed end
+  function u:SetAngles() end
+  function u:IsDebuffImmune() return self._debuffImmune end
+  function u:IsMagicImmune() self._magicImmuneCalled = true; return self._debuffImmune end
+  function u:IsMoving() return false end
+  function u:Stop() end
+  function u:MoveToPosition() end
+  function u:SetIdleAcquire() end
+  function u:SetAcquisitionRange() end
+  function u:StartGesture(g) self._gestures[#self._gestures + 1] = g end
+  function u:StartGestureWithPlaybackRate(g) self._gestures[#self._gestures + 1] = g end
+  function u:FadeGesture() end
+  function u:EmitSound(s) soundsPlayed[#soundsPlayed + 1] = s end
+  function u:StopSound(s) soundsStopped[#soundsStopped + 1] = s end
+  function u:RemoveHorizontalMotionController() self._hmcRemoved = (self._hmcRemoved or 0) + 1 end
+  function u:RemoveVerticalMotionController() self._vmcRemoved = (self._vmcRemoved or 0) + 1 end
+  function u:IsCurrentlyHorizontalMotionControlled() return false end
+  function u:IsCurrentlyVerticalMotionControlled() return false end
+  function u:PerformAttack(target)
+   self._attacks = self._attacks + 1
+   ApplyDamage({ victim = target, attacker = self, damage = 100, damage_type = DAMAGE_TYPE_PHYSICAL })
+  end
+  function u:ForceKill()
+   self._alive = false
+   self._hp = 0
+  end
+  function u:AddNewModifier(caster, ab, name, kv)
+   local cls = rawget(_G, name)
+   if self._realMotion and cls then
+    local mod = setmetatable({}, { __index = cls })
+    mod._name = name
+    mod._caster = caster
+    mod._parent = self
+    mod._null = false
+    mod._fx = {}
+    function mod:GetParent() return self._parent end
+    function mod:GetCaster() return self._caster end
+    function mod:IsNull() return self._null end
+    function mod:AddParticle(fxId) self._fx[#self._fx + 1] = fxId end
+    function mod:_clearFx()
+     for _, id in ipairs(self._fx) do
+      ParticleManager:DestroyParticle(id)
+      ParticleManager:ReleaseParticleIndex(id)
+     end
+     self._fx = {}
+    end
+    function mod:Destroy()
+     if self._null then return end
+     self._null = true
+     if self._parent._mods[name] == self then self._parent._mods[name] = nil end
+     self:_clearFx()
+     if self.OnDestroy then self:OnDestroy() end
+    end
+    function mod:ApplyHorizontalMotionController() return not self._parent._motionReject end
+    function mod:ApplyVerticalMotionController() return not self._parent._motionReject end
+    self._mods[name] = mod
+    if mod.OnCreated then mod:OnCreated(kv or {}) end
+    return mod
+   end
+   local mod = { _name = name, _kv = kv, _null = false, _fx = {} }
+   function mod:IsNull() return self._null end
+   function mod:AddParticle(fxId) self._fx[#self._fx + 1] = fxId end
+   function mod:_clearFx()
+    for _, id in ipairs(self._fx) do
+     ParticleManager:DestroyParticle(id)
+     ParticleManager:ReleaseParticleIndex(id)
+    end
+    self._fx = {}
+   end
+   function mod:Destroy() self._null = true; self:_clearFx(); if u._mods[name] == self then u._mods[name] = nil end end
+   self._mods[name] = mod
+   return mod
+  end
+  function u:HasModifier(name) return self._mods[name] ~= nil end
+  function u:FindModifierByName(name) return self._mods[name] end
+  function u:RemoveModifierByName(name)
+   local m = self._mods[name]
+   if m then m._null = true; self._mods[name] = nil; if m._clearFx then m:_clearFx() end; if m.OnDestroy then m:OnDestroy() end end
+  end
+  units[#units + 1] = u
+  return u
+ end
+
+ CreateUnitByName = function(name, pos, _, _, _, team) return makeUnit(name, pos, team, false) end
+ CreateUnitByNameAsync = function(name, pos, _, _, _, team, cb)
+  local u = makeUnit(name, pos, team, false)
+  if cb then cb(u) end
+ end
+ SpawnEntityFromTableSynchronous = function(cls, kv)
+  local e = makeUnit(cls, kv and kv.origin or makeVec(0, 0, 128), DOTA_TEAM_NEUTRALS, false)
+  props[#props + 1] = { cls = cls, model = kv and kv.model, ent = e }
+  return e
+ end
+ FindUnitsInRadius = function(team, center, _, radius)
+  local res = {}
+  for _, u in ipairs(units) do
+   if u:IsAlive() and u._team ~= team and u._team ~= DOTA_TEAM_NEUTRALS and dist2D(u._pos, center) <= radius then
+    res[#res + 1] = u
+   end
+  end
+  return res
+ end
+ FindUnitsInLine = function(team, p1, p2, _, width)
+  local d = p2 - p1
+  local len = d:Length2D()
+  local dir = len > 0.001 and d:Normalized() or makeVec(1, 0, 0)
+  local side = makeVec(-dir.y, dir.x, 0)
+  local res = {}
+  for _, u in ipairs(units) do
+   if u:IsAlive() and u._team ~= team and u._team ~= DOTA_TEAM_NEUTRALS then
+    local rel = u._pos - p1
+    local along = rel:Dot(dir)
+    local lat = math.abs(rel:Dot(side))
+    if along >= -width and along <= len + width and lat <= width then
+     res[#res + 1] = u
+    end
+   end
+  end
+  return res
+ end
+
+ GameRules = {
+  GetGameTime = function() return clock end,
+  IsGamePaused = function() return false end,
+  GetGameModeEntity = function()
+   return {
+    SetContextThink = function(_, key, fn, delay)
+     if fn == nil then thinks[key] = nil
+     else thinks[key] = { fn = fn, nextAt = clock + (delay or 0) } end
+    end,
+   }
+  end,
+ }
+
+ local function stepThinks()
+  local ran = {}
+  for k, th in pairs(thinks) do
+   if th and th.nextAt <= clock + 1e-6 then ran[#ran + 1] = k end
+  end
+  table.sort(ran)
+  for _, k in ipairs(ran) do
+   local th = thinks[k]
+   if th and th.nextAt <= clock + 1e-6 then
+    local ok, ret = pcall(th.fn)
+    if not ok then error("think error (" .. k .. "): " .. tostring(ret)) end
+    if type(ret) == "number" then th.nextAt = clock + ret
+    else thinks[k] = nil end
+   end
+  end
+ end
+
+ local function advance(dt, step)
+  step = step or 0.015
+  local target = clock + dt
+  while clock < target - 1e-6 do
+   clock = math.min(target, clock + step)
+   stepThinks()
+   -- Pump active motion controllers if present on units.
+   for _, u in ipairs(units) do
+    for _, m in pairs(u._mods) do
+     if not m._null then
+      if m.UpdateHorizontalMotion then m:UpdateHorizontalMotion(u, step) end
+      if not m._null and m.UpdateVerticalMotion then m:UpdateVerticalMotion(u, step) end
+     end
+    end
+   end
+  end
+ end
+
+ return {
+  getTime = function() return clock end,
+  advance = advance,
+  makeUnit = makeUnit,
+  particles = particles,
+  particleEvents = function() return particleEvents end,
+  doubleDestroyed = function() return doubleDestroyed end,
+  liveParticles = liveParticles,
+  countFx = countFx,
+  soundsPlayed = function() return soundsPlayed end,
+  soundsStopped = function() return soundsStopped end,
+  stopSoundOnCalls = function() return stopSoundOnCalls end,
+  hasSound = hasSound,
+  damages = function() return damages end,
+  linked = linked,
+  props = props,
+  resetStats = resetStats,
+  makeManager = function(heroMap)
+   local Manager = require("winter.encounters.manager")
+   local Arena = require("winter.arena")
+   local Combat = require("winter.combat")
+   local Run = require("winter.run")
+   Arena.center = makeVec(0, 0, 128); Arena.foes = {}; Arena.pending = {}; Arena.units = {}
+   Arena.clear = function() Arena.foes = {}; Arena.pending = {}; Arena.units = {} end
+   local mgr = Manager.new({ timeFn = function() return clock end, traceEnabled = false })
+   mgr:bind({ arena = Arena, combat = Combat, run = Run, runState = Run.new(), team = heroMap or {} })
+   return mgr
+  end,
+ }
+end
+
+local function withEnv(opts, fn)
+ local gSnap = snapshot(_G)
+ local pSnap = snapshot(package.loaded)
+ local ok, err = pcall(function()
+  local env = installMockEnv(opts)
+  fn(env)
+ end)
+ restore(_G, gSnap)
+ restore(package.loaded, pSnap)
+ if not ok then error(err, 0) end
+end
+
+-- 1. Strict Client-VM isolation check for modifier_wc_ogre_motion.lua and ogre_duo_modifiers.lua
+check("Client-VM sandbox: modifier_wc_ogre_motion & ogre_duo_modifiers zero top-level require/globals", function()
+ local function runInClientVM(relPath)
+  local full = vscripts .. "/" .. relPath
+  local chunk, lerr = loadfile(full)
+  assert(chunk, "loadfile failed for " .. relPath .. ": " .. tostring(lerr))
+  local env = {
+   IsServer = function() return false end,
+   IsClient = function() return true end,
+   class = function(base) return base or {} end,
+   require = function(m) error("Client-VM illegal require(" .. tostring(m) .. ") in " .. relPath) end,
+   rawget = rawget,
+   type = type,
+   tonumber = tonumber,
+   tostring = tostring,
+   ipairs = ipairs,
+   pairs = pairs,
+   math = math,
+   pcall = pcall,
+   print = print,
+   Vector = function(x, y, z) return makeVec(x, y, z) end,
+  }
+  env._G = env
+  setfenv(chunk, env)
+  local ret = chunk()
+  return env, ret
+ end
+
+ local mEnv = runInClientVM("winter/bosses/modifier_wc_ogre_motion.lua")
+ assert(mEnv.modifier_wc_ogre_leap_motion and mEnv.modifier_wc_ogre_push_motion, "Missing motion modifier classes")
+ local oEnv = runInClientVM("winter/bosses/ogre_duo_modifiers.lua")
+ assert(oEnv.modifier_wc_ogre_frost_shield:GetModifierPhysicalArmorBonus() == 12, "Client-VM shield armor fallback mismatch")
+ assert(oEnv.modifier_wc_ogre_frost_shield:GetStatusEffectName():find("status_effect_frost_armor.vpcf", 1, true), "Client-VM status effect fallback mismatch")
+ assert(oEnv.modifier_wc_ogre_frost_slow:GetModifierMoveSpeedBonus_Percentage() == -25, "Client-VM MS slow fallback mismatch")
+ assert(oEnv.modifier_wc_ogre_frost_slow:GetModifierAttackSpeedBonus_Constant() == -25, "Client-VM AS slow fallback mismatch")
+end)
+
+-- 2. Audio, precache & StopSoundOn paired with StopSound
+check("Precache creeps soundfile + leap/rock sounds + paired StopSoundOn/StopSound", function()
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  local precached = { soundfile = {}, particle = {} }
+  PrecacheResource = function(kind, path)
+   if precached[kind] then precached[kind][path] = true end
+  end
+  OgreDuo.precache({})
+  assert(precached.soundfile["soundevents/game_sounds_creeps.vsndevts"], "Missing game_sounds_creeps.vsndevts precache")
+  assert(precached.particle[C.assets.shieldShardFx], "Missing shieldShardFx precache")
+
+  OgreDuo.init()
+  assert(env.linked.modifier_wc_ogre_leap_motion and env.linked.modifier_wc_ogre_leap_motion.motion == LUA_MODIFIER_MOTION_BOTH, "leap motion not linked as MOTION_BOTH")
+  assert(env.linked.modifier_wc_ogre_push_motion and env.linked.modifier_wc_ogre_push_motion.motion == LUA_MODIFIER_MOTION_BOTH, "push motion not linked as MOTION_BOTH")
+
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(450, 0, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local bruteBoss = mgr.bosses:getBoss("ogre_brute")
+  bruteBoss.entity:SetHealth(700)
+  local w = mgr:getWorldSnapshot(true)
+
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "heal_beam", { target = hero }, w) == true)
+  env.advance(C.mage.supportWindup + 0.35)
+  assert(env.hasSound(env.soundsPlayed(), C.assets.healLoopSound), "Heal loop sound not started")
+  mgr:interruptBossAttack("ogre_frostmage", "brute_friendly_hit")
+  assert(env.hasSound(env.soundsStopped(), C.assets.healLoopSound), "StopSound not called for heal loop")
+  local foundStopOn = false
+  for _, c in ipairs(env.stopSoundOnCalls()) do
+   if c.snd == C.assets.healLoopSound then foundStopOn = true end
+  end
+  assert(foundStopOn, "StopSoundOn not called for heal loop")
+
+  assert(mgr.bosses:executeAttack("ogre_brute", "leap_rocks", { pos = hero:GetAbsOrigin() }, w) == true)
+  env.advance(C.brute.leapWindup + 0.1)
+  assert(env.hasSound(env.soundsPlayed(), C.assets.leapTakeoffSound), "Missing leap takeoff sound")
+  env.advance(C.brute.leapDuration + 0.2)
+  assert(env.hasSound(env.soundsPlayed(), C.assets.rockLaunchSound), "Missing rock launch sound")
+  mgr:abort("cleanup")
+  assert(env.liveParticles() == 0 and #env.doubleDestroyed() == 0, "Leaked/double-destroyed FX after leap+heal test")
+ end)
+end)
+
+-- 3. Real LUA_MODIFIER_MOTION_BOTH for Brute Leap + rejection fallback + interrupt safety
+check("Brute Leap real MOTION_BOTH arc, interrupt, and rejection fallback", function()
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(450, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local brute = mgr.bosses:getBoss("ogre_brute").entity
+  local startX = brute:GetAbsOrigin().x
+  local peakZ = 128
+  assert(mgr.bosses:executeAttack("ogre_brute", "leap_rocks", { pos = makeVec(450, 120, 128) }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.brute.leapWindup + 0.05)
+  assert(brute:HasModifier("modifier_wc_ogre_leap_motion"), "Brute must use modifier_wc_ogre_leap_motion")
+  local mod = brute:FindModifierByName("modifier_wc_ogre_leap_motion")
+  assert(mod._hActive and mod._vActive, "Both H and V motion controllers must be active")
+  for _ = 1, 20 do
+   env.advance(0.05)
+   peakZ = math.max(peakZ, brute:GetAbsOrigin().z)
+  end
+  assert(peakZ > 350, "Expected parabolic Z peak > 350, got " .. tostring(peakZ))
+  env.advance(0.6)
+  assert(not brute:HasModifier("modifier_wc_ogre_leap_motion"), "Leap modifier must destroy on landing")
+  assert(brute:GetAbsOrigin().x > startX + 300, "Brute must land near target destination")
+  assert((brute._cleared or 0) > 0, "Expected FindClearSpaceForUnit on landing")
+  mgr:abort("done")
+ end)
+
+ -- Interrupt test: OnHorizontalMotionInterrupted skips landing impact & clear space
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(450, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local brute = mgr.bosses:getBoss("ogre_brute").entity
+  assert(mgr.bosses:executeAttack("ogre_brute", "leap_rocks", { pos = makeVec(450, 120, 128) }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.brute.leapWindup + 0.1)
+  local mod = assert(brute:FindModifierByName("modifier_wc_ogre_leap_motion"))
+  env.resetStats()
+  mod:OnHorizontalMotionInterrupted()
+  assert(not brute:HasModifier("modifier_wc_ogre_leap_motion"), "Interrupted leap must remove modifier")
+  assert((brute._cleared or 0) == 0, "Interrupted leap must skip FindClearSpaceForUnit")
+  assert(#env.damages() == 0, "Interrupted leap must NOT deal landing damage")
+  local nonShieldLive = 0
+  for _, p in pairs(env.particles) do
+   if not p.destroyed and not p.released and not p.path:find("ogre_magi_frost_armor.vpcf", 1, true) then
+    nonShieldLive = nonShieldLive + 1
+   end
+  end
+  assert(nonShieldLive == 0, "Interrupted leap leaked non-shield particles: " .. nonShieldLive)
+  mgr:abort("done")
+  assert(env.liveParticles() == 0, "Leaked particles after abort: " .. env.liveParticles())
+ end)
+
+ -- Rejection fallback test: mock rejects motion controllers -> safe timer arc lands cleanly
+ withEnv({ realMotion = true, rejectMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(450, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local brute = mgr.bosses:getBoss("ogre_brute").entity
+  assert(mgr.bosses:executeAttack("ogre_brute", "leap_rocks", { pos = makeVec(450, 120, 128) }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.brute.leapWindup + C.brute.leapDuration + 0.3)
+  assert(brute:GetAbsOrigin().x > 200, "Fallback leap must still move Brute to landing zone")
+  assert((brute._cleared or 0) > 0, "Fallback leap must land safely")
+  mgr:abort("done")
+ end)
+end)
+
+-- 4. Swept Frost Push timing sync, perimeter telegraph, real MOTION_BOTH knockback & GridNav clamp
+check("Swept Frost Push hits progressively + real push MOTION_BOTH + GridNav wall stop", function()
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  -- Mage spawns at (+340, +120). Place Hero A at 110u ahead (+450) and Hero B at 440u ahead (+780), Hero C behind (+240).
+  local heroA = env.makeUnit("npc_dota_hero_sven", makeVec(450, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local heroB = env.makeUnit("npc_dota_hero_axe", makeVec(780, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local heroRear = env.makeUnit("npc_dota_hero_lina", makeVec(240, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = heroA, [1] = heroB, [2] = heroRear })
+  mgr:start("ogre_duo", 1, env.getTime())
+  env.resetStats()
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "frost_push", { target = heroA }, mgr:getWorldSnapshot(true)) == true)
+  assert(env.countFx("wisp_tether.vpcf") == 0, "Must never use wisp_tether telegraph")
+  assert(env.countFx("ogre_bruiser_smash_telegraph_debris.vpcf") >= 9, "Expected perimeter+chevron debris telegraph")
+  assert(env.countFx("ogre_bruiser_smash_telegraph_rocks.vpcf") >= 2, "Expected lane rocks telegraph")
+
+  -- Just after release (~0.02s into wave, front ~22u): NOBODY hit yet!
+  env.advance(C.mage.pushWindup + 0.02)
+  assert(#env.damages() == 0, "Swept Frost Push must NOT hit targets instantaneously at release!")
+
+  -- Advance to ~0.14s into wave (front ~154u): Hero A (110u) MUST be hit, Hero B (440u) MUST NOT!
+  env.advance(0.12)
+  local aHits, bHits, rHits = 0, 0, 0
+  for _, d in ipairs(env.damages()) do
+   if d.victim == heroA then aHits = aHits + 1 end
+   if d.victim == heroB then bHits = bHits + 1 end
+   if d.victim == heroRear then rHits = rHits + 1 end
+  end
+  assert(aHits == 1 and bHits == 0 and rHits == 0, string.format("Expected A=1,B=0,Rear=0 at ~154u, got %d,%d,%d", aHits, bHits, rHits))
+  assert(heroA:HasModifier("modifier_wc_ogre_push_motion"), "Hero A must receive modifier_wc_ogre_push_motion")
+  assert(heroA:HasModifier("modifier_wc_ogre_frost_slow"), "Hero A must receive frost slow")
+
+  -- Complete wave + knockback
+  env.advance(0.85)
+  aHits, bHits, rHits = 0, 0, 0
+  for _, d in ipairs(env.damages()) do
+   if d.victim == heroA then aHits = aHits + 1 end
+   if d.victim == heroB then bHits = bHits + 1 end
+   if d.victim == heroRear then rHits = rHits + 1 end
+  end
+  assert(aHits == 1 and bHits == 1 and rHits == 0, string.format("Expected A=1,B=1,Rear=0 after wave, got %d,%d,%d", aHits, bHits, rHits))
+  assert(heroA:GetAbsOrigin().x > 800, "Hero A should be knocked back ~400u, got x=" .. heroA:GetAbsOrigin().x)
+  assert(heroB:GetAbsOrigin().x > 1130, "Hero B should be knocked back ~400u, got x=" .. heroB:GetAbsOrigin().x)
+  assert(env.hasSound(env.soundsPlayed(), C.assets.pushHitSound), "Push landing/hit sound missing")
+  mgr:abort("done")
+  assert(env.liveParticles() == 0 and #env.doubleDestroyed() == 0, "Frost push leaked particles")
+ end)
+
+ -- Wall clamp test
+ withEnv({
+  realMotion = true,
+  blockedFn = function(p) return p.x > 600 end,
+ }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(450, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "frost_push", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.mage.pushWindup + 1.0)
+  assert(hero:GetAbsOrigin().x <= 600.5, "GridNav wall must clamp knockback <= 600, got " .. hero:GetAbsOrigin().x)
+  mgr:abort("done")
+ end)
+end)
+
+-- 5. Progressive Growing Fissures (no full-920u on step 0), unified damage types, IsDebuffImmune, onInterrupt & pause-abort safety
+check("Growing Fissures progressive segments + unified damage types + IsDebuffImmune + onInterrupt", function()
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(-340 + 140, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  hero._debuffImmune = true
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local bruteBoss = mgr.bosses:getBoss("ogre_brute")
+  local mageBoss = mgr.bosses:getBoss("ogre_frostmage")
+  for _, pid in ipairs({ "smash", "leap_rocks", "four_fissures" }) do
+   assert(type(bruteBoss.patterns[pid].onInterrupt) == "function", "Missing onInterrupt on brute/" .. pid)
+  end
+  for _, pid in ipairs({ "heal_beam", "frost_push", "frost_shield" }) do
+   assert(type(mageBoss.patterns[pid].onInterrupt) == "function", "Missing onInterrupt on mage/" .. pid)
+  end
+
+  -- Smash uses IsDebuffImmune (never deprecated IsMagicImmune) and physical friendly fire
+  mageBoss.entity:SetAbsOrigin(makeVec(-250, 120, 128))
+  assert(mgr.bosses:executeAttack("ogre_brute", "smash", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.brute.smashWindup + 0.05)
+  assert(not hero._magicImmuneCalled, "smash must use IsDebuffImmune instead of deprecated IsMagicImmune")
+  assert(not hero:HasModifier("modifier_stunned"), "debuff-immune hero must not be stunned by smash")
+  local sawPhysFriendly = false
+  for _, d in ipairs(env.damages()) do
+   if d.victim == mageBoss.entity and d.damage_type == DAMAGE_TYPE_PHYSICAL then sawPhysFriendly = true end
+  end
+  assert(sawPhysFriendly, "smash friendly fire must be DAMAGE_TYPE_PHYSICAL")
+
+  -- Four Fissures: step 0 creates short 115u segment ONLY (no full-920u instant fissure!), grows monotonically
+  env.resetStats()
+  mageBoss.entity:SetAbsOrigin(makeVec(-110, 120, 128))
+  mgr:interruptBossAttack("ogre_brute", "reset_for_fissure")
+  assert(mgr.bosses:executeAttack("ogre_brute", "four_fissures", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.brute.fissureWindup + 0.02)
+  local sawShortSeg, sawFullPremature = false, false
+  for _, ev in ipairs(env.particleEvents()) do
+   if ev.kind == "create" and ev.path:find("earthshaker_fissure.vpcf", 1, true) then
+    local cp0, cp1 = ev.cp[0], ev.cp[1]
+    if cp0 and cp1 then
+     local segLen = dist2D(cp0, cp1)
+     if segLen > C.brute.fissureStepLength * 2 then sawFullPremature = true
+     elseif segLen > 50 then sawShortSeg = true end
+    end
+   end
+  end
+  assert(sawShortSeg and not sawFullPremature, "Fissure must grow per-segment without premature full-920u VFX on step 0")
+  local sawMagFriendly = false
+  for _, d in ipairs(env.damages()) do
+   if d.victim == mageBoss.entity and d.damage_type == DAMAGE_TYPE_MAGICAL then sawMagFriendly = true end
+  end
+  assert(sawMagFriendly, "fissure friendly fire must match hero DAMAGE_TYPE_MAGICAL")
+
+  -- Verify grownSegments increases step-by-step
+  local firstObj
+  for _, o in pairs(mgr.objects.objects or {}) do if o.kind == "ogre_fissure_wall" then firstObj = o end end
+  assert(firstObj and firstObj.meta.grownSegments < C.brute.fissureSegments, "Fissure must still be growing right after step 1")
+  env.advance(C.brute.fissureStepTime * C.brute.fissureSegments + 0.1)
+  assert(firstObj.meta.grownSegments == C.brute.fissureSegments, "Fissure must finish growing all segments")
+
+  -- Verify fissureHit is one-shot popped (released immediately, never left live!)
+  for _, p in pairs(env.particles) do
+   if p.path:find("primal_beast_pulverize_hit.vpcf", 1, true) then
+    assert(p.released, "fissureHit must be released immediately as one-shot popParticle")
+   end
+  end
+
+  mgr:abort("done")
+  assert(env.liveParticles() == 0 and #env.doubleDestroyed() == 0, "Fissures leaked FX on abort")
+ end)
+
+ -- Verify execute mismatch during fissurePause cleans up without hanging boss!
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(100, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local bruteBoss = mgr.bosses:getBoss("ogre_brute")
+  assert(mgr.bosses:executeAttack("ogre_brute", "four_fissures", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.brute.fissureWindup + 0.1)
+  -- Simulate external attack overwrite during fissurePause
+  bruteBoss.activeAttack = { id = "other_attack" }
+  env.advance(C.brute.fissurePause + C.brute.fissureWindup + 0.2)
+  assert(bruteBoss.meta.cancelFissures == nil, "Stale cancelFissures must be cleared after mismatch")
+  assert(not bruteBoss.entity.wcBusy, "wcBusy must be cleared after mismatch")
+  mgr:abort("done")
+ end)
+end)
+
+-- 6. Frost Shield non-pingpong pressure logic, shard transfer cue, attacker impact FX/sound, Mage melee guards & ogre.cancel_active
+check("Frost Shield pressure logic + shard FX + attacker FX + Mage melee + ogre.cancel_active", function()
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  assert(C.mage.shieldInitialDelay >= C.mage.shieldCooldown, "shieldInitialDelay must prevent immediate 1.5s bounce")
+  -- Equal HP, no pressure -> HOLD current holder (no ping-pong!)
+  assert(OgreDuo.chooseShieldRecipient("ogre_brute", true, 85, true, 85, false, nil, C.mage, { ogre_brute = 0, ogre_frostmage = 0 }) == "ogre_brute")
+  assert(OgreDuo.chooseShieldRecipient("ogre_frostmage", true, 85, true, 85, false, nil, C.mage, { ogre_brute = 100, ogre_frostmage = 100 }) == "ogre_frostmage")
+  -- Heavy damage pressure on other boss -> SWITCH!
+  assert(OgreDuo.chooseShieldRecipient("ogre_brute", true, 85, true, 85, false, nil, C.mage, { ogre_brute = 50, ogre_frostmage = 500 }) == "ogre_frostmage")
+
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(420, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local brute = mgr.bosses:getBoss("ogre_brute").entity
+  local mage = mgr.bosses:getBoss("ogre_frostmage").entity
+
+  -- Shield transfer spawns frost-shard orb and pops nova
+  env.resetStats()
+  OgreDuo.applySingleShield(mgr.active.ogreCtx, "ogre_frostmage")
+  assert(env.countFx("lich_chain_frost.vpcf") == 1, "Shield transfer must launch frost-shard orb FX")
+  assert(env.countFx("lich_frost_nova.vpcf") >= 1, "Shield transfer must pop frost nova FX")
+  env.advance(0.45)
+
+  -- Attacker hitting shielded ogre gets frost slow + impact FX + sound
+  require("winter.bosses.ogre_duo_modifiers")
+  env.resetStats()
+  local shieldMod = setmetatable({ _parent = mage }, { __index = modifier_wc_ogre_frost_shield })
+  function shieldMod:GetParent() return self._parent end
+  shieldMod:OnAttackLanded({ target = mage, attacker = hero })
+  assert(hero:HasModifier("modifier_wc_ogre_frost_slow"), "Attacker must receive frost slow")
+  assert(env.countFx("lich_frost_nova.vpcf") == 1, "Shield hit must pop frost impact FX")
+  assert(env.hasSound(env.soundsPlayed(), C.assets.shieldHitSound), "Shield hit must emit frost impact sound")
+
+  -- Mage melee respects hex & disarm and plays ACT_DOTA_ATTACK before PerformAttack
+  mage._hexed = true
+  mage._attacks = 0
+  env.advance(0.6)
+  assert(mage._attacks == 0, "Hexed Mage must not melee attack")
+  mage._hexed = false
+  mage._disarmed = true
+  env.advance(0.6)
+  assert(mage._attacks == 0, "Disarmed Mage must not melee attack")
+  mage._disarmed = false
+  mage._gestures = {}
+  -- Order tick runs every 0.4s; swing lands 0.42s after ACT_DOTA_ATTACK gesture.
+  local sawAtkGesture = false
+  for _ = 1, 10 do
+   env.advance(0.05)
+   for _, g in ipairs(mage._gestures) do if g == ACT_DOTA_ATTACK then sawAtkGesture = true end end
+   if sawAtkGesture then break end
+  end
+  assert(sawAtkGesture, "Mage melee must play ACT_DOTA_ATTACK before PerformAttack")
+  assert(mage._attacks == 0, "Mage melee must NOT hit instantaneously on frame 0")
+  env.advance(0.5)
+  assert(mage._attacks >= 1, "Mage melee should land after attack animation point")
+
+  -- ogre.cancel_active test tool registration & active cancellation
+  local TT = require("winter.test_tools").new({
+   team = { [0] = hero },
+   encounters = mgr,
+   arena = mgr.arena,
+  })
+  require("winter.hero_polish_test_tools").init(TT)
+  local Mode = require("winter.mode_cfg")
+  local prevMode = Mode.current
+  Mode.current = "test"
+  assert(TT.actions["ogre.cancel_active"] ~= nil, "Missing ogre.cancel_active action")
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "frost_push", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  local okCancel, cancelMsg = TT:execute(0, "ogre.cancel_active", {})
+  Mode.current = prevMode
+  assert(okCancel == true and cancelMsg == "cancelled", "ogre.cancel_active failed: " .. tostring(cancelMsg))
+  assert(mgr.bosses:getBoss("ogre_frostmage").activeAttack == nil, "cancel_active must clear activeAttack")
+  assert(not mage.wcBusy, "cancel_active must clear mage.wcBusy")
+  local nonShieldLive = 0
+  for _, p in pairs(env.particles) do
+   if not p.destroyed and not p.released and not p.path:find("ogre_magi_frost_armor.vpcf", 1, true) then
+    nonShieldLive = nonShieldLive + 1
+   end
+  end
+  assert(nonShieldLive == 0, "cancel_active must clear active telegraph particles, left " .. nonShieldLive)
+  mgr:abort("done")
+  assert(env.liveParticles() == 0, "Leaked particles after abort: " .. env.liveParticles())
+ end)
+end)
+
+print(string.format("\n=== check_ogre_polish: %d PASS, %d FAIL ===", passed, failed))
+if failed > 0 then os.exit(1) end
+os.exit(0)

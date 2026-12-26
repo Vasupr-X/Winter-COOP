@@ -37,7 +37,7 @@ end
 
 local function ogre(ctx,name)
  local msg=require("winter.bosses.ogre_duo").debugCommand(ctx.encounters,name,ctx.hero)
- return msg=="smash" or msg=="leap_rocks" or msg=="four_fissures" or msg=="heal_beam" or msg=="frost_push" or msg=="frost_shield",msg
+ return msg=="smash" or msg=="leap_rocks" or msg=="four_fissures" or msg=="heal_beam" or msg=="frost_push" or msg=="frost_shield" or msg=="cancelled",msg
 end
 function M.init(TT)
  if not TT then return end
@@ -117,6 +117,11 @@ function M.init(TT)
    {
     id="ogre.force_mage_shield",label="Чародей: Перебросить щит",category="bosses",requiresTarget="encounter",
     run=function(ctx) return ogre(ctx,"shield")
+    end,
+   },
+   {
+    id="ogre.cancel_active",label="Ogre: Отменить активные атаки и телеграфы",category="bosses",requiresTarget="encounter",
+    run=function(ctx) return ogre(ctx,"cancel")
     end,
    },
   },
