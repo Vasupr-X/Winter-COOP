@@ -1,5 +1,21 @@
 return function(R)
 local X,C=R.X,R.C
+X.fx=X.fx or {}
+-- Benevolent Companion Arcana Io Portal Pair visuals (VPK vpk_paths.txt:70378-70449; UNVERIFIED_CP pending L3 check)
+X.fx.portalA=X.fx.portalA or "particles/econ/items/wisp/wisp_relocate_marker_ti7.vpcf"
+X.fx.portalB=X.fx.portalB or "particles/econ/items/wisp/wisp_relocate_marker_ti7_endpoint.vpcf"
+X.fx.portalTp=X.fx.portalTp or "particles/econ/items/wisp/wisp_relocate_teleport_ti7.vpcf"
+X.fx.portalTpOut=X.fx.portalTpOut or "particles/econ/items/wisp/wisp_relocate_teleport_ti7_out.vpcf"
+-- Batrider Napalm pool & Flamebreak debuff visuals (VPK vpk_paths.txt:82593, 82550; UNVERIFIED_CP pending L3 check)
+X.fx.oilPool=X.fx.oilPool or "particles/units/heroes/hero_batrider/batrider_oil_pool.vpcf"
+X.fx.batBurn=X.fx.batBurn or "particles/units/heroes/hero_batrider/batrider_flamebreak_debuff.vpcf"
+if LinkLuaModifier then
+ LinkLuaModifier("modifier_wc_walrus_launch","winter/modifier_wc_walrus_motion",LUA_MODIFIER_MOTION_BOTH)
+ LinkLuaModifier("modifier_wc_walrus_kick","winter/modifier_wc_walrus_motion",LUA_MODIFIER_MOTION_BOTH)
+ LinkLuaModifier("modifier_wc_lasso_reverse_orbit","winter/modifier_wc_lasso_reverse",LUA_MODIFIER_MOTION_HORIZONTAL)
+ LinkLuaModifier("modifier_wc_lasso_reverse_throw","winter/modifier_wc_lasso_reverse",LUA_MODIFIER_MOTION_BOTH)
+ LinkLuaModifier("modifier_wc_bat_burn","winter/modifier_wc_lasso_reverse",LUA_MODIFIER_MOTION_NONE)
+end
 local IoR7=require("winter.io_r7")
 local B,I,F={},{},{}
 R.modules.brewmaster=B R.modules.wisp=I R.modules.batrider=F
@@ -15,9 +31,9 @@ B.CFG={
  clapMinRadius=400,
  clapLaunchDuration=0.75,
  clapLaunchHeight=380,
- clapKnockbackDist=280,
- clapKnockbackDur=0.34,
- clapKnockbackHeight=110,
+ clapKnockbackDist=750,
+ clapKnockbackDur=0.60,
+ clapKnockbackHeight=180,
  staggerFracBase=0.30,
  staggerFracShard=0.50,
  staggerDuration=5.0,
@@ -64,17 +80,27 @@ R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
  for _,v in ipairs(X.all(h,origin,radius)) do
   if v.winterFoe and X.live(v) then
    if B.CFG.clapBonusDamage>0 then X.hurt(h,a,v,B.CFG.clapBonusDamage,false) end
-   if not v.boss and X.live(v) then
+   if not v.boss and not v.winterBoss and X.live(v) then
     local vp=v:GetAbsOrigin()
     X.pop("brewpop",vp,96)
-    X.arc(h,a,v,vp,B.CFG.clapLaunchDuration,B.CFG.clapLaunchHeight,function() end)
+    local canLaunch=(not v.IsCurrentlyHorizontalMotionControlled or not v:IsCurrentlyHorizontalMotionControlled())
+     and (not v.IsCurrentlyVerticalMotionControlled or not v:IsCurrentlyVerticalMotionControlled())
+     and (not v.HasModifier or not v:HasModifier("modifier_wc_walrus_launch"))
+    if canLaunch then
+     v:AddNewModifier(h,a,"modifier_wc_walrus_launch",{duration=B.CFG.clapLaunchDuration,height=B.CFG.clapLaunchHeight})
+    end
    end
   end
  end
  local backDir=-h:GetForwardVector() backDir.z=0
  if backDir:Length2D()>0.1 then
-  local backPos=X.safe(h,origin,origin+backDir:Normalized()*B.CFG.clapKnockbackDist)
-  X.arc(h,a,h,backPos,B.CFG.clapKnockbackDur,B.CFG.clapKnockbackHeight,function() end)
+  local bd=backDir:Normalized()
+  local canKick=(not h.IsCurrentlyHorizontalMotionControlled or not h:IsCurrentlyHorizontalMotionControlled())
+   and (not h.IsCurrentlyVerticalMotionControlled or not h:IsCurrentlyVerticalMotionControlled())
+   and (not h.HasModifier or not h:HasModifier("modifier_wc_walrus_kick"))
+  if canKick then
+   h:AddNewModifier(h,a,"modifier_wc_walrus_kick",{duration=B.CFG.clapKnockbackDur,distance=B.CFG.clapKnockbackDist,height=B.CFG.clapKnockbackHeight,dir_x=bd.x,dir_y=bd.y})
+  end
  end
 end,true)
 local clock=R.mod("brewclock")
@@ -463,6 +489,8 @@ end
 function B.sync(m,e,h,on)
  local stance=h:FindAbilityByName("brewmaster_drunken_brawler")
  if stance then stance:SetActivated(on[3]~=1) end
+ local split=h:FindAbilityByName("brewmaster_primal_split")
+ if split and split.SetActivated then split:SetActivated(on[4]~=1) end
  if on[2]==0 then m.brewAt=nil h:RemoveModifierByName("modifier_wc_brewclock") end
  if on[3]==0 then clearDrift(m) h:RemoveModifierByName("modifier_wc_drunk") end
  R.swap(m,"clap",on[1]==1)
@@ -471,6 +499,20 @@ function B.sync(m,e,h,on)
  ensureShellGuard(m,h,on)
  if on[4]==0 and m.shellState then
   finishSpiritShells(m,m.shellState,true,m.shellState.lastPos,"cleanup",nil)
+ end
+end
+
+function B.cast(m,e,h,on)
+ if not m or not e or e.unit~=h or not on or on[4]~=1 then return end
+ local a=e.ability
+ if not a or (a.IsNull and a:IsNull()) then return end
+ if a:GetAbilityName()=="brewmaster_primal_split" and not m.shellState then
+  -- Regression guard: manual Primal Split cast must never waste the Spirit Shells cooldown while G4 is active.
+  if a.EndCooldown then a:EndCooldown() end
+  if a.RefundManaCost then a:RefundManaCost() end
+  if a.SetActivated then a:SetActivated(false) end
+  if h.Stop then h:Stop() end
+  X.log("BREW_SPLIT_BLOCKED",h,nil,"g4_active")
  end
 end
 
@@ -568,13 +610,17 @@ function B.cleanup(m)
   finishSpiritShells(m,m.shellState,true,m.shellState.lastPos,"cleanup",nil)
  end
  local h=m.h
- if X.valid(h) and h.RemoveModifierByName then
-  h:RemoveModifierByName("modifier_wc_element")
-  h:RemoveModifierByName("modifier_wc_brew_stagger")
-  h:RemoveModifierByName("modifier_wc_brew_void_shell")
-  h:RemoveModifierByName("modifier_wc_brew_shell_guard")
-  h:RemoveModifierByName("modifier_wc_drunk")
-  h:RemoveModifierByName("modifier_wc_brewclock")
+ if X.valid(h) then
+  local split=h.FindAbilityByName and h:FindAbilityByName("brewmaster_primal_split")
+  if split and split.SetActivated then split:SetActivated(true) end
+  if h.RemoveModifierByName then
+   h:RemoveModifierByName("modifier_wc_element")
+   h:RemoveModifierByName("modifier_wc_brew_stagger")
+   h:RemoveModifierByName("modifier_wc_brew_void_shell")
+   h:RemoveModifierByName("modifier_wc_brew_shell_guard")
+   h:RemoveModifierByName("modifier_wc_drunk")
+   h:RemoveModifierByName("modifier_wc_brewclock")
+  end
  end
 end
 
@@ -915,8 +961,8 @@ function I.filterModifierGained(m,filterTable)
  local ability=filterTable.ability or (filterTable.entindex_ability_const and filterTable.entindex_ability_const>0 and EntIndexToHScript(filterTable.entindex_ability_const))
  if not X.live(h) or not X.live(parent) then return true end
  if parent:GetTeamNumber()~=h:GetTeamNumber() or (parent.IsRealHero and not parent:IsRealHero()) then return true end
- -- Opus 1b-Io C1: strictly require a valid ENEMY caster (never split or shorten allied buffs like Glimmer/Overcharge/Grave!)
- if not X.valid(caster) or caster==parent or (caster.GetTeamNumber and caster:GetTeamNumber()==parent:GetTeamNumber()) then return true end
+ -- R7 §17.3.17 (Owner Section 12 ruling): split individual unit-target POSITIVE and negative effects from either team (self-casts still excluded!).
+ if not X.valid(caster) or caster==parent then return true end
  if X.valid(ability) and ability.GetBehaviorInt and bit then
   local beh=ability:GetBehaviorInt()
   if type(beh)=="number" then
@@ -927,7 +973,12 @@ function I.filterModifierGained(m,filterTable)
    if nonUnitMask>0 and bit.band(beh,nonUnitMask)~=0 and (unitMask==0 or bit.band(beh,unitMask)==0) then return true end
   end
  end
- -- Opus 1b-Io M2: same-frame AoE deduplication when ability==nil (prevents boss AoE Lua stuns from double-reducing every linked hero!)
+ local allyList,linkSet=getActiveLinks(m,h)
+ if #allyList==0 then return true end
+ local isIo=(parent==h)
+ local isLinkedAlly=(not isIo and linkSet[parent]==true)
+ if not isIo and not isLinkedAlly then return true end
+ -- Opus 1b-Io M2: same-frame AoE deduplication when ability==nil (placed AFTER isIo/isLinkedAlly so unrelated units never burn the dedup slot!)
  if not X.valid(ability) then
   local nowT=X.now()
   local cKey=(caster.entindex and caster:entindex()) or tostring(caster)
@@ -937,11 +988,6 @@ function I.filterModifierGained(m,filterTable)
   for k,ts in pairs(m._empathyModFrame) do if (nowT-ts)>0.5 then m._empathyModFrame[k]=nil end end
   m._empathyModFrame[fKey]=nowT
  end
- local allyList,linkSet=getActiveLinks(m,h)
- if #allyList==0 then return true end
- local isIo=(parent==h)
- local isLinkedAlly=(not isIo and linkSet[parent]==true)
- if not isIo and not isLinkedAlly then return true end
  local eligibleAllies=filterEligibleEmpathyAllies(allyList,parent)
  local ioCanReceive=isIo or canReceiveEmpathy(h)
  if isIo and #eligibleAllies==0 then return true end
@@ -1099,7 +1145,6 @@ local function stepPortals(m,h,on)
  end
  m.portals=pair
  if pair.active then
-  local tpFxKey=(X.fx and X.fx.portalTp) and "portalTp" or "rift"
   R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(ally)
    if X.live(ally) and not (ally==h and m.rotating) then
     local ap=ally:GetAbsOrigin()
@@ -1108,9 +1153,12 @@ local function stepPortals(m,h,on)
      or (ally.IsCurrentlyVerticalMotionControlled and ally:IsCurrentlyVerticalMotionControlled())
     local tp,dest=IoR7.stepUnitPortalCheck(pair,ally:entindex(),{x=ap.x,y=ap.y,z=ap.z},latched)
     if tp and dest then
+     local apGround=GetGroundPosition(Vector(ap.x,ap.y,ap.z),ally)
      local gp=GetGroundPosition(Vector(dest.x,dest.y,dest.z),ally)
+     -- UNVERIFIED_CP: wisp_relocate_teleport_ti7[_out].vpcf CP1 radius pending L3 check
+     X.pop("portalTp",apGround,IoR7.CFG.portalTriggerRadius)
      FindClearSpaceForUnit(ally,gp,true)
-     X.pop(tpFxKey,gp,IoR7.CFG.portalTriggerRadius)
+     X.pop("portalTpOut",gp,IoR7.CFG.portalTriggerRadius)
     end
    end
   end)
@@ -1129,19 +1177,55 @@ local function ensurePortalThinker(m,h)
   if m.portalThinkGen==gen then m.portalThinkActive=false end
  end)
 end
--- R7 §17.3.17 R Relocate: Portal Pair (A <-> B) placed on ground using shared winter/spatial.lua!
+local function findAutoPortalAPos(h,ioPos,targetPos)
+ local minSep=IoR7.CFG.portalMinSeparation
+ local dir=targetPos-ioPos
+ dir.z=0
+ local len=dir:Length2D()
+ local fwd=(len>1e-3) and (dir*(1/len)) or ((h.GetForwardVector and h:GetForwardVector()) or Vector(1,0,0))
+ fwd.z=0
+ local flen=fwd:Length2D()
+ fwd=(flen>1e-3) and (fwd*(1/flen)) or Vector(1,0,0)
+ local baseAng=math.atan2(fwd.y,fwd.x)
+ local radii={130,180,230}
+ local degOffsets={0,45,-45,90,-90,135,-135,180}
+ for _,r in ipairs(radii) do
+  for _,deg in ipairs(degOffsets) do
+   local ang=baseAng+math.rad(deg)
+   local cand=GetGroundPosition(ioPos+Vector(math.cos(ang),math.sin(ang),0)*r,h)
+   if GridNav:IsTraversable(cand) and not GridNav:IsBlocked(cand) then
+    local dx,dy=(cand.x or 0)-(targetPos.x or 0),(cand.y or 0)-(targetPos.y or 0)
+    if math.sqrt(dx*dx+dy*dy)>=minSep then return cand end
+   end
+  end
+ end
+ return nil
+end
+-- R7 §17.3.17 R Relocate: 1-cast Portal Pair (auto Portal A beside Io, target Portal B) with Arcana TI7 visuals!
 local moveAbility=R.skill("move","wisp_relocate",function(m,a,o,h,u,p)
- if not GridNav:IsTraversable(p) or GridNav:IsBlocked(p) then return end
+ p=GetGroundPosition(p,h)
+ if not GridNav:IsTraversable(p) or GridNav:IsBlocked(p) then
+  if a and a.EndCooldown then a:EndCooldown() end
+  return
+ end
+ local ioPos=GetGroundPosition(h:GetAbsOrigin(),h)
+ local aPos=findAutoPortalAPos(h,ioPos,p)
+ if not aPos then
+  if a and a.EndCooldown then a:EndCooldown() end
+  return
+ end
  local ownerKey=h:entindex()
- local pair,err=IoR7.placePortal(ownerKey,{x=p.x,y=p.y,z=p.z},X.now())
- if not pair then return end
+ local pair,err=IoR7.placePortalPair(ownerKey,{x=aPos.x,y=aPos.y,z=aPos.z},{x=p.x,y=p.y,z=p.z},X.now(),ownerKey)
+ if not pair then
+  if a and a.EndCooldown then a:EndCooldown() end
+  return
+ end
  m.portals=pair
  clearPortalFx(m)
- -- Persistent ring VFX: uses X.fx.portal if registered by roster.lua, else precached X.fx.dome (arc_warden_magnetic.vpcf, UNVERIFIED_CP)
- local portalFxKey=(X.fx and X.fx.portal) and "portal" or "dome"
  local fxR=IoR7.CFG.portalTriggerRadius
- if pair.a then m.portalFxA=X.particle(portalFxKey,Vector(pair.a.x,pair.a.y,pair.a.z),fxR) end
- if pair.b then m.portalFxB=X.particle(portalFxKey,Vector(pair.b.x,pair.b.y,pair.b.z),fxR) end
+ -- UNVERIFIED_CP: wisp_relocate_marker_ti7[_endpoint].vpcf CP1 radius pending L3 check (VPK vpk_paths.txt:70378-70449)
+ if pair.a then m.portalFxA=X.particle("portalA",Vector(pair.a.x,pair.a.y,pair.a.z),fxR) end
+ if pair.b then m.portalFxB=X.particle("portalB",Vector(pair.b.x,pair.b.y,pair.b.z),fxR) end
  ensurePortalThinker(m,h)
  h:EmitSound("Hero_Wisp.Relocate")
  X.log("IO_PORTAL",h,nil,pair.gen,pair.active)
@@ -1154,10 +1238,10 @@ function moveAbility:CastFilterResultLocation(p)
  if IsServer() then
   if GridNav and (not GridNav:IsTraversable(p) or GridNav:IsBlocked(p)) then return UF_FAIL_CUSTOM end
   local h=self:GetCaster()
-  local m=h and h:FindModifierByName("modifier_winter_gifts")
-  local pair=m and m.portals or (h and IoR7.activePortals[h:entindex()] or nil)
-  local ok=IoR7.canPlacePortal(pair,{x=p.x,y=p.y,z=p.z},X.now())
-  if not ok then return UF_FAIL_CUSTOM end
+  if not X.valid(h) then return UF_FAIL_CUSTOM end
+  local ioPos=h:GetAbsOrigin()
+  local dx,dy=(p.x or 0)-(ioPos.x or 0),(p.y or 0)-(ioPos.y or 0)
+  if math.sqrt(dx*dx+dy*dy)<IoR7.CFG.portalMinSeparation then return UF_FAIL_CUSTOM end
  end
  return UF_SUCCESS
 end
@@ -1306,12 +1390,8 @@ function fire:GetModifierMoveSpeed_Limit() return 900 end
 local function destroyPuddle(b)
  if not b or b.dead then return end
  b.dead=true
- if b.tiles then
-  for i=#b.tiles,1,-1 do
-   X.remove(b.tiles[i])
-   b.tiles[i]=nil
-  end
- end
+ -- Soft fadeout (DestroyParticle(..., false) via X.cut) BEFORE removing puddle ground tiles.
+ if b.poolFx then X.cut(b.poolFx) b.poolFx=nil end
  if b.ring then X.cut(b.ring) b.ring=nil end
  if b.smoke then X.cut(b.smoke) b.smoke=nil end
  if b.fx then X.cut(b.fx) b.fx=nil end
@@ -1319,6 +1399,12 @@ local function destroyPuddle(b)
   for i=#b.flames,1,-1 do
    X.cut(b.flames[i])
    b.flames[i]=nil
+  end
+ end
+ if b.tiles then
+  for i=#b.tiles,1,-1 do
+   X.remove(b.tiles[i])
+   b.tiles[i]=nil
   end
  end
 end
@@ -1335,20 +1421,70 @@ local function ensurePuddleFlames(m,b)
   end
  end
 end
+local function isBossTarget(u)
+ return u and (u.boss or u.winterBoss or (u.IsBoss and u:IsBoss())) or false
+end
+local function attachLassoLeash(h,u)
+ local path=(X.fx and X.fx.ropeBat) or "particles/units/heroes/hero_batrider/batrider_flaming_lasso.vpcf"
+ local id=ParticleManager:CreateParticle(path,PATTACH_CUSTOMORIGIN or PATTACH_ABSORIGIN_FOLLOW or 0,h)
+ local bound=false
+ if ParticleManager.SetParticleControlEnt then
+  -- UNVERIFIED_CP: batrider_flaming_lasso.vpcf CP0/CP1 attach_hitloc attachment names pending L3 check (VPK vpk_paths.txt:82572)
+  local attachType=PATTACH_POINT_FOLLOW or PATTACH_ABSORIGIN_FOLLOW or 1
+  local ok0=pcall(ParticleManager.SetParticleControlEnt,ParticleManager,id,0,h,attachType,"attach_hitloc",h:GetAbsOrigin(),true)
+  local ok1=pcall(ParticleManager.SetParticleControlEnt,ParticleManager,id,1,u,attachType,"attach_hitloc",u:GetAbsOrigin(),true)
+  bound=ok0 and ok1
+ end
+ if not bound then
+  ParticleManager:SetParticleControl(id,0,h:GetAbsOrigin()+Vector(0,0,100))
+  ParticleManager:SetParticleControl(id,1,u:GetAbsOrigin()+Vector(0,0,80))
+ end
+ local okTr,tr=pcall(require,"winter.trace")
+ if okTr and tr and tr.particleCreate then tr.particleCreate(id,"ropeBat",path,h,h:GetAbsOrigin(),nil) end
+ return id
+end
 local function finishLasso(m,rec,u)
  if not rec or rec.finished then return end
  rec.finished=true
  rec.cancelled=true
  if rec.leash then X.cut(rec.leash) rec.leash=nil end
  if m and m.lassos then m.lassos[rec]=nil end
- if X.live(u) then FindClearSpaceForUnit(u,GetGroundPosition(u:GetAbsOrigin(),u),true) end
+ if rec.isBoss then
+  -- Boss reverse-spin: NEVER move, stun, root, or call FindClearSpaceForUnit on the boss!
+  local h=rec.h or (m and m.h)
+  if rec.orbitMod and X.valid(rec.orbitMod) then
+   local om=rec.orbitMod
+   rec.orbitMod=nil
+   om.leashFx=nil
+   om.onEnd=nil
+   om.onTick=nil
+   om.onValidate=nil
+   om:Destroy()
+  end
+  if rec.throwMod and X.valid(rec.throwMod) then
+   local tm=rec.throwMod
+   rec.throwMod=nil
+   tm.onEnd=nil
+   tm:Destroy()
+  end
+  if X.live(h) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
+ else
+  if X.live(u) then FindClearSpaceForUnit(u,GetGroundPosition(u:GetAbsOrigin(),u),true) end
+ end
 end
 local function ignite(m,p,r)
- for _,b in ipairs(m.oil or {}) do
-  if not b.dead and not b.fire and (p-b.p):Length2D()<=r+b.r then
+ if not m or not m.oil then return end
+ for _,b in ipairs(m.oil) do
+  if not b.dead and not b.fire and b.epoch==X.epoch and (p-b.p):Length2D()<=r+b.r then
    b.fire=true
    ensurePuddleFlames(m,b)
-   ignite(m,b.p,b.r)
+   if X.valid(m.h) and X.timer then
+    X.timer(m.h,0.08,function()
+     if not b.dead and b.epoch==X.epoch then ignite(m,b.p,b.r) end
+    end)
+   else
+    ignite(m,b.p,b.r)
+   end
   end
  end
 end
@@ -1380,13 +1516,9 @@ local function explode(m,h,a,p,small)
   if X.live(v) then
    local life=a:GetSpecialValueFor("damage_duration")
    local dps=a:GetSpecialValueFor("damage_per_second")*factor
-   local fire=X.particle("fire5",nil,nil,v)
-   local ticks=0
-   X.timer(h,1,function()
-    if not X.live(v) then return end
-    X.hurt(h,a,v,dps) ticks=ticks+1
-    if ticks<life then return 1 end
-   end,function() X.cut(fire) end)
+   if life and life>0 then
+    v:AddNewModifier(h,a,"modifier_wc_bat_burn",{duration=life,dps=dps})
+   end
    local q=X.safe(v,pos,pos+dir:Normalized()*a:GetSpecialValueFor("knockback_distance")*factor)
    X.arc(h,a,v,q,a:GetSpecialValueFor("knockback_duration"),a:GetSpecialValueFor("knockback_height"),function() end)
   end
@@ -1432,6 +1564,8 @@ function F.cast(m,e,h,on)
    end
   end
   X.log("OIL_POOL",h,nil,p,b.r,#b.tiles)
+  -- UNVERIFIED_CP: batrider_oil_pool.vpcf CP1 radius pending L3 check (VPK vpk_paths.txt:82593)
+  b.poolFx=X.particle("oilPool",p,b.r)
   b.ring=X.particle("ring",p,b.r) X.pop("oil",p,b.r)
   b.smoke=X.particle("oilSmoke",p,b.r)
   X.timer(h,0,function()
@@ -1445,7 +1579,7 @@ function F.cast(m,e,h,on)
   for _,v in ipairs(m.oil) do if v.fire and not v.dead then ignite(m,v.p,v.r) end end
 
  elseif k=="batrider_flamebreak" then
-  X.timer(h,(p-h:GetAbsOrigin()):Length2D()/R.val(a,"speed",1200),function()
+  X.timer(h,(p-h:GetAbsOrigin()):Length2D()/R.val(a,"speed",1700),function()
    ignite(m,p,R.val(a,"explosion_radius",400))
 
   end)
@@ -1480,14 +1614,83 @@ function F.children(m,h,a,p)
    end
 end
 function F.spin(m,h,a,u)
-  if not X.live(h) or not X.live(u) or u.boss then return end
+  if not X.live(h) or not X.live(u) then return end
+  if isBossTarget(u) then
+   -- Approved boss reverse-spin Flaming Lasso: Batrider orbits live boss origin; boss is NEVER moved/stunned/rooted!
+   m.lassos=m.lassos or {}
+   local prior={}
+   for oldRec in pairs(m.lassos) do if oldRec.isBoss then prior[#prior+1]=oldRec end end
+   for _,oldRec in ipairs(prior) do finishLasso(m,oldRec,oldRec.u) end
+   local hp,bp=h:GetAbsOrigin(),u:GetAbsOrigin()
+   local initial=math.atan2(hp.y-bp.y,hp.x-bp.x)
+   -- UNVERIFIED_KV: batrider_flaming_lasso "damage" special key (DPS vs total) pending L3 check.
+   local tickDmg=R.val(a,"damage",80)*0.5
+   local leashId=attachLassoLeash(h,u)
+   local rec={u=u,h=h,isBoss=true,epoch=X.epoch,leash=leashId,orbitMod=nil,throwMod=nil,cancelled=false,finished=false}
+   m.lassos[rec]=true
+   local om=h:AddNewModifier(h,a,"modifier_wc_lasso_reverse_orbit",{
+    duration=C.spinLife,
+    boss_entindex=u.entindex and u:entindex() or nil,
+    rope=C.rope,
+    growth=C.growth,
+    spin=C.spin,
+    tick_interval=0.5,
+    tick_dmg=tickDmg,
+    initial_angle=initial,
+   })
+   if not om then
+    finishLasso(m,rec,u)
+    return
+   end
+   rec.orbitMod=om
+   om.boss=u
+   om.leashFx=leashId
+   om.onValidate=function()
+    return not rec.cancelled and not rec.finished and rec.epoch==X.epoch and X.live(h) and X.live(u)
+   end
+   om.onTick=function()
+    if rec.cancelled or rec.finished or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) then return end
+    X.hurt(h,a,u,tickDmg)
+   end
+   om.onEnd=function(natural,ang,speed)
+    if rec.finished or rec.cancelled or not natural or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) then
+     finishLasso(m,rec,u)
+     return
+    end
+    if rec.leash then X.cut(rec.leash) rec.leash=nil end
+    rec.orbitMod=nil
+    local tangX,tangY=-math.sin(ang),math.cos(ang)
+    local dist=C.throw+(speed or 0)*0.11
+    local tm=h:AddNewModifier(h,a,"modifier_wc_lasso_reverse_throw",{
+     duration=0.68,
+     distance=dist,
+     height=260,
+     dir_x=tangX,
+     dir_y=tangY,
+    })
+    if tm then
+     rec.throwMod=tm
+     tm.onEnd=function()
+      if rec.finished then return end
+      rec.throwMod=nil
+      rec.finished=true
+      if m and m.lassos then m.lassos[rec]=nil end
+     end
+    else
+     rec.finished=true
+     if m and m.lassos then m.lassos[rec]=nil end
+     FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true)
+    end
+   end
+   return
+  end
   local t=X.now() local delta=u:GetAbsOrigin()-h:GetAbsOrigin()
-  local rec={u=u,leash=R.line("ropeBat",h:GetAbsOrigin(),u:GetAbsOrigin()),cancelled=false,finished=false}
+  local rec={u=u,h=h,isBoss=false,epoch=X.epoch,leash=R.line("ropeBat",h:GetAbsOrigin(),u:GetAbsOrigin()),cancelled=false,finished=false}
   m.lassos=m.lassos or {}
   m.lassos[rec]=true
   local initial=math.atan2(delta.y,delta.x) local ang=initial local hits={} local extended=false
   X.timer(h,.04,function()
-   if rec.cancelled or not X.live(h) or not X.live(u) then return end
+   if rec.cancelled or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) then return end
    if not u:HasModifier("modifier_batrider_flaming_lasso") then
     if X.now()-t>.15 then local dt=math.min(C.spinLife,X.now()-t) fling(m,h,a,u,Vector(-math.sin(ang),math.cos(ang),0),(C.rope+C.growth*dt)*C.spin*(1+.19*dt)) end
     return
@@ -1513,6 +1716,14 @@ function F.spin(m,h,a,u)
    return .025
   end,function() finishLasso(m,rec,u) end)
 end
+function F.death(m,e,h,on)
+ if not m or not e or not m.lassos then return end
+ local pending={}
+ for rec in pairs(m.lassos) do
+  if e.unit==h or e.unit==rec.u then pending[#pending+1]=rec end
+ end
+ for _,rec in ipairs(pending) do finishLasso(m,rec,rec.u) end
+end
 function F.cleanup(m)
  if not m then return end
  if m.oil then
@@ -1536,6 +1747,8 @@ function F.cleanup(m)
   h:RemoveModifierByName("modifier_wc_air")
   h:RemoveModifierByName("modifier_wc_flightfire")
   h:RemoveModifierByName("modifier_batrider_firefly")
+  h:RemoveModifierByName("modifier_wc_lasso_reverse_orbit")
+  h:RemoveModifierByName("modifier_wc_lasso_reverse_throw")
   local a=h:FindAbilityByName("wc_fire")
   if a and a.GetToggleState and a:GetToggleState() then a:ToggleAbility() end
  end

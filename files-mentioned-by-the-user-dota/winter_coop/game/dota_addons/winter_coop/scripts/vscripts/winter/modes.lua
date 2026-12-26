@@ -144,9 +144,9 @@ local function clearBombs(list)
  for i=#list,1,-1 do
   local b=list[i]
   b.cancelled=true
-  X.cut(b.marker) X.cut(b.ring) X.cut(b.proj) X.cut(b.trail) X.cut(b.glow)
+  X.cut(b.marker) X.cut(b.trail)
   X.remove(b.model)
-  b.marker=nil b.ring=nil b.proj=nil b.trail=nil b.glow=nil b.model=nil
+  b.marker=nil b.trail=nil b.model=nil
   table.remove(list,i)
  end
 end
@@ -202,8 +202,6 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
  local skyDrift=cfg.air.skyDrift or 240
  local scale=cfg.air.bombScale or 2.2
  local bombs=m.air.bombs
- -- Tint each staggered ring slightly differently so simultaneous falling zones stay cleanly readable
- local tints={Vector(255,95,30),Vector(255,145,45),Vector(255,190,65)}
  for i=1,3 do
   local theta=(i-1)*2.0944+0.35
   local offsetDir=Vector(math.cos(theta),math.sin(theta),0)
@@ -212,32 +210,28 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
   local skyOrigin=q-offsetDir*skyDrift+Vector(0,0,skyH)
   local bomb={cancelled=false}
   bombs[#bombs+1]=bomb
-  -- Crisp ground AoE warning indicators (Call Down marker + ground boundary ring)
-  bomb.marker=X.particle("calldownMarker",q,radius)
+  -- Single ground AoE warning indicator (no double CP1 write, no overlapping ring).
+  -- UNVERIFIED_CP: gyro_calldown_marker.vpcf CP1 z-sign pending L3 check.
+  local markerPath=(X.fx and X.fx.calldownMarker) or "particles/units/heroes/hero_gyrocopter/gyro_calldown_marker.vpcf"
+  bomb.marker=ParticleManager:CreateParticle(markerPath,PATTACH_WORLDORIGIN or 0,nil)
+  ParticleManager:SetParticleControl(bomb.marker,0,q)
   ParticleManager:SetParticleControl(bomb.marker,1,Vector(radius,radius,-radius))
-  bomb.ring=X.particle("ring",q,radius)
-  ParticleManager:SetParticleControl(bomb.ring,2,tints[i] or tints[1])
+  local okTr,tr=pcall(require,"winter.trace")
+  if okTr and tr and tr.particleCreate then tr.particleCreate(bomb.marker,"calldownMarker",markerPath,nil,q,radius) end
   local function cleanupBomb()
-   X.cut(bomb.marker) X.cut(bomb.ring) X.cut(bomb.proj) X.cut(bomb.trail) X.cut(bomb.glow)
+   X.cut(bomb.marker) X.cut(bomb.trail)
    X.remove(bomb.model)
-   bomb.marker=nil bomb.ring=nil bomb.proj=nil bomb.trail=nil bomb.glow=nil bomb.model=nil
+   bomb.marker=nil bomb.trail=nil bomb.model=nil
   end
   X.timer(h,delay,function()
    if bomb.cancelled or not X.valid(h) or h.wcGone then cleanupBomb() return end
    local dropStart=X.now()
-   local totalDist=(q-skyOrigin):Length()
-   local projSpeed=totalDist/math.max(0.1,fallTime)
    local flightDir=(q-skyOrigin):Normalized()
    local yaw=VectorToAngles(Vector(flightDir.x,flightDir.y,0)).y
    EmitSoundOnLocationWithCaster(q,"Hero_Batrider.Flamebreak.Cast",h)
-   -- Physical Molotov bomb model + fiery trail + Flamebreak projectile particle synced to fallTime
+   -- Decluttered bomb visuals: batrider_molotov.vmdl + single batrider_flamebreak_trail_1.vpcf.
    bomb.model=X.prop("molotov",skyOrigin,scale)
    bomb.trail=X.particle("pitchTrail",skyOrigin)
-   bomb.glow=X.particle("fire5",skyOrigin)
-   bomb.proj=X.particle("mini",skyOrigin)
-   ParticleManager:SetParticleControl(bomb.proj,0,skyOrigin)
-   ParticleManager:SetParticleControl(bomb.proj,1,q)
-   ParticleManager:SetParticleControl(bomb.proj,2,Vector(projSpeed,0,0))
    X.log("SALVO_DROP",h,nil,i,q,radius,fallTime)
    X.timer(h,0,function()
     if bomb.cancelled or not X.valid(h) or h.wcGone then return end
@@ -251,7 +245,6 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
      bomb.model:SetAngles(f*640,yaw,0)
     end
     ParticleManager:SetParticleControl(bomb.trail,0,curPos)
-    ParticleManager:SetParticleControl(bomb.glow,0,curPos)
     if f<1 then return .02 end
     cleanupBomb()
     F.explode(m,h,o,q)
