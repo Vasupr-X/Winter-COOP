@@ -347,14 +347,17 @@ local function runSuite()
   CreateParticle = function(_, path)
    local id = nextFxId
    nextFxId = nextFxId + 1
-   activeParticles[id] = { path = path, createdAt = now, released = false }
+   activeParticles[id] = { path = path, createdAt = now, released = false, cps = {} }
    particleHistory[id] = activeParticles[id]
    if tostring(path):find("groundfire", 1, true) then
     oilFireCreates = oilFireCreates + 1
    end
    return id
   end,
-  SetParticleControl = function() end,
+  SetParticleControl = function(_, id, cp, vec)
+   local rec = particleHistory[id]
+   if rec and rec.cps then rec.cps[cp] = vec end
+  end,
   DestroyParticle = function(_, id)
    local rec = particleHistory[id]
    if not rec or rec.destroyed then
@@ -815,12 +818,21 @@ local function runSuite()
   F.cast(m, { unit = h, ability = ab.napalm }, h, m.on)
   assert(m.oil and #m.oil == 1, "Expected 1 oil puddle after Napalm cast")
   assert(countTable(activeProps) == 0, "Cohesive oil puddle must spawn 0 water puddle props")
-  assert(countTable(activeParticles) == 3, "Unignited oil puddle must keep exactly 3 persistent FX (oilPool + oilPoolColor + oilSmoke)")
+  assert(countTable(activeParticles) == 2, "Unignited oil puddle must keep exactly 2 persistent FX (oilPool + oilSmoke)")
   assert(oilFireCreates == 0, "Unignited puddle must spawn 0 oilFire particles")
+  local sawOilPool, sawOilSmoke = false, false
   for _, rec in pairs(particleHistory) do
    assert(rec.path ~= X.fx.ring, "Oil puddle must NOT spawn darkmoon_generic_aoe clutter")
    assert(not tostring(rec.path):find("impact_goop", 1, true), "Oil puddle must NOT spam oilSpot goop bursts")
+   assert(rec.path ~= X.fx.oilPoolColor, "Oil puddle must NOT duplicate oilPoolColor child FX")
+   assert(rec.path ~= X.fx.oil, "Oil puddle must NOT triple-spawn batrider_stickynapalm_impact")
+   if rec.path == X.fx.oilPool then sawOilPool = true end
+   if rec.path == X.fx.oilSmoke then
+    sawOilSmoke = true
+    assert(rec.cps and rec.cps[3] and rec.cps[3].x == 200 and rec.cps[3].y == 0, "oilSmoke must bind CP3 to puddle position")
+   end
   end
+  assert(sawOilPool and sawOilSmoke, "Unignited oil puddle must spawn oilPool and oilSmoke")
 
   -- Ignite puddle using Firefly modifier in F.tick
   h:SetAbsOrigin(makeVec(200, 0, 128))

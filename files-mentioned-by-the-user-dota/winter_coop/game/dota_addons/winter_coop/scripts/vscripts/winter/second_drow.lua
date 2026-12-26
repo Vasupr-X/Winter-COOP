@@ -141,7 +141,7 @@ function D.stack(m,u)
   if not BossImmunity.isBoss(u) then
    u:AddNewModifier(h,a,"modifier_wc_bite_ice",{duration=C.freeze})
    X.pop("snowForm",pos,120)
-   u:EmitSound("Hero_CrystalMaiden.Frostbite")
+   u:EmitSound("hero_Crystal.frostbite")
    X.log("FROZEN",h,u,C.freeze)
   end
  end
@@ -722,9 +722,8 @@ function D.wall(m,a)
  local start=X.now()
  local projFx=X.particle("shardProj",p+Vector(0,0,60))
  if projFx~=nil then
-  -- UNVERIFIED_L3: exact CP1/CP2 velocity vs destination semantics for tusk_ice_shards_projectile require Particle Editor check.
+  -- UNVERIFIED_L3: exact CP1 velocity semantics for tusk_ice_shards_projectile require Particle Editor check; CP2 is unused.
   ParticleManager:SetParticleControl(projFx,1,dir*speed)
-  ParticleManager:SetParticleControl(projFx,2,Vector(speed,0,0))
   ParticleManager:SetParticleControlForward(projFx,0,dir)
  end
  local function cutProj()
@@ -761,8 +760,8 @@ function D.wall(m,a)
    X.timer(h,.12,function() probe("WALL_REOPEN") end)
   end)
   -- R7 §17.3.9 / W2-1: Full native Tusk Ice Shards «П» (U-shape) wall restoration.
-  -- One-shot ground burst at center (no bogus CP1); model + base + crystal FX on every segment (69 persistent FX total).
-  -- UNVERIFIED_L3: exact CP0/CP1/CP2 bindings for tusk_ice_shards_{model,base,crystal} require Particle Editor verification.
+  -- One-shot ground burst at center (no bogus CP1); shardBase already includes model & crystal children (23 persistent FX total).
+  -- UNVERIFIED_L3: exact CP0/CP1 bindings for tusk_ice_shards_base require Particle Editor verification.
   local pts={}
   local segs=math.max(5,C.segments)
   local wingCount=3
@@ -796,14 +795,11 @@ function D.wall(m,a)
      local pitchJitter=((i%2==0) and 1 or -1)*6
      model:SetAngles(pitchJitter,baseYaw+yawJitter,0)
     end
-    for _,key in ipairs({"shard","shardBase","shardCrystal"}) do
-     local segFx=X.particle(key,q)
-     if segFx~=nil then
-      ParticleManager:SetParticleControl(segFx,1,q)
-      ParticleManager:SetParticleControl(segFx,2,Vector(C.wallTime,0,0))
-      ParticleManager:SetParticleControlForward(segFx,0,nrm)
-      table.insert(fx,segFx)
-     end
+    local segFx=X.particle("shardBase",q)
+    if segFx~=nil then
+     ParticleManager:SetParticleControl(segFx,1,q)
+     ParticleManager:SetParticleControlForward(segFx,0,nrm)
+     table.insert(fx,segFx)
     end
     local b=SpawnEntityFromTableSynchronous("point_simple_obstruction",{origin=q,block_fow=0,enabled=1,BlockNav=1})
     if b then

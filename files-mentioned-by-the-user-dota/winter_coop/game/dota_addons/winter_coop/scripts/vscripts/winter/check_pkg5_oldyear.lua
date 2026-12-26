@@ -347,7 +347,7 @@ local function testSingletonAndFsm(env)
   "SEATED -> RISING must step forward off throne to standPos")
  assert(not oy:HasModifier("modifier_wc_old_year_seated"))
  assert(oy:HasModifier("modifier_wc_old_year_active"))
- assert(#env.sounds == 1 and env.sounds[1] == "Hero_WraithKing.Reincarnate")
+ assert(#env.sounds == 1 and env.sounds[1] == "Hero_SkeletonKing.Reincarnate")
  assert(#oy._gestures == 1, "Expected rise gesture on RISING")
  -- Repeated onEvacuationStart is idempotent
  assert(OldYear.onEvacuationStart({ now = env.now }) == "RISING")

@@ -10,13 +10,13 @@ local art={spinJ="juggernaut/juggernaut_blade_fury",
  trackCast="bounty_hunter/bounty_hunter_track_cast",
  trackShield="bounty_hunter/bounty_hunter_track_shield",
  trackTrail="bounty_hunter/bounty_hunter_track_trail",
- coin="bounty_hunter/bounty_hunter_track_reward",
+ coin="particles/generic_gameplay/lasthit_coins.vpcf",
  scroll="bounty_hunter/bounty_hunter_track_scroll",cut="bounty_hunter/bounty_hunter_jinada",
  lunge="pangolier/pangolier_swashbuckler_dash",wind="windrunner/windrunner_windrun",
  swingJ="juggernaut/jugg_attack_blur",flashJ="juggernaut/juggernaut_crit_tgt",
  pulseJ="necrolyte/necrolyte_pulse_friend",healJ="necrolyte/necrolyte_pulse_friend_explosion"
 }
-for k,path in pairs(art) do X.fx[k]="particles/units/heroes/hero_"..path..".vpcf" end
+for k,path in pairs(art) do X.fx[k]=(path:find("^particles/") and "" or "particles/units/heroes/hero_")..path..(path:find("%.vpcf$") and "" or ".vpcf") end
 X.models.cheese="models/props_gameplay/cheese.vmdl"
 function Z.precache(ctx)
  for _,k in ipairs({"juggernaut","bounty_hunter","necrolyte"}) do
@@ -25,6 +25,7 @@ function Z.precache(ctx)
  PrecacheResource("particle","particles/units/heroes/hero_venomancer/venomancer_poison_debuff.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_lich/lich_slowed_cold.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_bane/bane_enfeeble.vpcf",ctx)
+ PrecacheResource("particle","particles/generic_gameplay/lasthit_coins.vpcf",ctx)
  for _,item in ipairs(require("winter.potions").items) do PrecacheItemByNameSync(item,ctx) end
 end
 function Z.init(mode,s,mods)

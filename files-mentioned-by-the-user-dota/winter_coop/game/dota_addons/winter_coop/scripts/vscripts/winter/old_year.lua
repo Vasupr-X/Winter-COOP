@@ -62,7 +62,7 @@ OldYear.ASSETS = {
  ambientFx = "particles/econ/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_ambient.vpcf",
  ambientAttachPoint = "attach_weapon",
  soundFile = "soundevents/game_sounds_heroes/game_sounds_skeletonking.vsndevts",
- soundRise = "Hero_WraithKing.Reincarnate", -- UNVERIFIED_VPK: confirm volume/timing fits rising cue in L4
+ soundRise = "Hero_SkeletonKing.Reincarnate", -- UNVERIFIED_VPK: confirm volume/timing fits rising cue in L4
 }
 
 OldYear.CFG = {

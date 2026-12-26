@@ -269,7 +269,7 @@ function M:OnIntervalThink()
   if clock then clock:SetStackCount(math.ceil(math.max(0,self.brewAt-t))) end
   if t>=self.brewAt then self.brewAt=t+R.C.brew self:record(2)
    h:StartGesture(ACT_DOTA_CAST_ABILITY_2)
-   h:EmitSound("Hero_Brewmaster.CinderBrew.Cast")
+   h:EmitSound("Hero_Brewmaster.Barrel.Cast")
    require("winter.potions").drop(h,h:GetAbsOrigin(),R.C.healthChance)
   end
  end
