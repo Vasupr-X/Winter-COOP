@@ -2,6 +2,7 @@
 -- Implements 01_DIRECTOR.md 3-metric separation (Intensity, UpcomingThreat, TeamReserve),
 -- 30s door-proximity history for R6 §16.4 weighted safe-room selection, and strict
 -- Alien: Isolation local perception filtering for combat units.
+local ArenaCfg = require("winter.arena_cfg")
 local Observer = {}
 Observer.__index = Observer
 
@@ -146,16 +147,20 @@ end
 local function resolveDoors(self, center)
  if self.doorPositions then return self.doorPositions end
  local cx, cy = center and center.x or 0, center and center.y or 0
+ local prof = ArenaCfg and ArenaCfg.active and ArenaCfg.active() or nil
+ local scale = (prof and prof.scaleFactor) or 1.0
  local out = {}
  for id, off in pairs(Observer.DEFAULT_DOOR_OFFSETS) do
-  out[id] = { x = cx + off.x, y = cy + off.y, z = off.z }
+  out[id] = { x = cx + off.x * scale, y = cy + off.y * scale, z = off.z }
  end
  return out
 end
 
 local function sampleDoors(self, now, heroes, center)
  local doors = resolveDoors(self, center)
- local nearR = self.cfg.doorNearRadius
+ local prof = ArenaCfg and ArenaCfg.active and ArenaCfg.active() or nil
+ local scale = (prof and prof.scaleFactor) or 1.0
+ local nearR = self.cfg.doorNearRadius * scale
  local sample = { t = now, weights = {} }
  for doorId, dpos in pairs(doors) do
   local score = 0

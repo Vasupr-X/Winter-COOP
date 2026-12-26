@@ -57,6 +57,7 @@ local function runTests()
  local now = 10.0
  local uidSeq = 0
  local entSeq = 0
+ local entById = {}
  local fxSeq = 0
  local modeThinks = {}
  local unitThinks = {}
@@ -177,9 +178,9 @@ local function runTests()
   function u:StopSound() end
   function u:GetAbilityByIndex(slot) return self._abilities[slot] end
   function u:GetItemInSlot(slot) return self._items[slot] end
-  function u:AddNewModifier(_, _, mname)
+  function u:AddNewModifier(_, _, mname, kv)
    local m = {
-    _name = mname, _owner = self, _stacks = 0, _null = false,
+    _name = mname, _owner = self, _kv = kv, _stacks = 0, _null = false,
     IsNull = function(s) return s._null end,
     GetStackCount = function(s) return s._stacks end,
     SetStackCount = function(s, v) s._stacks = v end,
@@ -200,6 +201,7 @@ local function runTests()
    if fn == nil then unitThinks[k] = nil; return end
    unitThinks[k] = { map = unitThinks, key = k, fn = fn, nextAt = now + math.max(0, delay or 0) }
   end
+  entById[id] = u
   return u
  end
 
@@ -211,6 +213,7 @@ local function runTests()
  }
 
  _G.Vector = makeVec
+ _G.EntIndexToHScript = function(idx) return entById[idx] end
  _G.RandomVector = function(len) return makeVec(len or 1, 0, 0) end
  _G.DOTA_TEAM_GOODGUYS = 2
  _G.DOTA_TEAM_BADGUYS = 3
@@ -332,7 +335,8 @@ local function runTests()
   end
   mgr:abort("enigma_pkg4_ids")
 
-  -- Merged eidolon must be swept from mgr.arena.foes immediately
+  -- Package 5 §10.4: Pairwise merge (2 -> 1) sweeps both consumed eidolons from mgr.arena.foes immediately,
+  -- leaving the 3rd unpaired eidolon alive + 1 new Greater Eidolon (boss + 2 = 3 entries).
   arena.foes = {}
   mgr:start("boss_enigma", 1, now)
   local st2 = assert(mgr.active.enigmaState)
@@ -342,32 +346,48 @@ local function runTests()
   local foesBefore = #arena.foes
   assert(foesBefore == 4, "Expected boss + 3 eidolons in arena.foes, got " .. foesBefore)
   local okMerge, groups = Enigma.tryEidolonMerge(mgr, st2)
-  assert(okMerge and groups == 1, "Expected 1 merged eidolon group")
+  assert(okMerge and groups == 1, "Expected 1 planned eidolon pair")
+  -- Advance past 0.75s merge cadence so the sequential pairwise merge executes & sweeps consumed eidolons from arena.foes
+  advance(1.6)
+  assert(not st2.merging, "Merge phase must finish after 1 pair completes")
+  local aliveOrig = 0
   for _, f in ipairs(arena.foes) do
-   assert(f ~= e1 and f ~= e2 and f ~= e3, "Merged eidolon remained in mgr.arena.foes")
+   if f == e1 or f == e2 or f == e3 then aliveOrig = aliveOrig + 1 end
    assert(not f:IsNull(), "Null entity remained in mgr.arena.foes")
   end
-  assert(#arena.foes == 2, "Expected boss + 1 Greater Eidolon in arena.foes, got " .. #arena.foes)
+  assert(aliveOrig == 1, "Expected exactly 1 unpaired eidolon left in arena.foes after pairwise merge, got " .. aliveOrig)
+  assert(#arena.foes == 3, "Expected boss + 1 unpaired + 1 Greater Eidolon in arena.foes, got " .. #arena.foes)
 
-  -- Black Hole pull skips non-traversable GridNav cell
+  -- Package 5 §10.3: Black Hole pull is driven by LUA_MODIFIER_MOTION_HORIZONTAL (modifier_wc_enigma_bh_victim)
+  -- and respects GridNav:IsTraversable & GridNav:IsBlocked on every motion step!
+  require("winter.bosses.modifier_wc_enigma_motion")
   hero:SetAbsOrigin(makeVec(200, 0, 128))
   travFn = function(p) return p.x >= 199 end
   blockFn = function() return false end
   assert(Enigma.castMovingBlackHole(mgr, st2, makeVec(0, 0, 128), makeVec(0, 0, 128)) == true)
-  -- Pin black hole cursor at (0,0) check:BH itself is already at (0,0), moves at 0/145*0.1 only if trav allows.
-  -- Since travFn(p) is false for x < 199, BH stays at (0,0) and hero pull candidate (x ~ 176) is untraversable!
   advance(Enigma.CFG.blackHoleWindup + 0.3)
+  local victimMod = hero:FindModifierByName("modifier_wc_enigma_bh_victim")
+  assert(victimMod ~= nil, "Black Hole must attach modifier_wc_enigma_bh_victim on caught hero")
+  local function stepMotion(dt, steps)
+   local mInst = setmetatable({ _parent = hero }, { __index = _G.modifier_wc_enigma_bh_victim })
+   function mInst:GetParent() return self._parent end
+   function mInst:ApplyHorizontalMotionController() return true end
+   function mInst:Destroy() end
+   mInst:OnCreated(victimMod._kv or {})
+   for _ = 1, steps do mInst:UpdateHorizontalMotion(hero, dt) end
+  end
+  stepMotion(0.05, 4)
   assertNear(hero:GetAbsOrigin().x, 200, 0.01, "Black Hole pull must NOT move hero into untraversable GridNav cell")
 
   -- Blocked GridNav cell also prevents pull
   travFn = function() return true end
   blockFn = function(p) return p.x < 199 end
-  advance(0.3)
+  stepMotion(0.05, 4)
   assertNear(hero:GetAbsOrigin().x, 200, 0.01, "Black Hole pull must NOT move hero into GridNav:IsBlocked cell")
 
-  -- Positive control: once traversable & unblocked, hero IS pulled toward Black Hole
+  -- Positive control: once traversable & unblocked, hero IS smoothly pulled toward Black Hole
   blockFn = function() return false end
-  advance(0.3)
+  stepMotion(0.05, 6)
   assert(hero:GetAbsOrigin().x < 195, "Black Hole pull positive control failed: x=" .. hero:GetAbsOrigin().x)
   mgr:abort("enigma_pkg4_done")
  end

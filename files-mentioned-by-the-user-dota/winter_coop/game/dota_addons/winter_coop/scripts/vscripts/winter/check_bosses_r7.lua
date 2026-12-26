@@ -496,25 +496,33 @@ local function runTests()
   mgr:start("boss_enigma", 1, env.now)
   local st = assert(mgr.active.enigmaState)
 
-  -- 6 normal Eidolons -> merges ALL 2 triplets into 2 tier-1 Greater Eidolons
+  -- Package 5 §10.4: 6 normal Eidolons -> sequential pairwise (2 -> 1) merge on 0.75s cadence!
   for i = 1, 6 do
    Enigma.spawnEidolon(mgr, st, makeVec(i * 40, 0, 128), false)
   end
-  local ok1, g1 = Enigma.tryEidolonMerge(mgr, st)
-  assert(ok1 and g1 == 2, "Expected 2 merged triplets from 6 Eidolons, got " .. tostring(g1))
-  assert(#st.eidolons == 2 and st.eidolons[1].wcGreater and st.eidolons[2].wcGreater,
-   "Expected exactly 2 Greater Eidolons after merging 6 normal Eidolons")
+  local ok1, planned1 = Enigma.tryEidolonMerge(mgr, st)
+  assert(ok1 and planned1 >= 3, "Package 5 §10.4: expected >=3 planned pairwise merges from 6 Eidolons, got " .. tostring(planned1))
+  -- Advance past 0.75s cadence ticks so all planned merges complete sequentially (6 tier-0 -> 3 tier-1 -> 1 tier-2 + 1 tier-1)
+  env.advance(4.0)
+  assert(not st.merging, "Sequential merge phase must finish cleanly after cadence completes")
+  local greaterCount = 0
+  for _, e in ipairs(st.eidolons) do
+   if e.wcGreater then greaterCount = greaterCount + 1 end
+  end
+  assert(greaterCount == 2 and #st.eidolons == 2,
+   "6 Eidolons merged pairwise sequentially must yield 2 Greater Eidolons (1 tier-2 + 1 tier-1), got total=" .. tostring(#st.eidolons) .. " greater=" .. tostring(greaterCount))
 
-  -- Add 1 more tier-1 Greater Eidolon -> 3 tier-1 Greater Eidolons merge into 1 tier-2 Greater Eidolon
-  Enigma.spawnEidolon(mgr, st, makeVec(200, 80, 128), true, 1)
+  -- Tier-1 Greater Eidolons merge pairwise (2 -> 1) into maxMergeTier, and maxMergeTier MUST NOT merge further
+  st.eidolons = {}
+  Enigma.spawnEidolon(mgr, st, makeVec(100, 0, 128), true, 1)
+  Enigma.spawnEidolon(mgr, st, makeVec(160, 0, 128), true, 1)
   local ok2, g2 = Enigma.tryEidolonMerge(mgr, st)
-  assert(ok2 and g2 == 1, "Expected 3 Greater Eidolons (tier 1) to re-merge into 1 group")
-  assert(#st.eidolons == 1 and st.eidolons[1].wcMergeTier == Enigma.CFG.maxMergeTier,
+  assert(ok2 and g2 == 1, "Expected 1 planned pair from 2 tier-1 Greater Eidolons")
+  env.advance(1.6)
+  assert(not st.merging and #st.eidolons == 1 and st.eidolons[1].wcMergeTier == Enigma.CFG.maxMergeTier,
    "Re-merged Greater Eidolon must reach maxMergeTier=" .. tostring(Enigma.CFG.maxMergeTier))
 
-  -- 3 tier-2 Greater Eidolons MUST NOT merge past maxMergeTier
   Enigma.spawnEidolon(mgr, st, makeVec(300, 0, 128), true, Enigma.CFG.maxMergeTier)
-  Enigma.spawnEidolon(mgr, st, makeVec(340, 0, 128), true, Enigma.CFG.maxMergeTier)
   local ok3 = Enigma.tryEidolonMerge(mgr, st)
   assert(not ok3, "Tier-capped Greater Eidolons must NOT merge past maxMergeTier")
 
@@ -524,15 +532,17 @@ local function runTests()
   assert(Enigma.castMidnightPulse(mgr, st, makeVec(0, 0, 128)) == true)
   assert(hasGesture(st.boss, ACT_DOTA_CAST_ABILITY_3), "Enigma Midnight Pulse must play ACT_DOTA_CAST_ABILITY_3")
 
-  -- Moving Black Hole clamps inside arena safeRadius (880) AND respects GridNav:IsTraversable
+  -- Package 5 §10.3: Moving Black Hole travels cleanly within ArenaCfg.courtLimit() and dissolves at boundary
+  local ArenaCfg = require("winter.arena_cfg")
+  local courtLim = ArenaCfg.courtLimit()
   assert(Enigma.castMovingBlackHole(mgr, st, makeVec(800, 0, 128), makeVec(2500, 0, 128)) == true)
   assert(hasGesture(st.boss, ACT_DOTA_CAST_ABILITY_4), "Enigma Black Hole must play ACT_DOTA_CAST_ABILITY_4")
   env.advance(Enigma.CFG.blackHoleWindup + 2.0)
   local bhList = mgr.objects:getHazards({ kind = "enigma_black_hole" })
   assert(#bhList == 1, "Expected 1 active moving black hole hazard")
   local bhPos = bhList[1].pos
-  local bhDist = math.sqrt(bhPos.x * bhPos.x + bhPos.y * bhPos.y)
-  assert(bhDist <= 880 + 1e-3, "Black Hole drifted outside arena safeRadius: dist=" .. tostring(bhDist))
+  assert(math.abs(bhPos.x) <= courtLim + 1e-3 and math.abs(bhPos.y) <= courtLim + 1e-3,
+   "Black Hole drifted outside ArenaCfg.courtLimit (" .. tostring(courtLim) .. "): x=" .. tostring(bhPos.x))
   mgr:abort("enigma_r7_clamp_radius")
 
   -- Also verify GridNav untraversable stops drift (fresh encounter restart)
