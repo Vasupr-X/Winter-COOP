@@ -290,6 +290,19 @@ local function mark(ctx,p,r,seconds)
  return createParticle(ctx.manager,C.assets.ring,q,nil,r)
 end
 
+-- Real patch-7052 vmdl_meta.json clip durations (seconds).
+local function gestureDuration(bossId,gesture)
+ if bossId=="ogre_frostmage" then
+  if gesture==ACT_DOTA_CAST_ABILITY_1 then return 1.1 end
+  if gesture==ACT_DOTA_ATTACK then return 0.7 end
+ elseif bossId=="ogre_brute" then
+  if gesture==ACT_DOTA_CAST_ABILITY_1 then return 2.4 end
+  if gesture==ACT_DOTA_CAST_ABILITY_2 then return 3.7 end
+  if gesture==ACT_DOTA_ATTACK then return 0.7667 end
+ end
+ return 0.65
+end
+
 -- Keep the phase manager's attack token until recovery ends.
 local function prepare(ctx,boss,point,time,gesture)
  local u=boss.entity
@@ -304,7 +317,9 @@ local function prepare(ctx,boss,point,time,gesture)
  u:AddNewModifier(u,nil,"modifier_wc_ogre_action_lock",{})
  atk.locked=true
  atk.origin,atk.dir,atk.gesture=origin,dir,gesture
- u:StartGestureWithPlaybackRate(gesture,math.min(1,0.65/time))
+ local clipDur=gestureDuration(boss.id,gesture)
+ local rate=math.max(0.5,math.min(2.0,clipDur/math.max(0.05,time)))
+ u:StartGestureWithPlaybackRate(gesture,rate)
  log("lock",atk.id,origin,dir,point)
  return atk
 end
@@ -962,7 +977,7 @@ local function stopHealBeam(ctx,reason)
  local mageBoss=ctx.mageBoss or (ctx.manager and ctx.manager.bosses and ctx.manager.bosses:getBoss("ogre_frostmage"))
  if not beam then
   if isValid(ctx.mage) then
-   if ctx.mage.FadeGesture then ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+   if ctx.mage.FadeGesture then ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_1) end
    stopSoundSafe(ctx.mage,C.assets.healLoopSound)
   end
   return
@@ -974,7 +989,7 @@ local function stopHealBeam(ctx,reason)
  end
  if beam.fx then cutParticle(ctx.manager,beam.fx) beam.fx=nil end
  if isValid(ctx.mage) then
-  ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2)
+  ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
   ctx.mage:RemoveModifierByName("modifier_wc_ogre_channel")
   stopSoundSafe(ctx.mage,C.assets.healLoopSound)
  end
@@ -987,7 +1002,7 @@ local function executeMageHealBeam(ctx,boss,hint,world)
  local mage,brute=ctx.mage,ctx.brute
  if not isAlive(mage) or not isAlive(brute) then return end
  local M=C.mage
- local atk=prepare(ctx,boss,brute:GetAbsOrigin(),M.supportWindup,ACT_DOTA_CAST_ABILITY_2)
+ local atk=prepare(ctx,boss,brute:GetAbsOrigin(),M.supportWindup,ACT_DOTA_CAST_ABILITY_1)
  local beam={
   fx=nil,
   channeling=false,
@@ -1002,7 +1017,7 @@ local function executeMageHealBeam(ctx,boss,hint,world)
   if ctx.healBeam==beam then ctx.healBeam=nil end
   if beam.fx then cutParticle(ctx.manager,beam.fx) beam.fx=nil end
   if isValid(mage) then
-   if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+   if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_1) end
    mage:RemoveModifierByName("modifier_wc_ogre_channel")
    stopSoundSafe(mage,C.assets.healLoopSound)
    mage.wcBusy=nil
@@ -1058,7 +1073,7 @@ local function executeMageHealBeam(ctx,boss,hint,world)
     beam.lastDir=dir
    end
    if now()>=beam.nextAnimAt then
-    mage:StartGesture(ACT_DOTA_CAST_ABILITY_2)
+    mage:StartGesture(ACT_DOTA_CAST_ABILITY_1)
     beam.nextAnimAt=now()+1.45
    end
    if mage:IsStunned() or mage:IsHexed() or mage:IsSilenced() then
@@ -1090,7 +1105,7 @@ local function executeMageHealBeam(ctx,boss,hint,world)
    if ownsBeam then stopHealBeam(ctx,aborted and "aborted" or "cancelled") end
    if boss.meta.cancelHeal==cancelHeal then boss.meta.cancelHeal=nil end
    if (aborted or beam.cancelled) and isValid(mage) and (ownsBeam or not boss.activeAttack or boss.activeAttack==atk) then
-    if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+    if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_1) end
     mage.wcBusy=nil
    end
   end
@@ -1110,12 +1125,12 @@ local function executeMageFrostShield(ctx,boss,hint,world)
   return
  end
  local recipient=chosen=="ogre_brute" and brute or mage
- local atk=prepare(ctx,boss,recipient:GetAbsOrigin(),C.mage.supportWindup,ACT_DOTA_CAST_ABILITY_2)
+ local atk=prepare(ctx,boss,recipient:GetAbsOrigin(),C.mage.supportWindup,ACT_DOTA_CAST_ABILITY_1)
  local cancelled=false
  local function cancelShield()
   cancelled=true
   if isValid(mage) then
-   if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+   if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_1) end
    mage.wcBusy=nil
   end
   if boss.meta.cancelShield==cancelShield then boss.meta.cancelShield=nil end
@@ -1129,7 +1144,7 @@ local function executeMageFrostShield(ctx,boss,hint,world)
  end,function(aborted)
   if boss.meta.cancelShield==cancelShield then boss.meta.cancelShield=nil end
   if (aborted or cancelled) and isValid(mage) then
-   if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+   if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_1) end
    mage.wcBusy=nil
   end
  end)
@@ -1793,7 +1808,7 @@ function OgreDuo.buildDefinition()
     if ctx.mage.RemoveModifierByName then
      ctx.mage:RemoveModifierByName("modifier_wc_ogre_action_lock")
      ctx.mage:RemoveModifierByName("modifier_wc_ogre_frost_shield")
-     if ctx.mage.FadeGesture then ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+     if ctx.mage.FadeGesture then ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_1) end
      ctx.mage:RemoveModifierByName("modifier_wc_ogre_channel")
     end
    end

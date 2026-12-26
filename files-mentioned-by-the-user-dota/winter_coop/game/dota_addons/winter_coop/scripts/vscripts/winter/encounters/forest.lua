@@ -54,7 +54,7 @@ local Forest={
     "soundevents/game_sounds_creeps.vsndevts",
    },
    sounds={
-    pineconeCast="n_creep_Warpine.SeedShot",
+    pineconeCast="n_creep_warpine.SeedShot.Cast",
     rotLoop="Hero_Pudge.Rot",
     acornCast="Hero_Hoodwink.AcornShot.Cast",
     acornBounce="Hero_Hoodwink.AcornShot.Bounce",

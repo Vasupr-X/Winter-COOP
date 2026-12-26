@@ -63,6 +63,7 @@ Jakiro.CFG = {
  dualBreathDuration = 2.4, -- sweeping cone [П]
  dualBreathArcRad = 2.1, -- ~120 deg sweep [П]
  dualBreathRange = 850,
+ dualBreathSpeed = 1050, -- Valve jakiro_dual_breath speed from KV (C_INIT_VelocityFromCP on CP1)
  dualBreathConeHalfDeg = 14, -- tightened cone matching visible beam width (~28 deg full cone)
  dualBreathDps = 150,
  dualBreathBurnDps = 35,
@@ -82,9 +83,9 @@ Jakiro.ASSETS = {
  breathFx = "particles/units/heroes/hero_jakiro/jakiro_dual_breath_fire.vpcf",
  breathIceFx = "particles/units/heroes/hero_jakiro/jakiro_dual_breath_ice.vpcf",
  telegraphFx = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
- liquidFireProjFx = "particles/units/heroes/hero_jakiro/jakiro_base_attack.vpcf",
- liquidFireImpactFx = "particles/units/heroes/hero_jakiro/jakiro_liquid_fire_explosion.vpcf", -- unverified in local catalog; confirm in L3 VPK check
- liquidFrostProjFx = "particles/units/heroes/hero_jakiro/jakiro_liquid_ice_projectile_attack.vpcf", -- unverified in local catalog; confirm in L3 VPK check
+ liquidFireProjFx = "particles/units/heroes/hero_jakiro/jakiro_base_attack_fire.vpcf", -- path verified in patch-7052 vpk_paths.txt; CP layout not in vpcf_raw_meta_s2v.json (confirm in L3)
+ liquidFireImpactFx = "particles/units/heroes/hero_jakiro/jakiro_liquid_fire_explosion.vpcf", -- verified in patch-7052 vpk_paths.txt & vpcf_raw_meta_s2v.json (CP 0,1)
+ liquidFrostProjFx = "particles/units/heroes/hero_jakiro/jakiro_liquid_ice_projectile_attack.vpcf", -- verified in patch-7052 vpk_paths.txt & vpcf_raw_meta_s2v.json (CP1=C_OP_AttractToControlPoint, CPs 1,2,3,9)
  soundMacro = "Hero_Jakiro.Macropyre.Cast",
  soundIce = "Hero_Jakiro.IcePath.Cast",
  soundBreath = "Hero_Jakiro.DualBreath.Cast",
@@ -152,6 +153,29 @@ local function releaseFx(mgr, st, fx)
  if not fx then return end
  if st and st.effects then st.effects[fx] = nil end
  if mgr and mgr.releaseParticle then mgr:releaseParticle(fx) end
+end
+
+local function dualBreathVel(startPos, endPos, speed)
+ local d = endPos - startPos
+ d.z = 0
+ local dir = d:Length2D() > 1 and d:Normalized() or Vector(1, 0, 0)
+ return dir * speed
+end
+
+-- Patch-7052 jakiro_dual_breath_fire (CP1) & _ice (CP1,2,6) bind CP1 = C_INIT_VelocityFromCP (velocity, NOT destination).
+local function breathBeamFx(mgr, st, asset, startPos, endPos, speed, duration, setCp2)
+ if not ParticleManager then return nil end
+ local fx = ParticleManager:CreateParticle(asset, PATTACH_WORLDORIGIN, nil)
+ st.effects = st.effects or {}
+ st.effects[fx] = duration and (GameRules:GetGameTime() + duration) or math.huge
+ ParticleManager:SetParticleControl(fx, 0, startPos)
+ ParticleManager:SetParticleControl(fx, 1, dualBreathVel(startPos, endPos, speed))
+ if setCp2 and duration then
+  -- Note (L3): jakiro_dual_breath_ice.vpcf binds CP2 = C_INIT_InitFloat; confirm scalar meaning in Particle Editor.
+  ParticleManager:SetParticleControl(fx, 2, Vector(duration, 0, 0))
+ end
+ if mgr and mgr.trackParticle then mgr:trackParticle(fx) end
+ return fx
 end
 
 local function trailFx(mgr, st, asset, startPos, endPos, duration)
@@ -490,7 +514,9 @@ local function castHeadProjectile(mgr, st, targetPos, cfg)
  if ParticleManager then
   projFx = ParticleManager:CreateParticle(cfg.projFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(projFx, 0, startPos)
-  ParticleManager:SetParticleControl(projFx, 1, flightDir * cfg.speed)
+  -- Patch-7052 jakiro_liquid_ice_projectile_attack.vpcf binds CP1 = C_OP_AttractToControlPoint (expects world destination, not velocity).
+  -- jakiro_base_attack_fire.vpcf CP layout is not in vpcf_raw_meta_s2v.json; pass destination pending L3 Particle Editor check.
+  ParticleManager:SetParticleControl(projFx, 1, dest)
   ParticleManager:SetParticleControl(projFx, 2, Vector(cfg.speed, 0, 0))
   if mgr and mgr.trackParticle then mgr:trackParticle(projFx) end
  end
@@ -783,16 +809,16 @@ function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
    local tip = curOrigin + dir * Jakiro.CFG.dualBreathRange
    if st.boss.FaceTowards then st.boss:FaceTowards(tip) end
    if not fireBeam then
-    fireBeam = trailFx(mgr, st, Jakiro.ASSETS.breathFx, mouthFire, tip + side, Jakiro.CFG.dualBreathDuration)
+    fireBeam = breathBeamFx(mgr, st, Jakiro.ASSETS.breathFx, mouthFire, tip + side, Jakiro.CFG.dualBreathSpeed, Jakiro.CFG.dualBreathDuration, false)
    elseif st.effects and st.effects[fireBeam] and ParticleManager then
     ParticleManager:SetParticleControl(fireBeam, 0, mouthFire)
-    ParticleManager:SetParticleControl(fireBeam, 1, tip + side)
+    ParticleManager:SetParticleControl(fireBeam, 1, dualBreathVel(mouthFire, tip + side, Jakiro.CFG.dualBreathSpeed))
    end
    if not iceBeam then
-    iceBeam = trailFx(mgr, st, Jakiro.ASSETS.breathIceFx, mouthIce, tip - side, Jakiro.CFG.dualBreathDuration)
+    iceBeam = breathBeamFx(mgr, st, Jakiro.ASSETS.breathIceFx, mouthIce, tip - side, Jakiro.CFG.dualBreathSpeed, Jakiro.CFG.dualBreathDuration, true)
    elseif st.effects and st.effects[iceBeam] and ParticleManager then
     ParticleManager:SetParticleControl(iceBeam, 0, mouthIce)
-    ParticleManager:SetParticleControl(iceBeam, 1, tip - side)
+    ParticleManager:SetParticleControl(iceBeam, 1, dualBreathVel(mouthIce, tip - side, Jakiro.CFG.dualBreathSpeed))
    end
    for _, h in ipairs(collectTargets(mgr)) do
     if not isAlive(st.boss) then

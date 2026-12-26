@@ -130,9 +130,9 @@ return {
   fissureSound="Hero_EarthShaker.Fissure",
   healStartSound="Hero_Pugna.LifeDrain.Cast",
   healLoopSound="Hero_Pugna.LifeDrain.Loop",
-  shieldSound="Hero_Lich.FrostArmor",
+  shieldSound="n_creep_OgreMagi.FrostArmor",
   shieldHitSound="Hero_Lich.ChainFrostImpact.Hero",
-  pushSound="Hero_Lich.FrostNova",
+  pushSound="Ability.FrostNova",
   pushHitSound="Hero_Lich.ChainFrostImpact.Hero",
  },
 }

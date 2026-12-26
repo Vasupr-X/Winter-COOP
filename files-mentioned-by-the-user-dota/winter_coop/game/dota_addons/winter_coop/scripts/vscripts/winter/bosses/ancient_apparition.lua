@@ -203,7 +203,6 @@ function AA.fireSnowmanSnowball(mgr, st, rec, target)
   fx = ParticleManager:CreateParticle(AA.ASSETS.snowballFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(fx, 0, cur)
   ParticleManager:SetParticleControl(fx, 1, dst0)
-  ParticleManager:SetParticleControl(fx, 2, Vector(AA.CFG.snowballSpeed, 0, 0))
   ParticleManager:SetParticleControl(fx, 3, cur)
   mgr:trackParticle(fx)
  end
@@ -299,11 +298,9 @@ function AA.spawnSnowmanVortex(mgr, st, pos)
  local startedAt = GameRules:GetGameTime()
  local ballFx = nil
  if ParticleManager then
-  local speed = math.max(300, (pos - startPos):Length2D() / math.max(0.1, flightTime))
   ballFx = ParticleManager:CreateParticle(AA.ASSETS.snowballFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(ballFx, 0, startPos)
   ParticleManager:SetParticleControl(ballFx, 1, pos)
-  ParticleManager:SetParticleControl(ballFx, 2, Vector(speed, 0, 0))
   ParticleManager:SetParticleControl(ballFx, 3, startPos)
   mgr:trackParticle(ballFx)
  end
@@ -382,7 +379,7 @@ function AA.spawnSnowmanVortex(mgr, st, pos)
   if ParticleManager then
    local vfx = ParticleManager:CreateParticle(AA.ASSETS.vortexFx, PATTACH_WORLDORIGIN, nil)
    ParticleManager:SetParticleControl(vfx, 0, pos)
-   ParticleManager:SetParticleControl(vfx, 5, Vector(AA.CFG.vortexRadius, 0, 0))
+   -- Note (L3): patch-7052 ancient_ice_vortex.vpcf uses CPs [1,2,3,4] (no CP5); verify CP1-4 layout in Particle Editor.
    mgr:trackParticle(vfx)
    rec.fx = vfx
   end
@@ -458,11 +455,9 @@ function AA.fireMiniIceBlast(mgr, st, targetUnit, opts)
 
   local delta = endPos - startPos
   local vel = delta * (1 / math.max(0.1, windup))
-  local scale = 0.6 + step * 0.16
   projFx = ParticleManager:CreateParticle(AA.ASSETS.blastProjFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(projFx, 0, startPos)
   ParticleManager:SetParticleControl(projFx, 1, vel)
-  ParticleManager:SetParticleControl(projFx, 2, Vector(scale, 0, 0))
   ParticleManager:SetParticleControl(projFx, 3, startPos)
   ParticleManager:SetParticleControl(projFx, 5, Vector(windup, 0, 0))
   mgr:trackParticle(projFx)

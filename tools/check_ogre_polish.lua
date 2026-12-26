@@ -283,8 +283,15 @@ local function installMockEnv(opts)
   function u:SetIdleAcquire() end
   function u:SetAcquisitionRange() end
   function u:StartGesture(g) self._gestures[#self._gestures + 1] = g end
-  function u:StartGestureWithPlaybackRate(g) self._gestures[#self._gestures + 1] = g end
-  function u:FadeGesture() end
+  function u:StartGestureWithPlaybackRate(g, rate)
+   self._gestures[#self._gestures + 1] = g
+   self._gestureRates = self._gestureRates or {}
+   self._gestureRates[#self._gestureRates + 1] = { gesture = g, rate = rate }
+  end
+  function u:FadeGesture(g)
+   self._fadedGestures = self._fadedGestures or {}
+   self._fadedGestures[#self._fadedGestures + 1] = g
+  end
   function u:EmitSound(s) soundsPlayed[#soundsPlayed + 1] = s end
   function u:StopSound(s) soundsStopped[#soundsStopped + 1] = s end
   function u:RemoveHorizontalMotionController() self._hmcRemoved = (self._hmcRemoved or 0) + 1 end
@@ -1209,6 +1216,90 @@ check("Option A (Ruling #4): selective interrupt on blocked CC (Ogre only, boss 
   assert(brute.wcOnBlockedInterruptCC == nil, "onCleanup must clear brute.wcOnBlockedInterruptCC")
   assert(mage.wcOnBlockedInterruptCC == nil, "onCleanup must clear mage.wcOnBlockedInterruptCC")
   assert(env.liveParticles() == 0 and #env.doubleDestroyed() == 0, "Leaked/double-destroyed particles after Option A test")
+ end)
+end)
+
+-- 9. Patch-7052 authenticity: Frostmage ACT_DOTA_CAST_ABILITY_1, calibrated playback rates & real soundevents
+check("Patch-7052 Ogre Duo gestures, playback rates, and soundevent names", function()
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  assert(C.assets.shieldSound == "n_creep_OgreMagi.FrostArmor", "shieldSound must be n_creep_OgreMagi.FrostArmor")
+  assert(C.assets.pushSound == "Ability.FrostNova", "pushSound must be Ability.FrostNova")
+
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(450, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local brute = mgr.bosses:getBoss("ogre_brute").entity
+  local mage = mgr.bosses:getBoss("ogre_frostmage").entity
+  brute:SetHealth(700)
+  local w = mgr:getWorldSnapshot(true)
+
+  local function assertNear(got, expected, label)
+   assert(got and math.abs(got - expected) < 1e-3, string.format("%s: expected %.4f, got %s", label, expected, tostring(got)))
+  end
+
+  -- Frostmage heal_beam: ACT_DOTA_CAST_ABILITY_1 (1.1s / 1.1s = 1.0), never ACT_DOTA_CAST_ABILITY_2
+  mage._gestures = {}
+  mage._gestureRates = {}
+  mage._fadedGestures = {}
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "heal_beam", { target = hero }, w) == true)
+  assert(#mage._gestureRates == 1, "Expected 1 prepare gesture on mage heal_beam")
+  assert(mage._gestureRates[1].gesture == ACT_DOTA_CAST_ABILITY_1, "Mage heal_beam must use ACT_DOTA_CAST_ABILITY_1")
+  assertNear(mage._gestureRates[1].rate, math.max(0.5, math.min(2.0, 1.1 / C.mage.supportWindup)), "mage heal_beam rate")
+  env.advance(C.mage.supportWindup + 2.0)
+  for _, g in ipairs(mage._gestures) do
+   assert(g ~= ACT_DOTA_CAST_ABILITY_2, "Mage must never play missing ACT_DOTA_CAST_ABILITY_2")
+  end
+  mgr:interruptBossAttack("ogre_frostmage", "test_done")
+  for _, g in ipairs(mage._fadedGestures) do
+   assert(g ~= ACT_DOTA_CAST_ABILITY_2, "Mage must never fade missing ACT_DOTA_CAST_ABILITY_2")
+  end
+
+  -- Frostmage frost_shield: ACT_DOTA_CAST_ABILITY_1 + real sound n_creep_OgreMagi.FrostArmor
+  mage._gestures = {}
+  mage._gestureRates = {}
+  mage._fadedGestures = {}
+  env.resetStats()
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "frost_shield", { targetBoss = "ogre_frostmage", force = true }, w) == true)
+  assert(mage._gestureRates[1].gesture == ACT_DOTA_CAST_ABILITY_1, "Mage frost_shield must use ACT_DOTA_CAST_ABILITY_1")
+  assertNear(mage._gestureRates[1].rate, math.max(0.5, math.min(2.0, 1.1 / C.mage.supportWindup)), "mage frost_shield rate")
+  env.advance(C.mage.supportWindup + 0.1)
+  assert(env.hasSound(env.soundsPlayed(), "n_creep_OgreMagi.FrostArmor"), "Expected n_creep_OgreMagi.FrostArmor on shield cast")
+  mgr:interruptBossAttack("ogre_frostmage", "test_done")
+
+  -- Frostmage frost_push: ACT_DOTA_CAST_ABILITY_1 + real sound Ability.FrostNova
+  mage._gestureRates = {}
+  env.resetStats()
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "frost_push", { target = hero }, w) == true)
+  assert(mage._gestureRates[1].gesture == ACT_DOTA_CAST_ABILITY_1, "Mage frost_push must use ACT_DOTA_CAST_ABILITY_1")
+  assertNear(mage._gestureRates[1].rate, math.max(0.5, math.min(2.0, 1.1 / C.mage.pushWindup)), "mage frost_push rate")
+  env.advance(C.mage.pushWindup + 0.05)
+  assert(env.hasSound(env.soundsPlayed(), "Ability.FrostNova"), "Expected Ability.FrostNova on push cast")
+  mgr:interruptBossAttack("ogre_frostmage", "test_done")
+
+  -- Brute leap_rocks: ACT_DOTA_CAST_ABILITY_1 (2.4s / 1.35s)
+  brute._gestureRates = {}
+  assert(mgr.bosses:executeAttack("ogre_brute", "leap_rocks", { pos = hero:GetAbsOrigin() }, w) == true)
+  assert(brute._gestureRates[1].gesture == ACT_DOTA_CAST_ABILITY_1, "Brute leap_rocks must keep ACT_DOTA_CAST_ABILITY_1")
+  assertNear(brute._gestureRates[1].rate, math.max(0.5, math.min(2.0, 2.4 / C.brute.leapWindup)), "brute leap_rocks rate")
+  mgr:interruptBossAttack("ogre_brute", "test_done")
+
+  -- Brute four_fissures: ACT_DOTA_CAST_ABILITY_1 (2.4s / 1.25s = 1.92)
+  brute._gestureRates = {}
+  assert(mgr.bosses:executeAttack("ogre_brute", "four_fissures", { target = hero }, w) == true)
+  assert(brute._gestureRates[1].gesture == ACT_DOTA_CAST_ABILITY_1, "Brute four_fissures must keep ACT_DOTA_CAST_ABILITY_1")
+  assertNear(brute._gestureRates[1].rate, math.max(0.5, math.min(2.0, 2.4 / C.brute.fissureWindup)), "brute four_fissures rate")
+  mgr:interruptBossAttack("ogre_brute", "test_done")
+
+  -- Brute smash: ACT_DOTA_ATTACK (0.7667s / 1.25s)
+  brute._gestureRates = {}
+  assert(mgr.bosses:executeAttack("ogre_brute", "smash", { target = hero }, w) == true)
+  assert(brute._gestureRates[1].gesture == ACT_DOTA_ATTACK, "Brute smash must keep ACT_DOTA_ATTACK")
+  assertNear(brute._gestureRates[1].rate, math.max(0.5, math.min(2.0, 0.7667 / C.brute.smashWindup)), "brute smash rate")
+
+  mgr:abort("patch_7052_ogre_done")
  end)
 end)
 

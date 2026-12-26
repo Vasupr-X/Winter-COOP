@@ -168,7 +168,7 @@ local function zone(u,h,t)
  if blood then
   pm:SetParticleControl(fx,3,pos)
   u:EmitSound("Hero_Bloodseeker.BloodRite.Cast")
-  EmitSoundOnLocationWithCaster(pos,"Hero_Bloodseeker.BloodRite",u)
+  EmitSoundOnLocationWithCaster(pos,"hero_bloodseeker.bloodRite",u)
  else
   -- Note: muerta_calling_aoe_indicator.vpcf CP1 vector scaling requires L3/L4 VPK verification.
   indicatorFx=effect("callingIndicator",pos)
@@ -303,7 +303,7 @@ local function divert(e,p,target,source)
   local dir=d:Normalized()
   p=p+dir*step
   pm:SetParticleControl(fx,0,p) pm:SetParticleControlForward(fx,0,dir)
-  pm:SetParticleControl(trail,0,p) pm:SetParticleControlForward(trail,0,dir)
+  pm:SetParticleControl(trail,0,p) pm:SetParticleControl(trail,1,target:GetAbsOrigin()) pm:SetParticleControlForward(trail,0,dir)
   return .02
  end,function() remove(fx) remove(trail) end)
 end
@@ -341,7 +341,7 @@ function C.tick(team,t)
     local ex=effect("bloodExplode",z.pos)
     pm:SetParticleControl(ex,1,Vector(z.r,z.r,z.r))
     pm:ReleaseParticleIndex(ex)
-    EmitSoundOnLocationWithCaster(z.pos,"Hero_Bloodseeker.BloodRite.Silence",z.owner)
+    EmitSoundOnLocationWithCaster(z.pos,"hero_bloodseeker.bloodRite.silence",z.owner)
    end
    for _,h in pairs(team) do
     if valid(h) and (h:GetAbsOrigin()-z.pos):Length2D()<=z.r then
@@ -415,6 +415,8 @@ function C.tick(team,t)
       local spawnFwd=Vector(-math.sin(spawnAng),math.cos(spawnAng),0)
       local sfx=effect("spirit",spawnPos)
       local tfx=effect("trail",spawnPos)
+      -- Patch-7052 muerta_calling_trail.vpcf binds CP1 = C_OP_DistanceToTransform; anchor to zone center.
+      pm:SetParticleControl(tfx,1,z.pos)
       pm:SetParticleControlForward(sfx,0,spawnFwd)
       pm:SetParticleControlForward(tfx,0,spawnFwd)
       e={fx=sfx,trail=tfx,phase=targetPhase,angle=spawnAng,delay=0,clock=t,prev=spawnPos}
@@ -444,7 +446,7 @@ function C.tick(team,t)
      end
      if not e.spent then
       pm:SetParticleControl(e.fx,0,v) pm:SetParticleControlForward(e.fx,0,f)
-      pm:SetParticleControl(e.trail,0,v) pm:SetParticleControlForward(e.trail,0,f)
+      pm:SetParticleControl(e.trail,0,v) pm:SetParticleControl(e.trail,1,z.pos) pm:SetParticleControlForward(e.trail,0,f)
       if not target then for _,h in pairs(team) do
        if valid(h) and (z.hits[h] or 0)<=t and (h:GetAbsOrigin()-v):Length2D()<cfg.hit then strike(z,h) z.hits[h]=t+1 end
       end end
@@ -471,7 +473,7 @@ function C.order(u,h,range,foes)
   local a=u:FindAbilityByName("bloodseeker_bloodrage")
   if a and a:IsFullyCastable() and not u.raged and u:GetHealthPercent()<=50 then
    u:CastAbilityOnTarget(u,a,-1)
-   u.raged=true u:EmitSound("Hero_Bloodseeker.BloodRage")
+   u.raged=true u:EmitSound("hero_bloodseeker.bloodRage")
    return true
   end
  else
@@ -500,7 +502,7 @@ function C.forceCaptainSpell(u,target)
   a:EndCooldown()
   if a.RefreshCharges then pcall(a.RefreshCharges,a) end
   u:CastAbilityOnTarget(u,a,-1)
-  u.raged=true u:EmitSound("Hero_Bloodseeker.BloodRage")
+  u.raged=true u:EmitSound("hero_bloodseeker.bloodRage")
   return true,"Применено: "..a:GetAbilityName()
  end
  if not valid(target) then return false,"Нет живой цели для способности" end

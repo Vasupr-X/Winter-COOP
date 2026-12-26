@@ -148,7 +148,7 @@ function modifier_wc_boss_frozen:OnCreated()
  if not IsServer or not IsServer() then return end
  local p = self:GetParent()
  if p and not p:IsNull() and p.EmitSound then
-  pcall(function() p:EmitSound("Hero_CrystalMaiden.Frostbite") end)
+  pcall(function() p:EmitSound("hero_Crystal.frostbite") end)
  end
 end
 function modifier_wc_boss_frozen:CheckState()

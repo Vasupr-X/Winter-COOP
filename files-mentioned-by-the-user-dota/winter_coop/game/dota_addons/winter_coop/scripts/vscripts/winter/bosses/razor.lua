@@ -48,11 +48,11 @@ Razor.ASSETS = {
  explodeFx = "particles/units/heroes/hero_techies/techies_tazer_explode.vpcf",
  zoneFx = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
  soundPlasma = "Ability.PlasmaField",
- soundPlasmaImpact = "Hero_Razor.Attack", -- unverified in local catalog; confirm in L3 VPK check
+ soundPlasmaImpact = "Hero_razor.Attack", -- verified in patch-7052 soundevents_index.json
  soundLink = "Ability.static.start",
  soundGenExplode = "Ability.static.end", -- unverified in local catalog; confirm in L3 VPK check
- soundChainTrigger = "Hero_Razor.Attack", -- unverified in local catalog; confirm in L3 VPK check
- soundChainStrike = "Hero_Razor.Attack", -- one-shot discharge (never looping Ability.static.start on generators!)
+ soundChainTrigger = "Hero_razor.Attack", -- verified in patch-7052 soundevents_index.json
+ soundChainStrike = "Hero_razor.Attack", -- one-shot discharge (never looping Ability.static.start on generators!)
 }
 
 local COLOR_FREE = { 255, 195, 110 } -- warm amber: attackable generator
@@ -613,7 +613,7 @@ function Razor.castSyncedPlasmaField(mgr, st)
          end
          if ParticleManager then
           local spark = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_ABSORIGIN_FOLLOW, h)
-          ParticleManager:SetParticleControlEnt(spark, 0, h, PATTACH_POINT_FOLLOW, "attach_hitloc", hPos, true)
+          ParticleManager:SetParticleControlEnt(spark, 1, h, PATTACH_POINT_FOLLOW, "attach_hitloc", hPos, true)
           ParticleManager:ReleaseParticleIndex(spark)
          end
          if h.EmitSound then h:EmitSound(Razor.ASSETS.soundPlasmaImpact) end
@@ -655,10 +655,7 @@ local function handleGeneratorDeath(mgr, st, deadGen)
  end
  local deadPos = (st.genPos and st.genPos[deadGen]) or (deadGen and not deadGen:IsNull() and deadGen:GetAbsOrigin()) or nil
  if deadPos and ParticleManager then
-  local burst = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_WORLDORIGIN, nil)
-  ParticleManager:SetParticleControl(burst, 0, deadPos)
-  ParticleManager:ReleaseParticleIndex(burst)
-
+  -- razor_base_attack_impact.vpcf requires a model entity on CP1 (CreateOnModel/LockToBone), so keep only world-origin explodeFx here.
   local exp = ParticleManager:CreateParticle(Razor.ASSETS.explodeFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(exp, 0, deadPos)
   ParticleManager:SetParticleControl(exp, 1, Vector(220, 1, 1))
@@ -675,7 +672,7 @@ local function handleGeneratorDeath(mgr, st, deadGen)
    if ParticleManager then
     local sPos = s:GetAbsOrigin()
     local surge = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_ABSORIGIN_FOLLOW, s)
-    ParticleManager:SetParticleControlEnt(surge, 0, s, PATTACH_POINT_FOLLOW, "attach_hitloc", sPos, true)
+    ParticleManager:SetParticleControlEnt(surge, 1, s, PATTACH_POINT_FOLLOW, "attach_hitloc", sPos, true)
     ParticleManager:ReleaseParticleIndex(surge)
    end
    setColor(s, COLOR_OVERLOAD)
@@ -735,7 +732,7 @@ function Razor.fireChainedAttack(mgr, st, primaryTarget)
   -- Brief Razor -> network trigger cue (no post-hit ACT_DOTA_ATTACK double-swing!).
   if ParticleManager then
    local cue = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_ABSORIGIN_FOLLOW, st.boss)
-   ParticleManager:SetParticleControlEnt(cue, 0, st.boss, PATTACH_POINT_FOLLOW, "attach_hitloc", st.boss:GetAbsOrigin(), true)
+   ParticleManager:SetParticleControlEnt(cue, 1, st.boss, PATTACH_POINT_FOLLOW, "attach_hitloc", st.boss:GetAbsOrigin(), true)
    ParticleManager:ReleaseParticleIndex(cue)
   end
   if st.boss.EmitSound then st.boss:EmitSound(Razor.ASSETS.soundChainTrigger) end
@@ -754,7 +751,7 @@ function Razor.fireChainedAttack(mgr, st, primaryTarget)
       beams[#beams + 1] = beam
 
       local hit = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_ABSORIGIN_FOLLOW, h)
-      ParticleManager:SetParticleControlEnt(hit, 0, h, PATTACH_POINT_FOLLOW, "attach_hitloc", h:GetAbsOrigin(), true)
+      ParticleManager:SetParticleControlEnt(hit, 1, h, PATTACH_POINT_FOLLOW, "attach_hitloc", h:GetAbsOrigin(), true)
       ParticleManager:ReleaseParticleIndex(hit)
      end
      Driver.damage({ victim = h, attacker = st.boss, damage = perGenDmg, damage_type = DAMAGE_TYPE_PHYSICAL })

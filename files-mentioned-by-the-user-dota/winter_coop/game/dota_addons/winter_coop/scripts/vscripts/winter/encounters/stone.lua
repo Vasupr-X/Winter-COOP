@@ -28,7 +28,7 @@ local Stone={
    initialStage=3,        -- Стадии 3 -> 2 -> 1 -> 0 (пороги 75%, 50%, 25% HP)
    stageThresholds={75,50,25}, -- П/В: снятие слоя здоровья
    stageModels={
-    [0]="models/heroes/tiny_01/tiny_01.vmdl",
+    [0]="models/heroes/tiny/tiny_01/tiny_01.vmdl",
     [1]="models/heroes/tiny/tiny_02/tiny_02.vmdl",
     [2]="models/heroes/tiny/tiny_03/tiny_03.vmdl",
     [3]="models/heroes/tiny/tiny_04/tiny_04.vmdl",
@@ -48,7 +48,7 @@ local Stone={
   assets={
    units={"npc_winter_golem_stone","npc_winter_golem_granite","npc_winter_tiny"},
    models={
-    "models/heroes/tiny_01/tiny_01.vmdl",
+    "models/heroes/tiny/tiny_01/tiny_01.vmdl",
     "models/heroes/tiny/tiny_02/tiny_02.vmdl",
     "models/heroes/tiny/tiny_03/tiny_03.vmdl",
     "models/heroes/tiny/tiny_04/tiny_04.vmdl",
@@ -72,7 +72,7 @@ local Stone={
     avalanche="Ability.Avalanche",
     slam="Hero_Tiny.Tree.Target",
     grow="Tiny.Grow",
-    split="n_creep_Golem.Death",
+    split="n_creep_golemRock.Death",
    },
   },
  },

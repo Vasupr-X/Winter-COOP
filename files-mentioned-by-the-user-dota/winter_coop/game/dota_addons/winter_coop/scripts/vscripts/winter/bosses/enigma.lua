@@ -461,12 +461,11 @@ function Enigma.tryEidolonMerge(mgr, st)
  if ParticleManager then
   ringsFx = ParticleManager:CreateParticle(Enigma.ASSETS.scepterRingsFx, PATTACH_ABSORIGIN_FOLLOW, st.boss)
   ParticleManager:SetParticleControl(ringsFx, 0, bossPos0)
-  -- NOTE (L3/L4 unverified): CP1 radius layout on binary enigma_gravity_effect*.vpcf_c must be confirmed in VPK/playtest.
-  ParticleManager:SetParticleControl(ringsFx, 1, Vector(pullR, pullR, pullR))
+  -- Patch-7052 enigma_gravity_effect_rings.vpcf uses CPs [0,7] (no CP1); CP7 binds C_INIT_InitFloat (scalar meaning pending L3 Particle Editor verify).
   mgr:trackParticle(ringsFx)
   fieldFx = ParticleManager:CreateParticle(Enigma.ASSETS.scepterFieldFx, PATTACH_ABSORIGIN_FOLLOW, st.boss)
   ParticleManager:SetParticleControl(fieldFx, 0, bossPos0)
-  ParticleManager:SetParticleControl(fieldFx, 1, Vector(pullR, pullR, pullR))
+  -- Patch-7052 enigma_gravity_effect.vpcf uses CPs [0,7] (no CP1); confirm CP7 scale semantics in L3 Particle Editor.
   mgr:trackParticle(fieldFx)
   -- Readable ground perimeter ring matching the exact effective pull radius clamped to ArenaCfg.courtLimit().
   -- NOTE (L3/L4 unverified): darkmoon_generic_aoe.vpcf CP1 radius vector layout pending L3/L4 check.
