@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "req_id": "r7-pkg4-pkg5-pkg6-pkg61-cumulative",
+    "base_ref": "875925c",
+    "reviewed_commit_sha": "bc31dc5805a71e7f94a93231191f48d92f578f99",
+    "reviewed_tree_sha": "f7590d9a7cc9538d681641773f1effa9b01fa527",
+    "verdict": "APPROVE_FOR_PLAYTEST",
+    "reviewer_model": "wc-reviewer (pro, Rounds 1-3 independent Gameplay Red-Team audit of Boss CC Immunity) + wc-reviewer (pro, Rounds 1-2 independent Security & Protocol Red-Team audit of Guard 2 provenance, VMAP verifier, build runner & installer) [Package 6 + 6.1 delta SAME_FAMILY_FALLBACK after claude-opus-5-5-high & claude-sonnet-5-5-high HTTP 429 Third-party quota reached (~157h); Packages 4+5 baseline inside this cumulative package previously signed off by claude-opus-5-5-high]",
+    "review_family": "SAME_FAMILY_FALLBACK",
+    "attempts": 3,
+    "validators_exit": 0,
+    "timestamp_utc": "2026-12-26T13:02:30.0000000Z",
+    "summary_path": "handoff/reviews/r7-pkg4-pkg5-pkg6-pkg61-cumulative.md"
+}

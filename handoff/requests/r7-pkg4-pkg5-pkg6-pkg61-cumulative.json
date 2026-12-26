@@ -1,0 +1,19 @@
+{
+    "schema_version":  1,
+    "req_id":  "r7-pkg4-pkg5-pkg6-pkg61-cumulative",
+    "branch":  "dev/r7-trunk",
+    "slice":  "Playtest Package 4 + 5 + 6 + 6.1 Cumulative (enlarged_9000 49-tile VMAP generated remotely, Centralized Boss CC Immunity, Hardened Guard 2 Provenance)",
+    "include_content":  true,
+    "vmap_changed":  true,
+    "expected_vpk_sha256":  "",
+    "playtest_card":  "docs/PLAYTHROUGH_GUIDE_R7.md",
+    "l3_tasks":  [
+                     "Run controlled local compile \u0026 provenance manifest: powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId r7-pkg4-pkg5-pkg6-pkg61-cumulative -GeometryProfile enlarged_9000 -DotaRoot \"\u003cDotaRoot\u003e\" -CompileTargets map,panorama (winter_coliseum.vmap, court.tga, overviews/winter_coliseum.{tga,txt} are already generated for enlarged_9000 in bc31dc5)",
+                     "Verify resourcecompiler.exe -game \u003cRepoRoot\u003e\\files-mentioned-by-the-user-dota\\winter_coop\\game\\dota_addons\\winter_coop produces valid winter_coliseum.vpk (GNV/VHCG nav on 49x1216u tiles + 244u rim + aaa4666 snow backing) and compiled Panorama winter.{vxml_c,vjs_c,vcss_c}",
+                     "Install via hardened Guard 2 provenance protocol: powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestFile handoff/requests/r7-pkg4-pkg5-pkg6-pkg61-cumulative.json -BuildManifest handoff/builds/r7-pkg4-pkg5-pkg6-pkg61-cumulative.build.json",
+                     "Verify patch 7052 VPK modifier names for Package 6.1 Boss CC Immunity (modifier_item_* vs bare names, modifier_silencer_*, modifier_puck_coiled vs modifier_puck_dream_coil) and icon roshan_spell_block",
+                     "Verify Package 6 L3 assets without launching Dota 2: wraith_king_arcana.vmdl sit sequence \u0026 King Kringle ItemDefs in items_game.txt, treant_cis.vmdl melee attack animation, Brewmaster Cyclic R particles/sounds/icon, Batrider batrider_flaming_lasso KV damage key, and [Winter] ArenaCfg profile=enlarged_9000"
+                 ],
+    "created_utc":  "2026-12-26T13:03:18.9437695Z",
+    "geometry_profile":  "enlarged_9000"
+}
