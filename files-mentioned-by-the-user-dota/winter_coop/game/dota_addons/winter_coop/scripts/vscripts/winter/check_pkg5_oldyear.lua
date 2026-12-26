@@ -312,8 +312,10 @@ local function testSingletonAndFsm(env)
   if p._model == "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl" then throneCount = throneCount + 1 end
   if p._followParent == firstUnit then wearableCount = wearableCount + 1 end
  end
+ assert(OldYear.CFG.cosmetics.useNativeWearables == true, "OldYear must default to useNativeWearables=true")
+ assert(OldYear.CFG.cosmetics.attachMode == "native_attach_wearables", "OldYear must default to native_attach_wearables")
  assert(throneCount == 1, "Expected exactly 1 throne prop, got " .. throneCount)
- assert(wearableCount == 6, "Expected exactly 6 King Kringle wearables, got " .. wearableCount)
+ assert(wearableCount == 0, "Expected 0 duplicate prop_dynamic wearables in native AttachWearables mode, got " .. wearableCount)
  assert(#env.units == 1, "Expected exactly 1 Old Year unit, got " .. #env.units)
  assert(firstThrone._model == "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl")
  assert(firstThrone:GetAbsOrigin().x == 0 and firstThrone:GetAbsOrigin().y == 5040 and firstThrone:GetAbsOrigin().z == 36)
@@ -413,7 +415,7 @@ local function testSingletonAndFsm(env)
  assert(OldYear.tick(env.now) == "SEATED")
  assert(OldYear.getDiagnostics().returnTimeoutFallbacks == 1)
  assert(OldYear.getDiagnostics().cycleCount == 2)
- assert(#env.units == 1 and #env.props == 7, "Multiple evacuations must never duplicate Old Year, throne, or wearables")
+ assert(#env.units == 1 and #env.props == 1, "Multiple evacuations must never duplicate Old Year, throne, or spawn prop_dynamic wearables in native mode")
  assert(#env.cameraCalls == 0, "Zero SetCameraTarget calls permitted across full FSM cycles")
 
  -- Graceful recovery if unit removed externally
@@ -481,7 +483,7 @@ local function testHallTreeSwapAndScaling(env)
  assert(Hall.pads[1].v.y == -4288)
  assert(Hall.gates[1].v.y == -3940)
 
- -- Adopting Hall.throne in OldYear.ensureSpawned spawns ZERO extra throne props (only 6 King Kringle wearables)
+ -- Adopting Hall.throne in OldYear.ensureSpawned spawns ZERO extra throne props and ZERO duplicate prop_dynamic wearables in native mode
  local beforeProps = #env.props
  local oyAdopted, adopted = OldYear.ensureSpawned({ x = 0, y = 0, z = 0 })
  local throneAfter, wearablesAfter = 0, 0
@@ -490,9 +492,26 @@ local function testHallTreeSwapAndScaling(env)
   if env.props[i]._followParent == oyAdopted then wearablesAfter = wearablesAfter + 1 end
  end
  assert(adopted == Hall.throne and throneAfter == 0, "OldYear must adopt existing Hall.throne without duplicating")
- assert(wearablesAfter == 6, "OldYear must attach 6 King Kringle wearables onto adopted-throne spawn")
+ assert(wearablesAfter == 0, "OldYear must attach 0 duplicate prop_dynamic wearables in native AttachWearables mode")
  OldYear.reset()
  assert(Hall.throne == nil, "OldYear.reset must clear adopted Hall.throne")
+
+ -- Rollback toggle check: useNativeWearables = false spawns 6 King Kringle prop_dynamic parts and cleans them up
+ local savedNative = OldYear.CFG.cosmetics.useNativeWearables
+ local rbOk, rbErr = pcall(function()
+  OldYear.CFG.cosmetics.useNativeWearables = false
+  local beforeRb = #env.props
+  local oyRb, _ = OldYear.ensureSpawned({ x = 0, y = 0, z = 0 })
+  local rbWearables = 0
+  for i = beforeRb + 1, #env.props do
+   if env.props[i]._followParent == oyRb then rbWearables = rbWearables + 1 end
+  end
+  assert(rbWearables == 6, "Rollback mode (useNativeWearables=false) must attach 6 King Kringle wearables, got " .. rbWearables)
+  OldYear.reset()
+  for _, w in ipairs(OldYear.getWearables()) do assert(w:IsNull(), "Rollback wearable leaked after reset") end
+ end)
+ OldYear.CFG.cosmetics.useNativeWearables = savedNative
+ if not rbOk then error(rbErr, 0) end
 
  -- enlarged_9000 parameterization check (always restored)
  env.props, env.units = {}, {}

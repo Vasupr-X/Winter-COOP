@@ -492,6 +492,41 @@ try {
         "sanitizer_fail_fast_on_disallowed_file" `
         "exit=$($rSan.exit_code), sanitizerMsg=$($rSan.stderr.Contains('SAFETY SANITIZER FAILED'))"
 
+    # T9: enemy_hero_refs parsing matches enemy hero items without listing them in heroes/boss_hero_refs/shortlist/tags
+    $vpkFilesEnemy = $vpkFiles.Clone()
+    $vpkFilesEnemy["scripts/items/items_game.txt"] = "`"items_game`"`n{`n `"items`"`n {`n  `"26894`"`n  {`n   `"name`" `"Frostivus ET Weapon`"`n   `"prefab`" `"wearable`"`n   `"item_slot`" `"weapon`"`n   `"model_player`" `"models/items/elder_titan/frostivus_2018forgemaster_weapon.vmdl`"`n   `"used_by_heroes`"`n   {`n    `"npc_dota_hero_elder_titan`" `"1`"`n   }`n  }`n  `"188`"`n  {`n   `"name`" `"Clockwerk Default Head`"`n   `"prefab`" `"default_item`"`n   `"item_slot`" `"head`"`n   `"model_player`" `"models/heroes/rattletrap/rattletrap_head.vmdl`"`n   `"used_by_heroes`"`n   {`n    `"npc_dota_hero_rattletrap`" `"1`"`n   }`n  }`n }`n}`n"
+    Build-MockVpkV2 (Join-Path $gameDota "pak01_dir.vpk") $vpkFilesEnemy
+    $enemyManifestPath = Join-Path $tmpRoot "filter_manifest_enemy.json"
+    $enemyManifestObj = [ordered]@{
+        schema_version = "1.0.0"
+        heroes = @("npc_dota_hero_sven")
+        deferred_heroes = @()
+        boss_hero_refs = @("elder_titan")
+        enemy_hero_refs = @("rattletrap")
+        boss_units = @()
+        cosmetic_tags = @("frostivus")
+        shortlist = [ordered]@{
+            vmdl = @("models/heroes/elder_titan/elder_titan.vmdl")
+            vpcf = @()
+            vsndevts = @()
+        }
+    }
+    Write-Utf8 $enemyManifestPath ($enemyManifestObj | ConvertTo-Json -Depth 6)
+    $outEnemy = Join-Path $tmpRoot "out_enemy_refs"
+    $rEnemy = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outEnemy, "-FilterManifest", $enemyManifestPath)
+    if ($rEnemy.exit_code -ne 0) { Write-Output "T9_DEBUG exit=$($rEnemy.exit_code) STDOUT=$($rEnemy.stdout) STDERR=$($rEnemy.stderr)" }
+    $itemsEnemyPath = Join-Path $outEnemy "items_subset.json"
+    $hasClockDefault = $false
+    $enemyCount = -1
+    if (Test-Path -LiteralPath $itemsEnemyPath) {
+        $itemsEnemy = Get-Content -Raw $itemsEnemyPath | ConvertFrom-Json
+        $enemyCount = $itemsEnemy.count
+        $hasClockDefault = (@($itemsEnemy.entries | Where-Object { $_.item_def -eq "188" -and $_.hero -eq "npc_dota_hero_rattletrap" }).Count -eq 1)
+    }
+    Assert-Test ($rEnemy.exit_code -eq 0 -and $hasClockDefault) `
+        "enemy_hero_refs_parsed_into_items_subset" `
+        "exit=$($rEnemy.exit_code), count=$enemyCount, hasClockDefault=$hasClockDefault"
+
     Write-Output "--- Catalog Exporter Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }
     exit 0

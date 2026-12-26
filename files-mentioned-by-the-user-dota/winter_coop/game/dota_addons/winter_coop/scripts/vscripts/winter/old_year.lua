@@ -47,7 +47,7 @@ OldYear.ASSETS = {
  -- resource_references.csv:5975,7092,7208 (proven on npc_dota_creature in Valve aghanim2020/continuum);
  -- Coordinator vpk_paths.txt:16722 (vpk_paths.txt not stored in this worktree).
  baseModel = "models/items/wraith_king/arcana/wraith_king_arcana.vmdl",
- -- Coordinator vpk_paths.txt:16719.
+ -- Coordinator vpk_paths.txt:16715.
  thronePrimary = "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl",
  throneFallback = "models/events/crownfall/survivors/imperia_throne/imperia_throne.vmdl",
  -- Frostivus 2023 King Kringle Arcana-compatible _refit set (exact VPK directory models/items/wraith_king/frostivus_wraith_king/,
@@ -93,7 +93,10 @@ OldYear.CFG = {
    weapon = 24300,
    bundle = 24317,
   },
-  attachMode = "prop_dynamic_follow",
+  -- Rollout from ET native AttachWearables pilot: Creature.AttachWearables in npc_units_custom.txt handles cosmetics.
+  -- Rollback coupling: setting useNativeWearables = false requires removing AttachWearables KV from npc_winter_old_year too.
+  useNativeWearables = true,
+  attachMode = "native_attach_wearables",
   wearables = {
    OldYear.ASSETS.wearableArmor,
    OldYear.ASSETS.wearableArms,
@@ -256,6 +259,10 @@ end
 
 local function attachWearables(u)
  detachWearables()
+ local cos = OldYear.CFG.cosmetics or {}
+ local useNative = cos.useNativeWearables
+ if useNative == nil then useNative = (cos.attachMode == "native_attach_wearables") end
+ if useNative then return 0 end
  if not isValidEnt(u) or not SpawnEntityFromTableSynchronous then return 0 end
  local origin = u.GetAbsOrigin and u:GetAbsOrigin() or makeVec(0, 0, 0)
  local list = (OldYear.CFG.cosmetics and OldYear.CFG.cosmetics.wearables) or {}
@@ -818,6 +825,8 @@ function OldYear.getDiagnostics()
   throneModelUsed = st.throneModelUsed,
   baseModel = OldYear.ASSETS.baseModel,
   wearableCount = st.wearables and #st.wearables or 0,
+  useNativeWearables = (OldYear.CFG.cosmetics and OldYear.CFG.cosmetics.useNativeWearables == true) or false,
+  attachMode = OldYear.CFG.cosmetics and OldYear.CFG.cosmetics.attachMode or nil,
   hasAmbientFx = st.ambientFx ~= nil,
   isSeatedPoseActive = st.isSeatedPoseActive == true,
   sitGesture = st.sitGesture,

@@ -309,18 +309,11 @@ local function testPrecacheAndCosmetics(env)
   "Old Year base model must be wraith_king_arcana.vmdl")
  assert(throne._model == EXPECTED_THRONE_MODEL, "Throne model must be wk_arc_throne_model.vmdl")
 
- local foundWearables = {}
  local wearables = OldYear.getWearables()
- assert(#wearables == 6, "Expected exactly 6 attached King Kringle wearables, got " .. #wearables)
- for _, w in ipairs(wearables) do
-  assert(not w:IsNull(), "Wearable must be valid while spawned")
-  assert(w._followParent == oy and w._followBoneMerge == true,
-   "Wearable must call FollowEntity(unit, true): " .. tostring(w._model))
-  foundWearables[w._model] = true
- end
- for _, wm in ipairs(EXPECTED_WEARABLES) do
-  assert(foundWearables[wm], "Missing attached King Kringle wearable: " .. wm)
- end
+ assert(OldYear.CFG.cosmetics.useNativeWearables == true, "Default useNativeWearables must be true")
+ assert(OldYear.CFG.cosmetics.attachMode == "native_attach_wearables", "Default attachMode must be native_attach_wearables")
+ assert(#wearables == 0, "Expected 0 prop_dynamic wearables in native AttachWearables mode, got " .. #wearables)
+ assert(#env.props == 1 and env.props[1] == throne, "Only throne prop should spawn in native AttachWearables mode")
 
  assert(env.fxSeq == 1, "Expected exactly 1 ambient FX instance, got " .. env.fxSeq)
  local fx = env.fxList[1]
@@ -333,9 +326,38 @@ local function testPrecacheAndCosmetics(env)
 
  local diag = OldYear.getDiagnostics()
  assert(diag.baseModel == EXPECTED_BASE_MODEL)
- assert(diag.wearableCount == 6)
+ assert(diag.wearableCount == 0)
+ assert(diag.useNativeWearables == true)
+ assert(diag.attachMode == "native_attach_wearables")
  assert(diag.hasAmbientFx == true)
  assert(diag.isSeatedPoseActive == true)
+
+ -- Rollback mode: useNativeWearables = false restores 6 King Kringle _refit prop_dynamic parts
+ local savedNative = OldYear.CFG.cosmetics.useNativeWearables
+ local rbOk, rbErr = pcall(function()
+  OldYear.reset()
+  OldYear.CFG.cosmetics.useNativeWearables = false
+  local oyRb = OldYear.ensureSpawned({ x = 0, y = 0, z = 0 })
+  local rbWearables = OldYear.getWearables()
+  assert(#rbWearables == 6, "Expected exactly 6 attached King Kringle wearables in rollback mode, got " .. #rbWearables)
+  local foundWearables = {}
+  for _, w in ipairs(rbWearables) do
+   assert(not w:IsNull(), "Rollback wearable must be valid while spawned")
+   assert(w._followParent == oyRb and w._followBoneMerge == true,
+    "Rollback wearable must call FollowEntity(unit, true): " .. tostring(w._model))
+   foundWearables[w._model] = true
+  end
+  for _, wm in ipairs(EXPECTED_WEARABLES) do
+   assert(foundWearables[wm], "Missing attached King Kringle wearable in rollback mode: " .. wm)
+  end
+  assert(OldYear.cleanup() == true)
+  for _, w in ipairs(rbWearables) do
+   assert(w:IsNull(), "Rollback wearable must be removed on cleanup")
+  end
+ end)
+ OldYear.CFG.cosmetics.useNativeWearables = savedNative
+ OldYear.reset()
+ if not rbOk then error(rbErr, 0) end
 end
 
 local function testSeatedPoseFsmAndSequenceHook(env)
@@ -429,7 +451,7 @@ local function testCleanupRespawnAndZeroOrphans(env)
   env.now = 100.0 + cycle * 10
   local oy, throne = OldYear.ensureSpawned({ x = 0, y = 0, z = 0 })
   assert(oy ~= nil and throne ~= nil)
-  assert(#OldYear.getWearables() == 6)
+  assert(#OldYear.getWearables() == 0)
   assert(OldYear.cleanup() == true)
   -- Idempotent second cleanup must not double-destroy FX or error
   assert(OldYear.cleanup() == true)
@@ -445,7 +467,7 @@ local function testCleanupRespawnAndZeroOrphans(env)
   if not p:IsNull() then liveProps = liveProps + 1 end
  end
  assert(liveProps == 0, "Expected 0 orphan props after repeated cleanup/respawn cycles, got " .. liveProps)
- assert(#env.props == 21, "Expected 3 * (1 throne + 6 wearables) = 21 total spawned props, got " .. #env.props)
+ assert(#env.props == 3, "Expected 3 * (1 throne + 0 native wearables) = 3 total spawned props, got " .. #env.props)
  assert(env.fxSeq == 3, "Expected exactly 3 ambient FX across 3 spawns, got " .. env.fxSeq)
  for id, fx in pairs(env.fxList) do
   assert(fx.destroyCount == 1 and fx.releaseCount == 1,
@@ -494,7 +516,7 @@ local function testArenaProfileCoordinates(env)
   assert(t9 == Hall.throne, "OldYear must adopt Hall.throne on enlarged_9000")
   assert(oy9:GetAbsOrigin().y == 6642 and oy9:GetAbsOrigin().z == 54,
    "enlarged_9000 seated Old Year must sit at y=6642, z=54")
-  assert(#OldYear.getWearables() == 6)
+  assert(#OldYear.getWearables() == 0)
   OldYear.reset()
   assert(Hall.throne == nil)
  end)

@@ -443,6 +443,15 @@ function Parse-ItemsGameSubset([string]$ItemsGamePath, $FilterObj) {
             if (-not $s.StartsWith("npc_dota_hero_")) { [void]$heroSet.Add("npc_dota_hero_" + $s) }
         }
     }
+    if ($null -ne $FilterObj.PSObject.Properties['enemy_hero_refs']) {
+        foreach ($eh in @($FilterObj.enemy_hero_refs)) {
+            if ($eh) {
+                $s = [string]$eh
+                [void]$heroSet.Add($s)
+                if (-not $s.StartsWith("npc_dota_hero_")) { [void]$heroSet.Add("npc_dota_hero_" + $s) }
+            }
+        }
+    }
     $tagList = @($FilterObj.cosmetic_tags | ForEach-Object { ([string]$_).ToLowerInvariant() } | Where-Object { $_ -ne "" })
     $shortModels = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($m in @($FilterObj.shortlist.vmdl)) {

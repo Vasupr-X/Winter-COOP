@@ -363,6 +363,16 @@ function Mirror.spawnCopyEntity(snapshot, pos)
  local spawnPos = Vector(pos.x or 0, pos.y or 0, pos.z or 0)
  local copy = CreateUnitByName(snapshot.unitName, spawnPos, true, nil, nil, DOTA_TEAM_BADGUYS)
  if not copy or copy:IsNull() then return nil end
+ local heroKey = type(snapshot.unitName) == "string" and snapshot.unitName:gsub("^npc_dota_hero_", "") or nil
+ if heroKey and heroKey ~= "" then
+  local okW, Wardrobe = pcall(require, "winter.wardrobe")
+  if okW and type(Wardrobe) == "table" and Wardrobe.equip then
+   local okE, errE = pcall(Wardrobe.equip, copy, heroKey)
+   if not okE then
+    Trace.log("mirror", 1, "MIRROR_EQUIP_ERR", heroKey, tostring(errE))
+   end
+  end
+ end
  copy.winterFoe = true
  copy.boss = true
  copy.wc = "mirror_copy"
@@ -729,14 +739,23 @@ function Mirror.init()
    pruneTeamBoard(st.teamBoard, now)
    local allyUnderFire = false
    for _, cs in ipairs(st.copies) do
-    if not isAlive(cs.entity) and cs.ringFx then
-     if mgr and mgr.releaseParticle then
-      mgr:releaseParticle(cs.ringFx)
-     elseif ParticleManager then
-      ParticleManager:DestroyParticle(cs.ringFx, false)
-      ParticleManager:ReleaseParticleIndex(cs.ringFx)
+    if not isAlive(cs.entity) then
+     if cs.ringFx then
+      if mgr and mgr.releaseParticle then
+       mgr:releaseParticle(cs.ringFx)
+      elseif ParticleManager then
+       ParticleManager:DestroyParticle(cs.ringFx, false)
+       ParticleManager:ReleaseParticleIndex(cs.ringFx)
+      end
+      cs.ringFx = nil
      end
-     cs.ringFx = nil
+     if not cs.wardrobeCleared and cs.entity and (not cs.entity.IsNull or not cs.entity:IsNull()) then
+      cs.wardrobeCleared = true
+      local okW, Wardrobe = pcall(require, "winter.wardrobe")
+      if okW and type(Wardrobe) == "table" and Wardrobe.clear then
+       pcall(Wardrobe.clear, cs.entity)
+      end
+     end
     end
     if isAlive(cs.entity) and getHpPct(cs.entity) < 42 then
      allyUnderFire = true
@@ -785,6 +804,13 @@ function Mirror.init()
        ParticleManager:ReleaseParticleIndex(cs.ringFx)
       end
       cs.ringFx = nil
+     end
+     if not cs.wardrobeCleared and cs.entity and (not cs.entity.IsNull or not cs.entity:IsNull()) then
+      cs.wardrobeCleared = true
+      local okW, Wardrobe = pcall(require, "winter.wardrobe")
+      if okW and type(Wardrobe) == "table" and Wardrobe.clear then
+       pcall(Wardrobe.clear, cs.entity)
+      end
      end
     end
    end
