@@ -1,7 +1,7 @@
 "winter_coliseum"
 {
     "material" "materials/overviews/winter_coliseum.vmat"
-    "pos_x" "-7800"
-    "pos_y" "7800"
-    "scale" "15.234375"
+    "pos_x" "-6144"
+    "pos_y" "6144"
+    "scale" "12.0"
 }

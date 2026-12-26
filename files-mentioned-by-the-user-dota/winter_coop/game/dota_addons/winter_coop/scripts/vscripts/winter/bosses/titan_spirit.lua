@@ -161,7 +161,8 @@ function Spirit.move(st,sp,goal)
  local p=u:GetAbsOrigin()
  local delta=goal-p
  local dist=delta:Length2D()
- local step=math.max(0,now()-sp.last)*st.cfg.speed
+ local spd=(sp.state=="return") and (st.cfg.returnSpeed or st.cfg.speed) or st.cfg.speed
+ local step=math.max(0,now()-sp.last)*spd
  sp.last=now()
  local q=goal
  if dist>.01 then
@@ -269,13 +270,13 @@ function Spirit.windup(st,u,isSpirit,radius,windup,hazardKind,severity,targetTil
   u:EmitSound("Hero_ElderTitan.EchoStomp.Channel")
   record.effects[1]=ParticleManager:CreateParticle(st.fx.spiritCast,PATTACH_ABSORIGIN_FOLLOW,u)
   if record.shape=="square" and record.warnCorners then
-   local cornerR=math.min(96,record.halfSize*0.25)
-   for _,cp in ipairs(record.warnCorners) do
-    local marker=ParticleManager:CreateParticle(st.fx.ring,PATTACH_WORLDORIGIN,nil)
-    ParticleManager:SetParticleControl(marker,0,cp)
-    ParticleManager:SetParticleControl(marker,1,Vector(cornerR,cornerR,0))
-    record.effects[#record.effects+1]=marker
-   end
+   -- NOTE: darkmoon_generic_aoe.vpcf CP0/CP1 follow existing project convention (L3-unverified);
+   -- single centered ring matches tile halfSize (240u on 480x480) without spilling onto safe neighbors,
+   -- while floor.warn() cracks/darkens/sags the full exact square func_brush tile.
+   local ring=ParticleManager:CreateParticle(st.fx.ring,PATTACH_WORLDORIGIN,nil)
+   ParticleManager:SetParticleControl(ring,0,record.pos+Vector(0,0,4))
+   ParticleManager:SetParticleControl(ring,1,Vector(record.halfSize,record.halfSize,0))
+   record.effects[#record.effects+1]=ring
    if Spirit.isTileEligible(st,record.tile) and st.floor.warn(record.tile,record.id,st.manager) then
     record.tiles[record.tile]=true
    end

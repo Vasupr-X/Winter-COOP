@@ -19,14 +19,15 @@ return {
  spiritMinSeekTime = 0.45, -- [П] minimum pursue seek duration before stomp
  spiritMaxChaseTime = 3.2, -- [П] cap chase duration to prevent infinite kiting
  spiritStompTriggerRange = 240, -- [П] hero proximity trigger range for pursue spirits
- spiritAnchorStagger = 0.25, -- [П] independent stagger delay across interceptor spirits
+ spiritAnchorStagger = 0.15, -- [П] independent stagger delay across interceptor spirits
  spiritCooldown = 14.0, -- [У] astral_spirits pattern cooldown (mirrors ArenaCfg.active().et.spiritCooldown)
  spiritCastInterval = 14, -- [У] alias for spiritCooldown
  heroMotionWindow = 0.6, -- [П] rolling history window (s) for observed hero velocity (zero future knowledge)
  heroMotionMinDt = 0.02, -- [П] minimum observation interval (s) before computing velocity
  heroMotionMinSpeed = 40, -- [П] minimum speed (u/s) to treat hero as moving for interception
  interceptorLeadTime = 1.6, -- [П] look-ahead time (s) along observed velocity vector
- speed = 900, -- [П]
+ speed = 1050, -- [П] outbound Astral Spirit seek speed
+ returnSpeed = 1350, -- [П] returning Astral Spirit speed (clears cooldown reliably on inner_5280)
  touchRadius = 275, -- [П]
  touchDamage = 50, -- [П] pass-through chip damage only (never grants Titan buff stacks)
  auraRadius = 375, -- [П]
@@ -52,10 +53,11 @@ return {
  restorativeStompDamage = 320, -- [П] Titan Restorative Echo Stomp physical damage
  restorativeStompStun = 2.0, -- [П] Titan Restorative Echo Stomp true stun duration
  restorativeRetryDelay = 1.5, -- [П] retry delay if Restorative Echo Stomp is interrupted
- splitterWindup = 2.4, -- [П]
- splitterLength = 1900, -- [П]
- splitterWidth = 280, -- [П]
- splitterDamage = 380, -- [П]
+ splitterWindup = 2.7182, -- Valve KV crack_time (2.7182s)
+ splitterLength = 2400, -- Valve KV crack_distance (2400u)
+ splitterWidth = 630, -- Valve KV crack_width=315 radius from centerline (630u total swath width)
+ splitterPullDuration = 0.22, -- [П] smooth horizontal pull duration toward crack centerline
+ splitterDamage = 380, -- [П] flat damage split 50/50 physical/magical (boss pacing)
  splitSpeed = 1100, -- [П]
  castPoint = 0.4, -- [П]
  slow = 50, -- [П]

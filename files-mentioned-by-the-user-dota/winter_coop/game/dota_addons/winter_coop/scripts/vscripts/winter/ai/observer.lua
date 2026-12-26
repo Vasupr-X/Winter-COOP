@@ -149,9 +149,14 @@ local function resolveDoors(self, center)
  local cx, cy = center and center.x or 0, center and center.y or 0
  local prof = ArenaCfg and ArenaCfg.active and ArenaCfg.active() or nil
  local scale = (prof and prof.scaleFactor) or 1.0
+ local isInner = prof and prof.id == "inner_5280"
+ local coliseumHalf = (prof and prof.map and prof.map.coliseumHalf) or 5000
+ local ringOffset = isInner and (coliseumHalf - 5000) or 0
  local out = {}
  for id, off in pairs(Observer.DEFAULT_DOOR_OFFSETS) do
-  out[id] = { x = cx + off.x * scale, y = cy + off.y * scale, z = off.z }
+  local ox = off.x == 0 and 0 or ((off.x > 0 and 1 or -1) * (math.abs(off.x) * scale + ringOffset))
+  local oy = off.y == 0 and 0 or ((off.y > 0 and 1 or -1) * (math.abs(off.y) * scale + ringOffset))
+  out[id] = { x = cx + ox, y = cy + oy, z = off.z }
  end
  return out
 end
@@ -160,7 +165,8 @@ local function sampleDoors(self, now, heroes, center)
  local doors = resolveDoors(self, center)
  local prof = ArenaCfg and ArenaCfg.active and ArenaCfg.active() or nil
  local scale = (prof and prof.scaleFactor) or 1.0
- local nearR = self.cfg.doorNearRadius * scale
+ local courtLim = (ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or math.huge
+ local nearR = math.min(self.cfg.doorNearRadius * scale, courtLim)
  local sample = { t = now, weights = {} }
  for doorId, dpos in pairs(doors) do
   local score = 0

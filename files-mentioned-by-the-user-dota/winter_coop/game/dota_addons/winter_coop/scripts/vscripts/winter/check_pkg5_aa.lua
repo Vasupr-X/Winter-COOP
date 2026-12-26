@@ -520,7 +520,7 @@ local function run()
    assert(bc and bc:GetStackCount() == AA.CFG.boneChillStacksPerHit, "Hit hero missing Bone Chill stacks")
    assert(hero:IsAlive() and hero:GetHealth() == 500 - AA.CFG.miniBlastDamage, "Mini Ice Blast shattered hero unexpectedly")
 
-   -- ArenaCfg clamp test (current_6000 -> ±2780, enlarged_9000 -> ±4240)
+   -- ArenaCfg clamp test (inner_5280 default -> ±2440, current_6000 -> ±2780, enlarged_9000 -> ±4240)
    hero:SetAbsOrigin(makeVec(5000, -5000, 128))
    local lastHaz
    local origReg2 = mgr.objects.registerHazard
@@ -529,8 +529,11 @@ local function run()
     return origReg2(self, spec)
    end
    AA.fireMiniIceBlast(mgr, st, hero, { step = 1 })
-   assert(lastHaz and lastHaz.pos.x == 2780 and lastHaz.pos.y == -2780, "Mini Ice Blast failed ArenaCfg current_6000 clamp")
+   assert(lastHaz and lastHaz.pos.x == 2440 and lastHaz.pos.y == -2440, "Mini Ice Blast failed ArenaCfg inner_5280 clamp")
    local origProfile = ArenaCfg.ACTIVE_PROFILE
+   ArenaCfg.ACTIVE_PROFILE = "current_6000"
+   AA.fireMiniIceBlast(mgr, st, hero, { step = 1 })
+   assert(lastHaz and lastHaz.pos.x == 2780 and lastHaz.pos.y == -2780, "Mini Ice Blast failed ArenaCfg current_6000 clamp")
    ArenaCfg.ACTIVE_PROFILE = "enlarged_9000"
    AA.fireMiniIceBlast(mgr, st, hero, { step = 1 })
    ArenaCfg.ACTIVE_PROFILE = origProfile

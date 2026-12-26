@@ -97,3 +97,82 @@ end
 function modifier_wc_et_stun:GetOverrideAnimation()
  return ACT_DOTA_DISABLED
 end
+
+-- Smooth horizontal pull toward the Earth Splitter crack centerline (never teleports across pits/walls).
+modifier_wc_et_splitter_pull=class({})
+function modifier_wc_et_splitter_pull:IsHidden() return true end
+function modifier_wc_et_splitter_pull:IsDebuff() return true end
+function modifier_wc_et_splitter_pull:IsPurgable() return false end
+function modifier_wc_et_splitter_pull:OnCreated(kv)
+ if not IsServer() then return end
+ local parent=self:GetParent()
+ self.start=parent:GetAbsOrigin()
+ self.target=Vector(
+  tonumber(kv and kv.tx) or self.start.x,
+  tonumber(kv and kv.ty) or self.start.y,
+  tonumber(kv and kv.tz) or self.start.z
+ )
+ self.duration=math.max(0.05,tonumber(kv and kv.duration) or cfg.splitterPullDuration or 0.22)
+ self.elapsed=0
+ self.ownsMotion=self:ApplyHorizontalMotionController()
+end
+function modifier_wc_et_splitter_pull:OnRefresh(kv)
+ if not IsServer() then return end
+ local parent=self:GetParent()
+ self.start=parent:GetAbsOrigin()
+ self.target=Vector(
+  tonumber(kv and kv.tx) or self.start.x,
+  tonumber(kv and kv.ty) or self.start.y,
+  tonumber(kv and kv.tz) or self.start.z
+ )
+ self.duration=math.max(0.05,tonumber(kv and kv.duration) or cfg.splitterPullDuration or 0.22)
+ self.elapsed=0
+ if not self.ownsMotion then
+  self.ownsMotion=self:ApplyHorizontalMotionController()
+ end
+end
+function modifier_wc_et_splitter_pull:UpdateHorizontalMotion(h,dt)
+ if not IsServer() or not h or h:IsNull() or not h:IsAlive() then
+  self:Destroy()
+  return
+ end
+ if (h.IsInvulnerable and h:IsInvulnerable()) or (h.IsOutOfGame and h:IsOutOfGame()) then
+  self:Destroy()
+  return
+ end
+ self.elapsed=(self.elapsed or 0)+(dt or 0)
+ local k=math.min(1,self.elapsed/math.max(0.05,self.duration or 0.22))
+ local ease=1-(1-k)*(1-k)
+ local cur=Vector(
+  self.start.x+(self.target.x-self.start.x)*ease,
+  self.start.y+(self.target.y-self.start.y)*ease,
+  h:GetAbsOrigin().z
+ )
+ local groundPos=GetGroundPosition(cur,h)
+ if GridNav and (not GridNav:IsTraversable(groundPos) or GridNav:IsBlocked(groundPos)) then
+  self:Destroy()
+  return
+ end
+ local boss=self:GetCaster()
+ local st=boss and not boss:IsNull() and boss.wcEtState
+ if st and st.floor and st.floor.support and not st.floor.support(st,groundPos) then
+  self:Destroy()
+  return
+ end
+ h:SetAbsOrigin(groundPos)
+ if k>=1 then self:Destroy() end
+end
+function modifier_wc_et_splitter_pull:OnHorizontalMotionInterrupted()
+ self.ownsMotion=false
+ self:Destroy()
+end
+function modifier_wc_et_splitter_pull:OnDestroy()
+ if IsServer() then
+  local parent=self:GetParent()
+  if self.ownsMotion and parent and not parent:IsNull() then
+   parent:RemoveHorizontalMotionController(self)
+   FindClearSpaceForUnit(parent,GetGroundPosition(parent:GetAbsOrigin(),parent),true)
+  end
+  self.ownsMotion=false
+ end
+end

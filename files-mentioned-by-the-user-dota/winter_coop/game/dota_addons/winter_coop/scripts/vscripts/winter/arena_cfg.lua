@@ -1,14 +1,75 @@
 -- Shared Arena Geometry Contract for Winter Coop R7 (Client & Server VM safe, zero require).
 -- Single source of truth for map dimensions, cardinal rooms, combat bounds, ET tile grid, and boss spawns.
--- Package 6 [У]: enlarged_9000 (9000x9000 central court, world_bounds +/-7800, ET 7x7x1216u) is owner-approved
--- and default in map-generator/build.cjs. ACTIVE_PROFILE defaults to "current_6000" until ArenaCfg.detectFromMap()
--- detects et_tile_3_3 on the compiled 9000x9000 VPK, preventing map/Lua coordinate drift across both VPK sizes.
+-- Default profile is inner_5280 (11x11x480u destructible ET floor = 5280x5280, +/-2640,
+-- 240u permanent stone curb +/-2640..+/-2880, world_bounds +/-6144, rooms shifted by S=-120).
+-- ArenaCfg.detectFromMap() checks et_tile_5_5 first, then et_tile_3_3 (enlarged_9000), then et_tile_2_2 (current_6000).
 
 local ArenaCfg = {}
 
-ArenaCfg.ACTIVE_PROFILE = "current_6000"
+ArenaCfg.ACTIVE_PROFILE = "inner_5280"
 
 ArenaCfg.PROFILES = {
+ inner_5280 = {
+  id = "inner_5280",
+  scaleFactor = 1.0,
+  map = {
+   courtHalf = 2640,
+   courtMeshHalf = 2880,
+   rampWidth = 800,
+   walkwayWidth = 200,
+   outerRingWidth = 1000,
+   coliseumHalf = 4880,
+   innerDoorHalf = 560,
+   roomDoorHalf = 1000,
+   startHallDoorHalf = 1280,
+   roomDepth = 1560,
+   startHallDepth = 1900,
+   worldBoundsHalf = 6144,
+   courtZ = -128,
+   upperZ = 0,
+   startPitZ = -96,
+  },
+  rooms = {
+   north  = { x = 0, y = 4600, z = 36, throneY = 5040, killRadius = 330 },
+   left   = { x = -4430, y = 0, z = 0, shopX = -5090, radius = 540 },
+   right  = { x = 4430, y = 0, z = 0, radius = 540 },
+   bottom = { x = 0, y = -4430, z = 0, radius = 540, spawnY = -5230, padY = -4288, gateY = -3940, padRadius = 114 },
+  },
+  combat = {
+   centerSearchHalf = 1024,
+   heroPlaceRadius = 270,
+   safeRadius = 2200,
+   courtPlayableMargin = 200,
+   waveSpawnRadii = { 1600, 1950, 2250 },
+   greevilRadii = { 1550, 2050 },
+   duelArenaOffsetX = 1350,
+   duelSpawnOffset = 500,
+  },
+  et = {
+   gridHalf = 5,
+   tileSize = 480,
+   rimWidth = 240,
+   rimCenterOffset = 2760,
+   floorZ = -128,
+   brushMidZ = -168,
+   pitFloorZ = -2048,
+   restorativeThreshold = 0.50,
+   restorativeStompRadius = 950,
+   spiritCount = 8,
+   spiritCooldown = 9.0,
+   north = 2640,
+   squareRadii = { 1800, 900 },
+  },
+  bossSpawns = {
+   defaultOffsetY = 650,
+   ogreOffsetX = 340,
+   ogreOffsetY = 120,
+   treantOffsetY = 760,
+   mirrorRingRadius = 700,
+   razorOrbitRadius = 1150,
+   razorZoneRadius = 480,
+  },
+ },
  current_6000 = {
   id = "current_6000",
   scaleFactor = 1.0,
@@ -131,17 +192,22 @@ ArenaCfg.PROFILES = {
 }
 
 function ArenaCfg.active()
- return ArenaCfg.PROFILES[ArenaCfg.ACTIVE_PROFILE] or ArenaCfg.PROFILES.current_6000
+ return ArenaCfg.PROFILES[ArenaCfg.ACTIVE_PROFILE] or ArenaCfg.PROFILES.inner_5280
 end
 
--- Auto-detect the compiled Hammer map profile on Server VM by checking for the 7x7 corner brush et_tile_3_3.
--- Keeps current_6000 active on legacy 6000x6000 VPKs and switches immediately to enlarged_9000 on 9000x9000 VPKs
--- without manual Lua edits or map/Lua coordinate drift. Pure no-op on Client VM.
+-- Auto-detect the compiled Hammer map profile on Server VM by checking corner brushes largest-grid-first:
+-- et_tile_5_5 -> inner_5280 (11x11x480), et_tile_3_3 -> enlarged_9000 (7x7x1216), et_tile_2_2 -> current_6000 (5x5x480).
+-- Pure no-op on Client VM.
 function ArenaCfg.detectFromMap()
  if IsServer and not IsServer() then
   return ArenaCfg.ACTIVE_PROFILE
  end
  if Entities and Entities.FindByName then
+  local okInner, innerTile = pcall(function() return Entities:FindByName(nil, "et_tile_5_5") end)
+  if okInner and innerTile ~= nil then
+   ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+   return ArenaCfg.ACTIVE_PROFILE
+  end
   local okBig, bigTile = pcall(function() return Entities:FindByName(nil, "et_tile_3_3") end)
   if okBig and bigTile ~= nil then
    ArenaCfg.ACTIVE_PROFILE = "enlarged_9000"

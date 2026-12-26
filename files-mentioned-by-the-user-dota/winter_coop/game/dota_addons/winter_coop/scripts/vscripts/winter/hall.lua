@@ -99,10 +99,21 @@ function H.init()
     fire(at(s*662,3730+dR,4))
     if i~=4 then prop("tree",at(s*792,5200+dR,0),yaw,1.1) end
     prop("lamp",at(s*785,4530+dR,4),yaw,1.4)
-    prop("rocks",at(s*394*sf,1390*sf,-124),yaw,0.64)
-    prop("lamp",at(s*365*sf,976*sf,-128),yaw,1)
+    if layout.profileId=="inner_5280" then
+     -- Place rocks/lamps on permanent stone rim/ramp mouths (+/-2640..+/-2880) so nothing floats over collapsed pits.
+     prop("rocks",at(s*680,2790,-124),yaw,0.72)
+     prop("lamp",at(s*590,2760,-128),yaw,1.0)
+    else
+     prop("rocks",at(s*394*sf,1390*sf,-124),yaw,0.64)
+     prop("lamp",at(s*365*sf,976*sf,-128),yaw,1)
+    end
    else
-    prop("rocks",at(s*188*sf,1365*sf,-127),yaw+s*32,0.5)
+    if layout.profileId=="inner_5280" then
+     -- Diagonal corner rim sits inside +/-2640..+/-2880 (at(s*90, 3900) => |x|,|y| in [2694, 2821]).
+     prop("rocks",at(s*90,3900,-127),yaw+s*32,0.55)
+    else
+     prop("rocks",at(s*188*sf,1365*sf,-127),yaw+s*32,0.5)
+    end
    end
   end
  end

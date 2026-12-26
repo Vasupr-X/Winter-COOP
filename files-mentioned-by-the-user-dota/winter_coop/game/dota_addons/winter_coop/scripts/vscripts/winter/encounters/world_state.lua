@@ -1,5 +1,6 @@
 -- World State perception model for encounters, bosses, and future AI Director.
 -- Event-updated counters + lazily cached snapshots (configurable TTL) to stay lightweight on Source 2.
+local ArenaCfg=require("winter.arena_cfg")
 local Observer=require("winter.ai.observer")
 local WorldState={}
 WorldState.__index=WorldState
@@ -372,7 +373,9 @@ function WorldState:getSnapshot(ctx,force)
   hazards=hazardsList,
   environment={
    center=center,
-   safeRadius=ctx.runModule and ctx.runModule.config and ctx.runModule.config.safeRadius or 880,
+   courtHalf=(ArenaCfg.active().map and ArenaCfg.active().map.courtHalf) or 2640,
+   courtLimit=ArenaCfg.courtLimit(),
+   safeRadius=(ctx.runModule and ctx.runModule.getCourtSafeRadius and ctx.runModule.getCourtSafeRadius()) or (ArenaCfg.active().combat and ArenaCfg.active().combat.safeRadius) or 2200,
    unavailableZones=self.unavailableZones,
   },
   counters={

@@ -347,8 +347,8 @@ local function testSeatedPoseFsmAndSequenceHook(env)
  local oy = OldYear.ensureSpawned({ x = 0, y = 0, z = 0 })
  assert(OldYear.getState() == "SEATED")
  assert(OldYear.isSeatedPoseActive() == true)
- assert(oy:GetAbsOrigin().y == 5142 and oy:GetAbsOrigin().z == 54,
-  "Seated Old Year must sit inside throne at seatOffsetY=-18, seatOffsetZ=18")
+ assert(oy:GetAbsOrigin().y == 5022 and oy:GetAbsOrigin().z == 54,
+  "Seated Old Year must sit inside throne at seatOffsetY=-18, seatOffsetZ=18 (inner_5280)")
  assert(oy:GetForwardVector().y < -0.99, "Seated Old Year must face south")
  assert(OldYear.CFG.thronePose.sitSequence == "wk_taunt_throne", "Default sitSequence must be confirmed wk_taunt_throne")
  assert(oy._seq == "wk_taunt_throne" and #oy._seqCalls == 1,
@@ -368,7 +368,7 @@ local function testSeatedPoseFsmAndSequenceHook(env)
  assert(OldYear.onEvacuationStart({ now = env.now }) == "RISING")
  assert(OldYear.isSeatedPoseActive() == false)
  assert(oy._resetSeqCalls == 1 and oy._seq == nil, "RISING must call ResetSequence when wk_taunt_throne was applied")
- assert(#oy._setOriginCalls == 1 and oy._setOriginCalls[1].y == 5040 and oy._setOriginCalls[1].z == 36,
+ assert(#oy._setOriginCalls == 1 and oy._setOriginCalls[1].y == 4920 and oy._setOriginCalls[1].z == 36,
   "RISING must step off throne to standOffsetY=-120, standOffsetZ=0")
 
  -- RISING -> EVACUATING (pose remains inactive, zero SetAbsOrigin)
@@ -382,13 +382,13 @@ local function testSeatedPoseFsmAndSequenceHook(env)
  env.now = 18.0
  assert(OldYear.onEvacuationEnd({ now = env.now }) == "RETURNING")
  assert(OldYear.isSeatedPoseActive() == false)
- assert(oy._orders[#oy._orders].pos.y == 5040)
+ assert(oy._orders[#oy._orders].pos.y == 4920)
 
- walkUnitToward(oy, makeVec(0, 5040, 36), 600)
+ walkUnitToward(oy, makeVec(0, 4920, 36), 600)
  env.now = 19.0
  assert(OldYear.tick(env.now) == "SEATED")
  assert(OldYear.isSeatedPoseActive() == true)
- assert(oy:GetAbsOrigin().y == 5142 and oy:GetAbsOrigin().z == 54)
+ assert(oy:GetAbsOrigin().y == 5022 and oy:GetAbsOrigin().z == 54)
  assert(oy:GetForwardVector().y < -0.99)
  assert(oy._seq == "wk_taunt_throne", "Returning to throne must re-apply wk_taunt_throne")
 
@@ -459,13 +459,24 @@ local function testArenaProfileCoordinates(env)
  local OldYear = require("winter.old_year")
  OldYear.reset()
 
- -- current_6000
+ -- inner_5280 (default)
+ local cInner = OldYear.resolveLayout({ x = 0, y = 0, z = 0 })
+ assert(cInner.profileId == "inner_5280")
+ assert(cInner.thronePos.y == 5040 and cInner.activePos.y == 4600)
+ assert(cInner.seatPos.y == 5022 and cInner.seatPos.z == 54)
+ assert(cInner.standPos.y == 4920 and cInner.standPos.z == 36)
+ assert(Hall.getLayout().thronePos.y == 5040)
+
+ -- current_6000 (legacy preserved)
+ local origProfile = ArenaCfg.ACTIVE_PROFILE
+ ArenaCfg.ACTIVE_PROFILE = "current_6000"
  local c6 = OldYear.resolveLayout({ x = 0, y = 0, z = 0 })
  assert(c6.profileId == "current_6000")
  assert(c6.thronePos.y == 5160 and c6.activePos.y == 4720)
  assert(c6.seatPos.y == 5142 and c6.seatPos.z == 54)
  assert(c6.standPos.y == 5040 and c6.standPos.z == 36)
  assert(Hall.getLayout().thronePos.y == 5160)
+ ArenaCfg.ACTIVE_PROFILE = origProfile
 
  -- enlarged_9000
  env.props, env.units, env.fxList, env.fxSeq = {}, {}, {}, 0

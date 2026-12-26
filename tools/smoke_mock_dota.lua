@@ -844,8 +844,9 @@ local function installMockDota()
                 local fh=assert(io.open(repoRoot.."/files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/maps/winter_coliseum.vmap","rb"))
                 local source=fh:read("*a")
                 fh:close()
+                local hasTile5 = source:find('"targetname" "string" "et_tile_5_5"', 1, true) ~= nil
                 local hasTile3 = source:find('"targetname" "string" "et_tile_3_3"', 1, true) ~= nil
-                local vmapTileSize = hasTile3 and 1216 or 480
+                local vmapTileSize = hasTile5 and 480 or (hasTile3 and 1216 or 480)
                 for gx,gy in source:gmatch('"targetname" "string" "et_tile_([%d%-]+)_([%d%-]+)"') do
                     local id="et_tile_"..gx.."_"..gy
                     assert(not brushes[id],"duplicate "..id)
@@ -1478,7 +1479,7 @@ do
         local sp=S.send(st,h:GetAbsOrigin())
         assert(sp.unit:GetAbsOrigin().x==0)
         env.advanceTime(.25)
-        assert(not S.move(st,sp,sp.dest) and math.abs(sp.unit:GetAbsOrigin().x-225)<1e-6)
+        assert(not S.move(st,sp,sp.dest) and math.abs(sp.unit:GetAbsOrigin().x-0.25*st.cfg.speed)<1e-6)
         env.advanceTime(math.max(.4,ts/st.cfg.speed-.15))
         assert(S.move(st,sp,sp.dest) and sp.touched[h] and S.countStompHits(sp)==0)
         assert(S.startStomp(st,sp))
@@ -1635,8 +1636,8 @@ do
             assert(tt:execute(0,"boss.extra.et_splitter",{pattern=pattern}))
             local l=st.split.lines
             if pattern=="cross_split" then
-                team[1]:SetAbsOrigin(st.boss:GetAbsOrigin()+Vector(500,139,0))
-                team[2]:SetAbsOrigin(st.boss:GetAbsOrigin()+Vector(500,141,0))
+                team[1]:SetAbsOrigin(st.boss:GetAbsOrigin()+Vector(500,314,0))
+                team[2]:SetAbsOrigin(st.boss:GetAbsOrigin()+Vector(500,316,0))
             elseif pattern=="single_line" then
                 assert(l[1].dir.y==-1 and l[1].a.y==st.cfg.north)
                 team[1]:SetAbsOrigin(Vector(st.cfg.laneSpacing*0.5,0,-128))
@@ -1646,7 +1647,9 @@ do
             end
             step(40)
             assert(#env.damageEvents==before,"early splitter")
-            step(math.max(190,math.ceil((2*st.cfg.north/st.cfg.splitSpeed+st.cfg.splitterWindup)/0.05)))
+            local radialMax=(st.cfg.squareRadii and st.cfg.squareRadii[1] and (3*2*st.cfg.squareRadii[1]/st.cfg.splitSpeed+(st.cfg.layerGap or 0.55)+st.cfg.splitterWindup+(st.cfg.castPoint or 0.4))) or 0
+            local lineMax=2*st.cfg.north/st.cfg.splitSpeed+st.cfg.splitterWindup+(st.cfg.castPoint or 0.4)
+            step(math.max(190,math.ceil(math.max(radialMax,lineMax)/0.05)))
             assert(not st.split and not st.boss.wcBusy)
             local amount,miss=0,0
             for i=before+1,#env.damageEvents do

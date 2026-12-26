@@ -2,6 +2,7 @@
 -- Units: Hellbear (small), Hellbear Smasher (large + frontal Thunder Clap), Captain Ursa (Fury Swipes, Enrage@50% -> leap Earthshock).
 -- Shared Bear Hibernation: once per lifetime at <=15% HP, natural HP regen (NOT heal, NOT invulnerable),
 -- wakes up when accumulated damage reaches per-tier threshold (small < large < Ursa).
+local ArenaCfg=require("winter.arena_cfg")
 local E=require("winter.encounters.common")
 local Registry=require("winter.encounters.registry")
 
@@ -221,17 +222,17 @@ function Bears.castFrontalClap(u,target)
   aimPos=h and E.getPos(h) or {x=origin.x+200,y=origin.y,z=origin.z}
  end
  local dir=E.flatDir(origin,aimPos)
- local clapCenter=E.groundPos({
+ local EM=E.getEM()
+ local clapRaw={
   x=origin.x+dir.x*C.clap.forwardOffset,
   y=origin.y+dir.y*C.clap.forwardOffset,
   z=origin.z,
- },nil)
+ }
+ local clapCenter=E.groundPos(ArenaCfg.clampPointToCourt(EM and EM.arena and EM.arena.center,clapRaw),nil)
 
  if u.Stop then u:Stop() end
  if u.FaceTowards then u:FaceTowards(clapCenter) end
  if u.StartGesture then pcall(function() u:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
-
- local EM=E.getEM()
  local castRec={
   owner=u,
   manager=EM,
@@ -343,6 +344,8 @@ function Bears.castEnrageEarthshock(u,target)
 
   local p0=E.getPos(u)
   local dest={x=p0.x+dir.x*C.ursa.leapDist,y=p0.y+dir.y*C.ursa.leapDist,z=p0.z}
+  local em=castRec.manager or E.getEM()
+  dest=ArenaCfg.clampPointToCourt(em and em.arena and em.arena.center,dest)
   local okX,X=pcall(require,"winter.pack_common")
   local landPos=E.groundPos(dest,u)
   if okX and X and X.safe then landPos=X.safe(u,E.toVector(p0),landPos) end
