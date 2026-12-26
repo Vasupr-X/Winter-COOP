@@ -13,6 +13,7 @@ local Duels = require("winter.duels")
 local Profiler = require("winter.ai.player_profiler")
 local Progression = require("winter.progression")
 local ExtraBosses = require("winter.bosses.pack_extra")
+local MirrorCopies = require("winter.ai.mirror_copies")
 
 local M = {}
 
@@ -523,6 +524,60 @@ function M.init(tt)
   handler = function(ctx)
    if not tt.encounters then return false, "EncounterManager недоступен" end
    return tt:execute(ctx.playerId,"boss.start",{bossId="boss_mirror_copies"})
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.mirror.spawn_ab_pair",
+  label = "Зеркала A/B: заспавнить 2 профиля на 1 герое",
+  category = "mirror",
+  params = {
+   { name = "a", label = "Профиль A", type = "string", options = { "aggressive_brawler", "cautious_kiter", "team_peeler", "ability_combo_burst" }, default = "aggressive_brawler" },
+   { name = "b", label = "Профиль B", type = "string", options = { "aggressive_brawler", "cautious_kiter", "team_peeler", "ability_combo_burst" }, default = "cautious_kiter" },
+  },
+  handler = function(ctx)
+   local heroName = ctx.hero and ctx.hero:GetUnitName() or "npc_dota_hero_sven"
+   local center = tt.arena and tt.arena.center or Vector(0, 0, 0)
+   local now = GameRules and GameRules:GetGameTime() or 0
+   local res, err = MirrorCopies.spawnABPair(heroName, ctx.params.a or "aggressive_brawler", ctx.params.b or "cautious_kiter", center, now)
+   if not res then return false, tostring(err or "Не удалось создать A/B пару") end
+   return true, string.format("A/B пара %s (%s vs %s): создано %d", heroName, tostring(ctx.params.a), tostring(ctx.params.b), #(res.copies or {}))
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.mirror.clear_ab_pair",
+  label = "Зеркала A/B: убрать пару",
+  category = "mirror",
+  handler = function()
+   MirrorCopies.clearABPair()
+   return true, "A/B пара зеркальных копий удалена"
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.mirror.inspect",
+  label = "Инспектор Зеркальных Копий",
+  category = "mirror",
+  handler = function()
+   local st = MirrorCopies.inspectState(tt.encounters and tt.encounters.state)
+   if not st then return true, "Активных зеркальных копий нет" end
+   return true, string.format("Копий=%d (живых=%d) | pending=%d | board=%d",
+    st.totalCopies or 0, st.aliveCopies or 0, st.pendingSpawns or 0, st.teamBoardCount or 0)
+  end,
+ })
+
+ reg(tt, {
+  id = "ai.mirror.force_action",
+  label = "Зеркало: принудительное действие",
+  category = "mirror",
+  params = {
+   { name = "index", label = "Индекс копии", type = "number", min = 1, max = 4, default = 1 },
+   { name = "action", label = "Действие", type = "string", options = { "cast_damage", "cast_control", "cast_defensive", "peel_ally", "focus_target", "kite_retreat" }, default = "cast_control" },
+  },
+  handler = function(ctx)
+   local ok, msg = MirrorCopies.forceAction(ctx.params.index or 1, ctx.params.action or "cast_control", ctx.hero, { encState = tt.encounters and tt.encounters.state })
+   return ok == true, tostring(msg or (ok and "Выполнено" or "Не удалось выполнить"))
   end,
  })
 
