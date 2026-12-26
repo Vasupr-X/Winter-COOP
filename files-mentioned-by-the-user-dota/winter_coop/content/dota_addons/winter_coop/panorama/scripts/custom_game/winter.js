@@ -139,7 +139,30 @@
   var shopFeedbackGen = 0;
   var sfFeedbackGen = 0;
 
-  var BH_DEAD_ZONE_PX = 50;
+  var EVENTS_LEGACY_C2S = {
+    BH_MIX: "winter_mix",
+    BH_WHEEL_STATE: "wc_bh_wheel_state"
+  };
+
+  var BH_WHEEL_NEUTRAL_RADIUS = 50;
+  var BH_WHEEL_HOLD_DELAY_SEC = 0.15;
+  var BH_WHEEL_KEEPALIVE_SEC = 2.0;
+  var BH_WHEEL_W = 400;
+  var BH_WHEEL_H = 300;
+  var BH_WHEEL_HALF_W = 200;
+  var BH_WHEEL_HALF_H = 150;
+  var BH_WHEEL_MARGIN_PX = 8;
+  var BH_DEFAULT_KEY_LABEL = "W";
+  var BH_DEFAULT_KEY_CODE = 33;
+  // UNVERIFIED_L3: Source 2 ButtonCode_t numeric mapping for GameUI.IsKeyDown().
+  // Existing winter.js only assumed W=33; all other A-Z (11..36) and 0-9 (1..10)
+  // codes require L3/L4 Dota 2 engine confirmation on live keyboard layouts.
+  var BH_KEYCODE_MAP = {
+    "0": 1, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6, "6": 7, "7": 8, "8": 9, "9": 10,
+    "A": 11, "B": 12, "C": 13, "D": 14, "E": 15, "F": 16, "G": 17, "H": 18, "I": 19,
+    "J": 20, "K": 21, "L": 22, "M": 23, "N": 24, "O": 25, "P": 26, "Q": 27, "R": 28,
+    "S": 29, "T": 30, "U": 31, "V": 32, "W": 33, "X": 34, "Y": 35, "Z": 36
+  };
   var BH_POISON_INFO = {
     1: { shortLabel: "Урон", fullLabel: "Урон", cls: "BhOrb1" },
     2: { shortLabel: "Холод", fullLabel: "Холод", cls: "BhOrb2" },
@@ -152,8 +175,16 @@
   var bhWheelOpenedBy = "";
   var bhWheelArmed = true;
   var bhWheelSector = 0;
+  var lastQueuedSector = 0;
+  var needsCenterForSame = false;
+  var bhWheelNeedsCenterToStart = false;
   var bhWheelOrigin = null;
   var bhWheelPollScheduled = false;
+  var bhWheelServerOpen = false;
+  var bhWheelLastKeepaliveAt = 0;
+  var bhKeyDownAt = 0;
+  var bhKeyBlockedUntilRelease = false;
+  var bhLastKeyLabel = BH_DEFAULT_KEY_LABEL;
   var aiming = null;
   var previewing = false;
   var circles = [];
@@ -1371,6 +1402,185 @@
     return { enabled: enabled, orbs: orbs };
   }
 
+  function getNowSec() {
+    if (typeof Date !== "undefined" && typeof Date.now === "function") {
+      return Date.now() / 1000;
+    }
+    if (typeof Game !== "undefined" && typeof Game.Time === "function") {
+      return asNum(Game.Time(), 0);
+    }
+    return 0;
+  }
+
+  function isGamePausedClient() {
+    try {
+      if (typeof Game !== "undefined" && typeof Game.IsGamePaused === "function" && Game.IsGamePaused()) {
+        return true;
+      }
+    } catch (err) {
+      return false;
+    }
+    return false;
+  }
+
+  function isModalOverlayOpen() {
+    if (shopPanelOpen || snowflakesPanelOpen) {
+      return true;
+    }
+    var sp = $("#ShopPanel");
+    if (sp && sp.visible) {
+      return true;
+    }
+    var sfp = $("#SnowflakesPanel");
+    if (sfp && sfp.visible) {
+      return true;
+    }
+    return false;
+  }
+
+  function getLocalHeroEntityIndex() {
+    if (typeof Players === "undefined" || typeof Players.GetPlayerHeroEntityIndex !== "function") {
+      return -1;
+    }
+    try {
+      var heroIdx = Players.GetPlayerHeroEntityIndex(getLocalPlayerId());
+      return (typeof heroIdx === "number" && heroIdx >= 0) ? heroIdx : -1;
+    } catch (err) {
+      return -1;
+    }
+  }
+
+  function isLocalHeroBountyHunter() {
+    var heroIdx = getLocalHeroEntityIndex();
+    if (heroIdx >= 0 && typeof Entities !== "undefined" && typeof Entities.GetUnitName === "function") {
+      try {
+        return Entities.GetUnitName(heroIdx) === "npc_dota_hero_bounty_hunter";
+      } catch (err) {
+        return false;
+      }
+    }
+    if (hudState && hudState.hero && hudState.hero.kind) {
+      return normalizeHeroKey(hudState.hero.kind) === "bounty_hunter";
+    }
+    if (legacyGifts && legacyGifts.hero) {
+      return normalizeHeroKey(legacyGifts.hero) === "bounty_hunter";
+    }
+    return true;
+  }
+
+  function mapKeybindToCode(rawKey) {
+    if (!rawKey || typeof rawKey !== "string") {
+      return null;
+    }
+    var norm = rawKey.replace(/^\s+|\s+$/g, "").toUpperCase();
+    if (norm.indexOf("KEY_") === 0) {
+      norm = norm.slice(4);
+    }
+    if (norm.length !== 1 || !BH_KEYCODE_MAP.hasOwnProperty(norm)) {
+      return null;
+    }
+    var code = (norm === "W" && typeof KEY_W === "number") ? KEY_W : BH_KEYCODE_MAP[norm];
+    return { label: norm, code: code };
+  }
+
+  // Resolves BH Jinada (slot-1) keybind dynamically, defaulting safely to W (33).
+  // LIMITATIONS (UNVERIFIED_L3 — require Source 2 L3/L4 confirmation):
+  //  1. Quickcast on Key Down can dispatch a frame-0 cast order before the 150ms hold
+  //     threshold expires and before wc_bh_wheel_state { open: 1 } reaches the server.
+  //  2. Non-W custom keycode values in BH_KEYCODE_MAP and non-single-char binds (e.g.
+  //     SPACE/MOUSE4) are unverified against live Dota 2 GameUI.IsKeyDown().
+  //  3. Native Dota 2 chat-box focus detection is not exposed via a verified Panorama
+  //     API here; players typing in chat frequently may use +wc_jinada_wheel / button.
+  function resolveBhJinadaKey() {
+    var heroIdx = getLocalHeroEntityIndex();
+    var raw = "";
+    try {
+      if (heroIdx >= 0 && typeof Entities !== "undefined" && typeof Entities.GetAbilityByName === "function" &&
+          typeof Abilities !== "undefined" && typeof Abilities.GetKeybind === "function") {
+        var abIdx = Entities.GetAbilityByName(heroIdx, "bounty_hunter_jinada");
+        if (typeof abIdx === "number" && abIdx >= 0) {
+          raw = Abilities.GetKeybind(abIdx);
+        }
+      }
+    } catch (err) {
+      raw = "";
+    }
+    var mapped = mapKeybindToCode(raw);
+    if (mapped) {
+      return mapped;
+    }
+    try {
+      if (typeof Game !== "undefined" && typeof Game.GetKeybindForAbility === "function") {
+        raw = Game.GetKeybindForAbility(1);
+      }
+    } catch (err2) {
+      raw = "";
+    }
+    mapped = mapKeybindToCode(raw);
+    if (mapped) {
+      return mapped;
+    }
+    return {
+      label: BH_DEFAULT_KEY_LABEL,
+      code: typeof KEY_W === "number" ? KEY_W : BH_DEFAULT_KEY_CODE
+    };
+  }
+
+  function hasConflictingModifierKey() {
+    if (typeof GameUI === "undefined") {
+      return false;
+    }
+    try {
+      if (typeof GameUI.IsAltDown === "function" && GameUI.IsAltDown()) {
+        return true;
+      }
+      if (typeof GameUI.IsControlDown === "function" && GameUI.IsControlDown()) {
+        return true;
+      }
+      if (typeof GameUI.IsShiftDown === "function" && GameUI.IsShiftDown()) {
+        return true;
+      }
+    } catch (err) {
+      return false;
+    }
+    return false;
+  }
+
+  function canOpenBhWheelByKey() {
+    if (!bhWheelEnabled || !isLocalHeroBountyHunter()) {
+      return false;
+    }
+    if (isGamePausedClient() || isModalOverlayOpen() || hasConflictingModifierKey()) {
+      return false;
+    }
+    return true;
+  }
+
+  function updateBhHintLabel(keyLabel) {
+    var hintEl = $("#BhPoisonHint");
+    if (hintEl) {
+      hintEl.text = "Удерживайте " + (keyLabel || BH_DEFAULT_KEY_LABEL) + " (0.15с) • через центр — повторный выбор • резерв: +wc_jinada_wheel / кнопка";
+    }
+  }
+
+  function setBhOrbGroup(prefix, orbs) {
+    for (var i = 0; i < 3; i++) {
+      var orbEl = $("#" + prefix + "Orb" + String(i));
+      var textEl = $("#" + prefix + "OrbText" + String(i));
+      var code = i < orbs.length ? orbs[i] : 0;
+      var info = BH_POISON_INFO[code] || null;
+      if (orbEl) {
+        orbEl.SetHasClass("BhOrbEmpty", !info);
+        orbEl.SetHasClass("BhOrb1", code === 1);
+        orbEl.SetHasClass("BhOrb2", code === 2);
+        orbEl.SetHasClass("BhOrb3", code === 3);
+      }
+      if (textEl) {
+        textEl.text = info ? info.shortLabel : "—";
+      }
+    }
+  }
+
   function updateBhWheelVisuals() {
     for (var j = 0; j < 3; j++) {
       var secEl = $("#Mix" + String(j));
@@ -1380,11 +1590,15 @@
     }
     var centerEl = $("#MixCenter");
     if (centerEl) {
-      centerEl.SetHasClass("Armed", bhWheelArmed);
+      centerEl.SetHasClass("Armed", !bhWheelNeedsCenterToStart && bhWheelArmed);
     }
     var centerLbl = $("#MixCenterLabel");
     if (centerLbl) {
-      centerLbl.text = bhWheelArmed ? "Выбор готов" : "В центр для сброса";
+      if (bhWheelNeedsCenterToStart) {
+        centerLbl.text = "В центр для старта";
+      } else {
+        centerLbl.text = bhWheelArmed ? "Выбор готов" : "В центр для повтора";
+      }
     }
     var toggleLbl = $("#BhWheelToggleLabel");
     if (toggleLbl) {
@@ -1393,12 +1607,20 @@
   }
 
   function closeBhWheel() {
+    if (bhWheelServerOpen) {
+      sendToServer(EVENTS_LEGACY_C2S.BH_WHEEL_STATE, { open: 0 });
+      bhWheelServerOpen = false;
+      bhWheelLastKeepaliveAt = 0;
+    }
     bhWheelActive = false;
     bhWheelOpenedBy = "";
     bhWheelOrigin = null;
     bhWheelSector = 0;
+    lastQueuedSector = 0;
+    needsCenterForSame = false;
+    bhWheelNeedsCenterToStart = false;
     bhWheelArmed = true;
-    var wheelEl = $("#WinterMix");
+    var wheelEl = $("#BhWheel");
     if (wheelEl) {
       wheelEl.visible = false;
     }
@@ -1406,7 +1628,7 @@
   }
 
   function updateBhWheelCursor() {
-    var wheelEl = $("#WinterMix");
+    var wheelEl = $("#BhWheel");
     if (!wheelEl || !bhWheelActive || !bhWheelOrigin) {
       return;
     }
@@ -1422,15 +1644,20 @@
     var scaleY = Math.max(0.01, asNum(root && root.actualuiscale_y, 1));
     var dx = (xy[0] - bhWheelOrigin[0]) / scaleX;
     var dy = (xy[1] - bhWheelOrigin[1]) / scaleY;
-    var dzSq = BH_DEAD_ZONE_PX * BH_DEAD_ZONE_PX;
-    if (dx * dx + dy * dy < dzSq) {
+    var dzSq = BH_WHEEL_NEUTRAL_RADIUS * BH_WHEEL_NEUTRAL_RADIUS;
+    if (dx * dx + dy * dy <= dzSq) {
       bhWheelSector = 0;
+      lastQueuedSector = 0;
+      needsCenterForSame = false;
+      bhWheelNeedsCenterToStart = false;
       bhWheelArmed = true;
     } else {
       var nextSector = dy < -Math.abs(dx) * 0.577 ? 1 : (dx >= 0 ? 2 : 3);
       bhWheelSector = nextSector;
-      if (bhWheelArmed) {
-        sendToServer("winter_mix", { part: nextSector });
+      if (!bhWheelNeedsCenterToStart && (!needsCenterForSame || nextSector !== lastQueuedSector)) {
+        sendToServer(EVENTS_LEGACY_C2S.BH_MIX, { part: nextSector });
+        lastQueuedSector = nextSector;
+        needsCenterForSame = true;
         bhWheelArmed = false;
       }
     }
@@ -1439,30 +1666,68 @@
 
   function bhWheelTick() {
     bhWheelPollScheduled = false;
-    if (!bhWheelEnabled && !bhWheelActive) {
-      closeBhWheel();
+    if (!bhWheelEnabled && !bhWheelActive && !bhWheelServerOpen) {
+      bhKeyDownAt = 0;
+      bhKeyBlockedUntilRelease = false;
       return;
     }
     try {
-      if (!bhWheelEnabled && bhWheelActive) {
-        closeBhWheel();
+      if (!bhWheelEnabled || !isLocalHeroBountyHunter()) {
+        bhKeyDownAt = 0;
+        bhKeyBlockedUntilRelease = false;
+        if (bhWheelActive || bhWheelServerOpen) {
+          closeBhWheel();
+        }
         return;
+      }
+      var nowSec = getNowSec();
+      var keyInfo = resolveBhJinadaKey();
+      if (keyInfo.label !== bhLastKeyLabel) {
+        bhLastKeyLabel = keyInfo.label;
+        updateBhHintLabel(bhLastKeyLabel);
       }
       var down = false;
       if (typeof GameUI !== "undefined" && typeof GameUI.IsKeyDown === "function") {
-        down = Boolean(GameUI.IsKeyDown(typeof KEY_W === "number" ? KEY_W : 33));
+        down = Boolean(GameUI.IsKeyDown(keyInfo.code));
       }
-      if (down && !bhWheelActive) {
-        openBhWheel("key");
-      } else if (!down && bhWheelActive && bhWheelOpenedBy === "key") {
-        closeBhWheel();
-      } else if (bhWheelActive) {
-        updateBhWheelCursor();
+      if (bhWheelActive) {
+        if (isGamePausedClient() || isModalOverlayOpen()) {
+          closeBhWheel();
+          bhKeyDownAt = 0;
+          if (down) {
+            bhKeyBlockedUntilRelease = true;
+          }
+        } else if (bhWheelOpenedBy === "key" && !down) {
+          closeBhWheel();
+          bhKeyDownAt = 0;
+          bhKeyBlockedUntilRelease = false;
+        } else {
+          updateBhWheelCursor();
+          if (bhWheelServerOpen && (nowSec - bhWheelLastKeepaliveAt) >= BH_WHEEL_KEEPALIVE_SEC) {
+            sendToServer(EVENTS_LEGACY_C2S.BH_WHEEL_STATE, { open: 1 });
+            bhWheelLastKeepaliveAt = nowSec;
+          }
+        }
+      } else {
+        if (!down) {
+          bhKeyDownAt = 0;
+          bhKeyBlockedUntilRelease = false;
+        } else if (!bhKeyBlockedUntilRelease) {
+          if (!canOpenBhWheelByKey()) {
+            bhKeyDownAt = 0;
+            bhKeyBlockedUntilRelease = true;
+          } else if (bhKeyDownAt <= 0) {
+            bhKeyDownAt = nowSec;
+          } else if ((nowSec - bhKeyDownAt) >= BH_WHEEL_HOLD_DELAY_SEC) {
+            bhKeyDownAt = 0;
+            openBhWheel("key");
+          }
+        }
       }
     } catch (err) {
       // Never permanently drop the scheduler while BH G2 is active
     }
-    if (bhWheelEnabled || bhWheelActive) {
+    if (bhWheelEnabled || bhWheelActive || bhWheelServerOpen) {
       bhWheelPollScheduled = true;
       $.Schedule(0.03, bhWheelTick);
     }
@@ -1477,10 +1742,13 @@
   }
 
   function openBhWheel(source) {
-    if (!bhWheelEnabled) {
+    if (!bhWheelEnabled || !isLocalHeroBountyHunter() || isGamePausedClient() || isModalOverlayOpen()) {
       return;
     }
-    var wheelEl = $("#WinterMix");
+    if (bhWheelActive) {
+      return;
+    }
+    var wheelEl = $("#BhWheel");
     if (!wheelEl) {
       return;
     }
@@ -1498,13 +1766,44 @@
     }
     var scaleX = Math.max(0.01, asNum(root && root.actualuiscale_x, 1));
     var scaleY = Math.max(0.01, asNum(root && root.actualuiscale_y, 1));
-    bhWheelOrigin = [xy[0], xy[1]];
+    // UNVERIFIED_L3: actuallayoutwidth/height & Game.GetScreenWidth/Height DPI scaling
+    // across non-16:9 resolutions requires L3/L4 engine confirmation.
+    var viewW = asNum(root && root.actuallayoutwidth, 0) / scaleX;
+    var viewH = asNum(root && root.actuallayoutheight, 0) / scaleY;
+    if (!(viewW > 0)) {
+      viewW = (typeof Game !== "undefined" && typeof Game.GetScreenWidth === "function") ? (asNum(Game.GetScreenWidth(), 1920) / scaleX) : 1920;
+    }
+    if (!(viewH > 0)) {
+      viewH = (typeof Game !== "undefined" && typeof Game.GetScreenHeight === "function") ? (asNum(Game.GetScreenHeight(), 1080) / scaleY) : 1080;
+    }
+    var cx = xy[0] / scaleX;
+    var cy = xy[1] / scaleY;
+    var rawLeft = cx - BH_WHEEL_HALF_W;
+    var rawTop = cy - BH_WHEEL_HALF_H;
+    var maxLeft = Math.max(BH_WHEEL_MARGIN_PX, viewW - BH_WHEEL_W - BH_WHEEL_MARGIN_PX);
+    var maxTop = Math.max(BH_WHEEL_MARGIN_PX, viewH - BH_WHEEL_H - BH_WHEEL_MARGIN_PX);
+    var left = Math.max(BH_WHEEL_MARGIN_PX, Math.min(rawLeft, maxLeft));
+    var top = Math.max(BH_WHEEL_MARGIN_PX, Math.min(rawTop, maxTop));
+    var centerX = left + BH_WHEEL_HALF_W;
+    var centerY = top + BH_WHEEL_HALF_H;
+    var dxOpen = cx - centerX;
+    var dyOpen = cy - centerY;
+    var wasClamped = (Math.abs(left - rawLeft) > 0.5) || (Math.abs(top - rawTop) > 0.5);
+
+    bhWheelOrigin = [centerX * scaleX, centerY * scaleY];
     bhWheelActive = true;
     bhWheelOpenedBy = source || "cmd";
     bhWheelArmed = true;
     bhWheelSector = 0;
-    wheelEl.style.position = String(bhWheelOrigin[0] / scaleX - 200) + "px " + String(bhWheelOrigin[1] / scaleY - 150) + "px 0";
+    lastQueuedSector = 0;
+    needsCenterForSame = false;
+    bhWheelNeedsCenterToStart = wasClamped && ((dxOpen * dxOpen + dyOpen * dyOpen) > (BH_WHEEL_NEUTRAL_RADIUS * BH_WHEEL_NEUTRAL_RADIUS));
+    wheelEl.style.position = String(left) + "px " + String(top) + "px 0";
     wheelEl.visible = true;
+    setBhOrbGroup("BhWheel", getBhPoisonData().orbs);
+    sendToServer(EVENTS_LEGACY_C2S.BH_WHEEL_STATE, { open: 1 });
+    bhWheelServerOpen = true;
+    bhWheelLastKeepaliveAt = getNowSec();
     updateBhWheelVisuals();
     ensureBhWheelPoll();
   }
@@ -1517,26 +1816,18 @@
       queueEl.visible = bhWheelEnabled;
     }
     if (!bhWheelEnabled) {
-      if (bhWheelActive) {
+      bhKeyDownAt = 0;
+      bhKeyBlockedUntilRelease = false;
+      if (bhWheelActive || bhWheelServerOpen) {
         closeBhWheel();
       }
       return;
     }
-    for (var i = 0; i < 3; i++) {
-      var orbEl = $("#BhOrb" + String(i));
-      var textEl = $("#BhOrbText" + String(i));
-      var code = i < data.orbs.length ? data.orbs[i] : 0;
-      var info = BH_POISON_INFO[code] || null;
-      if (orbEl) {
-        orbEl.SetHasClass("BhOrbEmpty", !info);
-        orbEl.SetHasClass("BhOrb1", code === 1);
-        orbEl.SetHasClass("BhOrb2", code === 2);
-        orbEl.SetHasClass("BhOrb3", code === 3);
-      }
-      if (textEl) {
-        textEl.text = info ? info.shortLabel : "—";
-      }
-    }
+    setBhOrbGroup("Bh", data.orbs);
+    setBhOrbGroup("BhWheel", data.orbs);
+    var keyInfo = resolveBhJinadaKey();
+    bhLastKeyLabel = keyInfo.label;
+    updateBhHintLabel(bhLastKeyLabel);
     updateBhWheelVisuals();
     ensureBhWheelPoll();
   }
@@ -1592,7 +1883,7 @@
   setPanelVisible("#CommonGiftsBar", false);
   setPanelVisible("#VitalManaBar", false);
   setPanelVisible("#BhPoisonQueue", false);
-  setPanelVisible("#WinterMix", false);
+  setPanelVisible("#BhWheel", false);
   setPanelVisible("#AbilityMetrics", false);
   setPanelVisible("#ShopPanel", false);
   setPanelVisible("#SnowflakesPanel", false);
@@ -1607,6 +1898,9 @@
     shopPanelOpen = !shopPanelOpen;
     if (shopPanelOpen) {
       snowflakesPanelOpen = false;
+      if (bhWheelActive) {
+        closeBhWheel();
+      }
     }
     renderAll();
   });
@@ -1620,6 +1914,9 @@
     snowflakesPanelOpen = !snowflakesPanelOpen;
     if (snowflakesPanelOpen) {
       shopPanelOpen = false;
+      if (bhWheelActive) {
+        closeBhWheel();
+      }
     }
     renderAll();
   });

@@ -120,6 +120,8 @@ end
 function B.reset(m)
  if C.resetDiscount then m.clients=0 end
  m.marks={}
+ m.bhWheelOpen=false
+ m.bhWheelUntil=0
 end
 function B.getMix(m)
  local src=(m and m.mix and #m.mix>0) and m.mix or {1,2,3}
@@ -171,6 +173,8 @@ function B.cleanup(m)
  m.strike=nil
  m.shadow=0
  m.shadowAt=nil
+ m.bhWheelOpen=false
+ m.bhWheelUntil=0
 end
 local function update(m)
  local sum=0
@@ -272,7 +276,7 @@ function toxin:DeclareFunctions() return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERC
 function toxin:GetModifierMoveSpeedBonus_Percentage() return -15*(self:GetStackCount()%10) end
 function toxin:GetModifierIncomingDamage_Percentage() return 10*math.floor(self:GetStackCount()/10) end
 function B.mix(m,n)
- if m.kind~="bounty_hunter" or m.on[2]~=1 or not n or n<1 or n>3 or n%1~=0 then return end
+ if not m or m.kind~="bounty_hunter" or not m.on or m.on[2]~=1 or not n or n~=n or n<1 or n>3 or n%1~=0 then return end
  m.mix=m.mix or {1,2,3}
  while #m.mix>=3 do table.remove(m.mix,1) end
  table.insert(m.mix,n)
@@ -323,6 +327,10 @@ function B.walk(m)
 end
 function B.tick(m)
  local h=m.h
+ if m.bhWheelOpen and (not X.live(h) or not m.on or m.on[2]~=1 or X.now()>(m.bhWheelUntil or 0)) then
+  m.bhWheelOpen=false
+  m.bhWheelUntil=0
+ end
  if X.now()>=(m.nextSweep or 0) then
   m.nextSweep=X.now()+1
   for u,expires in pairs(m.marks) do if expires<X.now() or not X.valid(u) then m.marks[u]=nil end end
