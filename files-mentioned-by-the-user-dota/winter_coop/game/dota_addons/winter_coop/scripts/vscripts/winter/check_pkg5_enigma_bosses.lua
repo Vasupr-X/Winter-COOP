@@ -713,13 +713,13 @@ local function runTests()
  end
 
  -- =========================================================================
- -- (d) Enigma §10.4 + §10.5: Cap 12, sequential 0.75s pairwise merge,
- --     reactive to player kills, 2500u resistible Scepter pull (NO Black Hole!)
+ -- (d) Enigma §10.4 + §10.5 / Pkg6 §4: Cap 12, sequential 0.75s pairwise merge,
+ --     reactive to player kills, 3750u resistible Scepter pull (NO Black Hole!)
  -- =========================================================================
  do
   local env = installEnv()
-  local heroIn = env.makeUnit("npc_dota_hero_sven", makeVec(1800, 650, 128), 2, true, 0) -- 1800u <= 2500u
-  local heroOut = env.makeUnit("npc_dota_hero_lina", makeVec(2700, 650, 128), 2, true, 1) -- 2700u > 2500u
+  local heroIn = env.makeUnit("npc_dota_hero_sven", makeVec(1800, 650, 128), 2, true, 0) -- 1800u <= 3750u
+  local heroOut = env.makeUnit("npc_dota_hero_lina", makeVec(3900, 650, 128), 2, true, 1) -- 3900u > 3750u
   local mgr = makeMgr(env, { [0] = heroIn, [1] = heroOut })
   local Enigma = require("winter.bosses.enigma")
   require("winter.bosses.modifier_wc_enigma_motion")
@@ -752,9 +752,9 @@ local function runTests()
   assert(#mgr.objects:getHazards({ kind = "enigma_black_hole" }) == 0, "No Black Hole hazard during merge")
   assert(env.countFx("enigma_gravity_effect_rings.vpcf") == 1, "Scepter gravity rings FX missing")
   assert(env.countFx("enigma_gravity_effect.vpcf") == 1, "Scepter gravity field FX missing")
-  assert(env.countFx("enigma_black_hole_scepter_pull_debuff_connector.vpcf") == 1, "Connector FX must only attach to heroIn (<=2500u)")
-  assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero inside 2500u must receive Scepter pull")
-  assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero outside 2500u must NOT receive Scepter pull")
+  assert(env.countFx("enigma_black_hole_scepter_pull_debuff_connector.vpcf") == 1, "Connector FX must only attach to heroIn (<=3750u)")
+  assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero inside 3750u must receive Scepter pull")
+  assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero outside 3750u must NOT receive Scepter pull")
 
   -- Verify Scepter pull is resistible (~150 u/s via 30 Hz OnIntervalThink, NO horizontal motion controller),
   -- 0 damage, 0 stun/root/silence/command-restriction, skips when externally controlled, never teleports outside court.

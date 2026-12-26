@@ -1,10 +1,10 @@
 local Driver=require("winter.bosses.cast_driver")
--- R6 §2.4.6 / Package 5 §10.1–10.5 Boss: Enigma
+-- R6 §2.4.6 / Package 5 §10.1–10.5 / Package 6 §4 Boss: Enigma
 -- Dodgeable linear Malefice (2 procs, 300u knockback from live Enigma pos),
 -- overlapping Midnight Pulse (6s CD / 9s dur), smooth moving Black Hole dummy
 -- (single PATTACH_ABSORIGIN_FOLLOW vortex, dissolves at ArenaCfg.courtLimit()),
 -- sequential pairwise Eidolon merges (0.75s cadence, max 12 live),
--- and wide 2500u resistible Scepter gravity pull during merge (0 dmg, 0 stun/root).
+-- and wide 3750u resistible Scepter gravity pull during merge (0 dmg, 0 stun/root).
 local ArenaCfg = require("winter.arena_cfg")
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
@@ -42,7 +42,7 @@ Enigma.CFG = {
  mergeThreshold = 2, -- §10.4 pairwise merges (2 same-tier -> 1 next-tier)
  mergeCadence = 0.75, -- §10.4 sequential 0.75s cadence
  maxMergeTier = 2, -- cap re-merge tier to prevent unbounded stat overflow [П]
- scepterPullRadius = 2500, -- §10.5 wide resistible gravity pull radius
+ scepterPullRadius = 3750, -- Pkg6 §4 wide resistible gravity pull radius (enlarged_9000 arena)
  scepterPullSpeed = 150, -- §10.5 matches Valve KV scepter_drag_speed = 150 [В]
  blackHoleWindup = 1.35,
  blackHoleDuration = 22.0, -- long enough to reach ArenaCfg.courtLimit() from center
@@ -436,8 +436,8 @@ function Enigma.castMidnightPulse(mgr, st, pos)
  return true
 end
 
--- §10.4 + §10.5: Sequential pairwise Eidolon merge (0.75s cadence, max 12 live)
--- paired with wide 2500u resistible Scepter gravity pull (0 dmg, 0 stun/root, NO Black Hole).
+-- §10.4 + §10.5 / Pkg6 §4: Sequential pairwise Eidolon merge (0.75s cadence, max 12 live)
+-- paired with wide 3750u resistible Scepter gravity pull (0 dmg, 0 stun/root, NO Black Hole).
 function Enigma.tryEidolonMerge(mgr, st)
  if not st or not isAlive(st.boss) or st.merging then return false, 0 end
  local firstA, firstB = findMergePair(st)
@@ -452,8 +452,11 @@ function Enigma.tryEidolonMerge(mgr, st)
 
  if ParticleManager then
   ringsFx = ParticleManager:CreateParticle(Enigma.ASSETS.scepterRingsFx, PATTACH_ABSORIGIN_FOLLOW, st.boss)
+  -- NOTE (L3/L4 unverified): CP1 radius layout on binary enigma_gravity_effect*.vpcf_c must be confirmed in VPK/playtest.
+  ParticleManager:SetParticleControl(ringsFx, 1, Vector(Enigma.CFG.scepterPullRadius, 0, 0))
   mgr:trackParticle(ringsFx)
   fieldFx = ParticleManager:CreateParticle(Enigma.ASSETS.scepterFieldFx, PATTACH_ABSORIGIN_FOLLOW, st.boss)
+  ParticleManager:SetParticleControl(fieldFx, 1, Vector(Enigma.CFG.scepterPullRadius, 0, 0))
   mgr:trackParticle(fieldFx)
  end
 
@@ -530,7 +533,7 @@ function Enigma.tryEidolonMerge(mgr, st)
   endMerge()
  end)
 
- -- Pull refresh loop (0.1s) keeps connectors & resistible 2500u pull synced cleanly.
+ -- Pull refresh loop (0.1s) keeps connectors & resistible 3750u pull synced cleanly.
  Driver.think(mgr, st, uniqueId("enigma_scepter_pull"), function()
   if ended or not active or not isAlive(st.boss) then
    endMerge()
