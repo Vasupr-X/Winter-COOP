@@ -328,7 +328,12 @@ local function runSuite()
    foes = {},
    pending = {},
    units = {},
-   clear = function() arena.foes = {}; arena.pending = {}; arena.units = {} end,
+   clear = function()
+    for _, u in ipairs(arena.foes) do
+     if not u:IsNull() and UTIL_Remove then UTIL_Remove(u) end
+    end
+    arena.foes = {}; arena.pending = {}; arena.units = {}
+   end,
    spawn = function(kind, idx, total, radius, pos, opts)
     local p = pos or arena.center
     local u = CreateUnitByName("npc_winter_" .. tostring(kind), p, true, nil, nil, DOTA_TEAM_BADGUYS)
@@ -644,6 +649,241 @@ local function runSuite()
   for k, v in pairs(savedLoaded) do package.loaded[k] = v end
   for n, v in pairs(savedMod) do rawset(_G, n, v) end
   assert(okClient, "Strict Client-VM check failed: " .. tostring(errClient))
+ end
+
+ -- ========================================================================
+ -- (e) W1-2 Forensic Regressions: isValid table-handle, groundPos z=256,
+ --     CanFindPath fallback, nil/error CreateTempTree*, GridNav self-wipe guard,
+ --     onStart resilience, and inner_5280 full encounter + abort cleanup.
+ -- ========================================================================
+ do
+  -- (e1) isValid rejects Lua table entity with IsNull()==true
+  resetEnv()
+  ArenaCfg.ACTIVE_PROFILE = "current_6000"
+  local mgr = makeManager({ x = 180, y = 0, z = -128 })
+  mgr:start("treant", 1, now)
+  local ctx = mgr.active.treantCtx
+  local firstTree = ctx.forestTrees[1]
+  assert(type(firstTree.entity) == "table", "Mock entity handle must be a Lua table")
+  firstTree.entity._null = true -- IsNull()==true while IsStanding() stays true!
+  firstTree.entity.IsStanding = function() return true end
+  assert(#Treant.getAllLiveTrees(ctx) == #ctx.forestTrees - 1,
+   "isValid must reject Lua table entity handle with IsNull()==true")
+  mgr:abort("w1_2_isvalid")
+
+  -- (e2) groundPos always queries from z = 256 (matching arena.lua:30 & hall.lua:59)
+  resetEnv()
+  local groundQueriesZ = {}
+  local savedGP = _G.GetGroundPosition
+  _G.GetGroundPosition = function(v)
+   groundQueriesZ[#groundQueriesZ + 1] = v.z
+   return makeVec(v.x, v.y, -128)
+  end
+  local okGP, errGP = pcall(function()
+   local mgrGP = makeManager({ x = 180, y = 0, z = -128 })
+   mgrGP:start("treant", 1, now)
+   assert(#groundQueriesZ > 0, "Expected GetGroundPosition queries during Treant start")
+   for idx, qz in ipairs(groundQueriesZ) do
+    assert(qz == 256, "groundPos query #" .. idx .. " must use z=256, got " .. tostring(qz))
+   end
+   mgrGP:abort("w1_2_groundpos")
+  end)
+  _G.GetGroundPosition = savedGP
+  assert(okGP, errGP)
+
+  -- (e3) CanFindPath rejecting >80% of traversable points falls back cleanly to IsTraversable + elevation
+  resetEnv()
+  local savedCFP = _G.GridNav.CanFindPath
+  _G.GridNav.CanFindPath = function() return false end
+  local okCFP, errCFP = pcall(function()
+   local mgrCFP = makeManager({ x = 180, y = 0, z = -128 })
+   mgrCFP:start("treant", 1, now)
+   assert(#mgrCFP.active.treantCtx.forestTrees >= 100,
+    "CanFindPath rejecting 100% of traversable points must fall back to IsTraversable+elevation filter")
+   mgrCFP:abort("w1_2_canfindpath_fb")
+  end)
+  _G.GridNav.CanFindPath = savedCFP
+  assert(okCFP, errCFP)
+
+  -- (e4) isTreeStillStanding must NOT self-wipe when GetAllTreesAroundPoint(..., false) returns {}
+  resetEnv()
+  local queriedFullCollision = {}
+  local savedGATA = _G.GridNav.GetAllTreesAroundPoint
+  _G.GridNav.GetAllTreesAroundPoint = function(_, pos, radius, includeFull)
+   queriedFullCollision[#queriedFullCollision + 1] = includeFull == true
+   if not includeFull then return {} end -- old broken bIncludeFullCollision=false returns {}!
+   return {} -- simulate temp trees not indexed in GridNav at spawn time
+  end
+  local okNoWipe, errNoWipe = pcall(function()
+   local mgrNW = makeManager({ x = 180, y = 0, z = -128 })
+   mgrNW:start("treant", 1, now)
+   local ctxNW = mgrNW.active.treantCtx
+   local initialCount = #ctxNW.forestTrees
+   assert(initialCount >= 100, "Expected full forest spawned")
+   for _, tr in ipairs(ctxNW.forestTrees) do
+    assert(tr.gridIndexed == false, "Tree not seen in GridNav at spawn must record gridIndexed=false")
+   end
+   advance(2.0, 0.25, mgrNW)
+   assert(#Treant.getAllLiveTrees(ctxNW) == initialCount,
+    "Forest must NOT self-wipe when GetAllTreesAroundPoint(..., false) or unindexed temp trees return {}")
+   mgrNW:abort("w1_2_no_self_wipe")
+  end)
+  _G.GridNav.GetAllTreesAroundPoint = savedGATA
+  assert(okNoWipe, errNoWipe)
+  assert(#queriedFullCollision > 0, "Expected GetAllTreesAroundPoint probe calls")
+  for _, flag in ipairs(queriedFullCollision) do
+   assert(flag == true, "All GetAllTreesAroundPoint calls must pass bIncludeFullCollision=true")
+  end
+
+  -- (e4b) gridIndexed=true tree does NOT self-wipe before 0.5s, and DOES detect cut after >= 0.5s
+  resetEnv()
+  local returnEmptyGrid = false
+  _G.GridNav.GetAllTreesAroundPoint = function(_, pos, radius, includeFull)
+   if returnEmptyGrid then return {} end
+   local out = {}
+   for _, ct in ipairs(createdTrees) do
+    if includeFull and ct.entity:IsStanding() and dist2D(ct.pos, pos) <= radius then
+     out[#out + 1] = ct.entity
+    end
+   end
+   return out
+  end
+  local okGraceWipe, errGraceWipe = pcall(function()
+   local mgrGW = makeManager({ x = 180, y = 0, z = -128 })
+   mgrGW:start("treant", 1, now)
+   local ctxGW = mgrGW.active.treantCtx
+   local nGW = #ctxGW.forestTrees
+   assert(nGW >= 100 and ctxGW.forestTrees[1].gridIndexed == true, "Expected gridIndexed=true when visible at spawn")
+   returnEmptyGrid = true
+   advance(0.25, 0.1, mgrGW)
+   assert(#Treant.getAllLiveTrees(ctxGW) == nGW,
+    "gridIndexed=true tree must NOT self-wipe during first 0.5s after spawn")
+   advance(0.5, 0.1, mgrGW) -- total 0.75s >= 0.5s
+   assert(#Treant.getAllLiveTrees(ctxGW) == 0,
+    "gridIndexed=true tree missing from GridNav(true) after >=0.5s must be detected as cut")
+   mgrGW:abort("w1_2_grid_cut_after_grace")
+  end)
+  _G.GridNav.GetAllTreesAroundPoint = savedGATA
+  assert(okGraceWipe, errGraceWipe)
+
+  -- (e5) CreateTempTreeWithModel returning nil + GridNav discovery binds handle (no fallback duplicate)
+  resetEnv()
+  local fallbackCalls = 0
+  local savedCTWM2, savedCT2 = _G.CreateTempTreeWithModel, _G.CreateTempTree
+  _G.CreateTempTreeWithModel = function(pos, dur, model)
+   local t = makeEntity("temp_tree", pos, DOTA_TEAM_NEUTRALS, { model = model })
+   t._duration = dur
+   createdTrees[#createdTrees + 1] = { entity = t, pos = makeVec(pos.x, pos.y, pos.z), model = model, via = "CreateTempTreeWithModel" }
+   return nil -- older Dota 2 return-nil behavior
+  end
+  _G.CreateTempTree = function(pos, dur)
+   fallbackCalls = fallbackCalls + 1
+   return savedCT2(pos, dur)
+  end
+  local okGridFind, errGridFind = pcall(function()
+   local mgrGF = makeManager({ x = 180, y = 0, z = -128 })
+   local spawnedEv = nil
+   mgrGF.events:on("treant_forest_spawned", function(ev) spawnedEv = ev.data end)
+   mgrGF:start("treant", 1, now)
+   local ctxGF = mgrGF.active.treantCtx
+   assert(fallbackCalls == 0, "Must NOT call fallback CreateTempTree when GridNav found tree spawned by CreateTempTreeWithModel")
+   assert(spawnedEv ~= nil and spawnedEv.gridFound == #ctxGF.forestTrees and spawnedEv.failed == 0,
+    "Expected all trees bound via gridFound with failed=0")
+   assert(#ctxGF.forestTrees >= 100 and ctxGF.forestTrees[1].entity ~= nil)
+   mgrGF:abort("w1_2_grid_found")
+  end)
+  _G.CreateTempTreeWithModel, _G.CreateTempTree = savedCTWM2, savedCT2
+  assert(okGridFind, errGridFind)
+
+  -- (e6) No phantom entity=nil tree records when BOTH CreateTempTreeWithModel & CreateTempTree fail/return nil
+  resetEnv()
+  _G.CreateTempTreeWithModel = function() error("mock temp tree model failure") end
+  _G.CreateTempTree = function() return nil end
+  local okNoPhantom, errNoPhantom = pcall(function()
+   local mgrNP = makeManager({ x = 180, y = 0, z = -128 })
+   local spawnedEv = nil
+   mgrNP.events:on("treant_forest_spawned", function(ev) spawnedEv = ev.data end)
+   mgrNP:start("treant", 1, now)
+   assert(#mgrNP.active.treantCtx.forestTrees == 0, "Must NEVER append phantom entity=nil tree records")
+   assert(spawnedEv ~= nil and spawnedEv.failed == spawnedEv.positions and spawnedEv.positions > 0,
+    "Expected failed count == positions when all spawns fail")
+   assert(mgrNP.bosses:getBoss(TreantCfg.boss.id) ~= nil, "Boss must still be registered when forest spawn fails")
+   mgrNP:abort("w1_2_no_phantom")
+  end)
+  _G.CreateTempTreeWithModel, _G.CreateTempTree = savedCTWM2, savedCT2
+  assert(okNoPhantom, errNoPhantom)
+
+  -- (e7) onStart resilience: error in spawnArenaForest cannot block registerBoss or listeners
+  resetEnv()
+  local savedIsTrav = _G.GridNav.IsTraversable
+  _G.GridNav.IsTraversable = function() error("boom traversable") end
+  local okRes, errRes = pcall(function()
+   local mgrRes = makeManager({ x = 180, y = 0, z = -128 })
+   local failedEv = nil
+   mgrRes.events:on("treant_forest_spawn_failed", function(ev) failedEv = ev.data end)
+   mgrRes:start("treant", 1, now)
+   assert(mgrRes.bosses:getBoss(TreantCfg.boss.id) ~= nil, "Boss must remain registered even if spawnArenaForest throws")
+   assert(failedEv ~= nil, "treant_forest_spawn_failed must emit on forest spawn crash")
+   mgrRes:abort("w1_2_onstart_resilience")
+   assert(countLiveParticles() == 0 and #particles.doubleOps == 0)
+  end)
+  _G.GridNav.IsTraversable = savedIsTrav
+  assert(okRes, errRes)
+
+  -- (e8) inner_5280 full labyrinth, enchant swap, living ent spawn, guise failure & 100% abort cleanup
+  resetEnv()
+  local savedInnerProf = ArenaCfg.PROFILES.inner_5280
+  ArenaCfg.PROFILES.inner_5280 = {
+   id = "inner_5280",
+   scaleFactor = 1.0,
+   map = { courtHalf = 2640, courtZ = -128 },
+   combat = { courtPlayableMargin = 220 },
+   bossSpawns = { treantOffsetY = 760 },
+  }
+  local okInnerRun, errInnerRun = pcall(function()
+   ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+   local mgrIn = makeManager({ x = 180, y = 0, z = -128 })
+   mgrIn:start("treant", 1, now)
+   local ctxIn = mgrIn.active.treantCtx
+   local nTrees = #ctxIn.forestTrees
+   assert(nTrees >= 150 and nTrees <= 220, "inner_5280 must spawn 150..220 trees, got " .. tostring(nTrees))
+   for _, ct in ipairs(createdTrees) do
+    assert(ct.model == "models/props_tree/tree_pine_01_heavysnow.vmdl")
+    assert(dist2D(ct.pos, { x = 0, y = 0 }) >= 500, "inner_5280 clearing must be 500u")
+    assert(math.abs(ct.pos.x) >= 210 and math.abs(ct.pos.y) >= 210, "inner_5280 cardinal corridor must be 210u half")
+    assert(math.abs(math.abs(ct.pos.x) - math.abs(ct.pos.y)) / math.sqrt(2) >= 129.5,
+     "inner_5280 diagonal corridor must stay open")
+    assert(math.abs(ct.pos.x) <= 2240 and math.abs(ct.pos.y) <= 2240, "inner_5280 maxCoord must be 2240")
+   end
+   -- Enchant 3 standing ordinary trees -> frostivus_tree.vmdl
+   mgrIn.bosses:executeAttack(TreantCfg.boss.id, "enchant_trees", {}, mgrIn:getWorldSnapshot(true), now)
+   advance(TreantCfg.enchanted.castDuration + 0.2, 0.1, mgrIn)
+   assert(Treant.countActiveEnchantedTrees(ctxIn) == 3, "inner_5280 must enchant 3 standing trees")
+   for _, et in pairs(ctxIn.enchantedTrees) do
+    assert(et.model == "models/props_tree/frostivus_tree.vmdl")
+   end
+   -- Cut 1 ordinary tree -> walking winter ent (treant_cis.vmdl)
+   local cutTarget = nil
+   for _, tr in ipairs(ctxIn.forestTrees) do
+    if tr.alive and not tr.enchanted then cutTarget = tr break end
+   end
+   local okCutIn, entIn = Treant.destroyOrdinaryTree(ctxIn, cutTarget, "tree_cut", nil)
+   assert(okCutIn and entIn and entIn:GetModelName() == "models/items/furion/treant/treant_cis/treant_cis.vmdl",
+    "Cut tree on inner_5280 must spawn walking winter ent treant_cis.vmdl")
+   -- Abort removes 100% of temp trees, enchanted trees, living ents & FX
+   mgrIn:abort("w1_2_inner_5280_cleanup")
+   for _, ct in ipairs(createdTrees) do
+    assert(ct.entity:IsNull(), "Abort must remove all spawned temp trees")
+   end
+   assert(entIn:IsNull(), "Abort must remove spawned living ents via arena.clear")
+   assert(#ctxIn.livingEnts == 0 and #ctxIn.forestTrees == 0 and next(ctxIn.enchantedTrees) == nil,
+    "Abort must clear livingEnts, forestTrees, and enchantedTrees tables")
+   assert(countLiveParticles() == 0 and #particles.doubleOps == 0,
+    "Abort on inner_5280 leaked or double-released FX")
+  end)
+  ArenaCfg.PROFILES.inner_5280 = savedInnerProf
+  ArenaCfg.ACTIVE_PROFILE = "current_6000"
+  assert(okInnerRun, errInnerRun)
  end
 
  print("[WC] check_pkg5_treant passed")

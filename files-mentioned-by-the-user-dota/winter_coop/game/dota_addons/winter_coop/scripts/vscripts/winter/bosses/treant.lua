@@ -18,7 +18,7 @@ local function now()
 end
 
 local function isValid(u)
- return u~=nil and (type(u)~="userdata" or not u:IsNull())
+ return u~=nil and (not u.IsNull or not u:IsNull())
 end
 
 local function isAlive(u)
@@ -56,9 +56,13 @@ local function flatDir(from,to)
 end
 
 local function groundPos(p,unit)
- local v=toVector(p)
- if GetGroundPosition then return GetGroundPosition(v,unit) end
- return v
+ local x=p and p.x or 0
+ local y=p and p.y or 0
+ if GetGroundPosition then
+  local probe=Vector and Vector(x,y,256) or {x=x,y=y,z=256}
+  return GetGroundPosition(probe,unit)
+ end
+ return toVector(p or {x=x,y=y,z=0})
 end
 
 local function createParticle(path,pos,owner,radius)
@@ -107,8 +111,8 @@ local function isTreeStillStanding(tr)
  if tr.entity~=nil then
   if not isValid(tr.entity) then return false end
   if tr.entity.IsStanding and not tr.entity:IsStanding() then return false end
-  if GridNav and GridNav.GetAllTreesAroundPoint then
-   local ok,near=pcall(GridNav.GetAllTreesAroundPoint,GridNav,toVector(tr.pos),C.forest.treeCutMatchRadius or 72,false)
+  if tr.gridIndexed==true and (now()-(tr.spawnedAt or 0))>=0.5 and GridNav and GridNav.GetAllTreesAroundPoint then
+   local ok,near=pcall(GridNav.GetAllTreesAroundPoint,GridNav,toVector(tr.pos),C.forest.treeCutMatchRadius or 72,true)
    if ok and type(near)=="table" and #near==0 then
     return false
    end
@@ -224,41 +228,50 @@ function TreantBoss.pointToSegmentDist2D(p,a,b)
  return math.sqrt(dx*dx+dy*dy)
 end
 
--- Parameterized arena bounds sourced dynamically from winter.arena_cfg.active().
+-- Parameterized arena bounds sourced dynamically from winter.arena_cfg.active(),
+-- with clean profile override fallback (e.g. inner_5280) before arena_cfg profile registration.
 function TreantBoss.getArenaBounds(cfg)
  local F=cfg or C.forest
+ local L=F.labyrinth
  local prof=ArenaCfg and ArenaCfg.active and ArenaCfg.active() or nil
+ local requestedId=ArenaCfg and ArenaCfg.ACTIVE_PROFILE or nil
+ local resolvedId=(prof and prof.id) or "default"
+ local useRequested=requestedId and L and L.profiles and L.profiles[requestedId] and (resolvedId~=requestedId)
+ local profileId=useRequested and requestedId or resolvedId
+ local profLab=(L and L.profiles and L.profiles[profileId]) or nil
  local map=prof and prof.map or {}
  local combat=prof and prof.combat or {}
  local bossSpawns=prof and prof.bossSpawns or {}
- local courtHalf=map.courtHalf or 3000
- local margin=combat.courtPlayableMargin or 220
+ local courtHalf=(useRequested and profLab.courtHalf) or map.courtHalf or 3000
+ local margin=(useRequested and profLab.courtPlayableMargin) or combat.courtPlayableMargin or 220
  local courtLimit=math.max(400,courtHalf-margin)
  local wallMargin=F.wallMargin or 180
- local maxCoord=math.max(400,courtLimit-wallMargin)
+ local maxCoord=(profLab and profLab.maxCoord) or math.max(400,courtLimit-wallMargin)
  local scaleFactor=(prof and prof.scaleFactor) or 1.0
  local baseClear=F.centerClearRadius or F.clearingRadius or 490
  local maxClear=F.clearingMaxRadius or 540
- local clearingRadius=baseClear
- if F.labyrinth and F.labyrinth.enabled~=false and F.labyrinth.useArenaBounds~=false and scaleFactor>1.0 then
+ local clearingRadius=(profLab and profLab.clearingRadius) or baseClear
+ if not (profLab and profLab.clearingRadius) and L and L.enabled~=false and L.useArenaBounds~=false and scaleFactor>1.0 then
   clearingRadius=math.min(maxClear,math.floor(baseClear+40*(scaleFactor-1.0)*2))
  end
- local bossSpawnDist=bossSpawns.treantOffsetY or C.boss.spawnDist
+ local cardinalHalf=(profLab and (profLab.cardinalHalf or profLab.cardinalCorridorHalf)) or (L and L.cardinalCorridorHalf) or F.cardinalCorridorHalf or 0
+ local bossSpawnDist=(useRequested and profLab.bossSpawnDist) or bossSpawns.treantOffsetY or C.boss.spawnDist
  return {
-  profileId=prof and prof.id or "default",
+  profileId=profileId,
   courtHalf=courtHalf,
   margin=margin,
   courtLimit=courtLimit,
   maxCoord=maxCoord,
   scaleFactor=scaleFactor,
   clearingRadius=clearingRadius,
+  cardinalHalf=cardinalHalf,
   bossSpawnDist=bossSpawnDist,
  }
 end
 
 -- Deterministic arena forest labyrinth scaled to arena_cfg.active() bounds.
 -- Guarantees: small central clearing (no trees), unobstructed N/S/E/W cardinal corridors (>= 240u clear),
--- walkable ring gaps between labyrinth arcs, hero clearance, and minimum tree spacing.
+-- optional diagonal corridors, walkable ring gaps between labyrinth arcs, hero clearance, and minimum tree spacing.
 function TreantBoss.generateForestLayout(center,heroPositions,cfg,canWalkFn)
  local F=cfg or C.forest
  local L=F.labyrinth
@@ -267,16 +280,20 @@ function TreantBoss.generateForestLayout(center,heroPositions,cfg,canWalkFn)
  local minSpace=F.minTreeSpacing or 240
  local bounds=TreantBoss.getArenaBounds(F)
  local useLab=(type(L)=="table" and L.enabled~=false)
+ local profLab=(useLab and L.profiles and bounds.profileId and L.profiles[bounds.profileId]) or nil
  local centerClear=useLab and bounds.clearingRadius or (F.centerClearRadius or 490)
  local heroClear=F.heroClearRadius or 250
- local cardinalHalf=(useLab and (L.cardinalCorridorHalf or F.cardinalCorridorHalf)) or 0
+ local cardinalHalf=(useLab and ((profLab and (profLab.cardinalHalf or profLab.cardinalCorridorHalf)) or L.cardinalCorridorHalf or F.cardinalCorridorHalf)) or 0
+ local diagonalHalf=(useLab and ((profLab and profLab.diagonalCorridorHalf) or L.diagonalCorridorHalf)) or 0
  local maxCoord=(useLab and L.useArenaBounds~=false) and bounds.maxCoord or nil
+ local diagThresh=diagonalHalf*math.sqrt(2)
 
  local function isFree(p)
   local dx=p.x-cx
   local dy=p.y-cy
   if math.sqrt(dx*dx+dy*dy)<centerClear then return false end
   if cardinalHalf>0 and (math.abs(dx)<cardinalHalf or math.abs(dy)<cardinalHalf) then return false end
+  if diagonalHalf>0 and math.abs(math.abs(dx)-math.abs(dy))<diagThresh then return false end
   if maxCoord and (math.abs(dx)>maxCoord or math.abs(dy)>maxCoord) then return false end
   for _,hp in ipairs(heroPositions or {}) do
    if dist2D(p,hp)<heroClear then return false end
@@ -289,14 +306,20 @@ function TreantBoss.generateForestLayout(center,heroPositions,cfg,canWalkFn)
  end
 
  if useLab then
-  local profLab=(L.profiles and bounds.profileId and L.profiles[bounds.profileId]) or nil
   local bandRadii=(profLab and profLab.bandRadii) or L.bandRadii
+  local cornerBandRadii=(profLab and profLab.cornerBandRadii) or L.cornerBandRadii
   local rStart=centerClear+((profLab and profLab.innerBandOffset) or L.innerBandOffset or 190)
   local bandStep=math.max(minSpace,(profLab and profLab.bandStep) or L.bandStep or 430)
   local arcSpacing=math.max(minSpace,(profLab and profLab.arcTreeSpacing) or L.arcTreeSpacing or 275)
   local jitterCfg=(profLab and profLab.bandJitter~=nil) and profLab.bandJitter or (L.bandJitter or 30)
   local maxJitter=math.min(jitterCfg,math.max(0,math.floor((bandStep-370)*0.5)))
   local minAngMargin=math.rad((profLab and profLab.minAngleMarginDeg) or L.minAngleMarginDeg or 10)
+  local skipGaps
+  if profLab and profLab.minGapAngleSkip~=nil then
+   skipGaps=profLab.minGapAngleSkip
+  else
+   skipGaps=(L.minGapAngleSkip~=false)
+  end
   local maxBands=bandRadii and #bandRadii or ((profLab and profLab.maxBands) or L.maxBands or 12)
   local maxR=maxCoord and (math.sqrt(2)*maxCoord) or (rStart+bandStep*2)
   local maxTrees=(profLab and profLab.maxTrees) or L.maxTrees
@@ -313,58 +336,67 @@ function TreantBoss.generateForestLayout(center,heroPositions,cfg,canWalkFn)
    return false
   end
 
-  for bandIdx=1,maxBands do
-   local baseR=bandRadii and bandRadii[bandIdx] or (rStart+(bandIdx-1)*bandStep)
-   if not bandRadii and baseR>maxR+60 then break end
+  local function placeBand(bandIdx,baseR,nextR)
    local edgeRatio=cardinalHalf>0 and math.min(0.95,(cardinalHalf+18)/baseR) or 0
    local edgeAng=math.max(minAngMargin,math.asin(edgeRatio))
    local arcSpan=(math.pi*0.5)-(2*edgeAng)
-   if arcSpan>0.05 then
-    local arcLen=baseR*arcSpan
-    local slots=math.max(2,math.floor(arcLen/arcSpacing)+1)
-    for q=1,4 do
-     local qStart=(q-1)*(math.pi*0.5)
-     local skipSlot=nil
-     local skipSlotB=nil
-     if bandIdx>=2 and L.minGapAngleSkip~=false and slots>=4 then
-      -- Staggered interior doorway per quadrant so corridors wind through labyrinth pockets
-      -- while cardinal lane flank trees stay consistent for ambush cover.
-      skipSlot=2+((bandIdx*2+q)%(slots-2))
-      if secondDoorwayBand and bandIdx>=secondDoorwayBand and slots>=8 then
-       skipSlotB=2+((skipSlot+math.floor(slots/2)-2)%(slots-2))
-      end
-     end
-     for s=1,slots do
-      if s~=skipSlot and s~=skipSlotB then
-       local frac=(slots==1) and 0.5 or ((s-1)/(slots-1))
-       local ang=qStart+edgeAng+frac*arcSpan
-       local jitter=0
-       if bandIdx>=2 and s>1 and s<slots and maxJitter>0 then
-        jitter=(((s+bandIdx+q)%2==0) and 1 or -1)*maxJitter
-       end
-       local r=baseR+jitter
-       pushIfFree({x=cx+math.cos(ang)*r,y=cy+math.sin(ang)*r,z=cz})
-      end
-     end
-     -- Radial baffle spurs placed mid-corridor between widely spaced labyrinth bands:
-     -- break direct sightlines into winding pockets and act as Nature's Guise stealth bridges (<= 530u).
-     if bandRadii and bandIdx<maxBands then
-      local gapR=bandRadii[bandIdx+1]-baseR
-      if gapR>=480 then
-       local midR=baseR+gapR*0.5
-       if cardinalMidBaffles then
-        local edgeF=(bandIdx%2==0) and 0.0 or 1.0
-        local edgeMidAng=qStart+edgeAng+edgeF*arcSpan
-        pushIfFree({x=cx+math.cos(edgeMidAng)*midR,y=cy+math.sin(edgeMidAng)*midR,z=cz})
-       end
-       local aIdx=skipSlot or math.max(2,math.floor(slots/2))
-       local frac=(slots==1) and 0.5 or ((aIdx-1)/(slots-1))
-       local off=((bandIdx+q)%2==0) and baffleOffset or -baffleOffset
-       local baffleAng=qStart+edgeAng+math.max(0.14,math.min(0.86,frac+off))*arcSpan
-       pushIfFree({x=cx+math.cos(baffleAng)*midR,y=cy+math.sin(baffleAng)*midR,z=cz})
-      end
+   if arcSpan<=0.05 then return end
+   local arcLen=baseR*arcSpan
+   local slots=math.max(2,math.floor(arcLen/arcSpacing)+1)
+   for q=1,4 do
+    local qStart=(q-1)*(math.pi*0.5)
+    local skipSlot=nil
+    local skipSlotB=nil
+    if bandIdx>=2 and skipGaps and slots>=4 then
+     -- Staggered interior doorway per quadrant so corridors wind through labyrinth pockets
+     -- while cardinal lane flank trees stay consistent for ambush cover.
+     skipSlot=2+((bandIdx*2+q)%(slots-2))
+     if secondDoorwayBand and bandIdx>=secondDoorwayBand and slots>=8 then
+      skipSlotB=2+((skipSlot+math.floor(slots/2)-2)%(slots-2))
      end
     end
+    for s=1,slots do
+     if s~=skipSlot and s~=skipSlotB then
+      local frac=(slots==1) and 0.5 or ((s-1)/(slots-1))
+      local ang=qStart+edgeAng+frac*arcSpan
+      local jitter=0
+      if bandIdx>=2 and s>1 and s<slots and maxJitter>0 then
+       jitter=(((s+bandIdx+q)%2==0) and 1 or -1)*maxJitter
+      end
+      local r=baseR+jitter
+      pushIfFree({x=cx+math.cos(ang)*r,y=cy+math.sin(ang)*r,z=cz})
+     end
+    end
+    -- Radial baffle spurs placed mid-corridor between widely spaced labyrinth bands:
+    -- break direct sightlines into winding pockets and act as Nature's Guise stealth bridges (<= 530u).
+    if nextR then
+     local gapR=nextR-baseR
+     if gapR>=480 then
+      local midR=baseR+gapR*0.5
+      if cardinalMidBaffles then
+       local edgeF=(bandIdx%2==0) and 0.0 or 1.0
+       local edgeMidAng=qStart+edgeAng+edgeF*arcSpan
+       pushIfFree({x=cx+math.cos(edgeMidAng)*midR,y=cy+math.sin(edgeMidAng)*midR,z=cz})
+      end
+      local aIdx=skipSlot or math.max(2,math.floor(slots/2))
+      local frac=(slots==1) and 0.5 or ((aIdx-1)/(slots-1))
+      local off=((bandIdx+q)%2==0) and baffleOffset or -baffleOffset
+      local baffleAng=qStart+edgeAng+math.max(0.14,math.min(0.86,frac+off))*arcSpan
+      pushIfFree({x=cx+math.cos(baffleAng)*midR,y=cy+math.sin(baffleAng)*midR,z=cz})
+     end
+    end
+   end
+  end
+
+  for bandIdx=1,maxBands do
+   local baseR=bandRadii and bandRadii[bandIdx] or (rStart+(bandIdx-1)*bandStep)
+   if not bandRadii and baseR>maxR+60 then break end
+   local nextR=(bandRadii and bandIdx<maxBands) and bandRadii[bandIdx+1] or nil
+   placeBand(bandIdx,baseR,nextR)
+  end
+  if cornerBandRadii then
+   for cIdx,cr in ipairs(cornerBandRadii) do
+    placeBand(maxBands+cIdx,cr,nil)
    end
   end
   return positions
@@ -776,55 +808,205 @@ local function removeTempTreeSilent(tr)
  tr.entity=nil
 end
 
+local function findSpawnedTreeAt(gp,alreadyTracked,radius)
+ if not GridNav or not GridNav.GetAllTreesAroundPoint then return nil end
+ local ok,near=pcall(GridNav.GetAllTreesAroundPoint,GridNav,gp,radius or 64,true)
+ if not ok or type(near)~="table" then return nil end
+ local best,bestD=nil,math.huge
+ for _,t in ipairs(near) do
+  if isValid(t) and not alreadyTracked[t] then
+   local standing=(not t.IsStanding) or t:IsStanding()
+   if standing then
+    local d=t.GetAbsOrigin and dist2D(gp,t:GetAbsOrigin()) or 0
+    if d<bestD then best=t bestD=d end
+   end
+  end
+ end
+ return best
+end
+
+local function isTreeInGridNav(gp,ent,radius)
+ if not ent or not GridNav or not GridNav.GetAllTreesAroundPoint then return false end
+ local ok,near=pcall(GridNav.GetAllTreesAroundPoint,GridNav,gp,radius or 72,true)
+ if not ok or type(near)~="table" then return false end
+ local entIdx=nil
+ if ent.entindex then
+  local okE,v=pcall(ent.entindex,ent)
+  if okE then entIdx=v end
+ end
+ for _,t in ipairs(near) do
+  if t==ent then return true end
+  if entIdx and entIdx~=0 and t and t.entindex then
+   local okT,tIdx=pcall(t.entindex,t)
+   if okT and tIdx==entIdx then
+    local standing=(not t.IsStanding) or t:IsStanding()
+    if standing then return true end
+   end
+  end
+ end
+ return false
+end
+
 local function spawnArenaForest(ctx,world)
  ctx.forestTrees={}
  ctx.treeById={}
  local center=(ctx.manager.arena and ctx.manager.arena.center) or {x=0,y=0,z=0}
+ local bounds=TreantBoss.getArenaBounds(C.forest)
+ local centerVec=groundPos(center,nil)
  local heroPositions={}
  for _,h in ipairs(aliveHeroesFromWorld(world,ctx.manager.team)) do
   heroPositions[#heroPositions+1]=h.pos
  end
 
- local canWalkFn=nil
+ local positions
+ local maxZ=C.forest.maxElevationDelta or 110
  if GridNav and GridNav.IsTraversable then
-  local centerVec=groundPos(center,nil)
-  local maxZ=C.forest.maxElevationDelta or 110
-  canWalkFn=function(p)
+  local travChecked,pathRejected,travRejected,elevRejected=0,0,0,0
+  local function canWalkNoPath(p)
    local gp=groundPos(p,nil)
-   if not GridNav:IsTraversable(gp) or GridNav:IsBlocked(gp) then return false end
-   if GridNav.CanFindPath and not GridNav:CanFindPath(centerVec,gp) then return false end
-   if math.abs((gp.z or 0)-(centerVec.z or 0))>maxZ then return false end
+   if not GridNav:IsTraversable(gp) then travRejected=travRejected+1 return false end
+   if GridNav.IsBlocked and GridNav:IsBlocked(gp) then travRejected=travRejected+1 return false end
+   if math.abs((gp.z or 0)-(centerVec.z or 0))>maxZ then elevRejected=elevRejected+1 return false end
    return true
   end
+  local canWalkStrict=function(p)
+   local gp=groundPos(p,nil)
+   if not GridNav:IsTraversable(gp) then travRejected=travRejected+1 return false end
+   if GridNav.IsBlocked and GridNav:IsBlocked(gp) then travRejected=travRejected+1 return false end
+   if math.abs((gp.z or 0)-(centerVec.z or 0))>maxZ then elevRejected=elevRejected+1 return false end
+   travChecked=travChecked+1
+   if GridNav.CanFindPath then
+    local okPath,canPath=pcall(GridNav.CanFindPath,GridNav,centerVec,gp)
+    if not okPath or not canPath then
+     pathRejected=pathRejected+1
+     return false
+    end
+   end
+   return true
+  end
+  positions=TreantBoss.generateForestLayout(center,heroPositions,C.forest,canWalkStrict)
+  local pathRejectRatio=(travChecked>0) and (pathRejected/travChecked) or 0
+  if travChecked>0 and (pathRejectRatio>0.80 or (#positions==0 and pathRejected>0)) then
+   print(string.format(
+    "[WC][Treant] WARNING CanFindPath rejected %d/%d (%.0f%%) traversable points on profile=%s center=(%.0f,%.0f,%.0f); falling back to IsTraversable+elevation filter",
+    pathRejected,travChecked,pathRejectRatio*100,tostring(bounds.profileId),
+    centerVec.x or 0,centerVec.y or 0,centerVec.z or 0
+   ))
+   positions=TreantBoss.generateForestLayout(center,heroPositions,C.forest,canWalkNoPath)
+  elseif #positions==0 then
+   print(string.format(
+    "[WC][Treant] WARNING forest layout empty on profile=%s center=(%.0f,%.0f,%.0f) travRejected=%d elevRejected=%d pathRejected=%d",
+    tostring(bounds.profileId),centerVec.x or 0,centerVec.y or 0,centerVec.z or 0,
+    travRejected,elevRejected,pathRejected
+   ))
+  end
+ else
+  positions=TreantBoss.generateForestLayout(center,heroPositions,C.forest,nil)
  end
 
- local positions=TreantBoss.generateForestLayout(center,heroPositions,C.forest,canWalkFn)
- for i,p in ipairs(positions) do
+ local createdModel,createdFallback,gridFound,failed=0,0,0,0
+ local modelErrLogged,fbErrLogged=0,0
+ local trackedHandles={}
+ local matchR=C.forest.treeCutMatchRadius or 72
+ local spawnTime=now()
+
+ for _,p in ipairs(positions) do
   local gp=groundPos(p,nil)
   local ent=nil
+  local gridIndexed=false
+  local foundViaGrid=false
+  local usedFallback=false
+
   if CreateTempTreeWithModel then
    local ok,res=pcall(CreateTempTreeWithModel,gp,C.forest.treeDuration,C.assets.models.ordinaryTree)
-   if ok then ent=res end
+   if not ok then
+    if modelErrLogged<5 then
+     print(string.format("[WC][Treant] CreateTempTreeWithModel error at (%.0f,%.0f,%.0f): %s",gp.x or 0,gp.y or 0,gp.z or 0,tostring(res)))
+     modelErrLogged=modelErrLogged+1
+    end
+   elseif type(res)=="table" or type(res)=="userdata" then
+    if isValid(res) then
+     ent=res
+    end
+   elseif res==nil then
+    local probed=findSpawnedTreeAt(gp,trackedHandles,64)
+    if probed then
+     ent=probed
+     foundViaGrid=true
+     gridIndexed=true
+    end
+   end
   end
+
   if not ent and CreateTempTree then
    local ok,res=pcall(CreateTempTree,gp,C.forest.treeDuration)
-   if ok then ent=res end
+   if not ok then
+    if fbErrLogged<5 then
+     print(string.format("[WC][Treant] CreateTempTree error at (%.0f,%.0f,%.0f): %s",gp.x or 0,gp.y or 0,gp.z or 0,tostring(res)))
+     fbErrLogged=fbErrLogged+1
+    end
+   elseif type(res)=="table" or type(res)=="userdata" then
+    if isValid(res) then
+     ent=res
+     usedFallback=true
+    end
+   elseif res==nil then
+    local probed=findSpawnedTreeAt(gp,trackedHandles,64)
+    if probed then
+     ent=probed
+     foundViaGrid=true
+     gridIndexed=true
+    end
+   end
   end
-  local id="treant_tree_"..i
-  local rec={
-   id=id,
-   entity=ent,
-   pos={x=gp.x or p.x,y=gp.y or p.y,z=gp.z or p.z or 0},
-   alive=true,
-   enchanted=false,
-   entSpawned=false,
-  }
-  ctx.forestTrees[#ctx.forestTrees+1]=rec
-  ctx.treeById[id]=rec
+
+  if ent then
+   if foundViaGrid then
+    gridFound=gridFound+1
+   elseif usedFallback then
+    createdFallback=createdFallback+1
+   else
+    createdModel=createdModel+1
+   end
+   if not foundViaGrid then
+    gridIndexed=isTreeInGridNav(gp,ent,matchR)
+   end
+   trackedHandles[ent]=true
+   local idx=#ctx.forestTrees+1
+   local id="treant_tree_"..idx
+   local rec={
+    id=id,
+    entity=ent,
+    pos={x=gp.x or p.x,y=gp.y or p.y,z=gp.z or p.z or 0},
+    alive=true,
+    enchanted=false,
+    entSpawned=false,
+    spawnedAt=spawnTime,
+    gridIndexed=gridIndexed,
+   }
+   ctx.forestTrees[idx]=rec
+   ctx.treeById[id]=rec
+  else
+   failed=failed+1
+  end
  end
 
+ print(string.format(
+  "[WC][Treant] forest spawned profile=%s positions=%d createdModel=%d createdFallback=%d gridFound=%d failed=%d center=(%.0f,%.0f,%.0f)",
+  tostring(bounds.profileId),#positions,createdModel,createdFallback,gridFound,failed,
+  centerVec.x or 0,centerVec.y or 0,centerVec.z or 0
+ ))
+
  if ctx.manager and ctx.manager.events then
-  ctx.manager.events:emit("treant_forest_spawned",{count=#ctx.forestTrees})
+  ctx.manager.events:emit("treant_forest_spawned",{
+   profile=bounds.profileId,
+   positions=#positions,
+   count=#ctx.forestTrees,
+   createdModel=createdModel,
+   createdFallback=createdFallback,
+   gridFound=gridFound,
+   failed=failed,
+  })
  end
 end
 
@@ -1621,10 +1803,8 @@ function TreantBoss.buildDefinition()
    BossImmunity.apply(boss)
    ctx.boss=boss
 
-   -- Spawn temporary arena forest (ordinary cuttable trees)
-   spawnArenaForest(ctx,manager:getWorldSnapshot(true))
-
-   -- Listen to standard Dota tree_cut events (Quelling Blade, Tango, Batrider, Force Staff, etc.)
+   -- Wire game & EncounterManager event listeners BEFORE spawning the forest so
+   -- any unexpected forest API error cannot prevent boss registration or event cleanup.
    if ListenToGameEvent then
     local lid=ListenToGameEvent("tree_cut",function(e)
      if ctx.cleaned then return end
@@ -1742,6 +1922,15 @@ function TreantBoss.buildDefinition()
      },
     },
    })
+
+   -- Spawn temporary arena forest AFTER listeners & boss registration so runtime boot stays resilient.
+   local okForest,forestErr=pcall(spawnArenaForest,ctx,manager:getWorldSnapshot(true))
+   if not okForest then
+    print("[WC][Treant] ERROR spawnArenaForest failed: "..tostring(forestErr))
+    if manager.events then
+     manager.events:emit("treant_forest_spawn_failed",{error=tostring(forestErr)})
+    end
+   end
   end,
 
   onTick=function(manager,state,dt,world)
