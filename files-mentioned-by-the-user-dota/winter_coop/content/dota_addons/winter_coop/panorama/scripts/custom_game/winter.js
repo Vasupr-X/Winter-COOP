@@ -100,10 +100,38 @@
   };
 
   // Client state
+  var boardState = null;
+  var runNetState = null;
   var runState = null;
   var hudState = null;
   var shopState = null;
   var legacyGifts = null;
+
+  function mergeRunStates() {
+    var out = {};
+    var k;
+    if (runNetState && typeof runNetState === "object") {
+      for (k in runNetState) {
+        if (runNetState.hasOwnProperty(k)) {
+          out[k] = runNetState[k];
+        }
+      }
+    }
+    if (boardState && typeof boardState === "object") {
+      for (k in boardState) {
+        if (boardState.hasOwnProperty(k)) {
+          out[k] = boardState[k];
+        }
+      }
+    }
+    if (runNetState && typeof runNetState.act !== "undefined") {
+      out.act = runNetState.act;
+    }
+    if (runNetState && typeof runNetState.testMode !== "undefined" && typeof out.test === "undefined") {
+      out.test = runNetState.testMode;
+    }
+    runState = (boardState || runNetState) ? out : null;
+  }
   var shopPanelOpen = false;
   var snowflakesPanelOpen = false;
   var selectedTargetItemUid = "";
@@ -464,8 +492,10 @@
     }
     var sfBadge = $("#SnowflakesBadge");
     if (sfBadge) {
-      var sfCount = hudState && hudState.snowflakes ? asNum(hudState.snowflakes.snowflakeCount, 0) : 0;
-      var stashLen = hudState && hudState.snowflakes ? toArray(hudState.snowflakes.stash).length : 0;
+      var sfObj = hudState && hudState.snowflakes ? hudState.snowflakes : null;
+      var sfAgg = sfObj && sfObj.aggregate ? sfObj.aggregate : sfObj;
+      var sfCount = sfAgg ? asNum(sfAgg.snowflakeCount, 0) : 0;
+      var stashLen = sfObj ? toArray(sfObj.stash).length : 0;
       sfBadge.text = stashLen > 0 ? String(sfCount) + " (+" + String(stashLen) + ")" : String(sfCount);
     }
   }
@@ -519,12 +549,21 @@
       return;
     }
 
-    var activeRaw = cg.active ? cg.active : ((typeof cg.length === "number" || cg["1"]) ? cg : []);
+    var itemsRaw = cg.items ? toArray(cg.items) : [];
+    var activeRaw = itemsRaw.length > 0 ? itemsRaw : (cg.active ? cg.active : ((typeof cg.length === "number" || cg["1"]) ? cg : []));
     var active = toArray(activeRaw);
     var runeStash = toArray(cg.runeStash || (hudState && hudState.runeStash));
     var heritageCharges = asNum(cg.heritageCharges, asBool(cg.heritageAvailable) ? 1 : 0);
     if (cg.heritage && typeof cg.heritage === "object") {
       heritageCharges = asNum(cg.heritage.charges, asBool(cg.heritage.available) ? 1 : heritageCharges);
+    }
+    if (heritageCharges <= 0 && itemsRaw.length > 0) {
+      for (var hi = 0; hi < itemsRaw.length; hi++) {
+        if (itemsRaw[hi] && itemsRaw[hi].id === "heritage") {
+          heritageCharges = asNum(itemsRaw[hi].charges, 0);
+          break;
+        }
+      }
     }
 
     var show = active.length > 0 || runeStash.length > 0 || heritageCharges > 0;
@@ -543,13 +582,16 @@
       makeLabel(top, title, "CgTitle");
       var metaParts = [];
       if (g && typeof g === "object") {
-        if (asNum(g.cooldown, 0) > 0) {
-          metaParts.push("КД " + Math.ceil(asNum(g.cooldown, 0)) + "с");
+        var cdVal = typeof g.cooldownRemaining !== "undefined" ? asNum(g.cooldownRemaining, 0) : asNum(g.cooldown, 0);
+        if (cdVal > 0) {
+          metaParts.push("КД " + Math.ceil(cdVal) + "с");
         }
-        if (typeof g.charges !== "undefined" && g.charges !== null && asNum(g.charges, 0) >= 0) {
+        if (typeof g.charges !== "undefined" && g.charges !== null && asNum(g.charges, 0) > 0) {
           metaParts.push("×" + String(asNum(g.charges, 0)));
         }
-        if (asNum(g.amp, 0) > 0) {
+        if (asNum(g.stacks, 0) > 0) {
+          metaParts.push("+" + String(asNum(g.stacks, 0)) + "%");
+        } else if (asNum(g.amp, 0) > 0) {
           metaParts.push("+" + String(asNum(g.amp, 0)) + "%");
         }
       }
@@ -622,10 +664,26 @@
         statusText = (legacyGifts && legacyGifts.status) || "";
       } else {
         hero = normalizeHeroKey(pg.hero || (hudState && hudState.hero && (hudState.hero.name || hudState.hero.kind)) || (legacyGifts && legacyGifts.hero));
-        testMode = asBool(pg.testMode) || Boolean(runState && asBool(runState.test)) || Boolean(legacyGifts && asBool(legacyGifts.testMode));
-        statusText = pg.status || (legacyGifts && legacyGifts.status) || "";
+        testMode = asBool(pg.testMode) || asBool(pg.canToggle) || Boolean(runState && (asBool(runState.test) || asBool(runState.testMode))) || Boolean(legacyGifts && asBool(legacyGifts.testMode));
+        statusText = pg.status || (hudState && hudState.abilityState && hudState.abilityState.statusText) || (legacyGifts && legacyGifts.status) || "";
         if (pg.items || pg.slots) {
-          slots = toArray(pg.items || pg.slots);
+          var rawSlots = toArray(pg.items || pg.slots);
+          for (var rsi = 0; rsi < rawSlots.length; rsi++) {
+            var rs = rawSlots[rsi];
+            if (!rs) {
+              continue;
+            }
+            var slotNum = asNum(typeof rs.slot !== "undefined" ? rs.slot : rs.index, rsi + 1);
+            var isEn = (typeof rs.enabled !== "undefined" ? asBool(rs.enabled) : asBool(rs.active)) ? 1 : 0;
+            var isAvail = (typeof rs.cancelled !== "undefined" ? !asBool(rs.cancelled) : (typeof rs.available === "undefined" ? true : asBool(rs.available))) ? 1 : 0;
+            slots.push({
+              slot: slotNum,
+              title: rs.title || rs.label || "",
+              summary: rs.summary || "",
+              enabled: isEn,
+              available: isAvail
+            });
+          }
         } else if (typeof pg.flags !== "undefined") {
           var fStr = String(pg.flags);
           var fCards = FALLBACK_CARDS[hero] || [];
@@ -655,8 +713,8 @@
       }
     }
 
-    var hasScepter = Boolean(hudState && hudState.hero && asBool(hudState.hero.hasScepter));
-    var hasShard = Boolean(hudState && hudState.hero && asBool(hudState.hero.hasShard));
+    var hasScepter = Boolean(hudState && hudState.hero && (asBool(hudState.hero.hasScepter) || asBool(hudState.hero.scepter)));
+    var hasShard = Boolean(hudState && hudState.hero && (asBool(hudState.hero.hasShard) || asBool(hudState.hero.shard)));
 
     var panel = $("#Gifts");
     if (!panel) {
@@ -1117,18 +1175,19 @@
     }
 
     var sf = hudState && hudState.snowflakes ? hudState.snowflakes : {};
-    $("#SfCountBadge").text = "Снежинок: " + String(asNum(sf.snowflakeCount, 0));
-    $("#SfAmpBadge").text = "Усиление: +" + String(asNum(sf.passiveAmpPct, 0)) + "%";
+    var sfAgg = sf.aggregate ? sf.aggregate : sf;
+    $("#SfCountBadge").text = "Снежинок: " + String(asNum(sfAgg.snowflakeCount, 0));
+    $("#SfAmpBadge").text = "Усиление: +" + String(asNum(sfAgg.passiveAmpPct, 0)) + "%";
 
     // Summary stats & defects
     var sumEl = $("#SfSummary");
     clearPanel(sumEl);
     var statsRow = makeEl("Panel", sumEl, "SfSumRow");
-    var statCount = appendPills(statsRow, sf.stats || sf.aggregatedStats, "SfStatPill");
+    var statCount = appendPills(statsRow, sfAgg.stats || sfAgg.aggregatedStats, "SfStatPill");
     if (statCount === 0) {
       makeLabel(statsRow, "Активных суммарных бонусов пока нет.", "EmptyNote");
     }
-    var defectData = sf.defects || sf.aggregatedDefects;
+    var defectData = sfAgg.defects || sfAgg.aggregatedDefects;
     var defectRow = makeEl("Panel", sumEl, "SfSumRow");
     var defCount = appendPills(defectRow, defectData, "SfDefectPill");
     defectRow.visible = defCount > 0;
@@ -1408,7 +1467,8 @@
 
   // Legacy event subscriptions (preserved)
   GameEvents.Subscribe("winter_state", function (s) {
-    runState = s;
+    boardState = s;
+    mergeRunStates();
     renderAll();
   });
 
@@ -1463,14 +1523,16 @@
   if (typeof CustomNetTables !== "undefined") {
     var pk = playerKey();
     if (typeof CustomNetTables.GetTableValue === "function") {
-      runState = CustomNetTables.GetTableValue(NET_TABLES.RUN, NET_KEYS.RUN_STATE) || runState;
+      runNetState = CustomNetTables.GetTableValue(NET_TABLES.RUN, NET_KEYS.RUN_STATE) || runNetState;
+      mergeRunStates();
       hudState = CustomNetTables.GetTableValue(NET_TABLES.HUD, pk) || hudState;
       shopState = CustomNetTables.GetTableValue(NET_TABLES.SHOP, pk) || shopState;
     }
     if (typeof CustomNetTables.SubscribeNetTableListener === "function") {
       CustomNetTables.SubscribeNetTableListener(NET_TABLES.RUN, function (tableName, key, value) {
         if (key === NET_KEYS.RUN_STATE && value) {
-          runState = value;
+          runNetState = value;
+          mergeRunStates();
           renderAll();
         }
       });

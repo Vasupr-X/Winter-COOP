@@ -305,7 +305,7 @@ function NPCs.applyFoolCreepKillBonus(playerId, baseCreepGold, hero)
  return math.floor(base * pct / 100 + 0.5)
 end
 
-function NPCs.applyOracleCard(pid, hero, card, runState, Run)
+function NPCs.applyOracleCard(pid, hero, card, runState, Run, opts)
  if not card or not card.id then
   return false, { reason = "no_card" }
  end
@@ -393,8 +393,9 @@ function NPCs.applyOracleCard(pid, hero, card, runState, Run)
   local extraSlots = 1
   local shopUpdated = false
   local specialCount = nil
+  local deferToNext = opts and opts.deferToNextShop == true
   local okE, Economy = pcall(require, "winter.economy")
-  if okE and Economy and Economy.shops and Economy.shops[pid] then
+  if (not deferToNext) and okE and Economy and Economy.shops and Economy.shops[pid] then
    local shop = Economy.shops[pid]
    shop.freeRerollsLeft = (shop.freeRerollsLeft or 0) + freeRerolls
    shop.extraSpecialSlots = (shop.extraSpecialSlots or 0) + extraSlots

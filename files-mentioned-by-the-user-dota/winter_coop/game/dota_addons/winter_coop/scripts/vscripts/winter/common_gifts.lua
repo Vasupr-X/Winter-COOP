@@ -502,6 +502,7 @@ function CommonGifts.serializePlayer(pid, now)
   items = items,
   runeStash = runeStash,
   activeRune = activeRune,
+  heritageCharges = CommonGifts.getHeritageCharges(pid),
  }
 end
 

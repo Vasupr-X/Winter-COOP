@@ -238,7 +238,7 @@ local function tick()
       pcall(Commons.grantHeritageCharge,id,1)
      end
      local card,hit=NPCs.oracleResolve(id,stars)
-     if hit and card then pcall(NPCs.applyOracleCard,id,h,card,s,R) end
+     if hit and card then pcall(NPCs.applyOracleCard,id,h,card,s,R,{deferToNextShop=true}) end
      Economy.generateShop(id,s.act or 1,{hero=h:GetUnitName():gsub("^npc_dota_hero_",""),ownsShard=h:HasModifier("modifier_item_aghanims_shard")},{},nil,h,NPCs.state)
      pcall(Snowflakes.applyToHero,id,h)
      require("winter.roster").settle(h,id,s)
@@ -353,7 +353,7 @@ function Activate()
  RosterMod.init(s)
  G.init(s,team)
  local uiOk,uiErr=pcall(function()
-  UISyncRef.init({runState=s,Run=R,Mode=Mode,Gifts=G,Economy=Economy,Snowflakes=Snowflakes,CommonGifts=Commons,NPCs=NPCs,Progression=Campaign,team=team})
+  UISyncRef.init({runState=s,Run=R,Mode=Mode,Gifts=G,Economy=Economy,Snowflakes=Snowflakes,CommonGifts=Commons,NPCs=NPCs,Progression=Campaign,Roster=RosterMod,team=team})
  end)
  if not uiOk then print("[WC] ERROR initializing UISync "..tostring(uiErr)) end
  local TestTools=require("winter.test_tools").init({runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters})

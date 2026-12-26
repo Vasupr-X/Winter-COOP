@@ -1028,7 +1028,7 @@ local function stepPortals(m,h,on)
  local now=X.now()
  local ownerKey=h:entindex()
  local pair=IoR7.activePortals[ownerKey]
- if not pair then m.portals=nil return false end
+ if not pair then m.portals=nil clearPortalFx(m) return false end
  if now>=pair.expiresAt or not on or on[4]==0 or not X.live(h) then
   IoR7.clearPortals(ownerKey)
   m.portals=nil
@@ -1042,6 +1042,8 @@ local function stepPortals(m,h,on)
    if X.live(ally) and not (ally==h and m.rotating) then
     local ap=ally:GetAbsOrigin()
     local latched=ally:HasModifier("modifier_wc_greevil_drag")
+     or (ally.IsCurrentlyHorizontalMotionControlled and ally:IsCurrentlyHorizontalMotionControlled())
+     or (ally.IsCurrentlyVerticalMotionControlled and ally:IsCurrentlyVerticalMotionControlled())
     local tp,dest=IoR7.stepUnitPortalCheck(pair,ally:entindex(),{x=ap.x,y=ap.y,z=ap.z},latched)
     if tp and dest then
      local gp=GetGroundPosition(Vector(dest.x,dest.y,dest.z),ally)
@@ -1083,7 +1085,7 @@ local moveAbility=R.skill("move","wisp_relocate",function(m,a,o,h,u,p)
  X.log("IO_PORTAL",h,nil,pair.gen,pair.active)
 end,true)
 function moveAbility:GetCooldown(i)
- return IoR7.CFG.portalCooldown
+ return (IoR7 and IoR7.CFG and IoR7.CFG.portalCooldown) or 12
 end
 function moveAbility:CastFilterResultLocation(p)
  if not p then return UF_FAIL_CUSTOM end
@@ -1101,7 +1103,7 @@ function moveAbility:GetCustomCastErrorLocation()
  return "Точка недоступна или слишком близко к другому порталу"
 end
 function I.cast(m,e,h,on)
- if not m or not e or e.unit~=h or not e.ability then return end
+ if not m or not e or e.unit~=h or not e.ability or (e.ability.IsNull and e.ability:IsNull()) then return end
  local k=e.ability:GetAbilityName()
  if k=="wisp_tether" and (not on or on[1]==0) then
   local target=e.target or (e.ability.GetCursorTarget and e.ability:GetCursorTarget())
@@ -1127,8 +1129,6 @@ function I.cleanup(m)
  m.nativeTetherTarget=nil
  m.nativeTetherCastAt=nil
  m.empathyPreReduced=nil
- m.empathyGuard=false
- m.empathyModGuard=false
  m.rotating=nil
  if m.rotatingDisabled then
   for ab in pairs(m.rotatingDisabled) do
@@ -1173,7 +1173,7 @@ function I.tick(m,e,h,on)
  if range<=0 then range=1000 end
  m.links=m.links or {} m.linksExit=m.linksExit or {}
  if on[1]==0 then clearAllLinks(m) end
- stepPortals(m,h,on)
+ if not m.portalThinkActive then stepPortals(m,h,on) end
  -- Portal-aware Tether length & dual-segment visuals (R7 §17.3.17: e.g. 300 + 400 = 700 stays linked!)
  local hp=h:GetAbsOrigin()
  for u,id in pairs(m.links) do

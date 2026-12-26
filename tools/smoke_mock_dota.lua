@@ -3760,6 +3760,139 @@ do
         ok and "Verified Opus C1 (final boss 1-retry cap), M5 (Oracle tick on regular boss), Slice 3 M1 (Junior sibling hook CD) & M2 (rooted Pudge Rot skips X.arc)" or tostring(err))
 end
 
+-- SMOKE 12: Package 4 Server<->Panorama Contract Parity & Red-Team Review Regression Checks
+do
+    local ok, err = pcall(function()
+        installMockDota()
+        local Economy = require("winter.economy")
+        local Snowflakes = require("winter.snowflakes")
+        local Commons = require("winter.common_gifts")
+        local NPCs = require("winter.npcs")
+        local UISync = require("winter.ui_sync")
+        local Run = require("winter.run")
+        local Mode = require("winter.mode_cfg")
+
+        -- 1. Verify winter.js consumes real server field names (aggregate, cg.items, active/index/cancelled, scepter/shard, mergeRunStates)
+        local jsPath = repoRoot .. "/files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/panorama/scripts/custom_game/winter.js"
+        local fh = assert(io.open(jsPath, "rb"), "Could not open winter.js")
+        local js = fh:read("*a")
+        fh:close()
+        assert(js:find("sf%.aggregate", 1), "winter.js must read sf.aggregate from Snowflakes.serializePlayer")
+        assert(js:find("cg%.items", 1), "winter.js must read cg.items from CommonGifts.serializePlayer")
+        assert(js:find("rs%.active", 1) and js:find("rs%.index", 1) and js:find("rs%.cancelled", 1), "winter.js must normalize server personalGifts.slots fields (index/active/cancelled)")
+        assert(js:find("hero%.scepter", 1) and js:find("hero%.shard", 1), "winter.js must read hero.scepter and hero.shard")
+        assert(js:find("mergeRunStates", 1), "winter.js must merge boardState (winter_state) and runNetState (winter_run) without wiping either")
+
+        -- 2. Verify Oracle wheel_of_fortune with deferToNextShop survives Fight 2+ Economy.generateShop overwrite!
+        Economy.reset()
+        NPCs.reset()
+        local fakeHero = {
+            IsNull = function() return false end,
+            IsAlive = function() return true end,
+            GetUnitName = function() return "npc_dota_hero_sven" end,
+            GetPlayerOwnerID = function() return 7 end,
+            GetGold = function() return 2000 end,
+            HasModifier = function() return false end,
+            HasScepter = function() return true end,
+            GetLevel = function() return 10 end,
+            GetHealth = function() return 1000 end,
+            GetMaxHealth = function() return 1000 end,
+            GetMana = function() return 400 end,
+            GetMaxMana = function() return 400 end,
+        }
+        -- Simulate stale Rest 1 shop already existing in Economy.shops[7]
+        Economy.generateShop(7, 1, { hero = "sven", ownsShard = false }, {}, nil, fakeHero, NPCs.state)
+        assert(#Economy.shops[7].specials == 3, "Rest 1 shop starts with 3 specials")
+        NPCs.applyOracleCard(7, fakeHero, { id = "wheel_of_fortune", freeRerolls = 2 }, nil, nil, { deferToNextShop = true })
+        assert((NPCs.state.oracle[7].pendingFreeRerolls or 0) == 2 and (NPCs.state.oracle[7].pendingExtraSpecialSlots or 0) == 1,
+            "deferToNextShop must queue pending Oracle bonuses even when stale Rest 1 shop exists")
+        local shop2 = Economy.generateShop(7, 2, { hero = "sven", ownsShard = false }, {}, nil, fakeHero, NPCs.state)
+        assert((shop2.freeRerollsLeft or 0) >= 2 and #shop2.specials == 4,
+            "Rest 2 shop must receive Wheel of Fortune +2 free rerolls & 4th special slot (got rerolls=" .. tostring(shop2.freeRerollsLeft) .. ", specials=" .. tostring(#shop2.specials) .. ")")
+
+        -- 3. Verify real UISync guards: (a) heritage_upgrade rejects free upgrade without boss charge; (b) snowflake_socket enforces heroCtx forbidsGift!
+        Snowflakes.resetPlayer(7)
+        Commons.reset()
+        Commons.grant(7, "heritage", 0, "game")
+        local sock = Snowflakes.createInstance("sf_sven_1", "common", nil)
+        local itemRec = Snowflakes.registerItem(7, "item_broadsword", sock)
+        local fakeGifts = {
+            mods = { [7] = { kind = "brewmaster", on = { [3] = 1 } } },
+            hudData = function()
+                return {
+                    hero = { kind = "brewmaster", unitName = "npc_dota_hero_brewmaster", scepter = 1, shard = 1, vitalMana = { active = 0 } },
+                    personalGifts = { limit = 4, maxAllowed = 2, flags = "0010", canToggle = 1, slots = { { index = 3, title = "G3", active = 1, cancelled = 0 } } },
+                    abilityState = { statusText = "", metrics = {} },
+                    voidLoan = nil,
+                }
+            end,
+        }
+        local netTables = {}
+        _G.CustomNetTables = {
+            SetTableValue = function(_, tbl, k, val)
+                netTables[tbl] = netTables[tbl] or {}
+                netTables[tbl][k] = val
+            end,
+        }
+        local rs = Run.new()
+        rs.phase = "rest"; rs.act = 2; rs.round = 5
+        UISync.init({
+            runState = rs,
+            Run = Run, Mode = Mode, Gifts = fakeGifts, Economy = Economy,
+            Snowflakes = Snowflakes, CommonGifts = Commons, NPCs = NPCs,
+            team = { [7] = fakeHero },
+        })
+        -- Free heritage_upgrade without boss kill MUST fail with no_heritage_charges!
+        local hOk, hFb = UISync.handleCommonGiftAction(7, { action = "heritage_upgrade", targetItemUid = itemRec.uid })
+        assert(hOk == false and hFb and hFb.reason == "no_heritage_charges",
+            "C2S heritage_upgrade must fail without boss charge, got ok=" .. tostring(hOk) .. " reason=" .. tostring(hFb and hFb.reason))
+        -- Grant 1 boss charge -> succeeds once, then 2nd call fails!
+        Commons.grantHeritageCharge(7, 1)
+        UISync.lastActionAt = {}
+        local hOk2 = UISync.handleCommonGiftAction(7, { action = "heritage_upgrade", targetItemUid = itemRec.uid })
+        assert(hOk2 == true, "C2S heritage_upgrade must succeed after 1 boss charge")
+        UISync.lastActionAt = {}
+        local hOk3, hFb3 = UISync.handleCommonGiftAction(7, { action = "heritage_upgrade", targetItemUid = itemRec.uid })
+        assert(hOk3 == false and hFb3 and hFb3.reason == "no_heritage_charges", "2nd C2S heritage_upgrade must fail after spending charge")
+
+        -- Stash socketing MUST enforce Brewmaster G3 forbidsGift via heroCtx!
+        local brewHero = {
+            IsNull = function() return false end,
+            IsAlive = function() return true end,
+            GetUnitName = function() return "npc_dota_hero_brewmaster" end,
+            GetPlayerOwnerID = function() return 7 end,
+            GetGold = function() return 2000 end,
+            HasModifier = function() return false end,
+            HasScepter = function() return false end,
+            GetLevel = function() return 10 end,
+            GetHealth = function() return 1000 end,
+            GetMaxHealth = function() return 1000 end,
+            GetMana = function() return 400 end,
+            GetMaxMana = function() return 400 end,
+        }
+        UISync.deps.team[7] = brewHero
+        local stEntry = Snowflakes.addToStash(7, { kind = "snowflake", flakeId = "sf_brewmaster_9", rarity = "common", label = "Stances" })
+        UISync.lastActionAt = {}
+        local sOk, sFb = UISync.handleSnowflakeSocket(7, { stashUid = stEntry.stashUid, targetItemUid = itemRec.uid })
+        assert(sOk == false and sFb and sFb.reason == "forbidden_by_gift",
+            "C2S snowflake_socket must reject sf_brewmaster_9 when Gift 3 is active (got ok=" .. tostring(sOk) .. " reason=" .. tostring(sFb and sFb.reason) .. ")")
+
+        -- Verify pushed NetTable payloads match real schema expected by winter.js
+        UISync.syncPlayerHud(7)
+        UISync.syncPlayerShop(7)
+        local hudP = netTables.winter_hud and netTables.winter_hud.p_7
+        local shopP = netTables.winter_shop and netTables.winter_shop.p_7
+        assert(hudP and hudP.snowflakes and hudP.snowflakes.aggregate and hudP.snowflakes.aggregate.snowflakeCount == 1,
+            "winter_hud.snowflakes.aggregate.snowflakeCount must equal 1")
+        assert(hudP.commonGifts and type(hudP.commonGifts.items) == "table" and #hudP.commonGifts.items == 1 and hudP.commonGifts.heritageCharges == 0,
+            "winter_hud.commonGifts must expose items[] and heritageCharges")
+        assert(shopP and shopP.open == 1 and shopP.columns[1] and shopP.columns[1].slotIndex == 1,
+            "winter_shop must expose open=1 and columns[].slotIndex")
+    end)
+    record(ok and "PASS" or "FAIL", "L2_PKG4_UI_PARITY",
+        ok and "Verified Server<->Panorama schema parity, Wheel of Fortune Fight 2+ defer, Heritage charge enforcement, and Stash heroCtx compatibility" or tostring(err))
+end
+
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))
 if jsonOutPath then writeJsonReport(jsonOutPath, results, passCount, failCount, warnCount) end
 if failCount > 0 then os.exit(1) end

@@ -578,10 +578,14 @@ local function runInner()
   local okRune, fbRune = UISync.handleCommonGiftAction(0, { action = "consume_rune" })
   assert(okRune == true and fbRune.reason == "rune_consumed" and pHero:GetHealth() == pHero:GetMaxHealth(), "UISync consume_rune must restore hero HP")
 
-  -- Mutation 7: common gift heritage_upgrade
+  -- Mutation 7: common gift heritage_upgrade (must reject free upgrade without boss charge, succeed once after charge granted)
+  simTime = simTime + 0.2
+  local okHerNoCharge, fbHerNoCharge = UISync.handleCommonGiftAction(0, { action = "heritage_upgrade", targetItemUid = "it_2" })
+  assert(okHerNoCharge == false and fbHerNoCharge.reason == "no_heritage_charges", "UISync heritage_upgrade must require boss charge")
+  if CommonGifts.grantHeritageCharge then CommonGifts.grantHeritageCharge(0, 1) end
   simTime = simTime + 0.2
   local okHer, fbHer = UISync.handleCommonGiftAction(0, { action = "heritage_upgrade", targetItemUid = "it_2" })
-  assert(okHer == true and fbHer.reason == "heritage_upgraded", "UISync heritage_upgrade must upgrade snowflake")
+  assert(okHer == true and fbHer.reason == "heritage_upgraded", "UISync heritage_upgrade must upgrade snowflake after charge granted")
 
   -- Test mode lazy shop generation during fight phase
   Mode.current = "test"

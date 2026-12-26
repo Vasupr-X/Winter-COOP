@@ -176,7 +176,7 @@ local function serializeItemsList(snowMod, pid)
 end
 
 local function serializeSnowflakes(snowMod, pid)
- if not snowMod then return { items = {}, stash = {}, snowflakeCount = 0, passiveAmpPct = 0, stats = {}, defects = {} } end
+ if not snowMod then return { aggregate = { snowflakeCount = 0, passiveAmpPct = 0, stats = {}, defects = {} }, items = {}, stash = {} } end
  if type(snowMod.serializePlayer) == "function" then
   local okS, res = pcall(snowMod.serializePlayer, pid)
   if okS and type(res) == "table" then
@@ -185,12 +185,14 @@ local function serializeSnowflakes(snowMod, pid)
  end
  local totals = (type(snowMod.aggregateStats) == "function" and snowMod.aggregateStats(pid)) or { stats = {}, defects = {}, passiveAmpPct = 0, snowflakeCount = 0 }
  return {
+  aggregate = {
+   snowflakeCount = tonumber(totals.snowflakeCount) or 0,
+   passiveAmpPct = tonumber(totals.passiveAmpPct) or 0,
+   stats = totals.stats or {},
+   defects = totals.defects or {},
+  },
   items = serializeItemsList(snowMod, pid),
   stash = {},
-  snowflakeCount = tonumber(totals.snowflakeCount) or 0,
-  passiveAmpPct = tonumber(totals.passiveAmpPct) or 0,
-  stats = totals.stats or {},
-  defects = totals.defects or {},
  }
 end
 
@@ -216,7 +218,7 @@ local function serializeStash(snowMod, shop, pid)
 end
 
 local function serializeCommonGifts(commonMod, pid)
- if not commonMod then return { active = {}, runeStash = {}, extraBackpackSlots = 0, amp = 0 } end
+ if not commonMod then return { active = {}, items = {}, runeStash = {}, heritageCharges = 0 } end
  if type(commonMod.serializePlayer) == "function" then
   local okS, res = pcall(commonMod.serializePlayer, pid)
   if okS and type(res) == "table" then
@@ -224,7 +226,7 @@ local function serializeCommonGifts(commonMod, pid)
   end
  end
  local st = commonMod.playerState and commonMod.playerState[pid]
- if not st then return { active = {}, runeStash = {}, extraBackpackSlots = 0, amp = 0 } end
+ if not st then return { active = {}, items = {}, runeStash = {}, heritageCharges = 0 } end
  local active = {}
  for k, v in pairs(st.active or {}) do
   if v then active[#active + 1] = tostring(k) end
@@ -237,12 +239,12 @@ local function serializeCommonGifts(commonMod, pid)
    label = tostring(r.label or ""),
   }
  end
- local extraSlots = (type(commonMod.getExtraBackpackSlots) == "function" and commonMod.getExtraBackpackSlots(pid)) or 0
+ local hCharges = (type(commonMod.getHeritageCharges) == "function" and commonMod.getHeritageCharges(pid)) or 0
  return {
   active = active,
+  items = {},
   runeStash = runes,
-  extraBackpackSlots = extraSlots,
-  amp = tonumber(st.amp) or 0,
+  heritageCharges = hCharges,
  }
 end
 
@@ -276,8 +278,8 @@ local function checkGuard(pidRaw, eventKey, opts)
  if isGamePaused() then
   return false, nil, "game_paused", "Игра на паузе"
  end
- local hero = getHero(deps, pid)
- if not hero then
+ local hero = opts.allowDead and (deps.team and deps.team[pid]) or getHero(deps, pid)
+ if not hero or (hero.IsNull and hero:IsNull()) then
   return false, nil, "invalid_hero", "Герой недоступен"
  end
  local now = getGameTime()
@@ -431,6 +433,7 @@ function UISync.syncPlayerShop(pid)
   for i, slot in ipairs(shop.columns or {}) do
    columns[i] = {
     index = i,
+    slotIndex = i,
     itemId = tostring(slot.itemId or ""),
     itemName = tostring(slot.itemName or ""),
     baseCost = tonumber(slot.baseCost) or 0,
@@ -445,6 +448,7 @@ function UISync.syncPlayerShop(pid)
   for i, slot in ipairs(shop.specials or {}) do
    specials[i] = {
     index = i,
+    slotIndex = i,
     kind = tostring(slot.kind or ""),
     flakeId = tostring(slot.flakeId or ""),
     itemName = tostring(slot.itemName or ""),
@@ -462,8 +466,10 @@ function UISync.syncPlayerShop(pid)
  if shop and Economy and type(Economy.computeRerollCost) == "function" then
   rerollCost = Economy.computeRerollCost(shop.act, shop.rerolls, shop.freeRerollsLeft)
  end
+ local canShop = (s.phase == "rest" or isTest) and 1 or 0
  local payload = {
-  canTransact = (s.phase == "rest" or isTest) and 1 or 0,
+  open = canShop,
+  canTransact = canShop,
   hasShop = shop ~= nil and 1 or 0,
   gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0),
   hearts = (Run and Run.hearts and Run.hearts(s, pid)) or 3,
@@ -641,7 +647,7 @@ function UISync.handleSnowflakeSocket(pid, ev)
  if not snowMod or type(snowMod.socketFromStash) ~= "function" then
   return sendFeedback(pid, "snowflake", false, "stash_unavailable", "Склад снежинок недоступен")
  end
- local okS, info = snowMod.socketFromStash(pid, stashUid, targetItemUid)
+ local okS, info = snowMod.socketFromStash(pid, stashUid, targetItemUid, buildHeroCtx(UISync.deps, pid, hero))
  if type(okS) == "table" then
   info = okS.reason
   okS = okS.ok == true
@@ -729,7 +735,7 @@ function UISync.handleCommonGiftAction(pid, ev)
    end
    targetItemUid = ev.targetItemUid
   end
-  local res = commonMod.upgradeHeritageSnowflake(pid, targetItemUid)
+  local res = commonMod.upgradeHeritageSnowflake(pid, targetItemUid, { requireCharge = true, hero = hero })
   if not res or not res.upgraded then
    local reason = res and res.reason or "upgrade_failed"
    return sendFeedback(pid, "gift", false, tostring(reason), "Улучшение не удалось: " .. tostring(reason))
@@ -746,7 +752,7 @@ function UISync.handleCommonGiftAction(pid, ev)
 end
 
 function UISync.handleRequestSync(pid, _ev)
- local okG, _hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.UI_REQUEST_SYNC, { requireRestOrTest = false, ensureShop = false })
+ local okG, _hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.UI_REQUEST_SYNC, { requireRestOrTest = false, ensureShop = false, allowDead = true })
  if not okG then
   return sendFeedback(tonumber(pid) or -1, "ui", false, errReason, errMsg)
  end
