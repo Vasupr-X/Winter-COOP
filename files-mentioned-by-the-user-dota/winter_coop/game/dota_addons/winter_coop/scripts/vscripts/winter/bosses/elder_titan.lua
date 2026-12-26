@@ -121,6 +121,49 @@ end
 local Floor=require("winter.bosses.titan_floor")
 local Spirit=require("winter.bosses.titan_spirit")
 local Split=require("winter.bosses.titan_splitter")
+local function getHall()
+ return package and package.loaded and package.loaded["winter.hall"] or nil
+end
+local function notifyHallTileCollapsed(t)
+ if not t or t.gx==nil or t.gy==nil then return end
+ local hall=getHall()
+ if hall and hall.onTileCollapsed then
+  local ok,err=pcall(hall.onTileCollapsed,t.gx,t.gy)
+  if not ok then print("[WC][ET] Hall.onTileCollapsed error: "..tostring(err)) end
+ end
+end
+local function notifyHallTilesRestored()
+ local hall=getHall()
+ if hall and hall.onTilesRestored then
+  local ok,err=pcall(hall.onTilesRestored)
+  if not ok then print("[WC][ET] Hall.onTilesRestored error: "..tostring(err)) end
+ end
+end
+local function ensureFloorHallHooks()
+ if not Floor or Floor._wcHallHooked then return end
+ Floor._wcHallHooked=true
+ local rawDrop=Floor.drop
+ if rawDrop then
+  Floor.drop=function(m,st,t)
+   local dropped=rawDrop(m,st,t)
+   if dropped then
+    if st then st.lastKnownOpenTiles=(st.lastKnownOpenTiles or 0)+1 end
+    notifyHallTileCollapsed(t)
+   end
+   return dropped
+  end
+ end
+ local rawRestoreAll=Floor.restoreAll
+ if rawRestoreAll then
+  Floor.restoreAll=function(m,st,opts)
+   local restored=rawRestoreAll(m,st,opts)
+   if st then st.lastKnownOpenTiles=0 end
+   notifyHallTilesRestored()
+   return restored
+  end
+ end
+end
+ensureFloorHallHooks()
 local function now() return GameRules:GetGameTime() end
 local gear={}
 for _,slot in ipairs({"weapon","back","arm","head","shoulder"}) do
@@ -693,6 +736,8 @@ local function close(st)
  st.heroMotion={}
  Split.clear(st)
  Floor.clear(st.manager,st)
+ st.lastKnownOpenTiles=0
+ notifyHallTilesRestored()
  if st.boss and not st.boss:IsNull() then
   st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
   st.boss:RemoveModifierByName("modifier_wc_et_return")
@@ -754,7 +799,15 @@ local function frame(st)
   end
  end
  if st.split then Split.tick(st) end
+ local prevRev=st.floorRevision
  Floor.tick(st.manager,st)
+ if st.floorRevision~=prevRev then
+  local openNow=Floor.stats(st).open
+  if (st.lastKnownOpenTiles or 0)>0 and openNow==0 then
+   notifyHallTilesRestored()
+  end
+  st.lastKnownOpenTiles=openNow
+ end
  -- 30 Hz safety rim-clamp prevents Elder Titan momentum/overshoot from stepping into open pits.
  local externallyControlled = st.boss.wcForcedMotion
   or (st.boss.IsCurrentlyHorizontalMotionControlled and st.boss:IsCurrentlyHorizontalMotionControlled())
