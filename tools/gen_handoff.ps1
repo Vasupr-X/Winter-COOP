@@ -15,6 +15,9 @@
     Set if content\dota_addons\winter_coop must also be installed.
 .PARAMETER VmapChanged
     Declarative flag noting that a map (.vmap/.vpk) changed in this package.
+.PARAMETER GeometryProfile
+    Optional expected arena geometry profile (enlarged_9000 or current_6000). Emitted
+    as geometry_profile in request JSON when non-empty.
 .PARAMETER ExpectedVpkSha256
     Optional 64-hex SHA-256 of maps\winter_coliseum.vpk. Auto-computed from repo if
     omitted unless -NoVpkHash is specified.
@@ -37,6 +40,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Slice,
     [switch]$IncludeContent,
     [switch]$VmapChanged,
+    [ValidateSet("", "enlarged_9000", "current_6000")]
+    [string]$GeometryProfile = "",
     [string]$ExpectedVpkSha256 = "",
     [switch]$NoVpkHash,
     [string]$PlaytestCard = "",
@@ -205,10 +210,16 @@ $reqObj = [ordered]@{
     l3_tasks = @($cleanTasks)
     created_utc = (Get-Date).ToUniversalTime().ToString("o")
 }
+if (-not [string]::IsNullOrWhiteSpace($GeometryProfile)) {
+    $reqObj["geometry_profile"] = $GeometryProfile.Trim()
+}
 
 Write-Utf8NoBom $resolvedOut (($reqObj | ConvertTo-Json -Depth 6) + "`n")
 Write-Output "[PASS] Generated handoff request (UTF-8 no BOM, non-circular): $resolvedOut"
 Write-Output "[INFO] req_id=$ReqId, branch=$Branch, slice=$($reqObj.slice), include_content=$($reqObj.include_content), vmap_changed=$($reqObj.vmap_changed)"
+if (-not [string]::IsNullOrWhiteSpace($GeometryProfile)) {
+    Write-Output "[INFO] geometry_profile=$($GeometryProfile.Trim())"
+}
 if ($finalVpkSha) {
     Write-Output "[INFO] expected_vpk_sha256=$finalVpkSha"
 }

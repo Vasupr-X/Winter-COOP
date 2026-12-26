@@ -54,6 +54,11 @@ function Test-ContractHasProperty($Obj, [string]$Name) {
     return ($null -ne $Obj.PSObject.Properties[$Name])
 }
 
+function Test-ContractIsInteger($Val) {
+    if ($null -eq $Val) { return $false }
+    return (($Val -is [int]) -or ($Val -is [long]))
+}
+
 function ConvertTo-CanonicalRepoRelPath([string]$RawPath) {
     if ([string]::IsNullOrWhiteSpace($RawPath)) { return $null }
     if ($RawPath -match '[\x00-\x1f]') { return $null }
@@ -483,12 +488,26 @@ function Read-AndValidateBuildManifest(
     [string]$ManifestPath,
     [string]$ExpectedReqId,
     [string]$ExpectedReviewedCommitSha,
-    [string]$ExpectedReviewedTreeSha
+    [string]$ExpectedReviewedTreeSha,
+    [string]$ExpectedProfile = "",
+    [switch]$AllowSyntheticManifestForTest
 ) {
     if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
         throw "Guard 2 FAILED: Build manifest file not found: $ManifestPath"
     }
-    $raw = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8
+    $rawBytes = [System.IO.File]::ReadAllBytes($ManifestPath)
+    if ($rawBytes.Length -eq 0) {
+        throw "Guard 2 FAILED: Build manifest is empty: $ManifestPath"
+    }
+    $shaObj = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $manifestSha256 = ([System.BitConverter]::ToString($shaObj.ComputeHash($rawBytes)).Replace("-", "")).ToUpperInvariant()
+    } finally {
+        $shaObj.Dispose()
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $bomOffset = if ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF) { 3 } else { 0 }
+    $raw = $utf8NoBom.GetString($rawBytes, $bomOffset, $rawBytes.Length - $bomOffset)
     if ([string]::IsNullOrWhiteSpace($raw)) {
         throw "Guard 2 FAILED: Build manifest is empty: $ManifestPath"
     }
@@ -498,8 +517,8 @@ function Read-AndValidateBuildManifest(
     } catch {
         throw "Guard 2 FAILED: Build manifest is not valid JSON ($ManifestPath): $($_.Exception.Message)"
     }
-    if ($null -eq $obj) {
-        throw "Guard 2 FAILED: Build manifest parsed to null: $ManifestPath"
+    if ($null -eq $obj -or -not ($obj -is [System.Management.Automation.PSCustomObject])) {
+        throw "Guard 2 FAILED: Build manifest must be a JSON object: $ManifestPath"
     }
 
     foreach ($prop in $obj.PSObject.Properties) {
@@ -508,8 +527,8 @@ function Read-AndValidateBuildManifest(
         }
     }
 
-    if (-not (Test-ContractHasProperty $obj "schema_version") -or [int]$obj.schema_version -ne 1) {
-        throw "Guard 2 FAILED: Build manifest schema_version must be 1."
+    if (-not (Test-ContractHasProperty $obj "schema_version") -or -not (Test-ContractIsInteger $obj.schema_version) -or ([int64]$obj.schema_version -ne 1L)) {
+        throw "Guard 2 FAILED: Build manifest schema_version must be integer 1."
     }
 
     $mReqId = if (Test-ContractHasProperty $obj "req_id") { [string]$obj.req_id } else { "" }
@@ -532,28 +551,58 @@ function Read-AndValidateBuildManifest(
         throw "Guard 2 FAILED: Build manifest reviewed_tree_sha '$mTree' does not match review '$ExpectedReviewedTreeSha'."
     }
 
-    $mProfile = if (Test-ContractHasProperty $obj "geometry_profile") { [string]$obj.geometry_profile } else { "" }
+    $mProfile = if ((Test-ContractHasProperty $obj "geometry_profile") -and ($obj.geometry_profile -is [string])) { [string]$obj.geometry_profile } else { "" }
     if ($script:WcAllowedGeometryProfiles -notcontains $mProfile) {
         throw "Guard 2 FAILED: Build manifest geometry_profile '$mProfile' is invalid (allowed: $($script:WcAllowedGeometryProfiles -join ', '))."
     }
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedProfile)) {
+        if ($script:WcAllowedGeometryProfiles -notcontains $ExpectedProfile) {
+            throw "Guard 2 FAILED: ExpectedProfile '$ExpectedProfile' is invalid (allowed: $($script:WcAllowedGeometryProfiles -join ', '))."
+        }
+        if ($mProfile -cne $ExpectedProfile) {
+            throw "Guard 2 FAILED: Build manifest geometry_profile '$mProfile' does not match expected profile '$ExpectedProfile' (downgrade/mismatch blocked)."
+        }
+    }
 
     # Strict verification_results validation
-    if (-not (Test-ContractHasProperty $obj "verification_results") -or $null -eq $obj.verification_results) {
+    if (-not (Test-ContractHasProperty $obj "verification_results") -or $null -eq $obj.verification_results -or -not ($obj.verification_results -is [System.Management.Automation.PSCustomObject])) {
         throw "Guard 2 FAILED: Build manifest missing verification_results object."
     }
     $vr = $obj.verification_results
+    $allowedVrKeys = @("pre_source_check", "post_source_check", "vmap_geometry", "compile_exit_codes")
+    foreach ($vrProp in $vr.PSObject.Properties) {
+        if ($allowedVrKeys -notcontains $vrProp.Name) {
+            throw "Guard 2 FAILED: Disallowed/unknown key '$($vrProp.Name)' in verification_results."
+        }
+    }
     foreach ($vrKey in @("pre_source_check", "post_source_check", "vmap_geometry")) {
-        $vrVal = if (Test-ContractHasProperty $vr $vrKey) { [string]$vr.$vrKey } else { "" }
+        if (-not (Test-ContractHasProperty $vr $vrKey) -or -not ($vr.$vrKey -is [string])) {
+            throw "Guard 2 FAILED: Build manifest verification_results.$vrKey must be string 'PASS'."
+        }
+        $vrVal = [string]$vr.$vrKey
         if ($vrVal -cne "PASS") {
             throw "Guard 2 FAILED: Build manifest verification_results.$vrKey is '$vrVal' (must be 'PASS')."
         }
     }
-    if (-not (Test-ContractHasProperty $vr "compile_exit_codes") -or $null -eq $vr.compile_exit_codes) {
-        throw "Guard 2 FAILED: Build manifest missing verification_results.compile_exit_codes."
+    if (-not (Test-ContractHasProperty $vr "compile_exit_codes") -or $null -eq $vr.compile_exit_codes -or -not ($vr.compile_exit_codes -is [System.Management.Automation.PSCustomObject])) {
+        throw "Guard 2 FAILED: Build manifest verification_results.compile_exit_codes must be a non-empty JSON object."
+    }
+    $compileCodeProps = @($vr.compile_exit_codes.PSObject.Properties)
+    if ($compileCodeProps.Count -lt 1) {
+        throw "Guard 2 FAILED: Build manifest verification_results.compile_exit_codes cannot be empty."
+    }
+    foreach ($cp in $compileCodeProps) {
+        if ([string]::IsNullOrWhiteSpace($cp.Name)) {
+            throw "Guard 2 FAILED: Build manifest verification_results.compile_exit_codes contains an empty key."
+        }
+        if (-not (Test-ContractIsInteger $cp.Value) -or ([int64]$cp.Value -ne 0L)) {
+            $valType = if ($null -eq $cp.Value) { "null" } else { $cp.Value.GetType().Name }
+            throw "Guard 2 FAILED: Build manifest verification_results.compile_exit_codes.'$($cp.Name)' must be integer 0 (got '$($cp.Value)' of type $valType)."
+        }
     }
 
     # Parse source_hashes dictionary
-    if (-not (Test-ContractHasProperty $obj "source_hashes") -or $null -eq $obj.source_hashes) {
+    if (-not (Test-ContractHasProperty $obj "source_hashes") -or $null -eq $obj.source_hashes -or -not ($obj.source_hashes -is [System.Management.Automation.PSCustomObject])) {
         throw "Guard 2 FAILED: Build manifest missing source_hashes object."
     }
     $sourceHashes = @{}
@@ -657,19 +706,43 @@ function Read-AndValidateBuildManifest(
     }
 
     # Validate required metadata fields exist with right types
-    if (-not (Test-ContractHasProperty $obj "commands") -or $null -eq $obj.commands) {
+    if (-not (Test-ContractHasProperty $obj "commands") -or $null -eq $obj.commands -or -not ($obj.commands -is [System.Array])) {
         throw "Guard 2 FAILED: Build manifest missing commands array."
     }
-    foreach ($cmd in @($obj.commands)) {
-        if (-not ($cmd -is [string])) {
-            throw "Guard 2 FAILED: Build manifest commands entries must be strings."
+    $cmdList = @($obj.commands)
+    if ($cmdList.Count -lt 1) {
+        throw "Guard 2 FAILED: Build manifest commands array cannot be empty."
+    }
+    foreach ($cmd in $cmdList) {
+        if (-not ($cmd -is [string]) -or [string]::IsNullOrWhiteSpace([string]$cmd)) {
+            throw "Guard 2 FAILED: Build manifest commands entries must be non-empty strings."
         }
     }
-    if (-not (Test-ContractHasProperty $obj "tool_versions") -or $null -eq $obj.tool_versions) {
+    if (-not (Test-ContractHasProperty $obj "tool_versions") -or $null -eq $obj.tool_versions -or -not ($obj.tool_versions -is [System.Management.Automation.PSCustomObject])) {
         throw "Guard 2 FAILED: Build manifest missing tool_versions object."
     }
+    $tvProps = @($obj.tool_versions.PSObject.Properties)
+    if ($tvProps.Count -lt 1) {
+        throw "Guard 2 FAILED: Build manifest tool_versions cannot be empty."
+    }
+    $syntheticUsed = $false
+    foreach ($tvProp in $tvProps) {
+        $tvVal = $tvProp.Value
+        if ($null -eq $tvVal -or -not ($tvVal -is [System.Management.Automation.PSCustomObject])) {
+            throw "Guard 2 FAILED: Build manifest tool_versions.$($tvProp.Name) must be an object."
+        }
+        if (-not (Test-ContractHasProperty $tvVal "synthetic") -or -not ($tvVal.synthetic -is [bool])) {
+            throw "Guard 2 FAILED: Build manifest tool_versions.$($tvProp.Name).synthetic must be a boolean."
+        }
+        if ([bool]$tvVal.synthetic) {
+            $syntheticUsed = $true
+            if (-not $AllowSyntheticManifestForTest) {
+                throw "Guard 2 FAILED: Build manifest tool_versions.$($tvProp.Name) has synthetic=true (rejected without -AllowSyntheticManifestForTest)."
+            }
+        }
+    }
     $diffList = New-Object System.Collections.Generic.List[string]
-    if (-not (Test-ContractHasProperty $obj "diff_from_reviewed_tree") -or $null -eq $obj.diff_from_reviewed_tree) {
+    if (-not (Test-ContractHasProperty $obj "diff_from_reviewed_tree") -or $null -eq $obj.diff_from_reviewed_tree -or -not ($obj.diff_from_reviewed_tree -is [System.Array])) {
         throw "Guard 2 FAILED: Build manifest missing diff_from_reviewed_tree array."
     }
     foreach ($dp in @($obj.diff_from_reviewed_tree)) {
@@ -685,7 +758,7 @@ function Read-AndValidateBuildManifest(
         }
         $diffList.Add($canonDp)
     }
-    $createdUtc = if (Test-ContractHasProperty $obj "created_utc") { [string]$obj.created_utc } else { "" }
+    $createdUtc = if ((Test-ContractHasProperty $obj "created_utc") -and ($obj.created_utc -is [string])) { [string]$obj.created_utc } else { "" }
     if ([string]::IsNullOrWhiteSpace($createdUtc)) {
         throw "Guard 2 FAILED: Build manifest missing created_utc."
     }
@@ -695,6 +768,8 @@ function Read-AndValidateBuildManifest(
         reviewed_commit_sha = $mCommit.ToLowerInvariant()
         reviewed_tree_sha = $mTree.ToLowerInvariant()
         geometry_profile = $mProfile
+        build_manifest_sha256 = $manifestSha256
+        synthetic_used = $syntheticUsed
         source_hashes = $sourceHashes
         allowed_outputs = @($allowedOutputs.ToArray())
         allowed_output_set = $allowedOutSet
@@ -733,7 +808,9 @@ function Assert-Guard2WithProvenance(
     [string]$ReviewedCommitSha,
     [string]$ReviewedTreeSha,
     [string]$ExpectedReqId,
-    [string]$BuildManifestPath
+    [string]$BuildManifestPath,
+    [string]$ExpectedProfile = "",
+    [switch]$AllowSyntheticManifestForTest
 ) {
     $gameScope = "$script:WcAddonBase/"
 
@@ -757,6 +834,8 @@ function Assert-Guard2WithProvenance(
         return @{
             provenance_used = $false
             geometry_profile = ""
+            build_manifest_sha256 = ""
+            synthetic_used = $false
             allowed_dirty_paths = @()
             manifest = $null
         }
@@ -766,7 +845,9 @@ function Assert-Guard2WithProvenance(
     $manifest = Read-AndValidateBuildManifest -ManifestPath $BuildManifestPath `
         -ExpectedReqId $ExpectedReqId `
         -ExpectedReviewedCommitSha $ReviewedCommitSha `
-        -ExpectedReviewedTreeSha $ReviewedTreeSha
+        -ExpectedReviewedTreeSha $ReviewedTreeSha `
+        -ExpectedProfile $ExpectedProfile `
+        -AllowSyntheticManifestForTest:$AllowSyntheticManifestForTest
 
     # 1. tools/ and .gitattributes must have ZERO diffs and ZERO uncommitted/ignored modifications
     $toolsDiff = Get-GitDiffNameStatusEntries -RepoPath $RepoPath -FromSha $ReviewedCommitSha -ToRef "HEAD" -ScopePaths @("tools/", ".gitattributes")
@@ -884,6 +965,7 @@ function Assert-Guard2WithProvenance(
     if (-not (Test-Path -LiteralPath $verifierScript -PathType Leaf)) {
         throw "Guard 2 FAILED: Geometry verifier script missing: $verifierScript"
     }
+    $global:LASTEXITCODE = 1
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     $verOutput = & $verifierScript -RepoRoot $RepoPath -ExpectedProfile $manifest.geometry_profile 2>&1
@@ -901,6 +983,8 @@ function Assert-Guard2WithProvenance(
     return @{
         provenance_used = $true
         geometry_profile = $manifest.geometry_profile
+        build_manifest_sha256 = $manifest.build_manifest_sha256
+        synthetic_used = [bool]$manifest.synthetic_used
         allowed_dirty_paths = @($allowedDirty.ToArray())
         manifest = $manifest
     }

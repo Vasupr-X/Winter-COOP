@@ -21,6 +21,7 @@ $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..")).TrimEn
 $installScript = Join-Path $PSScriptRoot "install_local.ps1"
 $handoffScript = Join-Path $PSScriptRoot "process_handoff.ps1"
 $buildScript = Join-Path $PSScriptRoot "build_local_artifacts.ps1"
+$genHandoffScript = Join-Path $PSScriptRoot "gen_handoff.ps1"
 $verifyGeomScript = Join-Path $PSScriptRoot "verify_vmap_geometry.ps1"
 $contractScript = Join-Path $PSScriptRoot "local_build_contract.ps1"
 $psExe = (Get-Command "powershell.exe").Source
@@ -100,9 +101,10 @@ function Write-Utf8([string]$Path, [string]$Text) {
 
 function New-SyntheticMeshBlock(
     [double]$X0, [double]$X1, [double]$Y0, [double]$Y1, [double]$Z0, [double]$Z1,
-    [string[]]$Materials
+    [string[]]$Materials,
+    [double]$OriginOffsetX = 0.0
 ) {
-    $ox = ($X0 + $X1) / 2.0
+    $ox = (($X0 + $X1) / 2.0) + $OriginOffsetX
     $oy = ($Y0 + $Y1) / 2.0
     $oz = ($Z0 + $Z1) / 2.0
     $hx = ($X1 - $X0) / 2.0
@@ -126,6 +128,8 @@ function New-SyntheticMeshBlock(
 "CMapMesh"
 {
 	"origin" "vector3" "$(& $fmt $ox) $(& $fmt $oy) $(& $fmt $oz)"
+	"angles" "qangle" "0 0 0"
+	"scales" "vector3" "1 1 1"
 	"meshData" "CDmePolygonMesh"
 	{
 		"materials" "string_array"
@@ -151,7 +155,15 @@ $vertLines
 "@
 }
 
-function New-SyntheticVmapText([string]$Profile, [switch]$OmitSnowBacking) {
+function New-SyntheticVmapText(
+    [string]$Profile,
+    [switch]$OmitSnowBacking,
+    [double]$SnowBackingMaxZ = -129.0,
+    [string]$TileScales = "1 1 1",
+    [string]$TileAngles = "0 0 0",
+    [double]$ShiftFirstTileMeshX = 0.0,
+    [switch]$OmitAbyssWall
+) {
     $isEnlarged = ($Profile -eq "enlarged_9000")
     $G = if ($isEnlarged) { 3 } else { 2 }
     $T = if ($isEnlarged) { 1216 } else { 480 }
@@ -166,12 +178,15 @@ function New-SyntheticVmapText([string]$Profile, [switch]$OmitSnowBacking) {
     if ($isEnlarged) {
         foreach ($rb in @(@(-$C, -$A, -$C, $C), @($A, $C, -$C, $C), @(-$A, $A, -$C, -$A), @(-$A, $A, $A, $C))) {
             if (-not $OmitSnowBacking) {
-                $blocks.Add((New-SyntheticMeshBlock $rb[0] $rb[1] $rb[2] $rb[3] -288 -129 @("materials/blends/mod_radiant_snow_default_001.vmat")))
+                $blocks.Add((New-SyntheticMeshBlock $rb[0] $rb[1] $rb[2] $rb[3] -288 $SnowBackingMaxZ @("materials/blends/mod_radiant_snow_default_001.vmat")))
             }
             $blocks.Add((New-SyntheticMeshBlock $rb[0] $rb[1] $rb[2] $rb[3] -288 -128 @("materials/blends/mod_dire_rockwall_000.vmat", "materials/wc_frost/court.vmat")))
         }
         $blocks.Add((New-SyntheticMeshBlock (-$A) $A (-$A) $A -131 -129 @("materials/tools/dota_nav_walkable.vmat")))
-        foreach ($ab in @(@(-$W, -$A, -$W, $W), @($A, $W, -$W, $W), @(-$A, $A, -$W, -$A), @(-$A, $A, $A, $W))) {
+        $abyssWalls = @(@(-$W, -$A, -$W, $W), @($A, $W, -$W, $W), @(-$A, $A, -$W, -$A), @(-$A, $A, $A, $W))
+        for ($wi = 0; $wi -lt $abyssWalls.Count; $wi++) {
+            if ($OmitAbyssWall -and $wi -eq 0) { continue }
+            $ab = $abyssWalls[$wi]
             $blocks.Add((New-SyntheticMeshBlock $ab[0] $ab[1] $ab[2] $ab[3] -2048 -288 @("materials/models/solids/black.vmat")))
         }
         $blocks.Add((New-SyntheticMeshBlock (-$W) $W (-$W) $W -2112 -2048 @("materials/models/solids/black.vmat")))
@@ -184,11 +199,14 @@ function New-SyntheticVmapText([string]$Profile, [switch]$OmitSnowBacking) {
         for ($j = -$G; $j -le $G; $j++) {
             $x = $i * $T
             $y = $j * $T
-            $mesh = New-SyntheticMeshBlock ($x - $H) ($x + $H) ($y - $H) ($y + $H) -208 -128 @("materials/blends/stone_path001_winter.vmat", "materials/wc_frost/court.vmat")
+            $shiftX = if ($i -eq -$G -and $j -eq -$G) { $ShiftFirstTileMeshX } else { 0.0 }
+            $mesh = New-SyntheticMeshBlock ($x - $H) ($x + $H) ($y - $H) ($y + $H) -208 -128 @("materials/blends/stone_path001_winter.vmat", "materials/wc_frost/court.vmat") -OriginOffsetX $shiftX
             $blocks.Add(@"
 "CMapEntity"
 {
 	"origin" "vector3" "$($x.ToString($inv)) $($y.ToString($inv)) -168"
+	"angles" "qangle" "$TileAngles"
+	"scales" "vector3" "$TileScales"
 	"children" "element_array"
 	[
 $mesh
@@ -395,7 +413,7 @@ function Find-InvalidProcessHandoffCliFlags([string]$Text, [string]$SourceLabel,
             $j++
             $cmdLine = $cmdLine.TrimEnd().TrimEnd('`') + " " + $lines[$j]
         }
-        $m = [regex]::Match($cmdLine, 'process_handoff\.ps1\b([^`;|)]*)')
+        $m = [regex]::Match($cmdLine, 'process_handoff\.ps1[`''"]?(?=\s|$)([^`;|)]*)')
         if (-not $m.Success) { continue }
         $argSlice = $m.Groups[1].Value
         # Strip quoted strings so values containing hyphens are ignored
@@ -657,13 +675,17 @@ try {
     $provInstallScript = Join-Path $provRepo "tools\install_local.ps1"
     $p1 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provHandoffScript,
         "-RequestFile", $provInfo.req_file, "-BuildManifest", $provInfo.manifest_file,
-        "-DotaRoot", $provDota, "-BackupDir", $provBackup, "-SkipOriginCheck", "-IgnoreDotaProcess")
+        "-DotaRoot", $provDota, "-BackupDir", $provBackup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
     $p1Vpk = Join-Path $provDota "game\dota_addons\winter_coop\maps\winter_coliseum.vpk"
     $p1VpkText = if (Test-Path -LiteralPath $p1Vpk) { Get-Content -Raw $p1Vpk } else { "<MISSING>" }
     $p1ObsGone = -not (Test-Path -LiteralPath (Join-Path $provDota "game\dota_addons\winter_coop\materials\wc_frost\court_tga_00000000.vtex_c"))
-    Assert-Test ($rb.exit_code -eq 0 -and $manifestExists -and $noBom -and $p1.exit_code -eq 0 -and $p1.stdout.Contains("[STATUS] COMMITTED") -and $p1VpkText -eq "COMPILED_VPK_V2_9000" -and $p1ObsGone) `
+    $p1VpkDerived = $p1.stdout.Contains("Derived ExpectedVpkSha256 from verified build manifest:")
+    $p1BackupDir = if ($p1.stdout -cmatch '(?m)^\[BACKUP_DIR\]\s+(.+)$') { $Matches[1].Trim() } else { "" }
+    $p1InstMan = if ($p1BackupDir -and (Test-Path -LiteralPath (Join-Path $p1BackupDir "install_manifest.json"))) { Get-Content -LiteralPath (Join-Path $p1BackupDir "install_manifest.json") -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $p1VpkVerified = ($null -ne $p1InstMan -and [bool]$p1InstMan.vpk_sha256_verified)
+    Assert-Test ($rb.exit_code -eq 0 -and $manifestExists -and $noBom -and $p1.exit_code -eq 0 -and $p1.stdout.Contains("[STATUS] COMMITTED") -and $p1VpkText -eq "COMPILED_VPK_V2_9000" -and $p1ObsGone -and $p1VpkDerived -and $p1VpkVerified) `
         "proto01_unmodified_sources_valid_manifest_commits" `
-        "buildExit=$($rb.exit_code), noBom=$noBom, handoffExit=$($p1.exit_code), vpkOk=$($p1VpkText -eq 'COMPILED_VPK_V2_9000'), obsoleteRemoved=$p1ObsGone"
+        "buildExit=$($rb.exit_code), noBom=$noBom, handoffExit=$($p1.exit_code), vpkOk=$($p1VpkText -eq 'COMPILED_VPK_V2_9000'), obsoleteRemoved=$p1ObsGone, vpkDerived=$p1VpkDerived, vpkVerified=$p1VpkVerified"
 
     # Test P2: Modified .lua file after review (even with valid manifest!) -> BLOCKED
     $luaPath = Join-Path $provInfo.game_dir "scripts\vscripts\addon_game_mode.lua"
@@ -673,7 +695,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Write-Utf8 $luaPath $origLua
     Assert-Test ($p2.exit_code -ne 0 -and $p2.stdout.Contains("Guard 2 FAILED")) `
         "proto02_modified_lua_blocked_even_with_manifest" "exit=$($p2.exit_code)"
@@ -686,7 +708,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Write-Utf8 $kvPath $origKv
     Assert-Test ($p3.exit_code -ne 0 -and $p3.stdout.Contains("Guard 2 FAILED")) `
         "proto03_modified_kv_blocked_even_with_manifest" "exit=$($p3.exit_code)"
@@ -699,7 +721,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Write-Utf8 $panoSrc $origPano
     Assert-Test ($p4.exit_code -ne 0 -and $p4.stdout.Contains("Guard 2 FAILED")) `
         "proto04_modified_panorama_source_blocked" "exit=$($p4.exit_code)"
@@ -712,7 +734,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Write-Utf8 $mgSrc $origMg
     Assert-Test ($p5.exit_code -ne 0 -and $p5.stdout.Contains("Guard 2 FAILED")) `
         "proto05_modified_map_generator_blocked" "exit=$($p5.exit_code)"
@@ -724,7 +746,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Remove-Item -LiteralPath $extraVpk -Force
 
     $extraVtex = Join-Path $provInfo.game_dir "materials\wc_frost\court_tga_deadbeef.vtex_c"
@@ -733,7 +755,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Remove-Item -LiteralPath $extraVtex -Force
     Assert-Test ($p6a.exit_code -ne 0 -and $p6a.stdout.Contains("Guard 2 FAILED") -and $p6b.exit_code -ne 0 -and $p6b.stdout.Contains("Guard 2 FAILED")) `
         "proto06_undeclared_derived_file_blocked" "extraVpkExit=$($p6a.exit_code), undeclaredVtexExit=$($p6b.exit_code)"
@@ -746,7 +768,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Write-Utf8 $repoVpk $origRepoVpk
     Assert-Test ($p7.exit_code -ne 0 -and $p7.stdout.Contains("Guard 2 FAILED") -and $p7.stdout.Contains("tampering")) `
         "proto07_post_manifest_artifact_tamper_blocked" "exit=$($p7.exit_code)"
@@ -760,7 +782,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $badShaManifest,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     $badObj2 = Get-Content -LiteralPath $provInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json
     $badObj2.reviewed_tree_sha = "1111111111111111111111111111111111111111"
     Write-Utf8 $badShaManifest (($badObj2 | ConvertTo-Json -Depth 10) + "`n")
@@ -768,7 +790,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $badShaManifest,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Assert-Test ($p8a.exit_code -ne 0 -and $p8a.stdout.Contains("Guard 2 FAILED") -and $p8b.exit_code -ne 0 -and $p8b.stdout.Contains("Guard 2 FAILED")) `
         "proto08_reviewed_sha_mismatch_blocked" "commitMismatchExit=$($p8a.exit_code), treeMismatchExit=$($p8b.exit_code)"
 
@@ -780,7 +802,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Write-Utf8 $vjsPath $origVjs
     Assert-Test ($p9.exit_code -ne 0 -and $p9.stdout.Contains("Guard 2 FAILED") -and ($p9.stdout.Contains("Deleted file") -or $p9.stdout.Contains("missing"))) `
         "proto09_missing_mandatory_artifact_blocked" "exit=$($p9.exit_code)"
@@ -829,7 +851,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $repo25, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $info25.rev_file, "-BuildManifest", $fake25Manifest,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Assert-Test ($g10fail.exit_code -eq 1 -and $g10ok.exit_code -eq 0 -and $g10nosnow.exit_code -eq 1 -and $p10g2.exit_code -ne 0 -and $p10g2.stdout.Contains("geometry check failed")) `
         "proto10_25_tile_vmap_fails_enlarged_9000" `
         "geom25As9000=$($g10fail.exit_code), geom25As6000=$($g10ok.exit_code), noSnowBack=$($g10nosnow.exit_code), guard2Exit=$($p10g2.exit_code)"
@@ -866,7 +888,7 @@ try {
         "-DotaRoot", $dotaRb, "-RepoRoot", $provRepo, "-BackupDir", $backupRb,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     $rbVpk = Get-Content -Raw (Join-Path $dotaRb "game\dota_addons\winter_coop\maps\winter_coliseum.vpk")
     $txRb = Get-Content -Raw (Join-Path $backupRb "install_tx.json") | ConvertFrom-Json
     Assert-Test ($p12.exit_code -ne 0 -and $rbVpk -eq "OLD_LIVE_V0" -and $txRb.state -eq "ROLLED_BACK") `
@@ -882,7 +904,7 @@ try {
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $evilManifest,
-        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     $pNoVer = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
         "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
         "-BuildManifest", $provInfo.manifest_file, "-IgnoreDotaProcess", "-ForceReinstall")
@@ -895,9 +917,193 @@ try {
     $null = Run-Git $provRepo @("commit", "-m", "commit compiled derived outputs")
     $pCommOk = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provHandoffScript,
         "-RequestFile", $provInfo.req_file, "-BuildManifest", $provInfo.manifest_file,
-        "-DotaRoot", $provDota, "-BackupDir", $provBackup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+        "-DotaRoot", $provDota, "-BackupDir", $provBackup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
     Assert-Test ($pCommOk.exit_code -eq 0 -and $pCommOk.stdout.Contains("[STATUS] COMMITTED")) `
         "proto_bonus_committed_derived_outputs_supported" "exit=$($pCommOk.exit_code)"
+
+    # ========================================================================
+    # Red-Team Review Regression Tests (MAJOR #1-#6 + Key Minors)
+    # ========================================================================
+    Write-Output "--- Red-Team Guard 2 Review Regression Tests ---"
+
+    # REG #1: geometry_profile downgrade bypass (enlarged_9000 -> current_6000) BLOCKED + gen_handoff -GeometryProfile
+    $genWithProf = Join-Path $tmpRoot "gen_prof.json"
+    $genNoProf = Join-Path $tmpRoot "gen_noprof.json"
+    $rGen1 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $genHandoffScript,
+        "-ReqId", "gen-prof-1", "-Branch", "dev/r7-trunk", "-Slice", "test", "-VmapChanged",
+        "-GeometryProfile", "enlarged_9000", "-NoVpkHash", "-RepoRoot", $provRepo, "-OutFile", $genWithProf, "-Force")
+    $rGen2 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $genHandoffScript,
+        "-ReqId", "gen-prof-2", "-Branch", "dev/r7-trunk", "-Slice", "test", "-VmapChanged",
+        "-NoVpkHash", "-RepoRoot", $provRepo, "-OutFile", $genNoProf, "-Force")
+    $genWithProfObj = Get-Content -LiteralPath $genWithProf -Raw -Encoding UTF8 | ConvertFrom-Json
+    $genNoProfObj = Get-Content -LiteralPath $genNoProf -Raw -Encoding UTF8 | ConvertFrom-Json
+    $genHasProp = ($null -ne $genWithProfObj.PSObject.Properties["geometry_profile"] -and $genWithProfObj.geometry_profile -ceq "enlarged_9000")
+    $genOmitsProp = ($null -eq $genNoProfObj.PSObject.Properties["geometry_profile"])
+
+    $downRepo = Join-Path $tmpRoot "repo_downgrade"
+    $downDota = Join-Path $tmpRoot "dota_downgrade"
+    $downBackup = Join-Path $tmpRoot "backup_downgrade"
+    New-Item -ItemType Directory -Path (Join-Path $downDota "game") -Force | Out-Null
+    $downInfo = Seed-ProvenanceRepo $downRepo "current_6000"
+    $rbDown = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$downRepo' -GeometryProfile 'current_6000' -CompileTargets @('map','panorama') -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $rDownHandoff = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $downRepo "tools\process_handoff.ps1"),
+        "-RequestFile", $downInfo.req_file, "-BuildManifest", $downInfo.manifest_file,
+        "-DotaRoot", $downDota, "-BackupDir", $downBackup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+    $rDownInstall = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $downRepo "tools\install_local.ps1"),
+        "-DotaRoot", $downDota, "-RepoRoot", $downRepo, "-BackupDir", $downBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $downInfo.rev_file, "-BuildManifest", $downInfo.manifest_file,
+        "-ExpectedProfile", "enlarged_9000", "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+    Assert-Test ($rGen1.exit_code -eq 0 -and $rGen2.exit_code -eq 0 -and $genHasProp -and $genOmitsProp -and $rbDown.exit_code -eq 0 -and $rDownHandoff.exit_code -ne 0 -and $rDownHandoff.stdout.Contains("downgrade/mismatch blocked") -and $rDownInstall.exit_code -ne 0 -and $rDownInstall.stdout.Contains("downgrade/mismatch blocked")) `
+        "proto_reg1_geometry_profile_downgrade_blocked" `
+        "genHasProp=$genHasProp, genOmitsProp=$genOmitsProp, downBuild=$($rbDown.exit_code), handoffExit=$($rDownHandoff.exit_code), installExit=$($rDownInstall.exit_code)"
+
+    # REG #2: synthetic = true manifest MUST be rejected without -AllowSyntheticManifestForTest!
+    $rSynHandoff = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provHandoffScript,
+        "-RequestFile", $provInfo.req_file, "-BuildManifest", $provInfo.manifest_file,
+        "-DotaRoot", $provDota, "-BackupDir", $provBackup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    $rSynInstall = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Assert-Test ($rSynHandoff.exit_code -ne 0 -and $rSynHandoff.stdout.Contains("synthetic=true") -and $rSynInstall.exit_code -ne 0 -and $rSynInstall.stdout.Contains("synthetic=true")) `
+        "proto_reg2_synthetic_manifest_blocked_without_flag" `
+        "handoffExit=$($rSynHandoff.exit_code), installExit=$($rSynInstall.exit_code)"
+
+    # REG #3: Non-zero/empty/non-int compile_exit_codes, empty commands, non-int schema_version, missing synthetic -> BLOCKED!
+    $reg3Path = Join-Path $tmpRoot "reg3.build.json"
+    $reg3Cases = @(
+        @{ name = "nonzero_exit"; mut = { param($o) $o.verification_results.compile_exit_codes.'map:winter_coliseum.vmap' = 1 } },
+        @{ name = "empty_exit_codes"; mut = { param($o) $o.verification_results.compile_exit_codes = [PSCustomObject]@{} } },
+        @{ name = "str_zero_exit"; mut = { param($o) $o.verification_results.compile_exit_codes.'map:winter_coliseum.vmap' = "0" } },
+        @{ name = "bool_false_exit"; mut = { param($o) $o.verification_results.compile_exit_codes.'map:winter_coliseum.vmap' = $false } },
+        @{ name = "empty_commands"; mut = { param($o) $o.commands = @() } },
+        @{ name = "bool_schema"; mut = { param($o) $o.schema_version = $true } },
+        @{ name = "str_schema"; mut = { param($o) $o.schema_version = "1" } },
+        @{ name = "missing_synthetic"; mut = { param($o) $o.tool_versions.resourcecompiler.PSObject.Properties.Remove("synthetic") } }
+    )
+    $reg3FailedNames = New-Object System.Collections.Generic.List[string]
+    foreach ($rc in $reg3Cases) {
+        $co = Get-Content -LiteralPath $provInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json
+        & $rc.mut $co
+        Write-Utf8 $reg3Path (($co | ConvertTo-Json -Depth 10) + "`n")
+        $rr = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+            "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+            "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+            "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $reg3Path,
+            "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
+        if ($rr.exit_code -eq 0 -or -not $rr.stdout.Contains("Guard 2 FAILED")) {
+            $reg3FailedNames.Add("$($rc.name)(exit=$($rr.exit_code))")
+        }
+    }
+    Assert-Test ($reg3FailedNames.Count -eq 0) `
+        "proto_reg3_bad_compile_exit_codes_commands_schema_blocked" `
+        "tested=$($reg3Cases.Count), bypassed=$($reg3FailedNames -join ',')"
+
+    # REG #4: Guard 4 MUST reinstall rebuilt derived artifact v2 for SAME req_id|reviewed_commit_sha (never falsely skip!)
+    $g4Repo = Join-Path $tmpRoot "repo_g4"
+    $g4Dota = Join-Path $tmpRoot "dota_g4"
+    $g4Backup = Join-Path $tmpRoot "backup_g4"
+    New-Item -ItemType Directory -Path (Join-Path $g4Dota "game") -Force | Out-Null
+    $g4Info = Seed-ProvenanceRepo $g4Repo "enlarged_9000"
+    $rbG4 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$g4Repo' -GeometryProfile 'enlarged_9000' -CompileTargets @('map','panorama') -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $g4Handoff = Join-Path $g4Repo "tools\process_handoff.ps1"
+    $g4V1 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $g4Handoff,
+        "-RequestFile", $g4Info.req_file, "-BuildManifest", $g4Info.manifest_file,
+        "-DotaRoot", $g4Dota, "-BackupDir", $g4Backup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+    $g4V1ManSha = (Get-FileHash -LiteralPath $g4Info.manifest_file -Algorithm SHA256).Hash.ToUpperInvariant()
+    $g4Ledger1 = Get-Content -LiteralPath (Join-Path $g4Backup "applied_ledger.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    $g4Key = "prov-pkg61|$($g4Info.sha.ToLowerInvariant())"
+    $g4Entry1 = $g4Ledger1.entries.$g4Key
+    $g4Ledger1Ok = ($null -ne $g4Entry1 -and $g4Entry1.build_manifest_sha256 -ceq $g4V1ManSha -and $g4Entry1.geometry_profile -ceq "enlarged_9000")
+
+    # Rebuild derived winter_coliseum.vpk (v2) with identical req_id and reviewed_commit_sha
+    $g4VpkSrc = Join-Path $g4Info.game_dir "maps\winter_coliseum.vpk"
+    Write-Utf8 $g4VpkSrc "COMPILED_VPK_V3_REBUILT"
+    $g4VpkShaV2 = (Get-FileHash -LiteralPath $g4VpkSrc -Algorithm SHA256).Hash.ToUpperInvariant()
+    $g4ManV2Path = Join-Path $g4Repo "handoff\builds\prov-pkg61-v2.build.json"
+    $g4ManV2Obj = Get-Content -LiteralPath $g4Info.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $g4ManV2Obj.output_hashes.'files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/maps/winter_coliseum.vpk' = $g4VpkShaV2
+    Write-Utf8 $g4ManV2Path (($g4ManV2Obj | ConvertTo-Json -Depth 10) + "`n")
+    $g4V2ManSha = (Get-FileHash -LiteralPath $g4ManV2Path -Algorithm SHA256).Hash.ToUpperInvariant()
+    $g4V2 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $g4Handoff,
+        "-RequestFile", $g4Info.req_file, "-BuildManifest", $g4ManV2Path,
+        "-DotaRoot", $g4Dota, "-BackupDir", $g4Backup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+    $g4LiveVpk = Get-Content -Raw (Join-Path $g4Dota "game\dota_addons\winter_coop\maps\winter_coliseum.vpk")
+    $g4Ledger2 = Get-Content -LiteralPath (Join-Path $g4Backup "applied_ledger.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    $g4Entry2 = $g4Ledger2.entries.$g4Key
+    $g4Ledger2Ok = ($null -ne $g4Entry2 -and $g4Entry2.build_manifest_sha256 -ceq $g4V2ManSha -and $g4Entry2.geometry_profile -ceq "enlarged_9000")
+    Assert-Test ($rbG4.exit_code -eq 0 -and $g4V1.exit_code -eq 0 -and $g4Ledger1Ok -and $g4V2.exit_code -eq 0 -and $g4V2.stdout.Contains("[STATUS] COMMITTED") -and -not $g4V2.stdout.Contains("SKIPPED_ALREADY_APPLIED") -and $g4LiveVpk -ceq "COMPILED_VPK_V3_REBUILT" -and $g4Ledger2Ok) `
+        "proto_reg4_guard4_reinstalls_rebuilt_derived_artifacts" `
+        "v1Exit=$($g4V1.exit_code), ledger1Ok=$g4Ledger1Ok, v2Exit=$($g4V2.exit_code), v2Committed=$($g4V2.stdout.Contains('[STATUS] COMMITTED')), liveV3=$($g4LiveVpk -ceq 'COMPILED_VPK_V3_REBUILT'), ledger2Ok=$g4Ledger2Ok"
+
+    # REG #5: verify_vmap_geometry.ps1 rejects scales!=1, angles!=0, shifted child mesh origin, z-fight backing at -128.0, missing abyss wall
+    $vmapScale = Join-Path $tmpRoot "vmap_scale.vmap"
+    $vmapAngle = Join-Path $tmpRoot "vmap_angle.vmap"
+    $vmapShift = Join-Path $tmpRoot "vmap_shift.vmap"
+    $vmapZfight = Join-Path $tmpRoot "vmap_zfight.vmap"
+    $vmapNoAbyss = Join-Path $tmpRoot "vmap_noabyss.vmap"
+    Write-Utf8 $vmapScale (New-SyntheticVmapText "enlarged_9000" -TileScales "0.42 0.42 1")
+    Write-Utf8 $vmapAngle (New-SyntheticVmapText "enlarged_9000" -TileAngles "0 90 0")
+    Write-Utf8 $vmapShift (New-SyntheticVmapText "enlarged_9000" -ShiftFirstTileMeshX 64.0)
+    Write-Utf8 $vmapZfight (New-SyntheticVmapText "enlarged_9000" -SnowBackingMaxZ -128.0)
+    Write-Utf8 $vmapNoAbyss (New-SyntheticVmapText "enlarged_9000" -OmitAbyssWall)
+    $g5Scale = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $verifyGeomScript, "-VmapPath", $vmapScale, "-OverviewTxtPath", $ov9000, "-ExpectedProfile", "enlarged_9000")
+    $g5Angle = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $verifyGeomScript, "-VmapPath", $vmapAngle, "-OverviewTxtPath", $ov9000, "-ExpectedProfile", "enlarged_9000")
+    $g5Shift = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $verifyGeomScript, "-VmapPath", $vmapShift, "-OverviewTxtPath", $ov9000, "-ExpectedProfile", "enlarged_9000")
+    $g5Zfight = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $verifyGeomScript, "-VmapPath", $vmapZfight, "-OverviewTxtPath", $ov9000, "-ExpectedProfile", "enlarged_9000")
+    $g5NoAbyss = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $verifyGeomScript, "-VmapPath", $vmapNoAbyss, "-OverviewTxtPath", $ov9000, "-ExpectedProfile", "enlarged_9000")
+    Assert-Test ($g5Scale.exit_code -eq 1 -and $g5Scale.stdout.Contains("scales='0.42 0.42 1'") -and
+                 $g5Angle.exit_code -eq 1 -and $g5Angle.stdout.Contains("angles='0 90 0'") -and
+                 $g5Shift.exit_code -eq 1 -and $g5Shift.stdout.Contains("world XY bounds") -and
+                 $g5Zfight.exit_code -eq 1 -and $g5Zfight.stdout.Contains("aaa4666") -and
+                 $g5NoAbyss.exit_code -eq 1 -and $g5NoAbyss.stdout.Contains("black.vmat abyss shaft box")) `
+        "proto_reg5_vmap_verifier_catches_scale_angle_shift_zfight_abyss" `
+        "scale=$($g5Scale.exit_code), angle=$($g5Angle.exit_code), shift=$($g5Shift.exit_code), zfight=$($g5Zfight.exit_code), noAbyss=$($g5NoAbyss.exit_code)"
+
+    # REG #6: build_local_artifacts.ps1 uses repo addon dir for -game, validates params before deleting stale manifest, and clears WC_* env for node
+    $r6Repo = Join-Path $tmpRoot "repo_r6"
+    $r6Dota = Join-Path $tmpRoot "dota_r6"
+    New-Item -ItemType Directory -Path (Join-Path $r6Dota "game\dota_addons\winter_coop") -Force | Out-Null
+    $r6Info = Seed-ProvenanceRepo $r6Repo "enlarged_9000"
+    $rbR6 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -DotaRoot '$r6Dota' -GeometryProfile 'enlarged_9000' -CompileTargets @('map') -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $r6ManObj = if (Test-Path -LiteralPath $r6Info.manifest_file) { Get-Content -LiteralPath $r6Info.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $r6ExpectedGameArg = Join-Path $r6Repo "files-mentioned-by-the-user-dota\winter_coop\game\dota_addons\winter_coop"
+    $r6ForbiddenGameArg = Join-Path $r6Dota "game\dota_addons\winter_coop"
+    $r6CmdJoined = if ($null -ne $r6ManObj) { ($r6ManObj.commands -join "`n") } else { "" }
+    $r6GameArgOk = ($r6CmdJoined.Contains("-game $r6ExpectedGameArg") -and -not $r6CmdJoined.Contains($r6ForbiddenGameArg))
+
+    # Param validation before deleting stale manifest
+    $sentinelMan = Join-Path $tmpRoot "sentinel.build.json"
+    Write-Utf8 $sentinelMan '{"sentinel":"KEEP"}'
+    $r6BadTarget = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -CompileTargets @('bogus') -OutManifest '$sentinelMan' -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $r6BadReview = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -ReviewFile '$tmpRoot\missing.json' -CompileTargets @('map') -OutManifest '$sentinelMan' -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $r6BadExt = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -CompileTargets @('map') -OutManifest '$tmpRoot\bad.json' -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $r6InsideGame = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -CompileTargets @('map') -OutManifest '$($r6Info.game_dir)\evil.build.json' -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $r6InsideTools = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -CompileTargets @('map') -OutManifest '$r6Repo\tools\evil.build.json' -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $sentinelKept = (Test-Path -LiteralPath $sentinelMan) -and ((Get-Content -Raw $sentinelMan) -ceq '{"sentinel":"KEEP"}')
+
+    # Node child env clearing test via spy node.cmd on child PATH
+    $nodeSpyDir = Join-Path $tmpRoot "node_spy"
+    New-Item -ItemType Directory -Path $nodeSpyDir -Force | Out-Null
+    Write-Utf8 (Join-Path $nodeSpyDir "node.cmd") "@echo off`r`nif `"%~1`"==`"--version`" (echo v20.0.0-spy & exit /b 0)`r`nif defined WC_ABYSS_MAT exit /b 91`r`nif defined WC_MAP_PROFILE exit /b 92`r`nexit /b 0`r`n"
+    $envRepo = Join-Path $tmpRoot "repo_env"
+    $null = Seed-ProvenanceRepo $envRepo "enlarged_9000"
+    $r6NodeEnv = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "`$env:PATH = '$nodeSpyDir;' + `$env:PATH; `$env:WC_ABYSS_MAT = 'BAD_MAT'; `$env:WC_MAP_PROFILE = 'current_6000'; & '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$envRepo' -GeometryProfile 'enlarged_9000' -RunMapGen -CompileTargets @() -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+
+    Assert-Test ($rbR6.exit_code -eq 0 -and $r6GameArgOk -and $r6BadTarget.exit_code -eq 1 -and $r6BadReview.exit_code -eq 1 -and $r6BadExt.exit_code -eq 1 -and $r6InsideGame.exit_code -eq 1 -and $r6InsideTools.exit_code -eq 1 -and $sentinelKept -and $r6NodeEnv.exit_code -eq 0) `
+        "proto_reg6_build_runner_game_arg_param_guards_and_env_clear" `
+        "buildExit=$($rbR6.exit_code), gameArgOk=$r6GameArgOk, sentinelKept=$sentinelKept, badTarget=$($r6BadTarget.exit_code), badReview=$($r6BadReview.exit_code), badExt=$($r6BadExt.exit_code), insideGame=$($r6InsideGame.exit_code), insideTools=$($r6InsideTools.exit_code), nodeEnvExit=$($r6NodeEnv.exit_code)"
 
     # ========================================================================
     # Package 6.1 §3: AST Installer CLI Interface Regression Test
@@ -923,11 +1129,19 @@ try {
             }
         }
     }
-    # Self-test: prove our AST scanner DOES catch obsolete -RequestPath!
-    $selfCatch = @(Find-InvalidProcessHandoffCliFlags "powershell -File tools/process_handoff.ps1 -RequestPath handoff/requests/x.json" "selftest" $validCliFlags)
-    Assert-Test ($cliViolations.Count -eq 0 -and $selfCatch.Count -eq 1 -and $selfCatch[0].Contains("-RequestPath") -and $validCliFlags.Contains("RequestFile") -and $validCliFlags.Contains("BuildManifest")) `
+    # Self-test: prove our AST scanner catches obsolete -RequestPath (unquoted, backtick-wrapped, and double-quoted)
+    # and does NOT false-positive on prose referencing valid flags.
+    $selfCatch1 = @(Find-InvalidProcessHandoffCliFlags "powershell -File tools/process_handoff.ps1 -RequestPath handoff/requests/x.json" "selftest1" $validCliFlags)
+    $selfCatch2 = @(Find-InvalidProcessHandoffCliFlags 'Run `tools/process_handoff.ps1` -RequestPath handoff/requests/x.json' "selftest2" $validCliFlags)
+    $selfCatch3 = @(Find-InvalidProcessHandoffCliFlags 'powershell -File "tools/process_handoff.ps1" -RequestPath "handoff/requests/x.json"' "selftest3" $validCliFlags)
+    $selfOkProse = @(Find-InvalidProcessHandoffCliFlags 'Params of `tools/process_handoff.ps1`: `-RequestFile`, `-BuildManifest`.' "selftest4" $validCliFlags)
+    $selfOkAll = ($selfCatch1.Count -eq 1 -and $selfCatch1[0].Contains("-RequestPath") -and
+                  $selfCatch2.Count -eq 1 -and $selfCatch2[0].Contains("-RequestPath") -and
+                  $selfCatch3.Count -eq 1 -and $selfCatch3[0].Contains("-RequestPath") -and
+                  $selfOkProse.Count -eq 0)
+    Assert-Test ($cliViolations.Count -eq 0 -and $selfOkAll -and $validCliFlags.Contains("RequestFile") -and $validCliFlags.Contains("BuildManifest") -and $validCliFlags.Contains("AllowSyntheticManifestForTest")) `
         "doc_cli_flags_match_process_handoff_params" `
-        "validFlags=$($validCliFlags.Count), violations=$($cliViolations.Count), selfCaught=$($selfCatch -join ','), bad=$($cliViolations -join '; ')"
+        "validFlags=$($validCliFlags.Count), violations=$($cliViolations.Count), selfOk=$selfOkAll, bad=$($cliViolations -join '; ')"
 
     Write-Output "--- Installer Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }

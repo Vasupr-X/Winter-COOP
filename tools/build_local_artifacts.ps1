@@ -92,7 +92,7 @@ function Write-JsonAtomicNoBom([string]$FilePath, [string]$Content) {
     }
 }
 
-function Invoke-ToolProcess([string]$ExePath, [string[]]$ArgList, [string]$WorkingDir) {
+function Invoke-ToolProcess([string]$ExePath, [string[]]$ArgList, [string]$WorkingDir, [string[]]$RemoveEnvVars = @()) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $ExePath
     $psi.Arguments = ($ArgList | ForEach-Object { Quote-ContractArg ([string]$_) }) -join " "
@@ -101,6 +101,11 @@ function Invoke-ToolProcess([string]$ExePath, [string[]]$ArgList, [string]$Worki
     $psi.RedirectStandardError = $true
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
+    foreach ($envName in @($RemoveEnvVars)) {
+        if (-not [string]::IsNullOrWhiteSpace($envName) -and $psi.EnvironmentVariables.ContainsKey($envName)) {
+            $psi.EnvironmentVariables.Remove($envName)
+        }
+    }
     $proc = [System.Diagnostics.Process]::Start($psi)
     $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
     $stderrTask = $proc.StandardError.ReadToEndAsync()
@@ -184,9 +189,6 @@ $resolvedOutManifest = if ([string]::IsNullOrWhiteSpace($OutManifest)) {
     [System.IO.Path]::GetFullPath($OutManifest)
 }
 
-# Always delete any stale manifest up front so a failed build can never leave a valid stale artifact behind
-Remove-StaleManifest $resolvedOutManifest
-
 $normalizedTargets = New-Object System.Collections.Generic.List[string]
 $targetSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
 foreach ($t in @($CompileTargets)) {
@@ -204,6 +206,41 @@ if (-not $RunMapGen -and $normalizedTargets.Count -eq 0) {
     Write-Output "[FAIL] Nothing to build: pass -RunMapGen and/or non-empty -CompileTargets."
     exit 1
 }
+
+if (-not $resolvedReviewFile.EndsWith(".json", [System.StringComparison]::OrdinalIgnoreCase) -or
+    -not (Test-Path -LiteralPath $resolvedReviewFile -PathType Leaf)) {
+    Write-Output "[FAIL] Invalid or missing -ReviewFile '$resolvedReviewFile' (must be an existing .json file)."
+    exit 1
+}
+
+if (-not $resolvedOutManifest.EndsWith(".build.json", [System.StringComparison]::OrdinalIgnoreCase)) {
+    Write-Output "[FAIL] Invalid -OutManifest '$resolvedOutManifest': must end with '.build.json'."
+    exit 1
+}
+if (Test-Path -LiteralPath $resolvedOutManifest -PathType Container) {
+    Write-Output "[FAIL] Invalid -OutManifest '$resolvedOutManifest': path is a directory."
+    exit 1
+}
+$normRepoPrefix = $resolvedRepoRoot + "\"
+$forbiddenOutDirs = @(
+    ($normRepoPrefix + "files-mentioned-by-the-user-dota\"),
+    ($normRepoPrefix + "tools\")
+)
+foreach ($forbDir in $forbiddenOutDirs) {
+    $forbTrim = $forbDir.TrimEnd('\')
+    if ($resolvedOutManifest.StartsWith($forbDir, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $resolvedOutManifest.Equals($forbTrim, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Output "[FAIL] Invalid -OutManifest '$resolvedOutManifest': must not point inside '$forbTrim'."
+        exit 1
+    }
+}
+if ($resolvedOutManifest.Equals($resolvedReviewFile, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Write-Output "[FAIL] Invalid -OutManifest '$resolvedOutManifest': must not overwrite -ReviewFile."
+    exit 1
+}
+
+# Only delete any stale manifest AFTER validating -CompileTargets, -ReviewFile, and -OutManifest
+Remove-StaleManifest $resolvedOutManifest
 
 try {
     Write-Output "=== Winter Coop Controlled Local Artifact Builder ==="
@@ -227,8 +264,8 @@ try {
             throw "Disallowed/unknown key '$($prop.Name)' in review JSON."
         }
     }
-    if (-not (Test-ContractHasProperty $review "schema_version") -or [int]$review.schema_version -ne 1) {
-        throw "Review schema_version must be 1."
+    if (-not (Test-ContractHasProperty $review "schema_version") -or -not (Test-ContractIsInteger $review.schema_version) -or ([int64]$review.schema_version -ne 1L)) {
+        throw "Review schema_version must be integer 1."
     }
     $revReqId = if (Test-ContractHasProperty $review "req_id") { [string]$review.req_id } else { "" }
     if ($revReqId -cne $ReqId) {
@@ -395,7 +432,7 @@ try {
             $nodeArgs = @($scriptAbs, "--profile=$GeometryProfile")
             $cmdStr = "node $script:WcMapGenDir/$scriptName --profile=$GeometryProfile"
             Write-Output "[INFO] Running: $cmdStr"
-            $res = Invoke-ToolProcess $nodeExePath $nodeArgs $mapGenAbsDir
+            $res = Invoke-ToolProcess $nodeExePath $nodeArgs $mapGenAbsDir @("WC_ABYSS_MAT", "WC_MAP_PROFILE")
             $commandsExecuted.Add($cmdStr)
             $compileExitCodes["node:$scriptName"] = $res.exit_code
             if ($res.stdout) { Write-Output $res.stdout }
@@ -441,10 +478,11 @@ try {
                 throw "Compile input missing for target '$tgt': '$relInput'."
             }
             $rcArgs = New-Object System.Collections.Generic.List[string]
-            if (-not [string]::IsNullOrWhiteSpace($DotaRoot)) {
-                $rcArgs.Add("-game")
-                $rcArgs.Add((Join-Path ([System.IO.Path]::GetFullPath($DotaRoot)) "game\dota_addons\winter_coop"))
-            }
+            # Always point -game to the repo addon directory, NEVER live <DotaRoot>\game\dota_addons\winter_coop.
+            # -DotaRoot is used strictly to locate <DotaRoot>\game\bin\win64\resourcecompiler.exe.
+            $repoGameAddonDir = ConvertTo-RepoAbsPath $resolvedRepoRoot $script:WcGameDir
+            $rcArgs.Add("-game")
+            $rcArgs.Add($repoGameAddonDir)
             $rcArgs.Add("-f")
             $rcArgs.Add("-nop4")
             if ($relInput.EndsWith(".vmap", [System.StringComparison]::OrdinalIgnoreCase)) {
