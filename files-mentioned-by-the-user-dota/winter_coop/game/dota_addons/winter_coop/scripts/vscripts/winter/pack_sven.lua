@@ -1,4 +1,5 @@
 local X=require("winter.pack_common")
+local BossImmunity=require("winter.boss_immunity")
 local ArenaCfg=require("winter.arena_cfg")
 local C=X.cfg.sven
 if LinkLuaModifier then
@@ -308,7 +309,7 @@ function S.tick(m)
   local step=math.min(pushMax,pushSpeed*dt)
   local activePush={}
   for _,v in ipairs(X.all(h,p,pushRadius)) do
-   local isBoss=v.boss or v.winterBoss or (v.IsBoss and v:IsBoss())
+   local isBoss=BossImmunity.isBoss(v)
    if v.winterFoe and not isBoss and not v.wcPractice and not v.wcDummy and X.live(v) and not isMotionControlled(v) then
     local cur=v:GetAbsOrigin()
     local rel=cur-p

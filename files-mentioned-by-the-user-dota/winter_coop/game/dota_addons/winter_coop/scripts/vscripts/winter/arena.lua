@@ -1,5 +1,6 @@
 local C=require("winter.combat")
 local ArenaCfg=require("winter.arena_cfg")
+local BossImmunity=require("winter.boss_immunity")
 local A={}
 function A.getConfig()
  return ArenaCfg.active()
@@ -115,6 +116,7 @@ function A.spawn(kind,i,n,r,pos,opts)
  assert(u,"Missing winter unit "..unitName)
  table.insert(A.units,u) C.setup(u,kind)
  if opts and opts.boss then u.boss=true end
+ BossImmunity.apply(u)
  require("winter.trace").entityCreate(u,"foe:"..kind,nil)
  if kind~="ice" then u.winterFoe=true table.insert(A.foes,u) end
  if opts and opts.onSpawn then opts.onSpawn(u) end

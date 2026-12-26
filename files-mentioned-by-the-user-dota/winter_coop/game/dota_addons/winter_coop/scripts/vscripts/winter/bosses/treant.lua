@@ -4,6 +4,7 @@
 local C=require("winter.bosses.treant_cfg")
 local Mods=require("winter.bosses.treant_modifiers")
 local Registry=require("winter.encounters.registry")
+local BossImmunity=require("winter.boss_immunity")
 local ArenaCfg=(function()
  local ok,mod=pcall(require,"winter.arena_cfg")
  return ok and mod or nil
@@ -1617,6 +1618,7 @@ function TreantBoss.buildDefinition()
     bypassLimits=true,
     tags={"boss","treant"},
    })
+   BossImmunity.apply(boss)
    ctx.boss=boss
 
    -- Spawn temporary arena forest (ordinary cuttable trees)

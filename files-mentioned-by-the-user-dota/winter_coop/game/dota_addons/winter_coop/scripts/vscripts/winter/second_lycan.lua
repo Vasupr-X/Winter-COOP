@@ -1,4 +1,5 @@
 local X=require("winter.pack_common")
+local BossImmunity=require("winter.boss_immunity")
 local C=require("winter.second_cfg").lycan
 local L={}
 
@@ -450,7 +451,7 @@ function R:OnDestroy()
 end
 function R:spread(u)
  local h=self:GetParent()
- if not candidate(h,u) or u.boss or u:HasModifier("modifier_wc_rage") or (u.wcRageUntil or -100)>X.now() then return end
+ if not candidate(h,u) or BossImmunity.isBoss(u) or u:HasModifier("modifier_wc_rage") or (u.wcRageUntil or -100)>X.now() then return end
  if RollPercentage(C.spread) and X.valid(self:GetCaster()) then
   u:AddNewModifier(self:GetCaster(),self:GetAbility(),"modifier_wc_rage",{duration=C.infected,origin=0})
   X.log("INFECT",h,u)

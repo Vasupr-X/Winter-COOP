@@ -4,6 +4,7 @@ local C=require("winter.bosses.ogre_duo_cfg")
 local Mods=require("winter.bosses.ogre_duo_modifiers")
 local ArenaCfg=require("winter.arena_cfg")
 local Registry=require("winter.encounters.registry")
+local BossImmunity=require("winter.boss_immunity")
 
 local OgreDuo={}
 
@@ -1129,6 +1130,8 @@ function OgreDuo.buildDefinition()
     boss=true,category="boss",role="support_caster",groupId="ogre_duo",
     bypassLimits=true,
    })
+   BossImmunity.apply(brute)
+   BossImmunity.apply(mage)
    ctx.brute=brute
    ctx.mage=mage
 

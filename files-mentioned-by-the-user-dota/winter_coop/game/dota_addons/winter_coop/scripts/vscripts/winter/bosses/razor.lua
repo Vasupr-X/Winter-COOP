@@ -7,6 +7,7 @@ local Driver=require("winter.bosses.cast_driver")
 local ArenaCfg = require("winter.arena_cfg")
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
+local BossImmunity = require("winter.boss_immunity")
 
 local Razor = {}
 
@@ -459,6 +460,7 @@ function Razor.init()
    boss.boss = true
    boss.wc = "razor"
    boss.wcCategory = "boss"
+   BossImmunity.apply(boss)
    mgr:trackEntity(boss, "boss_razor")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
    local st = {

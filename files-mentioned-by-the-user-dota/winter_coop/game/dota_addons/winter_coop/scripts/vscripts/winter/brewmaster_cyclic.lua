@@ -3,6 +3,8 @@
 -- owned by winter/support.lua; this module NEVER resets or consumes brewmaster_primal_split's passive shell cooldown.
 -- Defines global ability_lua classes for "ScriptFile" "winter/brewmaster_cyclic" AND exports BrewCyclic API.
 
+local BossImmunity = require("winter.boss_immunity")
+
 local BrewCyclic = {}
 
 BrewCyclic.BASE_CYCLE = {
@@ -113,10 +115,7 @@ local function borFlags(...)
 end
 
 local function isBossUnit(u)
- if not isValid(u) then return false end
- if u.boss or u.winterBoss then return true end
- if u.IsBoss and u:IsBoss() then return true end
- return false
+ return BossImmunity.isBoss(u)
 end
 
 local function resolveOwner(unit)
@@ -499,7 +498,7 @@ function wc_brew_earth_boulder:OnProjectileHit(target, loc)
   )
   for _, u in ipairs(enemies or {}) do
    if isAlive(u) and not (u.IsMagicImmune and u:IsMagicImmune()) then
-    if u.AddNewModifier then
+    if u.AddNewModifier and not isBossUnit(u) then
      u:AddNewModifier(caster, self, "modifier_stunned", { duration = stunDur })
     end
     if ApplyDamage then

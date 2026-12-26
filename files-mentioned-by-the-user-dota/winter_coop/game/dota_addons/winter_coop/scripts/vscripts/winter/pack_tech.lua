@@ -1,4 +1,5 @@
 local X=require("winter.pack_common")
+local BossImmunity=require("winter.boss_immunity")
 local C=X.cfg.techies
 local B={}
 local function anchor(u,point,z)
@@ -133,7 +134,7 @@ function B.tazer(a)
   X.log("PULSE",h,u,i,p,r,X.now()-start)
   for _,v in ipairs(X.all(h,p,r)) do
    if v.winterFoe and not v:IsMagicImmune() then
-    v:AddNewModifier(h,a,"modifier_disarmed",{duration=o:GetSpecialValueFor("disarm_duration")})
+    if not BossImmunity.isBoss(v) then v:AddNewModifier(h,a,"modifier_disarmed",{duration=o:GetSpecialValueFor("disarm_duration")}) end
     X.hurt(h,a,v,C.pulseDamage[a:GetLevel()])
    end
   end

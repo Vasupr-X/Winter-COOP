@@ -1,4 +1,5 @@
 local X=require("winter.pack_common")
+local BossImmunity=require("winter.boss_immunity")
 local C=require("winter.complex_cfg").waves
 local W={}
 local native={techies_sticky_bomb=1,techies_reactive_tazer=2,techies_suicide=3,techies_land_mines=4}
@@ -409,7 +410,7 @@ function W.mineKnockback(h, a, blastPos, radius, sourceMine)
  for _, v in ipairs(victims) do
   local isEnemy = v.winterFoe == true
   local isAllyHero = v:IsRealHero() and not v:IsIllusion() and v:GetTeamNumber() == h:GetTeamNumber()
-  if X.live(v) and (isEnemy or isAllyHero) and not v.boss then
+  if X.live(v) and (isEnemy or isAllyHero) and not BossImmunity.isBoss(v) then
    launchPinball(h, a, v, bp, radius, otherMines)
   end
  end

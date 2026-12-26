@@ -8,6 +8,7 @@ local DirectorAPI=require("winter.encounters.director_api")
 local ScriptedController=require("winter.encounters.scripted_controller")
 local HordeAI=require("winter.ai.horde_ai")
 local Registry=require("winter.encounters.registry")
+local BossImmunity=require("winter.boss_immunity")
 
 local Manager={}
 Manager.__index=Manager
@@ -407,6 +408,7 @@ function Manager:spawnUnit(kind,pos,opts)
   u.wcRole=opts.role or u.wcCategory
   u.wcGroupId=opts.groupId
   u.wcTags=opts.tags or {}
+  BossImmunity.apply(u)
   self.world:invalidate()
   self.events:emit("unit_spawned",{unit=u,kind=kind,category=u.wcCategory,groupId=opts.groupId,pos=pos})
  end

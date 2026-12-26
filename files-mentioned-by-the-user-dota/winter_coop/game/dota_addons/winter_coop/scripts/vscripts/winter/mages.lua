@@ -1,4 +1,5 @@
 return function(R)
+local BossImmunity=require("winter.boss_immunity")
 local X,C=R.X,R.C
 local S,B,P={},{},{}
 R.modules.silencer=S R.modules.rubick=B R.modules.puck=P
@@ -88,7 +89,7 @@ end
 function B.land(m,e,h,on)
  local a=h:FindAbilityByName("wc_lift")
  if not a or on[1]~=1 then return end
- if e.target==h and X.live(h) and not h:PassivesDisabled() and X.live(e.attacker) and e.attacker.winterFoe and not m.held and RollPercentage(C.liftChance) then
+ if e.target==h and X.live(h) and not h:PassivesDisabled() and X.live(e.attacker) and e.attacker.winterFoe and not BossImmunity.isBoss(e.attacker) and not m.held and RollPercentage(C.liftChance) then
   local u=e.attacker local lock=X.lock(h,a,u,C.hold)
   if not lock then return end
   m.held=u h.wcLiftTarget=u m.aim=nil X.log("LIFT_PROC",h,u,C.liftChance)
@@ -143,7 +144,7 @@ R.skill("fade","rubick_fade_bolt",function(m,a,o,h,u)
   X.timer(h,.65,function() end,function() X.cut(beam) end)
   u:EmitSound("Hero_Rubick.FadeBolt.Target")
   origin=p
-  if not u.boss then Syn.echo(h,u,Lab.index) end
+  if not BossImmunity.isBoss(u) then Syn.echo(h,u,Lab.index) end
   if u.winterFoe then
   u:AddNewModifier(h,o,"modifier_rubick_fade_bolt_debuff",{duration=o:GetSpecialValueFor("duration")})
   X.hurt(h,a,u,o:GetSpecialValueFor("damage")*(1-o:GetSpecialValueFor("jump_damage_reduction_pct")/100)^(i-1)) end
@@ -259,7 +260,7 @@ local phaseSkill=R.skill("phase","puck_phase_shift",function(m,a,o,h)
  -- UNVERIFIED_VPK: Hero_Puck.Phase_Shift soundevent & game_sounds_puck.vsndevts precache pending L3 check.
  if h.EmitSound then h:EmitSound("Hero_Puck.Phase_Shift") end
  R.foes(h,h:GetAbsOrigin(),550,function(v)
-  if not v.boss then
+  if not BossImmunity.isBoss(v) then
    local p=v:GetAbsOrigin()
    units[v]={b=R.buff(h,v,"exile",d+.1,a),p=p,noDraw=true}
    ProjectileManager:ProjectileDodge(v) v:AddNoDraw() X.pop("rift",p,110)
@@ -402,7 +403,7 @@ local function bind(m,c,initial)
   if not c.seen[v] then c.seen[v]=true X.hurt(h,o,v,o:GetSpecialValueFor("coil_initial_damage")) end
   if X.live(v) then
    c.links[v]=R.line("rope",c.p,v:GetAbsOrigin())
-   R.buff(h,v,"leashP",c.t-X.now(),o)
+   if not BossImmunity.isBoss(v) then R.buff(h,v,"leashP",c.t-X.now(),o) end
   end
  end)
 end
@@ -422,7 +423,7 @@ R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
    local dest=(count==0) and c.origin or X.safe(h,c.p,c.p+RandomVector(RandomInt(450,950)))
    local delta=dest-c.p c.p=dest ParticleManager:SetParticleControl(c.id,0,dest)
    for v,fx in pairs(c.links) do if X.live(v) then
-    FindClearSpaceForUnit(v,v:GetAbsOrigin()+delta,true)
+    if not BossImmunity.isBoss(v) then FindClearSpaceForUnit(v,v:GetAbsOrigin()+delta,true) end
     ParticleManager:SetParticleControl(fx,0,dest)
    end end
    bind(m,c,false)
@@ -441,7 +442,7 @@ R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
      v:RemoveModifierByName("modifier_wc_leashP")
      broken[v]=X.now()+o:GetSpecialValueFor("coil_stun_duration")
      X.hurt(h,o,v,o:GetSpecialValueFor("coil_break_damage"))
-     v:AddNewModifier(h,o,"modifier_stunned",{duration=o:GetSpecialValueFor("coil_stun_duration")})
+     if not BossImmunity.isBoss(v) then v:AddNewModifier(h,o,"modifier_stunned",{duration=o:GetSpecialValueFor("coil_stun_duration")}) end
     end
    else ParticleManager:SetParticleControl(fx,1,v:GetAbsOrigin()+Vector(0,0,90)) end
   end
@@ -456,7 +457,7 @@ R.skill("shiftcoil","puck_dream_coil",function(m,a,o,h,u,p)
  c.p=p c.shifted=true
  ParticleManager:SetParticleControl(c.id,0,p)
  for v,d in pairs(offsets) do
-  FindClearSpaceForUnit(v,p+d,true)
+  if not BossImmunity.isBoss(v) then FindClearSpaceForUnit(v,p+d,true) end
   ParticleManager:SetParticleControl(c.links[v],0,p)
   ParticleManager:SetParticleControl(c.links[v],1,v:GetAbsOrigin()+Vector(0,0,90))
  end

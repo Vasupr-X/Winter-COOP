@@ -1,4 +1,5 @@
 return function(R)
+local BossImmunity=require("winter.boss_immunity")
 local X=R.X
 local S,F=R.modules.silencer,R.modules.batrider
 local cfg=require("winter.complex_cfg")
@@ -106,7 +107,7 @@ function S.land(m,e,h,on)
  local function hit(u,left)
   if not X.live(u) or not X.live(h) then return end
   seen[u]=true
-  u:AddNewModifier(h,a,"modifier_winter_mute",{duration=cfg.silence.localTime})
+  if not BossImmunity.isBoss(u) then u:AddNewModifier(h,a,"modifier_winter_mute",{duration=cfg.silence.localTime}) end
   X.pop("wordhit",nil,nil,u)
   ApplyDamage({victim=u,attacker=h,ability=a,damage_type=DAMAGE_TYPE_PURE,damage=h:GetIntellect(false)*a:GetSpecialValueFor("intellect_damage_pct")/100})
   if left>0 then
@@ -131,7 +132,7 @@ function S.tick(m,e,h,on)
  end
  if on[4]==1 and X.live(h) then
   R.foes(h,p,FIND_UNITS_EVERYWHERE,function(u)
-   if not u.boss and u:HasModifier("modifier_winter_mute") and not u:IsStunned() then
+   if not BossImmunity.isBoss(u) and u:HasModifier("modifier_winter_mute") and not u:IsStunned() then
     if go then m.army[u]=true u:MoveToPosition(u:GetAbsOrigin()+diff:Normalized()*220) else u:Stop() end
    end
   end)

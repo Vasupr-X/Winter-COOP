@@ -1,4 +1,5 @@
 local X=require("winter.pack_common")
+local BossImmunity=require("winter.boss_immunity")
 local F={supported={R1947=true}}
 local R
 local function support(ids) for id in ids:gmatch("R%d+") do F.supported[id]=true end end
@@ -25,7 +26,7 @@ function F.init(r)
   local h=self:GetCaster()
   X.pop("orbHit",p,180)
   X.hurt(h,c.a,u,c.a:GetSpecialValueFor("damage")+c.n*c.a:GetSpecialValueFor("bonus_jump_damage"))
-  if X.live(u) and not u.boss then R.buff(h,u,"nap",3,self) end
+  if X.live(u) and not BossImmunity.isBoss(u) then R.buff(h,u,"nap",3,self) end
   if c.n<c.a:GetSpecialValueFor("jumps") then
    for _,v in ipairs(X.all(h,p,c.a:GetSpecialValueFor("jump_range"))) do
     if v.winterFoe and not c.seen[v] then c.n=c.n+1 self:Send(u,v,id) return true end
@@ -53,19 +54,19 @@ function F.init(r)
  function tempo:GetModifierMoveSpeedBonus_Percentage() return 15 end
  local ward=R.mod("wardCharge",{MODIFIER_EVENT_ON_ATTACK_START,MODIFIER_EVENT_ON_DEATH})
  function ward:OnAttackStart(e)
-  if IsServer() and e.target==self:GetParent() then e.attacker:AddNewModifier(self:GetCaster(),self:GetAbility(),"modifier_disarmed",{duration=2}) end
+  if IsServer() and e.target==self:GetParent() and not BossImmunity.isBoss(e.attacker) then e.attacker:AddNewModifier(self:GetCaster(),self:GetAbility(),"modifier_disarmed",{duration=2}) end
  end
  function ward:OnDeath(e)
   if IsServer() and e.unit==self:GetParent() then
    X.pop("pulse",e.unit:GetAbsOrigin(),450)
-   R.foes(self:GetCaster(),e.unit:GetAbsOrigin(),450,function(u) u:AddNewModifier(self:GetCaster(),self:GetAbility(),"modifier_disarmed",{duration=2}) end)
+   R.foes(self:GetCaster(),e.unit:GetAbsOrigin(),450,function(u) if not BossImmunity.isBoss(u) then u:AddNewModifier(self:GetCaster(),self:GetAbility(),"modifier_disarmed",{duration=2}) end end)
   end
  end
  local ambush=R.mod("meldSleep",{MODIFIER_EVENT_ON_ATTACK_LANDED})
  function ambush:OnAttackLanded(e)
   if IsServer() and e.attacker==self:GetParent() then
    local h,b,u=self:GetCaster(),self:GetAbility(),e.target self:Destroy()
-   X.timer(h,.05,function() if X.live(u) and not u.boss and X.valid(b) then R.buff(h,u,"nap",4,b) end end)
+   X.timer(h,.05,function() if X.live(u) and not BossImmunity.isBoss(u) and X.valid(b) then R.buff(h,u,"nap",4,b) end end)
   end
  end
  local walk=R.mod("meldWalk",{MODIFIER_PROPERTY_INVISIBILITY_LEVEL,MODIFIER_PROPERTY_MOVESPEED_LIMIT,MODIFIER_EVENT_ON_ATTACK_LANDED},{[MODIFIER_STATE_INVISIBLE]=true})
@@ -100,13 +101,13 @@ local function val(a,k,n) return R.val(a,k,n) end
 local function burst(c,p,type)
  local h,b=c.h,c.b
  local r=val(b,"radius",300)
- if type=="quiet" then area(c,p,r,function(v) R.buff(h,v,"quiet",2,b) X.pop("wordhit",nil,nil,v) end) return end
- if type=="sleep" then area(c,p,r,function(v) if not v.boss then R.buff(h,v,"nap",3,b) end end) return end
+ if type=="quiet" then area(c,p,r,function(v) if not BossImmunity.isBoss(v) then R.buff(h,v,"quiet",2,b) end X.pop("wordhit",nil,nil,v) end) return end
+ if type=="sleep" then area(c,p,r,function(v) if not BossImmunity.isBoss(v) then R.buff(h,v,"nap",3,b) end end) return end
  local ice=type=="ice"
  X.pop(ice and "nova" or "blastBat",p,r)
  area(c,p,r,function(v)
   if ice then R.buff(h,v,"chill",3,b)
-  elseif not v.boss then v:AddNewModifier(h,b,"modifier_knockback",{center_x=p.x,center_y=p.y,center_z=p.z,duration=.3,knockback_duration=.3,knockback_distance=240,knockback_height=90}) end
+  elseif not BossImmunity.isBoss(v) then v:AddNewModifier(h,b,"modifier_knockback",{center_x=p.x,center_y=p.y,center_z=p.z,duration=.3,knockback_duration=.3,knockback_distance=240,knockback_height=90}) end
   X.hurt(h,b,v,val(b,ice and "aoe_damage" or "damage",150))
  end)
 end
@@ -320,7 +321,7 @@ local function hookChain(c,u)
  local count=0
  tick(c,.9,.15,function()
   local v
-  area(c,from,480,function(w) if not v and not targets[w] and not w.boss then v=w end end)
+  area(c,from,480,function(w) if not v and not targets[w] and not BossImmunity.isBoss(w) then v=w end end)
   if not v or count>=4 then return false end
   targets[v]=true count=count+1
   R.flash(c.h,"hook",from,v:GetAbsOrigin()) from=v:GetAbsOrigin()
@@ -398,7 +399,7 @@ function F.cast(m,e)
    local q=at(t)
    if fx then ParticleManager:SetParticleControl(fx,0,q) end
    if id=="R1764" then
-    if not grabbed then area(c,q,115,function(v) if not grabbed and not v.boss and not v.wcPractice then grabbed=v v:AddNewModifier(h,b,"modifier_stunned",{duration=life-t}) end end) end
+    if not grabbed then area(c,q,115,function(v) if not grabbed and not BossImmunity.isBoss(v) and not v.wcPractice then grabbed=v v:AddNewModifier(h,b,"modifier_stunned",{duration=life-t}) end end) end
     if X.live(grabbed) then grabbed:SetAbsOrigin(GetGroundPosition(q,grabbed)) end
    elseif t>=nextTick then
     if fx then nextTick=t+.2 X.area(h,b,q,260,val(b,"rot_damage",120)*.2)
