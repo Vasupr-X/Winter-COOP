@@ -39,6 +39,8 @@ local function runSuite()
  local logs = {}
  local swapCalls = {}
  local allUnits = {}
+ local projectiles = {}
+ local feedbackEvents = {}
 
  local function countActiveFx()
   local c = 0
@@ -337,7 +339,26 @@ local function runSuite()
   ReleaseParticleIndex = function() end,
  }
  _G.ProjectileManager = {
-  CreateTrackingProjectile = function() end,
+  CreateTrackingProjectile = function(_, opts)
+   projectiles[#projectiles + 1] = opts
+  end,
+ }
+ _G.LinkLuaModifier = function(_, file)
+  if file == "winter/modifier_wc_blue" then
+   local modPath = file:gsub("/", ".")
+   package.loaded[modPath] = nil
+   require(modPath)
+  end
+ end
+ _G.LUA_MODIFIER_MOTION_NONE = 0
+ _G.DOTA_PROJECTILE_ATTACHMENT_ATTACK_1 = 1
+ _G.CustomGameEventManager = {
+  Send_ServerToPlayer = function(_, player, ev, payload)
+   feedbackEvents[#feedbackEvents + 1] = { player = player, event = ev, payload = payload }
+  end,
+ }
+ _G.PlayerResource = {
+  GetPlayer = function(_, pid) return { pid = pid } end,
  }
  _G.ApplyDamage = function(tbl)
   local dmg = tonumber(tbl.damage) or 0
@@ -623,8 +644,11 @@ local function runSuite()
   I.sync(ml, nil, hl, ml.on)
   local blue = hl:FindModifierByName("modifier_wc_blue")
   assert(blue ~= nil, "I.sync with on[4]==1 must attach modifier_wc_blue immediately")
+  assert(blue:GetModifierPercentageManacostStacking() == 100, "modifier_wc_blue must zero native mana cost")
+  local blueState = blue:CheckState()
+  assert(blueState and blueState[MODIFIER_STATE_NO_HEALTH_BAR] == true, "modifier_wc_blue must hide native overhead health bar")
 
-  -- Preserve modifier_wc_frozen healing cocoon fix (companions.lua:13)
+  -- Preserve modifier_wc_frozen healing cocoon fix (modifier_wc_blue.lua)
   assert(blue:GetDisableHealing() == 1, "Vital Mana must block ordinary healing outside cocoon")
   hl:AddNewModifier(hl, nil, "modifier_lich_frost_shield", { duration = 5 })
   assert(blue:GetDisableHealing() == 0, "Vital Mana must allow healing during modifier_lich_frost_shield")
@@ -633,16 +657,49 @@ local function runSuite()
   assert(blue:GetDisableHealing() == 0, "Vital Mana must allow healing during modifier_wc_frozen cocoon")
   hl:RemoveModifierByName("modifier_wc_frozen")
 
-  -- Dynamic status readout with spell cost
+  -- Valve KV base mana fallbacks (no orig lich_frost_nova on caster so fallback table is exercised for wc_snow)
+  local gazeFb = makeAbility("lich_sinister_gaze", { caster = hl, level = 3, manaCost = 0 })
+  local novaFb = makeAbility("lich_frost_nova", { caster = hl, level = 1, manaCost = 0 })
+  local snowFb = makeAbility("wc_snow", { caster = nil, level = 4, manaCost = 0 })
+  assert(I.getBaseManaCost(novaFb) == 105, "lich_frost_nova lvl 1 fallback must be 105")
+  assert(I.getBaseManaCost(gazeFb) == 25, "lich_sinister_gaze lvl 3 fallback must be 25")
+  assert(I.getBaseManaCost(snowFb) == 150, "wc_snow lvl 4 fallback must be 150")
+
+  -- Dynamic status readout: cost depends on MAX Vital Mana (150 at 1000/400/1 HP)
   local st1 = I.status(ml)
   assert(st1 == "MP 1000/1000 · стоимость 150", "Unexpected Vital Mana status: " .. tostring(st1))
   hl:SetHealth(400)
-  assert(I.status(ml) == "MP 400/1000 · стоимость 60", "Status must reflect dynamic spell cost")
+  assert(I.status(ml) == "MP 400/1000 · стоимость 150", "MAX-based spell cost must remain 150 at 400/1000 HP")
   hl:SetHealth(1)
-  assert(I.status(ml) == "MP 1/1000 · стоимость 0", "At 1 HP spell cost must floor to 0")
+  assert(I.status(ml) == "MP 1/1000 · стоимость 150", "MAX-based spell cost must remain 150 at 1/1000 HP")
   hl.wcOrbit = {}
   assert(I.status(ml) == nil, "I.status must defer to orbit HUD while orbiting")
   hl.wcOrbit = nil
+
+  -- Cast affordability enforcement (MAX-based 150 cost)
+  hl._abilityList = { nova }
+  hl:SetHealth(400)
+  local costs400 = I.computeAbilityCosts(hl, 0)
+  assert(costs400[1].cost == 150 and costs400[1].affordable == 1, "At 400/1000 HP cost must be 150 and affordable")
+  hl:SetHealth(149)
+  local costs149 = I.computeAbilityCosts(hl, 0)
+  assert(costs149[1].cost == 150 and costs149[1].affordable == 0, "At 149/1000 HP cost must be 150 and unaffordable")
+  local okAff149, req149 = I.canAffordAbility(hl, nova, 0)
+  assert(okAff149 == false and req149 == 150, "canAffordAbility must reject 149 < 150")
+  feedbackEvents = {}
+  nova._cdEnded = 0
+  local res149 = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
+  assert(res149 == false and hl:GetHealth() == 149 and nova._cdEnded == 1 and #feedbackEvents == 1,
+   "Unaffordable I.cast must abort, refund cooldown, preserve HP, and emit HUD error")
+  assert(feedbackEvents[1].event == "wc_ui_feedback" and feedbackEvents[1].payload.reason == "not_enough_vital_mana")
+  hl:SetHealth(150)
+  local okAff150 = I.canAffordAbility(hl, nova, 0)
+  assert(okAff150 == true, "canAffordAbility must allow 150 >= 150 (clamping to 1 HP)")
+  local res150 = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
+  assert(res150 == true and hl:GetHealth() == 1, "Affordable 150/150 cast must succeed and keep Lich alive at 1 HP")
+  hl:SetHealth(1)
+  local res1 = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
+  assert(res1 == false and hl:GetHealth() == 1, "Cast at 1/1000 HP must be rejected")
   hl:SetHealth(500)
 
   -- Toggling G4 off via I.sync IMMEDIATELY removes modifier_wc_blue (no 0.2s tick lag!)
@@ -722,32 +779,59 @@ local function runSuite()
   end
   assert(normalHits == 1, "Normal wc_snow cast must hit target once with combined snowball + Frost Nova AoE damage")
 
-  -- 3. Lich wc_orbit spawns ZERO npc_wc_ball, attaches modifier_wc_lich_orbit, uses native Lich FX, orbits lastCenter on target death, and cleans up cleanly
+  -- 3. Lich wc_orbit spawns ZERO npc_wc_ball, attaches modifier_wc_lich_orbit, uses composite lich_chain_frost.vpcf orb, orbits lastCenter on target death, and cleans up cleanly
   local orbitTarget = makeUnit("npc_dota_creep_badguys_melee", makeVec(120, 0, 0), { team = 3, hp = 500, maxHp = 500, isHero = false, winterFoe = true })
   local cf = makeAbility("lich_chain_frost", { caster = hl, specials = { jumps = 3, initial_projectile_speed = 900, projectile_speed = 900, damage = 100, bonus_jump_damage = 20 } })
   hl._abilities.lich_chain_frost = cf
   hl._abilityList = { nova, cf, makeAbility("a3", { caster = hl }), makeAbility("a4", { caster = hl }), makeAbility("a5", { caster = hl }), makeAbility("a6", { caster = hl }) }
   local orb = setmetatable(makeAbility("wc_orbit", { caster = hl, cursorTarget = orbitTarget }), { __index = _G.wc_orbit })
   orb.OnSpellStart = nil
+  -- Verify unaffordable wc_snow / wc_orbit blocked under Vital Mana
+  hl:AddNewModifier(hl, nil, "modifier_wc_blue", { duration = -1 })
+  hl:SetHealth(100)
+  snow._cursorTarget = normal
+  assert(snow:CastFilterResultTarget(normal) == UF_FAIL_CUSTOM, "wc_snow must reject cast when HP < MAX-based cost")
+  assert(orb:CastFilterResultTarget(orbitTarget) == UF_FAIL_CUSTOM, "wc_orbit must reject cast when HP < MAX-based cost")
   createdUnits = {}
+  orb:OnSpellStart()
+  assert(hl.wcOrbit == nil and #createdUnits == 0, "Unaffordable wc_orbit must abort cleanly")
+  hl:SetHealth(1000)
+  hl:RemoveModifierByName("modifier_wc_blue")
+  createdUnits = {}
+  projectiles = {}
   orb:OnSpellStart()
   assert(hl.wcOrbit and hl.wcOrbit.orbModel == nil and #createdUnits == 0, "wc_orbit must NOT spawn homemade npc_wc_ball")
   assert(hl:HasModifier("modifier_wc_lich_orbit"), "wc_orbit must attach modifier_wc_lich_orbit motion controller")
   assert(countActiveFx() == 0, "wc_orbit must NOT stack duplicate particles while projectile is in flight")
+  stepTimers(now + 0.02)
+  assert(#projectiles == 1 and projectiles[1].Source == hl and projectiles[1].iSourceAttachment == DOTA_PROJECTILE_ATTACHMENT_ATTACK_1 and projectiles[1].vSourceLoc == nil,
+   "Initial Chain Frost flight must use Source + ATTACK_1 with no conflicting vSourceLoc")
   local deathPos = makeVec(240, 60, 0)
   orbitTarget:SetAbsOrigin(deathPos)
   orbitTarget._alive = false
   stepTimers(now + 0.05)
   assert(hl.wcOrbit and hl.wcOrbit.target == nil and hl.wcOrbit.arrived ~= nil,
    "When orbit target dies, Lich must keep orbiting around lastCenter awaiting manual jump")
-  assert(hl.wcOrbit.orbMarker ~= nil and hl.wcOrbit.orbGlow ~= nil and countActiveFx() >= 4,
-   "Native Lich Frostbound/Chain Frost orbit FX must be active after entering orbit")
+  assert(hl.wcOrbit.orbFx ~= nil and activeFx[hl.wcOrbit.orbFx] == "particles/units/heroes/hero_lich/lich_chain_frost.vpcf",
+   "Orbit must render complete composite lich_chain_frost.vpcf orb")
+  assert(hl.wcOrbit.targetMarker == nil, "Dead target must NOT hold a target marker particle")
   assert((hl.wcOrbit.lastCenter - deathPos):Length2D() < 1 or (hl.wcOrbit.lastCenter - makeVec(120, 0, 0)):Length2D() < 1)
   secondLich.finish(hl)
   assert(hl.wcOrbit == nil and not hl:HasModifier("modifier_wc_lich_orbit"), "L.finish must clear wcOrbit and remove modifier_wc_lich_orbit")
   stepTimers(now + 0.1)
   assert(countActiveFx() == 0 and countActiveTimers() == 0 and #doubleCutFx == 0,
    "After Lich orbit finish: 0 active FX, 0 timers, 0 double-destroys")
+  -- Living target orbit attaches composite frostbound marker to target
+  local liveOrbTarget = makeUnit("npc_dota_creep_badguys_melee", makeVec(120, 0, 0), { team = 3, hp = 900, maxHp = 900, isHero = false, winterFoe = true })
+  orb._cursorTarget = liveOrbTarget
+  orb:OnSpellStart()
+  stepTimers(now + 0.3)
+  assert(hl.wcOrbit and hl.wcOrbit.orbFx ~= nil and hl.wcOrbit.targetMarker ~= nil, "Living orbit target must attach composite orb & marker")
+  assert(activeFx[hl.wcOrbit.targetMarker] == "particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker.vpcf",
+   "Living orbit target must use composite lich_chain_frost_frostbound_marker.vpcf")
+  secondLich.finish(hl)
+  stepTimers(now + 0.1)
+  assert(countActiveFx() == 0 and countActiveTimers() == 0 and #doubleCutFx == 0)
  end
 
  print("[WC] Faceless Void & Lich R7 regression tests passed (MK precache, G2 no-op, cleanup, Vital Mana sync/hurt/status/cocoon, wc_snow boss/captain reject, native wc_orbit)")

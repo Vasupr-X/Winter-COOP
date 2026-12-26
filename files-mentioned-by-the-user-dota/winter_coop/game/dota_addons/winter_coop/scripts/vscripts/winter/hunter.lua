@@ -1,6 +1,12 @@
 local X=require("winter.pack_common")
 local C=require("winter.third_cfg")
 local B={}
+if LinkLuaModifier then
+ local mn=rawget(_G,"LUA_MODIFIER_MOTION_NONE") or 0
+ LinkLuaModifier("modifier_wc_poison_dot","winter/modifier_wc_bh_poisons",mn)
+ LinkLuaModifier("modifier_wc_poison_slow","winter/modifier_wc_bh_poisons",mn)
+ LinkLuaModifier("modifier_wc_poison_vuln","winter/modifier_wc_bh_poisons",mn)
+end
 -- Particle paths from Coordinator brief (vpk_paths.txt:83803/83809/83812/83832/83837; pending local L3 VPK/CP verification).
 local FX_TOSS_BOUNCE="particles/units/heroes/hero_bounty_hunter/bounty_hunter_suriken_toss_bounce.vpcf"
 local FX_SHURIKEN_IMPACT="particles/units/heroes/hero_bounty_hunter/bounty_hunter_suriken_impact.vpcf"
@@ -57,7 +63,8 @@ function R:GetModifierMoveSpeedBonus_Percentage() return math.min(C.maxSpeed,sel
 function R:GetModifierModelScale() return -math.min(100*(1-C.minSize),self:GetStackCount()/10*C.shrinkPer) end
 function A:IsDebuff() return true end
 function A:GetTexture() return "bounty_hunter_track" end
-function A:GetEffectName() return X.fx.scroll end
+-- UNVERIFIED_L3: bounty_hunter_track_shield.vpcf overhead + track_trail.vpcf PATTACH_POINT_FOLLOW attach_hitloc.
+function A:GetEffectName() return FX_TRACK_SHIELD end
 function A:GetEffectAttachType() return PATTACH_OVERHEAD_FOLLOW end
 function A:DeclareFunctions() return {MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE} end
 function A:GetModifierIncomingDamage_Percentage()
@@ -68,26 +75,12 @@ function A:OnCreated()
  if not IsServer() then return end
  local parent=self:GetParent()
  if not parent or parent:IsNull() or not ParticleManager or not ParticleManager.CreateParticle then return end
- local attach=PATTACH_ABSORIGIN_FOLLOW
+ local trailAttach=rawget(_G,"PATTACH_POINT_FOLLOW") or PATTACH_ABSORIGIN_FOLLOW
  local pos=parent.GetAbsOrigin and parent:GetAbsOrigin() or nil
- local shieldFx=ParticleManager:CreateParticle(FX_TRACK_SHIELD,attach,parent)
- if shieldFx then
-  if ParticleManager.SetParticleControlEnt then
-   ParticleManager:SetParticleControlEnt(shieldFx,0,parent,attach,"attach_hitloc",pos,true)
-  elseif pos and ParticleManager.SetParticleControl then
-   ParticleManager:SetParticleControl(shieldFx,0,pos)
-  end
-  if self.AddParticle then
-   self:AddParticle(shieldFx,false,false,-1,false,false)
-  else
-   self._wcFx=self._wcFx or {}
-   self._wcFx[#self._wcFx+1]=shieldFx
-  end
- end
- local trailFx=ParticleManager:CreateParticle(FX_TRACK_TRAIL,attach,parent)
+ local trailFx=ParticleManager:CreateParticle(FX_TRACK_TRAIL,trailAttach,parent)
  if trailFx then
   if ParticleManager.SetParticleControlEnt then
-   ParticleManager:SetParticleControlEnt(trailFx,0,parent,attach,"attach_hitloc",pos,true)
+   ParticleManager:SetParticleControlEnt(trailFx,0,parent,trailAttach,"attach_hitloc",pos,true)
   elseif pos and ParticleManager.SetParticleControl then
    ParticleManager:SetParticleControl(trailFx,0,pos)
   end
@@ -111,8 +104,13 @@ function A:OnDestroy()
   if m and m.marks then m.marks[parent]=nil end
  end
 end
+function modifier_wc_slow3:IsDebuff() return true end
+function modifier_wc_slow3:GetTexture() return "bounty_hunter_shuriken_toss" end
 function modifier_wc_slow3:DeclareFunctions() return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE} end
-function modifier_wc_slow3:GetModifierMoveSpeedBonus_Percentage() return -self:GetAbility():GetSpecialValueFor("slow") end
+function modifier_wc_slow3:GetModifierMoveSpeedBonus_Percentage()
+ local ab=self:GetAbility()
+ return ab and -ab:GetSpecialValueFor("slow") or 0
+end
 function B.discount(h)
  local m=h:FindModifierByName("modifier_winter_gifts")
  return math.min(C.discountCap,(m and m.clients or 0)*C.discountStep)
@@ -128,9 +126,7 @@ function B.getMix(m)
  return {src[1] or 1,src[2] or 2,src[3] or 3}
 end
 function B.status(m)
- local mix={}
- for _,i in ipairs(B.getMix(m)) do mix[#mix+1]=({"Урон","Холод","Уязвимость"})[i] end
- return "Скидка "..B.discount(m.h).."% • "..table.concat(mix," + ").." • Крит +"..(m.shadow or 0).."%"
+ return "Скидка "..B.discount(m.h).."% • Крит +"..(m.shadow or 0).."%"
 end
 function B.cleanup(m)
  if not m then return end
@@ -268,6 +264,7 @@ local function mark(m,u)
  end
  X.log("TRACK",h,u,C.mark)
 end
+-- Legacy backward-compat shim; active Jinada poisons use the 3 independent modifiers in winter/modifier_wc_bh_poisons.lua.
 modifier_wc_poison=class({})
 local toxin=modifier_wc_poison
 function toxin:IsDebuff() return true end
@@ -286,21 +283,27 @@ local function jin(m,u,a)
  if m.on[2]~=1 or not X.live(u) then return end
  local count={0,0,0}
  for _,i in ipairs(B.getMix(m)) do count[i]=count[i]+1 end
- local b=u:AddNewModifier(m.h,a,"modifier_wc_poison",{duration=3})
- if b then b:SetStackCount(count[2]+10*count[3]) end
- local n=m.h:GetAverageTrueAttackDamage(u)*count[1]*.1
- local t=0
- if n>0 then X.timer(m.h,1,function()
-  if not X.live(u) then return end
-  X.hurt(m.h,a,u,n) t=t+1 if t<3 then return 1 end
- end) end
+ if count[1]>0 then
+  local avgAtk=(m.h.GetAverageTrueAttackDamage and m.h:GetAverageTrueAttackDamage(u)) or 0
+  local dmgPerStack=(tonumber(avgAtk) or 0)*0.20
+  local dotMod=u:AddNewModifier(m.h,a,"modifier_wc_poison_dot",{duration=4.0,dmg_per_stack=dmgPerStack,stacks=count[1]})
+  if dotMod and dotMod.SetStackCount then dotMod:SetStackCount(count[1]) end
+ end
+ if count[2]>0 then
+  local slowMod=u:AddNewModifier(m.h,a,"modifier_wc_poison_slow",{duration=4.0})
+  if slowMod and slowMod.SetStackCount then slowMod:SetStackCount(count[2]) end
+ end
+ if count[3]>0 then
+  local vulnMod=u:AddNewModifier(m.h,a,"modifier_wc_poison_vuln",{duration=4.0})
+  if vulnMod and vulnMod.SetStackCount then vulnMod:SetStackCount(count[3]) end
+ end
  m:record(2,u)
 end
 function B.start(m,e)
  if B.walk(m) then m.strike={target=e.target,bonus=m.shadow or 0,at=X.now()} end
  local a=m.h:FindAbilityByName("bounty_hunter_jinada")
  m.jinPending=nil
- if a and a:GetLevel()>0 and a:IsCooldownReady() and not m.h:PassivesDisabled() and e.target and e.target.winterFoe then
+ if a and a:GetLevel()>0 and a:IsCooldownReady() and not m.h:PassivesDisabled() and e.target and (e.target.winterFoe or e.target.wcPractice) then
   m.jinPending={target=e.target,record=e.record,a=a,enabled=a:GetAutoCastState() or m.h:GetCurrentActiveAbility()==a,expires=X.now()+2}
  end
 end
@@ -430,11 +433,12 @@ local function fly(a,m,from,target,visited,isBounce,originPos)
   srcEnt=from
   srcAttach=from==h and DOTA_PROJECTILE_ATTACHMENT_ATTACK_1 or DOTA_PROJECTILE_ATTACHMENT_HITLOCATION
  elseif CreateUnitByName then
-  local aEnt=CreateUnitByName("npc_dota_thinker",startPos,false,h,h,h:GetTeamNumber())
+  local anchorPos=startPos+Vector(0,0,80)
+  local aEnt=CreateUnitByName("npc_dota_thinker",anchorPos,false,h,h,h:GetTeamNumber())
   if X.valid(aEnt) then
    anchor=aEnt
    trackAnchor(m,aEnt)
-   if aEnt.SetAbsOrigin then aEnt:SetAbsOrigin(startPos) end
+   if aEnt.SetAbsOrigin then aEnt:SetAbsOrigin(anchorPos) end
    srcEnt=aEnt
    srcAttach=DOTA_PROJECTILE_ATTACHMENT_NONE
   else
@@ -449,7 +453,7 @@ local function fly(a,m,from,target,visited,isBounce,originPos)
  m._bhFlights[a]=m._bhFlights[a] or {}
  m._bhFlights[a][id]=true
  local opts={Ability=a,Target=target,EffectName=isBounce and FX_TOSS_BOUNCE or X.fx.toss,
-  iMoveSpeed=native(a):GetSpecialValueFor("speed"),bDodgeable=true,bIsAttack=false,
+  iMoveSpeed=native(a):GetSpecialValueFor("speed"),bDodgeable=true,bIsAttack=false,bVisibleToEnemies=true,
   iSourceAttachment=srcAttach,ExtraData={flight=id}}
  if srcEnt then opts.Source=srcEnt end
  -- Omit vSourceLoc when launching from a live entity so Source + iSourceAttachment never force Z=0 feet origin.

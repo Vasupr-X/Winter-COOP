@@ -390,7 +390,7 @@ function UISync.syncPlayerHud(pid)
     maxMana = maxMp,
     scepter = (hero.HasScepter and hero:HasScepter()) and 1 or 0,
     shard = (hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard")) and 1 or 0,
-    vitalMana = { active = 0, current = mp, max = maxMp, spellCost = 0 },
+    vitalMana = { active = 0, current = mp, max = maxMp, spellCost = 0, orbiting = 0, heroEntIndex = (hero.entindex and hero:entindex()) or -1, abilities = {} },
    },
    personalGifts = { limit = 4, maxAllowed = 2, flags = "0000", canToggle = 0, slots = {} },
    abilityState = { statusText = "", metrics = {} },

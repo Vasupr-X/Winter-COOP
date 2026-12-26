@@ -1,26 +1,16 @@
 return function(R)
 local X=R.X
 local cfg=require("winter.complex_cfg")
+if LinkLuaModifier then
+ LinkLuaModifier("modifier_wc_blue","winter/modifier_wc_blue",LUA_MODIFIER_MOTION_NONE or 0)
+end
 local I,P={},{}
 R.modules.lich=I R.modules.pudge=P
-local life=R.mod("blue",{MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING,MODIFIER_EVENT_ON_MANA_GAINED,MODIFIER_PROPERTY_DISABLE_HEALING})
-function life:GetTexture() return "lich_frost_nova" end
-function life:GetModifierPercentageManacostStacking() return 100 end
--- R6 §3.14: Lich Gift 4 blocks ordinary HP healing/regen except mana-linked heals, spell leech, and Frost Shield (W) cocoon.
-function life:GetDisableHealing()
- if self.allowHeal then return 0 end
- local p=self:GetParent()
- if p and not p:IsNull() and (p:HasModifier("modifier_lich_frost_shield") or p:HasModifier("modifier_wc_frozen")) then return 0 end
- return 1
+local function getSpellVitalCost(h)
+ local maxHp=math.max(1,math.floor((tonumber(h and h.GetMaxHealth and h:GetMaxHealth()) or 1)+0.5))
+ return math.max(1,math.floor(maxHp*cfg.lich.cost+0.5))
 end
-function life:OnManaGained(e)
- if not IsServer() or self.adjust or e.unit~=self:GetParent() then return end
- if e.gain and e.gain>0 then
-  self.allowHeal=true
-  e.unit:Heal(e.gain,nil)
-  self.allowHeal=nil
- end
-end
+I.getSpellVitalCost=getSpellVitalCost
 function I.sync(m,e,h,on)
  h=h or (m and m.h)
  on=on or (m and m.on)
@@ -50,13 +40,14 @@ function I.tick(m,e,h,on)
  end
 end
 -- Fallback Lich base mana costs when GetManaCost returns 0 under 100% reduction
--- and KV/SpecialValue queries are unavailable. Exact patch-7052 numbers UNVERIFIED_IN_LOCAL_CATALOG (L3).
+-- and KV/SpecialValue queries are unavailable. Frost Nova & Sinister Gaze aligned to Valve KV;
+-- exact patch-7052 numbers for Frost Shield & Chain Frost UNVERIFIED_IN_LOCAL_CATALOG (L3).
 local LICH_BASE_MANA={
- lich_frost_nova={110,120,130,140},
+ lich_frost_nova={105,120,135,150},
  lich_frost_shield={100,110,120,130},
- lich_sinister_gaze={50,60,70,80},
+ lich_sinister_gaze={25,25,25,25},
  lich_chain_frost={180,300,420},
- wc_snow={110,120,130,140},
+ wc_snow={105,120,135,150},
  wc_orbit={180,300,420},
 }
 local LICH_SLOT_LABELS={"Q","W","E","R","D","F"}
@@ -153,6 +144,45 @@ local function syncHudNow(pid)
  if pid==nil or pid<0 then return end
  pcall(function() require("winter.ui_sync").syncPlayerHud(pid) end)
 end
+local function emitVitalManaError(h,pid,cost)
+ if pid==nil or pid<0 then return end
+ local hp=math.floor(tonumber(h and h.GetHealth and h:GetHealth()) or 0)
+ pcall(function()
+  if CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer and PlayerResource and PlayerResource.GetPlayer then
+   local pl=PlayerResource:GetPlayer(pid)
+   if pl then
+    CustomGameEventManager:Send_ServerToPlayer(pl,"wc_ui_feedback",{
+     category="vital_mana",
+     ok=0,
+     reason="not_enough_vital_mana",
+     message="Недостаточно маны ("..hp.." / "..tostring(cost)..")",
+    })
+   end
+  end
+ end)
+end
+function I.canAffordAbility(h,ab,pid)
+ if not X.valid(h) or not X.valid(ab) then return true,0 end
+ if not h.HasModifier or not h:HasModifier("modifier_wc_blue") then return true,0 end
+ local name=(ab.GetAbilityName and ab:GetAbilityName()) or ""
+ if name=="wc_exit" or name=="wc_jump" then return true,0 end
+ local rawCost=I.getBaseManaCost(ab)
+ if rawCost<=0 then return true,0 end
+ local isItem=(ab.IsItem and ab:IsItem()) and true or false
+ if pid==nil and h.GetPlayerOwnerID then
+  local okP,ownerId=pcall(h.GetPlayerOwnerID,h)
+  if okP then pid=ownerId end
+ end
+ if not isItem then
+  local toggleMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_TOGGLE") or 0
+  local behavior=(ab.GetBehaviorInt and tonumber(ab:GetBehaviorInt())) or 0
+  local isToggle=toggleMask>0 and bit and bit.band and bit.band(behavior,toggleMask)~=0
+  if not isToggle and isSecondWindFree(pid) then return true,0 end
+  local cost=getSpellVitalCost(h)
+  return (tonumber(h:GetHealth()) or 0)>=cost,cost
+ end
+ return (tonumber(h:GetHealth()) or 0)>=rawCost,rawCost
+end
 function I.computeAbilityCosts(h,pid)
  local out={}
  if not X.valid(h) then return out end
@@ -161,9 +191,8 @@ function I.computeAbilityCosts(h,pid)
   if okP then pid=ownerId end
  end
  local hp=math.max(0,math.floor(tonumber(h.GetHealth and h:GetHealth()) or 0))
- local costFrac=cfg.lich.cost
  local swFree=isSecondWindFree(pid)
- local spellHpCost=hp-math.max(1,math.floor(hp*(1-costFrac)))
+ local spellHpCost=getSpellVitalCost(h)
  local passiveMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_PASSIVE") or 0
  local toggleMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_TOGGLE") or 0
  if h.GetAbilityByIndex then
@@ -183,6 +212,7 @@ function I.computeAbilityCosts(h,pid)
       if baseMana>0 and isFree==0 then
        cost=spellHpCost
       end
+      local affordable=(isFree==1 or hp>=cost) and 1 or 0
       local cdLeft=(ab.GetCooldownTimeRemaining and tonumber(ab:GetCooldownTimeRemaining())) or 0
       local activated=(not ab.IsActivated) or (ab:IsActivated()~=false)
       out[#out+1]={
@@ -192,6 +222,7 @@ function I.computeAbilityCosts(h,pid)
        cost=cost,
        isItem=0,
        free=isFree,
+       affordable=affordable,
        ready=(cdLeft<=0 and activated) and 1 or 0,
       }
      end
@@ -206,7 +237,8 @@ function I.computeAbilityCosts(h,pid)
     local baseMana=I.getBaseManaCost(it)
     if baseMana>0 then
      local name=(it.GetAbilityName and it:GetAbilityName()) or ""
-     local cost=math.min(baseMana,math.max(0,hp-1))
+     local cost=math.floor(baseMana+0.5)
+     local affordable=(hp>=cost) and 1 or 0
      local cdLeft=(it.GetCooldownTimeRemaining and tonumber(it:GetCooldownTimeRemaining())) or 0
      local activated=(not it.IsActivated) or (it:IsActivated()~=false)
      out[#out+1]={
@@ -216,6 +248,7 @@ function I.computeAbilityCosts(h,pid)
       cost=cost,
       isItem=1,
       free=0,
+      affordable=affordable,
       ready=(cdLeft<=0 and activated) and 1 or 0,
      }
     end
@@ -246,21 +279,24 @@ function I.cast(m,e,h,on)
     end
     if consumed then
      syncHudNow(pid)
-     return
+     return true
     end
    end
   end
+  local cost=isItem and math.floor(rawCost+0.5) or getSpellVitalCost(h)
   local beforeHp=h:GetHealth()
-  local nextHp
-  if isItem then
-   nextHp=math.max(1,math.floor(beforeHp-math.min(rawCost,math.max(0,beforeHp-1))))
-  else
-   nextHp=math.max(1,math.floor(beforeHp*(1-cfg.lich.cost)))
+  if beforeHp<cost then
+   if e.ability.EndCooldown then e.ability:EndCooldown() end
+   emitVitalManaError(h,pid,cost)
+   syncHudNow(pid)
+   return false
   end
+  local nextHp=math.max(1,math.floor(beforeHp-cost))
   h:SetHealth(nextHp)
   if nextHp~=beforeHp then
    syncHudNow(pid)
   end
+  return true
  end
 end
 function I.hurt(m,e,h,on)
@@ -278,7 +314,7 @@ function I.status(m,e,h,on)
  if on and on[4]==1 and X.valid(h) and not h.wcOrbit then
   local hp=math.floor(h:GetHealth())
   local maxHp=math.floor(h:GetMaxHealth())
-  local cost=hp-math.max(1,math.floor(hp*(1-cfg.lich.cost)))
+  local cost=getSpellVitalCost(h)
   return "MP "..hp.."/"..maxHp.." · стоимость "..cost
  end
 end

@@ -679,7 +679,7 @@ function M.run()
    }
    local foe = makeUnit("foe", makeVec(200, 0, 128), 3, { winterFoe = true })
    local markMod = foe:AddNewModifier(bh, trackAb, "modifier_wc_mark", { duration = 18 })
-   assert(markMod:GetEffectName() == X.fx.scroll, "Overhead track_scroll must remain")
+   assert(markMod:GetEffectName() == "particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_shield.vpcf", "Overhead must use native track_shield")
    assert(markMod:GetEffectAttachType() == PATTACH_OVERHEAD_FOLLOW)
    assert(markMod:GetModifierIncomingDamage_Percentage() == 14)
    local sawShield, sawTrail = false, false
@@ -689,7 +689,7 @@ function M.run()
     if p.path == "particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_shield.vpcf" then sawShield = true end
     if p.path == "particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_trail.vpcf" then sawTrail = true end
    end
-   assert(sawShield and sawTrail, "modifier_wc_mark must attach track_shield and track_trail via AddParticle")
+   assert(not sawShield and sawTrail, "modifier_wc_mark must keep shield overhead via GetEffectName() and attach only track_trail via AddParticle")
 
    -- Refresh mark must NOT re-pop track_cast; fresh mark DOES pop track_cast.
    local mRefresh = { kind = "bounty_hunter", h = bh, on = { 0, 0, 0, 0 }, marks = {}, record = function() end, has = function() return false end, IsNull = function() return false end }
@@ -755,7 +755,9 @@ function M.run()
    B.mix(m, 0); B.mix(m, 4); B.mix(m, 1.5); B.mix(m, nil)
    local after = B.getMix(m)
    assert(after[1] == 3 and after[2] == 2 and after[3] == 1, "Invalid poison inputs must be ignored")
-   assert(B.status(m):find("Уязвимость") and B.status(m):find("Холод") and B.status(m):find("Урон"))
+   local st = B.status(m)
+   assert(st:find("Скидка") and st:find("Крит"), "B.status must show discount and crit")
+   assert(not st:find("Уязвимость") and not st:find("Холод") and not st:find("Урон"), "B.status must not duplicate poison queue")
   end
  end)
 
