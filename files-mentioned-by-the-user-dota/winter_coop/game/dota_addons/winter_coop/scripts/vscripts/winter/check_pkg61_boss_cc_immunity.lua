@@ -36,16 +36,18 @@ local function cloneTable(t)
 end
 
 local function readAddonFile(relPath)
- local candidates = {
-  "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/" .. relPath,
-  "E:/Projects/tempdoner/.worktrees/pkg61-boss-cc/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/" .. relPath,
- }
- for _, p in ipairs(candidates) do
-  local f = io.open(p, "r")
-  if f then
-   local s = f:read("*a")
-   f:close()
-   return s
+ -- Prefer the addon root containing this test script so -RepoRoot worktree runs never read another checkout.
+ local info = debug and debug.getinfo and debug.getinfo(1, "S")
+ if info and type(info.source) == "string" then
+  local src = info.source:gsub("^@", ""):gsub("\\", "/")
+  local base = src:match("^(.-)/scripts/vscripts/")
+  if base then
+   local f = io.open(base .. "/" .. relPath, "r")
+   if f then
+    local s = f:read("*a")
+    f:close()
+    return s
+   end
   end
  end
  -- Derive addon root from package.path if present
@@ -59,6 +61,12 @@ local function readAddonFile(relPath)
     return s
    end
   end
+ end
+ local f = io.open("files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/" .. relPath, "r")
+ if f then
+  local s = f:read("*a")
+  f:close()
+  return s
  end
  return nil
 end
@@ -689,13 +697,90 @@ local function runSuite()
    local swept = BossImmunity.sweepHostileCC(testBoss)
    assert(swept == 1 and not testBoss:HasModifier(modName), "Layer 2 sweep failed to remove " .. modName)
   end
-  assert(blockedCount >= 60, "Expected full BLOCKED_MODIFIERS coverage, got " .. blockedCount)
+  assert(blockedCount >= 110, "Expected expanded BLOCKED_MODIFIERS coverage, got " .. blockedCount)
 
   -- Pattern-matched unknown hostile CC modifiers
-  for _, patMod in ipairs({ "modifier_custom_boss_stun", "modifier_evil_fear_wave", "modifier_foo_knockback_test", "modifier_new_root_trap" }) do
+  for _, patMod in ipairs({
+   "modifier_custom_boss_stun",
+   "modifier_evil_fear_wave",
+   "modifier_foo_knockback_test",
+   "modifier_new_root_trap",
+   "modifier_custom_silence",
+   "modifier_custom_silence_debuff",
+   "modifier_custom_silenced",
+  }) do
    assert(testBoss:AddNewModifier(hero, nil, patMod, { duration = 2.0 }) == nil, "Pattern failed to block " .. patMod)
    testBoss:AddRawModifierNoFilter(hero, nil, patMod, { duration = 2.0 })
    assert(BossImmunity.sweepHostileCC(testBoss) == 1, "Sweep failed pattern mod " .. patMod)
+  end
+
+  -- Red-Team Review MAJOR #1: nil / -1 / destroyed caster MUST NOT fail open in Layer 1 or Layer 2.
+  for _, badCasterIdx in ipairs({ nil, -1 }) do
+   local label = tostring(badCasterIdx)
+   assert(BossImmunity.filterModifierGained({
+    name_const = "modifier_faceless_void_chronosphere_freeze",
+    entindex_parent_const = testBoss._idx,
+    entindex_caster_const = badCasterIdx,
+   }) == false, "Layer 1 failed open on chronosphere freeze with caster=" .. label)
+   assert(BossImmunity.filterModifierGained({
+    name_const = "modifier_stunned",
+    entindex_parent_const = testBoss._idx,
+    entindex_caster_const = badCasterIdx,
+   }) == false, "Layer 1 failed open on stun with caster=" .. label)
+   assert(BossImmunity.filterModifierGained({
+    name_const = "modifier_wc_aa_boss_disarm",
+    entindex_parent_const = testBoss._idx,
+    entindex_caster_const = badCasterIdx,
+   }) == true, "Layer 1 blocked BOSS_SELF_STATE_MODIFIERS with caster=" .. label)
+   assert(BossImmunity.filterModifierGained({
+    name_const = "modifier_silencer_arcane_curse",
+    entindex_parent_const = testBoss._idx,
+    entindex_caster_const = badCasterIdx,
+   }) == true, "Layer 1 blocked ALLOWED_NON_CC_MODIFIERS with caster=" .. label)
+  end
+
+  -- Layer 2 sweep with destroyed/null caster + Minor #5 pcall isolation when a mod:Destroy() throws.
+  local deadCaster = makeUnit("npc_dota_hero_enigma", DOTA_TEAM_GOODGUYS, makeVec(0, 0, 0), { isHero = true })
+  deadCaster._null = true
+  testBoss:AddRawModifierNoFilter(deadCaster, nil, "modifier_enigma_black_hole_pull", { duration = 4.0 })
+  assert(BossImmunity.sweepHostileCC(testBoss) == 1 and not testBoss:HasModifier("modifier_enigma_black_hole_pull"),
+   "Layer 2 sweep failed open on destroyed caster for black_hole_pull")
+  local secondHostile = testBoss:AddRawModifierNoFilter(nil, nil, "modifier_stunned", { duration = 2.0 })
+  local throwingHostile = testBoss:AddRawModifierNoFilter(nil, nil, "modifier_enigma_black_hole_pull", { duration = 4.0 })
+  throwingHostile.Destroy = function() error("simulated modifier Destroy error") end
+  local sweptAfterThrow = BossImmunity.sweepHostileCC(testBoss)
+  assert(sweptAfterThrow == 1 and not testBoss:HasModifier("modifier_stunned"),
+   "Layer 2 sweep aborted after throwing mod:Destroy()")
+  -- Clean up throwing mod directly so subsequent sweep assertions start clean.
+  for i = #testBoss._mods, 1, -1 do
+   if testBoss._mods[i] == throwingHostile then table.remove(testBoss._mods, i) end
+  end
+
+  -- Red-Team Review MAJOR #3: explicit spot-checks for item CC, modifier_wc_rage, and native disables.
+  for _, reqBlocked in ipairs({
+   "modifier_item_bloodthorn_debuff",
+   "modifier_item_rod_of_atos_debuff",
+   "modifier_item_nullifier_mute",
+   "modifier_wc_rage",
+   "modifier_enigma_malefice",
+   "modifier_puck_dream_coil",
+   "modifier_silencer_last_word_disarm",
+  }) do
+   assert(BossImmunity.BLOCKED_MODIFIERS[reqBlocked] == true, "Missing from BLOCKED_MODIFIERS: " .. reqBlocked)
+   assert(testBoss:AddNewModifier(hero, nil, reqBlocked, { duration = 2.0 }) == nil, "Failed to block " .. reqBlocked)
+  end
+
+  -- Red-Team Review MAJOR #4: safe suffixes (_aura / _damage / _slow) MUST NOT override BLOCKED_TOKENS.
+  for _, maskedCC in ipairs({
+   "modifier_enigma_black_hole_pull_aura",
+   "modifier_custom_stun_damage",
+   "modifier_custom_fear_aura",
+   "modifier_custom_boss_stun_slow",
+  }) do
+   assert(testBoss:AddNewModifier(hero, nil, maskedCC, { duration = 2.0 }) == nil,
+    "Suffix heuristic wrongly bypassed BLOCKED_TOKENS for " .. maskedCC)
+   testBoss:AddRawModifierNoFilter(hero, nil, maskedCC, { duration = 2.0 })
+   assert(BossImmunity.sweepHostileCC(testBoss) == 1, "Sweep failed masked CC " .. maskedCC)
   end
 
   -- Normal creeps and sparring bots STILL receive hostile CC!
@@ -719,8 +804,24 @@ local function runSuite()
    local m = testBoss:AddNewModifier(hero, nil, allowedName, { duration = 4.0 })
    assert(m ~= nil, "Allowed non-CC modifier was wrongly blocked: " .. allowedName)
   end
-  for _, safePat in ipairs({ "modifier_custom_boss_stun_slow", "modifier_silencer_custom_curse", "modifier_custom_armor_debuff_dmg" }) do
-   assert(testBoss:AddNewModifier(hero, nil, safePat, { duration = 4.0 }) ~= nil, "Safe suffix was wrongly blocked: " .. safePat)
+  -- Red-Team Review MAJOR #2: Silencer non-CC debuffs (including uncatalogued modifier_silencer_*) MUST pass
+  -- filter & sweep without false-positive on "silence", while Global Silence / Last Word Disarm / mute stay blocked.
+  for _, silAllowed in ipairs({
+   "modifier_silencer_int_steal",
+   "modifier_silencer_brain_drain",
+   "modifier_silencer_glaives_of_wisdom_debuff",
+   "modifier_silencer_custom_debuff",
+   "modifier_silencer_custom_curse",
+   "modifier_custom_armor_debuff_dmg",
+  }) do
+   assert(testBoss:AddNewModifier(hero, nil, silAllowed, { duration = 4.0 }) ~= nil, "Non-CC debuff wrongly blocked: " .. silAllowed)
+  end
+  for _, silBlocked in ipairs({
+   "modifier_silencer_global_silence",
+   "modifier_silencer_last_word_disarm",
+   "modifier_winter_mute",
+  }) do
+   assert(testBoss:AddNewModifier(hero, nil, silBlocked, { duration = 4.0 }) == nil, "Silencer CC wrongly allowed: " .. silBlocked)
   end
   assert(BossImmunity.sweepHostileCC(testBoss) == 0, "sweepHostileCC must NEVER strip allowed non-CC debuffs")
 
@@ -1073,10 +1174,17 @@ local function runSuite()
    "scripts/vscripts/winter/bosses/jakiro.lua",
    "scripts/vscripts/winter/bosses/enigma.lua",
    "scripts/vscripts/winter/bosses/razor.lua",
+   "scripts/vscripts/winter/test_tools.lua",
   }) do
    local txt = readAddonFile(rel)
    assert(txt and txt:find("BossImmunity%.apply%(", 1), "Missing BossImmunity.apply in " .. rel)
   end
+  local momSrc = readAddonFile("scripts/vscripts/winter/momentum.lua")
+  assert(momSrc and momSrc:find("not BossImmunity%.isBoss%(u%)", 1) and not momSrc:find("not u%.boss", 1),
+   "momentum.lua must guard onslaught knockback/stun with BossImmunity.isBoss(u)")
+  local synSrc = readAddonFile("scripts/vscripts/winter/synthesis.lua")
+  assert(synSrc and synSrc:find('not BossImmunity%.isBoss%(v%) then R%.buff%(h,v,"quiet"', 1),
+   "synthesis.lua R1720 must guard quiet buff with BossImmunity.isBoss(v)")
   local ru = readAddonFile("resource/addon_russian.txt")
   assert(ru and ru:find("DOTA_Tooltip_modifier_wc_boss_cc_immune", 1, true) and ru:find("DOTA_Tooltip_modifier_wc_boss_cc_immune_Description", 1, true), "Missing Russian tooltip for modifier_wc_boss_cc_immune")
 

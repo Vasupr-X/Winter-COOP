@@ -3,6 +3,7 @@
 -- Strictly restricted to test mode; all permission checks are enforced on the server.
 local Mode=require("winter.mode_cfg")
 local Mods=require("winter.test_tools_modifiers")
+local BossImmunity=require("winter.boss_immunity")
 
 local TT={}
 TT.__index=TT
@@ -760,6 +761,7 @@ function TT:spawnCatalogUnit(kind,side,count,anchorHero,posOverride)
    u.wcAiPaused=not self.rules.enemyAiEnabled
    self:_trackSpawnedUnit(u,kind,side)
    if spec.onSpawn then pcall(spec.onSpawn,u,self,side) end
+   BossImmunity.apply(u)
    spawned[#spawned+1]=u
   end
  end

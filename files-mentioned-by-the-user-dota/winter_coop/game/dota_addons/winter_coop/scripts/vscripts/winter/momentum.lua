@@ -1,6 +1,7 @@
 return function(R)
 local X=R.X
 local cfg=require("winter.complex_cfg")
+local BossImmunity=require("winter.boss_immunity")
 local C=cfg.run
 X.fx.rush="particles/units/heroes/hero_primal_beast/primal_beast_onslaught_charge_active.vpcf"
 local P,S={},{}
@@ -103,7 +104,7 @@ function P.tick(m,e,h,on)
   X.pop("eat",upos,190) X.pop("slam",upos,190) u:EmitSound("Hero_PrimalBeast.Onslaught.Hit")
   if not shaken and ScreenShake then shaken=true ScreenShake(upos,8,90,0.28,700,0,true) end
   X.hurt(h,a,u,a:GetSpecialValueFor("knockback_damage"),true)
-  if X.live(u) and not u.boss then
+  if X.live(u) and not BossImmunity.isBoss(u) then
    local d=R.val(a,"knockback_duration",.2)
    u:AddNewModifier(h,a,"modifier_knockback",{duration=d,knockback_duration=d,knockback_distance=R.val(a,"knockback_distance",200),knockback_height=60,center_x=p.x,center_y=p.y,center_z=p.z})
    u:AddNewModifier(h,a,"modifier_stunned",{duration=a:GetSpecialValueFor("stun_duration")})

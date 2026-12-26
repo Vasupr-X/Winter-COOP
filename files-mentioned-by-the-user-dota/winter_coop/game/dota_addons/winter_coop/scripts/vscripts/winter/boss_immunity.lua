@@ -43,11 +43,30 @@ BossImmunity.SPECIAL_NPC_UNIT_NAMES = {
  npc_winter_old_year = true,
 }
 
+-- Boss self-state modifiers that must always remain allowed even if caster is nil / -1 / destroyed.
+BossImmunity.BOSS_SELF_STATE_MODIFIERS = {
+ modifier_wc_boss_cc_immune = true,
+ modifier_wc_aa_boss_disarm = true,
+ modifier_wc_ogre_action_lock = true,
+ modifier_wc_ogre_channel = true,
+ modifier_wc_ogre_frost_shield = true,
+ modifier_wc_treant_guise = true,
+ modifier_wc_treant_living_armor = true,
+ modifier_wc_et_cast_lock = true,
+ modifier_wc_et_return = true,
+ modifier_wc_et_order_body = true,
+ modifier_wc_et_order_spirit = true,
+}
+
 -- Explicit allowlist: non-CC debuffs, DoTs, slows, curses, marks, armor/MR shreds, and boss mechanics
 -- that MUST NEVER be blocked on bosses.
 BossImmunity.ALLOWED_NON_CC_MODIFIERS = {
  modifier_silencer_curse_of_the_silent = true,
  modifier_silencer_arcane_curse = true,
+ modifier_silencer_int_steal = true,
+ modifier_silencer_brain_drain = true,
+ modifier_silencer_glaives_of_wisdom_debuff = true,
+ modifier_silencer_last_word = true,
  modifier_batrider_sticky_napalm = true,
  modifier_wc_bat_burn = true,
  modifier_wc_gas = true,
@@ -82,6 +101,7 @@ BossImmunity.BLOCKED_MODIFIERS = {
  modifier_bashed = true,
  modifier_silence = true,
  modifier_silencer_global_silence = true,
+ modifier_silencer_last_word_disarm = true,
  modifier_disarmed = true,
  modifier_rooted = true,
  modifier_sheepstick_debuff = true,
@@ -127,10 +147,62 @@ BossImmunity.BLOCKED_MODIFIERS = {
  modifier_tiny_toss = true,
  modifier_force_staff_active = true,
  modifier_item_hurricane_pike_active = true,
+ modifier_item_rod_of_atos_debuff = true,
+ modifier_item_gungnir_debuff = true,
+ modifier_item_orchid_malevolence_debuff = true,
+ modifier_item_bloodthorn_debuff = true,
+ modifier_item_heavens_halberd_debuff = true,
+ modifier_item_abyssal_blade_debuff = true,
+ modifier_item_nullifier_mute = true,
+ modifier_item_ethereal_blade_ethereal = true,
+ modifier_item_sheepstick_debuff = true,
+ modifier_item_eul_cyclone = true,
+ modifier_item_wind_waker_cyclone = true,
  modifier_item_cyclone = true,
  modifier_cyclone = true,
  modifier_tornado_tempest = true,
  modifier_knockback = true,
+ modifier_enigma_malefice = true,
+ modifier_shadow_shaman_voodoo = true,
+ modifier_shadow_shaman_shackles = true,
+ modifier_lion_voodoo = true,
+ modifier_lion_impale = true,
+ modifier_nyx_assassin_impale = true,
+ modifier_crystal_maiden_frostbite = true,
+ modifier_ember_spirit_searing_chains = true,
+ modifier_naga_siren_ensnare = true,
+ modifier_treant_overgrowth = true,
+ modifier_meepo_earthbind = true,
+ modifier_abyssal_underlord_pit_of_malice_ensare = true,
+ modifier_skywrath_mage_ancient_seal = true,
+ modifier_invoker_cold_snap = true,
+ modifier_invoker_tornado = true,
+ modifier_invoker_deafening_blast_knockback = true,
+ modifier_dark_seer_vacuum = true,
+ modifier_mars_arena_of_blood_leash = true,
+ modifier_hoodwink_bushwhack_trap = true,
+ modifier_pugna_decrepify = true,
+ modifier_void_spirit_aether_remnant_pull = true,
+ modifier_storm_spirit_electric_vortex_pull = true,
+ modifier_obsidian_destroyer_astral_imprisonment_prison = true,
+ modifier_shadow_demon_disruption = true,
+ modifier_kunkka_x_marks_the_spot = true,
+ modifier_kunkka_torrent = true,
+ modifier_disruptor_glimpse = true,
+ modifier_disruptor_static_storm = true,
+ modifier_slark_pounce_leash = true,
+ modifier_puck_dream_coil = true,
+ modifier_magnataur_skewer_impact = true,
+ modifier_magnataur_reverse_polarity = true,
+ modifier_doom_bringer_doom = true,
+ modifier_spirit_breaker_charge_of_darkness = true,
+ modifier_spirit_breaker_nether_strike = true,
+ modifier_tusk_snowball_target = true,
+ modifier_brewmaster_storm_cyclone = true,
+ modifier_windrunner_shackle_shot = true,
+ modifier_rattletrap_cog_push = true,
+ modifier_vengefulspirit_nether_swap = true,
+ modifier_oracle_fortunes_end_purge = true,
 
  -- Custom modifier_wc_* CC / Displacement
  modifier_wc_flight = true,
@@ -146,13 +218,17 @@ BossImmunity.BLOCKED_MODIFIERS = {
  modifier_wc_tiny_knockback = true,
  modifier_wc_ogre_push = true,
  modifier_wc_nap = true,
+ modifier_wc_rage = true,
 }
 
 -- Conservative pattern fallback for uncatalogued hostile CC modifiers.
+-- Use "_silence" (bounded against "_silencer_") and "silenced" so uncatalogued modifier_silencer_*
+-- non-CC debuffs are never false-positived.
 local BLOCKED_TOKENS = {
  "stun",
  "bash",
- "silence",
+ "_silence",
+ "silenced",
  "disarm",
  "root",
  "hex",
@@ -172,24 +248,6 @@ local BLOCKED_TOKENS = {
  "pulverize",
  "flaming_lasso",
  "fiends_grip",
-}
-
-local SAFE_NON_CC_TOKENS = {
- "_slow",
- "_burn",
- "_curse",
- "_armor",
- "_mark",
- "_poison",
- "_damage",
- "_dot",
- "_regen",
- "_heal",
- "_track",
- "_napalm",
- "_aura",
- "_amp",
- "_debuff_dmg",
 }
 
 local function isValid(u)
@@ -252,11 +310,14 @@ end
 function BossImmunity.isBlockedByPattern(modName)
  if type(modName) ~= "string" or modName == "" then return false end
  local lower = string.lower(modName)
- for _, safe in ipairs(SAFE_NON_CC_TOKENS) do
-  if lower:find(safe, 1, true) then return false end
- end
+ -- Evaluate BLOCKED_TOKENS first; safe exceptions belong strictly in ALLOWED_NON_CC_MODIFIERS
+ -- and BOSS_SELF_STATE_MODIFIERS so suffixes like _aura/_damage never mask hostile CC.
  for _, tok in ipairs(BLOCKED_TOKENS) do
-  if lower:find(tok, 1, true) then return true end
+  if tok == "_silence" then
+   if lower:find("_silence[^%a]") or lower:sub(-8) == "_silence" then return true end
+  elseif lower:find(tok, 1, true) then
+   return true
+  end
  end
  return false
 end
@@ -265,12 +326,15 @@ function BossImmunity.isBlockedModifier(modName, parent, caster)
  if type(modName) ~= "string" or modName == "" then return false end
  if modName == BossImmunity.MODIFIER_NAME then return false end
  if not BossImmunity.isBoss(parent) then return false end
- -- Self / same-team bypass: preserves ALL boss self-states (disarm, action lock, channel, shield, guise, return, etc.)
- if not isValid(caster) or caster == parent then return false end
- if caster.GetTeamNumber and parent.GetTeamNumber and caster:GetTeamNumber() == parent:GetTeamNumber() then
-  return false
- end
+ if BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName] then return false end
  if BossImmunity.ALLOWED_NON_CC_MODIFIERS[modName] then return false end
+ -- Self / same-team bypass applies ONLY when caster is valid (never fail open on nil / -1 / destroyed caster).
+ if isValid(caster) then
+  if caster == parent then return false end
+  if caster.GetTeamNumber and parent.GetTeamNumber and caster:GetTeamNumber() == parent:GetTeamNumber() then
+   return false
+  end
+ end
  if BossImmunity.BLOCKED_MODIFIERS[modName] then return true end
  return BossImmunity.isBlockedByPattern(modName)
 end
@@ -302,8 +366,8 @@ function BossImmunity.sweepHostileCC(parent)
    local name = mod.GetName and mod:GetName() or nil
    local caster = mod.GetCaster and mod:GetCaster() or nil
    if BossImmunity.isBlockedModifier(name, parent, caster) and mod.Destroy then
-    mod:Destroy()
-    removed = removed + 1
+    local ok = pcall(mod.Destroy, mod)
+    if ok then removed = removed + 1 end
    end
   end
  end

@@ -277,7 +277,7 @@ local function expand(c,u,p)
   R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) if v:GetHealth()<v:GetMaxHealth() then allies[#allies+1]=v end end)
   local scale=count/math.max(1,count+#allies)
   for _,v in ipairs(allies) do X.pop("healJ",nil,nil,v) v:Heal(val(b,"heal_amount",500)*scale,b) end
-  R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) R.buff(h,v,"quiet",val(a,"duration",5)*(1-scale),b) end)
+  R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) if not BossImmunity.isBoss(v) then R.buff(h,v,"quiet",val(a,"duration",5)*(1-scale),b) end end)
  elseif id=="R1301" then
   local hp=h:GetHealth()
   X.timer(h,.1,function()
