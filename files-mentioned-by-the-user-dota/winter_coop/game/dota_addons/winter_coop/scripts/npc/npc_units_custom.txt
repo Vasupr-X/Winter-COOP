@@ -944,8 +944,8 @@
  "npc_winter_treant_ent"
  {
   "BaseClass" "npc_dota_creature"
-  "Model" "models/heroes/furion/treant.vmdl"
-  "ModelScale" "1.05"
+  "Model" "models/items/furion/treant/treant_cis/treant_cis.vmdl"
+  "ModelScale" "1.15"
   "Level" "4"
   "StatusHealth" "650"
   "ArmorPhysical" "2"

@@ -452,7 +452,7 @@ end
 
 function modifier_wc_enigma_scepter_pull:ApplyParams(kv)
  self.pullSpeed = math.max(0, tonumber(kv and kv.pull_speed) or 150)
- self.radius = math.max(100, tonumber(kv and kv.radius) or 2500)
+ self.radius = math.max(100, tonumber(kv and kv.radius) or 3750)
  self.centerX = tonumber(kv and kv.center_x) or 0
  self.centerY = tonumber(kv and kv.center_y) or 0
  self.courtLimit = math.max(400, tonumber(kv and kv.court_limit) or 2780)
@@ -488,7 +488,7 @@ function modifier_wc_enigma_scepter_pull:OnIntervalThink()
  local dx = cPos.x - cur.x
  local dy = cPos.y - cur.y
  local dist = math.sqrt(dx * dx + dy * dy)
- if dist > (self.radius or 2500) then
+ if dist > (self.radius or 3750) then
   self:Destroy()
   return
  end

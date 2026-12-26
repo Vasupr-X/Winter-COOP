@@ -1554,7 +1554,7 @@ do
             end
         end
         assert(tt:execute(0,"boss.extra.et_spirits",{}))
-        assert(#st.spirits==6 and not ET.castEarthSplitter(m,st,"cross_split"))
+        assert(#st.spirits==ET.CFG.spiritCount and not ET.castEarthSplitter(m,st,"cross_split"))
         local first=st.spirits[1].unit
         step(10)
         -- After 0.4s castPoint lock, Titan is free even while spirits act independently.
@@ -1703,41 +1703,38 @@ do
             local st=assert(m.active.etState)
             local plans=ET.planSpirits(st)
             assert(#plans==ET.CFG.spiritCount,"expected "..ET.CFG.spiritCount.." spirits, got "..#plans)
-            local pursueCount,anchorCount=0,0
-            local seenHero={}
+            local pursueCount,interceptCount=0,0
+            local coveredHero={}
+            local tileSeen={}
             for _,pl in ipairs(plans) do
-                if pl.mode=="pursue" then
+                if pl.role=="pursuer" or pl.mode=="pursue" then
                     pursueCount=pursueCount+1
-                    assert(pl.targetHero and not seenHero[pl.targetHero],"each living hero must get 1 pursuer")
-                    seenHero[pl.targetHero]=true
-                elseif pl.mode=="anchor" then
-                    anchorCount=anchorCount+1
+                    assert(pl.targetHero,"pursuer must target a living hero")
+                    coveredHero[pl.targetHero]=true
+                elseif pl.role=="interceptor" or pl.mode=="intercept" or pl.mode=="anchor" then
+                    interceptCount=interceptCount+1
                 else
-                    error("unexpected spirit mode: "..tostring(pl.mode))
+                    error("unexpected spirit role/mode: "..tostring(pl.role).."/"..tostring(pl.mode))
+                end
+                if pl.tile and pl.tile.id then
+                    assert(not tileSeen[pl.tile.id],"duplicate tile planned across sibling spirits: "..tostring(pl.tile.id))
+                    tileSeen[pl.tile.id]=true
                 end
             end
-            assert(pursueCount==#heroPositions,"pursueCount="..pursueCount.." expected "..#heroPositions)
-            assert(anchorCount==ET.CFG.spiritCount-#heroPositions,"anchorCount="..anchorCount)
-            -- Verify pairwise separation (anchors vs all destinations; all pairs when heroes are spread)
-            for i=1,#plans do
-                for j=i+1,#plans do
-                    if checkAllPairs or plans[i].mode=="anchor" or plans[j].mode=="anchor" then
-                        local d=(plans[i].dest-plans[j].dest):Length2D()
-                        assert(d>=ET.CFG.minSpiritSeparation-1e-3,
-                            string.format("spirit cluster detected: #%d (%s) and #%d (%s) dist=%.1f < %.1f",
-                                i,plans[i].mode,j,plans[j].mode,d,ET.CFG.minSpiritSeparation))
-                    end
-                end
-            end
+            assert(pursueCount==4,"pursueCount="..pursueCount.." expected 4 (Package 6 §1)")
+            assert(interceptCount==4,"interceptCount="..interceptCount.." expected 4 (Package 6 §1)")
+            local uniqueCovered=0
+            for _ in pairs(coveredHero) do uniqueCovered=uniqueCovered+1 end
+            assert(uniqueCovered==math.min(4,#heroPositions),"all living heroes (up to 4) must be pursued")
             assert(ET.castAstralSpirits(m,st))
             assert(#st.spirits==ET.CFG.spiritCount)
             m:abort("dist_check")
         end
-        -- 1-hero encounter: 1 pursuer + 5 distinct arena anchors
+        -- 1-hero encounter: 4 pursuers (round-robin on living hero) + 4 interceptors
         verifySpawn({Vector(240,0,-128)},true)
-        -- 4-hero spread encounter: 4 pursuers + 2 distinct intermediate anchors
+        -- 4-hero spread encounter: 4 pursuers (1 per hero) + 4 distinct interceptors
         verifySpawn({Vector(960,0,-128),Vector(0,-960,-128),Vector(-960,0,-128),Vector(0,960,-128)},true)
-        -- 4-hero stacked encounter: 4 pursuers + 2 well-separated arena anchors
+        -- 4-hero stacked encounter: 4 pursuers + 4 interceptors targeting distinct intact tiles
         verifySpawn({Vector(100,100,-128),Vector(130,100,-128),Vector(100,130,-128),Vector(130,130,-128)},false)
         -- 0-living-hero graceful false + intact inner tile preference after outer ring collapses
         do
@@ -1751,7 +1748,7 @@ do
             -- 0 living heroes -> graceful empty plan & false cast
             h:ForceKill(false)
             assert(#ET.planSpirits(st)==0 and ET.castAstralSpirits(m,st)==false,"0 living heroes must return false gracefully")
-            -- Respawn hero and collapse all outer ring tiles (|gx|==2 or |gy|==2): anchors must prefer intact inner tiles
+            -- Respawn hero and collapse all outer ring tiles (|gx|==2 or |gy|==2): interceptors must prefer intact inner tiles
             h:RespawnHero(); h:SetAbsOrigin(Vector(0,0,-128))
             for _,t in pairs(st.tiles) do
                 if math.abs(t.gx)==2 or math.abs(t.gy)==2 then Floor.drop(m,st,t) end
@@ -1759,12 +1756,12 @@ do
             local plans=ET.planSpirits(st)
             assert(#plans==ET.CFG.spiritCount)
             for _,pl in ipairs(plans) do
-                if pl.mode=="anchor" then
+                if pl.role=="interceptor" or pl.mode=="intercept" or pl.mode=="anchor" then
                     local onIntact=false
                     for _,t in pairs(st.tiles) do
                         if not t.collapsed and ET.isInsideTile(pl.dest,t) then onIntact=true; break end
                     end
-                    assert(onIntact,"anchor must prefer intact inner tile over collapsed outer compass point")
+                    assert(onIntact,"interceptor must prefer intact inner tile over collapsed outer ring")
                 end
             end
             m:abort("zero_and_inner_check")
@@ -1772,7 +1769,7 @@ do
         env.assertTitanCleanup()
         assert(#env.doubleDestroyedParticles==0)
     end)
-    record(ok and "PASS" or "FAIL","L2_ET_MULTI_SPIRIT_DISTRIBUTION",ok and "1-hero & 4-hero distribution verified with 6 spirits and minSpiritSeparation" or tostring(err))
+    record(ok and "PASS" or "FAIL","L2_ET_MULTI_SPIRIT_DISTRIBUTION",ok and "1-hero & 4-hero distribution verified with 8 spirits (4 pursuers + 4 interceptors)" or tostring(err))
 end
 
 -- ============================================================================
@@ -2766,6 +2763,10 @@ local suites = {
     { mod = "winter.check_pkg5_encounters_lifecycle" },
     { mod = "winter.check_pkg5_greevils" },
     { mod = "winter.check_pkg5_oldyear" },
+    { mod = "winter.check_pkg6_et_8spirits" },
+    { mod = "winter.check_pkg6_treant_ents" },
+    { mod = "winter.check_pkg6_aa_enigma_calling" },
+    { mod = "winter.check_pkg6_io_empathy" },
     { mod = "winter.check_test_tools" },
     { mod = "winter.check_gifts", pre = function() require("winter.gifts") end },
     { mod = "winter.check_pack" },
@@ -3963,6 +3964,9 @@ do
             local u = { _team = team, _hero = hero, _hp = 1000, _mods = {}, _id = math.random(1000, 999999) }
             function u:IsNull() return false end
             function u:IsAlive() return self._hp > 0 end
+            function u:GetHealth() return self._hp end
+            function u:SetHealth(v) self._hp = v end
+            function u:GetMaxHealth() return 1000 end
             function u:IsRealHero() return self._hero end
             function u:GetTeamNumber() return self._team end
             function u:entindex() return self._id end
@@ -3979,13 +3983,12 @@ do
         local enemy = mkUnit(DOTA_TEAM_BADGUYS, true)
         local im = { h = ioH, on = { [1] = 1, [3] = 1 }, links = { [ally1] = 1, [ally2] = 2 } }
 
-        -- KB §17.3.17 (Package 5 §12 reconciliation): Single-target allied positive buff (e.g. Glimmer Cape)
-        -- MUST split duration across linked heroes (with 2 allies: 70% + 15%/2 = 77.5% -> 4.65s of 6.0s),
-        -- while self/passive/Io-native/Shallow Grave buffs MUST NOT split!
+        -- Package 6 §6 [У]: Positive effects (including Glimmer Cape, Solar Crest, Bloodlust, etc.)
+        -- are NEVER split under any circumstances; only single-target negative debuffs split.
         local allyBuffFt = { parent = ally1, caster = ally2, name_const = "modifier_item_glimmer_cape_fade", duration = 6.0 }
         local aAllow, aPlan = Io.filterModifierGained(im, allyBuffFt)
-        assert(aAllow == true and aPlan and aPlan.applied == true and math.abs(allyBuffFt.duration - 4.65) < 0.01,
-            "KB §17.3.17: single-target allied Glimmer Cape buff must split 6.0s -> 4.65s (77.5%) primary + copies across 2 linked allies")
+        assert(aAllow == true and aPlan == nil and allyBuffFt.duration == 6.0,
+            "Package 6 §6: positive Glimmer Cape buff must NEVER split")
         local selfBuffFt = { parent = ally1, caster = ally1, name_const = "modifier_item_glimmer_cape_fade", duration = 6.0 }
         local sAllow, sPlan = Io.filterModifierGained(im, selfBuffFt)
         assert(sAllow == true and sPlan == nil and selfBuffFt.duration == 6.0,
@@ -3995,10 +3998,13 @@ do
         assert(pAllow == true and pPlan == nil and passiveBuffFt.duration == 4.0,
             "Non-whitelisted item buff must NOT split")
 
-        -- M1/M6: Self-damage and nil-attacker damage MUST NOT split!
+        -- Package 6 §6 [У]: Genuine self-damage & friendly damage DO split; self-HPLOSS HP-cost & nil-attacker stay blocked!
         local selfDmgFt = { victim = ally1, attacker = ally1, damage = 200 }
         local sRes = Io.filterDamage(im, selfDmgFt)
-        assert(sRes.applied == false and selfDmgFt.damage == 200, "Opus Io M1: self-damage must NOT be split by Empathy")
+        assert(sRes.applied == true and math.abs(selfDmgFt.damage - 155) < 0.01, "Package 6 §6: genuine self-damage must split 77.5% on 2-ally link")
+        local hpCostFt = { victim = ally1, attacker = ally1, damage = 200, damage_flags = DOTA_DAMAGE_FLAG_HPLOSS or 16 }
+        local hRes = Io.filterDamage(im, hpCostFt)
+        assert(hRes.applied == false and hpCostFt.damage == 200, "Package 6 §6: self HPLOSS HP-cost must NOT split")
         local nilAtkFt = { victim = ally1, attacker = nil, damage = 200 }
         local nRes = Io.filterDamage(im, nilAtkFt)
         assert(nRes.applied == false and nilAtkFt.damage == 200, "Opus Io M6: nil-attacker damage must NOT be redirected by Empathy")
@@ -4012,7 +4018,7 @@ do
         assert(p2 == nil and aoe2.duration == 4.0, "Opus Io M2: same-frame nil-ability AoE stun on 2nd linked hero must NOT double-split")
     end)
     record(ok and "PASS" or "FAIL", "L2_PKG4_OPUS_SUPPORT_FIXES",
-        ok and "Verified Opus Brew C1/M2 (no 1HP immortality, shell invuln) and Opus Io C1/M1/M2/M6 (ally-buff block, enemy-attacker guard, same-frame AoE dedup)" or tostring(err))
+        ok and "Verified Opus Brew C1/M2 (no 1HP immortality, shell invuln) and Package 6 §6 Io Empathy (0 positive splits, self/friendly dmg split, HPLOSS/nil blocked, same-frame AoE dedup)" or tostring(err))
 end
 
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))
