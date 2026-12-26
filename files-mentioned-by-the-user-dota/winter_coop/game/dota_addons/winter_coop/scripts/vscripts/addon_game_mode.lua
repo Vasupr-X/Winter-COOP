@@ -7,6 +7,7 @@ local Mode=require("winter.mode_cfg")
 local Commons=require("winter.common_gifts")
 local Campaign=require("winter.progression")
 local Evac=require("winter.evacuation")
+local OldYear=require("winter.old_year")
 local Economy=require("winter.economy")
 local Snowflakes=require("winter.snowflakes")
 local NPCs=require("winter.npcs")
@@ -28,7 +29,7 @@ local s,team=R.new(),{}
 local participants,nextOrder,last=0,0,""
 local snow="particles/rain_fx/snow.vpcf"
 function Precache(ctx) require("winter.roster").precache(ctx) require("winter.third").precache(ctx) require("winter.second").precache(ctx) require("winter.pack_common").precache(ctx) H.precache(ctx)
- C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx) require("winter.bosses.treant").precache(ctx) require("winter.bosses.pack_extra").precache(ctx) Evac.precache(ctx)
+ C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx) require("winter.bosses.treant").precache(ctx) require("winter.bosses.pack_extra").precache(ctx) Evac.precache(ctx) OldYear.precache(ctx)
  PrecacheResource("particle",snow,ctx)
  for _,unit in ipairs({"npc_dota_hero_pudge","npc_dota_earth_spirit_stone","npc_dota_warlock_golem_2"}) do
   PrecacheUnitByNameSync(unit,ctx)
@@ -293,10 +294,20 @@ local function tick()
   Encounters:abort(s.phase) s.finish=t+5 print("[Winter] "..s.phase)
  end
  hud(t,left,alive)
+ pcall(function()
+  if A.center then OldYear.ensureSpawned(A.center) end
+  OldYear.tick(t)
+ end)
  return 0.2
 end
 function Activate()
- C.init() R.test() Mode.test() Evac.init()
+ C.init() R.test() Mode.test() Evac.init() OldYear.init()
+ if Evac.setHooks then
+  Evac.setHooks({
+   onEvacStart=function(opts) OldYear.onEvacuationStart(opts) end,
+   onEvacCleanup=function(reason) OldYear.onEvacuationEnd({reason=reason}) end,
+  })
+ end
  Encounters:bind({arena=A,combat=C,run=R,runState=s,team=team})
  Encounters.world:setDoorPositions(Evac.getSafeRoomPositions(A.center))
  GameRules.WinterEncounters=Encounters

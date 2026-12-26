@@ -344,7 +344,7 @@ local function run()
   assert(activeThinkCount == 1, "Restarting Evac.start must keep exactly 1 active thinker, got " .. activeThinkCount)
   assert(gen1Fn() == nil, "Stale generation-1 thinker callback must return nil immediately after restart")
 
-  -- Latch 4 Greevils -> drag speed 550 u/s toward Old Year (0, 4720)
+  -- Latch 4 Greevils -> Package 5 §21 constant drag speed 440 u/s toward Old Year (0, 4720)
   for i = 1, 4 do
    assert(Evac.latchGreevil(Evac.state.greevils[i], heroA, 10.0), "Failed to latch greevil " .. i)
   end
@@ -358,7 +358,7 @@ local function run()
    local nextDelay = gen2Rec.fn()
    assertNear(nextDelay, 0.05, 1e-6, "Active thinker must reschedule at 0.05s (step " .. step .. ")")
    local afterY = heroA:GetAbsOrigin().y
-   assertNear(afterY, startY + 550 * 0.05 * step, 0.5, "20 Hz thinker must drag smoothly on step " .. step)
+   assertNear(afterY, startY + 440 * 0.05 * step, 0.5, "20 Hz thinker must drag smoothly at 440 u/s on step " .. step)
   end
 
   -- Calling Evac.tick again at exact same timestamp (5 Hz addon_game_mode overlap) must NOT double-step

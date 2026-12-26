@@ -26,8 +26,9 @@ local function run()
  assert(AA.miniBlastCountForHp(95) == 1 and AA.miniBlastCountForHp(50) == 3 and AA.miniBlastCountForHp(10) == 5, "AA Mini Ice Blasts must scale 1..5")
  assert(Razor.computeChainDamage(400, 1) == 400 and Razor.computeChainDamage(400, 4) == 100, "Razor Chained Basic Attack must redistribute D / N")
 
- -- 2. Evacuation & Greevils invariants
- assert(Evac.computeDragSpeed(0) == 0 and Evac.computeDragSpeed(2) == 275 and Evac.computeDragSpeed(4) == 550, "Greevil drag must scale 25%/Greevil up to 550 at 4")
+ -- 2. Evacuation & Greevils invariants (Package 5 §21: constant 440 u/s drag for 1..4 Greevils)
+ assert(Evac.computeDragSpeed(0) == 0 and Evac.computeDragSpeed(1) == 440 and Evac.computeDragSpeed(2) == 440 and Evac.computeDragSpeed(4) == 440,
+  "Package 5 §21: Greevil drag must be constant 440 u/s regardless of count (1..4)")
  local gai = GreevilAI.new()
  for i = 1, 4 do
   local slot = gai:allocateLatchSlot("h0", "g" .. i)

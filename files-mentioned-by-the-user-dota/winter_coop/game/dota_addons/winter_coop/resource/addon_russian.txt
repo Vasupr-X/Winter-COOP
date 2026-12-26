@@ -236,7 +236,7 @@
  "npc_winter_old_year" "Старый Год"
  "npc_winter_greevil" "Грявол-похититель"
  "DOTA_Tooltip_modifier_wc_greevil_latched" "Сцепившийся грявол"
- "DOTA_Tooltip_modifier_wc_greevil_latched_Description" "Нанесите 3 автоатаки, чтобы сбить грявола."
+ "DOTA_Tooltip_modifier_wc_greevil_latched_Description" "Нанесите 1 автоатаку, чтобы сбить грявола."
  "DOTA_Tooltip_modifier_wc_greevil_drag" "Тащат к Старому Году"
  "DOTA_Tooltip_modifier_wc_greevil_drag_Description" "Гряволы тащат вас к верхним вратам Старого Года. Бейте их автоатаками или зовите союзников!"
  }
