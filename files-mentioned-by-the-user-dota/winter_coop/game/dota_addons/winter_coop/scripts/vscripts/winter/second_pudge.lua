@@ -47,7 +47,7 @@ local function syncInnateStr(m)
  local h=m and m.h
  if not X.live(h) or not h.GetStrength or not h.GetBaseStrength then return end
  local mod=h.FindModifierByName and h:FindModifierByName("modifier_wc_pudge_innate")
- local applied=(mod and (m.innateBonusStr or 0)) or 0
+ local applied=(mod and mod.GetStackCount and mod:GetStackCount()) or 0
  local target=P.computeInnateBonusStr(h:GetBaseStrength(),h:GetStrength(),applied)
  if target>0 then
   if not mod and h.AddNewModifier then
@@ -203,7 +203,7 @@ end
 function P.eat(m,u,a,opts)
  local h=m.h
  m.belly=m.belly or {}
- if not X.live(u) or not X.ordinary(u) or u.wcInside or #m.belly>=C.slots or u:HasModifier("modifier_wc_flight") then return end
+ if not X.live(u) or not X.ordinary(u) or u.wcInside or #m.belly>=C.slots or u:HasModifier("modifier_wc_flight") or (u.HasModifier and u:HasModifier("modifier_pudge_dismember")) then return end
  local mod=u:AddNewModifier(h,a,"modifier_wc_inside",{})
  if not mod then return end
  u.wcInside=true u:AddNoDraw()
@@ -296,9 +296,10 @@ function P.tick(m)
    X.timer(h,cloudDur,function() end,function()
     if cloud.fx then X.cut(cloud.fx) cloud.fx=nil end
    end)
-   -- Push Pudge forward via gas burst (skipped while channeling Dismember so it never interrupts channel)
+   -- Push Pudge forward via gas burst (skipped while channeling Dismember, rooted, or motion-controlled!)
+   local rooted=(h.IsRooted and h:IsRooted()) or (h.IsCurrentlyHorizontalMotionControlled and h:IsCurrentlyHorizontalMotionControlled())
    local fwd=h:GetForwardVector() fwd.z=0
-   if fwd:Length2D()>0.1 then
+   if not rooted and fwd:Length2D()>0.1 then
     local dest=X.safe(h,p,p+fwd:Normalized()*P.CFG.rotPushDist)
     X.arc(h,a,h,dest,P.CFG.rotPushTime,P.CFG.rotPushHeight,function() end)
    end

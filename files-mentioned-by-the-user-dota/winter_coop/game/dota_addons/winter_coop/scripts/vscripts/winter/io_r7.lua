@@ -23,6 +23,7 @@ IoR7.CFG = {
 
 IoR7.empathyGuard = false -- strict anti-recursion guard (damage)
 IoR7.empathyModGuard = false -- strict anti-recursion guard (modifier duration split)
+IoR7._portalGenSeq = IoR7._portalGenSeq or 0
 IoR7.activePortals = {} -- [ownerKey] = { gen, a, b, active, expiresAt, lockouts = { [unitKey] = exitPortalId } }
 
 -- Exact R7 §17.3.17 Q Tether per-ally heal/mana transfer multiplier.
@@ -125,7 +126,8 @@ function IoR7.placePortal(ownerKey, pos, now)
   p = nil
  end
  if not p then
-  p = { ownerKey = ownerKey, gen = 1, a = nil, b = nil, active = false, expiresAt = now + IoR7.CFG.portalDuration, lockouts = {}, nextSlot = "a" }
+  IoR7._portalGenSeq = (IoR7._portalGenSeq or 0) + 1
+  p = { ownerKey = ownerKey, gen = IoR7._portalGenSeq, a = nil, b = nil, active = false, expiresAt = now + IoR7.CFG.portalDuration, lockouts = {}, nextSlot = "a" }
   IoR7.activePortals[ownerKey] = p
  end
  -- Reject placing second end closer than portalMinSeparation to existing end
@@ -133,7 +135,8 @@ function IoR7.placePortal(ownerKey, pos, now)
  if not okPlace then
   return nil, reason
  end
- p.gen = p.gen + 1
+ IoR7._portalGenSeq = (IoR7._portalGenSeq or 0) + 1
+ p.gen = IoR7._portalGenSeq
  p.lockouts = {} -- clean generation reset
  local copy = { x = pos.x or 0, y = pos.y or 0, z = pos.z or 0 }
  if p.nextSlot == "a" then

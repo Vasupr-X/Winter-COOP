@@ -57,6 +57,7 @@ Progression.state = {
  stageIndex = 1,
  fightIndex = 0, -- 1..11 pre-final fights for Economy.CFG.fightBudgets
  normalIndex = 0, -- 1..9 normal encounters for Rest NPC schedule
+ finalRetryUsed = false,
  stages = {},
 }
 
@@ -89,6 +90,7 @@ function Progression.buildCampaign(rng)
   stageIndex = 1,
   fightIndex = 0,
   normalIndex = 0,
+  finalRetryUsed = false,
   stages = stages,
  }
  return Progression.state
@@ -102,8 +104,16 @@ function Progression.advanceStage(stars, killRatio, teamState, failed)
  local st = Progression.currentStage()
  if not st then return nil, "campaign_complete" end
  if failed == true and Progression.isFinalBossStage(st) then
+  if Progression.state.finalRetryUsed then
+   Progression.state.active = false
+   pcall(CommonGifts.clearCombatEffects)
+   Trace.log("economy", 1, "STAGE_FINAL_FAILED", "stage=" .. tostring(st.encounterId))
+   return nil, "campaign_failed"
+  end
+  Progression.state.finalRetryUsed = true
   Progression.state.act = st.act
   Progression.state.active = true
+  pcall(CommonGifts.clearCombatEffects)
   Trace.log("economy", 1, "STAGE_RETRY_FINAL", "stage=" .. tostring(st.encounterId))
   return st, { payouts = {}, restNpcs = {}, finalWipe = true, retry = true }
  end
@@ -121,8 +131,9 @@ function Progression.advanceStage(stars, killRatio, teamState, failed)
    payouts[pid] = gold
   end
   NPCs.timberOnFightComplete()
-  NPCs.oracleOnFightComplete()
- elseif Progression.isFinalBossStage(st) then
+ end
+ -- Opus M5: tick down Oracle buffs after every completed stage (including regular bosses & final boss)
+ if not failed then
   NPCs.oracleOnFightComplete()
  end
  local restNpcs = {}

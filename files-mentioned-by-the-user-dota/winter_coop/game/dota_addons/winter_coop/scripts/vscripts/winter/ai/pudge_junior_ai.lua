@@ -435,9 +435,10 @@ function PJ.castHookOn(ctx,targetPos,useReverse)
    end
   end
  end
+ local okPack, packX = pcall(require, "winter.pack_common")
  if useReverse and castName=="wc_reverse_hook" then
   son.wcForceHook=true
-  local nowT=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+  local nowT=(okPack and packX and packX.now and packX.now()) or (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
   son.wcForceHookUntil=nowT+0.8
  else
   son.wcForceHook=nil
@@ -447,6 +448,17 @@ function PJ.castHookOn(ctx,targetPos,useReverse)
  local aim=clampGround(targetPos,son)
  if son.CastAbilityOnPosition then
   son:CastAbilityOnPosition(aim,castAb,pid)
+ end
+ -- Opus Slice 3 M1: mirror cooldown onto sibling hook so fatherAltHook switches cannot double-cast hooks
+ if son.FindAbilityByName then
+  local siblingName=(castName=="wc_reverse_hook") and "pudge_meat_hook" or "wc_reverse_hook"
+  local sibling=son:FindAbilityByName(siblingName)
+  if sibling and sibling~=castAb and sibling.StartCooldown then
+   local lvl=(castAb.GetLevel and castAb:GetLevel()) or 1
+   local cd=(castAb.GetCooldownTimeRemaining and castAb:GetCooldownTimeRemaining()) or 0
+   if cd<=0 and castAb.GetCooldown then cd=castAb:GetCooldown(lvl) or 0 end
+   if cd>0 then sibling:StartCooldown(cd) end
+  end
  end
  return true,"hook_cast"
 end

@@ -2741,6 +2741,10 @@ local suites = {
     { mod = "winter.check_duels_r7" },
     { mod = "winter.check_economy_npcs_r7" },
     { mod = "winter.check_batrider_r7" },
+    { mod = "winter.check_pkg4_assets_r7" },
+    { mod = "winter.check_snowflakes_r7" },
+    { mod = "winter.check_ui_shop_loan_r7" },
+    { mod = "winter.check_pkg4_crosscutting_r7" },
     { mod = "winter.check_test_tools" },
     { mod = "winter.check_gifts", pre = function() require("winter.gifts") end },
     { mod = "winter.check_pack" },
@@ -3645,6 +3649,115 @@ do
     end)
     record(ok and "PASS" or "FAIL", "L2_WAVE2_IO_BREW_DAMAGE_FILTER",
         ok and "2-pass SetDamageFilter prevented Io double-split on Brewmaster stagger ticks and 0 ghost damage on Spirit Shell lethal save" or tostring(err))
+end
+
+-- SMOKE 11: Package 4 Opus Cross-Family Regression Checks (C1 final retry once, M5 Oracle tick on regular boss, Slice 3 M1/M2 Pudge/Junior)
+do
+    local ok, err = pcall(function()
+        installMockDota()
+        local Progression = require("winter.progression")
+        local NPCs = require("winter.npcs")
+        local PJ = require("winter.ai.pudge_junior_ai")
+        local Pudge = require("winter.second_pudge")
+
+        -- 1. Opus C1: Final boss allows ONLY 1 retry; 2nd wipe returns nil, "campaign_failed"
+        Progression.buildCampaign()
+        Progression.state.stageIndex = #Progression.state.stages -- final_boss
+        assert(Progression.isFinalBossStage(Progression.currentStage()), "Last stage must be final_boss")
+        local st1, info1 = Progression.advanceStage(0, 0, {}, true)
+        assert(st1 ~= nil and type(info1) == "table" and info1.retry == true, "1st final boss wipe must allow retry")
+        assert(Progression.state.finalRetryUsed == true, "finalRetryUsed must latch true after 1st wipe")
+        local st2, info2 = Progression.advanceStage(0, 0, {}, true)
+        assert(st2 == nil and info2 == "campaign_failed", "2nd final boss wipe must return campaign_failed, got " .. tostring(info2))
+
+        -- 2. Opus M5: Oracle buffs tick down after a regular boss stage (even without fightIndex)
+        Progression.buildCampaign()
+        Progression.state.stages = {
+            { act = 1, kind = "boss", encounterId = "boss_razor" },
+            { act = 2, kind = "normal", encounterId = "wolf", fightIndex = 5 },
+        }
+        Progression.state.stageIndex = 1
+        NPCs.reset()
+        local ticks = 0
+        local origTick = NPCs.oracleOnFightComplete
+        NPCs.oracleOnFightComplete = function(...) ticks = ticks + 1; return origTick(...) end
+        Progression.advanceStage(3, 1.0, {}, false)
+        NPCs.oracleOnFightComplete = origTick
+        assert(ticks == 1, "Oracle buffs must tick down after regular boss stage without fightIndex (got " .. tostring(ticks) .. ")")
+
+        -- 3. Opus Slice 3 M1: Junior hook mirrors cooldown onto sibling hook
+        local revCd, meatCd = 0, 0
+        local meatAb = {
+            GetLevel = function() return 4 end,
+            IsCooldownReady = function() return meatCd <= 0 end,
+            GetCooldownTimeRemaining = function() return meatCd end,
+            GetCooldown = function() return 11 end,
+            StartCooldown = function(_, d) meatCd = d end,
+            GetManaCost = function() return 0 end,
+        }
+        local revAb = {
+            GetLevel = function() return 4 end,
+            IsCooldownReady = function() return revCd <= 0 end,
+            GetCooldownTimeRemaining = function() return revCd end,
+            GetCooldown = function() return 11 end,
+            StartCooldown = function(_, d) revCd = d end,
+            GetManaCost = function() return 0 end,
+        }
+        local son = {
+            IsNull = function() return false end,
+            IsAlive = function() return true end,
+            GetAbsOrigin = function() return Vector(0, 0, 0) end,
+            GetMana = function() return 500 end,
+            FindAbilityByName = function(_, n) return n == "wc_reverse_hook" and revAb or (n == "pudge_meat_hook" and meatAb or nil) end,
+            CastAbilityOnPosition = function(_, _, ab) ab:StartCooldown(11) end,
+        }
+        local castOk = PJ.castHookOn({ son = son, father = nil }, Vector(400, 0, 0), true)
+        assert(castOk == true, "Junior reverse hook cast must succeed")
+        assert(revCd == 11 and meatCd == 11, "Sibling hook cooldown must mirror cast hook (rev=" .. tostring(revCd) .. ", meat=" .. tostring(meatCd) .. ")")
+        local castOk2 = PJ.castHookOn({ son = son, father = nil }, Vector(400, 0, 0), false)
+        assert(castOk2 == false, "Flipping fatherAltHook immediately after cast must be blocked by mirrored cooldown")
+
+        -- 4. Opus Slice 3 M2: Pudge Rot gas burst skips X.arc push while rooted (still drops cloud)
+        local arcCalls = 0
+        local X = require("winter.pack_common")
+        local origArc = X.arc
+        X.arc = function(...) arcCalls = arcCalls + 1 end
+        local rotToggle = true
+        local rotAb = {
+            GetLevel = function() return 4 end,
+            GetToggleState = function() return rotToggle end,
+            ToggleAbility = function() rotToggle = not rotToggle end,
+            StartCooldown = function() end,
+            GetSpecialValueFor = function() return 250 end,
+        }
+        local pudgeH = {
+            IsNull = function() return false end,
+            IsAlive = function() return true end,
+            IsRooted = function() return true end,
+            IsChanneling = function() return false end,
+            IsCurrentlyHorizontalMotionControlled = function() return false end,
+            GetAbsOrigin = function() return Vector(0, 0, 0) end,
+            GetForwardVector = function() return Vector(1, 0, 0) end,
+            GetTeamNumber = function() return DOTA_TEAM_GOODGUYS end,
+            GetStrength = function() return 50 end,
+            GetBaseStrength = function() return 30 end,
+            FindAbilityByName = function(_, n) return n == "pudge_rot" and rotAb or nil end,
+            FindModifierByName = function() return nil end,
+            HasModifier = function() return false end,
+            AddNewModifier = function() return nil end,
+            RemoveModifierByName = function() end,
+            EmitSound = function() end,
+            StopSound = function() end,
+        }
+        local pm = { h = pudgeH, on = { [2] = 1 }, gas = {}, rotPushReadyAt = 0, nextGas = 1e9 }
+        Pudge.tick(pm)
+        X.arc = origArc
+        assert(#pm.gas == 1, "Rooted Pudge Rot toggle must still drop stationary gas cloud")
+        assert(arcCalls == 0, "Rooted Pudge Rot toggle must NOT call X.arc push (got " .. tostring(arcCalls) .. ")")
+        Pudge.cleanup(pm, "cleanup")
+    end)
+    record(ok and "PASS" or "FAIL", "L2_PKG4_OPUS_FIXES",
+        ok and "Verified Opus C1 (final boss 1-retry cap), M5 (Oracle tick on regular boss), Slice 3 M1 (Junior sibling hook CD) & M2 (rooted Pudge Rot skips X.arc)" or tostring(err))
 end
 
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))

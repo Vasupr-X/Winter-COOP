@@ -8,8 +8,20 @@ local Commons=require("winter.common_gifts")
 local Campaign=require("winter.progression")
 local Evac=require("winter.evacuation")
 local Economy=require("winter.economy")
+local Snowflakes=require("winter.snowflakes")
 local NPCs=require("winter.npcs")
 local Duels=require("winter.duels")
+local UISync=require("winter.ui_sync")
+local RosterMod=nil
+local IoR7Mod=nil
+local filterErrAt={}
+local function logFilterError(tag,err)
+ local now=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+ if not filterErrAt[tag] or (now-filterErrAt[tag])>=5.0 then
+  filterErrAt[tag]=now
+  print("[WC] ERROR "..tag.." "..tostring(err))
+ end
+end
 local Encounters=require("winter.encounters.manager").new()
 local good,bad=DOTA_TEAM_GOODGUYS,DOTA_TEAM_BADGUYS
 local s,team=R.new(),{}
@@ -44,6 +56,7 @@ local function hud(t,left,alive)
  if key==last and t<(s.sync or 0) then return end
  last=key s.sync=t+.25
  for id,m in pairs(G.mods) do G.sync(id,m) end
+ pcall(UISync.syncAll)
  for id in pairs(team) do
  local player=PlayerResource:GetPlayer(id)
  if player then CustomGameEventManager:Send_ServerToPlayer(player,"winter_state",{phase=s.phase,test=Mode.cfg().testCommands and 1 or 0,round=s.round,
@@ -58,10 +71,12 @@ local function register()
     team[id]=h participants=participants+1
     G.mods[id]=G.attach(h,A)
     G.applyLoadout(h)
+    pcall(Snowflakes.applyToHero,id,h)
     if not Mode.cfg().testCommands and h.SetGold then
      h:SetGold(Economy.CFG.startingGold,false)
     end
     if H.open then A.place(h,id) else H.spawn(h,id,participants) end
+    pcall(UISync.syncAll)
     local fx=ParticleManager:CreateParticleForPlayer(snow,PATTACH_ABSORIGIN_FOLLOW,h,PlayerResource:GetPlayer(id))
     ParticleManager:ReleaseParticleIndex(fx)
     print("[Winter] joined "..id.." "..h:GetUnitName())
@@ -73,16 +88,22 @@ local function advanceCampaign(t,failed)
  local results={}
  for id in pairs(team) do results[id]={hearts=R.hearts(s,id)} end
  local stage,reward=Campaign.advanceStage(failed and 0 or s.lastStars,s.killRatio,results,failed)
- if not failed then
+ if not failed and type(reward)=="table" and reward.payouts then
   for id,gold in pairs(reward.payouts) do
-   team[id]:ModifyGold(gold,true,DOTA_ModifyGold_Unspecified)
+   if team[id] and not team[id]:IsNull() then
+    team[id]:ModifyGold(gold,true,DOTA_ModifyGold_Unspecified)
+   end
   end
  end
  s.lastStars=nil
  s.killRatio=nil
  s.act=Campaign.state.act
  s.round=Campaign.state.stageIndex
- s.phase=stage and "rest" or "won"
+ if failed and reward=="campaign_failed" then
+  s.phase="lost"
+ else
+  s.phase=stage and "rest" or "won"
+ end
  s.untilTime=t+R.config.rest
  s.restTick=nil
  return stage
@@ -203,17 +224,26 @@ local function tick()
    end
    R.recordStars(s,stars)
    if s.campaign then advanceCampaign(t,false) else s.phase="test_idle" end
-   for id,h in pairs(team) do
-    if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
-    local yDelta=NPCs.yaykinSettle(id,wasBoss)
-    if yDelta~=0 then h:ModifyGold(yDelta,true,DOTA_ModifyGold_Unspecified) end
-    if wasBoss and Commons.has(id,"heritage") then
-     pcall(Commons.upgradeHeritageSnowflake,id,nil)
+   if s.phase~="won" then
+    for id,h in pairs(team) do
+     if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
+     local yDelta=NPCs.yaykinSettle(id,wasBoss)
+     if yDelta and yDelta>0 then
+      h:ModifyGold(yDelta,true,DOTA_ModifyGold_Unspecified)
+     elseif yDelta and yDelta<0 and h.GetGold then
+      local loss=math.min(h:GetGold(),-yDelta)
+      if loss>0 then h:ModifyGold(-loss,false,DOTA_ModifyGold_Unspecified) end
+     end
+     if wasBoss and Commons.has(id,"heritage") and Commons.grantHeritageCharge then
+      pcall(Commons.grantHeritageCharge,id,1)
+     end
+     local card,hit=NPCs.oracleResolve(id,stars)
+     if hit and card then pcall(NPCs.applyOracleCard,id,h,card,s,R) end
+     Economy.generateShop(id,s.act or 1,{hero=h:GetUnitName():gsub("^npc_dota_hero_",""),ownsShard=h:HasModifier("modifier_item_aghanims_shard")},{},nil,h,NPCs.state)
+     pcall(Snowflakes.applyToHero,id,h)
+     require("winter.roster").settle(h,id,s)
     end
-    local card,hit=NPCs.oracleResolve(id,stars)
-    Economy.generateShop(id,s.act or 1,{hero=h:GetUnitName():gsub("^npc_dota_hero_",""),ownsShard=h:HasModifier("modifier_item_aghanims_shard")},{},nil,h)
-    if hit and card then pcall(NPCs.applyOracleCard,id,h,card,s,R) end
-    require("winter.roster").settle(h,id,s)
+    pcall(UISync.syncAll)
    end
   end
  elseif s.phase=="rest" and t<s.untilTime then
@@ -248,6 +278,7 @@ local function tick()
    return 0.1
   end
   local enc=Encounters:start(stage and stage.encounterId or R.trials[s.round],participants,t)
+  pcall(Commons.onFightStart,team)
   s.untilTime=enc and enc.endsAt or (t+R.config.duration) s.nextWave=t+R.config.interval s.wave=0
   s.phase="fight" left=#A.foes
  end
@@ -297,6 +328,13 @@ function Activate()
   if not u or u:IsNull() or not u.winterFoe then return end
   local atk=e.entindex_attacker and EntIndexToHScript(e.entindex_attacker)
   Encounters.world:recordUnitDeath(u,atk)
+  if s.phase=="fight" and atk and not atk:IsNull() and atk.GetPlayerOwnerID then
+   local pid=atk:GetPlayerOwnerID()
+   local killerHero=pid and team[pid]
+   if killerHero and not killerHero:IsNull() and killerHero:IsAlive() and Commons.onHeroKill then
+    pcall(Commons.onHeroKill,pid,killerHero,GameRules:GetGameTime())
+   end
+  end
  end,nil)
  for _,name in ipairs({"modifier_winter_gifts","modifier_winter_mind","modifier_winter_mute"}) do
   LinkLuaModifier(name,name,LUA_MODIFIER_MOTION_NONE)
@@ -309,8 +347,15 @@ function Activate()
   local id=h:GetPlayerOwnerID()
   if id>=0 and (team[id]==h or PlayerResource:GetSelectedHeroEntity(id)==h) then G.prepare(h) end
  end,nil)
- require("winter.roster").init(s)
+ local UISyncRef=require("winter.ui_sync")
+ RosterMod=require("winter.roster")
+ IoR7Mod=require("winter.io_r7")
+ RosterMod.init(s)
  G.init(s,team)
+ local uiOk,uiErr=pcall(function()
+  UISyncRef.init({runState=s,Run=R,Mode=Mode,Gifts=G,Economy=Economy,Snowflakes=Snowflakes,CommonGifts=Commons,NPCs=NPCs,Progression=Campaign,team=team})
+ end)
+ if not uiOk then print("[WC] ERROR initializing UISync "..tostring(uiErr)) end
  local TestTools=require("winter.test_tools").init({runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters})
  require("winter.encounters.pack_all").init(TestTools)
  require("winter.bosses.ogre_duo").init()
@@ -348,47 +393,77 @@ function Activate()
  print("[Winter] personal life and trial tests passed")
  local mode=GameRules:GetGameModeEntity()
  if mode.SetDamageFilter then
-  require("winter.io_r7").damageFilterInstalled=true
+  IoR7Mod=IoR7Mod or require("winter.io_r7")
+  IoR7Mod.damageFilterInstalled=true
   mode:SetDamageFilter(function(_,ft)
-   local roster=require("winter.roster")
-   local ioMod=roster.modules and roster.modules.wisp
-   local brewMod=roster.modules and roster.modules.brewmaster
-   -- Strict 2-pass filter: Pass 1 Brewmaster (prevent Io from splitting stagger ticks or cancelled lethal Spirit Shell hits!)
-   local isBrewStagger=false
-   local vIdx=ft and ft.entindex_victim_const
-   if brewMod and brewMod.filterDamage then
-    for _,mod in pairs(G.mods) do
-     if mod and mod.kind=="brewmaster" then
-      if mod.staggerTick and mod.h and mod.h.entindex and vIdx==mod.h:entindex() then isBrewStagger=true end
-      local ok,res=pcall(brewMod.filterDamage,mod,ft)
-      if ok and type(res)=="table" and res.allow==false then return false end
+   local okAll,ret=pcall(function()
+    local roster=RosterMod or require("winter.roster")
+    local ioMod=roster.modules and roster.modules.wisp
+    local brewMod=roster.modules and roster.modules.brewmaster
+    -- Strict 2-pass filter: Pass 1 Brewmaster (prevent Io from splitting stagger ticks or cancelled lethal Spirit Shell hits!)
+    local isBrewStagger=false
+    local vIdx=ft and ft.entindex_victim_const
+    if brewMod and brewMod.filterDamage then
+     for _,mod in pairs(G.mods) do
+      if mod and mod.kind=="brewmaster" then
+       local mh=mod.h
+       if mod.staggerTick and mh and not mh:IsNull() and mh.entindex and vIdx==mh:entindex() then isBrewStagger=true end
+       local ok,res=pcall(brewMod.filterDamage,mod,ft)
+       if not ok then logFilterError("filter.brew",res)
+       elseif type(res)=="table" and res.allow==false then return false end
+      end
      end
     end
-   end
-   -- Pass 2 Io Empathy (only on non-stagger live damage)
-   if not isBrewStagger and ioMod and ioMod.filterDamage then
-    for _,mod in pairs(G.mods) do
-     if mod and mod.kind=="wisp" and mod.on and mod.on[3]==1 then
-      pcall(ioMod.filterDamage,mod,ft)
+    if not ft or (ft.damage or 0)<=0 then return true end
+    -- Pass 2 Io Empathy (only on non-stagger live positive damage)
+    if not isBrewStagger and ioMod and ioMod.filterDamage then
+     for _,mod in pairs(G.mods) do
+      if mod and mod.kind=="wisp" and mod.on and mod.on[3]==1 then
+       local ok,err=pcall(ioMod.filterDamage,mod,ft)
+       if not ok then
+        IoR7Mod.empathyGuard=false
+        logFilterError("filter.wisp.dmg",err)
+       end
+       break
+      end
      end
     end
+    return true
+   end)
+   if not okAll then
+    if IoR7Mod then IoR7Mod.empathyGuard=false end
+    logFilterError("filter.damage",ret)
+    return true
    end
-   return true
+   return ret~=false
   end,{})
  end
  if mode.SetModifierGainedFilter then
+  IoR7Mod=IoR7Mod or require("winter.io_r7")
   mode:SetModifierGainedFilter(function(_,ft)
-   local roster=require("winter.roster")
-   local ioMod=roster.modules and roster.modules.wisp
-   if ioMod and ioMod.filterModifierGained then
-    for _,mod in pairs(G.mods) do
-     if mod and mod.kind=="wisp" and mod.on and mod.on[3]==1 then
-      local ok,keep=pcall(ioMod.filterModifierGained,mod,ft)
-      if ok and keep==false then return false end
+   local okAll,ret=pcall(function()
+    local roster=RosterMod or require("winter.roster")
+    local ioMod=roster.modules and roster.modules.wisp
+    if ioMod and ioMod.filterModifierGained then
+     for _,mod in pairs(G.mods) do
+      if mod and mod.kind=="wisp" and mod.on and mod.on[3]==1 then
+       local ok,keep=pcall(ioMod.filterModifierGained,mod,ft)
+       if not ok then
+        IoR7Mod.empathyModGuard=false
+        logFilterError("filter.wisp.mod",keep)
+       elseif keep==false then return false end
+       break
+      end
      end
     end
+    return true
+   end)
+   if not okAll then
+    if IoR7Mod then IoR7Mod.empathyModGuard=false end
+    logFilterError("filter.modifier",ret)
+    return true
    end
-   return true
+   return ret~=false
   end,{})
  end
  require("winter.third").init(mode,s,G.mods)
