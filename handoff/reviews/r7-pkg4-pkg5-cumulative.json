@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "req_id": "r7-pkg4-pkg5-cumulative",
+    "base_ref": "875925c",
+    "reviewed_commit_sha": "49e3f07dd89a3605f13158b5c1d637f7b80bc389",
+    "reviewed_tree_sha": "ba4fe0a3aed811e00228b525fb8e6f642bb9acf2",
+    "verdict": "APPROVE_FOR_PLAYTEST",
+    "reviewer_model": "claude-opus-5-5-high (Round 1 Slices 2 & 3 + Round 2 fixes signoff) + wc-reviewer (pro, Round 1 & Round 2 full diff signoff)",
+    "review_family": "CROSS_FAMILY_CLAUDE",
+    "attempts": 2,
+    "validators_exit": 0,
+    "timestamp_utc": "2026-12-26T03:17:00.0000000Z",
+    "summary_path": "handoff/reviews/r7-pkg4-pkg5-cumulative.md"
+}
