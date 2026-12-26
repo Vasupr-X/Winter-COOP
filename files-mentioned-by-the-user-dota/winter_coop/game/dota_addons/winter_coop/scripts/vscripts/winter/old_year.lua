@@ -1,11 +1,13 @@
--- Singleton Old Year on the North Throne (Owner Package 5 §22).
--- 5-step FSM: SEATED -> STANDING_UP -> ACTIVE_EVAC -> RETURNING -> SEATED.
+-- Singleton Old Year on the North Throne (Owner Package 5 §22 + Package 6 §10).
+-- Wraith King Arcana base + Frostivus 2023 King Kringle Arcana _refit wearable set + real seated throne pose.
+-- 5-step FSM: SEATED -> RISING -> EVACUATING -> RETURNING -> SEATED.
 -- Client-VM safe: no top-level require() and no server-only calls executed at module load.
 -- Strictly zero camera takeover (SetCameraTarget NEVER called), zero player input lock, zero cutscenes.
 --
--- KV NOTE (Coordinator follow-up): npc_winter_old_year in npc_units_custom.txt currently declares
--- MovementCapabilities=DOTA_UNIT_CAP_MOVE_NONE and MovementSpeed=0. Until KV is updated to
--- DOTA_UNIT_CAP_MOVE_GROUND + speed > 0, ensureMoveCapability() applies safe runtime fallbacks when present.
+-- KV NOTE (Coordinator follow-up): update npc_winter_old_year "Model" in npc_units_custom.txt to
+-- models/items/wraith_king/arcana/wraith_king_arcana.vmdl (runtime applyBaseModel() also sets it safely).
+-- MovementCapabilities=DOTA_UNIT_CAP_MOVE_GROUND and MovementSpeed=320 are already present in KV,
+-- and ensureMoveCapability() keeps safe runtime fallbacks.
 
 local function mkClass()
  if class then return class({}) end
@@ -41,9 +43,30 @@ end
 
 local OldYear = {}
 
+OldYear.ASSETS = {
+ -- resource_references.csv:5975,7092,7208 (proven on npc_dota_creature in Valve aghanim2020/continuum);
+ -- Coordinator vpk_paths.txt:16722 (vpk_paths.txt not stored in this worktree).
+ baseModel = "models/items/wraith_king/arcana/wraith_king_arcana.vmdl",
+ -- Coordinator vpk_paths.txt:16719.
+ thronePrimary = "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl",
+ throneFallback = "models/events/crownfall/survivors/imperia_throne/imperia_throne.vmdl",
+ -- Frostivus 2023 King Kringle Arcana-compatible _refit set (Coordinator vpk_paths.txt:16771-16779).
+ wearableArmor = "models/items/wraith_king/frostivus_wraith_king_armor/frostivus_wraith_king_armor_refit.vmdl",
+ wearableArms = "models/items/wraith_king/frostivus_wraith_king_arms/frostivus_wraith_king_arms_refit.vmdl",
+ wearableBack = "models/items/wraith_king/frostivus_wraith_king_back/frostivus_wraith_king_back.vmdl",
+ wearableHead = "models/items/wraith_king/frostivus_wraith_king_head/frostivus_wraith_king_head.vmdl",
+ wearableShoulder = "models/items/wraith_king/frostivus_wraith_king_shoulder/frostivus_wraith_king_shoulder.vmdl",
+ wearableSword = "models/items/wraith_king/frostivus_wraith_king_sword/frostivus_wraith_king_sword.vmdl",
+ -- VERIFIED_MANIFEST assets.csv:9179; Coordinator vpk_paths.txt:70745.
+ -- UNVERIFIED_L3: exact CP/attachment bone bindings on wraith_king_arcana.vmdl await L3 inspection.
+ ambientFx = "particles/econ/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_ambient.vpcf",
+ soundFile = "soundevents/game_sounds_heroes/game_sounds_skeletonking.vsndevts",
+ soundRise = "Hero_WraithKing.Reincarnate", -- UNVERIFIED_VPK: confirm volume/timing fits rising cue in L4
+}
+
 OldYear.CFG = {
  unitName = "npc_winter_old_year",
- moveSpeed = 320,            -- [П] ground walk speed during evacuation/return (coordinate with KV update)
+ moveSpeed = 320,            -- [П] ground walk speed during evacuation/return (matches KV)
  standUpDuration = 0.8,      -- [П] brief wake/rise transition (no camera lock, no cutscene)
  stepOffDelay = 0.25,        -- [П] delay before stepping off throne toward staging point
  stagingOffsetY = 200,       -- [П] units south of throneY to step down cleanly
@@ -56,19 +79,39 @@ OldYear.CFG = {
  throneScaleFallback = 0.4,  -- matches existing hall.lua imperia_throne scale
  throneYaw = 0,              -- UNVERIFIED_VPK: wk_arc_throne_model.vmdl front orientation requires L4 check
  modPath = "winter/old_year",
-}
-
-OldYear.ASSETS = {
- thronePrimary = "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl",
- throneFallback = "models/events/crownfall/survivors/imperia_throne/imperia_throne.vmdl",
- soundFile = "soundevents/game_sounds_heroes/game_sounds_skeletonking.vsndevts",
- soundRise = "Hero_WraithKing.Reincarnate", -- UNVERIFIED_VPK: confirm volume/timing fits rising cue in L4
+ cosmetics = {
+  setName = "King Kringle (Frostivus 2023)",
+  baseModel = OldYear.ASSETS.baseModel,
+  -- UNVERIFIED_L3: local items_subset.json does not include npc_dota_hero_skeleton_king.
+  -- Do NOT fabricate ItemDef IDs; awaiting Codex L3 items_game.txt export.
+  itemDefs = nil,
+  attachMode = "prop_dynamic_follow",
+  wearables = {
+   OldYear.ASSETS.wearableArmor,
+   OldYear.ASSETS.wearableArms,
+   OldYear.ASSETS.wearableBack,
+   OldYear.ASSETS.wearableHead,
+   OldYear.ASSETS.wearableShoulder,
+   OldYear.ASSETS.wearableSword,
+  },
+ },
+ thronePose = {
+  seatOffsetY = -18,         -- [П] seats Old Year inside throne seat facing south Vector(0, -1, 0)
+  seatOffsetZ = 18,          -- [П] vertical seat elevation inside throne (UNVERIFIED_L3: verify exact seat origin)
+  standOffsetY = -120,       -- [П] steps forward off throne when transitioning SEATED -> RISING
+  standOffsetZ = 0,          -- [П] ground level off the throne dais
+  -- VERIFIED_ENUM activity_enums.csv:38 (ACT_DOTA_TAUNT = 1536), paired conceptually with wk_sk_arc_taunt_throne_model.vmdl / wk_taunt_throne_loadout.vpcf.
+  -- UNVERIFIED_L3: Codex L3 must run resourceinfo.exe on wraith_king_arcana.vmdl to verify exact sitting sequence/activity name.
+  sitActivity = rawget(_G, "ACT_DOTA_TAUNT") or 1536,
+  sitSequence = nil,         -- UNVERIFIED_L3: optional exact .vmdl sitting sequence name override (calls unit:SetSequence when set)
+  sitRefreshInterval = 3.0,  -- [П] keeps seated pose/gesture active while in SEATED
+ },
 }
 
 OldYear.STATES = {
  SEATED = "SEATED",
- STANDING_UP = "STANDING_UP",
- ACTIVE_EVAC = "ACTIVE_EVAC",
+ RISING = "RISING",
+ EVACUATING = "EVACUATING",
  RETURNING = "RETURNING",
 }
 
@@ -81,7 +124,11 @@ OldYear.state = {
  throneModelUsed = nil,
  adoptedHallThrone = false,
  unit = nil,
+ wearables = {},
+ ambientFx = nil,
  thronePos = nil,
+ seatPos = nil,
+ standPos = nil,
  stagingPos = nil,
  activePos = nil,
  patrolPoints = {},
@@ -90,7 +137,11 @@ OldYear.state = {
  riseEndsAt = 0,
  returnDeadline = 0,
  lastOrderAt = 0,
+ lastSitRefreshAt = 0,
  stepOffOrdered = false,
+ isSeatedPoseActive = false,
+ sitGesture = nil,
+ sitSequenceApplied = nil,
  riseGesture = nil,
  spawnCount = 0,
  cycleCount = 0,
@@ -174,6 +225,138 @@ local function ensureMoveCapability(u)
  end
 end
 
+local function applyBaseModel(u)
+ if not isValidEnt(u) then return end
+ local model = OldYear.ASSETS.baseModel
+ if u.SetOriginalModel then pcall(u.SetOriginalModel, u, model) end
+ if u.SetModel then pcall(u.SetModel, u, model) end
+end
+
+local function detachWearables()
+ local st = OldYear.state
+ if st.wearables then
+  for i = 1, #st.wearables do
+   local ent = st.wearables[i]
+   if isValidEnt(ent) and UTIL_Remove then
+    pcall(UTIL_Remove, ent)
+   end
+  end
+ end
+ st.wearables = {}
+end
+
+local function attachWearables(u)
+ detachWearables()
+ if not isValidEnt(u) or not SpawnEntityFromTableSynchronous then return 0 end
+ local origin = u.GetAbsOrigin and u:GetAbsOrigin() or makeVec(0, 0, 0)
+ local list = (OldYear.CFG.cosmetics and OldYear.CFG.cosmetics.wearables) or {}
+ local attached = {}
+ for i = 1, #list do
+  local modelPath = list[i]
+  local propEnt = SpawnEntityFromTableSynchronous("prop_dynamic", {
+   model = modelPath,
+   origin = copyPos(origin),
+   solid = 0,
+  })
+  if isValidEnt(propEnt) then
+   if propEnt.FollowEntity then
+    propEnt:FollowEntity(u, true)
+   end
+   attached[#attached + 1] = propEnt
+  end
+ end
+ OldYear.state.wearables = attached
+ return #attached
+end
+
+local function destroyAmbientFx()
+ local st = OldYear.state
+ local id = st.ambientFx
+ if id == nil then return end
+ st.ambientFx = nil
+ if ParticleManager then
+  if ParticleManager.DestroyParticle then
+   ParticleManager:DestroyParticle(id, true)
+  end
+  if ParticleManager.ReleaseParticleIndex then
+   ParticleManager:ReleaseParticleIndex(id)
+  end
+ end
+end
+
+local function attachAmbientFx(u)
+ destroyAmbientFx()
+ if not isValidEnt(u) or not ParticleManager or not ParticleManager.CreateParticle then return nil end
+ local pattach = rawget(_G, "PATTACH_ABSORIGIN_FOLLOW")
+  or rawget(_G, "PATTACH_POINT_FOLLOW")
+  or rawget(_G, "PATTACH_WORLDORIGIN")
+  or 1
+ local id = ParticleManager:CreateParticle(OldYear.ASSETS.ambientFx, pattach, u)
+ if id ~= nil then
+  OldYear.state.ambientFx = id
+ end
+ return id
+end
+
+local function resolveSitActivity()
+ local tp = OldYear.CFG.thronePose
+ if tp and tp.sitActivity ~= nil then return tp.sitActivity end
+ return rawget(_G, "ACT_DOTA_TAUNT") or 1536
+end
+
+local function clearSeatedPose(u)
+ local st = OldYear.state
+ if isValidEnt(u) then
+  if st.sitGesture ~= nil then
+   if u.RemoveGesture then
+    pcall(u.RemoveGesture, u, st.sitGesture)
+   elseif u.FadeGesture then
+    pcall(u.FadeGesture, u, st.sitGesture)
+   end
+  end
+  if st.sitSequenceApplied ~= nil and u.ResetSequence then
+   pcall(u.ResetSequence, u)
+  end
+ end
+ st.sitGesture = nil
+ st.sitSequenceApplied = nil
+ st.isSeatedPoseActive = false
+ st.lastSitRefreshAt = 0
+end
+
+local function applySeatedPose(u, now)
+ if not isValidUnit(u) then return end
+ local tp = OldYear.CFG.thronePose or {}
+ local st = OldYear.state
+ -- Remove any previous sit gesture before re-applying so periodic refresh never stacks gestures.
+ if st.sitGesture ~= nil then
+  if u.RemoveGesture then
+   pcall(u.RemoveGesture, u, st.sitGesture)
+  elseif u.FadeGesture then
+   pcall(u.FadeGesture, u, st.sitGesture)
+  end
+  st.sitGesture = nil
+ end
+ if type(tp.sitSequence) == "string" and tp.sitSequence ~= "" then
+  if u.SetSequence then
+   pcall(u.SetSequence, u, tp.sitSequence)
+  end
+  st.sitSequenceApplied = tp.sitSequence
+ else
+  if st.sitSequenceApplied ~= nil and u.ResetSequence then
+   pcall(u.ResetSequence, u)
+  end
+  st.sitSequenceApplied = nil
+  local act = resolveSitActivity()
+  if act ~= nil and u.StartGesture then
+   pcall(u.StartGesture, u, act)
+   st.sitGesture = act
+  end
+ end
+ st.isSeatedPoseActive = true
+ st.lastSitRefreshAt = now or getTime()
+end
+
 local function applySeatedModifiers(u)
  if not isValidUnit(u) then return end
  if u.RemoveModifierByName then u:RemoveModifierByName("modifier_wc_old_year_active") end
@@ -197,7 +380,7 @@ local function applyActiveModifiers(u)
 end
 
 local function pickRiseGesture()
- -- UNVERIFIED_VPK: confirm best rising animation on wraith_king.vmdl during L4 playtest.
+ -- UNVERIFIED_L3: confirm best rising animation on wraith_king_arcana.vmdl via resourceinfo.exe / L4 playtest.
  return rawget(_G, "ACT_DOTA_CAST_ABILITY_1")
   or rawget(_G, "ACT_DOTA_SPAWN")
   or rawget(_G, "ACT_DOTA_VICTORY")
@@ -221,20 +404,27 @@ end
 
 local function seatUnitCleanly(u, now)
  if not isValidUnit(u) then return end
+ local st = OldYear.state
  fadeRiseGesture(u)
  if u.Stop then u:Stop() end
  applySeatedModifiers(u)
+ -- Mount Old Year inside the throne seat (seatOffsetY/seatOffsetZ relative to thronePos).
+ if st.seatPos and u.SetAbsOrigin then
+  u:SetAbsOrigin(copyPos(st.seatPos))
+ end
  if u.SetForwardVector then u:SetForwardVector(makeVec(0, -1, 0)) end
- OldYear.state.fsm = OldYear.STATES.SEATED
- OldYear.state.stateStartedAt = now
- OldYear.state.stepOffOrdered = false
- OldYear.state.lastOrderAt = now
+ applySeatedPose(u, now)
+ st.fsm = OldYear.STATES.SEATED
+ st.stateStartedAt = now
+ st.stepOffOrdered = false
+ st.lastOrderAt = now
 end
 
 function OldYear.resolveLayout(center)
  local arenaCfg = getArenaCfg()
  local prof = arenaCfg and arenaCfg.active and arenaCfg.active() or nil
  local north = (prof and prof.rooms and prof.rooms.north) or { x = 0, y = 4720, z = 36, throneY = 5160, killRadius = 330 }
+ local tp = OldYear.CFG.thronePose or {}
  local cx = center and center.x or 0
  local cy = center and center.y or 0
  local cz = center and center.z or 0
@@ -247,6 +437,8 @@ function OldYear.resolveLayout(center)
  return {
   profileId = prof and prof.id or "current_6000",
   thronePos = makeVec(nx, throneY, nz),
+  seatPos = makeVec(nx, throneY + (tp.seatOffsetY or -18), nz + (tp.seatOffsetZ or 18)),
+  standPos = makeVec(nx, throneY + (tp.standOffsetY or -120), nz + (tp.standOffsetZ or 0)),
   stagingPos = makeVec(nx, stagingY, nz),
   activePos = makeVec(nx, activeY, nz),
   killRadius = north.killRadius or 330,
@@ -259,13 +451,21 @@ end
 
 function OldYear.precache(ctx)
  if PrecacheModel then
+  PrecacheModel(OldYear.ASSETS.baseModel, ctx)
   PrecacheModel(OldYear.ASSETS.thronePrimary, ctx)
   PrecacheModel(OldYear.ASSETS.throneFallback, ctx)
+  PrecacheModel(OldYear.ASSETS.wearableArmor, ctx)
+  PrecacheModel(OldYear.ASSETS.wearableArms, ctx)
+  PrecacheModel(OldYear.ASSETS.wearableBack, ctx)
+  PrecacheModel(OldYear.ASSETS.wearableHead, ctx)
+  PrecacheModel(OldYear.ASSETS.wearableShoulder, ctx)
+  PrecacheModel(OldYear.ASSETS.wearableSword, ctx)
  end
  if PrecacheUnitByNameSync then
   PrecacheUnitByNameSync(OldYear.CFG.unitName, ctx)
  end
  if PrecacheResource then
+  PrecacheResource("particle", OldYear.ASSETS.ambientFx, ctx)
   PrecacheResource("soundfile", OldYear.ASSETS.soundFile, ctx)
  end
 end
@@ -302,6 +502,8 @@ local function updateLayoutPositions(center)
  OldYear.state.center = { x = c.x or 0, y = c.y or 0, z = c.z or 0 }
  local layout = OldYear.resolveLayout(OldYear.state.center)
  OldYear.state.thronePos = layout.thronePos
+ OldYear.state.seatPos = layout.seatPos
+ OldYear.state.standPos = layout.standPos
  OldYear.state.stagingPos = layout.stagingPos
  OldYear.state.activePos = layout.activePos
  OldYear.state.patrolPoints = layout.patrolPoints
@@ -332,25 +534,33 @@ function OldYear.ensureSpawned(center)
   st.throne:SetAbsOrigin(copyPos(layout.thronePos))
  end
 
- -- 2. Strictly singleton npc_winter_old_year unit seated at the north throne facing south.
+ -- 2. Strictly singleton npc_winter_old_year unit (Wraith King Arcana + King Kringle wearables + ambient FX).
  local spawnedNewUnit = false
  if not isValidUnit(st.unit) then
+  detachWearables()
+  destroyAmbientFx()
+  clearSeatedPose(st.unit)
   if st.unit and isValidEnt(st.unit) and UTIL_Remove then
    pcall(UTIL_Remove, st.unit)
   end
   st.unit = nil
   if CreateUnitByName then
    local team = (DOTA_TEAM_BADGUYS ~= nil) and DOTA_TEAM_BADGUYS or 3
-   local spawnPos = groundPos(layout.thronePos, nil)
+   local spawnPos = groundPos(layout.seatPos, nil)
    local u = CreateUnitByName(OldYear.CFG.unitName, spawnPos, true, nil, nil, team)
    if isValidEnt(u) then
     u.wcOldYear = true
+    applyBaseModel(u)
     ensureMoveCapability(u)
     st.unit = u
+    attachWearables(u)
+    attachAmbientFx(u)
     st.spawnCount = (st.spawnCount or 0) + 1
     spawnedNewUnit = true
    end
   end
+ elseif center and st.fsm == OldYear.STATES.SEATED and st.unit.SetAbsOrigin and dist2D(st.unit:GetAbsOrigin(), layout.seatPos) > 1 then
+  st.unit:SetAbsOrigin(copyPos(layout.seatPos))
  end
 
  st.spawned = true
@@ -369,12 +579,17 @@ function OldYear.onEvacuationStart(opts)
   st.activePos = copyPos(opts.activePos)
  end
  if not isValidUnit(unit) then return st.fsm end
- if st.fsm == OldYear.STATES.STANDING_UP or st.fsm == OldYear.STATES.ACTIVE_EVAC then
+ if st.fsm == OldYear.STATES.RISING or st.fsm == OldYear.STATES.EVACUATING then
   return st.fsm
  end
 
+ local wasReturning = (st.fsm == OldYear.STATES.RETURNING)
+ clearSeatedPose(unit)
  ensureMoveCapability(unit)
  applyActiveModifiers(unit)
+ if not wasReturning and st.standPos and unit.SetAbsOrigin then
+  unit:SetAbsOrigin(copyPos(st.standPos))
+ end
  if unit.SetForwardVector then unit:SetForwardVector(makeVec(0, -1, 0)) end
 
  local gesture = pickRiseGesture()
@@ -387,15 +602,14 @@ function OldYear.onEvacuationStart(opts)
   pcall(unit.EmitSound, unit, OldYear.ASSETS.soundRise)
  end
 
- local wasReturning = (st.fsm == OldYear.STATES.RETURNING)
- st.fsm = OldYear.STATES.STANDING_UP
+ st.fsm = OldYear.STATES.RISING
  st.stateStartedAt = now
  st.riseEndsAt = now + (OldYear.CFG.standUpDuration or 0.8)
  st.stepOffOrdered = false
  st.patrolIdx = 1
  st.lastOrderAt = now
  if wasReturning then
-  -- Already off the throne: step directly toward activePos once standing transition completes.
+  -- Already off the throne: step directly toward activePos once rising transition completes.
   safeMoveTo(unit, st.activePos)
   st.stepOffOrdered = true
  end
@@ -421,6 +635,7 @@ function OldYear.onEvacuationEnd(opts)
   return st.fsm
  end
 
+ clearSeatedPose(st.unit)
  fadeRiseGesture(st.unit)
  ensureMoveCapability(st.unit)
  applyActiveModifiers(st.unit)
@@ -428,7 +643,7 @@ function OldYear.onEvacuationEnd(opts)
  st.stateStartedAt = now
  st.returnDeadline = now + (OldYear.CFG.returnTimeout or 12.0)
  st.stepOffOrdered = false
- safeMoveTo(st.unit, st.thronePos)
+ safeMoveTo(st.unit, st.standPos or st.thronePos)
  st.lastOrderAt = now
  return st.fsm
 end
@@ -445,20 +660,26 @@ function OldYear.tick(now)
   print("[WC] OldYear recovered after removal (prev=" .. tostring(prevFsm) .. ")")
   local u = OldYear.ensureSpawned(st.center)
   if not isValidUnit(u) then return st.fsm end
-  if prevFsm == OldYear.STATES.ACTIVE_EVAC then
+  if prevFsm == OldYear.STATES.EVACUATING then
+   clearSeatedPose(u)
    applyActiveModifiers(u)
-   st.fsm = OldYear.STATES.ACTIVE_EVAC
+   if st.standPos and u.SetAbsOrigin then u:SetAbsOrigin(copyPos(st.standPos)) end
+   st.fsm = OldYear.STATES.EVACUATING
    st.lastOrderAt = now
    safeMoveTo(u, st.activePos)
   elseif prevFsm == OldYear.STATES.RETURNING then
+   clearSeatedPose(u)
    applyActiveModifiers(u)
+   if st.standPos and u.SetAbsOrigin then u:SetAbsOrigin(copyPos(st.standPos)) end
    st.fsm = OldYear.STATES.RETURNING
    st.returnDeadline = now + (OldYear.CFG.returnTimeout or 12.0)
    st.lastOrderAt = now
-   safeMoveTo(u, st.thronePos)
-  elseif prevFsm == OldYear.STATES.STANDING_UP then
+   safeMoveTo(u, st.standPos or st.thronePos)
+  elseif prevFsm == OldYear.STATES.RISING then
+   clearSeatedPose(u)
    applyActiveModifiers(u)
-   st.fsm = OldYear.STATES.STANDING_UP
+   if st.standPos and u.SetAbsOrigin then u:SetAbsOrigin(copyPos(st.standPos)) end
+   st.fsm = OldYear.STATES.RISING
    st.riseEndsAt = now + (OldYear.CFG.standUpDuration or 0.8)
    st.stepOffOrdered = false
    st.lastOrderAt = now
@@ -468,10 +689,15 @@ function OldYear.tick(now)
 
  local u = st.unit
  if st.fsm == OldYear.STATES.SEATED then
+  local tp = OldYear.CFG.thronePose or {}
+  local refresh = tp.sitRefreshInterval or 3.0
+  if not st.isSeatedPoseActive or now >= (st.lastSitRefreshAt or 0) + refresh then
+   applySeatedPose(u, now)
+  end
   return st.fsm
  end
 
- if st.fsm == OldYear.STATES.STANDING_UP then
+ if st.fsm == OldYear.STATES.RISING then
   if not st.stepOffOrdered and now >= (st.stateStartedAt or 0) + (OldYear.CFG.stepOffDelay or 0.25) then
    safeMoveTo(u, st.stagingPos)
    st.stepOffOrdered = true
@@ -479,7 +705,7 @@ function OldYear.tick(now)
   end
   if now >= (st.riseEndsAt or 0) then
    fadeRiseGesture(u)
-   st.fsm = OldYear.STATES.ACTIVE_EVAC
+   st.fsm = OldYear.STATES.EVACUATING
    st.stateStartedAt = now
    st.patrolIdx = 1
    safeMoveTo(u, st.activePos)
@@ -488,7 +714,7 @@ function OldYear.tick(now)
   return st.fsm
  end
 
- if st.fsm == OldYear.STATES.ACTIVE_EVAC then
+ if st.fsm == OldYear.STATES.EVACUATING then
   local pts = st.patrolPoints
   local target = (pts and pts[st.patrolIdx]) or st.activePos
   local uPos = u.GetAbsOrigin and u:GetAbsOrigin() or target
@@ -506,8 +732,9 @@ function OldYear.tick(now)
  end
 
  if st.fsm == OldYear.STATES.RETURNING then
-  local uPos = u.GetAbsOrigin and u:GetAbsOrigin() or st.thronePos
-  local d = dist2D(uPos, st.thronePos)
+  local approachPos = st.standPos or st.thronePos
+  local uPos = u.GetAbsOrigin and u:GetAbsOrigin() or approachPos
+  local d = dist2D(uPos, approachPos)
   if d <= (OldYear.CFG.arrivalRadius or 48) then
    seatUnitCleanly(u, now)
    st.cycleCount = (st.cycleCount or 0) + 1
@@ -517,7 +744,7 @@ function OldYear.tick(now)
    -- Last-resort anti-deadlock fallback if path back to throne is permanently obstructed.
    st.returnTimeoutFallbacks = (st.returnTimeoutFallbacks or 0) + 1
    print("[WC] OldYear return timeout fallback -> SEATED")
-   local dest = groundPos(st.thronePos, u)
+   local dest = groundPos(approachPos, u)
    if FindClearSpaceForUnit then
     FindClearSpaceForUnit(u, dest, true)
    elseif u.SetAbsOrigin then
@@ -528,7 +755,7 @@ function OldYear.tick(now)
    return st.fsm
   end
   if now - (st.lastOrderAt or now) >= (OldYear.CFG.repathInterval or 1.0) then
-   safeMoveTo(u, st.thronePos)
+   safeMoveTo(u, approachPos)
    st.lastOrderAt = now
   end
   return st.fsm
@@ -545,6 +772,14 @@ end
 function OldYear.getThrone()
  if isValidEnt(OldYear.state.throne) then return OldYear.state.throne end
  return nil
+end
+
+function OldYear.getWearables()
+ return OldYear.state.wearables or {}
+end
+
+function OldYear.isSeatedPoseActive()
+ return OldYear.state.isSeatedPoseActive == true
 end
 
 function OldYear.getState()
@@ -567,17 +802,28 @@ function OldYear.getDiagnostics()
   hasThrone = isValidEnt(st.throne),
   adoptedHallThrone = st.adoptedHallThrone,
   throneModelUsed = st.throneModelUsed,
+  baseModel = OldYear.ASSETS.baseModel,
+  wearableCount = st.wearables and #st.wearables or 0,
+  hasAmbientFx = st.ambientFx ~= nil,
+  isSeatedPoseActive = st.isSeatedPoseActive == true,
+  sitGesture = st.sitGesture,
+  sitSequenceApplied = st.sitSequenceApplied,
   spawnCount = st.spawnCount or 0,
   cycleCount = st.cycleCount or 0,
   returnTimeoutFallbacks = st.returnTimeoutFallbacks or 0,
   recoveryCount = st.recoveryCount or 0,
   thronePos = st.thronePos and { x = st.thronePos.x, y = st.thronePos.y, z = st.thronePos.z } or nil,
+  seatPos = st.seatPos and { x = st.seatPos.x, y = st.seatPos.y, z = st.seatPos.z } or nil,
+  standPos = st.standPos and { x = st.standPos.x, y = st.standPos.y, z = st.standPos.z } or nil,
   activePos = st.activePos and { x = st.activePos.x, y = st.activePos.y, z = st.activePos.z } or nil,
  }
 end
 
-function OldYear.reset()
+function OldYear.cleanup()
  local st = OldYear.state
+ detachWearables()
+ destroyAmbientFx()
+ clearSeatedPose(st.unit)
  if isValidEnt(st.unit) then
   fadeRiseGesture(st.unit)
   if st.unit.RemoveModifierByName then
@@ -585,6 +831,8 @@ function OldYear.reset()
    st.unit:RemoveModifierByName("modifier_wc_old_year_active")
   end
   if UTIL_Remove then pcall(UTIL_Remove, st.unit) end
+ else
+  st.riseGesture = nil
  end
  if isValidEnt(st.throne) and UTIL_Remove then
   pcall(UTIL_Remove, st.throne)
@@ -604,6 +852,8 @@ function OldYear.reset()
  st.adoptedHallThrone = false
  st.unit = nil
  st.thronePos = nil
+ st.seatPos = nil
+ st.standPos = nil
  st.stagingPos = nil
  st.activePos = nil
  st.patrolPoints = {}
@@ -612,8 +862,18 @@ function OldYear.reset()
  st.riseEndsAt = 0
  st.returnDeadline = 0
  st.lastOrderAt = 0
+ st.lastSitRefreshAt = 0
  st.stepOffOrdered = false
+ st.isSeatedPoseActive = false
+ st.sitGesture = nil
+ st.sitSequenceApplied = nil
  st.riseGesture = nil
+ return true
+end
+
+function OldYear.reset()
+ OldYear.cleanup()
+ local st = OldYear.state
  st.spawnCount = 0
  st.cycleCount = 0
  st.returnTimeoutFallbacks = 0
