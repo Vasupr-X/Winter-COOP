@@ -404,7 +404,10 @@ function Spirit.finishStomp(st,sp,impact)
  table.sort(pendingTiles,function(a,b) return tostring(a.id)<tostring(b.id) end)
  Spirit.cleanupWindup(st,record)
  local strike=impact and not stale and live(sp.unit)
- if not strike then return 0 end
+ if not strike then
+  if stale and sp.state=="stomp" then sp.state="return" end
+  return 0
+ end
  if live(sp.unit) then
   sp.unit:EmitSound(st.fx.soundStomp)
  elseif live(st.boss) then

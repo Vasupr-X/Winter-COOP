@@ -111,6 +111,13 @@ local function advanceCampaign(t,failed)
  return stage
 end
 
+local function tickOldYear(t)
+ pcall(function()
+  if A.center then OldYear.ensureSpawned(A.center) end
+  OldYear.tick(t)
+ end)
+end
+
 local function tick()
  if GameRules:State_Get()>=DOTA_GAMERULES_STATE_POST_GAME then return end
  if GameRules:IsGamePaused() or GameRules:State_Get()<DOTA_GAMERULES_STATE_GAME_IN_PROGRESS then return 0.25 end
@@ -139,9 +146,10 @@ local function tick()
    end
   end
   hud(t,0,participants)
+  tickOldYear(t)
   return 0.1
  end
- if s.phase=="lobby" then s.ready=H.tick(team,participants,t) if H.open then Campaign.buildCampaign() s.campaign=true s.phase="prepare" s.untilTime=t+R.config.prepare end hud(t,0,participants) return 0.1 end
+ if s.phase=="lobby" then s.ready=H.tick(team,participants,t) if H.open then Campaign.buildCampaign() s.campaign=true s.phase="prepare" s.untilTime=t+R.config.prepare end hud(t,0,participants) tickOldYear(t) return 0.1 end
  local alive=0
  for id,h in pairs(team) do
   if not h:IsAlive() and not h:IsReincarnating() then
@@ -167,11 +175,11 @@ local function tick()
   end
  end
  local left=0
- if s.phase=="test_idle" then hud(t,0,alive) return 0.1
+ if s.phase=="test_idle" then hud(t,0,alive) tickOldYear(t) return 0.1
  elseif s.testBoss and R.wipe(s,alive) then
   Encounters:abort("test_wipe")
   s.phase="test_idle" s.testBoss=nil s.untilTime=nil
-  hud(t,0,alive) return 0.1
+  hud(t,0,alive) tickOldYear(t) return 0.1
  elseif R.wipe(s,alive) then
   local ids={}
   for id in pairs(team) do ids[#ids+1]=id end
@@ -213,7 +221,7 @@ local function tick()
    Encounters:finish(bossCleared and "boss_defeated" or "cleared")
    if s.testBoss then
     s.phase="test_idle" s.testBoss=nil s.untilTime=nil
-    hud(t,0,alive) return 0.1
+    hud(t,0,alive) tickOldYear(t) return 0.1
    end
    local downs=Encounters.world and Encounters.world.counters and Encounters.world.counters.heroDowns or 0
    local stars=downs==0 and 3 or (downs<=1 and 2 or (downs<=3 and 1 or 0))
@@ -256,10 +264,14 @@ local function tick()
    end
    for i,p in ipairs(H.pads) do if not used[i] and (h:GetAbsOrigin()-p.v):Length2D()<114 then used[i]=true count=count+1 break end end
    if Mode.cfg().freezeRest then
+    local restDt=math.max(0,t-(s.restTick or t))
     for i=0,h:GetAbilityCount()-1 do
      local a=h:GetAbilityByIndex(i)
-     if a and a:GetCooldownTimeRemaining()>0 then a:StartCooldown(a:GetCooldownTimeRemaining()+math.max(0,t-(s.restTick or t))) end
+     if a and a:GetCooldownTimeRemaining()>0 then a:StartCooldown(a:GetCooldownTimeRemaining()+restDt) end
     end
+    local pid=h.GetPlayerOwnerID and h:GetPlayerOwnerID()
+    local bm=pid~=nil and G and G.mods and G.mods[pid]
+    if bm and bm.brewCycleCdUntil and bm.brewCycleCdUntil>t then bm.brewCycleCdUntil=bm.brewCycleCdUntil+restDt end
    end
   end
   s.restTick=t
@@ -295,10 +307,7 @@ local function tick()
   Encounters:abort(s.phase) s.finish=t+5 print("[Winter] "..s.phase)
  end
  hud(t,left,alive)
- pcall(function()
-  if A.center then OldYear.ensureSpawned(A.center) end
-  OldYear.tick(t)
- end)
+ tickOldYear(t)
  return 0.2
 end
 function Activate()
@@ -438,6 +447,7 @@ function Activate()
        local ok,err=pcall(ioMod.filterDamage,mod,ft)
        if not ok then
         IoR7Mod.empathyGuard=false
+        IoR7Mod.empathyDepth=0
         logFilterError("filter.wisp.dmg",err)
        end
        break
@@ -447,7 +457,7 @@ function Activate()
     return true
    end)
    if not okAll then
-    if IoR7Mod then IoR7Mod.empathyGuard=false end
+    if IoR7Mod then IoR7Mod.empathyGuard=false IoR7Mod.empathyDepth=0 end
     logFilterError("filter.damage",ret)
     return true
    end

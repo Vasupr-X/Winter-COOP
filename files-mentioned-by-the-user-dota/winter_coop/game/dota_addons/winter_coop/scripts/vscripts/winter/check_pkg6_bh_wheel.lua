@@ -495,8 +495,9 @@ local function runSuite()
  wheelFn(nil, { PlayerID = 0, open = 1 })
  isPaused = true
  wheelFn(nil, { PlayerID = 0, open = 0 })
- assert(mBh.bhWheelOpen == true, "Paused player must not toggle bhWheelOpen off")
+ assert(mBh.bhWheelOpen == false and mBh.bhWheelUntil == 0, "Closing wheel (open=0) must be allowed during pause so unpause never leaves bhWheelOpen stale")
  isPaused = false
+ wheelFn(nil, { PlayerID = 0, open = 1 })
  listeners["winter_action"](nil, { PlayerID = 0, slot = 2 }) -- toggles Gift 2 off
  assert(mBh.on[2] == 0 and mBh.bhWheelOpen == false and mBh.bhWheelUntil == 0, "Toggling Gift 2 off must reset bhWheelOpen")
  mBh.on[2] = 1
@@ -518,10 +519,10 @@ local function runSuite()
  local q = B.getMix(mBh)
  assert(q[1] == 2 and q[2] == 3 and q[3] == 1, "Initial flick 1 expected [2,3,1], got " .. table.concat(q, ","))
 
- now = 200.02 -- < 0.03s spam -> dropped
+ now = 200.01 -- < 0.02s spam -> dropped
  mixFn(nil, { PlayerID = 0, part = 3 })
  q = B.getMix(mBh)
- assert(q[1] == 2 and q[2] == 3 and q[3] == 1, "Spam within <0.03s must be dropped")
+ assert(q[1] == 2 and q[2] == 3 and q[3] == 1, "Spam within <0.02s must be dropped")
 
  now = 200.04 -- +0.04s -> repeat 1 accepted
  mixFn(nil, { PlayerID = 0, part = 1 })

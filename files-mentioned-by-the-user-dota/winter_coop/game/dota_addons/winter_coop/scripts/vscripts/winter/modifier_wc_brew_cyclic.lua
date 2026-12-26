@@ -262,21 +262,42 @@ function modifier_wc_brew_storm_cyclone:_clearFx()
  destroyTrackedParticle(fx)
 end
 
-function modifier_wc_brew_storm_cyclone:_dealLandingDamage(me)
- if self._damageDealt or self.landingDmg <= 0 then return end
+local function applyLandingDamageSafe(me, caster, ab, dmg, dealt, allowDefer)
+ if not dealt or dealt.done or not dmg or dmg <= 0 then return end
  if not me or me:IsNull() or not me:IsAlive() then return end
- if me.IsInvulnerable and me:IsInvulnerable() then return end
+ if me.IsInvulnerable and me:IsInvulnerable() then
+  if allowDefer and GameRules and GameRules.GetGameModeEntity then
+   local mode = GameRules:GetGameModeEntity()
+   if mode and mode.SetContextThink then
+    local key = DoUniqueString and DoUniqueString("wc_brew_cyclone_land") or ("wc_brew_cyclone_land_" .. tostring(me:entindex()))
+    mode:SetContextThink(key, function()
+     applyLandingDamageSafe(me, caster, ab, dmg, dealt, false)
+    end, 0.01)
+   end
+  end
+  return
+ end
  if not ApplyDamage then return end
- self._damageDealt = true
- local attacker = (self.caster and not self.caster:IsNull()) and self.caster or me
- local ab = (self.ability and not self.ability:IsNull()) and self.ability or nil
+ dealt.done = true
+ local attacker = (caster and not caster:IsNull()) and caster or me
+ local ability = (ab and not ab:IsNull()) and ab or nil
  ApplyDamage({
   victim = me,
   attacker = attacker,
-  ability = ab,
-  damage = self.landingDmg,
+  ability = ability,
+  damage = dmg,
   damage_type = DAMAGE_TYPE_MAGICAL,
  })
+end
+
+function modifier_wc_brew_storm_cyclone:_dealLandingDamage(me)
+ local dealt = self._dealtFlag
+ if not dealt then
+  dealt = { done = self._damageDealt == true }
+  self._dealtFlag = dealt
+ end
+ applyLandingDamageSafe(me, self.caster, self.ability, self.landingDmg, dealt, true)
+ self._damageDealt = dealt.done
 end
 
 function modifier_wc_brew_storm_cyclone:_restoreVisualAndPos()
@@ -322,6 +343,7 @@ function modifier_wc_brew_storm_cyclone:OnCreated(kv)
  self._vStarted = false
  self._interrupted = false
  self._damageDealt = false
+ self._dealtFlag = { done = false }
  self._skipDestroyDamage = false
  if not self.parent or self.parent:IsNull() then
   self.restored = true
@@ -383,11 +405,12 @@ function modifier_wc_brew_storm_cyclone:UpdateVerticalMotion(me, dt)
   me:SetAngles(0, (self.baseYaw or 0) + self.elapsed * 360, 0)
  end
  if t >= 1 then
+  local caster, ab, dmg, dealt = self.caster, self.ability, self.landingDmg, self._dealtFlag
   self._skipDestroyDamage = true
   self:_restoreVisualAndPos()
   self:Destroy()
-  -- UNVERIFIED_L3: verify Source 2 clears MODIFIER_STATE_INVULNERABLE synchronously after self:Destroy().
-  self:_dealLandingDamage(me)
+  -- Apply immediately if invulnerability cleared synchronously, else defer 0.01s with plain locals (never dereferencing destroyed CDOTA_Buff).
+  applyLandingDamageSafe(me, caster, ab, dmg, dealt, true)
  end
 end
 
@@ -402,18 +425,12 @@ end
 function modifier_wc_brew_storm_cyclone:OnDestroy()
  if not IsServer() then return end
  local me = self.parent or self:GetParent()
- local shouldDamage = (not self._skipDestroyDamage) and (not self._interrupted) and self._vStarted and (not self._damageDealt)
+ local caster, ab, dmg, dealt = self.caster, self.ability, self.landingDmg, self._dealtFlag
+ local shouldDamage = (not self._skipDestroyDamage) and (not self._interrupted) and self._vStarted and (not (dealt and dealt.done))
  self:_restoreVisualAndPos()
- if shouldDamage and me and not me:IsNull() and me:IsAlive() and self.landingDmg > 0 then
-  if me.IsInvulnerable and me:IsInvulnerable() and GameRules and GameRules.GetGameModeEntity then
-   -- UNVERIFIED_L3: defer 0.01s on external expiration/dispel if Source 2 has not yet cleared invulnerability.
-   local modRef = self
-   GameRules:GetGameModeEntity():SetContextThink(DoUniqueString("wc_brew_cyclone_land"), function()
-    modRef:_dealLandingDamage(me)
-   end, 0.01)
-  else
-   self:_dealLandingDamage(me)
-  end
+ if shouldDamage and me and not me:IsNull() and me:IsAlive() and dmg and dmg > 0 then
+  -- Capture plain locals only (never capture `self` / destroyed CDOTA_Buff into deferred SetContextThink).
+  applyLandingDamageSafe(me, caster, ab, dmg, dealt, true)
  end
 end
 

@@ -237,6 +237,8 @@ function BrewCyclic.init()
   LinkLuaModifier("modifier_wc_brew_void_pull", "winter/modifier_wc_brew_cyclic", LUA_MODIFIER_MOTION_HORIZONTAL)
  end
 end
+-- Link on both Server and Client VM load so client tooltips/prediction stay in sync.
+BrewCyclic.init()
 
 function BrewCyclic.precache(ctx)
  if not PrecacheResource then return end
@@ -287,13 +289,19 @@ function BrewCyclic.sync(m)
  end
 
  local prevName = m.brewCycleActive or BrewCyclic.NATIVE_SPLIT
+ local swappedNow = false
+ local livePrevRem = nil
  if prevName ~= targetName then
   local prevAb = h.FindAbilityByName and h:FindAbilityByName(prevName) or nil
+  if prevName ~= BrewCyclic.NATIVE_SPLIT and isValid(prevAb) and prevAb.GetCooldownTimeRemaining then
+   livePrevRem = math.max(0, tonumber(prevAb:GetCooldownTimeRemaining()) or 0)
+  end
   if isValid(prevAb) and h.SwapAbilities then
    h:SwapAbilities(prevName, targetName, false, true)
   end
   hideAbility(prevAb)
   m.brewCycleActive = targetName
+  swappedNow = true
  end
 
  hideAbility(split)
@@ -303,9 +311,33 @@ function BrewCyclic.sync(m)
   targetAb:SetLevel(splitLvl)
  end
 
- -- Preserve shared R cooldown across syncs and passive Matryoshka shell transitions.
- local remCd = math.max(0, (tonumber(m.brewCycleCdUntil) or 0) - now())
- if remCd > 0 then
+ -- Preserve shared R cooldown across syncs and passive Matryoshka shell transitions while respecting
+ -- freezeRest (shifted on active ability) and Refresher Orb (EndCooldown clearing live CD to 0).
+ local curTime = now()
+ local liveTargetRem = (targetAb.GetCooldownTimeRemaining and tonumber(targetAb:GetCooldownTimeRemaining())) or 0
+ if not swappedNow then
+  if liveTargetRem <= 0.01 and (tonumber(m.brewCycleCdUntil) or 0) > curTime then
+   -- Active R ability was externally refreshed (e.g., Refresher Orb): clear stale timestamp instead of re-applying 20s CD.
+   m.brewCycleCdUntil = 0
+  elseif liveTargetRem > 0 then
+   local untilFromLive = curTime + liveTargetRem
+   if untilFromLive > (tonumber(m.brewCycleCdUntil) or 0) + 0.05 then
+    m.brewCycleCdUntil = untilFromLive
+   end
+  end
+ elseif livePrevRem ~= nil then
+  -- Swapping between two cyclic abilities (e.g., Scepter dropped while on Void): trust live CD from previous cyclic handle.
+  m.brewCycleCdUntil = livePrevRem > 0 and (curTime + livePrevRem) or 0
+  if livePrevRem > 0 then
+   applySharedCooldown(targetAb, livePrevRem)
+  elseif targetAb.EndCooldown then
+   targetAb:EndCooldown()
+  end
+  return true
+ end
+
+ local remCd = math.max(0, (tonumber(m.brewCycleCdUntil) or 0) - curTime)
+ if remCd > 0 and liveTargetRem < remCd - 0.05 then
   applySharedCooldown(targetAb, remCd)
  end
  return true
@@ -527,7 +559,7 @@ end
 wc_brew_storm_tornado = class({})
 
 function wc_brew_storm_tornado:GetAbilityTextureName()
- return "brewmaster_storm_cyclone"
+ return "invoker_tornado"
 end
 
 function wc_brew_storm_tornado:GetBehavior()

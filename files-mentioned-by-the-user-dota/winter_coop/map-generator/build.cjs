@@ -59,7 +59,7 @@ function oct(r,z,h,m){let t=r*k;slab(-r,r,-t,t,z,h,m);slab(-t,t,-r,-t,z,h,m,-r,r
 function court(){
  const C=P.courtHalf,G=P.etGridHalf,T=P.etTileSize,H=T/2,A=(2*G+1)*H,W=A+64;
  // Top surface stays court.vmat (face 0); vertical chasm rim (-128..-288) uses dark rockwall instead of white snow.
- // Preserves exact aaa4666 snow-nav-backing (slab() line 19: mat===rim?snow:mat).
+ // Preserves exact aaa4666 snow-nav-backing (slab(): mat===rim?snow:mat).
  // On enlarged_9000: C=4500, A=4256 (7x7 x 1216u = 8512x8512 destructible floor), indestructible rim = 244u per side.
  for(const [a,b,c,d] of [[-C,-A,-C,C],[A,C,-C,C],[-A,A,-C,-A],[-A,A,A,C]])
   slab(a,b,c,d,-288,-128,rim);

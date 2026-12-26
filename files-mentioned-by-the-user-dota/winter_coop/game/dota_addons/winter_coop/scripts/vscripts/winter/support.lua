@@ -1736,6 +1736,12 @@ function F.startBossReverseLasso(m,h,a,u)
  for _,oldRec in ipairs(prior) do finishLasso(m,oldRec,oldRec.u) end
  local now=X.now()
  local savedCd=(X.valid(a) and a.GetCooldownTimeRemaining and tonumber(a:GetCooldownTimeRemaining())) or 0
+ if savedCd<=0 and X.valid(a) then
+  local lvl=math.max(1,(a.GetLevel and tonumber(a:GetLevel())) or 1)
+  local baseCd=(a.GetEffectiveCooldown and tonumber(a:GetEffectiveCooldown(lvl-1)))
+   or (a.GetCooldown and tonumber(a:GetCooldown(lvl-1))) or 0
+  if baseCd>0 then savedCd=baseCd end
+ end
  local hp,bp=h:GetAbsOrigin(),u:GetAbsOrigin()
  local initial=math.atan2(hp.y-bp.y,hp.x-bp.x)
  -- UNVERIFIED_KV: batrider_flaming_lasso "damage" special key (DPS vs total) pending L3 check.

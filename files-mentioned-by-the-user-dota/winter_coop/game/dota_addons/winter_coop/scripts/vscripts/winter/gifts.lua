@@ -396,7 +396,7 @@ function G.init(s,team)
   if id==nil or not part or part~=part or part<1 or part>3 or part%1~=0 then return end
   local m=mods[id]
   if m and m.kind=="bounty_hunter" and m.on and m.on[2]==1 and not GameRules:IsGamePaused() and now()>=(m.mixNext or 0) then
-   m.mixNext=now()+.03
+   m.mixNext=now()+.02
    Z.B.mix(m,part)
    G.sync(id,m)
    pcall(function() require("winter.ui_sync").syncPlayerHud(id) end)
@@ -410,8 +410,10 @@ function G.init(s,team)
   local openVal=tonumber(args.open)
   if openVal~=0 and openVal~=1 then return end
   local m=mods[id]
-  if not m or m.kind~="bounty_hunter" or not m.on or m.on[2]~=1 or GameRules:IsGamePaused() then return end
+  if not m or m.kind~="bounty_hunter" or not m.on or m.on[2]~=1 then return end
   local isOpen=(openVal==1)
+  -- Allow closing (open=0) even while paused so releasing W during pause never leaves bhWheelOpen stale on unpause.
+  if isOpen and GameRules:IsGamePaused() then return end
   m.bhWheelOpen=isOpen
   m.bhWheelUntil=isOpen and (now()+5.0) or 0
  end)
@@ -471,12 +473,12 @@ G.SLOT_META={
   {title="Thunder Clap",summary="Ударная волна и отдача"},
   {title="Зелья",summary="Выпадение каждые 60 с"},
   {title="Хмель",summary="Защита и ритм ударов"},
-  {title="Primal Split",summary="Оболочки 75/50/25%"},
+  {title="Primal Split",summary="Матрёшка 75/50/25/5% и циклическая R (20 с)"},
  },
  wisp={
   {title="Tether",summary="До 3 связей (деление 150%)"},
   {title="Spirits",summary="Один большой дух"},
-  {title="Equilibrium",summary="Эмпатия 70/30"},
+  {title="Equilibrium",summary="Эмпатия 70/15/15 (урон и дебаффы; без баффов)"},
   {title="Relocate",summary="Пара порталов"},
  },
  batrider={

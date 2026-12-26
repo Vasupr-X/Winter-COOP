@@ -534,11 +534,13 @@ function AA.fireMiniIceBlast(mgr, st, targetUnit, opts)
    if isAlive(h) and (h:GetAbsOrigin() - targetPos):Length2D() <= radius then
     -- Strictly NO shatter instant-kill threshold per R6 §2.4.4!
     Driver.damage({ victim = h, attacker = st.boss, damage = damage, damage_type = DAMAGE_TYPE_MAGICAL })
-    if h.AddNewModifier then
-     local nh = h:AddNewModifier(st.boss, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
-     if nh and nh.SetDuration then nh:SetDuration(AA.CFG.noHealDuration, true) end
+    if isAlive(h) then
+     if h.AddNewModifier then
+      local nh = h:AddNewModifier(st.boss, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
+      if nh and nh.SetDuration then nh:SetDuration(AA.CFG.noHealDuration, true) end
+     end
+     AA.addBoneChill(st.boss, h, AA.CFG.boneChillStacksPerHit)
     end
-    AA.addBoneChill(st.boss, h, AA.CFG.boneChillStacksPerHit)
    end
   end
   return nil
