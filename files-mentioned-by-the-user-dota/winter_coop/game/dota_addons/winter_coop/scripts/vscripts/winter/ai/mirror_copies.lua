@@ -4,12 +4,19 @@
 --   2. CombatPolicy -> legal hero ability/item/attack/kite/peel action generator
 --   3. StyleProfile Utility AI -> score = baseline + styleDeviation + continuity + teamSignal - risk
 --      + observed reaction delay + short-lived Team Request Board.
+local ArenaCfg = require("winter.arena_cfg")
 local Profiler = require("winter.ai.player_profiler")
 local Registry = require("winter.encounters.registry")
 local RNG = require("winter.rng")
 local Trace = require("winter.trace")
 
 local Mirror = {}
+
+Mirror.ASSETS = {
+ spawnFx = "particles/items2_fx/teleport_end.vpcf",
+ ringFx = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
+ soundSpawn = "Hero_Muerta.Ofrenda.Spawn",
+}
 
 Mirror.CFG = {
  decisionInterval = 0.20,
@@ -272,8 +279,11 @@ function Mirror.getAbilityReadiness(u, summary)
 end
 
 function Mirror.precache(ctx)
- -- No custom Mirror Copy spawn FX asset is bound yet (avoid unverified VPK paths).
- -- Safe Precache(ctx) hook for addon_game_mode.lua integration.
+ if PrecacheResource then
+  PrecacheResource("particle", Mirror.ASSETS.spawnFx, ctx)
+  PrecacheResource("particle", Mirror.ASSETS.ringFx, ctx)
+  PrecacheResource("soundfile", "soundevents/game_sounds_heroes/game_sounds_muerta.vsndevts", ctx)
+ end
  return true
 end
 
@@ -654,6 +664,7 @@ function Mirror.init()
   duration = Mirror.CFG.duration,
   onStart = function(mgr, encState)
    local c = mgr.arena and mgr.arena.center or Vector(0, 0, 0)
+   local ringR = (ArenaCfg.active().bossSpawns and ArenaCfg.active().bossSpawns.mirrorRingRadius) or 700
    local copies = {}
    encState.mirrorState = { copies = copies, teamBoard = {} }
    local idx = 0
@@ -662,11 +673,27 @@ function Mirror.init()
      idx = idx + 1
      local snap = Mirror.captureBuildSnapshot(h, pid)
      local ang = (idx - 1) * (math.pi * 0.5)
-     local pos = { x = c.x + math.cos(ang) * 700, y = c.y + math.sin(ang) * 700, z = c.z or 0 }
+     local pos = { x = c.x + math.cos(ang) * ringR, y = c.y + math.sin(ang) * ringR, z = c.z or 0 }
      local copy = Mirror.spawnCopyEntity(snap, pos)
      if copy then
       copy.wcDuo = true
       copy.wcAiPaused = true
+      if copy.SetRenderColor then copy:SetRenderColor(150, 195, 255) end
+      local spawnVec = Vector(pos.x, pos.y, pos.z)
+      local ringFx = nil
+      if ParticleManager then
+       local sfx = ParticleManager:CreateParticle(Mirror.ASSETS.spawnFx, PATTACH_WORLDORIGIN, nil)
+       ParticleManager:SetParticleControl(sfx, 0, spawnVec)
+       ParticleManager:ReleaseParticleIndex(sfx)
+       ringFx = ParticleManager:CreateParticle(Mirror.ASSETS.ringFx, PATTACH_ABSORIGIN_FOLLOW, copy)
+       ParticleManager:SetParticleControl(ringFx, 1, Vector(95, 1, 1))
+       if mgr.trackParticle then mgr:trackParticle(ringFx) end
+      end
+      if EmitSoundOnLocationWithCaster then
+       EmitSoundOnLocationWithCaster(spawnVec, Mirror.ASSETS.soundSpawn, copy)
+      elseif copy.EmitSound then
+       copy:EmitSound(Mirror.ASSETS.soundSpawn)
+      end
       mgr:trackEntity(copy, "mirror_copy_" .. tostring(pid))
       if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = copy end
       local cState = {
@@ -674,6 +701,7 @@ function Mirror.init()
        profilePlayerId = pid,
        entity = copy,
        snapshot = snap,
+       ringFx = ringFx,
        lastAction = nil,
        requestCooldowns = {},
        nextDecisionAt = GameRules:GetGameTime() + 0.5,
@@ -701,6 +729,15 @@ function Mirror.init()
    pruneTeamBoard(st.teamBoard, now)
    local allyUnderFire = false
    for _, cs in ipairs(st.copies) do
+    if not isAlive(cs.entity) and cs.ringFx then
+     if mgr and mgr.releaseParticle then
+      mgr:releaseParticle(cs.ringFx)
+     elseif ParticleManager then
+      ParticleManager:DestroyParticle(cs.ringFx, false)
+      ParticleManager:ReleaseParticleIndex(cs.ringFx)
+     end
+     cs.ringFx = nil
+    end
     if isAlive(cs.entity) and getHpPct(cs.entity) < 42 then
      allyUnderFire = true
      cs.requestCooldowns = cs.requestCooldowns or {}
@@ -737,6 +774,20 @@ function Mirror.init()
    end
   end,
   onCleanup = function(mgr, encState)
+   local st = encState.mirrorState
+   if st and st.copies then
+    for _, cs in ipairs(st.copies) do
+     if cs.ringFx then
+      if mgr and mgr.releaseParticle then
+       mgr:releaseParticle(cs.ringFx)
+      elseif ParticleManager then
+       ParticleManager:DestroyParticle(cs.ringFx, false)
+       ParticleManager:ReleaseParticleIndex(cs.ringFx)
+      end
+      cs.ringFx = nil
+     end
+    end
+   end
    encState.mirrorState = nil
   end,
  })

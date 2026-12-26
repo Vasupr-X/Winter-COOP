@@ -2,9 +2,17 @@
 -- Built on top of winter/encounters/* infrastructure without implementing AI Director.
 local C=require("winter.bosses.ogre_duo_cfg")
 local Mods=require("winter.bosses.ogre_duo_modifiers")
+local ArenaCfg=require("winter.arena_cfg")
 local Registry=require("winter.encounters.registry")
 
 local OgreDuo={}
+
+-- Verified patch-7052 native neutral ogre VFX (replaces stretched wisp_tether ground telegraph).
+local POLISH_FX={
+ telegraphDebris="particles/neutral_fx/ogre_bruiser_smash_telegraph_debris.vpcf",
+ telegraphRocks="particles/neutral_fx/ogre_bruiser_smash_telegraph_rocks.vpcf",
+ groundImpact="particles/neutral_fx/ogre_bruiser_smash_ground_impact.vpcf",
+}
 
 local function now()
  if GameRules and GameRules.GetGameTime then return GameRules:GetGameTime() end
@@ -35,27 +43,38 @@ local function dist2D(a,b)
  return math.sqrt(dx*dx+dy*dy)
 end
 
-local function safeGround(u,from,to)
- if not GridNav then return to end
+local function safeGround(u,from,to,mgr)
+ local center=mgr and mgr.arena and mgr.arena.center or nil
+ local clamped=center and ArenaCfg.clampPointToCourt(center,to) or to
+ if not GridNav then return clamped end
  local X=require("winter.pack_common")
- return X.safe(u,from,to)
+ return X.safe(u,from,clamped)
 end
 
-local function createParticle(path,pos,owner,radius)
+local function createParticle(mgr,path,pos,owner,radius)
  if not ParticleManager then return nil end
  local id=ParticleManager:CreateParticle(path,owner and PATTACH_ABSORIGIN_FOLLOW or PATTACH_WORLDORIGIN,owner)
  if not owner and pos then ParticleManager:SetParticleControl(id,0,pos) end
  if radius then ParticleManager:SetParticleControl(id,1,Vector(radius,radius,radius)) end
+ if mgr and mgr.trackParticle then mgr:trackParticle(id) end
  return id
 end
 
 local function popParticle(path,pos,owner,radius)
- local id=createParticle(path,pos,owner,radius)
- if id and ParticleManager then ParticleManager:ReleaseParticleIndex(id) end
+ if not ParticleManager then return nil end
+ local id=ParticleManager:CreateParticle(path,owner and PATTACH_ABSORIGIN_FOLLOW or PATTACH_WORLDORIGIN,owner)
+ if not owner and pos then ParticleManager:SetParticleControl(id,0,pos) end
+ if radius then ParticleManager:SetParticleControl(id,1,Vector(radius,radius,radius)) end
+ ParticleManager:ReleaseParticleIndex(id)
+ return id
 end
 
-local function cutParticle(id)
- if id and ParticleManager then
+local function cutParticle(mgr,id)
+ if not id then return end
+ if mgr and mgr.releaseParticle then
+  mgr:releaseParticle(id)
+ elseif ParticleManager then
+  if mgr and mgr.untrackParticle then mgr:untrackParticle(id) end
   ParticleManager:DestroyParticle(id,false)
   ParticleManager:ReleaseParticleIndex(id)
  end
@@ -229,7 +248,7 @@ local function mark(ctx,p,r,seconds)
  local q=GetGroundPosition(p,nil)
  log("area",q,r,seconds)
  -- The attack timer owns the warning through impact or cancellation.
- return createParticle(C.assets.ring,q,nil,r)
+ return createParticle(ctx.manager,C.assets.ring,q,nil,r)
 end
 
 -- Keep the phase manager's attack token until recovery ends.
@@ -364,6 +383,7 @@ local function smash(ctx,boss,hint,world)
   local units=FindUnitsInRadius(b:GetTeamNumber(),p,nil,B.basicAoeRadius,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_ANY_ORDER,false)
   local base=b:GetAverageTrueAttackDamage(isAlive(target) and target or nil)
   popParticle(C.assets.slam,p,nil,B.basicAoeRadius)
+  popParticle(POLISH_FX.groundImpact,p,nil,B.basicAoeRadius)
   b:EmitSound(C.assets.smashSound)
   for _,u in ipairs(units) do
    if isAlive(u) and dist2D(p,u:GetAbsOrigin())<=B.basicAoeRadius then
@@ -383,7 +403,7 @@ local function smash(ctx,boss,hint,world)
   applyBruteFriendlyHit(ctx,p,B.basicAoeRadius,base*B.friendlyDamageFactor,"basic_aoe")
   recover(ctx,boss)
  end,function()
-  if ring then cutParticle(ring) ring=nil end
+  if ring then cutParticle(ctx.manager,ring) ring=nil end
  end)
 end
 
@@ -412,7 +432,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
  local len=delta:Length2D()
  local dir=len>1 and delta:Normalized() or brute:GetForwardVector()
  local clampedDist=math.max(B.leapMinRange,math.min(B.leapMaxRange,len))
- local dest=safeGround(brute,startPos,startPos+dir*clampedDist)
+ local dest=safeGround(brute,startPos,startPos+dir*clampedDist,ctx.manager)
 
  local atk=prepare(ctx,boss,dest,B.leapWindup,ACT_DOTA_CAST_ABILITY_1)
 
@@ -430,7 +450,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
  local hzRemoved=false
  local function clearLeapTelegraph(reason)
   if teleFx then
-   cutParticle(teleFx)
+   cutParticle(ctx.manager,teleFx)
    teleFx=nil
   end
   if not hzRemoved then
@@ -483,6 +503,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
    recover(ctx,boss)
    popParticle(C.assets.slam,landPos,nil,B.leapRadius)
    popParticle(C.assets.rockImpact,landPos,nil,B.leapRadius)
+   popParticle(POLISH_FX.groundImpact,landPos,nil,B.leapRadius)
    brute:EmitSound(C.assets.smashSound)
    damageHeroesInCircle(brute,landPos,B.leapRadius,B.leapDamage,B.leapStun)
    applyBruteFriendlyHit(ctx,landPos,B.leapRadius,B.leapDamage*B.friendlyDamageFactor,"leap_impact")
@@ -493,7 +514,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
    for _,h in ipairs(currentHeroes) do heroPositions[#heroPositions+1]=h:GetAbsOrigin() end
    local rockSpecs=OgreDuo.computeRocksForHeroes(landPos,heroPositions,B)
    for _,rs in ipairs(rockSpecs) do
-    local targetPt=safeGround(brute,landPos,Vector(rs.to.x,rs.to.y,rs.to.z))
+    local targetPt=safeGround(brute,landPos,Vector(rs.to.x,rs.to.y,rs.to.z),ctx.manager)
     local rockRing=mark(ctx,targetPt,B.rockRadius,B.rockTravelTime)
 
     local rHzId="ogre_rock_"..tostring(ctx.seq+1) ctx.seq=ctx.seq+1
@@ -506,7 +527,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
      model=C.assets.rockModel,solid=0,origin=landPos+Vector(0,0,120),modelscale=1.15,
     })
 
-    local rockFx=createParticle(C.assets.rockTrail,landPos+Vector(0,0,120))
+    local rockFx=createParticle(ctx.manager,C.assets.rockTrail,landPos+Vector(0,0,120))
 
     local rStart=now()
     runTimer(ctx,0,function()
@@ -517,8 +538,8 @@ local function executeBruteLeap(ctx,boss,hint,world)
      if rockFx and ParticleManager then ParticleManager:SetParticleControl(rockFx,0,p) end
      if f<1 then return 0.025 end
     end,function(rockAborted)
-     if rockRing then cutParticle(rockRing) rockRing=nil end
-     if rockFx then cutParticle(rockFx) rockFx=nil end
+     if rockRing then cutParticle(ctx.manager,rockRing) rockRing=nil end
+     if rockFx then cutParticle(ctx.manager,rockFx) rockFx=nil end
      if isValid(rockProp) then UTIL_Remove(rockProp) rockProp=nil end
      if not ctx.cleaned then ctx.manager:removeHazard(rHzId,rockAborted and "aborted" or "impact") end
      if rockAborted or ctx.cleaned then return end
@@ -571,11 +592,20 @@ local function spawnGrowingFissure(ctx,brute,startPos,dir)
   onDestroy=function()
    for _,b in ipairs(wallBlockers) do if isValid(b) then UTIL_Remove(b) end end
    for _,p in ipairs(wallProps) do if isValid(p) then UTIL_Remove(p) end end
-   for _,fx in ipairs(wallFx) do cutParticle(fx) end
+   for _,fx in ipairs(wallFx) do cutParticle(ctx.manager,fx) end
    wallBlockers={} wallProps={} wallFx={}
    ctx.manager:removeHazard(fisId.."_hz","fissure_expired")
   end,
  })
+
+ -- Instantiate native Earthshaker Fissure VFX along the full rock ridge (tracked for clean abort).
+ local fisLineFx=createParticle(ctx.manager,C.assets.fissure,startPos)
+ if fisLineFx and ParticleManager then
+  ParticleManager:SetParticleControl(fisLineFx,0,startPos)
+  ParticleManager:SetParticleControl(fisLineFx,1,endPos)
+  ParticleManager:SetParticleControl(fisLineFx,2,Vector(totalGrowTime+B.fissureLife,0,0))
+  wallFx[#wallFx+1]=fisLineFx
+ end
 
  brute:EmitSound(C.assets.fissureSound)
  local idx=0
@@ -602,7 +632,7 @@ local function spawnGrowingFissure(ctx,brute,startPos,dir)
     wallProps[#wallProps+1]=prop
 
    end
-   local fx=createParticle(C.assets.fissureHit,q,nil,B.fissureWidth)
+   local fx=createParticle(ctx.manager,C.assets.fissureHit,q,nil,B.fissureWidth)
    if fx then wallFx[#wallFx+1]=fx end
   end
 
@@ -646,7 +676,7 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
  local function clearMarks(tbl)
   if not tbl then return end
   for i=#tbl,1,-1 do
-   cutParticle(tbl[i])
+   cutParticle(ctx.manager,tbl[i])
    tbl[i]=nil
   end
  end
@@ -748,7 +778,7 @@ local function stopHealBeam(ctx,reason)
  local beam=ctx.healBeam
  if not beam then return end
  ctx.healBeam=nil
- if beam.fx then cutParticle(beam.fx) beam.fx=nil end
+ if beam.fx then cutParticle(ctx.manager,beam.fx) beam.fx=nil end
  if isValid(ctx.mage) then
 
   ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2)
@@ -773,7 +803,7 @@ local function executeMageHealBeam(ctx,boss,hint,world)
   mage:EmitSound(C.assets.healStartSound)
   mage:EmitSound(C.assets.healLoopSound)
 
-  local fx=createParticle(C.assets.healBeam,mage:GetAbsOrigin(),mage)
+  local fx=createParticle(ctx.manager,C.assets.healBeam,mage:GetAbsOrigin(),mage)
   if fx and ParticleManager then
    ParticleManager:SetParticleControlEnt(fx,0,mage,PATTACH_POINT_FOLLOW,"attach_hitloc",mage:GetAbsOrigin(),true)
    ParticleManager:SetParticleControlEnt(fx,1,brute,PATTACH_POINT_FOLLOW,"attach_hitloc",brute:GetAbsOrigin(),true)
@@ -871,21 +901,17 @@ local function executeMageFrostPush(ctx,boss,hint,world)
  local atk=prepare(ctx,boss,origin+dir*M.pushLength,M.pushWindup,ACT_DOTA_CAST_ABILITY_1)
  local side=Vector(-dir.y,dir.x,0)
  local warn={}
- local function edge(a,b)
-  local lift=Vector(0,0,8)
-  local fx=createParticle(C.assets.pushEdge,GetGroundPosition(a,nil)+lift)
-  if fx then
-   warn[#warn+1]=fx
-   ParticleManager:SetParticleControl(fx,1,GetGroundPosition(b,nil)+lift)
+ -- Native Ogre Bruiser ground telegraph debris & rocks along the frontal knockback lane.
+ local steps={M.pushLength*0.28,M.pushLength*0.62,M.pushLength*0.92}
+ for idx,d in ipairs(steps) do
+  local pt=GetGroundPosition(origin+dir*d,mage)
+  local fxDebris=createParticle(ctx.manager,POLISH_FX.telegraphDebris,pt,nil,M.pushWidth)
+  if fxDebris then warn[#warn+1]=fxDebris end
+  if idx<=2 then
+   local fxRocks=createParticle(ctx.manager,POLISH_FX.telegraphRocks,pt,nil,M.pushWidth)
+   if fxRocks then warn[#warn+1]=fxRocks end
   end
  end
- local corner=origin-side*M.pushWidth
- for _,v in ipairs({dir*M.pushLength,side*(2*M.pushWidth),dir*(-M.pushLength),side*(-2*M.pushWidth)}) do
-  edge(corner,corner+v)
-  corner=corner+v
- end
- local tip=origin+dir*(M.pushLength*0.8)
- for _,sign in ipairs({-1,1}) do edge(tip,tip-dir*95+side*(sign*80)) end
  log("push_bounds",origin,origin+dir*M.pushLength,M.pushWidth)
  local hzId="ogre_push_"..tostring(ctx.seq+1) ctx.seq=ctx.seq+1
  ctx.manager:registerHazard({
@@ -904,12 +930,13 @@ local function executeMageFrostPush(ctx,boss,hint,world)
   local castOrigin=origin
   local hitPos=castOrigin+dir*(M.pushLength*0.5)
   popParticle(C.assets.frostNova,hitPos,nil,M.pushWidth)
-  local waveFx=createParticle(C.assets.pushWave,castOrigin)
+  popParticle(POLISH_FX.groundImpact,hitPos,nil,M.pushWidth)
+  local waveFx=createParticle(ctx.manager,C.assets.pushWave,castOrigin)
   if waveFx and ParticleManager then
    ParticleManager:SetParticleControl(waveFx,1,dir*1100)
    ParticleManager:SetParticleControlForward(waveFx,0,dir)
    runTimer(ctx,0.45,function() end,function()
-    if waveFx then cutParticle(waveFx) waveFx=nil end
+    if waveFx then cutParticle(ctx.manager,waveFx) waveFx=nil end
    end)
   end
   mage:EmitSound(C.assets.pushSound)
@@ -924,14 +951,14 @@ local function executeMageFrostPush(ctx,boss,hint,world)
     if isAlive(u) then
      u:AddNewModifier(mage,nil,"modifier_wc_ogre_frost_slow",{duration=M.pushSlowDuration})
      local from=u:GetAbsOrigin()
-     local pushedTo=safeGround(u,from,from+dir*M.pushDistance)
+     local pushedTo=safeGround(u,from,from+dir*M.pushDistance,ctx.manager)
      X.arc(mage,nil,u,pushedTo,M.pushDuration,M.pushHeight,function() end)
     end
    end
   end
   recover(ctx,boss)
  end,function(aborted)
-  for i=#warn,1,-1 do cutParticle(warn[i]) warn[i]=nil end
+  for i=#warn,1,-1 do cutParticle(ctx.manager,warn[i]) warn[i]=nil end
   if aborted and not ctx.cleaned then ctx.manager:removeHazard(hzId,"aborted") end
   if aborted and isValid(mage) then mage.wcBusy=nil end
  end)
@@ -947,7 +974,7 @@ function OgreDuo.precache(ctx)
  for _,m in ipairs({C.assets.bruteModel,C.assets.mageModel,C.assets.rockModel,C.assets.fissureModel}) do
   PrecacheModel(m,ctx)
  end
- for _,p in ipairs({C.assets.pushEdge,C.assets.ring,C.assets.slam,C.assets.rockTrail,C.assets.rockImpact,C.assets.fissureHit,C.assets.fissure,C.assets.healBeam,C.assets.frostShield,C.assets.armorStatus,C.assets.frostNova,C.assets.pushWave}) do
+ for _,p in ipairs({POLISH_FX.telegraphDebris,POLISH_FX.telegraphRocks,POLISH_FX.groundImpact,C.assets.pushEdge,C.assets.ring,C.assets.slam,C.assets.rockTrail,C.assets.rockImpact,C.assets.fissureHit,C.assets.fissure,C.assets.healBeam,C.assets.frostShield,C.assets.armorStatus,C.assets.frostNova,C.assets.pushWave}) do
   PrecacheResource("particle",p,ctx)
  end
  for _,s in ipairs(C.assets.soundFiles) do
@@ -1055,7 +1082,7 @@ local function setupOrders(ctx)
      m:PerformAttack(target,true,true,false,false,false,false,false)
     end
    elseif dist2D(mp,goal)>(m.wcDestination and 110 or 150) then
-    travel(m,safeGround(m,mp,goal))
+    travel(m,safeGround(m,mp,goal,ctx.manager))
    else
     halt(m)
    end
@@ -1073,9 +1100,11 @@ function OgreDuo.buildDefinition()
   limits={maxTotalEnemies=16},
   onStart=function(manager,state)
    local center=(manager.arena and manager.arena.center) or Vector(0,0,0)
-   local off=C.encounter.spawnOffset
-   local brutePos=GetGroundPosition and GetGroundPosition(center+Vector(-off,120,0),nil) or {x=-off,y=120,z=0}
-   local magePos=GetGroundPosition and GetGroundPosition(center+Vector(off,120,0),nil) or {x=off,y=120,z=0}
+   local bs=ArenaCfg.active().bossSpawns
+   local offX=(bs and bs.ogreOffsetX) or C.encounter.spawnOffset
+   local offY=(bs and bs.ogreOffsetY) or 120
+   local brutePos=GetGroundPosition and GetGroundPosition(center+Vector(-offX,offY,0),nil) or {x=-offX,y=offY,z=0}
+   local magePos=GetGroundPosition and GetGroundPosition(center+Vector(offX,offY,0),nil) or {x=offX,y=offY,z=0}
 
    local ctx={
     manager=manager,
