@@ -5,13 +5,42 @@ local L={}
 if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_lich_orbit","winter/modifier_wc_lich_orbit",LUA_MODIFIER_MOTION_HORIZONTAL or 1)
 end
--- VPK-present in auto-7052/vpk_paths.txt; exact CP semantics UNVERIFIED_IN_LOCAL_CATALOG (L3).
-X.fx.orbMarker=X.fx.orbMarker or "particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker_model.vpcf"
-X.fx.orbRing=X.fx.orbRing or "particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker_ring.vpcf"
-X.fx.orbGlow=X.fx.orbGlow or "particles/units/heroes/hero_lich/lich_ambient_ball_glow.vpcf"
-X.fx.orbTrail=X.fx.orbTrail or "particles/units/heroes/hero_lich/lich_chain_frost_trail.vpcf"
-X.fx.iceCore=X.fx.iceCore or "particles/units/heroes/hero_lich/lich_chain_frost_c.vpcf"
-X.fx.iceRing=X.fx.iceRing or "particles/units/heroes/hero_lich/lich_chain_frost_rings.vpcf"
+-- Complete composite Valve Chain Frost orb & target marker (auto-precached via pack_common pairs(X.fx)).
+-- vpk_paths.txt:91231 (lich_chain_frost.vpcf) & :91256 (lich_chain_frost_frostbound_marker.vpcf).
+-- Exact world-origin CP layout UNVERIFIED_L3 (requires Particle Editor / live L3 check).
+X.fx.orb=X.fx.orb or "particles/units/heroes/hero_lich/lich_chain_frost.vpcf"
+X.fx.orbTargetMarker=X.fx.orbTargetMarker or "particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker.vpcf"
+local function checkVitalManaAfford(h,ab)
+ if not IsServer() or not X.valid(h) or not h.HasModifier or not h:HasModifier("modifier_wc_blue") then return true,0 end
+ local okR,R=pcall(require,"winter.roster")
+ local lichMod=okR and R and R.modules and R.modules.lich or nil
+ if lichMod and type(lichMod.canAffordAbility)=="function" then
+  return lichMod.canAffordAbility(h,ab,h.GetPlayerOwnerID and h:GetPlayerOwnerID())
+ end
+ local okC,ccfg=pcall(require,"winter.complex_cfg")
+ local frac=(okC and ccfg and ccfg.lich and ccfg.lich.cost) or 0.15
+ local maxHp=math.max(1,math.floor((tonumber(h.GetMaxHealth and h:GetMaxHealth()) or 1)+0.5))
+ local cost=math.max(1,math.floor(maxHp*frac+0.5))
+ return (tonumber(h.GetHealth and h:GetHealth()) or 0)>=cost,cost
+end
+local function emitVitalManaError(h,cost)
+ local pid=h and h.GetPlayerOwnerID and h:GetPlayerOwnerID()
+ if pid==nil or pid<0 then return end
+ local hp=math.floor(tonumber(h.GetHealth and h:GetHealth()) or 0)
+ pcall(function()
+  if CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer and PlayerResource and PlayerResource.GetPlayer then
+   local pl=PlayerResource:GetPlayer(pid)
+   if pl then
+    CustomGameEventManager:Send_ServerToPlayer(pl,"wc_ui_feedback",{
+     category="vital_mana",
+     ok=0,
+     reason="not_enough_vital_mana",
+     message="Недостаточно маны ("..hp.." / "..tostring(cost)..")",
+    })
+   end
+  end
+ end)
+end
 local function cutFxField(s,field)
  local id=s and s[field]
  if id then
@@ -21,25 +50,23 @@ local function cutFxField(s,field)
 end
 local function clearOrbitFx(s)
  if not s then return end
- cutFxField(s,"orbMarker")
- cutFxField(s,"orbGlow")
- cutFxField(s,"core")
- cutFxField(s,"ring")
- cutFxField(s,"trail")
- cutFxField(s,"targetRing")
+ cutFxField(s,"orbFx")
+ cutFxField(s,"targetMarker")
  s.prevWorld=nil
 end
 local function spawnOrbitFx(h,s,target)
  clearOrbitFx(s)
  local world=h:GetAbsOrigin()+Vector(0,0,110)
- s.orbMarker=X.particle("orbMarker",nil,nil,h)
- if s.orbMarker then ParticleManager:SetParticleControl(s.orbMarker,0,world) end
- s.orbGlow=X.particle("orbGlow",world)
- s.core=X.particle("iceCore",world)
- s.ring=X.particle("iceRing",world)
- s.trail=X.particle("orbTrail",world)
+ -- UNVERIFIED_L3: PATTACH_WORLDORIGIN CP0=world, CP1=world, CP2=Vector(900,0,0), CP3=world for composite lich_chain_frost.vpcf.
+ s.orbFx=X.particle("orb",world)
+ if s.orbFx then
+  ParticleManager:SetParticleControl(s.orbFx,0,world)
+  ParticleManager:SetParticleControl(s.orbFx,1,world)
+  ParticleManager:SetParticleControl(s.orbFx,2,Vector(900,0,0))
+  ParticleManager:SetParticleControl(s.orbFx,3,world)
+ end
  if X.live(target) then
-  s.targetRing=X.particle("orbRing",nil,nil,target)
+  s.targetMarker=X.particle("orbTargetMarker",nil,nil,target)
  end
  s.prevWorld=world
 end
@@ -47,20 +74,14 @@ local function updateOrbitFx(s,p,h)
  local world=p+Vector(0,0,110)
  local prev=s.prevWorld or (h:GetAbsOrigin()+Vector(0,0,110))
  local delta=world-prev
- local fwd=delta:Length2D()>1e-3 and delta:Normalized() or Vector(1,0,0)
- if s.orbMarker then ParticleManager:SetParticleControl(s.orbMarker,0,world) end
- if s.orbGlow then ParticleManager:SetParticleControl(s.orbGlow,0,world) end
- if s.core then
-  ParticleManager:SetParticleControl(s.core,0,world)
-  ParticleManager:SetParticleControlForward(s.core,0,fwd)
- end
- if s.ring then
-  ParticleManager:SetParticleControl(s.ring,0,world)
-  ParticleManager:SetParticleControlForward(s.ring,0,fwd)
- end
- if s.trail then
-  ParticleManager:SetParticleControl(s.trail,0,prev)
-  ParticleManager:SetParticleControl(s.trail,1,world)
+ if s.orbFx then
+  ParticleManager:SetParticleControl(s.orbFx,0,world)
+  ParticleManager:SetParticleControl(s.orbFx,1,world)
+  ParticleManager:SetParticleControl(s.orbFx,2,Vector(900,0,0))
+  ParticleManager:SetParticleControl(s.orbFx,3,world)
+  if delta:Length2D()>1e-3 and ParticleManager.SetParticleControlForward then
+   ParticleManager:SetParticleControlForward(s.orbFx,0,delta:Normalized())
+  end
  end
  s.prevWorld=world
 end
@@ -79,15 +100,33 @@ function wc_snow:CastFilterResultTarget(u)
  local h=self:GetCaster()
  if not X.valid(u) or u==h then return UF_FAIL_CUSTOM end
  if IsServer() and (not legal(h,u) or BossImmunity.isBoss(u) or (u.captain and not C.allowCaptain)) then return UF_FAIL_CUSTOM end
+ if IsServer() then
+  local okA=checkVitalManaAfford(h,self)
+  if not okA then return UF_FAIL_CUSTOM end
+ end
  return UF_SUCCESS
 end
 function wc_snow:GetCustomCastErrorTarget(u)
+ local h=self:GetCaster()
  if X.valid(u) and BossImmunity.isBoss(u) then return "Нельзя выбрать босса" end
  if X.valid(u) and u.captain and not C.allowCaptain then return "Нельзя выбрать капитана" end
+ if IsServer() then
+  local okA,cost=checkVitalManaAfford(h,self)
+  if not okA then return "Недостаточно маны ("..math.floor(tonumber(h:GetHealth()) or 0).."/"..tostring(cost)..")" end
+ end
  return "Недопустимая цель"
 end
 function wc_snow:OnSpellStart()
  local h,u=self:GetCaster(),self:GetCursorTarget()
+ if IsServer() then
+  local okA,cost=checkVitalManaAfford(h,self)
+  if not okA then
+   self:EndCooldown()
+   emitVitalManaError(h,cost)
+   X.log("SNOW_REJECT",h,u,"vital_mana")
+   return
+  end
+ end
  local o=h:FindAbilityByName("lich_frost_nova")
  local point=h.wcVector h.wcVector=nil
  if not h.wcVectorAt or X.now()-h.wcVectorAt>3 then point=nil end
@@ -201,9 +240,20 @@ function wc_orbit:CastFilterResultTarget(u)
  local h=self:GetCaster()
  if u==h or (u:GetTeamNumber()==h:GetTeamNumber() and not u:IsRealHero()) then return UF_FAIL_CUSTOM end
  if IsServer() and (not legal(h,u) or (h.wcOrbit and (not h.wcOrbit.arrived or h.wcOrbit.target==u))) then return UF_FAIL_CUSTOM end
+ if IsServer() and not h.wcOrbit and (not self.GetAbilityName or self:GetAbilityName()=="wc_orbit") then
+  local okA=checkVitalManaAfford(h,self)
+  if not okA then return UF_FAIL_CUSTOM end
+ end
  return UF_SUCCESS
 end
-function wc_orbit:GetCustomCastErrorTarget() return "Выберите другую цель после прилёта" end
+function wc_orbit:GetCustomCastErrorTarget()
+ local h=self:GetCaster()
+ if IsServer() and not h.wcOrbit and (not self.GetAbilityName or self:GetAbilityName()=="wc_orbit") then
+  local okA,cost=checkVitalManaAfford(h,self)
+  if not okA then return "Недостаточно маны ("..math.floor(tonumber(h:GetHealth()) or 0).."/"..tostring(cost)..")" end
+ end
+ return "Выберите другую цель после прилёта"
+end
 wc_jump=class({})
 wc_exit=class({})
 wc_jump.CastFilterResultTarget=wc_orbit.CastFilterResultTarget
@@ -213,7 +263,7 @@ function wc_exit:OnSpellStart() L.finish(self:GetCaster()) end
 local function detach(s)
  if X.valid(s.buff) then s.buff:Destroy() end
  s.buff=nil
- cutFxField(s,"targetRing")
+ cutFxField(s,"targetMarker")
 end
 local function panel(h,s)
  s.saved={}
@@ -273,6 +323,15 @@ function wc_jump:OnSpellStart()
 end
 function wc_orbit:OnSpellStart()
  local h,u=self:GetCaster(),self:GetCursorTarget()
+ if IsServer() then
+  local okA,cost=checkVitalManaAfford(h,self)
+  if not okA then
+   self:EndCooldown()
+   emitVitalManaError(h,cost)
+   X.log("ORBIT_REJECT",h,u,"vital_mana")
+   return
+  end
+ end
  local o=h:FindAbilityByName("lich_chain_frost")
  local initCenter=u:GetAbsOrigin()
  local s={
@@ -307,7 +366,7 @@ function wc_orbit:OnSpellStart()
     s.flight=s.jumps
     s.arrived=s.arrived or t
     s.jump:SetActivated(true)
-    if not s.orbMarker then spawnOrbitFx(h,s,nil) end
+    if not s.orbFx then spawnOrbitFx(h,s,nil) end
    end
    local angle=(t-(s.arrived or t))*C.rotation
    p=center+Vector(math.cos(angle),math.sin(angle),0)*C.orbit
@@ -324,7 +383,14 @@ function wc_orbit:OnSpellStart()
    if speed<=0 then speed=900 end
    if s.flight==s.jumps then
     s.flight=s.flight+1
-    ProjectileManager:CreateTrackingProjectile({Source=h,Target=target,Ability=self,EffectName=X.fx.orb,iMoveSpeed=speed,bDodgeable=false,bProvidesVision=false,vSourceLoc=p+Vector(0,0,110)})
+    local projOpts={Target=target,Ability=self,EffectName=X.fx.orb,iMoveSpeed=speed,bDodgeable=false,bProvidesVision=false}
+    if s.jumps==0 then
+     projOpts.Source=h
+     projOpts.iSourceAttachment=rawget(_G,"DOTA_PROJECTILE_ATTACHMENT_ATTACK_1") or 1
+    else
+     projOpts.vSourceLoc=p+Vector(0,0,110)
+    end
+    ProjectileManager:CreateTrackingProjectile(projOpts)
    end
    if delta:Length2D()<=speed*dt+15 then
     p=center s.arrived=t s.jumps=s.jumps+1
@@ -347,7 +413,7 @@ function wc_orbit:OnSpellStart()
    end
    return true
   end
-  if not s.orbMarker then spawnOrbitFx(h,s,target) end
+  if not s.orbFx then spawnOrbitFx(h,s,target) end
   local angle=(t-s.arrived)*C.rotation
   p=center+Vector(math.cos(angle),math.sin(angle),0)*C.orbit*math.min(1,(t-s.arrived)*5)
   h:SetAbsOrigin(p)

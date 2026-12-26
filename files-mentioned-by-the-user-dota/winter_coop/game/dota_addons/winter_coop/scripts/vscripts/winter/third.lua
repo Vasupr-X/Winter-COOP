@@ -4,7 +4,7 @@ local B=require("winter.hunter")
 local J=require("winter.swordsman")
 local Z={B=B,J=J}
 local art={spinJ="juggernaut/juggernaut_blade_fury",
- toss="bounty_hunter/bounty_hunter_shuriken_toss_main",
+ toss="bounty_hunter/bounty_hunter_suriken_toss",
  surikenImpact="bounty_hunter/bounty_hunter_suriken_impact",
  surikenBounce="bounty_hunter/bounty_hunter_suriken_toss_bounce",
  trackCast="bounty_hunter/bounty_hunter_track_cast",
@@ -22,11 +22,17 @@ function Z.precache(ctx)
  for _,k in ipairs({"juggernaut","bounty_hunter","necrolyte"}) do
   PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx)
  end
+ PrecacheResource("particle","particles/units/heroes/hero_venomancer/venomancer_poison_debuff.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_lich/lich_slowed_cold.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_bane/bane_enfeeble.vpcf",ctx)
  for _,item in ipairs(require("winter.potions").items) do PrecacheItemByNameSync(item,ctx) end
 end
 function Z.init(mode,s,mods)
  for _,k in ipairs({"poison","mark","slow3","cheese","client","stance","series","dash"}) do
   LinkLuaModifier("modifier_wc_"..k,"wc_third",LUA_MODIFIER_MOTION_NONE)
+ end
+ for _,k in ipairs({"poison_dot","poison_slow","poison_vuln"}) do
+  LinkLuaModifier("modifier_wc_"..k,"winter/modifier_wc_bh_poisons",LUA_MODIFIER_MOTION_NONE)
  end
  B.state=s
  ListenToGameEvent("npc_spawned",function(e)

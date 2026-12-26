@@ -60,7 +60,7 @@ function M:OnCreated()
  self.stance=1 self.power=false self.temp={} self.perm=0 self.chain=0 self.buff={} self.marks={} self.pockets={} self.frost={} self.words={}
  if not IsServer() then return end
  self:SetHasCustomTransmitterData(true)
- self:StartIntervalThink((self.kind==J or self.kind==B or self.kind=="sven" or self.kind=="primal_beast" or self.kind=="pudge" or self.kind=="lycan") and .03 or .2)
+ self:StartIntervalThink((self.kind==J or self.kind==B or self.kind=="sven" or self.kind=="primal_beast" or self.kind=="pudge" or self.kind=="lycan" or self.kind=="lich") and .03 or .2)
 end
 function M:AddCustomTransmitterData()
  return {bits=table.concat(self.on),stance=self.stance,power=self.power and 1 or 0,extra=self.extra or 0,intel=self.perm+#self.temp}
@@ -160,8 +160,8 @@ function M:OnAttackLanded(e)
  if self.kind==J then Z.J.landed(self,e) end
  if e.attacker~=h or not u or u:IsNull() then return end
  if self.kind=="techies" or u.winterFoe or u.wcDummy then Pack.landed(self,e) end
+ if self.kind==B and (u.winterFoe or u.wcPractice) then Z.B.landed(self,e) end
  if not u.winterFoe then return end
- if self.kind==B then Z.B.landed(self,e) end
  if self.kind==D then
   local shot=self.shots and self.shots[e.record]
   Y.drow.consume(self,u)
@@ -598,7 +598,8 @@ local function sanitizeAbilityCostEntry(entry,idx)
  local isItem=(entry.isItem==true or entry.isItem==1) and 1 or 0
  local free=(entry.free==true or entry.free==1) and 1 or 0
  local ready=(entry.ready==nil or entry.ready==true or entry.ready==1) and 1 or 0
- return {slot=slot,name=name,label=label,cost=cost,isItem=isItem,free=free,ready=ready}
+ local affordable=(entry.affordable==nil or entry.affordable==true or entry.affordable==1) and 1 or 0
+ return {slot=slot,name=name,label=label,cost=cost,isItem=isItem,free=free,ready=ready,affordable=affordable}
 end
 local function computeLichAbilityCosts(h,pid,hp,spellCost)
  local okComp,comp=pcall(require,"winter.companions")
@@ -650,7 +651,7 @@ local function computeLichAbilityCosts(h,pid,hp,spellCost)
         if swReady then cost=0 free=1 else cost=spellCost free=0 end
        end
       end
-      out[#out+1]={slot=slot,name=name,label=label,cost=cost,isItem=0,free=free,ready=cdReady and 1 or 0}
+      out[#out+1]={slot=slot,name=name,label=label,cost=cost,isItem=0,free=free,affordable=(free==1 or hp>=cost) and 1 or 0,ready=cdReady and 1 or 0}
      end
     end
    end
@@ -667,13 +668,15 @@ local function computeLichAbilityCosts(h,pid,hp,spellCost)
      local cdReady=true
      if it.IsCooldownReady then cdReady=it:IsCooldownReady()==true
      elseif it.GetCooldownTimeRemaining then cdReady=(tonumber(it:GetCooldownTimeRemaining()) or 0)<=0.05 end
+     local itemCost=math.floor(rawCost+0.5)
      out[#out+1]={
       slot="I"..tostring(slot+1),
       name=name,
       label=prettifyAbilityName(name),
-      cost=math.floor(math.min(rawCost,math.max(0,hp-1))+0.5),
+      cost=itemCost,
       isItem=1,
       free=0,
+      affordable=(hp>=itemCost) and 1 or 0,
       ready=cdReady and 1 or 0,
      }
     end
@@ -721,8 +724,8 @@ function G.hudData(pid)
  local costFrac=0.15
  local okCfg,ccfg=pcall(require,"winter.complex_cfg")
  if okCfg and ccfg and ccfg.lich and ccfg.lich.cost then costFrac=ccfg.lich.cost end
- local spellCost=vitalActive==1 and (hp-math.max(1,math.floor(hp*(1-costFrac)))) or 0
- local vitalAbilities=vitalActive==1 and computeLichAbilityCosts(h,pid,hp,spellCost) or nil
+ local spellCost=vitalActive==1 and math.max(1,math.floor(maxHp*costFrac+0.5)) or 0
+ local vitalAbilities=vitalActive==1 and computeLichAbilityCosts(h,pid,hp,spellCost) or {}
  local on=m.on or {0,0,0,0}
  local limit=m.limit or 4
  local canToggle=(Mode.cfg().allowToggleAnytime or (R.game and R.game.phase=="lobby")) and 1 or 0
@@ -787,6 +790,8 @@ function G.hudData(pid)
     current=vitalActive==1 and hp or mp,
     max=vitalActive==1 and maxHp or maxMp,
     spellCost=spellCost,
+    orbiting=(h.wcOrbit~=nil) and 1 or 0,
+    heroEntIndex=(h.entindex and h:entindex()) or -1,
     abilities=vitalAbilities,
    },
   },

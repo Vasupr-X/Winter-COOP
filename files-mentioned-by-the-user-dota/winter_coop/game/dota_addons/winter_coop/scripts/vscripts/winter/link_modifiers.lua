@@ -37,6 +37,10 @@ function LinkModifiers.registerAll()
  reg("modifier_wc_bat_burn", "winter/modifier_wc_lasso_reverse", motionNone)
 
  -- Standalone hero modifiers
+ reg("modifier_wc_blue", "winter/modifier_wc_blue", motionNone)
+ reg("modifier_wc_poison_dot", "winter/modifier_wc_bh_poisons", motionNone)
+ reg("modifier_wc_poison_slow", "winter/modifier_wc_bh_poisons", motionNone)
+ reg("modifier_wc_poison_vuln", "winter/modifier_wc_bh_poisons", motionNone)
  reg("modifier_wc_drow_slide", "winter/modifier_wc_drow_slide", motionH)
  reg("modifier_wc_lich_orbit", "winter/modifier_wc_lich_orbit", motionH)
  reg("modifier_wc_pounce_leap", "winter/modifier_wc_pounce_leap", motionBoth)

@@ -6,6 +6,13 @@
     <include src="file://{resources}/scripts/custom_game/winter.js"/>
   </scripts>
   <Panel class="Winter" hittest="false">
+    <!-- Lich Vital Mana 60 FPS Blue Overhead Bar (first child: behind all modals/panels) -->
+    <Panel id="LichOverheadBar" hittest="false">
+      <Panel id="LichOverheadFill" hittest="false"/>
+      <Panel id="LichOverheadTicks" hittest="false"/>
+    </Panel>
+    <Panel id="LichAllyOverheadLayer" hittest="false"/>
+
     <!-- Center Run Status Board (preserved) -->
     <Panel id="Board" hittest="false">
       <Label id="Chapter"/>
@@ -82,33 +89,17 @@
 
     <!-- Bottom-center Hero Telemetry (above Dota HUD) -->
     <Panel id="HeroTelemetry" hittest="false">
-      <Panel id="VitalManaBar" hittest="false">
-        <Panel id="VitalManaTrack" hittest="false">
-          <Panel id="VitalManaFill" hittest="false"/>
+      <!-- Bounty Hunter Jinada Compact Invoker-Style 3-Orb Poison Queue (G2) -->
+      <Panel id="BhPoisonQueue" hittest="false">
+        <Panel id="BhOrb0" class="BhOrb BhOrbEmpty" hittest="true">
+          <Label id="BhOrbText0" class="BhOrbText" text="—"/>
         </Panel>
-        <Label id="VitalManaText" text=""/>
-        <Panel id="VitalManaCosts" hittest="false"/>
-      </Panel>
-      <!-- Bounty Hunter Jinada 3-Orb Poison Queue (G2) -->
-      <Panel id="BhPoisonQueue" hittest="true">
-        <Panel id="BhPoisonTopRow" hittest="false">
-          <Label class="BhQueueTitle" text="ЯДЫ JINADA:"/>
-          <Panel id="BhPoisonOrbs" hittest="false">
-            <Panel id="BhOrb0" class="BhOrb BhOrbEmpty" hittest="false">
-              <Label id="BhOrbText0" class="BhOrbText" text="—"/>
-            </Panel>
-            <Panel id="BhOrb1" class="BhOrb BhOrbEmpty" hittest="false">
-              <Label id="BhOrbText1" class="BhOrbText" text="—"/>
-            </Panel>
-            <Panel id="BhOrb2" class="BhOrb BhOrbEmpty" hittest="false">
-              <Label id="BhOrbText2" class="BhOrbText" text="—"/>
-            </Panel>
-          </Panel>
-          <Button id="BhWheelToggleBtn" class="BhWheelBtn BhWheelSecondary">
-            <Label id="BhWheelToggleLabel" text="Колесо"/>
-          </Button>
+        <Panel id="BhOrb1" class="BhOrb BhOrbEmpty" hittest="true">
+          <Label id="BhOrbText1" class="BhOrbText" text="—"/>
         </Panel>
-        <Label id="BhPoisonHint" class="BhQueueHint" text="Удерживайте W (0.15с) • через центр — повторный выбор • резерв: +wc_jinada_wheel / кнопка"/>
+        <Panel id="BhOrb2" class="BhOrb BhOrbEmpty" hittest="true">
+          <Label id="BhOrbText2" class="BhOrbText" text="—"/>
+        </Panel>
       </Panel>
       <Panel id="AbilityMetrics" hittest="false">
         <Label id="AbilityStatusText" text=""/>

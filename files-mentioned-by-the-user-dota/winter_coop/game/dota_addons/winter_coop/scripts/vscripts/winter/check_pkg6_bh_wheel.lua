@@ -180,7 +180,7 @@ local function runSuite()
   function ab:GetCooldownTimeRemaining() return 0 end
   function ab:IsCooldownReady() return true end
   function ab:GetManaCost() return 0 end
-  function ab:GetSpecialValueFor() return 0 end
+  function ab:GetSpecialValueFor(k) return self._specials and self._specials[k] or 0 end
   entMap[idx] = ab
   return ab
  end
@@ -200,10 +200,20 @@ local function runSuite()
    _maxHp = 800,
    _mp = 400,
    _maxMp = 400,
+   _gold = 0,
+   _pos = { x = 0, y = 0, z = 128 },
+   _atk = 100,
+   _isHero = true,
   }
   function h:entindex() return self._idx end
   function h:IsNull() return self._null end
   function h:IsAlive() return self._alive end
+  function h:IsRealHero() return self._isHero end
+  function h:IsIllusion() return false end
+  function h:IsMagicImmune() return false end
+  function h:PassivesDisabled() return false end
+  function h:HasScepter() return false end
+  function h:TriggerSpellAbsorb() return false end
   function h:GetUnitName() return self._name end
   function h:GetPlayerOwnerID() return self._pid end
   function h:GetTeamNumber() return 2 end
@@ -211,8 +221,13 @@ local function runSuite()
   function h:GetMaxHealth() return self._maxHp end
   function h:GetMana() return self._mp end
   function h:GetMaxMana() return self._maxMp end
+  function h:GetGold() return self._gold end
+  function h:ModifyGold(d) self._gold = self._gold + (d or 0) end
   function h:GetLevel() return 10 end
-  function h:HasScepter() return false end
+  function h:GetAbsOrigin() return self._pos end
+  function h:SetAbsOrigin(p) self._pos = p end
+  function h:GetAverageTrueAttackDamage() return self._atk end
+  function h:EmitSound() end
   function h:HasModifier(n) return self._mods[n] ~= nil end
   function h:FindModifierByName(n) return self._mods[n] end
   function h:FindAbilityByName(n) return self._abilities[n] end
@@ -223,24 +238,58 @@ local function runSuite()
   end
   function h:GetAbilityByIndex() return nil end
   function h:GetItemInSlot() return nil end
-  function h:RemoveModifierByName(n) self._mods[n] = nil end
-  function h:AddNewModifier(_, _, n)
+  function h:RemoveModifierByName(n)
+   local existing = self._mods[n]
+   if existing and existing.Destroy then existing:Destroy() else self._mods[n] = nil end
+  end
+  function h:AddNewModifier(caster, ability, n, kv)
+   local existing = self._mods[n]
+   if existing and not existing._null then
+    existing._caster = caster
+    existing._ability = ability
+    existing._duration = kv and kv.duration or existing._duration
+    if existing.OnRefresh then existing:OnRefresh(kv) end
+    return existing
+   end
    local m = {
     _name = n,
     _parent = self,
+    _caster = caster,
+    _ability = ability,
+    _duration = kv and kv.duration or -1,
     _stacks = 0,
-    IsNull = function() return false end,
-    GetParent = function() return self end,
+    _null = false,
+    _addedParticles = {},
+    _thinkInterval = -1,
+    IsNull = function(s) return s._null end,
+    GetParent = function(s) return s._parent end,
+    GetCaster = function(s) return s._caster end,
+    GetAbility = function(s) return s._ability end,
     SetStackCount = function(s, v) s._stacks = v end,
     GetStackCount = function(s) return s._stacks end,
     SetHasCustomTransmitterData = function() end,
-    StartIntervalThink = function() end,
+    StartIntervalThink = function(s, iv) s._thinkInterval = iv end,
     SendBuffRefreshToClients = function() end,
+    AddParticle = function(s, id, bDestroyImm, bStatus, iPrio, bHero, bOverhead)
+     s._addedParticles[#s._addedParticles + 1] = { id = id, bDestroyImmediately = bDestroyImm, bStatusEffect = bStatus, iPriority = iPrio, bHeroEffect = bHero, bOverheadEffect = bOverhead }
+    end,
+    Destroy = function(s)
+     if s._null then return end
+     s._null = true
+     if self._mods[n] == s then self._mods[n] = nil end
+     if s.OnDestroy then s:OnDestroy() end
+     if s._addedParticles and _G.ParticleManager then
+      for _, rec in ipairs(s._addedParticles) do
+       _G.ParticleManager:DestroyParticle(rec.id, false)
+       _G.ParticleManager:ReleaseParticleIndex(rec.id)
+      end
+     end
+    end,
    }
    local cls = _G[n]
    if type(cls) == "table" then setmetatable(m, { __index = cls }) end
    self._mods[n] = m
-   if m.OnCreated then m:OnCreated() end
+   if m.OnCreated then m:OnCreated(kv) end
    return m
   end
   entMap[idx] = h
@@ -255,9 +304,67 @@ local function runSuite()
   setmetatable(c, { __call = function(cls) return setmetatable({}, cls) end })
   return c
  end)
- rawset(_G, "Vector", function(x, y, z) return { x = x or 0, y = y or 0, z = z or 0 } end)
+ rawset(_G, "Vector", function(x, y, z)
+  local v = { x = x or 0, y = y or 0, z = z or 0 }
+  return setmetatable(v, {
+   __add = function(a, b) return Vector(a.x + b.x, a.y + b.y, a.z + b.z) end,
+   __sub = function(a, b) return Vector(a.x - b.x, a.y - b.y, a.z - b.z) end,
+  })
+ end)
  rawset(_G, "DoUniqueString", function(p) uniqueSeq = uniqueSeq + 1; return tostring(p or "u") .. "_" .. uniqueSeq end)
- rawset(_G, "LinkLuaModifier", function() end)
+ rawset(_G, "LinkLuaModifier", function(_, file)
+  if file == "winter/modifier_wc_bh_poisons" then
+   local modPath = file:gsub("/", ".")
+   package.loaded[modPath] = nil
+   require(modPath)
+  end
+ end)
+ local fxSeq = 0
+ local fxLog = {}
+ local aliveFx = {}
+ local fxEntCalls = {}
+ local projectiles = {}
+ local createdUnits = {}
+ local damageLog = {}
+ local precachedParticles = {}
+ rawset(_G, "ParticleManager", {
+  CreateParticle = function(_, path, attach, owner)
+   fxSeq = fxSeq + 1
+   fxLog[fxSeq] = { id = fxSeq, path = path, attach = attach, owner = owner }
+   aliveFx[fxSeq] = path
+   return fxSeq
+  end,
+  SetParticleControl = function() end,
+  SetParticleControlEnt = function(_, id, cp, ent, attach, attachName, pos)
+   fxEntCalls[#fxEntCalls + 1] = { id = id, cp = cp, ent = ent, attach = attach, attachName = attachName, pos = pos }
+  end,
+  DestroyParticle = function(_, id) aliveFx[id] = nil end,
+  ReleaseParticleIndex = function() end,
+ })
+ rawset(_G, "ProjectileManager", {
+  CreateTrackingProjectile = function(_, opts)
+   projectiles[#projectiles + 1] = opts
+   return #projectiles
+  end,
+ })
+ rawset(_G, "CreateUnitByName", function(name, pos)
+  local u = { _name = name, _pos = pos, _null = false, IsNull = function(s) return s._null end, SetAbsOrigin = function(s, p) s._pos = p end, GetAbsOrigin = function(s) return s._pos end }
+  createdUnits[#createdUnits + 1] = u
+  return u
+ end)
+ rawset(_G, "ApplyDamage", function(tbl)
+  damageLog[#damageLog + 1] = tbl
+  if tbl.victim and tbl.victim._hp then
+   tbl.victim._hp = math.max(0, tbl.victim._hp - (tbl.damage or 0))
+   if tbl.victim._hp <= 0 then tbl.victim._alive = false end
+  end
+  return tbl.damage or 0
+ end)
+ rawset(_G, "PrecacheResource", function(kind, path)
+  if kind == "particle" then precachedParticles[path] = true end
+ end)
+ rawset(_G, "PrecacheItemByNameSync", function() end)
+ rawset(_G, "ListenToGameEvent", function() end)
  rawset(_G, "EntIndexToHScript", function(idx) return entMap[idx] end)
  rawset(_G, "DOTA_UNIT_ORDER_MOVE_TO_POSITION", 1)
  rawset(_G, "DOTA_UNIT_ORDER_ATTACK_TARGET", 4)
@@ -267,10 +374,15 @@ local function runSuite()
  rawset(_G, "DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION", 30)
  rawset(_G, "DOTA_ABILITY_BEHAVIOR_TOGGLE", 512)
  rawset(_G, "DOTA_ABILITY_BEHAVIOR_PASSIVE", 2)
+ rawset(_G, "DOTA_PROJECTILE_ATTACHMENT_NONE", 0)
+ rawset(_G, "DOTA_PROJECTILE_ATTACHMENT_ATTACK_1", 1)
+ rawset(_G, "DOTA_PROJECTILE_ATTACHMENT_HITLOCATION", 2)
+ rawset(_G, "DAMAGE_TYPE_MAGICAL", 2)
  rawset(_G, "MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE", 10)
  rawset(_G, "MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE", 11)
  rawset(_G, "MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT", 12)
  rawset(_G, "MODIFIER_PROPERTY_MODEL_SCALE", 13)
+ rawset(_G, "MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT", 14)
  rawset(_G, "MODIFIER_EVENT_ON_SPENT_MANA", 20)
  rawset(_G, "MODIFIER_PROPERTY_ATTACK_POINT_CONSTANT", 21)
  rawset(_G, "MODIFIER_EVENT_ON_ATTACK", 22)
@@ -292,6 +404,8 @@ local function runSuite()
  rawset(_G, "PATTACH_ABSORIGIN_FOLLOW", 1)
  rawset(_G, "PATTACH_WORLDORIGIN", 2)
  rawset(_G, "PATTACH_OVERHEAD_FOLLOW", 3)
+ rawset(_G, "PATTACH_POINT_FOLLOW", 4)
+ rawset(_G, "PATTACH_CUSTOMORIGIN", 5)
  rawset(_G, "LUA_MODIFIER_MOTION_NONE", 0)
 
  local sentEvents = {}
@@ -319,15 +433,21 @@ local function runSuite()
  -- Minimal stubs strictly for unrelated subsystems required by gifts.lua / second.lua.
  -- Real modules tested: winter.hunter, winter.second, winter.gifts.
  local noop = function() end
+ package.loaded["winter.potions"] = { items = {} }
+ package.loaded["winter.swordsman"] = { tick = noop, cleanup = noop, wards = {}, sync = noop, status = function() return "" end, landed = noop, bonus = function() return 0 end }
  package.loaded["winter.pack_common"] = {
+  epoch = 1,
   fx = {},
   models = {},
   log = noop,
   valid = function(u) return u and not u:IsNull() end,
   live = function(u) return u and not u:IsNull() and u:IsAlive() end,
   now = function() return now end,
-  remove = noop,
+  remove = function(u) if u then u._null = true end end,
   all = function() return {} end,
+  timer = noop,
+  pop = noop,
+  hurt = function(h, a, u, n) return ApplyDamage({ victim = u, attacker = h, ability = a, damage = n }) end,
  }
  package.loaded["winter.third_cfg"] = {
   discountCap = 25, discountStep = 5, resetDiscount = true,
@@ -396,15 +516,15 @@ local function runSuite()
  package.loaded["winter.gifts"] = nil
 
  local B = require("winter.hunter")
- package.loaded["winter.third"] = {
-  B = B,
-  J = { tick = noop, cleanup = noop },
-  swap = noop,
-  sync = noop,
-  status = function(m) return m.kind == "bounty_hunter" and B.status(m) or "" end,
- }
+ local RealThird = require("winter.third")
  local Second = require("winter.second")
  local Gifts = require("winter.gifts")
+ assert(package.loaded["winter.pack_common"].fx.toss == "particles/units/heroes/hero_bounty_hunter/bounty_hunter_suriken_toss.vpcf",
+  "third.lua must set X.fx.toss to canonical bounty_hunter_suriken_toss.vpcf")
+ RealThird.precache({})
+ assert(precachedParticles["particles/units/heroes/hero_venomancer/venomancer_poison_debuff.vpcf"], "third.lua must precache venomancer_poison_debuff.vpcf")
+ assert(precachedParticles["particles/units/heroes/hero_lich/lich_slowed_cold.vpcf"], "third.lua must precache lich_slowed_cold.vpcf")
+ assert(precachedParticles["particles/units/heroes/hero_bane/bane_enfeeble.vpcf"], "third.lua must precache bane_enfeeble.vpcf")
 
  Second.init(mockMode)
  assert(type(orderFilter) == "function", "Second.init must register SetExecuteOrderFilter")
@@ -539,13 +659,126 @@ local function runSuite()
  q = B.getMix(mBh)
  assert(q[1] == 1 and q[2] == 2 and q[3] == 3, "Fourth flick 3 expected [1,2,3], got " .. table.concat(q, ","))
 
- -- Verify modifier_wc_poison callbacks still match [1,2,3] -> stacks=11 -> -15% slow, +10% amp.
- local pm = bh:AddNewModifier(bh, abJinada, "modifier_wc_poison", { duration = 3 })
- pm:SetStackCount(11)
- assert(pm:GetModifierMoveSpeedBonus_Percentage() == -15, "Poison slow stack math changed")
- assert(pm:GetModifierIncomingDamage_Percentage() == 10, "Poison amp stack math changed")
+ -- Real fly() with bounty_hunter_suriken_toss.vpcf + bVisibleToEnemies + dead-target Z+80 anchor
+ local origToss = makeAbility("bounty_hunter_shuriken_toss", 4)
+ origToss._specials = { speed = 1000, bonus_damage = 100, bounce_aoe = 1200, slow_duration = 0.5, passthrough_width = 175 }
+ bh._abilities["bounty_hunter_shuriken_toss"] = origToss
+ local wcToss = setmetatable(makeAbility("wc_toss", 4), { __index = _G.wc_toss })
+ wcToss.GetCaster = function() return bh end
+ local targetA = makeHero("creep_a", -1)
+ targetA._name = "npc_dota_creep_a"
+ targetA._isHero = false
+ targetA.winterFoe = true
+ targetA._pos = { x = 300, y = 0, z = 128 }
+ targetA._hp = 50
+ local targetB = makeHero("creep_b", -1)
+ targetB._name = "npc_dota_creep_b"
+ targetB._isHero = false
+ targetB.winterFoe = true
+ targetB._pos = { x = 500, y = 0, z = 128 }
+ targetB._hp = 500
+ mBh.marks[targetB] = now + 10
+ package.loaded["winter.pack_common"].all = function() return { targetB } end
+ wcToss.GetCursorTarget = function() return targetA end
+ projectiles = {}
+ createdUnits = {}
+ wcToss:OnSpellStart()
+ assert(#projectiles == 1 and projectiles[1].EffectName == "particles/units/heroes/hero_bounty_hunter/bounty_hunter_suriken_toss.vpcf" and projectiles[1].bVisibleToEnemies == true,
+  "wc_toss primary flight must use bounty_hunter_suriken_toss.vpcf with bVisibleToEnemies=true")
+ wcToss:OnProjectileHit_ExtraData(targetA, targetA._pos, { flight = wcToss.serial })
+ assert(#projectiles == 2 and #createdUnits == 1 and math.abs(createdUnits[1]._pos.z - (targetA._pos.z + 80)) < 1e-3,
+  "Dead-target bounce anchor must spawn at startPos + Vector(0,0,80)")
+ assert(projectiles[2].bVisibleToEnemies == true, "Bounce projectile must also set bVisibleToEnemies=true")
+ B.cleanup(mBh)
 
- -- Verify triple identical poison [3,3,3] allowed.
+ -- Real modifier_wc_mark native Track (shield overhead + PATTACH_POINT_FOLLOW trail) & modifier_wc_slow3
+ local trackAb = makeAbility("bounty_hunter_track", 3)
+ trackAb._specials = { target_damage_amp = 14 }
+ fxEntCalls = {}
+ local markMod = targetB:AddNewModifier(bh, trackAb, "modifier_wc_mark", { duration = 18 })
+ assert(markMod:GetEffectName() == "particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_shield.vpcf" and markMod:GetEffectAttachType() == PATTACH_OVERHEAD_FOLLOW,
+  "modifier_wc_mark must use native track_shield overhead")
+ assert(#markMod._addedParticles == 1 and fxLog[markMod._addedParticles[1].id].path == "particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_trail.vpcf",
+  "modifier_wc_mark must attach only track_trail via AddParticle")
+ assert(#fxEntCalls >= 1 and fxEntCalls[1].attach == PATTACH_POINT_FOLLOW and fxEntCalls[1].attachName == "attach_hitloc",
+  "track_trail must attach via PATTACH_POINT_FOLLOW attach_hitloc")
+ local slow3 = targetB:AddNewModifier(bh, origToss, "modifier_wc_slow3", { duration = 1 })
+ assert(slow3:IsDebuff() == true and slow3:GetTexture() == "bounty_hunter_shuriken_toss", "modifier_wc_slow3 must declare IsDebuff=true and texture")
+ slow3._ability = nil
+ assert(slow3:GetModifierMoveSpeedBonus_Percentage() == 0, "modifier_wc_slow3 must guard nil GetAbility()")
+
+ -- Real jin() with 3 independent poison modifiers (20% ATK/s DoT, -15% MS & AS, +10% vuln, coexistence & independent cleanup)
+ abJinada._specials = { gold_steal = 25, bonus_damage = 70 }
+ abJinada.IsCooldownReady = function() return true end
+ abJinada.GetAutoCastState = function() return true end
+ local foeP = makeHero("creep_p", -1)
+ foeP._name = "npc_dota_creep_p"
+ foeP._isHero = false
+ foeP.winterFoe = true
+ foeP._hp = 1000
+ foeP._maxHp = 1000
+ bh._atk = 100
+ aliveFx = {}
+ damageLog = {}
+ mBh.mix = { 1, 2, 3 }
+ B.start(mBh, { target = foeP, record = 11 })
+ B.landed(mBh, { target = foeP, record = 11 })
+ local dotM = foeP:FindModifierByName("modifier_wc_poison_dot")
+ local slowM = foeP:FindModifierByName("modifier_wc_poison_slow")
+ local vulnM = foeP:FindModifierByName("modifier_wc_poison_vuln")
+ assert(dotM and slowM and vulnM, "jin() with {1,2,3} must attach all 3 independent poison modifiers")
+ assert(dotM._duration == 4.0 and slowM._duration == 4.0 and vulnM._duration == 4.0, "All 3 poison debuffs must last 4.0s")
+ assert(dotM:GetStackCount() == 1 and slowM:GetStackCount() == 1 and vulnM:GetStackCount() == 1)
+ assert(dotM._thinkInterval == 1.0, "DoT must tick via OnIntervalThink(1.0)")
+ assert(slowM:GetModifierMoveSpeedBonus_Percentage() == -15 and slowM:GetModifierAttackSpeedBonus_Constant() == -15,
+  "Cold poison must apply -15% MS AND -15 AS per stack")
+ assert(vulnM:GetModifierIncomingDamage_Percentage() == 10, "Vuln poison must apply +10% incoming damage per stack")
+ dotM:OnIntervalThink()
+ assert(#damageLog == 1 and math.abs(damageLog[1].damage - 20) < 1e-4, "DoT must deal 20% ATK/s per stack (100 * 0.20 = 20)")
+ -- Verify coexistence of all 3 native VFX
+ local sawVeno, sawLich, sawBane = false, false, false
+ for _, p in pairs(aliveFx) do
+  if p == "particles/units/heroes/hero_venomancer/venomancer_poison_debuff.vpcf" then sawVeno = true end
+  if p == "particles/units/heroes/hero_lich/lich_slowed_cold.vpcf" then sawLich = true end
+  if p == "particles/units/heroes/hero_bane/bane_enfeeble.vpcf" then sawBane = true end
+ end
+ assert(sawVeno and sawLich and sawBane, "All 3 native poison VFX (Venomancer/Lich/Bane) must coexist")
+ -- Independent cleanup when DoT expires: Venomancer FX destroyed, cold & vuln intact
+ dotM:Destroy()
+ assert(not foeP:HasModifier("modifier_wc_poison_dot") and foeP:HasModifier("modifier_wc_poison_slow") and foeP:HasModifier("modifier_wc_poison_vuln"),
+  "Expiring DoT must NOT remove cold or vulnerability debuffs")
+ local hasVenoAfter, hasLichAfter, hasBaneAfter = false, false, false
+ for _, p in pairs(aliveFx) do
+  if p == "particles/units/heroes/hero_venomancer/venomancer_poison_debuff.vpcf" then hasVenoAfter = true end
+  if p == "particles/units/heroes/hero_lich/lich_slowed_cold.vpcf" then hasLichAfter = true end
+  if p == "particles/units/heroes/hero_bane/bane_enfeeble.vpcf" then hasBaneAfter = true end
+ end
+ assert(not hasVenoAfter and hasLichAfter and hasBaneAfter, "DoT cleanup must destroy only Venomancer FX")
+
+ -- Practice dummy triggers jin() poisons without paying gold!
+ local dummy = makeHero("practice", -1)
+ dummy._name = "npc_wc_practice"
+ dummy._isHero = false
+ dummy.wcPractice = true
+ dummy._hp = 1000
+ bh._gold = 0
+ mBh.mix = { 1, 1, 2 }
+ B.start(mBh, { target = dummy, record = 12 })
+ B.landed(mBh, { target = dummy, record = 12 })
+ assert(bh._gold == 0, "Practice dummy must NOT pay Jinada gold")
+ assert(dummy:FindModifierByName("modifier_wc_poison_dot") and dummy:FindModifierByName("modifier_wc_poison_dot"):GetStackCount() == 2,
+  "Practice dummy must receive 2-stack DoT poison")
+ assert(dummy:FindModifierByName("modifier_wc_poison_slow"):GetModifierAttackSpeedBonus_Constant() == -15)
+ damageLog = {}
+ dummy:FindModifierByName("modifier_wc_poison_dot"):OnIntervalThink()
+ assert(#damageLog == 1 and math.abs(damageLog[1].damage - 40) < 1e-4, "2-stack DoT must deal 40 dmg/tick (2 * 20%)")
+
+ -- B.status must NOT duplicate poison queue
+ local bhStatus = B.status(mBh)
+ assert(bhStatus:find("Скидка") and bhStatus:find("Крит") and not bhStatus:find("Урон") and not bhStatus:find("Холод") and not bhStatus:find("Уязвимость"),
+  "B.status must show only Discount & Crit, not duplicate poison queue")
+
+ -- Verify triple identical poison [3,3,3] allowed via winter_mix FIFO.
  now = 200.20; mixFn(nil, { PlayerID = 0, part = 3 })
  now = 200.24; mixFn(nil, { PlayerID = 0, part = 3 })
  now = 200.28; mixFn(nil, { PlayerID = 0, part = 3 })
@@ -609,17 +842,34 @@ local function runSuite()
  assert(not bhBlock:find("=>", 1, true), "BH block in winter.js must stay ES5 (no arrow functions)")
  assert(not bhBlock:find("`", 1, true), "BH block in winter.js must stay ES5 (no template literals)")
 
+ -- Verify wc_aim race guard (token check, aimGen, finite coords, pause guard)
+ assert(js:find("aimGen", 1, true), "winter.js wc_aim must use aimGen generation counter")
+ assert(js:find("if %(!e%.token || aiming === e%.token%)"), "winter.js wc_aim must guard deactivation by token")
+ assert(js:find("isFinite%(p%[0%]%) && isFinite%(p%[1%]%)"), "winter.js wc_aim must validate finite world coordinates")
+
  -- Verify required XML IDs & CSS rules.
  local reqIds = {
+  "LichOverheadBar", "LichOverheadFill", "LichOverheadTicks", "LichAllyOverheadLayer",
   "BhWheel", "Mix0", "Mix1", "Mix2", "MixCenter", "MixCenterLabel",
   "BhWheelQueue", "BhWheelOrb0", "BhWheelOrb1", "BhWheelOrb2",
   "BhWheelOrbText0", "BhWheelOrbText1", "BhWheelOrbText2",
-  "BhPoisonQueue", "BhPoisonHint", "BhWheelToggleBtn", "BhWheelToggleLabel",
+  "BhPoisonQueue", "BhOrb0", "BhOrb1", "BhOrb2", "BhOrbText0", "BhOrbText1", "BhOrbText2",
   "ShopPanel", "SnowflakesPanel",
  }
  for _, id in ipairs(reqIds) do
   assert(xmlIds[id], "winter.xml missing required id: " .. id)
  end
+ for _, removedId in ipairs({ "VitalManaBar", "VitalManaTrack", "VitalManaFill", "VitalManaText", "VitalManaCosts", "VitalCostPill", "BhPoisonHint", "BhWheelToggle" }) do
+  assert(not xml:find(removedId, 1, true), "winter.xml still contains removed " .. removedId)
+  assert(not css:find(removedId, 1, true), "winter.css still contains removed " .. removedId)
+  assert(not js:find(removedId, 1, true), "winter.js still contains removed " .. removedId)
+ end
+ local xmlNoComments = xml:gsub("<!%-%-.-%-%->", "")
+ assert(xmlNoComments:match('<Panel class="Winter"[^>]*>%s*<Panel id="LichOverheadBar"'),
+  "#LichOverheadBar must be the first child of <Panel class=\"Winter\">")
+ assert(js:find("health_mana", 1, true) and js:find("ManaCost", 1, true) and js:find("DOTAShowTextTooltip", 1, true),
+  "winter.js must integrate native #health_mana, #AbilityN #ManaCost, and BH orb tooltips")
+ assert(css:find("#LichOverheadBar%s*{"), "winter.css missing #LichOverheadBar rule")
  assert(css:find("#BhWheel%s*{"), "winter.css missing #BhWheel rule")
  assert(css:find("#BhWheelQueue%s*{"), "winter.css missing #BhWheelQueue rule")
  assert(css:find("%.BhWheelOrb%s*{"), "winter.css missing .BhWheelOrb rule")
