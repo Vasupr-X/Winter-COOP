@@ -141,6 +141,7 @@ function CommonGifts.revoke(playerId, giftId)
  if giftId=="flawless" then st.amp=0 end
  if giftId=="panic_attack" then clearPanicBuff(st, playerId); st.panicCooldownUntil=nil end
  if giftId=="rune_stash" then st.runeStash={}; st.activeRune=nil end
+ if giftId=="heritage" then st.heritageCharges=nil end
  return true
 end
 
@@ -200,9 +201,30 @@ function CommonGifts.onDeath(team,id)
  CommonGifts.ensure(id).died=true
  summon(team)
 end
-function CommonGifts.upgradeHeritageSnowflake(pid, itemSlot)
+function CommonGifts.grantHeritageCharge(pid, count)
+ if not CommonGifts.has(pid, "heritage") then
+  return false, "no_heritage"
+ end
+ local st = CommonGifts.ensure(pid)
+ local add = math.max(1, math.floor(tonumber(count) or 1))
+ st.heritageCharges = (st.heritageCharges or 0) + add
+ Trace.log("combat", 2, "HERITAGE_CHARGE_GRANT", "player=" .. tostring(pid), "charges=" .. tostring(st.heritageCharges))
+ return true, st.heritageCharges
+end
+
+function CommonGifts.getHeritageCharges(pid)
+ local st = CommonGifts.playerState[pid]
+ return st and st.heritageCharges or 0
+end
+
+function CommonGifts.upgradeHeritageSnowflake(pid, itemSlot, opts)
  if not CommonGifts.has(pid, "heritage") then
   return { upgraded = false, reason = "no_heritage" }
+ end
+ local st = CommonGifts.ensure(pid)
+ local requireCharge = not (opts and opts.ignoreCharge == true) and ((opts and opts.requireCharge == true) or st.heritageCharges ~= nil)
+ if requireCharge and (st.heritageCharges or 0) <= 0 then
+  return { upgraded = false, reason = "no_heritage_charges", chargesLeft = 0 }
  end
  local Snowflakes = require("winter.snowflakes")
  local inv = Snowflakes.playerItems[pid]
@@ -291,7 +313,14 @@ function CommonGifts.upgradeHeritageSnowflake(pid, itemSlot)
  if #upgrades == 0 then
   return { upgraded = false, reason = "no_upgradeable_snowflake" }
  end
- Trace.log("combat", 1, "HERITAGE_UPGRADE", "player=" .. tostring(pid), "item=" .. tostring(chosenItem.uid), tostring(summaryFrom) .. "->" .. tostring(summaryTo), "count=" .. #upgrades)
+ if requireCharge then
+  st.heritageCharges = math.max(0, (st.heritageCharges or 0) - 1)
+ end
+ local hero = (opts and opts.hero) or (Snowflakes.playerHeroes and Snowflakes.playerHeroes[pid])
+ if hero and (not hero.IsNull or not hero:IsNull()) and Snowflakes.applyToHero then
+  pcall(Snowflakes.applyToHero, pid, hero)
+ end
+ Trace.log("combat", 1, "HERITAGE_UPGRADE", "player=" .. tostring(pid), "item=" .. tostring(chosenItem.uid), tostring(summaryFrom) .. "->" .. tostring(summaryTo), "count=" .. #upgrades, "chargesLeft=" .. tostring(st.heritageCharges))
  return {
   upgraded = true,
   item = chosenItem,
@@ -299,6 +328,7 @@ function CommonGifts.upgradeHeritageSnowflake(pid, itemSlot)
   to = summaryTo,
   upgrades = upgrades,
   count = #upgrades,
+  chargesLeft = st.heritageCharges,
  }
 end
 
@@ -375,6 +405,104 @@ function CommonGifts.onHeroDamaged(pid, hero, now)
 
  Trace.log("combat", 1, "PANIC_ATTACK", "player=" .. tostring(pid), "hpPct=" .. tostring(hpPct), "heal=" .. tostring(healAmt), "shield=" .. tostring(shieldAmt), "cd=" .. tostring(cd))
  return true, buff
+end
+
+function CommonGifts.onHeroKill(pid, hero, now)
+ if not CommonGifts.has(pid, "panic_attack") then
+  return false, "no_panic_attack"
+ end
+ if not hero or (hero.IsNull and hero:IsNull()) then
+  return false, "no_hero"
+ end
+ local st = CommonGifts.ensure(pid)
+ now = tonumber(now) or (GameRules and GameRules:GetGameTime() or 0)
+ if st.panicBuff and now >= st.panicBuff.expiresAt then
+  clearPanicBuff(st, pid)
+ end
+ if not st.panicBuff then
+  return false, "panic_not_active"
+ end
+ local bonusPct = require("winter.snowflakes").getStat(pid, "panic_attack_heal")
+ local basePct = CommonGifts.BY_ID.panic_attack.healPct or 2
+ local totalPct = math.max(0, basePct + bonusPct)
+ local maxHp = hero.GetMaxHealth and hero:GetMaxHealth() or 0
+ local healAmt = math.floor(maxHp * (totalPct / 100) + 0.5)
+ if healAmt > 0 then
+  if hero.Heal then
+   hero:Heal(healAmt, nil)
+  elseif hero.SetHealth and hero.GetHealth and maxHp > 0 then
+   hero:SetHealth(math.min(maxHp, hero:GetHealth() + healAmt))
+  end
+ end
+ Trace.log("combat", 2, "PANIC_ATTACK_KILL_HEAL", "player=" .. tostring(pid), "pct=" .. tostring(totalPct), "heal=" .. tostring(healAmt))
+ return true, healAmt, totalPct
+end
+
+function CommonGifts.serializePlayer(pid, now)
+ local st = CommonGifts.playerState[pid]
+ now = tonumber(now) or (GameRules and GameRules:GetGameTime() or 0)
+ local active = {}
+ local items = {}
+ if st then
+  for _, g in ipairs(CommonGifts.CATALOG) do
+   if st.active[g.id] then
+    active[#active + 1] = g.id
+    local cdRem = 0
+    local charges = nil
+    local stacks = nil
+    if g.id == "panic_attack" then
+     cdRem = st.panicCooldownUntil and math.max(0, st.panicCooldownUntil - now) or 0
+    elseif g.id == "second_wind" then
+     cdRem = st.nextFree and math.max(0, st.nextFree - now) or 0
+    elseif g.id == "heritage" then
+     charges = st.heritageCharges
+    elseif g.id == "flawless" then
+     stacks = st.amp or 0
+    elseif g.id == "rune_stash" then
+     charges = st.runeStash and #st.runeStash or 0
+    elseif g.id == "guardian_golem" then
+     local alive = 0
+     for _, u in ipairs(st.golems or {}) do
+      if u and (not u.IsNull or not u:IsNull()) then alive = alive + 1 end
+     end
+     charges = alive
+    end
+    items[#items + 1] = {
+     id = g.id,
+     index = g.index,
+     title = g.title,
+     summary = g.summary,
+     cooldownRemaining = math.floor(cdRem * 10 + 0.5) / 10,
+     charges = charges,
+     stacks = stacks,
+     activeBuff = (g.id == "panic_attack" and st.panicBuff ~= nil and now < st.panicBuff.expiresAt) or false,
+    }
+   end
+  end
+ end
+ local runeStash = {}
+ if st and st.runeStash then
+  for _, r in ipairs(st.runeStash) do
+   runeStash[#runeStash + 1] = { kind = r.kind, enumName = r.enumName, label = r.label }
+  end
+ end
+ local activeRune = nil
+ if st and st.activeRune then
+  activeRune = {
+   kind = st.activeRune.kind,
+   enumName = st.activeRune.enumName,
+   label = st.activeRune.label,
+   healed = st.activeRune.healed or 0,
+   manaRestored = st.activeRune.manaRestored or 0,
+   modifierUnverified = st.activeRune.modifierUnverified and true or false,
+  }
+ end
+ return {
+  active = active,
+  items = items,
+  runeStash = runeStash,
+  activeRune = activeRune,
+ }
 end
 
 function CommonGifts.storeRune(pid, runeKind)
