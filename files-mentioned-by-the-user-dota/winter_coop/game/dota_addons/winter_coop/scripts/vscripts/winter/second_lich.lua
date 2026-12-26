@@ -2,6 +2,16 @@ local X=require("winter.pack_common")
 local BossImmunity=require("winter.boss_immunity")
 local C=require("winter.second_cfg").lich
 local L={}
+local function sfStat(h,key)
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local pid=h:GetPlayerOwnerID()
+ if pid==nil or pid<0 then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
 if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_lich_orbit","winter/modifier_wc_lich_orbit",LUA_MODIFIER_MOTION_HORIZONTAL or 1)
 end
@@ -70,7 +80,8 @@ local function spawnOrbitFx(h,s,target)
   if s.targetMarker and ParticleManager then
    local tPos=target.GetAbsOrigin and target:GetAbsOrigin() or world
    if ParticleManager.SetParticleControlEnt then
-    ParticleManager:SetParticleControlEnt(s.targetMarker,1,target,PATTACH_ABSORIGIN_FOLLOW,"attach_hitloc",tPos,true)
+    local ptAttach=rawget(_G,"PATTACH_POINT_FOLLOW") or PATTACH_ABSORIGIN_FOLLOW
+    ParticleManager:SetParticleControlEnt(s.targetMarker,1,target,ptAttach,"attach_hitloc",tPos,true)
    elseif ParticleManager.SetParticleControl and tPos then
     ParticleManager:SetParticleControl(s.targetMarker,1,tPos)
    end
@@ -107,6 +118,13 @@ local function canSettleClearSpace(u,interrupted)
  return true
 end
 wc_snow=class({})
+function wc_snow:GetCooldown(l)
+ local h=self:GetCaster()
+ local o=h and h:FindAbilityByName("lich_frost_nova")
+ local base=(o and o.GetCooldown and o:GetCooldown(l)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,l)) or 0
+ if base<=0 then return 0 end
+ return math.max(0.1,base+sfStat(h,"lich_3"))
+end
 function wc_snow:CastFilterResultTarget(u)
  local h=self:GetCaster()
  if not X.valid(u) or u==h then return UF_FAIL_CUSTOM end
@@ -162,7 +180,7 @@ function wc_snow:OnSpellStart()
   print("[WC] ERROR missing vector order") return
  end
  local d=point-p d.z=0 d=d:Normalized()
- local q=X.safe(u,p,p+d*C.distance)
+ local q=X.safe(u,p,p+d*(C.distance+sfStat(h,"lich_4")))
  local len=(q-p):Length2D()
  local held={}
  local function grab(v)
@@ -210,7 +228,7 @@ function wc_snow:OnSpellStart()
   if hit then
    X.pop("snowend",pos,C.radius) X.pop("nova",pos,C.radius)
    EmitSoundOnLocationWithCaster(pos,"Hero_Tusk.Snowball.ProjectileHit",h)
-   X.area(h,self,pos,C.radius,C.damage+(o and o:GetSpecialValueFor("aoe_damage") or 0),C.stun)
+   X.area(h,self,pos,C.radius,C.damage+(o and o:GetSpecialValueFor("aoe_damage") or 0)+sfStat(h,"lich_1"),C.stun)
   end
   X.log("SNOW_RELEASE",h,nil,count,pos,hit)
  end)
@@ -232,20 +250,25 @@ function A:IsPurgable() return false end
 function A:GetTexture() return "lich_chain_frost" end
 function A:DeclareFunctions() return {MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE,MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT,MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE} end
 function A:friend() return X.valid(self:GetCaster()) and self:GetCaster():GetTeamNumber()==self:GetParent():GetTeamNumber() end
-function A:GetModifierIncomingDamage_Percentage() if self:friend() then return -C.resist end end
+function A:GetModifierIncomingDamage_Percentage() if self:friend() then return -(C.resist+sfStat(self:GetCaster(),"lich_15")) end end
 function A:GetModifierMoveSpeedBonus_Percentage() if not self:friend() then return -C.slow end end
 function A:GetModifierAttackSpeedBonus_Constant() if not self:friend() then return -C.slow end end
 wc_orbit=class({})
 function wc_orbit:GetCooldown(l)
- return self:GetCaster():FindAbilityByName("lich_chain_frost"):GetCooldown(l)
+ local h=self:GetCaster()
+ local o=h and h:FindAbilityByName("lich_chain_frost")
+ local base=o and o:GetCooldown(l) or 0
+ if base<=0 then return 0 end
+ return math.max(0.1,base+sfStat(h,"lich_14"))
 end
 function wc_orbit:GetManaCost(l)
  if self:GetCaster():HasModifier("modifier_wc_orbit") then return C.repeatMana end
  return self:GetCaster():FindAbilityByName("lich_chain_frost"):GetManaCost(l)
 end
 function wc_orbit:GetCastRange(p,u)
- if self:GetCaster():HasModifier("modifier_wc_orbit") then return C.range end
- return self:GetCaster():FindAbilityByName("lich_chain_frost"):GetCastRange(p,u)
+ local h=self:GetCaster()
+ if h:HasModifier("modifier_wc_orbit") then return C.range+sfStat(h,"lich_13") end
+ return h:FindAbilityByName("lich_chain_frost"):GetCastRange(p,u)
 end
 function wc_orbit:CastFilterResultTarget(u)
  local h=self:GetCaster()
@@ -269,7 +292,7 @@ wc_jump=class({})
 wc_exit=class({})
 wc_jump.CastFilterResultTarget=wc_orbit.CastFilterResultTarget
 wc_jump.GetCustomCastErrorTarget=wc_orbit.GetCustomCastErrorTarget
-function wc_jump:GetCastRange() return C.range end
+function wc_jump:GetCastRange() return C.range+sfStat(self:GetCaster(),"lich_13") end
 function wc_exit:OnSpellStart() L.finish(self:GetCaster()) end
 local function detach(s)
  if X.valid(s.buff) then s.buff:Destroy() end
@@ -408,7 +431,11 @@ function wc_orbit:OnSpellStart()
     h:SetAbsOrigin(p)
     X.pop("orbHit",center,150)
     target:EmitSound(target:IsRealHero() and "Hero_Lich.ChainFrostImpact.Hero" or "Hero_Lich.ChainFrostImpact.Creep")
-    if target.winterFoe then X.hurt(h,self,target,o:GetSpecialValueFor("damage")+(s.jumps-1)*o:GetSpecialValueFor("bonus_jump_damage")) end
+    if target.winterFoe then
+     local baseDmg=o:GetSpecialValueFor("damage")+sfStat(h,"lich_12")
+     local jumpBonus=o:GetSpecialValueFor("bonus_jump_damage")+sfStat(h,"lich_12_secondary")
+     X.hurt(h,self,target,baseDmg+(s.jumps-1)*jumpBonus)
+    end
     X.log("ORBIT_TARGET",h,target,s.jumps,s.left)
     if s.left<=0 then
      s.stopReason="no_jumps_left"

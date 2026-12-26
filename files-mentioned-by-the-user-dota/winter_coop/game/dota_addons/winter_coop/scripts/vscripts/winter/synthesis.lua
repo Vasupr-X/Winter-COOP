@@ -104,7 +104,19 @@ local function burst(c,p,type)
  if type=="quiet" then area(c,p,r,function(v) if not BossImmunity.isBoss(v) then R.buff(h,v,"quiet",2,b) end X.pop("wordhit",nil,nil,v) end) return end
  if type=="sleep" then area(c,p,r,function(v) if not BossImmunity.isBoss(v) then R.buff(h,v,"nap",3,b) end end) return end
  local ice=type=="ice"
- X.pop(ice and "nova" or "blastBat",p,r)
+ if ice then
+  X.pop("nova",p,r)
+ elseif ParticleManager and ParticleManager.CreateParticle and X.fx.blastBat then
+  local blastFx=ParticleManager:CreateParticle(X.fx.blastBat,PATTACH_WORLDORIGIN,nil)
+  if blastFx~=nil then
+   if ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(blastFx,3,p)
+    ParticleManager:SetParticleControl(blastFx,5,p)
+   end
+   require("winter.trace").particlePop(blastFx,"blastBat",X.fx.blastBat,nil,p,r)
+   if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(blastFx) end
+  end
+ end
  area(c,p,r,function(v)
   if ice then R.buff(h,v,"chill",3,b)
   elseif not BossImmunity.isBoss(v) then v:AddNewModifier(h,b,"modifier_knockback",{center_x=p.x,center_y=p.y,center_z=p.z,duration=.3,knockback_duration=.3,knockback_distance=240,knockback_height=90}) end
@@ -251,7 +263,15 @@ local function expand(c,u,p)
   local list={} local fx={}
   tick(c,5,.075,function(t)
    local i=#list
-   if i<12 then list[i+1]=c.pos+dir*90*(i+1) fx[i+1]=X.particle("oilSmoke",list[i+1],110) end
+   if i<12 then
+    local q=c.pos+dir*90*(i+1)
+    list[i+1]=q
+    local sfx=X.particle("oilSmoke",q)
+    if sfx~=nil and ParticleManager and ParticleManager.SetParticleControl then
+     ParticleManager:SetParticleControl(sfx,3,q)
+    end
+    fx[i+1]=sfx
+   end
    for _,q in ipairs(list) do area(c,q,110,function(v)
     if not c.seen[v] then v:AddNewModifier(h,b,"modifier_brewmaster_cinder_brew",{duration=val(b,"duration",5)}) c.seen[v]=true end
    end) end
