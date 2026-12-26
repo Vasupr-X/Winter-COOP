@@ -1,0 +1,18 @@
+{
+    "schema_version":  1,
+    "req_id":  "r7-pkg4-ui-snowflakes-opus",
+    "branch":  "dev/r7-trunk",
+    "slice":  "Playtest Package 4: snow_kickup-\u003edustFx surgical fix, Full Shop \u0026 Void Loan \u0026 Snowflakes/Gifts/VitalMana Panorama+Server UI, Snowflakes R7 alignment \u0026 runtime modifier, Cross-cutting polish \u0026 Playthrough Guide, and Cross-Family Claude Opus fixes (Io/Brewmaster/Economy/NPCs/Progression/Pudge)",
+    "include_content":  true,
+    "vmap_changed":  false,
+    "expected_vpk_sha256":  "D023A99998F94B031C4D8C5556422505781D63008F158DE05F71775492F42E10",
+    "playtest_card":  "docs/PLAYTHROUGH_GUIDE_R7.md",
+    "l3_tasks":  [
+                     "Map generator sync from Pkg 3 local build: fetch and integrate exact local map-generator/build.cjs snow navigation backing change from build/r7-pkg3-875925c (commit 19da7ab63f63895521c8618be6424923fb949730) without overwriting it; verify byte-identical GNV/VHCG/TRM",
+                     "Panorama content (include_content=true): compile updated panorama/layout/custom_game/winter.xml, panorama/scripts/custom_game/winter.js, and panorama/styles/custom_game/winter.css in Workshop Tools with zero XML/JS/CSS errors; verify scripts/custom_net_tables.txt replication (winter_run, winter_hud, winter_shop)",
+                     "Patch 7052 catalog resume with updated filter_manifest.json (+14 VPK-verified paths): run tools/export_dota2_catalog.ps1 -ResumeMissingOnly and verify non-looping \u0026 CP semantics of dust_impact.vpcf, dust_impact_large.vpcf, aghanim_self_frost_mist.vpcf, slark_pounce_leash.vpcf + greevil attach_hitloc, and Hero_Pudge.Rot StopSound behavior",
+                     "Engine console/log \u0026 Modifier API check (no gameplay): verify Client-VM loading of winter/modifier_wc_snowflakes, sign convention of MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING, server.dll/client.dll presence \u0026 Lua behavior of MODIFIER_PROPERTY_HP_REGEN_AMPLIFY_PERCENTAGE, DOTA_DAMAGE_FLAG_REFLECTION / DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL behavior, and AddItemByName return on full inventory",
+                     "Batched local install (after owner L4 Package 3 feedback is folded if needed): install Package 4 addon + content via tools/process_handoff.ps1 -ReqId r7-pkg4-ui-snowflakes-opus (or tools/install_local.ps1 -IncludeContent) with SHA-256 verification and backup"
+                 ],
+    "created_utc":  "2026-12-26T02:02:15.3690980Z"
+}

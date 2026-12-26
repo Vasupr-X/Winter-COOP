@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "req_id": "r7-pkg4-ui-snowflakes-opus",
+    "base_ref": "875925c",
+    "reviewed_commit_sha": "7b4c809835bc79ab886b1a0491de016496001c19",
+    "reviewed_tree_sha": "34a0bdb9bd9000d79b2ef504ce8bbed5ba8f2801",
+    "verdict": "APPROVE_FOR_PLAYTEST",
+    "reviewer_model": "claude-opus-5-5-high (6 cross-family risk slices) + wc-reviewer (pro, final pkg4 signoff)",
+    "review_family": "SAME_FAMILY_FALLBACK",
+    "attempts": 3,
+    "validators_exit": 0,
+    "timestamp_utc": "2026-12-26T02:01:00.0000000Z",
+    "summary_path": "handoff/reviews/r7-pkg4-ui-snowflakes-opus.md"
+}
