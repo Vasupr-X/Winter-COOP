@@ -19,6 +19,32 @@ local function clampPoint(pos)
  return pos
 end
 
+local function canSettleClearSpace(unit, interrupted)
+ if interrupted then return false end
+ if not unit or (unit.IsNull and unit:IsNull()) then return false end
+ if unit.wcGone then return false end
+ if unit.IsAlive and not unit:IsAlive() then return false end
+ if unit.HasModifier then
+  if unit:HasModifier("modifier_pudge_meat_hook") then return false end
+  if unit:HasModifier("modifier_wc_flight") then return false end
+ end
+ if unit.IsCurrentlyHorizontalMotionControlled and unit:IsCurrentlyHorizontalMotionControlled() then
+  return false
+ end
+ if unit.IsCurrentlyVerticalMotionControlled and unit:IsCurrentlyVerticalMotionControlled() then
+  return false
+ end
+ return true
+end
+
+local function stripNativeLasso(boss)
+ if boss and (not boss.IsNull or not boss:IsNull()) and boss.RemoveModifierByName then
+  if not boss.HasModifier or boss:HasModifier("modifier_batrider_flaming_lasso") then
+   boss:RemoveModifierByName("modifier_batrider_flaming_lasso")
+  end
+ end
+end
+
 local function isGridBlocked(pos)
  if not GridNav then return false end
  if GridNav.IsTraversable and not GridNav:IsTraversable(pos) then return true end
@@ -77,17 +103,24 @@ function modifier_wc_lasso_reverse_orbit:OnCreated(kv)
  self.elapsed = 0
  self.lastSpeed = self.rope * self.spin
  self.cleaned = false
+ self._hActive = false
+ self._interrupted = false
  self.boss = (kv and kv.boss_entindex and EntIndexToHScript and EntIndexToHScript(kv.boss_entindex)) or nil
  if not self.parent or self.parent:IsNull() or not self.boss or self.boss:IsNull() or not self.boss:IsAlive() then
   self:_finish(false)
   self:Destroy()
   return
  end
+ stripNativeLasso(self.boss)
  self.lastSafePos = clampPoint(self.parent:GetAbsOrigin())
- if self.ApplyHorizontalMotionController and not self:ApplyHorizontalMotionController() then
-  self:_finish(false)
-  self:Destroy()
-  return
+ if self.ApplyHorizontalMotionController then
+  if not self:ApplyHorizontalMotionController() then
+   self._interrupted = true
+   self:_finish(false)
+   self:Destroy()
+   return
+  end
+  self._hActive = true
  end
  if self.StartIntervalThink then
   self:StartIntervalThink(self.tickInterval)
@@ -98,7 +131,8 @@ function modifier_wc_lasso_reverse_orbit:_finish(natural)
  if not IsServer() or self.cleaned then return end
  self.cleaned = true
  local me = self.parent or self:GetParent()
- if me and not me:IsNull() and me.RemoveHorizontalMotionController then
+ if self._hActive and me and not me:IsNull() and me.RemoveHorizontalMotionController then
+  self._hActive = false
   me:RemoveHorizontalMotionController(self)
  end
  local endCb = self.onEnd
@@ -117,7 +151,7 @@ function modifier_wc_lasso_reverse_orbit:_finish(natural)
  end
  if endCb then
   endCb(natural == true, self.ang or 0, self.lastSpeed or 0)
- elseif me and not me:IsNull() and me:IsAlive() then
+ elseif canSettleClearSpace(me, self._interrupted) then
   local clamped = clampPoint(me:GetAbsOrigin())
   local gp = (GetGroundPosition and GetGroundPosition(clamped, me)) or clamped
   if FindClearSpaceForUnit then
@@ -142,6 +176,7 @@ function modifier_wc_lasso_reverse_orbit:OnIntervalThink()
   self:Destroy()
   return
  end
+ stripNativeLasso(boss)
  if self.onTick then
   self.onTick()
  elseif ApplyDamage and self.tickDmg and self.tickDmg > 0 then
@@ -168,6 +203,7 @@ function modifier_wc_lasso_reverse_orbit:UpdateHorizontalMotion(me, dt)
   self:Destroy()
   return
  end
+ stripNativeLasso(boss)
  self.elapsed = self.elapsed + math.max(0, tonumber(dt) or 0)
  local t = math.min(self.duration, self.elapsed)
  -- Strictly read-only on boss origin; boss is NEVER moved, stunned, rooted, or passed to FindClearSpaceForUnit.
@@ -193,6 +229,7 @@ end
 
 function modifier_wc_lasso_reverse_orbit:OnHorizontalMotionInterrupted()
  if not IsServer() then return end
+ self._interrupted = true
  self:_finish(false)
  self:Destroy()
 end
@@ -240,6 +277,9 @@ function modifier_wc_lasso_reverse_throw:OnCreated(kv)
  self.vElapsed = 0
  self.blocked = false
  self.restored = false
+ self._hActive = false
+ self._vActive = false
+ self._interrupted = false
  if not self.parent or self.parent:IsNull() then
   self.restored = true
   self:Destroy()
@@ -268,15 +308,23 @@ function modifier_wc_lasso_reverse_throw:OnCreated(kv)
  self.dirX = dx
  self.dirY = dy
 
- if self.ApplyHorizontalMotionController and not self:ApplyHorizontalMotionController() then
-  self:_restore()
-  self:Destroy()
-  return
+ if self.ApplyHorizontalMotionController then
+  if not self:ApplyHorizontalMotionController() then
+   self._interrupted = true
+   self:_restore()
+   self:Destroy()
+   return
+  end
+  self._hActive = true
  end
- if self.ApplyVerticalMotionController and not self:ApplyVerticalMotionController() then
-  self:_restore()
-  self:Destroy()
-  return
+ if self.ApplyVerticalMotionController then
+  if not self:ApplyVerticalMotionController() then
+   self._interrupted = true
+   self:_restore()
+   self:Destroy()
+   return
+  end
+  self._vActive = true
  end
 end
 
@@ -285,16 +333,18 @@ function modifier_wc_lasso_reverse_throw:_restore()
  self.restored = true
  local me = self.parent or self:GetParent()
  if me and not me:IsNull() then
-  if me.RemoveHorizontalMotionController then
+  if self._hActive and me.RemoveHorizontalMotionController then
+   self._hActive = false
    me:RemoveHorizontalMotionController(self)
   end
-  if me.RemoveVerticalMotionController then
+  if self._vActive and me.RemoveVerticalMotionController then
+   self._vActive = false
    me:RemoveVerticalMotionController(self)
   end
   if me.SetAngles then
    me:SetAngles(0, self.baseYaw or 0, 0)
   end
-  if me:IsAlive() then
+  if canSettleClearSpace(me, self._interrupted) then
    local cur = me:GetAbsOrigin()
    local clamped = clampPoint(cur)
    local gp = (GetGroundPosition and GetGroundPosition(clamped, me)) or Vector(clamped.x, clamped.y, self.baseZ or clamped.z or 0)
@@ -359,12 +409,14 @@ end
 
 function modifier_wc_lasso_reverse_throw:OnHorizontalMotionInterrupted()
  if not IsServer() then return end
+ self._interrupted = true
  self:_restore()
  self:Destroy()
 end
 
 function modifier_wc_lasso_reverse_throw:OnVerticalMotionInterrupted()
  if not IsServer() then return end
+ self._interrupted = true
  self:_restore()
  self:Destroy()
 end

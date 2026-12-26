@@ -19,6 +19,8 @@ local function readAuraLevelValue(mod, key, fallbackTable)
  if not ab or (ab.IsNull and ab:IsNull()) then
   return 0
  end
+ if ab.IsHidden and ab:IsHidden() then return 0 end
+ if ab.IsActivated and not ab:IsActivated() then return 0 end
  local lvl = (ab.GetLevel and ab:GetLevel()) or 0
  if lvl <= 0 then return 0 end
  if ab.GetSpecialValueFor then
@@ -76,7 +78,10 @@ function modifier_wc_lycan_feral_pounce:GetAuraEntityReject(hEntity)
  if not isValidUnit(caster) then return true end
  if caster.PassivesDisabled and caster:PassivesDisabled() then return true end
  local ab = self.GetAbility and self:GetAbility() or nil
- if ab and (not ab.IsNull or not ab:IsNull()) and ab.GetLevel and ab:GetLevel() <= 0 then
+ if not ab or (ab.IsNull and ab:IsNull()) then return true end
+ if ab.IsHidden and ab:IsHidden() then return true end
+ if ab.IsActivated and not ab:IsActivated() then return true end
+ if ab.GetLevel and ab:GetLevel() <= 0 then
   return true
  end
  if not isValidUnit(hEntity) then return true end

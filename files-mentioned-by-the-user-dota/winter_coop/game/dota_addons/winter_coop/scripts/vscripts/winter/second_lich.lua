@@ -66,6 +66,13 @@ end
 local function legal(h,u)
  return X.live(h) and X.live(u) and not u.wcInside and u~=h and (u.winterFoe or (u:IsRealHero() and u:GetTeamNumber()==h:GetTeamNumber()))
 end
+local function canSettleClearSpace(u,interrupted)
+ if interrupted or not X.live(u) or u.wcGone then return false end
+ if u.HasModifier and (u:HasModifier("modifier_pudge_meat_hook") or u:HasModifier("modifier_wc_flight")) then return false end
+ if u.IsCurrentlyHorizontalMotionControlled and u:IsCurrentlyHorizontalMotionControlled() then return false end
+ if u.IsCurrentlyVerticalMotionControlled and u:IsCurrentlyVerticalMotionControlled() then return false end
+ return true
+end
 wc_snow=class({})
 function wc_snow:CastFilterResultTarget(u)
  local h=self:GetCaster()
@@ -225,11 +232,13 @@ local function panel(h,s)
  s.jump=h:FindAbilityByName("wc_jump")
  s.jump:SetActivated(false)
 end
-function L.finish(h)
+function L.finish(h,reason)
  local s=h.wcOrbit
  if not s then return end
  h.wcOrbit=nil
+ local wasInterrupted=(reason=="interrupted" or reason=="motion_controller_rejected" or s.stopReason=="interrupted")
  if X.valid(s.motionMod) then
+  if s.motionMod._interrupted then wasInterrupted=true end
   s.motionMod._stopped=true
   s.motionMod:Destroy()
  end
@@ -250,7 +259,7 @@ function L.finish(h)
    slot.a:SetHidden(slot.hidden) slot.a:SetActivated(slot.active)
   end
  end
- if h:IsAlive() then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
+ if canSettleClearSpace(h,wasInterrupted) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
  X.log("ORBIT_END",h,nil,h:GetAbsOrigin())
 end
 function wc_jump:OnSpellStart()
@@ -355,12 +364,12 @@ function wc_orbit:OnSpellStart()
  })
  if motionMod then
   if motionMod._motionRejected then
-   L.finish(h)
+   L.finish(h,"motion_controller_rejected")
    return
   end
   s.motionMod=motionMod
   if motionMod.BindState then
-   motionMod:BindState(s,function(unit) L.finish(unit) end)
+   motionMod:BindState(s,function(unit,reason) L.finish(unit,reason) end)
   end
  end
  h:AddNoDraw() require("winter.wardrobe").hide(h,true)
@@ -375,6 +384,6 @@ function wc_orbit:OnSpellStart()
    if stepMotion(dt,t)==false then return end
   end
   return .02
- end,function() if X.valid(h) and h.wcOrbit==s then L.finish(h) end end)
+ end,function() if X.valid(h) and h.wcOrbit==s then L.finish(h,s.stopReason) end end)
 end
 return L

@@ -13,6 +13,24 @@ local DEFAULT_MAX_TIME = 10.0
 modifier_wc_sven_bolt_flight = class({})
 local M = modifier_wc_sven_bolt_flight
 
+local function canSettleClearSpace(unit, interrupted)
+ if interrupted then return false end
+ if not unit or (unit.IsNull and unit:IsNull()) then return false end
+ if unit.wcGone then return false end
+ if unit.IsAlive and not unit:IsAlive() then return false end
+ if unit.HasModifier then
+  if unit:HasModifier("modifier_pudge_meat_hook") then return false end
+  if unit:HasModifier("modifier_wc_flight") then return false end
+ end
+ if unit.IsCurrentlyHorizontalMotionControlled and unit:IsCurrentlyHorizontalMotionControlled() then
+  return false
+ end
+ if unit.IsCurrentlyVerticalMotionControlled and unit:IsCurrentlyVerticalMotionControlled() then
+  return false
+ end
+ return true
+end
+
 function M:IsHidden() return true end
 function M:IsDebuff() return false end
 function M:IsPurgable() return false end
@@ -211,10 +229,12 @@ function M:_cleanup(reason)
  end
 
  if validParent then
-  if parent.RemoveHorizontalMotionController then
+  if self._hActive and parent.RemoveHorizontalMotionController then
+   self._hActive = false
    pcall(parent.RemoveHorizontalMotionController, parent, self)
   end
-  if parent.RemoveVerticalMotionController then
+  if self._vActive and parent.RemoveVerticalMotionController then
+   self._vActive = false
    pcall(parent.RemoveVerticalMotionController, parent, self)
   end
  end
@@ -224,10 +244,13 @@ function M:_cleanup(reason)
   local cur = parent:GetAbsOrigin()
   local clamped = self:_clamp(cur)
   settlePos = self:_groundPos(parent, clamped)
-  if parent.IsAlive and parent:IsAlive() and FindClearSpaceForUnit and settlePos then
-   FindClearSpaceForUnit(parent, settlePos, true)
-  elseif parent.SetAbsOrigin and settlePos then
-   parent:SetAbsOrigin(settlePos)
+  local wasInterrupted = self._interrupted or reason == "h_interrupted" or reason == "v_interrupted"
+  if canSettleClearSpace(parent, wasInterrupted) and settlePos then
+   if FindClearSpaceForUnit then
+    FindClearSpaceForUnit(parent, settlePos, true)
+   elseif parent.SetAbsOrigin then
+    parent:SetAbsOrigin(settlePos)
+   end
   end
  end
 
@@ -264,6 +287,9 @@ function M:OnCreated()
  self._cleanedUp = false
  self._finished = false
  self._hidCaster = false
+ self._hActive = false
+ self._vActive = false
+ self._interrupted = false
  self._startTime = self:_now()
  self._speed = math.max(DEFAULT_SPEED, tonumber(ctx.speed) or DEFAULT_SPEED)
  self._arrivalDist = math.max(16, tonumber(ctx.arrivalDist) or DEFAULT_ARRIVAL_DIST)
@@ -282,13 +308,21 @@ function M:OnCreated()
 
  self:_spawnFx(parent, curPos, self._goalPos, self._speed)
 
- if self.ApplyHorizontalMotionController and not self:ApplyHorizontalMotionController() then
-  self:_abort("h_motion_denied")
-  return
+ if self.ApplyHorizontalMotionController then
+  if not self:ApplyHorizontalMotionController() then
+   self._interrupted = true
+   self:_abort("h_motion_denied")
+   return
+  end
+  self._hActive = true
  end
- if self.ApplyVerticalMotionController and not self:ApplyVerticalMotionController() then
-  self:_abort("v_motion_denied")
-  return
+ if self.ApplyVerticalMotionController then
+  if not self:ApplyVerticalMotionController() then
+   self._interrupted = true
+   self:_abort("v_motion_denied")
+   return
+  end
+  self._vActive = true
  end
 end
 
@@ -386,11 +420,13 @@ end
 
 function M:OnHorizontalMotionInterrupted()
  if not IsServer() then return end
+ self._interrupted = true
  self:_abort("h_interrupted")
 end
 
 function M:OnVerticalMotionInterrupted()
  if not IsServer() then return end
+ self._interrupted = true
  self:_abort("v_interrupted")
 end
 

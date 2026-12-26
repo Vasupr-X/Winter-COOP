@@ -164,28 +164,38 @@ function I.computeAbilityCosts(h,pid)
  local costFrac=cfg.lich.cost
  local swFree=isSecondWindFree(pid)
  local spellHpCost=hp-math.max(1,math.floor(hp*(1-costFrac)))
+ local passiveMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_PASSIVE") or 0
+ local toggleMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_TOGGLE") or 0
  if h.GetAbilityByIndex then
   for slot=0,5 do
    local ab=h:GetAbilityByIndex(slot)
    if X.valid(ab) and (not ab.GetLevel or ab:GetLevel()>0) then
+    local hidden=(ab.IsHidden and ab:IsHidden()) and true or false
     local name=(ab.GetAbilityName and ab:GetAbilityName()) or ""
-    local baseMana=I.getBaseManaCost(ab)
-    local isFree=(baseMana>0 and swFree) and 1 or 0
-    local cost=0
-    if baseMana>0 and isFree==0 then
-     cost=spellHpCost
+    if not hidden and name~="" and name~="wc_exit" then
+     local behavior=(ab.GetBehaviorInt and tonumber(ab:GetBehaviorInt())) or 0
+     local isPassive=(name~="wc_jump") and passiveMask>0 and bit and bit.band and bit.band(behavior,passiveMask)~=0
+     if not isPassive then
+      local isToggle=toggleMask>0 and bit and bit.band and bit.band(behavior,toggleMask)~=0
+      local baseMana=I.getBaseManaCost(ab)
+      local isFree=(baseMana>0 and swFree and not isToggle) and 1 or 0
+      local cost=0
+      if baseMana>0 and isFree==0 then
+       cost=spellHpCost
+      end
+      local cdLeft=(ab.GetCooldownTimeRemaining and tonumber(ab:GetCooldownTimeRemaining())) or 0
+      local activated=(not ab.IsActivated) or (ab:IsActivated()~=false)
+      out[#out+1]={
+       slot=slot,
+       name=name,
+       label=LICH_CUSTOM_LABELS[name] or LICH_SLOT_LABELS[slot+1] or name,
+       cost=cost,
+       isItem=0,
+       free=isFree,
+       ready=(cdLeft<=0 and activated) and 1 or 0,
+      }
+     end
     end
-    local cdLeft=(ab.GetCooldownTimeRemaining and tonumber(ab:GetCooldownTimeRemaining())) or 0
-    local activated=(not ab.IsActivated) or (ab:IsActivated()~=false)
-    out[#out+1]={
-     slot=slot,
-     name=name,
-     label=LICH_CUSTOM_LABELS[name] or LICH_SLOT_LABELS[slot+1] or name,
-     cost=cost,
-     isItem=0,
-     free=isFree,
-     ready=(cdLeft<=0 and activated) and 1 or 0,
-    }
    end
   end
  end
@@ -196,8 +206,7 @@ function I.computeAbilityCosts(h,pid)
     local baseMana=I.getBaseManaCost(it)
     if baseMana>0 then
      local name=(it.GetAbilityName and it:GetAbilityName()) or ""
-     local isFree=swFree and 1 or 0
-     local cost=isFree==1 and 0 or math.min(baseMana,math.max(0,hp-1))
+     local cost=math.min(baseMana,math.max(0,hp-1))
      local cdLeft=(it.GetCooldownTimeRemaining and tonumber(it:GetCooldownTimeRemaining())) or 0
      local activated=(not it.IsActivated) or (it:IsActivated()~=false)
      out[#out+1]={
@@ -206,7 +215,7 @@ function I.computeAbilityCosts(h,pid)
       label=name:gsub("^item_",""),
       cost=cost,
       isItem=1,
-      free=isFree,
+      free=0,
       ready=(cdLeft<=0 and activated) and 1 or 0,
      }
     end
@@ -221,16 +230,36 @@ function I.cast(m,e,h,on)
  if name=="wc_exit" or name=="wc_jump" then return end
  local rawCost=I.getBaseManaCost(e.ability)
  if rawCost>0 then
+  local isItem=(e.ability.IsItem and e.ability:IsItem()) and true or false
+  local pid=h.GetPlayerOwnerID and h:GetPlayerOwnerID()
+  if not isItem then
+   local toggleMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_TOGGLE") or 0
+   local behavior=(e.ability.GetBehaviorInt and tonumber(e.ability:GetBehaviorInt())) or 0
+   local isToggle=toggleMask>0 and bit and bit.band and bit.band(behavior,toggleMask)~=0
+   if not isToggle and isSecondWindFree(pid) then
+    local nowT=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+    local okCG,CG=pcall(require,"winter.common_gifts")
+    local consumed=false
+    if okCG and CG and type(CG.spent)=="function" then
+     local okS,resS=pcall(CG.spent,pid,rawCost,nowT)
+     consumed=okS and resS==true
+    end
+    if consumed then
+     syncHudNow(pid)
+     return
+    end
+   end
+  end
   local beforeHp=h:GetHealth()
   local nextHp
-  if e.ability:IsItem() then
+  if isItem then
    nextHp=math.max(1,math.floor(beforeHp-math.min(rawCost,math.max(0,beforeHp-1))))
   else
    nextHp=math.max(1,math.floor(beforeHp*(1-cfg.lich.cost)))
   end
   h:SetHealth(nextHp)
   if nextHp~=beforeHp then
-   syncHudNow(h.GetPlayerOwnerID and h:GetPlayerOwnerID())
+   syncHudNow(pid)
   end
  end
 end

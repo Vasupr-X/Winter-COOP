@@ -19,6 +19,24 @@ local function flatNorm(v)
  return Vector(x / len, y / len, 0)
 end
 
+local function canSettleClearSpace(unit, interrupted)
+ if interrupted then return false end
+ if not unit or (unit.IsNull and unit:IsNull()) then return false end
+ if unit.wcGone then return false end
+ if unit.IsAlive and not unit:IsAlive() then return false end
+ if unit.HasModifier then
+  if unit:HasModifier("modifier_pudge_meat_hook") then return false end
+  if unit:HasModifier("modifier_wc_flight") then return false end
+ end
+ if unit.IsCurrentlyHorizontalMotionControlled and unit:IsCurrentlyHorizontalMotionControlled() then
+  return false
+ end
+ if unit.IsCurrentlyVerticalMotionControlled and unit:IsCurrentlyVerticalMotionControlled() then
+  return false
+ end
+ return true
+end
+
 local function isChannelOrMultishot(me)
  if not me or (me.IsNull and me:IsNull()) then return false end
  local ch = (me.IsChanneling and me:IsChanneling()) and true or false
@@ -70,6 +88,7 @@ function modifier_wc_drow_slide:OnCreated(kv)
  self._stopped = false
  self._stopReason = nil
  self._superseded = false
+ self._interrupted = false
  self._motionActive = false
  self._motionRejected = false
  self._state = nil
@@ -78,6 +97,7 @@ function modifier_wc_drow_slide:OnCreated(kv)
   local ok = self:ApplyHorizontalMotionController()
   if ok == false then
    self._motionRejected = true
+   self._interrupted = true
    self._stopReason = "motion_controller_rejected"
    if self.Destroy then self:Destroy() end
    return
@@ -151,6 +171,7 @@ end
 function modifier_wc_drow_slide:OnHorizontalMotionInterrupted()
  if not IsServer() then return end
  if self._stopped then return end
+ self._interrupted = true
  self._stopReason = "interrupted"
  if self.Destroy then self:Destroy() end
 end
@@ -158,7 +179,8 @@ end
 function modifier_wc_drow_slide:OnDestroy()
  if not IsServer() then return end
  local p = self:GetParent()
- if p and (not p.IsNull or not p:IsNull()) and p.RemoveHorizontalMotionController then
+ if self._motionActive and p and (not p.IsNull or not p:IsNull()) and p.RemoveHorizontalMotionController then
+  self._motionActive = false
   p:RemoveHorizontalMotionController(self)
  end
  if self._stopped then return end
@@ -166,11 +188,12 @@ function modifier_wc_drow_slide:OnDestroy()
  local reason = self._stopReason or "destroy"
  local cb = self._onStop
  local superseded = self._superseded
+ local interrupted = self._interrupted or reason == "interrupted"
  self._onStop = nil
  self._state = nil
  if cb then
   cb(superseded, reason)
- elseif not superseded and p and (not p.IsNull or not p:IsNull()) and (not p.IsAlive or p:IsAlive()) then
+ elseif not superseded and canSettleClearSpace(p, interrupted) then
   if FindClearSpaceForUnit and GetGroundPosition then
    FindClearSpaceForUnit(p, GetGroundPosition(p:GetAbsOrigin(), p), true)
   end

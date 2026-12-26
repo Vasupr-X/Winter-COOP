@@ -4,6 +4,24 @@
 
 modifier_wc_pounce_leap = class({})
 
+local function canSettleClearSpace(unit, interrupted)
+ if interrupted then return false end
+ if not unit or (unit.IsNull and unit:IsNull()) then return false end
+ if unit.wcGone then return false end
+ if unit.IsAlive and not unit:IsAlive() then return false end
+ if unit.HasModifier then
+  if unit:HasModifier("modifier_pudge_meat_hook") then return false end
+  if unit:HasModifier("modifier_wc_flight") then return false end
+ end
+ if unit.IsCurrentlyHorizontalMotionControlled and unit:IsCurrentlyHorizontalMotionControlled() then
+  return false
+ end
+ if unit.IsCurrentlyVerticalMotionControlled and unit:IsCurrentlyVerticalMotionControlled() then
+  return false
+ end
+ return true
+end
+
 function modifier_wc_pounce_leap:IsHidden() return true end
 function modifier_wc_pounce_leap:IsDebuff() return false end
 function modifier_wc_pounce_leap:IsPurgable() return false end
@@ -42,6 +60,7 @@ function modifier_wc_pounce_leap:OnCreated(kv)
  self.elapsed = 0
  self.arrived = false
  self.interrupted = false
+ self._interrupted = false
  self.cleaned = false
  self.hApplied = false
  self.vApplied = false
@@ -51,6 +70,7 @@ function modifier_wc_pounce_leap:OnCreated(kv)
   local okH = self:ApplyHorizontalMotionController()
   if okH == false then
    self.interrupted = true
+   self._interrupted = true
    if self.Destroy then self:Destroy() end
    return
   end
@@ -61,6 +81,7 @@ function modifier_wc_pounce_leap:OnCreated(kv)
   local okV = self:ApplyVerticalMotionController()
   if okV == false then
    self.interrupted = true
+   self._interrupted = true
    if self.Destroy then self:Destroy() end
    return
   end
@@ -104,6 +125,7 @@ function modifier_wc_pounce_leap:UpdateHorizontalMotion(me, dt)
  if not IsServer() then return end
  if not self:_isValidLeaper(me) then
   self.interrupted = true
+  self._interrupted = true
   if self.Destroy then self:Destroy() end
   return
  end
@@ -125,6 +147,7 @@ function modifier_wc_pounce_leap:UpdateVerticalMotion(me, dt)
  if not IsServer() then return end
  if not self:_isValidLeaper(me) then
   self.interrupted = true
+  self._interrupted = true
   if self.Destroy then self:Destroy() end
   return
  end
@@ -145,12 +168,14 @@ end
 function modifier_wc_pounce_leap:OnHorizontalMotionInterrupted()
  if not IsServer() then return end
  self.interrupted = true
+ self._interrupted = true
  if self.Destroy then self:Destroy() end
 end
 
 function modifier_wc_pounce_leap:OnVerticalMotionInterrupted()
  if not IsServer() then return end
  self.interrupted = true
+ self._interrupted = true
  if self.Destroy then self:Destroy() end
 end
 
@@ -164,22 +189,25 @@ function modifier_wc_pounce_leap:OnDestroy()
  self.wcSafeFn = nil
  if me and (not me.IsNull or not me:IsNull()) then
   if self.hApplied and me.RemoveHorizontalMotionController then
+   self.hApplied = false
    me:RemoveHorizontalMotionController(self)
   end
   if self.vApplied and me.RemoveVerticalMotionController then
+   self.vApplied = false
    me:RemoveVerticalMotionController(self)
   end
   if self.wcLeapAct and me.FadeGesture then
    me:FadeGesture(self.wcLeapAct)
   end
-  if FindClearSpaceForUnit and me.GetAbsOrigin then
+  local wasInterrupted = self.interrupted or self._interrupted
+  if canSettleClearSpace(me, wasInterrupted) and FindClearSpaceForUnit and me.GetAbsOrigin then
    local pos = me:GetAbsOrigin()
    local landPos = (GetGroundPosition and GetGroundPosition(pos, me)) or pos
    FindClearSpaceForUnit(me, landPos, true)
   end
   local tokenValid = (self.token == nil) or (me.wcPounceToken == self.token)
   if cb and tokenValid then
-   cb(self.arrived == true and not self.interrupted)
+   cb(self.arrived == true and not wasInterrupted)
   end
  end
 end
