@@ -343,7 +343,10 @@ local function run()
   def.onStart(mgr, encState)
 
   local st = encState.mirrorState
-  assert(st and #st.copies == 2, "Expected 2 spawned mirror copies")
+  assert(st and #st.copies == 0 and #st.pendingSpawns == 2, "Expected 2 pending mirror copies during 1.0s anticipation lead-in")
+  env.setTime(env.getTime() + Mirror.CFG.spawnLeadInSec + Mirror.CFG.spawnSoundStaggerSec + 0.1)
+  def.onTick(mgr, encState, 0.2, mgr:getWorldSnapshot())
+  assert(#st.copies == 2, "Expected 2 spawned mirror copies after anticipation lead-in")
   local copy0, copy1
   for _, cs in ipairs(st.copies) do
    if cs.profilePlayerId == 0 then copy0 = cs end
