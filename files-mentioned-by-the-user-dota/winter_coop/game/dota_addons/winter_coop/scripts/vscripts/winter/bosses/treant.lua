@@ -288,17 +288,33 @@ function TreantBoss.generateForestLayout(center,heroPositions,cfg,canWalkFn)
  end
 
  if useLab then
-  local rStart=centerClear+(L.innerBandOffset or 190)
-  local bandStep=math.max(minSpace,L.bandStep or 430)
-  local arcSpacing=math.max(minSpace,L.arcTreeSpacing or 275)
-  local maxJitter=math.min(L.bandJitter or 30,math.max(0,math.floor((bandStep-370)*0.5)))
-  local minAngMargin=math.rad(L.minAngleMarginDeg or 10)
-  local maxBands=L.maxBands or 12
+  local profLab=(L.profiles and bounds.profileId and L.profiles[bounds.profileId]) or nil
+  local bandRadii=(profLab and profLab.bandRadii) or L.bandRadii
+  local rStart=centerClear+((profLab and profLab.innerBandOffset) or L.innerBandOffset or 190)
+  local bandStep=math.max(minSpace,(profLab and profLab.bandStep) or L.bandStep or 430)
+  local arcSpacing=math.max(minSpace,(profLab and profLab.arcTreeSpacing) or L.arcTreeSpacing or 275)
+  local jitterCfg=(profLab and profLab.bandJitter~=nil) and profLab.bandJitter or (L.bandJitter or 30)
+  local maxJitter=math.min(jitterCfg,math.max(0,math.floor((bandStep-370)*0.5)))
+  local minAngMargin=math.rad((profLab and profLab.minAngleMarginDeg) or L.minAngleMarginDeg or 10)
+  local maxBands=bandRadii and #bandRadii or ((profLab and profLab.maxBands) or L.maxBands or 12)
   local maxR=maxCoord and (math.sqrt(2)*maxCoord) or (rStart+bandStep*2)
+  local maxTrees=(profLab and profLab.maxTrees) or L.maxTrees
+  local cardinalMidBaffles=(profLab and profLab.cardinalMidBaffles)==true or L.cardinalMidBaffles==true
+  local secondDoorwayBand=(profLab and profLab.secondDoorwayBand) or L.secondDoorwayBand
+  local baffleOffset=(profLab and profLab.baffleOffset) or L.baffleOffset or 0.14
+
+  local function pushIfFree(p)
+   if maxTrees and #positions>=maxTrees then return false end
+   if isFree(p) then
+    positions[#positions+1]=p
+    return true
+   end
+   return false
+  end
 
   for bandIdx=1,maxBands do
-   local baseR=rStart+(bandIdx-1)*bandStep
-   if baseR>maxR+60 then break end
+   local baseR=bandRadii and bandRadii[bandIdx] or (rStart+(bandIdx-1)*bandStep)
+   if not bandRadii and baseR>maxR+60 then break end
    local edgeRatio=cardinalHalf>0 and math.min(0.95,(cardinalHalf+18)/baseR) or 0
    local edgeAng=math.max(minAngMargin,math.asin(edgeRatio))
    local arcSpan=(math.pi*0.5)-(2*edgeAng)
@@ -308,13 +324,17 @@ function TreantBoss.generateForestLayout(center,heroPositions,cfg,canWalkFn)
     for q=1,4 do
      local qStart=(q-1)*(math.pi*0.5)
      local skipSlot=nil
+     local skipSlotB=nil
      if bandIdx>=2 and L.minGapAngleSkip~=false and slots>=4 then
       -- Staggered interior doorway per quadrant so corridors wind through labyrinth pockets
       -- while cardinal lane flank trees stay consistent for ambush cover.
       skipSlot=2+((bandIdx*2+q)%(slots-2))
+      if secondDoorwayBand and bandIdx>=secondDoorwayBand and slots>=8 then
+       skipSlotB=2+((skipSlot+math.floor(slots/2)-2)%(slots-2))
+      end
      end
      for s=1,slots do
-      if s~=skipSlot then
+      if s~=skipSlot and s~=skipSlotB then
        local frac=(slots==1) and 0.5 or ((s-1)/(slots-1))
        local ang=qStart+edgeAng+frac*arcSpan
        local jitter=0
@@ -322,10 +342,25 @@ function TreantBoss.generateForestLayout(center,heroPositions,cfg,canWalkFn)
         jitter=(((s+bandIdx+q)%2==0) and 1 or -1)*maxJitter
        end
        local r=baseR+jitter
-       local p={x=cx+math.cos(ang)*r,y=cy+math.sin(ang)*r,z=cz}
-       if isFree(p) then
-        positions[#positions+1]=p
+       pushIfFree({x=cx+math.cos(ang)*r,y=cy+math.sin(ang)*r,z=cz})
+      end
+     end
+     -- Radial baffle spurs placed mid-corridor between widely spaced labyrinth bands:
+     -- break direct sightlines into winding pockets and act as Nature's Guise stealth bridges (<= 530u).
+     if bandRadii and bandIdx<maxBands then
+      local gapR=bandRadii[bandIdx+1]-baseR
+      if gapR>=480 then
+       local midR=baseR+gapR*0.5
+       if cardinalMidBaffles then
+        local edgeF=(bandIdx%2==0) and 0.0 or 1.0
+        local edgeMidAng=qStart+edgeAng+edgeF*arcSpan
+        pushIfFree({x=cx+math.cos(edgeMidAng)*midR,y=cy+math.sin(edgeMidAng)*midR,z=cz})
        end
+       local aIdx=skipSlot or math.max(2,math.floor(slots/2))
+       local frac=(slots==1) and 0.5 or ((aIdx-1)/(slots-1))
+       local off=((bandIdx+q)%2==0) and baffleOffset or -baffleOffset
+       local baffleAng=qStart+edgeAng+math.max(0.14,math.min(0.86,frac+off))*arcSpan
+       pushIfFree({x=cx+math.cos(baffleAng)*midR,y=cy+math.sin(baffleAng)*midR,z=cz})
       end
      end
     end
@@ -590,6 +625,45 @@ function TreantBoss.syncLivingArmor(ctx)
  return ctx.livingArmorBlock
 end
 
+-- Release tracked ambient particles for any dead/removed Living Ents (idempotent, 0 double-releases).
+function TreantBoss.syncLivingEnts(ctx,deadEnt)
+ local list=ctx and ctx.livingEnts
+ if not list or #list==0 then return 0 end
+ local cleaned=0
+ for i=#list,1,-1 do
+  local rec=list[i]
+  local matchesDead=(deadEnt~=nil and rec.entity==deadEnt)
+  if matchesDead or not isAlive(rec.entity) then
+   if rec.ambientFx then
+    releaseFx(ctx,rec.ambientFx)
+    rec.ambientFx=nil
+   end
+   table.remove(list,i)
+   cleaned=cleaned+1
+  end
+ end
+ return cleaned
+end
+
+-- Apply Evergreen Stalker winter spruce model, scale, spawn burst FX, and tracked ambient FX to a Living Ent.
+-- VPK-verified paths (vpk_paths.txt:8471,88200,88321); CP/attachment visuals remain L3/L4 unverified in patch 7052.
+local function configureLivingEnt(ctx,ent,pos)
+ if not ent then return nil end
+ local entModel=C.assets.models.ent
+ local entScale=C.assets.entModelScale or 1.15
+ if ent.SetOriginalModel then pcall(ent.SetOriginalModel,ent,entModel) end
+ if ent.SetModel then pcall(ent.SetModel,ent,entModel) end
+ if ent.SetModelScale then pcall(ent.SetModelScale,ent,entScale) end
+ popParticle(C.assets.particles.entSpawn,pos,nil,nil)
+ local ambientFx=trackFx(ctx,createParticle(C.assets.particles.entAmbient,pos,ent,nil))
+ ctx.livingEnts=ctx.livingEnts or {}
+ ctx.livingEnts[#ctx.livingEnts+1]={
+  entity=ent,
+  ambientFx=ambientFx,
+ }
+ return ambientFx
+end
+
 -- Atomic, idempotent destruction of one ordinary forest tree -> spawns 1 hostile Ent.
 -- Guarantees removal + ent spawn happen once (no duplicates from DoT ticks or double events).
 function TreantBoss.destroyOrdinaryTree(ctx,treeOrId,cause,attacker)
@@ -617,7 +691,7 @@ function TreantBoss.destroyOrdinaryTree(ctx,treeOrId,cause,attacker)
    mockSpawner=ctx.mockEntSpawner,
   })
   if ent then
-   popParticle(C.assets.particles.entSpawn,pos,nil,140)
+   configureLivingEnt(ctx,ent,pos)
    playSound(C.assets.sounds.treeBreak,ent,pos)
   end
   if ctx.manager.events then
@@ -1410,13 +1484,18 @@ local function executeEnchantTrees(ctx,bossState,hint,world)
       playSound(C.assets.sounds.enchantDestroy,nil,et.pos)
       TreantBoss.syncLivingArmor(ctx)
       if C.enchanted.spawnRegularEntOnDestroy and not et.suppressEnt and reason=="destroyed" and not ctx.cleaned then
-       ctx.manager:spawnUnit("treant_ent",groundPos(et.pos,nil),{
+       local entPos=groundPos(et.pos,nil)
+       local ent=ctx.manager:spawnUnit("treant_ent",entPos,{
         category="ordinary",
         role="ent",
         tags={"boss_treant","ent"},
         limits={perKindCap={treant_ent=C.encounter.maxEnts}},
         mockSpawner=ctx.mockEntSpawner,
        })
+       if ent then
+        configureLivingEnt(ctx,ent,entPos)
+        playSound(C.assets.sounds.treeBreak,ent,entPos)
+       end
       end
       if not ctx.cleaned and TreantBoss.countActiveEnchantedTrees(ctx)==0 then
        endEnchantedPhase(ctx,"all_enchanted_trees_destroyed")
@@ -1512,6 +1591,7 @@ function TreantBoss.buildDefinition()
     forestTrees={},
     treeById={},
     enchantedTrees={},
+    livingEnts={},
     abilityBreakGate={},
     enchantSeq=1,
     vineSeq=1,
@@ -1559,6 +1639,12 @@ function TreantBoss.buildDefinition()
      end
     end,nil)
     ctx.gameEventListeners[#ctx.gameEventListeners+1]=lid
+    local killLid=ListenToGameEvent("entity_killed",function(e)
+     if ctx.cleaned or not e then return end
+     local deadEnt=(e.entindex_killed~=nil and EntIndexToHScript) and EntIndexToHScript(e.entindex_killed) or nil
+     TreantBoss.syncLivingEnts(ctx,deadEnt)
+    end,nil)
+    ctx.gameEventListeners[#ctx.gameEventListeners+1]=killLid
    end
 
    -- Listen to unit_damaged for configurable ability-damage incidental tree felling (§2.4.2)
@@ -1660,6 +1746,7 @@ function TreantBoss.buildDefinition()
    local ctx=state.treantCtx
    if not ctx or ctx.cleaned then return end
    syncCutOrdinaryTrees(ctx)
+   TreantBoss.syncLivingEnts(ctx)
    if not ctx.ambushState then
     TreantBoss.updateNaturesGuise(ctx,now())
    end
@@ -1686,6 +1773,15 @@ function TreantBoss.buildDefinition()
    end
    ctx.gameEventListeners={}
 
+   -- Release all remaining Living Ent ambient particles cleanly
+   for _,rec in ipairs(ctx.livingEnts or {}) do
+    if rec.ambientFx then
+     releaseFx(ctx,rec.ambientFx)
+     rec.ambientFx=nil
+    end
+   end
+   ctx.livingEnts={}
+
    -- Remove all remaining temporary ordinary trees cleanly without spawning ents
    for _,tr in ipairs(ctx.forestTrees or {}) do
     tr.alive=false
@@ -1704,6 +1800,7 @@ function TreantBoss.precache(ctx)
  end
  for _,modelPath in pairs(C.assets.models) do
   PrecacheResource("model",modelPath,ctx)
+  if PrecacheModel then PrecacheModel(modelPath,ctx) end
  end
  for _,fxPath in pairs(C.assets.particles) do
   PrecacheResource("particle",fxPath,ctx)

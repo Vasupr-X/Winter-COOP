@@ -42,6 +42,20 @@ local C={
    minAngleMarginDeg=10,     -- запас угла от кардинальной оси
    maxBands=12,              -- предохранитель числа поясов для расширенных арен (enlarged_9000)
    minGapAngleSkip=true,     -- чередующиеся разрывы в дугах каждого квадранта
+   -- Профильные переопределения лабиринта (enlarged_9000: ровно 232 дерева в диапазоне 200-250,
+   -- плотные дуги 252u с коридорами 430-510u >= 240u, радиальные перегородки для изгибов и
+   -- 100% связности Nature's Guise с chainStepRadius=530u; сохраняет сосну в 245u от спавна босса y=1050).
+   profiles={
+    enlarged_9000={
+     bandRadii={720,1150,1660,2170,2680,3190},
+     arcTreeSpacing=252,
+     bandJitter=0,
+     cardinalMidBaffles=true,
+     secondDoorwayBand=4,
+     baffleOffset=0.14,
+     maxTrees=250,
+    },
+   },
   },
   -- Запасные кольца (используются только если вызывающий явно отключил labyrinth)
   rings={
@@ -100,14 +114,21 @@ local C={
   spawnRegularEntOnDestroy=false,-- П/В (§2.4.2: уточнить у автора; особые энты не вводятся)
  },
 
- -- Ресурсы Source 2 (часть моделей подтверждена hall.lua; частицы/звуки Treant требуют локальной проверки в клиенте)
+ -- Ресурсы Source 2 (treant_cis.vmdl, furion_sprout_treant_spawn.vpcf и natures_prophet_treant_ambient.vpcf
+ -- сверены с каталогом vpk_paths.txt:8471,88200,88321; параметры CP/attachment и визуал остаются L3/L4 открытыми)
  assets={
   units={"npc_winter_treant_boss","npc_winter_treant_ent","npc_winter_enchanted_tree"},
+  entModelScale=1.15,
   models={
    ordinaryTree="models/props_tree/tree_pine_01_heavysnow.vmdl",
    enchantedTree="models/props_tree/frostivus_tree.vmdl",
    boss="models/heroes/treant_protector/treant_protector.vmdl",
-   ent="models/heroes/furion/treant.vmdl",
+   ent="models/items/furion/treant/treant_cis/treant_cis.vmdl", -- Evergreen Stalker (walking winter spruce ent)
+  },
+  -- Проверенные запасные модели ходячих энтов (только для документации/резерва, отдельно от static/enchanted деревьев)
+  entModelFallbacks={
+   "models/creeps/pine_cone/pine_cone.vmdl",
+   "models/items/furion/treant/father_treant/father_treant.vmdl",
   },
   particles={
    guiseCast="particles/units/heroes/hero_treant/treant_naturesguise_cast.vpcf",
@@ -119,7 +140,8 @@ local C={
    enchantEyes="particles/units/heroes/hero_treant/treant_eyesintheforest.vpcf",
    tether="particles/units/heroes/hero_treant/treant_leech_seed.vpcf",
    telegraphRing="particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
-   entSpawn="particles/items2_fx/teleport_end.vpcf",
+   entSpawn="particles/units/heroes/hero_furion/furion_sprout_treant_spawn.vpcf",
+   entAmbient="particles/units/heroes/hero_furion/natures_prophet_treant_ambient.vpcf",
   },
   soundfiles={
    "soundevents/game_sounds_heroes/game_sounds_treant.vsndevts",
