@@ -49,6 +49,15 @@ function M.init(tt)
    local hordeDiag = mgr and mgr.hordeAI and mgr.hordeAI:getSummary() or {}
    local evacDiag = Evac.getDiagnostics()
    local progDiag = Progression.getDiagnostics()
+   local rSt = mgr and mgr.active and mgr.active.razorState
+   local liveGens = rSt and ExtraBosses.razor.countLiveGenerators(rSt) or 0
+   local perGenDamage = rSt and math.floor(ExtraBosses.razor.computeChainDamage(ExtraBosses.razor.CFG.chainAttackDamage, liveGens)) or 0
+   local activeLinks = 0
+   if rSt and rSt.activeLinks then
+    for _, rec in ipairs(rSt.activeLinks) do
+     if rec and not rec.cleaned then activeLinks = activeLinks + 1 end
+    end
+   end
    return {
     controller = dirDiag.controller or "none",
     pacingState = dirDiag.pacingState or "-",
@@ -65,6 +74,9 @@ function M.init(tt)
     seed = RNG.getSeed(),
     act = progDiag.act or 1,
     stage = progDiag.current or "-",
+    liveGens = liveGens,
+    perGenDamage = perGenDamage,
+    activeLinks = activeLinks,
    }
   end,
  })
@@ -671,7 +683,57 @@ function M.init(tt)
    if not ExtraBosses.jakiro.castSweepingDualBreath(tt.encounters, st, pos) then
     return false, "Jakiro не может применить Dual Breath"
    end
-   return true, "Jakiro начал вращающийся Dual Breath"
+   return true, "Jakiro начал телеграф и вращающийся Dual Breath"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.jakiro_liquid_fire",
+  label = "Jakiro: Liquid Fire (огненная голова + след)",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.jakiroState
+   if not st then return false, "Сначала запустите boss_jakiro" end
+   local pos = ctx.hero and ctx.hero.GetAbsOrigin and ctx.hero:GetAbsOrigin() or nil
+   if not ExtraBosses.jakiro.castLiquidFire(tt.encounters, st, pos) then
+    return false, "Jakiro не может применить Liquid Fire"
+   end
+   return true, "Jakiro выпустил снаряд Liquid Fire (след Macropyre)"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.jakiro_liquid_frost",
+  label = "Jakiro: Liquid Frost (ледяная голова + след)",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.jakiroState
+   if not st then return false, "Сначала запустите boss_jakiro" end
+   local pos = ctx.hero and ctx.hero.GetAbsOrigin and ctx.hero:GetAbsOrigin() or nil
+   if not ExtraBosses.jakiro.castLiquidFrost(tt.encounters, st, pos) then
+    return false, "Jakiro не может применить Liquid Frost"
+   end
+   return true, "Jakiro выпустил снаряд Liquid Frost (след Ice Path)"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.jakiro_dual_heads",
+  label = "Jakiro: залп обеих голов (Fire + Frost)",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.jakiroState
+   if not st then return false, "Сначала запустите boss_jakiro" end
+   local targets = {}
+   for _, h in pairs((tt.encounters and tt.encounters.team) or {}) do
+    if h and not h:IsNull() and h:IsAlive() then targets[#targets + 1] = h end
+   end
+   local fireT, iceT = ExtraBosses.jakiro.pickHeadTargets(targets)
+   local posA = (fireT and fireT.GetAbsOrigin and fireT:GetAbsOrigin()) or (ctx.hero and ctx.hero.GetAbsOrigin and ctx.hero:GetAbsOrigin()) or nil
+   local posB = (iceT and iceT.GetAbsOrigin and iceT:GetAbsOrigin()) or posA
+   local okF = ExtraBosses.jakiro.castLiquidFire(tt.encounters, st, posA)
+   local okI = ExtraBosses.jakiro.castLiquidFrost(tt.encounters, st, posB)
+   return okF and okI, string.format("Две головы: Fire=%s, Frost=%s", tostring(okF), tostring(okI))
   end,
  })
 
@@ -764,6 +826,48 @@ function M.init(tt)
     return false, "Нет свободного генератора рядом с героем"
    end
    return true, "Генератор Razor применил Static Link"
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.razor_chain_attack",
+  label = "Razor: цепная атака сети (D/N)",
+  category = "bosses",
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.razorState
+   if not st then return false, "Сначала запустите boss_razor" end
+   local target = ctx.targetUnit or ctx.hero
+   if not target then return false, "Нет цели в зоне генератора" end
+   local ok, perGen = ExtraBosses.razor.fireChainedAttack(tt.encounters, st, target)
+   if not ok then
+    return false, "Цель вне зон живых генераторов или живых генераторов нет (N=0)"
+   end
+   local liveGens = ExtraBosses.razor.countLiveGenerators(st)
+   return true, string.format("Цепная атака: живых=%d, урон/узел=%.1f", liveGens, perGen or 0)
+  end,
+ })
+
+ reg(tt, {
+  id = "boss.extra.razor_kill_gen",
+  label = "Razor: уничтожить генераторы (тест D/N)",
+  category = "bosses",
+  params = { { name = "mode", label = "Режим", type = "string", options = { "one", "four", "all" }, default = "one" } },
+  handler = function(ctx)
+   local st = tt.encounters and tt.encounters.active and tt.encounters.active.razorState
+   if not st then return false, "Сначала запустите boss_razor" end
+   local mode = ctx.params.mode or "one"
+   local limit = (mode == "all") and 999 or ((mode == "four") and 4 or 1)
+   local killed = 0
+   for _, g in ipairs(st.generators or {}) do
+    if killed >= limit then break end
+    if g and not g:IsNull() and g:IsAlive() then
+     g:ForceKill(false)
+     killed = killed + 1
+    end
+   end
+   local live = ExtraBosses.razor.countLiveGenerators(st)
+   local perGen = ExtraBosses.razor.computeChainDamage(ExtraBosses.razor.CFG.chainAttackDamage, live)
+   return killed > 0, string.format("Уничтожено=%d | осталось=%d | D/N=%.1f", killed, live, perGen)
   end,
  })
 
