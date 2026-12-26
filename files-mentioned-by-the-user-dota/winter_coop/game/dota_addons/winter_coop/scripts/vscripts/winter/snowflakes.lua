@@ -51,9 +51,10 @@ local STAT_TO_MOD_FIELD = {
  chen_9 = "hp_regen",
 }
 
-Snowflakes.playerItems = {} -- [playerId] = { [itemUid] = { uid, itemName, sockets = { ... }, passiveAmpPct = 0 } }
+Snowflakes.playerItems = {} -- [playerId] = { [itemUid] = { uid, itemName, entindex, maxSockets, sockets = { ... }, passiveAmpPct = 0 } }
 Snowflakes.playerStash = {} -- [playerId] = { { stashUid="st_N", kind="snowflake"|"passive_amp", ... } }
 Snowflakes.playerHeroes = {} -- [playerId] = hero entity (optional binding for automatic modifier refresh)
+Snowflakes.seenUntracked = {} -- [playerId] = { [entindex] = true } snapshot to prevent false combine on sell
 Snowflakes.nextUid = 1
 Snowflakes.nextStashUid = 1
 
@@ -95,6 +96,7 @@ function Snowflakes.resetPlayer(playerId)
  Snowflakes.playerItems[playerId] = nil
  Snowflakes.playerStash[playerId] = nil
  Snowflakes.playerHeroes[playerId] = nil
+ Snowflakes.seenUntracked[playerId] = nil
 end
 
 function Snowflakes.reset()
@@ -106,6 +108,7 @@ function Snowflakes.reset()
  Snowflakes.playerItems = {}
  Snowflakes.playerStash = {}
  Snowflakes.playerHeroes = {}
+ Snowflakes.seenUntracked = {}
  Snowflakes.nextUid = 1
  Snowflakes.nextStashUid = 1
 end
@@ -122,25 +125,27 @@ end
 
 -- R7 §17.6 Conflict Map R6 -> R7: cancelled snowflakes excluded from active drop/compatibility
 -- while keeping historical 267 R6 IDs intact in snowflakes_data.lua.
+-- Every key here MUST match an exact real sf_<hero>_<n> ID in snowflakes_data.lua.
 Snowflakes.R7_EXCLUDED = {
- sf_faceless_void_5=true, sf_faceless_void_7=true,
- sf_faceless_void_14=true, sf_faceless_void_15=true,
- sf_wisp_10=true, sf_pudge_17=true,
+ -- Faceless Void R7 §17.3.10 / §17.6: Time Dilation duration-amp/CD + cancelled Pulse (16 -> 12)
+ sf_faceless_void_5 = true,
+ sf_faceless_void_7 = true,
+ sf_faceless_void_14 = true,
+ sf_faceless_void_15 = true,
+ -- Io (Wisp) R7 §17.3.17 / §17.6: cancelled Overcharge HP/mana growth
+ sf_wisp_10 = true,
+ -- Pudge R7 §17.3.3 / §17.6: cancelled Flesh Heap kill-stack accumulation (pending spec)
+ sf_pudge_17 = true,
  -- Brewmaster R7 §17.3.16 / §17.6: cancelled leap Q, legacy R Primal Split, and E drunk-attack rebind pending
- sf_brewmaster_4=true, sf_brewmaster_11=true,
- sf_brewmaster_12=true, sf_brewmaster_13=true, sf_brewmaster_14=true, sf_brewmaster_15=true,
-
- sf_faceless_void_dilation_slow = true,
- sf_faceless_void_g2_dilation_debt_amp = true,
- sf_drow_ranger_g3_heavy_arrow_pierce = true,
- sf_drow_ranger_g3_heavy_arrow_crit = true,
- sf_pudge_heap_str = true,
- sf_pudge_g2_rot_frost_slow = true,
- sf_wisp_overcharge_growth = true,
- sf_wisp_relocate_charges = true,
- -- Techies R7: unimplemented M.A.D. / barrel snowflakes excluded until reworked
- sf_techies_14=true, sf_techies_15=true,
- sf_techies_g4_nuclear_wave = true,
+ sf_brewmaster_4 = true,
+ sf_brewmaster_11 = true,
+ sf_brewmaster_12 = true,
+ sf_brewmaster_13 = true,
+ sf_brewmaster_14 = true,
+ sf_brewmaster_15 = true,
+ -- Techies R7 §17.3.15 / §17.6: unimplemented M.A.D. / barrel snowflakes excluded until reworked
+ sf_techies_14 = true,
+ sf_techies_15 = true,
 }
 
 function Snowflakes.isExcludedInR7(flakeId)
@@ -265,13 +270,46 @@ function Snowflakes.rollComponentSocket(heroCtx, rng)
  end
 end
 
-function Snowflakes.registerItem(playerId, itemName, initialSocket)
+local function getItemEntIndex(item)
+ if not item or (item.IsNull and item:IsNull()) then return nil end
+ if item.entindex then
+  local ok, val = pcall(item.entindex, item)
+  if ok and type(val) == "number" then return val end
+ end
+ if item.GetEntityIndex then
+  local ok, val = pcall(item.GetEntityIndex, item)
+  if ok and type(val) == "number" then return val end
+ end
+ return nil
+end
+
+local function getItemName(item)
+ if not item or (item.IsNull and item:IsNull()) then return nil end
+ if item.GetAbilityName then
+  local ok, val = pcall(item.GetAbilityName, item)
+  if ok and type(val) == "string" and val ~= "" then return val end
+ end
+ if item.GetName then
+  local ok, val = pcall(item.GetName, item)
+  if ok and type(val) == "string" and val ~= "" then return val end
+ end
+ if type(item.name) == "string" and item.name ~= "" then return item.name end
+ return nil
+end
+
+function Snowflakes.registerItem(playerId, itemName, initialSocket, opts)
+ opts = opts or {}
  Snowflakes.playerItems[playerId] = Snowflakes.playerItems[playerId] or {}
  local uid = "it_" .. tostring(Snowflakes.nextUid)
  Snowflakes.nextUid = Snowflakes.nextUid + 1
+ local maxSockets = tonumber(opts.maxSockets)
+ if not maxSockets or maxSockets < 1 then maxSockets = 1 end
+ maxSockets = math.floor(maxSockets)
  local rec = {
   uid = uid,
   itemName = itemName,
+  entindex = opts.entindex,
+  maxSockets = maxSockets,
   sockets = {},
   passiveAmpPct = 0,
  }
@@ -280,10 +318,31 @@ function Snowflakes.registerItem(playerId, itemName, initialSocket)
  return rec
 end
 
--- Crafting socket inheritance: merges sockets & passive amplifiers from consumed components into crafted item.
-function Snowflakes.craftInherit(playerId, targetItemName, componentUids)
+-- Crafting socket inheritance: merges sockets, maxSockets & passive amplifiers from consumed components into crafted item.
+function Snowflakes.craftInherit(playerId, targetItemName, componentUids, opts)
+ opts = opts or {}
  local inv = Snowflakes.playerItems[playerId] or {}
- local crafted = Snowflakes.registerItem(playerId, targetItemName, nil)
+ local totalMaxSockets = 0
+ local validCompCount = 0
+ for _, uid in ipairs(componentUids or {}) do
+  local comp = inv[uid]
+  if comp then
+   validCompCount = validCompCount + 1
+   local compMax = tonumber(comp.maxSockets)
+   if not compMax or compMax < 1 then
+    compMax = math.max(1, #(comp.sockets or {}))
+   end
+   totalMaxSockets = totalMaxSockets + math.floor(compMax)
+  end
+ end
+ local maxSockets = tonumber(opts.maxSockets)
+ if not maxSockets or maxSockets < 1 then
+  maxSockets = math.max(1, totalMaxSockets > 0 and totalMaxSockets or validCompCount)
+ end
+ local crafted = Snowflakes.registerItem(playerId, targetItemName, nil, {
+  entindex = opts.entindex,
+  maxSockets = math.floor(maxSockets),
+ })
  for _, uid in ipairs(componentUids or {}) do
   local comp = inv[uid]
   if comp then
@@ -294,39 +353,156 @@ function Snowflakes.craftInherit(playerId, targetItemName, componentUids)
    inv[uid] = nil
   end
  end
+ if #crafted.sockets > crafted.maxSockets then
+  crafted.maxSockets = #crafted.sockets
+ end
  refreshBoundHero(playerId)
  return crafted
 end
 
--- R6 §13.22 Automatic In-Place Transformation when hero acquires a personal gift!
--- Preserves exact rarity and any attached defect while swapping to the gift-aligned snowflake.
-function Snowflakes.onGiftAcquired(playerId, giftIndex, hero)
+-- Live inventory reconciliation (C1): scans inventory+backpack+stash (slots 0..14),
+-- auto-inherits snowflakes on native Dota 2 combines, and prunes sold/dropped components.
+-- Only tracked records with a non-nil entindex participate so pure-Lua mock records stay intact.
+function Snowflakes.reconcileInventory(playerId, hero, opts)
+ opts = opts or {}
+ if not isValidHero(hero) or type(hero.GetItemInSlot) ~= "function" then
+  return { changed = false, crafted = nil, pruned = {} }
+ end
  local inv = Snowflakes.playerItems[playerId]
- if not inv then return 0 end
- local transformed = 0
- for _, item in pairs(inv) do
-  for _, sock in ipairs(item.sockets or {}) do
-   if sock.kind == "snowflake" and sock.flakeId then
-    local repMap = Data.AUTO_REPLACE[sock.flakeId]
-    local newId = repMap and repMap[giftIndex]
-    if newId then
-     local newDef = Snowflakes.getById(newId)
-     if newDef and not Snowflakes.isExcludedInR7(newId) and (not hero or newDef.hero==hero) then
-      local oldId = sock.flakeId
-      local r = Data.RARITY_BY_ID[sock.rarity or "common"] or Data.RARITIES[1]
-      sock.flakeId = newDef.id
-      sock.statKey = newDef.statKey
-      sock.label = newDef.label
-      sock.value = Snowflakes.computeValue(newDef, sock.rarity)
-      sock.secondary = newDef.secondary and newDef.secondary[r.tier] or nil
-      transformed = transformed + 1
-      Trace.log("economy", 1, "SNOWFLAKE_AUTO_REPLACE", "player=" .. tostring(playerId), oldId .. "->" .. newId, "rarity=" .. sock.rarity)
+ local seen = Snowflakes.seenUntracked[playerId] or {}
+ Snowflakes.seenUntracked[playerId] = seen
+
+ local liveByEntIdx = {}
+ local liveList = {}
+ for slot = 0, 14 do
+  local it = hero:GetItemInSlot(slot)
+  if it and (not it.IsNull or not it:IsNull()) then
+   local ei = getItemEntIndex(it)
+   local name = getItemName(it)
+   if ei ~= nil and name ~= nil then
+    local entry = { slot = slot, entindex = ei, itemName = name, handle = it }
+    liveByEntIdx[ei] = entry
+    liveList[#liveList + 1] = entry
+   end
+  end
+ end
+
+ if not inv or not next(inv) then
+  local freshSeen = {}
+  for _, entry in ipairs(liveList) do freshSeen[entry.entindex] = true end
+  Snowflakes.seenUntracked[playerId] = freshSeen
+  return { changed = false, crafted = nil, pruned = {} }
+ end
+
+ local trackedEntIdx = {}
+ local missingUids = {}
+ for _, uid in ipairs(sortItemUids(inv)) do
+  local rec = inv[uid]
+  if rec and rec.entindex ~= nil then
+   trackedEntIdx[rec.entindex] = uid
+   if liveByEntIdx[rec.entindex] == nil then
+    missingUids[#missingUids + 1] = uid
+   end
+  end
+ end
+
+ local crafted = nil
+ local pruned = {}
+ local changed = false
+ if #missingUids > 0 then
+  local newLive = {}
+  local targetName = opts.itemName
+  local preferred = nil
+  for _, entry in ipairs(liveList) do
+   if trackedEntIdx[entry.entindex] == nil and not seen[entry.entindex] then
+    local isIgnored = (entry.itemName == "item_tpscroll") or (entry.itemName:match("^item_recipe_") ~= nil)
+    if not isIgnored then
+     newLive[#newLive + 1] = entry
+     if targetName and entry.itemName == targetName and not preferred then
+      preferred = entry
      end
     end
    end
   end
+  local chosen = preferred or newLive[1]
+  if chosen then
+   crafted = Snowflakes.craftInherit(playerId, chosen.itemName, missingUids, { entindex = chosen.entindex })
+   trackedEntIdx[chosen.entindex] = crafted.uid
+   changed = true
+   Trace.log("economy", 1, "SNOWFLAKE_RECONCILE_CRAFT", "player=" .. tostring(playerId), chosen.itemName, "consumed=" .. tostring(#missingUids))
+  else
+   for _, uid in ipairs(missingUids) do
+    local rec = inv[uid]
+    pruned[#pruned + 1] = { uid = uid, itemName = rec and rec.itemName or nil }
+    inv[uid] = nil
+   end
+   changed = (#pruned > 0)
+   if changed then
+    Trace.log("economy", 1, "SNOWFLAKE_RECONCILE_PRUNE", "player=" .. tostring(playerId), "count=" .. tostring(#pruned))
+   end
+  end
  end
- if transformed > 0 then
+
+ local nextSeen = {}
+ for _, entry in ipairs(liveList) do
+  if trackedEntIdx[entry.entindex] == nil then
+   nextSeen[entry.entindex] = true
+  end
+ end
+ Snowflakes.seenUntracked[playerId] = nextSeen
+
+ if changed then
+  Snowflakes.applyToHero(playerId, hero)
+ end
+ return { changed = changed, crafted = crafted, pruned = pruned }
+end
+
+-- R6 §13.22 Automatic In-Place Transformation when hero acquires a personal gift!
+-- Preserves exact rarity and any attached defect while swapping to the gift-aligned snowflake
+-- across BOTH socketed items and stashed snowflakes (H5).
+function Snowflakes.onGiftAcquired(playerId, giftIndex, hero)
+ local inv = Snowflakes.playerItems[playerId]
+ local stash = Snowflakes.playerStash[playerId]
+ if not inv and not stash then return 0 end
+ local transformed = 0
+ local invTransformed = 0
+ local function tryTransform(sock)
+  if sock and sock.kind == "snowflake" and sock.flakeId then
+   local repMap = Data.AUTO_REPLACE[sock.flakeId]
+   local newId = repMap and repMap[giftIndex]
+   if newId then
+    local newDef = Snowflakes.getById(newId)
+    if newDef and not Snowflakes.isExcludedInR7(newId) and (not hero or newDef.hero == hero) then
+     local oldId = sock.flakeId
+     local r = Data.RARITY_BY_ID[sock.rarity or "common"] or Data.RARITIES[1]
+     sock.flakeId = newDef.id
+     sock.statKey = newDef.statKey
+     sock.label = newDef.label
+     sock.value = Snowflakes.computeValue(newDef, sock.rarity)
+     sock.secondary = newDef.secondary and newDef.secondary[r.tier] or nil
+     transformed = transformed + 1
+     Trace.log("economy", 1, "SNOWFLAKE_AUTO_REPLACE", "player=" .. tostring(playerId), oldId .. "->" .. newId, "rarity=" .. sock.rarity)
+     return true
+    end
+   end
+  end
+  return false
+ end
+ if inv then
+  for _, item in pairs(inv) do
+   for _, sock in ipairs(item.sockets or {}) do
+    if tryTransform(sock) then
+     invTransformed = invTransformed + 1
+    end
+   end
+  end
+ end
+ if stash then
+  for _, entry in ipairs(stash) do
+   tryTransform(entry)
+  end
+ end
+ if invTransformed > 0 then
   refreshBoundHero(playerId)
  end
  return transformed
@@ -458,6 +634,10 @@ function Snowflakes.socketFromStash(pid, stashUid, targetItemUid, heroCtx)
   if entry.value ~= nil then sock.value = entry.value end
   if entry.secondary ~= nil then sock.secondary = entry.secondary end
   rec.sockets = rec.sockets or {}
+  local maxSockets = math.max(1, math.floor(tonumber(rec.maxSockets) or 1))
+  if #rec.sockets >= maxSockets then
+   return false, "socket_limit"
+  end
   rec.sockets[#rec.sockets + 1] = sock
   table.remove(stash, idx)
   refreshBoundHero(pid)
@@ -468,10 +648,17 @@ function Snowflakes.socketFromStash(pid, stashUid, targetItemUid, heroCtx)
 end
 
 function Snowflakes.aggregateStats(playerId)
- local totals = { stats = {}, defects = {}, passiveAmpPct = 0, snowflakeCount = 0 }
+ -- KB §15.3 (C2): item passive_amp boosts ONLY the amplified item's positive passive stats,
+ -- tracked per item in itemPassiveAmp (and summed in passiveAmpPct strictly as telemetry).
+ -- Hero ability snowflakes in totals.stats are NEVER multiplied by passiveAmpPct.
+ local totals = { stats = {}, defects = {}, passiveAmpPct = 0, itemPassiveAmp = {}, snowflakeCount = 0 }
  local inv = Snowflakes.playerItems[playerId] or {}
- for _, item in pairs(inv) do
-  totals.passiveAmpPct = totals.passiveAmpPct + (item.passiveAmpPct or 0)
+ for uid, item in pairs(inv) do
+  local amp = item.passiveAmpPct or 0
+  totals.passiveAmpPct = totals.passiveAmpPct + amp
+  if amp > 0 then
+   totals.itemPassiveAmp[uid] = amp
+  end
   for _, sock in ipairs(item.sockets or {}) do
    if sock.kind == "snowflake" and not Snowflakes.isExcludedInR7(sock.flakeId) then
     totals.snowflakeCount = totals.snowflakeCount + 1
@@ -493,13 +680,11 @@ function Snowflakes.getStat(pid, statKey)
  local agg = Snowflakes.aggregateStats(pid)
  local raw = agg.stats[statKey]
  if raw == nil then return 0 end
- local ampMult = 1 + ((agg.passiveAmpPct or 0) / 100)
- return raw * ampMult
+ return raw
 end
 
 function Snowflakes.computeModifierPayload(pid)
  local agg = Snowflakes.aggregateStats(pid)
- local ampMult = 1 + ((agg.passiveAmpPct or 0) / 100)
  local payload = { flakeCount = agg.snowflakeCount or 0 }
  for _, field in ipairs(MOD_FIELDS) do
   payload[field] = 0
@@ -507,9 +692,7 @@ function Snowflakes.computeModifierPayload(pid)
  for k, v in pairs(agg.stats) do
   local field = STAT_TO_MOD_FIELD[k]
   if field then
-   local num = tonumber(v) or 0
-   local eff = (num > 0) and (num * ampMult) or num
-   payload[field] = payload[field] + eff
+   payload[field] = payload[field] + (tonumber(v) or 0)
   end
  end
  for k, v in pairs(agg.defects) do
@@ -555,10 +738,9 @@ end
 
 function Snowflakes.serializePlayer(pid)
  local agg = Snowflakes.aggregateStats(pid)
- local ampMult = 1 + ((agg.passiveAmpPct or 0) / 100)
- local scaledStats = {}
+ local heroStats = {}
  for k, v in pairs(agg.stats) do
-  scaledStats[k] = v * ampMult
+  heroStats[k] = v
  end
  local items = {}
  local inv = Snowflakes.playerItems[pid] or {}
@@ -582,6 +764,8 @@ function Snowflakes.serializePlayer(pid)
   items[#items + 1] = {
    uid = rec.uid,
    itemName = rec.itemName,
+   entindex = rec.entindex,
+   maxSockets = math.max(1, math.floor(tonumber(rec.maxSockets) or 1)),
    passiveAmpPct = rec.passiveAmpPct or 0,
    sockets = socks,
   }
@@ -603,10 +787,11 @@ function Snowflakes.serializePlayer(pid)
  end
  return {
   aggregate = {
-   stats = scaledStats,
+   stats = heroStats,
    rawStats = agg.stats,
    defects = agg.defects,
    passiveAmpPct = agg.passiveAmpPct,
+   itemPassiveAmp = agg.itemPassiveAmp,
    snowflakeCount = agg.snowflakeCount,
   },
   items = items,
