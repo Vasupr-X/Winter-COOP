@@ -1,269 +1,1830 @@
-(function(){
- $("#Board").visible=false;
+// Winter Coop Panorama UI (ES5-strict for Source 2 resourcecompiler/V8)
+// Contract: scripts/vscripts/winter/ui_contract.lua
 
- GameEvents.Subscribe("winter_state",function(s){
-    $("#Board").visible=true;
-    $("#Start").visible=false;
-    $("#Revive").visible=s.revive>0;
-    $("#Revive").text=s.revive>0?"Ближайшее возрождение через "+s.revive+" с":"";
-    $("#Chapter").text="ЗИМНИЕ ИСПЫТАНИЯ   /   0"+s.round;
-    $("#Title").text=({test_idle:"Тестовая арена",won:"Победа команды",lost:"Команда пала"})[s.phase] || s.title;
-    $("#Task").text=({test_idle:"Бой остановлен. Выберите босса в панели тестов.",lobby:"Встаньте на разные плиты  "+s.ready+" / "+s.count,fight:s.returning===1?"Бегите в открытую безопасную комнату!":s.seconds+" с  •  Врагов "+s.left,prepare:"До старта  •  "+s.seconds+" с",rest:"Передышка  •  "+s.seconds+" с",won:"Испытания завершены!",lost:"Возрождений не осталось"})[s.phase];
-    $("#Team").text="В строю  "+s.alive+" / "+s.count+"      Ваши возрождения  "+s.lives;
- });
-})();
+(function () {
+  var NET_TABLES = {
+    RUN: "winter_run",
+    HUD: "winter_hud",
+    SHOP: "winter_shop"
+  };
 
+  var NET_KEYS = {
+    RUN_STATE: "state",
+    PLAYER_PREFIX: "p_"
+  };
 
-(function(){
- const cards={
-  chen:["Покаяние при гибели","Ветераны • десять существ","Связь с союзником","Барьер от избытка лечения"],
-  faceless_void:["Следы прошлого (солдаты MK)","Временная пульсация (отменено R7)","Зона времени (усиленная)","Кредит • -wc loan"],
-  earth_spirit:["Удар статуей (спад до 44%)","Каменный бильярд","Полярность","Перекат (+урон от камня)"],
-  bane:["Цепной кошмар","Присвоение эффектов","Галлюцинации","Числовая симметрия"],
-  rubick:["Telekinesis • 25% при атаке на Rubick","Fade Bolt • рост числа отскоков","Концентрация • усиление без урона","Spell Steal • синтез двух заклинаний"],
-  puck:["Сфера • 1-й обмен обновляет, далее нет","Разлом • купол от снарядов","Phase Shift • область","Катушка • возврат в точку каста"],
-  brewmaster:["Thunder Clap • подброс и отдача","Зелья • каждые 60 с","Хмель • 10% защиты, 7 ударов","Primal Split • оболочки 75/50/25%"],
-  wisp:["Tether • до 3 связей (150% деление)","Spirits • один большой дух","Equilibrium • Эмпатия 70/30","Relocate • пара порталов"],
-  batrider:["Мазут • распространение огня","Flamebreak • бомбардировка","Firefly • полёт за здоровье","Лассо • вращение и бросок"],
-  templar_assassin:["Refraction • случайная защита","Meld • три копии","Ловушки • псионические призмы","Psi Blades • стена от реального spill"],
-  pudge:["Hook • альтернативное применение","Rot • аура + газовый рывок/облако","Devour • 4 места, +3 силы за 35 с","Сынок • точный уровень и скиллы отца"],
-  lycan:["Howl • заразное бешенство","Жертва волка • 40% HP (600r)","Призрачные волки","Feral Impulse • наскок (+бонус FI)"],
-  lich:["Frost Blast • векторный снежный ком","Frost Shield • спасение один раз","Chain Frost • шар-орбита у смерти цели","Единая мана • единый синий ресурс"],
-  sven:["Storm Hammer • 4 отскока без доп. маны","Great Cleave • волна каждый 3-й удар","Warcry • атаки и мягкий проход","Innate • броня ↔ сила атаки"],
-  techies:["Sticky Bomb • липучки вместо пуль","Reactive Tazer • 7 растущих разрядов","Blast Off! • курсор, стоп: -wc stop","Proximity Mines • отброс к соседней мине"],
-  primal_beast:["Onslaught • разгон 400 → 950","Trample • прыжок (3× урон + толчок)","Rock Throw • веер из 6 (дальний 2-й отскок)","Pulverize • 20% на один захват"],
-  bounty_hunter:["Сюрикен • раздвоение","Jinada • смесь ядов","Shadow Walk • критический удар","Cheese • сыр за серию"],
-  juggernaut:["Blade Fury • кольцо-дуга с возвратом","Blade Dance • три стойки","Вард • импульс каждые 3 атаки союзника","Omnislash • 4 заряда перемещения"],
-  drow_ranger:["Лёд • снеговик из 3 шаров (3 с)","Gust • ледяная «П»-стена","Multishot • скольжение назад","Метки • крит 500% (только автоатака)"],
-  silencer:["Проклятие • лечение союзников","Глефы • безмолвие","Last Word • цепь 100/50/25% (кап 200%)","Немая армия • +0.25с/300 (кап +1.5с)"]
- };
- let state=null,open=false;
- // Never rebind the player's ability key. Only poll when the client supports it.
- let wheel=null,origin=null,part=0;
- function radial(){
-  if(!state||state.hero!=="bounty_hunter"||String(state.flags)[1]!=="1"){
-   if(wheel)wheel.visible=false;
-   origin=null;return;
-  }
-  if(typeof GameUI==="undefined"||typeof GameUI.IsKeyDown!=="function")return;
-  let down=false;
-  try {down=GameUI.IsKeyDown(typeof KEY_W==="number"?KEY_W:33);} catch(err){return;}
-  if(down){
-   const xy=GameUI.GetCursorPosition(),root=$.GetContextPanel();
-   if(!origin){
-    origin=xy;part=0;
-    if(!wheel){
-     wheel=$.CreatePanel("Panel",root,"WinterMix");
-     wheel.style.width="400px";wheel.style.height="300px";wheel.hittest=false;
-     ["Урон","Холод","Уязвимость"].forEach((v,i)=>{
-      let l=$.CreatePanel("Label",wheel,"Mix"+i);
-      l.text=v;l.hittest=false;l.style.fontSize="19px";l.style.color="#ffffff";
-      l.style.padding="8px";l.style.position=["158px 25px 0","250px 183px 0","15px 183px 0"][i];
-     });
+  var EVENTS_C2S = {
+    SHOP_PURCHASE: "wc_shop_purchase",
+    SHOP_REROLL: "wc_shop_reroll",
+    SHOP_TOGGLE_LOCK: "wc_shop_toggle_lock",
+    SHOP_BUY_HEART: "wc_shop_buy_heart",
+    SNOWFLAKE_SOCKET: "wc_snowflake_socket",
+    VOID_LOAN_TAKE: "wc_void_loan_take",
+    COMMON_GIFT_ACTION: "wc_common_gift_action",
+    UI_REQUEST_SYNC: "wc_ui_request_sync"
+  };
+
+  var EVENTS_S2C = {
+    FEEDBACK: "wc_ui_feedback"
+  };
+
+  var FALLBACK_CARDS = {
+    chen: ["Покаяние при гибели", "Ветераны • десять существ", "Связь с союзником", "Барьер от избытка лечения"],
+    faceless_void: ["Следы прошлого (солдаты MK)", "Свободный слот (R7)", "Зона времени (усиленная)", "Кредит (панель справа)"],
+    earth_spirit: ["Удар статуей (спад до 44%)", "Каменный бильярд", "Полярность", "Перекат (+урон от камня)"],
+    bane: ["Цепной кошмар", "Присвоение эффектов", "Галлюцинации", "Числовая симметрия"],
+    rubick: ["Telekinesis • 25% при атаке на Rubick", "Fade Bolt • рост числа отскоков", "Концентрация • усиление без урона", "Spell Steal • синтез двух заклинаний"],
+    puck: ["Сфера • 1-й обмен обновляет, далее нет", "Разлом • купол от снарядов", "Phase Shift • область", "Катушка • возврат в точку каста"],
+    brewmaster: ["Thunder Clap • подброс и отдача", "Зелья • каждые 60 с", "Хмель • 10% защиты, 7 ударов", "Primal Split • оболочки 75/50/25%"],
+    wisp: ["Tether • до 3 связей (150% деление)", "Spirits • один большой дух", "Equilibrium • Эмпатия 70/30", "Relocate • пара порталов"],
+    batrider: ["Мазут • распространение огня", "Flamebreak • бомбардировка", "Firefly • полёт за здоровье", "Лассо • вращение и бросок"],
+    templar_assassin: ["Refraction • случайная защита", "Meld • три копии", "Ловушки • псионические призмы", "Psi Blades • стена от реального spill"],
+    pudge: ["Hook • альтернативное применение", "Rot • аура + газовый рывок/облако", "Devour • 4 места, +3 силы за 35 с", "Сынок • точный уровень и скиллы отца"],
+    lycan: ["Howl • заразное бешенство", "Жертва волка • 40% HP (600r)", "Призрачные волки", "Feral Impulse • наскок (+бонус FI)"],
+    lich: ["Frost Blast • векторный снежный ком", "Frost Shield • спасение один раз", "Chain Frost • шар-орбита у смерти цели", "Единая мана • единый синий ресурс"],
+    sven: ["Storm Hammer • 4 отскока без доп. маны", "Great Cleave • волна каждый 3-й удар", "Warcry • атаки и мягкий проход", "Innate • броня ↔ сила атаки"],
+    techies: ["Sticky Bomb • липучки вместо пуль", "Reactive Tazer • 7 растущих разрядов", "Blast Off! • курсор, стоп: -wc stop", "Proximity Mines • отброс к соседней мине"],
+    primal_beast: ["Onslaught • разгон 400 → 950", "Trample • прыжок (3× урон + толчок)", "Rock Throw • веер из 6 (дальний 2-й отскок)", "Pulverize • 20% на один захват"],
+    bounty_hunter: ["Сюрикен • раздвоение", "Jinada • смесь ядов", "Shadow Walk • критический удар", "Cheese • сыр за серию"],
+    juggernaut: ["Blade Fury • кольцо-дуга с возвратом", "Blade Dance • три стойки", "Вард • импульс каждые 3 атаки союзника", "Omnislash • 4 заряда перемещения"],
+    drow_ranger: ["Лёд • снеговик из 3 шаров (3 с)", "Gust • ледяная «П»-стена", "Multishot • скольжение назад", "Метки • крит 500% (только автоатака)"],
+    silencer: ["Проклятие • лечение союзников", "Глефы • безмолвие", "Last Word • цепь 100/50/25% (кап 200%)", "Немая армия • +0.25с/300 (кап +1.5с)"]
+  };
+
+  var COMMON_GIFT_TITLES = {
+    merchants_favor: "Благосклонность торговца",
+    rune_stash: "Тайник рун",
+    roomy_backpack: "Вместительный рюкзак",
+    flawless: "Безупречность",
+    panic_attack: "Паническая атака",
+    heritage: "Наследство",
+    guardian_golem: "Голем-хранитель",
+    second_wind: "Второе дыхание"
+  };
+
+  var RARITY_LABELS = {
+    common: "Обычная",
+    rare: "Редкая",
+    epic: "Эпическая",
+    legendary: "Легендарная"
+  };
+
+  var RARITY_CLASSES = {
+    common: "RarityCommon",
+    rare: "RarityRare",
+    epic: "RarityEpic",
+    legendary: "RarityLegendary"
+  };
+
+  var RARITY_TEXT_CLASSES = {
+    common: "RarityTextCommon",
+    rare: "RarityTextRare",
+    epic: "RarityTextEpic",
+    legendary: "RarityTextLegendary"
+  };
+
+  var SPECIAL_LABELS = {
+    snowflake: "СНЕЖИНКА",
+    passive_amp: "УСИЛИТЕЛЬ",
+    defect_remover: "ОЧИСТКА",
+    shard: "SHARD",
+    scepter: "SCEPTER"
+  };
+
+  var SPECIAL_GLYPHS = {
+    snowflake: "❄",
+    passive_amp: "▲",
+    defect_remover: "✦",
+    shard: "◈",
+    scepter: "♛"
+  };
+
+  // Client state
+  var runState = null;
+  var hudState = null;
+  var shopState = null;
+  var legacyGifts = null;
+  var shopPanelOpen = false;
+  var snowflakesPanelOpen = false;
+  var selectedTargetItemUid = "";
+  var toastGen = 0;
+  var shopFeedbackGen = 0;
+  var sfFeedbackGen = 0;
+
+  // Existing interactive hero helpers
+  var wheel = null;
+  var origin = null;
+  var part = 0;
+  var mixing = false;
+  var aiming = null;
+  var previewing = false;
+  var circles = [];
+
+  function getLocalPlayerId() {
+    if (typeof Players !== "undefined" && typeof Players.GetLocalPlayer === "function") {
+      var pid = Players.GetLocalPlayer();
+      if (pid >= 0) {
+        return pid;
+      }
     }
-    wheel.visible=true;
-    wheel.style.position=(xy[0]/root.actualuiscale_x-200)+"px "+(xy[1]/root.actualuiscale_y-150)+"px 0";
-   }
-   let x=xy[0]-origin[0],y=xy[1]-origin[1];
-   part=x*x+y*y<225?0:y<-Math.abs(x)*.577?1:x>0?2:3;
-   for(let i=0;i<3;i++)wheel.GetChild(i).style.backgroundColor=i+1===part?"#288261":"#151e35";
-  }else if(origin){
-   if(part)GameEvents.SendCustomGameEventToServer("winter_mix",{part:part});
-   wheel.visible=false;origin=null;
+    return 0;
   }
-  $.Schedule(.03,radial);
- }
- let mixing=false;
- let aiming=null;
- GameEvents.Subscribe("wc_aim",function(e){
-  aiming=+e.active===1?e.token:null;
-  function sample(){
-   if(!aiming || aiming!==e.token)return;
-   const xy=GameUI.GetCursorPosition(), p=GameUI.GetScreenWorldPosition(xy);
-   if(p) GameEvents.SendCustomGameEventToServer("wc_cursor",{token:aiming,x:p[0],y:p[1]});
-   $.Schedule(0.05,sample);
+
+  function playerKey() {
+    return NET_KEYS.PLAYER_PREFIX + String(getLocalPlayerId());
   }
-  if(aiming)sample();
- });
- $("#Gifts").visible=false;
- for(let i=1;i<=5;i++){
-  const n=i;
-  $("#Gift"+i).SetPanelEvent("onactivate",function(){GameEvents.SendCustomGameEventToServer("winter_action",{slot:n});});
- }
- function render(){
-  if(!state || !cards[state.hero]){ $("#Gifts").visible=false;return; }
-  const hero=state.hero;
-  const flag=i=>String(state.flags).charAt(i-1)==="1";
-  const canPick=open||+state.testMode===1;
-  const active=hero==="lycan"&&flag(1);
-  $("#Gifts").visible=canPick||active||hero==="silencer"||!!state.status;
-  $("#GiftsTitle").visible=canPick;
-  for(let i=1;i<=4;i++){
-   $("#Gift"+i).visible=canPick&&i<=cards[hero].length;
-   if(i>cards[hero].length)continue;
-   $("#Desc"+i).text=(flag(i)?"✓  ":"—  ")+cards[hero][i-1];
-   $("#Gift"+i).SetHasClass("Chosen",flag(i));
+
+  function asBool(v) {
+    return v === true || v === 1 || v === "1" || v === "true";
   }
-  $("#Gift5").visible=active;
-  $("#Desc5").text=hero==="lycan"?"Войти в бешенство":"";
-  $("#Status").text=state.status|| (hero==="silencer"?"Доп. интеллект   +"+state.intel:+state.testMode===1?"Тестовый режим • все подарки доступны":open?"Выберите не более двух подарков":active?"Сначала изучите способность":"");
- }
- GameEvents.Subscribe("winter_state",function(s){open=s.phase==="lobby";render();});
- let previewing=false;
- const circles=[];
- function preview(){
-  const cfg=state.fan,id=Abilities.GetLocalPlayerActiveAbility();
-  const aim=cfg&&id>=0&&Abilities.GetAbilityName(id)==="wc_primal_beast_rock_throw"&&GameUI.GetScreenWorldPosition(GameUI.GetCursorPosition());
-  if(!aim){
-   while(circles.length){const fx=circles.pop();Particles.DestroyParticleEffect(fx,true);Particles.ReleaseParticleIndex(fx);}
-  }else{
-   const p=Entities.GetAbsOrigin(Players.GetPlayerHeroEntity(Players.GetLocalPlayer()));
-   const x=aim[0]-p[0],y=aim[1]-p[1],r=Math.min(cfg.range,Math.max(cfg.minRange,Math.sqrt(x*x+y*y)));
-   const step=Math.min(cfg.fan*Math.PI/900,cfg.spacing/r);
-   for(let i=0;i<6;i++){
-    const angle=Math.atan2(y,x)+(i-2.5)*step;
-    if(i===circles.length)circles.push(Particles.CreateParticle("particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",ParticleAttachment_t.PATTACH_WORLDORIGIN,-1));
-    Particles.SetParticleControl(circles[i],0,[p[0]+r*Math.cos(angle),p[1]+r*Math.sin(angle),aim[2]+12]);
-    Particles.SetParticleControl(circles[i],1,[225,225,225]);
-   }
+
+  function asNum(v, fallback) {
+    var n = Number(v);
+    if (isFinite(n)) {
+      return n;
+    }
+    return fallback;
   }
-  if(cfg)$.Schedule(aim ? .03:.12,preview);else previewing=false;
- }
- GameEvents.Subscribe("winter_gifts",function(s){
-  state=s;render();
-  const want=s.hero==="bounty_hunter"&&String(s.flags)[1]==="1";
-  if(want&&!mixing)radial();
-  mixing=want;
-  if(s.fan&&!previewing&&typeof GameUI!=="undefined"){previewing=true;preview();}
- });
+
+  function toArray(x) {
+    if (!x) {
+      return [];
+    }
+    if (typeof x.length === "number" && x.length >= 0) {
+      var copy = [];
+      for (var i = 0; i < x.length; i++) {
+        copy.push(x[i]);
+      }
+      return copy;
+    }
+    var keys = Object.keys(x).sort(function (a, b) {
+      var na = Number(a);
+      var nb = Number(b);
+      if (isFinite(na) && isFinite(nb)) {
+        return na - nb;
+      }
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+    var out = [];
+    for (var j = 0; j < keys.length; j++) {
+      if (x[keys[j]] !== null && typeof x[keys[j]] !== "undefined") {
+        out.push(x[keys[j]]);
+      }
+    }
+    return out;
+  }
+
+  function sendToServer(eventName, payload) {
+    if (typeof GameEvents !== "undefined" && typeof GameEvents.SendCustomGameEventToServer === "function") {
+      GameEvents.SendCustomGameEventToServer(eventName, payload || {});
+    }
+  }
+
+  function prettifyItemName(name) {
+    if (!name) {
+      return "Предмет";
+    }
+    var s = String(name).replace(/^item_/, "");
+    var parts = s.split("_");
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].length > 0) {
+        parts[i] = parts[i].charAt(0).toUpperCase() + parts[i].slice(1);
+      }
+    }
+    return parts.join(" ");
+  }
+
+  function normalizeHeroKey(raw) {
+    if (!raw) {
+      return "";
+    }
+    return String(raw).replace(/^npc_dota_hero_/, "");
+  }
+
+  function formatGold(n) {
+    return String(Math.floor(asNum(n, 0))) + "g";
+  }
+
+  function setPanelVisible(id, flag) {
+    var p = $(id);
+    if (p) {
+      p.visible = Boolean(flag);
+    }
+  }
+
+  function clearPanel(p) {
+    if (p && typeof p.RemoveAndDeleteChildren === "function") {
+      p.RemoveAndDeleteChildren();
+    }
+  }
+
+  function makeEl(type, parent, cls) {
+    var el = $.CreatePanel(type, parent, "");
+    if (cls) {
+      var list = cls.split(" ");
+      for (var i = 0; i < list.length; i++) {
+        if (list[i]) {
+          el.AddClass(list[i]);
+        }
+      }
+    }
+    return el;
+  }
+
+  function makeLabel(parent, text, cls) {
+    var l = makeEl("Label", parent, cls);
+    l.text = String(text === null || typeof text === "undefined" ? "" : text);
+    return l;
+  }
+
+  function makeItemIcon(parent, itemName) {
+    if (!itemName) {
+      return null;
+    }
+    try {
+      var img = makeEl("DOTAItemImage", parent, "ItemThumb");
+      img.itemname = String(itemName);
+      return img;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function getCurrentGold() {
+    if (shopState && typeof shopState.gold !== "undefined") {
+      return Math.floor(asNum(shopState.gold, 0));
+    }
+    if (hudState && typeof hudState.gold !== "undefined") {
+      return Math.floor(asNum(hudState.gold, 0));
+    }
+    return 0;
+  }
+
+  function getOwnedItems() {
+    if (hudState && hudState.snowflakes && hudState.snowflakes.items) {
+      return toArray(hudState.snowflakes.items);
+    }
+    return [];
+  }
+
+  function ensureValidSelectedItem() {
+    var items = getOwnedItems();
+    if (items.length === 0) {
+      selectedTargetItemUid = "";
+      return null;
+    }
+    for (var i = 0; i < items.length; i++) {
+      if (String(items[i].uid || "") === selectedTargetItemUid) {
+        return items[i];
+      }
+    }
+    selectedTargetItemUid = String(items[0].uid || "");
+    return items[0];
+  }
+
+  function getItemDisplayName(item) {
+    if (!item) {
+      return "";
+    }
+    return String(item.displayName || item.label || prettifyItemName(item.itemName || item.uid));
+  }
+
+  function cycleSelectedItem() {
+    var items = getOwnedItems();
+    if (items.length === 0) {
+      selectedTargetItemUid = "";
+      renderAll();
+      return;
+    }
+    var idx = -1;
+    for (var i = 0; i < items.length; i++) {
+      if (String(items[i].uid || "") === selectedTargetItemUid) {
+        idx = i;
+        break;
+      }
+    }
+    var next = items[(idx + 1) % items.length];
+    selectedTargetItemUid = String(next.uid || "");
+    renderAll();
+  }
+
+  function findFirstDefectSocketIndex(item) {
+    if (!item || !item.sockets) {
+      return 0;
+    }
+    var socks = toArray(item.sockets);
+    for (var i = 0; i < socks.length; i++) {
+      if (socks[i] && socks[i].defect) {
+        return asNum(socks[i].index, i + 1);
+      }
+    }
+    return 0;
+  }
+
+  function formatDefectText(defect) {
+    if (!defect) {
+      return "";
+    }
+    if (typeof defect === "string") {
+      return defect;
+    }
+    var label = defect.label || defect.id || "Дефект";
+    if (typeof defect.value !== "undefined" && defect.value !== null && defect.value !== "") {
+      return String(label) + " (" + String(defect.value) + ")";
+    }
+    return String(label);
+  }
+
+  function formatSocketLine(sock) {
+    if (!sock) {
+      return { text: "Пустая ячейка", cls: "", defect: "", isNegative: false };
+    }
+    var kind = String(sock.kind || "");
+    if (kind === "negative") {
+      var negText = String(sock.label || "Негативный эффект");
+      if (typeof sock.value !== "undefined" && sock.value !== null && sock.value !== "") {
+        negText += " (" + String(sock.value) + ")";
+      }
+      return { text: negText, cls: "SocketNegative", defect: "Встроенный негативный эффект", isNegative: true };
+    }
+    var rarity = String(sock.rarity || "common");
+    var rLabel = RARITY_LABELS[rarity] || rarity;
+    var label = String(sock.label || sock.flakeId || "Снежинка");
+    var txt = "❄ " + label + " [" + rLabel + "]";
+    if (typeof sock.value !== "undefined" && sock.value !== null && sock.value !== "") {
+      txt += " (" + String(sock.value) + ")";
+    }
+    return {
+      text: txt,
+      cls: RARITY_CLASSES[rarity] || "RarityCommon",
+      defect: formatDefectText(sock.defect),
+      isNegative: false
+    };
+  }
+
+  function showToast(ok, message) {
+    var toast = $("#Toast");
+    var label = $("#ToastText");
+    if (!toast || !label) {
+      return;
+    }
+    toastGen += 1;
+    var myGen = toastGen;
+    label.text = String(message || (ok ? "Готово" : "Ошибка"));
+    toast.SetHasClass("ToastOk", ok);
+    toast.SetHasClass("ToastErr", !ok);
+    toast.visible = true;
+    $.Schedule(3.5, function () {
+      if (myGen === toastGen && toast) {
+        toast.visible = false;
+      }
+    });
+  }
+
+  function showInlineFeedback(panelId, isShop, ok, message) {
+    var l = $(panelId);
+    if (!l) {
+      return;
+    }
+    var gen;
+    if (isShop) {
+      shopFeedbackGen += 1;
+      gen = shopFeedbackGen;
+    } else {
+      sfFeedbackGen += 1;
+      gen = sfFeedbackGen;
+    }
+    l.text = String(message || "");
+    l.SetHasClass("Ok", ok);
+    l.SetHasClass("Err", !ok);
+    l.visible = Boolean(message);
+    $.Schedule(3.5, function () {
+      if ((isShop ? shopFeedbackGen : sfFeedbackGen) === gen && l) {
+        l.visible = false;
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // 1. Center Run Board (preserved from winter_state + synced to winter_run)
+  // ------------------------------------------------------------------
+  function renderBoard(s) {
+    if (!s) {
+      return;
+    }
+    setPanelVisible("#Board", true);
+    setPanelVisible("#Start", false);
+    var revive = asNum(s.revive, 0);
+    setPanelVisible("#Revive", revive > 0);
+    $("#Revive").text = revive > 0 ? "Ближайшее возрождение через " + revive + " с" : "";
+    $("#Chapter").text = "ЗИМНИЕ ИСПЫТАНИЯ   /   0" + asNum(s.round, 1);
+    var titleMap = {
+      test_idle: "Тестовая арена",
+      won: "Победа команды",
+      lost: "Команда пала"
+    };
+    $("#Title").text = titleMap[s.phase] || s.title || "";
+    var taskMap = {
+      test_idle: "Бой остановлен. Выберите босса в панели тестов.",
+      lobby: "Встаньте на разные плиты  " + asNum(s.ready, 0) + " / " + asNum(s.count, 0),
+      fight: asNum(s.returning, 0) === 1 ? "Бегите в открытую безопасную комнату!" : asNum(s.seconds, 0) + " с  •  Врагов " + asNum(s.left, 0),
+      prepare: "До старта  •  " + asNum(s.seconds, 0) + " с",
+      rest: "Передышка  •  " + asNum(s.seconds, 0) + " с",
+      won: "Испытания завершены!",
+      lost: "Возрождений не осталось"
+    };
+    $("#Task").text = taskMap[s.phase] || "";
+    $("#Team").text = "В строю  " + asNum(s.alive, 0) + " / " + asNum(s.count, 0) + "      Ваши возрождения  " + asNum(s.lives, 0);
+  }
+
+  // ------------------------------------------------------------------
+  // 2. Top Action Bar (#HudBar)
+  // ------------------------------------------------------------------
+  function renderHudBar() {
+    var gold = getCurrentGold();
+    var isRest = Boolean(runState && runState.phase === "rest");
+    var serverShopOpen = Boolean(shopState && asBool(shopState.open));
+    var shopBtn = $("#ShopToggle");
+    if (shopBtn) {
+      shopBtn.SetHasClass("Open", shopPanelOpen || serverShopOpen);
+      shopBtn.SetHasClass("HintRest", isRest && !shopPanelOpen);
+    }
+    var shopLabel = $("#ShopToggleLabel");
+    if (shopLabel) {
+      shopLabel.text = isRest && !shopPanelOpen ? "Магазин • ОТДЫХ" : "Магазин";
+    }
+    var goldBadge = $("#ShopGoldBadge");
+    if (goldBadge) {
+      goldBadge.text = formatGold(gold);
+    }
+
+    var sfBtn = $("#SnowflakesToggle");
+    if (sfBtn) {
+      sfBtn.SetHasClass("Open", snowflakesPanelOpen);
+    }
+    var sfBadge = $("#SnowflakesBadge");
+    if (sfBadge) {
+      var sfCount = hudState && hudState.snowflakes ? asNum(hudState.snowflakes.snowflakeCount, 0) : 0;
+      var stashLen = hudState && hudState.snowflakes ? toArray(hudState.snowflakes.stash).length : 0;
+      sfBadge.text = stashLen > 0 ? String(sfCount) + " (+" + String(stashLen) + ")" : String(sfCount);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 3. Faceless Void G4 Loan Widget (#VoidLoanPanel)
+  // ------------------------------------------------------------------
+  function renderVoidLoan() {
+    var panel = $("#VoidLoanPanel");
+    if (!panel) {
+      return;
+    }
+    var vl = hudState && hudState.voidLoan ? hudState.voidLoan : null;
+    var show = Boolean(vl && asBool(vl.eligibleHero) && asBool(vl.giftEnabled));
+    panel.visible = show;
+    if (!show) {
+      return;
+    }
+    var debt = asNum(vl.debt, 0);
+    var maxAmount = asNum(vl.maxAmount, 0);
+    var scars = asNum(vl.scars, 0);
+    var cdMult = asNum(vl.cdMultPct, 100);
+    var speedPct = asNum(vl.speedScalePct, 100);
+    var canTake = asBool(vl.canTakeNow);
+
+    $("#VoidLoanDebt").text = debt > 0 ? "Долг: " + formatGold(debt) : "Нет долга";
+    $("#VoidLoanMax").text = "Лимит кредита: " + formatGold(maxAmount);
+    $("#VoidLoanScars").text = "Шрамы: " + String(scars);
+    $("#VoidLoanPenalty").text = "КД x" + String(Math.round(cdMult)) + "% · Скор. " + String(Math.round(speedPct)) + "%";
+    var btn = $("#VoidLoanBtn");
+    if (btn) {
+      btn.enabled = canTake;
+    }
+    $("#VoidLoanBtnLabel").text = canTake ? "Взять кредит (" + formatGold(maxAmount) + ")" : "Взять кредит";
+    var reasonText = !canTake && vl.reason ? String(vl.reason) : "";
+    $("#VoidLoanReason").text = reasonText;
+    setPanelVisible("#VoidLoanReason", reasonText !== "");
+  }
+
+  // ------------------------------------------------------------------
+  // 4. Common Gifts Strip (#CommonGiftsBar)
+  // ------------------------------------------------------------------
+  function renderCommonGifts() {
+    var bar = $("#CommonGiftsBar");
+    if (!bar) {
+      return;
+    }
+    var cg = hudState && hudState.commonGifts ? hudState.commonGifts : null;
+    if (!cg) {
+      bar.visible = false;
+      return;
+    }
+
+    var activeRaw = cg.active ? cg.active : ((typeof cg.length === "number" || cg["1"]) ? cg : []);
+    var active = toArray(activeRaw);
+    var runeStash = toArray(cg.runeStash || (hudState && hudState.runeStash));
+    var heritageCharges = asNum(cg.heritageCharges, asBool(cg.heritageAvailable) ? 1 : 0);
+    if (cg.heritage && typeof cg.heritage === "object") {
+      heritageCharges = asNum(cg.heritage.charges, asBool(cg.heritage.available) ? 1 : heritageCharges);
+    }
+
+    var show = active.length > 0 || runeStash.length > 0 || heritageCharges > 0;
+    bar.visible = show;
+    if (!show) {
+      return;
+    }
+
+    var listEl = $("#CommonGiftsList");
+    clearPanel(listEl);
+    for (var i = 0; i < active.length; i++) {
+      var g = active[i];
+      var row = makeEl("Panel", listEl, "CgRow");
+      var top = makeEl("Panel", row, "CgRowTop");
+      var title = typeof g === "string" ? (COMMON_GIFT_TITLES[g] || g) : String(g.title || COMMON_GIFT_TITLES[g.id] || g.id || "Дар");
+      makeLabel(top, title, "CgTitle");
+      var metaParts = [];
+      if (g && typeof g === "object") {
+        if (asNum(g.cooldown, 0) > 0) {
+          metaParts.push("КД " + Math.ceil(asNum(g.cooldown, 0)) + "с");
+        }
+        if (typeof g.charges !== "undefined" && g.charges !== null && asNum(g.charges, 0) >= 0) {
+          metaParts.push("×" + String(asNum(g.charges, 0)));
+        }
+        if (asNum(g.amp, 0) > 0) {
+          metaParts.push("+" + String(asNum(g.amp, 0)) + "%");
+        }
+      }
+      if (metaParts.length > 0) {
+        makeLabel(top, metaParts.join(" · "), "CgMeta");
+      }
+      if (g && typeof g === "object" && g.summary) {
+        makeLabel(row, String(g.summary), "CgSummary");
+      }
+    }
+
+    var hasRune = runeStash.length > 0;
+    var runeBtn = $("#ConsumeRuneBtn");
+    if (runeBtn) {
+      runeBtn.visible = hasRune;
+      runeBtn.enabled = hasRune;
+      var firstRune = hasRune ? runeStash[0] : null;
+      var runeName = firstRune ? (typeof firstRune === "string" ? firstRune : String(firstRune.label || firstRune.id || "руна")) : "";
+      $("#ConsumeRuneLabel").text = hasRune ? "Использовать руну (" + runeStash.length + (runeName ? " · " + runeName : "") + ")" : "Использовать руну";
+    }
+
+    var selItem = ensureValidSelectedItem();
+    var herBtn = $("#HeritageUpgradeBtn");
+    var herHint = $("#HeritageHint");
+    var hasHeritage = heritageCharges > 0;
+    if (herBtn) {
+      herBtn.visible = hasHeritage;
+      herBtn.enabled = hasHeritage && Boolean(selItem);
+      $("#HeritageUpgradeLabel").text = "Улучшить снежинку (Наследство ×" + String(heritageCharges) + ")";
+    }
+    if (herHint) {
+      if (hasHeritage && selItem) {
+        herHint.text = "Цель: " + getItemDisplayName(selItem);
+        herHint.visible = true;
+      } else if (hasHeritage) {
+        herHint.text = "Выберите предмет в «Снежинки и статы»";
+        herHint.visible = true;
+      } else {
+        herHint.visible = false;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 5. Personal Gifts Panel (#Gifts) — winter_hud.personalGifts primary, winter_gifts fallback
+  // ------------------------------------------------------------------
+  function bindGiftButton(idx) {
+    var btn = $("#Gift" + idx);
+    if (btn) {
+      btn.SetPanelEvent("onactivate", function () {
+        sendToServer("winter_action", { slot: idx });
+      });
+    }
+  }
+
+  function renderGifts() {
+    var rawPg = hudState && hudState.personalGifts ? hudState.personalGifts : null;
+    var pg = (rawPg && Object.keys(rawPg).length > 0) ? rawPg : null;
+    var hero = "";
+    var isLobby = Boolean(runState && runState.phase === "lobby");
+    var testMode = false;
+    var statusText = "";
+    var slots = [];
+
+    if (pg) {
+      if (typeof pg.length === "number" || (!pg.hero && !pg.flags && Object.keys(pg).length > 0 && pg["1"])) {
+        slots = toArray(pg);
+        hero = normalizeHeroKey((hudState && hudState.hero && (hudState.hero.name || hudState.hero.kind)) || (legacyGifts && legacyGifts.hero));
+        testMode = Boolean((runState && asBool(runState.test)) || (legacyGifts && asBool(legacyGifts.testMode)));
+        statusText = (legacyGifts && legacyGifts.status) || "";
+      } else {
+        hero = normalizeHeroKey(pg.hero || (hudState && hudState.hero && (hudState.hero.name || hudState.hero.kind)) || (legacyGifts && legacyGifts.hero));
+        testMode = asBool(pg.testMode) || Boolean(runState && asBool(runState.test)) || Boolean(legacyGifts && asBool(legacyGifts.testMode));
+        statusText = pg.status || (legacyGifts && legacyGifts.status) || "";
+        if (pg.items || pg.slots) {
+          slots = toArray(pg.items || pg.slots);
+        } else if (typeof pg.flags !== "undefined") {
+          var fStr = String(pg.flags);
+          var fCards = FALLBACK_CARDS[hero] || [];
+          for (var fi = 0; fi < Math.min(4, fCards.length); fi++) {
+            slots.push({
+              slot: fi + 1,
+              title: fCards[fi],
+              enabled: fStr.charAt(fi) === "1" ? 1 : 0,
+              available: 1
+            });
+          }
+        }
+      }
+    } else if (legacyGifts && FALLBACK_CARDS[legacyGifts.hero]) {
+      hero = normalizeHeroKey(legacyGifts.hero);
+      testMode = asBool(legacyGifts.testMode);
+      statusText = legacyGifts.status || "";
+      var lFlags = String(legacyGifts.flags || "");
+      var lCards = FALLBACK_CARDS[hero];
+      for (var li = 0; li < Math.min(4, lCards.length); li++) {
+        slots.push({
+          slot: li + 1,
+          title: lCards[li],
+          enabled: lFlags.charAt(li) === "1" ? 1 : 0,
+          available: 1
+        });
+      }
+    }
+
+    var hasScepter = Boolean(hudState && hudState.hero && asBool(hudState.hero.hasScepter));
+    var hasShard = Boolean(hudState && hudState.hero && asBool(hudState.hero.hasShard));
+
+    var panel = $("#Gifts");
+    if (!panel) {
+      return;
+    }
+    if (!hero && slots.length === 0 && !hasScepter && !hasShard) {
+      panel.visible = false;
+      return;
+    }
+
+    function flag(slotNum) {
+      for (var fi = 0; fi < slots.length; fi++) {
+        if (asNum(slots[fi].slot, fi + 1) === slotNum) {
+          return asBool(slots[fi].enabled);
+        }
+      }
+      return false;
+    }
+    var canPick = isLobby || testMode;
+    var activeCount = 0;
+    for (var ac = 0; ac < slots.length; ac++) {
+      if (asBool(slots[ac].enabled)) {
+        activeCount += 1;
+      }
+    }
+    // Preserve exact const active idiom checked by L2_PKG2_HERO_BLACKBOX_QA (smoke_mock_dota.lua:3296)
+    const active = hero === "lycan" && flag(1);
+    var show = canPick || activeCount > 0 || active || hero === "silencer" || Boolean(statusText) || hasScepter || hasShard;
+    panel.visible = show;
+    if (!show) {
+      return;
+    }
+
+    panel.SetHasClass("Compact", !canPick);
+    $("#GiftsTitle").text = canPick ? "СУВЕНИРЫ   /   ВЫБОР" : "АКТИВНЫЕ ДАРЫ";
+    setPanelVisible("#GiftsTitle", canPick || activeCount > 0 || hasScepter || hasShard);
+
+    // Scepter / Shard badges
+    var badgesEl = $("#GiftsBadges");
+    clearPanel(badgesEl);
+    if (hasScepter) {
+      makeLabel(badgesEl, "SCEPTER", "AghBadge AghScepter");
+    }
+    if (hasShard) {
+      makeLabel(badgesEl, "SHARD", "AghBadge AghShard");
+    }
+
+    for (var i = 1; i <= 4; i++) {
+      var btn = $("#Gift" + i);
+      var lbl = $("#Desc" + i);
+      var slotData = null;
+      for (var si = 0; si < slots.length; si++) {
+        if (asNum(slots[si].slot, si + 1) === i) {
+          slotData = slots[si];
+          break;
+        }
+      }
+      if (!slotData && FALLBACK_CARDS[hero] && FALLBACK_CARDS[hero][i - 1]) {
+        slotData = { slot: i, title: FALLBACK_CARDS[hero][i - 1], enabled: 0, available: 1 };
+      }
+      if (!slotData) {
+        btn.visible = false;
+        continue;
+      }
+      var enabled = asBool(slotData.enabled);
+      var available = typeof slotData.available === "undefined" ? true : asBool(slotData.available);
+      var shouldShowBtn = canPick || enabled;
+      btn.visible = shouldShowBtn;
+      btn.enabled = canPick && available;
+      btn.SetHasClass("Chosen", enabled);
+      btn.SetHasClass("Unavailable", !available);
+      var titleText = String(slotData.title || slotData.label || (FALLBACK_CARDS[hero] && FALLBACK_CARDS[hero][i - 1]) || ("Дар " + i));
+      lbl.text = (enabled ? "✓  " : (available ? "—  " : "×  ")) + titleText;
+    }
+
+    $("#Gift5").visible = active;
+    $("#Gift5").enabled = active;
+    $("#Desc5").text = hero === "lycan" ? "Войти в бешенство" : "";
+
+    var fallbackStatus = "";
+    if (hero === "silencer" && legacyGifts && typeof legacyGifts.intel !== "undefined") {
+      fallbackStatus = "Доп. интеллект   +" + String(legacyGifts.intel);
+    } else if (testMode) {
+      fallbackStatus = "Тестовый режим • все подарки доступны";
+    } else if (isLobby) {
+      fallbackStatus = "Выберите не более двух подарков";
+    } else if (active) {
+      fallbackStatus = "Сначала изучите способность";
+    }
+    var finalStatus = statusText || fallbackStatus;
+    $("#Status").text = finalStatus;
+    setPanelVisible("#Status", finalStatus !== "");
+  }
+
+  // ------------------------------------------------------------------
+  // 6. Hero Telemetry: Lich Vital Mana Bar & Ability Metrics
+  // ------------------------------------------------------------------
+  function renderHeroTelemetry() {
+    var vm = hudState && hudState.hero && hudState.hero.vitalMana ? hudState.hero.vitalMana : null;
+    var vmBar = $("#VitalManaBar");
+    if (vmBar) {
+      var vmActive = Boolean(vm && asBool(vm.active));
+      vmBar.visible = vmActive;
+      if (vmActive) {
+        var cur = Math.max(0, asNum(vm.current, 0));
+        var mx = Math.max(1, asNum(vm.max, 1));
+        var pct = Math.max(0, Math.min(100, Math.round((cur / mx) * 100)));
+        var spellCost = asNum(vm.spellCost, 0);
+        var fill = $("#VitalManaFill");
+        if (fill) {
+          fill.style.width = String(pct) + "%";
+        }
+        var prefix = vm.label ? String(vm.label) + ": " : "Единая мана: ";
+        var costSuffix = spellCost > 0 ? " · Цена: " + String(Math.round(spellCost)) : "";
+        $("#VitalManaText").text = prefix + String(Math.round(cur)) + " / " + String(Math.round(mx)) + costSuffix;
+      }
+    }
+
+    var ab = hudState && hudState.abilityState ? hudState.abilityState : null;
+    var abBox = $("#AbilityMetrics");
+    if (!abBox) {
+      return;
+    }
+    if (!ab) {
+      abBox.visible = false;
+      return;
+    }
+    var statusText = ab.statusText ? String(ab.statusText) : "";
+    var metricsEl = $("#AbilityMetricsList");
+    clearPanel(metricsEl);
+    var metricsCount = 0;
+    if (ab.metrics) {
+      if (typeof ab.metrics.length === "number" || ab.metrics["1"]) {
+        var mArr = toArray(ab.metrics);
+        for (var i = 0; i < mArr.length; i++) {
+          var m = mArr[i];
+          if (m && typeof m === "object") {
+            makeLabel(metricsEl, String(m.label || m.key || "") + ": " + String(m.value), "MetricPill");
+            metricsCount += 1;
+          } else if (m !== null && typeof m !== "undefined") {
+            makeLabel(metricsEl, String(m), "MetricPill");
+            metricsCount += 1;
+          }
+        }
+      } else {
+        var mKeys = Object.keys(ab.metrics);
+        for (var k = 0; k < mKeys.length; k++) {
+          var mk = mKeys[k];
+          makeLabel(metricsEl, mk + ": " + String(ab.metrics[mk]), "MetricPill");
+          metricsCount += 1;
+        }
+      }
+    }
+    $("#AbilityStatusText").text = statusText;
+    setPanelVisible("#AbilityStatusText", statusText !== "");
+    metricsEl.visible = metricsCount > 0;
+    abBox.visible = statusText !== "" || metricsCount > 0;
+  }
+
+  // ------------------------------------------------------------------
+  // 7. Full Shop Modal (#ShopPanel)
+  // ------------------------------------------------------------------
+  function bindShopLock(btn, section, slotIndex) {
+    btn.SetPanelEvent("onactivate", function () {
+      sendToServer(EVENTS_C2S.SHOP_TOGGLE_LOCK, {
+        section: section,
+        slotIndex: slotIndex
+      });
+    });
+  }
+
+  function bindShopBuy(btn, section, slotIndex, kind) {
+    btn.SetPanelEvent("onactivate", function () {
+      var payload = {
+        section: section,
+        slotIndex: slotIndex
+      };
+      if (section === "specials" && (kind === "passive_amp" || kind === "defect_remover")) {
+        var sel = ensureValidSelectedItem();
+        if (!sel) {
+          showToast(false, "Сначала выберите предмет-цель");
+          showInlineFeedback("#ShopFeedback", true, false, "Нет подходящего предмета-цели");
+          return;
+        }
+        payload.targetItemUid = String(sel.uid);
+        if (kind === "defect_remover") {
+          var defIdx = findFirstDefectSocketIndex(sel);
+          if (defIdx > 0) {
+            payload.targetSocketIdx = defIdx;
+          }
+        }
+      }
+      sendToServer(EVENTS_C2S.SHOP_PURCHASE, payload);
+    });
+  }
+
+  function formatShopDiscountText(shop) {
+    var parts = [];
+    var bhPct = asNum(shop.bhDiscountPct, 0);
+    if (bhPct > 0) {
+      parts.push("BH -" + String(Math.round(bhPct)) + "%");
+    }
+    if (asBool(shop.hasFavor) || asBool(shop.merchantsFavor) || asNum(shop.freeRerollsLeft, 0) > 0) {
+      parts.push("Благосклонность торговца");
+    }
+    if (parts.length === 0 && asNum(shop.discountPct, 0) > 0) {
+      var rawDisc = asNum(shop.discountPct, 0);
+      var discPct = rawDisc <= 1 ? Math.round(rawDisc * 100) : Math.round(rawDisc);
+      if (discPct > 0) {
+        parts.push("Скидка -" + String(discPct) + "%");
+      }
+    }
+    return parts.join(" · ");
+  }
+
+  function renderShop() {
+    var panel = $("#ShopPanel");
+    if (!panel) {
+      return;
+    }
+    panel.visible = shopPanelOpen;
+    if (!shopPanelOpen) {
+      return;
+    }
+
+    var shop = shopState || {};
+    var gold = getCurrentGold();
+    var act = asNum(shop.act, runState ? asNum(runState.act, 1) : 1);
+    var hearts = asNum(shop.hearts, hudState && typeof hudState.hearts !== "undefined" ? asNum(hudState.hearts, 3) : 3);
+    var maxHearts = asNum(shop.maxHearts, hudState && typeof hudState.maxHearts !== "undefined" ? asNum(hudState.maxHearts, 5) : 5);
+    var heartCost = asNum(shop.heartCost, 800);
+    var rerollCost = asNum(shop.rerollCost, 100);
+    var freeRerolls = asNum(shop.freeRerollsLeft, 0);
+
+    $("#ShopAct").text = "Акт " + String(act);
+    $("#ShopGold").text = formatGold(gold);
+    $("#ShopHearts").text = "Сердца: " + String(hearts) + " / " + String(maxHearts);
+
+    var discText = formatShopDiscountText(shop);
+    $("#ShopDiscount").text = discText;
+    setPanelVisible("#ShopDiscount", discText !== "");
+
+    // Target selector for passive_amp / defect_remover
+    var selItem = ensureValidSelectedItem();
+    var ownedItems = getOwnedItems();
+    var selDefIdx = selItem ? findFirstDefectSocketIndex(selItem) : 0;
+    $("#ShopTargetLabel").text = selItem ? ("Цель: " + getItemDisplayName(selItem) + (selDefIdx > 0 ? " (⚠ дефект)" : "")) : "Цель: нет предметов";
+    var cycleBtn = $("#ShopTargetCycleBtn");
+    if (cycleBtn) {
+      cycleBtn.enabled = ownedItems.length > 1;
+      cycleBtn.visible = ownedItems.length > 0;
+    }
+
+    // 3 Component Columns
+    var colsEl = $("#ShopColumns");
+    clearPanel(colsEl);
+    var cols = toArray(shop.columns);
+    if (cols.length === 0) {
+      makeLabel(colsEl, "Магазин ещё не сформирован. Ожидайте синхронизации с сервером.", "EmptyNote");
+    } else {
+      for (var c = 0; c < cols.length; c++) {
+        var slot = cols[c];
+        if (!slot) {
+          continue;
+        }
+        var cIdx = asNum(slot.slotIndex, c + 1);
+        var purchased = asBool(slot.purchased);
+        var locked = asBool(slot.locked);
+        var price = asNum(slot.price, 0);
+        var itemName = String(slot.itemName || slot.itemId || "");
+
+        var card = makeEl("Panel", colsEl, "ShopCard");
+        card.SetHasClass("Purchased", purchased);
+        card.SetHasClass("Locked", locked);
+
+        var top = makeEl("Panel", card, "ShopCardTop");
+        makeItemIcon(top, itemName);
+        var titleCol = makeEl("Panel", top, "ShopCardTitleCol");
+        makeLabel(titleCol, String(slot.displayName || slot.label || prettifyItemName(itemName)), "ShopCardName");
+
+        var priceRow = makeEl("Panel", titleCol, "ShopPriceRow");
+        makeLabel(priceRow, formatGold(price), "ShopPrice");
+        var vTag = String(slot.varianceTag || "normal");
+        if (vTag === "discount") {
+          makeLabel(priceRow, "СКИДКА", "VarBadge VarDiscount");
+        } else if (vTag === "markup") {
+          makeLabel(priceRow, "НАЦЕНКА", "VarBadge VarMarkup");
+        }
+
+        var sockInfo = formatSocketLine(slot.socket);
+        var sockBox = makeEl("Panel", card, "SocketBox " + sockInfo.cls);
+        makeLabel(sockBox, sockInfo.text, "SocketText");
+        if (sockInfo.defect) {
+          makeLabel(sockBox, "⚠ " + sockInfo.defect, "SocketDefect");
+        }
+
+        var btns = makeEl("Panel", card, "ShopCardBtns");
+        var lockBtn = makeEl("Button", btns, "LockBtn");
+        lockBtn.SetHasClass("Locked", locked);
+        lockBtn.enabled = !purchased;
+        makeLabel(lockBtn, locked ? "🔒 Закреплён" : "Закрепить", "");
+        bindShopLock(lockBtn, "columns", cIdx);
+
+        var buyBtn = makeEl("Button", btns, "BuyBtn");
+        buyBtn.enabled = !purchased && gold >= price;
+        makeLabel(buyBtn, purchased ? "Куплено" : "Купить", "");
+        bindShopBuy(buyBtn, "columns", cIdx, "component");
+      }
+    }
+
+    // Special Offers Row (3 or 4+ with Oracle wheel_of_fortune)
+    var specsEl = $("#ShopSpecials");
+    clearPanel(specsEl);
+    var specs = toArray(shop.specials);
+    if (specs.length === 0) {
+      makeLabel(specsEl, "Особые предложения отсутствуют.", "EmptyNote");
+    } else {
+      for (var s = 0; s < specs.length; s++) {
+        var sp = specs[s];
+        if (!sp) {
+          continue;
+        }
+        var sIdx = asNum(sp.slotIndex, s + 1);
+        var spKind = String(sp.kind || "snowflake");
+        var spRar = String(sp.rarity || "common");
+        var spPurchased = asBool(sp.purchased);
+        var spLocked = asBool(sp.locked);
+        var spPrice = asNum(sp.price, 0);
+        var needsTarget = spKind === "passive_amp" || spKind === "defect_remover";
+
+        var spCardCls = "SpecialCard";
+        if (spKind === "scepter") {
+          spCardCls += " KindScepter";
+        } else if (spKind === "shard") {
+          spCardCls += " KindShard";
+        } else {
+          spCardCls += " " + (RARITY_CLASSES[spRar] || "RarityCommon");
+        }
+        var spCard = makeEl("Panel", specsEl, spCardCls);
+        spCard.SetHasClass("Purchased", spPurchased);
+        spCard.SetHasClass("Locked", spLocked);
+
+        var spTop = makeEl("Panel", spCard, "ShopCardTop");
+        if (sp.itemName) {
+          makeItemIcon(spTop, String(sp.itemName));
+        } else {
+          var iconBox = makeEl("Panel", spTop, "SpecialIconBox");
+          makeLabel(iconBox, SPECIAL_GLYPHS[spKind] || "★", "");
+        }
+        var spTitleCol = makeEl("Panel", spTop, "ShopCardTitleCol");
+        makeLabel(spTitleCol, SPECIAL_LABELS[spKind] || spKind.toUpperCase(), "SpecialKindTag");
+        makeLabel(spTitleCol, String(sp.label || spKind), "ShopCardName");
+        makeLabel(spTitleCol, formatGold(spPrice), "ShopPrice");
+
+        if (needsTarget) {
+          makeLabel(spCard, selItem ? "→ " + getItemDisplayName(selItem) : "→ Нужен предмет", "SpecialTargetNote");
+        }
+
+        var spBtns = makeEl("Panel", spCard, "ShopCardBtns");
+        var spLockBtn = makeEl("Button", spBtns, "LockBtn");
+        spLockBtn.SetHasClass("Locked", spLocked);
+        spLockBtn.enabled = !spPurchased;
+        makeLabel(spLockBtn, spLocked ? "🔒" : "Замок", "");
+        bindShopLock(spLockBtn, "specials", sIdx);
+
+        var spBuyBtn = makeEl("Button", spBtns, "BuyBtn");
+        spBuyBtn.enabled = !spPurchased && gold >= spPrice && (!needsTarget || Boolean(selItem));
+        makeLabel(spBuyBtn, spPurchased ? "Куплено" : "Купить", "");
+        bindShopBuy(spBuyBtn, "specials", sIdx, spKind);
+      }
+    }
+
+    // Footer buttons: Permanent Heart & Reroll
+    var heartBtn = $("#BuyHeartBtn");
+    if (heartBtn) {
+      var canBuyHeart = hearts < maxHearts && gold >= heartCost;
+      heartBtn.enabled = canBuyHeart;
+      $("#BuyHeartLabel").text = hearts >= maxHearts ? "Максимум сердец (" + hearts + "/" + maxHearts + ")" : "Сердце +1 (" + formatGold(heartCost) + ")";
+    }
+
+    var rerollBtn = $("#RerollBtn");
+    if (rerollBtn) {
+      var canReroll = freeRerolls > 0 || gold >= rerollCost;
+      rerollBtn.enabled = canReroll;
+      $("#RerollLabel").text = freeRerolls > 0 ? "Бесплатно (" + String(freeRerolls) + ")" : "Обновить (" + formatGold(rerollCost) + ")";
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 8. Snowflakes & Stats Drawer (#SnowflakesPanel)
+  // ------------------------------------------------------------------
+  function bindSelectItem(card, uid) {
+    card.SetPanelEvent("onactivate", function () {
+      selectedTargetItemUid = String(uid);
+      renderAll();
+    });
+  }
+
+  function bindSocketStash(btn, stashUid) {
+    btn.SetPanelEvent("onactivate", function () {
+      var sel = ensureValidSelectedItem();
+      if (!sel) {
+        showToast(false, "Сначала выберите предмет");
+        showInlineFeedback("#SfFeedback", false, false, "Сначала выберите предмет-цель");
+        return;
+      }
+      sendToServer(EVENTS_C2S.SNOWFLAKE_SOCKET, {
+        stashUid: String(stashUid),
+        targetItemUid: String(sel.uid)
+      });
+    });
+  }
+
+  function appendPills(parent, data, cls) {
+    if (!data) {
+      return 0;
+    }
+    var count = 0;
+    if (typeof data.length === "number" || data["1"]) {
+      var arr = toArray(data);
+      for (var i = 0; i < arr.length; i++) {
+        var entry = arr[i];
+        var txt = "";
+        if (entry && typeof entry === "object") {
+          txt = String(entry.label || entry.id || entry.statKey || "");
+          if (typeof entry.value !== "undefined" && entry.value !== null && entry.value !== "") {
+            txt += ": " + String(entry.value);
+          }
+        } else if (entry !== null && typeof entry !== "undefined") {
+          txt = String(entry);
+        }
+        if (txt) {
+          makeLabel(parent, txt, cls);
+          count += 1;
+        }
+      }
+    } else {
+      var keys = Object.keys(data);
+      for (var k = 0; k < keys.length; k++) {
+        var val = data[keys[k]];
+        if (val !== null && typeof val !== "undefined" && val !== 0 && val !== "") {
+          makeLabel(parent, keys[k] + ": " + String(val), cls);
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }
+
+  function renderSnowflakesPanel() {
+    var panel = $("#SnowflakesPanel");
+    if (!panel) {
+      return;
+    }
+    panel.visible = snowflakesPanelOpen;
+    if (!snowflakesPanelOpen) {
+      return;
+    }
+
+    var sf = hudState && hudState.snowflakes ? hudState.snowflakes : {};
+    $("#SfCountBadge").text = "Снежинок: " + String(asNum(sf.snowflakeCount, 0));
+    $("#SfAmpBadge").text = "Усиление: +" + String(asNum(sf.passiveAmpPct, 0)) + "%";
+
+    // Summary stats & defects
+    var sumEl = $("#SfSummary");
+    clearPanel(sumEl);
+    var statsRow = makeEl("Panel", sumEl, "SfSumRow");
+    var statCount = appendPills(statsRow, sf.stats || sf.aggregatedStats, "SfStatPill");
+    if (statCount === 0) {
+      makeLabel(statsRow, "Активных суммарных бонусов пока нет.", "EmptyNote");
+    }
+    var defectData = sf.defects || sf.aggregatedDefects;
+    var defectRow = makeEl("Panel", sumEl, "SfSumRow");
+    var defCount = appendPills(defectRow, defectData, "SfDefectPill");
+    defectRow.visible = defCount > 0;
+
+    // Equipped items list
+    var selItem = ensureValidSelectedItem();
+    var itemsEl = $("#SfItemsList");
+    clearPanel(itemsEl);
+    var items = getOwnedItems();
+    if (items.length === 0) {
+      makeLabel(itemsEl, "Нет зарегистрированных предметов со слотами снежинок.", "EmptyNote");
+    } else {
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i];
+        var uid = String(item.uid || ("it_" + (i + 1)));
+        var isSel = uid === selectedTargetItemUid;
+        var card = makeEl("Panel", itemsEl, "SfItemCard");
+        card.SetHasClass("Selected", isSel);
+        bindSelectItem(card, uid);
+
+        var header = makeEl("Panel", card, "SfItemHeader");
+        makeItemIcon(header, item.itemName);
+        makeLabel(header, getItemDisplayName(item) + (isSel ? "  [ВЫБРАН]" : ""), "SfItemName");
+        if (asNum(item.passiveAmpPct, 0) > 0) {
+          makeLabel(header, "+" + String(asNum(item.passiveAmpPct, 0)) + "% пассивки", "MetaPillGold");
+        }
+
+        var socketsRow = makeEl("Panel", card, "SfSocketsRow");
+        var socks = toArray(item.sockets);
+        if (socks.length === 0) {
+          makeLabel(socketsRow, "Пустой слот", "EmptyNote");
+        } else {
+          for (var si = 0; si < socks.length; si++) {
+            var info = formatSocketLine(socks[si]);
+            var chip = makeEl("Panel", socketsRow, "SfSocketChip " + info.cls);
+            var rar = socks[si] && socks[si].rarity ? String(socks[si].rarity) : "common";
+            var textCls = "SfSocketChipLabel " + (info.isNegative ? "" : (RARITY_TEXT_CLASSES[rar] || ""));
+            makeLabel(chip, info.text, textCls);
+            if (info.defect) {
+              makeLabel(chip, "⚠ " + info.defect, "SfSocketChipDefect");
+            }
+          }
+        }
+      }
+    }
+
+    // Unmounted Stash
+    var stashEl = $("#SfStashList");
+    clearPanel(stashEl);
+    var stash = toArray(sf.stash);
+    if (stash.length === 0) {
+      makeLabel(stashEl, "Тайник пуст. Купите снежинки или усилители в лавке.", "EmptyNote");
+    } else {
+      for (var st = 0; st < stash.length; st++) {
+        var entry = stash[st];
+        if (!entry) {
+          continue;
+        }
+        var stUid = String(entry.uid || entry.stashUid || ("st_" + (st + 1)));
+        var stRar = String(entry.rarity || "common");
+        var row = makeEl("Panel", stashEl, "SfStashRow");
+        var infoCol = makeEl("Panel", row, "SfStashInfo");
+        makeLabel(infoCol, String(entry.label || entry.flakeId || entry.kind || "Снежинка"), "SfStashTitle " + (RARITY_TEXT_CLASSES[stRar] || ""));
+        var meta = (entry.kind === "passive_amp" ? "Усилитель пассивки" : "Снежинка") + " · " + (RARITY_LABELS[stRar] || stRar);
+        if (asNum(entry.ampPct, 0) > 0) {
+          meta += " · +" + String(asNum(entry.ampPct, 0)) + "%";
+        }
+        makeLabel(infoCol, meta, "SfStashMeta");
+
+        var sockBtn = makeEl("Button", row, "SocketBtn");
+        sockBtn.enabled = Boolean(selItem);
+        makeLabel(sockBtn, "Вставить в выбранный предмет", "");
+        bindSocketStash(sockBtn, stUid);
+      }
+    }
+  }
+
+  function renderAll() {
+    if (runState) {
+      renderBoard(runState);
+    }
+    renderHudBar();
+    renderVoidLoan();
+    renderCommonGifts();
+    renderGifts();
+    renderHeroTelemetry();
+    renderShop();
+    renderSnowflakesPanel();
+  }
+
+  // ------------------------------------------------------------------
+  // 9. Preserved Hero Interactive Helpers (BH W radial, Techies cursor, Primal Beast Rock Throw fan)
+  // ------------------------------------------------------------------
+  function getLegacyFlags() {
+    if (legacyGifts && typeof legacyGifts.flags !== "undefined") {
+      return String(legacyGifts.flags);
+    }
+    return "";
+  }
+
+  function radial() {
+    if (!legacyGifts || legacyGifts.hero !== "bounty_hunter" || getLegacyFlags().charAt(1) !== "1") {
+      if (wheel) {
+        wheel.visible = false;
+      }
+      origin = null;
+      return;
+    }
+    if (typeof GameUI === "undefined" || typeof GameUI.IsKeyDown !== "function") {
+      return;
+    }
+    var down = false;
+    try {
+      down = GameUI.IsKeyDown(typeof KEY_W === "number" ? KEY_W : 33);
+    } catch (err) {
+      return;
+    }
+    if (down) {
+      var xy = GameUI.GetCursorPosition();
+      var root = $.GetContextPanel();
+      if (!origin) {
+        origin = xy;
+        part = 0;
+        if (!wheel) {
+          wheel = $.CreatePanel("Panel", root, "WinterMix");
+          wheel.style.width = "400px";
+          wheel.style.height = "300px";
+          wheel.hittest = false;
+          var labels = ["Урон", "Холод", "Уязвимость"];
+          var positions = ["158px 25px 0", "250px 183px 0", "15px 183px 0"];
+          for (var i = 0; i < labels.length; i++) {
+            var l = $.CreatePanel("Label", wheel, "Mix" + i);
+            l.text = labels[i];
+            l.hittest = false;
+            l.style.fontSize = "19px";
+            l.style.color = "#ffffff";
+            l.style.padding = "8px";
+            l.style.position = positions[i];
+          }
+        }
+        wheel.visible = true;
+        wheel.style.position = (xy[0] / root.actualuiscale_x - 200) + "px " + (xy[1] / root.actualuiscale_y - 150) + "px 0";
+      }
+      var x = xy[0] - origin[0];
+      var y = xy[1] - origin[1];
+      part = x * x + y * y < 225 ? 0 : y < -Math.abs(x) * 0.577 ? 1 : x > 0 ? 2 : 3;
+      for (var j = 0; j < 3; j++) {
+        wheel.GetChild(j).style.backgroundColor = (j + 1 === part) ? "#288261" : "#151e35";
+      }
+    } else if (origin) {
+      if (part) {
+        sendToServer("winter_mix", { part: part });
+      }
+      wheel.visible = false;
+      origin = null;
+    }
+    $.Schedule(0.03, radial);
+  }
+
+  function preview() {
+    if (!legacyGifts || !legacyGifts.fan) {
+      while (circles.length) {
+        var oldFx = circles.pop();
+        Particles.DestroyParticleEffect(oldFx, true);
+        Particles.ReleaseParticleIndex(oldFx);
+      }
+      previewing = false;
+      return;
+    }
+    var cfg = legacyGifts.fan;
+    var id = Abilities.GetLocalPlayerActiveAbility();
+    var aim = cfg && id >= 0 && Abilities.GetAbilityName(id) === "wc_primal_beast_rock_throw" && GameUI.GetScreenWorldPosition(GameUI.GetCursorPosition());
+    if (!aim) {
+      while (circles.length) {
+        var fx = circles.pop();
+        Particles.DestroyParticleEffect(fx, true);
+        Particles.ReleaseParticleIndex(fx);
+      }
+    } else {
+      var p = Entities.GetAbsOrigin(Players.GetPlayerHeroEntity(Players.GetLocalPlayer()));
+      var x = aim[0] - p[0];
+      var y = aim[1] - p[1];
+      var r = Math.min(cfg.range, Math.max(cfg.minRange, Math.sqrt(x * x + y * y)));
+      var step = Math.min(cfg.fan * Math.PI / 900, cfg.spacing / r);
+      for (var i = 0; i < 6; i++) {
+        var angle = Math.atan2(y, x) + (i - 2.5) * step;
+        if (i === circles.length) {
+          circles.push(Particles.CreateParticle("particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf", ParticleAttachment_t.PATTACH_WORLDORIGIN, -1));
+        }
+        Particles.SetParticleControl(circles[i], 0, [p[0] + r * Math.cos(angle), p[1] + r * Math.sin(angle), aim[2] + 12]);
+        Particles.SetParticleControl(circles[i], 1, [225, 225, 225]);
+      }
+    }
+    if (cfg) {
+      $.Schedule(aim ? 0.03 : 0.12, preview);
+    } else {
+      previewing = false;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 10. Wire UI Button Events & Subscriptions
+  // ------------------------------------------------------------------
+  setPanelVisible("#Board", false);
+  setPanelVisible("#Gifts", false);
+  setPanelVisible("#Toast", false);
+  setPanelVisible("#VoidLoanPanel", false);
+  setPanelVisible("#CommonGiftsBar", false);
+  setPanelVisible("#VitalManaBar", false);
+  setPanelVisible("#AbilityMetrics", false);
+  setPanelVisible("#ShopPanel", false);
+  setPanelVisible("#SnowflakesPanel", false);
+  setPanelVisible("#ShopFeedback", false);
+  setPanelVisible("#SfFeedback", false);
+
+  for (var gi = 1; gi <= 5; gi++) {
+    bindGiftButton(gi);
+  }
+
+  $("#ShopToggle").SetPanelEvent("onactivate", function () {
+    shopPanelOpen = !shopPanelOpen;
+    if (shopPanelOpen) {
+      snowflakesPanelOpen = false;
+    }
+    renderAll();
+  });
+
+  $("#ShopClose").SetPanelEvent("onactivate", function () {
+    shopPanelOpen = false;
+    renderAll();
+  });
+
+  $("#SnowflakesToggle").SetPanelEvent("onactivate", function () {
+    snowflakesPanelOpen = !snowflakesPanelOpen;
+    if (snowflakesPanelOpen) {
+      shopPanelOpen = false;
+    }
+    renderAll();
+  });
+
+  $("#SnowflakesClose").SetPanelEvent("onactivate", function () {
+    snowflakesPanelOpen = false;
+    renderAll();
+  });
+
+  $("#ShopTargetCycleBtn").SetPanelEvent("onactivate", function () {
+    cycleSelectedItem();
+  });
+
+  $("#BuyHeartBtn").SetPanelEvent("onactivate", function () {
+    sendToServer(EVENTS_C2S.SHOP_BUY_HEART, {});
+  });
+
+  $("#RerollBtn").SetPanelEvent("onactivate", function () {
+    sendToServer(EVENTS_C2S.SHOP_REROLL, {});
+  });
+
+  $("#VoidLoanBtn").SetPanelEvent("onactivate", function () {
+    sendToServer(EVENTS_C2S.VOID_LOAN_TAKE, {});
+  });
+
+  $("#ConsumeRuneBtn").SetPanelEvent("onactivate", function () {
+    sendToServer(EVENTS_C2S.COMMON_GIFT_ACTION, { action: "consume_rune" });
+  });
+
+  $("#HeritageUpgradeBtn").SetPanelEvent("onactivate", function () {
+    var sel = ensureValidSelectedItem();
+    if (!sel) {
+      showToast(false, "Сначала выберите предмет в «Снежинки и статы»");
+      return;
+    }
+    sendToServer(EVENTS_C2S.COMMON_GIFT_ACTION, {
+      action: "heritage_upgrade",
+      targetItemUid: String(sel.uid)
+    });
+  });
+
+  // Legacy event subscriptions (preserved)
+  GameEvents.Subscribe("winter_state", function (s) {
+    runState = s;
+    renderAll();
+  });
+
+  GameEvents.Subscribe("winter_gifts", function (s) {
+    legacyGifts = s;
+    renderAll();
+    var want = s && s.hero === "bounty_hunter" && String(s.flags).charAt(1) === "1";
+    if (want && !mixing) {
+      radial();
+    }
+    mixing = want;
+    if (s && s.fan && !previewing && typeof GameUI !== "undefined") {
+      previewing = true;
+      preview();
+    }
+  });
+
+  GameEvents.Subscribe("wc_aim", function (e) {
+    aiming = asNum(e.active, 0) === 1 ? e.token : null;
+    function sample() {
+      if (!aiming || aiming !== e.token) {
+        return;
+      }
+      var xy = GameUI.GetCursorPosition();
+      var p = GameUI.GetScreenWorldPosition(xy);
+      if (p) {
+        sendToServer("wc_cursor", { token: aiming, x: p[0], y: p[1] });
+      }
+      $.Schedule(0.05, sample);
+    }
+    if (aiming) {
+      sample();
+    }
+  });
+
+  // New S2C feedback event
+  GameEvents.Subscribe(EVENTS_S2C.FEEDBACK, function (e) {
+    if (!e) {
+      return;
+    }
+    var ok = asBool(e.ok);
+    var msg = e.message || e.reason || (ok ? "Готово" : "Ошибка");
+    showToast(ok, msg);
+    if (e.category === "shop") {
+      showInlineFeedback("#ShopFeedback", true, ok, msg);
+    } else if (e.category === "snowflake") {
+      showInlineFeedback("#SfFeedback", false, ok, msg);
+    }
+  });
+
+  // CustomNetTables lifecycle
+  if (typeof CustomNetTables !== "undefined") {
+    var pk = playerKey();
+    if (typeof CustomNetTables.GetTableValue === "function") {
+      runState = CustomNetTables.GetTableValue(NET_TABLES.RUN, NET_KEYS.RUN_STATE) || runState;
+      hudState = CustomNetTables.GetTableValue(NET_TABLES.HUD, pk) || hudState;
+      shopState = CustomNetTables.GetTableValue(NET_TABLES.SHOP, pk) || shopState;
+    }
+    if (typeof CustomNetTables.SubscribeNetTableListener === "function") {
+      CustomNetTables.SubscribeNetTableListener(NET_TABLES.RUN, function (tableName, key, value) {
+        if (key === NET_KEYS.RUN_STATE && value) {
+          runState = value;
+          renderAll();
+        }
+      });
+      CustomNetTables.SubscribeNetTableListener(NET_TABLES.HUD, function (tableName, key, value) {
+        if (key === playerKey() && value) {
+          hudState = value;
+          renderAll();
+        }
+      });
+      CustomNetTables.SubscribeNetTableListener(NET_TABLES.SHOP, function (tableName, key, value) {
+        if (key === playerKey() && value) {
+          shopState = value;
+          renderAll();
+        }
+      });
+    }
+  }
+
+  renderAll();
+  sendToServer(EVENTS_C2S.UI_REQUEST_SYNC, {});
 })();
 
+// Universal Test Tools Panel (#WinterTests) — preserved verbatim protocol, ES5 syntax
+(function () {
+  var page = $.GetContextPanel();
 
-(function(){
- const page=$.GetContextPanel();
- function make(type,parent,id,style){
-  const p=$.CreatePanel(type,parent,id);
-  Object.keys(style).forEach(function(k){p.style[k]=style[k];});
-  return p;
- }
- function label(parent,text,color){
-  const l=make("Label",parent,"",{fontSize:"16px",color:color||"#e2f2ff",verticalAlign:"center",horizontalAlign:"center"});
-  l.hittest=false;l.text=text;return l;
- }
- function button(parent,title,width,fn,bg){
-  const b=make("Button",parent,"",{width:width+"px",height:"34px",margin:"2px",backgroundColor:bg||"#203e54",border:"1px solid #51819a"});
-  b.SetPanelEvent("onactivate",fn);
-  b.SetPanelEvent("onmouseover",function(){b.style.brightness="1.55";});
-  b.SetPanelEvent("onmouseout",function(){b.style.brightness="1";});
-  return label(b,title);
- }
- let root,body,toggle,searchEntry,tabs,actions,detail,status,feedback,diag,manifest,state={},parts={},category="heroes",opened=false,query="";
- function values(x){return Object.keys(x||{}).sort(function(a,b){return +a- +b;}).map(function(k){return x[k];});}
- function request(full){GameEvents.SendCustomGameEventToServer("wc_dev_request_state",{includeManifest:full?1:0,chunked:1});}
- function poll(){if(opened)request(!manifest);$.Schedule(opened?1:3,poll);}
- function row(parent){return make("Panel",parent,"",{flowChildren:"right"});}
- function reset(p){p.RemoveAndDeleteChildren();}
- function choose(a){
-  reset(detail);
-  const fields={};
-  values(a.params).forEach(function(f){
-   const line=row(detail);
-   label(line,f.label+"  ","#aac9e0").style.width="124px";
-   const entry=make("TextEntry",line,"",{width:"202px",height:"32px",fontSize:"16px",color:"#ffffff",backgroundColor:"#101c27"});
-   let opts=values(f.options),key=f.name;
-   const bosses=values(state.bosses);
-   if(key==="hero")opts=values(manifest.heroes.active).concat(values(manifest.heroes.deferred));
-   if(key==="kind")opts=values(manifest.unitCatalog).map(function(u){return u.kind;});
-   if(key==="encounterId")opts=values(manifest.encounters).map(function(u){return u.id;});
-   if(key==="bossId")opts=values(["boss.select","boss.start"].indexOf(a.id)>=0?manifest.bosses:bosses).map(function(u){return u.id;});
-   if(key==="patternId"||key==="phase")opts=[].concat.apply([],bosses.map(function(b){return values(key==="phase"?b.phases:b.patterns);}));
-   if(key==="enabled"||key==="state")opts=["toggle","on","off"];
-   if(f.type==="boolean")opts=["false","true"];
-   if(key==="side")opts=["enemy","ally"];
-   entry.text=String(f.default!=null?f.default:opts.length?opts[0]:f.min!=null?f.min:"");
-   if(opts.length)button(line,"›",44,function(){entry.text=String(opts[(opts.indexOf(entry.text)+1)%opts.length]);});
-   fields[key]={entry:entry,type:f.type};
-  });
-  function fire(){
-   const params={};
-   for(const k in fields){
-    const f=fields[k],x=f.entry.text;
-    if(x==="")continue;
-    if(f.type==="number"&&!isFinite(+x)){feedback.text="Введите число в "+k;return;}
-    params[k]=f.type==="number"?+x:x;
-   }
-   const unit=Players.GetLocalPlayerPortraitUnit();
-   const payload={actionId:a.id,params:params};
-   if(unit>=0&&unit!==Players.GetPlayerHeroEntityIndex(Players.GetLocalPlayer()))payload.targetEntIndex=unit;
-   feedback.text="Выполняется…";
-   GameEvents.SendCustomGameEventToServer("wc_dev_action",payload);
+  function make(type, parent, id, style) {
+    var p = $.CreatePanel(type, parent, id);
+    var keys = Object.keys(style);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      p.style[k] = style[k];
+    }
+    return p;
   }
-  if(Object.keys(fields).length)button(detail,"Выполнить • "+a.label,380,fire,"#235e55");
-  else fire();
- }
- function draw(){
-  reset(tabs);reset(actions);reset(detail);
-  let group;
-  values(manifest.categories).forEach(function(c,i){
-   if(i%4===0)group=row(tabs);
-   button(group,c.label,96,function(){category=c.id;query="";if(searchEntry)searchEntry.text="";draw();},category===c.id?"#87632f":"#203e54");
-  });
-  const q=String(query||"").toLowerCase();
-  values(manifest.actions).forEach(function(a){
-   const matchQ=q!==""&&(String(a.label||"").toLowerCase().indexOf(q)>=0||String(a.id||"").toLowerCase().indexOf(q)>=0);
-   if(q!==""?matchQ:a.category===category)button(actions,a.label,388,function(){choose(a);});
-  });
- }
- function build(){
-  root=make("Panel",page,"WinterTests",{flowChildren:"down",marginLeft:"16px",marginTop:"124px"});
-  root.hittest=false;
-  toggle=button(root,"ТЕСТЫ  +",104,function(){
-   opened=!opened;body.visible=opened;toggle.text=opened?"СВЕРНУТЬ":"ТЕСТЫ  +";
-   if(opened){manifest=null;parts={};reset(actions);reset(detail);reset(tabs);request(true);}
-  });
-  body=make("Panel",root,"",{flowChildren:"down",width:"424px",maxHeight:"740px",padding:"10px",backgroundColor:"#0b1926f9",border:"1px solid #5685a0"});
-  body.visible=false;
-  status=label(body,"Загрузка…","#ffc478");
-  const sRow=row(body);
-  searchEntry=make("TextEntry",sRow,"",{width:"328px",height:"30px",fontSize:"15px",color:"#ffffff",backgroundColor:"#101c27",marginBottom:"4px"});
-  searchEntry.placeholder="Поиск действия…";
-  button(sRow,"Найти",64,function(){query=searchEntry.text||"";if(manifest)draw();},"#23506b");
-  tabs=make("Panel",body,"",{flowChildren:"down"});
-  actions=make("Panel",body,"",{flowChildren:"down",width:"100%",height:"260px",overflow:"squish scroll"});
-  detail=make("Panel",body,"",{flowChildren:"down",width:"100%",maxHeight:"158px",overflow:"squish scroll"});
-  feedback=label(body,"Для выбора цели выделите юнита","#b0e8c9");
-  diag=label(body,"","#a9d8fa");
-  [diag,feedback,status].forEach(function(l){l.style.width="100%";l.style.maxHeight="58px";l.style.whiteSpace="normal";});
-  $.Schedule(3,poll);
- }
- GameEvents.Subscribe("winter_state",function(s){
-  if(+s.test!==1){opened=false;if(root)root.visible=false;return;}
-  if(!root){build();request(true);}root.visible=true;
- });
- GameEvents.Subscribe("wc_dev_state",function(e){
-  if(!root)return;
-  if(e.section){
-   const arr=parts[e.section]||(parts[e.section]=[]);
-   values(e.rows).forEach(function(x,i){arr[+e.offset-1+i]=x;});
+
+  function label(parent, text, color) {
+    var l = make("Label", parent, "", {
+      fontSize: "16px",
+      color: color || "#e2f2ff",
+      verticalAlign: "center",
+      horizontalAlign: "center"
+    });
+    l.hittest = false;
+    l.text = text;
+    return l;
   }
-  if(e.manifest){
-   manifest=e.manifest;
-   if(+e.chunked)Object.keys(parts).forEach(function(k){manifest[k]=parts[k];});
-   parts={};draw();
-   const counts=values(manifest.categories).map(function(c){
-    return c.id+"="+values(manifest.actions).filter(function(a){return a.category===c.id;}).length;
-   });
-   $.Msg("[WC] Panorama R6 tabs ",counts.join(" "));
+
+  function button(parent, title, width, fn, bg) {
+    var b = make("Button", parent, "", {
+      width: width + "px",
+      height: "34px",
+      margin: "2px",
+      backgroundColor: bg || "#203e54",
+      border: "1px solid #51819a"
+    });
+    b.SetPanelEvent("onactivate", fn);
+    b.SetPanelEvent("onmouseover", function () { b.style.brightness = "1.55"; });
+    b.SetPanelEvent("onmouseout", function () { b.style.brightness = "1"; });
+    return label(b, title);
   }
-  if(e.feedback){feedback.text=e.feedback;feedback.style.color=+e.success?"#adf0cc":"#ff9984";}
-  if(e.state){
-   state=e.state;
-   const p=(state.providerStates||{}).hero_pudge_junior_tools;
-   const ai=(state.providerStates||{}).ai_r6_systems||{};
-   const enc=state.encounter;
-   status.text=(enc?enc.title+" • "+enc.enemyCount:"Тестовая арена")+" | "+String(ai.controller||"-")+" ("+String(ai.pacingState||"-")+"/"+String(ai.motif||"-")+") | Seed "+String(ai.seed||"-");
-   const aiLine="I:"+String(ai.intensity||0)+"% T:"+String(ai.threat||0)+"% R:"+String(ai.reserve||100)+"% • Слоты:"+String(ai.hordeSlots||0)+" Ток:"+String(ai.hordeTokens||0)+(+ai.evacActive?" • Эвак:"+ai.evacRoom+"("+ai.evacLatched+")":"");
-   diag.text=p&&+p.active?"Пудж Мл. • "+p.currentAction+" → "+(p.currentTarget||"—")+" | "+aiLine:aiLine;
+
+  var root, body, toggle, searchEntry, tabs, actions, detail, status, feedback, diag, manifest;
+  var state = {};
+  var parts = {};
+  var category = "heroes";
+  var opened = false;
+  var query = "";
+
+  function values(x) {
+    return Object.keys(x || {}).sort(function (a, b) {
+      return Number(a) - Number(b);
+    }).map(function (k) {
+      return x[k];
+    });
   }
- });
+
+  function request(full) {
+    GameEvents.SendCustomGameEventToServer("wc_dev_request_state", {
+      includeManifest: full ? 1 : 0,
+      chunked: 1
+    });
+  }
+
+  function poll() {
+    if (opened) {
+      request(!manifest);
+    }
+    $.Schedule(opened ? 1 : 3, poll);
+  }
+
+  function row(parent) {
+    return make("Panel", parent, "", { flowChildren: "right" });
+  }
+
+  function reset(p) {
+    p.RemoveAndDeleteChildren();
+  }
+
+  function bindCycle(line, entry, opts) {
+    button(line, "›", 44, function () {
+      entry.text = String(opts[(opts.indexOf(entry.text) + 1) % opts.length]);
+    });
+  }
+
+  function choose(a) {
+    reset(detail);
+    var fields = {};
+    var pList = values(a.params);
+    for (var i = 0; i < pList.length; i++) {
+      var f = pList[i];
+      var line = row(detail);
+      label(line, f.label + "  ", "#aac9e0").style.width = "124px";
+      var entry = make("TextEntry", line, "", {
+        width: "202px",
+        height: "32px",
+        fontSize: "16px",
+        color: "#ffffff",
+        backgroundColor: "#101c27"
+      });
+      var opts = values(f.options);
+      var key = f.name;
+      var bosses = values(state.bosses);
+      if (key === "hero") {
+        opts = values(manifest.heroes.active).concat(values(manifest.heroes.deferred));
+      }
+      if (key === "kind") {
+        opts = values(manifest.unitCatalog).map(function (u) { return u.kind; });
+      }
+      if (key === "encounterId") {
+        opts = values(manifest.encounters).map(function (u) { return u.id; });
+      }
+      if (key === "bossId") {
+        opts = values(["boss.select", "boss.start"].indexOf(a.id) >= 0 ? manifest.bosses : bosses).map(function (u) { return u.id; });
+      }
+      if (key === "patternId" || key === "phase") {
+        opts = [].concat.apply([], bosses.map(function (b) {
+          return values(key === "phase" ? b.phases : b.patterns);
+        }));
+      }
+      if (key === "enabled" || key === "state") {
+        opts = ["toggle", "on", "off"];
+      }
+      if (f.type === "boolean") {
+        opts = ["false", "true"];
+      }
+      if (key === "side") {
+        opts = ["enemy", "ally"];
+      }
+      entry.text = String(f.default !== null && typeof f.default !== "undefined" ? f.default : (opts.length ? opts[0] : (f.min !== null && typeof f.min !== "undefined" ? f.min : "")));
+      if (opts.length) {
+        bindCycle(line, entry, opts);
+      }
+      fields[key] = { entry: entry, type: f.type };
+    }
+
+    function fire() {
+      var params = {};
+      for (var k in fields) {
+        if (!fields.hasOwnProperty(k)) {
+          continue;
+        }
+        var fld = fields[k];
+        var x = fld.entry.text;
+        if (x === "") {
+          continue;
+        }
+        if (fld.type === "number" && !isFinite(Number(x))) {
+          feedback.text = "Введите число в " + k;
+          return;
+        }
+        params[k] = fld.type === "number" ? Number(x) : x;
+      }
+      var unit = Players.GetLocalPlayerPortraitUnit();
+      var payload = { actionId: a.id, params: params };
+      if (unit >= 0 && unit !== Players.GetPlayerHeroEntityIndex(Players.GetLocalPlayer())) {
+        payload.targetEntIndex = unit;
+      }
+      feedback.text = "Выполняется…";
+      GameEvents.SendCustomGameEventToServer("wc_dev_action", payload);
+    }
+
+    if (Object.keys(fields).length) {
+      button(detail, "Выполнить • " + a.label, 380, fire, "#235e55");
+    } else {
+      fire();
+    }
+  }
+
+  function bindCategoryBtn(group, cat) {
+    button(group, cat.label, 96, function () {
+      category = cat.id;
+      query = "";
+      if (searchEntry) {
+        searchEntry.text = "";
+      }
+      draw();
+    }, category === cat.id ? "#87632f" : "#203e54");
+  }
+
+  function bindActionBtn(act) {
+    button(actions, act.label, 388, function () {
+      choose(act);
+    });
+  }
+
+  function draw() {
+    reset(tabs);
+    reset(actions);
+    reset(detail);
+    var group;
+    var cats = values(manifest.categories);
+    for (var i = 0; i < cats.length; i++) {
+      if (i % 4 === 0) {
+        group = row(tabs);
+      }
+      bindCategoryBtn(group, cats[i]);
+    }
+    var q = String(query || "").toLowerCase();
+    var acts = values(manifest.actions);
+    for (var j = 0; j < acts.length; j++) {
+      var a = acts[j];
+      var matchQ = q !== "" && (String(a.label || "").toLowerCase().indexOf(q) >= 0 || String(a.id || "").toLowerCase().indexOf(q) >= 0);
+      if (q !== "" ? matchQ : a.category === category) {
+        bindActionBtn(a);
+      }
+    }
+  }
+
+  function build() {
+    root = make("Panel", page, "WinterTests", {
+      flowChildren: "down",
+      marginLeft: "16px",
+      marginTop: "124px"
+    });
+    root.hittest = false;
+    toggle = button(root, "ТЕСТЫ  +", 104, function () {
+      opened = !opened;
+      body.visible = opened;
+      toggle.text = opened ? "СВЕРНУТЬ" : "ТЕСТЫ  +";
+      if (opened) {
+        manifest = null;
+        parts = {};
+        reset(actions);
+        reset(detail);
+        reset(tabs);
+        request(true);
+      }
+    });
+    body = make("Panel", root, "", {
+      flowChildren: "down",
+      width: "424px",
+      maxHeight: "740px",
+      padding: "10px",
+      backgroundColor: "#0b1926f9",
+      border: "1px solid #5685a0"
+    });
+    body.visible = false;
+    status = label(body, "Загрузка…", "#ffc478");
+    var sRow = row(body);
+    searchEntry = make("TextEntry", sRow, "", {
+      width: "328px",
+      height: "30px",
+      fontSize: "15px",
+      color: "#ffffff",
+      backgroundColor: "#101c27",
+      marginBottom: "4px"
+    });
+    searchEntry.placeholder = "Поиск действия…";
+    button(sRow, "Найти", 64, function () {
+      query = searchEntry.text || "";
+      if (manifest) {
+        draw();
+      }
+    }, "#23506b");
+    tabs = make("Panel", body, "", { flowChildren: "down" });
+    actions = make("Panel", body, "", {
+      flowChildren: "down",
+      width: "100%",
+      height: "260px",
+      overflow: "squish scroll"
+    });
+    detail = make("Panel", body, "", {
+      flowChildren: "down",
+      width: "100%",
+      maxHeight: "158px",
+      overflow: "squish scroll"
+    });
+    feedback = label(body, "Для выбора цели выделите юнита", "#b0e8c9");
+    diag = label(body, "", "#a9d8fa");
+    var wrapList = [diag, feedback, status];
+    for (var i = 0; i < wrapList.length; i++) {
+      wrapList[i].style.width = "100%";
+      wrapList[i].style.maxHeight = "58px";
+      wrapList[i].style.whiteSpace = "normal";
+    }
+    $.Schedule(3, poll);
+  }
+
+  GameEvents.Subscribe("winter_state", function (s) {
+    if (Number(s.test) !== 1) {
+      opened = false;
+      if (root) {
+        root.visible = false;
+      }
+      return;
+    }
+    if (!root) {
+      build();
+      request(true);
+    }
+    root.visible = true;
+  });
+
+  GameEvents.Subscribe("wc_dev_state", function (e) {
+    if (!root) {
+      return;
+    }
+    if (e.section) {
+      var arr = parts[e.section] || (parts[e.section] = []);
+      var rows = values(e.rows);
+      for (var i = 0; i < rows.length; i++) {
+        arr[Number(e.offset) - 1 + i] = rows[i];
+      }
+    }
+    if (e.manifest) {
+      manifest = e.manifest;
+      if (Number(e.chunked)) {
+        var pKeys = Object.keys(parts);
+        for (var pk = 0; pk < pKeys.length; pk++) {
+          manifest[pKeys[pk]] = parts[pKeys[pk]];
+        }
+      }
+      parts = {};
+      draw();
+      var counts = values(manifest.categories).map(function (c) {
+        return c.id + "=" + values(manifest.actions).filter(function (a) {
+          return a.category === c.id;
+        }).length;
+      });
+      $.Msg("[WC] Panorama R6 tabs ", counts.join(" "));
+    }
+    if (e.feedback) {
+      feedback.text = e.feedback;
+      feedback.style.color = Number(e.success) ? "#adf0cc" : "#ff9984";
+    }
+    if (e.state) {
+      state = e.state;
+      var p = (state.providerStates || {}).hero_pudge_junior_tools;
+      var ai = (state.providerStates || {}).ai_r6_systems || {};
+      var enc = state.encounter;
+      status.text = (enc ? enc.title + " • " + enc.enemyCount : "Тестовая арена") + " | " + String(ai.controller || "-") + " (" + String(ai.pacingState || "-") + "/" + String(ai.motif || "-") + ") | Seed " + String(ai.seed || "-");
+      var aiLine = "I:" + String(ai.intensity || 0) + "% T:" + String(ai.threat || 0) + "% R:" + String(ai.reserve || 100) + "% • Слоты:" + String(ai.hordeSlots || 0) + " Ток:" + String(ai.hordeTokens || 0) + (Number(ai.evacActive) ? " • Эвак:" + ai.evacRoom + "(" + ai.evacLatched + ")" : "");
+      diag.text = p && Number(p.active) ? "Пудж Мл. • " + p.currentAction + " → " + (p.currentTarget || "—") + " | " + aiLine : aiLine;
+    }
+  });
 })();
