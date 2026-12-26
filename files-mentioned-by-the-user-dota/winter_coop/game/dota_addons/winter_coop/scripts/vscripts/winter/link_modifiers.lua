@@ -69,6 +69,7 @@ function LinkModifiers.registerAll()
  reg("modifier_wc_et_order_spirit", "winter/bosses/titan_modifiers", motionNone)
  reg("modifier_wc_et_slow", "winter/bosses/titan_modifiers", motionNone)
  reg("modifier_wc_et_stun", "winter/bosses/titan_modifiers", motionNone)
+ reg("modifier_wc_et_splitter_pull", "winter/bosses/titan_modifiers", motionH)
 
  -- Normal encounter standalone motion modifiers
  reg("modifier_wc_tiny_knockback", "winter/encounters/modifier_wc_tiny_knockback", motionH)
