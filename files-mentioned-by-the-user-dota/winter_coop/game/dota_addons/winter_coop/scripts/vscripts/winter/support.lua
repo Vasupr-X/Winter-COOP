@@ -203,7 +203,7 @@ local function enqueueStagger(m,h,delayed,dur,attacker)
  X.timer(h,B.CFG.staggerTickInterval,function()
   if m.staggerToken~=token or m.shellState or not X.live(h) then return end
   local entries=m.staggerEntries
-  if not entries or #entries==0 then return end
+  if not entries or #entries==0 then clearStagger(m) return end
   local now=X.now()
   local dt=math.max(0.01,math.min(B.CFG.staggerDuration,now-(m.staggerLastAt or now)))
   m.staggerLastAt=now
@@ -233,12 +233,12 @@ local function enqueueStagger(m,h,delayed,dur,attacker)
     attacker=X.valid(lastAttacker) and lastAttacker or h,
     damage=totalTick,
     damage_type=DAMAGE_TYPE_PURE,
-    damage_flags=DOTA_DAMAGE_FLAG_NON_LETHAL+DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS,
+    damage_flags=DOTA_DAMAGE_FLAG_NON_LETHAL+DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS+(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL") or 0),
    })
    m.staggerTick=nil
    if not ok then print("[WC] ERROR brew stagger "..tostring(err)) end
   end
-  if totalRem<=0.01 or not X.live(h) then return end
+  if totalRem<=0.01 or not X.live(h) then clearStagger(m) return end
   syncStaggerMod(h,totalRem)
   return B.CFG.staggerTickInterval
  end,function()
@@ -314,7 +314,7 @@ local function finishSpiritShells(m,st,alive,pos,reason,shellHp)
   local finalPos=pos or st.lastPos or h:GetAbsOrigin()
   if finalPos then
    if GetGroundPosition then finalPos=GetGroundPosition(finalPos,h) end
-   h:SetAbsOrigin(finalPos)
+   if FindClearSpaceForUnit then FindClearSpaceForUnit(h,finalPos,true) else h:SetAbsOrigin(finalPos) end
   end
   if X.valid(st.lock) then X.release(h,st.lock) end
   if h.RemoveModifierByName then h:RemoveModifierByName("modifier_wc_element") end
@@ -340,9 +340,10 @@ local function advanceSpiritShell(m,st,deadPos)
   if oldUnit.RemoveModifierByName then oldUnit:RemoveModifierByName("modifier_wc_brew_void_shell") end
   X.remove(oldUnit)
  end
- -- Shared non-resetting timer: if expired, return Brewmaster alive at dead shell position.
+ -- Shared non-resetting timer: if expired, return Brewmaster alive at dead shell position with consistent HP.
  if X.now()>=st.endTime then
-  finishSpiritShells(m,st,true,pos,"timer_expired",nil)
+  local shp=(X.valid(oldUnit) and oldUnit.GetHealth and math.max(1,oldUnit:GetHealth() or 1)) or 1
+  finishSpiritShells(m,st,true,pos,"timer_expired",shp)
   return
  end
  if st.index>=#st.seq then
@@ -364,6 +365,7 @@ end
 
 function B.canTriggerShells(m)
  if not m or not m.on or m.on[4]~=1 or m.shellState then return false,nil end
+ if m.shellBlockedUntil and X.now()<m.shellBlockedUntil then return false,nil end
  local h=m.h
  if not X.live(h) then return false,nil end
  if h.PassivesDisabled and h:PassivesDisabled() then return false,nil end
@@ -484,7 +486,10 @@ function B.filterDamage(m,e)
  local victim=e.victim or (e.entindex_victim_const and e.entindex_victim_const>0 and EntIndexToHScript(e.entindex_victim_const))
  local attacker=e.attacker or (e.entindex_attacker_const and e.entindex_attacker_const>0 and EntIndexToHScript(e.entindex_attacker_const))
  if victim~=h or not X.live(h) then return pass end
- if m.shellState then return pass end
+ if m.shellState then
+  e.damage=0
+  return {allow=false,originalDamage=raw,immediateDamage=0,deferredDamage=0,triggeredShells=false,applied=true,reason="in_spirit_shells"}
+ end
  local passivesOff=h.PassivesDisabled and h:PassivesDisabled() or false
  local immediate,delayed,dur=raw,0,B.CFG.staggerDuration
  if not passivesOff then
@@ -494,9 +499,14 @@ function B.filterDamage(m,e)
  local curHp=h:GetHealth() or 0
  if immediate>=curHp then
   local canShell,split=B.canTriggerShells(m)
-  if canShell and B.enterSpiritShells(m,split) then
-   e.damage=0
-   return {allow=false,originalDamage=raw,immediateDamage=0,deferredDamage=0,triggeredShells=true,applied=true}
+  if canShell then
+   if B.enterSpiritShells(m,split) then
+    e.damage=0
+    return {allow=false,originalDamage=raw,immediateDamage=0,deferredDamage=0,triggeredShells=true,applied=true}
+   end
+   -- Opus C1: failed shell entry must NEVER leave hero immortal at 1 HP via GetMinHealth!
+   m.shellBlockedUntil=X.now()+1.0
+   print("[WC] WARN brewmaster enterSpiritShells failed on lethal hit; allowing lethal damage")
   end
   e.damage=immediate
   return {allow=true,originalDamage=raw,immediateDamage=immediate,deferredDamage=0,triggeredShells=false,applied=(delayed>0)}
@@ -516,7 +526,13 @@ function B.hurt(m,e,h,on)
  -- If modifier_wc_brew_shell_guard clamped HP to 1 on a lethal hit, enter Spirit Shells instead of healing!
  if h:GetHealth()<=1 then
   local canShell,split=B.canTriggerShells(m)
-  if canShell then B.enterSpiritShells(m,split) end
+  if canShell then
+   if not B.enterSpiritShells(m,split) then
+    m.shellBlockedUntil=X.now()+1.0
+    print("[WC] WARN brewmaster fallback enterSpiritShells failed at 1 HP; forcing kill")
+    if h.ForceKill then h:ForceKill(false) end
+   end
+  end
   return
  end
  -- Fallback innate delayed damage stagger (30% or 50% with Shard over 5s [П]) when SetDamageFilter is not wired.
@@ -595,15 +611,16 @@ function B.tick(m,e,h,on)
     local token=(m.driftToken or 0)+1
     m.driftToken=token
     X.timer(h,B.CFG.driftStepInterval,function()
-     if m.driftToken~=token or on[3]~=1 or m.shellState or not canStaggerDrift(h) or not h:IsMoving() then return end
+     if m.driftToken~=token or not m.on or m.on[3]~=1 or m.shellState or not canStaggerDrift(h) or not h:IsMoving() then clearDrift(m) return end
      local now=X.now()
-     if not m.driftUntil or now>=m.driftUntil or not m.driftDir then return end
+     if not m.driftUntil or now>=m.driftUntil or not m.driftDir then clearDrift(m) return end
      local dt=math.max(0.01,math.min(0.15,now-(m.driftLastAt or now)))
      m.driftLastAt=now
      local cur=h:GetAbsOrigin()
      local safePos=X.safe(h,cur,cur+m.driftDir*(B.CFG.driftStepSpeed*dt))
      h:SetAbsOrigin(safePos)
      if now<m.driftUntil then return B.CFG.driftStepInterval end
+     clearDrift(m)
     end,function()
      if m.driftToken==token then clearDrift(m) end
     end)
@@ -743,18 +760,29 @@ local function transfer(b,e,hp)
 end
 local function applyEmpathyRedirects(m,h,attacker,inflictor,redirects)
  if #redirects==0 then return end
+ if not X.valid(attacker) then return end
+ local prevGlobal=IoR7.empathyGuard
+ local prevMod=m.empathyGuard
  IoR7.empathyGuard=true
  m.empathyGuard=true
- local ok,err=pcall(function()
-  for _,r in ipairs(redirects) do
-   if r.damage>0 and canReceiveEmpathy(r.target) then
-    ApplyDamage({victim=r.target,attacker=attacker or h,ability=X.valid(inflictor) and inflictor or nil,damage=r.damage,damage_type=DAMAGE_TYPE_PURE,damage_flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS})
-   end
+ local flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL") or 0)
+ for _,r in ipairs(redirects) do
+  if r.damage>0 and canReceiveEmpathy(r.target) then
+   local ok,err=pcall(ApplyDamage,{victim=r.target,attacker=attacker,ability=X.valid(inflictor) and inflictor or nil,damage=r.damage,damage_type=DAMAGE_TYPE_PURE,damage_flags=flags})
+   if not ok then print("[WC] empathy redirect error: "..tostring(err)) end
   end
- end)
- IoR7.empathyGuard=false
- m.empathyGuard=false
- if not ok then print("[WC] empathy redirect error: "..tostring(err)) end
+ end
+ IoR7.empathyGuard=prevGlobal
+ m.empathyGuard=prevMod
+end
+local function filterEligibleEmpathyAllies(allyList,primaryUnit)
+ local eligible={}
+ for _,ally in ipairs(allyList) do
+  if ally==primaryUnit or canReceiveEmpathy(ally) then
+   eligible[#eligible+1]=ally
+  end
+ end
+ return eligible
 end
 local function buildEmpathyRedirects(h,victim,isIo,split,allyList)
  local redirects={}
@@ -851,14 +879,25 @@ function I.filterDamage(m,e)
  local inflictor=e.inflictor or (e.entindex_inflictor_const and e.entindex_inflictor_const>0 and EntIndexToHScript(e.entindex_inflictor_const))
  if not X.live(h) or not X.live(victim) or not canReceiveEmpathy(victim) then return pass end
  if victim:GetTeamNumber()~=h:GetTeamNumber() or (victim.IsRealHero and not victim:IsRealHero()) then return pass end
+ -- Opus 1b-Io M1/M6: only split damage from a valid ENEMY attacker (never self-damage Rot/Soul Ring, friendly damage, or nil attacker!)
+ if not X.valid(attacker) or attacker==victim or (attacker.GetTeamNumber and attacker:GetTeamNumber()==victim:GetTeamNumber()) then return pass end
  local allyList,linkSet=getActiveLinks(m,h)
  if #allyList==0 then return pass end
  local isIo=(victim==h)
  local isLinkedAlly=(not isIo and linkSet[victim]==true)
  if not isIo and not isLinkedAlly then return pass end
- local split=IoR7.computeEmpathySplit(raw,isIo,isLinkedAlly and victim or nil,allyList)
+ -- Opus 1b-Io M3: filter deliverable recipients before splitting so invulnerable/out-of-game allies never create free damage reduction!
+ local eligibleAllies=filterEligibleEmpathyAllies(allyList,victim)
+ local ioCanReceive=isIo or canReceiveEmpathy(h)
+ if isIo and #eligibleAllies==0 then return pass end
+ if not isIo and not ioCanReceive and #eligibleAllies<=1 then return pass end
+ local split=IoR7.computeEmpathySplit(raw,isIo,isLinkedAlly and victim or nil,eligibleAllies)
  local primaryDamage=isIo and split.io or (split.allies[victim] or raw)
- local redirects=buildEmpathyRedirects(h,victim,isIo,split,allyList)
+ if not isIo and not ioCanReceive and (split.io or 0)>0 then
+  primaryDamage=primaryDamage+split.io
+  split.io=0
+ end
+ local redirects=buildEmpathyRedirects(h,victim,isIo,split,eligibleAllies)
  e.damage=primaryDamage
  applyEmpathyRedirects(m,h,attacker,inflictor,redirects)
  return {primaryDamage=primaryDamage,originalDamage=raw,redirects=redirects,applied=true}
@@ -876,7 +915,8 @@ function I.filterModifierGained(m,filterTable)
  local ability=filterTable.ability or (filterTable.entindex_ability_const and filterTable.entindex_ability_const>0 and EntIndexToHScript(filterTable.entindex_ability_const))
  if not X.live(h) or not X.live(parent) then return true end
  if parent:GetTeamNumber()~=h:GetTeamNumber() or (parent.IsRealHero and not parent:IsRealHero()) then return true end
- if caster==parent then return true end
+ -- Opus 1b-Io C1: strictly require a valid ENEMY caster (never split or shorten allied buffs like Glimmer/Overcharge/Grave!)
+ if not X.valid(caster) or caster==parent or (caster.GetTeamNumber and caster:GetTeamNumber()==parent:GetTeamNumber()) then return true end
  if X.valid(ability) and ability.GetBehaviorInt and bit then
   local beh=ability:GetBehaviorInt()
   if type(beh)=="number" then
@@ -887,39 +927,61 @@ function I.filterModifierGained(m,filterTable)
    if nonUnitMask>0 and bit.band(beh,nonUnitMask)~=0 and (unitMask==0 or bit.band(beh,unitMask)==0) then return true end
   end
  end
+ -- Opus 1b-Io M2: same-frame AoE deduplication when ability==nil (prevents boss AoE Lua stuns from double-reducing every linked hero!)
+ if not X.valid(ability) then
+  local nowT=X.now()
+  local cKey=(caster.entindex and caster:entindex()) or tostring(caster)
+  local fKey=tostring(cKey)..":"..tostring(modName)..":"..tostring(math.floor(nowT*20+0.5))
+  m._empathyModFrame=m._empathyModFrame or {}
+  if m._empathyModFrame[fKey] then return true end
+  for k,ts in pairs(m._empathyModFrame) do if (nowT-ts)>0.5 then m._empathyModFrame[k]=nil end end
+  m._empathyModFrame[fKey]=nowT
+ end
  local allyList,linkSet=getActiveLinks(m,h)
  if #allyList==0 then return true end
  local isIo=(parent==h)
  local isLinkedAlly=(not isIo and linkSet[parent]==true)
  if not isIo and not isLinkedAlly then return true end
- local split=IoR7.computeEmpathySplit(dur,isIo,isLinkedAlly and parent or nil,allyList)
+ local eligibleAllies=filterEligibleEmpathyAllies(allyList,parent)
+ local ioCanReceive=isIo or canReceiveEmpathy(h)
+ if isIo and #eligibleAllies==0 then return true end
+ if not isIo and not ioCanReceive and #eligibleAllies<=1 then return true end
+ local split=IoR7.computeEmpathySplit(dur,isIo,isLinkedAlly and parent or nil,eligibleAllies)
  local primaryDur=isIo and split.io or (split.allies[parent] or dur)
+ if not isIo and not ioCanReceive and (split.io or 0)>0 then
+  primaryDur=primaryDur+split.io
+  split.io=0
+ end
  filterTable.duration=primaryDur
  local copies={}
- if not isIo and (split.io or 0)>0 and canReceiveEmpathy(h) then
+ if not isIo and (split.io or 0)>0 and ioCanReceive then
   copies[#copies+1]={target=h,duration=split.io}
  end
- for _,ally in ipairs(allyList) do
+ for _,ally in ipairs(eligibleAllies) do
   local share=split.allies[ally] or 0
   if ally~=parent and share>0 and canReceiveEmpathy(ally) then
    copies[#copies+1]={target=ally,duration=share}
   end
  end
  if #copies>0 then
+  local prevGlobal=IoR7.empathyModGuard
+  local prevMod=m.empathyModGuard
   IoR7.empathyModGuard=true
   m.empathyModGuard=true
-  local ok,err=pcall(function()
-   for _,c in ipairs(copies) do
+  for _,c in ipairs(copies) do
+   local ok,err=pcall(function()
     local existing=c.target.FindModifierByName and c.target:FindModifierByName(modName)
-    local rem=(existing and existing.GetRemainingTime and existing:GetRemainingTime()) or -1
-    if rem<c.duration then
-     c.target:AddNewModifier(caster,X.valid(ability) and ability or nil,modName,{duration=c.duration})
+    if existing then
+     local rem=(existing.GetRemainingTime and existing:GetRemainingTime()) or -1
+     -- Opus m6: never overwrite permanent modifiers (rem < 0) or longer existing debuffs!
+     if rem<0 or rem>=c.duration then return end
     end
-   end
-  end)
-  IoR7.empathyModGuard=false
-  m.empathyModGuard=false
-  if not ok then print("[WC] empathy modifier split error: "..tostring(err)) end
+    c.target:AddNewModifier(caster,X.valid(ability) and ability or nil,modName,{duration=c.duration})
+   end)
+   if not ok then print("[WC] empathy modifier split error: "..tostring(err)) end
+  end
+  IoR7.empathyModGuard=prevGlobal
+  m.empathyModGuard=prevMod
  end
  return true,{primaryDuration=primaryDur,originalDuration=dur,copies=copies,applied=true}
 end

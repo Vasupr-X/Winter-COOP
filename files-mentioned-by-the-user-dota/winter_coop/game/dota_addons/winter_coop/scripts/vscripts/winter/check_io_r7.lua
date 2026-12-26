@@ -561,7 +561,8 @@ local function runSuite()
   for _, entry in ipairs(damageLog) do
    assert(entry.victim ~= b2 and entry.victim ~= b3, "Dead/invulnerable allies must receive ZERO redirected damage")
   end
-  assert(approx(b1:GetHealth(), 925), "Living b1 takes its 75 share (150/2 living links)")
+  -- Opus M3: dead b2 and invulnerable b3 excluded before split so 100% of 1000 damage is conserved across deliverable targets (Io 850 + b1 150 = 1000)
+  assert(approx(b1:GetHealth(), 850), "Only deliverable ally b1 takes full 150 redirected share (got HP " .. tostring(b1:GetHealth()) .. ")")
 
   -- Pre-damage reduction via GetModifierIncomingDamage_Percentage when SetDamageFilter NOT wired
   local h3, m3, _, c1, _, _, _, foe3 = setupScenario({ 1, 0, 1, 0 }, { ioHp = 900 })
@@ -628,10 +629,11 @@ local function runSuite()
    duration = 10.0,
   }
   local allow, plan = I.filterModifierGained(m, mft)
+  -- Opus M3: invulnerable a3 excluded before split so 100% of stun duration is conserved across deliverable targets (a1=7.75, Io=1.5, a2=0.75, sum=10.0)
   assert(allow == true and plan and plan.applied, "Eligible stun modifier must split")
-  assert(approx(mft.duration, 7.5), "3-link original ally stun duration must be 7.5s")
+  assert(approx(mft.duration, 7.75), "2-deliverable-link original ally stun duration must be 7.75s (got " .. tostring(mft.duration) .. ")")
   assert(h._mods.modifier_stunned and approx(h._mods.modifier_stunned._duration, 1.5), "Io must gain 1.5s stun")
-  assert(a2._mods.modifier_stunned and approx(a2._mods.modifier_stunned._duration, 0.5), "a2 must gain 0.5s stun")
+  assert(a2._mods.modifier_stunned and approx(a2._mods.modifier_stunned._duration, 0.75), "a2 must gain 0.75s stun")
   assert(not a3._mods.modifier_stunned, "Invulnerable ally must NOT gain copied stun")
 
   -- Internal, permanent, aura, and recursive modifier calls must be ignored

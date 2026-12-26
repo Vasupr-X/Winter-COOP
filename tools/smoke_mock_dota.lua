@@ -3893,6 +3893,96 @@ do
         ok and "Verified Server<->Panorama schema parity, Wheel of Fortune Fight 2+ defer, Heritage charge enforcement, and Stash heroCtx compatibility" or tostring(err))
 end
 
+-- SMOKE 13: Opus Slice 1b-BrewOnly & 1b-IoEmpathy CRITICAL/MAJOR Regression Checks
+do
+    local ok, err = pcall(function()
+        installMockDota()
+        local Roster = require("winter.roster")
+        local Brew = Roster.modules.brewmaster
+        local Io = Roster.modules.wisp
+
+        -- 1. Opus Brew C1: failed enterSpiritShells blocks shell guard so hero is NOT immortal at 1 HP
+        local origCreate = _G.CreateUnitByName
+        _G.CreateUnitByName = function() return nil end
+        local splitAb = {
+            IsNull = function() return false end,
+            GetLevel = function() return 1 end,
+            IsCooldownReady = function() return true end,
+            GetCooldownTimeRemaining = function() return 0 end,
+            GetSpecialValueFor = function() return 16 end,
+            GetCooldown = function() return 120 end,
+        }
+        local brewH = {
+            IsNull = function() return false end,
+            IsAlive = function() return true end,
+            GetHealth = function() return 100 end,
+            GetMaxHealth = function() return 1000 end,
+            GetAbsOrigin = function() return Vector(0, 0, 0) end,
+            GetTeamNumber = function() return DOTA_TEAM_GOODGUYS end,
+            HasScepter = function() return false end,
+            HasModifier = function() return false end,
+            PassivesDisabled = function() return false end,
+            FindAbilityByName = function(_, n) return n == "brewmaster_primal_split" and splitAb or nil end,
+        }
+        local bm = { h = brewH, on = { [4] = 1 } }
+        assert(Brew.canTriggerShells(bm) == true, "Brew should initially be able to trigger shells")
+        local bRes = Brew.filterDamage(bm, { victim = brewH, attacker = nil, damage = 500 })
+        _G.CreateUnitByName = origCreate
+        assert(bRes.allow == true and bRes.triggeredShells == false, "Failed shell spawn must allow lethal damage")
+        assert(Brew.canTriggerShells(bm) == false, "Opus C1: failed shell entry must block shell guard so hero cannot get stuck immortal at 1 HP")
+
+        -- 2. Opus Brew M2: hidden hero inside active shellState takes 0 damage (allow=false)
+        bm.shellBlockedUntil = nil
+        bm.shellState = { finished = false }
+        local bInShell = Brew.filterDamage(bm, { victim = brewH, attacker = nil, damage = 300 })
+        assert(bInShell.allow == false and bInShell.immediateDamage == 0, "Opus M2: hidden Brewmaster inside Spirit Shells must block damage")
+
+        -- 3. Opus Io C1 + M1/M6 + M2: allied buff NOT split, self/friendly/nil-attacker damage NOT split, same-frame nil-ability AoE deduped
+        local function mkUnit(team, hero)
+            local u = { _team = team, _hero = hero, _hp = 1000, _mods = {}, _id = math.random(1000, 999999) }
+            function u:IsNull() return false end
+            function u:IsAlive() return self._hp > 0 end
+            function u:IsRealHero() return self._hero end
+            function u:GetTeamNumber() return self._team end
+            function u:entindex() return self._id end
+            function u:IsInvulnerable() return false end
+            function u:IsOutOfGame() return false end
+            function u:HasModifier(n) return self._mods[n] ~= nil end
+            function u:FindModifierByName(n) return self._mods[n] end
+            function u:AddNewModifier(_, _, n, kv) self._mods[n] = kv; return kv end
+            return u
+        end
+        local ioH = mkUnit(DOTA_TEAM_GOODGUYS, true)
+        local ally1 = mkUnit(DOTA_TEAM_GOODGUYS, true)
+        local ally2 = mkUnit(DOTA_TEAM_GOODGUYS, true)
+        local enemy = mkUnit(DOTA_TEAM_BADGUYS, true)
+        local im = { h = ioH, on = { [1] = 1, [3] = 1 }, links = { [ally1] = 1, [ally2] = 2 } }
+
+        -- C1: Ally casting Glimmer/buff on linked ally1 MUST NOT split or shorten!
+        local allyBuffFt = { parent = ally1, caster = ally2, name_const = "modifier_glimmer_cape_fade", duration = 5.0 }
+        local aAllow, aPlan = Io.filterModifierGained(im, allyBuffFt)
+        assert(aAllow == true and aPlan == nil and allyBuffFt.duration == 5.0, "Opus Io C1: allied buff must NEVER be shortened or split by Empathy")
+
+        -- M1/M6: Self-damage and nil-attacker damage MUST NOT split!
+        local selfDmgFt = { victim = ally1, attacker = ally1, damage = 200 }
+        local sRes = Io.filterDamage(im, selfDmgFt)
+        assert(sRes.applied == false and selfDmgFt.damage == 200, "Opus Io M1: self-damage must NOT be split by Empathy")
+        local nilAtkFt = { victim = ally1, attacker = nil, damage = 200 }
+        local nRes = Io.filterDamage(im, nilAtkFt)
+        assert(nRes.applied == false and nilAtkFt.damage == 200, "Opus Io M6: nil-attacker damage must NOT be redirected by Empathy")
+
+        -- M2: Same-frame nil-ability boss AoE stun splits at most once (2nd linked hero NOT double-reduced!)
+        local aoe1 = { parent = ally1, caster = enemy, name_const = "modifier_stunned", duration = 4.0 }
+        local aoe2 = { parent = ally2, caster = enemy, name_const = "modifier_stunned", duration = 4.0 }
+        local _, p1 = Io.filterModifierGained(im, aoe1)
+        local _, p2 = Io.filterModifierGained(im, aoe2)
+        assert(p1 and p1.applied == true, "1st enemy stun must split")
+        assert(p2 == nil and aoe2.duration == 4.0, "Opus Io M2: same-frame nil-ability AoE stun on 2nd linked hero must NOT double-split")
+    end)
+    record(ok and "PASS" or "FAIL", "L2_PKG4_OPUS_SUPPORT_FIXES",
+        ok and "Verified Opus Brew C1/M2 (no 1HP immortality, shell invuln) and Opus Io C1/M1/M2/M6 (ally-buff block, enemy-attacker guard, same-frame AoE dedup)" or tostring(err))
+end
+
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))
 if jsonOutPath then writeJsonReport(jsonOutPath, results, passCount, failCount, warnCount) end
 if failCount > 0 then os.exit(1) end
