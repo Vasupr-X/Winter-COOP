@@ -64,7 +64,7 @@ row("sven",12,"E · Длительность, с",{1,1.5,2,2.5},nil)
 row("sven",13,"R God's Strength · Доп. урон, п.п.",{10,15,20,25},nil)
 row("sven",14,"R · Длительность, с",{2,3,4,5},nil)
 row("sven",15,"R · КД, с",{-5,-7.5,-10,-12.5},nil)
-row("sven",16,"Innate · Эффективность взаимосвязанной брони/урона, %",{10,15,20,25},nil)
+row("sven",16,"Innate · Эффективность взаимосвязанной брони/урона, %",{10,15,20,25},4)
 row("pudge",1,"Q Meat Hook · Урон",{40,60,80,100},nil)
 row("pudge",2,"Q · Дальность",{75,125,175,225},nil)
 row("pudge",3,"Q · КД, с",{-1,-2,-3,-4},nil)
@@ -93,7 +93,7 @@ row("lycan",8,"E · Реген HP/с",{1,2,3,4},nil)
 row("lycan",9,"R Shapeshift · Длительность, с",{2,3,4,5},nil)
 row("lycan",10,"R · Множитель крита, п.п.",{10,15,20,25},nil)
 row("lycan",11,"R · КД, с",{-5,-7.5,-10,-12.5},nil)
-row("lycan",12,"R · Урон в бешенстве, %",{5,10,15,20},1)
+row("lycan",12,"W Howl · Урон в бешенстве, %",{5,10,15,20},1)
 row("lycan",13,"Призрачные волки · Жизнь, с",{2,4,6,8},3)
 row("lycan",14,"Призрачные волки · Эффективность общего бонуса HP и урона, %",{5,10,15,20},3)
 row("lycan",15,"Хищный наскок · Максимальная дальность",{50,75,100,125},4)
@@ -126,7 +126,7 @@ row("bounty_hunter",10,"R Track · Длительность метки, с",{2,3
 row("bounty_hunter",11,"R · Эффективность восстановления HP от сыра, %",{10,15,20,25},4)
 row("juggernaut",1,"Q Blade Fury · Урон/с",{15,20,25,30},nil)
 row("juggernaut",2,"Q · КД, с",{-1,-2,-3,-4},nil)
-row("juggernaut",3,"Q · Дальность броска меча",{75,125,175,225},1)
+row("juggernaut",3,"Q · Дальность возврата Blade Fury",{75,125,175,225},1)
 row("juggernaut",4,"W Healing Ward · Лечение % макс. HP/с, п.п.",{0.2,0.3,0.4,0.5},nil)
 row("juggernaut",5,"W · Радиус",{25,50,75,100},nil)
 row("juggernaut",6,"W · Длительность, с",{2,3,4,5},nil)
@@ -137,7 +137,7 @@ row("juggernaut",10,"E · Уклонение, п.п.",{2,3,4,5},2)
 row("juggernaut",11,"R Omnislash · Доп. урон",{10,15,20,25},nil)
 row("juggernaut",12,"R · Длительность, с",{0.25,0.5,0.75,1},nil)
 row("juggernaut",13,"R · КД, с",{-5,-7.5,-10,-12.5},nil)
-row("juggernaut",14,"R · Дальность ручного рывка",{50,100,150,200},3)
+row("juggernaut",14,"R · Дальность ручного рывка",{50,100,150,200},4)
 row("juggernaut",15,"Innate Острота меча · Эффективность положительных стаков, %",{5,10,15,20},nil)
 row("templar_assassin",1,"Q Refraction · Доп. урон атаки",{10,15,20,25},nil)
 row("templar_assassin",2,"Q · Число защитных зарядов",{1,2,3,4},nil)
@@ -304,6 +304,13 @@ Data.AUTO_REPLACE["sf_templar_assassin_2"]={[Data.PERSONAL_BY_ID["sf_templar_ass
 Data.AUTO_REPLACE["sf_lich_2"]={[Data.PERSONAL_BY_ID["sf_lich_4"].requiresGift]="sf_lich_4"}
 Data.AUTO_REPLACE["sf_brewmaster_9"]={[Data.PERSONAL_BY_ID["sf_brewmaster_11"].requiresGift]="sf_brewmaster_11"}
 Data.AUTO_REPLACE["sf_wisp_9"]={[Data.PERSONAL_BY_ID["sf_wisp_10"].requiresGift]="sf_wisp_10"}
+-- R7 gift-replacement exclusions: snowflakes whose base skill/mechanics are replaced or disabled when a specific gift is active.
+Data.PERSONAL_BY_ID["sf_brewmaster_9"].forbidsGift = 3
+Data.PERSONAL_BY_ID["sf_brewmaster_10"].forbidsGift = 3
+Data.PERSONAL_BY_ID["sf_primal_beast_3"].forbidsGift = 1
+Data.PERSONAL_BY_ID["sf_primal_beast_15"].forbidsGift = 4
+Data.PERSONAL_BY_ID["sf_primal_beast_16"].forbidsGift = 4
+Data.PERSONAL_BY_ID["sf_batrider_11"].forbidsGift = 3
 Data.COMMON = {
  { id="sf_common_flawless_amp", scope="common", commonGift="flawless", statKey="flawless_amp", baseValue=0.25, levels={0.25,0.5,0.75,1.0}, label="Усиление заклинаний за бой" },
  { id="sf_common_panic_attack_heal", scope="common", commonGift="panic_attack", statKey="panic_attack_heal", baseValue=0.1, levels={0.1,0.2,0.3,0.4}, label="Лечение за убийство" },

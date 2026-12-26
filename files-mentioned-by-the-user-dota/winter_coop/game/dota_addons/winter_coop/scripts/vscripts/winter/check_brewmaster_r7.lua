@@ -750,8 +750,10 @@ local function runSuite()
    local ok, why = Snowflakes.isCompatible(id, { hero = "brewmaster", personalGifts = { true, true, true, true } })
    assert(not ok and why == "excluded_in_r7", id .. " must be excluded in R7")
   end
-  local ok9 = Snowflakes.isCompatible("sf_brewmaster_9", { hero = "brewmaster", personalGifts = { [3] = true } })
-  assert(ok9, "sf_brewmaster_9 must remain compatible when sf_brewmaster_11 is excluded")
+  local ok9WithG3, why9WithG3 = Snowflakes.isCompatible("sf_brewmaster_9", { hero = "brewmaster", personalGifts = { [3] = true } })
+  assert(not ok9WithG3 and why9WithG3 == "forbidden_by_gift", "sf_brewmaster_9 must be forbidden when Gift 3 replaces Drunken Brawler stances")
+  local ok9NoG3 = Snowflakes.isCompatible("sf_brewmaster_9", { hero = "brewmaster", personalGifts = {} })
+  assert(ok9NoG3, "sf_brewmaster_9 must remain compatible when Gift 3 is absent")
  end
 
  print("[WC] Brewmaster R7 behavioral tests passed")
