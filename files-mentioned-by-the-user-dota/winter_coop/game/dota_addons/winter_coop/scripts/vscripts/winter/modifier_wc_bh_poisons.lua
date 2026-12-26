@@ -2,7 +2,7 @@
 -- ZERO require() calls, ZERO server-only globals, ZERO top-level Valve enum reads.
 -- Three independently expiring modifiers (4.0s duration set on apply):
 --   1. modifier_wc_poison_dot  (Green)  - 20% attacker ATK/s per stack via OnIntervalThink + Venomancer debuff VFX
---   2. modifier_wc_poison_slow (Blue)   - -15% MS & -15% AS per stack + Lich cold slow VFX
+--   2. modifier_wc_poison_slow (Blue)   - -15% MS & -15 AS per stack + Lich cold slow VFX
 --   3. modifier_wc_poison_vuln (Purple) - +10% incoming damage per stack + Bane enfeeble VFX
 
 local FX_POISON_DOT = "particles/units/heroes/hero_venomancer/venomancer_poison_debuff.vpcf"
@@ -18,7 +18,7 @@ local function attachTrackedFx(mod, path, useOverhead)
  if useOverhead then
   attach = rawget(_G, "PATTACH_OVERHEAD_FOLLOW") or PATTACH_ABSORIGIN_FOLLOW
  else
-  attach = PATTACH_ABSORIGIN_FOLLOW
+  attach = rawget(_G, "PATTACH_POINT_FOLLOW") or PATTACH_ABSORIGIN_FOLLOW
  end
  local fx = ParticleManager:CreateParticle(path, attach, parent)
  if not fx then return end
@@ -73,7 +73,7 @@ function modifier_wc_poison_dot:OnCreated(kv)
  if kv and tonumber(kv.stacks) and self.SetStackCount then
   self:SetStackCount(math.max(0, math.floor(tonumber(kv.stacks))))
  end
- -- UNVERIFIED_L3: PATTACH_ABSORIGIN_FOLLOW + attach_hitloc for venomancer_poison_debuff.vpcf (vpk_paths.txt:101508).
+ -- UNVERIFIED_L3: PATTACH_POINT_FOLLOW + attach_hitloc for venomancer_poison_debuff.vpcf (vpk_paths.txt:101508).
  attachTrackedFx(self, FX_POISON_DOT, false)
  self._thinkActive = true
  if self.StartIntervalThink then
@@ -146,7 +146,7 @@ function modifier_wc_poison_dot:OnDestroy()
 end
 
 -- =========================================================================
--- 2. Blue Poison: Cold Slow (-15% Move Speed & -15% Attack Speed per stack)
+-- 2. Blue Poison: Cold Slow (-15% Move Speed & -15 AS per stack)
 -- =========================================================================
 modifier_wc_poison_slow = class({})
 
@@ -176,7 +176,7 @@ end
 
 function modifier_wc_poison_slow:OnCreated()
  if not IsServer() then return end
- -- UNVERIFIED_L3: PATTACH_ABSORIGIN_FOLLOW + attach_hitloc for lich_slowed_cold.vpcf (vpk_paths.txt:91403).
+ -- UNVERIFIED_L3: PATTACH_POINT_FOLLOW + attach_hitloc for lich_slowed_cold.vpcf (vpk_paths.txt:91403).
  attachTrackedFx(self, FX_POISON_SLOW, false)
 end
 

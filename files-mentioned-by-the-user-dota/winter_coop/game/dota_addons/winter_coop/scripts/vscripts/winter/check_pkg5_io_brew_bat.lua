@@ -925,16 +925,67 @@ local function runSuite()
   assert(approx(brew:GetAbsOrigin().x, -750, 20), "Brewmaster must land ~750u backward (got " .. tostring(brew:GetAbsOrigin().x) .. ")")
 
   -- Surviving native brewmaster_thunder_clap:OnSpellStart() error: must still launch creep & kick Brewmaster 750u!
+  -- Also verify B-M6: X.fx.walrusPunch/walrusKick registered at load time, AND fallback applies native damage + modifier_brewmaster_thunder_clap + ThunderClap sound when OnSpellStart is nil or throws (without double-applying when OnSpellStart succeeds)!
+  assert(X.fx.walrusPunch == "particles/units/heroes/hero_tusk/tusk_walruspunch_tgt.vpcf" and X.fx.walrusKick == "particles/units/heroes/hero_tusk/tusk_walruskick_tgt.vpcf",
+   "support.lua must register X.fx.walrusPunch and X.fx.walrusKick at module load")
   local origClap = brew:FindAbilityByName("brewmaster_thunder_clap")
+  origClap._specials = { radius = 400, damage = 120, duration = 6.5 }
+  -- 1) Native OnSpellStart succeeds -> NO fallback ThunderClap sound or fallback modifier or double damage
+  brew:SetAbsOrigin(makeVec(0, 0, 0))
+  foe:SetAbsOrigin(makeVec(150, 0, 0))
+  foe:SetHealth(500)
+  foe:RemoveModifierByName("modifier_brewmaster_thunder_clap")
+  brew._sounds = {}
+  damageLog = {}
+  clapAb:OnSpellStart()
+  assert(not foe:HasModifier("modifier_brewmaster_thunder_clap"), "When native OnSpellStart succeeds, fallback modifier must NOT double-apply")
+  local sawFallbackClapOk = false
+  for _, sn in ipairs(brew._sounds or {}) do if sn == "Hero_Brewmaster.ThunderClap" then sawFallbackClapOk = true end end
+  assert(not sawFallbackClapOk, "When native OnSpellStart succeeds, fallback ThunderClap sound must NOT double-emit")
+  assert(foe:GetHealth() == 500 - B.CFG.clapBonusDamage, "When native OnSpellStart succeeds, fallback damage must NOT double-apply")
+  advance(0.80, 0.025)
+  -- 2) Native OnSpellStart throws -> fallback applies damage (magical) + modifier_brewmaster_thunder_clap (6.5s) + Hero_Brewmaster.ThunderClap + launch & kick!
   origClap.OnSpellStart = function() error("simulated native clap failure") end
   brew:SetAbsOrigin(makeVec(0, 0, 0))
   foe:SetAbsOrigin(makeVec(150, 0, 0))
+  foe:SetHealth(500)
+  foe:RemoveModifierByName("modifier_brewmaster_thunder_clap")
+  brew._sounds = {}
+  damageLog = {}
   clapAb:OnSpellStart()
   assert(foe:HasModifier("modifier_wc_walrus_launch"), "wc_clap must still launch non-boss creep when native OnSpellStart throws")
   assert(not boss:HasModifier("modifier_wc_walrus_launch"), "Boss must stay immune when native OnSpellStart throws")
   assert(brew:HasModifier("modifier_wc_walrus_kick"), "wc_clap must still kick Brewmaster when native OnSpellStart throws")
+  local clapSlowThrow = foe:FindModifierByName("modifier_brewmaster_thunder_clap")
+  assert(clapSlowThrow and approx(clapSlowThrow._duration, 6.5), "wc_clap fallback must apply modifier_brewmaster_thunder_clap with KV duration when native OnSpellStart throws")
+  local sawNativeDmgThrow = false
+  for _, d in ipairs(damageLog) do
+   if d.victim == foe and d.damage == 120 and d.damage_type == DAMAGE_TYPE_MAGICAL then sawNativeDmgThrow = true end
+  end
+  assert(sawNativeDmgThrow, "wc_clap fallback must deal magical native Thunder Clap damage when OnSpellStart throws")
+  assert(foe:GetHealth() == 500 - 120 - B.CFG.clapBonusDamage, "wc_clap fallback must apply both native (120) and bonus damage when OnSpellStart throws")
+  local sawClapSfxThrow = false
+  for _, sn in ipairs(brew._sounds or {}) do if sn == "Hero_Brewmaster.ThunderClap" then sawClapSfxThrow = true end end
+  assert(sawClapSfxThrow, "wc_clap fallback must emit Hero_Brewmaster.ThunderClap when OnSpellStart throws")
   advance(0.80, 0.025)
   assert(approx(brew:GetAbsOrigin().x, -750, 20), "Brewmaster must still land ~750u backward after native clap error")
+  -- 3) Native OnSpellStart is nil -> fallback applies damage + modifier_brewmaster_thunder_clap + Hero_Brewmaster.ThunderClap!
+  origClap.OnSpellStart = nil
+  brew:SetAbsOrigin(makeVec(0, 0, 0))
+  foe:SetAbsOrigin(makeVec(150, 0, 0))
+  foe:SetHealth(500)
+  foe:RemoveModifierByName("modifier_brewmaster_thunder_clap")
+  brew._sounds = {}
+  damageLog = {}
+  clapAb:OnSpellStart()
+  local clapSlowNil = foe:FindModifierByName("modifier_brewmaster_thunder_clap")
+  assert(clapSlowNil and approx(clapSlowNil._duration, 6.5), "wc_clap fallback must apply modifier_brewmaster_thunder_clap when native OnSpellStart is nil")
+  assert(foe:GetHealth() == 500 - 120 - B.CFG.clapBonusDamage, "wc_clap fallback must deal native + bonus damage when OnSpellStart is nil")
+  local sawClapSfxNil = false
+  for _, sn in ipairs(brew._sounds or {}) do if sn == "Hero_Brewmaster.ThunderClap" then sawClapSfxNil = true end end
+  assert(sawClapSfxNil, "wc_clap fallback must emit Hero_Brewmaster.ThunderClap when OnSpellStart is nil")
+  advance(0.80, 0.025)
+  origClap._specials = { radius = 400 }
   origClap.OnSpellStart = function() end
 
   -- Asymmetric tick regression: UpdateVerticalMotion reaching t>=1 MUST NOT destroy kick before horizontal finishes!

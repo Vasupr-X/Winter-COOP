@@ -832,6 +832,132 @@ local function runSuite()
   secondLich.finish(hl)
   stepTimers(now + 0.1)
   assert(countActiveFx() == 0 and countActiveTimers() == 0 and #doubleCutFx == 0)
+
+  -- 4. second.lua ExecuteOrderFilter B-M3/B-M4 regressions:
+  --    blocks unaffordable VECTOR_TARGET_POSITION & CAST_POSITION, emits message= (not text=),
+  --    allows CAST_TOGGLE_AUTO, and does NOT block controlled non-Lich summons!
+  do
+   local entMap = {}
+   local function regEnt(obj)
+    if not obj._entId then
+     nextEntIdx = nextEntIdx + 1
+     obj._entId = nextEntIdx
+     if not obj.entindex then obj.entindex = function(s) return s._entId end end
+    end
+    entMap[obj:entindex()] = obj
+    return obj:entindex()
+   end
+   _G.EntIndexToHScript = function(idx) return entMap[idx] end
+   _G.DOTA_UNIT_ORDER_ATTACK_TARGET = 4
+   _G.DOTA_UNIT_ORDER_CAST_POSITION = 5
+   _G.DOTA_UNIT_ORDER_CAST_TARGET = 6
+   _G.DOTA_UNIT_ORDER_CAST_TARGET_TREE = 7
+   _G.DOTA_UNIT_ORDER_CAST_NO_TARGET = 8
+   _G.DOTA_UNIT_ORDER_CAST_TOGGLE_AUTO = 20
+   _G.DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION = 30
+   _G.LUA_MODIFIER_MOTION_NONE = 0
+
+   package.loaded["winter.second_pudge"] = { tick = function() end, empty = function() end, cleanup = function() end }
+   package.loaded["winter.second_lycan"] = { onAttackOrder = function() end, own = function() return false end }
+   package.loaded["winter.second_drow"] = { bonus = function() return 0 end, mode = function() end, cleanup = function() end }
+   package.loaded["winter.partners"] = { precache = function() end }
+   package.loaded["winter.roster"] = {
+    bossOrder = function() return false end,
+    steer = function() return false end,
+    modules = { lich = I },
+   }
+   local filterOrder = nil
+   local mockMode = { SetExecuteOrderFilter = function(_, fn) filterOrder = fn end }
+   hl:AddNewModifier(hl, nil, "modifier_wc_blue", { duration = -1 })
+   hl:SetHealth(100) -- < 150 MAX-based cost
+   ml.kind = "lich"
+   ml.on = { 1, 1, 1, 1 }
+   package.loaded["winter.gifts"] = { mods = { [0] = ml } }
+   package.loaded["winter.second"] = nil
+   local Second = require("winter.second")
+   Second.init(mockMode)
+   assert(type(filterOrder) == "function", "Second.init must register ExecuteOrderFilter")
+
+   local summon = makeUnit("npc_dota_creep_goodguys_melee", makeVec(50, 0, 0), { team = 2, isHero = false, playerId = 0 })
+   local summonAb = makeAbility("neutral_spell", { caster = summon, manaCost = 0 })
+   local summonNilCasterAb = makeAbility("neutral_spell_no_caster", { caster = nil, manaCost = 0 })
+   local lichId = regEnt(hl)
+   local summonId = regEnt(summon)
+   local novaId = regEnt(nova)
+   local snowId = regEnt(snow)
+   local summonAbId = regEnt(summonAb)
+   local summonNilCasterAbId = regEnt(summonNilCasterAb)
+
+   -- Unaffordable VECTOR_TARGET_POSITION on Lich's wc_snow -> blocked + message= (not text=), no wcVector pollution
+   feedbackEvents = {}
+   hl.wcVectors = nil
+   hl.wcVector = nil
+   local vecRes = filterOrder(nil, {
+    issuer_player_id_const = 0,
+    order_type = DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION,
+    entindex_ability = snowId,
+    units = { [0] = lichId },
+    position_x = 300,
+    position_y = 200,
+    position_z = 0,
+   })
+   assert(vecRes == false, "Unaffordable VECTOR_TARGET_POSITION on Lich must be blocked")
+   assert(hl.wcVectors == nil and hl.wcVector == nil, "Blocked vector order must not store wcVectors/wcVector")
+   assert(#feedbackEvents == 1 and feedbackEvents[1].event == "wc_ui_feedback", "Blocked vector order must emit wc_ui_feedback")
+   local vp = feedbackEvents[1].payload
+   assert(vp.ok == 0 and vp.category == "vital_mana" and vp.reason == "not_enough_vital_mana" and vp.cost == 150,
+    "Blocked vector order feedback must include ok=0, category='vital_mana', reason, cost")
+   assert(vp.message == "Недостаточно жизненной маны" and vp.text == nil,
+    "Blocked vector order feedback must send message= (not text=)")
+
+   -- Unaffordable CAST_POSITION on Lich -> blocked + message= (not text=)
+   feedbackEvents = {}
+   local posRes = filterOrder(nil, {
+    issuer_player_id_const = 0,
+    order_type = DOTA_UNIT_ORDER_CAST_POSITION,
+    entindex_ability = novaId,
+    units = { [0] = lichId },
+   })
+   assert(posRes == false and #feedbackEvents == 1 and feedbackEvents[1].payload.message ~= nil and feedbackEvents[1].payload.text == nil,
+    "Unaffordable CAST_POSITION on Lich must be blocked and emit message= (not text=)")
+
+   -- Free CAST_TOGGLE_AUTO on Lich -> NEVER blocked even when HP < cost
+   feedbackEvents = {}
+   local autoRes = filterOrder(nil, {
+    issuer_player_id_const = 0,
+    order_type = DOTA_UNIT_ORDER_CAST_TOGGLE_AUTO,
+    entindex_ability = novaId,
+    units = { [0] = lichId },
+   })
+   assert(autoRes == true and #feedbackEvents == 0, "CAST_TOGGLE_AUTO must never be blocked by Vital Mana")
+
+   -- Controlled non-Lich summon orders -> NEVER blocked (both explicit caster~=Lich even in mixed selection, and nil caster with summon-only units)
+   feedbackEvents = {}
+   for _, ot in ipairs({
+    DOTA_UNIT_ORDER_CAST_TARGET,
+    DOTA_UNIT_ORDER_CAST_NO_TARGET,
+    DOTA_UNIT_ORDER_CAST_POSITION,
+    DOTA_UNIT_ORDER_CAST_TARGET_TREE,
+    DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION,
+   }) do
+    local sRes1 = filterOrder(nil, {
+     issuer_player_id_const = 0,
+     order_type = ot,
+     entindex_ability = summonAbId,
+     units = { [0] = summonId, [1] = lichId },
+    })
+    assert(sRes1 == true, "Summon order with caster~=Lich must NOT be blocked (ot=" .. tostring(ot) .. ")")
+    local sRes2 = filterOrder(nil, {
+     issuer_player_id_const = 0,
+     order_type = ot,
+     entindex_ability = summonNilCasterAbId,
+     units = { [0] = summonId },
+    })
+    assert(sRes2 == true, "Summon-only order with nil caster must NOT be blocked (ot=" .. tostring(ot) .. ")")
+   end
+   assert(#feedbackEvents == 0, "Summon orders must emit 0 vital mana errors")
+   hl:RemoveModifierByName("modifier_wc_blue")
+  end
  end
 
  print("[WC] Faceless Void & Lich R7 regression tests passed (MK precache, G2 no-op, cleanup, Vital Mana sync/hurt/status/cocoon, wc_snow boss/captain reject, native wc_orbit)")
