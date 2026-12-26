@@ -21,16 +21,33 @@ local C={
  -- Обычные деревья арены и спавн враждебных энтов при разрушении (§2.4.2)
  forest={
   treeDuration=600,          -- П/В: время жизни временных деревьев (удаляются явно в onCleanup)
-  centerClearRadius=360,     -- П/В: свободная зона вокруг центра арены
+  centerClearRadius=490,     -- П/В: малая центральная поляна (460–540u) для чистого старта и обзора
+  clearingRadius=490,        -- П/В: явный радиус центральной поляны (масштабируется не выше 540u)
+  clearingMaxRadius=540,     -- П/В: верхняя граница компактной поляны для больших арен
   heroClearRadius=250,       -- П/В: не спавнить дерево поверх героя
   minTreeSpacing=240,        -- П/В: минимальная дистанция между обычными деревьями
+  cardinalCorridorHalf=215,  -- П/В: полуширина 4 кардинальных проходов (430u центр-центр >= 240u проход)
+  wallMargin=180,            -- П/В: отступ леса от границы игровой площадки из arena_cfg
   maxElevationDelta=110,     -- П/В: отсекает верхний ярус и лестницы, оставляя лес на полу арены
   treeCutMatchRadius=72,     -- П/В: радиус сопоставления события tree_cut с деревом арены
-  -- Кольца леса: подобраны так, чтобы формировать реальные скрытные маршруты (<= chainStepRadius) и коридоры
+  -- Процедурный лабиринт из обычных разрушаемых сосен с коридорами >= 240u и карманами укрытий
+  labyrinth={
+   enabled=true,
+   useArenaBounds=true,
+   baseCourtLimit=2780,      -- current_6000: courtHalf(3000) - courtPlayableMargin(220)
+   innerBandOffset=190,      -- первый пояс лабиринта сразу вокруг поляны (680u на current_6000)
+   bandStep=430,             -- шаг между дугами (>= 240u проходимый коридор и <= chainStepRadius)
+   arcTreeSpacing=275,       -- целевой шаг сосен вдоль одной дуги лабиринта
+   bandJitter=30,            -- лёгкое смещение для изгибов/карманов (даёт >= 370u шаг центр-центр)
+   minAngleMarginDeg=10,     -- запас угла от кардинальной оси
+   maxBands=12,              -- предохранитель числа поясов для расширенных арен (enlarged_9000)
+   minGapAngleSkip=true,     -- чередующиеся разрывы в дугах каждого квадранта
+  },
+  -- Запасные кольца (используются только если вызывающий явно отключил labyrinth)
   rings={
-   {radius=540,count=8,angleOffset=0.20},
-   {radius=940,count=10,angleOffset=0.52},
-   {radius=1340,count=10,angleOffset=0.10},
+   {radius=680,count=12,angleOffset=0.20},
+   {radius=1095,count=16,angleOffset=0.32},
+   {radius=1510,count=20,angleOffset=0.14},
   },
   -- Дополнительное случайное разрушение обычного дерева от повреждающей способности (§2.4.2, П/В)
   abilityBreakEnabled=true,  -- П/В: позволяет героям без встроенной рубки менять лес способностями
@@ -44,9 +61,13 @@ local C={
  ambush={
   cooldown=18.0,         -- П/В: перезарядка фазы засады (размеренный темп)
   initialDelay=6.0,      -- П/В: стартовая задержка перед первой возможной засадой
-  treeCoverRadius=285,   -- П/В: радиус укрытия у живого дерева для невидимости
-  chainStepRadius=540,   -- П/В: макс. шаг между соседними деревьями (<= 2 * treeCoverRadius)
-  entryGraceRadius=330,  -- П/В: допустимая дистанция босса до ближайшего дерева для входа в скрытность
+  guiseTreeRadius=265,   -- Нативный радиус Nature's Guise до ближайшего живого дерева (обычного/зачарованного)
+  guiseFadeDelay=1.0,    -- П/В: задержка ухода в невидимость рядом с деревом
+  guiseGraceDuration=1.0,-- П/В: запас времени после выхода/срубки деревьев до раскрытия
+  guisePulseInterval=2.0,-- П/В: интервал пульсации VFX Nature's Guise в скрытности
+  treeCoverRadius=265,   -- П/В: радиус укрытия у живого дерева для невидимости (синхронно с guiseTreeRadius)
+  chainStepRadius=530,   -- П/В: макс. шаг между соседними деревьями (= 2 * guiseTreeRadius)
+  entryGraceRadius=265,  -- П/В: строгий вход в скрытность только в пределах guiseTreeRadius от дерева
   strikeRange=210,       -- П/В: дистанция начала замаха из невидимости
   strikeWindup=0.50,     -- П/В: длительность замаха (синхронизирована с AttackAnimationPoint=0.55)
   strikeHitRadius=320,   -- П/В: радиус попадания в момент удара (можно уклониться рывком/блинком)
@@ -90,10 +111,12 @@ local C={
   },
   particles={
    guiseCast="particles/units/heroes/hero_treant/treant_naturesguise_cast.vpcf",
+   guisePulse="particles/units/heroes/hero_treant/treant_naturesguise_pulse.vpcf",
    livingArmor="particles/units/heroes/hero_treant/treant_livingarmor.vpcf",
    ambushRoot="particles/units/heroes/hero_treant/treant_overgrowth_vines.vpcf",
    vineLine="particles/units/heroes/hero_treant/treant_bramble_root.vpcf",
    enchantAura="particles/units/heroes/hero_treant/treant_overgrowth_cast.vpcf",
+   enchantEyes="particles/units/heroes/hero_treant/treant_eyesintheforest.vpcf",
    tether="particles/units/heroes/hero_treant/treant_leech_seed.vpcf",
    telegraphRing="particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
    entSpawn="particles/items2_fx/teleport_end.vpcf",

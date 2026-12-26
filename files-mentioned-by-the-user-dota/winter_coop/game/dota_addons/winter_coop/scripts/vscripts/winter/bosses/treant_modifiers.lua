@@ -88,12 +88,14 @@ function modifier_wc_treant_enchanted_tree:DeclareFunctions()
   MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PHYSICAL,
   MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_MAGICAL,
   MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PURE,
+  MODIFIER_PROPERTY_MIN_HEALTH,
   MODIFIER_EVENT_ON_ATTACK_LANDED,
  }
 end
 function modifier_wc_treant_enchanted_tree:GetAbsoluteNoDamagePhysical() return 1 end
 function modifier_wc_treant_enchanted_tree:GetAbsoluteNoDamageMagical() return 1 end
 function modifier_wc_treant_enchanted_tree:GetAbsoluteNoDamagePure() return 1 end
+function modifier_wc_treant_enchanted_tree:GetMinHealth() return 1 end
 function modifier_wc_treant_enchanted_tree:OnAttackLanded(e)
  if not IsServer() then return end
  local parent=self:GetParent()
