@@ -192,6 +192,30 @@ function modifier_wc_tiny_grow_stage:GetModifierAttackRangeBonus()
 end
 
 -- =========================================================================
+-- Encounter #2: Ghosts / Winter Spirits (The Calling Slow & Spirit Siphon Slow)
+-- =========================================================================
+
+modifier_wc_calling_slow=class({})
+function modifier_wc_calling_slow:IsHidden() return false end
+function modifier_wc_calling_slow:IsDebuff() return true end
+function modifier_wc_calling_slow:IsPurgable() return true end
+function modifier_wc_calling_slow:GetTexture() return "muerta_the_calling" end
+function modifier_wc_calling_slow:DeclareFunctions()
+ return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE}
+end
+function modifier_wc_calling_slow:GetModifierMoveSpeedBonus_Percentage() return -15 end
+
+modifier_wc_spirit_siphon_slow=class({})
+function modifier_wc_spirit_siphon_slow:IsHidden() return false end
+function modifier_wc_spirit_siphon_slow:IsDebuff() return true end
+function modifier_wc_spirit_siphon_slow:IsPurgable() return true end
+function modifier_wc_spirit_siphon_slow:GetTexture() return "death_prophet_spirit_siphon" end
+function modifier_wc_spirit_siphon_slow:DeclareFunctions()
+ return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE}
+end
+function modifier_wc_spirit_siphon_slow:GetModifierMoveSpeedBonus_Percentage() return -15 end
+
+-- =========================================================================
 -- Encounter #5: Winged Flock (Tornado Cyclone, Hawk 50% Slow, Helper State)
 -- =========================================================================
 
@@ -204,12 +228,37 @@ function modifier_wc_tornado_cyclone:GetEffectAttachType() return PATTACH_ABSORI
 function modifier_wc_tornado_cyclone:OnCreated(kv)
  self.landDmg=(kv and tonumber(kv.damage)) or 140
  self.sourceEnt=self:GetCaster()
+ self._aborted=false
+ if IsServer() then
+  local dur=(kv and tonumber(kv.duration)) or (self.GetDuration and self:GetDuration()) or 0
+  if dur>0 and GameRules and GameRules.GetGameTime then
+   self.endAt=GameRules:GetGameTime()+dur
+  end
+  local EM=GameRules and GameRules.WinterEncounters
+  self.hadActiveEncounter=(EM~=nil and EM.active~=nil and EM.active.active==true and EM.active.id=="winged")
+ end
 end
 function modifier_wc_tornado_cyclone:OnDestroy()
  if not IsServer() then return end
+ if self._aborted then return end
+ local src=self.sourceEnt
+ if not src or src:IsNull() or (src.IsAlive and not src:IsAlive()) then return end
+ if self.hadActiveEncounter then
+  local EM=GameRules and GameRules.WinterEncounters
+  if not EM or not EM.active or not EM.active.active or EM.active.id~="winged" then return end
+ end
+ local earlyDispel=false
+ if self.GetRemainingTime then
+  local rem=self:GetRemainingTime()
+  if type(rem)=="number" and rem>0.05 then earlyDispel=true end
+ end
+ if not earlyDispel and self.endAt and GameRules and GameRules.GetGameTime then
+  if GameRules:GetGameTime()<self.endAt-0.05 then earlyDispel=true end
+ end
+ if earlyDispel then return end
  local p=self:GetParent()
- if p and not p:IsNull() and p:IsAlive() and self.landDmg>0 then
-  ApplyDamage({victim=p,attacker=(self.sourceEnt and not self.sourceEnt:IsNull()) and self.sourceEnt or p,damage=self.landDmg,damage_type=DAMAGE_TYPE_MAGICAL})
+ if p and not p:IsNull() and p:IsAlive() and (self.landDmg or 0)>0 then
+  ApplyDamage({victim=p,attacker=src,damage=self.landDmg,damage_type=DAMAGE_TYPE_MAGICAL})
  end
 end
 function modifier_wc_tornado_cyclone:CheckState()
@@ -293,6 +342,8 @@ function M.init()
   "modifier_wc_troll_net_root",
   "modifier_wc_troll_thief_flee",
   "modifier_wc_tiny_grow_stage",
+  "modifier_wc_calling_slow",
+  "modifier_wc_spirit_siphon_slow",
   "modifier_wc_tornado_cyclone",
   "modifier_wc_hawk_slow",
   "modifier_wc_enc_helper_fly",

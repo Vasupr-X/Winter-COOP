@@ -1,8 +1,10 @@
-local C={zones={},units={"wolf","alpha","vhoul","blood","ghost","wraith","prophet"}}
+local C={zones={},siphons={},alphaAuras={},packBuffed={},units={"wolf","alpha","vhoul","blood","ghost","wraith","prophet"}}
 -- Experimental encounter tuning
 local cfg={captainAt=14,riteRadius=600,riteDelay=2.9,riteDamage=120,riteSilence=3,
- radius=340,step=100,growth=65,limit=740,duration=9,spirits=4,speed=1.6,
- hit=95,damage=65,silence=1.5,slow=-18,attackSlow=-30,period=12,siphonRange=480,
+ radius=340,maxRadius=2000,step=160,growth=75,shrink=90,limit=2000,duration=9,emptyFade=3.0,
+ spirits=4,maxSpirits=12,speed=1.6,
+ hit=95,damage=65,silence=1.5,slow=-15,attackSlow=-30,period=12,
+ siphonRange=480,siphonLeash=700,siphonDuration=5.0,siphonTick=0.25,siphonDps=40,siphonSlow=-15,siphonCd=10,
  aura=760,bonus=20,chance=25,weaken=-25,resist=-15,debuff=4}
 C.cfg=cfg
 local pm=ParticleManager
@@ -15,9 +17,25 @@ local art={portal="particles/items2_fx/teleport_start.vpcf",spirit=mu.."run_mode
  siphon="particles/units/heroes/hero_death_prophet/death_prophet_spiritsiphon.vpcf",
  frail="particles/units/heroes/hero_visage/visage_grave_chill_tgt.vpcf",
  alphaAura="particles/units/heroes/hero_lycan/lycan_howl_buff.vpcf",
- prophet="particles/units/heroes/hero_muerta/muerta_calling_aoe.vpcf",spawn="particles/items2_fx/teleport_end.vpcf"}
+ prophet="particles/units/heroes/hero_muerta/muerta_calling_aoe.vpcf",
+ callingIndicator="particles/units/heroes/hero_muerta/muerta_calling_aoe_indicator.vpcf",
+ spawn="particles/items2_fx/teleport_end.vpcf"}
 local function valid(u) return u and not u:IsNull() and u:IsAlive() end
-local function remove(p) pm:DestroyParticle(p,true) pm:ReleaseParticleIndex(p) end
+local function remove(p) if not p then return end pm:DestroyParticle(p,true) pm:ReleaseParticleIndex(p) end
+local function removeMod(h,name,owner)
+ if not h or h:IsNull() then return end
+ if h.FindModifierByName then
+  local m=h:FindModifierByName(name)
+  if m and (not m.IsNull or not m:IsNull()) then
+   local c=m.GetCaster and m:GetCaster() or nil
+   if not owner or c==nil or c==owner then
+    if m.Destroy then m:Destroy() elseif h.RemoveModifierByName then h:RemoveModifierByName(name) end
+   end
+  end
+  return
+ end
+ if h.RemoveModifierByName then h:RemoveModifierByName(name) end
+end
 local function effect(name,pos)
  local p=pm:CreateParticle(art[name],PATTACH_WORLDORIGIN,nil)
  pm:SetParticleControl(p,0,pos)
@@ -121,8 +139,8 @@ function C.setup(u,k)
  end
  if k=="alpha" then
   u:AddNewModifier(u,nil,"modifier_wc_bite",{})
-  local afx=pm:CreateParticle(art.alphaAura,PATTACH_ABSORIGIN_FOLLOW,u)
-  pm:ReleaseParticleIndex(afx)
+  if C.alphaAuras[u] then remove(C.alphaAuras[u]) C.alphaAuras[u]=nil end
+  C.alphaAuras[u]=pm:CreateParticle(art.alphaAura,PATTACH_ABSORIGIN_FOLLOW,u)
  elseif k=="wraith" then
   u:AddNewModifier(u,nil,"modifier_wc_bite",{})
  end
@@ -137,28 +155,113 @@ local function zone(u,h,t)
  if u.FaceTowards then u:FaceTowards(pos) end
  if u.StartGesture then pcall(function() u:StartGesture(ACT_DOTA_CAST_ABILITY_2) end) end
  local fx=effect(u.wc,pos)
+ local indicatorFx=nil
  pm:SetParticleControl(fx,1,Vector(radius,radius,radius))
  if blood then
   pm:SetParticleControl(fx,3,pos)
   u:EmitSound("Hero_Bloodseeker.BloodRite.Cast")
   EmitSoundOnLocationWithCaster(pos,"Hero_Bloodseeker.BloodRite",u)
  else
+  -- Note: muerta_calling_aoe_indicator.vpcf CP1 vector scaling requires L3/L4 VPK verification.
+  indicatorFx=effect("callingIndicator",pos)
+  pm:SetParticleControl(indicatorFx,1,Vector(radius,radius,radius))
   u:EmitSound("Hero_Muerta.Revenants.Cast")
   u:EmitSound("Hero_Muerta.Revenants")
  end
- local z={owner=u,pos=pos,r=radius,blood=blood,at=t,last=t,ends=t+(blood and cfg.riteDelay*1.5 or cfg.duration),fx=fx,spirits={},hits={}}
+ local z={owner=u,pos=pos,r=radius,blood=blood,at=t,last=t,ends=blood and (t+cfg.riteDelay*1.5) or nil,
+  emptySince=nil,fx=fx,indicatorFx=indicatorFx,spirits={},hits={},slowedHeroes={},silencedHeroes={},cleaned=false}
  table.insert(C.zones,z)
  if C.onZoneChange then pcall(C.onZoneChange,"created",z) end
  print("[WC] cast "..u.wc)
  return z
 end
 local function clean(z)
+ if not z or z.cleaned then return end
+ z.cleaned=true
  if C.onZoneChange then pcall(C.onZoneChange,"removed",z) end
- remove(z.fx)
- for _,e in ipairs(z.spirits) do if not e.hidden then remove(e.fx) remove(e.trail) end end
- if not z.blood and not z.owner:IsNull() then z.owner:StopSound("Hero_Muerta.Revenants") z.owner:EmitSound("Hero_Muerta.Revenants.End") end
+ if z.fx then remove(z.fx) z.fx=nil end
+ if z.indicatorFx then remove(z.indicatorFx) z.indicatorFx=nil end
+ for _,e in ipairs(z.spirits) do
+  if not e.hidden then
+   if e.fx then remove(e.fx) e.fx=nil end
+   if e.trail then remove(e.trail) e.trail=nil end
+   e.hidden=true
+  end
+ end
+ if not z.blood then
+  for h in pairs(z.slowedHeroes or {}) do
+   removeMod(h,"modifier_wc_calling_slow",z.owner)
+   removeMod(h,"modifier_wc_chill",z.owner)
+  end
+  for h in pairs(z.silencedHeroes or {}) do
+   removeMod(h,"modifier_silence",z.owner)
+  end
+  if z.owner and not z.owner:IsNull() then
+   z.owner:StopSound("Hero_Muerta.Revenants")
+   z.owner:EmitSound("Hero_Muerta.Revenants.End")
+  end
+ end
+ z.slowedHeroes={}
+ z.silencedHeroes={}
 end
-function C.clear() for _,z in ipairs(C.zones) do clean(z) end C.zones={} end
+local function cleanSiphon(s)
+ if not s or s.cleaned then return end
+ s.cleaned=true
+ if s.fx then remove(s.fx) s.fx=nil end
+ if s.target and not s.target:IsNull() then
+  if s.target.StopSound then s.target:StopSound("Hero_DeathProphet.SpiritSiphon.Target") end
+  removeMod(s.target,"modifier_wc_spirit_siphon_slow",s.owner)
+  removeMod(s.target,"modifier_death_prophet_spirit_siphon_slow",s.owner)
+ end
+end
+local function startSiphon(u,h,t)
+ if not valid(u) or not valid(h) then return nil end
+ for i=#C.siphons,1,-1 do
+  if C.siphons[i].owner==u then
+   cleanSiphon(C.siphons[i])
+   table.remove(C.siphons,i)
+  end
+ end
+ -- Note: death_prophet_spiritsiphon.vpcf CP0/CP1 attach_hitloc bindings require L3/L4 VPK verification.
+ local fx=pm:CreateParticle(art.siphon,PATTACH_POINT_FOLLOW,u)
+ if pm.SetParticleControlEnt then
+  pm:SetParticleControlEnt(fx,0,u,PATTACH_POINT_FOLLOW,"attach_hitloc",u:GetAbsOrigin(),true)
+  pm:SetParticleControlEnt(fx,1,h,PATTACH_POINT_FOLLOW,"attach_hitloc",h:GetAbsOrigin(),true)
+ else
+  pm:SetParticleControl(fx,0,u:GetAbsOrigin())
+  pm:SetParticleControl(fx,1,h:GetAbsOrigin())
+ end
+ if u.StartGesture then pcall(function() u:StartGesture(ACT_DOTA_CAST_ABILITY_3) end) end
+ if u.EmitSound then u:EmitSound("Hero_DeathProphet.SpiritSiphon.Cast") end
+ if h.EmitSound then h:EmitSound("Hero_DeathProphet.SpiritSiphon.Target") end
+ if h.AddNewModifier then
+  h:AddNewModifier(u,nil,"modifier_wc_spirit_siphon_slow",{duration=cfg.siphonDuration})
+ end
+ local a=u.FindAbilityByName and u:FindAbilityByName("death_prophet_spirit_siphon") or nil
+ if a then
+  if a.GetLevel and a:GetLevel()==0 then a:SetLevel(1) end
+  if a.StartCooldown then a:StartCooldown(cfg.siphonCd) end
+ end
+ local s={owner=u,target=h,ability=a,fx=fx,at=t,ends=t+cfg.siphonDuration,nextDrain=t+cfg.siphonTick,cleaned=false}
+ table.insert(C.siphons,s)
+ u.nextSiphon=t+cfg.siphonCd
+ return s
+end
+function C.clear()
+ for _,z in ipairs(C.zones) do clean(z) end
+ C.zones={}
+ for _,s in ipairs(C.siphons) do cleanSiphon(s) end
+ C.siphons={}
+ for wolf,afx in pairs(C.alphaAuras) do
+  remove(afx)
+  C.alphaAuras[wolf]=nil
+ end
+ C.alphaAuras={}
+ for u in pairs(C.packBuffed) do
+  removeMod(u,"modifier_wc_pack",nil)
+ end
+ C.packBuffed={}
+end
 local function strike(z,h)
  if z.blood then
   pm:ReleaseParticleIndex(effect("bloodImpact",h:GetAbsOrigin()))
@@ -167,11 +270,14 @@ local function strike(z,h)
   h:EmitSound("Hero_Muerta.Revenants.Damage.Hero")
  end
  ApplyDamage({victim=h,attacker=z.owner,damage=z.blood and cfg.riteDamage or cfg.damage,damage_type=z.blood and DAMAGE_TYPE_PURE or DAMAGE_TYPE_MAGICAL})
- if valid(h) then h:AddNewModifier(z.owner,nil,"modifier_silence",{duration=z.blood and cfg.riteSilence or cfg.silence}) end
+ if valid(h) then
+  h:AddNewModifier(z.owner,nil,"modifier_silence",{duration=z.blood and cfg.riteSilence or cfg.silence})
+  if not z.blood and z.silencedHeroes then z.silencedHeroes[h]=true end
+ end
 end
 local function divert(e,p,target,source)
  local fx,trail=e.fx,e.trail
- e.spent=true e.hidden=true
+ e.spent=true e.hidden=true e.fx=nil e.trail=nil
  local X=require("winter.pack_common")
  local last=X.now()
  X.timer(source,0,function()
@@ -192,11 +298,36 @@ local function divert(e,p,target,source)
  end,function() remove(fx) remove(trail) end)
 end
 function C.tick(team,t)
+ for wolf,afx in pairs(C.alphaAuras) do
+  if not valid(wolf) then
+   remove(afx)
+   C.alphaAuras[wolf]=nil
+  end
+ end
+ for u in pairs(C.packBuffed) do
+  if not valid(u) then C.packBuffed[u]=nil end
+ end
+ for i=#C.siphons,1,-1 do
+  local s=C.siphons[i]
+  local ownerAlive=valid(s.owner)
+  local targetAlive=valid(s.target)
+  local dist=(ownerAlive and targetAlive) and (s.target:GetAbsOrigin()-s.owner:GetAbsOrigin()):Length2D() or math.huge
+  if not ownerAlive or not targetAlive or dist>cfg.siphonLeash or t>=s.ends then
+   cleanSiphon(s)
+   table.remove(C.siphons,i)
+  elseif t>=s.nextDrain then
+   s.nextDrain=s.nextDrain+cfg.siphonTick
+   local dmg=cfg.siphonDps*cfg.siphonTick
+   ApplyDamage({victim=s.target,attacker=s.owner,damage=dmg,damage_type=DAMAGE_TYPE_MAGICAL})
+   if valid(s.owner) and s.owner.Heal then s.owner:Heal(dmg,s.ability) end
+  end
+ end
  for i=#C.zones,1,-1 do
   local z=C.zones[i]
   local inside=false
+  local insideNow={}
   if valid(z.owner) then
-   if z.blood and t>=z.ends then
+   if z.blood and z.ends and t>=z.ends then
     local ex=effect("bloodExplode",z.pos)
     pm:SetParticleControl(ex,1,Vector(z.r,z.r,z.r))
     pm:ReleaseParticleIndex(ex)
@@ -205,19 +336,51 @@ function C.tick(team,t)
    for _,h in pairs(team) do
     if valid(h) and (h:GetAbsOrigin()-z.pos):Length2D()<=z.r then
      inside=true
-     if not z.blood then h:AddNewModifier(z.owner,nil,"modifier_wc_chill",{duration=.3})
-     elseif t>=z.ends then strike(z,h) end
+     if not z.blood then
+      insideNow[h]=true
+      z.slowedHeroes[h]=true
+      h:AddNewModifier(z.owner,nil,"modifier_wc_calling_slow",{duration=.35})
+     elseif z.ends and t>=z.ends then
+      strike(z,h)
+     end
+    end
+   end
+   if not z.blood then
+    for h in pairs(z.slowedHeroes) do
+     if not insideNow[h] then
+      removeMod(h,"modifier_wc_calling_slow",z.owner)
+      z.slowedHeroes[h]=nil
+     end
+    end
+    if inside then
+     z.emptySince=nil
+     z.ends=nil
+    elseif not z.emptySince then
+     z.emptySince=t
+     z.ends=t+cfg.emptyFade
     end
    end
   end
-  if not valid(z.owner) or t>=z.ends then clean(z) table.remove(C.zones,i)
+  if not valid(z.owner) or (z.ends and t>=z.ends) then
+   clean(z)
+   table.remove(C.zones,i)
   elseif not z.blood then
-   z.r=math.max(cfg.radius,math.min(cfg.limit,z.r+(inside and 1 or -1)*cfg.growth*(t-z.last)))
+   local dt=math.max(0,t-z.last)
+   local maxR=cfg.maxRadius or cfg.limit
+   local delta=inside and (cfg.growth*dt) or (-cfg.shrink*dt)
+   z.r=math.max(cfg.radius,math.min(maxR,z.r+delta))
    z.last=t
-   if C.onZoneChange and math.abs(z.r-(z.lastSyncR or 0))>=12 then z.lastSyncR=z.r pcall(C.onZoneChange,"updated",z) end
+   if C.onZoneChange and (math.abs(z.r-(z.lastSyncR or 0))>=12 or z.r==maxR) then
+    z.lastSyncR=z.r
+    pcall(C.onZoneChange,"updated",z)
+   end
    pm:SetParticleControl(z.fx,1,Vector(z.r,z.r,z.r))
-   local n=cfg.spirits+math.floor((z.r-cfg.radius)/cfg.step)
-   while #z.spirits>n do local old=table.remove(z.spirits) if not old.hidden then remove(old.fx) remove(old.trail) end end
+   if z.indicatorFx then pm:SetParticleControl(z.indicatorFx,1,Vector(z.r,z.r,z.r)) end
+   local n=math.min(cfg.maxSpirits,cfg.spirits+math.floor((z.r-cfg.radius)/cfg.step))
+   while #z.spirits>n do
+    local old=table.remove(z.spirits)
+    if not old.hidden then remove(old.fx) remove(old.trail) old.fx=nil old.trail=nil old.hidden=true end
+   end
    for j=1,n do
     local e=z.spirits[j]
     local phase=(j-1)*math.pi*2/n
@@ -233,7 +396,7 @@ function C.tick(team,t)
     if target then divert(e,prev,target,source) end
     e.prev=v
     if e.spent and not e.hidden then
-     remove(e.fx) remove(e.trail) e.hidden=true
+     remove(e.fx) remove(e.trail) e.fx=nil e.trail=nil e.hidden=true
     end
     if not e.spent then
     pm:SetParticleControl(e.fx,0,v) pm:SetParticleControlForward(e.fx,0,f)
@@ -248,16 +411,30 @@ end
 function C.order(u,h,range,foes)
  local t=GameRules:GetGameTime()
  if u.wc=="alpha" then
-  for _,v in ipairs(foes) do if valid(v) and (v:GetAbsOrigin()-u:GetAbsOrigin()):Length2D()<cfg.aura then v:AddNewModifier(v,nil,"modifier_wc_pack",{duration=1}) end end
+  for _,v in ipairs(foes) do
+   if valid(v) and (v:GetAbsOrigin()-u:GetAbsOrigin()):Length2D()<cfg.aura then
+    v:AddNewModifier(u,nil,"modifier_wc_pack",{duration=1})
+    C.packBuffed[v]=true
+   end
+  end
  end
  if not u.captain then return false end
  if u:IsStunned() or u:IsSilenced() or u:IsChanneling() then return true end
  local blood=u.wc=="blood"
- local a=u:FindAbilityByName(blood and "bloodseeker_bloodrage" or "death_prophet_spirit_siphon")
- if a and a:IsFullyCastable() and ((blood and not u.raged and u:GetHealthPercent()<=50) or (not blood and range<cfg.siphonRange)) then
-  u:CastAbilityOnTarget(blood and u or h,a,-1)
-  if blood then u.raged=true u:EmitSound("Hero_Bloodseeker.BloodRage") end
-  return true
+ if blood then
+  local a=u:FindAbilityByName("bloodseeker_bloodrage")
+  if a and a:IsFullyCastable() and not u.raged and u:GetHealthPercent()<=50 then
+   u:CastAbilityOnTarget(u,a,-1)
+   u.raged=true u:EmitSound("Hero_Bloodseeker.BloodRage")
+   return true
+  end
+ else
+  local hasSiphon=false
+  for _,s in ipairs(C.siphons) do if s.owner==u then hasSiphon=true break end end
+  if not hasSiphon and range<cfg.siphonRange and t>=(u.nextSiphon or 0) and valid(h) then
+   startSiphon(u,h,t)
+   return true
+  end
  end
  if t>=u.nextSpell then zone(u,h,t) u.nextSpell=t+cfg.period end
  return false
@@ -270,15 +447,23 @@ end
 function C.forceCaptainSpell(u,target)
  if not valid(u) then return false,"Капитан не найден или мёртв" end
  local blood=u.wc=="blood"
- local a=u:FindAbilityByName(blood and "bloodseeker_bloodrage" or "death_prophet_spirit_siphon")
- if not a then return false,"Способность не найдена" end
- if a:GetLevel()==0 then a:SetLevel(1) end
- a:EndCooldown()
- if a.RefreshCharges then pcall(a.RefreshCharges,a) end
- local dst=blood and u or target
- if not valid(dst) then return false,"Нет живой цели для способности" end
- u:CastAbilityOnTarget(dst,a,-1)
- if blood then u.raged=true u:EmitSound("Hero_Bloodseeker.BloodRage") end
- return true,"Применено: "..a:GetAbilityName()
+ local a=u.FindAbilityByName and u:FindAbilityByName(blood and "bloodseeker_bloodrage" or "death_prophet_spirit_siphon") or nil
+ if blood then
+  if not a then return false,"Способность не найдена" end
+  if a:GetLevel()==0 then a:SetLevel(1) end
+  a:EndCooldown()
+  if a.RefreshCharges then pcall(a.RefreshCharges,a) end
+  u:CastAbilityOnTarget(u,a,-1)
+  u.raged=true u:EmitSound("Hero_Bloodseeker.BloodRage")
+  return true,"Применено: "..a:GetAbilityName()
+ end
+ if not valid(target) then return false,"Нет живой цели для способности" end
+ if a then
+  if a:GetLevel()==0 then a:SetLevel(1) end
+  a:EndCooldown()
+  if a.RefreshCharges then pcall(a.RefreshCharges,a) end
+ end
+ startSiphon(u,target,GameRules:GetGameTime())
+ return true,"Применено: death_prophet_spirit_siphon"
 end
 return C

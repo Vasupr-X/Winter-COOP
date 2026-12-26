@@ -4,6 +4,7 @@
 -- that swoop for damage + 50% slow instead of stun; killing Main Hawk destroys the flock).
 local E=require("winter.encounters.common")
 local Registry=require("winter.encounters.registry")
+local ArenaCfg=require("winter.arena_cfg")
 
 local Winged={
  cfg={
@@ -16,6 +17,7 @@ local Winged={
    cooldown=13.0,         -- П/В
    duration=7.0,          -- П/В: длительность поддержания торнадо
    speed=225,             -- П/В: медленно преследует героев
+   turnRate=5.5,          -- П/В: плавный доворот (рад/с) к ближайшему живому герою
    radius=155,            -- П/В
    liftDuration=1.7,      -- П/В: подъём в воздух как Tornado Invoker
    damage=135,            -- П/В: урон при приземлении
@@ -36,7 +38,7 @@ local Winged={
   assets={
    units={"npc_winter_wildwing_small","npc_winter_wildwing_ripper","npc_winter_hawk_main","npc_winter_hawk_minion"},
    particles={
-    tornado="particles/units/heroes/hero_invoker/invoker_tornado.vpcf",
+    tornado="particles/neutral_fx/tornado_ambient.vpcf",
     cyclone="particles/units/heroes/hero_invoker/invoker_tornado_child.vpcf",
     diveImpact="particles/units/heroes/hero_beastmaster/beastmaster_call_bird.vpcf",
    },
@@ -72,11 +74,52 @@ end
 -- Runtime Abilities: Wildwing Ripper Tornado & Main Hawk Orbiting Flock
 -- =========================================================================
 
+local function findNearestHeroToPoint(teamNum,pos)
+ local best,bestD=nil,math.huge
+ for _,h in ipairs(E.findOpposingHeroes(teamNum,pos,nil)) do
+  local d=E.dist2D(pos,E.getPos(h))
+  if d<bestD then bestD=d best=h end
+ end
+ return best,bestD
+end
+
+local function steerHeading(cur,desired,maxTurn)
+ local a0=math.atan2(cur.y or 0,cur.x or 1)
+ local a1=math.atan2(desired.y or 0,desired.x or 1)
+ local diff=a1-a0
+ while diff>math.pi do diff=diff-math.pi*2 end
+ while diff<-math.pi do diff=diff+math.pi*2 end
+ local nextA=(math.abs(diff)<=maxTurn) and a1 or (a0+(diff>0 and maxTurn or -maxTurn))
+ return {x=math.cos(nextA),y=math.sin(nextA),z=0}
+end
+
+local function abortCyclone(h)
+ if not E.isValid(h) then return end
+ if h.FindModifierByName then
+  local m=h:FindModifierByName("modifier_wc_tornado_cyclone")
+  if m and (not m.IsNull or not m:IsNull()) then
+   m._aborted=true
+   if m.Destroy then m:Destroy() elseif h.RemoveModifierByName then h:RemoveModifierByName("modifier_wc_tornado_cyclone") end
+  end
+ elseif h.RemoveModifierByName then
+  h:RemoveModifierByName("modifier_wc_tornado_cyclone")
+ end
+end
+
 local function destroyTornado(rec,reason)
  if not rec or rec.dead then return end
  rec.dead=true
  if rec.cancel then pcall(rec.cancel) rec.cancel=nil end
+ if reason=="clear_all" or reason=="stopped" or reason=="abort" then
+  for h in pairs(rec.liftedHeroes or {}) do abortCyclone(h) end
+ end
+ rec.liftedHeroes={}
  E.cutParticle(rec.fx)
+ rec.fx=nil
+ E.stopSound(C.assets.sounds.tornadoCast,rec.dummy or rec.owner)
+ if E.isValid(rec.owner) then E.stopSound(C.assets.sounds.tornadoCast,rec.owner) end
+ if E.isValid(rec.dummy) and UTIL_Remove then pcall(UTIL_Remove,rec.dummy) end
+ rec.dummy=nil
  local EM=E.getEM()
  if rec.hazardId and EM and EM.objects then EM:removeHazard(rec.hazardId,reason or "tornado_ended") end
  if E.isValid(rec.owner) then rec.owner.wcBusy=false end
@@ -90,11 +133,31 @@ function Winged.castTornado(ripper)
  if ripper.Stop then ripper:Stop() end
  if ripper.StartGesture then pcall(function() ripper:StartGesture(ACT_DOTA_CHANNEL_ABILITY_1) end) end
 
+ local teamNum=ripper.GetTeamNumber and ripper:GetTeamNumber() or DOTA_TEAM_BADGUYS
  local pos=E.groundPos(E.getPos(ripper),ripper)
- local fx=E.createParticle(C.assets.particles.tornado,pos,nil,C.tornado.radius)
- E.playSound(C.assets.sounds.tornadoCast,ripper,pos)
+ local initTarget=findNearestHeroToPoint(teamNum,pos)
+ local initHeading=initTarget and E.flatDir(pos,E.getPos(initTarget)) or {x=1,y=0,z=0}
 
- local rec={owner=ripper,pos={x=pos.x or 0,y=pos.y or 0,z=pos.z or 0},fx=fx,hits={},dead=false,endsAt=E.now()+C.tornado.duration}
+ -- Note: native npc_dota_enraged_wildkin_tornado scale & tornado_ambient.vpcf attach behavior require L3/L4 verification.
+ local dummy=CreateUnitByName and CreateUnitByName("npc_dota_enraged_wildkin_tornado",E.toVector(pos),false,ripper,ripper,teamNum) or nil
+ if E.isValid(dummy) then
+  if dummy.RemoveAbility and dummy.HasAbility and dummy:HasAbility("tornado_tempest") then
+   pcall(dummy.RemoveAbility,dummy,"tornado_tempest")
+  elseif dummy.FindAbilityByName then
+   local ta=dummy:FindAbilityByName("tornado_tempest")
+   if ta and ta.SetLevel then pcall(ta.SetLevel,ta,0) end
+  end
+  if dummy.AddNewModifier then dummy:AddNewModifier(ripper,nil,"modifier_wc_enc_helper_fly",{}) end
+  if dummy.SetForwardVector then dummy:SetForwardVector(E.toVector(initHeading)) end
+ else
+  dummy=nil
+ end
+
+ local fx=E.createParticle(C.assets.particles.tornado,pos,dummy,nil)
+ E.playSound(C.assets.sounds.tornadoCast,dummy or ripper,pos)
+
+ local rec={owner=ripper,dummy=dummy,pos={x=pos.x or 0,y=pos.y or 0,z=pos.z or 0},
+  heading=initHeading,target=initTarget,fx=fx,hits={},liftedHeroes={},dead=false,endsAt=E.now()+C.tornado.duration}
  local EM=E.getEM()
  if EM and EM.objects then
   local hz=EM:registerHazard({
@@ -117,18 +180,31 @@ function Winged.castTornado(ripper)
   end
   local dt=math.max(0.01,math.min(0.15,t-lastT))
   lastT=t
-  local target=E.findNearestHero(ripper,1600)
+  local target,targetDist=findNearestHeroToPoint(teamNum,rec.pos)
+  rec.target=target
   if target then
-   local dir=E.flatDir(rec.pos,E.getPos(target))
-   local nextP=E.groundPos({x=rec.pos.x+dir.x*C.tornado.speed*dt,y=rec.pos.y+dir.y*C.tornado.speed*dt,z=rec.pos.z},nil)
-   rec.pos={x=nextP.x or rec.pos.x,y=nextP.y or rec.pos.y,z=nextP.z or rec.pos.z or 0}
-   if rec.fx and ParticleManager then ParticleManager:SetParticleControl(rec.fx,0,E.toVector(rec.pos)) end
-   if rec.hazardId and EM and EM.objects then EM.objects:updateHazard(rec.hazardId,{pos=rec.pos}) end
+   if targetDist>1 then
+    local desired=E.flatDir(rec.pos,E.getPos(target))
+    rec.heading=steerHeading(rec.heading,desired,(C.tornado.turnRate or 5.5)*dt)
+   end
+   local curEM=E.getEM()
+   local center=(curEM and curEM.arena and curEM.arena.center) or {x=0,y=0,z=0}
+   local rawNext={x=rec.pos.x+rec.heading.x*C.tornado.speed*dt,y=rec.pos.y+rec.heading.y*C.tornado.speed*dt,z=rec.pos.z}
+   local clamped=ArenaCfg.clampPointToCourt(center,rawNext)
+   local nextP=E.groundPos(clamped,nil)
+   rec.pos={x=nextP.x or clamped.x or rec.pos.x,y=nextP.y or clamped.y or rec.pos.y,z=nextP.z or rec.pos.z or 0}
+   if E.isValid(rec.dummy) then
+    if rec.dummy.SetAbsOrigin then rec.dummy:SetAbsOrigin(E.toVector(rec.pos)) end
+    if rec.dummy.SetForwardVector then rec.dummy:SetForwardVector(E.toVector(rec.heading)) end
+   elseif rec.fx and ParticleManager then
+    ParticleManager:SetParticleControl(rec.fx,0,E.toVector(rec.pos))
+   end
+   if rec.hazardId and curEM and curEM.objects then curEM.objects:updateHazard(rec.hazardId,{pos=rec.pos}) end
   end
-  local teamNum=ripper.GetTeamNumber and ripper:GetTeamNumber() or DOTA_TEAM_BADGUYS
   for _,h in ipairs(E.findOpposingHeroes(teamNum,rec.pos,C.tornado.radius)) do
    if (rec.hits[h] or 0)<=t and not (h.HasModifier and h:HasModifier("modifier_wc_tornado_cyclone")) then
     rec.hits[h]=t+C.tornado.heroRehitCd
+    rec.liftedHeroes[h]=true
     if h.AddNewModifier then
      h:AddNewModifier(ripper,nil,"modifier_wc_tornado_cyclone",{duration=C.tornado.liftDuration,damage=C.tornado.damage})
     end
@@ -318,6 +394,7 @@ end
 
 function Winged.precache(ctx)
  for _,u in ipairs(C.assets.units) do PrecacheUnitByNameSync(u,ctx) end
+ PrecacheUnitByNameSync("npc_dota_enraged_wildkin_tornado",ctx)
  for _,p in pairs(C.assets.particles) do PrecacheResource("particle",p,ctx) end
  for _,s in ipairs(C.assets.soundfiles) do PrecacheResource("soundfile",s,ctx) end
 end
