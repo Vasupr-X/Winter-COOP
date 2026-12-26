@@ -907,8 +907,35 @@ local function spawnArenaForest(ctx,world)
  local createdModel,createdFallback,gridFound,failed=0,0,0,0
  local modelErrLogged,fbErrLogged=0,0
  local trackedHandles={}
+ local pendingGridBind={}
  local matchR=C.forest.treeCutMatchRadius or 72
  local spawnTime=now()
+
+ local function registerForestTree(ent,gp,p,isGridFound,isFallback,isIndexed)
+  trackedHandles[ent]=true
+  local idx=#ctx.forestTrees+1
+  local id="treant_tree_"..idx
+  local rec={
+   id=id,
+   entity=ent,
+   pos={x=gp.x or p.x,y=gp.y or p.y,z=gp.z or p.z or 0},
+   alive=true,
+   enchanted=false,
+   entSpawned=false,
+   spawnedAt=now(),
+   gridIndexed=isIndexed,
+  }
+  ctx.forestTrees[idx]=rec
+  ctx.treeById[id]=rec
+  if isGridFound then
+   gridFound=gridFound+1
+  elseif isFallback then
+   createdFallback=createdFallback+1
+  else
+   createdModel=createdModel+1
+  end
+  return rec
+ end
 
  for _,p in ipairs(positions) do
   local gp=groundPos(p,nil)
@@ -916,10 +943,13 @@ local function spawnArenaForest(ctx,world)
   local gridIndexed=false
   local foundViaGrid=false
   local usedFallback=false
+  local allowFallback=(CreateTempTreeWithModel==nil)
+  local deferredBind=false
 
   if CreateTempTreeWithModel then
    local ok,res=pcall(CreateTempTreeWithModel,gp,C.forest.treeDuration,C.assets.models.ordinaryTree)
    if not ok then
+    allowFallback=true
     if modelErrLogged<5 then
      print(string.format("[WC][Treant] CreateTempTreeWithModel error at (%.0f,%.0f,%.0f): %s",gp.x or 0,gp.y or 0,gp.z or 0,tostring(res)))
      modelErrLogged=modelErrLogged+1
@@ -934,11 +964,16 @@ local function spawnArenaForest(ctx,world)
      ent=probed
      foundViaGrid=true
      gridIndexed=true
+    else
+     -- CreateTempTreeWithModel succeeded (ok==true) but GridNav may not have indexed the tree on frame 0;
+     -- defer a single 1-tick scan instead of spawning a duplicate untracked CreateTempTree.
+     pendingGridBind[#pendingGridBind+1]={gp=gp,p=p}
+     deferredBind=true
     end
    end
   end
 
-  if not ent and CreateTempTree then
+  if not ent and allowFallback and CreateTempTree then
    local ok,res=pcall(CreateTempTree,gp,C.forest.treeDuration)
    if not ok then
     if fbErrLogged<5 then
@@ -961,39 +996,48 @@ local function spawnArenaForest(ctx,world)
   end
 
   if ent then
-   if foundViaGrid then
-    gridFound=gridFound+1
-   elseif usedFallback then
-    createdFallback=createdFallback+1
-   else
-    createdModel=createdModel+1
-   end
    if not foundViaGrid then
     gridIndexed=isTreeInGridNav(gp,ent,matchR)
    end
-   trackedHandles[ent]=true
-   local idx=#ctx.forestTrees+1
-   local id="treant_tree_"..idx
-   local rec={
-    id=id,
-    entity=ent,
-    pos={x=gp.x or p.x,y=gp.y or p.y,z=gp.z or p.z or 0},
-    alive=true,
-    enchanted=false,
-    entSpawned=false,
-    spawnedAt=spawnTime,
-    gridIndexed=gridIndexed,
-   }
-   ctx.forestTrees[idx]=rec
-   ctx.treeById[id]=rec
-  else
+   local rec=registerForestTree(ent,gp,p,foundViaGrid,usedFallback,gridIndexed)
+   rec.spawnedAt=spawnTime
+  elseif not deferredBind then
    failed=failed+1
   end
  end
 
+ if #pendingGridBind>0 then
+  runTimer(ctx,0.05,function()
+   local bound,missing=0,0
+   for _,item in ipairs(pendingGridBind) do
+    local probed=findSpawnedTreeAt(item.gp,trackedHandles,64)
+    if probed then
+     registerForestTree(probed,item.gp,item.p,true,false,true)
+     bound=bound+1
+    else
+     missing=missing+1
+    end
+   end
+   print(string.format(
+    "[WC][Treant] deferred grid bind profile=%s pending=%d bound=%d missing=%d total=%d",
+    tostring(bounds.profileId),#pendingGridBind,bound,missing,#ctx.forestTrees
+   ))
+   if ctx.manager and ctx.manager.events then
+    ctx.manager.events:emit("treant_forest_deferred_bind",{
+     profile=bounds.profileId,
+     pending=#pendingGridBind,
+     bound=bound,
+     missing=missing,
+     count=#ctx.forestTrees,
+    })
+   end
+   return nil
+  end)
+ end
+
  print(string.format(
-  "[WC][Treant] forest spawned profile=%s positions=%d createdModel=%d createdFallback=%d gridFound=%d failed=%d center=(%.0f,%.0f,%.0f)",
-  tostring(bounds.profileId),#positions,createdModel,createdFallback,gridFound,failed,
+  "[WC][Treant] forest spawned profile=%s positions=%d createdModel=%d createdFallback=%d gridFound=%d pendingBind=%d failed=%d center=(%.0f,%.0f,%.0f)",
+  tostring(bounds.profileId),#positions,createdModel,createdFallback,gridFound,#pendingGridBind,failed,
   centerVec.x or 0,centerVec.y or 0,centerVec.z or 0
  ))
 
@@ -1005,6 +1049,7 @@ local function spawnArenaForest(ctx,world)
    createdModel=createdModel,
    createdFallback=createdFallback,
    gridFound=gridFound,
+   pendingBind=#pendingGridBind,
    failed=failed,
   })
  end

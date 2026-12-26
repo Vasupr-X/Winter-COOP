@@ -1642,12 +1642,13 @@ do
                 assert(l[1].dir.y==-1 and l[1].a.y==st.cfg.north)
                 team[1]:SetAbsOrigin(Vector(st.cfg.laneSpacing*0.5,0,-128))
             else
-                assert(l[5].delay<l[4].delay)
+                local layer2Idx=1+4*math.ceil(2*st.cfg.squareRadii[1]/st.cfg.splitterLength)
+                assert(l[layer2Idx].delay<l[layer2Idx-1].delay)
                 team[1]:SetAbsOrigin(Vector(st.cfg.squareRadii[2],0,-128))
             end
             step(40)
             assert(#env.damageEvents==before,"early splitter")
-            local radialMax=(st.cfg.squareRadii and st.cfg.squareRadii[1] and (3*2*st.cfg.squareRadii[1]/st.cfg.splitSpeed+(st.cfg.layerGap or 0.55)+st.cfg.splitterWindup+(st.cfg.castPoint or 0.4))) or 0
+            local radialMax=(st.cfg.squareRadii and st.cfg.squareRadii[1] and (4*2*st.cfg.squareRadii[1]/st.cfg.splitSpeed+(st.cfg.layerGap or 0.55)+st.cfg.splitterWindup+(st.cfg.castPoint or 0.4))) or 0
             local lineMax=2*st.cfg.north/st.cfg.splitSpeed+st.cfg.splitterWindup+(st.cfg.castPoint or 0.4)
             step(math.max(190,math.ceil(math.max(radialMax,lineMax)/0.05)))
             assert(not st.split and not st.boss.wcBusy)

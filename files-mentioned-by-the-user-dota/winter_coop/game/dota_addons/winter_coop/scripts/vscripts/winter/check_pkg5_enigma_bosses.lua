@@ -735,6 +735,40 @@ local function runTests()
   end
   assert(sawLog and errMover._destroyed == true, "bh_mover must log wcOnBoundary error and still destroy")
   mgr:abort("enigma_bh_done")
+
+  -- A-M3: Stationary npc_dota_thinker (motion controller inactive in live Source 2) triggers manual BH movement fallback
+  mgr:start("boss_enigma", 1, env.now)
+  local stMan = assert(mgr.active.enigmaState)
+  env.resetFx()
+  local startX = lim - 450
+  assert(Enigma.castMovingBlackHole(mgr, stMan, makeVec(startX, 0, 128), makeVec(lim + 500, 0, 128)) == true)
+  local manLogs = {}
+  local savedPrint = _G.print
+  _G.print = function(...) manLogs[#manLogs + 1] = tostring((...)) end
+  env.advance(Enigma.CFG.blackHoleWindup + 0.65)
+  _G.print = savedPrint
+  local sawManualLog = false
+  for _, line in ipairs(manLogs) do
+   if line:find("engaging manual BH movement fallback", 1, true) then sawManualLog = true end
+  end
+  assert(sawManualLog, "Stationary thinker must log manual BH movement fallback engagement")
+  local manHoleFx = env.findFx("enigma_blackhole.vpcf")
+  assert(#manHoleFx == 1)
+  local manDummy = assert(manHoleFx[1].owner)
+  assert(manDummy:GetAbsOrigin().x > startX + 10, "Manual fallback must advance vortexDummy position smoothly")
+  assert(not manDummy:HasModifier("modifier_wc_enigma_bh_mover"), "Manual fallback must remove inactive mover modifier to prevent double movement")
+  local sawCp0Update, sawCp2Update = false, false
+  for _, cp in ipairs(env.cpCalls) do
+   if cp.id == manHoleFx[1].id and cp.val and cp.val.x > startX + 10 then
+    if cp.cp == 0 then sawCp0Update = true end
+    if cp.cp == 2 then sawCp2Update = true end
+   end
+  end
+  assert(sawCp0Update and sawCp2Update, "Manual fallback must update CP0 and CP2 alongside vortexDummy")
+  env.advance(4.0)
+  assert(#mgr.objects:getHazards({ kind = "enigma_black_hole" }) == 0, "Manual fallback BH must dissolve cleanly at courtLimit")
+  assert(env.liveFxCount() == 0 and #env.doubleDestroyed == 0)
+  mgr:abort("enigma_bh_manual_done")
  end
 
  -- =========================================================================
@@ -806,13 +840,17 @@ local function runTests()
   local perimList = env.findFx("darkmoon_generic_aoe.vpcf")
   assert(#perimList == 1, "Readable clamped gravity pull boundary FX missing")
   local wantPerimR = math.min(Enigma.CFG.scepterPullRadius, lim)
-  local sawPerimR = false
+  local sawPerimR, sawFieldR, sawRingsR = false, false, false
+  local fieldList = env.findFx("enigma_gravity_effect.vpcf")
+  local ringsList = env.findFx("enigma_gravity_effect_rings.vpcf")
   for _, cp in ipairs(env.cpCalls) do
-   if cp.id == perimList[1].id and cp.cp == 1 and cp.val and math.abs(cp.val.x - wantPerimR) < 1e-3 then
-    sawPerimR = true
+   if cp.cp == 1 and cp.val and math.abs(cp.val.x - wantPerimR) < 1e-3 then
+    if cp.id == perimList[1].id then sawPerimR = true end
+    if fieldList[1] and cp.id == fieldList[1].id then sawFieldR = true end
+    if ringsList[1] and cp.id == ringsList[1].id then sawRingsR = true end
    end
   end
-  assert(sawPerimR, "Gravity pull boundary FX radius must clamp to min(3750, courtLimit)=" .. tostring(wantPerimR))
+  assert(sawPerimR and sawFieldR and sawRingsR, "Gravity pull perimeter/field/rings FX radii must ALL equal min(3750, courtLimit)=" .. tostring(wantPerimR))
   local connList = env.findFx("enigma_black_hole_scepter_pull_debuff_connector.vpcf")
   assert(#connList == 1, "Connector FX must only attach to heroIn (<=3750u)")
   assert(connList[1].attach == PATTACH_POINT_FOLLOW, "Connector FX must use PATTACH_POINT_FOLLOW")

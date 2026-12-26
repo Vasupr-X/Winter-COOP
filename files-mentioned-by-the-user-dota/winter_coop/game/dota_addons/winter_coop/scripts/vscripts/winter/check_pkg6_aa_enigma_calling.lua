@@ -747,6 +747,35 @@ local function testEnigma()
   assert(st.merging == false and liveFxCount() == 0 and not heroIn:HasModifier("modifier_wc_enigma_scepter_pull"),
    "Boss death must clean pull field FX and modifier immediately")
   mgr:abort("pkg6_enigma_done")
+
+  -- A-M2 parity check on inner_5280 (courtLimit=2440 < 3750): ringsFx, fieldFx, perimeterFx, AND pull radius ALL equal 2440!
+  ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+  local innerLim = ArenaCfg.courtLimit()
+  assert(innerLim == 2440, "Expected inner_5280 courtLimit=2440, got " .. tostring(innerLim))
+  local hIn2 = makeUnit("npc_dota_hero_sven", makeVec(innerLim - 50, 0, 128), DOTA_TEAM_GOODGUYS, true, 0)
+  local hOut2 = makeUnit("npc_dota_hero_lina", makeVec(innerLim + 100, 0, 128), DOTA_TEAM_GOODGUYS, true, 1)
+  local mgr2 = Manager.new({ timeFn = function() return env.now end })
+  mgr2:bind({ arena = arena, combat = Combat, run = Run, runState = Run.new(), team = { [0] = hIn2, [1] = hOut2 } })
+  mgr2:start("boss_enigma", 2, env.now)
+  local st2 = assert(mgr2.active.enigmaState)
+  st2.boss:SetAbsOrigin(makeVec(0, 0, 128))
+  for i = 1, 10 do Enigma.spawnEidolon(mgr2, st2, makeVec((i - 5) * 30, 0, 128), false) end
+  env.createdFx = {}
+  assert(Enigma.tryEidolonMerge(mgr2, st2) == true)
+  assert(hIn2:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero inside inner_5280 effective pullR must be pulled")
+  assertNear(hIn2:FindModifierByName("modifier_wc_enigma_scepter_pull")._kv.radius, innerLim, 1e-3, "scepter_pull kv.radius must equal courtLimit on inner_5280")
+  assert(not hOut2:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero outside inner_5280 effective pullR (2540 > 2440) must NOT be pulled")
+  local iField, iRings, iPerim, iConn = false, false, false, 0
+  for _, fx in ipairs(env.createdFx) do
+   if fx.path == Enigma.ASSETS.scepterFieldFx and fx.cps[1] and math.abs(fx.cps[1].x - innerLim) < 1e-3 then iField = true
+   elseif fx.path == Enigma.ASSETS.scepterRingsFx and fx.cps[1] and math.abs(fx.cps[1].x - innerLim) < 1e-3 then iRings = true
+   elseif fx.path == Enigma.ASSETS.telegraphFx and fx.cps[1] and math.abs(fx.cps[1].x - innerLim) < 1e-3 then iPerim = true
+   elseif fx.path == Enigma.ASSETS.scepterConnectorFx then iConn = iConn + 1 end
+  end
+  assert(iField and iRings and iPerim, "inner_5280 fieldFx, ringsFx, AND perimeterFx CP1 must all equal 2440")
+  assert(iConn == 1, "Only hero inside inner_5280 pullR should get connector FX, got " .. tostring(iConn))
+  mgr2:abort("pkg6_enigma_inner_done")
+  assert(liveFxCount() == 0 and #env.doubleDestroyed == 0)
  end)
  restore(origG, origLoaded)
  assert(ok, err)

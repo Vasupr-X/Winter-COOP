@@ -24,7 +24,11 @@ local function run()
  local origin=Vector(0,0,128)
  assert(#split.build(effEtCfg,origin,origin,"single_line")==4*math.ceil(2*effEtCfg.north/effEtCfg.splitterLength))
  assert(#split.build(effEtCfg,origin,origin,"cross_split")==4)
- assert(#split.build(effEtCfg,origin,origin,"radial_fissure")==4*#effEtCfg.squareRadii)
+ local expectedRadial=0
+ for _,r in ipairs(effEtCfg.squareRadii) do
+  expectedRadial=expectedRadial+4*math.ceil(2*r/effEtCfg.splitterLength)
+ end
+ assert(#split.build(effEtCfg,origin,origin,"radial_fissure")==expectedRadial)
  assert(AA.miniBlastCountForHp(95) == 1 and AA.miniBlastCountForHp(50) == 3 and AA.miniBlastCountForHp(10) == 5, "AA Mini Ice Blasts must scale 1..5")
  assert(Razor.computeChainDamage(400, 1) == 400 and Razor.computeChainDamage(400, 4) == 100, "Razor Chained Basic Attack must redistribute D / N")
 
