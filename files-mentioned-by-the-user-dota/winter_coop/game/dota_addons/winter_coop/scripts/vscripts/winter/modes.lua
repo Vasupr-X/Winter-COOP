@@ -165,7 +165,22 @@ local function land(m,reason)
  if X.valid(s.e) then s.e:SetHidden(false) s.e:SetActivated(true) end
  if X.valid(s.a) then s.a:SetHidden(true) end
  for a in pairs(s.saved) do if X.valid(a) then a:SetActivated(true) a:SetHidden(false) end end
- if X.live(h) then FindClearSpaceForUnit(h,s.p,true) X.pop("blastBat",h:GetAbsOrigin(),220) end
+ if X.live(h) then
+  FindClearSpaceForUnit(h,s.p,true)
+  local p=h:GetAbsOrigin()
+  if ParticleManager and ParticleManager.CreateParticle and X.fx and X.fx.blastBat then
+   local blastFx=ParticleManager:CreateParticle(X.fx.blastBat,PATTACH_WORLDORIGIN,nil)
+   if blastFx~=nil then
+    if ParticleManager.SetParticleControl then
+     ParticleManager:SetParticleControl(blastFx,3,p)
+     ParticleManager:SetParticleControl(blastFx,5,p)
+    end
+    local okTr,tr=pcall(require,"winter.trace")
+    if okTr and tr and tr.particlePop then tr.particlePop(blastFx,"blastBat",X.fx.blastBat,nil,p,220) end
+    if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(blastFx) end
+   end
+  end
+ end
  if reason~="cleanup" and F.sync and m.on then F.sync(m,nil,h,m.on) end
 end
 local prevCleanup=F.cleanup

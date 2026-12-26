@@ -1,44 +1,51 @@
 # Winter Coop — Актуальная точка передачи (`dev/r7-trunk`)
 
 - **Единая рабочая основа (`ACTIVE_BASE`):** `dev/r7-trunk` (`main` не изменялся, остаётся на `f38d2b796445f9e38dc33f10aef3b407de8aa69d`).
-- **Текущий приоритет (решение владельца 26.12.2026):** **Package 7 и накопленный игровой контент на клиент НЕ устанавливать!**
-  - Владелец утвердил: (1) официальный `Source2Viewer-CLI`, (2) официальный `Source2Viewer` GUI + малый практический пилот визуального предпросмотра (3–5 образцов, без преждевременной большой автоматизации), (3) изолированный Этап B (технические проверки портретов, экипировки, `F6` Panorama Debugger и нативных API без изменения основной установленной сборки и без игрового прохождения), (4) **Вариант A для Ogre Duo** (уже реализован ниже).
-  - **Сначала** Codex передаёт по SSH уже собранные локальные материалы (`214/233` частиц, `255/255` моделей, `41/41` проблемных частиц, `128/128` моделей экипировки, `ItemDef`), затем дособирает только недостающую дельту и выполняет пилоты Этапов V и B по [docs/CODEX_LOCAL_DATA_COLLECTION_BRIEF.md](docs/CODEX_LOCAL_DATA_COLLECTION_BRIEF.md).
-- **Последний проверенный коммит (`reviewed_commit_sha`):** включает Package 7 (`d45ae2a`) + Catalog v2.0.0 (`316eb09`) + Roster KB Parity (`4943d70`) + Ogre/Jakiro/Razor/Mirror Deep Polish (`714d852`, `5009f4d`, `552a16e`, `b2127d7`) + все 17 исправлений Red-Team (`d7200ad`, оба потока `APPROVE`) + **реальные фиксы `resourceinfo.exe` по `L3-0086646.md` и Вариант A для Ogre Duo** (текущий коммит).
+- **Статус установки (решение владельца 26.12.2026):** **Package 7 на клиент пока НЕ устанавливать** (установленная сборка владельца подтверждена Codex без изменений, 233/233 SHA-256).
+- **Каталог патча `7052` получен и развёрнут локально** (gitignored `local_vpk_cache/auto-7052-v2/`):
+  - `105 920` путей VPK, `283/283` VMDL (`5 006` секвенций, `4 920` `frame_count`, `4 919` `duration_s`, `1 348` с `events`), `294/298` VPCF + `particle-operator-index.json` (`3 988` операторов) + child-CP `offline.md`, `70/70` звуковых банков (`3 174` событий), `25/25` VMAT арены, `9/9` структурных HUD XML (`panorama_hud_meta.json`), `5 959` предметов, `74` портрета, 8 PNG-листов визуального пилота (`Source2Viewer-CLI 21.2.7894`).
 
 ---
 
 ## Сводка верификации (строгое разделение 4 уровней)
 
-- **`VMAP Geometry` (`tools/verify_vmap_geometry.ps1 -ExpectedProfile inner_5280`):** **`PASS`** (`121` плита `480×480`, `±2640`, `±6144`, `rim_rockwall=4`, `aaa4666_snow_nav_backing=4`, `black_abyss_slabs=5`, `overview=(-6144, 6144, scale=12.0)`).
 - **`L1_STATIC`:** **`PASS`** (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`; `L1_MODIFIER_API_CONTRACT`: `205` Lua / `130` модификаторов / `253` записи).
 - **`L2_MOCK_LUA`:** **`PASS`** (`0 FAIL, 1 WARN [pre-existing 7 legacy wrappers], 90 PASS`, `33/33` Client-VM модификаторов, `236` действий `WinterTestTools`).
 - **Дополнительные наборы:**
-  - `tools/check_ogre_polish.lua`: **`8 PASS, 0 FAIL`** (включая Вариант A Ogre Duo!)
-  - `winter/check_pkg61_boss_cc_immunity.lua`: **`PASS`** (включая проверку нераспространения на остальные 6 рейдовых боссов!)
+  - `tools/check_ogre_polish.lua`: **`9 PASS, 0 FAIL`** (включая Вариант A Ogre Duo и калибровку `7052`!)
   - `tools/check_jakiro_razor_polish.lua`: **`10 PASS, 0 FAIL`**
-  - `tools/check_mirror_copies_polish.lua`: **`16 PASS, 0 FAIL`**
-  - `tools/test_catalog_exporter.ps1`: **`27 PASS, 0 FAIL`** (включая реальные форматы `L3-0086646.md`: `--- vsndevts block DATA (2229 bytes) ---` и склейку `ASEQ`+`ANIM`/`AGRP` `m_nFrames`)
-  - `tools/test_validators.ps1`: **`14 PASS, 0 FAIL`**
-  - `tools/test_installer.ps1`: **`39 PASS, 0 FAIL`**
-- **`L3_ENGINE_TECH`:** **`PENDING`** (следующий шаг — передача уже собранных данных Codex + дельта-экспорт `auto-7052-v2` + пилот визуального предпросмотра V + изолированный Этап B по [docs/CODEX_LOCAL_DATA_COLLECTION_BRIEF.md](docs/CODEX_LOCAL_DATA_COLLECTION_BRIEF.md); установка Package 7 на паузе).
-- **`L4_AUTHOR_PLAYTEST`:** **`PENDING`** (исключительно ручная игровая приёмка владельца).
+  - `tools/test_installer.ps1`: **`40 PASS, 0 FAIL`** (включая новый тест `inner_5280_validate_set_and_default_profile`!)
+  - `tools/test_catalog_exporter.ps1`: **`27 PASS, 0 FAIL`**
+  - Повторный аудит всех звуковых строк Lua против `3 174` событий `soundevents_index.json`: **`0` несоответствий**.
+- **Независимое Red-Team ревью (`wc-reviewer`, 2 потока, Round 2, `SAME_FAMILY_FALLBACK`):** оба потока выдали **`APPROVE`** (все 7 найденных в Round 1 `MAJOR` исправлены и перепроверены).
+- **`L3_ENGINE_TECH`:** **`PARTIAL_OFFLINE_COMPLETE`** (офлайн-каталог `auto-7052-v2` + визуальный пилот 8 PNG завершены; живые движковые проверки Этапа B — F6 HUD, `dota_item_wearable` / портреты, CP спорных частиц и 36-проповый PNG-каталог Frostivus — запланированы следующим единым пакетом Codex).
+- **`L4_AUTHOR_PLAYTEST`:** **`PENDING`** (исключительно ручная игровая приёмка владельца; ожидание графических схем владельца для раскладки карты и компоновки UI магазина).
 
 ---
 
-## Последние добавления поверх `d7200ad`
+## Что применено в этом батче (калибровка по фактам патча `7052`)
 
-1. **Исправлены оба реальных бага `resourceinfo.exe -all` из `C:\Users\RemoteWork\WinterCoop-Inbox-7052-0086646\L3-0086646.md`:**
-   - [tools/export_dota2_catalog.ps1](tools/export_dota2_catalog.ps1): `Split-ResourceInfoBlocks` теперь распознаёт типизированные заголовки Valve (`--- vsndevts block DATA (2229 bytes) ---`, `--- vmdl block ASEQ/ANIM (...) ---`, `--- vpcf block DATA (...) ---`) и закрывает блок на неизвестных типах (`STAT`, `MVTX`) — устраняет причину `0/41` звуковых банков.
-   - `Parse-VmdlText` связывает блоки `ASEQ` (`m_localS1SeqDescArray`) с `ANIM`/`AGRP` (`m_animArray`/`m_animDescArray` + `m_localAnimArray` + `@`-префикс), восстанавливая `frame_count`, `fps`, `duration_s` и `events`.
-   - Покрыто регрессиями `T17`, `T18`, `T18b` в [tools/test_catalog_exporter.ps1](tools/test_catalog_exporter.ps1) (`27/27 PASS`).
-2. **Реализовано утверждённое решение владельца №4 — Вариант A для Ogre Duo:**
-   - [winter/boss_immunity.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua): добавлен классификатор `BossImmunity.classifyInterruptCC(modName)` (`"stun"` / `"hex"` / `"silence"`; возвращает `nil` для root/disarm/slow/не-CC) и opt-in коллбэк `parent.wcOnBlockedInterruptCC` в `filterModifierGained` (Layer 1) и `sweepHostileCC` (Layer 2). Фильтр **всегда возвращает `false`** — босс сохраняет полный иммунитет к контролю и не получает стан/хекс/сайленс.
-   - [winter/bosses/ogre_duo.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/ogre_duo.lua): opt-in хук подключается **строго** на `ogre_brute` (только `four_fissures`, только `stun`/`hex`) и `ogre_frostmage` (только `heal_beam` в фазе подготовки и канала, `stun`/`hex`/`silence`) и снимается в `onCleanup`. Не прерывает `smash`, `leap_rocks`, `frost_push`, `frost_shield` и **не распространяется** ни на одного другого босса (подтверждено статической и поведенческой проверкой в `check_pkg61_boss_cc_immunity.lua` и `check_ogre_polish.lua`).
-3. **Распакован и проанализирован ранний архив `WinterCoop-Inbox-7052-0086646`** (`local_vpk_cache/auto-7052-0086646/`, gitignored): подтверждены кости `pudge_cute` (`attach_weapon_chain_rt`), `jakiro` (`attach_attack1/2`), `radiant_tower001` (`attach_hitloc`), `ogre_med/lrg` (только `attach_hitloc`), а также делегирование CP у родительских частиц в дочерние `.vpcf` (`arc_warden_magnetic.vpcf`).
-
----
-
-## Предыдущий пакет (установочный манифест Package 7 на паузе)
-
-- Манифест `r7-pkg7-forensic-recovery` ([handoff/requests/r7-pkg7-forensic-recovery.json](handoff/requests/r7-pkg7-forensic-recovery.json)) **поставлен на паузу** по решению владельца до передачи/изучения данных Codex и калибровки реализаций по фактам патча `7052`.
+1. **Боссы и столкновения (`work/fix-bosses-7052` -> `305332c` + тесты):**
+   - **Ogre Duo:** исправлен отсутствующий у `n_creep_ogre_lrg.vmdl` жест `ACT_DOTA_CAST_ABILITY_2` -> `ACT_DOTA_CAST_ABILITY_1`, скорости воспроизведения откалиброваны от реальных `duration_s` (`1.1s` маг, `2.4s`/`3.7s` брут), несуществующие `Hero_Lich.FrostArmor/FrostNova` заменены на нативные `n_creep_OgreMagi.FrostArmor` и `Ability.FrostNova`.
+   - **Jakiro:** огненная голова переведена с ледяного `jakiro_base_attack.vpcf` на верифицированный `jakiro_base_attack_fire.vpcf`; исправлена инверсия CP1 на `jakiro_dual_breath_fire/ice` (передаётся вектор скорости под `C_INIT_VelocityFromCP`) и на `jakiro_liquid_ice_projectile_attack` (передаётся точка назначения под `C_OP_AttractToControlPoint`).
+   - **Razor / AA / Enigma / Combat / Encounters:** `Hero_razor.Attack` (точный регистр) + привязка **CP1** на `razor_base_attack_impact.vpcf`; удалены мёртвые записи CP5 (`ancient_ice_vortex`) / CP2 (`snowball`, `ice_blast_final`) / CP1 (`enigma_gravity_effect*`); точный регистр `hero_bloodseeker.bloodRage/bloodRite/bloodRite.silence`; привязка **CP1** на `muerta_calling_trail.vpcf`; исправлен путь Tiny stage-0 (`models/heroes/tiny/tiny_01/tiny_01.vmdl`) и звуки `n_creep_golemRock.Death`, `n_creep_warpine.SeedShot.Cast`, `hero_Crystal.frostbite`.
+2. **Герои и Panorama HUD (`work/fix-heroes-hud-7052` -> `3962fcd` + Red-Team фиксы):**
+   - **Lich:** привязка **CP1/CP2** на `lich_chain_frost_frostbound_marker.vpcf`.
+   - **Drow:** дедупликация `tusk_ice_shards_base.vpcf` (23 вместо 69 дублирующих FX) и `hero_Crystal.frostbite`.
+   - **Batrider:** привязка **CP3/CP5** на `batrider_flamebreak_explosion.vpcf` (в обоих местах: `support.lua` и `modes.lua:168`), **CP3** на `batrider_stickynapalm_smoke.vpcf`, дедупликация тройной лужи (2 вместо 3 FX).
+   - **Bounty Hunter:** привязка **CP3** на `bounty_hunter_suriken_impact.vpcf`; пустой `bounty_hunter_track_reward.vpcf` (`max_particles: 0`) заменён на `particles/generic_gameplay/lasthit_coins.vpcf` с привязкой **CP1**.
+   - **Звуки:** `Hero_Juggernaut.BladeDance`, `Hero_Brewmaster.Barrel.Cast`, `Hero_Batrider.Flamebreak`, `Hero_SkeletonKing.Reincarnate`.
+   - **Panorama HUD (`winter.js`):** динамический обход детей `#abilities` + скоуп `#AbilityButton -> #AbilityImage`, ES5-безопасные снимки стилей Лича **по ссылке на панель** (защита от коррупции при свопе слотов), фолбэк `#HealthProgress`, `" 0px"`, нативные `DOTAShowTextTooltip` в `#ShopPanel` (без переделки компоновки!).
+3. **Модульные враги KV `AttachWearables` и установщик `inner_5280` (`work/fix-modular-build-7052` -> `d2e4dec` + Red-Team фикс):**
+   - Добавлены 25 верифицированных в `items_subset.json` (`model_player ~= null`) KV `Creature.AttachWearables` для 6 модульных врагов (`npc_winter_clockwerk`, `npc_winter_tinker`, `npc_winter_ursa`, `npc_winter_hoodwink`, `npc_winter_meepo`, `npc_winter_tiny` — только `497` дерево) с защитой от двойного спавна в `arena.lua` и `meepo.lua` (`arcEnt`).
+   - Исправлен блокер `Package7-L3.json`: `"inner_5280"` добавлен в `ValidateSet` `tools/install_local.ps1` и `tools/gen_handoff.ps1`, выставлен по умолчанию в `tools/build_local_artifacts.ps1` и покрыт тестом в `tools/test_installer.ps1` (`40/40 PASS`).
+4. **Серверные функциональные баги магазина, снежинок и NPC (`work/fix-shop-functional-7052` -> `241e6ee` + Red-Team фиксы):**
+   - `C1`: трекинг `entindex` + скоупированный `Snowflakes.reconcileInventory` (`allowCombine = true` только для `dota_item_combined` / авто-крафта в `economy.lua`, фильтр несокетируемых предметов, безопасная очистка проданных).
+   - `C2`: `passive_amp` больше не умножает геройские снежинки.
+   - `H2/H3`: проверка свободного слота (`0..14`) до списания золота; запрет дубликата Scepter (`HasScepter` + consumed) и скидка.
+   - `H4/H8`: проверка и откат списания золота и `addToStash` в `useMasterService`, замена всех сокетов, сохранение `secondary`, лимит 1×/визит; выровнены сделки Мефистофеля и прогрессивная цена Тимбера (БЗ §15.5–15.6).
+   - `H5/H6`: трансформация `playerStash` в `onGiftAcquired`, проверка `maxSockets` в `socketFromStash`, 14 реальных ключей `sf_<hero>_<n>` в `R7_EXCLUDED`.
+   - `C5/H7/Rule 13`: полный `heroCtx`, `spendGoldSafe`, `tonumber(id)`, и изоляция `pcall` на всех слушателях и циклах магазина в `addon_game_mode.lua`.
+5. **Два исследовательских каталога (черновики под графические схемы владельца — без самовольного утверждения раскладки/UI):**
+   - [docs/MAP_DRESSING_VISUAL_CATALOG.md](docs/MAP_DRESSING_VISUAL_CATALOG.md)
+   - [docs/SHOP_AUDIT_AND_NATIVE_PANORAMA.md](docs/SHOP_AUDIT_AND_NATIVE_PANORAMA.md)

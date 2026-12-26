@@ -260,7 +260,7 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
   arcEnt=CreateUnitByName("npc_winter_meepo",E.toVector(origin),false,mega,mega,teamNum)
   if E.isValid(arcEnt) then
    local okW,wd=pcall(require,"winter.wardrobe")
-   if okW and wd and wd.equipUnit then pcall(wd.equipUnit,arcEnt) end
+   if okW and wd and wd.equipUnit and not (wd.usesNativeCreatureWearables and wd.usesNativeCreatureWearables("npc_winter_meepo")) then pcall(wd.equipUnit,arcEnt) end
    arcOutfit=arcEnt.wcOutfit
    if arcEnt.AddNewModifier then
     arcEnt:AddNewModifier(mega,nil,"modifier_wc_enc_helper_fly",{duration=C.megameepo.flingTravelTime+0.25})

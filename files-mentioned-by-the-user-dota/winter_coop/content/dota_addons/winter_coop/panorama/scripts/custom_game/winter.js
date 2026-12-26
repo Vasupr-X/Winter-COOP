@@ -197,7 +197,8 @@
   var lichHudMode = "";
   var lichOrigHealthMana = null;
   var lichHealthManaHeroIdx = -1;
-  var lichOrigAbilitySlots = null;
+  var lichOrigManaPanels = [];
+  var lichOrigImagePanels = [];
   var lichAbilityHeroIdx = -1;
   var lichHudPanelCache = {
     hudRoot: null,
@@ -1168,50 +1169,126 @@
     lichHealthManaHeroIdx = -1;
   }
 
+  function pruneInvalidSnapshotEntries(list) {
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (!list[i] || !isPanelValid(list[i].panel)) {
+        list.splice(i, 1);
+      }
+    }
+  }
+
+  function findSnapshotEntry(list, panel) {
+    if (!panel) {
+      return null;
+    }
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].panel === panel) {
+        return list[i];
+      }
+    }
+    return null;
+  }
+
+  function getOrSnapshotManaPanel(panel) {
+    if (!isPanelValid(panel)) {
+      return null;
+    }
+    var existing = findSnapshotEntry(lichOrigManaPanels, panel);
+    if (existing) {
+      return existing;
+    }
+    var rec = {
+      panel: panel,
+      styles: snapshotInlineStyle(panel, ["color", "visibility"]),
+      text: (typeof panel.text === "undefined" || panel.text === null) ? null : panel.text
+    };
+    lichOrigManaPanels.push(rec);
+    return rec;
+  }
+
+  function getOrSnapshotImagePanel(panel) {
+    if (!isPanelValid(panel)) {
+      return null;
+    }
+    var existing = findSnapshotEntry(lichOrigImagePanels, panel);
+    if (existing) {
+      return existing;
+    }
+    var rec = {
+      panel: panel,
+      styles: snapshotInlineStyle(panel, ["opacity"])
+    };
+    lichOrigImagePanels.push(rec);
+    return rec;
+  }
+
   function restoreLichAbilityCosts() {
-    if (!lichOrigAbilitySlots) {
+    if (lichOrigManaPanels.length === 0 && lichOrigImagePanels.length === 0) {
+      lichAbilityHeroIdx = -1;
       return;
     }
     var heroIdx = lichAbilityHeroIdx;
+    var liveSlots = [];
     var liveByName = {};
     for (var s = 0; s < 6; s++) {
       var sInfo = getLiveAbilityInfo(heroIdx, s);
+      liveSlots[s] = sInfo;
       if (sInfo.abName) {
         liveByName[sInfo.abName] = sInfo;
       }
     }
-    var keys = Object.keys(lichOrigAbilitySlots);
-    for (var ki = 0; ki < keys.length; ki++) {
-      var rec = lichOrigAbilitySlots[keys[ki]];
-      if (!rec) {
+    var abRoot = getCachedAbilitiesRoot();
+    var slotEntries = abRoot ? collectAbilitySlotEntries(abRoot) : [];
+    for (var mi = 0; mi < lichOrigManaPanels.length; mi++) {
+      var mRec = lichOrigManaPanels[mi];
+      if (!mRec || !isPanelValid(mRec.panel)) {
         continue;
       }
-      if (isPanelValid(rec.manaLabel)) {
-        restoreInlineStyle(rec.manaLabel, rec.manaStyles);
-        var info = (rec.abName && liveByName.hasOwnProperty(rec.abName))
-          ? liveByName[rec.abName]
-          : getLiveAbilityInfo(heroIdx, typeof rec.slot === "number" ? rec.slot : -1);
-        if (info.manaCost !== null) {
-          if (info.manaCost > 0) {
-            var costStr = String(info.manaCost);
-            if (rec.manaLabel.text !== costStr) {
-              rec.manaLabel.text = costStr;
-            }
-          } else {
-            if (rec.manaLabel.text !== "") {
-              rec.manaLabel.text = "";
-            }
-            setStyleIfDiff(rec.manaLabel, "visibility", "collapse");
-          }
-        } else if (rec.abName && info.abName === rec.abName && rec.manaText !== null && typeof rec.manaText !== "undefined") {
-          rec.manaLabel.text = rec.manaText;
+      restoreInlineStyle(mRec.panel, mRec.styles);
+      var matchedEntry = null;
+      for (var se = 0; se < slotEntries.length; se++) {
+        if (slotEntries[se].manaLbl === mRec.panel) {
+          matchedEntry = slotEntries[se];
+          break;
         }
       }
-      if (isPanelValid(rec.image)) {
-        restoreInlineStyle(rec.image, rec.imageStyles);
+      var info = null;
+      var differentAbility = false;
+      if (matchedEntry) {
+        if (matchedEntry.panelAbName) {
+          if (liveByName.hasOwnProperty(matchedEntry.panelAbName)) {
+            info = liveByName[matchedEntry.panelAbName];
+          } else {
+            differentAbility = true;
+          }
+        } else if (matchedEntry.slotHint >= 0 && matchedEntry.slotHint < liveSlots.length) {
+          info = liveSlots[matchedEntry.slotHint];
+        }
+      }
+      if (info && info.manaCost !== null) {
+        if (info.manaCost > 0) {
+          var costStr = String(info.manaCost);
+          if (mRec.panel.text !== costStr) {
+            mRec.panel.text = costStr;
+          }
+        } else {
+          if (mRec.panel.text !== "") {
+            mRec.panel.text = "";
+          }
+          setStyleIfDiff(mRec.panel, "visibility", "collapse");
+        }
+      } else if (!differentAbility && mRec.text !== null && typeof mRec.text !== "undefined") {
+        mRec.panel.text = mRec.text;
       }
     }
-    lichOrigAbilitySlots = null;
+    for (var ii = 0; ii < lichOrigImagePanels.length; ii++) {
+      var iRec = lichOrigImagePanels[ii];
+      if (iRec && isPanelValid(iRec.panel)) {
+        restoreInlineStyle(iRec.panel, iRec.styles);
+      }
+    }
+    lichOrigManaPanels = [];
+    lichOrigImagePanels = [];
     lichAbilityHeroIdx = -1;
   }
 
@@ -1299,13 +1376,15 @@
     if (!abRoot) {
       return;
     }
-    if (lichOrigAbilitySlots && lichAbilityHeroIdx !== localHeroIdx) {
+    var hasSnapshots = lichOrigManaPanels.length > 0 || lichOrigImagePanels.length > 0;
+    if (hasSnapshots && lichAbilityHeroIdx !== localHeroIdx) {
       restoreLichAbilityCosts();
     }
-    if (!lichOrigAbilitySlots) {
-      lichOrigAbilitySlots = {};
+    if (lichAbilityHeroIdx !== localHeroIdx) {
       lichAbilityHeroIdx = localHeroIdx;
     }
+    pruneInvalidSnapshotEntries(lichOrigManaPanels);
+    pruneInvalidSnapshotEntries(lichOrigImagePanels);
     var costByName = {};
     var abList = vm.abilities ? toArray(vm.abilities) : [];
     for (var ai = 0; ai < abList.length; ai++) {
@@ -1344,47 +1423,13 @@
         ? liveByName[seRec.panelAbName]
         : (seRec.slotHint >= 0 && seRec.slotHint < liveSlots.length ? liveSlots[seRec.slotHint] : { abIdx: -1, abName: seRec.panelAbName || "", manaCost: null, slot: seRec.slotHint });
       var abName = info.abName || seRec.panelAbName || "";
-      var slotKey = seRec.key;
-      var rec = lichOrigAbilitySlots[slotKey];
-      if (!rec) {
-        rec = {
-          slot: typeof info.slot === "number" ? info.slot : seRec.slotHint,
-          abName: abName,
-          manaLabel: manaLbl,
-          manaStyles: snapshotInlineStyle(manaLbl, ["color", "visibility"]),
-          manaText: isPanelValid(manaLbl) ? manaLbl.text : null,
-          image: abImg,
-          imageStyles: snapshotInlineStyle(abImg, ["opacity"])
-        };
-        lichOrigAbilitySlots[slotKey] = rec;
-      } else {
-        rec.slot = typeof info.slot === "number" ? info.slot : seRec.slotHint;
-        if (manaLbl && (!isPanelValid(rec.manaLabel) || rec.manaLabel !== manaLbl)) {
-          rec.manaLabel = manaLbl;
-          rec.manaStyles = snapshotInlineStyle(manaLbl, ["color", "visibility"]);
-        }
-        if (abImg && (!isPanelValid(rec.image) || rec.image !== abImg)) {
-          rec.image = abImg;
-          rec.imageStyles = snapshotInlineStyle(abImg, ["opacity"]);
-        }
-      }
+      var manaRec = getOrSnapshotManaPanel(manaLbl);
+      var imgRec = getOrSnapshotImagePanel(abImg);
       var entry = abName && costByName.hasOwnProperty(abName) ? costByName[abName] : null;
       if (!entry) {
-        if (isPanelValid(manaLbl)) {
-          restoreInlineStyle(manaLbl, rec.manaStyles);
-          if (abName !== rec.abName) {
-            if (info.manaCost !== null && info.manaCost > 0) {
-              var swappedStr = String(info.manaCost);
-              if (manaLbl.text !== swappedStr) {
-                manaLbl.text = swappedStr;
-              }
-            } else {
-              if (manaLbl.text !== "") {
-                manaLbl.text = "";
-              }
-              setStyleIfDiff(manaLbl, "visibility", "collapse");
-            }
-          } else if (info.manaCost !== null) {
+        if (manaRec && isPanelValid(manaLbl)) {
+          restoreInlineStyle(manaLbl, manaRec.styles);
+          if (info.manaCost !== null) {
             if (info.manaCost > 0) {
               var liveStr = String(info.manaCost);
               if (manaLbl.text !== liveStr) {
@@ -1396,17 +1441,15 @@
               }
               setStyleIfDiff(manaLbl, "visibility", "collapse");
             }
-          } else if (rec.manaText !== null && typeof rec.manaText !== "undefined") {
-            manaLbl.text = rec.manaText;
+          } else if (manaRec.text !== null && typeof manaRec.text !== "undefined") {
+            manaLbl.text = manaRec.text;
           }
         }
-        if (isPanelValid(abImg)) {
-          restoreInlineStyle(abImg, rec.imageStyles);
+        if (imgRec && isPanelValid(abImg)) {
+          restoreInlineStyle(abImg, imgRec.styles);
         }
-        rec.abName = abName;
         continue;
       }
-      rec.abName = abName;
       var isFree = asBool(entry.free);
       var cost = Math.max(0, Math.round(asNum(entry.cost, 0)));
       var canAfford = isFree || (curHp >= cost);

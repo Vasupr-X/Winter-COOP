@@ -96,23 +96,45 @@ local function buildHeroCtx(id,h)
   heroEntity=h,
  },ownedRecipes
 end
-local function reconcilePlayerInventory(id,itemName)
- if id==nil or id<0 then return end
- local h=team[id]
+local function reconcilePlayerInventory(id,opts)
+ local numId=tonumber(id)
+ if not numId or numId<0 then return end
+ local h=team[numId]
  if h and not h:IsNull() and Snowflakes and Snowflakes.reconcileInventory then
-  pcall(Snowflakes.reconcileInventory,id,h,itemName and {itemName=itemName} or nil)
+  local recOpts
+  if type(opts)=="table" then
+   recOpts={
+    allowCombine=(opts.allowCombine==true),
+    itemName=opts.itemName,
+    combinedItemName=opts.combinedItemName,
+    onlyUids=opts.onlyUids,
+   }
+  elseif type(opts)=="string" then
+   recOpts={allowCombine=false,itemName=opts}
+  else
+   recOpts={allowCombine=false}
+  end
+  local ok,err=pcall(Snowflakes.reconcileInventory,numId,h,recOpts)
+  if not ok then print("[WC] WARN reconcilePlayerInventory "..tostring(err)) end
  end
 end
 local function refreshRestShops()
- for id,h in pairs(team) do
-  if h and not h:IsNull() then
-   reconcilePlayerInventory(id)
-   local heroCtx,ownedRecipes=buildHeroCtx(id,h)
-   Economy.generateShop(id,s.act or 1,heroCtx,ownedRecipes,nil,h,NPCs.state)
-   pcall(Snowflakes.applyToHero,id,h)
+ local ok,err=pcall(function()
+  for id,h in pairs(team) do
+   if h and not h:IsNull() then
+    reconcilePlayerInventory(id,{allowCombine=false})
+    local okShop,shopErr=pcall(function()
+     local heroCtx,ownedRecipes=buildHeroCtx(id,h)
+     Economy.generateShop(id,s.act or 1,heroCtx,ownedRecipes,nil,h,NPCs.state)
+    end)
+    if not okShop then print("[WC] WARN refreshRestShops player="..tostring(id).." "..tostring(shopErr)) end
+    local okFlake,flakeErr=pcall(Snowflakes.applyToHero,id,h)
+    if not okFlake then print("[WC] WARN refreshRestShops applyToHero player="..tostring(id).." "..tostring(flakeErr)) end
+   end
   end
- end
- pcall(UISync.syncAll)
+  pcall(UISync.syncAll)
+ end)
+ if not ok then print("[WC] WARN refreshRestShops "..tostring(err)) end
 end
 local function hud(t,left,alive)
  local trial=R.trials[s.round]
@@ -322,8 +344,11 @@ local function tick()
      end
      local card,hit=NPCs.oracleResolve(id,stars)
      if hit and card then pcall(NPCs.applyOracleCard,id,h,card,s,R,{deferToNextShop=true}) end
-     local heroCtx,ownedRecipes=buildHeroCtx(id,h)
-     Economy.generateShop(id,s.act or 1,heroCtx,ownedRecipes,nil,h,NPCs.state)
+     local okShop,shopErr=pcall(function()
+      local heroCtx,ownedRecipes=buildHeroCtx(id,h)
+      Economy.generateShop(id,s.act or 1,heroCtx,ownedRecipes,nil,h,NPCs.state)
+     end)
+     if not okShop then print("[WC] WARN generateShop player="..tostring(id).." "..tostring(shopErr)) end
      pcall(Snowflakes.applyToHero,id,h)
      require("winter.roster").settle(h,id,s)
     end
@@ -414,30 +439,36 @@ function Activate()
  local treantOk,treantErr=pcall(function() return require("winter.bosses.check_treant")() end)
  if not treantOk then print("[WC] ERROR treant boss self-test "..tostring(treantErr)) end
  ListenToGameEvent("entity_hurt",function(e)
-  local u=e.entindex_killed and EntIndexToHScript(e.entindex_killed)
-  if not u or u:IsNull() then return end
-  local atk=e.entindex_attacker and EntIndexToHScript(e.entindex_attacker)
-  local inf=e.entindex_inflictor and EntIndexToHScript(e.entindex_inflictor)
-  local infName=inf and not inf:IsNull() and inf:GetAbilityName() or nil
-  if u:IsRealHero() and u:GetTeamNumber()==good then
-   Encounters.world:recordHeroDamage(u:entindex(),e.damage or 0,atk,infName,u:GetMaxHealth())
-   if s.phase=="fight" then pcall(Commons.onHeroDamaged,u:GetPlayerOwnerID(),u,GameRules:GetGameTime()) end
-  elseif u.winterFoe then
-   Encounters.world:recordUnitDamage(u,e.damage or 0,atk,infName)
-  end
+  local ok,err=pcall(function()
+   local u=e and e.entindex_killed and EntIndexToHScript(e.entindex_killed)
+   if not u or u:IsNull() then return end
+   local atk=e.entindex_attacker and EntIndexToHScript(e.entindex_attacker)
+   local inf=e.entindex_inflictor and EntIndexToHScript(e.entindex_inflictor)
+   local infName=inf and not inf:IsNull() and inf:GetAbilityName() or nil
+   if u:IsRealHero() and u:GetTeamNumber()==good then
+    Encounters.world:recordHeroDamage(u:entindex(),e.damage or 0,atk,infName,u:GetMaxHealth())
+    if s.phase=="fight" then pcall(Commons.onHeroDamaged,u:GetPlayerOwnerID(),u,GameRules:GetGameTime()) end
+   elseif u.winterFoe then
+    Encounters.world:recordUnitDamage(u,e.damage or 0,atk,infName)
+   end
+  end)
+  if not ok then print("[WC] WARN entity_hurt "..tostring(err)) end
  end,nil)
  ListenToGameEvent("entity_killed",function(e)
-  local u=e.entindex_killed and EntIndexToHScript(e.entindex_killed)
-  if not u or u:IsNull() or not u.winterFoe then return end
-  local atk=e.entindex_attacker and EntIndexToHScript(e.entindex_attacker)
-  Encounters.world:recordUnitDeath(u,atk)
-  if s.phase=="fight" and atk and not atk:IsNull() and atk.GetPlayerOwnerID then
-   local pid=atk:GetPlayerOwnerID()
-   local killerHero=pid and team[pid]
-   if killerHero and not killerHero:IsNull() and killerHero:IsAlive() and Commons.onHeroKill then
-    pcall(Commons.onHeroKill,pid,killerHero,GameRules:GetGameTime())
+  local ok,err=pcall(function()
+   local u=e and e.entindex_killed and EntIndexToHScript(e.entindex_killed)
+   if not u or u:IsNull() or not u.winterFoe then return end
+   local atk=e.entindex_attacker and EntIndexToHScript(e.entindex_attacker)
+   Encounters.world:recordUnitDeath(u,atk)
+   if s.phase=="fight" and atk and not atk:IsNull() and atk.GetPlayerOwnerID then
+    local pid=atk:GetPlayerOwnerID()
+    local killerHero=pid and team[pid]
+    if killerHero and not killerHero:IsNull() and killerHero:IsAlive() and Commons.onHeroKill then
+     pcall(Commons.onHeroKill,pid,killerHero,GameRules:GetGameTime())
+    end
    end
-  end
+  end)
+  if not ok then print("[WC] WARN entity_killed "..tostring(err)) end
  end,nil)
  for _,name in ipairs({"modifier_winter_gifts","modifier_winter_mind","modifier_winter_mute"}) do
   LinkLuaModifier(name,name,LUA_MODIFIER_MOTION_NONE)
@@ -446,20 +477,29 @@ function Activate()
  G=require("winter.gifts")
  require("winter.pack").init(team)
  ListenToGameEvent("npc_spawned",function(e)
-  local h=EntIndexToHScript(e.entindex)
-  if not h or h:IsNull() or not h:IsRealHero() or h:IsIllusion() or h:GetTeamNumber()~=good then return end
-  local id=h:GetPlayerOwnerID()
-  if id>=0 and (team[id]==h or PlayerResource:GetSelectedHeroEntity(id)==h) then G.prepare(h) end
+  local ok,err=pcall(function()
+   local h=e and e.entindex and EntIndexToHScript(e.entindex)
+   if not h or h:IsNull() or not h:IsRealHero() or h:IsIllusion() or h:GetTeamNumber()~=good then return end
+   local id=h:GetPlayerOwnerID()
+   if id and id>=0 and (team[id]==h or PlayerResource:GetSelectedHeroEntity(id)==h) then G.prepare(h) end
+  end)
+  if not ok then print("[WC] WARN npc_spawned "..tostring(err)) end
  end,nil)
  -- C1: reconcile tracked snowflakes on native Dota 2 item purchases and combines.
  -- UNVERIFIED_L3: verify event field names PlayerID/itemname in live engine logs.
  ListenToGameEvent("dota_item_purchased",function(e)
-  local pid=e and (e.PlayerID or e.player_id)
-  reconcilePlayerInventory(pid,e and e.itemname)
+  local ok,err=pcall(function()
+   local pid=e and (e.PlayerID or e.player_id)
+   reconcilePlayerInventory(pid,{itemName=e and e.itemname,allowCombine=false})
+  end)
+  if not ok then print("[WC] WARN dota_item_purchased "..tostring(err)) end
  end,nil)
  ListenToGameEvent("dota_item_combined",function(e)
-  local pid=e and (e.PlayerID or e.player_id)
-  reconcilePlayerInventory(pid,e and e.itemname)
+  local ok,err=pcall(function()
+   local pid=e and (e.PlayerID or e.player_id)
+   reconcilePlayerInventory(pid,{itemName=e and e.itemname,allowCombine=true})
+  end)
+  if not ok then print("[WC] WARN dota_item_combined "..tostring(err)) end
  end,nil)
  local UISyncRef=require("winter.ui_sync")
  RosterMod=require("winter.roster")

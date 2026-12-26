@@ -114,11 +114,11 @@ local function deductMasterGold(hero, cost)
  if cost <= 0 or not hero or (hero.IsNull and hero:IsNull()) then return true end
  local reason = rawget(_G, "DOTA_ModifyGold_PurchaseItem") or rawget(_G, "DOTA_ModifyGold_Unspecified") or 0
  if hero.SpendGold then
-  hero:SpendGold(cost, reason)
-  return true
+  local ok, ret = pcall(hero.SpendGold, hero, cost, reason)
+  return ok and ret ~= false
  elseif hero.ModifyGold then
-  hero:ModifyGold(-cost, false, reason)
-  return true
+  local ok, ret = pcall(hero.ModifyGold, hero, -cost, false, reason)
+  return ok and ret ~= false
  end
  return false
 end
@@ -126,6 +126,26 @@ end
 local function cloneDefect(defect)
  if type(defect) ~= "table" then return nil end
  return { id = defect.id, label = defect.label, stat = defect.stat, value = defect.value }
+end
+
+local function rollbackAddedStashEntries(playerId, addedUids, addedRefs)
+ local list = Snowflakes.playerStash and Snowflakes.playerStash[playerId]
+ if not list then return end
+ for i = #list, 1, -1 do
+  local entry = list[i]
+  if entry and ((entry.stashUid and addedUids and addedUids[entry.stashUid]) or (addedRefs and addedRefs[entry])) then
+   table.remove(list, i)
+  end
+ end
+end
+
+local function copySocketArray(sockets)
+ if type(sockets) ~= "table" then return nil end
+ local out = {}
+ for i = 1, #sockets do
+  out[i] = sockets[i]
+ end
+ return out
 end
 
 function NPCs.useMasterService(playerId, serviceId, opts)
@@ -165,9 +185,16 @@ function NPCs.useMasterService(playerId, serviceId, opts)
  if (availGold or 0) < cost then
   return false, "not_enough_gold", cost
  end
+ if validHero and cost > 0 and not hero.SpendGold and not hero.ModifyGold then
+  return false, "gold_deduct_failed", cost
+ end
 
  local resultVal = serviceId
  local rng = opts.rng or RNG.stream("npc")
+ local prevSockets = item and copySocketArray(item.sockets) or nil
+ local addedStashUids = {}
+ local addedStashRefs = {}
+ local removedItem = false
 
  if serviceId == "delete" then
   if not item or not item.sockets or not item.sockets[sockIdx] then return false, "no_socket", cost end
@@ -180,6 +207,9 @@ function NPCs.useMasterService(playerId, serviceId, opts)
    if not stRec then
     table.insert(item.sockets, sockIdx, extracted)
     return false, stErr or "stash_add_failed", cost
+   end
+   if type(stRec) == "table" then
+    if stRec.stashUid then addedStashUids[stRec.stashUid] = true else addedStashRefs[stRec] = true end
    end
   end
   resultVal = extracted
@@ -198,11 +228,19 @@ function NPCs.useMasterService(playerId, serviceId, opts)
   if playerId ~= nil and type(Snowflakes.addToStash) == "function" then
    for _, sock in ipairs(saved) do
     if sock and sock.kind == "snowflake" then
-     Snowflakes.addToStash(playerId, sock)
+     local stRec, stErr = Snowflakes.addToStash(playerId, sock)
+     if not stRec then
+      rollbackAddedStashEntries(playerId, addedStashUids, addedStashRefs)
+      return false, stErr or "stash_add_failed", cost
+     end
+     if type(stRec) == "table" then
+      if stRec.stashUid then addedStashUids[stRec.stashUid] = true else addedStashRefs[stRec] = true end
+     end
     end
    end
   end
   inv[opts.itemUid] = nil
+  removedItem = true
   resultVal = saved
  elseif serviceId == "copy" then
   if not item or not item.sockets or not item.sockets[sockIdx] then return false, "no_socket", cost end
@@ -234,8 +272,15 @@ function NPCs.useMasterService(playerId, serviceId, opts)
   end
  end
 
- if validHero and cost > 0 then
-  deductMasterGold(hero, cost)
+ if validHero and cost > 0 and not deductMasterGold(hero, cost) then
+  rollbackAddedStashEntries(playerId, addedStashUids, addedStashRefs)
+  if removedItem and opts.itemUid ~= nil then
+   inv[opts.itemUid] = item
+  end
+  if item and prevSockets ~= nil then
+   item.sockets = prevSockets
+  end
+  return false, "gold_deduct_failed", cost
  end
  used[serviceId] = true
 

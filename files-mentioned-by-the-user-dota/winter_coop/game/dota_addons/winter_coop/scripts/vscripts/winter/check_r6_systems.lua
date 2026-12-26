@@ -212,7 +212,7 @@ local function run()
  c1Hero._slots[0] = nil
  c1Hero._slots[1] = nil
  c1Hero._slots[3] = { _ent = 999, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 999 end, GetAbilityName = function() return "item_blade_mail" end }
- local scanCombine = Snowflakes.reconcileInventory(42, c1Hero, { itemName = "item_blade_mail" })
+ local scanCombine = Snowflakes.reconcileInventory(42, c1Hero, { itemName = "item_blade_mail", allowCombine = true })
  assert(scanCombine.changed and scanCombine.crafted ~= nil, "C1: reconcileInventory must auto-call craftInherit on combine")
  assert(scanCombine.crafted.itemName == "item_blade_mail" and scanCombine.crafted.entindex == 999, "C1: crafted item must track combined name and entindex")
  assert(#scanCombine.crafted.sockets == 2 and scanCombine.crafted.maxSockets == 2, "C1: crafted item must inherit both sockets and sum maxSockets=2")
@@ -222,6 +222,111 @@ local function run()
  local scanSell = Snowflakes.reconcileInventory(42, c1Hero)
  assert(scanSell.changed and scanSell.crafted == nil and #scanSell.pruned == 1, "C1: selling combined item with pre-existing untracked branch must prune cleanly")
  assert(next(Snowflakes.playerItems[42]) == nil and Snowflakes.getStat(42, "sven_1") == 0, "C1: sold item must leave zero ghost snowflake stats")
+
+ -- S2-M2: Selling tracked item + buying unrelated item in same tick (allowCombine=false) must prune, NOT transfer sockets;
+ -- non-socketable consumables must be excluded even with allowCombine=true; allowCombine=true (dota_item_combined) inherits.
+ Snowflakes.reset()
+ local m2Hero = makeShopHero({ pid = 48, gold = 5000, startEnt = 200 })
+ local m2Sold = m2Hero:AddItemByName("item_blades_of_attack")
+ local m2Rec = Snowflakes.registerItem(48, "item_blades_of_attack", Snowflakes.createInstance("sf_sven_1", "common"), { entindex = m2Sold:entindex(), maxSockets = 1 })
+ -- Sell item_blades_of_attack and buy unrelated item_boots in the same tick
+ m2Hero._slots[0] = nil
+ m2Hero:AddItemByName("item_boots")
+ local m2Tick = Snowflakes.reconcileInventory(48, m2Hero, { itemName = "item_boots", allowCombine = false })
+ assert(m2Tick.changed and m2Tick.crafted == nil and #m2Tick.pruned == 1 and m2Tick.pruned[1].uid == m2Rec.uid,
+  "S2-M2: selling tracked item + buying item_boots with allowCombine=false must prune, not craftInherit")
+ assert(next(Snowflakes.playerItems[48]) == nil and Snowflakes.getStat(48, "sven_1") == 0,
+  "S2-M2: sold item sockets must NOT transfer to unrelated item_boots")
+ -- Repeat with item_tango (non-socketable) even when allowCombine=true
+ local m2Sold2 = m2Hero:AddItemByName("item_chainmail")
+ local m2Rec2 = Snowflakes.registerItem(48, "item_chainmail", Snowflakes.createInstance("sf_sven_2", "rare"), { entindex = m2Sold2:entindex(), maxSockets = 1 })
+ m2Hero._slots[1] = nil
+ m2Hero:AddItemByName("item_tango")
+ local m2Tango = Snowflakes.reconcileInventory(48, m2Hero, { itemName = "item_tango", allowCombine = true })
+ assert(m2Tango.changed and m2Tango.crafted == nil and #m2Tango.pruned == 1 and m2Tango.pruned[1].uid == m2Rec2.uid,
+  "S2-M2: non-socketable item_tango must never be selected as craftInherit target")
+ -- Explicit dota_item_combined (allowCombine=true) DOES inherit into combined item
+ local m2CompA = m2Hero:AddItemByName("item_blades_of_attack")
+ local m2CompB = m2Hero:AddItemByName("item_chainmail")
+ Snowflakes.registerItem(48, "item_blades_of_attack", Snowflakes.createInstance("sf_sven_1", "common"), { entindex = m2CompA:entindex(), maxSockets = 1 })
+ Snowflakes.registerItem(48, "item_chainmail", Snowflakes.createInstance("sf_sven_2", "rare"), { entindex = m2CompB:entindex(), maxSockets = 1 })
+ m2Hero._slots[2] = nil
+ m2Hero._slots[3] = nil
+ m2Hero._slots[4] = { _ent = 950, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 950 end, GetAbilityName = function() return "item_blade_mail" end }
+ local m2Combined = Snowflakes.reconcileInventory(48, m2Hero, { itemName = "item_blade_mail", allowCombine = true })
+ assert(m2Combined.changed and m2Combined.crafted ~= nil and m2Combined.crafted.itemName == "item_blade_mail" and #m2Combined.crafted.sockets == 2,
+  "S2-M2: allowCombine=true (dota_item_combined) must inherit sockets into combined item")
+
+ -- S2-M3: purchaseShopSlot auto-combine scopes strictly to vanished live component + tempRec and never returns pruned tempRec
+ Snowflakes.reset()
+ Economy.reset()
+ local m3Hero = makeShopHero({ pid = 49, gold = 5000, startEnt = 300 })
+ local m3Stale = Snowflakes.registerItem(49, "item_ogre_axe", Snowflakes.createInstance("sf_sven_1", "rare"), { entindex = 777, maxSockets = 1 }) -- already missing before AddItemByName
+ local m3Live = m3Hero:AddItemByName("item_blades_of_attack")
+ Snowflakes.registerItem(49, "item_blades_of_attack", Snowflakes.createInstance("sf_sven_2", "common"), { entindex = m3Live:entindex(), maxSockets = 1 })
+ local m3Shop = Economy.generateShop(49, 1, { hero = "sven" }, {}, require("winter.rng").newStream(905, "eco"))
+ m3Shop.columns[1] = { itemId = "item_chainmail", itemName = "item_chainmail", baseCost = 550, price = 500, varianceTag = "normal", socket = Snowflakes.createInstance("sf_sven_3", "common"), socketTag = "clean", locked = false, purchased = false }
+ local origAddM3 = m3Hero.AddItemByName
+ m3Hero.AddItemByName = function(self)
+  self._slots[0] = nil
+  local bm = { _ent = 960, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 960 end, GetAbilityName = function() return "item_blade_mail" end }
+  self._slots[1] = bm
+  return bm
+ end
+ local m3Buy = Economy.purchaseShopSlot(49, 1, m3Hero, "columns")
+ m3Hero.AddItemByName = origAddM3
+ assert(m3Buy.ok and m3Buy.snowflakeItem ~= nil and m3Buy.snowflakeItem.itemName == "item_blade_mail" and #m3Buy.snowflakeItem.sockets == 2,
+  "S2-M3: auto-combine must merge only live component that vanished during AddItemByName + bought item")
+ assert(Snowflakes.playerItems[49][m3Stale.uid] ~= nil,
+  "S2-M3: previously missing tracked item outside AddItemByName must stay untouched by scoped auto-combine")
+ -- When recRes.crafted is nil (e.g., returned combined item missing from slots), purchaseShopSlot must NOT return pruned tempRec
+ m3Shop.columns[2] = { itemId = "item_chainmail", itemName = "item_chainmail", baseCost = 550, price = 500, varianceTag = "normal", socket = Snowflakes.createInstance("sf_sven_3", "common"), socketTag = "clean", locked = false, purchased = false }
+ m3Hero.AddItemByName = function()
+  return { _ent = 961, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 961 end, GetAbilityName = function() return "item_blade_mail" end }
+ end
+ local m3BuyNil = Economy.purchaseShopSlot(49, 2, m3Hero, "columns")
+ m3Hero.AddItemByName = origAddM3
+ assert(m3BuyNil.ok and m3BuyNil.snowflakeItem == nil,
+  "S2-M3: purchaseShopSlot must return snowflakeItem=nil instead of a pruned tempRec when crafted is nil")
+
+ -- S2-M4: Master destroy rolls back stash & keeps inv[uid] intact on addToStash failure;
+ -- Master service rejects cleanly without mutating sockets when hero cannot deduct gold.
+ Snowflakes.reset()
+ NPCs.reset()
+ local m4Hero = makeShopHero({ pid = 50, gold = 5000 })
+ local m4Item = Snowflakes.registerItem(50, "item_blade_mail", Snowflakes.createInstance("sf_sven_1", "common"), { maxSockets = 2 })
+ m4Item.sockets[2] = Snowflakes.createInstance("sf_sven_2", "rare")
+ local m4BaseStash = Snowflakes.addToStash(50, { kind = "snowflake", flakeId = "sf_sven_3", rarity = "common" })
+ assert(m4BaseStash ~= nil)
+ local origAddToStash = Snowflakes.addToStash
+ local stashCalls = 0
+ Snowflakes.addToStash = function(pid, entry)
+  stashCalls = stashCalls + 1
+  if stashCalls == 2 then return nil, "forced_stash_fail" end
+  return origAddToStash(pid, entry)
+ end
+ local okDestFail, errDestFail = NPCs.useMasterService(50, "destroy", { itemUid = m4Item.uid, hero = m4Hero })
+ Snowflakes.addToStash = origAddToStash
+ assert(not okDestFail and errDestFail == "forced_stash_fail", "S2-M4: destroy must fail when addToStash fails")
+ assert(#Snowflakes.getStash(50) == 1 and Snowflakes.getStash(50)[1].stashUid == m4BaseStash.stashUid,
+  "S2-M4: destroy must roll back newly inserted stash entries on partial addToStash failure")
+ assert(Snowflakes.playerItems[50][m4Item.uid] == m4Item and #m4Item.sockets == 2 and m4Hero:GetGold() == 5000 and not (NPCs.state.masterUsed[50] and NPCs.state.masterUsed[50].destroy),
+  "S2-M4: destroy failure must keep inv[uid] intact without deducting gold or marking service used")
+ -- Hero with neither SpendGold nor ModifyGold must fail cleanly without mutating sockets or marking used
+ local m4NoSpendHero = {
+  IsNull = function() return false end,
+  GetGold = function() return 5000 end,
+ }
+ local okNoSpend, errNoSpend = NPCs.useMasterService(50, "delete", { itemUid = m4Item.uid, socketIdx = 1, hero = m4NoSpendHero })
+ assert(not okNoSpend and errNoSpend == "gold_deduct_failed" and #m4Item.sockets == 2 and not (NPCs.state.masterUsed[50] and NPCs.state.masterUsed[50].delete),
+  "S2-M4: Master service must reject without mutating sockets or marking used when hero cannot deduct gold")
+ -- Hero whose SpendGold throws must roll back sockets & item & stash
+ local m4ThrowHero = makeShopHero({ pid = 50, gold = 5000 })
+ m4ThrowHero.SpendGold = function() error("spend_boom") end
+ local okThrow, errThrow = NPCs.useMasterService(50, "destroy", { itemUid = m4Item.uid, hero = m4ThrowHero })
+ assert(not okThrow and errThrow == "gold_deduct_failed", "S2-M4: throwing SpendGold must return gold_deduct_failed")
+ assert(Snowflakes.playerItems[50][m4Item.uid] == m4Item and #m4Item.sockets == 2 and #Snowflakes.getStash(50) == 1 and not (NPCs.state.masterUsed[50] and NPCs.state.masterUsed[50].destroy),
+  "S2-M4: throwing SpendGold must roll back destroy item removal and stash additions without marking used")
 
  -- C2: passive_amp NEVER multiplies hero ability snowflakes
  Snowflakes.reset()

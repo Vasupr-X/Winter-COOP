@@ -840,17 +840,18 @@ local function runTests()
   local perimList = env.findFx("darkmoon_generic_aoe.vpcf")
   assert(#perimList == 1, "Readable clamped gravity pull boundary FX missing")
   local wantPerimR = math.min(Enigma.CFG.scepterPullRadius, lim)
-  local sawPerimR, sawFieldR, sawRingsR = false, false, false
+  local sawPerimR, sawFieldBadCp1, sawRingsBadCp1 = false, false, false
   local fieldList = env.findFx("enigma_gravity_effect.vpcf")
   local ringsList = env.findFx("enigma_gravity_effect_rings.vpcf")
   for _, cp in ipairs(env.cpCalls) do
-   if cp.cp == 1 and cp.val and math.abs(cp.val.x - wantPerimR) < 1e-3 then
-    if cp.id == perimList[1].id then sawPerimR = true end
-    if fieldList[1] and cp.id == fieldList[1].id then sawFieldR = true end
-    if ringsList[1] and cp.id == ringsList[1].id then sawRingsR = true end
+   if cp.cp == 1 then
+    if cp.id == perimList[1].id and cp.val and math.abs(cp.val.x - wantPerimR) < 1e-3 then sawPerimR = true end
+    if fieldList[1] and cp.id == fieldList[1].id then sawFieldBadCp1 = true end
+    if ringsList[1] and cp.id == ringsList[1].id then sawRingsBadCp1 = true end
    end
   end
-  assert(sawPerimR and sawFieldR and sawRingsR, "Gravity pull perimeter/field/rings FX radii must ALL equal min(3750, courtLimit)=" .. tostring(wantPerimR))
+  assert(sawPerimR, "Gravity pull perimeter FX radius must equal min(3750, courtLimit)=" .. tostring(wantPerimR))
+  assert(not sawFieldBadCp1 and not sawRingsBadCp1, "Patch-7052 enigma_gravity_effect[_rings].vpcf must NOT write unused CP1")
   local connList = env.findFx("enigma_black_hole_scepter_pull_debuff_connector.vpcf")
   assert(#connList == 1, "Connector FX must only attach to heroIn (<=3750u)")
   assert(connList[1].attach == PATTACH_POINT_FOLLOW, "Connector FX must use PATTACH_POINT_FOLLOW")

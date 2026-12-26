@@ -4708,7 +4708,7 @@ do
             CreateUnitByName = origCreate
             BH.cleanup(bhMod)
 
-            -- 7. Meepo wearables: flying arcEnt equipped & cleared on cleanup; stage-1 MegaMeepo equipped with npc_winter_meepo (6 pieces)
+            -- 7. Meepo wearables: flung KV-equipped npc_winter_meepo arcEnt skips duplicate runtime wearables; stage-1 MegaMeepo equipped with npc_winter_meepo (6 pieces)
             package.loaded["winter.encounters.meepo"] = nil
             local Meepo = require("winter.encounters.meepo")
             local mega = env.makeUnit("npc_winter_megameepo", Vector(0, 0, 0), DOTA_TEAM_BADGUYS, false)
@@ -4717,15 +4717,11 @@ do
             mega.SetModel = function(s, m) s._model = m end
             Meepo.setupMega(mega)
             local okF1, _, rec1 = Meepo.castMegaFling(mega, p0, false)
-            assert(okF1 and rec1 and rec1.arcEnt and rec1.arcEnt.wcOutfit and #rec1.arcEnt.wcOutfit == 6 and rec1.arcOutfit == rec1.arcEnt.wcOutfit,
-                "Thrown Meepo arcEnt must be equipped with 6 Meepo wearables and cached in rec.arcOutfit")
-            local arcPieces1 = rec1.arcOutfit
-            -- Simulate arcEnt already nulled before cleanupFling runs: cached arcOutfit must still be cleaned!
+            assert(okF1 and rec1 and rec1.arcEnt and rec1.arcEnt.wcOutfit == nil and rec1.arcOutfit == nil,
+                "Thrown KV-equipped npc_winter_meepo arcEnt must not spawn duplicate runtime wearables")
             rec1.arcEnt._null = true
             Meepo.clearAll()
-            for _, piece in ipairs(arcPieces1) do
-                assert(piece:IsNull(), "Thrown Meepo wearables must be removed on fling cleanup/clearAll even if arcEnt is null")
-            end
+            assert(rec1.cleaned == true, "Meepo.clearAll must clean active fling record even when arcEnt is null")
             Meepo.setupMega(mega)
             local stMega = Meepo.runtime.megaState[mega]
             stMega.stack = 2

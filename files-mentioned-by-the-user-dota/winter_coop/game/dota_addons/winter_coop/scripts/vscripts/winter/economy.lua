@@ -680,6 +680,39 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
  local grantedItem = nil
  local flakeRec = nil
  local stashEntry = nil
+ local function scanLiveEntIndexes()
+  local liveEnts = {}
+  if type(hero.GetItemInSlot) ~= "function" then return liveEnts end
+  for slot = 0, 14 do
+   local it = hero:GetItemInSlot(slot)
+   if it and (not it.IsNull or not it:IsNull()) then
+    local ei = nil
+    if it.entindex then
+     local okE, val = pcall(it.entindex, it)
+     if okE and type(val) == "number" then ei = val end
+    elseif it.GetEntityIndex then
+     local okE, val = pcall(it.GetEntityIndex, it)
+     if okE and type(val) == "number" then ei = val end
+    end
+    if ei ~= nil then liveEnts[ei] = true end
+   end
+  end
+  return liveEnts
+ end
+
+ local preLiveTrackedUids = {}
+ if itemName and section ~= "specials" and type(hero.GetItemInSlot) == "function" and snowMod and type(snowMod.playerItems) == "table" then
+  local pInv = snowMod.playerItems[pid]
+  if pInv then
+   local preEnts = scanLiveEntIndexes()
+   for uid, rec in pairs(pInv) do
+    if rec and rec.entindex ~= nil and preEnts[rec.entindex] then
+     preLiveTrackedUids[uid] = rec.entindex
+    end
+   end
+  end
+ end
+
  local okCall, applyOk, applyInfo = pcall(function()
   if itemName then
    grantedItem = hero:AddItemByName(itemName)
@@ -705,14 +738,42 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
      end
     end
     if grantedName ~= itemName and type(hero.GetItemInSlot) == "function" and type(snowMod.reconcileInventory) == "function" then
+     local postEnts = scanLiveEntIndexes()
      local tempRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = -1, maxSockets = 1 })
      if not tempRec then
       if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
       grantedItem = nil
       return false, "register_item_failed"
      end
-     local recRes = snowMod.reconcileInventory(pid, hero, { itemName = grantedName })
-     flakeRec = (recRes and recRes.crafted) or tempRec
+     local vanishedUids = {}
+     for uid, ei in pairs(preLiveTrackedUids) do
+      if not postEnts[ei] then
+       vanishedUids[#vanishedUids + 1] = uid
+      end
+     end
+     sortItemUids(vanishedUids)
+     local onlyUids = { tempRec.uid }
+     for _, uid in ipairs(vanishedUids) do
+      onlyUids[#onlyUids + 1] = uid
+     end
+     local recRes = snowMod.reconcileInventory(pid, hero, {
+      itemName = grantedName,
+      allowCombine = true,
+      onlyUids = onlyUids,
+     })
+     if recRes and recRes.crafted then
+      flakeRec = recRes.crafted
+     else
+      if snowMod.playerItems and snowMod.playerItems[pid] and snowMod.playerItems[pid][tempRec.uid] ~= nil then
+       snowMod.playerItems[pid][tempRec.uid] = nil
+      end
+      local nonSocketable = snowMod.isNonSocketableItem and snowMod.isNonSocketableItem(grantedName)
+      if entIdx == nil and not nonSocketable then
+       flakeRec = snowMod.registerItem(pid, grantedName, offer.socket, { entindex = nil, maxSockets = 1 })
+      else
+       flakeRec = nil
+      end
+     end
     else
      flakeRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = entIdx, maxSockets = 1 })
      if not flakeRec then

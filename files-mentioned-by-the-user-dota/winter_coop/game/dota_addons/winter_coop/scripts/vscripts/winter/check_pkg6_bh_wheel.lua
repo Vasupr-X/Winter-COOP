@@ -860,8 +860,8 @@ local function runSuite()
  assert(lichBlock:find("lichHudPanelCache", 1, true) and lichBlock:find("getCachedHealthMana", 1, true) and lichBlock:find("getCachedAbilitySlotPanels", 1, true),
   "winter.js must cache #health_mana, #abilities, and #Ability0..5 refs in lichHudPanelCache (B-M5)")
  assert(lichBlock:find("isPanelValid%("), "winter.js must guard cached panel mutations with isPanelValid() (B-M5)")
- assert(lichBlock:find("abName: abName", 1, true) and lichBlock:find("if %(abName !== rec%.abName%)") and lichBlock:find("Abilities%.GetManaCost"),
-  "winter.js must key lichOrigAbilitySlots by abName and restore live Abilities.GetManaCost() (B-M2)")
+ assert(lichBlock:find("lichOrigManaPanels", 1, true) and lichBlock:find("findSnapshotEntry%(", 1) and lichBlock:find("differentAbility", 1, true) and lichBlock:find("Abilities%.GetManaCost"),
+  "winter.js must snapshot Lich ability panels by reference (lichOrigManaPanels/findSnapshotEntry), guard differentAbility, and restore live Abilities.GetManaCost() (B-M2/S1-M1)")
 
  -- Verify wc_aim race guard (token check, aimGen, finite coords, pause guard)
  assert(js:find("aimGen", 1, true), "winter.js wc_aim must use aimGen generation counter")

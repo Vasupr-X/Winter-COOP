@@ -360,8 +360,51 @@ function Snowflakes.craftInherit(playerId, targetItemName, componentUids, opts)
  return crafted
 end
 
+local NON_SOCKETABLE_ITEMS = {
+ item_tpscroll = true,
+ item_tango = true,
+ item_tango_single = true,
+ item_flask = true,
+ item_clarity = true,
+ item_mango = true,
+ item_enchanted_mango = true,
+ item_faerie_fire = true,
+ item_blood_grenade = true,
+ item_aghanims_shard = true,
+ item_ultimate_scepter_2 = true,
+ item_aegis = true,
+ item_cheese = true,
+ item_refresher_shard = true,
+ item_ward_observer = true,
+ item_ward_sentry = true,
+ item_ward_dispenser = true,
+ item_observer = true,
+ item_sentry = true,
+ item_dust = true,
+ item_smoke = true,
+ item_smoke_of_deceit = true,
+}
+
+local function isNonSocketableItem(name)
+ if type(name) ~= "string" or name == "" then return true end
+ if NON_SOCKETABLE_ITEMS[name] then return true end
+ if name:match("^item_recipe_") ~= nil then return true end
+ if name:match("^item_ward_") ~= nil then return true end
+ if name:match("observer") ~= nil or name:match("sentry") ~= nil then return true end
+ if name:match("^item_dust") ~= nil or name:match("^item_smoke") ~= nil then return true end
+ if name:match("^item_tango") ~= nil then return true end
+ if name:match("^item_flask") ~= nil or name:match("^item_clarity") ~= nil then return true end
+ if name:match("mango") ~= nil or name:match("faerie_fire") ~= nil or name:match("blood_grenade") ~= nil then return true end
+ if name:match("refresher_shard") ~= nil or name:match("aghanims_shard") ~= nil or name:match("ultimate_scepter_2") ~= nil then return true end
+ if name:match("^item_cheese") ~= nil or name:match("^item_aegis") ~= nil then return true end
+ return false
+end
+
+Snowflakes.isNonSocketableItem = isNonSocketableItem
+
 -- Live inventory reconciliation (C1): scans inventory+backpack+stash (slots 0..14),
--- auto-inherits snowflakes on native Dota 2 combines, and prunes sold/dropped components.
+-- auto-inherits snowflakes ONLY on explicit combine events (allowCombine=true),
+-- and prunes sold/dropped components on ordinary periodic/purchase ticks.
 -- Only tracked records with a non-nil entindex participate so pure-Lua mock records stay intact.
 function Snowflakes.reconcileInventory(playerId, hero, opts)
  opts = opts or {}
@@ -394,6 +437,18 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
   return { changed = false, crafted = nil, pruned = {} }
  end
 
+ local onlyUidSet = nil
+ if type(opts.onlyUids) == "table" then
+  onlyUidSet = {}
+  for k, v in pairs(opts.onlyUids) do
+   if type(k) == "number" and type(v) == "string" then
+    onlyUidSet[v] = true
+   elseif type(k) == "string" and v == true then
+    onlyUidSet[k] = true
+   end
+  end
+ end
+
  local trackedEntIdx = {}
  local missingUids = {}
  for _, uid in ipairs(sortItemUids(inv)) do
@@ -401,7 +456,9 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
   if rec and rec.entindex ~= nil then
    trackedEntIdx[rec.entindex] = uid
    if liveByEntIdx[rec.entindex] == nil then
-    missingUids[#missingUids + 1] = uid
+    if not onlyUidSet or onlyUidSet[uid] then
+     missingUids[#missingUids + 1] = uid
+    end
    end
   end
  end
@@ -410,22 +467,46 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
  local pruned = {}
  local changed = false
  if #missingUids > 0 then
-  local newLive = {}
-  local targetName = opts.itemName
-  local preferred = nil
-  for _, entry in ipairs(liveList) do
-   if trackedEntIdx[entry.entindex] == nil and not seen[entry.entindex] then
-    local isIgnored = (entry.itemName == "item_tpscroll") or (entry.itemName:match("^item_recipe_") ~= nil)
-    if not isIgnored then
-     newLive[#newLive + 1] = entry
-     if targetName and entry.itemName == targetName and not preferred then
-      preferred = entry
+  local allowCombine = (opts.allowCombine == true)
+  local chosen = nil
+  local canInherit = false
+  if allowCombine then
+   local newLive = {}
+   local targetName = opts.combinedItemName or opts.itemName
+   local preferred = nil
+   for _, entry in ipairs(liveList) do
+    if trackedEntIdx[entry.entindex] == nil and not seen[entry.entindex] then
+     if not isNonSocketableItem(entry.itemName) then
+      newLive[#newLive + 1] = entry
+      if targetName and entry.itemName == targetName and not preferred then
+       preferred = entry
+      end
+     end
+    end
+   end
+   chosen = preferred
+   if not chosen and not (onlyUidSet ~= nil and targetName ~= nil) then
+    chosen = newLive[1]
+   end
+   if chosen then
+    if onlyUidSet ~= nil then
+     canInherit = true
+    elseif #missingUids >= 2 then
+     canInherit = true
+    elseif opts.combinedItemName ~= nil and opts.combinedItemName == chosen.itemName then
+     canInherit = true
+    else
+     for _, uid in ipairs(missingUids) do
+      local rec = inv[uid]
+      if rec and rec.itemName ~= chosen.itemName then
+       canInherit = true
+       break
+      end
      end
     end
    end
   end
-  local chosen = preferred or newLive[1]
-  if chosen then
+  if canInherit and chosen then
    crafted = Snowflakes.craftInherit(playerId, chosen.itemName, missingUids, { entindex = chosen.entindex })
    trackedEntIdx[chosen.entindex] = crafted.uid
    changed = true

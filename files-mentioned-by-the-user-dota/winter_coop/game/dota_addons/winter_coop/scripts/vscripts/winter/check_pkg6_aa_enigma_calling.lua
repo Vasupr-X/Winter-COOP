@@ -654,20 +654,22 @@ local function testEnigma()
   assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 3600u must be pulled (<=3750u)")
   assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 3900u must NOT be pulled (>3750u)")
 
-  -- Verify visual field & rings CP1 match 3750 and perimeter FX clamps to min(3750, courtLimit)
-  local sawFieldCp, sawRingsCp, sawPerimCp = false, false, false
+  -- Patch-7052: enigma_gravity_effect[_rings].vpcf only bind CP0/CP7 (CP1 unused); perimeter FX clamps to min(3750, courtLimit)
+  local sawFieldFx, sawRingsFx, sawPerimCp = false, false, false
   local wantPerimR = math.min(3750, ArenaCfg.courtLimit())
   for _, fx in ipairs(env.createdFx) do
-   if fx.path == Enigma.ASSETS.scepterFieldFx and fx.cps[1] and math.abs(fx.cps[1].x - 3750) < 1e-3 then
-    sawFieldCp = true
-   elseif fx.path == Enigma.ASSETS.scepterRingsFx and fx.cps[1] and math.abs(fx.cps[1].x - 3750) < 1e-3 then
-    sawRingsCp = true
+   if fx.path == Enigma.ASSETS.scepterFieldFx then
+    sawFieldFx = true
+    assert(fx.cps[1] == nil, "enigma_gravity_effect.vpcf must NOT write unused CP1")
+   elseif fx.path == Enigma.ASSETS.scepterRingsFx then
+    sawRingsFx = true
+    assert(fx.cps[1] == nil, "enigma_gravity_effect_rings.vpcf must NOT write unused CP1")
    elseif fx.path == Enigma.ASSETS.telegraphFx and fx.cps[1] and math.abs(fx.cps[1].x - wantPerimR) < 1e-3 then
     sawPerimCp = true
    end
   end
-  assert(sawFieldCp, "enigma_gravity_effect.vpcf CP1.x must be 3750")
-  assert(sawRingsCp, "enigma_gravity_effect_rings.vpcf CP1.x must be 3750")
+  assert(sawFieldFx, "enigma_gravity_effect.vpcf must spawn during Scepter pull")
+  assert(sawRingsFx, "enigma_gravity_effect_rings.vpcf must spawn during Scepter pull")
   assert(sawPerimCp, "Readable gravity pull perimeter FX CP1.x must match min(3750, courtLimit)")
 
   -- Connector FX strictly only on heroIn (1 connector)
@@ -767,12 +769,16 @@ local function testEnigma()
   assert(not hOut2:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero outside inner_5280 effective pullR (2540 > 2440) must NOT be pulled")
   local iField, iRings, iPerim, iConn = false, false, false, 0
   for _, fx in ipairs(env.createdFx) do
-   if fx.path == Enigma.ASSETS.scepterFieldFx and fx.cps[1] and math.abs(fx.cps[1].x - innerLim) < 1e-3 then iField = true
-   elseif fx.path == Enigma.ASSETS.scepterRingsFx and fx.cps[1] and math.abs(fx.cps[1].x - innerLim) < 1e-3 then iRings = true
+   if fx.path == Enigma.ASSETS.scepterFieldFx then
+    iField = true
+    assert(fx.cps[1] == nil, "inner_5280 enigma_gravity_effect.vpcf must NOT write unused CP1")
+   elseif fx.path == Enigma.ASSETS.scepterRingsFx then
+    iRings = true
+    assert(fx.cps[1] == nil, "inner_5280 enigma_gravity_effect_rings.vpcf must NOT write unused CP1")
    elseif fx.path == Enigma.ASSETS.telegraphFx and fx.cps[1] and math.abs(fx.cps[1].x - innerLim) < 1e-3 then iPerim = true
    elseif fx.path == Enigma.ASSETS.scepterConnectorFx then iConn = iConn + 1 end
   end
-  assert(iField and iRings and iPerim, "inner_5280 fieldFx, ringsFx, AND perimeterFx CP1 must all equal 2440")
+  assert(iField and iRings and iPerim, "inner_5280 fieldFx/ringsFx must spawn and perimeterFx CP1 must equal 2440")
   assert(iConn == 1, "Only hero inside inner_5280 pullR should get connector FX, got " .. tostring(iConn))
   mgr2:abort("pkg6_enigma_inner_done")
   assert(liveFxCount() == 0 and #env.doubleDestroyed == 0)
