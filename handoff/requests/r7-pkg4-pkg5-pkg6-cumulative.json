@@ -1,0 +1,20 @@
+{
+    "schema_version":  1,
+    "req_id":  "r7-pkg4-pkg5-pkg6-cumulative",
+    "branch":  "dev/r7-trunk",
+    "slice":  "Playtest Package 4 + 5 + 6 Cumulative (enlarged_9000 + 7x7x1216u ET + all 10 Package 6 decisions)",
+    "include_content":  true,
+    "vmap_changed":  true,
+    "expected_vpk_sha256":  "",
+    "playtest_card":  "docs/PLAYTHROUGH_GUIDE_R7.md",
+    "l3_tasks":  [
+                     "enlarged_9000_map_regen_and_hammer_compile_preserving_aaa4666",
+                     "panorama_compile_winter_xml_js_css",
+                     "resourceinfo_wraith_king_arcana_sit_seq_and_items_game_king_kringle",
+                     "resourceinfo_treant_cis_melee_anims_and_fx_cps",
+                     "vpk_verify_brewmaster_cyclic_r_particles_sounds_vector_target",
+                     "vpk_verify_batrider_lasso_kv_bh_wheel_and_boss_cps",
+                     "atomic_install_cumulative_pkg4_pkg5_pkg6_single_pass"
+                 ],
+    "created_utc":  "2026-12-26T04:58:38.9602411Z"
+}

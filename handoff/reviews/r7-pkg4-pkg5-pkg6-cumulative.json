@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "req_id": "r7-pkg4-pkg5-pkg6-cumulative",
+    "base_ref": "875925c",
+    "reviewed_commit_sha": "42d1e747ad5516d8532e4caf1b1641ca1ac98808",
+    "reviewed_tree_sha": "cb6d7da79857deea7568fe39399d48e5efb0a62e",
+    "verdict": "APPROVE_FOR_PLAYTEST",
+    "reviewer_model": "wc-reviewer (pro, Rounds 1-2 full Package 6 audit) + wc-source2 (pro, Rounds 1-2 Source 2 & map-generator audit) [Package 6 delta SAME_FAMILY_FALLBACK after claude-opus-5-5-high & claude-sonnet-5-5-high HTTP 429 Third-party quota reached; Packages 4+5 baseline previously signed off by claude-opus-5-5-high]",
+    "review_family": "SAME_FAMILY_FALLBACK",
+    "attempts": 2,
+    "validators_exit": 0,
+    "timestamp_utc": "2026-12-26T04:58:00.0000000Z",
+    "summary_path": "handoff/reviews/r7-pkg4-pkg5-pkg6-cumulative.md"
+}
