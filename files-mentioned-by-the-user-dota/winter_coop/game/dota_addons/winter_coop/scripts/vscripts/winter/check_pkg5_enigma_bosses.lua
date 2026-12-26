@@ -1047,7 +1047,7 @@ local function runTests()
   st.boss._attachOrigins[2] = makeVec(444, 555, 666)
   env.resetFx()
   assert(Jakiro.castSweepingDualBreath(mgr, st, makeVec(300, 0, 128)) == true)
-  env.advance(0.15)
+  env.advance(Jakiro.CFG.dualBreathWindup + 0.15)
   local sawFire, sawIce = false, false
   for _, c in ipairs(env.cpCalls) do
    if c.cp == 0 and c.val then
@@ -1079,10 +1079,10 @@ local function runTests()
   assert(Razor.castSyncedPlasmaField(mgr, st) == true)
   assert(st.boss:HasGesture(ACT_DOTA_CAST_ABILITY_1), "Razor Plasma Field must play ACT_DOTA_CAST_ABILITY_1")
   assert(env.countFx("razor_plasmafield.vpcf") == 9, "Expected 9 tracked Plasma Field rings")
-  env.advance(Razor.CFG.plasmaWindup + 0.1)
+  env.advance(Razor.CFG.plasmaWindup + Razor.CFG.plasmaContractTime + 0.1)
   assert(env.liveFxCount() == 8, "Only 8 generator zone rings should remain after Plasma Field ends")
   assert(Razor.castStaticLink(mgr, st, hero) == true)
-  assert(env.liveFxCount() == 9, "Static Link tether must add 1 tracked FX")
+  assert(env.liveFxCount() == 10, "Static Link tether + shield dome must add 2 tracked FX")
   local linkGen = st.activeLinks[1].caster
   linkGen:ForceKill(false)
   mgr:update(env.now)

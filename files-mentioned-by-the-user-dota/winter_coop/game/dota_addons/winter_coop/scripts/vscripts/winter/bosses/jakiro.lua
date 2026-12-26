@@ -1,7 +1,9 @@
-local Driver=require("winter.bosses.cast_driver")
+local Driver = require("winter.bosses.cast_driver")
 -- R6 §2.4.5 Boss: Jakiro
--- Dual independent heads (Fire Head & Ice Head) laying progressive Macropyre & Ice Path trails
--- plus continuous sweeping Dual Breath cone.
+-- Single entity with two independent head controllers (Fire Head: Liquid Fire projectile -> reduced Macropyre trail,
+-- Ice Head: Liquid Frost projectile -> reduced Ice Path trail), full-line Macropyre & Ice Path casts,
+-- and continuous sweeping Dual Breath cone with arc windup telegraph.
+-- Explicitly NO separate HP bars, NO steam explosions, NO fire/ice neutralization (KB §2.4.5).
 local ArenaCfg = require("winter.arena_cfg")
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
@@ -12,6 +14,7 @@ local Jakiro = {}
 Jakiro.CFG = {
  unitName = "npc_winter_jakiro_boss",
  duration = 300,
+ -- Full signature line trails
  macropyreSegments = 7, -- progressive trail segments [П]
  macropyreStepDist = 210,
  macropyreStepDelay = 0.22,
@@ -27,13 +30,50 @@ Jakiro.CFG = {
  icePathDuration = 4.5,
  icePathStun = 1.8,
  icePathDamage = 135,
+ -- Independent Fire Head: Liquid Fire projectile laying reduced Macropyre segments (KB §2.4.5)
+ liquidFireSpeed = 900,
+ liquidFireRange = 1100,
+ liquidFireStepDt = 0.05,
+ liquidFireSegmentStep = 175,
+ liquidFireRadius = 115,
+ liquidFireDuration = 3.5,
+ liquidFireTrailDps = 85,
+ liquidFireImpactRadius = 175,
+ liquidFireImpactDamage = 65,
+ liquidFireBurnDps = 30,
+ liquidFireAsSlow = -40,
+ liquidFireDebuffDur = 4.0,
+ liquidFireCd = 3.2,
+ -- Independent Ice Head: Liquid Frost projectile laying reduced Ice Path segments (KB §2.4.5)
+ liquidFrostSpeed = 850,
+ liquidFrostRange = 1100,
+ liquidFrostStepDt = 0.05,
+ liquidFrostSegmentStep = 175,
+ liquidFrostRadius = 110,
+ liquidFrostDuration = 2.8,
+ liquidFrostStun = 1.0,
+ liquidFrostDamage = 65,
+ liquidFrostImpactRadius = 175,
+ liquidFrostImpactDamage = 65,
+ liquidFrostMsSlow = -25,
+ liquidFrostDebuffDur = 4.0,
+ liquidFrostCd = 3.6,
+ -- Continuous sweeping Dual Breath cone
+ dualBreathWindup = 0.8, -- arc windup telegraph before sweep starts
  dualBreathDuration = 2.4, -- sweeping cone [П]
  dualBreathArcRad = 2.1, -- ~120 deg sweep [П]
  dualBreathRange = 850,
+ dualBreathConeHalfDeg = 14, -- tightened cone matching visible beam width (~28 deg full cone)
  dualBreathDps = 150,
+ dualBreathBurnDps = 35,
+ dualBreathBurnDur = 3.0,
+ dualBreathSlowDur = 3.0,
+ dualBreathSlowPct = -25,
+ -- Scheduling
  fireHeadCd = 7.5,
  iceHeadCd = 8.5,
  sweepCd = 13.0,
+ trailTickInterval = 0.35,
 }
 
 Jakiro.ASSETS = {
@@ -42,18 +82,38 @@ Jakiro.ASSETS = {
  breathFx = "particles/units/heroes/hero_jakiro/jakiro_dual_breath_fire.vpcf",
  breathIceFx = "particles/units/heroes/hero_jakiro/jakiro_dual_breath_ice.vpcf",
  telegraphFx = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
+ liquidFireProjFx = "particles/units/heroes/hero_jakiro/jakiro_base_attack.vpcf",
+ liquidFireImpactFx = "particles/units/heroes/hero_jakiro/jakiro_liquid_fire_explosion.vpcf", -- unverified in local catalog; confirm in L3 VPK check
+ liquidFrostProjFx = "particles/units/heroes/hero_jakiro/jakiro_liquid_ice_projectile_attack.vpcf", -- unverified in local catalog; confirm in L3 VPK check
  soundMacro = "Hero_Jakiro.Macropyre.Cast",
  soundIce = "Hero_Jakiro.IcePath.Cast",
  soundBreath = "Hero_Jakiro.DualBreath.Cast",
+ soundLiquidFire = "Hero_Jakiro.LiquidFire", -- unverified in local catalog; confirm in L3 VPK check
+ soundLiquidFrost = "Hero_Jakiro.LiquidFrost", -- unverified in local catalog; confirm in L3 VPK check
 }
+
+local FROZEN_VFX = "particles/units/heroes/hero_crystalmaiden/maiden_frostbite.vpcf"
 
 local function isAlive(u)
  return u and not u:IsNull() and u:IsAlive()
 end
 
+local function groundPos(pos)
+ if GetGroundPosition and pos then
+  return GetGroundPosition(pos, nil)
+ end
+ return pos
+end
+
 local function stopJakiroSounds(boss)
  if not boss or boss:IsNull() then return end
- for _, snd in ipairs({ Jakiro.ASSETS.soundMacro, Jakiro.ASSETS.soundIce, Jakiro.ASSETS.soundBreath }) do
+ for _, snd in ipairs({
+  Jakiro.ASSETS.soundMacro,
+  Jakiro.ASSETS.soundIce,
+  Jakiro.ASSETS.soundBreath,
+  Jakiro.ASSETS.soundLiquidFire,
+  Jakiro.ASSETS.soundLiquidFrost,
+ }) do
   if boss.StopSound then pcall(function() boss:StopSound(snd) end) end
   if StopSoundOn then pcall(StopSoundOn, snd, boss) end
  end
@@ -69,6 +129,23 @@ local function getHeadOrigin(unit, attachName, sideOffset)
   end
  end
  return origin + Vector(0, 0, 110) + sideOffset
+end
+
+local function collectTargets(mgr)
+ local out = {}
+ local seen = {}
+ local function add(u)
+  if isAlive(u) and not seen[u] then
+   seen[u] = true
+   out[#out + 1] = u
+  end
+ end
+ for _, h in pairs((mgr and mgr.team) or {}) do add(h) end
+ local allies = mgr and mgr.arena and mgr.arena.combatAllies
+ if allies then
+  for _, a in ipairs(allies) do add(a) end
+ end
+ return out
 end
 
 local function releaseFx(mgr, st, fx)
@@ -102,8 +179,47 @@ local function expire(mgr, st, now)
  end
 end
 
+local function trackCast(st, kind, cancelFn)
+ st.activeCasts = st.activeCasts or {}
+ local rec = { kind = kind, cancel = cancelFn, done = false }
+ st.activeCasts[#st.activeCasts + 1] = rec
+ return rec
+end
+
+local function finishCast(st, rec)
+ if not rec then return end
+ rec.done = true
+ if st and st.activeCasts then
+  for i = #st.activeCasts, 1, -1 do
+   if st.activeCasts[i] == rec or st.activeCasts[i].done then
+    table.remove(st.activeCasts, i)
+   end
+  end
+ end
+end
+
+local function cancelCastsByKind(st, kind, reason)
+ if not st or not st.activeCasts then return end
+ local list = {}
+ for i = #st.activeCasts, 1, -1 do
+  local rec = st.activeCasts[i]
+  if not kind or rec.kind == kind then
+   list[#list + 1] = rec
+   table.remove(st.activeCasts, i)
+  end
+ end
+ for i = 1, #list do
+  local rec = list[i]
+  if not rec.done and rec.cancel then
+   rec.done = true
+   pcall(rec.cancel, reason or "cancelled")
+  end
+ end
+end
+
 local function clearTrailsAndHazards(mgr, st, reason)
  if not st then return end
+ cancelCastsByKind(st, nil, reason or "jakiro_cleanup")
  expire(mgr, st, math.huge)
  if mgr and mgr.objects and st.hazardIds then
   for hid in pairs(st.hazardIds) do
@@ -112,6 +228,10 @@ local function clearTrailsAndHazards(mgr, st, reason)
  end
  st.hazardIds = {}
  st.trails = {}
+ st.sweeping = false
+ if st.boss and not st.boss:IsNull() then
+  st.boss.wcBusy = false
+ end
 end
 
 local function makeTelegraphFx(mgr, pos, radius)
@@ -128,6 +248,47 @@ local function nextHazardId(st, prefix, seg, now)
  return prefix .. "_" .. st.hazardSeq .. "_" .. seg .. "_" .. math.floor(now * 10)
 end
 
+local function addTrailSegment(mgr, st, spec)
+ local now = GameRules:GetGameTime()
+ local hid = nextHazardId(st, spec.hazardPrefix, spec.seg, now)
+ st.hazardIds = st.hazardIds or {}
+ st.hazardIds[hid] = true
+ mgr.objects:registerHazard({
+  id = hid,
+  kind = spec.hazardKind,
+  shape = "circle",
+  pos = { x = spec.pos.x, y = spec.pos.y, z = spec.pos.z },
+  radius = spec.radius,
+  telegraph = false,
+  severity = spec.severity,
+  expiresAt = now + spec.duration,
+ })
+ st.trails[#st.trails + 1] = {
+  kind = spec.trailKind,
+  castId = spec.castId,
+  hid = hid,
+  pos = spec.pos,
+  radius = spec.radius,
+  armedAt = now,
+  expiresAt = now + spec.duration,
+  dps = spec.dps,
+  stun = spec.stun,
+  damage = spec.damage,
+  frozen = spec.trailKind == "ice" and (spec.frozenSet or {}) or nil,
+ }
+ local half = spec.dir * (spec.stepDist * 0.5)
+ trailFx(mgr, st, spec.fx, spec.pos - half, spec.pos + half, spec.duration)
+end
+
+-- Selects independent targets for Fire Head and Ice Head (KB §2.4.5):
+-- prefers distinct alive targets whenever >=2 targets are available.
+function Jakiro.pickHeadTargets(targets)
+ if not targets or #targets == 0 then return nil, nil end
+ local fireT = targets[1]
+ local iceT = (#targets >= 2) and targets[2] or targets[1]
+ return fireT, iceT
+end
+
 local function castPathTrail(mgr, st, targetPos, cfg)
  if not st or not isAlive(st.boss) then return false end
  local origin = st.boss:GetAbsOrigin()
@@ -136,22 +297,25 @@ local function castPathTrail(mgr, st, targetPos, cfg)
  dir = dir:Length2D() > 1 and dir:Normalized() or cfg.defaultDir
  if st.boss.FaceTowards then st.boss:FaceTowards(origin + dir * cfg.stepDist) end
  if st.boss.StartGesture then st.boss:StartGesture(cfg.gesture) end
- if st.boss.EmitSound then st.boss:EmitSound(cfg.sound) end
  st.hazardIds = st.hazardIds or {}
+ st.castSeq = (st.castSeq or 0) + 1
+ local castId = cfg.trailKind .. "_line_" .. st.castSeq
+ -- Per-cast frozen set shared across ALL segments of this Ice Path so seams never double-stun/double-damage!
+ local sharedFrozen = (cfg.trailKind == "ice") and {} or nil
  local now0 = GameRules:GetGameTime()
- local teleFxList = {}
- local teleHids = {}
+ local teleFxBySeg = {}
+ local teleHidBySeg = {}
  local positions = {}
  local center = (mgr and mgr.arena and mgr.arena.center) or Vector(0, 0, 0)
  local lim = ArenaCfg.courtLimit()
  for i = 1, cfg.segments do
-  local pos = origin + dir * (i * cfg.stepDist)
+  local pos = groundPos(origin + dir * (i * cfg.stepDist))
   if math.abs(pos.x - center.x) > lim or math.abs(pos.y - center.y) > lim then
    break
   end
   positions[#positions + 1] = pos
   local teleHid = nextHazardId(st, cfg.hazardPrefix .. "_tele", i, now0)
-  teleHids[#teleHids + 1] = teleHid
+  teleHidBySeg[i] = teleHid
   st.hazardIds[teleHid] = true
   mgr.objects:registerHazard({
    id = teleHid,
@@ -161,71 +325,84 @@ local function castPathTrail(mgr, st, targetPos, cfg)
    radius = cfg.radius,
    telegraph = true,
    severity = cfg.severity,
-   expiresAt = now0 + cfg.windup,
+   expiresAt = now0 + cfg.windup + (i - 1) * cfg.stepDelay,
   })
-  local tfx = makeTelegraphFx(mgr, pos, cfg.radius)
-  if tfx then teleFxList[#teleFxList + 1] = tfx end
+  teleFxBySeg[i] = makeTelegraphFx(mgr, pos, cfg.radius)
  end
  if #positions == 0 then
-  positions[1] = ArenaCfg.clampPointToCourt(center, origin + dir * cfg.stepDist)
+  positions[1] = groundPos(ArenaCfg.clampPointToCourt(center, origin + dir * cfg.stepDist))
  end
- local function clearTelegraph(reason)
-  for i = #teleFxList, 1, -1 do
-   local tfx = teleFxList[i]
-   teleFxList[i] = nil
+
+ local function clearSegmentTelegraph(idx, reason)
+  local tfx = teleFxBySeg[idx]
+  if tfx then
+   teleFxBySeg[idx] = nil
    if mgr and mgr.releaseParticle then mgr:releaseParticle(tfx) end
   end
-  for i = #teleHids, 1, -1 do
-   local hid = teleHids[i]
-   teleHids[i] = nil
+  local hid = teleHidBySeg[idx]
+  if hid then
+   teleHidBySeg[idx] = nil
    if st.hazardIds then st.hazardIds[hid] = nil end
-   if mgr and mgr.objects then mgr.objects:removeHazard(hid, reason or "telegraph_ended") end
+   if mgr and mgr.objects then mgr.objects:removeHazard(hid, reason or "segment_erupted") end
   end
  end
+
+ local function clearAllTelegraphs(reason)
+  for i = 1, #positions do
+   clearSegmentTelegraph(i, reason)
+  end
+ end
+
  local seg = 0
  local active = true
- local windupDone = false
- mgr:trackTimer(function()
+ local castRec
+ local function abortCast(reason)
+  if not active then return end
   active = false
-  clearTelegraph("aborted")
- end)
+  clearAllTelegraphs(reason or "aborted")
+  finishCast(st, castRec)
+ end
+ castRec = trackCast(st, cfg.castKind, abortCast)
+ mgr:trackTimer(function() abortCast("aborted") end)
+
  Driver.think(mgr, st, DoUniqueString(cfg.thinkPrefix), function()
   if not active or not isAlive(st.boss) then
-   clearTelegraph("boss_died")
+   abortCast("boss_died")
    return nil
-  end
-  if not windupDone then
-   windupDone = true
-   clearTelegraph("windup_complete")
   end
   seg = seg + 1
   local pos = positions[seg]
-  if not pos then return nil end
-  local now = GameRules:GetGameTime()
-  local hid = nextHazardId(st, cfg.hazardPrefix, seg, now)
-  st.hazardIds[hid] = true
-  mgr.objects:registerHazard({
-   id = hid,
-   kind = cfg.hazardKind,
-   shape = "circle",
-   pos = { x = pos.x, y = pos.y, z = pos.z },
-   radius = cfg.radius,
-   telegraph = false,
-   severity = cfg.severity,
-   expiresAt = now + cfg.duration,
-  })
-  st.trails[#st.trails + 1] = {
-   kind = cfg.trailKind,
-   hid = hid,
+  if not pos then
+   abortCast("complete")
+   return nil
+  end
+  -- Clear ONLY this segment's telegraph right when this segment erupts!
+  clearSegmentTelegraph(seg, "segment_erupted")
+  -- Sync eruption audio to segment 1 eruption (not 0.55-0.65s early during windup).
+  if seg == 1 and st.boss.EmitSound then
+   st.boss:EmitSound(cfg.sound)
+  end
+  addTrailSegment(mgr, st, {
+   hazardPrefix = cfg.hazardPrefix,
+   hazardKind = cfg.hazardKind,
+   trailKind = cfg.trailKind,
+   castId = castId,
+   seg = seg,
    pos = pos,
+   dir = dir,
+   stepDist = cfg.stepDist,
    radius = cfg.radius,
-   armedAt = now,
-   expiresAt = now + cfg.duration,
-   frozen = cfg.trailKind == "ice" and {} or nil,
-  }
-  local half = dir * (cfg.stepDist * 0.5)
-  trailFx(mgr, st, cfg.fx, pos - half, pos + half, cfg.duration)
+   duration = cfg.duration,
+   severity = cfg.severity,
+   fx = cfg.fx,
+   dps = cfg.dps,
+   stun = cfg.stun,
+   damage = cfg.damage,
+   frozenSet = sharedFrozen,
+  })
   if seg < #positions then return cfg.stepDelay end
+  active = false
+  finishCast(st, castRec)
   return nil
  end, cfg.windup)
  Trace.log("boss", 2, cfg.traceTag, "segments=" .. #positions, "windup=" .. cfg.windup)
@@ -234,6 +411,7 @@ end
 
 function Jakiro.castMacropyreTrail(mgr, st, targetPos)
  return castPathTrail(mgr, st, targetPos, {
+  castKind = "macropyre_trail",
   defaultDir = Vector(1, 0, 0),
   gesture = ACT_DOTA_CAST_ABILITY_4,
   sound = Jakiro.ASSETS.soundMacro,
@@ -243,6 +421,7 @@ function Jakiro.castMacropyreTrail(mgr, st, targetPos)
   windup = Jakiro.CFG.macropyreWindup,
   radius = Jakiro.CFG.macropyreRadius,
   duration = Jakiro.CFG.macropyreDuration,
+  dps = Jakiro.CFG.macropyreDps,
   hazardPrefix = "jakiro_macro",
   hazardKind = "jakiro_macropyre",
   trailKind = "fire",
@@ -255,6 +434,7 @@ end
 
 function Jakiro.castIcePathTrail(mgr, st, targetPos)
  return castPathTrail(mgr, st, targetPos, {
+  castKind = "ice_path_trail",
   defaultDir = Vector(0, 1, 0),
   gesture = ACT_DOTA_CAST_ABILITY_2,
   sound = Jakiro.ASSETS.soundIce,
@@ -264,6 +444,8 @@ function Jakiro.castIcePathTrail(mgr, st, targetPos)
   windup = Jakiro.CFG.icePathWindup,
   radius = Jakiro.CFG.icePathRadius,
   duration = Jakiro.CFG.icePathDuration,
+  stun = Jakiro.CFG.icePathStun,
+  damage = Jakiro.CFG.icePathDamage,
   hazardPrefix = "jakiro_ice",
   hazardKind = "jakiro_ice_path",
   trailKind = "ice",
@@ -274,14 +456,276 @@ function Jakiro.castIcePathTrail(mgr, st, targetPos)
  })
 end
 
+-- Shared projectile-laid trail engine for independent Fire Head (Liquid Fire) & Ice Head (Liquid Frost).
+-- Fires a visible linear dodgeable projectile from the head's model attachment and progressively spawns
+-- reduced Macropyre / Ice Path segments along the real traveled trajectory (KB §2.4.5).
+local function castHeadProjectile(mgr, st, targetPos, cfg)
+ if not st or not isAlive(st.boss) then return false end
+ local origin = st.boss:GetAbsOrigin()
+ local rawDir = targetPos and (Vector(targetPos.x, targetPos.y, origin.z) - origin) or st.boss:GetForwardVector()
+ rawDir.z = 0
+ local targetDist = rawDir:Length2D()
+ local dir = targetDist > 1 and rawDir:Normalized() or cfg.defaultDir
+ local side = Vector(-dir.y, dir.x, 0) * cfg.sideSign * 28
+ local startPos = getHeadOrigin(st.boss, cfg.attachName, side)
+ local travelDist = targetDist > 1 and math.min(cfg.range, math.max(cfg.segmentStep, targetDist)) or cfg.range
+ local center = (mgr and mgr.arena and mgr.arena.center) or Vector(0, 0, 0)
+ local dest = ArenaCfg.clampPointToCourt(center, Vector(origin.x, origin.y, startPos.z) + dir * travelDist)
+ dest.z = startPos.z
+ local flightVec = Vector(dest.x - startPos.x, dest.y - startPos.y, 0)
+ local flightLen = math.max(1, flightVec:Length2D())
+ local flightDir = flightVec:Normalized()
+ local flightDuration = flightLen / cfg.speed
+ if cfg.gesture and st.boss.StartGesture then
+  st.boss:StartGesture(cfg.gesture)
+ end
+ if st.boss.EmitSound then
+  st.boss:EmitSound(cfg.sound)
+ end
+
+ st.castSeq = (st.castSeq or 0) + 1
+ local castId = cfg.trailKind .. "_head_" .. st.castSeq
+ local sharedFrozen = (cfg.trailKind == "ice") and {} or nil
+ local projFx = nil
+ if ParticleManager then
+  projFx = ParticleManager:CreateParticle(cfg.projFx, PATTACH_WORLDORIGIN, nil)
+  ParticleManager:SetParticleControl(projFx, 0, startPos)
+  ParticleManager:SetParticleControl(projFx, 1, flightDir * cfg.speed)
+  ParticleManager:SetParticleControl(projFx, 2, Vector(cfg.speed, 0, 0))
+  if mgr and mgr.trackParticle then mgr:trackParticle(projFx) end
+ end
+ local function releaseProj()
+  if projFx then
+   local fx = projFx
+   projFx = nil
+   if mgr and mgr.releaseParticle then mgr:releaseParticle(fx) end
+  end
+ end
+
+ local active = true
+ local castRec
+ local function abortCast()
+  if not active then return end
+  active = false
+  releaseProj()
+  finishCast(st, castRec)
+ end
+ castRec = trackCast(st, cfg.castKind, abortCast)
+ mgr:trackTimer(abortCast)
+
+ local startedAt = GameRules:GetGameTime()
+ local nextSegDist = cfg.segmentStep * 0.65
+ local segCount = 0
+
+ local function onImpact(hitPos)
+  local impactPos = groundPos(hitPos)
+  if cfg.impactFx and ParticleManager then
+   local fx = ParticleManager:CreateParticle(cfg.impactFx, PATTACH_WORLDORIGIN, nil)
+   ParticleManager:SetParticleControl(fx, 0, impactPos)
+   ParticleManager:SetParticleControl(fx, 1, Vector(cfg.impactRadius, 1, 1))
+   ParticleManager:ReleaseParticleIndex(fx)
+  elseif cfg.trailKind == "ice" then
+   local half = flightDir * 60
+   trailFx(mgr, st, Jakiro.ASSETS.iceFx, impactPos - half, impactPos + half, 1.2)
+  end
+  if st.boss and not st.boss:IsNull() and st.boss.EmitSound then
+   st.boss:EmitSound(cfg.sound)
+  end
+  for _, h in ipairs(collectTargets(mgr)) do
+   if (h:GetAbsOrigin() - impactPos):Length2D() <= cfg.impactRadius then
+    Driver.damage({ victim = h, attacker = st.boss, damage = cfg.impactDamage, damage_type = DAMAGE_TYPE_MAGICAL })
+    if cfg.debuffName and h.AddNewModifier then
+     h:AddNewModifier(st.boss, nil, cfg.debuffName, cfg.debuffKv)
+    end
+   end
+  end
+ end
+
+ Driver.think(mgr, st, DoUniqueString(cfg.thinkPrefix), function()
+  if not active or not isAlive(st.boss) then
+   abortCast()
+   return nil
+  end
+  local now = GameRules:GetGameTime()
+  local elapsed = now - startedAt
+  local frac = math.min(1, elapsed / math.max(0.05, flightDuration))
+  local traveled = flightLen * frac
+  local curPos = Vector(
+   startPos.x + flightDir.x * traveled,
+   startPos.y + flightDir.y * traveled,
+   startPos.z
+  )
+  if projFx and ParticleManager then
+   ParticleManager:SetParticleControl(projFx, 0, curPos)
+  end
+  -- Progressively lay reduced Macropyre / Ice Path segments along real traveled path!
+  while traveled >= nextSegDist do
+   segCount = segCount + 1
+   local segPos = groundPos(Vector(
+    startPos.x + flightDir.x * nextSegDist,
+    startPos.y + flightDir.y * nextSegDist,
+    startPos.z
+   ))
+   addTrailSegment(mgr, st, {
+    hazardPrefix = cfg.hazardPrefix,
+    hazardKind = cfg.hazardKind,
+    trailKind = cfg.trailKind,
+    castId = castId,
+    seg = segCount,
+    pos = segPos,
+    dir = flightDir,
+    stepDist = cfg.segmentStep,
+    radius = cfg.radius,
+    duration = cfg.duration,
+    severity = cfg.severity,
+    fx = cfg.trailFx,
+    dps = cfg.dps,
+    stun = cfg.stun,
+    damage = cfg.damage,
+    frozenSet = sharedFrozen,
+   })
+   nextSegDist = nextSegDist + cfg.segmentStep
+  end
+  if frac >= 1 then
+   releaseProj()
+   onImpact(dest)
+   active = false
+   finishCast(st, castRec)
+   return nil
+  end
+  return cfg.stepDt
+ end, cfg.stepDt)
+
+ Trace.log("boss", 2, cfg.traceTag, "dist=" .. math.floor(flightLen), "dur=" .. string.format("%.2f", flightDuration))
+ return true
+end
+
+function Jakiro.castLiquidFire(mgr, st, targetPos)
+ return castHeadProjectile(mgr, st, targetPos, {
+  castKind = "liquid_fire",
+  attachName = "attach_attack1",
+  sideSign = 1,
+  defaultDir = Vector(1, 0, 0),
+  gesture = ACT_DOTA_CAST_ABILITY_3 or ACT_DOTA_ATTACK,
+  sound = Jakiro.ASSETS.soundLiquidFire,
+  projFx = Jakiro.ASSETS.liquidFireProjFx,
+  impactFx = Jakiro.ASSETS.liquidFireImpactFx,
+  trailFx = Jakiro.ASSETS.macroFx,
+  speed = Jakiro.CFG.liquidFireSpeed,
+  range = Jakiro.CFG.liquidFireRange,
+  stepDt = Jakiro.CFG.liquidFireStepDt,
+  segmentStep = Jakiro.CFG.liquidFireSegmentStep,
+  radius = Jakiro.CFG.liquidFireRadius,
+  duration = Jakiro.CFG.liquidFireDuration,
+  dps = Jakiro.CFG.liquidFireTrailDps,
+  impactRadius = Jakiro.CFG.liquidFireImpactRadius,
+  impactDamage = Jakiro.CFG.liquidFireImpactDamage,
+  debuffName = "modifier_wc_jakiro_liquid_fire",
+  debuffKv = {
+   duration = Jakiro.CFG.liquidFireDebuffDur,
+   dps = Jakiro.CFG.liquidFireBurnDps,
+   as_slow = Jakiro.CFG.liquidFireAsSlow,
+  },
+  hazardPrefix = "jakiro_lfire",
+  hazardKind = "jakiro_macropyre",
+  trailKind = "fire",
+  severity = 2,
+  thinkPrefix = "jakiro_lfire",
+  traceTag = "JAKIRO_LIQUID_FIRE",
+ })
+end
+
+function Jakiro.castLiquidFrost(mgr, st, targetPos)
+ return castHeadProjectile(mgr, st, targetPos, {
+  castKind = "liquid_frost",
+  attachName = "attach_attack2",
+  sideSign = -1,
+  defaultDir = Vector(0, 1, 0),
+  gesture = ACT_DOTA_ATTACK2 or ACT_DOTA_ATTACK,
+  sound = Jakiro.ASSETS.soundLiquidFrost,
+  projFx = Jakiro.ASSETS.liquidFrostProjFx,
+  impactFx = nil,
+  trailFx = Jakiro.ASSETS.iceFx,
+  speed = Jakiro.CFG.liquidFrostSpeed,
+  range = Jakiro.CFG.liquidFrostRange,
+  stepDt = Jakiro.CFG.liquidFrostStepDt,
+  segmentStep = Jakiro.CFG.liquidFrostSegmentStep,
+  radius = Jakiro.CFG.liquidFrostRadius,
+  duration = Jakiro.CFG.liquidFrostDuration,
+  stun = Jakiro.CFG.liquidFrostStun,
+  damage = Jakiro.CFG.liquidFrostDamage,
+  impactRadius = Jakiro.CFG.liquidFrostImpactRadius,
+  impactDamage = Jakiro.CFG.liquidFrostImpactDamage,
+  debuffName = "modifier_wc_jakiro_liquid_frost",
+  debuffKv = {
+   duration = Jakiro.CFG.liquidFrostDebuffDur,
+   ms_slow = Jakiro.CFG.liquidFrostMsSlow,
+  },
+  hazardPrefix = "jakiro_lfrost",
+  hazardKind = "jakiro_ice_path",
+  trailKind = "ice",
+  severity = 2,
+  thinkPrefix = "jakiro_lfrost",
+  traceTag = "JAKIRO_LIQUID_FROST",
+ })
+end
+
 function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
  if not st or not isAlive(st.boss) then return false end
  local origin = st.boss:GetAbsOrigin()
  local baseAng = targetPos and math.atan2((targetPos.y or 0) - origin.y, (targetPos.x or 0) - origin.x) or 0
  local startAng = baseAng - Jakiro.CFG.dualBreathArcRad * 0.5
  local endPt = origin + Vector(math.cos(startAng), math.sin(startAng), 0) * Jakiro.CFG.dualBreathRange
+ local windup = math.max(0.05, Jakiro.CFG.dualBreathWindup)
+ local minDot = math.cos(math.rad(Jakiro.CFG.dualBreathConeHalfDeg))
+
+ -- Lock boss orders so arena.step stops fighting FaceTowards during windup & sweep!
+ st.boss.wcBusy = true
+ st.sweeping = true
  if st.boss.FaceTowards then st.boss:FaceTowards(endPt) end
  if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_1) end
+
+ -- Clear 0.8s arc windup telegraph before beams fire
+ local now0 = GameRules:GetGameTime()
+ local teleFxList = {}
+ local teleHids = {}
+ st.hazardIds = st.hazardIds or {}
+ local arcSamples = 5
+ for i = 0, arcSamples - 1 do
+  local frac = (arcSamples > 1) and (i / (arcSamples - 1)) or 0
+  local ang = startAng + Jakiro.CFG.dualBreathArcRad * frac
+  local pos = groundPos(origin + Vector(math.cos(ang), math.sin(ang), 0) * (Jakiro.CFG.dualBreathRange * 0.65))
+  local hid = nextHazardId(st, "jakiro_breath_tele", i + 1, now0)
+  teleHids[#teleHids + 1] = hid
+  st.hazardIds[hid] = true
+  mgr.objects:registerHazard({
+   id = hid,
+   kind = "jakiro_dual_breath",
+   shape = "circle",
+   pos = { x = pos.x, y = pos.y, z = pos.z },
+   radius = 200,
+   telegraph = true,
+   severity = 2,
+   expiresAt = now0 + windup,
+  })
+  local tfx = makeTelegraphFx(mgr, pos, 200)
+  if tfx then teleFxList[#teleFxList + 1] = tfx end
+ end
+
+ local function clearTelegraphs(reason)
+  for i = #teleFxList, 1, -1 do
+   local tfx = teleFxList[i]
+   teleFxList[i] = nil
+   if mgr and mgr.releaseParticle then mgr:releaseParticle(tfx) end
+  end
+  for i = #teleHids, 1, -1 do
+   local hid = teleHids[i]
+   teleHids[i] = nil
+   if st.hazardIds then st.hazardIds[hid] = nil end
+   if mgr and mgr.objects then mgr.objects:removeHazard(hid, reason or "breath_telegraph_ended") end
+  end
+ end
+
  local fireBeam, iceBeam
  local function releaseBeams()
   if fireBeam then
@@ -293,22 +737,38 @@ function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
    iceBeam = nil
   end
  end
- local startedAt = GameRules:GetGameTime()
- if st.boss.EmitSound then st.boss:EmitSound(Jakiro.ASSETS.soundBreath) end
+
  local active = true
- mgr:trackTimer(function()
+ local sweepStartedAt = nil
+ local castRec
+ local function finishSweep(reason)
+  if not active then return end
   active = false
+  clearTelegraphs(reason or "sweep_ended")
   releaseBeams()
- end)
+  st.sweeping = false
+  if st.boss and not st.boss:IsNull() then
+   st.boss.wcBusy = false
+  end
+  finishCast(st, castRec)
+ end
+ castRec = trackCast(st, "dual_breath_sweep", finishSweep)
+ mgr:trackTimer(function() finishSweep("aborted") end)
+
  Driver.think(mgr, st, DoUniqueString("jakiro_sweep"), function()
   if not active or not isAlive(st.boss) then
-   releaseBeams()
+   finishSweep("boss_died")
    return nil
   end
   local now = GameRules:GetGameTime()
-  local frac = (now - startedAt) / Jakiro.CFG.dualBreathDuration
+  if not sweepStartedAt then
+   sweepStartedAt = now
+   clearTelegraphs("windup_complete")
+   if st.boss.EmitSound then st.boss:EmitSound(Jakiro.ASSETS.soundBreath) end
+  end
+  local frac = (now - sweepStartedAt) / Jakiro.CFG.dualBreathDuration
   if frac > 1 then
-   releaseBeams()
+   finishSweep("complete")
    return nil
   end
   local ang = startAng + Jakiro.CFG.dualBreathArcRad * frac
@@ -332,22 +792,37 @@ function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
    ParticleManager:SetParticleControl(iceBeam, 0, mouthIce)
    ParticleManager:SetParticleControl(iceBeam, 1, tip - side)
   end
-  for _, h in pairs(mgr.team or {}) do
-   if isAlive(h) then
-    local rel = h:GetAbsOrigin() - curOrigin
-    rel.z = 0
-    local dist = rel:Length2D()
-    if dist > 1 and dist <= Jakiro.CFG.dualBreathRange then
-     local dot = (rel.x * dir.x + rel.y * dir.y) / dist
-     if dot >= 0.90 then -- ~25 deg cone around sweeping beam
-      Driver.damage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.dualBreathDps * 0.2, damage_type = DAMAGE_TYPE_MAGICAL })
+  for _, h in ipairs(collectTargets(mgr)) do
+   local hPos = h:GetAbsOrigin()
+   local rel = hPos - curOrigin
+   rel.z = 0
+   local dist = rel:Length2D()
+   if dist > 1 and dist <= Jakiro.CFG.dualBreathRange then
+    local dot = (rel.x * dir.x + rel.y * dir.y) / dist
+    if dot >= minDot then
+     Driver.damage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.dualBreathDps * 0.2, damage_type = DAMAGE_TYPE_MAGICAL })
+     if h.AddNewModifier then
+      h:AddNewModifier(st.boss, nil, "modifier_wc_jakiro_dual_breath_burn", {
+       duration = Jakiro.CFG.dualBreathBurnDur,
+       dps = Jakiro.CFG.dualBreathBurnDps,
+      })
+      h:AddNewModifier(st.boss, nil, "modifier_wc_jakiro_dual_breath_slow", {
+       duration = Jakiro.CFG.dualBreathSlowDur,
+       ms_slow = Jakiro.CFG.dualBreathSlowPct,
+      })
+     end
+     if ParticleManager then
+      local fx = ParticleManager:CreateParticle(Jakiro.ASSETS.liquidFireImpactFx, PATTACH_ABSORIGIN_FOLLOW, h)
+      ParticleManager:SetParticleControl(fx, 0, hPos)
+      ParticleManager:SetParticleControl(fx, 1, Vector(90, 1, 1))
+      ParticleManager:ReleaseParticleIndex(fx)
      end
     end
    end
   end
   return 0.2
- end, 0.05)
- Trace.log("boss", 2, "JAKIRO_DUAL_BREATH_SWEEP", "arc=" .. tostring(Jakiro.CFG.dualBreathArcRad))
+ end, windup)
+ Trace.log("boss", 2, "JAKIRO_DUAL_BREATH_SWEEP", "arc=" .. tostring(Jakiro.CFG.dualBreathArcRad), "windup=" .. tostring(windup))
  return true
 end
 
@@ -358,10 +833,25 @@ function Jakiro.precache(ctx)
  PrecacheResource("particle", Jakiro.ASSETS.breathFx, ctx)
  PrecacheResource("particle", Jakiro.ASSETS.breathIceFx, ctx)
  PrecacheResource("particle", Jakiro.ASSETS.telegraphFx, ctx)
+ PrecacheResource("particle", Jakiro.ASSETS.liquidFireProjFx, ctx)
+ PrecacheResource("particle", Jakiro.ASSETS.liquidFireImpactFx, ctx)
+ PrecacheResource("particle", Jakiro.ASSETS.liquidFrostProjFx, ctx)
+ PrecacheResource("particle", FROZEN_VFX, ctx)
  PrecacheResource("soundfile", "soundevents/game_sounds_heroes/game_sounds_jakiro.vsndevts", ctx)
+ PrecacheResource("soundfile", "soundevents/game_sounds_heroes/game_sounds_crystalmaiden.vsndevts", ctx)
 end
 
 function Jakiro.init()
+ if LinkLuaModifier then
+  for _, name in ipairs({
+   "modifier_wc_jakiro_liquid_fire",
+   "modifier_wc_jakiro_liquid_frost",
+   "modifier_wc_jakiro_dual_breath_burn",
+   "modifier_wc_jakiro_dual_breath_slow",
+  }) do
+   LinkLuaModifier(name, "wc_bosses_extra", LUA_MODIFIER_MOTION_NONE)
+  end
+ end
  Registry.register({
   id = "boss_jakiro",
   title = "Джакиро (Jakiro)",
@@ -379,26 +869,97 @@ function Jakiro.init()
    mgr:trackEntity(boss, "boss_jakiro")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
    local now = GameRules:GetGameTime()
-   encState.jakiroState = {
+   local st = {
     boss = boss,
     trails = {},
     effects = {},
     hazardIds = {},
     hazardSeq = 0,
-    nextFireHeadAt = now + 2.5,
-    nextIceHeadAt = now + 4.5,
-    nextSweepAt = now + 8.5,
+    castSeq = 0,
+    activeCasts = {},
+    sweeping = false,
+    nextLiquidFireAt = now + 1.6,
+    nextLiquidFrostAt = now + 2.2,
+    nextFireHeadAt = now + 5.5,
+    nextIceHeadAt = now + 7.0,
+    nextSweepAt = now + 11.0,
     nextTrailTick = now + 0.5,
    }
-   Driver.register(mgr,{
+   encState.jakiroState = st
+   local function targetPosFromHint(hint, altIdx)
+    if hint and hint.pos then return hint.pos end
+    if hint and hint.target and isAlive(hint.target) then return hint.target:GetAbsOrigin() end
+    local list = collectTargets(mgr)
+    local t = (altIdx and #list >= altIdx) and list[altIdx] or list[1]
+    return t and t:GetAbsOrigin() or nil
+   end
+   Driver.register(mgr, {
     id = "jakiro",
     kind = "jakiro",
     entity = boss,
     phases = { { id = "dual_heads", minHpPct = 0 } },
     patterns = {
-     { id = "macropyre_trail", cooldown = Jakiro.CFG.fireHeadCd, priority = 1.6 },
-     { id = "ice_path_trail", cooldown = Jakiro.CFG.iceHeadCd, priority = 1.6 },
-     { id = "dual_breath_sweep", cooldown = Jakiro.CFG.sweepCd, priority = 1.9, major = true },
+     {
+      id = "liquid_fire",
+      cooldown = Jakiro.CFG.liquidFireCd,
+      duration = 0.6,
+      priority = 1.5,
+      execute = function(_, hint)
+       return Jakiro.castLiquidFire(mgr, st, targetPosFromHint(hint, 1))
+      end,
+      onInterrupt = function(_, reason)
+       cancelCastsByKind(st, "liquid_fire", reason)
+      end,
+     },
+     {
+      id = "liquid_frost",
+      cooldown = Jakiro.CFG.liquidFrostCd,
+      duration = 0.6,
+      priority = 1.5,
+      execute = function(_, hint)
+       return Jakiro.castLiquidFrost(mgr, st, targetPosFromHint(hint, 2))
+      end,
+      onInterrupt = function(_, reason)
+       cancelCastsByKind(st, "liquid_frost", reason)
+      end,
+     },
+     {
+      id = "macropyre_trail",
+      cooldown = Jakiro.CFG.fireHeadCd,
+      duration = Jakiro.CFG.macropyreWindup + 0.4,
+      priority = 1.6,
+      execute = function(_, hint)
+       return Jakiro.castMacropyreTrail(mgr, st, targetPosFromHint(hint, 1))
+      end,
+      onInterrupt = function(_, reason)
+       cancelCastsByKind(st, "macropyre_trail", reason)
+      end,
+     },
+     {
+      id = "ice_path_trail",
+      cooldown = Jakiro.CFG.iceHeadCd,
+      duration = Jakiro.CFG.icePathWindup + 0.4,
+      priority = 1.6,
+      execute = function(_, hint)
+       return Jakiro.castIcePathTrail(mgr, st, targetPosFromHint(hint, 2))
+      end,
+      onInterrupt = function(_, reason)
+       cancelCastsByKind(st, "ice_path_trail", reason)
+      end,
+     },
+     {
+      id = "dual_breath_sweep",
+      cooldown = Jakiro.CFG.sweepCd,
+      duration = Jakiro.CFG.dualBreathWindup + Jakiro.CFG.dualBreathDuration,
+      priority = 1.9,
+      major = true,
+      execute = function(_, hint)
+       return Jakiro.castSweepingDualBreath(mgr, st, targetPosFromHint(hint, 1))
+      end,
+      onInterrupt = function(_, reason)
+       cancelCastsByKind(st, "dual_breath_sweep", reason)
+      end,
+     },
     },
    })
   end,
@@ -412,12 +973,15 @@ function Jakiro.init()
    end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
    local now = GameRules:GetGameTime()
-   local bState=mgr.bosses:getBoss("jakiro")
-   local targets=Driver.tick(mgr,bState,world,now)
+   local bState = mgr.bosses:getBoss("jakiro")
+   local targets = Driver.tick(mgr, bState, world, now)
    expire(mgr, st, now)
-   -- Tick active fire & ice trails
+   -- Tick active fire & ice trails with strict overlap deduplication!
    if now >= st.nextTrailTick then
-    st.nextTrailTick = now + 0.35
+    st.nextTrailTick = now + Jakiro.CFG.trailTickInterval
+    local aliveUnits = collectTargets(mgr)
+    -- Deduplicate fire DPS across ALL active Macropyre / Liquid Fire segments (max single-segment DPS, never 2x!).
+    local fireBestDps = {}
     for i = #st.trails, 1, -1 do
      local tr = st.trails[i]
      if now >= tr.expiresAt then
@@ -427,36 +991,61 @@ function Jakiro.init()
       end
       table.remove(st.trails, i)
      else
-      for id, h in pairs(mgr.team or {}) do
-       if isAlive(h) and (h:GetAbsOrigin() - tr.pos):Length2D() <= tr.radius then
+      for _, h in ipairs(aliveUnits) do
+       if (h:GetAbsOrigin() - tr.pos):Length2D() <= tr.radius then
         if tr.kind == "fire" then
-         Driver.damage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.macropyreDps * 0.35, damage_type = DAMAGE_TYPE_MAGICAL })
-        elseif tr.kind == "ice" and now >= (tr.armedAt or 0) and not tr.frozen[id] then
-         tr.frozen[id] = true
-         h:AddNewModifier(st.boss, nil, "modifier_wc_boss_frozen", { duration = Jakiro.CFG.icePathStun })
-         Driver.damage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.icePathDamage, damage_type = DAMAGE_TYPE_MAGICAL })
+         local dps = tr.dps or Jakiro.CFG.macropyreDps
+         if not fireBestDps[h] or dps > fireBestDps[h] then
+          fireBestDps[h] = dps
+         end
+        elseif tr.kind == "ice" and now >= (tr.armedAt or 0) and not tr.frozen[h] then
+         -- tr.frozen is shared per-cast so segment seams NEVER double-stun or double-damage!
+         tr.frozen[h] = true
+         if h.AddNewModifier then
+          h:AddNewModifier(st.boss, nil, "modifier_wc_boss_frozen", { duration = tr.stun or Jakiro.CFG.icePathStun })
+         end
+         Driver.damage({ victim = h, attacker = st.boss, damage = tr.damage or Jakiro.CFG.icePathDamage, damage_type = DAMAGE_TYPE_MAGICAL })
         end
        end
       end
      end
     end
+    for h, dps in pairs(fireBestDps) do
+     Driver.damage({ victim = h, attacker = st.boss, damage = dps * Jakiro.CFG.trailTickInterval, damage_type = DAMAGE_TYPE_MAGICAL })
+    end
    end
-   -- Independent Fire Head & Ice Head scheduling (R6 §2.4.5)
-   if not targets then return end
-   local heroes = targets
-   local targetA = heroes[1] and heroes[1].pos or nil
-   local targetB = (heroes[2] or heroes[1]) and (heroes[2] or heroes[1]).pos or nil
+   -- Independent Fire Head & Ice Head scheduling (KB §2.4.5)
+   if not targets or st.sweeping then return end
+   local fireEntry, iceEntry = Jakiro.pickHeadTargets(targets)
+   local targetA = fireEntry and fireEntry.pos or nil
+   local targetB = iceEntry and iceEntry.pos or nil
    if now >= st.nextSweepAt then
     st.nextSweepAt = now + Jakiro.CFG.sweepCd
-    Driver.issue(mgr,bState,"dual_breath_sweep",heroes[1].entity,function() return Jakiro.castSweepingDualBreath(mgr, st, targetA) end)
+    Driver.issue(mgr, bState, "dual_breath_sweep", fireEntry.entity, function()
+     return Jakiro.castSweepingDualBreath(mgr, st, targetA)
+    end)
    else
     if now >= st.nextFireHeadAt then
      st.nextFireHeadAt = now + Jakiro.CFG.fireHeadCd
-     Driver.issue(mgr,bState,"macropyre_trail",heroes[1].entity,function() return Jakiro.castMacropyreTrail(mgr, st, targetA) end)
+     Driver.issue(mgr, bState, "macropyre_trail", fireEntry.entity, function()
+      return Jakiro.castMacropyreTrail(mgr, st, targetA)
+     end)
+    elseif now >= st.nextLiquidFireAt then
+     st.nextLiquidFireAt = now + Jakiro.CFG.liquidFireCd
+     Driver.issue(mgr, bState, "liquid_fire", fireEntry.entity, function()
+      return Jakiro.castLiquidFire(mgr, st, targetA)
+     end)
     end
     if now >= st.nextIceHeadAt then
      st.nextIceHeadAt = now + Jakiro.CFG.iceHeadCd
-     Driver.issue(mgr,bState,"ice_path_trail",(heroes[2] or heroes[1]).entity,function() return Jakiro.castIcePathTrail(mgr, st, targetB) end)
+     Driver.issue(mgr, bState, "ice_path_trail", iceEntry.entity, function()
+      return Jakiro.castIcePathTrail(mgr, st, targetB)
+     end)
+    elseif now >= st.nextLiquidFrostAt then
+     st.nextLiquidFrostAt = now + Jakiro.CFG.liquidFrostCd
+     Driver.issue(mgr, bState, "liquid_frost", iceEntry.entity, function()
+      return Jakiro.castLiquidFrost(mgr, st, targetB)
+     end)
     end
    end
   end,

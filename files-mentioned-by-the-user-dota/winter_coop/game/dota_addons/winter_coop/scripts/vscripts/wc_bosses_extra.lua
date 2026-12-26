@@ -138,8 +138,154 @@ function modifier_wc_boss_frozen:IsHidden() return false end
 function modifier_wc_boss_frozen:IsDebuff() return true end
 function modifier_wc_boss_frozen:IsPurgable() return true end
 function modifier_wc_boss_frozen:GetTexture() return "ancient_apparition_cold_feet" end
+function modifier_wc_boss_frozen:GetEffectName()
+ return "particles/units/heroes/hero_crystalmaiden/maiden_frostbite.vpcf"
+end
+function modifier_wc_boss_frozen:GetEffectAttachType()
+ return PATTACH_ABSORIGIN_FOLLOW
+end
+function modifier_wc_boss_frozen:OnCreated()
+ if not IsServer or not IsServer() then return end
+ local p = self:GetParent()
+ if p and not p:IsNull() and p.EmitSound then
+  pcall(function() p:EmitSound("Hero_CrystalMaiden.Frostbite") end)
+ end
+end
 function modifier_wc_boss_frozen:CheckState()
  return { [MODIFIER_STATE_STUNNED] = true, [MODIFIER_STATE_FROZEN] = true }
+end
+
+-- Jakiro Liquid Fire burn DoT + attack speed slow (-40 AS, 4s default, KB §2.4.5).
+modifier_wc_jakiro_liquid_fire = class({})
+function modifier_wc_jakiro_liquid_fire:IsHidden() return false end
+function modifier_wc_jakiro_liquid_fire:IsDebuff() return true end
+function modifier_wc_jakiro_liquid_fire:IsPurgable() return true end
+function modifier_wc_jakiro_liquid_fire:GetTexture() return "jakiro_liquid_fire" end
+function modifier_wc_jakiro_liquid_fire:OnCreated(kv)
+ if not IsServer or not IsServer() then return end
+ self.dps = tonumber(kv and kv.dps) or 30
+ local asSlow = math.abs(math.floor(tonumber(kv and kv.as_slow) or -40))
+ self:SetStackCount(asSlow > 0 and asSlow or 40)
+ self:StartIntervalThink(0.5)
+end
+function modifier_wc_jakiro_liquid_fire:OnRefresh(kv)
+ if not IsServer or not IsServer() then return end
+ self.dps = tonumber(kv and kv.dps) or self.dps or 30
+ local asSlow = math.abs(math.floor(tonumber(kv and kv.as_slow) or -40))
+ self:SetStackCount(asSlow > 0 and asSlow or 40)
+end
+function modifier_wc_jakiro_liquid_fire:OnIntervalThink()
+ if not IsServer or not IsServer() then return end
+ local p = self:GetParent()
+ if not p or p:IsNull() or not p:IsAlive() then
+  self:StartIntervalThink(-1)
+  self:Destroy()
+  return
+ end
+ local c = self:GetCaster()
+ local attacker = (c and not c:IsNull()) and c or p
+ ApplyDamage({
+  victim = p,
+  attacker = attacker,
+  damage = (self.dps or 30) * 0.5,
+  damage_type = DAMAGE_TYPE_MAGICAL,
+  damage_flags = DOTA_DAMAGE_FLAG_NONE,
+ })
+end
+function modifier_wc_jakiro_liquid_fire:DeclareFunctions()
+ return { MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT }
+end
+function modifier_wc_jakiro_liquid_fire:GetModifierAttackSpeedBonus_Constant()
+ local s = self:GetStackCount() or 0
+ return s > 0 and -s or -40
+end
+
+-- Jakiro Liquid Frost movement speed slow (-25% MS, 4s default, KB §2.4.5).
+modifier_wc_jakiro_liquid_frost = class({})
+function modifier_wc_jakiro_liquid_frost:IsHidden() return false end
+function modifier_wc_jakiro_liquid_frost:IsDebuff() return true end
+function modifier_wc_jakiro_liquid_frost:IsPurgable() return true end
+function modifier_wc_jakiro_liquid_frost:GetTexture() return "jakiro_liquid_ice" end
+function modifier_wc_jakiro_liquid_frost:OnCreated(kv)
+ if not IsServer or not IsServer() then return end
+ local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -25))
+ self:SetStackCount(msSlow > 0 and msSlow or 25)
+end
+function modifier_wc_jakiro_liquid_frost:OnRefresh(kv)
+ if not IsServer or not IsServer() then return end
+ local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -25))
+ self:SetStackCount(msSlow > 0 and msSlow or 25)
+end
+function modifier_wc_jakiro_liquid_frost:DeclareFunctions()
+ return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE }
+end
+function modifier_wc_jakiro_liquid_frost:GetModifierMoveSpeedBonus_Percentage()
+ local s = self:GetStackCount() or 0
+ return s > 0 and -s or -25
+end
+
+-- Jakiro Dual Breath residual burn DoT.
+modifier_wc_jakiro_dual_breath_burn = class({})
+function modifier_wc_jakiro_dual_breath_burn:IsHidden() return false end
+function modifier_wc_jakiro_dual_breath_burn:IsDebuff() return true end
+function modifier_wc_jakiro_dual_breath_burn:IsPurgable() return true end
+function modifier_wc_jakiro_dual_breath_burn:GetTexture() return "jakiro_dual_breath" end
+function modifier_wc_jakiro_dual_breath_burn:OnCreated(kv)
+ if not IsServer or not IsServer() then return end
+ self.dps = tonumber(kv and kv.dps) or 35
+ self:StartIntervalThink(0.5)
+end
+function modifier_wc_jakiro_dual_breath_burn:OnRefresh(kv)
+ if not IsServer or not IsServer() then return end
+ self.dps = tonumber(kv and kv.dps) or self.dps or 35
+end
+function modifier_wc_jakiro_dual_breath_burn:OnIntervalThink()
+ if not IsServer or not IsServer() then return end
+ local p = self:GetParent()
+ if not p or p:IsNull() or not p:IsAlive() then
+  self:StartIntervalThink(-1)
+  self:Destroy()
+  return
+ end
+ local c = self:GetCaster()
+ local attacker = (c and not c:IsNull()) and c or p
+ ApplyDamage({
+  victim = p,
+  attacker = attacker,
+  damage = (self.dps or 35) * 0.5,
+  damage_type = DAMAGE_TYPE_MAGICAL,
+  damage_flags = DOTA_DAMAGE_FLAG_NONE,
+ })
+end
+
+-- Jakiro Dual Breath chill slow (-25% MS / -25 AS).
+modifier_wc_jakiro_dual_breath_slow = class({})
+function modifier_wc_jakiro_dual_breath_slow:IsHidden() return false end
+function modifier_wc_jakiro_dual_breath_slow:IsDebuff() return true end
+function modifier_wc_jakiro_dual_breath_slow:IsPurgable() return true end
+function modifier_wc_jakiro_dual_breath_slow:GetTexture() return "jakiro_dual_breath" end
+function modifier_wc_jakiro_dual_breath_slow:OnCreated(kv)
+ if not IsServer or not IsServer() then return end
+ local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -25))
+ self:SetStackCount(msSlow > 0 and msSlow or 25)
+end
+function modifier_wc_jakiro_dual_breath_slow:OnRefresh(kv)
+ if not IsServer or not IsServer() then return end
+ local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -25))
+ self:SetStackCount(msSlow > 0 and msSlow or 25)
+end
+function modifier_wc_jakiro_dual_breath_slow:DeclareFunctions()
+ return {
+  MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,
+  MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT,
+ }
+end
+function modifier_wc_jakiro_dual_breath_slow:GetModifierMoveSpeedBonus_Percentage()
+ local s = self:GetStackCount() or 0
+ return s > 0 and -s or -25
+end
+function modifier_wc_jakiro_dual_breath_slow:GetModifierAttackSpeedBonus_Constant()
+ return -25
 end
 
 modifier_wc_aa_no_heal = class({})
@@ -253,12 +399,51 @@ function modifier_wc_enigma_blackhole_pull:GetOverrideAnimation()
  return ACT_DOTA_FLAIL
 end
 
+-- Razor Plasma Field slow debuff (-25% MS, 1.5s default, KB §2.4.7).
+modifier_wc_razor_plasma_slow = class({})
+function modifier_wc_razor_plasma_slow:IsHidden() return false end
+function modifier_wc_razor_plasma_slow:IsDebuff() return true end
+function modifier_wc_razor_plasma_slow:IsPurgable() return true end
+function modifier_wc_razor_plasma_slow:GetTexture() return "razor_plasma_field" end
+function modifier_wc_razor_plasma_slow:OnCreated(kv)
+ if not IsServer or not IsServer() then return end
+ local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -25))
+ self:SetStackCount(msSlow > 0 and msSlow or 25)
+end
+function modifier_wc_razor_plasma_slow:OnRefresh(kv)
+ if not IsServer or not IsServer() then return end
+ local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -25))
+ self:SetStackCount(msSlow > 0 and msSlow or 25)
+end
+function modifier_wc_razor_plasma_slow:DeclareFunctions()
+ return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE }
+end
+function modifier_wc_razor_plasma_slow:GetModifierMoveSpeedBonus_Percentage()
+ local s = self:GetStackCount() or 0
+ return s > 0 and -s or -25
+end
+
 -- Razor Generator channeling Static Link (KB §2.4.7): untargetable & attack-immune while active, not invulnerable.
+-- Visually tinted bright cyan-blue while protected; restored to warm amber when free/attackable.
 modifier_wc_razor_gen_channeling = class({})
 function modifier_wc_razor_gen_channeling:IsHidden() return false end
 function modifier_wc_razor_gen_channeling:IsDebuff() return false end
 function modifier_wc_razor_gen_channeling:IsPurgable() return false end
 function modifier_wc_razor_gen_channeling:GetTexture() return "razor_static_link" end
+function modifier_wc_razor_gen_channeling:OnCreated()
+ if not IsServer or not IsServer() then return end
+ local p = self:GetParent()
+ if p and not p:IsNull() and p.SetRenderColor then
+  p:SetRenderColor(100, 210, 255)
+ end
+end
+function modifier_wc_razor_gen_channeling:OnDestroy()
+ if not IsServer or not IsServer() then return end
+ local p = self:GetParent()
+ if p and not p:IsNull() and p:IsAlive() and p.SetRenderColor then
+  p:SetRenderColor(255, 195, 110)
+ end
+end
 function modifier_wc_razor_gen_channeling:CheckState()
  return {
   [MODIFIER_STATE_ATTACK_IMMUNE] = true,
