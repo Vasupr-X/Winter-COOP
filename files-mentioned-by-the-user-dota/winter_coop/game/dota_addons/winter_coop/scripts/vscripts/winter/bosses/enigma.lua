@@ -1,9 +1,21 @@
 local Driver=require("winter.bosses.cast_driver")
--- R6 §2.4.6 Boss: Enigma
--- Pure caster boss: Malefice projectile, Midnight Pulse spawning 1 Eidolon/tick/hero inside,
--- Eidolon Merge into Greater Eidolons, and a Moving Black Hole vortex.
+-- R6 §2.4.6 / Package 5 §10.1–10.5 Boss: Enigma
+-- Dodgeable linear Malefice (2 procs, 300u knockback from live Enigma pos),
+-- overlapping Midnight Pulse (6s CD / 9s dur), smooth moving Black Hole dummy
+-- (single PATTACH_ABSORIGIN_FOLLOW vortex, dissolves at ArenaCfg.courtLimit()),
+-- sequential pairwise Eidolon merges (0.75s cadence, max 12 live),
+-- and wide 2500u resistible Scepter gravity pull during merge (0 dmg, 0 stun/root).
+local ArenaCfg = require("winter.arena_cfg")
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
+
+if LinkLuaModifier then
+ LinkLuaModifier("modifier_wc_enigma_malefice_debuff", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_NONE or 0)
+ LinkLuaModifier("modifier_wc_enigma_malefice_push", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_HORIZONTAL or 1)
+ LinkLuaModifier("modifier_wc_enigma_bh_mover", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_HORIZONTAL or 1)
+ LinkLuaModifier("modifier_wc_enigma_bh_victim", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_HORIZONTAL or 1)
+ LinkLuaModifier("modifier_wc_enigma_scepter_pull", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_HORIZONTAL or 1)
+end
 
 local Enigma = {}
 
@@ -12,32 +24,48 @@ Enigma.CFG = {
  eidolonUnitName = "npc_winter_enigma_eidolon",
  greaterEidolonUnitName = "npc_winter_enigma_greater_eidolon",
  duration = 300,
- maleficeSpeed = 1050, -- [П]
+ maleficeTravelTime = 1.20, -- §10.1 dodgeable linear projectile (~1.20s flight)
+ maleficeSpeed = 1050, -- 1050 * 1.20 = 1260u total travel
+ maleficeHitRadius = 85,
  maleficeDamage = 115,
  maleficeStun = 0.75,
- maleficeDuration = 4.2,
+ maleficeTickRate = 1.8,
+ maleficeTicks = 2, -- strictly 2 triggers (immediate + 2nd tick)
+ maleficePushDistance = 300, -- 300u knockback from Enigma's CURRENT pos per trigger
+ maleficePushDuration = 0.25,
+ maleficeDuration = 2.65, -- covers 1.8s interval + 0.75s 2nd stun + 0.1s margin
  pulseRadius = 560, -- [П]
- pulseDuration = 6.0,
- pulseTick = 1.2, -- spawns 1 Eidolon per tick per hero standing inside (R6 §2.4.6)
- pulseMaxEidolons = 18,
- mergeThreshold = 3, -- 3 surviving Eidolons merge into 1 Greater Eidolon [П]
+ pulseCooldown = 6.0, -- §10.2 6s interval
+ pulseDuration = 9.0, -- §10.2 9s duration (allows overlapping zones)
+ pulseTick = 1.2, -- spawns 1 Eidolon per tick per hero standing inside
+ pulseMaxEidolons = 12, -- §10.4 hard cap of 12 live Eidolons total
+ mergeThreshold = 2, -- §10.4 pairwise merges (2 same-tier -> 1 next-tier)
+ mergeCadence = 0.75, -- §10.4 sequential 0.75s cadence
  maxMergeTier = 2, -- cap re-merge tier to prevent unbounded stat overflow [П]
+ scepterPullRadius = 2500, -- §10.5 wide resistible gravity pull radius
+ scepterPullSpeed = 150, -- §10.5 matches Valve KV scepter_drag_speed = 150 [В]
  blackHoleWindup = 1.35,
- blackHoleDuration = 4.5,
+ blackHoleDuration = 22.0, -- long enough to reach ArenaCfg.courtLimit() from center
+ blackHoleCooldown = 20.0,
  blackHoleRadius = 420,
- blackHoleMoveSpeed = 145, -- Moving Black Hole! (R6 §2.4.6)
+ blackHoleMoveSpeed = 145, -- Moving Black Hole!
  blackHolePullSpeed = 240,
  blackHoleDps = 175,
- arenaMaxRadius = 820, -- fallback walkable arena bound for Moving Black Hole [П]
 }
 
 Enigma.ASSETS = {
  pulseFx = "particles/units/heroes/hero_enigma/enigma_midnight_pulse.vpcf",
  holeFx = "particles/units/heroes/hero_enigma/enigma_blackhole.vpcf",
  maleficeProjFx = "particles/units/heroes/hero_enigma/enigma_base_attack.vpcf",
+ maleficeFx = "particles/units/heroes/hero_enigma/enigma_malefice.vpcf",
+ mergeFx = "particles/units/heroes/hero_enigma/enigma_demonic_conversion.vpcf",
+ scepterRingsFx = "particles/units/heroes/hero_enigma/enigma_gravity_effect_rings.vpcf",
+ scepterFieldFx = "particles/units/heroes/hero_enigma/enigma_gravity_effect.vpcf",
+ scepterConnectorFx = "particles/units/heroes/hero_enigma/enigma_black_hole_scepter_pull_debuff_connector.vpcf",
  telegraphFx = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
  soundMalefice = "Hero_Enigma.Malefice",
  soundPulse = "Hero_Enigma.Midnight_Pulse",
+ soundMerge = "Hero_Enigma.Demonic_Conversion",
  soundHole = "Hero_Enigma.Black_Hole",
 }
 
@@ -52,10 +80,28 @@ local function isAlive(u)
  return u and not u:IsNull() and u:IsAlive()
 end
 
+local function arenaCenter(mgr)
+ return (mgr and mgr.arena and mgr.arena.center) or Vector(0, 0, 0)
+end
+
+local function arenaLimit(mgr)
+ local explicit = mgr and mgr.arena and (mgr.arena.safeRadius or mgr.arena.radius)
+ if explicit and explicit > 0 then return explicit end
+ return ArenaCfg.courtLimit()
+end
+
 local function stopHoleSound(boss)
  if not boss or boss:IsNull() then return end
  if boss.StopSound then pcall(function() boss:StopSound(Enigma.ASSETS.soundHole) end) end
  if StopSoundOn then pcall(StopSoundOn, Enigma.ASSETS.soundHole, boss) end
+end
+
+local function stopEnigmaSounds(boss)
+ if not boss or boss:IsNull() then return end
+ for _, snd in ipairs({ Enigma.ASSETS.soundHole, Enigma.ASSETS.soundMalefice, Enigma.ASSETS.soundPulse, Enigma.ASSETS.soundMerge }) do
+  if boss.StopSound then pcall(function() boss:StopSound(snd) end) end
+  if StopSoundOn then pcall(StopSoundOn, snd, boss) end
+ end
 end
 
 local function eidolonTier(e)
@@ -65,17 +111,21 @@ local function eidolonTier(e)
 end
 
 local function clampToArena(mgr, pos, fallbackPos)
- local c = (mgr and mgr.arena and mgr.arena.center) or Vector(0, 0, pos.z or 0)
- local maxR = (mgr and mgr.arena and (mgr.arena.safeRadius or mgr.arena.radius))
-  or (mgr and mgr.run and mgr.run.config and mgr.run.config.safeRadius)
-  or Enigma.CFG.arenaMaxRadius
- local dx = pos.x - c.x
- local dy = pos.y - c.y
- local dist = math.sqrt(dx * dx + dy * dy)
- local candidate = pos
- if dist > maxR and dist > 0 then
-  local scale = maxR / dist
-  candidate = Vector(c.x + dx * scale, c.y + dy * scale, pos.z or c.z or 0)
+ local c = arenaCenter(mgr)
+ local maxR = arenaLimit(mgr)
+ local explicit = mgr and mgr.arena and (mgr.arena.safeRadius or mgr.arena.radius)
+ local candidate
+ if explicit and explicit > 0 then
+  local dx = pos.x - c.x
+  local dy = pos.y - c.y
+  local dist = math.sqrt(dx * dx + dy * dy)
+  candidate = pos
+  if dist > maxR and dist > 0 then
+   local scale = maxR / dist
+   candidate = Vector(c.x + dx * scale, c.y + dy * scale, pos.z or c.z or 0)
+  end
+ else
+  candidate = ArenaCfg.clampPointToCourt(c, pos)
  end
  if GridNav and GridNav.IsTraversable then
   if not GridNav:IsTraversable(candidate) or (GridNav.IsBlocked and GridNav:IsBlocked(candidate)) then
@@ -86,14 +136,93 @@ local function clampToArena(mgr, pos, fallbackPos)
  return candidate
 end
 
+local function isAtBoundary(mgr, pos)
+ local c = arenaCenter(mgr)
+ local lim = arenaLimit(mgr)
+ local explicit = mgr and mgr.arena and (mgr.arena.safeRadius or mgr.arena.radius)
+ local dx = pos.x - c.x
+ local dy = pos.y - c.y
+ if explicit and explicit > 0 then
+  return math.sqrt(dx * dx + dy * dy) >= lim - 1
+ end
+ return math.abs(dx) >= lim - 1 or math.abs(dy) >= lim - 1
+end
+
+local function pruneEidolons(st)
+ local alive = {}
+ for _, e in ipairs(st.eidolons or {}) do
+  if isAlive(e) then alive[#alive + 1] = e end
+ end
+ st.eidolons = alive
+ return alive
+end
+
+-- Finds the closest pair of live same-tier eidolons below maxMergeTier (lowest tier first).
+local function findMergePair(st)
+ local alive = pruneEidolons(st)
+ local byTier = {}
+ for _, e in ipairs(alive) do
+  local t = eidolonTier(e)
+  if t < Enigma.CFG.maxMergeTier then
+   byTier[t] = byTier[t] or {}
+   byTier[t][#byTier[t] + 1] = e
+  end
+ end
+ for t = 0, Enigma.CFG.maxMergeTier - 1 do
+  local list = byTier[t]
+  if list and #list >= 2 then
+   local bestA, bestB, bestD = nil, nil, math.huge
+   for i = 1, #list - 1 do
+    local p1 = list[i]:GetAbsOrigin()
+    for j = i + 1, #list do
+     local d = (list[j]:GetAbsOrigin() - p1):Length2D()
+     if d < bestD then
+      bestD = d
+      bestA = list[i]
+      bestB = list[j]
+     end
+    end
+   end
+   if bestA and bestB then return bestA, bestB, t end
+  end
+ end
+ return nil, nil, nil
+end
+
+local function countAvailablePairs(st)
+ local alive = pruneEidolons(st)
+ local counts = {}
+ for _, e in ipairs(alive) do
+  local t = eidolonTier(e)
+  if t < Enigma.CFG.maxMergeTier then
+   counts[t] = (counts[t] or 0) + 1
+  end
+ end
+ local pairsTotal = 0
+ for t = 0, Enigma.CFG.maxMergeTier - 1 do
+  local n = counts[t] or 0
+  pairsTotal = pairsTotal + math.floor(n / 2)
+  counts[t + 1] = (counts[t + 1] or 0) + math.floor(n / 2)
+ end
+ return pairsTotal
+end
+
+local function removeFromFoes(mgr, removedMap)
+ if not mgr or not mgr.arena or not mgr.arena.foes then return end
+ local foes = mgr.arena.foes
+ for i = #foes, 1, -1 do
+  local f = foes[i]
+  if removedMap[f] or not f or (f.IsNull and f:IsNull()) then
+   table.remove(foes, i)
+  end
+ end
+end
+
 function Enigma.spawnEidolon(mgr, st, pos, greater, tier)
  if not st or not isAlive(st.boss) then return nil end
- st.eidolons = st.eidolons or {}
- local live = 0
- for i = #st.eidolons, 1, -1 do
-  if isAlive(st.eidolons[i]) then live = live + 1 else table.remove(st.eidolons, i) end
- end
- if not greater and live >= Enigma.CFG.pulseMaxEidolons then return nil end
+ local alive = pruneEidolons(st)
+ -- §10.4 hard cap of 12 live Eidolons total (normal + greater).
+ if #alive >= Enigma.CFG.pulseMaxEidolons then return nil end
  local uname = greater and Enigma.CFG.greaterEidolonUnitName or Enigma.CFG.eidolonUnitName
  local e = CreateUnitByName(uname, pos, true, st.boss, st.boss, DOTA_TEAM_BADGUYS)
  if not e or e:IsNull() then return nil end
@@ -123,18 +252,27 @@ function Enigma.spawnEidolon(mgr, st, pos, greater, tier)
  return e
 end
 
+-- §10.1: Dodgeable linear dark-energy projectile (~1.20s flight, locked direction at cast).
+-- Applies modifier_wc_enigma_malefice_debuff (strictly 2 procs, 300u knockback from live Enigma pos).
 function Enigma.castMaleficeProjectile(mgr, st, target)
  if not st or not isAlive(st.boss) or not isAlive(target) then return false end
- if st.boss.FaceTowards then st.boss:FaceTowards(target:GetAbsOrigin()) end
+ local bossOrigin = st.boss:GetAbsOrigin()
+ local aimPos = target:GetAbsOrigin()
+ local d0 = Vector(aimPos.x - bossOrigin.x, aimPos.y - bossOrigin.y, 0)
+ local dir = d0:Length2D() > 1 and d0:Normalized() or (st.boss.GetForwardVector and st.boss:GetForwardVector() or Vector(1, 0, 0))
+ dir = Vector(dir.x, dir.y, 0)
+ if dir:Length2D() < 0.001 then dir = Vector(1, 0, 0) else dir = dir:Normalized() end
+ if st.boss.FaceTowards then st.boss:FaceTowards(bossOrigin + dir * 300) end
  if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_1) end
  if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundMalefice) end
- local cur = st.boss:GetAbsOrigin() + Vector(0, 0, 96)
- local dst0 = target:GetAbsOrigin() + Vector(0, 0, 64)
+ local cur = bossOrigin + Vector(0, 0, 96)
+ local maxDist = Enigma.CFG.maleficeSpeed * Enigma.CFG.maleficeTravelTime
+ local endPt = cur + dir * maxDist
  local fx = nil
  if ParticleManager then
   fx = ParticleManager:CreateParticle(Enigma.ASSETS.maleficeProjFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(fx, 0, cur)
-  ParticleManager:SetParticleControl(fx, 1, dst0)
+  ParticleManager:SetParticleControl(fx, 1, endPt)
   ParticleManager:SetParticleControl(fx, 2, Vector(Enigma.CFG.maleficeSpeed, 0, 0))
   ParticleManager:SetParticleControl(fx, 3, cur)
   mgr:trackParticle(fx)
@@ -146,46 +284,93 @@ function Enigma.castMaleficeProjectile(mgr, st, target)
   end
  end
  local active = true
- local expiresAt = GameRules:GetGameTime() + 4.0
+ local startedAt = GameRules:GetGameTime()
+ local expiresAt = startedAt + Enigma.CFG.maleficeTravelTime
+ local c = arenaCenter(mgr)
+ local lim = arenaLimit(mgr)
  mgr:trackTimer(function()
   active = false
   releaseProj()
  end)
- Driver.think(mgr,st,uniqueId("enigma_malefice"), function()
-  if not active or not isAlive(st.boss) or not isAlive(target) or GameRules:GetGameTime() >= expiresAt then
+ Driver.think(mgr, st, uniqueId("enigma_malefice"), function()
+  if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= expiresAt then
    releaseProj()
    return nil
   end
-  local dst = target:GetAbsOrigin() + Vector(0, 0, 64)
-  local d = dst - cur
-  d.z = 0
-  local dist = d:Length2D()
-  local step = Enigma.CFG.maleficeSpeed * 0.05
-  if dist <= step + 48 then
+  local dt = 0.05
+  cur = cur + dir * (Enigma.CFG.maleficeSpeed * dt)
+  -- Check collision against ANY alive hero along the linear path (dodgeable by sidestepping).
+  local hitHero = nil
+  for _, h in pairs(mgr.team or {}) do
+   if isAlive(h) then
+    local hp = h:GetAbsOrigin()
+    local dx = hp.x - cur.x
+    local dy = hp.y - cur.y
+    if math.sqrt(dx * dx + dy * dy) <= Enigma.CFG.maleficeHitRadius then
+     hitHero = h
+     break
+    end
+   end
+  end
+  if hitHero then
    releaseProj()
-   target:AddNewModifier(st.boss, nil, "modifier_wc_enigma_malefice", {
-    duration = Enigma.CFG.maleficeDuration,
-    damage = Enigma.CFG.maleficeDamage,
-    stun = Enigma.CFG.maleficeStun,
-   })
+   if hitHero.AddNewModifier then
+    hitHero:AddNewModifier(st.boss, nil, "modifier_wc_enigma_malefice_debuff", {
+     duration = Enigma.CFG.maleficeDuration,
+     damage = Enigma.CFG.maleficeDamage,
+     stun = Enigma.CFG.maleficeStun,
+     tick_rate = Enigma.CFG.maleficeTickRate,
+     ticks = Enigma.CFG.maleficeTicks,
+     push_dist = Enigma.CFG.maleficePushDistance,
+     push_dur = Enigma.CFG.maleficePushDuration,
+     center_x = c.x,
+     center_y = c.y,
+     court_limit = lim,
+    })
+   end
+   -- Track one overhead/body Malefice VFX cleanly; released on expiry, dispel, death, or abort.
+   if ParticleManager then
+    local mfx = ParticleManager:CreateParticle(Enigma.ASSETS.maleficeFx, PATTACH_ABSORIGIN_FOLLOW, hitHero)
+    mgr:trackParticle(mfx)
+    local fxEnd = GameRules:GetGameTime() + Enigma.CFG.maleficeDuration
+    local mActive = true
+    local function releaseMaleficeFx()
+     if mfx then
+      mgr:releaseParticle(mfx)
+      mfx = nil
+     end
+    end
+    mgr:trackTimer(function()
+     mActive = false
+     releaseMaleficeFx()
+    end)
+    Driver.think(mgr, st, uniqueId("enigma_malefice_fx"), function()
+     if not mActive or not isAlive(st.boss) or not isAlive(hitHero)
+      or GameRules:GetGameTime() >= fxEnd
+      or (hitHero.HasModifier and not hitHero:HasModifier("modifier_wc_enigma_malefice_debuff")) then
+      releaseMaleficeFx()
+      return nil
+     end
+     return 0.1
+    end, 0.1)
+   end
    return nil
   end
-  cur = cur + d:Normalized() * step
-  cur.z = dst.z
   if fx and ParticleManager then
    ParticleManager:SetParticleControl(fx, 0, cur)
-   ParticleManager:SetParticleControl(fx, 1, dst)
+   ParticleManager:SetParticleControl(fx, 1, endPt)
    ParticleManager:SetParticleControl(fx, 3, cur)
   end
-  return 0.05
+  return dt
  end, 0.05)
- Trace.log("boss", 2, "ENIGMA_MALEFICE", "target=" .. tostring(target:GetUnitName()))
+ Trace.log("boss", 2, "ENIGMA_MALEFICE", "target=" .. tostring(target:GetUnitName()), "linear=true")
  return true
 end
 
+-- §10.2: Midnight Pulse (6s cooldown/interval, 9s duration, overlapping simultaneous zones).
 function Enigma.castMidnightPulse(mgr, st, pos)
  if not st or not isAlive(st.boss) then return false end
- pos = pos or st.boss:GetAbsOrigin()
+ pos = clampToArena(mgr, pos or st.boss:GetAbsOrigin(), st.boss:GetAbsOrigin())
  if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_3) end
  if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundPulse) end
  local now = GameRules:GetGameTime()
@@ -204,112 +389,227 @@ function Enigma.castMidnightPulse(mgr, st, pos)
  if ParticleManager then
   fx = ParticleManager:CreateParticle(Enigma.ASSETS.pulseFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(fx, 0, pos)
+  -- CP1.x matches actual gameplay damage radius exactly.
   ParticleManager:SetParticleControl(fx, 1, Vector(Enigma.CFG.pulseRadius, 0, 0))
   mgr:trackParticle(fx)
  end
+ local closed = false
+ local function endPulse(reason)
+  if closed then return end
+  closed = true
+  if fx then
+   mgr:releaseParticle(fx)
+   fx = nil
+  end
+  if st.pulses then st.pulses[hid] = nil end
+  if mgr and mgr.objects then
+   mgr.objects:removeHazard(hid, reason or "pulse_ended")
+  end
+ end
+ st.pulses = st.pulses or {}
+ st.pulses[hid] = endPulse
  local active = true
- mgr:trackTimer(function() active = false end)
- Driver.think(mgr,st,uniqueId("enigma_pulse"), function()
-  if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
-   if fx and ParticleManager then
-    mgr:releaseParticle(fx)
-   end
+ mgr:trackTimer(function()
+  active = false
+  endPulse("pulse_aborted")
+ end)
+ Driver.think(mgr, st, uniqueId("enigma_pulse"), function()
+  if closed or not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
+   endPulse(not isAlive(st.boss) and "boss_died" or "pulse_expired")
    return nil
   end
-  -- R6 §2.4.6: 1 Eidolon per tick per hero standing inside Midnight Pulse
+  -- Spawns 1 Eidolon per tick per hero standing inside Midnight Pulse (capped at 12 total).
   for _, h in pairs(mgr.team or {}) do
    if isAlive(h) and (h:GetAbsOrigin() - pos):Length2D() <= Enigma.CFG.pulseRadius then
     Driver.damage({ victim = h, attacker = st.boss, damage = h:GetMaxHealth() * 0.04, damage_type = DAMAGE_TYPE_PURE })
     Enigma.spawnEidolon(mgr, st, h:GetAbsOrigin() + RandomVector(120), false)
    end
   end
-  return Enigma.CFG.pulseTick
+  local remaining = endsAt - GameRules:GetGameTime()
+  if remaining <= 0 then
+   endPulse("pulse_expired")
+   return nil
+  end
+  return math.min(Enigma.CFG.pulseTick, math.max(0.05, remaining))
  end, 0.2)
  Trace.log("boss", 2, "ENIGMA_MIDNIGHT_PULSE", hid)
  return true
 end
 
+-- §10.4 + §10.5: Sequential pairwise Eidolon merge (0.75s cadence, max 12 live)
+-- paired with wide 2500u resistible Scepter gravity pull (0 dmg, 0 stun/root, NO Black Hole).
 function Enigma.tryEidolonMerge(mgr, st)
- if not st or not isAlive(st.boss) then return false, 0 end
- local eligible = {}
- local aliveList = {}
- for _, e in ipairs(st.eidolons or {}) do
-  if isAlive(e) then
-   aliveList[#aliveList + 1] = e
-   if eidolonTier(e) < Enigma.CFG.maxMergeTier then
-    eligible[#eligible + 1] = e
+ if not st or not isAlive(st.boss) or st.merging then return false, 0 end
+ local firstA, firstB = findMergePair(st)
+ if not firstA or not firstB then return false, 0 end
+ local planned = countAvailablePairs(st)
+ st.merging = true
+ st.mergePairsDone = 0
+ local c = arenaCenter(mgr)
+ local lim = arenaLimit(mgr)
+ local ringsFx, fieldFx = nil, nil
+ local connectors = {}
+
+ if ParticleManager then
+  ringsFx = ParticleManager:CreateParticle(Enigma.ASSETS.scepterRingsFx, PATTACH_ABSORIGIN_FOLLOW, st.boss)
+  mgr:trackParticle(ringsFx)
+  fieldFx = ParticleManager:CreateParticle(Enigma.ASSETS.scepterFieldFx, PATTACH_ABSORIGIN_FOLLOW, st.boss)
+  mgr:trackParticle(fieldFx)
+ end
+
+ local function clearConnector(h)
+  local cfx = connectors[h]
+  if cfx then
+   connectors[h] = nil
+   mgr:releaseParticle(cfx)
+  end
+ end
+
+ local function syncScepterPull()
+  if not isAlive(st.boss) then return end
+  local bossPos = st.boss:GetAbsOrigin()
+  for _, h in pairs(mgr.team or {}) do
+   if isAlive(h) then
+    local dist = (h:GetAbsOrigin() - bossPos):Length2D()
+    if dist <= Enigma.CFG.scepterPullRadius then
+     if h.AddNewModifier then
+      h:AddNewModifier(st.boss, nil, "modifier_wc_enigma_scepter_pull", {
+       duration = 0.25,
+       pull_speed = Enigma.CFG.scepterPullSpeed,
+       radius = Enigma.CFG.scepterPullRadius,
+       center_x = c.x,
+       center_y = c.y,
+       court_limit = lim,
+      })
+     end
+     if not connectors[h] and ParticleManager then
+      local cfx = ParticleManager:CreateParticle(Enigma.ASSETS.scepterConnectorFx, PATTACH_POINT_FOLLOW, h)
+      ParticleManager:SetParticleControlEnt(cfx, 0, h, PATTACH_POINT_FOLLOW, "attach_hitloc", h:GetAbsOrigin(), true)
+      ParticleManager:SetParticleControlEnt(cfx, 1, st.boss, PATTACH_POINT_FOLLOW, "attach_hitloc", bossPos, true)
+      mgr:trackParticle(cfx)
+      connectors[h] = cfx
+     end
+    else
+     if h.RemoveModifierByName then h:RemoveModifierByName("modifier_wc_enigma_scepter_pull") end
+     clearConnector(h)
+    end
+   else
+    if h and not h:IsNull() and h.RemoveModifierByName then
+     h:RemoveModifierByName("modifier_wc_enigma_scepter_pull")
+    end
+    clearConnector(h)
    end
   end
  end
- st.eidolons = aliveList
- if #eligible < Enigma.CFG.mergeThreshold then return false, 0 end
- local used = {}
- local mergedCount = 0
- local threshold = Enigma.CFG.mergeThreshold
- local removed = {}
- for i = 1, #eligible do
-  local anchor = eligible[i]
-  if not used[anchor] and isAlive(anchor) then
-   local aPos = anchor:GetAbsOrigin()
-   local candidates = {}
-   for j = i + 1, #eligible do
-    local other = eligible[j]
-    if not used[other] and isAlive(other) then
-     candidates[#candidates + 1] = { e = other, d = (other:GetAbsOrigin() - aPos):Length2D() }
-    end
-   end
-   if #candidates >= threshold - 1 then
-    table.sort(candidates, function(x, y) return x.d < y.d end)
-    local group = { anchor }
-    local maxTier = eidolonTier(anchor)
-    used[anchor] = true
-    removed[anchor] = true
-    for k = 1, threshold - 1 do
-     local mate = candidates[k].e
-     used[mate] = true
-     removed[mate] = true
-     group[#group + 1] = mate
-     local t = eidolonTier(mate)
-     if t > maxTier then maxTier = t end
-    end
-    local nextTier = math.min(Enigma.CFG.maxMergeTier, maxTier + 1)
-    for k = 1, #group do
-     local e = group[k]
-     if e and not e:IsNull() and UTIL_Remove then pcall(UTIL_Remove, e) end
-    end
-    Enigma.spawnEidolon(mgr, st, aPos, true, nextTier)
-    mergedCount = mergedCount + 1
+
+ local ended = false
+ local function endMerge()
+  if ended then return end
+  ended = true
+  st.merging = false
+  st.endMerge = nil
+  if ringsFx then mgr:releaseParticle(ringsFx); ringsFx = nil end
+  if fieldFx then mgr:releaseParticle(fieldFx); fieldFx = nil end
+  local toClear = {}
+  for h in pairs(connectors) do toClear[#toClear + 1] = h end
+  for i = 1, #toClear do clearConnector(toClear[i]) end
+  for _, h in pairs(mgr.team or {}) do
+   if h and not h:IsNull() and h.RemoveModifierByName then
+    h:RemoveModifierByName("modifier_wc_enigma_scepter_pull")
    end
   end
  end
- if mergedCount == 0 then return false, 0 end
- local kept = {}
- for _, e in ipairs(st.eidolons) do
-  if not removed[e] and isAlive(e) then kept[#kept + 1] = e end
- end
- st.eidolons = kept
- if mgr and mgr.arena and mgr.arena.foes then
-  local foes = mgr.arena.foes
-  for i = #foes, 1, -1 do
-   local f = foes[i]
-   if removed[f] or not f or (f.IsNull and f:IsNull()) then
-    table.remove(foes, i)
-   end
+ st.endMerge = endMerge
+
+ if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_2) end
+ syncScepterPull()
+
+ local active = true
+ mgr:trackTimer(function()
+  active = false
+  endMerge()
+ end)
+
+ -- Pull refresh loop (0.1s) keeps connectors & resistible 2500u pull synced cleanly.
+ Driver.think(mgr, st, uniqueId("enigma_scepter_pull"), function()
+  if ended or not active or not isAlive(st.boss) then
+   endMerge()
+   return nil
   end
- end
- Trace.log("boss", 2, "ENIGMA_EIDOLON_MERGE", "groups=" .. mergedCount, "threshold=" .. threshold)
- return true, mergedCount
+  syncScepterPull()
+  return 0.1
+ end, 0.1)
+
+ -- Sequential pairwise merge cadence (0.75s): re-reads live same-tier eidolons every step.
+ Driver.think(mgr, st, uniqueId("enigma_merge_seq"), function()
+  if ended or not active or not isAlive(st.boss) then
+   endMerge()
+   return nil
+  end
+  local a, b, tier = findMergePair(st)
+  if not a or not b then
+   endMerge()
+   return nil
+  end
+  local pA = a:GetAbsOrigin()
+  local pB = b:GetAbsOrigin()
+  local mid = Vector((pA.x + pB.x) * 0.5, (pA.y + pB.y) * 0.5, (pA.z + pB.z) * 0.5)
+  local nextTier = math.min(Enigma.CFG.maxMergeTier, tier + 1)
+  local removed = { [a] = true, [b] = true }
+  if a and not a:IsNull() and UTIL_Remove then pcall(UTIL_Remove, a) end
+  if b and not b:IsNull() and UTIL_Remove then pcall(UTIL_Remove, b) end
+  local kept = {}
+  for _, e in ipairs(st.eidolons or {}) do
+   if not removed[e] and isAlive(e) then kept[#kept + 1] = e end
+  end
+  st.eidolons = kept
+  removeFromFoes(mgr, removed)
+
+  if ParticleManager then
+   local mfx = ParticleManager:CreateParticle(Enigma.ASSETS.mergeFx, PATTACH_WORLDORIGIN, nil)
+   ParticleManager:SetParticleControl(mfx, 0, mid)
+   mgr:trackParticle(mfx)
+   local fxActive = true
+   local function releaseMfx()
+    if mfx then mgr:releaseParticle(mfx); mfx = nil end
+   end
+   mgr:trackTimer(function() fxActive = false; releaseMfx() end)
+   Driver.think(mgr, st, uniqueId("enigma_merge_fx"), function()
+    if fxActive then releaseMfx() end
+    return nil
+   end, 1.0)
+  end
+  if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundMerge) end
+  Enigma.spawnEidolon(mgr, st, mid, true, nextTier)
+  st.mergePairsDone = (st.mergePairsDone or 0) + 1
+  Trace.log("boss", 2, "ENIGMA_EIDOLON_PAIR_MERGE", "step=" .. st.mergePairsDone, "tier=" .. nextTier)
+
+  local nextA, nextB = findMergePair(st)
+  if not nextA or not nextB then
+   endMerge()
+   return nil
+  end
+  return Enigma.CFG.mergeCadence
+ end, Enigma.CFG.mergeCadence)
+
+ Trace.log("boss", 2, "ENIGMA_EIDOLON_MERGE_START", "planned_pairs=" .. planned)
+ return true, planned
 end
 
+-- §10.3: Smooth Moving Black Hole using ONE persistent enigma_blackhole.vpcf attached
+-- via PATTACH_ABSORIGIN_FOLLOW to a moving dummy with modifier_wc_enigma_bh_mover.
+-- Dissolves smoothly upon reaching ArenaCfg.courtLimit() or expiry/death/abort.
 function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
  if not st or not isAlive(st.boss) then return false end
  local cur = startPos or (st.boss:GetAbsOrigin() + st.boss:GetForwardVector() * 350)
- cur = clampToArena(mgr, cur, mgr.arena and mgr.arena.center or cur)
+ cur = clampToArena(mgr, cur, arenaCenter(mgr))
  local dir = targetPos and (Vector(targetPos.x, targetPos.y, cur.z) - cur) or Vector(1, 0, 0)
  dir.z = 0
  dir = dir:Length2D() > 1 and dir:Normalized() or Vector(1, 0, 0)
  if st.boss.FaceTowards then st.boss:FaceTowards(cur + dir * 200) end
  if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_4) end
+ local c = arenaCenter(mgr)
+ local lim = arenaLimit(mgr)
  local now = GameRules:GetGameTime()
  local hid = uniqueId("enigma_blackhole_")
  mgr.objects:registerHazard({
@@ -330,7 +630,9 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
   mgr:trackParticle(teleFx)
  end
  local fx = nil
+ local vortexDummy = nil
  local soundStarted = false
+ local ended = false
  local function releaseTele()
   if teleFx then
    mgr:releaseParticle(teleFx)
@@ -341,10 +643,13 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
   for _, h in pairs(team or {}) do
    if h and not h:IsNull() and h.RemoveModifierByName then
     h:RemoveModifierByName("modifier_wc_enigma_blackhole_pull")
+    h:RemoveModifierByName("modifier_wc_enigma_bh_victim")
    end
   end
  end
- local function endHole()
+ local function endHole(reason)
+  if ended then return end
+  ended = true
   releaseTele()
   if fx then
    mgr:releaseParticle(fx)
@@ -356,37 +661,80 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
    stopHoleSound(st.boss)
   end
   clearPullModifiers(mgr.team)
+  if vortexDummy and not vortexDummy:IsNull() then
+   vortexDummy.wcOnBoundary = nil
+   if vortexDummy.RemoveModifierByName then
+    vortexDummy:RemoveModifierByName("modifier_wc_enigma_bh_mover")
+   end
+   if UTIL_Remove then pcall(UTIL_Remove, vortexDummy) end
+   vortexDummy = nil
+  end
+  if st.activeHoles then st.activeHoles[hid] = nil end
+  if mgr and mgr.objects then
+   mgr.objects:removeHazard(hid, reason or "blackhole_ended")
+  end
  end
+ st.activeHoles = st.activeHoles or {}
+ st.activeHoles[hid] = endHole
  local active = true
  mgr:trackTimer(function()
   active = false
-  endHole()
+  endHole("blackhole_aborted")
  end)
- Driver.think(mgr,st,uniqueId("enigma_bh_windup"), function()
+ Driver.think(mgr, st, uniqueId("enigma_bh_windup"), function()
   releaseTele()
-  if not active or not isAlive(st.boss) then
-   mgr.objects:removeHazard(hid, "blackhole_aborted")
+  if ended or not active or not isAlive(st.boss) then
+   endHole("blackhole_aborted")
    return nil
   end
   if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundHole) end
   soundStarted = true
   st.holeSoundPlaying = true
   local endsAt = GameRules:GetGameTime() + Enigma.CFG.blackHoleDuration
-  if ParticleManager then
+  -- Spawn ONE moving dummy; attach ONE persistent enigma_blackhole.vpcf via PATTACH_ABSORIGIN_FOLLOW.
+  vortexDummy = CreateUnitByName("npc_dota_thinker", cur, false, st.boss, st.boss, DOTA_TEAM_BADGUYS)
+  if vortexDummy and not vortexDummy:IsNull() then
+   vortexDummy.wcOnBoundary = function()
+    endHole("blackhole_boundary")
+   end
+   mgr:trackEntity(vortexDummy, "enigma_bh_vortex")
+   if vortexDummy.AddNewModifier then
+    vortexDummy:AddNewModifier(st.boss, nil, "modifier_wc_enigma_bh_mover", {
+     duration = Enigma.CFG.blackHoleDuration + 0.5,
+     dir_x = dir.x,
+     dir_y = dir.y,
+     speed = Enigma.CFG.blackHoleMoveSpeed,
+     center_x = c.x,
+     center_y = c.y,
+     court_limit = lim,
+    })
+   end
+   if ParticleManager then
+    fx = ParticleManager:CreateParticle(Enigma.ASSETS.holeFx, PATTACH_ABSORIGIN_FOLLOW, vortexDummy)
+    mgr:trackParticle(fx)
+   end
+  elseif ParticleManager then
    fx = ParticleManager:CreateParticle(Enigma.ASSETS.holeFx, PATTACH_WORLDORIGIN, nil)
    ParticleManager:SetParticleControl(fx, 0, cur)
    mgr:trackParticle(fx)
   end
-  Driver.think(mgr,st,uniqueId("enigma_bh_move"), function()
-   if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
-    endHole()
-    mgr.objects:removeHazard(hid, "blackhole_ended")
+  Driver.think(mgr, st, uniqueId("enigma_bh_move"), function()
+   if ended or not active or not isAlive(st.boss) or GameRules:GetGameTime() >= endsAt then
+    endHole(not isAlive(st.boss) and "boss_died" or "blackhole_ended")
     return nil
    end
    local dt = 0.1
-   cur = clampToArena(mgr, cur + dir * (Enigma.CFG.blackHoleMoveSpeed * dt), cur)
-   if fx and ParticleManager then ParticleManager:SetParticleControl(fx, 0, cur) end
+   if vortexDummy and not vortexDummy:IsNull() then
+    cur = vortexDummy:GetAbsOrigin()
+   else
+    cur = clampToArena(mgr, cur + dir * (Enigma.CFG.blackHoleMoveSpeed * dt), cur)
+   end
+   if isAtBoundary(mgr, cur) then
+    endHole("blackhole_boundary")
+    return nil
+   end
    mgr.objects:updateHazard(hid, { pos = { x = cur.x, y = cur.y, z = cur.z }, telegraph = false })
+   local vortexIdx = (vortexDummy and not vortexDummy:IsNull() and vortexDummy.entindex) and vortexDummy:entindex() or -1
    for _, h in pairs(mgr.team or {}) do
     if isAlive(h) then
      local rel = cur - h:GetAbsOrigin()
@@ -395,17 +743,15 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
      if dist <= Enigma.CFG.blackHoleRadius then
       if h.AddNewModifier then
        h:AddNewModifier(st.boss, nil, "modifier_wc_enigma_blackhole_pull", { duration = 0.25 })
-      end
-      if dist > 40 then
-       local pulled = GetGroundPosition(h:GetAbsOrigin() + rel:Normalized() * (Enigma.CFG.blackHolePullSpeed * dt), h)
-       local canMove = true
-       if GridNav then
-        if GridNav.IsTraversable and not GridNav:IsTraversable(pulled) then canMove = false end
-        if GridNav.IsBlocked and GridNav:IsBlocked(pulled) then canMove = false end
-       end
-       if canMove then
-        FindClearSpaceForUnit(h, pulled, false)
-       end
+       h:AddNewModifier(st.boss, nil, "modifier_wc_enigma_bh_victim", {
+        duration = 0.25,
+        vortex_ent = vortexIdx,
+        pull_speed = Enigma.CFG.blackHolePullSpeed,
+        radius = Enigma.CFG.blackHoleRadius,
+        center_x = c.x,
+        center_y = c.y,
+        court_limit = lim,
+       })
       end
       Driver.damage({ victim = h, attacker = st.boss, damage = Enigma.CFG.blackHoleDps * dt, damage_type = DAMAGE_TYPE_PURE })
      end
@@ -426,8 +772,34 @@ function Enigma.precache(ctx)
  PrecacheResource("particle", Enigma.ASSETS.pulseFx, ctx)
  PrecacheResource("particle", Enigma.ASSETS.holeFx, ctx)
  PrecacheResource("particle", Enigma.ASSETS.maleficeProjFx, ctx)
+ PrecacheResource("particle", Enigma.ASSETS.maleficeFx, ctx)
+ PrecacheResource("particle", Enigma.ASSETS.mergeFx, ctx)
+ PrecacheResource("particle", Enigma.ASSETS.scepterRingsFx, ctx)
+ PrecacheResource("particle", Enigma.ASSETS.scepterFieldFx, ctx)
+ PrecacheResource("particle", Enigma.ASSETS.scepterConnectorFx, ctx)
  PrecacheResource("particle", Enigma.ASSETS.telegraphFx, ctx)
  PrecacheResource("soundfile", "soundevents/game_sounds_heroes/game_sounds_enigma.vsndevts", ctx)
+end
+
+local function cleanupState(st)
+ if not st then return end
+ if st.endMerge then st.endMerge() end
+ if st.activeHoles then
+  local list = {}
+  for _, fn in pairs(st.activeHoles) do list[#list + 1] = fn end
+  for i = 1, #list do list[i]("enigma_cleanup") end
+  st.activeHoles = {}
+ end
+ if st.pulses then
+  local list = {}
+  for _, fn in pairs(st.pulses) do list[#list + 1] = fn end
+  for i = 1, #list do list[i]("enigma_cleanup") end
+  st.pulses = {}
+ end
+ if st.boss then
+  st.holeSoundPlaying = false
+  stopEnigmaSounds(st.boss)
+ end
 end
 
 function Enigma.init()
@@ -437,8 +809,9 @@ function Enigma.init()
   kind = "boss",
   duration = Enigma.CFG.duration,
   onStart = function(mgr, encState)
-   local c = mgr.arena and mgr.arena.center or Vector(0, 0, 0)
-   local boss = CreateUnitByName(Enigma.CFG.unitName, c + Vector(0, 650, 0), true, nil, nil, DOTA_TEAM_BADGUYS)
+   local c = arenaCenter(mgr)
+   local spawnY = (ArenaCfg.active().bossSpawns and ArenaCfg.active().bossSpawns.defaultOffsetY) or 650
+   local boss = CreateUnitByName(Enigma.CFG.unitName, c + Vector(0, spawnY, 0), true, nil, nil, DOTA_TEAM_BADGUYS)
    boss.winterFoe = true
    boss.boss = true
    boss.wc = "enigma"
@@ -446,21 +819,40 @@ function Enigma.init()
    boss.wcRole = "caster"
    mgr:trackEntity(boss, "boss_enigma")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
-   encState.enigmaState = { boss = boss, eidolons = {}, nextActionAt = GameRules:GetGameTime() + 2.5 }
-   Driver.register(mgr,{
+   encState.enigmaState = {
+    boss = boss,
+    eidolons = {},
+    pulses = {},
+    activeHoles = {},
+    merging = false,
+    mergePairsDone = 0,
+    nextActionAt = GameRules:GetGameTime() + 2.5,
+   }
+   local st = encState.enigmaState
+   Driver.register(mgr, {
     id = "enigma",
     kind = "enigma",
     entity = boss,
     phases = { { id = "caster_phase", minHpPct = 0 } },
     patterns = {
      { id = "malefice", cooldown = 7, priority = 1.5, prefersRanged = true },
-     { id = "midnight_pulse", cooldown = 11, priority = 1.8, prefersCluster = true },
-     { id = "eidolon_merge", canExecute=function()
-      local n=0
-      for _,e in ipairs(encState.enigmaState.eidolons) do if isAlive(e) and eidolonTier(e)<Enigma.CFG.maxMergeTier then n=n+1 end end
-      return n>=Enigma.CFG.mergeThreshold
-     end, cooldown = 13, priority = 1.4 },
-     { id = "moving_black_hole", cooldown = 18, priority = 2.0, major = true, prefersCluster = true },
+     { id = "midnight_pulse", cooldown = Enigma.CFG.pulseCooldown, priority = 1.8, prefersCluster = true },
+     {
+      id = "eidolon_merge",
+      canExecute = function()
+       return not st.merging and findMergePair(st) ~= nil
+      end,
+      cooldown = 13,
+      priority = 1.4,
+     },
+     {
+      id = "moving_black_hole",
+      canExecute = function() return not st.merging end,
+      cooldown = Enigma.CFG.blackHoleCooldown,
+      priority = 2.0,
+      major = true,
+      prefersCluster = true,
+     },
     },
    })
   end,
@@ -468,39 +860,32 @@ function Enigma.init()
    local st = encState.enigmaState
    if not st then return end
    if not isAlive(st.boss) then
-    if st.holeSoundPlaying then
-     st.holeSoundPlaying = false
-     stopHoleSound(st.boss)
-    end
+    cleanupState(st)
     return
    end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
    local now = GameRules:GetGameTime()
-   local bState=mgr.bosses:getBoss("enigma")
-   local targets=Driver.tick(mgr,bState,world,now)
+   local bState = mgr.bosses:getBoss("enigma")
+   local targets = Driver.tick(mgr, bState, world, now)
    if not targets or now < st.nextActionAt then return end
-   local patId,hint=Driver.choose(mgr,bState,world,now,targets)
+   local patId, hint = Driver.choose(mgr, bState, world, now, targets)
    if not patId then return end
    st.nextActionAt = now + 3.8
-   Driver.issue(mgr,bState,patId,hint.target,function()
-   if patId == "malefice" and hint and hint.target then
-    return Enigma.castMaleficeProjectile(mgr, st, hint.target)
-   elseif patId == "midnight_pulse" then
-    local p = hint and hint.pos and Vector(hint.pos.x, hint.pos.y, hint.pos.z) or st.boss:GetAbsOrigin()
-    return Enigma.castMidnightPulse(mgr, st, p)
-   elseif patId == "eidolon_merge" then
-    return Enigma.tryEidolonMerge(mgr, st)
-   elseif patId == "moving_black_hole" then
-    return Enigma.castMovingBlackHole(mgr, st, nil, hint and hint.pos)
-   end
+   Driver.issue(mgr, bState, patId, hint.target, function()
+    if patId == "malefice" and hint and hint.target then
+     return Enigma.castMaleficeProjectile(mgr, st, hint.target)
+    elseif patId == "midnight_pulse" then
+     local p = hint and hint.pos and Vector(hint.pos.x, hint.pos.y, hint.pos.z) or st.boss:GetAbsOrigin()
+     return Enigma.castMidnightPulse(mgr, st, p)
+    elseif patId == "eidolon_merge" then
+     return Enigma.tryEidolonMerge(mgr, st)
+    elseif patId == "moving_black_hole" then
+     return Enigma.castMovingBlackHole(mgr, st, nil, hint and hint.pos)
+    end
    end)
   end,
   onCleanup = function(mgr, encState)
-   local st = encState.enigmaState
-   if st and st.boss then
-    st.holeSoundPlaying = false
-    stopHoleSound(st.boss)
-   end
+   cleanupState(encState.enigmaState)
    encState.enigmaState = nil
   end,
  })

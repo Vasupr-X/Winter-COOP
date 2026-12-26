@@ -2,6 +2,7 @@ local Driver=require("winter.bosses.cast_driver")
 -- R6 §2.4.5 Boss: Jakiro
 -- Dual independent heads (Fire Head & Ice Head) laying progressive Macropyre & Ice Path trails
 -- plus continuous sweeping Dual Breath cone.
+local ArenaCfg = require("winter.arena_cfg")
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
 
@@ -47,6 +48,26 @@ Jakiro.ASSETS = {
 
 local function isAlive(u)
  return u and not u:IsNull() and u:IsAlive()
+end
+
+local function stopJakiroSounds(boss)
+ if not boss or boss:IsNull() then return end
+ for _, snd in ipairs({ Jakiro.ASSETS.soundMacro, Jakiro.ASSETS.soundIce, Jakiro.ASSETS.soundBreath }) do
+  if boss.StopSound then pcall(function() boss:StopSound(snd) end) end
+  if StopSoundOn then pcall(StopSoundOn, snd, boss) end
+ end
+end
+
+local function getHeadOrigin(unit, attachName, sideOffset)
+ local origin = unit:GetAbsOrigin()
+ if unit.ScriptLookupAttachment and unit.GetAttachmentOrigin then
+  local idx = unit:ScriptLookupAttachment(attachName)
+  if idx and idx > 0 then
+   local pt = unit:GetAttachmentOrigin(idx)
+   if pt then return pt end
+  end
+ end
+ return origin + Vector(0, 0, 110) + sideOffset
 end
 
 local function releaseFx(mgr, st, fx)
@@ -120,9 +141,14 @@ local function castPathTrail(mgr, st, targetPos, cfg)
  local teleFxList = {}
  local teleHids = {}
  local positions = {}
+ local center = (mgr and mgr.arena and mgr.arena.center) or Vector(0, 0, 0)
+ local lim = ArenaCfg.courtLimit()
  for i = 1, cfg.segments do
   local pos = origin + dir * (i * cfg.stepDist)
-  positions[i] = pos
+  if math.abs(pos.x - center.x) > lim or math.abs(pos.y - center.y) > lim then
+   break
+  end
+  positions[#positions + 1] = pos
   local teleHid = nextHazardId(st, cfg.hazardPrefix .. "_tele", i, now0)
   teleHids[#teleHids + 1] = teleHid
   st.hazardIds[teleHid] = true
@@ -138,6 +164,9 @@ local function castPathTrail(mgr, st, targetPos, cfg)
   })
   local tfx = makeTelegraphFx(mgr, pos, cfg.radius)
   if tfx then teleFxList[#teleFxList + 1] = tfx end
+ end
+ if #positions == 0 then
+  positions[1] = ArenaCfg.clampPointToCourt(center, origin + dir * cfg.stepDist)
  end
  local function clearTelegraph(reason)
   for i = #teleFxList, 1, -1 do
@@ -195,10 +224,10 @@ local function castPathTrail(mgr, st, targetPos, cfg)
   }
   local half = dir * (cfg.stepDist * 0.5)
   trailFx(mgr, st, cfg.fx, pos - half, pos + half, cfg.duration)
-  if seg < cfg.segments then return cfg.stepDelay end
+  if seg < #positions then return cfg.stepDelay end
   return nil
  end, cfg.windup)
- Trace.log("boss", 2, cfg.traceTag, "segments=" .. cfg.segments, "windup=" .. cfg.windup)
+ Trace.log("boss", 2, cfg.traceTag, "segments=" .. #positions, "windup=" .. cfg.windup)
  return true
 end
 
@@ -285,8 +314,9 @@ function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
   local dir = Vector(math.cos(ang), math.sin(ang), 0)
   local side = Vector(-dir.y, dir.x, 0) * 24
   local curOrigin = st.boss:GetAbsOrigin()
-  local mouthFire = curOrigin + Vector(0, 0, 110) + side
-  local mouthIce = curOrigin + Vector(0, 0, 110) - side
+  -- Fire head uses attach_attack1, Ice head uses attach_attack2 (fallback to offset muzzle).
+  local mouthFire = getHeadOrigin(st.boss, "attach_attack1", side)
+  local mouthIce = getHeadOrigin(st.boss, "attach_attack2", Vector(-side.x, -side.y, 0))
   local tip = curOrigin + dir * Jakiro.CFG.dualBreathRange
   if st.boss.FaceTowards then st.boss:FaceTowards(tip) end
   if not fireBeam then
@@ -338,7 +368,8 @@ function Jakiro.init()
   duration = Jakiro.CFG.duration,
   onStart = function(mgr, encState)
    local c = mgr.arena and mgr.arena.center or Vector(0, 0, 0)
-   local boss = CreateUnitByName(Jakiro.CFG.unitName, c + Vector(0, 620, 0), true, nil, nil, DOTA_TEAM_BADGUYS)
+   local spawnY = (ArenaCfg.active().bossSpawns and ArenaCfg.active().bossSpawns.defaultOffsetY) or 620
+   local boss = CreateUnitByName(Jakiro.CFG.unitName, c + Vector(0, spawnY, 0), true, nil, nil, DOTA_TEAM_BADGUYS)
    boss.winterFoe = true
    boss.boss = true
    boss.wc = "jakiro"
@@ -374,6 +405,7 @@ function Jakiro.init()
    if not st then return end
    if not isAlive(st.boss) then
     clearTrailsAndHazards(mgr, st, "jakiro_boss_died")
+    stopJakiroSounds(st.boss)
     return
    end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
@@ -427,7 +459,10 @@ function Jakiro.init()
    end
   end,
   onCleanup = function(mgr, encState)
-   if encState.jakiroState then clearTrailsAndHazards(mgr, encState.jakiroState, "jakiro_cleanup") end
+   if encState.jakiroState then
+    clearTrailsAndHazards(mgr, encState.jakiroState, "jakiro_cleanup")
+    stopJakiroSounds(encState.jakiroState.boss)
+   end
    encState.jakiroState = nil
   end,
  })

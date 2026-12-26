@@ -4,6 +4,7 @@ local Driver=require("winter.bosses.cast_driver")
 -- synchronized Plasma Fields (boss + active generators), and Chained Basic Attack
 -- with D/N damage redistribution across N live generators.
 -- STRICTLY NO Eye of the Storm per approved R6 spec!
+local ArenaCfg = require("winter.arena_cfg")
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
 
@@ -44,6 +45,44 @@ local function stopLinkSound(caster)
  if not caster or caster:IsNull() then return end
  if caster.StopSound then pcall(function() caster:StopSound(Razor.ASSETS.soundLink) end) end
  if StopSoundOn then pcall(StopSoundOn, Razor.ASSETS.soundLink, caster) end
+end
+
+local function stopRazorSounds(boss)
+ if not boss or boss:IsNull() then return end
+ for _, snd in ipairs({ Razor.ASSETS.soundLink, Razor.ASSETS.soundPlasma }) do
+  if boss.StopSound then pcall(function() boss:StopSound(snd) end) end
+  if StopSoundOn then pcall(StopSoundOn, snd, boss) end
+ end
+end
+
+local function orbitRadius()
+ local bs = ArenaCfg.active().bossSpawns
+ return (bs and bs.razorOrbitRadius) or Razor.CFG.generatorOrbitRadius
+end
+
+local function zoneRadius()
+ local bs = ArenaCfg.active().bossSpawns
+ return (bs and bs.razorZoneRadius) or Razor.CFG.generatorZoneRadius
+end
+
+local function clearPlasmaFx(mgr, st, fxList)
+ if fxList then
+  for i = #fxList, 1, -1 do
+   local fx = fxList[i]
+   fxList[i] = nil
+   if fx and st and st.plasmaFx then st.plasmaFx[fx] = nil end
+   if fx and mgr and mgr.releaseParticle then mgr:releaseParticle(fx) end
+  end
+  return
+ end
+ if st and st.plasmaFx then
+  local ids = {}
+  for fx in pairs(st.plasmaFx) do ids[#ids + 1] = fx end
+  st.plasmaFx = {}
+  for i = 1, #ids do
+   if mgr and mgr.releaseParticle then mgr:releaseParticle(ids[i]) end
+  end
+ end
 end
 
 local function clearPlasmaHazards(mgr, st, reason, onlyIds)
@@ -91,9 +130,11 @@ function Razor.spawnGenerators(mgr, st)
  st.genZoneFx = {}
  st.genObjIds = {}
  local c = st.center
+ local oR = orbitRadius()
+ local zR = zoneRadius()
  for i = 1, Razor.CFG.generatorCount do
   local ang = (i - 1) / Razor.CFG.generatorCount * math.pi * 2
-  local pos = Vector(c.x + math.cos(ang) * Razor.CFG.generatorOrbitRadius, c.y + math.sin(ang) * Razor.CFG.generatorOrbitRadius, c.z or 0)
+  local pos = Vector(c.x + math.cos(ang) * oR, c.y + math.sin(ang) * oR, c.z or 0)
   local g = CreateUnitByName(Razor.CFG.generatorUnitName, pos, true, st.boss, st.boss, DOTA_TEAM_BADGUYS)
   if g and not g:IsNull() then
    g.winterFoe = true
@@ -107,13 +148,13 @@ function Razor.spawnGenerators(mgr, st)
     kind = "razor_generator",
     entity = g,
     pos = { x = pos.x, y = pos.y, z = pos.z },
-    radius = Razor.CFG.generatorZoneRadius,
+    radius = zR,
    })
    local zfx = nil
    if ParticleManager then
     zfx = ParticleManager:CreateParticle(Razor.ASSETS.zoneFx, PATTACH_WORLDORIGIN, nil)
     ParticleManager:SetParticleControl(zfx, 0, pos)
-    ParticleManager:SetParticleControl(zfx, 1, Vector(Razor.CFG.generatorZoneRadius, 1, 1))
+    ParticleManager:SetParticleControl(zfx, 1, Vector(zR, 1, 1))
     mgr:trackParticle(zfx)
    end
    st.genZoneFx[g] = zfx
@@ -136,11 +177,12 @@ end
 local function pickLinkCaster(st, target)
  if not st or not isAlive(target) then return nil end
  local tPos = target:GetAbsOrigin()
+ local zR = zoneRadius()
  local bestFree, bestFreeDist = nil, math.huge
  for _, g in ipairs(st.generators or {}) do
   if isGenFree(st, g) then
    local d = (g:GetAbsOrigin() - tPos):Length2D()
-   if d <= Razor.CFG.generatorZoneRadius and d < bestFreeDist then
+   if d <= zR and d < bestFreeDist then
     bestFreeDist = d
     bestFree = g
    end
@@ -156,6 +198,7 @@ function Razor.findValidLinkPair(st, world, preferredTarget, team)
   local g = pickLinkCaster(st, preferredTarget)
   if g then return g, preferredTarget end
  end
+ local zR = zoneRadius()
  local bestGen, bestHero, bestDist = nil, nil, math.huge
  local function checkHero(h)
   if not isAlive(h) then return end
@@ -163,7 +206,7 @@ function Razor.findValidLinkPair(st, world, preferredTarget, team)
   for _, g in ipairs(st.generators or {}) do
    if isGenFree(st, g) then
     local d = (g:GetAbsOrigin() - hPos):Length2D()
-    if d <= Razor.CFG.generatorZoneRadius and d < bestDist then
+    if d <= zR and d < bestDist then
      bestDist = d
      bestGen = g
      bestHero = h
@@ -228,7 +271,7 @@ function Razor.castStaticLink(mgr, st, target, world)
   if caster and not caster:IsNull() and caster.RemoveModifierByName then
    caster:RemoveModifierByName("modifier_wc_razor_gen_channeling")
   end
-  if objId and mgr.objects then
+  if objId and mgr.objects and isAlive(caster) then
    mgr.objects:updateObjectState(objId, { state = "active", targetable = true })
   end
  end
@@ -257,6 +300,7 @@ end
 
 function Razor.castSyncedPlasmaField(mgr, st)
  if not st or not isAlive(st.boss) then return false end
+ if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_1) end
  if st.boss.EmitSound then st.boss:EmitSound(Razor.ASSETS.soundPlasma) end
  local sources = { { entity = st.boss, pos = st.boss:GetAbsOrigin(), radius = Razor.CFG.plasmaRadius } }
  for _, g in ipairs(st.generators or {}) do
@@ -265,9 +309,12 @@ function Razor.castSyncedPlasmaField(mgr, st)
   end
  end
  local now = GameRules:GetGameTime()
+ local windup = math.max(0.1, Razor.CFG.plasmaWindup)
  st.plasmaHazardIds = st.plasmaHazardIds or {}
+ st.plasmaFx = st.plasmaFx or {}
  st.plasmaSeq = (st.plasmaSeq or 0) + 1
  local castHazardIds = {}
+ local castFxList = {}
  for i, src in ipairs(sources) do
   local hid = "razor_plasma_" .. st.plasmaSeq .. "_" .. i .. "_" .. math.floor(now * 10)
   st.plasmaHazardIds[hid] = true
@@ -280,25 +327,31 @@ function Razor.castSyncedPlasmaField(mgr, st)
    radius = src.radius,
    telegraph = true,
    severity = 2,
-   expiresAt = now + Razor.CFG.plasmaWindup,
+   expiresAt = now + windup,
   })
   if ParticleManager then
    local fx = ParticleManager:CreateParticle(Razor.ASSETS.plasmaFx, PATTACH_WORLDORIGIN, nil)
    ParticleManager:SetParticleControl(fx, 0, src.pos)
-   ParticleManager:SetParticleControl(fx, 1, Vector(src.radius, src.radius, 1))
-   ParticleManager:ReleaseParticleIndex(fx)
+   -- Synchronize expanding ring speed (CP1.x = radius / windup) with max radius (CP1.y).
+   ParticleManager:SetParticleControl(fx, 1, Vector(src.radius / windup, src.radius, 1))
+   mgr:trackParticle(fx)
+   st.plasmaFx[fx] = true
+   castFxList[#castFxList + 1] = fx
   end
  end
  local active = true
  mgr:trackTimer(function()
   active = false
+  clearPlasmaFx(mgr, st, castFxList)
   clearPlasmaHazards(mgr, st, "plasma_aborted", castHazardIds)
  end)
  Driver.think(mgr,st,DoUniqueString("razor_plasma"), function()
   if not active or not isAlive(st.boss) then
+   clearPlasmaFx(mgr, st, castFxList)
    clearPlasmaHazards(mgr, st, "razor_boss_died", castHazardIds)
    return nil
   end
+  clearPlasmaFx(mgr, st, castFxList)
   clearPlasmaHazards(mgr, st, "plasma_detonated", castHazardIds)
   local hitOnce = {}
   for _, src in ipairs(sources) do
@@ -312,7 +365,7 @@ function Razor.castSyncedPlasmaField(mgr, st)
    end
   end
   return nil
- end, Razor.CFG.plasmaWindup)
+ end, windup)
  Trace.log("boss", 2, "RAZOR_PLASMA_FIELD", "sources=" .. #sources)
  return true
 end
@@ -327,10 +380,11 @@ function Razor.fireChainedAttack(mgr, st, primaryTarget)
  end
  local liveCount = #liveGens
  if liveCount == 0 then return false, 0 end
+ local zR = zoneRadius()
  local primaryPos = primaryTarget:GetAbsOrigin()
  local inAnyZone = false
  for _, g in ipairs(liveGens) do
-  if (primaryPos - g:GetAbsOrigin()):Length2D() <= Razor.CFG.generatorZoneRadius then
+  if (primaryPos - g:GetAbsOrigin()):Length2D() <= zR then
    inAnyZone = true
    break
   end
@@ -347,7 +401,7 @@ function Razor.fireChainedAttack(mgr, st, primaryTarget)
   for _, g in ipairs(liveGens) do
    local gPos = g:GetAbsOrigin()
    for _, h in pairs(mgr.team or {}) do
-    if isAlive(h) and (h:GetAbsOrigin() - gPos):Length2D() <= Razor.CFG.generatorZoneRadius then
+    if isAlive(h) and (h:GetAbsOrigin() - gPos):Length2D() <= zR then
      hits = hits + 1
      if ParticleManager then
       local beam = ParticleManager:CreateParticle(Razor.ASSETS.linkFx, PATTACH_POINT_FOLLOW, g)
@@ -399,7 +453,8 @@ function Razor.init()
   duration = Razor.CFG.duration,
   onStart = function(mgr, encState)
    local c = mgr.arena and mgr.arena.center or Vector(0, 0, 0)
-   local boss = CreateUnitByName(Razor.CFG.unitName, c + Vector(0, 620, 0), true, nil, nil, DOTA_TEAM_BADGUYS)
+   local spawnY = (ArenaCfg.active().bossSpawns and ArenaCfg.active().bossSpawns.defaultOffsetY) or 620
+   local boss = CreateUnitByName(Razor.CFG.unitName, c + Vector(0, spawnY, 0), true, nil, nil, DOTA_TEAM_BADGUYS)
    boss.winterFoe = true
    boss.boss = true
    boss.wc = "razor"
@@ -415,6 +470,7 @@ function Razor.init()
     activeLinks = {},
     activeLinkGens = {},
     plasmaHazardIds = {},
+    plasmaFx = {},
     plasmaSeq = 0,
     nextActionAt = GameRules:GetGameTime() + 2.5,
    }
@@ -449,7 +505,7 @@ function Razor.init()
   onTick = function(mgr, encState, dt, world)
    local st = encState.razorState
    if not st then return end
-   -- Release ground zone rings as soon as a generator dies
+   -- Release ground zone rings and any active Static Link tether as soon as a generator dies
    if st.genZoneFx then
     for _, g in ipairs(st.generators or {}) do
      if not isAlive(g) and st.genZoneFx[g] then
@@ -458,13 +514,26 @@ function Razor.init()
      end
     end
    end
+   if st.activeLinks then
+    for i = #st.activeLinks, 1, -1 do
+     local rec = st.activeLinks[i]
+     if not rec or rec.cleaned then
+      table.remove(st.activeLinks, i)
+     elseif not isAlive(rec.caster) then
+      if rec.endLink then rec.endLink() end
+      table.remove(st.activeLinks, i)
+     end
+    end
+   end
    if not isAlive(st.boss) then
+    clearPlasmaFx(mgr, st)
     clearPlasmaHazards(mgr, st, "razor_boss_died")
     for _, rec in ipairs(st.activeLinks or {}) do
      if rec.endLink then rec.endLink() end
     end
     st.activeLinks = {}
     st.activeLinkGens = {}
+    stopRazorSounds(st.boss)
     return
    end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
@@ -486,6 +555,7 @@ function Razor.init()
   onCleanup = function(mgr, encState)
    local st = encState.razorState
    if st then
+    clearPlasmaFx(mgr, st)
     clearPlasmaHazards(mgr, st, "razor_cleanup")
     for _, rec in ipairs(st.activeLinks or {}) do
      if rec.endLink then rec.endLink() end
@@ -495,7 +565,7 @@ function Razor.init()
     if st.boss and not st.boss:IsNull() then
      st.boss.wcOnAttackLanded = nil
     end
-    stopLinkSound(st.boss)
+    stopRazorSounds(st.boss)
     if st.genZoneFx then
      for g, zfx in pairs(st.genZoneFx) do
       if zfx then mgr:releaseParticle(zfx) end
