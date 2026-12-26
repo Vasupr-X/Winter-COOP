@@ -1,5 +1,6 @@
 -- Hammer owns the brush entities. Never enqueue them for entity cleanup.
 -- The invisible nav sheet is independent of the visible, moving floor.
+local ArenaCfg=require("winter.arena_cfg")
 local F={}
 F.ASSETS={
  cracksFx="particles/units/heroes/hero_elder_titan/elder_titan_echo_stomp_cracks.vpcf",
@@ -159,16 +160,97 @@ end
 local function input(t,command)
  DoEntFireByInstanceHandle(t.brush,command,"",0,nil,nil)
 end
+local function getArenaEt()
+ local prof=ArenaCfg and ArenaCfg.active and ArenaCfg.active()
+ return (prof and prof.et) or {}
+end
+local function gridSpec(st)
+ local c=(st and st.cfg) or {}
+ local et=getArenaEt()
+ local gridHalf=c.gridHalf or et.gridHalf or 2
+ local tileSize=c.tileSize or et.tileSize or 480
+ local floorZ=c.floorZ or et.floorZ or -128
+ local brushMidZ=c.brushMidZ or et.brushMidZ or -168
+ local center=(st and st.center) or Vector(0,0,floorZ)
+ local margin=c.pitMargin or c.footRadius or 56
+ return gridHalf,tileSize,center,floorZ,brushMidZ,margin
+end
+local function tileBlockedForTitan(t)
+ if not t then return false end
+ return t.collapsed==true or t.state=="collapsed" or t.state=="rising" or t.rise~=nil
+end
+local function findTileByGrid(st,col,row)
+ local tiles=(st and st.tiles) or nil
+ if not tiles then return nil end
+ local direct=tiles["et_tile_"..tostring(col).."_"..tostring(row)]
+ if direct and direct.gx==col and direct.gy==row then return direct end
+ for _,t in pairs(tiles) do
+  if t.gx==col and t.gy==row then return t end
+ end
+ return nil
+end
+local function tileCenterXY(t,center,tileSize)
+ local tx=(t.center and t.center.x) or (center.x+(t.gx or 0)*tileSize)
+ local ty=(t.center and t.center.y) or (center.y+(t.gy or 0)*tileSize)
+ return tx,ty
+end
+local function tileHalfSize(t,tileSize)
+ return (t and t.halfSize) or (tileSize*0.5)
+end
+local function pointInBlockedTile(px,py,t,center,tileSize,margin)
+ local tx,ty=tileCenterXY(t,center,tileSize)
+ local half=tileHalfSize(t,tileSize)
+ local dx=math.max(0,math.abs(px-tx)-half)
+ local dy=math.max(0,math.abs(py-ty)-half)
+ if dx==0 and dy==0 then return true end
+ if margin>0 and (dx*dx+dy*dy)<(margin*margin) then return true end
+ return false
+end
+local function segmentHitsExpandedBox(ax,ay,bx,by,cx,cy,halfExt)
+ local minX,maxX=cx-halfExt,cx+halfExt
+ local minY,maxY=cy-halfExt,cy+halfExt
+ local dx,dy=bx-ax,by-ay
+ local tmin,tmax=0,1
+ if math.abs(dx)<1e-8 then
+  if ax<=minX or ax>=maxX then return false end
+ else
+  local inv=1/dx
+  local t1,t2=(minX-ax)*inv,(maxX-ax)*inv
+  if t1>t2 then t1,t2=t2,t1 end
+  if t1>tmin then tmin=t1 end
+  if t2<tmax then tmax=t2 end
+  if tmin>=tmax then return false end
+ end
+ if math.abs(dy)<1e-8 then
+  if ay<=minY or ay>=maxY then return false end
+ else
+  local inv=1/dy
+  local t1,t2=(minY-ay)*inv,(maxY-ay)*inv
+  if t1>t2 then t1,t2=t2,t1 end
+  if t1>tmin then tmin=t1 end
+  if t2<tmax then tmax=t2 end
+  if tmin>=tmax then return false end
+ end
+ return tmax>tmin
+end
+local function bumpRevision(st)
+ if st then st.floorRevision=(st.floorRevision or 0)+1 end
+end
 function F.mount(t,c,mgr)
+ local et=getArenaEt()
+ local expectedTileSize=et.tileSize or 480
+ local tileSize=(c and c.tileSize) or expectedTileSize
+ local brushMidZ=(c and c.brushMidZ) or et.brushMidZ or -168
+ local floorZ=(c and c.floorZ) or et.floorZ or -128
  local b=Entities:FindByName(nil,t.id)
  if not valid(b) then
   for _,u in ipairs(Entities:FindAllByClassname("func_brush")) do
    if u:GetName():sub(-#t.id)==t.id then b=u break end
   end
  end
- t.home=Vector(t.gx*480,t.gy*480,-168)
- t.center=t.home+Vector(0,0,40)
- if not valid(b) or (b:GetAbsOrigin()-t.home):Length2D()>1 or c.tileSize~=480 then
+ t.home=Vector(t.gx*tileSize,t.gy*tileSize,brushMidZ)
+ t.center=t.home+Vector(0,0,floorZ-brushMidZ)
+ if not valid(b) or (b:GetAbsOrigin()-t.home):Length2D()>1 or tileSize~=expectedTileSize then
   print("[WC][ET] unbound Hammer brush "..t.id..", disabled floor damage")
   return false
  end
@@ -290,18 +372,293 @@ function F.tilesInArea(st,pos,radius)
  return out
 end
 function F.support(st,p)
- local c=st.cfg
+ local gridHalf,tileSize=gridSpec(st)
+ local foot=(st and st.cfg and st.cfg.footRadius) or 56
  if p.z-ground(p).z>140 then return true end
  local hit
  for _,t in pairs(st.tiles) do
   local dx,dy=math.abs(p.x-t.center.x),math.abs(p.y-t.center.y)
   local a,b=math.max(0,dx-t.halfSize),math.max(0,dy-t.halfSize)
-  if not t.collapsed and a*a+b*b<=c.footRadius^2 then return true end
+  if not t.collapsed and a*a+b*b<=foot^2 then return true end
   if t.collapsed and a+b==0 then hit=t end
  end
- local edge=(c.gridHalf+.5)*c.tileSize-c.footRadius
+ local edge=(gridHalf+.5)*tileSize-foot
  if math.max(math.abs(p.x-st.center.x),math.abs(p.y-st.center.y))>=edge then return true end
  return not hit,hit
+end
+function F.isTileBlockedForTitan(st,col,row)
+ local gridHalf=gridSpec(st)
+ if math.abs(col)>gridHalf or math.abs(row)>gridHalf then return false end
+ local t=findTileByGrid(st,col,row)
+ return tileBlockedForTitan(t)
+end
+function F.isPointInPit(st,pos,margin)
+ if not st or not pos then return false end
+ local _,tileSize,center,_,_,defaultMargin=gridSpec(st)
+ local m=tonumber(margin)
+ if m==nil then m=defaultMargin end
+ if m<0 then m=0 end
+ local px,py=pos.x or 0,pos.y or 0
+ for _,t in pairs(st.tiles or {}) do
+  if tileBlockedForTitan(t) and pointInBlockedTile(px,py,t,center,tileSize,m) then
+   return true,t
+  end
+ end
+ return false
+end
+function F.segmentCrossesPit(st,fromPos,toPos,margin)
+ if not st or not fromPos or not toPos then return false end
+ local _,tileSize,center,_,_,defaultMargin=gridSpec(st)
+ local m=tonumber(margin)
+ if m==nil then m=defaultMargin end
+ if m<0 then m=0 end
+ local ax,ay=fromPos.x or 0,fromPos.y or 0
+ local bx,by=toPos.x or 0,toPos.y or 0
+ for _,t in pairs(st.tiles or {}) do
+  if tileBlockedForTitan(t) then
+   local tx,ty=tileCenterXY(t,center,tileSize)
+   local ext=tileHalfSize(t,tileSize)+m
+   if segmentHitsExpandedBox(ax,ay,bx,by,tx,ty,ext) then
+    return true,t
+   end
+  end
+ end
+ return false
+end
+local function cellKey(c,r)
+ return tostring(c)..":"..tostring(r)
+end
+local function cellWorld(center,tileSize,floorZ,c,r)
+ return ground(Vector(center.x+c*tileSize,center.y+r*tileSize,floorZ))
+end
+local function worldToCell(pos,center,tileSize,rimHalf)
+ local c=math.floor(((pos.x or 0)-center.x)/tileSize+0.5)
+ local r=math.floor(((pos.y or 0)-center.y)/tileSize+0.5)
+ return clamp(c,-rimHalf,rimHalf),clamp(r,-rimHalf,rimHalf)
+end
+local function findNearestOpenCell(st,pos,center,tileSize,rimHalf)
+ local tc,tr=worldToCell(pos,center,tileSize,rimHalf)
+ if not F.isTileBlockedForTitan(st,tc,tr) then return tc,tr end
+ local bestC,bestR,bestD=nil,nil,math.huge
+ local px,py=pos.x or 0,pos.y or 0
+ for c=-rimHalf,rimHalf do
+  for r=-rimHalf,rimHalf do
+   if not F.isTileBlockedForTitan(st,c,r) then
+    local wx,wy=center.x+c*tileSize,center.y+r*tileSize
+    local d=(px-wx)*(px-wx)+(py-wy)*(py-wy)
+    if d<bestD then bestC,bestR,bestD=c,r,d end
+   end
+  end
+ end
+ return bestC,bestR
+end
+local function octile(dc,dr)
+ local adx,adr=math.abs(dc),math.abs(dr)
+ local mn=math.min(adx,adr)
+ return (adx+adr)+(1.41421356-2)*mn
+end
+local ASTAR_DIRS={
+ {1,0,1.0},{-1,0,1.0},{0,1,1.0},{0,-1,1.0},
+ {1,1,1.41421356},{1,-1,1.41421356},{-1,1,1.41421356},{-1,-1,1.41421356},
+}
+function F.findSafePath(st,fromPos,toPos,margin)
+ if not st or not fromPos or not toPos then return nil end
+ local gridHalf,tileSize,center,floorZ,_,defaultMargin=gridSpec(st)
+ local m=tonumber(margin)
+ if m==nil then m=defaultMargin end
+ if m<0 then m=0 end
+ local rimHalf=gridHalf+1
+ local sc,sr=findNearestOpenCell(st,fromPos,center,tileSize,rimHalf)
+ if not sc then return nil end
+ local gc,gr=worldToCell(toPos,center,tileSize,rimHalf)
+ local goalSet={}
+ local goalList={}
+ if not F.isTileBlockedForTitan(st,gc,gr) then
+  goalSet[cellKey(gc,gr)]=true
+  goalList[1]={gc,gr}
+ else
+  for i=1,4 do
+   local nc,nr=gc+ASTAR_DIRS[i][1],gr+ASTAR_DIRS[i][2]
+   if math.abs(nc)<=rimHalf and math.abs(nr)<=rimHalf and not F.isTileBlockedForTitan(st,nc,nr) then
+    goalSet[cellKey(nc,nr)]=true
+    goalList[#goalList+1]={nc,nr}
+   end
+  end
+  if #goalList==0 then
+   for i=5,8 do
+    local nc,nr=gc+ASTAR_DIRS[i][1],gr+ASTAR_DIRS[i][2]
+    if math.abs(nc)<=rimHalf and math.abs(nr)<=rimHalf and not F.isTileBlockedForTitan(st,nc,nr) then
+     goalSet[cellKey(nc,nr)]=true
+     goalList[#goalList+1]={nc,nr}
+    end
+   end
+  end
+  if #goalList==0 then return nil end
+ end
+ local sKey=cellKey(sc,sr)
+ if goalSet[sKey] then
+  return {cellWorld(center,tileSize,floorZ,sc,sr)}
+ end
+ local function heuristic(c,r)
+  local best=math.huge
+  for _,g in ipairs(goalList) do
+   local h=octile(c-g[1],r-g[2])
+   if h<best then best=h end
+  end
+  return best
+ end
+ local open={{c=sc,r=sr,k=sKey,g=0,f=heuristic(sc,sr)}}
+ local gScore={[sKey]=0}
+ local cameFrom={}
+ local closed={}
+ local reachedKey=nil
+ while #open>0 do
+  local bestIdx=1
+  local bestF=open[1].f
+  for i=2,#open do
+   if open[i].f<bestF then bestIdx=i bestF=open[i].f end
+  end
+  local cur=table.remove(open,bestIdx)
+  if not closed[cur.k] then
+   if goalSet[cur.k] then reachedKey=cur.k break end
+   closed[cur.k]=true
+   for i=1,#ASTAR_DIRS do
+    local d=ASTAR_DIRS[i]
+    local dc,dr,cost=d[1],d[2],d[3]
+    local nc,nr=cur.c+dc,cur.r+dr
+    if math.abs(nc)<=rimHalf and math.abs(nr)<=rimHalf and not F.isTileBlockedForTitan(st,nc,nr) then
+     local diagOk=true
+     if dc~=0 and dr~=0 then
+      -- Strict no corner-cutting: both orthogonal neighbors must be unblocked.
+      if F.isTileBlockedForTitan(st,cur.c+dc,cur.r) or F.isTileBlockedForTitan(st,cur.c,cur.r+dr) then
+       diagOk=false
+      end
+     end
+     if diagOk then
+      local nk=cellKey(nc,nr)
+      if not closed[nk] then
+       local tg=cur.g+cost
+       if gScore[nk]==nil or tg<gScore[nk] then
+        gScore[nk]=tg
+        cameFrom[nk]={c=cur.c,r=cur.r,k=cur.k}
+        open[#open+1]={c=nc,r=nr,k=nk,g=tg,f=tg+heuristic(nc,nr)}
+       end
+      end
+     end
+    end
+   end
+  end
+ end
+ if not reachedKey then return nil end
+ local cells={}
+ local k=reachedKey
+ while k and k~=sKey do
+  local prev=cameFrom[k]
+  local cStr,rStr=k:match("^([^:]+):([^:]+)$")
+  cells[#cells+1]={tonumber(cStr),tonumber(rStr)}
+  k=prev and prev.k or nil
+ end
+ local raw={}
+ for i=#cells,1,-1 do
+  raw[#raw+1]=cellWorld(center,tileSize,floorZ,cells[i][1],cells[i][2])
+ end
+ if #raw<=1 then return raw end
+ -- Smooth collinear/clear hops strictly verified against segmentCrossesPit.
+ local smoothed={}
+ local anchor=fromPos
+ local idx=1
+ while idx<=#raw do
+  local far=idx
+  for j=#raw,idx+1,-1 do
+   if not F.segmentCrossesPit(st,anchor,raw[j],m) then
+    far=j
+    break
+   end
+  end
+  local wp=raw[far]
+  smoothed[#smoothed+1]=wp
+  anchor=wp
+  idx=far+1
+ end
+ return smoothed
+end
+function F.clampToSafeRim(st,pos,prevSafePos,margin)
+ if not st or not pos then return pos,false end
+ local gridHalf,tileSize,center,floorZ,_,defaultMargin=gridSpec(st)
+ local m=tonumber(margin)
+ if m==nil then m=defaultMargin end
+ if m<0 then m=0 end
+ if not F.isPointInPit(st,pos,m) then
+  return ground(Vector(pos.x or 0,pos.y or 0,floorZ)),false
+ end
+ local px,py=pos.x or 0,pos.y or 0
+ local pad=m+2
+ -- 1. Prefer smooth binary-search backtrack along prevSafePos -> pos when prevSafePos is nearby and safe.
+ if prevSafePos and not F.isPointInPit(st,prevSafePos,m) then
+  local sx,sy=prevSafePos.x or 0,prevSafePos.y or 0
+  local dx,dy=px-sx,py-sy
+  local dLen=math.sqrt(dx*dx+dy*dy)
+  if dLen>0.01 and dLen<=tileSize*0.65 then
+   local lo,hi=0,1
+   for _=1,12 do
+    local mid=(lo+hi)*0.5
+    local tx,ty=sx+dx*mid,sy+dy*mid
+    if F.isPointInPit(st,{x=tx,y=ty},m) then hi=mid else lo=mid end
+   end
+   local rx,ry=sx+dx*lo,sy+dy*lo
+   if not F.isPointInPit(st,{x=rx,y=ry},m) then
+    return ground(Vector(rx,ry,floorZ)),true
+   end
+  end
+ end
+ -- 2. Minimum-displacement push-out onto intact edges of overlapping blocked tiles.
+ local bestX,bestY,bestDist=nil,nil,math.huge
+ local function tryCand(cx,cy)
+  if F.isPointInPit(st,{x=cx,y=cy},m) then return end
+  local d=(cx-px)*(cx-px)+(cy-py)*(cy-py)
+  if d<bestDist then bestX,bestY,bestDist=cx,cy,d end
+ end
+ for _,t in pairs(st.tiles or {}) do
+  if tileBlockedForTitan(t) and pointInBlockedTile(px,py,t,center,tileSize,m) then
+   local tx,ty=tileCenterXY(t,center,tileSize)
+   local ext=tileHalfSize(t,tileSize)+pad
+   tryCand(tx-ext,py)
+   tryCand(tx+ext,py)
+   tryCand(px,ty-ext)
+   tryCand(px,ty+ext)
+   tryCand(tx-ext,ty-ext)
+   tryCand(tx-ext,ty+ext)
+   tryCand(tx+ext,ty-ext)
+   tryCand(tx+ext,ty+ext)
+  end
+ end
+ if bestX~=nil then
+  return ground(Vector(bestX,bestY,floorZ)),true
+ end
+ -- 3. Deep-interior fallback: project to nearest unblocked cell center (within grid+rim).
+ local nc,nr=findNearestOpenCell(st,pos,center,tileSize,gridHalf+1)
+ if nc then
+  return cellWorld(center,tileSize,floorZ,nc,nr),true
+ end
+ if prevSafePos then
+  return ground(Vector(prevSafePos.x or 0,prevSafePos.y or 0,floorZ)),true
+ end
+ return ground(Vector(center.x,center.y,floorZ)),true
+end
+function F.bind(st)
+ return {
+  state=st,
+  isTileBlockedForTitan=function(self,col,row) return F.isTileBlockedForTitan(self.state,col,row) end,
+  isPointInPit=function(self,pos,margin) return F.isPointInPit(self.state,pos,margin) end,
+  segmentCrossesPit=function(self,fromPos,toPos,margin) return F.segmentCrossesPit(self.state,fromPos,toPos,margin) end,
+  findSafePath=function(self,fromPos,toPos,margin) return F.findSafePath(self.state,fromPos,toPos,margin) end,
+  clampToSafeRim=function(self,pos,prevSafePos,margin) return F.clampToSafeRim(self.state,pos,prevSafePos,margin) end,
+  isDestructible=function(_,t) return F.isDestructible(t) end,
+  stats=function(self) return F.stats(self.state) end,
+  getDestructionStats=function(self) return F.getDestructionStats(self.state) end,
+  tilesInArea=function(self,pos,radius) return F.tilesInArea(self.state,pos,radius) end,
+  support=function(self,p) return F.support(self.state,p) end,
+ }
 end
 -- One transaction for the whole field. No phase/age/percentage policy here.
 function F.restoreAll(m,st,opts)
@@ -357,6 +714,7 @@ function F.restoreAll(m,st,opts)
    t.state="solid"
   end
  end
+ bumpRevision(st)
  return restored
 end
 function F.drop(m,st,t)
@@ -385,6 +743,7 @@ function F.drop(m,st,t)
  m.world:setUnavailableZone(t.id,{pos=t.center,radius=t.halfSize,kind="chasm",halfSize=t.halfSize})
  m.objects:registerHazard({id=t.id,kind="et_chasm",shape="square",pos=t.center,
   width=t.halfSize*2,radius=t.halfSize,severity=4,telegraph=false})
+ bumpRevision(st)
  return true
 end
 local function refuge(st,p)
@@ -478,6 +837,7 @@ function F.tick(m,st)
       setColor(t,{255,255,255})
       t.state="solid"
      end
+     bumpRevision(st)
     else
      t.brush:SetAbsOrigin(Vector(t.home.x,t.home.y,z))
     end

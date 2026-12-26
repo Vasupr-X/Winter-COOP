@@ -1,3 +1,5 @@
+local ArenaCfg = require("winter.arena_cfg")
+
 local Run = {}
 
 -- Legacy 2-trial fallback retained for backward compatibility with Run.test() and quick tests.
@@ -30,8 +32,41 @@ Run.config = {
  interval = 12,
  minInterval = 8,
  cap = 64,
- safeRadius = 880,
+ safeRadius = 880, -- current_6000 legacy/Enigma BH clamp radius; use Run.getCourtSafeRadius() for ArenaCfg.combat.safeRadius (1800/2800)
 }
+
+function Run.getArenaConfig()
+ return ArenaCfg.active()
+end
+
+function Run.getCourtHalf()
+ local prof = ArenaCfg.active()
+ return (prof.map and prof.map.courtHalf) or 3000
+end
+
+function Run.getCourtSafeRadius()
+ local prof = ArenaCfg.active()
+ return (prof.combat and prof.combat.safeRadius) or 1800
+end
+
+function Run.getSafeRadius()
+ local prof = ArenaCfg.active()
+ if prof.id == "current_6000" then
+  return Run.config.safeRadius
+ end
+ return math.floor(Run.config.safeRadius * (prof.scaleFactor or 1.0) + 0.5)
+end
+
+function Run.getRoomCoords(roomId)
+ local rooms = ArenaCfg.active().rooms or {}
+ if roomId then return rooms[roomId] end
+ return rooms
+end
+
+function Run.getDuelArenaOffsetX()
+ local prof = ArenaCfg.active()
+ return (prof.combat and prof.combat.duelArenaOffsetX) or 1400
+end
 
 function Run.hearts(s, id)
  return s.lives[id] ~= nil and s.lives[id] or Run.config.hearts

@@ -1,11 +1,37 @@
 local C=require("winter.combat")
+local ArenaCfg=require("winter.arena_cfg")
 local A={}
+function A.getConfig()
+ return ArenaCfg.active()
+end
+function A.courtLimit(margin)
+ return ArenaCfg.courtLimit(margin)
+end
+function A.clampPoint(pos,margin)
+ return ArenaCfg.clampPointToCourt(A.center,pos,margin)
+end
+function A.getWaveSpawnRadii()
+ local prof=ArenaCfg.active()
+ return (prof.combat and prof.combat.waveSpawnRadii) or {1900,2200,2500}
+end
+function A.getPlaceRadius()
+ local prof=ArenaCfg.active()
+ return (prof.combat and prof.combat.heroPlaceRadius) or 270
+end
+function A.getSafeRadius()
+ local prof=ArenaCfg.active()
+ return (prof.combat and prof.combat.safeRadius) or 1800
+end
+function A.getRooms()
+ return ArenaCfg.active().rooms
+end
 local function point(x,y)
  return GetGroundPosition(Vector(x,y,256),nil)
 end
 function A.init()
+ local half=(ArenaCfg.active().combat and ArenaCfg.active().combat.centerSearchHalf) or 1024
  local best=99999
- for x=-1024,1024,128 do for y=-1024,1024,128 do
+ for x=-half,half,128 do for y=-half,half,128 do
   local p=point(x,y)
   if x*x+y*y<best and GridNav:IsTraversable(p) and not GridNav:IsBlocked(p) then
    A.center=p best=x*x+y*y
@@ -32,9 +58,11 @@ local function close(p)
  ParticleManager:DestroyParticle(p.fx,true) ParticleManager:ReleaseParticleIndex(p.fx)
 end
 function A.queue(trial,n,index,team,t,captain)
+ local radii=A.getWaveSpawnRadii()
  for i=1,n do
   for j=0,11 do
-   local p=A.spot(i+index*.37+j*n/12,n,1900+((i+index)%3)*300)
+   local r=radii[((i+index)%#radii)+1] or (1900+((i+index)%3)*300)
+   local p=A.spot(i+index*.37+j*n/12,n,r)
    if free(p,team) then
     local fx=ParticleManager:CreateParticle("particles/items2_fx/teleport_start.vpcf",PATTACH_WORLDORIGIN,nil)
     ParticleManager:SetParticleControl(fx,0,p) ParticleManager:SetParticleControl(fx,1,p)
@@ -74,7 +102,7 @@ function A.clear()
  T.auditCleanup("arena_clear")
 end
 function A.place(h,id)
- FindClearSpaceForUnit(h,A.spot(id,4,270),true)
+ FindClearSpaceForUnit(h,A.spot(id,4,A.getPlaceRadius()),true)
  h:SetHealth(h:GetMaxHealth()) h:SetMana(h:GetMaxMana())
  PlayerResource:SetCameraTarget(id,h)
  GameRules:GetGameModeEntity():SetContextThink("winter_camera_"..id,function()
@@ -139,6 +167,12 @@ function A.step(team,order,behaviorHook)
        range=(u:GetAbsOrigin()-closest:GetAbsOrigin()):Length2D()
       end
       handled=didHandle==true
+     end
+    end
+    if not handled and u.wcBehaviorHook then
+     local okUnit,unitHandled=pcall(u.wcBehaviorHook,u,closest,range)
+     if okUnit and unitHandled==true then
+      handled=true
      end
     end
     if not handled and closest then

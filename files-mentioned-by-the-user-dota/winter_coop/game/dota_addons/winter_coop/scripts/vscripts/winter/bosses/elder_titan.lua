@@ -5,12 +5,29 @@ local Driver=require("winter.bosses.cast_driver")
 -- Restorative Echo Stomp at >50% floor loss, and 3 Earth Splitter patterns
 -- (single_line, cross_split, radial_fissure).
 local Registry = require("winter.encounters.registry")
+local ArenaCfg = require("winter.arena_cfg")
 
 local Trace = require("winter.trace")
 
 local ET = {}
 
 ET.CFG = require("winter.bosses.elder_titan_cfg")
+
+-- Resolve effective ET config by overlaying active ArenaCfg.et profile onto pure-data ET.CFG.
+-- Preserves explicit custom cfg tables passed by isolated unit tests.
+function ET.effectiveCfg(baseCfg)
+ if baseCfg and baseCfg ~= ET.CFG then return baseCfg end
+ local etProf = (ArenaCfg and ArenaCfg.active and ArenaCfg.active().et) or {}
+ local out = {}
+ for k, v in pairs(ET.CFG) do out[k] = v end
+ if etProf.gridHalf ~= nil then out.gridHalf = etProf.gridHalf end
+ if etProf.tileSize ~= nil then out.tileSize = etProf.tileSize end
+ if etProf.floorZ ~= nil then out.floorZ = etProf.floorZ end
+ if etProf.brushMidZ ~= nil then out.brushMidZ = etProf.brushMidZ end
+ if etProf.pitFloorZ ~= nil then out.pitFloorZ = etProf.pitFloorZ end
+ if etProf.restorativeThreshold ~= nil then out.restorativeThreshold = etProf.restorativeThreshold end
+ return out
+end
 
 ET.ASSETS = {
  stompFx = "particles/units/heroes/hero_elder_titan/elder_titan_echo_stomp_physical.vpcf",
@@ -33,25 +50,29 @@ local function makeTileId(gx, gy)
  return "et_tile_" .. tostring(gx) .. "_" .. tostring(gy)
 end
 
-local function tileWorldCenter(center, gx, gy)
+local function tileWorldCenter(center, gx, gy, tileSize)
+ local ts = tileSize or ET.effectiveCfg().tileSize
  return {
-  x = center.x + gx * ET.CFG.tileSize,
-  y = center.y + gy * ET.CFG.tileSize,
+  x = center.x + gx * ts,
+  y = center.y + gy * ts,
   z = center.z or 0,
  }
 end
 
-function ET.buildTileGrid(center)
+function ET.buildTileGrid(center, cfg)
+ local eff = ET.effectiveCfg(cfg)
+ local half = eff.gridHalf
+ local ts = eff.tileSize
  local tiles = {}
- for gx = -ET.CFG.gridHalf, ET.CFG.gridHalf do
-  for gy = -ET.CFG.gridHalf, ET.CFG.gridHalf do
+ for gx = -half, half do
+  for gy = -half, half do
    local id = makeTileId(gx, gy)
    tiles[id] = {
     id = id,
     gx = gx,
     gy = gy,
-    center = tileWorldCenter(center, gx, gy),
-    halfSize = ET.CFG.tileSize * 0.5,
+    center = tileWorldCenter(center, gx, gy, ts),
+    halfSize = ts * 0.5,
     destructible = true,
     state = "solid", -- solid | warning | collapsed
     collapsed = false,
@@ -368,6 +389,79 @@ function ET.castEarthSplitter(m,st,pattern)
  if not bossFree(st) then return false end
  return Split.launch(st,pattern)
 end
+local function bossGridCellKey(st, pos)
+ local c = st.center
+ local ts = (st.cfg and st.cfg.tileSize) or ET.CFG.tileSize
+ local gx = math.floor(((pos.x or 0) - c.x) / ts + 0.5)
+ local gy = math.floor(((pos.y or 0) - c.y) / ts + 0.5)
+ return tostring(gx) .. ":" .. tostring(gy)
+end
+
+-- Per-unit Arena.step behaviorHook: routes Elder Titan around collapsed/rising pits
+-- using the Lua tile-graph A* solver and holds safely at the intact rim when surrounded.
+function ET.steerBehavior(st, boss, target, range)
+ if not st or st.closed or not isAlive(boss) or boss.wcBusy or st.split or st.restorative then
+  return false
+ end
+ if not isAlive(target) then return false end
+ local margin = (st.cfg and (st.cfg.pitMargin or st.cfg.footRadius)) or 56
+ local fromPos = boss:GetAbsOrigin()
+ local toPos = target:GetAbsOrigin()
+ local nav = st.floorNav
+ local crosses = nav and nav:segmentCrossesPit(fromPos, toPos, margin)
+  or Floor.segmentCrossesPit(st, fromPos, toPos, margin)
+ if not crosses then
+  st.pitPath = nil
+  st.pitPathIndex = 1
+  st.pitGoalKey = nil
+  st.pitHoldingAtRim = false
+  return false
+ end
+ local tNow = now()
+ local goalKey = bossGridCellKey(st, toPos)
+ local rev = st.floorRevision or 0
+ local needRepath = not st.pitPath
+  or st.pitGoalKey ~= goalKey
+  or st.pitPathRev ~= rev
+  or tNow >= (st.pitRepathAt or 0)
+ if needRepath then
+  st.pitPath = nav and nav:findSafePath(fromPos, toPos, margin)
+   or Floor.findSafePath(st, fromPos, toPos, margin)
+  st.pitPathIndex = 1
+  st.pitGoalKey = goalKey
+  st.pitPathRev = rev
+  st.pitRepathAt = tNow + ((st.cfg and st.cfg.pitRepathInterval) or 0.25)
+ end
+ local path = st.pitPath
+ if not path or #path == 0 then
+  st.pitHoldingAtRim = true
+  if boss.Stop then boss:Stop() end
+  if boss.FaceTowards then
+   boss:FaceTowards(toPos)
+  elseif boss.SetForwardVector then
+   local dx, dy = toPos.x - fromPos.x, toPos.y - fromPos.y
+   local d = math.sqrt(dx * dx + dy * dy)
+   if d > 1 then boss:SetForwardVector(Vector(dx / d, dy / d, 0)) end
+  end
+  boss.wcDiagPitHolds = (boss.wcDiagPitHolds or 0) + 1
+  return true
+ end
+ st.pitHoldingAtRim = false
+ local reach = (st.cfg and st.cfg.pitWaypointReach) or 96
+ local idx = st.pitPathIndex or 1
+ while idx < #path and (path[idx] - fromPos):Length2D() <= reach do
+  idx = idx + 1
+ end
+ st.pitPathIndex = idx
+ local wp = path[idx]
+ if wp then
+  if boss.MoveToPosition then boss:MoveToPosition(wp) end
+  boss.wcDiagPitDetours = (boss.wcDiagPitDetours or 0) + 1
+  return true
+ end
+ return false
+end
+
 local function close(st)
  if not st or st.closed then return end
  st.closed=true
@@ -380,7 +474,12 @@ local function close(st)
   st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
   st.boss:RemoveModifierByName("modifier_wc_et_return")
   st.boss.wcBusy=nil
+  st.boss.wcBehaviorHook=nil
  end
+ st.pitPath=nil
+ st.pitPathIndex=1
+ st.pitHoldingAtRim=false
+ st.floorNav=nil
  st.castLockUntil=0
  st.bonusStacks=0
  for h in pairs(st.affected) do clearHero(h) end
@@ -431,6 +530,24 @@ local function frame(st)
  end
  if st.split then Split.tick(st) end
  Floor.tick(st.manager,st)
+ -- 30 Hz safety rim-clamp prevents Elder Titan momentum/overshoot from stepping into open pits.
+ if not st.closed and isAlive(st.boss) and not st.boss.wcForcedMotion and not st.boss:HasModifier("modifier_wc_et_fall") then
+  local bPos=st.boss:GetAbsOrigin()
+  local margin=(st.cfg and (st.cfg.pitMargin or st.cfg.footRadius)) or 56
+  local nav=st.floorNav
+  local clamped,didClamp
+  if nav then
+   clamped,didClamp=nav:clampToSafeRim(bPos,st.lastSafePos,margin)
+  else
+   clamped,didClamp=Floor.clampToSafeRim(st,bPos,st.lastSafePos,margin)
+  end
+  if didClamp then
+   st.boss:SetAbsOrigin(clamped)
+   st.boss.wcDiagRimClamps=(st.boss.wcDiagRimClamps or 0)+1
+  else
+   st.lastSafePos=bPos
+  end
+ end
  if tNow>=st.auraAt then updateOrder(st) st.auraAt=tNow+.1 end
  return .03
 end
@@ -474,7 +591,10 @@ function ET.init()
   duration = ET.CFG.duration,
   onStart = function(mgr, encState)
    local c = mgr.arena and mgr.arena.center or Vector(0, 0, 0)
-   local boss = CreateUnitByName(ET.CFG.unitName, c + Vector(0, 600, 0), true, nil, nil, DOTA_TEAM_BADGUYS)
+   local effCfg = ET.effectiveCfg(ET.CFG)
+   local prof = ArenaCfg and ArenaCfg.active and ArenaCfg.active()
+   local spawnOffsetY = (prof and prof.id ~= "current_6000" and prof.bossSpawns and prof.bossSpawns.defaultOffsetY) or 600
+   local boss = CreateUnitByName(ET.CFG.unitName, c + Vector(0, spawnOffsetY, 0), true, nil, nil, DOTA_TEAM_BADGUYS)
    boss.winterFoe = true
    boss.boss = true
    boss.wc = "elder_titan"
@@ -496,18 +616,30 @@ function ET.init()
    local st = {
     boss = boss,
     center=c,
-    tiles = ET.buildTileGrid({ x = c.x, y = c.y, z = c.z }),
+    tiles = ET.buildTileGrid({ x = c.x, y = c.y, z = c.z }, effCfg),
     spirits = {},
     nextActionAt = GameRules:GetGameTime() + 3.0,
     floorCycle = 1,
+    floorRevision = 0,
     bonusStacks = 0,
     totalSpiritReturns = 0,
     castLockUntil = 0,
     restorative = nil,
     restorativeRetryAt = 0,
-    effects=ET,cfg=ET.CFG,fx=ET.ASSETS,team=mgr.team,manager=mgr,floor=Floor,inside=ET.isInsideTile,
+    pitPath = nil,
+    pitPathIndex = 1,
+    pitGoalKey = nil,
+    pitPathRev = 0,
+    pitRepathAt = 0,
+    pitHoldingAtRim = false,
+    lastSafePos = boss:GetAbsOrigin(),
+    effects=ET,cfg=effCfg,fx=ET.ASSETS,team=mgr.team,manager=mgr,floor=Floor,inside=ET.isInsideTile,
     affected={},falls={},damage=Driver.damage,auraAt=0,
    }
+   st.floorNav = Floor.bind(st)
+   boss.wcBehaviorHook = function(u, target, range)
+    return ET.steerBehavior(st, u, target, range)
+   end
    encState.etState = st
    for _,tile in pairs(st.tiles) do Floor.mount(tile,st.cfg,st.manager) end
    Driver.register(mgr,{

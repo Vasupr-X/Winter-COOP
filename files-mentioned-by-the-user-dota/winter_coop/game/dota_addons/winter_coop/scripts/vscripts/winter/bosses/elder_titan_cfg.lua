@@ -4,8 +4,11 @@ return {
  unitName = "npc_winter_elder_titan_boss",
  spiritUnitName = "npc_winter_et_spirit",
  duration = 300,
- tileSize = 480, -- [П]
- gridHalf = 2, -- 5x5 collapsible Hammer func_brush tile grid [П]
+ tileSize = 480, -- [П] current_6000 default; server overlays ArenaCfg.active().et (512 on enlarged_9000)
+ gridHalf = 2, -- [П] 5x5 collapsible Hammer func_brush grid; server overlays ArenaCfg.active().et (3 => 7x7 on enlarged_9000)
+ floorZ = -128, -- [П] current_6000 default ground Z (mirrors ArenaCfg.active().et.floorZ)
+ brushMidZ = -168, -- [П] current_6000 default brush mid Z (mirrors ArenaCfg.active().et.brushMidZ)
+ pitFloorZ = -2048, -- [П] deep shaft Z (mirrors ArenaCfg.active().et.pitFloorZ)
  spiritCount = 6, -- [П] ~6 Astral Spirits (1 per living hero + distinct arena anchors)
  minSpiritSeparation = 380, -- [П] minimum separation between planned spirit destinations
  minSpiritStompSeparation = 260, -- [П] anti-clustering distance between simultaneous stomps
@@ -26,6 +29,10 @@ return {
  dropTime = 0.42, -- [П]
  dropDepth = 320, -- [П]
  footRadius = 56, -- [П]
+ pitMargin = 56, -- [П] Titan hull safety buffer around collapsed/rising tiles
+ pitSampleStep = 64, -- [П] fallback sampling step for segment pit checks
+ pitWaypointReach = 96, -- [П] waypoint arrival threshold for pit detour steering
+ pitRepathInterval = 0.25, -- [П] minimum A* repath interval while detouring around pits
  echoStompWindup = 1.6, -- [П] spirit Echo Stomp windup
  echoStompRadius = 380, -- [П] spirit Echo Stomp radius
  echoStompDamage = 240, -- [П] spirit Echo Stomp magical damage
