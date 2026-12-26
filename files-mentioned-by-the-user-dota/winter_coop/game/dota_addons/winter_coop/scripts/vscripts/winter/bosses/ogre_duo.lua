@@ -832,11 +832,14 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
    tbl[i]=nil
   end
  end
- local function cancelFissures()
+ local cleaned=false
+ local function cancelFissures(reason)
   cancelled=true
   clearMarks(activeMarks)
   activeMarks=nil
   if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
+  if cleaned then return end
+  cleaned=true
   if isValid(brute) then
    brute:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
    brute:FadeGesture(ACT_DOTA_FLAIL)
@@ -857,11 +860,13 @@ local function executeBruteFourFissures(ctx,boss,hint,world)
  end
 
  local function stopForHardCC()
+  cancelled=true
+  cleaned=true
   clearMarks(activeMarks)
   activeMarks=nil
   if boss.meta.cancelFissures==cancelFissures then boss.meta.cancelFissures=nil end
   local reason=(isValid(brute) and brute.IsHexed and brute:IsHexed()) and "hex" or "stun"
-  if isValid(brute) then
+  if isValid(brute) and (not boss.activeAttack or boss.activeAttack==fissureAtk) then
    brute:FadeGesture(ACT_DOTA_CAST_ABILITY_1)
    brute:FadeGesture(ACT_DOTA_FLAIL)
    brute.wcBusy=nil
@@ -973,7 +978,7 @@ local function stopHealBeam(ctx,reason)
   ctx.mage:RemoveModifierByName("modifier_wc_ogre_channel")
   stopSoundSafe(ctx.mage,C.assets.healLoopSound)
  end
- if reason=="brute_friendly_hit" or reason=="stun" or reason=="hero_damage" then
+ if reason=="brute_friendly_hit" or reason=="stun" or reason=="cc_stun" or reason=="cc_hex" or reason=="cc_silence" or reason=="hero_damage" then
   ctx.manager.bosses:setWindow("ogre_frostmage",{kind="heal_interrupted",duration=C.mage.interruptStaggerWindow})
  end
 end
@@ -1056,9 +1061,12 @@ local function executeMageHealBeam(ctx,boss,hint,world)
     mage:StartGesture(ACT_DOTA_CAST_ABILITY_2)
     beam.nextAnimAt=now()+1.45
    end
-   if (mage:IsStunned() or mage:IsHexed() or mage:IsSilenced()) and OgreDuo.shouldInterruptHeal("stun",beam.damageAccum,M) then
-    ctx.manager:interruptBossAttack("ogre_frostmage","stun")
-    return nil
+   if mage:IsStunned() or mage:IsHexed() or mage:IsSilenced() then
+    local ccWhy=mage:IsHexed() and "hex" or (mage:IsSilenced() and "silence" or "stun")
+    if OgreDuo.shouldInterruptHeal(ccWhy,beam.damageAccum,M) then
+     ctx.manager:interruptBossAttack("ogre_frostmage",ccWhy)
+     return nil
+    end
    end
    if dist2D(mage:GetAbsOrigin(),brute:GetAbsOrigin())>M.healBreakRange then
     ctx.manager:interruptBossAttack("ogre_frostmage","range_break")
@@ -1078,9 +1086,10 @@ local function executeMageHealBeam(ctx,boss,hint,world)
   end)
  end,function(aborted)
   if not beam.channeling then
-   if ctx.healBeam==beam then stopHealBeam(ctx,aborted and "aborted" or "cancelled") end
+   local ownsBeam=(ctx.healBeam==beam)
+   if ownsBeam then stopHealBeam(ctx,aborted and "aborted" or "cancelled") end
    if boss.meta.cancelHeal==cancelHeal then boss.meta.cancelHeal=nil end
-   if (aborted or beam.cancelled) and isValid(mage) then
+   if (aborted or beam.cancelled) and isValid(mage) and (ownsBeam or not boss.activeAttack or boss.activeAttack==atk) then
     if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
     mage.wcBusy=nil
    end
@@ -1583,7 +1592,7 @@ function OgreDuo.buildDefinition()
       tags={"fissure","wall","zone_split"},
       canExecute=function(boss,world) return world.aliveHeroCount>0 end,
       execute=function(boss,hint,world) executeBruteFourFissures(ctx,boss,hint,world) end,
-      onInterrupt=function(boss) if boss.meta.cancelFissures then boss.meta.cancelFissures() end end,
+      onInterrupt=function(boss,reason) if boss.meta.cancelFissures then boss.meta.cancelFissures(reason) end end,
      },
     },
    })
@@ -1642,6 +1651,67 @@ function OgreDuo.buildDefinition()
      },
     },
    })
+
+   -- Option A (Owner Ruling #4): selective interrupt on blocked CC without disabling either ogre.
+   if isValid(brute) then
+    brute.wcOnBlockedInterruptCC=function(u,ccKind,modName,caster,ability)
+     if ctx.cleaned or not isAlive(u) then return false end
+     if ccKind~="stun" and ccKind~="hex" then return false end
+     local bruteBoss=ctx.bruteBoss or (ctx.manager and ctx.manager.bosses and ctx.manager.bosses:getBoss("ogre_brute"))
+     if not bruteBoss or not bruteBoss.activeAttack or bruteBoss.activeAttack.id~="four_fissures" or bruteBoss.activeAttack.recovering then
+      return false
+     end
+     if not bruteBoss.meta or type(bruteBoss.meta.cancelFissures)~="function" then return false end
+     local reason="cc_"..ccKind
+     local interrupted=false
+     if ctx.manager and ctx.manager.interruptBossAttack then
+      interrupted=ctx.manager:interruptBossAttack("ogre_brute",reason,caster)==true
+     else
+      bruteBoss.meta.cancelFissures(reason)
+      bruteBoss.activeAttack=nil
+      bruteBoss.busyUntil=0
+      release(bruteBoss)
+      log("interrupt","ogre_brute",reason,modName)
+      interrupted=true
+     end
+     if interrupted then
+      if u.GetAbsOrigin then popParticle(C.assets.fissureHit,u:GetAbsOrigin(),nil,150) end
+      if u.EmitSound then u:EmitSound(C.assets.rockImpactSound) end
+      return true
+     end
+     return false
+    end
+   end
+   if isValid(mage) then
+    mage.wcOnBlockedInterruptCC=function(u,ccKind,modName,caster,ability)
+     if ctx.cleaned or not isAlive(u) then return false end
+     if ccKind~="stun" and ccKind~="hex" and ccKind~="silence" then return false end
+     if not ctx.healBeam or ctx.healBeam.cancelled then return false end
+     local mageBoss=ctx.mageBoss or (ctx.manager and ctx.manager.bosses and ctx.manager.bosses:getBoss("ogre_frostmage"))
+     if not mageBoss or not mageBoss.activeAttack or mageBoss.activeAttack.id~="heal_beam" or mageBoss.activeAttack.recovering then
+      return false
+     end
+     if not OgreDuo.shouldInterruptHeal(ccKind,ctx.healBeam.damageAccum,C.mage) then return false end
+     local reason="cc_"..ccKind
+     local interrupted=false
+     if ctx.manager and ctx.manager.interruptBossAttack then
+      interrupted=ctx.manager:interruptBossAttack("ogre_frostmage",reason,caster)==true
+     else
+      stopHealBeam(ctx,reason)
+      mageBoss.activeAttack=nil
+      mageBoss.busyUntil=0
+      release(mageBoss)
+      log("interrupt","ogre_frostmage",reason,modName)
+      interrupted=true
+     end
+     if interrupted then
+      if u.GetAbsOrigin then popParticle(C.assets.frostNova,u:GetAbsOrigin(),nil,150) end
+      if u.EmitSound then u:EmitSound(C.assets.shieldHitSound) end
+      return true
+     end
+     return false
+    end
+   end
 
    -- Listen to unit_damaged for shield pressure tracking & Heal Beam interruption threshold
    local dmgToken=manager.events:on("unit_damaged",function(ev)
@@ -1708,6 +1778,7 @@ function OgreDuo.buildDefinition()
    end
    ctx.eventTokens={}
    if isValid(ctx.brute) then
+    ctx.brute.wcOnBlockedInterruptCC=nil
     ctx.brute.wcBusy=nil
     ctx.brute.wcDuo=nil
     if ctx.brute.RemoveModifierByName then
@@ -1717,6 +1788,7 @@ function OgreDuo.buildDefinition()
     end
    end
    if isValid(ctx.mage) then
+    ctx.mage.wcOnBlockedInterruptCC=nil
     ctx.mage.wcBusy=nil ctx.mage.wcDuo=nil ctx.mage.wcSwingPending=nil
     if ctx.mage.RemoveModifierByName then
      ctx.mage:RemoveModifierByName("modifier_wc_ogre_action_lock")

@@ -267,6 +267,109 @@ public class MockResourceInfo {
             Console.WriteLine("}");
             return 0;
         }
+        if (tag == "SND_PATCH7052") {
+            Console.WriteLine("Resource Type: vsndevts");
+            Console.WriteLine("--- vsndevts block RED2 (512 bytes) ---");
+            Console.WriteLine("{");
+            Console.WriteLine("  m_SubassetDefinitions =");
+            Console.WriteLine("  {");
+            Console.WriteLine("    soundevent = [ \"Hero_ElderTitan.Red2LeakTest\" ]");
+            Console.WriteLine("  }");
+            Console.WriteLine("  m_InputDependencies =");
+            Console.WriteLine("  {");
+            Console.WriteLine("    file = \"fake_red2_key\"");
+            Console.WriteLine("  }");
+            Console.WriteLine("}");
+            Console.WriteLine("--- vsndevts block DATA (2229 bytes) ---");
+            Console.WriteLine("{");
+            Console.WriteLine("  Hero_ElderTitan.PreAttack =");
+            Console.WriteLine("  {");
+            Console.WriteLine("    type = \"dota_src1_3d\"");
+            Console.WriteLine("    vsnd_files = [ \"sounds/weapons/hero/elder_titan/preattack.vsnd_c\" ]");
+            Console.WriteLine("  }");
+            Console.WriteLine("}");
+            Console.WriteLine("--- vsndevts block STAT (64 bytes) ---");
+            Console.WriteLine("{");
+            Console.WriteLine("  ShouldNotLeak =");
+            Console.WriteLine("  {");
+            Console.WriteLine("    type = \"stat_leak\"");
+            Console.WriteLine("  }");
+            Console.WriteLine("}");
+            return 0;
+        }
+        if (tag == "VMDL_PATCH7052") {
+            Console.WriteLine("Resource Type: vmdl");
+            Console.WriteLine("--- vmdl block RERL (256 bytes) ---");
+            Console.WriteLine("  materials/heroes/elder_titan/elder_titan.vmat");
+            Console.WriteLine("--- vmdl block DATA (1024 bytes) ---");
+            Console.WriteLine("m_vMinBounds = [ -48.0, -48.0, 0.0 ]");
+            Console.WriteLine("m_vMaxBounds = [ 48.0, 48.0, 140.0 ]");
+            Console.WriteLine("--- vmdl block ASEQ (12345 bytes) ---");
+            Console.WriteLine("m_localS1SeqDescArray = [");
+            Console.WriteLine("  {");
+            Console.WriteLine("    m_sName = \"cast1_echo_stomp_anim\"");
+            Console.WriteLine("    m_activityArray = [ { m_name = \"ACT_DOTA_CAST_ABILITY_1\" } ]");
+            Console.WriteLine("    m_eventArray = []");
+            Console.WriteLine("  }");
+            Console.WriteLine("]");
+            Console.WriteLine("--- vmdl block ANIM (54321 bytes) ---");
+            Console.WriteLine("m_animArray = [");
+            Console.WriteLine("  {");
+            Console.WriteLine("    m_eventArray = [ { m_name = \"AE_CL_PLAYSOUND\" } ]");
+            Console.WriteLine("    m_activityArray = [ { m_name = \"ACT_DOTA_CAST_ABILITY_1\" } ]");
+            Console.WriteLine("    m_name = \"cast1_echo_stomp_anim\"");
+            Console.WriteLine("    fps = 30.0");
+            Console.WriteLine("    m_nFrames = 63");
+            Console.WriteLine("    m_bLooping = false");
+            Console.WriteLine("  }");
+            Console.WriteLine("]");
+            Console.WriteLine("--- vmdl block MVTX (99999 bytes) ---");
+            Console.WriteLine("m_name = \"ShouldNotLeak\"");
+            return 0;
+        }
+        if (tag == "VMDL_PATCH7052_AGRP") {
+            Console.WriteLine("Resource Type: vmdl");
+            Console.WriteLine("--- vmdl block DATA (512 bytes) ---");
+            Console.WriteLine("m_vMinBounds = [ -32.0, -32.0, 0.0 ]");
+            Console.WriteLine("m_vMaxBounds = [ 32.0, 32.0, 96.0 ]");
+            Console.WriteLine("--- vmdl block ASEQ (2048 bytes) ---");
+            Console.WriteLine("m_localS1SeqDescArray = [");
+            Console.WriteLine("  {");
+            Console.WriteLine("    m_sName = \"idle_at_seq\"");
+            Console.WriteLine("    m_activityArray = [ { m_name = \"ACT_DOTA_IDLE\" } ]");
+            Console.WriteLine("  },");
+            Console.WriteLine("  {");
+            Console.WriteLine("    m_sName = \"cast_via_ref_idx\"");
+            Console.WriteLine("    m_fetch = { m_localReferenceArray = [ -1, 1 ] }");
+            Console.WriteLine("    m_activityArray = [ { m_name = \"ACT_DOTA_ATTACK\" } ]");
+            Console.WriteLine("  }");
+            Console.WriteLine("]");
+            Console.WriteLine("--- vmdl block AGRP (4096 bytes) ---");
+            Console.WriteLine("m_localAnimArray = [ \"@idle_at_seq\", \"@attack_clip\" ]");
+            Console.WriteLine("m_animDescArray = [");
+            Console.WriteLine("  {");
+            Console.WriteLine("    m_name = \"@idle_at_seq\"");
+            Console.WriteLine("    m_flFPS = 24.0");
+            Console.WriteLine("    m_nNumFrames = 48");
+            Console.WriteLine("    m_bLooping = true");
+            Console.WriteLine("  },");
+            Console.WriteLine("  {");
+            Console.WriteLine("    m_name = \"@attack_clip\"");
+            Console.WriteLine("    fps = 30.0");
+            Console.WriteLine("    m_nFrames = 30");
+            Console.WriteLine("    m_eventArray = [ { m_name = \"AE_CL_STOPSOUND\" } ]");
+            Console.WriteLine("  }");
+            Console.WriteLine("]");
+            return 0;
+        }
+        if (tag == "VPCF_PATCH7052") {
+            Console.WriteLine("Resource Type: vpcf");
+            Console.WriteLine("--- vpcf block DATA (8192 bytes) ---");
+            Console.WriteLine("data = \"harmless lowercase body key must not split DATA block\"");
+            Console.WriteLine("m_nControlPointNumber = 2");
+            Console.WriteLine("m_nMaxParticles = 32");
+            return 0;
+        }
         if (tag == "SND_ZERO") {
             Console.WriteLine("Resource Type: vsndevts");
             Console.WriteLine("--- Block: DATA ---");
@@ -911,6 +1014,89 @@ public class MockS2vSidecar {
     Assert-Test ($rSanExisting.exit_code -ne 0 -and $rSanExisting.stderr.Contains("SAFETY SANITIZER FAILED") -and $shaMetaBefore -eq $shaMetaAfter -and $existingMetaAfter.sanitizer_passed -eq $false) `
         "sanitizer_fails_before_overwriting_export_meta" `
         "exit=$($rSanExisting.exit_code), metaUnchanged=$($shaMetaBefore -eq $shaMetaAfter), sanitizerPassed=$($existingMetaAfter.sanitizer_passed)"
+
+    # T17 + T18: Real patch-7052 resourceinfo.exe -all block headers ("--- <type> block <TAG> (<N> bytes) ---")
+    #            + bare KV3 root brace soundevents + separate ASEQ/ANIM/AGRP animation-sequence linking.
+    $vpkFiles7052 = @{
+        "soundevents/game_sounds_heroes/game_sounds_elder_titan.vsndevts_c" = "SND_PATCH7052"
+        "models/heroes/elder_titan/elder_titan.vmdl_c" = "VMDL_PATCH7052"
+        "models/heroes/elder_titan/elder_titan_agrp.vmdl_c" = "VMDL_PATCH7052_AGRP"
+        "particles/test/patch7052.vpcf_c" = "VPCF_PATCH7052"
+        "scripts/items/items_game.txt" = $vpkFiles["scripts/items/items_game.txt"]
+        "scripts/npc/portraits.txt" = $vpkFiles["scripts/npc/portraits.txt"]
+    }
+    Build-MockVpkV2 (Join-Path $gameDota "pak01_dir.vpk") $vpkFiles7052
+    $manifest7052Path = Join-Path $tmpRoot "filter_manifest_7052.json"
+    $manifest7052Obj = [ordered]@{
+        schema_version = "1.0.0"
+        heroes = @("npc_dota_hero_sven")
+        deferred_heroes = @()
+        boss_hero_refs = @("elder_titan")
+        boss_units = @()
+        cosmetic_tags = @("frostivus")
+        shortlist = [ordered]@{
+            vmdl = @(
+                "models/heroes/elder_titan/elder_titan.vmdl",
+                "models/heroes/elder_titan/elder_titan_agrp.vmdl"
+            )
+            vpcf = @("particles/test/patch7052.vpcf")
+            vsndevts = @("soundevents/game_sounds_heroes/game_sounds_elder_titan.vsndevts")
+        }
+    }
+    Write-Utf8 $manifest7052Path ($manifest7052Obj | ConvertTo-Json -Depth 6)
+    $out7052 = Join-Path $tmpRoot "out_patch7052"
+    $r7052 = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $out7052, "-FilterManifest", $manifest7052Path)
+    if ($r7052.exit_code -ne 0) { Write-Output "T17_T18_DEBUG exit=$($r7052.exit_code) STDOUT=$($r7052.stdout) STDERR=$($r7052.stderr)" }
+    $snd7052 = Get-Content -Raw (Join-Path $out7052 "soundevents_index.json") | ConvertFrom-Json
+    $vmdl7052 = Get-Content -Raw (Join-Path $out7052 "vmdl_meta.json") | ConvertFrom-Json
+    $vpcf7052 = Get-Content -Raw (Join-Path $out7052 "vpcf_raw_meta.json") | ConvertFrom-Json
+
+    $snd7052Keys = @($snd7052.entries.PSObject.Properties.Name)
+    $etPre = $snd7052.entries."Hero_ElderTitan.PreAttack"
+    $t17NoLeak = ($snd7052Keys.Count -eq 1 `
+        -and $null -eq $snd7052.entries.PSObject.Properties["m_SubassetDefinitions"] `
+        -and $null -eq $snd7052.entries.PSObject.Properties["m_InputDependencies"] `
+        -and $null -eq $snd7052.entries.PSObject.Properties["Hero_ElderTitan.Red2LeakTest"] `
+        -and $null -eq $snd7052.entries.PSObject.Properties["ShouldNotLeak"])
+    $t17Ok = ($r7052.exit_code -eq 0 `
+        -and $null -ne $etPre `
+        -and $etPre.type -eq "dota_src1_3d" `
+        -and $etPre.vsnd_count -eq 1 `
+        -and $snd7052.extracted_files_count -eq 1 `
+        -and $t17NoLeak)
+    Assert-Test $t17Ok `
+        "T17_patch7052_vsndevts_typed_block_header_and_red2_isolation" `
+        "files=$($snd7052.extracted_files_count), keys=$($snd7052Keys -join ','), type=$(if ($etPre) { $etPre.type } else { 'null' }), vsnd=$(if ($etPre) { $etPre.vsnd_count } else { -1 }), noLeak=$t17NoLeak"
+
+    $etVmdl7052 = $vmdl7052.entries."models/heroes/elder_titan/elder_titan.vmdl"
+    $etSeq7052 = if ($etVmdl7052 -and $etVmdl7052.sequences.Count -gt 0) { $etVmdl7052.sequences[0] } else { $null }
+    $mvtxLeak = (@($etVmdl7052.sequences | Where-Object { $_.name -eq "ShouldNotLeak" }).Count -gt 0 -or ($etVmdl7052.attachments -contains "ShouldNotLeak"))
+    $t18Ok = ($r7052.exit_code -eq 0 `
+        -and -not $mvtxLeak `
+        -and $etVmdl7052.extraction_status -eq "PARSED" `
+        -and $etVmdl7052.sequences.Count -eq 1 `
+        -and $null -ne $etSeq7052 `
+        -and $etSeq7052.name -eq "cast1_echo_stomp_anim" `
+        -and $etSeq7052.activity -eq "ACT_DOTA_CAST_ABILITY_1" `
+        -and $etSeq7052.frame_count -eq 63 `
+        -and $etSeq7052.fps -eq 30 `
+        -and $etSeq7052.duration_s -eq 2.1 `
+        -and $etSeq7052.looping -eq $false `
+        -and ($etSeq7052.events -contains "AE_CL_PLAYSOUND"))
+    Assert-Test $t18Ok `
+        "T18_patch7052_vmdl_aseq_anim_block_linking" `
+        "status=$($etVmdl7052.extraction_status), seqs=$($etVmdl7052.sequences.Count), name=$(if ($etSeq7052) { $etSeq7052.name } else { 'null' }), frames=$(if ($etSeq7052) { $etSeq7052.frame_count } else { 'null' }), fps=$(if ($etSeq7052) { $etSeq7052.fps } else { 'null' }), dur=$(if ($etSeq7052) { $etSeq7052.duration_s } else { 'null' }), evts=$(if ($etSeq7052) { $etSeq7052.events -join ',' } else { '' })"
+
+    $agrpVmdl = $vmdl7052.entries."models/heroes/elder_titan/elder_titan_agrp.vmdl"
+    $idleSeq = @($agrpVmdl.sequences | Where-Object { $_.name -eq "idle_at_seq" })
+    $refSeq = @($agrpVmdl.sequences | Where-Object { $_.name -eq "cast_via_ref_idx" })
+    $p7052Vpcf = $vpcf7052.entries."particles/test/patch7052.vpcf"
+    $t18bOk = ($idleSeq.Count -eq 1 -and $idleSeq[0].frame_count -eq 48 -and $idleSeq[0].fps -eq 24 -and $idleSeq[0].duration_s -eq 2 -and $idleSeq[0].looping -eq $true `
+        -and $refSeq.Count -eq 1 -and $refSeq[0].frame_count -eq 30 -and $refSeq[0].fps -eq 30 -and $refSeq[0].duration_s -eq 1 -and ($refSeq[0].events -contains "AE_CL_STOPSOUND") `
+        -and $p7052Vpcf.extraction_status -eq "PARSED" -and ($p7052Vpcf.control_points_used -contains 2) -and $p7052Vpcf.max_particles -eq 32)
+    Assert-Test $t18bOk `
+        "T18b_patch7052_agrp_at_prefix_ref_index_and_vpcf_header" `
+        "idle=$(if ($idleSeq.Count -eq 1) { "$($idleSeq[0].frame_count)f/$($idleSeq[0].fps)fps/loop=$($idleSeq[0].looping)" } else { 'miss' }), ref=$(if ($refSeq.Count -eq 1) { "$($refSeq[0].frame_count)f/$($refSeq[0].events -join ',')" } else { 'miss' }), vpcf=$($p7052Vpcf.extraction_status)/maxP=$($p7052Vpcf.max_particles)"
 
     Write-Output "--- Catalog Exporter Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }

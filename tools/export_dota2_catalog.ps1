@@ -766,18 +766,28 @@ function Split-ResourceInfoBlocks([string]$Text) {
     if ([string]::IsNullOrWhiteSpace($Text)) {
         return [ordered]@{ blocks = $blocks; recognized_header = $false; full_text = "" }
     }
-    if ($Text -cmatch '(?m)(?:^|\n)\s*(?:={2,}\s*|-{2,}\s*|Block\s*[:=]\s*)(?:Block\s*[:=]\s*)?(?:RERL|RED2|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM)\b' -or $Text -match '(?im)Resource\s+Type:|<!--\s*kv3\b') {
+    $knownBlockNames = 'RERL|RED2|REDI|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM'
+    $headerPrefix = '(?:={2,}\s*|-{2,}\s*|Block\s*[:=]\s*)(?:(?:[A-Za-z0-9_]+\s+)?[Bb]lock\s*[:=]?\s*)?'
+    $headerLinePattern = '^\s*' + $headerPrefix + '(' + $knownBlockNames + ')\b(?:\s*\([^)]*\))?(?:\s*[:=-]+\s*.*)?\s*$'
+    $recognizedPattern = '(?m)(?:^|\n)\s*' + $headerPrefix + '(?:' + $knownBlockNames + ')\b'
+    $unknownTypedHeaderPattern = '^\s*(?:={2,}|-{2,})\s+[A-Za-z0-9_]+\s+[Bb]lock\s+[A-Z][A-Z0-9]{2,3}\s*\(\d+\s*bytes?\)\s*(?:={2,}|-{2,})\s*$'
+    if ($Text -cmatch $recognizedPattern -or $Text -match '(?im)Resource\s+Type:|<!--\s*kv3\b') {
         $recognized = $true
     }
     $lines = $Text -split '\r?\n'
     $curBlock = $null
     $sbMap = @{}
     foreach ($line in $lines) {
-        if ($line -cmatch '^\s*(?:={2,}\s*|-{2,}\s*|Block\s*[:=]\s*)(?:Block\s*[:=]\s*)?(RERL|RED2|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM)\b(?:\s*\([^)]*\))?(?:\s*[:=-]+\s*.*)?\s*$') {
+        if ($line -cmatch $headerLinePattern) {
             $curBlock = $Matches[1].ToUpperInvariant()
             if (-not $sbMap.ContainsKey($curBlock)) {
                 $sbMap[$curBlock] = New-Object System.Text.StringBuilder
             }
+            $recognized = $true
+            continue
+        }
+        if ($line -cmatch $unknownTypedHeaderPattern) {
+            $curBlock = $null
             $recognized = $true
             continue
         }
@@ -924,16 +934,67 @@ function Extract-KvFloatArray([string]$Text, [string]$KeyName) {
     return ,$parts
 }
 
+function Get-KvTopLevelStringField([string]$ObjText, [string[]]$Keys) {
+    if ([string]::IsNullOrWhiteSpace($ObjText) -or $null -eq $Keys -or $Keys.Count -eq 0) { return $null }
+    $sb = New-Object System.Text.StringBuilder
+    $braceDepth = 0
+    $bracketDepth = 0
+    $inStr = $false
+    $esc = $false
+    for ($i = 0; $i -lt $ObjText.Length; $i++) {
+        $ch = $ObjText[$i]
+        if ($inStr) {
+            if ($braceDepth -eq 1 -and $bracketDepth -eq 0) { [void]$sb.Append($ch) }
+            if ($esc) { $esc = $false }
+            elseif ($ch -eq '\') { $esc = $true }
+            elseif ($ch -eq '"') { $inStr = $false }
+            continue
+        }
+        if ($ch -eq '"') {
+            $inStr = $true
+            if ($braceDepth -eq 1 -and $bracketDepth -eq 0) { [void]$sb.Append($ch) }
+            continue
+        }
+        if ($ch -eq '{') {
+            $braceDepth++
+            if ($braceDepth -eq 1 -and $bracketDepth -eq 0) { [void]$sb.Append($ch) }
+            continue
+        }
+        if ($ch -eq '}') {
+            if ($braceDepth -eq 1 -and $bracketDepth -eq 0) { [void]$sb.Append($ch) }
+            $braceDepth--
+            continue
+        }
+        if ($ch -eq '[') {
+            $bracketDepth++
+            continue
+        }
+        if ($ch -eq ']') {
+            if ($bracketDepth -gt 0) { $bracketDepth-- }
+            continue
+        }
+        if ($braceDepth -eq 1 -and $bracketDepth -eq 0) {
+            [void]$sb.Append($ch)
+        }
+    }
+    $topText = $sb.ToString()
+    $keyAlt = ($Keys | ForEach-Object { [regex]::Escape($_) }) -join '|'
+    $m = [regex]::Match($topText, '(?i)(?:(?m)^\s*|\{\s*)(?:' + $keyAlt + ')\s*=\s*"([^"]+)"')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return $null
+}
+
 # Resilient parsers for decompiled KV3 / resourceinfo -all text dumps
 function Parse-VmdlText([string]$Text, [string]$SourceTag) {
     $split = Split-ResourceInfoBlocks $Text
-    $primaryText = if ($split.blocks.ContainsKey("DATA")) {
-        $parts = @($split.blocks["DATA"])
-        if ($split.blocks.ContainsKey("MDAT")) { $parts += $split.blocks["MDAT"] }
-        if ($split.blocks.ContainsKey("ASEQ")) { $parts += $split.blocks["ASEQ"] }
-        if ($split.blocks.ContainsKey("AGRP")) { $parts += $split.blocks["AGRP"] }
-        if ($split.blocks.ContainsKey("ANIM")) { $parts += $split.blocks["ANIM"] }
-        $parts -join "`n"
+    $primaryParts = New-Object System.Collections.Generic.List[string]
+    foreach ($blkKey in @("DATA", "MDAT", "ASEQ", "AGRP", "ANIM")) {
+        if ($split.blocks.ContainsKey($blkKey) -and -not [string]::IsNullOrWhiteSpace($split.blocks[$blkKey])) {
+            $primaryParts.Add($split.blocks[$blkKey])
+        }
+    }
+    $primaryText = if ($primaryParts.Count -gt 0) {
+        $primaryParts -join "`n"
     } else {
         $Text
     }
@@ -1008,6 +1069,168 @@ function Parse-VmdlText([string]$Text, [string]$SourceTag) {
     foreach ($am in [regex]::Matches($primaryText, '\b(ACT_[A-Z0-9_]+)\b')) {
         [void]$activitySet.Add($am.Groups[1].Value)
     }
+    # Build animation metadata lookup across ANIM / AGRP / DATA (and fallback $primaryText)
+    # because Source 2 .vmdl_c splits ASEQ (m_localS1SeqDescArray) and ANIM/AGRP (m_animArray).
+    $animInfoByName = @{}
+    $animInfoList = New-Object System.Collections.Generic.List[object]
+    $animSourceTexts = New-Object System.Collections.Generic.List[string]
+    foreach ($blkKey in @("ANIM", "AGRP", "DATA")) {
+        if ($split.blocks.ContainsKey($blkKey) -and -not [string]::IsNullOrWhiteSpace($split.blocks[$blkKey])) {
+            $animSourceTexts.Add($split.blocks[$blkKey])
+        }
+    }
+    if ($animSourceTexts.Count -eq 0 -and -not [string]::IsNullOrWhiteSpace($primaryText)) {
+        $animSourceTexts.Add($primaryText)
+    }
+
+    $localAnimNames = New-Object System.Collections.Generic.List[string]
+    foreach ($srcText in $animSourceTexts) {
+        $laArr = Extract-KvArrayBlock $srcText "m_localAnimArray"
+        if (-not $laArr) { continue }
+        $laObjs = @(Split-KvTopLevelObjects $laArr)
+        if ($laObjs.Count -gt 0) {
+            foreach ($lo in $laObjs) {
+                $mLa = [regex]::Match($lo, '(?i)(?:(?m)^\s*|\{\s*)(?:m_sName|m_szName|m_name|name)\s*=\s*"([^"]+)"')
+                if ($mLa.Success) { $localAnimNames.Add($mLa.Groups[1].Value) }
+            }
+        } else {
+            foreach ($mLa in [regex]::Matches($laArr, '"([^"]+)"')) {
+                $localAnimNames.Add($mLa.Groups[1].Value)
+            }
+        }
+        if ($localAnimNames.Count -gt 0) { break }
+    }
+
+    foreach ($srcText in $animSourceTexts) {
+        foreach ($animKey in @("m_animArray", "m_animDescArray")) {
+            $animArr = Extract-KvArrayBlock $srcText $animKey
+            if (-not $animArr) { continue }
+            $recordIndex = ($animInfoList.Count -eq 0)
+            foreach ($animObj in (Split-KvTopLevelObjects $animArr)) {
+                $aName = Get-KvTopLevelStringField $animObj @("m_sName", "m_szName", "m_name", "name")
+                if (-not $aName) {
+                    if ($recordIndex) { $animInfoList.Add($null) }
+                    continue
+                }
+                if ($aName -match '^(?:ACT_|AE_)') {
+                    if ($recordIndex) { $animInfoList.Add($null) }
+                    continue
+                }
+                $aFps = $null
+                if ($animObj -match '(?i)\b(?:fps|m_flFPS)\s*=\s*([-\d\.]+)') {
+                    $aFps = [double]::Parse($Matches[1], $inv)
+                }
+                $aFrames = $null
+                if ($animObj -match '(?i)\b(?:m_nNumFrames|m_nFrames|m_numFrames|num_frames|frame_count)\s*=\s*(\d+)') {
+                    $aFrames = [int]$Matches[1]
+                }
+                $aHasLoop = ($animObj -match '(?i)\bm_bLooping\s*=\s*(?:true|false)\b')
+                $aLoop = ($animObj -match '(?i)\bm_bLooping\s*=\s*true\b')
+                $aEvts = @([regex]::Matches($animObj, '(?:m_sEvent\s*=\s*"([^"]+)"|"(AE_[A-Z0-9_]+)")') | ForEach-Object {
+                    if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value }
+                } | Sort-Object -Unique)
+
+                $entry = $null
+                if ($animInfoByName.ContainsKey($aName)) {
+                    $entry = $animInfoByName[$aName]
+                    if ($null -eq $entry.fps -and $null -ne $aFps) { $entry.fps = $aFps }
+                    if ($null -eq $entry.frame_count -and $null -ne $aFrames) { $entry.frame_count = $aFrames }
+                    if (-not $entry.has_looping -and $aHasLoop) {
+                        $entry.looping = $aLoop
+                        $entry.has_looping = $true
+                    }
+                    if ($aEvts.Count -gt 0) {
+                        $entry.events = @((@($entry.events) + @($aEvts)) | Where-Object { $_ } | Sort-Object -Unique)
+                    }
+                } else {
+                    $entry = [PSCustomObject][ordered]@{
+                        name        = $aName
+                        fps         = $aFps
+                        frame_count = $aFrames
+                        looping     = $aLoop
+                        has_looping = $aHasLoop
+                        events      = $aEvts
+                    }
+                    $animInfoByName[$aName] = $entry
+                }
+                $strippedName = $aName.TrimStart('@')
+                if ($strippedName -and $strippedName -ne $aName -and -not $animInfoByName.ContainsKey($strippedName)) {
+                    $animInfoByName[$strippedName] = $entry
+                }
+                if ($recordIndex) { $animInfoList.Add($entry) }
+            }
+        }
+    }
+
+    $resolveAnimInfo = {
+        param([string]$SeqName, [string]$ObjText)
+        if ($SeqName -and $animInfoByName.ContainsKey($SeqName)) {
+            $direct = $animInfoByName[$SeqName]
+            if (-not $SeqName.StartsWith('@')) {
+                $atKey = '@' + $SeqName
+                if ($animInfoByName.ContainsKey($atKey)) {
+                    $atEntry = $animInfoByName[$atKey]
+                    if ($null -eq $direct.frame_count -or $null -eq $direct.fps) {
+                        return [PSCustomObject][ordered]@{
+                            name        = $direct.name
+                            fps         = if ($null -ne $direct.fps) { $direct.fps } else { $atEntry.fps }
+                            frame_count = if ($null -ne $direct.frame_count) { $direct.frame_count } else { $atEntry.frame_count }
+                            looping     = if ($direct.has_looping) { $direct.looping } else { $atEntry.looping }
+                            has_looping = ($direct.has_looping -or $atEntry.has_looping)
+                            events      = @((@($direct.events) + @($atEntry.events)) | Where-Object { $_ } | Sort-Object -Unique)
+                        }
+                    }
+                }
+            }
+            return $direct
+        }
+        $strippedSeq = if ($SeqName) { $SeqName.TrimStart('@') } else { "" }
+        if ($strippedSeq -and $animInfoByName.ContainsKey($strippedSeq)) {
+            return $animInfoByName[$strippedSeq]
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ObjText)) {
+            foreach ($mRef in [regex]::Matches($ObjText, '(?i)\b(?:m_sAnimName|m_animName|m_szAnimName)\s*=\s*"([^"]+)"')) {
+                $cand = $mRef.Groups[1].Value
+                if ($animInfoByName.ContainsKey($cand)) { return $animInfoByName[$cand] }
+                $candStrip = $cand.TrimStart('@')
+                if ($candStrip -and $animInfoByName.ContainsKey($candStrip)) { return $animInfoByName[$candStrip] }
+            }
+            $refArr = Extract-KvArrayBlock $ObjText "m_localReferenceArray"
+            if ($refArr) {
+                $strRefs = @([regex]::Matches($refArr, '"([^"]+)"'))
+                foreach ($mSr in $strRefs) {
+                    $cand = $mSr.Groups[1].Value
+                    if ($animInfoByName.ContainsKey($cand)) { return $animInfoByName[$cand] }
+                    $candStrip = $cand.TrimStart('@')
+                    if ($candStrip -and $animInfoByName.ContainsKey($candStrip)) { return $animInfoByName[$candStrip] }
+                }
+                if ($strRefs.Count -eq 0) {
+                    foreach ($mIdx in [regex]::Matches($refArr, '(?<![-\w])(\d+)(?!\w)')) {
+                        $idx = [int]$mIdx.Groups[1].Value
+                        if ($localAnimNames.Count -gt 0) {
+                            if ($idx -ge 0 -and $idx -lt $localAnimNames.Count) {
+                                $lName = $localAnimNames[$idx]
+                                if ($animInfoByName.ContainsKey($lName)) { return $animInfoByName[$lName] }
+                                $lStrip = $lName.TrimStart('@')
+                                if ($lStrip -and $animInfoByName.ContainsKey($lStrip)) { return $animInfoByName[$lStrip] }
+                            }
+                        } elseif ($idx -ge 0 -and $idx -lt $animInfoList.Count -and $null -ne $animInfoList[$idx]) {
+                            return $animInfoList[$idx]
+                        }
+                    }
+                }
+            }
+            foreach ($mQ in [regex]::Matches($ObjText, '"([^"]+)"')) {
+                $cand = $mQ.Groups[1].Value
+                if (-not $cand -or $cand -eq $SeqName -or $cand -match '^(?:ACT_|AE_)') { continue }
+                if ($animInfoByName.ContainsKey($cand)) { return $animInfoByName[$cand] }
+                $candStrip = $cand.TrimStart('@')
+                if ($candStrip -and $animInfoByName.ContainsKey($candStrip)) { return $animInfoByName[$candStrip] }
+            }
+        }
+        return $null
+    }
+
     $seqArr = Extract-KvArrayBlock $primaryText "m_localSequenceNameArray"
     $seqDescArr = Extract-KvArrayBlock $primaryText "m_localS1SeqDescArray"
     if (-not $seqDescArr) { $seqDescArr = Extract-KvArrayBlock $primaryText "m_seqDescArray" }
@@ -1015,20 +1238,29 @@ function Parse-VmdlText([string]$Text, [string]$SourceTag) {
 
     if ($seqDescArr) {
         foreach ($objText in (Split-KvTopLevelObjects $seqDescArr)) {
-            $nameMatch = [regex]::Match($objText, '(?m)^\s*(?:m_sName|m_szName|m_name|name)\s*=\s*"([^"]+)"')
-            if (-not $nameMatch.Success) { continue }
-            $seqName = $nameMatch.Groups[1].Value
+            $seqName = Get-KvTopLevelStringField $objText @("m_sName", "m_szName", "m_name", "name")
+            if (-not $seqName) { continue }
             if ($seqName -match '^(?:ACT_|AE_)' -or -not $seqSeen.Add($seqName)) { continue }
             $act = $null
             $acts = @([regex]::Matches($objText, '(ACT_[A-Z0-9_]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
             if ($acts.Count -gt 0) { $act = $acts[0] }
             $fps = $null
-            if ($objText -match '(?:fps|m_flFPS)\s*=\s*([-\d\.]+)') { $fps = [double]::Parse($Matches[1], $inv) }
+            if ($objText -match '(?i)\b(?:fps|m_flFPS)\s*=\s*([-\d\.]+)') { $fps = [double]::Parse($Matches[1], $inv) }
             $frames = $null
-            if ($objText -match '(?:m_nNumFrames|m_nFrames|m_numFrames|num_frames|frame_count)\s*=\s*(\d+)') { $frames = [int]$Matches[1] }
-            $dur = if ($null -ne $fps -and $fps -gt 0 -and $null -ne $frames) { [Math]::Round($frames / $fps, 4) } else { $null }
-            $loop = ($objText -match 'm_bLooping\s*=\s*true')
+            if ($objText -match '(?i)\b(?:m_nNumFrames|m_nFrames|m_numFrames|num_frames|frame_count)\s*=\s*(\d+)') { $frames = [int]$Matches[1] }
+            $hasLoop = ($objText -match '(?i)\bm_bLooping\s*=\s*(?:true|false)\b')
+            $loop = ($objText -match '(?i)\bm_bLooping\s*=\s*true\b')
             $evts = @([regex]::Matches($objText, '(?:m_sEvent\s*=\s*"([^"]+)"|"(AE_[A-Z0-9_]+)")') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } } | Sort-Object -Unique)
+            $animInfo = & $resolveAnimInfo $seqName $objText
+            if ($null -ne $animInfo) {
+                if ($null -eq $fps -and $null -ne $animInfo.fps) { $fps = $animInfo.fps }
+                if ($null -eq $frames -and $null -ne $animInfo.frame_count) { $frames = $animInfo.frame_count }
+                if (-not $hasLoop -and $animInfo.has_looping) { $loop = [bool]$animInfo.looping }
+                if (@($animInfo.events).Count -gt 0) {
+                    $evts = @((@($evts) + @($animInfo.events)) | Where-Object { $_ } | Sort-Object -Unique)
+                }
+            }
+            $dur = if ($null -ne $fps -and $fps -gt 0 -and $null -ne $frames) { [Math]::Round($frames / $fps, 4) } else { $null }
             $sequences.Add([PSCustomObject][ordered]@{
                 name        = $seqName
                 activity    = $act
@@ -1049,12 +1281,22 @@ function Parse-VmdlText([string]$Text, [string]$SourceTag) {
             $acts = @([regex]::Matches($chunk, '(ACT_[A-Z0-9_]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
             if ($acts.Count -gt 0) { $act = $acts[0] }
             $fps = $null
-            if ($chunk -match '(?:fps|m_flFPS)\s*=\s*([-\d\.]+)') { $fps = [double]::Parse($Matches[1], $inv) }
+            if ($chunk -match '(?i)\b(?:fps|m_flFPS)\s*=\s*([-\d\.]+)') { $fps = [double]::Parse($Matches[1], $inv) }
             $frames = $null
-            if ($chunk -match '(?:m_nNumFrames|m_nFrames|m_numFrames|num_frames|frame_count)\s*=\s*(\d+)') { $frames = [int]$Matches[1] }
-            $dur = if ($null -ne $fps -and $fps -gt 0 -and $null -ne $frames) { [Math]::Round($frames / $fps, 4) } else { $null }
-            $loop = ($chunk -match 'm_bLooping\s*=\s*true')
+            if ($chunk -match '(?i)\b(?:m_nNumFrames|m_nFrames|m_numFrames|num_frames|frame_count)\s*=\s*(\d+)') { $frames = [int]$Matches[1] }
+            $hasLoop = ($chunk -match '(?i)\bm_bLooping\s*=\s*(?:true|false)\b')
+            $loop = ($chunk -match '(?i)\bm_bLooping\s*=\s*true\b')
             $evts = @([regex]::Matches($chunk, '(?:m_sEvent\s*=\s*"([^"]+)"|"(AE_[A-Z0-9_]+)")') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } } | Sort-Object -Unique)
+            $animInfo = & $resolveAnimInfo $seqName $chunk
+            if ($null -ne $animInfo) {
+                if ($null -eq $fps -and $null -ne $animInfo.fps) { $fps = $animInfo.fps }
+                if ($null -eq $frames -and $null -ne $animInfo.frame_count) { $frames = $animInfo.frame_count }
+                if (-not $hasLoop -and $animInfo.has_looping) { $loop = [bool]$animInfo.looping }
+                if (@($animInfo.events).Count -gt 0) {
+                    $evts = @((@($evts) + @($animInfo.events)) | Where-Object { $_ } | Sort-Object -Unique)
+                }
+            }
+            $dur = if ($null -ne $fps -and $fps -gt 0 -and $null -ne $frames) { [Math]::Round($frames / $fps, 4) } else { $null }
             $sequences.Add([PSCustomObject][ordered]@{
                 name        = $seqName
                 activity    = $act
@@ -1070,8 +1312,17 @@ function Parse-VmdlText([string]$Text, [string]$SourceTag) {
         foreach ($m in [regex]::Matches($seqArr, '"([^"]+)"')) {
             $sn = $m.Groups[1].Value
             if ($seqSeen.Add($sn)) {
+                $sFps = $null; $sFrames = $null; $sLoop = $false; $sEvts = @()
+                $animInfo = & $resolveAnimInfo $sn ""
+                if ($null -ne $animInfo) {
+                    $sFps = $animInfo.fps
+                    $sFrames = $animInfo.frame_count
+                    $sLoop = [bool]$animInfo.looping
+                    $sEvts = @($animInfo.events)
+                }
+                $sDur = if ($null -ne $sFps -and $sFps -gt 0 -and $null -ne $sFrames) { [Math]::Round($sFrames / $sFps, 4) } else { $null }
                 $sequences.Add([PSCustomObject][ordered]@{
-                    name = $sn; activity = $null; frame_count = $null; fps = $null; duration_s = $null; looping = $false; events = @()
+                    name = $sn; activity = $null; frame_count = $sFrames; fps = $sFps; duration_s = $sDur; looping = $sLoop; events = $sEvts
                 })
             }
         }

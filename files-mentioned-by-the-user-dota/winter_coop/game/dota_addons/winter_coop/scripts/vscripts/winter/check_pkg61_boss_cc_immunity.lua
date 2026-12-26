@@ -1221,6 +1221,143 @@ local function runSuite()
   cm.OnCreated({})
   cm.OnIntervalThink({})
   assert(reqCalls == 0, "Client VM made " .. reqCalls .. " require() calls!")
+
+  -- =========================================================================
+  -- 7. Owner Ruling #4 (Option A): classifyInterruptCC + opt-in hook + non-spreading
+  -- =========================================================================
+  assert(type(BossImmunity.classifyInterruptCC) == "function", "Missing BossImmunity.classifyInterruptCC")
+  for _, hexMod in ipairs({
+   "modifier_sheepstick_debuff", "modifier_item_sheepstick_debuff",
+   "modifier_shadow_shaman_voodoo", "modifier_lion_voodoo",
+   "modifier_custom_hex_test", "modifier_custom_sheep_test", "modifier_custom_voodoo_test",
+  }) do
+   assert(BossImmunity.classifyInterruptCC(hexMod) == "hex", "Expected hex for " .. hexMod)
+  end
+  for _, silMod in ipairs({
+   "modifier_silence", "modifier_silencer_global_silence", "modifier_drowranger_wave_of_silence",
+   "modifier_orchid_malevolence_debuff", "modifier_item_orchid_malevolence_debuff",
+   "modifier_bloodthorn_debuff", "modifier_item_bloodthorn_debuff",
+   "modifier_skywrath_mage_ancient_seal", "modifier_disruptor_static_storm",
+   "modifier_doom_bringer_doom", "modifier_winter_mute", "modifier_wc_quiet",
+   "modifier_custom_silence", "modifier_custom_silence_debuff", "modifier_custom_silenced",
+  }) do
+   assert(BossImmunity.classifyInterruptCC(silMod) == "silence", "Expected silence for " .. silMod)
+  end
+  for _, stunMod in ipairs({
+   "modifier_stunned", "modifier_bashed", "modifier_sven_storm_bolt",
+   "modifier_abyssal_blade_debuff", "modifier_item_abyssal_blade_debuff",
+   "modifier_faceless_void_time_lock_stun", "modifier_faceless_void_timelock_freeze",
+   "modifier_rubick_telekinesis", "modifier_rubick_telekinesis_stun",
+   "modifier_puck_coiled_stun", "modifier_primal_beast_pulverize_victim",
+   "modifier_lion_impale", "modifier_nyx_assassin_impale",
+   "modifier_invoker_cold_snap", "modifier_invoker_tornado", "modifier_kunkka_torrent",
+   "modifier_hoodwink_bushwhack_trap", "modifier_magnataur_reverse_polarity",
+   "modifier_windrunner_shackle_shot", "modifier_enigma_malefice",
+   "modifier_eul_cyclone", "modifier_item_eul_cyclone",
+   "modifier_wind_waker_cyclone", "modifier_item_wind_waker_cyclone",
+   "modifier_item_cyclone", "modifier_cyclone",
+   "modifier_brewmaster_storm_cyclone", "modifier_wc_brew_storm_cyclone",
+   "modifier_wc_walrus_launch", "modifier_pudge_dismember",
+   "modifier_bane_fiends_grip", "modifier_bane_nightmare", "modifier_shadow_shaman_shackles",
+   "modifier_custom_stun", "modifier_custom_bash", "modifier_custom_cyclone",
+   "modifier_custom_sleep", "modifier_custom_nightmare",
+  }) do
+   assert(BossImmunity.classifyInterruptCC(stunMod) == "stun", "Expected stun for " .. stunMod)
+  end
+  for _, nonInt in ipairs({
+   "modifier_rooted", "modifier_rod_of_atos_debuff", "modifier_treant_overgrowth",
+   "modifier_disarmed", "modifier_heavens_halberd_debuff",
+   "modifier_drowranger_wave_of_silence_knockback", "modifier_earth_spirit_boulder_smash",
+   "modifier_silencer_arcane_curse", "modifier_silencer_int_steal", "modifier_silencer_curse_of_the_silent",
+   "modifier_wc_ogre_frost_slow", "modifier_item_skadi_slow",
+   "modifier_unknown_debuff", "modifier_wc_boss_cc_immune", "", nil,
+  }) do
+   assert(BossImmunity.classifyInterruptCC(nonInt) == nil, "Expected nil for non-interrupt mod " .. tostring(nonInt))
+  end
+
+  -- Opt-in hook fires on Layer 1 filterModifierGained and Layer 2 sweepHostileCC, yet ALWAYS blocks the modifier
+  local hookCalls = {}
+  local optInBoss = makeUnit("npc_winter_ogre_brute", DOTA_TEAM_BADGUYS, makeVec(0, 0, 0), { winterFoe = true })
+  local testAb = hero:AddAbility("sven_storm_bolt")
+  optInBoss.wcOnBlockedInterruptCC = function(u, kind, mName, caster, ab)
+   hookCalls[#hookCalls + 1] = { u = u, kind = kind, mod = mName, caster = caster, ab = ab }
+   return true -- even returning true must NOT allow the modifier!
+  end
+  assert(BossImmunity.filterModifierGained({
+   name_const = "modifier_sven_storm_bolt",
+   entindex_parent_const = optInBoss._idx,
+   entindex_caster_const = hero._idx,
+   entindex_ability_const = testAb._idx,
+  }) == false, "Option A must STILL return false from filterModifierGained")
+  assert(#hookCalls == 1 and hookCalls[1].kind == "stun" and hookCalls[1].mod == "modifier_sven_storm_bolt" and hookCalls[1].caster == hero and hookCalls[1].ab == testAb,
+   "Option A hook received wrong arguments on Layer 1")
+  assert(BossImmunity.filterModifierGained({
+   name_const = "modifier_rooted",
+   entindex_parent_const = optInBoss._idx,
+   entindex_caster_const = hero._idx,
+   entindex_ability_const = -1,
+  }) == false and #hookCalls == 1, "Root must NOT invoke wcOnBlockedInterruptCC")
+  assert(BossImmunity.filterModifierGained({
+   name_const = "modifier_disarmed",
+   entindex_parent_const = optInBoss._idx,
+   entindex_caster_const = hero._idx,
+   entindex_ability_const = -1,
+  }) == false and #hookCalls == 1, "Disarm must NOT invoke wcOnBlockedInterruptCC")
+  -- Layer 2 sweepHostileCC also invokes opt-in hook before destroying bypassed modifier
+  optInBoss:AddRawModifierNoFilter(hero, nil, "modifier_sheepstick_debuff", { duration = 2.0 })
+  assert(BossImmunity.sweepHostileCC(optInBoss) == 1 and not optInBoss:HasModifier("modifier_sheepstick_debuff"))
+  assert(#hookCalls == 2 and hookCalls[2].kind == "hex" and hookCalls[2].mod == "modifier_sheepstick_debuff" and hookCalls[2].caster == hero and hookCalls[2].ab == nil,
+   "Option A hook received wrong arguments on Layer 2 sweepHostileCC")
+  -- Throwing opt-in hook must NEVER fail open
+  optInBoss.wcOnBlockedInterruptCC = function() error("simulated hook error") end
+  assert(BossImmunity.filterModifierGained({
+   name_const = "modifier_stunned",
+   entindex_parent_const = optInBoss._idx,
+   entindex_caster_const = hero._idx,
+   entindex_ability_const = -1,
+  }) == false, "Throwing Option A hook must still return false")
+  optInBoss.wcOnBlockedInterruptCC = nil
+
+  -- Non-spreading: ALL 6 other raid bosses return false and have zero interrupt hooks
+  for _, otherBossName in ipairs({
+   "npc_winter_elder_titan_boss",
+   "npc_winter_treant_boss",
+   "npc_winter_aa_boss",
+   "npc_winter_jakiro_boss",
+   "npc_winter_enigma_boss",
+   "npc_winter_razor_boss",
+  }) do
+   local ob = makeUnit(otherBossName, DOTA_TEAM_BADGUYS, makeVec(0, 0, 0), { winterFoe = true })
+   assert(ob.wcOnBlockedInterruptCC == nil, otherBossName .. " must NOT register wcOnBlockedInterruptCC")
+   for _, ccMod in ipairs({ "modifier_stunned", "modifier_sheepstick_debuff", "modifier_silence" }) do
+    assert(BossImmunity.filterModifierGained({
+     name_const = ccMod,
+     entindex_parent_const = ob._idx,
+     entindex_caster_const = hero._idx,
+     entindex_ability_const = -1,
+    }) == false, ccMod .. " must remain blocked on " .. otherBossName)
+    ob:AddRawModifierNoFilter(hero, nil, ccMod, { duration = 2.0 })
+    assert(BossImmunity.sweepHostileCC(ob) == 1 and not ob:HasModifier(ccMod))
+   end
+  end
+
+  -- Static boundary check: neither boss_immunity.lua nor any non-Ogre boss file assigns wcOnBlockedInterruptCC
+  local biSrc = readAddonFile("scripts/vscripts/winter/boss_immunity.lua")
+  assert(biSrc and not biSrc:find("wcOnBlockedInterruptCC%s*=", 1), "boss_immunity.lua must NEVER assign wcOnBlockedInterruptCC")
+  for _, nonOgreRel in ipairs({
+   "scripts/vscripts/winter/bosses/treant.lua",
+   "scripts/vscripts/winter/bosses/elder_titan.lua",
+   "scripts/vscripts/winter/bosses/ancient_apparition.lua",
+   "scripts/vscripts/winter/bosses/jakiro.lua",
+   "scripts/vscripts/winter/bosses/enigma.lua",
+   "scripts/vscripts/winter/bosses/razor.lua",
+  }) do
+   local src = readAddonFile(nonOgreRel)
+   assert(src and not src:find("wcOnBlockedInterruptCC", 1, true), nonOgreRel .. " must NOT opt into Option A hook")
+  end
+  local ogreSrc = readAddonFile("scripts/vscripts/winter/bosses/ogre_duo.lua")
+  assert(ogreSrc and ogreSrc:find("brute%.wcOnBlockedInterruptCC%s*=", 1) and ogreSrc:find("mage%.wcOnBlockedInterruptCC%s*=", 1),
+   "ogre_duo.lua must register Option A hooks on brute and mage")
  end, debug.traceback)
 
  -- Restore _G and package.loaded unconditionally

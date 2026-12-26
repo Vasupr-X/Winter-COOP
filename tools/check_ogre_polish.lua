@@ -967,6 +967,251 @@ check("S2_M6_M7_M8_AND_OGRE_MINORS", function()
  end)
 end)
 
+-- 8. Owner Ruling #4 (Option A): selective interrupt on blocked CC without disabling Ogre bosses or spreading to other bosses
+check("Option A (Ruling #4): selective interrupt on blocked CC (Ogre only, boss never disabled)", function()
+ withEnv({ realMotion = true }, function(env)
+  local BossImmunity = require("winter.boss_immunity")
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+
+  local ents = {}
+  local nextIdx = 100
+  local function regEnt(u)
+   if not u._optAIdx then
+    nextIdx = nextIdx + 1
+    u._optAIdx = nextIdx
+    u.GetEntityIndex = function(s) return s._optAIdx end
+    u.entindex = function(s) return s._optAIdx end
+    u.FindAllModifiers = function(s)
+     local list = {}
+     for _, m in pairs(s._mods) do
+      if not m._null then list[#list + 1] = m end
+     end
+     return list
+    end
+   end
+   ents[u._optAIdx] = u
+   return u
+  end
+  EntIndexToHScript = function(idx) return ents[idx] end
+
+  local function castBlockedCC(target, caster, modName)
+   regEnt(target)
+   regEnt(caster)
+   local allowed = BossImmunity.filterModifierGained({
+    name_const = modName,
+    entindex_parent_const = target._optAIdx,
+    entindex_caster_const = caster._optAIdx,
+    entindex_ability_const = -1,
+   })
+   return allowed
+  end
+
+  local function injectRawMod(target, caster, modName)
+   local m = target:AddNewModifier(caster, nil, modName, { duration = 2.0 })
+   m.GetName = function() return modName end
+   m.GetCaster = function() return caster end
+   return m
+  end
+
+  local hero = regEnt(env.makeUnit("npc_dota_hero_sven", makeVec(100, 120, 128), DOTA_TEAM_GOODGUYS, true))
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local bruteBoss = mgr.bosses:getBoss("ogre_brute")
+  local mageBoss = mgr.bosses:getBoss("ogre_frostmage")
+  local brute = regEnt(bruteBoss.entity)
+  local mage = regEnt(mageBoss.entity)
+  local ctx = mgr.active.ogreCtx
+  local interrupts = {}
+  mgr.events:on("boss_attack_interrupted", function(ev)
+   interrupts[#interrupts + 1] = ev.data
+  end)
+
+  assert(type(brute.wcOnBlockedInterruptCC) == "function", "Brute must register wcOnBlockedInterruptCC")
+  assert(type(mage.wcOnBlockedInterruptCC) == "function", "Frostmage must register wcOnBlockedInterruptCC")
+
+  -- (1) Brute four_fissures: stun & hex return false (no modifier applied) AND interrupt four_fissures
+  assert(mgr.bosses:executeAttack("ogre_brute", "four_fissures", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  -- (4) Root & disarm do NOT interrupt four_fissures (and still return false)
+  for _, nonIntMod in ipairs({ "modifier_rooted", "modifier_rod_of_atos_debuff", "modifier_treant_overgrowth", "modifier_disarmed", "modifier_heavens_halberd_debuff" }) do
+   assert(castBlockedCC(brute, hero, nonIntMod) == false, nonIntMod .. " must be blocked on Brute")
+   assert(not brute:HasModifier(nonIntMod), nonIntMod .. " must not be applied to Brute")
+   assert(bruteBoss.activeAttack and bruteBoss.activeAttack.id == "four_fissures", nonIntMod .. " must NOT interrupt four_fissures")
+  end
+  -- (2) Silence does NOT interrupt Brute four_fissures (and still returns false)
+  assert(castBlockedCC(brute, hero, "modifier_silence") == false, "Silence must be blocked on Brute")
+  assert(not brute:HasModifier("modifier_silence"), "Silence must not be applied to Brute")
+  assert(bruteBoss.activeAttack and bruteBoss.activeAttack.id == "four_fissures", "Silence must NOT interrupt Brute four_fissures")
+
+  env.resetStats()
+  interrupts = {}
+  assert(castBlockedCC(brute, hero, "modifier_stunned") == false, "Stun must return false on Brute")
+  assert(not brute:HasModifier("modifier_stunned") and not brute:IsStunned(), "Brute must NOT receive stun modifier")
+  assert(bruteBoss.activeAttack == nil, "Stun must interrupt Brute four_fissures")
+  assert(bruteBoss.meta.cancelFissures == nil, "cancelFissures must be cleared after stun interrupt")
+  assert(not brute.wcBusy and not brute:HasModifier("modifier_wc_ogre_action_lock"), "Brute lock must be cleared after stun interrupt")
+  assert(#interrupts == 1 and interrupts[1].bossId == "ogre_brute" and interrupts[1].reason == "cc_stun", "Expected cc_stun interrupt event")
+  assert(env.countFx("primal_beast_pulverize_hit.vpcf") == 1, "Expected interrupt feedback pop FX on Brute")
+  assert(env.hasSound(env.soundsPlayed(), C.assets.rockImpactSound), "Expected interrupt feedback sound on Brute")
+
+  -- Hex also interrupts four_fissures cleanly without applying hex
+  assert(mgr.bosses:executeAttack("ogre_brute", "four_fissures", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  interrupts = {}
+  assert(castBlockedCC(brute, hero, "modifier_sheepstick_debuff") == false, "Hex must return false on Brute")
+  assert(not brute:HasModifier("modifier_sheepstick_debuff") and not brute:IsHexed(), "Brute must NOT receive hex modifier")
+  assert(bruteBoss.activeAttack == nil, "Hex must interrupt Brute four_fissures")
+  assert(#interrupts == 1 and interrupts[1].reason == "cc_hex", "Expected cc_hex interrupt event")
+
+  -- Layer 2 sweepHostileCC safety net also interrupts four_fissures and strips bypassed stun
+  assert(mgr.bosses:executeAttack("ogre_brute", "four_fissures", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  injectRawMod(brute, hero, "modifier_stunned")
+  assert(BossImmunity.sweepHostileCC(brute) == 1, "sweepHostileCC must strip bypassed stun")
+  assert(not brute:HasModifier("modifier_stunned") and bruteBoss.activeAttack == nil, "sweepHostileCC must interrupt four_fissures and remove stun")
+
+  -- Verify aborted fissure windup timer does not resurrect or fail later
+  env.advance(C.brute.fissureWindup + C.brute.fissurePause + 0.2)
+  assert(bruteBoss.activeAttack == nil and not brute.wcBusy)
+
+  -- (5) Brute smash & leap_rocks are NOT interrupted by stun/hex/silence
+  assert(mgr.bosses:executeAttack("ogre_brute", "smash", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  for _, ccMod in ipairs({ "modifier_stunned", "modifier_sheepstick_debuff", "modifier_silence" }) do
+   assert(castBlockedCC(brute, hero, ccMod) == false)
+   assert(not brute:HasModifier(ccMod))
+   assert(bruteBoss.activeAttack and bruteBoss.activeAttack.id == "smash", ccMod .. " must NOT interrupt smash")
+  end
+  mgr:interruptBossAttack("ogre_brute", "test_reset")
+
+  assert(mgr.bosses:executeAttack("ogre_brute", "leap_rocks", { pos = makeVec(450, 120, 128) }, mgr:getWorldSnapshot(true)) == true)
+  for _, ccMod in ipairs({ "modifier_stunned", "modifier_sheepstick_debuff", "modifier_silence" }) do
+   assert(castBlockedCC(brute, hero, ccMod) == false)
+   assert(not brute:HasModifier(ccMod))
+   assert(bruteBoss.activeAttack and bruteBoss.activeAttack.id == "leap_rocks", ccMod .. " must NOT interrupt leap_rocks")
+  end
+  mgr:interruptBossAttack("ogre_brute", "test_reset")
+
+  -- (3) Frostmage heal_beam: stun, hex, silence interrupt BOTH windup (channeling=false) AND channel (channeling=true)
+  brute:SetHealth(700)
+  for _, ccCase in ipairs({
+   { mod = "modifier_stunned", reason = "cc_stun" },
+   { mod = "modifier_sheepstick_debuff", reason = "cc_hex" },
+   { mod = "modifier_silence", reason = "cc_silence" },
+  }) do
+   -- Windup phase
+   env.resetStats()
+   interrupts = {}
+   assert(mgr.bosses:executeAttack("ogre_frostmage", "heal_beam", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+   assert(ctx.healBeam and ctx.healBeam.channeling == false, "heal_beam must start in windup")
+   -- Root/disarm must NOT interrupt windup
+   assert(castBlockedCC(mage, hero, "modifier_rooted") == false and ctx.healBeam ~= nil, "Root must NOT interrupt heal windup")
+   assert(castBlockedCC(mage, hero, "modifier_disarmed") == false and ctx.healBeam ~= nil, "Disarm must NOT interrupt heal windup")
+   assert(castBlockedCC(mage, hero, ccCase.mod) == false, ccCase.mod .. " must return false on Frostmage")
+   assert(not mage:HasModifier(ccCase.mod), "Frostmage must NOT receive " .. ccCase.mod)
+   assert(ctx.healBeam == nil and mageBoss.activeAttack == nil, ccCase.mod .. " must interrupt heal_beam windup")
+   assert(mageBoss.window and mageBoss.window.kind == "heal_interrupted", ccCase.reason .. " must open heal_interrupted window")
+   assert(#interrupts == 1 and interrupts[1].bossId == "ogre_frostmage" and interrupts[1].reason == ccCase.reason)
+   assert(env.countFx("lich_frost_nova.vpcf") == 1, "Expected interrupt feedback frostNova FX on Frostmage")
+   assert(env.hasSound(env.soundsPlayed(), C.assets.shieldHitSound), "Expected interrupt feedback sound on Frostmage")
+   env.advance(C.mage.supportWindup + 0.3)
+   assert(not env.hasSound(env.soundsPlayed(), C.assets.healLoopSound), "Interrupted windup must never start healLoopSound")
+
+   -- Channel phase
+   env.resetStats()
+   interrupts = {}
+   mageBoss.window = nil
+   assert(mgr.bosses:executeAttack("ogre_frostmage", "heal_beam", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+   env.advance(C.mage.supportWindup + 0.3)
+   assert(ctx.healBeam and ctx.healBeam.channeling == true, "heal_beam must be actively channeling")
+   assert(env.hasSound(env.soundsPlayed(), C.assets.healLoopSound), "healLoopSound must be active before interrupt")
+   assert(castBlockedCC(mage, hero, "modifier_rooted") == false and ctx.healBeam ~= nil, "Root must NOT interrupt heal channel")
+   assert(castBlockedCC(mage, hero, "modifier_disarmed") == false and ctx.healBeam ~= nil, "Disarm must NOT interrupt heal channel")
+   assert(castBlockedCC(mage, hero, ccCase.mod) == false, ccCase.mod .. " must return false during channel")
+   assert(not mage:HasModifier(ccCase.mod), "Frostmage must NOT receive " .. ccCase.mod .. " during channel")
+   assert(ctx.healBeam == nil and mageBoss.activeAttack == nil, ccCase.mod .. " must interrupt active heal_beam channel")
+   assert(not mage:HasModifier("modifier_wc_ogre_channel"), "modifier_wc_ogre_channel must be removed on interrupt")
+   assert(env.hasSound(env.soundsStopped(), C.assets.healLoopSound), "StopSound must stop healLoopSound on " .. ccCase.reason)
+   local foundStopOn = false
+   for _, c in ipairs(env.stopSoundOnCalls()) do
+    if c.snd == C.assets.healLoopSound then foundStopOn = true end
+   end
+   assert(foundStopOn, "StopSoundOn must stop healLoopSound on " .. ccCase.reason)
+   assert(mageBoss.window and mageBoss.window.kind == "heal_interrupted")
+   assert(#interrupts == 1 and interrupts[1].reason == ccCase.reason)
+  end
+
+  -- Regression: gust knockback component must NOT false-positive as silence interrupt
+  assert(BossImmunity.classifyInterruptCC("modifier_drowranger_wave_of_silence_knockback") == nil, "Gust knockback must NOT classify as silence")
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "heal_beam", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.mage.supportWindup + 0.25)
+  assert(ctx.healBeam and ctx.healBeam.channeling == true)
+  assert(castBlockedCC(mage, hero, "modifier_drowranger_wave_of_silence_knockback") == false, "Gust knockback must still be blocked on boss")
+  assert(ctx.healBeam ~= nil and mageBoss.activeAttack and mageBoss.activeAttack.id == "heal_beam", "Gust knockback must NOT interrupt heal_beam")
+  mgr:interruptBossAttack("ogre_frostmage", "test_reset")
+
+  -- Regression: interrupting four_fissures on Slam 2 and immediately starting leap_rocks
+  -- must NOT allow the stale Slam 2 windup timer to clear brute.wcBusy or fade gestures.
+  assert(mgr.bosses:executeAttack("ogre_brute", "four_fissures", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.brute.fissureWindup + C.brute.fissurePause + 0.15) -- now in Slam 2 windup
+  assert(bruteBoss.activeAttack and bruteBoss.activeAttack.id == "four_fissures", "Expected Brute in Slam 2 windup")
+  assert(castBlockedCC(brute, hero, "modifier_stunned") == false)
+  assert(bruteBoss.activeAttack == nil, "Slam 2 must be interrupted by stun")
+  assert(mgr.bosses:executeAttack("ogre_brute", "leap_rocks", { pos = hero:GetAbsOrigin() }, mgr:getWorldSnapshot(true)) == true)
+  assert(brute.wcBusy == true and bruteBoss.activeAttack and bruteBoss.activeAttack.id == "leap_rocks", "Immediate leap_rocks must be active")
+  env.advance(C.brute.fissureWindup + 0.05)
+  assert(bruteBoss.activeAttack and bruteBoss.activeAttack.id == "leap_rocks", "Stale fissure timer must NOT cancel leap_rocks")
+  assert(brute.wcBusy == true, "Stale fissure timer must NOT clear brute.wcBusy during leap_rocks")
+  mgr:interruptBossAttack("ogre_brute", "test_reset")
+
+  -- (5) Frostmage frost_push & frost_shield are NOT interrupted by stun/hex/silence
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "frost_push", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  for _, ccMod in ipairs({ "modifier_stunned", "modifier_sheepstick_debuff", "modifier_silence" }) do
+   assert(castBlockedCC(mage, hero, ccMod) == false)
+   assert(not mage:HasModifier(ccMod))
+   assert(mageBoss.activeAttack and mageBoss.activeAttack.id == "frost_push", ccMod .. " must NOT interrupt frost_push")
+  end
+  mgr:interruptBossAttack("ogre_frostmage", "test_reset")
+
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "frost_shield", { targetBoss = "ogre_frostmage", force = true }, mgr:getWorldSnapshot(true)) == true)
+  for _, ccMod in ipairs({ "modifier_stunned", "modifier_sheepstick_debuff", "modifier_silence" }) do
+   assert(castBlockedCC(mage, hero, ccMod) == false)
+   assert(not mage:HasModifier(ccMod))
+   assert(mageBoss.activeAttack and mageBoss.activeAttack.id == "frost_shield", ccMod .. " must NOT interrupt frost_shield")
+  end
+  mgr:interruptBossAttack("ogre_frostmage", "test_reset")
+
+  -- Recovery state must NOT be interrupted either
+  bruteBoss.activeAttack = { id = "four_fissures", recovering = true }
+  bruteBoss.meta.cancelFissures = function() error("recovery must never invoke cancelFissures") end
+  assert(castBlockedCC(brute, hero, "modifier_stunned") == false)
+  assert(bruteBoss.activeAttack ~= nil and bruteBoss.activeAttack.recovering == true)
+  bruteBoss.activeAttack = nil
+  bruteBoss.meta.cancelFissures = nil
+
+  -- (6) ALL other raid bosses return false and have ZERO interrupt hooks
+  for _, otherName in ipairs({
+   "npc_winter_elder_titan_boss",
+   "npc_winter_treant_boss",
+   "npc_winter_aa_boss",
+   "npc_winter_jakiro_boss",
+   "npc_winter_enigma_boss",
+   "npc_winter_razor_boss",
+  }) do
+   local ob = regEnt(env.makeUnit(otherName, makeVec(0, 0, 128), DOTA_TEAM_BADGUYS, false))
+   assert(ob.wcOnBlockedInterruptCC == nil, otherName .. " must NOT have wcOnBlockedInterruptCC")
+   for _, ccMod in ipairs({ "modifier_stunned", "modifier_sheepstick_debuff", "modifier_silence" }) do
+    assert(castBlockedCC(ob, hero, ccMod) == false, ccMod .. " must be blocked on " .. otherName)
+    assert(not ob:HasModifier(ccMod))
+   end
+  end
+
+  -- Cleanup must explicitly clear wcOnBlockedInterruptCC on both ogres
+  mgr:abort("option_a_done")
+  assert(brute.wcOnBlockedInterruptCC == nil, "onCleanup must clear brute.wcOnBlockedInterruptCC")
+  assert(mage.wcOnBlockedInterruptCC == nil, "onCleanup must clear mage.wcOnBlockedInterruptCC")
+  assert(env.liveParticles() == 0 and #env.doubleDestroyed() == 0, "Leaked/double-destroyed particles after Option A test")
+ end)
+end)
+
 print(string.format("\n=== check_ogre_polish: %d PASS, %d FAIL ===", passed, failed))
 if failed > 0 then os.exit(1) end
 os.exit(0)

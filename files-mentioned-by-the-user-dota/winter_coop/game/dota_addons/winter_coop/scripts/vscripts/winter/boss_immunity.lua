@@ -253,6 +253,67 @@ local BLOCKED_TOKENS = {
  "fiends_grip",
 }
 
+-- Option A (Owner Ruling #4): selective hard-interrupt CC classification for opt-in boss hooks ONLY.
+-- Never includes roots, pure disarms, slows, non-CC debuffs, or unknown modifiers.
+local INTERRUPT_CC_KIND = {
+ -- Hex
+ modifier_sheepstick_debuff = "hex",
+ modifier_item_sheepstick_debuff = "hex",
+ modifier_shadow_shaman_voodoo = "hex",
+ modifier_lion_voodoo = "hex",
+ -- Silence
+ modifier_silence = "silence",
+ modifier_silencer_global_silence = "silence",
+ modifier_drowranger_wave_of_silence = "silence",
+ modifier_orchid_malevolence_debuff = "silence",
+ modifier_item_orchid_malevolence_debuff = "silence",
+ modifier_bloodthorn_debuff = "silence",
+ modifier_item_bloodthorn_debuff = "silence",
+ modifier_skywrath_mage_ancient_seal = "silence",
+ modifier_disruptor_static_storm = "silence",
+ modifier_doom_bringer_doom = "silence",
+ modifier_winter_mute = "silence",
+ modifier_wc_quiet = "silence",
+ -- Stun / Bash / Cyclone / Sleep / Suppression
+ modifier_stunned = "stun",
+ modifier_bashed = "stun",
+ modifier_sven_storm_bolt = "stun",
+ modifier_abyssal_blade_debuff = "stun",
+ modifier_item_abyssal_blade_debuff = "stun",
+ modifier_faceless_void_time_lock_stun = "stun",
+ modifier_faceless_void_timelock_freeze = "stun",
+ modifier_rubick_telekinesis = "stun",
+ modifier_rubick_telekinesis_stun = "stun",
+ modifier_puck_coiled_stun = "stun",
+ modifier_primal_beast_pulverize_victim = "stun",
+ modifier_lion_impale = "stun",
+ modifier_nyx_assassin_impale = "stun",
+ modifier_invoker_cold_snap = "stun",
+ modifier_invoker_tornado = "stun",
+ modifier_kunkka_torrent = "stun",
+ modifier_hoodwink_bushwhack_trap = "stun",
+ modifier_magnataur_reverse_polarity = "stun",
+ modifier_windrunner_shackle_shot = "stun",
+ modifier_enigma_malefice = "stun",
+ modifier_eul_cyclone = "stun",
+ modifier_item_eul_cyclone = "stun",
+ modifier_wind_waker_cyclone = "stun",
+ modifier_item_wind_waker_cyclone = "stun",
+ modifier_item_cyclone = "stun",
+ modifier_cyclone = "stun",
+ modifier_brewmaster_storm_cyclone = "stun",
+ modifier_wc_brew_storm_cyclone = "stun",
+ modifier_wc_walrus_launch = "stun",
+ modifier_pudge_dismember = "stun",
+ modifier_bane_fiends_grip = "stun",
+ modifier_bane_nightmare = "stun",
+ modifier_shadow_shaman_shackles = "stun",
+}
+
+local function matchesSilenceToken(lower)
+ return lower:find("_silence[^%a]") ~= nil or lower:sub(-8) == "_silence" or lower:find("silenced", 1, true) ~= nil
+end
+
 local function isValid(u)
  return u ~= nil and (not u.IsNull or not u:IsNull())
 end
@@ -310,6 +371,36 @@ function BossImmunity.apply(unit)
  return true
 end
 
+function BossImmunity.classifyInterruptCC(modName)
+ if type(modName) ~= "string" or modName == "" then return nil end
+ if BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName] or BossImmunity.ALLOWED_NON_CC_MODIFIERS[modName] then
+  return nil
+ end
+ local exact = INTERRUPT_CC_KIND[modName]
+ if exact then return exact end
+ local lower = string.lower(modName)
+ -- Pure knockback components (e.g. modifier_drowranger_wave_of_silence_knockback) are blocked by
+ -- BossImmunity but are NOT silence/stun/hex interrupts for Option A.
+ if lower:find("_knockback", 1, true) then
+  return nil
+ end
+ if lower:find("hex", 1, true) or lower:find("sheep", 1, true) or lower:find("voodoo", 1, true) then
+  return "hex"
+ end
+ if matchesSilenceToken(lower) then
+  return "silence"
+ end
+ if lower:find("stun", 1, true)
+  or lower:find("bash", 1, true)
+  or lower:find("cyclone", 1, true)
+  or lower:find("sleep", 1, true)
+  or lower:find("nightmare", 1, true)
+ then
+  return "stun"
+ end
+ return nil
+end
+
 function BossImmunity.isBlockedByPattern(modName)
  if type(modName) ~= "string" or modName == "" then return false end
  local lower = string.lower(modName)
@@ -351,6 +442,13 @@ function BossImmunity.filterModifierGained(ft)
  if not BossImmunity.isBoss(parent) then return true end
  local caster = resolveEntity(ft.entindex_caster_const)
  if BossImmunity.isBlockedModifier(modName, parent, caster) then
+  if type(parent.wcOnBlockedInterruptCC) == "function" then
+   local ccKind = BossImmunity.classifyInterruptCC(modName)
+   if ccKind then
+    local ability = resolveEntity(ft.entindex_ability_const)
+    pcall(parent.wcOnBlockedInterruptCC, parent, ccKind, modName, caster, ability)
+   end
+  end
   return false
  end
  return true
@@ -369,6 +467,12 @@ function BossImmunity.sweepHostileCC(parent)
    local name = mod.GetName and mod:GetName() or nil
    local caster = mod.GetCaster and mod:GetCaster() or nil
    if BossImmunity.isBlockedModifier(name, parent, caster) and mod.Destroy then
+    if type(parent.wcOnBlockedInterruptCC) == "function" then
+     local ccKind = BossImmunity.classifyInterruptCC(name)
+     if ccKind then
+      pcall(parent.wcOnBlockedInterruptCC, parent, ccKind, name, caster, nil)
+     end
+    end
     local ok = pcall(mod.Destroy, mod)
     if ok then removed = removed + 1 end
    end
