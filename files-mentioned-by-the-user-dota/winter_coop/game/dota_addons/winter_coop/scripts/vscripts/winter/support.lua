@@ -2,12 +2,13 @@ return function(R)
 local BossImmunity=require("winter.boss_immunity")
 local X,C=R.X,R.C
 local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
  if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or pid==nil or pid<0 then return 0 end
  local ok,sf=pcall(require,"winter.snowflakes")
  if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
- local pid=h:GetPlayerOwnerID()
- if pid==nil or pid<0 then return 0 end
- local okV,val=pcall(sf.getStat,pid,key)
+ local okV,val=pcall(sf.getStat,pid,key,h)
  if not okV or type(val)~="number" then return 0 end
  return val
 end
@@ -1954,16 +1955,18 @@ function F.spin(m,h,a,u)
   local rec={u=u,h=h,isBoss=false,epoch=X.epoch,leash=R.line("ropeBat",h:GetAbsOrigin(),u:GetAbsOrigin()),cancelled=false,finished=false}
   m.lassos=m.lassos or {}
   m.lassos[rec]=true
+  local lassoDmgBonus=sfStat(h,"batrider_13")
+  local lassoDurBonus=sfStat(h,"batrider_14")
   local initial=math.atan2(delta.y,delta.x) local ang=initial local hits={} local extended=false
   X.timer(h,.04,function()
    if rec.cancelled or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) then return end
    if not u:HasModifier("modifier_batrider_flaming_lasso") then
-    if X.now()-t>.15 then local dt=math.min(C.spinLife,X.now()-t) fling(m,h,a,u,Vector(-math.sin(ang),math.cos(ang),0),(C.rope+C.growth*dt)*C.spin*(1+.19*dt)) end
+    if X.now()-t>.15 then local dt=math.min(C.spinLife+lassoDurBonus,X.now()-t) fling(m,h,a,u,Vector(-math.sin(ang),math.cos(ang),0),(C.rope+C.growth*dt)*C.spin*(1+.19*dt)) end
     return
    end
    if not extended then
     local mod=u:FindModifierByName("modifier_batrider_flaming_lasso")
-    if mod then mod:SetDuration(7.5,true) end
+    if mod then mod:SetDuration(7.5+lassoDurBonus,true) end
     extended=true
    end
    local dt=X.now()-t
@@ -1977,7 +1980,7 @@ function F.spin(m,h,a,u)
     ParticleManager:SetParticleControl(rec.leash,1,safePos+Vector(0,0,80))
    end
    R.foes(h,safePos,130,function(v)
-    if v~=u and (hits[v] or -1)<X.now() then X.hurt(h,a,v,120) hits[v]=X.now()+.6 end
+    if v~=u and (hits[v] or -1)<X.now() then X.hurt(h,a,v,120+lassoDmgBonus) hits[v]=X.now()+.6 end
    end)
    return .025
   end,function() finishLasso(m,rec,u) end)

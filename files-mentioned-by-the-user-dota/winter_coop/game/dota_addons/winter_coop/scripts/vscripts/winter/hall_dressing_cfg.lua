@@ -84,7 +84,7 @@ Cfg.MODEL_BOUNDS = {
  cliff3 = { minZ = -3.402, maxZ = 173.005, skinCount = 2 },
  cliff4 = { minZ = -2.219, maxZ = 183.241, skinCount = 2 },
  gift = { minZ = -45.325, maxZ = 66.727, skinCount = 2, zLift = 45.325 },
- rocks = { minZ = 10.615, maxZ = 57.070, skinCount = 1, zLift = -12.0 },
+ rocks = { minZ = 10.615, maxZ = 57.070, skinCount = 1 },
  icicle = { minZ = -63.999, maxZ = 0.781, skinCount = 1 },
  banner = { minZ = -516.849, maxZ = 0.000, skinCount = 1 },
  iceLrg = { minZ = -12.000, maxZ = 208.057, skinCount = 1 },
@@ -114,7 +114,7 @@ Cfg.RULES = {
  minCardinalClear = 540,
  minRimMargin = 420,
  minInterArcClear = 500,
- obstructionStep = 112,
+ obstructionStep = 64,
  wallVisHeightMin = 135,
  wallVisHeightMax = 195,
 }
@@ -275,7 +275,7 @@ Cfg.COMBAT_CLUTTER = {
 -- Offsets are relative to room origin (left.x, left.y, left.z). Back wall ~ dx = -920..-1010.
 Cfg.WEST_ROOM = {
  props = {
-  { key = "rug", dx = -440, dy = 0, dz = 2, yaw = 0, scale = 1.45 },
+  { key = "rug", dx = -440, dy = 0, dz = 3, yaw = 0, scale = 1.45 },
   { key = "shopTable", dx = -720, dy = -470, dz = 0, yaw = 16, scale = 1.15 },
   { key = "weaponRack", dx = -840, dy = 520, dz = 0, yaw = -18, scale = 1.15 },
   { key = "weaponRack", dx = -560, dy = 780, dz = 0, yaw = -82, scale = 1.08 },
@@ -316,8 +316,8 @@ Cfg.EAST_ROOM = {
   { key = "iceMed", dx = 720, dy = -790, dz = 0, yaw = 65, scale = 0.96 },
   { key = "spire", dx = 520, dy = -610, dz = -64, yaw = 180, scale = 0.66 },
   { key = "spire", dx = 520, dy = 610, dz = -64, yaw = 180, scale = 0.62 },
-  { key = "slab1", dx = 390, dy = -210, dz = 2, yaw = 12, scale = 1.35 },
-  { key = "slab1", dx = 390, dy = 210, dz = 2, yaw = 168, scale = 1.30 },
+  { key = "slab1", dx = 390, dy = -210, dz = 3, yaw = 12, scale = 1.35 },
+  { key = "slab1", dx = 390, dy = 210, dz = 3, yaw = 168, scale = 1.30 },
   { key = "lamp", dx = 290, dy = -560, dz = 0, yaw = 180, scale = 1.25 },
   { key = "lamp", dx = 290, dy = 560, dz = 0, yaw = 180, scale = 1.25 },
   { key = "drift2", dx = 820, dy = 680, dz = -5, yaw = 10, scale = 0.78 },
@@ -360,8 +360,8 @@ Cfg.NORTH_ROOM = {
   { key = "gift", dx = 778, dy = 336, dz = 0, yaw = 126, scale = 0.82, skin = 1 },
  },
  braziers = {
-  { dx = -475, dy = -30, dz = 18, yaw = -90, scale = 1.05 },
-  { dx = 475, dy = -30, dz = 18, yaw = -90, scale = 1.05 },
+  { dx = -475, dy = -30, dz = 9, yaw = -90, scale = 1.05 },
+  { dx = 475, dy = -30, dz = 9, yaw = -90, scale = 1.05 },
   { dx = -640, dy = 520, dz = 0, yaw = -90, scale = 1.10 },
   { dx = 640, dy = 520, dz = 0, yaw = -90, scale = 1.10 },
  },

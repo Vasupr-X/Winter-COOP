@@ -219,6 +219,54 @@ local function pruneCombatBlocks()
  H.combatBlocks = kept
 end
 
+local function restoreTileBucket(k)
+ local b = H.tileProps[k]
+ local restored = 0
+ if not b or (not b.collapsed and not H.collapsedTiles[k]) then
+  H.collapsedTiles[k] = nil
+  return 0
+ end
+ for _, rec in ipairs(b.props) do
+  if isValidEnt(rec.ent) then
+   if rec.ent.SetAbsOrigin then
+    rec.ent:SetAbsOrigin(rec.homeOrigin)
+   end
+   if rec.ent.RemoveEffects then
+    rec.ent:RemoveEffects(EF_NODRAW_FLAG)
+   end
+   rec.hidden = false
+   restored = restored + 1
+  end
+ end
+ for _, ob in ipairs(b.obstructions) do
+  if not isValidEnt(ob.ent) then
+   local e = SpawnEntityFromTableSynchronous("point_simple_obstruction", {
+    origin = ob.origin,
+    block_fow = ob.blockFow or 0,
+   })
+   ob.ent = e
+   if e then
+    H.combatBlocks[#H.combatBlocks + 1] = e
+    restored = restored + 1
+   end
+  end
+ end
+ b.collapsed = false
+ H.collapsedTiles[k] = nil
+ return restored
+end
+
+-- Restore dropped combat-floor props & recreate obstructions strictly on ET tile (i, j).
+-- Safe and idempotent if called multiple times or on a non-collapsed tile.
+function H.onTileRestored(i, j)
+ if i == nil or j == nil then return 0 end
+ local k = tileKey(i, j)
+ local b = H.tileProps[k]
+ if not b or (not b.collapsed and not H.collapsedTiles[k]) then return 0 end
+ pruneCombatBlocks()
+ return restoreTileBucket(k)
+end
+
 -- Restore all dropped combat-floor props & recreate their point_simple_obstruction entities.
 -- Safe and idempotent if called multiple times.
 function H.onTilesRestored()
@@ -230,36 +278,7 @@ function H.onTilesRestored()
  table.sort(keys)
  pruneCombatBlocks()
  for _, k in ipairs(keys) do
-  local b = H.tileProps[k]
-  if b then
-   for _, rec in ipairs(b.props) do
-    if isValidEnt(rec.ent) then
-     if rec.ent.SetAbsOrigin then
-      rec.ent:SetAbsOrigin(rec.homeOrigin)
-     end
-     if rec.ent.RemoveEffects then
-      rec.ent:RemoveEffects(EF_NODRAW_FLAG)
-     end
-     rec.hidden = false
-     restored = restored + 1
-    end
-   end
-   for _, ob in ipairs(b.obstructions) do
-    if not isValidEnt(ob.ent) then
-     local e = SpawnEntityFromTableSynchronous("point_simple_obstruction", {
-      origin = ob.origin,
-      block_fow = ob.blockFow or 0,
-     })
-     ob.ent = e
-     if e then
-      H.combatBlocks[#H.combatBlocks + 1] = e
-      restored = restored + 1
-     end
-    end
-   end
-   b.collapsed = false
-  end
-  H.collapsedTiles[k] = nil
+  restored = restored + restoreTileBucket(k)
  end
  return restored
 end
@@ -267,7 +286,7 @@ end
 local function spawnCombatDressing(layout)
  if layout.profileId ~= "inner_5280" then return end
  local floorZ = layout.courtZ or -128
- local obsStep = (DressingCfg.RULES and DressingCfg.RULES.obstructionStep) or 112
+ local obsStep = (DressingCfg.RULES and DressingCfg.RULES.obstructionStep) or 64
 
  -- 1. 4 deliberately asymmetric curved ancient stone constructions with collision parity
  for _, arc in ipairs(DressingCfg.COMBAT_ARCS or {}) do
@@ -307,9 +326,19 @@ local function spawnCombatDressing(layout)
    local rad = math.rad(deg)
    local ox = arc.cx + math.cos(rad) * arc.radius
    local oy = arc.cy + math.sin(rad) * arc.radius
-   local op = Vector(ox, oy, floorZ)
-   spawnObstruction(op, 0, true)
-   obsPoints[#obsPoints + 1] = { x = ox, y = oy, z = floorZ }
+   local dup = false
+   for _, prev in ipairs(obsPoints) do
+    local dx, dy = ox - prev.x, oy - prev.y
+    if (dx * dx + dy * dy) < 1600 then
+     dup = true
+     break
+    end
+   end
+   if not dup then
+    local op = Vector(ox, oy, floorZ)
+    spawnObstruction(op, 0, true)
+    obsPoints[#obsPoints + 1] = { x = ox, y = oy, z = floorZ }
+   end
   end
 
   for _, d in ipairs(arc.decor or {}) do
@@ -528,11 +557,11 @@ local function spawnOuterArchitecture(layout)
     end
    end
   else
-   -- Diagonal side: grand banner, corner cliffs, layered snowdrifts & corner rim rubble
-   prop("bannerWinter", at(0, 3920 + dR, 365), yaw, 1.32, { zone = "diag_wall" })
+   -- Diagonal side: corner cliffs, flat outer-terrace snowdrifts & corner rim rubble
    for _, s in ipairs({ -1, 1 }) do
     prop("cliff3", at(s * 960, 4420 + dR, -8), yaw + s * 28, 0.92, { skin = (i % 2), zone = "diag_wall" })
-    prop("drift2", at(s * 520, 4180 + dR, -6), yaw + 90 + s * 15, 0.95, { zone = "diag_wall" })
+    -- Place drift2 on verified flat Z=0 outer wing/apron snow terrace outside sloped ramps (inner_5280: |x|,|y| ~ 2036, 4327).
+    prop("drift2", at(s * 1620, 4620 + dR, -6), yaw + 90 + s * 15, 0.95, { zone = "diag_wall" })
     prop("pine2", at(s * 1180, 4240 + dR, 0), yaw + s * 33, 1.56, { zone = "diag_wall" })
     prop("pineSnow", at(s * 1490, 4020 + dR, 0), yaw - s * 18, 1.22, { zone = "diag_wall" })
     if layout.profileId == "inner_5280" then

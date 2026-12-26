@@ -64,10 +64,21 @@ function modifier_wc_poison_dot:RemoveOnDeath() return true end
 -- UNVERIFIED_L3: icon texture & venomancer_poison_debuff.vpcf attachment point pending live L3 check.
 function modifier_wc_poison_dot:GetTexture() return "venomancer_poison_sting" end
 
+function modifier_wc_poison_dot:AddCustomTransmitterData()
+ return { eff_mult = self.effMult or 1 }
+end
+
+function modifier_wc_poison_dot:HandleCustomTransmitterData(data)
+ if data and tonumber(data.eff_mult) ~= nil then
+  self.effMult = tonumber(data.eff_mult) or 1
+ end
+end
+
 function modifier_wc_poison_dot:OnCreated(kv)
  if not IsServer() then return end
  self._caster = self.GetCaster and self:GetCaster() or nil
  self._ability = self.GetAbility and self:GetAbility() or nil
+ self.effMult = tonumber(kv and kv.eff_mult) or 1
  local perStack = kv and tonumber(kv.dmg_per_stack) or nil
  if perStack and perStack > 0 then
   self._dmgPerStack = perStack
@@ -75,9 +86,11 @@ function modifier_wc_poison_dot:OnCreated(kv)
   local parent = self.GetParent and self:GetParent() or nil
   local atk = (self._caster and (not self._caster.IsNull or not self._caster:IsNull()) and self._caster.GetAverageTrueAttackDamage)
    and self._caster:GetAverageTrueAttackDamage(parent) or 0
-  self._dmgPerStack = (tonumber(atk) or 0) * 0.20
+  self._dmgPerStack = (tonumber(atk) or 0) * 0.20 * self.effMult
  end
  applyStacks(self, kv)
+ if self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
+ if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
  -- UNVERIFIED_L3: PATTACH_POINT_FOLLOW + attach_hitloc for venomancer_poison_debuff.vpcf (vpk_paths.txt:101508).
  attachTrackedFx(self, FX_POISON_DOT, false)
  self._thinkActive = true
@@ -90,6 +103,7 @@ function modifier_wc_poison_dot:OnRefresh(kv)
  if not IsServer() then return end
  if self.GetCaster then self._caster = self:GetCaster() end
  if self.GetAbility then self._ability = self:GetAbility() end
+ self.effMult = tonumber(kv and kv.eff_mult) or 1
  local perStack = kv and tonumber(kv.dmg_per_stack) or nil
  if perStack and perStack > 0 then
   self._dmgPerStack = perStack
@@ -98,10 +112,11 @@ function modifier_wc_poison_dot:OnRefresh(kv)
   local atk = (self._caster and (not self._caster.IsNull or not self._caster:IsNull()) and self._caster.GetAverageTrueAttackDamage)
    and self._caster:GetAverageTrueAttackDamage(parent) or 0
   if (tonumber(atk) or 0) > 0 then
-   self._dmgPerStack = tonumber(atk) * 0.20
+   self._dmgPerStack = tonumber(atk) * 0.20 * self.effMult
   end
  end
  applyStacks(self, kv)
+ if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
  if not self._thinkActive and self.StartIntervalThink then
   self._thinkActive = true
   self:StartIntervalThink(1.0)
@@ -123,7 +138,7 @@ function modifier_wc_poison_dot:OnIntervalThink()
  local perStack = tonumber(self._dmgPerStack) or 0
  local caster = self._caster
  if perStack <= 0 and caster and (not caster.IsNull or not caster:IsNull()) and caster.GetAverageTrueAttackDamage then
-  perStack = (tonumber(caster:GetAverageTrueAttackDamage(parent)) or 0) * 0.20
+  perStack = (tonumber(caster:GetAverageTrueAttackDamage(parent)) or 0) * 0.20 * (self.effMult or 1)
  end
  local dmg = perStack * stacks
  if dmg > 0 and ApplyDamage then
@@ -167,26 +182,43 @@ function modifier_wc_poison_slow:DeclareFunctions()
  }
 end
 
+function modifier_wc_poison_slow:AddCustomTransmitterData()
+ return { eff_mult = self.effMult or 1 }
+end
+
+function modifier_wc_poison_slow:HandleCustomTransmitterData(data)
+ if data and tonumber(data.eff_mult) ~= nil then
+  self.effMult = tonumber(data.eff_mult) or 1
+ end
+end
+
 function modifier_wc_poison_slow:GetModifierMoveSpeedBonus_Percentage()
  local stacks = (self.GetStackCount and tonumber(self:GetStackCount())) or 0
- return -15 * stacks
+ local mult = self.effMult or 1
+ return -15 * stacks * mult
 end
 
 function modifier_wc_poison_slow:GetModifierAttackSpeedBonus_Constant()
  local stacks = (self.GetStackCount and tonumber(self:GetStackCount())) or 0
- return -15 * stacks
+ local mult = self.effMult or 1
+ return -15 * stacks * mult
 end
 
 function modifier_wc_poison_slow:OnCreated(kv)
  if not IsServer() then return end
+ self.effMult = tonumber(kv and kv.eff_mult) or 1
  applyStacks(self, kv)
+ if self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
+ if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
  -- UNVERIFIED_L3: PATTACH_POINT_FOLLOW + attach_hitloc for lich_slowed_cold.vpcf (vpk_paths.txt:91403).
  attachTrackedFx(self, FX_POISON_SLOW, false)
 end
 
 function modifier_wc_poison_slow:OnRefresh(kv)
  if not IsServer() then return end
+ self.effMult = tonumber(kv and kv.eff_mult) or 1
  applyStacks(self, kv)
+ if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
 end
 
 function modifier_wc_poison_slow:OnDestroy()
@@ -212,21 +244,37 @@ function modifier_wc_poison_vuln:DeclareFunctions()
  }
 end
 
+function modifier_wc_poison_vuln:AddCustomTransmitterData()
+ return { eff_mult = self.effMult or 1 }
+end
+
+function modifier_wc_poison_vuln:HandleCustomTransmitterData(data)
+ if data and tonumber(data.eff_mult) ~= nil then
+  self.effMult = tonumber(data.eff_mult) or 1
+ end
+end
+
 function modifier_wc_poison_vuln:GetModifierIncomingDamage_Percentage()
  local stacks = (self.GetStackCount and tonumber(self:GetStackCount())) or 0
- return 10 * stacks
+ local mult = self.effMult or 1
+ return 10 * stacks * mult
 end
 
 function modifier_wc_poison_vuln:OnCreated(kv)
  if not IsServer() then return end
+ self.effMult = tonumber(kv and kv.eff_mult) or 1
  applyStacks(self, kv)
+ if self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
+ if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
  -- UNVERIFIED_L3: PATTACH_OVERHEAD_FOLLOW for bane_enfeeble.vpcf (vpk_paths.txt:82387) separates visually from body DoT/cold FX.
  attachTrackedFx(self, FX_POISON_VULN, true)
 end
 
 function modifier_wc_poison_vuln:OnRefresh(kv)
  if not IsServer() then return end
+ self.effMult = tonumber(kv and kv.eff_mult) or 1
  applyStacks(self, kv)
+ if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
 end
 
 function modifier_wc_poison_vuln:OnDestroy()

@@ -1894,7 +1894,7 @@ function TreantBoss.buildDefinition()
      if ctx.cleaned or not e or not ctx.livingEntSet then return end
      if e.entindex_inflictor and e.entindex_inflictor>0 then return end
      if (tonumber(e.damage) or 0)<=0 then return end
-     local attacker=(e.entindex_attacker~=nil and EntIndexToHScript) and EntIndexToHScript(e.entindex_attacker) or nil
+     local attacker=(e.entindex_attacker and e.entindex_attacker>0 and EntIndexToHScript) and EntIndexToHScript(e.entindex_attacker) or nil
      local rec=attacker and ctx.livingEntSet[attacker] or nil
      if not rec or not isAlive(attacker) then return end
      local t=now()

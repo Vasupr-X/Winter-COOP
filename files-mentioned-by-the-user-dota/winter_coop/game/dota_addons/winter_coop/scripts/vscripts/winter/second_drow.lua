@@ -3,12 +3,13 @@ local BossImmunity=require("winter.boss_immunity")
 local C=require("winter.second_cfg").drow_ranger
 local D={}
 local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
  if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or pid==nil or pid<0 then return 0 end
  local ok,sf=pcall(require,"winter.snowflakes")
  if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
- local pid=h:GetPlayerOwnerID()
- if pid==nil or pid<0 then return 0 end
- local okV,val=pcall(sf.getStat,pid,key)
+ local okV,val=pcall(sf.getStat,pid,key,h)
  if not okV or type(val)~="number" then return 0 end
  return val
 end

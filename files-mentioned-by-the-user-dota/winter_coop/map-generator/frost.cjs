@@ -93,5 +93,28 @@ for(let j=0,p=18;j<N;j++)for(let i=0;i<N;i++){
  for(let z of [mix(B,light+18,snow)-53*warm,mix(G,light+9,snow)+5*warm,mix(R,light-7,snow)+74*warm])buf[p++]=min(255,max(0,z*[0.60,0.73,0.81][p%3===1?0:p%3===2?1:2]))
 }
 fs.writeFileSync(path.join(dir,'court.tga'),buf)
-fs.writeFileSync(path.join(dir,'court.vmat'),'Layer0\n{\n shader "global_lit_simple.vfx"\n TextureColor "materials/wc_frost/court.tga"\n}\n')
+const courtVmat = [
+ 'Layer0',
+ '{',
+ '\tshader "global_lit_simple.vfx"',
+ '',
+ '\t//---- Specular (PBR sheen for frosted ancient stone; aligned with drift_snow_00 / wall_stones001 syntax) ----',
+ '\tF_SPECULAR "1"',
+ '\tg_flSpecularBloom "0.050"',
+ '\tg_flSpecularIntensity "0.650"',
+ '\tTextureBloom "[0.000000 0.000000 0.000000 0.000000]"',
+ '\tTextureReflectance "[0.320000 0.320000 0.320000 0.000000]"',
+ '\tTextureSelfIllumMask "[0.000000 0.000000 0.000000 0.000000]"',
+ '',
+ '\t//---- Color ----',
+ '\tTextureColor "materials/wc_frost/court.tga"',
+ '',
+ '\t// NOTE: F_NORMAL_MAP is intentionally omitted to stay 100% compilable with resourcecompiler.exe.',
+ '\t// arena_vmat_meta_s2v.json only lists decompiled *_psd_<hash>_normal.png names (compiled .vtex inside Valve VPK,',
+ '\t// e.g. cf_palace_floor_square_normal_png_2e8076ac.vtex / wall_stones001_normal_psd_e8360108.vtex), not local source .tga/.png.',
+ '\t// Add a local court_normal.tga (or extracted stone normal) in this folder before enabling F_NORMAL_MAP + g_flBumpStrength.',
+ '}',
+ '',
+].join('\n')
+fs.writeFileSync(path.join(dir,'court.vmat'),courtVmat)
 

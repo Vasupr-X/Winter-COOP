@@ -1,51 +1,52 @@
 # Winter Coop — Актуальная точка передачи (`dev/r7-trunk`)
 
 - **Единая рабочая основа (`ACTIVE_BASE`):** `dev/r7-trunk` (`main` не изменялся, остаётся на `f38d2b796445f9e38dc33f10aef3b407de8aa69d`).
-- **Статус установки (решение владельца 26.12.2026):** **Package 7 на клиент пока НЕ устанавливать** (установленная сборка владельца подтверждена Codex без изменений, 233/233 SHA-256).
-- **Каталог патча `7052` получен и развёрнут локально** (gitignored `local_vpk_cache/auto-7052-v2/`):
-  - `105 920` путей VPK, `283/283` VMDL (`5 006` секвенций, `4 920` `frame_count`, `4 919` `duration_s`, `1 348` с `events`), `294/298` VPCF + `particle-operator-index.json` (`3 988` операторов) + child-CP `offline.md`, `70/70` звуковых банков (`3 174` событий), `25/25` VMAT арены, `9/9` структурных HUD XML (`panorama_hud_meta.json`), `5 959` предметов, `74` портрета, 8 PNG-листов визуального пилота (`Source2Viewer-CLI 21.2.7894`).
+- **Статус установки (решение владельца 26–27.12.2026):** Установка игровой сборки по-прежнему требует отдельного разрешения владельца (установленная сборка владельца не изменялась, 233/233 SHA-256). Все результаты сохранены и интегрированы в `origin/dev/r7-trunk` (с учётом возможного прекращения удалённого доступа 29 декабря).
+- **Каталог патча `7052` развёрнут локально** (gitignored `local_vpk_cache/auto-7052-v2/`): `105 920` путей VPK, `283/283` VMDL, `294/298` VPCF, `70/70` звуковых банков (`3 174` событий), `25/25` VMAT, `9/9` HUD XML, `5 959` предметов, `74` портрета, 8 PNG-листов пилота.
 
 ---
 
 ## Сводка верификации (строгое разделение 4 уровней)
 
-- **`L1_STATIC`:** **`PASS`** (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`; `L1_MODIFIER_API_CONTRACT`: `205` Lua / `130` модификаторов / `253` записи).
+- **`VMAP Geometry` (`tools/verify_vmap_geometry.ps1 -ExpectedProfile inner_5280`):** **`PASS`** по **перегенерированному** `winter_coliseum.vmap` (`418` элементов, `lighting=A`, `et_tiles=121` `480×480`, `world_bounds=±6144`, `dota_nav_walkable=[-2640..2640]`, `rim_rockwall=4`, `aaa4666_snow_nav_backing=4`, `black_abyss_slabs=5`, `overview=(-6144, 6144, scale=12.0)`).
+- **`L1_STATIC`:** **`PASS`** (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`; `L1_MODIFIER_API_CONTRACT`: `206` Lua / `130` модификаторов / `253` записи).
 - **`L2_MOCK_LUA`:** **`PASS`** (`0 FAIL, 1 WARN [pre-existing 7 legacy wrappers], 90 PASS`, `33/33` Client-VM модификаторов, `236` действий `WinterTestTools`).
 - **Дополнительные наборы:**
-  - `tools/check_ogre_polish.lua`: **`9 PASS, 0 FAIL`** (включая Вариант A Ogre Duo и калибровку `7052`!)
+  - `tools/check_hall_dressing.lua`: **`8 PASS, 0 FAIL`** (все пути верифицированы против `105 920` путей `vpk_paths.txt`, `0` отсутствующих, `0` `frostivus_tree`, 4 асимметричные дуги, `totalObs=68` шаг `<=64.5u`, проходы `minCenterR=1263u / minCardinal=780u / minRim=600u / minInterArc=1905u`, поплиточный анимированный возврат Титана `animate=true`).
+  - `tools/check_ogre_polish.lua`: **`9 PASS, 0 FAIL`**
   - `tools/check_jakiro_razor_polish.lua`: **`10 PASS, 0 FAIL`**
-  - `tools/test_installer.ps1`: **`40 PASS, 0 FAIL`** (включая новый тест `inner_5280_validate_set_and_default_profile`!)
+  - `tools/test_installer.ps1`: **`40 PASS, 0 FAIL`** (включая `inner_5280`)
   - `tools/test_catalog_exporter.ps1`: **`27 PASS, 0 FAIL`**
-  - Повторный аудит всех звуковых строк Lua против `3 174` событий `soundevents_index.json`: **`0` несоответствий**.
-- **Независимое Red-Team ревью (`wc-reviewer`, 2 потока, Round 2, `SAME_FAMILY_FALLBACK`):** оба потока выдали **`APPROVE`** (все 7 найденных в Round 1 `MAJOR` исправлены и перепроверены).
-- **`L3_ENGINE_TECH`:** **`PARTIAL_OFFLINE_COMPLETE`** (офлайн-каталог `auto-7052-v2` + визуальный пилот 8 PNG завершены; живые движковые проверки Этапа B — F6 HUD, `dota_item_wearable` / портреты, CP спорных частиц и 36-проповый PNG-каталог Frostivus — запланированы следующим единым пакетом Codex).
-- **`L4_AUTHOR_PLAYTEST`:** **`PENDING`** (исключительно ручная игровая приёмка владельца; ожидание графических схем владельца для раскладки карты и компоновки UI магазина).
+  - Аудит звуков Lua против `3 174` событий `7052`: **`0` несоответствий**.
+- **Независимое Red-Team ревью (`wc-reviewer`, 2 потока, Round 2, `SAME_FAMILY_FALLBACK`):** оба потока выдали **`APPROVE`** (все `1 CRITICAL + 9 MAJOR` Round 1 исправлены и перепроверены на диске).
+- **`L3_ENGINE_TECH`:** **`PENDING_LOCAL_COMPILE`** — требуется локальная компиляция обновлённого `winter_coliseum.vmap` и `court.vmat` (`resourcecompiler.exe`) + проверка живых `L3`-пунктов (установка сборки только после явного разрешения владельца).
+- **`L4_AUTHOR_PLAYTEST`:** **`PENDING`** — исключительно ручная игровая приёмка владельца.
 
 ---
 
-## Что применено в этом батче (калибровка по фактам патча `7052`)
+## Что завершено и интегрировано в этом батче
 
-1. **Боссы и столкновения (`work/fix-bosses-7052` -> `305332c` + тесты):**
-   - **Ogre Duo:** исправлен отсутствующий у `n_creep_ogre_lrg.vmdl` жест `ACT_DOTA_CAST_ABILITY_2` -> `ACT_DOTA_CAST_ABILITY_1`, скорости воспроизведения откалиброваны от реальных `duration_s` (`1.1s` маг, `2.4s`/`3.7s` брут), несуществующие `Hero_Lich.FrostArmor/FrostNova` заменены на нативные `n_creep_OgreMagi.FrostArmor` и `Ability.FrostNova`.
-   - **Jakiro:** огненная голова переведена с ледяного `jakiro_base_attack.vpcf` на верифицированный `jakiro_base_attack_fire.vpcf`; исправлена инверсия CP1 на `jakiro_dual_breath_fire/ice` (передаётся вектор скорости под `C_INIT_VelocityFromCP`) и на `jakiro_liquid_ice_projectile_attack` (передаётся точка назначения под `C_OP_AttractToControlPoint`).
-   - **Razor / AA / Enigma / Combat / Encounters:** `Hero_razor.Attack` (точный регистр) + привязка **CP1** на `razor_base_attack_impact.vpcf`; удалены мёртвые записи CP5 (`ancient_ice_vortex`) / CP2 (`snowball`, `ice_blast_final`) / CP1 (`enigma_gravity_effect*`); точный регистр `hero_bloodseeker.bloodRage/bloodRite/bloodRite.silence`; привязка **CP1** на `muerta_calling_trail.vpcf`; исправлен путь Tiny stage-0 (`models/heroes/tiny/tiny_01/tiny_01.vmdl`) и звуки `n_creep_golemRock.Death`, `n_creep_warpine.SeedShot.Cast`, `hero_Crystal.frostbite`.
-2. **Герои и Panorama HUD (`work/fix-heroes-hud-7052` -> `3962fcd` + Red-Team фиксы):**
-   - **Lich:** привязка **CP1/CP2** на `lich_chain_frost_frostbound_marker.vpcf`.
-   - **Drow:** дедупликация `tusk_ice_shards_base.vpcf` (23 вместо 69 дублирующих FX) и `hero_Crystal.frostbite`.
-   - **Batrider:** привязка **CP3/CP5** на `batrider_flamebreak_explosion.vpcf` (в обоих местах: `support.lua` и `modes.lua:168`), **CP3** на `batrider_stickynapalm_smoke.vpcf`, дедупликация тройной лужи (2 вместо 3 FX).
-   - **Bounty Hunter:** привязка **CP3** на `bounty_hunter_suriken_impact.vpcf`; пустой `bounty_hunter_track_reward.vpcf` (`max_particles: 0`) заменён на `particles/generic_gameplay/lasthit_coins.vpcf` с привязкой **CP1**.
-   - **Звуки:** `Hero_Juggernaut.BladeDance`, `Hero_Brewmaster.Barrel.Cast`, `Hero_Batrider.Flamebreak`, `Hero_SkeletonKing.Reincarnate`.
-   - **Panorama HUD (`winter.js`):** динамический обход детей `#abilities` + скоуп `#AbilityButton -> #AbilityImage`, ES5-безопасные снимки стилей Лича **по ссылке на панель** (защита от коррупции при свопе слотов), фолбэк `#HealthProgress`, `" 0px"`, нативные `DOTAShowTextTooltip` в `#ShopPanel` (без переделки компоновки!).
-3. **Модульные враги KV `AttachWearables` и установщик `inner_5280` (`work/fix-modular-build-7052` -> `d2e4dec` + Red-Team фикс):**
-   - Добавлены 25 верифицированных в `items_subset.json` (`model_player ~= null`) KV `Creature.AttachWearables` для 6 модульных врагов (`npc_winter_clockwerk`, `npc_winter_tinker`, `npc_winter_ursa`, `npc_winter_hoodwink`, `npc_winter_meepo`, `npc_winter_tiny` — только `497` дерево) с защитой от двойного спавна в `arena.lua` и `meepo.lua` (`arcEnt`).
-   - Исправлен блокер `Package7-L3.json`: `"inner_5280"` добавлен в `ValidateSet` `tools/install_local.ps1` и `tools/gen_handoff.ps1`, выставлен по умолчанию в `tools/build_local_artifacts.ps1` и покрыт тестом в `tools/test_installer.ps1` (`40/40 PASS`).
-4. **Серверные функциональные баги магазина, снежинок и NPC (`work/fix-shop-functional-7052` -> `241e6ee` + Red-Team фиксы):**
-   - `C1`: трекинг `entindex` + скоупированный `Snowflakes.reconcileInventory` (`allowCombine = true` только для `dota_item_combined` / авто-крафта в `economy.lua`, фильтр несокетируемых предметов, безопасная очистка проданных).
-   - `C2`: `passive_amp` больше не умножает геройские снежинки.
-   - `H2/H3`: проверка свободного слота (`0..14`) до списания золота; запрет дубликата Scepter (`HasScepter` + consumed) и скидка.
-   - `H4/H8`: проверка и откат списания золота и `addToStash` в `useMasterService`, замена всех сокетов, сохранение `secondary`, лимит 1×/визит; выровнены сделки Мефистофеля и прогрессивная цена Тимбера (БЗ §15.5–15.6).
-   - `H5/H6`: трансформация `playerStash` в `onGiftAcquired`, проверка `maxSockets` в `socketFromStash`, 14 реальных ключей `sf_<hero>_<n>` в `R7_EXCLUDED`.
-   - `C5/H7/Rule 13`: полный `heroCtx`, `spendGoldSafe`, `tonumber(id)`, и изоляция `pcall` на всех слушателях и циклах магазина в `addon_game_mode.lua`.
-5. **Два исследовательских каталога (черновики под графические схемы владельца — без самовольного утверждения раскладки/UI):**
-   - [docs/MAP_DRESSING_VISUAL_CATALOG.md](docs/MAP_DRESSING_VISUAL_CATALOG.md)
-   - [docs/SHOP_AUDIT_AND_NATIVE_PANORAMA.md](docs/SHOP_AUDIT_AND_NATIVE_PANORAMA.md)
+### 1. Первый полноценный художественный проход по карте `inner_5280` («Древний каменный колизей, переживший множество зим, украшенный к Новому году»)
+- **VMAP PBR-поверхности, освещение и перегенерация карты (`2a2d71c` + Red-Team фиксы):**
+  - [map-generator/build.cjs](files-mentioned-by-the-user-dota/winter_coop/map-generator/build.cjs), [map-generator/frost.cjs](files-mentioned-by-the-user-dota/winter_coop/map-generator/frost.cjs), [materials/wc_frost/court.vmat](files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/materials/wc_frost/court.vmat), [global-light.txt](files-mentioned-by-the-user-dota/winter_coop/map-generator/global-light.txt), [dota-lighting.txt](files-mentioned-by-the-user-dota/winter_coop/map-generator/dota-lighting.txt), [footer.txt](files-mentioned-by-the-user-dota/winter_coop/map-generator/footer.txt), [winter_coliseum.vmap](files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/maps/winter_coliseum.vmap), [tools/build_local_artifacts.ps1](tools/build_local_artifacts.ps1):
+  - `court.vmat` (и `frost.cjs:96-119`, чтобы `-RunMapGen` не затирал!) обновлён с `F_SPECULAR "1"`, `g_flSpecularIntensity "0.650"`, `g_flSpecularBloom "0.050"`, `TextureReflectance`/`Bloom`/`SelfIllumMask`.
+  - Внешнее кольцо, рампы, крылья, стены, контрфорсы, подиум и все 4 комнаты освобождены от плоского перекрытия `court.vmat` и переведены на настоящие Layer-0 PBR-материалы патча `7052` (`snowstrips_blend_000` снег, `mod_dire_coloseum_000` прохладный древний камень, `mod_radiant_coloseum_000` тёплый камень/Западная комната/контрфорсы, `mod_dire_winter_000` тёмный сланец/Восточная комната/стены) при полном сохранении 4 подложек `aaa4666` (`mod_radiant_snow_default_001`) и `court.vmat` на 121 плите Титана.
+  - Исправлен сдвиг азимута света на 30° (`66 330 0` синхронно), подключён `sky_winter_01up.vmat`, добавлен выбор пресетов `--lighting=A|B|C` (по умолчанию **A — Лунный холод + тёплые жаровни**, закреплён в `build_local_artifacts.ps1`), включён глубинный высотный туман в пропасти (`AllowHeightFog "1"`, `HeightFogAdjustment "-240"`), добавлены 5 `env_cubemap`.
+- **Архитектура колизея, 4 асимметричные боевые конструкции и синхронизация со 121 плитой Титана (`b9f2b04` + Red-Team фиксы):**
+  - [winter/hall_dressing_cfg.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/hall_dressing_cfg.lua), [winter/hall.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/hall.lua), [winter/bosses/elder_titan.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/elder_titan.lua), [winter/bosses/titan_floor.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/titan_floor.lua), [tools/check_hall_dressing.lua](tools/check_hall_dressing.lua):
+  - 4 асимметричные изогнутые непроходимые каменные конструкции в разных секторах (`nw_bastion` 991u, `ne_crescent` 737u, `se_rampart` 852u, `sw_ruin` 553u; видимая высота `135–180u`; шаг `point_simple_obstruction` `<=64u`, `block_fow=0`, всего `68` препятствий в отдельном списке `H.combatBlocks`), группы заснеженных елей у концов дуг, одиночные ели, валуны и обломки колонн (с гарантированными широкими проходами и без `frostivus_tree.vmdl`).
+  - Поплиточная синхронизация с Elder Titan: `Hall.onTileCollapsed(i, j)` скрывает пропы/коллизии на упавшей плите, а `Hall.onTileRestored(i, j)` возвращает их **ровно в момент завершения подъёма конкретной плиты** (`titan_floor.lua` `onTileSettled`, `u >= 1`), без зависания пропов над открытой пропастью!
+  - Индивидуальное оформление всех помещений и периметра: 56 разнообразных контрфорсов, 4 арки/ворота, Стартовый зал с 4 постаментами и приподнятыми подарками (`+45.325*scale`), Северный подиум с троном Старого Года (жаровни ровно на ступени `Z=9`), Западная торговая комната (тёплый купеческий рынок) и Восточная торговая комната (древнее святилище Frostivus), угловые зимние виды.
+
+### 2. Параллельное укрепление магазина, снежинок, героев, боссов и ИИ
+- **Магазин и `H9` `roomy_backpack` (`13d2c93` + Red-Team фиксы):** активные/закрытые слоты рюкзака `0..(5+extra)` в `snowflakes.lua` + `common_gifts.lua`, защита от дубликата Shard (`heroHasShard`), полнота `copyHeroCtx`, единая проверка `ownsScepter`, `pcall`-изоляция слушателей `ui_sync.lua`, точный фильтр вардов и безопасный фолбэк пустого пула.
+- **46 персональных снежинок `C3`, оставшиеся FX/SFX `7052` и `HordeAI` (`ecfbcdd` + Red-Team фиксы):**
+  - Подключены 46 реальных ключей `sf_<hero>_<n>` у Lich (`lich_8` откалиброван как суммарный % за 5с), Drow, Juggernaut, Bounty Hunter (`bounty_hunter_4` работает и без Scepter, `bounty_hunter_6` масштабирует все 3 яда через `CustomTransmitterData`), Io и Batrider (`batrider_13/14` и на боссах, и на обычных врагах), со строгой Client-VM защитой `IsServer()` во всех `sfStat`.
+  - Откалиброваны `blastBat`/`oilSmoke` в `synthesis.lua`, `PATTACH_POINT_FOLLOW` в `second_lich.lua`/`hunter.lua`, парный `StopSoundOn` в `combat.lua`, добавлены звуки спавна/атаки `Hero_Furion.TreantSpawn` / `Furion_Treant.Attack` для оживших энтов `treant_cis` в `bosses/treant.lua`.
+  - В `winter/ai/horde_ai.lua` добавлен обход непроходимых каменных препятствий (`GridNav:IsTraversable` + `pickWalkableOffset` + безопасный фолбэк в атаку).
+
+---
+
+## Открытые документы для владельца
+- [docs/MAP_DRESSING_VISUAL_CATALOG.md](docs/MAP_DRESSING_VISUAL_CATALOG.md) — каталог ресурсов и 3 варианта освещения (`A` применена по умолчанию; `B`/`C` переключаются флагом `--lighting=B|C`).
+- [docs/SHOP_AUDIT_AND_NATIVE_PANORAMA.md](docs/SHOP_AUDIT_AND_NATIVE_PANORAMA.md) — 6 открытых вопросов по компоновке/UX магазина для графической схемы владельца.

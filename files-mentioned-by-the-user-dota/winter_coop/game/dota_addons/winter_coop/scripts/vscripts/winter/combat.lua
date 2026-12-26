@@ -29,12 +29,13 @@ local art={portal="particles/items2_fx/teleport_start.vpcf",spirit=mu.."run_mode
  callingIndicator="particles/units/heroes/hero_muerta/muerta_calling_aoe_indicator.vpcf",
  spawn="particles/items2_fx/teleport_end.vpcf"}
 local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
  if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or pid==nil or pid<0 then return 0 end
  local ok,sf=pcall(require,"winter.snowflakes")
  if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
- local pid=h:GetPlayerOwnerID()
- if pid==nil or pid<0 then return 0 end
- local okV,val=pcall(sf.getStat,pid,key)
+ local okV,val=pcall(sf.getStat,pid,key,h)
  if not okV or type(val)~="number" then return 0 end
  return val
 end
@@ -94,7 +95,10 @@ function modifier_wc_frozen:OnIntervalThink()
  local u=self:GetParent()
  local t=math.min(self.stop,GameRules:GetGameTime())
  if t>self.last and u:IsAlive() then
-  u:Heal(u:GetMaxHealth()*(require("winter.second_cfg").lich.regen+sfStat(self:GetCaster(),"lich_8"))*.01*(t-self.last),self:GetAbility())
+  local cfgLich=require("winter.second_cfg").lich
+  local dur=math.max(0.1,cfgLich.ice or 5)
+  local totalPct=(cfgLich.regen or 5)*dur+sfStat(self:GetCaster(),"lich_8")
+  u:Heal(u:GetMaxHealth()*(totalPct/dur)*0.01*(t-self.last),self:GetAbility())
   self.last=t
  end
 end

@@ -680,6 +680,18 @@ function F.bind(st)
   support=function(self,p) return F.support(self.state,p) end,
  }
 end
+local function notifyTileSettled(t,st)
+ local stateCb=st and st.onTileSettled
+ if type(stateCb)=="function" then
+  local ok,err=pcall(stateCb,t,st)
+  if not ok then print("[WC][ET] st.onTileSettled error: "..tostring(err)) end
+ end
+ local modCb=F.onTileSettled
+ if type(modCb)=="function" and modCb~=stateCb then
+  local ok,err=pcall(modCb,t,st)
+  if not ok then print("[WC][ET] Floor.onTileSettled error: "..tostring(err)) end
+ end
+end
 -- One transaction for the whole field. No phase/age/percentage policy here.
 function F.restoreAll(m,st,opts)
  local restored=0
@@ -720,6 +732,7 @@ function F.restoreAll(m,st,opts)
      t.rise=nil
      t.hidden=nil
      t.state="solid"
+     notifyTileSettled(t,st)
     end
    end
   else
@@ -858,6 +871,7 @@ function F.tick(m,st)
       t.state="solid"
      end
      bumpRevision(st)
+     notifyTileSettled(t,st)
     else
      t.brush:SetAbsOrigin(Vector(t.home.x,t.home.y,z))
     end

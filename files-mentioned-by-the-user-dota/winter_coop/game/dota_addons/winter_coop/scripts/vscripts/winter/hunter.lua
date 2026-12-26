@@ -2,12 +2,13 @@ local X=require("winter.pack_common")
 local C=require("winter.third_cfg")
 local B={}
 local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
  if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or pid==nil or pid<0 then return 0 end
  local ok,sf=pcall(require,"winter.snowflakes")
  if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
- local pid=h:GetPlayerOwnerID()
- if pid==nil or pid<0 then return 0 end
- local okV,val=pcall(sf.getStat,pid,key)
+ local okV,val=pcall(sf.getStat,pid,key,h)
  if not okV or type(val)~="number" then return 0 end
  return val
 end
@@ -317,22 +318,27 @@ local function applyPoisonMod(u,caster,a,modName,countVal,extraKv)
  if mod and mod.SetStackCount then mod:SetStackCount(stacks) end
  return mod
 end
-local function jin(m,u,a)
+local function jin(m,u,a,fromAttack)
  if not u.wcPractice then pay(m,u,a:GetSpecialValueFor("gold_steal"),"jinada") end
+ if fromAttack and X.live(u) then
+  local jinBonus=sfStat(m.h,"bounty_hunter_4")
+  if jinBonus>0 then X.hurt(m.h,a,u,jinBonus,true) end
+ end
  if m.on[2]~=1 or not X.live(u) then return end
  local count={0,0,0}
  for _,i in ipairs(B.getMix(m)) do count[i]=count[i]+1 end
  -- Apply each poison color in the active 3-slot mix with its exact current count (never inflates past the 3-slot cap).
+ local effMult=1+sfStat(m.h,"bounty_hunter_6")/100
  if count[1]>0 then
   local avgAtk=(m.h.GetAverageTrueAttackDamage and m.h:GetAverageTrueAttackDamage(u)) or 0
-  local dmgPerStack=(tonumber(avgAtk) or 0)*0.20*(1+sfStat(m.h,"bounty_hunter_6")/100)
-  applyPoisonMod(u,m.h,a,"modifier_wc_poison_dot",count[1],{dmg_per_stack=dmgPerStack})
+  local dmgPerStack=(tonumber(avgAtk) or 0)*0.20*effMult
+  applyPoisonMod(u,m.h,a,"modifier_wc_poison_dot",count[1],{dmg_per_stack=dmgPerStack,eff_mult=effMult})
  end
  if count[2]>0 then
-  applyPoisonMod(u,m.h,a,"modifier_wc_poison_slow",count[2],nil)
+  applyPoisonMod(u,m.h,a,"modifier_wc_poison_slow",count[2],{eff_mult=effMult})
  end
  if count[3]>0 then
-  applyPoisonMod(u,m.h,a,"modifier_wc_poison_vuln",count[3],nil)
+  applyPoisonMod(u,m.h,a,"modifier_wc_poison_vuln",count[3],{eff_mult=effMult})
  end
  m:record(2,u)
 end
@@ -359,7 +365,7 @@ function B.landed(m,e)
  m.jinPending=nil
  if j.a:IsCooldownReady() and not j.enabled then return end
  mark(m,e.target)
- jin(m,e.target,j.a)
+ jin(m,e.target,j.a,true)
  if not X.live(e.target) then B.kill(m,e.target) end
 end
 function B.walk(m)

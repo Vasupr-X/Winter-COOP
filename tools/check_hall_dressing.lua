@@ -220,11 +220,11 @@ check("four_asymmetric_arcs_height_and_collision", function()
   assert(st.segmentCount >= 3, st.id .. " must have >= 3 wall segments")
   assert(st.minVisHeight >= 135 and st.maxVisHeight <= 195,
    string.format("%s visible height [%.1f, %.1f] outside [135, 195]", st.id, st.minVisHeight, st.maxVisHeight))
-  -- Check consecutive obstruction spacing <= 128u and block_fow == 0
+  -- Check consecutive obstruction spacing <= 64.5u and block_fow == 0
   for i = 2, #st.obstructionPoints do
    local a, b = st.obstructionPoints[i - 1], st.obstructionPoints[i]
    local gap = dist2D(a.x, a.y, b.x, b.y)
-   assert(gap <= 128.0, string.format("%s obstruction gap %.1f > 128u", st.id, gap))
+   assert(gap <= 64.5, string.format("%s obstruction gap %.1f > 64.5u", st.id, gap))
   end
   assert(#st.obstructionPoints >= 4, st.id .. " has too few obstructions: " .. #st.obstructionPoints)
   lens[#lens + 1] = st.arcLength
@@ -322,13 +322,16 @@ check("room_identities_throne_and_present_lift", function()
   "Outer buttresses missing varied non-repetitive dressing")
  assert(byZone.vista and byZone.vista.villageTower and byZone.vista.villageHouse,
   "Outer corner vistas missing snow village silhouettes")
- -- Present Z lift check: present_centered pivot min.z = -45.325 must rest ON floor (z >= 30 above room floor)
+ -- Present Z lift check: present_centered pivot min.z = -45.325 must rest ON floor (z > 30 above room floor; South lower pitZ=-96)
  local checkedGifts = 0
  for _, dp in ipairs(Hall.dressingProps) do
   if dp.key == "gift" then
    local expectedLift = 45.325 * dp.scale
-   assert(dp.origin.z >= expectedLift - 100 and dp.origin.z > (dp.zone == "south_hall" and -70 or 20),
-    "Gift prop Z looks un-lifted (" .. dp.zone .. " z=" .. dp.origin.z .. ")")
+   local isSouthLower = dp.zone == "south_hall" and dp.origin.y <= -4800
+   local baseZ = isSouthLower and -96 or (dp.zone == "south_hall" and 4 or 0)
+   local minZ = isSouthLower and -70 or 30
+   assert(dp.origin.z >= baseZ + expectedLift - 1 and dp.origin.z > minZ,
+    string.format("Gift prop Z looks un-lifted (%s y=%.1f z=%.2f base=%d lift=%.2f)", dp.zone, dp.origin.y, dp.origin.z, baseZ, expectedLift))
    checkedGifts = checkedGifts + 1
   end
  end
@@ -435,25 +438,42 @@ check("et_121_tile_collapse_and_restore", function()
  assert(#env.obstructions == obsCountBeforeSecond, "Second onTilesRestored must NOT spawn duplicate obstructions")
 end)
 
--- 7. Live elder_titan.lua pcall hook integration against Floor.drop & Floor.restoreAll
+-- 7. Live elder_titan.lua pcall hook integration against Floor.drop & Floor.restoreAll (sync + animated per-tile)
 check("elder_titan_floor_hooks_pcall", function()
  local ET = require("winter.bosses.elder_titan")
  local Floor = require("winter.bosses.titan_floor")
  assert(Floor._wcHallHooked == true, "elder_titan.lua must hook Floor.drop / Floor.restoreAll")
- local b
- for _, bucket in pairs(Hall.tileProps) do
-  if #bucket.props > 0 and #bucket.obstructions > 0 then b = bucket break end
+ local b1, b2
+ local sortedKeys = {}
+ for k in pairs(Hall.tileProps) do sortedKeys[#sortedKeys + 1] = k end
+ table.sort(sortedKeys)
+ for _, k in ipairs(sortedKeys) do
+  local bucket = Hall.tileProps[k]
+  if #bucket.props > 0 and #bucket.obstructions > 0 then
+   if not b1 then
+    b1 = bucket
+   elseif dist2D(b1.i * 480, b1.j * 480, bucket.i * 480, bucket.j * 480) >= 960 then
+    b2 = bucket
+    break
+   end
+  end
  end
- assert(b ~= nil)
- local tid = "et_tile_" .. b.i .. "_" .. b.j
- local fakeBrush = makeEnt("func_brush", { targetname = tid, origin = mkVec(b.i * 480, b.j * 480, -168) })
- local tile = {
-  id = tid, gx = b.i, gy = b.j,
-  center = mkVec(b.i * 480, b.j * 480, -128),
-  home = mkVec(b.i * 480, b.j * 480, -168),
-  halfSize = 240, brush = fakeBrush, destructible = true, collapsed = false, state = "solid",
- }
+ assert(b1 ~= nil and b2 ~= nil, "Need 2 populated combat tiles >= 960u apart for animated restore test")
+ local function makeTile(b)
+  local tid = "et_tile_" .. b.i .. "_" .. b.j
+  local fakeBrush = makeEnt("func_brush", { targetname = tid, origin = mkVec(b.i * 480, b.j * 480, -168) })
+  return tid, {
+   id = tid, gx = b.i, gy = b.j,
+   center = mkVec(b.i * 480, b.j * 480, -128),
+   home = mkVec(b.i * 480, b.j * 480, -168),
+   halfSize = 240, brush = fakeBrush, destructible = true, collapsed = false, state = "solid",
+  }
+ end
+ local tid1, t1 = makeTile(b1)
+ local tid2, t2 = makeTile(b2)
+ local k1, k2 = b1.i .. "_" .. b1.j, b2.i .. "_" .. b2.j
  local fakeMgr = {
+  team = {},
   world = { setUnavailableZone = function() end },
   objects = { registerHazard = function() end, removeHazard = function() end },
  }
@@ -463,27 +483,93 @@ check("elder_titan_floor_hooks_pcall", function()
   GetAbsOrigin = function() return mkVec(0, 0, -128) end,
  }
  local st = {
-  boss = fakeBoss, center = mkVec(0, 0, -128), tiles = { [tid] = tile },
-  cfg = ET.CFG, closed = false, inside = ET.isInsideTile,
+  boss = fakeBoss, center = mkVec(0, 0, -128), tiles = { [tid1] = t1, [tid2] = t2 },
+  cfg = ET.CFG, closed = false, inside = ET.isInsideTile, falls = {},
  }
- local dropped = Floor.drop(fakeMgr, st, tile)
+ local dropped = Floor.drop(fakeMgr, st, t1)
  assert(dropped == true, "Floor.drop should succeed on populated combat tile")
- assert(Hall.collapsedTiles[b.i .. "_" .. b.j] == true, "Floor.drop must invoke Hall.onTileCollapsed(i, j)")
- assert(b.props[1].ent:HasNoDraw(), "Prop should be hidden via ET Floor.drop hook")
+ assert(Hall.collapsedTiles[k1] == true, "Floor.drop must invoke Hall.onTileCollapsed(i, j)")
+ assert(b1.props[1].ent:HasNoDraw(), "Prop should be hidden via ET Floor.drop hook")
 
+ -- Synchronous restore (animate = false) restores immediately
  local restored = Floor.restoreAll(fakeMgr, st, { animate = false })
  assert(restored == 1, "Floor.restoreAll should restore 1 tile")
- assert(Hall.collapsedTiles[b.i .. "_" .. b.j] == nil, "Floor.restoreAll must invoke Hall.onTilesRestored()")
- assert(not b.props[1].ent:HasNoDraw(), "Prop should be visible via ET Floor.restoreAll hook")
+ assert(Hall.collapsedTiles[k1] == nil, "Floor.restoreAll(animate=false) must invoke Hall.onTilesRestored()")
+ assert(not b1.props[1].ent:HasNoDraw(), "Prop should be visible via ET Floor.restoreAll(animate=false) hook")
 
- -- Confirm pcall isolation if Hall.onTileCollapsed throws
+ -- Animated restore (animate = true): props stay hidden while rising and restore per-tile ONLY when settled (u >= 1)
+ env.gameTime = 10.0
+ assert(Floor.drop(fakeMgr, st, t1) == true)
+ assert(Floor.drop(fakeMgr, st, t2) == true)
+ assert(Hall.collapsedTiles[k1] == true and Hall.collapsedTiles[k2] == true)
+ assert(b1.props[1].ent:HasNoDraw() and b2.props[1].ent:HasNoDraw())
+ local animRestored = Floor.restoreAll(fakeMgr, st, { animate = true, origin = t1.center })
+ assert(animRestored == 2, "Animated Floor.restoreAll should queue 2 tiles")
+ assert(t1.rise ~= nil and t2.rise ~= nil and t2.rise.startAt > t1.rise.startAt,
+  "Tiles at different distances must settle at staggered times")
+ assert(Hall.collapsedTiles[k1] == true and Hall.collapsedTiles[k2] == true,
+  "Animated Floor.restoreAll must NOT restore Hall tiles synchronously at t=0")
+ assert(b1.props[1].ent:HasNoDraw() and b1.props[1].ent:GetAbsOrigin().z == -1800,
+  "Tile 1 props must stay hidden at t=0")
+ assert(b2.props[1].ent:HasNoDraw() and b2.props[1].ent:GetAbsOrigin().z == -1800,
+  "Tile 2 props must stay hidden at t=0")
+
+ -- Mid-rise (t=10.4): both still rising -> both still hidden
+ env.gameTime = 10.4
+ Floor.tick(fakeMgr, st)
+ assert(Hall.collapsedTiles[k1] == true and Hall.collapsedTiles[k2] == true,
+  "Props must remain hidden while tiles are mid-rise")
+ assert(b1.props[1].ent:HasNoDraw() and b2.props[1].ent:HasNoDraw())
+
+ -- Tile 1 settled (t=10.85, dur=0.80), tile 2 still rising
+ env.gameTime = 10.85
+ Floor.tick(fakeMgr, st)
+ assert(t1.rise == nil and t2.rise ~= nil, "Expected tile 1 settled while tile 2 still rising")
+ assert(Hall.collapsedTiles[k1] == nil, "Tile 1 must restore immediately when settled")
+ assert(not b1.props[1].ent:HasNoDraw() and b1.props[1].ent:GetAbsOrigin().z == b1.props[1].homeOrigin.z,
+  "Tile 1 prop must return to homeOrigin when settled")
+ assert(b1.obstructions[1].ent ~= nil and not b1.obstructions[1].ent:IsNull(),
+  "Tile 1 obstruction must respawn when settled")
+ assert(Hall.collapsedTiles[k2] == true, "Tile 2 must remain collapsed while still rising")
+ assert(b2.props[1].ent:HasNoDraw() and b2.props[1].ent:GetAbsOrigin().z == -1800,
+  "Tile 2 prop must remain hidden while still rising")
+ assert(b2.obstructions[1].ent == nil, "Tile 2 obstruction must stay removed while still rising")
+ assert(Hall.onTileRestored(b1.i, b1.j) == 0, "Hall.onTileRestored must be idempotent")
+
+ -- Tile 2 settled (t=11.60)
+ env.gameTime = 11.60
+ Floor.tick(fakeMgr, st)
+ assert(t2.rise == nil, "Expected tile 2 settled")
+ assert(Hall.collapsedTiles[k2] == nil, "Tile 2 must restore when settled")
+ assert(not b2.props[1].ent:HasNoDraw() and b2.props[1].ent:GetAbsOrigin().z == b2.props[1].homeOrigin.z)
+ assert(b2.obstructions[1].ent ~= nil and not b2.obstructions[1].ent:IsNull())
+
+ -- Floor.clear() mid-rise restores all remaining collapsed tiles immediately
+ env.gameTime = 20.0
+ assert(Floor.drop(fakeMgr, st, t1) == true)
+ Floor.restoreAll(fakeMgr, st, { animate = true, origin = t1.center })
+ assert(Hall.collapsedTiles[k1] == true)
+ Floor.clear(fakeMgr, st)
+ assert(Hall.collapsedTiles[k1] == nil and not b1.props[1].ent:HasNoDraw(),
+  "Floor.clear() must immediately restore remaining rising Hall tiles")
+
+ -- Confirm pcall isolation if Hall.onTileCollapsed or Hall.onTileRestored throws
  local origCollapse = Hall.onTileCollapsed
- tile.collapsed = false
- tile.state = "solid"
- Hall.onTileCollapsed = function() error("injected hall error") end
- local okDrop, resDrop = pcall(Floor.drop, fakeMgr, st, tile)
+ local origTileRestore = Hall.onTileRestored
+ t1.collapsed = false
+ t1.state = "solid"
+ Hall.onTileCollapsed = function() error("injected hall collapse error") end
+ local okDrop, resDrop = pcall(Floor.drop, fakeMgr, st, t1)
  Hall.onTileCollapsed = origCollapse
  assert(okDrop and resDrop == true, "ET Floor.drop must stay safe via pcall if Hall throws")
+
+ env.gameTime = 30.0
+ Floor.restoreAll(fakeMgr, st, { animate = true, origin = t1.center })
+ Hall.onTileRestored = function() error("injected hall tile restore error") end
+ env.gameTime = 31.0
+ local okTick = pcall(Floor.tick, fakeMgr, st)
+ Hall.onTileRestored = origTileRestore
+ assert(okTick, "Floor.tick must stay safe via pcall if Hall.onTileRestored throws")
  Floor.restoreAll(fakeMgr, st, { animate = false })
 end)
 

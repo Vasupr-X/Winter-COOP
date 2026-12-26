@@ -728,7 +728,7 @@ try {
             $nodeArgs = @($scriptAbs, "--profile=$GeometryProfile")
             $cmdStr = "node $script:WcMapGenDir/$scriptName --profile=$GeometryProfile"
             Write-Output "[INFO] Running: $cmdStr"
-            $res = Invoke-ToolProcess $nodeExePath $nodeArgs $mapGenAbsDir @("WC_ABYSS_MAT", "WC_MAP_PROFILE")
+            $res = Invoke-ToolProcess $nodeExePath $nodeArgs $mapGenAbsDir @("WC_ABYSS_MAT", "WC_MAP_PROFILE", "WC_LIGHTING_PRESET")
             $commandsExecuted.Add($cmdStr)
             $compileExitCodes["node:$scriptName"] = $res.exit_code
             if ($res.stdout) { Write-Output $res.stdout }

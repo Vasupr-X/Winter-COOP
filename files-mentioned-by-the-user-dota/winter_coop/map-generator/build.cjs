@@ -218,21 +218,21 @@ let ang=0,k=Math.SQRT2-1;
 function xy(x,y){return [x*Math.cos(ang)-y*Math.sin(ang),x*Math.sin(ang)+y*Math.cos(ang)]}
 // HARD INVARIANT: verify_vmap_geometry.ps1 requires >= 4 single-material aaa4666 backing slabs using mod_radiant_snow_default_001.vmat.
 const snowBacking='mod_radiant_snow_default_001';
-// Verified PBR winter/colosseum materials (all present in mats.txt; normal/specular verified in arena_vmat_meta_s2v.json where noted).
-const snow='mod_radiant_winter_000';           // F_NORMAL_MAP, F_SPECULAR, F_WORLDSPACE_UVS
-const snowDrifts='snowstrips_blend_000';       // F_NORMAL_MAP, F_PARALLAX_MAP_ON_3, F_SPECULAR, F_WORLDSPACE_UVS (Layer 0 = bright snow strips)
-const pave='mod_radiant_winter_path_000';      // F_NORMAL_MAP, F_PARALLAX_MAP_ON_3, F_SPECULAR, F_TINT_MASK, F_WORLDSPACE_UVS
-const direWinter='mod_dire_winter_000';        // F_NORMAL_MAP, F_SPECULAR, F_WORLDSPACE_UVS (Layer 0 = dark slate rock)
-const ice='mod_riverbed_ice_000';              // F_SPECULAR, F_WORLDSPACE_UVS (Layer 0 = stone_path007; frost accent)
-const colosseumStone='mod_dire_coloseum_000';  // F_NORMAL_MAP, F_SPECULAR, F_TINT_MASK, F_WORLDSPACE_UVS (warm-grey weathered stone)
-const radiantColosseum='mod_radiant_coloseum_000'; // F_NORMAL_MAP, F_SPECULAR, F_TINT_MASK, F_WORLDSPACE_UVS (warmer sandstone buttresses/accents)
+// Verified Layer-0 PBR winter/colosseum materials (mesh.txt has no vertex-blend stream, so multiblend.vfx renders 100% Layer 0).
+// All paths verified in mats.txt; Layer-0 metadata verified in arena_vmat_meta_s2v.json where noted.
+const snow='snowstrips_blend_000';               // Layer 0 = snowstrips_directional_00 (F_NORMAL_MAP, F_PARALLAX_MAP_ON_3, F_SPECULAR, F_WORLDSPACE_UVS)
+const snowDrifts='snowstrips_blend_000';         // Layer 0 = snowstrips_directional_00 (bright snow caps & contrast inlays)
+const pave='mod_dire_coloseum_000';              // Layer 0 = rocky_01 cool weathered stone (F_NORMAL_MAP, F_SPECULAR, F_TINT_MASK, bump=1.5)
+const darkSlate='mod_dire_winter_000';           // Layer 0 = cliff_wall002 dark winter rock (F_NORMAL_MAP, F_SPECULAR, F_WORLDSPACE_UVS, bump=1.0)
+const colosseumStone='mod_dire_coloseum_000';    // Layer 0 = rocky_01 cool weathered stone (alias matching pave)
+const radiantColosseum='mod_radiant_coloseum_000'; // Layer 0 = rocky_01 warmer sandstone (F_NORMAL_MAP, F_SPECULAR, F_TINT_MASK, bump=1.5)
 const rock='mod_dire_temple_000_nowalk';
-const rim='mod_dire_rockwall_000';             // F_NORMAL_MAP, F_SPECULAR, F_WORLDSPACE_UVS (HARD INVARIANT on 4 rim slabs)
-const trim='mod_radiant_temple_001b';
-const tile='stone_path008_winter';
+const rim='mod_dire_rockwall_000';               // Layer 0 = cliff_wall002 (F_NORMAL_MAP, F_SPECULAR; HARD INVARIANT on 4 rim slabs)
+const trim='mod_radiant_temple_001b';            // present in mats.txt (UNVERIFIED in arena_vmat_meta_s2v.json)
+const tile='stone_path008_winter';               // present in mats.txt (UNVERIFIED in arena_vmat_meta_s2v.json)
 const abyssMat=process.env.WC_ABYSS_MAT||'materials/models/solids/black.vmat';
 if(!abyssMat.startsWith('materials/wc_frost/')&&!matSet.has(abyssMat))throw Error(abyssMat);
-for(const [kName,vMat] of Object.entries({snowBacking,snow,snowDrifts,pave,direWinter,ice,colosseumStone,radiantColosseum,rock,rim,trim,tile})){
+for(const [kName,vMat] of Object.entries({snowBacking,snow,snowDrifts,pave,darkSlate,colosseumStone,radiantColosseum,rock,rim,trim,tile})){
  const mp='materials/blends/'+vMat+'.vmat';
  if(!matSet.has(mp))throw Error('Missing material for '+kName+': '+mp);
 }
@@ -313,12 +313,12 @@ for(let i=0;i<8;i+=2){
   const wing=(x0,x1,y0,y1,z,h,m,skipBack=false)=>slab(side<0?-x1:x0,side<0?-x0:x1,y0,y1,z,h,m,side<0?-x1:x0,side<0?-x0:x1,h,false,false,skipBack);
   const a=side<0?-(4000+S):doorway,b=side<0?-doorway:4000+S;
   slab(a,b,4000+S,5000+S,-200,0,snow,side<0?-(5000+S):a,side<0?b:5000+S);
-  // Subtle non-blocking +2u surface accents on outer wings (kept strictly inside trapezoid outer edge x <= y0).
-  wing(doorway+120,4600+S,4680+S,4960+S,0,2,snowDrifts,true);
-  const wingAccent=(north||east)?ice:colosseumStone;
+  // Subtle non-blocking +2u surface accents on outer wings (kept strictly inside trapezoid outer edge x <= y0, trimmed clear of buttresses at y0=4940+S).
+  wing(doorway+120,4600+S,4680+S,4940+S,0,2,snowDrifts,true);
+  const wingAccent=(north||east)?darkSlate:colosseumStone;
   wing(doorway+360,doorway+1320,4200+S,4560+S,0,2,wingAccent,true);
-  // Ancient colosseum perimeter wall + snowdrift cap.
-  wing(doorway,5144+S,5000+S,5288+S,-200,480,colosseumStone,true);
+  // Ancient colosseum perimeter wall (dark slate winter cliff rock) + snowdrift cap.
+  wing(doorway,5144+S,5000+S,5288+S,-200,480,darkSlate,true);
   wing(doorway,5144+S,4992+S,5297+S,480,512,snowDrifts,true);
   // Buttresses use warmer sandstone colosseum stone for contrast against the outer wall curtain.
   for(let x=doorway+240;x<4900+S;x+=520){
@@ -330,30 +330,30 @@ for(let i=0;i<8;i+=2){
   wing(560,doorway,3980+S,4210+S,340,361,snowDrifts,true);
  }
  const w=start?1280:1000,end=(start?5900:5560)+S;
- // Room floors: North=colosseum stone, West=warm winter path+sandstone inlay, East=dark dire winter slate+frost inlay, South=winter path.
- const roomFloorMat=west?pave:(east?direWinter:(north?colosseumStone:pave));
+ // Room floors: North=cool weathered stone (pave)+dais tile/trim, West=warm sandstone (radiantColosseum)+cool stone inlay, East=dark winter cliff rock (darkSlate)+snow contrast inlay, South=pave+tile.
+ const roomFloorMat=west?radiantColosseum:(east?darkSlate:pave);
  if(north){
   for(let j=0;j<4;j++)slab(-535+j*35,535-j*35,4680+S+j*50,5460+S-j*25,0,9+j*9,j%2?trim:tile);
   slab(-560,560,3980+S,4210+S,0,2,radiantColosseum,undefined,undefined,2,false,false,true);
  }
  slab(-w,w,4000+S,end,-200,start?-96:0,roomFloorMat);
  if(west){
-  slab(-560,560,3980+S,4210+S,0,2,radiantColosseum,undefined,undefined,2,false,false,true);
-  slab(-760,760,4260+S,5280+S,0,2,radiantColosseum,undefined,undefined,2,false,false,true);
+  slab(-560,560,3980+S,4210+S,0,2,pave,undefined,undefined,2,false,false,true);
+  slab(-760,760,4260+S,5280+S,0,2,pave,undefined,undefined,2,false,false,true);
  }
  if(east){
   slab(-560,560,3980+S,4210+S,0,2,colosseumStone,undefined,undefined,2,false,false,true);
-  slab(-720,720,4300+S,5240+S,0,2,ice,undefined,undefined,2,false,false,true);
+  slab(-720,720,4300+S,5240+S,0,2,snowDrifts,undefined,undefined,2,false,false,true);
  }
  if(start){
  slab(-w,w,4000+S,4650+S,-108,4,tile);
- for(let j=0;j<6;j++)slab(-1280,1280,4650+S+j*64,4714+S+j*64,-120,-10-j*14,j%2?colosseumStone:pave);
+ for(let j=0;j<6;j++)slab(-1280,1280,4650+S+j*64,4714+S+j*64,-120,-10-j*14,j%2?darkSlate:pave);
  for(let x of [-1280,997])slab(x,x+283,5050+S,end,-96,-91,snowDrifts);
  for(let x of [-1200,792])slab(x,x+408,4040+S,4649+S,4,9,snowDrifts);
  for(let x of [-420,-140,140,420]){slab(x-108,x+108,4300+S,4516+S,4,11,trim);slab(x-88,x+88,4320+S,4496+S,11,16,snowDrifts)}
  }
- for(let sign of [-1,1]){let x=sign*(w+108);slab(x-108,x+108,4210+S,end,-200,340,colosseumStone,x-108,x+108,340,false,false,true);slab(x-110,x+110,4210+S,end,340,361,snowDrifts,x-110,x+110,361,false,false,true)}
- slab(-w-210,w+210,end,end+240,-200,start?150:410,colosseumStone,-w-210,w+210,start?150:410,false,false,true);
+ for(let sign of [-1,1]){let x=sign*(w+108);slab(x-108,x+108,4210+S,end,-200,340,darkSlate,x-108,x+108,340,false,false,true);slab(x-110,x+110,4210+S,end,340,361,snowDrifts,x-110,x+110,361,false,false,true)}
+ slab(-w-210,w+210,end,end+240,-200,start?150:410,darkSlate,-w-210,w+210,start?150:410,false,false,true);
  slab(-w-210,w+210,end,end+240,start?150:410,start?169:436,snowDrifts,-w-210,w+210,start?169:436,false,false,true);
 }
 // 5 env_cubemap entities (confirmed in core/lights.fgd): center arena + 4 outer rooms.

@@ -132,12 +132,26 @@ local function notifyHallTileCollapsed(t)
   if not ok then print("[WC][ET] Hall.onTileCollapsed error: "..tostring(err)) end
  end
 end
+local function notifyHallTileRestored(t)
+ if not t or t.gx==nil or t.gy==nil then return end
+ local hall=getHall()
+ if hall and hall.onTileRestored then
+  local ok,err=pcall(hall.onTileRestored,t.gx,t.gy)
+  if not ok then print("[WC][ET] Hall.onTileRestored error: "..tostring(err)) end
+ end
+end
 local function notifyHallTilesRestored()
  local hall=getHall()
  if hall and hall.onTilesRestored then
   local ok,err=pcall(hall.onTilesRestored)
   if not ok then print("[WC][ET] Hall.onTilesRestored error: "..tostring(err)) end
  end
+end
+local function hasRisingTiles(st)
+ for _,t in pairs((st and st.tiles) or {}) do
+  if t.rise~=nil or t.state=="rising" then return true end
+ end
+ return false
 end
 local function ensureFloorHallHooks()
  if not Floor or Floor._wcHallHooked then return end
@@ -156,11 +170,25 @@ local function ensureFloorHallHooks()
  local rawRestoreAll=Floor.restoreAll
  if rawRestoreAll then
   Floor.restoreAll=function(m,st,opts)
+   local animate=type(opts)=="table" and opts.animate==true
    local restored=rawRestoreAll(m,st,opts)
-   if st then st.lastKnownOpenTiles=0 end
-   notifyHallTilesRestored()
+   if not animate then
+    if st then st.lastKnownOpenTiles=0 end
+    notifyHallTilesRestored()
+   elseif not hasRisingTiles(st) then
+    if st then st.lastKnownOpenTiles=0 end
+    notifyHallTilesRestored()
+   end
    return restored
   end
+ end
+ local rawSettled=Floor.onTileSettled
+ Floor.onTileSettled=function(t,st)
+  if type(rawSettled)=="function" then
+   local ok,err=pcall(rawSettled,t,st)
+   if not ok then print("[WC][ET] raw onTileSettled error: "..tostring(err)) end
+  end
+  notifyHallTileRestored(t)
  end
 end
 ensureFloorHallHooks()
@@ -803,10 +831,12 @@ local function frame(st)
  Floor.tick(st.manager,st)
  if st.floorRevision~=prevRev then
   local openNow=Floor.stats(st).open
-  if (st.lastKnownOpenTiles or 0)>0 and openNow==0 then
+  if (st.lastKnownOpenTiles or 0)>0 and openNow==0 and not hasRisingTiles(st) then
    notifyHallTilesRestored()
   end
-  st.lastKnownOpenTiles=openNow
+  if not hasRisingTiles(st) then
+   st.lastKnownOpenTiles=openNow
+  end
  end
  -- 30 Hz safety rim-clamp prevents Elder Titan momentum/overshoot from stepping into open pits.
  local externallyControlled = st.boss.wcForcedMotion

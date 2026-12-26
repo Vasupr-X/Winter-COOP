@@ -585,7 +585,7 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
     pruned[#pruned + 1] = { uid = uid, itemName = rec and rec.itemName or nil }
     inv[uid] = nil
    end
-   changed = (#pruned > 0)
+   changed = changed or (#pruned > 0)
    if changed then
     Trace.log("economy", 1, "SNOWFLAKE_RECONCILE_PRUNE", "player=" .. tostring(playerId), "count=" .. tostring(#pruned))
    end
