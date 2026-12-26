@@ -355,6 +355,16 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "231" }
+    "Wearable2" { "ItemDef" "446" }
+    "Wearable3" { "ItemDef" "484" }
+    "Wearable4" { "ItemDef" "485" }
+   }
+  }
  }
  "npc_winter_tinker"
  {
@@ -379,6 +389,18 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "367" }
+    "Wearable2" { "ItemDef" "463" }
+    "Wearable3" { "ItemDef" "464" }
+    "Wearable4" { "ItemDef" "465" }
+    "Wearable5" { "ItemDef" "466" }
+    "Wearable6" { "ItemDef" "467" }
+   }
+  }
  }
  "npc_winter_cog_proj"
  {
@@ -485,6 +507,16 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "85" }
+    "Wearable2" { "ItemDef" "86" }
+    "Wearable3" { "ItemDef" "87" }
+    "Wearable4" { "ItemDef" "88" }
+   }
+  }
  }
  "npc_winter_troll_melee"
  {
@@ -659,6 +691,13 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "497" }
+   }
+  }
  }
  "npc_winter_wildwing_small"
  {
@@ -819,6 +858,16 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "749" }
+    "Wearable2" { "ItemDef" "750" }
+    "Wearable3" { "ItemDef" "751" }
+    "Wearable4" { "ItemDef" "752" }
+   }
+  }
  }
  "npc_winter_megameepo"
  {
@@ -867,6 +916,18 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "104" }
+    "Wearable2" { "ItemDef" "296" }
+    "Wearable3" { "ItemDef" "297" }
+    "Wearable4" { "ItemDef" "298" }
+    "Wearable5" { "ItemDef" "299" }
+    "Wearable6" { "ItemDef" "300" }
+   }
+  }
  }
  "npc_winter_meepo_hole"
  {

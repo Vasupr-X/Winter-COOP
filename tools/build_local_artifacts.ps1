@@ -19,7 +19,7 @@
 .PARAMETER RepoRoot
     Repository root path. Defaults to parent of tools/.
 .PARAMETER GeometryProfile
-    Expected arena geometry profile: enlarged_9000 (default) or current_6000.
+    Expected arena geometry profile: inner_5280 (default), enlarged_9000, or current_6000.
 .PARAMETER DotaRoot
     Dota 2 installation root containing game\bin\win64\resourcecompiler.exe and
     game\dota\gameinfo.gi. Required whenever compilation or -ProbeOnly runs.
@@ -58,7 +58,7 @@ param(
     [string]$ReviewFile = "",
     [string]$RepoRoot = "",
     [ValidateSet("inner_5280", "enlarged_9000", "current_6000")]
-    [string]$GeometryProfile = "enlarged_9000",
+    [string]$GeometryProfile = "inner_5280",
     [string]$DotaRoot = "",
     [switch]$RunMapGen,
     [string[]]$CompileTargets = @("map", "panorama"),

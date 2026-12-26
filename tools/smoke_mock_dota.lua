@@ -3156,6 +3156,30 @@ do
                 itemDefs = { 9657, 9658, 9685, 9686, 9687 },
                 excluded = {},
             },
+            npc_winter_clockwerk = {
+                itemDefs = { 231, 446, 484, 485 },
+                excluded = { [724] = true, [8635] = true },
+            },
+            npc_winter_tinker = {
+                itemDefs = { 367, 463, 464, 465, 466, 467 },
+                excluded = { [515] = true, [618] = true },
+            },
+            npc_winter_ursa = {
+                itemDefs = { 85, 86, 87, 88 },
+                excluded = { [584] = true },
+            },
+            npc_winter_hoodwink = {
+                itemDefs = { 749, 750, 751, 752 },
+                excluded = {},
+            },
+            npc_winter_meepo = {
+                itemDefs = { 104, 296, 297, 298, 299, 300 },
+                excluded = { [734] = true },
+            },
+            npc_winter_tiny = {
+                itemDefs = { 497 },
+                excluded = { [493] = true, [494] = true, [495] = true, [496] = true },
+            },
         }
         local globalOwnedIds = {}
         local globalExcludedIds = {}
@@ -3168,7 +3192,7 @@ do
             end
         end
 
-        -- Verify parsed KV structure for all 8 native-wearable bosses / Old Year / captains (blood, prophet)
+        -- Verify parsed KV structure for all 14 native-wearable bosses / Old Year / captains / modular enemies
         local units = parseKVFile(npcUnitsPath)
         for unitName, spec in pairs(nativeWearableRoster) do
             local def = assert(type(units[unitName]) == "table" and units[unitName],
@@ -3204,24 +3228,24 @@ do
             end
         end
 
-        -- Scope guard: NO unit outside the 8 approved native-wearable bosses/Old Year/captains has AttachWearables or excluded bundle IDs
+        -- Scope guard: NO unit outside the 14 approved native-wearable bosses/Old Year/captains/modular enemies has AttachWearables or excluded bundle IDs
         local sawSpirit = false
         for unitName, def in pairs(units) do
             if type(def) == "table" and nativeWearableRoster[unitName] == nil then
                 if unitName == "npc_winter_et_spirit" then sawSpirit = true end
                 local hasAttach = (def.AttachWearables ~= nil)
                     or (type(def.Creature) == "table" and def.Creature.AttachWearables ~= nil)
-                assert(not hasAttach, "Unexpected unit with AttachWearables outside approved 8-unit rollout: '" .. tostring(unitName) .. "'")
+                assert(not hasAttach, "Unexpected unit with AttachWearables outside approved 14-unit rollout: '" .. tostring(unitName) .. "'")
                 local unitRaw = extractRawBlock(rawUnits, unitName)
                 if unitRaw then
                     assert(not unitRaw:find('"AttachWearables"', 1, true),
                         "Unexpected AttachWearables in raw KV for '" .. tostring(unitName) .. "'")
                     for id, ownerName in pairs(globalOwnedIds) do
-                        assert(not unitRaw:find('"' .. tostring(id) .. '"', 1, true),
+                        assert(not unitRaw:find('"ItemDef"%s+"' .. tostring(id) .. '"'),
                             "Unit '" .. tostring(unitName) .. "' references " .. ownerName .. " ItemDef " .. tostring(id))
                     end
                     for exId in pairs(globalExcludedIds) do
-                        assert(not unitRaw:find('"' .. tostring(exId) .. '"', 1, true),
+                        assert(not unitRaw:find('"ItemDef"%s+"' .. tostring(exId) .. '"'),
                             "Unit '" .. tostring(unitName) .. "' references excluded bundle ID " .. tostring(exId))
                     end
                 end

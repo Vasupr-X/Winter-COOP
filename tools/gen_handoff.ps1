@@ -16,7 +16,7 @@
 .PARAMETER VmapChanged
     Declarative flag noting that a map (.vmap/.vpk) changed in this package.
 .PARAMETER GeometryProfile
-    Optional expected arena geometry profile (enlarged_9000 or current_6000). Emitted
+    Optional expected arena geometry profile (inner_5280, enlarged_9000, or current_6000). Emitted
     as geometry_profile in request JSON when non-empty.
 .PARAMETER ExpectedVpkSha256
     Optional 64-hex SHA-256 of maps\winter_coliseum.vpk. Auto-computed from repo if
@@ -40,7 +40,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Slice,
     [switch]$IncludeContent,
     [switch]$VmapChanged,
-    [ValidateSet("", "enlarged_9000", "current_6000")]
+    [ValidateSet("", "inner_5280", "enlarged_9000", "current_6000")]
     [string]$GeometryProfile = "",
     [string]$ExpectedVpkSha256 = "",
     [switch]$NoVpkHash,

@@ -165,17 +165,19 @@ function New-SyntheticVmapText(
     [switch]$OmitAbyssWall
 ) {
     $isEnlarged = ($Profile -eq "enlarged_9000")
-    $G = if ($isEnlarged) { 3 } else { 2 }
+    $isInner = ($Profile -eq "inner_5280")
+    $hasRimAndAbyss = ($isEnlarged -or $isInner)
+    $G = if ($isEnlarged) { 3 } elseif ($isInner) { 5 } else { 2 }
     $T = if ($isEnlarged) { 1216 } else { 480 }
     $H = $T / 2
-    $C = if ($isEnlarged) { 4500 } else { 3000 }
+    $C = if ($isEnlarged) { 4500 } elseif ($isInner) { 2880 } else { 3000 }
     $A = (2 * $G + 1) * $H
     $W = $A + 64
-    $wb = if ($isEnlarged) { 7800 } else { 6200 }
+    $wb = if ($isEnlarged) { 7800 } elseif ($isInner) { 6144 } else { 6200 }
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
     $blocks = New-Object System.Collections.Generic.List[string]
 
-    if ($isEnlarged) {
+    if ($hasRimAndAbyss) {
         foreach ($rb in @(@(-$C, -$A, -$C, $C), @($A, $C, -$C, $C), @(-$A, $A, -$C, -$A), @(-$A, $A, $A, $C))) {
             if (-not $OmitSnowBacking) {
                 $blocks.Add((New-SyntheticMeshBlock $rb[0] $rb[1] $rb[2] $rb[3] -288 $SnowBackingMaxZ @("materials/blends/mod_radiant_snow_default_001.vmat")))
@@ -240,6 +242,9 @@ $mesh
 }
 
 function New-SyntheticOverviewTxt([string]$Profile) {
+    if ($Profile -eq "inner_5280") {
+        return "`"winter_coliseum`"`n{`n    `"material`" `"materials/overviews/winter_coliseum.vmat`"`n    `"pos_x`" `"-6144`"`n    `"pos_y`" `"6144`"`n    `"scale`" `"12.0`"`n}`n"
+    }
     if ($Profile -eq "enlarged_9000") {
         return "`"winter_coliseum`"`n{`n    `"material`" `"materials/overviews/winter_coliseum.vmat`"`n    `"pos_x`" `"-7800`"`n    `"pos_y`" `"7800`"`n    `"scale`" `"15.234375`"`n}`n"
     }
@@ -1011,6 +1016,37 @@ try {
     Assert-Test ($rGen1.exit_code -eq 0 -and $rGen2.exit_code -eq 0 -and $genHasProp -and $genOmitsProp -and $rbDown.exit_code -eq 0 -and $rDownHandoff.exit_code -ne 0 -and $rDownHandoff.stdout.Contains("downgrade/mismatch blocked") -and $rDownInstall.exit_code -ne 0 -and $rDownInstall.stdout.Contains("downgrade/mismatch blocked")) `
         "proto_reg1_geometry_profile_downgrade_blocked" `
         "genHasProp=$genHasProp, genOmitsProp=$genOmitsProp, downBuild=$($rbDown.exit_code), handoffExit=$($rDownHandoff.exit_code), installExit=$($rDownInstall.exit_code)"
+
+    # REG #1b: inner_5280 accepted by gen_handoff, build_local_artifacts (default!), and install_local; mismatched ExpectedProfile blocked
+    $genInner = Join-Path $tmpRoot "gen_inner_5280.json"
+    $rGenInner = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $genHandoffScript,
+        "-ReqId", "gen-inner-1", "-Branch", "dev/r7-trunk", "-Slice", "test-inner", "-VmapChanged",
+        "-GeometryProfile", "inner_5280", "-NoVpkHash", "-RepoRoot", $provRepo, "-OutFile", $genInner, "-Force")
+    $genInnerObj = if (Test-Path -LiteralPath $genInner) { Get-Content -LiteralPath $genInner -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $genInnerOk = ($rGenInner.exit_code -eq 0 -and $null -ne $genInnerObj -and $null -ne $genInnerObj.PSObject.Properties["geometry_profile"] -and $genInnerObj.geometry_profile -ceq "inner_5280")
+    $innerRepo = Join-Path $tmpRoot "repo_inner_5280"
+    $innerDota = Join-Path $tmpRoot "dota_inner_5280"
+    $innerBackup = Join-Path $tmpRoot "backup_inner_5280"
+    Seed-FakeDotaRoot $innerDota
+    $innerInfo = Seed-ProvenanceRepo $innerRepo "inner_5280"
+    $rbInnerDef = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $innerRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $innerRepo, "-DotaRoot", $innerDota,
+        "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $innerManObj = if (Test-Path -LiteralPath $innerInfo.manifest_file) { Get-Content -LiteralPath $innerInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $innerDefProfileOk = ($rbInnerDef.exit_code -eq 0 -and $null -ne $innerManObj -and $innerManObj.geometry_profile -ceq "inner_5280")
+    $rInnerMismatch = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $innerRepo "tools\install_local.ps1"),
+        "-DotaRoot", $innerDota, "-RepoRoot", $innerRepo, "-BackupDir", $innerBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $innerInfo.rev_file, "-BuildManifest", $innerInfo.manifest_file,
+        "-ExpectedProfile", "enlarged_9000", "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+    $rInnerOk = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $innerRepo "tools\install_local.ps1"),
+        "-DotaRoot", $innerDota, "-RepoRoot", $innerRepo, "-BackupDir", $innerBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $innerInfo.rev_file, "-BuildManifest", $innerInfo.manifest_file,
+        "-ExpectedProfile", "inner_5280", "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+    Assert-Test ($genInnerOk -and $innerDefProfileOk -and $rInnerMismatch.exit_code -ne 0 -and $rInnerMismatch.stdout.Contains("downgrade/mismatch blocked") -and $rInnerOk.exit_code -eq 0 -and $rInnerOk.stdout.Contains("[STATUS] COMMITTED")) `
+        "inner_5280_validate_set_and_default_profile" `
+        "genInnerOk=$genInnerOk, buildDefInnerOk=$innerDefProfileOk, mismatchExit=$($rInnerMismatch.exit_code), okExit=$($rInnerOk.exit_code)"
 
     # REG #2: synthetic = true manifest MUST be rejected without -AllowSyntheticManifestForTest!
     $rSynHandoff = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provHandoffScript,

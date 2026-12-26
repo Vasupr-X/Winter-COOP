@@ -18,6 +18,17 @@ blood={"models/items/blood_seeker/bloodseeker_relentless_hunter_head/bloodseeker
 prophet={"models/items/death_prophet/woman_of_the_snow_belt/woman_of_the_snow_belt.vmdl","models/items/death_prophet/woman_of_the_snow_legs/woman_of_the_snow_legs.vmdl","models/items/death_prophet/woman_of_the_snow_misc/woman_of_the_snow_misc.vmdl","models/items/death_prophet/woman_of_the_snow_head/woman_of_the_snow_head.vmdl","models/items/death_prophet/woman_of_the_snow_armor/woman_of_the_snow_armor.vmdl"}
 }
 local nativeCreatureWearables={blood=true,prophet=true}
+-- Modular hero-rig enemies whose verified default_item meshes are attached via KV Creature.AttachWearables (patch 7052).
+-- arena.spawn skips runtime equipUnit for these to avoid duplicate meshes; W.equipUnit remains callable for tests,
+-- npc_winter_megameepo stage-1 override, and fallback.
+local nativeCreatureEnemyUnits={
+ npc_winter_clockwerk=true,
+ npc_winter_tinker=true,
+ npc_winter_ursa=true,
+ npc_winter_hoodwink=true,
+ npc_winter_meepo=true,
+ npc_winter_tiny=true,
+}
 
 local baseModels={
  primal_beast="models/heroes/primal_beast/primal_beast_base.vmdl",
@@ -197,6 +208,9 @@ function W.setColor(h,r,g,b)
    e:SetRenderColor(r,g,b)
   end
  end
+end
+function W.usesNativeCreatureWearables(unitName)
+ return unitName~=nil and nativeCreatureEnemyUnits[unitName]==true
 end
 function W.equipUnit(u,overrideName)
  if not u or (u.IsNull and u:IsNull()) then return 0 end

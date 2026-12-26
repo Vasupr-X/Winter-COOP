@@ -116,7 +116,9 @@ function A.spawn(kind,i,n,r,pos,opts)
  assert(u,"Missing winter unit "..unitName)
  table.insert(A.units,u) C.setup(u,kind)
  local wd=require("winter.wardrobe")
- if wd and wd.equipUnit then wd.equipUnit(u) end
+ if wd and wd.equipUnit and not (wd.usesNativeCreatureWearables and wd.usesNativeCreatureWearables(unitName)) then
+  wd.equipUnit(u)
+ end
  if opts and opts.boss then u.boss=true end
  BossImmunity.apply(u)
  require("winter.trace").entityCreate(u,"foe:"..kind,nil)
