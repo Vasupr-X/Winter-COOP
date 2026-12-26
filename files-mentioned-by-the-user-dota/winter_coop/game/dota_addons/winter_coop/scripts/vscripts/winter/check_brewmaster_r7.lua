@@ -680,17 +680,42 @@ local function runSuite()
   local clapAb = h:AddAbility("wc_clap")
   setmetatable(clapAb, { __index = _G.wc_clap })
   _G.wc_clap.OnSpellStart(clapAb)
-  local sawSound = false
-  for _, s in ipairs(sounds) do if s.sound == "Hero_Tusk.WalrusPunch.Target" then sawSound = true end end
-  assert(sawSound, "wc_clap must emit Hero_Tusk.WalrusPunch.Target")
-  assert(#pops >= 3, "wc_clap must emit burst VFX pops (slam, ring, brewpop)")
+  local sawPunchSfx, sawKickSfx = false, false
+  for _, s in ipairs(sounds) do
+   if s.sound == "Hero_Tusk.WalrusPunch.Target" then sawPunchSfx = true end
+   if s.sound == "Hero_Tusk.WalrusKick.Target" then sawKickSfx = true end
+  end
+  assert(sawPunchSfx and sawKickSfx, "wc_clap must emit Hero_Tusk.WalrusPunch.Target and Hero_Tusk.WalrusKick.Target")
+  assert(#pops >= 4, "wc_clap must emit burst VFX pops (slam, ring, walrusPunch, walrusKick)")
   assert(foe:GetHealth() == 500 - B.CFG.clapBonusDamage, "wc_clap must deal clapBonusDamage to nearby foes")
   assert(boss:GetHealth() == 2000 - B.CFG.clapBonusDamage, "wc_clap must deal clapBonusDamage to bosses too")
   local foeLaunched = foe:HasModifier("modifier_wc_walrus_launch")
   local bossLaunched = boss:HasModifier("modifier_wc_walrus_launch")
   local heroKicked = h:HasModifier("modifier_wc_walrus_kick")
   assert(foeLaunched and not bossLaunched and heroKicked,
-   "Package 5 §15: wc_clap must apply LUA_MODIFIER_MOTION_BOTH walrus launch to non-boss foes and walrus kick to Brewmaster")
+   "Package 5 §15: wc_clap must apply walrus launch (VERTICAL) to non-boss foes and walrus kick (BOTH) to Brewmaster")
+
+  -- Verify centralized LinkModifiers registration & survival when native thunder clap errors
+  local prevLink = _G.LinkLuaModifier
+  local linkedMap = {}
+  _G.LinkLuaModifier = function(name, file, motion) linkedMap[name] = { file = file, motion = motion } end
+  local LM = require("winter.link_modifiers")
+  LM.registerAll()
+  _G.LinkLuaModifier = prevLink
+  assert(linkedMap.modifier_wc_walrus_launch and linkedMap.modifier_wc_walrus_launch.motion == 2,
+   "link_modifiers must register modifier_wc_walrus_launch as LUA_MODIFIER_MOTION_VERTICAL (2)")
+  assert(linkedMap.modifier_wc_walrus_kick and linkedMap.modifier_wc_walrus_kick.motion == 3,
+   "link_modifiers must register modifier_wc_walrus_kick as LUA_MODIFIER_MOTION_BOTH (3)")
+
+  local foe2 = makeUnit("npc_dota_creep_badguys", _G.DOTA_TEAM_BADGUYS, makeVec(120, 0, 0), { isHero = false, hp = 500, winterFoe = true })
+  local h2, m2 = newBrew({ pos = makeVec(0, 0, 0), fwd = makeVec(1, 0, 0), on = { 1, 0, 0, 0 } })
+  h2._abilities["brewmaster_thunder_clap"].OnSpellStart = function() error("simulated native clap throw") end
+  local clapAb2 = h2:AddAbility("wc_clap")
+  setmetatable(clapAb2, { __index = _G.wc_clap })
+  _G.wc_clap.OnSpellStart(clapAb2)
+  assert(foe2:HasModifier("modifier_wc_walrus_launch") and h2:HasModifier("modifier_wc_walrus_kick"),
+   "wc_clap must survive native OnSpellStart error and still launch creep + kick Brewmaster")
+  B.cleanup(m2)
   B.cleanup(m)
  end
 
@@ -763,7 +788,7 @@ return {
   local keys = {
    "IsServer", "IsClient", "Vector", "class", "DoUniqueString", "EntIndexToHScript",
    "GetGroundPosition", "GetGroundHeight", "FindClearSpaceForUnit", "UTIL_Remove",
-   "RollPercentage", "RandomInt", "RandomFloat", "CreateUnitByName", "ApplyDamage",
+   "RollPercentage", "RandomInt", "RandomFloat", "CreateUnitByName", "ApplyDamage", "LinkLuaModifier",
    "GridNav", "ParticleManager", "GameRules",
    "MODIFIER_STATE_OUT_OF_GAME", "MODIFIER_STATE_INVULNERABLE", "MODIFIER_STATE_STUNNED", "MODIFIER_STATE_UNSELECTABLE",
    "MODIFIER_STATE_ROOTED", "MODIFIER_STATE_DISARMED", "MODIFIER_STATE_NO_UNIT_COLLISION", "MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY",
@@ -789,6 +814,7 @@ return {
 
   package.loaded["winter.support"] = nil
   package.loaded["winter.wardrobe"] = nil
+  package.loaded["winter.link_modifiers"] = nil
 
   local ok, err = pcall(runSuite)
 

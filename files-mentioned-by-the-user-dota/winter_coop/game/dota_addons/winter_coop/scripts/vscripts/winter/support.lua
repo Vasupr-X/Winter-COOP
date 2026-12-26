@@ -11,11 +11,11 @@ X.fx.portalTpOut=X.fx.portalTpOut or "particles/econ/items/wisp/wisp_relocate_te
 X.fx.oilPool=X.fx.oilPool or "particles/units/heroes/hero_batrider/batrider_oil_pool.vpcf"
 X.fx.batBurn=X.fx.batBurn or "particles/units/heroes/hero_batrider/batrider_flamebreak_debuff.vpcf"
 if LinkLuaModifier then
- LinkLuaModifier("modifier_wc_walrus_launch","winter/modifier_wc_walrus_motion",LUA_MODIFIER_MOTION_BOTH)
- LinkLuaModifier("modifier_wc_walrus_kick","winter/modifier_wc_walrus_motion",LUA_MODIFIER_MOTION_BOTH)
- LinkLuaModifier("modifier_wc_lasso_reverse_orbit","winter/modifier_wc_lasso_reverse",LUA_MODIFIER_MOTION_HORIZONTAL)
- LinkLuaModifier("modifier_wc_lasso_reverse_throw","winter/modifier_wc_lasso_reverse",LUA_MODIFIER_MOTION_BOTH)
- LinkLuaModifier("modifier_wc_bat_burn","winter/modifier_wc_lasso_reverse",LUA_MODIFIER_MOTION_NONE)
+ LinkLuaModifier("modifier_wc_walrus_launch","winter/modifier_wc_walrus_motion",LUA_MODIFIER_MOTION_VERTICAL or 2)
+ LinkLuaModifier("modifier_wc_walrus_kick","winter/modifier_wc_walrus_motion",LUA_MODIFIER_MOTION_BOTH or 3)
+ LinkLuaModifier("modifier_wc_lasso_reverse_orbit","winter/modifier_wc_lasso_reverse",LUA_MODIFIER_MOTION_HORIZONTAL or 1)
+ LinkLuaModifier("modifier_wc_lasso_reverse_throw","winter/modifier_wc_lasso_reverse",LUA_MODIFIER_MOTION_BOTH or 3)
+ LinkLuaModifier("modifier_wc_bat_burn","winter/modifier_wc_lasso_reverse",LUA_MODIFIER_MOTION_NONE or 0)
 end
 local IoR7=require("winter.io_r7")
 local BrewCyclic=require("winter.brewmaster_cyclic")
@@ -73,8 +73,29 @@ function brewVoidShell:GetTexture() return "brewmaster_primal_split" end
 function brewVoidShell:GetModifierEvasion_Constant() return self.evasion or 50 end
 function brewVoidShell:GetModifierIncomingDamage_Percentage() return -(self.dr or 75) end
 -- R7 §17.3.16: Thunder Clap launches nearby enemies upward like Walrus Punch & knocks Brewmaster backward!
+-- UNVERIFIED_L3: WalrusPunch/WalrusKick particle CP layouts & sound event names pending local VPK/.vsndevts check.
 R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
- if o and o.OnSpellStart then o:OnSpellStart() end
+ if o and o.OnSpellStart then
+  local okOrig,errOrig=pcall(o.OnSpellStart,o)
+  if not okOrig then print("[WC][Brewmaster] clap orig OnSpellStart err: "..tostring(errOrig)) end
+ end
+ local function diagUnit(unit)
+  local uname=(unit and unit.GetUnitName and unit:GetUnitName()) or tostring(unit)
+  local hmc=unit and unit.IsCurrentlyHorizontalMotionControlled and unit:IsCurrentlyHorizontalMotionControlled() or false
+  local vmc=unit and unit.IsCurrentlyVerticalMotionControlled and unit:IsCurrentlyVerticalMotionControlled() or false
+  local names={}
+  if unit and unit.FindAllModifiers then
+   local okM,list=pcall(unit.FindAllModifiers,unit)
+   if okM and type(list)=="table" then
+    for _,mod in ipairs(list) do
+     names[#names+1]=(mod and mod.GetName and mod:GetName()) or tostring(mod)
+    end
+   end
+  end
+  return uname.." hmc="..tostring(hmc).." vmc="..tostring(vmc).." mods=["..table.concat(names,",").."]"
+ end
+ X.fx.walrusPunch=X.fx.walrusPunch or "particles/units/heroes/hero_tusk/tusk_walruspunch_tgt.vpcf"
+ X.fx.walrusKick=X.fx.walrusKick or "particles/units/heroes/hero_tusk/tusk_walruskick_tgt.vpcf"
  local origin=h:GetAbsOrigin()
  local radius=math.max(B.CFG.clapMinRadius,(o and o.GetSpecialValueFor and o:GetSpecialValueFor("radius")) or B.CFG.clapMinRadius)
  h:EmitSound("Hero_Tusk.WalrusPunch.Target")
@@ -85,12 +106,15 @@ R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
    if B.CFG.clapBonusDamage>0 then X.hurt(h,a,v,B.CFG.clapBonusDamage,false) end
    if not BossImmunity.isBoss(v) and X.live(v) then
     local vp=v:GetAbsOrigin()
-    X.pop("brewpop",vp,96)
+    X.pop("walrusPunch",vp,nil,v)
     local canLaunch=(not v.IsCurrentlyHorizontalMotionControlled or not v:IsCurrentlyHorizontalMotionControlled())
      and (not v.IsCurrentlyVerticalMotionControlled or not v:IsCurrentlyVerticalMotionControlled())
      and (not v.HasModifier or not v:HasModifier("modifier_wc_walrus_launch"))
     if canLaunch then
-     v:AddNewModifier(h,a,"modifier_wc_walrus_launch",{duration=B.CFG.clapLaunchDuration,height=B.CFG.clapLaunchHeight})
+     local lm=v:AddNewModifier(h,a,"modifier_wc_walrus_launch",{duration=B.CFG.clapLaunchDuration,height=B.CFG.clapLaunchHeight})
+     if not lm then print("[WC][Brewmaster] launch AddNewModifier returned nil on "..diagUnit(v)) end
+    else
+     print("[WC][Brewmaster] skip launch on "..diagUnit(v))
     end
    end
   end
@@ -102,8 +126,15 @@ R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
    and (not h.IsCurrentlyVerticalMotionControlled or not h:IsCurrentlyVerticalMotionControlled())
    and (not h.HasModifier or not h:HasModifier("modifier_wc_walrus_kick"))
   if canKick then
-   h:AddNewModifier(h,a,"modifier_wc_walrus_kick",{duration=B.CFG.clapKnockbackDur,distance=B.CFG.clapKnockbackDist,height=B.CFG.clapKnockbackHeight,dir_x=bd.x,dir_y=bd.y})
+   h:EmitSound("Hero_Tusk.WalrusKick.Target")
+   X.pop("walrusKick",origin,nil,h)
+   local km=h:AddNewModifier(h,a,"modifier_wc_walrus_kick",{duration=B.CFG.clapKnockbackDur,distance=B.CFG.clapKnockbackDist,height=B.CFG.clapKnockbackHeight,dir_x=bd.x,dir_y=bd.y})
+   if not km then print("[WC][Brewmaster] kick AddNewModifier returned nil on "..diagUnit(h)) end
+  else
+   print("[WC][Brewmaster] skip kick on "..diagUnit(h))
   end
+ else
+  print("[WC][Brewmaster] skip kick: degenerate forward vector on "..diagUnit(h))
  end
 end,true)
 local clock=R.mod("brewclock")

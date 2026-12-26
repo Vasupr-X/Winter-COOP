@@ -43,6 +43,10 @@ function Precache(ctx) require("winter.roster").precache(ctx) require("winter.th
  for _,heroSfx in ipairs({"brewmaster","hoodwink","invoker","monkey_king","slardar","spirit_breaker","puck","silencer"}) do
   PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..heroSfx..".vsndevts",ctx)
  end
+ -- Authentic Walrus Punch / Walrus Kick impact VFX (game_sounds_tusk.vsndevts is already precached in winter/second.lua).
+ -- UNVERIFIED_L3: CP layouts and exact sound event names pending local VPK/.vsndevts & L4 check.
+ PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_walruspunch_tgt.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_walruskick_tgt.vpcf",ctx)
 end
 local function hud(t,left,alive)
  local trial=R.trials[s.round]
@@ -311,6 +315,10 @@ local function tick()
  return 0.2
 end
 function Activate()
+ local lmOk,lmErr=pcall(function()
+  require("winter.link_modifiers").registerAll()
+ end)
+ if not lmOk then print("[WC] ERROR Activate link_modifiers "..tostring(lmErr)) end
  if ArenaCfg and ArenaCfg.detectFromMap then
   local detected = ArenaCfg.detectFromMap()
   print("[Winter] ArenaCfg profile=" .. tostring(detected))

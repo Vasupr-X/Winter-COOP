@@ -225,7 +225,10 @@ local function runSuite()
   function u:HasShard() return false end
   function u:PassivesDisabled() return false end
   function u:Stop() self._stops = self._stops + 1 end
-  function u:EmitSound() end
+  function u:EmitSound(name)
+  self._sounds = self._sounds or {}
+  self._sounds[#self._sounds + 1] = name
+ end
   function u:HasModifier(n) return self._mods[n] ~= nil end
   function u:FindModifierByName(n) return self._mods[n] end
   function u:GetModifierStackCount(n) return (self._mods[n] and self._mods[n]:GetStackCount()) or 0 end
@@ -618,7 +621,7 @@ local function runSuite()
  end
 
  -- Clear cached modules so this suite tests fresh loads
- for _, mn in ipairs({ "winter.io_r7", "winter.support", "winter.modes", "winter.modifier_wc_walrus_motion", "winter.modifier_wc_lasso_reverse", "winter.arena_cfg" }) do
+ for _, mn in ipairs({ "winter.io_r7", "winter.support", "winter.modes", "winter.link_modifiers", "winter.modifier_wc_walrus_motion", "winter.modifier_wc_lasso_reverse", "winter.arena_cfg" }) do
   package.loaded[mn] = nil
  end
 
@@ -634,12 +637,22 @@ local function runSuite()
  local B = R.modules.brewmaster
  local F = R.modules.batrider
 
- -- Verify all 5 new modifiers were registered via LinkLuaModifier with exact motion flags
- assert(linkedMods.modifier_wc_walrus_launch and linkedMods.modifier_wc_walrus_launch.file == "winter/modifier_wc_walrus_motion" and linkedMods.modifier_wc_walrus_launch.motion == LUA_MODIFIER_MOTION_BOTH)
+ -- Verify all 5 modifiers were registered via LinkLuaModifier with exact motion flags
+ assert(linkedMods.modifier_wc_walrus_launch and linkedMods.modifier_wc_walrus_launch.file == "winter/modifier_wc_walrus_motion" and linkedMods.modifier_wc_walrus_launch.motion == LUA_MODIFIER_MOTION_VERTICAL)
  assert(linkedMods.modifier_wc_walrus_kick and linkedMods.modifier_wc_walrus_kick.file == "winter/modifier_wc_walrus_motion" and linkedMods.modifier_wc_walrus_kick.motion == LUA_MODIFIER_MOTION_BOTH)
  assert(linkedMods.modifier_wc_lasso_reverse_orbit and linkedMods.modifier_wc_lasso_reverse_orbit.file == "winter/modifier_wc_lasso_reverse" and linkedMods.modifier_wc_lasso_reverse_orbit.motion == LUA_MODIFIER_MOTION_HORIZONTAL)
  assert(linkedMods.modifier_wc_lasso_reverse_throw and linkedMods.modifier_wc_lasso_reverse_throw.file == "winter/modifier_wc_lasso_reverse" and linkedMods.modifier_wc_lasso_reverse_throw.motion == LUA_MODIFIER_MOTION_BOTH)
  assert(linkedMods.modifier_wc_bat_burn and linkedMods.modifier_wc_bat_burn.file == "winter/modifier_wc_lasso_reverse" and linkedMods.modifier_wc_bat_burn.motion == LUA_MODIFIER_MOTION_NONE)
+
+ -- Verify centralized LinkModifiers.registerAll() registers Brewmaster motions idempotently
+ local savedLinked = linkedMods
+ linkedMods = {}
+ local LinkModifiers = require("winter.link_modifiers")
+ local regCount = LinkModifiers.registerAll()
+ assert(regCount >= 20, "LinkModifiers.registerAll() must register standalone Client-VM-safe modifiers")
+ assert(linkedMods.modifier_wc_walrus_launch and linkedMods.modifier_wc_walrus_launch.motion == LUA_MODIFIER_MOTION_VERTICAL, "Central registry must link modifier_wc_walrus_launch as MOTION_VERTICAL")
+ assert(linkedMods.modifier_wc_walrus_kick and linkedMods.modifier_wc_walrus_kick.motion == LUA_MODIFIER_MOTION_BOTH, "Central registry must link modifier_wc_walrus_kick as MOTION_BOTH")
+ linkedMods = savedLinked
 
  local function bindSkill(ab, cls)
   if cls.OnSpellStart then ab.OnSpellStart = cls.OnSpellStart end
@@ -867,19 +880,33 @@ local function runSuite()
   assert(split:IsActivated() == true, "B.sync on[4]==0 must re-enable native brewmaster_primal_split")
 
   -- Thunder Clap attaches walrus_launch on non-boss enemy (not boss) & walrus_kick (750u) on Brewmaster
-  local foe = makeUnit("npc_dota_creep_badguys", DOTA_TEAM_BADGUYS, makeVec(150, 0, 0), { isHero = false, winterFoe = true, yaw = 37 })
-  local boss = makeUnit("npc_wc_boss_dummy", DOTA_TEAM_BADGUYS, makeVec(200, 0, 0), { isHero = false, winterFoe = true, boss = true })
+  local foe = makeUnit("npc_dota_creep_badguys", DOTA_TEAM_BADGUYS, makeVec(150, 0, 0), { isHero = false, hp = 500, maxHp = 500, winterFoe = true, yaw = 37 })
+  local boss = makeUnit("npc_wc_boss_dummy", DOTA_TEAM_BADGUYS, makeVec(200, 0, 0), { isHero = false, hp = 2000, maxHp = 2000, winterFoe = true, boss = true })
+  brew._sounds = {}
+  fxCreated = {}
   clapAb:OnSpellStart()
 
   local launchMod = foe:FindModifierByName("modifier_wc_walrus_launch")
   local kickMod = brew:FindModifierByName("modifier_wc_walrus_kick")
   assert(launchMod ~= nil and not boss:HasModifier("modifier_wc_walrus_launch"), "wc_clap must launch non-boss enemy only")
+  assert(boss:GetHealth() == 2000 - B.CFG.clapBonusDamage, "wc_clap must still damage raid boss even though launch is blocked")
   assert(kickMod ~= nil and approx(kickMod.distance, 750), "wc_clap must kick Brewmaster ~750u")
   assert(launchMod:GetOverrideAnimation() == ACT_DOTA_FLAIL and kickMod:GetOverrideAnimation() == ACT_DOTA_FLAIL)
+  assert(launchMod.UpdateHorizontalMotion == nil, "VERTICAL modifier_wc_walrus_launch must not carry UpdateHorizontalMotion stub")
   assert(not foe:HasModifier("modifier_tusk_walrus_punch_slow"), "No ice/crit Walrus Punch modifier allowed")
+  local sawPunchFx, sawKickFx = false, false
   for _, fx in ipairs(fxCreated) do
-   assert(not fx.path:find("tusk", 1, true) and not fx.path:find("ice", 1, true), "No ice particles allowed on Brewmaster clap: " .. fx.path)
+   assert(not fx.path:find("ice", 1, true), "No ice particles allowed on Brewmaster clap: " .. fx.path)
+   if fx.path == "particles/units/heroes/hero_tusk/tusk_walruspunch_tgt.vpcf" then sawPunchFx = true end
+   if fx.path == "particles/units/heroes/hero_tusk/tusk_walruskick_tgt.vpcf" then sawKickFx = true end
   end
+  assert(sawPunchFx and sawKickFx, "wc_clap must spawn native tusk_walruspunch_tgt.vpcf and tusk_walruskick_tgt.vpcf")
+  local sawPunchSfx, sawKickSfx = false, false
+  for _, sn in ipairs(brew._sounds or {}) do
+   if sn == "Hero_Tusk.WalrusPunch.Target" then sawPunchSfx = true end
+   if sn == "Hero_Tusk.WalrusKick.Target" then sawKickSfx = true end
+  end
+  assert(sawPunchSfx and sawKickSfx, "wc_clap must emit Hero_Tusk.WalrusPunch.Target and Hero_Tusk.WalrusKick.Target")
 
   local peakEnemyZ, peakPitch, peakHeroZ = 0, 0, 0
   for _ = 1, 15 do
@@ -895,6 +922,27 @@ local function runSuite()
   assert(approx(foe:GetAnglesAsVector().x, 0) and approx(foe:GetAnglesAsVector().y, 37), "Enemy upright pitch & baseYaw must be restored")
   assert(approx(brew:GetAnglesAsVector().x, 0) and approx(brew:GetAnglesAsVector().y, 0), "Brewmaster upright pitch & baseYaw must be restored")
   assert(approx(brew:GetAbsOrigin().x, -750, 20), "Brewmaster must land ~750u backward (got " .. tostring(brew:GetAbsOrigin().x) .. ")")
+
+  -- Surviving native brewmaster_thunder_clap:OnSpellStart() error: must still launch creep & kick Brewmaster 750u!
+  local origClap = brew:FindAbilityByName("brewmaster_thunder_clap")
+  origClap.OnSpellStart = function() error("simulated native clap failure") end
+  brew:SetAbsOrigin(makeVec(0, 0, 0))
+  foe:SetAbsOrigin(makeVec(150, 0, 0))
+  clapAb:OnSpellStart()
+  assert(foe:HasModifier("modifier_wc_walrus_launch"), "wc_clap must still launch non-boss creep when native OnSpellStart throws")
+  assert(not boss:HasModifier("modifier_wc_walrus_launch"), "Boss must stay immune when native OnSpellStart throws")
+  assert(brew:HasModifier("modifier_wc_walrus_kick"), "wc_clap must still kick Brewmaster when native OnSpellStart throws")
+  advance(0.80, 0.025)
+  assert(approx(brew:GetAbsOrigin().x, -750, 20), "Brewmaster must still land ~750u backward after native clap error")
+  origClap.OnSpellStart = function() end
+
+  -- Asymmetric tick regression: UpdateVerticalMotion reaching t>=1 MUST NOT destroy kick before horizontal finishes!
+  brew:SetAbsOrigin(makeVec(0, 0, 0))
+  local asymKick = brew:AddNewModifier(brew, clapAb, "modifier_wc_walrus_kick", { duration = 0.60, distance = 750, height = 180, dir_x = -1, dir_y = 0 })
+  asymKick:UpdateVerticalMotion(brew, 0.65)
+  assert(brew:HasModifier("modifier_wc_walrus_kick"), "modifier_wc_walrus_kick must NOT destroy early when only vertical reached t>=1")
+  asymKick:UpdateHorizontalMotion(brew, 0.60)
+  assert(not brew:HasModifier("modifier_wc_walrus_kick"), "modifier_wc_walrus_kick must finish once both vertical and horizontal complete")
 
   -- Court clamping near boundary (-2600 kicked -750 -> clamped at -ArenaCfg.courtLimit() = -2780!)
   local lim = ArenaCfg.courtLimit()
@@ -1079,12 +1127,22 @@ local function runSuite()
   end
   package.loaded["winter.modifier_wc_walrus_motion"] = nil
   package.loaded["winter.modifier_wc_lasso_reverse"] = nil
+  package.loaded["winter.link_modifiers"] = nil
   require("winter.modifier_wc_walrus_motion")
   require("winter.modifier_wc_lasso_reverse")
+  local lmClient = require("winter.link_modifiers")
+  local savedLinkFn = _G.LinkLuaModifier
+  local clientLinked = {}
+  _G.LinkLuaModifier = function(name, file, motion) clientLinked[name] = { file = file, motion = motion } end
+  local clientRegCount = lmClient.registerAll()
+  _G.LinkLuaModifier = savedLinkFn
+  assert(clientRegCount >= 20, "link_modifiers.registerAll() must run cleanly on Client VM")
+  assert(clientLinked.modifier_wc_walrus_launch and clientLinked.modifier_wc_walrus_launch.motion == LUA_MODIFIER_MOTION_VERTICAL)
+  assert(clientLinked.modifier_wc_walrus_kick and clientLinked.modifier_wc_walrus_kick.motion == LUA_MODIFIER_MOTION_BOTH)
   _G.require = savedReq
   _G.IsServer = savedIsServer
   _G.IsClient = savedIsClient
-  assert(#clientRequires == 2, "Expected only our 2 outer requires (0 inside modifier scripts on Client VM, got " .. table.concat(clientRequires, ", ") .. ")")
+  assert(#clientRequires == 3, "Expected only our 3 outer requires (0 inside modifier/link scripts on Client VM, got " .. table.concat(clientRequires, ", ") .. ")")
  end
 
  print("[WC] Package 5 Wave 5A Track 3 tests passed (Io 1-cast TI7 portals & Pkg 6 §6 Empathy reversal, Brew Primal Split guard & Walrus 750u motion, Batrider visual cohesion & boss reverse-spin lasso)")
