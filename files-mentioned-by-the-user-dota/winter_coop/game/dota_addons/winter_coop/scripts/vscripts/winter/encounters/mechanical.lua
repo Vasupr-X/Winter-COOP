@@ -2,16 +2,20 @@
 -- Built on winter/encounters/* infrastructure + integrated with Universal Test Tools (winter/test_tools.lua).
 -- Supports both full encounter waves and standalone unit/ability testing without starting a full encounter.
 local C=require("winter.encounters.mechanical_cfg")
+local E=require("winter.encounters.common")
 local Mods=require("winter.encounters.mechanical_modifiers")
 local Registry=require("winter.encounters.registry")
 local Spatial=require("winter.spatial")
+
+local SESSION="mechanical"
 
 local Mechanical={
  runtime={
   seq=0,
   projectiles={},   -- active cogs & rockets (for deterministic cleanup in both encounter & standalone test mode)
-  tinkerStates={},  -- [unit] = { step, busy, cycleRunning, cancel, actionCancel }
+  tinkerStates={},  -- [unit] = { step, busy, busyToken, cycleRunning, cancel, actionCancel, actionCleanup, rearmFx, rearmSoundRec }
   timers={},        -- standalone cancel callbacks
+  eventTokens={},
  },
 }
 
@@ -69,67 +73,27 @@ local function getEM()
 end
 
 local function createParticle(path,pos,owner,radius)
- if not ParticleManager or not path then return nil end
- local id=ParticleManager:CreateParticle(path,owner and PATTACH_ABSORIGIN_FOLLOW or PATTACH_WORLDORIGIN,owner)
- if not owner and pos then ParticleManager:SetParticleControl(id,0,toVector(pos)) end
- if radius then ParticleManager:SetParticleControl(id,1,Vector(radius,radius,radius)) end
- return id
+ return E.createParticle(path,pos,owner,radius,SESSION)
 end
 
 local function popParticle(path,pos,owner,radius)
- local id=createParticle(path,pos,owner,radius)
- if id and ParticleManager then ParticleManager:ReleaseParticleIndex(id) end
+ return E.popParticle(path,pos,owner,radius)
 end
 
-local function cutParticle(id)
- if id and ParticleManager then
-  pcall(function()
-   ParticleManager:DestroyParticle(id,false)
-   ParticleManager:ReleaseParticleIndex(id)
-  end)
- end
+local function cutParticle(id,immediate)
+ return E.cutParticle(id,immediate~=false)
 end
 
-local function playSound(soundName,unit,pos)
- if not soundName then return end
- if isValid(unit) and unit.EmitSound then
-  pcall(function() unit:EmitSound(soundName) end)
- elseif EmitSoundOnLocationWithCaster and pos then
-  pcall(function() EmitSoundOnLocationWithCaster(toVector(pos),soundName,unit) end)
- end
+local function playSound(soundName,unit,pos,trackLoop)
+ return E.playSound(soundName,unit,pos,SESSION,trackLoop)
+end
+
+local function stopSound(soundName,unit)
+ return E.stopSound(soundName,unit)
 end
 
 local function scheduleTimer(delay,fn,finish)
- local cancelled=false
- local cancel=function() cancelled=true end
- Mechanical.runtime.timers[cancel]=true
- local EM=getEM()
- if EM and EM:getState() and EM:getState().active then
-  EM:trackTimer(cancel)
- end
- if not GameRules or not GameRules.GetGameModeEntity then
-  return cancel
- end
- GameRules:GetGameModeEntity():SetContextThink(DoUniqueString("wc_mech"),function()
-  if cancelled then
-   Mechanical.runtime.timers[cancel]=nil
-   if finish then pcall(finish,true) end
-   return nil
-  end
-  if GameRules:IsGamePaused() then return 0.03 end
-  local ok,nextDelay=pcall(fn)
-  if not ok then
-   print("[WC][Mechanical] timer error: "..tostring(nextDelay))
-   Mechanical.runtime.timers[cancel]=nil
-   if finish then pcall(finish,true) end
-   return nil
-  end
-  if nextDelay then return nextDelay end
-  Mechanical.runtime.timers[cancel]=nil
-  if finish then pcall(finish,false) end
-  return nil
- end,delay)
- return cancel
+ return E.scheduleTimer(Mechanical.runtime.timers,delay,fn,finish,SESSION)
 end
 
 -- =========================================================================
@@ -453,6 +417,10 @@ local function spawnCogProjectile(tinker,startPos,dir)
  local lastT=now()
  proj.cancel=scheduleTimer(C.cog.stepInterval,function()
   if proj.cleaned then return nil end
+  if proj.entity and not isValid(proj.entity) then
+   cleanupProjectile(proj,"entity_removed")
+   return nil
+  end
   local t=now()
   local dt=math.max(0.01,math.min(0.1,t-lastT))
   lastT=t
@@ -560,6 +528,10 @@ local function spawnRocketProjectile(tinker,startPos,dir)
  local lastT=now()
  proj.cancel=scheduleTimer(C.rocket.stepInterval,function()
   if proj.cleaned then return nil end
+  if proj.entity and not isValid(proj.entity) then
+   cleanupProjectile(proj,"entity_removed")
+   return nil
+  end
   local t=now()
   local dt=math.max(0.01,math.min(0.1,t-lastT))
   lastT=t
@@ -613,18 +585,43 @@ end
 local function ensureTinkerState(tinker)
  local st=Mechanical.runtime.tinkerStates[tinker]
  if not st then
-  st={step="cog",busy=false,cycleRunning=false,cancel=nil,actionCancel=nil}
+  st={step="cog",busy=false,busyToken=nil,cycleRunning=false,cancel=nil,actionCancel=nil,actionCleanup=nil}
   Mechanical.runtime.tinkerStates[tinker]=st
  end
  return st
 end
 
+local function abortPendingTinkerAction(tinker,st)
+ if not st then return end
+ local cleanup=st.actionCleanup
+ st.actionCleanup=nil
+ if st.actionCancel then pcall(st.actionCancel) st.actionCancel=nil end
+ if cleanup then pcall(cleanup) end
+ st.busy=false
+ if st.busyToken then
+  E.releaseBusy(tinker,st.busyToken)
+  st.busyToken=nil
+ elseif isValid(tinker) then
+  E.releaseBusy(tinker,tinker.wcBusyToken)
+ end
+end
+
+local function stopRearmMedia(tinker,rearmFx,rearmSoundRec)
+ if rearmFx then cutParticle(rearmFx,true) end
+ if rearmSoundRec then
+  E.stopTrackedSound(rearmSoundRec)
+ else
+  stopSound(C.assets.sounds.rearm,tinker)
+ end
+end
+
 function Mechanical.castCog(tinker,aimPos,onDone)
  if not isAlive(tinker) then return false,"Tinker мёртв" end
  local st=ensureTinkerState(tinker)
- if st.actionCancel then pcall(st.actionCancel) st.actionCancel=nil end
+ abortPendingTinkerAction(tinker,st)
+ local busyToken=E.acquireBusy(tinker,"tinker_cog")
  st.busy=true
- tinker.wcBusy=true
+ st.busyToken=busyToken
 
  local origin=getPos(tinker)
  local targetPos=pickAimPoint(tinker,aimPos)
@@ -634,23 +631,30 @@ function Mechanical.castCog(tinker,aimPos,onDone)
  if tinker.StartGesture then pcall(function() tinker:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
 
  local teleFx=createLineTelegraph(origin,dir,C.cog.distance,C.cog.shockRadius*0.55,5)
- st.actionCancel=scheduleTimer(C.cog.windup,function()
+ local cleaned=false
+ local function finishAction()
+  if cleaned then return end
+  cleaned=true
   destroyTelegraph(teleFx)
-  st.actionCancel=nil
-  st.busy=false
-  if isValid(tinker) then tinker.wcBusy=false end
+  if st.busyToken==busyToken then
+   st.actionCancel=nil
+   st.actionCleanup=nil
+   st.busy=false
+   st.busyToken=nil
+   E.releaseBusy(tinker,busyToken)
+  end
+ end
+ st.actionCleanup=finishAction
+ st.actionCancel=scheduleTimer(C.cog.windup,function()
+  finishAction()
   if isAlive(tinker) and not (tinker.IsStunned and tinker:IsStunned()) and not (tinker.IsHexed and tinker:IsHexed()) then
    local launchPos={x=origin.x+dir.x*90,y=origin.y+dir.y*90,z=origin.z}
    spawnCogProjectile(tinker,launchPos,dir)
   end
   if onDone then pcall(onDone) end
   return nil
- end,function(wasCancelled)
-  destroyTelegraph(teleFx)
-  if wasCancelled then
-   st.busy=false
-   if isValid(tinker) then tinker.wcBusy=false end
-  end
+ end,function()
+  finishAction()
  end)
  return true,"Tinker запускает ког"
 end
@@ -658,9 +662,10 @@ end
 function Mechanical.castRocket(tinker,aimPos,onDone)
  if not isAlive(tinker) then return false,"Tinker мёртв" end
  local st=ensureTinkerState(tinker)
- if st.actionCancel then pcall(st.actionCancel) st.actionCancel=nil end
+ abortPendingTinkerAction(tinker,st)
+ local busyToken=E.acquireBusy(tinker,"tinker_rocket")
  st.busy=true
- tinker.wcBusy=true
+ st.busyToken=busyToken
 
  local origin=getPos(tinker)
  local targetPos=pickAimPoint(tinker,aimPos)
@@ -670,34 +675,43 @@ function Mechanical.castRocket(tinker,aimPos,onDone)
  if tinker.StartGesture then pcall(function() tinker:StartGesture(ACT_DOTA_CAST_ABILITY_2) end) end
 
  local teleFx=createLineTelegraph(origin,dir,C.rocket.distance,C.rocket.hitRadius*0.85,6)
- st.actionCancel=scheduleTimer(C.rocket.windup,function()
+ local cleaned=false
+ local function finishAction()
+  if cleaned then return end
+  cleaned=true
   destroyTelegraph(teleFx)
-  st.actionCancel=nil
-  st.busy=false
-  if isValid(tinker) then tinker.wcBusy=false end
+  if st.busyToken==busyToken then
+   st.actionCancel=nil
+   st.actionCleanup=nil
+   st.busy=false
+   st.busyToken=nil
+   E.releaseBusy(tinker,busyToken)
+  end
+ end
+ st.actionCleanup=finishAction
+ st.actionCancel=scheduleTimer(C.rocket.windup,function()
+  finishAction()
   if isAlive(tinker) and not (tinker.IsStunned and tinker:IsStunned()) and not (tinker.IsHexed and tinker:IsHexed()) then
    local launchPos={x=origin.x+dir.x*90,y=origin.y+dir.y*90,z=origin.z}
    spawnRocketProjectile(tinker,launchPos,dir)
   end
   if onDone then pcall(onDone) end
   return nil
- end,function(wasCancelled)
-  destroyTelegraph(teleFx)
-  if wasCancelled then
-   st.busy=false
-   if isValid(tinker) then tinker.wcBusy=false end
-  end
+ end,function()
+  finishAction()
  end)
  return true,"Tinker запускает ракету"
 end
 
 -- Level-1 Rearm animation + sound ONLY (does NOT reset cooldowns, §2.3.8).
+-- Guarantees StopSoundOn + particle destroy on natural end, interrupt, Tinker death, cycle stop, and clearAll.
 function Mechanical.castRearm(tinker,onDone)
  if not isAlive(tinker) then return false,"Tinker мёртв" end
  local st=ensureTinkerState(tinker)
- if st.actionCancel then pcall(st.actionCancel) st.actionCancel=nil end
+ abortPendingTinkerAction(tinker,st)
+ local busyToken=E.acquireBusy(tinker,"tinker_rearm")
  st.busy=true
- tinker.wcBusy=true
+ st.busyToken=busyToken
 
  if tinker.Stop then tinker:Stop() end
  if tinker.StartGesture then
@@ -705,52 +719,59 @@ function Mechanical.castRearm(tinker,onDone)
   pcall(function() tinker:StartGesture(act) end)
  end
  local rearmFx=createParticle(C.assets.particles.rearm,getPos(tinker),tinker,nil)
- playSound(C.assets.sounds.rearm,tinker,getPos(tinker))
+ local rearmSoundRec=playSound(C.assets.sounds.rearm,tinker,getPos(tinker),true)
+ local cleaned=false
+ local function finishRearm()
+  if cleaned then return end
+  cleaned=true
+  stopRearmMedia(tinker,rearmFx,rearmSoundRec)
+  rearmFx=nil
+  rearmSoundRec=nil
+  if st.busyToken==busyToken then
+   st.actionCancel=nil
+   st.actionCleanup=nil
+   st.busy=false
+   st.busyToken=nil
+   E.releaseBusy(tinker,busyToken)
+  end
+ end
+ st.actionCleanup=finishRearm
 
  local endAt=now()+C.tinker.rearmDuration
  st.actionCancel=scheduleTimer(0.15,function()
+  if cleaned then return nil end
   if not isAlive(tinker) then
-   cutParticle(rearmFx)
-   st.actionCancel=nil
-   st.busy=false
+   finishRearm()
+   if onDone then pcall(onDone,true) end
    return nil
   end
   if C.tinker.rearmInterruptibleByControl and ((tinker.IsStunned and tinker:IsStunned()) or (tinker.IsHexed and tinker:IsHexed()) or (tinker.IsSilenced and tinker:IsSilenced())) then
-   cutParticle(rearmFx)
-   if tinker.StopSound then pcall(function() tinker:StopSound(C.assets.sounds.rearm) end) end
-   st.actionCancel=nil
-   st.busy=false
-   tinker.wcBusy=false
+   finishRearm()
    if onDone then pcall(onDone,true) end
    return nil
   end
   if now()>=endAt then
-   cutParticle(rearmFx)
-   st.actionCancel=nil
-   st.busy=false
-   tinker.wcBusy=false
+   finishRearm()
    if onDone then pcall(onDone,false) end
    return nil
   end
   return 0.15
- end,function(wasCancelled)
-  cutParticle(rearmFx)
-  if wasCancelled then
-   st.busy=false
-   if isValid(tinker) then tinker.wcBusy=false end
-  end
+ end,function()
+  finishRearm()
  end)
  return true,"Tinker выполняет Rearm (1 ур.)"
 end
 
 function Mechanical.stopTinkerCycle(tinker)
  local st=Mechanical.runtime.tinkerStates[tinker]
- if not st then return true,"Цикл уже остановлен" end
+ if not st then
+  stopSound(C.assets.sounds.rearm,tinker)
+  return true,"Цикл уже остановлен"
+ end
  st.cycleRunning=false
  if st.cancel then pcall(st.cancel) st.cancel=nil end
- if st.actionCancel then pcall(st.actionCancel) st.actionCancel=nil end
- st.busy=false
- if isValid(tinker) then tinker.wcBusy=false end
+ abortPendingTinkerAction(tinker,st)
+ stopSound(C.assets.sounds.rearm,tinker)
  return true,"Цикл Tinker остановлен"
 end
 
@@ -812,13 +833,20 @@ function Mechanical.clearAll(reason)
  for i=1,#projIds do cleanupProjectile(Mechanical.runtime.projectiles[projIds[i]],reason or "clear_all") end
  Mechanical.runtime.projectiles={}
 
- for u in pairs(Mechanical.runtime.tinkerStates) do
-  Mechanical.stopTinkerCycle(u)
+ local tinkers={}
+ for u in pairs(Mechanical.runtime.tinkerStates) do tinkers[#tinkers+1]=u end
+ for i=1,#tinkers do
+  Mechanical.stopTinkerCycle(tinkers[i])
  end
  Mechanical.runtime.tinkerStates={}
 
- for cancel in pairs(Mechanical.runtime.timers) do pcall(cancel) end
- Mechanical.runtime.timers={}
+ E.cancelBucket(Mechanical.runtime.timers)
+ E.clearSession(SESSION,true)
+ local EM=getEM()
+ if EM and EM.events then
+  for _,rec in ipairs(Mechanical.runtime.eventTokens) do EM.events:off(rec.kind,rec.token) end
+ end
+ Mechanical.runtime.eventTokens={}
 end
 
 -- =========================================================================
@@ -840,6 +868,13 @@ function Mechanical.buildDefinition()
   },
   onStart=function(manager,state)
    Mechanical.clearAll("encounter_start")
+   local tok=manager.events:on("unit_died",function(ev)
+    local d=ev.data or {}
+    if d.unit and (d.kind=="tinker" or d.unit.wc=="tinker" or Mechanical.runtime.tinkerStates[d.unit]) then
+     Mechanical.stopTinkerCycle(d.unit)
+    end
+   end)
+   Mechanical.runtime.eventTokens[#Mechanical.runtime.eventTokens+1]={kind="unit_died",token=tok}
    state.mechCtx={nextExtraTinkerAt=now()+C.encounter.captainAt+C.encounter.tinkerReinforceInterval}
    manager:queueGroup({
     groupId="mech_start",
@@ -861,6 +896,12 @@ function Mechanical.buildDefinition()
    })
   end,
   onTick=function(manager,state,dt,world)
+   -- Stop any Tinker state whose unit died without firing unit_died
+   local known={}
+   for u in pairs(Mechanical.runtime.tinkerStates) do known[#known+1]=u end
+   for i=1,#known do
+    if not isAlive(known[i]) then Mechanical.stopTinkerCycle(known[i]) end
+   end
    -- Ensure every active Tinker in the arena runs its strict Cog -> Rearm -> Rocket -> Rearm cycle
    for _,u in ipairs((manager.arena and manager.arena.foes) or {}) do
     if isAlive(u) and u.wc=="tinker" then

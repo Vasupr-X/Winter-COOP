@@ -26,6 +26,7 @@ local Trolls={
    speed=620,             -- П/В: медленно летящая сетка в фиксированную область
    aoeRadius=210,         -- П/В
    rootDuration=2.4,      -- П/В
+   missGroundDuration=0.6,-- П/В: если сетка никого не поймала, убирается быстро
    damage=60,             -- П/В
    maxRange=900,          -- П/В
   },
@@ -40,7 +41,9 @@ local Trolls={
    units={"npc_winter_troll_melee","npc_winter_troll_healer","npc_winter_troll_net","npc_winter_troll_thief"},
    particles={
     voodoo="particles/units/heroes/hero_witchdoctor/witchdoctor_voodoo_restoration.vpcf",
-    netProj="particles/units/heroes/hero_meepo/meepo_earthbind_projectile_fx.vpcf",
+    -- Patch-7052 VPK path verified by Coordinator; exact CP/visual layout remains unverified at L3.
+    heal="particles/neutral_fx/troll_heal.vpcf",
+    netProj="particles/units/heroes/hero_troll_warlord/troll_warlord_net_projectile.vpcf",
     netRoot="particles/units/heroes/hero_meepo/meepo_earthbind.vpcf",
     jinada="particles/units/heroes/hero_bounty_hunter/bounty_hunter_jinada.vpcf",
     goldDrop="particles/generic_gameplay/lasthit_coins.vpcf",
@@ -60,7 +63,7 @@ local Trolls={
    },
   },
  },
- runtime={timers={},healerFx={},thiefState={},netNext={},eventTokens={}},
+ runtime={timers={},healerFx={},activeNets={},netSeq=0,thiefState={},netNext={},eventTokens={}},
 }
 
 local C=Trolls.cfg
@@ -93,30 +96,153 @@ end
 -- Runtime Abilities: Voodoo Restoration (50% R), Ground Net, Thief Jinada
 -- =========================================================================
 
+local SESSION="trolls"
+
+local function isCasterIncapacitated(u)
+ if not E.isAlive(u) then return true end
+ if u.IsStunned and u:IsStunned() then return true end
+ if u.IsHexed and u:IsHexed() then return true end
+ if u.IsSilenced and u:IsSilenced() then return true end
+ return false
+end
+
+local function cleanupHealerFx(healer,immediate)
+ local rec=Trolls.runtime.healerFx[healer]
+ Trolls.runtime.healerFx[healer]=nil
+ if rec then
+  if rec.watchCancel then pcall(rec.watchCancel) rec.watchCancel=nil end
+  if rec.voodoo then E.cutParticle(rec.voodoo,immediate~=false) rec.voodoo=nil end
+  if rec.heal then E.cutParticle(rec.heal,immediate~=false) rec.heal=nil end
+  if rec.soundRec then
+   E.stopTrackedSound(rec.soundRec)
+   rec.soundRec=nil
+  else
+   E.stopSound(C.assets.sounds.voodoo,healer)
+  end
+ else
+  E.stopSound(C.assets.sounds.voodoo,healer)
+ end
+ if E.isValid(healer) then healer.wcVoodooOn=false end
+end
+
+local function removeRootFromVictim(rec)
+ if not rec then return end
+ local h=rec.hero
+ local mod=rec.mod
+ if E.isValid(mod) and mod.Destroy then
+  pcall(function() mod:Destroy() end)
+ elseif E.isValid(h) and h.RemoveModifierByName then
+  pcall(function() h:RemoveModifierByName("modifier_wc_troll_net_root") end)
+ end
+end
+
+local function cleanupNet(netRec,reason,immediate)
+ if not netRec or netRec.cleaned then return false end
+ netRec.cleaned=true
+ netRec.state="cleaned"
+ netRec.cleanReason=reason or "cleanup"
+ Trolls.runtime.activeNets[netRec]=nil
+ E.cancelBucket(netRec.timers)
+ if netRec.busyToken then
+  E.releaseBusy(netRec.caster,netRec.busyToken)
+  netRec.busyToken=nil
+ end
+ local imm=(immediate~=false)
+ if netRec.teleFx then E.cutParticle(netRec.teleFx,imm) netRec.teleFx=nil end
+ if netRec.projFx then E.cutParticle(netRec.projFx,imm) netRec.projFx=nil end
+ if netRec.groundFx then E.cutParticle(netRec.groundFx,imm) netRec.groundFx=nil end
+ local EM=netRec.manager or E.getEM()
+ if netRec.hzId and EM and EM.objects then
+  EM:removeHazard(netRec.hzId,reason or "net_cleaned")
+  netRec.hzId=nil
+ end
+ for i=1,#(netRec.rootedVictims or {}) do
+  removeRootFromVictim(netRec.rootedVictims[i])
+ end
+ netRec.rootedVictims={}
+ return true
+end
+
+function Trolls.onUnitDied(unit)
+ if not unit then return end
+ if Trolls.runtime.healerFx[unit] then
+  cleanupHealerFx(unit,true)
+ end
+ local nets={}
+ for rec in pairs(Trolls.runtime.activeNets) do nets[#nets+1]=rec end
+ for i=1,#nets do
+  local rec=nets[i]
+  if not rec.cleaned then
+   if rec.caster==unit then
+    cleanupNet(rec,"caster_dead",true)
+   elseif rec.state=="rooted" and #(rec.rootedVictims or {})>0 then
+    local kept={}
+    local removedAny=false
+    for j=1,#rec.rootedVictims do
+     local vr=rec.rootedVictims[j]
+     if vr.hero==unit then
+      removedAny=true
+      removeRootFromVictim(vr)
+     elseif E.isAlive(vr.hero) then
+      kept[#kept+1]=vr
+     else
+      removedAny=true
+      removeRootFromVictim(vr)
+     end
+    end
+    rec.rootedVictims=kept
+    if removedAny and rec.hadVictims and #kept==0 then
+     cleanupNet(rec,"victims_cleared",true)
+    end
+   end
+  end
+ end
+ if E.isValid(unit) then E.releaseBusy(unit,unit.wcBusyToken) end
+end
+
 function Trolls.setVoodooActive(healer,active)
  if not E.isValid(healer) then return false,"Лекарь не найден" end
- local cur=Trolls.runtime.healerFx[healer]
  if not active then
-  if cur then E.cutParticle(cur) Trolls.runtime.healerFx[healer]=nil end
-  E.stopSound(C.assets.sounds.voodoo,healer)
-  healer.wcVoodooOn=false
+  cleanupHealerFx(healer,true)
   return true,"Voodoo Restoration выключено"
  end
+ if isCasterIncapacitated(healer) then
+  cleanupHealerFx(healer,true)
+  return false,"Лекарь мёртв или в контроле"
+ end
+ local cur=Trolls.runtime.healerFx[healer]
  if not cur then
   local r=Trolls.getVoodooRadius()
-  local fx=E.createParticle(C.assets.particles.voodoo,E.getPos(healer),healer,r)
-  if fx and ParticleManager then ParticleManager:SetParticleControl(fx,1,Vector(r,r,r)) end
-  Trolls.runtime.healerFx[healer]=fx
-  E.playSound(C.assets.sounds.voodoo,healer,E.getPos(healer))
+  local pos=E.getPos(healer)
+  local voodooFx=E.createParticle(C.assets.particles.voodoo,pos,healer,r,SESSION)
+  if voodooFx and ParticleManager then ParticleManager:SetParticleControl(voodooFx,1,Vector(r,r,r)) end
+  local healFx=E.createParticle(C.assets.particles.heal,pos,healer,r,SESSION)
+  local soundRec=E.playSound(C.assets.sounds.voodoo,healer,pos,SESSION,true)
+  local rec={voodoo=voodooFx,heal=healFx,soundRec=soundRec,watchCancel=nil}
+  Trolls.runtime.healerFx[healer]=rec
+  -- Guard standalone TestTools spawns: cancel FX/sound immediately on death or control without waiting for onTick.
+  rec.watchCancel=E.scheduleTimer(Trolls.runtime.timers,0.1,function()
+   if Trolls.runtime.healerFx[healer]~=rec then return nil end
+   if isCasterIncapacitated(healer) then
+    cleanupHealerFx(healer,true)
+    return nil
+   end
+   return 0.1
+  end,function(wasCancelled)
+   if wasCancelled and Trolls.runtime.healerFx[healer]==rec then
+    cleanupHealerFx(healer,true)
+   end
+  end,SESSION)
  end
  healer.wcVoodooOn=true
  return true,"Voodoo Restoration включено (R="..Trolls.getVoodooRadius()..")"
 end
 
 -- Slow linear ground-targeted net to fixed AoE (NOT unit-targeted, §2.3.3).
+-- Tracks telegraph, projectile, persistent ground net FX, and applied root modifiers so zero nets linger.
 function Trolls.castGroundNet(caster,targetPosOrHero)
  if not E.isAlive(caster) then return false,"Тролль-заклинатель мёртв" end
- caster.wcBusy=true
+ local busyToken=E.acquireBusy(caster,"troll_net")
  local origin=E.getPos(caster)
  local dst=nil
  if targetPosOrHero and targetPosOrHero.GetAbsOrigin then dst=E.getPos(targetPosOrHero)
@@ -136,59 +262,142 @@ function Trolls.castGroundNet(caster,targetPosOrHero)
  if caster.StartGesture then pcall(function() caster:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
 
  local travelTime=math.max(0.35,E.dist2D(origin,fixedDest)/C.net.speed)
- local teleFx=E.createParticle(C.assets.particles.telegraph,fixedDest,nil,C.net.aoeRadius)
  local EM=E.getEM()
- local hzId=nil
+ Trolls.runtime.netSeq=(Trolls.runtime.netSeq or 0)+1
+ local netRec={
+  id="troll_net_"..Trolls.runtime.netSeq,
+  caster=caster,
+  manager=EM,
+  teleFx=E.createParticle(C.assets.particles.telegraph,fixedDest,nil,C.net.aoeRadius,SESSION),
+  projFx=nil,
+  groundFx=nil,
+  hzId=nil,
+  rootedVictims={},
+  hadVictims=false,
+  state="windup",
+  cleaned=false,
+  busyToken=busyToken,
+  endsAt=nil,
+  timers={},
+ }
+ Trolls.runtime.activeNets[netRec]=true
  if EM and EM.objects then
   local hz=EM:registerHazard({
    kind="troll_ground_net",shape="circle",pos=fixedDest,radius=C.net.aoeRadius,
    owner=caster,expiresAt=E.now()+C.net.windup+travelTime+0.2,severity=3,telegraph=true,tags={"trolls","net"},
   })
-  if hz then hzId=hz.id end
+  if hz then netRec.hzId=hz.id end
  end
 
- E.scheduleTimer(Trolls.runtime.timers,C.net.windup,function()
-  if E.isValid(caster) then caster.wcBusy=false end
-  if not E.isAlive(caster) then
-   E.cutParticle(teleFx)
-   if hzId and EM and EM.objects then EM:removeHazard(hzId,"caster_dead") end
+ local windupEndsAt=E.now()+C.net.windup
+ E.scheduleTimer(netRec.timers,0.05,function()
+  if netRec.cleaned then return nil end
+  if isCasterIncapacitated(caster) then
+   cleanupNet(netRec,"caster_interrupted_windup",true)
    return nil
   end
+  if E.now()<windupEndsAt then return 0.05 end
+
+  -- Launch projectile; caster finishes cast lock now.
+  if netRec.busyToken then
+   E.releaseBusy(caster,netRec.busyToken)
+   netRec.busyToken=nil
+  end
+  netRec.state="flight"
   E.playSound(C.assets.sounds.netCast,caster,origin)
-  local projFx=E.createParticle(C.assets.particles.netProj,origin,nil,nil)
+  -- CP0/CP1/CP2 follow projectile layout; exact CP mapping for troll_warlord_net_projectile.vpcf is L3-unverified.
+  local projFx=E.createParticle(C.assets.particles.netProj,origin,nil,nil,SESSION)
+  netRec.projFx=projFx
   if projFx and ParticleManager then
    ParticleManager:SetParticleControl(projFx,0,E.toVector(origin)+Vector(0,0,70))
    ParticleManager:SetParticleControl(projFx,1,fixedDest)
    ParticleManager:SetParticleControl(projFx,2,Vector(C.net.speed,0,0))
   end
-  E.scheduleTimer(Trolls.runtime.timers,travelTime,function()
-   E.cutParticle(projFx)
-   E.cutParticle(teleFx)
-   if hzId and EM and EM.objects then EM:removeHazard(hzId,"net_landed") end
+
+  local landAt=E.now()+travelTime
+  E.scheduleTimer(netRec.timers,0.05,function()
+   if netRec.cleaned then return nil end
+   if not E.isAlive(caster) then
+    cleanupNet(netRec,"caster_dead_flight",true)
+    return nil
+   end
+   if E.now()<landAt then return 0.05 end
+
+   -- Net landed: cut telegraph & projectile FX, create TRACKED ground net FX (never popParticle!).
+   if netRec.projFx then E.cutParticle(netRec.projFx,true) netRec.projFx=nil end
+   if netRec.teleFx then E.cutParticle(netRec.teleFx,true) netRec.teleFx=nil end
+   if netRec.hzId and EM and EM.objects then
+    EM:removeHazard(netRec.hzId,"net_landed")
+    netRec.hzId=nil
+   end
    E.playSound(C.assets.sounds.netLand,nil,fixedDest)
-   E.popParticle(C.assets.particles.netRoot,fixedDest,nil,C.net.aoeRadius)
+   netRec.groundFx=E.createParticle(C.assets.particles.netRoot,fixedDest,nil,C.net.aoeRadius,SESSION)
+   netRec.state="rooted"
+
    local teamNum=caster.GetTeamNumber and caster:GetTeamNumber() or DOTA_TEAM_BADGUYS
+   local victims={}
    for _,h in ipairs(E.findOpposingHeroes(teamNum,fixedDest,C.net.aoeRadius)) do
     if ApplyDamage then ApplyDamage({victim=h,attacker=caster,damage=C.net.damage,damage_type=DAMAGE_TYPE_MAGICAL}) end
     if E.isAlive(h) and h.AddNewModifier then
-     h:AddNewModifier(caster,nil,"modifier_wc_troll_net_root",{duration=C.net.rootDuration})
+     local mod=h:AddNewModifier(caster,nil,"modifier_wc_troll_net_root",{duration=C.net.rootDuration})
+     victims[#victims+1]={hero=h,mod=mod}
     end
    end
+   netRec.rootedVictims=victims
+   netRec.hadVictims=(#victims>0)
+   local rootDur=netRec.hadVictims and C.net.rootDuration or (C.net.missGroundDuration or 0.6)
+   netRec.endsAt=E.now()+rootDur
+
+   E.scheduleTimer(netRec.timers,0.1,function()
+    if netRec.cleaned then return nil end
+    if not E.isAlive(caster) then
+     cleanupNet(netRec,"caster_dead_root",true)
+     return nil
+    end
+    if netRec.hadVictims then
+     local kept={}
+     for i=1,#netRec.rootedVictims do
+      local vr=netRec.rootedVictims[i]
+      local h=vr.hero
+      local stillRooted=E.isAlive(h)
+      if stillRooted and h.HasModifier then
+       stillRooted=h:HasModifier("modifier_wc_troll_net_root")
+      end
+      if stillRooted then
+       kept[#kept+1]=vr
+      else
+       removeRootFromVictim(vr)
+      end
+     end
+     netRec.rootedVictims=kept
+     if #kept==0 then
+      cleanupNet(netRec,"victims_cleared",true)
+      return nil
+     end
+    end
+    if E.now()>=netRec.endsAt then
+     cleanupNet(netRec,"natural_end",true)
+     return nil
+    end
+    return 0.1
+   end,function(wasCancelled)
+    if wasCancelled and not netRec.cleaned then
+     cleanupNet(netRec,"root_cancelled",true)
+    end
+   end,SESSION)
    return nil
   end,function(wasCancelled)
-   E.cutParticle(projFx)
-   E.cutParticle(teleFx)
-   if hzId and EM and EM.objects then EM:removeHazard(hzId,"net_cancelled") end
-  end)
+   if wasCancelled and not netRec.cleaned then
+    cleanupNet(netRec,"flight_cancelled",true)
+   end
+  end,SESSION)
   return nil
  end,function(wasCancelled)
-  if wasCancelled then
-   E.cutParticle(teleFx)
-   if hzId and EM and EM.objects then EM:removeHazard(hzId,"net_cancelled") end
-   if E.isValid(caster) then caster.wcBusy=false end
+  if wasCancelled and not netRec.cleaned then
+   cleanupNet(netRec,"windup_cancelled",true)
   end
- end)
- return true,"Тролль бросил медленную сетку в область"
+ end,SESSION)
+ return true,"Тролль бросил медленную сетку в область",netRec
 end
 
 function Trolls.triggerThiefSteal(thief,hero)
@@ -213,12 +422,16 @@ function Trolls.triggerThiefSteal(thief,hero)
 end
 
 function Trolls.clearAll()
- E.cancelBucket(Trolls.runtime.timers)
- for h,fx in pairs(Trolls.runtime.healerFx) do
-  E.cutParticle(fx)
-  E.stopSound(C.assets.sounds.voodoo,h)
- end
+ local nets={}
+ for rec in pairs(Trolls.runtime.activeNets) do nets[#nets+1]=rec end
+ for i=1,#nets do cleanupNet(nets[i],"clear_all",true) end
+ Trolls.runtime.activeNets={}
+ local healers={}
+ for h in pairs(Trolls.runtime.healerFx) do healers[#healers+1]=h end
+ for i=1,#healers do cleanupHealerFx(healers[i],true) end
  Trolls.runtime.healerFx={}
+ E.cancelBucket(Trolls.runtime.timers)
+ E.clearSession(SESSION,true)
  Trolls.runtime.thiefState={}
  Trolls.runtime.netNext={}
  local EM=E.getEM()
@@ -239,9 +452,10 @@ function Trolls.buildDefinition()
   limits={maxTotalEnemies=C.encounter.maxTotalEnemies,perKindCap={troll_thief=2,troll_healer=6}},
   onStart=function(manager,state)
    Trolls.clearAll()
-   -- Always reward gold when Troll Thief is killed (§2.3.3)
+   -- Always reward gold when Troll Thief is killed (§2.3.3) & immediately clean nets/healer channels on death.
    local tok=manager.events:on("unit_died",function(ev)
     local d=ev.data or {}
+    if d.unit then Trolls.onUnitDied(d.unit) end
     if d.kind=="troll_thief" then
      local pos=E.getPos(d.unit)
      E.popParticle(C.assets.particles.goldDrop,pos,nil,140)
@@ -264,9 +478,18 @@ function Trolls.buildDefinition()
    local foes=(manager.arena and manager.arena.foes) or {}
    local voodooR=Trolls.getVoodooRadius()
 
-   -- Clean up dead healer VFX
-   for h,fx in pairs(Trolls.runtime.healerFx) do
-    if not E.isAlive(h) then E.cutParticle(fx) E.stopSound(C.assets.sounds.voodoo,h) Trolls.runtime.healerFx[h]=nil end
+   -- Clean up dead or stunned/silenced/hexed healer VFX and sounds immediately
+   local healers={}
+   for h in pairs(Trolls.runtime.healerFx) do healers[#healers+1]=h end
+   for i=1,#healers do
+    local h=healers[i]
+    if isCasterIncapacitated(h) then cleanupHealerFx(h,true) end
+   end
+   -- Prune nets whose casters died without emitting unit_died
+   local nets={}
+   for rec in pairs(Trolls.runtime.activeNets) do nets[#nets+1]=rec end
+   for i=1,#nets do
+    if not E.isAlive(nets[i].caster) then cleanupNet(nets[i],"caster_dead_tick",true) end
    end
 
    for _,u in ipairs(foes) do
@@ -280,7 +503,7 @@ function Trolls.buildDefinition()
        end
       end
       local mana=u.GetMana and u:GetMana() or 100
-      if hasInjured and mana>=C.healer.manaPerSec*dt then
+      if not isCasterIncapacitated(u) and hasInjured and mana>=C.healer.manaPerSec*dt then
        Trolls.setVoodooActive(u,true)
        if u.ReduceMana then pcall(function() u:ReduceMana(C.healer.manaPerSec*dt,nil) end) end
        for _,ally in ipairs(foes) do
