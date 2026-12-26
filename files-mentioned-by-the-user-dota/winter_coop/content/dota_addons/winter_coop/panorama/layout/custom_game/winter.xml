@@ -104,11 +104,11 @@
               <Label id="BhOrbText2" class="BhOrbText" text="—"/>
             </Panel>
           </Panel>
-          <Button id="BhWheelToggleBtn" class="BhWheelBtn">
+          <Button id="BhWheelToggleBtn" class="BhWheelBtn BhWheelSecondary">
             <Label id="BhWheelToggleLabel" text="Колесо"/>
           </Button>
         </Panel>
-        <Label id="BhPoisonHint" class="BhQueueHint" text="Удерживайте W (или +wc_jinada_wheel / кнопку) • через центр — повторный выбор"/>
+        <Label id="BhPoisonHint" class="BhQueueHint" text="Удерживайте W (0.15с) • через центр — повторный выбор • резерв: +wc_jinada_wheel / кнопка"/>
       </Panel>
       <Panel id="AbilityMetrics" hittest="false">
         <Label id="AbilityStatusText" text=""/>
@@ -117,7 +117,7 @@
     </Panel>
 
     <!-- Bounty Hunter Jinada 3-Sector Radial Poison Wheel -->
-    <Panel id="WinterMix" hittest="false">
+    <Panel id="BhWheel" hittest="false">
       <Panel id="Mix0" class="MixSector MixSector1" hittest="false">
         <Label class="MixSectorTitle" text="Урон"/>
         <Label class="MixSectorSub" text="Период. урон"/>
@@ -132,6 +132,17 @@
       </Panel>
       <Panel id="MixCenter" class="MixCenter Armed" hittest="false">
         <Label id="MixCenterLabel" text="Выбор готов"/>
+      </Panel>
+      <Panel id="BhWheelQueue" hittest="false">
+        <Panel id="BhWheelOrb0" class="BhOrb BhOrbEmpty BhWheelOrb" hittest="false">
+          <Label id="BhWheelOrbText0" class="BhOrbText" text="—"/>
+        </Panel>
+        <Panel id="BhWheelOrb1" class="BhOrb BhOrbEmpty BhWheelOrb" hittest="false">
+          <Label id="BhWheelOrbText1" class="BhOrbText" text="—"/>
+        </Panel>
+        <Panel id="BhWheelOrb2" class="BhOrb BhOrbEmpty BhWheelOrb" hittest="false">
+          <Label id="BhWheelOrbText2" class="BhOrbText" text="—"/>
+        </Panel>
       </Panel>
     </Panel>
 

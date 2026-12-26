@@ -244,7 +244,10 @@ function M:OnAbilityExecuted(e)
 end
 function M:OnDeath(e)
  if IsServer() then R.call(self,"death",e) end
- if IsServer() and e.unit==self.h then Y.cleanup(self,"death") end
+ if IsServer() and e.unit==self.h then
+  if self.kind==B then self.bhWheelOpen=false self.bhWheelUntil=0 end
+  Y.cleanup(self,"death")
+ end
  if not IsServer() or e.unit.wcPractice or not e.unit.winterFoe then return end
  local h=self.h
  if self.kind==S then
@@ -393,11 +396,24 @@ function G.init(s,team)
   if id==nil or not part or part~=part or part<1 or part>3 or part%1~=0 then return end
   local m=mods[id]
   if m and m.kind=="bounty_hunter" and m.on and m.on[2]==1 and not GameRules:IsGamePaused() and now()>=(m.mixNext or 0) then
-   m.mixNext=now()+.15
+   m.mixNext=now()+.03
    Z.B.mix(m,part)
    G.sync(id,m)
    pcall(function() require("winter.ui_sync").syncPlayerHud(id) end)
   end
+ end)
+ -- Wheel-open suppression signal for Jinada (consumed by second.lua ExecuteOrderFilter with 5s fail-open timeout).
+ CustomGameEventManager:RegisterListener("wc_bh_wheel_state",function(_,args)
+  if not args then return end
+  local id=args.PlayerID
+  if id==nil then return end
+  local openVal=tonumber(args.open)
+  if openVal~=0 and openVal~=1 then return end
+  local m=mods[id]
+  if not m or m.kind~="bounty_hunter" or not m.on or m.on[2]~=1 or GameRules:IsGamePaused() then return end
+  local isOpen=(openVal==1)
+  m.bhWheelOpen=isOpen
+  m.bhWheelUntil=isOpen and (now()+5.0) or 0
  end)
  CustomGameEventManager:RegisterListener("winter_action",function(_,args)
   local id=args.PlayerID
@@ -409,6 +425,7 @@ function G.init(s,team)
   if canToggle and i and i>=1 and i<=m.limit and m.on[i] then
    local activeCount=m.on[1]+m.on[2]+m.on[3]+m.on[4]
    if m.on[i]==1 or activeCount<Mode.maxGifts() then m.on[i]=1-m.on[i] end
+   if m.kind=="bounty_hunter" and (not m.on or m.on[2]~=1) then m.bhWheelOpen=false m.bhWheelUntil=0 end
   elseif i==5 then m:action() end
   G.sync(id,m)
  end)
