@@ -16,7 +16,7 @@ function abyssSlab(x0,x1,y0,y1,z,h){
  all[all.length-1]=all[all.length-1].replace('materials/blends/'+rock+'.vmat',abyssMat);
 }
 function slab(x0,x1,y0,y1,z,h,mat,b=x0,c=x1,top=h,support=false){
-if(!support && mat!==rock && h-z>2) slab(x0,x1,y0,y1,z,h-1,mat,b,c,top-1,true);
+if(!support && mat!==rock && h-z>2) slab(x0,x1,y0,y1,z,h-1,mat===rim?snow:mat,b,c,top-1,true);
 let m='materials/blends/'+mat+'.vmat';if(!mats.includes(m))throw Error(m);
 let p=[[x0,y0,h],[x1,y0,h],[b,y1,top],[x1,y0,z],[b,y1,z],[c,y1,z],[c,y1,top],[x0,y0,z]];
 let mid=[(x0+x1+b+c)/4,(y0+y1)/2,z/2+(h+top)/4],o=[...xy(...mid),mid[2]],f=n=>+n.toFixed(3);
