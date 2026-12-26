@@ -1,4 +1,5 @@
 local X=require("winter.pack_common")
+local BossImmunity=require("winter.boss_immunity")
 local C=X.cfg.primal_beast
 local P={}
 local activeByHero=setmetatable({},{__mode="k"})
@@ -17,7 +18,7 @@ local function isMotionControlled(v)
   or (v.IsCurrentlyVerticalMotionControlled and v:IsCurrentlyVerticalMotionControlled())
 end
 local function isBossUnit(v)
- return v.boss or v.winterBoss or (v.IsBoss and v:IsBoss())
+ return BossImmunity.isBoss(v)
 end
 local function pushUnit(h,state,v,dir)
  local prev=state.pushes[v]
@@ -247,7 +248,7 @@ end
 function P.slam(m,u)
  local h=m.h
  local a=h:FindAbilityByName("wc_primal_beast_pulverize")
- if not a or a:GetLevel()<1 or m.grabbing or not X.live(u) or u.boss or not RollPercentage(C.chance) then return end
+ if not a or a:GetLevel()<1 or m.grabbing or not X.live(u) or BossImmunity.isBoss(u) or not RollPercentage(C.chance) then return end
  local lock=X.lock(h,a,u,C.slam)
  if not lock then return end
  local own=X.lock(h,a,h,C.slam)

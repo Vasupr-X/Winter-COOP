@@ -364,6 +364,7 @@ function Activate()
  for _,name in ipairs({"modifier_winter_gifts","modifier_winter_mind","modifier_winter_mute"}) do
   LinkLuaModifier(name,name,LUA_MODIFIER_MOTION_NONE)
  end
+ LinkLuaModifier("modifier_wc_boss_cc_immune","winter/modifier_wc_boss_cc_immune",LUA_MODIFIER_MOTION_NONE)
  G=require("winter.gifts")
  require("winter.pack").init(team)
  ListenToGameEvent("npc_spawned",function(e)
@@ -466,8 +467,17 @@ function Activate()
  end
  if mode.SetModifierGainedFilter then
   IoR7Mod=IoR7Mod or require("winter.io_r7")
+  local BossImmunity=require("winter.boss_immunity")
   mode:SetModifierGainedFilter(function(_,ft)
    local okAll,ret=pcall(function()
+    -- Pass 1: Boss CC Immunity (must run BEFORE Io Empathy so blocked CC never triggers/splits!)
+    local okBoss,keepBoss=pcall(BossImmunity.filterModifierGained,ft)
+    if not okBoss then
+     logFilterError("filter.boss_cc",keepBoss)
+    elseif keepBoss==false then
+     return false
+    end
+    -- Pass 2: Io Empathy
     local roster=RosterMod or require("winter.roster")
     local ioMod=roster.modules and roster.modules.wisp
     if ioMod and ioMod.filterModifierGained then

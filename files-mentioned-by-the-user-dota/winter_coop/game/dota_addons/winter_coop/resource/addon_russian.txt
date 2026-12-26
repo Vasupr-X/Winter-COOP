@@ -255,5 +255,7 @@
  "DOTA_Tooltip_modifier_wc_brew_void_pull_Description" "Смещается вдоль вектора Astral Pull."
  "DOTA_Tooltip_ability_wc_lasso_release" "Отпустить Лассо (бросок)"
  "DOTA_Tooltip_ability_wc_lasso_release_Description" "Повторное нажатие R досрочно отпускает босса, запуская Batrider по касательной со взрывом Flamebreak при приземлении."
+ "DOTA_Tooltip_modifier_wc_boss_cc_immune" "Стойкость босса"
+ "DOTA_Tooltip_modifier_wc_boss_cc_immune_Description" "Иммунитет к эффектам контроля и принудительному перемещению. Урон, замедления, проклятия, метки и снижение сопротивлений действуют полностью."
  }
 }

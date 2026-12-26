@@ -6,6 +6,7 @@ local ArenaCfg = require("winter.arena_cfg")
 -- 5.0s refreshable healing block, and +5 Bone Chill (8.0s [П], 20 stacks -> Cold Feet freeze).
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
+local BossImmunity = require("winter.boss_immunity")
 
 local AA = {}
 
@@ -640,6 +641,7 @@ function AA.init()
    boss.boss = true
    boss.wc = "ancient_apparition"
    boss.wcCategory = "boss"
+   BossImmunity.apply(boss)
    -- Disable ordinary right-click auto-attacks so every basic attack is a non-homing Mini Ice Blast.
    if boss.AddNewModifier then
     boss:AddNewModifier(boss, nil, "modifier_wc_aa_boss_disarm", {})

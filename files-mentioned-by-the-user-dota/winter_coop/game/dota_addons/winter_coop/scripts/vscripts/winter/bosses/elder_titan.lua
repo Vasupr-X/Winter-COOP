@@ -6,6 +6,7 @@ local Driver=require("winter.bosses.cast_driver")
 -- (single_line, cross_split, radial_fissure).
 local Registry = require("winter.encounters.registry")
 local ArenaCfg = require("winter.arena_cfg")
+local BossImmunity = require("winter.boss_immunity")
 
 local Trace = require("winter.trace")
 
@@ -825,6 +826,7 @@ function ET.init()
    boss.boss = true
    boss.wc = "elder_titan"
    boss.wcCategory = "boss"
+   BossImmunity.apply(boss)
    mgr:trackEntity(boss, "boss_elder_titan")
    -- npc_dota_creature does not equip the default hero wearables.
    -- Pilot: when useNativeWearables is true, Creature.AttachWearables in npc_units_custom.txt handles cosmetics.

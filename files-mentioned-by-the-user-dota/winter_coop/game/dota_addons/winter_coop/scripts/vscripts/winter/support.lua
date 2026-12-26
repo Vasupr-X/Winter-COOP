@@ -1,4 +1,5 @@
 return function(R)
+local BossImmunity=require("winter.boss_immunity")
 local X,C=R.X,R.C
 X.fx=X.fx or {}
 -- Benevolent Companion Arcana Io Portal Pair visuals (VPK vpk_paths.txt:70378-70449; UNVERIFIED_CP pending L3 check)
@@ -82,7 +83,7 @@ R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
  for _,v in ipairs(X.all(h,origin,radius)) do
   if v.winterFoe and X.live(v) then
    if B.CFG.clapBonusDamage>0 then X.hurt(h,a,v,B.CFG.clapBonusDamage,false) end
-   if not v.boss and not v.winterBoss and X.live(v) then
+   if not BossImmunity.isBoss(v) and X.live(v) then
     local vp=v:GetAbsOrigin()
     X.pop("brewpop",vp,96)
     local canLaunch=(not v.IsCurrentlyHorizontalMotionControlled or not v:IsCurrentlyHorizontalMotionControlled())
@@ -710,8 +711,9 @@ function B.land(m,e,h,on)
  m.mistake=nil
  if m.roll==4 and X.valid(u) then
   for _,v in ipairs(X.all(h,u:GetAbsOrigin(),C.splash)) do if v~=u and v.winterFoe then X.hurt(h,a,v,n,true) end end
- elseif m.roll==5 and X.live(u) then u:AddNewModifier(h,a,"modifier_stunned",{duration=.8})
- elseif m.roll==6 and not u.boss and X.live(u) then
+ elseif m.roll==5 and X.live(u) then
+  if not BossImmunity.isBoss(u) then u:AddNewModifier(h,a,"modifier_stunned",{duration=.8}) end
+ elseif m.roll==6 and not BossImmunity.isBoss(u) and X.live(u) then
   local p=h:GetAbsOrigin()
   u:AddNewModifier(h,a,"modifier_knockback",{duration=.3,knockback_duration=.3,knockback_distance=240,knockback_height=60,center_x=p.x,center_y=p.y,center_z=p.z})
  elseif m.roll==7 and X.live(u) then
@@ -1481,8 +1483,7 @@ local function ensurePuddleFlames(m,b)
  end
 end
 local function isBossTarget(u)
- if X.isBoss then return X.isBoss(u) and true or false end
- return u and (u.boss or u.winterBoss or (u.IsBoss and u:IsBoss())) or false
+ return BossImmunity.isBoss(u)
 end
 local function isLassoHardInterrupted(h)
  if not X.live(h) or h.wcGone then return true end
@@ -1631,8 +1632,10 @@ local function explode(m,h,a,p,small)
    if life and life>0 then
     v:AddNewModifier(h,a,"modifier_wc_bat_burn",{duration=life,dps=dps})
    end
-   local q=X.safe(v,pos,pos+dir:Normalized()*a:GetSpecialValueFor("knockback_distance")*factor)
-   X.arc(h,a,v,q,a:GetSpecialValueFor("knockback_duration"),a:GetSpecialValueFor("knockback_height"),function() end)
+   if not BossImmunity.isBoss(v) then
+    local q=X.safe(v,pos,pos+dir:Normalized()*a:GetSpecialValueFor("knockback_distance")*factor)
+    X.arc(h,a,v,q,a:GetSpecialValueFor("knockback_duration"),a:GetSpecialValueFor("knockback_height"),function() end)
+   end
   end
  end)
  -- Legacy secondary bottles (F.children) cancelled per KB 3.19.2; aerial bombardment uses modes.lua salvo.

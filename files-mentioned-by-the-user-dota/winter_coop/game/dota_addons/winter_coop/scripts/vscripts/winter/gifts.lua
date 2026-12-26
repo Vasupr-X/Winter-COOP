@@ -6,6 +6,7 @@ G.discount=Z.B.discount
 local Y=require("winter.second")
 local Pack=require("winter.pack")
 local T=require("winter.trace")
+local BossImmunity=require("winter.boss_immunity")
 local B,J,D,S="bounty_hunter","juggernaut","drow_ranger","silencer"
 local names={bane=true,earth_spirit=true,faceless_void=true,chen=true,wisp=true,puck=true,batrider=true,templar_assassin=true,lycan=true,lich=true,sven=true,primal_beast=true,techies=true,rubick=true,brewmaster=true,pudge=true,[B]=true,[J]=true,[D]=true,[S]=true}
 local function now() return GameRules:GetGameTime() end
@@ -181,7 +182,7 @@ function M:word(u,a,seen,chainId,hitCounts)
  if curse then curse:SetDuration(curse:GetRemainingTime()+2,true) end
  if self.words[u] then R.X.cut(self.words[u].fx) end
  self.words[u]={at=now()+2,seen=seen,a=a,chainId=chainId or DoUniqueString("lw_chain"),hitCounts=hitCounts or {},fx=R.X.particle("wordfx",nil,nil,u)}
- u:AddNewModifier(self.h,a,"modifier_silence",{duration=2})
+ if not BossImmunity.isBoss(u) then u:AddNewModifier(self.h,a,"modifier_silence",{duration=2}) end
 end
 function M:OnAbilityExecuted(e)
  if not IsServer() or not e.ability then return end
@@ -234,7 +235,7 @@ function M:OnAbilityExecuted(e)
   self.global=now()+dur
   self.globalMoveDist=0 self.globalExtUsed=0 self.globalLastPos=h:GetAbsOrigin()
   if self:has(S,4) then
-   R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) v:AddNewModifier(h,a,"modifier_winter_mute",{duration=dur}) end)
+   R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) if not BossImmunity.isBoss(v) then v:AddNewModifier(h,a,"modifier_winter_mute",{duration=dur}) end end)
   end
  end
  if self.kind=="lich" and self.on and self.on[4]==1 then

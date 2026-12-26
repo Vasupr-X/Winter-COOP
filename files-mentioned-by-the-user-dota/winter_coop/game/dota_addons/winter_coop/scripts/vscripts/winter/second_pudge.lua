@@ -1,4 +1,5 @@
 local X=require("winter.pack_common")
+local BossImmunity=require("winter.boss_immunity")
 local C=require("winter.second_cfg").pudge
 local P={}
 -- Preliminary R7 §17.3.3 tuning ([П] — not final balance)
@@ -164,7 +165,7 @@ function wc_reverse_hook:OnSpellStart()
      local from=v:GetAbsOrigin()
      if v~=h and (v.winterFoe or v:IsRealHero()) and (v==target or (from-h:GetAbsOrigin()):Normalized():Dot(dir)>C.cone) then
       if v.winterFoe then X.hurt(h,self,v,C.bonus) end
-      if X.live(v) and not v.boss then
+      if X.live(v) and not BossImmunity.isBoss(v) then
        X.arc(h,self,v,X.safe(v,from,from+dir*C.push),C.time,95,function(q) X.log("HOOK_PUSH",h,v,from,q) end)
       end
      end

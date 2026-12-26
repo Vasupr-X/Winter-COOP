@@ -1,4 +1,6 @@
+local BossImmunity=require("winter.boss_immunity")
 local X={cfg=require("winter.pack_config"),log=require("winter.trace").event,epoch=0}
+X.isBoss=function(u) return BossImmunity.isBoss(u) end
 X.fx={
  cartTrail="techies/techies_remote_bomb_trail",spark="techies/techies_tazer_explode_sphere_contact",draw="drow/drow_multishot_proj_launch",
  bolt="sven/sven_spell_storm_bolt",boltLightning="sven/sven_spell_storm_bolt_lightning",impact="sven/sven_storm_bolt_projectile_explosion",
@@ -23,7 +25,7 @@ function X.precache(ctx)
 end
 function X.valid(u) return u and not u:IsNull() end
 function X.live(u) return X.valid(u) and u:IsAlive() end
-function X.ordinary(u) return u.winterFoe and not (u.captain or u.elite or u.boss or u:IsRealHero() or u:IsAncient()) end
+function X.ordinary(u) return u and u.winterFoe and not (u.captain or u.elite or BossImmunity.isBoss(u) or u:IsRealHero() or u:IsAncient()) end
 function X.all(h,p,r,both)
  return FindUnitsInRadius(h:GetTeamNumber(),p,nil,r,both and DOTA_UNIT_TARGET_TEAM_BOTH or DOTA_UNIT_TARGET_TEAM_ENEMY,
  DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_CLOSEST,false)
@@ -38,7 +40,7 @@ function X.area(h,a,p,r,n,stun)
  local count=0
  for _,u in ipairs(X.all(h,p,r)) do
   if u.winterFoe and not u:IsMagicImmune() then
-   if stun then u:AddNewModifier(h,a,"modifier_stunned",{duration=stun}) end
+   if stun and not BossImmunity.isBoss(u) then u:AddNewModifier(h,a,"modifier_stunned",{duration=stun}) end
    X.hurt(h,a,u,n) count=count+1
   end
  end
@@ -99,7 +101,7 @@ function X.safe(h,p,q)
  return last
 end
 function X.lock(h,a,u,d)
- if not X.live(u) or u.wcPractice or u.wcRiding or u:HasModifier("modifier_wc_flight") or u:IsCurrentlyHorizontalMotionControlled() or u:IsCurrentlyVerticalMotionControlled() then return end
+ if not X.live(u) or BossImmunity.isBoss(u) or u.wcPractice or u.wcRiding or u:HasModifier("modifier_wc_flight") or u:IsCurrentlyHorizontalMotionControlled() or u:IsCurrentlyVerticalMotionControlled() then return end
  return u:AddNewModifier(h,a,"modifier_wc_flight",{duration=d+.25})
 end
 function X.release(u,m)
@@ -107,6 +109,7 @@ function X.release(u,m)
  if X.valid(u) and not u:HasModifier("modifier_wc_flight") then FindClearSpaceForUnit(u,GetGroundPosition(u:GetAbsOrigin(),u),true) end
 end
 function X.arc(h,a,u,q,d,height,land,cleanup)
+ if BossImmunity.isBoss(u) then return false end
  local m=X.lock(h,a,u,d)
  if not m then return false end
  local p=u:GetAbsOrigin()

@@ -1,4 +1,5 @@
 local X=require("winter.pack_common")
+local BossImmunity=require("winter.boss_immunity")
 local C=require("winter.second_cfg").lich
 local L={}
 if LinkLuaModifier then
@@ -77,11 +78,11 @@ wc_snow=class({})
 function wc_snow:CastFilterResultTarget(u)
  local h=self:GetCaster()
  if not X.valid(u) or u==h then return UF_FAIL_CUSTOM end
- if IsServer() and (not legal(h,u) or u.boss or (u.captain and not C.allowCaptain)) then return UF_FAIL_CUSTOM end
+ if IsServer() and (not legal(h,u) or BossImmunity.isBoss(u) or (u.captain and not C.allowCaptain)) then return UF_FAIL_CUSTOM end
  return UF_SUCCESS
 end
 function wc_snow:GetCustomCastErrorTarget(u)
- if X.valid(u) and u.boss then return "Нельзя выбрать босса" end
+ if X.valid(u) and BossImmunity.isBoss(u) then return "Нельзя выбрать босса" end
  if X.valid(u) and u.captain and not C.allowCaptain then return "Нельзя выбрать капитана" end
  return "Недопустимая цель"
 end
@@ -96,11 +97,11 @@ function wc_snow:OnSpellStart()
  end
  X.log("VECTOR_CAST",h,u,point)
  if not legal(h,u) then return end
- if u.boss or (u.captain and not C.allowCaptain) then
+ if BossImmunity.isBoss(u) or (u.captain and not C.allowCaptain) then
   self:EndCooldown()
   local mc=self.GetManaCost and self:GetManaCost(math.max(0,(self.GetLevel and self:GetLevel() or 1)-1)) or 0
   if mc>0 and not h:HasModifier("modifier_wc_blue") then h:GiveMana(mc) end
-  X.log("SNOW_REJECT",h,u,u.boss and "boss" or "captain")
+  X.log("SNOW_REJECT",h,u,BossImmunity.isBoss(u) and "boss" or "captain")
   return
  end
  local p=u:GetAbsOrigin()
@@ -115,7 +116,7 @@ function wc_snow:OnSpellStart()
  local len=(q-p):Length2D()
  local held={}
  local function grab(v)
-  if held[v] or not v.winterFoe or v.boss or v.wcInside or (v.captain and not C.allowCaptain) then return end
+  if held[v] or not v.winterFoe or BossImmunity.isBoss(v) or v.wcInside or (v.captain and not C.allowCaptain) then return end
   local m=X.lock(h,self,v,len/C.speed+.5)
   if not m then return end
   held[v]=m v:AddNoDraw()

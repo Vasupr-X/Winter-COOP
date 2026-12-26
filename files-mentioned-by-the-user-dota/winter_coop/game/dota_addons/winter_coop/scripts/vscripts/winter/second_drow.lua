@@ -1,4 +1,5 @@
 local X=require("winter.pack_common")
+local BossImmunity=require("winter.boss_immunity")
 local C=require("winter.second_cfg").drow_ranger
 local D={}
 if LinkLuaModifier then
@@ -124,11 +125,13 @@ function D.stack(m,u)
  X.pop("frosthit",nil,nil,u)
  X.log("ICE_STACK",h,u,stacks)
  if full then
-  u:AddNewModifier(h,a,"modifier_wc_bite_ice",{duration=C.freeze})
   b:Destroy()
-  X.pop("snowForm",pos,120)
-  u:EmitSound("Hero_CrystalMaiden.Frostbite")
-  X.log("FROZEN",h,u,C.freeze)
+  if not BossImmunity.isBoss(u) then
+   u:AddNewModifier(h,a,"modifier_wc_bite_ice",{duration=C.freeze})
+   X.pop("snowForm",pos,120)
+   u:EmitSound("Hero_CrystalMaiden.Frostbite")
+   X.log("FROZEN",h,u,C.freeze)
+  end
  end
 end
 function D.mode(m,on)
@@ -454,7 +457,7 @@ function D.wall(m,a)
    local inWingDepth=along>=-wingLen-pad and along<=pad
    local onLeftWing=inWingDepth and math.abs(across+halfW)<pad
    local onRightWing=inWingDepth and math.abs(across-halfW)<pad
-   if (onCrossbar or onLeftWing or onRightWing) and canSettleClearSpace(u,false) then
+   if (onCrossbar or onLeftWing or onRightWing) and not BossImmunity.isBoss(u) and canSettleClearSpace(u,false) then
     FindClearSpaceForUnit(u,q,true)
    end
   end

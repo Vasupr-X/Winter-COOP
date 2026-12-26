@@ -1,4 +1,5 @@
 return function(R)
+local BossImmunity=require("winter.boss_immunity")
 local M,X,C={},R.X,R.config.bane
 R.modules.bane=M
 local function calc(x)
@@ -133,7 +134,7 @@ function curse:OnIntervalThink()
  local v=h.wcNumbers local u=self:GetParent()
  hit(h,self:GetAbility(),u,v and v.dot or C.dot,true)
  local m=h:FindModifierByName("modifier_winter_gifts")
- if m and m.on[3]==1 and X.live(u) and not u:HasModifier("modifier_wc_mistake") and RandomFloat(0,100)<(v and v.chance or C.chance) then
+ if m and m.on[3]==1 and X.live(u) and not BossImmunity.isBoss(u) and not u:HasModifier("modifier_wc_mistake") and RandomFloat(0,100)<(v and v.chance or C.chance) then
   R.buff(h,u,"mistake",-1,self:GetAbility())
  end
 end
@@ -213,13 +214,13 @@ function M.cast(m,e,h,on)
   local p=u:GetAbsOrigin() local nextUnit local best=C.radius+1
   R.foes(h,p,h.wcNumbers and h.wcNumbers.radius or C.radius,function(v)
    local dist=(v:GetAbsOrigin()-p):Length2D()
-   if not seen[v] and not v:HasModifier(sleep) and not v:IsMagicImmune() and dist<best then nextUnit=v best=dist end
+   if not seen[v] and not BossImmunity.isBoss(v) and not v:HasModifier(sleep) and not v:IsMagicImmune() and dist<best then nextUnit=v best=dist end
   end)
   if not nextUnit then return end
   u=nextUnit seen[u]=true count=count+1
   R.flash(h,"sap9",p,u:GetAbsOrigin())
   weaken(h,u)
-  u:AddNewModifier(h,a,sleep,{duration=a:GetDuration()})
+  if not BossImmunity.isBoss(u) then u:AddNewModifier(h,a,sleep,{duration=a:GetDuration()}) end
   u:EmitSound("Hero_Bane.Nightmare")
   return C.delay
  end)
@@ -256,7 +257,7 @@ function R.bossOrder(e)
  local o=EntIndexToHScript(e.entindex_ability)
  if not X.valid(o) or o:GetAbilityName()~="bane_fiends_grip" then return false end
  local u=EntIndexToHScript(e.entindex_target)
- if not X.live(u) or not u.boss or u.wcPractice then return false end
+ if not X.live(u) or not BossImmunity.isBoss(u) or u.wcPractice then return false end
  local h=o:GetCaster() local a=h:FindAbilityByName("wc_gripboss")
  if not a or not o:IsFullyCastable() then return true end
  a:SetLevel(o:GetLevel()) a:SetHidden(false) a:EndCooldown()

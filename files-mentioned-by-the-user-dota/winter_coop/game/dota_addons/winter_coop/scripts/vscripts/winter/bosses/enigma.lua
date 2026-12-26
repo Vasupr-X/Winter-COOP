@@ -8,6 +8,7 @@ local Driver=require("winter.bosses.cast_driver")
 local ArenaCfg = require("winter.arena_cfg")
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
+local BossImmunity = require("winter.boss_immunity")
 
 if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_enigma_malefice_debuff", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_NONE or 0)
@@ -820,6 +821,7 @@ function Enigma.init()
    boss.wc = "enigma"
    boss.wcCategory = "boss"
    boss.wcRole = "caster"
+   BossImmunity.apply(boss)
    mgr:trackEntity(boss, "boss_enigma")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
    encState.enigmaState = {

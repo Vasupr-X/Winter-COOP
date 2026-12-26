@@ -5,6 +5,7 @@ local Driver=require("winter.bosses.cast_driver")
 local ArenaCfg = require("winter.arena_cfg")
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
+local BossImmunity = require("winter.boss_immunity")
 
 local Jakiro = {}
 
@@ -374,6 +375,7 @@ function Jakiro.init()
    boss.boss = true
    boss.wc = "jakiro"
    boss.wcCategory = "boss"
+   BossImmunity.apply(boss)
    mgr:trackEntity(boss, "boss_jakiro")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
    local now = GameRules:GetGameTime()

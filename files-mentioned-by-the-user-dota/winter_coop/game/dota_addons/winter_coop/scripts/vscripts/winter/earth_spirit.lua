@@ -1,4 +1,5 @@
 return function(R)
+local BossImmunity=require("winter.boss_immunity")
 local M,X,C={},R.X,R.config.earth R.modules.earth_spirit=M
 -- R7 §17.3.5: Preliminary [П] G1 auto-attack stone parameters (verify values in L4 playtest & live KV export).
 M.CFG={
@@ -469,7 +470,7 @@ local function update(m,dt)
    b.hits[u]=X.now()+.85
    h:EmitSound("Hero_EarthSpirit.RollingBoulder.Damage")
    X.hurt(h,b.a,u,R.val(b.a,"damage",100)+(b.rollBonusDmg or 0))
-   if X.live(u) and not u.boss then u:AddNewModifier(h,b.a,"modifier_stunned",{duration=.45}) end
+   if X.live(u) and not BossImmunity.isBoss(u) then u:AddNewModifier(h,b.a,"modifier_stunned",{duration=.45}) end
   end
  end)
 end
@@ -523,7 +524,7 @@ R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,h,u,p)
    R.foes(h,q,o:GetSpecialValueFor("radius"),function(v)
     if seen[v] then return end
     seen[v]=true
-    v:AddNewModifier(h,o,"modifier_silence",{duration=o:GetSpecialValueFor("duration")})
+    if not BossImmunity.isBoss(v) then v:AddNewModifier(h,o,"modifier_silence",{duration=o:GetSpecialValueFor("duration")}) end
     X.hurt(h,o,v,o:GetSpecialValueFor("rock_damage"))
    end)
    if d:Length2D()>step+32 then return .015 end
