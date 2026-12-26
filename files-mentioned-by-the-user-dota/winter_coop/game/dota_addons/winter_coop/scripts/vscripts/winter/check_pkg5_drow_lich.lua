@@ -922,6 +922,8 @@ local function runSuite()
    end
   end
   assert(sawProj and particles.alive[projId], "D.wall must launch tusk_ice_shards_projectile.vpcf while traveling")
+  local projCps = particles.cps[projId] or {}
+  assert(projCps[2] == nil, "tusk_ice_shards_projectile must NOT write dead CP2")
   advance(cfg.wallDistance / 1200 + 0.05, 0.03)
   assert(not particles.alive[projId] and particles.destroyed[projId] and particles.released[projId],
    "Travel tusk_ice_shards_projectile.vpcf must be destroyed cleanly when wall forms")
@@ -953,23 +955,20 @@ local function runSuite()
     assert(cps[1] == nil, "Ground burst must NOT pass bogus scalar CP1=halfW")
    elseif c.path:find("tusk_ice_shards_model", 1, true) then
     shardModelCount = shardModelCount + 1
-    assert(cps[0] and cps[1] and cps[1].x == cps[0].x and cps[1].y == cps[0].y, "shard model must pass position CP1=q")
-    assert(particles.forwards[c.id] ~= nil, "shard model must set SetParticleControlForward")
    elseif c.path:find("tusk_ice_shards_base", 1, true) then
     shardBaseCount = shardBaseCount + 1
     assert(cps[0] and cps[1] and cps[1].x == cps[0].x and cps[1].y == cps[0].y, "shardBase must NOT pass guessed scalar CP1=64")
+    assert(cps[2] == nil, "shardBase must NOT write dead CP2")
     assert(particles.forwards[c.id] ~= nil, "shardBase must set SetParticleControlForward")
    elseif c.path:find("tusk_ice_shards_crystal", 1, true) then
     shardCrystalCount = shardCrystalCount + 1
-    assert(cps[0] and cps[1] and cps[1].x == cps[0].x and cps[1].y == cps[0].y, "shardCrystal must pass position CP1=q")
-    assert(particles.forwards[c.id] ~= nil, "shardCrystal must set SetParticleControlForward")
    end
   end
   local expectedSegs = cfg.segments + 6
   assert(sawBurst, "Wall creation must pop tusk_ice_shards_ground_burst.vpcf")
-  assert(shardModelCount == expectedSegs and shardBaseCount == expectedSegs and shardCrystalCount == expectedSegs,
-   "Expected native tusk_ice_shards_{model,base,crystal} on all 23 segments (got " .. shardModelCount .. "/" .. shardBaseCount .. "/" .. shardCrystalCount .. ")")
-  assert(activeFxCount() == expectedSegs * 3, "Expected 69 persistent segment FX alive, got " .. activeFxCount())
+  assert(shardModelCount == 0 and shardCrystalCount == 0 and shardBaseCount == expectedSegs,
+   "Expected shardBase alone on all 23 segments without duplicate model/crystal FX (got " .. shardModelCount .. "/" .. shardBaseCount .. "/" .. shardCrystalCount .. ")")
+  assert(activeFxCount() == expectedSegs, "Expected 23 persistent shardBase FX alive, got " .. activeFxCount())
   advance(cfg.wallTime + 0.5, 0.05)
   for _, mdl in ipairs(createdUnits) do assert(mdl._removed, "All wall models must be removed on expiry") end
   for _, b in ipairs(spawnedBlocks) do assert(b._removed, "All blockers must be removed on expiry") end

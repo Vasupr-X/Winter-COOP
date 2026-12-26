@@ -965,6 +965,78 @@
     return isPanelValid(lichHudPanelCache.abRoot) ? lichHudPanelCache.abRoot : null;
   }
 
+  function getChildPanels(parent) {
+    var out = [];
+    if (!isPanelValid(parent)) {
+      return out;
+    }
+    try {
+      if (typeof parent.Children === "function") {
+        var list = parent.Children();
+        if (list) {
+          for (var i = 0; i < list.length; i++) {
+            if (isPanelValid(list[i])) {
+              out.push(list[i]);
+            }
+          }
+          return out;
+        }
+      }
+      if (typeof parent.GetChildCount === "function" && typeof parent.GetChild === "function") {
+        var count = parent.GetChildCount();
+        for (var j = 0; j < count; j++) {
+          var ch = parent.GetChild(j);
+          if (isPanelValid(ch)) {
+            out.push(ch);
+          }
+        }
+      }
+    } catch (err) {
+      return out;
+    }
+    return out;
+  }
+
+  function findSlotAbilityImage(slotPanel) {
+    if (!isPanelValid(slotPanel)) {
+      return null;
+    }
+    // Scope inside #AbilityButton so #HiddenAbilityImage is never matched.
+    var abBtn = findHudChild(slotPanel, "AbilityButton");
+    if (isPanelValid(abBtn)) {
+      return findHudChild(abBtn, "AbilityImage");
+    }
+    return findHudChild(slotPanel, "AbilityImage");
+  }
+
+  function readPanelAbilityName(abImg) {
+    if (!isPanelValid(abImg)) {
+      return "";
+    }
+    try {
+      if (typeof abImg.abilityname === "string" && abImg.abilityname) {
+        return abImg.abilityname;
+      }
+      if (typeof abImg.GetAttributeString === "function") {
+        var attr = abImg.GetAttributeString("abilityname", "");
+        if (attr) {
+          return String(attr);
+        }
+      }
+    } catch (err) {
+      return "";
+    }
+    return "";
+  }
+
+  function parseAbilitySlotId(panel) {
+    if (!isPanelValid(panel) || typeof panel.id !== "string") {
+      return -1;
+    }
+    var m = /^Ability(\d+)$/.exec(panel.id);
+    return m ? Number(m[1]) : -1;
+  }
+
   function getCachedAbilitySlotPanels(abRoot, slot) {
     var cached = lichHudPanelCache.slots[slot];
     if (cached && isPanelValid(cached.slotPanel) && isPanelValid(cached.manaLbl) && isPanelValid(cached.abImg)) {
@@ -976,9 +1048,49 @@
       return null;
     }
     var manaLbl = (cached && isPanelValid(cached.manaLbl)) ? cached.manaLbl : findHudChild(slotPanel, "ManaCost");
-    var abImg = (cached && isPanelValid(cached.abImg)) ? cached.abImg : findHudChild(slotPanel, "AbilityImage");
+    var abImg = (cached && isPanelValid(cached.abImg)) ? cached.abImg : findSlotAbilityImage(slotPanel);
     lichHudPanelCache.slots[slot] = { slotPanel: slotPanel, manaLbl: manaLbl, abImg: abImg };
     return lichHudPanelCache.slots[slot];
+  }
+
+  function collectAbilitySlotEntries(abRoot) {
+    var entries = [];
+    var children = getChildPanels(abRoot);
+    for (var i = 0; i < children.length; i++) {
+      var child = children[i];
+      var manaLbl = findHudChild(child, "ManaCost");
+      var abImg = findSlotAbilityImage(child);
+      if (!isPanelValid(manaLbl) && !isPanelValid(abImg)) {
+        continue;
+      }
+      var idSlot = parseAbilitySlotId(child);
+      var key = idSlot >= 0 ? ("slot_" + String(idSlot)) : ("dyn_" + String(i));
+      entries.push({
+        key: key,
+        slotHint: idSlot >= 0 ? idSlot : i,
+        slotPanel: child,
+        manaLbl: manaLbl,
+        abImg: abImg,
+        panelAbName: readPanelAbilityName(abImg)
+      });
+    }
+    if (entries.length === 0) {
+      for (var slot = 0; slot < 6; slot++) {
+        var cachedSlot = getCachedAbilitySlotPanels(abRoot, slot);
+        if (!cachedSlot) {
+          continue;
+        }
+        entries.push({
+          key: "slot_" + String(slot),
+          slotHint: slot,
+          slotPanel: cachedSlot.slotPanel,
+          manaLbl: cachedSlot.manaLbl,
+          abImg: cachedSlot.abImg,
+          panelAbName: readPanelAbilityName(cachedSlot.abImg)
+        });
+      }
+    }
+    return entries;
   }
 
   function getLiveAbilityInfo(heroIdx, slot) {
@@ -1061,14 +1173,24 @@
       return;
     }
     var heroIdx = lichAbilityHeroIdx;
-    for (var slot = 0; slot < 6; slot++) {
-      var rec = lichOrigAbilitySlots[slot];
+    var liveByName = {};
+    for (var s = 0; s < 6; s++) {
+      var sInfo = getLiveAbilityInfo(heroIdx, s);
+      if (sInfo.abName) {
+        liveByName[sInfo.abName] = sInfo;
+      }
+    }
+    var keys = Object.keys(lichOrigAbilitySlots);
+    for (var ki = 0; ki < keys.length; ki++) {
+      var rec = lichOrigAbilitySlots[keys[ki]];
       if (!rec) {
         continue;
       }
       if (isPanelValid(rec.manaLabel)) {
         restoreInlineStyle(rec.manaLabel, rec.manaStyles);
-        var info = getLiveAbilityInfo(heroIdx, slot);
+        var info = (rec.abName && liveByName.hasOwnProperty(rec.abName))
+          ? liveByName[rec.abName]
+          : getLiveAbilityInfo(heroIdx, typeof rec.slot === "number" ? rec.slot : -1);
         if (info.manaCost !== null) {
           if (info.manaCost > 0) {
             var costStr = String(info.manaCost);
@@ -1126,7 +1248,7 @@
       lichOrigHealthMana = {
         manaCont: { panel: manaCont, styles: snapshotInlineStyle(manaCont, ["visibility", "height", "width", "opacity"]) },
         hpCont: { panel: hpCont, styles: snapshotInlineStyle(hpCont, ["width", "height"]) },
-        hpProg: { panel: hpProg, styles: snapshotInlineStyle(hpProg, ["width", "height"]) },
+        hpProg: { panel: hpProg, styles: snapshotInlineStyle(hpProg, ["width", "height", "backgroundColor"]) },
         hpLeft: { panel: hpLeft, styles: snapshotInlineStyle(hpLeft, ["backgroundImage", "backgroundColor", "washColor"]) },
         hpRight: { panel: hpRight, styles: snapshotInlineStyle(hpRight, ["backgroundImage", "backgroundColor"]) },
         hpLbl: { panel: hpLbl, styles: snapshotInlineStyle(hpLbl, ["color", "textShadow"]) },
@@ -1146,6 +1268,7 @@
     if (isPanelValid(c.hpProg.panel)) {
       setStyleIfDiff(c.hpProg.panel, "width", "100%");
       setStyleIfDiff(c.hpProg.panel, "height", "100%");
+      setStyleIfDiff(c.hpProg.panel, "backgroundColor", "#06101e");
     }
     if (isPanelValid(c.hpLeft.panel)) {
       setStyleIfDiff(c.hpLeft.panel, "backgroundImage", "none");
@@ -1202,18 +1325,30 @@
         curHp = asNum(vm.current, 0);
       }
     }
-    for (var slot = 0; slot < 6; slot++) {
-      var cachedSlot = getCachedAbilitySlotPanels(abRoot, slot);
-      if (!cachedSlot) {
-        continue;
+    var liveSlots = [];
+    var liveByName = {};
+    for (var ls = 0; ls < 6; ls++) {
+      var lInfo = getLiveAbilityInfo(localHeroIdx, ls);
+      lInfo.slot = ls;
+      liveSlots[ls] = lInfo;
+      if (lInfo.abName) {
+        liveByName[lInfo.abName] = lInfo;
       }
-      var manaLbl = cachedSlot.manaLbl;
-      var abImg = cachedSlot.abImg;
-      var info = getLiveAbilityInfo(localHeroIdx, slot);
-      var abName = info.abName;
-      var rec = lichOrigAbilitySlots[slot];
+    }
+    var slotEntries = collectAbilitySlotEntries(abRoot);
+    for (var se = 0; se < slotEntries.length; se++) {
+      var seRec = slotEntries[se];
+      var manaLbl = seRec.manaLbl;
+      var abImg = seRec.abImg;
+      var info = (seRec.panelAbName && liveByName.hasOwnProperty(seRec.panelAbName))
+        ? liveByName[seRec.panelAbName]
+        : (seRec.slotHint >= 0 && seRec.slotHint < liveSlots.length ? liveSlots[seRec.slotHint] : { abIdx: -1, abName: seRec.panelAbName || "", manaCost: null, slot: seRec.slotHint });
+      var abName = info.abName || seRec.panelAbName || "";
+      var slotKey = seRec.key;
+      var rec = lichOrigAbilitySlots[slotKey];
       if (!rec) {
         rec = {
+          slot: typeof info.slot === "number" ? info.slot : seRec.slotHint,
           abName: abName,
           manaLabel: manaLbl,
           manaStyles: snapshotInlineStyle(manaLbl, ["color", "visibility"]),
@@ -1221,8 +1356,9 @@
           image: abImg,
           imageStyles: snapshotInlineStyle(abImg, ["opacity"])
         };
-        lichOrigAbilitySlots[slot] = rec;
+        lichOrigAbilitySlots[slotKey] = rec;
       } else {
+        rec.slot = typeof info.slot === "number" ? info.slot : seRec.slotHint;
         if (manaLbl && (!isPanelValid(rec.manaLabel) || rec.manaLabel !== manaLbl)) {
           rec.manaLabel = manaLbl;
           rec.manaStyles = snapshotInlineStyle(manaLbl, ["color", "visibility"]);
@@ -1267,8 +1403,10 @@
         if (isPanelValid(abImg)) {
           restoreInlineStyle(abImg, rec.imageStyles);
         }
+        rec.abName = abName;
         continue;
       }
+      rec.abName = abName;
       var isFree = asBool(entry.free);
       var cost = Math.max(0, Math.round(asNum(entry.cost, 0)));
       var canAfford = isFree || (curHp >= cost);
@@ -1600,6 +1738,23 @@
   // ------------------------------------------------------------------
   // 7. Full Shop Modal (#ShopPanel)
   // ------------------------------------------------------------------
+  function bindTextTooltip(panel, tipText) {
+    if (!panel || !tipText || typeof panel.SetPanelEvent !== "function") {
+      return;
+    }
+    var text = String(tipText);
+    panel.SetPanelEvent("onmouseover", function () {
+      if (typeof $ !== "undefined" && typeof $.DispatchEvent === "function") {
+        $.DispatchEvent("DOTAShowTextTooltip", panel, text);
+      }
+    });
+    panel.SetPanelEvent("onmouseout", function () {
+      if (typeof $ !== "undefined" && typeof $.DispatchEvent === "function") {
+        $.DispatchEvent("DOTAHideTextTooltip");
+      }
+    });
+  }
+
   function bindShopLock(btn, section, slotIndex) {
     btn.SetPanelEvent("onactivate", function () {
       sendToServer(EVENTS_C2S.SHOP_TOGGLE_LOCK, {
@@ -1709,6 +1864,7 @@
         var price = asNum(slot.price, 0);
         var itemName = String(slot.itemName || slot.itemId || "");
 
+        var displayName = String(slot.displayName || slot.label || prettifyItemName(itemName));
         var card = makeEl("Panel", colsEl, "ShopCard");
         card.SetHasClass("Purchased", purchased);
         card.SetHasClass("Locked", locked);
@@ -1716,7 +1872,7 @@
         var top = makeEl("Panel", card, "ShopCardTop");
         makeItemIcon(top, itemName);
         var titleCol = makeEl("Panel", top, "ShopCardTitleCol");
-        makeLabel(titleCol, String(slot.displayName || slot.label || prettifyItemName(itemName)), "ShopCardName");
+        makeLabel(titleCol, displayName, "ShopCardName");
 
         var priceRow = makeEl("Panel", titleCol, "ShopPriceRow");
         makeLabel(priceRow, formatGold(price), "ShopPrice");
@@ -1734,17 +1890,38 @@
           makeLabel(sockBox, "⚠ " + sockInfo.defect, "SocketDefect");
         }
 
+        var cardTipLines = [displayName + " — " + formatGold(price)];
+        if (vTag === "discount") {
+          cardTipLines.push("СКИДКА");
+        } else if (vTag === "markup") {
+          cardTipLines.push("НАЦЕНКА");
+        }
+        if (sockInfo.text) {
+          cardTipLines.push(sockInfo.text);
+        }
+        if (sockInfo.defect) {
+          cardTipLines.push("⚠ " + sockInfo.defect);
+        }
+        if (purchased) {
+          cardTipLines.push("Куплено");
+        } else if (locked) {
+          cardTipLines.push("Закреплён");
+        }
+        bindTextTooltip(card, cardTipLines.join("\n"));
+
         var btns = makeEl("Panel", card, "ShopCardBtns");
         var lockBtn = makeEl("Button", btns, "LockBtn");
         lockBtn.SetHasClass("Locked", locked);
         lockBtn.enabled = !purchased;
         makeLabel(lockBtn, locked ? "🔒 Закреплён" : "Закрепить", "");
         bindShopLock(lockBtn, "columns", cIdx);
+        bindTextTooltip(lockBtn, locked ? "Снять закрепление перед обновлением" : "Закрепить слот при обновлении магазина");
 
         var buyBtn = makeEl("Button", btns, "BuyBtn");
         buyBtn.enabled = !purchased && gold >= price;
         makeLabel(buyBtn, purchased ? "Куплено" : "Купить", "");
         bindShopBuy(buyBtn, "columns", cIdx, "component");
+        bindTextTooltip(buyBtn, purchased ? "Уже куплено" : (gold < price ? "Недостаточно золота (" + formatGold(price) + ")" : "Купить " + displayName + " (" + formatGold(price) + ")"));
       }
     }
 
@@ -1787,14 +1964,27 @@
           var iconBox = makeEl("Panel", spTop, "SpecialIconBox");
           makeLabel(iconBox, SPECIAL_GLYPHS[spKind] || "★", "");
         }
+        var spKindLabel = SPECIAL_LABELS[spKind] || spKind.toUpperCase();
+        var spDisplayName = String(sp.label || spKind);
         var spTitleCol = makeEl("Panel", spTop, "ShopCardTitleCol");
-        makeLabel(spTitleCol, SPECIAL_LABELS[spKind] || spKind.toUpperCase(), "SpecialKindTag");
-        makeLabel(spTitleCol, String(sp.label || spKind), "ShopCardName");
+        makeLabel(spTitleCol, spKindLabel, "SpecialKindTag");
+        makeLabel(spTitleCol, spDisplayName, "ShopCardName");
         makeLabel(spTitleCol, formatGold(spPrice), "ShopPrice");
 
         if (needsTarget) {
           makeLabel(spCard, selItem ? "→ " + getItemDisplayName(selItem) : "→ Нужен предмет", "SpecialTargetNote");
         }
+
+        var spTipLines = [spKindLabel + ": " + spDisplayName + " — " + formatGold(spPrice)];
+        if (needsTarget) {
+          spTipLines.push(selItem ? ("Цель: " + getItemDisplayName(selItem)) : "Сначала выберите предмет-цель");
+        }
+        if (spPurchased) {
+          spTipLines.push("Куплено");
+        } else if (spLocked) {
+          spTipLines.push("Закреплён");
+        }
+        bindTextTooltip(spCard, spTipLines.join("\n"));
 
         var spBtns = makeEl("Panel", spCard, "ShopCardBtns");
         var spLockBtn = makeEl("Button", spBtns, "LockBtn");
@@ -1802,11 +1992,13 @@
         spLockBtn.enabled = !spPurchased;
         makeLabel(spLockBtn, spLocked ? "🔒" : "Замок", "");
         bindShopLock(spLockBtn, "specials", sIdx);
+        bindTextTooltip(spLockBtn, spLocked ? "Снять закрепление перед обновлением" : "Закрепить слот при обновлении магазина");
 
         var spBuyBtn = makeEl("Button", spBtns, "BuyBtn");
         spBuyBtn.enabled = !spPurchased && gold >= spPrice && (!needsTarget || Boolean(selItem));
         makeLabel(spBuyBtn, spPurchased ? "Куплено" : "Купить", "");
         bindShopBuy(spBuyBtn, "specials", sIdx, spKind);
+        bindTextTooltip(spBuyBtn, spPurchased ? "Уже куплено" : (needsTarget && !selItem ? "Сначала выберите предмет-цель" : (gold < spPrice ? "Недостаточно золота (" + formatGold(spPrice) + ")" : "Купить " + spDisplayName + " (" + formatGold(spPrice) + ")")));
       }
     }
 
@@ -2444,7 +2636,7 @@
     lastQueuedSector = 0;
     needsCenterForSame = false;
     bhWheelNeedsCenterToStart = wasClamped && ((dxOpen * dxOpen + dyOpen * dyOpen) > (BH_WHEEL_NEUTRAL_RADIUS * BH_WHEEL_NEUTRAL_RADIUS));
-    wheelEl.style.position = String(left) + "px " + String(top) + "px 0";
+    wheelEl.style.position = String(left) + "px " + String(top) + "px 0px";
     wheelEl.visible = true;
     setBhOrbGroup("BhWheel", getBhPoisonData().orbs);
     sendToServer(EVENTS_LEGACY_C2S.BH_WHEEL_STATE, { open: 1 });

@@ -53,6 +53,8 @@ local function runSuite()
  local fxCreated = {}
  local fxCpWrites = {}
  local fxEntBinds = {}
+ local fxReleased = {}
+ local poppedIds = {}
  local doubleDestroyed = {}
  local activeProps = {}
  local damageLog = {}
@@ -370,7 +372,10 @@ local function runSuite()
    end
    activeFx[id] = nil
   end,
-  ReleaseParticleIndex = function() end,
+  ReleaseParticleIndex = function(_, id)
+   fxReleased[id] = true
+   if poppedIds[id] then activeFx[id] = nil end
+  end,
  }
  _G.ApplyDamage = function(tbl)
   local dmg = tonumber(tbl.damage) or 0
@@ -444,7 +449,10 @@ local function runSuite()
   event = function() end,
   log = function() end,
   particleCreate = function() end,
-  particlePop = function() end,
+  particlePop = function(id, key, _, _, p, r)
+   if id ~= nil then poppedIds[id] = true end
+   pops[#pops + 1] = { id = id, key = key, pos = p and makeVec(p.x, p.y, p.z) or nil, r = r }
+  end,
   particleDestroy = function() end,
   entityCreate = function() end,
   entityRemove = function() end,
@@ -579,6 +587,8 @@ local function runSuite()
   fxCreated = {}
   fxCpWrites = {}
   fxEntBinds = {}
+  fxReleased = {}
+  poppedIds = {}
   doubleDestroyed = {}
   activeProps = {}
   damageLog = {}
@@ -754,7 +764,7 @@ local function runSuite()
   assert(not lasso:IsHidden() and relAb:IsHidden(), "Early release must restore batrider_flaming_lasso and hide wc_lasso_release")
   assert(bat:GetAbilityByIndex(2) == lasso, "Early release must swap batrider_flaming_lasso back to original slot")
   assert(approx(lasso._lastStartCd, 60 - 0.8, 0.05), string.format("Restored cooldown must match remaining CD (~59.2), got %s", tostring(lasso._lastStartCd)))
-  assert(countMap(activeFx) == 3, "Only the 3 unignited oil pool FX should remain (leash FX destroyed)")
+  assert(countMap(activeFx) == 2, "Only the 2 unignited oil pool FX (oilPool + oilSmoke) should remain (leash FX destroyed)")
 
   -- Idempotence: pressing wc_lasso_release again during throw must be a safe no-op!
   local swapsAfterRestore = #swapCalls
@@ -765,11 +775,18 @@ local function runSuite()
   advance(0.75, 0.025)
   assert(not bat:HasModifier("modifier_wc_lasso_reverse_throw"), "Early release throw must finish cleanly")
   assert((bat:GetAbsOrigin() - expectedLand):Length2D() < 15, "Batrider must land at clamped tangential endpoint")
-  local sawBlast = false
+  local sawBlast, blastId = false, nil
   for _, p in ipairs(pops) do
-   if p.key == "blastBat" then sawBlast = true end
+   if p.key == "blastBat" then sawBlast = true; blastId = p.id end
   end
   assert(sawBlast, "Landing from early release must trigger Flamebreak blastBat explosion")
+  assert(blastId and fxReleased[blastId], "blastBat one-shot FX must call ReleaseParticleIndex")
+  local sawCp3, sawCp5 = false, false
+  for _, w in ipairs(fxCpWrites[blastId] or {}) do
+   if w.cp == 3 and w.val and (w.val - expectedLand):Length2D() < 15 then sawCp3 = true end
+   if w.cp == 5 and w.val and (w.val - expectedLand):Length2D() < 15 then sawCp5 = true end
+  end
+  assert(sawCp3 and sawCp5, "blastBat must bind CP3=p and CP5=p at landing position")
   assert(bm.oil[1].fire == true, "Landing Flamebreak MUST ignite overlapping oil pool!")
   assert(landFoe:GetHealth() < 800, "Landing Flamebreak must deal impact damage to enemy at landing point")
   assert(landFoe:HasModifier("modifier_wc_bat_burn"), "Landing Flamebreak must apply modifier_wc_bat_burn")

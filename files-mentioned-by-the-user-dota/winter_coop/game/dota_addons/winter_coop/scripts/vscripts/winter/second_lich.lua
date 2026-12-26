@@ -67,6 +67,17 @@ local function spawnOrbitFx(h,s,target)
  end
  if X.live(target) then
   s.targetMarker=X.particle("orbTargetMarker",nil,nil,target)
+  if s.targetMarker and ParticleManager then
+   local tPos=target.GetAbsOrigin and target:GetAbsOrigin() or world
+   if ParticleManager.SetParticleControlEnt then
+    ParticleManager:SetParticleControlEnt(s.targetMarker,1,target,PATTACH_ABSORIGIN_FOLLOW,"attach_hitloc",tPos,true)
+   elseif ParticleManager.SetParticleControl and tPos then
+    ParticleManager:SetParticleControl(s.targetMarker,1,tPos)
+   end
+   if ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(s.targetMarker,2,Vector(1,0,0))
+   end
+  end
  end
  s.prevWorld=world
 end

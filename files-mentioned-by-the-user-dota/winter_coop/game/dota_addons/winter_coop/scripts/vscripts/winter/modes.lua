@@ -231,7 +231,7 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
    local flightDir=flightDelta:Normalized()
    local flightSpeed=math.max(200,flightDelta:Length()/math.max(0.1,fallTime))
    local yaw=VectorToAngles(Vector(flightDir.x,flightDir.y,0)).y
-   EmitSoundOnLocationWithCaster(q,"Hero_Batrider.Flamebreak.Cast",h)
+   EmitSoundOnLocationWithCaster(q,"Hero_Batrider.Flamebreak",h)
    -- Cohesive bomb visuals: batrider_molotov.vmdl + full parent batrider_flamebreak.vpcf.
    -- UNVERIFIED_CP: batrider_flamebreak.vpcf CP0/CP1/CP2/CP3 layout pending L3 check (VPK vpk_paths.txt:82549).
    bomb.model=X.prop("molotov",skyOrigin,scale)

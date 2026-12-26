@@ -46,6 +46,8 @@ local function runSuite()
  local fxDestroyLog = {}
  local fxCpWrites = {}
  local fxEntBinds = {}
+ local fxReleased = {}
+ local poppedIds = {}
  local doubleDestroyed = {}
  local eventOrder = {}
  local activeProps = {}
@@ -379,7 +381,10 @@ local function runSuite()
    eventOrder[#eventOrder + 1] = "fx_destroy:" .. tostring(activeFx[id]) .. ":" .. tostring(immediate)
    activeFx[id] = nil
   end,
-  ReleaseParticleIndex = function() end,
+  ReleaseParticleIndex = function(_, id)
+   fxReleased[id] = true
+   if poppedIds[id] then activeFx[id] = nil end
+  end,
  }
  _G.ApplyDamage = function(tbl)
   local dmg = tonumber(tbl.damage) or 0
@@ -466,7 +471,10 @@ local function runSuite()
   event = function() end,
   log = function() end,
   particleCreate = function() end,
-  particlePop = function() end,
+  particlePop = function(id, key, _, _, p, r)
+   if id ~= nil then poppedIds[id] = true end
+   pops[#pops + 1] = { id = id, key = key, pos = p, r = r }
+  end,
   particleDestroy = function() end,
   entityCreate = function() end,
   entityRemove = function() end,
@@ -717,6 +725,8 @@ local function runSuite()
   fxDestroyLog = {}
   fxCpWrites = {}
   fxEntBinds = {}
+  fxReleased = {}
+  poppedIds = {}
   doubleDestroyed = {}
   eventOrder = {}
   activeProps = {}
@@ -1035,18 +1045,35 @@ local function runSuite()
   F.cast(bm, { unit = bat, ability = napalm }, bat, bm.on)
   napalm._cursorPos = makeVec(650, 0, 0)
   F.cast(bm, { unit = bat, ability = napalm }, bat, bm.on)
-  local sawOilPool, sawOilPoolColor = false, false
+  local sawOilPool, sawOilPoolColor, sawOilImpact, sawOilSmokeCp3 = false, false, false, false
   for _, fx in ipairs(fxCreated) do
    if fx.path == "particles/units/heroes/hero_batrider/batrider_oil_pool.vpcf" then sawOilPool = true end
    if fx.path == "particles/units/heroes/hero_batrider/batrider_oil_pool_color.vpcf" then sawOilPoolColor = true end
+   if fx.path == "particles/units/heroes/hero_batrider/batrider_stickynapalm_impact.vpcf" then sawOilImpact = true end
+   if fx.path == "particles/units/heroes/hero_batrider/batrider_stickynapalm_smoke.vpcf" then
+    for _, w in ipairs(fxCpWrites[fx.id] or {}) do
+     if w.cp == 3 and w.val then sawOilSmokeCp3 = true end
+    end
+   end
    assert(fx.path ~= X.fx.ring, "Oil puddle must NOT spawn darkmoon_generic_aoe clutter")
    assert(not tostring(fx.path):find("impact_goop", 1, true), "Oil puddle must NOT spawn oilSpot goop bursts")
   end
-  assert(sawOilPool and sawOilPoolColor, "Napalm must spawn native batrider_oil_pool.vpcf + batrider_oil_pool_color.vpcf")
+  assert(sawOilPool and not sawOilPoolColor and not sawOilImpact and sawOilSmokeCp3, "Napalm must spawn oilPool alone (no duplicate oilPoolColor/stickynapalm_impact) plus oilSmoke with CP3=p")
   assert(countMap(activeProps) == 0, "Napalm must spawn 0 Radiant water puddle props")
 
   local foe = makeUnit("npc_dota_creep_badguys", DOTA_TEAM_BADGUYS, makeVec(-200, 0, 0), { isHero = false, hp = 500, winterFoe = true })
   F.explode(bm, bat, flame, makeVec(-200, 0, 0))
+  local sawBlastCp3, sawBlastCp5, sawBlastReleased = false, false, false
+  for _, fx in ipairs(fxCreated) do
+   if fx.path == "particles/units/heroes/hero_batrider/batrider_flamebreak_explosion.vpcf" then
+    if fxReleased[fx.id] then sawBlastReleased = true end
+    for _, w in ipairs(fxCpWrites[fx.id] or {}) do
+     if w.cp == 3 and w.val and w.val.x == -200 and w.val.y == 0 then sawBlastCp3 = true end
+     if w.cp == 5 and w.val and w.val.x == -200 and w.val.y == 0 then sawBlastCp5 = true end
+    end
+   end
+  end
+  assert(sawBlastCp3 and sawBlastCp5 and sawBlastReleased, "Flamebreak blastBat must bind CP3=p and CP5=p and release cleanly")
   assert(bm.oil[1].fire == true and bm.oil[2].fire ~= true, "Neighbor puddle must ignite staggered after 0.08s, not synchronously")
   advance(0.10, 0.02)
   assert(bm.oil[2].fire == true, "Neighbor puddle must ignite after 0.08s stagger")
@@ -1077,7 +1104,7 @@ local function runSuite()
   -- Single puddle soft fadeout check (0 puddle props, 0 leaks)
   napalm._cursorPos = makeVec(0, 0, 0)
   F.cast(bm, { unit = bat, ability = napalm }, bat, bm.on)
-  assert(countMap(activeProps) == 0 and countMap(activeFx) == 3, "Unignited puddle must have 0 props and 3 persistent FX")
+  assert(countMap(activeProps) == 0 and countMap(activeFx) == 2, "Unignited puddle must have 0 props and 2 persistent FX (oilPool + oilSmoke)")
   eventOrder = {}
   F.cleanup(bm)
   for _, ev in ipairs(eventOrder) do

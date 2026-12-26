@@ -197,7 +197,7 @@ function J.landed(m,e)
   and (u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()<=C.counterRange and X.now()>=(m.counter or -1) and RollPercentage(C.counterChance) then
   m.counter=X.now()+C.counterCD
   h:StartGesture(ACT_DOTA_ATTACK)
-  h:EmitSound("Hero_Juggernaut.SwordAttackSpecial")
+  h:EmitSound("Hero_Juggernaut.BladeDance")
   X.pop("flashJ",nil,nil,u)
   m.reply=true h.wcReply=true
   local ok,msg=pcall(function() h:PerformAttack(u,true,true,true,false,false,false,false) end)

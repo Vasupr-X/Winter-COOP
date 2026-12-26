@@ -119,7 +119,7 @@ end
 Evac.ASSETS = {
  beaconFx = "particles/ui_mouseactions/range_finder_aoe.vpcf",
  latchFx = "particles/units/heroes/hero_slark/slark_pounce_leash.vpcf",
- soundEvac = "Hero_WraithKing.Reincarnate",
+ soundEvac = "Hero_SkeletonKing.Reincarnate",
  soundJump = "Hero_Slark.Pounce.Cast",
  soundDetach = "Hero_Slark.Pounce.Impact",
 }

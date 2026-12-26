@@ -13,12 +13,18 @@ local FX_SHURIKEN_IMPACT="particles/units/heroes/hero_bounty_hunter/bounty_hunte
 local FX_TRACK_CAST="particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_cast.vpcf"
 local FX_TRACK_SHIELD="particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_shield.vpcf"
 local FX_TRACK_TRAIL="particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_trail.vpcf"
-local function popFx(path,pos,owner)
+local function popFx(path,pos,owner,bindCp)
  if not path or not ParticleManager or not ParticleManager.CreateParticle then return nil end
  local attach=owner and PATTACH_ABSORIGIN_FOLLOW or PATTACH_WORLDORIGIN
  local id=ParticleManager:CreateParticle(path,attach,owner)
  if id then
-  if pos and ParticleManager.SetParticleControl then ParticleManager:SetParticleControl(id,0,pos) end
+  local cp=bindCp or 0
+  if cp==3 and owner and ParticleManager.SetParticleControlEnt then
+   local ptAttach=rawget(_G,"PATTACH_POINT_FOLLOW") or PATTACH_ABSORIGIN_FOLLOW
+   ParticleManager:SetParticleControlEnt(id,3,owner,ptAttach,"attach_hitloc",pos or owner:GetAbsOrigin(),true)
+  elseif pos and ParticleManager.SetParticleControl then
+   ParticleManager:SetParticleControl(id,cp,pos)
+  end
   if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(id) end
  end
  return id
@@ -233,7 +239,19 @@ function B.kill(m,u)
    X.log("TRACK_TEAM",h,ally,amount)
   end
  end
- X.pop("coin",nil,nil,h)
+ local coinPath=X.fx.coin
+ if coinPath and ParticleManager and ParticleManager.CreateParticle then
+  local coinPos=h.GetAbsOrigin and h:GetAbsOrigin() or nil
+  local coinFx=ParticleManager:CreateParticle(coinPath,PATTACH_ABSORIGIN_FOLLOW,h)
+  if coinFx then
+   if ParticleManager.SetParticleControlEnt then
+    ParticleManager:SetParticleControlEnt(coinFx,1,h,PATTACH_ABSORIGIN_FOLLOW,"attach_hitloc",coinPos,true)
+   elseif coinPos and ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(coinFx,1,coinPos)
+   end
+   if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(coinFx) end
+  end
+ end
 end
 local function mark(m,u)
  local h=m.h
@@ -406,7 +424,7 @@ local function impact(a,s,u,path)
   damage=damage+j:GetSpecialValueFor("bonus_damage")
   X.pop("cut",nil,nil,u)
  else
-  popFx(FX_SHURIKEN_IMPACT,u:GetAbsOrigin(),u)
+  popFx(FX_SHURIKEN_IMPACT,u:GetAbsOrigin(),u,3)
  end
  u:EmitSound("Hero_BountyHunter.Shuriken.Impact")
  u:AddNewModifier(h,o,"modifier_wc_slow3",{duration=o:GetSpecialValueFor("slow_duration")})

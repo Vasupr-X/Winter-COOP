@@ -1683,7 +1683,18 @@ end
 local function explode(m,h,a,p,small)
  local factor=small and .6 or 1
  local r=a:GetSpecialValueFor("explosion_radius")*factor
- X.pop("blastBat",p,r) ignite(m,p,r)
+ if ParticleManager and ParticleManager.CreateParticle and X.fx.blastBat then
+  local blastFx=ParticleManager:CreateParticle(X.fx.blastBat,PATTACH_WORLDORIGIN,nil)
+  if blastFx~=nil then
+   if ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(blastFx,3,p)
+    ParticleManager:SetParticleControl(blastFx,5,p)
+   end
+   require("winter.trace").particlePop(blastFx,"blastBat",X.fx.blastBat,nil,p,r)
+   if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(blastFx) end
+  end
+ end
+ ignite(m,p,r)
  EmitSoundOnLocationWithCaster(p,"Hero_Batrider.Flamebreak.Impact",h)
  R.foes(h,p,r,function(v)
   local pos=v:GetAbsOrigin()
@@ -1722,12 +1733,13 @@ function F.cast(m,e,h,on)
   table.insert(m.oil,b)
   X.timer(h,C.puddle,function() end,function() destroyPuddle(b) end)
   X.log("OIL_POOL",h,nil,p,b.r,0)
-  -- Cohesive native Batrider oil puddle (3 persistent FX, 0 puddle props, 0 darkmoon ring clutter, 0 oilSpot spam).
-  -- UNVERIFIED_CP: batrider_oil_pool[_color].vpcf CP1 radius pending L3 check (VPK vpk_paths.txt:82593-82594)
+  -- Cohesive native Batrider oil puddle (2 persistent FX: oilPool already includes oilPoolColor & stickynapalm_impact already includes oilPool; oilSmoke binds CP3=p).
+  -- UNVERIFIED_CP: batrider_oil_pool.vpcf CP1 radius pending L3 check (VPK vpk_paths.txt:82593)
   b.poolFx=X.particle("oilPool",p,b.r)
-  b.poolColorFx=X.particle("oilPoolColor",p,b.r)
-  X.pop("oil",p,b.r)
-  b.smoke=X.particle("oilSmoke",p,b.r)
+  b.smoke=X.particle("oilSmoke",p)
+  if b.smoke~=nil and ParticleManager and ParticleManager.SetParticleControl then
+   ParticleManager:SetParticleControl(b.smoke,3,p)
+  end
   for _,v in ipairs(m.oil) do if v.fire and not v.dead then ignite(m,v.p,v.r) end end
 
  elseif k=="batrider_flamebreak" then
@@ -1748,7 +1760,11 @@ function F.children(m,h,a,p)
     X.log("FLAME_CHILD",h,nil,i,p,q,X.valid(bottle))
     local fx=X.particle("pitchTrail",p)
     local body=X.particle("mini",p)
-    ParticleManager:SetParticleControl(body,1,q)
+    if body~=nil and ParticleManager and ParticleManager.SetParticleControl then
+     local spd=math.max(1,(q-p):Length2D()/0.78)
+     ParticleManager:SetParticleControl(body,1,dir*spd)
+     ParticleManager:SetParticleControl(body,5,q)
+    end
     local fire=X.particle("oilFire",p,60)
     local marker=X.particle("ring",q,220)
     local t=X.now()
