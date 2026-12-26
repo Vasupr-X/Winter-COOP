@@ -151,6 +151,8 @@ local function run()
    _spent = 0,
   }
   if opts.consumedScepter then h._mods["modifier_item_ultimate_scepter_consumed"] = true end
+  if opts.scepterMod then h._mods["modifier_item_ultimate_scepter"] = true end
+  if opts.shard then h._mods["modifier_item_aghanims_shard"] = true end
   function h:IsNull() return false end
   function h:GetPlayerOwnerID() return self._pid end
   function h:GetGold() return self._gold end
@@ -441,6 +443,194 @@ local function run()
  assert(mephById.iron_shell and mephById.iron_shell.bonus.armor == 25 and mephById.iron_shell.penalty.turn_rate_pct == -25)
  assert(mephById.magic_ward and mephById.magic_ward.bonus.magic_resist == 25 and mephById.magic_ward.penalty.heal_amp_pct == -30)
 
+ -- 9. Shop/Snowflake/Common-Gift Polish Regressions (H9, Shard guard, copyHeroCtx, ownsScepter, ui_sync pcall, ward exact match, empty-pool fallback)
+ -- H9: roomy_backpack active vs locked backpack slots (6..8) and stash (9..14), plus nil-entindex backward compatibility
+ Snowflakes.reset()
+ CommonGifts.reset()
+ local h9Hero = makeShopHero({ pid = 51, gold = 5000 })
+ local function putSlotItem(hero, slot, ent, name)
+  local item = {
+   _ent = ent,
+   _name = name,
+   IsNull = function() return false end,
+   entindex = function() return ent end,
+   GetAbilityName = function() return name end,
+  }
+  hero._slots[slot] = item
+  return item
+ end
+ putSlotItem(h9Hero, 0, 1000, "item_blades_of_attack")
+ putSlotItem(h9Hero, 6, 1006, "item_chainmail")
+ putSlotItem(h9Hero, 7, 1007, "item_gloves")
+ putSlotItem(h9Hero, 8, 1008, "item_robe")
+ putSlotItem(h9Hero, 9, 1009, "item_belt_of_strength")
+ Snowflakes.registerItem(51, "item_blades_of_attack", Snowflakes.createInstance("sf_chen_8", "common"), { entindex = 1000 }) -- +0.5 armor
+ Snowflakes.registerItem(51, "item_chainmail", Snowflakes.createInstance("sf_chen_8", "rare"), { entindex = 1006 })         -- +1.0 armor (slot 6)
+ Snowflakes.registerItem(51, "item_gloves", Snowflakes.createInstance("sf_chen_8", "common"), { entindex = 1007 })          -- +0.5 armor (slot 7)
+ Snowflakes.registerItem(51, "item_robe", Snowflakes.createInstance("sf_chen_8", "common"), { entindex = 1008 })            -- +0.5 armor (slot 8)
+ Snowflakes.registerItem(51, "item_belt_of_strength", Snowflakes.createInstance("sf_chen_8", "common"), { entindex = 1009 })-- +0.5 armor (stash slot 9)
+ Snowflakes.registerItem(51, "item_branches", Snowflakes.createInstance("sf_chen_8", "common"))                             -- nil entindex (+0.5 armor always active)
+ local function checkH9Armor(expected, msg)
+  local got = Snowflakes.aggregateStats(51, h9Hero).stats.chen_8 or 0
+  assert(math.abs(got - expected) < 0.001, msg .. " (expected " .. tostring(expected) .. ", got " .. tostring(got) .. ")")
+ end
+ checkH9Armor(1.0, "H9: without roomy_backpack only slot 0..5 + nil-entindex must be active")
+ assert(CommonGifts.grant(51, "roomy_backpack", 0, "game") == true)
+ local origExtra = CommonGifts.CFG.extraBackpackSlots
+ local okH9, errH9 = pcall(function()
+  CommonGifts.CFG.extraBackpackSlots = 1
+  checkH9Armor(2.0, "H9: extra=1 must unlock slot 6 only")
+  CommonGifts.CFG.extraBackpackSlots = 2
+  checkH9Armor(2.5, "H9: extra=2 must unlock slots 6..7 only")
+  CommonGifts.CFG.extraBackpackSlots = 3
+  checkH9Armor(3.0, "H9: extra=3 must unlock slots 6..8 and keep stash slot 9 inactive")
+ end)
+ CommonGifts.CFG.extraBackpackSlots = origExtra
+ if not okH9 then error(errH9) end
+ local refreshCalls = 0
+ h9Hero.FindModifierByName = function() return { ApplyPayload = function() refreshCalls = refreshCalls + 1 end } end
+ Snowflakes.applyToHero(51, h9Hero)
+ refreshCalls = 0
+ CommonGifts.revoke(51, "roomy_backpack")
+ assert(refreshCalls == 1, "H9: revoking roomy_backpack must refresh bound hero modifier")
+ checkH9Armor(1.0, "H9: after revoking roomy_backpack slots 6..8 must deactivate again")
+ -- Move slot 0 item into stash slot 10 and confirm reconcileInventory reports changed=true and updates cached slot
+ local moved = h9Hero._slots[0]
+ h9Hero._slots[0] = nil
+ h9Hero._slots[10] = moved
+ local recOut = Snowflakes.reconcileInventory(51, h9Hero)
+ assert(recOut.changed == true, "H9: moving tracked item from slot 0 to stash slot 10 must trigger changed=true")
+ assert(Snowflakes.aggregateStats(51).stats.chen_8 == 0.5, "H9: moved-to-stash item must drop out of aggregateStats even without hero arg")
+ h9Hero._slots[10] = nil
+ h9Hero._slots[0] = moved
+ local recIn = Snowflakes.reconcileInventory(51, h9Hero)
+ assert(recIn.changed == true and Snowflakes.aggregateStats(51).stats.chen_8 == 1.0, "H9: moving tracked item back to slot 0 must restore active stats")
+
+ -- Duplicate Shard guard (purchaseShopSlot + rollSpecialSlot)
+ Economy.reset()
+ local shardHero = makeShopHero({ pid = 52, gold = 5000, shard = true })
+ local shardShop = Economy.generateShop(52, 1, { hero = "sven", heroEntity = shardHero }, {}, require("winter.rng").newStream(911, "eco"))
+ shardShop.specials[1] = { kind = "shard", itemName = "item_aghanims_shard", label = "Shard", price = 1400, locked = false, purchased = false }
+ local shardBuy = Economy.purchaseShopSlot(52, 1, shardHero, "specials")
+ assert(shardBuy.ok == false and shardBuy.reason == "already_has_shard" and shardHero:GetGold() == 5000 and shardHero._spent == 0 and not shardShop.specials[1].purchased,
+  "Shard guard: duplicate shard purchase must fail with already_has_shard before deducting gold")
+ local seenShardWeights = false
+ local spyShardRng = {
+  floatRange = function(_, a) return a end,
+  weightedPick = function(_, list)
+   if list and list[1] and list[1].kind ~= nil then
+    for _, w in ipairs(list) do if w.kind == "shard" then seenShardWeights = true end end
+   end
+   return list and list[1]
+  end,
+  pick = function(_, list) return list and list[1] end,
+ }
+ Economy.rollSpecialSlot({ hero = "sven", heroEntity = shardHero }, spyShardRng, 0)
+ assert(not seenShardWeights, "Shard guard: rollSpecialSlot must inspect live heroEntity shard modifier even when ownsShard is omitted")
+
+ -- copyHeroCtx completeness (heroEntity, bhDiscountPct, shopBonus cloned + used on unlockExtraSpecialSlots/rerollShop)
+ Economy.reset()
+ local ctxHero = makeShopHero({ pid = 53, gold = 5000 })
+ local srcBonus = { extraSpecialSlots = 1, freeRerolls = 1 }
+ local ctxShop = Economy.generateShop(53, 1, { hero = "sven", heroEntity = ctxHero, bhDiscountPct = 20, shopBonus = srcBonus }, {}, require("winter.rng").newStream(912, "eco"))
+ srcBonus.extraSpecialSlots = 99
+ assert(ctxShop.lastHeroCtx.heroEntity == ctxHero, "copyHeroCtx must preserve heroEntity")
+ assert(ctxShop.lastHeroCtx.bhDiscountPct == 20, "copyHeroCtx must preserve bhDiscountPct")
+ assert(type(ctxShop.lastHeroCtx.shopBonus) == "table" and ctxShop.lastHeroCtx.shopBonus.extraSpecialSlots == 1, "copyHeroCtx must clone shopBonus")
+ ctxHero._scepter = true
+ ctxHero._mods["modifier_item_aghanims_shard"] = true
+ ctxShop.specials[4] = nil
+ local scepSeenUnlock = false
+ local unlockRng = {
+  floatRange = function(_, a) return a end,
+  weightedPick = function(_, list)
+   if list and list[1] and list[1].kind ~= nil then
+    for _, w in ipairs(list) do if w.kind == "scepter" or w.kind == "shard" then scepSeenUnlock = true end end
+    return { kind = "passive_amp" }
+   end
+   return list and list[1]
+  end,
+  pick = function(_, list) return list and list[1] end,
+ }
+ local addedUnlock = Economy.unlockExtraSpecialSlots(53, nil, unlockRng)
+ assert(addedUnlock == 1 and not scepSeenUnlock and ctxShop.specials[4] ~= nil, "unlockExtraSpecialSlots must see live heroEntity scepter/shard via lastHeroCtx")
+ local rerollNil = Economy.rerollShop(53, 9999, nil, nil, require("winter.rng").newStream(913, "eco"))
+ assert(rerollNil ~= nil and math.abs(rerollNil.discountPct - 0.20) < 1e-6 and rerollNil.bhDiscountPct == 20, "rerollShop(nil ctx) must preserve bhDiscountPct from lastHeroCtx")
+
+ -- Exact ward exclusion in Snowflakes.isNonSocketableItem
+ assert(Snowflakes.isNonSocketableItem("item_ward_observer") == true, "item_ward_observer must remain non-socketable")
+ assert(Snowflakes.isNonSocketableItem("item_ward_sentry") == true, "item_ward_sentry must remain non-socketable")
+ assert(Snowflakes.isNonSocketableItem("item_ward_dispenser") == true, "item_ward_dispenser must remain non-socketable")
+ assert(Snowflakes.isNonSocketableItem("item_observer_ring") == false, "custom item_observer_ring must NOT be falsely excluded")
+ assert(Snowflakes.isNonSocketableItem("item_sentry_blade") == false, "custom item_sentry_blade must NOT be falsely excluded")
+ assert(Snowflakes.isNonSocketableItem("item_ward_shield_custom") == false, "custom item_ward_shield_custom must NOT be falsely excluded")
+
+ -- Empty-pool fallback in Economy.rollSpecialSlot / generateShop must NOT fall back to sf_primal_beast_1
+ local forcedSnowRng = {
+  floatRange = function(_, a) return a end,
+  weightedPick = function() return { kind = "snowflake" } end,
+  pick = function(_, list) return list[1] end,
+ }
+ local emptyOffer = Economy.rollSpecialSlot({ hero = "no_such_hero" }, forcedSnowRng, 0)
+ assert(emptyOffer == nil, "Empty snowflake pool in rollSpecialSlot must return nil instead of sf_primal_beast_1")
+ local emptyShop = Economy.generateShop(54, 1, { hero = "no_such_hero" }, {}, require("winter.rng").newStream(914, "eco"))
+ for sIdx = 1, 3 do
+  local sp = emptyShop.specials[sIdx]
+  assert(sp ~= nil and sp.flakeId ~= "sf_primal_beast_1", "Empty-pool shop special slot must be dense and never fall back to sf_primal_beast_1")
+ end
+
+ -- UISync ownsScepter consistency (modifier_item_ultimate_scepter) + pcall listener isolation
+ local UISync = require("winter.ui_sync")
+ local UIContract = require("winter.ui_contract")
+ local oldCGEM = rawget(_G, "CustomGameEventManager")
+ local oldCNT = rawget(_G, "CustomNetTables")
+ local oldUiDeps, oldUiReg = UISync.deps, UISync._regManager
+ local oldUiSpam, oldUiSigs = UISync.lastActionAt, UISync.lastSigs
+ local oldShopPurchase = UISync.handleShopPurchase
+ local capturedListeners = {}
+ local capturedNet = {}
+ local okUi, errUi = pcall(function()
+  rawset(_G, "CustomGameEventManager", {
+   RegisterListener = function(_, name, fn) capturedListeners[name] = fn end,
+   Send_ServerToPlayer = function() end,
+  })
+  rawset(_G, "CustomNetTables", {
+   SetTableValue = function(_, tbl, key, val) capturedNet[tbl .. ":" .. key] = val end,
+  })
+  local uiHero = makeShopHero({ pid = 55, gold = 1000, scepterMod = true })
+  uiHero.GetUnitName = function() return "npc_dota_hero_sven" end
+  uiHero.IsAlive = function() return true end
+  Economy.generateShop(55, 1, { hero = "sven", heroEntity = uiHero }, {}, require("winter.rng").newStream(915, "eco"))
+  UISync._regManager = nil
+  UISync.init({ runState = { phase = "rest", act = 1 }, Economy = Economy, Snowflakes = Snowflakes, CommonGifts = CommonGifts, team = { [55] = uiHero } })
+  UISync.syncPlayerHud(55)
+  local hudKey = UIContract.NET_TABLES.HUD .. ":" .. UIContract.playerKey(55)
+  local hudPayload = capturedNet[hudKey]
+  assert(hudPayload and hudPayload.hero and hudPayload.hero.scepter == 1, "UISync.syncPlayerHud must detect modifier_item_ultimate_scepter")
+  local rerollOk = UISync.handleShopReroll(55, {})
+  assert(rerollOk == true and Economy.shops[55].lastHeroCtx.ownsScepter == true, "UISync buildHeroCtx must detect modifier_item_ultimate_scepter")
+  local shopPurListener = capturedListeners[UIContract.EVENTS_C2S.SHOP_PURCHASE]
+  assert(type(shopPurListener) == "function", "UISync.init must register wc_shop_purchase listener")
+  -- Non-table payload and throwing __index payload must be isolated by pcall
+  local okNonTable = pcall(shopPurListener, 0, "malformed_payload")
+  assert(okNonTable, "UISync listener must survive non-table client payload")
+  local badEv = setmetatable({}, { __index = function() error("boom_index") end })
+  local okBadEv = pcall(shopPurListener, 0, badEv)
+  assert(okBadEv, "UISync listener must catch throwing payload access via pcall")
+  -- Throwing handler must also be caught by pcall
+  UISync.handleShopPurchase = function() error("boom_bad_payload") end
+  UISync._regManager = nil
+  UISync.init({ runState = { phase = "rest", act = 1 }, Economy = Economy, Snowflakes = Snowflakes, CommonGifts = CommonGifts, team = { [55] = uiHero } })
+  local okThrow = pcall(capturedListeners[UIContract.EVENTS_C2S.SHOP_PURCHASE], 0, { PlayerID = 55 })
+  assert(okThrow, "UISync listener must catch throwing handler via pcall")
+ end)
+ UISync.handleShopPurchase = oldShopPurchase
+ UISync.deps, UISync._regManager = oldUiDeps, oldUiReg
+ UISync.lastActionAt, UISync.lastSigs = oldUiSpam, oldUiSigs
+ rawset(_G, "CustomGameEventManager", oldCGEM)
+ rawset(_G, "CustomNetTables", oldCNT)
+ if not okUi then error(errUi) end
+
  print("[WC] R6 systems pure-Lua self-tests passed")
 end
 
@@ -453,8 +643,10 @@ return function()
  local rng=require("winter.rng")
  local a,b,c,d,e,f,g=gifts.playerState,flakes.playerItems,flakes.nextUid,shop.shops,npcs.state,campaign.state,rng.streams
  local h,i,j,k=flakes.playerStash,flakes.nextStashUid,flakes.playerHeroes,flakes.seenUntracked
+ local origExtra=gifts.CFG.extraBackpackSlots
  gifts.playerState,flakes.playerItems,flakes.playerStash,flakes.playerHeroes,flakes.seenUntracked,shop.shops,rng.streams={},{},{},{},{},{},{}
  local ok,err=pcall(run)
+ gifts.CFG.extraBackpackSlots=origExtra
  gifts.playerState,flakes.playerItems,flakes.nextUid,flakes.playerStash,flakes.nextStashUid,flakes.playerHeroes,flakes.seenUntracked,shop.shops,npcs.state,campaign.state,rng.streams=a,b,c,h,i,j,k,d,e,f,g
  if not ok then error(err) end
 end

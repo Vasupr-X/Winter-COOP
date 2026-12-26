@@ -122,6 +122,15 @@ local function heroHasScepter(hero)
  return false
 end
 
+local function heroHasShard(hero)
+ if not hero or (hero.IsNull and hero:IsNull()) then return false end
+ if hero.HasModifier then
+  local ok, v = pcall(hero.HasModifier, hero, "modifier_item_aghanims_shard")
+  if ok and v == true then return true end
+ end
+ return false
+end
+
 local function hasFreeInventorySlot(hero, itemName)
  if not hero or type(hero.GetItemInSlot) ~= "function" then return true end
  for slot = 0, 14 do
@@ -181,15 +190,31 @@ function Economy.getSpecialOfferWeights(ownsShard, ownsScepter)
  }
 end
 
+local function makePassiveAmpOffer(rng, discountPct)
+ local rar = Snowflakes.rollRarity(rng)
+ return {
+  kind = "passive_amp",
+  rarity = rar.id,
+  ampPct = rar.ampPct,
+  label = "Усилитель пассивки +" .. tostring(rar.ampPct) .. "%",
+  price = math.floor(rar.price * (1 - (discountPct or 0)) + 0.5),
+  locked = false,
+  purchased = false,
+ }
+end
+
 local function rollSpecialSlot(heroCtx, rng, discountPct)
- local ownsShard = heroCtx and heroCtx.ownsShard == true
+ local ownsShard = (heroCtx and heroCtx.ownsShard == true) or heroHasShard(heroCtx and heroCtx.heroEntity)
  local ownsScepter = (heroCtx and heroCtx.ownsScepter == true) or heroHasScepter(heroCtx and heroCtx.heroEntity)
  local weights = Economy.getSpecialOfferWeights(ownsShard, ownsScepter)
  local pick = rng:weightedPick(weights, function(w) return w.weight end)
  local kind = pick and pick.kind or "snowflake"
  if kind == "snowflake" then
   local pool = Snowflakes.getEligiblePool(heroCtx)
-  local def = (#pool > 0) and rng:pick(pool) or Snowflakes.Data.PERSONAL[1]
+  if #pool == 0 then
+   return nil
+  end
+  local def = rng:pick(pool)
   local rar = Snowflakes.rollRarity(rng)
   return {
    kind = "snowflake",
@@ -201,16 +226,7 @@ local function rollSpecialSlot(heroCtx, rng, discountPct)
    purchased = false,
   }
  elseif kind == "passive_amp" then
-  local rar = Snowflakes.rollRarity(rng)
-  return {
-   kind = "passive_amp",
-   rarity = rar.id,
-   ampPct = rar.ampPct,
-   label = "Усилитель пассивки +" .. tostring(rar.ampPct) .. "%",
-   price = math.floor(rar.price * (1 - (discountPct or 0)) + 0.5),
-   locked = false,
-   purchased = false,
-  }
+  return makePassiveAmpOffer(rng, discountPct)
  elseif kind == "defect_remover" then
   return {
    kind = "defect_remover",
@@ -319,7 +335,13 @@ local function copyHeroCtx(heroCtx)
   hero = heroCtx.hero,
   ownsShard = heroCtx.ownsShard == true,
   ownsScepter = heroCtx.ownsScepter == true,
+  heroEntity = heroCtx.heroEntity,
+  bhDiscountPct = heroCtx.bhDiscountPct,
  }
+ if type(heroCtx.shopBonus) == "table" then
+  copy.shopBonus = {}
+  for k, v in pairs(heroCtx.shopBonus) do copy.shopBonus[k] = v end
+ end
  if type(heroCtx.personalGifts) == "table" then
   copy.personalGifts = {}
   for k, v in pairs(heroCtx.personalGifts) do copy.personalGifts[k] = v end
@@ -351,7 +373,7 @@ function Economy.unlockExtraSpecialSlots(playerId, heroCtx, rng)
  local added = 0
  for s = 1, target do
   if not shop.specials[s] then
-   shop.specials[s] = rollSpecialSlot(ctx, rng, shop.discountPct)
+   shop.specials[s] = rollSpecialSlot(ctx, rng, shop.discountPct) or makePassiveAmpOffer(rng, shop.discountPct)
    added = added + 1
   end
  end
@@ -395,6 +417,8 @@ function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng, hero, n
   end
  end
 
+ local savedCtx = copyHeroCtx(heroCtx)
+ if hero and savedCtx.heroEntity == nil then savedCtx.heroEntity = hero end
  local shop = {
   playerId = playerId,
   act = act,
@@ -403,7 +427,7 @@ function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng, hero, n
   discountPct = discount,
   bhDiscountPct = bhPct,
   extraSpecialSlots = bonusExtraSpecials,
-  lastHeroCtx = copyHeroCtx(heroCtx),
+  lastHeroCtx = savedCtx,
   ownedRecipes = mergedRecipes,
   purchasedSnowflakes = {},
   columns = {},
@@ -414,7 +438,7 @@ function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng, hero, n
  end
  local specialCount = 3 + shop.extraSpecialSlots
  for s = 1, specialCount do
-  shop.specials[s] = rollSpecialSlot(heroCtx, rng, discount)
+  shop.specials[s] = rollSpecialSlot(heroCtx, rng, discount) or makePassiveAmpOffer(rng, discount)
  end
  Economy.shops[playerId] = shop
  Trace.log("economy", 2, "SHOP_GEN", "player=" .. tostring(playerId), "act=" .. act, "bhDisc=" .. tostring(bhPct), "extraSpec=" .. tostring(bonusExtraSpecials), "bonusRerolls=" .. tostring(bonusFreeRerolls))
@@ -437,24 +461,31 @@ function Economy.rerollShop(playerId, goldAvailable, heroCtx, ownedRecipes, rng,
  local cost = Economy.computeRerollCost(shop.act, shop.rerolls, shop.freeRerollsLeft)
  if (goldAvailable or 0) < cost then return nil, "not_enough_gold", cost end
  rng = rng or RNG.stream("economy")
+ local effCtx = heroCtx or shop.lastHeroCtx or {}
+ if heroCtx then
+  local saved = copyHeroCtx(heroCtx)
+  if hero and saved.heroEntity == nil then saved.heroEntity = hero end
+  shop.lastHeroCtx = saved
+  effCtx = saved
+ end
  if shop.freeRerollsLeft > 0 then
   shop.freeRerollsLeft = shop.freeRerollsLeft - 1
  else
   shop.rerolls = shop.rerolls + 1
  end
- if (heroCtx and heroCtx.bhDiscountPct ~= nil) or hero or (heroCtx and heroCtx.heroEntity) then
-  shop.discountPct, shop.bhDiscountPct = resolveDiscount(playerId, heroCtx, hero)
+ if (effCtx and effCtx.bhDiscountPct ~= nil) or hero or (effCtx and effCtx.heroEntity) then
+  shop.discountPct, shop.bhDiscountPct = resolveDiscount(playerId, effCtx, hero)
  end
  shop.ownedRecipes = mergeRecipes(shop.ownedRecipes, ownedRecipes)
  for c = 1, 3 do
   if not shop.columns[c] or not shop.columns[c].locked then
-   shop.columns[c] = rollComponentSlot(shop.act, heroCtx, shop.ownedRecipes, rng, shop.discountPct)
+   shop.columns[c] = rollComponentSlot(shop.act, effCtx, shop.ownedRecipes, rng, shop.discountPct)
   end
  end
  local specialCount = 3 + (shop.extraSpecialSlots or 0)
  for s = 1, specialCount do
   if not shop.specials[s] or not shop.specials[s].locked then
-   shop.specials[s] = rollSpecialSlot(heroCtx, rng, shop.discountPct)
+   shop.specials[s] = rollSpecialSlot(effCtx, rng, shop.discountPct) or makePassiveAmpOffer(rng, shop.discountPct)
   end
  end
  Trace.log("economy", 2, "SHOP_REROLL", "player=" .. tostring(playerId), "cost=" .. cost)
@@ -576,6 +607,9 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
   if section == "specials" and offer.kind == "scepter" and heroHasScepter(hero) then
    return { ok = false, reason = "already_has_scepter" }
   end
+  if section == "specials" and offer.kind == "shard" and heroHasShard(hero) then
+   return { ok = false, reason = "already_has_shard" }
+  end
   -- H2: pre-check inventory/backpack/stash slots (0..14) BEFORE deducting gold.
   if not hasFreeInventorySlot(hero, itemName) then
    return { ok = false, reason = "inventory_full" }
@@ -680,7 +714,7 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
  local grantedItem = nil
  local flakeRec = nil
  local stashEntry = nil
- local function scanLiveEntIndexes()
+ local function scanLiveEntSlots()
   local liveEnts = {}
   if type(hero.GetItemInSlot) ~= "function" then return liveEnts end
   for slot = 0, 14 do
@@ -694,7 +728,7 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
      local okE, val = pcall(it.GetEntityIndex, it)
      if okE and type(val) == "number" then ei = val end
     end
-    if ei ~= nil then liveEnts[ei] = true end
+    if ei ~= nil then liveEnts[ei] = slot end
    end
   end
   return liveEnts
@@ -704,9 +738,9 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
  if itemName and section ~= "specials" and type(hero.GetItemInSlot) == "function" and snowMod and type(snowMod.playerItems) == "table" then
   local pInv = snowMod.playerItems[pid]
   if pInv then
-   local preEnts = scanLiveEntIndexes()
+   local preEnts = scanLiveEntSlots()
    for uid, rec in pairs(pInv) do
-    if rec and rec.entindex ~= nil and preEnts[rec.entindex] then
+    if rec and rec.entindex ~= nil and preEnts[rec.entindex] ~= nil then
      preLiveTrackedUids[uid] = rec.entindex
     end
    end
@@ -738,7 +772,7 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
      end
     end
     if grantedName ~= itemName and type(hero.GetItemInSlot) == "function" and type(snowMod.reconcileInventory) == "function" then
-     local postEnts = scanLiveEntIndexes()
+     local postEnts = scanLiveEntSlots()
      local tempRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = -1, maxSockets = 1 })
      if not tempRec then
       if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
@@ -747,7 +781,7 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
      end
      local vanishedUids = {}
      for uid, ei in pairs(preLiveTrackedUids) do
-      if not postEnts[ei] then
+      if postEnts[ei] == nil then
        vanishedUids[#vanishedUids + 1] = uid
       end
      end
@@ -775,7 +809,11 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
       end
      end
     else
-     flakeRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = entIdx, maxSockets = 1 })
+     local grantedSlot = nil
+     if entIdx ~= nil then
+      grantedSlot = scanLiveEntSlots()[entIdx]
+     end
+     flakeRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = entIdx, slot = grantedSlot, maxSockets = 1 })
      if not flakeRec then
       if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
       grantedItem = nil

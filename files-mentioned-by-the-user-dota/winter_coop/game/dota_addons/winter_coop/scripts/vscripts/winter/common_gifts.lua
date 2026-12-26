@@ -130,6 +130,13 @@ function CommonGifts.grant(playerId, giftId, personalCount, modeName)
  local st = CommonGifts.ensure(playerId)
  if giftId=="second_wind" then st.nextFree=(GameRules and GameRules:GetGameTime() or 0)+CommonGifts.BY_ID.second_wind.interval end
  st.active[giftId] = true
+ if giftId=="roomy_backpack" then
+  local okS, Snowflakes = pcall(require, "winter.snowflakes")
+  local hero = okS and Snowflakes and Snowflakes.playerHeroes and Snowflakes.playerHeroes[playerId]
+  if hero and (not hero.IsNull or not hero:IsNull()) and Snowflakes.applyToHero then
+   pcall(Snowflakes.applyToHero, playerId, hero)
+  end
+ end
  Trace.log("combat", 1, "COMMON_GIFT_GRANT", "player=" .. tostring(playerId), giftId)
  return true, nil
 end
@@ -142,6 +149,13 @@ function CommonGifts.revoke(playerId, giftId)
  if giftId=="panic_attack" then clearPanicBuff(st, playerId); st.panicCooldownUntil=nil end
  if giftId=="rune_stash" then st.runeStash={}; st.activeRune=nil end
  if giftId=="heritage" then st.heritageCharges=nil end
+ if giftId=="roomy_backpack" then
+  local okS, Snowflakes = pcall(require, "winter.snowflakes")
+  local hero = okS and Snowflakes and Snowflakes.playerHeroes and Snowflakes.playerHeroes[playerId]
+  if hero and (not hero.IsNull or not hero:IsNull()) and Snowflakes.applyToHero then
+   pcall(Snowflakes.applyToHero, playerId, hero)
+  end
+ end
  return true
 end
 
@@ -583,7 +597,7 @@ end
 
 function CommonGifts.getExtraBackpackSlots(pid)
  if CommonGifts.has(pid, "roomy_backpack") then
-  return CommonGifts.CFG.extraBackpackSlots
+  return math.max(0, math.min(3, math.floor(tonumber(CommonGifts.CFG.extraBackpackSlots) or 0)))
  end
  return 0
 end

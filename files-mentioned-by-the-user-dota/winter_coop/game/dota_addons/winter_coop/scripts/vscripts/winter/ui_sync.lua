@@ -80,6 +80,21 @@ local function heroShortName(hero)
  return tostring(hero:GetUnitName()):gsub("^npc_dota_hero_", "")
 end
 
+local function heroHasScepter(hero)
+ if not hero or (hero.IsNull and hero:IsNull()) then return false end
+ if hero.HasScepter then
+  local ok, v = pcall(hero.HasScepter, hero)
+  if ok and v == true then return true end
+ end
+ if hero.HasModifier then
+  local ok1, v1 = pcall(hero.HasModifier, hero, "modifier_item_ultimate_scepter_consumed")
+  if ok1 and v1 == true then return true end
+  local ok2, v2 = pcall(hero.HasModifier, hero, "modifier_item_ultimate_scepter")
+  if ok2 and v2 == true then return true end
+ end
+ return false
+end
+
 local function buildHeroCtx(deps, pid, hero)
  local pGifts = {}
  local mod = deps and deps.Gifts and deps.Gifts.mods and deps.Gifts.mods[pid]
@@ -96,7 +111,7 @@ local function buildHeroCtx(deps, pid, hero)
   end
  end
  local ownsShard = (hero and hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard")) == true
- local ownsScepter = (hero and ((hero.HasScepter and hero:HasScepter()) or (hero.HasModifier and hero:HasModifier("modifier_item_ultimate_scepter_consumed")))) == true
+ local ownsScepter = heroHasScepter(hero)
  return {
   hero = heroShortName(hero),
   ownsShard = ownsShard,
@@ -415,7 +430,7 @@ function UISync.syncPlayerHud(pid)
     maxHp = maxHp,
     mana = mp,
     maxMana = maxMp,
-    scepter = (hero.HasScepter and hero:HasScepter()) and 1 or 0,
+    scepter = heroHasScepter(hero) and 1 or 0,
     shard = (hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard")) and 1 or 0,
     vitalMana = { active = 0, current = mp, max = maxMp, spellCost = 0, orbiting = 0, heroEntIndex = (hero.entindex and hero:entindex()) or -1, abilities = {} },
    },
@@ -816,7 +831,13 @@ function UISync.init(deps)
   for _, pair in ipairs(routes) do
    local evName, handler = pair[1], pair[2]
    CustomGameEventManager:RegisterListener(evName, function(_, ev)
-    handler(ev and ev.PlayerID, ev)
+    local ok, err = pcall(function()
+     local pid = type(ev) == "table" and ev.PlayerID or nil
+     handler(pid, type(ev) == "table" and ev or nil)
+    end)
+    if not ok then
+     print("[WC] WARN ui_sync listener " .. tostring(evName) .. " " .. tostring(err))
+    end
    end)
   end
  end
