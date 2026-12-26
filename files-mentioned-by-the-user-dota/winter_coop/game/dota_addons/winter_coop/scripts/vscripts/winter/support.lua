@@ -17,6 +17,8 @@ if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_bat_burn","winter/modifier_wc_lasso_reverse",LUA_MODIFIER_MOTION_NONE)
 end
 local IoR7=require("winter.io_r7")
+local BrewCyclic=require("winter.brewmaster_cyclic")
+if BrewCyclic and BrewCyclic.init then BrewCyclic.init() end
 local B,I,F={},{},{}
 R.modules.brewmaster=B R.modules.wisp=I R.modules.batrider=F
 local hidden=R.mod("element",nil,{[MODIFIER_STATE_OUT_OF_GAME]=true,[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_STUNNED]=true,[MODIFIER_STATE_UNSELECTABLE]=true})
@@ -500,6 +502,7 @@ function B.sync(m,e,h,on)
  if on[4]==0 and m.shellState then
   finishSpiritShells(m,m.shellState,true,m.shellState.lastPos,"cleanup",nil)
  end
+ if BrewCyclic and BrewCyclic.sync then BrewCyclic.sync(m) end
 end
 
 function B.cast(m,e,h,on)
@@ -609,6 +612,7 @@ function B.cleanup(m)
  if m.shellState then
   finishSpiritShells(m,m.shellState,true,m.shellState.lastPos,"cleanup",nil)
  end
+ if BrewCyclic and BrewCyclic.cleanup then BrewCyclic.cleanup(m) end
  local h=m.h
  if X.valid(h) then
   local split=h.FindAbilityByName and h:FindAbilityByName("brewmaster_primal_split")

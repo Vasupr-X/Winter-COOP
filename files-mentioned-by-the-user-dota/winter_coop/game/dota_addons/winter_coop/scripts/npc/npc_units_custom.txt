@@ -1240,7 +1240,7 @@
  "npc_winter_old_year"
  {
   "BaseClass" "npc_dota_creature"
-  "Model" "models/heroes/wraith_king/wraith_king.vmdl"
+  "Model" "models/items/wraith_king/arcana/wraith_king_arcana.vmdl"
   "SoundSet" "Hero_SkeletonKing"
   "ModelScale" "1.75"
   "Level" "25"

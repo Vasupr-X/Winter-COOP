@@ -30,7 +30,7 @@ local s,team=R.new(),{}
 local participants,nextOrder,last=0,0,""
 local snow="particles/rain_fx/snow.vpcf"
 function Precache(ctx) require("winter.roster").precache(ctx) require("winter.third").precache(ctx) require("winter.second").precache(ctx) require("winter.pack_common").precache(ctx) H.precache(ctx)
- C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx) require("winter.bosses.treant").precache(ctx) require("winter.bosses.pack_extra").precache(ctx) Evac.precache(ctx) OldYear.precache(ctx)
+ C.precache(ctx) require("winter.wardrobe").precache(ctx) require("winter.encounters.pack_all").precache(ctx) require("winter.bosses.ogre_duo").precache(ctx) require("winter.bosses.treant").precache(ctx) require("winter.bosses.pack_extra").precache(ctx) require("winter.brewmaster_cyclic").precache(ctx) Evac.precache(ctx) OldYear.precache(ctx)
  PrecacheResource("particle",snow,ctx)
  for _,unit in ipairs({"npc_dota_hero_pudge","npc_dota_earth_spirit_stone","npc_dota_warlock_golem_2"}) do
   PrecacheUnitByNameSync(unit,ctx)
@@ -40,7 +40,7 @@ function Precache(ctx) require("winter.roster").precache(ctx) require("winter.th
   rosterPre.modules.faceless_void.precache(ctx)
  end
  require("winter.ai.mirror_copies").precache(ctx)
- for _,heroSfx in ipairs({"brewmaster","hoodwink","monkey_king","slardar","spirit_breaker","puck","silencer"}) do
+ for _,heroSfx in ipairs({"brewmaster","hoodwink","invoker","monkey_king","slardar","spirit_breaker","puck","silencer"}) do
   PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..heroSfx..".vsndevts",ctx)
  end
 end
