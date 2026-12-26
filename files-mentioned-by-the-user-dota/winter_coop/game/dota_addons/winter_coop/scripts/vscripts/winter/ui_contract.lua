@@ -1,0 +1,45 @@
+-- Frozen UI & Server-Client Contract for Playtest Package 4 (Client & Server safe)
+-- Single source of truth for CustomNetTables names, key prefixes, and CustomGameEventManager events.
+
+local C = {}
+
+C.NET_TABLES = {
+  RUN  = "winter_run",
+  HUD  = "winter_hud",
+  SHOP = "winter_shop",
+}
+
+C.NET_KEYS = {
+  RUN_STATE = "state",
+  PLAYER_PREFIX = "p_",
+}
+
+function C.playerKey(pid)
+  return C.NET_KEYS.PLAYER_PREFIX .. tostring(tonumber(pid) or 0)
+end
+
+-- Client -> Server events (all enforce PlayerID ownership, pause, phase & anti-spam guards on server)
+C.EVENTS_C2S = {
+  SHOP_PURCHASE      = "wc_shop_purchase",       -- { section="columns"|"specials", slotIndex=1..N, targetItemUid?, targetSocketIdx? }
+  SHOP_REROLL        = "wc_shop_reroll",         -- {}
+  SHOP_TOGGLE_LOCK   = "wc_shop_toggle_lock",    -- { section="columns"|"specials", slotIndex=1..N }
+  SHOP_BUY_HEART     = "wc_shop_buy_heart",      -- {}
+  SNOWFLAKE_SOCKET   = "wc_snowflake_socket",    -- { stashUid="st_1", targetItemUid="it_1" }
+  VOID_LOAN_TAKE     = "wc_void_loan_take",      -- { amount? }
+  COMMON_GIFT_ACTION = "wc_common_gift_action",  -- { action="consume_rune"|"heritage_upgrade", targetItemUid? }
+  UI_REQUEST_SYNC    = "wc_ui_request_sync",     -- {}
+}
+
+-- Server -> Client events
+C.EVENTS_S2C = {
+  FEEDBACK = "wc_ui_feedback",                   -- { category="shop"|"loan"|"snowflake"|"gift", ok=0|1, reason="", message="" }
+}
+
+C.LIMITS = {
+  ANTI_SPAM_SEC = 0.15,
+  MAX_SLOT_INDEX = 16,
+  MAX_HEARTS = 5,
+  HEART_COST = 800,
+}
+
+return C
