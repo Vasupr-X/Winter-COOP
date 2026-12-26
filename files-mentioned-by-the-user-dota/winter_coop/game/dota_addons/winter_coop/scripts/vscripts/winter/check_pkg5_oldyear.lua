@@ -2,8 +2,8 @@
 --   (a) OldYear.ensureSpawned singleton contract (strictly 1 throne wk_arc_throne_model.vmdl +
 --       1 npc_winter_old_year facing south at ArenaCfg.active().rooms.north, fallback model,
 --       enlarged_9000 coordinate scaling, zero SetCameraTarget calls).
---   (b) Full 5-step FSM lifecycle: SEATED -> STANDING_UP -> ACTIVE_EVAC -> RETURNING -> SEATED
---       (smooth MoveToPosition ground walk, zero teleporting, zero camera locks, second cycle &
+--   (b) Full 5-step FSM lifecycle: SEATED -> RISING -> EVACUATING -> RETURNING -> SEATED
+--       (smooth MoveToPosition ground walk, seat mount/dismount only, zero camera locks, second cycle &
 --       RETURNING interrupt with zero duplicate spawns, returnTimeout anti-deadlock fallback,
 --       graceful recovery after external removal, clean reset()).
 --   (c) hall.lua ambient tree swap (zero frostivus_tree.vmdl, uses tree_pine_01_heavysnow.vmdl),
@@ -50,11 +50,11 @@ local function makeEnv()
   "CreateUnitByName", "UTIL_Remove", "GridNav", "ParticleManager",
   "GameRules", "PlayerResource",
   "DOTA_TEAM_GOODGUYS", "DOTA_TEAM_BADGUYS", "DOTA_UNIT_CAP_MOVE_GROUND",
-  "PATTACH_WORLDORIGIN", "LUA_MODIFIER_MOTION_NONE",
+  "PATTACH_WORLDORIGIN", "PATTACH_ABSORIGIN_FOLLOW", "LUA_MODIFIER_MOTION_NONE",
   "MODIFIER_STATE_INVULNERABLE", "MODIFIER_STATE_NO_HEALTH_BAR",
   "MODIFIER_STATE_COMMAND_RESTRICTED", "MODIFIER_STATE_DISARMED",
   "MODIFIER_STATE_ROOTED", "MODIFIER_STATE_NO_UNIT_COLLISION",
-  "ACT_DOTA_CAST_ABILITY_1", "ACT_DOTA_SPAWN", "ACT_DOTA_VICTORY",
+  "ACT_DOTA_CAST_ABILITY_1", "ACT_DOTA_SPAWN", "ACT_DOTA_VICTORY", "ACT_DOTA_TAUNT",
   "modifier_wc_old_year_seated", "modifier_wc_old_year_active",
  }
  local savedG = {}
@@ -102,14 +102,20 @@ local function makeEnv()
    _mods = {},
    _orders = {},
    _gestures = {},
+   _removedGestures = {},
    _fades = {},
    _setOriginCalls = {},
+   _followParent = nil,
+   _followBoneMerge = nil,
    _moveCap = nil,
    _moveSpeed = 0,
   }
   function e:IsNull() return self._null end
   function e:IsAlive() return self._alive and not self._null end
   function e:GetUnitName() return self._name end
+  function e:SetOriginalModel(m) self._origModel = m end
+  function e:SetModel(m) self._model = m end
+  function e:FollowEntity(parent, boneMerge) self._followParent = parent; self._followBoneMerge = boneMerge end
   function e:GetAbsOrigin() return makeVec(self._pos.x, self._pos.y, self._pos.z) end
   function e:SetAbsOrigin(p)
    self._pos = makeVec(p.x, p.y, p.z)
@@ -125,7 +131,10 @@ local function makeEnv()
   function e:Stop() self._orders[#self._orders + 1] = { kind = "stop" } end
   function e:MoveToPosition(p) self._orders[#self._orders + 1] = { kind = "move", pos = makeVec(p.x, p.y, p.z) } end
   function e:StartGesture(g) self._gestures[#self._gestures + 1] = g end
+  function e:RemoveGesture(g) self._removedGestures[#self._removedGestures + 1] = g end
   function e:FadeGesture(g) self._fades[#self._fades + 1] = g end
+  function e:SetSequence(seq) self._seq = seq end
+  function e:ResetSequence() self._seq = nil end
   function e:EmitSound(s) env.sounds[#env.sounds + 1] = s end
   function e:AddNewModifier(_, _, modName)
    local m = {
@@ -203,6 +212,7 @@ local function makeEnv()
  rawset(_G, "DOTA_TEAM_BADGUYS", 3)
  rawset(_G, "DOTA_UNIT_CAP_MOVE_GROUND", 1)
  rawset(_G, "PATTACH_WORLDORIGIN", 2)
+ rawset(_G, "PATTACH_ABSORIGIN_FOLLOW", 1)
  rawset(_G, "LUA_MODIFIER_MOTION_NONE", 0)
  rawset(_G, "MODIFIER_STATE_INVULNERABLE", 1)
  rawset(_G, "MODIFIER_STATE_NO_HEALTH_BAR", 2)
@@ -213,6 +223,7 @@ local function makeEnv()
  rawset(_G, "ACT_DOTA_CAST_ABILITY_1", 1510)
  rawset(_G, "ACT_DOTA_SPAWN", 1500)
  rawset(_G, "ACT_DOTA_VICTORY", 1508)
+ rawset(_G, "ACT_DOTA_TAUNT", 1536)
 
  env.restore = restore
  return env
@@ -269,15 +280,22 @@ local function testSingletonAndFsm(env)
 
  -- Precache contract
  OldYear.precache({})
- local hasPrimary, hasFallback, hasUnit = false, false, false
+ local hasBase, hasPrimary, hasFallback, hasUnit, hasAmbient = false, false, false, false, false
  for _, m in ipairs(env.precachedModels) do
+  if m == "models/items/wraith_king/arcana/wraith_king_arcana.vmdl" then hasBase = true end
   if m == "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl" then hasPrimary = true end
   if m == "models/events/crownfall/survivors/imperia_throne/imperia_throne.vmdl" then hasFallback = true end
  end
  for _, u in ipairs(env.precachedUnits) do
   if u == "npc_winter_old_year" then hasUnit = true end
  end
- assert(hasPrimary and hasFallback and hasUnit, "OldYear.precache must precache primary/fallback throne and npc_winter_old_year")
+ for _, r in ipairs(env.precachedRes) do
+  if r.kind == "particle" and r.path == "particles/econ/items/wraith_king/frostivus_wraith_king/frostivus_wraith_king_ambient.vpcf" then
+   hasAmbient = true
+  end
+ end
+ assert(hasBase and hasPrimary and hasFallback and hasUnit and hasAmbient,
+  "OldYear.precache must precache arcana base, primary/fallback throne, ambient FX, and npc_winter_old_year")
 
  -- (a) Strictly singleton spawn across 10 calls
  local firstUnit, firstThrone
@@ -288,86 +306,104 @@ local function testSingletonAndFsm(env)
   assert(t == firstThrone, "Call " .. i .. " spawned duplicate throne prop")
  end
  assert(GameRules.WinterOldYear == OldYear, "GameRules.WinterOldYear must point to singleton")
- assert(#env.props == 1, "Expected exactly 1 throne prop, got " .. #env.props)
+ local throneCount, wearableCount = 0, 0
+ for _, p in ipairs(env.props) do
+  if p._model == "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl" then throneCount = throneCount + 1 end
+  if p._followParent == firstUnit then wearableCount = wearableCount + 1 end
+ end
+ assert(throneCount == 1, "Expected exactly 1 throne prop, got " .. throneCount)
+ assert(wearableCount == 6, "Expected exactly 6 King Kringle wearables, got " .. wearableCount)
  assert(#env.units == 1, "Expected exactly 1 Old Year unit, got " .. #env.units)
- assert(env.props[1]._model == "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl")
- assert(env.props[1]:GetAbsOrigin().x == 0 and env.props[1]:GetAbsOrigin().y == 5160 and env.props[1]:GetAbsOrigin().z == 36)
+ assert(firstThrone._model == "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl")
+ assert(firstThrone:GetAbsOrigin().x == 0 and firstThrone:GetAbsOrigin().y == 5160 and firstThrone:GetAbsOrigin().z == 36)
  assert(env.units[1]:GetUnitName() == "npc_winter_old_year")
- assert(env.units[1]:GetAbsOrigin().y == 5160)
+ assert(env.units[1]._model == "models/items/wraith_king/arcana/wraith_king_arcana.vmdl")
+ assert(env.units[1]:GetAbsOrigin().y == 5142 and env.units[1]:GetAbsOrigin().z == 54)
  assert(math.abs(env.units[1]:GetForwardVector().x) < 1e-4 and env.units[1]:GetForwardVector().y < -0.99, "Seated Old Year must face south")
  assert(env.units[1]:HasModifier("modifier_wc_old_year_seated"))
  assert(not env.units[1]:HasModifier("modifier_wc_old_year_active"))
+ assert(OldYear.isSeatedPoseActive() == true, "Seated pose must be active in SEATED")
  assert(env.units[1]._moveCap == DOTA_UNIT_CAP_MOVE_GROUND)
  assert(env.linkedMods.modifier_wc_old_year_seated ~= nil and env.linkedMods.modifier_wc_old_year_active ~= nil)
  assert(OldYear.getState() == "SEATED")
  assert(#env.cameraCalls == 0, "OldYear must NEVER call SetCameraTarget")
 
- -- (b) Full 5-step FSM lifecycle: SEATED -> STANDING_UP -> ACTIVE_EVAC -> RETURNING -> SEATED
+ -- (b) Full 5-step FSM lifecycle: SEATED -> RISING -> EVACUATING -> RETURNING -> SEATED
  local oy = OldYear.getUnit()
  oy._orders = {}
  oy._setOriginCalls = {}
+ oy._gestures = {}
+ oy._removedGestures = {}
  env.sounds = {}
  env.now = 20.0
- assert(OldYear.onEvacuationStart({ now = env.now }) == "STANDING_UP")
- assert(OldYear.getState() == "STANDING_UP")
+ assert(OldYear.onEvacuationStart({ now = env.now }) == "RISING")
+ assert(OldYear.getState() == "RISING")
+ assert(OldYear.isSeatedPoseActive() == false, "Seated pose must clear on RISING")
+ assert(#oy._removedGestures >= 1, "Sit gesture must be removed on RISING")
+ assert(#oy._setOriginCalls == 1 and oy._setOriginCalls[1].y == 5040 and oy._setOriginCalls[1].z == 36,
+  "SEATED -> RISING must step forward off throne to standPos")
  assert(not oy:HasModifier("modifier_wc_old_year_seated"))
  assert(oy:HasModifier("modifier_wc_old_year_active"))
  assert(#env.sounds == 1 and env.sounds[1] == "Hero_WraithKing.Reincarnate")
- assert(#oy._gestures == 1, "Expected rise gesture on STANDING_UP")
+ assert(#oy._gestures == 1, "Expected rise gesture on RISING")
  -- Repeated onEvacuationStart is idempotent
- assert(OldYear.onEvacuationStart({ now = env.now }) == "STANDING_UP")
+ assert(OldYear.onEvacuationStart({ now = env.now }) == "RISING")
  assert(#env.sounds == 1 and #env.units == 1)
 
  -- Step off throne after 0.25s
+ oy._setOriginCalls = {}
  env.now = 20.3
- assert(OldYear.tick(env.now) == "STANDING_UP")
+ assert(OldYear.tick(env.now) == "RISING")
  assert(#oy._orders >= 1 and oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 4960)
- assert(#oy._setOriginCalls == 0, "Old Year must walk via MoveToPosition, never SetAbsOrigin")
+ assert(#oy._setOriginCalls == 0, "Old Year must walk via MoveToPosition, never SetAbsOrigin during step-off")
 
- -- Transition to ACTIVE_EVAC at 0.8s
+ -- Transition to EVACUATING at 0.8s
  env.now = 20.85
- assert(OldYear.tick(env.now) == "ACTIVE_EVAC")
+ assert(OldYear.tick(env.now) == "EVACUATING")
  assert(oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 4720)
- assert(#oy._fades >= 1, "Rise gesture should fade when entering ACTIVE_EVAC")
+ assert(#oy._fades >= 1, "Rise gesture should fade when entering EVACUATING")
 
  -- Simulate grounded walk to activePos & verify patrol repath without teleporting
  walkUnitToward(oy, makeVec(0, 4720, 36), 600)
  env.now = 21.2
- assert(OldYear.tick(env.now) == "ACTIVE_EVAC")
+ assert(OldYear.tick(env.now) == "EVACUATING")
  assert(oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 4720)
  assert(#oy._setOriginCalls == 0, "Active patrol must never call SetAbsOrigin")
 
- -- Start RETURNING
+ -- Start RETURNING toward throne approach point (standPos)
  env.now = 25.0
  assert(OldYear.onEvacuationEnd({ now = env.now }) == "RETURNING")
- assert(oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 5160)
+ assert(oy._orders[#oy._orders].kind == "move" and oy._orders[#oy._orders].pos.y == 5040)
 
  -- Partial walk, still RETURNING
- walkUnitToward(oy, makeVec(0, 5160, 36), 200)
+ walkUnitToward(oy, makeVec(0, 5040, 36), 200)
  env.now = 25.5
  assert(OldYear.tick(env.now) == "RETURNING")
+ assert(#oy._setOriginCalls == 0, "Returning walk must never call SetAbsOrigin")
 
- -- Finish walk into arrival radius -> clean SEATED transition with zero snapping
- walkUnitToward(oy, makeVec(0, 5160, 36), 400)
+ -- Finish walk into arrival radius -> clean SEATED transition mounted back onto throne seat
+ walkUnitToward(oy, makeVec(0, 5040, 36), 400)
  env.now = 26.2
  assert(OldYear.tick(env.now) == "SEATED")
- assert(#oy._setOriginCalls == 0, "Arrival at throne must not snap via SetAbsOrigin")
+ assert(#oy._setOriginCalls == 1 and oy._setOriginCalls[1].y == 5142 and oy._setOriginCalls[1].z == 54,
+  "Arrival at throne approach must re-align cleanly onto throne seat")
+ assert(OldYear.isSeatedPoseActive() == true, "Returned Old Year must re-apply seated pose")
  assert(oy:HasModifier("modifier_wc_old_year_seated"))
  assert(not oy:HasModifier("modifier_wc_old_year_active"))
  assert(oy:GetForwardVector().y < -0.99, "Returned Old Year must face south")
  assert(OldYear.getDiagnostics().cycleCount == 1)
 
- -- Second cycle + interrupt RETURNING back into STANDING_UP -> zero duplicate spawns
+ -- Second cycle + interrupt RETURNING back into RISING -> zero duplicate spawns
  env.now = 30.0
- assert(OldYear.onEvacuationStart({ now = env.now }) == "STANDING_UP")
+ assert(OldYear.onEvacuationStart({ now = env.now }) == "RISING")
  env.now = 31.0
- assert(OldYear.tick(env.now) == "ACTIVE_EVAC")
+ assert(OldYear.tick(env.now) == "EVACUATING")
  env.now = 32.0
  assert(OldYear.onEvacuationEnd({ now = env.now }) == "RETURNING")
  env.now = 32.5
- assert(OldYear.onEvacuationStart({ now = env.now }) == "STANDING_UP")
+ assert(OldYear.onEvacuationStart({ now = env.now }) == "RISING")
  env.now = 33.5
- assert(OldYear.tick(env.now) == "ACTIVE_EVAC")
+ assert(OldYear.tick(env.now) == "EVACUATING")
  env.now = 34.0
  assert(OldYear.onEvacuationEnd({ now = env.now }) == "RETURNING")
  -- Keep unit far away beyond returnTimeout -> anti-deadlock fallback returns to SEATED
@@ -376,7 +412,7 @@ local function testSingletonAndFsm(env)
  assert(OldYear.tick(env.now) == "SEATED")
  assert(OldYear.getDiagnostics().returnTimeoutFallbacks == 1)
  assert(OldYear.getDiagnostics().cycleCount == 2)
- assert(#env.units == 1 and #env.props == 1, "Multiple evacuations must never duplicate Old Year or throne")
+ assert(#env.units == 1 and #env.props == 7, "Multiple evacuations must never duplicate Old Year, throne, or wearables")
  assert(#env.cameraCalls == 0, "Zero SetCameraTarget calls permitted across full FSM cycles")
 
  -- Graceful recovery if unit removed externally
@@ -444,10 +480,16 @@ local function testHallTreeSwapAndScaling(env)
  assert(Hall.pads[1].v.y == -4408)
  assert(Hall.gates[1].v.y == -4060)
 
- -- Adopting Hall.throne in OldYear.ensureSpawned spawns ZERO extra throne props
+ -- Adopting Hall.throne in OldYear.ensureSpawned spawns ZERO extra throne props (only 6 King Kringle wearables)
  local beforeProps = #env.props
- local _, adopted = OldYear.ensureSpawned({ x = 0, y = 0, z = 0 })
- assert(adopted == Hall.throne and #env.props == beforeProps, "OldYear must adopt existing Hall.throne without duplicating")
+ local oyAdopted, adopted = OldYear.ensureSpawned({ x = 0, y = 0, z = 0 })
+ local throneAfter, wearablesAfter = 0, 0
+ for i = beforeProps + 1, #env.props do
+  if env.props[i]._model == "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl" then throneAfter = throneAfter + 1 end
+  if env.props[i]._followParent == oyAdopted then wearablesAfter = wearablesAfter + 1 end
+ end
+ assert(adopted == Hall.throne and throneAfter == 0, "OldYear must adopt existing Hall.throne without duplicating")
+ assert(wearablesAfter == 6, "OldYear must attach 6 King Kringle wearables onto adopted-throne spawn")
  OldYear.reset()
  assert(Hall.throne == nil, "OldYear.reset must clear adopted Hall.throne")
 
