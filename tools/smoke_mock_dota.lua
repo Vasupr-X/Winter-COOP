@@ -3122,64 +3122,98 @@ do
             end
         end
 
-        local expectedItemDefs = { 26892, 26893, 26894, 26896, 26897 }
-        local expectedIdSet = {}
-        for _, id in ipairs(expectedItemDefs) do expectedIdSet[id] = true end
-        local excludedIdSet = { [26895] = true, [26924] = true }
+        local nativeWearableRoster = {
+            npc_winter_elder_titan_boss = {
+                itemDefs = { 26892, 26893, 26894, 26896, 26897 },
+                excluded = { [26895] = true, [26924] = true },
+            },
+            npc_winter_old_year = {
+                itemDefs = { 24202, 24229, 24230, 24231, 24282, 24300 },
+                excluded = { [24317] = true },
+            },
+            npc_winter_treant_boss = {
+                itemDefs = { 12855, 12856, 12857, 12858 },
+                excluded = { [21185] = true },
+            },
+            npc_winter_aa_boss = {
+                itemDefs = { 30378, 30379, 30380, 30381 },
+                excluded = { [21237] = true },
+            },
+            npc_winter_jakiro_boss = {
+                itemDefs = { 25720, 25721, 25722, 25723 },
+                excluded = { [25719] = true },
+            },
+            npc_winter_razor_boss = {
+                itemDefs = { 12810, 12811, 12812, 12813, 12814 },
+                excluded = {},
+            },
+        }
+        local globalOwnedIds = {}
+        local globalExcludedIds = {}
+        for ownerName, spec in pairs(nativeWearableRoster) do
+            for _, id in ipairs(spec.itemDefs) do
+                globalOwnedIds[id] = ownerName
+            end
+            for exId in pairs(spec.excluded) do
+                globalExcludedIds[exId] = true
+            end
+        end
 
-        -- Verify parsed KV structure
+        -- Verify parsed KV structure for all 6 native-wearable bosses / Old Year
         local units = parseKVFile(npcUnitsPath)
-        local et = assert(type(units.npc_winter_elder_titan_boss) == "table" and units.npc_winter_elder_titan_boss,
-            "npc_winter_elder_titan_boss missing in npc_units_custom.txt")
-        assert(et.DisableWearables == nil,
-            "npc_winter_elder_titan_boss must NOT set DisableWearables (found " .. tostring(et.DisableWearables) .. ")")
-        assert(type(et.Creature) == "table" and type(et.Creature.AttachWearables) == "table",
-            "npc_winter_elder_titan_boss missing Creature.AttachWearables block")
+        for unitName, spec in pairs(nativeWearableRoster) do
+            local def = assert(type(units[unitName]) == "table" and units[unitName],
+                unitName .. " missing in npc_units_custom.txt")
+            assert(def.DisableWearables == nil,
+                unitName .. " must NOT set DisableWearables (found " .. tostring(def.DisableWearables) .. ")")
+            assert(type(def.Creature) == "table" and type(def.Creature.AttachWearables) == "table",
+                unitName .. " missing Creature.AttachWearables block")
 
-        local foundIds = {}
-        for k, entry in pairs(et.Creature.AttachWearables) do
-            assert(type(entry) == "table", "AttachWearables entry '" .. tostring(k) .. "' must be a table")
-            local idNum = tonumber(entry.ItemDef)
-            assert(idNum ~= nil, "AttachWearables entry '" .. tostring(k) .. "' missing numeric ItemDef")
-            assert(not excludedIdSet[idNum], "Excluded ItemDef present in ET AttachWearables: " .. tostring(idNum))
-            foundIds[#foundIds + 1] = idNum
-        end
-        table.sort(foundIds)
-        assert(#foundIds == #expectedItemDefs,
-            string.format("Expected exact %d ItemDefs in ET AttachWearables, got %d", #expectedItemDefs, #foundIds))
-        for i, id in ipairs(expectedItemDefs) do
-            assert(foundIds[i] == id,
-                string.format("ET AttachWearables ItemDef mismatch at index %d: expected %d, got %d", i, id, foundIds[i]))
+            local foundIds = {}
+            for k, entry in pairs(def.Creature.AttachWearables) do
+                assert(type(entry) == "table", unitName .. " AttachWearables entry '" .. tostring(k) .. "' must be a table")
+                local idNum = tonumber(entry.ItemDef)
+                assert(idNum ~= nil, unitName .. " AttachWearables entry '" .. tostring(k) .. "' missing numeric ItemDef")
+                assert(not spec.excluded[idNum], "Excluded bundle/invalid ItemDef present in " .. unitName .. " AttachWearables: " .. tostring(idNum))
+                foundIds[#foundIds + 1] = idNum
+            end
+            table.sort(foundIds)
+            assert(#foundIds == #spec.itemDefs,
+                string.format("Expected exact %d ItemDefs in %s AttachWearables, got %d", #spec.itemDefs, unitName, #foundIds))
+            for i, id in ipairs(spec.itemDefs) do
+                assert(foundIds[i] == id,
+                    string.format("%s AttachWearables ItemDef mismatch at index %d: expected %d, got %d", unitName, i, id, foundIds[i]))
+            end
+
+            local uRaw, uDup = extractRawBlock(rawUnits, unitName)
+            assert(uRaw ~= nil, "Failed to extract raw KV block for " .. unitName)
+            assert(not uDup, "Duplicate " .. unitName .. " key detected in raw KV")
+            assert(not uRaw:find('"DisableWearables"', 1, true), "Raw " .. unitName .. " block must not contain DisableWearables")
+            for exId in pairs(spec.excluded) do
+                assert(not uRaw:find('"' .. tostring(exId) .. '"', 1, true),
+                    "Excluded ID " .. tostring(exId) .. " found in raw " .. unitName .. " block")
+            end
         end
 
-        -- Verify raw KV block has no duplicate Wearable keys, no DisableWearables, and no excluded IDs
-        local etRaw, etDup = extractRawBlock(rawUnits, "npc_winter_elder_titan_boss")
-        assert(etRaw ~= nil, "Failed to extract raw KV block for npc_winter_elder_titan_boss")
-        assert(not etDup, "Duplicate npc_winter_elder_titan_boss key detected in raw KV")
-        assert(not etRaw:find('"DisableWearables"', 1, true), "Raw ET block must not contain DisableWearables")
-        for exId in pairs(excludedIdSet) do
-            assert(not etRaw:find(tostring(exId), 1, true), "Excluded ID " .. tostring(exId) .. " found in raw ET block")
-        end
-
-        -- Pilot scope guard: NO other unit in npc_units_custom.txt has AttachWearables or ET wearable/excluded IDs
+        -- Scope guard: NO unit outside the 6 approved native-wearable bosses/Old Year has AttachWearables or excluded bundle IDs
         local sawSpirit = false
         for unitName, def in pairs(units) do
-            if type(def) == "table" and unitName ~= "npc_winter_elder_titan_boss" then
+            if type(def) == "table" and nativeWearableRoster[unitName] == nil then
                 if unitName == "npc_winter_et_spirit" then sawSpirit = true end
                 local hasAttach = (def.AttachWearables ~= nil)
                     or (type(def.Creature) == "table" and def.Creature.AttachWearables ~= nil)
-                assert(not hasAttach, "Pilot scope violated: '" .. tostring(unitName) .. "' has AttachWearables")
+                assert(not hasAttach, "Unexpected unit with AttachWearables outside approved 6-unit rollout: '" .. tostring(unitName) .. "'")
                 local unitRaw = extractRawBlock(rawUnits, unitName)
                 if unitRaw then
                     assert(not unitRaw:find('"AttachWearables"', 1, true),
-                        "Pilot scope violated in raw KV: '" .. tostring(unitName) .. "' contains AttachWearables")
-                    for id in pairs(expectedIdSet) do
+                        "Unexpected AttachWearables in raw KV for '" .. tostring(unitName) .. "'")
+                    for id, ownerName in pairs(globalOwnedIds) do
                         assert(not unitRaw:find('"' .. tostring(id) .. '"', 1, true),
-                            "Pilot scope violated: '" .. tostring(unitName) .. "' references ET ItemDef " .. tostring(id))
+                            "Unit '" .. tostring(unitName) .. "' references " .. ownerName .. " ItemDef " .. tostring(id))
                     end
-                    for exId in pairs(excludedIdSet) do
+                    for exId in pairs(globalExcludedIds) do
                         assert(not unitRaw:find('"' .. tostring(exId) .. '"', 1, true),
-                            "Pilot scope violated: '" .. tostring(unitName) .. "' references excluded ID " .. tostring(exId))
+                            "Unit '" .. tostring(unitName) .. "' references excluded bundle ID " .. tostring(exId))
                     end
                 end
             end
@@ -3282,9 +3316,232 @@ do
         for _, path in ipairs(expectedGearModels) do
             assert(precachedModels[path], "ET.precache did not precache gear model: " .. path)
         end
+
+        -- Verify old_year.lua defaults to native AttachWearables mode (zero duplicate prop_dynamic wearables)
+        local OldYear = require("winter.old_year")
+        assert(OldYear.CFG.cosmetics.useNativeWearables == true,
+            "Expected default OldYear.CFG.cosmetics.useNativeWearables == true")
+        assert(OldYear.CFG.cosmetics.attachMode == "native_attach_wearables",
+            "Expected default OldYear.CFG.cosmetics.attachMode == 'native_attach_wearables'")
+        OldYear.reset()
+        local oyPropsBefore = #env.spawnedProps
+        local oyUnit, oyThrone = OldYear.ensureSpawned({ x = 0, y = 0, z = 0 })
+        assert(oyUnit ~= nil and oyThrone ~= nil, "OldYear.ensureSpawned failed in smoke test")
+        assert(#OldYear.getWearables() == 0,
+            "Expected 0 duplicate prop_dynamic wearables on OldYear in native mode, got " .. tostring(#OldYear.getWearables()))
+        for i = oyPropsBefore + 1, #env.spawnedProps do
+            local rec = env.spawnedProps[i]
+            assert(rec.model ~= nil and not rec.model:find("frostivus_wraith_king", 1, true),
+                "Duplicate King Kringle prop_dynamic spawned on OldYear in native mode: " .. tostring(rec.model))
+        end
+        OldYear.reset()
     end)
     record(ok and "PASS" or "FAIL", "L2_PKG2_ET_COSMETICS_PILOT",
-        ok and "ET KV exact 5 ItemDefs, pilot scope guard, no portraits.txt, native(0 props)/rollback(5 props + abort cleanup), and 5 precached gear .vmdls passed" or tostring(err))
+        ok and "All 6 native-wearable bosses/Old Year KV non-bundle ItemDefs verified, zero duplicate prop_dynamic on OldYear/ET, ET rollback(5 props + abort cleanup), and 5 precached gear .vmdls passed" or tostring(err))
+end
+
+do
+    -- 9A2: L2_W2_WARDROBE_MODELS (dota_item_wearable portrait upgrade, strip ownership guard, prop_dynamic fallback, 6 hero-rig enemies, mirror/duel equip & clear)
+    local ok, err = pcall(function()
+        local savedSpawn = SpawnEntityFromTableSynchronous
+        local savedPrecacheModel = PrecacheModel
+        local savedEntities = Entities
+        local savedRemove = UTIL_Remove
+        local savedCreate = CreateUnitByName
+        local savedTrace = package.loaded["winter.trace"]
+        local savedWardrobe = package.loaded["winter.wardrobe"]
+        local created = {}
+        local precached = {}
+        local rejectWearableClass = false
+
+        local testOk, testErr = pcall(function()
+            package.loaded["winter.trace"] = { event = function() end, log = function() end }
+            package.loaded["winter.wardrobe"] = nil
+            local nextIdx = 9000
+            local function makeMockUnit(unitName)
+                nextIdx = nextIdx + 1
+                local u = {
+                    _unitName = unitName,
+                    _null = false,
+                    _lvl = 1,
+                    _pos = Vector(0, 0, 0),
+                    _model = "models/items/" .. unitName .. ".vmdl",
+                    _idx = nextIdx,
+                    IsNull = function(s) return s._null end,
+                    IsAlive = function(s) return not s._null end,
+                    GetUnitName = function(s) return s._unitName end,
+                    GetAbsOrigin = function(s) return s._pos end,
+                    GetModelName = function(s) return s._model end,
+                    SetOriginalModel = function(s, m) s._origModel = m end,
+                    SetModel = function(s, m) s._model = m end,
+                    FindAllModifiers = function() return {} end,
+                    HasModifier = function() return false end,
+                    GetModifierStackCount = function() return 0 end,
+                    FirstMoveChild = function() return nil end,
+                    SetControllableByPlayer = function() end,
+                    GetLevel = function(s) return s._lvl end,
+                    HeroLevelUp = function(s) s._lvl = s._lvl + 1 end,
+                    FindAbilityByName = function() return nil end,
+                    GetMaxHealth = function() return 1000 end,
+                    SetHealth = function() end,
+                    GetMaxMana = function() return 500 end,
+                    SetMana = function() end,
+                    entindex = function(s) return s._idx end,
+                }
+                return u
+            end
+            CreateUnitByName = function(unitName) return makeMockUnit(unitName) end
+            local function makePiece(cls, kv)
+                nextIdx = nextIdx + 1
+                local p = {
+                    _cls = cls,
+                    _model = kv and kv.model or "",
+                    _null = false,
+                    _idx = nextIdx,
+                    _owner = nil,
+                    _followParent = nil,
+                    _followBoneMerge = nil,
+                    _effects = 0,
+                    IsNull = function(s) return s._null end,
+                    GetClassname = function(s) return s._cls end,
+                    GetModelName = function(s) return s._model end,
+                    entindex = function(s) return s._idx end,
+                    GetMoveParent = function(s) return s._followParent end,
+                    GetOwnerEntity = function(s) return s._owner end,
+                    SetOwner = function(s, o) s._owner = o end,
+                    FollowEntity = function(s, par, bm) s._followParent = par; s._followBoneMerge = bm end,
+                    AddEffects = function(s, f) s._effects = f end,
+                    RemoveEffects = function(s) s._effects = 0 end,
+                    NextMovePeer = function(s) return s._peer end,
+                }
+                return p
+            end
+
+            local foreignRemoved = false
+            UTIL_Remove = function(e)
+                if e then
+                    e._null = true
+                    if e._foreign then foreignRemoved = true end
+                end
+            end
+            SpawnEntityFromTableSynchronous = function(cls, kv)
+                if rejectWearableClass and cls == "dota_item_wearable" then
+                    error("mock rejects dota_item_wearable")
+                end
+                local p = makePiece(cls, kv)
+                created[#created + 1] = p
+                return p
+            end
+            PrecacheModel = function(m) precached[m] = true end
+            local foreign = makePiece("dota_item_wearable", { model = "models/foreign.vmdl" })
+            foreign._foreign = true
+            local hero = makeMockUnit("npc_dota_hero_sven")
+            foreign._owner = hero
+            foreign._followParent = hero
+            Entities = {
+                FindAllByClassname = function(cls)
+                    local list = {}
+                    if cls == "dota_item_wearable" then
+                        list[#list + 1] = foreign
+                        for _, p in ipairs(created) do
+                            if p._cls == cls and not p._null then list[#list + 1] = p end
+                        end
+                    end
+                    return list
+                end,
+            }
+            local heroOrigFirst = hero.FirstMoveChild
+            hero.FirstMoveChild = function(s)
+                local chain = { foreign }
+                for _, p in ipairs(s.wcOutfit or {}) do
+                    if not p._null then chain[#chain + 1] = p end
+                end
+                for i = 1, #chain - 1 do chain[i]._peer = chain[i + 1] end
+                chain[#chain]._peer = nil
+                return chain[1]
+            end
+
+            local W = require("winter.wardrobe")
+            W.precache({})
+            local expectedEnemyCounts = {
+                npc_winter_clockwerk = 4,
+                npc_winter_tinker = 6,
+                npc_winter_ursa = 4,
+                npc_winter_hoodwink = 4,
+                npc_winter_meepo = 6,
+                npc_winter_tiny = 1,
+            }
+            assert(precached["models/heroes/rattletrap/rattletrap_head.vmdl"], "Missing precache for clockwerk head")
+            assert(precached["models/heroes/tinker/tinker_shoulders.vmdl"], "Missing precache for tinker shoulders")
+            assert(precached["models/heroes/ursa/helmet.vmdl"], "Missing precache for ursa helmet")
+            assert(precached["models/heroes/hoodwink/hoodwink_crossbow.vmdl"], "Missing precache for hoodwink crossbow")
+            assert(precached["models/heroes/meepo/meepo_weapon.vmdl"], "Missing precache for meepo weapon")
+            assert(precached["models/heroes/tiny/tiny_tree/tiny_tree.vmdl"], "Missing precache for tiny_tree")
+
+            -- 1. Hero portrait upgrade: dota_item_wearable + SetOwner + FollowEntity + _wcOwnedWearable
+            W.equip(hero, "sven")
+            assert(foreignRemoved, "strip() must remove foreign Valve wearables")
+            assert(hero.wcOutfit and #hero.wcOutfit == 6, "Expected 6 Sven wearables")
+            for _, p in ipairs(hero.wcOutfit) do
+                assert(p._cls == "dota_item_wearable", "Expected dota_item_wearable, got " .. tostring(p._cls))
+                assert(p._owner == hero, "Wearable must call SetOwner(hero)")
+                assert(p._followParent == hero and p._followBoneMerge == true, "Wearable must FollowEntity(hero, true)")
+                assert(p._wcOwnedWearable == true, "Wearable must set _wcOwnedWearable = true")
+            end
+            -- Re-equip must NEVER strip our own winter wearables (even after scan cooldown expires)
+            hero.wcScan = 0
+            W.equip(hero, "sven")
+            for _, p in ipairs(hero.wcOutfit) do
+                assert(not p:IsNull(), "strip() wrongly deleted owned winter wearable: " .. tostring(p._model))
+            end
+            W.clear(hero)
+            assert(hero.wcOutfit == nil)
+            hero.FirstMoveChild = heroOrigFirst
+
+            -- 2. Fallback to prop_dynamic if engine/mock rejects dota_item_wearable
+            rejectWearableClass = true
+            local heroFb = makeMockUnit("npc_dota_hero_puck")
+            W.equip(heroFb, "puck")
+            assert(heroFb.wcOutfit and #heroFb.wcOutfit == 3, "Fallback equip must spawn 3 Puck parts")
+            for _, p in ipairs(heroFb.wcOutfit) do
+                assert(p._cls == "prop_dynamic", "Expected prop_dynamic fallback, got " .. tostring(p._cls))
+                assert(p._wcOwnedWearable == true)
+            end
+            W.clear(heroFb)
+            rejectWearableClass = false
+
+            -- 3. All 6 modular hero-rig normal enemies via W.equipUnit
+            for unitName, expCount in pairs(expectedEnemyCounts) do
+                local mob = makeMockUnit(unitName)
+                local n = W.equipUnit(mob)
+                assert(n == expCount, string.format("equipUnit(%s) expected %d parts, got %d", unitName, expCount, n))
+                assert(mob.wcOutfit and #mob.wcOutfit == expCount)
+                W.clear(mob)
+                for _, p in ipairs(created) do
+                    if p._followParent == mob then
+                        assert(p:IsNull(), "Enemy wearable leaked after W.clear: " .. tostring(unitName))
+                    end
+                end
+            end
+
+            -- 4. Mirror copy spawns equipped with heroKey derived from snapshot.unitName
+            local Mirror = require("winter.ai.mirror_copies")
+            local copy = Mirror.spawnCopyEntity({ unitName = "npc_dota_hero_sven", level = 5, abilities = {}, items = {} }, Vector(0, 0, 0))
+            assert(copy and copy.wcOutfit and #copy.wcOutfit == 6, "Mirror.spawnCopyEntity must equip Sven wearables")
+            W.clear(copy)
+        end)
+
+        SpawnEntityFromTableSynchronous = savedSpawn
+        PrecacheModel = savedPrecacheModel
+        Entities = savedEntities
+        UTIL_Remove = savedRemove
+        CreateUnitByName = savedCreate
+        package.loaded["winter.trace"] = savedTrace
+        package.loaded["winter.wardrobe"] = savedWardrobe
+        if not testOk then error(testErr, 0) end
+    end)
+    record(ok and "PASS" or "FAIL", "L2_W2_WARDROBE_MODELS",
+        ok and "dota_item_wearable portrait upgrade, strip ownership guard, prop_dynamic fallback, 6 hero-rig enemies precache/equip/clear, and Mirror copy equip passed" or tostring(err))
 end
 
 do

@@ -940,6 +940,16 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "12855" }
+    "Wearable2" { "ItemDef" "12856" }
+    "Wearable3" { "ItemDef" "12857" }
+    "Wearable4" { "ItemDef" "12858" }
+   }
+  }
  }
  "npc_winter_treant_ent"
  {
@@ -1066,6 +1076,16 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "30378" }
+    "Wearable2" { "ItemDef" "30379" }
+    "Wearable3" { "ItemDef" "30380" }
+    "Wearable4" { "ItemDef" "30381" }
+   }
+  }
  }
  "npc_winter_aa_snowman"
  {
@@ -1115,6 +1135,16 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "25720" }
+    "Wearable2" { "ItemDef" "25721" }
+    "Wearable3" { "ItemDef" "25722" }
+    "Wearable4" { "ItemDef" "25723" }
+   }
+  }
  }
  "npc_winter_enigma_boss"
  {
@@ -1218,6 +1248,17 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "12810" }
+    "Wearable2" { "ItemDef" "12811" }
+    "Wearable3" { "ItemDef" "12812" }
+    "Wearable4" { "ItemDef" "12813" }
+    "Wearable5" { "ItemDef" "12814" }
+   }
+  }
  }
  "npc_winter_razor_generator"
  {
@@ -1258,6 +1299,18 @@
   "BountyXP" "0"
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "24202" }
+    "Wearable2" { "ItemDef" "24229" }
+    "Wearable3" { "ItemDef" "24230" }
+    "Wearable4" { "ItemDef" "24231" }
+    "Wearable5" { "ItemDef" "24282" }
+    "Wearable6" { "ItemDef" "24300" }
+   }
+  }
  }
  "npc_winter_greevil"
  {

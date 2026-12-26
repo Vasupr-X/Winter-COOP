@@ -38,33 +38,109 @@ local baseModels={
 sets.templar_assassin={"models/heroes/lanaya/lanaya_hair.vmdl","models/heroes/lanaya/lanaya_cowl_shoulder.vmdl","models/heroes/lanaya/lanaya_bracers_skirt.vmdl"}
 sets.batrider={"models/heroes/batrider/batrider_head.vmdl","models/heroes/batrider/batrider_cloak.vmdl","models/heroes/batrider/batrider_belt.vmdl","models/heroes/batrider/batrider_mount.vmdl"}
 sets.wisp={"models/items/io/io_ti7/io_ti7.vmdl","models/items/io/io_ti7/io_ti7_additive.vmdl","models/items/io/io_ti7/io_ti7_heart.vmdl"}
+-- Default modular hero-rig equipment verified in local_vpk_cache/auto-7052/auto/vpk_paths.txt.
+-- Prevents headless/naked normal hero-rig enemies until KV default_item ItemDefs are exported.
+local enemySets={
+ npc_winter_clockwerk={
+  "models/heroes/rattletrap/rattletrap_armor.vmdl",
+  "models/heroes/rattletrap/rattletrap_head.vmdl",
+  "models/heroes/rattletrap/rattletrap_rocket.vmdl",
+  "models/heroes/rattletrap/rattletrap_weapon.vmdl",
+ },
+ npc_winter_tinker={
+  "models/heroes/tinker/tinker_body_head.vmdl",
+  "models/heroes/tinker/tinker_cape.vmdl",
+  "models/heroes/tinker/tinker_helmet.vmdl",
+  "models/heroes/tinker/tinker_left_arm.vmdl",
+  "models/heroes/tinker/tinker_right_arm.vmdl",
+  "models/heroes/tinker/tinker_shoulders.vmdl",
+ },
+ npc_winter_ursa={
+  "models/heroes/ursa/bracers.vmdl",
+  "models/heroes/ursa/fur.vmdl",
+  "models/heroes/ursa/helmet.vmdl",
+  "models/heroes/ursa/skirt.vmdl",
+ },
+ npc_winter_hoodwink={
+  "models/heroes/hoodwink/hoodwink_costume.vmdl",
+  "models/heroes/hoodwink/hoodwink_crossbow.vmdl",
+  "models/heroes/hoodwink/hoodwink_hood.vmdl",
+  "models/heroes/hoodwink/hoodwink_tail.vmdl",
+ },
+ npc_winter_meepo={
+  "models/heroes/meepo/bracers.vmdl",
+  "models/heroes/meepo/hood.vmdl",
+  "models/heroes/meepo/meepo_weapon.vmdl",
+  "models/heroes/meepo/pack.vmdl",
+  "models/heroes/meepo/shoulders.vmdl",
+  "models/heroes/meepo/tail.vmdl",
+ },
+ -- tiny_04.vmdl is a monolithic body in VPK 7052 (no modular head/armor submodels); attach tiny_tree weapon.
+ npc_winter_tiny={
+  "models/heroes/tiny/tiny_tree/tiny_tree.vmdl",
+ },
+}
 local cubeGlow="particles/econ/items/wisp/wisp_ambient_ti7.vpcf"
 local core="particles/units/heroes/hero_wisp/wisp_ambient.vpcf"
 local function glow(h,part)
- local size=1+(h:GetModifierStackCount("modifier_wc_charge",h) or 0)*.015+(h:HasModifier("modifier_wc_bigspirit") and .55 or 0)
- if part then for _,piece in pairs(h.wcOutfit) do if not piece:IsNull() then piece:SetModelScale(size) end end end
+ local stacks=h.GetModifierStackCount and (h:GetModifierStackCount("modifier_wc_charge",h) or 0) or 0
+ local big=h.HasModifier and h:HasModifier("modifier_wc_bigspirit") and .55 or 0
+ local size=1+stacks*.015+big
+ if part then for _,piece in pairs(h.wcOutfit or {}) do if piece and (not piece.IsNull or not piece:IsNull()) and piece.SetModelScale then piece:SetModelScale(size) end end end
  if h.wcCubePart==part then return end
  h.wcCubeSize=size
- if h.wcCore then ParticleManager:DestroyParticle(h.wcCore,true) ParticleManager:ReleaseParticleIndex(h.wcCore) h.wcCore=nil end
- if part then h.wcCore=ParticleManager:CreateParticle(core,PATTACH_ABSORIGIN_FOLLOW,part) end
+ if h.wcCore then if ParticleManager then ParticleManager:DestroyParticle(h.wcCore,true) ParticleManager:ReleaseParticleIndex(h.wcCore) end h.wcCore=nil end
+ if part and ParticleManager then h.wcCore=ParticleManager:CreateParticle(core,PATTACH_ABSORIGIN_FOLLOW,part) end
  if h.wcCubeFX then
-  ParticleManager:DestroyParticle(h.wcCubeFX,true)
-  ParticleManager:ReleaseParticleIndex(h.wcCubeFX)
+  if ParticleManager then
+   ParticleManager:DestroyParticle(h.wcCubeFX,true)
+   ParticleManager:ReleaseParticleIndex(h.wcCubeFX)
+  end
   h.wcCubeFX=nil
  end
  h.wcCubePart=part
- if part then h.wcCubeFX=ParticleManager:CreateParticle(cubeGlow,PATTACH_ABSORIGIN_FOLLOW,part) end
+ if part and ParticleManager then h.wcCubeFX=ParticleManager:CreateParticle(cubeGlow,PATTACH_ABSORIGIN_FOLLOW,part) end
 end
 for _,slot in ipairs({"weapon","quiver","armor","haircowl"}) do
  table.insert(sets.drow_ranger,"models/heroes/drow/drow_"..slot..".vmdl")
 end
 local W={}
 local wearable={dota_item_wearable=true,econ_wearable=true,wearable_item_server=true}
+local function spawnWearablePiece(h,m)
+ if not SpawnEntityFromTableSynchronous then return nil end
+ local origin=h:GetAbsOrigin()
+ -- UNVERIFIED_L3: dota_item_wearable enables native Source 2 portrait rendering; verify live in Codex L3 probe.
+ local ok,e=pcall(SpawnEntityFromTableSynchronous,"dota_item_wearable",{model=m,origin=origin})
+ if not ok or not e or (e.IsNull and e:IsNull()) then
+  e=SpawnEntityFromTableSynchronous("prop_dynamic",{model=m,solid=0,origin=origin})
+ end
+ if e and (not e.IsNull or not e:IsNull()) then
+  e._wcOwnedWearable=true
+  if e.SetOwner then pcall(e.SetOwner,e,h) end
+  if e.FollowEntity then e:FollowEntity(h,true) end
+  if h.wcHide and e.AddEffects then e:AddEffects(32) end
+  return e
+ end
+ return nil
+end
 local function strip(h)
  local log=require("winter.trace").event
  local seen={}
+ local owned={}
+ local ownedIdx={}
+ for _,piece in pairs(h.wcOutfit or {}) do
+  if piece and (not piece.IsNull or not piece:IsNull()) then
+   owned[piece]=true
+   if piece.entindex then ownedIdx[piece:entindex()]=true end
+  end
+ end
+ local function isOwned(e)
+  if e._wcOwnedWearable==true or owned[e]==true then return true end
+  if e.entindex and ownedIdx[e:entindex()]==true then return true end
+  return false
+ end
  local function discard(e)
-  if seen[e] or e:IsNull() then return end
+  if seen[e] or e:IsNull() or isOwned(e) then return end
   seen[e]=true
   log("WARDROBE_STRIP",h,nil,e:GetClassname(),e:entindex(),e:GetModelName())
   e:AddEffects(32)
@@ -100,11 +176,30 @@ function W.precache(ctx)
  PrecacheResource("particle",core,ctx)
  PrecacheResource("particle",cubeGlow,ctx)
  for _,list in pairs(sets) do for _,m in ipairs(list) do PrecacheModel(m,ctx) end end
+ for _,list in pairs(enemySets) do for _,m in ipairs(list) do PrecacheModel(m,ctx) end end
 end
 function W.clear(h)
+ if not h then return end
  glow(h,nil)
- for _,e in pairs(h.wcOutfit or {}) do if not e:IsNull() then UTIL_Remove(e) end end
+ for _,e in pairs(h.wcOutfit or {}) do if e and (not e.IsNull or not e:IsNull()) and UTIL_Remove then UTIL_Remove(e) end end
  h.wcOutfit=nil h.wcScan=nil h.wcSeenModel=nil
+end
+function W.equipUnit(u)
+ if not u or (u.IsNull and u:IsNull()) or not u.GetUnitName then return 0 end
+ local list=enemySets[u:GetUnitName()]
+ if not list then return 0 end
+ u.wcOutfit=u.wcOutfit or {}
+ local count=0
+ for i,m in ipairs(list) do
+  local old=u.wcOutfit[i]
+  if not old or (old.IsNull and old:IsNull()) then
+   local e=spawnWearablePiece(u,m)
+   if e then u.wcOutfit[i]=e end
+  end
+  local cur=u.wcOutfit[i]
+  if cur and (not cur.IsNull or not cur:IsNull()) then count=count+1 end
+ end
+ return count
 end
 function W.refreshIo(h)
  if h.wcIoLogged or not h:IsAlive() then return end
@@ -138,9 +233,9 @@ function W.equip(h,k)
  h.wcOutfit=h.wcOutfit or {}
  for i,m in ipairs(list) do
   local old=h.wcOutfit[i]
-  if not old or old:IsNull() then
-   local e=SpawnEntityFromTableSynchronous("prop_dynamic",{model=m,solid=0,origin=h:GetAbsOrigin()})
-   if e then e:FollowEntity(h,true) h.wcOutfit[i]=e if h.wcHide then e:AddEffects(32) end end
+  if not old or (old.IsNull and old:IsNull()) then
+   local e=spawnWearablePiece(h,m)
+   if e then h.wcOutfit[i]=e end
   end
  end
 end
