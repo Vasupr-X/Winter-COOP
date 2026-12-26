@@ -1,6 +1,16 @@
 return function(R)
 local BossImmunity=require("winter.boss_immunity")
 local X,C=R.X,R.C
+local function sfStat(h,key)
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local pid=h:GetPlayerOwnerID()
+ if pid==nil or pid<0 then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
 X.fx=X.fx or {}
 -- Benevolent Companion Arcana Io Portal Pair visuals (VPK vpk_paths.txt:70386,70391,70416,70424; UNVERIFIED_CP pending L3 check)
 X.fx.portalA=X.fx.portalA or "particles/econ/items/wisp/wisp_relocate_marker_ti7.vpcf"
@@ -884,7 +894,7 @@ local function transfer(b,e,hp)
  local links=b.m.links or {}
  local n=0 for v in pairs(links) do if X.live(v) and not v.wcGone then n=n+1 end end
  if n==0 then return end
- local share=IoR7.transferSharePerAlly(n)
+ local share=IoR7.transferSharePerAlly(n)*(1+sfStat(e.unit,"wisp_1")/100)
  local amount=(e.gain or 0)*share
  if amount<=0 then return end
  giving=true
@@ -961,7 +971,7 @@ function io:GetModifierMoveSpeedBonus_Percentage()
  if cnt<=0 then return 0 end
  local h=self:GetParent()
  local tether=h and h:FindAbilityByName("wisp_tether")
- local ms=tether and tether:GetSpecialValueFor("movespeed") or 0
+ local ms=(tether and tether:GetSpecialValueFor("movespeed") or 0)+sfStat(h,"wisp_3")
  return ms>0 and ms or 0
 end
 function io:GetModifierIncomingDamage_Percentage(e)
@@ -1216,10 +1226,10 @@ local rotateAbility=R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
   ang=ang+dt*C.orbit r=math.max(130,math.min(700,r+dt*m.rad*220))
   local p=GetGroundPosition(u:GetAbsOrigin()+Vector(math.cos(ang),math.sin(ang),0)*r,h)
   h:SetAbsOrigin(p)
-  R.foes(h,p,R.val(o,"hero_hit_radius",110)*1.35,function(v)
+  R.foes(h,p,(R.val(o,"hero_hit_radius",110)+sfStat(h,"wisp_5"))*1.35,function(v)
    if (hits[v] or -1)<t then
     hits[v]=t+C.collision X.pop("healJ",nil,nil,v)
-    X.hurt(h,a,v,5*R.val(o,"hero_damage",100))
+    X.hurt(h,a,v,5*(R.val(o,"hero_damage",100)+sfStat(h,"wisp_4")))
    end
   end)
   return .025
@@ -1231,6 +1241,13 @@ local rotateAbility=R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
   X.release(h,lock)
  end)
 end)
+function rotateAbility:GetCooldown(i)
+ local h=self:GetCaster()
+ local o=h and h:FindAbilityByName("wisp_spirits")
+ local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ if base<=0 then return 0 end
+ return math.max(0.1,base+sfStat(h,"wisp_6"))
+end
 function rotateAbility:CastFilterResultTarget(u)
  local h=self:GetCaster()
  if not u or u:IsNull() or u==h or u:GetTeamNumber()~=h:GetTeamNumber() then return UF_FAIL_CUSTOM end
@@ -1444,6 +1461,7 @@ function I.tick(m,e,h,on)
  local tether=h:FindAbilityByName("wisp_tether")
  local range=tether and tether:GetCastRange(h:GetAbsOrigin(),nil) or 1000
  if range<=0 then range=1000 end
+ range=range+sfStat(h,"wisp_2")
  m.links=m.links or {} m.linksExit=m.linksExit or {}
  if on[1]==0 then clearAllLinks(m) end
  if not m.portalThinkActive then stepPortals(m,h,on) end
@@ -1506,12 +1524,12 @@ end
 function I.status(m)
  local list=getActiveLinks(m,m.h)
  local cnt=#list
- local pct=(m.on and m.on[1]==1) and math.floor(IoR7.transferSharePerAlly(cnt)*100) or 0
+ local pct=(m.on and m.on[1]==1) and math.floor(IoR7.transferSharePerAlly(cnt)*(1+sfStat(m.h,"wisp_1")/100)*100+0.5) or 0
  return "Связи "..cnt.."/3 • Передача "..pct.."% • "..((m.on and m.on[3]==1) and "Эмпатия 70/30" or "Equilibrium")
 end
 local fire=R.mod("flightfire",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE,MODIFIER_PROPERTY_IGNORE_MOVESPEED_LIMIT,MODIFIER_PROPERTY_MOVESPEED_LIMIT})
-function fire:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()*C.haste end
-function fire:GetModifierSpellAmplify_Percentage() return self:GetStackCount()*C.amp end
+function fire:GetModifierMoveSpeedBonus_Percentage() return self:GetStackCount()*C.haste*(1+sfStat(self:GetParent(),"batrider_12")/100) end
+function fire:GetModifierSpellAmplify_Percentage() return self:GetStackCount()*C.amp*(1+sfStat(self:GetParent(),"batrider_12")/100) end
 function fire:GetModifierIgnoreMovespeedLimit() return 1 end
 function fire:GetModifierMoveSpeed_Limit() return 900 end
 local function destroyPuddle(b)
@@ -1682,7 +1700,7 @@ function F.sync(m,e,h,on)
 end
 local function explode(m,h,a,p,small)
  local factor=small and .6 or 1
- local r=a:GetSpecialValueFor("explosion_radius")*factor
+ local r=(a:GetSpecialValueFor("explosion_radius")+sfStat(h,"batrider_6"))*factor
  if ParticleManager and ParticleManager.CreateParticle and X.fx.blastBat then
   local blastFx=ParticleManager:CreateParticle(X.fx.blastBat,PATTACH_WORLDORIGIN,nil)
   if blastFx~=nil then
@@ -1705,6 +1723,7 @@ local function explode(m,h,a,p,small)
    local life=a:GetSpecialValueFor("damage_duration")
    local dps=a:GetSpecialValueFor("damage_per_second")*factor
    if life and life>0 then
+    dps=dps+(sfStat(h,"batrider_5")*factor)/life
     v:AddNewModifier(h,a,"modifier_wc_bat_burn",{duration=life,dps=dps})
    end
    if not BossImmunity.isBoss(v) then
@@ -1728,10 +1747,11 @@ function F.cast(m,e,h,on)
  local a=e.ability local k=a:GetAbilityName() local p=GetGroundPosition(a:GetCursorPosition(),h)
  if k=="batrider_sticky_napalm" and on[1]==1 then
   m.oil=m.oil or {}
-  local b={r=R.val(a,"radius",375),p=p,a=a,finish=X.now()+C.puddle,epoch=X.epoch}
+  local puddleDur=C.puddle+sfStat(h,"batrider_4")
+  local b={r=R.val(a,"radius",375)+sfStat(h,"batrider_2"),p=p,a=a,finish=X.now()+puddleDur,epoch=X.epoch}
   b.flames={}
   table.insert(m.oil,b)
-  X.timer(h,C.puddle,function() end,function() destroyPuddle(b) end)
+  X.timer(h,puddleDur,function() end,function() destroyPuddle(b) end)
   X.log("OIL_POOL",h,nil,p,b.r,0)
   -- Cohesive native Batrider oil puddle (2 persistent FX: oilPool already includes oilPoolColor & stickynapalm_impact already includes oilPool; oilSmoke binds CP3=p).
   -- UNVERIFIED_CP: batrider_oil_pool.vpcf CP1 radius pending L3 check (VPK vpk_paths.txt:82593)
@@ -1744,7 +1764,7 @@ function F.cast(m,e,h,on)
 
  elseif k=="batrider_flamebreak" then
   X.timer(h,(p-h:GetAbsOrigin()):Length2D()/R.val(a,"speed",1700),function()
-   ignite(m,p,R.val(a,"explosion_radius",400))
+   ignite(m,p,R.val(a,"explosion_radius",400)+sfStat(h,"batrider_6"))
 
   end)
  elseif k=="batrider_flaming_lasso" and on[4]==1 then
@@ -1801,7 +1821,7 @@ function F.startBossReverseLasso(m,h,a,u)
  local hp,bp=h:GetAbsOrigin(),u:GetAbsOrigin()
  local initial=math.atan2(hp.y-bp.y,hp.x-bp.x)
  -- UNVERIFIED_KV: batrider_flaming_lasso "damage" special key (DPS vs total) pending L3 check.
- local tickDmg=R.val(a,"damage",80)*0.5
+ local tickDmg=(R.val(a,"damage",80)+sfStat(h,"batrider_13"))*0.5
  local leashId,entBound=attachLassoLeash(h,u)
  local rec={
   u=u,
@@ -1824,7 +1844,7 @@ function F.startBossReverseLasso(m,h,a,u)
  }
  m.lassos[rec]=true
  local om=h:AddNewModifier(h,a,"modifier_wc_lasso_reverse_orbit",{
-  duration=C.spinLife,
+  duration=C.spinLife+sfStat(h,"batrider_14"),
   boss_entindex=u.entindex and u:entindex() or nil,
   rope=C.rope,
   growth=C.growth,

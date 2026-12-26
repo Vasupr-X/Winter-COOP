@@ -1,6 +1,16 @@
 local X=require("winter.pack_common")
 local C=require("winter.third_cfg")
 local B={}
+local function sfStat(h,key)
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local pid=h:GetPlayerOwnerID()
+ if pid==nil or pid<0 then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
 if LinkLuaModifier then
  local mn=rawget(_G,"LUA_MODIFIER_MOTION_NONE") or 0
  LinkLuaModifier("modifier_wc_poison_dot","winter/modifier_wc_bh_poisons",mn)
@@ -187,7 +197,8 @@ local function update(m)
  local h=m.h
  if sum==0 then h:RemoveModifierByName("modifier_wc_cheese") return end
  local r=h:FindModifierByName("modifier_wc_cheese") or h:AddNewModifier(h,nil,"modifier_wc_cheese",{})
- if r then r:SetStackCount(math.floor(math.min(sum,C.cap)*10+.5)) end
+ local cap=C.cap*(1+sfStat(h,"bounty_hunter_11")/100)
+ if r then r:SetStackCount(math.floor(math.min(sum,cap)*10+.5)) end
 end
 local function pay(m,u,n,k)
  local h=m.h
@@ -200,7 +211,7 @@ local function pay(m,u,n,k)
  end
  m:record(4,u)
  m.cheeses=m.cheeses or {}
- local rate=math.min(C.perPayment,n*C.regen)
+ local rate=math.min(C.perPayment,n*C.regen)*(1+sfStat(h,"bounty_hunter_11")/100)
  table.insert(m.cheeses,{rate=rate,untilTime=X.now()+C.cheeseTime})
  update(m)
  X.log("CHEESE",h,u,k,n,rate)
@@ -245,7 +256,8 @@ function B.kill(m,u)
   local coinFx=ParticleManager:CreateParticle(coinPath,PATTACH_ABSORIGIN_FOLLOW,h)
   if coinFx then
    if ParticleManager.SetParticleControlEnt then
-    ParticleManager:SetParticleControlEnt(coinFx,1,h,PATTACH_ABSORIGIN_FOLLOW,"attach_hitloc",coinPos,true)
+    local ptAttach=rawget(_G,"PATTACH_POINT_FOLLOW") or PATTACH_ABSORIGIN_FOLLOW
+    ParticleManager:SetParticleControlEnt(coinFx,1,h,ptAttach,"attach_hitloc",coinPos,true)
    elseif coinPos and ParticleManager.SetParticleControl then
     ParticleManager:SetParticleControl(coinFx,1,coinPos)
    end
@@ -258,9 +270,10 @@ local function mark(m,u)
  local a=h:FindAbilityByName("bounty_hunter_track")
  if not a or a:GetLevel()<1 or h:PassivesDisabled() or u.wcPractice then return end
  local fresh=not m.marks[u] or m.marks[u]<X.now()
- m.marks[u]=X.now()+C.mark
+ local markDur=C.mark+sfStat(h,"bounty_hunter_10")
+ m.marks[u]=X.now()+markDur
  if X.live(u) then
-  u:AddNewModifier(h,a,"modifier_wc_mark",{duration=C.mark})
+  u:AddNewModifier(h,a,"modifier_wc_mark",{duration=markDur})
   if fresh then
    u:EmitSound("Hero_BountyHunter.Target")
    if ParticleManager and ParticleManager.CreateParticle then
@@ -280,7 +293,7 @@ local function mark(m,u)
    end
   end
  end
- X.log("TRACK",h,u,C.mark)
+ X.log("TRACK",h,u,markDur)
 end
 -- Legacy backward-compat shim; active Jinada poisons use the 3 independent modifiers in winter/modifier_wc_bh_poisons.lua.
 modifier_wc_poison=class({})
@@ -312,7 +325,7 @@ local function jin(m,u,a)
  -- Apply each poison color in the active 3-slot mix with its exact current count (never inflates past the 3-slot cap).
  if count[1]>0 then
   local avgAtk=(m.h.GetAverageTrueAttackDamage and m.h:GetAverageTrueAttackDamage(u)) or 0
-  local dmgPerStack=(tonumber(avgAtk) or 0)*0.20
+  local dmgPerStack=(tonumber(avgAtk) or 0)*0.20*(1+sfStat(m.h,"bounty_hunter_6")/100)
   applyPoisonMod(u,m.h,a,"modifier_wc_poison_dot",count[1],{dmg_per_stack=dmgPerStack})
  end
  if count[2]>0 then
@@ -372,7 +385,7 @@ function B.tick(m)
  if not B.walk(m) then m.shadow=0 m.shadowAt=nil return end
  for _,u in ipairs(X.all(h,h:GetAbsOrigin(),C.pocketRange)) do if u.winterFoe then
   m.shadowAt=m.shadowAt or X.now()+1
-  if X.now()>=m.shadowAt then m.shadow=(m.shadow or 0)+C.shadow m.shadowAt=X.now()+1 end
+  if X.now()>=m.shadowAt then m.shadow=(m.shadow or 0)+C.shadow*(1+sfStat(h,"bounty_hunter_9")/100) m.shadowAt=X.now()+1 end
   return
  end end
  m.shadowAt=nil
@@ -397,13 +410,14 @@ end
 local function native(a) return a:GetCaster():FindAbilityByName("bounty_hunter_shuriken_toss") end
 function wc_toss:GetCastRange(p,u)
  local orig=native(self)
- if orig and orig.GetCastRange then return orig:GetCastRange(p,u) end
- return self.BaseClass.GetCastRange(self,p,u)
+ local base=(orig and orig.GetCastRange and orig:GetCastRange(p,u)) or self.BaseClass.GetCastRange(self,p,u)
+ return base+sfStat(self:GetCaster(),"bounty_hunter_2")
 end
 function wc_toss:GetCooldown(i)
  local orig=native(self)
- if orig and orig.GetCooldown then return orig:GetCooldown(i) end
- return self.BaseClass.GetCooldown(self,i)
+ local base=(orig and orig.GetCooldown and orig:GetCooldown(i)) or self.BaseClass.GetCooldown(self,i)
+ if base<=0 then return 0 end
+ return math.max(0.1,base+sfStat(self:GetCaster(),"bounty_hunter_3"))
 end
 function wc_toss:GetManaCost(i)
  local orig=native(self)
@@ -418,10 +432,10 @@ local function impact(a,s,u,path)
  if not path or C.pathMarks then mark(m,u) end
  if path then m:record(1,u) end
  local j=h:FindAbilityByName("bounty_hunter_jinada")
- local damage=o:GetSpecialValueFor("bonus_damage")
+ local damage=o:GetSpecialValueFor("bonus_damage")+sfStat(h,"bounty_hunter_1")
  if h:HasScepter() and j and j:GetLevel()>0 then
   jin(m,u,j)
-  damage=damage+j:GetSpecialValueFor("bonus_damage")
+  damage=damage+j:GetSpecialValueFor("bonus_damage")+sfStat(h,"bounty_hunter_4")
   X.pop("cut",nil,nil,u)
  else
   popFx(FX_SHURIKEN_IMPACT,u:GetAbsOrigin(),u,3)

@@ -12,6 +12,15 @@ end)()
 
 local TreantBoss={}
 
+-- Verified in patch-7052 soundevents_index.json under game_sounds_furion.vsndevts.
+-- Required because treant_cis.vmdl has 0 built-in animation events (vmdl_meta.json).
+local ENT_SOUNDFILE="soundevents/game_sounds_heroes/game_sounds_furion.vsndevts"
+local ENT_SFX={
+ spawn="Hero_Furion.TreantSpawn",
+ attack="Furion_Treant.Attack",
+}
+TreantBoss.ENT_SFX=ENT_SFX
+
 local function now()
  if GameRules and GameRules.GetGameTime then return GameRules:GetGameTime() end
  return 0
@@ -671,6 +680,9 @@ function TreantBoss.syncLivingEnts(ctx,deadEnt)
     releaseFx(ctx,rec.ambientFx)
     rec.ambientFx=nil
    end
+   if ctx.livingEntSet then
+    ctx.livingEntSet[rec.entity]=nil
+   end
    table.remove(list,i)
    cleaned=cleaned+1
   end
@@ -688,12 +700,17 @@ local function configureLivingEnt(ctx,ent,pos)
  if ent.SetModel then pcall(ent.SetModel,ent,entModel) end
  if ent.SetModelScale then pcall(ent.SetModelScale,ent,entScale) end
  popParticle(C.assets.particles.entSpawn,pos,nil,nil)
+ playSound(ENT_SFX.spawn,ent,pos)
  local ambientFx=trackFx(ctx,createParticle(C.assets.particles.entAmbient,pos,ent,nil))
- ctx.livingEnts=ctx.livingEnts or {}
- ctx.livingEnts[#ctx.livingEnts+1]={
+ local rec={
   entity=ent,
   ambientFx=ambientFx,
+  nextAttackSfxAt=0,
  }
+ ctx.livingEnts=ctx.livingEnts or {}
+ ctx.livingEnts[#ctx.livingEnts+1]=rec
+ ctx.livingEntSet=ctx.livingEntSet or {}
+ ctx.livingEntSet[ent]=rec
  return ambientFx
 end
 
@@ -1820,6 +1837,7 @@ function TreantBoss.buildDefinition()
     treeById={},
     enchantedTrees={},
     livingEnts={},
+    livingEntSet={},
     abilityBreakGate={},
     enchantSeq=1,
     vineSeq=1,
@@ -1872,6 +1890,19 @@ function TreantBoss.buildDefinition()
      TreantBoss.syncLivingEnts(ctx,deadEnt)
     end,nil)
     ctx.gameEventListeners[#ctx.gameEventListeners+1]=killLid
+    local hurtLid=ListenToGameEvent("entity_hurt",function(e)
+     if ctx.cleaned or not e or not ctx.livingEntSet then return end
+     if e.entindex_inflictor and e.entindex_inflictor>0 then return end
+     if (tonumber(e.damage) or 0)<=0 then return end
+     local attacker=(e.entindex_attacker~=nil and EntIndexToHScript) and EntIndexToHScript(e.entindex_attacker) or nil
+     local rec=attacker and ctx.livingEntSet[attacker] or nil
+     if not rec or not isAlive(attacker) then return end
+     local t=now()
+     if t<(rec.nextAttackSfxAt or 0) then return end
+     rec.nextAttackSfxAt=t+0.35
+     playSound(ENT_SFX.attack,attacker,getPos(attacker))
+    end,nil)
+    ctx.gameEventListeners[#ctx.gameEventListeners+1]=hurtLid
    end
 
    -- Listen to unit_damaged for configurable ability-damage incidental tree felling (§2.4.2)
@@ -2017,6 +2048,7 @@ function TreantBoss.buildDefinition()
     end
    end
    ctx.livingEnts={}
+   ctx.livingEntSet={}
 
    -- Remove all remaining temporary ordinary trees cleanly without spawning ents
    for _,tr in ipairs(ctx.forestTrees or {}) do
@@ -2041,8 +2073,13 @@ function TreantBoss.precache(ctx)
  for _,fxPath in pairs(C.assets.particles) do
   PrecacheResource("particle",fxPath,ctx)
  end
+ local hasEntSoundfile=false
  for _,snd in ipairs(C.assets.soundfiles) do
+  if snd==ENT_SOUNDFILE then hasEntSoundfile=true end
   PrecacheResource("soundfile",snd,ctx)
+ end
+ if not hasEntSoundfile then
+  PrecacheResource("soundfile",ENT_SOUNDFILE,ctx)
  end
 end
 

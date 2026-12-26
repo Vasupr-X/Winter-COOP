@@ -2,6 +2,16 @@ local X=require("winter.pack_common")
 local C=require("winter.third_cfg")
 local Spatial=require("winter.spatial")
 local J={wards={}}
+local function sfStat(h,key)
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local pid=h:GetPlayerOwnerID()
+ if pid==nil or pid<0 then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
 wc_dash=class({})
 wc_dance=class({})
 modifier_wc_series=class({})
@@ -14,7 +24,7 @@ local icons={"juggernaut_omni_slash","windrunner_windrun","juggernaut_blade_danc
 function S:GetTexture() return icons[self:GetStackCount()] or icons[1] end
 function S:DeclareFunctions() return {MODIFIER_PROPERTY_EVASION_CONSTANT} end
 function S:GetModifierEvasion_Constant()
- if self:GetStackCount()==2 and not self:GetParent():PassivesDisabled() then return C.evasion end
+ if self:GetStackCount()==2 and not self:GetParent():PassivesDisabled() then return C.evasion+sfStat(self:GetParent(),"juggernaut_10") end
 end
 function S:OnDestroy() if IsServer() then X.cut(self.wind) end end
 function modifier_wc_series:IsHidden() return false end
@@ -82,11 +92,11 @@ function wc_dance:OnSpellStart()
  X.log("STANCE",h,nil,m.stance,h:HasModifier("modifier_juggernaut_blade_dance"))
 end
 local function maxOmni() return C.maxCharges or 4 end
-local function restoreTime() return C.chargeRestoreTime or 20.0 end
+local function restoreTime(h) return math.max(1.0,(C.chargeRestoreTime or 20.0)+sfStat(h,"juggernaut_13")) end
 local function updateOmni(m)
  if not m then return maxOmni(),nil end
  local cap=maxOmni()
- local step=restoreTime()
+ local step=restoreTime(m.h)
  if m.omniCharges==nil then m.omniCharges=cap m.omniNextRestoreAt=nil end
  local now=X.now()
  while m.omniCharges<cap and m.omniNextRestoreAt and now>=m.omniNextRestoreAt do
@@ -137,7 +147,11 @@ function J.reset(m)
  if X.valid(m.h) then m.h:RemoveModifierByName("modifier_wc_series") end
 end
 function J.bonus(m,u)
- if not m.h:PassivesDisabled() then return C.stackDamage*(m.chain or 0) end
+ if not m.h:PassivesDisabled() then
+  local chain=m.chain or 0
+  local mult=chain>0 and (1+sfStat(m.h,"juggernaut_15")/100) or 1
+  return C.stackDamage*chain*mult
+ end
 end
 local function series(m,u)
  if m.reply or m.h:PassivesDisabled() then return end
@@ -150,7 +164,7 @@ local function ward(m,e)
  if m.on[3]~=1 or not X.live(user) or not user:IsRealHero() or user:IsIllusion() or user:GetTeamNumber()~=h:GetTeamNumber() or not e.target or e.target:GetTeamNumber()==h:GetTeamNumber() then return end
  local a=h:FindAbilityByName("juggernaut_healing_ward")
  if not a or a:GetLevel()==0 then return end
- local r=a:GetSpecialValueFor("healing_ward_aura_radius")
+ local r=a:GetSpecialValueFor("healing_ward_aura_radius")+sfStat(h,"juggernaut_5")
  for w in pairs(J.wards) do
   if not X.live(w) then J.wards[w]=nil
   elseif (w:GetOwnerEntity()==h or w:GetPlayerOwnerID()==h:GetPlayerOwnerID()) and (w:GetAbsOrigin()-user:GetAbsOrigin()):Length2D()<=r then
@@ -164,7 +178,7 @@ local function ward(m,e)
    local healPct=a:GetSpecialValueFor("healing_ward_heal_amount") or 0
    if healPct<=0 then healPct=a:GetSpecialValueFor("heal_per_sec") or 0 end
    if healPct<=0 then healPct=2 end
-   local baseHealPct=math.max(2,healPct)
+   local baseHealPct=math.max(2,healPct)+sfStat(h,"juggernaut_4")
    m:record(3,user)
    w:EmitSound("Hero_Necrolyte.DeathPulse")
    local p=w:GetAbsOrigin()+Vector(0,0,65)
@@ -240,9 +254,9 @@ end
 function wc_dash:GetCooldown(i)
  local c=self:GetCaster()
  local o=c and c:FindAbilityByName("juggernaut_blade_fury")
- if o and o.GetCooldown then return o:GetCooldown(i) end
- if self.BaseClass and self.BaseClass.GetCooldown then return self.BaseClass.GetCooldown(self,i) end
- return 0
+ local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ if base<=0 then return 0 end
+ return math.max(0.1,base+sfStat(c,"juggernaut_2"))
 end
 -- R7 §17.3.7: Detached native Blade Fury spinning ring (NO extra sword/hero model!)
 -- Moves along an outgoing cubic Bezier arc and smoothly returns to Juggernaut over full Blade Fury duration.
@@ -252,12 +266,12 @@ function wc_dash:OnSpellStart()
  local o=h:FindAbilityByName("juggernaut_blade_fury")
  local radius=math.max(250,o and o:GetSpecialValueFor("blade_fury_radius") or 260)
  local totalDur=math.max(3.5,o and o:GetSpecialValueFor("duration") or 5.0)
- local dps=math.max(90,o and o:GetSpecialValueFor("blade_fury_damage") or 120)*1.5 -- R7 §17.3.7 150% [П]
+ local dps=math.max(90,o and o:GetSpecialValueFor("blade_fury_damage") or 120)*1.5+sfStat(h,"juggernaut_1") -- R7 §17.3.7 150% [П]
  local dir=(self:GetCursorPosition()-startP) dir.z=0
  dir=dir:Length2D()>1 and dir:Normalized() or h:GetForwardVector()
  local side=Vector(-dir.y,dir.x,0)
  local startGround=GetGroundPosition(startP,h)
- local reach=C.reach or 900
+ local reach=(C.reach or 900)+sfStat(h,"juggernaut_3")
  local curveSign=(C.dashCurveSign or 1)>=0 and 1 or -1
  if C.alternateCurve and m then
   m.dashCastCount=(m.dashCastCount or 0)+1
@@ -328,7 +342,7 @@ function wc_steps:GetManaCost(i)
  return 0
 end
 function wc_steps:GetCooldown(i)
- return restoreTime()
+ return restoreTime(self:GetCaster())
 end
 function wc_steps:CastFilterResultLocation(loc)
  if IsServer() then
@@ -355,14 +369,14 @@ function wc_steps:OnSpellStart()
  end
  m.omniCharges=charges-1
  if not m.omniNextRestoreAt then
-  m.omniNextRestoreAt=X.now()+restoreTime()
+  m.omniNextRestoreAt=X.now()+restoreTime(h)
  end
  self:EndCooldown()
  self:StartCooldown(m.omniCharges>0 and (C.dashGap or .35) or math.max(0,m.omniNextRestoreAt-X.now()))
  local p=GetGroundPosition(h:GetAbsOrigin(),h)
  local delta=self:GetCursorPosition()-p delta.z=0
  local dir=delta:Length2D()>1 and delta:Normalized() or h:GetForwardVector()
- local q=X.safe(h,p,p+dir*(C.reach or 900))
+ local q=X.safe(h,p,p+dir*((C.reach or 900)+sfStat(h,"juggernaut_14")))
  local dashDur=C.omniDashDur or .23
  local hitRadius=C.omniHitRadius or 185
  local mod=h:AddNewModifier(h,self,"modifier_wc_dash",{duration=dashDur+0.05})
@@ -382,7 +396,7 @@ function wc_steps:OnSpellStart()
    if u.winterFoe and not seen[u] then
     seen[u]=true X.pop("flashJ",nil,nil,u)
     if not hitSfx then hitSfx=true h:EmitSound("Hero_Juggernaut.Attack") end
-    X.hurt(h,self,u,h:GetAverageTrueAttackDamage(u),true)
+    X.hurt(h,self,u,h:GetAverageTrueAttackDamage(u)+sfStat(h,"juggernaut_11"),true)
    end
   end
   if f<1 then return .015 end

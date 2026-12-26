@@ -28,6 +28,16 @@ local art={portal="particles/items2_fx/teleport_start.vpcf",spirit=mu.."run_mode
  prophet="particles/units/heroes/hero_muerta/muerta_calling_aoe.vpcf",
  callingIndicator="particles/units/heroes/hero_muerta/muerta_calling_aoe_indicator.vpcf",
  spawn="particles/items2_fx/teleport_end.vpcf"}
+local function sfStat(h,key)
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local pid=h:GetPlayerOwnerID()
+ if pid==nil or pid<0 then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
 local function valid(u) return u and not u:IsNull() and u:IsAlive() end
 local function remove(p) if not p then return end pm:DestroyParticle(p,true) pm:ReleaseParticleIndex(p) end
 local function removeMod(h,name,owner)
@@ -84,7 +94,7 @@ function modifier_wc_frozen:OnIntervalThink()
  local u=self:GetParent()
  local t=math.min(self.stop,GameRules:GetGameTime())
  if t>self.last and u:IsAlive() then
-  u:Heal(u:GetMaxHealth()*require("winter.second_cfg").lich.regen*.01*(t-self.last),self:GetAbility())
+  u:Heal(u:GetMaxHealth()*(require("winter.second_cfg").lich.regen+sfStat(self:GetCaster(),"lich_8"))*.01*(t-self.last),self:GetAbility())
   self.last=t
  end
 end
@@ -205,6 +215,7 @@ local function clean(z)
    removeMod(h,"modifier_silence",z.owner)
   end
   if z.owner and not z.owner:IsNull() then
+   if StopSoundOn then StopSoundOn("Hero_Muerta.Revenants",z.owner) end
    z.owner:StopSound("Hero_Muerta.Revenants")
    z.owner:EmitSound("Hero_Muerta.Revenants.End")
   end
@@ -217,6 +228,7 @@ local function cleanSiphon(s)
  s.cleaned=true
  if s.fx then remove(s.fx) s.fx=nil end
  if s.target and not s.target:IsNull() then
+  if StopSoundOn then StopSoundOn("Hero_DeathProphet.SpiritSiphon.Target",s.target) end
   if s.target.StopSound then s.target:StopSound("Hero_DeathProphet.SpiritSiphon.Target") end
   removeMod(s.target,"modifier_wc_spirit_siphon_slow",s.owner)
   removeMod(s.target,"modifier_death_prophet_spirit_siphon_slow",s.owner)

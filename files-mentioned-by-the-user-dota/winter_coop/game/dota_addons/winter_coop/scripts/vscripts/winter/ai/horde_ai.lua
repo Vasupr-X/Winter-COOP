@@ -67,6 +67,40 @@ local function toVec(p)
  return { x = p.x or 0, y = p.y or 0, z = p.z or 0 }
 end
 
+local FALLBACK_ANGLES_DEG = { 0, 45, -45, 90, -90, 135, -135 }
+
+local function isWalkable(pt)
+ if not pt then return false end
+ if not GridNav then return true end
+ local v = toVec(pt)
+ if GridNav.IsTraversable then
+  local ok, trav = pcall(GridNav.IsTraversable, GridNav, v)
+  if ok and not trav then return false end
+ end
+ if GridNav.IsBlocked then
+  local ok, blk = pcall(GridNav.IsBlocked, GridNav, v)
+  if ok and blk then return false end
+ end
+ return true
+end
+
+local function pickWalkableOffset(origin, dirX, dirY, step, anglesDeg)
+ local baseAng = math.atan2(dirY, dirX)
+ local list = anglesDeg or FALLBACK_ANGLES_DEG
+ for i = 1, #list do
+  local ang = baseAng + math.rad(list[i])
+  local cand = {
+   x = origin.x + math.cos(ang) * step,
+   y = origin.y + math.sin(ang) * step,
+   z = origin.z or 0,
+  }
+  if isWalkable(cand) then
+   return cand, list[i]
+  end
+ end
+ return nil, nil
+end
+
 local function unitKey(u)
  if not u then return "nil" end
  if type(u)=="number" or type(u)=="string" then return tostring(u) end
@@ -287,9 +321,14 @@ function HordeAI:acquireSlot(unit, target, world, now)
  if existing and existing.targetKey == tKey then
   local r = existing.ring == "inner" and self.cfg.innerRingRadius or self.cfg.overflowRingRadius
   local total = ringSlotCount(self, r)
-  existing.pos = slotWorldPos(tPos, r, existing.idx, total)
-  existing.expiresAt = now + self.cfg.slotTTL
-  return existing
+  local updated = slotWorldPos(tPos, r, existing.idx, total)
+  if isWalkable(updated) then
+   existing.pos = updated
+   existing.expiresAt = now + self.cfg.slotTTL
+   return existing
+  end
+  self:releaseSlot(unit)
+  existing = nil
  end
  if existing then self:releaseSlot(unit) end
 
@@ -310,7 +349,7 @@ function HordeAI:acquireSlot(unit, target, world, now)
   for i = 1, total do
    if not tTable[ringSpec.name][i] then
     local p = slotWorldPos(tPos, ringSpec.radius, i, total)
-    if not hasCrossTargetContention(self, p, tKey, world) then
+    if isWalkable(p) and not hasCrossTargetContention(self, p, tKey, world) then
      local d = dist2D(uPos, p)
      if d < bestDist then
       bestDist = d
@@ -351,11 +390,11 @@ local function findNearestHazardEscape(uPos, world)
     local dx = uPos.x - hz.pos.x
     local dy = uPos.y - hz.pos.y
     local len = math.max(1, math.sqrt(dx * dx + dy * dy))
-    return {
-     x = hz.pos.x + (dx / len) * (hz.radius + 110),
-     y = hz.pos.y + (dy / len) * (hz.radius + 110),
-     z = uPos.z or 0,
-    }
+    local esc = pickWalkableOffset(hz.pos, dx / len, dy / len, hz.radius + 110, FALLBACK_ANGLES_DEG)
+    if esc then
+     esc.z = uPos.z or 0
+     return esc
+    end
    end
   end
  end
@@ -418,11 +457,14 @@ function HordeAI:decide(unit, target, dist, world)
    local dy = uPos.y - tPos.y
    local len = math.max(1, math.sqrt(dx * dx + dy * dy))
    local step = math.min(240, minD - dist + 90)
-   cmd = {
-    action = "retreat",
-    pos = toVec({ x = uPos.x + (dx / len) * step, y = uPos.y + (dy / len) * step, z = uPos.z }),
-   }
-   reason = role .. "_kite_back"
+   local pt, usedAngle = pickWalkableOffset(uPos, dx / len, dy / len, step, FALLBACK_ANGLES_DEG)
+   if pt then
+    cmd = { action = "retreat", pos = toVec(pt) }
+    reason = role .. (usedAngle == 0 and "_kite_back" or "_kite_flank")
+   else
+    cmd = { action = "attack", target = target }
+    reason = role .. "_kite_blocked_attack"
+   end
   elseif dist <= maxD then
    if role == "caster" and not self:requestAttackToken(unit, "dangerous_ability", now) then
     cmd = { action = "attack", target = target }
@@ -445,15 +487,21 @@ function HordeAI:decide(unit, target, dist, world)
     break
    end
   end
-  if anchor and dist2D(uPos, anchor.pos) > self.cfg.supportOrbitDist then
+  if anchor and dist2D(uPos, anchor.pos) > self.cfg.supportOrbitDist and isWalkable(anchor.pos) then
    cmd = { action = "move", pos = toVec(anchor.pos) }
    reason = "support_escort_ally"
   elseif dist < 340 then
    local dx = uPos.x - tPos.x
    local dy = uPos.y - tPos.y
    local len = math.max(1, math.sqrt(dx * dx + dy * dy))
-   cmd = { action = "retreat", pos = toVec({ x = uPos.x + (dx / len) * 200, y = uPos.y + (dy / len) * 200, z = uPos.z }) }
-   reason = "support_maintain_backline"
+   local pt, usedAngle = pickWalkableOffset(uPos, dx / len, dy / len, 200, FALLBACK_ANGLES_DEG)
+   if pt then
+    cmd = { action = "retreat", pos = toVec(pt) }
+    reason = usedAngle == 0 and "support_maintain_backline" or "support_maintain_flank"
+   else
+    cmd = { action = "attack", target = target }
+    reason = "support_kite_blocked_attack"
+   end
   else
    cmd = { action = "attack", target = target }
    reason = "support_assist"

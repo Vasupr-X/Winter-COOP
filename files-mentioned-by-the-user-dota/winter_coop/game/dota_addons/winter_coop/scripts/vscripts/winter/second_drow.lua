@@ -2,6 +2,16 @@ local X=require("winter.pack_common")
 local BossImmunity=require("winter.boss_immunity")
 local C=require("winter.second_cfg").drow_ranger
 local D={}
+local function sfStat(h,key)
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local pid=h:GetPlayerOwnerID()
+ if pid==nil or pid<0 then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
 if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_drow_slide","winter/modifier_wc_drow_slide",LUA_MODIFIER_MOTION_HORIZONTAL or 1)
 end
@@ -38,7 +48,7 @@ end
 D.clearSnowParts=clearSnowParts
 function D.bonus(m,u)
  local v=m.marks[u]
- return v and v.at>X.now() and M.crit or 0
+ return v and v.at>X.now() and (M.crit+sfStat(m.h,"drow_ranger_12")) or 0
 end
 function D.tick(m)
  local h,t=m.h,X.now() local n=0
@@ -123,7 +133,8 @@ function D.stack(m,u)
  u.wcSnowParts=parts
  local token=(u.wcSnowToken or 0)+1
  u.wcSnowToken=token
- local endAt=X.now()+(full and C.freeze or C.life)+.1
+ local freezeDur=C.freeze+sfStat(h,"drow_ranger_3")
+ local endAt=X.now()+(full and freezeDur or C.life)+.1
  X.timer(h,0,function()
   if not X.live(u) or u.wcSnowToken~=token or X.now()>=endAt then return end
   local cur=u:GetAbsOrigin()
@@ -139,10 +150,10 @@ function D.stack(m,u)
  if full then
   b:Destroy()
   if not BossImmunity.isBoss(u) then
-   u:AddNewModifier(h,a,"modifier_wc_bite_ice",{duration=C.freeze})
+   u:AddNewModifier(h,a,"modifier_wc_bite_ice",{duration=freezeDur})
    X.pop("snowForm",pos,120)
    u:EmitSound("hero_Crystal.frostbite")
-   X.log("FROZEN",h,u,C.freeze)
+   X.log("FROZEN",h,u,freezeDur)
   end
  end
 end
@@ -333,10 +344,11 @@ function wc_drow_slide_multishot:GetChannelTime()
  return C.slideDuration or 2.5
 end
 function wc_drow_slide_multishot:GetCooldown(i)
- local o=nativeMultishot(self:GetCaster())
- if o and o.GetCooldown then return o:GetCooldown(i) end
- if self.BaseClass and self.BaseClass.GetCooldown then return self.BaseClass.GetCooldown(self,i) end
- return 0
+ local h=self:GetCaster()
+ local o=nativeMultishot(h)
+ local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ if base<=0 then return 0 end
+ return math.max(0.1,base+sfStat(h,"drow_ranger_9"))
 end
 function wc_drow_slide_multishot:GetManaCost(i)
  local o=nativeMultishot(self:GetCaster())
@@ -376,8 +388,8 @@ function wc_drow_slide_multishot:OnSpellStart()
  local rangeBase=readNativeSpecial(native,"arrow_range_base",475)
  local rangeMult=readNativeSpecial(native,"arrow_range_multiplier",1)
  local atkRange=(h.Script_GetAttackRange and h:Script_GetAttackRange()) or 625
- local arrowRange=rangeBase+atkRange*rangeMult
- local arrowDmgPct=readNativeSpecial(native,"arrow_damage_pct",MS_DMG_PCT_FALLBACK[lvl] or 80)
+ local arrowRange=rangeBase+atkRange*rangeMult+sfStat(h,"drow_ranger_8")
+ local arrowDmgPct=readNativeSpecial(native,"arrow_damage_pct",MS_DMG_PCT_FALLBACK[lvl] or 80)+sfStat(h,"drow_ranger_7")
  local firstWave=0.15
  local lastWave=math.max(firstWave,dur-0.25)
  local waveTimes={}
@@ -719,6 +731,7 @@ function D.wall(m,a)
  local length=a:GetSpecialValueFor("wave_length")
  if width<=0 then width=250 end
  if length<=0 then length=900 end
+ length=length+sfStat(h,"drow_ranger_4")
  local start=X.now()
  local projFx=X.particle("shardProj",p+Vector(0,0,60))
  if projFx~=nil then
@@ -752,7 +765,7 @@ function D.wall(m,a)
    X.log(tag,h,nil,blocked,#cells)
   end
   -- Schedule cleanup before any spawn so a partial wall cannot outlive its timer.
-  X.timer(h,C.wallTime,function() end,function()
+  X.timer(h,C.wallTime+sfStat(h,"drow_ranger_6"),function() end,function()
    for _,model in ipairs(models) do X.remove(model) end
    for _,b in ipairs(blocks) do X.remove(b) end
    for _,id in ipairs(fx) do X.cut(id) end
