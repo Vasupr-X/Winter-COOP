@@ -903,8 +903,9 @@ try {
     # Package 6.1 §3: AST Installer CLI Interface Regression Test
     # ========================================================================
     $validCliFlags = Get-ProcessHandoffAstFlags $handoffScript
-    # Coordinator: add "HANDOFF.md", "handoff/reviews" below after updating legacy -RequestPath references on merge.
     $cliScanTargets = @(
+        (Join-Path $repoRoot "HANDOFF.md"),
+        (Join-Path $repoRoot "handoff\reviews"),
         (Join-Path $repoRoot "docs"),
         (Join-Path $repoRoot "tools")
     )

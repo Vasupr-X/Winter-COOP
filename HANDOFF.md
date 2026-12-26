@@ -79,7 +79,7 @@
    - Проверить в консольном логе `[Winter] ArenaCfg profile=enlarged_9000` при `Activate()`.
 4. **Атомарная установка единого накопительного пакета (`Package 4 + 5 + 6`):**
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestPath handoff/requests/r7-pkg4-pkg5-pkg6-cumulative.json
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestFile handoff/requests/r7-pkg4-pkg5-pkg6-cumulative.json
    ```
    *(Если Codex перекомпилировал VMAP/VPK/Panorama локально на новой ветке сборки, обновить хеш VPK или установить поверх проверенного коммита `42d1e74` согласно стандартному протоколу `process_handoff.ps1`.)*
 

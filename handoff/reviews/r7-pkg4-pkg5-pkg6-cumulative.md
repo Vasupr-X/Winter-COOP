@@ -54,4 +54,4 @@
    - Verify `batrider_flaming_lasso` `"damage"` special key (DPS vs total) and `GetCooldownTimeRemaining()` timing inside `OnAbilityExecuted`.
    - Verify Panorama `BH_KEYCODE_MAP` non-`W` binds and `Quickcast on Key Down` frame-0 behavior (documented honestly in `winter.js` and `PLAYTHROUGH_GUIDE_R7.md`).
    - Verify remaining boss particle CPs (ET 1216u square stomp markers, AA/Enigma 3750u gravity/Ghosts Calling 3000u).
-6. **Atomic Install:** Run `powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestPath handoff/requests/r7-pkg4-pkg5-pkg6-cumulative.json` (verifies all 4 hard guards & SHA-256).
+6. **Atomic Install:** Run `powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestFile handoff/requests/r7-pkg4-pkg5-pkg6-cumulative.json` (verifies all 4 hard guards & SHA-256).
