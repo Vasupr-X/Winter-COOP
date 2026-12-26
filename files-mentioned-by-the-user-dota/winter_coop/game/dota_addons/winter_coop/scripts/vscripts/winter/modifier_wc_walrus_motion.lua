@@ -1,6 +1,6 @@
 -- Client-VM safe runtime modifiers for Brewmaster R7 Thunder Clap (KB §17.3.16).
 -- ZERO top-level require() calls or enum reads; server-only ArenaCfg lookup inside IsServer() guards.
---   modifier_wc_walrus_launch (LUA_MODIFIER_MOTION_BOTH): enemy vertical parabolic launch + 360 pitch flip, NO ice/crit.
+--   modifier_wc_walrus_launch (LUA_MODIFIER_MOTION_VERTICAL): enemy vertical parabolic launch + 360 pitch flip, NO ice/crit.
 --   modifier_wc_walrus_kick   (LUA_MODIFIER_MOTION_BOTH): Brewmaster self-knockback arc (~750u) clamped by GridNav + ArenaCfg.
 
 local function getArenaCfg()
@@ -109,13 +109,16 @@ function modifier_wc_walrus_launch:OnCreated(kv)
  local ang = self.parent.GetAnglesAsVector and self.parent:GetAnglesAsVector() or nil
  self.baseYaw = ang and ang.y or 0
  if self.ApplyVerticalMotionController then
-  if not self:ApplyVerticalMotionController() then
+  local okV = self:ApplyVerticalMotionController()
+  if okV == false then
+   local uname = self.parent.GetUnitName and self.parent:GetUnitName() or tostring(self.parent)
+   print("[WC][Brewmaster] ApplyVerticalMotionController rejected on " .. tostring(uname))
    self._interrupted = true
    self:_restore()
    self:Destroy()
    return
   end
-  self._vActive = true
+  self._vActive = (okV == true)
  end
 end
 
@@ -163,16 +166,6 @@ function modifier_wc_walrus_launch:UpdateVerticalMotion(me, dt)
   self:_restore()
   self:Destroy()
  end
-end
-
-function modifier_wc_walrus_launch:UpdateHorizontalMotion()
-end
-
-function modifier_wc_walrus_launch:OnHorizontalMotionInterrupted()
- if not IsServer() then return end
- self._interrupted = true
- self:_restore()
- self:Destroy()
 end
 
 function modifier_wc_walrus_launch:OnVerticalMotionInterrupted()
@@ -257,22 +250,28 @@ function modifier_wc_walrus_kick:OnCreated(kv)
  self.dirY = dy
 
  if self.ApplyHorizontalMotionController then
-  if not self:ApplyHorizontalMotionController() then
+  local okH = self:ApplyHorizontalMotionController()
+  if okH == false then
+   local uname = self.parent.GetUnitName and self.parent:GetUnitName() or tostring(self.parent)
+   print("[WC][Brewmaster] ApplyHorizontalMotionController rejected on " .. tostring(uname))
    self._interrupted = true
    self:_restore()
    self:Destroy()
    return
   end
-  self._hActive = true
+  self._hActive = (okH == true)
  end
  if self.ApplyVerticalMotionController then
-  if not self:ApplyVerticalMotionController() then
+  local okV = self:ApplyVerticalMotionController()
+  if okV == false then
+   local uname = self.parent.GetUnitName and self.parent:GetUnitName() or tostring(self.parent)
+   print("[WC][Brewmaster] ApplyVerticalMotionController rejected on " .. tostring(uname))
    self._interrupted = true
    self:_restore()
    self:Destroy()
    return
   end
-  self._vActive = true
+  self._vActive = (okV == true)
  end
 end
 
@@ -350,7 +349,7 @@ function modifier_wc_walrus_kick:UpdateVerticalMotion(me, dt)
  if me.SetAngles then
   me:SetAngles(t * 360, (self.baseYaw or 0) + t * 180, 0)
  end
- if t >= 1 then
+ if t >= 1 and self.hElapsed >= self.duration then
   self:_restore()
   self:Destroy()
  end
