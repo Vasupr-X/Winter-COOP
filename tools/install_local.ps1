@@ -49,6 +49,12 @@
     Guard 2: Optional path to handoff/builds/<req_id>.build.json proving unmodified
     reviewed sources and whitelisted derived-artifact provenance (requires -RequireVerified
     and -ReviewFile).
+.PARAMETER ExpectedProfile
+    Guard 2: Optional expected arena geometry profile (enlarged_9000 or current_6000).
+    When non-empty with -BuildManifest, requires manifest.geometry_profile to match strictly.
+.PARAMETER AllowSyntheticManifestForTest
+    Unit-test-only opt-in allowing build manifests whose tool_versions entries have
+    synthetic = true. Rejected by default in production runs.
 .PARAMETER RequireVerified
     Guard 2: Require a valid -ReviewFile with verdict APPROVE_FOR_PLAYTEST and clean
     immutability diff on files-mentioned-by-the-user-dota/.
@@ -75,6 +81,9 @@ param(
     [switch]$SkipOriginCheck,
     [string]$ReviewFile = "",
     [string]$BuildManifest = "",
+    [ValidateSet("", "enlarged_9000", "current_6000")]
+    [string]$ExpectedProfile = "",
+    [switch]$AllowSyntheticManifestForTest,
     [switch]$RequireVerified,
     [string]$RequestId = "",
     [string]$ExpectedVpkSha256 = "",
@@ -970,7 +979,15 @@ function Recover-UnfinishedTransaction([string]$ResolvedBackupDir, [string]$Reso
     }
 }
 
-function Invoke-VerifyReviewFile([string]$ReviewPath, [string]$RepoPath, [string]$ExpectedReqId, $GitMeta, [string]$BuildManifestPath = "") {
+function Invoke-VerifyReviewFile(
+    [string]$ReviewPath,
+    [string]$RepoPath,
+    [string]$ExpectedReqId,
+    $GitMeta,
+    [string]$BuildManifestPath = "",
+    [string]$ExpectedProfile = "",
+    [switch]$AllowSyntheticManifestForTest
+) {
     if (-not (Safe-TestPath $ReviewPath)) {
         throw "Guard 2 FAILED: Review file does not exist: $ReviewPath"
     }
@@ -985,8 +1002,8 @@ function Invoke-VerifyReviewFile([string]$ReviewPath, [string]$RepoPath, [string
         }
     }
 
-    if (-not (Test-HasProperty $reviewObj "schema_version") -or [int]$reviewObj.schema_version -ne 1) {
-        throw "Guard 2 FAILED: Unsupported review schema_version (expected 1)."
+    if (-not (Test-HasProperty $reviewObj "schema_version") -or -not (Test-ContractIsInteger $reviewObj.schema_version) -or ([int64]$reviewObj.schema_version -ne 1L)) {
+        throw "Guard 2 FAILED: Unsupported review schema_version (expected integer 1)."
     }
 
     $revReqId = if (Test-HasProperty $reviewObj "req_id") { [string]$reviewObj.req_id } else { "" }
@@ -1038,7 +1055,9 @@ function Invoke-VerifyReviewFile([string]$ReviewPath, [string]$RepoPath, [string
         -ReviewedCommitSha ($reviewedCommitSha.ToLowerInvariant()) `
         -ReviewedTreeSha ($reviewedTreeSha.ToLowerInvariant()) `
         -ExpectedReqId $revReqId `
-        -BuildManifestPath $BuildManifestPath
+        -BuildManifestPath $BuildManifestPath `
+        -ExpectedProfile $ExpectedProfile `
+        -AllowSyntheticManifestForTest:$AllowSyntheticManifestForTest
 
     $reviewerModel = if (Test-HasProperty $reviewObj "reviewer_model") { [string]$reviewObj.reviewer_model } else { "unknown" }
     return [ordered]@{
@@ -1050,6 +1069,8 @@ function Invoke-VerifyReviewFile([string]$ReviewPath, [string]$RepoPath, [string
         reviewed_tree_sha = $reviewedTreeSha.ToLowerInvariant()
         provenance_used = [bool]$guard2Res.provenance_used
         geometry_profile = [string]$guard2Res.geometry_profile
+        build_manifest_sha256 = [string]$guard2Res.build_manifest_sha256
+        synthetic_used = [bool]$guard2Res.synthetic_used
         allowed_dirty_paths = @($guard2Res.allowed_dirty_paths)
     }
 }
@@ -1377,10 +1398,13 @@ if ($RequireOriginSync -and -not $SkipOriginCheck) {
 $reviewMeta = $null
 if (-not [string]::IsNullOrWhiteSpace($ReviewFile)) {
     try {
-        $reviewMeta = Invoke-VerifyReviewFile -ReviewPath $ReviewFile -RepoPath $resolvedRepoRoot -ExpectedReqId $RequestId -GitMeta $gitMeta -BuildManifestPath $resolvedBuildManifest
+        $reviewMeta = Invoke-VerifyReviewFile -ReviewPath $ReviewFile -RepoPath $resolvedRepoRoot -ExpectedReqId $RequestId -GitMeta $gitMeta -BuildManifestPath $resolvedBuildManifest -ExpectedProfile $ExpectedProfile -AllowSyntheticManifestForTest:$AllowSyntheticManifestForTest
         if (-not [string]::IsNullOrWhiteSpace($resolvedBuildManifest)) {
             if ($RequireClean) {
                 Assert-CleanTreeWithProvenance -RepoPath $resolvedRepoRoot -AllowedDirtyPaths $reviewMeta.allowed_dirty_paths
+            }
+            if ([bool]$reviewMeta.synthetic_used) {
+                Write-Warn "Build manifest uses synthetic=true tool entry (-AllowSyntheticManifestForTest override)."
             }
             Write-Info "Guard 2 provenance passed: profile=$($reviewMeta.geometry_profile), allowed_outputs=$($reviewMeta.allowed_dirty_paths.Count)"
         }
@@ -1476,13 +1500,15 @@ try {
 
             $gameMatchesLive = ($entryStatus -eq "COMMITTED") -and $gameTarget.existed_before -and
                 (-not [string]::IsNullOrWhiteSpace($entryGameFp)) -and
-                $gameTarget.existing_fingerprint.Equals($entryGameFp, [System.StringComparison]::OrdinalIgnoreCase)
+                $gameTarget.existing_fingerprint.Equals($entryGameFp, [System.StringComparison]::OrdinalIgnoreCase) -and
+                $gameTarget.source_fingerprint.Equals($entryGameFp, [System.StringComparison]::OrdinalIgnoreCase)
 
             $contentMatchesLive = $true
             if ($IncludeContent) {
                 $contentMatchesLive = $entryIncludeContent -and $contentTarget.existed_before -and
                     (-not [string]::IsNullOrWhiteSpace($entryContentFp)) -and
-                    $contentTarget.existing_fingerprint.Equals($entryContentFp, [System.StringComparison]::OrdinalIgnoreCase)
+                    $contentTarget.existing_fingerprint.Equals($entryContentFp, [System.StringComparison]::OrdinalIgnoreCase) -and
+                    $contentTarget.source_fingerprint.Equals($entryContentFp, [System.StringComparison]::OrdinalIgnoreCase)
             }
 
             $vpkMatchesLive = $true
@@ -1740,6 +1766,8 @@ try {
             include_content = [bool]$IncludeContent
             tree_sha256 = $gameFp
             content_tree_sha256 = $contentFp
+            build_manifest_sha256 = if ($null -ne $reviewMeta) { [string]$reviewMeta.build_manifest_sha256 } else { "" }
+            geometry_profile = if ($null -ne $reviewMeta) { [string]$reviewMeta.geometry_profile } else { "" }
             backup_dir = $backupFolder
             timestamp_utc = (Get-Date).ToUniversalTime().ToString("o")
         }

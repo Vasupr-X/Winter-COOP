@@ -40,6 +40,9 @@
     Skips running dota2 process check (unit tests only).
 .PARAMETER ForceReinstall
     Bypasses applied_ledger.json idempotency skip.
+.PARAMETER AllowSyntheticManifestForTest
+    Unit-test-only opt-in allowing build manifests whose tool_versions entries have
+    synthetic = true. Rejected by default in production runs.
 #>
 param(
     [string]$RequestFile = "",
@@ -53,7 +56,8 @@ param(
     [switch]$WhatIf,
     [switch]$SkipOriginCheck,
     [switch]$IgnoreDotaProcess,
-    [switch]$ForceReinstall
+    [switch]$ForceReinstall,
+    [switch]$AllowSyntheticManifestForTest
 )
 
 Set-StrictMode -Version Latest
@@ -68,6 +72,7 @@ $AllowedRequestKeys = @(
     "slice",
     "include_content",
     "vmap_changed",
+    "geometry_profile",
     "expected_vpk_sha256",
     "playtest_card",
     "l3_tasks",
@@ -262,8 +267,8 @@ foreach ($prop in $req.PSObject.Properties) {
     }
 }
 
-if (-not (Test-HasProperty $req "schema_version") -or [int]$req.schema_version -ne 1) {
-    Write-Output "[FAIL] Request schema_version must be 1."
+if (-not (Test-HasProperty $req "schema_version") -or -not (Test-ContractIsInteger $req.schema_version) -or ([int64]$req.schema_version -ne 1L)) {
+    Write-Output "[FAIL] Request schema_version must be integer 1."
     exit 1
 }
 
@@ -292,6 +297,27 @@ if (Test-HasProperty $req "vmap_changed") {
         exit 1
     }
     $vmapChangedBool = [bool]$req.vmap_changed
+}
+
+$reqGeometryProfile = ""
+if ((Test-HasProperty $req "geometry_profile") -and $null -ne $req.geometry_profile) {
+    if (-not ($req.geometry_profile -is [string])) {
+        Write-Output "[FAIL] Request geometry_profile must be a string."
+        exit 1
+    }
+    $reqGeometryProfile = ([string]$req.geometry_profile).Trim()
+    if (-not [string]::IsNullOrWhiteSpace($reqGeometryProfile) -and ($script:WcAllowedGeometryProfiles -notcontains $reqGeometryProfile)) {
+        Write-Output "[FAIL] Request geometry_profile '$reqGeometryProfile' is invalid (allowed: $($script:WcAllowedGeometryProfiles -join ', '))."
+        exit 1
+    }
+}
+
+$expectedProfile = if (-not [string]::IsNullOrWhiteSpace($reqGeometryProfile)) {
+    $reqGeometryProfile
+} elseif ($vmapChangedBool) {
+    "enlarged_9000"
+} else {
+    ""
 }
 
 $expectedVpkSha = ""
@@ -341,10 +367,16 @@ Write-Output "[INFO] branch          : $branchVal"
 Write-Output "[INFO] slice           : $sliceVal"
 Write-Output "[INFO] include_content : $includeContentBool"
 Write-Output "[INFO] vmap_changed    : $vmapChangedBool"
+if ($expectedProfile) {
+    Write-Output "[INFO] expected_profile: $expectedProfile"
+}
 Write-Output "[INFO] RequestFile     : $resolvedRequestFile"
 Write-Output "[INFO] ReviewFile      : $resolvedReviewFile"
 if ($resolvedBuildManifest) {
     Write-Output "[INFO] BuildManifest   : $resolvedBuildManifest"
+}
+if ($AllowSyntheticManifestForTest) {
+    Write-Output "[WARN] -AllowSyntheticManifestForTest enabled (unit-test-only override)."
 }
 if ($l3TaskList.Count -gt 0) {
     Write-Output "[INFO] Declarative l3_tasks (NOT executed): $($l3TaskList -join ', ')"
@@ -366,8 +398,8 @@ foreach ($prop in $review.PSObject.Properties) {
         exit 1
     }
 }
-if (-not (Test-HasProperty $review "schema_version") -or [int]$review.schema_version -ne 1) {
-    Write-Output "[FAIL] Review schema_version must be 1."
+if (-not (Test-HasProperty $review "schema_version") -or -not (Test-ContractIsInteger $review.schema_version) -or ([int64]$review.schema_version -ne 1L)) {
+    Write-Output "[FAIL] Review schema_version must be integer 1."
     exit 1
 }
 $revReqId = if (Test-HasProperty $review "req_id") { [string]$review.req_id } else { "" }
@@ -441,10 +473,18 @@ try {
         -ReviewedCommitSha ($reviewedCommitSha.ToLowerInvariant()) `
         -ReviewedTreeSha ($reviewedTreeSha.ToLowerInvariant()) `
         -ExpectedReqId $reqIdVal `
-        -BuildManifestPath $resolvedBuildManifest
+        -BuildManifestPath $resolvedBuildManifest `
+        -ExpectedProfile $expectedProfile `
+        -AllowSyntheticManifestForTest:$AllowSyntheticManifestForTest
 } catch {
     Write-Output "[FAIL] $($_.Exception.Message)"
     exit 1
+}
+
+$vpkRelCanon = "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/maps/winter_coliseum.vpk"
+if ([string]::IsNullOrWhiteSpace($expectedVpkSha) -and $null -ne $guard2Res.manifest -and $guard2Res.manifest.output_hashes.ContainsKey($vpkRelCanon)) {
+    $expectedVpkSha = ([string]$guard2Res.manifest.output_hashes[$vpkRelCanon]).ToUpperInvariant()
+    Write-Output "[INFO] Derived ExpectedVpkSha256 from verified build manifest: $expectedVpkSha"
 }
 
 # Guard 1 clean-tree check: with -BuildManifest, allow ONLY handoff/results/, handoff/builds/*.build.json,
@@ -480,6 +520,7 @@ if (-not (Test-Path -LiteralPath $validatorsScript)) {
 }
 
 Write-Output "[INFO] Running tools/run_validators.ps1 against $resolvedRepoRoot ..."
+$global:LASTEXITCODE = 1
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 & $validatorsScript -RepoRoot $resolvedRepoRoot 2>&1 | ForEach-Object { Write-Output ([string]$_) }
@@ -513,6 +554,8 @@ $installParams = @{
     RequestId = $reqIdVal
 }
 if (-not [string]::IsNullOrWhiteSpace($resolvedBuildManifest)) { $installParams["BuildManifest"] = $resolvedBuildManifest }
+if (-not [string]::IsNullOrWhiteSpace($expectedProfile)) { $installParams["ExpectedProfile"] = $expectedProfile }
+if ($AllowSyntheticManifestForTest) { $installParams["AllowSyntheticManifestForTest"] = $true }
 if (-not [string]::IsNullOrWhiteSpace($DotaRoot)) { $installParams["DotaRoot"] = $DotaRoot }
 if (-not [string]::IsNullOrWhiteSpace($BackupDir)) { $installParams["BackupDir"] = $BackupDir }
 if ($includeContentBool) { $installParams["IncludeContent"] = $true }
@@ -524,6 +567,7 @@ if ($WhatIf) { $installParams["WhatIf"] = $true }
 
 Write-Output "[INFO] Invoking tools/install_local.ps1 ..."
 $installLines = New-Object System.Collections.Generic.List[string]
+$global:LASTEXITCODE = 1
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 & $installScript @installParams 2>&1 | ForEach-Object {

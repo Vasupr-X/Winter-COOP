@@ -180,6 +180,8 @@ foreach ($rawLine in [System.IO.File]::ReadLines($vmapResolved)) {
             $entityStack.Push(@{
                 depth = $depth
                 origin = $null
+                angles = $null
+                scales = $null
                 classname = ""
                 targetname = ""
                 min = ""
@@ -190,6 +192,8 @@ foreach ($rawLine in [System.IO.File]::ReadLines($vmapResolved)) {
             $meshStack.Push(@{
                 depth = $depth
                 origin = $null
+                angles = $null
+                scales = $null
                 materials = (New-Object System.Collections.Generic.List[string])
                 minLocalX = [double]::PositiveInfinity
                 maxLocalX = [double]::NegativeInfinity
@@ -308,9 +312,21 @@ foreach ($rawLine in [System.IO.File]::ReadLines($vmapResolved)) {
     # Property lines of interest
     if ($meshStack.Count -gt 0) {
         $curMesh = $meshStack.Peek()
-        if ($line.StartsWith('"origin" "vector3" "', [System.StringComparison]::Ordinal) -and $null -eq $curMesh.origin) {
+        if ($posStreamDepth -lt 0 -and $line.StartsWith('"origin" "vector3" "', [System.StringComparison]::Ordinal) -and $null -eq $curMesh.origin) {
             if ($line -cmatch '^"origin" "vector3" "([^"]+)"$') {
                 $curMesh.origin = Parse-Vec3 $Matches[1]
+            }
+            continue
+        }
+        if ($posStreamDepth -lt 0 -and $line.StartsWith('"angles" "qangle" "', [System.StringComparison]::Ordinal) -and $null -eq $curMesh.angles) {
+            if ($line -cmatch '^"angles" "qangle" "([^"]*)"$') {
+                $curMesh.angles = $Matches[1].Trim()
+            }
+            continue
+        }
+        if ($posStreamDepth -lt 0 -and $line.StartsWith('"scales" "vector3" "', [System.StringComparison]::Ordinal) -and $null -eq $curMesh.scales) {
+            if ($line -cmatch '^"scales" "vector3" "([^"]*)"$') {
+                $curMesh.scales = $Matches[1].Trim()
             }
             continue
         }
@@ -357,9 +373,19 @@ foreach ($rawLine in [System.IO.File]::ReadLines($vmapResolved)) {
             if ($line -cmatch '^"targetname" "string" "([^"]*)"$') { $curEnt.targetname = $Matches[1]; continue }
             if ($line -cmatch '^"min" "string" "([^"]*)"$') { $curEnt.min = $Matches[1]; continue }
             if ($line -cmatch '^"max" "string" "([^"]*)"$') { $curEnt.max = $Matches[1]; continue }
-        } elseif ($line.StartsWith('"origin" "vector3" "', [System.StringComparison]::Ordinal) -and $null -eq $curEnt.origin) {
-            if ($line -cmatch '^"origin" "vector3" "([^"]+)"$') {
-                $curEnt.origin = Parse-Vec3 $Matches[1]
+        } elseif ($propsDepth -lt 0) {
+            if ($line.StartsWith('"origin" "vector3" "', [System.StringComparison]::Ordinal) -and $null -eq $curEnt.origin) {
+                if ($line -cmatch '^"origin" "vector3" "([^"]+)"$') {
+                    $curEnt.origin = Parse-Vec3 $Matches[1]
+                }
+            } elseif ($line.StartsWith('"angles" "qangle" "', [System.StringComparison]::Ordinal) -and $null -eq $curEnt.angles) {
+                if ($line -cmatch '^"angles" "qangle" "([^"]*)"$') {
+                    $curEnt.angles = $Matches[1].Trim()
+                }
+            } elseif ($line.StartsWith('"scales" "vector3" "', [System.StringComparison]::Ordinal) -and $null -eq $curEnt.scales) {
+                if ($line -cmatch '^"scales" "vector3" "([^"]*)"$') {
+                    $curEnt.scales = $Matches[1].Trim()
+                }
             }
         }
     }
@@ -405,11 +431,44 @@ foreach ($tile in $etTiles) {
         }
     }
 
+    if ($null -eq $tile.scales) {
+        $errors.Add("Tile '$tname' is missing entity scales (expected '1 1 1').")
+    } else {
+        $sv = Parse-Vec3 $tile.scales
+        if ($null -eq $sv -or -not (Test-Approx $sv[0] 1.0 0.0001) -or -not (Test-Approx $sv[1] 1.0 0.0001) -or -not (Test-Approx $sv[2] 1.0 0.0001)) {
+            $errors.Add("Tile '$tname' entity scales='$($tile.scales)' != expected '1 1 1'.")
+        }
+    }
+    if ($null -eq $tile.angles) {
+        $errors.Add("Tile '$tname' is missing entity angles (expected '0 0 0').")
+    } else {
+        $av = Parse-Vec3 $tile.angles
+        if ($null -eq $av -or -not (Test-Approx $av[0] 0.0 0.0001) -or -not (Test-Approx $av[1] 0.0 0.0001) -or -not (Test-Approx $av[2] 0.0 0.0001)) {
+            $errors.Add("Tile '$tname' entity angles='$($tile.angles)' != expected '0 0 0'.")
+        }
+    }
+
     if ($tile.meshes.Count -ne 1) {
         $errors.Add("Tile '$tname' has $($tile.meshes.Count) child CMapMesh block(s) (expected 1).")
         continue
     }
     $tm = $tile.meshes[0]
+    if ($null -eq $tm.origin) {
+        $errors.Add("Tile '$tname' child CMapMesh is missing origin.")
+        continue
+    }
+    if ($null -ne $tm.scales) {
+        $msv = Parse-Vec3 $tm.scales
+        if ($null -eq $msv -or -not (Test-Approx $msv[0] 1.0 0.0001) -or -not (Test-Approx $msv[1] 1.0 0.0001) -or -not (Test-Approx $msv[2] 1.0 0.0001)) {
+            $errors.Add("Tile '$tname' child CMapMesh scales='$($tm.scales)' != expected '1 1 1'.")
+        }
+    }
+    if ($null -ne $tm.angles) {
+        $mav = Parse-Vec3 $tm.angles
+        if ($null -eq $mav -or -not (Test-Approx $mav[0] 0.0 0.0001) -or -not (Test-Approx $mav[1] 0.0 0.0001) -or -not (Test-Approx $mav[2] 0.0 0.0001)) {
+            $errors.Add("Tile '$tname' child CMapMesh angles='$($tm.angles)' != expected '0 0 0'.")
+        }
+    }
     if ($tm.vertexCount -lt 8) {
         $errors.Add("Tile '$tname' child mesh has only $($tm.vertexCount) vertices (expected >= 8).")
         continue
@@ -420,6 +479,14 @@ foreach ($tile in $etTiles) {
         -not (Test-Approx $tm.minLocalY (-$H) 0.1) -or -not (Test-Approx $tm.maxLocalY $H 0.1) -or
         -not (Test-Approx $halfX $H 0.1) -or -not (Test-Approx $halfY $H 0.1)) {
         $errors.Add("Tile '$tname' local XY extents [$([Math]::Round($tm.minLocalX,3))..$([Math]::Round($tm.maxLocalX,3))] x [$([Math]::Round($tm.minLocalY,3))..$([Math]::Round($tm.maxLocalY,3))] != expected [-$H..$H] x [-$H..$H].")
+    }
+    $expMinX = $expOx - $H
+    $expMaxX = $expOx + $H
+    $expMinY = $expOy - $H
+    $expMaxY = $expOy + $H
+    if (-not (Test-Approx $tm.minX $expMinX 0.5) -or -not (Test-Approx $tm.maxX $expMaxX 0.5) -or
+        -not (Test-Approx $tm.minY $expMinY 0.5) -or -not (Test-Approx $tm.maxY $expMaxY 0.5)) {
+        $errors.Add("Tile '$tname' child CMapMesh world XY bounds [$([Math]::Round($tm.minX,3))..$([Math]::Round($tm.maxX,3))] x [$([Math]::Round($tm.minY,3))..$([Math]::Round($tm.maxY,3))] != expected [$expMinX..$expMaxX] x [$expMinY..$expMaxY].")
     }
     if (-not (Test-Approx $tm.minZ $spec.tileMinZ 0.2) -or -not (Test-Approx $tm.maxZ $spec.tileMaxZ 0.2)) {
         $errors.Add("Tile '$tname' world Z range [$([Math]::Round($tm.minZ,3))..$([Math]::Round($tm.maxZ,3))] != expected [$($spec.tileMinZ)..$($spec.tileMaxZ)].")
@@ -519,7 +586,7 @@ if ($spec.requireRockwallRim) {
             }
             if (($wm.materials.Count -eq 1) -and
                 ($wm.materials[0] -ceq "materials/blends/mod_radiant_snow_default_001.vmat") -and
-                (Test-BoxMatch $wm $rb.x0 $rb.x1 $rb.y0 $rb.y1 -288.0 -129.0 1.0)) {
+                (Test-BoxMatch $wm $rb.x0 $rb.x1 $rb.y0 $rb.y1 -288.0 -129.0 0.2)) {
                 $hasSnowBack = $true
             }
         }
@@ -540,10 +607,37 @@ if ($spec.requireRockwallRim) {
 }
 
 if ($spec.requireBlackAbyss) {
+    $A = [double]$spec.apertureHalf
+    $W = $A + 64.0
+    $abyssBoxes = @(
+        @{ name = "west_wall";  x0 = -$W; x1 = -$A; y0 = -$W; y1 = $W;  z0 = -2048.0; z1 = -288.0 },
+        @{ name = "east_wall";  x0 = $A;  x1 = $W;  y0 = -$W; y1 = $W;  z0 = -2048.0; z1 = -288.0 },
+        @{ name = "south_wall"; x0 = -$A; x1 = $A;  y0 = -$W; y1 = -$A; z0 = -2048.0; z1 = -288.0 },
+        @{ name = "north_wall"; x0 = -$A; x1 = $A;  y0 = $A;  y1 = $W;  z0 = -2048.0; z1 = -288.0 },
+        @{ name = "floor";      x0 = -$W; x1 = $W;  y0 = -$W; y1 = $W;  z0 = -2112.0; z1 = -2048.0 }
+    )
     if ($matBlackCount -lt 5) {
         $errors.Add("Found only $matBlackCount mesh(es) using 'materials/models/solids/black.vmat' (expected >= 5 abyss slabs: 4 walls + 1 floor).")
-    } else {
-        $checks.Add("black_abyss_slabs=$matBlackCount")
+    }
+    $matchedAbyssCount = 0
+    foreach ($ab in $abyssBoxes) {
+        $hasAbyss = $false
+        foreach ($wm in $worldMeshes) {
+            if (($wm.materials.Count -eq 1) -and
+                ($wm.materials[0] -ceq "materials/models/solids/black.vmat") -and
+                (Test-BoxMatch $wm $ab.x0 $ab.x1 $ab.y0 $ab.y1 $ab.z0 $ab.z1 0.5)) {
+                $hasAbyss = $true
+                break
+            }
+        }
+        if (-not $hasAbyss) {
+            $errors.Add("Missing black.vmat abyss shaft box ($($ab.name): [$($ab.x0)..$($ab.x1)] x [$($ab.y0)..$($ab.y1)], Z [$($ab.z0)..$($ab.z1)]).")
+        } else {
+            $matchedAbyssCount++
+        }
+    }
+    if ($matchedAbyssCount -eq 5) {
+        $checks.Add("black_abyss_slabs=5 (4 walls + 1 floor, A=$A, W=$W)")
     }
 }
 
