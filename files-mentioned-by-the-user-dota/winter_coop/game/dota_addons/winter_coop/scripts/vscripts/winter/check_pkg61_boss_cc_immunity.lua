@@ -715,8 +715,12 @@ local function runSuite()
   end
 
   -- Red-Team Review MAJOR #1: nil / -1 / destroyed caster MUST NOT fail open in Layer 1 or Layer 2.
-  for _, badCasterIdx in ipairs({ nil, -1 }) do
-   local label = tostring(badCasterIdx)
+  -- Avoid ipairs({ nil, -1 }) because Lua 5.1 stops ipairs at index 1 when t[1] == nil.
+  local badCasterCases = { { idx = nil, label = "nil" }, { idx = -1, label = "-1" } }
+  local badCasterChecked = 0
+  for _, case in ipairs(badCasterCases) do
+   badCasterChecked = badCasterChecked + 1
+   local badCasterIdx, label = case.idx, case.label
    assert(BossImmunity.filterModifierGained({
     name_const = "modifier_faceless_void_chronosphere_freeze",
     entindex_parent_const = testBoss._idx,
@@ -738,6 +742,7 @@ local function runSuite()
     entindex_caster_const = badCasterIdx,
    }) == true, "Layer 1 blocked ALLOWED_NON_CC_MODIFIERS with caster=" .. label)
   end
+  assert(badCasterChecked == 2, "Expected 2 bad-caster cases executed, got " .. tostring(badCasterChecked))
 
   -- Layer 2 sweep with destroyed/null caster + Minor #5 pcall isolation when a mod:Destroy() throws.
   local deadCaster = makeUnit("npc_dota_hero_enigma", DOTA_TEAM_GOODGUYS, makeVec(0, 0, 0), { isHero = true })
