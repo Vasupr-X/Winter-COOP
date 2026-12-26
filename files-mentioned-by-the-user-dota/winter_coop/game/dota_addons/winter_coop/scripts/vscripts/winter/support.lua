@@ -1477,7 +1477,15 @@ local function ensurePuddleFlames(m,b)
  end
 end
 local function isBossTarget(u)
+ if X.isBoss then return X.isBoss(u) and true or false end
  return u and (u.boss or u.winterBoss or (u.IsBoss and u:IsBoss())) or false
+end
+local function isLassoHardInterrupted(h)
+ if not X.live(h) or h.wcGone then return true end
+ if h.IsStunned and h:IsStunned() then return true end
+ if h.IsHexed and h:IsHexed() then return true end
+ if h.IsOutOfGame and h:IsOutOfGame() then return true end
+ return false
 end
 local function attachLassoLeash(h,u)
  local path=(X.fx and X.fx.ropeBat) or "particles/units/heroes/hero_batrider/batrider_flaming_lasso.vpcf"
@@ -1496,13 +1504,45 @@ local function attachLassoLeash(h,u)
  end
  local okTr,tr=pcall(require,"winter.trace")
  if okTr and tr and tr.particleCreate then tr.particleCreate(id,"ropeBat",path,h,h:GetAbsOrigin(),nil) end
- return id
+ return id,bound
 end
 local function canSettleClearSpace(u,interrupted)
  if interrupted or not X.live(u) or u.wcGone then return false end
  if u.HasModifier and (u:HasModifier("modifier_pudge_meat_hook") or u:HasModifier("modifier_wc_flight")) then return false end
  if u.IsCurrentlyHorizontalMotionControlled and u:IsCurrentlyHorizontalMotionControlled() then return false end
  if u.IsCurrentlyVerticalMotionControlled and u:IsCurrentlyVerticalMotionControlled() then return false end
+ return true
+end
+function F.restoreLassoSlot(h,rec)
+ if not rec or not rec.swapActive then return false end
+ rec.swapActive=false
+ local targetH=h or rec.h
+ if not X.valid(targetH) then return false end
+ local lasso=rec.ability or (targetH.FindAbilityByName and targetH:FindAbilityByName("batrider_flaming_lasso"))
+ local rel=rec.releaseAb or (targetH.FindAbilityByName and targetH:FindAbilityByName("wc_lasso_release"))
+ if targetH.SwapAbilities then
+  targetH:SwapAbilities("batrider_flaming_lasso","wc_lasso_release",true,false)
+ end
+ if lasso and lasso.SetHidden then lasso:SetHidden(false) end
+ if lasso and lasso.SetActivated then lasso:SetActivated(true) end
+ if rel and rel.SetHidden then rel:SetHidden(true) end
+ if lasso and X.valid(lasso) then
+  local elapsed=math.max(0,X.now()-(rec.savedAt or X.now()))
+  local rem=math.max(0,(rec.savedCd or 0)-elapsed)
+  if rem>0 then
+   if lasso.StartCooldown then lasso:StartCooldown(rem) end
+  elseif lasso.EndCooldown then
+   lasso:EndCooldown()
+  end
+ end
+ return true
+end
+function F.onBossThrowLand(m,h,landPos)
+ if not m or not X.live(h) or h.wcGone or not landPos then return false end
+ local spell=h.FindAbilityByName and h:FindAbilityByName("batrider_flamebreak")
+ if not X.valid(spell) or (spell.GetLevel and spell:GetLevel()<=0) then return false end
+ local pos=(GetGroundPosition and GetGroundPosition(landPos,h)) or landPos
+ F.explode(m,h,spell,pos)
  return true
 end
 local function finishLasso(m,rec,u,interrupted)
@@ -1515,6 +1555,7 @@ local function finishLasso(m,rec,u,interrupted)
  if rec.isBoss then
   -- Boss reverse-spin: NEVER move, stun, root, or call FindClearSpaceForUnit on the boss!
   local h=rec.h or (m and m.h)
+  F.restoreLassoSlot(h,rec)
   if rec.orbitMod and X.valid(rec.orbitMod) then
    local om=rec.orbitMod
    rec.orbitMod=nil
@@ -1529,6 +1570,8 @@ local function finishLasso(m,rec,u,interrupted)
    local tm=rec.throwMod
    rec.throwMod=nil
    if tm._interrupted then wasInterrupted=true end
+   if wasInterrupted then tm._interrupted=true end
+   tm._landed=false
    tm.onEnd=nil
    tm:Destroy()
   end
@@ -1678,76 +1721,147 @@ function F.children(m,h,a,p)
     end,function() X.cut(fx) X.cut(fire) X.cut(marker) X.cut(body) X.remove(bottle) end)
    end
 end
+function F.startBossReverseLasso(m,h,a,u)
+ if not m or not X.live(h) or not X.live(u) then return false end
+ -- Approved boss reverse-spin Flaming Lasso: Batrider orbits live boss origin using exact normal-enemy growth law; boss is NEVER moved/stunned/rooted!
+ if u.RemoveModifierByName then u:RemoveModifierByName("modifier_batrider_flaming_lasso") end
+ if h.RemoveModifierByName then h:RemoveModifierByName("modifier_batrider_flaming_lasso_self") end
+ m.lassos=m.lassos or {}
+ local prior={}
+ for oldRec in pairs(m.lassos) do if oldRec.isBoss then prior[#prior+1]=oldRec end end
+ for _,oldRec in ipairs(prior) do finishLasso(m,oldRec,oldRec.u) end
+ local now=X.now()
+ local savedCd=(X.valid(a) and a.GetCooldownTimeRemaining and tonumber(a:GetCooldownTimeRemaining())) or 0
+ local hp,bp=h:GetAbsOrigin(),u:GetAbsOrigin()
+ local initial=math.atan2(hp.y-bp.y,hp.x-bp.x)
+ -- UNVERIFIED_KV: batrider_flaming_lasso "damage" special key (DPS vs total) pending L3 check.
+ local tickDmg=R.val(a,"damage",80)*0.5
+ local leashId,entBound=attachLassoLeash(h,u)
+ local rec={
+  u=u,
+  h=h,
+  ability=a,
+  releaseAb=nil,
+  isBoss=true,
+  epoch=X.epoch,
+  leash=leashId,
+  leashEntBound=entBound,
+  orbitMod=nil,
+  throwMod=nil,
+  savedCd=savedCd,
+  savedAt=now,
+  startedAt=now,
+  swapActive=false,
+  earlyRelease=false,
+  cancelled=false,
+  finished=false,
+ }
+ m.lassos[rec]=true
+ local om=h:AddNewModifier(h,a,"modifier_wc_lasso_reverse_orbit",{
+  duration=C.spinLife,
+  boss_entindex=u.entindex and u:entindex() or nil,
+  rope=C.rope,
+  growth=C.growth,
+  spin=C.spin,
+  tick_interval=0.5,
+  tick_dmg=tickDmg,
+  initial_angle=initial,
+ })
+ if not om or not X.valid(om) then
+  finishLasso(m,rec,u,true)
+  return false
+ end
+ rec.orbitMod=om
+ om.boss=u
+ om.leashFx=leashId
+ om.leashEntBound=entBound
+ -- Swap R -> wc_lasso_release so re-pressing R triggers early release after 0.15s double-tap guard.
+ local rel=h.FindAbilityByName and h:FindAbilityByName("wc_lasso_release")
+ if not rel and h.AddAbility then
+  rel=h:AddAbility("wc_lasso_release")
+ end
+ if rel and X.valid(rel) then
+  if rel.SetLevel then rel:SetLevel(1) end
+  if rel.EndCooldown then rel:EndCooldown() end
+  if rel.SetActivated then rel:SetActivated(true) end
+  rel._wcReleaseHandler=function(c) return F.requestEarlyRelease(c) end
+  if h.SwapAbilities then
+   h:SwapAbilities("batrider_flaming_lasso","wc_lasso_release",false,true)
+  end
+  if a and a.SetHidden then a:SetHidden(true) end
+  if rel.SetHidden then rel:SetHidden(false) end
+  rec.releaseAb=rel
+  rec.swapActive=true
+ end
+ m._wcRequestLassoRelease=function(c) return F.requestEarlyRelease(c) end
+ om.onValidate=function()
+  return not rec.cancelled and not rec.finished and rec.epoch==X.epoch and X.live(h) and X.live(u) and not isLassoHardInterrupted(h)
+ end
+ om.onTick=function()
+  if rec.cancelled or rec.finished or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) or isLassoHardInterrupted(h) then return end
+  X.hurt(h,a,u,tickDmg)
+ end
+ om.onEnd=function(natural,ang,speed)
+  local hardInterrupted=(om._interrupted==true) or isLassoHardInterrupted(h)
+  local shouldThrow=(natural==true or rec.earlyRelease==true)
+  if rec.finished or rec.cancelled or not shouldThrow or hardInterrupted or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) then
+   finishLasso(m,rec,u,hardInterrupted)
+   return
+  end
+  if rec.leash then X.cut(rec.leash) rec.leash=nil end
+  rec.orbitMod=nil
+  F.restoreLassoSlot(h,rec)
+  local tangX,tangY=-math.sin(ang),math.cos(ang)
+  local dist=C.throw+(speed or 0)*0.11
+  local tm=h:AddNewModifier(h,a,"modifier_wc_lasso_reverse_throw",{
+   duration=0.68,
+   distance=dist,
+   height=260,
+   dir_x=tangX,
+   dir_y=tangY,
+  })
+  if tm and X.valid(tm) then
+   rec.throwMod=tm
+   tm.onEnd=function(completed,landPos)
+    if rec.finished then return end
+    rec.throwMod=nil
+    rec.finished=true
+    if m and m.lassos then m.lassos[rec]=nil end
+    if completed and not rec.cancelled and not tm._interrupted and rec.epoch==X.epoch and X.live(h) and not h.wcGone then
+     F.onBossThrowLand(m,h,landPos or h:GetAbsOrigin())
+    end
+   end
+  else
+   rec.finished=true
+   if m and m.lassos then m.lassos[rec]=nil end
+   if canSettleClearSpace(h,false) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
+  end
+ end
+ return true
+end
+function F.requestEarlyRelease(caster)
+ if not X.live(caster) or caster.wcGone then return false end
+ if isLassoHardInterrupted(caster) or (caster.IsSilenced and caster:IsSilenced()) then return false end
+ local m=caster.FindModifierByName and caster:FindModifierByName("modifier_winter_gifts")
+ if not m or not m.lassos then return false end
+ local activeRec=nil
+ for rec in pairs(m.lassos) do
+  if rec.isBoss and not rec.finished and not rec.cancelled and rec.orbitMod and X.valid(rec.orbitMod) then
+   activeRec=rec
+   break
+  end
+ end
+ if not activeRec or activeRec.earlyRelease then return false end
+ if (X.now()-(activeRec.startedAt or X.now()))<(0.15-1e-6) then return false end
+ activeRec.earlyRelease=true
+ local om=activeRec.orbitMod
+ om:Destroy()
+ return true
+end
 function F.spin(m,h,a,u)
   if not X.live(h) or not X.live(u) then return end
   if isBossTarget(u) then
-   -- Approved boss reverse-spin Flaming Lasso: Batrider orbits live boss origin; boss is NEVER moved/stunned/rooted!
-   if u.RemoveModifierByName then u:RemoveModifierByName("modifier_batrider_flaming_lasso") end
-   m.lassos=m.lassos or {}
-   local prior={}
-   for oldRec in pairs(m.lassos) do if oldRec.isBoss then prior[#prior+1]=oldRec end end
-   for _,oldRec in ipairs(prior) do finishLasso(m,oldRec,oldRec.u) end
-   local hp,bp=h:GetAbsOrigin(),u:GetAbsOrigin()
-   local initial=math.atan2(hp.y-bp.y,hp.x-bp.x)
-   -- UNVERIFIED_KV: batrider_flaming_lasso "damage" special key (DPS vs total) pending L3 check.
-   local tickDmg=R.val(a,"damage",80)*0.5
-   local leashId=attachLassoLeash(h,u)
-   local rec={u=u,h=h,isBoss=true,epoch=X.epoch,leash=leashId,orbitMod=nil,throwMod=nil,cancelled=false,finished=false}
-   m.lassos[rec]=true
-   local om=h:AddNewModifier(h,a,"modifier_wc_lasso_reverse_orbit",{
-    duration=C.spinLife,
-    boss_entindex=u.entindex and u:entindex() or nil,
-    rope=C.rope,
-    growth=C.growth,
-    spin=C.spin,
-    tick_interval=0.5,
-    tick_dmg=tickDmg,
-    initial_angle=initial,
-   })
-   if not om then
-    finishLasso(m,rec,u)
-    return
-   end
-   rec.orbitMod=om
-   om.boss=u
-   om.leashFx=leashId
-   om.onValidate=function()
-    return not rec.cancelled and not rec.finished and rec.epoch==X.epoch and X.live(h) and X.live(u)
-   end
-   om.onTick=function()
-    if rec.cancelled or rec.finished or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) then return end
-    X.hurt(h,a,u,tickDmg)
-   end
-   om.onEnd=function(natural,ang,speed)
-    if rec.finished or rec.cancelled or not natural or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) then
-     finishLasso(m,rec,u,om._interrupted)
-     return
-    end
-    if rec.leash then X.cut(rec.leash) rec.leash=nil end
-    rec.orbitMod=nil
-    local tangX,tangY=-math.sin(ang),math.cos(ang)
-    local dist=C.throw+(speed or 0)*0.11
-    local tm=h:AddNewModifier(h,a,"modifier_wc_lasso_reverse_throw",{
-     duration=0.68,
-     distance=dist,
-     height=260,
-     dir_x=tangX,
-     dir_y=tangY,
-    })
-    if tm then
-     rec.throwMod=tm
-     tm.onEnd=function()
-      if rec.finished then return end
-      rec.throwMod=nil
-      rec.finished=true
-      if m and m.lassos then m.lassos[rec]=nil end
-     end
-    else
-     rec.finished=true
-     if m and m.lassos then m.lassos[rec]=nil end
-     if canSettleClearSpace(h,false) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
-    end
-   end
+   F.startBossReverseLasso(m,h,a,u)
    return
   end
   local t=X.now() local delta=u:GetAbsOrigin()-h:GetAbsOrigin()
@@ -1788,7 +1902,7 @@ function F.death(m,e,h,on)
  for rec in pairs(m.lassos) do
   if e.unit==h or e.unit==rec.u then pending[#pending+1]=rec end
  end
- for _,rec in ipairs(pending) do finishLasso(m,rec,rec.u) end
+ for _,rec in ipairs(pending) do finishLasso(m,rec,rec.u,rec.isBoss and e.unit==h) end
 end
 function F.cleanup(m)
  if not m then return end
@@ -1802,9 +1916,10 @@ function F.cleanup(m)
  if m.lassos then
   local pending={}
   for rec in pairs(m.lassos) do pending[#pending+1]=rec end
-  for _,rec in ipairs(pending) do finishLasso(m,rec,rec.u) end
+  for _,rec in ipairs(pending) do finishLasso(m,rec,rec.u,rec.isBoss==true) end
   m.lassos=nil
  end
+ m._wcRequestLassoRelease=nil
  m.air=nil
  m.flying=false
  m.costAt=nil
