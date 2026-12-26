@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "req_id": "r7-pkg7-forensic-recovery",
+    "base_ref": "af65ad1",
+    "reviewed_commit_sha": "d45ae2a2f8901edbe37ea3da04f5a568f9cae112",
+    "reviewed_tree_sha": "9fee89f7c610e872bc4cb6911aed72cff0eb76a3",
+    "verdict": "APPROVE_FOR_PLAYTEST",
+    "reviewer_model": "wc-reviewer Stream A (pro, independent Design-First Red-Team audit of inner_5280 Arena/ET/Earth Splitter, Treant forest, AA/Enigma, Ghosts Room & Models/AttachWearables) + wc-reviewer Stream B (pro, independent Design-First Red-Team audit of addon_init/Brewmaster Clap, Drow Multishot/Ice Shards, Lich Native HUD/Chain Frost, BH Shuriken/Track/Poisons/3-Orb HUD, Io Portal B & Batrider) [SAME_FAMILY_FALLBACK; third-party Claude quota exhausted]",
+    "review_family": "SAME_FAMILY_FALLBACK",
+    "attempts": 2,
+    "validators_exit": 0,
+    "timestamp_utc": "2026-12-26T16:13:00.0000000Z",
+    "summary_path": "handoff/reviews/r7-pkg7-forensic-recovery.md"
+}

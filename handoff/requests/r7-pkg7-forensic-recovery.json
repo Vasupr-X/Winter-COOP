@@ -1,0 +1,18 @@
+{
+    "schema_version":  1,
+    "req_id":  "r7-pkg7-forensic-recovery",
+    "branch":  "dev/r7-trunk",
+    "slice":  "Playtest Package 7 — Deep Forensic Recovery (Arena inner_5280 11x11x480, ET 61/121 & Earth Splitter 315u, Treant Forest, Brewmaster addon_init/Clap, Drow Steered Multishot & Tusk Ice Shards, Lich Native HUD & Chain Frost, BH Suriken/Track/Poisons/3-Orb HUD, AA/Enigma 5-Pair 7s/Calling/Siphon/Io/Batrider, 6 Boss AttachWearables & Modular Enemies)",
+    "include_content":  true,
+    "vmap_changed":  true,
+    "expected_vpk_sha256":  "",
+    "playtest_card":  "docs/PLAYTHROUGH_GUIDE_R7.md",
+    "l3_tasks":  [
+                     "Step 1 (pull reviewed branch): git fetch origin dev/r7-trunk; git checkout dev/r7-trunk; git pull --ff-only origin dev/r7-trunk",
+                     "Step 2 (FULL compile required — inner_5280 map/court/overview and Panorama winter.{xml,css,js} changed, do NOT reuse enlarged_9000 manifest): powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId r7-pkg7-forensic-recovery -GeometryProfile inner_5280 -DotaRoot \"D:\\SteamLibrary\\steamapps\\common\\dota 2 beta\"",
+                     "Step 3 (atomic local install with full validators & Guard 2): powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestFile handoff/requests/r7-pkg7-forensic-recovery.json -BuildManifest handoff/builds/r7-pkg7-forensic-recovery.build.json -DotaRoot \"D:\\SteamLibrary\\steamapps\\common\\dota 2 beta\"",
+                     "Step 4 (optional batched L3 catalog re-export for default_item ItemDefs of Clockwerk/Tinker/Ursa/Hoodwink/Meepo/Tiny/Bloodseeker/DP + Chen/Void/EarthSpirit portraits): powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoot \"D:\\SteamLibrary\\steamapps\\common\\dota 2 beta\" -OutDir local_vpk_cache/auto-7052"
+                 ],
+    "created_utc":  "2026-12-26T16:13:00.0000000Z",
+    "geometry_profile":  "inner_5280"
+}

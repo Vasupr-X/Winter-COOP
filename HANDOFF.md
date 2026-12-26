@@ -1,60 +1,64 @@
 # Winter Coop — Актуальная точка передачи (`dev/r7-trunk`)
 
 - **Единая рабочая основа (`ACTIVE_BASE`):** `dev/r7-trunk` (`main` не изменялся, остаётся на `f38d2b796445f9e38dc33f10aef3b407de8aa69d`).
-- **Единый накопительный проверенный игровой пакет (`Playtest Package 4 + Package 5 + Package 6 + Package 6.1`, `reviewed_commit_sha`):** `af65ad1771fa8e1f8fae05673e99a5573d625d31` (`af65ad1`, tree `75f29f16c245f2bdabaa8c696698bab7f9320a92`) — закрывает `BLOCKED_VALIDATOR_EXCEPTION` (`Set-StrictMode`), добавляет честное повторное использование уже скомпилированных артефактов (`-ReuseManifest` / `reused_from`) и устраняет выявленные в L3 дефекты ресурсов Старого Года и Brewmaster **без изменения ни одного входа компиляции карты/текстур/Panorama** относительно `080b7db`. Одобрен двумя независимыми read-only Red-Team аудиторами (**`APPROVE_FOR_PLAYTEST`**, 0 `CRITICAL`, 0 `MAJOR`).
-  - **Честная маркировка семейства ревью:** `review_family = SAME_FAMILY_FALLBACK` для дельты Package 6 + 6.1 (`claude-opus-5-5-high` и `claude-sonnet-5-5-high` вернули `RESOURCE_EXHAUSTED (429): Third-party quota reached`, сброс ~157 ч); базовая часть `Package 4 + Package 5` (`49e3f07`) внутри этого же накопительного пакета ранее прошла межмодельное ревью **`CROSS_FAMILY_CLAUDE` (`claude-opus-5-5-high`)**.
-  - **ВАЖНО (сохранение уже скомпилированных артефактов Codex):** реальная компиляция на `080b7db` уже успешно выполнена (`ProbeOnly PASS`, карта 67 ресурсов, `winter_coliseum.vpk` SHA-256 `8C2480FB8C9B0975A8C9103BD681C3E436C841658A4CBDEAD5BEC6BA67EFAEAF`, материалы/текстуры `PASS`, Panorama `4/4`, 9 артефактов). Между `080b7db` и `af65ad1` **0 изменений** в карте, текстурах, `map-generator/` и Panorama — **повторная компиляция `resourcecompiler.exe` НЕ требуется**, используется `-ReuseManifest`!
-  - Отчёт ревью: [handoff/reviews/r7-pkg4-pkg5-pkg6-pkg61-cumulative.json](handoff/reviews/r7-pkg4-pkg5-pkg6-pkg61-cumulative.json) | [handoff/reviews/r7-pkg4-pkg5-pkg6-pkg61-cumulative.md](handoff/reviews/r7-pkg4-pkg5-pkg6-pkg61-cumulative.md)
-  - Единый батчевый запрос для Codex: [handoff/requests/r7-pkg4-pkg5-pkg6-pkg61-cumulative.json](handoff/requests/r7-pkg4-pkg5-pkg6-pkg61-cumulative.json)
-  - Нормативные решения Package 6 / 6.1: [Winter_Coop_Knowledge_Base.md](Winter_Coop_Knowledge_Base.md) (**§17.10–§17.11**)
-  - Полный чек-лист авторской приёмки L4 (Package 5 + 6 + 6.1): [docs/PLAYTHROUGH_GUIDE_R7.md](docs/PLAYTHROUGH_GUIDE_R7.md) (**§7–§9**)
+- **Проверенный игровой коммит (`Playtest Package 7 — Forensic Recovery`, `reviewed_commit_sha`):** `d45ae2a2f8901edbe37ea3da04f5a568f9cae112` (tree `9fee89f7c610e872bc4cb6911aed72cff0eb76a3`).
+  - Одобрен двумя независимыми read-only геймдизайн-ревьюерами (`wc-reviewer` Stream A + Stream B): **`APPROVE_FOR_PLAYTEST`** (0 `CRITICAL`, 0 `MAJOR` после исправления и перепроверки всех 10 выявленных в раунде 1 замечаний).
+  - **Честная маркировка семейства ревью:** `review_family = SAME_FAMILY_FALLBACK` (сторонние модели Claude по-прежнему возвращают HTTP `429 RESOURCE_EXHAUSTED`).
+  - **ВАЖНО (нужна ПОЛНАЯ перекомпиляция карты и Panorama!):** изменены входы компиляции (`winter_coliseum.vmap` перешёл на утверждённый профиль `inner_5280` `11×11×480 = 5280×5280`, обновлены `court.tga`, `winter_coliseum.tga` и `panorama/*/winter.{xml,css,js}`). **Не использовать `-ReuseManifest` от `enlarged_9000`!**
+  - Отчёт ревью: [handoff/reviews/r7-pkg7-forensic-recovery.json](handoff/reviews/r7-pkg7-forensic-recovery.json) | [handoff/reviews/r7-pkg7-forensic-recovery.md](handoff/reviews/r7-pkg7-forensic-recovery.md)
+  - Единый батчевый запрос для Codex: [handoff/requests/r7-pkg7-forensic-recovery.json](handoff/requests/r7-pkg7-forensic-recovery.json)
+  - Внешние технические находки (Valve/ModDota/GitHub/CustomGames.ru): [docs/technical-findings/hero-polish-and-pudge-ai-findings.md](docs/technical-findings/hero-polish-and-pudge-ai-findings.md)
 
-## Сводка верификации накопительного пакета `af65ad1` (строгое разделение уровней)
-- **`L1_STATIC`:** `PASS` (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`, 200 Lua, 5 KV, `L1_MODIFIER_API_CONTRACT`: 122/243; теперь с явным `Set-StrictMode -Version Latest`).
-- **`L2_MOCK_LUA`:** `PASS` (`0 FAIL, 1 WARN [pre-existing 7 legacy shared wrappers], 88 PASS`, 226 действий `WinterTestTools`, 30 Client-VM модификаторов).
-- **Инфраструктурные и интегрированные наборы:**
-  - `tools/verify_vmap_geometry.ps1 -ExpectedProfile enlarged_9000`: **`PASS`** (49 плит `1216×1216`, `±7800`, `aaa4666_snow_nav_backing=4`, `black_abyss_slabs=5`).
-  - `tools/test_validators.ps1`: **`0 FAIL, 14 PASS`** (включая `strictmode_empty_single_multi_selections` на 0/1/2+ FAIL под унаследованным `Set-StrictMode -Version Latest`).
-  - `tools/test_installer.ps1`: **`0 FAIL, 39 PASS`** (включая сквозной E2E-тест `proto_reg9_integrated_real_validator_via_process_handoff` с реальными `run_validators.ps1` + `validate_kv_and_static.ps1` через `process_handoff.ps1` до `COMMITTED`, `proto_reg10_reuse_manifest_honest_provenance_and_guards` и AST CLI-сканер `violations=0`).
-  - `tools/test_catalog_exporter.ps1`: **`0 FAIL, 14 PASS`**.
-- **`L3_ENGINE_TECH`:** `PARTIAL_COMPILE_PASS_PENDING_INSTALL` (реальная компиляция карты 67 ресурсов + Panorama 4/4 уже выполнена Codex на `080b7db`; осталось перепривязать 9 артефактов через `-ReuseManifest` и завершить атомарную установку `process_handoff.ps1`).
-- **`L4_AUTHOR_PLAYTEST`:** `PENDING` (исключительно ручная игровая приёмка владельца по `docs/PLAYTHROUGH_GUIDE_R7.md` §7–§9).
+## Сводка верификации `d45ae2a` (строгое разделение 4 уровней)
+- **`VMAP Geometry` (`tools/verify_vmap_geometry.ps1 -ExpectedProfile inner_5280`):** **`PASS`** (`121` плита `480×480`, `±2640`, `±6144`, `rim_rockwall=4`, `aaa4666_snow_nav_backing=4`, `black_abyss_slabs=5`, `overview=(-6144, 6144, scale=12.0)`).
+- **`L1_STATIC`:** **`PASS`** (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`, 204 Lua, 5 KV, `L1_MODIFIER_API_CONTRACT`: 124 модификатора / 246 записей).
+- **`L2_MOCK_LUA`:** **`PASS`** (`0 FAIL, 1 WARN [pre-existing 7 legacy wrappers], 89 PASS`, 32/32 Client-VM модификатора, 226 действий `WinterTestTools`).
+- **Дополнительные наборы:** `test_catalog_exporter.ps1` (`0 FAIL, 15 PASS`), `test_validators.ps1` (`0 FAIL, 14 PASS`), `test_installer.ps1` (`0 FAIL`).
+- **`L3_ENGINE_TECH`:** `PENDING` (полная компиляция `inner_5280` + Panorama + атомарная установка + точечные проверки ниже).
+- **`L4_AUTHOR_PLAYTEST`:** `PENDING` (исключительно ручная игровая приёмка владельца; ни один визуальный/игровой дефект не объявляется закрытым до L4).
 
 ---
 
-## Финальные исправления (`cef3138..af65ad1`)
+## Что исправлено в `d45ae2a` (относительно `af65ad1`)
 
-1. **`BLOCKED_VALIDATOR_EXCEPTION` и аудит цепочки установки (`tools/validate_kv_and_static.ps1`, `tools/run_validators.ps1`):**
-   - Явно включён `Set-StrictMode -Version Latest`; все выборки перед `.Count` обёрнуты в `@(...)` (строки 259, 261, 265, 280, 305–306, 313, 320, 484, 529, 612–614, 642, 747–749); проверены `install_local.ps1`, `process_handoff.ps1`, `local_build_contract.ps1`, `build_local_artifacts.ps1`, `verify_vmap_geometry.ps1`.
-2. **Честное повторное использование скомпилированных артефактов (`tools/local_build_contract.ps1`, `tools/build_local_artifacts.ps1` `-ReuseManifest`):**
-   - Проверяет предка (`080b7db`), дерево, **нулевой `git diff`** по всем 20 входам компиляции, точный SHA-256 всех 20 исходников и 9 артефактов на диске, перепрогоняет `verify_vmap_geometry.ps1` и выпускает новый манифест с записью `reused_from` (без подделки SHA, без ослабления Guard 2, без цепочечного reuse).
-3. **Косметика и поза Старого Года (`winter/old_year.lua`, `check_pkg6_oldyear_kringle.lua`, `check_pkg5_oldyear.lua`):**
-   - Все 6 путей King Kringle исправлены на реальный каталог Valve `models/items/wraith_king/frostivus_wraith_king/` (`armor_refit`, `arms_refit`, `back`, `head`, `shoulder`, `sword`); записаны подтверждённые `ItemDef` (`24202/24229/24230/24231/24282/24300`, бандл `24317`); включена подтверждённая игровая последовательность `sitSequence = "wk_taunt_throne"` (с `ResetSequence` и фолбэком `ACT_DOTA_TAUNT`); частица `frostivus_wraith_king_ambient.vpcf` привязана к `attach_weapon` через `SetParticleControlEnt`.
-4. **Ресурсы Brewmaster (`npc_abilities_custom.txt`, `winter/brewmaster_cyclic.lua`, `winter/modifier_wc_brew_cyclic.lua`, `check_pkg6_brewmaster_r.lua`):**
-   - Заменена отсутствующая иконка `brewmaster_void_astral_pull` → подтверждённая `brewmaster_void_astral_pulse` во всех 3 местах (Panorama-исходники не менялись); неподтверждённый звук `Hero_Brewmaster.Void.Pulse` заменён на подтверждённый нативный `Hero_Brewmaster.Brawler.Cast` (`resource_references.csv:6108`). Все 10 подтверждённых VPCF и механики циклического `R` не менялись.
+1. **Арена `inner_5280` (`11×11×480 = 5280×5280`) и Elder Titan:**
+   - Новый дефолтный профиль `inner_5280` (`121` плита `480×480`, чёткая квадратная граница `±2640`, постоянный обод `240u` с сохранением `aaa4666` и бездны, `±6144`, убран ложный внутренний восьмиугольник, внутренние пропы `hall.lua` вынесены за `±2640`, `detectFromMap()` проверяет `et_tile_5_5` первым).
+   - Темп разрушения ET (`61/121` → Restorative Stomp): убрана `13с` блокировка `bossFree` во время полёта Earth Splitter, ускорен возврат духов (`1350`), `spiritCooldown = 9.0s`, 1-й каст рушит `8/121 = 6.6%` (без уничтожения всей арены), порог `61/121` достигается за `~80–87с` (проверено на 5 сидах `BossAI`).
+   - **Earth Splitter:** нативные параметры Valve KV (`315u` радиус / `630` ширина, `2400` длина, `2.7182` задержка, разбиение `radial_fissure` на сегменты `<= 2400u`, `h:Interrupt()`, плавное стягивание `modifier_wc_et_splitter_pull` с защитой от падения `modifier_wc_et_fall`, `ReleaseParticleIndex` без обрыва взрыва).
+2. **Treant Protector:** исправлены `isValid` для Lua-таблиц, `groundPos` с `z = 256`, фолбэк `CanFindPath`, отложенная привязка `pendingGridBind` без дублей и фантомных `entity=nil`, защита от самоудаления на 1-м кадре и добавлен профиль лабиринта `inner_5280` (`160` деревьев, поляна `500u`, коридоры, энты `treant_cis.vmdl`, зачарованные `frostivus_tree.vmdl`).
+3. **Централизованный `addon_init.lua` + `winter/link_modifiers.lua` и Brewmaster `Thunder Clap`:**
+   - Все 41 автономный Client-VM модификатор линкуются через `addon_init.lua` (Server + Client VM) и повторно в `Activate()`.
+   - `modifier_wc_walrus_launch` переведён на `LUA_MODIFIER_MOTION_VERTICAL`, исправлено досрочное уничтожение `modifier_wc_walrus_kick`, обёрнут `o:OnSpellStart()` с явным фолбэком урона + `modifier_brewmaster_thunder_clap` + `Hero_Brewmaster.ThunderClap`, добавлены `tusk_walruspunch_tgt.vpcf` / `tusk_walruskick_tgt.vpcf` и диагностика.
+4. **Drow Ranger:** кастомный `ability_lua` `wc_drow_slide_multishot` (`2.5с`, управление живым курсором через `pack.lua` `wc_cursor` без конфликта с Techies, скольжение в `-aimDir`, нативные `drow_multishot_proj_linear_proj.vpcf`, Frost Arrows, сохранено непрокание 500% Marksmanship); восстановлены полноценные нативные `tusk_ice_shards_{projectile,ground_burst,model,base,crystal}.vpcf` по всем 23 сегментам П-стены (удалён вредный лимит `<=16`).
+5. **Lich:** полностью удалены верхние плашки `#VitalManaBar`/`#VitalManaCosts`; встроено изменение штатного `#health_mana` на месте (синяя полоса, скрытие маны, чистый откат) + динамическая стоимость от **MAX** жизненной маны прямо на `#Ability0..5 -> #ManaCost` (кэш панелей + `isPanelValid` + `abName` + защита `wc_exit`) + 60 FPS синяя надголовная шкала `#LichOverheadBar` (с `MODIFIER_STATE_NO_HEALTH_BAR`, защитой `lichHudGen` и поддержкой союзников); единый `ExecuteOrderFilter` (включая `VECTOR_TARGET_POSITION`, без блокировки автокаста/призывов); орбита переведена на композитный `lich_chain_frost.vpcf` + `lich_chain_frost_frostbound_marker.vpcf`.
+6. **Bounty Hunter:** `bounty_hunter_suriken_toss.vpcf` (`bVisibleToEnemies=true`, `Z+80` на thinker-отскоке), чистый нативный `Track` (`track_shield` сверху + `PATTACH_POINT_FOLLOW` `track_trail`), 3 независимых модификатора ядов (`20% ATK/s` `OnIntervalThink` + `venomancer_poison_debuff.vpcf`; `-15% MS` & `-15 AS` + `lich_slowed_cold.vpcf`; `+10% dmg` + `bane_enfeeble.vpcf`, работают и на манекене `npc_wc_practice`), компактные 3 круглые сферы Invoker `36×36px` вместо 520px карточки.
+7. **AA, Enigma, Комната духов, Io, Batrider:** удалён лишний трассер `ice_blast_initial` у AA; у Enigma `CreateModifierThinker` + ручной фолбэк движения + `CP0/1/2` Black Hole + единый `effectivePullRadius` 1:1 + слияние от `>=5` пар (`>=10` эйдолонов, `1.4с` ≈ `7с` непрерывного притяжения, без ре-слияния тира 2); плавная орбита `The Calling` (спавн на дуге, без телепортации) + `Spirit Siphon` с `PATTACH_POINT_FOLLOW` и `CP5`; сохранность голубого портала Io (`2.8с` бесшовное обновление без `CP1=110`); у Batrider убраны 7 водных пропов `puddles_goodside_00.vmdl` и спам `oilSpot`, снижена высота полёта до `420`, полные `batrider_flamebreak.vpcf` бомбы и положительный `CP1` маркера.
+8. **Модели, экипировка, портреты и каталог:** нативный `Creature.AttachWearables` по образцу ET подключён всем 6 боссам/Старому Году (`elder_titan`, `old_year` King Kringle без дублирующих `prop_dynamic`, `treant`, `aa`, `jakiro`, `razor`); экипированы 6 модульных врагов (`clockwerk`, `tinker`, `ursa`, `hoodwink`, `meepo`, `tiny` + `tiny_tree`), зеркальные копии (`mirror_copies.lua`) и дуэли (`duels.lua`); `wardrobe.lua` переведён на `dota_item_wearable` (с защитой в `strip(h)`); расширен `filter_manifest.json` (`enemy_hero_refs`, `treant_cis.vmdl`, 75+ ассетов и 11 VPCF) + `export_dota2_catalog.ps1`.
 
 ---
 
-## Точная последовательность действий для Codex (продолжение установки с сохранёнными артефактами)
+## Точная последовательность действий для Codex (единый батч L3)
 
-> **Повторно запускать `node frost/overview/build` и `resourcecompiler.exe` НЕ нужно:** между `080b7db` и `af65ad1` 0 изменений во входах карты/текстур/Panorama; все 9 уже скомпилированных артефактов на диске Codex (включая `winter_coliseum.vpk` SHA-256 `8C2480FB8C9B0975A8C9103BD681C3E436C841658A4CBDEAD5BEC6BA67EFAEAF`) безопасно перепривязываются через `-ReuseManifest`.
+> **Повторное использование `-ReuseManifest` от `080b7db` ЗАПРЕЩЕНО:** изменены карта (`inner_5280`), текстуры `court.tga` / `winter_coliseum.tga` и Panorama `winter.{xml,css,js}`. Выполняется одна полная компиляция и установка.
 
-1. **Подтянуть опубликованные коммиты (9 скомпилированных артефактов и исходный `handoff/builds/*.build.json` на диске останутся нетронутыми):**
+1. **Подтянуть опубликованный `dev/r7-trunk`:**
    ```powershell
    git fetch origin dev/r7-trunk
    git checkout dev/r7-trunk
    git pull --ff-only origin dev/r7-trunk
    ```
-2. **Выпустить проверенный манифест повторного использования (сохраняя исходный манифест `080b7db` нетронутым):**
+2. **Выполнить полную локальную компиляцию (`inner_5280` + Panorama):**
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId r7-pkg4-pkg5-pkg6-pkg61-cumulative -GeometryProfile enlarged_9000 -ReuseManifest handoff/builds/r7-pkg4-pkg5-pkg6-pkg61-cumulative.build.json -OutManifest handoff/builds/r7-pkg4-pkg5-pkg6-pkg61-cumulative.reused.build.json
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId r7-pkg7-forensic-recovery -GeometryProfile inner_5280 -DotaRoot "D:\SteamLibrary\steamapps\common\dota 2 beta"
    ```
-3. **Выполнить полную атомарную установку через `process_handoff.ps1` (без `-AllowSyntheticManifestForTest`):**
+3. **Выполнить полную атомарную установку через `process_handoff.ps1`:**
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestFile handoff/requests/r7-pkg4-pkg5-pkg6-pkg61-cumulative.json -BuildManifest handoff/builds/r7-pkg4-pkg5-pkg6-pkg61-cumulative.reused.build.json -DotaRoot "D:\SteamLibrary\steamapps\common\dota 2 beta"
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestFile handoff/requests/r7-pkg7-forensic-recovery.json -BuildManifest handoff/builds/r7-pkg7-forensic-recovery.build.json -DotaRoot "D:\SteamLibrary\steamapps\common\dota 2 beta"
    ```
-   Ожидаемый результат: `run_validators.ps1` под унаследованным `Set-StrictMode -Version Latest` → `PASS`, Guard 2 (`reused_from` + `winter_coliseum.vpk` SHA-256 `8C2480FB...`) → `PASS`, `install_local.ps1` → `[STATUS] COMMITTED`, запись `handoff/results/r7-pkg4-pkg5-pkg6-pkg61-cumulative.result.json`.
-
-## Ключевые документы
-- [AGENTS.md](AGENTS.md) | [docs/QUALITY_PROCESS.md](docs/QUALITY_PROCESS.md) | [docs/SPEC_MATRIX_R7.md](docs/SPEC_MATRIX_R7.md) | [docs/PACKAGE_5_DESIGN_AND_GEOMETRY.md](docs/PACKAGE_5_DESIGN_AND_GEOMETRY.md) | [docs/PLAYTHROUGH_GUIDE_R7.md](docs/PLAYTHROUGH_GUIDE_R7.md)
-- [Winter_Coop_Knowledge_Base.md](Winter_Coop_Knowledge_Base.md) (§17.9–§17.11) | [handoff/reviews/r7-pkg4-pkg5-pkg6-pkg61-cumulative.md](handoff/reviews/r7-pkg4-pkg5-pkg6-pkg61-cumulative.md)
+4. **Опционально (в тот же заход, для будущего перевода 6 обычных модульных врагов на KV `AttachWearables` и снятия недостающих портретов):**
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoot "D:\SteamLibrary\steamapps\common\dota 2 beta" -OutDir local_vpk_cache/auto-7052
+   ```
+5. **Точечный L3-контроль `UNVERIFIED_L3` (см. §3 [handoff/reviews/r7-pkg7-forensic-recovery.md](handoff/reviews/r7-pkg7-forensic-recovery.md)):**
+   - Проверить проходимость `GridNav` вдоль `±2640` / `±2672` после компиляции `inner_5280`.
+   - Если владелец зафиксирует замечания по конкретным частицам или `#health_mana`/`#Ability0..5`/портретам в L4 — снять точные CP нужных `.vpcf_c` в Particle Editor или логи `[WC][Treant]` / `[WC][Brewmaster]` из `-condebug`.
