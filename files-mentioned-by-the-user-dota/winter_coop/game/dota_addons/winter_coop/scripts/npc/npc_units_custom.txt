@@ -918,7 +918,7 @@
  {
   "BaseClass" "npc_dota_creature"
   "Model" "models/creeps/neutral_creeps/n_creep_ogre_lrg/n_creep_ogre_lrg.vmdl"
-  "SoundSet" "n_creep_Ranged"
+  "SoundSet" "n_creep_Melee"
   "ModelScale" "2.05"
   "Level" "15"
   "StatusHealth" "10500"

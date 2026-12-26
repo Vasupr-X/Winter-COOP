@@ -279,9 +279,7 @@ function B.mix(m,n)
  table.insert(m.mix,n)
 end
 local function applyPoisonMod(u,caster,a,modName,countVal,extraKv)
- local existing=u.FindModifierByName and u:FindModifierByName(modName)
- local prevStacks=(existing and existing.GetStackCount and tonumber(existing:GetStackCount())) or 0
- local stacks=math.max(prevStacks,countVal)
+ local stacks=math.max(0,math.floor(tonumber(countVal) or 0))
  local kv={duration=4.0,stacks=stacks}
  if extraKv then for k,v in pairs(extraKv) do kv[k]=v end end
  local mod=u:AddNewModifier(caster,a,modName,kv)
@@ -293,7 +291,7 @@ local function jin(m,u,a)
  if m.on[2]~=1 or not X.live(u) then return end
  local count={0,0,0}
  for _,i in ipairs(B.getMix(m)) do count[i]=count[i]+1 end
- -- Preserve higher existing stacks on mix switch so switching from e.g. 3x DoT to 1x DoT+2x Slow never downgrades an active debuff.
+ -- Apply each poison color in the active 3-slot mix with its exact current count (never inflates past the 3-slot cap).
  if count[1]>0 then
   local avgAtk=(m.h.GetAverageTrueAttackDamage and m.h:GetAverageTrueAttackDamage(u)) or 0
   local dmgPerStack=(tonumber(avgAtk) or 0)*0.20
@@ -443,9 +441,9 @@ local function fly(a,m,from,target,visited,isBounce,originPos)
  elseif CreateModifierThinker or CreateUnitByName then
   local anchorPos=startPos+Vector(0,0,80)
   local aEnt
-  -- UNVERIFIED_L3: CreateModifierThinker with nil modifier name gives an engine-timed 8s safety net; falls back to CreateUnitByName if unavailable or rejected.
+  -- UNVERIFIED_L3: CreateModifierThinker with built-in "modifier_kill" gives an engine-timed 8s safety net; falls back to CreateUnitByName if unavailable or rejected.
   if CreateModifierThinker then
-   local okT,tEnt=pcall(CreateModifierThinker,h,a,nil,{duration=8.0},anchorPos,h:GetTeamNumber(),false)
+   local okT,tEnt=pcall(CreateModifierThinker,h,a,"modifier_kill",{duration=8.0},anchorPos,h:GetTeamNumber(),false)
    if okT and X.valid(tEnt) then aEnt=tEnt end
   end
   if not aEnt and CreateUnitByName then

@@ -672,6 +672,7 @@ end
 
 function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
  if not st or not isAlive(st.boss) then return false end
+ if st.sweeping then return false end
  local origin = st.boss:GetAbsOrigin()
  local baseAng = targetPos and math.atan2((targetPos.y or 0) - origin.y, (targetPos.x or 0) - origin.x) or 0
  local startAng = baseAng - Jakiro.CFG.dualBreathArcRad * 0.5
@@ -756,71 +757,84 @@ function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
  mgr:trackTimer(function() finishSweep("aborted") end)
 
  Driver.think(mgr, st, DoUniqueString("jakiro_sweep"), function()
-  if not active or not isAlive(st.boss) then
-   finishSweep("boss_died")
-   return nil
-  end
-  local now = GameRules:GetGameTime()
-  if not sweepStartedAt then
-   sweepStartedAt = now
-   clearTelegraphs("windup_complete")
-   if st.boss.EmitSound then st.boss:EmitSound(Jakiro.ASSETS.soundBreath) end
-  end
-  local frac = (now - sweepStartedAt) / Jakiro.CFG.dualBreathDuration
-  if frac > 1 then
-   finishSweep("complete")
-   return nil
-  end
-  local ang = startAng + Jakiro.CFG.dualBreathArcRad * frac
-  local dir = Vector(math.cos(ang), math.sin(ang), 0)
-  local side = Vector(-dir.y, dir.x, 0) * 24
-  local curOrigin = st.boss:GetAbsOrigin()
-  -- Fire head uses attach_attack1, Ice head uses attach_attack2 (fallback to offset muzzle).
-  local mouthFire = getHeadOrigin(st.boss, "attach_attack1", side)
-  local mouthIce = getHeadOrigin(st.boss, "attach_attack2", Vector(-side.x, -side.y, 0))
-  local tip = curOrigin + dir * Jakiro.CFG.dualBreathRange
-  if st.boss.FaceTowards then st.boss:FaceTowards(tip) end
-  if not fireBeam then
-   fireBeam = trailFx(mgr, st, Jakiro.ASSETS.breathFx, mouthFire, tip + side, Jakiro.CFG.dualBreathDuration)
-  elseif st.effects and st.effects[fireBeam] and ParticleManager then
-   ParticleManager:SetParticleControl(fireBeam, 0, mouthFire)
-   ParticleManager:SetParticleControl(fireBeam, 1, tip + side)
-  end
-  if not iceBeam then
-   iceBeam = trailFx(mgr, st, Jakiro.ASSETS.breathIceFx, mouthIce, tip - side, Jakiro.CFG.dualBreathDuration)
-  elseif st.effects and st.effects[iceBeam] and ParticleManager then
-   ParticleManager:SetParticleControl(iceBeam, 0, mouthIce)
-   ParticleManager:SetParticleControl(iceBeam, 1, tip - side)
-  end
-  for _, h in ipairs(collectTargets(mgr)) do
-   local hPos = h:GetAbsOrigin()
-   local rel = hPos - curOrigin
-   rel.z = 0
-   local dist = rel:Length2D()
-   if dist > 1 and dist <= Jakiro.CFG.dualBreathRange then
-    local dot = (rel.x * dir.x + rel.y * dir.y) / dist
-    if dot >= minDot then
-     Driver.damage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.dualBreathDps * 0.2, damage_type = DAMAGE_TYPE_MAGICAL })
-     if h.AddNewModifier then
-      h:AddNewModifier(st.boss, nil, "modifier_wc_jakiro_dual_breath_burn", {
-       duration = Jakiro.CFG.dualBreathBurnDur,
-       dps = Jakiro.CFG.dualBreathBurnDps,
-      })
-      h:AddNewModifier(st.boss, nil, "modifier_wc_jakiro_dual_breath_slow", {
-       duration = Jakiro.CFG.dualBreathSlowDur,
-       ms_slow = Jakiro.CFG.dualBreathSlowPct,
-      })
-     end
-     if ParticleManager then
-      local fx = ParticleManager:CreateParticle(Jakiro.ASSETS.liquidFireImpactFx, PATTACH_ABSORIGIN_FOLLOW, h)
-      ParticleManager:SetParticleControl(fx, 0, hPos)
-      ParticleManager:SetParticleControl(fx, 1, Vector(90, 1, 1))
-      ParticleManager:ReleaseParticleIndex(fx)
+  local ok, res = pcall(function()
+   if not active or not isAlive(st.boss) then
+    finishSweep("boss_died")
+    return nil
+   end
+   local now = GameRules:GetGameTime()
+   if not sweepStartedAt then
+    sweepStartedAt = now
+    clearTelegraphs("windup_complete")
+    if st.boss.EmitSound then st.boss:EmitSound(Jakiro.ASSETS.soundBreath) end
+   end
+   local frac = (now - sweepStartedAt) / Jakiro.CFG.dualBreathDuration
+   if frac > 1 then
+    finishSweep("complete")
+    return nil
+   end
+   local ang = startAng + Jakiro.CFG.dualBreathArcRad * frac
+   local dir = Vector(math.cos(ang), math.sin(ang), 0)
+   local side = Vector(-dir.y, dir.x, 0) * 24
+   local curOrigin = st.boss:GetAbsOrigin()
+   -- Fire head uses attach_attack1, Ice head uses attach_attack2 (fallback to offset muzzle).
+   local mouthFire = getHeadOrigin(st.boss, "attach_attack1", side)
+   local mouthIce = getHeadOrigin(st.boss, "attach_attack2", Vector(-side.x, -side.y, 0))
+   local tip = curOrigin + dir * Jakiro.CFG.dualBreathRange
+   if st.boss.FaceTowards then st.boss:FaceTowards(tip) end
+   if not fireBeam then
+    fireBeam = trailFx(mgr, st, Jakiro.ASSETS.breathFx, mouthFire, tip + side, Jakiro.CFG.dualBreathDuration)
+   elseif st.effects and st.effects[fireBeam] and ParticleManager then
+    ParticleManager:SetParticleControl(fireBeam, 0, mouthFire)
+    ParticleManager:SetParticleControl(fireBeam, 1, tip + side)
+   end
+   if not iceBeam then
+    iceBeam = trailFx(mgr, st, Jakiro.ASSETS.breathIceFx, mouthIce, tip - side, Jakiro.CFG.dualBreathDuration)
+   elseif st.effects and st.effects[iceBeam] and ParticleManager then
+    ParticleManager:SetParticleControl(iceBeam, 0, mouthIce)
+    ParticleManager:SetParticleControl(iceBeam, 1, tip - side)
+   end
+   for _, h in ipairs(collectTargets(mgr)) do
+    if not isAlive(st.boss) then
+     finishSweep("boss_died")
+     return nil
+    end
+    local hPos = h:GetAbsOrigin()
+    local rel = hPos - curOrigin
+    rel.z = 0
+    local dist = rel:Length2D()
+    if dist > 1 and dist <= Jakiro.CFG.dualBreathRange then
+     local dot = (rel.x * dir.x + rel.y * dir.y) / dist
+     if dot >= minDot then
+      Driver.damage({ victim = h, attacker = st.boss, damage = Jakiro.CFG.dualBreathDps * 0.2, damage_type = DAMAGE_TYPE_MAGICAL })
+      if isAlive(h) then
+       if h.AddNewModifier then
+        h:AddNewModifier(st.boss, nil, "modifier_wc_jakiro_dual_breath_burn", {
+         duration = Jakiro.CFG.dualBreathBurnDur,
+         dps = Jakiro.CFG.dualBreathBurnDps,
+        })
+        h:AddNewModifier(st.boss, nil, "modifier_wc_jakiro_dual_breath_slow", {
+         duration = Jakiro.CFG.dualBreathSlowDur,
+         ms_slow = Jakiro.CFG.dualBreathSlowPct,
+        })
+       end
+       if ParticleManager then
+        local fx = ParticleManager:CreateParticle(Jakiro.ASSETS.liquidFireImpactFx, PATTACH_ABSORIGIN_FOLLOW, h)
+        ParticleManager:SetParticleControl(fx, 0, hPos)
+        ParticleManager:SetParticleControl(fx, 1, Vector(90, 1, 1))
+        ParticleManager:ReleaseParticleIndex(fx)
+       end
+      end
      end
     end
    end
+   return 0.2
+  end)
+  if not ok then
+   finishSweep("error")
+   error(res, 0)
   end
-  return 0.2
+  return res
  end, windup)
  Trace.log("boss", 2, "JAKIRO_DUAL_BREATH_SWEEP", "arc=" .. tostring(Jakiro.CFG.dualBreathArcRad), "windup=" .. tostring(windup))
  return true

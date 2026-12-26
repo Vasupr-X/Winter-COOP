@@ -107,7 +107,6 @@ return {
   fissureModel="models/props_debris/riveredge_rocks_small001_snow.vmdl",
 
   -- Particles (verify earthshaker_fissure / pugna_life_drain / ogre_magi_frost_armor in local Dota 2)
-  pushEdge="particles/units/heroes/hero_wisp/wisp_tether.vpcf",
   ring="particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
   slam="particles/units/heroes/hero_centaur/centaur_warstomp.vpcf",
   rockTrail="particles/units/heroes/hero_primal_beast/primal_beast_rock_throw.vpcf",

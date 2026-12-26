@@ -35,6 +35,13 @@ local function attachTrackedFx(mod, path, useOverhead)
  end
 end
 
+local function applyStacks(mod, kv)
+ if kv and tonumber(kv.stacks) ~= nil and mod.SetStackCount then
+  local nextStacks = math.max(0, math.floor(tonumber(kv.stacks)))
+  mod:SetStackCount(nextStacks)
+ end
+end
+
 local function destroyTrackedFx(mod)
  if not IsServer() then return end
  local fx = mod._wcFx
@@ -70,11 +77,7 @@ function modifier_wc_poison_dot:OnCreated(kv)
    and self._caster:GetAverageTrueAttackDamage(parent) or 0
   self._dmgPerStack = (tonumber(atk) or 0) * 0.20
  end
- if kv and tonumber(kv.stacks) and self.SetStackCount then
-  local prevStacks = (self.GetStackCount and tonumber(self:GetStackCount())) or 0
-  local nextStacks = math.max(0, math.floor(tonumber(kv.stacks)))
-  self:SetStackCount(math.max(prevStacks, nextStacks))
- end
+ applyStacks(self, kv)
  -- UNVERIFIED_L3: PATTACH_POINT_FOLLOW + attach_hitloc for venomancer_poison_debuff.vpcf (vpk_paths.txt:101508).
  attachTrackedFx(self, FX_POISON_DOT, false)
  self._thinkActive = true
@@ -98,11 +101,7 @@ function modifier_wc_poison_dot:OnRefresh(kv)
    self._dmgPerStack = tonumber(atk) * 0.20
   end
  end
- if kv and tonumber(kv.stacks) and self.SetStackCount then
-  local prevStacks = (self.GetStackCount and tonumber(self:GetStackCount())) or 0
-  local nextStacks = math.max(0, math.floor(tonumber(kv.stacks)))
-  self:SetStackCount(math.max(prevStacks, nextStacks))
- end
+ applyStacks(self, kv)
  if not self._thinkActive and self.StartIntervalThink then
   self._thinkActive = true
   self:StartIntervalThink(1.0)
@@ -178,10 +177,16 @@ function modifier_wc_poison_slow:GetModifierAttackSpeedBonus_Constant()
  return -15 * stacks
 end
 
-function modifier_wc_poison_slow:OnCreated()
+function modifier_wc_poison_slow:OnCreated(kv)
  if not IsServer() then return end
+ applyStacks(self, kv)
  -- UNVERIFIED_L3: PATTACH_POINT_FOLLOW + attach_hitloc for lich_slowed_cold.vpcf (vpk_paths.txt:91403).
  attachTrackedFx(self, FX_POISON_SLOW, false)
+end
+
+function modifier_wc_poison_slow:OnRefresh(kv)
+ if not IsServer() then return end
+ applyStacks(self, kv)
 end
 
 function modifier_wc_poison_slow:OnDestroy()
@@ -212,10 +217,16 @@ function modifier_wc_poison_vuln:GetModifierIncomingDamage_Percentage()
  return 10 * stacks
 end
 
-function modifier_wc_poison_vuln:OnCreated()
+function modifier_wc_poison_vuln:OnCreated(kv)
  if not IsServer() then return end
+ applyStacks(self, kv)
  -- UNVERIFIED_L3: PATTACH_OVERHEAD_FOLLOW for bane_enfeeble.vpcf (vpk_paths.txt:82387) separates visually from body DoT/cold FX.
  attachTrackedFx(self, FX_POISON_VULN, true)
+end
+
+function modifier_wc_poison_vuln:OnRefresh(kv)
+ if not IsServer() then return end
+ applyStacks(self, kv)
 end
 
 function modifier_wc_poison_vuln:OnDestroy()

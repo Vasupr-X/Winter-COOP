@@ -22,7 +22,6 @@ Razor.CFG = {
  generatorHp = 1200, -- [П]
  genShieldRadius = 145, -- visible Static Link protection dome radius
  staticLinkBreakBuffer = 250, -- breakDist = zoneRadius() + staticLinkBreakBuffer (scales with enlarged_9000!)
- staticLinkBreakDist = 760, -- legacy fallback reference
  staticLinkDuration = 7.0,
  staticLinkStealPerSec = 24,
  -- Expanding + contracting Plasma Field annulus (KB §2.4.7)
@@ -53,12 +52,12 @@ Razor.ASSETS = {
  soundLink = "Ability.static.start",
  soundGenExplode = "Ability.static.end", -- unverified in local catalog; confirm in L3 VPK check
  soundChainTrigger = "Hero_Razor.Attack", -- unverified in local catalog; confirm in L3 VPK check
- soundChainStrike = "Ability.static.start", -- unverified in local catalog; confirm in L3 VPK check
+ soundChainStrike = "Hero_Razor.Attack", -- one-shot discharge (never looping Ability.static.start on generators!)
 }
 
 local COLOR_FREE = { 255, 195, 110 } -- warm amber: attackable generator
 local COLOR_PROTECTED = { 100, 210, 255 } -- cyan-blue: channeling / protected generator
-local COLOR_OVERLOAD = { 150, 240, 255 } -- brief bright surge flash on N -> N-1
+local COLOR_OVERLOAD = { 255, 245, 160 } -- brief bright surge flash on N -> N-1
 
 local function isAlive(u)
  return u and not u:IsNull() and u:IsAlive()
@@ -100,18 +99,25 @@ local function stopLinkSound(caster)
  if StopSoundOn then pcall(StopSoundOn, Razor.ASSETS.soundLink, caster) end
 end
 
-local function stopRazorSounds(boss)
- if not boss or boss:IsNull() then return end
- for _, snd in ipairs({
+local function stopRazorSounds(boss, generators)
+ local soundList = {
   Razor.ASSETS.soundLink,
   Razor.ASSETS.soundPlasma,
   Razor.ASSETS.soundPlasmaImpact,
   Razor.ASSETS.soundGenExplode,
   Razor.ASSETS.soundChainTrigger,
-  Razor.ASSETS.soundChainStrike,
- }) do
-  if boss.StopSound then pcall(function() boss:StopSound(snd) end) end
-  if StopSoundOn then pcall(StopSoundOn, snd, boss) end
+ }
+ if Razor.ASSETS.soundChainStrike ~= Razor.ASSETS.soundChainTrigger then
+  soundList[#soundList + 1] = Razor.ASSETS.soundChainStrike
+ end
+ if boss and not boss:IsNull() then
+  for _, snd in ipairs(soundList) do
+   if boss.StopSound then pcall(function() boss:StopSound(snd) end) end
+   if StopSoundOn then pcall(StopSoundOn, snd, boss) end
+  end
+ end
+ for _, g in ipairs(generators or {}) do
+  stopLinkSound(g)
  end
 end
 
@@ -459,6 +465,9 @@ function Razor.castSyncedPlasmaField(mgr, st)
  local srcDead = {}
  local outwardHits = {}
  local inwardHits = {}
+ local hazardActivated = {}
+ local lastHazardEmit = {}
+ local prevOutward = true
 
  for i, src in ipairs(sources) do
   outwardHits[i] = {}
@@ -536,64 +545,96 @@ function Razor.castSyncedPlasmaField(mgr, st)
  mgr:trackTimer(function() cancelCast("plasma_aborted") end)
 
  Driver.think(mgr, st, DoUniqueString("razor_plasma"), function()
-  if not active or not isAlive(st.boss) then
-   cancelCast("razor_boss_died")
-   return nil
-  end
-  local elapsed = GameRules:GetGameTime() - now0
-  if elapsed >= expandTime then
-   releaseBusy()
-  end
-  local isOutward = elapsed <= expandTime
-  local frac
-  if isOutward then
-   frac = math.max(0, math.min(1, elapsed / expandTime))
-  else
-   frac = math.max(0, 1 - (elapsed - expandTime) / contractTime)
-  end
-  local aliveUnits = collectTargets(mgr)
-  for i, src in ipairs(sources) do
-   if not srcDead[i] then
-    if not isAlive(src.entity) then
-     killSource(i, "generator_died")
-    else
-     local curR = src.radius * frac
-     local hid = srcHazardByIdx[i]
-     if hid and mgr and mgr.objects and mgr.objects.updateHazard then
-      mgr.objects:updateHazard(hid, { radius = curR, telegraph = false })
-     end
-     local hitSet = isOutward and outwardHits[i] or inwardHits[i]
-     for _, h in ipairs(aliveUnits) do
-      if not hitSet[h] then
-       local hPos = h:GetAbsOrigin()
-       local dist = (hPos - src.pos):Length2D()
-       if math.abs(dist - curR) <= bandHalfWidth then
-        hitSet[h] = true
-        local dmg = Razor.computePlasmaDamage(curR, src.radius, src.isGen)
-        Driver.damage({ victim = h, attacker = st.boss, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
-        if h.AddNewModifier then
-         h:AddNewModifier(st.boss, nil, "modifier_wc_razor_plasma_slow", {
-          duration = Razor.CFG.plasmaSlowDur,
-          ms_slow = Razor.CFG.plasmaSlowPct,
-         })
+  local ok, res = pcall(function()
+   if not active or not isAlive(st.boss) then
+    cancelCast("razor_boss_died")
+    return nil
+   end
+   local elapsed = GameRules:GetGameTime() - now0
+   if elapsed >= expandTime then
+    releaseBusy()
+   end
+   local isOutward = elapsed <= expandTime
+   local phaseFlip = (isOutward ~= prevOutward)
+   local frac
+   if isOutward then
+    frac = math.max(0, math.min(1, elapsed / expandTime))
+   else
+    frac = math.max(0, 1 - (elapsed - expandTime) / contractTime)
+   end
+   local aliveUnits = collectTargets(mgr)
+   local hazardsTbl = mgr and mgr.objects and mgr.objects.hazards
+   for i, src in ipairs(sources) do
+    if not srcDead[i] then
+     if not isAlive(src.entity) then
+      killSource(i, "generator_died")
+     else
+      local curR = src.radius * frac
+      local hid = srcHazardByIdx[i]
+      if hid and mgr and mgr.objects then
+       local hRec = hazardsTbl and hazardsTbl[hid] or nil
+       if hRec then
+        if not hazardActivated[i] or phaseFlip then
+         hazardActivated[i] = true
+         lastHazardEmit[i] = elapsed
+         if mgr.objects.updateHazard then
+          mgr.objects:updateHazard(hid, { radius = curR, telegraph = false })
+         else
+          hRec.radius = curR
+          hRec.telegraph = false
+         end
+        else
+         -- Update live hazard radius silently on intermediate 0.03s ticks to avoid ~300 hazard_updated events/sec.
+         hRec.radius = curR
+         hRec.telegraph = false
         end
-        if ParticleManager then
-         local spark = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_ABSORIGIN_FOLLOW, h)
-         ParticleManager:SetParticleControlEnt(spark, 0, h, PATTACH_POINT_FOLLOW, "attach_hitloc", hPos, true)
-         ParticleManager:ReleaseParticleIndex(spark)
+       elseif mgr.objects.updateHazard then
+        if not hazardActivated[i] or phaseFlip or (elapsed - (lastHazardEmit[i] or -1)) >= 0.30 then
+         hazardActivated[i] = true
+         lastHazardEmit[i] = elapsed
+         mgr.objects:updateHazard(hid, { radius = curR, telegraph = false })
         end
-        if h.EmitSound then h:EmitSound(Razor.ASSETS.soundPlasmaImpact) end
+       end
+      end
+      local hitSet = isOutward and outwardHits[i] or inwardHits[i]
+      for _, h in ipairs(aliveUnits) do
+       if not hitSet[h] then
+        local hPos = h:GetAbsOrigin()
+        local dist = (hPos - src.pos):Length2D()
+        if math.abs(dist - curR) <= bandHalfWidth then
+         hitSet[h] = true
+         local dmg = Razor.computePlasmaDamage(curR, src.radius, src.isGen)
+         Driver.damage({ victim = h, attacker = st.boss, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+         if h.AddNewModifier then
+          h:AddNewModifier(st.boss, nil, "modifier_wc_razor_plasma_slow", {
+           duration = Razor.CFG.plasmaSlowDur,
+           ms_slow = Razor.CFG.plasmaSlowPct,
+          })
+         end
+         if ParticleManager then
+          local spark = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_ABSORIGIN_FOLLOW, h)
+          ParticleManager:SetParticleControlEnt(spark, 0, h, PATTACH_POINT_FOLLOW, "attach_hitloc", hPos, true)
+          ParticleManager:ReleaseParticleIndex(spark)
+         end
+         if h.EmitSound then h:EmitSound(Razor.ASSETS.soundPlasmaImpact) end
+        end
        end
       end
      end
     end
    end
+   prevOutward = isOutward
+   if elapsed >= totalTime then
+    cancelCast("plasma_finished")
+    return nil
+   end
+   return stepDt
+  end)
+  if not ok then
+   cancelCast("plasma_error")
+   error(res, 0)
   end
-  if elapsed >= totalTime then
-   cancelCast("plasma_finished")
-   return nil
-  end
-  return stepDt
+  return res
  end, stepDt)
 
  Trace.log("boss", 2, "RAZOR_PLASMA_FIELD", "sources=" .. #sources, "total=" .. tostring(totalTime))
@@ -825,10 +866,14 @@ function Razor.init()
        return Razor.castStaticLink(mgr, st, hint and hint.target, world)
       end,
       onInterrupt = function()
-       if st.activeLinks and #st.activeLinks > 0 then
-        local rec = st.activeLinks[#st.activeLinks]
-        if rec and rec.endLink then rec.endLink() end
+       if st.activeLinks then
+        for i = #st.activeLinks, 1, -1 do
+         local rec = st.activeLinks[i]
+         st.activeLinks[i] = nil
+         if rec and rec.endLink then rec.endLink() end
+        end
        end
+       st.activeLinkGens = {}
       end,
      },
      {
@@ -880,7 +925,7 @@ function Razor.init()
     st.activeLinks = {}
     st.activeLinkGens = {}
     if st.boss and not st.boss:IsNull() then st.boss.wcBusy = false end
-    stopRazorSounds(st.boss)
+    stopRazorSounds(st.boss, st.generators)
     return
    end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
@@ -914,7 +959,7 @@ function Razor.init()
      st.boss.wcOnAttackLanded = nil
      st.boss.wcBusy = false
     end
-    stopRazorSounds(st.boss)
+    stopRazorSounds(st.boss, st.generators)
     if st.genZoneFx then
      for g, zfx in pairs(st.genZoneFx) do
       if zfx then mgr:releaseParticle(zfx) end

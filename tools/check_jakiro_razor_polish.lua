@@ -700,7 +700,7 @@ test("RAZOR_SHIELD_OVERLOAD_CHAIN_AND_SCALING", function()
  assert(env.hasFx("techies_tazer_explode.vpcf"), "Generator death missing electric explosion burst FX")
  assert(st.overloadCount == 1, "Generator death did not trigger overload surge")
  local cSurge = st.generators[2]:GetRenderColor()
- assert(cSurge[1] == 150 and cSurge[2] == 240 and cSurge[3] == 255, "Surviving generator missing overload surge flash")
+ assert(cSurge[1] == 255 and cSurge[2] == 245 and cSurge[3] == 160, "Surviving generator missing brightened overload surge flash")
  env.advance(0.45)
  local cRestored = st.generators[2]:GetRenderColor()
  assert(cRestored[1] == 255 and cRestored[2] == 195 and cRestored[3] == 110, "Surviving generator did not restore free tint after surge")
@@ -762,6 +762,129 @@ test("TEST_TOOLS_JAKIRO_RAZOR_ACTIONS_AND_STATE", function()
  assert(ps4.liveGens == 4 and ps4.perGenDamage == 90,
   string.format("Expected 4 live gens & 90 D/N, got live=%s perGen=%s", tostring(ps4.liveGens), tostring(ps4.perGenDamage)))
  mgr:abort("tt_done")
+end)
+
+-- S2-M1: Chain discharge uses one-shot Hero_Razor.Attack (never looping Ability.static.start on generators) + onCleanup stops generator link sounds
+test("RAZOR_S2_M1_M2_M5_AND_STATIC_LINK_INTERRUPT_ALL", function()
+ resetModules()
+ local env = installEnv()
+ require("wc_bosses_extra")
+ local h1 = env.makeUnit("npc_dota_hero_sven", makeVec(1150, 0, 128), 2, true, 0)
+ local h2 = env.makeUnit("npc_dota_hero_lina", makeVec(-1150, 0, 128), 2, true, 1)
+ local mgr = makeManager(env, { h1, h2 })
+ local Razor = require("winter.bosses.razor")
+ assert(Razor.ASSETS.soundChainStrike == "Hero_Razor.Attack", "soundChainStrike must be one-shot Hero_Razor.Attack")
+ assert(Razor.CFG.staticLinkBreakDist == nil, "unused staticLinkBreakDist must be removed")
+ Razor.init()
+ mgr:start("boss_razor", 1, env.now)
+ local st = assert(mgr.active.razorState)
+
+ -- Chain strike must NOT emit Ability.static.start on generators
+ env.resetEvents()
+ assert(Razor.fireChainedAttack(mgr, st, h1) == true)
+ for _, s in ipairs(env.sounds) do
+  assert(s.snd ~= "Ability.static.start", "fireChainedAttack emitted looping Ability.static.start!")
+ end
+
+ -- S2-M2: Plasma Field with 8 generators must NOT emit ~300 hazard_updated/sec storm!
+ local hazardUpdates = 0
+ local tok = mgr.events:on("hazard_updated", function() hazardUpdates = hazardUpdates + 1 end)
+ assert(Razor.castSyncedPlasmaField(mgr, st) == true)
+ env.advance(0.15)
+ local sampleHazard = nil
+ for _, h in pairs(mgr.objects.hazards) do
+  if h.kind == "razor_plasma_field" then sampleHazard = h; break end
+ end
+ assert(sampleHazard and sampleHazard.telegraph == false and sampleHazard.radius > 0, "Plasma hazard must update radius/telegraph silently on live table")
+ env.advance(2.30)
+ mgr.events:off("hazard_updated", tok)
+ assert(hazardUpdates <= 36, "Plasma Field emitted too many hazard_updated events: " .. tostring(hazardUpdates))
+
+ -- static_link onInterrupt closes ALL active links (not just the last one!)
+ assert(Razor.castStaticLink(mgr, st, h1) == true)
+ assert(Razor.castStaticLink(mgr, st, h2) == true)
+ assert(#st.activeLinks == 2, "Expected 2 active static links")
+ local rb = mgr.bosses:getBoss("razor")
+ rb.patterns.static_link.onInterrupt(rb, "test_interrupt")
+ local stillProtected = 0
+ for _, g in ipairs(st.generators) do
+  if g:HasModifier("modifier_wc_razor_gen_channeling") then stillProtected = stillProtected + 1 end
+ end
+ assert(stillProtected == 0, "static_link onInterrupt left protected generators: " .. tostring(stillProtected))
+
+ -- S2-M5: Error inside Plasma Field tick still releases wcBusy and cleans hazards/FX
+ local boom = true
+ local realApply = rawget(_G, "ApplyDamage")
+ rawset(_G, "ApplyDamage", function(spec)
+  if boom then boom = false; error("injected_plasma_boom") end
+  return realApply(spec)
+ end)
+ h1:SetAbsOrigin(makeVec(0, 650 - 200, 128))
+ assert(Razor.castSyncedPlasmaField(mgr, st) == true)
+ assert(st.boss.wcBusy == true)
+ env.advance(0.6)
+ rawset(_G, "ApplyDamage", realApply)
+ assert(st.boss.wcBusy == false, "Plasma Field error leaked wcBusy=true!")
+ assert(#mgr.objects:getHazards({ kind = "razor_plasma_field" }) == 0, "Plasma Field error leaked hazards!")
+
+ -- onCleanup stops Ability.static.start on generators safely
+ env.resetEvents()
+ mgr:abort("s2_razor_done")
+ local stoppedOnGen = false
+ for _, s in ipairs(env.stoppedSounds) do
+  if s.snd == Razor.ASSETS.soundLink and s.unit == st.generators[1] then stoppedOnGen = true end
+ end
+ assert(stoppedOnGen, "onCleanup must stop link sound on generators safely")
+ assert(env.liveFxCount() == 0, "Leaked FX after Razor S2 test: " .. env.liveFxCount())
+end)
+
+-- S2-M4 & S2-M5: Jakiro Dual Breath re-entry guard, error cleanup, and mid-loop boss death check
+test("JAKIRO_S2_M4_M5_DUAL_BREATH_GUARDS", function()
+ resetModules()
+ local env = installEnv()
+ require("wc_bosses_extra")
+ local Jakiro = require("winter.bosses.jakiro")
+ local startAng = -Jakiro.CFG.dualBreathArcRad * 0.5
+ local h1 = env.makeUnit("npc_dota_hero_sven", makeVec(math.cos(startAng) * 400, 650 + math.sin(startAng) * 400, 128), 2, true, 0)
+ local h2 = env.makeUnit("npc_dota_hero_lina", makeVec(math.cos(startAng) * 450, 650 + math.sin(startAng) * 450, 128), 2, true, 1)
+ local mgr = makeManager(env, { h1, h2 })
+ Jakiro.init()
+ mgr:start("boss_jakiro", 1, env.now)
+ local st = assert(mgr.active.jakiroState)
+
+ -- S2-M4: Re-entry guard rejects overlapping Dual Breath while st.sweeping == true
+ assert(Jakiro.castSweepingDualBreath(mgr, st, makeVec(600, 650, 128)) == true)
+ assert(st.sweeping == true)
+ assert(Jakiro.castSweepingDualBreath(mgr, st, makeVec(600, 650, 128)) == false, "Re-entry into castSweepingDualBreath must return false while sweeping")
+
+ -- S2-M5a: Unexpected error inside Dual Breath tick still cleans sweeping/wcBusy/FX
+ local realApply = rawget(_G, "ApplyDamage")
+ local throwOnce = true
+ rawset(_G, "ApplyDamage", function(spec)
+  if throwOnce then throwOnce = false; error("injected_breath_boom") end
+  return realApply(spec)
+ end)
+ env.advance(Jakiro.CFG.dualBreathWindup + 0.05)
+ rawset(_G, "ApplyDamage", realApply)
+ assert(st.sweeping == false, "Dual Breath error leaked st.sweeping=true!")
+ assert(st.boss.wcBusy == false, "Dual Breath error leaked wcBusy=true!")
+ assert(env.liveFxCount() == 0, "Dual Breath error leaked live FX: " .. env.liveFxCount())
+
+ -- S2-M5b: Boss dying mid-damage-loop (e.g. Blade Mail) immediately stops hitting remaining targets
+ env.resetEvents()
+ local hitsAfterStart = 0
+ rawset(_G, "ApplyDamage", function(spec)
+  hitsAfterStart = hitsAfterStart + 1
+  realApply(spec)
+  if hitsAfterStart == 1 then st.boss:ForceKill() end
+ end)
+ assert(Jakiro.castSweepingDualBreath(mgr, st, makeVec(600, 650, 128)) == true)
+ env.advance(Jakiro.CFG.dualBreathWindup + 0.05)
+ rawset(_G, "ApplyDamage", realApply)
+ assert(hitsAfterStart == 1, "Dual Breath kept hitting targets after boss died mid-loop! hits=" .. tostring(hitsAfterStart))
+ assert(st.sweeping == false and st.boss.wcBusy == false)
+ mgr:abort("s2_jakiro_done")
+ assert(env.liveFxCount() == 0, "Leaked FX after Jakiro S2 test")
 end)
 
 print(string.format("[WC] check_jakiro_razor_polish: %d PASSED, %d FAILED", passed, failed))

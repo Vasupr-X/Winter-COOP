@@ -4365,7 +4365,7 @@ do
                 assert(dpDefs[def], "npc_winter_prophet missing Winter Revenant ItemDef " .. def)
             end
             assert(units.npc_winter_ogre_brute.SoundSet == "n_creep_Melee", "npc_winter_ogre_brute must use SoundSet n_creep_Melee")
-            assert(units.npc_winter_ogre_frostmage.SoundSet == "n_creep_Ranged", "npc_winter_ogre_frostmage must use SoundSet n_creep_Ranged")
+            assert(units.npc_winter_ogre_frostmage.SoundSet == "n_creep_Melee", "npc_winter_ogre_frostmage must use SoundSet n_creep_Melee")
             assert(units.npc_winter_tiny.Model == "models/heroes/tiny/tiny_04/tiny_04.vmdl", "npc_winter_tiny must remain default stone tiny_04")
 
             -- 2. Wardrobe: precache approved sets, zero double runtime outfit on blood/prophet, setColor propagation
@@ -4462,8 +4462,17 @@ do
                 assert(p._color and p._color[1] == 200 and p._color[2] == 90 and p._color[3] == 40, "Newly spawned pieces must inherit saved wcColor")
             end
             W.clear(tintBeforeEquip)
+            local nulledU = makeTestUnit("npc_winter_ursa", false, false)
+            W.equipUnit(nulledU)
+            local nulledPieces = nulledU.wcOutfit
+            nulledU._null = true
+            nulledU.GetModifierStackCount = function() error("glow must not be called on null entity") end
+            nulledU.HasModifier = function() error("glow must not be called on null entity") end
+            W.clear(nulledU)
+            assert(nulledU.wcOutfit == nil, "W.clear must clear wcOutfit on null entity without calling glow()")
+            for _, p in ipairs(nulledPieces) do assert(p:IsNull(), "W.clear must still remove cached pieces on null entity") end
 
-            -- 3. Arena mid-round dead non-hero enemy wearable cleanup
+            -- 3. Arena mid-round dead non-hero enemy wearable cleanup (2.5s grace window)
             package.loaded["winter.combat"] = { order = function() return true end, setup = function() end, clear = function() end }
             package.loaded["winter.arena"] = nil
             local Arena = require("winter.arena")
@@ -4478,8 +4487,15 @@ do
             Arena.foes = { deadMob, liveMob, deadHero }
             Arena.combatAllies = {}
             Arena.step({}, false)
-            assert(deadMob.wcOutfit == nil, "Arena.step must clear wcOutfit on dead non-hero enemy")
-            for _, p in ipairs(deadPieces) do assert(p:IsNull(), "Dead enemy wearable piece must be removed") end
+            assert(deadMob.wcOutfit ~= nil, "Arena.step must keep dead enemy wearables during 2.5s death grace window")
+            for _, p in ipairs(deadPieces) do assert(not p:IsNull(), "Dead enemy wearable must NOT be removed immediately on death") end
+            env.advanceTime(2.4)
+            Arena.step({}, false)
+            assert(deadMob.wcOutfit ~= nil, "Arena.step must still keep dead enemy wearables at +2.4s")
+            env.advanceTime(0.2)
+            Arena.step({}, false)
+            assert(deadMob.wcOutfit == nil, "Arena.step must clear wcOutfit on dead non-hero enemy after 2.5s")
+            for _, p in ipairs(deadPieces) do assert(p:IsNull(), "Dead enemy wearable piece must be removed after 2.5s") end
             assert(liveMob.wcOutfit ~= nil, "Arena.step must keep wearables on alive enemy")
             assert(deadHero.wcOutfit ~= nil, "Arena.step must NOT strip dead real hero wearables")
             W.clear(liveMob); W.clear(deadHero)
@@ -4531,7 +4547,26 @@ do
             local hitRet = msAb:OnProjectileHit_ExtraData(dummy, dummy:GetAbsOrigin(), { salvoId = "s1", wave = 1, dmgPct = 100, hasFrost = 0 })
             assert(hitRet == true and dummy:GetHealth() < hpBefore, "Multishot projectile must damage wcPractice dummy without winterFoe")
 
-            -- 6. BH hunter.lua: jin preserves max stacks across mix switches & fly prefers CreateModifierThinker with fallback
+            -- 6. BH hunter.lua: jin applies exact 3-slot mix counts (no math.max inflation), symmetric poison kv.stacks, & fly uses "modifier_kill"
+            package.loaded["winter.modifier_wc_bh_poisons"] = nil
+            local savedPoisons = {
+                dot = rawget(_G, "modifier_wc_poison_dot"),
+                slow = rawget(_G, "modifier_wc_poison_slow"),
+                vuln = rawget(_G, "modifier_wc_poison_vuln"),
+            }
+            require("winter.modifier_wc_bh_poisons")
+            local function makeModInst(clsTbl, parent, caster)
+                local inst = setmetatable({
+                    _stacks = 0,
+                    GetParent = function() return parent end,
+                    GetCaster = function() return caster end,
+                    GetAbility = function() return nil end,
+                    SetStackCount = function(s, c) s._stacks = c end,
+                    GetStackCount = function(s) return s._stacks end,
+                    StartIntervalThink = function() end,
+                }, { __index = clsTbl })
+                return inst
+            end
             package.loaded["winter.hunter"] = nil
             local BH = require("winter.hunter")
             local bhHero = env.makeUnit("npc_dota_hero_bounty_hunter", Vector(0, 0, 0), DOTA_TEAM_GOODGUYS, true, 0)
@@ -4555,6 +4590,30 @@ do
             bhTarget2.winterFoe = true
             bhTarget2.IsMagicImmune = function() return false end
             bhTarget2.TriggerSpellAbsorb = function() return false end
+            -- Verify symmetric OnCreated/OnRefresh kv.stacks across all 3 modifiers
+            local dotM = makeModInst(_G.modifier_wc_poison_dot, bhTarget, bhHero)
+            dotM:OnCreated({ duration = 4.0, stacks = 3 })
+            assert(dotM:GetStackCount() == 3, "modifier_wc_poison_dot:OnCreated must apply kv.stacks=3")
+            dotM:OnRefresh({ duration = 4.0, stacks = 1 })
+            assert(dotM:GetStackCount() == 1, "modifier_wc_poison_dot:OnRefresh must update to exact kv.stacks=1")
+            local slowM = makeModInst(_G.modifier_wc_poison_slow, bhTarget, bhHero)
+            slowM:OnCreated({ duration = 4.0, stacks = 2 })
+            assert(slowM:GetStackCount() == 2 and slowM:GetModifierMoveSpeedBonus_Percentage() == -30 and slowM:GetModifierAttackSpeedBonus_Constant() == -30,
+                "modifier_wc_poison_slow:OnCreated must apply kv.stacks=2")
+            slowM:OnRefresh({ duration = 4.0, stacks = 1 })
+            assert(slowM:GetStackCount() == 1 and slowM:GetModifierMoveSpeedBonus_Percentage() == -15 and slowM:GetModifierAttackSpeedBonus_Constant() == -15,
+                "modifier_wc_poison_slow:OnRefresh must update to exact kv.stacks=1")
+            local vulnM = makeModInst(_G.modifier_wc_poison_vuln, bhTarget, bhHero)
+            vulnM:OnCreated({ duration = 4.0, stacks = 2 })
+            assert(vulnM:GetStackCount() == 2 and vulnM:GetModifierIncomingDamage_Percentage() == 20,
+                "modifier_wc_poison_vuln:OnCreated must apply kv.stacks=2")
+            vulnM:OnRefresh({ duration = 4.0, stacks = 1 })
+            assert(vulnM:GetStackCount() == 1 and vulnM:GetModifierIncomingDamage_Percentage() == 10,
+                "modifier_wc_poison_vuln:OnRefresh must update to exact kv.stacks=1")
+            rawset(_G, "modifier_wc_poison_dot", savedPoisons.dot)
+            rawset(_G, "modifier_wc_poison_slow", savedPoisons.slow)
+            rawset(_G, "modifier_wc_poison_vuln", savedPoisons.vuln)
+
             local bhMod = {
                 kind = "bounty_hunter", h = bhHero, on = { 1, 1, 1, 0 }, marks = { [bhTarget2] = env.getTime() + 10 },
                 mix = { 1, 1, 1 }, record = function() end,
@@ -4567,8 +4626,8 @@ do
             bhMod.mix = { 1, 2, 2 }
             BH.start(bhMod, { target = bhTarget, record = 2 })
             BH.landed(bhMod, { target = bhTarget, record = 2 })
-            assert(bhTarget:FindModifierByName("modifier_wc_poison_dot"):GetStackCount() == 3,
-                "Switching mix 3x DoT -> 1x DoT+2x Slow must preserve 3 DoT stacks via math.max")
+            assert(bhTarget:FindModifierByName("modifier_wc_poison_dot"):GetStackCount() == 1,
+                "Switching mix 3x DoT -> 1x DoT+2x Slow must set DoT stacks to exact mix count 1 (no math.max inflation)")
             assert(bhTarget:FindModifierByName("modifier_wc_poison_slow"):GetStackCount() == 2,
                 "Switching mix 3x DoT -> 1x DoT+2x Slow must apply 2 Slow stacks")
 
@@ -4576,7 +4635,7 @@ do
             local origCreate = CreateUnitByName
             CreateModifierThinker = function(caster, ab, modName, kvTbl, pos)
                 thinkerCalls = thinkerCalls + 1
-                assert(modName == nil and kvTbl and kvTbl.duration == 8.0, "CreateModifierThinker anchor must pass nil modifier name and duration=8.0")
+                assert(modName == "modifier_kill" and kvTbl and kvTbl.duration == 8.0, "CreateModifierThinker anchor must pass 'modifier_kill' and duration=8.0")
                 return {
                     _pos = pos, _null = false,
                     IsNull = function(s) return s._null end,
@@ -4630,28 +4689,33 @@ do
             local Meepo = require("winter.encounters.meepo")
             local mega = env.makeUnit("npc_winter_megameepo", Vector(0, 0, 0), DOTA_TEAM_BADGUYS, false)
             mega.wc = "megameepo"
+            mega.SetOriginalModel = function(s, m) s._origModel = m end
             mega.SetModel = function(s, m) s._model = m end
             Meepo.setupMega(mega)
             local okF1, _, rec1 = Meepo.castMegaFling(mega, p0, false)
-            assert(okF1 and rec1 and rec1.arcEnt and rec1.arcEnt.wcOutfit and #rec1.arcEnt.wcOutfit == 6,
-                "Thrown Meepo arcEnt must be equipped with 6 Meepo wearables")
-            local arcPieces1 = rec1.arcEnt.wcOutfit
+            assert(okF1 and rec1 and rec1.arcEnt and rec1.arcEnt.wcOutfit and #rec1.arcEnt.wcOutfit == 6 and rec1.arcOutfit == rec1.arcEnt.wcOutfit,
+                "Thrown Meepo arcEnt must be equipped with 6 Meepo wearables and cached in rec.arcOutfit")
+            local arcPieces1 = rec1.arcOutfit
+            -- Simulate arcEnt already nulled before cleanupFling runs: cached arcOutfit must still be cleaned!
+            rec1.arcEnt._null = true
             Meepo.clearAll()
             for _, piece in ipairs(arcPieces1) do
-                assert(piece:IsNull(), "Thrown Meepo wearables must be removed on fling cleanup/clearAll")
+                assert(piece:IsNull(), "Thrown Meepo wearables must be removed on fling cleanup/clearAll even if arcEnt is null")
             end
             Meepo.setupMega(mega)
             local stMega = Meepo.runtime.megaState[mega]
             stMega.stack = 2
             local okF2, _, rec2 = Meepo.castMegaFling(mega, p0, false)
-            assert(okF2 and mega._model == "models/heroes/meepo/meepo.vmdl" and mega.wcOutfit and #mega.wcOutfit == 6,
-                "Stage-1 MegaMeepo must be equipped with 6 npc_winter_meepo wearables after SetModel(meepo.vmdl)")
+            assert(okF2 and mega._origModel == "models/heroes/meepo/meepo.vmdl" and mega._model == "models/heroes/meepo/meepo.vmdl" and mega.wcOutfit and #mega.wcOutfit == 6,
+                "Stage-1 MegaMeepo must set original+current model to meepo.vmdl and equip 6 npc_winter_meepo wearables")
             local megaPieces = mega.wcOutfit
+            Meepo.onUnitDied(mega)
+            for _, piece in ipairs(megaPieces) do assert(piece:IsNull(), "Stage-1 MegaMeepo wearables must be removed on Meepo.onUnitDied") end
+            assert(mega.wcOutfit == nil, "Meepo.onUnitDied must clear mega.wcOutfit")
             Meepo.clearAll()
             W.clear(mega)
-            for _, piece in ipairs(megaPieces) do assert(piece:IsNull(), "Stage-1 MegaMeepo wearables must be removed on W.clear") end
-            if rec2 and rec2.arcEnt then
-                for _, piece in ipairs(rec2.arcEnt.wcOutfit or {}) do assert(piece:IsNull(), "rec2 arcEnt wearables leaked") end
+            if rec2 and rec2.arcOutfit then
+                for _, piece in ipairs(rec2.arcOutfit) do assert(piece:IsNull(), "rec2 arcEnt wearables leaked") end
             end
         end)
 
@@ -4660,7 +4724,7 @@ do
         if not testOk then error(testErr, 0) end
     end)
     record(ok and "PASS" or "FAIL", "L2_ROSTER_FIXES_PARITY",
-        ok and "Primeval Predator 22806..22812, Winter Revenant 9657..9687, no double outfit, Ogre SoundSet, Tiny stone, setColor, Arena dead-enemy cleanup, Duels ArenaCfg, Drow wcPractice, BH max-stacks & CreateModifierThinker fallback, Meepo arcEnt & stage-1 wearables passed" or tostring(err))
+        ok and "Primeval Predator 22806..22812, Winter Revenant 9657..9687, no double outfit, Ogre SoundSet Melee, Tiny stone, setColor, Arena 2.5s dead-enemy grace+cleanup, Duels ArenaCfg, Drow wcPractice, BH exact 3-slot mix + symmetric poison kv.stacks + modifier_kill anchor, Meepo arcOutfit & onUnitDied & stage-1 wearables passed" or tostring(err))
 end
 
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))

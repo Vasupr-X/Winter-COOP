@@ -184,7 +184,7 @@ function W.precache(ctx)
 end
 function W.clear(h)
  if not h then return end
- glow(h,nil)
+ if not (h.IsNull and h:IsNull()) then glow(h,nil) end
  for _,e in pairs(h.wcOutfit or {}) do if e and (not e.IsNull or not e:IsNull()) and UTIL_Remove then UTIL_Remove(e) end end
  h.wcOutfit=nil h.wcScan=nil h.wcSeenModel=nil h.wcColor=nil
 end

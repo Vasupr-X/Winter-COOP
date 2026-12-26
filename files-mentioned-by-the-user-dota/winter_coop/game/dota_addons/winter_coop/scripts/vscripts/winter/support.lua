@@ -417,14 +417,15 @@ local function advanceSpiritShell(m,st,deadPos)
  if X.valid(st.voidMod) then st.voidMod:Destroy() st.voidMod=nil end
  local oldUnit=st.unit
  st.unit=nil
+ local shp=1
  if X.valid(oldUnit) then
   pos=oldUnit:GetAbsOrigin() or pos
+  shp=(oldUnit.GetHealth and math.max(1,oldUnit:GetHealth() or 1)) or 1
   if oldUnit.RemoveModifierByName then oldUnit:RemoveModifierByName("modifier_wc_brew_void_shell") end
   X.remove(oldUnit)
  end
  -- Shared non-resetting timer: if expired, return Brewmaster alive at dead shell position with consistent HP.
  if X.now()>=st.endTime then
-  local shp=(X.valid(oldUnit) and oldUnit.GetHealth and math.max(1,oldUnit:GetHealth() or 1)) or 1
   finishSpiritShells(m,st,true,pos,"timer_expired",shp)
   return
  end

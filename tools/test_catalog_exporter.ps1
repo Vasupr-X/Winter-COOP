@@ -784,6 +784,134 @@ public class MockS2vCli {
         "repo_filter_manifest_v2_whatif" `
         "exit=$($rRepoWhatIf.exit_code), hasVmat25=$($rRepoWhatIf.stdout.Contains('vmat=25')), hasHud10=$($rRepoWhatIf.stdout.Contains('panorama_hud_filters=10'))"
 
+    # T15: Binary sidecars (.png/.bin/.vtex) emitted by S2V are NEVER read as text (triggers fallback / fails with s2v_unexpected_output)
+    $mockS2vSc = Join-Path $tmpRoot "Source2Viewer-CLI-sidecar.exe"
+    $s2vScLog = Join-Path $tmpRoot "s2v_sidecar.log"
+    $s2vScSrc = @"
+using System;
+using System.IO;
+
+public class MockS2vSidecar {
+    public static int Main(string[] args) {
+        string input = null;
+        string outDir = null;
+        string vpkFile = null;
+        bool decomp = false;
+        for (int i = 0; i < args.Length; i++) {
+            if (args[i] == "-i" && i + 1 < args.Length) input = args[++i];
+            else if (args[i] == "-o" && i + 1 < args.Length) outDir = args[++i];
+            else if (args[i] == "--vpk_filepath" && i + 1 < args.Length) vpkFile = args[++i];
+            else if (args[i] == "-d") decomp = true;
+        }
+        if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(outDir) || !decomp) return 2;
+        bool isVpk = input.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase);
+        File.AppendAllText(@"__S2V_SC_LOG__", (isVpk ? "VPK_FALLBACK:" + vpkFile : "FAST_FILE:" + Path.GetExtension(input)) + "\n");
+        Directory.CreateDirectory(outDir);
+        if (!isVpk) {
+            string tag = File.ReadAllText(input).Trim();
+            if (tag == "S2V_BINARY_SIDECAR") {
+                File.WriteAllText(Path.Combine(outDir, "sidecar.png"), "m_nMaxParticles = 999\n");
+                File.WriteAllText(Path.Combine(outDir, "dump.bin"), "m_nMaxParticles = 888\n");
+                return 0;
+            }
+            if (tag == "S2V_SIDECAR_THEN_FB") {
+                File.WriteAllText(Path.Combine(outDir, "preview.vtex"), "m_nMaxParticles = 777\n");
+                return 0;
+            }
+            return 3;
+        }
+        if (vpkFile != null && vpkFile.Contains("sidecar_only.vpcf")) {
+            File.WriteAllText(Path.Combine(outDir, "sidecar.png"), "m_nMaxParticles = 999\n");
+            File.WriteAllText(Path.Combine(outDir, "dump.bin"), "m_nMaxParticles = 888\n");
+            return 0;
+        }
+        if (vpkFile != null && vpkFile.Contains("sidecar_fb.vpcf")) {
+            File.WriteAllText(Path.Combine(outDir, "sidecar_fb.vpcf"),
+                "<!-- kv3 -->\n{ m_nMaxParticles = 24 m_Operators = [ { _class = \"C_OP_Decay\" m_nControlPointNumber = 3 } ] }\n");
+            return 0;
+        }
+        return 4;
+    }
+}
+"@
+    $s2vScSrc = $s2vScSrc.Replace("__S2V_SC_LOG__", $s2vScLog.Replace('\', '\\'))
+    Add-Type -TypeDefinition $s2vScSrc -OutputType ConsoleApplication -OutputAssembly $mockS2vSc
+
+    $vpkScFiles = @{
+        "particles/test/sidecar_only.vpcf_c" = "S2V_BINARY_SIDECAR"
+        "particles/test/sidecar_fb.vpcf_c" = "S2V_SIDECAR_THEN_FB"
+        "scripts/items/items_game.txt" = $vpkFiles["scripts/items/items_game.txt"]
+        "scripts/npc/portraits.txt" = $vpkFiles["scripts/npc/portraits.txt"]
+    }
+    Build-MockVpkV2 (Join-Path $gameDota "pak01_dir.vpk") $vpkScFiles
+    $scManifestPath = Join-Path $tmpRoot "filter_manifest_sidecar.json"
+    $scManifestObj = [ordered]@{
+        schema_version = "2.0.0"
+        heroes = @("npc_dota_hero_sven")
+        deferred_heroes = @()
+        boss_hero_refs = @()
+        boss_units = @()
+        cosmetic_tags = @("frostivus")
+        shortlist = [ordered]@{
+            vmdl = @()
+            vpcf = @("particles/test/sidecar_only.vpcf", "particles/test/sidecar_fb.vpcf")
+            vsndevts = @()
+            vmat = @()
+        }
+    }
+    Write-Utf8 $scManifestPath ($scManifestObj | ConvertTo-Json -Depth 6)
+    $outSc = Join-Path $tmpRoot "out_sidecar"
+    $riBakSc = Join-Path $tmpRoot "resourceinfo.exe.scbak"
+    Move-Item -LiteralPath $mockResInfo -Destination $riBakSc
+    try {
+        $rSc = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outSc, "-FilterManifest", $scManifestPath, "-S2VCli", $mockS2vSc)
+    } finally {
+        Move-Item -LiteralPath $riBakSc -Destination $mockResInfo
+    }
+    if ($rSc.exit_code -ne 0) { Write-Output "T15_DEBUG exit=$($rSc.exit_code) STDOUT=$($rSc.stdout) STDERR=$($rSc.stderr)" }
+    $vpcfSc = Get-Content -Raw (Join-Path $outSc "vpcf_raw_meta.json") | ConvertFrom-Json
+    $scOnly = $vpcfSc.entries."particles/test/sidecar_only.vpcf"
+    $scFb = $vpcfSc.entries."particles/test/sidecar_fb.vpcf"
+    $scCalls = @(Get-Content $s2vScLog)
+    $scOnlyFbCount = @($scCalls | Where-Object { $_ -like "VPK_FALLBACK:*sidecar_only.vpcf_c" }).Count
+    $scFbCount = @($scCalls | Where-Object { $_ -like "VPK_FALLBACK:*sidecar_fb.vpcf_c" }).Count
+    $scOk = ($rSc.exit_code -eq 0 `
+        -and $scOnly.extraction_status -eq "TOOL_ERROR" `
+        -and $scOnly.source -eq "s2v_unexpected_output" `
+        -and $null -eq $scOnly.max_particles `
+        -and $scOnly.stderr_snippet.Contains("sidecar.png") `
+        -and $scOnlyFbCount -eq 1 `
+        -and $scFb.extraction_status -eq "PARSED" `
+        -and $scFb.max_particles -eq 24 `
+        -and $scFbCount -eq 1)
+    Assert-Test $scOk `
+        "s2v_binary_sidecar_never_read_as_text" `
+        "onlyStatus=$($scOnly.extraction_status)/$($scOnly.source), onlyMaxP=$($scOnly.max_particles), fbStatus=$($scFb.extraction_status)/$($scFb.max_particles), fbCalls=$scOnlyFbCount/$scFbCount"
+
+    # T16: Sanitizer fails BEFORE writing sanitizer_passed = true to export_meta.json (both fresh and existing OutDir)
+    $outSanFresh = Join-Path $tmpRoot "out_san_fresh"
+    Write-Utf8 (Join-Path $outSanFresh "items_game.txt") "LEAK"
+    $rSanFresh = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outSanFresh, "-FilterManifest", $scManifestPath, "-S2VCli", $mockS2vSc)
+    $freshMetaExists = Test-Path -LiteralPath (Join-Path $outSanFresh "export_meta.json")
+    Assert-Test ($rSanFresh.exit_code -ne 0 -and $rSanFresh.stderr.Contains("SAFETY SANITIZER FAILED") -and -not $freshMetaExists) `
+        "sanitizer_fails_before_creating_export_meta" `
+        "exit=$($rSanFresh.exit_code), metaExists=$freshMetaExists"
+
+    $outSanExisting = Join-Path $tmpRoot "out_san_existing"
+    Copy-Item -LiteralPath $outSc -Destination $outSanExisting -Recurse
+    $existingMetaPath = Join-Path $outSanExisting "export_meta.json"
+    $existingMetaObj = Get-Content -Raw $existingMetaPath | ConvertFrom-Json
+    $existingMetaObj.sanitizer_passed = $false
+    Write-Utf8 $existingMetaPath ($existingMetaObj | ConvertTo-Json -Depth 12)
+    $shaMetaBefore = (Get-FileHash -LiteralPath $existingMetaPath -Algorithm SHA256).Hash
+    Write-Utf8 (Join-Path $outSanExisting "dota_hud_main.vxml") "<root/>"
+    $rSanExisting = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outSanExisting, "-FilterManifest", $scManifestPath, "-S2VCli", $mockS2vSc, "-Categories", "vpcf_raw_meta")
+    $shaMetaAfter = (Get-FileHash -LiteralPath $existingMetaPath -Algorithm SHA256).Hash
+    $existingMetaAfter = Get-Content -Raw $existingMetaPath | ConvertFrom-Json
+    Assert-Test ($rSanExisting.exit_code -ne 0 -and $rSanExisting.stderr.Contains("SAFETY SANITIZER FAILED") -and $shaMetaBefore -eq $shaMetaAfter -and $existingMetaAfter.sanitizer_passed -eq $false) `
+        "sanitizer_fails_before_overwriting_export_meta" `
+        "exit=$($rSanExisting.exit_code), metaUnchanged=$($shaMetaBefore -eq $shaMetaAfter), sanitizerPassed=$($existingMetaAfter.sanitizer_passed)"
+
     Write-Output "--- Catalog Exporter Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }
     exit 0

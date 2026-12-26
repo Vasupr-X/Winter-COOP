@@ -592,7 +592,7 @@ check("Brute Leap real MOTION_BOTH arc, interrupt, and rejection fallback", func
   env.advance(0.6)
   assert(not brute:HasModifier("modifier_wc_ogre_leap_motion"), "Leap modifier must destroy on landing")
   assert(brute:GetAbsOrigin().x > startX + 300, "Brute must land near target destination")
-  assert((brute._cleared or 0) > 0, "Expected FindClearSpaceForUnit on landing")
+  assert((brute._cleared or 0) == 1, "Expected FindClearSpaceForUnit exactly once from motion controller, got " .. tostring(brute._cleared))
   mgr:abort("done")
  end)
 
@@ -887,6 +887,83 @@ check("Frost Shield pressure logic + shard FX + attacker FX + Mage melee + ogre.
   assert(nonShieldLive == 0, "cancel_active must clear active telegraph particles, left " .. nonShieldLive)
   mgr:abort("done")
   assert(env.liveParticles() == 0, "Leaked particles after abort: " .. env.liveParticles())
+ end)
+end)
+
+-- 7. S2 regressions: M6 blocked fissure, M7 single clear-space, M8 heal windup interrupt, Frost Push DebuffImmune & pushEdge removed
+check("S2_M6_M7_M8_AND_OGRE_MINORS", function()
+ -- S2-M6: Fissure segment on blocked GridNav cell deals 0 damage, 0 stun, 0 FindClearSpaceForUnit, 0 friendly hit
+ withEnv({
+  realMotion = true,
+  blockedFn = function(p) return p.x > -260 end,
+ }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  assert(C.assets.pushEdge == nil, "Unused C.assets.pushEdge must be removed")
+  OgreDuo.init()
+  local heroBlocked = env.makeUnit("npc_dota_hero_sven", makeVec(-200, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = heroBlocked })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local brute = mgr.bosses:getBoss("ogre_brute").entity
+  local mage = mgr.bosses:getBoss("ogre_frostmage").entity
+  mage._disarmed = true
+  mage:SetAbsOrigin(makeVec(-200, 120, 128))
+  env.resetStats()
+  assert(mgr.bosses:executeAttack("ogre_brute", "four_fissures", { target = heroBlocked }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.brute.fissureWindup + C.brute.fissureStepTime * C.brute.fissureSegments + 0.1)
+  local fisHits, mageFisHits = 0, 0
+  for _, d in ipairs(env.damages()) do
+   if d.victim == heroBlocked and d.attacker == brute then fisHits = fisHits + 1 end
+   if d.victim == mage and d.attacker == brute then mageFisHits = mageFisHits + 1 end
+  end
+  assert(fisHits == 0, "Blocked fissure segment dealt invisible hero damage! hits=" .. fisHits)
+  assert(mageFisHits == 0, "Blocked fissure segment dealt invisible friendly damage! hits=" .. mageFisHits)
+  assert(not heroBlocked:HasModifier("modifier_stunned"), "Blocked fissure segment stunned hero!")
+  assert((heroBlocked._cleared or 0) == 0, "Blocked fissure segment called FindClearSpaceForUnit!")
+  mgr:abort("s2_m6_done")
+ end)
+
+ -- S2-M8: Heal Beam windup creates ctx.healBeam (channeling=false) on frame 0 and interrupts during windup!
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(100, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local brute = mgr.bosses:getBoss("ogre_brute").entity
+  local mage = mgr.bosses:getBoss("ogre_frostmage").entity
+  brute:SetHealth(700)
+  mage:SetAbsOrigin(makeVec(-250, 120, 128))
+  env.resetStats()
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "heal_beam", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  assert(mgr.active.ogreCtx.healBeam ~= nil and mgr.active.ogreCtx.healBeam.channeling == false,
+   "ctx.healBeam must exist with channeling=false on frame 0 of windup")
+  -- Trigger Brute friendly smash during 1.1s windup -> must interrupt Heal Beam before channel starts!
+  mgr.events:emit("unit_damaged", { unit = mage, source = brute, amount = 50 })
+  assert(mgr.active.ogreCtx.healBeam == nil, "Brute friendly hit during windup must interrupt Heal Beam")
+  env.advance(C.mage.supportWindup + 0.5)
+  assert(not env.hasSound(env.soundsPlayed(), C.assets.healLoopSound), "Interrupted windup must never start healLoopSound")
+  assert(not mage:HasModifier("modifier_wc_ogre_channel"), "Interrupted windup must never apply channel modifier")
+  mgr:abort("s2_m8_done")
+ end)
+
+ -- Minor: Frost Push respects IsDebuffImmune() (skips slow & knockback)
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local bkbHero = env.makeUnit("npc_dota_hero_sven", makeVec(450, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  bkbHero._debuffImmune = true
+  local startX = bkbHero:GetAbsOrigin().x
+  local mgr = env.makeManager({ [0] = bkbHero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "frost_push", { target = bkbHero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.mage.pushWindup + 0.8)
+  assert(not bkbHero:HasModifier("modifier_wc_ogre_frost_slow"), "Debuff-immune hero must not be slowed by Frost Push")
+  assert(not bkbHero:HasModifier("modifier_wc_ogre_push_motion"), "Debuff-immune hero must not be knocked back by Frost Push")
+  assert(math.abs(bkbHero:GetAbsOrigin().x - startX) < 1, "Debuff-immune hero must not move from Frost Push")
+  mgr:abort("s2_push_bkb_done")
  end)
 end)
 

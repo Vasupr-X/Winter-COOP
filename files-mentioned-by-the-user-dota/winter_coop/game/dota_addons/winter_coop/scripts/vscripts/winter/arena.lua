@@ -188,9 +188,14 @@ function A.step(team,order,behaviorHook)
     end
    end
   elseif not u:IsNull() and not u:IsAlive() and u.wcOutfit and not (u.IsRealHero and u:IsRealHero()) then
-   -- Clean up detached runtime wearables once when a non-hero enemy dies mid-round.
-   wd=wd or require("winter.wardrobe")
-   if wd and wd.clear then wd.clear(u) end
+   -- Delay corpse wearable cleanup by 2.5s so dead enemies don't pop naked mid-death-animation.
+   local now=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+   u.wcDeadAt=u.wcDeadAt or now
+   if now-u.wcDeadAt>=2.5 then
+    wd=wd or require("winter.wardrobe")
+    if wd and wd.clear then wd.clear(u) end
+    u.wcDeadAt=nil
+   end
   end
  end
  return left

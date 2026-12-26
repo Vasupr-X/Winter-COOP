@@ -456,15 +456,19 @@ check("COMMIT_IS_ATTACKING_AND_COMMIT_UNTIL", function()
  u:AddAbility("lina_dragon_slave", { level = 4, behaviorInt = DOTA_ABILITY_BEHAVIOR_POINT, targetTeam = DOTA_UNIT_TARGET_TEAM_ENEMY })
  u._attacking = true
  local cs = { id = "m0", entity = u, commitUntil = 0 }
- assert(Mirror.executeAction(cs, "cast_damage", enemy, {}, { now = 10 }) == false, "Must respect active attack windup for non-emergency cast")
- assert(#u._orders == 0)
- -- Emergency retreat breaks attack windup cleanly
- assert(Mirror.executeAction(cs, "retreat_low_hp", enemy, {}, { now = 10 }) == true, "Emergency retreat may break attack windup")
- assert(#u._orders == 1 and u._orders[1].kind == "move")
- -- commitUntil blocks immediate order spam
- u._attacking = false
+ -- S2-M11: IsAttacking() alone (MoveToTargetToAttack chase) must NOT starve spells/items/kite
+ assert(Mirror.executeAction(cs, "cast_damage", enemy, {}, { now = 10 }) == true, "IsAttacking chase must not block non-emergency cast")
+ assert(#u._casts == 1)
+ -- commitUntil blocks immediate non-emergency order spam
  u:clearLogs()
  assert(Mirror.executeAction(cs, "cast_damage", enemy, {}, { now = 10.1 }) == false, "commitUntil must block immediate order spam")
+ assert(#u._orders == 0)
+ -- Emergency retreat breaks commitUntil cleanly
+ assert(Mirror.executeAction(cs, "retreat_low_hp", enemy, {}, { now = 10.1 }) == true, "Emergency retreat may break commitUntil")
+ assert(#u._orders == 1 and u._orders[1].kind == "move")
+ -- Action allowed again after commitUntil expires
+ u._attacking = false
+ u:clearLogs()
  assert(Mirror.executeAction(cs, "cast_damage", enemy, {}, { now = 10.5 }) == true, "Action allowed after commitUntil expires")
  assert(#u._casts == 1)
 end)
@@ -824,6 +828,160 @@ check("TEST_TOOLS_HELPERS_AB_INSPECT_FORCE", function()
  local removed = Mirror.clearABPair()
  assert(removed == 2)
  assert(Mirror.inspectState().mode == "none")
+end)
+
+-- 7. S2 regressions: M3 inspectState/test_tools, M9 backpack/neutral isolation, M10 silence vs mute, M11 + minors
+check("S2_M3_INSPECT_FIELDS_AND_AI_R6_TEST_TOOLS_ACTIVE", function()
+ local h0 = makeUnit("npc_dota_hero_sven", makeVec(100, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ local h1 = makeUnit("npc_dota_hero_lina", makeVec(200, 0, -128), DOTA_TEAM_GOODGUYS, true, 1)
+ local mgr = makeMockMgr({ [0] = h0, [1] = h1 }, makeVec(0, 0, -128))
+ local encState = { mirrorLeadIn = false }
+ def.onStart(mgr, encState)
+ mgr.active = encState
+ encState.mirrorState.copies[1].entity:SetHealth(500) -- triggers peel_request since 2 alive
+ encState.mirrorState.copies[2].entity._alive = true
+ env.setTime(100.0)
+ def.onTick(mgr, encState, 0.2, mgr:getWorldSnapshot())
+ local info2 = Mirror.inspectState(mgr.active)
+ assert(info2.totalCopies == 2 and info2.aliveCopies == 2 and info2.teamBoardCount == 1,
+  string.format("Expected total=2 alive=2 board=1, got total=%s alive=%s board=%s",
+   tostring(info2.totalCopies), tostring(info2.aliveCopies), tostring(info2.teamBoardCount)))
+ encState.mirrorState.copies[2].entity._alive = false
+ local info1 = Mirror.inspectState(mgr.active)
+ assert(info1.totalCopies == 2 and info1.aliveCopies == 1, "Expected aliveCopies=1 after 1 copy dies")
+
+ -- Solo alive copy must NOT post self peel_request
+ encState.mirrorState.teamBoard = {}
+ encState.mirrorState.copies[1].requestCooldowns = {}
+ env.setTime(105.0)
+ def.onTick(mgr, encState, 0.2, mgr:getWorldSnapshot())
+ assert(#encState.mirrorState.teamBoard == 0, "Solo alive mirror must NOT post self peel_request")
+
+ -- Verify ai_r6_test_tools reads tt.encounters.active (not .state)
+ local registered = {}
+ local fakeTT = {
+  encounters = mgr,
+  registerProvider = function() end,
+  registerAction = function(_, spec) registered[spec.id] = spec end,
+ }
+ package.loaded["winter.ai_r6_test_tools"] = nil
+ require("winter.ai_r6_test_tools").init(fakeTT)
+ assert(registered["ai.mirror.inspect"] and registered["ai.mirror.force_action"])
+ local okInsp, msgInsp = registered["ai.mirror.inspect"].run({ hero = h0, playerId = 0 }, {})
+ assert(okInsp == true and tostring(msgInsp):find("Копий=2", 1, true) and tostring(msgInsp):find("живых=1", 1, true),
+  "ai.mirror.inspect failed to read encounters.active: " .. tostring(msgInsp))
+ local okFA = registered["ai.mirror.force_action"].run({ hero = h0, playerId = 0 }, { index = 1, action = "engage_melee" })
+ assert(okFA == true, "ai.mirror.force_action failed to read encounters.active")
+ def.onCleanup(mgr, encState)
+end)
+
+check("S2_M9_BACKPACK_AND_NEUTRAL_SLOT_ISOLATION", function()
+ local realCreate = _G.CreateUnitByName
+ -- With SwapItems: backpack strictly in 6..8, neutral strictly in 16, main slots 1..5 stay empty!
+ _G.CreateUnitByName = function(unitName, spawnPos, _, owner, _, teamNum)
+  local u = realCreate(unitName, spawnPos, nil, owner, nil, teamNum)
+  function u:SwapItems(a, b)
+   local tmp = self._items[a]
+   self._items[a] = self._items[b]
+   self._items[b] = tmp
+  end
+  function u:RemoveItem(it)
+   for slot, v in pairs(self._items) do
+    if v == it then self._items[slot] = nil end
+   end
+  end
+  return u
+ end
+ local snap = {
+  playerId = 0, unitName = "npc_dota_hero_sven", level = 18,
+  abilities = {}, items = { "item_blink" }, backpack = { "item_force_staff", "item_glimmer_cape" },
+  neutralItem = "item_keen_optic", hasScepter = false, hasShard = false, giftFlags = {},
+ }
+ local copy = Mirror.spawnCopyEntity(snap, makeVec(0, 0, -128))
+ assert(copy:GetItemInSlot(0):GetAbilityName() == "item_blink")
+ for slot = 1, 5 do
+  assert(copy:GetItemInSlot(slot) == nil, "Main slot " .. slot .. " must remain EMPTY (no backpack/neutral promotion)!")
+ end
+ assert(copy:GetItemInSlot(6):GetAbilityName() == "item_force_staff")
+ assert(copy:GetItemInSlot(7):GetAbilityName() == "item_glimmer_cape")
+ assert(copy:GetItemInSlot(DOTA_ITEM_NEUTRAL_SLOT):GetAbilityName() == "item_keen_optic")
+
+ -- Without SwapItems: backpack items must be skipped so they never hijack active main slots 0..5
+ _G.CreateUnitByName = realCreate
+ local copyNoSwap = Mirror.spawnCopyEntity(snap, makeVec(100, 0, -128))
+ assert(copyNoSwap:GetItemInSlot(0):GetAbilityName() == "item_blink")
+ for slot = 1, 5 do
+  local it = copyNoSwap:GetItemInSlot(slot)
+  if it then
+   local nm = it:GetAbilityName()
+   assert(nm ~= "item_force_staff" and nm ~= "item_glimmer_cape",
+    "Without SwapItems, backpack item " .. nm .. " was promoted into active slot " .. slot .. "!")
+  end
+ end
+end)
+
+check("S2_M10_SILENCE_VS_MUTE_AND_ROOT_AND_SUMMON_THROTTLE", function()
+ local enemy = makeUnit("npc_dota_hero_lina", makeVec(300, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ local u = makeUnit("npc_dota_hero_sven", makeVec(0, 0, -128), DOTA_TEAM_BADGUYS, false, -1)
+ u._muted = false
+ u._rooted = false
+ function u:IsMuted() return self._muted end
+ function u:IsRooted() return self._rooted end
+ u:AddAbility("sven_storm_bolt", { level = 4, behaviorInt = DOTA_ABILITY_BEHAVIOR_UNIT_TARGET, targetTeam = DOTA_UNIT_TARGET_TEAM_ENEMY })
+ u._items[0] = makeAbility("item_black_king_bar", { behaviorInt = DOTA_ABILITY_BEHAVIOR_NO_TARGET })
+ u._items[1] = makeAbility("item_sheepstick", { behaviorInt = DOTA_ABILITY_BEHAVIOR_UNIT_TARGET, targetTeam = DOTA_UNIT_TARGET_TEAM_ENEMY })
+ u._items[2] = makeAbility("item_blink", { behaviorInt = DOTA_ABILITY_BEHAVIOR_POINT, castRange = 1200 })
+
+ -- Silenced (NOT muted): CAN still press BKB / Hex / Blink, readiness shows control & defensive & mobility ready!
+ u._silenced = true
+ local rSil = Mirror.getAbilityReadiness(u, {}, 300, false)
+ assert(rSil.hasControlReady and rSil.hasDefensiveReady and rSil.hasMobilityReady, "Silenced copy must keep item readiness")
+ assert(Mirror.executeAction({ entity = u }, "cast_control", enemy, {}, { now = 10 }) == true)
+ assert(#u._casts == 1 and u._casts[1] == "item_sheepstick", "Silenced copy must still cast Hex item!")
+ u:clearLogs()
+ assert(Mirror.executeAction({ entity = u }, "cast_defensive", enemy, {}, { now = 11 }) == true)
+ assert(#u._casts == 1 and u._casts[1] == "item_black_king_bar", "Silenced copy must still cast BKB!")
+
+ -- Muted (NOT silenced): CAN cast abilities, CANNOT cast items or Blink!
+ u._silenced = false
+ u._muted = true
+ u:clearLogs()
+ local rMute = Mirror.getAbilityReadiness(u, {}, 300, false)
+ assert(rMute.hasControlReady and not rMute.hasDefensiveReady and not rMute.hasMobilityReady, "Muted copy must block item readiness but keep spell readiness")
+ assert(Mirror.executeAction({ entity = u }, "cast_control", enemy, {}, { now = 12 }) == true)
+ assert(#u._casts == 1 and u._casts[1] == "sven_storm_bolt", "Muted copy must cast spell, not muted Hex item!")
+ u:clearLogs()
+ assert(Mirror.executeAction({ entity = u }, "cast_defensive", enemy, {}, { now = 13 }) == false or #u._casts == 0, "Muted copy must NOT cast BKB!")
+
+ -- Rooted blocks Blink and retreat MoveToPosition
+ u._muted = false
+ u._rooted = true
+ u:SetHealth(300)
+ u:clearLogs()
+ assert(Mirror.executeAction({ entity = u }, "retreat_low_hp", enemy, {}, { now = 14 }) == false, "Rooted copy must skip Blink & retreat move!")
+ assert(#u._orders == 0, "Rooted retreat must emit 0 move/blink orders")
+
+ -- 8000u summon scan throttled to >=1.0s during onTick + always runs on onCleanup
+ local realFind = _G.FindUnitsInRadius
+ local scanCount = 0
+ _G.FindUnitsInRadius = function(...)
+  scanCount = scanCount + 1
+  return realFind(...)
+ end
+ local h0 = makeUnit("npc_dota_hero_sven", makeVec(100, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ local mgr = makeMockMgr({ [0] = h0 }, makeVec(0, 0, -128))
+ local encState = { mirrorLeadIn = false }
+ def.onStart(mgr, encState)
+ env.setTime(200.0); def.onTick(mgr, encState, 0.2, mgr:getWorldSnapshot())
+ env.setTime(200.2); def.onTick(mgr, encState, 0.2, mgr:getWorldSnapshot())
+ env.setTime(200.4); def.onTick(mgr, encState, 0.2, mgr:getWorldSnapshot())
+ env.setTime(200.6); def.onTick(mgr, encState, 0.2, mgr:getWorldSnapshot())
+ assert(scanCount == 1, "Expected 8000u summon scan throttled to 1 call in <1.0s, got " .. tostring(scanCount))
+ env.setTime(201.1); def.onTick(mgr, encState, 0.2, mgr:getWorldSnapshot())
+ assert(scanCount == 2, "Expected 2nd scan after >=1.0s, got " .. tostring(scanCount))
+ def.onCleanup(mgr, encState)
+ assert(scanCount == 3, "Expected forced scan on onCleanup, got " .. tostring(scanCount))
+ _G.FindUnitsInRadius = realFind
 end)
 
 print(string.format("\n=== check_mirror_copies_polish: %d PASS, %d FAIL ===", passCount, failCount))

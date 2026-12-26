@@ -566,7 +566,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
   end
  end
 
- local function onLeapFinished(aborted)
+ local function onLeapFinished(aborted,settledByMotion)
   if leapFinished then return end
   leapFinished=true
   activeLeapMod=nil
@@ -575,7 +575,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
   if isValid(brute) then
    brute:FadeGesture(ACT_DOTA_FLAIL)
    if cancelled or aborted or ctx.cleaned then return end
-   if isAlive(brute) and FindClearSpaceForUnit then
+   if not settledByMotion and isAlive(brute) and FindClearSpaceForUnit then
     FindClearSpaceForUnit(brute,GetGroundPosition(dest,brute),true)
    end
   end
@@ -583,7 +583,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
 
   brute:StartGesture(ACT_DOTA_ATTACK)
   -- Landing smash (heroes + friendly fire to Frostmage)
-  local landPos=GetGroundPosition(dest,brute)
+  local landPos=settledByMotion and GetGroundPosition(brute:GetAbsOrigin(),brute) or GetGroundPosition(dest,brute)
   log("landing",landPos,brute:GetAbsOrigin(),B.leapRadius)
   recover(ctx,boss)
   popParticle(C.assets.slam,landPos,nil,B.leapRadius)
@@ -678,7 +678,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
   if useMotion then
    activeLeapMod=leapMod
    leapMod.wcOnLand=function(landed)
-    onLeapFinished(not landed)
+    onLeapFinished(not landed,landed==true)
    end
    return
   end
@@ -698,7 +698,7 @@ local function executeBruteLeap(ctx,boss,hint,world)
    brute:SetAbsOrigin(pos)
    if f<1 then return 0.02 end
   end,function(aborted)
-   onLeapFinished(aborted)
+   onLeapFinished(aborted,false)
   end)
  end,function(aborted)
   if not flightStarted then
@@ -786,24 +786,24 @@ local function spawnGrowingFissure(ctx,brute,startPos,dir)
    end
    -- Single one-shot impact burst per emerging segment (released immediately).
    popParticle(C.assets.fissureHit,q,nil,B.fissureWidth)
-  end
 
-  -- Damage, stun & safely push units out of the emerging wall segment
-  if FindUnitsInRadius and isValid(brute) then
-   local near=FindUnitsInRadius(brute:GetTeamNumber(),q,nil,B.fissureWidth,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_ANY_ORDER,false)
-   for _,u in ipairs(near) do
-    if isAlive(u) and dist2D(q,u:GetAbsOrigin())<=B.fissureWidth then
-     if not hitUnits[u] then
-      hitUnits[u]=true
-      hit(u,brute,B.fissureDamage,DAMAGE_TYPE_MAGICAL,"fissure")
-      if isAlive(u) then FindClearSpaceForUnit(u,u:GetAbsOrigin(),true) end
-      if isAlive(u) and not isDebuffImmune(u) then u:AddNewModifier(brute,nil,"modifier_stunned",{duration=B.fissureStun}) end
+   -- Damage, stun & safely push units out of the emerging wall segment
+   if FindUnitsInRadius and isValid(brute) then
+    local near=FindUnitsInRadius(brute:GetTeamNumber(),q,nil,B.fissureWidth,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_ANY_ORDER,false)
+    for _,u in ipairs(near) do
+     if isAlive(u) and dist2D(q,u:GetAbsOrigin())<=B.fissureWidth then
+      if not hitUnits[u] then
+       hitUnits[u]=true
+       hit(u,brute,B.fissureDamage,DAMAGE_TYPE_MAGICAL,"fissure")
+       if isAlive(u) then FindClearSpaceForUnit(u,u:GetAbsOrigin(),true) end
+       if isAlive(u) and not isDebuffImmune(u) then u:AddNewModifier(brute,nil,"modifier_stunned",{duration=B.fissureStun}) end
+      end
      end
     end
    end
-  end
-  if not mageHit and applyBruteFriendlyHit(ctx,q,B.fissureWidth,B.fissureDamage*B.friendlyDamageFactor,"fissure_segment",DAMAGE_TYPE_MAGICAL) then
-   mageHit=true
+   if not mageHit and applyBruteFriendlyHit(ctx,q,B.fissureWidth,B.fissureDamage*B.friendlyDamageFactor,"fissure_segment",DAMAGE_TYPE_MAGICAL) then
+    mageHit=true
+   end
   end
 
   if idx<#segs then return B.fissureStepTime end
@@ -954,6 +954,7 @@ end
 -- Frostmage Ability #1: Interruptible Channeled Heal Beam to Ogre Brute (no self-HP cost)
 local function stopHealBeam(ctx,reason)
  local beam=ctx.healBeam
+ local mageBoss=ctx.mageBoss or (ctx.manager and ctx.manager.bosses and ctx.manager.bosses:getBoss("ogre_frostmage"))
  if not beam then
   if isValid(ctx.mage) then
    if ctx.mage.FadeGesture then ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
@@ -961,7 +962,11 @@ local function stopHealBeam(ctx,reason)
   end
   return
  end
+ beam.cancelled=true
  ctx.healBeam=nil
+ if mageBoss and mageBoss.meta and beam.cancelHeal and mageBoss.meta.cancelHeal==beam.cancelHeal then
+  mageBoss.meta.cancelHeal=nil
+ end
  if beam.fx then cutParticle(ctx.manager,beam.fx) beam.fx=nil end
  if isValid(ctx.mage) then
   ctx.mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2)
@@ -978,9 +983,47 @@ local function executeMageHealBeam(ctx,boss,hint,world)
  if not isAlive(mage) or not isAlive(brute) then return end
  local M=C.mage
  local atk=prepare(ctx,boss,brute:GetAbsOrigin(),M.supportWindup,ACT_DOTA_CAST_ABILITY_2)
+ local beam={
+  fx=nil,
+  channeling=false,
+  cancelled=false,
+  startedAt=nil,
+  endsAt=nil,
+  damageAccum=0,
+ }
+ ctx.healBeam=beam
+ local function cancelHeal()
+  beam.cancelled=true
+  if ctx.healBeam==beam then ctx.healBeam=nil end
+  if beam.fx then cutParticle(ctx.manager,beam.fx) beam.fx=nil end
+  if isValid(mage) then
+   if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+   mage:RemoveModifierByName("modifier_wc_ogre_channel")
+   stopSoundSafe(mage,C.assets.healLoopSound)
+   mage.wcBusy=nil
+  end
+  if boss.meta.cancelHeal==cancelHeal then boss.meta.cancelHeal=nil end
+ end
+ beam.cancelHeal=cancelHeal
+ boss.meta.cancelHeal=cancelHeal
+
  runTimer(ctx,M.supportWindup,function()
-  if not execute(boss,atk) then return end
-  if not isAlive(brute) then recover(ctx,boss) return end
+  if beam.cancelled or ctx.healBeam~=beam then return end
+  if not execute(boss,atk) then
+   stopHealBeam(ctx,"aborted")
+   return
+  end
+  if not isAlive(brute) then
+   stopHealBeam(ctx,"target_dead")
+   recover(ctx,boss)
+   return
+  end
+
+  beam.channeling=true
+  beam.startedAt=now()
+  beam.endsAt=now()+M.healDuration
+  beam.lastDir=atk.dir
+  beam.nextAnimAt=now()+1.45
 
   mage:AddNewModifier(mage,nil,"modifier_wc_ogre_channel",{duration=M.healDuration+0.2})
   mage:EmitSound(C.assets.healStartSound)
@@ -992,19 +1035,10 @@ local function executeMageHealBeam(ctx,boss,hint,world)
    ParticleManager:SetParticleControlEnt(fx,1,brute,PATTACH_POINT_FOLLOW,"attach_hitloc",brute:GetAbsOrigin(),true)
    ParticleManager:SetParticleControl(fx,11,Vector(1,0,0))
   end
-
-  local beam={
-   fx=fx,
-   startedAt=now(),
-   endsAt=now()+M.healDuration,
-   damageAccum=0,
-  }
-  ctx.healBeam=beam
-  beam.lastDir=atk.dir
-  beam.nextAnimAt=now()+1.45
+  beam.fx=fx
 
   runTimer(ctx,M.healTickInterval,function()
-   if ctx.healBeam~=beam or ctx.cleaned then return nil end
+   if ctx.healBeam~=beam or beam.cancelled or ctx.cleaned then return nil end
    if not isAlive(mage) then
     ctx.manager:interruptBossAttack("ogre_frostmage","boss_died")
     return nil
@@ -1042,6 +1076,15 @@ local function executeMageHealBeam(ctx,boss,hint,world)
   end,function(aborted)
    if aborted and ctx.healBeam==beam then stopHealBeam(ctx,"aborted") end
   end)
+ end,function(aborted)
+  if not beam.channeling then
+   if ctx.healBeam==beam then stopHealBeam(ctx,aborted and "aborted" or "cancelled") end
+   if boss.meta.cancelHeal==cancelHeal then boss.meta.cancelHeal=nil end
+   if (aborted or beam.cancelled) and isValid(mage) then
+    if mage.FadeGesture then mage:FadeGesture(ACT_DOTA_CAST_ABILITY_2) end
+    mage.wcBusy=nil
+   end
+  end
  end)
 end
 
@@ -1245,10 +1288,12 @@ local function executeMageFrostPush(ctx,boss,hint,world)
        hitSet[u]=true
        hit(u,mage,M.pushDamage,DAMAGE_TYPE_MAGICAL,"push")
        if isAlive(u) then
-        u:AddNewModifier(mage,nil,"modifier_wc_ogre_frost_slow",{duration=M.pushSlowDuration})
         popParticle(C.assets.frostNova,u:GetAbsOrigin(),nil,M.pushImpactRadius or 140)
         if u.EmitSound then u:EmitSound(C.assets.pushHitSound) end
-        applyPushKnockback(u)
+        if not isDebuffImmune(u) then
+         u:AddNewModifier(mage,nil,"modifier_wc_ogre_frost_slow",{duration=M.pushSlowDuration})
+         applyPushKnockback(u)
+        end
        end
       end
      end
@@ -1294,7 +1339,7 @@ function OgreDuo.precache(ctx)
  for _,m in ipairs({C.assets.bruteModel,C.assets.mageModel,C.assets.rockModel,C.assets.fissureModel}) do
   PrecacheModel(m,ctx)
  end
- for _,p in ipairs({POLISH_FX.telegraphDebris,POLISH_FX.telegraphRocks,POLISH_FX.groundImpact,C.assets.pushEdge,C.assets.ring,C.assets.slam,C.assets.rockTrail,C.assets.rockImpact,C.assets.fissureHit,C.assets.fissure,C.assets.healBeam,C.assets.frostShield,C.assets.shieldShardFx,C.assets.armorStatus,C.assets.frostNova,C.assets.pushWave}) do
+ for _,p in ipairs({POLISH_FX.telegraphDebris,POLISH_FX.telegraphRocks,POLISH_FX.groundImpact,C.assets.ring,C.assets.slam,C.assets.rockTrail,C.assets.rockImpact,C.assets.fissureHit,C.assets.fissure,C.assets.healBeam,C.assets.frostShield,C.assets.shieldShardFx,C.assets.armorStatus,C.assets.frostNova,C.assets.pushWave}) do
   PrecacheResource("particle",p,ctx)
  end
  for _,s in ipairs(C.assets.soundFiles) do
@@ -1325,6 +1370,7 @@ local function cancelAllActive(ctx)
  if mageBoss and mageBoss.meta then
   if mageBoss.meta.cancelPush then mageBoss.meta.cancelPush() end
   if mageBoss.meta.cancelShield then mageBoss.meta.cancelShield() end
+  if mageBoss.meta.cancelHeal then mageBoss.meta.cancelHeal() end
  end
  stopHealBeam(ctx,"cancelled")
  if manager and manager.interruptBossAttack then
@@ -1406,8 +1452,10 @@ local function setupOrders(ctx)
   for _,u in ipairs({b,m}) do
    if isAlive(u) and u.wcBusy then
     local actor=ctx.manager.bosses:getBoss(u==b and "ogre_brute" or "ogre_frostmage")
-    local atk=actor.activeAttack
-    if not atk then release(actor)
+    if actor then
+     if not actor.activeAttack then release(actor) end
+    else
+     u.wcBusy=nil
     end
    end
   end
@@ -1651,6 +1699,7 @@ function OgreDuo.buildDefinition()
    if mageBoss and mageBoss.meta then
     if mageBoss.meta.cancelPush then mageBoss.meta.cancelPush() end
     if mageBoss.meta.cancelShield then mageBoss.meta.cancelShield() end
+    if mageBoss.meta.cancelHeal then mageBoss.meta.cancelHeal() end
    end
    stopHealBeam(ctx,reason or "cleanup")
    stopSoundSafe(ctx.mage,C.assets.healLoopSound)

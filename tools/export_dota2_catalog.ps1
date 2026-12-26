@@ -132,7 +132,7 @@ function Read-SteamInf([string]$SteamInfPath) {
     }
 }
 
-function Assert-OutputSanitized([string]$TargetDir) {
+function Assert-OutputSanitized([string]$TargetDir, [switch]$AllowMissingMeta) {
     if (-not (Test-Path -LiteralPath $TargetDir -PathType Container)) {
         throw "Sanitizer error: output directory does not exist: $TargetDir"
     }
@@ -157,6 +157,9 @@ function Assert-OutputSanitized([string]$TargetDir) {
         if (-not $allowedSet.Contains($item.Name)) {
             $violations.Add("Unexpected file outside allowed catalog schema: $($item.FullName)")
         }
+    }
+    if (-not $AllowMissingMeta -and -not (Test-Path -LiteralPath (Join-Path $TargetDir "export_meta.json") -PathType Leaf)) {
+        $violations.Add("Missing export_meta.json in OutDir: $TargetDir")
     }
     if ($violations.Count -gt 0) {
         $msg = "SAFETY SANITIZER FAILED in '$TargetDir':`n" + ($violations -join "`n")
@@ -2132,7 +2135,11 @@ try {
     } else {
         $existingVpkFile = Join-Path $OutDir "vpk_paths.txt"
         if (Test-Path -LiteralPath $existingVpkFile -PathType Leaf) {
-            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts")) {
+            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts") `
+                -and (Test-HasProperty $priorMeta.counts "vpk_paths_total") `
+                -and (Test-HasProperty $priorMeta.counts "vpk_vmdl") `
+                -and (Test-HasProperty $priorMeta.counts "vpk_vpcf") `
+                -and (Test-HasProperty $priorMeta.counts "vpk_vsndevts")) {
                 $vpkPathsTotal = [int]$priorMeta.counts.vpk_paths_total
                 $vpkVmdlCount = [int]$priorMeta.counts.vpk_vmdl
                 $vpkVpcfCount = [int]$priorMeta.counts.vpk_vpcf
@@ -2172,11 +2179,23 @@ try {
             $tmpDir = Join-Path $stageDir ("s2v_" + ($norm -replace '[^a-z0-9_]', '_'))
             New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
             $res = Invoke-ExternalTool -ExePath $tools.s2v_cli -ArgList @("-i", $pakDirPath, "--vpk_filepath", $RelPath, "-o", $tmpDir) -WorkingDir $tools.working_dir -TimeoutSec $ToolTimeoutSec
-            if ($res.exit_code -eq 0 -and -not $res.timed_out) {
-                $found = Get-ChildItem -LiteralPath $tmpDir -Recurse -File | Select-Object -First 1
+            if ($res.exit_code -eq 0 -and -not $res.timed_out -and -not $res.launch_error) {
+                $targetName = [System.IO.Path]::GetFileName($norm)
+                $targetStem = [System.IO.Path]::GetFileNameWithoutExtension($norm)
+                $targetExt = [System.IO.Path]::GetExtension($norm)
+                $allowedTextExts = @(".txt", ".xml", ".kv", ".kv3")
+                $allFound = @(Get-ChildItem -LiteralPath $tmpDir -Recurse -File -ErrorAction SilentlyContinue)
+                $found = $allFound | Where-Object { $_.Name -ieq $targetName } | Select-Object -First 1
+                if (-not $found -and $targetExt) {
+                    $found = $allFound | Where-Object { $_.BaseName -ieq $targetStem -and $_.Extension -ieq $targetExt } | Select-Object -First 1
+                }
+                if (-not $found) {
+                    $found = $allFound | Where-Object { $_.BaseName -ieq $targetStem -and ($allowedTextExts -contains $_.Extension.ToLowerInvariant()) } | Select-Object -First 1
+                }
                 if ($found) {
                     return [ordered]@{ path = $found.FullName; method = "Source2Viewer-CLI" }
                 }
+                $warnings.Add("S2V CLI produced no matching text output (.txt/.xml/.kv/.kv3) for '$RelPath' (files: $(($allFound | ForEach-Object { $_.Name }) -join ', ')).")
             } else {
                 $warnings.Add("S2V CLI extraction failed for '$RelPath' (exit=$($res.exit_code)): $(Truncate-Snippet $res.stderr 200)")
             }
@@ -2214,7 +2233,7 @@ try {
     } else {
         $existingItemsFile = Join-Path $OutDir "items_subset.json"
         if (Test-Path -LiteralPath $existingItemsFile -PathType Leaf) {
-            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts")) {
+            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts") -and (Test-HasProperty $priorMeta.counts "items_subset")) {
                 $itemsCount = [int]$priorMeta.counts.items_subset
             } else {
                 $exItems = Get-Content -LiteralPath $existingItemsFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -2261,7 +2280,7 @@ try {
     } else {
         $existingPortraitsFile = Join-Path $OutDir "portraits_base.json"
         if (Test-Path -LiteralPath $existingPortraitsFile -PathType Leaf) {
-            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts")) {
+            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts") -and (Test-HasProperty $priorMeta.counts "portraits_base")) {
                 $portraitsCount = [int]$priorMeta.counts.portraits_base
             } else {
                 $exPortraits = Get-Content -LiteralPath $existingPortraitsFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -2310,19 +2329,30 @@ try {
         if ($tools.s2v_cli) {
             $realExt = [System.IO.Path]::GetExtension($exactVpkPath)
             $expectedDecompExt = $realExt -replace '_c$', ''
+            $vpkStem = [System.IO.Path]::GetFileNameWithoutExtension($exactVpkPath)
             $tmpDir = Join-Path $stageDir ("res_" + [Guid]::NewGuid().ToString("N"))
             $tmpBin = Join-Path $stageDir ("s2v_" + [Guid]::NewGuid().ToString("N") + $realExt)
+            $tmpBinStem = [System.IO.Path]::GetFileNameWithoutExtension($tmpBin)
             New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
             try {
                 $pickS2vOutput = {
-                    param([string]$OutFolder)
+                    param([string]$OutFolder, [string]$PreferredStem)
                     $allOut = @(Get-ChildItem -LiteralPath $OutFolder -Recurse -File -ErrorAction SilentlyContinue)
                     if ($allOut.Count -eq 0) { return $null }
-                    $chosen = $allOut | Where-Object { $_.Extension -ieq $expectedDecompExt } | Select-Object -First 1
-                    if (-not $chosen) {
-                        $chosen = $allOut | Where-Object { $_.Extension -in @(".vmdl", ".vpcf", ".vsndevts", ".vmat", ".vxml", ".xml", ".txt", ".kv3") } | Select-Object -First 1
+                    $allowedTextExts = @(".vmdl", ".vpcf", ".vsndevts", ".vmat", ".vxml", ".xml", ".txt", ".kv3")
+                    $chosen = $null
+                    if ($PreferredStem) {
+                        $chosen = $allOut | Where-Object { $_.BaseName -ieq $PreferredStem -and $_.Extension -ieq $expectedDecompExt } | Select-Object -First 1
+                        if (-not $chosen) {
+                            $chosen = $allOut | Where-Object { $_.BaseName -ieq $PreferredStem -and ($allowedTextExts -contains $_.Extension.ToLowerInvariant()) } | Select-Object -First 1
+                        }
                     }
-                    if (-not $chosen) { $chosen = $allOut | Select-Object -First 1 }
+                    if (-not $chosen) {
+                        $chosen = $allOut | Where-Object { $_.Extension -ieq $expectedDecompExt } | Select-Object -First 1
+                    }
+                    if (-not $chosen) {
+                        $chosen = $allOut | Where-Object { $allowedTextExts -contains $_.Extension.ToLowerInvariant() } | Select-Object -First 1
+                    }
                     return $chosen
                 }
 
@@ -2344,7 +2374,8 @@ try {
                     } elseif ($res.timed_out) {
                         $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_timeout"; exit_code = -1; stderr_snippet = "Timed out after ${ToolTimeoutSec}s"; text = $null }
                     } elseif ($res.exit_code -eq 0) {
-                        $outFile = & $pickS2vOutput $tmpDir
+                        $anyOut = @(Get-ChildItem -LiteralPath $tmpDir -Recurse -File -ErrorAction SilentlyContinue)
+                        $outFile = & $pickS2vOutput $tmpDir $tmpBinStem
                         if ($outFile) {
                             $txt = [System.IO.File]::ReadAllText($outFile.FullName, [System.Text.Encoding]::UTF8)
                             if (-not [string]::IsNullOrWhiteSpace($txt)) {
@@ -2352,14 +2383,20 @@ try {
                             }
                         }
                         $needVpkFallback = $true
-                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_empty_output"; exit_code = 0; stderr_snippet = (Truncate-Snippet $res.stderr 300); text = $null }
+                        $failSrc = if ($anyOut.Count -gt 0 -and -not $outFile) { "s2v_unexpected_output" } else { "s2v_empty_output" }
+                        $failMsg = if ($anyOut.Count -gt 0 -and -not $outFile) {
+                            Truncate-Snippet ("Unexpected S2V output file(s): " + (($anyOut | ForEach-Object { $_.Name }) -join ", ") + " " + $res.stderr) 300
+                        } else {
+                            Truncate-Snippet $res.stderr 300
+                        }
+                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = $failSrc; exit_code = 0; stderr_snippet = $failMsg; text = $null }
                     } else {
                         $needVpkFallback = $true
                         $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_exit_error"; exit_code = $res.exit_code; stderr_snippet = (Truncate-Snippet ($res.stderr + " " + $res.stdout) 300); text = $null }
                     }
                 }
 
-                # Fallback ONLY if single-file extraction failed or returned non-zero/empty
+                # Fallback ONLY if single-file extraction failed or returned non-zero/empty/unexpected output
                 if ($needVpkFallback -and (Test-Path -LiteralPath $pakDirPath -PathType Leaf)) {
                     Get-ChildItem -LiteralPath $tmpDir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
                     $resFb = Invoke-ExternalTool -ExePath $tools.s2v_cli -ArgList @("-i", $pakDirPath, "--vpk_filepath", $exactVpkPath, "-o", $tmpDir, "-d") -WorkingDir $tools.working_dir -TimeoutSec $ToolTimeoutSec
@@ -2368,14 +2405,21 @@ try {
                     } elseif ($resFb.timed_out) {
                         $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_timeout"; exit_code = -1; stderr_snippet = "Timed out after ${ToolTimeoutSec}s"; text = $null }
                     } elseif ($resFb.exit_code -eq 0) {
-                        $outFileFb = & $pickS2vOutput $tmpDir
+                        $anyOutFb = @(Get-ChildItem -LiteralPath $tmpDir -Recurse -File -ErrorAction SilentlyContinue)
+                        $outFileFb = & $pickS2vOutput $tmpDir $vpkStem
                         if ($outFileFb) {
                             $txtFb = [System.IO.File]::ReadAllText($outFileFb.FullName, [System.Text.Encoding]::UTF8)
                             if (-not [string]::IsNullOrWhiteSpace($txtFb)) {
                                 return [ordered]@{ ok = $true; status = "OK"; source = "Source2Viewer-CLI"; exit_code = 0; stderr_snippet = $null; text = $txtFb }
                             }
                         }
-                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_empty_output"; exit_code = 0; stderr_snippet = (Truncate-Snippet $resFb.stderr 300); text = $null }
+                        $failSrcFb = if ($anyOutFb.Count -gt 0 -and -not $outFileFb) { "s2v_unexpected_output" } else { "s2v_empty_output" }
+                        $failMsgFb = if ($anyOutFb.Count -gt 0 -and -not $outFileFb) {
+                            Truncate-Snippet ("Unexpected S2V output file(s): " + (($anyOutFb | ForEach-Object { $_.Name }) -join ", ") + " " + $resFb.stderr) 300
+                        } else {
+                            Truncate-Snippet $resFb.stderr 300
+                        }
+                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = $failSrcFb; exit_code = 0; stderr_snippet = $failMsgFb; text = $null }
                     } else {
                         $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_exit_error"; exit_code = $resFb.exit_code; stderr_snippet = (Truncate-Snippet ($resFb.stderr + " " + $resFb.stdout) 300); text = $null }
                     }
@@ -2542,7 +2586,7 @@ try {
     } else {
         $existingVmdlFile = Join-Path $OutDir "vmdl_meta.json"
         if (Test-Path -LiteralPath $existingVmdlFile -PathType Leaf) {
-            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts")) {
+            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts") -and (Test-HasProperty $priorMeta.counts "vmdl_extracted")) {
                 $vmdlExtracted = [int]$priorMeta.counts.vmdl_extracted
             } else {
                 $exVmdl = Get-Content -LiteralPath $existingVmdlFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -2631,7 +2675,7 @@ try {
     } else {
         $existingVpcfFile = Join-Path $OutDir "vpcf_raw_meta.json"
         if (Test-Path -LiteralPath $existingVpcfFile -PathType Leaf) {
-            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts")) {
+            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts") -and (Test-HasProperty $priorMeta.counts "vpcf_extracted")) {
                 $vpcfExtracted = [int]$priorMeta.counts.vpcf_extracted
             } else {
                 $exVpcf = Get-Content -LiteralPath $existingVpcfFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -2726,7 +2770,9 @@ try {
     } else {
         $existingSndFile = Join-Path $OutDir "soundevents_index.json"
         if (Test-Path -LiteralPath $existingSndFile -PathType Leaf) {
-            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts")) {
+            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts") `
+                -and (Test-HasProperty $priorMeta.counts "soundevents_files_read") `
+                -and (Test-HasProperty $priorMeta.counts "soundevents_events")) {
                 $sndExtractedFiles = [int]$priorMeta.counts.soundevents_files_read
                 $sndEventCount = [int]$priorMeta.counts.soundevents_events
             } else {
@@ -2838,8 +2884,11 @@ try {
     # --- 4f3. panorama_hud_meta.json ---
     $panoExtracted = 0
     $panoMatchedList = @($panoramaHudMatched | Sort-Object)
-    if ($panoMatchedList.Count -gt 100) {
-        $warnings.Add("panorama_hud_meta: $($panoMatchedList.Count) files matched under panorama/layout/hud/; capped at 100 to keep catalog scoped.")
+    $panoMatchedTotal = $panoMatchedList.Count
+    $panoCapped = $false
+    if ($panoMatchedTotal -gt 100) {
+        $panoCapped = $true
+        $warnings.Add("panorama_hud_meta: $panoMatchedTotal files matched under panorama/layout/hud/; capped at 100 to keep catalog scoped.")
         $panoMatchedList = @($panoMatchedList | Select-Object -First 100)
     }
     $panoMatchedCount = @($panoMatchedList).Count
@@ -2894,10 +2943,16 @@ try {
                 notes  = "Scanned panorama/layout/hud/ with $(@($panoFilters).Count) filter(s); 0 files matched."
             }
         } else {
+            $panoStatus = if (-not $panoCapped -and $panoExtracted -eq $panoMatchedCount) { "FULL" } elseif ($panoExtracted -gt 0) { "PARTIAL" } else { "UNAVAILABLE" }
+            $panoNote = if ($panoCapped) {
+                "Parsed structural JSON summary of $panoExtracted/$panoMatchedCount capped panorama/layout/hud/*.vxml files ($panoMatchedTotal total matched; capped at 100, no raw Valve XML written)."
+            } else {
+                "Parsed structural JSON summary of $panoExtracted/$panoMatchedCount matched panorama/layout/hud/*.vxml files (no raw Valve XML written)."
+            }
             $caps["panorama_hud_meta"] = [ordered]@{
-                status = if ($panoExtracted -eq $panoMatchedCount) { "FULL" } elseif ($panoExtracted -gt 0) { "PARTIAL" } else { "UNAVAILABLE" }
+                status = $panoStatus
                 method = if ($panoSources.Count -gt 0) { (@($panoSources) -join "+") } else { "none" }
-                notes  = "Parsed structural JSON summary of $panoExtracted/$panoMatchedCount matched panorama/layout/hud/*.vxml files (no raw Valve XML written)."
+                notes  = $panoNote
             }
         }
         $panoPayload = [ordered]@{
@@ -2992,6 +3047,10 @@ try {
         sanitizer_passed        = $true
         warnings                = @($warnings.ToArray())
     }
+    # Run hard safety sanitizer BEFORE writing export_meta.json so disallowed files
+    # fail fast without ever stamping sanitizer_passed = true onto export_meta.json.
+    Assert-OutputSanitized -TargetDir $OutDir -AllowMissingMeta
+
     Write-Utf8NoBom (Join-Path $OutDir "export_meta.json") (($metaPayload | ConvertTo-Json -Depth 12) + "`n")
 } finally {
     if (Test-Path -LiteralPath $stageDir) {

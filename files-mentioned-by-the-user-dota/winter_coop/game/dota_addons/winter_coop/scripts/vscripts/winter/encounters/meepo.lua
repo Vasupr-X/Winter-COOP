@@ -66,6 +66,12 @@ local function cleanupFling(flingRec,reason)
   if okW and wd and wd.clear then pcall(wd.clear,flingRec.arcEnt) end
   if UTIL_Remove then pcall(UTIL_Remove,flingRec.arcEnt) end
  end
+ if flingRec.arcOutfit then
+  for _,e in pairs(flingRec.arcOutfit) do
+   if e and (not e.IsNull or not e:IsNull()) and UTIL_Remove then pcall(UTIL_Remove,e) end
+  end
+  flingRec.arcOutfit=nil
+ end
  flingRec.arcEnt=nil
  local EM=flingRec.manager or E.getEM()
  if flingRec.hzId and EM and EM.objects then
@@ -100,6 +106,8 @@ end
 function Meepo.onUnitDied(u)
  if not u then return end
  Meepo.runtime.megaState[u]=nil
+ local okW,wd=pcall(require,"winter.wardrobe")
+ if okW and wd and wd.clear then pcall(wd.clear,u) end
  local holes={}
  for _,rec in pairs(Meepo.runtime.holes) do
   if rec.unit==u then holes[#holes+1]=rec end
@@ -225,6 +233,7 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
  local m=mega.FindModifierByName and mega:FindModifierByName("modifier_wc_megameepo_stack")
  if m then m:SetStackCount(newStack) end
  if newStack<=1 and mega.SetModel then
+  if mega.SetOriginalModel then pcall(function() mega:SetOriginalModel("models/heroes/meepo/meepo.vmdl") end) end
   pcall(function() mega:SetModel("models/heroes/meepo/meepo.vmdl") end)
   local okW,wd=pcall(require,"winter.wardrobe")
   if okW and wd and wd.equipUnit then pcall(wd.equipUnit,mega,"npc_winter_meepo") end
@@ -246,11 +255,13 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
  local EM=E.getEM()
  local teamNum=(E.isValid(mega) and mega.GetTeamNumber and mega:GetTeamNumber()) or DOTA_TEAM_BADGUYS
  local arcEnt=nil
+ local arcOutfit=nil
  if CreateUnitByName then
   arcEnt=CreateUnitByName("npc_winter_meepo",E.toVector(origin),false,mega,mega,teamNum)
   if E.isValid(arcEnt) then
    local okW,wd=pcall(require,"winter.wardrobe")
    if okW and wd and wd.equipUnit then pcall(wd.equipUnit,arcEnt) end
+   arcOutfit=arcEnt.wcOutfit
    if arcEnt.AddNewModifier then
     arcEnt:AddNewModifier(mega,nil,"modifier_wc_enc_helper_fly",{duration=C.megameepo.flingTravelTime+0.25})
    end
@@ -262,6 +273,7 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
   manager=EM,
   teleFx=E.createParticle(C.assets.particles.telegraph,landPos,nil,C.megameepo.flingRadius,SESSION),
   arcEnt=arcEnt,
+  arcOutfit=arcOutfit,
   arcFx=arcFx,
   hzId=nil,
   cleaned=false,

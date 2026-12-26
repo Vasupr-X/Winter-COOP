@@ -219,6 +219,18 @@ local function isUnitSilenced(u)
  return u ~= nil and u.IsSilenced ~= nil and u:IsSilenced() == true
 end
 
+local function isUnitMuted(u)
+ if not u or not u.IsMuted then return false end
+ local ok, res = pcall(u.IsMuted, u)
+ return ok and res == true
+end
+
+local function isUnitRooted(u)
+ if not u or not u.IsRooted then return false end
+ local ok, res = pcall(u.IsRooted, u)
+ return ok and res == true
+end
+
 local function isUnitDisarmed(u)
  if not u or not u.IsDisarmed then return false end
  local ok, res = pcall(u.IsDisarmed, u)
@@ -234,12 +246,6 @@ local function hasActiveAbility(u)
   if okN and isN then return false end
  end
  return true
-end
-
-local function isUnitAttacking(u)
- if not u or not u.IsAttacking then return false end
- local ok, res = pcall(u.IsAttacking, u)
- return ok and res == true
 end
 
 local function getBehaviorInt(ab)
@@ -776,8 +782,12 @@ local function isMirrorOwnedSummon(u, copySet)
  return false
 end
 
-local function collectMirrorSummons(st, mgr)
+local function collectMirrorSummons(st, mgr, now, forceScan)
  if not st then return {} end
+ if not forceScan and now ~= nil and st.lastSummonScanAt ~= nil and (now - st.lastSummonScanAt) < 1.0 then
+  return st.summons or {}
+ end
+ if now ~= nil then st.lastSummonScanAt = now end
  local copySet = {}
  for _, cs in ipairs(st.copies or {}) do
   if cs.entity then copySet[cs.entity] = true end
@@ -835,7 +845,12 @@ function Mirror.getAbilityReadiness(u, summary, targetDist, allyUnderFire)
   hasDefensiveReady = false,
   hasMobilityReady = false,
  }
- if not isAlive(u) or isUnitHardCCed(u) or isUnitSilenced(u) then
+ if not isAlive(u) or isUnitHardCCed(u) then
+  return readiness
+ end
+ local silenced = isUnitSilenced(u)
+ local muted = isUnitMuted(u)
+ if silenced and muted then
   return readiness
  end
  local countsByAction = (type(summary) == "table" and summary.castCounts) or {}
@@ -869,12 +884,12 @@ function Mirror.getAbilityReadiness(u, summary, targetDist, allyUnderFire)
    end
   else readiness.hasDamageReady = true end
  end
- if u.GetAbilityCount and u.GetAbilityByIndex then
+ if not silenced and u.GetAbilityCount and u.GetAbilityByIndex then
   for i = 0, u:GetAbilityCount() - 1 do
    inspect(u:GetAbilityByIndex(i), false)
   end
  end
- if u.GetItemInSlot then
+ if not muted and u.GetItemInSlot then
   for _, slot in ipairs(getItemSlots()) do
    inspect(u:GetItemInSlot(slot), true)
   end
@@ -1019,14 +1034,65 @@ function Mirror.spawnCopyEntity(snapshot, pos)
    end
   end
  end
+ local function findItemSlot(u, item)
+  if not u or not u.GetItemInSlot or not item then return nil end
+  local neutralSlot = DOTA_ITEM_NEUTRAL_SLOT or 16
+  for slot = 0, math.max(16, neutralSlot) do
+   local okS, it = pcall(u.GetItemInSlot, u, slot)
+   if okS and it == item then return slot end
+  end
+  return nil
+ end
+ local function removeItemSafe(u, item)
+  if not item then return end
+  if u and u.RemoveItem then pcall(u.RemoveItem, u, item)
+  elseif UTIL_Remove then pcall(UTIL_Remove, item) end
+ end
  for _, itemName in ipairs(snapshot.items or {}) do
   if copy.AddItemByName and itemName ~= "" then pcall(copy.AddItemByName, copy, itemName) end
  end
- for _, itemName in ipairs(snapshot.backpack or {}) do
-  if copy.AddItemByName and itemName ~= "" then pcall(copy.AddItemByName, copy, itemName) end
+ local canIsolateSlots = copy.AddItemByName ~= nil and copy.SwapItems ~= nil and copy.GetItemInSlot ~= nil
+ if canIsolateSlots then
+  -- Place backpack items strictly into slots 6..8 so they never get promoted into empty active slots 0..5.
+  for _, itemName in ipairs(snapshot.backpack or {}) do
+   if itemName ~= "" then
+    local targetBp = nil
+    for bpSlot = 6, 8 do
+     local okE, existing = pcall(copy.GetItemInSlot, copy, bpSlot)
+     if okE and existing == nil then
+      targetBp = bpSlot
+      break
+     end
+    end
+    if targetBp then
+     local okAdd, it = pcall(copy.AddItemByName, copy, itemName)
+     if okAdd and it then
+      local curSlot = findItemSlot(copy, it)
+      if curSlot ~= nil and curSlot ~= targetBp then
+       pcall(copy.SwapItems, copy, curSlot, targetBp)
+      end
+      local okChk, placed = pcall(copy.GetItemInSlot, copy, targetBp)
+      if not (okChk and placed == it) then
+       removeItemSafe(copy, it)
+      end
+     end
+    end
+   end
+  end
  end
  if snapshot.neutralItem and snapshot.neutralItem ~= "" and copy.AddItemByName then
-  pcall(copy.AddItemByName, copy, snapshot.neutralItem)
+  local neutralSlot = DOTA_ITEM_NEUTRAL_SLOT or 16 -- UNVERIFIED_L3: verify live Valve slot constant if global missing
+  local okN, nit = pcall(copy.AddItemByName, copy, snapshot.neutralItem)
+  if okN and nit and canIsolateSlots then
+   local curSlot = findItemSlot(copy, nit)
+   if curSlot ~= nil and curSlot ~= neutralSlot then
+    pcall(copy.SwapItems, copy, curSlot, neutralSlot)
+   end
+   local okChk, placed = pcall(copy.GetItemInSlot, copy, neutralSlot)
+   if not (okChk and placed == nit) and curSlot ~= nil and curSlot <= 5 then
+    removeItemSafe(copy, nit)
+   end
+  end
  end
  if snapshot.hasScepter and copy.AddNewModifier then
   if not (copy.HasModifier and copy:HasModifier("modifier_item_ultimate_scepter_consumed")) then
@@ -1164,7 +1230,7 @@ local function selectTargetForBias(copyPos, heroes, bias)
 end
 
 local function tryCastBlink(u, destPos, tEnt)
- if not u.GetItemInSlot or not u.CastAbilityOnPosition or isUnitSilenced(u) then return false end
+ if not u.GetItemInSlot or not u.CastAbilityOnPosition or isUnitMuted(u) or isUnitRooted(u) then return false, 0 end
  for _, slot in ipairs(getItemSlots()) do
   local it = u:GetItemInSlot(slot)
   if it and not (it.IsNull and it:IsNull()) then
@@ -1204,7 +1270,6 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
   or action == "retreat_low_hp"
   or (action == "peel_ally" and opts.allyUnderFire == true)
  if not opts.forced then
-  if not isEmergency and isUnitAttacking(u) then return false end
   if cState and not isEmergency and now < (cState.commitUntil or 0) then return false end
  end
 
@@ -1221,6 +1286,7 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
  end
 
  if action == "retreat_low_hp" or action == "kite_range" then
+  if isUnitRooted(u) then return false end
   local dest = clampRetreatDest(center, uPos, tPos, u, Mirror.CFG.kiteStepDist)
   if action == "retreat_low_hp" and hpPct <= (summary.retreatHpPct or 30) then
    local blinkDest = clampRetreatDest(center, uPos, tPos, u, 800)
@@ -1239,7 +1305,9 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
  elseif action == "cast_damage" or action == "cast_control" or action == "cast_defensive" or action == "peel_ally" then
   local casted = false
   local castCommit = Mirror.CFG.castCommitSec
-  if not isUnitSilenced(u) then
+  local silenced = isUnitSilenced(u)
+ local muted = isUnitMuted(u)
+ if not (silenced and muted) then
    local wantClass = (action == "peel_ally") and "cast_control" or action
    local countsByAction = summary.castCounts or {}
    local counts = countsByAction[wantClass] or {}
@@ -1297,10 +1365,10 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
     }
    end
 
-   if u.GetAbilityCount and u.GetAbilityByIndex then
+   if not silenced and u.GetAbilityCount and u.GetAbilityByIndex then
     for i = 0, u:GetAbilityCount() - 1 do consider(u:GetAbilityByIndex(i), false) end
    end
-   if u.GetItemInSlot then
+   if not muted and u.GetItemInSlot then
     for _, slot in ipairs(getItemSlots()) do consider(u:GetItemInSlot(slot), true) end
    end
 
@@ -1615,7 +1683,7 @@ function Mirror.clearABPair()
    removed = removed + 1
   end
  end
- for _, sum in ipairs(collectMirrorSummons(st, nil)) do
+ for _, sum in ipairs(collectMirrorSummons(st, nil, nil, true)) do
   if isValidEnt(sum) then
    if sum.Stop then pcall(sum.Stop, sum) end
    if UTIL_Remove then pcall(UTIL_Remove, sum) end
@@ -1732,28 +1800,32 @@ function Mirror.inspectState(encStateOpt)
  local out = {
   mode = mode,
   copyCount = 0,
+  totalCopies = 0,
+  aliveCopies = 0,
   pendingSpawns = 0,
   summonCount = 0,
+  teamBoardCount = 0,
   teamBoard = {},
   copies = {},
   summary = "MirrorCopies: inactive",
  }
  if not st then return out end
  out.copyCount = #(st.copies or {})
+ out.totalCopies = out.copyCount
  out.pendingSpawns = #(st.pendingSpawns or {})
  out.summonCount = #(st.summons or {})
  for _, req in ipairs(st.teamBoard or {}) do
   out.teamBoard[#out.teamBoard + 1] = copyPlainValue(req)
  end
- local lines = {
-  string.format("MirrorCopies [%s]: copies=%d pending=%d board=%d summons=%d",
-   mode, out.copyCount, out.pendingSpawns, #out.teamBoard, out.summonCount),
- }
+ out.teamBoardCount = #out.teamBoard
+ local copyRecs = {}
+ local copyLines = {}
  for idx, cs in ipairs(st.copies or {}) do
   local u = cs.entity
   local snap = cs.snapshot or {}
   local pos = isValidEnt(u) and getPos(u) or { x = 0, y = 0, z = 0 }
   local alive = isAlive(u)
+  if alive then out.aliveCopies = out.aliveCopies + 1 end
   local hpPct = isValidEnt(u) and getHpPct(u) or 0
   local rec = {
    index = idx,
@@ -1776,8 +1848,8 @@ function Mirror.inspectState(encStateOpt)
    commonGifts = copyPlainValue(snap.commonGifts),
    snowflakeCount = (snap.snowflakePayload and snap.snowflakePayload.flakeCount) or 0,
   }
-  out.copies[#out.copies + 1] = rec
-  lines[#lines + 1] = string.format(
+  copyRecs[#copyRecs + 1] = rec
+  copyLines[#copyLines + 1] = string.format(
    "  #%d %s (%s) alive=%s hp=%.0f%% act=%s score=%s items=%d bp=%d neut=%s ab=%d sf=%d",
    idx, tostring(rec.id), tostring(rec.unitName), tostring(alive), hpPct,
    tostring(rec.lastAction or "-"),
@@ -1786,6 +1858,12 @@ function Mirror.inspectState(encStateOpt)
    rec.abilityCount, rec.snowflakeCount
   )
  end
+ out.copies = copyRecs
+ local lines = {
+  string.format("MirrorCopies [%s]: copies=%d (alive=%d) pending=%d board=%d summons=%d",
+   mode, out.copyCount, out.aliveCopies, out.pendingSpawns, out.teamBoardCount, out.summonCount),
+ }
+ for i = 1, #copyLines do lines[#lines + 1] = copyLines[i] end
  out.summary = table.concat(lines, "\n")
  return out
 end
@@ -1919,10 +1997,11 @@ function Mirror.init()
 
    -- Materialize pending anticipation spawns once their 1.0s teleport_start lead-in completes
    flushPendingSpawns(mgr, encState, st, now)
-   collectMirrorSummons(st, mgr)
+   collectMirrorSummons(st, mgr, now, false)
 
    pruneTeamBoard(st.teamBoard, now)
    local allyUnderFire = false
+   local aliveCopies = {}
    for _, cs in ipairs(st.copies) do
     if not isAlive(cs.entity) then
      clearCopyPanicBuff(cs)
@@ -1939,6 +2018,11 @@ function Mirror.init()
      end
     else
      tickMirrorPanicAttack(cs, now)
+     aliveCopies[#aliveCopies + 1] = cs
+    end
+   end
+   if #aliveCopies >= 2 then
+    for _, cs in ipairs(aliveCopies) do
      if getHpPct(cs.entity) < Mirror.CFG.peelHpPct then
       allyUnderFire = true
       cs.requestCooldowns = cs.requestCooldowns or {}
@@ -1977,7 +2061,7 @@ function Mirror.init()
        }, Profiler.shared, st.teamBoard)
        local isEmergency = (action == "retreat_low_hp" and cs.hpPct <= (summary.retreatHpPct or 30))
         or (action == "peel_ally" and allyUnderFire and cs.lastAction ~= "peel_ally")
-       local committed = (isUnitAttacking(cs.entity) or now < (cs.commitUntil or 0)) and not isEmergency
+       local committed = (now < (cs.commitUntil or 0)) and not isEmergency
        if committed then
         cs.nextDecisionAt = now + Mirror.CFG.decisionInterval
        else
@@ -2036,7 +2120,7 @@ function Mirror.init()
      end
     end
 
-    for _, sum in ipairs(collectMirrorSummons(st, mgr)) do
+    for _, sum in ipairs(collectMirrorSummons(st, mgr, nil, true)) do
      if isValidEnt(sum) then
       if sum.Stop then pcall(sum.Stop, sum) end
       if UTIL_Remove then pcall(UTIL_Remove, sum)

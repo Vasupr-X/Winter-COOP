@@ -560,10 +560,10 @@ function M.init(tt)
   label = "Инспектор Зеркальных Копий",
   category = "mirror",
   handler = function()
-   local st = MirrorCopies.inspectState(tt.encounters and tt.encounters.state)
-   if not st then return true, "Активных зеркальных копий нет" end
+   local st = MirrorCopies.inspectState(tt.encounters and tt.encounters.active)
+   if not st or st.mode == "none" then return true, "Активных зеркальных копий нет" end
    return true, string.format("Копий=%d (живых=%d) | pending=%d | board=%d",
-    st.totalCopies or 0, st.aliveCopies or 0, st.pendingSpawns or 0, st.teamBoardCount or 0)
+    st.totalCopies or st.copyCount or 0, st.aliveCopies or 0, st.pendingSpawns or 0, st.teamBoardCount or 0)
   end,
  })
 
@@ -576,7 +576,7 @@ function M.init(tt)
    { name = "action", label = "Действие", type = "string", options = { "cast_damage", "cast_control", "cast_defensive", "peel_ally", "focus_target", "kite_retreat" }, default = "cast_control" },
   },
   handler = function(ctx)
-   local ok, msg = MirrorCopies.forceAction(ctx.params.index or 1, ctx.params.action or "cast_control", ctx.hero, { encState = tt.encounters and tt.encounters.state })
+   local ok, msg = MirrorCopies.forceAction(ctx.params.index or 1, ctx.params.action or "cast_control", ctx.hero, { encState = tt.encounters and tt.encounters.active })
    return ok == true, tostring(msg or (ok and "Выполнено" or "Не удалось выполнить"))
   end,
  })
