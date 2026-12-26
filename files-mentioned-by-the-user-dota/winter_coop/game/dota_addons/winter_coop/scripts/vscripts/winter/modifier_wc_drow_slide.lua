@@ -85,6 +85,8 @@ function modifier_wc_drow_slide:OnCreated(kv)
   if fwd then dir = Vector(-fwd.x, -fwd.y, 0) end
  end
  self._slideDir = dir or Vector(-1, 0, 0)
+ self._customMultishot = (tonumber(kv and kv.custom_multishot) == 1)
+ self._sawChannel = false
  self._stopped = false
  self._stopReason = nil
  self._superseded = false
@@ -116,6 +118,17 @@ function modifier_wc_drow_slide:BindState(state, onStop)
  end
 end
 
+function modifier_wc_drow_slide:SetSlideDir(dir)
+ if not IsServer() then return end
+ local d = flatNorm(dir)
+ if d then
+  self._slideDir = d
+  if self._state then
+   self._state.slideDir = d
+  end
+ end
+end
+
 function modifier_wc_drow_slide:_finish(reason)
  if self._stopped then return end
  self._stopReason = self._stopReason or reason or "ended"
@@ -143,15 +156,30 @@ function modifier_wc_drow_slide:UpdateHorizontalMotion(me, dt)
   self:_finish("rooted")
   return
  end
- if not isChannelOrMultishot(me) then
+ local chNow = isChannelOrMultishot(me)
+ if chNow then
+  self._sawChannel = true
+ end
+ if self._customMultishot then
+  if self._sawChannel and not chNow then
+   self:_finish("channel_ended")
+   return
+  end
+ elseif not chNow then
   self:_finish("channel_ended")
   return
  end
  local stepDt = math.max(0, math.min(0.08, tonumber(dt) or 0))
  if stepDt <= 0 then return end
- local liveFwd = me.GetForwardVector and flatNorm(me:GetForwardVector()) or nil
- if liveFwd then
-  self._slideDir = Vector(-liveFwd.x, -liveFwd.y, 0)
+ local aimPos = me.wcDrowAim and me.wcDrowAim.targetPos or nil
+ local liveAim = aimPos and flatNorm(Vector(aimPos.x - me:GetAbsOrigin().x, aimPos.y - me:GetAbsOrigin().y, 0)) or nil
+ if liveAim then
+  self._slideDir = Vector(-liveAim.x, -liveAim.y, 0)
+ else
+  local liveFwd = me.GetForwardVector and flatNorm(me:GetForwardVector()) or nil
+  if liveFwd then
+   self._slideDir = Vector(-liveFwd.x, -liveFwd.y, 0)
+  end
  end
  if self._state then
   self._state.slideDir = self._slideDir

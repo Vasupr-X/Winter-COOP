@@ -1,10 +1,11 @@
 local X=require("winter.pack_common")
 local C=require("winter.second_cfg")
 local Y={cfg=C,limit={bane=4,pudge=4,lycan=4,templar_assassin=4,lich=4,bounty_hunter=4,drow_ranger=4}}
-local art={shardBase="tusk/tusk_ice_shards_base",shardCrystal="tusk/tusk_ice_shards_crystal",iceCore="lich/lich_chain_frost_c",iceRing="lich/lich_chain_frost_rings",hook="pudge/pudge_meathook",hookhit="pudge/pudge_meathook_impact",rot="pudge/pudge_rot",
+local art={shardBase="tusk/tusk_ice_shards_base",shardCrystal="tusk/tusk_ice_shards_crystal",shardProj="tusk/tusk_ice_shards_projectile",shardBurst="tusk/tusk_ice_shards_ground_burst",iceCore="lich/lich_chain_frost_c",iceRing="lich/lich_chain_frost_rings",hook="pudge/pudge_meathook",hookhit="pudge/pudge_meathook_impact",rot="pudge/pudge_rot",
  wolves="lycan/lycan_summon_wolves_spawn",rage="troll_warlord/troll_warlord_battletrance_buff",ragecast="troll_warlord/troll_warlord_battletrance_cast",
  snowroll="tusk/tusk_snowball",snowend="tusk/tusk_snowball_destroy",nova="lich/lich_frost_nova",orb="lich/lich_chain_frost",orbHit="lich/lich_chain_frost_explode",
  frostbite="crystalmaiden/maiden_frostbite",frosthit="drow/drow_frost_arrow_explosion",heavy="windrunner/windrunner_spell_powershot",shard="tusk/tusk_ice_shards_model",
+ msProj="drow/drow_multishot_proj_linear_proj",msLaunch="drow/drow_multishot_proj_launch",msHit="drow/drow_multishot_proj_explosion",
  embrace="winter_wyvern/wyvern_cold_embrace_buff"}
 for k,path in pairs(art) do X.fx[k]="particles/units/heroes/hero_"..path..".vpcf" end
 X.models.snow="models/particle/snowball.vmdl"
@@ -19,8 +20,14 @@ function Y.precache(ctx)
  PrecacheModel("models/particle/ice_shards.vmdl",ctx)
  PrecacheResource("particle","particles/econ/events/frostivus/frostivus_snowman_cast.vpcf",ctx)
  PrecacheResource("particle","particles/hw_fx/snowball_summon_aoe_snow_burst.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_projectile.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_model.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_crystal.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_ground_burst.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_base.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_drow/drow_multishot_proj_linear_proj.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_drow/drow_multishot_proj_launch.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_drow/drow_multishot_proj_explosion.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker_model.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker_ring.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_lich/lich_ambient_ball_glow.vpcf",ctx)
@@ -138,15 +145,16 @@ function Y.sync(m)
   swap(m,"snowSwap","lich_frost_nova","wc_snow",m.on[1]==1)
   swap(m,"orbSwap","lich_chain_frost","wc_orbit",m.on[3]==1)
  elseif m.kind=="drow_ranger" then
-  -- R7 §17.3.9: Keep native drow_ranger_multishot active (Backwards Sliding Multishot replaces cancelled Heavy Multishot!)
-  local o=h:FindAbilityByName("drow_ranger_multishot")
+  -- R7 §17.3.9 / W2-1: Swap native drow_ranger_multishot <-> wc_drow_slide_multishot when Gift 3 toggles.
+  -- Keep legacy wc_heavy permanently hidden/inactive.
   local a=h:FindAbilityByName("wc_heavy")
   if a then
    if a:GetToggleState() then a:ToggleAbility() end
    a:SetHidden(true) a:SetActivated(false)
   end
-  if o then o:SetActivated(true) end
   D.mode(m,false)
+  if m.on[3]==0 then D.cleanup(m,"gift_disabled") end
+  swap(m,"msSwap","drow_ranger_multishot","wc_drow_slide_multishot",m.on[3]==1)
  elseif m.kind=="lycan" then
   local o=h:FindAbilityByName("lycan_feral_impulse")
   local wantUnified=(m.on[4]==1)
@@ -229,5 +237,6 @@ function Y.cleanup(m,reason)
  if m.kind=="pudge" then P.cleanup(m,reason) end
  if m.kind=="lich" then I.finish(m.h) end
  if m.kind=="lycan" then L.cleanup(m) end
+ if m.kind=="drow_ranger" then D.cleanup(m,reason) end
 end
 return Y

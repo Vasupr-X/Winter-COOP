@@ -105,10 +105,15 @@ function W.init(team)
  CustomGameEventManager:RegisterListener("wc_cursor",function(_,args)
   local h=team[args.PlayerID]
   if not X.live(h) then return end
-  local s=h.wcJump
-  if not s or args.token~=s.id then return end
   local x,y=tonumber(args.x),tonumber(args.y)
-  if x and y and math.abs(x)<16000 and math.abs(y)<16000 then s.dest=Vector(x,y,h:GetAbsOrigin().z) s.aimed=true end
+  if not (x and y and math.abs(x)<16000 and math.abs(y)<16000) then return end
+  local s=h.wcJump
+  if s and args.token==s.id then
+   s.dest=Vector(x,y,h:GetAbsOrigin().z) s.aimed=true
+  elseif h.wcDrowAim and args.token==h.wcDrowAim.token then
+   h.wcDrowAim.targetPos=Vector(x,y,h:GetAbsOrigin().z)
+   h.wcDrowAim.updatedAt=X.now()
+  end
  end)
 end
 modifier_wc_flight=class({})
