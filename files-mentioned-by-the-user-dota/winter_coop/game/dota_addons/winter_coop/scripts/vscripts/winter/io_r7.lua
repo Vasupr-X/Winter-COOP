@@ -67,9 +67,32 @@ function IoR7.computeEmpathySplit(amount, isIoOriginal, originalAllyId, linkedAl
 end
 
 -- Pure-Lua eligibility check for Empathy modifier duration splitting (R7 §17.3.17).
--- Excludes internal trackers, permanent/aura/AoE modifiers, items, consumables, hero self-states/transformations,
+-- Excludes internal trackers, permanent/aura/AoE modifiers, passive/equip items, consumables, hero self-states/transformations,
 -- KV-dependent knockbacks, and native Io modifiers.
+-- Single-target active item buffs/debuffs remain explicitly allowlisted (UNVERIFIED_KV against patch 7052 npc_items.txt;
+-- modifier_item_crimson_guard_extra may be AoE in live Dota 2, kept per approved track brief).
 IoR7.damageFilterInstalled = IoR7.damageFilterInstalled or false
+local ALLOWED_EMPATHY_ITEM_MODS = {
+ -- Positive active single-target item buffs
+ modifier_item_glimmer_cape_fade = true,
+ modifier_item_solar_crest_armor_addition = true,
+ modifier_item_lotus_orb_active = true,
+ modifier_item_crimson_guard_extra = true,
+ modifier_item_pavise_shield = true,
+ modifier_item_medallion_of_courage_armor_addition = true,
+ -- Negative active single-target item debuffs
+ modifier_item_solar_crest_armor_reduction = true,
+ modifier_item_medallion_of_courage_armor_reduction = true,
+ modifier_item_orchid_malevolence_debuff = true,
+ modifier_item_bloodthorn_debuff = true,
+ modifier_item_sheepstick_debuff = true,
+ modifier_item_nullifier_mute = true,
+ modifier_item_ethereal_blade_ethereal = true,
+ modifier_item_rod_of_atos_debuff = true,
+ modifier_item_spirit_vessel_damage = true,
+ modifier_item_urn_damage = true,
+ modifier_item_halberd_debuff = true,
+}
 local PROHIBITED_EMPATHY_MODS = {
  modifier_flask_healing = true,
  modifier_clarity_potion = true,
@@ -94,7 +117,10 @@ function IoR7.isEmpathyEligibleModifier(modName, duration, opts)
  if dur <= 0 then return false end
  if opts and (opts.isAura or opts.isAoeSecondary) then return false end
  if PROHIBITED_EMPATHY_MODS[modName] then return false end
- if modName:find("^modifier_wc_") or modName:find("^modifier_winter_") or modName:find("^modifier_item_") or modName:find("^modifier_wisp_") or modName:find("^modifier_fountain_") or modName:find("^modifier_aura_") or modName:find("^modifier_rune_") then
+ if modName:find("^modifier_item_") and not ALLOWED_EMPATHY_ITEM_MODS[modName] then
+  return false
+ end
+ if modName:find("^modifier_wc_") or modName:find("^modifier_winter_") or modName:find("^modifier_wisp_") or modName:find("^modifier_fountain_") or modName:find("^modifier_aura_") or modName:find("^modifier_rune_") then
   return false
  end
  return true
@@ -149,6 +175,32 @@ function IoR7.placePortal(ownerKey, pos, now)
  p.active = (p.a ~= nil and p.b ~= nil)
  p.expiresAt = now + IoR7.CFG.portalDuration
  Trace.log("combat", 2, "IO_PORTAL_PLACE", tostring(ownerKey), "gen=" .. p.gen, "active=" .. tostring(p.active))
+ return p, nil
+end
+
+-- 1-Cast Portal Pair placement: atomically activates both A and B with optional initial self-lockout on end "a".
+function IoR7.placePortalPair(ownerKey, posA, posB, now, initialLockoutUnitKey)
+ if not posA or not posB then return nil, "invalid_position" end
+ if Spatial.dist2D(posA, posB) < IoR7.CFG.portalMinSeparation then
+  return nil, "too_close_to_other_portal"
+ end
+ now = now or 0
+ IoR7._portalGenSeq = (IoR7._portalGenSeq or 0) + 1
+ local p = {
+  ownerKey = ownerKey,
+  gen = IoR7._portalGenSeq,
+  a = { x = posA.x or 0, y = posA.y or 0, z = posA.z or 0 },
+  b = { x = posB.x or 0, y = posB.y or 0, z = posB.z or 0 },
+  active = true,
+  expiresAt = now + IoR7.CFG.portalDuration,
+  lockouts = {},
+  nextSlot = "a",
+ }
+ if initialLockoutUnitKey ~= nil then
+  p.lockouts[initialLockoutUnitKey] = "a"
+ end
+ IoR7.activePortals[ownerKey] = p
+ Trace.log("combat", 2, "IO_PORTAL_PLACE_PAIR", tostring(ownerKey), "gen=" .. p.gen, "active=true")
  return p, nil
 end
 
