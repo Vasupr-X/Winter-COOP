@@ -54,6 +54,52 @@ function Y.test()
  assert(C.lich.ice*C.lich.regen==25 and #C.partners.heroes==4)
  print("[WC] second logic checks passed")
 end
+local function isBlockedLichVitalOrder(e)
+ local pid=e and e.issuer_player_id_const
+ if not pid or pid<0 then return false end
+ local ot=e.order_type
+ if not ot or (
+  ot~=DOTA_UNIT_ORDER_CAST_TARGET and
+  ot~=DOTA_UNIT_ORDER_CAST_NO_TARGET and
+  ot~=DOTA_UNIT_ORDER_CAST_POSITION and
+  ot~=DOTA_UNIT_ORDER_CAST_TARGET_TREE and
+  ot~=DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION
+ ) then return false end
+ local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
+ if not X.valid(a) then return false end
+ local okG,G=pcall(require,"winter.gifts")
+ local m=okG and G and G.mods and G.mods[pid]
+ if not (m and m.kind=="lich" and m.on and m.on[4]==1 and X.live(m.h)) then return false end
+ local caster=a.GetCaster and a:GetCaster() or nil
+ local belongsToLich=false
+ if caster~=nil then
+  belongsToLich=(caster==m.h)
+ else
+  for _,idx in pairs(e.units or {}) do
+   if EntIndexToHScript(idx)==m.h then belongsToLich=true break end
+  end
+ end
+ if not belongsToLich then return false end
+ local okR,R=pcall(require,"winter.roster")
+ local lichMod=okR and R and R.modules and R.modules.lich
+ if lichMod and lichMod.canAffordAbility then
+  local canAfford,cost=lichMod.canAffordAbility(m.h,a,pid)
+  if not canAfford then
+   local pl=PlayerResource and PlayerResource.GetPlayer and PlayerResource:GetPlayer(pid)
+   if pl and CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer then
+    CustomGameEventManager:Send_ServerToPlayer(pl,"wc_ui_feedback",{
+     ok=0,
+     category="vital_mana",
+     reason="not_enough_vital_mana",
+     cost=cost or 0,
+     message="Недостаточно жизненной маны",
+    })
+   end
+   return true
+  end
+ end
+ return false
+end
 function Y.init(mode)
  for _,name in ipairs({"gust_ice","inside","rage","pounce_rush","orbit","satellite","arrows","bite_ice"}) do
   LinkLuaModifier("modifier_wc_"..name,"wc_second",LUA_MODIFIER_MOTION_NONE)
@@ -83,49 +129,8 @@ function Y.init(mode)
      return false
     end
    end
-   if X.valid(a) then
-    local okG,G=pcall(require,"winter.gifts")
-    local m=okG and G and G.mods and G.mods[e.issuer_player_id_const]
-    if m and m.kind=="lich" and m.on and m.on[4]==1 and X.live(m.h) then
-     local okR,R=pcall(require,"winter.roster")
-     local lichMod=okR and R and R.modules and R.modules.lich
-     if lichMod and lichMod.canAffordAbility then
-      local canAfford,cost=lichMod.canAffordAbility(m.h,a,e.issuer_player_id_const)
-      if not canAfford then
-       local pl=PlayerResource and PlayerResource.GetPlayer and PlayerResource:GetPlayer(e.issuer_player_id_const)
-       if pl and CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer then
-        CustomGameEventManager:Send_ServerToPlayer(pl,"wc_ui_feedback",{ok=0,reason="not_enough_vital_mana",cost=cost or 0,text="Недостаточно жизненной маны"})
-       end
-       return false
-      end
-     end
-    end
-   end
   end
-  if (e.issuer_player_id_const or -1)>=0 and (
-   e.order_type==DOTA_UNIT_ORDER_CAST_POSITION or
-   e.order_type==DOTA_UNIT_ORDER_CAST_TARGET_TREE
-  ) then
-   local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
-   if X.valid(a) then
-    local okG,G=pcall(require,"winter.gifts")
-    local m=okG and G and G.mods and G.mods[e.issuer_player_id_const]
-    if m and m.kind=="lich" and m.on and m.on[4]==1 and X.live(m.h) then
-     local okR,R=pcall(require,"winter.roster")
-     local lichMod=okR and R and R.modules and R.modules.lich
-     if lichMod and lichMod.canAffordAbility then
-      local canAfford,cost=lichMod.canAffordAbility(m.h,a,e.issuer_player_id_const)
-      if not canAfford then
-       local pl=PlayerResource and PlayerResource.GetPlayer and PlayerResource:GetPlayer(e.issuer_player_id_const)
-       if pl and CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer then
-        CustomGameEventManager:Send_ServerToPlayer(pl,"wc_ui_feedback",{ok=0,reason="not_enough_vital_mana",cost=cost or 0,text="Недостаточно жизненной маны"})
-       end
-       return false
-      end
-     end
-    end
-   end
-  end
+  if isBlockedLichVitalOrder(e) then return false end
   if e.order_type==DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION then
    for _,idx in pairs(e.units or {}) do
     local h=EntIndexToHScript(idx)

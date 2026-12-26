@@ -238,7 +238,7 @@ local function stopSlideSession(h,m,session,superseded,reason)
  end
  if not superseded and not session.channelFinished and session.ability and session.ability.EndChannel then
   session.channelFinished=true
-  session.ability:EndChannel(true)
+  session.ability:EndChannel(wasInterrupted and true or false)
  end
  if not superseded and canSettleClearSpace(h,wasInterrupted) then
   FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true)

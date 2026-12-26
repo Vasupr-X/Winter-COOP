@@ -12,6 +12,9 @@ X.fx.oilPool=X.fx.oilPool or "particles/units/heroes/hero_batrider/batrider_oil_
 X.fx.oilPoolColor=X.fx.oilPoolColor or "particles/units/heroes/hero_batrider/batrider_oil_pool_color.vpcf"
 X.fx.oilFireB=X.fx.oilFireB or "particles/units/heroes/hero_batrider/batrider_firefly_path_groundfire_b.vpcf"
 X.fx.batBurn=X.fx.batBurn or "particles/units/heroes/hero_batrider/batrider_flamebreak_debuff.vpcf"
+-- Brewmaster Thunder Clap WalrusPunch/WalrusKick visuals (UNVERIFIED_L3: CP layouts & sound event names pending local VPK/.vsndevts check)
+X.fx.walrusPunch=X.fx.walrusPunch or "particles/units/heroes/hero_tusk/tusk_walruspunch_tgt.vpcf"
+X.fx.walrusKick=X.fx.walrusKick or "particles/units/heroes/hero_tusk/tusk_walruskick_tgt.vpcf"
 if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_walrus_launch","winter/modifier_wc_walrus_motion",LUA_MODIFIER_MOTION_VERTICAL or 2)
  LinkLuaModifier("modifier_wc_walrus_kick","winter/modifier_wc_walrus_motion",LUA_MODIFIER_MOTION_BOTH or 3)
@@ -77,9 +80,14 @@ function brewVoidShell:GetModifierIncomingDamage_Percentage() return -(self.dr o
 -- R7 §17.3.16: Thunder Clap launches nearby enemies upward like Walrus Punch & knocks Brewmaster backward!
 -- UNVERIFIED_L3: WalrusPunch/WalrusKick particle CP layouts & sound event names pending local VPK/.vsndevts check.
 R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
+ local nativeApplied=false
  if o and o.OnSpellStart then
   local okOrig,errOrig=pcall(o.OnSpellStart,o)
-  if not okOrig then print("[WC][Brewmaster] clap orig OnSpellStart err: "..tostring(errOrig)) end
+  if okOrig then
+   nativeApplied=true
+  else
+   print("[WC][Brewmaster] clap orig OnSpellStart err: "..tostring(errOrig))
+  end
  end
  local function diagUnit(unit)
   local uname=(unit and unit.GetUnitName and unit:GetUnitName()) or tostring(unit)
@@ -96,16 +104,28 @@ R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
   end
   return uname.." hmc="..tostring(hmc).." vmc="..tostring(vmc).." mods=["..table.concat(names,",").."]"
  end
- X.fx.walrusPunch=X.fx.walrusPunch or "particles/units/heroes/hero_tusk/tusk_walruspunch_tgt.vpcf"
- X.fx.walrusKick=X.fx.walrusKick or "particles/units/heroes/hero_tusk/tusk_walruskick_tgt.vpcf"
  local origin=h:GetAbsOrigin()
  local radius=math.max(B.CFG.clapMinRadius,(o and o.GetSpecialValueFor and o:GetSpecialValueFor("radius")) or B.CFG.clapMinRadius)
+ local nativeDmg=0
+ local nativeDur=7
+ if not nativeApplied then
+  nativeDmg=(o and o.GetSpecialValueFor and tonumber(o:GetSpecialValueFor("damage"))) or 0
+  local rawDur=(o and o.GetSpecialValueFor and tonumber(o:GetSpecialValueFor("duration"))) or 0
+  if rawDur>0 then nativeDur=rawDur end
+  h:EmitSound("Hero_Brewmaster.ThunderClap")
+ end
  h:EmitSound("Hero_Tusk.WalrusPunch.Target")
  X.pop("slam",origin,radius)
  X.pop("ring",origin,radius)
  for _,v in ipairs(X.all(h,origin,radius)) do
   if v.winterFoe and X.live(v) then
-   if B.CFG.clapBonusDamage>0 then X.hurt(h,a,v,B.CFG.clapBonusDamage,false) end
+   if not nativeApplied then
+    if nativeDmg>0 then X.hurt(h,o or a,v,nativeDmg,false) end
+    if X.live(v) and v.AddNewModifier then
+     v:AddNewModifier(h,o or a,"modifier_brewmaster_thunder_clap",{duration=nativeDur})
+    end
+   end
+   if B.CFG.clapBonusDamage>0 and X.live(v) then X.hurt(h,a,v,B.CFG.clapBonusDamage,false) end
    if not BossImmunity.isBoss(v) and X.live(v) then
     local vp=v:GetAbsOrigin()
     X.pop("walrusPunch",vp,nil,v)

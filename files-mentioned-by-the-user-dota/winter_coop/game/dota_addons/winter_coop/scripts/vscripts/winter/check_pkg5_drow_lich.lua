@@ -846,19 +846,44 @@ local function runSuite()
   assert(sdrow.wcDrowAim == nil and not sdrow:HasModifier("modifier_wc_drow_slide") and sentPlayerEvents[#sentPlayerEvents].payload.active == 0,
    "Disabling Gift 3 mid-channel must stop slide and emit wc_aim active=0")
 
-  -- Rejected HMC on wc_drow_slide_multishot sends wc_aim active=0 and does not move
+  -- Rejected HMC on wc_drow_slide_multishot sends wc_aim active=0, calls EndChannel(true), and does not move
   giftsMod.on[3] = 1
   Second.sync(giftsMod)
   sentPlayerEvents = {}
   logs = {}
+  local endChannelFlags = {}
+  local origEndChannel = msSwapAb.EndChannel
+  msSwapAb.EndChannel = function(self, interrupted)
+   endChannelFlags[#endChannelFlags + 1] = interrupted
+   return origEndChannel(self, interrupted)
+  end
   local posBeforeRej = makeVec(sdrow.pos.x, sdrow.pos.y, 0)
   motionReject = true
   msSwapAb:OnSpellStart()
   motionReject = false
+  assert(#endChannelFlags == 1 and endChannelFlags[1] == true, "Rejected HMC must call EndChannel(true)")
   assert(sdrow.wcDrowAim == nil and sdrow.pos.x == posBeforeRej.x and sdrow.pos.y == posBeforeRej.y and sentPlayerEvents[#sentPlayerEvents].payload.active == 0,
    "Rejected HMC on wc_drow_slide_multishot must emit wc_aim active=0 without moving")
   local msRejAborts = findLogs("SLIDE_ABORT")
   assert(#msRejAborts == 1 and msRejAborts[1].b == "motion_controller_rejected", "Expected SLIDE_ABORT 'motion_controller_rejected' on wc_drow_slide_multishot")
+
+  -- Natural completion ("completed") and natural modifier expiry ("destroy") call EndChannel(false) (not interrupted)
+  endChannelFlags = {}
+  msSwapAb:OnSpellStart()
+  D.cleanup(giftsMod, "completed")
+  assert(#endChannelFlags == 1 and endChannelFlags[1] == false, "Natural Multishot completion must call EndChannel(false), got " .. tostring(endChannelFlags[1]))
+  endChannelFlags = {}
+  msSwapAb:OnSpellStart()
+  sdrow:FindModifierByName("modifier_wc_drow_slide"):Destroy()
+  assert(#endChannelFlags == 1 and endChannelFlags[1] == false, "Natural slide modifier expiry must call EndChannel(false), got " .. tostring(endChannelFlags[1]))
+  -- Stun interruption calls EndChannel(true)
+  endChannelFlags = {}
+  msSwapAb:OnSpellStart()
+  sdrow._stunned = true
+  msSwapAb:OnChannelThink(0.03)
+  sdrow._stunned = false
+  assert(#endChannelFlags == 1 and endChannelFlags[1] == true, "Stunned interruption must call EndChannel(true), got " .. tostring(endChannelFlags[1]))
+  msSwapAb.EndChannel = origEndChannel
 
   -- Advance past salvo + snow-part expiry timers and clean up mark FX -> 0 leaked FX/timers/salvos
   advance(6.5, 0.05)

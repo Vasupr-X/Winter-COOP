@@ -719,10 +719,16 @@ local function runSuite()
  foeP._maxHp = 1000
  bh._atk = 100
  aliveFx = {}
+ fxEntCalls = {}
  damageLog = {}
  mBh.mix = { 1, 2, 3 }
  B.start(mBh, { target = foeP, record = 11 })
  B.landed(mBh, { target = foeP, record = 11 })
+ assert(#fxEntCalls == 2, "DoT and Cold Slow must attach via SetParticleControlEnt to attach_hitloc")
+ for _, ec in ipairs(fxEntCalls) do
+  assert(ec.attach == PATTACH_POINT_FOLLOW and ec.attachName == "attach_hitloc",
+   "Poison hitloc FX must use PATTACH_POINT_FOLLOW (not PATTACH_ABSORIGIN_FOLLOW)")
+ end
  local dotM = foeP:FindModifierByName("modifier_wc_poison_dot")
  local slowM = foeP:FindModifierByName("modifier_wc_poison_slow")
  local vulnM = foeP:FindModifierByName("modifier_wc_poison_vuln")
@@ -841,6 +847,21 @@ local function runSuite()
  assert(not bhBlock:find("%blet%s+"), "BH block in winter.js must stay ES5 (no 'let')")
  assert(not bhBlock:find("=>", 1, true), "BH block in winter.js must stay ES5 (no arrow functions)")
  assert(not bhBlock:find("`", 1, true), "BH block in winter.js must stay ES5 (no template literals)")
+
+ -- Verify Lich HUD B-M1/B-M2/B-M5 regression guards & ES5 strictness.
+ local lichStart = assert(js:find("function isPanelValid%(", 1), "Missing Lich isPanelValid helper")
+ local lichEnd = assert(js:find("function renderHeroTelemetry%(%)", lichStart), "Missing renderHeroTelemetry boundary")
+ local lichBlock = js:sub(lichStart, lichEnd)
+ assert(not lichBlock:find("%f[%w_]let%s+"), "Lich HUD block in winter.js must stay ES5 (no 'let')")
+ assert(not lichBlock:find("=>", 1, true), "Lich HUD block in winter.js must stay ES5 (no arrow functions)")
+ assert(not lichBlock:find("`", 1, true), "Lich HUD block in winter.js must stay ES5 (no template literals)")
+ assert(js:find("var lichHudGen = 0;", 1, true) and lichBlock:find("if %(gen !== lichHudGen%)"),
+  "winter.js must guard lichHudTick with monotonic lichHudGen generation token (B-M1)")
+ assert(lichBlock:find("lichHudPanelCache", 1, true) and lichBlock:find("getCachedHealthMana", 1, true) and lichBlock:find("getCachedAbilitySlotPanels", 1, true),
+  "winter.js must cache #health_mana, #abilities, and #Ability0..5 refs in lichHudPanelCache (B-M5)")
+ assert(lichBlock:find("isPanelValid%("), "winter.js must guard cached panel mutations with isPanelValid() (B-M5)")
+ assert(lichBlock:find("abName: abName", 1, true) and lichBlock:find("if %(abName !== rec%.abName%)") and lichBlock:find("Abilities%.GetManaCost"),
+  "winter.js must key lichOrigAbilitySlots by abName and restore live Abilities.GetManaCost() (B-M2)")
 
  -- Verify wc_aim race guard (token check, aimGen, finite coords, pause guard)
  assert(js:find("aimGen", 1, true), "winter.js wc_aim must use aimGen generation counter")
