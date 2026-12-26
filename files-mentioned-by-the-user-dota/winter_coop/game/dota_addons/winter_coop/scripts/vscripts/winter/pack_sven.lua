@@ -1,72 +1,150 @@
 local X=require("winter.pack_common")
+local ArenaCfg=require("winter.arena_cfg")
 local C=X.cfg.sven
+if LinkLuaModifier then
+ LinkLuaModifier("modifier_wc_sven_bolt_flight","winter/modifier_wc_sven_bolt_flight",rawget(_G,"LUA_MODIFIER_MOTION_BOTH") or 3)
+end
 local S={}
+local LIGHTNING_FX="particles/units/heroes/hero_sven/sven_spell_storm_bolt_lightning.vpcf"
+local function clampCourt(pos,unit)
+ if not pos then return pos end
+ local center=(unit and unit._wcArenaCenter) or Vector(0,0,pos.z or 0)
+ if ArenaCfg and ArenaCfg.clampPointToCourt then
+  return ArenaCfg.clampPointToCourt(center,pos)
+ end
+ return pos
+end
+local function cleanupCtxAnchors(ctx)
+ if not ctx or not ctx.activeAnchors then return end
+ for ent in pairs(ctx.activeAnchors) do
+  ctx.activeAnchors[ent]=nil
+  X.remove(ent)
+ end
+end
+local function clearCtxLinks(a,ctx)
+ if not X.valid(a) or not a.links then return end
+ if ctx and ctx.linkIds then
+  for id in pairs(ctx.linkIds) do
+   a.links[id]=nil
+   ctx.linkIds[id]=nil
+  end
+ end
+ if not next(a.links) then a.links=nil end
+end
+local function findBounceTarget(h,ctx,target,q)
+ if ctx.index>ctx.maxBounces then return nil end
+ local fallback
+ for _,v in ipairs(X.all(h,q,C.bounce,true)) do
+  if v~=target and (v~=h or not h:HasScepter()) and (v.winterFoe or (v:IsRealHero() and v:GetTeamNumber()==h:GetTeamNumber())) and not v:IsMagicImmune() then
+   if not ctx.seen[v] then return v end
+   fallback=fallback or v
+  end
+ end
+ if fallback then
+  ctx.seen=target and {[target]=true} or {}
+  return fallback
+ end
+ return nil
+end
+local function impactAt(h,a,o,ctx,target,q,isScepter)
+ if X.live(target) then ctx.seen[target]=true end
+ local r=o:GetSpecialValueFor("bolt_aoe")
+ local damage=o:GetAbilityDamage()+(isScepter and o:GetSpecialValueFor("scepter_bonus_damage") or 0)
+ local stun=o:GetSpecialValueFor("bolt_stun_duration")
+ EmitSoundOnLocationWithCaster(q,"Hero_Sven.StormBoltImpact",h)
+ X.pop("impact",q,r)
+ X.area(h,a,q,r,damage,stun)
+ if X.live(target) and target~=h and target:GetTeamNumber()==h:GetTeamNumber() and not target.winterFoe and not target:IsMagicImmune() then
+  target:AddNewModifier(h,a,"modifier_stunned",{duration=stun*C.friendly})
+  X.hurt(h,a,target,damage*C.friendly)
+ end
+end
 function S.bolt(a)
  local h=a:GetCaster()
  local o=X.original(a)
+ if not o then return end
  -- R7 §17.3.2: Strictly 4 additional bounces after the initial hit (5 total hits),
  -- each flying from the previous impact location with ZERO extra mana cost!
- local ctx={maxBounces=4,epoch=X.epoch,seen={},index=0}
+ local ctx={maxBounces=4,epoch=X.epoch,seen={},index=0,activeAnchors={},linkIds={}}
+ local target0=a:GetCursorTarget()
+ if h:HasScepter() then
+  if target0==h then return end
+  if not X.live(h) or not X.live(target0) or h.wcGone or ctx.epoch~=X.epoch or not a:IsActivated() then return end
+  local baseSpeed=math.max(1,tonumber(o:GetSpecialValueFor("bolt_speed")) or 1000)
+  local scepterSpeed=math.max(1300,baseSpeed*1.3)
+  local prevMod=h:FindModifierByName("modifier_wc_sven_bolt_flight")
+  if prevMod and prevMod.Destroy then prevMod:Destroy() end
+  ctx.index=1
+  local flightCtx={
+   ability=a,
+   target=target0,
+   lastPos=target0:GetAbsOrigin(),
+   speed=scepterSpeed,
+   arrivalDist=64,
+   maxFlightTime=10.0,
+   segmentTimeout=4.0,
+   epoch=ctx.epoch,
+   getEpoch=function() return X.epoch end,
+   hideCaster=false,
+   boltFx=X.fx.bolt,
+   lightningFx=X.fx.boltLightning or LIGHTNING_FX,
+   clampFn=function(pos) return clampCourt(pos,h) end,
+   onArrive=function(hitPos,hitTarget)
+    if not X.live(h) or ctx.epoch~=X.epoch or h.wcGone then return nil end
+    local q=(X.live(hitTarget) and hitTarget:GetAbsOrigin()) or hitPos
+    X.log("BOLT_SCEPTER",h,hitTarget,ctx.index,q)
+    impactAt(h,a,o,ctx,hitTarget,q,true)
+    if not X.live(h) or not X.valid(a) or not a:IsActivated() or ctx.epoch~=X.epoch or h.wcGone then return nil end
+    local nxt=findBounceTarget(h,ctx,hitTarget,q)
+    if nxt then
+     ctx.index=ctx.index+1
+     return nxt,nxt:GetAbsOrigin()
+    end
+    X.log("CHAIN_END",h,nil,ctx.index)
+    return nil
+   end,
+   onCleanup=function()
+    cleanupCtxAnchors(ctx)
+    clearCtxLinks(a,ctx)
+   end,
+  }
+  h._wcBoltFlightCtx=flightCtx
+  h:EmitSound("Hero_Sven.StormBolt")
+  X.log("BOLT_SCEPTER_START",h,target0,scepterSpeed)
+  local mod=h:AddNewModifier(h,a,"modifier_wc_sven_bolt_flight",{duration=12.0})
+  if not mod then
+   if h._wcBoltFlightCtx==flightCtx then h._wcBoltFlightCtx=nil end
+   X.log("BOLT_SCEPTER_FAIL",h,target0)
+  end
+  return
+ end
  local fly
  local function nextTarget(target,q)
   if ctx.index>ctx.maxBounces then X.log("CHAIN_END",h,nil,ctx.index) return end
   X.timer(h,C.repeatDelay,function()
    if not X.live(h) or not X.valid(a) or not a:IsActivated() then return end
-   local fallback
-   for _,v in ipairs(X.all(h,q,C.bounce,true)) do
-    if v~=target and (v~=h or not h:HasScepter()) and (v.winterFoe or (v:IsRealHero() and v:GetTeamNumber()==h:GetTeamNumber())) and not v:IsMagicImmune() then
-     if not ctx.seen[v] then fly(target,v,q) return end
-     fallback=fallback or v
-    end
-   end
-   if fallback then ctx.seen={[target]=true} fly(target,fallback,q) else X.log("CHAIN_END",h,nil,ctx.index) end
+   local nxt=findBounceTarget(h,ctx,target,q)
+   if nxt then fly(target,nxt,q) else X.log("CHAIN_END",h,nil,ctx.index) end
   end)
  end
  fly=function(from,u,p)
-  if u==h and h:HasScepter() then return end
   if not X.live(h) or not X.live(u) or h.wcGone or ctx.epoch~=X.epoch or not a:IsActivated() then return end
   -- No extra mana cost on R7 4-bounce chain!
-  local ride=h:HasScepter() and u~=h and ctx.index==0
   local speed=math.max(1,tonumber(o:GetSpecialValueFor("bolt_speed")) or 1000)
-  if ride then
-   -- Let the native ability own its projectile, flight state, impact and damage.
-   local start=X.now()
-   local deadline=start+(u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()/speed
-   local last=u:GetAbsOrigin()
-   h:SetCursorCastTarget(u)
-   o:OnSpellStart()
-   ctx.index=ctx.index+1 ctx.seen[u]=true
-   X.log("BOLT_NATIVE",h,u,ctx.index)
-   local hidden=false
-   X.timer(h,.02,function()
-    if not X.live(h) or X.now()-start>6 then return end
-    if X.live(u) then last=u:GetAbsOrigin() end
-    if h:HasModifier("modifier_sven_stormbolt_hide") then hidden=true return .02 end
-    if not hidden and X.now()<deadline+.06 then return .02 end
-    local distance=(last-h:GetAbsOrigin()):Length2D()
-    X.log("BOLT_ARRIVAL",h,u,hidden,distance)
-    if distance>300 then return end
-    -- The native explosion affects enemies. Only the friendly direct hit is extra.
-    if X.live(u) and u~=h and u:GetTeamNumber()==h:GetTeamNumber() then
-     u:AddNewModifier(h,a,"modifier_stunned",{duration=o:GetSpecialValueFor("bolt_stun_duration")*C.friendly})
-     X.hurt(h,a,u,(o:GetAbilityDamage()+o:GetSpecialValueFor("scepter_bonus_damage"))*C.friendly)
-    end
-    nextTarget(u,last)
-   end)
-   return
-  end
   -- Fly explicitly from the previous hit location p (never snapping back to Sven when from died/removed/moved!)
   local anchor
   local function cleanupAnchor()
    if anchor then
     local ent=anchor
     anchor=nil
+    ctx.activeAnchors[ent]=nil
     X.remove(ent)
    end
   end
   local isBounce=ctx.index>0
   local srcEnt
   local srcAttach=DOTA_PROJECTILE_ATTACHMENT_NONE
+  local useSourceLoc=false
   if not isBounce then
    srcEnt=h
   elseif X.live(from) and from~=h and (from:GetAbsOrigin()-p):Length2D()<=64 then
@@ -78,19 +156,23 @@ function S.bolt(a)
    local aEnt=CreateUnitByName("npc_dota_thinker",p,false,h,h,h:GetTeamNumber())
    if X.valid(aEnt) then
     anchor=aEnt
+    ctx.activeAnchors[aEnt]=true
     if aEnt.SetAbsOrigin then aEnt:SetAbsOrigin(p) end
     if aEnt.AddNewModifier then aEnt:AddNewModifier(h,a,"modifier_wc_sven_anchor",{duration=C.anchorLife or 6.5}) end
     require("winter.trace").entityCreate(aEnt,"sven_bolt_anchor",nil)
     srcEnt=aEnt
     srcAttach=DOTA_PROJECTILE_ATTACHMENT_NONE
+    useSourceLoc=true
    elseif SpawnEntityFromTableSynchronous then
     local tEnt=SpawnEntityFromTableSynchronous("info_target",{origin=p})
     if X.valid(tEnt) then
      anchor=tEnt
+     ctx.activeAnchors[tEnt]=true
      if tEnt.SetAbsOrigin then tEnt:SetAbsOrigin(p) end
      require("winter.trace").entityCreate(tEnt,"sven_bolt_anchor",nil)
      srcEnt=tEnt
      srcAttach=DOTA_PROJECTILE_ATTACHMENT_NONE
+     useSourceLoc=true
     end
    end
    if not srcEnt then
@@ -98,30 +180,35 @@ function S.bolt(a)
     return
    end
   end
-  local id=ProjectileManager:CreateTrackingProjectile({Target=u,Source=srcEnt,Ability=a,
+  local lastTargetPos=u:GetAbsOrigin()
+  local opts={Target=u,Source=srcEnt,Ability=a,
    EffectName=X.fx.bolt,iMoveSpeed=speed,bDodgeable=true,bProvidesVision=true,iVisionRadius=225,iVisionTeamNumber=h:GetTeamNumber(),
-   vSourceLoc=p+Vector(0,0,80),iSourceAttachment=srcAttach})
+   iSourceAttachment=srcAttach}
+  -- Omit vSourceLoc on live entity launches so Source + iSourceAttachment never conflict.
+  if useSourceLoc then
+   opts.vSourceLoc=p+Vector(0,0,80)
+  end
+  local id=ProjectileManager:CreateTrackingProjectile(opts)
   if not id then cleanupAnchor() return end
   ctx.index=ctx.index+1
   h:EmitSound("Hero_Sven.StormBolt")
-  X.log("BOLT",h,u,id,ctx.index,ride)
+  X.log("BOLT",h,u,id,ctx.index,false)
   a.links=a.links or {}
+  ctx.linkIds[id]=true
   a.links[id]=function(target,pos)
    a.links[id]=nil
+   ctx.linkIds[id]=nil
    cleanupAnchor()
-   if not X.live(h) or not X.live(target) or ctx.epoch~=X.epoch or h.wcGone then return end
-   local q=target:GetAbsOrigin()
-   ctx.seen[target]=true
-   local r=o:GetSpecialValueFor("bolt_aoe")
-   local damage=o:GetAbilityDamage()+(h:HasScepter() and o:GetSpecialValueFor("scepter_bonus_damage") or 0)
-   EmitSoundOnLocationWithCaster(q,"Hero_Sven.StormBoltImpact",h)
-   X.pop("impact",q,r)
-   local stun=o:GetSpecialValueFor("bolt_stun_duration")
-   X.area(h,a,q,r,damage,stun)
-   if target:GetTeamNumber()==h:GetTeamNumber() then
-    target:AddNewModifier(h,a,"modifier_stunned",{duration=stun*C.friendly})
-    X.hurt(h,a,target,damage*C.friendly)
+   if not X.live(h) or ctx.epoch~=X.epoch or h.wcGone then return end
+   if not X.live(target) then
+    -- Target died mid-flight: preserve bounce chain from the last known location.
+    local lostPos=pos or lastTargetPos or p
+    X.log("BOLT_TARGET_LOST",h,target,lostPos,ctx.index)
+    nextTarget(nil,lostPos)
+    return
    end
+   local q=target:GetAbsOrigin()
+   impactAt(h,a,o,ctx,target,q,false)
    nextTarget(target,q)
   end
   local timeout=X.now()+6
@@ -130,10 +217,11 @@ function S.bolt(a)
    return .02
   end,function()
    if X.valid(a) and a.links then a.links[id]=nil end
+   ctx.linkIds[id]=nil
    cleanupAnchor()
   end)
  end
- fly(h,a:GetCursorTarget(),h:GetAbsOrigin())
+ fly(h,target0,h:GetAbsOrigin())
 end
 function S.inWave(along,lateral,last,dist)
  return along>=last-1 and along<=dist and lateral<=C.width/2

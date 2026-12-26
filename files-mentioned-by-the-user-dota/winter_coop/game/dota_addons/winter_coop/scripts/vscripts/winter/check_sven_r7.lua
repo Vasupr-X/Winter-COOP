@@ -58,7 +58,7 @@ function M.run()
   "DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES", "FIND_CLOSEST",
   "DAMAGE_TYPE_PHYSICAL", "DAMAGE_TYPE_MAGICAL",
   "PATTACH_ABSORIGIN_FOLLOW", "PATTACH_WORLDORIGIN",
-  "LUA_MODIFIER_MOTION_NONE", "ACT_DOTA_ATTACK",
+  "LUA_MODIFIER_MOTION_NONE", "LUA_MODIFIER_MOTION_BOTH", "ACT_DOTA_ATTACK", "ACT_DOTA_OVERRIDE_ABILITY_1",
   "DOTA_PROJECTILE_ATTACHMENT_NONE", "DOTA_PROJECTILE_ATTACHMENT_HITLOCATION",
   "MODIFIER_STATE_STUNNED", "MODIFIER_STATE_NO_UNIT_COLLISION",
   "MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY", "MODIFIER_STATE_ROOTED",
@@ -86,7 +86,7 @@ function M.run()
   "wc_primal_beast_pulverize", "wc_momentum",
   "modifier_wc_flight", "modifier_wc_feast", "modifier_wc_training",
   "modifier_wc_target", "modifier_wc_passenger", "modifier_wc_sticky_visual",
-  "modifier_wc_sven_anchor", "modifier_wc_momentum", "modifier_wc_running",
+  "modifier_wc_sven_anchor", "modifier_wc_sven_bolt_flight", "modifier_wc_momentum", "modifier_wc_running",
   "modifier_wc_uproarShard", "modifier_wc_pressure",
  }
  for _, k in ipairs(trackedGlobals) do
@@ -94,6 +94,7 @@ function M.run()
  end
  local trackedModules = {
   "winter.pack_common", "winter.pack_config", "winter.pack_sven",
+  "winter.modifier_wc_sven_bolt_flight", "winter.arena_cfg",
   "winter.pack_tech", "winter.pack_beast", "winter.pack",
   "winter.complex_cfg", "winter.momentum", "winter.trace",
  }
@@ -147,7 +148,9 @@ function M.run()
   setEnum("PATTACH_ABSORIGIN_FOLLOW", 1)
   setEnum("PATTACH_WORLDORIGIN", 2)
   setEnum("LUA_MODIFIER_MOTION_NONE", 0)
+  setEnum("LUA_MODIFIER_MOTION_BOTH", 3)
   setEnum("ACT_DOTA_ATTACK", 1503)
+  setEnum("ACT_DOTA_OVERRIDE_ABILITY_1", 1516)
   setEnum("DOTA_PROJECTILE_ATTACHMENT_NONE", 0)
   setEnum("DOTA_PROJECTILE_ATTACHMENT_HITLOCATION", 3)
   setEnum("MODIFIER_STATE_STUNNED", 1)
@@ -346,7 +349,16 @@ function M.run()
    function u:FindAbilityByName(k) return self._abilities[k] end
    function u:HasModifier(k) return self._mods[k] ~= nil end
    function u:FindModifierByName(k) return self._mods[k] end
-   function u:RemoveModifierByName(k) self._mods[k] = nil end
+   function u:RemoveModifierByName(k)
+    local mod = self._mods[k]
+    self._mods[k] = nil
+    if mod and not mod._destroyed then
+     mod._destroyed = true
+     if mod.OnDestroy then mod:OnDestroy() end
+    end
+   end
+   function u:RemoveHorizontalMotionController() self._hMotionCtrl = nil end
+   function u:RemoveVerticalMotionController() self._vMotionCtrl = nil end
    function u:AddNewModifier(caster, ability, k, kv)
     local cls = rawget(_G, k)
     local mod
@@ -361,6 +373,7 @@ function M.run()
     mod._ability = ability
     mod._stacks = 0
     mod._kv = kv or {}
+    mod._destroyed = false
     mod.GetParent = function(s) return s._parent end
     mod.GetCaster = function(s) return s._caster end
     mod.GetAbility = function(s) return s._ability end
@@ -369,10 +382,18 @@ function M.run()
     mod.IncrementStackCount = function(s) s._stacks = s._stacks + 1 end
     mod.SetHasCustomTransmitterData = function(s, b) s._tx = b end
     mod.SendBuffRefreshToClients = function(s) s._refreshes = (s._refreshes or 0) + 1 end
-    mod.IsNull = function() return false end
-    mod.Destroy = function(s) u._mods[s._name] = nil end
-    if mod.OnCreated then mod:OnCreated(kv) end
+    mod.ApplyHorizontalMotionController = function(s) u._hMotionCtrl = s; return true end
+    mod.ApplyVerticalMotionController = function(s) u._vMotionCtrl = s; return true end
+    mod.IsNull = function(s) return s._destroyed == true end
+    mod.Destroy = function(s)
+     if s._destroyed then return end
+     s._destroyed = true
+     if u._mods[s._name] == s then u._mods[s._name] = nil end
+     if s.OnDestroy then s:OnDestroy() end
+    end
     u._mods[k] = mod
+    if mod.OnCreated then mod:OnCreated(kv) end
+    if mod._destroyed then return nil end
     return mod
    end
    if opts.track ~= false then table.insert(allUnits, u) end
@@ -427,9 +448,12 @@ function M.run()
 
   local X = require("winter.pack_common")
   local S = require("winter.pack_sven")
+  require("winter.modifier_wc_sven_bolt_flight")
   local W = require("winter.pack")
   W.init({})
   assert(linkMap["modifier_wc_sven_anchor"], "modifier_wc_sven_anchor must be linked in W.init")
+  assert(linkMap["modifier_wc_sven_bolt_flight"], "modifier_wc_sven_bolt_flight must be linked in pack_sven")
+  assert(linkMap["modifier_wc_sven_bolt_flight"].motion == 3, "modifier_wc_sven_bolt_flight must use LUA_MODIFIER_MOTION_BOTH")
 
   local function makeStormBolt(caster, opts)
    opts = opts or {}
@@ -557,28 +581,60 @@ function M.run()
    assert(removedEnts[fbAnchor], "Fallback anchor must be cleaned up on epoch abort")
    blockThinkerSpawn = false
 
-   -- Scepter ride: uses native OnSpellStart, excludes Sven from self-bounce, uses anchor if target died on ride
+   -- Scepter Hero-as-Projectile flight (Package 5): modifier_wc_sven_bolt_flight drives
+   -- Sven himself across hit 0 + 4 bounces (5 total hits, 0 extra mana, 0 legacy OnSpellStart,
+   -- excludes Sven from self-bounce, cleans up FX and settles via FindClearSpaceForUnit).
    sven._scepter = true
+   sven:SetAbsOrigin(makeVec(0, 0, 128))
    local sTarget = makeUnit("sTarget", makeVec(300, 0, 128), 3, { winterFoe = true, hp = 100, maxHp = 100 })
-   local sOther = makeUnit("sOther", makeVec(500, 0, 128), 3, { winterFoe = true, hp = 1000, maxHp = 1000 })
-   allUnits = { sven, sTarget, sOther }
-   local sAb, sBase = makeStormBolt(sven, {
-    dmg = 200,
-    onNativeCast = function(h, target)
-     h:SetAbsOrigin(target:GetAbsOrigin())
-     target:SetHealth(0) -- target dies on native Scepter impact
-    end,
-   })
+   local sAlly = makeUnit("sAlly", makeVec(600, 0, 128), 2, { hero = true, hp = 1000, maxHp = 1000 })
+   local s2 = makeUnit("s2", makeVec(900, 0, 128), 3, { winterFoe = true, hp = 2000, maxHp = 2000 })
+   local s3 = makeUnit("s3", makeVec(1200, 0, 128), 3, { winterFoe = true, hp = 2000, maxHp = 2000 })
+   local s4 = makeUnit("s4", makeVec(1500, 0, 128), 3, { winterFoe = true, hp = 2000, maxHp = 2000 })
+   local s5 = makeUnit("s5", makeVec(1800, 0, 128), 3, { winterFoe = true, hp = 2000, maxHp = 2000 })
+   allUnits = { sven, sTarget, sAlly, s2, s3, s4, s5 }
+   local sAb, sBase = makeStormBolt(sven, { dmg = 200 })
    sAb._target = sTarget
+   local sMana0 = sven:GetMana()
+   local projBefore = #projectiles
    local anchorsBefore = #createdAnchors
+   local fxStart = fxSeq
+   clearSpaceCalls = {}
+   local svenHp0 = sven:GetHealth()
    S.bolt(sAb)
-   assert(sBase._nativeCasts == 1, "Scepter cast must delegate initial ride to native OnSpellStart")
-   advanceTime(0.60)
-   assert(#createdAnchors == anchorsBefore + 1, "Scepter ride bounce from dead target must spawn anchor")
-   assert(projectiles[#projectiles].opts.Target == sOther, "Scepter bounce must target sOther, never Sven")
-   assert(projectiles[#projectiles].opts.Source == createdAnchors[#createdAnchors])
-   sAb:OnProjectileHitHandle(sOther, sOther:GetAbsOrigin(), projectiles[#projectiles].id)
-   assert(removedEnts[createdAnchors[#createdAnchors]], "Scepter bounce anchor must be removed on hit")
+   assert(sBase._nativeCasts == 0, "Package 5 Scepter must NOT call legacy native o:OnSpellStart()")
+   assert(#projectiles == projBefore, "Package 5 Scepter must NOT fall back to plain tracking projectiles")
+   local fMod = sven:FindModifierByName("modifier_wc_sven_bolt_flight")
+   assert(fMod ~= nil, "Scepter cast must attach modifier_wc_sven_bolt_flight on Sven")
+   local dt = 0.03
+   for _ = 1, 80 do
+    if not sven:HasModifier("modifier_wc_sven_bolt_flight") then break end
+    now = now + dt
+    fMod:UpdateHorizontalMotion(sven, dt)
+    if not fMod:IsNull() then fMod:UpdateVerticalMotion(sven, dt) end
+   end
+   assert(not sven:HasModifier("modifier_wc_sven_bolt_flight"), "Scepter flight must complete and detach cleanly")
+   assert(#projectiles == projBefore, "Scepter bounces 1..4 must keep Sven flying, zero fallback projectiles")
+   assert(#createdAnchors == anchorsBefore, "Scepter hero-as-projectile needs no bounce anchor thinkers")
+   assert(sven:GetMana() == sMana0, "Zero extra mana deducted across Scepter 5-hit chain")
+   assert(sven:GetHealth() == svenHp0 and not sven:HasModifier("modifier_stunned"), "Sven must never damage or stun himself")
+   assert(not sTarget:IsAlive(), "sTarget must die on hit 0")
+   assert(approx(sAlly:GetHealth(), 850, 0.01), "Ally must take 50% Scepter Storm Hammer damage (150)")
+   assert(approx(s2:GetHealth(), 1700, 0.01), "s2 must take full Scepter hit (300)")
+   assert(approx(s3:GetHealth(), 1700, 0.01), "s3 must take full Scepter hit (300)")
+   assert(approx(s4:GetHealth(), 1700, 0.01), "s4 must take full Scepter hit (300)")
+   assert(s5:GetHealth() == 2000, "Strictly 4 bounces (5 total hits), s5 must not be hit")
+   assert(sAb.links == nil, "Scepter cleanup must leave a.links cleared")
+   assert(#clearSpaceCalls >= 1 and clearSpaceCalls[#clearSpaceCalls].unit == sven, "Scepter flight must settle Sven via FindClearSpaceForUnit")
+   local boltFxCount = 0
+   for id = fxStart + 1, fxSeq do
+    local p = particles[id]
+    if p and (p.path:find("sven_spell_storm_bolt", 1, true)) then
+     boltFxCount = boltFxCount + 1
+     assert(p.destroyed and p.released, "Flight particle " .. p.path .. " must be destroyed and released")
+    end
+   end
+   assert(boltFxCount == 2, "Scepter flight must manage both bolt and lightning FX handles")
   end
 
   -- =========================================================================
