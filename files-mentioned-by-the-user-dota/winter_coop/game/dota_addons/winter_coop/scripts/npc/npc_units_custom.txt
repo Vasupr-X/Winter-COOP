@@ -945,6 +945,7 @@
  {
   "BaseClass" "npc_dota_creature"
   "Model" "models/items/furion/treant/treant_cis/treant_cis.vmdl"
+  "SoundSet" "Furion_Treant"
   "ModelScale" "1.15"
   "Level" "4"
   "StatusHealth" "650"

@@ -427,9 +427,9 @@ function OldYear.resolveLayout(center)
  local tp = OldYear.CFG.thronePose or {}
  local cx = center and center.x or 0
  local cy = center and center.y or 0
- local cz = center and center.z or 0
  local nx = cx + (north.x or 0)
- local nz = cz + (north.z or 36)
+ -- North dais top sits at absolute world z = +36 (matches hall.lua & evacuation.lua); NEVER add court center.z (-128)!
+ local nz = north.z or 36
  local throneY = cy + (north.throneY or 5160)
  local activeY = cy + (north.y or 4720)
  local stagingY = math.max(activeY, throneY - (OldYear.CFG.stagingOffsetY or 200))

@@ -366,11 +366,11 @@ function modifier_wc_brew_storm_cyclone:OnCreated(kv)
   self._vActive = true
  end
  self._vStarted = true
- -- UNVERIFIED_L3: CP layout for brewmaster_cyclone.vpcf pending L3 check.
+ -- UNVERIFIED_L3: CP layout for brewmaster_cyclone.vpcf pending L3 check; anchor on ground so funnel stays grounded while unit rises.
  if ParticleManager then
-  self.cycloneFx = ParticleManager:CreateParticle(self.cycloneFxPath, PATTACH_ABSORIGIN_FOLLOW, self.parent)
+  self.cycloneFx = ParticleManager:CreateParticle(self.cycloneFxPath, PATTACH_WORLDORIGIN, nil)
   if self.cycloneFx ~= nil then
-   ParticleManager:SetParticleControl(self.cycloneFx, 0, p)
+   ParticleManager:SetParticleControl(self.cycloneFx, 0, Vector(p.x, p.y, self.baseZ or p.z or 0))
   end
  end
 end

@@ -445,14 +445,15 @@ local function testArenaProfileCoordinates(env)
  env.props, env.units, env.fxList, env.fxSeq = {}, {}, {}, 0
  local ok, err = pcall(function()
   ArenaCfg.ACTIVE_PROFILE = "enlarged_9000"
-  local c9 = OldYear.resolveLayout({ x = 0, y = 0, z = 0 })
+  -- Pass real central-court center.z = -128 (from arena.lua / build.cjs) to ensure Old Year never seats underground!
+  local c9 = OldYear.resolveLayout({ x = 0, y = 0, z = -128 })
   assert(c9.profileId == "enlarged_9000")
-  assert(c9.thronePos.y == 6660 and c9.activePos.y == 6220)
+  assert(c9.thronePos.y == 6660 and c9.thronePos.z == 36 and c9.activePos.y == 6220 and c9.activePos.z == 36)
   assert(c9.seatPos.y == 6642 and c9.seatPos.z == 54)
   assert(c9.standPos.y == 6540 and c9.standPos.z == 36)
   Hall.init()
   assert(Hall.throne:GetAbsOrigin().y == 6660, "enlarged_9000 Hall throne Y must be 6660")
-  local oy9, t9 = OldYear.ensureSpawned({ x = 0, y = 0, z = 0 })
+  local oy9, t9 = OldYear.ensureSpawned({ x = 0, y = 0, z = -128 })
   assert(t9 == Hall.throne, "OldYear must adopt Hall.throne on enlarged_9000")
   assert(oy9:GetAbsOrigin().y == 6642 and oy9:GetAbsOrigin().z == 54,
    "enlarged_9000 seated Old Year must sit at y=6642, z=54")
