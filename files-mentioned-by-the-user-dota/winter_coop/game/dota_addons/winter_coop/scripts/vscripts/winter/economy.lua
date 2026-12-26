@@ -260,20 +260,96 @@ local function rollComponentSlot(act, heroCtx, ownedRecipes, rng, discountPct)
  }
 end
 
-function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng, hero)
+local function copyHeroCtx(heroCtx)
+ if not heroCtx then return {} end
+ local copy = {
+  hero = heroCtx.hero,
+  ownsShard = heroCtx.ownsShard == true,
+ }
+ if type(heroCtx.personalGifts) == "table" then
+  copy.personalGifts = {}
+  for k, v in pairs(heroCtx.personalGifts) do copy.personalGifts[k] = v end
+ end
+ if type(heroCtx.commonGifts) == "table" then
+  copy.commonGifts = {}
+  for k, v in pairs(heroCtx.commonGifts) do copy.commonGifts[k] = v end
+ end
+ return copy
+end
+
+local function sortItemUids(uids)
+ table.sort(uids, function(a, b)
+  local na = tonumber(tostring(a):match("^it_(%d+)$"))
+  local nb = tonumber(tostring(b):match("^it_(%d+)$"))
+  if na and nb then return na < nb end
+  return tostring(a) < tostring(b)
+ end)
+end
+
+Economy.rollSpecialSlot = rollSpecialSlot
+
+function Economy.unlockExtraSpecialSlots(playerId, heroCtx, rng)
+ local shop = Economy.shops[playerId]
+ if not shop then return 0 end
+ rng = rng or RNG.stream("economy")
+ local ctx = heroCtx or shop.lastHeroCtx or {}
+ local target = 3 + (shop.extraSpecialSlots or 0)
+ local added = 0
+ for s = 1, target do
+  if not shop.specials[s] then
+   shop.specials[s] = rollSpecialSlot(ctx, rng, shop.discountPct)
+   added = added + 1
+  end
+ end
+ return added, target
+end
+
+function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng, hero, npcState)
  rng = rng or RNG.stream("economy")
  act = math.max(1, math.min(3, math.floor(tonumber(act) or 1)))
  local prevShop = Economy.shops[playerId]
  local mergedRecipes = mergeRecipes(prevShop and prevShop.ownedRecipes, ownedRecipes)
  local discount, bhPct, hasFavor = resolveDiscount(playerId, heroCtx, hero)
+
+ local bonusFreeRerolls = 0
+ local bonusExtraSpecials = 0
+ if heroCtx and type(heroCtx.shopBonus) == "table" then
+  bonusFreeRerolls = bonusFreeRerolls + math.max(0, math.floor(tonumber(heroCtx.shopBonus.freeRerolls) or 0))
+  bonusExtraSpecials = bonusExtraSpecials + math.max(0, math.floor(tonumber(heroCtx.shopBonus.extraSpecialSlots) or 0))
+ end
+ local oracleSt = nil
+ if type(npcState) == "table" then
+  if npcState.oracle and npcState.oracle[playerId] then
+   oracleSt = npcState.oracle[playerId]
+  elseif npcState.pendingFreeRerolls ~= nil or npcState.pendingExtraSpecialSlots ~= nil then
+   oracleSt = npcState
+  end
+ else
+  local okN, npcsMod = pcall(require, "winter.npcs")
+  if okN and npcsMod and npcsMod.state and npcsMod.state.oracle then
+   oracleSt = npcsMod.state.oracle[playerId]
+  end
+ end
+ if oracleSt then
+  if (oracleSt.pendingFreeRerolls or 0) > 0 then
+   bonusFreeRerolls = bonusFreeRerolls + math.floor(oracleSt.pendingFreeRerolls)
+   oracleSt.pendingFreeRerolls = 0
+  end
+  if (oracleSt.pendingExtraSpecialSlots or 0) > 0 then
+   bonusExtraSpecials = bonusExtraSpecials + math.floor(oracleSt.pendingExtraSpecialSlots)
+   oracleSt.pendingExtraSpecialSlots = 0
+  end
+ end
+
  local shop = {
   playerId = playerId,
   act = act,
   rerolls = 0,
-  freeRerollsLeft = hasFavor and CommonGifts.BY_ID.merchants_favor.freeRerolls or 0,
+  freeRerollsLeft = (hasFavor and CommonGifts.BY_ID.merchants_favor.freeRerolls or 0) + bonusFreeRerolls,
   discountPct = discount,
   bhDiscountPct = bhPct,
-  extraSpecialSlots = 0,
+  extraSpecialSlots = bonusExtraSpecials,
+  lastHeroCtx = copyHeroCtx(heroCtx),
   ownedRecipes = mergedRecipes,
   purchasedSnowflakes = {},
   columns = {},
@@ -282,11 +358,12 @@ function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng, hero)
  for c = 1, 3 do
   shop.columns[c] = rollComponentSlot(act, heroCtx, mergedRecipes, rng, discount)
  end
- for s = 1, 3 do
+ local specialCount = 3 + shop.extraSpecialSlots
+ for s = 1, specialCount do
   shop.specials[s] = rollSpecialSlot(heroCtx, rng, discount)
  end
  Economy.shops[playerId] = shop
- Trace.log("economy", 2, "SHOP_GEN", "player=" .. tostring(playerId), "act=" .. act, "bhDisc=" .. tostring(bhPct))
+ Trace.log("economy", 2, "SHOP_GEN", "player=" .. tostring(playerId), "act=" .. act, "bhDisc=" .. tostring(bhPct), "extraSpec=" .. tostring(bonusExtraSpecials), "bonusRerolls=" .. tostring(bonusFreeRerolls))
  return shop
 end
 
@@ -330,49 +407,195 @@ function Economy.rerollShop(playerId, goldAvailable, heroCtx, ownedRecipes, rng,
  return shop, nil, cost
 end
 
-function Economy.purchaseShopSlot(pid, slotIndex, hero, section)
+local VALID_SPECIAL_KINDS = {
+ snowflake = true,
+ passive_amp = true,
+ defect_remover = true,
+ shard = true,
+ scepter = true,
+}
+
+function Economy.purchaseHeart(pid, hero, runState, RunMod)
+ if not hero or (hero.IsNull and hero:IsNull()) then
+  return false, "no_hero"
+ end
+ if hero.GetPlayerOwnerID then
+  local ownerId = hero:GetPlayerOwnerID()
+  if ownerId ~= pid then
+   return false, "wrong_hero_owner"
+  end
+ end
+ if not runState or not RunMod or type(RunMod.hearts) ~= "function" or type(RunMod.addHeart) ~= "function" then
+  return false, "no_run_state"
+ end
+ local maxHearts = Economy.CFG.maxHearts or 5
+ local curHearts = RunMod.hearts(runState, pid)
+ if curHearts >= maxHearts then
+  return false, "max_hearts"
+ end
+ local cost = math.max(0, math.floor(tonumber(Economy.CFG.heartCost) or 800))
+ local gold = hero.GetGold and hero:GetGold() or 0
+ if gold < cost then
+  return false, "not_enough_gold"
+ end
+ local spendReason = rawget(_G, "DOTA_ModifyGold_PurchaseItem") or rawget(_G, "DOTA_ModifyGold_Unspecified") or 0
+ if hero.SpendGold then
+  hero:SpendGold(cost, spendReason)
+ elseif hero.ModifyGold then
+  hero:ModifyGold(-cost, false, spendReason)
+ else
+  return false, "cannot_spend_gold"
+ end
+ local newHearts = RunMod.addHeart(runState, pid, 1)
+ Trace.log("economy", 1, "BUY_HEART", "player=" .. tostring(pid), "cost=" .. tostring(cost), "hearts=" .. tostring(newHearts))
+ return true, { hearts = newHearts, cost = cost }
+end
+
+function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
+ -- Preserves legacy (pid, slotIndex, hero, section[, opts]) AND also accepts
+ -- (pid, section, slotIndex, hero, snowMod, targetItemUid, targetSocketIdx).
+ local slotIndex, hero, section, snowMod, targetItemUid, targetSocketIdx
+ if type(arg2) == "string" then
+  section = arg2
+  slotIndex = tonumber(arg3)
+  hero = arg4
+  snowMod = arg5 or Snowflakes
+  targetItemUid = arg6
+  targetSocketIdx = arg7
+ else
+  slotIndex = tonumber(arg2)
+  hero = arg3
+  section = arg4
+  local opts = (type(arg5) == "table") and arg5 or nil
+  if opts and opts.playerItems == nil and opts.registerItem == nil then
+   snowMod = opts.snowMod or Snowflakes
+   targetItemUid = opts.targetItemUid
+   targetSocketIdx = opts.targetSocketIdx
+  else
+   snowMod = opts or Snowflakes
+   targetItemUid = arg6
+   targetSocketIdx = arg7
+  end
+ end
+ if section ~= nil and section ~= "columns" and section ~= "specials" then
+  return { ok = false, reason = "invalid_section" }
+ end
  local shop = Economy.shops[pid]
  if not shop then return { ok = false, reason = "no_shop" } end
  local list = (section == "specials") and shop.specials or shop.columns
- local offer = list and list[slotIndex]
+ local offer = slotIndex and list and list[slotIndex]
  if not offer then return { ok = false, reason = "invalid_slot" } end
  if offer.purchased then return { ok = false, reason = "already_purchased" } end
  if not hero or (hero.IsNull and hero:IsNull()) then return { ok = false, reason = "no_hero" } end
- local price = math.max(0, math.floor(tonumber(offer.price) or 0))
- local gold = hero.GetGold and hero:GetGold() or 0
- if gold < price then
-  return { ok = false, reason = "not_enough_gold", price = price, gold = gold }
+ if hero.GetPlayerOwnerID then
+  local ownerId = hero:GetPlayerOwnerID()
+  if ownerId ~= pid then
+   return { ok = false, reason = "wrong_hero_owner" }
+  end
  end
+
  local itemName = offer.itemName or offer.itemId
+ if section == "specials" then
+  if not offer.kind or not VALID_SPECIAL_KINDS[offer.kind] then
+   return { ok = false, reason = "unknown_offer_kind" }
+  end
+  if (offer.kind == "shard" or offer.kind == "scepter") and not itemName then
+   return { ok = false, reason = "unknown_offer_kind" }
+  end
+  if offer.kind == "snowflake" and not offer.flakeId then
+   return { ok = false, reason = "invalid_snowflake" }
+  end
+ elseif not itemName then
+  return { ok = false, reason = "unknown_offer_kind" }
+ end
+
+ -- Pre-spend capability & target validation (Opus M1 + M3)
  local targetFlakeItem = nil
- local targetSocketIdx = nil
- if not itemName and (offer.kind == "passive_amp" or offer.kind == "defect_remover") then
-  local pItems = Snowflakes.playerItems and Snowflakes.playerItems[pid] or {}
-  local uids = {}
-  for uid in pairs(pItems) do uids[#uids + 1] = uid end
-  table.sort(uids)
-  for _, uid in ipairs(uids) do
-   local rec = pItems[uid]
+ local resolvedSocketIdx = nil
+ if itemName then
+  if type(hero.AddItemByName) ~= "function" then
+   return { ok = false, reason = "cannot_grant_item" }
+  end
+  if section ~= "specials" and (not snowMod or type(snowMod.registerItem) ~= "function") then
+   return { ok = false, reason = "missing_effect_handler" }
+  end
+ elseif offer.kind == "passive_amp" or offer.kind == "defect_remover" then
+  if offer.kind == "defect_remover" and (not snowMod or type(snowMod.removeDefect) ~= "function") then
+   return { ok = false, reason = "missing_effect_handler" }
+  end
+  if offer.kind == "passive_amp" and (not snowMod or type(snowMod.applyPassiveAmplifier) ~= "function") then
+   return { ok = false, reason = "missing_effect_handler" }
+  end
+  local pItems = snowMod and snowMod.playerItems and snowMod.playerItems[pid] or {}
+  local reqSocketIdx = (targetSocketIdx ~= nil) and tonumber(targetSocketIdx) or nil
+  if targetItemUid ~= nil then
+   local rec = pItems[targetItemUid]
+   if not rec then
+    return { ok = false, reason = "invalid_target_item" }
+   end
    if offer.kind == "defect_remover" then
-    if rec and rec.sockets then
-     for sIdx, sock in ipairs(rec.sockets) do
-      if sock and sock.defect ~= nil then
+    if rec.sockets then
+     if reqSocketIdx ~= nil then
+      if rec.sockets[reqSocketIdx] and rec.sockets[reqSocketIdx].defect ~= nil then
        targetFlakeItem = rec
-       targetSocketIdx = sIdx
-       break
+       resolvedSocketIdx = reqSocketIdx
+      end
+     else
+      for sIdx, sock in ipairs(rec.sockets) do
+       if sock and sock.defect ~= nil then
+        targetFlakeItem = rec
+        resolvedSocketIdx = sIdx
+        break
+       end
       end
      end
     end
-    if targetFlakeItem then break end
    else
-    if rec and (not targetFlakeItem or (rec.passiveAmpPct or 0) < (targetFlakeItem.passiveAmpPct or 0)) then
+    if rec.sockets and #rec.sockets > 0 then
      targetFlakeItem = rec
+    end
+   end
+  else
+   local uids = {}
+   for uid in pairs(pItems) do uids[#uids + 1] = uid end
+   sortItemUids(uids)
+   for _, uid in ipairs(uids) do
+    local rec = pItems[uid]
+    if offer.kind == "defect_remover" then
+     if rec and rec.sockets then
+      if reqSocketIdx ~= nil then
+       if rec.sockets[reqSocketIdx] and rec.sockets[reqSocketIdx].defect ~= nil then
+        targetFlakeItem = rec
+        resolvedSocketIdx = reqSocketIdx
+        break
+       end
+      else
+       for sIdx, sock in ipairs(rec.sockets) do
+        if sock and sock.defect ~= nil then
+         targetFlakeItem = rec
+         resolvedSocketIdx = sIdx
+         break
+        end
+       end
+      end
+     end
+     if targetFlakeItem then break end
+    else
+     if rec and rec.sockets and #rec.sockets > 0 and (not targetFlakeItem or (rec.passiveAmpPct or 0) < (targetFlakeItem.passiveAmpPct or 0)) then
+      targetFlakeItem = rec
+     end
     end
    end
   end
   if not targetFlakeItem then
    return { ok = false, reason = (offer.kind == "defect_remover") and "no_defect_to_remove" or "no_eligible_item" }
   end
+ end
+
+ local price = math.max(0, math.floor(tonumber(offer.price) or 0))
+ local gold = hero.GetGold and hero:GetGold() or 0
+ if gold < price then
+  return { ok = false, reason = "not_enough_gold", price = price, gold = gold }
  end
 
  local spendReason = rawget(_G, "DOTA_ModifyGold_PurchaseItem") or rawget(_G, "DOTA_ModifyGold_Unspecified") or 0
@@ -387,47 +610,106 @@ function Economy.purchaseShopSlot(pid, slotIndex, hero, section)
   return { ok = false, reason = "cannot_spend_gold" }
  end
 
+ local function refundGold()
+  if price > 0 and hero.ModifyGold then
+   pcall(hero.ModifyGold, hero, price, true, rawget(_G, "DOTA_ModifyGold_Unspecified") or 0)
+  end
+ end
+
  local grantedItem = nil
  local flakeRec = nil
- if itemName and hero.AddItemByName then
-  grantedItem = hero:AddItemByName(itemName)
-  if not grantedItem then
-   if hero.ModifyGold and price > 0 then
-    hero:ModifyGold(price, true, rawget(_G, "DOTA_ModifyGold_Unspecified") or 0)
+ local stashEntry = nil
+ local okCall, applyOk, applyInfo = pcall(function()
+  if itemName then
+   grantedItem = hero:AddItemByName(itemName)
+   if not grantedItem then
+    return false, "inventory_full"
    end
-   return { ok = false, reason = "inventory_full" }
-  end
- end
- if itemName then
-  flakeRec = Snowflakes.registerItem(pid, itemName, offer.socket)
-  local comp = findComponentById(itemName)
-  if comp and comp.recipes then
-   shop.ownedRecipes = shop.ownedRecipes or {}
-   for _, rName in ipairs(comp.recipes) do
-    shop.ownedRecipes[rName] = true
+   -- Opus M3: register bought components (even with empty socket so stashed snowflakes can be socketed later),
+   -- NEVER register consumable shard/scepter or specials as socketable items.
+   if section ~= "specials" then
+    flakeRec = snowMod.registerItem(pid, itemName, offer.socket)
+    if not flakeRec then
+     if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
+     grantedItem = nil
+     return false, "register_item_failed"
+    end
    end
+   local comp = findComponentById(itemName)
+   if comp and comp.recipes then
+    shop.ownedRecipes = shop.ownedRecipes or {}
+    for _, rName in ipairs(comp.recipes) do
+     shop.ownedRecipes[rName] = true
+    end
+   end
+   if flakeRec then
+    -- hero stat refresh runs after commit so refresh error cannot refund an applied item
+   end
+   return true, nil
+  elseif offer.kind == "passive_amp" and targetFlakeItem then
+   local okAmp = snowMod.applyPassiveAmplifier(pid, targetFlakeItem.uid, offer.rarity)
+   if okAmp == false then
+    return false, "apply_amp_failed"
+   end
+   flakeRec = targetFlakeItem
+   return true, nil
+  elseif offer.kind == "defect_remover" and targetFlakeItem and resolvedSocketIdx then
+   local okRem = snowMod.removeDefect(pid, targetFlakeItem.uid, resolvedSocketIdx)
+   if not okRem then
+    return false, "remove_defect_failed"
+   end
+   flakeRec = targetFlakeItem
+   return true, nil
+  elseif offer.kind == "snowflake" and offer.flakeId then
+   local entry = {
+    flakeId = offer.flakeId,
+    rarity = offer.rarity,
+    label = offer.label,
+    price = price,
+   }
+   if snowMod and type(snowMod.addToStash) == "function" then
+    local built = entry
+    if type(snowMod.createInstance) == "function" then
+     local inst = snowMod.createInstance(offer.flakeId, offer.rarity, nil)
+     if inst then
+      inst.price = price
+      built = inst
+     end
+    end
+    local okAdd = snowMod.addToStash(pid, built)
+    if okAdd == false or okAdd == nil then
+     return false, "stash_add_failed"
+    end
+    stashEntry = (type(okAdd) == "table") and okAdd or built
+   else
+    stashEntry = entry
+   end
+   shop.purchasedSnowflakes = shop.purchasedSnowflakes or {}
+   shop.purchasedSnowflakes[#shop.purchasedSnowflakes + 1] = entry
+   return true, nil
   end
- elseif offer.kind == "passive_amp" and targetFlakeItem then
-  if Snowflakes.applyPassiveAmplifier and offer.rarity then
-   Snowflakes.applyPassiveAmplifier(pid, targetFlakeItem.uid, offer.rarity)
-  else
-   targetFlakeItem.passiveAmpPct = (targetFlakeItem.passiveAmpPct or 0) + (tonumber(offer.ampPct) or 10)
-  end
-  flakeRec = targetFlakeItem
- elseif offer.kind == "defect_remover" and targetFlakeItem and targetSocketIdx then
-  Snowflakes.removeDefect(pid, targetFlakeItem.uid, targetSocketIdx)
-  flakeRec = targetFlakeItem
- elseif offer.kind == "snowflake" and offer.flakeId then
-  shop.purchasedSnowflakes = shop.purchasedSnowflakes or {}
-  shop.purchasedSnowflakes[#shop.purchasedSnowflakes + 1] = {
-   flakeId = offer.flakeId,
-   rarity = offer.rarity,
-   label = offer.label,
-  }
+  return false, "unknown_offer_kind"
+ end)
+
+ if not okCall then
+  if grantedItem and hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
+  refundGold()
+  return { ok = false, reason = "apply_error", error = tostring(applyOk) }
  end
+ if applyOk ~= true then
+  refundGold()
+  return { ok = false, reason = tostring(applyInfo or "apply_failed") }
+ end
+
  offer.purchased = true
+ if flakeRec and snowMod and type(snowMod.applyToHero) == "function" then
+  local okSync, syncErr = pcall(snowMod.applyToHero, pid, hero)
+  if not okSync then
+   Trace.log("economy", 1, "SNOW_APPLY_ERR", "player=" .. tostring(pid), tostring(syncErr))
+  end
+ end
  Trace.log("economy", 1, "SHOP_PURCHASE", "player=" .. tostring(pid), "slot=" .. tostring(slotIndex), "item=" .. tostring(itemName or offer.kind), "price=" .. tostring(price), "via=" .. tostring(spentVia))
- return { ok = true, offer = offer, item = grantedItem, snowflakeItem = flakeRec }
+ return { ok = true, offer = offer, item = grantedItem, snowflakeItem = flakeRec, stashEntry = stashEntry }
 end
 
 return Economy

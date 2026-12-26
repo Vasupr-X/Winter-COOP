@@ -412,10 +412,12 @@ local function runInner()
   local yBoss = NPCs.yaykinSettle(0, true)
   assert(yBoss == 3000 and NPCs.state.yaykin[0].settled == true, "Yaykin must settle on boss fights")
   assert(NPCs.yaykinSettle(0, true) == 0, "Already-settled Yaykin must return 0")
-  -- Backward compatibility (nil isBossStage)
+  -- Fail-closed guard (Opus M6): nil isBossStage MUST NOT settle; explicit true required for boss settle
   NPCs.yaykinTakeEgg(1, 2, true)
   NPCs.yaykinOnHeroDeath(1)
-  assert(NPCs.yaykinSettle(1) == -3000, "Nil isBossStage must keep backward-compatible settle")
+  local yNil, yNilWhy = NPCs.yaykinSettle(1)
+  assert(yNil == 0 and yNilWhy == "not_boss_stage" and NPCs.state.yaykin[1].settled == false, "Nil isBossStage must fail closed and NOT settle")
+  assert(NPCs.yaykinSettle(1, true) == -3000, "Explicit isBossStage=true must settle broken Act II egg for -3000")
 
   local function findCard(id)
    for _, c in ipairs(NPCs.ORACLE_CARDS) do if c.id == id then return c end end

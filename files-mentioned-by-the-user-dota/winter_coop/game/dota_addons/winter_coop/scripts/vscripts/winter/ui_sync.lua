@@ -1,0 +1,790 @@
+-- Server-side UI synchronization & hardened C2S event router for Playtest Package 4.
+-- Strictly conforms to frozen winter/ui_contract.lua (NET_TABLES, NET_KEYS, EVENTS_C2S, EVENTS_S2C, LIMITS).
+local C = require("winter.ui_contract")
+
+local UISync = {}
+UISync.deps = nil
+UISync._regManager = nil
+UISync.lastActionAt = {}
+UISync.lastSigs = { run = nil, hud = {}, shop = {} }
+
+local function sortItemUids(uids)
+ table.sort(uids, function(a, b)
+  local na = tonumber(tostring(a):match("^it_(%d+)$"))
+  local nb = tonumber(tostring(b):match("^it_(%d+)$"))
+  if na and nb then return na < nb end
+  return tostring(a) < tostring(b)
+ end)
+end
+
+-- Deterministic canonical signature serializer to eliminate per-tick NetTable spam.
+local function stableSig(v, seen)
+ local t = type(v)
+ if t == "nil" then return "nil" end
+ if t == "boolean" then return v and "true" or "false" end
+ if t == "number" then
+  if v ~= v then return "nan" end
+  if math.floor(v) == v then return string.format("%d", v) end
+  return string.format("%.4f", v)
+ end
+ if t == "string" then return string.format("%q", v) end
+ if t ~= "table" then return "<" .. t .. ">" end
+ seen = seen or {}
+ if seen[v] then return "<cycle>" end
+ seen[v] = true
+ local keys = {}
+ for k in pairs(v) do
+  local kt = type(k)
+  if kt == "string" or kt == "number" or kt == "boolean" then
+   keys[#keys + 1] = k
+  end
+ end
+ table.sort(keys, function(a, b)
+  local ta, tb = type(a), type(b)
+  if ta ~= tb then return ta < tb end
+  if ta == "number" then return a < b end
+  return tostring(a) < tostring(b)
+ end)
+ local parts = {}
+ for i = 1, #keys do
+  local k = keys[i]
+  parts[i] = tostring(k) .. "=" .. stableSig(v[k], seen)
+ end
+ seen[v] = nil
+ return "{" .. table.concat(parts, ",") .. "}"
+end
+
+local function isGamePaused()
+ return (GameRules and GameRules.IsGamePaused and GameRules:IsGamePaused()) == true
+end
+
+local function getGameTime()
+ return (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+end
+
+local function isTestMode(deps)
+ return (deps and deps.Mode and deps.Mode.isTest and deps.Mode.isTest()) == true
+end
+
+local function getHero(deps, pid)
+ if not deps or not deps.team then return nil end
+ local h = deps.team[pid]
+ if not h or (h.IsNull and h:IsNull()) or (h.IsAlive and not h:IsAlive()) then
+  return nil
+ end
+ return h
+end
+
+local function heroShortName(hero)
+ if not hero or not hero.GetUnitName then return "" end
+ return tostring(hero:GetUnitName()):gsub("^npc_dota_hero_", "")
+end
+
+local function buildHeroCtx(deps, pid, hero)
+ local pGifts = {}
+ local mod = deps and deps.Gifts and deps.Gifts.mods and deps.Gifts.mods[pid]
+ if mod and mod.on then
+  for i = 1, 4 do
+   if mod.on[i] == 1 then pGifts[i] = true end
+  end
+ end
+ local cGifts = {}
+ local cState = deps and deps.CommonGifts and deps.CommonGifts.playerState and deps.CommonGifts.playerState[pid]
+ if cState and cState.active then
+  for k, v in pairs(cState.active) do
+   if v then cGifts[k] = true end
+  end
+ end
+ local ownsShard = (hero and hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard")) == true
+ return {
+  hero = heroShortName(hero),
+  ownsShard = ownsShard,
+  personalGifts = pGifts,
+  commonGifts = cGifts,
+  heroEntity = hero,
+ }
+end
+
+local function sendFeedback(pid, category, ok, reason, message)
+ local payload = {
+  category = tostring(category or "ui"),
+  ok = ok and 1 or 0,
+  reason = tostring(reason or ""),
+  message = tostring(message or ""),
+ }
+ if CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer and PlayerResource and PlayerResource.GetPlayer then
+  local player = PlayerResource:GetPlayer(pid)
+  if player then
+   CustomGameEventManager:Send_ServerToPlayer(player, C.EVENTS_S2C.FEEDBACK, payload)
+  end
+ end
+ return ok == true, payload
+end
+
+local function serializeSocket(sock)
+ if not sock then return nil end
+ local out = {
+  kind = tostring(sock.kind or ""),
+  flakeId = tostring(sock.flakeId or sock.negativeId or ""),
+  rarity = tostring(sock.rarity or ""),
+  label = tostring(sock.label or ""),
+  value = tonumber(sock.value) or 0,
+  statKey = tostring(sock.statKey or sock.stat or ""),
+ }
+ if sock.secondary ~= nil then out.secondary = tonumber(sock.secondary) or 0 end
+ if sock.defect then
+  out.defect = {
+   id = tostring(sock.defect.id or ""),
+   label = tostring(sock.defect.label or ""),
+   stat = tostring(sock.defect.stat or ""),
+   value = tonumber(sock.defect.value) or 0,
+  }
+ end
+ return out
+end
+
+local function serializeItemsList(snowMod, pid)
+ if not snowMod then return {} end
+ if type(snowMod.serializePlayer) == "function" then
+  local okS, res = pcall(snowMod.serializePlayer, pid)
+  if okS and type(res) == "table" and type(res.items) == "table" then
+   return res.items
+  end
+ end
+ local inv = snowMod.playerItems and snowMod.playerItems[pid] or {}
+ local uids = {}
+ for uid in pairs(inv) do uids[#uids + 1] = uid end
+ sortItemUids(uids)
+ local out = {}
+ for i = 1, #uids do
+  local rec = inv[uids[i]]
+  if rec then
+   local sockets = {}
+   for sIdx, sock in ipairs(rec.sockets or {}) do
+    sockets[sIdx] = serializeSocket(sock)
+   end
+   out[#out + 1] = {
+    uid = tostring(rec.uid or uids[i]),
+    itemName = tostring(rec.itemName or ""),
+    passiveAmpPct = tonumber(rec.passiveAmpPct) or 0,
+    socketCount = #sockets,
+    sockets = sockets,
+   }
+  end
+ end
+ return out
+end
+
+local function serializeSnowflakes(snowMod, pid)
+ if not snowMod then return { items = {}, stash = {}, snowflakeCount = 0, passiveAmpPct = 0, stats = {}, defects = {} } end
+ if type(snowMod.serializePlayer) == "function" then
+  local okS, res = pcall(snowMod.serializePlayer, pid)
+  if okS and type(res) == "table" then
+   return res
+  end
+ end
+ local totals = (type(snowMod.aggregateStats) == "function" and snowMod.aggregateStats(pid)) or { stats = {}, defects = {}, passiveAmpPct = 0, snowflakeCount = 0 }
+ return {
+  items = serializeItemsList(snowMod, pid),
+  stash = {},
+  snowflakeCount = tonumber(totals.snowflakeCount) or 0,
+  passiveAmpPct = tonumber(totals.passiveAmpPct) or 0,
+  stats = totals.stats or {},
+  defects = totals.defects or {},
+ }
+end
+
+local function serializeStash(snowMod, shop, pid)
+ if snowMod and type(snowMod.getStash) == "function" then
+  local okG, stash = pcall(snowMod.getStash, pid)
+  if okG and type(stash) == "table" then
+   return stash
+  end
+ end
+ local out = {}
+ if shop and type(shop.purchasedSnowflakes) == "table" then
+  for i, entry in ipairs(shop.purchasedSnowflakes) do
+   out[i] = {
+    uid = tostring(entry.uid or ("shop_" .. i)),
+    flakeId = tostring(entry.flakeId or ""),
+    rarity = tostring(entry.rarity or ""),
+    label = tostring(entry.label or ""),
+   }
+  end
+ end
+ return out
+end
+
+local function serializeCommonGifts(commonMod, pid)
+ if not commonMod then return { active = {}, runeStash = {}, extraBackpackSlots = 0, amp = 0 } end
+ if type(commonMod.serializePlayer) == "function" then
+  local okS, res = pcall(commonMod.serializePlayer, pid)
+  if okS and type(res) == "table" then
+   return res
+  end
+ end
+ local st = commonMod.playerState and commonMod.playerState[pid]
+ if not st then return { active = {}, runeStash = {}, extraBackpackSlots = 0, amp = 0 } end
+ local active = {}
+ for k, v in pairs(st.active or {}) do
+  if v then active[#active + 1] = tostring(k) end
+ end
+ table.sort(active)
+ local runes = {}
+ for i, r in ipairs(st.runeStash or {}) do
+  runes[i] = {
+   kind = tostring(r.kind or ""),
+   label = tostring(r.label or ""),
+  }
+ end
+ local extraSlots = (type(commonMod.getExtraBackpackSlots) == "function" and commonMod.getExtraBackpackSlots(pid)) or 0
+ return {
+  active = active,
+  runeStash = runes,
+  extraBackpackSlots = extraSlots,
+  amp = tonumber(st.amp) or 0,
+ }
+end
+
+local function pushNetTable(tableName, key, payload, slotKind, pid)
+ if not CustomNetTables or type(CustomNetTables.SetTableValue) ~= "function" then
+  return false
+ end
+ local sig = stableSig(payload)
+ if slotKind == "run" then
+  if UISync.lastSigs.run == sig then return false end
+  UISync.lastSigs.run = sig
+ else
+  local bucket = UISync.lastSigs[slotKind]
+  if bucket[pid] == sig then return false end
+  bucket[pid] = sig
+ end
+ CustomNetTables:SetTableValue(tableName, key, payload)
+ return true
+end
+
+local function checkGuard(pidRaw, eventKey, opts)
+ opts = opts or {}
+ local deps = UISync.deps
+ if not deps then
+  return false, nil, "not_initialized", "UI не инициализирован"
+ end
+ local pid = tonumber(pidRaw)
+ if not pid or pid ~= pid or pid < 0 or math.floor(pid) ~= pid then
+  return false, nil, "invalid_player", "Неверный PlayerID"
+ end
+ if isGamePaused() then
+  return false, nil, "game_paused", "Игра на паузе"
+ end
+ local hero = getHero(deps, pid)
+ if not hero then
+  return false, nil, "invalid_hero", "Герой недоступен"
+ end
+ local now = getGameTime()
+ local rateKey = tostring(pid) .. ":" .. tostring(eventKey)
+ local lastAt = UISync.lastActionAt[rateKey]
+ if lastAt ~= nil and now >= lastAt and (now - lastAt) < C.LIMITS.ANTI_SPAM_SEC then
+  return false, nil, "rate_limited", "Слишком частые нажатия"
+ end
+ UISync.lastActionAt[rateKey] = now
+
+ local isTest = isTestMode(deps)
+ if opts.requireRestOrTest then
+  local phase = deps.runState and deps.runState.phase
+  if phase ~= "rest" and not isTest then
+   return false, nil, "wrong_phase", "Доступно только в передышке или тестовом режиме"
+  end
+ end
+ if opts.ensureShop and deps.Economy and deps.Economy.shops then
+  if not deps.Economy.shops[pid] and isTest and type(deps.Economy.generateShop) == "function" then
+   local act = (deps.runState and deps.runState.act) or 1
+   deps.Economy.generateShop(pid, act, buildHeroCtx(deps, pid, hero), {}, nil, hero, deps.NPCs and deps.NPCs.state)
+  end
+ end
+ return true, hero, nil, nil
+end
+
+local function spendGold(hero, amount)
+ local cost = math.max(0, math.floor(tonumber(amount) or 0))
+ if cost <= 0 then return true end
+ local reason = rawget(_G, "DOTA_ModifyGold_PurchaseItem") or rawget(_G, "DOTA_ModifyGold_Unspecified") or 0
+ if hero.SpendGold then
+  hero:SpendGold(cost, reason)
+  return true
+ elseif hero.ModifyGold then
+  hero:ModifyGold(-cost, false, reason)
+  return true
+ end
+ return false
+end
+
+function UISync.reset()
+ UISync.deps = nil
+ UISync.lastActionAt = {}
+ UISync.lastSigs = { run = nil, hud = {}, shop = {} }
+end
+
+function UISync.syncRun()
+ local deps = UISync.deps
+ if not deps then return false end
+ local s = deps.runState or {}
+ local Run = deps.Run
+ local Economy = deps.Economy
+ local Prog = deps.Progression
+ local NPCs = deps.NPCs
+ local heartsByPlayer = {}
+ for pid in pairs(deps.team or {}) do
+  heartsByPlayer[C.playerKey(pid)] = (Run and Run.hearts and Run.hearts(s, pid)) or 3
+ end
+ local restNpcs = {}
+ if NPCs and NPCs.state and type(NPCs.state.activeRestNpcs) == "table" then
+  for i, name in ipairs(NPCs.state.activeRestNpcs) do
+   restNpcs[i] = tostring(name)
+  end
+ end
+ local curStage = (Prog and type(Prog.currentStage) == "function") and Prog.currentStage() or nil
+ local payload = {
+  phase = tostring(s.phase or "prepare"),
+  round = tonumber(s.round) or 1,
+  act = tonumber(s.act) or 1,
+  stageIndex = tonumber(s.stageIndex) or 1,
+  testMode = isTestMode(deps) and 1 or 0,
+  stars = tonumber(s.lastStars) or 0,
+  wipes = tonumber(s.wipes) or 0,
+  maxWipes = (Run and Run.config and Run.config.maxWipes) or 2,
+  heartsByPlayer = heartsByPlayer,
+  maxHearts = (Run and Run.config and Run.config.maxHearts) or C.LIMITS.MAX_HEARTS,
+  heartCost = (Economy and Economy.CFG and Economy.CFG.heartCost) or C.LIMITS.HEART_COST,
+  paused = isGamePaused() and 1 or 0,
+  activeRestNpcs = restNpcs,
+  stageId = curStage and tostring(curStage.encounterId or "") or "",
+  stageKind = curStage and tostring(curStage.kind or "") or "",
+ }
+ return pushNetTable(C.NET_TABLES.RUN, C.NET_KEYS.RUN_STATE, payload, "run")
+end
+
+function UISync.syncPlayerHud(pid)
+ local deps = UISync.deps
+ if not deps then return false end
+ pid = tonumber(pid)
+ if pid == nil then return false end
+ local hero = deps.team and deps.team[pid]
+ if not hero or (hero.IsNull and hero:IsNull()) then return false end
+
+ local base = (deps.Gifts and type(deps.Gifts.hudData) == "function") and deps.Gifts.hudData(pid) or nil
+ if not base then
+  local hp = math.floor(tonumber(hero.GetHealth and hero:GetHealth()) or 0)
+  local maxHp = math.max(1, math.floor(tonumber(hero.GetMaxHealth and hero:GetMaxHealth()) or 1))
+  local mp = math.floor(tonumber(hero.GetMana and hero:GetMana()) or 0)
+  local maxMp = math.max(0, math.floor(tonumber(hero.GetMaxMana and hero:GetMaxMana()) or 0))
+  base = {
+   hero = {
+    kind = heroShortName(hero),
+    unitName = (hero.GetUnitName and hero:GetUnitName()) or "",
+    level = math.floor(tonumber(hero.GetLevel and hero:GetLevel()) or 1),
+    hp = hp,
+    maxHp = maxHp,
+    mana = mp,
+    maxMana = maxMp,
+    scepter = (hero.HasScepter and hero:HasScepter()) and 1 or 0,
+    shard = (hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard")) and 1 or 0,
+    vitalMana = { active = 0, current = mp, max = maxMp, spellCost = 0 },
+   },
+   personalGifts = { limit = 4, maxAllowed = 2, flags = "0000", canToggle = 0, slots = {} },
+   abilityState = { statusText = "", metrics = {} },
+   voidLoan = nil,
+  }
+ end
+ local s = deps.runState or {}
+ local Run = deps.Run
+ local payload = {
+  hero = base.hero,
+  personalGifts = base.personalGifts,
+  abilityState = base.abilityState,
+  voidLoan = base.voidLoan,
+  gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0),
+  hearts = (Run and Run.hearts and Run.hearts(s, pid)) or 3,
+  maxHearts = (Run and Run.config and Run.config.maxHearts) or C.LIMITS.MAX_HEARTS,
+  snowflakes = serializeSnowflakes(deps.Snowflakes, pid),
+  commonGifts = serializeCommonGifts(deps.CommonGifts, pid),
+ }
+ return pushNetTable(C.NET_TABLES.HUD, C.playerKey(pid), payload, "hud", pid)
+end
+
+function UISync.syncPlayerShop(pid)
+ local deps = UISync.deps
+ if not deps then return false end
+ pid = tonumber(pid)
+ if pid == nil then return false end
+ local hero = deps.team and deps.team[pid]
+ if not hero or (hero.IsNull and hero:IsNull()) then return false end
+
+ local s = deps.runState or {}
+ local Run = deps.Run
+ local Economy = deps.Economy
+ local shop = Economy and Economy.shops and Economy.shops[pid] or nil
+ local isTest = isTestMode(deps)
+
+ local columns = {}
+ local specials = {}
+ if shop then
+  for i, slot in ipairs(shop.columns or {}) do
+   columns[i] = {
+    index = i,
+    itemId = tostring(slot.itemId or ""),
+    itemName = tostring(slot.itemName or ""),
+    baseCost = tonumber(slot.baseCost) or 0,
+    price = tonumber(slot.price) or 0,
+    varianceTag = tostring(slot.varianceTag or "normal"),
+    socket = serializeSocket(slot.socket),
+    socketTag = tostring(slot.socketTag or "empty"),
+    locked = slot.locked and 1 or 0,
+    purchased = slot.purchased and 1 or 0,
+   }
+  end
+  for i, slot in ipairs(shop.specials or {}) do
+   specials[i] = {
+    index = i,
+    kind = tostring(slot.kind or ""),
+    flakeId = tostring(slot.flakeId or ""),
+    itemName = tostring(slot.itemName or ""),
+    rarity = tostring(slot.rarity or ""),
+    ampPct = tonumber(slot.ampPct) or 0,
+    label = tostring(slot.label or ""),
+    price = tonumber(slot.price) or 0,
+    locked = slot.locked and 1 or 0,
+    purchased = slot.purchased and 1 or 0,
+   }
+  end
+ end
+
+ local rerollCost = 0
+ if shop and Economy and type(Economy.computeRerollCost) == "function" then
+  rerollCost = Economy.computeRerollCost(shop.act, shop.rerolls, shop.freeRerollsLeft)
+ end
+ local payload = {
+  canTransact = (s.phase == "rest" or isTest) and 1 or 0,
+  hasShop = shop ~= nil and 1 or 0,
+  gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0),
+  hearts = (Run and Run.hearts and Run.hearts(s, pid)) or 3,
+  maxHearts = (Run and Run.config and Run.config.maxHearts) or C.LIMITS.MAX_HEARTS,
+  heartCost = (Economy and Economy.CFG and Economy.CFG.heartCost) or C.LIMITS.HEART_COST,
+  act = shop and tonumber(shop.act) or (tonumber(s.act) or 1),
+  rerolls = shop and tonumber(shop.rerolls) or 0,
+  freeRerollsLeft = shop and tonumber(shop.freeRerollsLeft) or 0,
+  rerollCost = rerollCost,
+  discountPct = shop and tonumber(shop.discountPct) or 0,
+  bhDiscountPct = shop and tonumber(shop.bhDiscountPct) or 0,
+  extraSpecialSlots = shop and tonumber(shop.extraSpecialSlots) or 0,
+  columns = columns,
+  specials = specials,
+  stash = serializeStash(deps.Snowflakes, shop, pid),
+  items = serializeItemsList(deps.Snowflakes, pid),
+ }
+ return pushNetTable(C.NET_TABLES.SHOP, C.playerKey(pid), payload, "shop", pid)
+end
+
+function UISync.syncAll()
+ local deps = UISync.deps
+ if not deps then return false end
+ local changed = UISync.syncRun()
+ local pids = {}
+ for pid in pairs(deps.team or {}) do pids[#pids + 1] = pid end
+ table.sort(pids, function(a, b) return (tonumber(a) or 0) < (tonumber(b) or 0) end)
+ for _, pid in ipairs(pids) do
+  if UISync.syncPlayerHud(pid) then changed = true end
+  if UISync.syncPlayerShop(pid) then changed = true end
+ end
+ return changed
+end
+
+function UISync.handleShopPurchase(pid, ev)
+ local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.SHOP_PURCHASE, { requireRestOrTest = true, ensureShop = true })
+ if not okG then
+  return sendFeedback(tonumber(pid) or -1, "shop", false, errReason, errMsg)
+ end
+ pid = tonumber(pid)
+ local section = ev and ev.section
+ if section ~= "columns" and section ~= "specials" then
+  return sendFeedback(pid, "shop", false, "invalid_section", "Неверный раздел магазина")
+ end
+ local slotIndex = tonumber(ev and ev.slotIndex)
+ if not slotIndex or slotIndex ~= slotIndex or math.floor(slotIndex) ~= slotIndex or slotIndex < 1 or slotIndex > C.LIMITS.MAX_SLOT_INDEX then
+  return sendFeedback(pid, "shop", false, "invalid_slot", "Неверный слот магазина")
+ end
+ local targetItemUid = nil
+ if ev and ev.targetItemUid ~= nil and ev.targetItemUid ~= "" then
+  if type(ev.targetItemUid) ~= "string" then
+   return sendFeedback(pid, "shop", false, "invalid_target_item", "Неверный предмет цели")
+  end
+  targetItemUid = ev.targetItemUid
+ end
+ local targetSocketIdx = nil
+ if ev and ev.targetSocketIdx ~= nil then
+  local sNum = tonumber(ev.targetSocketIdx)
+  if not sNum or sNum ~= sNum or math.floor(sNum) ~= sNum or sNum < 1 then
+   return sendFeedback(pid, "shop", false, "invalid_socket", "Неверный индекс сокета")
+  end
+  targetSocketIdx = sNum
+ end
+ local deps = UISync.deps
+ if not deps.Economy or type(deps.Economy.purchaseShopSlot) ~= "function" then
+  return sendFeedback(pid, "shop", false, "shop_unavailable", "Магазин недоступен")
+ end
+ local res = deps.Economy.purchaseShopSlot(pid, slotIndex, hero, section, {
+  snowMod = deps.Snowflakes,
+  targetItemUid = targetItemUid,
+  targetSocketIdx = targetSocketIdx,
+ })
+ if not res or not res.ok then
+  local reason = res and res.reason or "purchase_failed"
+  return sendFeedback(pid, "shop", false, reason, "Покупка не удалась: " .. tostring(reason))
+ end
+ UISync.syncPlayerShop(pid)
+ UISync.syncPlayerHud(pid)
+ return sendFeedback(pid, "shop", true, "purchased", "Покупка завершена")
+end
+
+function UISync.handleShopReroll(pid, _ev)
+ local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.SHOP_REROLL, { requireRestOrTest = true, ensureShop = true })
+ if not okG then
+  return sendFeedback(tonumber(pid) or -1, "shop", false, errReason, errMsg)
+ end
+ pid = tonumber(pid)
+ local deps = UISync.deps
+ local Economy = deps.Economy
+ if not Economy or type(Economy.rerollShop) ~= "function" then
+  return sendFeedback(pid, "shop", false, "shop_unavailable", "Магазин недоступен")
+ end
+ local shop = Economy.shops and Economy.shops[pid]
+ if not shop then
+  return sendFeedback(pid, "shop", false, "no_shop", "Магазин не создан")
+ end
+ local expectedCost = Economy.computeRerollCost(shop.act, shop.rerolls, shop.freeRerollsLeft)
+ if expectedCost > 0 and not hero.SpendGold and not hero.ModifyGold then
+  return sendFeedback(pid, "shop", false, "cannot_spend_gold", "Невозможно списать золото")
+ end
+ local gold = hero.GetGold and hero:GetGold() or 0
+ local newShop, rErr, cost = Economy.rerollShop(pid, gold, buildHeroCtx(deps, pid, hero), {}, nil, hero)
+ if not newShop then
+  return sendFeedback(pid, "shop", false, rErr or "reroll_failed", "Обновление не удалось: " .. tostring(rErr))
+ end
+ if (cost or 0) > 0 then
+  spendGold(hero, cost)
+ end
+ UISync.syncPlayerShop(pid)
+ UISync.syncPlayerHud(pid)
+ local msg = (cost or 0) == 0 and "Бесплатное обновление магазина" or ("Магазин обновлён за " .. tostring(cost) .. " золота")
+ return sendFeedback(pid, "shop", true, "rerolled", msg)
+end
+
+function UISync.handleShopToggleLock(pid, ev)
+ local okG, _hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.SHOP_TOGGLE_LOCK, { requireRestOrTest = true, ensureShop = true })
+ if not okG then
+  return sendFeedback(tonumber(pid) or -1, "shop", false, errReason, errMsg)
+ end
+ pid = tonumber(pid)
+ local section = ev and ev.section
+ if section ~= "columns" and section ~= "specials" then
+  return sendFeedback(pid, "shop", false, "invalid_section", "Неверный раздел магазина")
+ end
+ local slotIndex = tonumber(ev and ev.slotIndex)
+ if not slotIndex or slotIndex ~= slotIndex or math.floor(slotIndex) ~= slotIndex or slotIndex < 1 or slotIndex > C.LIMITS.MAX_SLOT_INDEX then
+  return sendFeedback(pid, "shop", false, "invalid_slot", "Неверный слот магазина")
+ end
+ local deps = UISync.deps
+ local shop = deps.Economy and deps.Economy.shops and deps.Economy.shops[pid]
+ if not shop then
+  return sendFeedback(pid, "shop", false, "no_shop", "Магазин не создан")
+ end
+ local list = (section == "specials") and shop.specials or shop.columns
+ if not list or not list[slotIndex] then
+  return sendFeedback(pid, "shop", false, "invalid_slot", "Неверный слот магазина")
+ end
+ local locked = deps.Economy.toggleLock(pid, section, slotIndex)
+ UISync.syncPlayerShop(pid)
+ return sendFeedback(pid, "shop", true, locked and "locked" or "unlocked", locked and "Слот закреплён" or "Слот откреплён")
+end
+
+function UISync.handleShopBuyHeart(pid, _ev)
+ local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.SHOP_BUY_HEART, { requireRestOrTest = true, ensureShop = false })
+ if not okG then
+  return sendFeedback(tonumber(pid) or -1, "shop", false, errReason, errMsg)
+ end
+ pid = tonumber(pid)
+ local deps = UISync.deps
+ if not deps.Economy or type(deps.Economy.purchaseHeart) ~= "function" then
+  return sendFeedback(pid, "shop", false, "shop_unavailable", "Покупка сердец недоступна")
+ end
+ local okBuy, res = deps.Economy.purchaseHeart(pid, hero, deps.runState, deps.Run)
+ if not okBuy then
+  return sendFeedback(pid, "shop", false, tostring(res or "buy_heart_failed"), "Покупка сердца не удалась: " .. tostring(res))
+ end
+ UISync.syncRun()
+ UISync.syncPlayerShop(pid)
+ UISync.syncPlayerHud(pid)
+ return sendFeedback(pid, "shop", true, "heart_bought", "Куплено сердце за " .. tostring(res.cost) .. " золота")
+end
+
+function UISync.handleSnowflakeSocket(pid, ev)
+ local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.SNOWFLAKE_SOCKET, { requireRestOrTest = true, ensureShop = false })
+ if not okG then
+  return sendFeedback(tonumber(pid) or -1, "snowflake", false, errReason, errMsg)
+ end
+ pid = tonumber(pid)
+ local stashUid = ev and ev.stashUid
+ local targetItemUid = ev and ev.targetItemUid
+ if type(stashUid) ~= "string" or stashUid == "" or type(targetItemUid) ~= "string" or targetItemUid == "" then
+  return sendFeedback(pid, "snowflake", false, "invalid_params", "Укажите снежинку и предмет")
+ end
+ local snowMod = UISync.deps.Snowflakes
+ if not snowMod or type(snowMod.socketFromStash) ~= "function" then
+  return sendFeedback(pid, "snowflake", false, "stash_unavailable", "Склад снежинок недоступен")
+ end
+ local okS, info = snowMod.socketFromStash(pid, stashUid, targetItemUid)
+ if type(okS) == "table" then
+  info = okS.reason
+  okS = okS.ok == true
+ end
+ if not okS then
+  return sendFeedback(pid, "snowflake", false, tostring(info or "socket_failed"), "Не удалось вставить снежинку: " .. tostring(info))
+ end
+ if type(snowMod.applyToHero) == "function" then
+  pcall(snowMod.applyToHero, pid, hero)
+ end
+ UISync.syncPlayerShop(pid)
+ UISync.syncPlayerHud(pid)
+ return sendFeedback(pid, "snowflake", true, "socketed", "Снежинка установлена")
+end
+
+function UISync.handleVoidLoanTake(pid, ev)
+ local okG, _hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.VOID_LOAN_TAKE, { requireRestOrTest = true, ensureShop = false })
+ if not okG then
+  return sendFeedback(tonumber(pid) or -1, "loan", false, errReason, errMsg)
+ end
+ pid = tonumber(pid)
+ local deps = UISync.deps
+ local mod = deps.Gifts and deps.Gifts.mods and deps.Gifts.mods[pid]
+ if not mod or mod.kind ~= "faceless_void" then
+  return sendFeedback(pid, "loan", false, "not_faceless_void", "Кредит доступен только Faceless Void")
+ end
+ local amount = nil
+ if ev and ev.amount ~= nil and ev.amount ~= "" then
+  local num = tonumber(ev.amount)
+  if not num or num ~= num then
+   return sendFeedback(pid, "loan", false, "invalid_amount", "Некорректная сумма кредита")
+  end
+  amount = num
+ end
+ local roster = deps.Roster
+ if not roster then
+  local okR, loaded = pcall(require, "winter.roster")
+  if okR then roster = loaded end
+ end
+ if not roster or type(roster.takeLoan) ~= "function" then
+  return sendFeedback(pid, "loan", false, "loan_unavailable", "Система кредита недоступна")
+ end
+ local okL, res = roster.takeLoan(mod, amount)
+ if not okL then
+  return sendFeedback(pid, "loan", false, tostring(res or "loan_failed"), "Кредит недоступен: " .. tostring(res))
+ end
+ UISync.syncPlayerHud(pid)
+ UISync.syncPlayerShop(pid)
+ return sendFeedback(pid, "loan", true, "loan_taken", tostring(res.message or ("Получено " .. tostring(res.debt))))
+end
+
+function UISync.handleCommonGiftAction(pid, ev)
+ local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.COMMON_GIFT_ACTION, { requireRestOrTest = false, ensureShop = false })
+ if not okG then
+  return sendFeedback(tonumber(pid) or -1, "gift", false, errReason, errMsg)
+ end
+ pid = tonumber(pid)
+ local deps = UISync.deps
+ local action = ev and ev.action
+ if type(action) ~= "string" then
+  return sendFeedback(pid, "gift", false, "invalid_action", "Неверное действие подарка")
+ end
+ local commonMod = deps.CommonGifts
+ if not commonMod then
+  return sendFeedback(pid, "gift", false, "gifts_unavailable", "Общие подарки недоступны")
+ end
+ if action == "consume_rune" then
+  if type(commonMod.consumeRune) ~= "function" then
+   return sendFeedback(pid, "gift", false, "action_unavailable", "Использование руны недоступно")
+  end
+  local okR, runeKindOrErr = commonMod.consumeRune(pid, hero)
+  if not okR then
+   return sendFeedback(pid, "gift", false, tostring(runeKindOrErr or "consume_failed"), "Не удалось использовать руну: " .. tostring(runeKindOrErr))
+  end
+  UISync.syncPlayerHud(pid)
+  return sendFeedback(pid, "gift", true, "rune_consumed", "Использована руна: " .. tostring(runeKindOrErr))
+ elseif action == "heritage_upgrade" then
+  if type(commonMod.upgradeHeritageSnowflake) ~= "function" then
+   return sendFeedback(pid, "gift", false, "action_unavailable", "Улучшение Heritage недоступно")
+  end
+  local targetItemUid = nil
+  if ev and ev.targetItemUid ~= nil and ev.targetItemUid ~= "" then
+   if type(ev.targetItemUid) ~= "string" then
+    return sendFeedback(pid, "gift", false, "invalid_target_item", "Неверный предмет цели")
+   end
+   targetItemUid = ev.targetItemUid
+  end
+  local res = commonMod.upgradeHeritageSnowflake(pid, targetItemUid)
+  if not res or not res.upgraded then
+   local reason = res and res.reason or "upgrade_failed"
+   return sendFeedback(pid, "gift", false, tostring(reason), "Улучшение не удалось: " .. tostring(reason))
+  end
+  if deps.Snowflakes and type(deps.Snowflakes.applyToHero) == "function" then
+   pcall(deps.Snowflakes.applyToHero, pid, hero)
+  end
+  UISync.syncPlayerHud(pid)
+  UISync.syncPlayerShop(pid)
+  return sendFeedback(pid, "gift", true, "heritage_upgraded", "Снежинки улучшены (Heritage)")
+ else
+  return sendFeedback(pid, "gift", false, "unknown_action", "Неизвестное действие: " .. tostring(action))
+ end
+end
+
+function UISync.handleRequestSync(pid, _ev)
+ local okG, _hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.UI_REQUEST_SYNC, { requireRestOrTest = false, ensureShop = false })
+ if not okG then
+  return sendFeedback(tonumber(pid) or -1, "ui", false, errReason, errMsg)
+ end
+ pid = tonumber(pid)
+ UISync.lastSigs.run = nil
+ UISync.lastSigs.hud[pid] = nil
+ UISync.lastSigs.shop[pid] = nil
+ UISync.syncRun()
+ UISync.syncPlayerHud(pid)
+ UISync.syncPlayerShop(pid)
+ return true, { category = "ui", ok = 1, reason = "synced", message = "" }
+end
+
+function UISync.init(deps)
+ UISync.deps = deps or {}
+ UISync.lastActionAt = {}
+ UISync.lastSigs = { run = nil, hud = {}, shop = {} }
+
+ if CustomGameEventManager and type(CustomGameEventManager.RegisterListener) == "function" and UISync._regManager ~= CustomGameEventManager then
+  UISync._regManager = CustomGameEventManager
+  local routes = {
+   { C.EVENTS_C2S.SHOP_PURCHASE,      UISync.handleShopPurchase },
+   { C.EVENTS_C2S.SHOP_REROLL,        UISync.handleShopReroll },
+   { C.EVENTS_C2S.SHOP_TOGGLE_LOCK,   UISync.handleShopToggleLock },
+   { C.EVENTS_C2S.SHOP_BUY_HEART,     UISync.handleShopBuyHeart },
+   { C.EVENTS_C2S.SNOWFLAKE_SOCKET,   UISync.handleSnowflakeSocket },
+   { C.EVENTS_C2S.VOID_LOAN_TAKE,     UISync.handleVoidLoanTake },
+   { C.EVENTS_C2S.COMMON_GIFT_ACTION, UISync.handleCommonGiftAction },
+   { C.EVENTS_C2S.UI_REQUEST_SYNC,    UISync.handleRequestSync },
+  }
+  for _, pair in ipairs(routes) do
+   local evName, handler = pair[1], pair[2]
+   CustomGameEventManager:RegisterListener(evName, function(_, ev)
+    handler(ev and ev.PlayerID, ev)
+   end)
+  end
+ end
+ return UISync
+end
+
+return UISync

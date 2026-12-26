@@ -25,13 +25,87 @@ local function account(id,s)
  s.credits=s.credits or {} s.credits[id]=s.credits[id] or {scars=0}
  return s.credits[id]
 end
-function R.loan(m)
- local s=R.game local h=m.h local b=account(h:GetPlayerOwnerID(),s)
- if m.on[4]==0 or s.phase~="rest" or b.debt or b.round==s.round then return "Кредит доступен один раз в перерыве" end
- b.debt=run.config.reward b.round=s.round
- h:ModifyGold(b.debt,true,DOTA_ModifyGold_Unspecified)
- X.log("LOAN",h,nil,b.debt)
- return "Получено "..b.debt
+local function loanMaxAmount(s)
+ local okE, Eco = pcall(require, "winter.economy")
+ if okE and Eco and Eco.CFG and Eco.CFG.fightBudgets then
+  local budgets = Eco.CFG.fightBudgets
+  local idx = nil
+  local okP, Prog = pcall(require, "winter.progression")
+  if okP and Prog and Prog.state and Prog.state.active and Prog.currentStage then
+   local cur = Prog.currentStage()
+   if cur and cur.fightIndex then
+    idx = cur.fightIndex
+   elseif (Prog.state.fightIndex or 0) > 0 then
+    idx = Prog.state.fightIndex + 1
+   end
+  end
+  if not idx and s and s.campaign and s.round and s.round >= 1 then
+   idx = math.min(s.round, #budgets)
+  end
+  if idx and budgets[idx] then
+   return budgets[idx]
+  end
+ end
+ return run.config.reward or 350
+end
+local function isTestMode()
+ local okM, Mode = pcall(require, "winter.mode_cfg")
+ return okM and Mode and Mode.isTest and Mode.isTest() == true
+end
+function M.loanState(m)
+ if not m or not X.valid(m.h) then return nil end
+ local s = R.game or { phase = "prepare", round = 1 }
+ local id = m.h:GetPlayerOwnerID()
+ local b = account(id, s)
+ local scars = math.max(0, math.floor(tonumber(b.scars) or 0))
+ local maxAmount = loanMaxAmount(s)
+ local giftOn = (m.on and m.on[4] == 1)
+ local phaseOk = (s.phase == "rest") or isTestMode()
+ local canTakeNow = (giftOn and phaseOk and not b.debt and b.round ~= s.round) and 1 or 0
+ return {
+  eligibleHero = 1,
+  giftEnabled = giftOn and 1 or 0,
+  canTakeNow = canTakeNow,
+  debt = tonumber(b.debt) or 0,
+  maxAmount = maxAmount,
+  roundTaken = tonumber(b.round) or 0,
+  currentRound = tonumber(s.round) or 1,
+  scars = scars,
+  cdMultPct = math.floor(100 * (1.25 ^ scars) + 0.5),
+  speedScalePct = math.floor(100 * (0.75 ^ scars) + 0.5),
+ }
+end
+local LOAN_ERROR_MESSAGES = {
+ no_hero = "Герой недоступен",
+ gift_disabled = "Подарок «Кредит» не активен",
+ wrong_phase = "Кредит доступен только в перерыве",
+ active_debt = "У вас уже есть непогашенный долг",
+ already_taken_round = "Кредит уже взят в этом раунде",
+ invalid_amount = "Некорректная сумма кредита",
+}
+function R.takeLoan(m, amount)
+ if not m or not X.valid(m.h) then return false, "no_hero" end
+ local s = R.game local h = m.h local b = account(h:GetPlayerOwnerID(), s)
+ if not m.on or m.on[4] ~= 1 then return false, "gift_disabled" end
+ if s.phase ~= "rest" and not isTestMode() then return false, "wrong_phase" end
+ if b.debt then return false, "active_debt" end
+ if b.round == s.round then return false, "already_taken_round" end
+ local maxAmount = loanMaxAmount(s)
+ local chosen = maxAmount
+ if amount ~= nil then
+  local num = tonumber(amount)
+  if not num or num ~= num then return false, "invalid_amount" end
+  chosen = math.max(1, math.min(maxAmount, math.floor(num)))
+ end
+ b.debt = chosen b.round = s.round
+ h:ModifyGold(b.debt, true, DOTA_ModifyGold_Unspecified)
+ X.log("LOAN", h, nil, b.debt)
+ return true, { debt = b.debt, maxAmount = maxAmount, message = "Получено " .. b.debt }
+end
+function R.loan(m, amount)
+ local ok, res = R.takeLoan(m, amount)
+ if ok then return res.message end
+ return LOAN_ERROR_MESSAGES[res] or "Кредит доступен один раз в перерыве"
 end
 R.mod("echo7",nil,{[MODIFIER_STATE_NO_HEALTH_BAR]=true,[MODIFIER_STATE_NOT_ON_MINIMAP]=true,[MODIFIER_STATE_ATTACK_IMMUNE]=true,[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_UNSELECTABLE]=true,[MODIFIER_STATE_COMMAND_RESTRICTED]=true,[MODIFIER_STATE_ROOTED]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true})
 local function image(h,p,life)
