@@ -620,6 +620,89 @@ local function runSuite()
   assert(okEnc, errEnc)
  end
 
+ -- ========================================================================
+ -- 5. inner_5280 labyrinth (150-220 pines, cardinal/diagonal corridors,
+ --    boss cover, stealth connectivity, guise cut fail, ents & full abort cleanup)
+ -- ========================================================================
+ do
+  resetEnv()
+  local savedInnerProf = ArenaCfg.PROFILES.inner_5280
+  ArenaCfg.PROFILES.inner_5280 = {
+   id = "inner_5280",
+   scaleFactor = 1.0,
+   map = { courtHalf = 2640, courtZ = -128 },
+   combat = { courtPlayableMargin = 220 },
+   bossSpawns = { treantOffsetY = 760 },
+  }
+  local okInner, errInner = pcall(function()
+   ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+   local mgr = makeManager({ x = 180, y = 0, z = -128 })
+   local spawnEv = nil
+   mgr.events:on("treant_forest_spawned", function(ev) spawnEv = ev.data end)
+   mgr:start("treant", 1, now)
+   local ctx = mgr.active.treantCtx
+   local bounds = Treant.getArenaBounds(TreantCfg.forest)
+   local count = #ctx.forestTrees
+   assert(bounds.profileId == "inner_5280" and bounds.courtHalf == 2640 and bounds.maxCoord == 2240 and bounds.clearingRadius == 500,
+    "inner_5280 bounds contract mismatch")
+   assert(count >= 150 and count <= 220, "inner_5280 must spawn 150..220 trees, got " .. tostring(count))
+   assert(spawnEv and spawnEv.profile == "inner_5280" and spawnEv.createdModel == count and spawnEv.failed == 0,
+    "treant_forest_spawned telemetry mismatch for inner_5280")
+
+   for i, tr in ipairs(ctx.forestTrees) do
+    assert(dist2D(tr.pos, { x = 0, y = 0 }) >= 500)
+    assert(math.abs(tr.pos.x) >= 210 and math.abs(tr.pos.y) >= 210)
+    assert(math.abs(math.abs(tr.pos.x) - math.abs(tr.pos.y)) / math.sqrt(2) >= 129.5)
+    assert(math.abs(tr.pos.x) <= 2240 and math.abs(tr.pos.y) <= 2240)
+    for j = i + 1, count do
+     assert(dist2D(tr.pos, ctx.forestTrees[j].pos) >= TreantCfg.forest.minTreeSpacing - 0.1)
+    end
+   end
+
+   local bossPos = ctx.boss:GetAbsOrigin()
+   local underBoss, startTree = Treant.isUnderTreeCover(bossPos, Treant.getAllLiveTrees(ctx), TreantCfg.ambush.guiseTreeRadius)
+   assert(underBoss and startTree ~= nil, "Treant spawn on inner_5280 must lie within 265u of flanking pine")
+   local seen = { [startTree.id] = true }
+   local q = { startTree }
+   local head = 1
+   while head <= #q do
+    local cur = q[head]; head = head + 1
+    for _, other in ipairs(ctx.forestTrees) do
+     if not seen[other.id] and dist2D(cur.pos, other.pos) <= TreantCfg.ambush.chainStepRadius then
+      seen[other.id] = true
+      q[#q + 1] = other
+     end
+    end
+   end
+   assert(#q == count, string.format("Expected 100%% stealth-connected inner_5280 labyrinth, reached %d/%d", #q, count))
+
+   -- Verify tree_cut event spawns 1 walking winter ent (treant_cis.vmdl) and never regrows
+   local target = ctx.forestTrees[1]
+   fireGameEvent("tree_cut", { tree_x = target.pos.x, tree_y = target.pos.y })
+   assert(target.alive == false and target.entSpawned == true, "tree_cut event must destroy ordinary tree")
+   assert(#ctx.livingEnts == 1 and ctx.livingEnts[1].entity._model == "models/items/furion/treant/treant_cis/treant_cis.vmdl")
+
+   -- Cut all trees -> Nature's Guise fails after grace
+   advance(1.2, 0.1, mgr)
+   assert(ctx.boss:HasModifier("modifier_wc_treant_guise"), "Treant should enter Nature's Guise near inner_5280 pine")
+   for _, tr in ipairs(ctx.forestTrees) do
+    if tr.entity then tr.entity:CutDown() end
+   end
+   advance(1.3, 0.1, mgr)
+   assert(not ctx.boss:HasModifier("modifier_wc_treant_guise"), "Nature's Guise must fail once nearby trees are cut")
+
+   mgr:abort("pkg6_test_inner_5280_cleanup")
+   for _, ct in ipairs(createdTrees) do
+    assert(ct.entity:IsNull(), "All inner_5280 temp trees must be removed on abort")
+   end
+   assert(countLiveParticles() == 0 and #particles.doubleOps == 0,
+    "inner_5280 abort leaked or double-released FX")
+  end)
+  ArenaCfg.PROFILES.inner_5280 = savedInnerProf
+  ArenaCfg.ACTIVE_PROFILE = "current_6000"
+  assert(okInner, errInner)
+ end
+
  ArenaCfg.ACTIVE_PROFILE = "current_6000"
  print("[WC] check_pkg6_treant_ents passed")
  return true

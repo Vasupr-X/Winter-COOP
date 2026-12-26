@@ -154,5 +154,51 @@ return function()
  assert(M.bosses:aliveCount()==0 and M.bosses:allDead(),"Treant death must complete boss fight")
  assert(M.events:count("boss_died")==1)
 
+ -- 7. Verify isValid rejects Lua-table entity handles whose IsNull()==true (Dota 2 handles are tables)
+ local nullTableTree={
+  _null=true,
+  IsNull=function(self) return self._null end,
+  IsStanding=function() return true end,
+  IsAlive=function() return true end,
+ }
+ local liveTableTree={
+  _null=false,
+  IsNull=function(self) return self._null end,
+  IsStanding=function() return true end,
+  IsAlive=function() return true end,
+ }
+ local nullCheckCtx={
+  forestTrees={
+   {id="nt1",alive=true,enchanted=false,entSpawned=false,entity=nullTableTree,pos={x=700,y=0,z=0}},
+   {id="lt1",alive=true,enchanted=false,entSpawned=false,entity=liveTableTree,pos={x=700,y=300,z=0}},
+  },
+  enchantedTrees={},
+ }
+ local liveOnly=Treant.getAllLiveTrees(nullCheckCtx)
+ assert(#liveOnly==1 and liveOnly[1].id=="lt1","getAllLiveTrees must reject Lua table entity with IsNull()==true")
+ local encChoice=Treant.selectEnchantedTrees(nullCheckCtx.forestTrees,3,C.enchanted)
+ assert(#encChoice==1 and encChoice[1].id=="lt1","selectEnchantedTrees must reject Lua table entity with IsNull()==true")
+
+ -- 8. Verify inner_5280 labyrinth bounds, clearing, cardinal/diagonal corridors & stealth connectivity
+ local ArenaCfg=require("winter.arena_cfg")
+ local savedProf=ArenaCfg.ACTIVE_PROFILE
+ local okInner,errInner=pcall(function()
+  ArenaCfg.ACTIVE_PROFILE="inner_5280"
+  local b=Treant.getArenaBounds(C.forest)
+  assert(b.profileId=="inner_5280","Expected inner_5280 profileId, got "..tostring(b.profileId))
+  assert(b.maxCoord==2240 and b.clearingRadius==500 and b.cardinalHalf==210,"inner_5280 bounds mismatch")
+  local inner=Treant.generateForestLayout({x=0,y=0,z=0},{{x=180,y=0,z=0}},C.forest)
+  assert(#inner>=150 and #inner<=220,"inner_5280 must generate 150..220 trees, got "..tostring(#inner))
+  local diagMin=130-0.5
+  for _,p in ipairs(inner) do
+   assert(math.sqrt(p.x*p.x+p.y*p.y)>=500,"inner_5280 tree inside 500u central glade")
+   assert(math.abs(p.x)>=210 and math.abs(p.y)>=210,"inner_5280 tree blocked cardinal corridor")
+   assert(math.abs(math.abs(p.x)-math.abs(p.y))/math.sqrt(2)>=diagMin,"inner_5280 tree blocked diagonal corridor")
+   assert(math.abs(p.x)<=2240 and math.abs(p.y)<=2240,"inner_5280 tree escaped maxCoord=2240")
+  end
+ end)
+ ArenaCfg.ACTIVE_PROFILE=savedProf
+ assert(okInner,errInner)
+
  print("[WC] treant boss self-test passed")
 end
