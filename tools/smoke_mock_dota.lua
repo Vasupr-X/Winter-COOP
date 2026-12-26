@@ -1367,6 +1367,7 @@ do
             dir:setBossAI(BossAI)
 
             local mod = require("winter.bosses." .. bid)
+            if bid=="elder_titan" then require("winter.arena_cfg").detectFromMap() end
             mod.init()
             local regId = Registry.get("boss_" .. bid) and ("boss_" .. bid) or bid
             assert(Registry.get(regId), "Boss not registered: " .. regId)
@@ -1456,6 +1457,7 @@ do
         local Run=require("winter.run")
         local m=require("winter.encounters.manager").new()
         local p=Vector(0,0,-128)
+        require("winter.arena_cfg").detectFromMap()
         local cfgEff=ET.effectiveCfg(ET.CFG)
         local ts=cfgEff.tileSize or 480
         local b=env.makeUnit(cfgEff.unitName,p,DOTA_TEAM_BADGUYS,false,-1)
@@ -1476,8 +1478,8 @@ do
         local sp=S.send(st,h:GetAbsOrigin())
         assert(sp.unit:GetAbsOrigin().x==0)
         env.advanceTime(.25)
-        assert(not S.move(st,sp,sp.dest) and sp.unit:GetAbsOrigin().x==225)
-        env.advanceTime(.4)
+        assert(not S.move(st,sp,sp.dest) and math.abs(sp.unit:GetAbsOrigin().x-225)<1e-6)
+        env.advanceTime(math.max(.4,ts/st.cfg.speed-.15))
         assert(S.move(st,sp,sp.dest) and sp.touched[h] and S.countStompHits(sp)==0)
         assert(S.startStomp(st,sp))
         assert(tile.state=="warning" and next(tile.warnings) and tile.crack and tile.brush.tint[2]==st.cfg.warnStage1Color[2] and F.support(st,sp.dest))
@@ -1529,11 +1531,15 @@ do
         local ET=require("winter.bosses.elder_titan")
         local Floor=require("winter.bosses.titan_floor")
         local Run=require("winter.run")
+        require("winter.arena_cfg").detectFromMap()
+        local cfgEff=ET.effectiveCfg(ET.CFG)
+        local ts=cfgEff.tileSize or 480
         local m=require("winter.encounters.manager").new()
         local team={}
         local center=Vector(0,0,-128)
         local arena={center=center,foes={},pending={},clear=function() end}
-        for i,p in ipairs({Vector(960,0,-128),Vector(0,-960,-128),Vector(-960,0,-128),Vector(0,960,-128)}) do
+        local t4Pos=(ts>600) and Vector(0,580,-128) or Vector(0,2*ts,-128)
+        for i,p in ipairs({Vector(2*ts,0,-128),Vector(0,-2*ts,-128),Vector(-2*ts,0,-128),t4Pos}) do
             team[i]=env.makeUnit("npc_dota_hero_sven",p,DOTA_TEAM_GOODGUYS,true,i)
         end
         m:bind({arena=arena,team=team,run=Run,runState=Run.new()})
@@ -1561,7 +1567,7 @@ do
         assert((first:GetAbsOrigin()-st.boss:GetAbsOrigin()):Length2D()>0 and not st.boss.wcBusy)
         -- Observe independent stomps and Natural Order auras while spirits are near heroes.
         local sawBodyAura,sawSpiritAura,sawStomp=false,false,false
-        for _=1,160 do
+        for _=1,450 do
             step(1)
             if team[4]:HasModifier("modifier_wc_et_order_body") then sawBodyAura=true end
             for i=1,4 do
@@ -1632,15 +1638,15 @@ do
                 team[1]:SetAbsOrigin(st.boss:GetAbsOrigin()+Vector(500,139,0))
                 team[2]:SetAbsOrigin(st.boss:GetAbsOrigin()+Vector(500,141,0))
             elseif pattern=="single_line" then
-                assert(l[1].dir.y==-1 and l[1].a.y==ET.CFG.north)
-                team[1]:SetAbsOrigin(Vector(480,0,-128))
+                assert(l[1].dir.y==-1 and l[1].a.y==st.cfg.north)
+                team[1]:SetAbsOrigin(Vector(st.cfg.laneSpacing*0.5,0,-128))
             else
                 assert(l[5].delay<l[4].delay)
-                team[1]:SetAbsOrigin(Vector(420,0,-128))
+                team[1]:SetAbsOrigin(Vector(st.cfg.squareRadii[2],0,-128))
             end
             step(40)
             assert(#env.damageEvents==before,"early splitter")
-            step(190)
+            step(math.max(190,math.ceil((2*st.cfg.north/st.cfg.splitSpeed+st.cfg.splitterWindup)/0.05)))
             assert(not st.split and not st.boss.wcBusy)
             local amount,miss=0,0
             for i=before+1,#env.damageEvents do
@@ -1690,6 +1696,10 @@ do
     local ok,err=pcall(function()
         local ET=require("winter.bosses.elder_titan")
         local Run=require("winter.run")
+        require("winter.arena_cfg").detectFromMap()
+        local cfgEff=ET.effectiveCfg(ET.CFG)
+        local ts=cfgEff.tileSize or 480
+        local gh=cfgEff.gridHalf or 2
         local center=Vector(0,0,-128)
         local function verifySpawn(heroPositions,checkAllPairs)
             local m=require("winter.encounters.manager").new()
@@ -1733,7 +1743,7 @@ do
         -- 1-hero encounter: 4 pursuers (round-robin on living hero) + 4 interceptors
         verifySpawn({Vector(240,0,-128)},true)
         -- 4-hero spread encounter: 4 pursuers (1 per hero) + 4 distinct interceptors
-        verifySpawn({Vector(960,0,-128),Vector(0,-960,-128),Vector(-960,0,-128),Vector(0,960,-128)},true)
+        verifySpawn({Vector(2*ts,0,-128),Vector(0,-2*ts,-128),Vector(-2*ts,0,-128),Vector(0,2*ts,-128)},true)
         -- 4-hero stacked encounter: 4 pursuers + 4 interceptors targeting distinct intact tiles
         verifySpawn({Vector(100,100,-128),Vector(130,100,-128),Vector(100,130,-128),Vector(130,130,-128)},false)
         -- 0-living-hero graceful false + intact inner tile preference after outer ring collapses
@@ -1748,10 +1758,10 @@ do
             -- 0 living heroes -> graceful empty plan & false cast
             h:ForceKill(false)
             assert(#ET.planSpirits(st)==0 and ET.castAstralSpirits(m,st)==false,"0 living heroes must return false gracefully")
-            -- Respawn hero and collapse all outer ring tiles (|gx|==2 or |gy|==2): interceptors must prefer intact inner tiles
+            -- Respawn hero and collapse all outer ring tiles (|gx|==gridHalf or |gy|==gridHalf): interceptors must prefer intact inner tiles
             h:RespawnHero(); h:SetAbsOrigin(Vector(0,0,-128))
             for _,t in pairs(st.tiles) do
-                if math.abs(t.gx)==2 or math.abs(t.gy)==2 then Floor.drop(m,st,t) end
+                if math.abs(t.gx)==gh or math.abs(t.gy)==gh then Floor.drop(m,st,t) end
             end
             local plans=ET.planSpirits(st)
             assert(#plans==ET.CFG.spiritCount)
@@ -1781,13 +1791,16 @@ do
         local ET=require("winter.bosses.elder_titan")
         local Spirit=require("winter.bosses.titan_spirit")
         local Run=require("winter.run")
+        require("winter.arena_cfg").detectFromMap()
+        local cfgEff=ET.effectiveCfg(ET.CFG)
+        local ts=cfgEff.tileSize or 480
         local m=require("winter.encounters.manager").new()
         local center=Vector(0,0,-128)
         -- Place heroes so pass-through hero is along flight path, others in separate stomp zones
         local hPass=env.makeUnit("npc_dota_hero_sven",Vector(0,200,-128),DOTA_TEAM_GOODGUYS,true,1)
-        local h1=env.makeUnit("npc_dota_hero_sven",Vector(480,0,-128),DOTA_TEAM_GOODGUYS,true,2)
-        local h2=env.makeUnit("npc_dota_hero_sven",Vector(560,40,-128),DOTA_TEAM_GOODGUYS,true,3)
-        local h3=env.makeUnit("npc_dota_hero_sven",Vector(-480,-480,-128),DOTA_TEAM_GOODGUYS,true,4)
+        local h1=env.makeUnit("npc_dota_hero_sven",Vector(ts,0,-128),DOTA_TEAM_GOODGUYS,true,2)
+        local h2=env.makeUnit("npc_dota_hero_sven",Vector(ts+80,40,-128),DOTA_TEAM_GOODGUYS,true,3)
+        local h3=env.makeUnit("npc_dota_hero_sven",Vector(-ts,-ts,-128),DOTA_TEAM_GOODGUYS,true,4)
         local team={[1]=hPass,[2]=h1,[3]=h2,[4]=h3}
         m:bind({arena={center=center,foes={},pending={},clear=function() end},team=team,run=Run,runState=Run.new()})
         ET.init()
@@ -1798,8 +1811,8 @@ do
         end
 
         -- Part A: Pass-through hero NEVER grants buff stacks (even if touched on way out/back)
-        local spPass=Spirit.send(st,{dest=Vector(0,-480,-128),mode="anchor",anchorDelay=0})
-        for _=1,160 do
+        local spPass=Spirit.send(st,{dest=Vector(0,-ts,-128),mode="anchor",anchorDelay=0})
+        for _=1,200 do
             step(1)
             if #st.spirits==0 then break end
         end
@@ -1809,18 +1822,18 @@ do
 
         -- Part B: Independent staggered stomps:
         -- Spirit 1 hits 2 unique heroes (h1, h2); Spirit 2 starts later and hits 3 unique heroes (h1, h2, h3 moved together)
-        hPass:SetAbsOrigin(Vector(960,960,-128)) -- keep out of stomp zones
-        local sp1=Spirit.send(st,{dest=Vector(480,0,-128),mode="anchor",anchorDelay=0})
-        local sp2=Spirit.send(st,{dest=Vector(-480,-480,-128),mode="anchor",anchorDelay=1.6})
+        hPass:SetAbsOrigin(Vector(2*ts,2*ts,-128)) -- keep out of stomp zones
+        local sp1=Spirit.send(st,{dest=Vector(ts,0,-128),mode="anchor",anchorDelay=0})
+        local sp2=Spirit.send(st,{dest=Vector(-ts,-ts,-128),mode="anchor",anchorDelay=1.6})
         -- Advance until sp1 starts stomping while sp2 is still seeking/waiting
         local sawStagger=false
-        for _=1,40 do
+        for _=1,60 do
             step(1)
             if sp1.state=="stomp" and sp2.state=="seek" then sawStagger=true; break end
         end
         assert(sawStagger,"spirits must stomp independently/staggered")
         -- Wait for sp1 impact (stomp hits h1 & h2 -> 2 unique heroes, sleep applied, tile collapsed)
-        for _=1,50 do
+        for _=1,90 do
             step(1)
             if sp1.state=="return" then break end
         end
@@ -1831,21 +1844,21 @@ do
         assert(st.bonusStacks==0 and not st.boss:HasModifier("modifier_wc_et_return"),"buff must apply strictly on return, not at stomp time")
 
         -- Wait for sp1 to physically return to Titan (meanwhile h1 & h2 finish falling cleanly)
-        for _=1,60 do
+        for _=1,90 do
             step(1)
             if sp1.disposed then break end
         end
         assert(sp1.disposed and st.bonusStacks==2,"expected 2 stacks after Spirit 1 returns, got "..tostring(st.bonusStacks))
         assert(st.boss:FindModifierByName("modifier_wc_et_return"):GetStackCount()==2)
 
-        -- Respawn h1 & h2 and move them next to h3 on intact tile (-480,-480) before sp2 impacts
+        -- Respawn h1 & h2 and move them next to h3 on intact tile (-ts,-ts) before sp2 impacts
         assert(sp2.state~="return","sp2 must still be seeking or stomping after sp1 returned")
         h1:RespawnHero(); h2:RespawnHero()
-        h1:SetAbsOrigin(Vector(-460,-480,-128))
-        h2:SetAbsOrigin(Vector(-500,-460,-128))
+        h1:SetAbsOrigin(Vector(-ts+20,-ts,-128))
+        h2:SetAbsOrigin(Vector(-ts-20,-ts+20,-128))
 
         -- Wait for sp2 to stomp 3 unique heroes and return
-        for _=1,160 do
+        for _=1,220 do
             step(1)
             if #st.spirits==0 then break end
         end
@@ -1860,10 +1873,10 @@ do
         -- Part C: Touch + stomp on SAME hero counts only ONCE
         h1:RespawnHero(); h2:RespawnHero(); h3:RespawnHero()
         h1:SetAbsOrigin(Vector(0,0,-128))
-        h2:SetAbsOrigin(Vector(960,960,-128))
-        h3:SetAbsOrigin(Vector(-960,960,-128))
+        h2:SetAbsOrigin(Vector(2*ts,2*ts,-128))
+        h3:SetAbsOrigin(Vector(-2*ts,2*ts,-128))
         local sp3=Spirit.send(st,{dest=Vector(0,0,-128),mode="anchor",anchorDelay=0})
-        for _=1,140 do
+        for _=1,200 do
             step(1)
             if #st.spirits==0 then break end
         end
@@ -1887,10 +1900,13 @@ do
         local Floor=require("winter.bosses.titan_floor")
         local Spirit=require("winter.bosses.titan_spirit")
         local Run=require("winter.run")
+        require("winter.arena_cfg").detectFromMap()
+        local cfgEff=ET.effectiveCfg(ET.CFG)
+        local ts=cfgEff.tileSize or 480
         local m=require("winter.encounters.manager").new()
         local center=Vector(0,0,-128)
         local hNear=env.makeUnit("npc_dota_hero_sven",Vector(0,250,-128),DOTA_TEAM_GOODGUYS,true,1)
-        local hFar=env.makeUnit("npc_dota_hero_sven",Vector(960,-960,-128),DOTA_TEAM_GOODGUYS,true,2)
+        local hFar=env.makeUnit("npc_dota_hero_sven",Vector(2*ts,-2*ts,-128),DOTA_TEAM_GOODGUYS,true,2)
         local team={[1]=hNear,[2]=hFar}
         m:bind({arena={center=center,foes={},pending={},clear=function() end},team=team,run=Run,runState=Run.new()})
         ET.init()
@@ -1946,11 +1962,11 @@ do
         assert(Floor.drop(m,st,ordered[exactHalf+1])==true)
         local sOver=Floor.getDestructionStats(st)
         assert(sOver.destroyed==exactHalf+1 and sOver.total==expectedDestr and sOver.exceedsThreshold,">50% MUST exceed threshold")
-        -- Place hNear on intact boss tile inside restorativeStompRadius (850) and hFar on intact outer tile outside 850
+        -- Place hNear on intact boss tile inside restorativeStompRadius and hFar on intact outer tile outside restorativeStompRadius
         local nearTile = st.tiles.et_tile_0_1
         hNear:RespawnHero(); hNear:SetAbsOrigin(Vector(nearTile.center.x,nearTile.center.y,-128))
         hFar:RespawnHero();  hFar:SetAbsOrigin(Vector(ordered[expectedDestr].center.x,ordered[expectedDestr].center.y,-128))
-        assert((hFar:GetAbsOrigin()-st.boss:GetAbsOrigin()):Length2D()>ET.CFG.restorativeStompRadius)
+        assert((hFar:GetAbsOrigin()-st.boss:GetAbsOrigin()):Length2D()>st.cfg.restorativeStompRadius)
         local dmgBefore=#env.damageEvents
         m:update(env.getTime())
         assert(st.restorative~=nil,"onTick must automatically trigger restorative stomp at >50%")
@@ -1984,11 +2000,11 @@ do
             assert(Floor.support(st,t.center)==true,"missing immediate support on "..t.id)
             assert(not t.collapsed,"tile remained collapsed after restorative stomp: "..t.id)
         end
-        for i=1,13 do
+        for i=1,exactHalf+1 do
             assert(ordered[i].state=="rising","expected rising state on collapsed tile "..ordered[i].id..", got "..tostring(ordered[i].state))
         end
         assert(st.bonusStacks==0 and not st.boss:HasModifier("modifier_wc_et_return"))
-        -- Advance past full radial wave settle window: ALL 25 Hammer brushes solid, enabled, at z==-168
+        -- Advance past full radial wave settle window: ALL Hammer brushes solid, enabled, at z==-168
         local settleSteps=math.ceil((st.cfg.riseMaxDelay+st.cfg.riseDuration+0.1)/0.03)
         for _=1,settleSteps do
             env.advanceTime(0.03); Floor.tick(m,st); assert(not st.error,st.error)
@@ -1999,9 +2015,9 @@ do
 
         -- Next cycle: new destruction & stack accumulation work cleanly in cycle 2
         assert(Floor.drop(m,st,ordered[1])==true and Floor.getDestructionStats(st).destroyed==1)
-        hNear:SetAbsOrigin(Vector(480,0,-128))
-        local spCycle2=Spirit.send(st,{dest=Vector(480,0,-128),mode="anchor",anchorDelay=0})
-        for _=1,140 do
+        hNear:SetAbsOrigin(Vector(ts,0,-128))
+        local spCycle2=Spirit.send(st,{dest=Vector(ts,0,-128),mode="anchor",anchorDelay=0})
+        for _=1,200 do
             env.advanceTime(0.05); assert(not st.error,st.error)
             if #st.spirits==0 then break end
         end
@@ -2025,11 +2041,15 @@ do
         local Floor=require("winter.bosses.titan_floor")
         local Spirit=require("winter.bosses.titan_spirit")
         local Run=require("winter.run")
+        require("winter.arena_cfg").detectFromMap()
+        local cfgEff=ET.effectiveCfg(ET.CFG)
+        local ts=cfgEff.tileSize or 480
+        local gh=cfgEff.gridHalf or 2
         local center=Vector(0,0,-128)
         local function makeEncounter()
             local m=require("winter.encounters.manager").new()
-            local h1=env.makeUnit("npc_dota_hero_sven",Vector(480,0,-128),DOTA_TEAM_GOODGUYS,true,1)
-            local h2=env.makeUnit("npc_dota_hero_sven",Vector(-480,0,-128),DOTA_TEAM_GOODGUYS,true,2)
+            local h1=env.makeUnit("npc_dota_hero_sven",Vector(ts,0,-128),DOTA_TEAM_GOODGUYS,true,1)
+            local h2=env.makeUnit("npc_dota_hero_sven",Vector(-ts,0,-128),DOTA_TEAM_GOODGUYS,true,2)
             local team={[1]=h1,[2]=h2}
             m:bind({arena={center=center,foes={},pending={},clear=function() end},team=team,run=Run,runState=Run.new()})
             ET.init()
@@ -2053,11 +2073,12 @@ do
         -- Case 1: Interrupted restorative stomp (stunned mid-windup) does NOT restore floor or reset stacks, then retries cleanly
         do
             local m,st,team=makeEncounter()
+            local need=math.floor(((2*gh+1)^2)/2)+1
             local dropped=0
             for _,t in pairs(st.tiles) do
                 if Floor.drop(m,st,t) then
                     dropped=dropped+1
-                    if dropped>=13 then break end
+                    if dropped>=need then break end
                 end
             end
             st.bonusStacks=4
@@ -2069,7 +2090,7 @@ do
             st.boss.IsStunned=function() return true end
             env.advanceTime(0.1)
             assert(st.restorative==nil,"restorative stomp must cancel on stun")
-            assert(Floor.getDestructionStats(st).destroyed==13,"interrupted restorative stomp must NOT restore floor")
+            assert(Floor.getDestructionStats(st).destroyed==need,"interrupted restorative stomp must NOT restore floor")
             assert(st.bonusStacks==4 and st.boss:FindModifierByName("modifier_wc_et_return"):GetStackCount()==4,"interrupted restorative stomp must NOT reset stacks")
             -- Recover from stun and verify clean retry after restorativeRetryDelay
             st.boss.IsStunned=function() return false end
@@ -2085,10 +2106,10 @@ do
         -- Case 2: Late-returning spirit from prior cycle discards stale stacks cleanly
         do
             local m,st,team=makeEncounter()
-            team[1]:SetAbsOrigin(Vector(960,-960,-128))
-            team[2]:SetAbsOrigin(Vector(920,-960,-128))
-            local spLate=Spirit.send(st,{dest=Vector(960,-960,-128),mode="anchor",anchorDelay=0})
-            for _=1,120 do
+            team[1]:SetAbsOrigin(Vector(2*ts,-2*ts,-128))
+            team[2]:SetAbsOrigin(Vector(2*ts-40,-2*ts,-128))
+            local spLate=Spirit.send(st,{dest=Vector(2*ts,-2*ts,-128),mode="anchor",anchorDelay=0})
+            for _=1,180 do
                 env.advanceTime(0.05)
                 if spLate.state=="return" then break end
             end
@@ -2096,15 +2117,15 @@ do
             -- Force restorative stomp completion BEFORE spLate arrives back at boss
             assert(ET.castRestorativeStomp(m,st,true)==true)
             -- Keep spLate far away until restorative completes
-            spLate.unit:SetAbsOrigin(Vector(960,-960,-128))
+            spLate.unit:SetAbsOrigin(Vector(2*ts,-2*ts,-128))
             for _=1,50 do
                 env.advanceTime(0.05)
                 if st.restorative==nil then break end
-                spLate.unit:SetAbsOrigin(Vector(960,-960,-128))
+                spLate.unit:SetAbsOrigin(Vector(2*ts,-2*ts,-128))
             end
             assert(st.restorative==nil and st.floorCycle==2 and st.bonusStacks==0)
             -- Now let stale spirit finish returning to boss
-            for _=1,120 do
+            for _=1,180 do
                 env.advanceTime(0.05)
                 if #st.spirits==0 then break end
             end
@@ -2123,8 +2144,8 @@ do
             assert(ET.castRestorativeStomp(m,st,true)==true and st.restorative~=nil)
             -- Advance 1.0s into restorative windup (1.2s remaining), then spawn & start a spirit stomp on et_tile_1_0 (1.6s windup -> would finish AFTER restorative!)
             for _=1,20 do env.advanceTime(0.05) end
-            local spMid=Spirit.send(st,{dest=Vector(480,0,-128),mode="anchor",anchorDelay=0})
-            spMid.unit:SetAbsOrigin(Vector(480,0,-128))
+            local spMid=Spirit.send(st,{dest=Vector(ts,0,-128),mode="anchor",anchorDelay=0})
+            spMid.unit:SetAbsOrigin(Vector(ts,0,-128))
             assert(Spirit.startStomp(st,spMid)==true)
             assert(spMid.state=="stomp" and st.tiles.et_tile_1_0.state=="warning" and st.tiles.et_tile_1_0.crack~=nil)
             -- Let restorative stomp finish (1.2s remaining < 1.6s spirit stomp windup)
@@ -2169,12 +2190,12 @@ do
                 assert(ET.castAstralSpirits(m,st))
                 env.advanceTime(0.2)
             elseif mode=="abort_stomp" then
-                local sp=Spirit.send(st,{dest=Vector(480,0,-128),mode="anchor",anchorDelay=0})
-                for _=1,40 do env.advanceTime(0.05); if sp.state=="stomp" then break end end
+                local sp=Spirit.send(st,{dest=Vector(ts,0,-128),mode="anchor",anchorDelay=0})
+                for _=1,70 do env.advanceTime(0.05); if sp.state=="stomp" then break end end
                 assert(sp.state=="stomp")
             elseif mode=="abort_return" then
-                local sp=Spirit.send(st,{dest=Vector(480,0,-128),mode="anchor",anchorDelay=0})
-                for _=1,80 do env.advanceTime(0.05); if sp.state=="return" then break end end
+                local sp=Spirit.send(st,{dest=Vector(ts,0,-128),mode="anchor",anchorDelay=0})
+                for _=1,120 do env.advanceTime(0.05); if sp.state=="return" then break end end
                 assert(sp.state=="return")
             elseif mode=="abort_restorative" then
                 assert(ET.castRestorativeStomp(m,st,true))
@@ -2185,8 +2206,8 @@ do
                 env.advanceTime(1.0)
                 assert(st.split~=nil)
             elseif mode=="death_stomp_restorative" then
-                local sp=Spirit.send(st,{dest=Vector(480,0,-128),mode="anchor",anchorDelay=0})
-                for _=1,40 do env.advanceTime(0.05); if sp.state=="stomp" then break end end
+                local sp=Spirit.send(st,{dest=Vector(ts,0,-128),mode="anchor",anchorDelay=0})
+                for _=1,70 do env.advanceTime(0.05); if sp.state=="stomp" then break end end
                 assert(ET.castRestorativeStomp(m,st,true))
                 env.advanceTime(0.3)
                 st.boss:ForceKill(false)
@@ -2273,6 +2294,8 @@ do
         local F = require("winter.bosses.titan_floor")
         local Run = require("winter.run")
         local cfg = require("winter.bosses.elder_titan_cfg")
+        require("winter.arena_cfg").detectFromMap()
+        local ts = ET.effectiveCfg(ET.CFG).tileSize or 480
         local center = Vector(0, 0, -128)
 
         local function sameRgb(a, b)
@@ -2310,7 +2333,8 @@ do
                 assert(sameRgb(t.brush.tint, { 255, 255, 255 }), label .. ": " .. id .. " tint not reset")
                 assertAnglesZero(t.brush, label .. " " .. id)
             end
-            assert(count == 25, label .. ": expected 25 tiles, got " .. count)
+            local expectedCount = (2 * (st.cfg.gridHalf or 2) + 1) ^ 2
+            assert(count == expectedCount, label .. ": expected " .. expectedCount .. " tiles, got " .. count)
         end
         local function makeEncounter(heroPositions)
             local m = require("winter.encounters.manager").new()
@@ -2343,7 +2367,7 @@ do
 
         -- Test A: 3-Stage Warning Progression (solo n=1)
         do
-            local m, st = makeEncounter({ Vector(-960, 0, -128) })
+            local m, st = makeEncounter({ Vector(-2*ts, 0, -128) })
             local t = assert(st.tiles.et_tile_1_0)
             local shakesBefore = #env.screenShakes
             assert(st.cfg.allowBrushTilt == false, "Test A: contract requires allowBrushTilt == false")
@@ -2389,7 +2413,7 @@ do
 
         -- Test B: Ref-Counting Overlap & Clean Cancel (solo n=1)
         do
-            local m, st = makeEncounter({ Vector(-960, 0, -128) })
+            local m, st = makeEncounter({ Vector(-2*ts, 0, -128) })
             local t = assert(st.tiles.et_tile_1_0)
             local liveBefore = env.countLiveParticles()
             local fxBefore = env.getParticlesCreated()
@@ -2425,7 +2449,7 @@ do
 
         -- Test C: Collapse + Chasm Mist + Drop From Current Z (solo n=1)
         do
-            local m, st = makeEncounter({ Vector(-960, 0, -128) })
+            local m, st = makeEncounter({ Vector(-2*ts, 0, -128) })
             local t = assert(st.tiles["et_tile_-1_0"])
             assert(cfg.spawnAbyssMist == true, "Test C: contract freezes spawnAbyssMist == true")
             assert(F.warn(t, "c1", m) == true)
@@ -2456,10 +2480,10 @@ do
         -- Test D: Animated Radial Wave Restore + Overshoot + Settle (party n=4)
         do
             local m, st, team = makeEncounter({
-                Vector(-960, 0, -128),
-                Vector(0, -960, -128),
-                Vector(-480, 480, -128),
-                Vector(480, -480, -128),
+                Vector(-2*ts, 0, -128),
+                Vector(0, -2*ts, -128),
+                Vector(-ts, ts, -128),
+                Vector(ts, -ts, -128),
             })
             local tNear = assert(st.tiles.et_tile_0_0)
             local tFar = assert(st.tiles.et_tile_2_2)
@@ -2534,11 +2558,11 @@ do
         -- Test E: Edge Cases During Rising (solo n=1)
         do
             -- E1: Cycle-2 warn arriving mid-rising must NOT cancel rise and must become warning+crack once settled
-            local m, st = makeEncounter({ Vector(-960, 0, -128) })
+            local m, st = makeEncounter({ Vector(-2*ts, 0, -128) })
             local t1 = assert(st.tiles["et_tile_-1_0"])
             assert(F.drop(m, st, t1) == true)
             assert(waitHidden(m, st, t1))
-            assert(F.restoreAll(m, st, { animate = true, origin = Vector(-480, 0, -128) }) == 1)
+            assert(F.restoreAll(m, st, { animate = true, origin = Vector(-ts, 0, -128) }) == 1)
             stepTick(m, st, 0.15)
             local zMid = t1.brush:GetAbsOrigin().z
             assert(t1.state == "rising" and t1.rise ~= nil and not t1.brush.hidden and zMid < -250,
@@ -2564,7 +2588,7 @@ do
             local t2 = assert(st.tiles.et_tile_1_0)
             assert(F.drop(m, st, t2) == true)
             assert(waitHidden(m, st, t2))
-            assert(F.restoreAll(m, st, { animate = true, origin = Vector(480, 0, -128) }) == 1)
+            assert(F.restoreAll(m, st, { animate = true, origin = Vector(ts, 0, -128) }) == 1)
             local hitMid = false
             for _ = 1, 30 do
                 env.advanceTime(0.03)
@@ -2595,7 +2619,7 @@ do
             local zMidDrop = t3.brush:GetAbsOrigin().z
             assert(t3.collapsed and not t3.brush.hidden and zMidDrop < -250,
                 "Test E3: expected mid-collapse tile below -250, got " .. tostring(zMidDrop))
-            assert(F.restoreAll(m, st, { animate = true, origin = Vector(0, 960, -128) }) == 2)
+            assert(F.restoreAll(m, st, { animate = true, origin = Vector(0, 2*ts, -128) }) == 2)
             assert(t3.state == "rising" and t3.rise ~= nil, "Test E3: mid-collapse tile must enter rising")
             assert(math.abs(t3.rise.startZ - zMidDrop) < 1e-3 and t3.brush:GetAbsOrigin().z < -250,
                 string.format("Test E3: mid-collapse tile teleported on restoreAll (pre=%.2f startZ=%.2f cur=%.2f)",
@@ -2607,10 +2631,10 @@ do
         do
             local function setupMixedStates()
                 local m, st = makeEncounter({
-                    Vector(-960, 0, -128),
-                    Vector(0, -960, -128),
-                    Vector(-480, 480, -128),
-                    Vector(480, -480, -128),
+                    Vector(-2*ts, 0, -128),
+                    Vector(0, -2*ts, -128),
+                    Vector(-ts, ts, -128),
+                    Vector(ts, -ts, -128),
                 })
                 local tRise = assert(st.tiles.et_tile_0_0)
                 local tHid = assert(st.tiles.et_tile_2_2)
@@ -3179,6 +3203,7 @@ do
 
         -- Behavioral runtime check
         local ET = require("winter.bosses.elder_titan")
+        require("winter.arena_cfg").detectFromMap()
         local Manager = require("winter.encounters.manager")
         local Run = require("winter.run")
         local center = Vector(0, 0, -128)
