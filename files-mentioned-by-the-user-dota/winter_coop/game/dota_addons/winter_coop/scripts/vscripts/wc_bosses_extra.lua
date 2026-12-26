@@ -64,29 +64,39 @@ function modifier_wc_aa_snowman_hits:CheckState()
   [MODIFIER_STATE_MAGIC_IMMUNE] = true,
  }
 end
+function modifier_wc_aa_snowman_hits:OnCreated()
+ self._allowKill = false
+end
 function modifier_wc_aa_snowman_hits:DeclareFunctions()
  return {
   MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PHYSICAL,
   MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_MAGICAL,
   MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PURE,
+  MODIFIER_PROPERTY_MIN_HEALTH,
   MODIFIER_EVENT_ON_ATTACK_LANDED,
  }
 end
 function modifier_wc_aa_snowman_hits:GetAbsoluteNoDamagePhysical() return 1 end
 function modifier_wc_aa_snowman_hits:GetAbsoluteNoDamageMagical() return 1 end
 function modifier_wc_aa_snowman_hits:GetAbsoluteNoDamagePure() return 1 end
+function modifier_wc_aa_snowman_hits:GetMinHealth()
+ if self._allowKill then return 0 end
+ return 1
+end
 function modifier_wc_aa_snowman_hits:OnAttackLanded(e)
  if not IsServer() then return end
  local parent = self:GetParent()
  if not parent or parent:IsNull() or not parent:IsAlive() or not e or e.target ~= parent then return end
  local attacker = e.attacker
  if not attacker or attacker:IsNull() or attacker:GetTeamNumber() == parent:GetTeamNumber() then return end
+ if attacker.IsIllusion and attacker:IsIllusion() then return end
  if type(parent.wcOnSegmentHit) == "function" then
-  pcall(parent.wcOnSegmentHit, attacker)
+  pcall(parent.wcOnSegmentHit, attacker, self)
   return
  end
  local nextHp = (parent:GetHealth() or 1) - 1
  if nextHp <= 0 then
+  self._allowKill = true
   parent:ForceKill(false)
  else
   parent:SetHealth(nextHp)
@@ -141,6 +151,28 @@ function modifier_wc_aa_no_heal:DeclareFunctions()
  return { MODIFIER_PROPERTY_DISABLE_HEALING }
 end
 function modifier_wc_aa_no_heal:GetDisableHealing() return 1 end
+
+-- AA Snowman Ice Vortex movement-slow debuff (Owner Pkg5 §9, Client-VM safe pure constant).
+modifier_wc_aa_vortex_slow = class({})
+function modifier_wc_aa_vortex_slow:IsHidden() return false end
+function modifier_wc_aa_vortex_slow:IsDebuff() return true end
+function modifier_wc_aa_vortex_slow:IsPurgable() return true end
+function modifier_wc_aa_vortex_slow:GetTexture() return "ancient_apparition_ice_vortex" end
+function modifier_wc_aa_vortex_slow:DeclareFunctions()
+ return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE }
+end
+function modifier_wc_aa_vortex_slow:GetModifierMoveSpeedBonus_Percentage()
+ return -20
+end
+
+-- Runtime disarm for AA boss so all basic attacks are strictly non-homing Mini Ice Blasts (Owner Pkg5 §9).
+modifier_wc_aa_boss_disarm = class({})
+function modifier_wc_aa_boss_disarm:IsHidden() return true end
+function modifier_wc_aa_boss_disarm:IsDebuff() return false end
+function modifier_wc_aa_boss_disarm:IsPurgable() return false end
+function modifier_wc_aa_boss_disarm:CheckState()
+ return { [MODIFIER_STATE_DISARMED] = true }
+end
 
 modifier_wc_razor_link = class({})
 function modifier_wc_razor_link:IsHidden() return false end
