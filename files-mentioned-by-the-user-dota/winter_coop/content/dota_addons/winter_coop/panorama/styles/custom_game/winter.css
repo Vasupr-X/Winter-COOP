@@ -457,13 +457,13 @@ Label {
   white-space: normal;
 }
 
-/* Bottom-center Hero Telemetry (Vital Mana & Ability Metrics) */
+/* Bottom-center Hero Telemetry (Vital Mana, BH Poison Queue & Ability Metrics) */
 #HeroTelemetry {
   flow-children: down;
   horizontal-align: center;
   vertical-align: bottom;
   margin-bottom: 172px;
-  width: 480px;
+  width: 520px;
 }
 
 #VitalManaBar {
@@ -471,7 +471,7 @@ Label {
   flow-children: down;
   width: 100%;
   margin-bottom: 6px;
-  padding: 4px 6px;
+  padding: 5px 7px;
   background-color: #07192bf0;
   border: 1px solid #4ca6f0;
   border-radius: 3px;
@@ -498,6 +498,243 @@ Label {
   font-weight: bold;
   color: #dcf2ff;
   margin-top: 2px;
+}
+
+#VitalManaCosts {
+  flow-children: right-wrap;
+  horizontal-align: center;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.VitalCostPill {
+  margin: 2px 3px;
+  padding: 2px 6px;
+  background-color: #102a42;
+  border: 1px solid #4b8ec2;
+  border-radius: 2px;
+  color: #d6f0ff;
+  font-size: 12px;
+}
+
+.VitalCostPill.VitalCostItem {
+  background-color: #2c2414;
+  border: 1px solid #c99d3b;
+  color: #ffe7a8;
+}
+
+.VitalCostPill.VitalCostFree {
+  background-color: #123b2c;
+  border: 1px solid #59de9d;
+  color: #c9ffe4;
+  font-weight: bold;
+}
+
+.VitalCostPill.VitalCostCooldown {
+  opacity: 0.6;
+}
+
+/* Bounty Hunter Jinada 3-Orb Poison Queue */
+#BhPoisonQueue {
+  visibility: collapse;
+  flow-children: down;
+  horizontal-align: center;
+  margin-bottom: 6px;
+  padding: 5px 10px;
+  background-color: #0a1b2bf0;
+  border: 1px solid #4b7d9e;
+  border-radius: 3px;
+}
+
+#BhPoisonTopRow {
+  flow-children: right;
+  horizontal-align: center;
+}
+
+.BhQueueTitle {
+  color: #b7e2ff;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  vertical-align: center;
+  margin-right: 8px;
+}
+
+#BhPoisonOrbs {
+  flow-children: right;
+  vertical-align: center;
+}
+
+.BhOrb {
+  min-width: 64px;
+  height: 28px;
+  margin: 0px 4px;
+  padding: 0px 9px;
+  border-radius: 14px;
+  vertical-align: center;
+}
+
+.BhOrb.BhOrbEmpty {
+  background-color: #121d2b;
+  border: 1px solid #3c5066;
+}
+
+.BhOrb.BhOrb1 {
+  background-color: #1b5e3f;
+  border: 2px solid #5be6a2;
+}
+
+.BhOrb.BhOrb2 {
+  background-color: #164e70;
+  border: 2px solid #66ccff;
+}
+
+.BhOrb.BhOrb3 {
+  background-color: #4a236b;
+  border: 2px solid #c988ff;
+}
+
+.BhOrbText {
+  horizontal-align: center;
+  vertical-align: center;
+  font-size: 12px;
+  font-weight: bold;
+  color: #f2faff;
+}
+
+.BhOrb.BhOrbEmpty .BhOrbText {
+  color: #7f94a8;
+}
+
+.BhWheelBtn {
+  margin-left: 8px;
+  padding: 4px 10px;
+  background-color: #1d3c54;
+  border: 1px solid #67b0db;
+  border-radius: 3px;
+  vertical-align: center;
+}
+
+.BhWheelBtn:hover {
+  brightness: 1.35;
+}
+
+.BhWheelBtn Label {
+  font-size: 12px;
+  font-weight: bold;
+  color: #e6f6ff;
+}
+
+.BhQueueHint {
+  width: 100%;
+  text-align: center;
+  margin-top: 3px;
+  color: #9ec0d6;
+  font-size: 11px;
+  white-space: normal;
+}
+
+/* Bounty Hunter Jinada 3-Sector Radial Poison Wheel */
+#WinterMix {
+  visibility: collapse;
+  width: 400px;
+  height: 300px;
+}
+
+.MixSector {
+  flow-children: down;
+  width: 138px;
+  padding: 8px 10px;
+  background-color: #111d30e8;
+  border: 2px solid #415c78;
+  border-radius: 6px;
+}
+
+.MixSector.MixSector1 {
+  border-color: #3da873;
+}
+
+.MixSector.MixSector2 {
+  border-color: #449fd6;
+}
+
+.MixSector.MixSector3 {
+  border-color: #9e63d6;
+}
+
+.MixSector.MixSector1.Active {
+  background-color: #1f734be8;
+  border: 2px solid #82ffc2;
+}
+
+.MixSector.MixSector2.Active {
+  background-color: #1a5c87e8;
+  border: 2px solid #8fd8ff;
+}
+
+.MixSector.MixSector3.Active {
+  background-color: #5b2987e8;
+  border: 2px solid #e0aaff;
+}
+
+.MixSectorTitle {
+  horizontal-align: center;
+  font-size: 17px;
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.MixSectorSub {
+  horizontal-align: center;
+  font-size: 11px;
+  color: #cfe4f5;
+  margin-top: 1px;
+}
+
+#Mix0 {
+  horizontal-align: center;
+  vertical-align: top;
+  margin-top: 14px;
+}
+
+#Mix1 {
+  horizontal-align: right;
+  vertical-align: bottom;
+  margin-right: 12px;
+  margin-bottom: 34px;
+}
+
+#Mix2 {
+  horizontal-align: left;
+  vertical-align: bottom;
+  margin-left: 12px;
+  margin-bottom: 34px;
+}
+
+.MixCenter {
+  width: 96px;
+  height: 96px;
+  border-radius: 48px;
+  horizontal-align: center;
+  vertical-align: center;
+  background-color: #0d1826d9;
+  border: 2px solid #4f6478;
+}
+
+.MixCenter.Armed {
+  background-color: #15344de8;
+  border: 3px solid #9be8ff;
+}
+
+#MixCenterLabel {
+  width: 82px;
+  horizontal-align: center;
+  vertical-align: center;
+  text-align: center;
+  font-size: 12px;
+  font-weight: bold;
+  color: #d7eefc;
+  white-space: normal;
 }
 
 #AbilityMetrics {

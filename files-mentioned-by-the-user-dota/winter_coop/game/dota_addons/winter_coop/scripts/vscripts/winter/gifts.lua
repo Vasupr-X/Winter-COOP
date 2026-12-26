@@ -92,6 +92,10 @@ function M:OnTakeDamage(e)
  if IsServer() then R.call(self,"hurt",e) end
  if IsServer() and e.unit==self.h and self:has("lycan",2) then Y.lycan.save(self) end
  if IsServer() and e.unit==self.h then self.focusAt=now() end
+ if IsServer() and self.kind=="lich" and self.on and self.on[4]==1 and (e.unit==self.h or e.attacker==self.h) then
+  local pid=self.h and self.h.GetPlayerOwnerID and self.h:GetPlayerOwnerID()
+  if pid~=nil and pid>=0 then pcall(function() require("winter.ui_sync").syncPlayerHud(pid) end) end
+ end
 end
 local Commons=require("winter.common_gifts")
 function M:OnSpentMana(e)
@@ -182,7 +186,13 @@ end
 function M:OnAbilityExecuted(e)
  if not IsServer() or not e.ability then return end
  if e.ability:IsItem() then
-  if self.kind=="lich" and e.unit==self.h then R.call(self,"cast",e) end
+  if self.kind=="lich" and e.unit==self.h then
+   R.call(self,"cast",e)
+   if self.on and self.on[4]==1 then
+    local pid=self.h and self.h.GetPlayerOwnerID and self.h:GetPlayerOwnerID()
+    if pid~=nil and pid>=0 then pcall(function() require("winter.ui_sync").syncPlayerHud(pid) end) end
+   end
+  end
   return
  end
  local h,a,u=self.h,e.ability,e.target
@@ -226,6 +236,10 @@ function M:OnAbilityExecuted(e)
   if self:has(S,4) then
    R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) v:AddNewModifier(h,a,"modifier_winter_mute",{duration=dur}) end)
   end
+ end
+ if self.kind=="lich" and self.on and self.on[4]==1 then
+  local pid=h and h.GetPlayerOwnerID and h:GetPlayerOwnerID()
+  if pid~=nil and pid>=0 then pcall(function() require("winter.ui_sync").syncPlayerHud(pid) end) end
  end
 end
 function M:OnDeath(e)
@@ -373,8 +387,17 @@ function G.init(s,team)
  local mods={}
  G.mods=mods
  CustomGameEventManager:RegisterListener("winter_mix",function(_,args)
-  local m=mods[args.PlayerID]
-  if m and not GameRules:IsGamePaused() and now()>=(m.mixNext or 0) then m.mixNext=now()+.15 Z.B.mix(m,tonumber(args.part)) end
+  if not args then return end
+  local id=args.PlayerID
+  local part=tonumber(args.part)
+  if id==nil or not part or part~=part or part<1 or part>3 or part%1~=0 then return end
+  local m=mods[id]
+  if m and m.kind=="bounty_hunter" and m.on and m.on[2]==1 and not GameRules:IsGamePaused() and now()>=(m.mixNext or 0) then
+   m.mixNext=now()+.15
+   Z.B.mix(m,part)
+   G.sync(id,m)
+   pcall(function() require("winter.ui_sync").syncPlayerHud(id) end)
+  end
  end)
  CustomGameEventManager:RegisterListener("winter_action",function(_,args)
   local id=args.PlayerID
@@ -529,6 +552,140 @@ function G.buildSlots(kind,on,limit)
  end
  return out
 end
+local LICH_ABILITY_LABELS={
+ lich_frost_nova={slot="Q",label="Q Frost Nova"},
+ wc_snow={slot="Q",label="Q Frost Nova"},
+ lich_frost_shield={slot="W",label="W Shield"},
+ lich_sinister_gaze={slot="E",label="E Gaze"},
+ lich_chain_frost={slot="R",label="R Chain Frost"},
+ wc_orbit={slot="R",label="R Chain Frost"},
+ wc_jump={slot="Q",label="Прыжок"},
+}
+local SLOT_LETTERS={[0]="Q",[1]="W",[2]="E",[3]="D",[4]="F",[5]="R"}
+local function prettifyAbilityName(name)
+ local s=tostring(name or ""):gsub("^item_",""):gsub("^lich_",""):gsub("^wc_",""):gsub("_"," ")
+ return (s:gsub("(%a)([%w']*)",function(a,b) return a:upper()..b:lower() end))
+end
+local function sanitizeAbilityCostEntry(entry,idx)
+ if type(entry)~="table" then return nil end
+ local name=tostring(entry.name or "")
+ local slot=entry.slot
+ if type(slot)~="string" and type(slot)~="number" then slot=tostring(idx) end
+ local label=tostring(entry.label or (LICH_ABILITY_LABELS[name] and LICH_ABILITY_LABELS[name].label) or prettifyAbilityName(name))
+ local cost=tonumber(entry.cost) or 0
+ if cost~=cost or cost<0 then cost=0 end
+ cost=math.floor(cost+0.5)
+ local isItem=(entry.isItem==true or entry.isItem==1) and 1 or 0
+ local free=(entry.free==true or entry.free==1) and 1 or 0
+ local ready=(entry.ready==nil or entry.ready==true or entry.ready==1) and 1 or 0
+ return {slot=slot,name=name,label=label,cost=cost,isItem=isItem,free=free,ready=ready}
+end
+local function computeLichAbilityCosts(h,pid,hp,spellCost)
+ local okComp,comp=pcall(require,"winter.companions")
+ local fn=(okComp and type(comp)=="table" and type(comp.computeAbilityCosts)=="function") and comp.computeAbilityCosts or nil
+ if not fn and R.modules and R.modules.lich and type(R.modules.lich.computeAbilityCosts)=="function" then
+  fn=R.modules.lich.computeAbilityCosts
+ end
+ if fn then
+  local okRes,raw=pcall(fn,h,pid)
+  if okRes and type(raw)=="table" then
+   local list=raw.abilities or raw
+   if type(list)=="table" then
+    local out={}
+    for i=1,#list do
+     local e=sanitizeAbilityCostEntry(list[i],i)
+     if e then out[#out+1]=e end
+    end
+    return out
+   end
+  end
+ end
+ local out={}
+ local tNow=now()
+ local swState=Commons and Commons.playerState and Commons.playerState[pid]
+ local swReady=(swState and swState.active and swState.active.second_wind and tNow>=(swState.nextFree or 0)) and true or false
+ local passiveMask=DOTA_ABILITY_BEHAVIOR_PASSIVE or 0
+ if h.GetAbilityByIndex then
+  for i=0,5 do
+   local a=h:GetAbilityByIndex(i)
+   if a and (not a.IsNull or not a:IsNull()) then
+    local hidden=(a.IsHidden and a:IsHidden())==true
+    local lvl=math.floor(tonumber(a.GetLevel and a:GetLevel()) or 0)
+    local name=(a.GetAbilityName and a:GetAbilityName()) or ""
+    if not hidden and lvl>0 and name~="" and name~="wc_exit" then
+     local behavior=(a.GetBehaviorInt and tonumber(a:GetBehaviorInt())) or 0
+     local isPassive=(name~="wc_jump") and passiveMask>0 and bit and bit.band and bit.band(behavior,passiveMask)~=0
+     if not isPassive then
+      local meta=LICH_ABILITY_LABELS[name]
+      local slot=meta and meta.slot or (SLOT_LETTERS[i] or tostring(i+1))
+      local label=meta and meta.label or (slot.." "..prettifyAbilityName(name))
+      local cdReady=true
+      if a.IsCooldownReady then cdReady=a:IsCooldownReady()==true
+      elseif a.GetCooldownTimeRemaining then cdReady=(tonumber(a:GetCooldownTimeRemaining()) or 0)<=0.05 end
+      local cost=0
+      local free=0
+      if name~="wc_jump" then
+       local rawCost=(a.GetManaCost and tonumber(a:GetManaCost(math.max(0,lvl-1)))) or 0
+       if rawCost>0 then
+        if swReady then cost=0 free=1 else cost=spellCost free=0 end
+       end
+      end
+      out[#out+1]={slot=slot,name=name,label=label,cost=cost,isItem=0,free=free,ready=cdReady and 1 or 0}
+     end
+    end
+   end
+  end
+ end
+ if h.GetItemInSlot then
+  for slot=0,5 do
+   local it=h:GetItemInSlot(slot)
+   if it and (not it.IsNull or not it:IsNull()) then
+    local lvl=math.max(1,math.floor(tonumber(it.GetLevel and it:GetLevel()) or 1))
+    local rawCost=(it.GetManaCost and tonumber(it:GetManaCost(lvl-1))) or 0
+    if rawCost>0 then
+     local name=(it.GetAbilityName and it:GetAbilityName()) or ("item_"..slot)
+     local cdReady=true
+     if it.IsCooldownReady then cdReady=it:IsCooldownReady()==true
+     elseif it.GetCooldownTimeRemaining then cdReady=(tonumber(it:GetCooldownTimeRemaining()) or 0)<=0.05 end
+     out[#out+1]={
+      slot="I"..tostring(slot+1),
+      name=name,
+      label=prettifyAbilityName(name),
+      cost=math.floor(math.min(rawCost,math.max(0,hp-1))+0.5),
+      isItem=1,
+      free=0,
+      ready=cdReady and 1 or 0,
+     }
+    end
+   end
+  end
+ end
+ if swReady then
+  out[#out+1]={slot="SW",name="second_wind",label="Second Wind",cost=0,isItem=0,free=1,ready=1}
+ end
+ return out
+end
+local function getBhPoisonState(m)
+ local enabled=(m and m.kind=="bounty_hunter" and m.on and m.on[2]==1) and 1 or 0
+ local raw=nil
+ if m and m.kind=="bounty_hunter" and Z.B and type(Z.B.getMix)=="function" then
+  local okM,resM=pcall(Z.B.getMix,m)
+  if okM and type(resM)=="table" then raw=resM end
+ end
+ if raw==nil and m then raw=m.mix end
+ local orbs={}
+ if type(raw)=="table" then
+  for i=1,3 do
+   local v=tonumber(raw[i])
+   if v and v>=1 and v<=3 and v%1==0 then
+    orbs[#orbs+1]=v
+   end
+  end
+ else
+  orbs={1,2,3}
+ end
+ return enabled,orbs
+end
 function G.hudData(pid)
  local m=G.mods and G.mods[pid]
  if not m or not m.h or (m.h.IsNull and m.h:IsNull()) then return nil end
@@ -545,6 +702,7 @@ function G.hudData(pid)
  local okCfg,ccfg=pcall(require,"winter.complex_cfg")
  if okCfg and ccfg and ccfg.lich and ccfg.lich.cost then costFrac=ccfg.lich.cost end
  local spellCost=vitalActive==1 and (hp-math.max(1,math.floor(hp*(1-costFrac)))) or 0
+ local vitalAbilities=vitalActive==1 and computeLichAbilityCosts(h,pid,hp,spellCost) or nil
  local on=m.on or {0,0,0,0}
  local limit=m.limit or 4
  local canToggle=(Mode.cfg().allowToggleAnytime or (R.game and R.game.phase=="lobby")) and 1 or 0
@@ -562,6 +720,37 @@ function G.hudData(pid)
  end
  if m.kind=="juggernaut" then metrics.stance=m.stance or 1 end
  if m.kind=="drow_ranger" then metrics.power=m.power and 1 or 0 end
+ if m.kind=="lich" and vitalActive==1 then
+  metrics.vitalHp=hp
+  metrics.costPct=math.floor(costFrac*100+0.5)
+ end
+ if m.kind=="lycan" then
+  local pounceAb=h.FindAbilityByName and h:FindAbilityByName("wc_lycan_pounce") or nil
+  local hasPounce=(m.on and m.on[4]==1) or (pounceAb and (not pounceAb.IsHidden or not pounceAb:IsHidden()))
+  if hasPounce then
+   local autoOn=false
+   if Y.lycan and type(Y.lycan.isAutoPounceEnabled)=="function" then
+    local okP,resP=pcall(Y.lycan.isAutoPounceEnabled,h)
+    if okP then autoOn=resP==true end
+   elseif pounceAb and pounceAb.GetAutoCastState then
+    autoOn=pounceAb:GetAutoCastState()==true
+   else
+    autoOn=h.wcPounceAuto~=false
+   end
+   metrics.pounceMode=autoOn and "auto" or "manual"
+  end
+ end
+ local abilityState={
+  statusText=tostring(statusText),
+  metrics=metrics,
+ }
+ local bhPoison=nil
+ if m.kind=="bounty_hunter" then
+  local bhWheelEnabled,bhMix=getBhPoisonState(m)
+  abilityState.bhMix=bhMix
+  abilityState.bhWheelEnabled=bhWheelEnabled
+  bhPoison={enabled=bhWheelEnabled,orbs=bhMix}
+ end
  return {
   hero={
    kind=m.kind,
@@ -578,6 +767,7 @@ function G.hudData(pid)
     current=vitalActive==1 and hp or mp,
     max=vitalActive==1 and maxHp or maxMp,
     spellCost=spellCost,
+    abilities=vitalAbilities,
    },
   },
   personalGifts={
@@ -587,11 +777,9 @@ function G.hudData(pid)
    canToggle=canToggle,
    slots=G.buildSlots(m.kind,on,limit),
   },
-  abilityState={
-   statusText=tostring(statusText),
-   metrics=metrics,
-  },
+  abilityState=abilityState,
   voidLoan=voidLoan,
+  bhPoison=bhPoison,
  }
 end
 function G.sync(id,m)
@@ -605,7 +793,13 @@ function G.sync(id,m)
  if not ok and m.packError~=err then m.packError=err T.note("ERROR","swap",m.kind,err) end
  local scepter=m.h.HasScepter and (m.h:HasScepter() and 1 or 0) or 0
  local shard=(m.h.HasModifier and m.h:HasModifier("modifier_item_aghanims_shard")) and 1 or 0
- local sig=table.concat(m.on)..":"..m.stance..":"..tostring(m.power)..":"..(#m.temp+m.perm)..":"..scepter..":"..shard
+ local bhWheelPayload,bhMixPayload=nil,nil
+ local bhSig=""
+ if m.kind=="bounty_hunter" then
+  bhWheelPayload,bhMixPayload=getBhPoisonState(m)
+  bhSig=":"..table.concat(bhMixPayload,",")
+ end
+ local sig=table.concat(m.on)..":"..m.stance..":"..tostring(m.power)..":"..(#m.temp+m.perm)..":"..scepter..":"..shard..bhSig
  if sig~=m.sig then T.event("FLAGS",m.h,nil,sig) T.gifts(m.h,m) m.sig=sig m:SendBuffRefreshToClients() end
  local p=PlayerResource and PlayerResource.GetPlayer and PlayerResource:GetPlayer(id) or nil
  if p and CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer then
@@ -623,6 +817,8 @@ function G.sync(id,m)
    shard=shard,
    slots=G.buildSlots(m.kind,m.on,m.limit or 4),
    fan=m.kind=="primal_beast" and require("winter.pack_config").primal_beast or nil,
+   bhMix=bhMixPayload,
+   bhWheelEnabled=bhWheelPayload,
   })
  end
 end
