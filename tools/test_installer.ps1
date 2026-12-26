@@ -20,6 +20,9 @@ $ErrorActionPreference = "Stop"
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..")).TrimEnd('\', '/')
 $installScript = Join-Path $PSScriptRoot "install_local.ps1"
 $handoffScript = Join-Path $PSScriptRoot "process_handoff.ps1"
+$buildScript = Join-Path $PSScriptRoot "build_local_artifacts.ps1"
+$verifyGeomScript = Join-Path $PSScriptRoot "verify_vmap_geometry.ps1"
+$contractScript = Join-Path $PSScriptRoot "local_build_contract.ps1"
 $psExe = (Get-Command "powershell.exe").Source
 
 $tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("wc_inst_test_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
@@ -39,10 +42,14 @@ function Assert-Test([bool]$Cond, [string]$Name, [string]$Detail) {
     }
 }
 
-function Run-Ps([string[]]$ArgsList) {
+function Run-Ps([string[]]$ArgsList, [int]$TimeoutMs = 60000) {
+    $effectiveArgs = @($ArgsList)
+    if ($effectiveArgs -notcontains "-NonInteractive") {
+        $effectiveArgs = @("-NonInteractive") + $effectiveArgs
+    }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $psExe
-    $psi.Arguments = ($ArgsList | ForEach-Object {
+    $psi.Arguments = ($effectiveArgs | ForEach-Object {
         if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
     }) -join " "
     $psi.RedirectStandardOutput = $true
@@ -50,13 +57,18 @@ function Run-Ps([string[]]$ArgsList) {
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $p = [System.Diagnostics.Process]::Start($psi)
-    $out = $p.StandardOutput.ReadToEnd()
-    $err = $p.StandardError.ReadToEnd()
-    $p.WaitForExit()
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($TimeoutMs)) {
+        try { $p.Kill() } catch {}
+        throw "Run-Ps timed out after ${TimeoutMs}ms: $($effectiveArgs -join ' ')"
+    }
+    $out = $outTask.GetAwaiter().GetResult()
+    $err = $errTask.GetAwaiter().GetResult()
     return @{ exit_code = $p.ExitCode; stdout = $out; stderr = $err }
 }
 
-function Run-Git([string]$RepoDir, [string[]]$GitArgs) {
+function Run-Git([string]$RepoDir, [string[]]$GitArgs, [int]$TimeoutMs = 60000) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = (Get-Command "git").Source
     $allArgs = @("-C", $RepoDir) + $GitArgs
@@ -68,9 +80,14 @@ function Run-Git([string]$RepoDir, [string[]]$GitArgs) {
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $p = [System.Diagnostics.Process]::Start($psi)
-    $out = $p.StandardOutput.ReadToEnd()
-    $err = $p.StandardError.ReadToEnd()
-    $p.WaitForExit()
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($TimeoutMs)) {
+        try { $p.Kill() } catch {}
+        throw "Run-Git timed out after ${TimeoutMs}ms: git $($GitArgs -join ' ')"
+    }
+    $out = $outTask.GetAwaiter().GetResult()
+    $err = $errTask.GetAwaiter().GetResult()
     if ($p.ExitCode -ne 0) { throw "git $($GitArgs -join ' ') failed ($($p.ExitCode)): $err" }
     return $out.Trim()
 }
@@ -79,6 +96,320 @@ function Write-Utf8([string]$Path, [string]$Text) {
     $parent = Split-Path -Parent $Path
     if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
     [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function New-SyntheticMeshBlock(
+    [double]$X0, [double]$X1, [double]$Y0, [double]$Y1, [double]$Z0, [double]$Z1,
+    [string[]]$Materials
+) {
+    $ox = ($X0 + $X1) / 2.0
+    $oy = ($Y0 + $Y1) / 2.0
+    $oz = ($Z0 + $Z1) / 2.0
+    $hx = ($X1 - $X0) / 2.0
+    $hy = ($Y1 - $Y0) / 2.0
+    $hz = ($Z1 - $Z0) / 2.0
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $fmt = { param($n) $n.ToString("0.###", $inv) }
+    $matLines = ($Materials | ForEach-Object { "`t`t`t`t`t`t`"$_`"" }) -join ",`n"
+    $verts = @(
+        "$(& $fmt (-$hx)) $(& $fmt (-$hy)) $(& $fmt $hz)",
+        "$(& $fmt $hx) $(& $fmt (-$hy)) $(& $fmt $hz)",
+        "$(& $fmt (-$hx)) $(& $fmt $hy) $(& $fmt $hz)",
+        "$(& $fmt $hx) $(& $fmt (-$hy)) $(& $fmt (-$hz))",
+        "$(& $fmt (-$hx)) $(& $fmt $hy) $(& $fmt (-$hz))",
+        "$(& $fmt $hx) $(& $fmt $hy) $(& $fmt (-$hz))",
+        "$(& $fmt $hx) $(& $fmt $hy) $(& $fmt $hz)",
+        "$(& $fmt (-$hx)) $(& $fmt (-$hy)) $(& $fmt (-$hz))"
+    )
+    $vertLines = ($verts | ForEach-Object { "`t`t`t`t`t`t`t`"$_`"" }) -join ",`n"
+    return @"
+"CMapMesh"
+{
+	"origin" "vector3" "$(& $fmt $ox) $(& $fmt $oy) $(& $fmt $oz)"
+	"meshData" "CDmePolygonMesh"
+	{
+		"materials" "string_array"
+		[
+$matLines
+		]
+		"vertexData" "CDmePolygonMeshDataArray"
+		{
+			"streams" "element_array"
+			[
+				"CDmePolygonMeshDataStream"
+				{
+					"name" "string" "position:0"
+					"data" "vector3_array"
+					[
+$vertLines
+					]
+				}
+			]
+		}
+	}
+}
+"@
+}
+
+function New-SyntheticVmapText([string]$Profile, [switch]$OmitSnowBacking) {
+    $isEnlarged = ($Profile -eq "enlarged_9000")
+    $G = if ($isEnlarged) { 3 } else { 2 }
+    $T = if ($isEnlarged) { 1216 } else { 480 }
+    $H = $T / 2
+    $C = if ($isEnlarged) { 4500 } else { 3000 }
+    $A = (2 * $G + 1) * $H
+    $W = $A + 64
+    $wb = if ($isEnlarged) { 7800 } else { 6200 }
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $blocks = New-Object System.Collections.Generic.List[string]
+
+    if ($isEnlarged) {
+        foreach ($rb in @(@(-$C, -$A, -$C, $C), @($A, $C, -$C, $C), @(-$A, $A, -$C, -$A), @(-$A, $A, $A, $C))) {
+            if (-not $OmitSnowBacking) {
+                $blocks.Add((New-SyntheticMeshBlock $rb[0] $rb[1] $rb[2] $rb[3] -288 -129 @("materials/blends/mod_radiant_snow_default_001.vmat")))
+            }
+            $blocks.Add((New-SyntheticMeshBlock $rb[0] $rb[1] $rb[2] $rb[3] -288 -128 @("materials/blends/mod_dire_rockwall_000.vmat", "materials/wc_frost/court.vmat")))
+        }
+        $blocks.Add((New-SyntheticMeshBlock (-$A) $A (-$A) $A -131 -129 @("materials/tools/dota_nav_walkable.vmat")))
+        foreach ($ab in @(@(-$W, -$A, -$W, $W), @($A, $W, -$W, $W), @(-$A, $A, -$W, -$A), @(-$A, $A, $A, $W))) {
+            $blocks.Add((New-SyntheticMeshBlock $ab[0] $ab[1] $ab[2] $ab[3] -2048 -288 @("materials/models/solids/black.vmat")))
+        }
+        $blocks.Add((New-SyntheticMeshBlock (-$W) $W (-$W) $W -2112 -2048 @("materials/models/solids/black.vmat")))
+    } else {
+        $blocks.Add((New-SyntheticMeshBlock (-$A) $A (-$A) $A -131 -129 @("materials/tools/dota_nav_walkable.vmat")))
+        $blocks.Add((New-SyntheticMeshBlock (-$C) (-$A) (-$C) $C -288 -129 @("materials/blends/mod_radiant_snow_default_001.vmat")))
+    }
+
+    for ($i = -$G; $i -le $G; $i++) {
+        for ($j = -$G; $j -le $G; $j++) {
+            $x = $i * $T
+            $y = $j * $T
+            $mesh = New-SyntheticMeshBlock ($x - $H) ($x + $H) ($y - $H) ($y + $H) -208 -128 @("materials/blends/stone_path001_winter.vmat", "materials/wc_frost/court.vmat")
+            $blocks.Add(@"
+"CMapEntity"
+{
+	"origin" "vector3" "$($x.ToString($inv)) $($y.ToString($inv)) -168"
+	"children" "element_array"
+	[
+$mesh
+	]
+	"entity_properties" "EditGameClassProps"
+	{
+		"classname" "string" "func_brush"
+		"targetname" "string" "et_tile_${i}_${j}"
+	}
+}
+"@)
+        }
+    }
+
+    $blocks.Add(@"
+"CMapEntity"
+{
+	"origin" "vector3" "0 0 256"
+	"children" "element_array"
+	[
+	]
+	"entity_properties" "EditGameClassProps"
+	{
+		"classname" "string" "world_bounds"
+"min" "string" "-$wb -$wb 0"
+"max" "string" "$wb $wb 0"
+	}
+}
+"@)
+    return ($blocks -join ",`n") + "`n"
+}
+
+function New-SyntheticOverviewTxt([string]$Profile) {
+    if ($Profile -eq "enlarged_9000") {
+        return "`"winter_coliseum`"`n{`n    `"material`" `"materials/overviews/winter_coliseum.vmat`"`n    `"pos_x`" `"-7800`"`n    `"pos_y`" `"7800`"`n    `"scale`" `"15.234375`"`n}`n"
+    }
+    return "`"winter_coliseum`"`n{`n    `"material`" `"materials/overviews/winter_coliseum.vmat`"`n    `"pos_x`" `"-6200`"`n    `"pos_y`" `"6200`"`n    `"scale`" `"12.109375`"`n}`n"
+}
+
+function Seed-ProvenanceRepo([string]$Dir, [string]$Profile = "enlarged_9000") {
+    $base = Join-Path $Dir "files-mentioned-by-the-user-dota\winter_coop"
+    $mg = Join-Path $base "map-generator"
+    $content = Join-Path $base "content\dota_addons\winter_coop"
+    $game = Join-Path $base "game\dota_addons\winter_coop"
+
+    # Seed map-generator inputs
+    foreach ($f in @("build.cjs", "mesh.txt", "mats.txt", "header.txt", "footer.txt", "global-light.txt", "dota-lighting.txt", "world-bounds.txt", "frost.cjs", "overview.cjs")) {
+        Write-Utf8 (Join-Path $mg $f) "// seed $f`n"
+    }
+    # Seed reviewed Lua, KV, Panorama sources
+    Write-Utf8 (Join-Path $game "scripts\vscripts\addon_game_mode.lua") "-- PROV LUA V1`n"
+    Write-Utf8 (Join-Path $game "scripts\npc\npc_units_custom.txt") "`"DOTAUnits`" { }`n"
+    Write-Utf8 (Join-Path $game "addoninfo.txt") "`"AddonInfo`" { }`n"
+    Write-Utf8 (Join-Path $game "resource\addon_russian.txt") "`"lang`" { }`n"
+    Write-Utf8 (Join-Path $game "resource\overviews\winter_coliseum.txt") (New-SyntheticOverviewTxt $Profile)
+    Write-Utf8 (Join-Path $content "maps\winter_coliseum.vmap") (New-SyntheticVmapText $Profile)
+    Write-Utf8 (Join-Path $content "materials\wc_frost\court.tga") "TGA_COURT_SEED"
+    Write-Utf8 (Join-Path $content "materials\wc_frost\court.vmat") "Layer0 {}`n"
+    Write-Utf8 (Join-Path $content "materials\overviews\winter_coliseum.tga") "TGA_OV_SEED"
+    Write-Utf8 (Join-Path $content "materials\overviews\winter_coliseum.vmat") "Layer0 {}`n"
+    Write-Utf8 (Join-Path $content "panorama\layout\custom_game\custom_ui_manifest.xml") "<root />`n"
+    Write-Utf8 (Join-Path $content "panorama\layout\custom_game\winter.xml") "<root />`n"
+    Write-Utf8 (Join-Path $content "panorama\scripts\custom_game\winter.js") "// panorama v1`n"
+    Write-Utf8 (Join-Path $content "panorama\styles\custom_game\winter.css") "/* css v1 */`n"
+    # Seed prior compiled outputs including obsolete .vtex_c to test replacement!
+    Write-Utf8 (Join-Path $game "maps\winter_coliseum.vpk") "OLD_VPK_V0"
+    Write-Utf8 (Join-Path $game "materials\wc_frost\court.vmat_c") "OLD_COURT_VMAT_C"
+    Write-Utf8 (Join-Path $game "materials\wc_frost\court_tga_00000000.vtex_c") "OLD_COURT_VTEX"
+    Write-Utf8 (Join-Path $game "materials\overviews\winter_coliseum.vmat_c") "OLD_OV_VMAT_C"
+    Write-Utf8 (Join-Path $game "materials\overviews\winter_coliseum_tga_00000001.vtex_c") "OLD_OV_VTEX"
+    Write-Utf8 (Join-Path $game "panorama\layout\custom_game\custom_ui_manifest.vxml_c") "OLD_MANIFEST_VXML"
+    Write-Utf8 (Join-Path $game "panorama\layout\custom_game\winter.vxml_c") "OLD_WINTER_VXML"
+    Write-Utf8 (Join-Path $game "panorama\scripts\custom_game\winter.vjs_c") "OLD_WINTER_VJS"
+    Write-Utf8 (Join-Path $game "panorama\styles\custom_game\winter.vcss_c") "OLD_WINTER_VCSS"
+
+    # Copy real tool scripts + stub run_validators.ps1 so process_handoff.ps1 runs end-to-end inside $Dir
+    $tDir = Join-Path $Dir "tools"
+    New-Item -ItemType Directory -Path $tDir -Force | Out-Null
+    foreach ($ts in @("local_build_contract.ps1", "verify_vmap_geometry.ps1", "build_local_artifacts.ps1", "process_handoff.ps1", "install_local.ps1")) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $ts) -Destination (Join-Path $tDir $ts) -Force
+    }
+    Write-Utf8 (Join-Path $tDir "run_validators.ps1") "param([string]`$RepoRoot = '')`nWrite-Output '[PASS] Stub validators OK'`nexit 0`n"
+    Write-Utf8 (Join-Path $Dir ".gitignore") "*.tmp`n"
+    Write-Utf8 (Join-Path $Dir ".gitattributes") "* text=auto`n"
+
+    $null = Run-Git $Dir @("init", "-b", "dev/r7-trunk")
+    $null = Run-Git $Dir @("config", "core.autocrlf", "false")
+    $null = Run-Git $Dir @("config", "user.email", "test@example.com")
+    $null = Run-Git $Dir @("config", "user.name", "Test")
+    $null = Run-Git $Dir @("add", "-A")
+    $null = Run-Git $Dir @("commit", "-m", "seed provenance repo")
+    $sha = Run-Git $Dir @("rev-parse", "HEAD")
+    $tree = Run-Git $Dir @("rev-parse", "HEAD^{tree}")
+
+    $reqObj = [ordered]@{
+        schema_version = 1; req_id = "prov-pkg61"; branch = "dev/r7-trunk"; slice = "pkg61-test"
+        include_content = $true; vmap_changed = $true; expected_vpk_sha256 = ""
+        playtest_card = "test"; l3_tasks = @(); created_utc = "2026-12-26T00:00:00Z"
+    }
+    $revObj = [ordered]@{
+        schema_version = 1; req_id = "prov-pkg61"; base_ref = "dev/r7-trunk"
+        reviewed_commit_sha = $sha; reviewed_tree_sha = $tree; verdict = "APPROVE_FOR_PLAYTEST"
+        reviewer_model = "claude-opus-5-5-high"; review_family = "CROSS_FAMILY_CLAUDE"
+        attempts = 1; validators_exit = 0; timestamp_utc = "2026-12-26T00:00:00Z"
+        summary_path = "handoff/reviews/prov-pkg61.md"
+    }
+    Write-Utf8 (Join-Path $Dir "handoff\requests\prov-pkg61.json") (($reqObj | ConvertTo-Json -Depth 6) + "`n")
+    Write-Utf8 (Join-Path $Dir "handoff\reviews\prov-pkg61.json") (($revObj | ConvertTo-Json -Depth 6) + "`n")
+    $null = Run-Git $Dir @("add", "handoff/")
+    $null = Run-Git $Dir @("commit", "-m", "add handoff request and review")
+    return @{
+        sha = $sha
+        tree = $tree
+        req_file = (Join-Path $Dir "handoff\requests\prov-pkg61.json")
+        rev_file = (Join-Path $Dir "handoff\reviews\prov-pkg61.json")
+        manifest_file = (Join-Path $Dir "handoff\builds\prov-pkg61.build.json")
+        game_dir = $game
+        content_dir = $content
+        mg_dir = $mg
+    }
+}
+
+function Write-SyntheticCompilerStub([string]$Dir, [switch]$FailMode) {
+    $stubPs = Join-Path $Dir "stub_compiler.ps1"
+    $stubCmd = Join-Path $Dir "stub_compiler.cmd"
+    if ($FailMode) {
+        Write-Utf8 $stubPs "Write-Output '[STUB] Forced compile failure'`nexit 2`n"
+    } else {
+        Write-Utf8 $stubPs @'
+$inPath = ""
+for ($i = 0; $i -lt $args.Count; $i++) {
+    if ($args[$i] -eq "-i" -and ($i + 1) -lt $args.Count) { $inPath = [string]$args[$i + 1] }
+}
+$root = (Get-Location).Path
+$game = Join-Path $root "files-mentioned-by-the-user-dota\winter_coop\game\dota_addons\winter_coop"
+$leaf = [System.IO.Path]::GetFileName($inPath).ToLowerInvariant()
+function Put([string]$rel, [string]$val) {
+    $p = Join-Path $game $rel
+    $d = Split-Path -Parent $p
+    if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+    [System.IO.File]::WriteAllText($p, $val, (New-Object System.Text.UTF8Encoding($false)))
+}
+switch ($leaf) {
+    "winter_coliseum.vmap" { Put "maps\winter_coliseum.vpk" "COMPILED_VPK_V2_9000" }
+    "court.vmat" {
+        Put "materials\wc_frost\court.vmat_c" "COMPILED_COURT_VMAT_V2"
+        $old = Join-Path $game "materials\wc_frost\court_tga_00000000.vtex_c"
+        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+        Put "materials\wc_frost\court_tga_11223344.vtex_c" "COMPILED_COURT_VTEX_V2"
+    }
+    "winter_coliseum.vmat" {
+        Put "materials\overviews\winter_coliseum.vmat_c" "COMPILED_OV_VMAT_V2"
+        $old = Join-Path $game "materials\overviews\winter_coliseum_tga_00000001.vtex_c"
+        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+        Put "materials\overviews\winter_coliseum_tga_55667788.vtex_c" "COMPILED_OV_VTEX_V2"
+    }
+    "custom_ui_manifest.xml" { Put "panorama\layout\custom_game\custom_ui_manifest.vxml_c" "COMPILED_MANIFEST_VXML_V2" }
+    "winter.xml" { Put "panorama\layout\custom_game\winter.vxml_c" "COMPILED_WINTER_VXML_V2" }
+    "winter.js" { Put "panorama\scripts\custom_game\winter.vjs_c" "COMPILED_WINTER_VJS_V2" }
+    "winter.css" { Put "panorama\styles\custom_game\winter.vcss_c" "COMPILED_WINTER_VCSS_V2" }
+    default { Write-Error "Unexpected input: $inPath"; exit 3 }
+}
+exit 0
+'@
+    }
+    Write-Utf8 $stubCmd "@echo off`r`npowershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$stubPs`" %*`r`nexit /b %ERRORLEVEL%`r`n"
+    return $stubCmd
+}
+
+function Get-ProcessHandoffAstFlags([string]$ScriptPath) {
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$tokens, [ref]$errors)
+    if ($errors -and $errors.Count -gt 0) {
+        $errMsgs = @($errors | ForEach-Object { $_.Message }) -join ", "
+        throw "AST parse errors in ${ScriptPath}: $errMsgs"
+    }
+    $valid = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($p in $ast.ParamBlock.Parameters) {
+        [void]$valid.Add([string]$p.Name.VariablePath.UserPath)
+        foreach ($attr in $p.Attributes) {
+            if ($attr -is [System.Management.Automation.Language.AttributeAst] -and $attr.TypeName.Name -ieq "Alias") {
+                foreach ($arg in $attr.PositionalArguments) {
+                    if ($arg -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                        [void]$valid.Add([string]$arg.Value)
+                    }
+                }
+            }
+        }
+    }
+    return $valid
+}
+
+function Find-InvalidProcessHandoffCliFlags([string]$Text, [string]$SourceLabel, $ValidFlags) {
+    $bad = New-Object System.Collections.Generic.List[string]
+    $lines = $Text -split "`r?`n"
+    for ($idx = 0; $idx -lt $lines.Count; $idx++) {
+        $line = $lines[$idx]
+        if ($line -notmatch 'process_handoff\.ps1') { continue }
+        # Join PowerShell backtick line continuations
+        $cmdLine = $line
+        $j = $idx
+        while ($cmdLine.TrimEnd().EndsWith('`') -and ($j + 1) -lt $lines.Count) {
+            $j++
+            $cmdLine = $cmdLine.TrimEnd().TrimEnd('`') + " " + $lines[$j]
+        }
+        $m = [regex]::Match($cmdLine, 'process_handoff\.ps1\b([^`;|)]*)')
+        if (-not $m.Success) { continue }
+        $argSlice = $m.Groups[1].Value
+        # Strip quoted strings so values containing hyphens are ignored
+        $argSlice = [regex]::Replace($argSlice, '"[^"]*"', ' ')
+        $argSlice = [regex]::Replace($argSlice, "'[^']*'", ' ')
+        $flagMatches = [regex]::Matches($argSlice, '(?:^|\s)-([A-Za-z][A-Za-z0-9_]*)(?=\s|$|:)')
+        foreach ($fm in $flagMatches) {
+            $flagName = $fm.Groups[1].Value
+            if (-not $ValidFlags.Contains($flagName)) {
+                $bad.Add("${SourceLabel}:$($idx + 1): -$flagName")
+            }
+        }
+    }
+    return @($bad.ToArray())
 }
 
 try {
@@ -292,6 +623,310 @@ try {
     Assert-Test ($r10.exit_code -ne 0 -and $r10.stdout.Contains("[STATUS] ROLLBACK_INCOMPLETE") -and $txAfter10.state -eq "ROLLBACK_INCOMPLETE") `
         "crash_recovery_refuses_rollback_incomplete_state" `
         "exit=$($r10.exit_code), statusIncomplete=$($r10.stdout.Contains('[STATUS] ROLLBACK_INCOMPLETE')), txStateUnchanged=$($txAfter10.state)"
+
+    # ========================================================================
+    # Package 6.1 §4: Guard 2 Derived-Artifact Provenance Protocol Tests (13/13)
+    # ========================================================================
+    Write-Output "--- Package 6.1 Guard 2 Provenance & VMAP Geometry Tests ---"
+
+    $provRepo = Join-Path $tmpRoot "prov_repo"
+    $provDota = Join-Path $tmpRoot "prov_dota"
+    $provBackup = Join-Path $tmpRoot "prov_backups"
+    New-Item -ItemType Directory -Path (Join-Path $provDota "game") -Force | Out-Null
+    New-Item -ItemType Directory -Path $provBackup -Force | Out-Null
+    $provInfo = Seed-ProvenanceRepo $provRepo "enlarged_9000"
+    $stubDir = Join-Path $tmpRoot "stub_tools"
+    $okCompiler = Write-SyntheticCompilerStub $stubDir
+    $failCompiler = Write-SyntheticCompilerStub (Join-Path $tmpRoot "stub_fail") -FailMode
+
+    # Build real valid provenance manifest via build_local_artifacts.ps1 (array syntax via -Command)
+    $rb = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$provRepo' -GeometryProfile 'enlarged_9000' -CompileTargets @('map','panorama') -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $manifestExists = Test-Path -LiteralPath $provInfo.manifest_file -PathType Leaf
+    $manifestObj = if ($manifestExists) { Get-Content -LiteralPath $provInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+
+    # Check UTF-8 no-BOM on generated build manifest
+    $noBom = $false
+    if ($manifestExists) {
+        $rawBytes = [System.IO.File]::ReadAllBytes($provInfo.manifest_file)
+        $noBom = -not ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF)
+    }
+
+    # Test P1: Unmodified reviewed sources + valid build manifest -> process_handoff.ps1 PASS & COMMITTED!
+    $provHandoffScript = Join-Path $provRepo "tools\process_handoff.ps1"
+    $provInstallScript = Join-Path $provRepo "tools\install_local.ps1"
+    $p1 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provHandoffScript,
+        "-RequestFile", $provInfo.req_file, "-BuildManifest", $provInfo.manifest_file,
+        "-DotaRoot", $provDota, "-BackupDir", $provBackup, "-SkipOriginCheck", "-IgnoreDotaProcess")
+    $p1Vpk = Join-Path $provDota "game\dota_addons\winter_coop\maps\winter_coliseum.vpk"
+    $p1VpkText = if (Test-Path -LiteralPath $p1Vpk) { Get-Content -Raw $p1Vpk } else { "<MISSING>" }
+    $p1ObsGone = -not (Test-Path -LiteralPath (Join-Path $provDota "game\dota_addons\winter_coop\materials\wc_frost\court_tga_00000000.vtex_c"))
+    Assert-Test ($rb.exit_code -eq 0 -and $manifestExists -and $noBom -and $p1.exit_code -eq 0 -and $p1.stdout.Contains("[STATUS] COMMITTED") -and $p1VpkText -eq "COMPILED_VPK_V2_9000" -and $p1ObsGone) `
+        "proto01_unmodified_sources_valid_manifest_commits" `
+        "buildExit=$($rb.exit_code), noBom=$noBom, handoffExit=$($p1.exit_code), vpkOk=$($p1VpkText -eq 'COMPILED_VPK_V2_9000'), obsoleteRemoved=$p1ObsGone"
+
+    # Test P2: Modified .lua file after review (even with valid manifest!) -> BLOCKED
+    $luaPath = Join-Path $provInfo.game_dir "scripts\vscripts\addon_game_mode.lua"
+    $origLua = Get-Content -Raw $luaPath
+    Write-Utf8 $luaPath "-- TAMPERED LUA`n"
+    $p2 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Write-Utf8 $luaPath $origLua
+    Assert-Test ($p2.exit_code -ne 0 -and $p2.stdout.Contains("Guard 2 FAILED")) `
+        "proto02_modified_lua_blocked_even_with_manifest" "exit=$($p2.exit_code)"
+
+    # Test P3: Modified KV file after review -> BLOCKED
+    $kvPath = Join-Path $provInfo.game_dir "scripts\npc\npc_units_custom.txt"
+    $origKv = Get-Content -Raw $kvPath
+    Write-Utf8 $kvPath "`"DOTAUnits`" { `"tampered`" `"1`" }`n"
+    $p3 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Write-Utf8 $kvPath $origKv
+    Assert-Test ($p3.exit_code -ne 0 -and $p3.stdout.Contains("Guard 2 FAILED")) `
+        "proto03_modified_kv_blocked_even_with_manifest" "exit=$($p3.exit_code)"
+
+    # Test P4: Modified Panorama source after review -> BLOCKED
+    $panoSrc = Join-Path $provInfo.content_dir "panorama\scripts\custom_game\winter.js"
+    $origPano = Get-Content -Raw $panoSrc
+    Write-Utf8 $panoSrc "// tampered panorama source`n"
+    $p4 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Write-Utf8 $panoSrc $origPano
+    Assert-Test ($p4.exit_code -ne 0 -and $p4.stdout.Contains("Guard 2 FAILED")) `
+        "proto04_modified_panorama_source_blocked" "exit=$($p4.exit_code)"
+
+    # Test P5: Modified map-generator script after review -> BLOCKED
+    $mgSrc = Join-Path $provInfo.mg_dir "build.cjs"
+    $origMg = Get-Content -Raw $mgSrc
+    Write-Utf8 $mgSrc "// tampered generator`n"
+    $p5 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Write-Utf8 $mgSrc $origMg
+    Assert-Test ($p5.exit_code -ne 0 -and $p5.stdout.Contains("Guard 2 FAILED")) `
+        "proto05_modified_map_generator_blocked" "exit=$($p5.exit_code)"
+
+    # Test P6: Undeclared derived files (extra .vpk AND undeclared 8-hex .vtex_c) -> BLOCKED
+    $extraVpk = Join-Path $provInfo.game_dir "maps\extra_sneaky.vpk"
+    Write-Utf8 $extraVpk "SNEAKY_VPK"
+    $p6a = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Remove-Item -LiteralPath $extraVpk -Force
+
+    $extraVtex = Join-Path $provInfo.game_dir "materials\wc_frost\court_tga_deadbeef.vtex_c"
+    Write-Utf8 $extraVtex "UNDECLARED_VTEX"
+    $p6b = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Remove-Item -LiteralPath $extraVtex -Force
+    Assert-Test ($p6a.exit_code -ne 0 -and $p6a.stdout.Contains("Guard 2 FAILED") -and $p6b.exit_code -ne 0 -and $p6b.stdout.Contains("Guard 2 FAILED")) `
+        "proto06_undeclared_derived_file_blocked" "extraVpkExit=$($p6a.exit_code), undeclaredVtexExit=$($p6b.exit_code)"
+
+    # Test P7: Post-manifest byte tamper on declared derived artifact -> BLOCKED
+    $repoVpk = Join-Path $provInfo.game_dir "maps\winter_coliseum.vpk"
+    $origRepoVpk = Get-Content -Raw $repoVpk
+    Write-Utf8 $repoVpk ($origRepoVpk + "X")
+    $p7 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Write-Utf8 $repoVpk $origRepoVpk
+    Assert-Test ($p7.exit_code -ne 0 -and $p7.stdout.Contains("Guard 2 FAILED") -and $p7.stdout.Contains("tampering")) `
+        "proto07_post_manifest_artifact_tamper_blocked" "exit=$($p7.exit_code)"
+
+    # Test P8: reviewed_commit_sha / reviewed_tree_sha mismatch between review & manifest -> BLOCKED
+    $badShaManifest = Join-Path $tmpRoot "bad_sha.build.json"
+    $badObj = Get-Content -LiteralPath $provInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $badObj.reviewed_commit_sha = "0000000000000000000000000000000000000000"
+    Write-Utf8 $badShaManifest (($badObj | ConvertTo-Json -Depth 10) + "`n")
+    $p8a = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $badShaManifest,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    $badObj2 = Get-Content -LiteralPath $provInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $badObj2.reviewed_tree_sha = "1111111111111111111111111111111111111111"
+    Write-Utf8 $badShaManifest (($badObj2 | ConvertTo-Json -Depth 10) + "`n")
+    $p8b = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $badShaManifest,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Assert-Test ($p8a.exit_code -ne 0 -and $p8a.stdout.Contains("Guard 2 FAILED") -and $p8b.exit_code -ne 0 -and $p8b.stdout.Contains("Guard 2 FAILED")) `
+        "proto08_reviewed_sha_mismatch_blocked" "commitMismatchExit=$($p8a.exit_code), treeMismatchExit=$($p8b.exit_code)"
+
+    # Test P9: Missing mandatory declared artifact on disk -> BLOCKED
+    $vjsPath = Join-Path $provInfo.game_dir "panorama\scripts\custom_game\winter.vjs_c"
+    $origVjs = Get-Content -Raw $vjsPath
+    Remove-Item -LiteralPath $vjsPath -Force
+    $p9 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Write-Utf8 $vjsPath $origVjs
+    Assert-Test ($p9.exit_code -ne 0 -and $p9.stdout.Contains("Guard 2 FAILED") -and ($p9.stdout.Contains("Deleted file") -or $p9.stdout.Contains("missing"))) `
+        "proto09_missing_mandatory_artifact_blocked" "exit=$($p9.exit_code)"
+
+    # Test P10: 25-tile (current_6000) VMAP MUST FAIL enlarged_9000 in both verify_vmap_geometry.ps1 & Guard 2!
+    $vmap25Path = Join-Path $tmpRoot "vmap_25.vmap"
+    $ov25Path = Join-Path $tmpRoot "ov_25.txt"
+    Write-Utf8 $vmap25Path (New-SyntheticVmapText "current_6000")
+    Write-Utf8 $ov25Path (New-SyntheticOverviewTxt "current_6000")
+    $g10fail = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $verifyGeomScript,
+        "-VmapPath", $vmap25Path, "-OverviewTxtPath", $ov25Path, "-ExpectedProfile", "enlarged_9000")
+    $g10ok = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $verifyGeomScript,
+        "-VmapPath", $vmap25Path, "-OverviewTxtPath", $ov25Path, "-ExpectedProfile", "current_6000")
+    $vmapNoSnow = Join-Path $tmpRoot "vmap_nosnow.vmap"
+    $ov9000 = Join-Path $tmpRoot "ov_9000.txt"
+    Write-Utf8 $vmapNoSnow (New-SyntheticVmapText "enlarged_9000" -OmitSnowBacking)
+    Write-Utf8 $ov9000 (New-SyntheticOverviewTxt "enlarged_9000")
+    $g10nosnow = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $verifyGeomScript,
+        "-VmapPath", $vmapNoSnow, "-OverviewTxtPath", $ov9000, "-ExpectedProfile", "enlarged_9000")
+    # Also test Guard 2 live rejection when a separate 25-tile repo pretends to be enlarged_9000
+    $repo25 = Join-Path $tmpRoot "repo_25"
+    $info25 = Seed-ProvenanceRepo $repo25 "current_6000"
+    $fake25Manifest = Join-Path $tmpRoot "fake25.build.json"
+    $f25Obj = Get-Content -LiteralPath $provInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $f25Obj.reviewed_commit_sha = $info25.sha
+    $f25Obj.reviewed_tree_sha = $info25.tree
+    # Recompute source_hashes for repo25 so only VMAP geometry blocks it!
+    $f25Src = [ordered]@{}
+    foreach ($sp in $f25Obj.source_hashes.PSObject.Properties) {
+        $ap = Join-Path $repo25 ($sp.Name.Replace('/', '\'))
+        if (Test-Path -LiteralPath $ap -PathType Leaf) {
+            $f25Src[$sp.Name] = (Get-FileHash -LiteralPath $ap -Algorithm SHA256).Hash.ToUpperInvariant()
+        }
+    }
+    $f25Obj.source_hashes = $f25Src
+    Write-Utf8 $fake25Manifest (($f25Obj | ConvertTo-Json -Depth 10) + "`n")
+    # Copy matching compiled outputs into repo25 and remove obsolete .vtex_c so only live VMAP geometry blocks it!
+    foreach ($op in $f25Obj.output_hashes.PSObject.Properties) {
+        Copy-Item -LiteralPath (Join-Path $provRepo ($op.Name.Replace('/', '\'))) -Destination (Join-Path $repo25 ($op.Name.Replace('/', '\'))) -Force
+    }
+    foreach ($delObs in @($f25Obj.deleted_obsolete_outputs)) {
+        $absDel = Join-Path $repo25 ($delObs.Replace('/', '\'))
+        if (Test-Path -LiteralPath $absDel) { Remove-Item -LiteralPath $absDel -Force }
+    }
+    $p10g2 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $repo25 "tools\install_local.ps1"),
+        "-DotaRoot", $provDota, "-RepoRoot", $repo25, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $info25.rev_file, "-BuildManifest", $fake25Manifest,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Assert-Test ($g10fail.exit_code -eq 1 -and $g10ok.exit_code -eq 0 -and $g10nosnow.exit_code -eq 1 -and $p10g2.exit_code -ne 0 -and $p10g2.stdout.Contains("geometry check failed")) `
+        "proto10_25_tile_vmap_fails_enlarged_9000" `
+        "geom25As9000=$($g10fail.exit_code), geom25As6000=$($g10ok.exit_code), noSnowBack=$($g10nosnow.exit_code), guard2Exit=$($p10g2.exit_code)"
+
+    # Test P11: Compilation failure aborts cleanly, deletes stale manifest, ZERO partial install!
+    $repoFail = Join-Path $tmpRoot "repo_fail"
+    $dotaFail = Join-Path $tmpRoot "dota_fail"
+    $backupFail = Join-Path $tmpRoot "backup_fail"
+    New-Item -ItemType Directory -Path (Join-Path $dotaFail "game\dota_addons\winter_coop\maps") -Force | Out-Null
+    Write-Utf8 (Join-Path $dotaFail "game\dota_addons\winter_coop\maps\winter_coliseum.vpk") "LIVE_UNTOUCHED_V0"
+    $infoFail = Seed-ProvenanceRepo $repoFail "enlarged_9000"
+    # Pre-seed stale manifest to confirm build_local_artifacts.ps1 removes it on failure!
+    Write-Utf8 $infoFail.manifest_file '{"stale":true}'
+    $rbFail = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$repoFail' -GeometryProfile 'enlarged_9000' -CompileTargets @('map') -CompilerExe '$failCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $staleGone = -not (Test-Path -LiteralPath $infoFail.manifest_file)
+    $p11Inst = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $repoFail "tools\install_local.ps1"),
+        "-DotaRoot", $dotaFail, "-RepoRoot", $repoFail, "-BackupDir", $backupFail,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $infoFail.rev_file, "-BuildManifest", $infoFail.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess")
+    $liveUntouched = Get-Content -Raw (Join-Path $dotaFail "game\dota_addons\winter_coop\maps\winter_coliseum.vpk")
+    Assert-Test ($rbFail.exit_code -eq 1 -and $staleGone -and $p11Inst.exit_code -ne 0 -and $liveUntouched -eq "LIVE_UNTOUCHED_V0") `
+        "proto11_compile_failure_no_valid_manifest_no_install" `
+        "buildExit=$($rbFail.exit_code), staleDeleted=$staleGone, installExit=$($p11Inst.exit_code), untouched=$($liveUntouched -eq 'LIVE_UNTOUCHED_V0')"
+
+    # Test P12: Install failure (corrupt ledger) during manifest-backed install -> FULL ROLLBACK preserving previous live addon!
+    $dotaRb = Join-Path $tmpRoot "dota_rb"
+    $backupRb = Join-Path $tmpRoot "backup_rb"
+    New-Item -ItemType Directory -Path $backupRb -Force | Out-Null
+    Write-Utf8 (Join-Path $dotaRb "game\dota_addons\winter_coop\maps\winter_coliseum.vpk") "OLD_LIVE_V0"
+    Write-Utf8 (Join-Path $backupRb "applied_ledger.json") "{ CORRUPT !!!"
+    $p12 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $dotaRb, "-RepoRoot", $provRepo, "-BackupDir", $backupRb,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $provInfo.manifest_file,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    $rbVpk = Get-Content -Raw (Join-Path $dotaRb "game\dota_addons\winter_coop\maps\winter_coliseum.vpk")
+    $txRb = Get-Content -Raw (Join-Path $backupRb "install_tx.json") | ConvertFrom-Json
+    Assert-Test ($p12.exit_code -ne 0 -and $rbVpk -eq "OLD_LIVE_V0" -and $txRb.state -eq "ROLLED_BACK") `
+        "proto12_install_failure_with_manifest_full_rollback" `
+        "exit=$($p12.exit_code), preservedV0=$($rbVpk -eq 'OLD_LIVE_V0'), txState=$($txRb.state)"
+
+    # Bonus P13b: Unknown key in build manifest JSON & -BuildManifest without -RequireVerified rejected!
+    $evilManifest = Join-Path $tmpRoot "evil.build.json"
+    $evilObj = Get-Content -LiteralPath $provInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $evilObj | Add-Member -NotePropertyName "command" -NotePropertyValue "calc.exe"
+    Write-Utf8 $evilManifest (($evilObj | ConvertTo-Json -Depth 10) + "`n")
+    $pEvil = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $provInfo.rev_file, "-BuildManifest", $evilManifest,
+        "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    $pNoVer = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provInstallScript,
+        "-DotaRoot", $provDota, "-RepoRoot", $provRepo, "-BackupDir", $provBackup,
+        "-BuildManifest", $provInfo.manifest_file, "-IgnoreDotaProcess", "-ForceReinstall")
+    Assert-Test ($pEvil.exit_code -ne 0 -and $pEvil.stdout.Contains("Disallowed/unknown key 'command'") -and $pNoVer.exit_code -ne 0 -and $pNoVer.stdout.Contains("requires -RequireVerified")) `
+        "proto_bonus_manifest_unknown_key_and_unverified_blocked" `
+        "evilKeyExit=$($pEvil.exit_code), noVerifyExit=$($pNoVer.exit_code)"
+
+    # Bonus P13c: Committed-on-local-branch derived outputs with valid manifest -> PASS (and no extra source diff)
+    $null = Run-Git $provRepo @("add", "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/maps", "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/materials", "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/panorama")
+    $null = Run-Git $provRepo @("commit", "-m", "commit compiled derived outputs")
+    $pCommOk = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $provHandoffScript,
+        "-RequestFile", $provInfo.req_file, "-BuildManifest", $provInfo.manifest_file,
+        "-DotaRoot", $provDota, "-BackupDir", $provBackup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall")
+    Assert-Test ($pCommOk.exit_code -eq 0 -and $pCommOk.stdout.Contains("[STATUS] COMMITTED")) `
+        "proto_bonus_committed_derived_outputs_supported" "exit=$($pCommOk.exit_code)"
+
+    # ========================================================================
+    # Package 6.1 §3: AST Installer CLI Interface Regression Test
+    # ========================================================================
+    $validCliFlags = Get-ProcessHandoffAstFlags $handoffScript
+    # Coordinator: add "HANDOFF.md", "handoff/reviews" below after updating legacy -RequestPath references on merge.
+    $cliScanTargets = @(
+        (Join-Path $repoRoot "docs"),
+        (Join-Path $repoRoot "tools")
+    )
+    $cliViolations = New-Object System.Collections.Generic.List[string]
+    foreach ($scanTarget in $cliScanTargets) {
+        if (-not (Test-Path -LiteralPath $scanTarget)) { continue }
+        $files = @(Get-ChildItem -LiteralPath $scanTarget -File -Recurse -ErrorAction SilentlyContinue | Where-Object {
+            ($_.Extension -ieq ".md" -or $_.Extension -ieq ".ps1") -and ($_.FullName -ine $PSCommandPath)
+        })
+        foreach ($f in $files) {
+            $relLabel = $f.FullName.Substring($repoRoot.Length + 1).Replace('\', '/')
+            $text = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
+            foreach ($v in (Find-InvalidProcessHandoffCliFlags $text $relLabel $validCliFlags)) {
+                $cliViolations.Add($v)
+            }
+        }
+    }
+    # Self-test: prove our AST scanner DOES catch obsolete -RequestPath!
+    $selfCatch = @(Find-InvalidProcessHandoffCliFlags "powershell -File tools/process_handoff.ps1 -RequestPath handoff/requests/x.json" "selftest" $validCliFlags)
+    Assert-Test ($cliViolations.Count -eq 0 -and $selfCatch.Count -eq 1 -and $selfCatch[0].Contains("-RequestPath") -and $validCliFlags.Contains("RequestFile") -and $validCliFlags.Contains("BuildManifest")) `
+        "doc_cli_flags_match_process_handoff_params" `
+        "validFlags=$($validCliFlags.Count), violations=$($cliViolations.Count), selfCaught=$($selfCatch -join ','), bad=$($cliViolations -join '; ')"
 
     Write-Output "--- Installer Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }

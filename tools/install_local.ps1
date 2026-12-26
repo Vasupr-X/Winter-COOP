@@ -45,6 +45,10 @@
     Skips the origin/<branch> ancestry check (intended for offline unit tests only).
 .PARAMETER ReviewFile
     Guard 2: Path to handoff/reviews/<req_id>.json binding approval to an immutable commit.
+.PARAMETER BuildManifest
+    Guard 2: Optional path to handoff/builds/<req_id>.build.json proving unmodified
+    reviewed sources and whitelisted derived-artifact provenance (requires -RequireVerified
+    and -ReviewFile).
 .PARAMETER RequireVerified
     Guard 2: Require a valid -ReviewFile with verdict APPROVE_FOR_PLAYTEST and clean
     immutability diff on files-mentioned-by-the-user-dota/.
@@ -70,6 +74,7 @@ param(
     [switch]$RequireOriginSync,
     [switch]$SkipOriginCheck,
     [string]$ReviewFile = "",
+    [string]$BuildManifest = "",
     [switch]$RequireVerified,
     [string]$RequestId = "",
     [string]$ExpectedVpkSha256 = "",
@@ -79,6 +84,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+. (Join-Path $PSScriptRoot "local_build_contract.ps1")
 
 $AllowedTargetRelPaths = @(
     "game\dota_addons\winter_coop",
@@ -963,7 +970,7 @@ function Recover-UnfinishedTransaction([string]$ResolvedBackupDir, [string]$Reso
     }
 }
 
-function Invoke-VerifyReviewFile([string]$ReviewPath, [string]$RepoPath, [string]$ExpectedReqId, $GitMeta) {
+function Invoke-VerifyReviewFile([string]$ReviewPath, [string]$RepoPath, [string]$ExpectedReqId, $GitMeta, [string]$BuildManifestPath = "") {
     if (-not (Safe-TestPath $ReviewPath)) {
         throw "Guard 2 FAILED: Review file does not exist: $ReviewPath"
     }
@@ -1025,30 +1032,13 @@ function Invoke-VerifyReviewFile([string]$ReviewPath, [string]$RepoPath, [string
         throw "Guard 2 FAILED: reviewed_commit_sha '$reviewedCommitSha' is not an ancestor of HEAD ($($GitMeta.head_sha))."
     }
 
-    # Immutability proof: neither game files nor tools/ (validators/installer/schemas) may change after reviewed_commit_sha!
-    $diffRes = Invoke-GitCapture $RepoPath @("diff", "--name-only", "${reviewedCommitSha}..HEAD", "--", $GameScopePath, "tools/")
-    if (-not $diffRes.ok) {
-        throw "Guard 2 FAILED: git diff failed while verifying immutability: $($diffRes.stderr)"
-    }
-    if (-not [string]::IsNullOrWhiteSpace($diffRes.output)) {
-        throw "Guard 2 FAILED: Game or tools/ files changed after reviewed_commit_sha '$reviewedCommitSha':`n$($diffRes.output)"
-    }
-
-    # Also reject uncommitted modifications AND gitignored/untracked junk inside game scope or tools/
-    $dirtyGameRes = Invoke-GitCapture $RepoPath @("status", "--ignored", "--porcelain", "--", $GameScopePath)
-    if (-not $dirtyGameRes.ok) {
-        throw "Guard 2 FAILED: git status failed on game scope: $($dirtyGameRes.stderr)"
-    }
-    if (-not [string]::IsNullOrWhiteSpace($dirtyGameRes.output)) {
-        throw "Guard 2 FAILED: Uncommitted or gitignored files exist in '$GameScopePath' relative to reviewed commit:`n$($dirtyGameRes.output)"
-    }
-    $dirtyToolsRes = Invoke-GitCapture $RepoPath @("status", "--porcelain", "--", "tools/")
-    if (-not $dirtyToolsRes.ok) {
-        throw "Guard 2 FAILED: git status failed on tools/: $($dirtyToolsRes.stderr)"
-    }
-    if (-not [string]::IsNullOrWhiteSpace($dirtyToolsRes.output)) {
-        throw "Guard 2 FAILED: Uncommitted modifications exist in 'tools/' relative to reviewed commit:`n$($dirtyToolsRes.output)"
-    }
+    # Immutability proof: Case A strict empty diff; Case B hardened derived-artifact provenance manifest.
+    $guard2Res = Assert-Guard2WithProvenance `
+        -RepoPath $RepoPath `
+        -ReviewedCommitSha ($reviewedCommitSha.ToLowerInvariant()) `
+        -ReviewedTreeSha ($reviewedTreeSha.ToLowerInvariant()) `
+        -ExpectedReqId $revReqId `
+        -BuildManifestPath $BuildManifestPath
 
     $reviewerModel = if (Test-HasProperty $reviewObj "reviewer_model") { [string]$reviewObj.reviewer_model } else { "unknown" }
     return [ordered]@{
@@ -1058,6 +1048,9 @@ function Invoke-VerifyReviewFile([string]$ReviewPath, [string]$RepoPath, [string
         reviewer_model = $reviewerModel
         reviewed_commit_sha = $reviewedCommitSha.ToLowerInvariant()
         reviewed_tree_sha = $reviewedTreeSha.ToLowerInvariant()
+        provenance_used = [bool]$guard2Res.provenance_used
+        geometry_profile = [string]$guard2Res.geometry_profile
+        allowed_dirty_paths = @($guard2Res.allowed_dirty_paths)
     }
 }
 
@@ -1242,6 +1235,15 @@ if ($RequireVerified -and [string]::IsNullOrWhiteSpace($ReviewFile)) {
     Write-Fail "Guard 2 FAILED: -RequireVerified requires -ReviewFile."
     exit 1
 }
+if (-not [string]::IsNullOrWhiteSpace($BuildManifest) -and (-not $RequireVerified -or [string]::IsNullOrWhiteSpace($ReviewFile))) {
+    Write-Fail "Guard 2 FAILED: -BuildManifest requires -RequireVerified and -ReviewFile."
+    exit 1
+}
+$resolvedBuildManifest = if (-not [string]::IsNullOrWhiteSpace($BuildManifest)) {
+    [System.IO.Path]::GetFullPath($BuildManifest)
+} else {
+    ""
+}
 
 # 1. Resolve RepoRoot and validate source directories
 if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
@@ -1336,7 +1338,7 @@ if (-not [string]::IsNullOrWhiteSpace($ExpectedBranch)) {
     }
 }
 
-if ($RequireClean) {
+if ($RequireClean -and [string]::IsNullOrWhiteSpace($resolvedBuildManifest)) {
     if (-not $gitMeta.dirty_ok) {
         Write-Fail "Guard 1 FAILED: Could not verify clean git status."
         exit 1
@@ -1345,7 +1347,7 @@ if ($RequireClean) {
         Write-Fail "Guard 1 FAILED: Working tree has $($gitMeta.dirty_file_count) uncommitted change(s) (-RequireClean enforced)."
         exit 1
     }
-} elseif ($gitMeta.dirty -and -not $AllowDirty) {
+} elseif ($gitMeta.dirty -and -not $AllowDirty -and [string]::IsNullOrWhiteSpace($resolvedBuildManifest)) {
     Write-Warn "Repository has $($gitMeta.dirty_file_count) uncommitted change(s). Dirty state will be recorded in manifests."
 }
 
@@ -1371,11 +1373,17 @@ if ($RequireOriginSync -and -not $SkipOriginCheck) {
     Write-Warn "Guard 1 origin sync check skipped (-SkipOriginCheck specified)."
 }
 
-# 4. Guard 2: Verify review file & immutability
+# 4. Guard 2: Verify review file & immutability (or hardened derived-artifact provenance)
 $reviewMeta = $null
 if (-not [string]::IsNullOrWhiteSpace($ReviewFile)) {
     try {
-        $reviewMeta = Invoke-VerifyReviewFile -ReviewPath $ReviewFile -RepoPath $resolvedRepoRoot -ExpectedReqId $RequestId -GitMeta $gitMeta
+        $reviewMeta = Invoke-VerifyReviewFile -ReviewPath $ReviewFile -RepoPath $resolvedRepoRoot -ExpectedReqId $RequestId -GitMeta $gitMeta -BuildManifestPath $resolvedBuildManifest
+        if (-not [string]::IsNullOrWhiteSpace($resolvedBuildManifest)) {
+            if ($RequireClean) {
+                Assert-CleanTreeWithProvenance -RepoPath $resolvedRepoRoot -AllowedDirtyPaths $reviewMeta.allowed_dirty_paths
+            }
+            Write-Info "Guard 2 provenance passed: profile=$($reviewMeta.geometry_profile), allowed_outputs=$($reviewMeta.allowed_dirty_paths.Count)"
+        }
         Write-Info "Guard 2 passed: verdict=$($reviewMeta.verdict), reviewed_commit=$($reviewMeta.reviewed_commit_sha), family=$($reviewMeta.review_family), model=$($reviewMeta.reviewer_model)"
         if ($reviewMeta.review_family -eq "SAME_FAMILY_FALLBACK") {
             Write-Warn "=================================================================="
@@ -1705,6 +1713,8 @@ try {
             req_id = $effectiveReqId
             reviewed_commit_sha = $effectiveReviewedSha
             review_family = if ($null -ne $reviewMeta) { [string]$reviewMeta.review_family } else { "" }
+            build_manifest_used = (-not [string]::IsNullOrWhiteSpace($resolvedBuildManifest))
+            geometry_profile = if ($null -ne $reviewMeta) { [string]$reviewMeta.geometry_profile } else { "" }
             dota_root = $resolvedDotaRoot
             repo_root = $resolvedRepoRoot
             backup_folder = $backupFolder

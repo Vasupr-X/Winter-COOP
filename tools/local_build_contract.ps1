@@ -1,0 +1,907 @@
+<#
+.SYNOPSIS
+    Shared strict derived-artifact catalog and Guard 2 provenance verifier.
+.DESCRIPTION
+    Dot-sourced by tools/build_local_artifacts.ps1, tools/process_handoff.ps1,
+    and tools/install_local.ps1. Never classifies derived artifacts solely by
+    file extension: every allowed derived output path (or strict 8-hex .vtex_c
+    regex) is mapped explicitly to its exact reviewed source inputs and tool.
+    Compatible with Windows PowerShell 5.1 (Set-StrictMode -Version Latest).
+#>
+
+Set-StrictMode -Version Latest
+
+$script:WcAddonBase = "files-mentioned-by-the-user-dota/winter_coop"
+$script:WcMapGenDir = "$script:WcAddonBase/map-generator"
+$script:WcContentDir = "$script:WcAddonBase/content/dota_addons/winter_coop"
+$script:WcGameDir = "$script:WcAddonBase/game/dota_addons/winter_coop"
+
+$script:WcBuildJsInputs = @(
+    "$script:WcMapGenDir/build.cjs",
+    "$script:WcMapGenDir/mesh.txt",
+    "$script:WcMapGenDir/mats.txt",
+    "$script:WcMapGenDir/header.txt",
+    "$script:WcMapGenDir/footer.txt",
+    "$script:WcMapGenDir/global-light.txt",
+    "$script:WcMapGenDir/dota-lighting.txt",
+    "$script:WcMapGenDir/world-bounds.txt"
+)
+
+$script:WcAllowedBuildManifestKeys = @(
+    "schema_version",
+    "req_id",
+    "reviewed_commit_sha",
+    "reviewed_tree_sha",
+    "geometry_profile",
+    "source_hashes",
+    "commands",
+    "tool_versions",
+    "allowed_outputs",
+    "output_hashes",
+    "deleted_obsolete_outputs",
+    "verification_results",
+    "diff_from_reviewed_tree",
+    "created_utc"
+)
+
+$script:WcAllowedGeometryProfiles = @(
+    "enlarged_9000",
+    "current_6000"
+)
+
+function Test-ContractHasProperty($Obj, [string]$Name) {
+    if ($null -eq $Obj) { return $false }
+    return ($null -ne $Obj.PSObject.Properties[$Name])
+}
+
+function ConvertTo-CanonicalRepoRelPath([string]$RawPath) {
+    if ([string]::IsNullOrWhiteSpace($RawPath)) { return $null }
+    if ($RawPath -match '[\x00-\x1f]') { return $null }
+    $p = $RawPath.Replace('\', '/').Trim()
+    while ($p.StartsWith("./", [System.StringComparison]::Ordinal)) {
+        $p = $p.Substring(2)
+    }
+    if ($p.Length -eq 0) { return $null }
+    if ($p.StartsWith("/", [System.StringComparison]::Ordinal)) { return $null }
+    if ($p.Contains(":")) { return $null }
+    if ($p.EndsWith("/", [System.StringComparison]::Ordinal)) { return $null }
+    $segments = $p -split '/'
+    foreach ($seg in $segments) {
+        if ($seg.Length -eq 0 -or $seg -eq "." -or $seg -eq "..") { return $null }
+    }
+    return $p
+}
+
+function Test-ForbiddenDerivedPath([string]$CanonPath) {
+    if ([string]::IsNullOrWhiteSpace($CanonPath)) { return $true }
+    $lower = $CanonPath.ToLowerInvariant()
+    if ($lower.EndsWith(".lua")) { return $true }
+    if ($lower -match '(^|/)scripts/npc/') { return $true }
+    if ($lower -match '(^|/)addoninfo\.txt$') { return $true }
+    if ($lower -match '(^|/)resource/addon_russian\.txt$') { return $true }
+    if ($lower.StartsWith("$script:WcContentDir/panorama/")) { return $true }
+    if ($lower.StartsWith("$script:WcMapGenDir/")) { return $true }
+    if ($lower.StartsWith("tools/")) { return $true }
+    if ($lower.StartsWith("handoff/")) { return $true }
+    if ($lower.StartsWith("docs/")) { return $true }
+    if ($lower -eq ".gitattributes" -or $lower -eq ".gitignore") { return $true }
+    return $false
+}
+
+function Get-DerivedArtifactCatalog {
+    $frostSrc = @("$script:WcMapGenDir/frost.cjs")
+    $overviewSrc = @("$script:WcMapGenDir/overview.cjs")
+    $vpkImmutable = @($script:WcBuildJsInputs) + @("$script:WcMapGenDir/frost.cjs")
+
+    return @(
+        # --- Map-generator outputs (tool: node + map-generator/*.cjs) ---
+        @{
+            pattern = "$script:WcContentDir/maps/winter_coliseum.vmap"
+            is_regex = $false
+            kind = "mapgen"
+            tool = "node"
+            generator = "$script:WcMapGenDir/build.cjs"
+            target = "map"
+            obsolete_group = ""
+            compile_inputs = @()
+            immutable_source_inputs = @($script:WcBuildJsInputs)
+        },
+        @{
+            pattern = "$script:WcContentDir/materials/wc_frost/court.tga"
+            is_regex = $false
+            kind = "mapgen"
+            tool = "node"
+            generator = "$script:WcMapGenDir/frost.cjs"
+            target = "map"
+            obsolete_group = ""
+            compile_inputs = @()
+            immutable_source_inputs = $frostSrc
+        },
+        @{
+            pattern = "$script:WcContentDir/materials/wc_frost/court.vmat"
+            is_regex = $false
+            kind = "mapgen"
+            tool = "node"
+            generator = "$script:WcMapGenDir/frost.cjs"
+            target = "map"
+            obsolete_group = ""
+            compile_inputs = @()
+            immutable_source_inputs = $frostSrc
+        },
+        @{
+            pattern = "$script:WcContentDir/materials/overviews/winter_coliseum.tga"
+            is_regex = $false
+            kind = "mapgen"
+            tool = "node"
+            generator = "$script:WcMapGenDir/overview.cjs"
+            target = "map"
+            obsolete_group = ""
+            compile_inputs = @()
+            immutable_source_inputs = $overviewSrc
+        },
+        @{
+            pattern = "$script:WcContentDir/materials/overviews/winter_coliseum.vmat"
+            is_regex = $false
+            kind = "mapgen"
+            tool = "node"
+            generator = "$script:WcMapGenDir/overview.cjs"
+            target = "map"
+            obsolete_group = ""
+            compile_inputs = @()
+            immutable_source_inputs = $overviewSrc
+        },
+        @{
+            pattern = "$script:WcGameDir/resource/overviews/winter_coliseum.txt"
+            is_regex = $false
+            kind = "mapgen"
+            tool = "node"
+            generator = "$script:WcMapGenDir/overview.cjs"
+            target = "map"
+            obsolete_group = ""
+            compile_inputs = @()
+            immutable_source_inputs = $overviewSrc
+        },
+        # --- Workshop Tools compiled outputs (tool: resourcecompiler.exe) ---
+        @{
+            pattern = "$script:WcGameDir/maps/winter_coliseum.vpk"
+            is_regex = $false
+            kind = "compiled"
+            tool = "resourcecompiler.exe"
+            generator = ""
+            target = "map"
+            obsolete_group = ""
+            compile_inputs = @(
+                "$script:WcContentDir/maps/winter_coliseum.vmap",
+                "$script:WcContentDir/materials/wc_frost/court.vmat",
+                "$script:WcContentDir/materials/wc_frost/court.tga"
+            )
+            immutable_source_inputs = $vpkImmutable
+        },
+        @{
+            pattern = "$script:WcGameDir/materials/wc_frost/court.vmat_c"
+            is_regex = $false
+            kind = "compiled"
+            tool = "resourcecompiler.exe"
+            generator = ""
+            target = "map"
+            obsolete_group = ""
+            compile_inputs = @(
+                "$script:WcContentDir/materials/wc_frost/court.vmat",
+                "$script:WcContentDir/materials/wc_frost/court.tga"
+            )
+            immutable_source_inputs = $frostSrc
+        },
+        @{
+            pattern = "^files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/materials/wc_frost/court_tga_[0-9a-f]{8}\.vtex_c$"
+            is_regex = $true
+            kind = "compiled"
+            tool = "resourcecompiler.exe"
+            generator = ""
+            target = "map"
+            obsolete_group = "wc_frost_court_vtex"
+            compile_inputs = @("$script:WcContentDir/materials/wc_frost/court.tga")
+            immutable_source_inputs = $frostSrc
+        },
+        @{
+            pattern = "$script:WcGameDir/materials/overviews/winter_coliseum.vmat_c"
+            is_regex = $false
+            kind = "compiled"
+            tool = "resourcecompiler.exe"
+            generator = ""
+            target = "map"
+            obsolete_group = ""
+            compile_inputs = @(
+                "$script:WcContentDir/materials/overviews/winter_coliseum.vmat",
+                "$script:WcContentDir/materials/overviews/winter_coliseum.tga"
+            )
+            immutable_source_inputs = $overviewSrc
+        },
+        @{
+            pattern = "^files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/materials/overviews/winter_coliseum_tga_[0-9a-f]{8}\.vtex_c$"
+            is_regex = $true
+            kind = "compiled"
+            tool = "resourcecompiler.exe"
+            generator = ""
+            target = "map"
+            obsolete_group = "overview_winter_coliseum_vtex"
+            compile_inputs = @("$script:WcContentDir/materials/overviews/winter_coliseum.tga")
+            immutable_source_inputs = $overviewSrc
+        },
+        @{
+            pattern = "$script:WcGameDir/panorama/layout/custom_game/custom_ui_manifest.vxml_c"
+            is_regex = $false
+            kind = "compiled"
+            tool = "resourcecompiler.exe"
+            generator = ""
+            target = "panorama"
+            obsolete_group = ""
+            compile_inputs = @("$script:WcContentDir/panorama/layout/custom_game/custom_ui_manifest.xml")
+            immutable_source_inputs = @("$script:WcContentDir/panorama/layout/custom_game/custom_ui_manifest.xml")
+        },
+        @{
+            pattern = "$script:WcGameDir/panorama/layout/custom_game/winter.vxml_c"
+            is_regex = $false
+            kind = "compiled"
+            tool = "resourcecompiler.exe"
+            generator = ""
+            target = "panorama"
+            obsolete_group = ""
+            compile_inputs = @("$script:WcContentDir/panorama/layout/custom_game/winter.xml")
+            immutable_source_inputs = @("$script:WcContentDir/panorama/layout/custom_game/winter.xml")
+        },
+        @{
+            pattern = "$script:WcGameDir/panorama/scripts/custom_game/winter.vjs_c"
+            is_regex = $false
+            kind = "compiled"
+            tool = "resourcecompiler.exe"
+            generator = ""
+            target = "panorama"
+            obsolete_group = ""
+            compile_inputs = @("$script:WcContentDir/panorama/scripts/custom_game/winter.js")
+            immutable_source_inputs = @("$script:WcContentDir/panorama/scripts/custom_game/winter.js")
+        },
+        @{
+            pattern = "$script:WcGameDir/panorama/styles/custom_game/winter.vcss_c"
+            is_regex = $false
+            kind = "compiled"
+            tool = "resourcecompiler.exe"
+            generator = ""
+            target = "panorama"
+            obsolete_group = ""
+            compile_inputs = @("$script:WcContentDir/panorama/styles/custom_game/winter.css")
+            immutable_source_inputs = @("$script:WcContentDir/panorama/styles/custom_game/winter.css")
+        }
+    )
+}
+
+function Get-DerivedArtifactRule([string]$RelPath) {
+    $canon = ConvertTo-CanonicalRepoRelPath $RelPath
+    if ($null -eq $canon) { return $null }
+    if (Test-ForbiddenDerivedPath $canon) { return $null }
+    foreach ($rule in (Get-DerivedArtifactCatalog)) {
+        if ([bool]$rule.is_regex) {
+            if ($canon -cmatch [string]$rule.pattern) { return $rule }
+        } else {
+            if ([string]::Equals($canon, [string]$rule.pattern, [System.StringComparison]::Ordinal)) { return $rule }
+        }
+    }
+    return $null
+}
+
+function Test-AllowedDerivedArtifactPath([string]$RelPath) {
+    return ($null -ne (Get-DerivedArtifactRule $RelPath))
+}
+
+function Get-AllImmutableReviewedSourcePaths {
+    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($rule in (Get-DerivedArtifactCatalog)) {
+        foreach ($src in @($rule.immutable_source_inputs)) {
+            [void]$set.Add([string]$src)
+        }
+    }
+    $list = @($set) | Sort-Object
+    return ,$list
+}
+
+function Get-MapGenOutputPaths {
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($rule in (Get-DerivedArtifactCatalog)) {
+        if ($rule.kind -ceq "mapgen") { $out.Add([string]$rule.pattern) }
+    }
+    return ,$out.ToArray()
+}
+
+function Quote-ContractArg([string]$Arg) {
+    if ($null -eq $Arg) { return '""' }
+    if ($Arg.Length -gt 0 -and $Arg -notmatch '[\s"]') { return $Arg }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $bs = 0
+    for ($i = 0; $i -lt $Arg.Length; $i++) {
+        $ch = $Arg[$i]
+        if ($ch -eq '\') {
+            $bs++
+        } elseif ($ch -eq '"') {
+            [void]$sb.Append('\', ($bs * 2) + 1)
+            [void]$sb.Append('"')
+            $bs = 0
+        } else {
+            if ($bs -gt 0) { [void]$sb.Append('\', $bs); $bs = 0 }
+            [void]$sb.Append($ch)
+        }
+    }
+    if ($bs -gt 0) { [void]$sb.Append('\', $bs * 2) }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
+function Invoke-ContractGitCapture([string]$RepoPath, [string[]]$GitArgs, [switch]$NoTrim) {
+    $gitCmd = Get-Command "git" -ErrorAction SilentlyContinue
+    if (-not $gitCmd) {
+        return [ordered]@{ ok = $false; exit_code = -1; output = ""; stderr = "git not found" }
+    }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $gitCmd.Source
+    $allArgs = @("-C", $RepoPath) + $GitArgs
+    $psi.Arguments = ($allArgs | ForEach-Object { Quote-ContractArg ([string]$_) }) -join " "
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    $proc.WaitForExit()
+    $rawOut = $stdoutTask.GetAwaiter().GetResult()
+    $rawErr = $stderrTask.GetAwaiter().GetResult()
+    return [ordered]@{
+        ok = ($proc.ExitCode -eq 0)
+        exit_code = $proc.ExitCode
+        output = if ($NoTrim) { $rawOut } else { $rawOut.Trim() }
+        stderr = $rawErr.Trim()
+    }
+}
+
+function Get-FileSha256Hex([string]$AbsPath) {
+    if (-not (Test-Path -LiteralPath $AbsPath -PathType Leaf)) {
+        throw "File not found for SHA-256: $AbsPath"
+    }
+    return (Get-FileHash -LiteralPath $AbsPath -Algorithm SHA256).Hash.ToUpperInvariant()
+}
+
+function ConvertTo-RepoAbsPath([string]$RepoPath, [string]$CanonRelPath) {
+    $normRoot = [System.IO.Path]::GetFullPath($RepoPath).TrimEnd('\', '/')
+    $full = [System.IO.Path]::GetFullPath((Join-Path $normRoot ($CanonRelPath.Replace('/', '\'))))
+    $prefix = $normRoot + "\"
+    if (-not $full.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "SAFETY VIOLATION: Path escapes repository root: '$CanonRelPath'"
+    }
+    return $full
+}
+
+function Assert-LiveFileMatchesReviewedCommit([string]$RepoPath, [string]$ReviewedCommitSha, [string]$CanonRelPath) {
+    $absPath = ConvertTo-RepoAbsPath $RepoPath $CanonRelPath
+    if (-not (Test-Path -LiteralPath $absPath -PathType Leaf)) {
+        throw "Guard 2 FAILED: Mandatory reviewed source file missing on disk: '$CanonRelPath'"
+    }
+    $blobOidRes = Invoke-ContractGitCapture $RepoPath @("rev-parse", "--verify", "${ReviewedCommitSha}:${CanonRelPath}")
+    if (-not $blobOidRes.ok -or ($blobOidRes.output -cnotmatch '^[0-9a-fA-F]{40}$')) {
+        throw "Guard 2 FAILED: Reviewed source file '$CanonRelPath' does not exist in reviewed commit '$ReviewedCommitSha'."
+    }
+    # Use --path so Git applies the repo's exact .gitattributes clean filter (e.g. * text=auto on Windows CRLF)
+    $workOidRes = Invoke-ContractGitCapture $RepoPath @("hash-object", "--path=$CanonRelPath", "--", $absPath)
+    if (-not $workOidRes.ok -or ($workOidRes.output -cnotmatch '^[0-9a-fA-F]{40}$')) {
+        throw "Guard 2 FAILED: Could not hash live source file '$CanonRelPath': $($workOidRes.stderr)"
+    }
+    if (-not $workOidRes.output.Equals($blobOidRes.output, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Guard 2 FAILED: Reviewed source file '$CanonRelPath' differs from reviewed_commit_sha '$ReviewedCommitSha' (expected blob=$($blobOidRes.output), live=$($workOidRes.output))."
+    }
+}
+
+function Get-GitStatusEntries([string]$RepoPath, [string[]]$ScopePaths, [switch]$IncludeIgnored) {
+    $gitArgs = @("-c", "core.quotepath=false", "status", "--porcelain", "-uall")
+    if ($IncludeIgnored) { $gitArgs += "--ignored" }
+    if ($ScopePaths -and $ScopePaths.Count -gt 0) {
+        $gitArgs += "--"
+        $gitArgs += $ScopePaths
+    }
+    $res = Invoke-ContractGitCapture $RepoPath $gitArgs -NoTrim
+    if (-not $res.ok) {
+        throw "git status failed: $($res.stderr)"
+    }
+    $entries = New-Object System.Collections.Generic.List[object]
+    if ([string]::IsNullOrEmpty($res.output)) { return ,$entries.ToArray() }
+    foreach ($rawLine in ($res.output -split "`r?`n")) {
+        if ($rawLine.Length -lt 4) { continue }
+        $xy = $rawLine.Substring(0, 2)
+        $rest = $rawLine.Substring(3)
+        if ($rest -match '^(.+) -> (.+)$') {
+            $oldP = ConvertTo-CanonicalRepoRelPath $Matches[1]
+            $newP = ConvertTo-CanonicalRepoRelPath $Matches[2]
+            if ($null -eq $oldP -or $null -eq $newP) {
+                throw "Guard 2 FAILED: Invalid renamed path in git status: '$rawLine'"
+            }
+            $entries.Add(@{ code = $xy; status = "D"; path = $oldP; raw = $rawLine })
+            $entries.Add(@{ code = $xy; status = "A"; path = $newP; raw = $rawLine })
+        } else {
+            $cp = ConvertTo-CanonicalRepoRelPath $rest
+            if ($null -eq $cp) {
+                throw "Guard 2 FAILED: Invalid path in git status: '$rawLine'"
+            }
+            $st = if ($xy -ceq "??") { "U" }
+                  elseif ($xy -ceq "!!") { "I" }
+                  elseif ($xy.Contains("D")) { "D" }
+                  else { "M" }
+            $entries.Add(@{ code = $xy; status = $st; path = $cp; raw = $rawLine })
+        }
+    }
+    return ,$entries.ToArray()
+}
+
+function Get-GitDiffNameStatusEntries([string]$RepoPath, [string]$FromSha, [string]$ToRef, [string[]]$ScopePaths) {
+    $gitArgs = @("-c", "core.quotepath=false", "diff", "--name-status", "${FromSha}..${ToRef}")
+    if ($ScopePaths -and $ScopePaths.Count -gt 0) {
+        $gitArgs += "--"
+        $gitArgs += $ScopePaths
+    }
+    $res = Invoke-ContractGitCapture $RepoPath $gitArgs -NoTrim
+    if (-not $res.ok) {
+        throw "git diff --name-status failed: $($res.stderr)"
+    }
+    $entries = New-Object System.Collections.Generic.List[object]
+    if ([string]::IsNullOrEmpty($res.output)) { return ,$entries.ToArray() }
+    foreach ($rawLine in ($res.output -split "`r?`n")) {
+        if ([string]::IsNullOrWhiteSpace($rawLine)) { continue }
+        $cols = $rawLine -split "`t"
+        if ($cols.Count -lt 2) {
+            throw "Guard 2 FAILED: Unexpected git diff line: '$rawLine'"
+        }
+        $code = $cols[0]
+        if (($code.StartsWith("R") -or $code.StartsWith("C")) -and $cols.Count -ge 3) {
+            $oldP = ConvertTo-CanonicalRepoRelPath $cols[1]
+            $newP = ConvertTo-CanonicalRepoRelPath $cols[2]
+            if ($null -eq $oldP -or $null -eq $newP) {
+                throw "Guard 2 FAILED: Invalid renamed/copied path in git diff: '$rawLine'"
+            }
+            if ($code.StartsWith("R")) {
+                $entries.Add(@{ code = $code; status = "D"; path = $oldP; raw = $rawLine })
+            }
+            $entries.Add(@{ code = $code; status = "A"; path = $newP; raw = $rawLine })
+        } else {
+            $cp = ConvertTo-CanonicalRepoRelPath $cols[1]
+            if ($null -eq $cp) {
+                throw "Guard 2 FAILED: Invalid path in git diff: '$rawLine'"
+            }
+            $st = if ($code -ceq "D") { "D" } elseif ($code -ceq "A") { "A" } else { "M" }
+            $entries.Add(@{ code = $code; status = $st; path = $cp; raw = $rawLine })
+        }
+    }
+    return ,$entries.ToArray()
+}
+
+function Read-AndValidateBuildManifest(
+    [string]$ManifestPath,
+    [string]$ExpectedReqId,
+    [string]$ExpectedReviewedCommitSha,
+    [string]$ExpectedReviewedTreeSha
+) {
+    if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+        throw "Guard 2 FAILED: Build manifest file not found: $ManifestPath"
+    }
+    $raw = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        throw "Guard 2 FAILED: Build manifest is empty: $ManifestPath"
+    }
+    $obj = $null
+    try {
+        $obj = $raw | ConvertFrom-Json
+    } catch {
+        throw "Guard 2 FAILED: Build manifest is not valid JSON ($ManifestPath): $($_.Exception.Message)"
+    }
+    if ($null -eq $obj) {
+        throw "Guard 2 FAILED: Build manifest parsed to null: $ManifestPath"
+    }
+
+    foreach ($prop in $obj.PSObject.Properties) {
+        if ($script:WcAllowedBuildManifestKeys -notcontains $prop.Name) {
+            throw "Guard 2 FAILED: SECURITY VIOLATION: Disallowed/unknown key '$($prop.Name)' in build manifest JSON."
+        }
+    }
+
+    if (-not (Test-ContractHasProperty $obj "schema_version") -or [int]$obj.schema_version -ne 1) {
+        throw "Guard 2 FAILED: Build manifest schema_version must be 1."
+    }
+
+    $mReqId = if (Test-ContractHasProperty $obj "req_id") { [string]$obj.req_id } else { "" }
+    if ([string]::IsNullOrWhiteSpace($mReqId) -or $mReqId.Contains("..") -or ($mReqId -cnotmatch '^[a-zA-Z0-9._-]+$')) {
+        throw "Guard 2 FAILED: Build manifest req_id '$mReqId' is invalid."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedReqId) -and $mReqId -cne $ExpectedReqId) {
+        throw "Guard 2 FAILED: Build manifest req_id '$mReqId' does not match expected '$ExpectedReqId'."
+    }
+
+    $mCommit = if (Test-ContractHasProperty $obj "reviewed_commit_sha") { [string]$obj.reviewed_commit_sha } else { "" }
+    $mTree = if (Test-ContractHasProperty $obj "reviewed_tree_sha") { [string]$obj.reviewed_tree_sha } else { "" }
+    if ($mCommit -cnotmatch '^[0-9a-fA-F]{40}$' -or $mTree -cnotmatch '^[0-9a-fA-F]{40}$') {
+        throw "Guard 2 FAILED: Build manifest reviewed_commit_sha/reviewed_tree_sha format invalid."
+    }
+    if (-not $mCommit.Equals($ExpectedReviewedCommitSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Guard 2 FAILED: Build manifest reviewed_commit_sha '$mCommit' does not match review '$ExpectedReviewedCommitSha'."
+    }
+    if (-not $mTree.Equals($ExpectedReviewedTreeSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Guard 2 FAILED: Build manifest reviewed_tree_sha '$mTree' does not match review '$ExpectedReviewedTreeSha'."
+    }
+
+    $mProfile = if (Test-ContractHasProperty $obj "geometry_profile") { [string]$obj.geometry_profile } else { "" }
+    if ($script:WcAllowedGeometryProfiles -notcontains $mProfile) {
+        throw "Guard 2 FAILED: Build manifest geometry_profile '$mProfile' is invalid (allowed: $($script:WcAllowedGeometryProfiles -join ', '))."
+    }
+
+    # Strict verification_results validation
+    if (-not (Test-ContractHasProperty $obj "verification_results") -or $null -eq $obj.verification_results) {
+        throw "Guard 2 FAILED: Build manifest missing verification_results object."
+    }
+    $vr = $obj.verification_results
+    foreach ($vrKey in @("pre_source_check", "post_source_check", "vmap_geometry")) {
+        $vrVal = if (Test-ContractHasProperty $vr $vrKey) { [string]$vr.$vrKey } else { "" }
+        if ($vrVal -cne "PASS") {
+            throw "Guard 2 FAILED: Build manifest verification_results.$vrKey is '$vrVal' (must be 'PASS')."
+        }
+    }
+    if (-not (Test-ContractHasProperty $vr "compile_exit_codes") -or $null -eq $vr.compile_exit_codes) {
+        throw "Guard 2 FAILED: Build manifest missing verification_results.compile_exit_codes."
+    }
+
+    # Parse source_hashes dictionary
+    if (-not (Test-ContractHasProperty $obj "source_hashes") -or $null -eq $obj.source_hashes) {
+        throw "Guard 2 FAILED: Build manifest missing source_hashes object."
+    }
+    $sourceHashes = @{}
+    foreach ($sp in $obj.source_hashes.PSObject.Properties) {
+        $canonSrc = ConvertTo-CanonicalRepoRelPath $sp.Name
+        $sha = [string]$sp.Value
+        if ($null -eq $canonSrc) {
+            throw "Guard 2 FAILED: Invalid source_hashes path '$($sp.Name)'."
+        }
+        if ($sha -cnotmatch '^[0-9a-fA-F]{64}$') {
+            throw "Guard 2 FAILED: Invalid SHA-256 for source '$canonSrc': '$sha'."
+        }
+        $sourceHashes[$canonSrc] = $sha.ToUpperInvariant()
+    }
+
+    # Parse allowed_outputs array
+    if (-not (Test-ContractHasProperty $obj "allowed_outputs") -or $null -eq $obj.allowed_outputs) {
+        throw "Guard 2 FAILED: Build manifest missing allowed_outputs array."
+    }
+    $allowedOutputs = New-Object System.Collections.Generic.List[string]
+    $allowedOutSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($rawOut in @($obj.allowed_outputs)) {
+        if (-not ($rawOut -is [string])) {
+            throw "Guard 2 FAILED: Build manifest allowed_outputs entries must be strings."
+        }
+        $canonOut = ConvertTo-CanonicalRepoRelPath ([string]$rawOut)
+        if ($null -eq $canonOut) {
+            throw "Guard 2 FAILED: Invalid allowed_outputs path '$rawOut'."
+        }
+        if (-not (Test-AllowedDerivedArtifactPath $canonOut)) {
+            throw "Guard 2 FAILED: Disallowed derived output path in manifest allowed_outputs: '$canonOut'."
+        }
+        if (-not $allowedOutSet.Add($canonOut)) {
+            throw "Guard 2 FAILED: Duplicate path in manifest allowed_outputs: '$canonOut'."
+        }
+        $allowedOutputs.Add($canonOut)
+    }
+    if ($allowedOutputs.Count -eq 0) {
+        throw "Guard 2 FAILED: Build manifest allowed_outputs cannot be empty."
+    }
+
+    # Parse output_hashes dictionary (must match allowed_outputs 1-to-1)
+    if (-not (Test-ContractHasProperty $obj "output_hashes") -or $null -eq $obj.output_hashes) {
+        throw "Guard 2 FAILED: Build manifest missing output_hashes object."
+    }
+    $outputHashes = @{}
+    foreach ($op in $obj.output_hashes.PSObject.Properties) {
+        $canonOutKey = ConvertTo-CanonicalRepoRelPath $op.Name
+        $sha = [string]$op.Value
+        if ($null -eq $canonOutKey) {
+            throw "Guard 2 FAILED: Invalid output_hashes path '$($op.Name)'."
+        }
+        if (-not (Test-AllowedDerivedArtifactPath $canonOutKey)) {
+            throw "Guard 2 FAILED: Disallowed derived output path in manifest output_hashes: '$canonOutKey'."
+        }
+        if (-not $allowedOutSet.Contains($canonOutKey)) {
+            throw "Guard 2 FAILED: output_hashes contains '$canonOutKey' which is not declared in allowed_outputs."
+        }
+        if ($sha -cnotmatch '^[0-9a-fA-F]{64}$') {
+            throw "Guard 2 FAILED: Invalid SHA-256 for output '$canonOutKey': '$sha'."
+        }
+        $outputHashes[$canonOutKey] = $sha.ToUpperInvariant()
+    }
+    foreach ($ao in $allowedOutputs) {
+        if (-not $outputHashes.ContainsKey($ao)) {
+            throw "Guard 2 FAILED: allowed_outputs entry '$ao' is missing from output_hashes."
+        }
+    }
+
+    # Parse optional deleted_obsolete_outputs (strictly obsolete 8-hex .vtex_c with replacement in same group)
+    $deletedObsolete = New-Object System.Collections.Generic.List[string]
+    $deletedObsoleteSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    if ((Test-ContractHasProperty $obj "deleted_obsolete_outputs") -and $null -ne $obj.deleted_obsolete_outputs) {
+        foreach ($rawDel in @($obj.deleted_obsolete_outputs)) {
+            if (-not ($rawDel -is [string])) {
+                throw "Guard 2 FAILED: deleted_obsolete_outputs entries must be strings."
+            }
+            $canonDel = ConvertTo-CanonicalRepoRelPath ([string]$rawDel)
+            if ($null -eq $canonDel) {
+                throw "Guard 2 FAILED: Invalid deleted_obsolete_outputs path '$rawDel'."
+            }
+            $delRule = Get-DerivedArtifactRule $canonDel
+            if ($null -eq $delRule -or [string]::IsNullOrWhiteSpace([string]$delRule.obsolete_group)) {
+                throw "Guard 2 FAILED: Only obsolete content-hashed .vtex_c files may appear in deleted_obsolete_outputs; rejected '$canonDel'."
+            }
+            $hasReplacement = $false
+            foreach ($ao in $allowedOutputs) {
+                $aoRule = Get-DerivedArtifactRule $ao
+                if ($null -ne $aoRule -and ([string]$aoRule.obsolete_group -ceq [string]$delRule.obsolete_group) -and ($ao -cne $canonDel)) {
+                    $hasReplacement = $true
+                    break
+                }
+            }
+            if (-not $hasReplacement) {
+                throw "Guard 2 FAILED: Obsolete output '$canonDel' has no replacement in group '$($delRule.obsolete_group)' inside allowed_outputs."
+            }
+            if ($deletedObsoleteSet.Add($canonDel)) {
+                $deletedObsolete.Add($canonDel)
+            }
+        }
+    }
+
+    # Validate required metadata fields exist with right types
+    if (-not (Test-ContractHasProperty $obj "commands") -or $null -eq $obj.commands) {
+        throw "Guard 2 FAILED: Build manifest missing commands array."
+    }
+    foreach ($cmd in @($obj.commands)) {
+        if (-not ($cmd -is [string])) {
+            throw "Guard 2 FAILED: Build manifest commands entries must be strings."
+        }
+    }
+    if (-not (Test-ContractHasProperty $obj "tool_versions") -or $null -eq $obj.tool_versions) {
+        throw "Guard 2 FAILED: Build manifest missing tool_versions object."
+    }
+    $diffList = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-ContractHasProperty $obj "diff_from_reviewed_tree") -or $null -eq $obj.diff_from_reviewed_tree) {
+        throw "Guard 2 FAILED: Build manifest missing diff_from_reviewed_tree array."
+    }
+    foreach ($dp in @($obj.diff_from_reviewed_tree)) {
+        if (-not ($dp -is [string])) {
+            throw "Guard 2 FAILED: Build manifest diff_from_reviewed_tree entries must be strings."
+        }
+        $canonDp = ConvertTo-CanonicalRepoRelPath ([string]$dp)
+        if ($null -eq $canonDp) {
+            throw "Guard 2 FAILED: Invalid path in diff_from_reviewed_tree: '$dp'."
+        }
+        if (-not $allowedOutSet.Contains($canonDp) -and -not $deletedObsoleteSet.Contains($canonDp)) {
+            throw "Guard 2 FAILED: diff_from_reviewed_tree contains undeclared path '$canonDp'."
+        }
+        $diffList.Add($canonDp)
+    }
+    $createdUtc = if (Test-ContractHasProperty $obj "created_utc") { [string]$obj.created_utc } else { "" }
+    if ([string]::IsNullOrWhiteSpace($createdUtc)) {
+        throw "Guard 2 FAILED: Build manifest missing created_utc."
+    }
+
+    return @{
+        req_id = $mReqId
+        reviewed_commit_sha = $mCommit.ToLowerInvariant()
+        reviewed_tree_sha = $mTree.ToLowerInvariant()
+        geometry_profile = $mProfile
+        source_hashes = $sourceHashes
+        allowed_outputs = @($allowedOutputs.ToArray())
+        allowed_output_set = $allowedOutSet
+        output_hashes = $outputHashes
+        deleted_obsolete_outputs = @($deletedObsolete.ToArray())
+        deleted_obsolete_set = $deletedObsoleteSet
+        diff_from_reviewed_tree = @($diffList.ToArray())
+        created_utc = $createdUtc
+    }
+}
+
+function Assert-CleanTreeWithProvenance(
+    [string]$RepoPath,
+    [string[]]$AllowedDirtyPaths
+) {
+    $allowedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($ap in @($AllowedDirtyPaths)) {
+        if (-not [string]::IsNullOrWhiteSpace($ap)) { [void]$allowedSet.Add($ap) }
+    }
+    $statusEntries = Get-GitStatusEntries -RepoPath $RepoPath -ScopePaths @()
+    $bad = New-Object System.Collections.Generic.List[string]
+    foreach ($entry in $statusEntries) {
+        $p = [string]$entry.path
+        if ($p.StartsWith("handoff/results/", [System.StringComparison]::Ordinal)) { continue }
+        if ($p -cmatch '^handoff/builds/[a-zA-Z0-9._-]+\.build\.json$') { continue }
+        if ($allowedSet.Contains($p)) { continue }
+        $bad.Add("$($entry.code) $p")
+    }
+    if ($bad.Count -gt 0) {
+        throw "Guard 1 FAILED: Working tree contains unapproved uncommitted change(s):`n$($bad -join "`n")"
+    }
+}
+
+function Assert-Guard2WithProvenance(
+    [string]$RepoPath,
+    [string]$ReviewedCommitSha,
+    [string]$ReviewedTreeSha,
+    [string]$ExpectedReqId,
+    [string]$BuildManifestPath
+) {
+    $gameScope = "$script:WcAddonBase/"
+
+    # Case A: Strict original check (no build manifest supplied)
+    if ([string]::IsNullOrWhiteSpace($BuildManifestPath)) {
+        $diffEntries = Get-GitDiffNameStatusEntries -RepoPath $RepoPath -FromSha $ReviewedCommitSha -ToRef "HEAD" -ScopePaths @($gameScope, "tools/", ".gitattributes")
+        if ($diffEntries.Count -gt 0) {
+            $lines = @($diffEntries | ForEach-Object { $_.raw }) -join "`n"
+            throw "Guard 2 FAILED: Game or tools/ files changed after reviewed_commit_sha '$ReviewedCommitSha':`n$lines"
+        }
+        $dirtyGame = Get-GitStatusEntries -RepoPath $RepoPath -ScopePaths @($gameScope) -IncludeIgnored
+        if ($dirtyGame.Count -gt 0) {
+            $lines = @($dirtyGame | ForEach-Object { $_.raw }) -join "`n"
+            throw "Guard 2 FAILED: Uncommitted or gitignored files exist in '$gameScope' relative to reviewed commit:`n$lines"
+        }
+        $dirtyTools = Get-GitStatusEntries -RepoPath $RepoPath -ScopePaths @("tools/", ".gitattributes") -IncludeIgnored
+        if ($dirtyTools.Count -gt 0) {
+            $lines = @($dirtyTools | ForEach-Object { $_.raw }) -join "`n"
+            throw "Guard 2 FAILED: Uncommitted modifications exist in 'tools/' relative to reviewed commit:`n$lines"
+        }
+        return @{
+            provenance_used = $false
+            geometry_profile = ""
+            allowed_dirty_paths = @()
+            manifest = $null
+        }
+    }
+
+    # Case B: Hardened Guard 2 with controlled derived-artifact provenance manifest
+    $manifest = Read-AndValidateBuildManifest -ManifestPath $BuildManifestPath `
+        -ExpectedReqId $ExpectedReqId `
+        -ExpectedReviewedCommitSha $ReviewedCommitSha `
+        -ExpectedReviewedTreeSha $ReviewedTreeSha
+
+    # 1. tools/ and .gitattributes must have ZERO diffs and ZERO uncommitted/ignored modifications
+    $toolsDiff = Get-GitDiffNameStatusEntries -RepoPath $RepoPath -FromSha $ReviewedCommitSha -ToRef "HEAD" -ScopePaths @("tools/", ".gitattributes")
+    if ($toolsDiff.Count -gt 0) {
+        $lines = @($toolsDiff | ForEach-Object { $_.raw }) -join "`n"
+        throw "Guard 2 FAILED: 'tools/' or '.gitattributes' changed after reviewed_commit_sha '$ReviewedCommitSha':`n$lines"
+    }
+    $toolsDirty = Get-GitStatusEntries -RepoPath $RepoPath -ScopePaths @("tools/", ".gitattributes") -IncludeIgnored
+    if ($toolsDirty.Count -gt 0) {
+        $lines = @($toolsDirty | ForEach-Object { $_.raw }) -join "`n"
+        throw "Guard 2 FAILED: Uncommitted or gitignored modifications exist in 'tools/' or '.gitattributes':`n$lines"
+    }
+
+    # 2. Compute all mandatory reviewed source anchors for declared outputs
+    $mandatorySources = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($outRel in $manifest.allowed_outputs) {
+        $rule = Get-DerivedArtifactRule $outRel
+        if ($null -eq $rule) {
+            throw "Guard 2 FAILED: Disallowed output path '$outRel'."
+        }
+        foreach ($immSrc in @($rule.immutable_source_inputs)) {
+            [void]$mandatorySources.Add([string]$immSrc)
+        }
+        foreach ($cmpIn in @($rule.compile_inputs)) {
+            $cmpInStr = [string]$cmpIn
+            if (-not $manifest.allowed_output_set.Contains($cmpInStr)) {
+                [void]$mandatorySources.Add($cmpInStr)
+            }
+        }
+    }
+
+    foreach ($ms in $mandatorySources) {
+        if (-not $manifest.source_hashes.ContainsKey($ms)) {
+            throw "Guard 2 FAILED: Mandatory reviewed source anchor '$ms' is missing from manifest.source_hashes."
+        }
+    }
+
+    # 3. Verify EVERY source_hashes entry matches BOTH reviewed_commit_sha blob AND live disk SHA-256
+    foreach ($srcRel in $manifest.source_hashes.Keys) {
+        if ($manifest.allowed_output_set.Contains($srcRel)) {
+            throw "Guard 2 FAILED: Path '$srcRel' cannot appear in both source_hashes and allowed_outputs."
+        }
+        Assert-LiveFileMatchesReviewedCommit -RepoPath $RepoPath -ReviewedCommitSha $ReviewedCommitSha -CanonRelPath $srcRel
+        $absSrc = ConvertTo-RepoAbsPath $RepoPath $srcRel
+        $liveSha = Get-FileSha256Hex $absSrc
+        $expSha = [string]$manifest.source_hashes[$srcRel]
+        if (-not $liveSha.Equals($expSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Guard 2 FAILED: Reviewed source SHA-256 mismatch for '$srcRel' (manifest=$expSha, live=$liveSha)."
+        }
+    }
+
+    # 4. Inspect ALL committed-after-review AND uncommitted/untracked/gitignored changes under files-mentioned-by-the-user-dota/
+    $changedMap = @{}
+    $diffGame = Get-GitDiffNameStatusEntries -RepoPath $RepoPath -FromSha $ReviewedCommitSha -ToRef "HEAD" -ScopePaths @($gameScope)
+    foreach ($de in $diffGame) {
+        $changedMap[$de.path] = $de.status
+    }
+    $dirtyGame = Get-GitStatusEntries -RepoPath $RepoPath -ScopePaths @($gameScope) -IncludeIgnored
+    foreach ($se in $dirtyGame) {
+        $changedMap[$se.path] = $se.status
+    }
+
+    # Validate every single changed/added/deleted/untracked/gitignored entry
+    foreach ($chgPath in ($changedMap.Keys | Sort-Object)) {
+        $chgStatus = $changedMap[$chgPath]
+        $absChg = ConvertTo-RepoAbsPath $RepoPath $chgPath
+        if ($chgStatus -ceq "D") {
+            if (-not $manifest.deleted_obsolete_set.Contains($chgPath)) {
+                throw "Guard 2 FAILED: Deleted file '$chgPath' is not listed in manifest.deleted_obsolete_outputs."
+            }
+            if (Test-Path -LiteralPath $absChg) {
+                throw "Guard 2 FAILED: Obsolete output '$chgPath' marked deleted still exists on disk."
+            }
+            continue
+        }
+        if (-not (Test-AllowedDerivedArtifactPath $chgPath)) {
+            throw "Guard 2 FAILED: Non-whitelisted file modified/added/untracked in '$gameScope' (status=$chgStatus): '$chgPath'"
+        }
+        if (-not $manifest.allowed_output_set.Contains($chgPath)) {
+            throw "Guard 2 FAILED: Derived file '$chgPath' changed/appeared on disk but is NOT declared in manifest.allowed_outputs."
+        }
+        if (-not (Test-Path -LiteralPath $absChg -PathType Leaf)) {
+            throw "Guard 2 FAILED: Changed declared output '$chgPath' is missing on disk."
+        }
+        $liveChgSha = Get-FileSha256Hex $absChg
+        $expChgSha = [string]$manifest.output_hashes[$chgPath]
+        if (-not $liveChgSha.Equals($expChgSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Guard 2 FAILED: Post-manifest tampering detected for '$chgPath' (manifest=$expChgSha, live=$liveChgSha)."
+        }
+    }
+
+    # 5. Verify EVERY declared allowed output exists on disk & matches manifest.output_hashes byte-for-byte
+    foreach ($ao in $manifest.allowed_outputs) {
+        $absAo = ConvertTo-RepoAbsPath $RepoPath $ao
+        if (-not (Test-Path -LiteralPath $absAo -PathType Leaf)) {
+            throw "Guard 2 FAILED: Mandatory declared output artifact is missing on disk: '$ao'."
+        }
+        $liveAoSha = Get-FileSha256Hex $absAo
+        $expAoSha = [string]$manifest.output_hashes[$ao]
+        if (-not $liveAoSha.Equals($expAoSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Guard 2 FAILED: SHA-256 mismatch for declared output '$ao' (manifest=$expAoSha, live=$liveAoSha)."
+        }
+    }
+
+    # 6. Verify every deleted_obsolete_outputs entry is absent on disk
+    foreach ($delPath in $manifest.deleted_obsolete_outputs) {
+        $absDel = ConvertTo-RepoAbsPath $RepoPath $delPath
+        if (Test-Path -LiteralPath $absDel) {
+            throw "Guard 2 FAILED: Obsolete output '$delPath' listed in deleted_obsolete_outputs still exists on disk."
+        }
+    }
+
+    # 7. Re-run deterministic VMAP geometry verifier on live winter_coliseum.vmap
+    $verifierScript = Join-Path $PSScriptRoot "verify_vmap_geometry.ps1"
+    if (-not (Test-Path -LiteralPath $verifierScript -PathType Leaf)) {
+        throw "Guard 2 FAILED: Geometry verifier script missing: $verifierScript"
+    }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $verOutput = & $verifierScript -RepoRoot $RepoPath -ExpectedProfile $manifest.geometry_profile 2>&1
+    $verExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($null -eq $verExit -or $verExit -ne 0) {
+        $verText = ($verOutput | ForEach-Object { [string]$_ }) -join "`n"
+        throw "Guard 2 FAILED: Live VMAP geometry check failed for profile '$($manifest.geometry_profile)':`n$verText"
+    }
+
+    $allowedDirty = New-Object System.Collections.Generic.List[string]
+    foreach ($ao in $manifest.allowed_outputs) { $allowedDirty.Add($ao) }
+    foreach ($dp in $manifest.deleted_obsolete_outputs) { $allowedDirty.Add($dp) }
+
+    return @{
+        provenance_used = $true
+        geometry_profile = $manifest.geometry_profile
+        allowed_dirty_paths = @($allowedDirty.ToArray())
+        manifest = $manifest
+    }
+}

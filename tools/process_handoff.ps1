@@ -21,6 +21,9 @@
     Alternative to -RequestFile: resolves <RepoRoot>\handoff\requests\<ReqId>.json.
 .PARAMETER ReviewFile
     Optional override for review JSON path. Defaults to <RepoRoot>\handoff\reviews\<req_id>.json.
+.PARAMETER BuildManifest
+    Optional path to handoff/builds/<req_id>.build.json proving unmodified reviewed
+    sources and whitelisted derived-artifact provenance for Guard 2.
 .PARAMETER DotaRoot
     Passed to tools/install_local.ps1.
 .PARAMETER BackupDir
@@ -42,6 +45,7 @@ param(
     [string]$RequestFile = "",
     [string]$ReqId = "",
     [string]$ReviewFile = "",
+    [string]$BuildManifest = "",
     [string]$DotaRoot = "",
     [Alias("BackupRoot")][string]$BackupDir = "",
     [string]$RepoRoot = "",
@@ -54,6 +58,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+. (Join-Path $PSScriptRoot "local_build_contract.ps1")
 
 $AllowedRequestKeys = @(
     "schema_version",
@@ -324,6 +330,11 @@ if ([string]::IsNullOrWhiteSpace($ResultFile)) {
     $resolvedResultFile = [System.IO.Path]::GetFullPath($ResultFile)
 }
 
+$resolvedBuildManifest = ""
+if (-not [string]::IsNullOrWhiteSpace($BuildManifest)) {
+    $resolvedBuildManifest = [System.IO.Path]::GetFullPath($BuildManifest)
+}
+
 Write-Output "=== Winter Coop Declarative Handoff Processor ==="
 Write-Output "[INFO] req_id          : $reqIdVal"
 Write-Output "[INFO] branch          : $branchVal"
@@ -332,6 +343,9 @@ Write-Output "[INFO] include_content : $includeContentBool"
 Write-Output "[INFO] vmap_changed    : $vmapChangedBool"
 Write-Output "[INFO] RequestFile     : $resolvedRequestFile"
 Write-Output "[INFO] ReviewFile      : $resolvedReviewFile"
+if ($resolvedBuildManifest) {
+    Write-Output "[INFO] BuildManifest   : $resolvedBuildManifest"
+}
 if ($l3TaskList.Count -gt 0) {
     Write-Output "[INFO] Declarative l3_tasks (NOT executed): $($l3TaskList -join ', ')"
 }
@@ -391,12 +405,6 @@ if (-not $curBranchRes.ok -or $curBranchRes.output -eq "HEAD" -or $curBranchRes.
     exit 1
 }
 
-$statusRes = Invoke-GitCapture $resolvedRepoRoot @("status", "--porcelain", "--", ".", ":!handoff/results/")
-if (-not $statusRes.ok -or -not [string]::IsNullOrWhiteSpace($statusRes.output)) {
-    Write-Output "[FAIL] Guard 1 FAILED: Working tree is dirty (excluding handoff/results/). Commit or clean before processing handoff."
-    exit 1
-}
-
 if (-not $SkipOriginCheck) {
     $remoteRef = "refs/remotes/origin/$branchVal"
     $refRes = Invoke-GitCapture $resolvedRepoRoot @("rev-parse", "--verify", $remoteRef)
@@ -425,20 +433,38 @@ if (-not $ancCheck.ok) {
     exit 1
 }
 
-# Immutability proof: NO game or tools/ changes allowed after reviewed_commit_sha, and NO gitignored files in game scope!
-$immutDiff = Invoke-GitCapture $resolvedRepoRoot @("diff", "--name-only", "${reviewedCommitSha}..HEAD", "--", $GameScopePath, "tools/")
-if (-not $immutDiff.ok -or -not [string]::IsNullOrWhiteSpace($immutDiff.output)) {
-    Write-Output "[FAIL] Guard 2 FAILED: Immutability broken — files under '$GameScopePath' or 'tools/' changed after $reviewedCommitSha!"
-    if ($immutDiff.output) { Write-Output $immutDiff.output }
+# Immutability proof: Case A strict empty diff; Case B hardened derived-artifact provenance manifest.
+$guard2Res = $null
+try {
+    $guard2Res = Assert-Guard2WithProvenance `
+        -RepoPath $resolvedRepoRoot `
+        -ReviewedCommitSha ($reviewedCommitSha.ToLowerInvariant()) `
+        -ReviewedTreeSha ($reviewedTreeSha.ToLowerInvariant()) `
+        -ExpectedReqId $reqIdVal `
+        -BuildManifestPath $resolvedBuildManifest
+} catch {
+    Write-Output "[FAIL] $($_.Exception.Message)"
     exit 1
 }
-$ignoredGame = Invoke-GitCapture $resolvedRepoRoot @("status", "--ignored", "--porcelain", "--", $GameScopePath)
-if (-not $ignoredGame.ok -or -not [string]::IsNullOrWhiteSpace($ignoredGame.output)) {
-    Write-Output "[FAIL] Guard 2 FAILED: Uncommitted or gitignored files exist under '$GameScopePath'!"
-    if ($ignoredGame.output) { Write-Output $ignoredGame.output }
-    exit 1
+
+# Guard 1 clean-tree check: with -BuildManifest, allow ONLY handoff/results/, handoff/builds/*.build.json,
+# and the exact manifest-verified derived outputs/obsolete deletions (every other dirty file is still rejected!).
+if ([string]::IsNullOrWhiteSpace($resolvedBuildManifest)) {
+    $statusRes = Invoke-GitCapture $resolvedRepoRoot @("status", "--porcelain", "--", ".", ":!handoff/results/")
+    if (-not $statusRes.ok -or -not [string]::IsNullOrWhiteSpace($statusRes.output)) {
+        Write-Output "[FAIL] Guard 1 FAILED: Working tree is dirty (excluding handoff/results/). Commit or clean before processing handoff."
+        exit 1
+    }
+    Write-Output "[INFO] Immutability verified: git diff ${reviewedCommitSha}..HEAD -- $GameScopePath tools/ is EMPTY and no ignored files exist in game scope."
+} else {
+    try {
+        Assert-CleanTreeWithProvenance -RepoPath $resolvedRepoRoot -AllowedDirtyPaths $guard2Res.allowed_dirty_paths
+    } catch {
+        Write-Output "[FAIL] $($_.Exception.Message)"
+        exit 1
+    }
+    Write-Output "[INFO] Guard 2 provenance verified: profile=$($guard2Res.geometry_profile), sources=$($guard2Res.manifest.source_hashes.Count), allowed_outputs=$($guard2Res.manifest.allowed_outputs.Count)."
 }
-Write-Output "[INFO] Immutability verified: git diff ${reviewedCommitSha}..HEAD -- $GameScopePath tools/ is EMPTY and no ignored files exist in game scope."
 
 if ($reviewFamily -eq "SAME_FAMILY_FALLBACK") {
     Write-Output "[WARN] =================================================================="
@@ -486,6 +512,7 @@ $installParams = @{
     RequireVerified = $true
     RequestId = $reqIdVal
 }
+if (-not [string]::IsNullOrWhiteSpace($resolvedBuildManifest)) { $installParams["BuildManifest"] = $resolvedBuildManifest }
 if (-not [string]::IsNullOrWhiteSpace($DotaRoot)) { $installParams["DotaRoot"] = $DotaRoot }
 if (-not [string]::IsNullOrWhiteSpace($BackupDir)) { $installParams["BackupDir"] = $BackupDir }
 if ($includeContentBool) { $installParams["IncludeContent"] = $true }
