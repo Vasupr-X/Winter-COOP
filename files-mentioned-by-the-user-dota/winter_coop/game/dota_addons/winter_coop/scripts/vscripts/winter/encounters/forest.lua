@@ -41,8 +41,9 @@ local Forest={
   assets={
    units={"npc_winter_pinecone","npc_winter_mushroom","npc_winter_hoodwink"},
    particles={
-    pineconeProj="particles/neutral_fx/pine_cone_seed_shot.vpcf",
-    pineconeFallback="particles/units/heroes/hero_hoodwink/hoodwink_acorn_shot_tracking.vpcf",
+    -- Patch-7052 VPK paths verified by Coordinator; exact CP/visual layout remains L3-unverified.
+    pineconeProj="particles/neutral_fx/pine_cone_seed_shot_tracking.vpcf",
+    pineconeImpact="particles/neutral_fx/pine_cone_seed_shot.vpcf",
     rotCloud="particles/units/heroes/hero_pudge/pudge_rot.vpcf",
     acornProj="particles/units/heroes/hero_hoodwink/hoodwink_acorn_shot_tracking.vpcf",
     healBurst="particles/generic_gameplay/generic_lifesteal.vpcf",
@@ -60,10 +61,64 @@ local Forest={
    },
   },
  },
- runtime={timers={},hoodNext={},eventTokens={}},
+ runtime={timers={},activeClouds={},activeProjectiles={},hoodNext={},eventTokens={}},
 }
 
 local C=Forest.cfg
+local SESSION="forest"
+
+local function cleanupCloud(rec,reason)
+ if not rec or rec.cleaned then return false end
+ rec.cleaned=true
+ rec.cleanReason=reason or "cleanup"
+ Forest.runtime.activeClouds[rec]=nil
+ if rec.cancel then pcall(rec.cancel) rec.cancel=nil end
+ -- Stop looping rot sound BEFORE removing soundHost so StopSoundOn receives a live entity handle.
+ if rec.soundRec then
+  E.stopTrackedSound(rec.soundRec)
+  rec.soundRec=nil
+ elseif rec.soundHost then
+  E.stopSound(C.assets.sounds.rotLoop,rec.soundHost)
+ end
+ if rec.fx then E.cutParticle(rec.fx,true) rec.fx=nil end
+ local EM=rec.manager or E.getEM()
+ if rec.hzId and EM and EM.objects then
+  EM:removeHazard(rec.hzId,reason or "cloud_expired")
+  rec.hzId=nil
+ end
+ if rec.ownsHost and E.isValid(rec.soundHost) and UTIL_Remove then
+  pcall(UTIL_Remove,rec.soundHost)
+ end
+ rec.soundHost=nil
+ return true
+end
+
+local function cleanupProjectile(projRec)
+ if not projRec or projRec.cleaned then return false end
+ projRec.cleaned=true
+ Forest.runtime.activeProjectiles[projRec]=nil
+ if projRec.cancel then pcall(projRec.cancel) projRec.cancel=nil end
+ if projRec.fx then E.cutParticle(projRec.fx,true) projRec.fx=nil end
+ return true
+end
+
+local function spawnCloudSoundHost(gp,teamNum,owner)
+ local host=nil
+ local owns=false
+ if CreateUnitByName then
+  local ok,ent=pcall(CreateUnitByName,"npc_dota_thinker",gp,false,nil,nil,teamNum)
+  if ok and E.isValid(ent) then host=ent owns=true end
+ end
+ if not host and SpawnEntityFromTableSynchronous then
+  local ok,ent=pcall(SpawnEntityFromTableSynchronous,"info_target",{origin=gp})
+  if ok and E.isValid(ent) then host=ent owns=true end
+ end
+ if not host and E.isValid(owner) then
+  host=owner
+  owns=false
+ end
+ return host,owns
+end
 
 -- =========================================================================
 -- Pure / Testable Core Mechanics
@@ -88,24 +143,30 @@ end
 
 local function launchBouncingVisual(fromPos,targetUnit,speed,particlePath,onArrive)
  local startPos=E.toVector({x=fromPos.x or 0,y=fromPos.y or 0,z=(fromPos.z or 0)+65})
- local fx=E.createParticle(particlePath,startPos,nil,nil)
+ local fx=E.createParticle(particlePath,startPos,nil,nil,SESSION)
+ local projRec={fx=fx,cleaned=false,cancel=nil}
+ Forest.runtime.activeProjectiles[projRec]=true
  local t0=E.now()
  local cur=startPos
- E.scheduleTimer(Forest.runtime.timers,0.03,function()
-  if not E.isAlive(targetUnit) then E.cutParticle(fx) return nil end
-  local dst=E.toVector(E.getPos(targetUnit))+Vector(0,0,65)
-  local d=(dst-cur):Length2D()
+ projRec.cancel=E.scheduleTimer(Forest.runtime.timers,0.03,function()
+  if projRec.cleaned then return nil end
+  if not E.isAlive(targetUnit) then cleanupProjectile(projRec) return nil end
+  local tp=E.getPos(targetUnit)
+  local dst=E.toVector({x=tp.x or 0,y=tp.y or 0,z=(tp.z or 0)+65})
+  local d=E.dist2D(cur,dst)
   local step=speed*0.03
   if d<=step+24 or (E.now()-t0)>2.5 then
-   E.cutParticle(fx)
+   cleanupProjectile(projRec)
    if onArrive then pcall(onArrive,targetUnit,dst) end
    return nil
   end
   local dir=E.flatDir(cur,dst)
   cur=E.toVector({x=cur.x+dir.x*step,y=cur.y+dir.y*step,z=cur.z+(dst.z-cur.z)*0.2})
-  if fx and ParticleManager then ParticleManager:SetParticleControl(fx,0,cur) end
+  if projRec.fx and ParticleManager then ParticleManager:SetParticleControl(projRec.fx,0,cur) end
   return 0.03
- end,function() E.cutParticle(fx) end)
+ end,function()
+  cleanupProjectile(projRec)
+ end,SESSION)
 end
 
 -- Pinecone: ONCE per lifetime launches bouncing pinecone that does 3 bounces between heroes (task §8).
@@ -124,8 +185,9 @@ function Forest.castPineconeBounce(caster,initialHero,ignoreOnceFlag)
  E.playSound(C.assets.sounds.pineconeCast,caster,E.getPos(caster))
 
  local function hop(fromPos,curTarget,bouncesLeft)
-  launchBouncingVisual(fromPos,curTarget,C.pinecone.projSpeed,C.assets.particles.pineconeFallback,function(hitHero,hitPos)
+  launchBouncingVisual(fromPos,curTarget,C.pinecone.projSpeed,C.assets.particles.pineconeProj,function(hitHero,hitPos)
    if not E.isAlive(hitHero) then return end
+   E.popParticle(C.assets.particles.pineconeImpact,hitPos,hitHero,90)
    E.playSound(C.assets.sounds.acornBounce,hitHero,hitPos)
    if ApplyDamage then
     ApplyDamage({victim=hitHero,attacker=(E.isValid(caster) and caster) or hitHero,damage=C.pinecone.damage,damage_type=DAMAGE_TYPE_MAGICAL})
@@ -147,14 +209,22 @@ function Forest.castPineconeBounce(caster,initialHero,ignoreOnceFlag)
 end
 
 -- Mushroom: 2.0-second Pudge-Rot-like gas cloud on death (task §8).
+-- Looping Hero_Pudge.Rot sound is ALWAYS bound to a thinker/unit host (NEVER unstopped world audio!)
+-- and explicitly stopped via StopSoundOn on expiry, caster death (if spawned from living caster), and cleanup.
 function Forest.spawnMushroomCloud(pos,owner)
  local gp=E.groundPos(pos,nil)
  local r=C.mushroom.cloudRadius
  local dur=C.mushroom.cloudDuration
  local endsAt=E.now()+dur
- local fx=E.createParticle(C.assets.particles.rotCloud,gp,nil,r)
+ local teamNum=(E.isValid(owner) and owner.GetTeamNumber and owner:GetTeamNumber()) or DOTA_TEAM_BADGUYS
+ local ownerWasAlive=E.isAlive(owner)
+ local soundHost,ownsHost=spawnCloudSoundHost(gp,teamNum,owner)
+ local fx=E.createParticle(C.assets.particles.rotCloud,gp,ownsHost and soundHost or nil,r,SESSION)
  if fx and ParticleManager then ParticleManager:SetParticleControl(fx,1,Vector(r,1,r)) end
- E.playSound(C.assets.sounds.rotLoop,nil,gp)
+ local soundRec=nil
+ if soundHost then
+  soundRec=E.playSound(C.assets.sounds.rotLoop,soundHost,nil,SESSION,true)
+ end
 
  local EM=E.getEM()
  local hzId=nil
@@ -166,10 +236,29 @@ function Forest.spawnMushroomCloud(pos,owner)
   if hz then hzId=hz.id end
  end
  local tickDmg=C.mushroom.cloudDps*C.mushroom.tickInterval
- local teamNum=(E.isValid(owner) and owner.GetTeamNumber and owner:GetTeamNumber()) or DOTA_TEAM_BADGUYS
+ local cloudRec={
+  owner=owner,
+  ownerWasAlive=ownerWasAlive,
+  soundHost=soundHost,
+  ownsHost=ownsHost,
+  soundRec=soundRec,
+  fx=fx,
+  hzId=hzId,
+  manager=EM,
+  endsAt=endsAt,
+  cleaned=false,
+  cancel=nil,
+ }
+ Forest.runtime.activeClouds[cloudRec]=true
 
- E.scheduleTimer(Forest.runtime.timers,C.mushroom.tickInterval,function()
-  if E.now()>=endsAt then return nil end
+ cloudRec.cancel=E.scheduleTimer(Forest.runtime.timers,C.mushroom.tickInterval,function()
+  if cloudRec.cleaned then return nil end
+  if (cloudRec.soundHost and not E.isValid(cloudRec.soundHost))
+   or (cloudRec.ownerWasAlive and not E.isAlive(cloudRec.owner))
+   or E.now()>=endsAt then
+   cleanupCloud(cloudRec,cloudRec.ownerWasAlive and not E.isAlive(cloudRec.owner) and "caster_dead" or "cloud_expired")
+   return nil
+  end
   for _,h in ipairs(E.findOpposingHeroes(teamNum,gp,r)) do
    if ApplyDamage then ApplyDamage({victim=h,attacker=(E.isValid(owner) and owner) or h,damage=tickDmg,damage_type=DAMAGE_TYPE_MAGICAL}) end
    if E.isAlive(h) and h.AddNewModifier then
@@ -177,11 +266,12 @@ function Forest.spawnMushroomCloud(pos,owner)
    end
   end
   return C.mushroom.tickInterval
- end,function()
-  E.cutParticle(fx)
-  if hzId and EM and EM.objects then EM:removeHazard(hzId,"cloud_expired") end
- end)
- return true,"Создано газовое облако гриба (2.0 с, R="..r..")"
+ end,function(wasCancelled)
+  if wasCancelled and not cloudRec.cleaned then
+   cleanupCloud(cloudRec,"cloud_cancelled")
+  end
+ end,SESSION)
+ return true,"Создано газовое облако гриба (2.0 с, R="..r..")",cloudRec
 end
 
 -- Captain Hoodwink: bouncing HEALING acorn between allied enemies (NOT damaging Acorn Shot, task §8).
@@ -230,7 +320,16 @@ function Forest.castHealingAcorn(hoodwink)
 end
 
 function Forest.clearAll()
+ local clouds={}
+ for rec in pairs(Forest.runtime.activeClouds) do clouds[#clouds+1]=rec end
+ for i=1,#clouds do cleanupCloud(clouds[i],"clear_all") end
+ Forest.runtime.activeClouds={}
+ local projs={}
+ for rec in pairs(Forest.runtime.activeProjectiles) do projs[#projs+1]=rec end
+ for i=1,#projs do cleanupProjectile(projs[i]) end
+ Forest.runtime.activeProjectiles={}
  E.cancelBucket(Forest.runtime.timers)
+ E.clearSession(SESSION,true)
  Forest.runtime.hoodNext={}
  local EM=E.getEM()
  if EM and EM.events then
@@ -252,6 +351,13 @@ function Forest.buildDefinition()
    Forest.clearAll()
    local tok=manager.events:on("unit_died",function(ev)
     local d=ev.data or {}
+    if d.unit then
+     local clouds={}
+     for rec in pairs(Forest.runtime.activeClouds) do
+      if rec.ownerWasAlive and rec.owner==d.unit then clouds[#clouds+1]=rec end
+     end
+     for i=1,#clouds do cleanupCloud(clouds[i],"caster_dead") end
+    end
     if d.kind=="mushroom" and d.unit then
      Forest.spawnMushroomCloud(E.getPos(d.unit),d.unit)
     end
@@ -264,6 +370,14 @@ function Forest.buildDefinition()
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()
+   local clouds={}
+   for rec in pairs(Forest.runtime.activeClouds) do clouds[#clouds+1]=rec end
+   for i=1,#clouds do
+    local rec=clouds[i]
+    if (rec.ownerWasAlive and not E.isAlive(rec.owner)) or t>=rec.endsAt then
+     cleanupCloud(rec,rec.ownerWasAlive and not E.isAlive(rec.owner) and "caster_dead_tick" or "cloud_expired_tick")
+    end
+   end
    for _,u in ipairs((manager.arena and manager.arena.foes) or {}) do
     if E.isAlive(u) and not E.isAiPaused(u) then
      if u.wc=="pinecone" and not u.wcPineconeShotUsed then

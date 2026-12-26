@@ -4,6 +4,14 @@
 -- each layer shed triggers Avalanche around Tiny at current attack range; big=more dmg, small=faster+tankier).
 local E=require("winter.encounters.common")
 local Registry=require("winter.encounters.registry")
+local ArenaCfg=require("winter.arena_cfg")
+
+local function linkTinyKnockback()
+ if LinkLuaModifier then
+  LinkLuaModifier("modifier_wc_tiny_knockback","winter/encounters/modifier_wc_tiny_knockback",LUA_MODIFIER_MOTION_HORIZONTAL or 1)
+ end
+end
+linkTinyKnockback()
 
 local Stone={
  cfg={
@@ -35,6 +43,7 @@ local Stone={
    slamKnockback=280,     -- П/В
    avalancheDamage=145,   -- П/В: автоматический Avalanche вокруг себя при снятии слоя
    avalancheStun=1.2,     -- П/В
+   avalancheDuration=1.8, -- П/В: длительность визуала Avalanche с обязательным DestroyParticle(fx,false)
   },
   assets={
    units={"npc_winter_golem_stone","npc_winter_golem_granite","npc_winter_tiny"},
@@ -43,10 +52,14 @@ local Stone={
     "models/heroes/tiny/tiny_02/tiny_02.vmdl",
     "models/heroes/tiny/tiny_03/tiny_03.vmdl",
     "models/heroes/tiny/tiny_04/tiny_04.vmdl",
+    -- Patch-7052 VPK path verified by Coordinator; tree attach socket/wearable binding remains L3-unverified.
+    "models/heroes/tiny/tiny_tree/tiny_tree.vmdl",
    },
    particles={
     telegraph="particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
     avalanche="particles/units/heroes/hero_tiny/tiny_avalanche.vpcf",
+    -- Patch-7052 VPK path verified by Coordinator; exact CP layout remains L3-unverified.
+    avalancheProj="particles/units/heroes/hero_tiny/tiny_avalanche_projectile.vpcf",
     slam="particles/units/heroes/hero_tiny/tiny_craggy_cleave.vpcf",
     grow="particles/units/heroes/hero_tiny/tiny_transform.vpcf",
     split="particles/neutral_fx/mud_golem_hurl_boulder_explode.vpcf",
@@ -63,10 +76,67 @@ local Stone={
    },
   },
  },
- runtime={timers={},tinyState={},eventTokens={}},
+ runtime={timers={},tinyState={},activeAvalanches={},activeSlams={},eventTokens={}},
 }
 
 local C=Stone.cfg
+local SESSION="stone"
+
+local function cleanupAvalanche(avRec,reason)
+ if not avRec or avRec.cleaned then return false end
+ avRec.cleaned=true
+ avRec.cleanReason=reason or "cleanup"
+ Stone.runtime.activeAvalanches[avRec]=nil
+ E.cancelBucket(avRec.timers)
+ for i=1,#(avRec.fxs or {}) do
+  -- Root-cause fix for infinite Avalanche rockfall: DestroyParticle(fx, false) + ReleaseParticleIndex(fx) once.
+  E.cutParticle(avRec.fxs[i],false)
+ end
+ avRec.fxs={}
+ return true
+end
+
+local function cleanupSlam(slamRec,reason)
+ if not slamRec or slamRec.cleaned then return false end
+ slamRec.cleaned=true
+ Stone.runtime.activeSlams[slamRec]=nil
+ E.cancelBucket(slamRec.timers)
+ if slamRec.busyToken then
+  E.releaseBusy(slamRec.owner,slamRec.busyToken)
+  slamRec.busyToken=nil
+ end
+ if slamRec.teleFx then E.cutParticle(slamRec.teleFx,true) slamRec.teleFx=nil end
+ local EM=slamRec.manager or E.getEM()
+ if slamRec.hzId and EM and EM.objects then
+  EM:removeHazard(slamRec.hzId,reason or "slam_cancelled")
+  slamRec.hzId=nil
+ end
+ return true
+end
+
+function Stone.cleanupUnitAvalanches(u,reason)
+ local list={}
+ for rec in pairs(Stone.runtime.activeAvalanches) do
+  if not u or rec.owner==u then list[#list+1]=rec end
+ end
+ for i=1,#list do cleanupAvalanche(list[i],reason or "unit_dead") end
+end
+
+function Stone.cleanupUnitSlams(u,reason)
+ local list={}
+ for rec in pairs(Stone.runtime.activeSlams) do
+  if not u or rec.owner==u then list[#list+1]=rec end
+ end
+ for i=1,#list do cleanupSlam(list[i],reason or "unit_dead") end
+end
+
+function Stone.onUnitDied(u)
+ if not u then return end
+ Stone.cleanupUnitAvalanches(u,"tiny_dead")
+ Stone.cleanupUnitSlams(u,"tiny_dead")
+ Stone.runtime.tinyState[u]=nil
+ if E.isValid(u) then E.releaseBusy(u,u.wcBusyToken) end
+end
 
 -- =========================================================================
 -- Pure / Testable Core Mechanics
@@ -108,7 +178,41 @@ function Stone.triggerTinyAvalanche(u,stage)
  if not E.isAlive(u) then return false,"Tiny мёртв" end
  local radius=Stone.getTinyAttackRange(stage)
  local pos=E.groundPos(E.getPos(u),u)
- E.popParticle(C.assets.particles.avalanche,pos,nil,radius)
+ -- Explicitly track persistent Avalanche FX (NEVER fire with popParticle/immediate ReleaseParticleIndex!).
+ local avFx=E.createParticle(C.assets.particles.avalanche,pos,nil,radius,SESSION)
+ local avProjFx=E.createParticle(C.assets.particles.avalancheProj,pos,nil,radius,SESSION)
+ if avProjFx and ParticleManager then
+  ParticleManager:SetParticleControl(avProjFx,0,pos)
+  ParticleManager:SetParticleControl(avProjFx,1,Vector(radius,0,0))
+ end
+ local fxs={}
+ if avFx~=nil then fxs[#fxs+1]=avFx end
+ if avProjFx~=nil then fxs[#fxs+1]=avProjFx end
+ local avRec={
+  owner=u,
+  fxs=fxs,
+  cleaned=false,
+  endsAt=E.now()+(C.tiny.avalancheDuration or 1.8),
+  timers={},
+ }
+ Stone.runtime.activeAvalanches[avRec]=true
+ E.scheduleTimer(avRec.timers,0.05,function()
+  if avRec.cleaned then return nil end
+  if not E.isAlive(u) then
+   cleanupAvalanche(avRec,"tiny_dead")
+   return nil
+  end
+  if E.now()>=avRec.endsAt then
+   cleanupAvalanche(avRec,"duration_end")
+   return nil
+  end
+  return 0.05
+ end,function(wasCancelled)
+  if wasCancelled and not avRec.cleaned then
+   cleanupAvalanche(avRec,"cancelled")
+  end
+ end,SESSION)
+
  E.popParticle(C.assets.particles.grow,pos,u,radius)
  E.playSound(C.assets.sounds.avalanche,u,pos)
  E.playSound(C.assets.sounds.grow,u,pos)
@@ -121,7 +225,7 @@ function Stone.triggerTinyAvalanche(u,stage)
  end
  local EM=E.getEM()
  if EM and EM.events then EM.events:emit("tiny_stage_avalanche",{unit=u,stage=stage,radius=radius}) end
- return true,"Tiny потерял слой -> Avalanche (R="..radius..")"
+ return true,"Tiny потерял слой -> Avalanche (R="..radius..")",avRec
 end
 
 function Stone.dropTinyStage(u,nextStage)
@@ -139,11 +243,11 @@ function Stone.dropTinyStage(u,nextStage)
  return Stone.triggerTinyAvalanche(u,target)
 end
 
--- Telegraphed frontal cleave/slam with knockback (§2.3.4).
+-- Telegraphed frontal cleave/slam with smooth horizontal motion-controller knockback (§2.3.4).
 function Stone.castTinySlam(u,target)
  if not E.isAlive(u) then return false,"Tiny мёртв" end
  Stone.setupTiny(u)
- u.wcBusy=true
+ local busyToken=E.acquireBusy(u,"tiny_slam")
  local origin=E.getPos(u)
  local aim=E.isAlive(target) and E.getPos(target) or nil
  if not aim then
@@ -159,36 +263,66 @@ function Stone.castTinySlam(u,target)
  if u.FaceTowards then u:FaceTowards(slamCenter) end
  if u.StartGesture then pcall(function() u:StartGesture(ACT_DOTA_ATTACK) end) end
 
- local teleFx=E.createParticle(C.assets.particles.telegraph,slamCenter,nil,radius)
  local EM=E.getEM()
- local hzId=nil
+ local slamRec={
+  owner=u,
+  manager=EM,
+  busyToken=busyToken,
+  teleFx=E.createParticle(C.assets.particles.telegraph,slamCenter,nil,radius,SESSION),
+  hzId=nil,
+  cleaned=false,
+  timers={},
+ }
+ Stone.runtime.activeSlams[slamRec]=true
  if EM and EM.objects then
   local hz=EM:registerHazard({
    kind="tiny_frontal_slam",shape="circle",pos=slamCenter,radius=radius,
    owner=u,expiresAt=E.now()+C.tiny.slamWindup+0.15,severity=3,telegraph=true,tags={"stone","tiny"},
   })
-  if hz then hzId=hz.id end
+  if hz then slamRec.hzId=hz.id end
  end
 
- E.scheduleTimer(Stone.runtime.timers,C.tiny.slamWindup,function()
-  E.cutParticle(teleFx)
-  if hzId and EM and EM.objects then EM:removeHazard(hzId,"slam_done") end
-  if E.isValid(u) then u.wcBusy=false end
-  if not E.isAlive(u) or (u.IsStunned and u:IsStunned()) then return nil end
+ local windupEndsAt=E.now()+C.tiny.slamWindup
+ E.scheduleTimer(slamRec.timers,0.05,function()
+  if slamRec.cleaned then return nil end
+  if not E.isAlive(u) or (u.IsStunned and u:IsStunned()) then
+   cleanupSlam(slamRec,"tiny_interrupted")
+   return nil
+  end
+  if E.now()<windupEndsAt then return 0.05 end
+  cleanupSlam(slamRec,"slam_done")
   E.popParticle(C.assets.particles.slam,slamCenter,nil,radius)
   E.playSound(C.assets.sounds.slam,u,slamCenter)
   local teamNum=u.GetTeamNumber and u:GetTeamNumber() or DOTA_TEAM_BADGUYS
   local dmg=C.tiny.slamDamage+stage*30
+  local center=(EM and EM.arena and EM.arena.center) or {x=0,y=0}
+  local courtLim=ArenaCfg.courtLimit()
   for _,h in ipairs(E.findOpposingHeroes(teamNum,slamCenter,radius)) do
    if ApplyDamage then ApplyDamage({victim=h,attacker=u,damage=dmg,damage_type=DAMAGE_TYPE_PHYSICAL}) end
-   E.applySmoothKnockback(Stone.runtime.timers,u,h,origin,C.tiny.slamKnockback,0.35)
+   if E.isAlive(h) and not (h.IsInvulnerable and h:IsInvulnerable()) and h.AddNewModifier then
+    local hPos=E.getPos(h)
+    local kDir=E.flatDir(origin,hPos)
+    local rawDest={x=hPos.x+kDir.x*C.tiny.slamKnockback,y=hPos.y+kDir.y*C.tiny.slamKnockback,z=hPos.z}
+    local clampedDest=ArenaCfg.clampPointToCourt(center,rawDest)
+    h:AddNewModifier(u,nil,"modifier_wc_tiny_knockback",{
+     duration=0.35,
+     dir_x=kDir.x,
+     dir_y=kDir.y,
+     distance=C.tiny.slamKnockback,
+     target_x=clampedDest.x,
+     target_y=clampedDest.y,
+     center_x=center.x or 0,
+     center_y=center.y or 0,
+     court_limit=courtLim,
+    })
+   end
   end
   return nil
  end,function(wasCancelled)
-  E.cutParticle(teleFx)
-  if hzId and EM and EM.objects then EM:removeHazard(hzId,"slam_cancelled") end
-  if wasCancelled and E.isValid(u) then u.wcBusy=false end
- end)
+  if wasCancelled and not slamRec.cleaned then
+   cleanupSlam(slamRec,"slam_cancelled")
+  end
+ end,SESSION)
  return true,"Tiny выполняет направленный замах деревом"
 end
 
@@ -215,7 +349,10 @@ function Stone.spawnGraniteSplit(graniteUnit,manager)
 end
 
 function Stone.clearAll()
+ Stone.cleanupUnitAvalanches(nil,"clear_all")
+ Stone.cleanupUnitSlams(nil,"clear_all")
  E.cancelBucket(Stone.runtime.timers)
+ E.clearSession(SESSION,true)
  Stone.runtime.tinyState={}
  local EM=E.getEM()
  if EM and EM.events then
@@ -239,6 +376,8 @@ function Stone.buildDefinition()
     local d=ev.data or {}
     if d.kind=="golem_granite" and d.unit then
      Stone.spawnGraniteSplit(d.unit,manager)
+    elseif d.kind=="tiny" or (d.unit and d.unit.wc=="tiny") then
+     Stone.onUnitDied(d.unit)
     end
    end)
    Stone.runtime.eventTokens[#Stone.runtime.eventTokens+1]={kind="unit_died",token=tok}
@@ -249,6 +388,11 @@ function Stone.buildDefinition()
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()
+   local avs={}
+   for rec in pairs(Stone.runtime.activeAvalanches) do avs[#avs+1]=rec end
+   for i=1,#avs do
+    if not E.isAlive(avs[i].owner) then cleanupAvalanche(avs[i],"tiny_dead_tick") end
+   end
    for _,u in ipairs((manager.arena and manager.arena.foes) or {}) do
     if E.isAlive(u) and u.wc=="tiny" then
      Stone.setupTiny(u)
@@ -320,6 +464,7 @@ function Stone.precache(ctx)
 end
 
 function Stone.init(TT)
+ linkTinyKnockback()
  Registry.register(Stone.buildDefinition())
  Stone.registerTestTools(TT or (GameRules and GameRules.WinterTestTools))
 end

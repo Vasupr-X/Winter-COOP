@@ -20,6 +20,7 @@ local Meepo={
    flingCooldown=5.5,       -- П/В: небольшой КД MegaMeepo Fling
    flingRange=820,          -- П/В
    flingTravelTime=0.65,    -- П/В: дуга полёта + телеграф приземления
+   flingArcHeight=260,      -- П/В: видимая высота дуги летящего Meepo
    flingRadius=210,         -- П/В
    flingDamage=120,         -- П/В
    flingStun=1.2,           -- П/В
@@ -47,10 +48,62 @@ local Meepo={
    },
   },
  },
- runtime={timers={},megaState={},holes={},holeSeq=0},
+ runtime={timers={},megaState={},holes={},activeFlings={},eventTokens={},holeSeq=0},
 }
 
 local C=Meepo.cfg
+local SESSION="meepo"
+
+local function cleanupFling(flingRec,reason)
+ if not flingRec or flingRec.cleaned then return false end
+ flingRec.cleaned=true
+ Meepo.runtime.activeFlings[flingRec]=nil
+ E.cancelBucket(flingRec.timers)
+ if flingRec.teleFx then E.cutParticle(flingRec.teleFx,true) flingRec.teleFx=nil end
+ if flingRec.arcFx then E.cutParticle(flingRec.arcFx,true) flingRec.arcFx=nil end
+ if E.isValid(flingRec.arcEnt) and UTIL_Remove then
+  pcall(UTIL_Remove,flingRec.arcEnt)
+ end
+ flingRec.arcEnt=nil
+ local EM=flingRec.manager or E.getEM()
+ if flingRec.hzId and EM and EM.objects then
+  EM:removeHazard(flingRec.hzId,reason or "fling_cancelled")
+  flingRec.hzId=nil
+ end
+ return true
+end
+
+function Meepo.closeHole(oidOrRec,reason)
+ local rec=type(oidOrRec)=="table" and oidOrRec or Meepo.runtime.holes[oidOrRec]
+ if not rec or rec.closed then return false end
+ rec.closed=true
+ rec.alive=false
+ Meepo.runtime.holes[rec.id]=nil
+ if rec.cancel then pcall(rec.cancel) rec.cancel=nil end
+ if rec.watchCancel then pcall(rec.watchCancel) rec.watchCancel=nil end
+ if rec.fx then
+  E.cutParticle(rec.fx,true)
+  rec.fx=nil
+ end
+ local EM=rec.manager or E.getEM()
+ if EM and EM.objects and EM.objects:getObject(rec.id) then
+  EM.objects:destroyObject(rec.id,reason or "hole_closed",nil)
+ elseif E.isValid(rec.unit) and UTIL_Remove then
+  pcall(UTIL_Remove,rec.unit)
+ end
+ rec.unit=nil
+ return true
+end
+
+function Meepo.onUnitDied(u)
+ if not u then return end
+ Meepo.runtime.megaState[u]=nil
+ local holes={}
+ for _,rec in pairs(Meepo.runtime.holes) do
+  if rec.unit==u then holes[#holes+1]=rec end
+ end
+ for i=1,#holes do Meepo.closeHole(holes[i],"hole_died") end
+end
 
 -- =========================================================================
 -- Pure / Testable Core Mechanics (exercised by check_all_encounters.lua)
@@ -112,28 +165,36 @@ function Meepo.spawnHole(pos,owner,manager)
   if unit.SetHealth then unit:SetHealth(C.hole.hp) end
   if unit.AddNewModifier then unit:AddNewModifier(unit,nil,"modifier_wc_meepo_hole",{}) end
  end
- local fx=E.createParticle(C.assets.particles.holeAura,gp,unit,120)
+ local fx=E.createParticle(C.assets.particles.holeAura,gp,unit,120,SESSION)
  E.playSound(C.assets.sounds.dig,unit,gp)
 
- local rec={id=oid,unit=unit,pos={x=gp.x or 0,y=gp.y or 0,z=gp.z or 0},alive=true,fx=fx,cancel=nil}
+ local rec={id=oid,unit=unit,manager=EM,pos={x=gp.x or 0,y=gp.y or 0,z=gp.z or 0},alive=true,closed=false,fx=fx,cancel=nil,watchCancel=nil}
  Meepo.runtime.holes[oid]=rec
 
  if EM and EM.objects then
+  -- Keep particles={} so Meepo.closeHole exclusively owns rec.fx (zero double-destroy with Objects:destroyObject).
   EM:registerObject({
    id=oid,kind="meepo_hole",tag="hole",entity=unit,pos=rec.pos,radius=100,hp=C.hole.hp,maxHp=C.hole.hp,
-   targetable=true,destructible=true,particles=fx and {fx} or {},cleanupEntity=true,
-   onDestroy=function()
-    rec.alive=false
-    if rec.cancel then pcall(rec.cancel) rec.cancel=nil end
-    Meepo.runtime.holes[oid]=nil
+   targetable=true,destructible=true,particles={},cleanupEntity=true,
+   onDestroy=function(_,reason)
+    Meepo.closeHole(rec,reason or "object_destroyed")
    end,
   })
  end
 
+ -- Lightweight death watcher: destroys holeAura immediately when hole dies even without unit_died events.
+ rec.watchCancel=E.scheduleTimer(Meepo.runtime.timers,0.1,function()
+  if rec.closed or not rec.alive then return nil end
+  if rec.unit and not E.isAlive(rec.unit) then
+   Meepo.closeHole(rec,"hole_died_watch")
+   return nil
+  end
+  return 0.1
+ end,nil,SESSION)
+
  rec.cancel=E.scheduleTimer(Meepo.runtime.timers,C.hole.spawnInterval,function()
-  if not rec.alive or (rec.unit and not E.isAlive(rec.unit)) then
-   rec.alive=false
-   Meepo.runtime.holes[oid]=nil
+  if rec.closed or not rec.alive or (rec.unit and not E.isAlive(rec.unit)) then
+   Meepo.closeHole(rec,"hole_dead")
    return nil
   end
   if not E.isAiPaused(rec.unit) and EM then
@@ -145,7 +206,7 @@ function Meepo.spawnHole(pos,owner,manager)
    end
   end
   return C.hole.spawnInterval
- end)
+ end,nil,SESSION)
  return rec,"Выкопана разрушаемая нора Meepo"
 end
 
@@ -178,25 +239,57 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
  if mega.StartGesture then pcall(function() mega:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
  E.playSound(C.assets.sounds.fling,mega,origin)
 
- local teleFx=E.createParticle(C.assets.particles.telegraph,landPos,nil,C.megameepo.flingRadius)
  local EM=E.getEM()
- local hzId=nil
+ local teamNum=(E.isValid(mega) and mega.GetTeamNumber and mega:GetTeamNumber()) or DOTA_TEAM_BADGUYS
+ local arcEnt=nil
+ if CreateUnitByName then
+  arcEnt=CreateUnitByName("npc_winter_meepo",E.toVector(origin),false,mega,mega,teamNum)
+  if E.isValid(arcEnt) and arcEnt.AddNewModifier then
+   arcEnt:AddNewModifier(mega,nil,"modifier_wc_enc_helper_fly",{duration=C.megameepo.flingTravelTime+0.25})
+  end
+ end
+ local arcFx=E.createParticle(C.assets.particles.poof,origin,arcEnt,90,SESSION)
+ local flingRec={
+  owner=mega,
+  manager=EM,
+  teleFx=E.createParticle(C.assets.particles.telegraph,landPos,nil,C.megameepo.flingRadius,SESSION),
+  arcEnt=arcEnt,
+  arcFx=arcFx,
+  hzId=nil,
+  cleaned=false,
+  timers={},
+ }
+ Meepo.runtime.activeFlings[flingRec]=true
  if EM and EM.objects then
   local hz=EM:registerHazard({
    kind="megameepo_fling",shape="circle",pos=landPos,radius=C.megameepo.flingRadius,
    owner=mega,expiresAt=E.now()+C.megameepo.flingTravelTime+0.15,severity=3,telegraph=true,tags={"meepo","fling"},
   })
-  if hz then hzId=hz.id end
+  if hz then flingRec.hzId=hz.id end
  end
 
- E.scheduleTimer(Meepo.runtime.timers,C.megameepo.flingTravelTime,function()
-  E.cutParticle(teleFx)
-  if hzId and EM and EM.objects then EM:removeHazard(hzId,"fling_landed") end
+ local startT=E.now()
+ local travelTime=math.max(0.1,C.megameepo.flingTravelTime)
+ local arcHeight=C.megameepo.flingArcHeight or 260
+ E.scheduleTimer(flingRec.timers,0.03,function()
+  if flingRec.cleaned then return nil end
+  local f=math.min(1,(E.now()-startT)/travelTime)
+  local arcZ=4*arcHeight*f*(1-f)
+  local cur=E.toVector({
+   x=(origin.x or 0)+((landPos.x or 0)-(origin.x or 0))*f,
+   y=(origin.y or 0)+((landPos.y or 0)-(origin.y or 0))*f,
+   z=(origin.z or 0)+((landPos.z or 0)-(origin.z or 0))*f+arcZ,
+  })
+  if E.isValid(flingRec.arcEnt) and flingRec.arcEnt.SetAbsOrigin then flingRec.arcEnt:SetAbsOrigin(cur) end
+  if flingRec.arcFx and ParticleManager then ParticleManager:SetParticleControl(flingRec.arcFx,0,cur) end
+  if f<1 then return 0.03 end
+
+  cleanupFling(flingRec,"fling_landed")
   E.popParticle(C.assets.particles.poof,landPos,nil,C.megameepo.flingRadius)
   E.playSound(C.assets.sounds.land,nil,landPos)
 
-  local teamNum=(E.isValid(mega) and mega.GetTeamNumber and mega:GetTeamNumber()) or DOTA_TEAM_BADGUYS
-  for _,h in ipairs(E.findOpposingHeroes(teamNum,landPos,C.megameepo.flingRadius)) do
+  local hitTeam=(E.isValid(mega) and mega.GetTeamNumber and mega:GetTeamNumber()) or teamNum
+  for _,h in ipairs(E.findOpposingHeroes(hitTeam,landPos,C.megameepo.flingRadius)) do
    if ApplyDamage then ApplyDamage({victim=h,attacker=(E.isValid(mega) and mega) or h,damage=C.megameepo.flingDamage,damage_type=DAMAGE_TYPE_MAGICAL}) end
    if E.isAlive(h) and h.AddNewModifier then
     h:AddNewModifier(mega,nil,"modifier_stunned",{duration=C.megameepo.flingStun})
@@ -210,22 +303,30 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
   end
   return nil
  end,function(wasCancelled)
-  E.cutParticle(teleFx)
-  if hzId and EM and EM.objects then EM:removeHazard(hzId,"fling_cancelled") end
- end)
- return true,"MegaMeepo бросил Meepo (осталось в стопке: "..newStack..(digHole and ", выкопает нору!" or "")..")"
+  if wasCancelled and not flingRec.cleaned then
+   cleanupFling(flingRec,"fling_cancelled")
+  end
+ end,SESSION)
+ return true,"MegaMeepo бросил Meepo (осталось в стопке: "..newStack..(digHole and ", выкопает нору!" or "")..")",flingRec
 end
 
 function Meepo.clearAll()
- E.cancelBucket(Meepo.runtime.timers)
- local EM=E.getEM()
- for oid,rec in pairs(Meepo.runtime.holes) do
-  rec.alive=false
-  if rec.cancel then pcall(rec.cancel) end
-  if EM and EM.objects then EM:destroyObject(oid,"clear_all",nil) end
- end
+ local flings={}
+ for rec in pairs(Meepo.runtime.activeFlings) do flings[#flings+1]=rec end
+ for i=1,#flings do cleanupFling(flings[i],"clear_all") end
+ Meepo.runtime.activeFlings={}
+ local holes={}
+ for _,rec in pairs(Meepo.runtime.holes) do holes[#holes+1]=rec end
+ for i=1,#holes do Meepo.closeHole(holes[i],"clear_all") end
  Meepo.runtime.holes={}
+ E.cancelBucket(Meepo.runtime.timers)
+ E.clearSession(SESSION,true)
  Meepo.runtime.megaState={}
+ local EM=E.getEM()
+ if EM and EM.events then
+  for _,rec in ipairs(Meepo.runtime.eventTokens) do EM.events:off(rec.kind,rec.token) end
+ end
+ Meepo.runtime.eventTokens={}
 end
 
 -- =========================================================================
@@ -239,12 +340,24 @@ function Meepo.buildDefinition()
   limits={maxTotalEnemies=C.encounter.maxTotalEnemies,perKindCap={megameepo=4}},
   onStart=function(manager,state)
    Meepo.clearAll()
+   local tok=manager.events:on("unit_died",function(ev)
+    local d=ev.data or {}
+    if d.unit then Meepo.onUnitDied(d.unit) end
+   end)
+   Meepo.runtime.eventTokens[#Meepo.runtime.eventTokens+1]={kind="unit_died",token=tok}
    manager:queueGroup({groupId="meepo_start",waveIndex=0,count=C.encounter.initialWaveCount+(state.participants or 1),pool={"megameepo","meepo","meepo"},category="ordinary",telegraphed=true})
    manager:scheduleCaptain("megameepo",C.encounter.captainAt)
    manager:setReinforcementPolicy({enabled=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()
+   local holes={}
+   for _,rec in pairs(Meepo.runtime.holes) do holes[#holes+1]=rec end
+   for i=1,#holes do
+    if holes[i].unit and not E.isAlive(holes[i].unit) then
+     Meepo.closeHole(holes[i],"hole_died_tick")
+    end
+   end
    for _,u in ipairs((manager.arena and manager.arena.foes) or {}) do
     if E.isAlive(u) and u.wc=="megameepo" then
      Meepo.setupMega(u)

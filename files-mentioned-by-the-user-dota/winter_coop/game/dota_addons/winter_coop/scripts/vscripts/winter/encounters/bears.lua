@@ -62,10 +62,83 @@ local Bears={
    },
   },
  },
- runtime={timers={},states={}},
+ runtime={timers={},states={},activeCasts={},unitFx={},eventTokens={}},
 }
 
 local C=Bears.cfg
+local SESSION="bears"
+
+local function isBearAlive(u)
+ if not E.isAlive(u) then return false end
+ if u.GetHealth and u:GetHealth()<=0 then return false end
+ return true
+end
+
+local function setUnitFx(u,slot,fx)
+ if not u then return end
+ local bag=Bears.runtime.unitFx[u]
+ if not bag then bag={} Bears.runtime.unitFx[u]=bag end
+ if bag[slot] and bag[slot]~=fx then E.cutParticle(bag[slot],true) end
+ bag[slot]=fx
+end
+
+local function cleanupUnitFx(u,immediate)
+ local bag=Bears.runtime.unitFx[u]
+ if not bag then return end
+ Bears.runtime.unitFx[u]=nil
+ for slot,fx in pairs(bag) do
+  if fx then E.cutParticle(fx,immediate~=false) end
+  bag[slot]=nil
+ end
+end
+
+local function cleanupCast(castRec,reason)
+ if not castRec or castRec.cleaned then return false end
+ castRec.cleaned=true
+ castRec.cleanReason=reason or "cleanup"
+ Bears.runtime.activeCasts[castRec]=nil
+ E.cancelBucket(castRec.timers)
+ if castRec.teleFx then E.cutParticle(castRec.teleFx,true) castRec.teleFx=nil end
+ local EM=castRec.manager or E.getEM()
+ if castRec.hzId and EM and EM.objects then
+  EM:removeHazard(castRec.hzId,reason or "cast_cancelled")
+  castRec.hzId=nil
+ end
+ if castRec.busyToken then
+  E.releaseBusy(castRec.owner,castRec.busyToken)
+  castRec.busyToken=nil
+ end
+ return true
+end
+
+local function hasActiveCastFor(u)
+ for rec in pairs(Bears.runtime.activeCasts) do
+  if not rec.cleaned and rec.owner==u then return true end
+ end
+ return false
+end
+
+function Bears.onUnitDied(u)
+ if not u then return end
+ local casts={}
+ for rec in pairs(Bears.runtime.activeCasts) do
+  if rec.owner==u then casts[#casts+1]=rec end
+ end
+ for i=1,#casts do cleanupCast(casts[i],"bear_dead") end
+ cleanupUnitFx(u,true)
+ if E.isValid(u) then
+  if u.RemoveModifierByName then
+   if not u.HasModifier or u:HasModifier("modifier_wc_bear_hibernation") then
+    pcall(function() u:RemoveModifierByName("modifier_wc_bear_hibernation") end)
+   end
+   if not u.HasModifier or u:HasModifier("modifier_wc_ursa_enrage") then
+    pcall(function() u:RemoveModifierByName("modifier_wc_ursa_enrage") end)
+   end
+  end
+  E.releaseBusy(u,u.wcBusyToken)
+ end
+ Bears.runtime.states[u]=nil
+end
 
 -- =========================================================================
 -- Pure / Testable Core Mechanics (exercised by check_all_encounters.lua)
@@ -79,7 +152,12 @@ function Bears.getHibernationProfile(kind)
 end
 
 -- Pure hibernation state transition check: triggers ONCE at <=15% HP, wakes only on accumulated dmg >= wakeDmg.
-function Bears.evaluateHibernation(state,hpPct,incomingDmg)
+-- Optional 4th arg curHealth guards dead bears (curHealth <= 0 never hibernates, heals, or wakes).
+function Bears.evaluateHibernation(state,hpPct,incomingDmg,curHealth)
+ if curHealth~=nil and curHealth<=0 then
+  if state then state.sleeping=false end
+  return "none"
+ end
  if not state.sleeping then
   if not state.hibernated and hpPct<=C.hibernation.triggerHpPct and hpPct>0 then
    local regen,wake=Bears.getHibernationProfile(state.kind)
@@ -98,6 +176,14 @@ function Bears.evaluateHibernation(state,hpPct,incomingDmg)
   return "woke_up"
  end
  return "sleeping"
+end
+
+function Bears.triggerHibernation(u,attacker)
+ if not isBearAlive(u) then return false,"Медведь мёртв" end
+ local hp15=math.max(1,math.floor((u.GetMaxHealth and u:GetMaxHealth() or 100)*0.14))
+ if u.SetHealth then u:SetHealth(hp15) end
+ if ApplyDamage then ApplyDamage({victim=u,attacker=attacker or u,damage=1,damage_type=DAMAGE_TYPE_PURE}) end
+ return true,"HP снижено до <=15% для проверки спячки"
 end
 
 -- =========================================================================
@@ -124,12 +210,12 @@ end
 
 -- Hellbear Smasher: directional frontal Thunder Clap with readable telegraph (§2.3.6).
 function Bears.castFrontalClap(u,target)
- if not E.isAlive(u) or (u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")) then
+ if not isBearAlive(u) or (u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")) then
   return false,"Медведь мёртв или в спячке"
  end
- u.wcBusy=true
+ local busyToken=E.acquireBusy(u,"bear_clap")
  local origin=E.getPos(u)
- local aimPos=E.isAlive(target) and E.getPos(target) or nil
+ local aimPos=isBearAlive(target) and E.getPos(target) or nil
  if not aimPos then
   local h=E.findNearestHero(u,900)
   aimPos=h and E.getPos(h) or {x=origin.x+200,y=origin.y,z=origin.z}
@@ -145,24 +231,34 @@ function Bears.castFrontalClap(u,target)
  if u.FaceTowards then u:FaceTowards(clapCenter) end
  if u.StartGesture then pcall(function() u:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
 
- local teleFx=E.createParticle(C.assets.particles.telegraph,clapCenter,nil,C.clap.radius)
  local EM=E.getEM()
- local hzId=nil
+ local castRec={
+  owner=u,
+  manager=EM,
+  busyToken=busyToken,
+  teleFx=E.createParticle(C.assets.particles.telegraph,clapCenter,nil,C.clap.radius,SESSION),
+  hzId=nil,
+  cleaned=false,
+  timers={},
+ }
+ Bears.runtime.activeCasts[castRec]=true
  if EM and EM.objects then
   local hz=EM:registerHazard({
    kind="bear_frontal_clap",shape="circle",pos=clapCenter,radius=C.clap.radius,
    owner=u,expiresAt=E.now()+C.clap.windup+0.15,severity=3,telegraph=true,tags={"bears","clap"},
   })
-  if hz then hzId=hz.id end
+  if hz then castRec.hzId=hz.id end
  end
 
- E.scheduleTimer(Bears.runtime.timers,C.clap.windup,function()
-  E.cutParticle(teleFx)
-  if hzId and EM and EM.objects then EM:removeHazard(hzId,"clap_done") end
-  if E.isValid(u) then u.wcBusy=false end
-  if not E.isAlive(u) or (u.IsStunned and u:IsStunned()) or (u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")) then
+ local windupEndsAt=E.now()+C.clap.windup
+ E.scheduleTimer(castRec.timers,0.05,function()
+  if castRec.cleaned then return nil end
+  if not isBearAlive(u) or (u.IsStunned and u:IsStunned()) or (u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")) then
+   cleanupCast(castRec,"clap_interrupted")
    return nil
   end
+  if E.now()<windupEndsAt then return 0.05 end
+  cleanupCast(castRec,"clap_done")
   E.popParticle(C.assets.particles.clap,clapCenter,nil,C.clap.radius)
   E.playSound(C.assets.sounds.clap,u,clapCenter)
   local teamNum=u.GetTeamNumber and u:GetTeamNumber() or DOTA_TEAM_BADGUYS
@@ -176,19 +272,19 @@ function Bears.castFrontalClap(u,target)
   end
   return nil
  end,function(wasCancelled)
-  E.cutParticle(teleFx)
-  if hzId and EM and EM.objects then EM:removeHazard(hzId,"clap_cancelled") end
-  if wasCancelled and E.isValid(u) then u.wcBusy=false end
- end)
+  if wasCancelled and not castRec.cleaned then
+   cleanupCast(castRec,"clap_cancelled")
+  end
+ end,SESSION)
  return true,"Большой медведь выполняет направленный хлопок"
 end
 
 -- Captain Ursa: Enrage animation -> immediate forward leap Earthshock (§2.3.6).
 function Bears.castEnrageEarthshock(u,target)
- if not E.isAlive(u) or (u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")) then
+ if not isBearAlive(u) or (u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")) then
   return false,"Ursa мёртв или в спячке"
  end
- u.wcBusy=true
+ local busyToken=E.acquireBusy(u,"ursa_enrage")
  local origin=E.getPos(u)
  local aimPos=E.isAlive(target) and E.getPos(target) or nil
  if not aimPos then
@@ -198,43 +294,76 @@ function Bears.castEnrageEarthshock(u,target)
  local dir=E.flatDir(origin,aimPos)
  if u.Stop then u:Stop() end
  if u.FaceTowards then u:FaceTowards(E.toVector(aimPos)) end
+ local enrageMod=nil
  if u.AddNewModifier then
-  u:AddNewModifier(u,nil,"modifier_wc_ursa_enrage",{duration=C.ursa.enrageDuration})
+  enrageMod=u:AddNewModifier(u,nil,"modifier_wc_ursa_enrage",{duration=C.ursa.enrageDuration})
  end
  if u.StartGesture then pcall(function() u:StartGesture(ACT_DOTA_CAST_ABILITY_4) end) end
+ local roarFx=E.createParticle(C.assets.particles.enrage,origin,u,nil,SESSION)
+ setUnitFx(u,"roar",roarFx)
  E.playSound(C.assets.sounds.enrage,u,origin)
 
- -- After Enrage animation ends, immediately leap forward and slam Earthshock!
- E.scheduleTimer(Bears.runtime.timers,C.ursa.enrageAnimTime,function()
-  if not E.isAlive(u) or (u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")) then
-   if E.isValid(u) then u.wcBusy=false end
+ local enrageEndsAt=E.now()+C.ursa.enrageDuration
+ E.scheduleTimer(Bears.runtime.timers,0.1,function()
+  local cur=Bears.runtime.unitFx[u]
+  if not cur or cur.roar~=roarFx then return nil end
+  local modGone=(enrageMod~=nil and u.HasModifier and not u:HasModifier("modifier_wc_ursa_enrage"))
+  if not isBearAlive(u) or modGone or E.now()>=enrageEndsAt then
+   if cur.roar==roarFx then cur.roar=nil end
+   E.cutParticle(roarFx,true)
    return nil
   end
+  return 0.1
+ end,function()
+  local cur=Bears.runtime.unitFx[u]
+  if cur and cur.roar==roarFx then cur.roar=nil end
+  E.cutParticle(roarFx,true)
+ end,SESSION)
+
+ local castRec={
+  owner=u,
+  manager=E.getEM(),
+  busyToken=busyToken,
+  teleFx=nil,
+  hzId=nil,
+  cleaned=false,
+  timers={},
+ }
+ Bears.runtime.activeCasts[castRec]=true
+
+ -- After Enrage animation ends, immediately leap forward and slam Earthshock!
+ local animEndsAt=E.now()+C.ursa.enrageAnimTime
+ E.scheduleTimer(castRec.timers,0.05,function()
+  if castRec.cleaned then return nil end
+  if not isBearAlive(u) or (u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")) then
+   cleanupCast(castRec,"ursa_interrupted_anim")
+   return nil
+  end
+  if E.now()<animEndsAt then return 0.05 end
+
   local p0=E.getPos(u)
   local dest={x=p0.x+dir.x*C.ursa.leapDist,y=p0.y+dir.y*C.ursa.leapDist,z=p0.z}
   local okX,X=pcall(require,"winter.pack_common")
   local landPos=E.groundPos(dest,u)
   if okX and X and X.safe then landPos=X.safe(u,E.toVector(p0),landPos) end
 
-  local teleFx=E.createParticle(C.assets.particles.telegraph,landPos,nil,C.ursa.earthshockRadius)
+  castRec.teleFx=E.createParticle(C.assets.particles.telegraph,landPos,nil,C.ursa.earthshockRadius,SESSION)
   if u.StartGesture then pcall(function() u:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
   local startT=E.now()
   local startVec=E.toVector(p0)
-  E.scheduleTimer(Bears.runtime.timers,0,function()
-   if not E.isAlive(u) then return nil end
+  E.scheduleTimer(castRec.timers,0,function()
+   if castRec.cleaned then return nil end
+   if not isBearAlive(u) or (u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")) then
+    cleanupCast(castRec,"ursa_interrupted_leap")
+    return nil
+   end
    local f=math.min(1,(E.now()-startT)/C.ursa.leapDuration)
    local cur=startVec+(landPos-startVec)*f
    cur.z=math.max(cur.z,(GetGroundHeight and GetGroundHeight(cur,u) or cur.z))+4*C.ursa.leapHeight*f*(1-f)
    if u.SetAbsOrigin then u:SetAbsOrigin(cur) end
    if f<1 then return 0.03 end
-   return nil
-  end,function(wasCancelled)
-   E.cutParticle(teleFx)
-   if E.isValid(u) then
-    u.wcBusy=false
-    if FindClearSpaceForUnit and E.isAlive(u) then FindClearSpaceForUnit(u,E.groundPos(E.getPos(u),u),true) end
-   end
-   if wasCancelled or not E.isAlive(u) then return end
+   cleanupCast(castRec,"earthshock_impact")
+   if FindClearSpaceForUnit and isBearAlive(u) then FindClearSpaceForUnit(u,E.groundPos(E.getPos(u),u),true) end
    local impact=E.groundPos(E.getPos(u),u)
    E.popParticle(C.assets.particles.earthshock,impact,nil,C.ursa.earthshockRadius)
    E.playSound(C.assets.sounds.earthshock,u,impact)
@@ -247,17 +376,38 @@ function Bears.castEnrageEarthshock(u,target)
      h:AddNewModifier(u,nil,"modifier_wc_bear_clap_slow",{duration=C.ursa.earthshockSlowDur})
     end
    end
-  end)
+   return nil
+  end,function(wasCancelled)
+   if wasCancelled and not castRec.cleaned then
+    cleanupCast(castRec,"leap_cancelled")
+   end
+  end,SESSION)
   return nil
  end,function(wasCancelled)
-  if wasCancelled and E.isValid(u) then u.wcBusy=false end
- end)
+  if wasCancelled and not castRec.cleaned then
+   cleanupCast(castRec,"enrage_cancelled")
+  end
+ end,SESSION)
  return true,"Ursa: Enrage -> прыжок Earthshock"
 end
 
 function Bears.clearAll()
+ local casts={}
+ for rec in pairs(Bears.runtime.activeCasts) do casts[#casts+1]=rec end
+ for i=1,#casts do cleanupCast(casts[i],"clear_all") end
+ Bears.runtime.activeCasts={}
+ local units={}
+ for u in pairs(Bears.runtime.unitFx) do units[#units+1]=u end
+ for i=1,#units do cleanupUnitFx(units[i],true) end
+ Bears.runtime.unitFx={}
  E.cancelBucket(Bears.runtime.timers)
+ E.clearSession(SESSION,true)
  Bears.runtime.states={}
+ local EM=E.getEM()
+ if EM and EM.events then
+  for _,rec in ipairs(Bears.runtime.eventTokens) do EM.events:off(rec.kind,rec.token) end
+ end
+ Bears.runtime.eventTokens={}
 end
 
 -- =========================================================================
@@ -271,17 +421,37 @@ function Bears.buildDefinition()
   limits={maxTotalEnemies=C.encounter.maxTotalEnemies,perKindCap={ursa=2}},
   onStart=function(manager,state)
    Bears.clearAll()
+   local tok=manager.events:on("unit_died",function(ev)
+    local d=ev.data or {}
+    if d.unit then Bears.onUnitDied(d.unit) end
+   end)
+   Bears.runtime.eventTokens[#Bears.runtime.eventTokens+1]={kind="unit_died",token=tok}
    manager:queueGroup({groupId="bears_start",waveIndex=0,count=C.encounter.initialWaveCount+(state.participants or 1),pool=C.encounter.pool,category="ordinary",telegraphed=true})
    manager:scheduleCaptain("ursa",C.encounter.captainAt)
    manager:setReinforcementPolicy({enabled=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()
+   -- Clean any dead bear FX/casts that missed unit_died
+   local tracked={}
+   for u in pairs(Bears.runtime.unitFx) do tracked[#tracked+1]=u end
+   for i=1,#tracked do
+    if not isBearAlive(tracked[i]) then Bears.onUnitDied(tracked[i]) end
+   end
+   local casts={}
+   for rec in pairs(Bears.runtime.activeCasts) do casts[#casts+1]=rec end
+   for i=1,#casts do
+    if not isBearAlive(casts[i].owner) then cleanupCast(casts[i],"bear_dead_tick") end
+   end
    for _,u in ipairs((manager.arena and manager.arena.foes) or {}) do
-    if E.isAlive(u) and (u.wc=="bear_small" or u.wc=="bear_large" or u.wc=="ursa") then
+    if isBearAlive(u) and (u.wc=="bear_small" or u.wc=="bear_large" or u.wc=="ursa") then
      Bears.setupBear(u,u.wc)
      local st=Bears.runtime.states[u]
-     if not E.isAiPaused(u) and not u.wcBusy and not (u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")) then
+     local sleeping=u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")
+     if not sleeping and u.wcBusy and not hasActiveCastFor(u) then
+      E.releaseBusy(u,u.wcBusyToken)
+     end
+     if not E.isAiPaused(u) and not u.wcBusy and not sleeping then
       if u.wc=="bear_large" and t>=(st.nextClap or 0) then
        local h,d=E.findNearestHero(u,340)
        if h and d<=340 then
@@ -294,6 +464,8 @@ function Bears.buildDefinition()
        Bears.castEnrageEarthshock(u,h)
       end
      end
+    elseif (u.wc=="bear_small" or u.wc=="bear_large" or u.wc=="ursa") and not isBearAlive(u) then
+     Bears.onUnitDied(u)
     end
    end
   end,
@@ -326,11 +498,7 @@ function Bears.registerTestTools(TT)
    {id="bears.cast_clap",label="Smasher: направленный хлопок",isAvailable=function(ctx) return E.findUnitByKind(ctx,"bear_large")~=nil end,run=function(ctx) return Bears.castFrontalClap(E.findUnitByKind(ctx,"bear_large"),ctx.hero) end},
    {id="bears.cast_enrage",label="Ursa: Enrage + Earthshock",isAvailable=function(ctx) return E.findUnitByKind(ctx,"ursa")~=nil end,run=function(ctx) return Bears.castEnrageEarthshock(E.findUnitByKind(ctx,"ursa"),ctx.hero) end},
    {id="bears.trigger_hibernation",label="Проверить спячку (15% HP)",requiresTarget="unit",run=function(ctx)
-    local u=ctx.targetUnit
-    local hp15=math.max(1,math.floor((u.GetMaxHealth and u:GetMaxHealth() or 100)*0.14))
-    if u.SetHealth then u:SetHealth(hp15) end
-    if ApplyDamage then ApplyDamage({victim=u,attacker=ctx.hero or u,damage=1,damage_type=DAMAGE_TYPE_PURE}) end
-    return true,"HP снижено до <=15% для проверки спячки"
+    return Bears.triggerHibernation(ctx.targetUnit,ctx.hero)
    end},
    {id="bears.clear_all",label="Очистить Медвежью берлогу",run=function(ctx) Bears.clearAll() return ctx.tools:execute(ctx.playerId,"encounter.clear",{}) end},
   },
