@@ -665,11 +665,14 @@ local function testArenaCfgScaling(env)
   env.populateGridBrushes(3, 1216, -168)
   local effCfg = ET.effectiveCfg(ET.CFG)
   assert(effCfg.gridHalf == 3 and effCfg.tileSize == 1216)
+  assert(effCfg.rimWidth == 244 and effCfg.rimCenterOffset == 4378, "enlarged_9000 must overlay rimWidth=244 and rimCenterOffset=4378")
+  assert(effCfg.restorativeStompRadius == 1200, "enlarged_9000 must overlay restorativeStompRadius=1200")
+  assert(effCfg.spiritCount == 8 and effCfg.spiritCooldown == 14.0, "enlarged_9000 must overlay spiritCount=8 and spiritCooldown=14.0")
   assert(Floor.mount(bigGrid["et_tile_-3_3"], effCfg) == true, "Floor.mount must bind 1216u brush on enlarged_9000")
   -- Mismatched 480u cfg must be rejected on enlarged_9000.
   assert(Floor.mount(bigGrid["et_tile_0_0"], { tileSize = 480, gridHalf = 2 }) == false, "Floor.mount must reject mismatched 480u tileSize on enlarged_9000")
 
-  -- Verify 7x7 outer-rim routing works around full collapsed column.
+  -- Verify 7x7 outer-rim routing works around full collapsed column strictly on ±4378 inside ±4500.
   local bigSt = {
    cfg = effCfg,
    center = makeVec(0, 0, -128),
@@ -687,10 +690,11 @@ local function testArenaCfgScaling(env)
   for i, wp in ipairs(p7) do
    assert(not nav:isPointInPit(wp, 56), "7x7 detour waypoint " .. i .. " inside pit")
    assert(not nav:segmentCrossesPit(prev, wp, 56), "7x7 detour leg " .. i .. " crosses pit")
-   if math.abs(wp.y) >= 4260 then sawRim = true end
+   assert(math.abs(wp.x) <= 4500 and math.abs(wp.y) <= 4500, "7x7 detour waypoint " .. i .. " exceeded ±4500 court bounds: " .. wp.x .. "," .. wp.y)
+   if math.abs(math.abs(wp.y) - 4378) < 1e-3 then sawRim = true end
    prev = wp
   end
-  assert(sawRim, "7x7 full column collapse must route over outer rim ring (|y| >= 4260)")
+  assert(sawRim, "7x7 full column collapse must route over ±4378 outer rim ring (never ±4864)")
 
   -- Verify ET Earth Splitter scales cleanly on enlarged_9000 (north=5500, squareRadii={2100, 1050})
   assert(effCfg.north == 5500, "enlarged_9000 ET effectiveCfg.north must equal 5500, got " .. tostring(effCfg.north))

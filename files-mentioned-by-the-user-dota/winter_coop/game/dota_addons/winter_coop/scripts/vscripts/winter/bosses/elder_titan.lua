@@ -22,10 +22,18 @@ function ET.effectiveCfg(baseCfg)
  for k, v in pairs(ET.CFG) do out[k] = v end
  if etProf.gridHalf ~= nil then out.gridHalf = etProf.gridHalf end
  if etProf.tileSize ~= nil then out.tileSize = etProf.tileSize end
+ if etProf.rimWidth ~= nil then out.rimWidth = etProf.rimWidth end
+ if etProf.rimCenterOffset ~= nil then out.rimCenterOffset = etProf.rimCenterOffset end
  if etProf.floorZ ~= nil then out.floorZ = etProf.floorZ end
  if etProf.brushMidZ ~= nil then out.brushMidZ = etProf.brushMidZ end
  if etProf.pitFloorZ ~= nil then out.pitFloorZ = etProf.pitFloorZ end
  if etProf.restorativeThreshold ~= nil then out.restorativeThreshold = etProf.restorativeThreshold end
+ if etProf.restorativeStompRadius ~= nil then out.restorativeStompRadius = etProf.restorativeStompRadius end
+ if etProf.spiritCount ~= nil then out.spiritCount = etProf.spiritCount end
+ if etProf.spiritCooldown ~= nil then
+  out.spiritCooldown = etProf.spiritCooldown
+  out.spiritCastInterval = etProf.spiritCooldown
+ end
  if etProf.north ~= nil then out.north = etProf.north end
  if etProf.squareRadii ~= nil then out.squareRadii = etProf.squareRadii end
  return out
@@ -125,131 +133,262 @@ function ET.getFloorStats(st)
  return Floor.getDestructionStats(st)
 end
 
-local function clampArenaPoint(st,p)
- local c=st.center
- local maxBound=(st.cfg.gridHalf+0.35)*st.cfg.tileSize
- local x=math.max(c.x-maxBound,math.min(c.x+maxBound,p.x))
- local y=math.max(c.y-maxBound,math.min(c.y+maxBound,p.y))
- return GetGroundPosition(Vector(x,y,c.z or 128),nil)
+-- Track observed hero movement vectors purely from recent past/current positions (zero future knowledge).
+local function heroMotionKey(h,id)
+ if h and h.entindex then return h:entindex() end
+ return tostring(id)
 end
 
-local function minDistToPoints(p,pts)
- local best=math.huge
- for _,q in ipairs(pts) do
-  local d=(p-q):Length2D()
-  if d<best then best=d end
+function ET.recordHeroMotion(st,tNow)
+ if not st or not st.team then return end
+ st.heroMotion=st.heroMotion or {}
+ tNow=tNow or now()
+ local cfg=st.cfg or ET.CFG
+ local window=cfg.heroMotionWindow or 0.6
+ local minDt=cfg.heroMotionMinDt or 0.02
+ local aliveKeys={}
+ for id,h in pairs(st.team) do
+  if isAlive(h) then
+   local key=heroMotionKey(h,id)
+   aliveKeys[key]=true
+   local p=h:GetAbsOrigin()
+   local px,py=p.x or 0,p.y or 0
+   local rec=st.heroMotion[key]
+   if not rec or rec.hero~=h then
+    rec={
+     hero=h,
+     samples={{x=px,y=py,t=tNow}},
+     lastPos={x=px,y=py},
+     lastAt=tNow,
+     vx=0,vy=0,speed=0,dirX=0,dirY=0,
+    }
+    st.heroMotion[key]=rec
+   else
+    local samples=rec.samples
+    local prev=samples[#samples]
+    if not prev or tNow>prev.t+1e-4 then
+     local jumpReset=false
+     if prev then
+      local dtStep=tNow-prev.t
+      local jdx,jdy=px-prev.x,py-prev.y
+      if dtStep>0 and math.sqrt(jdx*jdx+jdy*jdy)/dtStep>2500 then
+       jumpReset=true
+      end
+     end
+     if jumpReset then
+      rec.samples={{x=px,y=py,t=tNow}}
+     else
+      samples[#samples+1]={x=px,y=py,t=tNow}
+      while #rec.samples>2 and (tNow-rec.samples[1].t)>window do
+       table.remove(rec.samples,1)
+      end
+     end
+     rec.lastPos={x=px,y=py}
+     rec.lastAt=tNow
+    end
+    local s0=rec.samples[1]
+    local s1=rec.samples[#rec.samples]
+    local dt=s1.t-s0.t
+    if dt>=minDt then
+     local vx=(s1.x-s0.x)/dt
+     local vy=(s1.y-s0.y)/dt
+     local spd=math.sqrt(vx*vx+vy*vy)
+     rec.vx,rec.vy,rec.speed=vx,vy,spd
+     if spd>1e-3 then
+      rec.dirX,rec.dirY=vx/spd,vy/spd
+     else
+      rec.dirX,rec.dirY=0,0
+     end
+    else
+     rec.vx,rec.vy,rec.speed,rec.dirX,rec.dirY=0,0,0,0,0
+    end
+   end
+  end
  end
- return best
+ for key in pairs(st.heroMotion) do
+  if not aliveKeys[key] then st.heroMotion[key]=nil end
+ end
 end
 
--- Plan ~6 independent spirits: 1 pursuer per living hero + distinct arena anchor points.
+local function rotateVec2(x,y,angRad)
+ local ca,sa=math.cos(angRad),math.sin(angRad)
+ return x*ca-y*sa,x*sa+y*ca
+end
+
+local function clampGridPos(st,x,y)
+ local c=st.center
+ local maxBound=(st.cfg.gridHalf or 3)*(st.cfg.tileSize or 1216)
+ local cx=math.max(c.x-maxBound,math.min(c.x+maxBound,x))
+ local cy=math.max(c.y-maxBound,math.min(c.y+maxBound,y))
+ return cx,cy
+end
+
+local function tileDestVec(t)
+ return GetGroundPosition(Vector(t.center.x,t.center.y,t.center.z or 128),nil)
+end
+
+-- Plan 8 Astral Spirits: 4 pursuers (round-robin on living heroes) + 4 intelligent interceptors
+-- projecting live observed hero velocity onto distinct unreserved intact tile centers.
 function ET.planSpirits(st)
  local heroes={}
  local o=st.boss:GetAbsOrigin()
+ ET.recordHeroMotion(st,now())
  for id,h in pairs(st.team) do
   if isAlive(h) then
    local p=GetGroundPosition(h:GetAbsOrigin(),nil)
-   heroes[#heroes+1]={id=tostring(id),hero=h,pos=p,angle=math.atan2(p.y-o.y,p.x-o.x)}
+   heroes[#heroes+1]={
+    id=tostring(id),
+    motionKey=heroMotionKey(h,id),
+    hero=h,
+    pos=p,
+    angle=math.atan2(p.y-o.y,p.x-o.x),
+   }
   end
  end
  table.sort(heroes,function(a,b) return a.angle<b.angle or (a.angle==b.angle and a.id<b.id) end)
  if #heroes==0 then return {} end
 
- local targetTotal=math.max(st.cfg.spiritCount or 6,#heroes)
- local plans,chosen={},{}
- for _,rec in ipairs(heroes) do
-  plans[#plans+1]={
-   dest=rec.pos,
-   targetHero=rec.hero,
-   mode="pursue",
-   index=#plans+1,
-   anchorDelay=0,
-  }
-  chosen[#chosen+1]=rec.pos
+ local cfg=st.cfg or ET.CFG
+ local ts=cfg.tileSize or 480
+ local targetTotal=math.max(cfg.spiritCount or 8,#heroes)
+ local pursuerTarget=math.min(targetTotal,math.max(cfg.spiritPursuerCount or math.ceil(targetTotal*0.5),#heroes))
+ local interceptorTarget=math.max(0,targetTotal-pursuerTarget)
+
+ local intactTiles={}
+ local intactByCoord={}
+ for _,t in pairs(st.tiles or {}) do
+  if Floor.isDestructible(t) and not t.collapsed and not ET.isInsideTile(o,t) then
+   intactTiles[#intactTiles+1]=t
+   intactByCoord[tostring(t.gx)..":"..tostring(t.gy)]=true
+  end
+ end
+ table.sort(intactTiles,function(a,b) return tostring(a.id)<tostring(b.id) end)
+
+ local function intactNeighborCount(t)
+  local n=0
+  for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
+   if intactByCoord[tostring(t.gx+d[1])..":"..tostring(t.gy+d[2])] then n=n+1 end
+  end
+  return n
  end
 
- if #plans<targetTotal then
-  local candidates={}
-  local keySeq=0
-  local function addCand(pos,prio)
-   keySeq=keySeq+1
-   candidates[#candidates+1]={pos=clampArenaPoint(st,pos),prio=prio,key=keySeq,used=false}
-  end
+ local plannedReserved={}
+ for tileId,owner in pairs(st.reservedTiles or {}) do
+  if owner then plannedReserved[tileId]=true end
+ end
 
-  -- 1. Midpoints between adjacent living heroes (when >= 2 heroes).
-  local nh=#heroes
-  if nh>=2 then
-   local edgeCount=(nh==2) and 1 or nh
-   for i=1,edgeCount do
-    local a,b=heroes[i].pos,heroes[(i%nh)+1].pos
-    addCand((a+b)*0.5,1)
-   end
-  end
-
-  -- 2. Centers of intact destructible tiles (excluding Titan's current tile).
-  local tileList={}
-  for _,t in pairs(st.tiles or {}) do
-   if Floor.isDestructible(t) and not t.collapsed and not ET.isInsideTile(o,t) then
-    tileList[#tileList+1]=t
-   end
-  end
-  table.sort(tileList,function(a,b) return tostring(a.id)<tostring(b.id) end)
-  for _,t in ipairs(tileList) do
-   addCand(Vector(t.center.x,t.center.y,t.center.z or 128),2)
-  end
-
-  -- 3. Compass ring points around arena center (clamped inside tile bounds).
-  local c=st.center
-  for _,r in ipairs({st.cfg.tileSize*1.4,st.cfg.tileSize*2.0}) do
-   for k=0,7 do
-    local ang=k*(math.pi/4)
-    addCand(Vector(c.x+math.cos(ang)*r,c.y+math.sin(ang)*r,c.z or 128),3)
-   end
-  end
-
-  local minSep=st.cfg.minSpiritSeparation or 380
-  local stagger=st.cfg.spiritAnchorStagger or 0.25
-  local anchorIdx=0
-  while #plans<targetTotal do
-   local bestMid,bestMidDist=nil,-1
-   local bestTile,bestTileDist=nil,-1
-   local bestSep,bestSepDist=nil,-1
-   local bestAny,bestAnyDist=nil,-1
-   for _,cand in ipairs(candidates) do
-    if not cand.used then
-     local d=minDistToPoints(cand.pos,chosen)
-     if d>bestAnyDist or (math.abs(d-bestAnyDist)<1e-6 and bestAny and cand.key<bestAny.key) then
-      bestAny,bestAnyDist=cand,d
+ local function pickNearestTile(px,py,preferUnreserved,forwardOrigin,fwdX,fwdY)
+  local passes=preferUnreserved and {true,false} or {false}
+  for _,requireFree in ipairs(passes) do
+   local bestFwd,bestFwdScore=nil,math.huge
+   local bestAny,bestAnyScore=nil,math.huge
+   for _,t in ipairs(intactTiles) do
+    if not requireFree or not plannedReserved[t.id] then
+     local dx=t.center.x-px
+     local dy=t.center.y-py
+     local d=math.sqrt(dx*dx+dy*dy)
+     local score=d
+     if forwardOrigin then
+      local nb=intactNeighborCount(t)
+      if nb>=1 then score=score-ts*0.15 end
+      local fx=t.center.x-forwardOrigin.x
+      local fy=t.center.y-forwardOrigin.y
+      local dot=fx*fwdX+fy*fwdY
+      if dot>0 and score<bestFwdScore then
+       bestFwd,bestFwdScore=t,score
+      end
      end
-     if d>=minSep then
-      if cand.prio==1 then
-       if d>bestMidDist or (math.abs(d-bestMidDist)<1e-6 and bestMid and cand.key<bestMid.key) then
-        bestMid,bestMidDist=cand,d
-       end
-      elseif cand.prio==2 then
-       if d>bestTileDist or (math.abs(d-bestTileDist)<1e-6 and bestTile and cand.key<bestTile.key) then
-        bestTile,bestTileDist=cand,d
-       end
-      end
-      if d>bestSepDist or (math.abs(d-bestSepDist)<1e-6 and bestSep and (cand.prio<bestSep.prio or (cand.prio==bestSep.prio and cand.key<bestSep.key))) then
-       bestSep,bestSepDist=cand,d
-      end
+     if score<bestAnyScore then
+      bestAny,bestAnyScore=t,score
      end
     end
    end
-   local pick=bestMid or bestTile or bestSep or bestAny
-   if not pick then break end
-   pick.used=true
-   anchorIdx=anchorIdx+1
-   plans[#plans+1]={
-    dest=pick.pos,
-    targetHero=nil,
-    mode="anchor",
-    index=#plans+1,
-    anchorDelay=(anchorIdx-1)*stagger,
-   }
-   chosen[#chosen+1]=pick.pos
+   if bestFwd then return bestFwd end
+   if bestAny then return bestAny end
   end
+  return nil
+ end
+
+ local function pickHeroContainingTile(pos,requireFree)
+  for _,t in ipairs(intactTiles) do
+   if (not requireFree or not plannedReserved[t.id]) and ET.isInsideTile(pos,t) then
+    return t
+   end
+  end
+  return nil
+ end
+
+ local plans={}
+ -- 1. Pursuers (4 on standard team; round-robin when <4 living heroes).
+ for i=1,pursuerTarget do
+  local rec=heroes[((i-1)%#heroes)+1]
+  local isPrimary=(i<=#heroes)
+  local tile=pickHeroContainingTile(rec.pos,true)
+   or pickNearestTile(rec.pos.x,rec.pos.y,true,nil,0,0)
+  if tile then plannedReserved[tile.id]=true end
+  local dest=tile and tileDestVec(tile) or rec.pos
+  plans[#plans+1]={
+   dest=dest,
+   targetTile=tile,
+   targetHero=rec.hero,
+   role="pursuer",
+   mode="pursue",
+   primaryPursuer=isPrimary,
+   index=#plans+1,
+   anchorDelay=0,
+  }
+ end
+
+ -- 2. Intelligent interceptors (4 on standard team) using observed hero velocity.
+ local minSpeed=cfg.heroMotionMinSpeed or 40
+ local leadTime=cfg.interceptorLeadTime or 1.6
+ local stagger=cfg.spiritAnchorStagger or 0.25
+ local heroOcc={}
+ local movingProfiles={
+  {leadScale=1.0,ang=0,strictFwd=true},
+  {leadScale=1.7,ang=0,strictFwd=true},
+  {leadScale=1.15,ang=math.rad(35),strictFwd=true},
+  {leadScale=1.15,ang=math.rad(-35),strictFwd=true},
+ }
+ local idleAngles={0,math.rad(60),math.rad(-60),math.pi}
+ for j=1,interceptorTarget do
+  local rec=heroes[((j-1)%#heroes)+1]
+  local occ=heroOcc[rec.motionKey] or 0
+  heroOcc[rec.motionKey]=occ+1
+  local mot=st.heroMotion and st.heroMotion[rec.motionKey]
+  local tile=nil
+  if mot and mot.speed>=minSpeed then
+   local prof=movingProfiles[(occ%#movingProfiles)+1]
+   local rdx,rdy=rotateVec2(mot.dirX,mot.dirY,prof.ang)
+   local leadDist=math.max(ts*0.85,math.min(ts*2.5,mot.speed*leadTime*prof.leadScale))
+   local px,py=clampGridPos(st,rec.pos.x+rdx*leadDist,rec.pos.y+rdy*leadDist)
+   tile=pickNearestTile(px,py,true,prof.strictFwd and rec.pos or nil,mot.dirX,mot.dirY)
+  else
+   local ax,ay=rec.pos.x-o.x,rec.pos.y-o.y
+   local al=math.sqrt(ax*ax+ay*ay)
+   if al<1 then
+    ax,ay=rec.pos.x-st.center.x,rec.pos.y-st.center.y
+    al=math.sqrt(ax*ax+ay*ay)
+   end
+   if al<1 then ax,ay,al=1,0,1 end
+   local bx,by=ax/al,ay/al
+   local ang=idleAngles[(occ%#idleAngles)+1]
+   local rdx,rdy=rotateVec2(bx,by,ang)
+   local flankDist=ts*1.1
+   local px,py=clampGridPos(st,rec.pos.x+rdx*flankDist,rec.pos.y+rdy*flankDist)
+   tile=pickNearestTile(px,py,true,rec.pos,rdx,rdy)
+  end
+  if tile then plannedReserved[tile.id]=true end
+  local dest=tile and tileDestVec(tile) or rec.pos
+  plans[#plans+1]={
+   dest=dest,
+   targetTile=tile,
+   targetHero=rec.hero,
+   role="interceptor",
+   mode="interceptor",
+   index=#plans+1,
+   anchorDelay=(j-1)*stagger,
+  }
  end
 
  return plans
@@ -545,6 +684,8 @@ local function close(st)
  interruptRestorative(st)
  for _,sp in ipairs(st.spirits) do Spirit.dispose(sp,st) end
  st.spirits={}
+ st.reservedTiles={}
+ st.heroMotion={}
  Split.clear(st)
  Floor.clear(st.manager,st)
  if st.boss and not st.boss:IsNull() then
@@ -568,6 +709,7 @@ local function frame(st)
  if not isAlive(st.boss) then close(st) return end
  if GameRules:IsGamePaused() then return .03 end
  local tNow=now()
+ ET.recordHeroMotion(st,tNow)
  if st.castLockUntil and st.castLockUntil>0 and tNow>=st.castLockUntil then
   st.castLockUntil=0
   if not st.split and not st.restorative then
@@ -702,6 +844,8 @@ function ET.init()
     center=c,
     tiles = ET.buildTileGrid({ x = c.x, y = c.y, z = c.z }, effCfg),
     spirits = {},
+    reservedTiles = {},
+    heroMotion = {},
     nextActionAt = GameRules:GetGameTime() + 3.0,
     floorCycle = 1,
     floorRevision = 0,
@@ -735,7 +879,7 @@ function ET.init()
      { id = "phase_2", minHpPct = 0 },
     },
     patterns = {
-     { id = "astral_spirits", cooldown = ET.CFG.spiritCastInterval, priority = 2.0 },
+     { id = "astral_spirits", cooldown = effCfg.spiritCooldown or effCfg.spiritCastInterval or ET.CFG.spiritCooldown, priority = 2.0 },
      { id = "splitter_line", cooldown = 11, priority = 1.5, major = true },
      { id = "splitter_cross", cooldown = 13, priority = 1.7, major = true, prefersCluster = true },
      { id = "splitter_radial", cooldown = 15, priority = 1.8, major = true },

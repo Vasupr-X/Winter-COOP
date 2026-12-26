@@ -173,7 +173,12 @@ local function gridSpec(st)
  local brushMidZ=c.brushMidZ or et.brushMidZ or -168
  local center=(st and st.center) or Vector(0,0,floorZ)
  local margin=c.pitMargin or c.footRadius or 56
- return gridHalf,tileSize,center,floorZ,brushMidZ,margin
+ local sameProfileGrid=(c.gridHalf==nil or c.gridHalf==et.gridHalf) and (c.tileSize==nil or c.tileSize==et.tileSize)
+ local halfAperture=(gridHalf+0.5)*tileSize
+ local rimWidth=c.rimWidth or (sameProfileGrid and et.rimWidth or nil)
+ local fallbackRim=halfAperture+math.min(tileSize*0.5,math.max(96,(rimWidth or tileSize)*0.5))
+ local rimOffset=c.rimCenterOffset or (sameProfileGrid and et.rimCenterOffset or nil) or fallbackRim
+ return gridHalf,tileSize,center,floorZ,brushMidZ,margin,rimOffset
 end
 local function tileBlockedForTitan(t)
  if not t then return false end
@@ -428,23 +433,38 @@ end
 local function cellKey(c,r)
  return tostring(c)..":"..tostring(r)
 end
-local function cellWorld(center,tileSize,floorZ,c,r)
- return ground(Vector(center.x+c*tileSize,center.y+r*tileSize,floorZ))
+local function cellAxisOffset(idx,gridHalf,tileSize,rimOffset)
+ if math.abs(idx)<=gridHalf then
+  return idx*tileSize
+ end
+ return (idx>0 and 1 or -1)*rimOffset
 end
-local function worldToCell(pos,center,tileSize,rimHalf)
- local c=math.floor(((pos.x or 0)-center.x)/tileSize+0.5)
- local r=math.floor(((pos.y or 0)-center.y)/tileSize+0.5)
- return clamp(c,-rimHalf,rimHalf),clamp(r,-rimHalf,rimHalf)
+local function cellWorld(center,gridHalf,tileSize,floorZ,rimOffset,c,r)
+ local wx=center.x+cellAxisOffset(c,gridHalf,tileSize,rimOffset)
+ local wy=center.y+cellAxisOffset(r,gridHalf,tileSize,rimOffset)
+ return ground(Vector(wx,wy,floorZ))
 end
-local function findNearestOpenCell(st,pos,center,tileSize,rimHalf)
- local tc,tr=worldToCell(pos,center,tileSize,rimHalf)
+local function worldToCellAxis(d,gridHalf,tileSize,rimHalf)
+ local halfAperture=(gridHalf+0.5)*tileSize
+ if d>halfAperture then return rimHalf end
+ if d<-halfAperture then return -rimHalf end
+ return clamp(math.floor(d/tileSize+0.5),-gridHalf,gridHalf)
+end
+local function worldToCell(pos,center,gridHalf,tileSize,rimHalf)
+ local c=worldToCellAxis((pos.x or 0)-center.x,gridHalf,tileSize,rimHalf)
+ local r=worldToCellAxis((pos.y or 0)-center.y,gridHalf,tileSize,rimHalf)
+ return c,r
+end
+local function findNearestOpenCell(st,pos,center,gridHalf,tileSize,rimHalf,rimOffset)
+ local tc,tr=worldToCell(pos,center,gridHalf,tileSize,rimHalf)
  if not F.isTileBlockedForTitan(st,tc,tr) then return tc,tr end
  local bestC,bestR,bestD=nil,nil,math.huge
  local px,py=pos.x or 0,pos.y or 0
  for c=-rimHalf,rimHalf do
   for r=-rimHalf,rimHalf do
    if not F.isTileBlockedForTitan(st,c,r) then
-    local wx,wy=center.x+c*tileSize,center.y+r*tileSize
+    local wx=center.x+cellAxisOffset(c,gridHalf,tileSize,rimOffset)
+    local wy=center.y+cellAxisOffset(r,gridHalf,tileSize,rimOffset)
     local d=(px-wx)*(px-wx)+(py-wy)*(py-wy)
     if d<bestD then bestC,bestR,bestD=c,r,d end
    end
@@ -463,14 +483,14 @@ local ASTAR_DIRS={
 }
 function F.findSafePath(st,fromPos,toPos,margin)
  if not st or not fromPos or not toPos then return nil end
- local gridHalf,tileSize,center,floorZ,_,defaultMargin=gridSpec(st)
+ local gridHalf,tileSize,center,floorZ,_,defaultMargin,rimOffset=gridSpec(st)
  local m=tonumber(margin)
  if m==nil then m=defaultMargin end
  if m<0 then m=0 end
  local rimHalf=gridHalf+1
- local sc,sr=findNearestOpenCell(st,fromPos,center,tileSize,rimHalf)
+ local sc,sr=findNearestOpenCell(st,fromPos,center,gridHalf,tileSize,rimHalf,rimOffset)
  if not sc then return nil end
- local gc,gr=worldToCell(toPos,center,tileSize,rimHalf)
+ local gc,gr=worldToCell(toPos,center,gridHalf,tileSize,rimHalf)
  local goalSet={}
  local goalList={}
  if not F.isTileBlockedForTitan(st,gc,gr) then
@@ -497,7 +517,7 @@ function F.findSafePath(st,fromPos,toPos,margin)
  end
  local sKey=cellKey(sc,sr)
  if goalSet[sKey] then
-  return {cellWorld(center,tileSize,floorZ,sc,sr)}
+  return {cellWorld(center,gridHalf,tileSize,floorZ,rimOffset,sc,sr)}
  end
  local function heuristic(c,r)
   local best=math.huge
@@ -560,7 +580,7 @@ function F.findSafePath(st,fromPos,toPos,margin)
  end
  local raw={}
  for i=#cells,1,-1 do
-  raw[#raw+1]=cellWorld(center,tileSize,floorZ,cells[i][1],cells[i][2])
+  raw[#raw+1]=cellWorld(center,gridHalf,tileSize,floorZ,rimOffset,cells[i][1],cells[i][2])
  end
  if #raw<=1 then return raw end
  -- Smooth collinear/clear hops strictly verified against segmentCrossesPit.
@@ -584,7 +604,7 @@ function F.findSafePath(st,fromPos,toPos,margin)
 end
 function F.clampToSafeRim(st,pos,prevSafePos,margin)
  if not st or not pos then return pos,false end
- local gridHalf,tileSize,center,floorZ,_,defaultMargin=gridSpec(st)
+ local gridHalf,tileSize,center,floorZ,_,defaultMargin,rimOffset=gridSpec(st)
  local m=tonumber(margin)
  if m==nil then m=defaultMargin end
  if m<0 then m=0 end
@@ -636,9 +656,9 @@ function F.clampToSafeRim(st,pos,prevSafePos,margin)
   return ground(Vector(bestX,bestY,floorZ)),true
  end
  -- 3. Deep-interior fallback: project to nearest unblocked cell center (within grid+rim).
- local nc,nr=findNearestOpenCell(st,pos,center,tileSize,gridHalf+1)
+ local nc,nr=findNearestOpenCell(st,pos,center,gridHalf,tileSize,gridHalf+1,rimOffset)
  if nc then
-  return cellWorld(center,tileSize,floorZ,nc,nr),true
+  return cellWorld(center,gridHalf,tileSize,floorZ,rimOffset,nc,nr),true
  end
  if prevSafePos then
   return ground(Vector(prevSafePos.x or 0,prevSafePos.y or 0,floorZ)),true
