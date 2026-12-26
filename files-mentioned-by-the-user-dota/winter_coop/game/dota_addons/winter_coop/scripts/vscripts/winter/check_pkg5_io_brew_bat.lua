@@ -1004,13 +1004,22 @@ local function runSuite()
   local bossStart = makeVec(0, 0, 0)
   local boss = makeUnit("npc_wc_boss_test", DOTA_TEAM_BADGUYS, bossStart, { isHero = false, hp = 5000, maxHp = 5000, winterFoe = true, isBossMethod = true })
 
+  -- M3 regression: native modifier_batrider_flaming_lasso must be stripped from boss immediately on cast and on subsequent ticks
+  boss:AddNewModifier(bat2, lasso2, "modifier_batrider_flaming_lasso", { duration = 4.0 })
+  assert(boss:HasModifier("modifier_batrider_flaming_lasso"), "Precondition: boss has native lasso debuff")
   F.spin(bm2, bat2, lasso2, boss)
+  assert(not boss:HasModifier("modifier_batrider_flaming_lasso"), "Boss lasso cast must immediately strip native modifier_batrider_flaming_lasso")
   assert(bat2:HasModifier("modifier_wc_lasso_reverse_orbit"), "Boss lasso must attach modifier_wc_lasso_reverse_orbit on Batrider")
   assert(#fxEntBinds == 2 and fxEntBinds[1].ent == bat2 and fxEntBinds[2].ent == boss, "Leash FX must bind via SetParticleControlEnt to Batrider & boss")
 
-  -- Advance 2.1s: verify boss HP dropped (0.5s ticks), boss pos 100% UNCHANGED, Batrider orbited cleanly
+  -- Simulate delayed Valve re-application of native Lasso mid-orbit -> must be stripped on subsequent tick
+  boss:AddNewModifier(bat2, lasso2, "modifier_batrider_flaming_lasso", { duration = 4.0 })
+  advance(0.05, 0.025)
+  assert(not boss:HasModifier("modifier_batrider_flaming_lasso"), "Subsequent tick must immediately strip native modifier_batrider_flaming_lasso from boss")
+
+  -- Advance 2.05s more (2.1s total): verify boss HP dropped (0.5s ticks), boss pos 100% UNCHANGED, Batrider orbited cleanly
   local startBatPos = bat2:GetAbsOrigin()
-  advance(2.1, 0.025)
+  advance(2.05, 0.025)
   assert(boss:GetAbsOrigin().x == 0 and boss:GetAbsOrigin().y == 0 and boss:GetAbsOrigin().z == 0, "Boss position must stay 100% UNCHANGED during reverse lasso")
   assert(not boss:IsStunned() and not boss:IsRooted(), "Boss must NEVER be stunned or rooted by reverse lasso")
   assert(boss:GetHealth() < 5000 and boss:GetHealth() == 5000 - 4 * 40, "Boss must take 0.5s periodic Lasso ticks (4x40=160, got " .. tostring(5000 - boss:GetHealth()) .. ")")

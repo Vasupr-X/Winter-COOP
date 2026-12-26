@@ -160,6 +160,13 @@ local function flatNorm(v)
  if f:Length2D()<=1e-3 then return nil end
  return f:Normalized()
 end
+local function canSettleClearSpace(u,interrupted)
+ if interrupted or not X.live(u) or u.wcGone then return false end
+ if u.HasModifier and (u:HasModifier("modifier_pudge_meat_hook") or u:HasModifier("modifier_wc_flight")) then return false end
+ if u.IsCurrentlyHorizontalMotionControlled and u:IsCurrentlyHorizontalMotionControlled() then return false end
+ if u.IsCurrentlyVerticalMotionControlled and u:IsCurrentlyVerticalMotionControlled() then return false end
+ return true
+end
 -- R7 §17.3.9 / Pkg5: Backwards Sliding Multishot replaces cancelled Heavy Multishot (Gift 3).
 -- Drow slides opposite live facing (~2.5s, MS + 150 [П]) via modifier_wc_drow_slide (Horizontal Motion Controller)
 -- leaving a capped icy ground trail (cap 6, gap 0.18s) while firing native Multishot.
@@ -205,7 +212,9 @@ function D.startSlideMultishot(m,a)
   local finalReason=reason or abortReason or (superseded and "superseded" or "completed")
   local mod=state.motionMod
   state.motionMod=nil
+  local wasInterrupted=(finalReason=="interrupted" or finalReason=="motion_controller_rejected" or finalReason=="external_hmc" or finalReason=="external_vmc")
   if X.valid(mod) then
+   if mod._interrupted then wasInterrupted=true end
    mod._superseded=superseded and true or false
    mod._stopReason=finalReason
    mod._stopped=true
@@ -216,7 +225,7 @@ function D.startSlideMultishot(m,a)
    trailFx[i]=nil
   end
   if m.slideState==state then m.slideState=nil end
-  if not superseded and X.live(h) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
+  if not superseded and canSettleClearSpace(h,wasInterrupted) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
   if finalReason~="completed" and finalReason~="superseded" then
    local _,ch,hm=isMultishotActive(h)
    X.log("SLIDE_ABORT",h,finalReason,ticks,ch,hm)
@@ -445,7 +454,7 @@ function D.wall(m,a)
    local inWingDepth=along>=-wingLen-pad and along<=pad
    local onLeftWing=inWingDepth and math.abs(across+halfW)<pad
    local onRightWing=inWingDepth and math.abs(across-halfW)<pad
-   if (onCrossbar or onLeftWing or onRightWing) and not u:HasModifier("modifier_wc_flight") then
+   if (onCrossbar or onLeftWing or onRightWing) and canSettleClearSpace(u,false) then
     FindClearSpaceForUnit(u,q,true)
    end
   end

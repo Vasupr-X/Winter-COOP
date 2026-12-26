@@ -1443,18 +1443,27 @@ local function attachLassoLeash(h,u)
  if okTr and tr and tr.particleCreate then tr.particleCreate(id,"ropeBat",path,h,h:GetAbsOrigin(),nil) end
  return id
 end
-local function finishLasso(m,rec,u)
+local function canSettleClearSpace(u,interrupted)
+ if interrupted or not X.live(u) or u.wcGone then return false end
+ if u.HasModifier and (u:HasModifier("modifier_pudge_meat_hook") or u:HasModifier("modifier_wc_flight")) then return false end
+ if u.IsCurrentlyHorizontalMotionControlled and u:IsCurrentlyHorizontalMotionControlled() then return false end
+ if u.IsCurrentlyVerticalMotionControlled and u:IsCurrentlyVerticalMotionControlled() then return false end
+ return true
+end
+local function finishLasso(m,rec,u,interrupted)
  if not rec or rec.finished then return end
  rec.finished=true
  rec.cancelled=true
  if rec.leash then X.cut(rec.leash) rec.leash=nil end
  if m and m.lassos then m.lassos[rec]=nil end
+ local wasInterrupted=interrupted==true
  if rec.isBoss then
   -- Boss reverse-spin: NEVER move, stun, root, or call FindClearSpaceForUnit on the boss!
   local h=rec.h or (m and m.h)
   if rec.orbitMod and X.valid(rec.orbitMod) then
    local om=rec.orbitMod
    rec.orbitMod=nil
+   if om._interrupted then wasInterrupted=true end
    om.leashFx=nil
    om.onEnd=nil
    om.onTick=nil
@@ -1464,12 +1473,13 @@ local function finishLasso(m,rec,u)
   if rec.throwMod and X.valid(rec.throwMod) then
    local tm=rec.throwMod
    rec.throwMod=nil
+   if tm._interrupted then wasInterrupted=true end
    tm.onEnd=nil
    tm:Destroy()
   end
-  if X.live(h) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
+  if canSettleClearSpace(h,wasInterrupted) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
  else
-  if X.live(u) then FindClearSpaceForUnit(u,GetGroundPosition(u:GetAbsOrigin(),u),true) end
+  if canSettleClearSpace(u,wasInterrupted) then FindClearSpaceForUnit(u,GetGroundPosition(u:GetAbsOrigin(),u),true) end
  end
 end
 local function ignite(m,p,r)
@@ -1617,6 +1627,7 @@ function F.spin(m,h,a,u)
   if not X.live(h) or not X.live(u) then return end
   if isBossTarget(u) then
    -- Approved boss reverse-spin Flaming Lasso: Batrider orbits live boss origin; boss is NEVER moved/stunned/rooted!
+   if u.RemoveModifierByName then u:RemoveModifierByName("modifier_batrider_flaming_lasso") end
    m.lassos=m.lassos or {}
    local prior={}
    for oldRec in pairs(m.lassos) do if oldRec.isBoss then prior[#prior+1]=oldRec end end
@@ -1654,7 +1665,7 @@ function F.spin(m,h,a,u)
    end
    om.onEnd=function(natural,ang,speed)
     if rec.finished or rec.cancelled or not natural or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) then
-     finishLasso(m,rec,u)
+     finishLasso(m,rec,u,om._interrupted)
      return
     end
     if rec.leash then X.cut(rec.leash) rec.leash=nil end
@@ -1679,7 +1690,7 @@ function F.spin(m,h,a,u)
     else
      rec.finished=true
      if m and m.lassos then m.lassos[rec]=nil end
-     FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true)
+     if canSettleClearSpace(h,false) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
     end
    end
    return

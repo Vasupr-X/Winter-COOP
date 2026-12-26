@@ -18,6 +18,24 @@ local function clampPoint(pos)
  return pos
 end
 
+local function canSettleClearSpace(unit, interrupted)
+ if interrupted then return false end
+ if not unit or (unit.IsNull and unit:IsNull()) then return false end
+ if unit.wcGone then return false end
+ if unit.IsAlive and not unit:IsAlive() then return false end
+ if unit.HasModifier then
+  if unit:HasModifier("modifier_pudge_meat_hook") then return false end
+  if unit:HasModifier("modifier_wc_flight") then return false end
+ end
+ if unit.IsCurrentlyHorizontalMotionControlled and unit:IsCurrentlyHorizontalMotionControlled() then
+  return false
+ end
+ if unit.IsCurrentlyVerticalMotionControlled and unit:IsCurrentlyVerticalMotionControlled() then
+  return false
+ end
+ return true
+end
+
 local function isGridBlocked(pos)
  if not GridNav then return false end
  if GridNav.IsTraversable and not GridNav:IsTraversable(pos) then return true end
@@ -79,6 +97,8 @@ function modifier_wc_walrus_launch:OnCreated(kv)
  self.height = math.max(0, tonumber(kv and kv.height) or 380)
  self.elapsed = 0
  self.restored = false
+ self._vActive = false
+ self._interrupted = false
  if not self.parent or self.parent:IsNull() then
   self.restored = true
   self:Destroy()
@@ -88,10 +108,14 @@ function modifier_wc_walrus_launch:OnCreated(kv)
  self.baseZ = (GetGroundHeight and GetGroundHeight(p, self.parent)) or p.z or 0
  local ang = self.parent.GetAnglesAsVector and self.parent:GetAnglesAsVector() or nil
  self.baseYaw = ang and ang.y or 0
- if self.ApplyVerticalMotionController and not self:ApplyVerticalMotionController() then
-  self:_restore()
-  self:Destroy()
-  return
+ if self.ApplyVerticalMotionController then
+  if not self:ApplyVerticalMotionController() then
+   self._interrupted = true
+   self:_restore()
+   self:Destroy()
+   return
+  end
+  self._vActive = true
  end
 end
 
@@ -100,16 +124,14 @@ function modifier_wc_walrus_launch:_restore()
  self.restored = true
  local me = self.parent or self:GetParent()
  if not me or me:IsNull() then return end
- if me.RemoveVerticalMotionController then
+ if self._vActive and me.RemoveVerticalMotionController then
+  self._vActive = false
   me:RemoveVerticalMotionController(self)
- end
- if me.RemoveHorizontalMotionController then
-  me:RemoveHorizontalMotionController(self)
  end
  if me.SetAngles then
   me:SetAngles(0, self.baseYaw or 0, 0)
  end
- if me:IsAlive() then
+ if canSettleClearSpace(me, self._interrupted) then
   local cur = me:GetAbsOrigin()
   local gp = (GetGroundPosition and GetGroundPosition(cur, me)) or Vector(cur.x, cur.y, self.baseZ or cur.z or 0)
   if FindClearSpaceForUnit then
@@ -148,12 +170,14 @@ end
 
 function modifier_wc_walrus_launch:OnHorizontalMotionInterrupted()
  if not IsServer() then return end
+ self._interrupted = true
  self:_restore()
  self:Destroy()
 end
 
 function modifier_wc_walrus_launch:OnVerticalMotionInterrupted()
  if not IsServer() then return end
+ self._interrupted = true
  self:_restore()
  self:Destroy()
 end
@@ -201,6 +225,9 @@ function modifier_wc_walrus_kick:OnCreated(kv)
  self.vElapsed = 0
  self.blocked = false
  self.restored = false
+ self._hActive = false
+ self._vActive = false
+ self._interrupted = false
  if not self.parent or self.parent:IsNull() then
   self.restored = true
   self:Destroy()
@@ -229,15 +256,23 @@ function modifier_wc_walrus_kick:OnCreated(kv)
  self.dirX = dx
  self.dirY = dy
 
- if self.ApplyHorizontalMotionController and not self:ApplyHorizontalMotionController() then
-  self:_restore()
-  self:Destroy()
-  return
+ if self.ApplyHorizontalMotionController then
+  if not self:ApplyHorizontalMotionController() then
+   self._interrupted = true
+   self:_restore()
+   self:Destroy()
+   return
+  end
+  self._hActive = true
  end
- if self.ApplyVerticalMotionController and not self:ApplyVerticalMotionController() then
-  self:_restore()
-  self:Destroy()
-  return
+ if self.ApplyVerticalMotionController then
+  if not self:ApplyVerticalMotionController() then
+   self._interrupted = true
+   self:_restore()
+   self:Destroy()
+   return
+  end
+  self._vActive = true
  end
 end
 
@@ -246,16 +281,18 @@ function modifier_wc_walrus_kick:_restore()
  self.restored = true
  local me = self.parent or self:GetParent()
  if not me or me:IsNull() then return end
- if me.RemoveHorizontalMotionController then
+ if self._hActive and me.RemoveHorizontalMotionController then
+  self._hActive = false
   me:RemoveHorizontalMotionController(self)
  end
- if me.RemoveVerticalMotionController then
+ if self._vActive and me.RemoveVerticalMotionController then
+  self._vActive = false
   me:RemoveVerticalMotionController(self)
  end
  if me.SetAngles then
   me:SetAngles(0, self.baseYaw or 0, 0)
  end
- if me:IsAlive() then
+ if canSettleClearSpace(me, self._interrupted) then
   local cur = me:GetAbsOrigin()
   local clamped = clampPoint(cur)
   local gp = (GetGroundPosition and GetGroundPosition(clamped, me)) or Vector(clamped.x, clamped.y, self.baseZ or clamped.z or 0)
@@ -321,12 +358,14 @@ end
 
 function modifier_wc_walrus_kick:OnHorizontalMotionInterrupted()
  if not IsServer() then return end
+ self._interrupted = true
  self:_restore()
  self:Destroy()
 end
 
 function modifier_wc_walrus_kick:OnVerticalMotionInterrupted()
  if not IsServer() then return end
+ self._interrupted = true
  self:_restore()
  self:Destroy()
 end

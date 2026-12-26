@@ -126,19 +126,38 @@ function Y.sync(m)
  elseif m.kind=="lycan" then
   local o=h:FindAbilityByName("lycan_feral_impulse")
   local wantUnified=(m.on[4]==1)
-  if o and o:GetLevel()>0 then
-   local wasSwapped=m.pounceSwap or false
-   swap(m,"pounceSwap","lycan_feral_impulse","wc_lycan_pounce",wantUnified)
-   local a=h:FindAbilityByName("wc_lycan_pounce")
-   if a then
-    if wantUnified then
-     if not wasSwapped and a.GetAutoCastState and not a:GetAutoCastState() then a:ToggleAutoCast() end
-     a:SetActivated(true)
-     o:SetActivated(false)
-    else
-     a:SetActivated(false)
-     o:SetActivated(true)
+  local wasSwapped=m.pounceSwap or false
+  if o and (o:GetLevel()>0 or wasSwapped) then
+   if wantUnified then
+    if not wasSwapped then
+     m.feralSavedLevel=o:GetLevel()
+     swap(m,"pounceSwap","lycan_feral_impulse","wc_lycan_pounce",true)
     end
+    local a=h:FindAbilityByName("wc_lycan_pounce")
+    if a and m.pounceSwap then
+     m.feralSavedLevel=math.max(m.feralSavedLevel or 1,a:GetLevel(),o:GetLevel())
+     if not wasSwapped and a.GetAutoCastState and not a:GetAutoCastState() then a:ToggleAutoCast() end
+     a:SetHidden(false)
+     a:SetActivated(true)
+     o:SetHidden(true)
+     o:SetLevel(0)
+     o:SetActivated(false)
+    end
+   else
+    local a=h:FindAbilityByName("wc_lycan_pounce")
+    if wasSwapped then
+     local restoreLvl=math.max(1,m.feralSavedLevel or 1,(a and a:GetLevel()) or 1)
+     o:SetLevel(restoreLvl)
+     swap(m,"pounceSwap","lycan_feral_impulse","wc_lycan_pounce",false)
+     if o:GetLevel()<restoreLvl then o:SetLevel(restoreLvl) end
+    end
+    if a then
+     a:SetHidden(true)
+     a:SetActivated(false)
+    end
+    o:SetHidden(false)
+    o:SetActivated(true)
+    if not m.pounceSwap then m.feralSavedLevel=nil end
    end
   else
    -- Fallback if Feral Impulse is unlearned (level 0): keep wc_lycan_pounce available when gift 4 is active without duplicating a learned slot.

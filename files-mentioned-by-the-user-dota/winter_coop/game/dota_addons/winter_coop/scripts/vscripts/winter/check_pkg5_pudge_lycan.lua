@@ -764,9 +764,10 @@ local function testLycanUnifiedPounceAndModifiers(vscriptsDir)
   "Landing damage must read wc_lycan_pounce bonus_damage (40%), got " .. tostring(appliedDamages[1] and appliedDamages[1].damage))
  assert(lycan:HasModifier("modifier_wc_pounce_rush"), "Landing must grant modifier_wc_pounce_rush")
 
- -- Interrupt mid-flight: zero landing damage, controllers removed cleanly
+ -- Interrupt mid-flight: zero landing damage, controllers removed cleanly, skips FindClearSpaceForUnit
  lycan.pos = Vec(0, 0, 0)
  lycan.wcPounceCdUntil = 0
+ lycan._cleared = nil
  lycan:RemoveModifierByName("modifier_wc_pounce_rush")
  local dmgBeforeInt = #appliedDamages
  local okP2 = L.startPounce(lycan, lycan, enemy, pounceAb, { ignoreAbilityCd = true })
@@ -775,8 +776,46 @@ local function testLycanUnifiedPounceAndModifiers(vscriptsDir)
  leap2:UpdateHorizontalMotion(lycan, 0.05)
  leap2:OnHorizontalMotionInterrupted()
  assert(leap2:IsNull(), "Interrupted leap must destroy cleanly")
+ assert(lycan._cleared == nil, "Interrupted leap must skip FindClearSpaceForUnit")
  assert(#appliedDamages == dmgBeforeInt, "Interrupted leap must NOT deal landing damage")
  assert(not lycan:HasModifier("modifier_wc_pounce_rush"), "Interrupted leap must NOT grant rush buff")
+
+ -- Dead mid-leap: skips FindClearSpaceForUnit and landing damage
+ lycan.pos = Vec(0, 0, 0)
+ lycan.wcPounceCdUntil = 0
+ lycan._cleared = nil
+ assert(L.startPounce(lycan, lycan, enemy, pounceAb, { ignoreAbilityCd = true }))
+ local leapDead = lycan:FindModifierByName("modifier_wc_pounce_leap")
+ lycan.alive = false
+ leapDead:UpdateHorizontalMotion(lycan, 0.05)
+ assert(leapDead:IsNull(), "Dead mid-leap must destroy cleanly")
+ assert(lycan._cleared == nil, "Dead mid-leap must skip FindClearSpaceForUnit")
+ assert(#appliedDamages == dmgBeforeInt, "Dead mid-leap must NOT deal landing damage")
+ lycan.alive = true
+
+ -- Hooked mid-leap: skips FindClearSpaceForUnit on destroy
+ lycan.pos = Vec(0, 0, 0)
+ lycan.wcPounceCdUntil = 0
+ lycan._cleared = nil
+ assert(L.startPounce(lycan, lycan, enemy, pounceAb, { ignoreAbilityCd = true }))
+ local leapHook = lycan:FindModifierByName("modifier_wc_pounce_leap")
+ lycan.mods["modifier_pudge_meat_hook"] = { IsNull = function() return false end }
+ leapHook:Destroy()
+ assert(lycan._cleared == nil, "Hooked leap end must skip FindClearSpaceForUnit")
+ lycan.mods["modifier_pudge_meat_hook"] = nil
+
+ -- Hidden / inactive / level-0 wc_lycan_pounce suppresses aura completely (M2 regression)
+ local savedHidden, savedAct = pounceAb.IsHidden, pounceAb.IsActivated
+ pounceAb.IsHidden = function() return true end
+ assert(aura:GetAuraEntityReject(lycan) == true, "Hidden wc_lycan_pounce must reject aura")
+ assert(buff:GetModifierDamageOutgoing_Percentage() == 0 and buff:GetModifierConstantHealthRegen() == 0,
+  "Hidden wc_lycan_pounce must return 0 damage & regen")
+ pounceAb.IsHidden = savedHidden
+ pounceAb.IsActivated = function() return false end
+ assert(aura:GetAuraEntityReject(lycan) == true, "Deactivated wc_lycan_pounce must reject aura")
+ assert(buff:GetModifierDamageOutgoing_Percentage() == 0 and buff:GetModifierConstantHealthRegen() == 0,
+  "Deactivated wc_lycan_pounce must return 0 damage & regen")
+ pounceAb.IsActivated = savedAct
 
  -- Kill resets cooldown & L.cleanup token bump suppresses landing callback
  local frailEnemy = makeUnit({ name = "npc_winter_wolf", team = 3, pid = -1, isCreep = true, winterFoe = true, pos = Vec(500, 0, 0), hp = 20 })
@@ -801,6 +840,76 @@ local function testLycanUnifiedPounceAndModifiers(vscriptsDir)
  L.cleanup({ h = lycan })
  assert(not lycan:HasModifier("modifier_wc_pounce_leap"), "L.cleanup must destroy active leap modifier")
  assert(#appliedDamages == dmgBeforeCleanup, "L.cleanup token bump must suppress landing callback damage")
+
+ -- M2 regression: second.lua Y.sync(m) prevents double Feral Impulse aura on both ON and OFF paths
+ package.loaded["winter.second_pudge"] = { cleanup = function() end }
+ package.loaded["winter.second_lich"] = { finish = function() end }
+ package.loaded["winter.second_drow"] = { mode = function() end }
+ package.loaded["winter.second_lycan"] = L
+ package.loaded["winter.second"] = nil
+ local Y = require("winter.second")
+ local function makeSwapAb(name, lvl, hidden, activated)
+  return {
+   _name = name, _lvl = lvl, _hidden = hidden, _activated = activated, _cd = 0, _auto = false,
+   IsNull = function() return false end,
+   GetAbilityName = function(s) return s._name end,
+   GetLevel = function(s) return s._lvl end,
+   SetLevel = function(s, v) s._lvl = v end,
+   IsHidden = function(s) return s._hidden end,
+   SetHidden = function(s, v) s._hidden = v end,
+   IsActivated = function(s) return s._activated end,
+   SetActivated = function(s, v) s._activated = v end,
+   GetCooldownTimeRemaining = function(s) return s._cd end,
+   EndCooldown = function(s) s._cd = 0 end,
+   StartCooldown = function(s, v) s._cd = v end,
+   GetAutoCastState = function(s) return s._auto end,
+   ToggleAutoCast = function(s) s._auto = not s._auto end,
+   GetSpecialValueFor = function() return 0 end,
+  }
+ end
+ local feralAb = makeSwapAb("lycan_feral_impulse", 3, false, true)
+ local pounceSlot = makeSwapAb("wc_lycan_pounce", 0, true, false)
+ local swapAbs = { lycan_feral_impulse = feralAb, wc_lycan_pounce = pounceSlot }
+ local swapHero = {
+  _name = "npc_dota_hero_lycan", team = 2, pid = 0, broken = false,
+  IsNull = function() return false end,
+  IsAlive = function() return true end,
+  GetTeamNumber = function(s) return s.team end,
+  GetPlayerOwnerID = function(s) return s.pid end,
+  PassivesDisabled = function(s) return s.broken end,
+  FindAbilityByName = function(_, n) return swapAbs[n] end,
+  AddAbility = function(_, n) return swapAbs[n] end,
+  SwapAbilities = function(_, k, alt, showK, showAlt)
+   if swapAbs[k] then swapAbs[k]:SetHidden(not showK) end
+   if swapAbs[alt] then swapAbs[alt]:SetHidden(not showAlt) end
+  end,
+ }
+ local swapAura = setmetatable({ GetCaster = function() return swapHero end, GetAbility = function() return pounceSlot end }, { __index = modifier_wc_lycan_feral_pounce })
+ local swapBuff = setmetatable({ GetCaster = function() return swapHero end, GetAbility = function() return pounceSlot end }, { __index = modifier_wc_lycan_feral_pounce_buff })
+ local sm = { kind = "lycan", h = swapHero, on = { 0, 0, 0, 1 } }
+ Y.sync(sm)
+ assert(sm.pounceSwap == true, "Gift 4 ON must swap feral impulse -> wc_lycan_pounce")
+ assert(feralAb:GetLevel() == 0 and feralAb:IsHidden() and not feralAb:IsActivated(),
+  "Gift 4 ON must zero, hide, and deactivate native lycan_feral_impulse")
+ assert(pounceSlot:GetLevel() == 3 and not pounceSlot:IsHidden() and pounceSlot:IsActivated(),
+  "Gift 4 ON must transfer level 3 and activate wc_lycan_pounce")
+ assert(swapAura:GetAuraEntityReject(swapHero) == false and swapBuff:GetModifierDamageOutgoing_Percentage() == 30,
+  "Gift 4 ON must keep unified wc_lycan_pounce aura active at 30%")
+ -- Level wc_lycan_pounce while Gift 4 ON and re-sync: native feral stays level 0, saved level updates to 4
+ pounceSlot:SetLevel(4)
+ Y.sync(sm)
+ assert(feralAb:GetLevel() == 0 and sm.feralSavedLevel == 4,
+  "Re-sync while Gift 4 ON must keep native feral level 0 and track leveled wc_lycan_pounce=4")
+ -- Toggle Gift 4 OFF: native feral restored to level 4, wc_lycan_pounce hidden/deactivated & returns 0
+ sm.on[4] = 0
+ Y.sync(sm)
+ assert(sm.pounceSwap == false and sm.feralSavedLevel == nil, "Gift 4 OFF must unswap and clear feralSavedLevel")
+ assert(feralAb:GetLevel() == 4 and not feralAb:IsHidden() and feralAb:IsActivated(),
+  "Gift 4 OFF must restore lycan_feral_impulse level 4 and activate it")
+ assert(pounceSlot:IsHidden() and not pounceSlot:IsActivated(),
+  "Gift 4 OFF must hide and deactivate wc_lycan_pounce")
+ assert(swapAura:GetAuraEntityReject(swapHero) == true and swapBuff:GetModifierDamageOutgoing_Percentage() == 0 and swapBuff:GetModifierConstantHealthRegen() == 0,
+  "Gift 4 OFF must stop wc_lycan_pounce aura completely (zero double aura)")
 end
 
 local function run()

@@ -180,6 +180,8 @@ local function runSuite()
  _G.MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING = 13
  _G.MODIFIER_EVENT_ON_MANA_GAINED = 14
  _G.MODIFIER_PROPERTY_DISABLE_HEALING = 15
+ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
+ _G.DOTA_ABILITY_BEHAVIOR_TOGGLE = 512
 
  _G.GameRules = {
   GetGameTime = function() return now end,
@@ -316,6 +318,7 @@ local function runSuite()
    _target = opts.target,
    _caster = opts.caster,
    _specials = opts.specials or {},
+   _behavior = opts.behavior or 0,
   }
   function ab:IsNull() return false end
   function ab:GetAbilityName() return self._name end
@@ -336,6 +339,7 @@ local function runSuite()
    return { AbilityManaCost = self._kvMana }
   end
   function ab:GetSpecialValueFor(k) return self._specials[k] or 0 end
+  function ab:GetBehaviorInt() return self._behavior end
   function ab:GetCursorPosition() return self._cursor end
   function ab:GetCursorTarget() return self._target end
   function ab:GetCaster() return self._caster end
@@ -436,9 +440,19 @@ local function runSuite()
   syncPlayerHud = function(pid) hudSyncCalls[#hudSyncCalls + 1] = pid; return true end,
  }
  local secondWindReady = false
+ local swSpentCalls = {}
+ local commonGiftsState = {}
  package.loaded["winter.common_gifts"] = {
   isSecondWindReady = function() return secondWindReady end,
-  playerState = {},
+  spent = function(pid, cost, t)
+   if not secondWindReady or cost <= 0 then return false end
+   swSpentCalls[#swSpentCalls + 1] = { pid = pid, cost = cost, t = t }
+   secondWindReady = false
+   commonGiftsState[pid] = commonGiftsState[pid] or { active = { second_wind = true } }
+   commonGiftsState[pid].nextFree = t + 60
+   return true
+  end,
+  playerState = commonGiftsState,
  }
  package.loaded["winter.ai.pudge_junior_ai"] = { cfg = { evalInterval = 0.2 } }
  package.loaded["winter.arena"] = {}
@@ -560,15 +574,17 @@ local function runSuite()
   assert(#particles.created - fxBefore >= 12, "Full slide must emit periodic trail FX")
   assert(m2.slideState == nil and activeFxCount() == 0 and drow2._hmc == nil, "Natural completion must leak 0 FX/modifiers")
 
-  -- (a3) External OnHorizontalMotionInterrupted cleans up cleanly + logs SLIDE_ABORT
+  -- (a3) External OnHorizontalMotionInterrupted cleans up cleanly + logs SLIDE_ABORT + skips FindClearSpaceForUnit
   local drow3 = makeHero("npc_dota_hero_drow_ranger", makeVec(0, 0, 0), makeVec(1, 0, 0), { channeling = true })
   local m3 = { h = drow3, on = { 0, 0, 1, 0 }, marks = {} }
   logs = {}
+  unstuckCalls = {}
   D.startSlideMultishot(m3, makeAbility("drow_ranger_multishot", { caster = drow3 }))
   advance(0.06, 0.03, { drow3 })
   drow3._hmc:OnHorizontalMotionInterrupted()
   assert(m3.slideState == nil and not drow3:HasModifier("modifier_wc_drow_slide") and drow3._hmc == nil and activeFxCount() == 0,
    "OnHorizontalMotionInterrupted must remove modifier and cut all trail FX")
+  assert(#unstuckCalls == 0, "Interrupted Drow slide must skip FindClearSpaceForUnit")
   local intAborts = findLogs("SLIDE_ABORT")
   assert(#intAborts == 1 and intAborts[1].b == "interrupted", "Expected SLIDE_ABORT reason 'interrupted'")
   advance(0.10, 0.03, { drow3 })
@@ -716,12 +732,22 @@ local function runSuite()
   lich._hmc:OnHorizontalMotionInterrupted()
   assert(lich.wcOrbit == nil and not lich:HasModifier("modifier_wc_lich_orbit") and not lich:HasModifier("modifier_wc_orbit"),
    "Interrupt must tear down Lich orbit state and modifiers")
-  assert(not lich._noDraw and activeFxCount() == 0 and #unstuckCalls >= 1, "Interrupt must restore NoDraw, clear FX, and FindClearSpaceForUnit")
+  assert(not lich._noDraw and activeFxCount() == 0, "Interrupt must restore NoDraw and clear FX")
+  assert(#unstuckCalls == 0, "Interrupted Lich orbit must skip FindClearSpaceForUnit")
   local stoppedLoop = false
   for _, s in ipairs(lich._soundsStopped) do if s == "Hero_Lich.ChainFrostLoop" then stoppedLoop = true end end
   assert(stoppedLoop, "Interrupt must stop Hero_Lich.ChainFrostLoop")
   advance(0.10, 0.03, { lich })
   assert(activeTimerCount() == 0, "No orphan timers after orbit interrupt")
+
+  -- Normal orbit exit via L.finish MUST settle via FindClearSpaceForUnit
+  unstuckCalls = {}
+  orb._target = foe2
+  foe2._alive = true
+  orb:OnSpellStart()
+  advance(0.06, 0.03, { lich })
+  L.finish(lich)
+  assert(#unstuckCalls == 1, "Normal Lich orbit finish must call FindClearSpaceForUnit once, got " .. #unstuckCalls)
  end
 
  -- =========================================================================
@@ -776,17 +802,49 @@ local function runSuite()
   assert(costs50[1].cost == 8, "At 50 HP, 15% ceil cost = 50 - floor(42.5) = 8, got " .. tostring(costs50[1].cost))
   assert(costs50[6].cost == 49, "At 50 HP, 120-mana item must clamp to hp - 1 = 49, got " .. tostring(costs50[6].cost))
 
-  -- Second Wind free flag sets cost = 0, free = 1 on costing spells & items
+  -- Second Wind free flag sets cost = 0, free = 1 on active spells ONLY (items stay charged per gifts.lua:102)
   secondWindReady = true
   local costsFree = I.computeAbilityCosts(lich, 0)
   assert(costsFree[1].cost == 0 and costsFree[1].free == 1, "Second Wind must zero spell cost and set free=1")
-  assert(costsFree[6].cost == 0 and costsFree[6].free == 1, "Second Wind must zero item cost and set free=1")
+  assert(costsFree[6].cost == 49 and costsFree[6].free == 0, "Second Wind must NOT mark items free (clamped to hp-1=49 at 50 HP)")
+
+  -- M5 regression: hidden swapped abilities, wc_exit, and passives must NEVER leak into computeAbilityCosts
+  local hiddenNova = makeAbility("lich_frost_nova", { caster = lich, level = 2, hidden = true, svMana = 120 })
+  local exitAb = makeAbility("wc_exit", { caster = lich, level = 1 })
+  local passiveAb = makeAbility("lich_death_coil_passive", { caster = lich, level = 1, manaCost = 50, behavior = DOTA_ABILITY_BEHAVIOR_PASSIVE })
+  local savedList = lich._abilityList
+  lich._abilityList = { hiddenNova, exitAb, passiveAb, w, jump, unlearned }
+  local filteredCosts = I.computeAbilityCosts(lich, 0)
+  for _, entry in ipairs(filteredCosts) do
+   assert(entry.name ~= "lich_frost_nova" and entry.name ~= "wc_exit" and entry.name ~= "lich_death_coil_passive",
+    "Hidden, wc_exit, and passive abilities must be excluded from computeAbilityCosts, leaked: " .. tostring(entry.name))
+  end
+  assert(#filteredCosts == 3, "Expected only w, wc_jump, and dagon after filtering hidden/wc_exit/passive, got " .. #filteredCosts)
+  lich._abilityList = savedList
+
+  -- M5 regression: I.cast with Second Wind ready deducts 0 HP, starts 60s cooldown via Commons.spent, refreshes HUD;
+  -- next cast deducts normal 15% HP (items never consume Second Wind).
+  lich:SetHealth(1000)
+  hudSyncCalls = {}
+  swSpentCalls = {}
+  local ml = { h = lich, on = { 1, 1, 1, 1 } }
+  secondWindReady = true
+  I.cast(ml, { unit = lich, ability = dagon }, lich, ml.on)
+  assert(lich:GetHealth() == 880, "Item cast while Second Wind ready must still deduct item HP (1000 -> 880)")
+  assert(#swSpentCalls == 0 and secondWindReady == true, "Item cast must NOT consume Second Wind")
+  I.cast(ml, { unit = lich, ability = q }, lich, ml.on)
+  assert(lich:GetHealth() == 880, "Spell cast with Second Wind ready must deduct 0 HP, got " .. tostring(lich:GetHealth()))
+  assert(#swSpentCalls == 1 and swSpentCalls[1].pid == 0 and swSpentCalls[1].cost == 120,
+   "Second Wind free cast must call Commons.spent(0, 120, now)")
+  assert(commonGiftsState[0] and commonGiftsState[0].nextFree == now + 60, "Commons.spent must start 60s cooldown")
+  assert(#hudSyncCalls == 2 and hudSyncCalls[2] == 0, "Free Second Wind cast must refresh HUD immediately")
+  I.cast(ml, { unit = lich, ability = q }, lich, ml.on)
+  assert(lich:GetHealth() == 748, "Next spell cast after Second Wind consumed must deduct 15% HP (880 -> 748), got " .. tostring(lich:GetHealth()))
   secondWindReady = false
 
   -- I.cast MUST deduct HP even when GetManaCost() returns 0 under 100% reduction!
   lich:SetHealth(1000)
   hudSyncCalls = {}
-  local ml = { h = lich, on = { 1, 1, 1, 1 } }
   I.cast(ml, { unit = lich, ability = q }, lich, ml.on)
   assert(lich:GetHealth() == 850, "I.cast must deduct 15% HP (1000 -> 850) even when GetManaCost==0, got " .. tostring(lich:GetHealth()))
   assert(#hudSyncCalls == 1 and hudSyncCalls[1] == 0, "I.cast must call UISync.syncPlayerHud immediately")

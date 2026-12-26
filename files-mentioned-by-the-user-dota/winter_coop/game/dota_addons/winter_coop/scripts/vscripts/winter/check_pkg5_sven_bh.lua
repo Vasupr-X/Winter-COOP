@@ -515,7 +515,8 @@ function M.run()
    assert(not sven:HasModifier("modifier_wc_sven_bolt_flight"))
    assert(ab.links == nil, "Interrupt must clear a.links")
    local lim = ArenaCfg.courtLimit()
-   assert(#clearSpaceCalls >= 1 and math.abs(clearSpaceCalls[#clearSpaceCalls].pos.x) <= lim + 0.01 and math.abs(clearSpaceCalls[#clearSpaceCalls].pos.y) <= lim + 0.01)
+   assert(intMod._goalPos and math.abs(intMod._goalPos.x) <= lim + 0.01 and math.abs(intMod._goalPos.y) <= lim + 0.01, "Bolt goal must stay clamped to ArenaCfg.courtLimit()")
+   assert(#clearSpaceCalls == 0, "Interrupted Sven bolt flight must skip FindClearSpaceForUnit")
    for id = fxInt0 + 1, fxSeq do
     assert(particles[id].destroyed and particles[id].released, "Interrupted FX must be destroyed & released")
    end
