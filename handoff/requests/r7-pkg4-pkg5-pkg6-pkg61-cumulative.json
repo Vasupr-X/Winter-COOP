@@ -2,18 +2,16 @@
     "schema_version":  1,
     "req_id":  "r7-pkg4-pkg5-pkg6-pkg61-cumulative",
     "branch":  "dev/r7-trunk",
-    "slice":  "Playtest Package 4 + 5 + 6 + 6.1 Cumulative (enlarged_9000 49-tile VMAP, Boss CC Immunity, Hardened Guard 2 Provenance + BLOCKED_BUILD Scratch-Addon Fix)",
+    "slice":  "Playtest Package 4 + 5 + 6 + 6.1 Cumulative (StrictMode Validator Fix, Verified -ReuseManifest Provenance, Old Year King Kringle \u0026 Brewmaster Void L3 Fixes)",
     "include_content":  true,
     "vmap_changed":  true,
     "expected_vpk_sha256":  "",
     "playtest_card":  "docs/PLAYTHROUGH_GUIDE_R7.md",
     "l3_tasks":  [
-                     "Step 1 (fast non-destructive probe): powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId r7-pkg4-pkg5-pkg6-pkg61-cumulative -GeometryProfile enlarged_9000 -DotaRoot \"\u003cDotaRoot\u003e\" -ProbeOnly",
-                     "Step 2 (controlled local compile using default map+panorama targets \u0026 provenance manifest): powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId r7-pkg4-pkg5-pkg6-pkg61-cumulative -GeometryProfile enlarged_9000 -DotaRoot \"\u003cDotaRoot\u003e\" (do NOT re-run node frost/overview/build; enlarged_9000 VMAP/TGA/overview are already committed in 080b7db)",
-                     "Step 3 (atomic install via hardened Guard 2 provenance protocol): powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestFile handoff/requests/r7-pkg4-pkg5-pkg6-pkg61-cumulative.json -BuildManifest handoff/builds/r7-pkg4-pkg5-pkg6-pkg61-cumulative.build.json",
-                     "Verify L3 compile outputs without launching Dota 2: live winter_coop untouched until Step 3, winter_coliseum.vpk has valid lighting + GNV/VHCG on 49x1216u tiles + 244u rim + aaa4666 backing and no wc_build_ strings, exactly one 8-hex .vtex_c per group, valid compiled Panorama winter.{vxml_c,vjs_c,vcss_c}",
-                     "Verify patch 7052 VPK modifier names for Package 6.1 Boss CC Immunity (modifier_item_* vs bare names, modifier_silencer_*, modifier_puck_coiled vs modifier_puck_dream_coil) and icon roshan_spell_block, plus carryover Package 6 L3 items (wraith_king_arcana.vmdl sit sequence \u0026 King Kringle ItemDefs, treant_cis.vmdl attack anim, Brewmaster Cyclic R assets, Batrider batrider_flaming_lasso KV damage key)"
+                     "Step 1 (pull without touching the 9 already-compiled artifacts): git fetch origin dev/r7-trunk; git pull --ff-only origin dev/r7-trunk",
+                     "Step 2 (bind existing 9 verified artifacts from 080b7db to reviewed commit af65ad1 WITHOUT recompiling): powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId r7-pkg4-pkg5-pkg6-pkg61-cumulative -GeometryProfile enlarged_9000 -ReuseManifest handoff/builds/r7-pkg4-pkg5-pkg6-pkg61-cumulative.build.json -OutManifest handoff/builds/r7-pkg4-pkg5-pkg6-pkg61-cumulative.reused.build.json",
+                     "Step 3 (complete atomic installation via StrictMode-fixed validators \u0026 Guard 2 reused_from provenance): powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestFile handoff/requests/r7-pkg4-pkg5-pkg6-pkg61-cumulative.json -BuildManifest handoff/builds/r7-pkg4-pkg5-pkg6-pkg61-cumulative.reused.build.json -DotaRoot \"D:\\SteamLibrary\\steamapps\\common\\dota 2 beta\""
                  ],
-    "created_utc":  "2026-12-26T13:37:16.6921917Z",
+    "created_utc":  "2026-12-26T14:10:13.6261121Z",
     "geometry_profile":  "enlarged_9000"
 }
