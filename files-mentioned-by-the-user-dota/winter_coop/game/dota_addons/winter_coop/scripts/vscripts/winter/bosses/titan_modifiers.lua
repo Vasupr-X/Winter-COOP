@@ -98,6 +98,26 @@ function modifier_wc_et_stun:GetOverrideAnimation()
  return ACT_DOTA_DISABLED
 end
 
+local function canSettleSplitterPull(unit)
+ if not unit or (unit.IsNull and unit:IsNull()) then return false end
+ if unit.wcGone then return false end
+ if unit.IsAlive and not unit:IsAlive() then return false end
+ if unit.HasModifier then
+  if unit:HasModifier("modifier_wc_et_fall")
+   or unit:HasModifier("modifier_pudge_meat_hook")
+   or unit:HasModifier("modifier_wc_flight") then
+   return false
+  end
+ end
+ if unit.IsCurrentlyHorizontalMotionControlled and unit:IsCurrentlyHorizontalMotionControlled() then
+  return false
+ end
+ if unit.IsCurrentlyVerticalMotionControlled and unit:IsCurrentlyVerticalMotionControlled() then
+  return false
+ end
+ return FindClearSpaceForUnit~=nil
+end
+
 -- Smooth horizontal pull toward the Earth Splitter crack centerline (never teleports across pits/walls).
 modifier_wc_et_splitter_pull=class({})
 function modifier_wc_et_splitter_pull:IsHidden() return true end
@@ -136,7 +156,8 @@ function modifier_wc_et_splitter_pull:UpdateHorizontalMotion(h,dt)
   self:Destroy()
   return
  end
- if (h.IsInvulnerable and h:IsInvulnerable()) or (h.IsOutOfGame and h:IsOutOfGame()) then
+ if (h.IsInvulnerable and h:IsInvulnerable()) or (h.IsOutOfGame and h:IsOutOfGame())
+  or (h.HasModifier and h:HasModifier("modifier_wc_et_fall")) then
   self:Destroy()
   return
  end
@@ -171,7 +192,9 @@ function modifier_wc_et_splitter_pull:OnDestroy()
   local parent=self:GetParent()
   if self.ownsMotion and parent and not parent:IsNull() then
    parent:RemoveHorizontalMotionController(self)
-   FindClearSpaceForUnit(parent,GetGroundPosition(parent:GetAbsOrigin(),parent),true)
+   if canSettleSplitterPull(parent) then
+    FindClearSpaceForUnit(parent,GetGroundPosition(parent:GetAbsOrigin(),parent),true)
+   end
   end
   self.ownsMotion=false
  end

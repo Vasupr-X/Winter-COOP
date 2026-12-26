@@ -44,7 +44,7 @@ Enigma.CFG = {
  minMergePairs = 5, -- owner-approved: only trigger merge/gravity pull with >=5 mergeable pairs (>=10 live eidolons)
  mergeCadence = 1.4, -- owner-approved: sequential 1.4s cadence (5 merges = ~7.0s continuous pull)
  maxMergeTier = 2, -- cap re-merge tier to prevent unbounded stat overflow [П]
- scepterPullRadius = 3750, -- Pkg6 §4 wide resistible gravity pull radius (enlarged_9000 arena)
+ scepterPullRadius = 3750, -- Pkg6 §4 wide resistible gravity pull radius (clamped to active ArenaCfg.courtLimit())
  scepterPullSpeed = 150, -- §10.5 matches Valve KV scepter_drag_speed = 150 [В]
  blackHoleWindup = 1.35,
  blackHoleDuration = 22.0, -- long enough to reach ArenaCfg.courtLimit() from center
@@ -90,6 +90,10 @@ local function arenaLimit(mgr)
  local explicit = mgr and mgr.arena and (mgr.arena.safeRadius or mgr.arena.radius)
  if explicit and explicit > 0 then return explicit end
  return ArenaCfg.courtLimit()
+end
+
+local function effectivePullRadius(mgr)
+ return math.min(Enigma.CFG.scepterPullRadius, arenaLimit(mgr))
 end
 
 local function stopHoleSound(boss)
@@ -438,7 +442,7 @@ function Enigma.castMidnightPulse(mgr, st, pos)
 end
 
 -- §10.4 + §10.5 / Pkg6 §4 (owner-approved): Sequential pairwise Eidolon merge (>=5 pairs, 1.4s cadence, max 14 live)
--- paired with wide 3750u resistible Scepter gravity pull (0 dmg, 0 stun/root, NO Black Hole).
+-- paired with wide resistible Scepter gravity pull (clamped to active ArenaCfg.courtLimit(), 0 dmg, 0 stun/root, NO Black Hole).
 function Enigma.tryEidolonMerge(mgr, st)
  if not st or not isAlive(st.boss) or st.merging then return false, 0 end
  local planned = countMergeablePairs(st)
@@ -450,7 +454,7 @@ function Enigma.tryEidolonMerge(mgr, st)
  local c = arenaCenter(mgr)
  local lim = arenaLimit(mgr)
  local bossPos0 = st.boss:GetAbsOrigin()
- local visR = math.min(Enigma.CFG.scepterPullRadius, lim)
+ local pullR = effectivePullRadius(mgr)
  local ringsFx, fieldFx, perimeterFx = nil, nil, nil
  local connectors = {}
 
@@ -458,17 +462,17 @@ function Enigma.tryEidolonMerge(mgr, st)
   ringsFx = ParticleManager:CreateParticle(Enigma.ASSETS.scepterRingsFx, PATTACH_ABSORIGIN_FOLLOW, st.boss)
   ParticleManager:SetParticleControl(ringsFx, 0, bossPos0)
   -- NOTE (L3/L4 unverified): CP1 radius layout on binary enigma_gravity_effect*.vpcf_c must be confirmed in VPK/playtest.
-  ParticleManager:SetParticleControl(ringsFx, 1, Vector(Enigma.CFG.scepterPullRadius, Enigma.CFG.scepterPullRadius, Enigma.CFG.scepterPullRadius))
+  ParticleManager:SetParticleControl(ringsFx, 1, Vector(pullR, pullR, pullR))
   mgr:trackParticle(ringsFx)
   fieldFx = ParticleManager:CreateParticle(Enigma.ASSETS.scepterFieldFx, PATTACH_ABSORIGIN_FOLLOW, st.boss)
   ParticleManager:SetParticleControl(fieldFx, 0, bossPos0)
-  ParticleManager:SetParticleControl(fieldFx, 1, Vector(Enigma.CFG.scepterPullRadius, Enigma.CFG.scepterPullRadius, Enigma.CFG.scepterPullRadius))
+  ParticleManager:SetParticleControl(fieldFx, 1, Vector(pullR, pullR, pullR))
   mgr:trackParticle(fieldFx)
-  -- Readable ground perimeter ring clamped to the active arena courtLimit (2440 on inner_5280).
+  -- Readable ground perimeter ring matching the exact effective pull radius clamped to ArenaCfg.courtLimit().
   -- NOTE (L3/L4 unverified): darkmoon_generic_aoe.vpcf CP1 radius vector layout pending L3/L4 check.
   perimeterFx = ParticleManager:CreateParticle(Enigma.ASSETS.telegraphFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(perimeterFx, 0, bossPos0)
-  ParticleManager:SetParticleControl(perimeterFx, 1, Vector(visR, visR, visR))
+  ParticleManager:SetParticleControl(perimeterFx, 1, Vector(pullR, pullR, pullR))
   mgr:trackParticle(perimeterFx)
  end
 
@@ -489,12 +493,12 @@ function Enigma.tryEidolonMerge(mgr, st)
   for _, h in pairs(mgr.team or {}) do
    if isAlive(h) then
     local dist = (h:GetAbsOrigin() - bossPos):Length2D()
-    if dist <= Enigma.CFG.scepterPullRadius then
+    if dist <= pullR then
      if h.AddNewModifier then
       h:AddNewModifier(st.boss, nil, "modifier_wc_enigma_scepter_pull", {
        duration = 0.25,
        pull_speed = Enigma.CFG.scepterPullSpeed,
-       radius = Enigma.CFG.scepterPullRadius,
+       radius = pullR,
        center_x = c.x,
        center_y = c.y,
        court_limit = lim,
@@ -554,7 +558,7 @@ function Enigma.tryEidolonMerge(mgr, st)
   endMerge()
  end)
 
- -- Pull refresh loop (0.1s) keeps connectors & resistible 3750u pull synced cleanly.
+ -- Pull refresh loop (0.1s) keeps connectors & resistible pull synced cleanly.
  Driver.think(mgr, st, uniqueId("enigma_scepter_pull"), function()
   if ended or not active or not isAlive(st.boss) then
    endMerge()
@@ -732,14 +736,24 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
   else
    vortexDummy = CreateUnitByName("npc_dota_thinker", cur, false, st.boss, st.boss, DOTA_TEAM_BADGUYS)
   end
+  local hole = {
+   manualMove = false,
+   lastCheckPos = Vector(cur.x, cur.y, cur.z or 0),
+   stuckChecks = 0,
+   moverMod = nil,
+   startedAt = GameRules:GetGameTime(),
+  }
   if vortexDummy and not vortexDummy:IsNull() then
    if vortexDummy.SetAbsOrigin then vortexDummy:SetAbsOrigin(cur) end
    vortexDummy.wcOnBoundary = function()
     endHole("blackhole_boundary")
    end
    mgr:trackEntity(vortexDummy, "enigma_bh_vortex")
+   if vortexDummy.FindModifierByName then
+    hole.moverMod = vortexDummy:FindModifierByName("modifier_wc_enigma_bh_mover")
+   end
    if (not (vortexDummy.HasModifier and vortexDummy:HasModifier("modifier_wc_enigma_bh_mover"))) and vortexDummy.AddNewModifier then
-    vortexDummy:AddNewModifier(st.boss, nil, "modifier_wc_enigma_bh_mover", moverKv)
+    hole.moverMod = vortexDummy:AddNewModifier(st.boss, nil, "modifier_wc_enigma_bh_mover", moverKv)
    end
    if ParticleManager then
     fx = ParticleManager:CreateParticle(Enigma.ASSETS.holeFx, PATTACH_ABSORIGIN_FOLLOW, vortexDummy)
@@ -761,10 +775,32 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
     return nil
    end
    local dt = 0.1
-   if vortexDummy and not vortexDummy:IsNull() then
-    cur = vortexDummy:GetAbsOrigin()
-   else
+   if vortexDummy and not vortexDummy:IsNull() and not hole.manualMove then
+    local dummyPos = vortexDummy:GetAbsOrigin()
+    local elapsed = GameRules:GetGameTime() - hole.startedAt
+    if elapsed >= 0.2 then
+     if (dummyPos - hole.lastCheckPos):Length2D() < 2 then
+      hole.stuckChecks = hole.stuckChecks + 1
+      if hole.stuckChecks >= 2 then
+       hole.manualMove = true
+       if vortexDummy.RemoveModifierByName then
+        vortexDummy:RemoveModifierByName("modifier_wc_enigma_bh_mover")
+       end
+       hole.moverMod = nil
+       print("[WC][Enigma] thinker motion controller inactive; engaging manual BH movement fallback")
+      end
+     else
+      hole.stuckChecks = 0
+     end
+    end
+    hole.lastCheckPos = Vector(dummyPos.x, dummyPos.y, dummyPos.z or 0)
+    cur = dummyPos
+   end
+   if hole.manualMove or not vortexDummy or vortexDummy:IsNull() then
     cur = clampToArena(mgr, cur + dir * (Enigma.CFG.blackHoleMoveSpeed * dt), cur)
+    if vortexDummy and not vortexDummy:IsNull() and vortexDummy.SetAbsOrigin then
+     vortexDummy:SetAbsOrigin(cur)
+    end
     if fx and ParticleManager then
      ParticleManager:SetParticleControl(fx, 0, cur)
      ParticleManager:SetParticleControl(fx, 2, cur)

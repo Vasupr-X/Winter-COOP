@@ -761,6 +761,63 @@ local function testSquareStompTelegraphAndSplitterParity(env)
  assert(hCorner._removedHMC == 1, "OnDestroy must call RemoveHorizontalMotionController")
  assert(#env.clearSpaceCalls == 1, "OnDestroy must finalize with FindClearSpaceForUnit")
 
+ -- A-m2: modifier_wc_et_splitter_pull:OnDestroy must skip FindClearSpaceForUnit when falling, hooked, in flight, dead, or motion-controlled.
+ for _, blocker in ipairs({ "modifier_wc_et_fall", "modifier_pudge_meat_hook", "modifier_wc_flight" }) do
+  env.clearSpaceCalls = {}
+  local gh = env.makeUnit("npc_dota_hero_axe", makeVec(100, 100, -128), DOTA_TEAM_GOODGUYS, true, 1)
+  gh:AddNewModifier(st.boss, nil, blocker, { duration = 0.5 })
+  local gPull = setmetatable({
+   GetParent = function() return gh end,
+   GetCaster = function() return st.boss end,
+   ApplyHorizontalMotionController = function() return true end,
+   Destroy = function(s) s._destroyed = true end,
+  }, { __index = modifier_wc_et_splitter_pull })
+  gPull:OnCreated({ tx = 100, ty = 0, tz = -128, duration = 0.22 })
+  gPull:OnDestroy()
+  assert(#env.clearSpaceCalls == 0, "OnDestroy must skip FindClearSpaceForUnit during " .. blocker)
+  if blocker == "modifier_wc_et_fall" then
+   gPull._destroyed = false
+   gPull:UpdateHorizontalMotion(gh, 0.05)
+   assert(gPull._destroyed == true, "UpdateHorizontalMotion must abort if modifier_wc_et_fall starts mid-pull")
+  end
+ end
+ for _, mcMethod in ipairs({ "IsCurrentlyHorizontalMotionControlled", "IsCurrentlyVerticalMotionControlled" }) do
+  env.clearSpaceCalls = {}
+  local mcHero = env.makeUnit("npc_dota_hero_axe", makeVec(100, 100, -128), DOTA_TEAM_GOODGUYS, true, 1)
+  mcHero[mcMethod] = function() return true end
+  local mcPull = setmetatable({
+   GetParent = function() return mcHero end,
+   GetCaster = function() return st.boss end,
+   ApplyHorizontalMotionController = function() return true end,
+   Destroy = function(s) s._destroyed = true end,
+  }, { __index = modifier_wc_et_splitter_pull })
+  mcPull:OnCreated({ tx = 100, ty = 0, tz = -128, duration = 0.22 })
+  mcPull:OnDestroy()
+  assert(#env.clearSpaceCalls == 0, "OnDestroy must skip FindClearSpaceForUnit when " .. mcMethod .. "() is true")
+ end
+ env.clearSpaceCalls = {}
+ local deadPullHero = env.makeUnit("npc_dota_hero_axe", makeVec(100, 100, -128), DOTA_TEAM_GOODGUYS, true, 1)
+ deadPullHero:ForceKill()
+ local deadPull = setmetatable({
+  GetParent = function() return deadPullHero end,
+  GetCaster = function() return st.boss end,
+  ApplyHorizontalMotionController = function() return true end,
+  Destroy = function(s) s._destroyed = true end,
+ }, { __index = modifier_wc_et_splitter_pull })
+ deadPull:OnCreated({ tx = 100, ty = 0, tz = -128, duration = 0.22 })
+ deadPull:OnDestroy()
+ assert(#env.clearSpaceCalls == 0, "OnDestroy must skip FindClearSpaceForUnit on dead hero")
+
+ -- A-m2: Earth Splitter detonation must NOT apply splitter_pull to a hero already falling (modifier_wc_et_fall).
+ local hFalling = env.makeUnit("npc_dota_hero_lina", makeVec(500, 50, -128), DOTA_TEAM_GOODGUYS, true, 4)
+ hFalling:AddNewModifier(st.boss, nil, "modifier_wc_et_fall", { duration = 1.0 })
+ st.team = { [0] = hFalling }
+ assert(ET.castEarthSplitter(mgr, st, "cross_split") == true)
+ env.advance(0.45 + st.cfg.splitterWindup + 0.1, 0.03)
+ assert(not hFalling:HasModifier("modifier_wc_et_splitter_pull"),
+  "Earth Splitter must NOT apply modifier_wc_et_splitter_pull to a hero with modifier_wc_et_fall")
+ st.team = { [0] = hCorner, [1] = hOutside, [2] = hInvuln, [3] = hOutOfGame }
+
  -- Verify ET CAN cast Astral Spirits while st.split is traveling (without overlapping damage assertions above).
  assert(ET.castEarthSplitter(mgr, st, "cross_split") == true)
  env.advance(0.45, 0.03)
@@ -781,9 +838,22 @@ local function testSquareStompTelegraphAndSplitterParity(env)
  st.spirits = {}
  st.reservedTiles = {}
 
- -- Verify abort destroys splitter FX immediately.
+ -- Verify radial_fissure subdivides 3600u outer sides into chunks <= 2400u arriving before detonation, and abort destroys FX.
  assert(ET.castEarthSplitter(mgr, st, "radial_fissure") == true)
- assert(st.split.lines[1].a.x == -1800 and st.split.lines[5].a.x == -900, "inner_5280 radial_fissure must use squareRadii={1800,900}")
+ assert(#st.split.lines == 12, "inner_5280 radial_fissure must subdivide outer 3600u square (8 segs) + inner 1800u square (4 segs) = 12, got " .. #st.split.lines)
+ assert(st.split.lines[1].a.x == -1800 and st.split.lines[9].a.x == -900, "inner_5280 radial_fissure must use squareRadii={1800,900}")
+ assert(math.abs(st.split.lines[1].len - 2400) < 1e-3 and math.abs(st.split.lines[2].len - 1200) < 1e-3,
+  "outer 3600u side must subdivide into 2400u + 1200u chunks")
+ assert(math.abs(st.split.lines[2].delay - (2400 / st.cfg.splitSpeed)) < 1e-4,
+  "subdivided chunk delay must advance by chunkLen / splitSpeed")
+ for i, seg in ipairs(st.split.lines) do
+  assert(seg.len <= st.cfg.splitterLength + 1e-3,
+   "radial_fissure segment " .. i .. " exceeds splitterLength: " .. tostring(seg.len))
+  assert((seg.len / st.cfg.splitSpeed) < st.cfg.splitterWindup,
+   "radial_fissure segment " .. i .. " cannot arrive before detonation")
+ end
+ local degRadial = Split.build({ splitterLength = 0, laneSpacing = 960, north = 2640, splitSpeed = 1100, squareRadii = { 1800 }, layerGap = 0.5 }, makeVec(0, 0, -128), makeVec(0, 0, -128), "radial_fissure")
+ assert(#degRadial == 0, "radial_fissure with splitterLength=0 must return empty without looping")
  env.advance(0.45, 0.03)
  local abortFxId = st.split.lines[1].fx
  assert(abortFxId ~= nil)

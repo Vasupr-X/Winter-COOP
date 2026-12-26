@@ -795,6 +795,65 @@ local function runSuite()
   _G.CreateTempTreeWithModel, _G.CreateTempTree = savedCTWM2, savedCT2
   assert(okGridFind, errGridFind)
 
+  -- (e5b) A-M4: CreateTempTreeWithModel returning nil with delayed GridNav indexing must NOT call CreateTempTree duplicate
+  resetEnv()
+  local delayedFallbackCalls = 0
+  local gridReady = false
+  local savedGATA_def = _G.GridNav.GetAllTreesAroundPoint
+  _G.GridNav.GetAllTreesAroundPoint = function(_, pos, radius, includeFull)
+   if not gridReady then return {} end
+   local out = {}
+   for _, ct in ipairs(createdTrees) do
+    if includeFull and ct.entity:IsStanding() and dist2D(ct.pos, pos) <= radius then
+     out[#out + 1] = ct.entity
+    end
+   end
+   return out
+  end
+  _G.CreateTempTreeWithModel = function(pos, dur, model)
+   local t = makeEntity("temp_tree", pos, DOTA_TEAM_NEUTRALS, { model = model })
+   t._duration = dur
+   createdTrees[#createdTrees + 1] = { entity = t, pos = makeVec(pos.x, pos.y, pos.z), model = model, via = "CreateTempTreeWithModel" }
+   return nil
+  end
+  _G.CreateTempTree = function(pos, dur)
+   delayedFallbackCalls = delayedFallbackCalls + 1
+   return savedCT2(pos, dur)
+  end
+  local okDeferred, errDeferred = pcall(function()
+   local mgrDef = makeManager({ x = 180, y = 0, z = -128 })
+   local spawnedEv, defEv = nil, nil
+   mgrDef.events:on("treant_forest_spawned", function(ev) spawnedEv = ev.data end)
+   mgrDef.events:on("treant_forest_deferred_bind", function(ev) defEv = ev.data end)
+   mgrDef:start("treant", 1, now)
+   local ctxDef = mgrDef.active.treantCtx
+   assert(delayedFallbackCalls == 0, "Must NEVER call CreateTempTree duplicate when CreateTempTreeWithModel succeeded with nil return")
+   assert(#ctxDef.forestTrees == 0, "Must NOT append phantom entity=nil tree records before deferred GridNav bind")
+   assert(spawnedEv ~= nil and spawnedEv.pendingBind == spawnedEv.positions and spawnedEv.failed == 0 and spawnedEv.createdFallback == 0,
+    "Expected all positions queued in pendingBind with 0 fallback and 0 failed on frame 0")
+   gridReady = true
+   advance(0.10, 0.05, mgrDef)
+   assert(defEv ~= nil and defEv.bound == spawnedEv.positions and defEv.missing == 0,
+    "Deferred 1-tick scan must bind all spawned trees cleanly")
+   assert(#ctxDef.forestTrees == spawnedEv.positions and ctxDef.forestTrees[1].entity ~= nil and ctxDef.forestTrees[1].gridIndexed == true,
+    "All deferred-bound trees must have valid entity handles and gridIndexed=true")
+   assert(delayedFallbackCalls == 0, "Fallback CreateTempTree must remain 0 after deferred bind")
+   mgrDef:abort("w1_2_deferred_bind")
+
+   -- Verify abort before 0.05s cancels deferred bind cleanly with zero bound/errors
+   gridReady = false
+   createdTrees = {}
+   defEv = nil
+   mgrDef:start("treant", 1, now)
+   mgrDef:abort("w1_2_deferred_abort")
+   gridReady = true
+   advance(0.10, 0.05, mgrDef)
+   assert(defEv == nil, "Aborted deferred bind timer must NOT run after cleanup")
+  end)
+  _G.GridNav.GetAllTreesAroundPoint = savedGATA_def
+  _G.CreateTempTreeWithModel, _G.CreateTempTree = savedCTWM2, savedCT2
+  assert(okDeferred, errDeferred)
+
   -- (e6) No phantom entity=nil tree records when BOTH CreateTempTreeWithModel & CreateTempTree fail/return nil
   resetEnv()
   _G.CreateTempTreeWithModel = function() error("mock temp tree model failure") end

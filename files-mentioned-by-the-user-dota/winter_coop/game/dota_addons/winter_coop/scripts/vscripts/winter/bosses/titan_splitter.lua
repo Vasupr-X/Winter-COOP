@@ -25,14 +25,21 @@ function S.build(c,origin,center,pattern)
    end
   end
  elseif pattern=="radial_fissure" then
-  for layer,r in ipairs(c.squareRadii) do
-   local start=(layer-1)*c.layerGap
-   local p=center+Vector(-r,r,0)
-   for _,dir in ipairs({Vector(1,0,0),Vector(0,-1,0),Vector(-1,0,0),Vector(0,1,0)}) do
-    local q=p+dir*(2*r)
-    segment(p,q,start)
-    p=q
-    start=start+2*r/c.splitSpeed
+  if length>0 then
+   for layer,r in ipairs(c.squareRadii) do
+    local start=(layer-1)*c.layerGap
+    local p=center+Vector(-r,r,0)
+    local side=2*r
+    for _,dir in ipairs({Vector(1,0,0),Vector(0,-1,0),Vector(-1,0,0),Vector(0,1,0)}) do
+     local offset=0
+     while offset<side-1e-3 do
+      local chunkLen=math.min(length,side-offset)
+      segment(p+dir*offset,p+dir*(offset+chunkLen),start)
+      start=start+chunkLen/c.splitSpeed
+      offset=offset+chunkLen
+     end
+     p=p+dir*side
+    end
    end
   end
  end
@@ -121,7 +128,8 @@ function S.tick(st)
         local slow=h:AddNewModifier(st.boss,nil,"modifier_wc_et_slow",{duration=c.slowDuration})
         if slow then slow:SetStackCount(c.slow) end
         local safeFloor=(not st.floor or not st.floor.support or st.floor.support(st,q))
-        if safeFloor and GridNav:IsTraversable(q) and not GridNav:IsBlocked(q) then
+        local falling=h.HasModifier and h:HasModifier("modifier_wc_et_fall")
+        if safeFloor and not falling and GridNav:IsTraversable(q) and not GridNav:IsBlocked(q) then
          h:AddNewModifier(st.boss,nil,"modifier_wc_et_splitter_pull",{
           duration=c.splitterPullDuration or 0.22,
           tx=q.x,ty=q.y,tz=q.z,
