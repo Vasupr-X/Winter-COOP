@@ -37,7 +37,7 @@ PJ.cfg={
  moveOrderThrottle=0.38,
  attackOrderThrottle=0.45,
 
- -- Follow & peaceful curiosity
+ -- Follow & peaceful boredom utility AI
  followMinDist=220,
  followIdealDist=310,
  followMaxDist=660,
@@ -45,6 +45,19 @@ PJ.cfg={
  peacefulRadius=480,
  peacefulCommitMin=2.5,
  peacefulCommitMax=4.8,
+ boredInterruptThreshold=0.08,
+ boredomRate=10,
+ boredomMax=100,
+ boredomTriggerMin=30,
+ boredomDecayOnFinish=55,
+ boredLapFatherRadius=240,
+ boredLapAllyRadius=190,
+ boredAllyRange=900,
+ boredLapWaypoints=8,
+ boredMoveInterval=0.35,
+ boredStallTimeout=2.2,
+ boredWaypointTimeout=1.6,
+ boredActionMaxTime=14.0,
 }
 
 local function vec(x,y,z)
@@ -474,15 +487,167 @@ function PJ.syncRot(ctx,wantOn)
  end
 end
 
+-- =========================================================================
+-- Out-of-Combat Boredom Meter & Nav-Safe Idle Helpers (Package 5)
+-- =========================================================================
+local function isBoredActionId(id)
+ return id=="bored_reposition" or id=="bored_lap_father" or id=="bored_lap_ally" or id=="bored_return_idle"
+end
+
+local function hasCombatOrThreat(ctx,cfg)
+ if #(ctx.enemies or {})>0 or ctx.forcedTarget~=nil then return true end
+ if (ctx.hpPct or 100)<=(cfg.retreatHpPct or 28) then return true end
+ if PJ.findActiveThreat(ctx,cfg)~=nil then return true end
+ return false
+end
+
+local function boredScore(boredom,bonus,isRepeat)
+ local bRatio=math.max(0,math.min(1,(boredom or 0)/100))
+ local s=0.22+0.16*bRatio+(bonus or 0)-(isRepeat and 0.03 or 0)
+ if s<0.22 then return 0.22 end
+ if s>0.38 then return 0.38 end
+ return s
+end
+
+function PJ.updateBoredom(ctx,st,cfg)
+ cfg=cfg or PJ.cfg
+ if not st or not st.memory then return 0 end
+ local t=st:now()
+ local maxB=cfg.boredomMax or 100
+ local rate=cfg.boredomRate or 10
+ if hasCombatOrThreat(ctx,cfg) then
+  st.memory.boredom=0
+  st.memory.lastBoredomTick=t
+  return 0
+ end
+ local last=st.memory.lastBoredomTick
+ if last==nil then
+  st.memory.boredom=math.max(0,math.min(maxB,st.memory.boredom or 0))
+  st.memory.lastBoredomTick=t
+  return st.memory.boredom
+ end
+ local dt=math.max(0,t-last)
+ st.memory.lastBoredomTick=t
+ local curId=st.current and st.current.action and st.current.action.id or nil
+ if not isBoredActionId(curId) and dt>0 then
+  st.memory.boredom=math.min(maxB,(st.memory.boredom or 0)+rate*dt)
+ end
+ return st.memory.boredom or 0
+end
+
+local function pickNavFreeAround(centerPos,radii,angleCount,st,son)
+ if not centerPos then return nil end
+ local count=math.max(6,angleCount or 8)
+ local step=(2*math.pi)/count
+ for _=1,count do
+  local idx=(st.memory.exploreIdx or 0)
+  st.memory.exploreIdx=idx+1 -- ALWAYS advance on blocked angles to prevent deadlocks
+  local slot=(idx%count)+1
+  local ang=(slot-1)*step+0.35
+  local rad=radii[((slot-1)%#radii)+1]
+  local raw=vec((centerPos.x or 0)+math.cos(ang)*rad,(centerPos.y or 0)+math.sin(ang)*rad,centerPos.z or 0)
+  local cand=clampGround(raw,son)
+  if isNavFree(cand) then return cand end
+ end
+ return nil
+end
+
+local function pickLapWaypoint(centerPos,radius,wpCount,wpIdx,son)
+ if not centerPos then return nil,wpIdx end
+ local count=math.max(6,wpCount or 8)
+ local step=(2*math.pi)/count
+ for tries=0,count-1 do
+  local idx=wpIdx+tries
+  local ang=((idx-1)%count)*step
+  local raw=vec((centerPos.x or 0)+math.cos(ang)*radius,(centerPos.y or 0)+math.sin(ang)*radius,centerPos.z or 0)
+  local cand=clampGround(raw,son)
+  if isNavFree(cand) then return cand,idx end
+ end
+ return nil,wpIdx+count
+end
+
+local function initIdleProgress(payload,son,t,maxDur)
+ payload.startedAt=t
+ payload.maxDuration=maxDur
+ payload.lastPos=posOf(son)
+ payload.lastProgressAt=t
+ payload.completed=false
+end
+
+local function checkStallAndTimeout(son,payload,t,cfg)
+ if (t-(payload.startedAt or t))>=(payload.maxDuration or cfg.boredActionMaxTime or 14.0) then
+  return true
+ end
+ local sp=posOf(son)
+ if sp and payload.lastPos and dist2D(sp,payload.lastPos)>=18 then
+  payload.lastPos=sp
+  payload.lastProgressAt=t
+  return false
+ end
+ if (t-(payload.lastProgressAt or t))>=(cfg.boredStallTimeout or 2.2) then
+  return true
+ end
+ return false
+end
+
+local function finishBoredAction(id,ctx,payload,st,cfg)
+ if not st or not st.memory then return end
+ st.memory.lastBoredAction=id
+ if hasCombatOrThreat(ctx,cfg) then
+  st.memory.boredom=0
+  st.memory.lastBoredomTick=st:now()
+  return
+ end
+ if payload and payload.completed then
+  local decay=cfg.boredomDecayOnFinish or 55
+  st.memory.boredom=math.max(0,(st.memory.boredom or 0)-decay)
+  st.memory.lastBoredomTick=st:now()
+ end
+end
+
+local function findBoredAllyTarget(ctx,fp,cfg)
+ local maxRange=cfg.boredAllyRange or 900
+ local bestAlly,bestDist=nil,math.huge
+ local startIdx=ctx.allyCycle or 0
+ local pool={}
+ for _,ally in ipairs(ctx.allies or {}) do
+  if ally~=ctx.son and ally~=ctx.father and isAlive(ally) and not ally.wcSon then
+   local isHero=(ally.IsRealHero==nil) or ally:IsRealHero()
+   if isHero then
+    local ap=posOf(ally)
+    local d=ap and dist2D(fp,ap) or math.huge
+    if d<=maxRange then
+     local wp=pickLapWaypoint(ap,cfg.boredLapAllyRadius or 190,cfg.boredLapWaypoints or 8,1,ctx.son)
+     if wp then
+      pool[#pool+1]={ally=ally,dist=d}
+     end
+    end
+   end
+  end
+ end
+ if #pool==0 then return nil end
+ if startIdx>0 then
+  return pool[(startIdx%#pool)+1].ally
+ end
+ for _,row in ipairs(pool) do
+  if row.dist<bestDist then bestAlly=row.ally bestDist=row.dist end
+ end
+ return bestAlly
+end
+
 -- Build a complete UtilityAI instance configured for Pudge Junior
 function PJ.createAI(opts)
  opts=opts or {}
  local cfg=opts.cfg or PJ.cfg
+ local boredInterrupt=cfg.boredInterruptThreshold or 0.08
  local ai=UtilityAI.new({
   id="pudge_junior",
   timeFn=opts.timeFn,
   evaluateInterval=cfg.evalInterval,
   hysteresisBonus=cfg.hysteresisBonus,
+  beforeStep=function(ctx,st)
+   PJ.updateBoredom(ctx,st,cfg)
+  end,
   actions={
    -- 1. Dodge visible telegraph / hazard with realistic human reaction delay
    {
@@ -719,52 +884,241 @@ function PJ.createAI(opts)
     end,
    },
 
-   -- 9. Peaceful out-of-combat curiosity & lively idle behavior (KB §3.3.1)
+   -- 9. Boredom Utility AI: Reposition to a valid nav-free flank spot around father
    {
-    id="peaceful_explore",label="Мирное исследование",minCommit=cfg.peacefulCommitMin or 2.5,interruptThreshold=0.22,cooldown=1.2,
+    id="bored_reposition",label="Переход рядом с отцом",minCommit=cfg.peacefulCommitMin or 2.5,interruptThreshold=boredInterrupt,cooldown=1.5,
     evaluate=function(ctx,st)
-     if #(ctx.enemies or {})>0 or ctx.forcedTarget then return 0 end
-     if not isAlive(ctx.father) then return 0 end
+     local boredom=PJ.updateBoredom(ctx,st,cfg)
+     if hasCombatOrThreat(ctx,cfg) or not isAlive(ctx.father) then return 0 end
+     if st.current and st.current.action.id=="bored_reposition" then
+      return boredScore(boredom,0,false),st.current.payload,"bored:reposition"
+     end
+     if boredom<(cfg.boredomTriggerMin or 30) then return 0 end
      local fp=posOf(ctx.father)
      local sp=posOf(ctx.son)
-     if dist2D(sp,fp)>(cfg.followMaxDist or 660) then return 0 end
-     -- Pick a nearby point of interest around father (allies, shop/arena landmarks, or short curiosity stroll)
-     local candidates={}
-     for _,ally in ipairs(ctx.allies or {}) do
-      if ally~=ctx.son and ally~=ctx.father and isAlive(ally) then
-       local ap=posOf(ally)
-       if dist2D(fp,ap)<=(cfg.peacefulRadius or 480) then
-        candidates[#candidates+1]={pos=vec(ap.x+110,ap.y-90,ap.z),lookAt=ap,kind="inspect_ally"}
-       end
-      end
-     end
-     local idx=((st.memory.exploreIdx or 0)%6)+1
-     local ang=idx*1.0472+0.4
-     local rad=210+(idx%3)*85
-     local strollPos=vec((fp.x or 0)+math.cos(ang)*rad,(fp.y or 0)+math.sin(ang)*rad,fp.z or 0)
-     if isNavFree(strollPos) then
-      candidates[#candidates+1]={pos=strollPos,lookAt=fp,kind="stroll_around_zone"}
-     end
-     if #candidates==0 then return 0 end
-     local pick=candidates[((st.memory.exploreIdx or 0)%#candidates)+1]
-     return 0.32,pick,"peaceful:"..pick.kind
+     if not fp or not sp or dist2D(sp,fp)>(cfg.followMaxDist or 660) then return 0 end
+     local dest=pickNavFreeAround(fp,{210,295,360},8,st,ctx.son)
+     if not dest then return 0 end
+     local score=boredScore(boredom,0.015,st.memory.lastBoredAction=="bored_reposition")
+     return score,{pos=dest,lookAt=fp,kind="reposition"},"bored:reposition"
     end,
     start=function(ctx,payload,st)
-     st.memory.exploreIdx=(st.memory.exploreIdx or 0)+1
+     local t=st:now()
+     st.memory.boredCycle=(st.memory.boredCycle or 0)+1
+     initIdleProgress(payload,ctx.son,t,5.0)
      PJ.syncRot(ctx,false)
-     issueMove(ctx.son,payload.pos,st,0.25)
+     if payload.pos then issueMove(ctx.son,payload.pos,st,cfg.boredMoveInterval or 0.35) end
     end,
     tick=function(ctx,payload,st)
-     if #(ctx.enemies or {})>0 then return "done" end
-     if not isAlive(ctx.son) then return "done" end
-     local sp=posOf(ctx.son)
-     if dist2D(sp,payload.pos)<=85 then
-      if payload.lookAt and ctx.son.FaceTowards then
-       ctx.son:FaceTowards(payload.lookAt)
-      end
+     if hasCombatOrThreat(ctx,cfg) then st.memory.boredom=0 return "done" end
+     if not isAlive(ctx.son) or not isAlive(ctx.father) or not payload.pos then return "done" end
+     local t=st:now()
+     if checkStallAndTimeout(ctx.son,payload,t,cfg) then
+      payload.completed=true
       return "done"
      end
+     if dist2D(posOf(ctx.son),payload.pos)<=85 then
+      if payload.lookAt and ctx.son.FaceTowards then ctx.son:FaceTowards(payload.lookAt) end
+      payload.completed=true
+      return "done"
+     end
+     issueMove(ctx.son,payload.pos,st,cfg.boredMoveInterval or 0.35)
      return "running"
+    end,
+    stop=function(ctx,payload,st)
+     finishBoredAction("bored_reposition",ctx,payload,st,cfg)
+    end,
+   },
+
+   -- 10. Boredom Utility AI: 1-2 smooth circular laps around father's live position
+   {
+    id="bored_lap_father",label="Круги вокруг отца",minCommit=cfg.peacefulCommitMin or 2.5,interruptThreshold=boredInterrupt,cooldown=2.0,
+    evaluate=function(ctx,st)
+     local boredom=PJ.updateBoredom(ctx,st,cfg)
+     if hasCombatOrThreat(ctx,cfg) or not isAlive(ctx.father) then return 0 end
+     if st.current and st.current.action.id=="bored_lap_father" then
+      return boredScore(boredom,0.02,false),st.current.payload,"bored:lap_father"
+     end
+     if boredom<(cfg.boredomTriggerMin or 30) then return 0 end
+     local fp=posOf(ctx.father)
+     local sp=posOf(ctx.son)
+     if not fp or not sp or dist2D(sp,fp)>(cfg.followMaxDist or 660) then return 0 end
+     local wpCount=cfg.boredLapWaypoints or 8
+     local rad=cfg.boredLapFatherRadius or 240
+     local wp,startIdx=pickLapWaypoint(fp,rad,wpCount,1,ctx.son)
+     if not wp then return 0 end
+     local laps=(((st.memory.boredCycle or 0)%2)==0) and 2 or 1
+     local score=boredScore(boredom,0.02,st.memory.lastBoredAction=="bored_lap_father")
+     return score,{laps=laps,wpCount=wpCount,wpIdx=startIdx,wpTotal=laps*wpCount,rad=rad,wp=wp},"bored:lap_father"
+    end,
+    start=function(ctx,payload,st)
+     local t=st:now()
+     st.memory.boredCycle=(st.memory.boredCycle or 0)+1
+     initIdleProgress(payload,ctx.son,t,cfg.boredActionMaxTime or 14.0)
+     payload.wpStartedAt=t
+     PJ.syncRot(ctx,false)
+     if payload.wp then issueMove(ctx.son,payload.wp,st,cfg.boredMoveInterval or 0.35) end
+    end,
+    tick=function(ctx,payload,st)
+     if hasCombatOrThreat(ctx,cfg) then st.memory.boredom=0 return "done" end
+     if not isAlive(ctx.son) or not isAlive(ctx.father) then return "done" end
+     local t=st:now()
+     if checkStallAndTimeout(ctx.son,payload,t,cfg) then
+      payload.completed=true
+      return "done"
+     end
+     local fp=posOf(ctx.father)
+     local sp=posOf(ctx.son)
+     if not fp or not sp then return "done" end
+     local wp,nextIdx=pickLapWaypoint(fp,payload.rad or cfg.boredLapFatherRadius or 240,payload.wpCount or 8,payload.wpIdx or 1,ctx.son)
+     if not wp then return "done" end
+     payload.wpIdx=nextIdx
+     payload.wp=wp
+     if dist2D(sp,wp)<=85 or (t-(payload.wpStartedAt or t))>=(cfg.boredWaypointTimeout or 1.6) then
+      payload.wpIdx=payload.wpIdx+1
+      payload.wpStartedAt=t
+      if payload.wpIdx>(payload.wpTotal or 8) then
+       if ctx.son.FaceTowards then ctx.son:FaceTowards(fp) end
+       payload.completed=true
+       return "done"
+      end
+      wp,nextIdx=pickLapWaypoint(fp,payload.rad or cfg.boredLapFatherRadius or 240,payload.wpCount or 8,payload.wpIdx,ctx.son)
+      if not wp then return "done" end
+      payload.wpIdx=nextIdx
+      payload.wp=wp
+     end
+     issueMove(ctx.son,wp,st,cfg.boredMoveInterval or 0.35)
+     return "running"
+    end,
+    stop=function(ctx,payload,st)
+     finishBoredAction("bored_lap_father",ctx,payload,st,cfg)
+    end,
+   },
+
+   -- 11. Boredom Utility AI: 1-2 smooth circular laps around a nearby allied hero (<=900u from father)
+   {
+    id="bored_lap_ally",label="Круги вокруг союзника",minCommit=cfg.peacefulCommitMin or 2.5,interruptThreshold=boredInterrupt,cooldown=2.5,
+    evaluate=function(ctx,st)
+     local boredom=PJ.updateBoredom(ctx,st,cfg)
+     if hasCombatOrThreat(ctx,cfg) or not isAlive(ctx.father) then return 0 end
+     if st.current and st.current.action.id=="bored_lap_ally" then
+      local curAlly=st.current.payload and st.current.payload.ally
+      if not isAlive(curAlly) or dist2D(posOf(ctx.father),posOf(curAlly))>(cfg.boredAllyRange or 900) then
+       return 0
+      end
+      return boredScore(boredom,0.025,false),st.current.payload,"bored:lap_ally"
+     end
+     if boredom<(cfg.boredomTriggerMin or 30) then return 0 end
+     local fp=posOf(ctx.father)
+     local sp=posOf(ctx.son)
+     if not fp or not sp or dist2D(sp,fp)>(cfg.leashMaxDist or 1080) then return 0 end
+     local ally=findBoredAllyTarget({son=ctx.son,father=ctx.father,allies=ctx.allies,allyCycle=st.memory.boredCycle or 0},fp,cfg)
+     if not ally then return 0 end
+     local ap=posOf(ally)
+     local wpCount=cfg.boredLapWaypoints or 8
+     local rad=cfg.boredLapAllyRadius or 190
+     local wp,startIdx=pickLapWaypoint(ap,rad,wpCount,1,ctx.son)
+     if not wp then return 0 end
+     local laps=(((st.memory.boredCycle or 0)%2)==0) and 2 or 1
+     local score=boredScore(boredom,0.025,st.memory.lastBoredAction=="bored_lap_ally")
+     return score,{ally=ally,laps=laps,wpCount=wpCount,wpIdx=startIdx,wpTotal=laps*wpCount,rad=rad,wp=wp},"bored:lap_ally"
+    end,
+    start=function(ctx,payload,st)
+     local t=st:now()
+     st.memory.boredCycle=(st.memory.boredCycle or 0)+1
+     initIdleProgress(payload,ctx.son,t,cfg.boredActionMaxTime or 14.0)
+     payload.wpStartedAt=t
+     PJ.syncRot(ctx,false)
+     if payload.wp then issueMove(ctx.son,payload.wp,st,cfg.boredMoveInterval or 0.35) end
+    end,
+    tick=function(ctx,payload,st)
+     if hasCombatOrThreat(ctx,cfg) then st.memory.boredom=0 return "done" end
+     if not isAlive(ctx.son) or not isAlive(ctx.father) or not isAlive(payload.ally) then return "done" end
+     local fp=posOf(ctx.father)
+     local ap=posOf(payload.ally)
+     local sp=posOf(ctx.son)
+     if not fp or not ap or not sp then return "done" end
+     if dist2D(fp,ap)>(cfg.boredAllyRange or 900) then return "done" end
+     local t=st:now()
+     if checkStallAndTimeout(ctx.son,payload,t,cfg) then
+      payload.completed=true
+      return "done"
+     end
+     local wp,nextIdx=pickLapWaypoint(ap,payload.rad or cfg.boredLapAllyRadius or 190,payload.wpCount or 8,payload.wpIdx or 1,ctx.son)
+     if not wp then return "done" end
+     payload.wpIdx=nextIdx
+     payload.wp=wp
+     if dist2D(sp,wp)<=85 or (t-(payload.wpStartedAt or t))>=(cfg.boredWaypointTimeout or 1.6) then
+      payload.wpIdx=payload.wpIdx+1
+      payload.wpStartedAt=t
+      if payload.wpIdx>(payload.wpTotal or 8) then
+       if ctx.son.FaceTowards then ctx.son:FaceTowards(ap) end
+       payload.completed=true
+       return "done"
+      end
+      wp,nextIdx=pickLapWaypoint(ap,payload.rad or cfg.boredLapAllyRadius or 190,payload.wpCount or 8,payload.wpIdx,ctx.son)
+      if not wp then return "done" end
+      payload.wpIdx=nextIdx
+      payload.wp=wp
+     end
+     issueMove(ctx.son,wp,st,cfg.boredMoveInterval or 0.35)
+     return "running"
+    end,
+    stop=function(ctx,payload,st)
+     finishBoredAction("bored_lap_ally",ctx,payload,st,cfg)
+    end,
+   },
+
+   -- 12. Boredom Utility AI: Calmly return to flank beside father, face father, decay boredom
+   {
+    id="bored_return_idle",label="Возвращение к отцу",minCommit=cfg.peacefulCommitMin or 2.5,interruptThreshold=boredInterrupt,cooldown=1.2,
+    evaluate=function(ctx,st)
+     local boredom=PJ.updateBoredom(ctx,st,cfg)
+     if hasCombatOrThreat(ctx,cfg) or not isAlive(ctx.father) then return 0 end
+     if st.current and st.current.action.id=="bored_return_idle" then
+      return boredScore(boredom,0.02,false),st.current.payload,"bored:return_idle"
+     end
+     if boredom<(cfg.boredomTriggerMin or 30) then return 0 end
+     local fp=posOf(ctx.father)
+     local sp=posOf(ctx.son)
+     if not fp or not sp then return 0 end
+     local d=dist2D(sp,fp)
+     local afterMove=(st.memory.lastBoredAction=="bored_lap_father" or st.memory.lastBoredAction=="bored_lap_ally" or st.memory.lastBoredAction=="bored_reposition")
+     if not afterMove and d<=(cfg.followIdealDist or 310)+120 then return 0 end
+     local flank=clampGround(PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg),ctx.son)
+     if not isNavFree(flank) then
+      flank=pickNavFreeAround(fp,{cfg.followIdealDist or 310,220},8,st,ctx.son)
+     end
+     if not flank then return 0 end
+     local score=boredScore(boredom,afterMove and 0.03 or 0,st.memory.lastBoredAction=="bored_return_idle")
+     return score,{pos=flank,lookAt=fp,kind="return_idle"},"bored:return_idle"
+    end,
+    start=function(ctx,payload,st)
+     local t=st:now()
+     st.memory.boredCycle=(st.memory.boredCycle or 0)+1
+     initIdleProgress(payload,ctx.son,t,5.0)
+     PJ.syncRot(ctx,false)
+     if payload.pos then issueMove(ctx.son,payload.pos,st,cfg.boredMoveInterval or 0.35) end
+    end,
+    tick=function(ctx,payload,st)
+     if hasCombatOrThreat(ctx,cfg) then st.memory.boredom=0 return "done" end
+     if not isAlive(ctx.son) or not isAlive(ctx.father) or not payload.pos then return "done" end
+     local t=st:now()
+     if checkStallAndTimeout(ctx.son,payload,t,cfg) then
+      if payload.lookAt and ctx.son.FaceTowards then ctx.son:FaceTowards(payload.lookAt) end
+      payload.completed=true
+      return "done"
+     end
+     if dist2D(posOf(ctx.son),payload.pos)<=85 then
+      if payload.lookAt and ctx.son.FaceTowards then ctx.son:FaceTowards(payload.lookAt) end
+      payload.completed=true
+      return "done"
+     end
+     issueMove(ctx.son,payload.pos,st,cfg.boredMoveInterval or 0.35)
+     return "running"
+    end,
+    stop=function(ctx,payload,st)
+     finishBoredAction("bored_return_idle",ctx,payload,st,cfg)
     end,
    },
   },

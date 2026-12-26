@@ -27,6 +27,7 @@ function UtilityAI.new(opts)
   forcedTarget=nil,
   history={},         -- ring buffer of recent decisions
   lastDecision=nil,
+  beforeStep=opts.beforeStep,
  },UtilityAI)
  for _,act in ipairs(opts.actions or {}) do
   self:registerAction(act)
@@ -171,6 +172,7 @@ end
 
 function UtilityAI:step(ctx)
  if not self.enabled then return nil end
+ if self.beforeStep then pcall(self.beforeStep,ctx,self) end
  local t=self:now()
 
  -- 1. Tick active action first

@@ -39,7 +39,26 @@ end
 -- R7 Innate: Shared Vampiric Utility Mark on Lycan's attacked enemy target
 -- =========================================================================
 
-if LinkLuaModifier then LinkLuaModifier("modifier_wc_vampiric_mark","wc_second",LUA_MODIFIER_MOTION_NONE) end
+if LinkLuaModifier then
+ LinkLuaModifier("modifier_wc_vampiric_mark","wc_second",LUA_MODIFIER_MOTION_NONE)
+ LinkLuaModifier("modifier_wc_pounce_leap","winter/modifier_wc_pounce_leap",LUA_MODIFIER_MOTION_BOTH or 3)
+ LinkLuaModifier("modifier_wc_lycan_feral_pounce","winter/modifier_wc_lycan_feral_pounce",LUA_MODIFIER_MOTION_NONE or 0)
+ LinkLuaModifier("modifier_wc_lycan_feral_pounce_buff","winter/modifier_wc_lycan_feral_pounce",LUA_MODIFIER_MOTION_NONE or 0)
+end
+require("winter.modifier_wc_pounce_leap")
+require("winter.modifier_wc_lycan_feral_pounce")
+
+local function feralAbility(h)
+ if not h or not h.FindAbilityByName then return nil end
+ local p=h:FindAbilityByName("wc_lycan_pounce")
+ if p and (not p.GetLevel or p:GetLevel()>0) and (not p.IsHidden or not p:IsHidden()) then
+  local bd=p.GetSpecialValueFor and tonumber(p:GetSpecialValueFor("bonus_damage")) or nil
+  if bd and bd>0 then return p end
+ end
+ local fi=h:FindAbilityByName("lycan_feral_impulse")
+ if fi and (not fi.GetLevel or fi:GetLevel()>0) then return fi end
+ return p or fi
+end
 
 modifier_wc_vampiric_mark=class({})
 local VM=modifier_wc_vampiric_mark
@@ -88,7 +107,7 @@ function L.onAttackLanded(m,target)
  if (target.IsBuilding and target:IsBuilding()) or (target.IsWard and target:IsWard()) or (target.IsOther and target:IsOther()) then return false end
  if target.IsOutOfGame and target:IsOutOfGame() then return false end
  local dur=C.vampiricMarkDuration or 1.5
- local ab=h.FindAbilityByName and h:FindAbilityByName("lycan_feral_impulse") or nil
+ local ab=feralAbility(h)
  local existing=target.FindModifierByName and target:FindModifierByName("modifier_wc_vampiric_mark")
  if existing and existing.GetCaster and existing:GetCaster()==h and existing.SetDuration then
   existing:SetDuration(dur,true)
@@ -117,19 +136,6 @@ end
 -- Gift 4: Predator Pounce (Напрыгивание) + Phantom Rush-style Auto-Cast
 -- =========================================================================
 
-modifier_wc_pounce_leap=class({})
-function modifier_wc_pounce_leap:IsHidden() return true end
-function modifier_wc_pounce_leap:IsPurgable() return false end
-function modifier_wc_pounce_leap:CheckState()
- return {
-  [MODIFIER_STATE_NO_UNIT_COLLISION]=true,
-  [MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY]=true,
-  [MODIFIER_STATE_ROOTED]=true,
-  [MODIFIER_STATE_DISARMED]=true,
-  [MODIFIER_STATE_COMMAND_RESTRICTED]=true,
- }
-end
-
 modifier_wc_pounce_rush=class({})
 function modifier_wc_pounce_rush:IsPurgable() return true end
 function modifier_wc_pounce_rush:GetTexture() return "lycan_feral_impulse" end
@@ -146,8 +152,9 @@ end
 -- R7 §17.3.4: Pounce bonus damage equals regular Feral Impulse bonus damage for the leaper (NOT doubling total damage!).
 function L.computePounceDamage(ownerHero,leaper,target)
  local baseAtk=leaper.GetAverageTrueAttackDamage and leaper:GetAverageTrueAttackDamage(target) or 60
- local fi=ownerHero and ownerHero.FindAbilityByName and ownerHero:FindAbilityByName("lycan_feral_impulse")
+ local fi=feralAbility(ownerHero)
  local fiPct=(fi and fi:GetLevel()>0) and (fi:GetSpecialValueFor("bonus_damage") or 24) or 24
+ if fiPct<=0 then fiPct=24 end
  return math.max(1,math.floor(baseAtk*(fiPct/100)+0.5))
 end
 
@@ -217,56 +224,28 @@ function L.startPounce(ownerHero,leaper,target,ability,opts)
  local travelDist=math.max(1,delta:Length2D()-pc.landingOffset)
  local duration=math.max(pc.minTime,math.min(pc.maxTime,travelDist/pc.speed))
  local arcH=isWolf and pc.wolfArcHeight or pc.arcHeight
- local lock=leaper:AddNewModifier(ownerHero,ability,"modifier_wc_pounce_leap",{duration=duration+0.25})
- if not lock then
+ local lastGoal=X.safe(leaper,startPos,targetPos-dir*pc.landingOffset)
+ local pounceToken=(leaper.wcPounceToken or 0)+1
+ leaper.wcPounceToken=pounceToken
+ local leapAct=isWolf and ACT_DOTA_RUN or (leaper:HasModifier("modifier_lycan_shapeshift") and ACT_DOTA_RUN or ACT_DOTA_CAST_ABILITY_4)
+ local lock=leaper:AddNewModifier(ownerHero,ability,"modifier_wc_pounce_leap",{
+  duration=duration+0.25,
+  start_x=startPos.x,start_y=startPos.y,start_z=startPos.z,
+  goal_x=lastGoal.x,goal_y=lastGoal.y,goal_z=lastGoal.z,
+  leap_duration=duration,
+  arc_height=arcH,
+  landing_offset=pc.landingOffset,
+  max_range=pc.maxRange,
+  token=pounceToken,
+ })
+ if not lock or (lock.IsNull and lock:IsNull()) then
   leaper.wcPounceCdUntil=0
   return false,"lock_failed"
  end
- leaper:Stop()
- leaper:SetForwardVector(dir)
- local leapAct=isWolf and ACT_DOTA_RUN or (leaper:HasModifier("modifier_lycan_shapeshift") and ACT_DOTA_RUN or ACT_DOTA_CAST_ABILITY_4)
- leaper:StartGestureWithPlaybackRate(leapAct,math.max(0.8,math.min(2.4,0.55/duration)))
- X.pop("wolves",startPos,nil,nil)
- leaper:EmitSound(isWolf and "Lycan_Wolf.Attack" or (pc.pounceSound or "Hero_Lycan.PreAttack"))
- X.log("POUNCE_START",leaper,target,dist,duration,isWolf)
-
- local startTime=tNow
- local lastGoal=X.safe(leaper,startPos,targetPos-dir*pc.landingOffset)
- local arrived=false
- local pounceToken=(leaper.wcPounceToken or 0)+1
- leaper.wcPounceToken=pounceToken
-
- X.timer(ownerHero,0,function()
-  if not X.live(leaper) or not X.valid(lock) or leaper.wcPounceToken~=pounceToken then return end
-  if leaper:IsStunned() or leaper:IsHexed() then return end
-  local cur=X.now()
-  local f=math.min(1,(cur-startTime)/duration)
-  if X.live(target) and not target:IsOutOfGame() then
-   local tp=target:GetAbsOrigin()
-   local dVec=tp-startPos
-   dVec.z=0
-   if dVec:Length2D()>1 and (tp-targetPos):Length2D()<=pc.maxRange then
-    local nDir=dVec:Normalized()
-    local candidateGoal=tp-nDir*pc.landingOffset
-    if (candidateGoal-lastGoal):Length2D()>24 then
-     lastGoal=X.safe(leaper,startPos,candidateGoal)
-     dir=nDir
-     leaper:SetForwardVector(dir)
-    end
-   end
-  end
-  local pos=startPos+(lastGoal-startPos)*f
-  local groundZ=GetGroundHeight(pos,leaper)
-  pos.z=groundZ+4*arcH*f*(1-f)
-  leaper:SetAbsOrigin(pos)
-  if f<1 then return 0.02 end
-  arrived=true
- end,function()
-  if X.valid(leaper) then
-   leaper:FadeGesture(leapAct)
-   if X.valid(lock) then lock:Destroy() end
-   FindClearSpaceForUnit(leaper,GetGroundPosition(leaper:GetAbsOrigin(),leaper),true)
-  end
+ lock.wcTarget=target
+ lock.wcLeapAct=leapAct
+ lock.wcSafeFn=function(from,to) return X.safe(leaper,from,to) end
+ lock.wcOnLand=function(arrived)
   if not arrived or not X.live(leaper) then return end
   if not X.live(target) or target:IsOutOfGame() or target:IsInvulnerable() then return end
   local landDist=(target:GetAbsOrigin()-leaper:GetAbsOrigin()):Length2D()
@@ -283,7 +262,7 @@ function L.startPounce(ownerHero,leaper,target,ability,opts)
   leaper:EmitSound(isWolf and "Lycan_Wolf.Attack" or "Hero_Lycan.Attack")
   local dmg=L.computePounceDamage(ownerHero,leaper,target)
   local wasAlive=X.live(target)
-  X.hurt(leaper,ability or ownerHero:FindAbilityByName("lycan_feral_impulse"),target,dmg,true)
+  X.hurt(leaper,ability or feralAbility(ownerHero),target,dmg,true)
   local killed=wasAlive and not X.live(target)
   X.log("POUNCE_LAND",leaper,target,dmg,killed,isWolf)
   if killed then
@@ -293,7 +272,13 @@ function L.startPounce(ownerHero,leaper,target,ability,opts)
   elseif X.live(target) and not leaper:HasModifier("modifier_wc_rage") then
    leaper:MoveToTargetToAttack(target)
   end
- end)
+ end
+ leaper:Stop()
+ leaper:SetForwardVector(dir)
+ leaper:StartGestureWithPlaybackRate(leapAct,math.max(0.8,math.min(2.4,0.55/duration)))
+ X.pop("wolves",startPos,nil,nil)
+ leaper:EmitSound(isWolf and "Lycan_Wolf.Attack" or (pc.pounceSound or "Hero_Lycan.PreAttack"))
+ X.log("POUNCE_START",leaper,target,dist,duration,isWolf)
  return true,"ok"
 end
 
@@ -357,11 +342,17 @@ function L.tick(m)
 end
 
 wc_lycan_pounce=class({})
+function wc_lycan_pounce:GetIntrinsicModifierName() return "modifier_wc_lycan_feral_pounce" end
 function wc_lycan_pounce:GetCastRange() return C.pounce.maxRange end
 function wc_lycan_pounce:GetCooldown() return C.pounce.cooldown end
 function wc_lycan_pounce:CastFilterResultTarget(u)
  local h=self:GetCaster()
- if u==h or u:GetTeamNumber()==h:GetTeamNumber() then return UF_FAIL_FRIENDLY end
+ if not u or (u.IsNull and u:IsNull()) or (u.IsAlive and not u:IsAlive()) then return UF_FAIL_CUSTOM end
+ if u==h or (u.GetTeamNumber and h and h.GetTeamNumber and u:GetTeamNumber()==h:GetTeamNumber()) then return UF_FAIL_FRIENDLY end
+ if u.wcInside or (u.IsOutOfGame and u:IsOutOfGame()) then return UF_FAIL_CUSTOM end
+ if u.IsInvulnerable and u:IsInvulnerable() then return UF_FAIL_CUSTOM end
+ if u.IsAttackImmune and u:IsAttackImmune() then return UF_FAIL_CUSTOM end
+ if (u.IsMagicImmune and u:IsMagicImmune()) or (u.IsDebuffImmune and u:IsDebuffImmune()) then return UF_FAIL_CUSTOM end
  return UF_SUCCESS
 end
 function wc_lycan_pounce:OnSpellStart()

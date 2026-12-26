@@ -15,6 +15,13 @@ P.CFG={
  rotAuraMinRadius=250,      -- [П] minimum passive Rot aura radius
  rotAuraMinDps=30,          -- [П] minimum passive Rot aura DPS
 }
+-- Ringmaster Whoopee Cushion VFX paths verified in local_vpk_cache/auto-7052/auto/vpk_paths.txt:96870-96871.
+-- Control point semantics (CP0=origin, CP1=radius) and Ringmaster soundevent name remain UNVERIFIED_L3.
+P.ASSETS={
+ gasCloudFx="particles/units/heroes/hero_ringmaster/ringmaster_innate_whoopee_cushion_cloud.vpcf",
+ gasBurstFx="particles/units/heroes/hero_ringmaster/ringmaster_innate_whoopee_cushion_burst.vpcf",
+ gasPushSound="Hero_Pudge.AttackHookRetract",
+}
 if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_pudge_innate","wc_second",LUA_MODIFIER_MOTION_NONE)
  LinkLuaModifier("modifier_wc_rot_self","wc_second",LUA_MODIFIER_MOTION_NONE)
@@ -71,14 +78,17 @@ end
 local function stopPassiveRot(m)
  if not m then return end
  local h=m.h
+ local hadRot=m.rotFx~=nil or m.rotSoundOn or m.rotWasActive
  if m.rotFx then
   X.cut(m.rotFx)
   m.rotFx=nil
   m.rotFxRadius=nil
  end
- if m.rotSoundOn then
+ -- Defensive stop only: passive Rot no longer emits Hero_Pudge.Rot (Package 5 §14 owner ruling).
+ if hadRot then
   if X.valid(h) and h.StopSound then h:StopSound("Hero_Pudge.Rot") end
   m.rotSoundOn=nil
+  m.rotWasActive=nil
  end
  if X.valid(h) and h.RemoveModifierByName and (not h.HasModifier or h:HasModifier("modifier_wc_rot_self")) then
   h:RemoveModifierByName("modifier_wc_rot_self")
@@ -93,10 +103,8 @@ local function startPassiveRot(m,a,auraR)
   ParticleManager:SetParticleControl(m.rotFx,1,Vector(auraR,auraR,auraR))
   m.rotFxRadius=auraR
  end
- if not m.rotSoundOn and h.EmitSound then
-  h:EmitSound("Hero_Pudge.Rot")
-  m.rotSoundOn=true
- end
+ m.rotWasActive=true
+ m.rotSoundOn=nil
  if h.AddNewModifier and (not h.HasModifier or not h:HasModifier("modifier_wc_rot_self")) then
   h:AddNewModifier(h,a,"modifier_wc_rot_self",{})
  end
@@ -244,15 +252,22 @@ function P.empty(m,reason)
   end
  end
 end
+local function cutCloudFx(c)
+ if not c then return end
+ if c.fx then
+  X.cut(c.fx)
+  c.fx=nil
+ end
+ if c.gasFx then
+  X.cut(c.gasFx)
+  c.gasFx=nil
+ end
+end
 function P.cleanup(m,reason)
  if not m then return end
  stopPassiveRot(m)
  for i=#(m.gas or {}),1,-1 do
-  local c=m.gas[i]
-  if c.fx then
-   X.cut(c.fx)
-   c.fx=nil
-  end
+  cutCloudFx(m.gas[i])
   table.remove(m.gas,i)
  end
  if reason then P.empty(m,reason) end
@@ -278,23 +293,37 @@ function P.tick(m)
  -- Handle Rot toggle immediately (do not wait for 0.2s C.tick throttle, preventing native Rot self-damage/sound leak!)
  if passiveOn and a.GetToggleState and a:GetToggleState() then
   a:ToggleAbility()
-  if h.EmitSound and m.rotSoundOn then
-   if h.StopSound then h:StopSound("Hero_Pudge.Rot") end
-   h:EmitSound("Hero_Pudge.Rot")
-  end
+  if h.StopSound then h:StopSound("Hero_Pudge.Rot") end
   local channeling=(h.IsChanneling and h:IsChanneling()) and true or false
   if not channeling and t>=(m.rotPushReadyAt or 0) then
    local p=h:GetAbsOrigin()
    m.rotPushReadyAt=t+P.CFG.rotPushCooldown
    if a.StartCooldown then a:StartCooldown(P.CFG.rotPushCooldown) end
+   if h.EmitSound then h:EmitSound(P.ASSETS.gasPushSound) end
    m.gas=m.gas or {}
    local cloudDur=C.cloud
    local cloudR=math.max(P.CFG.rotCloudRadiusMin,C.radius*P.CFG.rotCloudRadiusMult)
    local fx=X.particle("rot",p,cloudR)
-   local cloud={p=p,r=cloudR,at=t+cloudDur,epoch=X.epoch,fx=fx,level=a:GetLevel()}
+   local gasFx=nil
+   if ParticleManager and ParticleManager.CreateParticle then
+    gasFx=ParticleManager:CreateParticle(P.ASSETS.gasCloudFx,PATTACH_WORLDORIGIN,nil)
+    if ParticleManager.SetParticleControl then
+     ParticleManager:SetParticleControl(gasFx,0,p)
+     ParticleManager:SetParticleControl(gasFx,1,Vector(cloudR,cloudR,cloudR))
+    end
+    local burstFx=ParticleManager:CreateParticle(P.ASSETS.gasBurstFx,PATTACH_WORLDORIGIN,nil)
+    if ParticleManager.SetParticleControl then
+     ParticleManager:SetParticleControl(burstFx,0,p)
+     ParticleManager:SetParticleControl(burstFx,1,Vector(cloudR,cloudR,cloudR))
+    end
+    if ParticleManager.ReleaseParticleIndex then
+     ParticleManager:ReleaseParticleIndex(burstFx)
+    end
+   end
+   local cloud={p=p,r=cloudR,at=t+cloudDur,epoch=X.epoch,fx=fx,gasFx=gasFx,level=a:GetLevel()}
    table.insert(m.gas,cloud)
    X.timer(h,cloudDur,function() end,function()
-    if cloud.fx then X.cut(cloud.fx) cloud.fx=nil end
+    cutCloudFx(cloud)
    end)
    -- Push Pudge forward via gas burst (skipped while channeling Dismember, rooted, or motion-controlled!)
    local rooted=(h.IsRooted and h:IsRooted()) or (h.IsCurrentlyHorizontalMotionControlled and h:IsCurrentlyHorizontalMotionControlled())
@@ -327,7 +356,7 @@ function P.tick(m)
  for i=#m.gas,1,-1 do
   local c=m.gas[i]
   if t>=c.at or c.epoch~=X.epoch then
-   if c.fx then X.cut(c.fx) c.fx=nil end
+   cutCloudFx(c)
    table.remove(m.gas,i)
   else
    for _,u in ipairs(X.all(h,c.p,c.r,true)) do
