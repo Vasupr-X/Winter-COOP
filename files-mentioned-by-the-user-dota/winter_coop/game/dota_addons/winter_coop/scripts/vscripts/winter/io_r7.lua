@@ -1,7 +1,7 @@
 -- R7 §17.3.17 Io Complete Rework (Confirmed Dec 24, 18:53 MSK):
 --   Q Tether: controllable multi-links (up to 3 allies, toggle per-ally), 150% total heal/mana transfer split equally
 --   W Spirits: 1 big orbital spirit (R6 preserved, cancelled growth removed)
---   Innate Equilibrium ("Эмпатия"): exact 70/30 bidirectional network split for damage & individual modifier durations
+--   Innate Equilibrium ("Эмпатия"): exact 70/30 bidirectional network split for damage (enemy/friendly/genuine self-damage; never HP-as-resource costs) & single-target negative debuff durations (Package 6 §6 reversal: positive effects NEVER split!)
 --   R Relocate: Portal Pair (A <-> B) built on shared winter/spatial.lua with exit lockout & portal-aware Tether length
 local Spatial = require("winter.spatial")
 local Trace = require("winter.trace")
@@ -22,6 +22,7 @@ IoR7.CFG = {
 }
 
 IoR7.empathyGuard = false -- strict anti-recursion guard (damage)
+IoR7.empathyDepth = IoR7.empathyDepth or 0 -- strict re-entrancy depth guard (damage)
 IoR7.empathyModGuard = false -- strict anti-recursion guard (modifier duration split)
 IoR7._portalGenSeq = IoR7._portalGenSeq or 0
 IoR7.activePortals = {} -- [ownerKey] = { gen, a, b, active, expiresAt, lockouts = { [unitKey] = exitPortalId } }
@@ -66,21 +67,13 @@ function IoR7.computeEmpathySplit(amount, isIoOriginal, originalAllyId, linkedAl
  return out
 end
 
--- Pure-Lua eligibility check for Empathy modifier duration splitting (R7 §17.3.17).
--- Excludes internal trackers, permanent/aura/AoE modifiers, passive/equip items, consumables, hero self-states/transformations,
--- KV-dependent knockbacks, and native Io modifiers.
--- Single-target active item buffs/debuffs remain explicitly allowlisted (UNVERIFIED_KV against patch 7052 npc_items.txt;
--- modifier_item_crimson_guard_extra may be AoE in live Dota 2, kept per approved track brief).
+-- Pure-Lua classification for Empathy modifier duration splitting (Package 6 §6 reversal).
+-- Positive effects (ally-cast spells, ally-cast items, self-cast buffs, auras) are NEVER split under ANY circumstances.
+-- Only single-target negative debuffs (non-aura, non-AoE, non-excluded) split duration.
+-- NOTE: Valve modifier names below are UNVERIFIED_KV against patch 7052 npc_items.txt / npc_abilities.txt.
 IoR7.damageFilterInstalled = IoR7.damageFilterInstalled or false
-local ALLOWED_EMPATHY_ITEM_MODS = {
- -- Positive active single-target item buffs
- modifier_item_glimmer_cape_fade = true,
- modifier_item_solar_crest_armor_addition = true,
- modifier_item_lotus_orb_active = true,
- modifier_item_crimson_guard_extra = true,
- modifier_item_pavise_shield = true,
- modifier_item_medallion_of_courage_armor_addition = true,
- -- Negative active single-target item debuffs
+local NEGATIVE_EMPATHY_ITEM_MODS = {
+ -- Negative active single-target item debuffs ONLY (positive item buffs removed per Package 6 §6)
  modifier_item_solar_crest_armor_reduction = true,
  modifier_item_medallion_of_courage_armor_reduction = true,
  modifier_item_orchid_malevolence_debuff = true,
@@ -94,6 +87,7 @@ local ALLOWED_EMPATHY_ITEM_MODS = {
  modifier_item_halberd_debuff = true,
 }
 local PROHIBITED_EMPATHY_MODS = {
+ -- Consumables / saves / self-states / transformations / knockback
  modifier_flask_healing = true,
  modifier_clarity_potion = true,
  modifier_tango_heal = true,
@@ -110,20 +104,43 @@ local PROHIBITED_EMPATHY_MODS = {
  modifier_bounty_hunter_wind_walk = true,
  modifier_abaddon_borrowed_time = true,
  modifier_dazzle_shallow_grave = true,
+ -- Package 6 §6: explicit positive buff prohibitions (UNVERIFIED_KV against patch 7052)
+ modifier_ogre_magi_bloodlust = true,
+ modifier_wisp_overcharge = true,
+ modifier_item_glimmer_cape_fade = true,
+ modifier_item_solar_crest_armor_addition = true,
+ modifier_item_lotus_orb_active = true,
+ modifier_item_crimson_guard_extra = true,
+ modifier_item_pavise_shield = true,
+ modifier_item_medallion_of_courage_armor_addition = true,
+ modifier_item_force_staff_active = true,
 }
-function IoR7.isEmpathyEligibleModifier(modName, duration, opts)
- if type(modName) ~= "string" or modName == "" then return false end
+function IoR7.classifyModifier(modName, duration, opts)
+ if type(modName) ~= "string" or modName == "" then return false, "invalid_name" end
  local dur = tonumber(duration) or -1
- if dur <= 0 then return false end
- if opts and (opts.isAura or opts.isAoeSecondary) then return false end
- if PROHIBITED_EMPATHY_MODS[modName] then return false end
- if modName:find("^modifier_item_") and not ALLOWED_EMPATHY_ITEM_MODS[modName] then
-  return false
+ if dur <= 0 then return false, "non_positive_duration" end
+ if opts then
+  if opts.isAura or opts.is_aura or opts.isAoeSecondary or opts.is_aoe_secondary then return false, "aura_or_aoe" end
+  if opts.isBuff == true or opts.is_buff == true then return false, "positive_buff" end
+  if opts.isDebuff == false or opts.is_debuff == false then return false, "not_debuff" end
+  if opts.isSelf then return false, "self_cast" end
  end
- if modName:find("^modifier_wc_") or modName:find("^modifier_winter_") or modName:find("^modifier_wisp_") or modName:find("^modifier_fountain_") or modName:find("^modifier_aura_") or modName:find("^modifier_rune_") then
-  return false
+ if PROHIBITED_EMPATHY_MODS[modName] then return false, "prohibited_modifier" end
+ if modName:find("^modifier_item_") and not NEGATIVE_EMPATHY_ITEM_MODS[modName] then
+  return false, "non_negative_item"
  end
- return true
+ if modName:find("^modifier_wc_") or modName:find("^modifier_winter_") or modName:find("^modifier_wisp_") or modName:find("^modifier_fountain_") or modName:find("^modifier_aura_") or modName:find("^modifier_rune_") or modName:find("_aura$") or modName:find("_aura_") then
+  return false, "excluded_prefix_or_aura"
+ end
+ local isExplicitDebuff = opts and (opts.isDebuff == true or opts.is_debuff == true)
+ if opts and opts.sameTeam and not isExplicitDebuff then
+  return false, "ally_cast_blocked"
+ end
+ return true, "negative_single_target"
+end
+function IoR7.isEmpathyEligibleModifier(modName, duration, opts)
+ local ok = IoR7.classifyModifier(modName, duration, opts)
+ return ok
 end
 
 -- =========================================================================
