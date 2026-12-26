@@ -1,5 +1,7 @@
--- Standalone L2 verification for Ancient Winter Colosseum dressing, spatial playability,
--- VPK path integrity (patch 7052), precache, Start Hall gate isolation, and ET 121-tile hooks.
+-- Standalone L2 verification for Ancient Winter Colosseum dressing, central 5280x5280
+-- exclusion zone (full scaled bounding footprints!), flat Z=0 outer-ring playability,
+-- VPK path integrity (patch 7052), precache, Start Hall gate isolation, and removal of
+-- dead Elder Titan tile-collapse Hall hooks.
 -- Usage: luajit tools/check_hall_dressing.lua [repo_root]
 
 local repoRoot = arg and arg[1] or "."
@@ -163,10 +165,28 @@ local function dist2D(x1, y1, x2, y2)
  return math.sqrt(dx * dx + dy * dy)
 end
 
+local function readFileText(path)
+ local f = assert(io.open(path, "r"), "Unable to open " .. path)
+ local txt = f:read("*a")
+ f:close()
+ return txt
+end
+
 local ArenaCfg = require("winter.arena_cfg")
 local DressingCfg = require("winter.hall_dressing_cfg")
 local Hall = require("winter.hall")
 local vpkSet, vpkCount, vpkPath = findVpkPaths()
+
+-- Reverse map model path -> conservative base radius (handles aliases like tree/pine)
+local modelToRadius = {}
+for key, rel in pairs(DressingCfg.MODELS) do
+ local full = "models/" .. rel .. ".vmdl"
+ local rad = DressingCfg.FOOTPRINT_RADIUS and DressingCfg.FOOTPRINT_RADIUS[key]
+ assert(rad ~= nil, "Missing DressingCfg.FOOTPRINT_RADIUS for model key: " .. key)
+ if not modelToRadius[full] or rad > modelToRadius[full] then
+  modelToRadius[full] = rad
+ end
+end
 
 -- 1. VPK path & forbidden frostivus_tree check + precache parity
 check("vpk_paths_and_no_frostivus_tree", function()
@@ -191,6 +211,8 @@ check("vpk_paths_and_no_frostivus_tree", function()
   assert(not full:find("frostivus_tree", 1, true), "FORBIDDEN frostivus_tree in DressingCfg.MODELS." .. k)
   assert(vpkSet[full], "Config model missing from vpk_paths.txt (" .. k .. "): " .. full)
   assert(precachedModelSet[full], "Config model not precached (" .. k .. "): " .. full)
+  assert(DressingCfg.FOOTPRINT_RADIUS[k] and DressingCfg.FOOTPRINT_RADIUS[k] > 0,
+   "Missing positive FOOTPRINT_RADIUS for " .. k)
  end
  for k, fx in pairs(DressingCfg.PARTICLES) do
   assert(vpkSet[fx], "Config particle missing from vpk_paths.txt (" .. k .. "): " .. fx)
@@ -210,9 +232,49 @@ check("vpk_paths_and_no_frostivus_tree", function()
  end
 end)
 
--- 2. 4 asymmetric curved stone constructions + height + obstruction parity
+-- 2. Central 5280x5280 square ([-2640, 2640]^2) 100% FREE of ALL props & obstructions (full footprint!)
+check("central_court_100pct_free_full_footprint", function()
+ local r = DressingCfg.RULES
+ local half = r.courtHalf
+ local margin = r.courtMargin or 10
+ local minPropGap, minPropDesc = math.huge, ""
+ local minObsGap, minObsDesc = math.huge, ""
+ assert(#env.props > 0, "Expected spawned props")
+ for _, p in ipairs(env.props) do
+  local orig = p:GetAbsOrigin()
+  local s = p._scale or 1.0
+  local baseR = modelToRadius[p._model]
+  assert(baseR ~= nil, "No conservative footprint radius mapped for spawned model: " .. tostring(p._model))
+  local footR = baseR * s
+  local cheb = math.max(math.abs(orig.x), math.abs(orig.y))
+  local gap = cheb - footR - half
+  if gap < minPropGap then
+   minPropGap = gap
+   minPropDesc = string.format("%s @(%.0f,%.0f,%.0f) s=%.2f footR=%.1f", p._model:match("[^/]+$"), orig.x, orig.y, orig.z, s, footR)
+  end
+  assert(gap >= margin,
+   string.format("Prop footprint enters/too close to [-%d,%d]^2: %s @(%.1f,%.1f) s=%.2f footR=%.1f gap=%.2f < %d",
+    half, half, p._model, orig.x, orig.y, s, footR, gap, margin))
+ end
+ assert(#env.obstructions > 0, "Expected spawned obstructions")
+ for _, ob in ipairs(env.obstructions) do
+  local orig = ob:GetAbsOrigin()
+  local gap = math.max(math.abs(orig.x), math.abs(orig.y)) - half
+  if gap < minObsGap then
+   minObsGap = gap
+   minObsDesc = string.format("@(%.0f,%.0f,%.0f)", orig.x, orig.y, orig.z)
+  end
+  assert(gap >= margin,
+   string.format("Obstruction enters/too close to [-%d,%d]^2: @(%.1f,%.1f) gap=%.2f < %d",
+    half, half, orig.x, orig.y, gap, margin))
+ end
+ print(string.format("       checked %d props (tightest gap=+%.1fu: %s)", #env.props, minPropGap, minPropDesc))
+ print(string.format("       checked %d obstructions (tightest gap=+%.1fu: %s)", #env.obstructions, minObsGap, minObsDesc))
+end)
+
+-- 3. 4 asymmetric curved stone constructions on flat Z=0 + height + obstruction parity
 check("four_asymmetric_arcs_height_and_collision", function()
- assert(#Hall.arcStats == 4, "Expected exactly 4 combat arcs, got " .. tostring(#Hall.arcStats))
+ assert(#Hall.arcStats == 4, "Expected exactly 4 outer-ring stone arcs, got " .. tostring(#Hall.arcStats))
  local sectors, lens, radii = {}, {}, {}
  for _, st in ipairs(Hall.arcStats) do
   assert(not sectors[st.sector], "Duplicate sector: " .. st.sector)
@@ -220,7 +282,9 @@ check("four_asymmetric_arcs_height_and_collision", function()
   assert(st.segmentCount >= 3, st.id .. " must have >= 3 wall segments")
   assert(st.minVisHeight >= 135 and st.maxVisHeight <= 195,
    string.format("%s visible height [%.1f, %.1f] outside [135, 195]", st.id, st.minVisHeight, st.maxVisHeight))
-  -- Check consecutive obstruction spacing <= 64.5u and block_fow == 0
+  for _, pt in ipairs(st.points) do
+   assert(math.abs(pt.z) <= 20, string.format("%s segment Z=%.1f not seated on outer flat Z=0", st.id, pt.z))
+  end
   for i = 2, #st.obstructionPoints do
    local a, b = st.obstructionPoints[i - 1], st.obstructionPoints[i]
    local gap = dist2D(a.x, a.y, b.x, b.y)
@@ -232,7 +296,6 @@ check("four_asymmetric_arcs_height_and_collision", function()
   print(string.format("       arc %s (%s): len=%.0fu R=%.0fu segs=%d obs=%d visH=[%.1f,%.1f]",
    st.id, st.sector, st.arcLength, st.radius, st.segmentCount, st.obstructionCount, st.minVisHeight, st.maxVisHeight))
  end
- -- Verify non-symmetry (all 4 lengths & radii distinct!)
  for i = 1, 4 do
   for j = i + 1, 4 do
    assert(math.abs(lens[i] - lens[j]) >= 50, string.format("Arcs %d and %d have too-similar lengths: %.0f vs %.0f", i, j, lens[i], lens[j]))
@@ -241,38 +304,115 @@ check("four_asymmetric_arcs_height_and_collision", function()
  end
 end)
 
--- 3. Strict spatial playability guarantees
-check("spatial_playability_clearances", function()
+-- 4. Flat Z=0 outer-ring playability: wide corridors, clear doorways, non-overlapping legacy props
+check("outer_ring_playability_clearances", function()
  local r = DressingCfg.RULES
- local minR, minLane, minRim = math.huge, math.huge, math.huge
- -- Check every combat prop (arcs, pines, clutter)
+ local wallHalfThick = 85
+ local minRampPass, minWallPass, minDoorGap = math.huge, math.huge, math.huge
+ local minLegacyArcGap = math.huge
+
+ local function checkDoorwayClear(label, x, y)
+  if y > r.rampEnd and math.abs(x) < r.minDoorwayClear then
+   error(string.format("%s (%.0f,%.0f) encroaches on North doorway approach (|x| < %d)", label, x, y, r.minDoorwayClear))
+  end
+  if y < -r.rampEnd and math.abs(x) < r.minDoorwayClearSouth then
+   error(string.format("%s (%.0f,%.0f) encroaches on South doorway approach (|x| < %d)", label, x, y, r.minDoorwayClearSouth))
+  end
+  if math.abs(x) > r.rampEnd and math.abs(y) < r.minDoorwayClear then
+   error(string.format("%s (%.0f,%.0f) encroaches on W/E doorway approach (|y| < %d)", label, x, y, r.minDoorwayClear))
+  end
+  local dg = math.huge
+  if math.abs(y) > r.rampEnd then dg = math.min(dg, math.abs(x)) end
+  if math.abs(x) > r.rampEnd then dg = math.min(dg, math.abs(y)) end
+  if dg < minDoorGap then minDoorGap = dg end
+ end
+
+ -- Every combat_* prop must sit on flat Z=0 terrace outside rampEnd, inside buttressInner, and clear doorways
+ local legacyFixed = {}
  for _, dp in ipairs(Hall.dressingProps) do
+  local x, y = dp.origin.x, dp.origin.y
   if dp.zone:sub(1, 7) == "combat_" then
-   local x, y = dp.origin.x, dp.origin.y
-   local d = math.sqrt(x * x + y * y)
-   local lane = math.min(math.abs(x), math.abs(y))
-   local rim = math.min(r.courtHalf - math.abs(x), r.courtHalf - math.abs(y))
-   if d < minR then minR = d end
-   if lane < minLane then minLane = lane end
-   if rim < minRim then minRim = rim end
-   assert(d >= r.minCenterRadius, string.format("%s (%s) violates center clearance r=%.1f < %d", dp.key, dp.zone, d, r.minCenterRadius))
-   assert(lane >= r.minCardinalClear, string.format("%s (%s) violates cardinal lane %.1f < %d", dp.key, dp.zone, lane, r.minCardinalClear))
-   assert(rim >= r.minRimMargin, string.format("%s (%s) violates rim margin %.1f < %d", dp.key, dp.zone, rim, r.minRimMargin))
+   local cheb = math.max(math.abs(x), math.abs(y))
+   assert(cheb >= r.rampEnd, string.format("%s (%s) @(%.0f,%.0f) sits inside sloped ramp (< %d)", dp.key, dp.zone, x, y, r.rampEnd))
+   assert(cheb <= r.buttressInner, string.format("%s (%s) @(%.0f,%.0f) sits inside outer wall/buttress (> %d)", dp.key, dp.zone, x, y, r.buttressInner))
+   checkDoorwayClear(dp.key .. ":" .. dp.zone, x, y)
+   if dp.zone:sub(1, 11) == "combat_arc:" then
+    assert(math.abs(dp.origin.z) <= 20, string.format("Arc segment Z=%.1f off flat Z=0", dp.origin.z))
+   elseif dp.zone:sub(1, 12) == "combat_pine:" then
+    assert(dp.origin.z == 0, string.format("Pine Z=%.1f off flat Z=0", dp.origin.z))
+   end
+  elseif dp.zone == "doorway" or dp.zone == "buttress" or dp.zone == "wall_base" or dp.zone == "outer_corner" then
+   legacyFixed[#legacyFixed + 1] = dp
   end
  end
- -- Check every combat point_simple_obstruction
- assert(#Hall.combatBlocks > 0, "Expected combat point_simple_obstruction entities")
- for _, ob in ipairs(Hall.combatBlocks) do
-  local p = ob:GetAbsOrigin()
-  assert(ob._blockFow == 0, "Combat obstruction must have block_fow=0")
-  local d = math.sqrt(p.x * p.x + p.y * p.y)
-  local lane = math.min(math.abs(p.x), math.abs(p.y))
-  local rim = math.min(r.courtHalf - math.abs(p.x), r.courtHalf - math.abs(p.y))
-  assert(d >= r.minCenterRadius, string.format("Obstruction violates center clearance r=%.1f", d))
-  assert(lane >= r.minCardinalClear, string.format("Obstruction violates cardinal lane %.1f", lane))
-  assert(rim >= r.minRimMargin, string.format("Obstruction violates rim margin %.1f", rim))
+
+ -- Every combat arc obstruction point must leave wide walkable corridors on BOTH ramp & buttress sides
+ local allArcObs = {}
+ for _, st in ipairs(Hall.arcStats) do
+  for _, ob in ipairs(st.obstructionPoints) do
+   allArcObs[#allArcObs + 1] = ob
+   local cheb = math.max(math.abs(ob.x), math.abs(ob.y))
+   local rampPass = cheb - wallHalfThick - r.rampEnd
+   local wallPass = r.buttressInner - cheb - wallHalfThick
+   if rampPass < minRampPass then minRampPass = rampPass end
+   if wallPass < minWallPass then minWallPass = wallPass end
+   assert(rampPass >= r.minRampPassage,
+    string.format("%s ramp passage %.0fu < %du at (%.0f,%.0f)", st.id, rampPass, r.minRampPassage, ob.x, ob.y))
+   assert(wallPass >= r.minWallPassage,
+    string.format("%s wall/buttress passage %.0fu < %du at (%.0f,%.0f)", st.id, wallPass, r.minWallPassage, ob.x, ob.y))
+   checkDoorwayClear(st.id .. "_obs", ob.x, ob.y)
+   for _, lf in ipairs(legacyFixed) do
+    local d = dist2D(ob.x, ob.y, lf.origin.x, lf.origin.y)
+    if d < minLegacyArcGap then minLegacyArcGap = d end
+    local minAllowed = (lf.zone == "outer_corner") and 400 or 260
+    assert(d >= minAllowed,
+     string.format("%s obs (%.0f,%.0f) overlaps/crowds %s %s (%.0f,%.0f) dist=%.0f < %d",
+      st.id, ob.x, ob.y, lf.zone, lf.key, lf.origin.x, lf.origin.y, d, minAllowed))
+   end
+  end
  end
- -- Verify inter-arc passage clearance >= 500u
+
+ -- Check large combat pines do not sit inside outer buttress braziers/wall_base drifts or arc walls
+ for _, p in ipairs(DressingCfg.COMBAT_PINES) do
+  if p.hasObstruction then
+   assert(p.scale >= 1.0, "Only large pines (scale >= 1.0) should spawn trunk obstructions")
+  else
+   assert(p.scale < 1.0, "Large pines (scale >= 1.0) should have trunk obstruction enabled")
+  end
+  for _, ob in ipairs(allArcObs) do
+   local d = dist2D(p.x, p.y, ob.x, ob.y)
+   assert(d >= 200, string.format("Pine (%s %.0f,%.0f) crowds stone arc obstruction (%.0f,%.0f) dist=%.0f",
+    p.key, p.x, p.y, ob.x, ob.y, d))
+  end
+  for _, lf in ipairs(legacyFixed) do
+   if lf.zone == "buttress" and lf.key == "bowl" then
+    local d = dist2D(p.x, p.y, lf.origin.x, lf.origin.y)
+    assert(d >= 200, string.format("Pine (%s %.0f,%.0f) crowds buttress brazier (%.0f,%.0f) dist=%.0f",
+     p.key, p.x, p.y, lf.origin.x, lf.origin.y, d))
+   elseif lf.zone == "outer_corner" then
+    local d = dist2D(p.x, p.y, lf.origin.x, lf.origin.y)
+    assert(d >= 260, string.format("Pine (%s %.0f,%.0f) crowds outer_corner cliff (%.0f,%.0f) dist=%.0f",
+     p.key, p.x, p.y, lf.origin.x, lf.origin.y, d))
+   end
+  end
+ end
+
+ -- Check EVERY combat obstruction block_fow=0 & parity
+ assert(#Hall.combatBlocks > 0, "Expected outer-ring combat point_simple_obstruction entities")
+ local expectedLargePines = 0
+ for _, p in ipairs(DressingCfg.COMBAT_PINES) do
+  if p.hasObstruction then expectedLargePines = expectedLargePines + 1 end
+ end
+ for _, ob in ipairs(Hall.combatBlocks) do
+  assert(ob._blockFow == 0, "Outer-ring obstruction must have block_fow=0")
+  local p = ob:GetAbsOrigin()
+  checkDoorwayClear("combatBlock", p.x, p.y)
+  assert(math.max(math.abs(p.x), math.abs(p.y)) >= r.rampEnd, "Obstruction inside sloped ramp!")
+ end
+ assert(#Hall.combatBlocks - #allArcObs == expectedLargePines,
+  string.format("Expected %d pine obstructions, got %d", expectedLargePines, #Hall.combatBlocks - #allArcObs))
+
+ -- Inter-arc separation across the 4 sectors
  local minInterArc = math.huge
  for i = 1, #Hall.arcStats do
   for j = i + 1, #Hall.arcStats do
@@ -284,24 +424,22 @@ check("spatial_playability_clearances", function()
    end
   end
  end
- assert(minInterArc >= r.minInterArcClear, string.format("Inter-arc clearance %.1f < %d", minInterArc, r.minInterArcClear))
- -- Verify pine obstruction rule: large pines obstructed, small pines & clutter NOT obstructed
- local pineObsCount, expectedLargePines = 0, 0
- for _, p in ipairs(DressingCfg.COMBAT_PINES) do
-  if p.hasObstruction then
-   assert(p.scale >= 1.0, "Only large pines (scale >= 1.0) should spawn trunk obstructions")
-   expectedLargePines = expectedLargePines + 1
+ assert(minInterArc >= r.minInterArcClear, string.format("Inter-arc clearance %.0f < %d", minInterArc, r.minInterArcClear))
+
+ -- Confirm NO legacy symmetric mid-wing outer_wing pines or diag_wall props in inner_5280
+ for _, dp in ipairs(Hall.dressingProps) do
+  assert(dp.zone ~= "diag_wall", "inner_5280 should not spawn legacy diag_wall props")
+  assert(dp.zone ~= "abyss_lip", "inner_5280 should not spawn abyss_lip icicles overhanging central court")
+  if dp.zone == "outer_wing" then
+   assert(dp.key == "tree", "inner_5280 outer_wing should only keep perimeter-outside trees, found " .. dp.key)
   end
  end
- local totalArcObs = 0
- for _, st in ipairs(Hall.arcStats) do totalArcObs = totalArcObs + st.obstructionCount end
- pineObsCount = #Hall.combatBlocks - totalArcObs
- assert(pineObsCount == expectedLargePines, string.format("Expected %d pine obstructions, got %d", expectedLargePines, pineObsCount))
- print(string.format("       minCenterR=%.0fu minCardinal=%.0fu minRim=%.0fu minInterArc=%.0fu totalObs=%d",
-  minR, minLane, minRim, minInterArc, #Hall.combatBlocks))
+
+ print(string.format("       minRampPass=%.0fu minWallPass=%.0fu minDoorAxis=%.0fu minInterArc=%.0fu minLegacyArcGap=%.0fu totalObs=%d",
+  minRampPass, minWallPass, minDoorGap, minInterArc, minLegacyArcGap, #Hall.combatBlocks))
 end)
 
--- 4. Room identities, throne singleton & present_centered Z lift
+-- 5. Room identities, throne singleton & present_centered Z lift
 check("room_identities_throne_and_present_lift", function()
  local byZone = {}
  for _, dp in ipairs(Hall.dressingProps) do
@@ -320,9 +458,10 @@ check("room_identities_throne_and_present_lift", function()
   "South start hall missing expected identity props")
  assert(byZone.buttress and byZone.buttress.sconce and byZone.buttress.bannerWinter and byZone.buttress.banner,
   "Outer buttresses missing varied non-repetitive dressing")
+ assert(byZone.outer_corner and (byZone.outer_corner.cliff1 or byZone.outer_corner.cliff2),
+  "Outer corner cliffs missing")
  assert(byZone.vista and byZone.vista.villageTower and byZone.vista.villageHouse,
   "Outer corner vistas missing snow village silhouettes")
- -- Present Z lift check: present_centered pivot min.z = -45.325 must rest ON floor (z > 30 above room floor; South lower pitZ=-96)
  local checkedGifts = 0
  for _, dp in ipairs(Hall.dressingProps) do
   if dp.key == "gift" then
@@ -336,7 +475,6 @@ check("room_identities_throne_and_present_lift", function()
   end
  end
  assert(checkedGifts >= 12, "Expected >= 12 lifted festive gifts, got " .. checkedGifts)
- -- Exactly 1 throne at (0, 5040, 36)
  local thrones = 0
  for _, p in ipairs(env.props) do
   if p._model == "models/items/wraith_king/arcana/wk_arc_throne_model.vmdl" then thrones = thrones + 1 end
@@ -347,7 +485,7 @@ check("room_identities_throne_and_present_lift", function()
  assert(#Hall.gates == 2 and Hall.gates[1].v.y == -3940)
 end)
 
--- 5. Start Hall gate opening must NOT remove combat arc obstructions
+-- 6. Start Hall gate opening must NOT remove outer-ring combatBlocks
 check("start_gate_open_preserves_combat_blocks", function()
  local beforeCombat = #Hall.combatBlocks
  local beforeGate = #Hall.blocks
@@ -371,206 +509,26 @@ check("start_gate_open_preserves_combat_blocks", function()
  for _, cb in ipairs(Hall.combatBlocks) do
   if not cb:IsNull() then aliveCombat = aliveCombat + 1 end
  end
- assert(aliveCombat == beforeCombat, string.format("Gate open damaged combat blocks: %d/%d alive", aliveCombat, beforeCombat))
+ assert(aliveCombat == beforeCombat, string.format("Gate open damaged outer-ring blocks: %d/%d alive", aliveCombat, beforeCombat))
 end)
 
--- 6. Elder Titan 121-tile collapse & restore isolation + idempotency
-check("et_121_tile_collapse_and_restore", function()
- -- Verify tile index math for all 121 tiles
- assert(select(1, Hall.tileIndexForXY(0, 0)) == 0 and select(2, Hall.tileIndexForXY(0, 0)) == 0)
- assert(select(1, Hall.tileIndexForXY(-2640, -2640)) == -5 and select(2, Hall.tileIndexForXY(-2640, -2640)) == -5)
- assert(select(1, Hall.tileIndexForXY(2640, 2640)) == 5 and select(2, Hall.tileIndexForXY(2640, 2640)) == 5)
- -- Find a populated tile holding BOTH props and obstructions
- local targetKey, targetBucket
- local keys = {}
- for k in pairs(Hall.tileProps) do keys[#keys + 1] = k end
- table.sort(keys)
- for _, k in ipairs(keys) do
-  local b = Hall.tileProps[k]
-  if #b.props > 0 and #b.obstructions > 0 then
-   targetKey, targetBucket = k, b
-   break
-  end
+-- 7. Dead Elder Titan Hall collapse/restore hooks cleanly removed
+check("no_legacy_hall_tile_collapse_hooks", function()
+ for _, sym in ipairs({ "tileIndexForXY", "onTileCollapsed", "onTileRestored", "onTilesRestored", "tileProps", "collapsedTiles" }) do
+  assert(Hall[sym] == nil, "Hall." .. sym .. " must be removed now that central 5280x5280 court is empty")
  end
- assert(targetBucket ~= nil, "No combat tile bucket has both props and obstructions")
- -- Snapshot another populated tile to confirm untouched
- local otherBucket
- for _, k in ipairs(keys) do
-  if k ~= targetKey and #Hall.tileProps[k].props > 0 and #Hall.tileProps[k].obstructions > 0 then
-   otherBucket = Hall.tileProps[k]
-   break
-  end
+ local etPath = vscripts .. "/winter/bosses/elder_titan.lua"
+ local tfPath = vscripts .. "/winter/bosses/titan_floor.lua"
+ local etSrc = readFileText(etPath)
+ local tfSrc = readFileText(tfPath)
+ local forbidden = { "onTileCollapsed", "onTileRestored", "onTilesRestored", "_wcHallHooked", "notifyHallTile", "getHall", "notifyTileSettled", "Floor.onTileSettled", "F.onTileSettled" }
+ for _, pat in ipairs(forbidden) do
+  assert(not etSrc:find(pat, 1, true), "elder_titan.lua still contains dead hook symbol: " .. pat)
+  assert(not tfSrc:find(pat, 1, true), "titan_floor.lua still contains dead hook symbol: " .. pat)
  end
- assert(otherBucket ~= nil)
- local otherHome = otherBucket.props[1].homeOrigin
- local otherOb = otherBucket.obstructions[1].ent
-
- local affected = Hall.onTileCollapsed(targetBucket.i, targetBucket.j)
- assert(affected == #targetBucket.props + #targetBucket.obstructions, "Unexpected affected count: " .. affected)
- assert(Hall.onTileCollapsed(targetBucket.i, targetBucket.j) == 0, "Double collapse must be idempotent")
- for _, rec in ipairs(targetBucket.props) do
-  assert(rec.ent:GetAbsOrigin().z == -1800, "Collapsed prop must drop to Z=-1800")
-  assert(rec.ent:HasNoDraw(), "Collapsed prop must have EF_NODRAW")
- end
- for _, ob in ipairs(targetBucket.obstructions) do
-  assert(ob.ent == nil, "Collapsed tile obstruction reference must clear")
- end
- -- Verify other tile untouched
- assert(otherBucket.props[1].ent:GetAbsOrigin().z == otherHome.z, "Other tile prop must NOT move")
- assert(not otherBucket.props[1].ent:HasNoDraw(), "Other tile prop must NOT gain EF_NODRAW")
- assert(not otherOb:IsNull(), "Other tile obstruction must stay alive")
-
- -- Restore and verify full restoration + idempotency
- local restored = Hall.onTilesRestored()
- assert(restored == #targetBucket.props + #targetBucket.obstructions, "Unexpected restored count: " .. restored)
- for _, rec in ipairs(targetBucket.props) do
-  local p = rec.ent:GetAbsOrigin()
-  assert(math.abs(p.x - rec.homeOrigin.x) < 0.01 and math.abs(p.y - rec.homeOrigin.y) < 0.01 and math.abs(p.z - rec.homeOrigin.z) < 0.01,
-   "Restored prop did not return to exact homeOrigin")
-  assert(not rec.ent:HasNoDraw(), "Restored prop must clear EF_NODRAW")
- end
- local obsCountBeforeSecond = #env.obstructions
- for _, ob in ipairs(targetBucket.obstructions) do
-  assert(ob.ent ~= nil and not ob.ent:IsNull(), "Restored obstruction must be alive")
-  assert(ob.ent._blockFow == 0, "Restored obstruction must keep block_fow=0")
- end
- assert(Hall.onTilesRestored() == 0, "Second onTilesRestored must be idempotent")
- assert(#env.obstructions == obsCountBeforeSecond, "Second onTilesRestored must NOT spawn duplicate obstructions")
-end)
-
--- 7. Live elder_titan.lua pcall hook integration against Floor.drop & Floor.restoreAll (sync + animated per-tile)
-check("elder_titan_floor_hooks_pcall", function()
- local ET = require("winter.bosses.elder_titan")
+ local _ = require("winter.bosses.elder_titan")
  local Floor = require("winter.bosses.titan_floor")
- assert(Floor._wcHallHooked == true, "elder_titan.lua must hook Floor.drop / Floor.restoreAll")
- local b1, b2
- local sortedKeys = {}
- for k in pairs(Hall.tileProps) do sortedKeys[#sortedKeys + 1] = k end
- table.sort(sortedKeys)
- for _, k in ipairs(sortedKeys) do
-  local bucket = Hall.tileProps[k]
-  if #bucket.props > 0 and #bucket.obstructions > 0 then
-   if not b1 then
-    b1 = bucket
-   elseif dist2D(b1.i * 480, b1.j * 480, bucket.i * 480, bucket.j * 480) >= 960 then
-    b2 = bucket
-    break
-   end
-  end
- end
- assert(b1 ~= nil and b2 ~= nil, "Need 2 populated combat tiles >= 960u apart for animated restore test")
- local function makeTile(b)
-  local tid = "et_tile_" .. b.i .. "_" .. b.j
-  local fakeBrush = makeEnt("func_brush", { targetname = tid, origin = mkVec(b.i * 480, b.j * 480, -168) })
-  return tid, {
-   id = tid, gx = b.i, gy = b.j,
-   center = mkVec(b.i * 480, b.j * 480, -128),
-   home = mkVec(b.i * 480, b.j * 480, -168),
-   halfSize = 240, brush = fakeBrush, destructible = true, collapsed = false, state = "solid",
-  }
- end
- local tid1, t1 = makeTile(b1)
- local tid2, t2 = makeTile(b2)
- local k1, k2 = b1.i .. "_" .. b1.j, b2.i .. "_" .. b2.j
- local fakeMgr = {
-  team = {},
-  world = { setUnavailableZone = function() end },
-  objects = { registerHazard = function() end, removeHazard = function() end },
- }
- local fakeBoss = {
-  IsNull = function() return false end,
-  IsAlive = function() return true end,
-  GetAbsOrigin = function() return mkVec(0, 0, -128) end,
- }
- local st = {
-  boss = fakeBoss, center = mkVec(0, 0, -128), tiles = { [tid1] = t1, [tid2] = t2 },
-  cfg = ET.CFG, closed = false, inside = ET.isInsideTile, falls = {},
- }
- local dropped = Floor.drop(fakeMgr, st, t1)
- assert(dropped == true, "Floor.drop should succeed on populated combat tile")
- assert(Hall.collapsedTiles[k1] == true, "Floor.drop must invoke Hall.onTileCollapsed(i, j)")
- assert(b1.props[1].ent:HasNoDraw(), "Prop should be hidden via ET Floor.drop hook")
-
- -- Synchronous restore (animate = false) restores immediately
- local restored = Floor.restoreAll(fakeMgr, st, { animate = false })
- assert(restored == 1, "Floor.restoreAll should restore 1 tile")
- assert(Hall.collapsedTiles[k1] == nil, "Floor.restoreAll(animate=false) must invoke Hall.onTilesRestored()")
- assert(not b1.props[1].ent:HasNoDraw(), "Prop should be visible via ET Floor.restoreAll(animate=false) hook")
-
- -- Animated restore (animate = true): props stay hidden while rising and restore per-tile ONLY when settled (u >= 1)
- env.gameTime = 10.0
- assert(Floor.drop(fakeMgr, st, t1) == true)
- assert(Floor.drop(fakeMgr, st, t2) == true)
- assert(Hall.collapsedTiles[k1] == true and Hall.collapsedTiles[k2] == true)
- assert(b1.props[1].ent:HasNoDraw() and b2.props[1].ent:HasNoDraw())
- local animRestored = Floor.restoreAll(fakeMgr, st, { animate = true, origin = t1.center })
- assert(animRestored == 2, "Animated Floor.restoreAll should queue 2 tiles")
- assert(t1.rise ~= nil and t2.rise ~= nil and t2.rise.startAt > t1.rise.startAt,
-  "Tiles at different distances must settle at staggered times")
- assert(Hall.collapsedTiles[k1] == true and Hall.collapsedTiles[k2] == true,
-  "Animated Floor.restoreAll must NOT restore Hall tiles synchronously at t=0")
- assert(b1.props[1].ent:HasNoDraw() and b1.props[1].ent:GetAbsOrigin().z == -1800,
-  "Tile 1 props must stay hidden at t=0")
- assert(b2.props[1].ent:HasNoDraw() and b2.props[1].ent:GetAbsOrigin().z == -1800,
-  "Tile 2 props must stay hidden at t=0")
-
- -- Mid-rise (t=10.4): both still rising -> both still hidden
- env.gameTime = 10.4
- Floor.tick(fakeMgr, st)
- assert(Hall.collapsedTiles[k1] == true and Hall.collapsedTiles[k2] == true,
-  "Props must remain hidden while tiles are mid-rise")
- assert(b1.props[1].ent:HasNoDraw() and b2.props[1].ent:HasNoDraw())
-
- -- Tile 1 settled (t=10.85, dur=0.80), tile 2 still rising
- env.gameTime = 10.85
- Floor.tick(fakeMgr, st)
- assert(t1.rise == nil and t2.rise ~= nil, "Expected tile 1 settled while tile 2 still rising")
- assert(Hall.collapsedTiles[k1] == nil, "Tile 1 must restore immediately when settled")
- assert(not b1.props[1].ent:HasNoDraw() and b1.props[1].ent:GetAbsOrigin().z == b1.props[1].homeOrigin.z,
-  "Tile 1 prop must return to homeOrigin when settled")
- assert(b1.obstructions[1].ent ~= nil and not b1.obstructions[1].ent:IsNull(),
-  "Tile 1 obstruction must respawn when settled")
- assert(Hall.collapsedTiles[k2] == true, "Tile 2 must remain collapsed while still rising")
- assert(b2.props[1].ent:HasNoDraw() and b2.props[1].ent:GetAbsOrigin().z == -1800,
-  "Tile 2 prop must remain hidden while still rising")
- assert(b2.obstructions[1].ent == nil, "Tile 2 obstruction must stay removed while still rising")
- assert(Hall.onTileRestored(b1.i, b1.j) == 0, "Hall.onTileRestored must be idempotent")
-
- -- Tile 2 settled (t=11.60)
- env.gameTime = 11.60
- Floor.tick(fakeMgr, st)
- assert(t2.rise == nil, "Expected tile 2 settled")
- assert(Hall.collapsedTiles[k2] == nil, "Tile 2 must restore when settled")
- assert(not b2.props[1].ent:HasNoDraw() and b2.props[1].ent:GetAbsOrigin().z == b2.props[1].homeOrigin.z)
- assert(b2.obstructions[1].ent ~= nil and not b2.obstructions[1].ent:IsNull())
-
- -- Floor.clear() mid-rise restores all remaining collapsed tiles immediately
- env.gameTime = 20.0
- assert(Floor.drop(fakeMgr, st, t1) == true)
- Floor.restoreAll(fakeMgr, st, { animate = true, origin = t1.center })
- assert(Hall.collapsedTiles[k1] == true)
- Floor.clear(fakeMgr, st)
- assert(Hall.collapsedTiles[k1] == nil and not b1.props[1].ent:HasNoDraw(),
-  "Floor.clear() must immediately restore remaining rising Hall tiles")
-
- -- Confirm pcall isolation if Hall.onTileCollapsed or Hall.onTileRestored throws
- local origCollapse = Hall.onTileCollapsed
- local origTileRestore = Hall.onTileRestored
- t1.collapsed = false
- t1.state = "solid"
- Hall.onTileCollapsed = function() error("injected hall collapse error") end
- local okDrop, resDrop = pcall(Floor.drop, fakeMgr, st, t1)
- Hall.onTileCollapsed = origCollapse
- assert(okDrop and resDrop == true, "ET Floor.drop must stay safe via pcall if Hall throws")
-
- env.gameTime = 30.0
- Floor.restoreAll(fakeMgr, st, { animate = true, origin = t1.center })
- Hall.onTileRestored = function() error("injected hall tile restore error") end
- env.gameTime = 31.0
- local okTick = pcall(Floor.tick, fakeMgr, st)
- Hall.onTileRestored = origTileRestore
- assert(okTick, "Floor.tick must stay safe via pcall if Hall.onTileRestored throws")
- Floor.restoreAll(fakeMgr, st, { animate = false })
+ assert(Floor._wcHallHooked == nil, "titan_floor.lua must not have _wcHallHooked after loading elder_titan.lua")
 end)
 
 -- 8. Multi-profile compatibility (current_6000 & enlarged_9000)
@@ -580,8 +538,8 @@ check("multi_profile_compatibility", function()
   resetEnv()
   ArenaCfg.ACTIVE_PROFILE = prof.id
   Hall.init()
-  assert(#Hall.arcStats == 0, prof.id .. " must NOT spawn inner_5280 combat arcs")
-  assert(#Hall.combatBlocks == 0, prof.id .. " must NOT spawn inner_5280 combat blocks")
+  assert(#Hall.arcStats == 0, prof.id .. " must NOT spawn inner_5280 outer-ring stone arcs")
+  assert(#Hall.combatBlocks == 0, prof.id .. " must NOT spawn inner_5280 outer-ring combat blocks")
   assert(Hall.throne:GetAbsOrigin().y == prof.ty, prof.id .. " throne Y mismatch")
   assert(Hall.pads[1].v.y == prof.py, prof.id .. " pad Y mismatch")
   assert(Hall.gates[1].v.y == prof.gy, prof.id .. " gate Y mismatch")

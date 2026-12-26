@@ -67,32 +67,89 @@ Cfg.MODELS = {
  villageTower = "props_structures/snow_village_tower_1", -- UNVERIFIED_VMDL_META
 }
 
--- Verified vmdl_meta.json vertical bounds (minZ, maxZ) and ground-seating offsets.
+-- Verified vmdl_meta.json vertical bounds (minZ, maxZ), skin counts, ground-seating offsets,
+-- and conservative horizontal bounding-circle radii (rXY = ceil(max corner distance in XY))
+-- from local_vpk_cache/auto-7052-v2/vmdl_meta.json.
 -- present_centered has pivot mid-body (minZ = -45.325) so lift Z by +45.325 * scale.
 -- riveredge_rocks_small001_snow starts above 0 (minZ = +10.615) so sink Z by -12 * scale.
 -- icicle_01 is top-pivoted (minZ = -63.999, maxZ = 0.781) and hangs down from eaves/rims.
 -- cf_palace_banner_a_static is top-pivoted (minZ = -516.849, maxZ = 0) and hangs down.
 Cfg.MODEL_BOUNDS = {
- wall1 = { minZ = -257.283, maxZ = 156.751, skinCount = 2 },
- wall2 = { minZ = -256.000, maxZ = 146.165, skinCount = 2 },
- wall3 = { minZ = -261.507, maxZ = 147.106, skinCount = 2 },
- wall4 = { minZ = -257.219, maxZ = 147.106, skinCount = 2 },
- wall5 = { minZ = -256.956, maxZ = 146.679, skinCount = 2 },
- slab1 = { minZ = -1.903, maxZ = 14.876, skinCount = 1 },
- cliff1 = { minZ = -2.591, maxZ = 306.471, skinCount = 2 },
- cliff2 = { minZ = -0.753, maxZ = 300.157, skinCount = 2 },
- cliff3 = { minZ = -3.402, maxZ = 173.005, skinCount = 2 },
- cliff4 = { minZ = -2.219, maxZ = 183.241, skinCount = 2 },
- gift = { minZ = -45.325, maxZ = 66.727, skinCount = 2, zLift = 45.325 },
- rocks = { minZ = 10.615, maxZ = 57.070, skinCount = 1 },
- icicle = { minZ = -63.999, maxZ = 0.781, skinCount = 1 },
- banner = { minZ = -516.849, maxZ = 0.000, skinCount = 1 },
- iceLrg = { minZ = -12.000, maxZ = 208.057, skinCount = 1 },
- iceMed = { minZ = -12.000, maxZ = 147.039, skinCount = 1 },
- drift1 = { minZ = -7.230, maxZ = 60.033, skinCount = 1 },
- drift2 = { minZ = -5.642, maxZ = 88.642, skinCount = 1 },
- driftLrg = { minZ = -12.000, maxZ = 211.189, skinCount = 1 },
- spire = { minZ = 56.268, maxZ = 474.418, skinCount = 1 },
+ wall1 = { minZ = -257.283, maxZ = 156.751, skinCount = 2, rXY = 161 },
+ wall2 = { minZ = -256.000, maxZ = 146.165, skinCount = 2, rXY = 195 },
+ wall3 = { minZ = -261.507, maxZ = 147.106, skinCount = 2, rXY = 236 },
+ wall4 = { minZ = -257.219, maxZ = 147.106, skinCount = 2, rXY = 160 },
+ wall5 = { minZ = -256.956, maxZ = 146.679, skinCount = 2, rXY = 160 },
+ slab1 = { minZ = -1.903, maxZ = 14.876, skinCount = 1, rXY = 77 },
+ cliff1 = { minZ = -2.591, maxZ = 306.471, skinCount = 2, rXY = 291 },
+ cliff2 = { minZ = -0.753, maxZ = 300.157, skinCount = 2, rXY = 225 },
+ cliff3 = { minZ = -3.402, maxZ = 173.005, skinCount = 2, rXY = 193 },
+ cliff4 = { minZ = -2.219, maxZ = 183.241, skinCount = 2, rXY = 165 },
+ gift = { minZ = -45.325, maxZ = 66.727, skinCount = 2, zLift = 45.325, rXY = 63 },
+ rocks = { minZ = 10.615, maxZ = 57.070, skinCount = 1, rXY = 89 },
+ icicle = { minZ = -63.999, maxZ = 0.781, skinCount = 1, rXY = 23 },
+ banner = { minZ = -516.849, maxZ = 0.000, skinCount = 1, rXY = 44 },
+ iceLrg = { minZ = -12.000, maxZ = 208.057, skinCount = 1, rXY = 84 },
+ iceMed = { minZ = -12.000, maxZ = 147.039, skinCount = 1, rXY = 75 },
+ drift1 = { minZ = -7.230, maxZ = 60.033, skinCount = 1, rXY = 191 },
+ drift2 = { minZ = -5.642, maxZ = 88.642, skinCount = 1, rXY = 255 },
+ driftLrg = { minZ = -12.000, maxZ = 211.189, skinCount = 1, rXY = 343 },
+ spire = { minZ = 56.268, maxZ = 474.418, skinCount = 1, rXY = 76 },
+}
+
+-- Conservative worst-case XY footprint radius at scale=1.0 for EVERY model key.
+-- Keys present in vmdl_meta.json use ceil(max XY corner distance); UNVERIFIED_VMDL_META
+-- keys use conservative upper bounds (flagged in comments).
+Cfg.FOOTPRINT_RADIUS = {
+ column = 191,
+ banner = 44,
+ arch = 183,
+ bowl = 75,
+ throne = 256,
+ throneFallback = 830,
+ tree = 131,
+ pine = 131,
+ pine2 = 155,       -- UNVERIFIED_VMDL_META conservative
+ pineSnow = 155,    -- UNVERIFIED_VMDL_META conservative
+ rocks = 89,
+ rocks2 = 110,      -- UNVERIFIED_VMDL_META conservative
+ lamp = 20,
+ gate = 271,
+ snowman = 105,
+ igloo = 135,
+ gift = 63,
+ shop = 196,
+ sideShop = 240,    -- UNVERIFIED_VMDL_META conservative
+ shopTable = 150,   -- UNVERIFIED_VMDL_META conservative
+ weaponRack = 140,  -- UNVERIFIED_VMDL_META conservative
+ crate = 70,
+ barrel = 58,
+ spire = 76,
+ wall1 = 161,
+ wall2 = 195,
+ wall3 = 236,
+ wall4 = 160,
+ wall5 = 160,
+ slab1 = 77,
+ col0 = 260,        -- UNVERIFIED_VMDL_META conservative (covers tilted column length)
+ col1 = 260,        -- UNVERIFIED_VMDL_META conservative
+ col2 = 260,        -- UNVERIFIED_VMDL_META conservative
+ cliff1 = 291,
+ cliff2 = 225,
+ cliff3 = 193,
+ cliff4 = 165,
+ drift1 = 191,
+ drift2 = 255,
+ driftLrg = 343,
+ icicle = 23,
+ iceLrg = 84,
+ iceMed = 75,
+ bannerWinter = 70, -- UNVERIFIED_VMDL_META conservative
+ sconce = 60,       -- UNVERIFIED_VMDL_META conservative
+ rug = 220,         -- UNVERIFIED_VMDL_META conservative
+ firepit = 100,     -- UNVERIFIED_VMDL_META conservative
+ villageHouse = 350,-- UNVERIFIED_VMDL_META conservative
+ villageTower = 300,-- UNVERIFIED_VMDL_META conservative
 }
 
 Cfg.PARTICLES = {
@@ -103,33 +160,45 @@ Cfg.PARTICLES = {
  halo = "particles/ui_mouseactions/range_finder_aoe.vpcf",
 }
 
--- Strict spatial playability contract for inner_5280 combat arena ([-2640, 2640]^2 at Z = -128).
+-- Strict spatial playability contract for inner_5280:
+-- 1. Central 5280x5280 court ([-2640, 2640]^2, all 121 ET tiles) is 100% FREE of all
+--    permanent prop_dynamic & point_simple_obstruction entities (full scaled footprint!).
+-- 2. All 4 asymmetric curved stone constructions, pine clusters, standalone pines & ruins
+--    live on the flat Z = 0 outer snow wings/terraces (S = -120: ramps end at 3680,
+--    outer walls at 4880, buttresses protrude inward to 4820).
 Cfg.RULES = {
  profileId = "inner_5280",
  courtHalf = 2640,
+ courtMargin = 10,
  floorZ = -128,
- tileSize = 480,
- gridHalf = 5,
- minCenterRadius = 900,
- minCardinalClear = 540,
- minRimMargin = 420,
- minInterArcClear = 500,
+ outerFloorZ = 0,
+ rampEnd = 3680,
+ outerWallInner = 4880,
+ buttressInner = 4820,
+ doorwayNorth = 1000,
+ doorwaySouth = 1280,
+ minDoorwayClear = 1500,
+ minDoorwayClearSouth = 1750,
+ minRampPassage = 240,
+ minWallPassage = 220,
+ minInterArcClear = 1200,
  obstructionStep = 64,
  wallVisHeightMin = 135,
  wallVisHeightMax = 195,
 }
 
--- 4 deliberately asymmetric curved ancient stone constructions in NW, NE, SE, SW sectors.
--- Every wall segment uses real weathered colosseum_wall001..005.vmdl (sunk Z ~ -257..+157).
--- Placing origins near floor Z = -128 with scale ~0.95..1.06 & zOffset -4..+14 yields
--- visible height strictly ~138..178u above floor (slightly above hero height, never blocking camera).
--- tangentShift offsets the local-X-asymmetric wall005 endcap so broken ends taper outward cleanly.
+-- 4 deliberately asymmetric curved ancient stone constructions on the flat Z = 0 outer
+-- snow wings/terraces (NW, NE, SE, SW sectors).
+-- Every wall segment uses real weathered colosseum_wall001..005.vmdl (zMin ~ -257, zMax ~ +157).
+-- Placing origins near outerFloorZ = 0 with scale ~0.95..1.06 & zOffset -4..+14 yields
+-- visible height strictly ~135..181u above Z = 0 (slightly above hero height, never blocking camera).
+-- Field names COMBAT_ARCS / COMBAT_PINES / COMBAT_CLUTTER are preserved for back-compat.
 Cfg.COMBAT_ARCS = {
  {
   id = "nw_bastion",
   sector = "NW",
-  cx = -920, cy = 920, radius = 860,
-  startDeg = 102, endDeg = 168, -- arc len ~991u, convex shield bastion
+  cx = -3080, cy = 3420, radius = 1240,
+  startDeg = 148, endDeg = 194, -- arc len ~996u, 5-seg bastion curving from West wing into NW corner
   segments = {
    { u = 0.08, key = "wall5", scale = 0.96, zOffset = -2, skin = 0, yawFlip = true },
    { u = 0.28, key = "wall1", scale = 1.03, zOffset = 10, skin = 1 },
@@ -137,44 +206,44 @@ Cfg.COMBAT_ARCS = {
    { u = 0.72, key = "wall1", scale = 1.01, zOffset = 6, skin = 0 },
    { u = 0.92, key = "wall5", scale = 0.95, zOffset = -3, skin = 1 },
   },
-  -- Low ruined rock spurs, flagstones, snowdrifts & boulders hugging the stone arc
+  -- Low ruined rock spurs, flagstones, snowdrifts & boulders hugging the stone arc on flat Z = 0
   decor = {
-   { key = "cliff3", x = -1622, y = 1552, zOffset = -10, yaw = 142, scale = 0.76, skin = 0 },
-   { key = "drift1", x = -1395, y = 1790, zOffset = -4, yaw = 28, scale = 1.05 },
-   { key = "drift2", x = -1825, y = 1315, zOffset = -6, yaw = 114, scale = 0.72 },
-   { key = "slab1", x = -1245, y = 1560, zOffset = 2, yaw = 37, scale = 1.15 },
-   { key = "slab1", x = -1530, y = 1295, zOffset = 2, yaw = 128, scale = 0.95 },
-   { key = "rocks", x = -1045, y = 1805, zOffset = -12, yaw = 62, scale = 0.95 },
-   { key = "rocks2", x = -1795, y = 1045, zOffset = -10, yaw = 19, scale = 0.90 },
-   { key = "lamp", x = -1170, y = 1625, zOffset = 0, yaw = 225, scale = 1.05 },
+   { key = "cliff3", x = -4120, y = 4120, zOffset = -10, yaw = 140, scale = 0.72, skin = 0 },
+   { key = "drift1", x = -4365, y = 3910, zOffset = -4, yaw = 128, scale = 0.92 },
+   { key = "drift2", x = -4425, y = 3360, zOffset = -6, yaw = 96, scale = 0.68 },
+   { key = "slab1", x = -4040, y = 3760, zOffset = 2, yaw = 35, scale = 1.10 },
+   { key = "slab1", x = -4140, y = 3260, zOffset = 2, yaw = 115, scale = 0.96 },
+   { key = "rocks", x = -4000, y = 4235, zOffset = -12, yaw = 62, scale = 0.90 },
+   { key = "rocks2", x = -4120, y = 3040, zOffset = -10, yaw = 19, scale = 0.88 },
+   { key = "lamp", x = -4080, y = 3550, zOffset = 0, yaw = 0, scale = 1.05 },
   },
  },
  {
   id = "ne_crescent",
   sector = "NE",
-  cx = 1720, cy = 1680, radius = 640,
-  startDeg = 196, endDeg = 262, -- arc len ~737u, concave pocket opening toward center
+  cx = 2640, cy = 3480, radius = 820,
+  startDeg = 60, endDeg = 114, -- arc len ~773u, 4-seg concave pocket along North wing opening to ramp
   segments = {
    { u = 0.10, key = "wall5", scale = 0.97, zOffset = -1, skin = 1, yawFlip = true },
    { u = 0.36, key = "wall4", scale = 1.04, zOffset = 10, skin = 0 },
-   { u = 0.64, key = "wall2", scale = 1.02, zOffset = 7, skin = 1, yawDelta = -22 },
+   { u = 0.64, key = "wall2", scale = 1.02, zOffset = 7, skin = 1, yawDelta = -18 },
    { u = 0.90, key = "wall5", scale = 0.96, zOffset = -4, skin = 0 },
   },
   decor = {
-   { key = "cliff4", x = 1325, y = 1310, zOffset = -10, yaw = 46, scale = 0.72, skin = 1 },
-   { key = "drift1", x = 1390, y = 1215, zOffset = -5, yaw = -42, scale = 0.92 },
-   { key = "slab1", x = 1150, y = 1410, zOffset = 2, yaw = 112, scale = 1.08 },
-   { key = "slab1", x = 1520, y = 1095, zOffset = 2, yaw = 18, scale = 1.00 },
-   { key = "rocks", x = 1060, y = 1575, zOffset = -11, yaw = 145, scale = 0.88 },
-   { key = "rocks2", x = 1715, y = 1045, zOffset = -10, yaw = 278, scale = 0.84 },
-   { key = "lamp", x = 1250, y = 1145, zOffset = 0, yaw = 45, scale = 1.05 },
+   { key = "cliff4", x = 3105, y = 4215, zOffset = -10, yaw = 42, scale = 0.68, skin = 1 },
+   { key = "drift1", x = 2660, y = 4455, zOffset = -5, yaw = -88, scale = 0.90 },
+   { key = "slab1", x = 2850, y = 4050, zOffset = 2, yaw = 102, scale = 1.08 },
+   { key = "slab1", x = 2470, y = 4040, zOffset = 2, yaw = 18, scale = 0.98 },
+   { key = "rocks", x = 2195, y = 4225, zOffset = -11, yaw = 145, scale = 0.88 },
+   { key = "rocks2", x = 3180, y = 4010, zOffset = -10, yaw = 278, scale = 0.84 },
+   { key = "lamp", x = 2675, y = 4110, zOffset = 0, yaw = -90, scale = 1.05 },
   },
  },
  {
   id = "se_rampart",
   sector = "SE",
-  cx = 560, cy = -480, radius = 1220,
-  startDeg = -58, endDeg = -18, -- arc len ~852u, broad shallow eastern-leaning rampart
+  cx = 2900, cy = -2460, radius = 1380,
+  startDeg = -22, endDeg = 14, -- arc len ~867u, 4-seg broad shallow rampart along East wing
   segments = {
    { u = 0.09, key = "wall4", scale = 1.00, zOffset = 4, skin = 1 },
    { u = 0.35, key = "wall1", scale = 1.06, zOffset = 14, skin = 0 },
@@ -182,93 +251,130 @@ Cfg.COMBAT_ARCS = {
    { u = 0.91, key = "wall5", scale = 0.95, zOffset = -2, skin = 0 },
   },
   decor = {
-   { key = "cliff4", x = 1475, y = -1425, zOffset = -12, yaw = 312, scale = 0.78, skin = 0 },
-   { key = "drift2", x = 1665, y = -1180, zOffset = -6, yaw = 68, scale = 0.68 },
-   { key = "slab1", x = 1350, y = -1220, zOffset = 2, yaw = 54, scale = 1.12 },
-   { key = "slab1", x = 1610, y = -980, zOffset = 2, yaw = 141, scale = 0.92 },
-   { key = "rocks", x = 1170, y = -1590, zOffset = -12, yaw = 88, scale = 0.98 },
-   { key = "rocks2", x = 1790, y = -820, zOffset = -10, yaw = 205, scale = 0.88 },
-   { key = "lamp", x = 1480, y = -1155, zOffset = 0, yaw = 135, scale = 1.05 },
+   { key = "cliff4", x = 4345, y = -2955, zOffset = -12, yaw = 310, scale = 0.70, skin = 0 },
+   { key = "drift2", x = 4435, y = -2470, zOffset = -6, yaw = 4, scale = 0.64 },
+   { key = "slab1", x = 4060, y = -2710, zOffset = 2, yaw = 54, scale = 1.10 },
+   { key = "slab1", x = 4080, y = -2310, zOffset = 2, yaw = 141, scale = 0.94 },
+   { key = "rocks", x = 4180, y = -3110, zOffset = -12, yaw = 88, scale = 0.92 },
+   { key = "rocks2", x = 4140, y = -2020, zOffset = -10, yaw = 205, scale = 0.86 },
+   { key = "lamp", x = 4100, y = -2520, zOffset = 0, yaw = 180, scale = 1.05 },
   },
  },
  {
   id = "sw_ruin",
   sector = "SW",
-  cx = -1040, cy = -1140, radius = 480,
-  startDeg = 182, endDeg = 248, -- arc len ~553u, compact tight skirmish ruin
+  cx = -2960, cy = -4760, radius = 560,
+  startDeg = 62, endDeg = 118, -- arc len ~547u, 3-seg tight skirmish ruin convex toward South ramp
   segments = {
    { u = 0.14, key = "wall5", scale = 0.98, zOffset = 1, skin = 0, yawFlip = true },
-   { u = 0.50, key = "wall3", scale = 1.03, zOffset = 9, skin = 1, yawDelta = 15 },
+   { u = 0.50, key = "wall3", scale = 1.03, zOffset = 9, skin = 1, yawDelta = 12 },
    { u = 0.86, key = "wall5", scale = 0.95, zOffset = -4, skin = 1 },
   },
   decor = {
-   { key = "cliff3", x = -1515, y = -1440, zOffset = -10, yaw = 216, scale = 0.72, skin = 1 },
-   { key = "drift1", x = -1395, y = -1595, zOffset = -4, yaw = 152, scale = 0.88 },
-   { key = "slab1", x = -1355, y = -1235, zOffset = 2, yaw = 22, scale = 1.04 },
-   { key = "rocks", x = -1580, y = -1115, zOffset = -12, yaw = 310, scale = 0.92 },
-   { key = "rocks2", x = -1150, y = -1625, zOffset = -10, yaw = 74, scale = 0.86 },
-   { key = "lamp", x = -1310, y = -1310, zOffset = 0, yaw = 315, scale = 1.00 },
+   { key = "cliff3", x = -3335, y = -4315, zOffset = -10, yaw = 215, scale = 0.64, skin = 1 },
+   { key = "drift1", x = -2960, y = -4410, zOffset = -4, yaw = 92, scale = 0.86 },
+   { key = "slab1", x = -2810, y = -4040, zOffset = 2, yaw = 22, scale = 1.04 },
+   { key = "rocks", x = -2610, y = -4285, zOffset = -12, yaw = 310, scale = 0.88 },
+   { key = "rocks2", x = -3395, y = -4095, zOffset = -10, yaw = 74, scale = 0.82 },
+   { key = "lamp", x = -2960, y = -4035, zOffset = 0, yaw = 90, scale = 1.00 },
   },
  },
 }
 
--- Snowy pine groups near arc ends + standalone pines between compositions.
+-- Snowy pine groups near arc ends + standalone pines framing all 4 flat Z = 0 outer wings.
 -- Small point_simple_obstruction is spawned ONLY on trunk centers of large pines (hasObstruction = true).
 Cfg.COMBAT_PINES = {
- -- NW arc end clusters
- { key = "pine", x = -1920, y = 1260, yaw = 18, scale = 1.28, hasObstruction = true, group = "nw_end" },
- { key = "pine2", x = -1840, y = 1520, yaw = 104, scale = 0.92, hasObstruction = false, group = "nw_end" },
- { key = "pineSnow", x = -1290, y = 1980, yaw = 247, scale = 1.18, hasObstruction = true, group = "nw_end" },
- { key = "pine2", x = -960, y = 1940, yaw = 63, scale = 0.82, hasObstruction = false, group = "nw_end" },
- { key = "pine", x = -1980, y = 960, yaw = 192, scale = 1.08, hasObstruction = true, group = "nw_solo" },
- -- NE arc end clusters
- { key = "pine", x = 1840, y = 1780, yaw = 41, scale = 1.34, hasObstruction = true, group = "ne_end" },
- { key = "pineSnow", x = 1610, y = 1960, yaw = 158, scale = 0.86, hasObstruction = false, group = "ne_end" },
- { key = "pine2", x = 1980, y = 1340, yaw = 294, scale = 1.12, hasObstruction = true, group = "ne_end" },
- { key = "pine", x = 920, y = 1760, yaw = 117, scale = 0.94, hasObstruction = false, group = "ne_solo" },
- -- SE arc end clusters
- { key = "pine2", x = 1080, y = -1820, yaw = 76, scale = 1.24, hasObstruction = true, group = "se_end" },
- { key = "pineSnow", x = 1340, y = -1960, yaw = 212, scale = 0.78, hasObstruction = false, group = "se_end" },
- { key = "pine", x = 1960, y = -1040, yaw = 335, scale = 1.14, hasObstruction = true, group = "se_end" },
- { key = "pine2", x = 1920, y = -1580, yaw = 148, scale = 1.30, hasObstruction = true, group = "se_end" },
- -- SW arc end clusters
- { key = "pine", x = -1780, y = -1240, yaw = 264, scale = 1.22, hasObstruction = true, group = "sw_end" },
- { key = "pineSnow", x = -1640, y = -1520, yaw = 88, scale = 0.88, hasObstruction = false, group = "sw_end" },
- { key = "pine2", x = -1080, y = -1880, yaw = 183, scale = 1.06, hasObstruction = true, group = "sw_end" },
- { key = "pine", x = -1960, y = -1880, yaw = 319, scale = 1.32, hasObstruction = true, group = "sw_end" },
- -- Standalone corner pines framing outer diagonal bowl
- { key = "pine2", x = -2020, y = 2020, yaw = 52, scale = 1.26, hasObstruction = true, group = "outer_solo" },
- { key = "pine", x = 2020, y = 2000, yaw = 139, scale = 1.16, hasObstruction = true, group = "outer_solo" },
- { key = "pineSnow", x = 2040, y = -1980, yaw = 229, scale = 0.96, hasObstruction = false, group = "outer_solo" },
- { key = "pine2", x = -860, y = -1980, yaw = 12, scale = 0.84, hasObstruction = false, group = "outer_solo" },
+ -- NW arc end clusters (West wing & NW corner)
+ { key = "pine", x = -4060, y = 4420, yaw = 18, scale = 1.22, hasObstruction = true, group = "nw_end" },
+ { key = "pineSnow", x = -3760, y = 4480, yaw = 104, scale = 0.88, hasObstruction = false, group = "nw_end" },
+ { key = "pine2", x = -4380, y = 4240, yaw = 247, scale = 0.84, hasObstruction = false, group = "nw_end" },
+ { key = "pine", x = -4360, y = 2860, yaw = 63, scale = 1.28, hasObstruction = true, group = "nw_end" },
+ { key = "pine2", x = -4030, y = 2880, yaw = 192, scale = 0.86, hasObstruction = false, group = "nw_end" },
+ { key = "pineSnow", x = -4220, y = 2580, yaw = 301, scale = 1.14, hasObstruction = true, group = "nw_end" },
+ -- NW standalone pines along North & West wings
+ { key = "pine", x = -3260, y = 4360, yaw = 42, scale = 1.24, hasObstruction = true, group = "nw_solo" },
+ { key = "pine2", x = -2960, y = 4460, yaw = 165, scale = 0.86, hasObstruction = false, group = "nw_solo" },
+ { key = "pineSnow", x = -2420, y = 4220, yaw = 288, scale = 1.12, hasObstruction = true, group = "nw_solo" },
+ { key = "pine", x = -1940, y = 4410, yaw = 77, scale = 1.18, hasObstruction = true, group = "nw_solo" },
+ { key = "pine2", x = -1680, y = 4240, yaw = 214, scale = 0.82, hasObstruction = false, group = "nw_solo" },
+ { key = "pine2", x = -4240, y = 1980, yaw = 119, scale = 1.20, hasObstruction = true, group = "nw_solo" },
+ { key = "pineSnow", x = -4080, y = 1720, yaw = 344, scale = 0.86, hasObstruction = false, group = "nw_solo" },
+
+ -- NE arc end clusters (North wing)
+ { key = "pine", x = 2030, y = 4380, yaw = 41, scale = 1.20, hasObstruction = true, group = "ne_end" },
+ { key = "pineSnow", x = 1860, y = 4120, yaw = 158, scale = 0.84, hasObstruction = false, group = "ne_end" },
+ { key = "pine2", x = 1620, y = 4320, yaw = 294, scale = 1.10, hasObstruction = true, group = "ne_end" },
+ { key = "pine2", x = 3380, y = 4400, yaw = 117, scale = 1.26, hasObstruction = true, group = "ne_end" },
+ { key = "pineSnow", x = 3580, y = 4120, yaw = 231, scale = 0.86, hasObstruction = false, group = "ne_end" },
+ -- NE standalone pines framing corner plaza & East wing
+ { key = "pine", x = 4080, y = 4180, yaw = 52, scale = 1.32, hasObstruction = true, group = "ne_solo" },
+ { key = "pine2", x = 4240, y = 3820, yaw = 173, scale = 0.90, hasObstruction = false, group = "ne_solo" },
+ { key = "pine", x = 4160, y = 3260, yaw = 266, scale = 1.22, hasObstruction = true, group = "ne_solo" },
+ { key = "pineSnow", x = 4340, y = 2920, yaw = 95, scale = 0.88, hasObstruction = false, group = "ne_solo" },
+ { key = "pine2", x = 4200, y = 2320, yaw = 208, scale = 1.16, hasObstruction = true, group = "ne_solo" },
+ { key = "pine", x = 4080, y = 1840, yaw = 317, scale = 1.10, hasObstruction = true, group = "ne_solo" },
+
+ -- SE arc end clusters (East wing)
+ { key = "pine", x = 4340, y = -1820, yaw = 76, scale = 1.18, hasObstruction = true, group = "se_end" },
+ { key = "pineSnow", x = 4040, y = -1700, yaw = 212, scale = 0.82, hasObstruction = false, group = "se_end" },
+ { key = "pine2", x = 4360, y = -3360, yaw = 335, scale = 1.28, hasObstruction = true, group = "se_end" },
+ { key = "pineSnow", x = 4040, y = -3520, yaw = 148, scale = 0.88, hasObstruction = false, group = "se_end" },
+ -- SE standalone pines framing corner plaza & South wing
+ { key = "pine", x = 4040, y = -4100, yaw = 139, scale = 1.30, hasObstruction = true, group = "se_solo" },
+ { key = "pine2", x = 3600, y = -4280, yaw = 244, scale = 0.88, hasObstruction = false, group = "se_solo" },
+ { key = "pineSnow", x = 3180, y = -4360, yaw = 36, scale = 1.16, hasObstruction = true, group = "se_solo" },
+ { key = "pine", x = 2660, y = -4140, yaw = 191, scale = 1.20, hasObstruction = true, group = "se_solo" },
+ { key = "pine2", x = 2180, y = -4380, yaw = 298, scale = 0.84, hasObstruction = false, group = "se_solo" },
+ { key = "pine", x = 1960, y = -4140, yaw = 68, scale = 1.08, hasObstruction = true, group = "se_solo" },
+
+ -- SW arc end clusters (South wing)
+ { key = "pine", x = -2360, y = -4340, yaw = 264, scale = 1.16, hasObstruction = true, group = "sw_end" },
+ { key = "pineSnow", x = -2160, y = -4080, yaw = 88, scale = 0.84, hasObstruction = false, group = "sw_end" },
+ { key = "pine2", x = -1940, y = -4380, yaw = 183, scale = 1.10, hasObstruction = true, group = "sw_end" },
+ { key = "pine2", x = -3560, y = -4380, yaw = 319, scale = 1.24, hasObstruction = true, group = "sw_end" },
+ { key = "pineSnow", x = -3760, y = -4080, yaw = 49, scale = 0.86, hasObstruction = false, group = "sw_end" },
+ -- SW standalone pines framing corner plaza & West wing
+ { key = "pine", x = -4180, y = -4060, yaw = 229, scale = 1.32, hasObstruction = true, group = "sw_solo" },
+ { key = "pine2", x = -4320, y = -3560, yaw = 12, scale = 0.88, hasObstruction = false, group = "sw_solo" },
+ { key = "pine", x = -4160, y = -3040, yaw = 144, scale = 1.22, hasObstruction = true, group = "sw_solo" },
+ { key = "pineSnow", x = -4280, y = -2420, yaw = 278, scale = 0.86, hasObstruction = false, group = "sw_solo" },
+ { key = "pine2", x = -4100, y = -1940, yaw = 61, scale = 1.14, hasObstruction = true, group = "sw_solo" },
 }
 
--- Scattered ancient clutter (boulders, fallen broken columns, flat slabs, low snowdrifts).
--- Purely visual (solid = 0, zero obstructions) so heroes and AI never snag on debris.
+-- Scattered ancient clutter (boulders, fallen broken columns, flat slabs, low snowdrifts)
+-- across the flat Z = 0 outer wings/corners. Purely visual (solid = 0, zero obstructions).
 Cfg.COMBAT_CLUTTER = {
  -- Fallen / tilted broken column ruins (UNVERIFIED_VMDL_META — check pivot/scale in L4!)
- { key = "col1", x = -980, y = 1380, zOffset = -28, pitch = 68, yaw = 42, roll = 12, scale = 0.72 },
- { key = "col2", x = 1480, y = 1520, zOffset = -22, pitch = 14, yaw = 195, roll = 8, scale = 0.68 },
- { key = "col0", x = 940, y = -1240, zOffset = -26, pitch = 74, yaw = 118, roll = -10, scale = 0.70 },
- { key = "col1", x = -1180, y = -980, zOffset = -20, pitch = 18, yaw = 285, roll = 6, scale = 0.66 },
- -- Scattered weathered snow boulders
- { key = "rocks", x = -780, y = 1120, zOffset = -11, yaw = 31, scale = 0.85 },
- { key = "rocks2", x = -1680, y = 780, zOffset = -10, yaw = 148, scale = 0.92 },
- { key = "rocks", x = 790, y = 1320, zOffset = -11, yaw = 94, scale = 0.78 },
- { key = "rocks2", x = 1880, y = 840, zOffset = -10, yaw = 221, scale = 0.95 },
- { key = "rocks", x = 820, y = -960, zOffset = -11, yaw = 176, scale = 0.82 },
- { key = "rocks2", x = 1540, y = -1820, zOffset = -10, yaw = 44, scale = 0.94 },
- { key = "rocks", x = -820, y = -1420, zOffset = -11, yaw = 263, scale = 0.86 },
- { key = "rocks2", x = -1940, y = -820, zOffset = -10, yaw = 67, scale = 0.88 },
- -- Low weathered snowdrifts softening ruins & diagonal corners
- { key = "drift1", x = -2040, y = 1680, zOffset = -5, yaw = 58, scale = 1.00 },
- { key = "drift2", x = 2040, y = 1580, zOffset = -6, yaw = 132, scale = 0.82 },
- { key = "drift1", x = 1820, y = -1790, zOffset = -5, yaw = 219, scale = 0.96 },
- { key = "drift2", x = -1860, y = -1660, zOffset = -6, yaw = 301, scale = 0.86 },
- { key = "slab1", x = -1040, y = 980, zOffset = 2, yaw = 76, scale = 1.10 },
- { key = "slab1", x = 960, y = 960, zOffset = 2, yaw = 164, scale = 1.02 },
- { key = "slab1", x = 1090, y = -1110, zOffset = 2, yaw = 23, scale = 1.08 },
- { key = "slab1", x = -940, y = -1180, zOffset = 2, yaw = 118, scale = 0.98 },
+ { key = "col1", x = -3620, y = 4080, zOffset = -28, pitch = 68, yaw = 42, roll = 12, scale = 0.70 },
+ { key = "col2", x = 3920, y = 3890, zOffset = -22, pitch = 14, yaw = 195, roll = 8, scale = 0.66 },
+ { key = "col0", x = 3940, y = -3840, zOffset = -26, pitch = 74, yaw = 118, roll = -10, scale = 0.68 },
+ { key = "col1", x = -3960, y = -3810, zOffset = -20, pitch = 18, yaw = 285, roll = 6, scale = 0.66 },
+ -- Scattered weathered snow boulders across open wing stretches
+ { key = "rocks", x = -2700, y = 4020, zOffset = -11, yaw = 31, scale = 0.92 },
+ { key = "rocks2", x = -1820, y = 3960, zOffset = -10, yaw = 148, scale = 0.95 },
+ { key = "rocks", x = -3960, y = 2280, zOffset = -11, yaw = 214, scale = 0.88 },
+ { key = "rocks2", x = 1820, y = 3940, zOffset = -10, yaw = 94, scale = 0.86 },
+ { key = "rocks", x = 3980, y = 2660, zOffset = -11, yaw = 221, scale = 0.94 },
+ { key = "rocks2", x = 3940, y = 2120, zOffset = -10, yaw = 312, scale = 0.84 },
+ { key = "rocks", x = 3960, y = -1940, zOffset = -11, yaw = 176, scale = 0.88 },
+ { key = "rocks2", x = 2940, y = -3980, zOffset = -10, yaw = 44, scale = 0.96 },
+ { key = "rocks", x = 2380, y = -3940, zOffset = -11, yaw = 263, scale = 0.86 },
+ { key = "rocks2", x = -2120, y = -3920, zOffset = -10, yaw = 67, scale = 0.88 },
+ { key = "rocks", x = -3980, y = -2720, zOffset = -11, yaw = 128, scale = 0.90 },
+ -- Low weathered snowdrifts softening outer wings & diagonal corners
+ { key = "drift1", x = -3460, y = 3960, zOffset = -5, yaw = 58, scale = 0.96 },
+ { key = "drift2", x = -2220, y = 4080, zOffset = -6, yaw = 112, scale = 0.78 },
+ { key = "drift1", x = 3680, y = 4280, zOffset = -5, yaw = 132, scale = 0.94 },
+ { key = "drift2", x = 4260, y = 3560, zOffset = -6, yaw = 4, scale = 0.76 },
+ { key = "drift1", x = 3520, y = -4020, zOffset = -5, yaw = 219, scale = 0.94 },
+ { key = "drift2", x = 4240, y = -3760, zOffset = -6, yaw = 172, scale = 0.76 },
+ { key = "drift1", x = -3840, y = -4280, zOffset = -5, yaw = 301, scale = 0.92 },
+ { key = "drift2", x = -4340, y = -3260, zOffset = -6, yaw = 92, scale = 0.74 },
+ -- Ancient weathered flagstones tucked near ruins and wings
+ { key = "slab1", x = -3360, y = 4140, zOffset = 2, yaw = 76, scale = 1.08 },
+ { key = "slab1", x = 3980, y = 3520, zOffset = 2, yaw = 164, scale = 1.04 },
+ { key = "slab1", x = 3420, y = -4140, zOffset = 2, yaw = 23, scale = 1.08 },
+ { key = "slab1", x = -3960, y = -3340, zOffset = 2, yaw = 118, scale = 1.02 },
 }
 
 -- West Trade Room (-X): Cozy Warm Merchant Market / Armory.

@@ -121,77 +121,6 @@ end
 local Floor=require("winter.bosses.titan_floor")
 local Spirit=require("winter.bosses.titan_spirit")
 local Split=require("winter.bosses.titan_splitter")
-local function getHall()
- return package and package.loaded and package.loaded["winter.hall"] or nil
-end
-local function notifyHallTileCollapsed(t)
- if not t or t.gx==nil or t.gy==nil then return end
- local hall=getHall()
- if hall and hall.onTileCollapsed then
-  local ok,err=pcall(hall.onTileCollapsed,t.gx,t.gy)
-  if not ok then print("[WC][ET] Hall.onTileCollapsed error: "..tostring(err)) end
- end
-end
-local function notifyHallTileRestored(t)
- if not t or t.gx==nil or t.gy==nil then return end
- local hall=getHall()
- if hall and hall.onTileRestored then
-  local ok,err=pcall(hall.onTileRestored,t.gx,t.gy)
-  if not ok then print("[WC][ET] Hall.onTileRestored error: "..tostring(err)) end
- end
-end
-local function notifyHallTilesRestored()
- local hall=getHall()
- if hall and hall.onTilesRestored then
-  local ok,err=pcall(hall.onTilesRestored)
-  if not ok then print("[WC][ET] Hall.onTilesRestored error: "..tostring(err)) end
- end
-end
-local function hasRisingTiles(st)
- for _,t in pairs((st and st.tiles) or {}) do
-  if t.rise~=nil or t.state=="rising" then return true end
- end
- return false
-end
-local function ensureFloorHallHooks()
- if not Floor or Floor._wcHallHooked then return end
- Floor._wcHallHooked=true
- local rawDrop=Floor.drop
- if rawDrop then
-  Floor.drop=function(m,st,t)
-   local dropped=rawDrop(m,st,t)
-   if dropped then
-    if st then st.lastKnownOpenTiles=(st.lastKnownOpenTiles or 0)+1 end
-    notifyHallTileCollapsed(t)
-   end
-   return dropped
-  end
- end
- local rawRestoreAll=Floor.restoreAll
- if rawRestoreAll then
-  Floor.restoreAll=function(m,st,opts)
-   local animate=type(opts)=="table" and opts.animate==true
-   local restored=rawRestoreAll(m,st,opts)
-   if not animate then
-    if st then st.lastKnownOpenTiles=0 end
-    notifyHallTilesRestored()
-   elseif not hasRisingTiles(st) then
-    if st then st.lastKnownOpenTiles=0 end
-    notifyHallTilesRestored()
-   end
-   return restored
-  end
- end
- local rawSettled=Floor.onTileSettled
- Floor.onTileSettled=function(t,st)
-  if type(rawSettled)=="function" then
-   local ok,err=pcall(rawSettled,t,st)
-   if not ok then print("[WC][ET] raw onTileSettled error: "..tostring(err)) end
-  end
-  notifyHallTileRestored(t)
- end
-end
-ensureFloorHallHooks()
 local function now() return GameRules:GetGameTime() end
 local gear={}
 for _,slot in ipairs({"weapon","back","arm","head","shoulder"}) do
@@ -764,8 +693,6 @@ local function close(st)
  st.heroMotion={}
  Split.clear(st)
  Floor.clear(st.manager,st)
- st.lastKnownOpenTiles=0
- notifyHallTilesRestored()
  if st.boss and not st.boss:IsNull() then
   st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
   st.boss:RemoveModifierByName("modifier_wc_et_return")
@@ -827,17 +754,7 @@ local function frame(st)
   end
  end
  if st.split then Split.tick(st) end
- local prevRev=st.floorRevision
  Floor.tick(st.manager,st)
- if st.floorRevision~=prevRev then
-  local openNow=Floor.stats(st).open
-  if (st.lastKnownOpenTiles or 0)>0 and openNow==0 and not hasRisingTiles(st) then
-   notifyHallTilesRestored()
-  end
-  if not hasRisingTiles(st) then
-   st.lastKnownOpenTiles=openNow
-  end
- end
  -- 30 Hz safety rim-clamp prevents Elder Titan momentum/overshoot from stepping into open pits.
  local externallyControlled = st.boss.wcForcedMotion
   or (st.boss.IsCurrentlyHorizontalMotionControlled and st.boss:IsCurrentlyHorizontalMotionControlled())

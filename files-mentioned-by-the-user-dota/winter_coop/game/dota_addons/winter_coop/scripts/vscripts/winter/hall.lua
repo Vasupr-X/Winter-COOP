@@ -6,8 +6,6 @@ local H = {
  gates = {},
  blocks = {},
  combatBlocks = {},
- tileProps = {},
- collapsedTiles = {},
  dressingProps = {},
  arcStats = {},
  throne = nil,
@@ -22,7 +20,6 @@ local glow = particles.glow
 local wind = particles.wind
 local flakes = particles.flakes
 local halo = particles.halo
-local EF_NODRAW_FLAG = EF_NODRAW or 32
 
 function H.getLayout()
  local prof = ArenaCfg.active()
@@ -45,35 +42,6 @@ function H.getLayout()
   thronePos = Vector(north.x or 0, north.throneY or 5160, north.z or 36),
   models = models,
  }
-end
-
-function H.tileIndexForXY(x, y)
- local rules = DressingCfg.RULES
- local ts = rules.tileSize or 480
- local gHalf = rules.gridHalf or 5
- local i = math.floor((x + ts * 0.5) / ts)
- local j = math.floor((y + ts * 0.5) / ts)
- if i < -gHalf then i = -gHalf elseif i > gHalf then i = gHalf end
- if j < -gHalf then j = -gHalf elseif j > gHalf then j = gHalf end
- return i, j
-end
-
-local function tileKey(i, j)
- return tostring(i) .. "_" .. tostring(j)
-end
-
-local function isValidEnt(e)
- return e ~= nil and (not e.IsNull or not e:IsNull())
-end
-
-local function getTileBucket(i, j)
- local k = tileKey(i, j)
- local b = H.tileProps[k]
- if not b then
-  b = { i = i, j = j, props = {}, obstructions = {}, collapsed = false }
-  H.tileProps[k] = b
- end
- return b
 end
 
 function H.precache(ctx)
@@ -112,29 +80,23 @@ local function prop(key, v, yaw, scale, opts)
   spawnTbl.skin = opts.skin
  end
  local e = SpawnEntityFromTableSynchronous("prop_dynamic", spawnTbl)
- if opts and opts.trackDressing ~= false then
+ if not opts or opts.trackDressing ~= false then
   H.dressingProps[#H.dressingProps + 1] = {
    key = key,
    model = spawnTbl.model,
    origin = { x = pos.x, y = pos.y, z = pos.z },
    scale = s,
+   yaw = yaw or 0,
+   pitch = pitch,
+   roll = roll,
    skin = opts and opts.skin or nil,
    zone = (opts and opts.zone) or "outer",
-  }
- end
- if opts and opts.trackTile and e then
-  local ti, tj = H.tileIndexForXY(pos.x, pos.y)
-  local b = getTileBucket(ti, tj)
-  b.props[#b.props + 1] = {
-   ent = e,
-   homeOrigin = Vector(pos.x, pos.y, pos.z),
-   hidden = false,
   }
  end
  return e
 end
 
-local function spawnObstruction(v, blockFow, trackTile)
+local function spawnObstruction(v, blockFow)
  local bf = blockFow or 0
  local e = SpawnEntityFromTableSynchronous("point_simple_obstruction", {
   origin = v,
@@ -142,15 +104,6 @@ local function spawnObstruction(v, blockFow, trackTile)
  })
  if e then
   H.combatBlocks[#H.combatBlocks + 1] = e
- end
- if trackTile then
-  local ti, tj = H.tileIndexForXY(v.x, v.y)
-  local b = getTileBucket(ti, tj)
-  b.obstructions[#b.obstructions + 1] = {
-   origin = Vector(v.x, v.y, v.z),
-   blockFow = bf,
-   ent = e,
-  }
  end
  return e
 end
@@ -180,112 +133,10 @@ local function ground(x, y)
  return GetGroundPosition(Vector(x, y, 256), nil)
 end
 
--- Hide/drop combat-floor props & remove obstructions strictly on collapsed ET tile (i, j).
-function H.onTileCollapsed(i, j)
- if i == nil or j == nil then return 0 end
- local k = tileKey(i, j)
- local b = H.tileProps[k]
- if not b or b.collapsed then return 0 end
- b.collapsed = true
- H.collapsedTiles[k] = true
- local affected = 0
- for _, rec in ipairs(b.props) do
-  if isValidEnt(rec.ent) then
-   if rec.ent.SetAbsOrigin then
-    rec.ent:SetAbsOrigin(Vector(rec.homeOrigin.x, rec.homeOrigin.y, -1800))
-   end
-   if rec.ent.AddEffects then
-    rec.ent:AddEffects(EF_NODRAW_FLAG)
-   end
-   rec.hidden = true
-   affected = affected + 1
-  end
- end
- for _, ob in ipairs(b.obstructions) do
-  if isValidEnt(ob.ent) then
-   UTIL_Remove(ob.ent)
-   ob.ent = nil
-   affected = affected + 1
-  end
- end
- return affected
-end
-
-local function pruneCombatBlocks()
- local kept = {}
- for _, e in ipairs(H.combatBlocks) do
-  if isValidEnt(e) then kept[#kept + 1] = e end
- end
- H.combatBlocks = kept
-end
-
-local function restoreTileBucket(k)
- local b = H.tileProps[k]
- local restored = 0
- if not b or (not b.collapsed and not H.collapsedTiles[k]) then
-  H.collapsedTiles[k] = nil
-  return 0
- end
- for _, rec in ipairs(b.props) do
-  if isValidEnt(rec.ent) then
-   if rec.ent.SetAbsOrigin then
-    rec.ent:SetAbsOrigin(rec.homeOrigin)
-   end
-   if rec.ent.RemoveEffects then
-    rec.ent:RemoveEffects(EF_NODRAW_FLAG)
-   end
-   rec.hidden = false
-   restored = restored + 1
-  end
- end
- for _, ob in ipairs(b.obstructions) do
-  if not isValidEnt(ob.ent) then
-   local e = SpawnEntityFromTableSynchronous("point_simple_obstruction", {
-    origin = ob.origin,
-    block_fow = ob.blockFow or 0,
-   })
-   ob.ent = e
-   if e then
-    H.combatBlocks[#H.combatBlocks + 1] = e
-    restored = restored + 1
-   end
-  end
- end
- b.collapsed = false
- H.collapsedTiles[k] = nil
- return restored
-end
-
--- Restore dropped combat-floor props & recreate obstructions strictly on ET tile (i, j).
--- Safe and idempotent if called multiple times or on a non-collapsed tile.
-function H.onTileRestored(i, j)
- if i == nil or j == nil then return 0 end
- local k = tileKey(i, j)
- local b = H.tileProps[k]
- if not b or (not b.collapsed and not H.collapsedTiles[k]) then return 0 end
- pruneCombatBlocks()
- return restoreTileBucket(k)
-end
-
--- Restore all dropped combat-floor props & recreate their point_simple_obstruction entities.
--- Safe and idempotent if called multiple times.
-function H.onTilesRestored()
- local restored = 0
- local keys = {}
- for k in pairs(H.collapsedTiles) do
-  keys[#keys + 1] = k
- end
- table.sort(keys)
- pruneCombatBlocks()
- for _, k in ipairs(keys) do
-  restored = restored + restoreTileBucket(k)
- end
- return restored
-end
-
-local function spawnCombatDressing(layout)
+-- Outer flat Z=0 ring dressing (strictly outside [-2640, 2640]^2 and sloped ramps |x|,|y| <= 3680).
+local function spawnOuterRingDressing(layout)
  if layout.profileId ~= "inner_5280" then return end
- local floorZ = layout.courtZ or -128
+ local floorZ = (DressingCfg.RULES and DressingCfg.RULES.outerFloorZ) or 0
  local obsStep = (DressingCfg.RULES and DressingCfg.RULES.obstructionStep) or 64
 
  -- 1. 4 deliberately asymmetric curved ancient stone constructions with collision parity
@@ -308,7 +159,6 @@ local function spawnCombatDressing(layout)
    prop(seg.key, Vector(px, py, pz), yaw, s, {
     skin = seg.skin,
     zone = "combat_arc:" .. arc.id,
-    trackTile = true,
    })
    local b = bounds[seg.key]
    if b and b.maxZ then
@@ -336,7 +186,7 @@ local function spawnCombatDressing(layout)
    end
    if not dup then
     local op = Vector(ox, oy, floorZ)
-    spawnObstruction(op, 0, true)
+    spawnObstruction(op, 0)
     obsPoints[#obsPoints + 1] = { x = ox, y = oy, z = floorZ }
    end
   end
@@ -347,7 +197,6 @@ local function spawnCombatDressing(layout)
     pitch = d.pitch,
     roll = d.roll,
     zone = "combat_arc_decor:" .. arc.id,
-    trackTile = true,
    })
   end
 
@@ -366,15 +215,14 @@ local function spawnCombatDressing(layout)
   }
  end
 
- -- 2. Snowy pine groups near arc ends + standalone pines (obstruction ONLY on large trunks)
+ -- 2. Snowy pine groups near arc ends + standalone pines across outer wings (obstruction ONLY on large trunks)
  for _, p in ipairs(DressingCfg.COMBAT_PINES or {}) do
   local v = Vector(p.x, p.y, floorZ)
   prop(p.key, v, p.yaw or 0, p.scale or 1, {
    zone = "combat_pine:" .. (p.group or "solo"),
-   trackTile = true,
   })
   if p.hasObstruction then
-   spawnObstruction(v, 0, true)
+   spawnObstruction(v, 0)
   end
  end
 
@@ -385,7 +233,6 @@ local function spawnCombatDressing(layout)
    roll = c.roll,
    skin = c.skin,
    zone = "combat_clutter",
-   trackTile = true,
   })
  end
 end
@@ -518,55 +365,62 @@ local function spawnOuterArchitecture(layout)
      end
     end
 
-    -- Layered snowy evergreen groves across the 8 wide outer snow wings (non-mirrored scales/yaws)
-    local wingSeed = i * 3 + (s > 0 and 1 or 0)
-    local pNear = pineKeys[(wingSeed % 3) + 1]
-    local pMid = pineKeys[((wingSeed + 1) % 3) + 1]
-    local pFar = pineKeys[((wingSeed + 2) % 3) + 1]
-    prop(pNear, at(s * (doorway + 180 + (i % 4) * 35), 4410 + dR, 12), yaw + s * 22, 1.48 + (i % 3) * 0.12, { zone = "outer_wing" })
-    prop(pMid, at(s * (doorway + 490), 4510 + dR, 16), yaw + s * 51, 1.82 + (s > 0 and 0.16 or -0.08), { zone = "outer_wing" })
-    prop(pFar, at(s * (doorway + 920), 4320 + dR, 0), yaw + s * 17, 1.32 + (i % 2) * 0.18, { zone = "outer_wing" })
-    prop(pNear, at(s * (doorway + 1580), 4480 + dR, 0), yaw - s * 39, 1.65 + (s > 0 and -0.14 or 0.12), { zone = "outer_wing" })
-    prop(pMid, at(s * (doorway + 2180), 4260 + dR, 0), yaw + s * 68, 1.40 + (i % 3) * 0.15, { zone = "outer_wing" })
-    prop(pFar, at(s * (doorway + 2780), 4540 + dR, 0), yaw - s * 14, 1.76, { zone = "outer_wing" })
-    prop("rocks", at(s * (doorway + 370), 3920 + dR, -12), yaw + s * 18, 1.32, { zone = "outer_wing" })
-    prop("rocks2", at(s * (doorway + 1180), 4060 + dR, -10), yaw - s * 44, 1.18, { zone = "outer_wing" })
-    prop("drift1", at(s * (doorway + 760), 3980 + dR, -6), yaw + 90 + s * 12, 1.12, { zone = "outer_wing" })
+    -- Legacy symmetric outer-wing pine/rock loops apply only to non-inner_5280 profiles;
+    -- inner_5280 replaces them with asymmetric outer-ring constructions, pine groves & ruins
+    -- in spawnOuterRingDressing(layout) to prevent overlap and preserve wide corridors.
+    if layout.profileId ~= "inner_5280" then
+     local wingSeed = i * 3 + (s > 0 and 1 or 0)
+     local pNear = pineKeys[(wingSeed % 3) + 1]
+     local pMid = pineKeys[((wingSeed + 1) % 3) + 1]
+     local pFar = pineKeys[((wingSeed + 2) % 3) + 1]
+     prop(pNear, at(s * (doorway + 180 + (i % 4) * 35), 4410 + dR, 12), yaw + s * 22, 1.48 + (i % 3) * 0.12, { zone = "outer_wing" })
+     prop(pMid, at(s * (doorway + 490), 4510 + dR, 16), yaw + s * 51, 1.82 + (s > 0 and 0.16 or -0.08), { zone = "outer_wing" })
+     prop(pFar, at(s * (doorway + 920), 4320 + dR, 0), yaw + s * 17, 1.32 + (i % 2) * 0.18, { zone = "outer_wing" })
+     prop(pNear, at(s * (doorway + 1580), 4480 + dR, 0), yaw - s * 39, 1.65 + (s > 0 and -0.14 or 0.12), { zone = "outer_wing" })
+     prop(pMid, at(s * (doorway + 2180), 4260 + dR, 0), yaw + s * 68, 1.40 + (i % 3) * 0.15, { zone = "outer_wing" })
+     prop(pFar, at(s * (doorway + 2780), 4540 + dR, 0), yaw - s * 14, 1.76, { zone = "outer_wing" })
+     prop("rocks", at(s * (doorway + 370), 3920 + dR, -12), yaw + s * 18, 1.32, { zone = "outer_wing" })
+     prop("rocks2", at(s * (doorway + 1180), 4060 + dR, -10), yaw - s * 44, 1.18, { zone = "outer_wing" })
+     prop("drift1", at(s * (doorway + 760), 3980 + dR, -6), yaw + 90 + s * 12, 1.12, { zone = "outer_wing" })
 
-    -- Soften sharp outer wing wall corners with snowy cliffs (skins alternating 0/1)
-    local cliffKey = ((i + (s > 0 and 1 or 0)) % 2 == 0) and "cliff1" or "cliff2"
-    prop(cliffKey, at(s * (3980 + dR), 4620 + dR, -10), yaw + s * 45, 0.96, {
-     skin = (i + s > 0) and 1 or 0, zone = "outer_corner",
-    })
+     local cliffKey = ((i + (s > 0 and 1 or 0)) % 2 == 0) and "cliff1" or "cliff2"
+     prop(cliffKey, at(s * (3980 + dR), 4620 + dR, -10), yaw + s * 45, 0.96, {
+      skin = (i + s > 0) and 1 or 0, zone = "outer_corner",
+     })
+    elseif s > 0 then
+     -- Tuck one snowy cliff into each 90-degree outer wall corner ((+/-4560, +/-4560))
+     -- keeping all 4 diagonal flat Z=0 plazas wide open for asymmetric ruins & corridors.
+     local cliffKey = ((i / 2) % 2 == 0) and "cliff1" or "cliff2"
+     prop(cliffKey, at(4680 + dR, 4680 + dR, -10), yaw + 45, 0.84, {
+      skin = ((i / 2) % 2), zone = "outer_corner",
+     })
+    end
 
     if i ~= 4 then
      prop("tree", at(s * 792, 5200 + dR, 0), yaw + s * 19, 1.12, { zone = "outer_wing" })
     end
 
-    -- Permanent stone rim & ramp mouth markers (outside destructible +/-2640 floor!)
+    -- Permanent stone rim & ramp mouth markers (strictly outside [-2640, 2640]^2 incl. full footprint!)
     if layout.profileId == "inner_5280" then
-     prop("rocks", at(s * 680, 2790, -134), yaw, 0.72, { zone = "rim" })
+     prop("rocks", at(s * 680, 2790, -136), yaw, 0.72, { zone = "rim" })
      prop("lamp", at(s * 590, 2760, -128), yaw, 1.02, { zone = "rim" })
-     -- Subtle hanging icicles beneath the permanent abyss lip (+/-2644)
-     prop("icicle", at(s * 420, 2644, -132), yaw + 15, 1.05, { zone = "abyss_lip" })
-     prop("icicle", at(s * 1120, 2644, -132), yaw + 67, 1.25, { zone = "abyss_lip" })
-     prop("icicle", at(s * 1880, 2644, -132), yaw + 142, 0.92, { zone = "abyss_lip" })
     else
      prop("rocks", at(s * 394 * sf, 1390 * sf, -124), yaw, 0.64, { zone = "rim" })
      prop("lamp", at(s * 365 * sf, 976 * sf, -128), yaw, 1.0, { zone = "rim" })
     end
    end
   else
-   -- Diagonal side: corner cliffs, flat outer-terrace snowdrifts & corner rim rubble
+   -- Diagonal side: corner cliffs/drifts (legacy profiles only) & corner rim rubble
    for _, s in ipairs({ -1, 1 }) do
-    prop("cliff3", at(s * 960, 4420 + dR, -8), yaw + s * 28, 0.92, { skin = (i % 2), zone = "diag_wall" })
-    -- Place drift2 on verified flat Z=0 outer wing/apron snow terrace outside sloped ramps (inner_5280: |x|,|y| ~ 2036, 4327).
-    prop("drift2", at(s * 1620, 4620 + dR, -6), yaw + 90 + s * 15, 0.95, { zone = "diag_wall" })
-    prop("pine2", at(s * 1180, 4240 + dR, 0), yaw + s * 33, 1.56, { zone = "diag_wall" })
-    prop("pineSnow", at(s * 1490, 4020 + dR, 0), yaw - s * 18, 1.22, { zone = "diag_wall" })
+    if layout.profileId ~= "inner_5280" then
+     prop("cliff3", at(s * 960, 4420 + dR, -8), yaw + s * 28, 0.92, { skin = (i % 2), zone = "diag_wall" })
+     prop("drift2", at(s * 1620, 4620 + dR, -6), yaw + 90 + s * 15, 0.95, { zone = "diag_wall" })
+     prop("pine2", at(s * 1180, 4240 + dR, 0), yaw + s * 33, 1.56, { zone = "diag_wall" })
+     prop("pineSnow", at(s * 1490, 4020 + dR, 0), yaw - s * 18, 1.22, { zone = "diag_wall" })
+    end
     if layout.profileId == "inner_5280" then
-     -- Diagonal corner rim sits inside +/-2640..+/-2880 (at(s*90, 3900) => |x|,|y| in [2694, 2821]).
-     prop("rocks", at(s * 90, 3900, -134), yaw + s * 32, 0.55, { zone = "rim" })
+     -- Diagonal corner rim nudged to 3930 so even worst-case scaled rock footprint (r=49u) clears +/-2640 by >= 26u.
+     prop("rocks", at(s * 90, 3930, -134), yaw + s * 32, 0.55, { zone = "rim" })
     else
      prop("rocks", at(s * 188 * sf, 1365 * sf, -127), yaw + s * 32, 0.5, { zone = "rim" })
     end
@@ -602,8 +456,6 @@ function H.init()
  H.gates = {}
  H.blocks = {}
  H.combatBlocks = {}
- H.tileProps = {}
- H.collapsedTiles = {}
  H.dressingProps = {}
  H.arcStats = {}
  H.since = nil
@@ -646,8 +498,8 @@ function H.init()
  -- 3. Distinct identity dressing for North Dais, West Market, East Frostivus Sanctuary & Start Hall
  spawnSideRoomDressing(layout)
 
- -- 4. Combat arena tactical asymmetric curved stone obstacles, pines & ruins (inner_5280 only)
- spawnCombatDressing(layout)
+ -- 4. Asymmetric curved stone constructions, pine clusters & ruins on flat Z=0 outer wings (inner_5280 only)
+ spawnOuterRingDressing(layout)
 
  -- 5. Start Hall 4 pressure pads & gates
  for i = 1, 4 do
