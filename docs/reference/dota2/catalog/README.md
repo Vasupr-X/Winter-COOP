@@ -15,7 +15,7 @@ This directory defines a **deterministic, strictly scoped, three-layer metadata 
 ### Legal & Private-Cache Policy
 - `docs/reference/dota2/catalog/auto/` is **`.gitignore`d** until distribution policy is explicitly confirmed by the owner.
 - You may also direct `-OutDir` to a **private local cache folder** outside the repository (e.g., `D:\WinterCoopCache\dota2_catalog`).
-- **Strictly forbidden in both Git and `-OutDir`:** `.vpk`, `.vmdl`, `.vmdl_c`, `.vpcf`, `.vpcf_c`, `.vsnd`, `.vsnd_c`, `.vsndevts`, `.vsndevts_c`, `.vtex`, `.vtex_c`, `.vmat`, `.vmat_c`, `.lua`, `.dll`, `.exe`, raw `items_game.txt`, and raw `portraits.txt`.
+- **Strictly forbidden in both Git and `-OutDir`:** `.vpk`, `.vmdl`, `.vmdl_c`, `.vpcf`, `.vpcf_c`, `.vsnd`, `.vsnd_c`, `.vsndevts`, `.vsndevts_c`, `.vtex`, `.vtex_c`, `.vmat`, `.vmat_c`, `.vxml`, `.vxml_c`, `.lua`, `.dll`, `.exe`, raw `items_game.txt`, and raw `portraits.txt`.
 - `tools/export_dota2_catalog.ps1` enforces a **hard post-export safety sanitizer** (`Assert-OutputSanitized`) that fails fast (non-zero exit) if any disallowed file, extension, or subdirectory appears in `-OutDir`.
 - Never launch Dota 2 to build or check this catalog.
 
@@ -39,9 +39,9 @@ powershell -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoo
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoot "C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta" -OutDir "<existing_auto_dir>" -ResumeMissingOnly
 ```
-Or explicitly target specific categories (`vpk_paths`, `items_subset`, `portraits_base`, `vmdl_meta`, `vpcf_raw_meta`, `soundevents_index`):
+Or explicitly target specific categories (`vpk_paths`, `items_subset`, `portraits_base`, `vmdl_meta`, `vpcf_raw_meta`, `soundevents_index`, `arena_vmat_meta`, `panorama_hud_meta`):
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoot "C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta" -OutDir "<existing_auto_dir>" -Categories vmdl_meta,vpcf_raw_meta,soundevents_index
+powershell -ExecutionPolicy Bypass -File tools/export_dota2_catalog.ps1 -DotaRoot "C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta" -OutDir "<existing_auto_dir>" -Categories vmdl_meta,vpcf_raw_meta,soundevents_index,arena_vmat_meta,panorama_hud_meta
 ```
 *(Provenance guard: if `steam.inf` or `pak01_dir.vpk` changed, `-ResumeMissingOnly` invalidates all categories to prevent cross-patch mixing, and partial `-Categories` refuses to mix builds. If only `filter_manifest.json` changed on the same build, `-ResumeMissingOnly` preserves `vpk_paths.txt` untouched and re-exports filter-dependent categories; `-CheckFreshnessOnly` checks both top-level and per-category provenance so mixed filter/build runs never report `FRESH`.)*
 
@@ -70,9 +70,9 @@ powershell -ExecutionPolicy Bypass -File tools/export_vmap_manifest.ps1
 
 `export_meta.json` records `extraction_capabilities.<file>.status` (`FULL`, `PARTIAL`, or `UNAVAILABLE`) and `method` so partial tool outputs are never disguised as complete L3 facts:
 
-| Tool Available | `vpk_paths.txt` | `items_subset.json` / `portraits_base.json` | `vmdl_meta.json` / `vpcf_raw_meta.json` / `soundevents_index.json` |
+| Tool Available | `vpk_paths.txt` | `items_subset.json` / `portraits_base.json` | `vmdl_meta.json` / `vpcf_raw_meta.json` / `soundevents_index.json` / `arena_vmat_meta.json` / `panorama_hud_meta.json` |
 | :--- | :--- | :--- | :--- |
-| **`Source2Viewer-CLI.exe` / `Decompiler.exe`** | `FULL` (native PS VPK v2 reader) | `FULL` (loose file, native VPK extraction, or S2V CLI) | Best available (`FULL` / `PARTIAL` depending on CLI output format; decompiled into a temp dir deleted in `finally`) |
+| **`Source2Viewer-CLI.exe` / `Decompiler.exe`** | `FULL` (native PS VPK v2 reader) | `FULL` (loose file, native VPK extraction, or S2V CLI) | Extracts each compiled `*_c` entry in-memory via `VpkV2Reader.ExtractEntry` to a temp file and invokes `Source2Viewer-CLI -i <tmpBin.*_c> -o <tmpDir> -d` (falls back to `--vpk_filepath` only if single-file extraction fails or returns non-zero/empty). Decompiled temp files are deleted in `finally`; only parsed JSON summaries are written. *Verify `-i <tmpBin.*_c> -o <tmpDir> -d` against the real installed `Source2Viewer-CLI.exe` version on next L3 run.* |
 | **Workshop Tools `resourceinfo.exe` only** | `FULL` (native PS VPK v2 reader) | `FULL` (loose file or native VPK extraction) | Invoked via `System.Diagnostics.Process` with `-game "<DotaRoot>\game\dota" -i "<tmpBin.*_c>" -all` and `WorkingDirectory=<DotaRoot>\game\bin\win64`. Errors separated strictly into `GAME_CONTEXT_ERROR` (`gameinfo.gi`), `MISSING_IN_VPK`, `TOOL_ERROR`, `PARSED_RERL_ONLY`, `PARTIAL_EMPTY`, `PARSE_FAILED` (never misclassified as `missing_tool`). *Full dump parser output on real Dota 2 builds remains `L3 PENDING` (see note below).* |
 | **No decompiler tool** | `FULL` (native PS VPK v2 reader if `pak01_dir.vpk` exists) | `FULL` (if loose or in VPK) | `UNAVAILABLE` (`source: "missing_tool"` ONLY when neither `Source2Viewer-CLI` nor `resourceinfo.exe` exists) |
 
@@ -82,37 +82,48 @@ powershell -ExecutionPolicy Bypass -File tools/export_vmap_manifest.ps1
 
 ---
 
-## 4. Exact Schema Reference
+## 4. Exact Schema Reference (Catalog Schema `2.0.0`)
 
-### Auto-exported files (strictly 7 files in `-OutDir`, UTF-8 no BOM)
+### Auto-exported files (strictly 9 files in `-OutDir`, UTF-8 no BOM)
 
-1. **`export_meta.json`**
+1. **`export_meta.json`** (schema `2.0.0`)
    - `schema_version`, `patch_version`, `client_version`, `server_version`, `app_id` (`570`), `export_timestamp_utc`
-   - `exporter_tool`: `{ name, primary_tool, s2v_cli_found, resourceinfo_found, vpk_reader }`
-   - `pak01_dir_sha256`, `filter_manifest_sha256`
-   - `counts`: `vpk_paths_total`, `vpk_vmdl`, `vpk_vpcf`, `vpk_vsndevts`, `vmdl_shortlist`, `vmdl_extracted`, `vpcf_shortlist`, `vpcf_extracted`, `soundevents_shortlist`, `soundevents_files_read`, `soundevents_events`, `items_subset`, `portraits_base`
-   - `extraction_capabilities`: per-file `{ status, method, notes }`
-   - `sanitizer_passed`, `warnings`
+   - `exporter_tool`: `{ name, primary_tool, s2v_cli_found, resourceinfo_found, gameinfo_found, vpk_reader }`
+   - `pak01_dir_sha256`, `filter_manifest_sha256`, `categories_run`, `categories_preserved`
+   - `counts`: `vpk_paths_total`, `vpk_vmdl`, `vpk_vpcf`, `vpk_vsndevts`, `vmdl_shortlist`, `vmdl_extracted`, `vpcf_shortlist`, `vpcf_extracted`, `soundevents_shortlist`, `soundevents_files_read`, `soundevents_events`, `vmat_shortlist`, `vmat_extracted`, `panorama_hud_filters`, `panorama_hud_matched`, `panorama_hud_extracted`, `items_subset`, `portraits_base`
+   - `extraction_capabilities`: per-file `{ status, method, notes, provenance }`
+   - `error_breakdown`, `missing_in_vpk` (`vmdl`, `vpcf`, `vsndevts`, `vmat`), `stderr_samples`, `sanitizer_passed`, `warnings`
 
 2. **`vpk_paths.txt`**
-   - Sorted, unique, normalized forward-slash flat list of `.vmdl`, `.vpcf`, `.vsndevts` paths in `pak01_dir.vpk` (`_c` suffix stripped).
+   - Sorted, unique, normalized forward-slash flat list of `.vmdl`, `.vpcf`, `.vsndevts` paths in `pak01_dir.vpk` (`_c` suffix stripped). Never polluted with `.vmat` or `.vxml`.
 
-3. **`vmdl_meta.json`** (shortlist `.vmdl` ONLY)
-   - `entries.<model_path>`: `{ bounds_min, bounds_max, attachments, sequences: [{ name, activity, frame_count, fps, duration_s, looping, events }], skins, bodygroups, extraction_status, source }`
+3. **`vmdl_meta.json`** (shortlist `.vmdl` ONLY, schema `2.0.0`)
+   - `entries.<model_path>`: `{ bounds_min, bounds_max, attachments, attachments_detailed: [{ name, influence_bone, offset }], sequences: [{ name, activity, frame_count, fps, duration_s, looping, events }], activities, skins, bodygroups, materials, extraction_status, source }`
 
-4. **`vpcf_raw_meta.json`** (shortlist `.vpcf` ONLY)
-   - `entries.<vpcf_path>`: `{ control_points_used, children, rerl_deps, infinite_emitter_hint, extraction_status, source }`
+4. **`vpcf_raw_meta.json`** (shortlist `.vpcf` ONLY, schema `2.0.0`)
+   - `entries.<vpcf_path>`: `{ control_points_used, control_point_configs: [{ name, drivers: [{ cp, attach_type, entity_name, attachment_name, vec_offset, ang_offset }] }], control_point_bindings: { "<cp>": [{ section, class, param, field_output }] }, emitters: [{ class, emission_duration, emit_rate, particles_to_emit, start_time }], lifetimes: { min, max, constant }, children, children_detailed: [{ path, delay, end_cap, disable_child }], renderers, emits_deferred_light, max_particles, rerl_deps, infinite_emitter_hint, extraction_status, source }`
+   - `control_point_bindings` is capped at 25 unique entries per CP across `m_Initializers`, `m_Operators`, `m_Emitters`, `m_ForceGenerators`, `m_Constraints`, and `m_Renderers`.
    - Note: `infinite_emitter_hint` is a static heuristic (`C_OP_ContinuousEmitter` without positive `m_flEmissionDuration`), NOT runtime proof.
 
-5. **`soundevents_index.json`** (shortlist `.vsndevts` ONLY)
+5. **`soundevents_index.json`** (shortlist `.vsndevts` ONLY, schema `1.0.0`)
    - `entries.<event_name>`: `{ file, type, is_loop_hint, vsnd_count, mixer_group }`
    - Note: `is_loop_hint` is a heuristic (`type`, `loop`/`is_looping` property, `_lp` / `loop` naming), NOT audio verification.
 
-6. **`items_subset.json`** (filtered by `filter_manifest.json` heroes / deferred heroes / boss hero refs / winter tags / shortlist models)
+6. **`items_subset.json`** (filtered by `filter_manifest.json` heroes / deferred heroes / boss hero refs / enemy hero refs / winter tags / shortlist models, schema `1.0.0`)
    - `entries[]`: `{ item_def, name, prefab, hero, slot, model_player, styles, visual_modifiers }`
 
-7. **`portraits_base.json`** (filtered to shortlist `.vmdl` ONLY)
+7. **`portraits_base.json`** (filtered to shortlist `.vmdl` ONLY, schema `1.0.0`)
    - `entries.<model_path>`: `{ model_path, cameras, background_model, animation_rate }`
+
+8. **`arena_vmat_meta.json`** (shortlist `.vmat` ONLY, schema `2.0.0`)
+   - `entries.<vmat_path>`: `{ shader, flags, texture_slots, scalar_params, tint_hint, extraction_status, source }`
+   - `scalar_params` captures `g_fl*` / `g_v*` keys capped at 32 entries; `flags` lists enabled `F_*` flags only.
+
+9. **`panorama_hud_meta.json`** (strictly `panorama/layout/hud/*.vxml*` matching `panorama_hud_filters`, capped at 100 files, schema `2.0.0`)
+   - `entries.<vxml_path>`: `{ root_tag, panel_ids: [{ id, tag, classes, parent_id }], includes, extraction_status, source }`
+   - Strictly lightweight structural JSON metadata (`panel_ids` capped at 200, `includes` capped at 50) — **never** raw Valve XML content.
+
+*(Backward compatibility: `filter_manifest.json` files without `shortlist.vmat` or `panorama_hud_filters` are handled gracefully as 0 requested entries even under `Set-StrictMode -Version Latest`.)*
 
 ### Curated annotated files (`annotated/`, committed, never overwritten by `export_dota2_catalog.ps1`)
 
@@ -128,6 +139,8 @@ Generated from the addon's own `herolist.txt`, `npc_heroes_custom.txt`, `npc_uni
 
 - `heroes`: exact **18** active beta heroes (`"1"` in `herolist.txt`).
 - `deferred_heroes`: **2** deferred heroes (`npc_dota_hero_rubick`, `npc_dota_hero_bane`, `"0"` in `herolist.txt`).
-- `boss_hero_refs`: `elder_titan`, `ogre_magi`, `treant`, `ancient_apparition`, `jakiro`, `enigma`, `razor`, `wraith_king`, `furion`.
+- `boss_hero_refs`: `ancient_apparition`, `elder_titan`, `enigma`, `furion`, `jakiro`, `ogre_magi`, `razor`, `treant`, `wraith_king`.
+- `enemy_hero_refs`: `bloodseeker`, `death_prophet`, `hoodwink`, `meepo`, `oracle`, `phoenix`, `rattletrap`, `shredder`, `tinker`, `tiny`, `ursa`, `warlock`.
 - `cosmetic_tags`: `frostivus`, `winter`, `ice`, `snow`, `frost`.
-- `boss_units`, `encounter_units`, and `shortlist` (`vmdl`, `vpcf`, `vsndevts`).
+- `panorama_hud_filters`: **10** scoped filename substrings under `panorama/layout/hud/` (`action_panel`, `center_block`, `dota_hud_abilities`, `dota_hud_ability`, `dota_hud_health_mana`, `dota_hud_main`, `dota_hud_portrait`, `health_mana`, `hud_reborn`, `lower_hud`).
+- `boss_units`, `encounter_units`, and `shortlist` (`vmdl`, `vpcf`, `vsndevts`, `vmat` — 25 scoped arena materials verified against `map-generator/mats.txt`).

@@ -10,7 +10,7 @@
 .PARAMETER DotaRoot
     Root path to "dota 2 beta". Default: C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta
 .PARAMETER OutDir
-    Destination directory for the 7 lightweight metadata files.
+    Destination directory for the 9 lightweight metadata files (8 categories + export_meta.json).
     Default: <RepoRoot>\docs\reference\dota2\catalog\auto (gitignored).
 .PARAMETER FilterManifest
     Path to filter_manifest.json.
@@ -20,7 +20,8 @@
     If omitted, checks PATH and falls back to <DotaRoot>\game\bin\win64\resourceinfo.exe.
 .PARAMETER Categories
     Optional list of categories to export: all (default), vpk_paths, items_subset,
-    portraits_base, vmdl_meta, vpcf_raw_meta, soundevents_index.
+    portraits_base, vmdl_meta, vpcf_raw_meta, soundevents_index, arena_vmat_meta,
+    panorama_hud_meta.
     Omitted categories are preserved untouched from existing files in -OutDir.
 .PARAMETER ResumeMissingOnly
     Reads existing <OutDir>\export_meta.json and re-exports ONLY categories whose
@@ -48,7 +49,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$AllCategories = @("vpk_paths", "items_subset", "portraits_base", "vmdl_meta", "vpcf_raw_meta", "soundevents_index")
+$AllCategories = @("vpk_paths", "items_subset", "portraits_base", "vmdl_meta", "vpcf_raw_meta", "soundevents_index", "arena_vmat_meta", "panorama_hud_meta")
 if ($ToolTimeoutSec -lt 5 -or $ToolTimeoutSec -gt 300) {
     throw "Invalid -ToolTimeoutSec '$ToolTimeoutSec' (must be between 5 and 300)."
 }
@@ -68,12 +69,15 @@ $AllowedOutputFiles = @(
     "vpcf_raw_meta.json",
     "soundevents_index.json",
     "items_subset.json",
-    "portraits_base.json"
+    "portraits_base.json",
+    "arena_vmat_meta.json",
+    "panorama_hud_meta.json"
 )
 $DisallowedExtensions = @(
     ".vpk", ".vmdl", ".vmdl_c", ".vpcf", ".vpcf_c",
     ".vsnd", ".vsnd_c", ".vsndevts", ".vsndevts_c",
     ".vtex", ".vtex_c", ".vmat", ".vmat_c",
+    ".vxml", ".vxml_c",
     ".lua", ".dll", ".exe", ".pdb", ".bin"
 )
 $DisallowedNames = @("items_game.txt", "portraits.txt")
@@ -434,16 +438,22 @@ namespace WinterCoop {
 # Stream-parse Valve KeyValues1 items_game.txt strictly matching filter manifest
 function Parse-ItemsGameSubset([string]$ItemsGamePath, $FilterObj) {
     $heroSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($h in @($FilterObj.heroes)) { if ($h) { [void]$heroSet.Add([string]$h) } }
-    foreach ($h in @($FilterObj.deferred_heroes)) { if ($h) { [void]$heroSet.Add([string]$h) } }
-    foreach ($bh in @($FilterObj.boss_hero_refs)) {
-        if ($bh) {
-            $s = [string]$bh
-            [void]$heroSet.Add($s)
-            if (-not $s.StartsWith("npc_dota_hero_")) { [void]$heroSet.Add("npc_dota_hero_" + $s) }
+    if (Test-HasProperty $FilterObj "heroes") {
+        foreach ($h in @($FilterObj.heroes)) { if ($h) { [void]$heroSet.Add([string]$h) } }
+    }
+    if (Test-HasProperty $FilterObj "deferred_heroes") {
+        foreach ($h in @($FilterObj.deferred_heroes)) { if ($h) { [void]$heroSet.Add([string]$h) } }
+    }
+    if (Test-HasProperty $FilterObj "boss_hero_refs") {
+        foreach ($bh in @($FilterObj.boss_hero_refs)) {
+            if ($bh) {
+                $s = [string]$bh
+                [void]$heroSet.Add($s)
+                if (-not $s.StartsWith("npc_dota_hero_")) { [void]$heroSet.Add("npc_dota_hero_" + $s) }
+            }
         }
     }
-    if ($null -ne $FilterObj.PSObject.Properties['enemy_hero_refs']) {
+    if (Test-HasProperty $FilterObj "enemy_hero_refs") {
         foreach ($eh in @($FilterObj.enemy_hero_refs)) {
             if ($eh) {
                 $s = [string]$eh
@@ -452,10 +462,14 @@ function Parse-ItemsGameSubset([string]$ItemsGamePath, $FilterObj) {
             }
         }
     }
-    $tagList = @($FilterObj.cosmetic_tags | ForEach-Object { ([string]$_).ToLowerInvariant() } | Where-Object { $_ -ne "" })
+    $tagList = if (Test-HasProperty $FilterObj "cosmetic_tags") {
+        @($FilterObj.cosmetic_tags | ForEach-Object { ([string]$_).ToLowerInvariant() } | Where-Object { $_ -ne "" })
+    } else { @() }
     $shortModels = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($m in @($FilterObj.shortlist.vmdl)) {
-        if ($m) { [void]$shortModels.Add((Normalize-AssetPath ([string]$m))) }
+    if ((Test-HasProperty $FilterObj "shortlist") -and (Test-HasProperty $FilterObj.shortlist "vmdl")) {
+        foreach ($m in @($FilterObj.shortlist.vmdl)) {
+            if ($m) { [void]$shortModels.Add((Normalize-AssetPath ([string]$m))) }
+        }
     }
 
     $matched = New-Object System.Collections.Generic.List[object]
@@ -618,8 +632,10 @@ function Parse-ItemsGameSubset([string]$ItemsGamePath, $FilterObj) {
 # Stream-parse scripts/npc/portraits.txt strictly matching shortlist models
 function Parse-PortraitsSubset([string]$PortraitsPath, $FilterObj) {
     $shortModels = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($m in @($FilterObj.shortlist.vmdl)) {
-        if ($m) { [void]$shortModels.Add((Normalize-AssetPath ([string]$m))) }
+    if ((Test-HasProperty $FilterObj "shortlist") -and (Test-HasProperty $FilterObj.shortlist "vmdl")) {
+        foreach ($m in @($FilterObj.shortlist.vmdl)) {
+            if ($m) { [void]$shortModels.Add((Normalize-AssetPath ([string]$m))) }
+        }
     }
 
     $entries = [ordered]@{}
@@ -834,6 +850,77 @@ function Split-KvTopLevelObjects([string]$ArrayBody) {
     return @($objs.ToArray())
 }
 
+function Extract-KvSubObjectBlock([string]$Text, [string]$KeyName) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $pattern = '(?i)\b' + [regex]::Escape($KeyName) + '\s*=\s*\{'
+    $m = [regex]::Match($Text, $pattern)
+    if (-not $m.Success) { return $null }
+    $start = $m.Index + $m.Length
+    $depth = 1
+    $inStr = $false
+    $esc = $false
+    for ($i = $start; $i -lt $Text.Length; $i++) {
+        $ch = $Text[$i]
+        if ($inStr) {
+            if ($esc) { $esc = $false }
+            elseif ($ch -eq '\') { $esc = $true }
+            elseif ($ch -eq '"') { $inStr = $false }
+            continue
+        }
+        if ($ch -eq '"') { $inStr = $true; continue }
+        if ($ch -eq '{') { $depth++ }
+        elseif ($ch -eq '}') {
+            $depth--
+            if ($depth -eq 0) {
+                return $Text.Substring($start, $i - $start)
+            }
+        }
+    }
+    return $null
+}
+
+function Extract-KvFloatInputValue([string]$Text, [string]$KeyName) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $numPat = '([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)'
+    $mScalar = [regex]::Match($Text, '(?im)\b' + [regex]::Escape($KeyName) + '\s*=\s*' + $numPat + '(?=\s+(?:[,}\r\nA-Za-z_]|$)|[,}\r\n]|$)')
+    if ($mScalar.Success) {
+        return [double]::Parse($mScalar.Groups[1].Value, $inv)
+    }
+    $sub = Extract-KvSubObjectBlock $Text $KeyName
+    if ($null -ne $sub) {
+        $mLit = [regex]::Match($sub, '(?im)\b(?:m_flLiteralValue|m_nLiteralValue)\s*=\s*' + $numPat + '\b')
+        if ($mLit.Success) {
+            return [double]::Parse($mLit.Groups[1].Value, $inv)
+        }
+    }
+    return $null
+}
+
+function Extract-KvIntInputValue([string]$Text, [string]$KeyName) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $mScalar = [regex]::Match($Text, '(?im)\b' + [regex]::Escape($KeyName) + '\s*=\s*(-?\d+)(?=\s+(?:[,}\r\nA-Za-z_]|$)|[,}\r\n]|$)')
+    if ($mScalar.Success) {
+        return [int]$mScalar.Groups[1].Value
+    }
+    $sub = Extract-KvSubObjectBlock $Text $KeyName
+    if ($null -ne $sub) {
+        $mLit = [regex]::Match($sub, '(?im)\b(?:m_nLiteralValue|m_flLiteralValue)\s*=\s*(-?\d+(?:\.\d+)?)\b')
+        if ($mLit.Success) {
+            return [int][Math]::Round([double]::Parse($mLit.Groups[1].Value, $inv))
+        }
+    }
+    return $null
+}
+
+function Extract-KvFloatArray([string]$Text, [string]$KeyName) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $m = [regex]::Match($Text, '(?is)\b' + [regex]::Escape($KeyName) + '\s*=\s*\[\s*([^\[\]]+?)\s*\]')
+    if (-not $m.Success) { return $null }
+    $parts = @([regex]::Matches($m.Groups[1].Value, '[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?') | ForEach-Object { [double]::Parse($_.Value, $inv) })
+    if ($parts.Count -eq 0) { return $null }
+    return ,$parts
+}
+
 # Resilient parsers for decompiled KV3 / resourceinfo -all text dumps
 function Parse-VmdlText([string]$Text, [string]$SourceTag) {
     $split = Split-ResourceInfoBlocks $Text
@@ -861,9 +948,48 @@ function Parse-VmdlText([string]$Text, [string]$SourceTag) {
     }
 
     $attachments = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    $attachmentsDetailed = New-Object System.Collections.Generic.List[object]
+    $attDetailSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
     foreach ($attKey in @("m_attachments", "Attachments")) {
         $attBlock = Extract-KvArrayBlock $primaryText $attKey
         if ($attBlock) {
+            foreach ($attObj in (Split-KvTopLevelObjects $attBlock)) {
+                $mName = [regex]::Match($attObj, '(?i)(?:(?m)^\s*|\{\s*)(?:m_name|m_sName|name)\s*=\s*"([^"]+)"')
+                if (-not $mName.Success) { continue }
+                $aName = $mName.Groups[1].Value
+                [void]$attachments.Add($aName)
+                if ($attDetailSeen.Add($aName)) {
+                    $infBone = $null
+                    $infArr = Extract-KvArrayBlock $attObj "m_influenceNames"
+                    if ($infArr) {
+                        $mBone = [regex]::Match($infArr, '"([^"]+)"')
+                        if ($mBone.Success) { $infBone = $mBone.Groups[1].Value }
+                    }
+                    if (-not $infBone) {
+                        $mBoneSingle = [regex]::Match($attObj, '(?i)\b(?:m_influenceName|influence_bone|parent_bone)\s*=\s*"([^"]+)"')
+                        if ($mBoneSingle.Success) { $infBone = $mBoneSingle.Groups[1].Value }
+                    }
+                    $aOffset = $null
+                    $offArr = Extract-KvArrayBlock $attObj "m_vInfluenceOffsets"
+                    if ($offArr) {
+                        $mOff = [regex]::Match($offArr, '\[\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*,\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*,\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*\]')
+                        if ($mOff.Success) {
+                            $aOffset = @([double]::Parse($mOff.Groups[1].Value, $inv), [double]::Parse($mOff.Groups[2].Value, $inv), [double]::Parse($mOff.Groups[3].Value, $inv))
+                        }
+                    }
+                    if ($null -eq $aOffset) {
+                        $aOffset = Extract-KvFloatArray $attObj "m_vOffset"
+                    }
+                    if ($null -eq $aOffset) {
+                        $aOffset = Extract-KvFloatArray $attObj "offset"
+                    }
+                    $attachmentsDetailed.Add([PSCustomObject][ordered]@{
+                        name           = $aName
+                        influence_bone = $infBone
+                        offset         = $aOffset
+                    })
+                }
+            }
             foreach ($m in [regex]::Matches($attBlock, '(?m)^\s*(?:m_name|m_sName|name)\s*=\s*"([^"]+)"')) {
                 [void]$attachments.Add($m.Groups[1].Value)
             }
@@ -875,6 +1001,10 @@ function Parse-VmdlText([string]$Text, [string]$SourceTag) {
 
     $sequences = New-Object System.Collections.Generic.List[object]
     $seqSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    $activitySet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($am in [regex]::Matches($primaryText, '\b(ACT_[A-Z0-9_]+)\b')) {
+        [void]$activitySet.Add($am.Groups[1].Value)
+    }
     $seqArr = Extract-KvArrayBlock $primaryText "m_localSequenceNameArray"
     $seqDescArr = Extract-KvArrayBlock $primaryText "m_localS1SeqDescArray"
     if (-not $seqDescArr) { $seqDescArr = Extract-KvArrayBlock $primaryText "m_seqDescArray" }
@@ -958,18 +1088,29 @@ function Parse-VmdlText([string]$Text, [string]$SourceTag) {
     }
     foreach ($m in [regex]::Matches($primaryText, '(?im)(?:m_meshGroupName|body_group)\s*=\s*"([^"]+)"')) { [void]$bgSet.Add($m.Groups[1].Value) }
 
-    $hasData = ($null -ne $bMin -or $sequences.Count -gt 0 -or $attachments.Count -gt 0 -or $skinSet.Count -gt 0 -or $bgSet.Count -gt 0)
+    $materialSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($mm in [regex]::Matches($Text, 'resource(?:_name)?:\s*"([^"]+\.vmat(?:_c)?)"')) {
+        [void]$materialSet.Add((Normalize-AssetPath $mm.Groups[1].Value))
+    }
+    foreach ($mm in [regex]::Matches($Text, '(?i)(?<![a-z0-9_/])(?:materials|models|maps)/[a-z0-9_/\-\.]+\.vmat(?:_c)?')) {
+        [void]$materialSet.Add((Normalize-AssetPath $mm.Value))
+    }
+
+    $hasData = ($null -ne $bMin -or $sequences.Count -gt 0 -or $attachments.Count -gt 0 -or $skinSet.Count -gt 0 -or $bgSet.Count -gt 0 -or $materialSet.Count -gt 0)
     $status = if ($hasData) { "PARSED" } elseif ($split.recognized_header) { "PARTIAL_EMPTY" } else { "PARSE_FAILED" }
 
     return [ordered]@{
-        bounds_min        = $bMin
-        bounds_max        = $bMax
-        attachments       = @($attachments | Sort-Object)
-        sequences         = @($sequences.ToArray())
-        skins             = @($skinSet | Sort-Object)
-        bodygroups        = @($bgSet | Sort-Object)
-        extraction_status = $status
-        source            = $SourceTag
+        bounds_min           = $bMin
+        bounds_max           = $bMax
+        attachments          = @($attachments | Sort-Object)
+        attachments_detailed = @($attachmentsDetailed.ToArray())
+        sequences            = @($sequences.ToArray())
+        activities           = @($activitySet | Sort-Object)
+        skins                = @($skinSet | Sort-Object)
+        bodygroups           = @($bgSet | Sort-Object)
+        materials            = @($materialSet | Sort-Object)
+        extraction_status    = $status
+        source               = $SourceTag
     }
 }
 
@@ -978,15 +1119,136 @@ function Parse-VpcfText([string]$Text, [string]$SourceTag) {
     $dataText = if ($split.blocks.ContainsKey("DATA")) { $split.blocks["DATA"] } else { $Text }
 
     $cps = New-Object 'System.Collections.Generic.HashSet[int]'
-    $cpKeyPattern = '(?i)\b(?:m_nControlPoint(?:Number|[AB])?|m_nCP(?:\d+|Input|Index)?|m_iControlPoint|m_n(?:Output|Input|Position|Start|End|Target|Parent|LocalCoordinate|Scale|Distance|Color|Alpha|Duration|Attach|Orient|Direction|Ref|Source|Dest|Model)CP|m_n(?:Radius|Snapshot)ControlPoint|ControlPoint)\s*=\s*(?<![-\w])(\d+)\b'
-    foreach ($m in [regex]::Matches($dataText, $cpKeyPattern)) {
-        $cpVal = [int]$m.Groups[1].Value
+    $cpParamRegex = '(?i)\b(m_nControlPoint(?:Number|[AB])?|m_nCP(?:\d+|Input|Index)?|m_iControlPoint|m_n(?:Output|Input|Position|Start|End|Target|Parent|LocalCoordinate|Scale|Distance|Color|Alpha|Duration|Attach|Orient|Direction|Ref|Source|Dest|Model)CP|m_n(?:Radius|Snapshot)ControlPoint|ControlPoint)\s*=\s*(?<![-\w])(\d+)\b'
+    foreach ($m in [regex]::Matches($dataText, $cpParamRegex)) {
+        $cpVal = [int]$m.Groups[2].Value
         if ($cpVal -ge 0 -and $cpVal -le 63) {
             [void]$cps.Add($cpVal)
         }
     }
 
+    # Control point configurations (m_ControlPointConfigurationsList)
+    $cpConfigs = New-Object System.Collections.Generic.List[object]
+    $cpCfgArr = Extract-KvArrayBlock $dataText "m_ControlPointConfigurationsList"
+    if ($cpCfgArr) {
+        foreach ($cfgObj in (Split-KvTopLevelObjects $cpCfgArr)) {
+            $mCfgName = [regex]::Match($cfgObj, '(?i)(?:(?m)^\s*|\{\s*)(?:m_name|name)\s*=\s*"([^"]+)"')
+            $cfgName = if ($mCfgName.Success) { $mCfgName.Groups[1].Value } else { "unnamed" }
+            $drivers = New-Object System.Collections.Generic.List[object]
+            $drvArr = Extract-KvArrayBlock $cfgObj "m_drivers"
+            if ($drvArr) {
+                foreach ($drvObj in (Split-KvTopLevelObjects $drvArr)) {
+                    $drvCp = $null
+                    $mCp = [regex]::Match($drvObj, '(?i)\b(?:m_iControlPoint|m_nControlPoint)\s*=\s*(\d+)\b')
+                    if ($mCp.Success) {
+                        $drvCp = [int]$mCp.Groups[1].Value
+                        if ($drvCp -ge 0 -and $drvCp -le 63) { [void]$cps.Add($drvCp) }
+                    }
+                    $mAttachType = [regex]::Match($drvObj, '(?i)\bm_iAttachType\s*=\s*"([^"]+)"')
+                    $mEntity = [regex]::Match($drvObj, '(?i)\bm_entityName\s*=\s*"([^"]+)"')
+                    $mAttachName = [regex]::Match($drvObj, '(?i)\bm_attachmentName\s*=\s*"([^"]+)"')
+                    $drivers.Add([PSCustomObject][ordered]@{
+                        cp              = $drvCp
+                        attach_type     = if ($mAttachType.Success) { $mAttachType.Groups[1].Value } else { $null }
+                        entity_name     = if ($mEntity.Success) { $mEntity.Groups[1].Value } else { $null }
+                        attachment_name = if ($mAttachName.Success) { $mAttachName.Groups[1].Value } else { $null }
+                        vec_offset      = (Extract-KvFloatArray $drvObj "m_vecOffset")
+                        ang_offset      = (Extract-KvFloatArray $drvObj "m_angOffset")
+                    })
+                }
+            }
+            $cpConfigs.Add([PSCustomObject][ordered]@{
+                name    = $cfgName
+                drivers = @($drivers.ToArray())
+            })
+        }
+    }
+
+    # Control point bindings across particle operator sections (deduped, capped at 25/CP)
+    $cpBindBuckets = @{}
+    $cpBindSeen = @{}
+    $renderersSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    $emittersList = New-Object System.Collections.Generic.List[object]
+    $vpcfSections = @("m_Initializers", "m_Operators", "m_Emitters", "m_ForceGenerators", "m_Constraints", "m_Renderers")
+    foreach ($secName in $vpcfSections) {
+        $secArr = Extract-KvArrayBlock $dataText $secName
+        if (-not $secArr) { continue }
+        foreach ($objText in (Split-KvTopLevelObjects $secArr)) {
+            $mCls = [regex]::Match($objText, '(?i)\b_class\s*=\s*"([^"]+)"')
+            $clsName = if ($mCls.Success) { $mCls.Groups[1].Value } else { "unknown" }
+            $mFieldOut = [regex]::Match($objText, '(?i)\bm_nFieldOutput\s*=\s*(?:"([^"]+)"|(\d+))')
+            $fieldOut = if ($mFieldOut.Success) {
+                if ($mFieldOut.Groups[1].Success) { $mFieldOut.Groups[1].Value } else { $mFieldOut.Groups[2].Value }
+            } else { $null }
+
+            if ($secName -eq "m_Renderers" -and $clsName -ne "unknown") {
+                [void]$renderersSet.Add($clsName)
+            }
+            if ($secName -eq "m_Emitters") {
+                $emittersList.Add([PSCustomObject][ordered]@{
+                    class             = $clsName
+                    emission_duration = (Extract-KvFloatInputValue $objText "m_flEmissionDuration")
+                    emit_rate         = (Extract-KvFloatInputValue $objText "m_flEmitRate")
+                    particles_to_emit = (Extract-KvIntInputValue $objText "m_nParticlesToEmit")
+                    start_time        = (Extract-KvFloatInputValue $objText "m_flStartTime")
+                })
+            }
+
+            foreach ($cm in [regex]::Matches($objText, $cpParamRegex)) {
+                $cpNum = [int]$cm.Groups[2].Value
+                if ($cpNum -lt 0 -or $cpNum -gt 63) { continue }
+                [void]$cps.Add($cpNum)
+                $cpKey = [string]$cpNum
+                if (-not $cpBindBuckets.ContainsKey($cpKey)) {
+                    $cpBindBuckets[$cpKey] = New-Object System.Collections.Generic.List[object]
+                    $cpBindSeen[$cpKey] = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+                }
+                if ($cpBindBuckets[$cpKey].Count -ge 25) { continue }
+                $paramName = $cm.Groups[1].Value
+                $dedupKey = "$secName|$clsName|$paramName|$fieldOut"
+                if ($cpBindSeen[$cpKey].Add($dedupKey)) {
+                    $cpBindBuckets[$cpKey].Add([PSCustomObject][ordered]@{
+                        section      = $secName
+                        class        = $clsName
+                        param        = $paramName
+                        field_output = $fieldOut
+                    })
+                }
+            }
+        }
+    }
+    $cpBindingsOrdered = [ordered]@{}
+    foreach ($cpInt in (@($cpBindBuckets.Keys | ForEach-Object { [int]$_ }) | Sort-Object)) {
+        $k = [string]$cpInt
+        $cpBindingsOrdered[$k] = @($cpBindBuckets[$k].ToArray())
+    }
+
+    $renderers = @($renderersSet | Sort-Object)
+    $emitsDeferredLight = ($renderers -contains "C_OP_RenderDeferredLight")
+    $maxParticles = Extract-KvIntInputValue $dataText "m_nMaxParticles"
+    $lifetimes = [ordered]@{
+        min      = (Extract-KvFloatInputValue $dataText "m_flLifetimeMin")
+        max      = (Extract-KvFloatInputValue $dataText "m_flLifetimeMax")
+        constant = (Extract-KvFloatInputValue $dataText "m_flConstantLifespan")
+    }
+
     $children = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $childrenDetailed = New-Object System.Collections.Generic.List[object]
+    $childArr = Extract-KvArrayBlock $dataText "m_Children"
+    if ($childArr) {
+        foreach ($chObj in (Split-KvTopLevelObjects $childArr)) {
+            $mRef = [regex]::Match($chObj, 'm_ChildRef\s*=\s*(?:resource(?:_name)?:\s*)?"([^"]+\.vpcf(?:_c)?)"')
+            if (-not $mRef.Success) { continue }
+            $chPath = Normalize-AssetPath $mRef.Groups[1].Value
+            [void]$children.Add($chPath)
+            $childrenDetailed.Add([PSCustomObject][ordered]@{
+                path          = $chPath
+                delay         = (Extract-KvFloatInputValue $chObj "m_flDelay")
+                end_cap       = [bool]($chObj -match '(?im)\bm_bEndCap\s*=\s*true\b')
+                disable_child = [bool]($chObj -match '(?im)\bm_bDisableChild\s*=\s*true\b')
+            })
+        }
+    }
     foreach ($m in [regex]::Matches($Text, 'm_ChildRef\s*=\s*(?:resource(?:_name)?:\s*)?"([^"]+\.vpcf(?:_c)?)"')) {
         [void]$children.Add((Normalize-AssetPath $m.Groups[1].Value))
     }
@@ -1004,7 +1266,7 @@ function Parse-VpcfText([string]$Text, [string]$SourceTag) {
                       ($dataText -match '(?is)m_flEmissionDuration\s*=\s*\{[^\}]{0,300}m_flLiteralValue\s*=\s*(?:[1-9]\d*(?:\.\d+)?|0\.\d*[1-9]\d*)')
     $infHint = ($hasContinuous -and -not $hasPositiveDur)
 
-    $status = if ($cps.Count -gt 0 -or $children.Count -gt 0) {
+    $status = if ($cps.Count -gt 0 -or $children.Count -gt 0 -or $emittersList.Count -gt 0 -or $renderers.Count -gt 0) {
         "PARSED"
     } elseif ($rerl.Count -gt 0) {
         "PARSED_RERL_ONLY"
@@ -1015,12 +1277,20 @@ function Parse-VpcfText([string]$Text, [string]$SourceTag) {
     }
 
     return [ordered]@{
-        control_points_used   = @($cps | Sort-Object)
-        children              = @($children | Sort-Object)
-        rerl_deps             = @($rerl | Sort-Object)
-        infinite_emitter_hint = $infHint
-        extraction_status     = $status
-        source                = $SourceTag
+        control_points_used    = @($cps | Sort-Object)
+        control_point_configs  = @($cpConfigs.ToArray())
+        control_point_bindings = $cpBindingsOrdered
+        emitters               = @($emittersList.ToArray())
+        lifetimes              = $lifetimes
+        children               = @($children | Sort-Object)
+        children_detailed      = @($childrenDetailed.ToArray())
+        renderers              = $renderers
+        emits_deferred_light   = [bool]$emitsDeferredLight
+        max_particles          = $maxParticles
+        rerl_deps              = @($rerl | Sort-Object)
+        infinite_emitter_hint  = $infHint
+        extraction_status      = $status
+        source                 = $SourceTag
     }
 }
 
@@ -1138,6 +1408,250 @@ function Parse-SoundEventsText([string]$Text, [string]$SourceFile, [hashtable]$O
     }
 }
 
+function Parse-VmatText([string]$Text, [string]$SourceTag) {
+    $split = Split-ResourceInfoBlocks $Text
+    $dataText = if ($split.blocks.ContainsKey("DATA")) { $split.blocks["DATA"] } else { $Text }
+
+    $shader = $null
+    $mShader = [regex]::Match($dataText, '(?im)(?:^\s*(?:m_shaderName|shader|g_shader)\s*=\s*"([^"]+)"|^\s*"shader"\s+"([^"]+)")')
+    if ($mShader.Success) {
+        $shader = if ($mShader.Groups[1].Success) { $mShader.Groups[1].Value } else { $mShader.Groups[2].Value }
+    }
+
+    $flagSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    $texMap = @{}
+    $scalarMap = @{}
+
+    # KV3 resourceinfo parameter arrays (m_intParams, m_floatParams, m_vectorParams, m_textureParams)
+    $intArr = Extract-KvArrayBlock $dataText "m_intParams"
+    if ($intArr) {
+        foreach ($obj in (Split-KvTopLevelObjects $intArr)) {
+            $mN = [regex]::Match($obj, '(?i)\bm_name\s*=\s*"([^"]+)"')
+            $mV = [regex]::Match($obj, '(?i)\bm_nValue\s*=\s*(-?\d+)')
+            if ($mN.Success -and $mN.Groups[1].Value.StartsWith("F_") -and $mV.Success -and [int]$mV.Groups[1].Value -ne 0) {
+                [void]$flagSet.Add($mN.Groups[1].Value)
+            }
+        }
+    }
+    $fltArr = Extract-KvArrayBlock $dataText "m_floatParams"
+    if ($fltArr) {
+        foreach ($obj in (Split-KvTopLevelObjects $fltArr)) {
+            $mN = [regex]::Match($obj, '(?i)\bm_name\s*=\s*"([^"]+)"')
+            $mV = [regex]::Match($obj, '(?i)\bm_flValue\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)')
+            if ($mN.Success -and $mV.Success -and $mN.Groups[1].Value -match '^g_fl') {
+                $scalarMap[$mN.Groups[1].Value] = [double]::Parse($mV.Groups[1].Value, $inv)
+            }
+        }
+    }
+    $vecArr = Extract-KvArrayBlock $dataText "m_vectorParams"
+    if ($vecArr) {
+        foreach ($obj in (Split-KvTopLevelObjects $vecArr)) {
+            $mN = [regex]::Match($obj, '(?i)\bm_name\s*=\s*"([^"]+)"')
+            if ($mN.Success -and $mN.Groups[1].Value -match '^g_v') {
+                $vArr = Extract-KvFloatArray $obj "m_value"
+                if ($null -ne $vArr) { $scalarMap[$mN.Groups[1].Value] = $vArr }
+            }
+        }
+    }
+    $texArr = Extract-KvArrayBlock $dataText "m_textureParams"
+    if ($texArr) {
+        foreach ($obj in (Split-KvTopLevelObjects $texArr)) {
+            $mN = [regex]::Match($obj, '(?i)\bm_name\s*=\s*"([^"]+)"')
+            $mV = [regex]::Match($obj, 'm_pValue\s*=\s*(?:resource(?:_name)?:\s*)?"([^"]+)"')
+            if ($mN.Success -and $mV.Success) {
+                $texMap[$mN.Groups[1].Value] = Normalize-AssetPath $mV.Groups[1].Value
+            }
+        }
+    }
+
+    # Decompiled VMAT key/value lines (both KV3 `Key = val` and KV1 `"Key" "val"`)
+    foreach ($m in [regex]::Matches($dataText, '(?im)(?:^\s*(F_[A-Z0-9_]+)\s*=\s*(-?\d+)|^\s*"(F_[A-Z0-9_]+)"\s+"(-?\d+)")')) {
+        $fName = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[3].Value }
+        $fVal = if ($m.Groups[2].Success) { [int]$m.Groups[2].Value } else { [int]$m.Groups[4].Value }
+        if ($fVal -ne 0) { [void]$flagSet.Add($fName) }
+    }
+    foreach ($m in [regex]::Matches($dataText, '(?im)(?:^\s*((?:Texture|g_t)[A-Za-z0-9_]+)\s*=\s*(?:resource(?:_name)?:\s*)?"([^"]+)"|^\s*"((?:Texture|g_t)[A-Za-z0-9_]+)"\s+"([^"]+)")')) {
+        $tKey = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[3].Value }
+        $tVal = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { $m.Groups[4].Value }
+        if (-not $texMap.ContainsKey($tKey)) {
+            $texMap[$tKey] = Normalize-AssetPath $tVal
+        }
+    }
+    foreach ($m in [regex]::Matches($dataText, '(?im)(?:^\s*(g_fl[A-Za-z0-9_]+)\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)|^\s*"(g_fl[A-Za-z0-9_]+)"\s+"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)")')) {
+        $sKey = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[3].Value }
+        $sVal = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { $m.Groups[4].Value }
+        if (-not $scalarMap.ContainsKey($sKey)) {
+            $scalarMap[$sKey] = [double]::Parse($sVal, $inv)
+        }
+    }
+    foreach ($m in [regex]::Matches($dataText, '(?im)(?:^\s*(g_v[A-Za-z0-9_]+)\s*=\s*\[\s*([^\[\]\r\n]+?)\s*\]|^\s*"(g_v[A-Za-z0-9_]+)"\s+"\[?\s*([^\]"\r\n]+?)\s*\]?")')) {
+        $vKey = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[3].Value }
+        $vBody = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { $m.Groups[4].Value }
+        if (-not $scalarMap.ContainsKey($vKey)) {
+            $nums = @([regex]::Matches($vBody, '[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?') | ForEach-Object { [double]::Parse($_.Value, $inv) })
+            if ($nums.Count -gt 0) { $scalarMap[$vKey] = $nums }
+        }
+    }
+
+    $texOrdered = [ordered]@{}
+    foreach ($tk in ($texMap.Keys | Sort-Object)) { $texOrdered[$tk] = $texMap[$tk] }
+
+    $scalarOrdered = [ordered]@{}
+    $scalarCount = 0
+    foreach ($sk in ($scalarMap.Keys | Sort-Object)) {
+        if ($scalarCount -ge 32) { break }
+        $scalarOrdered[$sk] = $scalarMap[$sk]
+        $scalarCount++
+    }
+
+    $tintHint = $null
+    foreach ($tintKey in @("g_vColorTint", "g_vTintColor", "m_vTintColor")) {
+        if ($scalarMap.ContainsKey($tintKey)) { $tintHint = $scalarMap[$tintKey]; break }
+    }
+    if ($null -eq $tintHint) {
+        $tintHint = Extract-KvFloatArray $dataText "m_vTintColor"
+    }
+
+    $rerlHasTex = ($Text -match '(?i)\.(?:vtex|tga|png|psd)(?:_c)?\b')
+    $hasData = ($null -ne $shader -or $flagSet.Count -gt 0 -or $texOrdered.Count -gt 0 -or $scalarOrdered.Count -gt 0)
+    $status = if ($hasData) {
+        "PARSED"
+    } elseif ($rerlHasTex) {
+        "PARSED_RERL_ONLY"
+    } elseif ($split.recognized_header) {
+        "PARTIAL_EMPTY"
+    } else {
+        "PARSE_FAILED"
+    }
+
+    return [ordered]@{
+        shader            = $shader
+        flags             = @($flagSet | Sort-Object)
+        texture_slots     = $texOrdered
+        scalar_params     = $scalarOrdered
+        tint_hint         = $tintHint
+        extraction_status = $status
+        source            = $SourceTag
+    }
+}
+
+function Parse-PanoramaXmlText([string]$Text, [string]$SourceTag) {
+    $split = Split-ResourceInfoBlocks $Text
+    $bodyText = if ($split.blocks.ContainsKey("DATA")) { $split.blocks["DATA"] } else { $Text }
+
+    $rootTag = $null
+    $panelIds = New-Object System.Collections.Generic.List[object]
+    $includeSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+    $xmlStart = $bodyText.IndexOf("<root", [System.StringComparison]::OrdinalIgnoreCase)
+    if ($xmlStart -lt 0) {
+        $mOpen = [regex]::Match($bodyText, '<(?!\?|!--)[A-Za-z][A-Za-z0-9_:\-]*\b')
+        if ($mOpen.Success) { $xmlStart = $mOpen.Index }
+    }
+    $xmlCandidate = if ($xmlStart -ge 0) {
+        $xmlEnd = $bodyText.LastIndexOf('>')
+        if ($xmlEnd -gt $xmlStart) { $bodyText.Substring($xmlStart, $xmlEnd - $xmlStart + 1) } else { "" }
+    } else { "" }
+
+    $domParsed = $false
+    if (-not [string]::IsNullOrWhiteSpace($xmlCandidate)) {
+        try {
+            $settings = New-Object System.Xml.XmlReaderSettings
+            $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+            $settings.XmlResolver = $null
+            $settings.IgnoreComments = $true
+            $sr = New-Object System.IO.StringReader($xmlCandidate)
+            $xr = [System.Xml.XmlReader]::Create($sr, $settings)
+            $doc = New-Object System.Xml.XmlDocument
+            $doc.XmlResolver = $null
+            try {
+                $doc.Load($xr)
+            } finally {
+                $xr.Dispose()
+                $sr.Dispose()
+            }
+            if ($null -ne $doc.DocumentElement) {
+                $domParsed = $true
+                $rootTag = $doc.DocumentElement.LocalName
+                $stack = New-Object System.Collections.Generic.Stack[object]
+                $stack.Push(@{ node = $doc.DocumentElement; ancestor_id = $null })
+                while ($stack.Count -gt 0) {
+                    $frame = $stack.Pop()
+                    $node = $frame.node
+                    $ancId = $frame.ancestor_id
+                    if ($node.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+                    if ($node.LocalName -ieq "include") {
+                        $src = $node.GetAttribute("src")
+                        if (-not [string]::IsNullOrWhiteSpace($src) -and $includeSet.Count -lt 50) {
+                            [void]$includeSet.Add($src.Trim().Replace('\', '/'))
+                        }
+                    }
+                    $myId = $node.GetAttribute("id")
+                    $hasId = (-not [string]::IsNullOrWhiteSpace($myId))
+                    if ($hasId -and $panelIds.Count -lt 200) {
+                        $clsAttr = $node.GetAttribute("class")
+                        $clsArr = if (-not [string]::IsNullOrWhiteSpace($clsAttr)) {
+                            @($clsAttr -split '\s+' | Where-Object { $_ -ne "" })
+                        } else { @() }
+                        $panelIds.Add([PSCustomObject][ordered]@{
+                            id        = $myId.Trim()
+                            tag       = $node.LocalName
+                            classes   = $clsArr
+                            parent_id = $ancId
+                        })
+                    }
+                    $nextAnc = if ($hasId) { $myId.Trim() } else { $ancId }
+                    $children = $node.ChildNodes
+                    for ($i = $children.Count - 1; $i -ge 0; $i--) {
+                        $ch = $children[$i]
+                        if ($ch.NodeType -eq [System.Xml.XmlNodeType]::Element) {
+                            $stack.Push(@{ node = $ch; ancestor_id = $nextAnc })
+                        }
+                    }
+                }
+            }
+        } catch {
+            $domParsed = $false
+        }
+    }
+
+    if (-not $domParsed) {
+        $mRoot = [regex]::Match($bodyText, '<(?!\?|!--)([A-Za-z][A-Za-z0-9_:\-]*)\b')
+        if ($mRoot.Success) { $rootTag = $mRoot.Groups[1].Value }
+        foreach ($mi in [regex]::Matches($bodyText, '(?i)<include\b[^>]*\bsrc\s*=\s*"([^"]+)"')) {
+            if ($includeSet.Count -ge 50) { break }
+            [void]$includeSet.Add($mi.Groups[1].Value.Trim().Replace('\', '/'))
+        }
+        foreach ($mp in [regex]::Matches($bodyText, '(?i)<([A-Za-z][A-Za-z0-9_:\-]*)\b([^>]*)>')) {
+            if ($panelIds.Count -ge 200) { break }
+            $attrs = $mp.Groups[2].Value
+            $mId = [regex]::Match($attrs, '(?i)\bid\s*=\s*"([^"]+)"')
+            if (-not $mId.Success) { continue }
+            $mCls = [regex]::Match($attrs, '(?i)\bclass\s*=\s*"([^"]+)"')
+            $clsArr = if ($mCls.Success -and -not [string]::IsNullOrWhiteSpace($mCls.Groups[1].Value)) {
+                @($mCls.Groups[1].Value -split '\s+' | Where-Object { $_ -ne "" })
+            } else { @() }
+            $panelIds.Add([PSCustomObject][ordered]@{
+                id        = $mId.Groups[1].Value.Trim()
+                tag       = $mp.Groups[1].Value
+                classes   = $clsArr
+                parent_id = $null
+            })
+        }
+    }
+
+    $hasData = ($null -ne $rootTag -and ($panelIds.Count -gt 0 -or $includeSet.Count -gt 0 -or $domParsed))
+    $status = if ($hasData) { "PARSED" } elseif ($split.recognized_header) { "PARTIAL_EMPTY" } else { "PARSE_FAILED" }
+
+    return [ordered]@{
+        root_tag          = $rootTag
+        panel_ids         = @($panelIds.ToArray())
+        includes          = @($includeSet | Sort-Object)
+        extraction_status = $status
+        source            = $SourceTag
+    }
+}
+
 # ==============================================================================
 # 1. Load & validate filter_manifest.json + steam.inf + tools
 # ==============================================================================
@@ -1157,7 +1671,7 @@ $currentPakSha256 = if (Test-Path -LiteralPath $pakDirPath -PathType Leaf) {
     (Get-FileHash -LiteralPath $pakDirPath -Algorithm SHA256).Hash.ToUpperInvariant()
 } else { $null }
 $tools = Find-Tools -Root $DotaRoot -ExplicitS2V $S2VCli
-$FilterDependentCategories = @("items_subset", "portraits_base", "vmdl_meta", "vpcf_raw_meta", "soundevents_index")
+$FilterDependentCategories = @("items_subset", "portraits_base", "vmdl_meta", "vpcf_raw_meta", "soundevents_index", "arena_vmat_meta", "panorama_hud_meta")
 
 function Get-CategoryProvenance($MetaObj, [string]$CatName) {
     $cap = $null
@@ -1294,6 +1808,8 @@ $CategoryFileMap = [ordered]@{
     vmdl_meta         = "vmdl_meta.json"
     vpcf_raw_meta     = "vpcf_raw_meta.json"
     soundevents_index = "soundevents_index.json"
+    arena_vmat_meta   = "arena_vmat_meta.json"
+    panorama_hud_meta = "panorama_hud_meta.json"
 }
 
 function Resolve-SelectedCategories([string[]]$RawCategories, [switch]$ResumeFlag, [string]$TargetOutDir) {
@@ -1363,7 +1879,7 @@ function Resolve-SelectedCategories([string[]]$RawCategories, [switch]$ResumeFla
 
     if ($gameBuildChanged) {
         if ($ResumeFlag) {
-            # Never mix categories across different Dota 2 patches/VPK builds: force all 6 categories to re-run
+            # Never mix categories across different Dota 2 patches/VPK builds: force all categories to re-run
             foreach ($ac in $AllCategories) { [void]$selected.Add($ac) }
             $invalidationNotes.Add("-ResumeMissingOnly invalidated all categories to prevent cross-patch mixing.")
             return [ordered]@{
@@ -1442,8 +1958,15 @@ if ($WhatIf) {
     }
     Write-Output "pak01_dir.vpk:      $pakDirPath (exists=$(Test-Path -LiteralPath $pakDirPath))"
     Write-Output "FilterManifest:     $FilterManifest (sha256=$filterSha256)"
-    Write-Output "  heroes=$($filterObj.heroes.Count) deferred=$($filterObj.deferred_heroes.Count) boss_units=$($filterObj.boss_units.Count)"
-    Write-Output "  shortlist: vmdl=$($filterObj.shortlist.vmdl.Count) vpcf=$($filterObj.shortlist.vpcf.Count) vsndevts=$($filterObj.shortlist.vsndevts.Count)"
+    $defHeroCount = if (Test-HasProperty $filterObj "deferred_heroes") { @($filterObj.deferred_heroes).Count } else { 0 }
+    $bossUnitCount = if (Test-HasProperty $filterObj "boss_units") { @($filterObj.boss_units).Count } else { 0 }
+    $vmdlShortCount = if (Test-HasProperty $filterObj.shortlist "vmdl") { @($filterObj.shortlist.vmdl).Count } else { 0 }
+    $vpcfShortCount = if (Test-HasProperty $filterObj.shortlist "vpcf") { @($filterObj.shortlist.vpcf).Count } else { 0 }
+    $sndShortCount = if (Test-HasProperty $filterObj.shortlist "vsndevts") { @($filterObj.shortlist.vsndevts).Count } else { 0 }
+    $vmatShortCount = if (Test-HasProperty $filterObj.shortlist "vmat") { @($filterObj.shortlist.vmat).Count } else { 0 }
+    $panoFilterCount = if (Test-HasProperty $filterObj "panorama_hud_filters") { @($filterObj.panorama_hud_filters).Count } else { 0 }
+    Write-Output "  heroes=$(@($filterObj.heroes).Count) deferred=$defHeroCount boss_units=$bossUnitCount"
+    Write-Output "  shortlist: vmdl=$vmdlShortCount vpcf=$vpcfShortCount vsndevts=$sndShortCount vmat=$vmatShortCount panorama_hud_filters=$panoFilterCount"
     Write-Output "OutDir:             $OutDir"
     Write-Output "CategoriesToRun:    $(if ($categoriesRun.Count -gt 0) { $categoriesRun -join ', ' } else { '(none - all already FULL)' })"
     Write-Output "CategoriesPreserved:$(if ($categoriesPreserved.Count -gt 0) { ' ' + ($categoriesPreserved -join ', ') } else { ' (none)' })"
@@ -1456,7 +1979,7 @@ if ($WhatIf) {
 }
 
 # ==============================================================================
-# 4. Full or Category-Selective Export (strictly 7 lightweight metadata files)
+# 4. Full or Category-Selective Export (strictly 9 lightweight metadata files)
 # ==============================================================================
 if ($null -eq $steamInfo) {
     throw "steam.inf not found at '$steamInfPath'. Pass a valid -DotaRoot."
@@ -1482,6 +2005,7 @@ $missingInVpk = [ordered]@{
     vmdl     = New-Object System.Collections.Generic.List[string]
     vpcf     = New-Object System.Collections.Generic.List[string]
     vsndevts = New-Object System.Collections.Generic.List[string]
+    vmat     = New-Object System.Collections.Generic.List[string]
 }
 
 function Record-StderrSample([string]$Asset, [string]$Source, $ExitCode, [string]$Snippet) {
@@ -1507,7 +2031,24 @@ $vpkTreeSize = [uint32]0
 $vpkReaderUsed = "none"
 $script:preflightGameContextError = $null
 
-$needVpkIndex = $runSet.Contains("vpk_paths") -or $runSet.Contains("items_subset") -or $runSet.Contains("portraits_base") -or $runSet.Contains("vmdl_meta") -or $runSet.Contains("vpcf_raw_meta") -or $runSet.Contains("soundevents_index")
+$shortVmdls = if ((Test-HasProperty $filterObj.shortlist "vmdl") -and $null -ne $filterObj.shortlist.vmdl) {
+    @($filterObj.shortlist.vmdl | Where-Object { $_ } | ForEach-Object { Normalize-AssetPath ([string]$_) } | Sort-Object -Unique)
+} else { @() }
+$shortVpcfs = if ((Test-HasProperty $filterObj.shortlist "vpcf") -and $null -ne $filterObj.shortlist.vpcf) {
+    @($filterObj.shortlist.vpcf | Where-Object { $_ } | ForEach-Object { Normalize-AssetPath ([string]$_) } | Sort-Object -Unique)
+} else { @() }
+$shortSnd = if ((Test-HasProperty $filterObj.shortlist "vsndevts") -and $null -ne $filterObj.shortlist.vsndevts) {
+    @($filterObj.shortlist.vsndevts | Where-Object { $_ } | ForEach-Object { Normalize-AssetPath ([string]$_) } | Sort-Object -Unique)
+} else { @() }
+$shortVmat = if ((Test-HasProperty $filterObj.shortlist "vmat") -and $null -ne $filterObj.shortlist.vmat) {
+    @($filterObj.shortlist.vmat | Where-Object { $_ } | ForEach-Object { Normalize-AssetPath ([string]$_) } | Sort-Object -Unique)
+} else { @() }
+$panoFilters = if ((Test-HasProperty $filterObj "panorama_hud_filters") -and $null -ne $filterObj.panorama_hud_filters) {
+    @($filterObj.panorama_hud_filters | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() } | Sort-Object -Unique)
+} else { @() }
+$panoramaHudMatched = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+
+$needVpkIndex = $runSet.Contains("vpk_paths") -or $runSet.Contains("items_subset") -or $runSet.Contains("portraits_base") -or $runSet.Contains("vmdl_meta") -or $runSet.Contains("vpcf_raw_meta") -or $runSet.Contains("soundevents_index") -or $runSet.Contains("arena_vmat_meta") -or $runSet.Contains("panorama_hud_meta")
 
 try {
     # --- 4a. Read pak01_dir.vpk index (in memory; only write vpk_paths.txt if selected) ---
@@ -1516,20 +2057,45 @@ try {
         Ensure-VpkReaderType
         $wantedExt = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($e in @("vmdl", "vmdl_c", "vpcf", "vpcf_c", "vsndevts", "vsndevts_c")) { [void]$wantedExt.Add($e) }
+        $wantPanoScan = ($runSet.Contains("panorama_hud_meta") -and @($panoFilters).Count -gt 0)
+        if ($wantPanoScan) {
+            [void]$wantedExt.Add("vxml")
+            [void]$wantedExt.Add("vxml_c")
+        }
         $wantedExact = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
         [void]$wantedExact.Add("scripts/items/items_game.txt")
         [void]$wantedExact.Add("scripts/npc/portraits.txt")
+        if ($runSet.Contains("arena_vmat_meta") -and @($shortVmat).Count -gt 0) {
+            foreach ($vm in $shortVmat) {
+                [void]$wantedExact.Add($vm)
+                [void]$wantedExact.Add($vm + "_c")
+            }
+        }
 
         $entries = [WinterCoop.VpkV2Reader]::ReadDirectory($pakDirPath, $wantedExt, $wantedExact, [ref]$vpkTreeSize, [ref]$vpkVersion)
         $vpkReaderUsed = "native_ps_vpk_v${vpkVersion}"
         foreach ($ent in $entries) {
             $norm = Normalize-AssetPath $ent.FullPath
+            $extL = $ent.Extension
+            $isCompiled = $extL.EndsWith("_c", [System.StringComparison]::OrdinalIgnoreCase)
+            if ($extL -in @("vxml", "vxml_c")) {
+                if (-not $wantPanoScan -or -not $norm.StartsWith("panorama/layout/hud/")) { continue }
+                $matchedHud = $false
+                foreach ($flt in $panoFilters) {
+                    if ($norm.Contains($flt)) { $matchedHud = $true; break }
+                }
+                if (-not $matchedHud) { continue }
+                [void]$panoramaHudMatched.Add($norm)
+                if (-not $vpkEntryMap.ContainsKey($norm) -or $isCompiled) {
+                    $vpkEntryMap[$norm] = $ent
+                }
+                continue
+            }
             # Prefer compiled *_c entry when both compiled and uncompiled entries normalize to the same key
-            $isCompiled = $ent.Extension.EndsWith("_c", [System.StringComparison]::OrdinalIgnoreCase)
             if (-not $vpkEntryMap.ContainsKey($norm) -or $isCompiled) {
                 $vpkEntryMap[$norm] = $ent
             }
-            if ($ent.Extension -in @("vmdl", "vmdl_c", "vpcf", "vpcf_c", "vsndevts", "vsndevts_c")) {
+            if ($extL -in @("vmdl", "vmdl_c", "vpcf", "vpcf_c", "vsndevts", "vsndevts_c")) {
                 [void]$vpkPathsList.Add($norm)
             }
         }
@@ -1742,27 +2308,80 @@ try {
         $lastFail = $null
 
         if ($tools.s2v_cli) {
+            $realExt = [System.IO.Path]::GetExtension($exactVpkPath)
+            $expectedDecompExt = $realExt -replace '_c$', ''
             $tmpDir = Join-Path $stageDir ("res_" + [Guid]::NewGuid().ToString("N"))
+            $tmpBin = Join-Path $stageDir ("s2v_" + [Guid]::NewGuid().ToString("N") + $realExt)
             New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
             try {
-                $res = Invoke-ExternalTool -ExePath $tools.s2v_cli -ArgList @("-i", $pakDirPath, "--vpk_filepath", $exactVpkPath, "-o", $tmpDir, "-d") -WorkingDir $tools.working_dir -TimeoutSec $ToolTimeoutSec
-                if ($res.launch_error) {
-                    $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_error"; exit_code = -1; stderr_snippet = (Truncate-Snippet $res.launch_error 300); text = $null }
-                } elseif ($res.timed_out) {
-                    $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_timeout"; exit_code = -1; stderr_snippet = "Timed out after ${ToolTimeoutSec}s"; text = $null }
-                } elseif ($res.exit_code -eq 0) {
-                    $outFile = Get-ChildItem -LiteralPath $tmpDir -Recurse -File | Select-Object -First 1
-                    if ($outFile) {
-                        $txt = [System.IO.File]::ReadAllText($outFile.FullName, [System.Text.Encoding]::UTF8)
-                        if (-not [string]::IsNullOrWhiteSpace($txt)) {
-                            return [ordered]@{ ok = $true; status = "OK"; source = "Source2Viewer-CLI"; exit_code = 0; stderr_snippet = $null; text = $txt }
-                        }
+                $pickS2vOutput = {
+                    param([string]$OutFolder)
+                    $allOut = @(Get-ChildItem -LiteralPath $OutFolder -Recurse -File -ErrorAction SilentlyContinue)
+                    if ($allOut.Count -eq 0) { return $null }
+                    $chosen = $allOut | Where-Object { $_.Extension -ieq $expectedDecompExt } | Select-Object -First 1
+                    if (-not $chosen) {
+                        $chosen = $allOut | Where-Object { $_.Extension -in @(".vmdl", ".vpcf", ".vsndevts", ".vmat", ".vxml", ".xml", ".txt", ".kv3") } | Select-Object -First 1
                     }
-                    $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_empty_output"; exit_code = 0; stderr_snippet = (Truncate-Snippet $res.stderr 300); text = $null }
-                } else {
-                    $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_exit_error"; exit_code = $res.exit_code; stderr_snippet = (Truncate-Snippet ($res.stderr + " " + $res.stdout) 300); text = $null }
+                    if (-not $chosen) { $chosen = $allOut | Select-Object -First 1 }
+                    return $chosen
+                }
+
+                # Fast path: extract single *_c entry in-memory so Source2Viewer-CLI never re-parses pak01_dir.vpk
+                $tmpBinReady = $false
+                $needVpkFallback = $false
+                try {
+                    $bytes = [WinterCoop.VpkV2Reader]::ExtractEntry($pakDirPath, $vpkVersion, $vpkTreeSize, $ent)
+                    [System.IO.File]::WriteAllBytes($tmpBin, $bytes)
+                    $tmpBinReady = $true
+                } catch {
+                    $needVpkFallback = $true
+                }
+
+                if ($tmpBinReady) {
+                    $res = Invoke-ExternalTool -ExePath $tools.s2v_cli -ArgList @("-i", $tmpBin, "-o", $tmpDir, "-d") -WorkingDir $tools.working_dir -TimeoutSec $ToolTimeoutSec
+                    if ($res.launch_error) {
+                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_error"; exit_code = -1; stderr_snippet = (Truncate-Snippet $res.launch_error 300); text = $null }
+                    } elseif ($res.timed_out) {
+                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_timeout"; exit_code = -1; stderr_snippet = "Timed out after ${ToolTimeoutSec}s"; text = $null }
+                    } elseif ($res.exit_code -eq 0) {
+                        $outFile = & $pickS2vOutput $tmpDir
+                        if ($outFile) {
+                            $txt = [System.IO.File]::ReadAllText($outFile.FullName, [System.Text.Encoding]::UTF8)
+                            if (-not [string]::IsNullOrWhiteSpace($txt)) {
+                                return [ordered]@{ ok = $true; status = "OK"; source = "Source2Viewer-CLI"; exit_code = 0; stderr_snippet = $null; text = $txt }
+                            }
+                        }
+                        $needVpkFallback = $true
+                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_empty_output"; exit_code = 0; stderr_snippet = (Truncate-Snippet $res.stderr 300); text = $null }
+                    } else {
+                        $needVpkFallback = $true
+                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_exit_error"; exit_code = $res.exit_code; stderr_snippet = (Truncate-Snippet ($res.stderr + " " + $res.stdout) 300); text = $null }
+                    }
+                }
+
+                # Fallback ONLY if single-file extraction failed or returned non-zero/empty
+                if ($needVpkFallback -and (Test-Path -LiteralPath $pakDirPath -PathType Leaf)) {
+                    Get-ChildItem -LiteralPath $tmpDir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+                    $resFb = Invoke-ExternalTool -ExePath $tools.s2v_cli -ArgList @("-i", $pakDirPath, "--vpk_filepath", $exactVpkPath, "-o", $tmpDir, "-d") -WorkingDir $tools.working_dir -TimeoutSec $ToolTimeoutSec
+                    if ($resFb.launch_error) {
+                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_error"; exit_code = -1; stderr_snippet = (Truncate-Snippet $resFb.launch_error 300); text = $null }
+                    } elseif ($resFb.timed_out) {
+                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_timeout"; exit_code = -1; stderr_snippet = "Timed out after ${ToolTimeoutSec}s"; text = $null }
+                    } elseif ($resFb.exit_code -eq 0) {
+                        $outFileFb = & $pickS2vOutput $tmpDir
+                        if ($outFileFb) {
+                            $txtFb = [System.IO.File]::ReadAllText($outFileFb.FullName, [System.Text.Encoding]::UTF8)
+                            if (-not [string]::IsNullOrWhiteSpace($txtFb)) {
+                                return [ordered]@{ ok = $true; status = "OK"; source = "Source2Viewer-CLI"; exit_code = 0; stderr_snippet = $null; text = $txtFb }
+                            }
+                        }
+                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_empty_output"; exit_code = 0; stderr_snippet = (Truncate-Snippet $resFb.stderr 300); text = $null }
+                    } else {
+                        $lastFail = [ordered]@{ ok = $false; status = "TOOL_ERROR"; source = "s2v_exit_error"; exit_code = $resFb.exit_code; stderr_snippet = (Truncate-Snippet ($resFb.stderr + " " + $resFb.stdout) 300); text = $null }
+                    }
                 }
             } finally {
+                Remove-Item -LiteralPath $tmpBin -Force -ErrorAction SilentlyContinue
                 Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
@@ -1854,13 +2473,12 @@ try {
     }
 
     # Preflight warning if resourceinfo.exe is present without gameinfo.gi
-    $needCompiledInspection = $runSet.Contains("vmdl_meta") -or $runSet.Contains("vpcf_raw_meta") -or $runSet.Contains("soundevents_index")
+    $needCompiledInspection = $runSet.Contains("vmdl_meta") -or $runSet.Contains("vpcf_raw_meta") -or $runSet.Contains("soundevents_index") -or $runSet.Contains("arena_vmat_meta") -or $runSet.Contains("panorama_hud_meta")
     if ($needCompiledInspection -and $tools.resourceinfo -and -not $tools.s2v_cli -and -not $tools.gameinfo_exists) {
         $warnings.Add("Game context invalid for resourceinfo.exe: gameinfo.gi not found at '$($tools.gameinfo_path)'.")
     }
 
     # --- 4d. vmdl_meta.json ---
-    $shortVmdls = @($filterObj.shortlist.vmdl | ForEach-Object { Normalize-AssetPath ([string]$_) } | Sort-Object -Unique)
     $vmdlExtracted = 0
     if ($runSet.Contains("vmdl_meta")) {
         $vmdlEntries = [ordered]@{}
@@ -1883,14 +2501,17 @@ try {
                 }
             } else {
                 $errEntry = [ordered]@{
-                    bounds_min        = $null
-                    bounds_max        = $null
-                    attachments       = @()
-                    sequences         = @()
-                    skins             = @()
-                    bodygroups        = @()
-                    extraction_status = $insp.status
-                    source            = $insp.source
+                    bounds_min           = $null
+                    bounds_max           = $null
+                    attachments          = @()
+                    attachments_detailed = @()
+                    sequences            = @()
+                    activities           = @()
+                    skins                = @()
+                    bodygroups           = @()
+                    materials            = @()
+                    extraction_status    = $insp.status
+                    source               = $insp.source
                 }
                 if ($null -ne $insp.exit_code) { $errEntry["exit_code"] = $insp.exit_code }
                 if ($insp.stderr_snippet) { $errEntry["stderr_snippet"] = $insp.stderr_snippet }
@@ -1907,17 +2528,17 @@ try {
         if ($vmdlGameCtxCount -gt 0) { $warnings.Add("vmdl_meta: $vmdlGameCtxCount model(s) failed due to gameinfo.gi / game context error.") }
         if ($vmdlToolErrCount -gt 0) { $warnings.Add("vmdl_meta: $vmdlToolErrCount model(s) failed with tool execution error.") }
         $caps["vmdl_meta"] = [ordered]@{
-            status = if ($vmdlExtracted -eq $shortVmdls.Count -and $shortVmdls.Count -gt 0) { "FULL" } elseif ($vmdlExtracted -gt 0) { "PARTIAL" } else { "UNAVAILABLE" }
-            method = if ($vmdlSources.Count -gt 0) { ($vmdlSources -join "+") } else { "none" }
-            notes  = "Parsed $vmdlExtracted/$($shortVmdls.Count) shortlist VMDLs (missing_in_vpk=$vmdlMissingCount, game_context_error=$vmdlGameCtxCount, tool_error=$vmdlToolErrCount)."
+            status = if ($vmdlExtracted -eq @($shortVmdls).Count -and @($shortVmdls).Count -gt 0) { "FULL" } elseif ($vmdlExtracted -gt 0) { "PARTIAL" } else { "UNAVAILABLE" }
+            method = if ($vmdlSources.Count -gt 0) { (@($vmdlSources) -join "+") } else { "none" }
+            notes  = "Parsed $vmdlExtracted/$(@($shortVmdls).Count) shortlist VMDLs (missing_in_vpk=$vmdlMissingCount, game_context_error=$vmdlGameCtxCount, tool_error=$vmdlToolErrCount)."
         }
         $vmdlPayload = [ordered]@{
-            schema_version  = "1.0.0"
-            shortlist_count = $shortVmdls.Count
+            schema_version  = "2.0.0"
+            shortlist_count = @($shortVmdls).Count
             extracted_count = $vmdlExtracted
             entries         = $vmdlEntries
         }
-        Write-Utf8NoBom (Join-Path $OutDir "vmdl_meta.json") (($vmdlPayload | ConvertTo-Json -Depth 10) + "`n")
+        Write-Utf8NoBom (Join-Path $OutDir "vmdl_meta.json") (($vmdlPayload | ConvertTo-Json -Depth 12) + "`n")
     } else {
         $existingVmdlFile = Join-Path $OutDir "vmdl_meta.json"
         if (Test-Path -LiteralPath $existingVmdlFile -PathType Leaf) {
@@ -1939,7 +2560,6 @@ try {
     }
 
     # --- 4e. vpcf_raw_meta.json ---
-    $shortVpcfs = @($filterObj.shortlist.vpcf | ForEach-Object { Normalize-AssetPath ([string]$_) } | Sort-Object -Unique)
     $vpcfExtracted = 0
     if ($runSet.Contains("vpcf_raw_meta")) {
         $vpcfEntries = [ordered]@{}
@@ -1966,12 +2586,20 @@ try {
                 }
             } else {
                 $errEntry = [ordered]@{
-                    control_points_used   = @()
-                    children              = @()
-                    rerl_deps             = @()
-                    infinite_emitter_hint = $null
-                    extraction_status     = $insp.status
-                    source                = $insp.source
+                    control_points_used    = @()
+                    control_point_configs  = @()
+                    control_point_bindings = [ordered]@{}
+                    emitters               = @()
+                    lifetimes              = [ordered]@{ min = $null; max = $null; constant = $null }
+                    children               = @()
+                    children_detailed      = @()
+                    renderers              = @()
+                    emits_deferred_light   = $false
+                    max_particles          = $null
+                    rerl_deps              = @()
+                    infinite_emitter_hint  = $null
+                    extraction_status      = $insp.status
+                    source                 = $insp.source
                 }
                 if ($null -ne $insp.exit_code) { $errEntry["exit_code"] = $insp.exit_code }
                 if ($insp.stderr_snippet) { $errEntry["stderr_snippet"] = $insp.stderr_snippet }
@@ -1989,17 +2617,17 @@ try {
         if ($vpcfToolErrCount -gt 0) { $warnings.Add("vpcf_raw_meta: $vpcfToolErrCount particle(s) failed with tool execution error.") }
         if ($vpcfRerlOnlyCount -gt 0) { $warnings.Add("vpcf_raw_meta: $vpcfRerlOnlyCount particle(s) returned RERL dependencies only without DATA/CP fields (PARSED_RERL_ONLY).") }
         $caps["vpcf_raw_meta"] = [ordered]@{
-            status = if ($vpcfExtracted -eq $shortVpcfs.Count -and $shortVpcfs.Count -gt 0) { "FULL" } elseif ($vpcfExtracted -gt 0 -or $vpcfRerlOnlyCount -gt 0) { "PARTIAL" } else { "UNAVAILABLE" }
-            method = if ($vpcfSources.Count -gt 0) { ($vpcfSources -join "+") } else { "none" }
-            notes  = "Parsed $vpcfExtracted/$($shortVpcfs.Count) shortlist VPCFs (rerl_only=$vpcfRerlOnlyCount, missing_in_vpk=$vpcfMissingCount, game_context_error=$vpcfGameCtxCount, tool_error=$vpcfToolErrCount). infinite_emitter_hint is a static heuristic only."
+            status = if ($vpcfExtracted -eq @($shortVpcfs).Count -and @($shortVpcfs).Count -gt 0) { "FULL" } elseif ($vpcfExtracted -gt 0 -or $vpcfRerlOnlyCount -gt 0) { "PARTIAL" } else { "UNAVAILABLE" }
+            method = if ($vpcfSources.Count -gt 0) { (@($vpcfSources) -join "+") } else { "none" }
+            notes  = "Parsed $vpcfExtracted/$(@($shortVpcfs).Count) shortlist VPCFs (rerl_only=$vpcfRerlOnlyCount, missing_in_vpk=$vpcfMissingCount, game_context_error=$vpcfGameCtxCount, tool_error=$vpcfToolErrCount). infinite_emitter_hint is a static heuristic only."
         }
         $vpcfPayload = [ordered]@{
-            schema_version  = "1.0.0"
-            shortlist_count = $shortVpcfs.Count
+            schema_version  = "2.0.0"
+            shortlist_count = @($shortVpcfs).Count
             extracted_count = $vpcfExtracted
             entries         = $vpcfEntries
         }
-        Write-Utf8NoBom (Join-Path $OutDir "vpcf_raw_meta.json") (($vpcfPayload | ConvertTo-Json -Depth 10) + "`n")
+        Write-Utf8NoBom (Join-Path $OutDir "vpcf_raw_meta.json") (($vpcfPayload | ConvertTo-Json -Depth 12) + "`n")
     } else {
         $existingVpcfFile = Join-Path $OutDir "vpcf_raw_meta.json"
         if (Test-Path -LiteralPath $existingVpcfFile -PathType Leaf) {
@@ -2021,7 +2649,6 @@ try {
     }
 
     # --- 4f. soundevents_index.json ---
-    $shortSnd = @($filterObj.shortlist.vsndevts | ForEach-Object { Normalize-AssetPath ([string]$_) } | Sort-Object -Unique)
     $sndExtractedFiles = 0
     $sndEventCount = 0
     if ($runSet.Contains("soundevents_index")) {
@@ -2083,13 +2710,13 @@ try {
         foreach ($ek in ($sndIndex.Keys | Sort-Object)) { $sortedSnd[$ek] = $sndIndex[$ek] }
         $sndEventCount = $sortedSnd.Count
         $caps["soundevents_index"] = [ordered]@{
-            status = if ($sndExtractedFiles -eq $shortSnd.Count -and $shortSnd.Count -gt 0) { "FULL" } elseif ($sndExtractedFiles -gt 0) { "PARTIAL" } else { "UNAVAILABLE" }
-            method = if ($sndSources.Count -gt 0) { ($sndSources -join "+") } else { "none" }
-            notes  = "Parsed $sndEventCount events from $sndExtractedFiles/$($shortSnd.Count) shortlist .vsndevts files (zero_event=$sndZeroEvtCount, missing_in_vpk=$sndMissingCount, game_context_error=$sndGameCtxCount, tool_error=$sndToolErrCount). is_loop_hint is a heuristic only."
+            status = if ($sndExtractedFiles -eq @($shortSnd).Count -and @($shortSnd).Count -gt 0) { "FULL" } elseif ($sndExtractedFiles -gt 0) { "PARTIAL" } else { "UNAVAILABLE" }
+            method = if ($sndSources.Count -gt 0) { (@($sndSources) -join "+") } else { "none" }
+            notes  = "Parsed $sndEventCount events from $sndExtractedFiles/$(@($shortSnd).Count) shortlist .vsndevts files (zero_event=$sndZeroEvtCount, missing_in_vpk=$sndMissingCount, game_context_error=$sndGameCtxCount, tool_error=$sndToolErrCount). is_loop_hint is a heuristic only."
         }
         $sndPayload = [ordered]@{
             schema_version        = "1.0.0"
-            shortlist_files_count = $shortSnd.Count
+            shortlist_files_count = @($shortSnd).Count
             extracted_files_count = $sndExtractedFiles
             event_count           = $sndEventCount
             file_statuses         = $sndFileStatuses
@@ -2118,6 +2745,191 @@ try {
         }
     }
 
+    # --- 4f2. arena_vmat_meta.json ---
+    $vmatExtracted = 0
+    if ($runSet.Contains("arena_vmat_meta")) {
+        $vmatEntries = [ordered]@{}
+        $vmatSources = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        $vmatMissingCount = 0
+        $vmatGameCtxCount = 0
+        $vmatToolErrCount = 0
+        $vmatRerlOnlyCount = 0
+        foreach ($vm in $shortVmat) {
+            $insp = Inspect-CompiledResource $vm
+            if ($insp.ok) {
+                $parsed = Parse-VmatText -Text $insp.text -SourceTag $insp.source
+                $vmatEntries[$vm] = $parsed
+                [void]$vmatSources.Add($insp.source)
+                if ($parsed.extraction_status -eq "PARSED") {
+                    $vmatExtracted++
+                } elseif ($parsed.extraction_status -eq "PARSED_RERL_ONLY") {
+                    $vmatRerlOnlyCount++
+                    $errorBreakdown.parsed_rerl_only++
+                } elseif ($parsed.extraction_status -eq "PARTIAL_EMPTY") {
+                    $errorBreakdown.partial_empty++
+                } elseif ($parsed.extraction_status -eq "PARSE_FAILED") {
+                    $errorBreakdown.parse_failed++
+                }
+            } else {
+                $errEntry = [ordered]@{
+                    shader            = $null
+                    flags             = @()
+                    texture_slots     = [ordered]@{}
+                    scalar_params     = [ordered]@{}
+                    tint_hint         = $null
+                    extraction_status = $insp.status
+                    source            = $insp.source
+                }
+                if ($null -ne $insp.exit_code) { $errEntry["exit_code"] = $insp.exit_code }
+                if ($insp.stderr_snippet) { $errEntry["stderr_snippet"] = $insp.stderr_snippet }
+                $vmatEntries[$vm] = $errEntry
+                switch ($insp.status) {
+                    "MISSING_IN_VPK"     { $vmatMissingCount++; $errorBreakdown.missing_in_vpk++; $missingInVpk.vmat.Add($vm) }
+                    "GAME_CONTEXT_ERROR" { $vmatGameCtxCount++; $errorBreakdown.game_context_error++; Record-StderrSample $vm $insp.source $insp.exit_code $insp.stderr_snippet }
+                    "TOOL_ERROR"         { $vmatToolErrCount++; $errorBreakdown.tool_error++; Record-StderrSample $vm $insp.source $insp.exit_code $insp.stderr_snippet }
+                    default              { $errorBreakdown.missing_tool++ }
+                }
+            }
+        }
+        if ($vmatMissingCount -gt 0) { $warnings.Add("arena_vmat_meta: $vmatMissingCount shortlist material(s) missing in pak01_dir.vpk.") }
+        if ($vmatGameCtxCount -gt 0) { $warnings.Add("arena_vmat_meta: $vmatGameCtxCount material(s) failed due to gameinfo.gi / game context error.") }
+        if ($vmatToolErrCount -gt 0) { $warnings.Add("arena_vmat_meta: $vmatToolErrCount material(s) failed with tool execution error.") }
+        if ($vmatRerlOnlyCount -gt 0) { $warnings.Add("arena_vmat_meta: $vmatRerlOnlyCount material(s) returned RERL textures only without DATA fields (PARSED_RERL_ONLY).") }
+        if (@($shortVmat).Count -eq 0) {
+            $caps["arena_vmat_meta"] = [ordered]@{
+                status = "FULL"
+                method = "empty_whitelist"
+                notes  = "No shortlist.vmat configured in filter_manifest.json (0 requested)."
+            }
+        } else {
+            $caps["arena_vmat_meta"] = [ordered]@{
+                status = if ($vmatExtracted -eq @($shortVmat).Count) { "FULL" } elseif ($vmatExtracted -gt 0 -or $vmatRerlOnlyCount -gt 0) { "PARTIAL" } else { "UNAVAILABLE" }
+                method = if ($vmatSources.Count -gt 0) { (@($vmatSources) -join "+") } else { "none" }
+                notes  = "Parsed $vmatExtracted/$(@($shortVmat).Count) shortlist VMATs (rerl_only=$vmatRerlOnlyCount, missing_in_vpk=$vmatMissingCount, game_context_error=$vmatGameCtxCount, tool_error=$vmatToolErrCount)."
+            }
+        }
+        $vmatPayload = [ordered]@{
+            schema_version  = "2.0.0"
+            shortlist_count = @($shortVmat).Count
+            extracted_count = $vmatExtracted
+            entries         = $vmatEntries
+        }
+        Write-Utf8NoBom (Join-Path $OutDir "arena_vmat_meta.json") (($vmatPayload | ConvertTo-Json -Depth 10) + "`n")
+    } else {
+        $existingVmatFile = Join-Path $OutDir "arena_vmat_meta.json"
+        if (Test-Path -LiteralPath $existingVmatFile -PathType Leaf) {
+            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts") -and (Test-HasProperty $priorMeta.counts "vmat_extracted")) {
+                $vmatExtracted = [int]$priorMeta.counts.vmat_extracted
+            } else {
+                $exVmat = Get-Content -LiteralPath $existingVmatFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                $vmatExtracted = if (Test-HasProperty $exVmat "extracted_count") { [int]$exVmat.extracted_count } else { 0 }
+            }
+            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "extraction_capabilities") -and (Test-HasProperty $priorMeta.extraction_capabilities "arena_vmat_meta")) {
+                $caps["arena_vmat_meta"] = $priorMeta.extraction_capabilities.arena_vmat_meta
+            } else {
+                $caps["arena_vmat_meta"] = [ordered]@{ status = "FULL"; method = "preserved"; notes = "Preserved existing arena_vmat_meta.json untouched." }
+            }
+        } else {
+            $warnings.Add("Category 'arena_vmat_meta' was skipped but existing arena_vmat_meta.json was not found in '$OutDir'.")
+            $caps["arena_vmat_meta"] = [ordered]@{ status = "UNAVAILABLE"; method = "preserved_missing"; notes = "Skipped category; arena_vmat_meta.json not present in OutDir." }
+        }
+    }
+
+    # --- 4f3. panorama_hud_meta.json ---
+    $panoExtracted = 0
+    $panoMatchedList = @($panoramaHudMatched | Sort-Object)
+    if ($panoMatchedList.Count -gt 100) {
+        $warnings.Add("panorama_hud_meta: $($panoMatchedList.Count) files matched under panorama/layout/hud/; capped at 100 to keep catalog scoped.")
+        $panoMatchedList = @($panoMatchedList | Select-Object -First 100)
+    }
+    $panoMatchedCount = @($panoMatchedList).Count
+    if ($runSet.Contains("panorama_hud_meta")) {
+        $panoEntries = [ordered]@{}
+        $panoSources = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        $panoGameCtxCount = 0
+        $panoToolErrCount = 0
+        foreach ($pf in $panoMatchedList) {
+            $insp = Inspect-CompiledResource $pf
+            if ($insp.ok) {
+                $parsed = Parse-PanoramaXmlText -Text $insp.text -SourceTag $insp.source
+                $panoEntries[$pf] = $parsed
+                [void]$panoSources.Add($insp.source)
+                if ($parsed.extraction_status -eq "PARSED") {
+                    $panoExtracted++
+                } elseif ($parsed.extraction_status -eq "PARTIAL_EMPTY") {
+                    $errorBreakdown.partial_empty++
+                } elseif ($parsed.extraction_status -eq "PARSE_FAILED") {
+                    $errorBreakdown.parse_failed++
+                }
+            } else {
+                $errEntry = [ordered]@{
+                    root_tag          = $null
+                    panel_ids         = @()
+                    includes          = @()
+                    extraction_status = $insp.status
+                    source            = $insp.source
+                }
+                if ($null -ne $insp.exit_code) { $errEntry["exit_code"] = $insp.exit_code }
+                if ($insp.stderr_snippet) { $errEntry["stderr_snippet"] = $insp.stderr_snippet }
+                $panoEntries[$pf] = $errEntry
+                switch ($insp.status) {
+                    "GAME_CONTEXT_ERROR" { $panoGameCtxCount++; $errorBreakdown.game_context_error++; Record-StderrSample $pf $insp.source $insp.exit_code $insp.stderr_snippet }
+                    "TOOL_ERROR"         { $panoToolErrCount++; $errorBreakdown.tool_error++; Record-StderrSample $pf $insp.source $insp.exit_code $insp.stderr_snippet }
+                    default              { $errorBreakdown.missing_tool++ }
+                }
+            }
+        }
+        if ($panoGameCtxCount -gt 0) { $warnings.Add("panorama_hud_meta: $panoGameCtxCount layout(s) failed due to gameinfo.gi / game context error.") }
+        if ($panoToolErrCount -gt 0) { $warnings.Add("panorama_hud_meta: $panoToolErrCount layout(s) failed with tool execution error.") }
+        if (@($panoFilters).Count -eq 0) {
+            $caps["panorama_hud_meta"] = [ordered]@{
+                status = "FULL"
+                method = "empty_whitelist"
+                notes  = "No panorama_hud_filters configured in filter_manifest.json (0 requested)."
+            }
+        } elseif ($panoMatchedCount -eq 0) {
+            $caps["panorama_hud_meta"] = [ordered]@{
+                status = "FULL"
+                method = $vpkReaderUsed
+                notes  = "Scanned panorama/layout/hud/ with $(@($panoFilters).Count) filter(s); 0 files matched."
+            }
+        } else {
+            $caps["panorama_hud_meta"] = [ordered]@{
+                status = if ($panoExtracted -eq $panoMatchedCount) { "FULL" } elseif ($panoExtracted -gt 0) { "PARTIAL" } else { "UNAVAILABLE" }
+                method = if ($panoSources.Count -gt 0) { (@($panoSources) -join "+") } else { "none" }
+                notes  = "Parsed structural JSON summary of $panoExtracted/$panoMatchedCount matched panorama/layout/hud/*.vxml files (no raw Valve XML written)."
+            }
+        }
+        $panoPayload = [ordered]@{
+            schema_version      = "2.0.0"
+            filter_count        = @($panoFilters).Count
+            matched_files_count = $panoMatchedCount
+            extracted_count     = $panoExtracted
+            entries             = $panoEntries
+        }
+        Write-Utf8NoBom (Join-Path $OutDir "panorama_hud_meta.json") (($panoPayload | ConvertTo-Json -Depth 10) + "`n")
+    } else {
+        $existingPanoFile = Join-Path $OutDir "panorama_hud_meta.json"
+        if (Test-Path -LiteralPath $existingPanoFile -PathType Leaf) {
+            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "counts")) {
+                $panoMatchedCount = if (Test-HasProperty $priorMeta.counts "panorama_hud_matched") { [int]$priorMeta.counts.panorama_hud_matched } else { 0 }
+                $panoExtracted = if (Test-HasProperty $priorMeta.counts "panorama_hud_extracted") { [int]$priorMeta.counts.panorama_hud_extracted } else { 0 }
+            } else {
+                $exPano = Get-Content -LiteralPath $existingPanoFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                $panoMatchedCount = if (Test-HasProperty $exPano "matched_files_count") { [int]$exPano.matched_files_count } else { 0 }
+                $panoExtracted = if (Test-HasProperty $exPano "extracted_count") { [int]$exPano.extracted_count } else { 0 }
+            }
+            if ($null -ne $priorMeta -and (Test-HasProperty $priorMeta "extraction_capabilities") -and (Test-HasProperty $priorMeta.extraction_capabilities "panorama_hud_meta")) {
+                $caps["panorama_hud_meta"] = $priorMeta.extraction_capabilities.panorama_hud_meta
+            } else {
+                $caps["panorama_hud_meta"] = [ordered]@{ status = "FULL"; method = "preserved"; notes = "Preserved existing panorama_hud_meta.json untouched." }
+            }
+        } else {
+            $warnings.Add("Category 'panorama_hud_meta' was skipped but existing panorama_hud_meta.json was not found in '$OutDir'.")
+            $caps["panorama_hud_meta"] = [ordered]@{ status = "UNAVAILABLE"; method = "preserved_missing"; notes = "Skipped category; panorama_hud_meta.json not present in OutDir." }
+        }
+    }
+
     # --- 4g. export_meta.json ---
     foreach ($inote in $invalidationNotes) { $warnings.Add($inote) }
     foreach ($cat in $AllCategories) {
@@ -2130,7 +2942,7 @@ try {
     }
     $primaryTool = if ($tools.s2v_cli) { "Source2Viewer-CLI" } elseif ($tools.resourceinfo) { "resourceinfo.exe" } elseif ($vpkReaderUsed -ne "none") { $vpkReaderUsed } else { "text_only" }
     $metaPayload = [ordered]@{
-        schema_version          = "1.0.0"
+        schema_version          = "2.0.0"
         patch_version           = $steamInfo.patch_version
         client_version          = $steamInfo.client_version
         server_version          = $steamInfo.server_version
@@ -2153,13 +2965,18 @@ try {
             vpk_vmdl               = $vpkVmdlCount
             vpk_vpcf               = $vpkVpcfCount
             vpk_vsndevts           = $vpkVsndCount
-            vmdl_shortlist         = $shortVmdls.Count
+            vmdl_shortlist         = @($shortVmdls).Count
             vmdl_extracted         = $vmdlExtracted
-            vpcf_shortlist         = $shortVpcfs.Count
+            vpcf_shortlist         = @($shortVpcfs).Count
             vpcf_extracted         = $vpcfExtracted
-            soundevents_shortlist  = $shortSnd.Count
+            soundevents_shortlist  = @($shortSnd).Count
             soundevents_files_read = $sndExtractedFiles
             soundevents_events     = $sndEventCount
+            vmat_shortlist         = @($shortVmat).Count
+            vmat_extracted         = $vmatExtracted
+            panorama_hud_filters   = @($panoFilters).Count
+            panorama_hud_matched   = $panoMatchedCount
+            panorama_hud_extracted = $panoExtracted
             items_subset           = $itemsCount
             portraits_base         = $portraitsCount
         }
@@ -2169,12 +2986,13 @@ try {
             vmdl     = @($missingInVpk.vmdl.ToArray())
             vpcf     = @($missingInVpk.vpcf.ToArray())
             vsndevts = @($missingInVpk.vsndevts.ToArray())
+            vmat     = @($missingInVpk.vmat.ToArray())
         }
         stderr_samples          = @($stderrSamples.ToArray())
         sanitizer_passed        = $true
         warnings                = @($warnings.ToArray())
     }
-    Write-Utf8NoBom (Join-Path $OutDir "export_meta.json") (($metaPayload | ConvertTo-Json -Depth 10) + "`n")
+    Write-Utf8NoBom (Join-Path $OutDir "export_meta.json") (($metaPayload | ConvertTo-Json -Depth 12) + "`n")
 } finally {
     if (Test-Path -LiteralPath $stageDir) {
         Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -2188,8 +3006,8 @@ Assert-OutputSanitized -TargetDir $OutDir
 
 Write-Output "OK: Exported scoped Dota 2 catalog metadata -> $OutDir"
 Write-Output "  patch=$($steamInfo.patch_version) client=$($steamInfo.client_version) server=$($steamInfo.server_version) primary_tool=$primaryTool"
-Write-Output "  categories_run=$($categoriesRun -join ',') preserved=$(if ($categoriesPreserved.Count -gt 0) { $categoriesPreserved -join ',' } else { 'none' })"
-Write-Output "  vpk_paths=$vpkPathsTotal vmdl=$vmdlExtracted/$($shortVmdls.Count) vpcf=$vpcfExtracted/$($shortVpcfs.Count) soundevents=$sndEventCount ($sndExtractedFiles/$($shortSnd.Count) files) items=$itemsCount portraits=$portraitsCount"
+Write-Output "  categories_run=$($categoriesRun -join ',') preserved=$(if (@($categoriesPreserved).Count -gt 0) { $categoriesPreserved -join ',' } else { 'none' })"
+Write-Output "  vpk_paths=$vpkPathsTotal vmdl=$vmdlExtracted/$(@($shortVmdls).Count) vpcf=$vpcfExtracted/$(@($shortVpcfs).Count) soundevents=$sndEventCount ($sndExtractedFiles/$(@($shortSnd).Count) files) vmat=$vmatExtracted/$(@($shortVmat).Count) pano_hud=$panoExtracted/$panoMatchedCount items=$itemsCount portraits=$portraitsCount"
 Write-Output "  errors: missing_tool=$($errorBreakdown.missing_tool) missing_in_vpk=$($errorBreakdown.missing_in_vpk) game_context=$($errorBreakdown.game_context_error) tool_err=$($errorBreakdown.tool_error) parse_failed=$($errorBreakdown.parse_failed) partial_empty=$($errorBreakdown.partial_empty) rerl_only=$($errorBreakdown.parsed_rerl_only)"
 Write-Output "  sanitizer=PASS"
 exit 0
