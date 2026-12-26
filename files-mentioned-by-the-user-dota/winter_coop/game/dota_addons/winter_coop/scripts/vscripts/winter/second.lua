@@ -83,6 +83,48 @@ function Y.init(mode)
      return false
     end
    end
+   if X.valid(a) then
+    local okG,G=pcall(require,"winter.gifts")
+    local m=okG and G and G.mods and G.mods[e.issuer_player_id_const]
+    if m and m.kind=="lich" and m.on and m.on[4]==1 and X.live(m.h) then
+     local okR,R=pcall(require,"winter.roster")
+     local lichMod=okR and R and R.modules and R.modules.lich
+     if lichMod and lichMod.canAffordAbility then
+      local canAfford,cost=lichMod.canAffordAbility(m.h,a,e.issuer_player_id_const)
+      if not canAfford then
+       local pl=PlayerResource and PlayerResource.GetPlayer and PlayerResource:GetPlayer(e.issuer_player_id_const)
+       if pl and CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer then
+        CustomGameEventManager:Send_ServerToPlayer(pl,"wc_ui_feedback",{ok=0,reason="not_enough_vital_mana",cost=cost or 0,text="Недостаточно жизненной маны"})
+       end
+       return false
+      end
+     end
+    end
+   end
+  end
+  if (e.issuer_player_id_const or -1)>=0 and (
+   e.order_type==DOTA_UNIT_ORDER_CAST_POSITION or
+   e.order_type==DOTA_UNIT_ORDER_CAST_TARGET_TREE
+  ) then
+   local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
+   if X.valid(a) then
+    local okG,G=pcall(require,"winter.gifts")
+    local m=okG and G and G.mods and G.mods[e.issuer_player_id_const]
+    if m and m.kind=="lich" and m.on and m.on[4]==1 and X.live(m.h) then
+     local okR,R=pcall(require,"winter.roster")
+     local lichMod=okR and R and R.modules and R.modules.lich
+     if lichMod and lichMod.canAffordAbility then
+      local canAfford,cost=lichMod.canAffordAbility(m.h,a,e.issuer_player_id_const)
+      if not canAfford then
+       local pl=PlayerResource and PlayerResource.GetPlayer and PlayerResource:GetPlayer(e.issuer_player_id_const)
+       if pl and CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer then
+        CustomGameEventManager:Send_ServerToPlayer(pl,"wc_ui_feedback",{ok=0,reason="not_enough_vital_mana",cost=cost or 0,text="Недостаточно жизненной маны"})
+       end
+       return false
+      end
+     end
+    end
+   end
   end
   if e.order_type==DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION then
    for _,idx in pairs(e.units or {}) do

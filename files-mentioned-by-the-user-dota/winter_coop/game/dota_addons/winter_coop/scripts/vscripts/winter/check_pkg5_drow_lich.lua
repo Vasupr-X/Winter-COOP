@@ -985,15 +985,13 @@ local function runSuite()
   assert(activeFxCount() == 0, "Flight must NOT stack duplicate particles while TrackingProjectile carries visual")
   -- Advance until Lich arrives and orbits foe1
   advance(0.50, 0.03, { lich })
-  assert(lich.wcOrbit.arrived ~= nil and activeFxCount() >= 5, "Native Lich orbital FX must spawn after arrival")
-  local sawFrostboundModel, sawFrostboundRing, sawGlow, sawTrail = false, false, false, false
+  assert(lich.wcOrbit.arrived ~= nil and activeFxCount() >= 2, "Composite native Chain Frost orbital FX must spawn after arrival")
+  local sawCompositeOrb, sawTargetMarker = false, false
   for _, c in ipairs(particles.created) do
-   if c.path:find("lich_chain_frost_frostbound_marker_model", 1, true) then sawFrostboundModel = true end
-   if c.path:find("lich_chain_frost_frostbound_marker_ring", 1, true) then sawFrostboundRing = true end
-   if c.path:find("lich_ambient_ball_glow", 1, true) then sawGlow = true end
-   if c.path:find("lich_chain_frost_trail", 1, true) then sawTrail = true end
+   if c.path == "particles/units/heroes/hero_lich/lich_chain_frost.vpcf" then sawCompositeOrb = true end
+   if c.path == "particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker.vpcf" then sawTargetMarker = true end
   end
-  assert(sawFrostboundModel and sawFrostboundRing and sawGlow and sawTrail, "Expected native Frostbound/glow/trail Lich particles")
+  assert(sawCompositeOrb and sawTargetMarker, "Expected composite lich_chain_frost.vpcf and lich_chain_frost_frostbound_marker.vpcf")
   local p1 = makeVec(lich.pos.x, lich.pos.y, 0)
   advance(0.24, 0.03, { lich })
   local p2 = makeVec(lich.pos.x, lich.pos.y, 0)
@@ -1012,7 +1010,7 @@ local function runSuite()
   assert(#projectiles == 2, "Jump must launch exactly 1 new native TrackingProjectile")
   -- Interrupt cleanly removes modifiers, FX, NoDraw, sound, wardrobe, abilities, unstuck
   advance(0.45, 0.03, { lich })
-  assert(activeFxCount() >= 5, "Second orbit must spawn native FX on arrival")
+  assert(activeFxCount() >= 2, "Second orbit must spawn composite native Chain Frost FX on arrival")
   lich._hmc:OnHorizontalMotionInterrupted()
   assert(lich.wcOrbit == nil and not lich:HasModifier("modifier_wc_lich_orbit") and not lich:HasModifier("modifier_wc_orbit"),
    "Interrupt must tear down Lich orbit state and modifiers")
@@ -1070,7 +1068,7 @@ local function runSuite()
 
   assert(I.getBaseManaCost(q) == 120, "Must read AbilityManaCost via GetLevelSpecialValueFor when GetManaCost==0")
   assert(I.getBaseManaCost(w) == 100, "Must parse KV AbilityManaCost string when GetManaCost==0")
-  assert(I.getBaseManaCost(e) == 70, "Must fall back to Lich base mana table for level 3 sinister gaze")
+  assert(I.getBaseManaCost(e) == 25, "Must fall back to Valve KV Lich base mana table (25) for sinister gaze")
   assert(I.getBaseManaCost(jump) == 0, "wc_jump must always return 0 base mana cost")
 
   local costs1000 = I.computeAbilityCosts(lich, 0)
@@ -1080,17 +1078,17 @@ local function runSuite()
   assert(costs1000[5].name == "wc_jump" and costs1000[5].cost == 0)
   assert(costs1000[6].name == "item_dagon" and costs1000[6].isItem == 1 and costs1000[6].cost == 120)
 
-  -- Dynamic HP scaling at 50 HP (items cap at hp - 1 = 49!)
+  -- MAX Vital Mana scaling at 50/1000 HP: cost stays 15% of MAX (150), affordable=0!
   lich:SetHealth(50)
   local costs50 = I.computeAbilityCosts(lich, 0)
-  assert(costs50[1].cost == 8, "At 50 HP, 15% ceil cost = 50 - floor(42.5) = 8, got " .. tostring(costs50[1].cost))
-  assert(costs50[6].cost == 49, "At 50 HP, 120-mana item must clamp to hp - 1 = 49, got " .. tostring(costs50[6].cost))
+  assert(costs50[1].cost == 150 and costs50[1].affordable == 0, "At 50/1000 HP, MAX-based 15% cost = 150 and unaffordable, got " .. tostring(costs50[1].cost))
+  assert(costs50[6].cost == 120 and costs50[6].affordable == 0, "At 50/1000 HP, 120-mana item stays 120 and unaffordable, got " .. tostring(costs50[6].cost))
 
   -- Second Wind free flag sets cost = 0, free = 1 on active spells ONLY (items stay charged per gifts.lua:102)
   secondWindReady = true
   local costsFree = I.computeAbilityCosts(lich, 0)
-  assert(costsFree[1].cost == 0 and costsFree[1].free == 1, "Second Wind must zero spell cost and set free=1")
-  assert(costsFree[6].cost == 49 and costsFree[6].free == 0, "Second Wind must NOT mark items free (clamped to hp-1=49 at 50 HP)")
+  assert(costsFree[1].cost == 0 and costsFree[1].free == 1 and costsFree[1].affordable == 1, "Second Wind must zero spell cost and set free=1, affordable=1")
+  assert(costsFree[6].cost == 120 and costsFree[6].free == 0 and costsFree[6].affordable == 0, "Second Wind must NOT mark items free")
 
   -- M5 regression: hidden swapped abilities, wc_exit, and passives must NEVER leak into computeAbilityCosts
   local hiddenNova = makeAbility("lich_frost_nova", { caster = lich, level = 2, hidden = true, svMana = 120 })
@@ -1123,7 +1121,7 @@ local function runSuite()
   assert(commonGiftsState[0] and commonGiftsState[0].nextFree == now + 60, "Commons.spent must start 60s cooldown")
   assert(#hudSyncCalls == 2 and hudSyncCalls[2] == 0, "Free Second Wind cast must refresh HUD immediately")
   I.cast(ml, { unit = lich, ability = q }, lich, ml.on)
-  assert(lich:GetHealth() == 748, "Next spell cast after Second Wind consumed must deduct 15% HP (880 -> 748), got " .. tostring(lich:GetHealth()))
+  assert(lich:GetHealth() == 730, "Next spell cast after Second Wind consumed must deduct 15% MAX HP (880 - 150 = 730), got " .. tostring(lich:GetHealth()))
   secondWindReady = false
 
   -- I.cast MUST deduct HP even when GetManaCost() returns 0 under 100% reduction!

@@ -9,7 +9,7 @@ return {
  mark={gap={.8,1.5},life={2,3},max=3,crit=400,dps=60},
  drink={weights={35,25,15,25},restore=.25,regen=.005,time=30,pull=175,speed=560},
  lich={cost=.15,leech=.12}, son={respawn=70,reaction=.45},
- silence={cd=9,localTime=1.5},air={time=16,spacing=270,fallTime=0.85,stagger=0.22,skyHeight=1050,skyDrift=240,bombScale=2.2},
+ silence={cd=9,localTime=1.5},air={time=16,spacing=270,fallTime=0.85,stagger=0.22,skyHeight=650,skyDrift=240,bombScale=2.2},
  lab=true, recoil=1,
  beam={life=4.5,damage=.05,width=72,mergeBand=72,overlap=.40,maxMergeAngleDeg=18,minOriginSpacing=46,maxRaysPerOrigin=3,originClusterRadius=68,minFanAngleDeg=24,wallHalfWidth=55,blockSpacing=56,maxActiveWalls=12}
 }

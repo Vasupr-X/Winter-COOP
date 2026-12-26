@@ -715,7 +715,7 @@ function M.init(tt)
    if not st then return false, "Сначала запустите boss_enigma" end
    local ok, groups = ExtraBosses.enigma.tryEidolonMerge(tt.encounters, st)
    if not ok then
-    return false, "Недостаточно эйдолонов для слияния (нужно 3 ниже макс. уровня)"
+    return false, "Недостаточно эйдолонов для слияния (нужно >= 5 пар, минимум 10 эйдолонов ниже макс. уровня)"
    end
    return true, "Enigma слила групп эйдолонов: " .. tostring(groups or 1)
   end,
