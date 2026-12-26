@@ -329,38 +329,84 @@ function Seed-ProvenanceRepo([string]$Dir, [string]$Profile = "enlarged_9000") {
     }
 }
 
-function Write-SyntheticCompilerStub([string]$Dir, [switch]$FailMode) {
+function Seed-FakeDotaRoot([string]$DotaDir) {
+    $gameDota = Join-Path $DotaDir "game\dota"
+    New-Item -ItemType Directory -Path $gameDota -Force | Out-Null
+    Write-Utf8 (Join-Path $gameDota "gameinfo.gi") "`"GameInfo`"`n{`n    game `"Dota 2`"`n}`n"
+    New-Item -ItemType Directory -Path (Join-Path $DotaDir "game\dota_addons") -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $DotaDir "content\dota_addons") -Force | Out-Null
+}
+
+function Write-SyntheticCompilerStub([string]$Dir, [switch]$FailMode, [string]$CallLogPath = "") {
     $stubPs = Join-Path $Dir "stub_compiler.ps1"
     $stubCmd = Join-Path $Dir "stub_compiler.cmd"
+    $logLine = if ([string]::IsNullOrWhiteSpace($CallLogPath)) { "" } else {
+        "[System.IO.File]::AppendAllText('$($CallLogPath.Replace("'", "''"))', (`$args -join ' ') + `"`n`", (New-Object System.Text.UTF8Encoding(`$false)))`r`n"
+    }
     if ($FailMode) {
-        Write-Utf8 $stubPs "Write-Output '[STUB] Forced compile failure'`nexit 2`n"
+        Write-Utf8 $stubPs ($logLine + "Write-Output '[STUB] Forced compile failure'`nexit 2`n")
     } else {
-        Write-Utf8 $stubPs @'
+        Write-Utf8 $stubPs ($logLine + @'
+$gameDir = ""
+$addonName = ""
 $inPath = ""
+$hasF = $false
+$hasNoAssetBuild = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
-    if ($args[$i] -eq "-i" -and ($i + 1) -lt $args.Count) { $inPath = [string]$args[$i + 1] }
+    $tok = [string]$args[$i]
+    if ($tok -eq "-game" -and ($i + 1) -lt $args.Count) { $gameDir = [string]$args[$i + 1]; $i++ }
+    elseif ($tok -eq "-addon" -and ($i + 1) -lt $args.Count) { $addonName = [string]$args[$i + 1]; $i++ }
+    elseif ($tok -eq "-i" -and ($i + 1) -lt $args.Count) { $inPath = [string]$args[$i + 1]; $i++ }
+    elseif ($tok -eq "-f") { $hasF = $true }
+    elseif ($tok -eq "-noassetbuild") { $hasNoAssetBuild = $true }
 }
-$root = (Get-Location).Path
-$game = Join-Path $root "files-mentioned-by-the-user-dota\winter_coop\game\dota_addons\winter_coop"
+if ([string]::IsNullOrWhiteSpace($gameDir) -or -not (Test-Path -LiteralPath (Join-Path $gameDir "gameinfo.gi") -PathType Leaf)) {
+    [Console]::Error.WriteLine("FATAL ERROR: Application unable to load gameinfo.gi")
+    exit 1
+}
+if ([string]::IsNullOrWhiteSpace($addonName) -or $addonName -ieq "winter_coop" -or $addonName -cnotmatch '^wc_build_[0-9a-f]{12}$') {
+    [Console]::Error.WriteLine("STUB ERROR: -addon must be isolated wc_build_<12hex>, got '$addonName'")
+    exit 4
+}
+if (-not $hasF) {
+    [Console]::Error.WriteLine("STUB ERROR: missing -f flag")
+    exit 5
+}
+if ([string]::IsNullOrWhiteSpace($inPath) -or -not (Test-Path -LiteralPath $inPath -PathType Leaf)) {
+    [Console]::Error.WriteLine("STUB ERROR: missing input '$inPath'")
+    exit 6
+}
+$dotaRoot = Split-Path -Path (Split-Path -Path $gameDir -Parent) -Parent
+$expectedContentPrefix = (Join-Path $dotaRoot "content\dota_addons\$addonName\")
+if (-not [System.IO.Path]::GetFullPath($inPath).StartsWith([System.IO.Path]::GetFullPath($expectedContentPrefix), [System.StringComparison]::OrdinalIgnoreCase)) {
+    [Console]::Error.WriteLine("STUB ERROR: input '$inPath' not under scratch content '$expectedContentPrefix'")
+    exit 7
+}
+$scratchGame = Join-Path $dotaRoot "game\dota_addons\$addonName"
 $leaf = [System.IO.Path]::GetFileName($inPath).ToLowerInvariant()
 function Put([string]$rel, [string]$val) {
-    $p = Join-Path $game $rel
+    $p = Join-Path $scratchGame $rel
     $d = Split-Path -Parent $p
     if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
     [System.IO.File]::WriteAllText($p, $val, (New-Object System.Text.UTF8Encoding($false)))
 }
 switch ($leaf) {
-    "winter_coliseum.vmap" { Put "maps\winter_coliseum.vpk" "COMPILED_VPK_V2_9000" }
+    "winter_coliseum.vmap" {
+        if (-not $hasNoAssetBuild) { [Console]::Error.WriteLine("STUB ERROR: vmap missing -noassetbuild"); exit 8 }
+        if (-not (Test-Path -LiteralPath (Join-Path $scratchGame "materials\wc_frost\court.vmat_c") -PathType Leaf)) {
+            [Console]::Error.WriteLine("STUB ERROR: court.vmat_c must be compiled BEFORE winter_coliseum.vmap")
+            exit 9
+        }
+        Put "maps\winter_coliseum.vpk" "COMPILED_VPK_V2_9000"
+    }
     "court.vmat" {
+        if ($hasNoAssetBuild) { [Console]::Error.WriteLine("STUB ERROR: court.vmat must not pass -noassetbuild"); exit 10 }
         Put "materials\wc_frost\court.vmat_c" "COMPILED_COURT_VMAT_V2"
-        $old = Join-Path $game "materials\wc_frost\court_tga_00000000.vtex_c"
-        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
         Put "materials\wc_frost\court_tga_11223344.vtex_c" "COMPILED_COURT_VTEX_V2"
     }
     "winter_coliseum.vmat" {
+        if ($hasNoAssetBuild) { [Console]::Error.WriteLine("STUB ERROR: overview vmat must not pass -noassetbuild"); exit 11 }
         Put "materials\overviews\winter_coliseum.vmat_c" "COMPILED_OV_VMAT_V2"
-        $old = Join-Path $game "materials\overviews\winter_coliseum_tga_00000001.vtex_c"
-        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
         Put "materials\overviews\winter_coliseum_tga_55667788.vtex_c" "COMPILED_OV_VTEX_V2"
     }
     "custom_ui_manifest.xml" { Put "panorama\layout\custom_game\custom_ui_manifest.vxml_c" "COMPILED_MANIFEST_VXML_V2" }
@@ -370,7 +416,7 @@ switch ($leaf) {
     default { Write-Error "Unexpected input: $inPath"; exit 3 }
 }
 exit 0
-'@
+'@)
     }
     Write-Utf8 $stubCmd "@echo off`r`npowershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$stubPs`" %*`r`nexit /b %ERRORLEVEL%`r`n"
     return $stubCmd
@@ -650,16 +696,17 @@ try {
     $provRepo = Join-Path $tmpRoot "prov_repo"
     $provDota = Join-Path $tmpRoot "prov_dota"
     $provBackup = Join-Path $tmpRoot "prov_backups"
-    New-Item -ItemType Directory -Path (Join-Path $provDota "game") -Force | Out-Null
+    Seed-FakeDotaRoot $provDota
     New-Item -ItemType Directory -Path $provBackup -Force | Out-Null
     $provInfo = Seed-ProvenanceRepo $provRepo "enlarged_9000"
     $stubDir = Join-Path $tmpRoot "stub_tools"
     $okCompiler = Write-SyntheticCompilerStub $stubDir
     $failCompiler = Write-SyntheticCompilerStub (Join-Path $tmpRoot "stub_fail") -FailMode
 
-    # Build real valid provenance manifest via build_local_artifacts.ps1 (array syntax via -Command)
-    $rb = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$provRepo' -GeometryProfile 'enlarged_9000' -CompileTargets @('map','panorama') -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    # Build real valid provenance manifest via build_local_artifacts.ps1 (using default CompileTargets via -File!)
+    $rb = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $provRepo, "-DotaRoot", $provDota,
+        "-GeometryProfile", "enlarged_9000", "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
     $manifestExists = Test-Path -LiteralPath $provInfo.manifest_file -PathType Leaf
     $manifestObj = if ($manifestExists) { Get-Content -LiteralPath $provInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
 
@@ -856,27 +903,32 @@ try {
         "proto10_25_tile_vmap_fails_enlarged_9000" `
         "geom25As9000=$($g10fail.exit_code), geom25As6000=$($g10ok.exit_code), noSnowBack=$($g10nosnow.exit_code), guard2Exit=$($p10g2.exit_code)"
 
-    # Test P11: Compilation failure aborts cleanly, deletes stale manifest, ZERO partial install!
+    # Test P11: Compilation failure aborts cleanly, deletes stale manifest, cleans scratch dirs, ZERO partial install!
     $repoFail = Join-Path $tmpRoot "repo_fail"
     $dotaFail = Join-Path $tmpRoot "dota_fail"
     $backupFail = Join-Path $tmpRoot "backup_fail"
+    Seed-FakeDotaRoot $dotaFail
     New-Item -ItemType Directory -Path (Join-Path $dotaFail "game\dota_addons\winter_coop\maps") -Force | Out-Null
     Write-Utf8 (Join-Path $dotaFail "game\dota_addons\winter_coop\maps\winter_coliseum.vpk") "LIVE_UNTOUCHED_V0"
     $infoFail = Seed-ProvenanceRepo $repoFail "enlarged_9000"
     # Pre-seed stale manifest to confirm build_local_artifacts.ps1 removes it on failure!
     Write-Utf8 $infoFail.manifest_file '{"stale":true}'
-    $rbFail = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$repoFail' -GeometryProfile 'enlarged_9000' -CompileTargets @('map') -CompilerExe '$failCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $rbFail = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $repoFail, "-DotaRoot", $dotaFail,
+        "-GeometryProfile", "enlarged_9000", "-CompileTargets", "map",
+        "-CompilerExe", $failCompiler, "-AllowSyntheticCompilerForTest")
     $staleGone = -not (Test-Path -LiteralPath $infoFail.manifest_file)
+    $leftoverScratchFail = @(Get-ChildItem -LiteralPath (Join-Path $dotaFail "game\dota_addons") -Directory -Filter "wc_build_*" -ErrorAction SilentlyContinue).Count +
+                           @(Get-ChildItem -LiteralPath (Join-Path $dotaFail "content\dota_addons") -Directory -Filter "wc_build_*" -ErrorAction SilentlyContinue).Count
     $p11Inst = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $repoFail "tools\install_local.ps1"),
         "-DotaRoot", $dotaFail, "-RepoRoot", $repoFail, "-BackupDir", $backupFail,
         "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
         "-ReviewFile", $infoFail.rev_file, "-BuildManifest", $infoFail.manifest_file,
         "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess")
     $liveUntouched = Get-Content -Raw (Join-Path $dotaFail "game\dota_addons\winter_coop\maps\winter_coliseum.vpk")
-    Assert-Test ($rbFail.exit_code -eq 1 -and $staleGone -and $p11Inst.exit_code -ne 0 -and $liveUntouched -eq "LIVE_UNTOUCHED_V0") `
+    Assert-Test ($rbFail.exit_code -eq 1 -and $staleGone -and $leftoverScratchFail -eq 0 -and $p11Inst.exit_code -ne 0 -and $liveUntouched -eq "LIVE_UNTOUCHED_V0") `
         "proto11_compile_failure_no_valid_manifest_no_install" `
-        "buildExit=$($rbFail.exit_code), staleDeleted=$staleGone, installExit=$($p11Inst.exit_code), untouched=$($liveUntouched -eq 'LIVE_UNTOUCHED_V0')"
+        "buildExit=$($rbFail.exit_code), staleDeleted=$staleGone, leftoverScratch=$leftoverScratchFail, installExit=$($p11Inst.exit_code), untouched=$($liveUntouched -eq 'LIVE_UNTOUCHED_V0')"
 
     # Test P12: Install failure (corrupt ledger) during manifest-backed install -> FULL ROLLBACK preserving previous live addon!
     $dotaRb = Join-Path $tmpRoot "dota_rb"
@@ -943,10 +995,11 @@ try {
     $downRepo = Join-Path $tmpRoot "repo_downgrade"
     $downDota = Join-Path $tmpRoot "dota_downgrade"
     $downBackup = Join-Path $tmpRoot "backup_downgrade"
-    New-Item -ItemType Directory -Path (Join-Path $downDota "game") -Force | Out-Null
+    Seed-FakeDotaRoot $downDota
     $downInfo = Seed-ProvenanceRepo $downRepo "current_6000"
-    $rbDown = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$downRepo' -GeometryProfile 'current_6000' -CompileTargets @('map','panorama') -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $rbDown = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $downRepo, "-DotaRoot", $downDota,
+        "-GeometryProfile", "current_6000", "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
     $rDownHandoff = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $downRepo "tools\process_handoff.ps1"),
         "-RequestFile", $downInfo.req_file, "-BuildManifest", $downInfo.manifest_file,
         "-DotaRoot", $downDota, "-BackupDir", $downBackup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
@@ -1006,10 +1059,11 @@ try {
     $g4Repo = Join-Path $tmpRoot "repo_g4"
     $g4Dota = Join-Path $tmpRoot "dota_g4"
     $g4Backup = Join-Path $tmpRoot "backup_g4"
-    New-Item -ItemType Directory -Path (Join-Path $g4Dota "game") -Force | Out-Null
+    Seed-FakeDotaRoot $g4Dota
     $g4Info = Seed-ProvenanceRepo $g4Repo "enlarged_9000"
-    $rbG4 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$g4Repo' -GeometryProfile 'enlarged_9000' -CompileTargets @('map','panorama') -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $rbG4 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $g4Repo, "-DotaRoot", $g4Dota,
+        "-GeometryProfile", "enlarged_9000", "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
     $g4Handoff = Join-Path $g4Repo "tools\process_handoff.ps1"
     $g4V1 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $g4Handoff,
         "-RequestFile", $g4Info.req_file, "-BuildManifest", $g4Info.manifest_file,
@@ -1064,32 +1118,50 @@ try {
         "proto_reg5_vmap_verifier_catches_scale_angle_shift_zfight_abyss" `
         "scale=$($g5Scale.exit_code), angle=$($g5Angle.exit_code), shift=$($g5Shift.exit_code), zfight=$($g5Zfight.exit_code), noAbyss=$($g5NoAbyss.exit_code)"
 
-    # REG #6: build_local_artifacts.ps1 uses repo addon dir for -game, validates params before deleting stale manifest, and clears WC_* env for node
+    # REG #6: build_local_artifacts.ps1 uses -game <DotaRoot>\game\dota + isolated -addon wc_build_*, keeps live winter_coop untouched, cleans scratch dirs, validates params before deleting stale manifest, and clears WC_* env for node
     $r6Repo = Join-Path $tmpRoot "repo_r6"
     $r6Dota = Join-Path $tmpRoot "dota_r6"
-    New-Item -ItemType Directory -Path (Join-Path $r6Dota "game\dota_addons\winter_coop") -Force | Out-Null
+    Seed-FakeDotaRoot $r6Dota
+    Write-Utf8 (Join-Path $r6Dota "game\dota_addons\winter_coop\maps\winter_coliseum.vpk") "LIVE_PKG3_GAME_SENTINEL"
+    Write-Utf8 (Join-Path $r6Dota "content\dota_addons\winter_coop\maps\winter_coliseum.vmap") "LIVE_PKG3_CONTENT_SENTINEL"
     $r6Info = Seed-ProvenanceRepo $r6Repo "enlarged_9000"
-    $rbR6 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -DotaRoot '$r6Dota' -GeometryProfile 'enlarged_9000' -CompileTargets @('map') -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $rbR6 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r6Repo, "-DotaRoot", $r6Dota,
+        "-GeometryProfile", "enlarged_9000", "-CompileTargets", "map",
+        "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
     $r6ManObj = if (Test-Path -LiteralPath $r6Info.manifest_file) { Get-Content -LiteralPath $r6Info.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
-    $r6ExpectedGameArg = Join-Path $r6Repo "files-mentioned-by-the-user-dota\winter_coop\game\dota_addons\winter_coop"
-    $r6ForbiddenGameArg = Join-Path $r6Dota "game\dota_addons\winter_coop"
-    $r6CmdJoined = if ($null -ne $r6ManObj) { ($r6ManObj.commands -join "`n") } else { "" }
-    $r6GameArgOk = ($r6CmdJoined.Contains("-game $r6ExpectedGameArg") -and -not $r6CmdJoined.Contains($r6ForbiddenGameArg))
+    $r6ExpectedGameArg = Join-Path $r6Dota "game\dota"
+    $r6ForbiddenLiveAddon = Join-Path $r6Dota "game\dota_addons\winter_coop"
+    $r6CmdList = if ($null -ne $r6ManObj) { @($r6ManObj.commands) } else { @() }
+    $r6CmdJoined = $r6CmdList -join "`n"
+    $r6RcCmds = @($r6CmdList | Where-Object { ([string]$_).Contains("[SYNTHETIC]") })
+    $r6OrderOk = ($r6RcCmds.Count -eq 3 -and
+                  $r6RcCmds[0].Contains("court.vmat") -and
+                  $r6RcCmds[1].Contains("winter_coliseum.vmat") -and
+                  $r6RcCmds[2].Contains("winter_coliseum.vmap") -and
+                  $r6RcCmds[2].Contains("-noassetbuild"))
+    $r6GameArgOk = ($r6CmdJoined.Contains("-game $r6ExpectedGameArg") -and
+                    ($r6CmdJoined -match '-addon wc_build_[0-9a-f]{12}') -and
+                    (-not $r6CmdJoined.Contains("-addon winter_coop")) -and
+                    (-not $r6CmdJoined.Contains($r6ForbiddenLiveAddon)))
+    $r6LiveUntouched = ((Get-Content -Raw (Join-Path $r6Dota "game\dota_addons\winter_coop\maps\winter_coliseum.vpk")) -ceq "LIVE_PKG3_GAME_SENTINEL") -and
+                       ((Get-Content -Raw (Join-Path $r6Dota "content\dota_addons\winter_coop\maps\winter_coliseum.vmap")) -ceq "LIVE_PKG3_CONTENT_SENTINEL")
+    $r6LeftoverScratch = @(Get-ChildItem -LiteralPath (Join-Path $r6Dota "game\dota_addons") -Directory -Filter "wc_build_*" -ErrorAction SilentlyContinue).Count +
+                         @(Get-ChildItem -LiteralPath (Join-Path $r6Dota "content\dota_addons") -Directory -Filter "wc_build_*" -ErrorAction SilentlyContinue).Count
 
     # Param validation before deleting stale manifest
     $sentinelMan = Join-Path $tmpRoot "sentinel.build.json"
     Write-Utf8 $sentinelMan '{"sentinel":"KEEP"}'
-    $r6BadTarget = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -CompileTargets @('bogus') -OutManifest '$sentinelMan' -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
-    $r6BadReview = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -ReviewFile '$tmpRoot\missing.json' -CompileTargets @('map') -OutManifest '$sentinelMan' -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
-    $r6BadExt = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -CompileTargets @('map') -OutManifest '$tmpRoot\bad.json' -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
-    $r6InsideGame = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -CompileTargets @('map') -OutManifest '$($r6Info.game_dir)\evil.build.json' -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
-    $r6InsideTools = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-        "& '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$r6Repo' -CompileTargets @('map') -OutManifest '$r6Repo\tools\evil.build.json' -CompilerExe '$okCompiler' -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
+    $r6BadTarget = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r6Repo, "-DotaRoot", $r6Dota, "-CompileTargets", "bogus", "-OutManifest", $sentinelMan, "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $r6BadReview = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r6Repo, "-DotaRoot", $r6Dota, "-ReviewFile", "$tmpRoot\missing.json", "-CompileTargets", "map", "-OutManifest", $sentinelMan, "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $r6BadExt = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r6Repo, "-DotaRoot", $r6Dota, "-CompileTargets", "map", "-OutManifest", "$tmpRoot\bad.json", "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $r6InsideGame = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r6Repo, "-DotaRoot", $r6Dota, "-CompileTargets", "map", "-OutManifest", "$($r6Info.game_dir)\evil.build.json", "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $r6InsideTools = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r6Repo, "-DotaRoot", $r6Dota, "-CompileTargets", "map", "-OutManifest", "$r6Repo\tools\evil.build.json", "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
     $sentinelKept = (Test-Path -LiteralPath $sentinelMan) -and ((Get-Content -Raw $sentinelMan) -ceq '{"sentinel":"KEEP"}')
 
     # Node child env clearing test via spy node.cmd on child PATH
@@ -1101,9 +1173,56 @@ try {
     $r6NodeEnv = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
         "`$env:PATH = '$nodeSpyDir;' + `$env:PATH; `$env:WC_ABYSS_MAT = 'BAD_MAT'; `$env:WC_MAP_PROFILE = 'current_6000'; & '$buildScript' -ReqId 'prov-pkg61' -RepoRoot '$envRepo' -GeometryProfile 'enlarged_9000' -RunMapGen -CompileTargets @() -AllowSyntheticCompilerForTest; exit `$LASTEXITCODE")
 
-    Assert-Test ($rbR6.exit_code -eq 0 -and $r6GameArgOk -and $r6BadTarget.exit_code -eq 1 -and $r6BadReview.exit_code -eq 1 -and $r6BadExt.exit_code -eq 1 -and $r6InsideGame.exit_code -eq 1 -and $r6InsideTools.exit_code -eq 1 -and $sentinelKept -and $r6NodeEnv.exit_code -eq 0) `
-        "proto_reg6_build_runner_game_arg_param_guards_and_env_clear" `
-        "buildExit=$($rbR6.exit_code), gameArgOk=$r6GameArgOk, sentinelKept=$sentinelKept, badTarget=$($r6BadTarget.exit_code), badReview=$($r6BadReview.exit_code), badExt=$($r6BadExt.exit_code), insideGame=$($r6InsideGame.exit_code), insideTools=$($r6InsideTools.exit_code), nodeEnvExit=$($r6NodeEnv.exit_code)"
+    Assert-Test ($rbR6.exit_code -eq 0 -and $r6GameArgOk -and $r6OrderOk -and $r6LiveUntouched -and $r6LeftoverScratch -eq 0 -and $r6BadTarget.exit_code -eq 1 -and $r6BadReview.exit_code -eq 1 -and $r6BadExt.exit_code -eq 1 -and $r6InsideGame.exit_code -eq 1 -and $r6InsideTools.exit_code -eq 1 -and $sentinelKept -and $r6NodeEnv.exit_code -eq 0) `
+        "proto_reg6_build_runner_gameinfo_scratch_isolation_and_env_clear" `
+        "buildExit=$($rbR6.exit_code), gameArgOk=$r6GameArgOk, orderOk=$r6OrderOk, liveUntouched=$r6LiveUntouched, scratchLeft=$r6LeftoverScratch, sentinelKept=$sentinelKept, badTarget=$($r6BadTarget.exit_code), badReview=$($r6BadReview.exit_code), badExt=$($r6BadExt.exit_code), insideGame=$($r6InsideGame.exit_code), insideTools=$($r6InsideTools.exit_code), nodeEnvExit=$($r6NodeEnv.exit_code)"
+
+    # REG #7: Missing gameinfo.gi preflight fails fast BEFORE invoking compiler (0 compiler invocations, 0 scratch dirs)
+    $r7Repo = Join-Path $tmpRoot "repo_r7"
+    $r7Dota = Join-Path $tmpRoot "dota_r7_nogi"
+    New-Item -ItemType Directory -Path (Join-Path $r7Dota "game\dota") -Force | Out-Null
+    $null = Seed-ProvenanceRepo $r7Repo "enlarged_9000"
+    $r7CallLog = Join-Path $tmpRoot "r7_compiler_calls.log"
+    $r7SpyCompiler = Write-SyntheticCompilerStub (Join-Path $tmpRoot "stub_r7_spy") -CallLogPath $r7CallLog
+    $r7Run = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r7Repo, "-DotaRoot", $r7Dota,
+        "-GeometryProfile", "enlarged_9000", "-CompilerExe", $r7SpyCompiler, "-AllowSyntheticCompilerForTest")
+    $r7Calls = if (Test-Path -LiteralPath $r7CallLog) { @(Get-Content -LiteralPath $r7CallLog).Count } else { 0 }
+    $r7Scratch = @(Get-ChildItem -LiteralPath (Join-Path $r7Dota "game\dota_addons") -Directory -Filter "wc_build_*" -ErrorAction SilentlyContinue).Count
+    Assert-Test ($r7Run.exit_code -eq 1 -and $r7Run.stdout.Contains("gameinfo.gi not found") -and $r7Calls -eq 0 -and $r7Scratch -eq 0) `
+        "proto_reg7_gameinfo_preflight_blocks_before_compiler" `
+        "exit=$($r7Run.exit_code), calls=$r7Calls, scratch=$r7Scratch"
+
+    # REG #8: Real powershell.exe -File CLI syntax (-ProbeOnly non-destructive, comma-separated -CompileTargets map,panorama, malformed trailing comma rejected)
+    $r8Repo = Join-Path $tmpRoot "repo_r8"
+    $r8Dota = Join-Path $tmpRoot "dota_r8"
+    Seed-FakeDotaRoot $r8Dota
+    Write-Utf8 (Join-Path $r8Dota "game\dota_addons\winter_coop\maps\winter_coliseum.vpk") "LIVE_PKG3_R8"
+    $r8Info = Seed-ProvenanceRepo $r8Repo "enlarged_9000"
+    $r8SentinelMan = Join-Path $tmpRoot "r8_keep.build.json"
+    Write-Utf8 $r8SentinelMan '{"keep":"PROBE"}'
+    $r8Probe = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r8Repo, "-DotaRoot", $r8Dota,
+        "-GeometryProfile", "enlarged_9000", "-OutManifest", $r8SentinelMan,
+        "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest", "-ProbeOnly")
+    $r8ProbeCleanRepo = (Run-Git $r8Repo @("status", "--porcelain")) -eq ""
+    $r8ProbeManKept = (Test-Path -LiteralPath $r8SentinelMan) -and ((Get-Content -Raw $r8SentinelMan) -ceq '{"keep":"PROBE"}')
+    $r8ProbeLiveKept = (Get-Content -Raw (Join-Path $r8Dota "game\dota_addons\winter_coop\maps\winter_coliseum.vpk")) -ceq "LIVE_PKG3_R8"
+    $r8ProbeScratch = @(Get-ChildItem -LiteralPath (Join-Path $r8Dota "game\dota_addons") -Directory -Filter "wc_build_*" -ErrorAction SilentlyContinue).Count +
+                      @(Get-ChildItem -LiteralPath (Join-Path $r8Dota "content\dota_addons") -Directory -Filter "wc_build_*" -ErrorAction SilentlyContinue).Count
+    $r8BadComma = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r8Repo, "-DotaRoot", $r8Dota,
+        "-GeometryProfile", "enlarged_9000", "-CompileTargets", "map,",
+        "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $r8Comma = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript,
+        "-ReqId", "prov-pkg61", "-RepoRoot", $r8Repo, "-DotaRoot", $r8Dota,
+        "-GeometryProfile", "enlarged_9000", "-CompileTargets", "map,panorama",
+        "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $r8CommaMan = if (Test-Path -LiteralPath $r8Info.manifest_file) { Get-Content -LiteralPath $r8Info.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $r8BothTargets = ($null -ne $r8CommaMan -and $r8CommaMan.allowed_outputs.Count -ge 9)
+    Assert-Test ($r8Probe.exit_code -eq 0 -and $r8Probe.stdout.Contains("[PASS] Probe completed") -and $r8ProbeCleanRepo -and $r8ProbeManKept -and $r8ProbeLiveKept -and $r8ProbeScratch -eq 0 -and $r8BadComma.exit_code -eq 1 -and $r8Comma.exit_code -eq 0 -and $r8BothTargets) `
+        "proto_reg8_cli_comma_targets_and_probe_only_non_destructive" `
+        "probeExit=$($r8Probe.exit_code), cleanRepo=$r8ProbeCleanRepo, manKept=$r8ProbeManKept, liveKept=$r8ProbeLiveKept, scratch=$r8ProbeScratch, badComma=$($r8BadComma.exit_code), commaExit=$($r8Comma.exit_code), bothTargets=$r8BothTargets"
 
     # ========================================================================
     # Package 6.1 §3: AST Installer CLI Interface Regression Test

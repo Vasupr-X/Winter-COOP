@@ -21,16 +21,25 @@
 .PARAMETER GeometryProfile
     Expected arena geometry profile: enlarged_9000 (default) or current_6000.
 .PARAMETER DotaRoot
-    Dota 2 installation root containing game\bin\win64\resourcecompiler.exe.
+    Dota 2 installation root containing game\bin\win64\resourcecompiler.exe and
+    game\dota\gameinfo.gi. Required whenever compilation or -ProbeOnly runs.
 .PARAMETER RunMapGen
     Runs hardcoded node map-generator/{build,frost,overview}.cjs --profile=<GeometryProfile>.
 .PARAMETER CompileTargets
     Subset of @("map", "panorama") to compile via resourcecompiler.exe.
+    Accepts PowerShell arrays or comma-separated strings (e.g., "map,panorama").
+    Defaults to @("map", "panorama").
 .PARAMETER CompilerExe
     Optional compiler executable override (real runs require resourcecompiler.exe;
     non-resourcecompiler executables require -AllowSyntheticCompilerForTest).
 .PARAMETER OutManifest
     Output build manifest path. Defaults to handoff/builds/<ReqId>.build.json.
+.PARAMETER ProbeOnly
+    Non-destructive diagnostic mode: runs preflight checks (gameinfo.gi, pak01_dir.vpk,
+    resourcecompiler.exe, VMAP geometry, clean reviewed sources) and compiles a single
+    fast file (winter.css) inside an ephemeral scratch addon (wc_build_<12hex>), then
+    deletes the scratch addon. Writes ZERO files to the repo or live winter_coop addon
+    and does not write or delete -OutManifest.
 .PARAMETER AllowSyntheticCompilerForTest
     Unit-test-only opt-in allowing a synthetic stub compiler via -CompilerExe.
     Recorded explicitly in tool_versions.resourcecompiler.synthetic = true.
@@ -47,6 +56,7 @@ param(
     [string[]]$CompileTargets = @("map", "panorama"),
     [string]$CompilerExe = "",
     [string]$OutManifest = "",
+    [switch]$ProbeOnly,
     [switch]$AllowSyntheticCompilerForTest
 )
 
@@ -155,6 +165,42 @@ function Get-CurrentVtexMap([string]$RepoPath) {
     return ,$results.ToArray()
 }
 
+function Assert-NotReparsePoint([string]$PathToCheck, [string]$Label) {
+    if (Test-Path -LiteralPath $PathToCheck) {
+        $item = Get-Item -LiteralPath $PathToCheck -Force
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Preflight FAILED: $Label '$PathToCheck' must not be a symlink/junction (reparse point)."
+        }
+    }
+}
+
+function Remove-ScratchDirSafely([string]$DirPath, [string]$ExpectedParent, [string]$ExpectedAddonName) {
+    if ([string]::IsNullOrWhiteSpace($DirPath) -or -not (Test-Path -LiteralPath $DirPath)) { return }
+    $fullDir = [System.IO.Path]::GetFullPath($DirPath).TrimEnd('\', '/')
+    $fullParent = [System.IO.Path]::GetFullPath($ExpectedParent).TrimEnd('\', '/')
+    $leaf = Split-Path -Path $fullDir -Leaf
+    $parent = Split-Path -Path $fullDir -Parent
+    if ($leaf -cne $ExpectedAddonName -or $leaf -cnotmatch '^wc_build_[0-9a-f]{12}$' -or $leaf -ieq "winter_coop") {
+        throw "Refusing to delete unexpected scratch directory '$fullDir'."
+    }
+    if (-not $parent.Equals($fullParent, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to delete scratch directory '$fullDir' outside '$fullParent'."
+    }
+    $item = Get-Item -LiteralPath $fullDir -Force
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Refusing to recursively delete reparse point '$fullDir'."
+    }
+    Remove-Item -LiteralPath $fullDir -Recurse -Force
+}
+
+function Copy-FileIntoDir([string]$SourceFile, [string]$DestFile) {
+    $destParent = Split-Path -Path $DestFile -Parent
+    if ($destParent -and -not (Test-Path -LiteralPath $destParent -PathType Container)) {
+        New-Item -ItemType Directory -Path $destParent -Force | Out-Null
+    }
+    Copy-Item -LiteralPath $SourceFile -Destination $DestFile -Force
+}
+
 function Remove-StaleManifest([string]$PathToDelete) {
     if (-not [string]::IsNullOrWhiteSpace($PathToDelete) -and (Test-Path -LiteralPath $PathToDelete -PathType Leaf)) {
         Remove-Item -LiteralPath $PathToDelete -Force -ErrorAction SilentlyContinue
@@ -164,6 +210,11 @@ function Remove-StaleManifest([string]$PathToDelete) {
 # 1. Validate inputs strictly
 if ($ReqId -cnotmatch '^[a-zA-Z0-9._-]+$' -or $ReqId.Contains("..")) {
     Write-Output "[FAIL] Invalid -ReqId '$ReqId'."
+    exit 1
+}
+
+if ($ProbeOnly -and $RunMapGen) {
+    Write-Output "[FAIL] -ProbeOnly cannot be combined with -RunMapGen (probe must be strictly non-destructive)."
     exit 1
 }
 
@@ -192,17 +243,25 @@ $resolvedOutManifest = if ([string]::IsNullOrWhiteSpace($OutManifest)) {
 $normalizedTargets = New-Object System.Collections.Generic.List[string]
 $targetSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
 foreach ($t in @($CompileTargets)) {
-    if ([string]::IsNullOrWhiteSpace($t)) { continue }
-    $tl = $t.Trim().ToLowerInvariant()
-    if ($tl -ne "map" -and $tl -ne "panorama") {
-        Write-Output "[FAIL] Invalid compile target '$t' (allowed: map, panorama)."
-        exit 1
-    }
-    if ($targetSet.Add($tl)) {
-        $normalizedTargets.Add($tl)
+    if ($null -eq $t) { continue }
+    $rawItem = [string]$t
+    if ([string]::IsNullOrWhiteSpace($rawItem)) { continue }
+    foreach ($part in ($rawItem -split ',')) {
+        if ([string]::IsNullOrWhiteSpace($part)) {
+            Write-Output "[FAIL] Invalid empty token in -CompileTargets '$rawItem' (allowed: map, panorama)."
+            exit 1
+        }
+        $tl = $part.Trim().ToLowerInvariant()
+        if ($tl -ne "map" -and $tl -ne "panorama") {
+            Write-Output "[FAIL] Invalid compile target '$part' (allowed: map, panorama)."
+            exit 1
+        }
+        if ($targetSet.Add($tl)) {
+            $normalizedTargets.Add($tl)
+        }
     }
 }
-if (-not $RunMapGen -and $normalizedTargets.Count -eq 0) {
+if (-not $ProbeOnly -and -not $RunMapGen -and $normalizedTargets.Count -eq 0) {
     Write-Output "[FAIL] Nothing to build: pass -RunMapGen and/or non-empty -CompileTargets."
     exit 1
 }
@@ -239,8 +298,10 @@ if ($resolvedOutManifest.Equals($resolvedReviewFile, [System.StringComparison]::
     exit 1
 }
 
-# Only delete any stale manifest AFTER validating -CompileTargets, -ReviewFile, and -OutManifest
-Remove-StaleManifest $resolvedOutManifest
+# Only delete any stale manifest AFTER validating params (and NEVER in -ProbeOnly mode)
+if (-not $ProbeOnly) {
+    Remove-StaleManifest $resolvedOutManifest
+}
 
 try {
     Write-Output "=== Winter Coop Controlled Local Artifact Builder ==="
@@ -389,7 +450,12 @@ try {
 
     $compilerPath = ""
     $isSyntheticCompiler = $false
-    if ($normalizedTargets.Count -gt 0) {
+    $resolvedDotaRoot = ""
+    $dotaGameDir = ""
+    $dotaContentAddonsDir = ""
+    $dotaGameAddonsDir = ""
+    $needsCompiler = ($ProbeOnly -or $normalizedTargets.Count -gt 0)
+    if ($needsCompiler) {
         if (-not [string]::IsNullOrWhiteSpace($CompilerExe)) {
             if (-not (Test-Path -LiteralPath $CompilerExe -PathType Leaf)) {
                 throw "Specified -CompilerExe does not exist: $CompilerExe"
@@ -402,17 +468,51 @@ try {
                 }
                 $isSyntheticCompiler = $true
             }
-        } else {
-            if ([string]::IsNullOrWhiteSpace($DotaRoot)) {
-                throw "-DotaRoot (or -CompilerExe) is required when -CompileTargets is non-empty."
-            }
-            $candidateRc = Join-Path ([System.IO.Path]::GetFullPath($DotaRoot)) "game\bin\win64\resourcecompiler.exe"
+        }
+
+        if ([string]::IsNullOrWhiteSpace($DotaRoot)) {
+            throw "Preflight FAILED: -DotaRoot is required whenever compilation or -ProbeOnly runs (needed for game\dota\gameinfo.gi and isolated scratch addon staging)."
+        }
+        if (-not (Test-Path -LiteralPath $DotaRoot -PathType Container)) {
+            throw "Preflight FAILED: -DotaRoot directory does not exist: '$DotaRoot'."
+        }
+        $resolvedDotaRoot = [System.IO.Path]::GetFullPath($DotaRoot).TrimEnd('\', '/')
+        if ($resolvedDotaRoot.Equals($resolvedRepoRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $resolvedDotaRoot.StartsWith($resolvedRepoRoot + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Preflight FAILED: -DotaRoot '$resolvedDotaRoot' must not point inside -RepoRoot '$resolvedRepoRoot'."
+        }
+
+        if ([string]::IsNullOrWhiteSpace($compilerPath)) {
+            $candidateRc = Join-Path $resolvedDotaRoot "game\bin\win64\resourcecompiler.exe"
             if (-not (Test-Path -LiteralPath $candidateRc -PathType Leaf)) {
-                throw "resourcecompiler.exe not found at '$candidateRc'."
+                throw "Preflight FAILED: resourcecompiler.exe not found at '$candidateRc'."
             }
             $compilerPath = $candidateRc
         }
+
+        # Mandatory game context preflight (gameinfo.gi + base Dota 2 resources + symlink checks)
+        $dotaGameDir = Join-Path $resolvedDotaRoot "game\dota"
+        $gameInfoPath = Join-Path $dotaGameDir "gameinfo.gi"
+        if (-not (Test-Path -LiteralPath $gameInfoPath -PathType Leaf)) {
+            throw "Preflight FAILED: gameinfo.gi not found at '$gameInfoPath'. ResourceCompiler requires -game '<DotaRoot>\game\dota' with a valid gameinfo.gi."
+        }
+        if ((Get-Item -LiteralPath $gameInfoPath).Length -le 0) {
+            throw "Preflight FAILED: gameinfo.gi at '$gameInfoPath' is empty."
+        }
+        if (-not $isSyntheticCompiler) {
+            $pak01Path = Join-Path $dotaGameDir "pak01_dir.vpk"
+            if (-not (Test-Path -LiteralPath $pak01Path -PathType Leaf)) {
+                throw "Preflight FAILED: Base Dota 2 archive pak01_dir.vpk not found at '$pak01Path'."
+            }
+        }
+        $dotaContentAddonsDir = Join-Path $resolvedDotaRoot "content\dota_addons"
+        $dotaGameAddonsDir = Join-Path $resolvedDotaRoot "game\dota_addons"
+        Assert-NotReparsePoint $dotaGameDir "game\dota directory"
+        Assert-NotReparsePoint $dotaContentAddonsDir "content\dota_addons directory"
+        Assert-NotReparsePoint $dotaGameAddonsDir "game\dota_addons directory"
+
         $toolVersions["resourcecompiler"] = Get-ToolMetadata $compilerPath $isSyntheticCompiler
+        Write-Output "[INFO] Preflight PASS: gameinfo.gi='$gameInfoPath', compiler='$compilerPath', dota_root='$resolvedDotaRoot'."
     }
 
     $commandsExecuted = New-Object System.Collections.Generic.List[string]
@@ -456,55 +556,233 @@ try {
     }
     $vmapGeometryResult = "PASS"
 
-    # 5c. Controlled resourcecompiler.exe execution
-    $compileInputsByTarget = @{
-        "map" = @(
-            "$script:WcContentDir/maps/winter_coliseum.vmap",
-            "$script:WcContentDir/materials/wc_frost/court.vmat",
-            "$script:WcContentDir/materials/overviews/winter_coliseum.vmat"
-        )
-        "panorama" = @(
-            "$script:WcContentDir/panorama/layout/custom_game/custom_ui_manifest.xml",
-            "$script:WcContentDir/panorama/layout/custom_game/winter.xml",
-            "$script:WcContentDir/panorama/scripts/custom_game/winter.js",
-            "$script:WcContentDir/panorama/styles/custom_game/winter.css"
-        )
-    }
+    # 5c. Controlled resourcecompiler.exe execution inside an isolated ephemeral scratch addon
+    # Uses the proven COLISEUM.md:49-50 / ELDER_TITAN_FLOOR_R7.md:25 CLI:
+    #   -game "<DotaRoot>\game\dota" -addon <wc_build_12hex> -i "<scratchContent>\<rel>" -f [-noassetbuild]
+    # Live <DotaRoot>\content\dota_addons\winter_coop and <DotaRoot>\game\dota_addons\winter_coop are NEVER touched.
+    if ($needsCompiler) {
+        # Stage order & compile order: materials FIRST (with -f), then winter_coliseum.vmap (with -f -noassetbuild).
+        $stageContentByTarget = @{
+            "map" = @(
+                "materials/wc_frost/court.tga",
+                "materials/wc_frost/court.vmat",
+                "materials/overviews/winter_coliseum.tga",
+                "materials/overviews/winter_coliseum.vmat",
+                "maps/winter_coliseum.vmap"
+            )
+            "panorama" = @(
+                "panorama/styles/custom_game/winter.css",
+                "panorama/scripts/custom_game/winter.js",
+                "panorama/layout/custom_game/winter.xml",
+                "panorama/layout/custom_game/custom_ui_manifest.xml"
+            )
+        }
+        $compileSpecsByTarget = @{
+            "map" = @(
+                @{ rel = "materials/wc_frost/court.vmat"; noassetbuild = $false },
+                @{ rel = "materials/overviews/winter_coliseum.vmat"; noassetbuild = $false },
+                @{ rel = "maps/winter_coliseum.vmap"; noassetbuild = $true }
+            )
+            "panorama" = @(
+                @{ rel = "panorama/styles/custom_game/winter.css"; noassetbuild = $false },
+                @{ rel = "panorama/scripts/custom_game/winter.js"; noassetbuild = $false },
+                @{ rel = "panorama/layout/custom_game/winter.xml"; noassetbuild = $false },
+                @{ rel = "panorama/layout/custom_game/custom_ui_manifest.xml"; noassetbuild = $false }
+            )
+        }
 
-    foreach ($tgt in $normalizedTargets) {
-        foreach ($relInput in $compileInputsByTarget[$tgt]) {
-            $absInput = ConvertTo-RepoAbsPath $resolvedRepoRoot $relInput
-            if (-not (Test-Path -LiteralPath $absInput -PathType Leaf)) {
-                throw "Compile input missing for target '$tgt': '$relInput'."
+        # Verify all required inputs exist in <RepoRoot> BEFORE creating scratch dirs
+        $stageList = New-Object System.Collections.Generic.List[string]
+        $stageSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        if ($ProbeOnly) {
+            $probeRel = "panorama/styles/custom_game/winter.css"
+            $absProbe = ConvertTo-RepoAbsPath $resolvedRepoRoot "$script:WcContentDir/$probeRel"
+            if (-not (Test-Path -LiteralPath $absProbe -PathType Leaf)) {
+                throw "Preflight FAILED: Probe input missing in repo: '$script:WcContentDir/$probeRel'."
             }
-            $rcArgs = New-Object System.Collections.Generic.List[string]
-            # Always point -game to the repo addon directory, NEVER live <DotaRoot>\game\dota_addons\winter_coop.
-            # -DotaRoot is used strictly to locate <DotaRoot>\game\bin\win64\resourcecompiler.exe.
-            $repoGameAddonDir = ConvertTo-RepoAbsPath $resolvedRepoRoot $script:WcGameDir
-            $rcArgs.Add("-game")
-            $rcArgs.Add($repoGameAddonDir)
-            $rcArgs.Add("-f")
-            $rcArgs.Add("-nop4")
-            if ($relInput.EndsWith(".vmap", [System.StringComparison]::OrdinalIgnoreCase)) {
-                $rcArgs.Add("-world")
-                $rcArgs.Add("-phys")
-                $rcArgs.Add("-vis")
-                $rcArgs.Add("-gridnav")
+            [void]$stageSeen.Add($probeRel)
+            $stageList.Add($probeRel)
+        } else {
+            foreach ($tgt in $normalizedTargets) {
+                foreach ($relContent in $stageContentByTarget[$tgt]) {
+                    $absIn = ConvertTo-RepoAbsPath $resolvedRepoRoot "$script:WcContentDir/$relContent"
+                    if (-not (Test-Path -LiteralPath $absIn -PathType Leaf)) {
+                        throw "Preflight FAILED: Compile input missing for target '$tgt': '$script:WcContentDir/$relContent'."
+                    }
+                    if ($stageSeen.Add($relContent)) {
+                        $stageList.Add($relContent)
+                    }
+                }
             }
-            $rcArgs.Add("-i")
-            $rcArgs.Add($absInput)
+        }
 
-            $label = Split-Path -Path $relInput -Leaf
+        $scratchAddon = "wc_build_" + ([Guid]::NewGuid().ToString("N").Substring(0, 12).ToLowerInvariant())
+        if ($scratchAddon -cnotmatch '^wc_build_[0-9a-f]{12}$' -or $scratchAddon -ieq "winter_coop") {
+            throw "Internal guard FAILED: invalid scratch addon name '$scratchAddon'."
+        }
+        $scratchContentDir = Join-Path $dotaContentAddonsDir $scratchAddon
+        $scratchGameDir = Join-Path $dotaGameAddonsDir $scratchAddon
+        if ((Test-Path -LiteralPath $scratchContentDir) -or (Test-Path -LiteralPath $scratchGameDir)) {
+            throw "Scratch addon collision: '$scratchAddon' already exists under '$resolvedDotaRoot'."
+        }
+
+        try {
+            New-Item -ItemType Directory -Path $scratchContentDir -Force | Out-Null
+            New-Item -ItemType Directory -Path $scratchGameDir -Force | Out-Null
+
+            # Stage ONLY reviewed content inputs from <RepoRoot> into scratch content dir
+            foreach ($relContent in $stageList) {
+                $srcAbs = ConvertTo-RepoAbsPath $resolvedRepoRoot "$script:WcContentDir/$relContent"
+                $dstAbs = Join-Path $scratchContentDir ($relContent.Replace('/', '\'))
+                Copy-FileIntoDir $srcAbs $dstAbs
+            }
+            # Stage read-only addoninfo.txt helper into scratch game dir (never copied back)
+            $addonInfoRepoAbs = ConvertTo-RepoAbsPath $resolvedRepoRoot "$script:WcGameDir/addoninfo.txt"
+            if (Test-Path -LiteralPath $addonInfoRepoAbs -PathType Leaf) {
+                Copy-FileIntoDir $addonInfoRepoAbs (Join-Path $scratchGameDir "addoninfo.txt")
+            }
+
             $toolLabel = if ($isSyntheticCompiler) { (Split-Path -Path $compilerPath -Leaf) + "[SYNTHETIC]" } else { "resourcecompiler.exe" }
-            $cmdStr = "$toolLabel $($rcArgs.ToArray() -join ' ')"
-            Write-Output "[INFO] Running: $cmdStr"
-            $rcRes = Invoke-ToolProcess $compilerPath $rcArgs.ToArray() $resolvedRepoRoot
-            $commandsExecuted.Add($cmdStr)
-            $compileExitCodes["${tgt}:${label}"] = $rcRes.exit_code
-            if ($rcRes.stdout) { Write-Output $rcRes.stdout }
-            if ($rcRes.exit_code -ne 0) {
-                throw "Compilation failed for '$relInput' (exit=$($rcRes.exit_code)): $($rcRes.stderr)"
+
+            if ($ProbeOnly) {
+                $probeRel = "panorama/styles/custom_game/winter.css"
+                $scratchInput = Join-Path $scratchContentDir ($probeRel.Replace('/', '\'))
+                $rcArgs = @("-game", $dotaGameDir, "-addon", $scratchAddon, "-i", $scratchInput, "-f")
+                $cmdStr = "$toolLabel $($rcArgs -join ' ')"
+                Write-Output "[INFO] Probe running: $cmdStr"
+                $rcRes = Invoke-ToolProcess $compilerPath $rcArgs $resolvedDotaRoot
+                if ($rcRes.stdout) { Write-Output $rcRes.stdout }
+                if ($rcRes.stderr) { Write-Output $rcRes.stderr }
+                if ($rcRes.exit_code -ne 0) {
+                    throw "Probe compilation failed for '$probeRel' (exit=$($rcRes.exit_code))."
+                }
+                $probeOut = Join-Path $scratchGameDir "panorama\styles\custom_game\winter.vcss_c"
+                if (-not (Test-Path -LiteralPath $probeOut -PathType Leaf) -or (Get-Item -LiteralPath $probeOut).Length -le 0) {
+                    throw "Probe compilation exited 0 but expected output missing or empty: '$probeOut'."
+                }
+                Write-Output "[PASS] Probe completed (non-destructive; scratch_addon='$scratchAddon' verified; 0 repo files modified, 0 live winter_coop files modified)."
+            } else {
+                foreach ($tgt in $normalizedTargets) {
+                    foreach ($spec in $compileSpecsByTarget[$tgt]) {
+                        $relContent = [string]$spec.rel
+                        $scratchInput = Join-Path $scratchContentDir ($relContent.Replace('/', '\'))
+                        $rcArgs = New-Object System.Collections.Generic.List[string]
+                        $rcArgs.Add("-game")
+                        $rcArgs.Add($dotaGameDir)
+                        $rcArgs.Add("-addon")
+                        $rcArgs.Add($scratchAddon)
+                        $rcArgs.Add("-i")
+                        $rcArgs.Add($scratchInput)
+                        $rcArgs.Add("-f")
+                        if ([bool]$spec.noassetbuild) {
+                            $rcArgs.Add("-noassetbuild")
+                        }
+
+                        $label = Split-Path -Path $relContent -Leaf
+                        $cmdStr = "$toolLabel $($rcArgs.ToArray() -join ' ')"
+                        Write-Output "[INFO] Running: $cmdStr"
+                        $rcRes = Invoke-ToolProcess $compilerPath $rcArgs.ToArray() $resolvedDotaRoot
+                        $commandsExecuted.Add($cmdStr)
+                        $compileExitCodes["${tgt}:${label}"] = $rcRes.exit_code
+                        if ($rcRes.stdout) { Write-Output $rcRes.stdout }
+                        if ($rcRes.stderr) { Write-Output $rcRes.stderr }
+                        if ($rcRes.exit_code -ne 0) {
+                            throw "Compilation failed for '$relContent' (exit=$($rcRes.exit_code))."
+                        }
+                    }
+                }
+
+                # All compile steps exited 0: collect & validate whitelisted outputs from $scratchGameDir BEFORE copying any file to <RepoRoot>
+                $stagedCopyPlan = New-Object System.Collections.Generic.List[hashtable]
+                $newVtexByGroup = @{
+                    "wc_frost_court_vtex" = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal))
+                    "overview_winter_coliseum_vtex" = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal))
+                }
+
+                if ($targetSet.Contains("map")) {
+                    foreach ($relOut in @(
+                        "maps/winter_coliseum.vpk",
+                        "materials/wc_frost/court.vmat_c",
+                        "materials/overviews/winter_coliseum.vmat_c"
+                    )) {
+                        $srcOut = Join-Path $scratchGameDir ($relOut.Replace('/', '\'))
+                        $repoRel = "$script:WcGameDir/$relOut"
+                        $stagedCopyPlan.Add(@{ src = $srcOut; repo_rel = $repoRel })
+                    }
+                    $vtexGroups = @(
+                        @{ sub = "materials/wc_frost"; regex = '^court_tga_[0-9a-f]{8}\.vtex_c$'; group = "wc_frost_court_vtex" },
+                        @{ sub = "materials/overviews"; regex = '^winter_coliseum_tga_[0-9a-f]{8}\.vtex_c$'; group = "overview_winter_coliseum_vtex" }
+                    )
+                    foreach ($vg in $vtexGroups) {
+                        $vDir = Join-Path $scratchGameDir ($vg.sub.Replace('/', '\'))
+                        $matched = @()
+                        if (Test-Path -LiteralPath $vDir -PathType Container) {
+                            $matched = @(Get-ChildItem -LiteralPath $vDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -cmatch $vg.regex })
+                        }
+                        if ($matched.Count -eq 0) {
+                            throw "Compile verification FAILED: no compiled 8-hex .vtex_c produced in scratch dir for group '$($vg.group)'."
+                        }
+                        foreach ($mf in $matched) {
+                            $repoRel = "$script:WcGameDir/$($vg.sub)/$($mf.Name)"
+                            $stagedCopyPlan.Add(@{ src = $mf.FullName; repo_rel = $repoRel })
+                            [void]$newVtexByGroup[$vg.group].Add($repoRel)
+                        }
+                    }
+                }
+                if ($targetSet.Contains("panorama")) {
+                    foreach ($relOut in @(
+                        "panorama/layout/custom_game/custom_ui_manifest.vxml_c",
+                        "panorama/layout/custom_game/winter.vxml_c",
+                        "panorama/scripts/custom_game/winter.vjs_c",
+                        "panorama/styles/custom_game/winter.vcss_c"
+                    )) {
+                        $srcOut = Join-Path $scratchGameDir ($relOut.Replace('/', '\'))
+                        $repoRel = "$script:WcGameDir/$relOut"
+                        $stagedCopyPlan.Add(@{ src = $srcOut; repo_rel = $repoRel })
+                    }
+                }
+
+                foreach ($entry in $stagedCopyPlan) {
+                    $sPath = [string]$entry.src
+                    $rRel = [string]$entry.repo_rel
+                    if (-not (Test-AllowedDerivedArtifactPath $rRel)) {
+                        throw "Copy-back guard FAILED: path '$rRel' is not a whitelisted derived artifact."
+                    }
+                    if (-not (Test-Path -LiteralPath $sPath -PathType Leaf)) {
+                        throw "Compile verification FAILED: expected scratch output missing: '$sPath' (for '$rRel')."
+                    }
+                    if ((Get-Item -LiteralPath $sPath).Length -le 0) {
+                        throw "Compile verification FAILED: scratch output is empty (0 bytes): '$sPath'."
+                    }
+                }
+
+                # Copy verified whitelisted outputs into <RepoRoot>
+                foreach ($entry in $stagedCopyPlan) {
+                    $dstRepoAbs = ConvertTo-RepoAbsPath $resolvedRepoRoot ([string]$entry.repo_rel)
+                    Copy-FileIntoDir ([string]$entry.src) $dstRepoAbs
+                }
+
+                # Only AFTER new .vtex_c outputs are copied into <RepoRoot>, remove superseded old .vtex_c hashes
+                if ($targetSet.Contains("map")) {
+                    foreach ($pv in $preVtex) {
+                        $grp = [string]$pv.group
+                        $oldRel = [string]$pv.rel
+                        $oldAbs = [string]$pv.abs
+                        if ($newVtexByGroup.ContainsKey($grp) -and $newVtexByGroup[$grp].Count -gt 0 -and (-not $newVtexByGroup[$grp].Contains($oldRel))) {
+                            if (Test-Path -LiteralPath $oldAbs -PathType Leaf) {
+                                Remove-Item -LiteralPath $oldAbs -Force
+                            }
+                        }
+                    }
+                }
             }
+        } finally {
+            Remove-ScratchDirSafely $scratchContentDir $dotaContentAddonsDir $scratchAddon
+            Remove-ScratchDirSafely $scratchGameDir $dotaGameAddonsDir $scratchAddon
+        }
+
+        if ($ProbeOnly) {
+            exit 0
         }
     }
 
@@ -652,7 +930,9 @@ try {
     Write-Output "[PASS] Build provenance manifest written: $resolvedOutManifest ($($sortedAllowedOutputs.Count) output(s), $($preSourceHashes.Count) source(s))."
     exit 0
 } catch {
-    Remove-StaleManifest $resolvedOutManifest
+    if (-not $ProbeOnly) {
+        Remove-StaleManifest $resolvedOutManifest
+    }
     Write-Output "[FAIL] Build aborted (no valid manifest written): $($_.Exception.Message)"
     exit 1
 }
