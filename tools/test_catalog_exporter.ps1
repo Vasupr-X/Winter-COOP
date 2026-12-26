@@ -448,7 +448,7 @@ try {
     $r6cPartial = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-Categories", "vmdl_meta")
     $r6cResume = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-ResumeMissingOnly")
     $meta6c = Get-Content -Raw (Join-Path $outResume "export_meta.json") | ConvertFrom-Json
-    Assert-Test ($r6cPartial.exit_code -ne 0 -and $r6cResume.exit_code -eq 0 -and $meta6c.categories_run.Count -eq 6 -and $meta6c.categories_preserved.Count -eq 0 -and $meta6c.patch_version -eq "7053") `
+    Assert-Test ($r6cPartial.exit_code -ne 0 -and $r6cResume.exit_code -eq 0 -and $meta6c.categories_run.Count -eq 8 -and $meta6c.categories_preserved.Count -eq 0 -and $meta6c.patch_version -eq "7053") `
         "cross_patch_invalidates_resume_and_blocks_partial" `
         "partialExit=$($r6cPartial.exit_code), resumeRun=$($meta6c.categories_run.Count), preserved=$($meta6c.categories_preserved.Count)"
 
@@ -471,7 +471,7 @@ try {
     $r6ePartial = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-Categories", "vmdl_meta")
     $r6eResume = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outResume, "-FilterManifest", $manifestPath, "-ResumeMissingOnly")
     $meta6e = Get-Content -Raw (Join-Path $outResume "export_meta.json") | ConvertFrom-Json
-    Assert-Test ($r6ePartial.exit_code -ne 0 -and $r6ePartial.stderr.Contains("Refusing partial -Categories") -and $r6eResume.exit_code -eq 0 -and $meta6e.categories_run.Count -eq 6 -and $meta6e.categories_preserved.Count -eq 0) `
+    Assert-Test ($r6ePartial.exit_code -ne 0 -and $r6ePartial.stderr.Contains("Refusing partial -Categories") -and $r6eResume.exit_code -eq 0 -and $meta6e.categories_run.Count -eq 8 -and $meta6e.categories_preserved.Count -eq 0) `
         "corrupt_meta_blocks_partial_and_forces_full_resume" `
         "partialExit=$($r6ePartial.exit_code), resumeRun=$($meta6e.categories_run.Count), preserved=$($meta6e.categories_preserved.Count)"
 
@@ -526,6 +526,263 @@ try {
     Assert-Test ($rEnemy.exit_code -eq 0 -and $hasClockDefault) `
         "enemy_hero_refs_parsed_into_items_subset" `
         "exit=$($rEnemy.exit_code), count=$enemyCount, hasClockDefault=$hasClockDefault"
+
+    # T10: Schema 2.0.0 rich VPCF/VMDL/VMAT/Panorama HUD parsing via Source2Viewer-CLI fast single-file path
+    $mockS2v = Join-Path $tmpRoot "Source2Viewer-CLI.exe"
+    $s2vLog = Join-Path $tmpRoot "s2v_invocations.log"
+    $s2vSrc = @"
+using System;
+using System.IO;
+
+public class MockS2vCli {
+    public static int Main(string[] args) {
+        string input = null;
+        string outDir = null;
+        string vpkFile = null;
+        bool decomp = false;
+        for (int i = 0; i < args.Length; i++) {
+            if (args[i] == "-i" && i + 1 < args.Length) input = args[++i];
+            else if (args[i] == "-o" && i + 1 < args.Length) outDir = args[++i];
+            else if (args[i] == "--vpk_filepath" && i + 1 < args.Length) vpkFile = args[++i];
+            else if (args[i] == "-d") decomp = true;
+        }
+        if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(outDir) || !decomp) return 2;
+        string logPath = @"$($s2vLog.Replace('\', '\\'))";
+        bool isVpk = input.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase);
+        File.AppendAllText(logPath, (isVpk ? "VPK_FALLBACK:" + vpkFile : "FAST_FILE:" + Path.GetExtension(input)) + "\n");
+        Directory.CreateDirectory(outDir);
+        if (!isVpk) {
+            string ext = Path.GetExtension(input).ToLowerInvariant();
+            string tag = File.ReadAllText(input).Trim();
+            if (tag == "S2V_NEED_FALLBACK") {
+                Console.Error.WriteLine("mock single-file requires vpk fallback");
+                return 9;
+            }
+            if (tag == "S2V_VMDL_RICH") {
+                File.WriteAllText(Path.Combine(outDir, "out.vmdl"),
+                    "<!-- kv3 -->\n{\n" +
+                    "  m_vMinBounds = [ -48.0, -48.0, 0.0 ]\n" +
+                    "  m_vMaxBounds = [ 48.0, 48.0, 140.0 ]\n" +
+                    "  m_attachments = [\n" +
+                    "    {\n" +
+                    "      m_name = \"attach_attack1\"\n" +
+                    "      m_influenceNames = [ \"weapon_bone_r\" ]\n" +
+                    "      m_vInfluenceOffsets = [ [ 10.0, -5.0, 3.5 ] ]\n" +
+                    "    }\n" +
+                    "  ]\n" +
+                    "  m_localS1SeqDescArray = [\n" +
+                    "    {\n" +
+                    "      m_sName = \"et_echo_stomp\"\n" +
+                    "      m_activityArray = [ { m_name = \"ACT_DOTA_CAST_ABILITY_1\" } ]\n" +
+                    "      m_flFPS = 30.0\n" +
+                    "      m_nNumFrames = 63\n" +
+                    "    }\n" +
+                    "  ]\n" +
+                    "  m_materialGroups = [ { m_name = \"default\" } ]\n" +
+                    "  m_meshGroups = [ \"weapon_default\" ]\n" +
+                    "  m_refMat = resource:\"materials/heroes/elder_titan/elder_titan.vmat_c\"\n" +
+                    "}\n");
+                return 0;
+            }
+            if (tag == "S2V_VPCF_RICH") {
+                File.WriteAllText(Path.Combine(outDir, "out.vpcf"),
+                    "<!-- kv3 -->\n{\n" +
+                    "  m_nMaxParticles = 128\n" +
+                    "  m_ControlPointConfigurationsList = [\n" +
+                    "    {\n" +
+                    "      m_name = \"preview\"\n" +
+                    "      m_drivers = [\n" +
+                    "        {\n" +
+                    "          m_iControlPoint = 0\n" +
+                    "          m_iAttachType = \"PATTACH_WORLDORIGIN\"\n" +
+                    "          m_entityName = \"self\"\n" +
+                    "          m_attachmentName = \"attach_hitloc\"\n" +
+                    "          m_vecOffset = [ 1.0, 2.0, 3.0 ]\n" +
+                    "          m_angOffset = [ 0.0, 90.0, 0.0 ]\n" +
+                    "        }\n" +
+                    "      ]\n" +
+                    "    }\n" +
+                    "  ]\n" +
+                    "  m_Initializers = [\n" +
+                    "    {\n" +
+                    "      _class = \"C_INIT_CreateWithinSphere\"\n" +
+                    "      m_nControlPointNumber = 0\n" +
+                    "      m_nFieldOutput = \"PF_OUTPUT_POSITION\"\n" +
+                    "      m_flLifetimeMin = 0.5\n" +
+                    "      m_flLifetimeMax = 1.5\n" +
+                    "      m_flConstantLifespan = 1.0\n" +
+                    "    }\n" +
+                    "  ]\n" +
+                    "  m_Operators = [\n" +
+                    "    {\n" +
+                    "      _class = \"C_OP_SetPositionToControlPoint\"\n" +
+                    "      m_nControlPointNumber = 1\n" +
+                    "    }\n" +
+                    "  ]\n" +
+                    "  m_Emitters = [\n" +
+                    "    {\n" +
+                    "      _class = \"C_OP_ContinuousEmitter\"\n" +
+                    "      m_flEmissionDuration = { m_nType = \"PF_TYPE_LITERAL\" m_flLiteralValue = 2.5 }\n" +
+                    "      m_flEmitRate = 20.0\n" +
+                    "      m_nParticlesToEmit = 10\n" +
+                    "      m_flStartTime = 0.25\n" +
+                    "    }\n" +
+                    "  ]\n" +
+                    "  m_Renderers = [\n" +
+                    "    { _class = \"C_OP_RenderSprites\" },\n" +
+                    "    { _class = \"C_OP_RenderDeferredLight\" }\n" +
+                    "  ]\n" +
+                    "  m_Children = [\n" +
+                    "    {\n" +
+                    "      m_ChildRef = resource:\"particles/units/heroes/hero_ancient_apparition/ancient_ice_vortex_b.vpcf_c\"\n" +
+                    "      m_flDelay = 0.1\n" +
+                    "      m_bEndCap = true\n" +
+                    "      m_bDisableChild = false\n" +
+                    "    }\n" +
+                    "  ]\n" +
+                    "}\n");
+                return 0;
+            }
+            if (tag == "S2V_VMAT_RICH") {
+                File.WriteAllText(Path.Combine(outDir, "out.vmat"),
+                    "Layer0\n{\n" +
+                    "  shader = \"global_lit_simple.vfx\"\n" +
+                    "  F_SPECULAR = 1\n" +
+                    "  F_ALPHA_TEST = 0\n" +
+                    "  TextureColor = resource:\"materials/stone/tile_stone_000_25_color.vtex\"\n" +
+                    "  TextureNormal = \"materials/stone/tile_stone_000_25_normal.tga\"\n" +
+                    "  g_flSpecularScale = 0.75\n" +
+                    "  g_vColorTint = [ 1.0, 0.9, 0.8, 1.0 ]\n" +
+                    "}\n");
+                return 0;
+            }
+            if (tag == "S2V_VXML_RICH") {
+                File.WriteAllText(Path.Combine(outDir, "out.vxml"),
+                    "<root>\n" +
+                    "  <styles>\n" +
+                    "    <include src=\"s2r://panorama/styles/hud/dota_hud_health_mana.vcss_c\" />\n" +
+                    "  </styles>\n" +
+                    "  <Panel id=\"health_mana\" class=\"HudRoot MainBar\">\n" +
+                    "    <Panel id=\"Ability0\" class=\"AbilitySlot\">\n" +
+                    "      <Label id=\"ManaCost\" class=\"ManaLabel\" text=\"SECRET_RAW_XML_TEXT_123\" />\n" +
+                    "    </Panel>\n" +
+                    "  </Panel>\n" +
+                    "</root>\n");
+                return 0;
+            }
+            return 3;
+        }
+        if (vpkFile != null && vpkFile.Contains("fallback_test.vpcf")) {
+            File.WriteAllText(Path.Combine(outDir, "fb.vpcf"),
+                "<!-- kv3 -->\n{ m_nMaxParticles = 16 m_Operators = [ { _class = \"C_OP_Decay\" m_nControlPointNumber = 2 } ] }\n");
+            return 0;
+        }
+        return 4;
+    }
+}
+"@
+    Add-Type -TypeDefinition $s2vSrc -OutputType ConsoleApplication -OutputAssembly $mockS2v
+
+    $vpkFilesV2 = @{
+        "models/heroes/elder_titan/elder_titan.vmdl_c" = "S2V_VMDL_RICH"
+        "particles/test/rich_fx.vpcf_c" = "S2V_VPCF_RICH"
+        "particles/test/fallback_test.vpcf_c" = "S2V_NEED_FALLBACK"
+        "materials/stone/tile_stone_000_25.vmat_c" = "S2V_VMAT_RICH"
+        "panorama/layout/hud/dota_hud_health_mana.vxml_c" = "S2V_VXML_RICH"
+        "panorama/layout/dashboard/ignored_dash.vxml_c" = "S2V_VXML_RICH"
+        "soundevents/game_sounds_heroes/game_sounds_elder_titan.vsndevts_c" = "SND_OK"
+        "scripts/items/items_game.txt" = $vpkFiles["scripts/items/items_game.txt"]
+        "scripts/npc/portraits.txt" = $vpkFiles["scripts/npc/portraits.txt"]
+    }
+    Build-MockVpkV2 (Join-Path $gameDota "pak01_dir.vpk") $vpkFilesV2
+
+    $v2ManifestPath = Join-Path $tmpRoot "filter_manifest_v2.json"
+    $v2ManifestObj = [ordered]@{
+        schema_version = "2.0.0"
+        heroes = @("npc_dota_hero_sven")
+        deferred_heroes = @()
+        boss_hero_refs = @("elder_titan")
+        boss_units = @()
+        cosmetic_tags = @("frostivus")
+        panorama_hud_filters = @("health_mana")
+        shortlist = [ordered]@{
+            vmdl = @("models/heroes/elder_titan/elder_titan.vmdl")
+            vpcf = @("particles/test/rich_fx.vpcf", "particles/test/fallback_test.vpcf")
+            vsndevts = @("soundevents/game_sounds_heroes/game_sounds_elder_titan.vsndevts")
+            vmat = @("materials/stone/tile_stone_000_25.vmat")
+        }
+    }
+    Write-Utf8 $v2ManifestPath ($v2ManifestObj | ConvertTo-Json -Depth 6)
+
+    $outV2 = Join-Path $tmpRoot "out_v2"
+    $rV2 = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outV2, "-FilterManifest", $v2ManifestPath, "-S2VCli", $mockS2v)
+    if ($rV2.exit_code -ne 0) { Write-Output "T10_DEBUG exit=$($rV2.exit_code) STDOUT=$($rV2.stdout) STDERR=$($rV2.stderr)" }
+    $metaV2 = Get-Content -Raw (Join-Path $outV2 "export_meta.json") | ConvertFrom-Json
+    $vmdlV2 = Get-Content -Raw (Join-Path $outV2 "vmdl_meta.json") | ConvertFrom-Json
+    $vpcfV2 = Get-Content -Raw (Join-Path $outV2 "vpcf_raw_meta.json") | ConvertFrom-Json
+    $vmatV2 = Get-Content -Raw (Join-Path $outV2 "arena_vmat_meta.json") | ConvertFrom-Json
+    $panoV2Raw = Get-Content -Raw (Join-Path $outV2 "panorama_hud_meta.json")
+    $panoV2 = $panoV2Raw | ConvertFrom-Json
+    $vpkListV2 = @(Get-Content (Join-Path $outV2 "vpk_paths.txt"))
+    $s2vCalls = @(Get-Content $s2vLog)
+
+    $etV2 = $vmdlV2.entries."models/heroes/elder_titan/elder_titan.vmdl"
+    $richVmdlOk = ($vmdlV2.schema_version -eq "2.0.0" -and ($etV2.activities -contains "ACT_DOTA_CAST_ABILITY_1") -and ($etV2.materials -contains "materials/heroes/elder_titan/elder_titan.vmat") -and $etV2.attachments_detailed.Count -eq 1 -and $etV2.attachments_detailed[0].influence_bone -eq "weapon_bone_r" -and $etV2.attachments_detailed[0].offset[2] -eq 3.5)
+
+    $fxV2 = $vpcfV2.entries."particles/test/rich_fx.vpcf"
+    $richVpcfOk = ($vpcfV2.schema_version -eq "2.0.0" -and $fxV2.max_particles -eq 128 -and $fxV2.emits_deferred_light -eq $true -and ($fxV2.renderers -contains "C_OP_RenderSprites") -and ($fxV2.renderers -contains "C_OP_RenderDeferredLight") -and $fxV2.control_point_configs.Count -eq 1 -and $fxV2.control_point_configs[0].drivers[0].attach_type -eq "PATTACH_WORLDORIGIN" -and $fxV2.control_point_configs[0].drivers[0].vec_offset[2] -eq 3.0 -and $fxV2.control_point_bindings."0"[0].class -eq "C_INIT_CreateWithinSphere" -and $fxV2.control_point_bindings."0"[0].field_output -eq "PF_OUTPUT_POSITION" -and $fxV2.control_point_bindings."1"[0].class -eq "C_OP_SetPositionToControlPoint" -and $fxV2.emitters.Count -eq 1 -and $fxV2.emitters[0].emission_duration -eq 2.5 -and $fxV2.emitters[0].emit_rate -eq 20.0 -and $fxV2.emitters[0].particles_to_emit -eq 10 -and $fxV2.emitters[0].start_time -eq 0.25 -and $fxV2.lifetimes.min -eq 0.5 -and $fxV2.lifetimes.max -eq 1.5 -and $fxV2.lifetimes.constant -eq 1.0 -and $fxV2.children_detailed.Count -eq 1 -and $fxV2.children_detailed[0].delay -eq 0.1 -and $fxV2.children_detailed[0].end_cap -eq $true -and $fxV2.children_detailed[0].disable_child -eq $false)
+
+    $vmV2 = $vmatV2.entries."materials/stone/tile_stone_000_25.vmat"
+    $richVmatOk = ($vmatV2.schema_version -eq "2.0.0" -and $vmV2.shader -eq "global_lit_simple.vfx" -and ($vmV2.flags -contains "F_SPECULAR") -and -not ($vmV2.flags -contains "F_ALPHA_TEST") -and $vmV2.texture_slots.TextureNormal -eq "materials/stone/tile_stone_000_25_normal.tga" -and $vmV2.scalar_params.g_flSpecularScale -eq 0.75 -and $vmV2.tint_hint[0] -eq 1.0)
+
+    $hmV2 = $panoV2.entries."panorama/layout/hud/dota_hud_health_mana.vxml"
+    $richPanoOk = ($panoV2.schema_version -eq "2.0.0" -and $panoV2.matched_files_count -eq 1 -and $hmV2.root_tag -eq "root" -and ($hmV2.includes -contains "s2r://panorama/styles/hud/dota_hud_health_mana.vcss_c") -and (@($hmV2.panel_ids | Where-Object { $_.id -eq "ManaCost" -and $_.parent_id -eq "Ability0" }).Count -eq 1) -and -not $panoV2Raw.Contains("SECRET_RAW_XML_TEXT_123") -and -not $panoV2Raw.Contains("<Panel"))
+
+    $fastPathCount = @($s2vCalls | Where-Object { $_ -like "FAST_FILE:*" }).Count
+    $fbPathCount = @($s2vCalls | Where-Object { $_ -like "VPK_FALLBACK:*fallback_test.vpcf_c" }).Count
+    $fbEntry = $vpcfV2.entries."particles/test/fallback_test.vpcf"
+    $vpkClean = (@($vpkListV2 | Where-Object { $_ -match '\.(vmat|vxml)$' }).Count -eq 0)
+
+    Assert-Test ($rV2.exit_code -eq 0 -and $metaV2.schema_version -eq "2.0.0" -and $richVmdlOk -and $richVpcfOk) `
+        "v2_rich_vmdl_and_vpcf_via_s2v_fast_path" `
+        "exit=$($rV2.exit_code), vmdlOk=$richVmdlOk, vpcfOk=$richVpcfOk, fastCalls=$fastPathCount"
+    Assert-Test ($richVmatOk -and $richPanoOk -and $vpkClean) `
+        "v2_arena_vmat_and_panorama_hud_no_raw_xml_and_clean_vpk_list" `
+        "vmatOk=$richVmatOk, panoOk=$richPanoOk, vpkClean=$vpkClean, matched=$($panoV2.matched_files_count)"
+    Assert-Test ($fbPathCount -eq 1 -and $fbEntry.extraction_status -eq "PARSED" -and $fbEntry.max_particles -eq 16 -and ($fbEntry.control_points_used -contains 2)) `
+        "v2_s2v_vpk_filepath_fallback_on_single_file_error" `
+        "fbCalls=$fbPathCount, status=$($fbEntry.extraction_status), maxP=$($fbEntry.max_particles)"
+
+    # T12: Sanitizer rejects leaked .vxml file in OutDir
+    Write-Utf8 (Join-Path $outV2 "dota_hud_main.vxml") "<root/>"
+    $rSanVxml = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", $outV2, "-FilterManifest", $v2ManifestPath, "-S2VCli", $mockS2v, "-Categories", "arena_vmat_meta")
+    Assert-Test ($rSanVxml.exit_code -ne 0 -and $rSanVxml.stderr.Contains("SAFETY SANITIZER FAILED") -and $rSanVxml.stderr.Contains(".vxml")) `
+        "sanitizer_rejects_disallowed_vxml_file" `
+        "exit=$($rSanVxml.exit_code), hasVxmlErr=$($rSanVxml.stderr.Contains('.vxml'))"
+
+    # T13: StrictMode + legacy v1 filter_manifest.json (no shortlist.vmat, no panorama_hud_filters)
+    $legacyStrictWrap = Join-Path $tmpRoot "strict_run.ps1"
+    Write-Utf8 $legacyStrictWrap ("Set-StrictMode -Version Latest`n`$ErrorActionPreference = 'Stop'`n& '" + $exporterScript.Replace("'", "''") + "' -DotaRoot '" + $mockDota.Replace("'", "''") + "' -OutDir '" + (Join-Path $tmpRoot "out_strict_v1").Replace("'", "''") + "' -FilterManifest '" + $manifestPath.Replace("'", "''") + "' -S2VCli '" + $mockS2v.Replace("'", "''") + "'`nexit `$LASTEXITCODE`n")
+    $psiS = New-Object System.Diagnostics.ProcessStartInfo
+    $psiS.FileName = $psExe
+    $psiS.Arguments = "-NoProfile -ExecutionPolicy Bypass -File " + (Quote-TestArg $legacyStrictWrap)
+    $psiS.RedirectStandardOutput = $true; $psiS.RedirectStandardError = $true
+    $psiS.UseShellExecute = $false; $psiS.CreateNoWindow = $true
+    $pS = [System.Diagnostics.Process]::Start($psiS)
+    $sOutT = $pS.StandardOutput.ReadToEndAsync(); $sErrT = $pS.StandardError.ReadToEndAsync()
+    $pS.WaitForExit()
+    $sOut = $sOutT.GetAwaiter().GetResult(); $sErr = $sErrT.GetAwaiter().GetResult()
+    $metaStrict = if ($pS.ExitCode -eq 0) { Get-Content -Raw (Join-Path $tmpRoot "out_strict_v1\export_meta.json") | ConvertFrom-Json } else { $null }
+    Assert-Test ($pS.ExitCode -eq 0 -and $null -ne $metaStrict -and $metaStrict.counts.vmat_shortlist -eq 0 -and $metaStrict.counts.panorama_hud_filters -eq 0) `
+        "strict_mode_with_legacy_v1_manifest_graceful" `
+        "exit=$($pS.ExitCode), stderr=$($sErr.Trim())"
+
+    # T14: Real repository filter_manifest.json passes -WhatIf cleanly
+    $repoManifest = Join-Path (Split-Path -Parent $PSScriptRoot) "docs\reference\dota2\catalog\filter_manifest.json"
+    $rRepoWhatIf = Run-Exporter @("-DotaRoot", $mockDota, "-OutDir", (Join-Path $tmpRoot "out_never"), "-FilterManifest", $repoManifest, "-WhatIf")
+    Assert-Test ($rRepoWhatIf.exit_code -eq 0 -and $rRepoWhatIf.stdout.Contains("vmat=25") -and $rRepoWhatIf.stdout.Contains("panorama_hud_filters=10")) `
+        "repo_filter_manifest_v2_whatif" `
+        "exit=$($rRepoWhatIf.exit_code), hasVmat25=$($rRepoWhatIf.stdout.Contains('vmat=25')), hasHud10=$($rRepoWhatIf.stdout.Contains('panorama_hud_filters=10'))"
 
     Write-Output "--- Catalog Exporter Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }

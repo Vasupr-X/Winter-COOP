@@ -57,7 +57,7 @@ param(
     [string]$ReqId,
     [string]$ReviewFile = "",
     [string]$RepoRoot = "",
-    [ValidateSet("enlarged_9000", "current_6000")]
+    [ValidateSet("inner_5280", "enlarged_9000", "current_6000")]
     [string]$GeometryProfile = "enlarged_9000",
     [string]$DotaRoot = "",
     [switch]$RunMapGen,
