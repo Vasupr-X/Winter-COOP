@@ -14,15 +14,17 @@ local function run()
  local Progression = require("winter.progression")
 
  -- 1. Extra Bosses invariants
- local grid = ET.buildTileGrid({ x = 0, y = 0, z = 0 })
+ local effEtCfg = ET.effectiveCfg and ET.effectiveCfg(ET.CFG) or ET.CFG
+ local expectedTiles = (2 * (effEtCfg.gridHalf or 2) + 1) ^ 2
+ local grid = ET.buildTileGrid({ x = 0, y = 0, z = 0 }, effEtCfg)
  local tileCnt = 0
  for _ in pairs(grid) do tileCnt = tileCnt + 1 end
- assert(tileCnt == 25, "ET 5x5 collapsible tile grid must have 25 tiles")
+ assert(tileCnt == expectedTiles, "ET collapsible tile grid must match active profile (" .. tostring(expectedTiles) .. " tiles, got " .. tostring(tileCnt) .. ")")
  local split=require("winter.bosses.titan_splitter")
  local origin=Vector(0,0,128)
- assert(#split.build(ET.CFG,origin,origin,"single_line")==4*math.ceil(2*ET.CFG.north/ET.CFG.splitterLength))
- assert(#split.build(ET.CFG,origin,origin,"cross_split")==4)
- assert(#split.build(ET.CFG,origin,origin,"radial_fissure")==4*#ET.CFG.squareRadii)
+ assert(#split.build(effEtCfg,origin,origin,"single_line")==4*math.ceil(2*effEtCfg.north/effEtCfg.splitterLength))
+ assert(#split.build(effEtCfg,origin,origin,"cross_split")==4)
+ assert(#split.build(effEtCfg,origin,origin,"radial_fissure")==4*#effEtCfg.squareRadii)
  assert(AA.miniBlastCountForHp(95) == 1 and AA.miniBlastCountForHp(50) == 3 and AA.miniBlastCountForHp(10) == 5, "AA Mini Ice Blasts must scale 1..5")
  assert(Razor.computeChainDamage(400, 1) == 400 and Razor.computeChainDamage(400, 4) == 100, "Razor Chained Basic Attack must redistribute D / N")
 

@@ -8,6 +8,7 @@ local Commons=require("winter.common_gifts")
 local Campaign=require("winter.progression")
 local Evac=require("winter.evacuation")
 local OldYear=require("winter.old_year")
+local ArenaCfg=require("winter.arena_cfg")
 local Economy=require("winter.economy")
 local Snowflakes=require("winter.snowflakes")
 local NPCs=require("winter.npcs")
@@ -301,6 +302,10 @@ local function tick()
  return 0.2
 end
 function Activate()
+ if ArenaCfg and ArenaCfg.detectFromMap then
+  local detected = ArenaCfg.detectFromMap()
+  print("[Winter] ArenaCfg profile=" .. tostring(detected))
+ end
  C.init() R.test() Mode.test() Evac.init() OldYear.init()
  if Evac.setHooks then
   Evac.setHooks({
@@ -502,8 +507,9 @@ function Activate()
  if not Entities:FindByClassname(nil,"ent_dota_game_events") then
   SpawnEntityFromTableSynchronous("ent_dota_game_events",{origin=Vector(0,0,128)})
  end
+ local spawnY=(ArenaCfg and ArenaCfg.active and ArenaCfg.active().rooms and ArenaCfg.active().rooms.bottom and ArenaCfg.active().rooms.bottom.spawnY) or -5350
  for i=1,4 do
-  SpawnEntityFromTableSynchronous("info_player_start_goodguys",{origin=Vector(280*i-700,-5350,-90),TeamNum=good})
+  SpawnEntityFromTableSynchronous("info_player_start_goodguys",{origin=Vector(280*i-700,spawnY,-90),TeamNum=good})
  end
  ListenToGameEvent("game_rules_state_change",function()
   print("[Winter] state "..GameRules:State_Get())

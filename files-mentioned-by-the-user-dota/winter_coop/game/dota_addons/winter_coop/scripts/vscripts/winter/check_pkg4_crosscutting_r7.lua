@@ -397,10 +397,11 @@ local function runTests()
  -- =========================================================================
  do
   local Evac = require("winter.evacuation")
+  local ArenaCfg = require("winter.arena_cfg")
   travFn = function() return true end
   blockFn = function() return false end
   now = 50.0
-  local heroSafe = makeUnit("npc_dota_hero_sven", makeVec(-4550, 0, 128), 2)
+  local heroSafe = makeUnit("npc_dota_hero_sven", makeVec(ArenaCfg.active().rooms.left.x, 0, 128), 2)
   local heroReinc = makeUnit("npc_dota_hero_wraith_king", makeVec(0, 0, 128), 2, { alive = false, reincarnating = true })
   local team = { [0] = heroSafe, [1] = heroReinc }
 

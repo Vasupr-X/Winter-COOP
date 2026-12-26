@@ -26,6 +26,8 @@ function ET.effectiveCfg(baseCfg)
  if etProf.brushMidZ ~= nil then out.brushMidZ = etProf.brushMidZ end
  if etProf.pitFloorZ ~= nil then out.pitFloorZ = etProf.pitFloorZ end
  if etProf.restorativeThreshold ~= nil then out.restorativeThreshold = etProf.restorativeThreshold end
+ if etProf.north ~= nil then out.north = etProf.north end
+ if etProf.squareRadii ~= nil then out.squareRadii = etProf.squareRadii end
  return out
 end
 

@@ -445,24 +445,27 @@ local function run()
   assert(gB.unit:GetAbsOrigin().x < 200 and gB.state == "free" and gB.jump == nil,
    "Greevil jump must stop cleanly at >110u cliff elevation jump")
 
-  -- b4: Refuse to latch hero inside ACTIVE safe room (left: center + (-4550, 0) = (-3550, 500))
+  -- b4: Refuse to latch hero inside ACTIVE safe room (left: center + rooms.left.x)
+  local ArenaCfg = require("winter.arena_cfg")
+  local leftX = ArenaCfg.active().rooms.left.x
+  local rightX = ArenaCfg.active().rooms.right.x
   env.resetTerrain()
-  local heroInLeft = env.makeUnit("npc_dota_hero_lina", makeVec(-3550, 500, 128))
-  gB.unit:SetAbsOrigin(makeVec(-3580, 500, 128))
-  gB.pos = { x = -3580, y = 500, z = 128 }
+  local heroInLeft = env.makeUnit("npc_dota_hero_lina", makeVec(1000 + leftX, 500, 128))
+  gB.unit:SetAbsOrigin(makeVec(1000 + leftX - 30, 500, 128))
+  gB.pos = { x = 1000 + leftX - 30, y = 500, z = 128 }
   gB.state = "jumping"
-  gB.jump = { dir = { x = 1, y = 0, z = 0 }, distance = 800, traveled = 0, launchAt = 30.0, pos = { x = -3580, y = 500, z = 128 } }
+  gB.jump = { dir = { x = 1, y = 0, z = 0 }, distance = 800, traveled = 0, launchAt = 30.0, pos = { x = 1000 + leftX - 30, y = 500, z = 128 } }
   env.setTime(30.20)
   Evac.tick({ [0] = heroInLeft }, nil, nil, 30.20)
   assert(gB.state ~= "latched" and Evac.state.ai:getLatchedCount(heroInLeft:entindex()) == 0,
    "Jumping Greevil must NEVER latch a hero inside the active safe room")
 
-  -- b5: Refuse to latch hero inside an INACTIVE safe room (right: center + (4550, 0) = (5550, 500))
-  local heroInRight = env.makeUnit("npc_dota_hero_juggernaut", makeVec(5550, 500, 128))
-  gB.unit:SetAbsOrigin(makeVec(5520, 500, 128))
-  gB.pos = { x = 5520, y = 500, z = 128 }
+  -- b5: Refuse to latch hero inside an INACTIVE safe room (right: center + rooms.right.x)
+  local heroInRight = env.makeUnit("npc_dota_hero_juggernaut", makeVec(1000 + rightX, 500, 128))
+  gB.unit:SetAbsOrigin(makeVec(1000 + rightX - 30, 500, 128))
+  gB.pos = { x = 1000 + rightX - 30, y = 500, z = 128 }
   gB.state = "jumping"
-  gB.jump = { dir = { x = 1, y = 0, z = 0 }, distance = 800, traveled = 0, launchAt = 30.0, pos = { x = 5520, y = 500, z = 128 } }
+  gB.jump = { dir = { x = 1, y = 0, z = 0 }, distance = 800, traveled = 0, launchAt = 30.0, pos = { x = 1000 + rightX - 30, y = 500, z = 128 } }
   env.setTime(30.25)
   Evac.tick({ [0] = heroInRight }, nil, nil, 30.25)
   assert(gB.state ~= "latched" and Evac.state.ai:getLatchedCount(heroInRight:entindex()) == 0,

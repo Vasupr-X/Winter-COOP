@@ -105,6 +105,8 @@ ArenaCfg.PROFILES = {
    brushMidZ = -168,
    pitFloorZ = -2048,
    restorativeThreshold = 0.50,
+   north = 5500,
+   squareRadii = { 1425, 630 },
   },
   bossSpawns = {
    defaultOffsetY = 900,
@@ -120,6 +122,28 @@ ArenaCfg.PROFILES = {
 
 function ArenaCfg.active()
  return ArenaCfg.PROFILES[ArenaCfg.ACTIVE_PROFILE] or ArenaCfg.PROFILES.current_6000
+end
+
+-- Auto-detect the compiled Hammer map profile on Server VM by checking for the 7x7 corner brush et_tile_3_3.
+-- Keeps current_6000 active on legacy 6000x6000 VPKs and switches immediately to enlarged_9000 on 9000x9000 VPKs
+-- without manual Lua edits or map/Lua coordinate drift. Pure no-op on Client VM.
+function ArenaCfg.detectFromMap()
+ if IsServer and not IsServer() then
+  return ArenaCfg.ACTIVE_PROFILE
+ end
+ if Entities and Entities.FindByName then
+  local okBig, bigTile = pcall(function() return Entities:FindByName(nil, "et_tile_3_3") end)
+  if okBig and bigTile ~= nil then
+   ArenaCfg.ACTIVE_PROFILE = "enlarged_9000"
+   return ArenaCfg.ACTIVE_PROFILE
+  end
+  local okSmall, smallTile = pcall(function() return Entities:FindByName(nil, "et_tile_2_2") end)
+  if okSmall and smallTile ~= nil then
+   ArenaCfg.ACTIVE_PROFILE = "current_6000"
+   return ArenaCfg.ACTIVE_PROFILE
+  end
+ end
+ return ArenaCfg.ACTIVE_PROFILE
 end
 
 function ArenaCfg.courtLimit(margin)

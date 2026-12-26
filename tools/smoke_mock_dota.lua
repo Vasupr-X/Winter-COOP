@@ -844,10 +844,12 @@ local function installMockDota()
                 local fh=assert(io.open(repoRoot.."/files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/maps/winter_coliseum.vmap","rb"))
                 local source=fh:read("*a")
                 fh:close()
+                local hasTile3 = source:find('"targetname" "string" "et_tile_3_3"', 1, true) ~= nil
+                local vmapTileSize = hasTile3 and 512 or 480
                 for gx,gy in source:gmatch('"targetname" "string" "et_tile_([%d%-]+)_([%d%-]+)"') do
                     local id="et_tile_"..gx.."_"..gy
                     assert(not brushes[id],"duplicate "..id)
-                    local u=makeUnit(id,Vector(480*tonumber(gx),480*tonumber(gy),-168),DOTA_TEAM_NEUTRALS,false,-1)
+                    local u=makeUnit(id,Vector(vmapTileSize*tonumber(gx),vmapTileSize*tonumber(gy),-168),DOTA_TEAM_NEUTRALS,false,-1)
                     u.angles={0,0,0}
                     u.enableCount=0
                     u.disableCount=0
@@ -1454,13 +1456,15 @@ do
         local Run=require("winter.run")
         local m=require("winter.encounters.manager").new()
         local p=Vector(0,0,-128)
-        local b=env.makeUnit(ET.CFG.unitName,p,DOTA_TEAM_BADGUYS,false,-1)
-        local h=env.makeUnit("npc_dota_hero_sven",Vector(480,0,-128),DOTA_TEAM_GOODGUYS,true,0)
+        local cfgEff=ET.effectiveCfg(ET.CFG)
+        local ts=cfgEff.tileSize or 480
+        local b=env.makeUnit(cfgEff.unitName,p,DOTA_TEAM_BADGUYS,false,-1)
+        local h=env.makeUnit("npc_dota_hero_sven",Vector(ts,0,-128),DOTA_TEAM_GOODGUYS,true,0)
         local team={[0]=h}
         local run=Run.new()
         m:bind({arena={center=p,foes={}},run=Run,runState=run,team=team})
-        local st={manager=m,team=team,boss=b,center=p,effects=ET,cfg=ET.CFG,fx=ET.ASSETS,inside=ET.isInsideTile,
-            falls={},tiles=ET.buildTileGrid(p),spirits={},floor=F,damage=ApplyDamage,floorCycle=1}
+        local st={manager=m,team=team,boss=b,center=p,effects=ET,cfg=cfgEff,fx=ET.ASSETS,inside=ET.isInsideTile,
+            falls={},tiles=ET.buildTileGrid(p,cfgEff),spirits={},floor=F,damage=ApplyDamage,floorCycle=1}
         local tile=st.tiles.et_tile_1_0
         st.tiles={[tile.id]=tile}
         assert(F.mount(tile,st.cfg))
@@ -1481,7 +1485,7 @@ do
         S.finishStomp(st,sp,true)
         assert(tile.collapsed and not next(tile.warnings) and not tile.crack and not F.support(st,sp.dest))
         assert(S.countStompHits(sp)==1 and h:HasModifier("modifier_wc_et_sleep"))
-        assert(F.support(st,Vector(480,0,400)))
+        assert(F.support(st,Vector(ts,0,400)))
         F.tick(m,st)
         assert(h:HasModifier("modifier_wc_et_fall"))
         require("winter.bosses.titan_modifiers")
@@ -1582,10 +1586,11 @@ do
         assert(st.boss:FindModifierByName("modifier_wc_et_return"):GetStackCount()==st.bonusStacks)
         -- Collapsed Hammer tiles persist without auto-restore until Restorative Echo Stomp.
         step(200)
+        local expectedTotal = (2 * (st.cfg.gridHalf or 2) + 1) ^ 2
         local stats=st.floor.stats(st)
         local dStats=Floor.getDestructionStats(st)
-        assert(stats.open>0 and stats.total==25 and stats.fraction==stats.open/25)
-        assert(dStats.destroyed==stats.open and dStats.total==25 and dStats.ratio==stats.fraction)
+        assert(stats.open>0 and stats.total==expectedTotal and stats.fraction==stats.open/expectedTotal)
+        assert(dStats.destroyed==stats.open and dStats.total==expectedTotal and dStats.ratio==stats.fraction)
         local okStatus,statusMsg=tt:execute(0,"boss.extra.et_floor_status",{})
         assert(okStatus and type(statusMsg)=="string")
         local wasCollapsed={}
@@ -1894,16 +1899,19 @@ do
         ET.init()
         m:start("boss_elder_titan",2,env.getTime())
         local st=assert(m.active.etState)
-        -- Full Hammer court must report total == 25 across both F.stats and F.getDestructionStats
-        assert(Floor.stats(st).total==25 and Floor.getDestructionStats(st).total==25)
-        -- Mark boss tile indestructible so 24 destructible tiles allow testing EXACT 50.0% (12/24) vs >50% (13/24)
+        -- Full Hammer court must report total == (2*gridHalf+1)^2 (25 on 5x5, 49 on 7x7) across both F.stats and F.getDestructionStats
+        local expectedTotal = (2 * (st.cfg.gridHalf or 2) + 1) ^ 2
+        local expectedDestr = expectedTotal - 1
+        local exactHalf = math.floor(expectedDestr / 2)
+        assert(Floor.stats(st).total==expectedTotal and Floor.getDestructionStats(st).total==expectedTotal)
+        -- Mark boss tile indestructible so even destructible count allows testing EXACT 50.0% vs >50%
         st.tiles.et_tile_0_1.destructible=false
         local ordered={}
         for _,t in pairs(st.tiles) do
             if Floor.isDestructible(t) then ordered[#ordered+1]=t end
         end
         table.sort(ordered,function(a,b) return a.id<b.id end)
-        assert(#ordered==24)
+        assert(#ordered==expectedDestr)
 
         -- Drop 1st tile & verify idempotency on repeat collapse with Hammer func_brush
         assert(Floor.drop(m,st,ordered[1])==true)
@@ -1923,11 +1931,11 @@ do
         assert(m.bosses:getBoss("elder_titan").phase=="phase_2")
         assert(ordered[1].collapsed and brush1.hidden and Floor.getDestructionStats(st).destroyed==1,"phase change must NOT restore tiles")
 
-        -- Collapse up to EXACTLY 50% (12/24): must NOT trigger Restorative Echo Stomp
-        for i=2,12 do assert(Floor.drop(m,st,ordered[i])==true) end
+        -- Collapse up to EXACTLY 50% (12/24 or 24/48): must NOT trigger Restorative Echo Stomp
+        for i=2,exactHalf do assert(Floor.drop(m,st,ordered[i])==true) end
         local s50=Floor.getDestructionStats(st)
         local cs50=Floor.stats(st)
-        assert(s50.destroyed==12 and s50.total==24 and cs50.open==12 and cs50.total==24 and s50.ratio==cs50.fraction and not s50.exceedsThreshold,"exact 50% (12/24) must NOT exceed threshold")
+        assert(s50.destroyed==exactHalf and s50.total==expectedDestr and cs50.open==exactHalf and cs50.total==expectedDestr and s50.ratio==cs50.fraction and not s50.exceedsThreshold,"exact 50% must NOT exceed threshold")
         assert(ET.castRestorativeStomp(m,st,false)==false)
         m:update(env.getTime())
         assert(st.restorative==nil,"onTick must NOT trigger restorative stomp at exact 50%")
@@ -1937,13 +1945,14 @@ do
         local bMod=st.boss:AddNewModifier(st.boss,nil,"modifier_wc_et_return",{})
         bMod:SetStackCount(3)
 
-        -- Collapse 13th tile (>50%: 13/24): MUST automatically trigger Restorative Echo Stomp with priority!
-        assert(Floor.drop(m,st,ordered[13])==true)
+        -- Collapse (exactHalf+1)th tile (>50%): MUST automatically trigger Restorative Echo Stomp with priority!
+        assert(Floor.drop(m,st,ordered[exactHalf+1])==true)
         local sOver=Floor.getDestructionStats(st)
-        assert(sOver.destroyed==13 and sOver.total==24 and sOver.exceedsThreshold,"13/24 (>50%) MUST exceed threshold")
+        assert(sOver.destroyed==exactHalf+1 and sOver.total==expectedDestr and sOver.exceedsThreshold,">50% MUST exceed threshold")
         -- Place hNear on intact boss tile inside restorativeStompRadius (850) and hFar on intact outer tile outside 850
-        hNear:RespawnHero(); hNear:SetAbsOrigin(Vector(0,480,-128)) -- on intact et_tile_0_1, dist=120 <= 850
-        hFar:RespawnHero();  hFar:SetAbsOrigin(Vector(ordered[24].center.x,ordered[24].center.y,-128)) -- intact outer tile, dist>850
+        local nearTile = st.tiles.et_tile_0_1
+        hNear:RespawnHero(); hNear:SetAbsOrigin(Vector(nearTile.center.x,nearTile.center.y,-128))
+        hFar:RespawnHero();  hFar:SetAbsOrigin(Vector(ordered[expectedDestr].center.x,ordered[expectedDestr].center.y,-128))
         assert((hFar:GetAbsOrigin()-st.boss:GetAbsOrigin()):Length2D()>ET.CFG.restorativeStompRadius)
         local dmgBefore=#env.damageEvents
         m:update(env.getTime())

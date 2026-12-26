@@ -691,6 +691,22 @@ local function testArenaCfgScaling(env)
    prev = wp
   end
   assert(sawRim, "7x7 full column collapse must route over outer rim ring (|y| >= 2000)")
+
+  -- Verify ET Earth Splitter scales cleanly on enlarged_9000 (north=5500, squareRadii={1425, 630})
+  assert(effCfg.north == 5500, "enlarged_9000 ET effectiveCfg.north must equal 5500, got " .. tostring(effCfg.north))
+  assert(effCfg.squareRadii and effCfg.squareRadii[1] == 1425 and effCfg.squareRadii[2] == 630,
+   "enlarged_9000 ET effectiveCfg.squareRadii must equal {1425, 630}")
+
+  -- Verify ArenaCfg.detectFromMap() switches cleanly between enlarged_9000 (et_tile_3_3) and current_6000 (et_tile_2_2 only)
+  local origFind = _G.Entities.FindByName
+  _G.Entities.FindByName = function(_, _, name) return name == "et_tile_3_3" and { id = name } or nil end
+  ArenaCfg.ACTIVE_PROFILE = "current_6000"
+  assert(ArenaCfg.detectFromMap() == "enlarged_9000" and ArenaCfg.ACTIVE_PROFILE == "enlarged_9000",
+   "detectFromMap must auto-select enlarged_9000 when et_tile_3_3 exists")
+  _G.Entities.FindByName = function(_, _, name) return name == "et_tile_2_2" and { id = name } or nil end
+  assert(ArenaCfg.detectFromMap() == "current_6000" and ArenaCfg.ACTIVE_PROFILE == "current_6000",
+   "detectFromMap must fall back to current_6000 when only et_tile_2_2 exists")
+  _G.Entities.FindByName = origFind
  end)
  ArenaCfg.ACTIVE_PROFILE = "current_6000"
  assert(ArenaCfg.ACTIVE_PROFILE == "current_6000", "ArenaCfg.ACTIVE_PROFILE must be restored")
