@@ -87,10 +87,51 @@
           <Panel id="VitalManaFill" hittest="false"/>
         </Panel>
         <Label id="VitalManaText" text=""/>
+        <Panel id="VitalManaCosts" hittest="false"/>
+      </Panel>
+      <!-- Bounty Hunter Jinada 3-Orb Poison Queue (G2) -->
+      <Panel id="BhPoisonQueue" hittest="true">
+        <Panel id="BhPoisonTopRow" hittest="false">
+          <Label class="BhQueueTitle" text="ЯДЫ JINADA:"/>
+          <Panel id="BhPoisonOrbs" hittest="false">
+            <Panel id="BhOrb0" class="BhOrb BhOrbEmpty" hittest="false">
+              <Label id="BhOrbText0" class="BhOrbText" text="—"/>
+            </Panel>
+            <Panel id="BhOrb1" class="BhOrb BhOrbEmpty" hittest="false">
+              <Label id="BhOrbText1" class="BhOrbText" text="—"/>
+            </Panel>
+            <Panel id="BhOrb2" class="BhOrb BhOrbEmpty" hittest="false">
+              <Label id="BhOrbText2" class="BhOrbText" text="—"/>
+            </Panel>
+          </Panel>
+          <Button id="BhWheelToggleBtn" class="BhWheelBtn">
+            <Label id="BhWheelToggleLabel" text="Колесо"/>
+          </Button>
+        </Panel>
+        <Label id="BhPoisonHint" class="BhQueueHint" text="Удерживайте W (или +wc_jinada_wheel / кнопку) • через центр — повторный выбор"/>
       </Panel>
       <Panel id="AbilityMetrics" hittest="false">
         <Label id="AbilityStatusText" text=""/>
         <Panel id="AbilityMetricsList" hittest="false"/>
+      </Panel>
+    </Panel>
+
+    <!-- Bounty Hunter Jinada 3-Sector Radial Poison Wheel -->
+    <Panel id="WinterMix" hittest="false">
+      <Panel id="Mix0" class="MixSector MixSector1" hittest="false">
+        <Label class="MixSectorTitle" text="Урон"/>
+        <Label class="MixSectorSub" text="Период. урон"/>
+      </Panel>
+      <Panel id="Mix1" class="MixSector MixSector2" hittest="false">
+        <Label class="MixSectorTitle" text="Холод"/>
+        <Label class="MixSectorSub" text="Замедление"/>
+      </Panel>
+      <Panel id="Mix2" class="MixSector MixSector3" hittest="false">
+        <Label class="MixSectorTitle" text="Уязвимость"/>
+        <Label class="MixSectorSub" text="+Урон по цели"/>
+      </Panel>
+      <Panel id="MixCenter" class="MixCenter Armed" hittest="false">
+        <Label id="MixCenterLabel" text="Выбор готов"/>
       </Panel>
     </Panel>
 
