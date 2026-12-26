@@ -1,6 +1,42 @@
 local X=require("winter.pack_common")
 local C=require("winter.third_cfg")
 local B={}
+-- Particle paths from Coordinator brief (vpk_paths.txt:83803/83809/83812/83832/83837; pending local L3 VPK/CP verification).
+local FX_TOSS_BOUNCE="particles/units/heroes/hero_bounty_hunter/bounty_hunter_suriken_toss_bounce.vpcf"
+local FX_SHURIKEN_IMPACT="particles/units/heroes/hero_bounty_hunter/bounty_hunter_suriken_impact.vpcf"
+local FX_TRACK_CAST="particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_cast.vpcf"
+local FX_TRACK_SHIELD="particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_shield.vpcf"
+local FX_TRACK_TRAIL="particles/units/heroes/hero_bounty_hunter/bounty_hunter_track_trail.vpcf"
+local function popFx(path,pos,owner)
+ if not path or not ParticleManager or not ParticleManager.CreateParticle then return nil end
+ local attach=owner and PATTACH_ABSORIGIN_FOLLOW or PATTACH_WORLDORIGIN
+ local id=ParticleManager:CreateParticle(path,attach,owner)
+ if id then
+  if pos and ParticleManager.SetParticleControl then ParticleManager:SetParticleControl(id,0,pos) end
+  if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(id) end
+ end
+ return id
+end
+local function destroyFxList(list)
+ if not list or not ParticleManager then return end
+ for i=1,#list do
+  local id=list[i]
+  if id then
+   if ParticleManager.DestroyParticle then ParticleManager:DestroyParticle(id,false) end
+   if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(id) end
+  end
+ end
+end
+local function trackAnchor(m,ent)
+ if not m or not ent then return end
+ m._bhAnchors=m._bhAnchors or {}
+ m._bhAnchors[ent]=true
+end
+local function releaseAnchor(m,ent)
+ if not ent then return end
+ if m and m._bhAnchors then m._bhAnchors[ent]=nil end
+ X.remove(ent)
+end
 wc_client=class({})
 wc_track=class({})
 wc_toss=class({})
@@ -24,11 +60,55 @@ function A:GetTexture() return "bounty_hunter_track" end
 function A:GetEffectName() return X.fx.scroll end
 function A:GetEffectAttachType() return PATTACH_OVERHEAD_FOLLOW end
 function A:DeclareFunctions() return {MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE} end
-function A:GetModifierIncomingDamage_Percentage() return self:GetAbility():GetSpecialValueFor("target_damage_amp") end
+function A:GetModifierIncomingDamage_Percentage()
+ local ab=self:GetAbility()
+ return ab and ab:GetSpecialValueFor("target_damage_amp") or 0
+end
+function A:OnCreated()
+ if not IsServer() then return end
+ local parent=self:GetParent()
+ if not parent or parent:IsNull() or not ParticleManager or not ParticleManager.CreateParticle then return end
+ local attach=PATTACH_ABSORIGIN_FOLLOW
+ local pos=parent.GetAbsOrigin and parent:GetAbsOrigin() or nil
+ local shieldFx=ParticleManager:CreateParticle(FX_TRACK_SHIELD,attach,parent)
+ if shieldFx then
+  if ParticleManager.SetParticleControlEnt then
+   ParticleManager:SetParticleControlEnt(shieldFx,0,parent,attach,"attach_hitloc",pos,true)
+  elseif pos and ParticleManager.SetParticleControl then
+   ParticleManager:SetParticleControl(shieldFx,0,pos)
+  end
+  if self.AddParticle then
+   self:AddParticle(shieldFx,false,false,-1,false,false)
+  else
+   self._wcFx=self._wcFx or {}
+   self._wcFx[#self._wcFx+1]=shieldFx
+  end
+ end
+ local trailFx=ParticleManager:CreateParticle(FX_TRACK_TRAIL,attach,parent)
+ if trailFx then
+  if ParticleManager.SetParticleControlEnt then
+   ParticleManager:SetParticleControlEnt(trailFx,0,parent,attach,"attach_hitloc",pos,true)
+  elseif pos and ParticleManager.SetParticleControl then
+   ParticleManager:SetParticleControl(trailFx,0,pos)
+  end
+  if self.AddParticle then
+   self:AddParticle(trailFx,false,false,-1,false,false)
+  else
+   self._wcFx=self._wcFx or {}
+   self._wcFx[#self._wcFx+1]=trailFx
+  end
+ end
+end
 function A:OnDestroy()
- if IsServer() and X.valid(self:GetCaster()) and self:GetParent():IsAlive() and self:GetParent():GetHealth()>0 then
+ if not IsServer() then return end
+ if self._wcFx then
+  destroyFxList(self._wcFx)
+  self._wcFx=nil
+ end
+ local parent=self:GetParent()
+ if X.valid(self:GetCaster()) and X.valid(parent) and parent:IsAlive() and parent:GetHealth()>0 then
   local m=self:GetCaster():FindModifierByName("modifier_winter_gifts")
-  if m then m.marks[self:GetParent()]=nil end
+  if m and m.marks then m.marks[parent]=nil end
  end
 end
 function modifier_wc_slow3:DeclareFunctions() return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE} end
@@ -41,10 +121,56 @@ function B.reset(m)
  if C.resetDiscount then m.clients=0 end
  m.marks={}
 end
+function B.getMix(m)
+ local src=(m and m.mix and #m.mix>0) and m.mix or {1,2,3}
+ return {src[1] or 1,src[2] or 2,src[3] or 3}
+end
 function B.status(m)
  local mix={}
- for _,i in ipairs(m.mix or {1,2,3}) do mix[#mix+1]=({"Урон","Холод","Уязвимость"})[i] end
+ for _,i in ipairs(B.getMix(m)) do mix[#mix+1]=({"Урон","Холод","Уязвимость"})[i] end
  return "Скидка "..B.discount(m.h).."% • "..table.concat(mix," + ").." • Крит +"..(m.shadow or 0).."%"
+end
+function B.cleanup(m)
+ if not m then return end
+ if m._bhAnchors then
+  for ent in pairs(m._bhAnchors) do
+   m._bhAnchors[ent]=nil
+   X.remove(ent)
+  end
+  m._bhAnchors=nil
+ end
+ if m._bhFlights then
+  for ab,ids in pairs(m._bhFlights) do
+   if X.valid(ab) and ab.flights then
+    for id in pairs(ids) do
+     local s=ab.flights[id]
+     if s and s.anchor then
+      X.remove(s.anchor)
+      s.anchor=nil
+     end
+     ab.flights[id]=nil
+    end
+   end
+   m._bhFlights[ab]=nil
+  end
+  m._bhFlights=nil
+ end
+ if m.h and X.valid(m.h) and m.h.FindAbilityByName then
+  local tossAb=m.h:FindAbilityByName("wc_toss")
+  if tossAb and tossAb.flights then
+   for id,s in pairs(tossAb.flights) do
+    if s and s.m==m then
+     if s.anchor then X.remove(s.anchor); s.anchor=nil end
+     tossAb.flights[id]=nil
+    end
+   end
+  end
+ end
+ m.marks={}
+ m.jinPending=nil
+ m.strike=nil
+ m.shadow=0
+ m.shadowAt=nil
 end
 local function update(m)
  local sum=0
@@ -117,7 +243,24 @@ local function mark(m,u)
  m.marks[u]=X.now()+C.mark
  if X.live(u) then
   u:AddNewModifier(h,a,"modifier_wc_mark",{duration=C.mark})
-  if fresh then u:EmitSound("Hero_BountyHunter.Target") end
+  if fresh then
+   u:EmitSound("Hero_BountyHunter.Target")
+   if ParticleManager and ParticleManager.CreateParticle then
+    local castAttach=rawget(_G,"PATTACH_CUSTOMORIGIN") or PATTACH_WORLDORIGIN
+    local ptAttach=rawget(_G,"PATTACH_POINT_FOLLOW") or PATTACH_ABSORIGIN_FOLLOW
+    local castFx=ParticleManager:CreateParticle(FX_TRACK_CAST,castAttach,h)
+    if castFx then
+     if ParticleManager.SetParticleControlEnt then
+      ParticleManager:SetParticleControlEnt(castFx,0,h,ptAttach,"attach_attack1",h:GetAbsOrigin(),true)
+      ParticleManager:SetParticleControlEnt(castFx,1,u,ptAttach,"attach_hitloc",u:GetAbsOrigin(),true)
+     elseif ParticleManager.SetParticleControl then
+      ParticleManager:SetParticleControl(castFx,0,h:GetAbsOrigin())
+      ParticleManager:SetParticleControl(castFx,1,u:GetAbsOrigin())
+     end
+     if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(castFx) end
+    end
+   end
+  end
  end
  X.log("TRACK",h,u,C.mark)
 end
@@ -130,15 +273,15 @@ function toxin:GetModifierMoveSpeedBonus_Percentage() return -15*(self:GetStackC
 function toxin:GetModifierIncomingDamage_Percentage() return 10*math.floor(self:GetStackCount()/10) end
 function B.mix(m,n)
  if m.kind~="bounty_hunter" or m.on[2]~=1 or not n or n<1 or n>3 or n%1~=0 then return end
- m.mix=m.mix or {}
- if #m.mix==3 then table.remove(m.mix,1) end
- m.mix[#m.mix+1]=n
+ m.mix=m.mix or {1,2,3}
+ while #m.mix>=3 do table.remove(m.mix,1) end
+ table.insert(m.mix,n)
 end
 local function jin(m,u,a)
  if not u.wcPractice then pay(m,u,a:GetSpecialValueFor("gold_steal"),"jinada") end
  if m.on[2]~=1 or not X.live(u) then return end
  local count={0,0,0}
- for _,i in ipairs(m.mix or {1,2,3}) do count[i]=count[i]+1 end
+ for _,i in ipairs(B.getMix(m)) do count[i]=count[i]+1 end
  local b=u:AddNewModifier(m.h,a,"modifier_wc_poison",{duration=3})
  if b then b:SetStackCount(count[2]+10*count[3]) end
  local n=m.h:GetAverageTrueAttackDamage(u)*count[1]*.1
@@ -245,38 +388,91 @@ local function impact(a,s,u,path)
   jin(m,u,j)
   damage=damage+j:GetSpecialValueFor("bonus_damage")
   X.pop("cut",nil,nil,u)
+ else
+  popFx(FX_SHURIKEN_IMPACT,u:GetAbsOrigin(),u)
  end
  u:EmitSound("Hero_BountyHunter.Shuriken.Impact")
  u:AddNewModifier(h,o,"modifier_wc_slow3",{duration=o:GetSpecialValueFor("slow_duration")})
  X.log("TOSS_HIT",h,u,s.id,path,damage)
  X.hurt(h,a,u,damage)
 end
-local function fly(a,m,from,target,visited)
+local function clearFlightRecord(a,m,id,s)
+ if s and s.anchor then
+  releaseAnchor(m,s.anchor)
+  s.anchor=nil
+ end
+ if X.valid(a) and a.flights then a.flights[id]=nil end
+ if m and m._bhFlights and m._bhFlights[a] then
+  m._bhFlights[a][id]=nil
+  if not next(m._bhFlights[a]) then m._bhFlights[a]=nil end
+ end
+end
+local function fly(a,m,from,target,visited,isBounce,originPos)
  local h=m.h
  a.serial=(a.serial or 0)+1
  local id=a.serial
  visited[target]=true
  a.flights=a.flights or {}
- local start=from:GetAbsOrigin()
- local s={m=m,id=id,target=target,prev=start,hits={},visited=visited,epoch=X.epoch}
+ local startPos=originPos or (X.valid(from) and from:GetAbsOrigin()) or h:GetAbsOrigin()
+ local srcEnt
+ local srcAttach=DOTA_PROJECTILE_ATTACHMENT_NONE
+ local useSourceLoc=false
+ local anchor
+ if X.live(from) then
+  srcEnt=from
+  srcAttach=from==h and DOTA_PROJECTILE_ATTACHMENT_ATTACK_1 or DOTA_PROJECTILE_ATTACHMENT_HITLOCATION
+ elseif CreateUnitByName then
+  local aEnt=CreateUnitByName("npc_dota_thinker",startPos,false,h,h,h:GetTeamNumber())
+  if X.valid(aEnt) then
+   anchor=aEnt
+   trackAnchor(m,aEnt)
+   if aEnt.SetAbsOrigin then aEnt:SetAbsOrigin(startPos) end
+   srcEnt=aEnt
+   srcAttach=DOTA_PROJECTILE_ATTACHMENT_NONE
+  else
+   useSourceLoc=true
+  end
+ else
+  useSourceLoc=true
+ end
+ local s={m=m,id=id,target=target,prev=startPos,hits={},visited=visited,epoch=X.epoch,anchor=anchor,isBounce=isBounce==true}
  a.flights[id]=s
- local handle=ProjectileManager:CreateTrackingProjectile({Ability=a,Source=from,Target=target,EffectName=X.fx.toss,
+ m._bhFlights=m._bhFlights or {}
+ m._bhFlights[a]=m._bhFlights[a] or {}
+ m._bhFlights[a][id]=true
+ local opts={Ability=a,Target=target,EffectName=isBounce and FX_TOSS_BOUNCE or X.fx.toss,
   iMoveSpeed=native(a):GetSpecialValueFor("speed"),bDodgeable=true,bIsAttack=false,
-  iSourceAttachment=from==h and DOTA_PROJECTILE_ATTACHMENT_ATTACK_1 or DOTA_PROJECTILE_ATTACHMENT_HITLOCATION,
-  vSourceLoc=start,ExtraData={flight=id}})
- X.log("TOSS",h,target,id,handle,start)
- X.timer(h,8,function() end,function() if X.valid(a) then a.flights[id]=nil end end)
+  iSourceAttachment=srcAttach,ExtraData={flight=id}}
+ if srcEnt then opts.Source=srcEnt end
+ -- Omit vSourceLoc when launching from a live entity so Source + iSourceAttachment never force Z=0 feet origin.
+ if useSourceLoc then opts.vSourceLoc=startPos+Vector(0,0,80) end
+ local handle=ProjectileManager:CreateTrackingProjectile(opts)
+ if not handle then
+  clearFlightRecord(a,m,id,s)
+  return nil
+ end
+ X.log("TOSS",h,target,id,handle,startPos,isBounce==true)
+ X.timer(h,8,function() end,function()
+  if X.valid(a) and a.flights and a.flights[id]==s then
+   clearFlightRecord(a,m,id,s)
+  elseif s.anchor then
+   releaseAnchor(m,s.anchor)
+   s.anchor=nil
+  end
+ end)
+ return handle
 end
 function wc_toss:OnSpellStart()
  local h,u=self:GetCaster(),self:GetCursorTarget()
  local m=h:FindModifierByName("modifier_winter_gifts")
  if not m or not X.live(u) then return end
  h:EmitSound("Hero_BountyHunter.Shuriken")
- fly(self,m,h,u,{})
+ fly(self,m,h,u,{},false,nil)
 end
 function wc_toss:OnProjectileThink_ExtraData(p,k)
  local s=self.flights and self.flights[tonumber(k.flight)]
  if not s or s.epoch~=X.epoch or not X.valid(s.m) or s.m.h.wcGone then return end
+ if not s.prev then s.prev=p return end
  local h=s.m.h
  local width=native(self):GetSpecialValueFor("passthrough_width")
  for _,u in ipairs(FindUnitsInLine(h:GetTeamNumber(),s.prev,p,nil,width,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,0)) do
@@ -288,20 +484,25 @@ function wc_toss:OnProjectileHit_ExtraData(u,p,k)
  local id=tonumber(k.flight)
  local s=self.flights and self.flights[id]
  if not s then return true end
- self.flights[id]=nil
- if not X.live(u) or s.epoch~=X.epoch or not X.valid(s.m) or s.m.h.wcGone or u:TriggerSpellAbsorb(self) then return true end
  local m=s.m
+ clearFlightRecord(self,m,id,s)
+ if not X.live(u) or s.epoch~=X.epoch or not X.valid(m) or m.h.wcGone or u:TriggerSpellAbsorb(self) then return true end
+ local hitPos=p or u:GetAbsOrigin()
+ local wasTracked=(m.marks[u] or -1)>X.now()
+ impact(self,s,u,false)
+ if not X.live(m.h) or s.epoch~=X.epoch or not X.valid(m) or m.h.wcGone then return true end
  local nextTargets={}
- for _,v in ipairs(X.all(m.h,p,native(self):GetSpecialValueFor("bounce_aoe"))) do
+ for _,v in ipairs(X.all(m.h,hitPos,native(self):GetSpecialValueFor("bounce_aoe"))) do
   if not s.visited[v] and v.winterFoe and (m.marks[v] or -1)>X.now() and not v:IsMagicImmune() then table.insert(nextTargets,v) end
  end
- if #nextTargets>0 and m.on[1]==1 and not s.visited.split and (m.marks[u] or -1)>X.now() then
+ if #nextTargets>0 and m.on[1]==1 and not s.visited.split and wasTracked then
   for i=1,2 do
    local copy={split=true} for v in pairs(s.visited) do copy[v]=true end
-   fly(self,m,u,nextTargets[i] or nextTargets[1],copy)
+   fly(self,m,u,nextTargets[i] or nextTargets[1],copy,true,hitPos)
   end
- elseif #nextTargets>0 then fly(self,m,u,nextTargets[1],s.visited) end
- impact(self,s,u,false)
+ elseif #nextTargets>0 then
+  fly(self,m,u,nextTargets[1],s.visited,true,hitPos)
+ end
  return true
 end
 return B
