@@ -6,7 +6,6 @@ F.ASSETS={
  rubbleFx="particles/units/heroes/hero_elder_titan/elder_titan_echo_stomp_debris_large.vpcf",
  dustFx="particles/generic_gameplay/dust_impact.vpcf",
  dustLargeFx="particles/generic_gameplay/dust_impact_large.vpcf",
- snowKickupFx="particles/generic_gameplay/winter_effects_snow_kickup.vpcf",
  abyssMistFx="particles/creatures/aghanim/aghanim_self_frost_mist.vpcf",
 }
 local function now() return GameRules:GetGameTime() end
@@ -69,7 +68,6 @@ function F.precache(ctx)
  PrecacheResource("particle",F.ASSETS.rubbleFx,ctx)
  PrecacheResource("particle",F.ASSETS.dustFx,ctx)
  PrecacheResource("particle",F.ASSETS.dustLargeFx,ctx)
- PrecacheResource("particle",F.ASSETS.snowKickupFx,ctx)
  PrecacheResource("particle",F.ASSETS.abyssMistFx,ctx)
 end
 function F.isDestructible(t)
@@ -471,7 +469,7 @@ function F.tick(m,st)
      t.brush:SetAbsOrigin(t.home)
      if c.allowBrushTilt and t.brush.SetAbsAngles then t.brush:SetAbsAngles(0,0,0) end
      t.rise=nil
-     spawnBurst(F.ASSETS.snowKickupFx,t.center+Vector(0,0,3))
+     spawnBurst(F.ASSETS.dustFx,t.center+Vector(0,0,3))
      maybeShake(st,t.center,2.0,80,0.18,600,time)
      maybeSound(st,t.center,SOUND_DESTROY,time)
      if t.warnings and next(t.warnings) then

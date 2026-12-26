@@ -105,7 +105,7 @@
   - `models/items/death_prophet/frostivus2018_dp_mistress_of_the_blizzard_skirt/...vmdl` (капитан `prophet`) `[UNVERIFIED_VPK]`.
   - `models/heroes/pudge_cute/pudge_cute.vmdl` (базовая модель персоны, не wearable).
   - `models/items/io/io_ti7/io_ti7_additive.vmdl` и `io_ti7_heart.vmdl` (подмеши Arcana `9235`).
-- **Не запрашивались в текущем проходе (`[UNVERIFIED_VPK]`):** 4 базовых слота `drow_{weapon,quiver,armor,haircowl}.vmdl` и VPK-наличие 6 подмоделей `pudge_cute_{arms,costume,hair,hook,offhand,weapon}.vmdl`.
+- **Подтверждены по локальному VPK-индексу (`[PRACTICALLY_CONFIRMED]`):** 4 базовых слота `drow_{armor,haircowl,quiver,weapon}.vmdl` (`local_vpk_cache/auto-7052/auto/vpk_paths.txt:2373-2384`) и 6 подмоделей `pudge_cute_{arms,costume,hair,hook,offhand,weapon}.vmdl` (`local_vpk_cache/auto-7052/auto/vpk_paths.txt:3374-3385`).
 
 ### 3.3. Пробелы камер портретов (`portraits_base.json`) и риски `ModelScale`
 

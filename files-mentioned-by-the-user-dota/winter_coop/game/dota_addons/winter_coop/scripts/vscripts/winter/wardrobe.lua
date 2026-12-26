@@ -143,6 +143,5 @@ function W.equip(h,k)
    if e then e:FollowEntity(h,true) h.wcOutfit[i]=e if h.wcHide then e:AddEffects(32) end end
   end
  end
- if k=="wisp" and not h.wcHide then glow(h,h.wcOutfit[1]) end
 end
 return W
