@@ -49,14 +49,188 @@ function I.tick(m,e,h,on)
   b.adjust=nil
  end
 end
+-- Fallback Lich base mana costs when GetManaCost returns 0 under 100% reduction
+-- and KV/SpecialValue queries are unavailable. Exact patch-7052 numbers UNVERIFIED_IN_LOCAL_CATALOG (L3).
+local LICH_BASE_MANA={
+ lich_frost_nova={110,120,130,140},
+ lich_frost_shield={100,110,120,130},
+ lich_sinister_gaze={50,60,70,80},
+ lich_chain_frost={180,300,420},
+ wc_snow={110,120,130,140},
+ wc_orbit={180,300,420},
+}
+local LICH_SLOT_LABELS={"Q","W","E","R","D","F"}
+local LICH_CUSTOM_LABELS={
+ wc_jump="Q (Jump)",
+ wc_exit="W (Exit)",
+ wc_snow="Q",
+ wc_orbit="R",
+}
+local function parseManaCostAtLevel(raw,lvl)
+ if type(raw)=="number" then return raw>0 and raw or 0 end
+ if type(raw)=="string" then
+  local vals={}
+  for tok in raw:gmatch("[%d%.]+") do
+   vals[#vals+1]=tonumber(tok) or 0
+  end
+  if #vals>0 then
+   local pick=vals[math.min(math.max(1,lvl),#vals)]
+   return pick>0 and pick or 0
+  end
+ end
+ return 0
+end
+local function lookupAbilityManaCost(ab,lvl)
+ if not ab or (ab.IsNull and ab:IsNull()) then return 0 end
+ if ab.GetManaCost then
+  local okM,mc=pcall(ab.GetManaCost,ab,math.max(0,lvl-1))
+  if okM and type(mc)=="number" and mc>0 then return mc end
+ end
+ if ab.GetLevelSpecialValueFor then
+  local okS,sv=pcall(ab.GetLevelSpecialValueFor,ab,"AbilityManaCost",math.max(0,lvl-1))
+  if okS then
+   local parsed=parseManaCostAtLevel(sv,lvl)
+   if parsed>0 then return parsed end
+  end
+ end
+ if ab.GetAbilityKeyValues then
+  local okK,kv=pcall(ab.GetAbilityKeyValues,ab)
+  if okK and type(kv)=="table" and kv.AbilityManaCost~=nil then
+   local parsed=parseManaCostAtLevel(kv.AbilityManaCost,lvl)
+   if parsed>0 then return parsed end
+  end
+ end
+ return 0
+end
+function I.getBaseManaCost(ab)
+ if not ab or (ab.IsNull and ab:IsNull()) then return 0 end
+ local name=(ab.GetAbilityName and ab:GetAbilityName()) or ""
+ if name=="" or name=="wc_jump" or name=="wc_exit" then return 0 end
+ local isItem=(ab.IsItem and ab:IsItem()) and true or false
+ local rawLvl=ab.GetLevel and ab:GetLevel()
+ if not isItem and rawLvl~=nil and rawLvl<=0 then return 0 end
+ local lvl=math.max(1,tonumber(rawLvl) or 1)
+ if name=="wc_orbit" and ab.GetCaster then
+  local okC,caster=pcall(ab.GetCaster,ab)
+  if okC and X.valid(caster) and caster.HasModifier and caster:HasModifier("modifier_wc_orbit") then
+   return 0
+  end
+ end
+ local cost=lookupAbilityManaCost(ab,lvl)
+ if cost>0 then return cost end
+ if name=="wc_snow" or name=="wc_orbit" then
+  local altName=(name=="wc_snow") and "lich_frost_nova" or "lich_chain_frost"
+  if ab.GetCaster then
+   local okC,caster=pcall(ab.GetCaster,ab)
+   if okC and X.valid(caster) and caster.FindAbilityByName then
+    local orig=caster:FindAbilityByName(altName)
+    if orig then
+     local origCost=lookupAbilityManaCost(orig,math.max(1,tonumber(orig.GetLevel and orig:GetLevel()) or lvl))
+     if origCost>0 then return origCost end
+    end
+   end
+  end
+ end
+ local tableCosts=LICH_BASE_MANA[name]
+ if tableCosts then
+  return tableCosts[math.min(lvl,#tableCosts)] or 0
+ end
+ return 0
+end
+local function isSecondWindFree(pid)
+ if pid==nil or pid<0 then return false end
+ local okCG,CG=pcall(require,"winter.common_gifts")
+ if not okCG or not CG then return false end
+ if type(CG.isSecondWindReady)=="function" then
+  local okR,ready=pcall(CG.isSecondWindReady,pid)
+  return okR and ready==true
+ end
+ local st=CG.playerState and CG.playerState[pid]
+ local nowT=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+ return (st and st.active and st.active.second_wind and st.nextFree and nowT>=st.nextFree) and true or false
+end
+local function syncHudNow(pid)
+ if pid==nil or pid<0 then return end
+ pcall(function() require("winter.ui_sync").syncPlayerHud(pid) end)
+end
+function I.computeAbilityCosts(h,pid)
+ local out={}
+ if not X.valid(h) then return out end
+ if pid==nil and h.GetPlayerOwnerID then
+  local okP,ownerId=pcall(h.GetPlayerOwnerID,h)
+  if okP then pid=ownerId end
+ end
+ local hp=math.max(0,math.floor(tonumber(h.GetHealth and h:GetHealth()) or 0))
+ local costFrac=cfg.lich.cost
+ local swFree=isSecondWindFree(pid)
+ local spellHpCost=hp-math.max(1,math.floor(hp*(1-costFrac)))
+ if h.GetAbilityByIndex then
+  for slot=0,5 do
+   local ab=h:GetAbilityByIndex(slot)
+   if X.valid(ab) and (not ab.GetLevel or ab:GetLevel()>0) then
+    local name=(ab.GetAbilityName and ab:GetAbilityName()) or ""
+    local baseMana=I.getBaseManaCost(ab)
+    local isFree=(baseMana>0 and swFree) and 1 or 0
+    local cost=0
+    if baseMana>0 and isFree==0 then
+     cost=spellHpCost
+    end
+    local cdLeft=(ab.GetCooldownTimeRemaining and tonumber(ab:GetCooldownTimeRemaining())) or 0
+    local activated=(not ab.IsActivated) or (ab:IsActivated()~=false)
+    out[#out+1]={
+     slot=slot,
+     name=name,
+     label=LICH_CUSTOM_LABELS[name] or LICH_SLOT_LABELS[slot+1] or name,
+     cost=cost,
+     isItem=0,
+     free=isFree,
+     ready=(cdLeft<=0 and activated) and 1 or 0,
+    }
+   end
+  end
+ end
+ if h.GetItemInSlot then
+  for slot=0,5 do
+   local it=h:GetItemInSlot(slot)
+   if X.valid(it) then
+    local baseMana=I.getBaseManaCost(it)
+    if baseMana>0 then
+     local name=(it.GetAbilityName and it:GetAbilityName()) or ""
+     local isFree=swFree and 1 or 0
+     local cost=isFree==1 and 0 or math.min(baseMana,math.max(0,hp-1))
+     local cdLeft=(it.GetCooldownTimeRemaining and tonumber(it:GetCooldownTimeRemaining())) or 0
+     local activated=(not it.IsActivated) or (it:IsActivated()~=false)
+     out[#out+1]={
+      slot=slot,
+      name=name,
+      label=name:gsub("^item_",""),
+      cost=cost,
+      isItem=1,
+      free=isFree,
+      ready=(cdLeft<=0 and activated) and 1 or 0,
+     }
+    end
+   end
+  end
+ end
+ return out
+end
 function I.cast(m,e,h,on)
- if not e or e.unit~=h or not on or on[4]~=1 or not X.live(h) or not e.ability or e.ability:GetAbilityName()=="wc_exit" then return end
- local rawCost=e.ability:GetManaCost(math.max(0,e.ability:GetLevel()-1))
+ if not e or e.unit~=h or not on or on[4]~=1 or not X.live(h) or not e.ability then return end
+ local name=(e.ability.GetAbilityName and e.ability:GetAbilityName()) or ""
+ if name=="wc_exit" or name=="wc_jump" then return end
+ local rawCost=I.getBaseManaCost(e.ability)
  if rawCost>0 then
+  local beforeHp=h:GetHealth()
+  local nextHp
   if e.ability:IsItem() then
-   h:SetHealth(math.max(1,math.floor(h:GetHealth()-math.min(rawCost,math.max(0,h:GetHealth()-1)))))
+   nextHp=math.max(1,math.floor(beforeHp-math.min(rawCost,math.max(0,beforeHp-1))))
   else
-   h:SetHealth(math.max(1,math.floor(h:GetHealth()*(1-cfg.lich.cost))))
+   nextHp=math.max(1,math.floor(beforeHp*(1-cfg.lich.cost)))
+  end
+  h:SetHealth(nextHp)
+  if nextHp~=beforeHp then
+   syncHudNow(h.GetPlayerOwnerID and h:GetPlayerOwnerID())
   end
  end
 end
@@ -66,6 +240,7 @@ function I.hurt(m,e,h,on)
   if b then b.allowHeal=true end
   h:Heal(e.damage*cfg.lich.leech,e.inflictor)
   if b then b.allowHeal=nil end
+  syncHudNow(h.GetPlayerOwnerID and h:GetPlayerOwnerID())
  end
 end
 function I.status(m,e,h,on)

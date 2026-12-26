@@ -722,7 +722,7 @@ local function runSuite()
   end
   assert(normalHits == 1, "Normal wc_snow cast must hit target once with combined snowball + Frost Nova AoE damage")
 
-  -- 3. Lich wc_orbit spawns visible npc_wc_ball, orbits lastCenter on target death, and cleans up cleanly
+  -- 3. Lich wc_orbit spawns ZERO npc_wc_ball, attaches modifier_wc_lich_orbit, uses native Lich FX, orbits lastCenter on target death, and cleans up cleanly
   local orbitTarget = makeUnit("npc_dota_creep_badguys_melee", makeVec(120, 0, 0), { team = 3, hp = 500, maxHp = 500, isHero = false, winterFoe = true })
   local cf = makeAbility("lich_chain_frost", { caster = hl, specials = { jumps = 3, initial_projectile_speed = 900, projectile_speed = 900, damage = 100, bonus_jump_damage = 20 } })
   hl._abilities.lich_chain_frost = cf
@@ -731,23 +731,26 @@ local function runSuite()
   orb.OnSpellStart = nil
   createdUnits = {}
   orb:OnSpellStart()
-  assert(hl.wcOrbit and hl.wcOrbit.orbModel and hl.wcOrbit.orbModel:GetUnitName() == "npc_wc_ball", "wc_orbit must spawn visible npc_wc_ball")
-  local orbModel = hl.wcOrbit.orbModel
+  assert(hl.wcOrbit and hl.wcOrbit.orbModel == nil and #createdUnits == 0, "wc_orbit must NOT spawn homemade npc_wc_ball")
+  assert(hl:HasModifier("modifier_wc_lich_orbit"), "wc_orbit must attach modifier_wc_lich_orbit motion controller")
+  assert(countActiveFx() == 0, "wc_orbit must NOT stack duplicate particles while projectile is in flight")
   local deathPos = makeVec(240, 60, 0)
   orbitTarget:SetAbsOrigin(deathPos)
   orbitTarget._alive = false
   stepTimers(now + 0.05)
   assert(hl.wcOrbit and hl.wcOrbit.target == nil and hl.wcOrbit.arrived ~= nil,
    "When orbit target dies, Lich must keep orbiting around lastCenter awaiting manual jump")
+  assert(hl.wcOrbit.orbMarker ~= nil and hl.wcOrbit.orbGlow ~= nil and countActiveFx() >= 4,
+   "Native Lich Frostbound/Chain Frost orbit FX must be active after entering orbit")
   assert((hl.wcOrbit.lastCenter - deathPos):Length2D() < 1 or (hl.wcOrbit.lastCenter - makeVec(120, 0, 0)):Length2D() < 1)
   secondLich.finish(hl)
-  assert(hl.wcOrbit == nil and orbModel:IsNull(), "L.finish must clear wcOrbit and remove npc_wc_ball")
+  assert(hl.wcOrbit == nil and not hl:HasModifier("modifier_wc_lich_orbit"), "L.finish must clear wcOrbit and remove modifier_wc_lich_orbit")
   stepTimers(now + 0.1)
   assert(countActiveFx() == 0 and countActiveTimers() == 0 and #doubleCutFx == 0,
    "After Lich orbit finish: 0 active FX, 0 timers, 0 double-destroys")
  end
 
- print("[WC] Faceless Void & Lich R7 regression tests passed (MK precache, G2 no-op, cleanup, Vital Mana sync/hurt/status/cocoon, wc_snow boss/captain reject, wc_orbit ball)")
+ print("[WC] Faceless Void & Lich R7 regression tests passed (MK precache, G2 no-op, cleanup, Vital Mana sync/hurt/status/cocoon, wc_snow boss/captain reject, native wc_orbit)")
 end
 
 local function run()

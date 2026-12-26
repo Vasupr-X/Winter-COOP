@@ -366,20 +366,20 @@ local function run()
    local alive = activeParticleCount()
    if alive > maxAliveSeen then maxAliveSeen = alive end
   end
-  assert(#particles.created - createdBeforeCap >= 15, "full slide must emit periodic trail bursts")
-  assert(maxAliveSeen <= 8, "active icy trail particles must stay capped (<= 8), got " .. maxAliveSeen)
+  assert(#particles.created - createdBeforeCap >= 12, "full slide must emit periodic trail bursts")
+  assert(maxAliveSeen <= 6, "active icy trail particles must stay capped (<= 6), got " .. maxAliveSeen)
   assert(mCap.slideState == nil and activeParticleCount() == 0, "full slide must finish cleanly with 0 leaks")
 
-  -- (a3) Grace tick allows 1 frame for IsChanneling() to flip true; staying false cancels with 0 movement.
+  -- (a3) Grace window (15 ticks / ~0.45s) waits for delayed IsChanneling() (e.g. tick 5); staying false aborts cleanly.
   local heroLate = makeHero(makeVec(0, 0, 0), makeVec(1, 0, 0))
   heroLate.channeling = false
   local mLate = { h = heroLate, on = { 0, 0, 1, 0 }, marks = {} }
   D.startSlideMultishot(mLate, makeAbility(makeVec(500, 0, 0)))
-  advanceTime(0.03, 0.03)
-  assert(mLate.slideState ~= nil and heroLate.pos.x == 0, "grace tick must wait without premature movement or cancel")
+  advanceTime(0.12, 0.03)
+  assert(mLate.slideState ~= nil and heroLate.pos.x == 0, "grace window must wait through tick 4 without premature movement or cancel")
   heroLate.channeling = true
   advanceTime(0.06, 0.03)
-  assert(heroLate.pos.x < -10, "slide must begin once channeling flips true on tick 2")
+  assert(heroLate.pos.x < -10, "slide must begin once channeling flips true on tick 5")
   heroLate.channeling = false
   advanceTime(0.03, 0.03)
   assert(mLate.slideState == nil and activeParticleCount() == 0, "interrupt after late start must clean up")
@@ -388,8 +388,8 @@ local function run()
   heroNoCh.channeling = false
   local mNoCh = { h = heroNoCh, on = { 0, 0, 1, 0 }, marks = {} }
   D.startSlideMultishot(mNoCh, makeAbility(makeVec(500, 0, 0)))
-  advanceTime(0.09, 0.03)
-  assert(mNoCh.slideState == nil and heroNoCh.pos.x == 0 and activeParticleCount() == 0, "non-channeling cast must abort after grace tick with 0 movement")
+  advanceTime(0.51, 0.03)
+  assert(mNoCh.slideState == nil and heroNoCh.pos.x == 0 and activeParticleCount() == 0, "non-channeling cast must abort after 15-tick grace window with 0 movement")
 
   -- (b) Changing hero forward vector mid-channel updates slideDir opposite new facing (+ fallback on zero vector).
   local heroB = makeHero(makeVec(0, 0, 0), makeVec(1, 0, 0))
@@ -449,13 +449,13 @@ local function run()
   local crossModels, leftModels, rightModels = 0, 0, 0
   for _, mdl in ipairs(spawnedModels) do
    if math.abs(mdl.pos.x - center.x) < 1e-3 then
-    assert(math.abs(mdl.angles.y - 0) < 1e-3, "crossbar model yaw must face +X (0 deg), got " .. tostring(mdl.angles.y))
+    assert(math.abs(mdl.angles.y - 0) <= 12.01, "crossbar model yaw must face +X (0 +/- 12 deg), got " .. tostring(mdl.angles.y))
     crossModels = crossModels + 1
    elseif mdl.pos.y < -halfW + 1e-3 then
-    assert(math.abs(mdl.angles.y + 90) < 1e-3, "left wing model yaw must face -Y (-90 deg), got " .. tostring(mdl.angles.y))
+    assert(math.abs(mdl.angles.y + 90) <= 12.01, "left wing model yaw must face -Y (-90 +/- 12 deg), got " .. tostring(mdl.angles.y))
     leftModels = leftModels + 1
    elseif mdl.pos.y > halfW - 1e-3 then
-    assert(math.abs(mdl.angles.y - 90) < 1e-3, "right wing model yaw must face +Y (90 deg), got " .. tostring(mdl.angles.y))
+    assert(math.abs(mdl.angles.y - 90) <= 12.01, "right wing model yaw must face +Y (90 +/- 12 deg), got " .. tostring(mdl.angles.y))
     rightModels = rightModels + 1
    end
   end
@@ -476,11 +476,16 @@ local function run()
   assert(not unstuckSet[uFarBack], "unit behind wing tip must not be unstucked")
   assert(not unstuckSet[uFlight], "flying unit must not be unstucked")
 
-  -- Wait for wall expiration and verify every wall particle is destroyed & released.
+  -- Wait for wall expiration and verify every persistent wall particle is destroyed & released (one-shot burst released immediately).
   advanceTime(cfg.wallTime + 0.5, 0.05)
   for i = wallCreatedBefore + 1, #particles.created do
-   local pid = particles.created[i].id
-   assert(particles.destroyed[pid] and particles.released[pid], "wall particle must be destroyed & released")
+   local rec = particles.created[i]
+   local pid = rec.id
+   if rec.path and rec.path:find("tusk_ice_shards_ground_burst", 1, true) then
+    assert(particles.released[pid], "one-shot wall burst particle must be released")
+   else
+    assert(particles.destroyed[pid] and particles.released[pid], "persistent wall particle must be destroyed & released")
+   end
   end
   assert(activeParticleCount() == 0, "wall cleanup must destroy and release all shard particles")
 

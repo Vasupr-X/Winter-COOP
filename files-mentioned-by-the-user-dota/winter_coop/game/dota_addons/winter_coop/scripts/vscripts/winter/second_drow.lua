@@ -1,6 +1,9 @@
 local X=require("winter.pack_common")
 local C=require("winter.second_cfg").drow_ranger
 local D={}
+if LinkLuaModifier then
+ LinkLuaModifier("modifier_wc_drow_slide","winter/modifier_wc_drow_slide",LUA_MODIFIER_MOTION_HORIZONTAL or 1)
+end
 modifier_wc_gust_ice=class({})
 function modifier_wc_gust_ice:IsPurgable() return false end
 function modifier_wc_gust_ice:CheckState()
@@ -10,6 +13,9 @@ local M=require("winter.complex_cfg").mark
 X.models.snowman="models/props_frostivus/frostivus_snowman.vmdl"
 X.fx.snowForm="particles/econ/events/frostivus/frostivus_snowman_cast.vpcf"
 X.fx.snowBreak="particles/hw_fx/snowball_summon_aoe_snow_burst.vpcf"
+-- VPK-present in auto-7052/vpk_paths.txt; exact CP semantics UNVERIFIED_IN_LOCAL_CATALOG (L3).
+X.fx.shardBurst=X.fx.shardBurst or "particles/units/heroes/hero_tusk/tusk_ice_shards_ground_burst.vpcf"
+X.fx.shardBase=X.fx.shardBase or "particles/units/heroes/hero_tusk/tusk_ice_shards_base.vpcf"
 local function clearSnowParts(u)
  if not u or not u.wcSnowParts then return end
  for _,obj in ipairs(u.wcSnowParts) do X.remove(obj) end
@@ -154,22 +160,30 @@ local function flatNorm(v)
  if f:Length2D()<=1e-3 then return nil end
  return f:Normalized()
 end
--- R7 §17.3.9: Backwards Sliding Multishot replaces cancelled Heavy Multishot (Gift 3).
--- Drow slides opposite live facing (~2.5s, MS + 150 [П]) leaving a capped icy ground trail while firing native Multishot.
+-- R7 §17.3.9 / Pkg5: Backwards Sliding Multishot replaces cancelled Heavy Multishot (Gift 3).
+-- Drow slides opposite live facing (~2.5s, MS + 150 [П]) via modifier_wc_drow_slide (Horizontal Motion Controller)
+-- leaving a capped icy ground trail (cap 6, gap 0.18s) while firing native Multishot.
 -- Ordinary & sliding Multishot NEVER trigger or consume 500% Marksmanship marks!
+-- NOTE (L3): exact modifier name `modifier_drow_ranger_multishot` is UNVERIFIED_IN_LOCAL_CATALOG.
+local function isMultishotActive(h)
+ local channeling=(h.IsChanneling and h:IsChanneling()) and true or false
+ local hasMod=(h.HasModifier and h:HasModifier("modifier_drow_ranger_multishot")) and true or false
+ return channeling or hasMod,channeling,hasMod
+end
 function D.startSlideMultishot(m,a)
  if not m or m.on[3]~=1 or not X.live(m.h) then return end
  local h=m.h
- if m.slideState and m.slideState.cleanup then m.slideState.cleanup(true) end
+ if m.slideState and m.slideState.cleanup then m.slideState.cleanup(true,"superseded") end
  local dur=2.5 -- [П]
- local trailGap=0.12
- local trailCap=8
- local graceTicks=1
+ local trailGap=0.18
+ local trailCap=6
+ local graceTicks=15 -- ~0.45s entry grace window
  local started=X.now()
  local aimPos=a and a.GetCursorPosition and a:GetCursorPosition() or nil
  local initDir=aimPos and flatNorm(aimPos-h:GetAbsOrigin()) or flatNorm(h:GetForwardVector()) or Vector(1,0,0)
  local slideDir=Vector(-initDir.x,-initDir.y,0)
  local trailFx={}
+ local initActive=isMultishotActive(h)
  local state={
   token=(m.slideToken or 0)+1,
   slideDir=slideDir,
@@ -177,36 +191,93 @@ function D.startSlideMultishot(m,a)
   trailSpawned=0,
   active=true,
   cleaned=false,
-  startedChanneling=(h.IsChanneling and h:IsChanneling()) and true or false,
+  startedChanneling=initActive,
+  motionMod=nil,
  }
  m.slideToken=state.token
  m.slideState=state
- local function cleanup(superseded)
+ local ticks=0
+ local abortReason=nil
+ local function cleanup(superseded,reason)
   if state.cleaned then return end
   state.cleaned=true
   state.active=false
+  local finalReason=reason or abortReason or (superseded and "superseded" or "completed")
+  local mod=state.motionMod
+  state.motionMod=nil
+  if X.valid(mod) then
+   mod._superseded=superseded and true or false
+   mod._stopReason=finalReason
+   mod._stopped=true
+   mod:Destroy()
+  end
   for i=#trailFx,1,-1 do
    X.cut(trailFx[i])
    trailFx[i]=nil
   end
   if m.slideState==state then m.slideState=nil end
   if not superseded and X.live(h) then FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true) end
+  if finalReason~="completed" and finalReason~="superseded" then
+   local _,ch,hm=isMultishotActive(h)
+   X.log("SLIDE_ABORT",h,finalReason,ticks,ch,hm)
+  end
  end
  state.cleanup=cleanup
+ local function ensureMotionMod()
+  if state.motionMod or not h.AddNewModifier then return true end
+  local mod=h:AddNewModifier(h,a,"modifier_wc_drow_slide",{
+   duration=dur,
+   dir_x=slideDir.x,
+   dir_y=slideDir.y,
+   bonus_speed=150,
+  })
+  if mod then
+   if mod._motionRejected then
+    abortReason="motion_controller_rejected"
+    return false
+   end
+   state.motionMod=mod
+   if mod.BindState then
+    mod:BindState(state,cleanup)
+   end
+  end
+  return true
+ end
+ if initActive and not ensureMotionMod() then
+  cleanup(false,"motion_controller_rejected")
+  return
+ end
  local lastT=started
  local nextTrail=started
- local ticks=0
  X.timer(h,0.03,function()
   if state.cleaned or m.slideState~=state then return end
   local t=X.now()
-  if not X.live(h) or m.on[3]~=1 or (t-started)>=dur or h:IsStunned() or h:IsRooted()
-   or (h.IsCurrentlyHorizontalMotionControlled and h:IsCurrentlyHorizontalMotionControlled())
-   or (h.IsCurrentlyVerticalMotionControlled and h:IsCurrentlyVerticalMotionControlled()) then return end
+  if not X.live(h) then abortReason="dead_or_invalid" return end
+  if m.on[3]~=1 then abortReason="gift_disabled" return end
+  if (t-started)>=dur then abortReason="completed" return end
+  if h:IsStunned() then abortReason="stunned" return end
+  if h:IsRooted() then abortReason="rooted" return end
+  if not state.motionMod and h.IsCurrentlyHorizontalMotionControlled and h:IsCurrentlyHorizontalMotionControlled() then
+   abortReason="external_hmc" return
+  end
+  if h.IsCurrentlyVerticalMotionControlled and h:IsCurrentlyVerticalMotionControlled() then
+   abortReason="external_vmc" return
+  end
+  if state.motionMod and not X.valid(state.motionMod) then
+   abortReason="motion_mod_lost" return
+  end
   ticks=ticks+1
-  local channeling=(h.IsChanneling and h:IsChanneling()) and true or false
-  if channeling then
-   state.startedChanneling=true
-  elseif state.startedChanneling or ticks>graceTicks then
+  local activeNow=isMultishotActive(h)
+  if activeNow then
+   if not state.startedChanneling then
+    state.startedChanneling=true
+   end
+   if not ensureMotionMod() then return end
+  elseif state.startedChanneling then
+   abortReason="channel_ended"
+   return
+  elseif ticks>graceTicks then
+   abortReason="grace_timeout"
    return
   else
    lastT=t
@@ -216,14 +287,17 @@ function D.startSlideMultishot(m,a)
   local liveFwd=flatNorm(h:GetForwardVector())
   if liveFwd then slideDir=Vector(-liveFwd.x,-liveFwd.y,0) end
   state.slideDir=slideDir
-  local speed=(h.GetIdealSpeed and h:GetIdealSpeed() or 320)+150 -- [П] currentMS + 150
-  local cur=h:GetAbsOrigin()
-  local nextP=X.safe(h,cur,cur+slideDir*(speed*dt))
-  h:SetAbsOrigin(nextP)
+  -- Drive position directly ONLY as pure-mock fallback when ApplyHorizontalMotionController isn't active.
+  if not (state.motionMod and state.motionMod._motionActive) then
+   local speed=(h.GetIdealSpeed and h:GetIdealSpeed() or 320)+150 -- [П] currentMS + 150
+   local cur=h:GetAbsOrigin()
+   local nextP=X.safe(h,cur,cur+slideDir*(speed*dt))
+   h:SetAbsOrigin(nextP)
+  end
   if t>=nextTrail then
    nextTrail=t+trailGap
    if #trailFx>=trailCap then X.cut(table.remove(trailFx,1)) end
-   local fxId=X.particle("snowBreak",GetGroundPosition(nextP,h))
+   local fxId=X.particle("snowBreak",GetGroundPosition(h:GetAbsOrigin(),h))
    if fxId~=nil then
     trailFx[#trailFx+1]=fxId
     state.trailSpawned=state.trailSpawned+1
@@ -231,7 +305,7 @@ function D.startSlideMultishot(m,a)
   end
   return 0.03
  end,function()
-  cleanup(false)
+  cleanup(false,abortReason or "completed")
  end)
  X.log("SLIDE_MULTISHOT",h,nil,dur)
 end
@@ -307,21 +381,24 @@ function D.wall(m,a)
    X.log("WALL_CLEAR",h,nil,#blocks)
    X.timer(h,.12,function() probe("WALL_REOPEN") end)
   end)
-  -- R7 §17.3.9: Build Gust Ice Wall in «П» (U-shape): front crossbar + left/right wings turning back toward Drow!
+  -- R7 §17.3.9 / Pkg5: Build Gust Ice Wall in «П» (U-shape) with tall jagged Tusk Ice Shards.
+  -- One-shot ground burst on creation; persistent tusk_ice_shards_base accent only on every 2nd segment (~13 FX max).
   local pts={}
   local segs=math.max(5,C.segments)
   local wingCount=3
   local wingLen=wingCount*C.spacing
   local halfW=(segs-1)/2*C.spacing
   local leftNormal=Vector(-side.x,-side.y,0)
+  X.pop("shardBurst",center,halfW)
   for i=1,segs do
-   pts[#pts+1]={pos=center+side*((i-(segs+1)/2)*C.spacing),normal=dir}
+   pts[#pts+1]={pos=center+side*((i-(segs+1)/2)*C.spacing),normal=dir,accent=(i%2==1)}
   end
   for w=1,wingCount do
-   pts[#pts+1]={pos=center-side*halfW-dir*(w*C.spacing),normal=leftNormal}
-   pts[#pts+1]={pos=center+side*halfW-dir*(w*C.spacing),normal=side}
+   local wingAccent=(w%2==1)
+   pts[#pts+1]={pos=center-side*halfW-dir*(w*C.spacing),normal=leftNormal,accent=wingAccent}
+   pts[#pts+1]={pos=center+side*halfW-dir*(w*C.spacing),normal=side,accent=wingAccent}
   end
-  for _,entry in ipairs(pts) do
+  for i,entry in ipairs(pts) do
    local q=GetGroundPosition(entry.pos,h)
    local nrm=entry.normal
    if GridNav:IsTraversable(q) and not GridNav:IsBlocked(q) then
@@ -332,16 +409,24 @@ function D.wall(m,a)
      model:AddNewModifier(h,a,"modifier_wc_gust_ice",{})
      model:SetHullRadius(C.spacing/2+1)
      model:SetAbsOrigin(q)
-     model:SetAngles(0,VectorToAngles(nrm).y,0)
+     if model.SetModelScale then
+      model:SetModelScale(1.35+((i%3)-1)*0.12)
+     end
+     local baseYaw=VectorToAngles(nrm).y
+     local yawJitter=((i%3)-1)*8 -- -8, 0, +8 deg (within ±12 deg outward normal band)
+     local pitchJitter=((i%2==0) and 1 or -1)*6
+     model:SetAngles(pitchJitter,baseYaw+yawJitter,0)
     end
-    table.insert(fx,X.particle("shardBase",q,64))
-    table.insert(fx,X.particle("shardCrystal",q,64))
+    if entry.accent then
+     local baseFx=X.particle("shardBase",q,64)
+     if baseFx~=nil then
+      ParticleManager:SetParticleControlForward(baseFx,0,nrm)
+      table.insert(fx,baseFx)
+     end
+    end
     local b=SpawnEntityFromTableSynchronous("point_simple_obstruction",{origin=q,block_fow=0,enabled=1,BlockNav=1})
     if b then
      table.insert(blocks,b)
-     local shard=X.particle("shard",q,64)
-     ParticleManager:SetParticleControlForward(shard,0,nrm)
-     table.insert(fx,shard)
      DoEntFireByInstanceHandle(b,"Enable","",0,nil,nil)
     end
    end

@@ -1,6 +1,68 @@
 local X=require("winter.pack_common")
 local C=require("winter.second_cfg").lich
 local L={}
+if LinkLuaModifier then
+ LinkLuaModifier("modifier_wc_lich_orbit","winter/modifier_wc_lich_orbit",LUA_MODIFIER_MOTION_HORIZONTAL or 1)
+end
+-- VPK-present in auto-7052/vpk_paths.txt; exact CP semantics UNVERIFIED_IN_LOCAL_CATALOG (L3).
+X.fx.orbMarker=X.fx.orbMarker or "particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker_model.vpcf"
+X.fx.orbRing=X.fx.orbRing or "particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker_ring.vpcf"
+X.fx.orbGlow=X.fx.orbGlow or "particles/units/heroes/hero_lich/lich_ambient_ball_glow.vpcf"
+X.fx.orbTrail=X.fx.orbTrail or "particles/units/heroes/hero_lich/lich_chain_frost_trail.vpcf"
+X.fx.iceCore=X.fx.iceCore or "particles/units/heroes/hero_lich/lich_chain_frost_c.vpcf"
+X.fx.iceRing=X.fx.iceRing or "particles/units/heroes/hero_lich/lich_chain_frost_rings.vpcf"
+local function cutFxField(s,field)
+ local id=s and s[field]
+ if id then
+  s[field]=nil
+  X.cut(id)
+ end
+end
+local function clearOrbitFx(s)
+ if not s then return end
+ cutFxField(s,"orbMarker")
+ cutFxField(s,"orbGlow")
+ cutFxField(s,"core")
+ cutFxField(s,"ring")
+ cutFxField(s,"trail")
+ cutFxField(s,"targetRing")
+ s.prevWorld=nil
+end
+local function spawnOrbitFx(h,s,target)
+ clearOrbitFx(s)
+ local world=h:GetAbsOrigin()+Vector(0,0,110)
+ s.orbMarker=X.particle("orbMarker",nil,nil,h)
+ if s.orbMarker then ParticleManager:SetParticleControl(s.orbMarker,0,world) end
+ s.orbGlow=X.particle("orbGlow",world)
+ s.core=X.particle("iceCore",world)
+ s.ring=X.particle("iceRing",world)
+ s.trail=X.particle("orbTrail",world)
+ if X.live(target) then
+  s.targetRing=X.particle("orbRing",nil,nil,target)
+ end
+ s.prevWorld=world
+end
+local function updateOrbitFx(s,p,h)
+ local world=p+Vector(0,0,110)
+ local prev=s.prevWorld or (h:GetAbsOrigin()+Vector(0,0,110))
+ local delta=world-prev
+ local fwd=delta:Length2D()>1e-3 and delta:Normalized() or Vector(1,0,0)
+ if s.orbMarker then ParticleManager:SetParticleControl(s.orbMarker,0,world) end
+ if s.orbGlow then ParticleManager:SetParticleControl(s.orbGlow,0,world) end
+ if s.core then
+  ParticleManager:SetParticleControl(s.core,0,world)
+  ParticleManager:SetParticleControlForward(s.core,0,fwd)
+ end
+ if s.ring then
+  ParticleManager:SetParticleControl(s.ring,0,world)
+  ParticleManager:SetParticleControlForward(s.ring,0,fwd)
+ end
+ if s.trail then
+  ParticleManager:SetParticleControl(s.trail,0,prev)
+  ParticleManager:SetParticleControl(s.trail,1,world)
+ end
+ s.prevWorld=world
+end
 local function legal(h,u)
  return X.live(h) and X.live(u) and not u.wcInside and u~=h and (u.winterFoe or (u:IsRealHero() and u:GetTeamNumber()==h:GetTeamNumber()))
 end
@@ -143,6 +205,7 @@ function wc_exit:OnSpellStart() L.finish(self:GetCaster()) end
 local function detach(s)
  if X.valid(s.buff) then s.buff:Destroy() end
  s.buff=nil
+ cutFxField(s,"targetRing")
 end
 local function panel(h,s)
  s.saved={}
@@ -166,7 +229,14 @@ function L.finish(h)
  local s=h.wcOrbit
  if not s then return end
  h.wcOrbit=nil
- detach(s) X.cut(s.fx) X.cut(s.trail) X.cut(s.core) X.cut(s.ring) X.remove(s.orbModel)
+ if X.valid(s.motionMod) then
+  s.motionMod._stopped=true
+  s.motionMod:Destroy()
+ end
+ s.motionMod=nil
+ detach(s)
+ clearOrbitFx(s)
+ h:RemoveModifierByName("modifier_wc_lich_orbit")
  h:RemoveModifierByName("modifier_wc_orbit")
  h:StopSound("Hero_Lich.ChainFrostLoop")
  h:RemoveNoDraw()
@@ -187,88 +257,124 @@ function wc_jump:OnSpellStart()
  local h,u=self:GetCaster(),self:GetCursorTarget()
  local s=h.wcOrbit
  if not s or not s.arrived or s.left<1 or not legal(h,u) or s.target==u then return end
- detach(s) s.left=s.left-1 s.target=u s.arrived=nil
+ detach(s) clearOrbitFx(s) s.left=s.left-1 s.target=u s.arrived=nil
  self:SetActivated(false)
  h:EmitSound("Hero_Lich.ChainFrost")
 end
 function wc_orbit:OnSpellStart()
  local h,u=self:GetCaster(),self:GetCursorTarget()
  local o=h:FindAbilityByName("lich_chain_frost")
- local s={target=u,left=o:GetSpecialValueFor("jumps"),jumps=0,lastCenter=u:GetAbsOrigin()}
+ local initCenter=u:GetAbsOrigin()
+ local s={
+  target=u,
+  left=o:GetSpecialValueFor("jumps"),
+  jumps=0,
+  flight=0,
+  orbitRadius=C.orbit,
+  rotation=C.rotation,
+  lastCenter=initCenter,
+ }
  h.wcOrbit=s
  local ok,msg=pcall(panel,h,s)
  if not ok then L.finish(h) print("[WC] ERROR panel "..tostring(msg)) return end
- -- R7 §17.3.13: Visible glowing ice sphere model representing Lich while orbiting!
- s.orbModel=CreateUnitByName("npc_wc_ball",h:GetAbsOrigin(),false,nil,nil,h:GetTeamNumber())
- if X.valid(s.orbModel) then
-  s.orbModel:AddNewModifier(h,self,"modifier_wc_sticky_visual",{})
-  s.orbModel:SetModelScale(0.85)
-  s.orbModel:SetRenderColor(115,215,255)
- end
- local last=X.now() local flight=0
- X.timer(h,0,function()
+ local function stepMotion(dt,t)
   local target=s.target
-  if h.wcOrbit~=s or not X.live(h) or not h:HasModifier("modifier_wc_orbit") or h:HasModifier("modifier_wc_flight") then return end
-  local t=X.now() local dt=t-last last=t
+  if h.wcOrbit~=s or not X.live(h) or not h:HasModifier("modifier_wc_orbit") or h:HasModifier("modifier_wc_flight") then
+   s.stopReason="interrupted"
+   return false
+  end
   local p=h:GetAbsOrigin()
   -- R7 §17.3.13: If current target died, orbit smoothly around its death location preserving manual next-target cast!
   local center=s.lastCenter or p
   if not legal(h,target) then
-   if s.left<=0 then return end
+   if s.left<=0 then
+    s.stopReason="no_jumps_left"
+    return false
+   end
    if s.target then
     detach(s)
     s.target=nil
-    flight=s.jumps
+    s.flight=s.jumps
     s.arrived=s.arrived or t
     s.jump:SetActivated(true)
+    if not s.orbMarker then spawnOrbitFx(h,s,nil) end
    end
    local angle=(t-(s.arrived or t))*C.rotation
    p=center+Vector(math.cos(angle),math.sin(angle),0)*C.orbit
-  else
-   center=target:GetAbsOrigin()
-   s.lastCenter=center
-   if not s.arrived then
-    local delta=center-p
-    local speed=o:GetSpecialValueFor(s.jumps==0 and "initial_projectile_speed" or "projectile_speed")
-    if flight==s.jumps then
-     flight=flight+1
-     ProjectileManager:CreateTrackingProjectile({Source=h,Target=target,Ability=self,EffectName=X.fx.orb,iMoveSpeed=speed,bDodgeable=false,bProvidesVision=false,vSourceLoc=p+Vector(0,0,110)})
-    end
-    if delta:Length2D()<=speed*dt+15 then
-     p=center s.arrived=t s.jumps=s.jumps+1
-     h:SetAbsOrigin(p)
-     X.pop("orbHit",center,150)
-     target:EmitSound(target:IsRealHero() and "Hero_Lich.ChainFrostImpact.Hero" or "Hero_Lich.ChainFrostImpact.Creep")
-     if target.winterFoe then X.hurt(h,self,target,o:GetSpecialValueFor("damage")+(s.jumps-1)*o:GetSpecialValueFor("bonus_jump_damage")) end
-     X.log("ORBIT_TARGET",h,target,s.jumps,s.left)
-     if s.left<=0 then return end
-     if not X.live(target) then return .02 end
-     s.buff=target:AddNewModifier(h,self,"modifier_wc_satellite",{})
-     s.jump:SetActivated(true)
-    else p=p+delta:Normalized()*speed*dt end
-   else
-    local angle=(t-s.arrived)*C.rotation
-    p=center+Vector(math.cos(angle),math.sin(angle),0)*C.orbit*math.min(1,(t-s.arrived)*5)
+   h:SetAbsOrigin(p)
+   updateOrbitFx(s,p,h)
+   return true
+  end
+  center=target:GetAbsOrigin()
+  s.lastCenter=center
+  if not s.arrived then
+   -- Single native TrackingProjectile carries the flight visual; zero duplicate particles while flying!
+   local delta=center-p
+   local speed=o:GetSpecialValueFor(s.jumps==0 and "initial_projectile_speed" or "projectile_speed")
+   if speed<=0 then speed=900 end
+   if s.flight==s.jumps then
+    s.flight=s.flight+1
+    ProjectileManager:CreateTrackingProjectile({Source=h,Target=target,Ability=self,EffectName=X.fx.orb,iMoveSpeed=speed,bDodgeable=false,bProvidesVision=false,vSourceLoc=p+Vector(0,0,110)})
    end
+   if delta:Length2D()<=speed*dt+15 then
+    p=center s.arrived=t s.jumps=s.jumps+1
+    h:SetAbsOrigin(p)
+    X.pop("orbHit",center,150)
+    target:EmitSound(target:IsRealHero() and "Hero_Lich.ChainFrostImpact.Hero" or "Hero_Lich.ChainFrostImpact.Creep")
+    if target.winterFoe then X.hurt(h,self,target,o:GetSpecialValueFor("damage")+(s.jumps-1)*o:GetSpecialValueFor("bonus_jump_damage")) end
+    X.log("ORBIT_TARGET",h,target,s.jumps,s.left)
+    if s.left<=0 then
+     s.stopReason="no_jumps_left"
+     return false
+    end
+    if not X.live(target) then return true end
+    s.buff=target:AddNewModifier(h,self,"modifier_wc_satellite",{})
+    spawnOrbitFx(h,s,target)
+    s.jump:SetActivated(true)
+   else
+    p=p+delta:Normalized()*speed*dt
+    h:SetAbsOrigin(p)
+   end
+   return true
   end
-  local world=p+Vector(0,0,110)
-  if X.valid(s.orbModel) then s.orbModel:SetAbsOrigin(world) end
-  for _,id in ipairs({s.core,s.ring}) do
-   ParticleManager:SetParticleControl(id,0,world)
-   ParticleManager:SetParticleControlForward(id,0,(p-h:GetAbsOrigin()):Normalized())
-  end
-  ParticleManager:SetParticleControl(s.trail,0,h:GetAbsOrigin()+Vector(0,0,110))
-  ParticleManager:SetParticleControl(s.trail,1,p+Vector(0,0,110))
+  if not s.orbMarker then spawnOrbitFx(h,s,target) end
+  local angle=(t-s.arrived)*C.rotation
+  p=center+Vector(math.cos(angle),math.sin(angle),0)*C.orbit*math.min(1,(t-s.arrived)*5)
   h:SetAbsOrigin(p)
-  ParticleManager:SetParticleControl(s.fx,0,p+Vector(0,0,110))
-  ParticleManager:SetParticleControl(s.fx,1,p+Vector(0,0,115))
+  updateOrbitFx(s,p,h)
+  return true
+ end
+ s.stepMotion=stepMotion
+ h:AddNewModifier(h,self,"modifier_wc_orbit",{})
+ local motionMod=h:AddNewModifier(h,self,"modifier_wc_lich_orbit",{
+  radius=C.orbit,
+  rotation=C.rotation,
+  center_x=initCenter.x,
+  center_y=initCenter.y,
+  center_z=initCenter.z,
+ })
+ if motionMod then
+  if motionMod._motionRejected then
+   L.finish(h)
+   return
+  end
+  s.motionMod=motionMod
+  if motionMod.BindState then
+   motionMod:BindState(s,function(unit) L.finish(unit) end)
+  end
+ end
+ h:AddNoDraw() require("winter.wardrobe").hide(h,true)
+ h:EmitSound("Hero_Lich.ChainFrost") h:EmitSound("Hero_Lich.ChainFrostLoop")
+ local last=X.now()
+ X.timer(h,0,function()
+  if h.wcOrbit~=s or not X.live(h) or not h:HasModifier("modifier_wc_orbit") or h:HasModifier("modifier_wc_flight") then return end
+  if s.motionMod and not X.valid(s.motionMod) then return end
+  local t=X.now() local dt=math.max(0,math.min(0.08,t-last)) last=t
+  -- Drive orbit directly ONLY as pure-mock fallback when ApplyHorizontalMotionController isn't active.
+  if not (s.motionMod and s.motionMod._motionActive) then
+   if stepMotion(dt,t)==false then return end
+  end
   return .02
  end,function() if X.valid(h) and h.wcOrbit==s then L.finish(h) end end)
- h:AddNewModifier(h,self,"modifier_wc_orbit",{})
- h:AddNoDraw() require("winter.wardrobe").hide(h,true)
- s.fx=X.particle("orb",h:GetAbsOrigin()+Vector(0,0,110))
- s.core=X.particle("iceCore",h:GetAbsOrigin()) s.ring=X.particle("iceRing",h:GetAbsOrigin())
- s.trail=X.particle("orb",h:GetAbsOrigin()+Vector(0,0,110))
- h:EmitSound("Hero_Lich.ChainFrost") h:EmitSound("Hero_Lich.ChainFrostLoop")
 end
 return L
