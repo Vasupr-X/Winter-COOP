@@ -1,12 +1,20 @@
+local ArenaCfg=require("winter.arena_cfg")
 local C={zones={},siphons={},alphaAuras={},packBuffed={},units={"wolf","alpha","vhoul","blood","ghost","wraith","prophet"}}
 -- Experimental encounter tuning
 local cfg={captainAt=14,riteRadius=600,riteDelay=2.9,riteDamage=120,riteSilence=3,
  radius=340,maxRadius=3000,step=190,growth=100,shrink=90,limit=3000,duration=9,emptyFade=3.0,
- spirits=4,maxSpirits=18,speed=1.6,
+ spirits=4,maxSpirits=18,speed=1.6,phaseBlendSpeed=2.5,
  hit=95,damage=65,silence=1.5,slow=-15,attackSlow=-30,period=12,
  siphonRange=480,siphonLeash=700,siphonDuration=5.0,siphonTick=0.25,siphonDps=40,siphonSlow=-15,siphonCd=10,
  aura=760,bonus=20,chance=25,weaken=-25,resist=-15,debuff=4}
 C.cfg=cfg
+local function callingMaxRadius()
+ return math.min(cfg.maxRadius or cfg.limit,ArenaCfg.courtLimit())
+end
+local function angDiff(target,cur)
+ return (target-cur+math.pi)%(math.pi*2)-math.pi
+end
+C.getCallingMaxRadius=callingMaxRadius
 local pm=ParticleManager
 local mu="particles/units/heroes/hero_muerta/muerta_calling_"
 local art={portal="particles/items2_fx/teleport_start.vpcf",spirit=mu.."run_model.vpcf",impact=mu.."impact.vpcf",trail=mu.."trail.vpcf",
@@ -222,8 +230,8 @@ local function startSiphon(u,h,t)
    table.remove(C.siphons,i)
   end
  end
- -- Note: death_prophet_spiritsiphon.vpcf CP0/CP1 attach_hitloc bindings require L3/L4 VPK verification.
- local fx=pm:CreateParticle(art.siphon,PATTACH_POINT_FOLLOW,u)
+ -- Note: death_prophet_spiritsiphon.vpcf CP0/CP1/CP5/CP11 bindings require L3/L4 VPK verification.
+ local fx=pm:CreateParticle(art.siphon,PATTACH_ABSORIGIN_FOLLOW,u)
  if pm.SetParticleControlEnt then
   pm:SetParticleControlEnt(fx,0,u,PATTACH_POINT_FOLLOW,"attach_hitloc",u:GetAbsOrigin(),true)
   pm:SetParticleControlEnt(fx,1,h,PATTACH_POINT_FOLLOW,"attach_hitloc",h:GetAbsOrigin(),true)
@@ -231,6 +239,8 @@ local function startSiphon(u,h,t)
   pm:SetParticleControl(fx,0,u:GetAbsOrigin())
   pm:SetParticleControl(fx,1,h:GetAbsOrigin())
  end
+ pm:SetParticleControl(fx,5,Vector(cfg.siphonDuration,0,0))
+ pm:SetParticleControl(fx,11,Vector(1,0,0))
  if u.StartGesture then pcall(function() u:StartGesture(ACT_DOTA_CAST_ABILITY_3) end) end
  if u.EmitSound then u:EmitSound("Hero_DeathProphet.SpiritSiphon.Cast") end
  if h.EmitSound then h:EmitSound("Hero_DeathProphet.SpiritSiphon.Target") end
@@ -293,7 +303,7 @@ local function divert(e,p,target,source)
   local dir=d:Normalized()
   p=p+dir*step
   pm:SetParticleControl(fx,0,p) pm:SetParticleControlForward(fx,0,dir)
-  pm:SetParticleControl(trail,0,p)
+  pm:SetParticleControl(trail,0,p) pm:SetParticleControlForward(trail,0,dir)
   return .02
  end,function() remove(fx) remove(trail) end)
 end
@@ -367,7 +377,7 @@ function C.tick(team,t)
    table.remove(C.zones,i)
   elseif not z.blood then
    local dt=math.max(0,t-z.last)
-   local maxR=cfg.maxRadius or cfg.limit
+   local maxR=callingMaxRadius()
    if inside then
     z.r=math.min(maxR,z.r+cfg.growth*dt)
    elseif z.emptySince then
@@ -389,7 +399,7 @@ function C.tick(team,t)
     end
     pm:SetParticleControl(z.fx,1,Vector(z.r,z.r,z.r))
     if z.indicatorFx then pm:SetParticleControl(z.indicatorFx,1,Vector(z.r,z.r,z.r)) end
-    local n=math.max(0,math.min(cfg.maxSpirits,cfg.spirits+math.floor((z.r-cfg.radius)/cfg.step)))
+    local n=math.max(0,math.min(cfg.maxSpirits,cfg.spirits+math.floor((z.r-cfg.radius+1e-6)/cfg.step)))
     while #z.spirits>n do
      local old=table.remove(z.spirits)
      if not old.hidden then remove(old.fx) remove(old.trail) old.fx=nil old.trail=nil old.hidden=true end
@@ -398,14 +408,31 @@ function C.tick(team,t)
     z.baseAngle=baseAngle
     for j=1,n do
      local e=z.spirits[j]
-     local phase=(j-1)*(math.pi*2/n)
-     if not e then e={fx=effect("spirit",z.pos),trail=effect("trail",z.pos),phase=phase,angle=baseAngle+phase} z.spirits[j]=e end
-     e.phase=phase
-     local approxPos=GetGroundPosition(z.pos+Vector(math.cos(baseAngle+phase),math.sin(baseAngle+phase),0)*z.r,nil)
+     local targetPhase=(j-1)*(math.pi*2/n)
+     if not e then
+      local spawnAng=baseAngle+targetPhase
+      local spawnPos=GetGroundPosition(z.pos+Vector(math.cos(spawnAng),math.sin(spawnAng),0)*z.r,nil)
+      local spawnFwd=Vector(-math.sin(spawnAng),math.cos(spawnAng),0)
+      local sfx=effect("spirit",spawnPos)
+      local tfx=effect("trail",spawnPos)
+      pm:SetParticleControlForward(sfx,0,spawnFwd)
+      pm:SetParticleControlForward(tfx,0,spawnFwd)
+      e={fx=sfx,trail=tfx,phase=targetPhase,angle=spawnAng,delay=0,clock=t,prev=spawnPos}
+      z.spirits[j]=e
+     else
+      local diff=angDiff(targetPhase,e.phase or targetPhase)
+      local maxStep=(cfg.phaseBlendSpeed or 2.5)*dt
+      if math.abs(diff)<=maxStep then
+       e.phase=targetPhase
+      else
+       e.phase=(e.phase or targetPhase)+(diff>0 and maxStep or -maxStep)
+      end
+     end
+     local approxPos=GetGroundPosition(z.pos+Vector(math.cos(baseAngle+e.phase),math.sin(baseAngle+e.phase),0)*z.r,nil)
      local prev=e.prev or approxPos
      local rate=require("winter.roster").timeRate(prev,t)
      e.delay=(e.delay or 0)+(t-(e.clock or t))*(1-rate) e.clock=t
-     local a=baseAngle-e.delay*cfg.speed+phase
+     local a=baseAngle-e.delay*cfg.speed+e.phase
      e.angle=a
      local v=GetGroundPosition(z.pos+Vector(math.cos(a),math.sin(a),0)*z.r,nil)
      local f=Vector(-math.sin(a),math.cos(a),0)
@@ -417,7 +444,7 @@ function C.tick(team,t)
      end
      if not e.spent then
       pm:SetParticleControl(e.fx,0,v) pm:SetParticleControlForward(e.fx,0,f)
-      pm:SetParticleControl(e.trail,0,v)
+      pm:SetParticleControl(e.trail,0,v) pm:SetParticleControlForward(e.trail,0,f)
       if not target then for _,h in pairs(team) do
        if valid(h) and (z.hits[h] or 0)<=t and (h:GetAbsOrigin()-v):Length2D()<cfg.hit then strike(z,h) z.hits[h]=t+1 end
       end end

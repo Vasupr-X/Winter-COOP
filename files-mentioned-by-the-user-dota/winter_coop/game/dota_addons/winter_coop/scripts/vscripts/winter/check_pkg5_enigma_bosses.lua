@@ -120,6 +120,8 @@ local function installEnv()
   env.destroyedFx = {}
   env.doubleDestroyed = {}
   env.cpCalls = {}
+  env.entBinds = {}
+  env.thinkerCalls = {}
  end
 
  function env.countFx(substr)
@@ -356,6 +358,13 @@ local function installEnv()
  _G.CreateUnitByName = function(name, pos, _, _, _, team)
   return env.makeUnit(name, pos, team or 3, false, -1)
  end
+ _G.CreateModifierThinker = function(caster, ab, modName, kv, pos, team)
+  env.thinkerCalls = env.thinkerCalls or {}
+  local t = env.makeUnit("npc_dota_thinker", pos, team or 3, false, -1)
+  env.thinkerCalls[#env.thinkerCalls + 1] = { unit = t, modName = modName, kv = kv }
+  t:AddNewModifier(caster, ab, modName, kv)
+  return t
+ end
  _G.ApplyDamage = function(spec)
   local amt = spec and spec.damage or 0
   env.damageEvents[#env.damageEvents + 1] = {
@@ -406,7 +415,10 @@ local function installEnv()
   SetParticleControl = function(_, id, cp, val)
    env.cpCalls[#env.cpCalls + 1] = { id = id, cp = cp, val = val }
   end,
-  SetParticleControlEnt = function() end,
+  SetParticleControlEnt = function(_, id, cp, ent, attach, bone)
+   env.entBinds = env.entBinds or {}
+   env.entBinds[#env.entBinds + 1] = { id = id, cp = cp, ent = ent, attach = attach, bone = bone }
+  end,
   SetParticleControlForward = function() end,
   DestroyParticle = function(_, id, imm)
    local p = env.liveFx[id]
@@ -665,9 +677,22 @@ local function runTests()
   env.resetFx()
   assert(Enigma.castMovingBlackHole(mgr, st, makeVec(lim - 450, 0, 128), makeVec(lim + 500, 0, 128)) == true)
   env.advance(Enigma.CFG.blackHoleWindup + 0.15)
+  assert(env.thinkerCalls and #env.thinkerCalls == 1 and env.thinkerCalls[1].modName == "modifier_wc_enigma_bh_mover",
+   "Moving Black Hole must spawn a networked CreateModifierThinker with modifier_wc_enigma_bh_mover")
   local holeFxList = env.findFx("enigma_blackhole.vpcf")
   assert(#holeFxList == 1, "Moving Black Hole must create EXACTLY ONE enigma_blackhole.vpcf")
   assert(holeFxList[1].attach == PATTACH_ABSORIGIN_FOLLOW, "Black Hole VFX must use PATTACH_ABSORIGIN_FOLLOW")
+  local sawBhCp0, sawBhCp1, sawBhCp2 = false, false, false
+  for _, cp in ipairs(env.cpCalls) do
+   if cp.id == holeFxList[1].id then
+    if cp.cp == 0 then sawBhCp0 = true end
+    if cp.cp == 1 and cp.val and math.abs(cp.val.x - Enigma.CFG.blackHoleRadius) < 1e-3 and math.abs(cp.val.y - Enigma.CFG.blackHoleRadius) < 1e-3 and math.abs(cp.val.z - Enigma.CFG.blackHoleRadius) < 1e-3 then
+     sawBhCp1 = true
+    end
+    if cp.cp == 2 then sawBhCp2 = true end
+   end
+  end
+  assert(sawBhCp0 and sawBhCp1 and sawBhCp2, "enigma_blackhole.vpcf must explicitly set CP0, CP1=Vector(radius,radius,radius), and CP2")
   local dummy = assert(holeFxList[1].owner, "Black Hole VFX must follow vortex dummy")
   local moverKv = assert(dummy:FindModifierByName("modifier_wc_enigma_bh_mover"))._kv
   local mover = bindModInstance(modifier_wc_enigma_bh_mover, dummy, st.boss)
@@ -713,11 +738,14 @@ local function runTests()
  end
 
  -- =========================================================================
- -- (d) Enigma §10.4 + §10.5 / Pkg6 §4: Cap 12, sequential 0.75s pairwise merge,
- --     reactive to player kills, 3750u resistible Scepter pull (NO Black Hole!)
+ -- (d) Enigma §10.4 + §10.5 (owner-approved): Cap 14, >=5 pairs (10 eidolons)
+ --     required, sequential 1.4s cadence (~7.0s+ continuous pull @ 150 u/s),
+ --     readable ground boundary FX, PATTACH_POINT_FOLLOW connector, no tier-2 re-merge
  -- =========================================================================
  do
   local env = installEnv()
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
   local heroIn = env.makeUnit("npc_dota_hero_sven", makeVec(1800, 650, 128), 2, true, 0) -- 1800u <= 3750u
   local heroOut = env.makeUnit("npc_dota_hero_lina", makeVec(3900, 650, 128), 2, true, 1) -- 3900u > 3750u
   local mgr = makeMgr(env, { [0] = heroIn, [1] = heroOut })
@@ -727,32 +755,73 @@ local function runTests()
   mgr:start("boss_enigma", 2, env.now)
   local st = assert(mgr.active.enigmaState)
   st.boss:SetAbsOrigin(makeVec(0, 650, 128))
+  assert(Enigma.CFG.minMergePairs == 5, "Enigma minMergePairs must be 5")
+  assert(math.abs(Enigma.CFG.mergeCadence - 1.4) < 1e-6, "Enigma mergeCadence must be 1.4s")
+  assert(Enigma.CFG.pulseMaxEidolons >= 12 and Enigma.CFG.pulseMaxEidolons == 14, "Max live eidolons cap must be 14")
 
-  -- Hard cap of 12 live eidolons
+  -- Hard cap of 14 live eidolons
   local spawned = 0
-  for i = 1, 15 do
+  for i = 1, 17 do
    if Enigma.spawnEidolon(mgr, st, makeVec(i * 25, 0, 128), false) then spawned = spawned + 1 end
   end
-  assert(spawned == 12 and #st.eidolons == 12, "Hard cap must be exactly 12 live eidolons, got " .. spawned)
+  assert(spawned == 14 and #st.eidolons == 14, "Hard cap must be exactly 14 live eidolons, got " .. spawned)
 
-  -- Reset to 4 tier-0 eidolons for sequential merge + mid-sequence kill test
+  -- Threshold check: 9 tier-0 eidolons (4 pairs < 5) must NOT trigger merge/gravity pull!
   for _, e in ipairs(st.eidolons) do UTIL_Remove(e) end
   st.eidolons = {}
-  local e1 = Enigma.spawnEidolon(mgr, st, makeVec(0, 0, 128), false)
-  local e2 = Enigma.spawnEidolon(mgr, st, makeVec(40, 0, 128), false)
-  local e3 = Enigma.spawnEidolon(mgr, st, makeVec(200, 0, 128), false)
-  local e4 = Enigma.spawnEidolon(mgr, st, makeVec(240, 0, 128), false)
-  assert(e1 and e2 and e3 and e4)
+  for i = 1, 9 do
+   Enigma.spawnEidolon(mgr, st, makeVec(i * 30, 0, 128), false)
+  end
+  local bState = mgr.bosses:getBoss("enigma")
+  assert(bState and bState.patterns.eidolon_merge.canExecute() == false, "eidolon_merge canExecute must be false for 9 eidolons (4 pairs)")
+  local okLow, plannedLow = Enigma.tryEidolonMerge(mgr, st)
+  assert(not okLow and plannedLow == 0 and not st.merging, "Merge must NOT start with <5 mergeable pairs (9 eidolons)")
+
+  -- Tier-2 infinite self-re-merge guard: 10 tier-2 eidolons must yield 0 pairs and refuse to merge!
+  for _, e in ipairs(st.eidolons) do UTIL_Remove(e) end
+  st.eidolons = {}
+  for i = 1, 10 do
+   Enigma.spawnEidolon(mgr, st, makeVec(i * 30, 0, 128), true, Enigma.CFG.maxMergeTier)
+  end
+  assert(bState.patterns.eidolon_merge.canExecute() == false, "Tier-2 eidolons must never qualify for merge")
+  local okT2 = Enigma.tryEidolonMerge(mgr, st)
+  assert(not okT2 and not st.merging, "Tier-2 eidolons must NEVER self-re-merge")
+
+  -- Reset to 10 tier-0 eidolons (5 pairs) for full 5x1.4s = 7.0s continuous pull + FX + player-kill test
+  for _, e in ipairs(st.eidolons) do UTIL_Remove(e) end
+  st.eidolons = {}
+  for i = 1, 10 do
+   Enigma.spawnEidolon(mgr, st, makeVec(i * 35, 0, 128), false)
+  end
+  assert(bState.patterns.eidolon_merge.canExecute() == true, "eidolon_merge canExecute must be true for 10 tier-0 eidolons (5 pairs)")
 
   env.resetFx()
   env.damageEvents = {}
-  local okMerge = Enigma.tryEidolonMerge(mgr, st)
-  assert(okMerge and st.merging == true, "Merge sequence must start cleanly")
+  local okMerge, planned = Enigma.tryEidolonMerge(mgr, st)
+  assert(okMerge and planned == 5 and st.merging == true, "Merge sequence must start cleanly with 5 pairs")
   assert(env.countFx("enigma_blackhole.vpcf") == 0, "MUST NOT spawn a Black Hole under Enigma during merge")
   assert(#mgr.objects:getHazards({ kind = "enigma_black_hole" }) == 0, "No Black Hole hazard during merge")
   assert(env.countFx("enigma_gravity_effect_rings.vpcf") == 1, "Scepter gravity rings FX missing")
   assert(env.countFx("enigma_gravity_effect.vpcf") == 1, "Scepter gravity field FX missing")
-  assert(env.countFx("enigma_black_hole_scepter_pull_debuff_connector.vpcf") == 1, "Connector FX must only attach to heroIn (<=3750u)")
+  local perimList = env.findFx("darkmoon_generic_aoe.vpcf")
+  assert(#perimList == 1, "Readable clamped gravity pull boundary FX missing")
+  local wantPerimR = math.min(Enigma.CFG.scepterPullRadius, lim)
+  local sawPerimR = false
+  for _, cp in ipairs(env.cpCalls) do
+   if cp.id == perimList[1].id and cp.cp == 1 and cp.val and math.abs(cp.val.x - wantPerimR) < 1e-3 then
+    sawPerimR = true
+   end
+  end
+  assert(sawPerimR, "Gravity pull boundary FX radius must clamp to min(3750, courtLimit)=" .. tostring(wantPerimR))
+  local connList = env.findFx("enigma_black_hole_scepter_pull_debuff_connector.vpcf")
+  assert(#connList == 1, "Connector FX must only attach to heroIn (<=3750u)")
+  assert(connList[1].attach == PATTACH_POINT_FOLLOW, "Connector FX must use PATTACH_POINT_FOLLOW")
+  local bind0, bind1 = false, false
+  for _, b in ipairs(env.entBinds or {}) do
+   if b.id == connList[1].id and b.cp == 0 and b.ent == heroIn and b.attach == PATTACH_POINT_FOLLOW and b.bone == "attach_hitloc" then bind0 = true end
+   if b.id == connList[1].id and b.cp == 1 and b.ent == st.boss and b.attach == PATTACH_POINT_FOLLOW and b.bone == "attach_hitloc" then bind1 = true end
+  end
+  assert(bind0 and bind1, "Connector FX must bind CP0 (hero) and CP1 (Enigma) via PATTACH_POINT_FOLLOW attach_hitloc")
   assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero inside 3750u must receive Scepter pull")
   assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero outside 3750u must NOT receive Scepter pull")
 
@@ -800,8 +869,6 @@ local function runTests()
   assertNear(closeHero:GetAbsOrigin().x, 40, 0.5, "Scepter pull must stop at 40u from Enigma")
 
   -- Outside court: pulling inward steps smoothly by step without teleporting to courtLimit
-  local ArenaCfg = require("winter.arena_cfg")
-  local lim = ArenaCfg.courtLimit()
   local outHero = env.makeUnit("npc_dota_hero_lina", makeVec(lim + 200, 650, 128), 2, true, 5)
   local outSp = bindModInstance(modifier_wc_enigma_scepter_pull, outHero, st.boss)
   outSp:OnCreated({ pull_speed = 150, radius = lim + 1000, center_x = 0, center_y = 0, court_limit = lim })
@@ -810,34 +877,59 @@ local function runTests()
   assertNear(outHero:GetAbsOrigin().x, lim + 200 - 4.5, 0.5, "Unit outside court pulled inward must NOT teleport to courtLimit")
   env.now = savedNow
 
-  -- At t=0.30s: still 4 eidolons (not instantaneous!)
-  env.advance(0.30)
-  assert(#st.eidolons == 4 and st.mergePairsDone == 0, "Merge must NOT happen instantaneously")
+  -- At t=1.0s (< 1.4s cadence): still 10 eidolons, 0 merges done (not old 0.75s burst!)
+  env.advance(1.0)
+  assert(#st.eidolons == 10 and st.mergePairsDone == 0 and st.merging == true, "Merge cadence must be 1.4s (0 merges at t=1.0s)")
 
-  -- At t=0.75s: pair #1 merged (3 live: 1 tier-1 + 2 tier-0)
-  env.advance(0.55)
-  assert(st.mergePairsDone == 1 and #st.eidolons == 3, "Expected exactly 1 pair merged after 0.75s, got " .. tostring(st.mergePairsDone))
+  -- At t=1.5s: pair #1 merged (9 live: 1 tier-1 + 8 tier-0)
+  env.advance(0.5)
+  assert(st.mergePairsDone == 1 and #st.eidolons == 9, "Expected exactly 1 pair merged after 1.4s, got " .. tostring(st.mergePairsDone))
   assert(env.countFx("enigma_demonic_conversion.vpcf") == 1, "Pair merge must play enigma_demonic_conversion.vpcf")
 
-  -- Player kills one remaining tier-0 eidolon -> only 1 tier-0 + 1 tier-1 left (no same-tier pair!)
-  for _, e in ipairs(st.eidolons) do
-   if e.wcMergeTier == 0 then e:ForceKill(false); break end
-  end
-  env.advance(1.10)
-  assert(st.mergePairsDone == 1, "Player kill mid-merge must stop phantom merges")
-  assert(st.merging == false, "Merge phase must end cleanly when <2 same-tier eidolons remain")
+  -- At t=6.5s (4 merges done, pull still active continuously approaching 7.0s mark!)
+  env.advance(5.0)
+  assert(st.merging == true and st.mergePairsDone == 4, "Continuous pull must still be running at t=6.5s (merge #4 done), got " .. tostring(st.mergePairsDone))
+  assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Scepter pull must remain uninterrupted at t=6.5s")
+
+  -- At t=7.1s (5th tier-0 merge completes at 5 * 1.4s = 7.0s -> 5 tier-1 left -> still merging t1 pairs, 0 dmg!)
+  env.advance(0.6)
+  assert(st.mergePairsDone == 5 and st.merging == true, "Expected 5 sequential merges at t=7.1s (7.0s continuous pull)")
+  assert(#env.damageEvents == 0, "Continuous Scepter gravity pull must deal ZERO damage")
+
+  -- Finish remaining tier-1 -> tier-2 merges (2 * 1.4s = 2.8s) + 1.1s burst fade -> 0 leaks, no tier-2 re-merge!
+  env.advance(4.2)
+  assert(st.mergePairsDone == 7 and st.merging == false, "Expected 5 t0 + 2 t1 = 7 merges total with NO tier-2 re-merge, got " .. tostring(st.mergePairsDone))
+  assert(#st.eidolons == 3, "10 tier-0 eidolons must end at 2 tier-2 + 1 tier-1 = 3 live")
   assert(not heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Scepter pull must be cleared on merge end")
-  assert(env.liveFxCount() == 0, "All merge/gravity FX must release on end: " .. env.liveFxCount())
+  assert(env.liveFxCount() == 0, "All merge/gravity/perimeter FX must release on end: " .. env.liveFxCount())
   assert(#env.doubleDestroyed == 0)
   mgr:abort("enigma_merge_done")
 
-  -- Boss death mid-merge cleans up Scepter pull & gravity FX immediately
+  -- Player kill mid-merge test (10 eidolons -> after merge #1 kill all remaining tier-0 -> stops immediately)
+  mgr:start("boss_enigma", 2, env.now)
+  local stK = assert(mgr.active.enigmaState)
+  stK.boss:SetAbsOrigin(makeVec(0, 650, 128))
+  heroIn:SetAbsOrigin(makeVec(1500, 650, 128))
+  for i = 1, 10 do Enigma.spawnEidolon(mgr, stK, makeVec(i * 30, 0, 128), false) end
+  env.resetFx()
+  assert(Enigma.tryEidolonMerge(mgr, stK) == true and stK.merging == true)
+  env.advance(1.5)
+  assert(stK.mergePairsDone == 1)
+  for _, e in ipairs(stK.eidolons) do
+   if e.wcMergeTier == 0 then e:ForceKill(false) end
+  end
+  env.advance(1.5)
+  assert(stK.mergePairsDone == 1 and stK.merging == false, "Player kills leaving 0 pairs must stop merge immediately")
+  assert(not heroIn:HasModifier("modifier_wc_enigma_scepter_pull"))
+  assert(env.liveFxCount() == 0 and #env.doubleDestroyed == 0)
+  mgr:abort("enigma_merge_kill_done")
+
+  -- Boss death mid-merge cleans up Scepter pull & all gravity/perimeter FX immediately
   mgr:start("boss_enigma", 2, env.now)
   local stD = assert(mgr.active.enigmaState)
   stD.boss:SetAbsOrigin(makeVec(0, 650, 128))
   heroIn:SetAbsOrigin(makeVec(1500, 650, 128))
-  Enigma.spawnEidolon(mgr, stD, makeVec(0, 0, 128), false)
-  Enigma.spawnEidolon(mgr, stD, makeVec(40, 0, 128), false)
+  for i = 1, 10 do Enigma.spawnEidolon(mgr, stD, makeVec(i * 30, 0, 128), false) end
   env.resetFx()
   assert(Enigma.tryEidolonMerge(mgr, stD) == true and stD.merging == true)
   assert(env.liveFxCount() > 0)

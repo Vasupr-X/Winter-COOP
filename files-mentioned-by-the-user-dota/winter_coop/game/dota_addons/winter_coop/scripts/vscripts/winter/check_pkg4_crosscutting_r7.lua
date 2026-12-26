@@ -335,28 +335,31 @@ local function runTests()
   end
   mgr:abort("enigma_pkg4_ids")
 
-  -- Package 5 §10.4: Pairwise merge (2 -> 1) sweeps both consumed eidolons from mgr.arena.foes immediately,
-  -- leaving the 3rd unpaired eidolon alive + 1 new Greater Eidolon (boss + 2 = 3 entries).
+  -- Owner-approved Enigma merge (>=5 pairs / 10+ live eidolons, 1.4s cadence):
+  -- 11 normal eidolons (5 pairs + 1 unpaired) -> consumed eidolons swept from mgr.arena.foes immediately,
+  -- leaving 1 unpaired + 1 tier-1 + 2 tier-2 + boss = 5 entries in arena.foes.
   arena.foes = {}
   mgr:start("boss_enigma", 1, now)
   local st2 = assert(mgr.active.enigmaState)
-  local e1 = Enigma.spawnEidolon(mgr, st2, makeVec(0, 0, 128), false)
-  local e2 = Enigma.spawnEidolon(mgr, st2, makeVec(20, 0, 128), false)
-  local e3 = Enigma.spawnEidolon(mgr, st2, makeVec(40, 0, 128), false)
+  local origEidolons = {}
+  for i = 1, 11 do
+   local e = Enigma.spawnEidolon(mgr, st2, makeVec((i - 1) * 20, 0, 128), false)
+   origEidolons[e] = true
+  end
   local foesBefore = #arena.foes
-  assert(foesBefore == 4, "Expected boss + 3 eidolons in arena.foes, got " .. foesBefore)
+  assert(foesBefore == 12, "Expected boss + 11 eidolons in arena.foes, got " .. foesBefore)
   local okMerge, groups = Enigma.tryEidolonMerge(mgr, st2)
-  assert(okMerge and groups == 1, "Expected 1 planned eidolon pair")
-  -- Advance past 0.75s merge cadence so the sequential pairwise merge executes & sweeps consumed eidolons from arena.foes
-  advance(1.6)
-  assert(not st2.merging, "Merge phase must finish after 1 pair completes")
+  assert(okMerge and groups == 5, "Expected 5 planned eidolon pairs from 11 eidolons")
+  -- Advance past 7 x 1.4s = 9.8s merge cadence so sequential pairwise merges execute & sweep consumed eidolons from arena.foes
+  advance(10.5)
+  assert(not st2.merging, "Merge phase must finish after sequential 1.4s merges complete")
   local aliveOrig = 0
   for _, f in ipairs(arena.foes) do
-   if f == e1 or f == e2 or f == e3 then aliveOrig = aliveOrig + 1 end
+   if origEidolons[f] then aliveOrig = aliveOrig + 1 end
    assert(not f:IsNull(), "Null entity remained in mgr.arena.foes")
   end
   assert(aliveOrig == 1, "Expected exactly 1 unpaired eidolon left in arena.foes after pairwise merge, got " .. aliveOrig)
-  assert(#arena.foes == 3, "Expected boss + 1 unpaired + 1 Greater Eidolon in arena.foes, got " .. #arena.foes)
+  assert(#arena.foes == 5, "Expected boss + 1 unpaired + 1 tier-1 + 2 tier-2 Greater Eidolons in arena.foes, got " .. #arena.foes)
 
   -- Package 5 §10.3: Black Hole pull is driven by LUA_MODIFIER_MOTION_HORIZONTAL (modifier_wc_enigma_bh_victim)
   -- and respects GridNav:IsTraversable & GridNav:IsBlocked on every motion step!

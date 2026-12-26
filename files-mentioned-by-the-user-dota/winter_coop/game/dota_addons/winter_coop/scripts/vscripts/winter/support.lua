@@ -2,13 +2,15 @@ return function(R)
 local BossImmunity=require("winter.boss_immunity")
 local X,C=R.X,R.C
 X.fx=X.fx or {}
--- Benevolent Companion Arcana Io Portal Pair visuals (VPK vpk_paths.txt:70378-70449; UNVERIFIED_CP pending L3 check)
+-- Benevolent Companion Arcana Io Portal Pair visuals (VPK vpk_paths.txt:70386,70391,70416,70424; UNVERIFIED_CP pending L3 check)
 X.fx.portalA=X.fx.portalA or "particles/econ/items/wisp/wisp_relocate_marker_ti7.vpcf"
 X.fx.portalB=X.fx.portalB or "particles/econ/items/wisp/wisp_relocate_marker_ti7_endpoint.vpcf"
 X.fx.portalTp=X.fx.portalTp or "particles/econ/items/wisp/wisp_relocate_teleport_ti7.vpcf"
 X.fx.portalTpOut=X.fx.portalTpOut or "particles/econ/items/wisp/wisp_relocate_teleport_ti7_out.vpcf"
--- Batrider Napalm pool & Flamebreak debuff visuals (VPK vpk_paths.txt:82593, 82550; UNVERIFIED_CP pending L3 check)
+-- Batrider Napalm pool, groundfire & Flamebreak debuff visuals (VPK vpk_paths.txt:82539-82540,82550,82593-82594; UNVERIFIED_CP pending L3 check)
 X.fx.oilPool=X.fx.oilPool or "particles/units/heroes/hero_batrider/batrider_oil_pool.vpcf"
+X.fx.oilPoolColor=X.fx.oilPoolColor or "particles/units/heroes/hero_batrider/batrider_oil_pool_color.vpcf"
+X.fx.oilFireB=X.fx.oilFireB or "particles/units/heroes/hero_batrider/batrider_firefly_path_groundfire_b.vpcf"
 X.fx.batBurn=X.fx.batBurn or "particles/units/heroes/hero_batrider/batrider_flamebreak_debuff.vpcf"
 if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_walrus_launch","winter/modifier_wc_walrus_motion",LUA_MODIFIER_MOTION_VERTICAL or 2)
@@ -850,9 +852,11 @@ local function clearAllLinks(m)
  for u in pairs(m.linksExit or {}) do exitKeys[#exitKeys+1]=u end
  for _,u in ipairs(exitKeys) do X.cut(m.linksExit[u]) m.linksExit[u]=nil end
 end
+local PORTAL_B_REFRESH_INTERVAL=2.8
 local function clearPortalFx(m)
  if m.portalFxA then X.cut(m.portalFxA) m.portalFxA=nil end
  if m.portalFxB then X.cut(m.portalFxB) m.portalFxB=nil end
+ m.portalFxBNextRefresh=nil
 end
 local function transfer(b,e,hp)
  if not IsServer() or giving or e.unit~=b:GetParent() or not b.m or not b.m.on or b.m.on[1]~=1 then return end
@@ -1236,6 +1240,13 @@ local function stepPortals(m,h,on)
   return false
  end
  m.portals=pair
+ -- Seamless periodic refresh of Portal B (finite native Relocate endpoint lifetime) before soft fadeout of old handle.
+ if pair.b and m.portalFxBNextRefresh and now>=m.portalFxBNextRefresh then
+  local oldB=m.portalFxB
+  m.portalFxB=X.particle("portalB",Vector(pair.b.x,pair.b.y,pair.b.z),nil)
+  if oldB then X.cut(oldB) end
+  m.portalFxBNextRefresh=now+PORTAL_B_REFRESH_INTERVAL
+ end
  if pair.active then
   R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(ally)
    if X.live(ally) and not (ally==h and m.rotating) then
@@ -1247,10 +1258,10 @@ local function stepPortals(m,h,on)
     if tp and dest then
      local apGround=GetGroundPosition(Vector(ap.x,ap.y,ap.z),ally)
      local gp=GetGroundPosition(Vector(dest.x,dest.y,dest.z),ally)
-     -- UNVERIFIED_CP: wisp_relocate_teleport_ti7[_out].vpcf CP1 radius pending L3 check
-     X.pop("portalTp",apGround,IoR7.CFG.portalTriggerRadius)
+     -- Do not inject radius into CP1 on wisp_relocate_teleport_ti7[_out].vpcf; CP0 only.
+     X.pop("portalTp",apGround,nil)
      FindClearSpaceForUnit(ally,gp,true)
-     X.pop("portalTpOut",gp,IoR7.CFG.portalTriggerRadius)
+     X.pop("portalTpOut",gp,nil)
     end
    end
   end)
@@ -1314,10 +1325,12 @@ local moveAbility=R.skill("move","wisp_relocate",function(m,a,o,h,u,p)
  end
  m.portals=pair
  clearPortalFx(m)
- local fxR=IoR7.CFG.portalTriggerRadius
- -- UNVERIFIED_CP: wisp_relocate_marker_ti7[_endpoint].vpcf CP1 radius pending L3 check (VPK vpk_paths.txt:70378-70449)
- if pair.a then m.portalFxA=X.particle("portalA",Vector(pair.a.x,pair.a.y,pair.a.z),fxR) end
- if pair.b then m.portalFxB=X.particle("portalB",Vector(pair.b.x,pair.b.y,pair.b.z),fxR) end
+ -- Pass nil for r so CP1 is NOT polluted with 110 on wisp_relocate_marker_ti7[_endpoint].vpcf (CP0 only; UNVERIFIED_L3).
+ if pair.a then m.portalFxA=X.particle("portalA",Vector(pair.a.x,pair.a.y,pair.a.z),nil) end
+ if pair.b then
+  m.portalFxB=X.particle("portalB",Vector(pair.b.x,pair.b.y,pair.b.z),nil)
+  m.portalFxBNextRefresh=X.now()+PORTAL_B_REFRESH_INTERVAL
+ end
  ensurePortalThinker(m,h)
  h:EmitSound("Hero_Wisp.Relocate")
  X.log("IO_PORTAL",h,nil,pair.gen,pair.active)
@@ -1482,21 +1495,16 @@ function fire:GetModifierMoveSpeed_Limit() return 900 end
 local function destroyPuddle(b)
  if not b or b.dead then return end
  b.dead=true
- -- Soft fadeout (DestroyParticle(..., false) via X.cut) BEFORE removing puddle ground tiles.
+ -- Soft fadeout (DestroyParticle(..., false) via X.cut) for all tracked puddle & ignition FX.
  if b.poolFx then X.cut(b.poolFx) b.poolFx=nil end
- if b.ring then X.cut(b.ring) b.ring=nil end
+ if b.poolColorFx then X.cut(b.poolColorFx) b.poolColorFx=nil end
  if b.smoke then X.cut(b.smoke) b.smoke=nil end
  if b.fx then X.cut(b.fx) b.fx=nil end
+ if b.fxB then X.cut(b.fxB) b.fxB=nil end
  if b.flames then
   for i=#b.flames,1,-1 do
    X.cut(b.flames[i])
    b.flames[i]=nil
-  end
- end
- if b.tiles then
-  for i=#b.tiles,1,-1 do
-   X.remove(b.tiles[i])
-   b.tiles[i]=nil
   end
  end
 end
@@ -1505,6 +1513,9 @@ local function ensurePuddleFlames(m,b)
  b.flames=b.flames or {}
  if not b.fx then
   b.fx=X.particle("oilFire",b.p,b.r)
+ end
+ if not b.fxB then
+  b.fxB=X.particle("oilFireB",b.p,b.r)
  end
  for i=1,6 do
   if not b.flames[i] then
@@ -1688,40 +1699,13 @@ function F.cast(m,e,h,on)
   b.flames={}
   table.insert(m.oil,b)
   X.timer(h,C.puddle,function() end,function() destroyPuddle(b) end)
-  b.tiles={}
-  for i=0,6 do
-   local angle=i*math.pi/3+.12*math.sin(3.1*i)
-   local center=p+Vector(math.cos(angle),math.sin(angle),0)*(i==0 and 0 or b.r*(.55+.04*math.sin(i*2)))
-   center=GetGroundPosition(center,h)
-   local piece=X.prop("pool",center,1)
-   if X.valid(piece) then
-    table.insert(b.tiles,piece)
-    local lo,hi=piece:GetBoundingMins(),piece:GetBoundingMaxs()
-    local scale=b.r*(i==0 and 1 or .83)/math.max(1,hi.x-lo.x,hi.y-lo.y)
-    local off=(lo+hi)*(.5*scale)
-    local function slope(axis)
-     return (GetGroundHeight(center+axis*48,h)-GetGroundHeight(center-axis*48,h))/96
-    end
-    local x,y=slope(Vector(1,0,0)),slope(Vector(0,1,0))
-    piece:SetModelScale(scale)
-    piece:SetAngles(-math.deg(math.atan(x)),0,math.deg(math.atan(y)))
-    piece:SetAbsOrigin(center+Vector(-off.x,-off.y,7-lo.z*scale-off.x*x-off.y*y))
-    piece:SetRenderColor(38,25,17)
-   end
-  end
-  X.log("OIL_POOL",h,nil,p,b.r,#b.tiles)
-  -- UNVERIFIED_CP: batrider_oil_pool.vpcf CP1 radius pending L3 check (VPK vpk_paths.txt:82593)
+  X.log("OIL_POOL",h,nil,p,b.r,0)
+  -- Cohesive native Batrider oil puddle (3 persistent FX, 0 puddle props, 0 darkmoon ring clutter, 0 oilSpot spam).
+  -- UNVERIFIED_CP: batrider_oil_pool[_color].vpcf CP1 radius pending L3 check (VPK vpk_paths.txt:82593-82594)
   b.poolFx=X.particle("oilPool",p,b.r)
-  b.ring=X.particle("ring",p,b.r) X.pop("oil",p,b.r)
+  b.poolColorFx=X.particle("oilPoolColor",p,b.r)
+  X.pop("oil",p,b.r)
   b.smoke=X.particle("oilSmoke",p,b.r)
-  X.timer(h,0,function()
-   if b.dead or b.fire or X.now()>=b.finish then return end
-   for i=0,6 do
-    local ang=i*math.pi/3
-    X.pop("oilSpot",p+Vector(math.cos(ang),math.sin(ang),0)*(i==6 and 0 or b.r*.59),b.r*.38)
-   end
-   return .8
-  end,function() if b.smoke then X.cut(b.smoke) b.smoke=nil end end)
   for _,v in ipairs(m.oil) do if v.fire and not v.dead then ignite(m,v.p,v.r) end end
 
  elseif k=="batrider_flamebreak" then

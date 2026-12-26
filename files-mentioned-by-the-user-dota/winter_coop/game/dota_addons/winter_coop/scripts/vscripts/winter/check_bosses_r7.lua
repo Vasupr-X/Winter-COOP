@@ -496,33 +496,46 @@ local function runTests()
   mgr:start("boss_enigma", 1, env.now)
   local st = assert(mgr.active.enigmaState)
 
-  -- Package 5 §10.4: 6 normal Eidolons -> sequential pairwise (2 -> 1) merge on 0.75s cadence!
+  -- Owner-approved Enigma merge: requires >=5 mergeable pairs (>=10 live eidolons), 1.4s cadence (~7.0s+ continuous pull)!
   for i = 1, 6 do
    Enigma.spawnEidolon(mgr, st, makeVec(i * 40, 0, 128), false)
   end
+  local okLow, plannedLow = Enigma.tryEidolonMerge(mgr, st)
+  assert(not okLow and plannedLow == 0, "6 Eidolons (3 pairs < 5) must NOT trigger eidolon_merge")
+  for i = 7, 10 do
+   Enigma.spawnEidolon(mgr, st, makeVec(i * 40, 0, 128), false)
+  end
   local ok1, planned1 = Enigma.tryEidolonMerge(mgr, st)
-  assert(ok1 and planned1 >= 3, "Package 5 §10.4: expected >=3 planned pairwise merges from 6 Eidolons, got " .. tostring(planned1))
-  -- Advance past 0.75s cadence ticks so all planned merges complete sequentially (6 tier-0 -> 3 tier-1 -> 1 tier-2 + 1 tier-1)
-  env.advance(4.0)
-  assert(not st.merging, "Sequential merge phase must finish cleanly after cadence completes")
+  assert(ok1 and planned1 == 5, "Expected 5 planned mergeable pairs from 10 Eidolons, got " .. tostring(planned1))
+  -- Advance past 7 x 1.4s = 9.8s so all sequential merges complete (10 tier-0 -> 5 tier-1 -> 2 tier-2 + 1 tier-1)
+  env.advance(10.5)
+  assert(not st.merging, "Sequential merge phase must finish cleanly after 1.4s cadence completes")
   local greaterCount = 0
   for _, e in ipairs(st.eidolons) do
    if e.wcGreater then greaterCount = greaterCount + 1 end
   end
-  assert(greaterCount == 2 and #st.eidolons == 2,
-   "6 Eidolons merged pairwise sequentially must yield 2 Greater Eidolons (1 tier-2 + 1 tier-1), got total=" .. tostring(#st.eidolons) .. " greater=" .. tostring(greaterCount))
+  assert(greaterCount == 3 and #st.eidolons == 3,
+   "10 Eidolons merged pairwise sequentially must yield 3 Greater Eidolons (2 tier-2 + 1 tier-1), got total=" .. tostring(#st.eidolons) .. " greater=" .. tostring(greaterCount))
 
-  -- Tier-1 Greater Eidolons merge pairwise (2 -> 1) into maxMergeTier, and maxMergeTier MUST NOT merge further
+  -- Tier-1 Greater Eidolons require >=5 pairs (10 units) to merge into maxMergeTier, and maxMergeTier MUST NOT merge further
   st.eidolons = {}
   Enigma.spawnEidolon(mgr, st, makeVec(100, 0, 128), true, 1)
   Enigma.spawnEidolon(mgr, st, makeVec(160, 0, 128), true, 1)
+  assert(not Enigma.tryEidolonMerge(mgr, st), "2 tier-1 Greater Eidolons (<5 pairs) must NOT trigger merge")
+  for i = 3, 10 do
+   Enigma.spawnEidolon(mgr, st, makeVec(100 + i * 40, 0, 128), true, 1)
+  end
   local ok2, g2 = Enigma.tryEidolonMerge(mgr, st)
-  assert(ok2 and g2 == 1, "Expected 1 planned pair from 2 tier-1 Greater Eidolons")
-  env.advance(1.6)
-  assert(not st.merging and #st.eidolons == 1 and st.eidolons[1].wcMergeTier == Enigma.CFG.maxMergeTier,
-   "Re-merged Greater Eidolon must reach maxMergeTier=" .. tostring(Enigma.CFG.maxMergeTier))
+  assert(ok2 and g2 == 5, "Expected 5 planned pairs from 10 tier-1 Greater Eidolons")
+  env.advance(7.5)
+  assert(not st.merging and #st.eidolons == 5, "10 tier-1 Greater Eidolons must merge into 5 tier-2 Greater Eidolons")
+  for _, e in ipairs(st.eidolons) do
+   assert(e.wcMergeTier == Enigma.CFG.maxMergeTier, "Re-merged Greater Eidolon must reach maxMergeTier=" .. tostring(Enigma.CFG.maxMergeTier))
+  end
 
-  Enigma.spawnEidolon(mgr, st, makeVec(300, 0, 128), true, Enigma.CFG.maxMergeTier)
+  for i = 1, 5 do
+   Enigma.spawnEidolon(mgr, st, makeVec(300 + i * 40, 0, 128), true, Enigma.CFG.maxMergeTier)
+  end
   local ok3 = Enigma.tryEidolonMerge(mgr, st)
   assert(not ok3, "Tier-capped Greater Eidolons must NOT merge past maxMergeTier")
 
