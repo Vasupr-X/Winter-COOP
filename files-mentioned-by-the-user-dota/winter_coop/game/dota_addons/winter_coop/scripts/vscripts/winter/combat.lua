@@ -1,8 +1,8 @@
 local C={zones={},siphons={},alphaAuras={},packBuffed={},units={"wolf","alpha","vhoul","blood","ghost","wraith","prophet"}}
 -- Experimental encounter tuning
 local cfg={captainAt=14,riteRadius=600,riteDelay=2.9,riteDamage=120,riteSilence=3,
- radius=340,maxRadius=2000,step=160,growth=75,shrink=90,limit=2000,duration=9,emptyFade=3.0,
- spirits=4,maxSpirits=12,speed=1.6,
+ radius=340,maxRadius=3000,step=190,growth=100,shrink=90,limit=3000,duration=9,emptyFade=3.0,
+ spirits=4,maxSpirits=18,speed=1.6,
  hit=95,damage=65,silence=1.5,slow=-15,attackSlow=-30,period=12,
  siphonRange=480,siphonLeash=700,siphonDuration=5.0,siphonTick=0.25,siphonDps=40,siphonSlow=-15,siphonCd=10,
  aura=760,bonus=20,chance=25,weaken=-25,resist=-15,debuff=4}
@@ -169,7 +169,7 @@ local function zone(u,h,t)
   u:EmitSound("Hero_Muerta.Revenants")
  end
  local z={owner=u,pos=pos,r=radius,blood=blood,at=t,last=t,ends=blood and (t+cfg.riteDelay*1.5) or nil,
-  emptySince=nil,fx=fx,indicatorFx=indicatorFx,spirits={},hits={},slowedHeroes={},silencedHeroes={},cleaned=false}
+  emptySince=nil,shrinking=false,baseAngle=0,fx=fx,indicatorFx=indicatorFx,spirits={},hits={},slowedHeroes={},silencedHeroes={},cleaned=false}
  table.insert(C.zones,z)
  if C.onZoneChange then pcall(C.onZoneChange,"created",z) end
  print("[WC] cast "..u.wc)
@@ -354,10 +354,11 @@ function C.tick(team,t)
     end
     if inside then
      z.emptySince=nil
+     z.shrinking=false
      z.ends=nil
     elseif not z.emptySince then
      z.emptySince=t
-     z.ends=t+cfg.emptyFade
+     z.shrinking=false
     end
    end
   end
@@ -367,43 +368,61 @@ function C.tick(team,t)
   elseif not z.blood then
    local dt=math.max(0,t-z.last)
    local maxR=cfg.maxRadius or cfg.limit
-   local delta=inside and (cfg.growth*dt) or (-cfg.shrink*dt)
-   z.r=math.max(cfg.radius,math.min(maxR,z.r+delta))
-   z.last=t
-   if C.onZoneChange and (math.abs(z.r-(z.lastSyncR or 0))>=12 or z.r==maxR) then
-    z.lastSyncR=z.r
-    pcall(C.onZoneChange,"updated",z)
-   end
-   pm:SetParticleControl(z.fx,1,Vector(z.r,z.r,z.r))
-   if z.indicatorFx then pm:SetParticleControl(z.indicatorFx,1,Vector(z.r,z.r,z.r)) end
-   local n=math.min(cfg.maxSpirits,cfg.spirits+math.floor((z.r-cfg.radius)/cfg.step))
-   while #z.spirits>n do
-    local old=table.remove(z.spirits)
-    if not old.hidden then remove(old.fx) remove(old.trail) old.fx=nil old.trail=nil old.hidden=true end
-   end
-   for j=1,n do
-    local e=z.spirits[j]
-    local phase=(j-1)*math.pi*2/n
-    if not e then e={fx=effect("spirit",z.pos),trail=effect("trail",z.pos),phase=phase} z.spirits[j]=e end
-    e.phase=e.phase+(phase-e.phase)*.12
-    local prev=e.prev or GetGroundPosition(z.pos+Vector(math.cos(e.phase),math.sin(e.phase),0)*z.r,nil)
-    local rate=require("winter.roster").timeRate(prev,t)
-    e.delay=(e.delay or 0)+(t-(e.clock or t))*(1-rate) e.clock=t
-    local a=(t-z.at-e.delay)*cfg.speed+e.phase
-    local v=GetGroundPosition(z.pos+Vector(math.cos(a),math.sin(a),0)*z.r,nil)
-    local f=Vector(-math.sin(a),math.cos(a),0)
-    local target,source=require("winter.roster").redirect(e,prev,z.owner)
-    if target then divert(e,prev,target,source) end
-    e.prev=v
-    if e.spent and not e.hidden then
-     remove(e.fx) remove(e.trail) e.fx=nil e.trail=nil e.hidden=true
+   if inside then
+    z.r=math.min(maxR,z.r+cfg.growth*dt)
+   elseif z.emptySince then
+    local emptyFor=t-z.emptySince
+    if emptyFor>=cfg.emptyFade then
+     z.shrinking=true
+     local shrinkDt=math.min(dt,emptyFor-cfg.emptyFade)
+     z.r=z.r-cfg.shrink*shrinkDt
     end
-    if not e.spent then
-    pm:SetParticleControl(e.fx,0,v) pm:SetParticleControlForward(e.fx,0,f)
-    pm:SetParticleControl(e.trail,0,v)
-    if not target then for _,h in pairs(team) do
-     if valid(h) and (z.hits[h] or 0)<=t and (h:GetAbsOrigin()-v):Length2D()<cfg.hit then strike(z,h) z.hits[h]=t+1 end
-    end end end
+   end
+   z.last=t
+   if z.r<=0 then
+    clean(z)
+    table.remove(C.zones,i)
+   else
+    if C.onZoneChange and (math.abs(z.r-(z.lastSyncR or 0))>=12 or z.r==maxR) then
+     z.lastSyncR=z.r
+     pcall(C.onZoneChange,"updated",z)
+    end
+    pm:SetParticleControl(z.fx,1,Vector(z.r,z.r,z.r))
+    if z.indicatorFx then pm:SetParticleControl(z.indicatorFx,1,Vector(z.r,z.r,z.r)) end
+    local n=math.max(0,math.min(cfg.maxSpirits,cfg.spirits+math.floor((z.r-cfg.radius)/cfg.step)))
+    while #z.spirits>n do
+     local old=table.remove(z.spirits)
+     if not old.hidden then remove(old.fx) remove(old.trail) old.fx=nil old.trail=nil old.hidden=true end
+    end
+    local baseAngle=(t-z.at)*cfg.speed
+    z.baseAngle=baseAngle
+    for j=1,n do
+     local e=z.spirits[j]
+     local phase=(j-1)*(math.pi*2/n)
+     if not e then e={fx=effect("spirit",z.pos),trail=effect("trail",z.pos),phase=phase,angle=baseAngle+phase} z.spirits[j]=e end
+     e.phase=phase
+     local approxPos=GetGroundPosition(z.pos+Vector(math.cos(baseAngle+phase),math.sin(baseAngle+phase),0)*z.r,nil)
+     local prev=e.prev or approxPos
+     local rate=require("winter.roster").timeRate(prev,t)
+     e.delay=(e.delay or 0)+(t-(e.clock or t))*(1-rate) e.clock=t
+     local a=baseAngle-e.delay*cfg.speed+phase
+     e.angle=a
+     local v=GetGroundPosition(z.pos+Vector(math.cos(a),math.sin(a),0)*z.r,nil)
+     local f=Vector(-math.sin(a),math.cos(a),0)
+     local target,source=require("winter.roster").redirect(e,prev,z.owner)
+     if target then divert(e,prev,target,source) end
+     e.prev=v
+     if e.spent and not e.hidden then
+      remove(e.fx) remove(e.trail) e.fx=nil e.trail=nil e.hidden=true
+     end
+     if not e.spent then
+      pm:SetParticleControl(e.fx,0,v) pm:SetParticleControlForward(e.fx,0,f)
+      pm:SetParticleControl(e.trail,0,v)
+      if not target then for _,h in pairs(team) do
+       if valid(h) and (z.hits[h] or 0)<=t and (h:GetAbsOrigin()-v):Length2D()<cfg.hit then strike(z,h) z.hits[h]=t+1 end
+      end end
+     end
+    end
    end
   end
  end

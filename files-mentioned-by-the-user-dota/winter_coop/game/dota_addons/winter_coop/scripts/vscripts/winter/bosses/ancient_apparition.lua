@@ -1,9 +1,9 @@
 local Driver = require("winter.bosses.cast_driver")
 local ArenaCfg = require("winter.arena_cfg")
--- R6 §2.4.4 / Pkg5 §9 Boss: Ancient Apparition
+-- R6 §2.4.4 / Pkg5 §9 / Pkg6 §3 Boss: Ancient Apparition
 -- Segmented 6-hit Snowmen launched via snowball arc onto Ice Vortex (slows heroes, lingers 2s after death),
 -- non-homing 5-step Mini Ice Blasts (130->160->190->220->250->130, NO instant shatter kill) replacing auto-attacks,
--- and 20-stack Bone Chill -> Cold Feet freeze.
+-- 5.0s refreshable healing block, and +5 Bone Chill (8.0s [П], 20 stacks -> Cold Feet freeze).
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
 
@@ -36,9 +36,10 @@ AA.CFG = {
  miniBlastMaxRadius = 250, -- strict cap at 250 [У]
  miniBlastDamage = 240, -- [П]
  miniBlastDmgStep = 40, -- escalating damage per step 1..5 [П]
- noHealDuration = 6.0, -- [П] (strictly NO shatter kill!)
+ noHealDuration = 5.0, -- Pkg6 §3 [П] refreshed on repeat hit (strictly NO shatter kill!)
  boneChillStacksPerHit = 5, -- 4 hits -> 20 stacks [П]
  boneChillThreshold = 20, -- R6 §2.4.4: 20 stacks trigger Cold Feet
+ boneChillDuration = 8.0, -- Pkg6 §3 [П] provisional stack duration (refreshed on repeat hit)
  boneChillDpsPerStack = 3, -- Periodic DoT per stack (non-self-stacking) [П]
  coldFeetDuration = 4.0,
  coldFeetBreakDist = 740,
@@ -171,7 +172,7 @@ function AA.addBoneChill(boss, hero, stacks)
  if not isAlive(hero) then return 0, false end
  local mod = hero:FindModifierByName("modifier_wc_bone_chill")
   or hero:AddNewModifier(boss, nil, "modifier_wc_bone_chill", {
-   duration = 12.0,
+   duration = AA.CFG.boneChillDuration,
    dps_per_stack = AA.CFG.boneChillDpsPerStack,
   })
  if not mod then return 0, false end
@@ -187,6 +188,9 @@ function AA.addBoneChill(boss, hero, stacks)
  end
  mod:SetStackCount(nextStacks)
  mod:ForceRefresh()
+ if mod.SetDuration then
+  mod:SetDuration(AA.CFG.boneChillDuration, true)
+ end
  return nextStacks, false
 end
 
@@ -531,7 +535,8 @@ function AA.fireMiniIceBlast(mgr, st, targetUnit, opts)
     -- Strictly NO shatter instant-kill threshold per R6 §2.4.4!
     Driver.damage({ victim = h, attacker = st.boss, damage = damage, damage_type = DAMAGE_TYPE_MAGICAL })
     if h.AddNewModifier then
-     h:AddNewModifier(st.boss, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
+     local nh = h:AddNewModifier(st.boss, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
+     if nh and nh.SetDuration then nh:SetDuration(AA.CFG.noHealDuration, true) end
     end
     AA.addBoneChill(st.boss, h, AA.CFG.boneChillStacksPerHit)
    end
