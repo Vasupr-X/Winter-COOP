@@ -1,16 +1,162 @@
 <root>
-<styles><include src="file://{resources}/styles/custom_game/winter.css"/></styles>
-<scripts><include src="file://{resources}/scripts/custom_game/winter.js"/></scripts>
-<Panel class="Winter" hittest="false">
-<Panel id="Board" hittest="false"><Label id="Chapter"/><Label id="Title"/><Label id="Task"/><Label id="Team"/><Label id="Revive"/><Button id="Start"><Label text="Начать испытания"/></Button></Panel>
-<Panel id="Gifts" hittest="false">
-<Label id="GiftsTitle" text="СУВЕНИРЫ   /   ПРОВЕРКА"/>
-<Button id="Gift1"><Label id="Desc1"/></Button>
-<Button id="Gift2"><Label id="Desc2"/></Button>
-<Button id="Gift3"><Label id="Desc3"/></Button>
-<Button id="Gift4"><Label id="Desc4"/></Button>
-<Button id="Gift5"><Label id="Desc5"/></Button>
-<Label id="Status"/>
-</Panel></Panel></root>
+  <styles>
+    <include src="file://{resources}/styles/custom_game/winter.css"/>
+  </styles>
+  <scripts>
+    <include src="file://{resources}/scripts/custom_game/winter.js"/>
+  </scripts>
+  <Panel class="Winter" hittest="false">
+    <!-- Center Run Status Board (preserved) -->
+    <Panel id="Board" hittest="false">
+      <Label id="Chapter"/>
+      <Label id="Title"/>
+      <Label id="Task"/>
+      <Label id="Team"/>
+      <Label id="Revive"/>
+      <Button id="Start">
+        <Label text="Начать испытания"/>
+      </Button>
+    </Panel>
 
+    <!-- Right-side stacked rail (prevents overlap across HUD widgets) -->
+    <Panel id="RightRail" hittest="false">
+      <Panel id="HudBar" hittest="false">
+        <Button id="ShopToggle" class="HudBtn">
+          <Label id="ShopToggleLabel" text="Магазин"/>
+          <Label id="ShopGoldBadge" class="BadgeGold" text="0g"/>
+        </Button>
+        <Button id="SnowflakesToggle" class="HudBtn">
+          <Label id="SnowflakesToggleLabel" text="Снежинки и статы"/>
+          <Label id="SnowflakesBadge" class="BadgeIce" text="0"/>
+        </Button>
+      </Panel>
 
+      <Panel id="Toast" hittest="false">
+        <Label id="ToastText" text=""/>
+      </Panel>
+
+      <!-- Faceless Void G4 Loan Widget -->
+      <Panel id="VoidLoanPanel" class="SideCard" hittest="true">
+        <Panel class="SideCardHeader">
+          <Label class="SideCardTitle" text="КРЕДИТ ВРЕМЕНИ (G4)"/>
+          <Label id="VoidLoanScars" class="BadgeErr" text="Шрамы: 0"/>
+        </Panel>
+        <Label id="VoidLoanDebt" class="SideCardLine" text="Нет долга"/>
+        <Label id="VoidLoanMax" class="SideCardSub" text="Максимум: 0g"/>
+        <Label id="VoidLoanPenalty" class="SideCardSub" text="КД x100% · Скор. 100%"/>
+        <Button id="VoidLoanBtn" class="ActionBtn">
+          <Label id="VoidLoanBtnLabel" text="Взять кредит"/>
+        </Button>
+        <Label id="VoidLoanReason" class="SideCardHint" text=""/>
+      </Panel>
+
+      <!-- Common Gifts Strip -->
+      <Panel id="CommonGiftsBar" class="SideCard" hittest="true">
+        <Label class="SideCardTitle" text="ОБЩИЕ ДАРЫ"/>
+        <Panel id="CommonGiftsList" hittest="false"/>
+        <Panel id="CommonGiftsActions" hittest="false">
+          <Button id="ConsumeRuneBtn" class="ActionBtnSmall">
+            <Label id="ConsumeRuneLabel" text="Использовать руну"/>
+          </Button>
+          <Button id="HeritageUpgradeBtn" class="ActionBtnSmall">
+            <Label id="HeritageUpgradeLabel" text="Улучшить снежинку (Наследство)"/>
+          </Button>
+          <Label id="HeritageHint" class="SideCardHint" text=""/>
+        </Panel>
+      </Panel>
+
+      <!-- Personal Gifts Panel (preserved interactive in lobby/test, compact readout in game) -->
+      <Panel id="Gifts" hittest="false">
+        <Panel id="GiftsHeader" hittest="false">
+          <Label id="GiftsTitle" text="СУВЕНИРЫ   /   ПРОВЕРКА"/>
+          <Panel id="GiftsBadges" hittest="false"/>
+        </Panel>
+        <Button id="Gift1"><Label id="Desc1"/></Button>
+        <Button id="Gift2"><Label id="Desc2"/></Button>
+        <Button id="Gift3"><Label id="Desc3"/></Button>
+        <Button id="Gift4"><Label id="Desc4"/></Button>
+        <Button id="Gift5"><Label id="Desc5"/></Button>
+        <Label id="Status"/>
+      </Panel>
+    </Panel>
+
+    <!-- Bottom-center Hero Telemetry (above Dota HUD) -->
+    <Panel id="HeroTelemetry" hittest="false">
+      <Panel id="VitalManaBar" hittest="false">
+        <Panel id="VitalManaTrack" hittest="false">
+          <Panel id="VitalManaFill" hittest="false"/>
+        </Panel>
+        <Label id="VitalManaText" text=""/>
+      </Panel>
+      <Panel id="AbilityMetrics" hittest="false">
+        <Label id="AbilityStatusText" text=""/>
+        <Panel id="AbilityMetricsList" hittest="false"/>
+      </Panel>
+    </Panel>
+
+    <!-- Full Shop Modal Panel -->
+    <Panel id="ShopPanel" class="ModalPanel" hittest="true">
+      <Panel class="ModalHeader">
+        <Panel class="ModalHeaderLeft">
+          <Label class="ModalTitle" text="ЛАВКА ЗИМНИХ ИСПЫТАНИЙ"/>
+          <Label id="ShopAct" class="MetaPill" text="Акт 1"/>
+          <Label id="ShopGold" class="MetaPillGold" text="0g"/>
+          <Label id="ShopHearts" class="MetaPillHeart" text="Сердца: 3 / 5"/>
+          <Label id="ShopDiscount" class="MetaPillDisc" text=""/>
+        </Panel>
+        <Button id="ShopClose" class="CloseBtn">
+          <Label text="Закрыть"/>
+        </Button>
+      </Panel>
+
+      <Label id="ShopFeedback" class="ModalFeedback" text=""/>
+
+      <Label class="SectionTitle" text="КОМПОНЕНТЫ"/>
+      <Panel id="ShopColumns"/>
+
+      <Panel class="SpecialsHeaderRow">
+        <Label class="SectionTitle" text="ОСОБЫЕ ПРЕДЛОЖЕНИЯ"/>
+        <Panel id="ShopTargetBar">
+          <Label id="ShopTargetLabel" class="TargetInfo" text="Цель: не выбрана"/>
+          <Button id="ShopTargetCycleBtn" class="MiniBtn">
+            <Label text="Сменить предмет"/>
+          </Button>
+        </Panel>
+      </Panel>
+      <Panel id="ShopSpecials"/>
+
+      <Panel id="ShopFooter">
+        <Button id="BuyHeartBtn" class="FooterHeartBtn">
+          <Label id="BuyHeartLabel" text="Сердце +1 (800g)"/>
+        </Button>
+        <Button id="RerollBtn" class="FooterRerollBtn">
+          <Label id="RerollLabel" text="Обновить (100g)"/>
+        </Button>
+      </Panel>
+    </Panel>
+
+    <!-- Snowflakes & Stats Drawer Modal -->
+    <Panel id="SnowflakesPanel" class="ModalPanel" hittest="true">
+      <Panel class="ModalHeader">
+        <Panel class="ModalHeaderLeft">
+          <Label class="ModalTitle" text="СНЕЖИНКИ И ХАРАКТЕРИСТИКИ"/>
+          <Label id="SfCountBadge" class="MetaPillIce" text="Снежинок: 0"/>
+          <Label id="SfAmpBadge" class="MetaPillGold" text="Усиление: +0%"/>
+        </Panel>
+        <Button id="SnowflakesClose" class="CloseBtn">
+          <Label text="Закрыть"/>
+        </Button>
+      </Panel>
+
+      <Label id="SfFeedback" class="ModalFeedback" text=""/>
+
+      <Panel id="SfSummary"/>
+
+      <Label class="SectionTitle" text="ПРЕДМЕТЫ И ЯЧЕЙКИ (НАЖМИТЕ ДЛЯ ВЫБОРА ЦЕЛИ)"/>
+      <Panel id="SfItemsList"/>
+
+      <Label class="SectionTitle" text="НЕУСТАНОВЛЕННЫЙ ТАЙНИК"/>
+      <Panel id="SfStashList"/>
+    </Panel>
+  </Panel>
+</root>
