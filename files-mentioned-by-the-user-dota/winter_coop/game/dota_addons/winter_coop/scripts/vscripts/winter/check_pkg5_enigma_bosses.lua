@@ -1104,6 +1104,10 @@ local function runTests()
   env.resetFx()
   mgr:start("boss_mirror_copies", 1, env.now)
   local st = assert(mgr.active.mirrorState)
+  assert(#st.copies == 0 and #st.pendingSpawns == 1, "Mirror Copy must wait for 1.0s anticipation lead-in")
+  assert(env.countFx("teleport_start.vpcf") == 1, "Mirror Copy must spawn teleport_start.vpcf lead-in FX")
+  env.advance(Mirror.CFG.spawnLeadInSec + 0.1)
+  mgr:update(env.now)
   local copy = st.copies[1].entity
   local ringR = ArenaCfg.active().bossSpawns.mirrorRingRadius
   assertNear(copy:GetAbsOrigin():Length2D(), ringR, 0.5, "Mirror Copy must spawn at ArenaCfg.mirrorRingRadius")
