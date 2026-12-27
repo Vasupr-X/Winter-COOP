@@ -453,26 +453,86 @@ local function runInner()
   assert(okNullOgre == false and errNullOgre == "invalid_hero" and not NPCs.state.ogreTester[0].swapped,
    "Ogre swap must reject nulled hero handle without burning swap")
 
-  -- Master gold_deduct_failed rollback must restore item.sockets intact
+  -- Master post-mutation rollback (SpendGold returns false -> must restore item.sockets, inv entry, AND remove added stash entries)
   local failGoldHero = makeOwnedHero({ ownerId = 0, gold = 5000 })
-  failGoldHero.SpendGold = nil
+  failGoldHero.SpendGold = function() return false end
   failGoldHero.ModifyGold = nil
   local beforeFailSockCount = #mItem.sockets
-  local okFailGold, errFailGold = NPCs.useMasterService(0, "extract", { itemUid = mItem.uid, socketIdx = 1, hero = failGoldHero })
-  assert(okFailGold == false and errFailGold == "gold_deduct_failed" and #mItem.sockets == beforeFailSockCount,
-   "Master gold_deduct_failed must reject and leave item.sockets intact")
+  local beforeFailStashCount = #(Snowflakes.playerStash[0] or {})
+  local okFailExt, errFailExt = NPCs.useMasterService(0, "extract", { itemUid = mItem.uid, socketIdx = 1, hero = failGoldHero })
+  assert(okFailExt == false and errFailExt == "gold_deduct_failed"
+   and #mItem.sockets == beforeFailSockCount and #(Snowflakes.playerStash[0] or {}) == beforeFailStashCount
+   and not (NPCs.state.masterUsed[0] and NPCs.state.masterUsed[0].extract),
+   "Master extract post-mutation rollback must restore sockets, clean stash, and not mark service used")
+  local okFailDest, errFailDest = NPCs.useMasterService(0, "destroy", { itemUid = mItem.uid, hero = failGoldHero })
+  assert(okFailDest == false and errFailDest == "gold_deduct_failed"
+   and Snowflakes.playerItems[0][mItem.uid] == mItem and #mItem.sockets == beforeFailSockCount
+   and #(Snowflakes.playerStash[0] or {}) == beforeFailStashCount
+   and not (NPCs.state.masterUsed[0] and NPCs.state.masterUsed[0].destroy),
+   "Master destroy post-mutation rollback must restore item, sockets, and stash")
 
-  -- Oracle wheel_of_fortune immediate-apply must preserve shop.lastHeroCtx (personalGifts/commonGifts)
+  -- Oracle wheel_of_fortune immediate-apply must pass preserved personalGifts/commonGifts + heroEntity into Economy.unlockExtraSpecialSlots
   Economy.reset()
   local wofHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_sven", gold = 2000 })
-  local wofShop = Economy.generateShop(0, 2, { hero = "sven", heroEntity = wofHero, personalGifts = { [1] = true }, commonGifts = { lucky = true } }, {}, RNG.newStream(777, "eco"))
+  Economy.generateShop(0, 2, { hero = "sven", heroEntity = wofHero, personalGifts = { [1] = true }, commonGifts = { lucky = true } }, {}, RNG.newStream(777, "eco"))
   NPCs.oraclePredict(0, 3)
   NPCs.oracleResolve(0, 3)
-  local okWof, resWof = NPCs.applyOracleCard(0, wofHero, { id = "wheel_of_fortune", freeRerolls = 2 }, nil, nil, { deferToNextShop = false })
-  assert(okWof == true and resWof and resWof.shopUpdated == true, "wheel_of_fortune immediate-apply must update open shop")
-  assert(wofShop.lastHeroCtx and wofShop.lastHeroCtx.personalGifts and wofShop.lastHeroCtx.personalGifts[1] == true
-   and wofShop.lastHeroCtx.commonGifts and wofShop.lastHeroCtx.commonGifts.lucky == true,
-   "wheel_of_fortune must preserve shop.lastHeroCtx.personalGifts and commonGifts")
+  local capturedWofCtx = nil
+  local origUnlock = Economy.unlockExtraSpecialSlots
+  Economy.unlockExtraSpecialSlots = function(pid, ctx, rng)
+   capturedWofCtx = ctx
+   return origUnlock(pid, ctx, rng)
+  end
+  local okWofCall, okWof, resWof = pcall(NPCs.applyOracleCard, 0, wofHero, { id = "wheel_of_fortune", freeRerolls = 2 }, nil, nil, { deferToNextShop = false })
+  Economy.unlockExtraSpecialSlots = origUnlock
+  assert(okWofCall and okWof == true and resWof and resWof.shopUpdated == true, "wheel_of_fortune immediate-apply must update open shop")
+  assert(capturedWofCtx ~= nil and capturedWofCtx.hero == "sven" and capturedWofCtx.heroEntity == wofHero
+   and capturedWofCtx.personalGifts and capturedWofCtx.personalGifts[1] == true
+   and capturedWofCtx.commonGifts and capturedWofCtx.commonGifts.lucky == true,
+   "wheel_of_fortune must forward preserved lastHeroCtx.personalGifts/commonGifts and heroEntity into unlockExtraSpecialSlots")
+
+  -- Regression guard for gifts.lua Silencer C3 snowflakes (silencer_2/3/12 must call R.X.timer, never undefined global timer)
+  Snowflakes.reset()
+  Snowflakes.registerItem(0, "item_mystic_staff", Snowflakes.createInstance("sf_silencer_2", "common"))
+  Snowflakes.registerItem(0, "item_mystic_staff", Snowflakes.createInstance("sf_silencer_3", "common"))
+  Snowflakes.registerItem(0, "item_mystic_staff", Snowflakes.createInstance("sf_silencer_12", "common"))
+  local Gifts = require("winter.gifts")
+  local Roster = require("winter.roster")
+  local origRXTimer = Roster.X.timer
+  local silTimerCount = 0
+  Roster.X.timer = function(u, delay, fn)
+   silTimerCount = silTimerCount + 1
+   return nil
+  end
+  local silHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_silencer", gold = 1000 })
+  silHero.GetAbsOrigin = function() return Vector(0, 0, 0) end
+  silHero.GetTeamNumber = function() return DOTA_TEAM_GOODGUYS end
+  silHero.FindAbilityByName = function() return nil end
+  local silMod = setmetatable({ h = silHero, kind = "silencer", on = { 0, 0, 0, 0 }, buff = {}, temp = {} }, { __index = modifier_winter_gifts })
+  local okCurse, errCurse = pcall(function()
+   silMod:OnAbilityExecuted({
+    unit = silHero,
+    ability = {
+     IsItem = function() return false end,
+     GetAbilityName = function() return "silencer_curse_of_the_silent" end,
+     GetCursorPosition = function() return Vector(100, 0, 0) end,
+     GetSpecialValueFor = function(_, k) if k == "radius" then return 425 elseif k == "duration" then return 6 end return 0 end,
+     GetLevel = function() return 4 end,
+    },
+   })
+   silMod:OnAbilityExecuted({
+    unit = silHero,
+    ability = {
+     IsItem = function() return false end,
+     GetAbilityName = function() return "silencer_global_silence" end,
+     GetSpecialValueFor = function(_, k) if k == "tooltip_duration" then return 5 end return 0 end,
+     GetLevel = function() return 3 end,
+    },
+   })
+  end)
+  Roster.X.timer = origRXTimer
+  assert(okCurse, "Silencer OnAbilityExecuted with silencer_2/3/12 must not crash: " .. tostring(errCurse))
+  assert(silTimerCount >= 2, "Silencer Arcane Curse & Global Silence snowflakes must schedule via R.X.timer (got " .. tostring(silTimerCount) .. ")")
 
   -- ----------------------------------------------------------------------
   -- (g) UISync & Economy stashed Scepter/Shard parity (slots 0..14)

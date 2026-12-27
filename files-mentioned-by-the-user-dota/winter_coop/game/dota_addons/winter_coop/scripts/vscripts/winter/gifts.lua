@@ -301,18 +301,18 @@ function M:OnAbilityExecuted(e)
   if self:has(S,1) then for _,v in ipairs(near(h,q,curseR,true)) do self.buff[v]=now()+curseDur end end
   if radBonus>0 or durBonus>0 then
    local srcAb=a
-   timer(h,0.03,function()
+   R.X.timer(h,0.03,function()
     if not live(h) then return end
     for _,v in ipairs(near(h,q,curseR)) do
      if enemy(v) and not (v.IsMagicImmune and v:IsMagicImmune()) then
       local mod=v.FindModifierByName and v:FindModifierByName("modifier_silencer_curse_of_the_silent")
       if mod then
-       if durBonus>0 and mod.GetRemainingTime and mod.SetDuration then
+       if durBonus>0 and (not mod.GetCaster or mod:GetCaster()==h) and mod.GetRemainingTime and mod.SetDuration then
         local rem=mod:GetRemainingTime() or 0
         if rem>0 then mod:SetDuration(math.max(0.1,rem+durBonus),true) end
        end
       elseif radBonus>0 and (v:GetAbsOrigin()-q):Length2D()>baseCurseR and v.AddNewModifier then
-       v:AddNewModifier(h,srcAb,"modifier_silencer_curse_of_the_silent",{duration=curseDur})
+       v:AddNewModifier(h,R.X.valid(srcAb) and srcAb or nil,"modifier_silencer_curse_of_the_silent",{duration=curseDur})
       end
      end
     end
@@ -336,11 +336,11 @@ function M:OnAbilityExecuted(e)
   self.global=now()+dur
   self.globalMoveDist=0 self.globalExtUsed=0 self.globalLastPos=h:GetAbsOrigin()
   if gsBonus>0 then
-   timer(h,0.03,function()
+   R.X.timer(h,0.03,function()
     if not live(h) then return end
     R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
      local mod=v.FindModifierByName and v:FindModifierByName("modifier_silencer_global_silence")
-     if mod and mod.GetRemainingTime and mod.SetDuration then
+     if mod and (not mod.GetCaster or mod:GetCaster()==h) and mod.GetRemainingTime and mod.SetDuration then
       local rem=mod:GetRemainingTime() or 0
       if rem>0 then mod:SetDuration(math.max(0.1,rem+gsBonus),true) end
      end
@@ -419,8 +419,11 @@ function M:OnIntervalThink()
    local curseAb=skill(h,"silencer_curse_of_the_silent") or skill(h,"silencer_arcane_curse")
    local noProcFlags=(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0)
    R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
-    if live(v) and not (v.IsMagicImmune and v:IsMagicImmune()) and v.HasModifier and v:HasModifier("modifier_silencer_curse_of_the_silent") then
-     pcall(ApplyDamage,{victim=v,attacker=h,ability=curseAb,damage=curseDpsBonus*0.2,damage_type=DAMAGE_TYPE_MAGICAL,damage_flags=noProcFlags})
+    if live(v) and not (v.IsMagicImmune and v:IsMagicImmune()) and v.FindModifierByName then
+     local cMod=v:FindModifierByName("modifier_silencer_curse_of_the_silent")
+     if cMod and (not cMod.GetCaster or cMod:GetCaster()==h) then
+      pcall(ApplyDamage,{victim=v,attacker=h,ability=curseAb,damage=curseDpsBonus*0.2,damage_type=DAMAGE_TYPE_MAGICAL,damage_flags=noProcFlags})
+     end
     end
    end)
   end

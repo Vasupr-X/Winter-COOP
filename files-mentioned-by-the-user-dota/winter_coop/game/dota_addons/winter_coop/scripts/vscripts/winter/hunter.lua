@@ -196,6 +196,7 @@ function B.cleanup(m)
  m.marks={}
  m.jinPending=nil
  m.strike=nil
+ m.nativeWalkBreak=nil
  m.shadow=0
  m.shadowAt=nil
  m.bhWheelOpen=false
@@ -427,6 +428,7 @@ function B.tick(m)
   if #m.cheeses==0 then m.cheeses=nil end
  end
  if m.strike and X.now()-m.strike.at>2 then m.strike=nil end
+ if m.nativeWalkBreak and X.now()-m.nativeWalkBreak.at>2 then m.nativeWalkBreak=nil end
  if not B.walk(m) then m.shadow=0 m.shadowAt=nil return end
  for _,u in ipairs(X.all(h,h:GetAbsOrigin(),C.pocketRange)) do if u.winterFoe then
   m.shadowAt=m.shadowAt or X.now()+1
