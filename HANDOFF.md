@@ -1,23 +1,63 @@
-# Winter Coop — Актуальная точка передачи (`dev/r7-trunk` & `dev/r7-pkg8`)
+# Winter Coop — Актуальная точка передачи (`dev/r7-pkg8-l3fixes`, `dev/r7-pkg8`, `dev/r7-trunk`)
 
 ## Статус веток (27.12.2026)
 
-- **`dev/r7-trunk` (ЗАМОРОЖЕНА для локальной установки Package 7 Codex):**
-  - HEAD: `05a049a496121e74591aab890a3c8f8877753c14` (проверенный игровой коммит `eb875addf3b19d4045dbab855a7c749b50fcaaa1`, `reviewed_tree_sha = e086b5beb2bc5b59b4d12027bc0a4f92a60fd16b`).
-  - Request: [handoff/requests/r7-pkg7-final.json](handoff/requests/r7-pkg7-final.json) | Review: [handoff/reviews/r7-pkg7-final.json](handoff/reviews/r7-pkg7-final.json) (`APPROVE_FOR_PLAYTEST`, `SAME_FAMILY_FALLBACK`).
-- **`dev/r7-pkg8` (АКТИВНАЯ ВЕТКА АВТОНОМНОЙ РАЗРАБОТКИ — Batches 1–3 завершены и одобрены):**
-  - Проверенный игровой коммит: **`0a6841d397ed70c8364f7a9985c43662fb344f3d`** (все 3 партии прошли по 2 независимых Red-Team ревью -> `APPROVE` с `0 CRITICAL, 0 MAJOR`).
-  - **4-уровневая верификация `dev/r7-pkg8` (`0a6841d`):**
-    - `L1_STATIC`: **PASS** (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`; `L1_MODIFIER_API_CONTRACT`: `206` Lua / `133` модификаторов / `260` записей).
-    - `L2_MOCK_LUA`: **PASS** (`0 FAIL, 1 WARN [pre-existing 7 legacy wrappers], 90 PASS`, `33/33` Client-VM, `236` действий `WinterTestTools`).
-    - Standalone-наборы: `check_mirror_copies_polish` **16/16**, `check_hall_dressing` **8/8**, `check_ogre_polish` **9/9**, `check_jakiro_razor_polish` **10/10** (`0 FAIL`).
-    - `L3_ENGINE_TECH`: **PENDING** (ожидает следующего пакета Codex после установки и приёмки Package 7).
+- **`dev/r7-pkg8-l3fixes` (АКТИВНАЯ ВЕТКА ИСПРАВЛЕНИЙ L3 `tech/pkg7-local-05a049a` ПОВЕРХ PACKAGE 8):**
+  - Проверенный игровой коммит: **`41a155d24052ef49d85e0f558c73b15854f6f8a3`** (`reviewed_tree_sha = b8f8d359cdc8cf8cb6b075d6640fb1871dcc57f1`).
+  - Независимое Red-Team ревью (`wc-reviewer`, 2 потока, Round 2, `SAME_FAMILY_FALLBACK`): оба потока выдали **`APPROVE`** (`0 CRITICAL, 0 MAJOR`; все 7 `MAJOR` из Round 1 исправлены и перепроверены на диске).
+  - **4-уровневая верификация `dev/r7-pkg8-l3fixes` (`41a155d`):**
+    - `VMAP Geometry` (`inner_5280`): **PASS** (`et_tiles=121` `480×480`, `env_cubemap=0`, `mod_radiant_snow_default_001=47`, `413` элементов, `lighting=A`).
+    - `L1_STATIC`: **PASS** (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`; `L1_MODIFIER_API_CONTRACT`: `207` Lua / `137` модификаторов / `266` записей).
+    - `L2_MOCK_LUA`: **PASS** (`0 FAIL, 1 WARN [pre-existing 7 legacy wrappers], 93 PASS`, `34/34` Client-VM, `L2_CLIENT_VM_ABILITY_PROXIES`: `52` класса `wc_*`, `L2_PANORAMA_JS_HYGIENE`: PASS, `L2_JUGGERNAUT_SF9_COUNTER_HEAL`: PASS).
+    - `tools/test_installer.ps1`: **42 PASS, 0 FAIL** (включая `proto_l3a_court_specular_vtex_contract_and_hash_rotation` и `proto_l3a_rerl_dependency_check_pass_and_fail_fast` с кавычечными заголовками `--- Data for block "RERL" ---` и изоляцией неизвестных блоков).
+    - Standalone-наборы: `check_mirror_copies_polish` **16/16**, `check_hall_dressing` **8/8**, `check_ogre_polish` **9/9**, `check_jakiro_razor_polish` **10/10**, `node --check winter.js` **exit 0**.
+    - `L3_ENGINE_TECH`: **PENDING** (требуется локальная компиляция `winter_coliseum.vmap` / `court.vmat` / `winter.js` и живая техническая проверка Codex в Source 2 — см. список ниже).
     - `L4_AUTHOR_PLAYTEST`: **PENDING** (исключительно ручная игровая приёмка владельца).
+- **`dev/r7-pkg8` (предыдущая база Batches 1–3, не изменялась):** `79905fe989192f646070952d8fe832abf7e65a1f` (reviewed `0a6841d397ed70c8364f7a9985c43662fb344f3d`).
+- **`dev/r7-trunk` (ЗАМОРОЖЕНА — установленный Package 7):** `05a049a496121e74591aab890a3c8f8877753c14` (reviewed `eb875addf3b19d4045dbab855a7c749b50fcaaa1`).
 - **`main`:** не изменялась (`f38d2b796445f9e38dc33f10aef3b407de8aa69d`).
 
 ---
 
-## Что завершено на `dev/r7-pkg8` (Package 8, Batches 1–3 поверх `05a049a`)
+## Что завершено на `dev/r7-pkg8-l3fixes` (поверх `79905fe`, `41a155d`)
+
+### 1. Исправления воспроизведённых дефектов Source 2 (`tech/pkg7-local-05a049a` / `0569c6a`)
+- **Трек A — Карта, specular-текстура пола, RERL-контроль, navmesh и cubemaps (`2fd2db1` + Red-Team фиксы):**
+  - [tools/local_build_contract.ps1](tools/local_build_contract.ps1) & [tools/build_local_artifacts.ps1](tools/build_local_artifacts.ps1): добавлено правило `wc_frost_court_specular_vtex` (`court_vmat_g_tspecular_<8hex>.vtex_c`) с проверкой `F_SPECULAR "1"`, ротацией устаревших хешей и обязательной структурной RERL-проверкой `resourceinfo.exe -all` для `court.vmat_c` и `winter_coliseum.vmat_c` **до** копирования артефактов (fail-closed при отсутствии `resourceinfo.exe` на реальной сборке; поддержка как `--- vmat block RERL ---`, так и кавычечных `--- Data for block "RERL" ---` со сбросом на неизвестных блоках).
+  - [map-generator/build.cjs](files-mentioned-by-the-user-dota/winter_coop/map-generator/build.cjs): универсальная навигационная подложка `snowBacking` (`mod_radiant_snow_default_001`) под всеми проходимыми плитами/внешним кольцом/комнатами (`47` подложек, визуальный Layer-0 PBR и стены `skipBack=true` сохранены); удалены 5 незапечённых `env_cubemap`; пересобран [winter_coliseum.vmap](files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/maps/winter_coliseum.vmap) (`413` элементов, `inner_5280`, `lighting=A`).
+  - Разбор остальных `ERROR_FILEOPEN` в `engine.txt`: базовые движковые (`particle_ring_blurry_generic_projected`, `miniboss_damage_reflect_explosion`, `fog/water_flow_map`) vs `"ConsideredHero" "1"` у боссов (`npc_winter_{treant,elder_titan}_boss_png.vtex_c`).
+- **Трек B — Lich Client-VM, `attach_attack1`, диагностика `wardrobe.lua` и Panorama HUD (`73607c2` + Red-Team фиксы):**
+  - [winter/second_lich.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/second_lich.lua): корневое исправление всех 20 ошибок Client-VM (`C_DOTABaseAbility` без `GetManaCost`/`GetCastRange`/`GetCooldown` — явные проверки `type(...) == "function"`, `BaseClass` и KV-дефолты `180/300/420`, `750`, `100/80/60`, `7`); захват `launchLoc = origin + Vector(0,0,110)` до свопа `modifier_wc_orbit` в `tiny_empty.vmdl` и запуск Chain Frost через `vSourceLoc` без конфликтующего `Source`/`iSourceAttachment` (`check_void_lich_r7.lua` обновлён).
+  - [winter/wardrobe.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/wardrobe.lua): подтверждено, что `dark_carnival_lich_weapon.vmdl` (`hose_*` кости в `engine.txt:47-50`) приходит из Steam-лодаута игрока за 5с до старта VScript; добавлено одноразовое логирование `WARDROBE_SPAWN` (`req=dota_item_wearable`, `actual`, `fallback`, `model`) для диагностики портретов Mirror Copies.
+  - [panorama/scripts/custom_game/winter.js](files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/panorama/scripts/custom_game/winter.js): строгая привязка `applyLichHealthManaStyle`/`applyLichAbilityCosts` к `Players.GetLocalPlayerPortraitUnit() === localHeroIdx` (убрано загрязнение портретов Bloodseeker Captain / Mirror Copy); устранена чёрная полоса `#health_mana` (убран `gradient(...)` в JS `style.backgroundColor` и непрозрачный `#06101e` поверх `#HealthLabel`, корректное сворачивание `#BarSpacer`/`#ManaContainer`); убраны сырые debug-плашки `vitalHp`/`costPct`; исправлен `Players.GetPlayerHeroEntity(` -> `GetPlayerHeroEntityIndex(`; добавлены гарды `#RerollBtn`/`canTransact`/`hasFavor` и актуальная карточка `FALLBACK_CARDS.wisp` G3 `70/15/15`.
+- **Трек C — Магазин и паритет цен/переролла (`ba0fc56` + Red-Team фиксы):**
+  - [addon_game_mode.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/addon_game_mode.lua), [winter/ui_sync.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/ui_sync.lua), [winter/economy.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/economy.lua), [winter/gifts.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/gifts.lua): автоинициализация магазина за `0g` в `test`-режиме (`universalShop=true`, режим `game` не затронут); исправлено отображение `rerollCost` (`100/250/400` по `Economy.computeRerollCost` вместо `0`), разделены `hasFavor` и `freeRerollsLeft`, добавлены `initialized`/`canTransact`; строго разделены владение для антидубликата магазина (`0..14` в `economy.lua`/`buildHeroCtx`) и **активный** статус Scepter (`0..5` + бафф) / Shard (только бафф) в HUD (`Gifts.hudData`/`Gifts.sync`/`UISync.syncPlayerHud`).
+
+### 2. Системное закрытие слепых зон, поведенческие исправления ИИ и +18 снежинок R1
+- **Wave 2A — Двойники Client-VM, проектайлы/привязки и постоянные L2-проверки (`e2b3b3e` + Red-Team фиксы):**
+  - Закрыты все двойники Client-VM `C_DOTABaseAbility` в `roster.lua`, `bane.lua`, `hunter.lua`, `pack.lua`, `pack_tech.lua`, `swordsman.lua`, `support.lua`, `earth_spirit.lua`, `mages.lua`; убран дублирующий `vSourceLoc` при `Source=v` в `mages.lua`; исправлен `razor.lua` (`createGenLinkFx` выбирает `PATTACH_POINT_FOLLOW` vs `PATTACH_CUSTOMORIGIN` до `CreateParticle`).
+  - В [tools/smoke_mock_dota.lua](tools/smoke_mock_dota.lua) добавлены постоянные проверки `L2_CLIENT_VM_ABILITY_PROXIES` (`52` класса `wc_*` под усечённым Client-VM прокси) и `L2_PANORAMA_JS_HYGIENE`.
+- **Wave 2B — Поведенческие исправления ИИ (`ddf5d52` + Red-Team фиксы):**
+  - `director.lua` + `encounters/manager.lua` + `arena.lua` + `combat.lua`: устранена двойная стартовая волна в столкновениях #3–#9, запрет `reinforce` в `DRAIN`, подавление дубля `SPAWN_CAPTAIN` при `captainSchedule` + ретрай планового капитана при временном капе (`captainRetryAt`), проброс `category`/`role`/`captain` (`troll_net`/`wildwing_ripper` -> `caster`, капитаны #3–#9 -> `captain` с защитой `C.order` только для `blood`/`prophet`), `bossAI:reset()`.
+  - `world_state.lua` + `boss_ai.lua` + `addon_game_mode.lua`: соло-герой больше не считается сгруппированным (`nearestAllyDistance = nil`), `Observer.doorPositions` обновляется сразу после `A.init()`.
+  - `horde_ai.lua`: гистерезис кайта с учётом дальности атаки, `supportOrbitDist = 220` под Voodoo Restoration, игнорирование союзных зон в `findNearestHazardEscape`.
+  - `mirror_copies.lua` + `second.lua`: реальная телеметрия `PlayerProfiler` из `SetExecuteOrderFilter` (`pcall`), fallback `preferredRange` от дальности атаки (ближники не кайтят `<330u`, дальники не блинкаются в мили), маппинг всех подменённых `wc_*` (включая 7 способностей `pack.lua`) на нативные + исключение `wc_jump`, исправлен self-trigger `allyUnderFire`, гейтинг `peel_ally`, задержка `Wardrobe.clear` на `2.5s`.
+  - `pudge_junior_ai.lua` + `companions.lua`: союзники не считаются `blockedByEnemy`, исключение отца в дуэлях Акта II, навигационный обход дверных проёмов, привязка `fatherAltHook` к `fatherAssistWindow`, плавный угол старта орбит скуки.
+- **Wave 2C — +18 персональных снежинок R1 (`206/253`, ZERO изменений дизайна BH/Void) (`9c1c11f` + Red-Team фиксы):**
+  - Подключены `juggernaut_9`, `pudge_11`, `primal_beast_1/2/4/5`, `sven_10/11/12/13/14/16`, `lycan_1/2`, `drow_ranger_2`, `puck_4`, `lich_5`, `chen_12` + фикс `pudge_10` для `pudge_flesh_heap`, новые Client-VM модификаторы в [winter/modifier_wc_sf_bonuses.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/modifier_wc_sf_bonuses.lua) (зарегистрированы в [winter/link_modifiers.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/link_modifiers.lua)).
+  - Полный технический разбор оставшихся 43 L3-зависимых ключей (без BH/Void) и компактный L3-зонд для Codex: [docs/REMAINING_SNOWFLAKES_R7_AUDIT.md](docs/REMAINING_SNOWFLAKES_R7_AUDIT.md).
+
+---
+
+## Что требуется проверить на живом Source 2 (`L3_ENGINE_TECH` — Codex)
+1. Реальная компиляция `winter_coliseum.vmap`, `court.vmat`, `winter_coliseum.vmat`, `winter.js` + подтверждение реального вывода `resourceinfo.exe -all` (RERL-проверка и присутствие `court_vmat_g_tspecular_<8hex>.vtex_c` + отсутствие цианового блика DX11).
+2. Проверка `hall.lua:524` GridNav (`12/12 path=true` по внешнему кольцу/комнатам после универсального `snowBacking`) и отсутствие 5 ошибок `env_cubemap` в `engine.txt`.
+3. Проверка `engine.txt`: `0` ошибок `GetManaCost`/`GetCastRange`/`GetCooldown` на Client VM, `0` ошибок `Missing Attachment attach_attack1` на `tiny_empty.vmdl`, визуал запуска `wc_orbit` с `vSourceLoc` и рендер `#health_mana` / переключение портретов (Bloodseeker Captain, Mirror Copy, Treant, смерть/удаление).
+4. Проверка лога `WARDROBE_SPAWN` на Mirror Copies (`dota_item_wearable` vs `prop_dynamic`), `razor.lua` `radiant_tower001.vmdl` (`attach_hitloc` / `fallbackZ=150`), магазина (`universalShop` автоинициализация + `rerollCost = 100g`), и `L3_UNVERIFIED` фильтров снежинок (`lich_frost_shield` `interval`, `chen_hand_of_god` `hot_duration`, `sven_warcry`/`sven_gods_strength`/`primal_beast_onslaught` в `SetModifierGainedFilter`, `npc_spawned` волков Lycan).
+
+---
+
+## Предыдущая сводка `dev/r7-pkg8` (Package 8, Batches 1–3 поверх `05a049a`)
 
 1. **Персональные снежинки `C3`: покрытие доведено с `46/253` до `188/253` (~74.3% всех активных снежинок 18 героев, `0` запрещённых `R7_EXCLUDED`):**
    - **100% покрытие:** Bounty Hunter (`11/11`), Silencer (`14/14`), Batrider (`16/16`).
