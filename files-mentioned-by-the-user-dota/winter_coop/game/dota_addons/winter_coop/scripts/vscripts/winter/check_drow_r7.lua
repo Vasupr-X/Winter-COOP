@@ -333,83 +333,10 @@ local function run()
   X.fx.flashJ = "particles/units/heroes/hero_juggernaut/juggernaut_crit_tgt.vpcf"
   local D = require("winter.second_drow")
 
-  -- (a) Channel interrupt stops G3 slide immediately & cleans up trail particles/state.
-  local heroA = makeHero(makeVec(0, 0, 0), makeVec(1, 0, 0))
-  local mA = { h = heroA, on = { 0, 0, 1, 0 }, marks = {} }
-  local createdBeforeA = #particles.created
-  D.startSlideMultishot(mA, makeAbility(makeVec(500, 0, 0)))
-  assert(mA.slideState and mA.slideState.active, "slideState must start active")
-  advanceTime(0.30, 0.03)
-  assert(heroA.pos.x < -100, "hero must slide backwards opposite facing (+X -> -X)")
-  local spawnedA = #particles.created - createdBeforeA
-  assert(spawnedA >= 2, "periodic ground trail bursts must spawn during slide")
-  local posAtInterrupt = heroA.pos.x
-  heroA.channeling = false
-  advanceTime(0.03, 0.03)
-  assert(mA.slideState == nil, "slideState must clear immediately on channel interrupt")
-  assert(activeParticleCount() == 0, "all trail particles must be destroyed on interrupt")
-  for i = createdBeforeA + 1, #particles.created do
-   local pid = particles.created[i].id
-   assert(particles.destroyed[pid] and particles.released[pid], "trail particle must be destroyed & released")
-  end
-  advanceTime(0.30, 0.03)
-  assert(math.abs(heroA.pos.x - posAtInterrupt) < 1e-6, "hero must stop sliding immediately after channel interrupt")
-
-  -- (a2) Trail burst count stays capped over full 2.5s slide and cleans up on natural end.
-  local heroCap = makeHero(makeVec(0, 0, 0), makeVec(1, 0, 0))
-  local mCap = { h = heroCap, on = { 0, 0, 1, 0 }, marks = {} }
-  local maxAliveSeen = 0
-  local createdBeforeCap = #particles.created
-  D.startSlideMultishot(mCap, makeAbility(makeVec(500, 0, 0)))
-  for _ = 1, 90 do
-   advanceTime(0.03, 0.03)
-   local alive = activeParticleCount()
-   if alive > maxAliveSeen then maxAliveSeen = alive end
-  end
-  assert(#particles.created - createdBeforeCap >= 12, "full slide must emit periodic trail bursts")
-  assert(maxAliveSeen <= 6, "active icy trail particles must stay capped (<= 6), got " .. maxAliveSeen)
-  assert(mCap.slideState == nil and activeParticleCount() == 0, "full slide must finish cleanly with 0 leaks")
-
-  -- (a3) Grace window (15 ticks / ~0.45s) waits for delayed IsChanneling() (e.g. tick 5); staying false aborts cleanly.
-  local heroLate = makeHero(makeVec(0, 0, 0), makeVec(1, 0, 0))
-  heroLate.channeling = false
-  local mLate = { h = heroLate, on = { 0, 0, 1, 0 }, marks = {} }
-  D.startSlideMultishot(mLate, makeAbility(makeVec(500, 0, 0)))
-  advanceTime(0.12, 0.03)
-  assert(mLate.slideState ~= nil and heroLate.pos.x == 0, "grace window must wait through tick 4 without premature movement or cancel")
-  heroLate.channeling = true
-  advanceTime(0.06, 0.03)
-  assert(heroLate.pos.x < -10, "slide must begin once channeling flips true on tick 5")
-  heroLate.channeling = false
-  advanceTime(0.03, 0.03)
-  assert(mLate.slideState == nil and activeParticleCount() == 0, "interrupt after late start must clean up")
-
-  local heroNoCh = makeHero(makeVec(0, 0, 0), makeVec(1, 0, 0))
-  heroNoCh.channeling = false
-  local mNoCh = { h = heroNoCh, on = { 0, 0, 1, 0 }, marks = {} }
-  D.startSlideMultishot(mNoCh, makeAbility(makeVec(500, 0, 0)))
-  advanceTime(0.51, 0.03)
-  assert(mNoCh.slideState == nil and heroNoCh.pos.x == 0 and activeParticleCount() == 0, "non-channeling cast must abort after 15-tick grace window with 0 movement")
-
-  -- (b) Changing hero forward vector mid-channel updates slideDir opposite new facing (+ fallback on zero vector).
-  local heroB = makeHero(makeVec(0, 0, 0), makeVec(1, 0, 0))
-  local mB = { h = heroB, on = { 0, 0, 1, 0 }, marks = {} }
-  D.startSlideMultishot(mB, makeAbility(makeVec(500, 0, 0)))
-  advanceTime(0.15, 0.03)
-  local beforeTurn = makeVec(heroB.pos.x, heroB.pos.y, 0)
-  assert(beforeTurn.x < -50 and math.abs(beforeTurn.y) < 1e-6, "initial slide must move along -X")
-  heroB.fwd = makeVec(0, 1, 0)
-  advanceTime(0.15, 0.03)
-  local afterTurn = makeVec(heroB.pos.x, heroB.pos.y, 0)
-  assert(math.abs(afterTurn.x - beforeTurn.x) < 1e-4 and afterTurn.y < -50, "mid-channel turn to +Y must slide along -Y")
-  assert(math.abs(mB.slideState.slideDir.x) < 1e-6 and math.abs(mB.slideState.slideDir.y + 1) < 1e-6, "slideDir must equal (0,-1,0)")
-  -- Zero forward vector keeps last valid slideDir instead of NaN or (0,0,0).
-  heroB.fwd = makeVec(0, 0, 0)
-  advanceTime(0.06, 0.03)
-  assert(heroB.pos.y < afterTurn.y - 10, "zero forward vector must preserve last valid slideDir")
-  heroB.alive = false
-  advanceTime(0.03, 0.03)
-  assert(mB.slideState == nil and activeParticleCount() == 0, "hero death must stop slide and leak 0 trail particles")
+  -- (a)-(b) Legacy D.startSlideMultishot was replaced by steered wc_drow_slide_multishot + modifier_wc_drow_slide
+  -- (verified end-to-end in check_drow_vertical_r7.lua and check_pkg5_drow_lich.lua). Assert legacy dead API stays removed.
+  assert(D.startSlideMultishot == nil, "Legacy D.startSlideMultishot must remain deleted in favor of wc_drow_slide_multishot")
+  assert(_G.wc_drow_slide_multishot ~= nil, "wc_drow_slide_multishot ability class must be registered")
 
   -- (c) G2 "П"-wall orients side wings perpendicular to crossbar & unstucks front crossbar + both side wings.
   local cfg = require("winter.second_cfg").drow_ranger
@@ -489,19 +416,13 @@ local function run()
   end
   assert(activeParticleCount() == 0, "wall cleanup must destroy and release all shard particles")
 
-  -- (d) Multishot does NOT consume or proc Marksmanship 500% marks (only direct auto-attack does).
+  -- (d) Marksmanship 500% mark bonus & clean direct-attack consume (Multishot non-consume verified in check_drow_vertical_r7 & check_pkg5_drow_lich).
   local heroD = makeHero(makeVec(0, 0, 0), makeVec(1, 0, 0))
   local foe = makeDummy(makeVec(400, 0, 0), false)
   local mD = { h = heroD, on = { 0, 0, 1, 1 }, marks = {} }
   local markFx = X.particle("scroll", nil, nil, foe)
   mD.marks[foe] = { at = now + 5.0, fx = markFx }
   assert(D.bonus(mD, foe) == 400, "marked target must have +400% (500% total) Marksmanship bonus")
-  D.startSlideMultishot(mD, makeAbility(makeVec(500, 0, 0)))
-  advanceTime(0.45, 0.03)
-  heroD.channeling = false
-  advanceTime(0.03, 0.03)
-  assert(mD.marks[foe] ~= nil, "sliding Multishot must NOT consume Marksmanship mark")
-  assert(D.bonus(mD, foe) == 400, "Marksmanship mark bonus must remain intact after sliding Multishot")
   -- Direct auto-attack consume clears mark cleanly.
   D.consume(mD, foe)
   assert(mD.marks[foe] == nil and D.bonus(mD, foe) == 0, "direct auto-attack consume must clear mark")

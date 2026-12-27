@@ -2829,6 +2829,8 @@ local suites = {
     { mod = "winter.check_techies_pinball" },
     { mod = "winter.check_earth_spirit_r7" },
     { mod = "winter.check_drow_r7" },
+    { mod = "winter.check_drow_vertical_r7" },
+    { mod = "winter.check_hero_models_wardrobe" },
     { mod = "winter.check_chen_ta_r7" },
     { mod = "winter.check_sven_r7" },
     { mod = "winter.check_juggernaut_r7" },
@@ -3581,36 +3583,28 @@ do
             assert(precached["models/heroes/meepo/meepo_weapon.vmdl"], "Missing precache for meepo weapon")
             assert(precached["models/heroes/tiny/tiny_tree/tiny_tree.vmdl"], "Missing precache for tiny_tree")
 
-            -- 1. Hero portrait upgrade: dota_item_wearable + SetOwner + FollowEntity + _wcOwnedWearable
+            -- 1. Playable heroes MUST preserve native Valve wearables (0 strip/UTIL_Remove, 0 bare wcOutfit replacement)
             W.equip(hero, "sven")
-            assert(foreignRemoved, "strip() must remove foreign Valve wearables")
-            assert(hero.wcOutfit and #hero.wcOutfit == 6, "Expected 6 Sven wearables")
-            for _, p in ipairs(hero.wcOutfit) do
-                assert(p._cls == "dota_item_wearable", "Expected dota_item_wearable, got " .. tostring(p._cls))
-                assert(p._owner == hero, "Wearable must call SetOwner(hero)")
-                assert(p._followParent == hero and p._followBoneMerge == true, "Wearable must FollowEntity(hero, true)")
-                assert(p._wcOwnedWearable == true, "Wearable must set _wcOwnedWearable = true")
-            end
-            -- Re-equip must NEVER strip our own winter wearables (even after scan cooldown expires)
+            assert(not foreignRemoved, "W.equip must NEVER strip native Valve wearables from playable heroes")
+            assert(hero.wcOutfit == nil, "W.equip must preserve native Valve wearables on playable heroes instead of spawning bare wcOutfit")
+            -- Re-equip still leaves native wearables intact
             hero.wcScan = 0
             W.equip(hero, "sven")
-            for _, p in ipairs(hero.wcOutfit) do
-                assert(not p:IsNull(), "strip() wrongly deleted owned winter wearable: " .. tostring(p._model))
-            end
+            assert(not foreignRemoved and not foreign:IsNull(), "Re-equip must never delete native Valve wearables")
             W.clear(hero)
-            assert(hero.wcOutfit == nil)
+            assert(not foreign:IsNull(), "W.clear must never delete native Valve wearables")
             hero.FirstMoveChild = heroOrigFirst
 
-            -- 2. Fallback to prop_dynamic if engine/mock rejects dota_item_wearable
+            -- 2. Fallback to prop_dynamic if engine/mock rejects dota_item_wearable (tested on non-hero equipUnit)
             rejectWearableClass = true
-            local heroFb = makeMockUnit("npc_dota_hero_puck")
-            W.equip(heroFb, "puck")
-            assert(heroFb.wcOutfit and #heroFb.wcOutfit == 3, "Fallback equip must spawn 3 Puck parts")
-            for _, p in ipairs(heroFb.wcOutfit) do
+            local mobFb = makeMockUnit("npc_winter_ursa")
+            local nFb = W.equipUnit(mobFb)
+            assert(nFb == 4 and mobFb.wcOutfit and #mobFb.wcOutfit == 4, "Fallback equipUnit must spawn 4 Ursa parts")
+            for _, p in ipairs(mobFb.wcOutfit) do
                 assert(p._cls == "prop_dynamic", "Expected prop_dynamic fallback, got " .. tostring(p._cls))
                 assert(p._wcOwnedWearable == true)
             end
-            W.clear(heroFb)
+            W.clear(mobFb)
             rejectWearableClass = false
 
             -- 3. All 6 modular hero-rig normal enemies via W.equipUnit
@@ -3627,10 +3621,10 @@ do
                 end
             end
 
-            -- 4. Mirror copy spawns equipped with heroKey derived from snapshot.unitName
+            -- 4. Mirror copy spawns preserving native Valve wearables (no destructive Wardrobe.equip strip)
             local Mirror = require("winter.ai.mirror_copies")
             local copy = Mirror.spawnCopyEntity({ unitName = "npc_dota_hero_sven", level = 5, abilities = {}, items = {} }, Vector(0, 0, 0))
-            assert(copy and copy.wcOutfit and #copy.wcOutfit == 6, "Mirror.spawnCopyEntity must equip Sven wearables")
+            assert(copy and copy.wcOutfit == nil, "Mirror.spawnCopyEntity must preserve native Valve wearables without bare wcOutfit")
             W.clear(copy)
         end)
 
@@ -4539,15 +4533,22 @@ do
                 "blood/prophet must NOT spawn duplicate runtime wearables on top of KV AttachWearables")
 
             local svenU = makeTestUnit("npc_dota_hero_sven", true, true)
+            local nativeSvenPiece = {
+                _cls = "dota_item_wearable", _null = false,
+                IsNull = function(s) return s._null end,
+                GetClassname = function(s) return s._cls end,
+                SetRenderColor = function(s, r, g, b) s._color = { r, g, b } end,
+                NextMovePeer = function() return nil end,
+            }
+            svenU.FirstMoveChild = function() return nativeSvenPiece end
             W.equip(svenU, "sven")
-            assert(svenU.wcOutfit and #svenU.wcOutfit == 6)
+            assert(svenU.wcOutfit == nil and not nativeSvenPiece:IsNull(), "Hero W.equip must preserve native wearables")
             W.setColor(svenU, 120, 180, 255)
             assert(svenU._color and svenU._color[1] == 120 and svenU._color[2] == 180 and svenU._color[3] == 255)
-            for _, p in ipairs(svenU.wcOutfit) do
-                assert(p._color and p._color[1] == 120 and p._color[2] == 180 and p._color[3] == 255, "setColor must propagate to existing pieces")
-            end
+            assert(nativeSvenPiece._color and nativeSvenPiece._color[1] == 120 and nativeSvenPiece._color[2] == 180 and nativeSvenPiece._color[3] == 255,
+                "setColor must propagate to native hero wearable children")
             W.clear(svenU)
-            assert(svenU.wcColor == nil, "W.clear must reset wcColor")
+            assert(svenU.wcColor == nil and not nativeSvenPiece:IsNull(), "W.clear must reset wcColor without deleting native wearables")
 
             local tintBeforeEquip = makeTestUnit("npc_winter_ursa", true, false)
             W.setColor(tintBeforeEquip, 200, 90, 40)
@@ -4573,6 +4574,8 @@ do
             local deadMob = makeTestUnit("npc_winter_ursa", true, false)
             local liveMob = makeTestUnit("npc_winter_ursa", true, false)
             local deadHero = makeTestUnit("npc_dota_hero_sven", false, true)
+            local deadHeroNative = { _cls = "dota_item_wearable", _null = false, IsNull = function(s) return s._null end, GetClassname = function(s) return s._cls end, NextMovePeer = function() return nil end }
+            deadHero.FirstMoveChild = function() return deadHeroNative end
             W.equipUnit(deadMob)
             W.equipUnit(liveMob)
             W.equip(deadHero, "sven")
@@ -4591,7 +4594,7 @@ do
             assert(deadMob.wcOutfit == nil, "Arena.step must clear wcOutfit on dead non-hero enemy after 2.5s")
             for _, p in ipairs(deadPieces) do assert(p:IsNull(), "Dead enemy wearable piece must be removed after 2.5s") end
             assert(liveMob.wcOutfit ~= nil, "Arena.step must keep wearables on alive enemy")
-            assert(deadHero.wcOutfit ~= nil, "Arena.step must NOT strip dead real hero wearables")
+            assert(not deadHeroNative:IsNull(), "Arena.step must NOT strip dead real hero native wearables")
             W.clear(liveMob); W.clear(deadHero)
 
             -- 4. Duels reads ArenaCfg.active().combat dynamically across profiles
@@ -4779,7 +4782,7 @@ do
             CreateUnitByName = origCreate
             BH.cleanup(bhMod)
 
-            -- 7. Meepo wearables: flung KV-equipped npc_winter_meepo arcEnt skips duplicate runtime wearables; stage-1 MegaMeepo equipped with npc_winter_meepo (6 pieces)
+            -- 7. Meepo wearables: flung KV-equipped npc_winter_meepo arcEnt skips duplicate runtime wearables; stage-1 MegaMeepo swaps cleanly to native KV npc_winter_meepo (0 SetModel, 0 runtime equipUnit)
             package.loaded["winter.encounters.meepo"] = nil
             local Meepo = require("winter.encounters.meepo")
             local mega = env.makeUnit("npc_winter_megameepo", Vector(0, 0, 0), DOTA_TEAM_BADGUYS, false)
@@ -4797,14 +4800,12 @@ do
             local stMega = Meepo.runtime.megaState[mega]
             stMega.stack = 2
             local okF2, _, rec2 = Meepo.castMegaFling(mega, p0, false)
-            assert(okF2 and mega._origModel == "models/heroes/meepo/meepo.vmdl" and mega._model == "models/heroes/meepo/meepo.vmdl" and mega.wcOutfit and #mega.wcOutfit == 6,
-                "Stage-1 MegaMeepo must set original+current model to meepo.vmdl and equip 6 npc_winter_meepo wearables")
-            local megaPieces = mega.wcOutfit
-            Meepo.onUnitDied(mega)
-            for _, piece in ipairs(megaPieces) do assert(piece:IsNull(), "Stage-1 MegaMeepo wearables must be removed on Meepo.onUnitDied") end
-            assert(mega.wcOutfit == nil, "Meepo.onUnitDied must clear mega.wcOutfit")
+            assert(okF2 and mega._origModel == nil and mega._model == nil and mega.wcOutfit == nil and mega:IsNull(),
+                "Stage-1 MegaMeepo must cleanly replace mega with native KV npc_winter_meepo (0 SetModel/equipUnit)")
+            assert(rec2 and rec2.owner and rec2.owner ~= mega and rec2.owner:GetUnitName() == "npc_winter_meepo" and rec2.owner.wc == "meepo",
+                "Stage-1 MegaMeepo replacement must be a live KV npc_winter_meepo owning rec2")
+            Meepo.onUnitDied(rec2.owner)
             Meepo.clearAll()
-            W.clear(mega)
             if rec2 and rec2.arcOutfit then
                 for _, piece in ipairs(rec2.arcOutfit) do assert(piece:IsNull(), "rec2 arcEnt wearables leaked") end
             end

@@ -734,7 +734,8 @@ local function testEnigma()
    end
   end
   advance(1.1)
-  assert(liveFxCount() == 0, "All FX (including merge burst) must release cleanly: " .. liveFxCount())
+  local ambientAlive = st.ambientFx and #st.ambientFx or 0
+  assert(liveFxCount() == ambientAlive, "All non-ambient FX (including merge burst) must release cleanly: " .. liveFxCount() .. " vs ambient " .. ambientAlive)
   assert(#env.doubleDestroyed == 0, "Double destroyed FX in Enigma test")
 
   -- Also verify boss death cleanup mid-merge (10 tier-0 eidolons)

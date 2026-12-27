@@ -81,7 +81,7 @@ param(
     [switch]$SkipOriginCheck,
     [string]$ReviewFile = "",
     [string]$BuildManifest = "",
-    [ValidateSet("", "inner_5280", "enlarged_9000", "current_6000")]
+    [ValidateSet("", "inner_3840", "inner_5280", "enlarged_9000", "current_6000")]
     [string]$ExpectedProfile = "",
     [switch]$AllowSyntheticManifestForTest,
     [switch]$RequireVerified,

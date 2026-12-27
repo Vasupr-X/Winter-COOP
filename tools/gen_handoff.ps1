@@ -40,7 +40,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Slice,
     [switch]$IncludeContent,
     [switch]$VmapChanged,
-    [ValidateSet("", "inner_5280", "enlarged_9000", "current_6000")]
+    [ValidateSet("", "inner_3840", "inner_5280", "enlarged_9000", "current_6000")]
     [string]$GeometryProfile = "",
     [string]$ExpectedVpkSha256 = "",
     [switch]$NoVpkHash,

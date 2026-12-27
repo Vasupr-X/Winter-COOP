@@ -535,7 +535,8 @@ local function runTests()
   hero:SetAbsOrigin(makeVec(400, 900, 128)) -- sidestep perpendicular off y=650
   env.advance(1.30)
   assert(not hero:HasModifier("modifier_wc_enigma_malefice_debuff"), "Dodged linear Malefice must NOT hit sidestepping hero")
-  assert(env.liveFxCount() == 0, "Dodged Malefice projectile leaked FX")
+  local ambientAlive = st.ambientFx and #st.ambientFx or 0
+  assert(env.liveFxCount() == ambientAlive, "Dodged Malefice projectile leaked FX")
 
   -- Hit test: stationary hero on line receives debuff + tracked enigma_malefice.vpcf
   hero:SetAbsOrigin(makeVec(420, 650, 128))
@@ -712,7 +713,7 @@ local function runTests()
   -- Drive mover to ArenaCfg.courtLimit() -> dissolves cleanly!
   mover:UpdateHorizontalMotion(dummy, 3.0)
   assert(#env.findFx("enigma_blackhole.vpcf") == 1, "Still strictly 1 particle through dissolve")
-  assert(env.liveFxCount() == 0, "Black Hole must dissolve cleanly at arena boundary")
+  assert(env.liveFxCount() == (st.ambientFx and #st.ambientFx or 0), "Black Hole must dissolve cleanly at arena boundary")
   assert(env.hasSound(env.soundsStopped, "Hero_Enigma.Black_Hole"), "Black Hole sound must stop on boundary dissolve")
   assert(not hero:HasModifier("modifier_wc_enigma_blackhole_pull"))
   assert(not hero:HasModifier("modifier_wc_enigma_bh_victim"))
@@ -735,6 +736,7 @@ local function runTests()
   end
   assert(sawLog and errMover._destroyed == true, "bh_mover must log wcOnBoundary error and still destroy")
   mgr:abort("enigma_bh_done")
+  assert(env.liveFxCount() == 0, "Encounter abort must release Enigma ambient FX too")
 
   -- A-M3: Stationary npc_dota_thinker (motion controller inactive in live Source 2) triggers manual BH movement fallback
   mgr:start("boss_enigma", 1, env.now)
@@ -767,8 +769,9 @@ local function runTests()
   assert(sawCp0Update and sawCp2Update, "Manual fallback must update CP0 and CP2 alongside vortexDummy")
   env.advance(4.0)
   assert(#mgr.objects:getHazards({ kind = "enigma_black_hole" }) == 0, "Manual fallback BH must dissolve cleanly at courtLimit")
-  assert(env.liveFxCount() == 0 and #env.doubleDestroyed == 0)
+  assert(env.liveFxCount() == (stMan.ambientFx and #stMan.ambientFx or 0) and #env.doubleDestroyed == 0)
   mgr:abort("enigma_bh_manual_done")
+  assert(env.liveFxCount() == 0, "Manual BH abort must release Enigma ambient FX too")
  end
 
  -- =========================================================================
@@ -780,7 +783,8 @@ local function runTests()
   local env = installEnv()
   local ArenaCfg = require("winter.arena_cfg")
   local lim = ArenaCfg.courtLimit()
-  local heroIn = env.makeUnit("npc_dota_hero_sven", makeVec(1800, 650, 128), 2, true, 0) -- 1800u <= 3750u
+  local heroInStartX = math.min(1800, lim - 120)
+  local heroIn = env.makeUnit("npc_dota_hero_sven", makeVec(heroInStartX, 650, 128), 2, true, 0) -- inside courtLimit
   local heroOut = env.makeUnit("npc_dota_hero_lina", makeVec(3900, 650, 128), 2, true, 1) -- 3900u > 3750u
   local mgr = makeMgr(env, { [0] = heroIn, [1] = heroOut })
   local Enigma = require("winter.bosses.enigma")
@@ -881,13 +885,13 @@ local function runTests()
   heroIn.IsCurrentlyHorizontalMotionControlled = function() return true end
   env.now = env.now + 0.03
   spMod:OnIntervalThink()
-  assertNear(heroIn:GetAbsOrigin().x, 1800, 1e-3, "Scepter pull must skip when horizontal-motion-controlled")
+  assertNear(heroIn:GetAbsOrigin().x, heroInStartX, 1e-3, "Scepter pull must skip when horizontal-motion-controlled")
   heroIn.IsCurrentlyHorizontalMotionControlled = function() return false end
   for _, blocker in ipairs({ "modifier_pudge_meat_hook", "modifier_wc_flight", "modifier_wc_enigma_bh_victim" }) do
    heroIn:AddNewModifier(st.boss, nil, blocker, { duration = 0.5 })
    env.now = env.now + 0.03
    spMod:OnIntervalThink()
-   assertNear(heroIn:GetAbsOrigin().x, 1800, 1e-3, "Scepter pull must skip during " .. blocker)
+   assertNear(heroIn:GetAbsOrigin().x, heroInStartX, 1e-3, "Scepter pull must skip during " .. blocker)
    heroIn:RemoveModifierByName(blocker)
   end
 
@@ -896,7 +900,7 @@ local function runTests()
    env.now = env.now + 0.03
    spMod:OnIntervalThink()
   end
-  assertNear(heroIn:GetAbsOrigin().x, 1755, 0.5, "Scepter pull speed must be ~150 u/s toward Enigma via OnIntervalThink")
+  assertNear(heroIn:GetAbsOrigin().x, heroInStartX - 45, 0.5, "Scepter pull speed must be ~150 u/s toward Enigma via OnIntervalThink")
   assert(#env.damageEvents == 0, "Scepter gravity pull must deal ZERO damage")
 
   -- Clamp pull distance to dist - 40 (no overshoot through Enigma)
@@ -940,9 +944,10 @@ local function runTests()
   assert(st.mergePairsDone == 7 and st.merging == false, "Expected 5 t0 + 2 t1 = 7 merges total with NO tier-2 re-merge, got " .. tostring(st.mergePairsDone))
   assert(#st.eidolons == 3, "10 tier-0 eidolons must end at 2 tier-2 + 1 tier-1 = 3 live")
   assert(not heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Scepter pull must be cleared on merge end")
-  assert(env.liveFxCount() == 0, "All merge/gravity/perimeter FX must release on end: " .. env.liveFxCount())
+  assert(env.liveFxCount() == (st.ambientFx and #st.ambientFx or 0), "All merge/gravity/perimeter FX must release on end: " .. env.liveFxCount())
   assert(#env.doubleDestroyed == 0)
   mgr:abort("enigma_merge_done")
+  assert(env.liveFxCount() == 0, "Abort after merge must release Enigma ambient FX too")
 
   -- Player kill mid-merge test (10 eidolons -> after merge #1 kill all remaining tier-0 -> stops immediately)
   mgr:start("boss_enigma", 2, env.now)
@@ -960,8 +965,9 @@ local function runTests()
   env.advance(1.5)
   assert(stK.mergePairsDone == 1 and stK.merging == false, "Player kills leaving 0 pairs must stop merge immediately")
   assert(not heroIn:HasModifier("modifier_wc_enigma_scepter_pull"))
-  assert(env.liveFxCount() == 0 and #env.doubleDestroyed == 0)
+  assert(env.liveFxCount() == (stK.ambientFx and #stK.ambientFx or 0) and #env.doubleDestroyed == 0)
   mgr:abort("enigma_merge_kill_done")
+  assert(env.liveFxCount() == 0, "Abort after kill-stop must release Enigma ambient FX too")
 
   -- Boss death mid-merge cleans up Scepter pull & all gravity/perimeter FX immediately
   mgr:start("boss_enigma", 2, env.now)

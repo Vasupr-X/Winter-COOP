@@ -330,19 +330,15 @@ local function makeHarness()
 
  local fakeWearables = {}
  package.loaded["winter.wardrobe"] = {
-  equip = function(unit)
-   unit.wcOutfit = {}
-   for i = 1, 3 do
-    local p = { _color = nil, _null = false }
-    function p:IsNull() return self._null end
-    function p:SetRenderColor(r, g, b) self._color = { r, g, b } end
-    unit.wcOutfit[i] = p
-    fakeWearables[#fakeWearables + 1] = p
-   end
+  equip = function() end,
+  setColor = function(unit, r, g, b)
+   if unit and not unit:IsNull() and unit.SetRenderColor then unit:SetRenderColor(r, g, b) end
+   unit.wcColor = { r, g, b }
   end,
   clear = function(unit)
    for _, p in ipairs(unit.wcOutfit or {}) do p._null = true end
    unit.wcOutfit = nil
+   unit.wcColor = nil
   end,
  }
 
@@ -783,12 +779,9 @@ check("SPAWN_DIAGONAL_SINGLE_AUDIO_TINT_SUMMON_CLEANUP", function()
   -- Facing arena center: dot(pos -> center, forward) > 0
   local dot = (-p.x) * cs.entity._forward.x + (-p.y) * cs.entity._forward.y
   assert(dot > 0, "Copy must face arena center")
-  -- Tint propagated to body AND wcOutfit
+  -- Tint propagated to body via Wardrobe.setColor (native wearables preserved, no stripped wcOutfit)
   assert(cs.entity._color and cs.entity._color[1] == 150 and cs.entity._color[2] == 195 and cs.entity._color[3] == 255)
-  assert(cs.entity.wcOutfit and #cs.entity.wcOutfit == 3)
-  for _, piece in ipairs(cs.entity.wcOutfit) do
-   assert(piece._color and piece._color[1] == 150 and piece._color[2] == 195 and piece._color[3] == 255, "wcOutfit piece must inherit mirror tint")
-  end
+  assert(cs.entity.wcOutfit == nil, "Mirror hero copy must preserve native Valve wearables without bare wcOutfit")
  end
  -- Spawn a mirror-owned summon and verify panic_attack + cleanup
  local ownerCopy = st.copies[1].entity

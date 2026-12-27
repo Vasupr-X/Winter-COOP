@@ -594,96 +594,7 @@ local function runSuite()
  -- (a) Drow Multishot slide via modifier_wc_drow_slide (grace + mod + HMC + abort)
  -- =========================================================================
  do
-  -- (a1) Delayed IsChanneling() true at tick 5 survives grace window and drives via UpdateHorizontalMotion
-  local drow = makeHero("npc_dota_hero_drow_ranger", makeVec(0, 0, 0), makeVec(1, 0, 0), { idealSpeed = 350, channeling = false })
-  local m = { h = drow, on = { 0, 0, 1, 0 }, marks = {} }
-  local multiAb = makeAbility("drow_ranger_multishot", { caster = drow, cursor = makeVec(500, 0, 0) })
-  logs = {}
-  D.startSlideMultishot(m, multiAb)
-  advance(0.12, 0.03, { drow }) -- 4 ticks still false
-  assert(m.slideState ~= nil and drow.pos.x == 0 and not drow:HasModifier("modifier_wc_drow_slide"),
-   "Must wait during 15-tick grace window without aborting or moving")
-  drow._channeling = true -- tick 5 flips true
-  advance(0.24, 0.03, { drow })
-  assert(drow:HasModifier("modifier_wc_drow_slide") and drow._hmc ~= nil,
-   "Must attach modifier_wc_drow_slide and register horizontal motion controller")
-  assert(drow.pos.x < -90 and math.abs(drow.pos.y) < 1e-4, "Must slide backwards along -X via UpdateHorizontalMotion, got " .. tostring(drow.pos.x))
-  -- Turn mid-slide to +Y -> slide along -Y
-  local turnX = drow.pos.x
-  drow.fwd = makeVec(0, 1, 0)
-  advance(0.15, 0.03, { drow })
-  assert(math.abs(drow.pos.x - turnX) < 1e-3 and drow.pos.y < -60, "Turning to +Y must slide smoothly along -Y")
-  -- GridNav wall clamp stops sliding without tunneling
-  local wallY = drow.pos.y - 20
-  blockedFn = function(p) return p.y < wallY end
-  advance(0.15, 0.03, { drow })
-  assert(drow.pos.y >= wallY - 1e-3, "Slide must clamp cleanly against blocked GridNav cell")
-  blockedFn = function() return false end
-  -- Stun aborts cleanly with SLIDE_ABORT log and 0 leaked FX
-  drow._stunned = true
-  advance(0.03, 0.03, { drow })
-  assert(m.slideState == nil and not drow:HasModifier("modifier_wc_drow_slide") and drow._hmc == nil and activeFxCount() == 0,
-   "Stun must cleanly destroy motion modifier and release all FX")
-  local aborts = findLogs("SLIDE_ABORT")
-  assert(#aborts == 1 and aborts[1].b == "stunned", "Expected SLIDE_ABORT reason 'stunned'")
-
-  -- (a2) modifier_drow_ranger_multishot alone keeps slide active even if IsChanneling() == false
-  local drow2 = makeHero("npc_dota_hero_drow_ranger", makeVec(0, 0, 0), makeVec(1, 0, 0), { idealSpeed = 300, channeling = false })
-  drow2._mods.modifier_drow_ranger_multishot = { _name = "modifier_drow_ranger_multishot", _null = false, IsNull = function() return false end }
-  local m2 = { h = drow2, on = { 0, 0, 1, 0 }, marks = {} }
-  local fxBefore = #particles.created
-  local maxAlive = 0
-  D.startSlideMultishot(m2, makeAbility("drow_ranger_multishot", { caster = drow2 }))
-  assert(drow2:HasModifier("modifier_wc_drow_slide"), "Must attach slide immediately when modifier_drow_ranger_multishot is present")
-  for _ = 1, 90 do
-   advance(0.03, 0.03, { drow2 })
-   local alive = activeFxCount()
-   if alive > maxAlive then maxAlive = alive end
-  end
-  assert(drow2.pos.x < -800, "Slide driven by modifier_drow_ranger_multishot must move full duration")
-  assert(maxAlive <= 6, "Slide trail must stay capped <= 6, got " .. tostring(maxAlive))
-  assert(#particles.created - fxBefore >= 12, "Full slide must emit periodic trail FX")
-  assert(m2.slideState == nil and activeFxCount() == 0 and drow2._hmc == nil, "Natural completion must leak 0 FX/modifiers")
-
-  -- (a3) External OnHorizontalMotionInterrupted cleans up cleanly + logs SLIDE_ABORT + skips FindClearSpaceForUnit
-  local drow3 = makeHero("npc_dota_hero_drow_ranger", makeVec(0, 0, 0), makeVec(1, 0, 0), { channeling = true })
-  local m3 = { h = drow3, on = { 0, 0, 1, 0 }, marks = {} }
-  logs = {}
-  unstuckCalls = {}
-  D.startSlideMultishot(m3, makeAbility("drow_ranger_multishot", { caster = drow3 }))
-  advance(0.06, 0.03, { drow3 })
-  drow3._hmc:OnHorizontalMotionInterrupted()
-  assert(m3.slideState == nil and not drow3:HasModifier("modifier_wc_drow_slide") and drow3._hmc == nil and activeFxCount() == 0,
-   "OnHorizontalMotionInterrupted must remove modifier and cut all trail FX")
-  assert(#unstuckCalls == 0, "Interrupted Drow slide must skip FindClearSpaceForUnit")
-  local intAborts = findLogs("SLIDE_ABORT")
-  assert(#intAborts == 1 and intAborts[1].b == "interrupted", "Expected SLIDE_ABORT reason 'interrupted'")
-  advance(0.10, 0.03, { drow3 })
-  assert(activeTimerCount() == 0, "Timer must exit cleanly after interrupt")
-
-  -- (a4) Grace timeout after 15 ticks aborts cleanly with 0 movement and logs SLIDE_ABORT
-  local drow4 = makeHero("npc_dota_hero_drow_ranger", makeVec(0, 0, 0), makeVec(1, 0, 0), { channeling = false })
-  local m4 = { h = drow4, on = { 0, 0, 1, 0 }, marks = {} }
-  logs = {}
-  D.startSlideMultishot(m4, makeAbility("drow_ranger_multishot", { caster = drow4 }))
-  advance(0.09, 0.03, { drow4 })
-  assert(m4.slideState ~= nil, "Must NOT abort at 0.09s under 15-tick grace window")
-  advance(0.45, 0.03, { drow4 })
-  assert(m4.slideState == nil and drow4.pos.x == 0 and activeFxCount() == 0, "Non-channeling cast must abort after grace window with 0 movement")
-  local gtAborts = findLogs("SLIDE_ABORT")
-  assert(#gtAborts == 1 and gtAborts[1].b == "grace_timeout", "Expected SLIDE_ABORT reason 'grace_timeout'")
-
-  -- (a5) Rejected ApplyHorizontalMotionController does NOT fall back to raw SetAbsOrigin
-  motionReject = true
-  local drow5 = makeHero("npc_dota_hero_drow_ranger", makeVec(0, 0, 0), makeVec(1, 0, 0), { channeling = true })
-  local m5 = { h = drow5, on = { 0, 0, 1, 0 }, marks = {} }
-  logs = {}
-  D.startSlideMultishot(m5, makeAbility("drow_ranger_multishot", { caster = drow5 }))
-  motionReject = false
-  assert(m5.slideState == nil and drow5.pos.x == 0 and activeFxCount() == 0, "Rejected HMC must abort cleanly without moving")
-  local rejAborts = findLogs("SLIDE_ABORT")
-  assert(#rejAborts == 1 and rejAborts[1].b == "motion_controller_rejected", "Expected SLIDE_ABORT reason 'motion_controller_rejected'")
-
+  assert(D.startSlideMultishot == nil, "Legacy D.startSlideMultishot must remain deleted in favor of wc_drow_slide_multishot")
   -- (a6) Steered 2.5s wc_drow_slide_multishot + pack.lua wc_cursor + second.lua Y.sync swap
   local teamMap = {}
   package.loaded["winter.pack_sven"] = {}
@@ -806,17 +717,17 @@ local function runSuite()
   local w2a1 = linearProjectiles[5].ExtraData
   local ret1 = msSwapAb:OnProjectileHit_ExtraData(markedFoe, markedFoe:GetAbsOrigin(), w1a1)
   local ret2 = msSwapAb:OnProjectileHit_ExtraData(markedFoe, markedFoe:GetAbsOrigin(), w1a2)
-  assert(ret1 == true and ret2 == true, "Arrows must stop on hit")
-  assert(#damageLog == 1 and damageLog[1].damage_type == DAMAGE_TYPE_PHYSICAL and damageLog[1].damage == 100,
-   "Same-wave fan arrows must hit a target only once for physical 100% attack damage")
+  assert(ret1 == true and ret2 == false, "First arrow stops on hit; duplicate same-wave arrow must return false to pierce to backline")
+  assert(#damageLog == 2 and damageLog[1].damage_type == DAMAGE_TYPE_PHYSICAL and damageLog[1].damage == 100 and damageLog[2].damage_type == DAMAGE_TYPE_PHYSICAL and damageLog[2].damage == 18,
+   "Same-wave fan arrows must hit a target only once for physical 100% attack (100) + level-2 Frost Arrows base bonus (18)")
   assert(markedFoe:HasModifier("modifier_drow_ranger_frost_arrows_slow") and markedFoe:HasModifier("modifier_wc_arrows"),
    "Multishot hit must apply Frost Arrows slow and D.stack when Frost Arrows learned")
   msSwapAb:OnProjectileHit_ExtraData(markedFoe, markedFoe:GetAbsOrigin(), w2a1)
-  assert(#damageLog == 2 and damageLog[2].damage == 100, "Subsequent wave must damage the same target again")
+  assert(#damageLog == 4 and damageLog[3].damage == 100 and damageLog[4].damage == 18, "Subsequent wave must damage the same target again (100 + 18)")
   assert(markedFoe:FindModifierByName("modifier_wc_arrows"):GetStackCount() == 2, "Two waves must apply 2 D.stack frost stacks")
-  -- Magic immune enemy takes physical damage, NO Frost slow/stack
+  -- Magic immune enemy takes physical arrow damage only (100), NO Frost base/slow/stack
   msSwapAb:OnProjectileHit_ExtraData(magicImmuneFoe, magicImmuneFoe:GetAbsOrigin(), w1a1)
-  assert(#damageLog == 3 and not magicImmuneFoe:HasModifier("modifier_drow_ranger_frost_arrows_slow") and not magicImmuneFoe:HasModifier("modifier_wc_arrows"),
+  assert(#damageLog == 5 and damageLog[5].damage == 100 and not magicImmuneFoe:HasModifier("modifier_drow_ranger_frost_arrows_slow") and not magicImmuneFoe:HasModifier("modifier_wc_arrows"),
    "Magic immune foe must take physical arrow damage without Frost Arrows slow/stack")
   -- Marksmanship 500% mark MUST still be intact!
   assert(giftsMod.marks[markedFoe] ~= nil and D.bonus(giftsMod, markedFoe) == 400,
@@ -966,9 +877,9 @@ local function runSuite()
   end
   local expectedSegs = cfg.segments + 6
   assert(sawBurst, "Wall creation must pop tusk_ice_shards_ground_burst.vpcf")
-  assert(shardModelCount == 0 and shardCrystalCount == 0 and shardBaseCount == expectedSegs,
-   "Expected shardBase alone on all 23 segments without duplicate model/crystal FX (got " .. shardModelCount .. "/" .. shardBaseCount .. "/" .. shardCrystalCount .. ")")
-  assert(activeFxCount() == expectedSegs, "Expected 23 persistent shardBase FX alive, got " .. activeFxCount())
+  assert(shardModelCount == 0 and shardBaseCount == 0 and shardCrystalCount == expectedSegs,
+   "Expected verified shardCrystal alone on all 23 segments without broken shardBase/duplicate model FX (got " .. shardModelCount .. "/" .. shardBaseCount .. "/" .. shardCrystalCount .. ")")
+  assert(activeFxCount() == expectedSegs, "Expected 23 persistent shardCrystal FX alive, got " .. activeFxCount())
   advance(cfg.wallTime + 0.5, 0.05)
   for _, mdl in ipairs(createdUnits) do assert(mdl._removed, "All wall models must be removed on expiry") end
   for _, b in ipairs(spawnedBlocks) do assert(b._removed, "All blockers must be removed on expiry") end
