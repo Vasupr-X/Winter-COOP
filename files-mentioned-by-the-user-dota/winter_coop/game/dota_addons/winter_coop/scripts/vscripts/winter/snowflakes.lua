@@ -81,6 +81,7 @@ local ITEM_STAT_TO_MOD_FIELD = {
 }
 
 local FLOAT_PASSIVE_STATS = {
+ armor = true,
  hp_regen = true,
  mana_regen = true,
  magic_resist = true,
@@ -150,7 +151,7 @@ local ITEM_PASSIVE_STATS = {
  item_shivas_guard = { armor = 17 },                                   -- excludes aura/active
  item_lotus_orb = { armor = 10, hp_regen = 6.5, mana_regen = 4, mana = 250 },
  item_sheepstick = { intelligence = 30, mana_regen = 8.5 },
- item_octarine_core = { health = 450, mana = 450, mana_regen = 6, cooldown_reduction = 20 },
+ item_octarine_core = { health = 450, mana = 450, mana_regen = 6 },      -- excludes cooldown_reduction (MODIFIER_PROPERTY_COOLDOWN_PERCENTAGE is highest-wins/non-stacking in Dota 2; pending L3 check)
  item_heart = { strength = 40 },                                       -- excludes % max/missing HP regen
  item_satanic = { strength = 25, attack_damage = 25 },
  item_butterfly = { agility = 30, evasion = 30, attack_speed = 30, attack_damage = 30 },

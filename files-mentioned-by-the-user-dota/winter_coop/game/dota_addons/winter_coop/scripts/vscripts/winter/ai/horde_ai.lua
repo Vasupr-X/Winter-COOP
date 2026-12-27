@@ -69,14 +69,23 @@ end
 
 local FALLBACK_ANGLES_DEG = { 0, 45, -45, 90, -90, 135, -135 }
 
+local _lastGridNavErrAt = -999
+local function logGridNavErr(fnName, err)
+ local now = (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or os.clock()
+ if now - _lastGridNavErrAt >= 5 then
+  _lastGridNavErrAt = now
+  Trace.log("horde", 1, "GRIDNAV_ERR", fnName, tostring(err))
+ end
+end
+
 local function isWalkablePoint(pt)
- if not pt or type(pt.x) ~= "number" or type(pt.y) ~= "number" then return false end
+ if not pt or type(pt.x) ~= "number" or type(pt.y) ~= "number" or pt.x ~= pt.x or pt.y ~= pt.y then return false end
  if not GridNav then return true end
  local v = toVec(pt)
  if GridNav.IsTraversable then
   local ok, trav = pcall(GridNav.IsTraversable, GridNav, v)
   if not ok then
-   Trace.log("horde", 1, "GRIDNAV_ERR", "IsTraversable", tostring(trav))
+   logGridNavErr("IsTraversable", trav)
    return false
   end
   if not trav then return false end
@@ -84,7 +93,7 @@ local function isWalkablePoint(pt)
  if GridNav.IsBlocked then
   local ok, blk = pcall(GridNav.IsBlocked, GridNav, v)
   if not ok then
-   Trace.log("horde", 1, "GRIDNAV_ERR", "IsBlocked", tostring(blk))
+   logGridNavErr("IsBlocked", blk)
    return false
   end
   if blk then return false end
@@ -94,7 +103,7 @@ end
 
 local function isWalkable(pt, origin)
  if not isWalkablePoint(pt) then return false end
- if origin and type(origin.x) == "number" and type(origin.y) == "number" then
+ if origin and type(origin.x) == "number" and type(origin.y) == "number" and origin.x == origin.x and origin.y == origin.y then
   local mid = {
    x = (origin.x + pt.x) * 0.5,
    y = (origin.y + pt.y) * 0.5,
@@ -105,8 +114,8 @@ local function isWalkable(pt, origin)
  return true
 end
 
-local function pickWalkableOffset(origin, dirX, dirY, step, anglesDeg)
- if not origin or type(origin.x) ~= "number" or type(origin.y) ~= "number" then
+local function pickWalkableOffset(origin, dirX, dirY, step, anglesDeg, extraOrigin)
+ if not origin or type(origin.x) ~= "number" or type(origin.y) ~= "number" or origin.x ~= origin.x or origin.y ~= origin.y then
   return nil, nil
  end
  local baseAng = math.atan2(dirY, dirX)
@@ -118,7 +127,7 @@ local function pickWalkableOffset(origin, dirX, dirY, step, anglesDeg)
    y = origin.y + math.sin(ang) * step,
    z = origin.z or 0,
   }
-  if isWalkable(cand, origin) then
+  if isWalkable(cand, origin) and (not extraOrigin or isWalkable(cand, extraOrigin)) then
    return cand, list[i]
   end
  end
@@ -414,8 +423,8 @@ local function findNearestHazardEscape(uPos, world)
     local dx = (uPos.x or 0) - (hz.pos.x or 0)
     local dy = (uPos.y or 0) - (hz.pos.y or 0)
     local len = math.max(1, math.sqrt(dx * dx + dy * dy))
-    local esc = pickWalkableOffset(hz.pos, dx / len, dy / len, hz.radius + 110, FALLBACK_ANGLES_DEG)
-    if esc and isWalkable(esc, uPos) then
+    local esc = pickWalkableOffset(hz.pos, dx / len, dy / len, hz.radius + 110, FALLBACK_ANGLES_DEG, uPos)
+    if esc then
      esc.z = uPos.z or 0
      return esc
     end

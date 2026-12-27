@@ -200,13 +200,19 @@ local function summon(c,kind,fn)
 end
 local function satellites(c,d,center,count)
  local bodies={}
- for i=1,count do bodies[i]=X.particle("orbBall",center(0)) end
+ local c0=center(0)
+ for i=1,count do
+  local fx=X.particle("orbBall",c0)
+  if fx and c0 then ParticleManager:SetParticleControl(fx,3,c0) end
+  bodies[i]=fx
+ end
  tick(c,d,.04,function(t)
   local p=center(t) if not p then return false end
   for i,fx in pairs(bodies) do
    local theta=t*3+6.283*i/count
    local q=p+Vector(math.cos(theta)*270,math.sin(theta)*270,70)
    ParticleManager:SetParticleControl(fx,0,q)
+   ParticleManager:SetParticleControl(fx,3,q)
    local hit=false area(c,q,88,function(v) if c.id~="R1842" or v:HasModifier("modifier_puck_coiled") then hit=true end end)
    if hit then X.cut(fx) bodies[i]=nil X.pop("orbHit",q,200) X.area(c.h,c.b,q,200,val(c.b,"hero_damage",100)) end
   end

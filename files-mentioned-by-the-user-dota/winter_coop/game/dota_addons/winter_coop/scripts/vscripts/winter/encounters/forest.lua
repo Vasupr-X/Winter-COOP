@@ -204,7 +204,7 @@ function Forest.castPineconeBounce(caster,initialHero,ignoreOnceFlag)
     ApplyDamage({victim=hitHero,attacker=(E.isValid(caster) and caster) or hitHero,damage=C.pinecone.damage,damage_type=DAMAGE_TYPE_MAGICAL})
    end
    if E.isAlive(hitHero) and hitHero.AddNewModifier then
-    hitHero:AddNewModifier(caster,nil,"modifier_wc_mushroom_rot_slow",{duration=C.pinecone.slowDuration})
+    hitHero:AddNewModifier((E.isValid(caster) and caster) or nil,nil,"modifier_wc_mushroom_rot_slow",{duration=C.pinecone.slowDuration})
    end
    if bouncesLeft>0 then
     local heroes=E.findOpposingHeroes(teamNum,hitPos,C.pinecone.bounceRadius)
@@ -273,7 +273,7 @@ function Forest.spawnMushroomCloud(pos,owner)
   for _,h in ipairs(E.findOpposingHeroes(teamNum,gp,r)) do
    if ApplyDamage then ApplyDamage({victim=h,attacker=(E.isValid(owner) and owner) or h,damage=tickDmg,damage_type=DAMAGE_TYPE_MAGICAL}) end
    if E.isAlive(h) and h.AddNewModifier then
-    h:AddNewModifier(owner,nil,"modifier_wc_mushroom_rot_slow",{duration=C.mushroom.tickInterval+0.25})
+    h:AddNewModifier((E.isValid(owner) and owner) or nil,nil,"modifier_wc_mushroom_rot_slow",{duration=C.mushroom.tickInterval+0.25})
    end
   end
   return C.mushroom.tickInterval

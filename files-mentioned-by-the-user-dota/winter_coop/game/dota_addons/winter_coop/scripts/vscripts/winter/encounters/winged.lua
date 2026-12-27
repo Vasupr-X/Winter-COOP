@@ -122,7 +122,8 @@ local function destroyTornado(rec,reason)
   E.stopSound(C.assets.sounds.tornadoCast,rec.dummy or rec.owner)
  end
  if E.isValid(rec.owner) then E.stopSound(C.assets.sounds.tornadoCast,rec.owner) end
- E.cutParticle(rec.fx)
+ local hardCut=(reason=="clear_all" or reason=="stopped" or reason=="abort" or reason=="ripper_dead")
+ E.cutParticle(rec.fx,hardCut)
  rec.fx=nil
  if E.isValid(rec.dummy) and UTIL_Remove then pcall(UTIL_Remove,rec.dummy) end
  rec.dummy=nil

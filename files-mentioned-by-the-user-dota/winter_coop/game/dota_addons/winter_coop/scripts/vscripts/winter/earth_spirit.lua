@@ -149,6 +149,7 @@ function R.intercept(k)
  ParticleManager:SetParticleControl(tracer,0,p)
  ParticleManager:SetParticleControl(tracer,1,initGoal)
  ParticleManager:SetParticleControl(tracer,2,Vector(speed,0,0))
+ if isPush then ParticleManager:SetParticleControl(tracer,3,initGoal) end
  local beamFx=nil
  local last=X.now() local turned=false local target=dst
  X.timer(field.h,0,function()
@@ -181,6 +182,7 @@ function R.intercept(k)
   ParticleManager:SetParticleControl(tracer,0,p)
   ParticleManager:SetParticleControl(tracer,1,q)
   ParticleManager:SetParticleControl(tracer,2,Vector(speed,0,0))
+  if isPush then ParticleManager:SetParticleControl(tracer,3,q) end
   ParticleManager:SetParticleControlForward(tracer,0,dir)
   if beamFx then
    if isPush and X.live(magnet) then
@@ -217,7 +219,7 @@ local slow=R.mod("rockslow",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
 function slow:GetModifierMoveSpeedBonus_Percentage()
  local a=self:GetAbility()
  local base=(a and a:GetSpecialValueFor("move_slow")) or 0
- return -math.max(0,base*C.slow+sfStat(self:GetCaster(),"earth_spirit_3"))
+ return -math.min(100,math.max(0,base*C.slow+sfStat(self:GetCaster(),"earth_spirit_3")))
 end
 R.mod("rolling",nil,{[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_SILENCED]=true})
 local function add(m,u)
@@ -513,6 +515,21 @@ local function update(m,dt)
   end
  end)
 end
+local function finishRoll(h,b,popFx)
+ if not b or b.cleaned then return end
+ b.cleaned=true
+ local fx,shell,lock=b.fx,b.shell,b.lock
+ b.fx=nil b.shell=nil b.lock=nil
+ X.cut(fx) X.remove(shell)
+ if X.valid(h) then
+  if h.wcRoll==b then h.wcRoll=nil end
+  if h.StopSound then h:StopSound("Hero_EarthSpirit.RollingBoulder.Loop") end
+  if h.RemoveNoDraw then h:RemoveNoDraw() end
+  require("winter.wardrobe").hide(h,false)
+  if lock then X.release(h,lock) elseif h.RemoveModifierByName then h:RemoveModifierByName("modifier_wc_rolling") end
+  if popFx then X.pop("form8",h:GetAbsOrigin(),125) end
+ end
+end
 R.skill("rolling","earth_spirit_rolling_boulder",function(m,a,o,h,u,p)
  if h.wcRoll then return end
  local v=norm(p-h:GetAbsOrigin()) if v:Length2D()==0 then v=h:GetForwardVector() end
@@ -521,17 +538,13 @@ R.skill("rolling","earth_spirit_rolling_boulder",function(m,a,o,h,u,p)
  b.fx=X.particle("roll8",h:GetAbsOrigin())
  b.shell=X.prop("shell8",h:GetAbsOrigin()+Vector(0,0,85),1)
  local lock=R.buff(h,h,"rolling",-1,a)
+ b.lock=lock
  h.wcRoll=b
  X.timer(h,0,function()
-  if not X.live(h) or not m.on or not X.valid(lock) or X.now()>=b.finish or h:IsStunned() or h:IsRooted() or h:IsCurrentlyHorizontalMotionControlled() or h:IsCurrentlyVerticalMotionControlled() or m.on[4]==0 then return end
+  if b.cleaned or h.wcRoll~=b or not X.live(h) or not m.on or not X.valid(lock) or X.now()>=b.finish or h:IsStunned() or h:IsRooted() or h:IsCurrentlyHorizontalMotionControlled() or h:IsCurrentlyVerticalMotionControlled() or m.on[4]==0 then return end
   return .02
  end,function()
-  X.cut(b.fx) X.remove(b.shell)
-  if X.valid(h) then
-   h.wcRoll=nil h:StopSound("Hero_EarthSpirit.RollingBoulder.Loop")
-   h:RemoveNoDraw() require("winter.wardrobe").hide(h,false)
-   X.release(h,lock) X.pop("form8",h:GetAbsOrigin(),125)
-  end
+  finishRoll(h,b,true)
  end)
  h:Stop() h:EmitSound("Hero_EarthSpirit.RollingBoulder.Loop")
  if X.valid(b.shell) then h:AddNoDraw() require("winter.wardrobe").hide(h,true) end
@@ -664,12 +677,7 @@ function M.cleanup(m)
  end
  local h=m.h
  if X.valid(h) and h.wcRoll then
-  local b=h.wcRoll
-  h.wcRoll=nil
-  X.cut(b.fx) X.remove(b.shell)
-  if h.StopSound then h:StopSound("Hero_EarthSpirit.RollingBoulder.Loop") end
-  if h.RemoveNoDraw then h:RemoveNoDraw() end
-  require("winter.wardrobe").hide(h,false)
+  finishRoll(h,h.wcRoll,false)
  end
 end
 function M.status(m)

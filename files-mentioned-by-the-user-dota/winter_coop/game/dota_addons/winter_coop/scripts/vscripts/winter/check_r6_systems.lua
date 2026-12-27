@@ -670,21 +670,23 @@ local function run()
  local c2Cloak = Snowflakes.registerItem(56, "item_cloak", nil)
  Snowflakes.applyPassiveAmplifier(56, c2Cloak.uid, "rare") -- +20% on 18 magic_resist => +3.6 exact float
  local c2Octarine = Snowflakes.registerItem(56, "item_octarine_core", nil)
- Snowflakes.applyPassiveAmplifier(56, c2Octarine.uid, "rare") -- +20% on 20 CDR => +4 cdr, 450 hp => 90, 450 mana => 90, 6 mana_regen => 1.2
+ Snowflakes.applyPassiveAmplifier(56, c2Octarine.uid, "rare") -- +20% on 450 hp => 90, 450 mana => 90, 6 mana_regen => 1.2 (CDR excluded while non-stacking)
+ local c2Chain = Snowflakes.registerItem(56, "item_chainmail", nil)
+ Snowflakes.applyPassiveAmplifier(56, c2Chain.uid, "common") -- +10% on 4 armor => +0.4 exact float (must not round to 0)
  local c2BackpackPlate = Snowflakes.registerItem(56, "item_platemail", nil, { slot = 6 })
  Snowflakes.applyPassiveAmplifier(56, c2BackpackPlate.uid, "legendary") -- inactive slot 6 => +0
  local c2Mod, c2Pay = Snowflakes.applyToHero(56, c2ModHero)
  assert(c2Mod ~= nil and c2Pay ~= nil, "C2: modifier_wc_snowflakes must be applied even when amplified items have no snowflakes")
  assert(Snowflakes.getStat(56, "chen_8") == 1, "C2: hero snowflake chen_8 must remain uninflated at 1")
- assert(c2Mod:GetModifierPhysicalArmorBonus() == 3, "C2: armor must be 1 (sf_chen_8) + 2 (item_platemail +20%), excluding slot 6 backpack platemail")
+ assert(math.abs(c2Mod:GetModifierPhysicalArmorBonus() - 3.4) < 1e-6, "C2: armor must be 1 (sf_chen_8) + 2 (item_platemail +20%) + 0.4 (item_chainmail +10%), excluding slot 6 backpack platemail")
  assert(c2Mod:GetModifierBonusStats_Strength() == 5, "C2: item_reaver +20% must grant +5 STR")
  assert(c2Mod:GetModifierBonusStats_Agility() == 5, "C2: item_eagle +20% must grant +5 AGI")
  assert(c2Mod:GetModifierBonusStats_Intellect() == 5, "C2: item_mystic_staff +20% must grant +5 INT")
  assert(c2Mod:GetModifierEvasion_Constant() == 3, "C2: item_talisman_of_evasion +20% must grant +3 evasion")
  assert(math.abs(c2Mod:GetModifierConstantHealthRegen() - 0.9) < 1e-6, "C2: item_ring_of_health +20% must preserve float +0.9 HP regen")
  assert(math.abs(c2Mod:GetModifierMagicalResistanceBonus() - 3.6) < 1e-6, "C2: item_cloak +20% must preserve float +3.6 magic resist")
- assert(c2Mod:GetModifierHealthBonus() == 90 and c2Mod:GetModifierManaBonus() == 90 and c2Mod:GetModifierPercentageCooldown() == 4 and math.abs(c2Mod:GetModifierConstantManaRegen() - 1.2) < 1e-6,
-  "C2: item_octarine_core +20% must grant +90 HP, +90 mana, +4 CDR, +1.2 mana regen")
+ assert(c2Mod:GetModifierHealthBonus() == 90 and c2Mod:GetModifierManaBonus() == 90 and c2Mod:GetModifierPercentageCooldown() == 0 and math.abs(c2Mod:GetModifierConstantManaRegen() - 1.2) < 1e-6,
+  "C2: item_octarine_core +20% must grant +90 HP, +90 mana, +1.2 mana regen, and 0 non-stacking CDR")
  -- Verify CustomTransmitterData round-trip carries the 4 new fields
  local c2Tx = c2Mod:AddCustomTransmitterData()
  local c2Client = makeModStub(modifier_wc_snowflakes)

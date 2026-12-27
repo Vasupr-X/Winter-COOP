@@ -509,6 +509,13 @@ function Trolls.buildDefinition()
    for i=1,#nets do
     if not E.isAlive(nets[i].caster) then cleanupNet(nets[i],"caster_dead_tick",true) end
    end
+   -- Prune dead thiefState / netNext entries in case unit_died was skipped
+   for u in pairs(Trolls.runtime.thiefState) do
+    if not E.isAlive(u) then Trolls.runtime.thiefState[u]=nil end
+   end
+   for u in pairs(Trolls.runtime.netNext) do
+    if not E.isAlive(u) then Trolls.runtime.netNext[u]=nil end
+   end
 
    for _,u in ipairs(foes) do
     if E.isAlive(u) and not E.isAiPaused(u) then

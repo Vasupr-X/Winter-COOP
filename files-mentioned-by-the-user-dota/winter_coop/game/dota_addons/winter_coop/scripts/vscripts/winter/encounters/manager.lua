@@ -63,8 +63,9 @@ function Manager.new(deps)
  events:on("*",function(ev)
   if ev.kind=="director_decision" or not self.active or not self.active.active then return end
   local ctx=self:_buildContext()
-  local snap=self:getWorldSnapshot(false)
-  self.director:onEvent(ctx,ev,snap)
+  local okS,snap=pcall(self.getWorldSnapshot,self,false)
+  if not okS then snap=nil end
+  pcall(self.director.onEvent,self.director,ctx,ev,snap)
  end)
  return self
 end
@@ -189,7 +190,12 @@ local function logLifecycleError(self,key,err,now)
  if st then
   st.lifecycleErrAt=st.lifecycleErrAt or {}
   st.lifecycleErrMsg=st.lifecycleErrMsg or {}
-  local t=now or self.timeFn()
+  local t=now
+  if t==nil and self.timeFn then
+   local okT,v=pcall(self.timeFn)
+   if okT and type(v)=="number" then t=v end
+  end
+  t=t or 0
   if st.lifecycleErrMsg[key]==msg and t<(st.lifecycleErrAt[key] or 0) then return end
   st.lifecycleErrMsg[key]=msg
   st.lifecycleErrAt[key]=t+5
@@ -203,9 +209,6 @@ end
 
 function Manager:start(defOrTrial,participants,t)
  local now=t or self.timeFn()
- if self.active and self.active.active then
-  self:cleanup("restart")
- end
  local def=defOrTrial
  if type(defOrTrial)=="string" then
   def=Registry.get(defOrTrial)
@@ -215,6 +218,11 @@ function Manager:start(defOrTrial,participants,t)
   def=Registry.fromTrial(defOrTrial,self.runState and self.runState.round)
  end
  assert(def,"EncounterManager:start requires a valid encounter definition or trial")
+
+ if self.active and self.active.active then
+  self:cleanup("restart")
+  self.active=nil
+ end
 
  if self.arena and self.arena.clear then
   local okC,errC=pcall(self.arena.clear)
@@ -262,7 +270,12 @@ function Manager:start(defOrTrial,participants,t)
  local ctx=self:_buildContext(self.active.participants)
  if def.onStart then
   local ok,err=pcall(def.onStart,self,self.active)
-  if not ok then print("[WC][Encounter] def.onStart error ("..def.id.."): "..tostring(err)) end
+  if not ok then
+   logLifecycleError(self,"def.onStart("..tostring(def.id)..")",err,now)
+   self:cleanup("start_error")
+   self.active=nil
+   return nil,err
+  end
  end
  local okW,world=pcall(self.getWorldSnapshot,self,true)
  if not okW then logLifecycleError(self,"getWorldSnapshot(start)",world,now) world=nil end
@@ -300,7 +313,7 @@ function Manager:update(t)
  local capSched=self.active.captainSchedule
  if capSched and not self.active.captainSpawned and now>=capSched.at then
   self.active.captainSpawned=true
-  self:queueGroup({
+  local okCap,errCap=pcall(self.queueGroup,self,{
    groupId="captain",
    waveIndex=3,
    count=1,
@@ -308,17 +321,18 @@ function Manager:update(t)
    category="captain",
    telegraphed=true,
   })
-  self.events:emit("captain_spawned",{encounterId=self.active.id,kind=capSched.kind})
+  if not okCap then logLifecycleError(self,"queueGroup(captain)",errCap,now) end
+  pcall(self.events.emit,self.events,"captain_spawned",{encounterId=self.active.id,kind=capSched.kind})
  end
 
  -- Periodic reinforcement policy
  local pol=self.active.reinforcementPolicy
- if pol and pol.enabled and self.active.nextReinforcementAt and now>=self.active.nextReinforcementAt then
+ if okW and pol and pol.enabled and self.active.nextReinforcementAt and now>=self.active.nextReinforcementAt then
   local want=(pol.baseCount or 4)+self.active.participants+math.floor(self.active.wave/2)
   local allowed=self.director:clampSpawnCount(nil,want,world,{maxTotalEnemies=pol.cap})
   if allowed>0 then
    self.active.wave=self.active.wave+1
-   self:queueGroup({
+   local okQ,errQ=pcall(self.queueGroup,self,{
     groupId="wave_"..self.active.wave,
     waveIndex=self.active.wave,
     count=allowed,
@@ -326,7 +340,8 @@ function Manager:update(t)
     category="ordinary",
     telegraphed=true,
    })
-   self.events:emit("reinforcement_triggered",{encounterId=self.active.id,wave=self.active.wave,count=allowed})
+   if not okQ then logLifecycleError(self,"queueGroup(wave)",errQ,now) end
+   pcall(self.events.emit,self.events,"reinforcement_triggered",{encounterId=self.active.id,wave=self.active.wave,count=allowed})
   end
   local nextGap=math.max(pol.minInterval or 8,(pol.interval or 12)-self.active.wave)
   self.active.nextReinforcementAt=now+nextGap
@@ -335,20 +350,14 @@ function Manager:update(t)
  -- Evacuation window signal
  if not self.active.evacuationEmitted and now>=self.active.endsAt then
   self.active.evacuationEmitted=true
-  self.events:emit("encounter_evacuation_opened",{encounterId=self.active.id,time=now})
+  pcall(self.events.emit,self.events,"encounter_evacuation_opened",{encounterId=self.active.id,time=now})
  end
 
  -- Custom encounter tick
  local def=self.active.definition
  if def and def.onTick then
   local ok,err=pcall(def.onTick,self,self.active,dt,world)
-  if not ok then
-   if self.active.tickError~=tostring(err) or now>=(self.active.nextErrorLog or 0) then
-    print("[WC][Encounter] def.onTick error: "..tostring(err))
-    self.active.tickError=tostring(err)
-    self.active.nextErrorLog=now+5
-   end
-  end
+  if not ok then logLifecycleError(self,"def.onTick",err,now) end
  end
 
  -- Boss phase & attack selection tick
@@ -585,7 +594,7 @@ function Manager:releaseParticle(id)
   if self.tempParticles[i]==id then
    table.remove(self.tempParticles,i)
    local ok,T=pcall(require,"winter.trace")
-   if ok and T and T.particleDestroy then T.particleDestroy(id) end
+   if ok and T and T.particleDestroy then pcall(T.particleDestroy,id) end
    if ParticleManager then
     local done,err=pcall(function()
      ParticleManager:DestroyParticle(id,false)
@@ -623,7 +632,7 @@ function Manager:cleanup(reason)
   local rec=self.tempEntities[i]
   if isValid(rec.ent) then
    local ok,T=pcall(require,"winter.trace")
-   if ok and T and T.entityRemove then T.entityRemove(rec.ent,"enc_"..why) end
+   if ok and T and T.entityRemove then pcall(T.entityRemove,rec.ent,"enc_"..why) end
    if UTIL_Remove then pcall(UTIL_Remove,rec.ent) end
   end
  end

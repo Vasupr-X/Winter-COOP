@@ -87,11 +87,11 @@ local CONTROL_PATTERNS = {
 
 local DEFENSIVE_PATTERNS = {
  "shield", "heal", "warcry", "shift", "tether", "armor", "guard", "barrier",
- "shell", "grave", "borrowed_time", "black_king_bar", "ghost", "glimmer",
+ "shell", "shallow_grave", "borrowed_time", "black_king_bar", "ghost", "glimmer",
  "mekansm", "guardian_greaves", "pipe", "crimson", "lotus", "satanic",
  "blade_mail", "force_staff", "hurricane_pike", "healing_ward", "living_armor",
  "cold_embrace", "false_promise", "purification", "heavenly_grace",
- "press_the_attack", "shallow_grave", "aphotic_shield",
+ "press_the_attack", "aphotic_shield",
 }
 
 local SELF_DEFENSIVE_NO_TARGET_PATTERNS = {
@@ -382,8 +382,9 @@ local function classifyAbilityAction(ab, abName, countsByAction)
  if bestKey then return bestKey end
  if itemSpec and itemSpec.role then return itemSpec.role end
  if matchAnyPattern(abName, CONTROL_PATTERNS) then return "cast_control" end
- if matchAnyPattern(abName, DEFENSIVE_PATTERNS) then return "cast_defensive" end
  local tt = getTargetTeam(ab)
+ local strictlyEnemyOnly = tt and hasBit(tt, DOTA_UNIT_TARGET_TEAM_ENEMY) and not hasBit(tt, DOTA_UNIT_TARGET_TEAM_FRIENDLY)
+ if not strictlyEnemyOnly and matchAnyPattern(abName, DEFENSIVE_PATTERNS) then return "cast_defensive" end
  if tt and hasBit(tt, DOTA_UNIT_TARGET_TEAM_FRIENDLY) and not hasBit(tt, DOTA_UNIT_TARGET_TEAM_ENEMY) then
   return "cast_defensive"
  end
@@ -447,7 +448,7 @@ local function computeDiagonalSpawnPos(center, idx, ringR)
 end
 
 local function isPointWalkableSingle(pt)
- if not pt or type(pt.x) ~= "number" or type(pt.y) ~= "number" then return false end
+ if not pt or type(pt.x) ~= "number" or type(pt.y) ~= "number" or pt.x ~= pt.x or pt.y ~= pt.y then return false end
  if not GridNav then return true end
  local v = Vector and Vector(pt.x, pt.y, pt.z or 0) or { x = pt.x, y = pt.y, z = pt.z or 0 }
  if GridNav.IsTraversable then
@@ -463,7 +464,7 @@ end
 
 local function isPointWalkable(pt, origin)
  if not isPointWalkableSingle(pt) then return false end
- if origin and type(origin.x) == "number" and type(origin.y) == "number" then
+ if origin and type(origin.x) == "number" and type(origin.y) == "number" and origin.x == origin.x and origin.y == origin.y then
   local mid = {
    x = (origin.x + pt.x) * 0.5,
    y = (origin.y + pt.y) * 0.5,
@@ -1348,8 +1349,8 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
   local casted = false
   local castCommit = Mirror.CFG.castCommitSec
   local silenced = isUnitSilenced(u)
- local muted = isUnitMuted(u)
- if not (silenced and muted) then
+  local muted = isUnitMuted(u)
+  if not (silenced and muted) then
    local wantClass = (action == "peel_ally") and "cast_control" or action
    local countsByAction = summary.castCounts or {}
    local counts = countsByAction[wantClass] or {}
@@ -1372,11 +1373,19 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
     local isSelfOnly = itemSpec and itemSpec.selfOnly == true
 
     -- Prevent wasting defensive buffs (self-only or ally-targetable) during offensive actions
-    if (action == "cast_damage" or action == "cast_control") and cls == "cast_defensive" then
-     if not (itemSpec and itemSpec.offensiveAoE) then return end
+    if action == "cast_damage" or action == "cast_control" then
+     local tt = getTargetTeam(ab)
+     local enemyAllowed = tt and hasBit(tt, DOTA_UNIT_TARGET_TEAM_ENEMY)
+     if cls == "cast_defensive" or (isAllyDef and not enemyAllowed) then
+      if not (itemSpec and itemSpec.offensiveAoE) then return end
+     end
     end
-    -- During peel_ally, only consider control abilities/items or ally-targetable defensives
-    if action == "peel_ally" and cls == "cast_defensive" and (isSelfOnly or not isAllyDef) then
+    -- During peel_ally, only consider control abilities/items or ally-targetable defensives when an injured ally exists
+    if action == "peel_ally" and cls == "cast_defensive" and (isSelfOnly or not isAllyDef or not woundedAlly) then
+     return
+    end
+    -- During cast_defensive, only consider actual defensive abilities/items (never fall through to offensive spells)
+    if action == "cast_defensive" and cls ~= "cast_defensive" then
      return
     end
     -- Avoid wasting self-only BKB/Satanic when self is healthy and we're saving a wounded ally
@@ -1424,7 +1433,7 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
    for _, opt in ipairs(options) do
     local ab, beh, abName, itemSpec = opt.ability, opt.behavior, opt.name, opt.itemSpec
     local victim = tEnt
-    if action == "cast_defensive" or (action == "peel_ally" and opt.cls == "cast_defensive") then
+    if (action == "cast_defensive" or action == "peel_ally") and opt.cls == "cast_defensive" then
      if opt.isSelfOnly then
       victim = u
      elseif woundedAlly and opt.isAllyDef and (action == "peel_ally" or hpPct >= Mirror.CFG.woundedAllyHpPct or getHpPct(woundedAlly) < hpPct) then
@@ -1451,7 +1460,7 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
       noTargetAllowed = enemyDist <= effRange + castBonus
      elseif isSelfDefensiveNoTarget(abName, itemSpec, opt.cls) then
       if itemSpec and itemSpec.teamAura and woundedAlly then
-       noTargetAllowed = dist2D(uPos, getPos(woundedAlly)) <= (itemSpec.radius or 1200)
+       noTargetAllowed = dist2D(uPos, getPos(woundedAlly)) <= (itemSpec.radius or 1200) or hpPct < 60
       else
        noTargetAllowed = (victim == u and (enemyDist <= Mirror.CFG.selfBuffEnemyProximity or hpPct < 60))
       end
@@ -1479,12 +1488,17 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
       end
      end
     elseif inRange and hasBit(beh, DOTA_ABILITY_BEHAVIOR_POINT) and u.CastAbilityOnPosition then
-     local targetPos = victim.GetAbsOrigin and victim:GetAbsOrigin() or makeGroundVector(vPos.x, vPos.y, vPos.z, victim)
-     if passesCastFilter(ab, "point", victim, targetPos) then
-      local okCast = pcall(u.CastAbilityOnPosition, u, targetPos, ab, -1)
-      if okCast then
-       casted = true
-       castCommit = math.max(Mirror.CFG.castCommitSec, math.min(1.2, getAbilityCastPoint(ab) + 0.15))
+     local isFriendlyVictim = (victim == u) or (victim == woundedAlly)
+     local wantTeam = isFriendlyVictim and DOTA_UNIT_TARGET_TEAM_FRIENDLY or DOTA_UNIT_TARGET_TEAM_ENEMY
+     local targetTeam = getTargetTeam(ab)
+     if targetTeam == nil or targetTeam == 0 or hasBit(targetTeam, wantTeam) then
+      local targetPos = victim.GetAbsOrigin and victim:GetAbsOrigin() or makeGroundVector(vPos.x, vPos.y, vPos.z, victim)
+      if passesCastFilter(ab, "point", victim, targetPos) then
+       local okCast = pcall(u.CastAbilityOnPosition, u, targetPos, ab, -1)
+       if okCast then
+        casted = true
+        castCommit = math.max(Mirror.CFG.castCommitSec, math.min(1.2, getAbilityCastPoint(ab) + 0.15))
+       end
       end
      end
     end
