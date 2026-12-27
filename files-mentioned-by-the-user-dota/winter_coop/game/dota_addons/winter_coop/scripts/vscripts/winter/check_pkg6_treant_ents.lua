@@ -703,7 +703,59 @@ local function runSuite()
   assert(okInner, errInner)
  end
 
- ArenaCfg.ACTIVE_PROFILE = "current_6000"
+ -- ========================================================================
+ -- 6. inner_3840 (Option A 8x8) labyrinth bounds, boss Nature's Guise cover,
+ --    100% stealth connectivity & abort cleanup
+ -- ========================================================================
+ do
+  resetEnv()
+  local ok38, err38 = pcall(function()
+   ArenaCfg.ACTIVE_PROFILE = "inner_3840"
+   local mgr = makeManager({ x = 180, y = 0, z = -128 })
+   local spawnEv = nil
+   mgr.events:on("treant_forest_spawned", function(ev) spawnEv = ev.data end)
+   mgr:start("treant", 1, now)
+   local ctx = mgr.active.treantCtx
+   local bounds = Treant.getArenaBounds(TreantCfg.forest)
+   local count = #ctx.forestTrees
+   assert(bounds.profileId == "inner_3840" and bounds.courtHalf == 1920 and bounds.maxCoord == 1540 and bounds.clearingRadius == 460,
+    "inner_3840 bounds contract mismatch")
+   assert(count >= 40 and count <= 140, "inner_3840 must spawn 40..140 trees, got " .. tostring(count))
+   assert(spawnEv and spawnEv.profile == "inner_3840" and spawnEv.createdModel == count and spawnEv.failed == 0)
+   for i, tr in ipairs(ctx.forestTrees) do
+    assert(dist2D(tr.pos, { x = 0, y = 0 }) >= 460)
+    assert(math.abs(tr.pos.x) >= 210 and math.abs(tr.pos.y) >= 210)
+    assert(math.abs(math.abs(tr.pos.x) - math.abs(tr.pos.y)) / math.sqrt(2) >= 129.5)
+    assert(math.abs(tr.pos.x) <= 1540 and math.abs(tr.pos.y) <= 1540)
+    for j = i + 1, count do
+     assert(dist2D(tr.pos, ctx.forestTrees[j].pos) >= TreantCfg.forest.minTreeSpacing - 0.1)
+    end
+   end
+   local bossPos = ctx.boss:GetAbsOrigin()
+   local underBoss, startTree = Treant.isUnderTreeCover(bossPos, Treant.getAllLiveTrees(ctx), TreantCfg.ambush.guiseTreeRadius)
+   assert(underBoss and startTree ~= nil, "Treant spawn on inner_3840 must lie within 265u of flanking pine")
+   local seen = { [startTree.id] = true }
+   local q = { startTree }
+   local head = 1
+   while head <= #q do
+    local cur = q[head]; head = head + 1
+    for _, other in ipairs(ctx.forestTrees) do
+     if not seen[other.id] and dist2D(cur.pos, other.pos) <= TreantCfg.ambush.chainStepRadius then
+      seen[other.id] = true
+      q[#q + 1] = other
+     end
+    end
+   end
+   assert(#q == count, string.format("Expected 100%% stealth-connected inner_3840 labyrinth, reached %d/%d", #q, count))
+   mgr:abort("pkg6_test_inner_3840_cleanup")
+   for _, ct in ipairs(createdTrees) do assert(ct.entity:IsNull()) end
+   assert(countLiveParticles() == 0 and #particles.doubleOps == 0)
+  end)
+  ArenaCfg.ACTIVE_PROFILE = "inner_3840"
+  assert(ok38, err38)
+ end
+
+ ArenaCfg.ACTIVE_PROFILE = "inner_3840"
  print("[WC] check_pkg6_treant_ents passed")
  return true
 end

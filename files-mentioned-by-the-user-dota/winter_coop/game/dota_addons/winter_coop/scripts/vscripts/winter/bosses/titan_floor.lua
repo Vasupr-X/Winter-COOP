@@ -164,21 +164,63 @@ local function getArenaEt()
  local prof=ArenaCfg and ArenaCfg.active and ArenaCfg.active()
  return (prof and prof.et) or {}
 end
+local function boundsFromHalf(h)
+ if math.abs(h-math.floor(h))>1e-6 then
+  local cnt=math.floor(h*2+1+0.5)
+  return 0,cnt-1,cnt,(cnt-1)*0.5
+ end
+ return -h,h,2*h+1,0
+end
+local function resolveGridBounds(c,st)
+ local stMin,stMax=st and st.gridMin,st and st.gridMax
+ local cMin,cMax=c and c.gridMin,c and c.gridMax
+ local stHalf,cHalf=st and st.gridHalf,c and c.gridHalf
+ if stMin~=nil and stMax~=nil then
+  local cnt=stMax-stMin+1
+  return stMin,stMax,cnt,(stMin+stMax)*0.5
+ end
+ if stHalf~=nil then
+  if cMin~=nil and cMax~=nil and math.abs((cMax-cMin)-stHalf*2)<1e-6 then
+   local cnt=cMax-cMin+1
+   return cMin,cMax,cnt,(cMin+cMax)*0.5
+  end
+  return boundsFromHalf(stHalf)
+ end
+ if cMin~=nil and cMax~=nil then
+  if cHalf~=nil and math.abs((cMax-cMin)-cHalf*2)>1e-6 then
+   return boundsFromHalf(cHalf)
+  end
+  local cnt=cMax-cMin+1
+  return cMin,cMax,cnt,(cMin+cMax)*0.5
+ end
+ if cHalf~=nil then
+  return boundsFromHalf(cHalf)
+ end
+ local et=getArenaEt()
+ if et.gridMin~=nil and et.gridMax~=nil then
+  local cnt=et.gridMax-et.gridMin+1
+  return et.gridMin,et.gridMax,cnt,(et.gridMin+et.gridMax)*0.5
+ end
+ return boundsFromHalf(et.gridHalf or 2)
+end
 local function gridSpec(st)
  local c=(st and st.cfg) or {}
  local et=getArenaEt()
- local gridHalf=(st and st.gridHalf) or c.gridHalf or et.gridHalf or 2
+ local gridMin,gridMax,gridCount,centerIdx=resolveGridBounds(c,st)
+ local gridHalf=(gridMax-gridMin)*0.5
  local tileSize=(st and st.tileSize) or c.tileSize or et.tileSize or 480
  local floorZ=c.floorZ or et.floorZ or -128
  local brushMidZ=c.brushMidZ or et.brushMidZ or -168
  local center=(st and st.center) or Vector(0,0,floorZ)
  local margin=c.pitMargin or c.footRadius or 56
- local sameProfileGrid=(gridHalf==et.gridHalf) and (tileSize==et.tileSize)
- local halfAperture=(gridHalf+0.5)*tileSize
+ local etMin=(et.gridMin~=nil) and et.gridMin or -(et.gridHalf or 2)
+ local etMax=(et.gridMax~=nil) and et.gridMax or (et.gridHalf or 2)
+ local sameProfileGrid=(gridMin==etMin) and (gridMax==etMax) and (tileSize==et.tileSize)
+ local halfAperture=gridCount*tileSize*0.5
  local rimWidth=c.rimWidth or (sameProfileGrid and et.rimWidth or nil)
  local fallbackRim=halfAperture+math.min(tileSize*0.5,math.max(96,(rimWidth or tileSize)*0.5))
  local rimOffset=c.rimCenterOffset or (sameProfileGrid and et.rimCenterOffset or nil) or fallbackRim
- return gridHalf,tileSize,center,floorZ,brushMidZ,margin,rimOffset
+ return gridHalf,tileSize,center,floorZ,brushMidZ,margin,rimOffset,gridMin,gridMax,gridCount,centerIdx
 end
 local function tileBlockedForTitan(t)
  if not t then return false end
@@ -194,16 +236,17 @@ local function findTileByGrid(st,col,row)
  end
  return nil
 end
-local function tileCenterXY(t,center,tileSize)
- local tx=(t.center and t.center.x) or (center.x+(t.gx or 0)*tileSize)
- local ty=(t.center and t.center.y) or (center.y+(t.gy or 0)*tileSize)
+local function tileCenterXY(t,center,tileSize,centerIdx)
+ local ci=centerIdx or 0
+ local tx=(t.center and t.center.x) or (center.x+((t.gx or 0)-ci)*tileSize)
+ local ty=(t.center and t.center.y) or (center.y+((t.gy or 0)-ci)*tileSize)
  return tx,ty
 end
 local function tileHalfSize(t,tileSize)
  return (t and t.halfSize) or (tileSize*0.5)
 end
-local function pointInBlockedTile(px,py,t,center,tileSize,margin)
- local tx,ty=tileCenterXY(t,center,tileSize)
+local function pointInBlockedTile(px,py,t,center,tileSize,margin,centerIdx)
+ local tx,ty=tileCenterXY(t,center,tileSize,centerIdx)
  local half=tileHalfSize(t,tileSize)
  local dx=math.max(0,math.abs(px-tx)-half)
  local dy=math.max(0,math.abs(py-ty)-half)
@@ -211,8 +254,8 @@ local function pointInBlockedTile(px,py,t,center,tileSize,margin)
  if margin>0 and (dx*dx+dy*dy)<(margin*margin) then return true end
  return false
 end
-local function pointInExpandedTile(px,py,t,center,tileSize,margin)
- local tx,ty=tileCenterXY(t,center,tileSize)
+local function pointInExpandedTile(px,py,t,center,tileSize,margin,centerIdx)
+ local tx,ty=tileCenterXY(t,center,tileSize,centerIdx)
  local half=tileHalfSize(t,tileSize)
  local dx=math.max(0,math.abs(px-tx)-half)
  local dy=math.max(0,math.abs(py-ty)-half)
@@ -256,13 +299,14 @@ function F.mount(t,c,mgr)
  local tileSize=(c and c.tileSize) or expectedTileSize
  local brushMidZ=(c and c.brushMidZ) or et.brushMidZ or -168
  local floorZ=(c and c.floorZ) or et.floorZ or -128
+ local _,_,_,centerIdx=resolveGridBounds(c,nil)
  local b=Entities:FindByName(nil,t.id)
  if not valid(b) then
   for _,u in ipairs(Entities:FindAllByClassname("func_brush")) do
    if u:GetName():sub(-#t.id)==t.id then b=u break end
   end
  end
- t.home=Vector(t.gx*tileSize,t.gy*tileSize,brushMidZ)
+ t.home=Vector((t.gx-centerIdx)*tileSize,(t.gy-centerIdx)*tileSize,brushMidZ)
  t.center=t.home+Vector(0,0,floorZ-brushMidZ)
  if not valid(b) or (b:GetAbsOrigin()-t.home):Length2D()>1 or tileSize~=expectedTileSize then
   print("[WC][ET] unbound Hammer brush "..t.id..", disabled floor damage")
@@ -354,10 +398,11 @@ function F.getDestructionStats(st)
  local s=F.stats(st)
  local threshold=(st and st.cfg and st.cfg.restorativeThreshold) or 0.50
  local exceeds
+ -- Frozen owner ruling: 50% inclusive (32/64 on 8x8 triggers Restorative Echo Stomp after 4 ideal 8-spirit casts).
  if math.abs(threshold-0.5)<1e-9 then
-  exceeds=s.total>0 and (s.open*2>s.total)
+  exceeds=s.total>0 and (s.open*2>=s.total)
  else
-  exceeds=s.total>0 and (s.fraction>threshold+1e-9)
+  exceeds=s.total>0 and (s.fraction>=threshold-1e-9)
  end
  return {
   destroyed=s.open,
@@ -386,7 +431,7 @@ function F.tilesInArea(st,pos,radius)
  return out
 end
 function F.support(st,p)
- local gridHalf,tileSize=gridSpec(st)
+ local _,tileSize,_,_,_,_,_,_,_,gridCount=gridSpec(st)
  local foot=(st and st.cfg and st.cfg.footRadius) or 56
  if p.z-ground(p).z>140 then return true end
  local hit
@@ -396,25 +441,25 @@ function F.support(st,p)
   if not t.collapsed and a*a+b*b<=foot^2 then return true end
   if t.collapsed and a+b==0 then hit=t end
  end
- local edge=(gridHalf+.5)*tileSize-foot
+ local edge=gridCount*tileSize*0.5-foot
  if math.max(math.abs(p.x-st.center.x),math.abs(p.y-st.center.y))>=edge then return true end
  return not hit,hit
 end
 function F.isTileBlockedForTitan(st,col,row)
- local gridHalf=gridSpec(st)
- if math.abs(col)>gridHalf or math.abs(row)>gridHalf then return false end
+ local _,_,_,_,_,_,_,gridMin,gridMax=gridSpec(st)
+ if col<gridMin or col>gridMax or row<gridMin or row>gridMax then return false end
  local t=findTileByGrid(st,col,row)
  return tileBlockedForTitan(t)
 end
 function F.isPointInPit(st,pos,margin)
  if not st or not pos then return false end
- local _,tileSize,center,_,_,defaultMargin=gridSpec(st)
+ local _,tileSize,center,_,_,defaultMargin,_,_,_,_,centerIdx=gridSpec(st)
  local m=tonumber(margin)
  if m==nil then m=defaultMargin end
  if m<0 then m=0 end
  local px,py=pos.x or 0,pos.y or 0
  for _,t in pairs(st.tiles or {}) do
-  if tileBlockedForTitan(t) and pointInBlockedTile(px,py,t,center,tileSize,m) then
+  if tileBlockedForTitan(t) and pointInBlockedTile(px,py,t,center,tileSize,m,centerIdx) then
    return true,t
   end
  end
@@ -422,7 +467,7 @@ function F.isPointInPit(st,pos,margin)
 end
 function F.segmentCrossesPit(st,fromPos,toPos,margin)
  if not st or not fromPos or not toPos then return false end
- local _,tileSize,center,_,_,defaultMargin=gridSpec(st)
+ local _,tileSize,center,_,_,defaultMargin,_,_,_,_,centerIdx=gridSpec(st)
  local m=tonumber(margin)
  if m==nil then m=defaultMargin end
  if m<0 then m=0 end
@@ -430,7 +475,7 @@ function F.segmentCrossesPit(st,fromPos,toPos,margin)
  local bx,by=toPos.x or 0,toPos.y or 0
  for _,t in pairs(st.tiles or {}) do
   if tileBlockedForTitan(t) then
-   local tx,ty=tileCenterXY(t,center,tileSize)
+   local tx,ty=tileCenterXY(t,center,tileSize,centerIdx)
    local ext=tileHalfSize(t,tileSize)+m
    if segmentHitsExpandedBox(ax,ay,bx,by,tx,ty,ext) then
     return true,t
@@ -442,38 +487,38 @@ end
 local function cellKey(c,r)
  return tostring(c)..":"..tostring(r)
 end
-local function cellAxisOffset(idx,gridHalf,tileSize,rimOffset)
- if math.abs(idx)<=gridHalf then
-  return idx*tileSize
+local function cellAxisOffset(idx,gridMin,gridMax,centerIdx,tileSize,rimOffset)
+ if idx>=gridMin and idx<=gridMax then
+  return (idx-centerIdx)*tileSize
  end
- return (idx>0 and 1 or -1)*rimOffset
+ return (idx>gridMax and 1 or -1)*rimOffset
 end
-local function cellWorld(center,gridHalf,tileSize,floorZ,rimOffset,c,r)
- local wx=center.x+cellAxisOffset(c,gridHalf,tileSize,rimOffset)
- local wy=center.y+cellAxisOffset(r,gridHalf,tileSize,rimOffset)
+local function cellWorld(center,gridMin,gridMax,centerIdx,tileSize,floorZ,rimOffset,c,r)
+ local wx=center.x+cellAxisOffset(c,gridMin,gridMax,centerIdx,tileSize,rimOffset)
+ local wy=center.y+cellAxisOffset(r,gridMin,gridMax,centerIdx,tileSize,rimOffset)
  return ground(Vector(wx,wy,floorZ))
 end
-local function worldToCellAxis(d,gridHalf,tileSize,rimHalf)
- local halfAperture=(gridHalf+0.5)*tileSize
- if d>halfAperture then return rimHalf end
- if d<-halfAperture then return -rimHalf end
- return clamp(math.floor(d/tileSize+0.5),-gridHalf,gridHalf)
+local function worldToCellAxis(d,gridMin,gridMax,centerIdx,tileSize)
+ local halfAperture=(gridMax-gridMin+1)*tileSize*0.5
+ if d>halfAperture then return gridMax+1 end
+ if d<-halfAperture then return gridMin-1 end
+ return clamp(math.floor(d/tileSize+centerIdx+0.5),gridMin,gridMax)
 end
-local function worldToCell(pos,center,gridHalf,tileSize,rimHalf)
- local c=worldToCellAxis((pos.x or 0)-center.x,gridHalf,tileSize,rimHalf)
- local r=worldToCellAxis((pos.y or 0)-center.y,gridHalf,tileSize,rimHalf)
+local function worldToCell(pos,center,gridMin,gridMax,centerIdx,tileSize)
+ local c=worldToCellAxis((pos.x or 0)-center.x,gridMin,gridMax,centerIdx,tileSize)
+ local r=worldToCellAxis((pos.y or 0)-center.y,gridMin,gridMax,centerIdx,tileSize)
  return c,r
 end
-local function findNearestOpenCell(st,pos,center,gridHalf,tileSize,rimHalf,rimOffset)
- local tc,tr=worldToCell(pos,center,gridHalf,tileSize,rimHalf)
+local function findNearestOpenCell(st,pos,center,gridMin,gridMax,centerIdx,tileSize,rimOffset)
+ local tc,tr=worldToCell(pos,center,gridMin,gridMax,centerIdx,tileSize)
  if not F.isTileBlockedForTitan(st,tc,tr) then return tc,tr end
  local bestC,bestR,bestD=nil,nil,math.huge
  local px,py=pos.x or 0,pos.y or 0
- for c=-rimHalf,rimHalf do
-  for r=-rimHalf,rimHalf do
+ for c=gridMin-1,gridMax+1 do
+  for r=gridMin-1,gridMax+1 do
    if not F.isTileBlockedForTitan(st,c,r) then
-    local wx=center.x+cellAxisOffset(c,gridHalf,tileSize,rimOffset)
-    local wy=center.y+cellAxisOffset(r,gridHalf,tileSize,rimOffset)
+    local wx=center.x+cellAxisOffset(c,gridMin,gridMax,centerIdx,tileSize,rimOffset)
+    local wy=center.y+cellAxisOffset(r,gridMin,gridMax,centerIdx,tileSize,rimOffset)
     local d=(px-wx)*(px-wx)+(py-wy)*(py-wy)
     if d<bestD then bestC,bestR,bestD=c,r,d end
    end
@@ -492,14 +537,14 @@ local ASTAR_DIRS={
 }
 function F.findSafePath(st,fromPos,toPos,margin)
  if not st or not fromPos or not toPos then return nil end
- local gridHalf,tileSize,center,floorZ,_,defaultMargin,rimOffset=gridSpec(st)
+ local _,tileSize,center,floorZ,_,defaultMargin,rimOffset,gridMin,gridMax,_,centerIdx=gridSpec(st)
  local m=tonumber(margin)
  if m==nil then m=defaultMargin end
  if m<0 then m=0 end
- local rimHalf=gridHalf+1
- local sc,sr=findNearestOpenCell(st,fromPos,center,gridHalf,tileSize,rimHalf,rimOffset)
+ local rimMin,rimMax=gridMin-1,gridMax+1
+ local sc,sr=findNearestOpenCell(st,fromPos,center,gridMin,gridMax,centerIdx,tileSize,rimOffset)
  if not sc then return nil end
- local gc,gr=worldToCell(toPos,center,gridHalf,tileSize,rimHalf)
+ local gc,gr=worldToCell(toPos,center,gridMin,gridMax,centerIdx,tileSize)
  local goalSet={}
  local goalList={}
  if not F.isTileBlockedForTitan(st,gc,gr) then
@@ -508,7 +553,7 @@ function F.findSafePath(st,fromPos,toPos,margin)
  else
   for i=1,4 do
    local nc,nr=gc+ASTAR_DIRS[i][1],gr+ASTAR_DIRS[i][2]
-   if math.abs(nc)<=rimHalf and math.abs(nr)<=rimHalf and not F.isTileBlockedForTitan(st,nc,nr) then
+   if nc>=rimMin and nc<=rimMax and nr>=rimMin and nr<=rimMax and not F.isTileBlockedForTitan(st,nc,nr) then
     goalSet[cellKey(nc,nr)]=true
     goalList[#goalList+1]={nc,nr}
    end
@@ -516,7 +561,7 @@ function F.findSafePath(st,fromPos,toPos,margin)
   if #goalList==0 then
    for i=5,8 do
     local nc,nr=gc+ASTAR_DIRS[i][1],gr+ASTAR_DIRS[i][2]
-    if math.abs(nc)<=rimHalf and math.abs(nr)<=rimHalf and not F.isTileBlockedForTitan(st,nc,nr) then
+    if nc>=rimMin and nc<=rimMax and nr>=rimMin and nr<=rimMax and not F.isTileBlockedForTitan(st,nc,nr) then
      goalSet[cellKey(nc,nr)]=true
      goalList[#goalList+1]={nc,nr}
     end
@@ -526,7 +571,7 @@ function F.findSafePath(st,fromPos,toPos,margin)
  end
  local sKey=cellKey(sc,sr)
  if goalSet[sKey] then
-  return {cellWorld(center,gridHalf,tileSize,floorZ,rimOffset,sc,sr)}
+  return {cellWorld(center,gridMin,gridMax,centerIdx,tileSize,floorZ,rimOffset,sc,sr)}
  end
  local function heuristic(c,r)
   local best=math.huge
@@ -555,7 +600,7 @@ function F.findSafePath(st,fromPos,toPos,margin)
     local d=ASTAR_DIRS[i]
     local dc,dr,cost=d[1],d[2],d[3]
     local nc,nr=cur.c+dc,cur.r+dr
-    if math.abs(nc)<=rimHalf and math.abs(nr)<=rimHalf and not F.isTileBlockedForTitan(st,nc,nr) then
+    if nc>=rimMin and nc<=rimMax and nr>=rimMin and nr<=rimMax and not F.isTileBlockedForTitan(st,nc,nr) then
      local diagOk=true
      if dc~=0 and dr~=0 then
       -- Strict no corner-cutting: both orthogonal neighbors must be unblocked.
@@ -589,7 +634,7 @@ function F.findSafePath(st,fromPos,toPos,margin)
  end
  local raw={}
  for i=#cells,1,-1 do
-  raw[#raw+1]=cellWorld(center,gridHalf,tileSize,floorZ,rimOffset,cells[i][1],cells[i][2])
+  raw[#raw+1]=cellWorld(center,gridMin,gridMax,centerIdx,tileSize,floorZ,rimOffset,cells[i][1],cells[i][2])
  end
  if #raw<=1 then return raw end
  -- Smooth collinear/clear hops strictly verified against segmentCrossesPit.
@@ -613,7 +658,7 @@ function F.findSafePath(st,fromPos,toPos,margin)
 end
 function F.clampToSafeRim(st,pos,prevSafePos,margin)
  if not st or not pos then return pos,false end
- local gridHalf,tileSize,center,floorZ,_,defaultMargin,rimOffset=gridSpec(st)
+ local _,tileSize,center,floorZ,_,defaultMargin,rimOffset,gridMin,gridMax,_,centerIdx=gridSpec(st)
  local m=tonumber(margin)
  if m==nil then m=defaultMargin end
  if m<0 then m=0 end
@@ -648,8 +693,8 @@ function F.clampToSafeRim(st,pos,prevSafePos,margin)
   if d<bestDist then bestX,bestY,bestDist=cx,cy,d end
  end
  for _,t in pairs(st.tiles or {}) do
-  if tileBlockedForTitan(t) and pointInBlockedTile(px,py,t,center,tileSize,m) then
-   local tx,ty=tileCenterXY(t,center,tileSize)
+  if tileBlockedForTitan(t) and pointInBlockedTile(px,py,t,center,tileSize,m,centerIdx) then
+   local tx,ty=tileCenterXY(t,center,tileSize,centerIdx)
    local ext=tileHalfSize(t,tileSize)+pad
    tryCand(tx-ext,py)
    tryCand(tx+ext,py)
@@ -665,9 +710,9 @@ function F.clampToSafeRim(st,pos,prevSafePos,margin)
   return ground(Vector(bestX,bestY,floorZ)),true
  end
  -- 3. Deep-interior fallback: project to nearest unblocked cell center (within grid+rim).
- local nc,nr=findNearestOpenCell(st,pos,center,gridHalf,tileSize,gridHalf+1,rimOffset)
+ local nc,nr=findNearestOpenCell(st,pos,center,gridMin,gridMax,centerIdx,tileSize,rimOffset)
  if nc then
-  return cellWorld(center,gridHalf,tileSize,floorZ,rimOffset,nc,nr),true
+  return cellWorld(center,gridMin,gridMax,centerIdx,tileSize,floorZ,rimOffset,nc,nr),true
  end
  if prevSafePos then
   return ground(Vector(prevSafePos.x or 0,prevSafePos.y or 0,floorZ)),true
@@ -678,9 +723,10 @@ local function isTruthSetMember(setTbl,id)
  return setTbl~=nil and id~=nil and setTbl[id] and true or false
 end
 local function buildGridArrays(st,extraBlockedIds,candidateId)
- local gridHalf,tileSize,center,_,_,margin=gridSpec(st)
+ local gridHalf,tileSize,center,_,_,margin,_,gridMin,gridMax,gridCount,centerIdx=gridSpec(st)
+ local rimMin,rimMax=gridMin-1,gridMax+1
  local rimHalf=gridHalf+1
- local stride=2*rimHalf+1
+ local stride=gridCount+2
  local totalCells=stride*stride
  local walkable={}
  local tilesByIdx={}
@@ -688,10 +734,10 @@ local function buildGridArrays(st,extraBlockedIds,candidateId)
  local rimCells=0
  local totalIntact=0
  for ix=0,stride-1 do
-  local gx=ix-rimHalf
+  local gx=ix+rimMin
   local rowBase=ix*stride
   for iy=0,stride-1 do
-   local gy=iy-rimHalf
+   local gy=iy+rimMin
    local idx=rowBase+iy+1
    if ix==0 or ix==stride-1 or iy==0 or iy==stride-1 then
     walkable[idx]=true
@@ -716,13 +762,13 @@ local function buildGridArrays(st,extraBlockedIds,candidateId)
    end
   end
  end
- return gridHalf,tileSize,center,margin,rimHalf,stride,totalCells,rimCells,totalIntact,walkable,tilesByIdx,tileIdsByIdx
+ return gridHalf,tileSize,center,margin,rimHalf,stride,totalCells,rimCells,totalIntact,walkable,tilesByIdx,tileIdsByIdx,gridMin,gridMax,gridCount,centerIdx,rimMin,rimMax
 end
-local function runRimBfs(rimHalf,stride,walkable)
+local function runRimBfs(stride,walkable)
  local visited={}
  local queue={}
  local head,tail=1,1
- local startIdx=(rimHalf+rimHalf)*stride+rimHalf+1
+ local startIdx=1
  visited[startIdx]=true
  queue[1]=startIdx
  local reachableWalkable=0
@@ -769,9 +815,9 @@ local function resolveLivingHeroPos(entry)
  return nil,nil
 end
 local function analyzeConnectivityInternal(st,extraBlockedIds,candidateId,collectIsolated)
- local gridHalf,tileSize,center,margin,rimHalf,stride,totalCells,rimCells,totalIntact,walkable,tilesByIdx,tileIdsByIdx=
+ local gridHalf,tileSize,center,margin,rimHalf,stride,totalCells,rimCells,totalIntact,walkable,tilesByIdx,tileIdsByIdx,gridMin,gridMax,gridCount,centerIdx,rimMin,rimMax=
   buildGridArrays(st,extraBlockedIds,candidateId)
- local visited,reachableWalkable=runRimBfs(rimHalf,stride,walkable)
+ local visited,reachableWalkable=runRimBfs(stride,walkable)
  local reachableIntact=reachableWalkable-rimCells
  local unreachableIntact=totalIntact-reachableIntact
  local isolatedComponents=0
@@ -817,6 +863,12 @@ local function analyzeConnectivityInternal(st,extraBlockedIds,candidateId,collec
  end
  return {
   gridHalf=gridHalf,
+  gridMin=gridMin,
+  gridMax=gridMax,
+  gridCount=gridCount,
+  centerIdx=centerIdx,
+  rimMin=rimMin,
+  rimMax=rimMax,
   tileSize=tileSize,
   center=center,
   margin=margin,
@@ -842,20 +894,27 @@ function F.isBossOnTile(st,tile,bossPos)
  local pos=bossPos
  if not pos and st.boss and live(st.boss) then pos=st.boss:GetAbsOrigin() end
  if not pos then return false end
- local _,tileSize,center,_,_,margin=gridSpec(st)
- return pointInExpandedTile(pos.x or 0,pos.y or 0,tile,center,tileSize,math.max(0,margin or 56))
+ local _,tileSize,center,_,_,margin,_,_,_,_,centerIdx=gridSpec(st)
+ return pointInExpandedTile(pos.x or 0,pos.y or 0,tile,center,tileSize,math.max(0,margin or 56),centerIdx)
 end
--- Strictly 4-neighbor orthogonal connectivity analysis anchored at the outer walkable rim (rimHalf, 0).
+-- Strictly 4-neighbor orthogonal connectivity analysis anchored at the outer walkable rim (rimMin, rimMin).
 function F.analyzeConnectivity(st,extraBlockedIds)
  local r=analyzeConnectivityInternal(st,extraBlockedIds,nil,true)
  local rimHalf,stride,center,gridHalf,tileSize=r.rimHalf,r.stride,r.center,r.gridHalf,r.tileSize
+ local gridMin,gridMax,gridCount,centerIdx,rimMin,rimMax=r.gridMin,r.gridMax,r.gridCount,r.centerIdx,r.rimMin,r.rimMax
  local visited=r.visited
  local function cellIdx(gx,gy)
-  if math.abs(gx)>rimHalf or math.abs(gy)>rimHalf then return nil end
-  return (gx+rimHalf)*stride+(gy+rimHalf)+1
+  if gx<rimMin or gx>rimMax or gy<rimMin or gy>rimMax then return nil end
+  return (gx-rimMin)*stride+(gy-rimMin)+1
  end
  return {
   gridHalf=gridHalf,
+  gridMin=gridMin,
+  gridMax=gridMax,
+  gridCount=gridCount,
+  centerIdx=centerIdx,
+  rimMin=rimMin,
+  rimMax=rimMax,
   tileSize=tileSize,
   rimHalf=rimHalf,
   stride=stride,
@@ -875,7 +934,7 @@ function F.analyzeConnectivity(st,extraBlockedIds)
   end,
   isWorldPosReachable=function(pos)
    if not pos then return false end
-   local gc,gr=worldToCell(pos,center,gridHalf,tileSize,rimHalf)
+   local gc,gr=worldToCell(pos,center,gridMin,gridMax,centerIdx,tileSize)
    local idx=cellIdx(gc,gr)
    return idx~=nil and visited[idx]==true
   end,
@@ -889,17 +948,17 @@ function F.canSafelyDestroyTile(st,tile,bossPos,heroes,extraBlockedIds)
  if not st or not tile or not tile.id then return false,"invalid_tile" end
  if tileBlockedForTitan(tile) then return false,"tile_blocked" end
  if not F.isDestructible(tile) then return false,"not_destructible" end
- local gridHalf,tileSize,center,_,_,defaultMargin=gridSpec(st)
+ local _,tileSize,center,_,_,defaultMargin,_,gridMin,gridMax,_,centerIdx=gridSpec(st)
  local margin=math.max(0,defaultMargin or 56)
- local rimHalf=gridHalf+1
+ local rimMin,rimMax=gridMin-1,gridMax+1
  local bPos=bossPos
  if not bPos and st.boss and live(st.boss) then bPos=st.boss:GetAbsOrigin() end
  if bPos then
-  if pointInExpandedTile(bPos.x or 0,bPos.y or 0,tile,center,tileSize,margin) then
+  if pointInExpandedTile(bPos.x or 0,bPos.y or 0,tile,center,tileSize,margin,centerIdx) then
    return false,"boss_occupied"
   end
-  local bc,br=worldToCell(bPos,center,gridHalf,tileSize,rimHalf)
-  if math.abs(bc)<=gridHalf and math.abs(br)<=gridHalf then
+  local bc,br=worldToCell(bPos,center,gridMin,gridMax,centerIdx,tileSize)
+  if bc>=gridMin and bc<=gridMax and br>=gridMin and br<=gridMax then
    if bc==tile.gx and br==tile.gy then return false,"boss_occupied" end
    local bossTile=findTileByGrid(st,bc,br)
    if bossTile and isTruthSetMember(extraBlockedIds,bossTile.id) then
@@ -922,17 +981,17 @@ function F.canSafelyDestroyTile(st,tile,bossPos,heroes,extraBlockedIds)
  local stride=r.stride
  local visited=r.visited
  local function cellIdx(gx,gy)
-  return (gx+rimHalf)*stride+(gy+rimHalf)+1
+  return (gx-rimMin)*stride+(gy-rimMin)+1
  end
  local function hasVisitedOrthNeighbor(gx,gy)
-  if gx>-rimHalf and visited[cellIdx(gx-1,gy)] then return true end
-  if gx<rimHalf and visited[cellIdx(gx+1,gy)] then return true end
-  if gy>-rimHalf and visited[cellIdx(gx,gy-1)] then return true end
-  if gy<rimHalf and visited[cellIdx(gx,gy+1)] then return true end
+  if gx>rimMin and visited[cellIdx(gx-1,gy)] then return true end
+  if gx<rimMax and visited[cellIdx(gx+1,gy)] then return true end
+  if gy>rimMin and visited[cellIdx(gx,gy-1)] then return true end
+  if gy<rimMax and visited[cellIdx(gx,gy+1)] then return true end
   return false
  end
  if bPos then
-  local bc,br=worldToCell(bPos,center,gridHalf,tileSize,rimHalf)
+  local bc,br=worldToCell(bPos,center,gridMin,gridMax,centerIdx,tileSize)
   if not visited[cellIdx(bc,br)] then
    return false,"boss_unreachable"
   end
@@ -942,8 +1001,8 @@ function F.canSafelyDestroyTile(st,tile,bossPos,heroes,extraBlockedIds)
  for _,entry in pairs(heroPool) do
   local hp,hUnit=resolveLivingHeroPos(entry)
   if hp then
-   local hc,hr=worldToCell(hp,center,gridHalf,tileSize,rimHalf)
-   local onRim=(math.abs(hc)==rimHalf or math.abs(hr)==rimHalf)
+   local hc,hr=worldToCell(hp,center,gridMin,gridMax,centerIdx,tileSize)
+   local onRim=(hc==rimMin or hc==rimMax or hr==rimMin or hr==rimMax)
    if not onRim then
     local hTile=findTileByGrid(st,hc,hr)
     local isTargeted=(hc==tile.gx and hr==tile.gy)
@@ -972,18 +1031,17 @@ local ORTH_DIRS={{1,0},{-1,0},{0,1},{0,-1}}
 function F.scoreDestructionCandidate(st,tile,ctx)
  if not st or not tile then return -math.huge end
  ctx=ctx or {}
- local gridHalf,tileSize,center=gridSpec(st)
- local rimHalf=gridHalf+1
+ local _,tileSize,center,_,_,_,_,gridMin,gridMax,_,centerIdx=gridSpec(st)
  local role=ctx.role or "pursuer"
  local anchor=ctx.anchorPos or ctx.heroPos or tile.center
  local extraBlocked=ctx.extraBlockedIds
- local tx,ty=tileCenterXY(tile,center,tileSize)
+ local tx,ty=tileCenterXY(tile,center,tileSize,centerIdx)
  local dx=tx-(anchor.x or 0)
  local dy=ty-(anchor.y or 0)
  local distTiles=math.sqrt(dx*dx+dy*dy)/math.max(1,tileSize)
  local score=0
  -- 1. Explicit interior chasm bonus to avoid primitive outer edge-peeling.
- local isInterior=(math.abs(tile.gx)<gridHalf and math.abs(tile.gy)<gridHalf)
+ local isInterior=(tile.gx>gridMin and tile.gx<gridMax and tile.gy>gridMin and tile.gy<gridMax)
  if isInterior then
   score=score+1.60
  end
@@ -1011,7 +1069,7 @@ function F.scoreDestructionCandidate(st,tile,ctx)
  local adjBlocked=0
  for i=1,4 do
   local nx,ny=tile.gx+ORTH_DIRS[i][1],tile.gy+ORTH_DIRS[i][2]
-  if math.abs(nx)<=gridHalf and math.abs(ny)<=gridHalf then
+  if nx>=gridMin and nx<=gridMax and ny>=gridMin and ny<=gridMax then
    local nb=findTileByGrid(st,nx,ny)
    if nb and (tileBlockedForTitan(nb) or isTruthSetMember(extraBlocked,nb.id)) then
     adjBlocked=adjBlocked+1
@@ -1034,8 +1092,8 @@ function F.scoreDestructionCandidate(st,tile,ctx)
   for _,entry in pairs(heroPool) do
    local hp=resolveLivingHeroPos(entry)
    if hp then
-    local hc,hr=worldToCell(hp,center,gridHalf,tileSize,rimHalf)
-    if math.abs(hc)<=gridHalf and math.abs(hr)<=gridHalf then
+    local hc,hr=worldToCell(hp,center,gridMin,gridMax,centerIdx,tileSize)
+    if hc>=gridMin and hc<=gridMax and hr>=gridMin and hr<=gridMax then
      local md=math.abs(tile.gx-hc)+math.abs(tile.gy-hr)
      if md==1 then
       pressure=pressure+(role=="pursuer" and 0.65 or 0.40)

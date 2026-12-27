@@ -30,10 +30,13 @@ function H.getLayout()
  local right = rooms.right or { x = 4550, y = 0, z = 0, radius = 540 }
  local bottom = rooms.bottom or { x = 0, y = -4550, z = 0, radius = 540, spawnY = -5350, padY = -4408, gateY = -4060, padRadius = 114 }
  local coliseumHalf = map.coliseumHalf or 5000
+ local profileId = prof.id or "current_6000"
  return {
-  profileId = prof.id or "current_6000",
+  profileId = profileId,
+  isInnerCourt = (profileId == "inner_3840" or profileId == "inner_5280"),
   scaleFactor = prof.scaleFactor or 1.0,
-  courtHalf = map.courtHalf or 2640,
+  courtHalf = map.courtHalf or 1920,
+  courtMeshHalf = map.courtMeshHalf or map.courtHalf or 2160,
   courtZ = map.courtZ or -128,
   coliseumHalf = coliseumHalf,
   ringOffset = coliseumHalf - 5000,
@@ -133,9 +136,9 @@ local function ground(x, y)
  return GetGroundPosition(Vector(x, y, 256), nil)
 end
 
--- Outer flat Z=0 ring dressing (strictly outside [-2640, 2640]^2 and sloped ramps |x|,|y| <= 3680).
+-- Outer flat Z=0 ring dressing (strictly outside central destructible court and sloped ramps |x|,|y| <= 3680).
 local function spawnOuterRingDressing(layout)
- if layout.profileId ~= "inner_5280" then return end
+ if not layout.isInnerCourt then return end
  local floorZ = (DressingCfg.RULES and DressingCfg.RULES.outerFloorZ) or 0
  local obsStep = (DressingCfg.RULES and DressingCfg.RULES.obstructionStep) or 64
 
@@ -365,10 +368,10 @@ local function spawnOuterArchitecture(layout)
      end
     end
 
-    -- Legacy symmetric outer-wing pine/rock loops apply only to non-inner_5280 profiles;
-    -- inner_5280 replaces them with asymmetric outer-ring constructions, pine groves & ruins
+    -- Legacy symmetric outer-wing pine/rock loops apply only to non-inner profiles;
+    -- inner_3840 and inner_5280 replace them with asymmetric outer-ring constructions, pine groves & ruins
     -- in spawnOuterRingDressing(layout) to prevent overlap and preserve wide corridors.
-    if layout.profileId ~= "inner_5280" then
+    if not layout.isInnerCourt then
      local wingSeed = i * 3 + (s > 0 and 1 or 0)
      local pNear = pineKeys[(wingSeed % 3) + 1]
      local pMid = pineKeys[((wingSeed + 1) % 3) + 1]
@@ -400,10 +403,10 @@ local function spawnOuterArchitecture(layout)
      prop("tree", at(s * 792, 5200 + dR, 0), yaw + s * 19, 1.12, { zone = "outer_wing" })
     end
 
-    -- Permanent stone rim & ramp mouth markers (strictly outside [-2640, 2640]^2 incl. full footprint!)
-    if layout.profileId == "inner_5280" then
-     prop("rocks", at(s * 680, 2790, -136), yaw, 0.72, { zone = "rim" })
-     prop("lamp", at(s * 590, 2760, -128), yaw, 1.02, { zone = "rim" })
+    -- Permanent stone rim & ramp mouth markers (derived from layout.courtMeshHalf; strictly outside central court incl. full footprint!)
+    if layout.isInnerCourt then
+     prop("rocks", at(s * 680, layout.courtMeshHalf - 90, -136), yaw, 0.72, { zone = "rim" })
+     prop("lamp", at(s * 590, layout.courtMeshHalf - 120, -128), yaw, 1.02, { zone = "rim" })
     else
      prop("rocks", at(s * 394 * sf, 1390 * sf, -124), yaw, 0.64, { zone = "rim" })
      prop("lamp", at(s * 365 * sf, 976 * sf, -128), yaw, 1.0, { zone = "rim" })
@@ -412,15 +415,16 @@ local function spawnOuterArchitecture(layout)
   else
    -- Diagonal side: corner cliffs/drifts (legacy profiles only) & corner rim rubble
    for _, s in ipairs({ -1, 1 }) do
-    if layout.profileId ~= "inner_5280" then
+    if not layout.isInnerCourt then
      prop("cliff3", at(s * 960, 4420 + dR, -8), yaw + s * 28, 0.92, { skin = (i % 2), zone = "diag_wall" })
      prop("drift2", at(s * 1620, 4620 + dR, -6), yaw + 90 + s * 15, 0.95, { zone = "diag_wall" })
      prop("pine2", at(s * 1180, 4240 + dR, 0), yaw + s * 33, 1.56, { zone = "diag_wall" })
      prop("pineSnow", at(s * 1490, 4020 + dR, 0), yaw - s * 18, 1.22, { zone = "diag_wall" })
     end
-    if layout.profileId == "inner_5280" then
-     -- Diagonal corner rim nudged to 3930 so even worst-case scaled rock footprint (r=49u) clears +/-2640 by >= 26u.
-     prop("rocks", at(s * 90, 3930, -134), yaw + s * 32, 0.55, { zone = "rim" })
+    if layout.isInnerCourt then
+     -- Diagonal corner rim: 2910 on inner_3840 (courtMeshHalf=2160), 3930 on inner_5280 (courtMeshHalf=2880).
+     local diagRim = (layout.profileId == "inner_3840") and 2910 or 3930
+     prop("rocks", at(s * 90, diagRim, -134), yaw + s * 32, 0.55, { zone = "rim" })
     else
      prop("rocks", at(s * 188 * sf, 1365 * sf, -127), yaw + s * 32, 0.5, { zone = "rim" })
     end

@@ -185,7 +185,7 @@ local function resolveDoors(self, center)
  local cx, cy = finiteOr(center and center.x, 0), finiteOr(center and center.y, 0)
  local prof = ArenaCfg and ArenaCfg.active and ArenaCfg.active() or nil
  local scale = finiteOr(prof and prof.scaleFactor, 1.0)
- local isInner = prof and prof.id == "inner_5280"
+ local isInner = prof and (prof.id == "inner_3840" or prof.id == "inner_5280")
  local coliseumHalf = finiteOr(prof and prof.map and prof.map.coliseumHalf, 5000)
  local ringOffset = isInner and (coliseumHalf - 5000) or 0
  local out = {}

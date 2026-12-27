@@ -1,6 +1,6 @@
 const fs=require('fs'),{randomUUID:uid}=require('crypto');
 const cliArgs=process.argv.slice(2);
-let profileName=process.env.WC_MAP_PROFILE||'inner_5280';
+let profileName=process.env.WC_MAP_PROFILE||'inner_3840';
 let lightingName=(process.env.WC_LIGHTING_PRESET||'A').toUpperCase();
 let outputArg=null;
 for(const arg of cliArgs){
@@ -9,9 +9,10 @@ for(const arg of cliArgs){
  else if(!outputArg)outputArg=arg;
 }
 const PROFILES={
- inner_5280:{courtHalf:2880,shift:-120,uvSpan:12288,etGridHalf:5,etTileSize:480,worldBoundsHalf:6144},
- current_6000:{courtHalf:3000,shift:0,uvSpan:12288,etGridHalf:2,etTileSize:480,worldBoundsHalf:6200},
- enlarged_9000:{courtHalf:4500,shift:1500,uvSpan:16384,etGridHalf:3,etTileSize:1216,worldBoundsHalf:7800},
+ inner_3840:{courtHalf:2160,shift:-120,uvSpan:12288,gridMin:0,gridMax:7,etTileSize:480,worldBoundsHalf:6144},
+ inner_5280:{courtHalf:2880,shift:-120,uvSpan:12288,etGridHalf:5,gridMin:-5,gridMax:5,etTileSize:480,worldBoundsHalf:6144},
+ current_6000:{courtHalf:3000,shift:0,uvSpan:12288,etGridHalf:2,gridMin:-2,gridMax:2,etTileSize:480,worldBoundsHalf:6200},
+ enlarged_9000:{courtHalf:4500,shift:1500,uvSpan:16384,etGridHalf:3,gridMin:-3,gridMax:3,etTileSize:1216,worldBoundsHalf:7800},
 };
 const P=PROFILES[profileName];
 if(!P)throw Error('Unknown WC_MAP_PROFILE: '+profileName);
@@ -278,9 +279,11 @@ function oct(r,z,h,m){let t=r*k;slab(-r,r,-t,t,z,h,m);slab(-t,t,-r,-t,z,h,m,-r,r
 // ET floor: permanent world geometry stops at the aperture. Each visible
 // tile is a named Hammer brush with the same world-space UV as the court.
 function court(){
- const C=P.courtHalf,G=P.etGridHalf,T=P.etTileSize,H=T/2,A=(2*G+1)*H,W=A+64;
+ const C=P.courtHalf,GMIN=P.gridMin!==undefined?P.gridMin:-P.etGridHalf,GMAX=P.gridMax!==undefined?P.gridMax:P.etGridHalf;
+ const COUNT=GMAX-GMIN+1,CENTER=(GMIN+GMAX)*0.5,T=P.etTileSize,H=T/2,A=COUNT*H,W=A+64;
  // Top surface stays court.vmat (face 0); vertical chasm rim (-128..-288) uses dark rockwall instead of white snow.
  // Preserves exact aaa4666 snow-nav-backing beneath every walkable slab (slab(): snowBacking).
+ // inner_3840: C=2160, A=1920 (8x8 x 480u = 3840x3840 destructible floor, et_tile_0_0..7_7), indestructible rim = 240u per side.
  // inner_5280: C=2880, A=2640 (11x11 x 480u = 5280x5280 destructible floor), indestructible rim = 240u per side.
  // enlarged_9000: C=4500, A=4256 (7x7 x 1216u = 8512x8512 destructible floor), indestructible rim = 244u per side.
  for(const [a,b,c,d] of [[-C,-A,-C,C],[A,C,-C,C],[-A,A,-C,-A],[-A,A,A,C]])
@@ -292,8 +295,8 @@ function court(){
  for(const [a,b,c,d] of [[-W,-A,-W,W],[A,W,-W,W],[-A,A,-W,-A],[-A,A,A,W]])
   abyssSlab(a,b,c,d,-2048,-288);
  abyssSlab(-W,W,-W,W,-2112,-2048);
- for(let i=-G;i<=G;i++) for(let j=-G;j<=G;j++){
-  const x=i*T,y=j*T,name='et_tile_'+i+'_'+j;
+ for(let i=GMIN;i<=GMAX;i++) for(let j=GMIN;j<=GMAX;j++){
+  const x=(i-CENTER)*T,y=(j-CENTER)*T,name='et_tile_'+i+'_'+j;
   slab(x-H,x+H,y-H,y+H,-208,-128,pave,x-H,x+H,-128,false,true,false);
   const mesh=all.pop();all.pop(); // discard duplicate navigation backing
   const ent=makeEntity([x,y,-168],'func_brush',name,'"Solidity" "string" "1"\n"ScriptedMovement" "string" "1"\n"StartDisabled" "string" "0"\n"disableshadows" "string" "1"\n"rendermode" "string" "0"\n"rendercolor" "string" "255 255 255"\n"renderamt" "string" "255"')
@@ -363,7 +366,8 @@ all.push(read("world-bounds.txt")
  .replace(/"min" "string" ".*"/, '"min" "string" "-'+P.worldBoundsHalf+' -'+P.worldBoundsHalf+' 0"')
  .replace(/"max" "string" ".*"/, '"max" "string" "'+P.worldBoundsHalf+' '+P.worldBoundsHalf+' 0"'));
 const result = [read("header.txt"), all.join(",\n"), read("footer.txt")].join("\n");
-fs.writeFileSync(output,result);console.log(all.length,'elements','profile='+profileName,'lighting='+lightingName,'et='+(2*P.etGridHalf+1)+'x'+(2*P.etGridHalf+1)+'x'+P.etTileSize)
+const _etCount=(P.gridMax!==undefined?P.gridMax:P.etGridHalf)-(P.gridMin!==undefined?P.gridMin:-P.etGridHalf)+1;
+fs.writeFileSync(output,result);console.log(all.length,'elements','profile='+profileName,'lighting='+lightingName,'et='+_etCount+'x'+_etCount+'x'+P.etTileSize)
 
 
 

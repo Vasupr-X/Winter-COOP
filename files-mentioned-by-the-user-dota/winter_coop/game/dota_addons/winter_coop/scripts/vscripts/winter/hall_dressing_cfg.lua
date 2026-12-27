@@ -160,15 +160,15 @@ Cfg.PARTICLES = {
  halo = "particles/ui_mouseactions/range_finder_aoe.vpcf",
 }
 
--- Strict spatial playability contract for inner_5280:
--- 1. Central 5280x5280 court ([-2640, 2640]^2, all 121 ET tiles) is 100% FREE of all
+-- Strict spatial playability contract for inner_3840 (Option A: 8x8 x 480u):
+-- 1. Central 3840x3840 court ([-1920, 1920]^2, all 64 ET tiles) is 100% FREE of all
 --    permanent prop_dynamic & point_simple_obstruction entities (full scaled footprint!).
 -- 2. All 4 asymmetric curved stone constructions, pine clusters, standalone pines & ruins
 --    live on the flat Z = 0 outer snow wings/terraces (S = -120: ramps end at 3680,
 --    outer walls at 4880, buttresses protrude inward to 4820).
 Cfg.RULES = {
- profileId = "inner_5280",
- courtHalf = 2640,
+ profileId = "inner_3840",
+ courtHalf = 1920,
  courtMargin = 10,
  floorZ = -128,
  outerFloorZ = 0,

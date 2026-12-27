@@ -88,7 +88,7 @@ local function makeEnv()
 
  local function restore()
   local ArenaCfg = package.loaded["winter.arena_cfg"]
-  if ArenaCfg then ArenaCfg.ACTIVE_PROFILE = "inner_5280" end
+  if ArenaCfg then ArenaCfg.ACTIVE_PROFILE = "inner_3840" end
   for k in pairs(package.loaded) do
    if savedLoaded[k] == nil then package.loaded[k] = nil end
   end
@@ -109,12 +109,17 @@ local function makeEnv()
   return b
  end
 
- function env.populateGridBrushes(gridHalf, tileSize, brushMidZ)
+ function env.populateGridBrushes(gridHalf, tileSize, brushMidZ, gridMin, gridMax)
   env.brushes = {}
-  for gx = -gridHalf, gridHalf do
-   for gy = -gridHalf, gridHalf do
+  local gMin = gridMin ~= nil and gridMin or -gridHalf
+  local gMax = gridMax ~= nil and gridMax or gridHalf
+  local cIdx = (gMin + gMax) * 0.5
+  for gx = gMin, gMax do
+   for gy = gMin, gMax do
     local id = "et_tile_" .. tostring(gx) .. "_" .. tostring(gy)
-    env.brushes[#env.brushes + 1] = env.makeBrush(id, gx, gy, tileSize, brushMidZ)
+    local b = env.makeBrush(id, gx, gy, tileSize, brushMidZ)
+    b._pos = makeVec((gx - cIdx) * tileSize, (gy - cIdx) * tileSize, brushMidZ or -168)
+    env.brushes[#env.brushes + 1] = b
    end
   end
  end
@@ -372,14 +377,15 @@ local function testPitAvoidance(env)
  local Floor = require("winter.bosses.titan_floor")
  require("winter.bosses.titan_modifiers")
 
- assert(ArenaCfg.ACTIVE_PROFILE == "inner_5280", "Default ArenaCfg profile must be inner_5280")
- env.populateGridBrushes(5, 480, -168)
+ assert(ArenaCfg.ACTIVE_PROFILE == "inner_3840", "Default ArenaCfg profile must be inner_3840")
+ env.populateGridBrushes(3.5, 480, -168, 0, 7)
  Arena.center = makeVec(0, 0, -128)
  Arena.foes = {}
  Arena.pending = {}
  Arena.units = {}
 
- local hero = env.makeUnit("npc_dota_hero_sven", makeVec(480, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ -- On 8x8 even grid (centerIdx=3.5): et_tile_4_4 center = (240, 240), et_tile_3_4 = (-240, 240), et_tile_5_4 = (720, 240).
+ local hero = env.makeUnit("npc_dota_hero_sven", makeVec(720, 240, -128), DOTA_TEAM_GOODGUYS, true, 0)
  local team = { [0] = hero }
  local mgr = Manager.new({ timeFn = function() return env.now end })
  mgr:bind({ arena = Arena, run = Run, runState = Run.new(), team = team })
@@ -390,19 +396,19 @@ local function testPitAvoidance(env)
  local nav = assert(st.floorNav, "st.floorNav instance must be attached")
  local margin = st.cfg.pitMargin or st.cfg.footRadius or 56
 
- -- Place Titan west of center at (-480, 0); collapse vertical center barrier (0,-1), (0,0), (0,1).
- boss:SetAbsOrigin(makeVec(-480, 0, -128))
+ -- Place Titan west of center tile (4,4) at (-240, 240); collapse vertical barrier (4,3), (4,4), (4,5).
+ boss:SetAbsOrigin(makeVec(-240, 240, -128))
  st.lastSafePos = boss:GetAbsOrigin()
- assert(Floor.drop(mgr, st, st.tiles["et_tile_0_-1"]) == true)
- assert(Floor.drop(mgr, st, st.tiles["et_tile_0_0"]) == true)
- assert(Floor.drop(mgr, st, st.tiles["et_tile_0_1"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_4_3"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_4_4"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_4_5"]) == true)
 
- assert(nav:isTileBlockedForTitan(0, 0) == true, "Collapsed center tile must be blocked for Titan")
- assert(nav:isTileBlockedForTitan(1, 0) == false, "Intact tile must not be blocked")
- assert(nav:isTileBlockedForTitan(6, 0) == false, "Outer rim cell must remain walkable")
- assert(nav:isPointInPit(makeVec(0, 0, -128), margin) == true, "Center of pit must report in pit")
- assert(nav:isPointInPit(makeVec(260, 0, -128), margin) == true, "Point within 56u margin of pit edge must report in pit")
- assert(nav:isPointInPit(makeVec(300, 0, -128), margin) == false, "Point past 56u margin must be safe")
+ assert(nav:isTileBlockedForTitan(4, 4) == true, "Collapsed center tile (4,4) must be blocked for Titan")
+ assert(nav:isTileBlockedForTitan(5, 4) == false, "Intact tile (5,4) must not be blocked")
+ assert(nav:isTileBlockedForTitan(8, 4) == false, "Outer rim cell (8,4) must remain walkable")
+ assert(nav:isPointInPit(makeVec(240, 240, -128), margin) == true, "Center of pit (4,4) must report in pit")
+ assert(nav:isPointInPit(makeVec(500, 240, -128), margin) == true, "Point within 56u margin of pit edge x=480 must report in pit")
+ assert(nav:isPointInPit(makeVec(540, 240, -128), margin) == false, "Point past 56u margin must be safe")
  assert(nav:segmentCrossesPit(boss:GetAbsOrigin(), hero:GetAbsOrigin(), margin) == true, "Direct path across barrier must cross pit")
 
  -- 1. Pathfinding routes around the 3-tile vertical barrier with zero pit overlap & zero corner-cutting.
@@ -437,9 +443,9 @@ local function testPitAvoidance(env)
  boss.wcBusy = nil
  st.split = nil
 
- -- 2c. Regression (C1): Hero standing inside pitMargin=56 of pit edge must still be attacked when Titan is in melee reach and safe.
- hero:SetAbsOrigin(makeVec(265, 0, -128)) -- inside 56u margin of pit (0,0) edge at x=240
- boss:SetAbsOrigin(makeVec(360, 0, -128)) -- feet safe (outside x=296), dist = 95 <= meleeReach
+ -- 2c. Regression (C1): Hero standing inside pitMargin=56 of pit edge (x=480) must still be attacked when Titan is in melee reach and safe.
+ hero:SetAbsOrigin(makeVec(505, 240, -128)) -- inside 56u margin of pit (4,4) edge at x=480
+ boss:SetAbsOrigin(makeVec(600, 240, -128)) -- feet safe (outside x=536), dist = 95 <= meleeReach
  st.lastSafePos = boss:GetAbsOrigin()
  assert(nav:isPointInPit(hero:GetAbsOrigin(), margin) == true, "Edge hero setup must lie inside pit margin")
  assert(nav:isPointInPit(boss:GetAbsOrigin(), margin) == false, "Titan feet must be safe outside pit margin")
@@ -447,12 +453,12 @@ local function testPitAvoidance(env)
  Arena.step(team, true)
  assert(#boss._orders == 1 and boss._orders[1].kind == "attack" and boss._orders[1].target == hero,
   "Titan must attack pit-edge hero when in melee reach and feet are safe")
- -- Final-waypoint melee reach case: at goal cell center within melee reach, attack instead of looping MoveToPosition.
+ -- Final-waypoint melee reach case: at goal cell center (720,240) within melee reach, attack instead of looping MoveToPosition.
  boss._attackTarget = nil
- boss:SetAbsOrigin(makeVec(480, 0, -128)) -- dist = 215 <= 240
- st.pitPath = { makeVec(480, 0, -128) }
+ boss:SetAbsOrigin(makeVec(720, 240, -128)) -- dist = 215 <= 240
+ st.pitPath = { makeVec(720, 240, -128) }
  st.pitPathIndex = 1
- st.pitGoalKey = "1:0"
+ st.pitGoalKey = "5:4"
  st.pitPathRev = st.floorRevision or 0
  st.pitRepathAt = env.now + 10.0
  boss._orders = {}
@@ -461,40 +467,40 @@ local function testPitAvoidance(env)
   "Titan at final waypoint within melee reach must attack instead of moving to its own cell center")
  st.pitPath = nil
  boss._attackTarget = nil
- hero:SetAbsOrigin(makeVec(480, 0, -128))
- boss:SetAbsOrigin(makeVec(-480, 0, -128))
+ hero:SetAbsOrigin(makeVec(720, 240, -128))
+ boss:SetAbsOrigin(makeVec(-240, 240, -128))
 
- -- 3. Strict diagonal no-corner-cutting check: collapse (1,0) and (0,1); path from (0,0) to (480,480) must detour.
+ -- 3. Strict diagonal no-corner-cutting check: collapse (5,4) and (4,5); path from (4,4) to (5,5) must detour.
  mgr:abort("diag_check_reset")
  mgr:start("boss_elder_titan", 1, env.now)
  st = assert(mgr.active.etState)
  boss = st.boss
  nav = st.floorNav
- boss:SetAbsOrigin(makeVec(-480, -480, -128))
+ boss:SetAbsOrigin(makeVec(-240, -240, -128))
  st.lastSafePos = boss:GetAbsOrigin()
- assert(Floor.drop(mgr, st, st.tiles["et_tile_1_0"]) == true)
- assert(Floor.drop(mgr, st, st.tiles["et_tile_0_1"]) == true)
- local diagPath = nav:findSafePath(makeVec(0, 0, -128), makeVec(480, 480, -128), margin)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_5_4"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_4_5"]) == true)
+ local diagPath = nav:findSafePath(makeVec(240, 240, -128), makeVec(720, 720, -128), margin)
  assert(diagPath and #diagPath >= 2, "Diagonal gap between two collapsed orthogonal tiles must NOT allow corner-cutting")
- local prevD = makeVec(0, 0, -128)
+ local prevD = makeVec(240, 240, -128)
  for i, wp in ipairs(diagPath) do
   assert(not nav:segmentCrossesPit(prevD, wp, margin), "Diagonal detour leg " .. i .. " clipped a collapsed tile")
   prevD = wp
  end
 
- -- 4. Stranded Titan / unreachable target: collapse all 8 neighbors around (0,0); Titan holds safely at rim.
+ -- 4. Stranded Titan / unreachable target: collapse all 8 neighbors around (4,4); Titan holds safely at rim.
  mgr:abort("moat_reset")
  mgr:start("boss_elder_titan", 1, env.now)
  st = assert(mgr.active.etState)
  boss = st.boss
  nav = st.floorNav
- boss:SetAbsOrigin(makeVec(0, 0, -128))
+ boss:SetAbsOrigin(makeVec(240, 240, -128))
  st.lastSafePos = boss:GetAbsOrigin()
- hero:SetAbsOrigin(makeVec(960, 0, -128))
+ hero:SetAbsOrigin(makeVec(1200, 240, -128))
  for dx = -1, 1 do
   for dy = -1, 1 do
    if not (dx == 0 and dy == 0) then
-    assert(Floor.drop(mgr, st, st.tiles["et_tile_" .. dx .. "_" .. dy]) == true)
+    assert(Floor.drop(mgr, st, st.tiles["et_tile_" .. (4 + dx) .. "_" .. (4 + dy)]) == true)
    end
   end
  end
@@ -512,14 +518,14 @@ local function testPitAvoidance(env)
  st = assert(mgr.active.etState)
  boss = st.boss
  nav = st.floorNav
- boss:SetAbsOrigin(makeVec(-480, 0, -128))
+ boss:SetAbsOrigin(makeVec(-240, 240, -128))
  st.lastSafePos = boss:GetAbsOrigin()
- local strandedHero = env.makeUnit("npc_dota_hero_lina", makeVec(480, 0, -128), DOTA_TEAM_GOODGUYS, true, 0) -- dist=960
- local reachableHero = env.makeUnit("npc_dota_hero_sven", makeVec(-480, 1050, -128), DOTA_TEAM_GOODGUYS, true, 1) -- dist=1050 > 960
- for dx = 0, 2 do
-  for dy = -1, 1 do
-   if not (dx == 1 and dy == 0) then
-    assert(Floor.drop(mgr, st, st.tiles["et_tile_" .. dx .. "_" .. dy]) == true)
+ local strandedHero = env.makeUnit("npc_dota_hero_lina", makeVec(720, 240, -128), DOTA_TEAM_GOODGUYS, true, 0) -- dist=960
+ local reachableHero = env.makeUnit("npc_dota_hero_sven", makeVec(-240, 1290, -128), DOTA_TEAM_GOODGUYS, true, 1) -- dist=1050 > 960
+ for gx = 4, 6 do
+  for gy = 3, 5 do
+   if not (gx == 5 and gy == 4) then
+    assert(Floor.drop(mgr, st, st.tiles["et_tile_" .. gx .. "_" .. gy]) == true)
    end
   end
  end
@@ -530,25 +536,25 @@ local function testPitAvoidance(env)
  Arena.step(multiTeam, true)
  assert(#boss._orders == 1 and boss._orders[1].kind == "attack" and boss._orders[1].target == reachableHero,
   "Titan must retarget reachable hero #2 when closer hero #1 is stranded in a moat")
- -- Restore team/state setup expected by steps 5-8 below (surrounded Titan at 0,0)
+ -- Restore team/state setup expected by steps 5-8 below (surrounded Titan at 4,4 = (240,240))
  mgr:abort("moat_step5_reset")
  mgr:start("boss_elder_titan", 1, env.now)
  st = assert(mgr.active.etState)
  boss = st.boss
  nav = st.floorNav
- boss:SetAbsOrigin(makeVec(0, 0, -128))
+ boss:SetAbsOrigin(makeVec(240, 240, -128))
  st.lastSafePos = boss:GetAbsOrigin()
- hero:SetAbsOrigin(makeVec(960, 0, -128))
+ hero:SetAbsOrigin(makeVec(1200, 240, -128))
  for dx = -1, 1 do
   for dy = -1, 1 do
    if not (dx == 0 and dy == 0) then
-    assert(Floor.drop(mgr, st, st.tiles["et_tile_" .. dx .. "_" .. dy]) == true)
+    assert(Floor.drop(mgr, st, st.tiles["et_tile_" .. (4 + dx) .. "_" .. (4 + dy)]) == true)
    end
   end
  end
 
  -- 5. 30 Hz safety rim-clamp skips externally motion-controlled boss, then clamps free boss cleanly.
- boss:SetAbsOrigin(makeVec(260, 0, -128))
+ boss:SetAbsOrigin(makeVec(500, 240, -128))
  boss.wcDiagRimClamps = 0
  boss.IsCurrentlyHorizontalMotionControlled = function() return true end
  env.advance(0.06, 0.03)
@@ -563,12 +569,12 @@ local function testPitAvoidance(env)
  env.advance(0.06, 0.03)
  local clampedPos = boss:GetAbsOrigin()
  assert(not nav:isPointInPit(clampedPos, margin), "30 Hz rim-clamp must pull Titan out of pit margin: x=" .. tostring(clampedPos.x))
- assert((clampedPos - makeVec(260, 0, -128)):Length2D() < 120, "Rim-clamp must nudge locally, not teleport across arena")
+ assert((clampedPos - makeVec(500, 240, -128)):Length2D() < 120, "Rim-clamp must nudge locally, not teleport across arena")
  assert((boss.wcDiagRimClamps or 0) >= 1, "Expected wcDiagRimClamps increment")
 
  -- 6. Heroes STILL fall into collapsed tiles normally; Astral Spirits stay FLYING.
- assert(Floor.support(st, makeVec(480, 0, -128)) == false, "Collapsed tile must still drop heroes (no support)")
- hero:SetAbsOrigin(makeVec(480, 0, -128))
+ assert(Floor.support(st, makeVec(720, 240, -128)) == false, "Collapsed tile (5,4) must still drop heroes (no support)")
+ hero:SetAbsOrigin(makeVec(720, 240, -128))
  Floor.tick(mgr, st)
  assert(hero:HasModifier("modifier_wc_et_fall"), "Hero standing in collapsed tile must receive modifier_wc_et_fall")
  env.advance(st.cfg.dropTime + 0.1, 0.05)
@@ -578,12 +584,12 @@ local function testPitAvoidance(env)
  -- 7. Rising tiles remain blocked for Titan while supporting heroes; settling immediately re-opens direct path.
  hero._alive = true
  hero._hp = hero._maxHp
- hero:SetAbsOrigin(makeVec(960, 0, -128))
- assert(Floor.restoreAll(mgr, st, { animate = true, origin = makeVec(0, 0, -128) }) == 8)
- assert(nav:isTileBlockedForTitan(1, 0) == true, "Rising tile must remain blocked for Titan until landed")
- assert(Floor.support(st, makeVec(480, 0, -128)) == true, "Rising tile must already support heroes")
+ hero:SetAbsOrigin(makeVec(1200, 240, -128))
+ assert(Floor.restoreAll(mgr, st, { animate = true, origin = makeVec(240, 240, -128) }) == 8)
+ assert(nav:isTileBlockedForTitan(5, 4) == true, "Rising tile (5,4) must remain blocked for Titan until landed")
+ assert(Floor.support(st, makeVec(720, 240, -128)) == true, "Rising tile (5,4) must already support heroes")
  env.advance(st.cfg.riseMaxDelay + st.cfg.riseDuration + 0.15, 0.05)
- assert(nav:isTileBlockedForTitan(1, 0) == false, "Settled tile must immediately become walkable for Titan")
+ assert(nav:isTileBlockedForTitan(5, 4) == false, "Settled tile (5,4) must immediately become walkable for Titan")
  assert(nav:segmentCrossesPit(boss:GetAbsOrigin(), hero:GetAbsOrigin(), margin) == false, "Direct path must re-open after restore")
  boss._orders = {}
  Arena.step(team, true)
@@ -603,53 +609,77 @@ local function testArenaCfgScaling(env)
  local ET = require("winter.bosses.elder_titan")
  local Floor = require("winter.bosses.titan_floor")
 
- -- Verify inner_5280 default profile (11x11x480 = 5280x5280, +/-2640, rim 240u, world_bounds +/-6144).
- assert(ArenaCfg.ACTIVE_PROFILE == "inner_5280")
- assert(Arena.getConfig().map.courtHalf == 2640 and Arena.getConfig().map.courtMeshHalf == 2880)
+ -- Verify inner_3840 default profile (8x8x480 = 3840x3840, +/-1920, rim 240u, world_bounds +/-6144).
+ assert(ArenaCfg.ACTIVE_PROFILE == "inner_3840")
+ assert(Arena.getConfig().map.courtHalf == 1920 and Arena.getConfig().map.courtMeshHalf == 2160)
  assert(Arena.getConfig().map.worldBoundsHalf == 6144 and Arena.getConfig().map.coliseumHalf == 4880)
- assert(Arena.getSafeRadius() == 2200)
+ assert(Arena.getSafeRadius() == 1700)
  assert(Arena.getPlaceRadius() == 270)
- assert(Arena.getWaveSpawnRadii()[1] == 1600 and Arena.getWaveSpawnRadii()[2] == 1950 and Arena.getWaveSpawnRadii()[3] == 2250)
+ assert(Arena.getWaveSpawnRadii()[1] == 1150 and Arena.getWaveSpawnRadii()[2] == 1400 and Arena.getWaveSpawnRadii()[3] == 1650)
  assert(Arena.getRooms().north.y == 4600 and Arena.getRooms().north.throneY == 5040)
  assert(Arena.getRooms().left.x == -4430 and Arena.getRooms().left.shopX == -5090 and Arena.getRooms().right.x == 4430)
  assert(Arena.getRooms().bottom.y == -4430 and Arena.getRooms().bottom.spawnY == -5230 and Arena.getRooms().bottom.padY == -4288 and Arena.getRooms().bottom.gateY == -3940)
- assert(ArenaCfg.courtLimit() == 2440)
+ assert(ArenaCfg.courtLimit() == 1720)
  local clamped = ArenaCfg.clampPointToCourt({ x = 0, y = 0, z = -128 }, { x = 3200, y = -3200, z = -128 })
- assert(clamped.x == 2440 and clamped.y == -2440, "clampPointToCourt must clamp inner_5280 to +/-2440")
- assert(Run.getCourtHalf() == 2640 and Run.getCourtSafeRadius() == 2200 and Run.getCourtLimit() == 2440)
- assert(Run.getDuelArenaOffsetX() == 1350)
- local innerGrid = ET.buildTileGrid({ x = 0, y = 0, z = -128 })
- local innerCount = 0
- for _ in pairs(innerGrid) do innerCount = innerCount + 1 end
- assert(innerCount == 121 and innerGrid.et_tile_5_5 ~= nil and innerGrid.et_tile_5_5.halfSize == 240,
-  "inner_5280 must build 11x11=121 tiles with halfSize=240")
- local innerEff = ET.effectiveCfg(ET.CFG)
- assert(innerEff.gridHalf == 5 and innerEff.tileSize == 480 and innerEff.rimWidth == 240 and innerEff.rimCenterOffset == 2760)
- assert(innerEff.restorativeStompRadius == 950 and innerEff.spiritCount == 8 and innerEff.spiritCooldown == 9.0)
- assert(innerEff.north == 2640 and innerEff.squareRadii[1] == 1800 and innerEff.squareRadii[2] == 900)
+ assert(clamped.x == 1720 and clamped.y == -1720, "clampPointToCourt must clamp inner_3840 to +/-1720")
+ assert(Run.getCourtHalf() == 1920 and Run.getCourtSafeRadius() == 1700 and Run.getCourtLimit() == 1720)
+ assert(Run.getDuelArenaOffsetX() == 1050)
+ local grid38 = ET.buildTileGrid({ x = 0, y = 0, z = -128 })
+ local count38 = 0
+ for _ in pairs(grid38) do count38 = count38 + 1 end
+ assert(count38 == 64 and grid38.et_tile_0_0 ~= nil and grid38.et_tile_7_7 ~= nil and grid38["et_tile_-1_0"] == nil,
+  "inner_3840 must build 8x8=64 tiles et_tile_0_0..et_tile_7_7")
+ assert(grid38.et_tile_0_0.center.x == -1680 and grid38.et_tile_7_7.center.x == 1680 and grid38.et_tile_3_3.center.x == -240 and grid38.et_tile_4_4.center.x == 240)
+ local eff38 = ET.effectiveCfg(ET.CFG)
+ assert(eff38.gridMin == 0 and eff38.gridMax == 7 and eff38.gridCount == 8 and eff38.centerIdx == 3.5 and eff38.tileSize == 480)
+ assert(eff38.rimWidth == 240 and eff38.rimCenterOffset == 2040 and eff38.restorativeStompRadius == 850)
+ assert(eff38.spiritCount == 8 and eff38.spiritCooldown == 9.0 and eff38.north == 1920)
+ assert(eff38.squareRadii[1] == 1350 and eff38.squareRadii[2] == 675)
 
- -- Verify ArenaCfg.detectFromMap() checks et_tile_5_5 FIRST (even when et_tile_3_3 and et_tile_2_2 also exist).
+ -- Verify ArenaCfg.detectFromMap() checks et_tile_7_7 FIRST, then negative corners (never misdetects et_tile_5_5 inside 0..7!).
  local origDetectFind = _G.Entities.FindByName
  _G.Entities.FindByName = function(_, _, name)
-  if name == "et_tile_5_5" or name == "et_tile_3_3" or name == "et_tile_2_2" then return { id = name } end
+  if name == "et_tile_7_7" or name == "et_tile_5_5" or name == "et_tile_-5_-5" or name == "et_tile_-3_-3" or name == "et_tile_-2_-2" then return { id = name } end
   return nil
  end
  ArenaCfg.ACTIVE_PROFILE = "current_6000"
- assert(ArenaCfg.detectFromMap() == "inner_5280" and ArenaCfg.ACTIVE_PROFILE == "inner_5280",
-  "detectFromMap must prioritize et_tile_5_5 -> inner_5280 over et_tile_3_3/et_tile_2_2")
+ assert(ArenaCfg.detectFromMap() == "inner_3840" and ArenaCfg.ACTIVE_PROFILE == "inner_3840",
+  "detectFromMap must prioritize et_tile_7_7 -> inner_3840 over all others")
  _G.Entities.FindByName = function(_, _, name)
-  if name == "et_tile_3_3" or name == "et_tile_2_2" then return { id = name } end
+  if name == "et_tile_5_5" then return { id = name } end
+  return nil
+ end
+ ArenaCfg.ACTIVE_PROFILE = "current_6000"
+ assert(ArenaCfg.detectFromMap() == "current_6000", "et_tile_5_5 alone must NOT misdetect inner_5280")
+ _G.Entities.FindByName = function(_, _, name)
+  if name == "et_tile_-5_-5" or name == "et_tile_-3_-3" or name == "et_tile_-2_-2" then return { id = name } end
+  return nil
+ end
+ assert(ArenaCfg.detectFromMap() == "inner_5280" and ArenaCfg.ACTIVE_PROFILE == "inner_5280",
+  "detectFromMap must select inner_5280 on et_tile_-5_-5")
+ _G.Entities.FindByName = function(_, _, name)
+  if name == "et_tile_-3_-3" or name == "et_tile_-2_-2" then return { id = name } end
   return nil
  end
  assert(ArenaCfg.detectFromMap() == "enlarged_9000" and ArenaCfg.ACTIVE_PROFILE == "enlarged_9000",
-  "detectFromMap must auto-select enlarged_9000 when et_tile_3_3 exists without et_tile_5_5")
+  "detectFromMap must auto-select enlarged_9000 when et_tile_-3_-3 exists without et_tile_7_7/et_tile_-5_-5")
  _G.Entities.FindByName = function(_, _, name)
-  return name == "et_tile_2_2" and { id = name } or nil
+  return name == "et_tile_-2_-2" and { id = name } or nil
  end
  assert(ArenaCfg.detectFromMap() == "current_6000" and ArenaCfg.ACTIVE_PROFILE == "current_6000",
-  "detectFromMap must fall back to current_6000 when only et_tile_2_2 exists")
+  "detectFromMap must fall back to current_6000 when only et_tile_-2_-2 exists")
  _G.Entities.FindByName = origDetectFind
+
+ -- Verify legacy inner_5280 profile remains intact.
  ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+ assert(Arena.getConfig().map.courtHalf == 2640 and Arena.getConfig().map.courtMeshHalf == 2880)
+ assert(ArenaCfg.courtLimit() == 2440 and Run.getDuelArenaOffsetX() == 1350)
+ local innerGrid = ET.buildTileGrid({ x = 0, y = 0, z = -128 })
+ local innerCount = 0
+ for _ in pairs(innerGrid) do innerCount = innerCount + 1 end
+ assert(innerCount == 121 and innerGrid.et_tile_5_5 ~= nil and innerGrid["et_tile_-5_-5"] ~= nil,
+  "inner_5280 must build 11x11=121 tiles")
+ ArenaCfg.ACTIVE_PROFILE = "inner_3840"
 
  -- Verify legacy current_6000 profile remains intact.
  local okLegacy, errLegacy = pcall(function()
@@ -667,10 +697,10 @@ local function testArenaCfgScaling(env)
   for _ in pairs(baseGrid) do baseCount = baseCount + 1 end
   assert(baseCount == 25 and baseGrid.et_tile_0_0.halfSize == 240, "current_6000 must build 5x5 grid with halfSize=240")
  end)
- ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+ ArenaCfg.ACTIVE_PROFILE = "inner_3840"
  if not okLegacy then error(errLegacy, 0) end
 
- -- Temporarily switch to enlarged_9000 and always restore to inner_5280.
+ -- Temporarily switch to enlarged_9000 and always restore to inner_3840.
  local ok, err = pcall(function()
   ArenaCfg.ACTIVE_PROFILE = "enlarged_9000"
   assert(Arena.getConfig().map.courtHalf == 4500)
@@ -754,8 +784,8 @@ local function testArenaCfgScaling(env)
   assert(effCfg.squareRadii and effCfg.squareRadii[1] == 2100 and effCfg.squareRadii[2] == 1050,
    "enlarged_9000 ET effectiveCfg.squareRadii must equal {2100, 1050}")
  end)
- ArenaCfg.ACTIVE_PROFILE = "inner_5280"
- assert(ArenaCfg.ACTIVE_PROFILE == "inner_5280", "ArenaCfg.ACTIVE_PROFILE must be restored to inner_5280")
+ ArenaCfg.ACTIVE_PROFILE = "inner_3840"
+ assert(ArenaCfg.ACTIVE_PROFILE == "inner_3840", "ArenaCfg.ACTIVE_PROFILE must be restored to inner_3840")
  if not ok then error(err, 0) end
 end
 
@@ -767,7 +797,7 @@ function M.run()
  end)
  env.restore()
  if not ok then error(err, 0) end
- print("[WC] check_pkg5_et_arena passed (inner_5280 default 11x11, detectFromMap priority, ET pit avoidance, rim clamp, corner-cut guard, rising block, hero fall, 6000/9000 compat)")
+ print("[WC] check_pkg5_et_arena passed (inner_3840 default 8x8, detectFromMap priority, ET pit avoidance, rim clamp, corner-cut guard, rising block, hero fall, 5280/6000/9000 compat)")
  return true
 end
 

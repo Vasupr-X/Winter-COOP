@@ -2,10 +2,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const profileArg = process.argv.slice(2).find(a => a.startsWith("--profile="));
-const profileName = profileArg ? profileArg.slice("--profile=".length) : (process.env.WC_MAP_PROFILE || "inner_5280");
-const isInner = profileName === "inner_5280";
+const profileName = profileArg ? profileArg.slice("--profile=".length) : (process.env.WC_MAP_PROFILE || "inner_3840");
+const isInner3840 = profileName === "inner_3840";
+const isInner5280 = profileName === "inner_5280";
+const isInner = isInner3840 || isInner5280;
 const enlarged = profileName === "enlarged_9000";
 const S = isInner ? -120 : (enlarged ? 1500 : 0);
+const courtAperture = isInner3840 ? 1920 : 2640;
+const courtRimOuter = isInner3840 ? 2160 : 2880;
 const scale = enlarged ? 1.5 : 1.0;
 
 const size = 512;
@@ -39,16 +43,19 @@ for (let row = 0; row < size; row++) {
         if (octagon(x, y, 4000 + S)) rgb = [141, 160, 177];
         if (isInner) {
             const sq = Math.max(Math.abs(x), Math.abs(y));
-            if (sq <= 2880) rgb = [86, 102, 118];
-            if (sq <= 2880 && sq >= 2838) rgb = [42, 54, 68];
-            if (sq <= 2640) {
+            if (sq <= courtRimOuter) rgb = [86, 102, 118];
+            if (sq <= courtRimOuter && sq >= courtRimOuter - 42) rgb = [42, 54, 68];
+            if (sq <= courtAperture) {
                 rgb = [194, 208, 220];
-                if (Math.min(seam(x - 240, 480), seam(y - 240, 480)) < 16) rgb = [152, 168, 184];
+                const tileSeam = isInner3840
+                    ? Math.min(seam(x, 480), seam(y, 480))
+                    : Math.min(seam(x - 240, 480), seam(y - 240, 480));
+                if (tileSeam < 16) rgb = [152, 168, 184];
                 const d = Math.hypot(x, y);
                 if (d < 520 && (Math.abs(d - 492) < 20 || Math.abs(d - 92) < 18)) rgb = [196, 168, 112];
             }
-            if (Math.abs(sq - 2640) <= 44) rgb = [34, 44, 58];
-            if (Math.abs(sq - 2640) <= 18) rgb = [196, 162, 102];
+            if (Math.abs(sq - courtAperture) <= 44) rgb = [34, 44, 58];
+            if (Math.abs(sq - courtAperture) <= 18) rgb = [196, 162, 102];
         } else {
             if (octagon(x, y, 1360 * scale)) rgb = [69, 135, 174];
             if (octagon(x, y, 1000 * scale)) rgb = [208, 221, 231];

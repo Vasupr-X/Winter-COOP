@@ -43,6 +43,10 @@ local C={
    maxBands=12,              -- предохранитель числа поясов для расширенных арен (enlarged_9000)
    minGapAngleSkip=true,     -- чередующиеся разрывы в дугах каждого квадранта
    -- Профильные переопределения лабиринта:
+   -- * inner_3840 (3840x3840, +-1920, courtLimit=1720): maxCoord=1540, поляна 460u,
+   --   кардинальные проходы 420u (half=210) и диагональные коридоры 260u (half=130),
+   --   3 основных пояса (680/1030/1380) + 2 угловые дуги (1730/2060),
+   --   со 100% связностью Nature's Guise (chainStepRadius=530u) и сосной в ~257u от спавна босса y=760.
    -- * inner_5280 (5280x5280, +-2640, courtLimit=2420): maxCoord=2240, поляна 500u,
    --   кардинальные проходы 420u (half=210) и диагональные коридоры 260u (half=130),
    --   5 основных поясов + угловые дуги = 160 плотных разрушаемых сосен (в диапазоне 150-220)
@@ -51,6 +55,20 @@ local C={
    --   плотные дуги 252u с коридорами 430-510u >= 240u, радиальные перегородки для изгибов и
    --   100% связности Nature's Guise с chainStepRadius=530u; сохраняет сосну в 245u от спавна босса y=1050.
    profiles={
+    inner_3840={
+     courtHalf=1920,
+     courtPlayableMargin=200,
+     maxCoord=1540,
+     clearingRadius=460,
+     cardinalHalf=210,
+     diagonalCorridorHalf=130,
+     bandRadii={680,1030,1380},
+     cornerBandRadii={1730,2060},
+     arcTreeSpacing=250,
+     bandJitter=0,
+     minGapAngleSkip=false,
+     maxTrees=140,
+    },
     inner_5280={
      courtHalf=2640,
      courtPlayableMargin=220,

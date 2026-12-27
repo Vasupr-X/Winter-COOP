@@ -844,13 +844,15 @@ local function installMockDota()
                 local fh=assert(io.open(repoRoot.."/files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/maps/winter_coliseum.vmap","rb"))
                 local source=fh:read("*a")
                 fh:close()
-                local hasTile5 = source:find('"targetname" "string" "et_tile_5_5"', 1, true) ~= nil
-                local hasTile3 = source:find('"targetname" "string" "et_tile_3_3"', 1, true) ~= nil
-                local vmapTileSize = hasTile5 and 480 or (hasTile3 and 1216 or 480)
+                local hasTile7 = source:find('"targetname" "string" "et_tile_7_7"', 1, true) ~= nil
+                local hasTile5 = source:find('"targetname" "string" "et_tile_-5_-5"', 1, true) ~= nil
+                local hasTile3 = source:find('"targetname" "string" "et_tile_-3_-3"', 1, true) ~= nil
+                local vmapTileSize = hasTile7 and 480 or (hasTile5 and 480 or (hasTile3 and 1216 or 480))
+                local vmapCenterIdx = hasTile7 and 3.5 or 0
                 for gx,gy in source:gmatch('"targetname" "string" "et_tile_([%d%-]+)_([%d%-]+)"') do
                     local id="et_tile_"..gx.."_"..gy
                     assert(not brushes[id],"duplicate "..id)
-                    local u=makeUnit(id,Vector(vmapTileSize*tonumber(gx),vmapTileSize*tonumber(gy),-168),DOTA_TEAM_NEUTRALS,false,-1)
+                    local u=makeUnit(id,Vector(vmapTileSize*(tonumber(gx)-vmapCenterIdx),vmapTileSize*(tonumber(gy)-vmapCenterIdx),-168),DOTA_TEAM_NEUTRALS,false,-1)
                     u.angles={0,0,0}
                     u.enableCount=0
                     u.disableCount=0
@@ -1461,14 +1463,18 @@ do
         require("winter.arena_cfg").detectFromMap()
         local cfgEff=ET.effectiveCfg(ET.CFG)
         local ts=cfgEff.tileSize or 480
-        local b=env.makeUnit(cfgEff.unitName,p,DOTA_TEAM_BADGUYS,false,-1)
-        local h=env.makeUnit("npc_dota_hero_sven",Vector(ts,0,-128),DOTA_TEAM_GOODGUYS,true,0)
+        local fullTiles=ET.buildTileGrid(p,cfgEff)
+        local cIdx=cfgEff.centerIdx or 0
+        local midIdx=(cIdx==0) and 0 or math.floor(((cfgEff.gridMin or 0)+(cfgEff.gridMax or 7))*0.5+0.5)
+        local tile=assert(fullTiles["et_tile_"..tostring(midIdx+1).."_"..tostring(midIdx)])
+        local b=env.makeUnit(cfgEff.unitName,Vector(tile.center.x-ts,tile.center.y,-128),DOTA_TEAM_BADGUYS,false,-1)
+        local h=env.makeUnit("npc_dota_hero_sven",Vector(tile.center.x,tile.center.y,-128),DOTA_TEAM_GOODGUYS,true,0)
         local team={[0]=h}
         local run=Run.new()
         m:bind({arena={center=p,foes={}},run=Run,runState=run,team=team})
         local st={manager=m,team=team,boss=b,center=p,effects=ET,cfg=cfgEff,fx=ET.ASSETS,inside=ET.isInsideTile,
-            falls={},tiles=ET.buildTileGrid(p,cfgEff),spirits={},floor=F,damage=ApplyDamage,floorCycle=1}
-        local tile=st.tiles.et_tile_1_0
+            gridMin=cfgEff.gridMin,gridMax=cfgEff.gridMax,gridCount=cfgEff.gridCount,centerIdx=cfgEff.centerIdx,gridHalf=cfgEff.gridHalf,tileSize=ts,
+            falls={},tiles=fullTiles,spirits={},floor=F,damage=ApplyDamage,floorCycle=1}
         st.tiles={[tile.id]=tile}
         assert(F.mount(tile,st.cfg))
         assert(F.warn(tile,"a") and F.warn(tile,"b"))
@@ -1477,9 +1483,9 @@ do
         F.cancel(tile,"b")
         assert(not tile.crack and tile.brush.tint[2]==255)
         local sp=S.send(st,h:GetAbsOrigin())
-        assert(sp.unit:GetAbsOrigin().x==0)
+        assert(sp.unit:GetAbsOrigin().x==b:GetAbsOrigin().x)
         env.advanceTime(.25)
-        assert(not S.move(st,sp,sp.dest) and math.abs(sp.unit:GetAbsOrigin().x-0.25*st.cfg.speed)<1e-6)
+        assert(not S.move(st,sp,sp.dest) and math.abs((sp.unit:GetAbsOrigin().x-b:GetAbsOrigin().x)-0.25*st.cfg.speed)<1e-6)
         env.advanceTime(math.max(.4,ts/st.cfg.speed-.15))
         assert(S.move(st,sp,sp.dest) and sp.touched[h] and S.countStompHits(sp)==0)
         assert(S.startStomp(st,sp))
@@ -1488,7 +1494,7 @@ do
         S.finishStomp(st,sp,true)
         assert(tile.collapsed and not next(tile.warnings) and not tile.crack and not F.support(st,sp.dest))
         assert(S.countStompHits(sp)==1 and h:HasModifier("modifier_wc_et_sleep"))
-        assert(F.support(st,Vector(ts,0,400)))
+        assert(F.support(st,Vector(tile.center.x,tile.center.y,400)))
         F.tick(m,st)
         assert(h:HasModifier("modifier_wc_et_fall"))
         require("winter.bosses.titan_modifiers")
@@ -1545,13 +1551,36 @@ do
         end
         m:bind({arena=arena,team=team,run=Run,runState=Run.new()})
         ET.init()
+        local function tileOff(stObj, ox, oy)
+            local c = (stObj.centerIdx == 0) and 0 or math.floor(((stObj.gridMin or 0) + (stObj.gridMax or 7)) * 0.5 + 0.5)
+            return assert(stObj.tiles["et_tile_" .. tostring(c + ox) .. "_" .. tostring(c + oy)])
+        end
+        local function tileAtPos(stObj, pos)
+            local best, bestD = nil, math.huge
+            for _, t in pairs(stObj.tiles) do
+                local dx, dy = pos.x - t.center.x, pos.y - t.center.y
+                local d = dx * dx + dy * dy
+                if d < bestD then best, bestD = t, d end
+            end
+            return assert(best)
+        end
         local function start()
             m:start("boss_elder_titan",4,env.getTime())
             local st=assert(m.active.etState)
-            assert(st.tiles.et_tile_0_0.brush and m.bosses:getBoss("elder_titan"))
+            assert(tileOff(st,0,0).brush and m.bosses:getBoss("elder_titan"))
             return st
         end
         local st=start()
+        local bossTile=tileAtPos(st,st.boss:GetAbsOrigin())
+        local t1Tile=tileOff(st,2,0)
+        local t2Tile=tileOff(st,0,-2)
+        local t3Tile=tileOff(st,-2,0)
+        team[1]:SetAbsOrigin(Vector(t1Tile.center.x,t1Tile.center.y,-128))
+        team[2]:SetAbsOrigin(Vector(t2Tile.center.x,t2Tile.center.y,-128))
+        team[3]:SetAbsOrigin(Vector(t3Tile.center.x,t3Tile.center.y,-128))
+        if ts<=600 then
+            team[4]:SetAbsOrigin(Vector(bossTile.center.x,bossTile.center.y,-128))
+        end
         local tt=require("winter.test_tools").new({team=team,run=Run,runState=m.runState,arena=arena,encounters=m})
         require("winter.ai_r6_test_tools").init(tt)
         local function step(n)
@@ -1581,7 +1610,7 @@ do
         end
         assert(sawBodyAura and sawSpiritAura and sawStomp,"expected body/spirit auras and independent spirit stomp")
         assert(first:IsNull() and #st.spirits==0 and not st.boss.wcBusy)
-        assert(st.tiles.et_tile_2_0.collapsed and not st.tiles.et_tile_0_1.collapsed)
+        assert(t1Tile.collapsed and not bossTile.collapsed)
         assert(st.bonusStacks>=1,"expected accumulated stomp-hit bonus stacks on spirit return")
         require("winter.bosses.titan_modifiers")
         assert(modifier_wc_et_order_body:GetModifierPhysicalArmorBase_Percentage()==0)
@@ -1762,10 +1791,12 @@ do
             -- 0 living heroes -> graceful empty plan & false cast
             h:ForceKill(false)
             assert(#ET.planSpirits(st)==0 and ET.castAstralSpirits(m,st)==false,"0 living heroes must return false gracefully")
-            -- Respawn hero and collapse all outer ring tiles (|gx|==gridHalf or |gy|==gridHalf): interceptors must prefer intact inner tiles
+            -- Respawn hero and collapse all outer ring tiles (gx/gy at gridMin/gridMax): interceptors must prefer intact inner tiles
+            local gMin = st.gridMin or -gh
+            local gMax = st.gridMax or gh
             h:RespawnHero(); h:SetAbsOrigin(Vector(0,0,-128))
             for _,t in pairs(st.tiles) do
-                if math.abs(t.gx)==gh or math.abs(t.gy)==gh then Floor.drop(m,st,t) end
+                if t.gx==gMin or t.gx==gMax or t.gy==gMin or t.gy==gMax then Floor.drop(m,st,t) end
             end
             local plans=ET.planSpirits(st)
             assert(#plans==ET.CFG.spiritCount)
@@ -1815,7 +1846,15 @@ do
         end
 
         -- Part A: Pass-through hero NEVER grants buff stacks (even if touched on way out/back)
-        local spPass=Spirit.send(st,{dest=Vector(0,-ts,-128),mode="anchor",anchorDelay=0})
+        local function tileOff(stObj, ox, oy)
+            local c = (stObj.centerIdx == 0) and 0 or math.floor(((stObj.gridMin or 0) + (stObj.gridMax or 7)) * 0.5 + 0.5)
+            return assert(stObj.tiles["et_tile_" .. tostring(c + ox) .. "_" .. tostring(c + oy)])
+        end
+        local passTile = tileOff(st, 0, -2)
+        h1:SetAbsOrigin(Vector(tileOff(st, 1, 0).center.x, tileOff(st, 1, 0).center.y, -128))
+        h2:SetAbsOrigin(Vector(tileOff(st, 1, 0).center.x + 80, tileOff(st, 1, 0).center.y + 40, -128))
+        h3:SetAbsOrigin(Vector(tileOff(st, -2, -1).center.x, tileOff(st, -2, -1).center.y, -128))
+        local spPass=Spirit.send(st,{dest=Vector(passTile.center.x,passTile.center.y,-128),targetTile=passTile,mode="anchor",anchorDelay=0})
         for _=1,200 do
             step(1)
             if #st.spirits==0 then break end
@@ -1827,8 +1866,13 @@ do
         -- Part B: Independent staggered stomps:
         -- Spirit 1 hits 2 unique heroes (h1, h2); Spirit 2 starts later and hits 3 unique heroes (h1, h2, h3 moved together)
         hPass:SetAbsOrigin(Vector(2*ts,2*ts,-128)) -- keep out of stomp zones
-        local sp1=Spirit.send(st,{dest=Vector(ts,0,-128),mode="anchor",anchorDelay=0})
-        local sp2=Spirit.send(st,{dest=Vector(-ts,-ts,-128),mode="anchor",anchorDelay=1.6})
+        local sp1Tile=tileOff(st,1,0)
+        local sp2Tile=tileOff(st,-1,-1)
+        h1:SetAbsOrigin(Vector(sp1Tile.center.x+15,sp1Tile.center.y,-128))
+        h2:SetAbsOrigin(Vector(sp1Tile.center.x-15,sp1Tile.center.y+15,-128))
+        h3:SetAbsOrigin(Vector(sp2Tile.center.x,sp2Tile.center.y,-128))
+        local sp1=Spirit.send(st,{dest=Vector(sp1Tile.center.x,sp1Tile.center.y,-128),targetTile=sp1Tile,mode="anchor",anchorDelay=0})
+        local sp2=Spirit.send(st,{dest=Vector(sp2Tile.center.x,sp2Tile.center.y,-128),targetTile=sp2Tile,mode="anchor",anchorDelay=1.6})
         -- Advance until sp1 starts stomping while sp2 is still seeking/waiting
         local sawStagger=false
         for _=1,60 do
@@ -1842,7 +1886,7 @@ do
             if sp1.state=="return" then break end
         end
         assert(sp1.state=="return" and Spirit.countStompHits(sp1)==2)
-        assert(st.tiles.et_tile_1_0.collapsed)
+        assert(sp1Tile.collapsed)
         assert(h1:HasModifier("modifier_wc_et_sleep") and h2:HasModifier("modifier_wc_et_sleep"))
         -- Immediately after stomp BEFORE return: 0 stacks on Titan!
         assert(st.bonusStacks==0 and not st.boss:HasModifier("modifier_wc_et_return"),"buff must apply strictly on return, not at stomp time")
@@ -1855,11 +1899,11 @@ do
         assert(sp1.disposed and st.bonusStacks==2,"expected 2 stacks after Spirit 1 returns, got "..tostring(st.bonusStacks))
         assert(st.boss:FindModifierByName("modifier_wc_et_return"):GetStackCount()==2)
 
-        -- Respawn h1 & h2 and move them next to h3 on intact tile (-ts,-ts) before sp2 impacts
+        -- Respawn h1 & h2 and move them next to h3 on intact tile sp2Tile before sp2 impacts
         assert(sp2.state~="return","sp2 must still be seeking or stomping after sp1 returned")
         h1:RespawnHero(); h2:RespawnHero()
-        h1:SetAbsOrigin(Vector(-ts+20,-ts,-128))
-        h2:SetAbsOrigin(Vector(-ts-20,-ts+20,-128))
+        h1:SetAbsOrigin(Vector(sp2Tile.center.x+20,sp2Tile.center.y,-128))
+        h2:SetAbsOrigin(Vector(sp2Tile.center.x-20,sp2Tile.center.y+20,-128))
 
         -- Wait for sp2 to stomp 3 unique heroes and return
         for _=1,220 do
@@ -1876,10 +1920,11 @@ do
 
         -- Part C: Touch + stomp on SAME hero counts only ONCE
         h1:RespawnHero(); h2:RespawnHero(); h3:RespawnHero()
-        h1:SetAbsOrigin(Vector(0,0,-128))
+        local sp3Tile = tileOff(st, 0, 0)
+        h1:SetAbsOrigin(Vector(sp3Tile.center.x,sp3Tile.center.y,-128))
         h2:SetAbsOrigin(Vector(2*ts,2*ts,-128))
         h3:SetAbsOrigin(Vector(-2*ts,2*ts,-128))
-        local sp3=Spirit.send(st,{dest=Vector(0,0,-128),mode="anchor",anchorDelay=0})
+        local sp3=Spirit.send(st,{dest=Vector(sp3Tile.center.x,sp3Tile.center.y,-128),targetTile=sp3Tile,mode="anchor",anchorDelay=0})
         for _=1,200 do
             step(1)
             if #st.spirits==0 then break end
@@ -1916,13 +1961,24 @@ do
         ET.init()
         m:start("boss_elder_titan",2,env.getTime())
         local st=assert(m.active.etState)
-        -- Full Hammer court must report total == (2*gridHalf+1)^2 (25 on 5x5, 49 on 7x7) across both F.stats and F.getDestructionStats
+        -- Full Hammer court must report total == (2*gridHalf+1)^2 (64 on 8x8, 121 on 11x11, 25 on 5x5, 49 on 7x7) across both F.stats and F.getDestructionStats
         local expectedTotal = (2 * (st.cfg.gridHalf or 2) + 1) ^ 2
         local expectedDestr = expectedTotal - 1
-        local exactHalf = math.floor(expectedDestr / 2)
+        local belowHalf = math.ceil(expectedDestr * 0.5) - 1
         assert(Floor.stats(st).total==expectedTotal and Floor.getDestructionStats(st).total==expectedTotal)
-        -- Mark boss tile indestructible so even destructible count allows testing EXACT 50.0% vs >50%
-        st.tiles.et_tile_0_1.destructible=false
+        -- Pick boss tile dynamically and mark indestructible so threshold test checks below-50% vs >=50%
+        local bossTile
+        local bestBossD = math.huge
+        local bPos = st.boss:GetAbsOrigin()
+        for _,t in pairs(st.tiles) do
+            local dx, dy = bPos.x - t.center.x, bPos.y - t.center.y
+            local d = dx * dx + dy * dy
+            if d < bestBossD then bossTile, bestBossD = t, d end
+        end
+        assert(bossTile ~= nil)
+        st.boss:SetAbsOrigin(Vector(bossTile.center.x, bossTile.center.y, -128))
+        st.lastSafePos = st.boss:GetAbsOrigin()
+        bossTile.destructible=false
         local ordered={}
         for _,t in pairs(st.tiles) do
             if Floor.isDestructible(t) then ordered[#ordered+1]=t end
@@ -1948,28 +2004,35 @@ do
         assert(m.bosses:getBoss("elder_titan").phase=="phase_2")
         assert(ordered[1].collapsed and brush1.hidden and Floor.getDestructionStats(st).destroyed==1,"phase change must NOT restore tiles")
 
-        -- Collapse up to EXACTLY 50% (12/24 or 24/48): must NOT trigger Restorative Echo Stomp
-        for i=2,exactHalf do assert(Floor.drop(m,st,ordered[i])==true) end
+        -- Collapse up to below 50% (31/63 on 8x8): must NOT trigger Restorative Echo Stomp
+        for i=2,belowHalf do assert(Floor.drop(m,st,ordered[i])==true) end
         local s50=Floor.getDestructionStats(st)
         local cs50=Floor.stats(st)
-        assert(s50.destroyed==exactHalf and s50.total==expectedDestr and cs50.open==exactHalf and cs50.total==expectedDestr and s50.ratio==cs50.fraction and not s50.exceedsThreshold,"exact 50% must NOT exceed threshold")
+        assert(s50.destroyed==belowHalf and s50.total==expectedDestr and cs50.open==belowHalf and cs50.total==expectedDestr and s50.ratio==cs50.fraction and not s50.exceedsThreshold,"below 50% must NOT trigger threshold")
         assert(ET.castRestorativeStomp(m,st,false)==false)
         m:update(env.getTime())
-        assert(st.restorative==nil,"onTick must NOT trigger restorative stomp at exact 50%")
+        assert(st.restorative==nil,"onTick must NOT trigger restorative stomp below 50%")
 
-        -- Give Titan accumulated return stacks before crossing >50%
+        -- Give Titan accumulated return stacks before crossing >=50%
         st.bonusStacks=3
         local bMod=st.boss:AddNewModifier(st.boss,nil,"modifier_wc_et_return",{})
         bMod:SetStackCount(3)
 
-        -- Collapse (exactHalf+1)th tile (>50%): MUST automatically trigger Restorative Echo Stomp with priority!
-        assert(Floor.drop(m,st,ordered[exactHalf+1])==true)
+        -- Collapse (belowHalf+1)th tile (>=50%, e.g. 32/63 on 8x8): MUST automatically trigger Restorative Echo Stomp with priority!
+        assert(Floor.drop(m,st,ordered[belowHalf+1])==true)
         local sOver=Floor.getDestructionStats(st)
-        assert(sOver.destroyed==exactHalf+1 and sOver.total==expectedDestr and sOver.exceedsThreshold,">50% MUST exceed threshold")
-        -- Place hNear on intact boss tile inside restorativeStompRadius and hFar on intact outer tile outside restorativeStompRadius
-        local nearTile = st.tiles.et_tile_0_1
+        assert(sOver.destroyed==belowHalf+1 and sOver.total==expectedDestr and sOver.exceedsThreshold,">=50% MUST trigger threshold")
+        -- Place hNear on intact boss tile inside restorativeStompRadius and hFar on intact outer tile farthest from boss
+        local nearTile = bossTile
+        local farTile = ordered[expectedDestr]
+        local bestFarD = -1
+        for i=belowHalf+2,expectedDestr do
+            local cand = ordered[i]
+            local d = (Vector(cand.center.x, cand.center.y, -128) - st.boss:GetAbsOrigin()):Length2D()
+            if d > bestFarD then farTile, bestFarD = cand, d end
+        end
         hNear:RespawnHero(); hNear:SetAbsOrigin(Vector(nearTile.center.x,nearTile.center.y,-128))
-        hFar:RespawnHero();  hFar:SetAbsOrigin(Vector(ordered[expectedDestr].center.x,ordered[expectedDestr].center.y,-128))
+        hFar:RespawnHero();  hFar:SetAbsOrigin(Vector(farTile.center.x,farTile.center.y,-128))
         assert((hFar:GetAbsOrigin()-st.boss:GetAbsOrigin()):Length2D()>st.cfg.restorativeStompRadius)
         local dmgBefore=#env.damageEvents
         m:update(env.getTime())
@@ -2004,7 +2067,7 @@ do
             assert(Floor.support(st,t.center)==true,"missing immediate support on "..t.id)
             assert(not t.collapsed,"tile remained collapsed after restorative stomp: "..t.id)
         end
-        for i=1,exactHalf+1 do
+        for i=1,belowHalf+1 do
             assert(ordered[i].state=="rising","expected rising state on collapsed tile "..ordered[i].id..", got "..tostring(ordered[i].state))
         end
         assert(st.bonusStacks==0 and not st.boss:HasModifier("modifier_wc_et_return"))
@@ -2077,7 +2140,7 @@ do
         -- Case 1: Interrupted restorative stomp (stunned mid-windup) does NOT restore floor or reset stacks, then retries cleanly
         do
             local m,st,team=makeEncounter()
-            local need=math.floor(((2*gh+1)^2)/2)+1
+            local need=math.ceil(((st.gridCount or (2*gh+1))^2)*0.5)
             local dropped=0
             for _,t in pairs(st.tiles) do
                 if Floor.drop(m,st,t) then
@@ -2143,15 +2206,18 @@ do
         -- and transitions to return WITHOUT re-collapsing freshly restored Hammer brushes!
         do
             local m,st,team=makeEncounter()
+            local cIdx = (st.centerIdx == 0) and 0 or math.floor(((st.gridMin or 0) + (st.gridMax or 7)) * 0.5 + 0.5)
+            local tDrop = assert(st.tiles["et_tile_"..tostring(cIdx+2).."_"..tostring(cIdx+2)])
+            local tMid  = assert(st.tiles["et_tile_"..tostring(cIdx+1).."_"..tostring(cIdx)])
             -- Collapse one tile first so restorative has work to restore
-            assert(Floor.drop(m,st,st.tiles.et_tile_2_2)==true)
+            assert(Floor.drop(m,st,tDrop)==true)
             assert(ET.castRestorativeStomp(m,st,true)==true and st.restorative~=nil)
-            -- Advance 1.0s into restorative windup (1.2s remaining), then spawn & start a spirit stomp on et_tile_1_0 (1.6s windup -> would finish AFTER restorative!)
+            -- Advance 1.0s into restorative windup (1.2s remaining), then spawn & start a spirit stomp on tMid (1.6s windup -> would finish AFTER restorative!)
             for _=1,20 do env.advanceTime(0.05) end
-            local spMid=Spirit.send(st,{dest=Vector(ts,0,-128),mode="anchor",anchorDelay=0})
-            spMid.unit:SetAbsOrigin(Vector(ts,0,-128))
+            local spMid=Spirit.send(st,{dest=Vector(tMid.center.x,tMid.center.y,-128),targetTile=tMid,mode="anchor",anchorDelay=0})
+            spMid.unit:SetAbsOrigin(Vector(tMid.center.x,tMid.center.y,-128))
             assert(Spirit.startStomp(st,spMid)==true)
-            assert(spMid.state=="stomp" and st.tiles.et_tile_1_0.state=="warning" and st.tiles.et_tile_1_0.crack~=nil)
+            assert(spMid.state=="stomp" and tMid.state=="warning" and tMid.crack~=nil)
             -- Let restorative stomp finish (1.2s remaining < 1.6s spirit stomp windup)
             for _=1,50 do
                 env.advanceTime(0.03)
@@ -2160,15 +2226,15 @@ do
             assert(st.restorative==nil and st.floorCycle==2)
             -- Stale mid-stomp spirit must have been cancelled and transitioned to return immediately!
             assert(spMid.state=="return" and spMid.stompRecord==nil and Spirit.countStompHits(spMid)==0)
-            assert(st.tiles.et_tile_1_0.state=="solid" and not st.tiles.et_tile_1_0.collapsed and not st.tiles.et_tile_1_0.crack)
+            assert(tMid.state=="solid" and not tMid.collapsed and not tMid.crack)
             -- Immediately after restorative stomp: logical open==0, support==true, no hazards, collapsed tile is rising
-            assert(Floor.stats(st).open==0 and Floor.support(st,st.tiles.et_tile_2_2.center)==true)
+            assert(Floor.stats(st).open==0 and Floor.support(st,tDrop.center)==true)
             assert(not next(m.world.unavailableZones),"leaked unavailableZones in case2b")
             for _,hz in pairs((m.objects and m.objects.hazards) or {}) do
                 assert(hz.kind~="et_chasm","leaked et_chasm hazard in case2b")
             end
-            assert(not st.tiles.et_tile_2_2.collapsed and st.tiles.et_tile_2_2.state=="rising","case2b collapsed tile must be rising immediately, got "..tostring(st.tiles.et_tile_2_2.state))
-            -- Advance past radial wave settle window: ALL 25 brushes solid, enabled, z==-168
+            assert(not tDrop.collapsed and tDrop.state=="rising","case2b collapsed tile must be rising immediately, got "..tostring(tDrop.state))
+            -- Advance past radial wave settle window: ALL brushes solid, enabled, z==-168
             local settleSteps=math.ceil((st.cfg.riseMaxDelay+st.cfg.riseDuration+0.1)/0.03)
             for _=1,settleSteps do
                 env.advanceTime(0.03)
@@ -2182,7 +2248,7 @@ do
                 env.advanceTime(0.05)
                 if #st.spirits==0 then break end
             end
-            assert(Floor.stats(st).open==0 and not st.tiles.et_tile_1_0.collapsed and st.bonusStacks==0)
+            assert(Floor.stats(st).open==0 and not tDrop.collapsed and not tMid.collapsed and st.bonusStacks==0)
             m:abort("case2b")
             assertCleanHeroMods(team); assertNoEtHazards(m)
         end
@@ -2369,10 +2435,14 @@ do
             return t.brush.hidden == true
         end
 
+        local function tileOff(stObj, ox, oy)
+            local c = (stObj.centerIdx == 0) and 0 or math.floor(((stObj.gridMin or 0) + (stObj.gridMax or 7)) * 0.5 + 0.5)
+            return assert(stObj.tiles["et_tile_" .. tostring(c + ox) .. "_" .. tostring(c + oy)])
+        end
         -- Test A: 3-Stage Warning Progression (solo n=1)
         do
             local m, st = makeEncounter({ Vector(-2*ts, 0, -128) })
-            local t = assert(st.tiles.et_tile_1_0)
+            local t = tileOff(st, 1, 0)
             local shakesBefore = #env.screenShakes
             assert(st.cfg.allowBrushTilt == false, "Test A: contract requires allowBrushTilt == false")
             assert(F.warn(t, "stage_a", m) == true)
@@ -2418,7 +2488,7 @@ do
         -- Test B: Ref-Counting Overlap & Clean Cancel (solo n=1)
         do
             local m, st = makeEncounter({ Vector(-2*ts, 0, -128) })
-            local t = assert(st.tiles.et_tile_1_0)
+            local t = tileOff(st, 1, 0)
             local liveBefore = env.countLiveParticles()
             local fxBefore = env.getParticlesCreated()
             assert(F.warn(t, "k1", m) == true)
@@ -2454,7 +2524,7 @@ do
         -- Test C: Collapse + Chasm Mist + Drop From Current Z (solo n=1)
         do
             local m, st = makeEncounter({ Vector(-2*ts, 0, -128) })
-            local t = assert(st.tiles["et_tile_-1_0"])
+            local t = tileOff(st, -1, 0)
             assert(cfg.spawnAbyssMist == true, "Test C: contract freezes spawnAbyssMist == true")
             assert(F.warn(t, "c1", m) == true)
             stepTick(m, st, 1.35)
@@ -2489,8 +2559,8 @@ do
                 Vector(-ts, ts, -128),
                 Vector(ts, -ts, -128),
             })
-            local tNear = assert(st.tiles.et_tile_0_0)
-            local tFar = assert(st.tiles.et_tile_2_2)
+            local tNear = tileOff(st, 0, 0)
+            local tFar = tileOff(st, 2, 2)
             assert(F.drop(m, st, tNear) == true and F.drop(m, st, tFar) == true)
             assert(waitHidden(m, st, tNear) and waitHidden(m, st, tFar))
             assert(tNear.chasmFx ~= nil and tFar.chasmFx ~= nil, "Test D: expected chasmFx on collapsed tiles")
@@ -2563,10 +2633,10 @@ do
         do
             -- E1: Cycle-2 warn arriving mid-rising must NOT cancel rise and must become warning+crack once settled
             local m, st = makeEncounter({ Vector(-2*ts, 0, -128) })
-            local t1 = assert(st.tiles["et_tile_-1_0"])
+            local t1 = tileOff(st, -1, 0)
             assert(F.drop(m, st, t1) == true)
             assert(waitHidden(m, st, t1))
-            assert(F.restoreAll(m, st, { animate = true, origin = Vector(-ts, 0, -128) }) == 1)
+            assert(F.restoreAll(m, st, { animate = true, origin = t1.center }) == 1)
             stepTick(m, st, 0.15)
             local zMid = t1.brush:GetAbsOrigin().z
             assert(t1.state == "rising" and t1.rise ~= nil and not t1.brush.hidden and zMid < -250,
@@ -2589,10 +2659,10 @@ do
             assertAllTilesSolid(st, "Test E1 cleanup")
 
             -- E2: F.drop arriving mid-rising (~z=-400) cancels t.rise and drops from current Z (no snap to -168)
-            local t2 = assert(st.tiles.et_tile_1_0)
+            local t2 = tileOff(st, 1, 0)
             assert(F.drop(m, st, t2) == true)
             assert(waitHidden(m, st, t2))
-            assert(F.restoreAll(m, st, { animate = true, origin = Vector(ts, 0, -128) }) == 1)
+            assert(F.restoreAll(m, st, { animate = true, origin = t2.center }) == 1)
             local hitMid = false
             for _ = 1, 30 do
                 env.advanceTime(0.03)
@@ -2617,7 +2687,7 @@ do
             assert(t2.brush:GetAbsOrigin().z < t2.home.z - cfg.dropOffset + 1)
 
             -- E3: F.restoreAll({animate=true}) on a mid-collapse tile (not hidden, z < -250) MUST rise from current Z (never teleport to -168!)
-            local t3 = assert(st.tiles["et_tile_0_-1"])
+            local t3 = tileOff(st, 0, -1)
             assert(F.drop(m, st, t3) == true)
             stepTick(m, st, 0.24)
             local zMidDrop = t3.brush:GetAbsOrigin().z
@@ -2640,10 +2710,10 @@ do
                     Vector(-ts, ts, -128),
                     Vector(ts, -ts, -128),
                 })
-                local tRise = assert(st.tiles.et_tile_0_0)
-                local tHid = assert(st.tiles.et_tile_2_2)
-                local tDrop = assert(st.tiles["et_tile_-1_0"])
-                local tWarn = assert(st.tiles.et_tile_1_0)
+                local tRise = tileOff(st, 0, 0)
+                local tHid = tileOff(st, 2, 2)
+                local tDrop = tileOff(st, -1, 0)
+                local tWarn = tileOff(st, 1, 0)
                 assert(F.drop(m, st, tRise) == true and F.drop(m, st, tHid) == true)
                 assert(waitHidden(m, st, tRise) and waitHidden(m, st, tHid))
                 assert(F.restoreAll(m, st, { animate = true, origin = Vector(0, 0, -128) }) == 2)
@@ -4537,6 +4607,7 @@ do
             local dTeam = { [0] = p0, [1] = p1 }
             local profOk, profErr = pcall(function()
                 for _, tc in ipairs({
+                    { id = "inner_3840", offX = -1050, spawn = 450 },
                     { id = "inner_5280", offX = -1350, spawn = 500 },
                     { id = "current_6000", offX = -1400, spawn = 520 },
                     { id = "enlarged_9000", offX = -2100, spawn = 650 },

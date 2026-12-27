@@ -81,7 +81,7 @@ local function makeEnv()
 
  local function restore()
   local ArenaCfg = package.loaded["winter.arena_cfg"]
-  if ArenaCfg then ArenaCfg.ACTIVE_PROFILE = "inner_5280" end
+  if ArenaCfg then ArenaCfg.ACTIVE_PROFILE = "inner_3840" end
   for k in pairs(package.loaded) do
    if savedLoaded[k] == nil then package.loaded[k] = nil end
   end
@@ -443,7 +443,7 @@ local function testSingletonAndFsm(env)
   assert(ft:GetAbsOrigin().y == 6660, "enlarged_9000 throne Y must be 6660, got " .. tostring(ft:GetAbsOrigin().y))
   assert(OldYear.resolveLayout({ x = 0, y = 0, z = 0 }).activePos.y == 6220)
  end)
- ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+ ArenaCfg.ACTIVE_PROFILE = "inner_3840"
  env.rejectPrimaryThrone = false
  OldYear.reset()
  if not ok then error(err, 0) end
@@ -455,7 +455,7 @@ local function testHallTreeSwapAndScaling(env)
  local OldYear = require("winter.old_year")
  OldYear.reset()
 
- -- inner_5280 default check (current_6000 & enlarged_9000 also remain intact)
+ -- inner_3840 default check (inner_5280, current_6000 & enlarged_9000 also remain intact)
  env.props, env.units, env.precachedModels, env.cameraCalls = {}, {}, {}, {}
  Hall.precache({})
  for _, m in ipairs(env.precachedModels) do
@@ -527,7 +527,7 @@ local function testHallTreeSwapAndScaling(env)
    end
   end
  end)
- ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+ ArenaCfg.ACTIVE_PROFILE = "inner_3840"
  if not ok then error(err, 0) end
 end
 

@@ -32,7 +32,7 @@ Run.config = {
  interval = 12,
  minInterval = 8,
  cap = 64,
- safeRadius = 880, -- legacy/Enigma BH clamp radius; use Run.getCourtSafeRadius() for ArenaCfg.combat.safeRadius (2200 on inner_5280, 1800/2800 legacy)
+ safeRadius = 880, -- legacy/Enigma BH clamp radius; use Run.getCourtSafeRadius() for ArenaCfg.combat.safeRadius (1700 on inner_3840, 2200 on inner_5280, 1800/2800 legacy)
 }
 
 function Run.getArenaConfig()
@@ -41,7 +41,7 @@ end
 
 function Run.getCourtHalf()
  local prof = ArenaCfg.active()
- return (prof.map and prof.map.courtHalf) or 2640
+ return (prof.map and prof.map.courtHalf) or 1920
 end
 
 function Run.getCourtLimit(margin)
@@ -54,7 +54,7 @@ end
 
 function Run.getCourtSafeRadius()
  local prof = ArenaCfg.active()
- return (prof.combat and prof.combat.safeRadius) or 2200
+ return (prof.combat and prof.combat.safeRadius) or 1700
 end
 
 function Run.getSafeRadius()
@@ -73,7 +73,7 @@ end
 
 function Run.getDuelArenaOffsetX()
  local prof = ArenaCfg.active()
- return (prof.combat and prof.combat.duelArenaOffsetX) or 1400
+ return (prof.combat and prof.combat.duelArenaOffsetX) or 1050
 end
 
 local function isFiniteNumber(v)
