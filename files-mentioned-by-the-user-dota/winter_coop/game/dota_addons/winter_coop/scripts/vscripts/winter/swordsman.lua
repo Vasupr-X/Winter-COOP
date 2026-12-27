@@ -154,7 +154,7 @@ local function syncSeries(m)
  end
 end
 function J.reset(m)
- m.focus=nil m.chain=0
+ m.focus=nil m.chain=0 m.lastEngagedTarget=nil m.lastEngagedAt=nil
  if X.valid(m.h) then m.h:RemoveModifierByName("modifier_wc_series") end
 end
 function J.bonus(m,u)
@@ -223,8 +223,15 @@ local function ward(m,e)
 end
 function J.landed(m,e)
  local h,u=m.h,e.attacker
- if u==h and e.target and e.target.winterFoe then series(m,e.target) end
- if h:GetAttackTarget()==u and e.target==h and m.on[2]==1 and m.stance==1 and h:HasModifier("modifier_wc_stance") and X.live(u) and u.winterFoe and X.live(h)
+ if u==h and e.target and e.target.winterFoe then
+  if not m.reply then
+   m.lastEngagedTarget=e.target
+   m.lastEngagedAt=X.now()
+  end
+  series(m,e.target)
+ end
+ local engaged=(h.GetAttackTarget and h:GetAttackTarget()==u) or (m.lastEngagedTarget==u and X.now()<=(m.lastEngagedAt or -1)+(C.engageWindow or 3.0))
+ if engaged and e.target==h and m.on[2]==1 and m.stance==1 and h:HasModifier("modifier_wc_stance") and X.live(u) and u.winterFoe and X.live(h)
   and not h:IsStunned() and not h:IsDisarmed() and not h:PassivesDisabled() and not m.reply and not u.wcReply
   and (u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()<=C.counterRange and X.now()>=(m.counter or -1) and RollPercentage(C.counterChance) then
   m.counter=X.now()+C.counterCD
@@ -435,7 +442,11 @@ function wc_steps:OnSpellStart()
  local p=GetGroundPosition(h:GetAbsOrigin(),h)
  local delta=self:GetCursorPosition()-p delta.z=0
  local dir=delta:Length2D()>1 and delta:Normalized() or h:GetForwardVector()
- local q=X.safe(h,p,p+dir*((C.reach or 900)+sfStat(h,"juggernaut_14")))
+ local okA,ArenaCfg=pcall(require,"winter.arena_cfg")
+ local center=(m.arena and m.arena.center) or nil
+ local rawDest=p+dir*((C.reach or 900)+sfStat(h,"juggernaut_14"))
+ local clampedDest=(okA and ArenaCfg and ArenaCfg.clampPointToCourt) and ArenaCfg.clampPointToCourt(center,rawDest) or rawDest
+ local q=X.safe(h,p,clampedDest)
  local dashDur=C.omniDashDur or .23
  local hitRadius=C.omniHitRadius or 185
  local mod=h:AddNewModifier(h,self,"modifier_wc_dash",{duration=dashDur+0.05})
@@ -456,7 +467,17 @@ function wc_steps:OnSpellStart()
    if u.winterFoe and not seen[u] then
     seen[u]=true X.pop("flashJ",nil,nil,u)
     if not hitSfx then hitSfx=true h:EmitSound("Hero_Juggernaut.Attack") end
-    X.hurt(h,self,u,h:GetAverageTrueAttackDamage(u)+sfStat(h,"juggernaut_11"),true)
+    local bonusDmg=sfStat(h,"juggernaut_11")
+    local didAttack=false
+    if X.live(u) and h.PerformAttack then
+     local okAtk=pcall(h.PerformAttack,h,u,true,true,true,false,false,false,true)
+     didAttack=(okAtk==true)
+    end
+    if not didAttack then
+     if X.valid(u) then X.hurt(h,self,u,h:GetAverageTrueAttackDamage(u)+bonusDmg,true) end
+    elseif bonusDmg>0 and X.live(u) then
+     X.hurt(h,self,u,bonusDmg,true)
+    end
    end
   end
   if f<1 then return .015 end

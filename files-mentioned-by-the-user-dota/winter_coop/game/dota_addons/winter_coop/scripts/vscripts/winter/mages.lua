@@ -322,7 +322,7 @@ local phaseSkill=R.skill("phase","puck_phase_shift",function(m,a,o,h)
    return
   end
   local range=(h.Script_GetAttackRange and h:Script_GetAttackRange()) or 550
-  -- Verified in vpcf_raw_meta_s2v.json (CP1/CP4 populated by CreateTrackingProjectile); Source==Target self-hit visual pending L3 check.
+  -- Verified in vpcf_raw_meta_s2v.json (CP1/CP4 populated by CreateTrackingProjectile); live Puck-origin solo fallback pending L3 check.
   local effect=(h.GetRangedProjectileName and h:GetRangedProjectileName()) or ""
   if effect=="" then effect="particles/units/heroes/hero_puck/puck_base_attack.vpcf" end
   local speed=(h.GetProjectileSpeed and h:GetProjectileSpeed()) or 900
@@ -335,23 +335,26 @@ local phaseSkill=R.skill("phase","puck_phase_shift",function(m,a,o,h)
    R.foes(h,srcPos,range,function(u)
     if u~=v and X.live(u) and not (u.IsAttackImmune and u:IsAttackImmune()) then pool[#pool+1]=u end
    end)
-   local targets={}
+   local shots={}
    for i=1,math.min(2,#pool) do
-    targets[#targets+1]=table.remove(pool,RandomInt(1,#pool))
+    shots[#shots+1]={src=v,tgt=table.remove(pool,RandomInt(1,#pool)),attach=attach}
    end
-   -- R7 §17.3.12: Shard attacks originate FROM each returning enemy v (prefer u ~= v, fall back to v if alone).
-   if #targets==0 and not (v.IsAttackImmune and v:IsAttackImmune()) then targets[1]=v end
-   for _,u in ipairs(targets) do
-    if X.valid(a) then
+   -- R7 §17.3.12: NEVER fire self-shot (Source == Target) when v is alone; fire from Puck instead.
+   if #shots==0 and not (v.IsAttackImmune and v:IsAttackImmune()) and X.live(v) and X.live(h) and v~=h then
+    shots[1]={src=h,tgt=v,attach=DOTA_PROJECTILE_ATTACHMENT_ATTACK_1 or attach}
+   end
+   for _,pair in ipairs(shots) do
+    local src,u=pair.src,pair.tgt
+    if X.valid(a) and src~=u then
      a.wcPhaseShotSeq=(a.wcPhaseShotSeq or 0)+1
      local shotId=a.wcPhaseShotSeq
      a.wcPhaseShots[shotId]={caster=h,m=m,state=state,epoch=state.epoch,resolved=false}
      state.shotIds[shotId]=true
-     -- Omit vSourceLoc when launching from live restored unit v so Source + iSourceAttachment never conflict with vSourceLoc.
+     -- Omit vSourceLoc when launching from live unit so Source + iSourceAttachment never conflict with vSourceLoc.
      ProjectileManager:CreateTrackingProjectile({
-      Target=u,Source=v,Ability=a,EffectName=effect,
+      Target=u,Source=src,Ability=a,EffectName=effect,
       iMoveSpeed=speed,bDodgeable=true,bProvidesVision=false,bIsAttack=true,
-      iSourceAttachment=attach,
+      iSourceAttachment=pair.attach,
       ExtraData={wcPhaseShot=shotId}
      })
      X.timer(h,6,function() end,function()
