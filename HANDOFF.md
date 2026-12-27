@@ -1,21 +1,93 @@
 # Winter Coop — Актуальная точка передачи (`dev/r7-pkg8-l3fixes`, `dev/r7-pkg8`, `dev/r7-trunk`)
 
-## Статус веток (27.12.2026)
+## Статус веток (27.12.2026 — Единый накопительный пакет Package 8c)
 
-- **`dev/r7-pkg8-l3fixes` (ЕДИНЫЙ НАКОПИТЕЛЬНЫЙ ПАКЕТ: L3-ФИКСЫ + ELDER TITAN ГРАФ + LICH REVERSE-HUSKAR + 208/253 СНЕЖИНОК):**
-  - Проверенный игровой коммит: **`d2a99d51834410be2093a381f0228d932ab2249e`** (`reviewed_tree_sha = 5e2d53fe6d2213a69d795e69c434483349cd5a68`).
-  - Независимое Red-Team ревью (`wc-reviewer`, 2 потока, `SAME_FAMILY_FALLBACK`): оба потока выдали **`APPROVE`** (`0 CRITICAL, 0 MAJOR`; в предыдущей волне `41a155d` исправлены 7 `MAJOR`, в новой волне `d2a99d5` исправлены и перепроверены все `2 CRITICAL + 7 MAJOR` Round 1, `1 CRITICAL + 2 MAJOR` Round 2 и `1 CRITICAL` Round 3).
-  - **4-уровневая верификация `dev/r7-pkg8-l3fixes` (`d2a99d5`):**
-    - `VMAP Geometry` (`inner_5280`, размеры карты НЕ менялись): **PASS** (`et_tiles=121` `480×480`, `env_cubemap=0`, `mod_radiant_snow_default_001=47`, `413` элементов, `lighting=A`).
-    - `L1_STATIC`: **PASS** (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`; `L1_MODIFIER_API_CONTRACT`: `207` Lua / `137` модификаторов / `272` записей).
-    - `L2_MOCK_LUA`: **PASS** (`0 FAIL, 1 WARN [pre-existing 7 legacy wrappers], 93 PASS`, `34/34` Client-VM, `L2_CLIENT_VM_ABILITY_PROXIES`: `52` класса `wc_*`, `L2_PANORAMA_JS_HYGIENE`: PASS, `L2_SUITE_WINTER_CHECK_PKG6_ET_8SPIRITS`: stress `11×11` 200 drops / 168 внутренних / `0` островков + stress `9×9` 200 drops / 157 внутренних / `0` островков, `L2_SUITE_WINTER_CHECK_VOID_LICH_R7`: PASS).
-    - `tools/test_installer.ps1`: **42 PASS, 0 FAIL** (`court_vmat_g_tspecular_*` + `resourceinfo.exe` RERL fail-closed).
-    - Standalone-наборы: `check_mirror_copies_polish` **16/16**, `check_hall_dressing` **8/8**, `check_ogre_polish` **9/9**, `check_jakiro_razor_polish` **10/10**, `node --check winter.js` **exit 0**.
-    - `L3_ENGINE_TECH`: **PENDING** — использовать **только** сверхкомпактный автоматизированный регламент [docs/CODEX_L3_COMPACT_RUNBOOK.md](docs/CODEX_L3_COMPACT_RUNBOOK.md) (одна компиляция + одна установка по разрешению владельца + один консольный зонд без кликов по UI и скриншот-туров!).
-    - `L4_AUTHOR_PLAYTEST`: **PENDING** (исключительно ручная игровая приёмка владельца).
-- **`dev/r7-pkg8` (предыдущая база Batches 1–3, не изменялась):** `79905fe989192f646070952d8fe832abf7e65a1f` (reviewed `0a6841d397ed70c8364f7a9985c43662fb344f3d`).
-- **`dev/r7-trunk` (ЗАМОРОЖЕНА — установленный Package 7):** `05a049a496121e74591aab890a3c8f8877753c14` (reviewed `eb875addf3b19d4045dbab855a7c749b50fcaaa1`).
-- **`main`:** не изменялась (`f38d2b796445f9e38dc33f10aef3b407de8aa69d`).
+- **`dev/r7-pkg8-l3fixes` (АКТИВНАЯ ВЕТКА — НАКОПИТЕЛЬНЫЙ ПАКЕТ PACKAGE 8c: `inner_3840` 8×8 + ET + LICH 15%/25% CURRENT + DROW + NATIVE WEARABLES + 3 ТОРГОВЦА И 7 NPC + W2/W3 ФИКСЫ + 209/253 СНЕЖИНОК):**
+  - **Замороженный проверенный игровой коммит:** **`7413c7a6951b5b54fae4b3ff24396adbb400b42b`** (`reviewed_tree_sha = 9c056c95c3296a66c857f075c0f8ff7e78bebff5`). *(Текущий коммит документации поверх `7413c7a` меняет только 4 `.md`-файла и не затрагивает код, KV, карты или инструменты.)*
+  - **Установленная база у владельца (НЕ тронута, сохранять бэкап):** **`dev/r7-trunk`** — Package 7 **`05a049a496121e74591aab890a3c8f8877753c14`** (reviewed `eb875addf3b19d4045dbab855a7c749b50fcaaa1`).
+  - **`dev/r7-pkg8` (архив Batches 1–3, не изменялась):** `79905fe989192f646070952d8fe832abf7e65a1f` (reviewed `0a6841d397ed70c8364f7a9985c43662fb344f3d`).
+  - **`main` (не изменялась):** `f38d2b796445f9e38dc33f10aef3b407de8aa69d`.
+  - **Целевой прогон `L3_ENGINE_TECH` (Codex):** **ТОЛЬКО** одна компактная неинтерактивная сборка (`-GeometryProfile "inner_3840"`), установка после явного разрешения владельца и один консольный зонд по [docs/CODEX_L3_COMPACT_RUNBOOK.md](docs/CODEX_L3_COMPACT_RUNBOOK.md).
+
+---
+
+## 4-уровневая верификация `dev/r7-pkg8-l3fixes` (`7413c7a`)
+
+| Уровень / Набор | Результат | Фактические детали (наблюдённый вывод) |
+|---|---|---|
+| **`L1_STATIC`** | **PASS** (`12 PASS / 0 FAIL / 1 WARN`) | `tools/run_validators.ps1` (единственный pre-existing `WARN`: `L1_TICK_RATE_5HZ` в `addon_game_mode.lua`); добавлены постоянные гарды `L1_HERO_DISABLE_WEARABLES` (`0` героев с `"1"`) и `L1_UNIT_WEARABLE_ITEMDEF` (`89/89` `Creature.AttachWearables` проверены по `items_subset.json` и `vpk_paths.txt`). |
+| **`L1_MODIFIER_API_CONTRACT`** | **PASS** | **`212` Lua-файлов, `148` объявлений модификаторов, `311` записей `MODIFIER_PROPERTY/EVENT`** против `dota_modifier_api.json`. |
+| **`L2_MOCK_LUA`** | **PASS** (`96 PASS / 0 FAIL / 1 WARN`) | `246` действий `WinterTestTools` / `12` категорий; `153` runtime Lua link-integrity; `36` linked Client-VM модификаторов (pre-existing `WARN`: `7` legacy wrappers); **`52` класса `wc_*`** под усечённым Client-VM прокси; `L2_PANORAMA_JS_HYGIENE = PASS`; `inner_3840` ET pacing (`32/64 → Restorative Stomp`): **`39.1s, 39.5s, 35.8s, 43.6s, 39.6s`** (все `≤75s`), стресс `8×8 + 11×11 + 9×9` = PASS. |
+| **`verify_vmap_geometry.ps1`** | **PASS (`inner_3840`)** | `et_tiles=64 (480×480, half=240×240, originZ=-168)`, `world_bounds=-6144..6144`, `dota_nav_walkable=[-1920..1920]`, `rim_rockwall=4`, `aaa4666_snow_nav_backing=4`, `black_abyss_slabs=5 (A=1920, W=1984)`, `overview=(-6144, 6144, scale=12.0)`. |
+| **`tools/test_installer.ps1`** | **PASS (`43 PASS / 0 FAIL`)** | Guard 1/2 provenance, `inner_3840`, `court_vmat_g_tspecular_*`, RERL fail-closed, rollback & idempotency. |
+| **`check_hall_dressing.lua`** | **PASS (`8/8`)** | `105 920` VPK-путей, `0` `frostivus_tree`, `446` props (`+85.9u` мин. зазор), `100` obs (`+2020.0u`), `totalObs=82`, совместимость `inner_3840` / `inner_5280` / `enlarged_9000`. |
+| **`check_mirror_copies_polish.lua`** | **PASS (`16/16`)** | Commit/CC/disarm/filter/peel/kite/snapshot/lead-in/TestTools/backpack/silence-vs-mute. |
+| **`check_ogre_polish.lua`** | **PASS (`9/9`)** | Client-VM sandbox, selective interrupt, patch-7052 gestures/rates/soundevents. |
+| **`check_jakiro_razor_polish.lua`** | **PASS (`10/10`)** | Client-VM extra modifiers, trails, overlap independence, interrupts, ApplyDamage guards. |
+| **`node --check winter.js`** | **PASS (`exit 0`, `stdin`, Node v26.15.1)** | Синтаксис Panorama JS чист (запущено через `stdin` из-за NTFS ACL на `lstat 'E:\'`). |
+| **`L3_ENGINE_TECH`** | **PENDING** | Требуется единый компактный запуск Codex по [docs/CODEX_L3_COMPACT_RUNBOOK.md](docs/CODEX_L3_COMPACT_RUNBOOK.md) (`inner_3840`). |
+| **`L4_AUTHOR_PLAYTEST`** | **PENDING** | Исключительно ручная игровая приёмка владельца после установки Package 8c. |
+
+---
+
+## Что завершено поверх `d2a99d5` в Package 8c (Волны 1–3 + Red-Team фиксы)
+
+### Волна 1 (`b09311c`, `1f707ee`, `d4c7260`, `91715eb`, `b436a32`, `5f92aab`)
+- **W1-A — Нативная косметика героев/врагов (`b09311c`):** во всех 16 переопределённых героях `npc_heroes_custom.txt` установлено `"DisableWearables" "0"`; убран деструктивный `strip()` (только `EF_NODRAW = 32` в `wardrobe.lua`); KV-своп `MegaMeepo`; эмбиент Enigma; постоянные L1-гарды `L1_HERO_DISABLE_WEARABLES` и `L1_UNIT_WEARABLE_ITEMDEF` (`89/89`); L2-сьют `L2_SUITE_WINTER_CHECK_HERO_MODELS_WARDROBE`.
+- **W1-B — Полная вертикальная переработка Drow Ranger (`1f707ee`):** все 4 подарка, снеговик (`frostivus_snowman.vmdl`), стена `Ice Shards` (`point_simple_obstruction`), скользящий `Multishot` (`modifier_wc_drow_slide`), 500% метки Marksmanship, Client-VM безопасный `modifier_wc_drow_hypothermia`, L2-сьют `L2_SUITE_WINTER_CHECK_DROW_VERTICAL_R7`.
+- **W1-C — Арена `inner_3840` Вариант A (`8×8`) + чётный граф Elder Titan (`d4c7260`):** `64` плиты `480×480` = `3840×3840` (`±1920`, `et_tile_0_0..7_7`, бордюр `240u` до `±2160`, обод `±2040`), внешний колизей `4880` и `world_bounds ±6144` сохранены; `8` духов (`4P+4I`, КД `9.0с`), порог **`32/64 = 50%` включительно** (радиус `850u`); перегенерированы `winter_coliseum.vmap` и overview; обновлены `verify_vmap_geometry.ps1`, `build_local_artifacts.ps1`, `test_installer.ps1`, `check_hall_dressing.lua`.
+- **W1-D — Lich `15%/25%` от ТЕКУЩЕЙ Жизненной маны (`91715eb`):** `second_lich.lua` + `modifier_wc_blue.lua` (`OVERRIDE_ABILITY_SPECIAL` + `CustomTransmitterData`, без `MANACOST_PERCENTAGE_STACKING`, без плоского минимума); точная цепочка **`2000 → 1700 → 1445 → 1084`** проверена в `check_void_lich_r7.lua:926+`; Reverse-Huskar и строго мановое восстановление сохранены.
+- **Wave 1 Red-Team фиксы (`5f92aab`):** 5 `MAJOR` и миноры (Lich orbit, Lycan shapeshift, Meepo swap, Drow hypothermia Client-VM, Marksmanship).
+
+### Волна 2 (`a10fbf1`, `d665fdb`, `dc42300`, `251fe23`, `1f919f2`)
+- **W2-R — Физические торговцы в 3 комнатах + 7 утверждённых NPC (`a10fbf1`, `1f919f2`):** West/East/Bottom торговцы (`hall.lua:27-31`, `shopkeeper_store001.vmdl` в нижней); одновременная расстановка всех 7 NPC в `test`-режиме (`master`, `oracle`, `mephistopheles` с 7 `FollowEntity` `.vmdl` Doom [`UNVERIFIED_L3`], `yaykin`, `timber`, `ogre_magi`, `phoenix`; `game`-режим по стадиям сохранён); полные испытания, `npc_modifiers.lua`, `sellItem`, 11 C2S-слушателей, Panorama-модалки (`winter.js`/`winter.css`), L2-сьют `L2_SUITE_WINTER_CHECK_MERCHANTS_NPCS_R7`.
+- **W2-E1 — STR/мили герои (`d665fdb`):** Primal Beast (**подключена снежинка `primal_beast_18`** — Colossal в `momentum.lua:91` через `modifier_wc_colossalSf`, общий учёт **`209/253`**), Sven, Pudge (`rot_slow_bonus`, нативный `pudge_1`), Lycan, Earth Spirit.
+- **W2-E2 — AGI/INT герои и паритет Ability KV (`dc42300`):** Lycan G3, Juggernaut, TA, Void, Silencer, Puck, Chen, Techies + `npc_abilities_custom.txt`.
+- **W2-E3 — Поддержка и Silent Army (`251fe23`):** Io (порталы `portalFxA` / Empathy `entindex_inflictor_const` / Tether), Brewmaster (зелья / stagger), Batrider (Firefly / Napalm / Salvo / Lasso), Silencer (Silent Army guard).
+
+### Волна 3 (`ccaf470`, `8a2f746`, `7e3b765`, `5cc23fa`)
+- **W3-F — Боссы, обычные столкновения и эвакуация (`ccaf470`):** границы корта/leash боссов (Treant, Enigma, Ogre Duo), теги BossAI, фолбэк-телеграф Jakiro, защита от стагнации Enigma (замена старейших макс-тирных эйдолонов), O(N) тролли-лекари, единые часы эвакуации.
+- **W3-G — Поведенческий ИИ и производительность (`8a2f746`):** HordeAI без обходов, реальные attack tokens, телеметрия `Observer → Director`, живая дивергенция `PlayerProfiler`, кольцевой буфер `events.lua` O(1), ограниченный скан зеркальных копий, 5 мульти-сценарных тестов в `check_ai_systems.lua`.
+- **W3-H — Экономика, инвентарь, прогрессия и HUD (`7e3b765`):** сохранение сокетов при авто-комбайне предметов, `10s` льготное окно для выброшенных предметов (без фантомных статов), фикс прогрессии при вайпе, panic shield, оптимизация `UISync`.
+- **W3 Wiring (`5cc23fa`):** хуки `addon_game_mode.lua` (расчёт Void при вайпе, Evac team/run, нативный `pudge_1`, panic shield, WorldState CC).
+
+### Red-Team ревью и финальные фиксы (`bc7d9f3`, `e4785f6`, `6bb3638`, `d64a4ab`, `7413c7a`)
+- **`bc7d9f3` / `6bb3638` (fix-rt-1):** закрыты `C1–C5`, `M1–M5`, `M7`, `M9` (авторизация NPC, анти-дюп sell/escrow, Phoenix одноразовый / Client-VM, Oracle `report_max == 0` truthiness, Master destroy/claim, Timber multi-tick, panic MS, таймеры испытаний, откат `pendingBuy`, гигиена Panorama/Phoenix).
+- **`e4785f6` / `d64a4ab` (fix-rt-2):** закрыты 4 `MAJOR` + Treant leash guard (`second.lua` `toXY(p)` для Source 2 `Vector` userdata, grace `F.spin` у Batrider, перекрывающиеся варды Juggernaut, `Evac.state.contextThinkDrivenAt`).
+- **`7413c7a` (rt-final):** сохранение унаследованных снежинок при откате `pendingBuy` (`pendingBuy.inheritedExisting`), восстановление rest-NPC и выдача `masterEscrow` при спасении от вайпа, защита от реентерабельности деревьев Timbersaw и проверка инфликтора Ogre.
+
+---
+
+## Открытые вопросы геймдизайна (ждут решения владельца)
+1. **`def_mana_tax`:** долгосрочное поведение дефекта `+12% расход маны` на Lich (сейчас `modifier_wc_snowflakes` освобождает `modifier_wc_blue`, чтобы не ломать `15%/25%`).
+2. **`lich_11`:** конфликт `Sinister Gaze` восстановления маны с Vital Mana и 0-mana `winterFoe` крипами.
+3. **`techies_5`:** при активном G2 `Reactive Tazer` нет баффа скорости передвижения (`forbidsGift = 2` или добавить MS-бафф).
+4. **Bounty Hunter (4-й подарок) и Faceless Void (4-й подарок):** дизайн/доработка снежинок (4 ключа Void `faceless_void_1/2/8/10` остаются нетронутыми).
+5. **Магазин — вопросы компоновки и UX (`C1–C6`):** [docs/SHOP_AUDIT_AND_NATIVE_PANORAMA.md](docs/SHOP_AUDIT_AND_NATIVE_PANORAMA.md) (режимы `"test"` vs `"game"` / `shops.txt`, компоновка/рецепты).
+6. **Мелкие уточнения NPC / Гряволов:** тонкости формул/краевых случаев Oracle, Master, Yaykin и формула числа гряволов `[П]` на эвакуации.
+7. **TA Psionic Trap / призмы:** проверка геометрии и высоты `+85z` vs `+62z` на склонах в живом L3/L4.
+
+---
+
+## Строгое эпистемическое разделение (Честный статус фактов)
+
+| Категория | Что к ней относится |
+|---|---|
+| **Подтверждено кодом (`CODE`)** | `inner_3840` (`8×8×480`), `DisableWearables "0"`, `EF_NODRAW`, `15%/25%` current Vital Mana, `3` торговца и `7` NPC, `209/253` снежинок подключены (`primal_beast_18` в `momentum.lua:91`), `pendingBuy.inheritedExisting`, `toXY` userdata, `portalFxA` refresh, `report_max == 1`, `item_relic`/`item_sacred_relic` алиас. |
+| **Подтверждено тестами (`L1`/`L2`)** | Все цифры таблицы 4-уровневой верификации выше (`12 PASS/1 WARN`, `212/148/311`, `96 PASS/1 WARN`, `verify_vmap_geometry inner_3840`, `check_hall_dressing 8/8`, `mirror 16/16`, `ogre 9/9`, `jakiro_razor 10/10`, `ET pacing 39.1..43.6s`). |
+| **Подтверждено каталогом VPK (`7052`)** | `105 920` путей VPK, `89/89` `Creature.AttachWearables` ItemDefs, `0` расхождений звуков, `treant_cis.vmdl`, `wk_taunt_throne`, `6` `.vmdl` King Kringle + `attach_weapon`, `brewmaster_void_astral_pulse` + `Hero_Brewmaster.Brawler.Cast`, наличие VPCF/VMDL (без подтверждения семантики CP!). |
+| **Гипотезы / ждут Codex (`L3_ENGINE_TECH`)** | Реальная компиляция `inner_3840` `winter_coliseum.vmap` + `court_vmat_g_tspecular_*.vtex_c` + реальный `resourceinfo.exe -all` RERL; `12/12` GridNav; `WARDROBE_STRIP=0`, портреты Mirror Copies и `Mephistopheles` 7 `FollowEntity` `.vmdl`; `GameUI.GetScreenWorldPosition` и CPs `Ice Shards`; `OVERRIDE_ABILITY_SPECIAL` / `SetHealingFilter` / `SetHealth` для Lich; `report_max` и `entindex_inflictor_const` в DLL; `portalFxA` и `flaming_lasso` HMC/CP; `second.lua` `Vector` userdata; `item_relic` vs `item_sacred_relic`; **37 оставшихся L3-проб снежинок** (`36` неподключённых + проверка авто-рефреша `primal_beast_18`) + `techies_12`/`earth_spirit_13`/`primal_beast_2`/`wisp_12`/`wisp_13`. |
+| **Ждёт владельца (`L4_AUTHOR_PLAYTEST`)** | DX11 блик/читаемость арены `inner_3840`, визуальная приёмка героев/косметики/портретов, ощущение боя Drow/Lich/ET/боссов, работа 3 торговцев и 7 NPC, удобство Panorama HUD/магазина, баланс `[П]`. |
+
+---
+
+## Исторический архив (предыдущие контрольные точки — не удалены)
+
+### Предыдущая точка `dev/r7-pkg8-l3fixes` (`d2a99d5`)
+
+- Проверенный игровой коммит: **`d2a99d51834410be2093a381f0228d932ab2249e`** (`reviewed_tree_sha = 5e2d53fe6d2213a69d795e69c434483349cd5a68`).
+- Независимое Red-Team ревью (`wc-reviewer`, 2 потока, `SAME_FAMILY_FALLBACK`): оба потока **`APPROVE`** (`0 CRITICAL, 0 MAJOR`; в `d2a99d5` исправлены `2 CRITICAL + 7 MAJOR` R1, `1 CRITICAL + 2 MAJOR` R2, `1 CRITICAL` R3).
+- Метрики `d2a99d5`: `VMAP Geometry (inner_5280) = PASS`, `L1_STATIC = 10 PASS/0 FAIL/1 WARN` (`207` Lua / `137` мод. / `272` зап.), `L2_MOCK_LUA = 93 PASS/0 FAIL/1 WARN`, `test_installer = 42/42`, `check_hall_dressing = 8/8`, `check_mirror_copies_polish = 16/16`, `check_ogre_polish = 9/9`, `check_jakiro_razor_polish = 10/10`.
 
 ---
 
