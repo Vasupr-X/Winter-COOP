@@ -291,9 +291,12 @@ function modifier_wc_blue:SyncVitalMana(opts)
    shrankMaxMana = curMaxMana < oldMax
    local ratio = clamp(self._vital / oldMax, 0, 1)
    local expected = ratio * curMaxMana
+   if (self._soulRingTempMana or 0) > 0 then
+    self._soulRingTempMana = (self._soulRingTempMana or 0) * (curMaxMana / oldMax)
+   end
    self._vital = expected
    self._maxMana = curMaxMana
-   baseMana = expected
+   baseMana = clamp(expected + (self._soulRingTempMana or 0), 0, curMaxMana)
    dirty = true
   end
 
@@ -324,6 +327,7 @@ function modifier_wc_blue:SyncVitalMana(opts)
     -- Divert ONLY up to the 150 Soul Ring budget (capped to actual headroom below MaxMana); genuine simultaneous gains (e.g. Arcane Boots) pass through!
     local divert = math.min(appliedGain, budget)
     self._soulRingBudget = math.max(0, budget - divert)
+    if curMana >= curMaxMana - 0.5 then self._soulRingBudget = 0 end
     local headroom = math.max(0, curMaxMana - self._vital - (self._soulRingTempMana or 0))
     self._soulRingTempMana = (self._soulRingTempMana or 0) + math.min(divert, headroom)
     local genuine = appliedGain - divert

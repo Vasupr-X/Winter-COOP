@@ -1083,18 +1083,42 @@ local function runSuite()
   blueRef:OnManaGained({ unit = hl, gain = 135 })
   assert(math.abs(blueRef._vital - 235) < 0.01 and hl:GetHealth() == 235,
    "Arcane Boots (+135) right after Soul Ring must NOT be swallowed (got vital=" .. tostring(blueRef._vital) .. ")")
-  -- Over-cap check: Soul Ring at 950/1000 caps _soulRingTempMana to 50 (headroom), not 150!
+  -- Round-3 CRITICAL fix: Soul Ring + Power Treads INT toggle (1000 -> 1120 -> 1000) MUST NOT grant free Vital Mana!
+  hl._mods["modifier_item_soul_ring_buff"] = nil
+  blueRef:SyncVitalMana()
+  hl._baseMaxMana = 1000; hl._maxMana = 1000; hl._mana = 500; hl._hp = 500
+  blueRef._maxMana = 1000; blueRef._vital = 500; blueRef._syncedHp = 500; blueRef._syncedMana = 500
+  hl._mods["modifier_item_soul_ring_buff"] = { IsNull = function() return false end }
+  hl._mana = 650
+  blueRef:OnAbilityExecuted({ unit = hl, ability = soulRingAb })
+  assert(math.abs(blueRef._vital - 500) < 0.01 and math.abs(blueRef._soulRingTempMana - 150) < 0.01)
+  hl._baseMaxMana = 1120; hl._maxMana = 1120; hl._mana = 728 -- Toggle Treads INT (65% of 1120 = 728)
+  blueRef:SyncVitalMana()
+  assert(math.abs(blueRef._vital - 560) < 0.01 and math.abs(blueRef._soulRingTempMana - 168) < 0.01,
+   "Soul Ring + Treads INT toggle MUST NOT free-heal Vital Mana (got vital=" .. tostring(blueRef._vital) .. ")")
+  hl._baseMaxMana = 1000; hl._maxMana = 1000; hl._mana = 650 -- Toggle Treads off INT
+  blueRef:SyncVitalMana()
+  assert(math.abs(blueRef._vital - 500) < 0.01 and math.abs(blueRef._soulRingTempMana - 150) < 0.01,
+   "Soul Ring + Treads toggle-back must restore exact 500 Vital Mana (got vital=" .. tostring(blueRef._vital) .. ")")
+
+  -- Over-cap check + leftover budget clear: Soul Ring at 950/1000 caps _soulRingTempMana <= 50 and clears leftover budget so later Arcane Boots is NOT swallowed!
   hl._mods["modifier_item_soul_ring_buff"] = nil
   blueRef:SyncVitalMana()
   hl._mana = 950; hl._hp = 950; blueRef._vital = 950; blueRef._syncedHp = 950; blueRef._syncedMana = 950
   hl._mods["modifier_item_soul_ring_buff"] = { IsNull = function() return false end }
   hl._mana = 1000
   blueRef:OnAbilityExecuted({ unit = hl, ability = soulRingAb })
-  assert(blueRef._soulRingTempMana <= 50.01 and math.abs(blueRef._vital - 950) < 0.01,
-   "Soul Ring at 950/1000 must cap _soulRingTempMana to headroom <= 50 (got " .. tostring(blueRef._soulRingTempMana) .. ")")
+  assert(blueRef._soulRingTempMana <= 50.01 and math.abs(blueRef._vital - 950) < 0.01 and blueRef._soulRingBudget == 0,
+   "Soul Ring at 950/1000 must cap _soulRingTempMana <= 50 and clear leftover budget (got temp=" .. tostring(blueRef._soulRingTempMana) .. ", budget=" .. tostring(blueRef._soulRingBudget) .. ")")
+  hl._hp = 850 -- Take 100 damage while Soul Ring buff active
+  blueRef:OnTakeDamage({ unit = hl, damage = 100 })
+  hl._mana = hl:GetMana() + 135 -- Arcane Boots +135 during remaining Soul Ring buff
+  blueRef:OnManaGained({ unit = hl, gain = 135 })
+  assert(math.abs(blueRef._vital - 985) < 0.01,
+   "Arcane Boots (+135) after capped Soul Ring + damage must NOT be swallowed by leftover budget (got vital=" .. tostring(blueRef._vital) .. ")")
   hl._mods["modifier_item_soul_ring_buff"] = nil
   blueRef:SyncVitalMana()
-  assert(blueRef._soulRingTempMana == 0 and math.abs(blueRef._vital - 950) < 0.01,
+  assert(blueRef._soulRingTempMana == 0 and math.abs(blueRef._vital - 985) < 0.01,
    "Soul Ring expiry must clear _soulRingTempMana without losing genuine Vital Mana")
 
   hl:RemoveModifierByName("modifier_wc_blue")
