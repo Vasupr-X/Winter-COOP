@@ -163,6 +163,7 @@ local function run()
  local spawnedEntities = {}
  local createdFx = {}
  local playedSounds = {}
+ local stoppedSounds = {}
  local linkedMods = {}
 
  -- Save & install isolated mock Dota globals
@@ -179,6 +180,7 @@ local function run()
   PrecacheUnitByNameSync = rawget(_G, "PrecacheUnitByNameSync"),
   PrecacheResource = rawget(_G, "PrecacheResource"),
   EmitSoundOn = rawget(_G, "EmitSoundOn"),
+  StopSoundOn = rawget(_G, "StopSoundOn"),
   ParticleManager = rawget(_G, "ParticleManager"),
   GameRules = rawget(_G, "GameRules"),
   PlayerResource = rawget(_G, "PlayerResource"),
@@ -287,6 +289,7 @@ local function run()
   rawset(_G, "PrecacheUnitByNameSync", function() end)
   rawset(_G, "PrecacheResource", function() end)
   rawset(_G, "EmitSoundOn", function(s, _u) playedSounds[#playedSounds + 1] = s end)
+  rawset(_G, "StopSoundOn", function(s, _u) stoppedSounds[#stoppedSounds + 1] = s end)
   local fxSeq = 0
   rawset(_G, "ParticleManager", {
    CreateParticle = function(_, path) fxSeq = fxSeq + 1; createdFx[fxSeq] = { path = path, alive = true }; return fxSeq end,
@@ -490,7 +493,7 @@ local function run()
   assert(h0:FindModifierByName("modifier_wc_npc_timber_reactive"):GetModifierConstantHealthRegen() == 1.5)
   assert(NPCs.timberBuyStack(1, 9999, h1) and h1:FindModifierByName("modifier_wc_npc_timber_reactive"):GetModifierConstantHealthRegen() == 0, "Lich modifier_wc_blue MUST block Timber HP regen")
 
-  -- 12. Ogre Magi Strength-Tester trial + buff + real STR/INT swap clamped >= 1
+  -- 12. Ogre Magi Strength-Tester trial + buff + real STR/INT swap (1x/visit) clamped >= 1
   local ogreUnit = Hall.npcs.ogre_magi
   NPCs.startOgreTrial(ogreUnit, now)
   assert(ogreUnit:FindModifierByName("modifier_wc_npc_interactable"):GetStackCount() == 1, "Ogre trial must switch interactable modifier to targetable state")
@@ -499,8 +502,11 @@ local function run()
   local str0, int0 = h0:GetBaseStrength(), h0:GetBaseIntellect()
   local okSw, sw = NPCs.ogreCustomStatSwap(0, h0, 20, "str_to_int", { floatRange = function() return 1.5 end, intRange = function() return 20 end })
   assert(okSw and sw.lost == 20 and sw.gained == 30 and h0:GetBaseStrength() == str0 - 20 and h0:GetBaseIntellect() == int0 + 30)
+  local okDupSw, errDupSw = NPCs.ogreCustomStatSwap(0, h0, 20, "str_to_int", { floatRange = function() return 1.5 end })
+  assert(not okDupSw and errDupSw == "already_used_this_visit", "Ogre custom stat swap must enforce 1-use-per-visit limit")
+  NPCs.ogreOnFightComplete()
   local okClamp, swClamp = NPCs.ogreCustomStatSwap(0, h0, 50, "str_to_int", { floatRange = function() return 1.5 end })
-  assert(okClamp and h0:GetBaseStrength() == 1 and swClamp.gained <= 75, "Ogre stat swap must clamp never below 1 and cap gain at 75")
+  assert(okClamp and h0:GetBaseStrength() == 1 and swClamp.gained <= 75, "Ogre stat swap must clamp never below 1 and cap gain at 75 after visit reset")
   assert(NPCs.ogreBuyBuff(0, h0, 400) and h0:FindModifierByName("modifier_wc_npc_ogre_buff"):GetModifierAttackSpeedBonus_Constant() == 25)
 
   -- 13. Phoenix 20-hit Supernova trial (win + fail + cleanup) & 1-use lethal save rebirth
@@ -513,19 +519,196 @@ local function run()
   local brokenOk, brokenWhy = NPCs.onPhoenixEggAttacked()
   assert(brokenOk == false and brokenWhy == "egg_broken" and NPCs.state.phoenix.saved == false and #pFail.attackers == 0)
 
-  -- Re-save to test paid self-Supernova lethal intercept
+  -- Re-save to test paid self-Supernova lethal intercept + C3 stack/sound/no-regrant/dead-parent guards
   NPCs.startPhoenixTrial({ now = now })
   NPCs.completePhoenixTrial()
   assert(NPCs.phoenixBuySelfSupernova(0, 5000, 1600, h0) == true)
   local ps = h0:FindModifierByName("modifier_wc_npc_phoenix_save")
-  assert(ps and ps:GetMinHealth() == 1)
+  assert(ps and ps:GetMinHealth() == 1 and ps:GetStackCount() == 0)
   local enemyDummy = makeEntity("unit", "npc_winter_pinecone", makeVec(0, 0, 0), 3, nextId)
   hitTargets[1] = enemyDummy
+  local stoppedParentSfx = {}
+  h0.StopSound = function(_, s) stoppedParentSfx[#stoppedParentSfx + 1] = s end
+  stoppedSounds = {}
   h0:SetHealth(1)
   ps:OnTakeDamage({ unit = h0, damage = 999 })
-  assert(ps._inEgg == true and h0._model == "models/heroes/phoenix/phoenix_egg.vmdl", "Lethal hit must transform hero into phoenix_egg.vmdl")
+  assert(ps._inEgg == true and ps:GetStackCount() == 1 and h0._model == "models/heroes/phoenix/phoenix_egg.vmdl", "Lethal hit must transform hero into phoenix_egg.vmdl and set stack=1")
+  assert(NPCs.state.phoenix.selfNovaOwners[0] == nil, "C3: TriggerRebirth must clear selfNovaOwners so syncHeroNpcModifiers never re-grants")
+  -- Client-VM check for phoenix_save stack encoding (0 ready, 1 inEgg, 2 used)
+  local savedIsServer = rawget(_G, "IsServer")
+  rawset(_G, "IsServer", function() return false end)
+  local cPs = setmetatable({ _st = 1, GetStackCount = function(s) return s._st end }, { __index = modifier_wc_npc_phoenix_save })
+  assert(cPs:GetMinHealth() == 1 and cPs:CheckState()[MODIFIER_STATE_INVULNERABLE] == true, "C3: Client VM stack=1 must reflect inEgg state")
+  cPs._st = 2
+  assert(cPs:GetMinHealth() == 0 and cPs:CheckState()[MODIFIER_STATE_INVULNERABLE] == nil, "C3: Client VM stack=2 must reflect used state")
+  rawset(_G, "IsServer", savedIsServer)
   ps:OnIntervalThink()
   assert(ps._inEgg == false and h0:GetHealth() == h0:GetMaxHealth() and enemyDummy._lastDmg == 300 and h0._mods["modifier_wc_npc_phoenix_save"] == nil, "Rebirth must restore hero model, heal to max, damage enemies, and consume charge")
+  assert(#stoppedSounds > 0 and stoppedSounds[1] == "Hero_Phoenix.SuperNova.Begin" and stoppedParentSfx[1] == "Hero_Phoenix.SuperNova.Begin", "C3: _restoreVisuals must stop SuperNova.Begin sound")
+  NPCs.syncHeroNpcModifiers(0, h0)
+  assert(h0:FindModifierByName("modifier_wc_npc_phoenix_save") == nil, "C3: syncHeroNpcModifiers must NOT re-grant consumed 1-use Phoenix save")
+  -- Dead parent must not be healed by OnIntervalThink
+  NPCs.startPhoenixTrial({ now = now })
+  NPCs.completePhoenixTrial()
+  assert(NPCs.phoenixBuySelfSupernova(0, 5000, 1600, h0) == true)
+  local psDead = h0:FindModifierByName("modifier_wc_npc_phoenix_save")
+  psDead:TriggerRebirth()
+  h0._alive = false
+  h0:SetHealth(0)
+  psDead:OnIntervalThink()
+  assert(h0:GetHealth() == 0 and h0:FindModifierByName("modifier_wc_npc_phoenix_save") == nil, "C3: OnIntervalThink must not heal dead parent")
+  h0._alive = true
+  h0:SetHealth(h0:GetMaxHealth())
+
+  -- 14. Regression suite for C1, C2, C4, C5, M3, M4, M7, M9
+  -- C4: Oracle Tower barrier report_max == 0 (Lua truthiness bug) vs report_max == 1
+  assert(NPCs.applyOracleCard(0, h0, NPCs.KB_ORACLE_CARDS.tower))
+  local tmC4 = h0:FindModifierByName("modifier_wc_npc_oracle_card")
+  assert(tmC4:GetModifierIncomingDamageConstant({ report_max = 1, damage = 150 }) == 400 and tmC4.barrier == 400, "C4: report_max=1 must return maxBarrier without consuming")
+  assert(tmC4:GetModifierIncomingDamageConstant({ report_max = 0, damage = 150 }) == -150 and tmC4.barrier == 250, "C4: report_max=0 must absorb damage on server")
+  rawset(_G, "IsServer", function() return false end)
+  assert(tmC4:GetModifierIncomingDamageConstant({ report_max = 1 }) == 400, "C4: Client VM report_max=1 must return maxBarrier")
+  assert(tmC4:GetModifierIncomingDamageConstant({ report_max = 0 }) == 250, "C4: Client VM report_max=0 must return current barrier")
+  rawset(_G, "IsServer", savedIsServer)
+
+  -- C1: Game-mode UISync.handleNpcAction auth (dead, phase, activeRestNpcs, proximity, test_only, Yaykin server-side)
+  NPCs.reset()
+  Snowflakes.reset()
+  NPCs.state.activeRestNpcs = { "oracle", "mephistopheles", "yaykin" }
+  Hall.spawnRestNpcs("game", "left", { "oracle", "mephistopheles", "yaykin" })
+  Hall.playerNear = {}
+  local gTeam = { [0] = h0 }
+  h0:SetAbsOrigin(makeVec(0, 0, 0)) -- far from left room (-4550)
+  local gRun = { phase = "fight", act = 1 }
+  UISync.init({
+   runState = gRun,
+   Progression = { state = { act = 1 } },
+   Mode = { isTest = function() return false end },
+   Economy = Economy, Snowflakes = Snowflakes, NPCs = NPCs, Hall = Hall, team = gTeam,
+  })
+  local okDeadAct, fbDead = UISync.handleNpcAction(0, { npcId = "oracle", action = "predict", stars = 2 })
+  h0._alive = false
+  now = now + 1.0
+  local okDeadReal, fbDeadReal = UISync.handleNpcAction(0, { npcId = "oracle", action = "predict", stars = 2 })
+  assert(not okDeadReal and fbDeadReal.reason == "invalid_hero", "C1: Dead hero must be rejected for NPC actions")
+  now = now + 1.0
+  local okDeadClose = UISync.handleNpcAction(0, { npcId = "oracle", action = "close" })
+  assert(okDeadClose, "C1: Dead hero must still be allowed to close modal")
+  h0._alive = true
+  assert(not okDeadAct and fbDead.reason == "wrong_phase", "C1: Game mode must reject NPC actions outside rest phase")
+  gRun.phase = "rest"
+  now = now + 1.0
+  local okInactive, fbInactive = UISync.handleNpcAction(0, { npcId = "master", action = "open" })
+  assert(not okInactive and fbInactive.reason == "npc_not_active", "C1: Game mode must reject inactive NPC")
+  now = now + 1.0
+  local okFar, fbFar = UISync.handleNpcAction(0, { npcId = "yaykin", action = "take_egg", double = 1, fightHatch = 1 })
+  assert(not okFar and fbFar.reason == "out_of_range", "C1: Game mode must reject out-of-range NPC action")
+  local yPos = Hall.getNpcUnit("yaykin"):GetAbsOrigin()
+  h0:SetAbsOrigin(makeVec(yPos.x + 100, yPos.y, yPos.z))
+  now = now + 1.0
+  local okYGame = UISync.handleNpcAction(0, { npcId = "yaykin", action = "take_egg", double = 1, fightHatch = 1 })
+  assert(okYGame and NPCs.state.yaykin[0].act == 1 and NPCs.state.yaykin[0].doubled == false and NPCs.state.yaykin[0].fightMode == false,
+   "C1: Game-mode yaykin take_egg must ignore client double/fightHatch and derive act=1 server-side")
+  -- yaykinTakeEgg refuses overwrite while active/broken/unsettled
+  local yDup, yDupErr = NPCs.yaykinTakeEgg(0, 2, true, h0)
+  assert(yDup == nil and yDupErr == "already_has_egg", "C1: yaykinTakeEgg must refuse while hasEgg=true")
+  NPCs.yaykinOnHeroDeath(0, h0)
+  local yBrk, yBrkErr = NPCs.yaykinTakeEgg(0, 2, true, h0)
+  assert(yBrk == nil and yBrkErr == "egg_broken_pending_settle", "C1: yaykinTakeEgg must refuse while broken=true")
+  -- test_only gates in game mode
+  local mPos = Hall.getNpcUnit("mephistopheles"):GetAbsOrigin()
+  h0:SetAbsOrigin(makeVec(mPos.x + 50, mPos.y, mPos.z))
+  now = now + 1.0
+  local okMRoll, fbMRoll = UISync.handleNpcAction(0, { npcId = "mephistopheles", action = "roll" })
+  assert(not okMRoll and fbMRoll.reason == "test_only", "C1: mephistopheles roll must be test_only")
+  Hall.spawnRestNpcs("game", "left", { "timber", "ogre_magi" })
+  local tUnitPos = Hall.getNpcUnit("timber"):GetAbsOrigin()
+  NPCs.startTimberTrial(tUnitPos, Hall.getNpcUnit("timber"))
+  h0:SetAbsOrigin(makeVec(tUnitPos.x + 50, tUnitPos.y, tUnitPos.z))
+  now = now + 1.0
+  local okTChop, fbTChop = UISync.handleNpcAction(0, { npcId = "timber", action = "chop_tree", idx = 1 })
+  assert(not okTChop and fbTChop.reason == "test_only", "C1: timber chop_tree must be test_only")
+  NPCs.cleanupTimberTrial()
+  local oUnitPos = Hall.getNpcUnit("ogre_magi"):GetAbsOrigin()
+  NPCs.startOgreTrial(Hall.getNpcUnit("ogre_magi"), now)
+  h0:SetAbsOrigin(makeVec(oUnitPos.x + 50, oUnitPos.y, oUnitPos.z))
+  now = now + 1.0
+  local okORoll, fbORoll = UISync.handleNpcAction(0, { npcId = "ogre_magi", action = "roll_multicast" })
+  assert(not okORoll and fbORoll.reason == "test_only", "C1: ogre_magi roll_multicast must be test_only")
+  NPCs.cleanupOgreTrial()
+
+  -- M7: game-mode Hall.spawnRestNpcs preserves Yaykin egg Z offset relative to spec.z
+  local spawnedY = Hall.spawnRestNpcs("game", "bottom", { "yaykin" })
+  assert(#spawnedY == 1 and #Hall.npcProps == 2)
+  assert(Hall.npcProps[1]._model == "models/props_winter/nest_01.vmdl" and Hall.npcProps[1]:GetAbsOrigin().z == -96)
+  assert(Hall.npcProps[2]._model == "models/props_winter/egg.vmdl" and Hall.npcProps[2]:GetAbsOrigin().z == -82, "M7: egg prop must keep +14 Z offset above nest in game mode")
+
+  -- C2, C5 & M9: Ground-drop sellItem, Master destroy physical removal, escrow fill cap & full-inv claim, missingSince across all Master services
+  Snowflakes.reset()
+  NPCs.reset()
+  for slot = 0, 14 do h0._slots[slot] = nil end
+  local dropIt = h0:AddItemByName("item_broadsword")
+  local dropRec = Snowflakes.registerItem(0, "item_broadsword", Snowflakes.createInstance("sf_sven_1", "common"), { entindex = dropIt:entindex(), maxSockets = 2 })
+  dropRec.missingSince = now
+  local preGoldC2 = h0:GetGold()
+  assert(Economy.sellItem(0, dropRec.uid, h0, Snowflakes).ok == false and h0:GetGold() == preGoldC2, "C2: sellItem must reject missingSince item")
+  local okEscMiss, errEscMiss = NPCs.escrowMasterItem(0, dropRec.uid, h0)
+  assert(not okEscMiss and errEscMiss == "item_not_in_inventory", "C2: escrowMasterItem must reject missingSince item")
+  for _, svc in ipairs({ "delete", "extract", "replace", "destroy", "copy", "fill" }) do
+   local okMM, errMM = NPCs.useMasterService(0, svc, { itemUid = dropRec.uid, socketIdx = 1, hero = h0, heroCtx = { hero = "sven" } })
+   assert(not okMM and errMM == "item_not_in_inventory", "M9: Master " .. svc .. " must reject missingSince item")
+  end
+  dropRec.missingSince = nil
+  h0._slots[0] = nil -- simulate item vanished from slots 0..14
+  assert(Economy.sellItem(0, dropRec.uid, h0, Snowflakes).reason == "item_not_in_inventory" and h0:GetGold() == preGoldC2, "C2: sellItem must reject missing liveItem")
+  assert(select(2, NPCs.useMasterService(0, "destroy", { itemUid = dropRec.uid, hero = h0 })) == "item_not_in_inventory", "C5: Master destroy must fail closed if liveItem missing")
+  h0._slots[0] = dropIt
+  local origRem = h0.RemoveItem
+  h0.RemoveItem = function() return false end
+  assert(Economy.sellItem(0, dropRec.uid, h0, Snowflakes).reason == "remove_item_failed" and h0:GetGold() == preGoldC2, "C2: sellItem must fail if RemoveItem returns false")
+  assert(select(2, NPCs.useMasterService(0, "destroy", { itemUid = dropRec.uid, hero = h0 })) == "remove_item_failed" and #Snowflakes.getStash(0) == 0, "C5: Master destroy must fail before stashing if RemoveItem fails")
+  h0.RemoveItem = function() error("remove_boom") end
+  assert(Economy.sellItem(0, dropRec.uid, h0, Snowflakes).reason == "remove_item_failed" and h0:GetGold() == preGoldC2, "C2: sellItem must fail cleanly if RemoveItem throws")
+  h0.RemoveItem = origRem
+  assert(select(1, NPCs.useMasterService(0, "destroy", { itemUid = dropRec.uid, hero = h0 })) == true and h0:GetItemInSlot(0) == nil and #Snowflakes.getStash(0) == 1, "C5: Master destroy must remove physical item and stash sockets")
+  -- Escrow fill 1x/visit gate + claimMasterEscrow keeps items when inventory full
+  local e1It = h0:AddItemByName("item_gloves")
+  local e1Rec = Snowflakes.registerItem(0, "item_gloves", nil, { entindex = e1It:entindex(), maxSockets = 2 })
+  local e2It = h0:AddItemByName("item_robe")
+  local e2Rec = Snowflakes.registerItem(0, "item_robe", nil, { entindex = e2It:entindex(), maxSockets = 2 })
+  assert(select(1, NPCs.escrowMasterItem(0, e1Rec.uid, h0)) == true)
+  local okE2, errE2 = NPCs.escrowMasterItem(0, e2Rec.uid, h0)
+  assert(not okE2 and errE2 == "already_used_this_visit", "C5: escrowMasterItem must enforce masterUsed.fill 1x/visit cap")
+  for slot = 0, 5 do h0._slots[slot] = { _ent = 9900 + slot, IsNull = function() return false end, entindex = function() return 9900 + slot end } end
+  local fullClaimCnt = NPCs.claimMasterEscrow(0, h0, RNG.newStream(11, "npc"))
+  assert(fullClaimCnt == 0 and #NPCs.state.masterEscrow[0] == 1, "C5: claimMasterEscrow must retain entry when AddItemByName returns nil")
+  h0._slots[0] = nil
+  local okClaimCnt = NPCs.claimMasterEscrow(0, h0, RNG.newStream(11, "npc"))
+  assert(okClaimCnt == 1 and #NPCs.state.masterEscrow[0] == 0 and Snowflakes.playerItems[0][e1Rec.uid] ~= nil, "C5: claimMasterEscrow must reclaim once slot frees up")
+
+  -- M3: Mephistopheles skips wide_reach for all heroes and Lich-distorted deals for modifier_wc_blue
+  local lichSkipSet = { magic_ward = true, arcane_surge = true, vital_mending = true, titan_bulk = true }
+  for seed = 1, 20 do
+   local vNorm = NPCs.rollMephistoVisit(0, RNG.newStream(seed, "npc"), h0)
+   for _, d in ipairs(vNorm.offers) do
+    assert(d.id ~= "wide_reach", "M3: rollMephistoVisit must skip unimplemented wide_reach")
+   end
+   local vLich = NPCs.rollMephistoVisit(1, RNG.newStream(seed, "npc"), h1)
+   for _, d in ipairs(vLich.offers) do
+    assert(d.id ~= "wide_reach" and not lichSkipSet[d.id], "M3: rollMephistoVisit must skip Lich-distorted deal " .. tostring(d.id))
+   end
+  end
+
+  -- M4: NPCs.tickTrials completes Phoenix trial on timeout & cleans up Ogre trial on timeout
+  NPCs.startPhoenixTrial({ now = 200, duration = 12, attackerCount = 0 })
+  NPCs.startOgreTrial(Hall.npcs.ogre_magi, 200)
+  NPCs.tickTrials(205)
+  assert(NPCs.state.phoenix.active == true and NPCs.state.ogreTrial.active == true)
+  NPCs.tickTrials(213)
+  assert(NPCs.state.phoenix.active == false and NPCs.state.phoenix.saved == true, "M4: tickTrials must complete Phoenix trial at endsAt")
+  assert(NPCs.state.ogreTrial.active == true, "M4: Ogre trial lasts 20s")
+  NPCs.tickTrials(221)
+  assert(NPCs.state.ogreTrial.active == false, "M4: tickTrials must clean up Ogre trial at endsAt")
 
   Hall.cleanupRestNpcs()
   NPCs.cleanupAllTrials()

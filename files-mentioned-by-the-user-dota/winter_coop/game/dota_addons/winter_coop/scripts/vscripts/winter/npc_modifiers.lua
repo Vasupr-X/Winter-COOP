@@ -419,12 +419,12 @@ end
 
 function modifier_wc_npc_oracle_card:GetModifierIncomingDamageConstant(params)
  if not isServer() then
-  if params and params.report_max then
+  if params and (params.report_max == 1 or params.report_max == true) then
    return self.maxBarrier or 0
   end
   return self.barrier or 0
  end
- if params and params.report_max then
+ if params and (params.report_max == 1 or params.report_max == true) then
   return self.maxBarrier or 0
  end
  if (self.maxBarrier or 0) <= 0 then return 0 end
@@ -595,6 +595,21 @@ function modifier_wc_npc_phoenix_save:OnCreated(_kv)
  self._inEgg = false
  self._origModel = nil
  self._eggFx = nil
+ if isServer() and self.SetStackCount then
+  pcall(self.SetStackCount, self, 0)
+ end
+end
+
+function modifier_wc_npc_phoenix_save:_isInEgg()
+ if isServer() then return self._inEgg == true end
+ local st = (self.GetStackCount and self:GetStackCount()) or 0
+ return st == 1
+end
+
+function modifier_wc_npc_phoenix_save:_isUsed()
+ if isServer() then return self._used == true end
+ local st = (self.GetStackCount and self:GetStackCount()) or 0
+ return st == 2
 end
 
 function modifier_wc_npc_phoenix_save:DeclareFunctions()
@@ -607,7 +622,7 @@ function modifier_wc_npc_phoenix_save:DeclareFunctions()
 end
 
 function modifier_wc_npc_phoenix_save:GetMinHealth()
- if self._inEgg or not self._used then
+ if self:_isInEgg() or not self:_isUsed() then
   return 1
  end
  return 0
@@ -615,7 +630,7 @@ end
 
 function modifier_wc_npc_phoenix_save:CheckState()
  local s = {}
- if self._inEgg then
+ if self:_isInEgg() then
   for _, n in ipairs({
    "MODIFIER_STATE_INVULNERABLE",
    "MODIFIER_STATE_STUNNED",
@@ -637,12 +652,20 @@ function modifier_wc_npc_phoenix_save:_restoreVisuals()
   if pm.ReleaseParticleIndex then pcall(pm.ReleaseParticleIndex, pm, self._eggFx) end
   self._eggFx = nil
  end
+ if parent and (not parent.IsNull or not parent:IsNull()) then
+  local stopFn = rawget(_G, "StopSoundOn")
+  if stopFn then pcall(stopFn, "Hero_Phoenix.SuperNova.Begin", parent) end
+  if parent.StopSound then pcall(parent.StopSound, parent, "Hero_Phoenix.SuperNova.Begin") end
+ end
  if self._origModel and parent and (not parent.IsNull or not parent:IsNull()) then
   if parent.SetOriginalModel then pcall(parent.SetOriginalModel, parent, self._origModel) end
   if parent.SetModel then pcall(parent.SetModel, parent, self._origModel) end
   self._origModel = nil
  end
  self._inEgg = false
+ if isServer() and self.SetStackCount then
+  pcall(self.SetStackCount, self, self._used and 2 or 0)
+ end
 end
 
 function modifier_wc_npc_phoenix_save:TriggerRebirth()
@@ -653,6 +676,19 @@ function modifier_wc_npc_phoenix_save:TriggerRebirth()
 
  self._used = true
  self._inEgg = true
+ if self.SetStackCount then
+  pcall(self.SetStackCount, self, 1)
+ end
+ -- Consume persistent ownership on Server VM immediately so syncHeroNpcModifiers never re-grants this 1-use save.
+ if parent.GetPlayerOwnerID then
+  local okPid, pid = pcall(parent.GetPlayerOwnerID, parent)
+  if okPid and pid ~= nil then
+   local okN, npcsMod = pcall(require, "winter.npcs")
+   if okN and npcsMod and npcsMod.state and npcsMod.state.phoenix and npcsMod.state.phoenix.selfNovaOwners then
+    npcsMod.state.phoenix.selfNovaOwners[pid] = nil
+   end
+  end
+ end
  if parent.GetModelName then
   local okM, mdl = pcall(parent.GetModelName, parent)
   if okM and type(mdl) == "string" and mdl ~= "" then
@@ -688,6 +724,11 @@ function modifier_wc_npc_phoenix_save:OnIntervalThink()
  if not self._inEgg then return end
  if self.StartIntervalThink then self:StartIntervalThink(-1) end
  local parent = self.GetParent and self:GetParent() or nil
+ if not parent or (parent.IsNull and parent:IsNull()) or (parent.IsAlive and not parent:IsAlive()) then
+  self:_restoreVisuals()
+  if self.Destroy then pcall(self.Destroy, self) end
+  return
+ end
  self:_restoreVisuals()
  if parent and (not parent.IsNull or not parent:IsNull()) then
   local maxHp = (parent.GetMaxHealth and parent:GetMaxHealth()) or 100

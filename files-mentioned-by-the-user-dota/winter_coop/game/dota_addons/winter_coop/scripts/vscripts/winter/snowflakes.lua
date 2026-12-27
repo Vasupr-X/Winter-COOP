@@ -615,6 +615,8 @@ local NON_SOCKETABLE_ITEMS = {
  item_dust = true,
  item_smoke = true,
  item_smoke_of_deceit = true,
+ item_wc_yaykin_egg = true,
+ item_wc_yaykin_egg_slot = true,
 }
 
 local function isNonSocketableItem(name)
@@ -881,6 +883,19 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
     pending.stashEntry = st
     changed = true
     Trace.log("economy", 1, "SNOWFLAKE_PENDING_BUY_STASH", "player=" .. tostring(playerId), tostring(pending.socket.flakeId))
+   end
+  elseif pending.socket and pending.socket.kind == "negative" then
+   -- Preserve standalone negative on fallback combine (never silently cleanse!).
+   crafted = Snowflakes.registerItem(playerId, opts.itemName or pending.itemName, pending.socket, {
+    entindex = nil,
+    maxSockets = 1,
+   })
+   if crafted then
+    pending.consumed = true
+    pending.crafted = crafted
+    pending.combinedItemName = crafted.itemName
+    changed = true
+    Trace.log("economy", 1, "SNOWFLAKE_PENDING_BUY_NEG_PRESERVE", "player=" .. tostring(playerId), tostring(pending.socket.negativeId or pending.socket.label))
    end
   end
  end

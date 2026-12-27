@@ -1778,6 +1778,63 @@ end
   assert(sellRes.ok == true and drHero:GetGold() > goldPreSell and Snowflakes.playerItems[74][sellRec.uid] == nil and Snowflakes.getStat(74, "chen_8") == 0,
    "Economy.sellItem must bypass DROP_GRACE_SEC and purge item snowflakes immediately")
 
+  -- M5: Yaykin eggs non-socketable + negative socket preservation on fallback combines + pendingBuySocket error rollback
+  assert(Snowflakes.isNonSocketableItem("item_wc_yaykin_egg") == true, "M5: item_wc_yaykin_egg must be non-socketable")
+  assert(Snowflakes.isNonSocketableItem("item_wc_yaykin_egg_slot") == true, "M5: item_wc_yaykin_egg_slot must be non-socketable")
+  Snowflakes.reset()
+  Economy.reset()
+  local negHero = makeInvHero(75, 5000, 1400)
+  local negShop = Economy.generateShop(75, 1, { hero = "sven" }, {}, RNG.newStream(775, "eco"))
+  local negSock = { kind = "negative", negativeId = "neg_brittle", stat = "armor", value = -6, label = "brittle" }
+  negShop.columns[1] = { itemId = "item_chainmail", itemName = "item_chainmail", baseCost = 550, price = 500, varianceTag = "normal", socket = negSock, socketTag = "negative", locked = false, purchased = false }
+  negHero.AddItemByName = function(self)
+   Snowflakes.reconcileInventory(75, self, { itemName = "item_blade_mail", allowCombine = true, now = simTime })
+   return { _ent = 1900, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 1900 end, GetAbilityName = function() return "item_blade_mail" end }
+  end
+  local negBuy = Economy.purchaseShopSlot(75, 1, negHero, "columns")
+  assert(negBuy.ok and negBuy.snowflakeItem ~= nil and negBuy.snowflakeItem.sockets[1].kind == "negative" and negBuy.snowflakeItem.sockets[1].value == -6,
+   "M5: Sync combine fallback must preserve standalone negative instead of silently cleansing it")
+  -- Economy fallback combine path (non-sync grant returns different item name with missing handle) preserves negative
+  Snowflakes.reset()
+  Economy.reset()
+  local negHero2 = makeInvHero(76, 5000, 1500)
+  local negShop2 = Economy.generateShop(76, 1, { hero = "sven" }, {}, RNG.newStream(776, "eco"))
+  negShop2.columns[1] = { itemId = "item_chainmail", itemName = "item_chainmail", baseCost = 550, price = 500, varianceTag = "normal", socket = negSock, socketTag = "negative", locked = false, purchased = false }
+  negHero2.AddItemByName = function()
+   return { _ent = 1901, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 1901 end, GetAbilityName = function() return "item_blade_mail" end }
+  end
+  local negBuy2 = Economy.purchaseShopSlot(76, 1, negHero2, "columns")
+  assert(negBuy2.ok and negBuy2.snowflakeItem ~= nil and negBuy2.snowflakeItem.sockets[1].kind == "negative" and negBuy2.snowflakeItem.sockets[1].value == -6,
+   "M5: Economy fallback combine must preserve standalone negative instead of silently cleansing it")
+  -- pendingBuySocket error rollback when okCall throws after pendingBuy.consumed=true (both crafted & stashEntry)
+  Snowflakes.reset()
+  Economy.reset()
+  local rbHero = makeInvHero(77, 5000, 1600)
+  local rbShop = Economy.generateShop(77, 1, { hero = "sven" }, {}, RNG.newStream(777, "eco"))
+  rbShop.columns[1] = { itemId = "item_chainmail", itemName = "item_chainmail", baseCost = 550, price = 500, varianceTag = "normal", socket = Snowflakes.createInstance("sf_sven_1", "rare"), socketTag = "clean", locked = false, purchased = false }
+  local origRbAdd = rbHero.AddItemByName
+  rbHero.AddItemByName = function(self)
+   Snowflakes.reconcileInventory(77, self, { itemName = "item_blade_mail", allowCombine = true, now = simTime })
+   error("sync_combine_boom")
+  end
+  local rbBuy = Economy.purchaseShopSlot(77, 1, rbHero, "columns")
+  rbHero.AddItemByName = origRbAdd
+  assert(not rbBuy.ok and rbBuy.reason == "apply_error" and rbHero:GetGold() == 5000 and #Snowflakes.getStash(77) == 0,
+   "M5: Throwing after sync stash combine must roll back stashEntry and refund gold")
+  local rbComp = rbHero:AddItemByName("item_blades_of_attack")
+  rbHero.AddItemByName = function(self)
+   self._slots[0] = nil
+   local bm = { _ent = 1950, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 1950 end, GetAbilityName = function() return "item_blade_mail" end }
+   self._slots[0] = bm
+   Snowflakes.reconcileInventory(77, self, { itemName = "item_blade_mail", allowCombine = true, now = simTime })
+   error("crafted_combine_boom")
+  end
+  local rbBuy2 = Economy.purchaseShopSlot(77, 1, rbHero, "columns")
+  rbHero.AddItemByName = origRbAdd
+  assert(not rbBuy2.ok and rbBuy2.reason == "apply_error" and rbHero:GetGold() == 5000 and next(Snowflakes.playerItems[77] or {}) == nil,
+   "M5: Throwing after sync crafted combine must roll back crafted item and refund gold")
+  assert(rbComp ~= nil)
+
   Snowflakes.reset()
   Economy.reset()
   NPCs.reset()
