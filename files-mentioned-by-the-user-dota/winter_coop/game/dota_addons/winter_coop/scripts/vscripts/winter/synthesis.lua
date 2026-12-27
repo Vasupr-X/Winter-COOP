@@ -2,6 +2,22 @@ local X=require("winter.pack_common")
 local BossImmunity=require("winter.boss_immunity")
 local F={supported={R1947=true}}
 local R
+local function popAt(key,p,r,extraCps)
+ local path=X.fx and X.fx[key]
+ if not path or not ParticleManager or not ParticleManager.CreateParticle then return end
+ local id=ParticleManager:CreateParticle(path,PATTACH_WORLDORIGIN,nil)
+ if id==nil then return end
+ if ParticleManager.SetParticleControl then
+  if p then ParticleManager:SetParticleControl(id,0,p) end
+  if r then ParticleManager:SetParticleControl(id,1,Vector(r,r,r)) end
+  if extraCps then
+   for cp,val in pairs(extraCps) do ParticleManager:SetParticleControl(id,cp,val) end
+  end
+ end
+ local okTr,tr=pcall(require,"winter.trace")
+ if okTr and tr and tr.particlePop then tr.particlePop(id,key,path,nil,p,r) end
+ if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(id) end
+end
 local function support(ids) for id in ids:gmatch("R%d+") do F.supported[id]=true end end
 function F.init(r)
  R=r
@@ -16,15 +32,16 @@ function F.init(r)
  end
  function cold:Send(from,u,id)
   local c=self.casts[id]
-  if not c or not X.live(u) or not X.valid(c.a) then return end
+  if not c or not X.valid(from) or not X.live(u) or not X.valid(c.a) then return end
   c.seen[u]=true
   ProjectileManager:CreateTrackingProjectile({Source=from,Target=u,Ability=self,EffectName=X.fx.orb,iMoveSpeed=c.a:GetSpecialValueFor(c.n==0 and "initial_projectile_speed" or "projectile_speed"),bDodgeable=false,ExtraData={serial=id}})
  end
  function cold:OnProjectileHit_ExtraData(u,p,k)
-  local id=tonumber(k.serial) local c=self.casts and self.casts[id]
-  if not c or not X.live(u) or not X.valid(c.a) then return true end
+  local id=tonumber(k and k.serial) local c=self.casts and self.casts[id]
   local h=self:GetCaster()
-  X.pop("orbHit",p,180)
+  if not c or not X.valid(h) or not X.live(u) or not X.valid(c.a) then return true end
+  -- lich_chain_frost_explode.vpcf binds CP3 (CreateWithinSphere) in vpcf_raw_meta_s2v.json.
+  popAt("orbHit",p,180,{[3]=p})
   X.hurt(h,c.a,u,c.a:GetSpecialValueFor("damage")+c.n*c.a:GetSpecialValueFor("bonus_jump_damage"))
   if X.live(u) and not BossImmunity.isBoss(u) then R.buff(h,u,"nap",3,self) end
   if c.n<c.a:GetSpecialValueFor("jumps") then
@@ -46,15 +63,17 @@ function F.init(r)
   if #self.history>6 then table.remove(self.history,1) end
  end
  function rewind:OnTakeDamage(e)
-  if not IsServer() or e.unit~=self:GetParent() or e.unit:GetHealth()>1 then return end
-  local q=self.history[1] self:Destroy()
+  if not IsServer() or not e or e.unit~=self:GetParent() or e.unit:GetHealth()>1 then return end
+  local q=self.history and self.history[1]
+  self:Destroy()
+  if not q then return end
   X.pop("walk7",q[1],200) FindClearSpaceForUnit(e.unit,q[1],true) e.unit:SetHealth(math.max(2,q[2]))
  end
  local tempo=R.mod("tempo",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
  function tempo:GetModifierMoveSpeedBonus_Percentage() return 15 end
  local ward=R.mod("wardCharge",{MODIFIER_EVENT_ON_ATTACK_START,MODIFIER_EVENT_ON_DEATH})
  function ward:OnAttackStart(e)
-  if IsServer() and e.target==self:GetParent() and not BossImmunity.isBoss(e.attacker) then e.attacker:AddNewModifier(self:GetCaster(),self:GetAbility(),"modifier_disarmed",{duration=2}) end
+  if IsServer() and e and e.target==self:GetParent() and X.live(e.attacker) and not BossImmunity.isBoss(e.attacker) then e.attacker:AddNewModifier(self:GetCaster(),self:GetAbility(),"modifier_disarmed",{duration=2}) end
  end
  function ward:OnDeath(e)
   if IsServer() and e.unit==self:GetParent() then
@@ -81,7 +100,7 @@ function F.init(r)
  function slow:GetModifierMoveSpeedBonus_Percentage() return -30 end
  local silence=R.mod("quiet",{}, {[MODIFIER_STATE_SILENCED]=true,[MODIFIER_STATE_DISARMED]=true})
  local guard=R.mod("crystal",{MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE})
- function guard:GetModifierIncomingDamage_Percentage(e) if e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then return -45 end end
+ function guard:GetModifierIncomingDamage_Percentage(e) if e and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then return -45 end end
  local nap=R.mod("nap",{MODIFIER_EVENT_ON_ATTACK_LANDED},{[MODIFIER_STATE_STUNNED]=true,[MODIFIER_STATE_NIGHTMARED]=true})
  function nap:GetEffectName() return X.fx.sleep9 end
  function nap:GetEffectAttachType() return PATTACH_ABSORIGIN_FOLLOW end
@@ -126,7 +145,12 @@ local function burst(c,p,type)
 end
 local function mine(c,p)
  local r=val(c.b,"radius",400)
- local fx=X.particle("fuse",p+Vector(0,0,24))
+ -- techies_remote_cart_fuse.vpcf binds CP0/CP1 (infinite_emitter_hint=true; PositionLock uses CP1).
+ local fp=p+Vector(0,0,24)
+ local fx=X.particle("fuse",fp)
+ if fx~=nil and ParticleManager and ParticleManager.SetParticleControl then
+  ParticleManager:SetParticleControl(fx,1,fp)
+ end
  tick(c,30,.1,function(t)
   if t<1 then return end
   local found=false area(c,p,r,function() found=true end)
@@ -156,7 +180,7 @@ local function trail(c,u,d)
  tick(c,d,.2,function(t)
   if not X.live(u) then return false end
   local p=u:GetAbsOrigin()
-  if not cells[1] or (p-cells[#cells].p):Length2D()>75 then cells[#cells+1]={p=p,fx=X.particle("oilFire",p),at=t} end
+  if not cells[1] or (p-cells[#cells].p):Length2D()>75 then cells[#cells+1]={p=p,fx=X.particle("oilFire",p,150),at=t} end
   local seen={}
   for i=#cells,1,-1 do
    local cell=cells[i]
@@ -168,12 +192,24 @@ end
 local function aura(c,u,d,mode,point)
  local r=val(c.b,"radius",280)
  local key=({rot="rot",spin="spinJ",ice="iceRing",magnet="wave8"})[mode]
- local fx=X.particle(key,point or u:GetAbsOrigin(),r)
+ local p0=point or (X.valid(u) and u:GetAbsOrigin())
+ if not p0 then return end
+ local fx=X.particle(key,p0,r)
+ if fx~=nil and ParticleManager and ParticleManager.SetParticleControl then
+  -- juggernaut_blade_fury.vpcf binds CP5 (radius, matching swordsman.lua:295).
+  -- lich_chain_frost_rings.vpcf binds CP3 (CreateWithinSphere + PositionLock).
+  -- UNVERIFIED_L3: espirit_magnetize_pulse.vpcf CP2 InitFloat semantics pending L3 check.
+  if mode=="spin" then ParticleManager:SetParticleControl(fx,5,Vector(r,0,0))
+  elseif mode=="ice" then ParticleManager:SetParticleControl(fx,3,p0) end
+ end
  local seen={}
  tick(c,d,.25,function(t)
   if not X.live(u) or (c.sleep and not u:HasModifier("modifier_bane_nightmare") and t>.25) then return false end
   local p=point or u:GetAbsOrigin()
-  ParticleManager:SetParticleControl(fx,0,p)
+  if fx~=nil and ParticleManager and ParticleManager.SetParticleControl then
+   ParticleManager:SetParticleControl(fx,0,p)
+   if mode=="ice" then ParticleManager:SetParticleControl(fx,3,p) end
+  end
   area(c,p,r,function(v)
    if v==u then return end
    if mode=="ice" or mode=="rot" then R.buff(c.h,v,"chill",.5,c.b) end
@@ -201,9 +237,10 @@ end
 local function satellites(c,d,center,count)
  local bodies={}
  local c0=center(0)
+ if not c0 then return end
  for i=1,count do
   local fx=X.particle("orbBall",c0)
-  if fx and c0 then ParticleManager:SetParticleControl(fx,3,c0) end
+  if fx~=nil and ParticleManager and ParticleManager.SetParticleControl then ParticleManager:SetParticleControl(fx,3,c0) end
   bodies[i]=fx
  end
  tick(c,d,.04,function(t)
@@ -211,10 +248,12 @@ local function satellites(c,d,center,count)
   for i,fx in pairs(bodies) do
    local theta=t*3+6.283*i/count
    local q=p+Vector(math.cos(theta)*270,math.sin(theta)*270,70)
-   ParticleManager:SetParticleControl(fx,0,q)
-   ParticleManager:SetParticleControl(fx,3,q)
+   if fx~=nil and ParticleManager and ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(fx,0,q)
+    ParticleManager:SetParticleControl(fx,3,q)
+   end
    local hit=false area(c,q,88,function(v) if c.id~="R1842" or v:HasModifier("modifier_puck_coiled") then hit=true end end)
-   if hit then X.cut(fx) bodies[i]=nil X.pop("orbHit",q,200) X.area(c.h,c.b,q,200,val(c.b,"hero_damage",100)) end
+   if hit then X.cut(fx) bodies[i]=nil popAt("orbHit",q,200,{[3]=q}) X.area(c.h,c.b,q,200,val(c.b,"hero_damage",100)) end
   end
  end,function() for _,fx in pairs(bodies) do X.cut(fx) end end)
 end
@@ -231,14 +270,21 @@ for id in pairs(wolves) do F.supported[id]=true end
 support("R0017 R0124 R0272 R0290 R0301 R0310 R0481 R0495 R0508 R0524 R0554 R0611 R0734 R0773 R0854 R0875 R1028 R1498 R1502 R1596 R1607 R1611 R1681 R1702 R1739 R1752 R1758 R1764 R1826 R1842 R1860 R1882 R1899 R1941 R1942")
 local function launch(c,p,dir)
  local prev=p local seen={}
+ -- primal_beast_rock_throw.vpcf uses CP0/CP4 (AttractToControlPoint); exact CP1..CP4 layout UNVERIFIED_L3.
  local fx=X.particle("rock",p)
  local n=0
  tick(c,.7,.03,function()
   n=n+1 local q=prev+dir*45
-  ParticleManager:SetParticleControl(fx,0,q+Vector(0,0,85))
+  if fx~=nil and ParticleManager and ParticleManager.SetParticleControl then
+   local pos=q+Vector(0,0,85)
+   ParticleManager:SetParticleControl(fx,0,pos)
+   ParticleManager:SetParticleControl(fx,4,pos)
+  end
   area(c,q,112,function(v)
    if seen[v] then return end
-   seen[v]=true X.pop("crash",q,110)
+   seen[v]=true
+   -- primal_beast_rock_throw_impact.vpcf binds CP0 and CP3 in vpcf_raw_meta_s2v.json.
+   popAt("crash",q,110,{[3]=q})
    X.hurt(c.h,c.b,v,val(c.b,"rock_damage",140))
   end)
   prev=q
@@ -253,8 +299,10 @@ local function attach(c,w,op)
   local hp=h:GetHealth()
   tick(c,40,.1,function()
    if not X.live(w) or not X.live(h) or (w:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()>900 then return false end
-   ParticleManager:SetParticleControl(fx,0,h:GetAbsOrigin()+Vector(0,0,80))
-   ParticleManager:SetParticleControl(fx,1,w:GetAbsOrigin()+Vector(0,0,50))
+   if fx~=nil and ParticleManager and ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(fx,0,h:GetAbsOrigin()+Vector(0,0,80))
+    ParticleManager:SetParticleControl(fx,1,w:GetAbsOrigin()+Vector(0,0,50))
+   end
    if h:GetHealth()>hp then w:Heal((h:GetHealth()-hp)*.5,b) end hp=h:GetHealth()
   end,function() X.cut(fx) end)
  elseif op=="electric" then
@@ -263,7 +311,7 @@ local function attach(c,w,op)
 end
 local function expand(c,u,p)
  local h,a,b,id=c.h,c.a,c.b,c.id
- local dir=(p-c.pos):Normalized()
+ local dir=((p or c.pos)-c.pos):Normalized()
  if id=="R0789" then
   for i=-1,1 do launch(c,c.pos+Vector(-dir.y,dir.x,0)*i*155,dir) end
  elseif id=="R1451" then
@@ -362,6 +410,7 @@ end
 support("R0473 R0630 R0657 R0789 R0805 R0940 R1035 R1198 R1301 R1344 R1377 R1381 R1451 R1541 R1720 R1866")
 function F.cast(m,e)
  local a,b,h,id=m.stolen,m.combo,m.h,m.recipe
+ if not e or not X.valid(a) or not X.valid(b) or not X.valid(h) then return end
  local u=e.target or a:GetCursorTarget()
  local p=e.new_pos or a:GetCursorPosition()
  local c={a=a,b=b,h=h,id=id,target=u,seen={},pos=h:GetAbsOrigin()}
@@ -404,7 +453,7 @@ function F.cast(m,e)
   else aura(c,u,d,id=="R0554" and "rot" or "ice") end
  elseif id=="R1607" then
   local r=val(a,"radius",500) local fire={}
-  for i=1,28 do local t=i*6.283/28 fire[i]=X.particle("oilFire",p+Vector(math.cos(t),math.sin(t),0)*r) end
+  for i=1,28 do local t=i*6.283/28 fire[i]=X.particle("oilFire",p+Vector(math.cos(t),math.sin(t),0)*r,90) end
   tick(c,2*d,.25,function() area(c,p,r+90,function(v)
    if (v:GetAbsOrigin()-p):Length2D()>=r-90 then X.hurt(h,b,v,val(b,"damage_per_second",75)*.25) end
   end) end,function() for _,fx in ipairs(fire) do X.cut(fx) end end)
@@ -416,7 +465,7 @@ function F.cast(m,e)
  elseif id=="R1842" then satellites(c,d,function() return p end,5)
  elseif id=="R0524" or id=="R1752" or id=="R1758" or id=="R1764" then
   local speed=val(a,"orb_speed",650)
-  local dir=(p-c.pos):Normalized()
+  local dir=((p or c.pos)-c.pos):Normalized()
   local life=val(a,"max_distance",1950)/speed
   local function at(t) return c.pos+dir*t*speed end
   if id=="R1758" then satellites(c,life,at,5) return end
@@ -424,7 +473,7 @@ function F.cast(m,e)
   local nextTick=0 local grabbed
   tick(c,life,.03,function(t)
    local q=at(t)
-   if fx then ParticleManager:SetParticleControl(fx,0,q) end
+   if fx~=nil and ParticleManager and ParticleManager.SetParticleControl then ParticleManager:SetParticleControl(fx,0,q) end
    if id=="R1764" then
     if not grabbed then area(c,q,115,function(v) if not grabbed and not BossImmunity.isBoss(v) and not v.wcPractice then grabbed=v v:AddNewModifier(h,b,"modifier_stunned",{duration=life-t}) end end) end
     if X.live(grabbed) then grabbed:SetAbsOrigin(GetGroundPosition(q,grabbed)) end
@@ -437,7 +486,7 @@ function F.cast(m,e)
 end
 function F.hurt(m,e)
  local c=m.fusion
- if not c or c.a~=e.inflictor or m.recipe~=c.id or not X.valid(c.b) or not e.unit.winterFoe then return end
+ if not c or not e or not e.unit or c.a~=e.inflictor or m.recipe~=c.id or not X.valid(c.b) or not e.unit.winterFoe then return end
  local h,b,id,u=c.h,c.b,c.id,e.unit
  local p=u:GetAbsOrigin()
  if id=="R0473" and not c.hooked then c.hooked=true hookChain(c,u)
@@ -463,6 +512,7 @@ function F.hurt(m,e)
  end
 end
 function F.echo(h,u,index)
+ if not X.valid(h) or not X.valid(u) then return end
  local pool={}
  for i=0,5 do
   local a=u:GetAbilityByIndex(i)
@@ -488,7 +538,7 @@ function F.echo(h,u,index)
  if ok then u:SpendMana(cost,src) else print("[WC] Echo "..tostring(msg)) end
  X.timer(h,12,function()
   local m=h:FindModifierByName("modifier_winter_gifts")
-  if X.valid(a) and not (m and m.learned and m.learned[key]) then h:RemoveAbility(key) end
+  if X.valid(a) and X.valid(h) and not (m and m.learned and m.learned[key]) then h:RemoveAbility(key) end
  end)
 end
 return F

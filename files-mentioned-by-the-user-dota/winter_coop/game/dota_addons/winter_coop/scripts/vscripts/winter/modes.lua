@@ -3,6 +3,17 @@ local BossImmunity=require("winter.boss_immunity")
 local X=R.X
 local S,F=R.modules.silencer,R.modules.batrider
 local cfg=require("winter.complex_cfg")
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
 local vow=R.skill("vow","silencer_glaives_of_wisdom",function(m,a,o,h)
  m.vow=a:GetToggleState()
  if m.vow then
@@ -40,7 +51,7 @@ function S.healCurseAlly(h,v,a,dt)
   rec={started=true,fxAt=t,lastTick=t}
   if bucket then bucket[v]=rec end
   X.pop("healJ",nil,nil,v)
-  -- UNVERIFIED_VPK: Hero_Silencer.Curse.Cast soundevent & game_sounds_silencer.vsndevts precache pending L3 check.
+  -- Verified in soundevents_index.json (is_loop_hint=false, game_sounds_silencer.vsndevts precached in addon_game_mode.lua:43-44); in-game mix UNVERIFIED_L3.
   if v.EmitSound then v:EmitSound("Hero_Silencer.Curse.Cast") end
  else
   rec.lastTick=t
@@ -101,11 +112,12 @@ function S.sync(m,e,h,on)
  if a and o and a:GetLevel()>o:GetLevel() then o:SetLevel(a:GetLevel()) end
 end
 function S.land(m,e,h,on)
- if not m.vow or on[2]~=1 or e.attacker~=h or not e.target.winterFoe then return end
+ if not m.vow or on[2]~=1 or e.attacker~=h or not e.target or not e.target.winterFoe then return end
  local a=h:FindAbilityByName("silencer_glaives_of_wisdom")
+ if not X.valid(a) then return end
  local seen={}
  local function hit(u,left)
-  if not X.live(u) or not X.live(h) then return end
+  if not X.live(u) or not X.live(h) or not X.valid(a) then return end
   seen[u]=true
   if not BossImmunity.isBoss(u) then u:AddNewModifier(h,a,"modifier_winter_mute",{duration=cfg.silence.localTime}) end
   X.pop("wordhit",nil,nil,u)
@@ -189,7 +201,7 @@ F.cleanup=function(m)
  land(m,"cleanup")
  if prevCleanup then prevCleanup(m) end
 end
-R.skill("airraid","batrider_flamebreak",function(m,a,o,h)
+local airraid=R.skill("airraid","batrider_flamebreak",function(m,a,o,h)
  if m.air then return end
  local e=h:GetAbilityByIndex(2)
  local b=h:FindAbilityByName("wc_salvo") or h:AddAbility("wc_salvo")
@@ -202,11 +214,19 @@ R.skill("airraid","batrider_flamebreak",function(m,a,o,h)
   if k and k~=e and k~=b and not k:IsHidden() and k:IsActivated() then s.saved[k]=true k:SetActivated(false) k:SetHidden(true) end
  end
  h:SwapAbilities(s.slot,"wc_salvo",false,true) e:SetHidden(true) b:SetHidden(false)
- R.buff(h,h,"air",cfg.air.time,a)
+ local airDur=math.max(0.1,(cfg.air.time or 16)+sfStat(h,"batrider_8"))
+ R.buff(h,h,"air",airDur,a)
  X.timer(h,.1,function()
   if X.live(h) and m.air==s and h:HasModifier("modifier_wc_air") then return .1 end
  end,function() if m.air==s then land(m) end end)
 end,true)
+function airraid:GetCooldown(i)
+ local h=self.GetCaster and self:GetCaster()
+ local base=(self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ if base<=0 then return 0 end
+ local delta=sfStat(h,"batrider_7")
+ return delta~=0 and math.max(0.1,base+delta) or base
+end
 R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
  if not m.air then return end
  p=GetGroundPosition(p,h)
@@ -231,10 +251,12 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
   -- UNVERIFIED_CP: gyro_calldown_marker.vpcf CP1 layout pending L3 check.
   local markerPath=(X.fx and X.fx.calldownMarker) or "particles/units/heroes/hero_gyrocopter/gyro_calldown_marker.vpcf"
   bomb.marker=ParticleManager:CreateParticle(markerPath,PATTACH_WORLDORIGIN or 0,nil)
-  ParticleManager:SetParticleControl(bomb.marker,0,q)
-  ParticleManager:SetParticleControl(bomb.marker,1,Vector(radius,radius,radius))
+  if bomb.marker~=nil and ParticleManager.SetParticleControl then
+   ParticleManager:SetParticleControl(bomb.marker,0,q)
+   ParticleManager:SetParticleControl(bomb.marker,1,Vector(radius,radius,radius))
+  end
   local okTr,tr=pcall(require,"winter.trace")
-  if okTr and tr and tr.particleCreate then tr.particleCreate(bomb.marker,"calldownMarker",markerPath,nil,q,radius) end
+  if bomb.marker~=nil and okTr and tr and tr.particleCreate then tr.particleCreate(bomb.marker,"calldownMarker",markerPath,nil,q,radius) end
   local function cleanupBomb()
    X.cut(bomb.marker) X.cut(bomb.trail)
    X.remove(bomb.model)
@@ -247,15 +269,20 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
    local flightDir=flightDelta:Normalized()
    local flightSpeed=math.max(200,flightDelta:Length()/math.max(0.1,fallTime))
    local yaw=VectorToAngles(Vector(flightDir.x,flightDir.y,0)).y
+   -- Verified in soundevents_index.json (is_loop_hint=false, game_sounds_batrider.vsndevts); explicit precache gap UNVERIFIED_L3.
    EmitSoundOnLocationWithCaster(q,"Hero_Batrider.Flamebreak",h)
-   -- Cohesive bomb visuals: batrider_molotov.vmdl + full parent batrider_flamebreak.vpcf.
-   -- UNVERIFIED_CP: batrider_flamebreak.vpcf CP0/CP1/CP2/CP3 layout pending L3 check (VPK vpk_paths.txt:82549).
+   -- Cohesive bomb visuals: batrider_molotov.vmdl (in vpk_paths.txt) + full parent batrider_flamebreak.vpcf (CP1/3/4/5; explosion child uses CP3/5).
+   -- UNVERIFIED_L3: batrider_flamebreak.vpcf CP1 velocity-vs-target & CP4/CP5 live semantics pending L3 check.
    bomb.model=X.prop("molotov",skyOrigin,scale)
    bomb.trail=X.particle("pitchTrail",skyOrigin)
-   ParticleManager:SetParticleControl(bomb.trail,0,skyOrigin)
-   ParticleManager:SetParticleControl(bomb.trail,1,q)
-   ParticleManager:SetParticleControl(bomb.trail,2,Vector(flightSpeed,0,0))
-   ParticleManager:SetParticleControl(bomb.trail,3,skyOrigin)
+   if bomb.trail~=nil and ParticleManager and ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(bomb.trail,0,skyOrigin)
+    ParticleManager:SetParticleControl(bomb.trail,1,q)
+    ParticleManager:SetParticleControl(bomb.trail,2,Vector(flightSpeed,0,0))
+    ParticleManager:SetParticleControl(bomb.trail,3,skyOrigin)
+    ParticleManager:SetParticleControl(bomb.trail,4,q)
+    ParticleManager:SetParticleControl(bomb.trail,5,q)
+   end
    X.log("SALVO_DROP",h,nil,i,q,radius,fallTime)
    X.timer(h,0,function()
     if bomb.cancelled or not X.valid(h) or h.wcGone then return end
@@ -268,11 +295,13 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
      bomb.model:SetAbsOrigin(curPos)
      bomb.model:SetAngles(f*640,yaw,0)
     end
-    ParticleManager:SetParticleControl(bomb.trail,0,curPos)
-    ParticleManager:SetParticleControl(bomb.trail,3,curPos)
+    if bomb.trail~=nil and ParticleManager and ParticleManager.SetParticleControl then
+     ParticleManager:SetParticleControl(bomb.trail,0,curPos)
+     ParticleManager:SetParticleControl(bomb.trail,3,curPos)
+    end
     if f<1 then return .02 end
     cleanupBomb()
-    F.explode(m,h,o,q)
+    if X.valid(o) then F.explode(m,h,o,q) end
    end,function()
     cleanupBomb()
    end)
