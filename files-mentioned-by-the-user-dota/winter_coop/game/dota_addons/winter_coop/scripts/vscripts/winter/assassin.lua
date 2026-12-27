@@ -1,6 +1,33 @@
 return function(R)
 local X,C=R.X,R.C
 local rays=require("winter.rays")
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or pid==nil or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
+local function adjustNativeCooldown(h,ab,key)
+ local delta=sfStat(h,key)
+ if delta==0 or not X.valid(ab) or not ab.GetCooldownTimeRemaining then return end
+ X.timer(h,0.01,function()
+  if not X.valid(ab) or not ab.EndCooldown or not ab.StartCooldown then return end
+  local rem=ab:GetCooldownTimeRemaining() or 0
+  if rem>0 then
+   ab:EndCooldown()
+   ab:StartCooldown(math.max(0.1,rem+delta))
+  end
+ end)
+end
+local taRange=R.mod("ta_range",{MODIFIER_PROPERTY_ATTACK_RANGE_BONUS})
+function taRange:IsHidden() return true end
+function taRange:GetTexture() return "templar_assassin_psi_blades" end
+function taRange:GetModifierAttackRangeBonus() return self:GetStackCount() end
 local A,L={},{}
 R.modules.templar_assassin=A R.modules.lycan=L R.traps={}
 local shields={"dark_seer_ion_shell","arc_warden_magnetic_field","void_spirit_resonant_pulse","abaddon_aphotic_shield","ember_spirit_flame_guard","ogre_magi_smash","lich_frost_shield","omniknight_guardian_angel","oracle_false_promise"}
@@ -40,7 +67,7 @@ local function clone(m,h)
  if #list>=C.copies then X.remove(table.remove(list,1)) end
  table.insert(list,u) u.wcImage=h
  X.timer(h,.3,function()
-  if X.live(h) and X.live(u) and m.on[2]==1 then return .3 end
+  if X.live(h) and X.live(u) and m.on and m.on[2]==1 then return .3 end
  end,function() X.remove(u) end)
  u:SetIdleAcquire(false) u:SetAcquisitionRange(0) u:Stop()
  u:SetAbsOrigin(h:GetAbsOrigin())
@@ -49,12 +76,17 @@ local function clone(m,h)
  X.log("MELD_COPY",h,u,#list)
 end
 function A.cast(m,e,h,on)
- if e.unit~=h then return end
+ if not e or e.unit~=h or not e.ability then return end
  local k=e.ability:GetAbilityName()
- if k=="templar_assassin_refraction" and on[1]==1 then X.timer(h,.02,function() if X.live(h) then shield(h) end end)
+ if k=="templar_assassin_refraction" then
+  adjustNativeCooldown(h,e.ability,"templar_assassin_3")
+  if on[1]==1 then X.timer(h,.02,function() if X.live(h) then shield(h) end end) end
  elseif k=="templar_assassin_meld" then
+  adjustNativeCooldown(h,e.ability,"templar_assassin_7")
   m.meld=true
   if on[2]==1 then clone(m,h) end
+ elseif k=="templar_assassin_psionic_trap" then
+  adjustNativeCooldown(h,e.ability,"templar_assassin_13")
  end
 end
 function A.start(m,e,h)
@@ -85,6 +117,17 @@ function A.tick(m,e,h,on)
  if m.rays and (on[4]==0 or h.wcGone) then
   rays.clearAll(m)
  end
+ if X.live(h) then
+  local psi=h.FindAbilityByName and h:FindAbilityByName("templar_assassin_psi_blades")
+  local disabled=h.PassivesDisabled and h:PassivesDisabled()
+  local bonus=(psi and psi:GetLevel()>0 and not disabled) and math.max(0,math.floor(sfStat(h,"templar_assassin_8")+0.5)) or 0
+  if bonus>0 then
+   local b=(h.FindModifierByName and h:FindModifierByName("modifier_wc_ta_range")) or R.buff(h,h,"ta_range",-1,psi)
+   if b and b:GetStackCount()~=bonus then b:SetStackCount(bonus) end
+  elseif h.RemoveModifierByName then
+   h:RemoveModifierByName("modifier_wc_ta_range")
+  end
+ end
 end
 function A.cleanup(m)
  if m.images then
@@ -92,13 +135,14 @@ function A.cleanup(m)
   m.images=nil
  end
  rays.clearAll(m)
+ if X.valid(m.h) and m.h.RemoveModifierByName then m.h:RemoveModifierByName("modifier_wc_ta_range") end
 end
 function A.land(m,e,h,on)
  local u,v=e.attacker,e.target
- if (on[3]==0 and on[4]==0) or (u~=h and u.wcImage~=h) or not X.valid(v) or not v.winterFoe then return end
+ if (on[3]==0 and on[4]==0) or not X.valid(u) or (u~=h and u.wcImage~=h) or not X.valid(v) or not v.winterFoe then return end
  local a=u:FindAbilityByName("templar_assassin_psi_blades")
  if not a or a:GetLevel()==0 or u:PassivesDisabled() then return end
- local range=a:GetSpecialValueFor("attack_spill_range")
+ local range=a:GetSpecialValueFor("attack_spill_range")+sfStat(h,"templar_assassin_9")
  local width=a:GetSpecialValueFor("attack_spill_width")
  local amount=(e.damage or 0)*a:GetSpecialValueFor("attack_spill_pct")/100
  if range<=0 or amount<=0 then return end
@@ -200,24 +244,25 @@ function A.land(m,e,h,on)
  end
 end
 local pack=R.mod("packwolf",{MODIFIER_PROPERTY_HEALTH_BONUS,MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE})
-function pack:GetModifierHealthBonus() return self:GetStackCount()*C.hp end
-function pack:GetModifierBaseAttack_BonusDamage() return self:GetStackCount()*C.damage end
+function pack:GetModifierHealthBonus() return self:GetStackCount()*C.hp*(1+sfStat(self:GetCaster(),"lycan_14")/100) end
+function pack:GetModifierBaseAttack_BonusDamage() return self:GetStackCount()*C.damage*(1+sfStat(self:GetCaster(),"lycan_14")/100) end
 function pack:GetTexture() return "lycan_summon_wolves" end
 R.mod("specter",nil,{[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_UNSELECTABLE]=true,[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true})
 function L.death(m,e,h,on)
- if on[3]==0 or e.attacker~=h or not e.unit.winterFoe or e.unit.wcPractice or not X.live(h) then return end
+ if on[3]==0 or e.attacker~=h or not X.valid(e.unit) or not e.unit.winterFoe or e.unit.wcPractice or not X.live(h) then return end
  m.kills=(m.kills or 0)+1
  if m.kills<C.wolfKills then return end
  m.kills=0 m.ghosts=m.ghosts or {}
  local u=CreateUnitByName("npc_dota_lycan_spirit_wolf",h:GetAbsOrigin(),true,h,h,h:GetTeamNumber())
  if not u then return end
  u.wcGhost=true u:SetIdleAcquire(false)
- R.buff(h,u,"specter",C.wolfTime+.5)
+ local life=C.wolfTime+sfStat(h,"lycan_13")
+ R.buff(h,u,"specter",life+.5)
  if #m.ghosts>=C.wolves then X.remove(table.remove(m.ghosts,1)) end
  table.insert(m.ghosts,u)
- local t=X.now()+C.wolfTime
+ local t=X.now()+life
  X.timer(h,.1,function()
-  if X.live(h) and X.live(u) and X.now()<t and on[3]==1 then
+  if X.live(h) and X.live(u) and X.now()<t and m.on and m.on[3]==1 then
    if (u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()>250 then u:MoveToPosition(h:GetAbsOrigin()) end
    return .4
   end

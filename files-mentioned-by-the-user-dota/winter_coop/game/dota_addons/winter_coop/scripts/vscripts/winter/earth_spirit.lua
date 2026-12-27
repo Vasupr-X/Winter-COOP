@@ -1,6 +1,29 @@
 return function(R)
 local BossImmunity=require("winter.boss_immunity")
 local M,X,C={},R.X,R.config.earth R.modules.earth_spirit=M
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or pid==nil or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
+local function adjustNativeCooldown(h,ab,key)
+ local delta=sfStat(h,key)
+ if delta==0 or not X.valid(ab) or not ab.GetCooldownTimeRemaining then return end
+ X.timer(h,0.01,function()
+  if not X.valid(ab) or not ab.EndCooldown or not ab.StartCooldown then return end
+  local rem=ab:GetCooldownTimeRemaining() or 0
+  if rem>0 then
+   ab:EndCooldown()
+   ab:StartCooldown(math.max(0.1,rem+delta))
+  end
+ end)
+end
 -- R7 §17.3.5: Preliminary [П] G1 auto-attack stone parameters (verify values in L4 playtest & live KV export).
 M.CFG={
  g1HandRatio=0.25,            -- [П] fraction of hero average true attack damage added to rock_damage
@@ -183,11 +206,19 @@ function R.intercept(k)
  return true
 end
 local shot=R.mod("kick",{MODIFIER_PROPERTY_ATTACK_RANGE_BONUS,MODIFIER_PROPERTY_PROJECTILE_NAME,MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE})
-function shot:GetModifierAttackRangeBonus() return math.max(0,self:GetAbility():GetSpecialValueFor("rock_distance")-self:GetParent():GetBaseAttackRange()) end
+function shot:GetModifierAttackRangeBonus()
+ local a=self:GetAbility()
+ local dist=(a and a:GetSpecialValueFor("rock_distance")) or M.CFG.g1FallbackRockDistance
+ return math.max(0,dist+sfStat(self:GetParent(),"earth_spirit_2")-self:GetParent():GetBaseAttackRange())
+end
 function shot:GetModifierProjectileName() return X.fx.empty end
 function shot:GetModifierTotalDamageOutgoing_Percentage(e) if not e.inflictor and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then return -100 end end
 local slow=R.mod("rockslow",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
-function slow:GetModifierMoveSpeedBonus_Percentage() return -self:GetAbility():GetSpecialValueFor("move_slow")*C.slow end
+function slow:GetModifierMoveSpeedBonus_Percentage()
+ local a=self:GetAbility()
+ local base=(a and a:GetSpecialValueFor("move_slow")) or 0
+ return -math.max(0,base*C.slow+sfStat(self:GetCaster(),"earth_spirit_3"))
+end
 R.mod("rolling",nil,{[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_SILENCED]=true})
 local function add(m,u)
  m.rocks=m.rocks or {}
@@ -284,8 +315,10 @@ local function launch(m,b,dir,attack)
  local learned=o and (not o.GetLevel or o:GetLevel()>0)
  local rockDmg=learned and o:GetSpecialValueFor("rock_damage") or 0
  if rockDmg<=0 then rockDmg=M.CFG.g1FallbackRockDamage end
+ rockDmg=rockDmg+sfStat(h,"earth_spirit_1")
  local rockDist=learned and o:GetSpecialValueFor("rock_distance") or 0
  if rockDist<=0 then rockDist=M.CFG.g1FallbackRockDistance end
+ rockDist=rockDist+sfStat(h,"earth_spirit_2")
  local speed=(o and R.val(o,"speed",900)) or 900
  b.chain=nil b.v=dir*speed b.left=rockDist
  b.damage=(attack~=nil) and M.computeG1StoneDamage(rockDmg,attack) or rockDmg
@@ -309,16 +342,21 @@ function M.attack(m,e,h,on)
  launch(m,b,d,h:GetAverageTrueAttackDamage(e.target))
 end
 function M.cast(m,e,h,on)
- if e.unit~=h then return end
+ if not e or e.unit~=h or not e.ability then return end
  local k=e.ability:GetAbilityName()
- if k=="earth_spirit_boulder_smash" and on[2]==1 then
-  local b=nearest(m,h:GetAbsOrigin(),230)
-  if b and (not e.target or e.target==b.u) then
-   local d=norm(e.ability:GetCursorPosition()-h:GetAbsOrigin())
-   X.timer(h,.04,function()
-    if X.live(b.u) then b.u:RemoveModifierByName("modifier_earth_spirit_boulder_smash") launch(m,b,d) end
-   end)
+ if k=="earth_spirit_boulder_smash" then
+  adjustNativeCooldown(h,e.ability,"earth_spirit_4")
+  if on[2]==1 then
+   local b=nearest(m,h:GetAbsOrigin(),230)
+   if b and (not e.target or e.target==b.u) then
+    local d=norm(e.ability:GetCursorPosition()-h:GetAbsOrigin())
+    X.timer(h,.04,function()
+     if X.live(b.u) then b.u:RemoveModifierByName("modifier_earth_spirit_boulder_smash") launch(m,b,d) end
+    end)
+   end
   end
+ elseif k=="earth_spirit_magnetize" then
+  adjustNativeCooldown(h,e.ability,"earth_spirit_15")
  end
 end
 function R.steer(e)
@@ -469,15 +507,17 @@ local function update(m,dt)
   if (b.hits[u] or -1)<X.now() then
    b.hits[u]=X.now()+.85
    h:EmitSound("Hero_EarthSpirit.RollingBoulder.Damage")
-   X.hurt(h,b.a,u,R.val(b.a,"damage",100)+(b.rollBonusDmg or 0))
-   if X.live(u) and not BossImmunity.isBoss(u) then u:AddNewModifier(h,b.a,"modifier_stunned",{duration=.45}) end
+   local strBonus=(h.GetStrength and h:GetStrength() or 0)*(sfStat(h,"earth_spirit_5")/100)
+   X.hurt(h,b.a,u,R.val(b.a,"damage",100)+(b.rollBonusDmg or 0)+strBonus)
+   if X.live(u) and not BossImmunity.isBoss(u) then u:AddNewModifier(h,b.a,"modifier_stunned",{duration=.45+sfStat(h,"earth_spirit_6")}) end
   end
  end)
 end
 R.skill("rolling","earth_spirit_rolling_boulder",function(m,a,o,h,u,p)
  if h.wcRoll then return end
  local v=norm(p-h:GetAbsOrigin()) if v:Length2D()==0 then v=h:GetForwardVector() end
- local b={u=h,aim=v,v=v*C.speed,start=X.now(),finish=X.now()+C.time,contacts={},hits={},a=o}
+ local rollTime=C.time+sfStat(h,"earth_spirit_8")
+ local b={u=h,aim=v,v=v*C.speed,start=X.now(),finish=X.now()+rollTime,contacts={},hits={},a=o}
  b.fx=X.particle("roll8",h:GetAbsOrigin())
  b.shell=X.prop("shell8",h:GetAbsOrigin()+Vector(0,0,85),1)
  local lock=R.buff(h,h,"rolling",-1,a)
@@ -499,13 +539,14 @@ end)
 R.skill("allyrock","earth_spirit_petrify",function(m,a,o,h,u)
  if u and u:GetTeamNumber()==h:GetTeamNumber() then h:SetCursorCastTarget(u) o:OnSpellStart() end
 end)
-R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,h,u,p)
+local gripAb=R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,h,u,p)
  if not u and not nearest(m,p,100) then
   for _,v in ipairs(X.all(h,p,110,true)) do
    if v.winterFoe or v:IsRealHero() then u=v break end
   end
  end
  if not u or u:GetUnitName()=="npc_dota_earth_spirit_stone" then
+  if not o then return end
   local b=nearest(m,u and u:GetAbsOrigin() or p,190)
   if not b then return end
   b.v=zero() b.left=0 b.pull=(b.pull or 0)+1
@@ -525,7 +566,7 @@ R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,h,u,p)
     if seen[v] then return end
     seen[v]=true
     if not BossImmunity.isBoss(v) then v:AddNewModifier(h,o,"modifier_silence",{duration=o:GetSpecialValueFor("duration")}) end
-    X.hurt(h,o,v,o:GetSpecialValueFor("rock_damage"))
+    X.hurt(h,o,v,o:GetSpecialValueFor("rock_damage")+sfStat(h,"earth_spirit_9"))
    end)
    if d:Length2D()>step+32 then return .015 end
    X.log("GRIP_STONE",h,b.u,q)
@@ -538,8 +579,8 @@ R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,h,u,p)
   clearMagnet(u)
   magnetSeq=magnetSeq+1
   local token=magnetSeq
-  local life=friend and C.ally or C.enemy
-  local rad=friend and C.repel or C.attract
+  local life=(friend and C.ally or C.enemy)+sfStat(h,"earth_spirit_12")
+  local rad=(friend and C.repel or C.attract)+sfStat(h,"earth_spirit_11")
   local uPos=u:GetAbsOrigin()
   -- Distinct cast onset visual & audio
   X.pop("gripCaster",h:GetAbsOrigin()+Vector(0,0,75))
@@ -579,6 +620,14 @@ R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,h,u,p)
   X.arc(h,a,u,h:GetAbsOrigin(),.4,65,function() pullTimerDone=true end,function() pullTimerDone=true end)
  end
 end)
+if gripAb then
+ function gripAb:GetCastRange(p,u)
+  local h=self:GetCaster()
+  local o=h and h:FindAbilityByName("earth_spirit_geomagnetic_grip")
+  local base=(o and o.GetCastRange and o:GetCastRange(p,u)) or (self.BaseClass and self.BaseClass.GetCastRange and self.BaseClass.GetCastRange(self,p,u)) or 0
+  return base+sfStat(h,"earth_spirit_10")
+ end
+end
 function M.sync(m,e,h,on)
  R.swap(m,"rolling",on[4]==1) R.swap(m,"gripstone",on[3]==1) R.swap(m,"allyrock",h:HasScepter())
  if on[1]==1 and X.live(h) and not h:HasModifier("modifier_wc_kick") then
@@ -609,8 +658,18 @@ function M.tick(m,e,h,on)
 end
 function M.cleanup(m)
  for _,b in ipairs(m.rocks or {}) do X.remove(b.u) end
+ m.rocks=nil
  for u,b in pairs(magnets) do
   if b.h==m.h then clearMagnet(u) end
+ end
+ local h=m.h
+ if X.valid(h) and h.wcRoll then
+  local b=h.wcRoll
+  h.wcRoll=nil
+  X.cut(b.fx) X.remove(b.shell)
+  if h.StopSound then h:StopSound("Hero_EarthSpirit.RollingBoulder.Loop") end
+  if h.RemoveNoDraw then h:RemoveNoDraw() end
+  require("winter.wardrobe").hide(h,false)
  end
 end
 function M.status(m)

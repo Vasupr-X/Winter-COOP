@@ -1,10 +1,41 @@
 return function(R)
 local BossImmunity=require("winter.boss_immunity")
 local X,C=R.X,R.C
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or pid==nil or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
+local function sfCooldown(self,baseName,key,i)
+ local h=self:GetCaster()
+ local o=h and h:FindAbilityByName(baseName)
+ local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ if base<=0 then return 0 end
+ local delta=sfStat(h,key)
+ return delta~=0 and math.max(0.1,base+delta) or base
+end
+local function adjustNativeCooldown(h,ab,key)
+ local delta=sfStat(h,key)
+ if delta==0 or not X.valid(ab) or not ab.GetCooldownTimeRemaining then return end
+ X.timer(h,0.01,function()
+  if not X.valid(ab) or not ab.EndCooldown or not ab.StartCooldown then return end
+  local rem=ab:GetCooldownTimeRemaining() or 0
+  if rem>0 then
+   ab:EndCooldown()
+   ab:StartCooldown(math.max(0.1,rem+delta))
+  end
+ end)
+end
 local S,B,P={},{},{}
 R.modules.silencer=S R.modules.rubick=B R.modules.puck=P
 local suppress=R.mod("suppress",{MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE})
-function suppress:GetModifierTotalDamageOutgoing_Percentage() return -self:GetStackCount()*C.suppression end
+function suppress:GetModifierTotalDamageOutgoing_Percentage() return -self:GetStackCount()*C.suppression*(1+sfStat(self:GetCaster(),"silencer_14")/100) end
 function S.tick(m,e,h)
  for _,u in ipairs(X.all(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE)) do
   if u.winterFoe then
@@ -15,7 +46,7 @@ function S.tick(m,e,h)
      effects[a and a:GetAbilityName() or b:GetName()]=true
     end
    end
-   if m.words[u] then effects.silencer_last_word=true end
+   if m.words and m.words[u] then effects.silencer_last_word=true end
    local n=0 for _ in pairs(effects) do n=n+1 end
    if n>0 then R.buff(h,u,"suppress",.32):SetStackCount(n) end
   end
@@ -150,7 +181,7 @@ R.skill("fade","rubick_fade_bolt",function(m,a,o,h,u)
   X.hurt(h,a,u,o:GetSpecialValueFor("damage")*(1-o:GetSpecialValueFor("jump_damage_reduction_pct")/100)^(i-1)) end
   if i>=max then
    m.extraBolt=(m.extraBolt or 0)+1
-   X.timer(h,C.fadeLife,function() end,function() m.extraBolt=m.extraBolt-1 end)
+   X.timer(h,C.fadeLife,function() end,function() m.extraBolt=math.max(0,(m.extraBolt or 1)-1) end)
    return
   end
   from=u
@@ -165,13 +196,17 @@ local function cleanupOrb(m,s)
  if s.visual then ProjectileManager:DestroyLinearProjectile(s.visual) s.visual=nil end
  if m and m.orb==s then m.orb=nil end
 end
-R.skill("orb","puck_illusory_orb",function(m,a,o,h,u,p)
+local orbAb=R.skill("orb","puck_illusory_orb",function(m,a,o,h,u,p)
+ if m.orb then cleanupOrb(m,m.orb) end
  local pos=h:GetAbsOrigin() local d=p-pos d.z=0
  if d:Length2D()<1 then d=h:GetForwardVector() else d=d:Normalized() end
- local speed=R.val(o,"orb_speed",650)
- local finish=X.now()+o:GetSpecialValueFor("max_distance")/speed
+ local speed=(o and R.val(o,"orb_speed",650)) or 650
+ local maxDist=(o and o:GetSpecialValueFor("max_distance") or 1950)+sfStat(h,"puck_2")
+ local finish=X.now()+maxDist/speed
  local s={dir=d,p=pos,seen={},finish=finish,life=finish-X.now()} m.orb=s
  local fx=X.particle("orbBall",pos+Vector(0,0,90))
+ -- puck_illusory_orb_sphere.vpcf binds C_INIT_CreateWithinSphere & C_OP_PositionLock to CP3.
+ ParticleManager:SetParticleControl(fx,3,pos+Vector(0,0,90))
  s.fx=fx
  local function visual()
   return ProjectileManager:CreateLinearProjectile({Ability=a,Source=h,EffectName=X.fx.orbLinear,
@@ -180,7 +215,9 @@ R.skill("orb","puck_illusory_orb",function(m,a,o,h,u,p)
  end
  s.restart=function()
   if s.visual then ProjectileManager:DestroyLinearProjectile(s.visual) end
-  s.visual=visual() ParticleManager:SetParticleControl(fx,0,s.p+Vector(0,0,90))
+  s.visual=visual()
+  ParticleManager:SetParticleControl(fx,0,s.p+Vector(0,0,90))
+  ParticleManager:SetParticleControl(fx,3,s.p+Vector(0,0,90))
  end
  s.visual=visual()
  s.last=X.now()
@@ -188,16 +225,22 @@ R.skill("orb","puck_illusory_orb",function(m,a,o,h,u,p)
   if not X.live(h) or s.cancelled or m.orb~=s or X.now()>=s.finish or m.on[1]==0 then return end
   local t=X.now() s.p=s.p+s.dir*speed*(t-s.last) s.last=t
   ParticleManager:SetParticleControl(fx,0,s.p+Vector(0,0,90))
+  ParticleManager:SetParticleControl(fx,3,s.p+Vector(0,0,90))
   AddFOWViewer(h:GetTeamNumber(),s.p,400,.15,false)
-  R.foes(h,s.p,o:GetSpecialValueFor("radius"),function(v)
-   if not s.seen[v] then s.seen[v]=true X.hurt(h,a,v,o:GetSpecialValueFor("damage")) end
+  local orbRad=o and o:GetSpecialValueFor("radius") or 225
+  local orbDmg=(o and o:GetSpecialValueFor("damage") or 0)+sfStat(h,"puck_1")
+  R.foes(h,s.p,orbRad,function(v)
+   if not s.seen[v] then s.seen[v]=true X.hurt(h,a,v,orbDmg) end
   end)
   return .02
  end,function() cleanupOrb(m,s) end)
 end)
+if orbAb then
+ function orbAb:GetCooldown(i) return sfCooldown(self,"puck_illusory_orb","puck_3",i) end
+end
 R.skill("jaunt","puck_ethereal_jaunt",function(m,a,o,h)
  local s=m.orb
- if not s or X.now()>=s.finish then return end
+ if not s or s.cancelled or not X.live(h) or X.now()>=s.finish then return end
  local p=h:GetAbsOrigin()
  local dest=s.p
  local nowT=X.now()
@@ -254,12 +297,12 @@ local function cleanupPhase(m,state)
  if m and m.phase==state then m.phase=nil end
 end
 local phaseSkill=R.skill("phase","puck_phase_shift",function(m,a,o,h)
- local units={} local d=R.val(o,"duration",3)
+ local units={} local d=(o and R.val(o,"duration",3) or 3)+sfStat(h,"puck_8")
  local state={units=units,ability=a,epoch=X.epoch,cancelled=false,shotIds={}}
  m.phases=m.phases or {} m.phases[state]=true m.phase=state
- -- UNVERIFIED_VPK: Hero_Puck.Phase_Shift soundevent & game_sounds_puck.vsndevts precache pending L3 check.
+ -- Verified in soundevents_index.json & addon_game_mode.lua:43 (game_sounds_puck.vsndevts precached).
  if h.EmitSound then h:EmitSound("Hero_Puck.Phase_Shift") end
- R.foes(h,h:GetAbsOrigin(),550,function(v)
+ R.foes(h,h:GetAbsOrigin(),550+sfStat(h,"puck_10"),function(v)
   if not BossImmunity.isBoss(v) then
    local p=v:GetAbsOrigin()
    units[v]={b=R.buff(h,v,"exile",d+.1,a),p=p,noDraw=true}
@@ -274,7 +317,7 @@ local phaseSkill=R.skill("phase","puck_phase_shift",function(m,a,o,h)
    return
   end
   local range=(h.Script_GetAttackRange and h:Script_GetAttackRange()) or 550
-  -- UNVERIFIED_VPK: puck_base_attack.vpcf precache/CPs & Source==Target self-hit projectile visual pending L3 check.
+  -- Verified in vpcf_raw_meta_s2v.json (CP1/CP4 populated by CreateTrackingProjectile); Source==Target self-hit visual pending L3 check.
   local effect=(h.GetRangedProjectileName and h:GetRangedProjectileName()) or ""
   if effect=="" then effect="particles/units/heroes/hero_puck/puck_base_attack.vpcf" end
   local speed=(h.GetProjectileSpeed and h:GetProjectileSpeed()) or 900
@@ -335,6 +378,9 @@ function phaseSkill:OnProjectileHit_ExtraData(target,loc,extra)
  h:PerformAttack(target,true,true,true,false,false,false,false)
  return true
 end
+if phaseSkill then
+ function phaseSkill:GetCooldown(i) return sfCooldown(self,"puck_phase_shift","puck_9",i) end
+end
 local function cleanupDome(m,dEntry)
  if not dEntry or dEntry.cleaned then return end
  dEntry.cleaned=true
@@ -348,18 +394,23 @@ local function cleanupDome(m,dEntry)
  if m and m.domes then m.domes[dEntry]=nil end
 end
 function P.cast(m,e,h,on)
- if e.unit~=h then return end
+ if not e or e.unit~=h or not e.ability then return end
  local a=e.ability local k=a:GetAbilityName()
- if k=="puck_waning_rift" and on[2]==1 then
-  X.timer(h,.03,function()
-   local p=h:GetAbsOrigin() local r=R.val(a,"radius",400)*.5
-   local dome={h=h,p=p,r=r,t=X.now()+C.dome,a=a,epoch=X.epoch}
-   table.insert(R.domes,dome)
-   local id=X.particle("dome",p,r)
-   local dEntry={id=id,dome=dome}
-   m.domes=m.domes or {} m.domes[dEntry]=true
-   X.timer(h,C.dome,function() end,function() cleanupDome(m,dEntry) end)
-  end)
+ if k=="puck_waning_rift" then
+  adjustNativeCooldown(h,a,"puck_6")
+  if on[2]==1 then
+   X.timer(h,.03,function()
+    if not X.live(h) or not m.on or m.on[2]==0 then return end
+    local p=h:GetAbsOrigin() local r=(R.val(a,"radius",400)+sfStat(h,"puck_5"))*.5
+    local domeLife=C.dome+sfStat(h,"puck_7")
+    local dome={h=h,p=p,r=r,t=X.now()+domeLife,a=a,epoch=X.epoch}
+    table.insert(R.domes,dome)
+    local id=X.particle("dome",p,r)
+    local dEntry={id=id,dome=dome}
+    m.domes=m.domes or {} m.domes[dEntry]=true
+    X.timer(h,domeLife,function() end,function() cleanupDome(m,dEntry) end)
+   end)
+  end
  end
 end
 local function cleanupCoil(m,c)
@@ -398,9 +449,12 @@ function P.cleanup(m)
 end
 local function bind(m,c,initial)
  local h,o=m.h,c.o
- R.foes(h,c.p,o:GetSpecialValueFor("coil_radius"),function(v)
+ if not o then return end
+ local coilRad=o:GetSpecialValueFor("coil_radius")+sfStat(h,"puck_12")
+ local initDmg=o:GetSpecialValueFor("coil_initial_damage")+sfStat(h,"puck_11")
+ R.foes(h,c.p,coilRad,function(v)
   if c.links[v] then return end
-  if not c.seen[v] then c.seen[v]=true X.hurt(h,o,v,o:GetSpecialValueFor("coil_initial_damage")) end
+  if not c.seen[v] then c.seen[v]=true X.hurt(h,o,v,initDmg) end
   if X.live(v) then
    c.links[v]=R.line("rope",c.p,v:GetAbsOrigin())
    if not BossImmunity.isBoss(v) then R.buff(h,v,"leashP",c.t-X.now(),o) end
@@ -408,8 +462,9 @@ local function bind(m,c,initial)
  end)
 end
 R.mod("leashP",nil,{[MODIFIER_STATE_TETHERED]=true})
-R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
- local c={o=o,origin=p,p=p,t=X.now()+o:GetSpecialValueFor("coil_duration"),links={},seen={},epoch=X.epoch}
+local anchorAb=R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
+ if not o then return end
+ local c={o=o,origin=p,p=p,t=X.now()+o:GetSpecialValueFor("coil_duration")+sfStat(h,"puck_13"),links={},seen={},epoch=X.epoch}
  m.coil=c c.id=X.particle("coil",p)
  h:EmitSound("Hero_Puck.Dream_Coil")
  bind(m,c,true)
@@ -441,7 +496,7 @@ R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
     if X.live(v) then
      v:RemoveModifierByName("modifier_wc_leashP")
      broken[v]=X.now()+o:GetSpecialValueFor("coil_stun_duration")
-     X.hurt(h,o,v,o:GetSpecialValueFor("coil_break_damage"))
+     X.hurt(h,o,v,o:GetSpecialValueFor("coil_break_damage")+sfStat(h,"puck_11"))
      if not BossImmunity.isBoss(v) then v:AddNewModifier(h,o,"modifier_stunned",{duration=o:GetSpecialValueFor("coil_stun_duration")}) end
     end
    else ParticleManager:SetParticleControl(fx,1,v:GetAbsOrigin()+Vector(0,0,90)) end
@@ -449,9 +504,12 @@ R.skill("anchor","puck_dream_coil",function(m,a,o,h,u,p)
   return .03
  end,function() cleanupCoil(m,c) end)
 end)
+if anchorAb then
+ function anchorAb:GetCooldown(i) return sfCooldown(self,"puck_dream_coil","puck_14",i) end
+end
 R.skill("shiftcoil","puck_dream_coil",function(m,a,o,h,u,p)
  local c=m.coil
- if not c or c.shifted or c.t<=X.now() then return end
+ if not c or not c.o or c.shifted or c.t<=X.now() then return end
  local offsets={}
  for v in pairs(c.links) do if X.live(v) then offsets[v]=v:GetAbsOrigin()-c.p end end
  c.p=p c.shifted=true

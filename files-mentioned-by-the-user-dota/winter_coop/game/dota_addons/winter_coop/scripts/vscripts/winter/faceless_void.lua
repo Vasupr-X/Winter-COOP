@@ -1,13 +1,44 @@
 return function(R)
 local X,C=R.X,R.config.void
 local M={} R.modules.faceless_void=M
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or pid==nil or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
+local function sfCooldown(self,baseName,key,i)
+ local h=self:GetCaster()
+ local o=h and h:FindAbilityByName(baseName)
+ local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ if base<=0 then return 0 end
+ local delta=sfStat(h,key)
+ return delta~=0 and math.max(0.1,base+delta) or base
+end
+local function adjustNativeCooldown(h,ab,key)
+ local delta=sfStat(h,key)
+ if delta==0 or not X.valid(ab) or not ab.GetCooldownTimeRemaining then return end
+ X.timer(h,0.01,function()
+  if not X.valid(ab) or not ab.EndCooldown or not ab.StartCooldown then return end
+  local rem=ab:GetCooldownTimeRemaining() or 0
+  if rem>0 then
+   ab:EndCooldown()
+   ab:StartCooldown(math.max(0.1,rem+delta))
+  end
+ end)
+end
 function M.precache(ctx)
  PrecacheUnitByNameSync("npc_dota_hero_monkey_king",ctx)
 end
 local run=require("winter.run")
 local back=R.mod("backtrack",{MODIFIER_PROPERTY_AVOID_DAMAGE})
 function back:GetModifierAvoidDamage(e)
- if IsServer() and e.damage>0 and not self:GetParent():PassivesDisabled() and RollPercentage(C.chance) then
+ if IsServer() and e.damage>0 and not self:GetParent():PassivesDisabled() and RollPercentage(C.chance+sfStat(self:GetParent(),"faceless_void_16")) then
   X.pop("walk7",nil,nil,self:GetParent()) return 1
  end
  return 0
@@ -136,7 +167,7 @@ end
 local dilate=R.mod("dilate",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
 function dilate:GetModifierMoveSpeedBonus_Percentage() return self:GetParent():GetTeamNumber()==self:GetCaster():GetTeamNumber() and C.speed or -C.speed end
 R.skill("dilate","faceless_void_time_dilation",function(m,a,o,h)
- local p=h:GetAbsOrigin() local r=R.val(o,"radius",775)
+ local p=h:GetAbsOrigin() local r=(o and R.val(o,"radius",775) or 775)+sfStat(h,"faceless_void_6")
  X.ring(h,p,r,.5)
  for _,v in ipairs(X.all(h,p,r,true)) do
   local bad=v.winterFoe==true
@@ -148,7 +179,7 @@ R.skill("dilate","faceless_void_time_dilation",function(m,a,o,h)
     end
    end
    R.buff(h,v,"dilate",4,a)
-   if bad and n>0 then X.hurt(h,a,v,n*C.per) end
+   if bad and n>0 then X.hurt(h,a,v,n*(C.per+sfStat(h,"faceless_void_4"))) end
   end
  end
 end)
@@ -191,21 +222,22 @@ local function closeZone(m,z)
  end
  if m and m.zones then m.zones[z]=nil end
 end
-R.skill("zone","faceless_void_chronosphere",function(m,a,o,h,u,p)
+local zoneAb=R.skill("zone","faceless_void_chronosphere",function(m,a,o,h,u,p)
  -- R7 §17.3.10: Lengthened Time Zone duration so the gift feels impactful [П]
- local endAt=X.now()+math.max(8.0,(C.duration or 5)*1.5)
- local fx=X.particle("zone7",p,C.zone)
+ local zoneRad=C.zone+sfStat(h,"faceless_void_11")
+ local endAt=X.now()+math.max(8.0,(C.duration or 5)*1.5)+sfStat(h,"faceless_void_12")
+ local fx=X.particle("zone7",p,zoneRad)
  local inside={}
  local z={fx=fx,inside=inside,active=true}
  m.zones=m.zones or {}
  m.zones[z]=true
  X.timer(h,0,function()
   if not z.active or X.now()>=endAt then return end
-  R.allies(h,p,C.zone,function(v)
+  R.allies(h,p,zoneRad,function(v)
    if not X.valid(inside[v]) then inside[v]=R.buff(h,v,"ledger",endAt-X.now()+.1,a) end
   end)
   for v,b in pairs(inside) do
-   if not X.live(v) or not X.valid(b) or (v:GetAbsOrigin()-p):Length2D()>C.zone then
+   if not X.live(v) or not X.valid(b) or (v:GetAbsOrigin()-p):Length2D()>zoneRad then
     if X.valid(b) then b:Destroy() end inside[v]=nil
    else
     for _,mod in ipairs(v:FindAllModifiers()) do
@@ -220,6 +252,9 @@ R.skill("zone","faceless_void_chronosphere",function(m,a,o,h,u,p)
   return .03
  end,function() closeZone(m,z) end)
 end)
+if zoneAb then
+ function zoneAb:GetCooldown(i) return sfCooldown(self,"faceless_void_chronosphere","faceless_void_13",i) end
+end
 local waves={}
 function R.timeRate(p,t)
  for w in pairs(waves) do if math.abs((p-w.p):Length2D()-w.r)<120 then return C.slow end end
@@ -245,6 +280,7 @@ function M.cast(m,e,h,on)
  local abName=e.ability:GetAbilityName()
  if abName=="wc_pulse" then return end
  if abName=="faceless_void_time_walk" then
+  adjustNativeCooldown(h,e.ability,"faceless_void_3")
   local q=e.ability:GetCursorPosition()
   m.walkFx=m.walkFx or {}
   local walkGen=m.walkGen or 0
@@ -262,7 +298,7 @@ function M.cast(m,e,h,on)
      FindClearSpaceForUnit(u,q,true)
      if h:HasScepter() then
       local a=h:FindAbilityByName("faceless_void_time_lock")
-      if a then X.area(h,a,q,350,(h:GetAverageTrueAttackDamage(nil)+a:GetSpecialValueFor("bonus_damage"))*C.landing) end
+      if a then X.area(h,a,q,350,(h:GetAverageTrueAttackDamage(nil)+a:GetSpecialValueFor("bonus_damage")+sfStat(h,"faceless_void_9"))*C.landing) end
      end
     end,function()
      if m.walkFx and m.walkFx[fx] then m.walkFx[fx]=nil X.cut(fx) end

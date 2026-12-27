@@ -1,11 +1,52 @@
 return function(R)
 local X,C=R.X,R.config.chen
 local M={} R.modules.chen=M
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or pid==nil or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
+local function sfCooldown(self,baseName,key,i)
+ local h=self:GetCaster()
+ local o=h and h:FindAbilityByName(baseName)
+ local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ if base<=0 then return 0 end
+ local delta=sfStat(h,key)
+ return delta~=0 and math.max(0.1,base+delta) or base
+end
+local function adjustNativeCooldown(h,ab,key)
+ local delta=sfStat(h,key)
+ if delta==0 or not X.valid(ab) or not ab.GetCooldownTimeRemaining then return end
+ X.timer(h,0.01,function()
+  if not X.valid(ab) or not ab.EndCooldown or not ab.StartCooldown then return end
+  local rem=ab:GetCooldownTimeRemaining() or 0
+  if rem>0 then
+   ab:EndCooldown()
+   ab:StartCooldown(math.max(0.1,rem+delta))
+  end
+ end)
+end
+-- chen_penitence_proj_hit.vpcf spawns & locks particles on CP3 (C_INIT_CreateWithinSphere + C_OP_PositionLock).
+local function popPenHit(pos,r)
+ local path=X.fx.penhit
+ if not path then return end
+ local id=ParticleManager:CreateParticle(path,PATTACH_WORLDORIGIN,nil)
+ ParticleManager:SetParticleControl(id,0,pos)
+ if r then ParticleManager:SetParticleControl(id,1,Vector(r,r,r)) end
+ ParticleManager:SetParticleControl(id,3,pos)
+ ParticleManager:ReleaseParticleIndex(id)
+end
 local range=R.mod("flock",{MODIFIER_PROPERTY_ATTACK_RANGE_BONUS})
 function range:GetModifierAttackRangeBonus() return self:GetStackCount() end
 local vet=R.mod("vet",{MODIFIER_PROPERTY_HEALTH_BONUS,MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE,MODIFIER_PROPERTY_MODEL_SCALE})
-function vet:GetModifierHealthBonus() return self:GetStackCount()*C.hp end
-function vet:GetModifierBaseAttack_BonusDamage() return self:GetStackCount()*C.damage end
+function vet:GetModifierHealthBonus() return self:GetStackCount()*C.hp*(1+sfStat(self:GetCaster(),"chen_7")/100) end
+function vet:GetModifierBaseAttack_BonusDamage() return self:GetStackCount()*C.damage*(1+sfStat(self:GetCaster(),"chen_7")/100) end
 function vet:GetModifierModelScale() return math.min(60,self:GetStackCount()*C.size) end
 local shield=R.mod("excess",{MODIFIER_PROPERTY_INCOMING_DAMAGE_CONSTANT})
 function shield:GetTexture() return "chen_hand_of_god" end
@@ -24,10 +65,10 @@ local favorLink=R.mod("favor_link")
 function favorLink:GetTexture() return "chen_divine_favor" end
 -- R5 §13.17: tamed creeps receive +25% base HP & +25% base attack damage
 local tamedBoost=R.mod("tamed_boost",{MODIFIER_PROPERTY_EXTRA_HEALTH_PERCENTAGE,MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE})
-function tamedBoost:GetModifierExtraHealthPercentage() return 25 end
-function tamedBoost:GetModifierBaseDamageOutgoing_Percentage() return 25 end
+function tamedBoost:GetModifierExtraHealthPercentage() return 25+sfStat(self:GetCaster(),"chen_5") end
+function tamedBoost:GetModifierBaseDamageOutgoing_Percentage() return 25+sfStat(self:GetCaster(),"chen_5") end
 local function heal(m,v,n,a,already)
- if not X.live(v) then return end
+ if not X.live(v) or not n or n<=0 then return end
  local excess=math.max(0,n+v:GetHealth()-v:GetMaxHealth())
  if not already then v:Heal(n,a) end
  if m.on[4]==1 and excess>0 then
@@ -37,12 +78,16 @@ local function heal(m,v,n,a,already)
 end
 local function pen(m,v,from)
  local h=m.h local a=h:FindAbilityByName("chen_penitence")
+ if not a or not X.live(v) then return end
  local p=v:GetAbsOrigin()
+ local area=C.area+sfStat(h,"chen_3")
  -- R7 §17.3.14: Explicit visible Penitence projectile particle + cast/impact sounds!
+ -- CP3 drives the end_cap child chen_penitence_proj_hit.vpcf at target position.
  local fx=ParticleManager:CreateParticle("particles/units/heroes/hero_chen/chen_penitence_proj.vpcf",PATTACH_WORLDORIGIN,nil)
  ParticleManager:SetParticleControl(fx,0,from+Vector(0,0,85))
  ParticleManager:SetParticleControl(fx,1,p+Vector(0,0,85))
  ParticleManager:SetParticleControl(fx,2,Vector(R.val(a,"speed",1200),0,0))
+ ParticleManager:SetParticleControl(fx,3,p+Vector(0,0,85))
  h:EmitSound("Hero_Chen.PenitenceCast")
  local last=X.now()
  X.timer(h,0,function()
@@ -50,12 +95,14 @@ local function pen(m,v,from)
   local now=X.now() local d=p-from local step=(now-last)*R.val(a,"speed",1200) last=now
   if d:Length2D()>step+12 then
    from=from+d:Normalized()*step
-   ParticleManager:SetParticleControl(fx,0,from+Vector(0,0,85)) return .02
+   ParticleManager:SetParticleControl(fx,0,from+Vector(0,0,85))
+   ParticleManager:SetParticleControl(fx,1,p+Vector(0,0,85))
+   ParticleManager:SetParticleControl(fx,3,p+Vector(0,0,85)) return .02
   end
   EmitSoundOnLocationWithCaster(p,"Hero_Chen.PenitenceImpact",h)
-  X.pop("penhit",p,C.area)
-  local n=C.power*a:GetLevel()
-  for _,u in ipairs(X.all(h,p,C.area,true)) do
+  popPenHit(p,area)
+  local n=C.power*a:GetLevel()+sfStat(h,"chen_1")
+  for _,u in ipairs(X.all(h,p,area,true)) do
    if u.winterFoe then
     u:AddNewModifier(h,a,"modifier_chen_penitence",{duration=R.val(a,"duration",6)})
     X.hurt(h,a,u,n)
@@ -63,20 +110,26 @@ local function pen(m,v,from)
   end
  end,function() X.cut(fx) end)
 end
-R.skill("pen","chen_penitence",function(m,a,o,h,u) pen(m,u,h:GetAbsOrigin()) end)
+local penAb=R.skill("pen","chen_penitence",function(m,a,o,h,u) pen(m,u,h:GetAbsOrigin()) end)
+if penAb then
+ function penAb:GetCooldown(i) return sfCooldown(self,"chen_penitence","chen_4",i) end
+end
 local function count(m)
  local n=0 for u in pairs(m.flock or {}) do if X.live(u) then n=n+1 end end return n
 end
 local tame=R.skill("tame","chen_holy_persuasion",function(m,a,o,h,u)
- if not X.ordinary(u) or count(m)>=(m.on[2]==1 and C.max or C.base) then a:EndCooldown() h:GiveMana(a:GetManaCost(a:GetLevel()-1)) return end
+ if not X.ordinary(u) or count(m)>=(m.on[2]==1 and C.max or C.base) then a:EndCooldown() h:GiveMana(a:GetManaCost(math.max(0,a:GetLevel()-1))) return end
  u:Stop() u:SetTeam(h:GetTeamNumber()) u:SetIdleAcquire(false)
  u.winterFoe=nil u.wcTamed=h u.wcChenState="FOLLOW"
  R.buff(h,u,"tamed_boost",-1,a)
  if u.SetHealth and u.GetMaxHealth then u:SetHealth(u:GetMaxHealth()) end
  for _,list in ipairs({m.arena.foes,m.arena.units}) do for i=#list,1,-1 do if list[i]==u then table.remove(list,i) end end end
  m.flock=m.flock or {} m.flock[u]=0
- X.pop("penhit",u:GetAbsOrigin(),120) X.log("TAME",h,u,count(m))
+ popPenHit(u:GetAbsOrigin(),120) X.log("TAME",h,u,count(m))
 end)
+if tame then
+ function tame:GetCooldown(i) return sfCooldown(self,"chen_holy_persuasion","chen_6",i) end
+end
 function tame:CastFilterResultTarget(u)
  if IsServer() and (not X.ordinary(u) or u.wcTamed) then return UF_FAIL_CUSTOM end
  return UF_SUCCESS
@@ -122,7 +175,7 @@ function M.death(m,e,h,on)
    local p=u:GetAbsOrigin()
    for _,v in ipairs(X.all(h,p,C.reach)) do if v.winterFoe then pen(m,v,p) break end end
   end
- elseif e.attacker and m.flock[e.attacker] and u.winterFoe and not u.wcPractice and on[2]==1 then
+ elseif e.attacker and m.flock[e.attacker] and u and u.winterFoe and not u.wcPractice and on[2]==1 then
   local v=e.attacker m.flock[v]=m.flock[v]+1
   X.log("VETERAN",h,v,m.flock[v])
  end
@@ -133,16 +186,23 @@ function M.hurt(m,e,h,on)
   return
  end
  if m.bless and not X.live(m.bless) then clearBless(m) return end
- if X.live(m.bless) and e.unit.winterFoe and (e.attacker==h or (m.flock and m.flock[e.attacker])) then
-  heal(m,m.bless,e.damage*C.link,h:FindAbilityByName("chen_divine_favor"))
+ if X.live(m.bless) and e.unit and e.unit.winterFoe and (e.attacker==h or (m.flock and m.flock[e.attacker])) then
+  local linkPct=C.link+sfStat(h,"chen_10")/100
+  heal(m,m.bless,e.damage*linkPct,h:FindAbilityByName("chen_divine_favor"))
  end
 end
 function M.cast(m,e,h,on)
- local a=e.ability
- if e.unit==h and a:GetAbilityName()=="chen_hand_of_god" and on[4]==1 then
-  R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
-   heal(m,v,a:GetSpecialValueFor("heal_amount"),a,true)
-  end)
+ local a=e and e.ability
+ if not a or e.unit~=h then return end
+ if a:GetAbilityName()=="chen_hand_of_god" then
+  adjustNativeCooldown(h,a,"chen_13")
+  local bonusHeal=sfStat(h,"chen_11")
+  if on[4]==1 or bonusHeal>0 then
+   R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
+    if on[4]==1 then heal(m,v,a:GetSpecialValueFor("heal_amount"),a,true) end
+    if bonusHeal>0 then heal(m,v,bonusHeal,a) end
+   end)
+  end
  end
 end
 function M.tick(m,e,h,on)
@@ -239,6 +299,7 @@ function M.cleanup(m)
  end
  m.favorUnits=nil
  for u in pairs(m.flock or {}) do X.remove(u) end
+ m.flock=nil
 end
 function M.status(m) return "Паства  "..count(m).."  •  Дальность +"..m.h:GetModifierStackCount("modifier_wc_flock",m.h) end
 end
