@@ -4,7 +4,7 @@
 --      alive on non-boss stack 3, raises snowball.vmdl tangent to ground on stacks 1 & 2, boss shatter deals bonus
 --      damage without applying modifier_wc_bite_ice or leaving wcSnowParts, full cleanup on expire / death / Gift 1 OFF / D.cleanup,
 --      and practice dummy parity (u.wcPractice).
---   2. Gift 2 (Gust -> П-Wall): crystal_maiden_ice.vmdl Z=38(+/-6) & scale ~1.35, tusk_ice_shards_crystal + ground_burst
+--   2. Gift 2 (Gust -> П-Wall): crystal_maiden_ice.vmdl Z=38(+/-6) & scale ~1.48, tusk_ice_shards_crystal + ground_burst
 --      (NO tusk_ice_shards_base), drow_ranger_4 scales wallDistance + length, repeat cast over active own wall creates
 --      0 gaps, Disable/SetEnabled(false,true) strictly BEFORE UTIL_Remove on expiry & D.cleanup, Hero_Tusk.IceShards(.Cast).
 --   3. Gift 3 (Sliding Multishot): KV DIRECTIONAL + AbilityChannelAnimation, NO wc_heavy/startSlideMultishot,
@@ -178,7 +178,7 @@ local function runSuite()
   linkedMods[name] = { file = file, motion = motion }
   local modPath = file:gsub("/", ".")
   package.loaded[modPath] = nil
-  if modPath:find("modifier_wc_drow_slide", 1, true) then
+  if modPath:find("modifier_wc_drow_slide", 1, true) or modPath:find("modifier_wc_drow_hypothermia", 1, true) then
    require(modPath)
   end
  end
@@ -675,6 +675,10 @@ local function runSuite()
   assert(math.abs(spawnedUnits[1].pos.x - expectedDist) < 1e-2, "drow_ranger_4 must scale wallDistance (+150)")
   assert(spawnedUnits[1].pos.z >= C.iceWallZ - C.iceWallZJitter - 0.1 and spawnedUnits[1].pos.z <= C.iceWallZ + C.iceWallZJitter + 0.1,
    "Wall segments must sit at groundZ + 38 (+/-6)")
+  assert(C.iceWallScale == 1.48 and C.iceWallScaleJitter == 0.08,
+   "iceWallScale must be 1.48 (+/-0.08) to close visual gap at 60u spacing")
+  assert(spawnedUnits[1].scale >= C.iceWallScale - C.iceWallScaleJitter - 1e-4 and spawnedUnits[1].scale <= C.iceWallScale + C.iceWallScaleJitter + 1e-4,
+   "Wall crystal scale must match configured range")
   local sawBaseFx, sawCrystalFx, sawBurstFx, sawWallSound = false, 0, false, false
   for _, c in ipairs(particles.created) do
    if c.path:find("tusk_ice_shards_base", 1, true) then sawBaseFx = true end
@@ -799,8 +803,21 @@ local function runSuite()
   assert(deathBursts == 1, "Hypothermia OnDeath must burst exactly once on kill, got " .. tostring(deathBursts))
 
   -- Clean teardown via Gift 3 OFF does NOT wipe Gift 4 marks (stopSlide only)
+  local stopSoundOnCalls, unitStopSoundCalls = 0, 0
+  local savedStopSoundOn = _G.StopSoundOn
+  local savedUnitStopSound = drow.StopSound
+  _G.StopSoundOn = function(snd, unit)
+   if snd == "Hero_DrowRanger.Multishot.Channel" and unit == drow then stopSoundOnCalls = stopSoundOnCalls + 1 end
+  end
+  drow.StopSound = function(self, snd)
+   if snd == "Hero_DrowRanger.Multishot.Channel" and self == drow then unitStopSoundCalls = unitStopSoundCalls + 1 end
+  end
   m.on[3] = 0
   Second.sync(m)
+  _G.StopSoundOn = savedStopSoundOn
+  drow.StopSound = savedUnitStopSound
+  assert(stopSoundOnCalls == 1 and unitStopSoundCalls == 1,
+   "stopSlideSession must call both StopSoundOn and h:StopSound for Multishot channel sound")
   assert(drow.wcDrowSlideSession == nil and drow.wcDrowAim == nil and drow._hmc == nil)
   assert(m.marks[front] ~= nil, "Disabling Gift 3 must NOT destroy unrelated Gift 4 marks")
   D.cleanup(m, "cleanup")
@@ -866,7 +883,90 @@ local function runSuite()
   D.markTarget(gm, foe, 6.0)
   assert(gm:GetModifierTotalDamageOutgoing_Percentage({ target = foe, record = 106, damage_category = DOTA_DAMAGE_CATEGORY_ATTACK }) == 0,
    "Unrecorded attack with e.record must return 0%")
+
+  -- In-flight auto-attack landing during Multishot (channeling, wcDrowSlideSession, or modifier_drow_ranger_multishot)
+  -- MUST return 0% AND preserve the 500% mark instead of burning it!
+  for _, case in ipairs({
+   { label = "IsChanneling", apply = function() drow._channeling = true end, clear = function() drow._channeling = false end },
+   { label = "wcDrowSlideSession", apply = function() drow.wcDrowSlideSession = {} end, clear = function() drow.wcDrowSlideSession = nil end },
+   { label = "modifier_drow_ranger_multishot", apply = function() drow._mods.modifier_drow_ranger_multishot = { _null = false } end, clear = function() drow._mods.modifier_drow_ranger_multishot = nil end },
+  }) do
+   D.markTarget(gm, foe, 6.0)
+   gm:OnAttack({ attacker = drow, target = foe, record = 200 })
+   case.apply()
+   sounds = {}
+   gm:OnAttackLanded({ attacker = drow, target = foe, record = 200 })
+   local dmgBonus = gm:GetModifierTotalDamageOutgoing_Percentage({ target = foe, record = 200, damage_category = DOTA_DAMAGE_CATEGORY_ATTACK })
+   assert(dmgBonus == 0 and gm.marks[foe] ~= nil,
+    "In-flight auto-attack landing during " .. case.label .. " must return 0% and preserve Marksmanship mark")
+   assert(#sounds == 0, "Suppressed landing during " .. case.label .. " must NOT play Marksmanship sound")
+   case.clear()
+   gm.shots[200] = nil
+  end
   sfValues = {}
+ end
+
+ -- =========================================================================
+ -- 4b. Client-VM Isolation & CustomTransmitterData for modifier_wc_drow_hypothermia.lua
+ -- =========================================================================
+ do
+  local savedMods = {}
+  local savedLM = _G.LinkLuaModifier
+  local lmReg = {}
+  _G.LinkLuaModifier = function(name, file, motion) lmReg[name] = { file = file, motion = motion } end
+  package.loaded["winter.link_modifiers"] = nil
+  require("winter.link_modifiers").registerAll()
+  _G.LinkLuaModifier = savedLM
+  assert(lmReg.modifier_wc_drow_hypothermia and lmReg.modifier_wc_drow_hypothermia.file == "winter/modifier_wc_drow_hypothermia" and lmReg.modifier_wc_drow_hypothermia.motion == 0,
+   "link_modifiers.lua must register modifier_wc_drow_hypothermia to winter/modifier_wc_drow_hypothermia (motionNone)")
+  assert(lmReg.modifier_wc_drow_hypothermia_slow and lmReg.modifier_wc_drow_hypothermia_slow.file == "winter/modifier_wc_drow_hypothermia" and lmReg.modifier_wc_drow_hypothermia_slow.motion == 0,
+   "link_modifiers.lua must register modifier_wc_drow_hypothermia_slow to winter/modifier_wc_drow_hypothermia (motionNone)")
+
+  local savedSecLM = {}
+  _G.LinkLuaModifier = function(name, file, motion) savedSecLM[name] = { file = file, motion = motion } end
+  Second.init({ SetExecuteOrderFilter = function() end })
+  _G.LinkLuaModifier = savedLM
+  assert(savedSecLM.modifier_wc_drow_hypothermia == nil and savedSecLM.modifier_wc_drow_hypothermia_slow == nil,
+   "second.lua must NOT link hypothermia modifiers to wc_second")
+
+  -- Resolve file path via package.searchpath (or package.path fallback) and load under IsServer()=false, require=error
+  local modPath = nil
+  for pat in package.path:gmatch("[^;]+") do
+   local cand = pat:gsub("%?", "winter/modifier_wc_drow_hypothermia")
+   local f = io.open(cand, "rb")
+   if f then f:close(); modPath = cand; break end
+  end
+  assert(modPath ~= nil, "Could not locate winter/modifier_wc_drow_hypothermia.lua")
+  local chunk, cerr = loadfile(modPath)
+  assert(chunk ~= nil, "loadfile failed for modifier_wc_drow_hypothermia.lua: " .. tostring(cerr))
+  local clientEnv = {
+   IsServer = function() return false end,
+   IsClient = function() return true end,
+   require = function(name) error("forbidden require in Client VM: " .. tostring(name)) end,
+   class = _G.class,
+   tonumber = tonumber,
+   MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE = MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,
+   MODIFIER_PROPERTY_HP_REGEN_AMPLIFY_PERCENTAGE = MODIFIER_PROPERTY_HP_REGEN_AMPLIFY_PERCENTAGE,
+   MODIFIER_EVENT_ON_DEATH = MODIFIER_EVENT_ON_DEATH,
+  }
+  setfenv(chunk, clientEnv)
+  chunk()
+  assert(type(clientEnv.modifier_wc_drow_hypothermia) == "table" and type(clientEnv.modifier_wc_drow_hypothermia_slow) == "table",
+   "Client VM load must define both hypothermia modifier classes with zero require()")
+  local cHypo = setmetatable({ GetStackCount = function() return 3 end }, { __index = clientEnv.modifier_wc_drow_hypothermia })
+  cHypo:OnCreated({ regen_pct = 99 })
+  assert(cHypo.regenPct == 13, "Client OnCreated must initialize default regenPct=13 without reading server kv")
+  cHypo:HandleCustomTransmitterData({ regenPct = 17 })
+  assert(cHypo:AddCustomTransmitterData().regenPct == 17 and cHypo:GetModifierHPRegenAmplify_Percentage() == -51,
+   "modifier_wc_drow_hypothermia CustomTransmitterData round-trip failed")
+  cHypo:OnDeath({}) -- must be strict no-op on Client VM (zero require)
+  local cSlow = setmetatable({}, { __index = clientEnv.modifier_wc_drow_hypothermia_slow })
+  cSlow:OnCreated({ slow_pct = 99 })
+  assert(cSlow.slowPct == 40, "Client OnCreated must initialize default slowPct=40 without reading server kv")
+  cSlow:HandleCustomTransmitterData({ slowPct = 55 })
+  assert(cSlow:AddCustomTransmitterData().slowPct == 55 and cSlow:GetModifierMoveSpeedBonus_Percentage() == -55,
+   "modifier_wc_drow_hypothermia_slow CustomTransmitterData round-trip failed")
+  local _ = savedMods
  end
 
  -- =========================================================================

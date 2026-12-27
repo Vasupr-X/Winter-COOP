@@ -168,7 +168,7 @@ local function recordHeroProfilerOrder(e)
  end)
 end
 function Y.init(mode)
- for _,name in ipairs({"gust_ice","inside","rage","pounce_rush","orbit","satellite","arrows","bite_ice","drow_hypothermia","drow_hypothermia_slow"}) do
+ for _,name in ipairs({"gust_ice","inside","rage","pounce_rush","orbit","satellite","arrows","bite_ice"}) do
   LinkLuaModifier("modifier_wc_"..name,"wc_second",LUA_MODIFIER_MOTION_NONE)
  end
  mode:SetExecuteOrderFilter(function(_,e)

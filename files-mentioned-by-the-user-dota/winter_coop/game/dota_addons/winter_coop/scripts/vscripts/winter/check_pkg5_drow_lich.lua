@@ -849,7 +849,7 @@ local function runSuite()
   for _, mdl in ipairs(createdUnits) do
    assert(mdl.name == "npc_wc_gust_ice")
    scales[string.format("%.2f", mdl.scale)] = true
-   assert(mdl.scale >= 1.20 and mdl.scale <= 1.50, "Unexpected shard scale " .. tostring(mdl.scale))
+   assert(mdl.scale >= 1.40 - 1e-4 and mdl.scale <= 1.56 + 1e-4, "Unexpected shard scale " .. tostring(mdl.scale))
    if math.abs(mdl.angles.p) > 0.1 then sawNonZeroPitch = true end
    if math.abs(mdl.angles.y % 90) > 0.1 and math.abs(90 - (mdl.angles.y % 90)) > 0.1 then sawYawJitter = true end
   end

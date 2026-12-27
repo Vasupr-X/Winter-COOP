@@ -1,8 +1,8 @@
 local Driver=require("winter.bosses.cast_driver")
 -- R6 §2.4.3 + R7 Multi-Spirit & Hammer Floor Rework Boss: Elder Titan
 -- Persistent collapsible Hammer func_brush arena tiles (chasms costing 1 heart),
--- ~6 independent Astral Spirits with Echo Stomp + return damage accumulation,
--- Restorative Echo Stomp at >50% floor loss, and 3 Earth Splitter patterns
+-- 8 independent Astral Spirits with Echo Stomp + return damage accumulation,
+-- Restorative Echo Stomp at >=50% (32/64 on inner_3840) floor loss, and 3 Earth Splitter patterns
 -- (single_line, cross_split, radial_fissure).
 local Registry = require("winter.encounters.registry")
 local ArenaCfg = require("winter.arena_cfg")

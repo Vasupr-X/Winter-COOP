@@ -502,7 +502,7 @@ function H.init()
  -- 3. Distinct identity dressing for North Dais, West Market, East Frostivus Sanctuary & Start Hall
  spawnSideRoomDressing(layout)
 
- -- 4. Asymmetric curved stone constructions, pine clusters & ruins on flat Z=0 outer wings (inner_5280 only)
+ -- 4. Asymmetric curved stone constructions, pine clusters & ruins on flat Z=0 outer wings (inner_3840 / inner_5280)
  spawnOuterRingDressing(layout)
 
  -- 5. Start Hall 4 pressure pads & gates

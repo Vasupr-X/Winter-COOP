@@ -29,7 +29,7 @@ local function isOrbitRepeatFree(h,ab)
   local okC,c=pcall(ab.GetCaster,ab)
   if okC then caster=c end
  end
- return X.valid(caster) and caster.HasModifier and caster:HasModifier("modifier_wc_orbit") and true or false
+ return X.valid(caster) and caster.HasModifier and caster:HasModifier("modifier_wc_orbit") and not (caster.wcOrbit and caster.wcOrbit.initialChargePending) and true or false
 end
 local function getCurrentVitalMana(h,mod)
  if not mod and X.valid(h) and h.FindModifierByName then
@@ -203,7 +203,7 @@ function I.getBaseManaCost(ab)
  local lvl=math.max(1,tonumber(rawLvl) or 1)
  if name=="wc_orbit" and ab.GetCaster then
   local okC,caster=pcall(ab.GetCaster,ab)
-  if okC and X.valid(caster) and caster.HasModifier and caster:HasModifier("modifier_wc_orbit") then
+  if okC and X.valid(caster) and caster.HasModifier and caster:HasModifier("modifier_wc_orbit") and not (caster.wcOrbit and caster.wcOrbit.initialChargePending) then
    return 0
   end
  end
@@ -361,9 +361,16 @@ function I.cast(m,e,h,on)
   local curMana=(h.GetMana and tonumber(h:GetMana())) or 0
   local actualManaSpent=mod and math.max(0,(mod._syncedMana or curMana)-curMana) or 0
   local nowT=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+  local hadPendingOrbit=(name=="wc_orbit" and h.wcOrbit and h.wcOrbit.initialChargePending) and true or false
+  local function clearOrbitChargePending()
+   if name=="wc_orbit" and h.wcOrbit and h.wcOrbit.initialChargePending then
+    h.wcOrbit.initialChargePending=false
+   end
+  end
   -- If OnSpellStart already rejected this cast (reverse callback order), skip charging/consuming Second Wind.
   if e.ability._wcRejectedAt and math.abs(nowT-e.ability._wcRejectedAt)<=0.1 then
    e.ability._wcRejectedAt=nil
+   clearOrbitChargePending()
    if mod and actualManaSpent>0 and mod.RestoreEngineManaOnly then
     mod:RestoreEngineManaOnly(actualManaSpent)
    end
@@ -382,10 +389,12 @@ function I.cast(m,e,h,on)
      consumed=okS and resS==true
     end
     if consumed then
+     clearOrbitChargePending()
+     if name=="wc_orbit" and not hadPendingOrbit then e.ability._wcLastChargedAt=nowT end
      if mod then
       if actualManaSpent>0 and mod.RestoreEngineManaOnly then mod:RestoreEngineManaOnly(actualManaSpent) end
       if mod.SetSecondWindFree then mod:SetSecondWindFree(false) end
-      mod._lastCast={ ability=e.ability, name=name, spent=0, swConsumed=true, swPrevNextFree=prevNextFree, pid=pid, at=nowT }
+      mod._lastCast={ ability=e.ability, name=name, spent=0, swConsumed=true, swPrevNextFree=prevNextFree, pid=pid, at=nowT, wcOrbitStarted=hadPendingOrbit or nil }
       if mod.SyncVitalMana then mod:SyncVitalMana({skipHpDrop=true}) end
      end
      syncHudNow(pid)
@@ -401,6 +410,7 @@ function I.cast(m,e,h,on)
     cost=getSpellVitalCost(h,e.ability,{mod=mod,curVital=beforeVital})
    end
    if beforeVital<cost then
+    clearOrbitChargePending()
     if actualManaSpent>0 and mod.RestoreEngineManaOnly then mod:RestoreEngineManaOnly(actualManaSpent) end
     if e.ability.EndCooldown then e.ability:EndCooldown() end
     emitVitalManaError(h,pid,cost)
@@ -414,7 +424,9 @@ function I.cast(m,e,h,on)
    local desiredMana=math.max(0,math.min(maxMana,nextVital+(mod._soulRingTempMana or 0)))
    mod._vital=nextVital
    mod._syncedMana=desiredMana
-   mod._lastCast={ ability=e.ability, name=name, spent=netDeducted, swConsumed=false, pid=pid, at=nowT }
+   mod._lastCast={ ability=e.ability, name=name, spent=netDeducted, swConsumed=false, pid=pid, at=nowT, wcOrbitStarted=hadPendingOrbit or nil }
+   clearOrbitChargePending()
+   if name=="wc_orbit" and not hadPendingOrbit then e.ability._wcLastChargedAt=nowT end
    local targetHp=math.max(1,math.floor(nextVital+0.5))
    mod._syncedHp=targetHp
    local prevSync=mod._syncing
@@ -433,11 +445,14 @@ function I.cast(m,e,h,on)
   local beforeHp=tonumber(h:GetHealth())
   if not isFiniteNum(beforeHp) then beforeHp=0 end
   if beforeHp<cost then
+   clearOrbitChargePending()
    if e.ability.EndCooldown then e.ability:EndCooldown() end
    emitVitalManaError(h,pid,cost)
    syncHudNow(pid)
    return false
   end
+  clearOrbitChargePending()
+  if name=="wc_orbit" and not hadPendingOrbit then e.ability._wcLastChargedAt=nowT end
   local nextHp=math.max(1,math.floor(beforeHp-cost))
   h:SetHealth(nextHp)
   if nextHp~=beforeHp then

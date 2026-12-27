@@ -50,7 +50,7 @@
     reviewed sources and whitelisted derived-artifact provenance (requires -RequireVerified
     and -ReviewFile).
 .PARAMETER ExpectedProfile
-    Guard 2: Optional expected arena geometry profile (inner_5280, enlarged_9000, or current_6000).
+    Guard 2: Optional expected arena geometry profile (inner_3840, inner_5280, enlarged_9000, or current_6000).
     When non-empty with -BuildManifest, requires manifest.geometry_profile to match strictly.
 .PARAMETER AllowSyntheticManifestForTest
     Unit-test-only opt-in allowing build manifests whose tool_versions entries have

@@ -134,9 +134,9 @@ end
 local function setEntityNoDraw(e,hidden)
  if not e or (e.IsNull and e:IsNull()) then return end
  if hidden then
-  if e.AddEffects then e:AddEffects(EF_NODRAW) end
+  if e.AddEffects then pcall(e.AddEffects,e,EF_NODRAW) end
  else
-  if e.RemoveEffects then e:RemoveEffects(EF_NODRAW) end
+  if e.RemoveEffects then pcall(e.RemoveEffects,e,EF_NODRAW) end
  end
 end
 local loggedWearable={}

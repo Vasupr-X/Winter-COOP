@@ -1319,7 +1319,6 @@ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
 
    -- Verify gifts.lua G.hudData reports current-based spellCost=217, ultCost=361, and per-ability costs (both primary and fallback paths)
    local savedGMod = package.loaded["winter.gifts"]
-   local savedCompMod = package.loaded["winter.companions"]
    local savedThirdMod = package.loaded["winter.third"]
    local savedSecondMod = package.loaded["winter.second"]
    local savedPackMod = package.loaded["winter.pack"]
@@ -1334,12 +1333,12 @@ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
    orb._level = 1; orb._manaCost = 180; cf._manaCost = 180; nova._manaCost = 100
    hl._abilityList = { nova, cf, orb }
    package.loaded["winter.mode_cfg"] = { cfg = function() return { allowToggleAnytime = true } end, maxGifts = function() return 4 end }
-   package.loaded["winter.roster"] = { game = { phase = "lobby" }, modules = { lich = {} }, call = function() return "" end }
+   local rosterStub = { game = { phase = "lobby" }, modules = { lich = {} }, call = function() return "" end }
+   package.loaded["winter.roster"] = rosterStub
    package.loaded["winter.third"] = { B = { discount = function() return 0 end }, status = function() return "" end }
    package.loaded["winter.second"] = { status = function() return "" end }
    package.loaded["winter.pack"] = { sync = function() end }
    package.loaded["winter.boss_immunity"] = {}
-   package.loaded["winter.companions"] = { computeAbilityCosts = nil }
    package.loaded["winter.gifts"] = nil
    local GTest = require("winter.gifts")
    GTest.mods = { [0] = { kind = "lich", h = hl, on = { 1, 1, 1, 1 }, limit = 4 } }
@@ -1359,8 +1358,8 @@ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
    for _, a in ipairs(hdOrb.hero.vitalMana.abilities) do if a.name == "wc_orbit" then orbCostActive = a.cost end end
    assert(orbCostActive == 0, "G.hudData fallback active-orbit wc_orbit cost must be 0 (got " .. tostring(orbCostActive) .. ")")
    hl:RemoveModifierByName("modifier_wc_orbit")
-   -- Primary path through companions.computeAbilityCosts
-   package.loaded["winter.companions"] = { computeAbilityCosts = I.computeAbilityCosts }
+   -- Primary production lookup path through R.modules.lich.computeAbilityCosts
+   rosterStub.modules.lich.computeAbilityCosts = I.computeAbilityCosts
    local hdPri = GTest.hudData(0)
    local byNamePri = {}
    for _, a in ipairs(hdPri.hero.vitalMana.abilities) do byNamePri[a.name] = a end
@@ -1370,13 +1369,53 @@ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
    hl._abilityList = savedAbilityList
    orb._level = savedOrbLevel; orb._manaCost = savedOrbMana; cf._manaCost = savedCfMana; nova._manaCost = savedNovaMana
    package.loaded["winter.gifts"] = savedGMod
-   package.loaded["winter.companions"] = savedCompMod
    package.loaded["winter.third"] = savedThirdMod
    package.loaded["winter.second"] = savedSecondMod
    package.loaded["winter.pack"] = savedPackMod
    package.loaded["winter.mode_cfg"] = savedModeMod
    package.loaded["winter.boss_immunity"] = savedBossMod
    package.loaded["winter.roster"] = savedRosterG
+   -- Reverse callback order regression: wc_orbit:OnSpellStart() BEFORE I.cast() MUST still charge 25% (1445 -> 361 -> 1084),
+   -- clear initialChargePending, and leave subsequent active-orbit repeat jumps at 0 cost!
+   hl._baseMaxMana = 2000; hl._maxMana = 2000; hl._mana = 1445; hl._hp = 1445
+   bmTmp._maxMana = 2000; bmTmp._vital = 1445; bmTmp._syncedHp = 1445; bmTmp._syncedMana = 1445; bmTmp._hpComp = 0; bmTmp._lastCast = nil
+   orb._wcLastChargedAt = nil
+   hl.wcOrbit = nil
+   orb._cursorTarget = orbitTarget
+   orb._level = 1; orb._manaCost = 180
+   orb:OnSpellStart()
+   assert(hl.wcOrbit and hl.wcOrbit.initialChargePending == true and hl:HasModifier("modifier_wc_orbit"),
+    "Reverse-order wc_orbit:OnSpellStart() must set initialChargePending=true before attaching modifier_wc_orbit")
+   assert(I.getBaseManaCost(orb) > 0, "Pending initial wc_orbit cast must report positive base mana cost")
+   local okPend, costPend = I.canAffordAbility(hl, orb, 0)
+   assert(okPend == true and costPend == 361, "Pending initial wc_orbit cast at 1445 must cost 361 (got " .. tostring(costPend) .. ")")
+   local revCastOk = I.cast(ml, { unit = hl, ability = orb }, hl, { 1, 1, 1, 1 })
+   assert(revCastOk == true, "Reverse-order I.cast(wc_orbit) must succeed and charge Vital Mana")
+   assert(math.abs(bmTmp._vital - 1084) < 0.01 and hl:GetHealth() == 1084,
+    "Reverse-order wc_orbit initial cast must deduct 361 (1445 -> 1084), got vital=" .. tostring(bmTmp._vital) .. ", hp=" .. tostring(hl:GetHealth()))
+   assert(hl.wcOrbit and hl.wcOrbit.initialChargePending == false, "I.cast must clear initialChargePending after charging")
+   assert(I.getBaseManaCost(orb) == 0, "Active-orbit repeat jump after initialChargePending cleared must have 0 base mana cost")
+   local okRep, costRep = I.canAffordAbility(hl, orb, 0)
+   assert(okRep == true and costRep == 0, "Active-orbit repeat jump must cost 0 (got " .. tostring(costRep) .. ")")
+   I.cast(ml, { unit = hl, ability = orb }, hl, { 1, 1, 1, 1 })
+   assert(math.abs(bmTmp._vital - 1084) < 0.01 and hl:GetHealth() == 1084,
+    "Active-orbit repeat jump must spend 0 Vital Mana")
+   secondLich.finish(hl)
+   stepTimers(now + 0.1)
+   -- Normal callback order regression: I.cast() BEFORE wc_orbit:OnSpellStart() charges once, sets initialChargePending=false, repeat costs 0
+   hl._mana = 1445; hl._hp = 1445
+   bmTmp._vital = 1445; bmTmp._syncedHp = 1445; bmTmp._syncedMana = 1445; bmTmp._lastCast = nil
+   orb._wcLastChargedAt = nil
+   local normCastOk = I.cast(ml, { unit = hl, ability = orb }, hl, { 1, 1, 1, 1 })
+   assert(normCastOk == true and math.abs(bmTmp._vital - 1084) < 0.01 and hl:GetHealth() == 1084)
+   orb:OnSpellStart()
+   assert(hl.wcOrbit and hl.wcOrbit.initialChargePending == false,
+    "Normal-order wc_orbit:OnSpellStart() must see already-charged cast and keep initialChargePending=false")
+   assert(I.getBaseManaCost(orb) == 0, "Active-orbit repeat jump in normal order must cost 0")
+   I.cast(ml, { unit = hl, ability = orb }, hl, { 1, 1, 1, 1 })
+   assert(math.abs(bmTmp._vital - 1084) < 0.01 and hl:GetHealth() == 1084)
+   secondLich.finish(hl)
+   stepTimers(now + 0.1)
    hl._baseMaxMana = 1000; hl._maxMana = 1000; hl._mana = 1000
    bmTmp._maxMana = 1000; bmTmp._vital = 1000; bmTmp._syncedHp = 1000; bmTmp._syncedMana = 1000; bmTmp._hpComp = 0
   end

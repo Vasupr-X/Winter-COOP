@@ -456,7 +456,7 @@ function M.init(TT)
     run=function(ctx)
      local m,err=getHeroMod(ctx,"drow_ranger")
      if not m then return false,err end
-     m.on[3]=1 ctx.gifts.sync(ctx.playerId,m)
+     m.on[3]=1
      local h=ctx.hero
      local ms=h:FindAbilityByName("drow_ranger_multishot")
      if ms and ms:GetLevel()<1 then ms:SetLevel(1) end

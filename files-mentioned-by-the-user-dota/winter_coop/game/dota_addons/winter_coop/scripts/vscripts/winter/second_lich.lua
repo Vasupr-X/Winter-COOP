@@ -30,7 +30,7 @@ local function checkVitalManaAfford(h,ab)
  end
  local okC,ccfg=pcall(require,"winter.complex_cfg")
  local abName=(X.valid(ab) and ab.GetAbilityName and ab:GetAbilityName()) or ""
- if abName=="wc_orbit" and h:HasModifier("modifier_wc_orbit") then return true,0 end
+ if abName=="wc_orbit" and h:HasModifier("modifier_wc_orbit") and not (h.wcOrbit and h.wcOrbit.initialChargePending) then return true,0 end
  local isUlt=(abName=="lich_chain_frost" or abName=="wc_orbit")
  if not isUlt and X.valid(ab) and ab.GetAbilityType then
   local ultType=rawget(_G,"ABILITY_TYPE_ULTIMATE") or 1
@@ -451,6 +451,17 @@ function wc_orbit:OnSpellStart()
  local o=h:FindAbilityByName("lich_chain_frost")
  local initCenter=u:GetAbsOrigin()
  local launchLoc=h:GetAbsOrigin()+Vector(0,0,110)
+ local nowT=X.now()
+ local blue=h.FindModifierByName and h:FindModifierByName("modifier_wc_blue") or nil
+ local rec=blue and blue._lastCast or nil
+ local alreadyCharged=false
+ if rec and rec.ability==self and not rec.wcOrbitStarted and math.abs(nowT-(rec.at or -999))<=0.25 then
+  rec.wcOrbitStarted=true
+  alreadyCharged=true
+ elseif self._wcLastChargedAt and math.abs(nowT-self._wcLastChargedAt)<=0.25 then
+  alreadyCharged=true
+ end
+ self._wcLastChargedAt=nil
  local s={
   target=u,
   left=o:GetSpecialValueFor("jumps"),
@@ -460,6 +471,7 @@ function wc_orbit:OnSpellStart()
   rotation=C.rotation,
   lastCenter=initCenter,
   launchLoc=launchLoc,
+  initialChargePending=not alreadyCharged,
  }
  h.wcOrbit=s
  local ok,msg=pcall(panel,h,s)

@@ -242,6 +242,9 @@ function M:OnAttackLanded(e)
   local isDirect=shot and not e.inflictor and not shot.fromMultishot
   if isDirect and self:has(D,4) and skill(h,"drow_ranger_marksmanship")
    and not (h.PassivesDisabled and h:PassivesDisabled())
+   and not h.wcDrowSlideSession
+   and not (h.IsChanneling and h:IsChanneling())
+   and not (h.HasModifier and h:HasModifier("modifier_drow_ranger_multishot"))
    and not (u.IsAttackImmune and u:IsAttackImmune())
    and not (u.IsInvulnerable and u:IsInvulnerable()) then
    if shot.crit==nil then shot.crit=Y.drow.bonus(self,u) end
@@ -509,7 +512,7 @@ end
 function M:OnIntervalThink()
  local h,t=self.h,now()
  if self.kind=="lycan" then
-  require("winter.wardrobe").hide(h,h:HasModifier("modifier_lycan_shapeshift"))
+  if h and h.wcOutfit then require("winter.wardrobe").hide(h,h:HasModifier("modifier_lycan_shapeshift")) end
   Y.lycan.tick(self)
  elseif self.kind=="pudge" then Y.pudge.tick(self) end
  if self.kind=="rubick" then self.focusAt=self.focusAt or t end
@@ -781,7 +784,7 @@ G.SLOT_META={
   {title="Frost Blast",summary="Векторный снежный ком"},
   {title="Frost Shield",summary="Однократное спасение союзника"},
   {title="Chain Frost",summary="Шар-орбита после гибели цели"},
-  {title="Единая мана",summary="Единый синий ресурс HP/MP со стоимостью 15%"},
+  {title="Единая мана",summary="Единый синий ресурс жизненной маны (15% текущей за обычные, 25% за ультимейт)"},
  },
  sven={
   {title="Storm Hammer",summary="4 отскока без доп. маны"},
@@ -873,11 +876,7 @@ local function sanitizeAbilityCostEntry(entry,idx)
  return {slot=slot,name=name,label=label,cost=cost,isItem=isItem,free=free,ready=ready,affordable=affordable}
 end
 local function computeLichAbilityCosts(h,pid,hp,spellCost,ultCost)
- local okComp,comp=pcall(require,"winter.companions")
- local fn=(okComp and type(comp)=="table" and type(comp.computeAbilityCosts)=="function") and comp.computeAbilityCosts or nil
- if not fn and R.modules and R.modules.lich and type(R.modules.lich.computeAbilityCosts)=="function" then
-  fn=R.modules.lich.computeAbilityCosts
- end
+ local fn=(R.modules and R.modules.lich and type(R.modules.lich.computeAbilityCosts)=="function") and R.modules.lich.computeAbilityCosts or nil
  if fn then
   local okRes,raw=pcall(fn,h,pid)
   if okRes and type(raw)=="table" then

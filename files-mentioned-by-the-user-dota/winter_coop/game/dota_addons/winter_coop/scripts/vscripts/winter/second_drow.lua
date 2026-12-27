@@ -17,6 +17,8 @@ end
 
 if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_drow_slide","winter/modifier_wc_drow_slide",LUA_MODIFIER_MOTION_HORIZONTAL or 1)
+ LinkLuaModifier("modifier_wc_drow_hypothermia","winter/modifier_wc_drow_hypothermia",LUA_MODIFIER_MOTION_NONE or 0)
+ LinkLuaModifier("modifier_wc_drow_hypothermia_slow","winter/modifier_wc_drow_hypothermia",LUA_MODIFIER_MOTION_NONE or 0)
 end
 
 modifier_wc_gust_ice=class({})
@@ -437,36 +439,8 @@ end
 
 -- =========================================================================
 -- Scepter Hypothermia (Frost Arrows AoE burst on kill or max stacks)
+-- Modifier classes live in Client-VM-safe winter/modifier_wc_drow_hypothermia.lua.
 -- =========================================================================
-modifier_wc_drow_hypothermia_slow=class({})
-function modifier_wc_drow_hypothermia_slow:IsHidden() return false end
-function modifier_wc_drow_hypothermia_slow:IsDebuff() return true end
-function modifier_wc_drow_hypothermia_slow:IsPurgable() return true end
-function modifier_wc_drow_hypothermia_slow:GetTexture() return "drow_ranger_frost_arrows" end
-function modifier_wc_drow_hypothermia_slow:OnCreated(kv)
- if not IsServer() then return end
- self.slowPct=tonumber(kv and kv.slow_pct) or HYPO_CFG.burstSlowPct
- if self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
- if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
-end
-function modifier_wc_drow_hypothermia_slow:OnRefresh(kv)
- if not IsServer() then return end
- self.slowPct=tonumber(kv and kv.slow_pct) or self.slowPct or HYPO_CFG.burstSlowPct
- if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
-end
-function modifier_wc_drow_hypothermia_slow:AddCustomTransmitterData()
- return {slowPct=self.slowPct or HYPO_CFG.burstSlowPct}
-end
-function modifier_wc_drow_hypothermia_slow:HandleCustomTransmitterData(d)
- if d and d.slowPct~=nil then self.slowPct=tonumber(d.slowPct) or HYPO_CFG.burstSlowPct end
-end
-function modifier_wc_drow_hypothermia_slow:DeclareFunctions()
- return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE}
-end
-function modifier_wc_drow_hypothermia_slow:GetModifierMoveSpeedBonus_Percentage()
- return -(self.slowPct or HYPO_CFG.burstSlowPct)
-end
-
 local function triggerHypothermiaBurst(h,frostAb,u,stacks,radius,dmgPerStack,slowPct,slowDur)
  if not X.valid(u) or stacks<=0 then return end
  local pos=u:GetAbsOrigin()
@@ -484,63 +458,7 @@ local function triggerHypothermiaBurst(h,frostAb,u,stacks,radius,dmgPerStack,slo
  end
  X.log("HYPOTHERMIA_BURST",h,u,stacks,totalDmg,radius)
 end
-
-modifier_wc_drow_hypothermia=class({})
-function modifier_wc_drow_hypothermia:IsHidden() return false end
-function modifier_wc_drow_hypothermia:IsDebuff() return true end
-function modifier_wc_drow_hypothermia:IsPurgable() return true end
-function modifier_wc_drow_hypothermia:GetTexture() return "drow_ranger_frost_arrows" end
-function modifier_wc_drow_hypothermia:OnCreated(kv)
- if not IsServer() then return end
- self.regenPct=tonumber(kv and kv.regen_pct) or HYPO_CFG.regenReductionPct
- self.burstRadius=tonumber(kv and kv.burst_radius) or HYPO_CFG.burstRadius
- self.burstDmg=tonumber(kv and kv.burst_dmg) or HYPO_CFG.burstDmgPerStack
- self.burstSlowPct=tonumber(kv and kv.burst_slow_pct) or HYPO_CFG.burstSlowPct
- self.burstSlowDur=tonumber(kv and kv.burst_slow_dur) or HYPO_CFG.burstSlowDuration
- self._burstFired=false
- if self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
- if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
-end
-function modifier_wc_drow_hypothermia:OnRefresh(kv)
- if not IsServer() then return end
- self.regenPct=tonumber(kv and kv.regen_pct) or self.regenPct or HYPO_CFG.regenReductionPct
- self.burstRadius=tonumber(kv and kv.burst_radius) or self.burstRadius or HYPO_CFG.burstRadius
- self.burstDmg=tonumber(kv and kv.burst_dmg) or self.burstDmg or HYPO_CFG.burstDmgPerStack
- self.burstSlowPct=tonumber(kv and kv.burst_slow_pct) or self.burstSlowPct or HYPO_CFG.burstSlowPct
- self.burstSlowDur=tonumber(kv and kv.burst_slow_dur) or self.burstSlowDur or HYPO_CFG.burstSlowDuration
- if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
-end
-function modifier_wc_drow_hypothermia:AddCustomTransmitterData()
- return {regenPct=self.regenPct or HYPO_CFG.regenReductionPct}
-end
-function modifier_wc_drow_hypothermia:HandleCustomTransmitterData(d)
- if d and d.regenPct~=nil then self.regenPct=tonumber(d.regenPct) or HYPO_CFG.regenReductionPct end
-end
-function modifier_wc_drow_hypothermia:DeclareFunctions()
- return {MODIFIER_PROPERTY_HP_REGEN_AMPLIFY_PERCENTAGE,MODIFIER_EVENT_ON_DEATH}
-end
-function modifier_wc_drow_hypothermia:GetModifierHPRegenAmplify_Percentage()
- local stacks=self.GetStackCount and self:GetStackCount() or 0
- return -stacks*(self.regenPct or HYPO_CFG.regenReductionPct)
-end
-function modifier_wc_drow_hypothermia:OnDeath(e)
- if not IsServer() or self._burstFired then return end
- local p=self:GetParent()
- if not e or e.unit~=p then return end
- local stacks=self.GetStackCount and self:GetStackCount() or 0
- if stacks<=0 then return end
- self._burstFired=true
- triggerHypothermiaBurst(
-  self:GetCaster(),
-  self:GetAbility(),
-  p,
-  stacks,
-  self.burstRadius or HYPO_CFG.burstRadius,
-  self.burstDmg or HYPO_CFG.burstDmgPerStack,
-  self.burstSlowPct or HYPO_CFG.burstSlowPct,
-  self.burstSlowDur or HYPO_CFG.burstSlowDuration
- )
-end
+D.triggerHypothermiaBurst=triggerHypothermiaBurst
 
 local function applyHypothermia(h,frostAb,u)
  if not X.live(u) or not hasActiveScepter(h) or (u.IsMagicImmune and u:IsMagicImmune()) then return end
@@ -600,7 +518,9 @@ local function stopSlideSession(h,m,session,superseded,reason)
  if h and h.wcDrowAim and h.wcDrowAim.token==session.token then h.wcDrowAim=nil end
  if h and h.wcDrowSlideSession==session then h.wcDrowSlideSession=nil end
  if m and m.slideState==session then m.slideState=nil end
- if h and h.StopSound then h:StopSound(MS_SOUND_CHANNEL) end
+ local stopSoundOnFn=rawget(_G,"StopSoundOn")
+ if h and stopSoundOnFn then pcall(stopSoundOnFn,MS_SOUND_CHANNEL,h) end
+ if h and h.StopSound then pcall(h.StopSound,h,MS_SOUND_CHANNEL) end
  if h and h.FadeGesture then h:FadeGesture(ACT_DOTA_CHANNEL_ABILITY_3 or 1612) end
  local mod=session.motionMod
  session.motionMod=nil
@@ -967,6 +887,8 @@ function wc_drow_slide_multishot:OnProjectileHit_ExtraData(u,p,extra)
    end
    local m=h.FindModifierByName and h:FindModifierByName("modifier_winter_gifts") or nil
    if m then D.stack(m,u) end
+   -- Native drow_ranger_frost_arrows handles Scepter Hypothermia natively on regular auto-attacks;
+   -- wc_drow_slide_multishot uses applyHypothermia here for its custom linear projectiles.
    applyHypothermia(h,frostAb,u)
   end
  end
@@ -1065,7 +987,7 @@ function D.wall(m,a)
    X.timer(h,.12,function() probe("WALL_REOPEN",savedCells) end)
   end)
   -- R7 §17.3.9: П-shape solid ice wall using crystal_maiden_ice.vmdl (40.4 x 37.3 x 94.1u, origin-centered [-47..+47]).
-  -- GroundZ + 38 (+/-6u) embeds crystal roots cleanly into the snow with seamless 60u coverage at scale ~1.35.
+  -- GroundZ + 38 (+/-6u) embeds crystal roots cleanly into the snow with seamless 60u coverage at scale ~1.48.
   -- Uses verified tusk_ice_shards_ground_burst + tusk_ice_shards_crystal (NOT tusk_ice_shards_base with missing CP21).
   local pts={}
   local segs=math.max(5,C.segments)
@@ -1075,8 +997,8 @@ function D.wall(m,a)
   local leftNormal=Vector(-side.x,-side.y,0)
   local iceBaseZ=C.iceWallZ or 38
   local iceZJitter=C.iceWallZJitter or 6
-  local iceBaseScale=C.iceWallScale or 1.35
-  local iceScaleJitter=C.iceWallScaleJitter or 0.12
+  local iceBaseScale=C.iceWallScale or 1.48
+  local iceScaleJitter=C.iceWallScaleJitter or 0.08
   X.pop("shardBurst",center)
   for i=1,segs do
    pts[#pts+1]={pos=center+side*((i-(segs+1)/2)*C.spacing),normal=dir}

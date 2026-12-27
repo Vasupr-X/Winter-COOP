@@ -7,6 +7,7 @@
 --     under itself (registered in EM.objects) from which new Meepos jump out periodically until destroyed.
 local E=require("winter.encounters.common")
 local Registry=require("winter.encounters.registry")
+local ArenaCfg=require("winter.arena_cfg")
 
 local Meepo={
  cfg={
@@ -106,6 +107,11 @@ end
 function Meepo.onUnitDied(u)
  if not u then return end
  Meepo.runtime.megaState[u]=nil
+ local flings={}
+ for rec in pairs(Meepo.runtime.activeFlings) do
+  if rec.owner==u then flings[#flings+1]=rec end
+ end
+ for i=1,#flings do cleanupFling(flings[i],"owner_died") end
  local okW,wd=pcall(require,"winter.wardrobe")
  if okW and wd and wd.clear then pcall(wd.clear,u) end
  local holes={}
@@ -249,7 +255,7 @@ local function replaceMegaWithMeepo(mega,EM,origin,teamNum)
  local hp=mega.GetHealth and mega:GetHealth() or nil
  local maxHp=mega.GetMaxHealth and mega:GetMaxHealth() or nil
  local aggroTarget=mega.GetAttackTarget and mega:GetAttackTarget() or nil
- local replacement=CreateUnitByName("npc_winter_meepo",E.toVector(origin),true,nil,nil,teamNum)
+ local replacement=CreateUnitByName("npc_winter_meepo",E.toVector(origin),false,nil,nil,teamNum)
  if not E.isValid(replacement) then return nil end
  if replacement.GetTeamNumber and replacement.SetTeam and replacement:GetTeamNumber()~=teamNum then
   pcall(replacement.SetTeam,replacement,teamNum)
@@ -271,7 +277,25 @@ local function replaceMegaWithMeepo(mega,EM,origin,teamNum)
  replacement.wcGroupId=mega.wcGroupId
  replacement.wcTags=mega.wcTags
  replacement.wcAiPaused=mega.wcAiPaused
+ replacement.wcTestUnit=mega.wcTestUnit
+ replacement.wcTestKind=mega.wcTestKind
+ replacement.wcTestSide=mega.wcTestSide
  replacement.wcFromMega=true
+ local TT=GameRules and GameRules.WinterTestTools
+ if TT then
+  if type(TT.spawnedUnits)=="table" then
+   replaceInList(TT.spawnedUnits,mega,replacement,false)
+  end
+  if type(TT.selectedUnit)=="table" and mega.entindex and replacement.entindex then
+   local okOld,oldIdx=pcall(mega.entindex,mega)
+   local okNew,newIdx=pcall(replacement.entindex,replacement)
+   if okOld and okNew and oldIdx~=nil and newIdx~=nil then
+    for pid,selIdx in pairs(TT.selectedUnit) do
+     if selIdx==oldIdx then TT.selectedUnit[pid]=newIdx end
+    end
+   end
+  end
+ end
  if EM then
   if EM.arena then
    replaceInList(EM.arena.foes,mega,replacement,replacement.winterFoe==true)
@@ -297,6 +321,7 @@ local function replaceMegaWithMeepo(mega,EM,origin,teamNum)
  local okW,wd=pcall(require,"winter.wardrobe")
  if okW and wd and wd.clear then pcall(wd.clear,mega) end
  if UTIL_Remove then pcall(UTIL_Remove,mega) end
+ if FindClearSpaceForUnit then pcall(FindClearSpaceForUnit,replacement,E.toVector(origin),true) end
  return replacement
 end
 
@@ -320,9 +345,13 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
   local dir=E.flatDir(origin,landRaw)
   landRaw={x=origin.x+dir.x*C.megameepo.flingRange,y=origin.y+dir.y*C.megameepo.flingRange,z=origin.z}
  end
+ local EM=E.getEM()
+ local courtCenter=EM and EM.arena and EM.arena.center or nil
+ if ArenaCfg and ArenaCfg.clampPointToCourt then
+  landRaw=ArenaCfg.clampPointToCourt(courtCenter,landRaw)
+ end
  local landPos=E.groundPos(landRaw,nil)
 
- local EM=E.getEM()
  local teamNum=(E.isValid(mega) and mega.GetTeamNumber and mega:GetTeamNumber()) or DOTA_TEAM_BADGUYS
  local caster=mega
  if newStack<=1 then
@@ -373,7 +402,10 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
  local travelTime=math.max(0.1,C.megameepo.flingTravelTime)
  local arcHeight=C.megameepo.flingArcHeight or 260
  E.scheduleTimer(flingRec.timers,0.03,function()
-  if flingRec.cleaned then return nil end
+  if not E.isAlive(caster) or flingRec.cleaned then
+   if not flingRec.cleaned then cleanupFling(flingRec,"owner_died") end
+   return nil
+  end
   local f=math.min(1,(E.now()-startT)/travelTime)
   local arcZ=4*arcHeight*f*(1-f)
   local cur=E.toVector({

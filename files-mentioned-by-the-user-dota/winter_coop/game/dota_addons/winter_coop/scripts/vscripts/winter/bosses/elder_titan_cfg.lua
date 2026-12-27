@@ -47,7 +47,7 @@ return {
  echoStompRadius = 380, -- [П] spirit Echo Stomp radius
  echoStompDamage = 240, -- [П] spirit Echo Stomp magical damage
  echoStompSleep = 2.6, -- [П] spirit Echo Stomp sleep duration
- restorativeThreshold = 0.50, -- AUTHORITATIVE: strictly > 50% destroyed destructible tiles
+ restorativeThreshold = 0.50, -- AUTHORITATIVE: >= 50% destroyed destructible tiles (32/64 on inner_3840)
  restorativeStompWindup = 2.2, -- [П] Titan Restorative Echo Stomp windup
  restorativeStompRadius = 850, -- [П] current_6000 Titan Restorative Echo Stomp AoE radius (1200 on enlarged_9000)
  restorativeStompDamage = 320, -- [П] Titan Restorative Echo Stomp physical damage

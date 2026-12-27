@@ -332,6 +332,65 @@ function M.run()
    for _, c in ipairs(children) do
     assert(c._color and c._color[1] == 150 and c._color[2] == 195 and c._color[3] == 255, "setColor must tint native wearables")
    end
+
+   -- Wardrobe.hide survives AddEffects/RemoveEffects throwing errors (pcall guard)
+   local throwingChild = makeWearableChild("dota_item_wearable", "models/test/throw.vmdl", 9599)
+   throwingChild.AddEffects = function() error("engine AddEffects failure") end
+   throwingChild.RemoveEffects = function() error("engine RemoveEffects failure") end
+   local th = makeHeroMock("sven")
+   linkChildren(th, { throwingChild })
+   W.hide(th, true)
+   W.hide(th, false)
+  end
+
+  -- 2b. Lycan with native wearables + modifier_lycan_shapeshift must NOT have wearables hidden by EF_NODRAW
+  do
+   local snapG, snapL = {}, {}
+   for k, v in pairs(_G) do snapG[k] = v end
+   for k, v in pairs(package.loaded) do snapL[k] = v end
+   local okLy, errLy = pcall(function()
+    _G.class = function(base)
+     local c = {}
+     c.__index = c
+     if base then setmetatable(c, { __index = base }) end
+     return c
+    end
+    _G.IsServer = function() return true end
+    for i, name in ipairs({
+     "MODIFIER_PROPERTY_STATS_INTELLECT_BONUS", "MODIFIER_STATE_DISARMED", "MODIFIER_STATE_SILENCED",
+     "MODIFIER_EVENT_ON_SPENT_MANA", "MODIFIER_PROPERTY_ATTACK_POINT_CONSTANT", "MODIFIER_EVENT_ON_ATTACK",
+     "MODIFIER_EVENT_ON_ATTACK_FAIL", "MODIFIER_PROPERTY_PROJECTILE_NAME", "MODIFIER_PROPERTY_MIN_HEALTH",
+     "MODIFIER_EVENT_ON_TAKEDAMAGE", "MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE", "MODIFIER_PROPERTY_STATS_STRENGTH_BONUS",
+     "MODIFIER_EVENT_ON_ATTACK_LANDED", "MODIFIER_EVENT_ON_ATTACK_START", "MODIFIER_EVENT_ON_ABILITY_EXECUTED",
+     "MODIFIER_EVENT_ON_DEATH", "MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT", "MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE",
+    }) do rawset(_G, name, i) end
+    package.loaded["winter.mode_cfg"] = { cfg = function() return { allowToggleAnytime = true } end, defaultFlags = function() return { 1, 1, 1, 1 } end, maxGifts = function() return 4 end }
+    package.loaded["winter.roster"] = { call = function() return nil end, modules = {} }
+    package.loaded["winter.third"] = { B = { discount = function() return 0 end }, status = function() return nil end }
+    package.loaded["winter.second"] = { lycan = { tick = function() end }, status = function() return nil end }
+    package.loaded["winter.pack"] = { tick = function() end }
+    package.loaded["winter.boss_immunity"] = {}
+    package.loaded["winter.common_gifts"] = { playerState = {} }
+    package.loaded["winter.gifts"] = nil
+    require("winter.gifts")
+    local lycan, lyChildren = makeHeroMock("lycan")
+    lycan.HasModifier = function(_, modName) return modName == "modifier_lycan_shapeshift" end
+    assert(lycan.wcOutfit == nil)
+    local gm = setmetatable({
+     kind = "lycan", h = lycan, on = { 1, 1, 1, 1 },
+     has = modifier_winter_gifts.has,
+    }, { __index = modifier_winter_gifts })
+    gm:OnIntervalThink()
+    for _, c in ipairs(lyChildren) do
+     assert(c._effects == 0 and c._addEffectsCalls == 0,
+      "Lycan Shapeshift with native wearables (wcOutfit==nil) must NOT set EF_NODRAW on " .. c:GetClassname())
+    end
+   end)
+   for k in pairs(_G) do if snapG[k] == nil then _G[k] = nil end end
+   for k, v in pairs(snapG) do _G[k] = v end
+   for k in pairs(package.loaded) do if snapL[k] == nil then package.loaded[k] = nil end end
+   for k, v in pairs(snapL) do package.loaded[k] = v end
+   if not okLy then error(errLy, 0) end
   end
 
   -- 3. Mirror Copy & Duel hero spawn keep native wearables intact
@@ -374,13 +433,27 @@ function M.run()
    W.equipUnit = function(...) equipUnitCalls = equipUnitCalls + 1; return origEquipUnit(...) end
 
    local spawnCalls = {}
+   local opOrder = {}
    local failNextMeepo = false
    local createdMeepo = nil
    local heroTarget = makeHeroMock("sven", { team = 2, pos = makeVec(300, 0, 0) })
    local attackOrderedTarget = nil
+   local origRemove = _G.UTIL_Remove
+   local origFindClear = _G.FindClearSpaceForUnit
+   _G.UTIL_Remove = function(e)
+    if e and e.GetUnitName and e:GetUnitName() == "npc_winter_megameepo" then
+     opOrder[#opOrder + 1] = "UTIL_Remove:" .. tostring(e:entindex())
+    end
+    return origRemove(e)
+   end
+   _G.FindClearSpaceForUnit = function(u, p, b)
+    opOrder[#opOrder + 1] = "FindClearSpaceForUnit:" .. tostring(u and u.GetUnitName and u:GetUnitName())
+    return origFindClear(u, p, b)
+   end
 
-   _G.CreateUnitByName = function(name, pos, _, owner, _, team)
-    spawnCalls[#spawnCalls + 1] = { name = name, pos = pos, owner = owner, team = team }
+   _G.CreateUnitByName = function(name, pos, findClearSpace, owner, _, team)
+    spawnCalls[#spawnCalls + 1] = { name = name, pos = pos, findClearSpace = findClearSpace, owner = owner, team = team }
+    local myEntIdx = 4000 + #spawnCalls
     if name == "npc_winter_meepo" and failNextMeepo then return nil end
     local u = {
      _name = name, _pos = pos, _team = team, _fwd = nil, _hp = 520, _maxHp = 520,
@@ -410,7 +483,7 @@ function M.run()
      FindModifierByName = function(s, modName) return s._mods[modName] end,
      StartGesture = function() end,
      EmitSound = function() end,
-     entindex = function() return 4000 + #spawnCalls end,
+     entindex = function() return myEntIdx end,
     }
     if name == "npc_winter_meepo" and not createdMeepo then createdMeepo = u end
     return u
@@ -422,6 +495,7 @@ function M.run()
     _setModelCalls = 0, _setOrigModelCalls = 0,
     winterFoe = true, wc = "megameepo", captain = true, wcCategory = "captain",
     wcRole = "captain", wcGroupId = "grp_meepo_1", wcTags = { "test" }, wcAiPaused = true,
+    wcTestUnit = true, wcTestKind = "megameepo", wcTestSide = "enemy",
     _attackTarget = heroTarget,
     IsNull = function(s) return s._null end,
     IsAlive = function(s) return s._alive and not s._null end,
@@ -447,17 +521,29 @@ function M.run()
     entindex = function() return 3001 end,
    }
 
+   _G.GameRules.WinterTestTools = {
+    spawnedUnits = { mega },
+    selectedUnit = { [0] = 3001 },
+   }
    local invalidated = 0
    local spawnedUnitsAtLand = {}
+   local lastHazard = nil
+   local removedHazards = {}
    local fakeEM = {
-    arena = { foes = { mega }, units = { mega } },
+    arena = { foes = { mega }, units = { mega }, center = makeVec(0, 0, 0) },
     tempEntities = { { ent = mega, tag = "megameepo" } },
     world = { invalidate = function() invalidated = invalidated + 1 end },
     objects = {},
-    registerHazard = function() return { id = "hz_1" } end,
-    removeHazard = function() end,
+    registerHazard = function(_, h) lastHazard = h; return { id = "hz_1" } end,
+    removeHazard = function(_, id) removedHazards[#removedHazards + 1] = id end,
     trackEntity = function(s, ent, tag) s.tempEntities[#s.tempEntities + 1] = { ent = ent, tag = tag } end,
     spawnUnit = function(_, kind, pos, opts) spawnedUnitsAtLand[#spawnedUnitsAtLand + 1] = { kind = kind, pos = pos, opts = opts } end,
+   }
+   package.loaded["winter.arena_cfg"] = {
+    courtLimit = function() return 1720 end,
+    clampPointToCourt = function(_, p)
+     return makeVec(math.max(-1720, math.min(1720, p.x)), math.max(-1720, math.min(1720, p.y)), p.z or 0)
+    end,
    }
    local activeTimers = {}
    package.loaded["winter.encounters.registry"] = { register = function() end }
@@ -499,11 +585,18 @@ function M.run()
    assert(equipUnitCalls == 0, "MegaMeepo stage-1 must call Wardrobe.equipUnit 0 times, got " .. equipUnitCalls)
    assert(mega._setModelCalls == 0 and mega._setOrigModelCalls == 0, "MegaMeepo stage-1 must not call SetModel/SetOriginalModel")
    assert(createdMeepo ~= nil and createdMeepo:GetUnitName() == "npc_winter_meepo", "Stage-1 must spawn KV npc_winter_meepo")
+   assert(spawnCalls[1].findClearSpace == false, "Replacement npc_winter_meepo must spawn with bFindClearSpace=false")
+   assert(opOrder[1] == "UTIL_Remove:3001" and opOrder[2] == "FindClearSpaceForUnit:npc_winter_meepo",
+    "FindClearSpaceForUnit must run strictly AFTER UTIL_Remove(mega)")
    assert(createdMeepo._pos.x == 50 and createdMeepo._pos.y == 80, "Replacement must preserve origin")
    assert(createdMeepo._fwd.x == 0 and createdMeepo._fwd.y == 1, "Replacement must preserve facing")
    assert(createdMeepo._hp == 1350 and createdMeepo._maxHp == 2400, "Replacement must preserve HP and maxHP")
    assert(createdMeepo._team == 3 and createdMeepo.winterFoe == true and createdMeepo.wc == "meepo", "Replacement must preserve team/winterFoe and switch wc='meepo'")
    assert(createdMeepo.captain == true and createdMeepo.wcCategory == "captain" and createdMeepo.wcRole == "captain" and createdMeepo.wcGroupId == "grp_meepo_1" and createdMeepo.wcAiPaused == true)
+   assert(createdMeepo.wcTestUnit == true and createdMeepo.wcTestKind == "megameepo" and createdMeepo.wcTestSide == "enemy",
+    "Replacement must copy wcTestUnit/wcTestKind/wcTestSide")
+   assert(_G.GameRules.WinterTestTools.spawnedUnits[1] == createdMeepo, "TestTools.spawnedUnits must remap mega -> replacement")
+   assert(_G.GameRules.WinterTestTools.selectedUnit[0] == createdMeepo:entindex(), "TestTools.selectedUnit[0] must remap mega entindex -> replacement entindex")
    assert(attackOrderedTarget == heroTarget, "Replacement must preserve aggro target")
    assert(#fakeEM.arena.foes == 1 and fakeEM.arena.foes[1] == createdMeepo, "arena.foes must swap mega -> replacement in place")
    assert(#fakeEM.arena.units == 1 and fakeEM.arena.units[1] == createdMeepo, "arena.units must swap mega -> replacement in place")
@@ -520,6 +613,88 @@ function M.run()
    end
    assert(#damageLog == 1 and damageLog[1].attacker == createdMeepo, "Fling landing ApplyDamage must credit live replacement")
    assert(#spawnedUnitsAtLand == 1, "Fling landing must spawn thrown Meepo")
+
+   -- Mid-fling death test (via onUnitDied): cancels landing, cleans up arcEnt & hazard, 0 damage, 0 spawns
+   -- Also verifies landRaw clamping to ArenaCfg court limit (1720).
+   local megaMid = {
+    _name = "npc_winter_megameepo", _pos = makeVec(1600, 0, 0), _fwd = makeVec(1, 0, 0),
+    _team = 3, _hp = 1500, _maxHp = 2400, _null = false, _alive = true, _mods = {},
+    IsNull = function(s) return s._null end,
+    IsAlive = function(s) return s._alive and not s._null end,
+    GetUnitName = function(s) return s._name end,
+    GetAbsOrigin = function(s) return s._pos end,
+    GetForwardVector = function(s) return s._fwd end,
+    GetTeamNumber = function(s) return s._team end,
+    GetHealth = function(s) return s._hp end,
+    GetMaxHealth = function(s) return s._maxHp end,
+    FaceTowards = function() end,
+    StartGesture = function() end,
+    EmitSound = function() end,
+    AddNewModifier = function(s, _, _, modName)
+     local m = { _stacks = 0, SetStackCount = function(ms, n) ms._stacks = n end }
+     s._mods[modName] = m; return m
+    end,
+    FindModifierByName = function(s, modName) return s._mods[modName] end,
+   }
+   local farHero = makeHeroMock("sven", { team = 2, pos = makeVec(2300, 0, 0) })
+   Meepo.setupMega(megaMid)
+   Meepo.runtime.megaState[megaMid].stack = 4
+   damageLog = {}
+   spawnedUnitsAtLand = {}
+   removedHazards = {}
+   activeTimers = {}
+   local okMid, _, midFling = Meepo.castMegaFling(megaMid, farHero, true)
+   assert(okMid == true and midFling ~= nil)
+   assert(lastHazard and lastHazard.pos.x <= 1720, "MegaMeepo Fling landing position must be clamped to courtLimit (1720)")
+   local arcRef = midFling.arcEnt
+   megaMid._alive = false
+   Meepo.onUnitDied(megaMid)
+   assert(midFling.cleaned == true, "onUnitDied must cancel active fling owned by dead MegaMeepo")
+   assert(arcRef == nil or arcRef:IsNull(), "onUnitDied must remove active fling arcEnt")
+   assert(#removedHazards == 1, "onUnitDied must remove active fling hazard")
+   now = now + 1.0
+   for _, rec in ipairs(activeTimers) do
+    if not rec.cancelled and rec.fn then rec.fn() end
+   end
+   assert(#damageLog == 0 and #spawnedUnitsAtLand == 0, "Dead MegaMeepo mid-fling must deal 0 damage and spawn 0 Meepos at landing")
+
+   -- Mid-fling death WITHOUT onUnitDied (timer guard catches dead caster directly)
+   local megaMid2 = {
+    _name = "npc_winter_megameepo", _pos = makeVec(0, 0, 0), _fwd = makeVec(1, 0, 0),
+    _team = 3, _hp = 1500, _maxHp = 2400, _null = false, _alive = true, _mods = {},
+    IsNull = function(s) return s._null end,
+    IsAlive = function(s) return s._alive and not s._null end,
+    GetUnitName = function(s) return s._name end,
+    GetAbsOrigin = function(s) return s._pos end,
+    GetForwardVector = function(s) return s._fwd end,
+    GetTeamNumber = function(s) return s._team end,
+    GetHealth = function(s) return s._hp end,
+    GetMaxHealth = function(s) return s._maxHp end,
+    FaceTowards = function() end,
+    StartGesture = function() end,
+    EmitSound = function() end,
+    AddNewModifier = function(s, _, _, modName)
+     local m = { _stacks = 0, SetStackCount = function(ms, n) ms._stacks = n end }
+     s._mods[modName] = m; return m
+    end,
+    FindModifierByName = function(s, modName) return s._mods[modName] end,
+   }
+   Meepo.setupMega(megaMid2)
+   Meepo.runtime.megaState[megaMid2].stack = 4
+   activeTimers = {}
+   local okMid2, _, midFling2 = Meepo.castMegaFling(megaMid2, heroTarget, false)
+   assert(okMid2 == true and midFling2 ~= nil)
+   megaMid2._alive = false
+   now = now + 1.0
+   for _, rec in ipairs(activeTimers) do
+    if not rec.cancelled and rec.fn then rec.fn() end
+   end
+   assert(midFling2.cleaned == true and #damageLog == 0 and #spawnedUnitsAtLand == 0,
+    "Landing timer guard must cancel fling and deal 0 damage/spawns if caster died mid-fling")
+
+   _G.GameRules.WinterTestTools = nil
+   _G.UTIL_Remove = origRemove
+   _G.FindClearSpaceForUnit = origFindClear
 
    -- Safe fallback when CreateUnitByName returns nil: old mega must NOT be removed
    local mega2 = {
