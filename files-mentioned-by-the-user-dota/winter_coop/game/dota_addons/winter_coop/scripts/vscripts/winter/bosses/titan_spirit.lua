@@ -1,8 +1,112 @@
 local Spirit={}
+local _traceOk,_Trace=pcall(require,"winter.trace")
+local function logSkipConnectivity(tileId,reason)
+ if _traceOk and _Trace and _Trace.log then
+  _Trace.log("boss",2,"ET_TILE_SKIP",tostring(tileId)..":skip_connectivity:"..tostring(reason))
+ end
+end
 local function now() return GameRules:GetGameTime() end
 local function live(u) return u and not u:IsNull() and u:IsAlive() end
 local function sound(u,name)
  if u and not u:IsNull() then u:EmitSound("Hero_ElderTitan.AncestralSpirit."..name) end
+end
+local function isTileBlockedState(t)
+ if not t then return true end
+ return t.collapsed==true or t.state=="collapsed" or t.state=="rising" or t.rise~=nil
+end
+local function bossPosOf(st)
+ return (st and live(st.boss)) and st.boss:GetAbsOrigin() or nil
+end
+local function canDropTile(st,tile,bossPos,heroes,otherBlocked)
+ if not tile or isTileBlockedState(tile) then return false,"tile_blocked" end
+ if st and st.floor and st.floor.canSafelyDestroyTile then
+  return st.floor.canSafelyDestroyTile(st,tile,bossPos,heroes,otherBlocked)
+ end
+ if not Spirit.isTileEligible(st,tile) then return false,"ineligible" end
+ return true,"ok"
+end
+local function otherBlockedIds(st,selfSp)
+ local blocked={}
+ if not st then return blocked end
+ local ownRecId=(selfSp and selfSp.stompRecord and selfSp.stompRecord.id) or nil
+ for tileId,owner in pairs(st.reservedTiles or {}) do
+  if owner and owner~=selfSp and (type(owner)~="table" or not owner.disposed) then
+   blocked[tileId]=true
+  end
+ end
+ for _,other in ipairs(st.spirits or {}) do
+  if other~=selfSp and not other.disposed then
+   if other.reservedTileId then blocked[other.reservedTileId]=true end
+   if other.stompRecord and other.stompRecord.tiles then
+    for tile in pairs(other.stompRecord.tiles) do
+     if tile and tile.id then blocked[tile.id]=true end
+    end
+   end
+  end
+ end
+ for tileId,tile in pairs(st.tiles or {}) do
+  if tile and not isTileBlockedState(tile) and tile.warnings then
+   for wKey in pairs(tile.warnings) do
+    if wKey~=ownRecId then
+     blocked[tileId]=true
+     break
+    end
+   end
+  end
+ end
+ return blocked
+end
+local function findTileContaining(st,pos)
+ if not st or not st.tiles or not pos then return nil end
+ local list={}
+ for _,t in pairs(st.tiles) do
+  if not isTileBlockedState(t) and Spirit.isPointInTileSquare(pos,t) then
+   list[#list+1]=t
+  end
+ end
+ if #list==0 then return nil end
+ table.sort(list,function(a,b) return tostring(a.id)<tostring(b.id) end)
+ return list[1]
+end
+local function findSafeTile(st,pos,selfSp,role,heroPos,otherBlocked)
+ if not st or not st.tiles or not pos then return nil end
+ otherBlocked=otherBlocked or otherBlockedIds(st,selfSp)
+ local bossPos=bossPosOf(st)
+ local list={}
+ for _,t in pairs(st.tiles) do
+  if Spirit.isTileEligible(st,t) and not otherBlocked[t.id] then
+   list[#list+1]=t
+  end
+ end
+ if #list==0 then return nil end
+ table.sort(list,function(a,b) return tostring(a.id)<tostring(b.id) end)
+ local best,bestScore=nil,-math.huge
+ local useScore=st.floor and st.floor.scoreDestructionCandidate
+ local scoreCtx={
+  role=role or (selfSp and selfSp.role) or "pursuer",
+  anchorPos=pos,
+  heroPos=heroPos,
+  heroes=st.team,
+  extraBlockedIds=otherBlocked,
+ }
+ local px,py=pos.x or 0,pos.y or 0
+ for _,t in ipairs(list) do
+  local ok=canDropTile(st,t,bossPos,st.team,otherBlocked)
+  if ok then
+   local sc
+   if useScore then
+    sc=useScore(st,t,scoreCtx)
+   else
+    local dx=px-t.center.x
+    local dy=py-t.center.y
+    sc=-math.sqrt(dx*dx+dy*dy)
+   end
+   if sc>bestScore then
+    best,bestScore=t,sc
+   end
+  end
+ end
+ return best
 end
 
 local function tooCloseToStompingSpirit(st,sp,pos)
@@ -27,14 +131,18 @@ function Spirit.isPointInTileSquare(pos,tile)
 end
 
 function Spirit.isTileEligible(st,t)
- if not t or t.collapsed then return false end
+ if not t or isTileBlockedState(t) then return false end
  if st and st.floor and st.floor.isDestructible then
   if not st.floor.isDestructible(t) then return false end
  elseif t.destructible==false then
   return false
  end
- if st and live(st.boss) and st.inside and st.inside(st.boss:GetAbsOrigin(),t) then
-  return false
+ if st and live(st.boss) then
+  if st.floor and st.floor.isBossOnTile then
+   if st.floor.isBossOnTile(st,t,st.boss:GetAbsOrigin()) then return false end
+  elseif st.inside and st.inside(st.boss:GetAbsOrigin(),t) then
+   return false
+  end
  end
  return true
 end
@@ -120,6 +228,8 @@ function Spirit.send(st,plan)
   targetHero=isTablePlan and plan.targetHero or nil,
   targetTile=nil,
   reservedTileId=nil,
+  skipTileDrop=isTablePlan and plan.skipTileDrop==true or false,
+  lastSkipReason=nil,
   index=(isTablePlan and plan.index) or (#st.spirits+1),
   anchorDelay=(isTablePlan and plan.anchorDelay) or 0,
   state="seek",
@@ -135,15 +245,32 @@ function Spirit.send(st,plan)
   _st=st,
  }
  st.reservedTiles=st.reservedTiles or {}
- local tile=(isTablePlan and plan.targetTile) or nil
- if tile and not Spirit.isTileEligible(st,tile) then tile=nil end
- if not tile then
-  tile=Spirit.findTileAtOrNearest(st,rawDest,sp,false) or Spirit.findTileAtOrNearest(st,rawDest,sp,true)
- end
- if tile then
-  sp.targetTile=tile
-  sp.dest=tileCenterVec(tile)
-  Spirit.reserveTile(st,sp,tile)
+ if not sp.skipTileDrop then
+  local otherBlocked=otherBlockedIds(st,sp)
+  local bossPos=bossPosOf(st)
+  local tile=(isTablePlan and plan.targetTile) or nil
+  if tile and (not Spirit.isTileEligible(st,tile) or otherBlocked[tile.id] or not canDropTile(st,tile,bossPos,st.team,otherBlocked)) then
+   tile=nil
+  end
+  if not tile then
+   local exactTile=findTileContaining(st,rawDest)
+   if exactTile and Spirit.isTileEligible(st,exactTile) and not otherBlocked[exactTile.id]
+      and canDropTile(st,exactTile,bossPos,st.team,otherBlocked) then
+    tile=exactTile
+   end
+  end
+  if not tile then
+   local heroPos=(live(sp.targetHero) and sp.targetHero:GetAbsOrigin()) or nil
+   tile=findSafeTile(st,rawDest,sp,role,heroPos,otherBlocked)
+  end
+  if tile and Spirit.reserveTile(st,sp,tile) then
+   sp.dest=tileCenterVec(tile)
+   sp.skipTileDrop=false
+  else
+   sp.targetTile=nil
+   sp.skipTileDrop=true
+   sp.lastSkipReason="skip_connectivity:no_valid_tile"
+  end
  end
  table.insert(st.spirits,sp)
  u:AddNewModifier(b,nil,"modifier_wc_boss_no_hpbar",{})
@@ -192,7 +319,7 @@ function Spirit.move(st,sp,goal)
  return done
 end
 
-function Spirit.windup(st,u,isSpirit,radius,windup,hazardKind,severity,targetTile)
+function Spirit.windup(st,u,isSpirit,radius,windup,hazardKind,severity,targetTile,noTileDrop)
  local isSpiritFlag=isSpirit and true or false
  local c=st.cfg
  radius=radius or c.echoStompRadius
@@ -217,14 +344,17 @@ function Spirit.windup(st,u,isSpirit,radius,windup,hazardKind,severity,targetTil
   cleaned=false,
  }
  if isSpiritFlag then
-  local chosen=targetTile
-  if chosen and (chosen.collapsed or (st.floor and st.floor.isDestructible and not st.floor.isDestructible(chosen))) then
-   chosen=nil
-  end
-  if not chosen then
-   chosen=Spirit.findTileAtOrNearest(st,pos,nil,true)
-   if chosen and not Spirit.isPointInTileSquare(pos,chosen) then
+  local chosen=nil
+  if not noTileDrop then
+   chosen=targetTile
+   if chosen and (isTileBlockedState(chosen) or (st.floor and st.floor.isDestructible and not st.floor.isDestructible(chosen))) then
     chosen=nil
+   end
+   if not chosen then
+    chosen=Spirit.findTileAtOrNearest(st,pos,nil,true)
+    if chosen and not Spirit.isPointInTileSquare(pos,chosen) then
+     chosen=nil
+    end
    end
   end
   if chosen then
@@ -360,15 +490,39 @@ end
 
 function Spirit.startStomp(st,sp)
  if not sp or not live(sp.unit) or sp.stompRecord then return false end
- if not sp.targetTile or not Spirit.isTileEligible(st,sp.targetTile) then
-  local fallback=Spirit.findTileAtOrNearest(st,sp.dest or sp.unit:GetAbsOrigin(),sp,false)
-   or Spirit.findTileAtOrNearest(st,sp.dest or sp.unit:GetAbsOrigin(),sp,true)
-  if fallback then
-   Spirit.reserveTile(st,sp,fallback)
-   sp.dest=tileCenterVec(fallback)
+ sp.lastSkipReason=nil
+ local otherBlocked=otherBlockedIds(st,sp)
+ local bossPos=bossPosOf(st)
+ if sp.skipTileDrop then
+  Spirit.releaseTile(st,sp)
+  sp.targetTile=nil
+  sp.lastSkipReason="skip_connectivity:planned_skip"
+ else
+  local validTarget=false
+  local invalidReason=nil
+  if sp.targetTile and Spirit.isTileEligible(st,sp.targetTile) and not otherBlocked[sp.targetTile.id] then
+   local ok,reason=canDropTile(st,sp.targetTile,bossPos,st.team,otherBlocked)
+   validTarget=ok
+   invalidReason=reason
   else
+   invalidReason=sp.targetTile and "ineligible_or_reserved" or "no_target_tile"
+  end
+  if not validTarget then
+   local prevTileId=sp.reservedTileId or (sp.targetTile and sp.targetTile.id) or "none"
    Spirit.releaseTile(st,sp)
    sp.targetTile=nil
+   local heroPos=(live(sp.targetHero) and sp.targetHero:GetAbsOrigin()) or nil
+   local fallback=findSafeTile(st,sp.dest or sp.unit:GetAbsOrigin(),sp,sp.role or "pursuer",heroPos,otherBlocked)
+   if fallback and Spirit.reserveTile(st,sp,fallback) then
+    sp.dest=tileCenterVec(fallback)
+    sp.skipTileDrop=false
+   else
+    Spirit.releaseTile(st,sp)
+    sp.targetTile=nil
+    sp.skipTileDrop=true
+    sp.lastSkipReason="skip_connectivity:"..tostring(invalidReason)
+    logSkipConnectivity(prevTileId,invalidReason)
+   end
   end
  end
  if sp.targetTile then
@@ -380,7 +534,7 @@ function Spirit.startStomp(st,sp)
  if sp.pose and not sp.pose:IsNull() then sp.pose:SetStackCount(0) end
  sp.stompDue=now()+st.cfg.echoStompWindup
  local radius=sp.targetTile and sp.targetTile.halfSize or st.cfg.echoStompRadius
- sp.stompRecord=Spirit.windup(st,sp.unit,true,radius,st.cfg.echoStompWindup,"et_echo_stomp",3,sp.targetTile)
+ sp.stompRecord=Spirit.windup(st,sp.unit,true,radius,st.cfg.echoStompWindup,"et_echo_stomp",3,sp.targetTile,sp.skipTileDrop==true)
  return true
 end
 
@@ -415,8 +569,23 @@ function Spirit.finishStomp(st,sp,impact)
   st.boss:EmitSound(st.fx.soundStomp)
  end
  st.effects.stompImpact(record.pos,true,record.radius)
+ local otherBlocked=otherBlockedIds(st,sp)
+ local bossPos=bossPosOf(st)
  for _,t in ipairs(pendingTiles) do
-  st.floor.drop(st.manager,st,t)
+  if sp.skipTileDrop then
+   sp.lastSkipReason="skip_connectivity:skip_flag"
+   logSkipConnectivity(t.id,"skip_flag")
+  else
+   local ok,reason=canDropTile(st,t,bossPos,st.team,otherBlocked)
+   if ok then
+    if st.floor.drop(st.manager,st,t) then
+     otherBlocked[t.id]=true
+    end
+   else
+    sp.lastSkipReason="skip_connectivity:"..tostring(reason)
+    logSkipConnectivity(t.id,reason)
+   end
+  end
  end
  local hitNew=0
  for _,h in pairs(st.team) do
@@ -479,32 +648,49 @@ function Spirit.tick(st,sp)
  if sp.state=="seek" then
   local tNow=now()
   local age=tNow-(sp.spawnAt or tNow)
-  if sp.targetTile and not Spirit.isTileEligible(st,sp.targetTile) then
-   Spirit.releaseTile(st,sp)
-   sp.targetTile=nil
+  local otherBlocked=otherBlockedIds(st,sp)
+  local bossPos=bossPosOf(st)
+  if sp.targetTile then
+   local ok=Spirit.isTileEligible(st,sp.targetTile)
+    and not otherBlocked[sp.targetTile.id]
+    and canDropTile(st,sp.targetTile,bossPos,st.team,otherBlocked)
+   if not ok then
+    Spirit.releaseTile(st,sp)
+    sp.targetTile=nil
+   end
   end
-  if sp.mode=="pursue" and live(sp.targetHero) and age<(st.cfg.spiritMaxChaseTime or 3.2) then
+  if sp.mode=="pursue" and not sp.skipTileDrop and live(sp.targetHero) and age<(st.cfg.spiritMaxChaseTime or 3.2) then
    local hPos=sp.targetHero:GetAbsOrigin()
    if sp.primaryPursuer~=false then
-    local heroTile=Spirit.findTileAtOrNearest(st,hPos,sp,false)
-    if heroTile and heroTile~=sp.targetTile then
-     Spirit.reserveTile(st,sp,heroTile)
-     sp.dest=tileCenterVec(heroTile)
+    local heroTile=findTileContaining(st,hPos)
+    if heroTile and heroTile~=sp.targetTile and Spirit.isTileEligible(st,heroTile)
+       and not otherBlocked[heroTile.id]
+       and canDropTile(st,heroTile,bossPos,st.team,otherBlocked) then
+     if Spirit.reserveTile(st,sp,heroTile) then
+      sp.dest=tileCenterVec(heroTile)
+     end
+    elseif not sp.targetTile then
+     local safeHeroTile=findSafeTile(st,hPos,sp,"pursuer",hPos,otherBlocked)
+     if safeHeroTile and Spirit.reserveTile(st,sp,safeHeroTile) then
+      sp.dest=tileCenterVec(safeHeroTile)
+     end
     end
    elseif not sp.targetTile or (sp.dest-hPos):Length2D()>((st.cfg.tileSize or 480)*1.8) then
-    local adjTile=Spirit.findTileAtOrNearest(st,hPos,sp,false) or Spirit.findTileAtOrNearest(st,hPos,sp,true)
-    if adjTile then
-     Spirit.reserveTile(st,sp,adjTile)
+    local adjTile=findSafeTile(st,hPos,sp,"pursuer",hPos,otherBlocked)
+    if adjTile and Spirit.reserveTile(st,sp,adjTile) then
      sp.dest=tileCenterVec(adjTile)
     end
    end
   end
-  if not sp.targetTile then
-   local refPos=(sp.mode=="pursue" and live(sp.targetHero)) and sp.targetHero:GetAbsOrigin() or sp.dest
-   local repick=Spirit.findTileAtOrNearest(st,refPos,sp,false) or Spirit.findTileAtOrNearest(st,refPos,sp,true)
-   if repick then
-    Spirit.reserveTile(st,sp,repick)
+  if not sp.targetTile and not sp.skipTileDrop then
+   local heroPos=(live(sp.targetHero) and sp.targetHero:GetAbsOrigin()) or nil
+   local refPos=(sp.mode=="pursue" and heroPos) or sp.dest
+   local repick=findSafeTile(st,refPos,sp,sp.role or "pursuer",heroPos,otherBlocked)
+   if repick and Spirit.reserveTile(st,sp,repick) then
     sp.dest=tileCenterVec(repick)
+   else
+    sp.skipTileDrop=true
+    sp.lastSkipReason="skip_connectivity:no_valid_tile"
    end
   end
   local arrived=Spirit.move(st,sp,sp.dest)
