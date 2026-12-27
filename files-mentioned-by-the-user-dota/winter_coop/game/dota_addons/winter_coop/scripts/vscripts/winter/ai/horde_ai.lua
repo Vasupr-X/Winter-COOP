@@ -69,22 +69,46 @@ end
 
 local FALLBACK_ANGLES_DEG = { 0, 45, -45, 90, -90, 135, -135 }
 
-local function isWalkable(pt)
- if not pt then return false end
+local function isWalkablePoint(pt)
+ if not pt or type(pt.x) ~= "number" or type(pt.y) ~= "number" then return false end
  if not GridNav then return true end
  local v = toVec(pt)
  if GridNav.IsTraversable then
   local ok, trav = pcall(GridNav.IsTraversable, GridNav, v)
-  if ok and not trav then return false end
+  if not ok then
+   Trace.log("horde", 1, "GRIDNAV_ERR", "IsTraversable", tostring(trav))
+   return false
+  end
+  if not trav then return false end
  end
  if GridNav.IsBlocked then
   local ok, blk = pcall(GridNav.IsBlocked, GridNav, v)
-  if ok and blk then return false end
+  if not ok then
+   Trace.log("horde", 1, "GRIDNAV_ERR", "IsBlocked", tostring(blk))
+   return false
+  end
+  if blk then return false end
+ end
+ return true
+end
+
+local function isWalkable(pt, origin)
+ if not isWalkablePoint(pt) then return false end
+ if origin and type(origin.x) == "number" and type(origin.y) == "number" then
+  local mid = {
+   x = (origin.x + pt.x) * 0.5,
+   y = (origin.y + pt.y) * 0.5,
+   z = ((origin.z or 0) + (pt.z or 0)) * 0.5,
+  }
+  if not isWalkablePoint(mid) then return false end
  end
  return true
 end
 
 local function pickWalkableOffset(origin, dirX, dirY, step, anglesDeg)
+ if not origin or type(origin.x) ~= "number" or type(origin.y) ~= "number" then
+  return nil, nil
+ end
  local baseAng = math.atan2(dirY, dirX)
  local list = anglesDeg or FALLBACK_ANGLES_DEG
  for i = 1, #list do
@@ -94,7 +118,7 @@ local function pickWalkableOffset(origin, dirX, dirY, step, anglesDeg)
    y = origin.y + math.sin(ang) * step,
    z = origin.z or 0,
   }
-  if isWalkable(cand) then
+  if isWalkable(cand, origin) then
    return cand, list[i]
   end
  end
@@ -175,7 +199,7 @@ function HordeAI:_rebuildGrid(world, now)
  local enemies = (world and world.enemies) or {}
  self.overloaded = #enemies > self.cfg.overloadThreshold
  for _, e in ipairs(enemies) do
-  if e.alive and e.pos then
+  if e.alive and e.pos and type(e.pos.x) == "number" and type(e.pos.y) == "number" then
    local cx = math.floor(e.pos.x / cs)
    local cy = math.floor(e.pos.y / cs)
    local k = cellKey(cx, cy)
@@ -260,8 +284,8 @@ end
 local function slotWorldPos(tPos, radius, idx, total)
  local angle = ((idx - 1) / math.max(1, total)) * math.pi * 2
  return {
-  x = tPos.x + math.cos(angle) * radius,
-  y = tPos.y + math.sin(angle) * radius,
+  x = (tPos.x or 0) + math.cos(angle) * radius,
+  y = (tPos.y or 0) + math.sin(angle) * radius,
   z = tPos.z or 0,
  }
 end
@@ -387,11 +411,11 @@ local function findNearestHazardEscape(uPos, world)
   if hz.pos and (hz.radius or 0) > 0 then
    local d = dist2D(uPos, hz.pos)
    if d < hz.radius + 45 then
-    local dx = uPos.x - hz.pos.x
-    local dy = uPos.y - hz.pos.y
+    local dx = (uPos.x or 0) - (hz.pos.x or 0)
+    local dy = (uPos.y or 0) - (hz.pos.y or 0)
     local len = math.max(1, math.sqrt(dx * dx + dy * dy))
     local esc = pickWalkableOffset(hz.pos, dx / len, dy / len, hz.radius + 110, FALLBACK_ANGLES_DEG)
-    if esc then
+    if esc and isWalkable(esc, uPos) then
      esc.z = uPos.z or 0
      return esc
     end
@@ -453,8 +477,8 @@ function HordeAI:decide(unit, target, dist, world)
   local minD = role == "caster" and (self.cfg.casterIdealDist - 140) or self.cfg.rangedMinDist
   local maxD = role == "caster" and (self.cfg.casterIdealDist + 140) or self.cfg.rangedMaxDist
   if dist < minD then
-   local dx = uPos.x - tPos.x
-   local dy = uPos.y - tPos.y
+   local dx = (uPos.x or 0) - (tPos.x or 0)
+   local dy = (uPos.y or 0) - (tPos.y or 0)
    local len = math.max(1, math.sqrt(dx * dx + dy * dy))
    local step = math.min(240, minD - dist + 90)
    local pt, usedAngle = pickWalkableOffset(uPos, dx / len, dy / len, step, FALLBACK_ANGLES_DEG)
@@ -491,8 +515,8 @@ function HordeAI:decide(unit, target, dist, world)
    cmd = { action = "move", pos = toVec(anchor.pos) }
    reason = "support_escort_ally"
   elseif dist < 340 then
-   local dx = uPos.x - tPos.x
-   local dy = uPos.y - tPos.y
+   local dx = (uPos.x or 0) - (tPos.x or 0)
+   local dy = (uPos.y or 0) - (tPos.y or 0)
    local len = math.max(1, math.sqrt(dx * dx + dy * dy))
    local pt, usedAngle = pickWalkableOffset(uPos, dx / len, dy / len, 200, FALLBACK_ANGLES_DEG)
    if pt then

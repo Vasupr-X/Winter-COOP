@@ -446,33 +446,72 @@ local function computeDiagonalSpawnPos(center, idx, ringR)
  return makeGroundVector(clamped.x, clamped.y, clamped.z or cz, nil)
 end
 
+local function isPointWalkableSingle(pt)
+ if not pt or type(pt.x) ~= "number" or type(pt.y) ~= "number" then return false end
+ if not GridNav then return true end
+ local v = Vector and Vector(pt.x, pt.y, pt.z or 0) or { x = pt.x, y = pt.y, z = pt.z or 0 }
+ if GridNav.IsTraversable then
+  local ok, trav = pcall(GridNav.IsTraversable, GridNav, v)
+  if not ok or not trav then return false end
+ end
+ if GridNav.IsBlocked then
+  local ok, blk = pcall(GridNav.IsBlocked, GridNav, v)
+  if not ok or blk then return false end
+ end
+ return true
+end
+
+local function isPointWalkable(pt, origin)
+ if not isPointWalkableSingle(pt) then return false end
+ if origin and type(origin.x) == "number" and type(origin.y) == "number" then
+  local mid = {
+   x = (origin.x + pt.x) * 0.5,
+   y = (origin.y + pt.y) * 0.5,
+   z = ((origin.z or 0) + (pt.z or 0)) * 0.5,
+  }
+  if not isPointWalkableSingle(mid) then return false end
+ end
+ return true
+end
+
 local function clampRetreatDest(center, uPos, tPos, u, stepDist)
- local dx = (uPos.x or 0) - (tPos.x or 0)
- local dy = (uPos.y or 0) - (tPos.y or 0)
+ local ux, uy, uz = uPos and uPos.x or 0, uPos and uPos.y or 0, uPos and uPos.z or 0
+ local tx0, ty0 = tPos and tPos.x or 0, tPos and tPos.y or 0
+ local dx = ux - tx0
+ local dy = uy - ty0
  local len = math.max(1, math.sqrt(dx * dx + dy * dy))
  local nx, ny = dx / len, dy / len
  local step = stepDist or Mirror.CFG.kiteStepDist
- local rawDest = { x = (uPos.x or 0) + nx * step, y = (uPos.y or 0) + ny * step, z = uPos.z or 0 }
- local clamped = ArenaCfg.clampPointToCourt(center, rawDest, Mirror.CFG.kiteMargin)
- -- If pinned against an arena wall/corner, slide tangentially around the arena rather than stalling
- if dist2D(uPos, clamped) < 60 then
-  local cx = center and center.x or 0
-  local cy = center and center.y or 0
-  local tx, ty = -ny, nx
-  local optA = ArenaCfg.clampPointToCourt(center, { x = uPos.x + tx * step, y = uPos.y + ty * step, z = uPos.z or 0 }, Mirror.CFG.kiteMargin)
-  local optB = ArenaCfg.clampPointToCourt(center, { x = uPos.x - tx * step, y = uPos.y - ty * step, z = uPos.z or 0 }, Mirror.CFG.kiteMargin)
-  local dA = dist2D(optA, tPos)
-  local dB = dist2D(optB, tPos)
-  if dist2D(optA, uPos) >= 60 or dist2D(optB, uPos) >= 60 then
-   clamped = (dA >= dB) and optA or optB
-  else
-   local toCx = cx - (uPos.x or 0)
-   local toCy = cy - (uPos.y or 0)
-   local cLen = math.max(1, math.sqrt(toCx * toCx + toCy * toCy))
-   clamped = ArenaCfg.clampPointToCourt(center, { x = uPos.x + (toCx / cLen) * step, y = uPos.y + (toCy / cLen) * step, z = uPos.z or 0 }, Mirror.CFG.kiteMargin)
-  end
+ local function evalCandidate(rx, ry)
+  local c = ArenaCfg.clampPointToCourt(center, { x = rx, y = ry, z = uz }, Mirror.CFG.kiteMargin)
+  if dist2D(uPos, c) < 60 then return nil end
+  local gv = makeGroundVector(c.x, c.y, c.z or uz, u)
+  if not isPointWalkable(gv, uPos) then return nil end
+  return gv, dist2D(c, tPos)
  end
- return makeGroundVector(clamped.x, clamped.y, clamped.z or uPos.z or 0, u)
+ local straight = evalCandidate(ux + nx * step, uy + ny * step)
+ if straight then return straight end
+
+ -- Pinned against an arena wall/corner or blocked by an obstacle: try tangential/angled slides first.
+ local angleGroups = { { 90, -90 }, { 45, -45, 135, -135, 180 } }
+ local baseAng = math.atan2(ny, nx)
+ for _, group in ipairs(angleGroups) do
+  local bestVec, bestDist = nil, -1
+  for _, deg in ipairs(group) do
+   local ang = baseAng + math.rad(deg)
+   local gv, dEnemy = evalCandidate(ux + math.cos(ang) * step, uy + math.sin(ang) * step)
+   if gv and dEnemy > bestDist then
+    bestVec, bestDist = gv, dEnemy
+   end
+  end
+  if bestVec then return bestVec end
+ end
+ -- Last resort: step toward arena center if walkable.
+ local cx = center and center.x or 0
+ local cy = center and center.y or 0
+ local toCx, toCy = cx - ux, cy - uy
+ local cLen = math.max(1, math.sqrt(toCx * toCx + toCy * toCy))
+ return evalCandidate(ux + (toCx / cLen) * step, uy + (toCy / cLen) * step)
 end
 
 local function getNoTargetEffectiveRange(ab, abName, u, uPos, victim, itemSpec)
@@ -885,7 +924,8 @@ function Mirror.getAbilityReadiness(u, summary, targetDist, allyUnderFire)
   else readiness.hasDamageReady = true end
  end
  if not silenced and u.GetAbilityCount and u.GetAbilityByIndex then
-  for i = 0, u:GetAbilityCount() - 1 do
+  local abCount = math.min(48, tonumber(u:GetAbilityCount()) or 0)
+  for i = 0, abCount - 1 do
    inspect(u:GetAbilityByIndex(i), false)
   end
  end
@@ -1217,7 +1257,7 @@ end
 local function selectTargetForBias(copyPos, heroes, bias)
  local best, bestMetric = nil, -1e9
  for _, h in ipairs(heroes or {}) do
-  if h.alive then
+  if h.alive and (h.entity == nil or isAlive(h.entity)) then
    local d = dist2D(copyPos, h.pos)
    local metric = -d
    if bias == "lowest_hp" then metric = (100 - (h.hpPct or 100)) * 20 - d * 0.25
@@ -1290,13 +1330,15 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
   local dest = clampRetreatDest(center, uPos, tPos, u, Mirror.CFG.kiteStepDist)
   if action == "retreat_low_hp" and hpPct <= (summary.retreatHpPct or 30) then
    local blinkDest = clampRetreatDest(center, uPos, tPos, u, 800)
-   local blinked, cp = tryCastBlink(u, blinkDest, tEnt)
-   if blinked then
-    setCommit(math.max(Mirror.CFG.moveCommitSec, cp + 0.15))
-    return true
+   if blinkDest then
+    local blinked, cp = tryCastBlink(u, blinkDest, tEnt)
+    if blinked then
+     setCommit(math.max(Mirror.CFG.moveCommitSec, cp + 0.15))
+     return true
+    end
    end
   end
-  if u.MoveToPosition then
+  if dest and u.MoveToPosition then
    u:MoveToPosition(dest)
    setCommit(Mirror.CFG.moveCommitSec)
    return true
@@ -1329,8 +1371,8 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
     local isAllyDef = isAllyDefensiveSpell(ab, abName, itemSpec)
     local isSelfOnly = itemSpec and itemSpec.selfOnly == true
 
-    -- Prevent wasting self-only defensive buffs during offensive actions
-    if (action == "cast_damage" or action == "cast_control") and cls == "cast_defensive" and (isSelfOnly or not isAllyDef) then
+    -- Prevent wasting defensive buffs (self-only or ally-targetable) during offensive actions
+    if (action == "cast_damage" or action == "cast_control") and cls == "cast_defensive" then
      if not (itemSpec and itemSpec.offensiveAoE) then return end
     end
     -- During peel_ally, only consider control abilities/items or ally-targetable defensives
@@ -1366,7 +1408,8 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
    end
 
    if not silenced and u.GetAbilityCount and u.GetAbilityByIndex then
-    for i = 0, u:GetAbilityCount() - 1 do consider(u:GetAbilityByIndex(i), false) end
+    local abCount = math.min(48, tonumber(u:GetAbilityCount()) or 0)
+    for i = 0, abCount - 1 do consider(u:GetAbilityByIndex(i), false) end
    end
    if not muted and u.GetItemInSlot then
     for _, slot in ipairs(getItemSlots()) do consider(u:GetItemInSlot(slot), true) end
@@ -1460,11 +1503,14 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
   return false
  else
   if action == "engage_melee" and enemyDist > 500 and hpPct > (summary.retreatHpPct or 30) then
-   local blinkDest = makeGroundVector(tPos.x, tPos.y, tPos.z or 0, u)
-   local blinked, cp = tryCastBlink(u, blinkDest, tEnt)
-   if blinked then
-    setCommit(math.max(Mirror.CFG.moveCommitSec, cp + 0.15))
-    return true
+   local clampedBlink = ArenaCfg.clampPointToCourt(center, tPos, Mirror.CFG.kiteMargin)
+   local blinkDest = makeGroundVector(clampedBlink.x, clampedBlink.y, clampedBlink.z or tPos.z or 0, u)
+   if isPointWalkable(blinkDest, nil) then
+    local blinked, cp = tryCastBlink(u, blinkDest, tEnt)
+    if blinked then
+     setCommit(math.max(Mirror.CFG.moveCommitSec, cp + 0.15))
+     return true
+    end
    end
   end
   if isUnitDisarmed(u) then return false end
@@ -1668,6 +1714,9 @@ function Mirror.clearABPair()
  local removed = 0
  for _, cs in ipairs(st.copies or {}) do
   clearCopyPanicBuff(cs)
+  cs.activeCommand = nil
+  cs.commitUntil = 0
+  cs.requestCooldowns = {}
   if cs.ringFx then
    releaseParticleSafe(nil, cs.ringFx)
    cs.ringFx = nil
@@ -2097,6 +2146,9 @@ function Mirror.init()
 
     for _, cs in ipairs(st.copies or {}) do
      clearCopyPanicBuff(cs)
+     cs.activeCommand = nil
+     cs.commitUntil = 0
+     cs.requestCooldowns = {}
      if mgr and mgr.bosses and mgr.bosses.interruptAttack then
       pcall(mgr.bosses.interruptAttack, mgr.bosses, cs.id, "cleanup", nil)
      end

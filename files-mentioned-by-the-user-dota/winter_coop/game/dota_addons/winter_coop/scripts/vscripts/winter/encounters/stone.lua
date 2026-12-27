@@ -183,7 +183,7 @@ function Stone.triggerTinyAvalanche(u,stage)
  local avProjFx=E.createParticle(C.assets.particles.avalancheProj,pos,nil,radius,SESSION)
  if avProjFx and ParticleManager then
   ParticleManager:SetParticleControl(avProjFx,0,pos)
-  ParticleManager:SetParticleControl(avProjFx,1,Vector(radius,0,0))
+  ParticleManager:SetParticleControl(avProjFx,1,E.toVector({x=radius,y=0,z=0}))
  end
  local fxs={}
  if avFx~=nil then fxs[#fxs+1]=avFx end
@@ -291,7 +291,18 @@ function Stone.castTinySlam(u,target)
   end
   if E.now()<windupEndsAt then return 0.05 end
   cleanupSlam(slamRec,"slam_done")
-  E.popParticle(C.assets.particles.slam,slamCenter,nil,radius)
+  -- vpcf_raw_meta_s2v.json confirms tiny_craggy_cleave.vpcf binds CP2 via C_OP_AttractToControlPoint.
+  -- Exact CP1/CP2 semantics remain L3-unverified.
+  if ParticleManager then
+   local slamFx=ParticleManager:CreateParticle(C.assets.particles.slam,PATTACH_WORLDORIGIN,nil)
+   if slamFx~=nil and slamFx~=false then
+    local sVec=E.toVector(slamCenter)
+    ParticleManager:SetParticleControl(slamFx,0,sVec)
+    ParticleManager:SetParticleControl(slamFx,1,E.toVector({x=radius,y=radius,z=radius}))
+    ParticleManager:SetParticleControl(slamFx,2,sVec)
+    ParticleManager:ReleaseParticleIndex(slamFx)
+   end
+  end
   E.playSound(C.assets.sounds.slam,u,slamCenter)
   local teamNum=u.GetTeamNumber and u:GetTeamNumber() or DOTA_TEAM_BADGUYS
   local dmg=C.tiny.slamDamage+stage*30
@@ -331,7 +342,17 @@ function Stone.spawnGraniteSplit(graniteUnit,manager)
  if not graniteUnit or graniteUnit.wcSplitDone then return 0 end
  graniteUnit.wcSplitDone=true
  local pos=E.getPos(graniteUnit)
- E.popParticle(C.assets.particles.split,pos,nil,180)
+ -- vpcf_raw_meta_s2v.json confirms mud_golem_hurl_boulder_explode.vpcf binds CP3 (CreateWithinSphere/InheritVelocity).
+ -- Exact CP3 velocity semantics remain L3-unverified.
+ if ParticleManager then
+  local splitFx=ParticleManager:CreateParticle(C.assets.particles.split,PATTACH_WORLDORIGIN,nil)
+  if splitFx~=nil and splitFx~=false then
+   local pVec=E.toVector(pos)
+   ParticleManager:SetParticleControl(splitFx,0,pVec)
+   ParticleManager:SetParticleControl(splitFx,3,pVec)
+   ParticleManager:ReleaseParticleIndex(splitFx)
+  end
+ end
  E.playSound(C.assets.sounds.split,nil,pos)
  local spawned=0
  local EM=manager or E.getEM()
@@ -376,7 +397,7 @@ function Stone.buildDefinition()
     local d=ev.data or {}
     if d.kind=="golem_granite" and d.unit then
      Stone.spawnGraniteSplit(d.unit,manager)
-    elseif d.kind=="tiny" or (d.unit and d.unit.wc=="tiny") then
+    elseif d.unit and (d.kind=="tiny" or d.unit.wc=="tiny" or Stone.runtime.tinyState[d.unit]) then
      Stone.onUnitDied(d.unit)
     end
    end)
@@ -393,6 +414,16 @@ function Stone.buildDefinition()
    for i=1,#avs do
     if not E.isAlive(avs[i].owner) then cleanupAvalanche(avs[i],"tiny_dead_tick") end
    end
+   local slams={}
+   for rec in pairs(Stone.runtime.activeSlams) do slams[#slams+1]=rec end
+   for i=1,#slams do
+    if not E.isAlive(slams[i].owner) then cleanupSlam(slams[i],"tiny_dead_tick") end
+   end
+   local deadTinies={}
+   for tu in pairs(Stone.runtime.tinyState) do
+    if not E.isAlive(tu) then deadTinies[#deadTinies+1]=tu end
+   end
+   for i=1,#deadTinies do Stone.onUnitDied(deadTinies[i]) end
    for _,u in ipairs((manager.arena and manager.arena.foes) or {}) do
     if E.isAlive(u) and u.wc=="tiny" then
      Stone.setupTiny(u)

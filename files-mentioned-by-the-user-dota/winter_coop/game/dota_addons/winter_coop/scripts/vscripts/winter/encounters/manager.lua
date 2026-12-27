@@ -183,6 +183,20 @@ function Manager:getWorldSnapshot(force)
  },force)
 end
 
+local function logLifecycleError(self,key,err,now)
+ local msg=tostring(err)
+ local st=self.active
+ if st then
+  st.lifecycleErrAt=st.lifecycleErrAt or {}
+  st.lifecycleErrMsg=st.lifecycleErrMsg or {}
+  local t=now or self.timeFn()
+  if st.lifecycleErrMsg[key]==msg and t<(st.lifecycleErrAt[key] or 0) then return end
+  st.lifecycleErrMsg[key]=msg
+  st.lifecycleErrAt[key]=t+5
+ end
+ print("[WC][Encounter] "..key.." error: "..msg)
+end
+
 -- =========================================================================
 -- 1. Encounter Lifecycle: start / update / finish / reset / abort
 -- =========================================================================
@@ -202,10 +216,16 @@ function Manager:start(defOrTrial,participants,t)
  end
  assert(def,"EncounterManager:start requires a valid encounter definition or trial")
 
- if self.arena and self.arena.clear then self.arena.clear() end
- self.objects:clearAll("encounter_start")
- self.bosses:clearAll()
- self.world:reset()
+ if self.arena and self.arena.clear then
+  local okC,errC=pcall(self.arena.clear)
+  if not okC then logLifecycleError(self,"arena.clear(start)",errC,now) end
+ end
+ local okOC,errOC=pcall(self.objects.clearAll,self.objects,"encounter_start")
+ if not okOC then logLifecycleError(self,"objects.clearAll(start)",errOC,now) end
+ local okBC,errBC=pcall(self.bosses.clearAll,self.bosses)
+ if not okBC then logLifecycleError(self,"bosses.clearAll(start)",errBC,now) end
+ local okWR,errWR=pcall(self.world.reset,self.world)
+ if not okWR then logLifecycleError(self,"world.reset(start)",errWR,now) end
  self.zoneIds={}
 
  local cfg=self.run and self.run.config or {duration=180,interval=12,minInterval=8,cap=64}
@@ -234,16 +254,22 @@ function Manager:start(defOrTrial,participants,t)
   evacuationEmitted=false,
  }
  self.lastTickAt=now
- require("winter.common_gifts").onFightStart(self.team)
+ do
+  local okG,errG=pcall(function() require("winter.common_gifts").onFightStart(self.team) end)
+  if not okG then logLifecycleError(self,"common_gifts.onFightStart",errG,now) end
+ end
 
  local ctx=self:_buildContext(self.active.participants)
  if def.onStart then
   local ok,err=pcall(def.onStart,self,self.active)
   if not ok then print("[WC][Encounter] def.onStart error ("..def.id.."): "..tostring(err)) end
  end
- local world=self:getWorldSnapshot(true)
- self.events:emit("encounter_started",{encounterId=def.id,title=def.title,kind=self.active.kind,duration=duration,participants=self.active.participants})
- self.director:onEncounterStart(ctx,world)
+ local okW,world=pcall(self.getWorldSnapshot,self,true)
+ if not okW then logLifecycleError(self,"getWorldSnapshot(start)",world,now) world=nil end
+ local okE,errE=pcall(self.events.emit,self.events,"encounter_started",{encounterId=def.id,title=def.title,kind=self.active.kind,duration=duration,participants=self.active.participants})
+ if not okE then logLifecycleError(self,"events.emit(encounter_started)",errE,now) end
+ local okD,errD=pcall(self.director.onEncounterStart,self.director,ctx,world)
+ if not okD then logLifecycleError(self,"director.onEncounterStart",errD,now) end
  return self.active
 end
 
@@ -255,14 +281,20 @@ function Manager:update(t)
 
  -- Update pending telegraphed spawns in Arena
  if self.arena and self.arena.update then
-  self.arena.update(self.team,now)
+  local okA,errA=pcall(self.arena.update,self.team,now)
+  if not okA then logLifecycleError(self,"arena.update",errA,now) end
  end
 
  -- Update interactive objects and hazards
- self.objects:tick(now)
+ local okO,errO=pcall(self.objects.tick,self.objects,now)
+ if not okO then logLifecycleError(self,"objects.tick",errO,now) end
 
  local ctx=self:_buildContext()
- local world=self:getWorldSnapshot(false)
+ local okW,world=pcall(self.getWorldSnapshot,self,false)
+ if not okW then
+  logLifecycleError(self,"getWorldSnapshot(update)",world,now)
+  world={enemyCount=0}
+ end
 
  -- Scheduled captain spawn
  local capSched=self.active.captainSchedule
@@ -320,24 +352,31 @@ function Manager:update(t)
  end
 
  -- Boss phase & attack selection tick
- self.bosses:tick(world,self.director,ctx,now)
- require("winter.bosses.cast_driver").report(self,now)
+ local okB,errB=pcall(self.bosses.tick,self.bosses,world,self.director,ctx,now)
+ if not okB then logLifecycleError(self,"bosses.tick",errB,now) end
+ local okCD,errCD=pcall(function() require("winter.bosses.cast_driver").report(self,now) end)
+ if not okCD then logLifecycleError(self,"cast_driver.report",errCD,now) end
 
  -- Controller tick (Scripted or future AI Director)
- self.director:onTick(ctx,world,dt)
+ local okD,errD=pcall(self.director.onTick,self.director,ctx,world,dt)
+ if not okD then logLifecycleError(self,"director.onTick",errD,now) end
 
- return world.enemyCount
+ return world.enemyCount or 0
 end
 
 function Manager:finish(reason)
  local enc=self.active
  local why=reason or "completed"
- local world=self:getWorldSnapshot(true)
+ local now=self.timeFn()
+ local okW,world=pcall(self.getWorldSnapshot,self,true)
+ if not okW then logLifecycleError(self,"getWorldSnapshot(finish)",world,now) world=nil end
  local ctx=self:_buildContext()
  if enc then
   enc.active=false
-  self.director:onEncounterEnd(ctx,why,world)
-  self.events:emit("encounter_finished",{encounterId=enc.id,reason=why,elapsed=self.timeFn()-(enc.startedAt or self.timeFn()),waveCount=enc.wave})
+  local okD,errD=pcall(self.director.onEncounterEnd,self.director,ctx,why,world)
+  if not okD then logLifecycleError(self,"director.onEncounterEnd",errD,now) end
+  local okE,errE=pcall(self.events.emit,self.events,"encounter_finished",{encounterId=enc.id,reason=why,elapsed=now-(enc.startedAt or now),waveCount=enc.wave})
+  if not okE then logLifecycleError(self,"events.emit(encounter_finished)",errE,now) end
  end
  self:cleanup(why)
  self.active=nil
@@ -348,7 +387,8 @@ function Manager:abort(reason)
  local why=reason or "aborted"
  if enc then
   enc.active=false
-  self.events:emit("encounter_aborted",{encounterId=enc.id,reason=why})
+  local okE,errE=pcall(self.events.emit,self.events,"encounter_aborted",{encounterId=enc.id,reason=why})
+  if not okE then logLifecycleError(self,"events.emit(encounter_aborted)",errE) end
  end
  self:cleanup(why)
  self.active=nil
@@ -358,7 +398,8 @@ function Manager:reset(participants,t)
  local def=self.active and self.active.definition
  local count=participants or (self.active and self.active.participants) or 1
  self:abort("reset")
- self.events:emit("encounter_reset",{encounterId=def and def.id or nil})
+ local okE,errE=pcall(self.events.emit,self.events,"encounter_reset",{encounterId=def and def.id or nil})
+ if not okE then logLifecycleError(self,"events.emit(encounter_reset)",errE) end
  if def then return self:start(def,count,t) end
  return nil
 end
@@ -587,12 +628,21 @@ function Manager:cleanup(reason)
   end
  end
  self.tempEntities={}
- self.objects:clearAll(why)
- self.bosses:clearAll()
- if self.hordeAI then self.hordeAI:reset() end
+ local okO,errO=pcall(self.objects.clearAll,self.objects,why)
+ if not okO then logLifecycleError(self,"objects.clearAll",errO) end
+ local okB,errB=pcall(self.bosses.clearAll,self.bosses)
+ if not okB then logLifecycleError(self,"bosses.clearAll",errB) end
+ if self.hordeAI then
+  local okH,errH=pcall(self.hordeAI.reset,self.hordeAI)
+  if not okH then logLifecycleError(self,"hordeAI.reset",errH) end
+ end
  self.zoneIds={}
- if self.arena and self.arena.clear then self.arena.clear() end
- self.world:invalidate()
+ if self.arena and self.arena.clear then
+  local okA,errA=pcall(self.arena.clear)
+  if not okA then logLifecycleError(self,"arena.clear(cleanup)",errA) end
+ end
+ local okW,errW=pcall(self.world.invalidate,self.world)
+ if not okW then logLifecycleError(self,"world.invalidate",errW) end
 end
 
 -- =========================================================================

@@ -54,6 +54,7 @@ local Trolls={
     "soundevents/game_sounds_heroes/game_sounds_witchdoctor.vsndevts",
     "soundevents/game_sounds_heroes/game_sounds_bounty_hunter.vsndevts",
     "soundevents/game_sounds_heroes/game_sounds_meepo.vsndevts",
+    "soundevents/game_sounds_ui_imported.vsndevts",
    },
    sounds={
     voodoo="Hero_WitchDoctor.Voodoo_Restoration.Loop",
@@ -198,6 +199,8 @@ function Trolls.onUnitDied(unit)
    end
   end
  end
+ Trolls.runtime.thiefState[unit]=nil
+ Trolls.runtime.netNext[unit]=nil
  if E.isValid(unit) then E.releaseBusy(unit,unit.wcBusyToken) end
 end
 
@@ -308,13 +311,15 @@ function Trolls.castGroundNet(caster,targetPosOrHero)
   end
   netRec.state="flight"
   E.playSound(C.assets.sounds.netCast,caster,origin)
-  -- CP0/CP1/CP2 follow projectile layout; exact CP mapping for troll_warlord_net_projectile.vpcf is L3-unverified.
+  -- CP0/CP1/CP2 follow projectile layout; vpcf_raw_meta_s2v.json confirms CP4 uses C_OP_AttractToControlPoint.
+  -- Exact CP4/CP5..9 mapping for troll_warlord_net_projectile.vpcf remains L3-unverified.
   local projFx=E.createParticle(C.assets.particles.netProj,origin,nil,nil,SESSION)
   netRec.projFx=projFx
   if projFx and ParticleManager then
-   ParticleManager:SetParticleControl(projFx,0,E.toVector(origin)+Vector(0,0,70))
+   ParticleManager:SetParticleControl(projFx,0,E.toVector({x=origin.x or 0,y=origin.y or 0,z=(origin.z or 0)+70}))
    ParticleManager:SetParticleControl(projFx,1,fixedDest)
-   ParticleManager:SetParticleControl(projFx,2,Vector(C.net.speed,0,0))
+   ParticleManager:SetParticleControl(projFx,2,E.toVector({x=C.net.speed,y=0,z=0}))
+   ParticleManager:SetParticleControl(projFx,4,fixedDest)
   end
 
   local landAt=E.now()+travelTime
@@ -461,7 +466,17 @@ function Trolls.buildDefinition()
     if d.unit then Trolls.onUnitDied(d.unit) end
     if d.kind=="troll_thief" then
      local pos=E.getPos(d.unit)
-     E.popParticle(C.assets.particles.goldDrop,pos,nil,140)
+     -- vpcf_raw_meta_s2v.json confirms lasthit_coins.vpcf binds CP1 via CreateWithinSphere/AttractToControlPoint (position, not radius).
+     -- Exact CP1 coin-target behavior remains L3-unverified.
+     if ParticleManager then
+      local coinFx=ParticleManager:CreateParticle(C.assets.particles.goldDrop,PATTACH_WORLDORIGIN,nil)
+      if coinFx~=nil and coinFx~=false then
+       local pVec=E.toVector(pos)
+       ParticleManager:SetParticleControl(coinFx,0,pVec)
+       ParticleManager:SetParticleControl(coinFx,1,pVec)
+       ParticleManager:ReleaseParticleIndex(coinFx)
+      end
+     end
      E.playSound(C.assets.sounds.gold,nil,pos)
      for _,hero in pairs(manager.team or {}) do
       if E.isValid(hero) and hero.ModifyGold then
@@ -541,6 +556,8 @@ function Trolls.buildDefinition()
        else
         u.wcBusy=false
        end
+      elseif t>=(st.jinadaReadyAt or 0) then
+       u.wcBusy=false
       end
      end
     end

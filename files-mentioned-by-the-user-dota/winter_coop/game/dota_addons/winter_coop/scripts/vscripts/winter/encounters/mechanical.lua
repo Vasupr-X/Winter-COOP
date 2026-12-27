@@ -380,33 +380,49 @@ local function spawnCogProjectile(tinker,startPos,dir)
  local function triggerShockOnUnit(u,res)
   if not res then return end
   local uPos=getPos(u)
-  local shockFx=createParticle(C.assets.particles.cogShock,proj.pos,nil,nil)
-  if shockFx and ParticleManager then
-   ParticleManager:SetParticleControl(shockFx,0,toVector(proj.pos))
-   ParticleManager:SetParticleControl(shockFx,1,toVector(uPos))
-   ParticleManager:ReleaseParticleIndex(shockFx)
+  -- Burst FX (never tracked in E.createParticle session, avoiding double-release on clearAll).
+  -- vpcf_raw_meta_s2v.json confirms rattletrap_cog_attack.vpcf binds CP1 via CreateOnModel/LockToBone.
+  -- Exact attach_hitloc / CP8 / CP9 semantics remain L3-unverified.
+  if ParticleManager then
+   local cogEnt=isValid(ent) and ent or nil
+   local shockFx=ParticleManager:CreateParticle(C.assets.particles.cogShock,cogEnt and PATTACH_ABSORIGIN_FOLLOW or PATTACH_WORLDORIGIN,cogEnt)
+   if shockFx~=nil and shockFx~=false then
+    if cogEnt and ParticleManager.SetParticleControlEnt then
+     ParticleManager:SetParticleControlEnt(shockFx,0,cogEnt,PATTACH_ABSORIGIN_FOLLOW,"attach_hitloc",toVector(proj.pos),true)
+    else
+     ParticleManager:SetParticleControl(shockFx,0,toVector(proj.pos))
+    end
+    if isValid(u) and ParticleManager.SetParticleControlEnt then
+     ParticleManager:SetParticleControlEnt(shockFx,1,u,PATTACH_POINT_FOLLOW,"attach_hitloc",toVector(uPos),true)
+    else
+     ParticleManager:SetParticleControl(shockFx,1,toVector(uPos))
+    end
+    ParticleManager:ReleaseParticleIndex(shockFx)
+   end
   end
   playSound(C.assets.sounds.cogShock,u,uPos)
 
+  local dmgAttacker=(isValid(tinker) and tinker) or u
+  local lockSrc=(isValid(tinker) and tinker) or nil
   if res.action=="heal" then
-   if u.Heal then u:Heal(res.heal,tinker)
+   if u.Heal then u:Heal(res.heal,dmgAttacker)
    elseif u.SetHealth and u.GetMaxHealth then u:SetHealth(math.min(u:GetMaxHealth(),u:GetHealth()+res.heal)) end
    popParticle(C.assets.particles.cogHeal,uPos,u,120)
    if res.knockback then
-    applySmoothKnockback(tinker,u,proj.pos,C.cog.knockbackDistance,C.cog.knockbackDuration)
+    applySmoothKnockback(lockSrc,u,proj.pos,C.cog.knockbackDistance,C.cog.knockbackDuration)
    end
    if EM and EM.events then
     EM.events:emit("mech_cog_heal_clockwerk",{cogId=id,clockwerk=u,heal=res.heal,knockback=res.knockback})
    end
   elseif res.action=="damage" then
    if ApplyDamage then
-    ApplyDamage({victim=u,attacker=tinker,damage=res.damage,damage_type=DAMAGE_TYPE_MAGICAL})
+    ApplyDamage({victim=u,attacker=dmgAttacker,damage=res.damage,damage_type=DAMAGE_TYPE_MAGICAL})
    end
    if res.manaBurn and res.manaBurn>0 and u.Script_ReduceMana then
     pcall(function() u:Script_ReduceMana(res.manaBurn,nil) end)
    end
    if res.knockback then
-    applySmoothKnockback(tinker,u,proj.pos,C.cog.knockbackDistance,C.cog.knockbackDuration)
+    applySmoothKnockback(lockSrc,u,proj.pos,C.cog.knockbackDistance,C.cog.knockbackDuration)
    end
    if EM and EM.events then
     EM.events:emit("mech_cog_hit_hero",{cogId=id,hero=u,damage=res.damage,manaBurn=res.manaBurn})
@@ -430,13 +446,14 @@ local function spawnCogProjectile(tinker,startPos,dir)
    if GridNav and GridNav.IsTraversable then
     canStep=function(np,prevP)
      local gpNext=groundPos(np,nil)
-     return GridNav:IsTraversable(gpNext) and not GridNav:IsBlocked(gpNext) and math.abs((gpNext.z or 0)-(prevP.z or 0))<=115
+     return GridNav:IsTraversable(gpNext) and (not GridNav.IsBlocked or not GridNav:IsBlocked(gpNext)) and math.abs((gpNext.z or 0)-(prevP.z or 0))<=115
     end
    end
    Mechanical.stepLinearProjectile(proj,dt,canStep)
    local gpNow=groundPos(proj.pos,ent)
    proj.pos={x=gpNow.x or proj.pos.x,y=gpNow.y or proj.pos.y,z=gpNow.z or proj.pos.z or 0}
-   if isValid(ent) and ent.SetAbsOrigin then ent:SetAbsOrigin(gpNow) end
+   if isValid(ent) and ent.SetAbsOrigin then ent:SetAbsOrigin(gpNow)
+   elseif fx and ParticleManager then ParticleManager:SetParticleControl(fx,0,gpNow) end
    if proj.hazardId and EM and EM.objects then
     EM.objects:updateHazard(proj.hazardId,{pos=proj.pos})
    end
@@ -540,16 +557,18 @@ local function spawnRocketProjectile(tinker,startPos,dir)
   if GridNav and GridNav.IsTraversable then
    canStep=function(np,prevP)
     local gpNext=groundPos(np,nil)
-    return GridNav:IsTraversable(gpNext) and not GridNav:IsBlocked(gpNext) and math.abs((gpNext.z or 0)-(prevP.z or 0))<=115
+    return GridNav:IsTraversable(gpNext) and (not GridNav.IsBlocked or not GridNav:IsBlocked(gpNext)) and math.abs((gpNext.z or 0)-(prevP.z or 0))<=115
    end
   end
   local stillMoving=Mechanical.stepLinearProjectile(proj,dt,canStep)
   local gpNow=groundPos(proj.pos,ent)
   proj.pos={x=gpNow.x or proj.pos.x,y=gpNow.y or proj.pos.y,z=gpNow.z or proj.pos.z or 0}
+  local flyPos=toVector({x=proj.pos.x,y=proj.pos.y,z=proj.pos.z+(C.rocket.heightOffset or 75)})
   if isValid(ent) and ent.SetAbsOrigin then
-   local flyPos=toVector({x=proj.pos.x,y=proj.pos.y,z=proj.pos.z+(C.rocket.heightOffset or 75)})
    ent:SetAbsOrigin(flyPos)
    if ent.SetForwardVector then ent:SetForwardVector(toVector(dir)) end
+  elseif trailFx and ParticleManager then
+   ParticleManager:SetParticleControl(trailFx,0,flyPos)
   end
 
   local hitHero=Mechanical.checkRocketHit(proj,findOpposingHeroes(teamNum),C.rocket.hitRadius)
@@ -557,10 +576,10 @@ local function spawnRocketProjectile(tinker,startPos,dir)
    popParticle(C.assets.particles.rocketExplode,gpNow,nil,C.rocket.hitRadius)
    playSound(C.assets.sounds.rocketExplode,hitHero,gpNow)
    if ApplyDamage then
-    ApplyDamage({victim=hitHero,attacker=tinker,damage=C.rocket.damage,damage_type=DAMAGE_TYPE_MAGICAL})
+    ApplyDamage({victim=hitHero,attacker=(isValid(tinker) and tinker) or hitHero,damage=C.rocket.damage,damage_type=DAMAGE_TYPE_MAGICAL})
    end
    if isAlive(hitHero) and hitHero.AddNewModifier then
-    hitHero:AddNewModifier(tinker,nil,"modifier_stunned",{duration=C.rocket.stunDuration})
+    hitHero:AddNewModifier((isValid(tinker) and tinker) or nil,nil,"modifier_stunned",{duration=C.rocket.stunDuration})
    end
    if EM and EM.events then
     EM.events:emit("mech_rocket_hit_hero",{rocketId=id,hero=hitHero,damage=C.rocket.damage,stun=C.rocket.stunDuration})
@@ -786,6 +805,8 @@ function Mechanical.startTinkerCycle(tinker,ignoreAiPause)
  st.cancel=scheduleTimer(C.tinker.thinkInterval,function()
   if not st.cycleRunning or not isAlive(tinker) then
    st.cycleRunning=false
+   abortPendingTinkerAction(tinker,st)
+   stopSound(C.assets.sounds.rearm,tinker)
    return nil
   end
   local A=require("winter.arena")
