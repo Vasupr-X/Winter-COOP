@@ -52,11 +52,17 @@ function A.spot(i,n,r)
 end
 local cfg=require("winter.run").config
 local function free(p,team)
- for _,h in pairs(team) do if h:IsAlive() and (h:GetAbsOrigin()-p):Length2D()<420 then return false end end
+ for _,h in pairs(team or {}) do if h and (not h.IsNull or not h:IsNull()) and h:IsAlive() and (h:GetAbsOrigin()-p):Length2D()<420 then return false end end
  return true
 end
 local function close(p)
- ParticleManager:DestroyParticle(p.fx,true) ParticleManager:ReleaseParticleIndex(p.fx)
+ if not p or not p.fx then return end
+ local fx=p.fx
+ p.fx=nil
+ if ParticleManager then
+  ParticleManager:DestroyParticle(fx,true)
+  ParticleManager:ReleaseParticleIndex(fx)
+ end
 end
 function A.queue(trial,n,index,team,t,captain)
  local radii=A.getWaveSpawnRadii()
@@ -66,8 +72,13 @@ function A.queue(trial,n,index,team,t,captain)
    local p=A.spot(i+index*.37+j*n/12,n,r)
    if free(p,team) then
     local fx=ParticleManager:CreateParticle("particles/items2_fx/teleport_start.vpcf",PATTACH_WORLDORIGIN,nil)
+    -- NOTE (UNVERIFIED_L3): patch-7052 teleport_start.vpcf root uses CPs [0,2,7,30..43] + 9 uncached children; keep CP0/CP1=p until L3 check.
     ParticleManager:SetParticleControl(fx,0,p) ParticleManager:SetParticleControl(fx,1,p)
-    if i==1 then EmitSoundOnLocationWithCaster(p,"Hero_Muerta.Ofrenda.Spawn",select(2,next(team))) end
+    if i==1 and EmitSoundOnLocationWithCaster then
+     local _,soundCaster=next(team or {})
+     if soundCaster and soundCaster.IsNull and soundCaster:IsNull() then soundCaster=nil end
+     EmitSoundOnLocationWithCaster(p,"Hero_Muerta.Ofrenda.Spawn",soundCaster)
+    end
     table.insert(A.pending,{p=p,at=t+cfg.warning+.07*i,kind=captain or trial.pool[1+(i-1+index)%#trial.pool],fx=fx})
     break
    end
@@ -93,10 +104,10 @@ function A.clear()
  A.pending={}
  C.clear()
  for _,u in ipairs(A.units or {}) do
-  if not u:IsNull() then
-   T.entityRemove(u,"arena_clear")
-   require("winter.wardrobe").clear(u)
-   UTIL_Remove(u)
+  if u and not u:IsNull() then
+   pcall(T.entityRemove,u,"arena_clear")
+   pcall(function() require("winter.wardrobe").clear(u) end)
+   if UTIL_Remove then pcall(UTIL_Remove,u) end
   end
  end
  A.units={} A.foes={}
@@ -138,29 +149,31 @@ function A.registerCombatAlly(u)
 end
 function A.unregisterCombatAlly(u)
  for i=#A.combatAllies,1,-1 do
-  if A.combatAllies[i]==u or A.combatAllies[i]:IsNull() then table.remove(A.combatAllies,i) end
+  local ally=A.combatAllies[i]
+  if ally==u or not ally or ally:IsNull() then table.remove(A.combatAllies,i) end
  end
 end
 function A.step(team,order,behaviorHook)
  local left=0
  for i=#A.combatAllies,1,-1 do
-  if A.combatAllies[i]:IsNull() then table.remove(A.combatAllies,i) end
+  local ally=A.combatAllies[i]
+  if not ally or ally:IsNull() then table.remove(A.combatAllies,i) end
  end
  local wd=nil
- for _,u in ipairs(A.foes) do
-  if not u:IsNull() and u:IsAlive() then
+ for _,u in ipairs(A.foes or {}) do
+  if u and not u:IsNull() and u:IsAlive() then
    left=left+1
    if order and not u.wcDuo and not A.aiPaused and not u.wcAiPaused and not u.wcBusy and not u:HasModifier("modifier_wc_rage") and not u:HasModifier("modifier_wc_flight") then
     local closest,range=nil,math.huge
-    for _,h in pairs(team) do
-     if h:IsAlive() then
+    for _,h in pairs(team or {}) do
+     if h and (not h.IsNull or not h:IsNull()) and h:IsAlive() then
       local d=(u:GetAbsOrigin()-h:GetAbsOrigin()):Length2D()
       if d<range then closest=h range=d end
      end
     end
     -- Autonomous combat allies (e.g. Pudge Junior) are valid enemy combat targets without being player slots (KB §3.3.1)
     for _,ally in ipairs(A.combatAllies) do
-     if not ally:IsNull() and ally:IsAlive() and not ally:IsInvulnerable() and not ally:IsOutOfGame() then
+     if ally and not ally:IsNull() and ally:IsAlive() and not ally:IsInvulnerable() and not ally:IsOutOfGame() then
       local d=(u:GetAbsOrigin()-ally:GetAbsOrigin()):Length2D()
       if d<range then closest=ally range=d end
      end
@@ -189,7 +202,7 @@ function A.step(team,order,behaviorHook)
      end
     end
    end
-  elseif not u:IsNull() and not u:IsAlive() and u.wcOutfit and not (u.IsRealHero and u:IsRealHero()) then
+  elseif u and not u:IsNull() and not u:IsAlive() and u.wcOutfit and not (u.IsRealHero and u:IsRealHero()) then
    -- Delay corpse wearable cleanup by 2.5s so dead enemies don't pop naked mid-death-animation.
    local now=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
    u.wcDeadAt=u.wcDeadAt or now

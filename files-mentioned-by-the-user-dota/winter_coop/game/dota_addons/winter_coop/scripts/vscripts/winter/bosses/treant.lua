@@ -82,6 +82,22 @@ local function createParticle(path,pos,owner,radius)
  return id
 end
 
+-- Patch-7052 treant_naturesguise_cast.vpcf (C_INIT_CreateWithinSphere CP1) and
+-- treant_naturesguise_pulse.vpcf (C_INIT_CreateWithinBox CP1) expect CP1 as a world-space origin, NOT a radius scalar.
+local function createUnitOriginParticle(path,unit,pos)
+ if not ParticleManager or not path then return nil end
+ local id=createParticle(path,pos,unit,nil)
+ if id then
+  local v=toVector(pos or getPos(unit))
+  if isValid(unit) and ParticleManager.SetParticleControlEnt then
+   pcall(ParticleManager.SetParticleControlEnt,ParticleManager,id,1,unit,PATTACH_ABSORIGIN_FOLLOW,"",v,true)
+  else
+   ParticleManager:SetParticleControl(id,1,v)
+  end
+ end
+ return id
+end
+
 local function popParticle(path,pos,owner,radius)
  local id=createParticle(path,pos,owner,radius)
  if id and ParticleManager then ParticleManager:ReleaseParticleIndex(id) end
@@ -1100,8 +1116,7 @@ end
 local function emitGuisePulse(ctx,curTime)
  local boss=ctx.boss
  if not isValid(boss) then return end
- local radius=C.ambush.guiseTreeRadius or 265
- replaceTrackedFx(ctx,"guisePulseFx",createParticle(C.assets.particles.guisePulse,getPos(boss),boss,radius))
+ replaceTrackedFx(ctx,"guisePulseFx",createUnitOriginParticle(C.assets.particles.guisePulse,boss,getPos(boss)))
  local gs=ensureGuiseState(ctx)
  gs.lastPulseAt=curTime
 end
@@ -1119,7 +1134,7 @@ local function enterNaturesGuise(ctx,curTime,nearTree,playSoundFlag)
   boss:AddNewModifier(boss,nil,"modifier_wc_treant_guise",{})
  end
  local radius=C.ambush.guiseTreeRadius or 265
- replaceTrackedFx(ctx,"guiseFx",createParticle(C.assets.particles.guiseCast,getPos(boss),boss,radius))
+ replaceTrackedFx(ctx,"guiseFx",createUnitOriginParticle(C.assets.particles.guiseCast,boss,getPos(boss)))
  emitGuisePulse(ctx,curTime)
  if playSoundFlag~=false then
   playSound(C.assets.sounds.guise,boss,getPos(boss))
@@ -1374,7 +1389,7 @@ local function executeAmbush(ctx,bossState,hint,world)
         damage_type=DAMAGE_TYPE_MAGICAL,
        })
       end
-      if isAlive(strikeTarget) and strikeTarget.AddNewModifier then
+      if isAlive(strikeTarget) and strikeTarget.AddNewModifier and isValid(boss) then
        strikeTarget:AddNewModifier(boss,nil,"modifier_wc_treant_ambush_root",{duration=C.ambush.rootDuration})
       end
       ctx.manager.events:emit("treant_ambush_strike",{
@@ -1520,6 +1535,7 @@ local function launchVineFromTree(ctx,et,world)
 
   local live=aliveHeroesFromWorld(ctx.manager:getWorldSnapshot(false),ctx.manager.team)
   for _,h in ipairs(live) do
+   if not isAlive(ctx.boss) then return nil end
    if TreantBoss.pointToSegmentDist2D(h.pos,startPos,endPos)<=halfW then
     if ApplyDamage then
      ApplyDamage({
@@ -1529,7 +1545,7 @@ local function launchVineFromTree(ctx,et,world)
       damage_type=DAMAGE_TYPE_MAGICAL,
      })
     end
-    if isAlive(h.entity) and h.entity.AddNewModifier then
+    if isAlive(h.entity) and h.entity.AddNewModifier and isValid(ctx.boss) then
      h.entity:AddNewModifier(ctx.boss,nil,"modifier_wc_treant_vine_slow",{duration=C.enchanted.vineTickInterval+0.2})
     end
    end
@@ -1575,7 +1591,15 @@ local function endEnchantedPhase(ctx,reason)
   local et=ctx.enchantedTrees[ids[i]]
   if et then
    et.suppressEnt=true
-   ctx.manager:destroyObject(ids[i],reason or "phase_ended",nil)
+   pcall(ctx.manager.destroyObject,ctx.manager,ids[i],reason or "phase_ended",nil)
+   if et.trackedParticles and #et.trackedParticles>0 then
+    for j=1,#et.trackedParticles do
+     releaseFx(ctx,et.trackedParticles[j])
+    end
+    et.trackedParticles={}
+    et.tetherFx=nil
+    et.eyesFx=nil
+   end
   end
  end
  ctx.enchantedTrees={}
@@ -1667,8 +1691,11 @@ local function executeEnchantTrees(ctx,bossState,hint,world)
     if eyesFx then trackedParticles[#trackedParticles+1]=eyesFx end
     local tetherFx=trackFx(ctx,createParticle(C.assets.particles.tether,pos,nil,nil))
     if tetherFx and ParticleManager then
-     ParticleManager:SetParticleControl(tetherFx,0,toVector(pos))
+     local treeVec=toVector(pos)
+     ParticleManager:SetParticleControl(tetherFx,0,treeVec)
      ParticleManager:SetParticleControl(tetherFx,1,toVector(getPos(boss)))
+     -- Patch-7052 treant_leech_seed.vpcf binds CP5 to C_INIT_CreateWithinSphere & C_OP_ConstrainDistanceToPath start.
+     ParticleManager:SetParticleControl(tetherFx,5,treeVec)
      trackedParticles[#trackedParticles+1]=tetherFx
     end
 
@@ -2024,12 +2051,12 @@ function TreantBoss.buildDefinition()
    if not ctx or ctx.cleaned then return end
    ctx.cleaned=true
 
-   endAmbush(ctx,reason)
-   endEnchantedPhase(ctx,reason)
-   TreantBoss.breakNaturesGuise(ctx,reason,0)
+   pcall(endAmbush,ctx,reason)
+   pcall(endEnchantedPhase,ctx,reason)
+   pcall(TreantBoss.breakNaturesGuise,ctx,reason,0)
 
    for _,rec in ipairs(ctx.eventTokens or {}) do
-    manager.events:off(rec.kind,rec.token)
+    pcall(manager.events.off,manager.events,rec.kind,rec.token)
    end
    ctx.eventTokens={}
 

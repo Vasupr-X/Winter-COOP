@@ -40,7 +40,7 @@ local function sfStat(h,key)
  return val
 end
 local function valid(u) return u and not u:IsNull() and u:IsAlive() end
-local function remove(p) if not p then return end pm:DestroyParticle(p,true) pm:ReleaseParticleIndex(p) end
+local function remove(p) if not p or not pm then return end pm:DestroyParticle(p,true) pm:ReleaseParticleIndex(p) end
 local function removeMod(h,name,owner)
  if not h or h:IsNull() then return end
  if h.FindModifierByName then
@@ -80,7 +80,7 @@ function modifier_wc_rescue:OnIntervalThink()
  if not self:GetParent():HasModifier("modifier_lich_frost_shield") then self:Destroy() end
 end
 function modifier_wc_rescue:OnTakeDamage(e)
- if not IsServer() or e.unit~=self:GetParent() or e.unit:GetHealth()>1 then return end
+ if not IsServer() or not e or not e.unit or e.unit:IsNull() or e.unit~=self:GetParent() or e.unit:GetHealth()>1 then return end
  if require("winter.second_lycan").immortal(e.unit) then return end
  e.unit.wcSavedAt=GameRules:GetGameTime()
  e.unit:AddNewModifier(self:GetCaster(),self:GetAbility(),"modifier_wc_frozen",{duration=require("winter.second_cfg").lich.ice})
@@ -139,7 +139,8 @@ modifier_wc_bite=class({})
 function modifier_wc_bite:DeclareFunctions() return {MODIFIER_EVENT_ON_ATTACK_LANDED,MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE} end
 function modifier_wc_bite:GetModifierBaseDamageOutgoing_Percentage() if not self:GetParent().winterFoe then return cfg.weaken end end
 function modifier_wc_bite:OnAttackLanded(e)
- if not IsServer() or e.attacker~=self:GetParent() or not e.target:IsRealHero() then return end
+ if not IsServer() or not e or not e.attacker or e.attacker:IsNull() or e.attacker~=self:GetParent() then return end
+ if not e.target or e.target:IsNull() or not e.target:IsAlive() or not (e.target.IsRealHero and e.target:IsRealHero()) then return end
  local k=e.attacker.wc
  if k=="wraith" or (k=="alpha" and RollPercentage(cfg.chance)) then
   e.target:AddNewModifier(e.attacker,nil,k=="alpha" and "modifier_wc_bite" or "modifier_wc_frail",{duration=cfg.debuff})
@@ -162,13 +163,19 @@ function C.setup(u,k)
  if k=="alpha" then
   u:AddNewModifier(u,nil,"modifier_wc_bite",{})
   if C.alphaAuras[u] then remove(C.alphaAuras[u]) C.alphaAuras[u]=nil end
-  C.alphaAuras[u]=pm:CreateParticle(art.alphaAura,PATTACH_ABSORIGIN_FOLLOW,u)
+  if pm then C.alphaAuras[u]=pm:CreateParticle(art.alphaAura,PATTACH_ABSORIGIN_FOLLOW,u) end
  elseif k=="wraith" then
   u:AddNewModifier(u,nil,"modifier_wc_bite",{})
  end
  if k=="vhoul" then local a=u:FindAbilityByName("gnoll_assassin_envenomed_weapon") print("[WC] vhoul "..u:entindex().." passive "..(a and a:GetLevel() or -1)) end
- local p=effect("spawn",u:GetAbsOrigin())
- pm:ReleaseParticleIndex(p)
+ if pm then
+  local spawnPos=u:GetAbsOrigin()
+  local p=effect("spawn",spawnPos)
+  -- Patch-7052 teleport_end.vpcf binds CP1 to C_INIT_CreateWithinSphereTransform and derives CP3 from CP1.
+  pm:SetParticleControl(p,1,spawnPos)
+  pm:SetParticleControl(p,3,spawnPos)
+  pm:ReleaseParticleIndex(p)
+ end
 end
 local function zone(u,h,t)
  local blood=u.wc=="blood"
@@ -219,9 +226,9 @@ local function clean(z)
    removeMod(h,"modifier_silence",z.owner)
   end
   if z.owner and not z.owner:IsNull() then
-   if StopSoundOn then StopSoundOn("Hero_Muerta.Revenants",z.owner) end
-   z.owner:StopSound("Hero_Muerta.Revenants")
-   z.owner:EmitSound("Hero_Muerta.Revenants.End")
+   if StopSoundOn then pcall(StopSoundOn,"Hero_Muerta.Revenants",z.owner) end
+   if z.owner.StopSound then pcall(z.owner.StopSound,z.owner,"Hero_Muerta.Revenants") end
+   if z.owner.EmitSound then pcall(z.owner.EmitSound,z.owner,"Hero_Muerta.Revenants.End") end
   end
  end
  z.slowedHeroes={}
@@ -232,8 +239,8 @@ local function cleanSiphon(s)
  s.cleaned=true
  if s.fx then remove(s.fx) s.fx=nil end
  if s.target and not s.target:IsNull() then
-  if StopSoundOn then StopSoundOn("Hero_DeathProphet.SpiritSiphon.Target",s.target) end
-  if s.target.StopSound then s.target:StopSound("Hero_DeathProphet.SpiritSiphon.Target") end
+  if StopSoundOn then pcall(StopSoundOn,"Hero_DeathProphet.SpiritSiphon.Target",s.target) end
+  if s.target.StopSound then pcall(s.target.StopSound,s.target,"Hero_DeathProphet.SpiritSiphon.Target") end
   removeMod(s.target,"modifier_wc_spirit_siphon_slow",s.owner)
   removeMod(s.target,"modifier_death_prophet_spirit_siphon_slow",s.owner)
  end
@@ -289,16 +296,26 @@ function C.clear()
  C.packBuffed={}
 end
 local function strike(z,h)
- if z.blood then
-  pm:ReleaseParticleIndex(effect("bloodImpact",h:GetAbsOrigin()))
- else
-  pm:ReleaseParticleIndex(effect("impact",h:GetAbsOrigin()))
-  h:EmitSound("Hero_Muerta.Revenants.Damage.Hero")
+ if not valid(h) then return end
+ local hitPos=h:GetAbsOrigin()
+ local caster=(z.owner and not z.owner:IsNull()) and z.owner or nil
+ if pm then
+  if z.blood then
+   -- Patch-7052 bloodseeker_bloodritual_impact.vpcf binds CP1 to C_INIT_VelocityRadialRandom & C_OP_AttractToControlPoint.
+   local bi=effect("bloodImpact",hitPos)
+   pm:SetParticleControl(bi,1,hitPos)
+   pm:ReleaseParticleIndex(bi)
+  else
+   pm:ReleaseParticleIndex(effect("impact",hitPos))
+  end
  end
- ApplyDamage({victim=h,attacker=z.owner,damage=z.blood and cfg.riteDamage or cfg.damage,damage_type=z.blood and DAMAGE_TYPE_PURE or DAMAGE_TYPE_MAGICAL})
- if valid(h) then
-  h:AddNewModifier(z.owner,nil,"modifier_silence",{duration=z.blood and cfg.riteSilence or cfg.silence})
-  if not z.blood and z.silencedHeroes then z.silencedHeroes[h]=true end
+ if not z.blood and h.EmitSound then pcall(h.EmitSound,h,"Hero_Muerta.Revenants.Damage.Hero") end
+ if caster then
+  ApplyDamage({victim=h,attacker=caster,damage=z.blood and cfg.riteDamage or cfg.damage,damage_type=z.blood and DAMAGE_TYPE_PURE or DAMAGE_TYPE_MAGICAL})
+  if valid(h) and not caster:IsNull() then
+   h:AddNewModifier(caster,nil,"modifier_silence",{duration=z.blood and cfg.riteSilence or cfg.silence})
+   if not z.blood and z.silencedHeroes then z.silencedHeroes[h]=true end
+  end
  end
 end
 local function divert(e,p,target,source)
@@ -318,8 +335,10 @@ local function divert(e,p,target,source)
   end
   local dir=d:Normalized()
   p=p+dir*step
-  pm:SetParticleControl(fx,0,p) pm:SetParticleControlForward(fx,0,dir)
-  pm:SetParticleControl(trail,0,p) pm:SetParticleControl(trail,1,target:GetAbsOrigin()) pm:SetParticleControlForward(trail,0,dir)
+  if pm then
+   if fx then pm:SetParticleControl(fx,0,p) pm:SetParticleControlForward(fx,0,dir) end
+   if trail then pm:SetParticleControl(trail,0,p) pm:SetParticleControl(trail,1,target:GetAbsOrigin()) pm:SetParticleControlForward(trail,0,dir) end
+  end
   return .02
  end,function() remove(fx) remove(trail) end)
 end
@@ -354,10 +373,14 @@ function C.tick(team,t)
   local insideNow={}
   if valid(z.owner) then
    if z.blood and z.ends and t>=z.ends then
-    local ex=effect("bloodExplode",z.pos)
-    pm:SetParticleControl(ex,1,Vector(z.r,z.r,z.r))
-    pm:ReleaseParticleIndex(ex)
-    EmitSoundOnLocationWithCaster(z.pos,"hero_bloodseeker.bloodRite.silence",z.owner)
+    if pm then
+     local ex=effect("bloodExplode",z.pos)
+     pm:SetParticleControl(ex,1,Vector(z.r,z.r,z.r))
+     -- Match parent bloodseeker_bloodritual_ring.vpcf (CPs [1,3,60,61,62]).
+     pm:SetParticleControl(ex,3,z.pos)
+     pm:ReleaseParticleIndex(ex)
+    end
+    if EmitSoundOnLocationWithCaster then EmitSoundOnLocationWithCaster(z.pos,"hero_bloodseeker.bloodRite.silence",z.owner) end
    end
    for _,h in pairs(team) do
     if valid(h) and (h:GetAbsOrigin()-z.pos):Length2D()<=z.r then
@@ -368,6 +391,7 @@ function C.tick(team,t)
       h:AddNewModifier(z.owner,nil,"modifier_wc_calling_slow",{duration=.35})
      elseif z.ends and t>=z.ends then
       strike(z,h)
+      if not z.owner or z.owner:IsNull() then break end
      end
     end
    end
@@ -461,10 +485,16 @@ function C.tick(team,t)
       remove(e.fx) remove(e.trail) e.fx=nil e.trail=nil e.hidden=true
      end
      if not e.spent then
-      pm:SetParticleControl(e.fx,0,v) pm:SetParticleControlForward(e.fx,0,f)
-      pm:SetParticleControl(e.trail,0,v) pm:SetParticleControl(e.trail,1,z.pos) pm:SetParticleControlForward(e.trail,0,f)
+      if pm then
+       if e.fx then pm:SetParticleControl(e.fx,0,v) pm:SetParticleControlForward(e.fx,0,f) end
+       if e.trail then pm:SetParticleControl(e.trail,0,v) pm:SetParticleControl(e.trail,1,z.pos) pm:SetParticleControlForward(e.trail,0,f) end
+      end
       if not target then for _,h in pairs(team) do
-       if valid(h) and (z.hits[h] or 0)<=t and (h:GetAbsOrigin()-v):Length2D()<cfg.hit then strike(z,h) z.hits[h]=t+1 end
+       if valid(h) and (z.hits[h] or 0)<=t and (h:GetAbsOrigin()-v):Length2D()<cfg.hit then
+        strike(z,h)
+        z.hits[h]=t+1
+        if not z.owner or z.owner:IsNull() then break end
+       end
       end end
      end
     end

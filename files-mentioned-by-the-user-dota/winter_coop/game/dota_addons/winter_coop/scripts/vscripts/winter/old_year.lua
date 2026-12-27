@@ -292,10 +292,10 @@ local function destroyAmbientFx()
  st.ambientFx = nil
  if ParticleManager then
   if ParticleManager.DestroyParticle then
-   ParticleManager:DestroyParticle(id, true)
+   pcall(ParticleManager.DestroyParticle, ParticleManager, id, true)
   end
   if ParticleManager.ReleaseParticleIndex then
-   ParticleManager:ReleaseParticleIndex(id)
+   pcall(ParticleManager.ReleaseParticleIndex, ParticleManager, id)
   end
  end
 end
@@ -850,8 +850,8 @@ function OldYear.cleanup()
  if isValidEnt(st.unit) then
   fadeRiseGesture(st.unit)
   if st.unit.RemoveModifierByName then
-   st.unit:RemoveModifierByName("modifier_wc_old_year_seated")
-   st.unit:RemoveModifierByName("modifier_wc_old_year_active")
+   pcall(st.unit.RemoveModifierByName, st.unit, "modifier_wc_old_year_seated")
+   pcall(st.unit.RemoveModifierByName, st.unit, "modifier_wc_old_year_active")
   end
   if UTIL_Remove then pcall(UTIL_Remove, st.unit) end
  else
