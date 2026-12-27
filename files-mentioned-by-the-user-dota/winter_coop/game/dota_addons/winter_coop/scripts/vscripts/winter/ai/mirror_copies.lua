@@ -935,19 +935,28 @@ local function collectMirrorSummons(st, mgr, now, forceScan)
   end
  end
  for _, u in ipairs(st.summons) do addIfOwned(u) end
- if mgr and mgr.arena and mgr.arena.foes then
-  for _, u in ipairs(mgr.arena.foes) do addIfOwned(u) end
+ if mgr and mgr.arena then
+  if mgr.arena.foes then
+   for _, u in ipairs(mgr.arena.foes) do addIfOwned(u) end
+  end
+  if mgr.arena.units then
+   for _, u in ipairs(mgr.arena.units) do addIfOwned(u) end
+  end
  end
  if FindUnitsInRadius and DOTA_TEAM_BADGUYS then
   local center = (mgr and mgr.arena and mgr.arena.center) or (Vector and Vector(0, 0, 0)) or { x = 0, y = 0, z = 0 }
+  local scanRadius = ((ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or 1720) + 400
+  local targetTypes = (DOTA_UNIT_TARGET_HERO and DOTA_UNIT_TARGET_BASIC)
+   and (DOTA_UNIT_TARGET_HERO + DOTA_UNIT_TARGET_BASIC + (DOTA_UNIT_TARGET_OTHER or 0))
+   or (DOTA_UNIT_TARGET_ALL or 31)
   local okU, units = pcall(
    FindUnitsInRadius,
    DOTA_TEAM_BADGUYS,
    center,
    nil,
-   8000,
+   scanRadius,
    DOTA_UNIT_TARGET_TEAM_FRIENDLY or 1,
-   DOTA_UNIT_TARGET_ALL or 31,
+   targetTypes,
    DOTA_UNIT_TARGET_FLAG_INVULNERABLE or 0,
    FIND_ANY_ORDER or 0,
    false

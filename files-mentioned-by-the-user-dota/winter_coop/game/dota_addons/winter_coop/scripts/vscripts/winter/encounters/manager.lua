@@ -536,18 +536,18 @@ local function applyBehaviorCommand(u,cmd,fallbackTarget)
  if not cmd or type(cmd)~="table" then return false end
  local act=cmd.action
  if act=="hold" then
-  if u.Stop then u:Stop() end
-  return true
+  if u.Stop then u:Stop() return true end
+  return false
  elseif act=="move" and cmd.pos then
-  if u.MoveToPosition then u:MoveToPosition(cmd.pos) end
-  return true
+  if u.MoveToPosition then u:MoveToPosition(cmd.pos) return true end
+  return false
  elseif act=="retreat" and cmd.pos then
-  if u.MoveToPosition then u:MoveToPosition(cmd.pos) end
-  return true
+  if u.MoveToPosition then u:MoveToPosition(cmd.pos) return true end
+  return false
  elseif act=="attack" then
   local t=cmd.target or fallbackTarget
-  if t and u.MoveToTargetToAttack then u:MoveToTargetToAttack(t) end
-  return true
+  if t and u.MoveToTargetToAttack then u:MoveToTargetToAttack(t) return true end
+  return false
  elseif act=="cast" and cmd.ability then
   local a=type(cmd.ability)=="string" and (u.FindAbilityByName and u:FindAbilityByName(cmd.ability)) or cmd.ability
   if a and a.IsFullyCastable and a:IsFullyCastable() then
@@ -573,11 +573,17 @@ function Manager:stepEnemies(team,shouldOrder)
  return self.arena.step(team or self.team,shouldOrder,function(u,defaultTarget,defaultDist)
   local chosenTarget=self.director:selectTarget(u,candidates,ctx,world) or defaultTarget
   local dist=defaultDist
-  if chosenTarget~=defaultTarget and isValid(chosenTarget) and u.GetAbsOrigin and chosenTarget.GetAbsOrigin then
-   dist=(u:GetAbsOrigin()-chosenTarget:GetAbsOrigin()):Length2D()
+  if chosenTarget~=defaultTarget and isValid(chosenTarget) then
+   if u.GetAbsOrigin and chosenTarget.GetAbsOrigin then
+    dist=(u:GetAbsOrigin()-chosenTarget:GetAbsOrigin()):Length2D()
+   elseif u.pos and chosenTarget.pos then
+    local dx=(u.pos.x or 0)-(chosenTarget.pos.x or 0)
+    local dy=(u.pos.y or 0)-(chosenTarget.pos.y or 0)
+    dist=math.sqrt(dx*dx+dy*dy)
+   end
   end
   local cmd=self.director:selectUnitBehavior(u,chosenTarget,dist,ctx,world)
-  if not cmd and chosenTarget==defaultTarget and self.hordeAI and self.hordeAI.enabled then
+  if not cmd and self.hordeAI and self.hordeAI.enabled then
    cmd=self.hordeAI:decide(u,chosenTarget,dist,world)
   end
   if cmd and applyBehaviorCommand(u,cmd,chosenTarget) then

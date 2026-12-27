@@ -130,30 +130,153 @@ local function recordHeroProfilerOrder(e)
   if type(pid)~="number" or pid<0 then return end
   local ot=e.order_type
   if not ot then return end
-  local actionKind,castName=nil,nil
-  if ot==DOTA_UNIT_ORDER_ATTACK_TARGET then
-   actionKind="engage_melee"
-   local chosen=nil
-   if type(e.units)=="table" then
-    for _,idx in pairs(e.units) do
-     local u=type(idx)=="number" and EntIndexToHScript(idx) or nil
-     if X.valid(u) then
-      if not chosen then chosen=u end
-      if u.IsRealHero and u:IsRealHero() then chosen=u break end
+  local chosen=nil
+  if type(e.units)=="table" then
+   for _,idx in pairs(e.units) do
+    local u=type(idx)=="number" and EntIndexToHScript(idx) or nil
+    if X.valid(u) then
+     if not chosen then chosen=u end
+     if u.IsRealHero and u:IsRealHero() then chosen=u break end
+    end
+   end
+  end
+  if not X.valid(chosen) then return end
+  local function d2(a,b)
+   local dx=(a.x or 0)-(b.x or 0)
+   local dy=(a.y or 0)-(b.y or 0)
+   return math.sqrt(dx*dx+dy*dy)
+  end
+  local function getPosSafe(u)
+   if not X.valid(u) then return nil end
+   if u.GetAbsOrigin then
+    local okP,p=pcall(u.GetAbsOrigin,u)
+    if okP and type(p)=="table" and type(p.x)=="number" and type(p.y)=="number" then return p end
+   end
+   return (type(u.pos)=="table" and type(u.pos.x)=="number" and type(u.pos.y)=="number") and u.pos or nil
+  end
+  local function classifyTarget(t)
+   if not X.valid(t) then return nil end
+   if (X.isBoss and X.isBoss(t)) or t.boss or t.wcCategory=="boss" then return "boss" end
+   if t.captain or t.wcCategory=="captain" or t.wcRole=="captain" then return "captain" end
+   local k=tostring(t.wc or t.kind or "")
+   if t.wcRole=="caster" or k=="troll_net" or k=="wildwing_ripper" or k=="shaman" or k=="troll_priest" or k=="treant_mage" or k=="meepo_caster" then
+    return "caster"
+   end
+   return "creep"
+  end
+  local hpRatio=1.0
+  if chosen.GetHealth and chosen.GetMaxHealth then
+   local okH,hp=pcall(chosen.GetHealth,chosen)
+   local okM,maxHp=pcall(chosen.GetMaxHealth,chosen)
+   if okH and okM and type(hp)=="number" and type(maxHp)=="number" and maxHp>0 then
+    hpRatio=math.max(0,math.min(1,hp/maxHp))
+   end
+  end
+  local hpPct=hpRatio*100
+  local hPos=getPosSafe(chosen)
+  local targetEnt=nil
+  local tIdx=tonumber(e.entindex_target) or -1
+  if tIdx>0 and EntIndexToHScript then
+   local te=EntIndexToHScript(tIdx)
+   if X.valid(te) then targetEnt=te end
+  end
+  local foeCount,nearestFoe,nearestDist=0,nil,math.huge
+  if hPos and X.all and chosen.GetTeamNumber then
+   local okF,foes=pcall(X.all,chosen,hPos,1200)
+   if okF and type(foes)=="table" then
+    for _,f in ipairs(foes) do
+     if X.live(f) and f~=chosen then
+      foeCount=foeCount+1
+      local fp=getPosSafe(f)
+      local fd=fp and d2(hPos,fp) or math.huge
+      if fd<nearestDist then nearestDist=fd nearestFoe=f end
      end
     end
    end
-   if X.valid(chosen) and chosen.IsRangedAttacker then
-    local okR,isR=pcall(chosen.IsRangedAttacker,chosen)
-    if okR and isR then actionKind="hold_attack" end
+  end
+  if foeCount==0 and X.valid(targetEnt) and targetEnt~=chosen and X.live(targetEnt) then
+   foeCount=1
+   nearestFoe=targetEnt
+   local tp=getPosSafe(targetEnt)
+   if hPos and tp then nearestDist=d2(hPos,tp) end
+  end
+  local coarseCtx="neutral"
+  if hpRatio<0.35 then
+   coarseCtx="low_hp"
+  elseif foeCount>=2 then
+   coarseCtx="clustered"
+  elseif foeCount==1 then
+   coarseCtx="duel"
+  end
+  local isRanged=false
+  if chosen.IsRangedAttacker then
+   local okR,isR=pcall(chosen.IsRangedAttacker,chosen)
+   if okR and isR then isRanged=true end
+  end
+  local actionKind,castName,range,targetKind=nil,nil,nil,nil
+  local oAtkT=rawget(_G,"DOTA_UNIT_ORDER_ATTACK_TARGET")
+  local oAtkM=rawget(_G,"DOTA_UNIT_ORDER_ATTACK_MOVE")
+  local oMovP=rawget(_G,"DOTA_UNIT_ORDER_MOVE_TO_POSITION")
+  local oMovT=rawget(_G,"DOTA_UNIT_ORDER_MOVE_TO_TARGET")
+  local oHold=rawget(_G,"DOTA_UNIT_ORDER_HOLD_POSITION")
+  local oStop=rawget(_G,"DOTA_UNIT_ORDER_STOP")
+  local oCastT=rawget(_G,"DOTA_UNIT_ORDER_CAST_TARGET")
+  local oCastP=rawget(_G,"DOTA_UNIT_ORDER_CAST_POSITION")
+  local oCastN=rawget(_G,"DOTA_UNIT_ORDER_CAST_NO_TARGET")
+  local oCastV=rawget(_G,"DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION")
+  if ot==oAtkT then
+   local ref=targetEnt or nearestFoe
+   local rp=getPosSafe(ref)
+   if hPos and rp then range=d2(hPos,rp) elseif nearestDist<math.huge then range=nearestDist end
+   targetKind=classifyTarget(ref)
+   actionKind=(isRanged and range and range>320) and "hold_attack" or "engage_melee"
+  elseif ot==oAtkM then
+   local dest=(type(e.position_x)=="number" and type(e.position_y)=="number") and {x=e.position_x,y=e.position_y} or nil
+   local fp=getPosSafe(nearestFoe)
+   if hPos and fp then
+    range=d2(hPos,fp)
+    targetKind=classifyTarget(nearestFoe)
+    local nextD=dest and d2(dest,fp) or range
+    actionKind=(isRanged and nextD>320) and "hold_attack" or "engage_melee"
+   elseif hPos and dest then
+    range=d2(hPos,dest)
+    actionKind=isRanged and "hold_attack" or "engage_melee"
    end
-  elseif ot==DOTA_UNIT_ORDER_CAST_TARGET or ot==DOTA_UNIT_ORDER_CAST_POSITION
-   or ot==DOTA_UNIT_ORDER_CAST_NO_TARGET or ot==DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION then
+  elseif ot==oMovP or ot==oMovT then
+   local dest=(ot==oMovT and getPosSafe(targetEnt)) or ((type(e.position_x)=="number" and type(e.position_y)=="number") and {x=e.position_x,y=e.position_y} or nil)
+   local fp=getPosSafe(nearestFoe)
+   if hPos and fp and dest then
+    local curD=d2(hPos,fp)
+    local nextD=d2(dest,fp)
+    range=curD
+    targetKind=classifyTarget(nearestFoe)
+    if nextD>curD+40 then
+     actionKind=(hpRatio<0.35) and "retreat_low_hp" or "kite_range"
+    elseif nextD+40<curD and (curD<=380 or nextD<=280) then
+     actionKind="engage_melee"
+    end
+   end
+  elseif ot==oHold or ot==oStop then
+   if nearestFoe and nearestDist<=900 then
+    range=nearestDist
+    targetKind=classifyTarget(nearestFoe)
+    actionKind="hold_attack"
+   end
+  elseif ot==oCastT or ot==oCastP or ot==oCastN or ot==oCastV then
    local abIdx=tonumber(e.entindex_ability) or -1
    local a=abIdx>0 and EntIndexToHScript(abIdx) or nil
    if X.valid(a) and a.GetAbilityName then
     castName=a:GetAbilityName()
     actionKind=classifyProfilerCast(castName)
+    local ref=targetEnt or nearestFoe
+    if ot==oCastT and hPos and getPosSafe(ref) then
+     range=d2(hPos,getPosSafe(ref))
+    elseif (ot==oCastP or ot==oCastV) and hPos and type(e.position_x)=="number" and type(e.position_y)=="number" then
+     range=d2(hPos,{x=e.position_x,y=e.position_y})
+    elseif nearestDist<math.huge then
+     range=nearestDist
+    end
+    targetKind=classifyTarget(ref)
    end
   end
   if not actionKind then return end
@@ -163,7 +286,16 @@ local function recordHeroProfilerOrder(e)
   end
   if _cachedProfiler then
    local nowT=(X.now and X.now()) or 0
-   _cachedProfiler.recordMatchAction(pid,actionKind,castName,nowT)
+   local heroName=chosen.GetUnitName and chosen:GetUnitName() or nil
+   local bucket=(targetKind=="boss") and "pve_boss" or "pve_normal"
+   _cachedProfiler.recordMatchAction(pid,actionKind,castName,nowT,{
+    hpPct=hpPct,
+    range=range,
+    coarseCtx=coarseCtx,
+    targetKind=targetKind,
+    bucket=bucket,
+    heroName=heroName,
+   })
   end
  end)
 end

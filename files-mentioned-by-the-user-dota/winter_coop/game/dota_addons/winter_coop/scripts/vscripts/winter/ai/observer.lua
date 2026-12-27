@@ -114,6 +114,8 @@ function Observer.new(opts)
    ccEvents = 0,
    targetSwitches = 0,
   },
+  totalHealAmount = 0,
+  semanticProviders = {}, -- optional provider callbacks for voidDebt / highBounty / etc.
   lastSummary = nil,
  }, Observer)
 end
@@ -126,7 +128,23 @@ function Observer:reset()
  self.doorSamples = {}
  self.reservedThreat = 0
  self.counters = { heals = 0, ccEvents = 0, targetSwitches = 0 }
+ self.totalHealAmount = 0
  self.lastSummary = nil
+end
+
+-- Register an optional semantic provider callback: fn(heroEntity, heroSnap, snap) -> value|nil.
+-- Output is exposed only on Director telemetry (summary.heroSemantics), never in localPerception().
+function Observer:registerSemanticProvider(name, fn)
+ assert(type(name) == "string" and type(fn) == "function", "Observer:registerSemanticProvider(name, fn)")
+ self.semanticProviders[name] = fn
+end
+
+function Observer:clearSemanticProvider(name)
+ if name == nil then
+  self.semanticProviders = {}
+ else
+  self.semanticProviders[name] = nil
+ end
 end
 
 function Observer:setDoorPositions(doors)
@@ -161,6 +179,9 @@ end
 function Observer:onHeroHeal(heroKey, amount)
  self.counters.heals = self.counters.heals + 1
  local safeAmt = finiteOr(tonumber(amount), 0)
+ if safeAmt > 0 then
+  self.totalHealAmount = (self.totalHealAmount or 0) + safeAmt
+ end
  if heroKey ~= nil and safeAmt > 0 then
   local denom = math.max(100, finiteOr(self.heroLastMaxHp[heroKey], 1000))
   local relief = math.min(0.12, (safeAmt / denom) * 0.25)
@@ -248,6 +269,7 @@ function Observer:update(snap)
 
  -- 1. Per-hero & Team Intensity
  local perHero = {}
+ local heroSemantics = {}
  local seenKeys = {}
  local livingMax, livingSum, livingCount = 0, 0, 0
  local zeroHeartCount = 0
@@ -282,7 +304,26 @@ function Observer:update(snap)
 
     local cur = clamp(prev * decay + delta, 0, 1)
     self.heroIntensity[key] = cur
-    if h.playerId ~= nil then perHero[h.playerId] = cur end
+    if h.playerId ~= nil then
+     perHero[h.playerId] = cur
+     local semOut = nil
+     if type(h.semantics) == "table" then
+      for sName, sVal in pairs(h.semantics) do
+       if sVal ~= nil then
+        semOut = semOut or {}
+        semOut[sName] = sVal
+       end
+      end
+     end
+     for pName, pFn in pairs(self.semanticProviders) do
+      local okP, pVal = pcall(pFn, h.entity, h, snap)
+      if okP and pVal ~= nil then
+       semOut = semOut or {}
+       semOut[pName] = pVal
+      end
+     end
+     if semOut then heroSemantics[h.playerId] = semOut end
+    end
 
     if hearts <= 0 then zeroHeartCount = zeroHeartCount + 1 end
     if h.alive then
@@ -385,6 +426,8 @@ function Observer:update(snap)
    ccEvents = self.counters.ccEvents,
    targetSwitches = self.counters.targetSwitches,
   },
+  totalHealAmount = self.totalHealAmount or 0,
+  heroSemantics = heroSemantics,
  }
  self.lastSummary = summary
  return summary

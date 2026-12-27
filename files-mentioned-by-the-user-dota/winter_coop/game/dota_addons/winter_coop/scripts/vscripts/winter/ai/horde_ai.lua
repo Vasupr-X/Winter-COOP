@@ -259,10 +259,17 @@ function HordeAI:pruneTokens(now)
  end
 end
 
+HordeAI.ROLE_TOKEN_POOL = {
+ caster = "dangerous_ability",
+ captain = "captain_signature",
+ ranged = "ranged_volley",
+}
+
 function HordeAI:requestAttackToken(unit, poolName, now)
  now = now or self.timeFn()
  self:pruneTokens(now)
- local spec = self.cfg.tokenPools[poolName or "dangerous_ability"]
+ poolName = poolName or "dangerous_ability"
+ local spec = self.cfg.tokenPools[poolName]
  if not spec then return true end
  local holders = self.tokens[poolName]
  if not holders then holders = {} self.tokens[poolName] = holders end
@@ -275,6 +282,13 @@ function HordeAI:requestAttackToken(unit, poolName, now)
  if count >= spec.cap then return false end
  holders[uKey] = now + spec.ttl
  return true
+end
+
+function HordeAI:requestRoleToken(unit, role, now)
+ local r = role or HordeAI.inferRole(unit)
+ local pool = HordeAI.ROLE_TOKEN_POOL[r]
+ if not pool then return true, nil end
+ return self:requestAttackToken(unit, pool, now), pool
 end
 
 function HordeAI:releaseAttackToken(unit, poolName)
@@ -486,6 +500,7 @@ function HordeAI:decide(unit, target, dist, world)
  dist = dist or dist2D(uPos, tPos)
  local cmd = nil
  local reason = "default"
+ local tokenGranted = nil
 
  -- Hazard sidestep for non-overloaded ranged/caster/support units
  if not self.overloaded and (role == "ranged" or role == "caster" or role == "support") then
@@ -560,9 +575,36 @@ function HordeAI:decide(unit, target, dist, world)
    end
   elseif dist <= maxD then
    self.kiting[uKey] = nil
-   if role == "caster" and not self:requestAttackToken(unit, "dangerous_ability", now) then
-    cmd = { action = "attack", target = target }
-    reason = "caster_wait_token"
+   if role == "caster" then
+    tokenGranted = self:requestRoleToken(unit, "caster", now)
+    if not tokenGranted then
+     -- Reposition/orbit on the standoff perimeter (or hold) until a dangerous_ability token opens.
+     local dx = (uPos.x or 0) - (tPos.x or 0)
+     local dy = (uPos.y or 0) - (tPos.y or 0)
+     local len = math.max(1, math.sqrt(dx * dx + dy * dy))
+     local side = 0
+     for i = 1, #uKey do side = side + string.byte(uKey, i) end
+     local sign = (side % 2 == 0) and 1 or -1
+     local tx, ty = (-dy / len) * sign, (dx / len) * sign
+     local pt = pickWalkableOffset(uPos, tx, ty, 120, { 0, 35, -35, 90, -90 })
+     if pt and dist2D(pt, tPos) <= maxD + 40 and dist2D(pt, tPos) >= minD - 40 then
+      cmd = { action = "move", pos = toVec(pt) }
+      reason = "caster_wait_token_orbit"
+     else
+      local backStep = math.min(120, math.max(0, maxD - dist))
+      local backPt = backStep >= 24 and pickWalkableOffset(uPos, dx / len, dy / len, backStep, FALLBACK_ANGLES_DEG) or nil
+      if backPt then
+       cmd = { action = "move", pos = toVec(backPt) }
+       reason = "caster_wait_token_reposition"
+      else
+       cmd = { action = "hold" }
+       reason = "caster_wait_token_hold"
+      end
+     end
+    else
+     cmd = { action = "attack", target = target }
+     reason = "caster_engage_band"
+    end
    else
     cmd = { action = "attack", target = target }
     reason = role .. "_engage_band"
@@ -602,10 +644,17 @@ function HordeAI:decide(unit, target, dist, world)
    reason = "support_assist"
   end
  elseif not cmd and role == "captain" then
-  -- Captains keep clean tactical engagement and coordinate signature abilities via token
-  local hasToken = self:requestAttackToken(unit, "captain_signature", now)
-  cmd = nil -- let unit's signature combat.order execute while recording token state
-  reason = hasToken and "captain_token_ready" or "captain_token_queued"
+  -- Captains coordinate signature abilities via the captain_signature attack token.
+  -- Granted: return nil so native combat.order executes signature ability.
+  -- Denied: fall back to basic attack pressure so simultaneous bursts are throttled.
+  tokenGranted = self:requestRoleToken(unit, "captain", now)
+  if tokenGranted then
+   cmd = nil
+   reason = "captain_token_ready"
+  else
+   cmd = { action = "attack", target = target }
+   reason = "captain_token_queued"
+  end
  end
 
  local slot = self.unitSlot[uKey]
@@ -616,6 +665,7 @@ function HordeAI:decide(unit, target, dist, world)
   dist = math.floor(dist),
   slotRing = slot and slot.ring or "none",
   slotIdx = slot and slot.idx or 0,
+  tokenGranted = tokenGranted,
   overloaded = self.overloaded,
   t = now,
  }
