@@ -254,25 +254,64 @@ function A:GetModifierIncomingDamage_Percentage() if self:friend() then return -
 function A:GetModifierMoveSpeedBonus_Percentage() if not self:friend() then return -C.slow end end
 function A:GetModifierAttackSpeedBonus_Constant() if not self:friend() then return -C.slow end end
 wc_orbit=class({})
+local ORBIT_KV_CD={100,80,60}
+local ORBIT_KV_MANA={180,300,420}
+local ORBIT_KV_RANGE=750
+local function orbitKvAt(tbl,l)
+ local idx=math.floor(tonumber(l) or 0)+1
+ if idx<1 then idx=1 elseif idx>#tbl then idx=#tbl end
+ return tbl[idx]
+end
+local function orbitLevelArg(ab,l)
+ if type(l)=="number" and l>=0 then return l end
+ return math.max(0,(tonumber(ab and ab.GetLevel and ab:GetLevel()) or 1)-1)
+end
 function wc_orbit:GetCooldown(l)
  local h=self:GetCaster()
- local o=h and h:FindAbilityByName("lich_chain_frost")
- local base=o and o:GetCooldown(l) or 0
+ local o=h and h.FindAbilityByName and h:FindAbilityByName("lich_chain_frost") or nil
+ local lvl=orbitLevelArg(self,l)
+ local base
+ if (not IsServer or IsServer()) and o and type(o.GetCooldown)=="function" then
+  base=o:GetCooldown(l)
+ elseif self.BaseClass and type(self.BaseClass.GetCooldown)=="function" then
+  base=self.BaseClass.GetCooldown(self,l)
+ end
+ if type(base)~="number" then base=orbitKvAt(ORBIT_KV_CD,lvl) end
  if base<=0 then return 0 end
  return math.max(0.1,base+sfStat(h,"lich_14"))
 end
 function wc_orbit:GetManaCost(l)
- if self:GetCaster():HasModifier("modifier_wc_orbit") then return C.repeatMana end
- return self:GetCaster():FindAbilityByName("lich_chain_frost"):GetManaCost(l)
+ local h=self:GetCaster()
+ if h and h.HasModifier and h:HasModifier("modifier_wc_orbit") then return C.repeatMana end
+ local o=h and h.FindAbilityByName and h:FindAbilityByName("lich_chain_frost") or nil
+ local lvl=orbitLevelArg(self,l)
+ local mc
+ if (not IsServer or IsServer()) and o and type(o.GetManaCost)=="function" then
+  mc=o:GetManaCost(l)
+ elseif self.BaseClass and type(self.BaseClass.GetManaCost)=="function" then
+  mc=self.BaseClass.GetManaCost(self,l)
+ end
+ if type(mc)=="number" then return mc end
+ -- Client VM C_DOTABaseAbility proxy lacks GetManaCost; fall back to wc_orbit KV ("180 300 420").
+ return orbitKvAt(ORBIT_KV_MANA,lvl)
 end
 function wc_orbit:GetCastRange(p,u)
  local h=self:GetCaster()
- if h:HasModifier("modifier_wc_orbit") then return C.range+sfStat(h,"lich_13") end
- return h:FindAbilityByName("lich_chain_frost"):GetCastRange(p,u)
+ if h and h.HasModifier and h:HasModifier("modifier_wc_orbit") then return C.range+sfStat(h,"lich_13") end
+ local o=h and h.FindAbilityByName and h:FindAbilityByName("lich_chain_frost") or nil
+ local cr
+ if (not IsServer or IsServer()) and o and type(o.GetCastRange)=="function" then
+  cr=o:GetCastRange(p,u)
+ elseif self.BaseClass and type(self.BaseClass.GetCastRange)=="function" then
+  cr=self.BaseClass.GetCastRange(self,p,u)
+ end
+ if type(cr)=="number" and cr>0 then return cr end
+ -- Client VM C_DOTABaseAbility proxy lacks GetCastRange; fall back to wc_orbit KV ("750").
+ return ORBIT_KV_RANGE
 end
 function wc_orbit:CastFilterResultTarget(u)
  local h=self:GetCaster()
- if u==h or (u:GetTeamNumber()==h:GetTeamNumber() and not u:IsRealHero()) then return UF_FAIL_CUSTOM end
+ if not X.valid(h) or not X.valid(u) or u==h or (u:GetTeamNumber()==h:GetTeamNumber() and not u:IsRealHero()) then return UF_FAIL_CUSTOM end
  if IsServer() and (not legal(h,u) or (h.wcOrbit and (not h.wcOrbit.arrived or h.wcOrbit.target==u))) then return UF_FAIL_CUSTOM end
  if IsServer() and not h.wcOrbit and (not self.GetAbilityName or self:GetAbilityName()=="wc_orbit") then
   local okA=checkVitalManaAfford(h,self)
@@ -282,7 +321,7 @@ function wc_orbit:CastFilterResultTarget(u)
 end
 function wc_orbit:GetCustomCastErrorTarget()
  local h=self:GetCaster()
- if IsServer() and not h.wcOrbit and (not self.GetAbilityName or self:GetAbilityName()=="wc_orbit") then
+ if IsServer() and X.valid(h) and not h.wcOrbit and (not self.GetAbilityName or self:GetAbilityName()=="wc_orbit") then
   local okA,cost=checkVitalManaAfford(h,self)
   if not okA then return "Недостаточно маны ("..math.floor(tonumber(h:GetHealth()) or 0).."/"..tostring(cost)..")" end
  end
@@ -368,6 +407,7 @@ function wc_orbit:OnSpellStart()
  end
  local o=h:FindAbilityByName("lich_chain_frost")
  local initCenter=u:GetAbsOrigin()
+ local launchLoc=h:GetAbsOrigin()+Vector(0,0,110)
  local s={
   target=u,
   left=o:GetSpecialValueFor("jumps"),
@@ -376,6 +416,7 @@ function wc_orbit:OnSpellStart()
   orbitRadius=C.orbit,
   rotation=C.rotation,
   lastCenter=initCenter,
+  launchLoc=launchLoc,
  }
  h.wcOrbit=s
  local ok,msg=pcall(panel,h,s)
@@ -417,13 +458,18 @@ function wc_orbit:OnSpellStart()
    if speed<=0 then speed=900 end
    if s.flight==s.jumps then
     s.flight=s.flight+1
-    local projOpts={Target=target,Ability=self,EffectName=X.fx.orb,iMoveSpeed=speed,bDodgeable=false,bProvidesVision=false}
-    if s.jumps==0 then
-     projOpts.Source=h
-     projOpts.iSourceAttachment=rawget(_G,"DOTA_PROJECTILE_ATTACHMENT_ATTACK_1") or 1
-    else
-     projOpts.vSourceLoc=p+Vector(0,0,110)
-    end
+    -- Use explicit cast-time vSourceLoc (UNVERIFIED_L3 visual check) because modifier_wc_orbit swaps to tiny_empty.vmdl (no attach_attack1).
+    local srcLoc=(s.jumps==0 and s.launchLoc) or (p+Vector(0,0,110))
+    if s.jumps==0 then s.launchLoc=nil end
+    local projOpts={
+     Target=target,
+     Ability=self,
+     EffectName=X.fx.orb,
+     iMoveSpeed=speed,
+     bDodgeable=false,
+     bProvidesVision=false,
+     vSourceLoc=srcLoc,
+    }
     ProjectileManager:CreateTrackingProjectile(projOpts)
    end
    if delta:Length2D()<=speed*dt+15 then

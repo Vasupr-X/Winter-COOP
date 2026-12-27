@@ -36,7 +36,7 @@
     rubick: ["Telekinesis • 25% при атаке на Rubick", "Fade Bolt • рост числа отскоков", "Концентрация • усиление без урона", "Spell Steal • синтез двух заклинаний"],
     puck: ["Сфера • 1-й обмен обновляет, далее нет", "Разлом • купол от снарядов", "Phase Shift • область", "Катушка • возврат в точку каста"],
     brewmaster: ["Thunder Clap • подброс и отдача", "Зелья • каждые 60 с", "Хмель • 10% защиты, 7 ударов", "Primal Split • оболочки 75/50/25%"],
-    wisp: ["Tether • до 3 связей (150% деление)", "Spirits • один большой дух", "Equilibrium • Эмпатия 70/30", "Relocate • пара порталов"],
+    wisp: ["Tether • до 3 связей (150% деление)", "Spirits • один большой дух", "Equilibrium • Эмпатия 70/15/15", "Relocate • пара порталов"],
     batrider: ["Мазут • распространение огня", "Flamebreak • бомбардировка", "Firefly • полёт за здоровье", "Лассо • вращение и бросок"],
     templar_assassin: ["Refraction • случайная защита", "Meld • три копии", "Ловушки • псионические призмы", "Psi Blades • стена от реального spill"],
     pudge: ["Hook • альтернативное применение", "Rot • аура + газовый рывок/облако", "Devour • 4 места, +3 силы за 35 с", "Сынок • точный уровень и скиллы отца"],
@@ -200,6 +200,7 @@
   var lichOrigManaPanels = [];
   var lichOrigImagePanels = [];
   var lichAbilityHeroIdx = -1;
+  var lichLastPortraitEnt = -1;
   var lichHudPanelCache = {
     hudRoot: null,
     hudEls: null,
@@ -1189,6 +1190,46 @@
     return null;
   }
 
+  function getPortraitEntityIndex(fallbackIdx) {
+    if (typeof Players !== "undefined" && typeof Players.GetLocalPlayerPortraitUnit === "function") {
+      try {
+        var pEnt = Players.GetLocalPlayerPortraitUnit();
+        return (typeof pEnt === "number") ? pEnt : -1;
+      } catch (errP) {
+        return -1;
+      }
+    }
+    return fallbackIdx;
+  }
+
+  function isEntityValidClient(entIdx) {
+    if (typeof entIdx !== "number" || entIdx < 0) {
+      return false;
+    }
+    if (typeof Entities !== "undefined" && typeof Entities.IsValidEntity === "function") {
+      try {
+        return Boolean(Entities.IsValidEntity(entIdx));
+      } catch (errEv) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function isEntityAliveClient(entIdx) {
+    if (typeof entIdx !== "number" || entIdx < 0) {
+      return false;
+    }
+    if (typeof Entities !== "undefined" && typeof Entities.IsAlive === "function") {
+      try {
+        return Boolean(Entities.IsAlive(entIdx));
+      } catch (errEa) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function getOrSnapshotManaPanel(panel) {
     if (!isPanelValid(panel)) {
       return null;
@@ -1200,7 +1241,8 @@
     var rec = {
       panel: panel,
       styles: snapshotInlineStyle(panel, ["color", "visibility"]),
-      text: (typeof panel.text === "undefined" || panel.text === null) ? null : panel.text
+      text: (typeof panel.text === "undefined" || panel.text === null) ? null : panel.text,
+      lastWrittenText: null
     };
     lichOrigManaPanels.push(rec);
     return rec;
@@ -1222,19 +1264,22 @@
     return rec;
   }
 
-  function restoreLichAbilityCosts() {
+  function restoreLichAbilityCosts(targetEnt, targetValid) {
     if (lichOrigManaPanels.length === 0 && lichOrigImagePanels.length === 0) {
       lichAbilityHeroIdx = -1;
       return;
     }
-    var heroIdx = lichAbilityHeroIdx;
+    var heroIdx = (typeof targetEnt === "number") ? targetEnt : lichAbilityHeroIdx;
+    var canQueryTarget = (typeof targetValid === "boolean") ? targetValid : isEntityValidClient(heroIdx);
     var liveSlots = [];
     var liveByName = {};
-    for (var s = 0; s < 6; s++) {
-      var sInfo = getLiveAbilityInfo(heroIdx, s);
-      liveSlots[s] = sInfo;
-      if (sInfo.abName) {
-        liveByName[sInfo.abName] = sInfo;
+    if (canQueryTarget && heroIdx >= 0) {
+      for (var s = 0; s < 6; s++) {
+        var sInfo = getLiveAbilityInfo(heroIdx, s);
+        liveSlots[s] = sInfo;
+        if (sInfo.abName) {
+          liveByName[sInfo.abName] = sInfo;
+        }
       }
     }
     var abRoot = getCachedAbilitiesRoot();
@@ -1254,7 +1299,7 @@
       }
       var info = null;
       var differentAbility = false;
-      if (matchedEntry) {
+      if (canQueryTarget && matchedEntry) {
         if (matchedEntry.panelAbName) {
           if (liveByName.hasOwnProperty(matchedEntry.panelAbName)) {
             info = liveByName[matchedEntry.panelAbName];
@@ -1266,20 +1311,18 @@
         }
       }
       if (info && info.manaCost !== null) {
-        if (info.manaCost > 0) {
-          var costStr = String(info.manaCost);
-          if (mRec.panel.text !== costStr) {
-            mRec.panel.text = costStr;
-          }
-        } else {
-          if (mRec.panel.text !== "") {
-            mRec.panel.text = "";
-          }
-          setStyleIfDiff(mRec.panel, "visibility", "collapse");
+        var costStr = info.manaCost > 0 ? String(info.manaCost) : "";
+        if (mRec.panel.text !== costStr) {
+          mRec.panel.text = costStr;
         }
-      } else if (!differentAbility && mRec.text !== null && typeof mRec.text !== "undefined") {
+      } else if (differentAbility || !canQueryTarget || heroIdx !== lichAbilityHeroIdx) {
+        if (mRec.lastWrittenText !== null && mRec.panel.text === mRec.lastWrittenText) {
+          mRec.panel.text = "";
+        }
+      } else if (mRec.text !== null && typeof mRec.text !== "undefined") {
         mRec.panel.text = mRec.text;
       }
+      mRec.lastWrittenText = null;
     }
     for (var ii = 0; ii < lichOrigImagePanels.length; ii++) {
       var iRec = lichOrigImagePanels[ii];
@@ -1292,9 +1335,10 @@
     lichAbilityHeroIdx = -1;
   }
 
-  // UNVERIFIED_L3: Valve native HUD child IDs inside #health_mana (ManaContainer, HealthContainer,
-  // HealthProgress, HealthProgress_Left/Right, HealthLabel, HealthRegenLabel) & #Ability0..5
-  // (ManaCost, AbilityImage) require live L3/L4 Dota 2 Panorama inspection to confirm.
+  // Child IDs verified in local_vpk_cache/auto-7052-v2/panorama_hud_meta.json:2148-2262
+  // (ManaContainer, BarSpacer, HealthContainer, HealthLabel, HealthProgress, HealthProgress_Left, HealthRegenLabel).
+  // UNVERIFIED_L3: runtime HealthProgress_Right, washColor "#ffffff", HealthBurner tint, and #Ability0..5
+  // ManaCost/AbilityImage contrast require live L3/L4 Dota 2 Panorama inspection.
   function applyLichHealthManaStyle(localHeroIdx) {
     var hm = getCachedHealthMana();
     if (!hm) {
@@ -1316,6 +1360,7 @@
     }
     if (!lichOrigHealthMana) {
       var manaCont = findHudChild(hm, "ManaContainer");
+      var barSpacer = findHudChild(hm, "BarSpacer");
       var hpCont = findHudChild(hm, "HealthContainer");
       var hpProg = findHudChild(hm, "HealthProgress");
       var hpLeft = findHudChild(hm, "HealthProgress_Left");
@@ -1324,6 +1369,7 @@
       var hpRegen = findHudChild(hm, "HealthRegenLabel");
       lichOrigHealthMana = {
         manaCont: { panel: manaCont, styles: snapshotInlineStyle(manaCont, ["visibility", "height", "width", "opacity"]) },
+        barSpacer: { panel: barSpacer, styles: snapshotInlineStyle(barSpacer, ["visibility", "height"]) },
         hpCont: { panel: hpCont, styles: snapshotInlineStyle(hpCont, ["width", "height"]) },
         hpProg: { panel: hpProg, styles: snapshotInlineStyle(hpProg, ["width", "height", "backgroundColor"]) },
         hpLeft: { panel: hpLeft, styles: snapshotInlineStyle(hpLeft, ["backgroundImage", "backgroundColor", "washColor"]) },
@@ -1338,6 +1384,10 @@
       setStyleIfDiff(c.manaCont.panel, "visibility", "collapse");
       setStyleIfDiff(c.manaCont.panel, "height", "0px");
     }
+    if (isPanelValid(c.barSpacer.panel)) {
+      setStyleIfDiff(c.barSpacer.panel, "visibility", "collapse");
+      setStyleIfDiff(c.barSpacer.panel, "height", "0px");
+    }
     if (isPanelValid(c.hpCont.panel)) {
       setStyleIfDiff(c.hpCont.panel, "width", "100%");
       setStyleIfDiff(c.hpCont.panel, "height", "100%");
@@ -1345,18 +1395,20 @@
     if (isPanelValid(c.hpProg.panel)) {
       setStyleIfDiff(c.hpProg.panel, "width", "100%");
       setStyleIfDiff(c.hpProg.panel, "height", "100%");
-      setStyleIfDiff(c.hpProg.panel, "backgroundColor", "#06101e");
+      setStyleIfDiff(c.hpProg.panel, "backgroundColor", "transparent");
     }
     if (isPanelValid(c.hpLeft.panel)) {
       setStyleIfDiff(c.hpLeft.panel, "backgroundImage", "none");
-      setStyleIfDiff(c.hpLeft.panel, "backgroundColor", "gradient(linear, 0% 0%, 0% 100%, from(#4b9cf7), color-stop(0.5, #2268d6), to(#15469e))");
+      setStyleIfDiff(c.hpLeft.panel, "washColor", "#ffffff");
+      setStyleIfDiff(c.hpLeft.panel, "backgroundColor", "#2478ee");
     }
     if (isPanelValid(c.hpRight.panel)) {
       setStyleIfDiff(c.hpRight.panel, "backgroundImage", "none");
-      setStyleIfDiff(c.hpRight.panel, "backgroundColor", "gradient(linear, 0% 0%, 0% 100%, from(#0a1a30), to(#06101e))");
+      setStyleIfDiff(c.hpRight.panel, "backgroundColor", "#081830");
     }
     if (isPanelValid(c.hpLbl.panel)) {
       setStyleIfDiff(c.hpLbl.panel, "color", "#e8f4ff");
+      setStyleIfDiff(c.hpLbl.panel, "textShadow", "0px 1px 2px #000000");
     }
     if (isPanelValid(c.hpRegen.panel)) {
       setStyleIfDiff(c.hpRegen.panel, "color", "#9ed0ff");
@@ -1365,7 +1417,7 @@
 
   function applyLichAbilityCosts(localHeroIdx, vm) {
     if (localHeroIdx < 0 || !vm) {
-      restoreLichAbilityCosts();
+      restoreLichAbilityCosts(localHeroIdx, isEntityValidClient(localHeroIdx));
       return;
     }
     if (typeof Entities === "undefined" || typeof Entities.GetAbility !== "function" ||
@@ -1378,7 +1430,7 @@
     }
     var hasSnapshots = lichOrigManaPanels.length > 0 || lichOrigImagePanels.length > 0;
     if (hasSnapshots && lichAbilityHeroIdx !== localHeroIdx) {
-      restoreLichAbilityCosts();
+      restoreLichAbilityCosts(localHeroIdx, isEntityValidClient(localHeroIdx));
     }
     if (lichAbilityHeroIdx !== localHeroIdx) {
       lichAbilityHeroIdx = localHeroIdx;
@@ -1441,9 +1493,12 @@
               }
               setStyleIfDiff(manaLbl, "visibility", "collapse");
             }
+          } else if (manaRec.lastWrittenText !== null && manaLbl.text === manaRec.lastWrittenText) {
+            manaLbl.text = "";
           } else if (manaRec.text !== null && typeof manaRec.text !== "undefined") {
             manaLbl.text = manaRec.text;
           }
+          manaRec.lastWrittenText = null;
         }
         if (imgRec && isPanelValid(abImg)) {
           restoreInlineStyle(abImg, imgRec.styles);
@@ -1457,6 +1512,9 @@
       var targetColor = isFree ? "#5effa3" : (!canAfford ? "#ff6666" : "#8fd4ff");
       if (isPanelValid(manaLbl)) {
         if (targetText === "") {
+          if (manaLbl.text !== "") {
+            manaLbl.text = "";
+          }
           setStyleIfDiff(manaLbl, "visibility", "collapse");
         } else {
           setStyleIfDiff(manaLbl, "visibility", "visible");
@@ -1464,6 +1522,9 @@
             manaLbl.text = targetText;
           }
           setStyleIfDiff(manaLbl, "color", targetColor);
+        }
+        if (manaRec) {
+          manaRec.lastWrittenText = targetText;
         }
       }
       if (isPanelValid(abImg)) {
@@ -1662,18 +1723,28 @@
       var localFill = $("#LichOverheadFill");
       var localTicks = $("#LichOverheadTicks");
       var localIsLichBlue = vmActive && (localHeroIdx >= 0 ? (typeof Entities !== "undefined" && typeof Entities.GetUnitName === "function" ? Entities.GetUnitName(localHeroIdx) === "npc_dota_hero_lich" : true) : (hudState && hudState.hero && normalizeHeroKey(hudState.hero.kind) === "lich"));
+      var portraitEnt = getPortraitEntityIndex(localHeroIdx);
+      if (portraitEnt !== lichLastPortraitEnt) {
+        lichLastPortraitEnt = portraitEnt;
+        lichHudPanelCache.slots = {};
+      }
+      var portraitValid = isEntityValidClient(portraitEnt);
+      var localHeroAlive = isEntityAliveClient(localHeroIdx);
+      var viewingLocalLich = Boolean(localIsLichBlue && localHeroIdx >= 0 && localHeroAlive && portraitValid && portraitEnt === localHeroIdx);
+
+      if (viewingLocalLich) {
+        applyLichHealthManaStyle(localHeroIdx);
+        applyLichAbilityCosts(localHeroIdx, vm);
+      } else {
+        restoreLichHealthMana();
+        restoreLichAbilityCosts(portraitEnt, portraitValid);
+      }
 
       if (localIsLichBlue && localHeroIdx >= 0) {
         anyFast = true;
-        applyLichHealthManaStyle(localHeroIdx);
-        applyLichAbilityCosts(localHeroIdx, vm);
         updateOverheadBar(localBar, localFill, localTicks, lichLocalBarState, localHeroIdx, asBool(vm.orbiting));
-      } else {
-        restoreLichHealthMana();
-        restoreLichAbilityCosts();
-        if (isPanelValid(localBar)) {
-          localBar.visible = false;
-        }
+      } else if (isPanelValid(localBar)) {
+        localBar.visible = false;
       }
 
       var allies = findAlliedBlueLiches(localHeroIdx);
@@ -1723,11 +1794,13 @@
     var vm = hudState && hudState.hero && hudState.hero.vitalMana ? hudState.hero.vitalMana : null;
     var vmActive = Boolean(vm && asBool(vm.active));
     var localHeroIdx = getLocalHeroEntityIndex();
+    var HIDDEN_DEBUG_METRIC_KEYS = { vitalHp: true, costPct: true };
     if (vmActive) {
       ensureLichHudLoop(true);
     } else {
+      var portraitEnt = getPortraitEntityIndex(localHeroIdx);
       restoreLichHealthMana();
-      restoreLichAbilityCosts();
+      restoreLichAbilityCosts(portraitEnt, isEntityValidClient(portraitEnt));
       var localBar = $("#LichOverheadBar");
       if (localBar) {
         localBar.visible = false;
@@ -1747,6 +1820,9 @@
       return;
     }
     var statusText = ab.statusText ? String(ab.statusText) : "";
+    if (vmActive && !asBool(vm.orbiting) && /^MP\s+\d+\/\d+\s*·\s*стоимость\s+\d+/.test(statusText)) {
+      statusText = "";
+    }
     var metricsEl = $("#AbilityMetricsList");
     clearPanel(metricsEl);
     var metricsCount = 0;
@@ -1756,6 +1832,10 @@
         for (var i = 0; i < mArr.length; i++) {
           var m = mArr[i];
           if (m && typeof m === "object") {
+            var mKey = String(m.key || m.label || "");
+            if (HIDDEN_DEBUG_METRIC_KEYS.hasOwnProperty(mKey)) {
+              continue;
+            }
             makeLabel(metricsEl, String(m.label || m.key || "") + ": " + String(m.value), "MetricPill");
             metricsCount += 1;
           } else if (m !== null && typeof m !== "undefined") {
@@ -1767,6 +1847,9 @@
         var mKeys = Object.keys(ab.metrics);
         for (var k = 0; k < mKeys.length; k++) {
           var mk = mKeys[k];
+          if (HIDDEN_DEBUG_METRIC_KEYS.hasOwnProperty(mk)) {
+            continue;
+          }
           makeLabel(metricsEl, mk + ": " + String(ab.metrics[mk]), "MetricPill");
           metricsCount += 1;
         }
@@ -1838,7 +1921,7 @@
     if (bhPct > 0) {
       parts.push("BH -" + String(Math.round(bhPct)) + "%");
     }
-    if (asBool(shop.hasFavor) || asBool(shop.merchantsFavor) || asNum(shop.freeRerollsLeft, 0) > 0) {
+    if (asBool(shop.hasFavor) || asBool(shop.merchantsFavor)) {
       parts.push("Благосклонность торговца");
     }
     if (parts.length === 0 && asNum(shop.discountPct, 0) > 0) {
@@ -1862,13 +1945,18 @@
     }
 
     var shop = shopState || {};
+    var cols = toArray(shop.columns);
+    var specs = toArray(shop.specials);
+    var shopInitialized = shop && typeof shop.initialized !== "undefined" ? asBool(shop.initialized) : (cols.length > 0 || specs.length > 0);
+    var canTransact = shop && typeof shop.canTransact !== "undefined" ? asBool(shop.canTransact) : true;
     var gold = getCurrentGold();
     var act = asNum(shop.act, runState ? asNum(runState.act, 1) : 1);
     var hearts = asNum(shop.hearts, hudState && typeof hudState.hearts !== "undefined" ? asNum(hudState.hearts, 3) : 3);
     var maxHearts = asNum(shop.maxHearts, hudState && typeof hudState.maxHearts !== "undefined" ? asNum(hudState.maxHearts, 5) : 5);
     var heartCost = asNum(shop.heartCost, 800);
-    var rerollCost = asNum(shop.rerollCost, 100);
     var freeRerolls = asNum(shop.freeRerollsLeft, 0);
+    var rawRerollCost = asNum(shop.rerollCost, 100);
+    var rerollCost = (freeRerolls <= 0 && rawRerollCost <= 0) ? 100 : rawRerollCost;
 
     $("#ShopAct").text = "Акт " + String(act);
     $("#ShopGold").text = formatGold(gold);
@@ -1892,7 +1980,6 @@
     // 3 Component Columns
     var colsEl = $("#ShopColumns");
     clearPanel(colsEl);
-    var cols = toArray(shop.columns);
     if (cols.length === 0) {
       makeLabel(colsEl, "Магазин ещё не сформирован. Ожидайте синхронизации с сервером.", "EmptyNote");
     } else {
@@ -1961,7 +2048,7 @@
         bindTextTooltip(lockBtn, locked ? "Снять закрепление перед обновлением" : "Закрепить слот при обновлении магазина");
 
         var buyBtn = makeEl("Button", btns, "BuyBtn");
-        buyBtn.enabled = !purchased && gold >= price;
+        buyBtn.enabled = canTransact && !purchased && gold >= price;
         makeLabel(buyBtn, purchased ? "Куплено" : "Купить", "");
         bindShopBuy(buyBtn, "columns", cIdx, "component");
         bindTextTooltip(buyBtn, purchased ? "Уже куплено" : (gold < price ? "Недостаточно золота (" + formatGold(price) + ")" : "Купить " + displayName + " (" + formatGold(price) + ")"));
@@ -1971,7 +2058,6 @@
     // Special Offers Row (3 or 4+ with Oracle wheel_of_fortune)
     var specsEl = $("#ShopSpecials");
     clearPanel(specsEl);
-    var specs = toArray(shop.specials);
     if (specs.length === 0) {
       makeLabel(specsEl, "Особые предложения отсутствуют.", "EmptyNote");
     } else {
@@ -2038,7 +2124,7 @@
         bindTextTooltip(spLockBtn, spLocked ? "Снять закрепление перед обновлением" : "Закрепить слот при обновлении магазина");
 
         var spBuyBtn = makeEl("Button", spBtns, "BuyBtn");
-        spBuyBtn.enabled = !spPurchased && gold >= spPrice && (!needsTarget || Boolean(selItem));
+        spBuyBtn.enabled = canTransact && !spPurchased && gold >= spPrice && (!needsTarget || Boolean(selItem));
         makeLabel(spBuyBtn, spPurchased ? "Куплено" : "Купить", "");
         bindShopBuy(spBuyBtn, "specials", sIdx, spKind);
         bindTextTooltip(spBuyBtn, spPurchased ? "Уже куплено" : (needsTarget && !selItem ? "Сначала выберите предмет-цель" : (gold < spPrice ? "Недостаточно золота (" + formatGold(spPrice) + ")" : "Купить " + spDisplayName + " (" + formatGold(spPrice) + ")")));
@@ -2048,16 +2134,21 @@
     // Footer buttons: Permanent Heart & Reroll
     var heartBtn = $("#BuyHeartBtn");
     if (heartBtn) {
-      var canBuyHeart = hearts < maxHearts && gold >= heartCost;
+      var canBuyHeart = canTransact && hearts < maxHearts && gold >= heartCost;
       heartBtn.enabled = canBuyHeart;
       $("#BuyHeartLabel").text = hearts >= maxHearts ? "Максимум сердец (" + hearts + "/" + maxHearts + ")" : "Сердце +1 (" + formatGold(heartCost) + ")";
     }
 
     var rerollBtn = $("#RerollBtn");
     if (rerollBtn) {
-      var canReroll = freeRerolls > 0 || gold >= rerollCost;
-      rerollBtn.enabled = canReroll;
-      $("#RerollLabel").text = freeRerolls > 0 ? "Бесплатно (" + String(freeRerolls) + ")" : "Обновить (" + formatGold(rerollCost) + ")";
+      if (!shopInitialized) {
+        rerollBtn.enabled = false;
+        $("#RerollLabel").text = "Ожидание магазина...";
+      } else {
+        var canReroll = canTransact && (freeRerolls > 0 || gold >= rerollCost);
+        rerollBtn.enabled = canReroll;
+        $("#RerollLabel").text = freeRerolls > 0 ? "Бесплатно (" + String(freeRerolls) + ")" : "Обновить (" + formatGold(rerollCost) + ")";
+      }
     }
   }
 
@@ -2725,15 +2816,17 @@
     }
     var cfg = legacyGifts.fan;
     var id = Abilities.GetLocalPlayerActiveAbility();
-    var aim = cfg && id >= 0 && Abilities.GetAbilityName(id) === "wc_primal_beast_rock_throw" && GameUI.GetScreenWorldPosition(GameUI.GetCursorPosition());
-    if (!aim) {
+    var cursorPos = (typeof GameUI !== "undefined" && typeof GameUI.GetCursorPosition === "function") ? GameUI.GetCursorPosition() : null;
+    var aim = cfg && id >= 0 && Abilities.GetAbilityName(id) === "wc_primal_beast_rock_throw" && cursorPos && GameUI.GetScreenWorldPosition(cursorPos);
+    var heroEnt = Players.GetPlayerHeroEntityIndex(Players.GetLocalPlayer());
+    var p = (aim && heroEnt >= 0) ? Entities.GetAbsOrigin(heroEnt) : null;
+    if (!aim || !p) {
       while (circles.length) {
         var fx = circles.pop();
         Particles.DestroyParticleEffect(fx, true);
         Particles.ReleaseParticleIndex(fx);
       }
     } else {
-      var p = Entities.GetAbsOrigin(Players.GetPlayerHeroEntity(Players.GetLocalPlayer()));
       var x = aim[0] - p[0];
       var y = aim[1] - p[1];
       var r = Math.min(cfg.range, Math.max(cfg.minRange, Math.sqrt(x * x + y * y)));
@@ -2812,10 +2905,23 @@
   });
 
   $("#BuyHeartBtn").SetPanelEvent("onactivate", function () {
+    var shop = shopState || {};
+    var canTransact = shop && typeof shop.canTransact !== "undefined" ? asBool(shop.canTransact) : true;
+    if (!canTransact) {
+      return;
+    }
     sendToServer(EVENTS_C2S.SHOP_BUY_HEART, {});
   });
 
   $("#RerollBtn").SetPanelEvent("onactivate", function () {
+    var shop = shopState || {};
+    var cols = toArray(shop.columns);
+    var specs = toArray(shop.specials);
+    var initialized = shop && typeof shop.initialized !== "undefined" ? asBool(shop.initialized) : (cols.length > 0 || specs.length > 0);
+    var canTransact = shop && typeof shop.canTransact !== "undefined" ? asBool(shop.canTransact) : true;
+    if (!initialized || !canTransact) {
+      return;
+    }
     sendToServer(EVENTS_C2S.SHOP_REROLL, {});
   });
 
