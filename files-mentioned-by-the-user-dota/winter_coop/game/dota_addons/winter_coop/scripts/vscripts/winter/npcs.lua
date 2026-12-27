@@ -178,9 +178,11 @@ function NPCs.useMasterService(playerId, serviceId, opts)
 
  local hero = opts.hero
  local validHero = hero ~= nil and (not hero.IsNull or not hero:IsNull())
- local availGold = opts.gold
- if availGold == nil and validHero and hero.GetGold then
+ local availGold
+ if validHero and type(hero.GetGold) == "function" then
   availGold = hero:GetGold()
+ else
+  availGold = opts.gold
  end
  if (availGold or 0) < cost then
   return false, "not_enough_gold", cost

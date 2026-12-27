@@ -16,6 +16,10 @@ local FIELDS = {
  "magic_resist",
  "outgoing_dmg_pct",
  "mana_cost_pct",
+ "strength",
+ "agility",
+ "intelligence",
+ "evasion",
  "flakeCount",
 }
 
@@ -91,6 +95,10 @@ function modifier_wc_snowflakes:DeclareFunctions()
   MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS,
   MODIFIER_PROPERTY_DAMAGEOUTGOING_PERCENTAGE,
   MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING,
+  MODIFIER_PROPERTY_STATS_STRENGTH_BONUS,
+  MODIFIER_PROPERTY_STATS_AGILITY_BONUS,
+  MODIFIER_PROPERTY_STATS_INTELLECT_BONUS,
+  MODIFIER_PROPERTY_EVASION_CONSTANT,
  }
 end
 
@@ -146,4 +154,20 @@ end
 -- Valve manacost stacking returns positive for cost reduction and negative for cost tax.
 function modifier_wc_snowflakes:GetModifierPercentageManacostStacking()
  return -(self.mana_cost_pct or 0)
+end
+
+function modifier_wc_snowflakes:GetModifierBonusStats_Strength()
+ return self.strength or 0
+end
+
+function modifier_wc_snowflakes:GetModifierBonusStats_Agility()
+ return self.agility or 0
+end
+
+function modifier_wc_snowflakes:GetModifierBonusStats_Intellect()
+ return self.intelligence or 0
+end
+
+function modifier_wc_snowflakes:GetModifierEvasion_Constant()
+ return self.evasion or 0
 end
