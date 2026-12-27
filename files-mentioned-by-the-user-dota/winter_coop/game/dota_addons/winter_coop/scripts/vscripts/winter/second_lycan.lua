@@ -2,6 +2,16 @@ local X=require("winter.pack_common")
 local BossImmunity=require("winter.boss_immunity")
 local C=require("winter.second_cfg").lycan
 local L={}
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
 
 local function own(h,u)
  return X.live(u) and not u.wcGhost and (u:GetUnitName():find("^npc_dota_lycan_wolf%d+$") or u:GetUnitName()=="npc_dota_lycan_spirit_wolf") and u:GetTeamNumber()==h:GetTeamNumber()
@@ -156,6 +166,7 @@ function L.computePounceDamage(ownerHero,leaper,target)
  local fi=feralAbility(ownerHero)
  local fiPct=(fi and fi:GetLevel()>0) and (fi:GetSpecialValueFor("bonus_damage") or 24) or 24
  if fiPct<=0 then fiPct=24 end
+ fiPct=fiPct+sfStat(ownerHero,"lycan_7")+sfStat(ownerHero,"lycan_16")
  return math.max(1,math.floor(baseAtk*(fiPct/100)+0.5))
 end
 
@@ -175,7 +186,7 @@ function L.canPounce(leaper,target,ownerHero,nowTime,opts)
  end
  local d=(target:GetAbsOrigin()-leaper:GetAbsOrigin()):Length2D()
  local minR=opts.minRangeOverride or pc.minRange
- local maxR=opts.maxRangeOverride or pc.maxRange
+ local maxR=opts.maxRangeOverride or (pc.maxRange+sfStat(ownerHero,"lycan_15"))
  if not opts.ignoreMinRange then
   local meleeGuard=(leaper.Script_GetAttackRange and leaper:Script_GetAttackRange() or 150)+55
   if d<math.max(minR,meleeGuard) then return false,"too_close" end
@@ -236,7 +247,7 @@ function L.startPounce(ownerHero,leaper,target,ability,opts)
   leap_duration=duration,
   arc_height=arcH,
   landing_offset=pc.landingOffset,
-  max_range=pc.maxRange,
+  max_range=pc.maxRange+sfStat(ownerHero,"lycan_15"),
   token=pounceToken,
  })
  if not lock or (lock.IsNull and lock:IsNull()) then
@@ -286,8 +297,9 @@ end
 function L.packPounce(ownerHero,target,ability)
  local pc=C.pounce
  local count=0
+ local rangeBonus=sfStat(ownerHero,"lycan_15")
  for _,wolf in ipairs(L.wolves(ownerHero,pc.wolfAssistRange)) do
-  local ok=L.startPounce(ownerHero,wolf,target,ability,{minRangeOverride=pc.minRange*0.75,maxRangeOverride=pc.maxRange+150})
+  local ok=L.startPounce(ownerHero,wolf,target,ability,{minRangeOverride=pc.minRange*0.75,maxRangeOverride=pc.maxRange+150+rangeBonus})
   if ok then count=count+1 end
  end
  return count
@@ -344,7 +356,10 @@ end
 
 wc_lycan_pounce=class({})
 function wc_lycan_pounce:GetIntrinsicModifierName() return "modifier_wc_lycan_feral_pounce" end
-function wc_lycan_pounce:GetCastRange() return C.pounce.maxRange end
+function wc_lycan_pounce:GetCastRange()
+ local c=self.GetCaster and self:GetCaster() or nil
+ return C.pounce.maxRange+sfStat(c,"lycan_15")
+end
 function wc_lycan_pounce:GetCooldown() return C.pounce.cooldown end
 function wc_lycan_pounce:CastFilterResultTarget(u)
  local h=self:GetCaster()
@@ -414,7 +429,7 @@ function L.onHowl(m,a)
  local hasGift=m and ((m.has and m:has("lycan",1)) or (not m.has and m.on and m.on[1]==1))
  if not hasGift or not X.live(m.h) then return end
  local h=m.h
- local dur=math.max(4,a and a:GetSpecialValueFor("howl_duration") or 6)
+ local dur=math.max(0.1,math.max(4,a and a:GetSpecialValueFor("howl_duration") or 6)+sfStat(h,"lycan_6"))
  h:AddNewModifier(h,a,"modifier_wc_rage",{duration=dur})
  for _,w in ipairs(L.wolves(h,2000)) do
   w:AddNewModifier(h,a,"modifier_wc_rage",{duration=dur})
@@ -423,7 +438,10 @@ function L.onHowl(m,a)
 end
 
 function R:DeclareFunctions() return {MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE,MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT,MODIFIER_EVENT_ON_ATTACK_LANDED} end
-function R:GetModifierPreAttack_BonusDamage() return C.damage end
+function R:GetModifierPreAttack_BonusDamage()
+ local c=self.GetCaster and self:GetCaster() or nil
+ return C.damage*(1+sfStat(c,"lycan_12")/100)
+end
 function R:GetModifierAttackSpeedBonus_Constant() return 80 end
 function R:CheckState() return {[MODIFIER_STATE_SILENCED]=true,[MODIFIER_STATE_MUTED]=true,[MODIFIER_STATE_TAUNTED]=true} end
 function R:OnCreated(k)

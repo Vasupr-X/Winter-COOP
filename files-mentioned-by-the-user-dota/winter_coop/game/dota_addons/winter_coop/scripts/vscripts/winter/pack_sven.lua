@@ -6,6 +6,16 @@ if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_sven_bolt_flight","winter/modifier_wc_sven_bolt_flight",rawget(_G,"LUA_MODIFIER_MOTION_BOTH") or 3)
 end
 local S={}
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
 local LIGHTNING_FX="particles/units/heroes/hero_sven/sven_spell_storm_bolt_lightning.vpcf"
 local function clampCourt(pos,unit)
  if not pos then return pos end
@@ -35,7 +45,7 @@ end
 local function findBounceTarget(h,ctx,target,q)
  if ctx.index>ctx.maxBounces then return nil end
  local fallback
- for _,v in ipairs(X.all(h,q,C.bounce,true)) do
+ for _,v in ipairs(X.all(h,q,C.bounce+sfStat(h,"sven_4"),true)) do
   if v~=target and (v~=h or not h:HasScepter()) and (v.winterFoe or (v:IsRealHero() and v:GetTeamNumber()==h:GetTeamNumber())) and not v:IsMagicImmune() then
    if not ctx.seen[v] then return v end
    fallback=fallback or v
@@ -50,8 +60,8 @@ end
 local function impactAt(h,a,o,ctx,target,q,isScepter)
  if X.live(target) then ctx.seen[target]=true end
  local r=o:GetSpecialValueFor("bolt_aoe")
- local damage=o:GetAbilityDamage()+(isScepter and o:GetSpecialValueFor("scepter_bonus_damage") or 0)
- local stun=o:GetSpecialValueFor("bolt_stun_duration")
+ local damage=o:GetAbilityDamage()+(isScepter and o:GetSpecialValueFor("scepter_bonus_damage") or 0)+sfStat(h,"sven_1")
+ local stun=o:GetSpecialValueFor("bolt_stun_duration")+sfStat(h,"sven_2")
  EmitSoundOnLocationWithCaster(q,"Hero_Sven.StormBoltImpact",h)
  X.pop("impact",q,r)
  X.area(h,a,q,r,damage,stun)
@@ -66,7 +76,7 @@ function S.bolt(a)
  if not o then return end
  -- R7 §17.3.2: Strictly 4 additional bounces after the initial hit (5 total hits),
  -- each flying from the previous impact location with ZERO extra mana cost!
- local ctx={maxBounces=4,epoch=X.epoch,seen={},index=0,activeAnchors={},linkIds={}}
+ local ctx={maxBounces=4+math.floor(sfStat(h,"sven_5")+0.5),epoch=X.epoch,seen={},index=0,activeAnchors={},linkIds={}}
  local target0=a:GetCursorTarget()
  if h:HasScepter() then
   if target0==h then return end
@@ -224,11 +234,13 @@ function S.bolt(a)
  end
  fly(h,target0,h:GetAbsOrigin())
 end
-function S.inWave(along,lateral,last,dist)
- return along>=last-1 and along<=dist and lateral<=C.width/2
+function S.inWave(along,lateral,last,dist,width)
+ local w=width or C.width
+ return along>=last-1 and along<=dist and lateral<=w/2
 end
 function S.wave(m,e)
  local h,u=m.h,e.target
+ if not X.valid(u) then return end
  local a=h:FindAbilityByName("sven_great_cleave")
  if not a or a:GetLevel()<1 then return end
  m.swings=((m.swings or 0)+1)%C.third
@@ -238,27 +250,29 @@ function S.wave(m,e)
  dir.z=0
  dir=dir:Length2D()>1 and dir:Normalized() or h:GetForwardVector()
  local p=h:GetAbsOrigin()
- local damage=((e.original_damage or 0)>0 and e.original_damage or h:GetAverageTrueAttackDamage(u))*a:GetSpecialValueFor("great_cleave_damage")/100
+ local width=C.width+sfStat(h,"sven_8")
+ local length=C.length+sfStat(h,"sven_9")
+ local damage=((e.original_damage or 0)>0 and e.original_damage or h:GetAverageTrueAttackDamage(u))*(a:GetSpecialValueFor("great_cleave_damage")+sfStat(h,"sven_6"))/100
  local start=X.now()
  local seen,last={},0
  local fronts={}
  for i=-1,1 do
-  local off=Vector(-dir.y,dir.x,0)*(i*C.width/3)+Vector(0,0,55)
+  local off=Vector(-dir.y,dir.x,0)*(i*width/3)+Vector(0,0,55)
   local fx=X.particle("wave",p+off)
   ParticleManager:SetParticleControl(fx,1,dir*C.speed)
   ParticleManager:SetParticleControlForward(fx,0,dir)
   table.insert(fronts,{fx,off})
  end
  h:EmitSound("Hero_Sven.GreatCleave")
- X.log("WAVE_CREATE",h,u,damage,dir,C.width)
+ X.log("WAVE_CREATE",h,u,damage,dir,width)
  X.timer(h,0,function()
-  local dist=math.min(C.length,(X.now()-start)*C.speed)
+  local dist=math.min(length,(X.now()-start)*C.speed)
   local q=p+dir*dist
   for _,f in ipairs(fronts) do ParticleManager:SetParticleControl(f[1],0,GetGroundPosition(q,h)+f[2]) end
-  for _,v in ipairs(X.all(h,q,C.width/2+dist-last)) do
+  for _,v in ipairs(X.all(h,q,width/2+dist-last)) do
    local d=v:GetAbsOrigin()-p
    local along=d:Dot(dir)
-   if v.winterFoe and not seen[v] and S.inWave(along,(d-dir*along):Length2D(),last,dist) then
+   if v.winterFoe and not seen[v] and S.inWave(along,(d-dir*along):Length2D(),last,dist,width) then
     seen[v]=true
     X.pop("slash",nil,nil,v) v:EmitSound("Hero_Sven.GreatCleave")
     X.log("WAVE_HIT",h,v,along)
@@ -266,7 +280,7 @@ function S.wave(m,e)
    end
   end
   last=dist
-  if dist<C.length then return .025 end
+  if dist<length then return .025 end
  end,function() for _,f in ipairs(fronts) do X.cut(f[1]) end end)
 end
 local function isMotionControlled(v)

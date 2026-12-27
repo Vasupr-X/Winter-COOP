@@ -2,6 +2,16 @@ local X=require("winter.pack_common")
 local BossImmunity=require("winter.boss_immunity")
 local C=X.cfg.primal_beast
 local P={}
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
 local activeByHero=setmetatable({},{__mode="k"})
 local function getState(h)
  local state=activeByHero[h]
@@ -89,10 +99,11 @@ function P.cleanup(m)
  if X.valid(h) and h.wcPassenger then h.wcPassenger=nil end
 end
 local function rider(h,a,v,state)
- if v.wcRiding or v:HasModifier("modifier_wc_flight") then return false end
- local lock=v:AddNewModifier(h,a,"modifier_wc_passenger",{duration=C.ride+.15})
- if not lock then return false end
- local endTime=X.now()+C.ride
+ if v.wcRiding or v:HasModifier("modifier_wc_flight") then return false,0 end
+ local rideDur=C.ride+sfStat(h,"primal_beast_10")
+ local lock=v:AddNewModifier(h,a,"modifier_wc_passenger",{duration=rideDur+.15})
+ if not lock then return false,0 end
+ local endTime=X.now()+rideDur
  h.wcPassenger=v v.wcRiding=true v:Stop()
  v:SetParent(h,"")
  local seat=Vector(C.seatX,0,C.seat)
@@ -126,11 +137,12 @@ local function rider(h,a,v,state)
   last=h:GetAbsOrigin()
   return .03
  end,detach)
- return true
+  return true,rideDur
 end
 function P.leap(a)
  local h=a:GetCaster()
  local o=X.original(a)
+ if not o then return end
  local q=X.safe(h,h:GetAbsOrigin(),a:GetCursorPosition())
  local state=getState(h)
  local leapToken={}
@@ -140,14 +152,14 @@ function P.leap(a)
  local started=X.arc(h,a,h,q,C.time,C.height,function(p)
   if state.cancelled or not X.live(h) then return end
   if not activeByHero[h] then activeByHero[h]=state end
-  local duration=o:GetSpecialValueFor("duration")
+  local duration=o:GetSpecialValueFor("duration")+sfStat(h,"primal_beast_7")
   local r=o:GetSpecialValueFor("effect_radius")
   -- R7 §17.3.1: Heavy Trample jump landing smoothly pushes normal enemies aside and deals 3x normal trample stomp damage!
   X.pop("slam",p,r) X.pop("step",p,r)
   h:EmitSound("Hero_PrimalBeast.Pulverize.Impact")
   h:EmitSound("Hero_PrimalBeast.Trample")
   if ScreenShake then ScreenShake(p,8,90,0.28,700,0,true) end
-  local singleStomp=o:GetSpecialValueFor("base_damage")+h:GetAverageTrueAttackDamage(nil)*o:GetSpecialValueFor("attack_damage")/100
+  local singleStomp=o:GetSpecialValueFor("base_damage")+h:GetAverageTrueAttackDamage(nil)*(o:GetSpecialValueFor("attack_damage")+sfStat(h,"primal_beast_6"))/100
   X.area(h,a,p,r,singleStomp*3)
   for _,v in ipairs(X.all(h,p,r)) do
    if v.winterFoe and not isBossUnit(v) and not v.wcPractice and not v.wcDummy and X.live(v) and not isMotionControlled(v) then
@@ -163,7 +175,10 @@ function P.leap(a)
    table.sort(candidates,function(x,y) return x:entindex()<y:entindex() end)
   end
   for _,u in ipairs(candidates) do
-   if h~=u and u:GetTeamNumber()==h:GetTeamNumber() and u:IsRealHero() and not u:IsIllusion() and rider(h,a,u,state) then duration=duration+C.ride break end
+   if h~=u and u:GetTeamNumber()==h:GetTeamNumber() and u:IsRealHero() and not u:IsIllusion() then
+    local mounted,rideDur=rider(h,a,u,state)
+    if mounted then duration=duration+rideDur break end
+   end
   end
   local m=h:AddNewModifier(h,o,"modifier_primal_beast_trample",{duration=duration})
   X.log("TRAMPLE",h,nil,X.valid(m),duration)
@@ -180,15 +195,17 @@ end
 function P.throw(a)
  local h=a:GetCaster()
  local o=X.original(a)
+ if not o then return end
  local p=h:GetAbsOrigin()
  local d=a:GetCursorPosition()-p d.z=0
  local min=o:GetSpecialValueFor("min_range")
- local range=math.min(C.range,math.max(min,d:Length2D()))
+ local range=math.min(C.range,math.max(1,min,d:Length2D()))
  local dir=d:Length2D()>1 and d:Normalized() or h:GetForwardVector()
  local step=math.min(math.rad(C.fan)/5,C.spacing/range)
  local lo=o:GetSpecialValueFor("min_travel_time")
- local duration=lo+(o:GetSpecialValueFor("max_travel_time")-lo)*(range-min)/(C.range-min)
- local damage=o:GetSpecialValueFor("base_damage")+h:GetStrength()*o:GetSpecialValueFor("damage_str_pct")/100
+ local span=math.max(1,C.range-min)
+ local duration=math.max(0.05,lo+(o:GetSpecialValueFor("max_travel_time")-lo)*(range-min)/span)
+ local damage=o:GetSpecialValueFor("base_damage")+h:GetStrength()*o:GetSpecialValueFor("damage_str_pct")/100+sfStat(h,"primal_beast_13")
  local units={}
  for _,v in ipairs(X.all(h,p,C.grab,true)) do
   if #units<6 and v~=h and not v.wcRiding and not v.wcInside and not v:HasModifier("modifier_wc_flight") and (X.ordinary(v) or (v:IsRealHero() and v:GetTeamNumber()==h:GetTeamNumber())) then table.insert(units,v) end
@@ -207,11 +224,12 @@ function P.throw(a)
   X.log("ROCK_LAND",h,nil,q,second)
  end
  local function stone(from,to,time,height,land)
+  local dur=math.max(0.05,time)
   local obj=X.prop("stone",from,1)
   local fx=X.particle("rock",from)
   local start=X.now()
   X.timer(h,0,function()
-   local k=math.min(1,(X.now()-start)/time)
+   local k=math.min(1,(X.now()-start)/dur)
    local q=from+(to-from)*k+Vector(0,0,height*4*k*(1-k))
    if X.valid(obj) then obj:SetAbsOrigin(q) obj:SetAngles(540*k,270*k,0) end
    ParticleManager:SetParticleControl(fx,0,q)
@@ -248,12 +266,17 @@ end
 function P.slam(m,u)
  local h=m.h
  local a=h:FindAbilityByName("wc_primal_beast_pulverize")
- if not a or a:GetLevel()<1 or m.grabbing or not X.live(u) or BossImmunity.isBoss(u) or not RollPercentage(C.chance) then return end
+ if not a or a:GetLevel()<1 or m.grabbing or not X.live(u) or BossImmunity.isBoss(u) or not RollPercentage(math.min(100,C.chance+sfStat(h,"primal_beast_17"))) then return end
+ local o=X.original(a)
+ if not o then return end
  local lock=X.lock(h,a,u,C.slam)
  if not lock then return end
  local own=X.lock(h,a,h,C.slam)
  if not own then lock:Destroy() return end
- local o=X.original(a)
+ local animRate=o:GetSpecialValueFor("animation_rate")
+ local slamRadius=o:GetSpecialValueFor("splash_radius")
+ local slamBaseDmg=o:GetSpecialValueFor("damage")
+ local slamMini=o:GetSpecialValueFor("ministun")
  m.grabbing=true
  m:record(4,u)
  h:StartGesture(ACT_DOTA_CAST_ABILITY_5)
@@ -267,7 +290,7 @@ function P.slam(m,u)
   local t=math.min(1,(X.now()-start)/C.slam)
   if t>.2 and not channel then
    channel=true
-   h:StartGestureWithPlaybackRate(ACT_DOTA_CHANNEL_ABILITY_5,o:GetSpecialValueFor("animation_rate"))
+   h:StartGestureWithPlaybackRate(ACT_DOTA_CHANNEL_ABILITY_5,animRate)
    u:StartGesture(ACT_DOTA_FLAIL)
   end
   local goal=h:GetAbsOrigin()+h:GetForwardVector()*155
@@ -282,10 +305,9 @@ function P.slam(m,u)
   if X.valid(u) then u:FadeGesture(ACT_DOTA_FLAIL) end
   if hit and X.live(u) then
    local q=u:GetAbsOrigin()
-   local r=o:GetSpecialValueFor("splash_radius")
-   X.pop("slam",q,r) h:EmitSound("Hero_PrimalBeast.Pulverize.Impact")
+   X.pop("slam",q,slamRadius) h:EmitSound("Hero_PrimalBeast.Pulverize.Impact")
    X.log("SLAM_ONCE",h,u,q)
-   X.area(h,a,q,r,o:GetSpecialValueFor("damage"),o:GetSpecialValueFor("ministun"))
+   X.area(h,a,q,slamRadius,slamBaseDmg+sfStat(h,"primal_beast_14"),slamMini)
   end
  end)
 end
