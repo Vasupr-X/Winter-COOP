@@ -804,8 +804,10 @@ local function runSuite()
   assert(hl:HasModifier("modifier_wc_lich_orbit"), "wc_orbit must attach modifier_wc_lich_orbit motion controller")
   assert(countActiveFx() == 0, "wc_orbit must NOT stack duplicate particles while projectile is in flight")
   stepTimers(now + 0.02)
-  assert(#projectiles == 1 and projectiles[1].Source == hl and projectiles[1].iSourceAttachment == DOTA_PROJECTILE_ATTACHMENT_ATTACK_1 and projectiles[1].vSourceLoc == nil,
-   "Initial Chain Frost flight must use Source + ATTACK_1 with no conflicting vSourceLoc")
+  -- Fixed per PKG7_LOCAL_05a049a engine.txt:80: modifier_wc_orbit swaps to tiny_empty.vmdl (no attach_attack1),
+  -- so initial Chain Frost launch must pass explicit cast-time vSourceLoc with Source/iSourceAttachment omitted.
+  assert(#projectiles == 1 and projectiles[1].vSourceLoc ~= nil and projectiles[1].Source == nil and projectiles[1].iSourceAttachment == nil,
+   "Initial Chain Frost flight must use explicit vSourceLoc without Source/iSourceAttachment (tiny_empty.vmdl lacks attach_attack1)")
   local deathPos = makeVec(240, 60, 0)
   orbitTarget:SetAbsOrigin(deathPos)
   orbitTarget._alive = false

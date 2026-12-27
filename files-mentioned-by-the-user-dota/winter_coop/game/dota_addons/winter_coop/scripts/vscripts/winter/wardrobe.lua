@@ -120,15 +120,41 @@ for _,slot in ipairs({"weapon","quiver","armor","haircowl"}) do
 end
 local W={}
 local wearable={dota_item_wearable=true,econ_wearable=true,wearable_item_server=true}
-local function spawnWearablePiece(h,m)
+local loggedWearable={}
+local function logWearableSpawn(h,m,requestedClass,actualClass,fallback,err,slotIdx,slotTotal)
+ local ownerName=(h and h.GetUnitName and h:GetUnitName()) or "unknown"
+ local entIdx=(h and h.entindex and h:entindex()) or -1
+ local key=ownerName.."|"..tostring(actualClass).."|"..tostring(fallback).."|"..tostring(m)
+ if loggedWearable[key] then return end
+ loggedWearable[key]=true
+ local reason=(fallback and err~=nil) and (" err="..tostring(err)) or ""
+ local slotInfo=(slotIdx and slotTotal) and string.format(" slot=%d/%d",slotIdx,slotTotal) or ""
+ local msg=string.format("owner=%s#%s%s req=%s actual=%s fallback=%s model=%s%s",
+  tostring(ownerName),tostring(entIdx),slotInfo,tostring(requestedClass),tostring(actualClass),tostring(fallback),tostring(m),reason)
+ local okT,tr=pcall(require,"winter.trace")
+ if okT and tr and type(tr.note)=="function" then
+  pcall(tr.note,"WARDROBE_SPAWN",msg)
+ elseif okT and tr and type(tr.event)=="function" then
+  pcall(tr.event,"WARDROBE_SPAWN",h,nil,msg)
+ end
+end
+local function spawnWearablePiece(h,m,slotIdx,slotTotal)
  if not SpawnEntityFromTableSynchronous then return nil end
  local origin=h:GetAbsOrigin()
+ local usedFallback=false
+ local wearableErr=nil
  -- UNVERIFIED_L3: dota_item_wearable enables native Source 2 portrait rendering; verify live in Codex L3 probe.
  local ok,e=pcall(SpawnEntityFromTableSynchronous,"dota_item_wearable",{model=m,origin=origin})
  if not ok or not e or (e.IsNull and e:IsNull()) then
-  e=SpawnEntityFromTableSynchronous("prop_dynamic",{model=m,solid=0,origin=origin})
+  usedFallback=true
+  wearableErr=(not ok and e) or "returned_nil_or_null"
+  local okFb,eFb=pcall(SpawnEntityFromTableSynchronous,"prop_dynamic",{model=m,solid=0,origin=origin})
+  if okFb then e=eFb else e=nil end
  end
- if e and (not e.IsNull or not e:IsNull()) then
+ local valid=e and (not e.IsNull or not e:IsNull())
+ local actualClass=valid and ((e.GetClassname and e:GetClassname()) or (usedFallback and "prop_dynamic" or "dota_item_wearable")) or "nil"
+ logWearableSpawn(h,m,"dota_item_wearable",actualClass,usedFallback,wearableErr,slotIdx,slotTotal)
+ if valid then
   e._wcOwnedWearable=true
   if e.SetOwner then pcall(e.SetOwner,e,h) end
   if e.FollowEntity then e:FollowEntity(h,true) end
@@ -222,7 +248,7 @@ function W.equipUnit(u,overrideName)
  for i,m in ipairs(list) do
   local old=u.wcOutfit[i]
   if not old or (old.IsNull and old:IsNull()) then
-   local e=spawnWearablePiece(u,m)
+   local e=spawnWearablePiece(u,m,i,#list)
    if e then u.wcOutfit[i]=e end
   end
   local cur=u.wcOutfit[i]
@@ -261,7 +287,7 @@ function W.equip(h,k)
  for i,m in ipairs(list) do
   local old=h.wcOutfit[i]
   if not old or (old.IsNull and old:IsNull()) then
-   local e=spawnWearablePiece(h,m)
+   local e=spawnWearablePiece(h,m,i,#list)
    if e then h.wcOutfit[i]=e end
   end
  end
