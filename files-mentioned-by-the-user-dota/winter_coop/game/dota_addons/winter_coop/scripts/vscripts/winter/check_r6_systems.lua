@@ -330,15 +330,16 @@ local function run()
  assert(Snowflakes.playerItems[50][m4Item.uid] == m4Item and #m4Item.sockets == 2 and #Snowflakes.getStash(50) == 1 and not (NPCs.state.masterUsed[50] and NPCs.state.masterUsed[50].destroy),
   "S2-M4: throwing SpendGold must roll back destroy item removal and stash additions without marking used")
 
- -- C2: passive_amp NEVER multiplies hero ability snowflakes
+ -- C2: passive_amp amplifies ONLY the item's positive passive stats, NEVER hero ability snowflakes
  Snowflakes.reset()
  local c2Item = Snowflakes.registerItem(43, "item_platemail", Snowflakes.createInstance("sf_chen_8", "legendary"))
  Snowflakes.applyPassiveAmplifier(43, c2Item.uid, "legendary") -- +40%
  local c2Agg = Snowflakes.aggregateStats(43)
  assert(c2Agg.passiveAmpPct == 40 and c2Agg.itemPassiveAmp[c2Item.uid] == 40, "C2: aggregateStats must track itemPassiveAmp per item")
+ assert(c2Agg.itemPassiveBonus and c2Agg.itemPassiveBonus.armor == 4, "C2: item_platemail (+10 armor) * +40% must yield +4 itemPassiveBonus.armor")
  assert(Snowflakes.getStat(43, "chen_8") == 2, "C2: getStat must NOT inflate hero snowflake chen_8 by passiveAmpPct")
  local c2Payload = Snowflakes.computeModifierPayload(43)
- assert(c2Payload.armor == 2, "C2: computeModifierPayload must NOT inflate hero snowflake armor by passiveAmpPct")
+ assert(c2Payload.armor == 6, "C2: computeModifierPayload must combine unamplified hero snowflake (+2) + amplified item_platemail bonus (+4) = 6")
 
  -- H2: inventory_full pre-check rejects BEFORE deducting gold
  Economy.reset()
@@ -630,6 +631,151 @@ local function run()
  rawset(_G, "CustomGameEventManager", oldCGEM)
  rawset(_G, "CustomNetTables", oldCNT)
  if not okUi then error(errUi) end
+
+ -- 10. Package 8 Shop/Snowflake Hardening Regressions (C2 modifier stats, stashed Scepter/Shard, explicit slot gating, authoritative Master gold)
+ -- (a) itemPassiveAmp boosts amplified item's positive passive stats through modifier_wc_snowflakes (Client-VM safe) without inflating hero snowflakes
+ Snowflakes.reset()
+ CommonGifts.reset()
+ require("winter.modifier_wc_snowflakes")
+ local function makeModStub(cls)
+  local inst = setmetatable({}, { __index = cls })
+  function inst:SetHasCustomTransmitterData(v) self._txEnabled = v end
+  function inst:SendBuffRefreshToClients() self._txSent = (self._txSent or 0) + 1 end
+  return inst
+ end
+ local c2ModHero = makeShopHero({ pid = 56, gold = 5000 })
+ local c2ActiveMod = nil
+ c2ModHero.FindModifierByName = function(_, n) if n == "modifier_wc_snowflakes" then return c2ActiveMod end return nil end
+ c2ModHero.AddNewModifier = function(_, _, _, n, kv)
+  if n == "modifier_wc_snowflakes" then
+   c2ActiveMod = makeModStub(modifier_wc_snowflakes)
+   c2ActiveMod:OnCreated(kv)
+   return c2ActiveMod
+  end
+  return nil
+ end
+ c2ModHero.RemoveModifierByName = function(_, n) if n == "modifier_wc_snowflakes" then c2ActiveMod = nil end end
+ local c2Plate = Snowflakes.registerItem(56, "item_platemail", Snowflakes.createInstance("sf_chen_8", "rare")) -- +1 armor snowflake
+ Snowflakes.applyPassiveAmplifier(56, c2Plate.uid, "rare") -- +20% on 10 armor => +2 bonus armor
+ local c2Reaver = Snowflakes.registerItem(56, "item_reaver", nil) -- no snowflake!
+ Snowflakes.applyPassiveAmplifier(56, c2Reaver.uid, "rare") -- +20% on 25 STR => +5 STR
+ local c2Eagle = Snowflakes.registerItem(56, "item_eagle", nil)
+ Snowflakes.applyPassiveAmplifier(56, c2Eagle.uid, "rare") -- +20% on 25 AGI => +5 AGI
+ local c2Mystic = Snowflakes.registerItem(56, "item_mystic_staff", nil)
+ Snowflakes.applyPassiveAmplifier(56, c2Mystic.uid, "rare") -- +20% on 25 INT => +5 INT
+ local c2Talisman = Snowflakes.registerItem(56, "item_talisman_of_evasion", nil)
+ Snowflakes.applyPassiveAmplifier(56, c2Talisman.uid, "rare") -- +20% on 15 evasion => +3 evasion
+ local c2Ring = Snowflakes.registerItem(56, "item_ring_of_health", nil)
+ Snowflakes.applyPassiveAmplifier(56, c2Ring.uid, "rare") -- +20% on 4.5 hp_regen => +0.9 exact float
+ local c2Cloak = Snowflakes.registerItem(56, "item_cloak", nil)
+ Snowflakes.applyPassiveAmplifier(56, c2Cloak.uid, "rare") -- +20% on 18 magic_resist => +3.6 exact float
+ local c2Octarine = Snowflakes.registerItem(56, "item_octarine_core", nil)
+ Snowflakes.applyPassiveAmplifier(56, c2Octarine.uid, "rare") -- +20% on 20 CDR => +4 cdr, 450 hp => 90, 450 mana => 90, 6 mana_regen => 1.2
+ local c2BackpackPlate = Snowflakes.registerItem(56, "item_platemail", nil, { slot = 6 })
+ Snowflakes.applyPassiveAmplifier(56, c2BackpackPlate.uid, "legendary") -- inactive slot 6 => +0
+ local c2Mod, c2Pay = Snowflakes.applyToHero(56, c2ModHero)
+ assert(c2Mod ~= nil and c2Pay ~= nil, "C2: modifier_wc_snowflakes must be applied even when amplified items have no snowflakes")
+ assert(Snowflakes.getStat(56, "chen_8") == 1, "C2: hero snowflake chen_8 must remain uninflated at 1")
+ assert(c2Mod:GetModifierPhysicalArmorBonus() == 3, "C2: armor must be 1 (sf_chen_8) + 2 (item_platemail +20%), excluding slot 6 backpack platemail")
+ assert(c2Mod:GetModifierBonusStats_Strength() == 5, "C2: item_reaver +20% must grant +5 STR")
+ assert(c2Mod:GetModifierBonusStats_Agility() == 5, "C2: item_eagle +20% must grant +5 AGI")
+ assert(c2Mod:GetModifierBonusStats_Intellect() == 5, "C2: item_mystic_staff +20% must grant +5 INT")
+ assert(c2Mod:GetModifierEvasion_Constant() == 3, "C2: item_talisman_of_evasion +20% must grant +3 evasion")
+ assert(math.abs(c2Mod:GetModifierConstantHealthRegen() - 0.9) < 1e-6, "C2: item_ring_of_health +20% must preserve float +0.9 HP regen")
+ assert(math.abs(c2Mod:GetModifierMagicalResistanceBonus() - 3.6) < 1e-6, "C2: item_cloak +20% must preserve float +3.6 magic resist")
+ assert(c2Mod:GetModifierHealthBonus() == 90 and c2Mod:GetModifierManaBonus() == 90 and c2Mod:GetModifierPercentageCooldown() == 4 and math.abs(c2Mod:GetModifierConstantManaRegen() - 1.2) < 1e-6,
+  "C2: item_octarine_core +20% must grant +90 HP, +90 mana, +4 CDR, +1.2 mana regen")
+ -- Verify CustomTransmitterData round-trip carries the 4 new fields
+ local c2Tx = c2Mod:AddCustomTransmitterData()
+ local c2Client = makeModStub(modifier_wc_snowflakes)
+ c2Client:HandleCustomTransmitterData(c2Tx)
+ assert(c2Client:GetModifierBonusStats_Strength() == 5 and c2Client:GetModifierBonusStats_Agility() == 5
+  and c2Client:GetModifierBonusStats_Intellect() == 5 and c2Client:GetModifierEvasion_Constant() == 3,
+  "C2: Client transmitter round-trip must preserve strength/agility/intelligence/evasion")
+ -- Verify zero-snowflake pure-amp item still applies modifier_wc_snowflakes
+ Snowflakes.reset()
+ local c2OnlyAmp = Snowflakes.registerItem(57, "item_platemail", nil)
+ Snowflakes.applyPassiveAmplifier(57, c2OnlyAmp.uid, "rare")
+ c2ActiveMod = nil
+ local c2OnlyMod = Snowflakes.applyToHero(57, c2ModHero)
+ assert(c2OnlyMod ~= nil and c2OnlyMod:GetModifierPhysicalArmorBonus() == 2, "C2: amplified item without snowflakes must still apply +2 armor modifier")
+
+ -- (b) Stashed Scepter/Shard duplicate guard (slots 6..14) + copyHeroCtx live re-check after drop/sell
+ Economy.reset()
+ local stashHero = makeShopHero({ pid = 58, gold = 10000 })
+ stashHero._slots[10] = { _ent = 1500, _name = "item_ultimate_scepter", IsNull = function() return false end, entindex = function() return 1500 end, GetAbilityName = function() return "item_ultimate_scepter" end }
+ stashHero._slots[11] = { _ent = 1501, _name = "item_aghanims_shard", IsNull = function() return false end, entindex = function() return 1501 end, GetAbilityName = function() return "item_aghanims_shard" end }
+ local stashShop = Economy.generateShop(58, 1, { hero = "sven", heroEntity = stashHero, ownsScepter = false, ownsShard = false }, {}, require("winter.rng").newStream(920, "eco"))
+ assert(stashShop.lastHeroCtx.ownsScepter == true and stashShop.lastHeroCtx.ownsShard == true,
+  "Stash guard: generateShop/copyHeroCtx must detect stashed Scepter (slot 10) and Shard (slot 11)")
+ stashShop.specials[1] = { kind = "scepter", itemName = "item_ultimate_scepter", label = "Scepter", price = 3900, locked = false, purchased = false }
+ stashShop.specials[2] = { kind = "shard", itemName = "item_aghanims_shard", label = "Shard", price = 1400, locked = false, purchased = false }
+ local stBuyScep = Economy.purchaseShopSlot(58, 1, stashHero, "specials")
+ local stBuyShard = Economy.purchaseShopSlot(58, 2, stashHero, "specials")
+ assert(stBuyScep.ok == false and stBuyScep.reason == "already_has_scepter" and stBuyShard.ok == false and stBuyShard.reason == "already_has_shard" and stashHero:GetGold() == 10000,
+  "Stash guard: stashed Scepter/Shard must block duplicate purchase before deducting gold")
+ local sawStashedOffers = false
+ local stashSpyRng = {
+  floatRange = function(_, a) return a end,
+  weightedPick = function(_, list)
+   if list and list[1] and list[1].kind ~= nil then
+    for _, w in ipairs(list) do if w.kind == "scepter" or w.kind == "shard" then sawStashedOffers = true end end
+   end
+   return list and list[1]
+  end,
+  pick = function(_, list) return list and list[1] end,
+ }
+ Economy.rollSpecialSlot({ hero = "sven", heroEntity = stashHero, ownsScepter = false, ownsShard = false }, stashSpyRng, 0)
+ assert(not sawStashedOffers, "Stash guard: rollSpecialSlot must exclude Scepter/Shard when stashed in slots 6..14")
+ -- Drop both items and verify copyHeroCtx + rollSpecialSlot clear stale latched true flags
+ stashHero._slots[10] = nil
+ stashHero._slots[11] = nil
+ local droppedReroll = Economy.rerollShop(58, 10000, { hero = "sven", heroEntity = stashHero, ownsScepter = true, ownsShard = true }, nil, require("winter.rng").newStream(921, "eco"))
+ assert(droppedReroll ~= nil and droppedReroll.lastHeroCtx.ownsScepter == false and droppedReroll.lastHeroCtx.ownsShard == false,
+  "copyHeroCtx: live valid heroEntity must override stale ownsScepter=true / ownsShard=true after drop/sell")
+ local sawScepAfterDrop, sawShardAfterDrop = false, false
+ local dropSpyRng = {
+  floatRange = function(_, a) return a end,
+  weightedPick = function(_, list)
+   if list and list[1] and list[1].kind ~= nil then
+    for _, w in ipairs(list) do
+     if w.kind == "scepter" then sawScepAfterDrop = true end
+     if w.kind == "shard" then sawShardAfterDrop = true end
+    end
+   end
+   return list and list[1]
+  end,
+  pick = function(_, list) return list and list[1] end,
+ }
+ Economy.rollSpecialSlot({ hero = "sven", heroEntity = stashHero, ownsScepter = true, ownsShard = true }, dropSpyRng, 0)
+ assert(sawScepAfterDrop and sawShardAfterDrop, "rollSpecialSlot: live heroEntity without Scepter/Shard must override stale true flags")
+
+ -- (c) Explicit item.slot gating in isItemActive when item.entindex == nil
+ Snowflakes.reset()
+ CommonGifts.reset()
+ Snowflakes.registerItem(59, "item_chainmail", Snowflakes.createInstance("sf_chen_8", "common")) -- entindex=nil, slot=nil (+0.5 active)
+ Snowflakes.registerItem(59, "item_chainmail", Snowflakes.createInstance("sf_chen_8", "rare"), { slot = 6 }) -- entindex=nil, slot=6 (+1.0 gated by backpack)
+ Snowflakes.registerItem(59, "item_chainmail", Snowflakes.createInstance("sf_chen_8", "common"), { slot = 9 }) -- entindex=nil, slot=9 (+0.5 stash always inactive)
+ assert(math.abs((Snowflakes.aggregateStats(59).stats.chen_8 or 0) - 0.5) < 1e-6, "Explicit slot=6 without roomy_backpack must be inactive while slot=nil stays active")
+ assert(CommonGifts.grant(59, "roomy_backpack", 0, "game") == true)
+ local origExtra59 = CommonGifts.CFG.extraBackpackSlots
+ local okSlot59, errSlot59 = pcall(function()
+  CommonGifts.CFG.extraBackpackSlots = 1
+  assert(math.abs((Snowflakes.aggregateStats(59).stats.chen_8 or 0) - 1.5) < 1e-6, "Explicit slot=6 must activate with roomy_backpack extra=1")
+  CommonGifts.CFG.extraBackpackSlots = 3
+  assert(math.abs((Snowflakes.aggregateStats(59).stats.chen_8 or 0) - 1.5) < 1e-6, "Explicit slot=9 (stash) must remain inactive even with extra=3")
+ end)
+ CommonGifts.CFG.extraBackpackSlots = origExtra59
+ if not okSlot59 then error(errSlot59) end
+
+ -- (d) NPCs.useMasterService must treat live hero:GetGold() as authoritative over spoofed opts.gold
+ Snowflakes.reset()
+ NPCs.reset()
+ local poorHero = makeShopHero({ pid = 60, gold = 100 })
+ local poorItem = Snowflakes.registerItem(60, "item_broadsword", Snowflakes.createInstance("sf_sven_1", "common"))
+ local okSpoof, errSpoof = NPCs.useMasterService(60, "delete", { itemUid = poorItem.uid, socketIdx = 1, hero = poorHero, gold = 99999 })
+ assert(not okSpoof and errSpoof == "not_enough_gold" and poorHero:GetGold() == 100 and #poorItem.sockets == 1,
+  "Master gold guard: live hero:GetGold() must override opts.gold")
 
  print("[WC] R6 systems pure-Lua self-tests passed")
 end

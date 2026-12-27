@@ -29,6 +29,10 @@ local MOD_FIELDS = {
  "magic_resist",
  "outgoing_dmg_pct",
  "mana_cost_pct",
+ "strength",
+ "agility",
+ "intelligence",
+ "evasion",
 }
 
 local STAT_TO_MOD_FIELD = {
@@ -45,11 +49,167 @@ local STAT_TO_MOD_FIELD = {
  magic_resist = "magic_resist",
  outgoing_dmg_pct = "outgoing_dmg_pct",
  mana_cost_pct = "mana_cost_pct",
+ strength = "strength",
+ agility = "agility",
+ intelligence = "intelligence",
+ evasion = "evasion",
  -- Unambiguous always-on passive hero snowflakes (not active-ability-gated)
  lycan_8 = "hp_regen",
  chen_8 = "armor",
  chen_9 = "hp_regen",
 }
+
+-- KB §15.3 (C2): Positive self-passive Dota 2 item stats eligible for item passive_amp.
+-- Values match docs/reference/dota2/02_Предметы.md (d2vpkr snapshot 27297a6387a3d3f1974523018a3a18bf1e4cfc6b;
+-- NOT yet verified against local Dota 2 VPK). Excludes actives, auras, procs, % movespeed, and all negatives.
+local ITEM_STAT_TO_MOD_FIELD = {
+ armor = "armor",
+ hp_regen = "hp_regen",
+ mana_regen = "mana_regen",
+ magic_resist = "magic_resist",
+ movespeed = "move_speed",
+ attack_speed = "attack_speed",
+ attack_damage = "damage",
+ health = "health",
+ mana = "mana",
+ strength = "strength",
+ agility = "agility",
+ intelligence = "intelligence",
+ spell_amp = "spell_amp",
+ evasion = "evasion",
+ cooldown_reduction = "cooldown_pct",
+}
+
+local FLOAT_PASSIVE_STATS = {
+ hp_regen = true,
+ mana_regen = true,
+ magic_resist = true,
+}
+
+local ITEM_PASSIVE_STATS = {
+ -- Shop components (Economy.COMPONENTS)
+ item_blades_of_attack = { attack_damage = 9 },
+ item_chainmail = { armor = 4 },
+ item_gloves = { attack_speed = 20 },
+ item_belt_of_strength = { strength = 6 },
+ item_boots_of_elves = { agility = 6 },
+ item_robe = { intelligence = 6 },
+ item_broadsword = { attack_damage = 15 },
+ item_ogre_axe = { strength = 10 },
+ item_blade_of_alacrity = { agility = 10 },
+ item_staff_of_wizardry = { intelligence = 10 },
+ item_mithril_hammer = { attack_damage = 24 },
+ -- item_javelin has no flat self-passive stats in Dota 2 (proc-only; unverified in local VPK)
+ item_claymore = { attack_damage = 20 },
+ item_platemail = { armor = 10 },
+ item_hyperstone = { attack_speed = 60 },
+ item_demon_edge = { attack_damage = 40 },
+ item_mystic_staff = { intelligence = 25 },
+ item_reaver = { strength = 25 },
+ item_eagle = { agility = 25 },
+ item_relic = { attack_damage = 55 },
+ -- Alias for Economy.COMPONENTS entry item_sacred_relic (d2vpkr KV uses item_relic; needs L3 check)
+ item_sacred_relic = { attack_damage = 55 },
+
+ -- Other common basic/component items
+ item_boots = { movespeed = 45 },
+ item_point_booster = { health = 175, mana = 175 },
+ item_energy_booster = { mana = 250 },
+ item_vitality_booster = { health = 250 },
+ item_ring_of_health = { hp_regen = 4.5 },
+ item_void_stone = { mana_regen = 1.75 },
+ item_cloak = { magic_resist = 18 },
+ item_talisman_of_evasion = { evasion = 15 },
+ item_ring_of_regen = { hp_regen = 1.25 },
+ item_sobi_mask = { mana_regen = 0.7 },
+ item_pers = { hp_regen = 5.5, mana_regen = 2.25 },
+
+ -- Standard Dota 2 core items (strictly unambiguous self-passive positive stats)
+ item_phase_boots = { movespeed = 45, attack_damage = 15, armor = 4 }, -- conservative ranged flat MS
+ item_power_treads = { movespeed = 45, attack_speed = 25 },            -- excludes toggleable bonus_stat
+ item_armlet = { attack_damage = 15, attack_speed = 25, armor = 6, hp_regen = 5 },
+ item_blade_mail = { attack_damage = 15, armor = 7 },
+ item_lesser_crit = { attack_damage = 32 },
+ item_greater_crit = { attack_damage = 88 },
+ item_sange = { strength = 16 },
+ item_yasha = { agility = 16, attack_speed = 15 },
+ item_kaya = { intelligence = 16, spell_amp = 6 },
+ item_sange_and_yasha = { strength = 16, agility = 16, attack_speed = 20 },
+ item_kaya_and_sange = { strength = 16, intelligence = 16, spell_amp = 10 },
+ item_yasha_and_kaya = { agility = 16, intelligence = 16, attack_speed = 20, spell_amp = 10 },
+ item_assault = { attack_speed = 30, armor = 10 },                     -- excludes aura bonuses/negatives
+ item_bfury = { attack_damage = 50, hp_regen = 7.5, mana_regen = 2.75 },
+ item_black_king_bar = { strength = 10, attack_damage = 24 },
+ item_maelstrom = { attack_damage = 25, attack_speed = 25 },
+ item_mjollnir = { attack_damage = 25, attack_speed = 90 },
+ item_gungir = { mana = 200, intelligence = 20 },
+ item_desolator = { attack_damage = 55 },
+ item_monkey_king_bar = { attack_damage = 55, attack_speed = 50 },
+ item_invis_sword = { attack_damage = 25, attack_speed = 35 },
+ item_silver_edge = { attack_damage = 70, attack_speed = 35 },
+ item_shivas_guard = { armor = 17 },                                   -- excludes aura/active
+ item_lotus_orb = { armor = 10, hp_regen = 6.5, mana_regen = 4, mana = 250 },
+ item_sheepstick = { intelligence = 30, mana_regen = 8.5 },
+ item_octarine_core = { health = 450, mana = 450, mana_regen = 6, cooldown_reduction = 20 },
+ item_heart = { strength = 40 },                                       -- excludes % max/missing HP regen
+ item_satanic = { strength = 25, attack_damage = 25 },
+ item_butterfly = { agility = 30, evasion = 30, attack_speed = 30, attack_damage = 30 },
+ item_radiance = { attack_damage = 55, evasion = 25 },                 -- excludes burn aura
+ item_nullifier = { attack_damage = 75, armor = 10 },
+ item_rapier = { attack_damage = 250 },
+ item_manta = { strength = 10, agility = 26, intelligence = 10, attack_speed = 15 },
+ item_diffusal_blade = { agility = 15, intelligence = 10 },
+ item_dragon_lance = { agility = 15, strength = 10 },
+ item_basher = { attack_damage = 30, strength = 10 },
+ item_abyssal_blade = { attack_damage = 35, strength = 30, agility = 15 },
+ item_ultimate_scepter = { strength = 10, agility = 10, intelligence = 10, health = 175, mana = 175 },
+ item_force_staff = { intelligence = 10, health = 175 },
+ item_cyclone = { intelligence = 10, mana_regen = 2.5, movespeed = 20 },
+ item_witch_blade = { attack_speed = 40, intelligence = 12, mana_regen = 1.5, armor = 5 },
+ item_sphere = { strength = 17, agility = 17, intelligence = 17, hp_regen = 6.5, mana_regen = 4.25 },
+ item_vanguard = { health = 250, hp_regen = 4.5 },
+ item_crimson_guard = { health = 250, hp_regen = 9, armor = 5 },
+ item_pipe = { hp_regen = 14, magic_resist = 20 },                     -- excludes aura/active barrier
+ item_mekansm = { armor = 5 },
+ item_guardian_greaves = { movespeed = 55, armor = 5, mana = 150 },
+ item_skadi = { strength = 32, agility = 32, intelligence = 32 },
+ item_bloodthorn = { intelligence = 25, attack_speed = 70, mana_regen = 4, attack_damage = 20 },
+ item_orchid = { attack_speed = 35, attack_damage = 20, mana_regen = 2.5, intelligence = 12 },
+ item_overwhelming_blink = { strength = 25 },
+ item_swift_blink = { agility = 25 },                                  -- excludes active buff
+ item_arcane_blink = { intelligence = 25 },
+ item_hurricane_pike = { intelligence = 15, health = 200, agility = 20, strength = 15 }, -- excludes active AS
+ item_aeon_disk = { health = 250, mana = 300 },
+ item_bloodstone = { health = 625, mana = 450, intelligence = 15 },
+}
+
+Snowflakes.ITEM_PASSIVE_STATS = ITEM_PASSIVE_STATS
+
+local function computeItemPassiveBonus(itemName, ampPct)
+ if not itemName or not ampPct or ampPct <= 0 then return nil end
+ local base = ITEM_PASSIVE_STATS[itemName]
+ if not base then return nil end
+ local bonus = nil
+ for statKey, rawVal in pairs(base) do
+  local modField = ITEM_STAT_TO_MOD_FIELD[statKey]
+  local val = tonumber(rawVal)
+  if modField and val and val > 0 then
+   local delta
+   if FLOAT_PASSIVE_STATS[statKey] then
+    delta = val * ampPct / 100
+   else
+    delta = math.floor(val * ampPct / 100 + 0.5)
+   end
+   if delta > 0 then
+    bonus = bonus or {}
+    bonus[modField] = (bonus[modField] or 0) + delta
+   end
+  end
+ end
+ return bonus
+end
+
+Snowflakes.computeItemPassiveBonus = computeItemPassiveBonus
 
 Snowflakes.playerItems = {} -- [playerId] = { [itemUid] = { uid, itemName, entindex, maxSockets, sockets = { ... }, passiveAmpPct = 0 } }
 Snowflakes.playerStash = {} -- [playerId] = { { stashUid="st_N", kind="snowflake"|"passive_amp", ... } }
@@ -79,9 +239,13 @@ end
 
 local function isItemActive(item, slotByEnt, extra)
  if not item then return false, nil end
- -- Backward compatibility: pure-Lua records registered without entindex remain active.
+ -- Backward compatibility: pure-Lua records without entindex stay active when slot is omitted;
+ -- when slot is explicitly provided, honor active slot bounds.
  if item.entindex == nil then
-  return true, item.slot
+  if type(item.slot) == "number" then
+   return isSlotActive(item.slot, extra), item.slot
+  end
+  return true, nil
  end
  if slotByEnt ~= nil then
   local slot = slotByEnt[item.entindex]
@@ -798,10 +962,10 @@ end
 
 function Snowflakes.aggregateStats(playerId, hero)
  -- KB §15.3 (C2): item passive_amp boosts ONLY the amplified item's positive passive stats,
- -- tracked per item in itemPassiveAmp (and summed in passiveAmpPct strictly as telemetry).
+ -- tracked per item in itemPassiveAmp and summed in itemPassiveBonus for modifier_wc_snowflakes.
  -- Hero ability snowflakes in totals.stats are NEVER multiplied by passiveAmpPct.
- -- KB §14.1 (H9): tracked items with entindex only contribute when inside slots 0..(5 + extraBackpackSlots).
- local totals = { stats = {}, defects = {}, passiveAmpPct = 0, itemPassiveAmp = {}, snowflakeCount = 0 }
+ -- KB §14.1 (H9): tracked items with entindex (or explicit numeric slot) only contribute inside slots 0..(5 + extraBackpackSlots).
+ local totals = { stats = {}, defects = {}, passiveAmpPct = 0, itemPassiveAmp = {}, itemPassiveBonus = {}, snowflakeCount = 0 }
  local inv = Snowflakes.playerItems[playerId] or {}
  local extra = getExtraBackpackSlots(playerId)
  local targetHero = hero
@@ -813,6 +977,12 @@ function Snowflakes.aggregateStats(playerId, hero)
    totals.passiveAmpPct = totals.passiveAmpPct + amp
    if amp > 0 then
     totals.itemPassiveAmp[uid] = amp
+    local itemBonus = computeItemPassiveBonus(item.itemName, amp)
+    if itemBonus then
+     for modField, delta in pairs(itemBonus) do
+      totals.itemPassiveBonus[modField] = (totals.itemPassiveBonus[modField] or 0) + delta
+     end
+    end
    end
    for _, sock in ipairs(item.sockets or {}) do
     if sock.kind == "snowflake" and not Snowflakes.isExcludedInR7(sock.flakeId) then
@@ -855,6 +1025,11 @@ function Snowflakes.computeModifierPayload(pid, hero)
   local field = STAT_TO_MOD_FIELD[k]
   if field then
    payload[field] = payload[field] + (tonumber(v) or 0)
+  end
+ end
+ for field, delta in pairs(agg.itemPassiveBonus or {}) do
+  if payload[field] ~= nil then
+   payload[field] = payload[field] + (tonumber(delta) or 0)
   end
  end
  local hasAny = false
@@ -955,6 +1130,7 @@ function Snowflakes.serializePlayer(pid, hero)
    defects = agg.defects,
    passiveAmpPct = agg.passiveAmpPct,
    itemPassiveAmp = agg.itemPassiveAmp,
+   itemPassiveBonus = agg.itemPassiveBonus,
    snowflakeCount = agg.snowflakeCount,
   },
   items = items,

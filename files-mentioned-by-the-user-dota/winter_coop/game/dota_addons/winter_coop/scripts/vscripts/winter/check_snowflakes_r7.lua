@@ -272,8 +272,8 @@ local function runInner()
   -- KB §15.3 (C2): passiveAmpPct is tracked per item only; hero snowflakes & defects are NOT amplified!
   local mAgg = Snowflakes.aggregateStats(0)
   assert(mAgg.passiveAmpPct == 50 and mAgg.itemPassiveAmp[mItem.uid] == 50, "itemPassiveAmp must track +50% on amplified item")
-  -- chen_8 armor = 2; def_fragile = -4 => net -2
-  assert(math.abs(mod:GetModifierPhysicalArmorBonus() - (-2.0)) < 1e-6, "Armor must combine unamplified +2 and unamplified -4 = -2")
+  -- chen_8 armor = 2 (unamplified); def_fragile = -4 (unamplified); item_platemail (+10 armor) * +50% passive_amp = +5 => net +3
+  assert(math.abs(mod:GetModifierPhysicalArmorBonus() - 3.0) < 1e-6, "Armor must combine unamplified +2, unamplified -4, and amplified item_platemail +5 = +3")
   -- lycan_8 (4) + chen_9 (2) = 6 HP regen (never inflated by item passiveAmpPct)
   assert(math.abs(mod:GetModifierConstantHealthRegen() - 6.0) < 1e-6, "HP regen must remain unamplified 6.0")
   assert(math.abs(mod:GetModifierMoveSpeedBonus_Constant() - (-18.0)) < 1e-6, "Defect move_speed must remain -18 (not amplified)")

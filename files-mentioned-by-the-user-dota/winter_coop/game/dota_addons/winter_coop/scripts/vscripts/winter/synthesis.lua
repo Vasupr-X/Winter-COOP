@@ -110,6 +110,7 @@ local function burst(c,p,type)
   local blastFx=ParticleManager:CreateParticle(X.fx.blastBat,PATTACH_WORLDORIGIN,nil)
   if blastFx~=nil then
    if ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(blastFx,0,p)
     ParticleManager:SetParticleControl(blastFx,3,p)
     ParticleManager:SetParticleControl(blastFx,5,p)
    end

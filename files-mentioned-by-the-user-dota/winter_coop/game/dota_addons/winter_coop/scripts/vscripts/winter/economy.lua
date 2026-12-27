@@ -107,6 +107,27 @@ function Economy.rollPriceVariance(baseCost, rng, discountPct)
  return math.max(50, final), tag, mult
 end
 
+local function heroHasItemByName(hero, targetName, startSlot, endSlot)
+ if not hero or (hero.IsNull and hero:IsNull()) or type(hero.GetItemInSlot) ~= "function" then return false end
+ for slot = (startSlot or 0), (endSlot or 14) do
+  local okIt, it = pcall(hero.GetItemInSlot, hero, slot)
+  if okIt and it and (not it.IsNull or not it:IsNull()) then
+   local name = nil
+   if it.GetAbilityName then
+    local okN, v = pcall(it.GetAbilityName, it)
+    if okN and type(v) == "string" then name = v end
+   elseif it.GetName then
+    local okN, v = pcall(it.GetName, it)
+    if okN and type(v) == "string" then name = v end
+   elseif type(it.name) == "string" then
+    name = it.name
+   end
+   if name == targetName then return true end
+  end
+ end
+ return false
+end
+
 local function heroHasScepter(hero)
  if not hero or (hero.IsNull and hero:IsNull()) then return false end
  if hero.HasScepter then
@@ -119,6 +140,8 @@ local function heroHasScepter(hero)
   local ok2, v2 = pcall(hero.HasModifier, hero, "modifier_item_ultimate_scepter")
   if ok2 and v2 == true then return true end
  end
+ -- Also scan inactive backpack/stash slots (6..14) and active slots (0..5) for unequipped Scepter.
+ if heroHasItemByName(hero, "item_ultimate_scepter", 0, 14) then return true end
  return false
 end
 
@@ -128,6 +151,8 @@ local function heroHasShard(hero)
   local ok, v = pcall(hero.HasModifier, hero, "modifier_item_aghanims_shard")
   if ok and v == true then return true end
  end
+ -- Also scan inactive backpack/stash slots (6..14) and active slots (0..5) for unconsumed Shard.
+ if heroHasItemByName(hero, "item_aghanims_shard", 0, 14) then return true end
  return false
 end
 
@@ -204,8 +229,19 @@ local function makePassiveAmpOffer(rng, discountPct)
 end
 
 local function rollSpecialSlot(heroCtx, rng, discountPct)
- local ownsShard = (heroCtx and heroCtx.ownsShard == true) or heroHasShard(heroCtx and heroCtx.heroEntity)
- local ownsScepter = (heroCtx and heroCtx.ownsScepter == true) or heroHasScepter(heroCtx and heroCtx.heroEntity)
+ local liveHero = heroCtx and heroCtx.heroEntity
+ local hasLiveHero = liveHero ~= nil and (not liveHero.IsNull or not liveHero:IsNull())
+ local ownsShard, ownsScepter
+ if hasLiveHero and (liveHero.HasModifier or liveHero.GetItemInSlot) then
+  ownsShard = heroHasShard(liveHero)
+ else
+  ownsShard = heroCtx and heroCtx.ownsShard == true or false
+ end
+ if hasLiveHero and (liveHero.HasScepter or liveHero.HasModifier or liveHero.GetItemInSlot) then
+  ownsScepter = heroHasScepter(liveHero)
+ else
+  ownsScepter = heroCtx and heroCtx.ownsScepter == true or false
+ end
  local weights = Economy.getSpecialOfferWeights(ownsShard, ownsScepter)
  local pick = rng:weightedPick(weights, function(w) return w.weight end)
  local kind = pick and pick.kind or "snowflake"
@@ -329,26 +365,40 @@ local function rollComponentSlot(act, heroCtx, ownedRecipes, rng, discountPct)
  }
 end
 
-local function copyHeroCtx(heroCtx)
- if not heroCtx then return {} end
+local function copyHeroCtx(heroCtx, fallbackHero)
+ local src = heroCtx or {}
+ local liveHero = src.heroEntity
+ if liveHero == nil then liveHero = fallbackHero end
+ local hasLiveHero = liveHero ~= nil and (not liveHero.IsNull or not liveHero:IsNull())
+ local ownsShard, ownsScepter
+ if hasLiveHero and (liveHero.HasModifier or liveHero.GetItemInSlot) then
+  ownsShard = heroHasShard(liveHero)
+ else
+  ownsShard = src.ownsShard == true
+ end
+ if hasLiveHero and (liveHero.HasScepter or liveHero.HasModifier or liveHero.GetItemInSlot) then
+  ownsScepter = heroHasScepter(liveHero)
+ else
+  ownsScepter = src.ownsScepter == true
+ end
  local copy = {
-  hero = heroCtx.hero,
-  ownsShard = heroCtx.ownsShard == true,
-  ownsScepter = heroCtx.ownsScepter == true,
-  heroEntity = heroCtx.heroEntity,
-  bhDiscountPct = heroCtx.bhDiscountPct,
+  hero = src.hero,
+  ownsShard = ownsShard,
+  ownsScepter = ownsScepter,
+  heroEntity = liveHero,
+  bhDiscountPct = src.bhDiscountPct,
  }
- if type(heroCtx.shopBonus) == "table" then
+ if type(src.shopBonus) == "table" then
   copy.shopBonus = {}
-  for k, v in pairs(heroCtx.shopBonus) do copy.shopBonus[k] = v end
+  for k, v in pairs(src.shopBonus) do copy.shopBonus[k] = v end
  end
- if type(heroCtx.personalGifts) == "table" then
+ if type(src.personalGifts) == "table" then
   copy.personalGifts = {}
-  for k, v in pairs(heroCtx.personalGifts) do copy.personalGifts[k] = v end
+  for k, v in pairs(src.personalGifts) do copy.personalGifts[k] = v end
  end
- if type(heroCtx.commonGifts) == "table" then
+ if type(src.commonGifts) == "table" then
   copy.commonGifts = {}
-  for k, v in pairs(heroCtx.commonGifts) do copy.commonGifts[k] = v end
+  for k, v in pairs(src.commonGifts) do copy.commonGifts[k] = v end
  end
  return copy
 end
@@ -417,8 +467,7 @@ function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng, hero, n
   end
  end
 
- local savedCtx = copyHeroCtx(heroCtx)
- if hero and savedCtx.heroEntity == nil then savedCtx.heroEntity = hero end
+ local savedCtx = copyHeroCtx(heroCtx, hero)
  local shop = {
   playerId = playerId,
   act = act,
@@ -434,11 +483,11 @@ function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng, hero, n
   specials = {},
  }
  for c = 1, 3 do
-  shop.columns[c] = rollComponentSlot(act, heroCtx, mergedRecipes, rng, discount)
+  shop.columns[c] = rollComponentSlot(act, savedCtx, mergedRecipes, rng, discount)
  end
  local specialCount = 3 + shop.extraSpecialSlots
  for s = 1, specialCount do
-  shop.specials[s] = rollSpecialSlot(heroCtx, rng, discount) or makePassiveAmpOffer(rng, discount)
+  shop.specials[s] = rollSpecialSlot(savedCtx, rng, discount) or makePassiveAmpOffer(rng, discount)
  end
  Economy.shops[playerId] = shop
  Trace.log("economy", 2, "SHOP_GEN", "player=" .. tostring(playerId), "act=" .. act, "bhDisc=" .. tostring(bhPct), "extraSpec=" .. tostring(bonusExtraSpecials), "bonusRerolls=" .. tostring(bonusFreeRerolls))
@@ -461,12 +510,15 @@ function Economy.rerollShop(playerId, goldAvailable, heroCtx, ownedRecipes, rng,
  local cost = Economy.computeRerollCost(shop.act, shop.rerolls, shop.freeRerollsLeft)
  if (goldAvailable or 0) < cost then return nil, "not_enough_gold", cost end
  rng = rng or RNG.stream("economy")
- local effCtx = heroCtx or shop.lastHeroCtx or {}
+ local effCtx = shop.lastHeroCtx or {}
  if heroCtx then
-  local saved = copyHeroCtx(heroCtx)
-  if hero and saved.heroEntity == nil then saved.heroEntity = hero end
+  local saved = copyHeroCtx(heroCtx, hero)
   shop.lastHeroCtx = saved
   effCtx = saved
+ elseif shop.lastHeroCtx then
+  local refreshed = copyHeroCtx(shop.lastHeroCtx, hero)
+  shop.lastHeroCtx = refreshed
+  effCtx = refreshed
  end
  if shop.freeRerollsLeft > 0 then
   shop.freeRerollsLeft = shop.freeRerollsLeft - 1
