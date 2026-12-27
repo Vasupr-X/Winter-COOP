@@ -80,6 +80,10 @@ local function runSuite()
    self._duration = d
    self._createdAt = now
   end
+  function mod:GetRemainingTime()
+   if not self._duration or self._duration < 0 then return -1 end
+   return math.max(0, self._duration - (now - (self._createdAt or now)))
+  end
   function mod:GetElapsedTime() return now - (self._createdAt or now) end
   function mod:Destroy()
    self._null = true
@@ -337,7 +341,7 @@ local function runSuite()
  _G.FindUnitsInRadius = function(_, center, _, r)
   local out = {}
   for _, u in ipairs(allUnits) do
-   if u:IsAlive() and (u:GetAbsOrigin() - center):Length2D() <= r then
+   if u:IsAlive() and (r < 0 or r >= 99999 or (u:GetAbsOrigin() - center):Length2D() <= r) then
     out[#out + 1] = u
    end
   end
@@ -839,22 +843,24 @@ local function runSuite()
   h:AddNewModifier(h, ab.firefly, "modifier_batrider_firefly", { duration = -1 })
   F.tick(m, nil, h, m.on)
   assert(m.oil[1].fire == true, "Puddle should ignite under Firefly")
-  assert(oilFireCreates == 8, "Ignited puddle must spawn exactly 8 persistent groundfire particles (oilFire + oilFireB + 6 ring), got " .. tostring(oilFireCreates))
+  assert(oilFireCreates == 3, "Ignited puddle must spawn exactly 3 persistent groundfire particles (oilFireB + 2 oilFire), got " .. tostring(oilFireCreates))
+  assert(countTable(activeParticles) == 4, "Ignited puddle must keep exactly 4 concurrent particles total (oilPool + oilFireB + 2 oilFire), got " .. tostring(countTable(activeParticles)))
 
   -- Run 12 more 0.5s ticks (6 seconds total): MUST spawn 0 additional oilFire particles!
   for _ = 1, 12 do
    advance(0.5, 0.1)
    F.tick(m, nil, h, m.on)
   end
-  assert(oilFireCreates == 8, "Ignited puddle MUST NOT spam oilFire particles every 0.5s tick! got total=" .. tostring(oilFireCreates))
+  assert(oilFireCreates == 3, "Ignited puddle MUST NOT spam oilFire particles every 0.5s tick! got total=" .. tostring(oilFireCreates))
 
-  -- Refresh check when one flame slot is missing: restores only 1 (never > 8 active)
-  local lost = m.oil[1].flames[3]
-  m.oil[1].flames[3] = nil
+  -- Refresh check when one flame slot is missing: restores only 1 (never > 3 groundfire / 4 total active)
+  local lost = m.oil[1].flames[2]
+  m.oil[1].flames[2] = nil
   X.cut(lost)
   advance(0.55, 0.1)
   F.tick(m, nil, h, m.on)
-  assert(oilFireCreates == 9, "Expected only 1 missing flame slot refreshed, got total=" .. tostring(oilFireCreates))
+  assert(oilFireCreates == 4, "Expected only 1 missing flame slot refreshed, got total=" .. tostring(oilFireCreates))
+  assert(countTable(activeParticles) == 4, "Refreshed puddle must remain at 4 concurrent particles total")
 
   -- Let puddle expire naturally past C.puddle (9s) -> zero leaks, zero double-destroys
   advance(4.0, 0.2)
@@ -898,6 +904,143 @@ local function runSuite()
   assert(countTable(activeProps) == 0, "Post-cleanup timers leaked props")
   assert(#doubleDestroyed == 0, "Post-cleanup timers / second cleanup double-destroyed particles")
   assert(#doubleRemovedProps == 0, "Post-cleanup timers / second cleanup double-removed props")
+ end
+
+ -- =========================================================================
+ -- 4. Base Firefly infinite duration (on[3]==0, KB §13.21) + death/cleanup
+ -- =========================================================================
+ do
+  local h, m, ab = makeBatrider(makeVec(0, 0, 128))
+  m.on = { 0, 0, 0, 0 }
+  F.sync(m, nil, h, m.on)
+  local ffMod = h:AddNewModifier(h, ab.firefly, "modifier_batrider_firefly", { duration = 15.0 })
+  F.cast(m, { unit = h, ability = ab.firefly }, h, m.on)
+  assert(ffMod._duration == -1, "Base Firefly (on[3]==0) must remove finite duration on cast")
+  advance(20.0, 1.0)
+  assert(h:HasModifier("modifier_batrider_firefly"), "Base Firefly must NOT expire after 15s")
+  -- Late-applied finite duration must also be stripped by F.tick
+  ffMod:SetDuration(12.0)
+  F.tick(m, nil, h, m.on)
+  assert(ffMod._duration == -1, "Base Firefly F.tick must strip finite duration")
+  -- Death cleans up base Firefly
+  F.death(m, { unit = h }, h, m.on)
+  assert(not h:HasModifier("modifier_batrider_firefly"), "F.death must remove base Firefly modifier")
+  F.cleanup(m)
+  h._null = true
+ end
+
+ -- =========================================================================
+ -- 5. wc_salvo per-offset bomb point clamping & GridNav validation
+ -- =========================================================================
+ do
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
+  activeParticles = {}
+  particleHistory = {}
+  local h, m, ab = makeBatrider(makeVec(lim - 20, 0, 128))
+  -- Block one offset zone inside the court too
+  blockedFn = function(p) return p.x > lim - 80 and p.y > 100 end
+  ab.airraid:OnSpellStart()
+  ab.salvo._cursorPos = makeVec(lim - 10, 0, 128)
+  ab.salvo:OnSpellStart()
+  local markers = 0
+  for _, rec in pairs(particleHistory) do
+   if rec.path == X.fx.calldownMarker and rec.cps and rec.cps[0] then
+    markers = markers + 1
+    local q = rec.cps[0]
+    assert(math.abs(q.x) <= lim + 1e-2 and math.abs(q.y) <= lim + 1e-2,
+     "wc_salvo bomb q must clamp inside court limit: (" .. tostring(q.x) .. "," .. tostring(q.y) .. ")")
+    assert(not blockedFn(q), "wc_salvo bomb q must NOT land on blocked GridNav tile")
+   end
+  end
+  assert(markers == 3, "wc_salvo must still launch 3 validated bombs near edge/obstacle (got " .. tostring(markers) .. ")")
+  blockedFn = function() return false end
+  F.cleanup(m)
+  h._null = true
+ end
+
+ -- =========================================================================
+ -- 6. Normal-creep F.spin court clamp, HMC guard, and CD sync on F.restoreLassoSlot
+ -- =========================================================================
+ do
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
+  local h, m, ab = makeBatrider(makeVec(lim - 50, 0, 128))
+  local foe = makeUnit("npc_dota_creep_badguys_melee", _G.DOTA_TEAM_BADGUYS, makeVec(lim - 40, 0, 128), { hp = 2000, maxHp = 2000, winterFoe = true })
+  foe:AddNewModifier(h, ab.lasso, "modifier_batrider_flaming_lasso", { duration = 4 })
+  F.spin(m, h, ab.lasso, foe)
+  for _ = 1, 20 do
+   advance(0.05, 0.025)
+   local ep = foe:GetAbsOrigin()
+   assert(math.abs(ep.x) <= lim + 1e-2 and math.abs(ep.y) <= lim + 1e-2, "F.spin must clamp creep inside ArenaCfg court limit")
+  end
+  -- External HMC freezes F.spin relocation without fighting controller
+  local posBeforeHmc = foe:GetAbsOrigin()
+  foe.IsCurrentlyHorizontalMotionControlled = function() return true end
+  advance(0.15, 0.025)
+  assert(approx((foe:GetAbsOrigin() - posBeforeHmc):Length2D(), 0, 1e-3), "F.spin must yield while victim is horizontally motion controlled")
+  foe.IsCurrentlyHorizontalMotionControlled = function() return false end
+
+  -- Verify F.restoreLassoSlot overwrites stale higher CD cleanly via EndCooldown + StartCooldown(rem)
+  ab.lasso:StartCooldown(99)
+  local rec = { swapActive = true, h = h, ability = ab.lasso, savedCd = 60, savedAt = now - 5 }
+  assert(F.restoreLassoSlot(h, rec) == true)
+  assert(approx(ab.lasso:GetCooldownTimeRemaining(), 55, 0.05), "F.restoreLassoSlot must sync remaining CD accurately")
+  F.cleanup(m)
+  h._null = true
+  foe._null = true
+ end
+
+ -- =========================================================================
+ -- 7. Silencer Silent Army motion-control, command-restricted & redundant-order guards (modes.lua)
+ -- =========================================================================
+ do
+  local S = R.modules.silencer
+  local sil = makeUnit("npc_dota_hero_silencer", _G.DOTA_TEAM_GOODGUYS, makeVec(0, 0, 128), { isHero = true })
+  local silMoving = true
+  local moveOrders = {}
+  local stopCount = 0
+  sil.IsMoving = function() return silMoving end
+  sil.IsStunned = function() return false end
+  local sm = { h = sil, on = { 0, 0, 0, 1 }, moveP = makeVec(0, 0, 128), army = {} }
+
+  local function makeArmyFoe(pos)
+   local u = makeUnit("npc_dota_creep_army", _G.DOTA_TEAM_BADGUYS, pos, { winterFoe = true })
+   u.IsStunned = function() return false end
+   u.IsCommandRestricted = function() return u._cmdRestricted == true end
+   u.IsCurrentlyHorizontalMotionControlled = function() return u._hmc == true end
+   u.IsCurrentlyVerticalMotionControlled = function() return u._vmc == true end
+   u.MoveToPosition = function(_, d) moveOrders[#moveOrders + 1] = { u = u, d = d } end
+   u.Stop = function() stopCount = stopCount + 1 end
+   u:AddNewModifier(sil, nil, "modifier_winter_mute", { duration = 5 })
+   return u
+  end
+
+  local norm = makeArmyFoe(makeVec(100, 0, 128))
+  local hooked = makeArmyFoe(makeVec(120, 0, 128)); hooked._hmc = true
+  local restr = makeArmyFoe(makeVec(140, 0, 128)); restr._cmdRestricted = true
+
+  -- Tick 1: Silencer moves +40x -> issues 1 order to norm, 0 to hooked, 0 to restr
+  sil:SetAbsOrigin(makeVec(40, 0, 128))
+  S.tick(sm, nil, sil, sm.on)
+  assert(#moveOrders == 1 and moveOrders[1].u == norm, "Silent Army must order only unblocked muted unit")
+
+  -- Tick 2: Same direction & small displacement -> skips redundant MoveToPosition order
+  sil:SetAbsOrigin(makeVec(80, 0, 128))
+  S.tick(sm, nil, sil, sm.on)
+  assert(#moveOrders == 1, "Silent Army must NOT spam identical MoveToPosition every 0.2s")
+
+  -- Silencer stops -> stops norm ONCE (not hooked/restr, and not again on subsequent idle ticks!)
+  silMoving = false
+  S.tick(sm, nil, sil, sm.on)
+  assert(stopCount == 1, "Silent Army must stop active army unit once when Silencer stops")
+  S.tick(sm, nil, sil, sm.on)
+  assert(stopCount == 1, "Silent Army must NOT spam Stop() on idle ticks")
+
+  sil._null = true
+  norm._null = true
+  hooked._null = true
+  restr._null = true
  end
 
  print("[WC] Batrider R7 technical bugfix tests passed")

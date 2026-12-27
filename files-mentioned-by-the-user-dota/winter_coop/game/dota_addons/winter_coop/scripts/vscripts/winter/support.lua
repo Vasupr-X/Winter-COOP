@@ -1,5 +1,6 @@
 return function(R)
 local BossImmunity=require("winter.boss_immunity")
+local ArenaCfg=require("winter.arena_cfg")
 local X,C=R.X,R.C
 local function sfStat(h,key)
  if IsServer and not IsServer() then return 0 end
@@ -828,7 +829,14 @@ function B.tick(m,e,h,on)
      local dt=math.max(0.01,math.min(0.15,now-(m.driftLastAt or now)))
      m.driftLastAt=now
      local cur=h:GetAbsOrigin()
-     local safePos=X.safe(h,cur,cur+m.driftDir*(B.CFG.driftStepSpeed*dt))
+     local lim=(ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or nil
+     if lim and (math.abs(cur.x)>lim or math.abs(cur.y)>lim) then clearDrift(m) return end
+     local nextPos=cur+m.driftDir*(B.CFG.driftStepSpeed*dt)
+     if ArenaCfg and ArenaCfg.clampPointToCourt then
+      nextPos=ArenaCfg.clampPointToCourt(Vector(0,0,0),nextPos)
+     end
+     local safePos=X.safe(h,cur,nextPos)
+     if GridNav and (not GridNav:IsTraversable(safePos) or GridNav:IsBlocked(safePos)) then clearDrift(m) return end
      h:SetAbsOrigin(safePos)
      if now<m.driftUntil then return B.CFG.driftStepInterval end
      clearDrift(m)
@@ -900,6 +908,28 @@ local function hasDamageFlag(flags,flag)
  if not flags or not flag or flag<=0 or flags<=0 then return false end
  if bit and bit.band then return bit.band(flags,flag)~=0 end
  return (math.floor(flags/flag)%2)==1
+end
+local function borFlags(...)
+ local args={...}
+ local res=0
+ if bit and bit.bor then
+  for i=1,#args do res=bit.bor(res,tonumber(args[i]) or 0) end
+  return res
+ end
+ local seen={}
+ for i=1,#args do
+  local v=math.floor(tonumber(args[i]) or 0)
+  local p=1
+  while v>0 do
+   if v%2==1 and not seen[p] then
+    seen[p]=true
+    res=res+p
+   end
+   v=math.floor(v/2)
+   p=p*2
+  end
+ end
+ return res
 end
 local function resolveInflictorName(inflictor)
  if type(inflictor)=="string" then return inflictor end
@@ -994,9 +1024,29 @@ local function stopTetherSoundIfEmpty(m,h)
  if m and m.links and next(m.links)~=nil then return end
  if X.valid(h) and h.StopSound then h:StopSound("Hero_Wisp.Tether") end
 end
+local function computeTetherMovespeed(m,h)
+ if not m or not m.on or m.on[1]~=1 or not X.valid(h) then return 0 end
+ local cnt=0
+ for v in pairs(m.links or {}) do if X.live(v) and not v.wcGone then cnt=cnt+1 end end
+ if cnt<=0 then return 0 end
+ local tether=h.FindAbilityByName and h:FindAbilityByName("wisp_tether")
+ local ms=(tether and tether:GetSpecialValueFor("movespeed") or 0)+sfStat(h,"wisp_3")
+ return ms>0 and ms or 0
+end
+local function syncChargeMovespeed(m,h)
+ if not X.valid(h) or not h.FindModifierByName then return 0 end
+ local ms=computeTetherMovespeed(m,h)
+ local b=h:FindModifierByName("modifier_wc_charge")
+ if b and b.SetStackCount then
+  local st=math.max(0,math.floor(ms+0.5))
+  if not b.GetStackCount or b:GetStackCount()~=st then b:SetStackCount(st) end
+ end
+ return ms
+end
 local function unlink(m,u)
  if m.links and m.links[u] then X.cut(m.links[u]) m.links[u]=nil end
  if m.linksExit and m.linksExit[u] then X.cut(m.linksExit[u]) m.linksExit[u]=nil end
+ syncChargeMovespeed(m,m.h)
  stopTetherSoundIfEmpty(m,m.h)
 end
 local function clearAllLinks(m)
@@ -1009,10 +1059,11 @@ local function clearAllLinks(m)
  for _,u in ipairs(exitKeys) do X.cut(m.linksExit[u]) m.linksExit[u]=nil end
  stopTetherSoundIfEmpty(m,m.h)
 end
-local PORTAL_B_REFRESH_INTERVAL=2.8
+local PORTAL_REFRESH_INTERVAL=2.8
 local function clearPortalFx(m)
  if m.portalFxA then X.cut(m.portalFxA) m.portalFxA=nil end
  if m.portalFxB then X.cut(m.portalFxB) m.portalFxB=nil end
+ m.portalFxANextRefresh=nil
  m.portalFxBNextRefresh=nil
 end
 local function transfer(b,e,hp)
@@ -1033,7 +1084,7 @@ local function transfer(b,e,hp)
  giving=false
  if not ok then print("[WC] "..tostring(msg)) end
 end
-local function applyEmpathyRedirects(m,h,attacker,inflictor,redirects)
+local function applyEmpathyRedirects(m,h,attacker,inflictor,redirects,dmgType)
  if #redirects==0 then return end
  if not X.valid(attacker) then return end
  local prevGlobal=IoR7.empathyGuard
@@ -1044,10 +1095,19 @@ local function applyEmpathyRedirects(m,h,attacker,inflictor,redirects)
  m.empathyGuard=true
  IoR7.empathyDepth=prevGDepth+1
  m.empathyDepth=prevMDepth+1
- local flags=DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION+DOTA_DAMAGE_FLAG_HPLOSS+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL") or 0)
+ local resolvedType=dmgType
+ if resolvedType==nil then resolvedType=DAMAGE_TYPE_MAGICAL end
+ -- Preserve incoming damage type so armor/magic resistance apply fairly; block multipliers, spell lifesteal, and reflection recursion.
+ -- UNVERIFIED_ENGINE: confirm live Source 2 SetDamageFilter pre/post-mitigation damage & NO_DAMAGE_MULTIPLIERS interaction in L3.
+ local flags=borFlags(
+  rawget(_G,"DOTA_DAMAGE_FLAG_NO_DAMAGE_MULTIPLIERS"),
+  rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL"),
+  rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION"),
+  rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION")
+ )
  for _,r in ipairs(redirects) do
   if r.damage>0 and canReceiveEmpathy(r.target) then
-   local ok,err=pcall(ApplyDamage,{victim=r.target,attacker=attacker,ability=X.valid(inflictor) and inflictor or nil,damage=r.damage,damage_type=DAMAGE_TYPE_PURE,damage_flags=flags})
+   local ok,err=pcall(ApplyDamage,{victim=r.target,attacker=attacker,ability=X.valid(inflictor) and inflictor or nil,damage=r.damage,damage_type=resolvedType,damage_flags=flags})
    if not ok then print("[WC] empathy redirect error: "..tostring(err)) end
   end
  end
@@ -1084,6 +1144,7 @@ local function syncChargeModifier(m,h,on)
   local tether=h:FindAbilityByName("wisp_tether")
   local b=h:FindModifierByName("modifier_wc_charge") or R.buff(h,h,"charge",-1,tether)
   if b then b.m=m end
+  syncChargeMovespeed(m,h)
  else
   h:RemoveModifierByName("modifier_wc_charge")
  end
@@ -1091,14 +1152,12 @@ end
 function io:OnHealthGained(e) transfer(self,e,true) end
 function io:OnManaGained(e) transfer(self,e,false) end
 function io:GetModifierMoveSpeedBonus_Percentage()
- if not IsServer() or not self.m or not self.m.on or self.m.on[1]~=1 then return 0 end
- local cnt=0
- for v in pairs(self.m.links or {}) do if X.live(v) and not v.wcGone then cnt=cnt+1 end end
- if cnt<=0 then return 0 end
- local h=self:GetParent()
- local tether=h and h:FindAbilityByName("wisp_tether")
- local ms=(tether and tether:GetSpecialValueFor("movespeed") or 0)+sfStat(h,"wisp_3")
- return ms>0 and ms or 0
+ -- Synced to Client VM via SetStackCount (zero-require safe).
+ -- UNVERIFIED_L3: modifier_wc_charge is defined in server-loaded support.lua rather than a standalone LinkLuaModifier file.
+ if not IsServer() or not self.m then
+  return (self.GetStackCount and self:GetStackCount()) or 0
+ end
+ return computeTetherMovespeed(self.m,self:GetParent())
 end
 function io:GetModifierIncomingDamage_Percentage(e)
  if not IsServer() or not e or not self.m or not self.m.on or self.m.on[3]~=1 then return 0 end
@@ -1116,7 +1175,7 @@ function io:GetModifierIncomingDamage_Percentage(e)
  local origKeep=split.io or raw
  local redPct=((origKeep/raw)-1)*100
  if redPct>=0 then return 0 end
- m.empathyPreReduced={at=X.now(),attacker=e.attacker,inflictor=e.inflictor or e.ability,split=split,allyList=allyList}
+ m.empathyPreReduced={at=X.now(),attacker=e.attacker,inflictor=e.inflictor or e.ability,damageType=e.damagetype_const or e.damage_type,split=split,allyList=allyList}
  return redPct
 end
 function io:OnTakeDamage(e)
@@ -1127,11 +1186,15 @@ function io:OnTakeDamage(e)
  if not X.live(h) or (e.damage or 0)<=1 then return end
  local dmgFlags=tonumber(e.damage_flags or e.damage_flags_const) or 0
  if isExcludedEmpathyDamage(e.unit,e.attacker,e.inflictor or e.ability,dmgFlags) then return end
+ local dmgType=e.damage_type
+ if dmgType==nil then dmgType=e.damagetype_const end
  local pre=m.empathyPreReduced
  if pre and e.unit==h and (X.now()-pre.at)<=0.1 and (not pre.attacker or not e.attacker or pre.attacker==e.attacker) then
   m.empathyPreReduced=nil
   local redirects=buildEmpathyRedirects(h,h,true,pre.split,pre.allyList)
-  applyEmpathyRedirects(m,h,e.attacker or pre.attacker,e.inflictor or e.ability or pre.inflictor,redirects)
+  local resolvedType=dmgType
+  if resolvedType==nil then resolvedType=pre.damageType end
+  applyEmpathyRedirects(m,h,e.attacker or pre.attacker,e.inflictor or e.ability or pre.inflictor,redirects,resolvedType)
   return
  end
  if pre and (X.now()-pre.at)>0.1 then m.empathyPreReduced=nil end
@@ -1147,7 +1210,7 @@ function io:OnTakeDamage(e)
  if refund>0 and X.live(e.unit) then
   e.unit:SetHealth(math.min(e.unit:GetMaxHealth(),e.unit:GetHealth()+refund))
  end
- applyEmpathyRedirects(m,h,e.attacker,e.inflictor or e.ability,redirects)
+ applyEmpathyRedirects(m,h,e.attacker,e.inflictor or e.ability,redirects,dmgType)
 end
 -- Pre-damage Empathy interception for SetDamageFilter (R7 §17.3.17, Package 6 §6).
 -- Splits incoming enemy damage, friendly damage (same-team attacker~=victim), and genuine self-damage.
@@ -1184,10 +1247,13 @@ function I.filterDamage(m,e)
   primaryDamage=primaryDamage+split.io
   split.io=0
  end
+ local dmgType=e.damagetype_const
+ if dmgType==nil then dmgType=e.damage_type end
+ if dmgType==nil then dmgType=DAMAGE_TYPE_MAGICAL end
  local redirects=buildEmpathyRedirects(h,victim,isIo,split,eligibleAllies)
  e.damage=primaryDamage
- applyEmpathyRedirects(m,h,attacker,inflictor,redirects)
- return {primaryDamage=primaryDamage,originalDamage=raw,redirects=redirects,applied=true}
+ applyEmpathyRedirects(m,h,attacker,inflictor,redirects,dmgType)
+ return {primaryDamage=primaryDamage,originalDamage=raw,redirects=redirects,damageType=dmgType,applied=true}
 end
 -- Empathy modifier duration split helper for SetModifierGainedFilter (Package 6 §6 reversal).
 -- NEVER splits positive buffs/effects (ally-cast spells/items, self-casts, auras). ONLY splits single-target negative debuffs!
@@ -1219,11 +1285,24 @@ function I.filterModifierGained(m,filterTable)
  if X.valid(ability) and ability.GetBehaviorInt and bit then
   local beh=ability:GetBehaviorInt()
   if type(beh)=="number" then
-   local blockMask=bit.bor(DOTA_ABILITY_BEHAVIOR_AURA or 0,DOTA_ABILITY_BEHAVIOR_AOE or 0,DOTA_ABILITY_BEHAVIOR_PASSIVE or 0,DOTA_ABILITY_BEHAVIOR_TOGGLE or 0)
-   if blockMask>0 and bit.band(beh,blockMask)~=0 then return true end
+   local alwaysBlockMask=bit.bor(DOTA_ABILITY_BEHAVIOR_AURA or 0,DOTA_ABILITY_BEHAVIOR_PASSIVE or 0,DOTA_ABILITY_BEHAVIOR_TOGGLE or 0)
+   if alwaysBlockMask>0 and bit.band(beh,alwaysBlockMask)~=0 then return true end
    local unitMask=(DOTA_ABILITY_BEHAVIOR_UNIT_TARGET or 0)
+   local aoeMask=(DOTA_ABILITY_BEHAVIOR_AOE or 0)
    local nonUnitMask=bit.bor(DOTA_ABILITY_BEHAVIOR_NO_TARGET or 0,DOTA_ABILITY_BEHAVIOR_POINT or 0)
-   if nonUnitMask>0 and bit.band(beh,nonUnitMask)~=0 and (unitMask==0 or bit.band(beh,unitMask)==0) then return true end
+   local hasUnitTarget=(unitMask>0 and bit.band(beh,unitMask)~=0)
+   local hasAoe=(aoeMask>0 and bit.band(beh,aoeMask)~=0)
+   if hasUnitTarget then
+    -- KB §17.3.17: Hybrid UNIT_TARGET+AOE spells (e.g. sven_storm_bolt) split ONLY on primary cursor target.
+    -- UNVERIFIED_ENGINE: confirm GetCursorTarget() on in-flight UNIT_TARGET+AOE projectiles in L3.
+    if hasAoe then
+     local cursorTarget=(ability.GetCursorTarget and ability:GetCursorTarget()) or nil
+     if not cursorTarget or parent~=cursorTarget then return true end
+    end
+   else
+    if hasAoe then return true end
+    if nonUnitMask>0 and bit.band(beh,nonUnitMask)~=0 then return true end
+   end
   end
  end
  local allyList,linkSet=getActiveLinks(m,h)
@@ -1412,13 +1491,22 @@ local function stepPortals(m,h,on)
   return false
  end
  m.portals=pair
- -- Seamless periodic refresh of Portal B (finite native Relocate endpoint lifetime) before soft fadeout of old handle via X.cut (DestroyParticle(..., false)).
- -- Portal A (wisp_relocate_marker_ti7.vpcf) loops natively and stays live continuously; clearPortalFx resets both handles and portalFxBNextRefresh.
+ -- Seamless periodic refresh of BOTH Portal A (blue entrance) and Portal B (endpoint) on the same 2.8s cadence
+ -- (owner L4 report: blue entrance portal disappeared visually while staying functional).
+ -- Destroy & release previous handle via X.cut (DestroyParticle(..., false) + ReleaseParticleIndex) before recreating.
+ if pair.a and m.portalFxANextRefresh and now>=m.portalFxANextRefresh then
+  local oldA=m.portalFxA
+  m.portalFxA=nil
+  if oldA then X.cut(oldA) end
+  m.portalFxA=X.particle("portalA",Vector(pair.a.x,pair.a.y,pair.a.z),nil)
+  m.portalFxANextRefresh=now+PORTAL_REFRESH_INTERVAL
+ end
  if pair.b and m.portalFxBNextRefresh and now>=m.portalFxBNextRefresh then
   local oldB=m.portalFxB
-  m.portalFxB=X.particle("portalB",Vector(pair.b.x,pair.b.y,pair.b.z),nil)
+  m.portalFxB=nil
   if oldB then X.cut(oldB) end
-  m.portalFxBNextRefresh=now+PORTAL_B_REFRESH_INTERVAL
+  m.portalFxB=X.particle("portalB",Vector(pair.b.x,pair.b.y,pair.b.z),nil)
+  m.portalFxBNextRefresh=now+PORTAL_REFRESH_INTERVAL
  end
  if pair.active then
   R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(ally)
@@ -1499,10 +1587,13 @@ local moveAbility=R.skill("move","wisp_relocate",function(m,a,o,h,u,p)
  m.portals=pair
  clearPortalFx(m)
  -- Pass nil for r so CP1 is NOT polluted with 110 on wisp_relocate_marker_ti7[_endpoint].vpcf (CP0 only; UNVERIFIED_L3).
- if pair.a then m.portalFxA=X.particle("portalA",Vector(pair.a.x,pair.a.y,pair.a.z),nil) end
+ if pair.a then
+  m.portalFxA=X.particle("portalA",Vector(pair.a.x,pair.a.y,pair.a.z),nil)
+  m.portalFxANextRefresh=X.now()+PORTAL_REFRESH_INTERVAL
+ end
  if pair.b then
   m.portalFxB=X.particle("portalB",Vector(pair.b.x,pair.b.y,pair.b.z),nil)
-  m.portalFxBNextRefresh=X.now()+PORTAL_B_REFRESH_INTERVAL
+  m.portalFxBNextRefresh=X.now()+PORTAL_REFRESH_INTERVAL
  end
  ensurePortalThinker(m,h)
  h:EmitSound("Hero_Wisp.Relocate")
@@ -1740,16 +1831,15 @@ end
 local function ensurePuddleFlames(m,b)
  if not b or b.dead or not b.fire then return end
  b.flames=b.flames or {}
- if not b.fx then
-  b.fx=X.particle("oilFire",b.p,b.r)
- end
+ -- Fade out unignited smoke on ignition; keep 4 total concurrent FX per burning puddle (oilPool + oilFireB + 2 oilFire flames).
+ if b.smoke then X.cut(b.smoke) b.smoke=nil end
  if not b.fxB then
   b.fxB=X.particle("oilFireB",b.p,b.r)
  end
- for i=1,6 do
+ for i=1,2 do
   if not b.flames[i] then
-   local ang=i*math.pi/3
-   b.flames[i]=X.particle("oilFire",GetGroundPosition(b.p+Vector(math.cos(ang),math.sin(ang),0)*b.r*.58,m.h),b.r*.4)
+   local ang=(i-1)*math.pi
+   b.flames[i]=X.particle("oilFire",GetGroundPosition(b.p+Vector(math.cos(ang),math.sin(ang),0)*b.r*.45,m.h),b.r*.6)
   end
  end
 end
@@ -1783,11 +1873,16 @@ local function attachLassoLeash(h,u)
  if okTr and tr and tr.particleCreate then tr.particleCreate(id,"ropeBat",path,h,h:GetAbsOrigin(),nil) end
  return id,bound
 end
+local function isExternallyMotionControlled(u)
+ if not X.valid(u) then return false end
+ if u.HasModifier and (u:HasModifier("modifier_pudge_meat_hook") or u:HasModifier("modifier_wc_flight")) then return true end
+ if u.IsCurrentlyHorizontalMotionControlled and u:IsCurrentlyHorizontalMotionControlled() then return true end
+ if u.IsCurrentlyVerticalMotionControlled and u:IsCurrentlyVerticalMotionControlled() then return true end
+ return false
+end
 local function canSettleClearSpace(u,interrupted)
  if interrupted or not X.live(u) or u.wcGone then return false end
- if u.HasModifier and (u:HasModifier("modifier_pudge_meat_hook") or u:HasModifier("modifier_wc_flight")) then return false end
- if u.IsCurrentlyHorizontalMotionControlled and u:IsCurrentlyHorizontalMotionControlled() then return false end
- if u.IsCurrentlyVerticalMotionControlled and u:IsCurrentlyVerticalMotionControlled() then return false end
+ if isExternallyMotionControlled(u) then return false end
  return true
 end
 function F.restoreLassoSlot(h,rec)
@@ -1806,10 +1901,9 @@ function F.restoreLassoSlot(h,rec)
  if lasso and X.valid(lasso) then
   local elapsed=math.max(0,X.now()-(rec.savedAt or X.now()))
   local rem=math.max(0,(rec.savedCd or 0)-elapsed)
-  if rem>0 then
-   if lasso.StartCooldown then lasso:StartCooldown(rem) end
-  elseif lasso.EndCooldown then
-   lasso:EndCooldown()
+  if lasso.EndCooldown then lasso:EndCooldown() end
+  if rem>0 and lasso.StartCooldown then
+   lasso:StartCooldown(rem)
   end
  end
  return true
@@ -1933,7 +2027,11 @@ local function explode(m,h,a,p,small)
 end
 local function fling(m,h,a,u,d,speed)
  local p=u:GetAbsOrigin()
- X.arc(h,a,u,X.safe(u,p,p+d*(C.throw+speed*.11)),.68,260,function(pos)
+ local dest=p+d*(C.throw+speed*.11)
+ if ArenaCfg and ArenaCfg.clampPointToCourt then
+  dest=ArenaCfg.clampPointToCourt(Vector(0,0,0),dest)
+ end
+ X.arc(h,a,u,X.safe(u,p,dest),.68,260,function(pos)
   local spell=h:FindAbilityByName("batrider_flamebreak")
   if spell and spell:GetLevel()>0 then explode(m,h,spell,pos) end
  end)
@@ -1971,6 +2069,14 @@ function F.cast(m,e,h,on)
   end)
  elseif k=="batrider_firefly" and (not on or on[3]~=1) then
   adjustNativeCooldown(h,a,"batrider_11")
+  -- KB §13.21: Firefly duration removed even on base version (UNVERIFIED_ENGINE: confirm native trail lifetime in L3).
+  local function stripFireflyDuration()
+   if not X.live(h) or (m.on and m.on[3]==1) then return end
+   local b=h.FindModifierByName and h:FindModifierByName("modifier_batrider_firefly")
+   if b and b.SetDuration then b:SetDuration(-1,true) end
+  end
+  stripFireflyDuration()
+  X.timer(h,0.01,function() stripFireflyDuration() end)
  elseif k=="batrider_flaming_lasso" then
   local target=e.target or (a.GetCursorTarget and a:GetCursorTarget())
   if on and on[4]==1 then
@@ -2240,9 +2346,20 @@ function F.spin(m,h,a,u)
    local dt=X.now()-t
    ang=initial+C.spin*(dt+.095*dt*dt)
    local p=h:GetAbsOrigin()+Vector(math.cos(ang),math.sin(ang),0)*(C.rope+C.growth*dt)
+   if ArenaCfg and ArenaCfg.clampPointToCourt then
+    p=ArenaCfg.clampPointToCourt(Vector(0,0,0),p)
+   end
    local curPos=u:GetAbsOrigin()
-   local safePos=X.safe(u,curPos,GetGroundPosition(p,u))
-   u:SetAbsOrigin(safePos)
+   local safePos=curPos
+   -- Guard against fighting external motion controllers (hooks/knockbacks/evac).
+   -- UNVERIFIED_ENGINE: confirm native modifier_batrider_flaming_lasso does not report IsCurrentlyHorizontalMotionControlled()=true.
+   if not isExternallyMotionControlled(u) then
+    local cand=X.safe(u,curPos,GetGroundPosition(p,u))
+    if not GridNav or (GridNav:IsTraversable(cand) and not GridNav:IsBlocked(cand)) then
+     safePos=cand
+     u:SetAbsOrigin(safePos)
+    end
+   end
    if rec.leash then
     ParticleManager:SetParticleControl(rec.leash,0,h:GetAbsOrigin()+Vector(0,0,100))
     ParticleManager:SetParticleControl(rec.leash,1,safePos+Vector(0,0,80))
@@ -2263,7 +2380,15 @@ function F.spin(m,h,a,u)
   end,function() finishLasso(m,rec,u) end)
 end
 function F.death(m,e,h,on)
- if not m or not e or not m.lassos then return end
+ if not m or not e then return end
+ if e.unit==h then
+  m.flying=false
+  if X.valid(h) and h.RemoveModifierByName then
+   h:RemoveModifierByName("modifier_wc_flightfire")
+   h:RemoveModifierByName("modifier_batrider_firefly")
+  end
+ end
+ if not m.lassos then return end
  local pending={}
  for rec in pairs(m.lassos) do
   if e.unit==h or e.unit==rec.u then pending[#pending+1]=rec end
@@ -2307,6 +2432,16 @@ function F.tick(m,e,h,on)
   m.flying=false
   local a=h:FindAbilityByName("wc_fire")
   if a and a:GetToggleState() then a:ToggleAbility() end
+  if h.RemoveModifierByName then
+   h:RemoveModifierByName("modifier_wc_flightfire")
+   h:RemoveModifierByName("modifier_batrider_firefly")
+  end
+ elseif (not on or on[3]~=1) and h.HasModifier and h:HasModifier("modifier_batrider_firefly") then
+  local b=h:FindModifierByName("modifier_batrider_firefly")
+  if b and b.SetDuration and b.GetRemainingTime then
+   local rem=tonumber(b:GetRemainingTime())
+   if rem and rem>0 then b:SetDuration(-1,true) end
+  end
  end
  local inAir=m.air~=nil or (h.HasModifier and h:HasModifier("modifier_wc_air"))
  if m.flying then

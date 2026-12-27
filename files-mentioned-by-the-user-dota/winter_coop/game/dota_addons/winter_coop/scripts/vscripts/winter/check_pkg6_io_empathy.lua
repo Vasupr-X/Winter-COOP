@@ -102,6 +102,7 @@ local function runSuite()
    _activated = true,
    _toggle = opts.toggle or false,
    _caster = opts.caster,
+   _cursorTarget = opts.cursorTarget,
    _behavior = opts.behavior or 0,
    _null = false,
    BaseClass = {
@@ -124,6 +125,7 @@ local function runSuite()
   function ab:EndCooldown() self._cdRem = 0 end
   function ab:GetCastRange() return opts.castRange or 1000 end
   function ab:GetCaster() return self._caster end
+  function ab:GetCursorTarget() return self._cursorTarget end
   function ab:IsHidden() return self._hidden end
   function ab:SetHidden(h) self._hidden = h end
   function ab:IsActivated() return self._activated end
@@ -280,6 +282,7 @@ local function runSuite()
  _G.DOTA_DAMAGE_FLAG_NON_LETHAL = 128
  _G.DOTA_DAMAGE_FLAG_REFLECTION = 256
  _G.DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL = 512
+ _G.DOTA_DAMAGE_FLAG_NO_DAMAGE_MULTIPLIERS = 1024
  _G.DOTA_ABILITY_BEHAVIOR_HIDDEN = 1
  _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
  _G.DOTA_ABILITY_BEHAVIOR_NO_TARGET = 4
@@ -319,6 +322,7 @@ local function runSuite()
    inflictor = tbl.inflictor or tbl.ability,
    damage = tonumber(tbl.damage) or 0,
    damage_type = tbl.damage_type,
+   damagetype_const = tbl.damage_type,
    damage_flags = tonumber(tbl.damage_flags) or 0,
   }
   if throwInApplyDamage then
@@ -333,7 +337,7 @@ local function runSuite()
    end
   end
   local dealt = tonumber(ft.damage) or 0
-  damageLog[#damageLog + 1] = { victim = tbl.victim, attacker = tbl.attacker, damage = dealt, blocked = false, flags = ft.damage_flags, ability = tbl.ability }
+  damageLog[#damageLog + 1] = { victim = tbl.victim, attacker = tbl.attacker, damage = dealt, damage_type = tbl.damage_type, blocked = false, flags = ft.damage_flags, ability = tbl.ability }
   if tbl.victim and tbl.victim:IsAlive() then
    local nextHp = tbl.victim:GetHealth() - dealt
    if nextHp <= 0 and math.floor((ft.damage_flags or 0) / _G.DOTA_DAMAGE_FLAG_NON_LETHAL) % 2 == 1 then
@@ -828,7 +832,100 @@ local function runSuite()
   assert(imF.empathyDepth == 0 and IoR7.empathyDepth == 0)
  end
 
- print("[WC] Package 6 Track 6A-4 Io Empathy tests passed (all 11 scenarios: zero positive splits, negative debuffs, enemy/friendly/self damage, wc_fire/HPLOSS/staggerTick/SetHealth exclusions, recursion & error recovery)")
+ -- =========================================================================
+ -- 12. Redirected damage preserves incoming damage_type (physical/magical/pure/nil->magical) & flags
+ -- =========================================================================
+ do
+  local function hasFlag(mask, flag)
+   return mask ~= nil and flag ~= nil and flag > 0 and (math.floor(mask / flag) % 2 == 1)
+  end
+  local ioH, im, a1, a2, a3, _, enemy = resetScene(3)
+  -- Physical hit -> redirects MUST be DAMAGE_TYPE_PHYSICAL (never DAMAGE_TYPE_PURE!)
+  damageLog = {}
+  ApplyDamage({ victim = a1, attacker = enemy, damage = 200, damage_type = DAMAGE_TYPE_PHYSICAL })
+  local physRedirects = 0
+  for _, d in ipairs(damageLog) do
+   if d.victim == ioH or d.victim == a2 or d.victim == a3 then
+    physRedirects = physRedirects + 1
+    assert(d.damage_type == DAMAGE_TYPE_PHYSICAL, "Physical Empathy redirect must stay DAMAGE_TYPE_PHYSICAL, got " .. tostring(d.damage_type))
+    assert(hasFlag(d.flags, DOTA_DAMAGE_FLAG_NO_DAMAGE_MULTIPLIERS), "Redirect must carry DOTA_DAMAGE_FLAG_NO_DAMAGE_MULTIPLIERS")
+    assert(hasFlag(d.flags, DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL), "Redirect must carry DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL")
+    assert(hasFlag(d.flags, DOTA_DAMAGE_FLAG_REFLECTION), "Redirect must carry DOTA_DAMAGE_FLAG_REFLECTION")
+    assert(not hasFlag(d.flags, DOTA_DAMAGE_FLAG_HPLOSS), "Redirect must NOT force DOTA_DAMAGE_FLAG_HPLOSS")
+   end
+  end
+  assert(physRedirects == 3, "Expected 3 redirected physical hits, got " .. tostring(physRedirects))
+
+  -- Magical hit -> redirects MUST be DAMAGE_TYPE_MAGICAL
+  damageLog = {}
+  ApplyDamage({ victim = a1, attacker = enemy, damage = 200, damage_type = DAMAGE_TYPE_MAGICAL })
+  local magRedirects = 0
+  for _, d in ipairs(damageLog) do
+   if d.victim == ioH or d.victim == a2 or d.victim == a3 then
+    magRedirects = magRedirects + 1
+    assert(d.damage_type == DAMAGE_TYPE_MAGICAL, "Magical Empathy redirect must stay DAMAGE_TYPE_MAGICAL, got " .. tostring(d.damage_type))
+   end
+  end
+  assert(magRedirects == 3, "Expected 3 redirected magical hits")
+
+  -- Direct SetDamageFilter table with damagetype_const = DAMAGE_TYPE_PHYSICAL and nil damage_type
+  damageLog = {}
+  local ftConst = { victim = a1, attacker = enemy, damage = 100, damagetype_const = DAMAGE_TYPE_PHYSICAL }
+  local resConst = I.filterDamage(im, ftConst)
+  assert(resConst.applied and resConst.damageType == DAMAGE_TYPE_PHYSICAL, "damagetype_const must be preserved")
+  for _, d in ipairs(damageLog) do
+   assert(d.damage_type == DAMAGE_TYPE_PHYSICAL, "Redirect from damagetype_const must stay PHYSICAL")
+  end
+
+  -- Nil damage type falls back to DAMAGE_TYPE_MAGICAL
+  damageLog = {}
+  local resNil = I.filterDamage(im, { victim = a1, attacker = enemy, damage = 100 })
+  assert(resNil.applied and resNil.damageType == DAMAGE_TYPE_MAGICAL, "nil damage_type must fall back to DAMAGE_TYPE_MAGICAL")
+  for _, d in ipairs(damageLog) do
+   assert(d.damage_type == DAMAGE_TYPE_MAGICAL, "Fallback redirect must use DAMAGE_TYPE_MAGICAL")
+  end
+
+  -- Genuine PURE hit stays PURE
+  damageLog = {}
+  ApplyDamage({ victim = a1, attacker = enemy, damage = 100, damage_type = DAMAGE_TYPE_PURE })
+  for _, d in ipairs(damageLog) do
+   if d.victim == ioH or d.victim == a2 or d.victim == a3 then
+    assert(d.damage_type == DAMAGE_TYPE_PURE, "Genuine PURE hit redirect must stay DAMAGE_TYPE_PURE")
+   end
+  end
+ end
+
+ -- =========================================================================
+ -- 13. Storm Hammer (UNIT_TARGET + AOE, KB §17.3.17): primary splits, secondary AoE blocked, nil cursor blocked
+ -- =========================================================================
+ do
+  local ioH, im, a1, a2, a3, _, enemy = resetScene(3)
+  local stormBolt = makeAbility("sven_storm_bolt", 4, {}, {
+   behavior = DOTA_ABILITY_BEHAVIOR_UNIT_TARGET + DOTA_ABILITY_BEHAVIOR_AOE,
+   cursorTarget = a1,
+  })
+  -- Primary target a1: MUST split duration 7.5 / 1.5 / 0.5 / 0.5
+  local ftPrimary = { parent = a1, caster = enemy, ability = stormBolt, name_const = "modifier_stunned", duration = 10.0 }
+  local allowP, planP = I.filterModifierGained(im, ftPrimary)
+  assert(allowP == true and planP and planP.applied == true, "Storm Hammer primary target stun MUST split (KB §17.3.17)")
+  assert(approx(ftPrimary.duration, 7.5), "Primary target keeps 7.5s")
+  assert(ioH._mods.modifier_stunned and approx(ioH._mods.modifier_stunned._duration, 1.5), "Io gets 1.5s Storm Hammer stun")
+  assert(a2._mods.modifier_stunned and approx(a2._mods.modifier_stunned._duration, 0.5), "a2 gets 0.5s Storm Hammer stun")
+  assert(a3._mods.modifier_stunned and approx(a3._mods.modifier_stunned._duration, 0.5), "a3 gets 0.5s Storm Hammer stun")
+
+  -- Secondary AoE splash target a2 (a2 ~= cursorTarget): MUST NOT split!
+  local ftSplash = { parent = a2, caster = enemy, ability = stormBolt, name_const = "modifier_stunned", duration = 4.0 }
+  local _, planS = I.filterModifierGained(im, ftSplash)
+  assert(planS == nil and ftSplash.duration == 4.0, "Storm Hammer secondary AoE target must NOT split")
+
+  -- Hybrid UNIT_TARGET+AOE with nil cursorTarget: MUST NOT split (cannot distinguish primary from AoE splash)
+  stormBolt._cursorTarget = nil
+  local ftNoCursor = { parent = a1, caster = enemy, ability = stormBolt, name_const = "modifier_stunned", duration = 4.0 }
+  local _, planN = I.filterModifierGained(im, ftNoCursor)
+  assert(planN == nil and ftNoCursor.duration == 4.0, "UNIT_TARGET+AOE with nil cursorTarget must NOT split")
+ end
+
+ print("[WC] Package 6 Track 6A-4 Io Empathy tests passed (all 13 scenarios: zero positive splits, negative debuffs, enemy/friendly/self damage, damage_type preservation, Storm Hammer UNIT_TARGET+AOE, wc_fire/HPLOSS/staggerTick/SetHealth exclusions, recursion & error recovery)")
 end
 
 local function run()
