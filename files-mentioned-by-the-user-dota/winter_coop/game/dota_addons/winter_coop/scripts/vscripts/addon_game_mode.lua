@@ -171,6 +171,13 @@ local function register()
      h:SetGold(Economy.CFG.startingGold,false)
     end
     if H.open then A.place(h,id) else H.spawn(h,id,participants) end
+    if Mode.cfg().universalShop and not (Economy.shops and Economy.shops[id]) then
+     local okShop,shopErr=pcall(function()
+      local heroCtx,ownedRecipes=buildHeroCtx(id,h)
+      Economy.generateShop(id,s.act or 1,heroCtx,ownedRecipes,nil,h,NPCs.state)
+     end)
+     if not okShop then print("[WC] WARN register generateShop player="..tostring(id).." "..tostring(shopErr)) end
+    end
     pcall(UISync.syncAll)
     local fx=ParticleManager:CreateParticleForPlayer(snow,PATTACH_ABSORIGIN_FOLLOW,h,PlayerResource:GetPlayer(id))
     ParticleManager:ReleaseParticleIndex(fx)
