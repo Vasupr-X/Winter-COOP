@@ -4747,6 +4747,262 @@ do
         ok and "Primeval Predator 22806..22812, Winter Revenant 9657..9687, no double outfit, Ogre SoundSet Melee, Tiny stone, setColor, Arena 2.5s dead-enemy grace+cleanup, Duels ArenaCfg, Drow wcPractice, BH exact 3-slot mix + symmetric poison kv.stacks + modifier_kill anchor, Meepo arcOutfit & onUnitDied & stage-1 wearables passed" or tostring(err))
 end
 
+-- ============================================================================
+-- L2_CLIENT_VM_ABILITY_PROXIES: Every wc_* Lua ability class under Client VM
+-- with stripped C_DOTABaseAbility proxy (no server-only getters) & nil caster
+-- ============================================================================
+do
+    local ok, err = pcall(function()
+        local savedIsServer = rawget(_G, "IsServer")
+        local savedIsClient = rawget(_G, "IsClient")
+        local savedLoaded = {}
+        for k, v in pairs(package.loaded) do savedLoaded[k] = v end
+        local savedWc = {}
+        for k, v in pairs(_G) do
+            if type(k) == "string" and k:match("^wc_") then savedWc[k] = v end
+        end
+
+        local testedClasses = {}
+        local failures = {}
+
+        local runOk, runErr = pcall(function()
+            -- Load all ability-defining addon scripts under mock server env first so all wc_* classes register in _G.
+            installMockDota()
+            for _, modName in ipairs({ "wc_pack", "wc_second", "wc_third", "wc_roster", "winter.brewmaster_cyclic", "winter.wc_lasso_release" }) do
+                package.loaded[modName] = nil
+                require(modName)
+            end
+
+            -- Now switch to Client VM and strip server-only methods from C_DOTABaseAbility & hero proxies.
+            rawset(_G, "IsServer", function() return false end)
+            rawset(_G, "IsClient", function() return true end)
+
+            local strippedAbilityProxy = {
+                IsNull = function() return false end,
+                GetLevel = function() return 1 end,
+                GetSpecialValueFor = function() return 0 end,
+                -- Explicitly absent in Source 2 Client VM C_DOTABaseAbility:
+                GetManaCost = nil,
+                GetCastRange = nil,
+                GetCooldown = nil,
+                GetChannelTime = nil,
+            }
+            local symMod = {
+                IsNull = function() return false end,
+                GetStackCount = function() return 5 end,
+                GetTexture = function() return "juggernaut_omni_slash" end,
+            }
+            local function makeClientHero(withSymmetry)
+                return {
+                    IsNull = function() return false end,
+                    IsAlive = function() return true end,
+                    GetTeamNumber = function() return DOTA_TEAM_GOODGUYS end,
+                    GetPlayerOwnerID = function() return 0 end,
+                    HasScepter = function() return false end,
+                    HasModifier = function() return false end,
+                    GetCastRangeBonus = nil,
+                    GetMaxHealth = function() return 1000 end,
+                    GetMaxMana = function() return 500 end,
+                    GetHealth = function() return 1000 end,
+                    GetMana = function() return 500 end,
+                    FindAbilityByName = function() return strippedAbilityProxy end,
+                    FindModifierByName = function(_, name)
+                        if withSymmetry and name == "modifier_wc_symmetry" then return symMod end
+                        if name == "modifier_wc_stance" then return symMod end
+                        return nil
+                    end,
+                }
+            end
+
+            local function isAbilityClass(tbl)
+                if type(tbl) ~= "table" then return false end
+                local markerMethods = {
+                    "OnSpellStart", "GetManaCost", "GetCooldown", "GetCastRange",
+                    "GetChannelTime", "GetAbilityTextureName",
+                    "CastFilterResult", "CastFilterResultTarget", "CastFilterResultLocation",
+                }
+                for _, m in ipairs(markerMethods) do
+                    if type(tbl[m]) == "function" then return true end
+                end
+                return false
+            end
+
+            local keys = {}
+            for k, v in pairs(_G) do
+                if type(k) == "string" and k:match("^wc_") and isAbilityClass(v) then
+                    keys[#keys + 1] = k
+                end
+            end
+            table.sort(keys)
+            assert(#keys >= 30, "Expected at least 30 wc_* ability classes, discovered " .. #keys)
+
+            local methodSpecs = {
+                { name = "GetManaCost", args = { 0 }, expect = "number" },
+                { name = "GetCooldown", args = { 0 }, expect = "number" },
+                { name = "GetCastRange", args = { Vector(0, 0, 0), nil }, expect = "number" },
+                { name = "GetChannelTime", args = {}, expect = "number" },
+                { name = "GetAbilityTextureName", args = {}, expect = "string" },
+                { name = "CastFilterResultTarget", args = { nil }, expect = "number" },
+                { name = "CastFilterResultLocation", args = { Vector(0, 0, 0) }, expect = "number" },
+                { name = "CastFilterResult", args = {}, expect = "number" },
+            }
+
+            local scenarios = {
+                { label = "stripped_proxy", caster = makeClientHero(false) },
+                { label = "stripped_symmetry", caster = makeClientHero(true) },
+                { label = "nil_caster", caster = nil },
+            }
+
+            for _, name in ipairs(keys) do
+                local cls = _G[name]
+                testedClasses[#testedClasses + 1] = name
+                for _, sc in ipairs(scenarios) do
+                    local inst = setmetatable({
+                        BaseClass = nil,
+                        IsNull = function() return false end,
+                        GetAbilityName = function() return name end,
+                        GetLevel = function() return 1 end,
+                        GetCaster = function() return sc.caster end,
+                    }, { __index = cls })
+                    for _, spec in ipairs(methodSpecs) do
+                        local fn = inst[spec.name]
+                        if type(fn) == "function" then
+                            local callOk, ret = pcall(fn, inst, spec.args[1], spec.args[2])
+                            if not callOk then
+                                failures[#failures + 1] = string.format("%s:%s [%s] threw: %s", name, spec.name, sc.label, tostring(ret))
+                            elseif type(ret) ~= spec.expect then
+                                failures[#failures + 1] = string.format("%s:%s [%s] expected %s, got %s (%s)", name, spec.name, sc.label, spec.expect, type(ret), tostring(ret))
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+
+        rawset(_G, "IsServer", savedIsServer)
+        rawset(_G, "IsClient", savedIsClient)
+        for k in pairs(_G) do
+            if type(k) == "string" and k:match("^wc_") and savedWc[k] == nil then rawset(_G, k, nil) end
+        end
+        for k, v in pairs(savedWc) do rawset(_G, k, v) end
+        for k in pairs(package.loaded) do
+            if savedLoaded[k] == nil then package.loaded[k] = nil end
+        end
+        for k, v in pairs(savedLoaded) do package.loaded[k] = v end
+
+        if not runOk then error(runErr, 0) end
+        if #failures > 0 then
+            error(string.format("%d Client-VM ability proxy failure(s) across %d wc_* classes: %s", #failures, #testedClasses, table.concat(failures, " | ")), 0)
+        end
+        _G.__wcClientVmProxyCount = #testedClasses
+    end)
+    local cnt = rawget(_G, "__wcClientVmProxyCount") or 0
+    rawset(_G, "__wcClientVmProxyCount", nil)
+    record(ok and "PASS" or "FAIL", "L2_CLIENT_VM_ABILITY_PROXIES",
+        ok and string.format("Verified %d wc_* ability classes under Client VM (stripped C_DOTABaseAbility proxy, symmetry proxy without GetCastRangeBonus, nil caster) with 0 errors", cnt) or tostring(err))
+end
+
+-- ============================================================================
+-- L2_PANORAMA_JS_HYGIENE: Static Panorama JS guardrails on winter.js
+-- ============================================================================
+do
+    local ok, err = pcall(function()
+        local jsPath = repoRoot .. "/files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/panorama/scripts/custom_game/winter.js"
+        local f = io.open(jsPath, "rb")
+        assert(f, "Missing Panorama JS file: " .. jsPath)
+        local src = f:read("*a")
+        f:close()
+        assert(src and #src > 0, "Empty Panorama JS file: " .. jsPath)
+
+        local gradMatch = src:match("style%.backgroundColor%s*=%s*[\"']gradient%(")
+        assert(not gradMatch, "Forbidden Panorama JS pattern style.backgroundColor='gradient(...)' found: " .. tostring(gradMatch))
+
+        local wrongHeroApi = src:match("Players%.GetPlayerHeroEntity%(")
+        assert(not wrongHeroApi, "Forbidden API Players.GetPlayerHeroEntity( found (must use GetPlayerHeroEntityIndex)")
+
+        assert(src:find("GetLocalPlayerPortraitUnit", 1, true), "Missing required portrait-scoped HUD guard GetLocalPlayerPortraitUnit in winter.js")
+    end)
+    record(ok and "PASS" or "FAIL", "L2_PANORAMA_JS_HYGIENE",
+        ok and "winter.js passed Panorama JS hygiene (0 gradient backgroundColor, 0 Players.GetPlayerHeroEntity, GetLocalPlayerPortraitUnit present)" or tostring(err))
+end
+
+-- ============================================================================
+-- L2_JUGGERNAUT_SF9_COUNTER_HEAL: juggernaut_9 counterattack lifesteal guard
+-- ============================================================================
+do
+    local ok, err = pcall(function()
+        local savedLoaded = {}
+        for k, v in pairs(package.loaded) do savedLoaded[k] = v end
+        local savedRoll = rawget(_G, "RollPercentage")
+        local runOk, runErr = pcall(function()
+            local env = installMockDota()
+            rawset(_G, "RollPercentage", function(pct) return (pct or 0) >= 100 end)
+            local sfVal = 20
+            package.loaded["winter.snowflakes"] = {
+                getStat = function(_, key)
+                    if key == "juggernaut_9" then return sfVal end
+                    return 0
+                end,
+            }
+            package.loaded["winter.pack_common"] = nil
+            package.loaded["winter.swordsman"] = nil
+            local J = require("winter.swordsman")
+            local hero = env.makeUnit("npc_dota_hero_juggernaut", Vector(0, 0, 0), DOTA_TEAM_GOODGUYS, true, 0)
+            local foe = env.makeUnit("npc_winter_wolf", Vector(100, 0, 0), DOTA_TEAM_BADGUYS, false)
+            foe.winterFoe = true
+            local healed = {}
+            hero.Heal = function(s, amt, ab) healed[#healed + 1] = { amt = amt, ab = ab }; s:SetHealth(math.min(s:GetMaxHealth(), s:GetHealth() + amt)) end
+            hero.GetAttackTarget = function() return foe end
+            hero.IsStunned = function() return false end
+            hero.IsDisarmed = function() return false end
+            hero.PassivesDisabled = function() return false end
+            hero.StartGesture = function() end
+            local shouldError = false
+            hero.PerformAttack = function(_, tgt)
+                if shouldError then error("mock performattack failure") end
+                tgt:SetHealth(math.max(0, tgt:GetHealth() - 150))
+            end
+            hero:AddNewModifier(hero, nil, "modifier_wc_stance", {})
+            local danceAb = hero:AddAbility("wc_dance")
+            local m = { kind = "juggernaut", h = hero, on = { 1, 1, 1, 1 }, stance = 1, counter = -1, chain = 0 }
+
+            -- 1. Regular attack by Juggernaut must NEVER trigger counter-heal.
+            J.landed(m, { attacker = hero, target = foe, record = 1 })
+            assert(#healed == 0, "Regular attack must not trigger juggernaut_9 counter-heal")
+
+            -- 2. Stance 1 counterattack dealing 150 dmg with 20% juggernaut_9 heals 30 HP & clears m.reply/wcReply.
+            hero:SetHealth(hero:GetMaxHealth() - 200)
+            J.landed(m, { attacker = foe, target = hero, record = 2 })
+            assert(#healed == 1 and math.abs(healed[1].amt - 30) < 0.001 and healed[1].ab == danceAb,
+                "Expected juggernaut_9 counter-heal of 30 (20% of 150 dmg), got " .. tostring(healed[1] and healed[1].amt))
+            assert(m.reply == nil and hero.wcReply == nil, "m.reply and wcReply must be cleared after counterattack")
+
+            -- 3. Error inside PerformAttack still clears m.reply and wcReply and does not heal.
+            m.counter = -1
+            shouldError = true
+            local errOk = pcall(J.landed, m, { attacker = foe, target = hero, record = 3 })
+            assert(not errOk, "PerformAttack error must propagate")
+            assert(m.reply == nil and hero.wcReply == nil, "m.reply and wcReply must be cleared on PerformAttack error")
+            assert(#healed == 1, "Failed counterattack must not heal")
+
+            -- 4. Zero juggernaut_9 does not heal.
+            sfVal = 0
+            shouldError = false
+            m.counter = -1
+            J.landed(m, { attacker = foe, target = hero, record = 4 })
+            assert(#healed == 1, "Zero juggernaut_9 must not heal on counterattack")
+        end)
+        rawset(_G, "RollPercentage", savedRoll)
+        for k in pairs(package.loaded) do
+            if savedLoaded[k] == nil then package.loaded[k] = nil end
+        end
+        for k, v in pairs(savedLoaded) do package.loaded[k] = v end
+        if not runOk then error(runErr, 0) end
+    end)
+    record(ok and "PASS" or "FAIL", "L2_JUGGERNAUT_SF9_COUNTER_HEAL",
+        ok and "juggernaut_9 heals actualDmg*pct/100 on Stance 1 counterattack, skips regular/zero-stat attacks, clears m.reply/wcReply on success & error" or tostring(err))
+end
+
 print(string.format("--- L2_MOCK_LUA Summary: %d FAIL, %d WARN, %d PASS ---", failCount, warnCount, passCount))
 if jsonOutPath then writeJsonReport(jsonOutPath, results, passCount, failCount, warnCount) end
 if failCount > 0 then os.exit(1) end

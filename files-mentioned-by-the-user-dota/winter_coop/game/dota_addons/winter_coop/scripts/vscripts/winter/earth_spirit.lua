@@ -210,16 +210,19 @@ end
 local shot=R.mod("kick",{MODIFIER_PROPERTY_ATTACK_RANGE_BONUS,MODIFIER_PROPERTY_PROJECTILE_NAME,MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE})
 function shot:GetModifierAttackRangeBonus()
  local a=self:GetAbility()
- local dist=(a and a:GetSpecialValueFor("rock_distance")) or M.CFG.g1FallbackRockDistance
- return math.max(0,dist+sfStat(self:GetParent(),"earth_spirit_2")-self:GetParent():GetBaseAttackRange())
+ local p=self and self.GetParent and self:GetParent() or nil
+ local dist=(X.valid(a) and type(a.GetSpecialValueFor)=="function" and a:GetSpecialValueFor("rock_distance")) or M.CFG.g1FallbackRockDistance
+ local baseRange=(X.valid(p) and type(p.GetBaseAttackRange)=="function" and p:GetBaseAttackRange()) or 0
+ return math.max(0,dist+sfStat(p,"earth_spirit_2")-baseRange)
 end
 function shot:GetModifierProjectileName() return X.fx.empty end
 function shot:GetModifierTotalDamageOutgoing_Percentage(e) if not e.inflictor and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then return -100 end end
 local slow=R.mod("rockslow",{MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE})
 function slow:GetModifierMoveSpeedBonus_Percentage()
  local a=self:GetAbility()
- local base=(a and a:GetSpecialValueFor("move_slow")) or 0
- return -math.min(100,math.max(0,base*C.slow+sfStat(self:GetCaster(),"earth_spirit_3")))
+ local c=self and self.GetCaster and self:GetCaster() or nil
+ local base=(X.valid(a) and type(a.GetSpecialValueFor)=="function" and a:GetSpecialValueFor("move_slow")) or 0
+ return -math.min(100,math.max(0,base*C.slow+sfStat(c,"earth_spirit_3")))
 end
 R.mod("rolling",nil,{[MODIFIER_STATE_NO_UNIT_COLLISION]=true,[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_SILENCED]=true})
 local function add(m,u)
@@ -635,9 +638,15 @@ local gripAb=R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,
 end)
 if gripAb then
  function gripAb:GetCastRange(p,u)
-  local h=self:GetCaster()
-  local o=h and h:FindAbilityByName("earth_spirit_geomagnetic_grip")
-  local base=(o and o.GetCastRange and o:GetCastRange(p,u)) or (self.BaseClass and self.BaseClass.GetCastRange and self.BaseClass.GetCastRange(self,p,u)) or 0
+  local h=self and self.GetCaster and self:GetCaster() or nil
+  local o=(not IsServer or IsServer()) and X.valid(h) and h.FindAbilityByName and h:FindAbilityByName("earth_spirit_geomagnetic_grip") or nil
+  local base
+  if o and type(o.GetCastRange)=="function" then
+   base=o:GetCastRange(p,u)
+  elseif self and self.BaseClass and type(self.BaseClass.GetCastRange)=="function" then
+   base=self.BaseClass.GetCastRange(self,p,u)
+  end
+  if type(base)~="number" then base=0 end
   return base+sfStat(h,"earth_spirit_10")
  end
 end

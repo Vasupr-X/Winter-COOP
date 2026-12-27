@@ -98,7 +98,8 @@ function A:GetEffectAttachType() return PATTACH_OVERHEAD_FOLLOW end
 function A:DeclareFunctions() return {MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE} end
 function A:GetModifierIncomingDamage_Percentage()
  local ab=self:GetAbility()
- return ab and ab:GetSpecialValueFor("target_damage_amp") or 0
+ if not ab or (ab.IsNull and ab:IsNull()) or type(ab.GetSpecialValueFor)~="function" then return 0 end
+ return ab:GetSpecialValueFor("target_damage_amp") or 0
 end
 function A:OnCreated()
  if not IsServer() then return end
@@ -138,7 +139,8 @@ function modifier_wc_slow3:GetTexture() return "bounty_hunter_shuriken_toss" end
 function modifier_wc_slow3:DeclareFunctions() return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE} end
 function modifier_wc_slow3:GetModifierMoveSpeedBonus_Percentage()
  local ab=self:GetAbility()
- return ab and -ab:GetSpecialValueFor("slow") or 0
+ if not ab or (ab.IsNull and ab:IsNull()) or type(ab.GetSpecialValueFor)~="function" then return 0 end
+ return -(ab:GetSpecialValueFor("slow") or 0)
 end
 function B.discount(h)
  local m=h:FindModifierByName("modifier_winter_gifts")
@@ -454,22 +456,58 @@ function B.sync(m,swap)
   if a and o:GetLevel()~=a:GetLevel() then o:SetLevel(a:GetLevel()) end
  end
 end
-local function native(a) return a:GetCaster():FindAbilityByName("bounty_hunter_shuriken_toss") end
+local TOSS_KV_RANGE={375,425,475,525}
+local TOSS_KV_CD={5}
+local TOSS_KV_MANA={75,85,95,105}
+local function tossKvAt(tbl,lvl)
+ local idx=math.floor(tonumber(lvl) or 0)+1
+ if idx<1 then idx=1 elseif idx>#tbl then idx=#tbl end
+ return tbl[idx]
+end
+local function tossLevelArg(ab,i)
+ if type(i)=="number" and i>=0 then return i end
+ return math.max(0,(tonumber(ab and ab.GetLevel and ab:GetLevel()) or 1)-1)
+end
+local function native(a)
+ local c=a and a.GetCaster and a:GetCaster()
+ if not c or (c.IsNull and c:IsNull()) or not c.FindAbilityByName then return nil end
+ return c:FindAbilityByName("bounty_hunter_shuriken_toss")
+end
 function wc_toss:GetCastRange(p,u)
- local orig=native(self)
- local base=(orig and orig.GetCastRange and orig:GetCastRange(p,u)) or self.BaseClass.GetCastRange(self,p,u)
- return base+sfStat(self:GetCaster(),"bounty_hunter_2")
+ local c=self and self.GetCaster and self:GetCaster() or nil
+ local orig=(not IsServer or IsServer()) and native(self) or nil
+ local base
+ if orig and type(orig.GetCastRange)=="function" then
+  base=orig:GetCastRange(p,u)
+ elseif self and self.BaseClass and type(self.BaseClass.GetCastRange)=="function" then
+  base=self.BaseClass.GetCastRange(self,p,u)
+ end
+ if type(base)~="number" or base<=0 then base=tossKvAt(TOSS_KV_RANGE,tossLevelArg(self,nil)) end
+ return base+sfStat(c,"bounty_hunter_2")
 end
 function wc_toss:GetCooldown(i)
- local orig=native(self)
- local base=(orig and orig.GetCooldown and orig:GetCooldown(i)) or self.BaseClass.GetCooldown(self,i)
+ local c=self and self.GetCaster and self:GetCaster() or nil
+ local orig=(not IsServer or IsServer()) and native(self) or nil
+ local base
+ if orig and type(orig.GetCooldown)=="function" then
+  base=orig:GetCooldown(i)
+ elseif self and self.BaseClass and type(self.BaseClass.GetCooldown)=="function" then
+  base=self.BaseClass.GetCooldown(self,i)
+ end
+ if type(base)~="number" then base=tossKvAt(TOSS_KV_CD,tossLevelArg(self,i)) end
  if base<=0 then return 0 end
- return math.max(0.1,base+sfStat(self:GetCaster(),"bounty_hunter_3"))
+ return math.max(0.1,base+sfStat(c,"bounty_hunter_3"))
 end
 function wc_toss:GetManaCost(i)
- local orig=native(self)
- if orig and orig.GetManaCost then return orig:GetManaCost(i) end
- return self.BaseClass.GetManaCost(self,i)
+ local orig=(not IsServer or IsServer()) and native(self) or nil
+ local mc
+ if orig and type(orig.GetManaCost)=="function" then
+  mc=orig:GetManaCost(i)
+ elseif self and self.BaseClass and type(self.BaseClass.GetManaCost)=="function" then
+  mc=self.BaseClass.GetManaCost(self,i)
+ end
+ if type(mc)=="number" then return mc end
+ return tossKvAt(TOSS_KV_MANA,tossLevelArg(self,i))
 end
 local function impact(a,s,u,path)
  if not X.live(u) or u:IsMagicImmune() or s.hits[u] then return end
@@ -548,8 +586,11 @@ local function fly(a,m,from,target,visited,isBounce,originPos)
  m._bhFlights[a][id]=true
  local opts={Ability=a,Target=target,EffectName=isBounce and FX_TOSS_BOUNCE or X.fx.toss,
   iMoveSpeed=native(a):GetSpecialValueFor("speed"),bDodgeable=true,bIsAttack=false,bVisibleToEnemies=true,
-  iSourceAttachment=srcAttach,ExtraData={flight=id}}
- if srcEnt then opts.Source=srcEnt end
+  ExtraData={flight=id}}
+ if srcEnt then
+  opts.Source=srcEnt
+  opts.iSourceAttachment=srcAttach
+ end
  -- Omit vSourceLoc when launching from a live entity so Source + iSourceAttachment never force Z=0 feet origin.
  if useSourceLoc then opts.vSourceLoc=startPos+Vector(0,0,80) end
  local handle=ProjectileManager:CreateTrackingProjectile(opts)

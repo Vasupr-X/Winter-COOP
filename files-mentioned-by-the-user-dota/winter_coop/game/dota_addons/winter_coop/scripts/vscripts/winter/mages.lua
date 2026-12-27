@@ -13,10 +13,15 @@ local function sfStat(h,key)
  return val
 end
 local function sfCooldown(self,baseName,key,i)
- local h=self:GetCaster()
- local o=h and h:FindAbilityByName(baseName)
- local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
- if base<=0 then return 0 end
+ local h=self and self.GetCaster and self:GetCaster() or nil
+ local o=(not IsServer or IsServer()) and X.valid(h) and h.FindAbilityByName and h:FindAbilityByName(baseName) or nil
+ local base
+ if o and type(o.GetCooldown)=="function" then
+  base=o:GetCooldown(i)
+ elseif self and self.BaseClass and type(self.BaseClass.GetCooldown)=="function" then
+  base=self.BaseClass.GetCooldown(self,i)
+ end
+ if type(base)~="number" or base<=0 then return 0 end
  local delta=sfStat(h,key)
  return delta~=0 and math.max(0.1,base+delta) or base
 end
@@ -342,10 +347,11 @@ local phaseSkill=R.skill("phase","puck_phase_shift",function(m,a,o,h)
      local shotId=a.wcPhaseShotSeq
      a.wcPhaseShots[shotId]={caster=h,m=m,state=state,epoch=state.epoch,resolved=false}
      state.shotIds[shotId]=true
+     -- Omit vSourceLoc when launching from live restored unit v so Source + iSourceAttachment never conflict with vSourceLoc.
      ProjectileManager:CreateTrackingProjectile({
       Target=u,Source=v,Ability=a,EffectName=effect,
       iMoveSpeed=speed,bDodgeable=true,bProvidesVision=false,bIsAttack=true,
-      iSourceAttachment=attach,vSourceLoc=srcPos+Vector(0,0,90),
+      iSourceAttachment=attach,
       ExtraData={wcPhaseShot=shotId}
      })
      X.timer(h,6,function() end,function()

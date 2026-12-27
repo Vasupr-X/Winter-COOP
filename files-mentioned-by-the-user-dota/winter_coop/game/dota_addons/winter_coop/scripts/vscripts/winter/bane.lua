@@ -178,7 +178,9 @@ local sap=R.skill("sap","bane_brain_sap",function(m,a,o,h,u)
  end
 end)
 function sap:CastFilterResultTarget(u)
- if u==self:GetCaster() or (u:GetTeamNumber()==self:GetCaster():GetTeamNumber() and not u:IsRealHero()) then return UF_FAIL_CUSTOM end
+ local h=self and self.GetCaster and self:GetCaster()
+ if not X.valid(h) or not X.valid(u) then return UF_FAIL_CUSTOM end
+ if u==h or (u.GetTeamNumber and h.GetTeamNumber and u:GetTeamNumber()==h:GetTeamNumber() and u.IsRealHero and not u:IsRealHero()) then return UF_FAIL_CUSTOM end
  return UF_SUCCESS
 end
 function sap:GetCustomCastErrorTarget() return "#dota_hud_error_cant_cast_on_self" end
@@ -193,6 +195,7 @@ end
 function M.attack(m,e,h,on)
  if on[1]~=1 then return end
  local n=0 local a=h:FindAbilityByName("wc_sap")
+ if not X.valid(a) then return end
  R.foes(h,h:GetAbsOrigin(),h:Script_GetAttackRange()+200,function(u)
   if u~=e.target and n<C.shots and u:HasModifier(sleep) and not u:IsInvisible() then
    n=n+1
@@ -234,8 +237,17 @@ local grip=R.skill("gripboss","bane_fiends_grip",function(m,a,o,h,u)
  h:EmitSound("Hero_Bane.FiendsGrip")
 end)
 function grip:GetChannelTime()
- local o=self:GetCaster():FindAbilityByName("bane_fiends_grip")
- return o and o:GetChannelTime() or 0
+ local h=self and self.GetCaster and self:GetCaster()
+ local o=(not IsServer or IsServer()) and X.valid(h) and h.FindAbilityByName and h:FindAbilityByName("bane_fiends_grip") or nil
+ if o and type(o.GetChannelTime)=="function" then
+  local v=o:GetChannelTime()
+  if type(v)=="number" then return v end
+ end
+ if self and self.BaseClass and type(self.BaseClass.GetChannelTime)=="function" then
+  local v=self.BaseClass.GetChannelTime(self)
+  if type(v)=="number" then return v end
+ end
+ return 0
 end
 function grip:OnChannelThink(dt)
  local h=self:GetCaster() local u=self.victim local o=self.base

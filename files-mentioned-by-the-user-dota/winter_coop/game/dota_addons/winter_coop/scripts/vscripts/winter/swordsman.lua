@@ -25,7 +25,11 @@ local icons={"juggernaut_omni_slash","windrunner_windrun","juggernaut_blade_danc
 function S:GetTexture() return icons[self:GetStackCount()] or icons[1] end
 function S:DeclareFunctions() return {MODIFIER_PROPERTY_EVASION_CONSTANT} end
 function S:GetModifierEvasion_Constant()
- if self:GetStackCount()==2 and not self:GetParent():PassivesDisabled() then return C.evasion+sfStat(self:GetParent(),"juggernaut_10") end
+ if self:GetStackCount()==2 then
+  local p=self and self.GetParent and self:GetParent() or nil
+  if not p or (p.IsNull and p:IsNull()) then return 0 end
+  if not p.PassivesDisabled or not p:PassivesDisabled() then return C.evasion+sfStat(p,"juggernaut_10") end
+ end
 end
 function S:OnDestroy() if IsServer() then X.cut(self.wind) end end
 function modifier_wc_series:IsHidden() return false end
@@ -56,8 +60,14 @@ function modifier_wc_dash:CheckState()
  return st
 end
 function wc_dance:GetAbilityTextureName()
- local m=self:GetCaster():FindModifierByName("modifier_wc_stance")
- return m and m:GetTexture() or icons[1]
+ local c=self and self.GetCaster and self:GetCaster() or nil
+ if c and (not c.IsNull or not c:IsNull()) and c.FindModifierByName then
+  local m=c:FindModifierByName("modifier_wc_stance")
+  if m and (not m.IsNull or not m:IsNull()) and type(m.GetTexture)=="function" then
+   return m:GetTexture()
+  end
+ end
+ return icons[1]
 end
 local function stance(m)
  local h=m.h
@@ -221,11 +231,25 @@ function J.landed(m,e)
   h:StartGesture(ACT_DOTA_ATTACK)
   h:EmitSound("Hero_Juggernaut.BladeDance")
   X.pop("flashJ",nil,nil,u)
+  local healPct=sfStat(h,"juggernaut_9")
+  local hpBefore=(healPct>0 and u.GetHealth and u:GetHealth()) or nil
+  local danceAb=(C.counterBonus>0 or healPct>0) and h:FindAbilityByName("wc_dance") or nil
   m.reply=true h.wcReply=true
-  local ok,msg=pcall(function() h:PerformAttack(u,true,true,true,false,false,false,false) end)
+  local ok,msg=pcall(function()
+   h:PerformAttack(u,true,true,true,false,false,false,false)
+   if C.counterBonus>0 then X.hurt(h,danceAb,u,C.counterBonus,true) end
+  end)
   h.wcReply=nil m.reply=nil
   if not ok then error(msg) end
-  if C.counterBonus>0 then X.hurt(h,h:FindAbilityByName("wc_dance"),u,C.counterBonus,true) end
+  if healPct>0 and hpBefore and X.live(h) then
+   local hpAfter=(X.valid(u) and u.GetHealth and math.max(0,u:GetHealth())) or 0
+   local actualDmg=math.max(0,hpBefore-hpAfter)
+   if actualDmg>0 and h.Heal then
+    local healAmt=actualDmg*healPct/100
+    h:Heal(healAmt,danceAb)
+    X.log("COUNTER_HEAL",h,u,healAmt,actualDmg,healPct)
+   end
+  end
   X.log("COUNTER",h,u)
  end
  ward(m,e)
@@ -253,16 +277,32 @@ local function stopOmniDash(m,entry,token)
  if m and m.omniDashes and not next(m.omniDashes) then m.omniDashes=nil end
 end
 function wc_dash:GetManaCost(i)
- local c=self:GetCaster()
- local o=c and c:FindAbilityByName("juggernaut_blade_fury")
- if o and o.GetManaCost then return o:GetManaCost(i) end
- if self.BaseClass and self.BaseClass.GetManaCost then return self.BaseClass.GetManaCost(self,i) end
- return 0
+ local c=self and self.GetCaster and self:GetCaster() or nil
+ local o=(not IsServer or IsServer()) and X.valid(c) and c.FindAbilityByName and c:FindAbilityByName("juggernaut_blade_fury") or nil
+ if o and type(o.GetManaCost)=="function" then
+  local v=o:GetManaCost(i)
+  if type(v)=="number" then return v end
+ end
+ if self and self.BaseClass and type(self.BaseClass.GetManaCost)=="function" then
+  local v=self.BaseClass.GetManaCost(self,i)
+  if type(v)=="number" then return v end
+ end
+ return 110
 end
 function wc_dash:GetCooldown(i)
- local c=self:GetCaster()
- local o=c and c:FindAbilityByName("juggernaut_blade_fury")
- local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ local c=self and self.GetCaster and self:GetCaster() or nil
+ local o=(not IsServer or IsServer()) and X.valid(c) and c.FindAbilityByName and c:FindAbilityByName("juggernaut_blade_fury") or nil
+ local base
+ if o and type(o.GetCooldown)=="function" then
+  base=o:GetCooldown(i)
+ elseif self and self.BaseClass and type(self.BaseClass.GetCooldown)=="function" then
+  base=self.BaseClass.GetCooldown(self,i)
+ end
+ if type(base)~="number" then
+  local cds={30,26,22,18}
+  local idx=math.floor(tonumber(i) or 0)+1
+  base=cds[math.max(1,math.min(#cds,idx))]
+ end
  if base<=0 then return 0 end
  return math.max(0.1,base+sfStat(c,"juggernaut_2"))
 end
@@ -343,19 +383,30 @@ function wc_dash:OnSpellStart()
 end
 wc_steps=class({})
 function wc_steps:GetManaCost(i)
- local c=self:GetCaster()
- local o=c and c:FindAbilityByName("juggernaut_omni_slash")
- local baseMana=o and o.GetManaCost and o:GetManaCost(i) or 0
- if baseMana>0 then return math.floor(baseMana/maxOmni()) end
- return 0
+ local c=self and self.GetCaster and self:GetCaster() or nil
+ local o=(not IsServer or IsServer()) and X.valid(c) and c.FindAbilityByName and c:FindAbilityByName("juggernaut_omni_slash") or nil
+ local baseMana
+ if o and type(o.GetManaCost)=="function" then
+  baseMana=o:GetManaCost(i)
+ end
+ if type(baseMana)=="number" and baseMana>0 then
+  return math.floor(baseMana/maxOmni())
+ end
+ if self and self.BaseClass and type(self.BaseClass.GetManaCost)=="function" then
+  local v=self.BaseClass.GetManaCost(self,i)
+  if type(v)=="number" then return v end
+ end
+ local costs={50,69,88}
+ local idx=math.floor(tonumber(i) or 0)+1
+ return costs[math.max(1,math.min(#costs,idx))]
 end
 function wc_steps:GetCooldown(i)
- return restoreTime(self:GetCaster())
+ return restoreTime(self and self.GetCaster and self:GetCaster() or nil)
 end
 function wc_steps:CastFilterResultLocation(loc)
  if IsServer() then
-  local h=self:GetCaster()
-  local m=h and h:FindModifierByName("modifier_winter_gifts")
+  local h=self and self.GetCaster and self:GetCaster() or nil
+  local m=X.valid(h) and h.FindModifierByName and h:FindModifierByName("modifier_winter_gifts")
   local charges=updateOmni(m)
   if charges<=0 then return UF_FAIL_CUSTOM end
  end
