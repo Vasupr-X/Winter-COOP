@@ -480,6 +480,36 @@ local function run()
   advance(0.5)
   J.wards[wardUnit] = nil
 
+  -- RT Part 2 MAJOR #3: overlapping 2 Healing Wards must never starve each other via bare return
+  wardBase._specials.healing_ward_heal_amount = 5
+  local wardA = makeUnit({ team = 2, pos = makeVec(40, 0, 128), owner = hero, player = 0 })
+  local wardB = makeUnit({ team = 2, pos = makeVec(60, 0, 128), owner = hero, player = 0 })
+  wardA.wcAllyHits = { [ally] = 0 }
+  wardA.wcAllyRecs = { [ally] = 900 }
+  wardB.wcAllyHits = { [ally] = 2 }
+  wardB.wcAllyRecs = { [ally] = 0 }
+  J.wards[wardA] = true
+  J.wards[wardB] = true
+  ally._hp = 1000
+  -- Duplicate record on wardA must NOT block wardB from pulsing on its 3rd hit
+  J.landed(m, { attacker = ally, target = foeA, record = 900 })
+  assert(math.abs(ally:GetHealth() - 1150) < 0.01, "Duplicate record on wardA must not starve wardB pulse (hp=" .. ally:GetHealth() .. ")")
+  -- wardA on hit 1 (mod 3 != 0) must NOT block wardB from pulsing on its 3rd hit
+  wardA.wcAllyHits[ally] = 0
+  wardB.wcAllyHits[ally] = 2
+  ally._hp = 1000
+  J.landed(m, { attacker = ally, target = foeA, record = 901 })
+  assert(math.abs(ally:GetHealth() - 1150) < 0.01, "wardA hit 1 must not starve wardB 3rd-hit pulse (hp=" .. ally:GetHealth() .. ")")
+  -- Reverse roles so both pairs() iteration orders are proven
+  wardA.wcAllyHits[ally] = 2
+  wardB.wcAllyHits[ally] = 0
+  ally._hp = 1000
+  J.landed(m, { attacker = ally, target = foeA, record = 902 })
+  assert(math.abs(ally:GetHealth() - 1150) < 0.01, "wardB hit 1 must not starve wardA 3rd-hit pulse (hp=" .. ally:GetHealth() .. ")")
+  advance(0.5)
+  J.wards[wardA] = nil
+  J.wards[wardB] = nil
+
   -- =======================================================================
   -- (b) Innate Sharpness: modifier_wc_series buff/debuff visibility, texture, cleanup
   -- =======================================================================
@@ -697,6 +727,25 @@ local function run()
   advance(0.30)
   assert(hero._pos.x <= ArenaCfg.courtLimit() + 1e-3, "wc_steps must clamp dash destination inside courtLimit (got " .. tostring(hero._pos.x) .. ")")
   hero._pos = makeVec(0, 0, 128)
+  stepsAb._cursor = makeVec(900, 0, 128)
+  m.omniCharges = 4
+  m.omniNextRestoreAt = nil
+
+  -- RT Part 2 MINOR #6a: PerformAttack returning false must trigger fallback X.hurt damage
+  local origPerfAtk = hero.PerformAttack
+  hero.PerformAttack = function() return false end
+  local dmgBeforeFalseAtk = #damageLog
+  hero._pos = makeVec(0, 0, 128)
+  foeA._pos = makeVec(200, 0, 128)
+  stepsAb._cursor = makeVec(900, 0, 128)
+  m.omniCharges = 4
+  m.omniNextRestoreAt = nil
+  stepsAb:OnSpellStart()
+  advance(0.30)
+  assert(#damageLog > dmgBeforeFalseAtk, "wc_steps must trigger fallback X.hurt when PerformAttack returns false")
+  hero.PerformAttack = origPerfAtk
+  hero._pos = makeVec(0, 0, 128)
+  foeA._pos = makeVec(200, 0, 128)
   stepsAb._cursor = makeVec(900, 0, 128)
   m.omniCharges = 4
   m.omniNextRestoreAt = nil

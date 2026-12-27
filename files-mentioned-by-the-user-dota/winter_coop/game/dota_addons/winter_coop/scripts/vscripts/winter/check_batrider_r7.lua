@@ -799,11 +799,57 @@ local function runSuite()
   assert(approx((enemy2:GetAbsOrigin() - posAtCleanup):Length2D(), 0, 1), "Cancelled lasso timer must not fling enemy")
   assert(#doubleDestroyed == 0, "Lasso cleanup double-destroyed particles")
 
+  -- RT Part 2 MAJOR #2: F.spin polls through 0.15s pre-attach grace window when modifier attaches at 0.08s
+  blockedFn = function() return false end
+  heightFn = function() return 128 end
+  activeParticles = {}
+  doubleDestroyed = {}
+  clearSpaceCalls = {}
+  local enemy3 = makeUnit("npc_dota_creep_badguys_melee", _G.DOTA_TEAM_BADGUYS, makeVec(100, 0, 128), { hp = 2000, maxHp = 2000, winterFoe = true })
+  local pos3Start = enemy3:GetAbsOrigin()
+  F.spin(m, h, ab.lasso, enemy3)
+  advance(0.05, 0.025) -- past first 0.04s tick; modifier NOT attached yet
+  local activeRecs3 = 0
+  for rec in pairs(m.lassos or {}) do if rec.u == enemy3 then activeRecs3 = activeRecs3 + 1 end end
+  assert(activeRecs3 == 1, "F.spin must keep polling through 0.15s grace window when modifier is missing at 0.04s")
+  assert(countTable(activeParticles) == 1, "F.spin leash FX must remain alive during 0.15s pre-attach grace window")
+  advance(0.03, 0.01) -- now t+0.08s
+  local mod3 = enemy3:AddNewModifier(h, ab.lasso, "modifier_batrider_flaming_lasso", { duration = 1.0 })
+  advance(0.25, 0.025) -- spin picks up modifier, extends duration, and moves enemy
+  assert(mod3:GetRemainingTime() > 6.5, "F.spin must extend lasso modifier duration once attached at 0.08s (rem=" .. tostring(mod3:GetRemainingTime()) .. ")")
+  assert((enemy3:GetAbsOrigin() - pos3Start):Length2D() > 10, "F.spin must orbit enemy after delayed 0.08s attach")
+  local cs3Before = #clearSpaceCalls
+  local dmg3Before = #damageLog
+  enemy3:RemoveModifierByName("modifier_batrider_flaming_lasso")
+  advance(0.2, 0.025)
+  local enemy3Cleared = false
+  for i = cs3Before + 1, #clearSpaceCalls do
+   if clearSpaceCalls[i].u == enemy3 then enemy3Cleared = true end
+  end
+  assert(enemy3Cleared, "F.spin must fling & settle enemy3 cleanly when delayed-attach lasso ends")
+  assert(#damageLog > dmg3Before, "F.spin must trigger fling Flamebreak explosion when delayed-attach lasso ends")
+  advance(3.0, 0.1)
+  assert(countTable(activeParticles) == 0, "F.spin delayed-attach leaked particles: " .. tostring(countTable(activeParticles)))
+  assert(#doubleDestroyed == 0, "F.spin delayed-attach double-destroyed particles")
+
+  -- Negative control: modifier NEVER attaches -> ends cleanly after 0.15s with 0 fling & 0 leaks
+  local enemy4 = makeUnit("npc_dota_creep_badguys_melee", _G.DOTA_TEAM_BADGUYS, makeVec(100, 0, 128), { hp = 2000, maxHp = 2000, winterFoe = true })
+  local pos4Start = enemy4:GetAbsOrigin()
+  local dmg4Before = #damageLog
+  F.spin(m, h, ab.lasso, enemy4)
+  advance(0.25, 0.025)
+  assert(countTable(activeParticles) == 0, "F.spin never-attached lasso must release leash FX after 0.15s grace")
+  assert(#doubleDestroyed == 0, "F.spin never-attached lasso double-destroyed particles")
+  assert(approx((enemy4:GetAbsOrigin() - pos4Start):Length2D(), 0, 1e-3), "F.spin must NOT fling enemy whose lasso modifier never attached")
+  assert(#damageLog == dmg4Before, "F.spin must NOT trigger fling Flamebreak damage when lasso modifier never attached")
+
   blockedFn = function() return false end
   heightFn = function() return 128 end
   h._null = true
   enemy._null = true
   enemy2._null = true
+  enemy3._null = true
+  enemy4._null = true
  end
 
  -- =========================================================================

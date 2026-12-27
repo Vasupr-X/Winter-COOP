@@ -2049,18 +2049,20 @@ function TreantBoss.buildDefinition()
    if not ctx or ctx.cleaned then return end
    syncCutOrdinaryTrees(ctx)
    TreantBoss.syncLivingEnts(ctx)
-   if isAlive(ctx.boss) and ArenaCfg and ArenaCfg.clampPointToCourt then
+   local t=now()
+   if isAlive(ctx.boss) and not ctx.ambushState and ArenaCfg and ArenaCfg.clampPointToCourt then
     local center=(manager.arena and manager.arena.center) or {x=0,y=0,z=0}
     local bPos=getPos(ctx.boss)
     local clamped=ArenaCfg.clampPointToCourt(center,bPos)
-    if dist2D(bPos,clamped)>16 and not ctx.boss.wcEnchantCasting and not ctx.boss.wcAmbushWindup then
+    if dist2D(bPos,clamped)>16 and not ctx.boss.wcEnchantCasting and not ctx.boss.wcAmbushWindup and t>=(ctx.nextLeashOrderAt or 0) then
      if ctx.boss.MoveToPosition then
       ctx.boss:MoveToPosition(groundPos(clamped,ctx.boss))
+      ctx.nextLeashOrderAt=t+0.6
      end
     end
    end
    if not ctx.ambushState then
-    TreantBoss.updateNaturesGuise(ctx,now())
+    TreantBoss.updateNaturesGuise(ctx,t)
    end
   end,
 

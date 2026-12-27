@@ -612,6 +612,59 @@ local function run()
   assert(env.countActiveParticles() == 0, "Zero particles may remain after Evac.cleanup (test f)")
   assert(#env.getDoubleOps() == 0, "Zero double-destroy/release ops allowed (test f)")
 
+  -- -----------------------------------------------------------------------
+  -- (g) RT Part 2 MAJOR #4: erroring context think must NOT update contextThinkDrivenAt
+  -- -----------------------------------------------------------------------
+  env.clearFxTracking()
+  env.clearThinkHistory()
+  env.setTime(70.0)
+  local heroG = env.makeUnit("npc_dota_hero_sven", makeVec(0, 0, 128))
+  local teamG = { [0] = heroG }
+  Evac.start({ center = { x = 0, y = 0, z = 0 }, safeRoomId = "bottom", now = 70.0, team = teamG })
+  local thinkG = nil
+  for _, rec in pairs(env.getThinks()) do thinkG = rec end
+  assert(thinkG ~= nil, "Expected active context think for test (g)")
+  assert(Evac.latchGreevil(Evac.state.greevils[1], heroG, 70.0))
+
+  local realEvacTick = Evac.tick
+  Evac.tick = function(team, rs, rm, t, fromCtx)
+   if fromCtx then error("simulated_think_failure") end
+   return realEvacTick(team, rs, rm, t, fromCtx)
+  end
+  env.setTime(70.05)
+  assertNear(thinkG.fn(), 0.05, 1e-6, "Erroring context think must stay scheduled at 0.05s")
+  assert(Evac.state.contextThinkDrivenAt == nil, "Erroring first context think must NOT set contextThinkDrivenAt")
+  Evac.tick = realEvacTick
+
+  -- External Evac.tick immediately after failed think (<0.25s) must fail open and advance drag
+  env.setTime(70.06)
+  local yBeforeFailOpen = heroG:GetAbsOrigin().y
+  Evac.tick(teamG, nil, nil, 70.06)
+  assert(heroG:GetAbsOrigin().y > yBeforeFailOpen + 10, "External Evac.tick must fail open when context think threw")
+
+  -- Subsequent error must NOT overwrite a previously recorded successful contextThinkDrivenAt
+  env.setTime(70.10)
+  assertNear(thinkG.fn(), 0.05, 1e-6, "Healthy context think step must return 0.05s")
+  assertNear(Evac.state.contextThinkDrivenAt, 70.10, 1e-6, "Successful context think must record contextThinkDrivenAt=70.10")
+  Evac.tick = function(team, rs, rm, t, fromCtx)
+   if fromCtx then error("simulated_think_failure_2") end
+   return realEvacTick(team, rs, rm, t, fromCtx)
+  end
+  env.setTime(70.20)
+  assertNear(thinkG.fn(), 0.05, 1e-6, "Second erroring context think must stay scheduled")
+  assertNear(Evac.state.contextThinkDrivenAt, 70.10, 1e-6, "Erroring context think must NOT overwrite previous contextThinkDrivenAt")
+  Evac.tick = realEvacTick
+
+  -- At t=70.36 (0.26s after last success 70.10, only 0.16s after failed 70.20), external tick must resume
+  env.setTime(70.36)
+  local yBeforeResume = heroG:GetAbsOrigin().y
+  Evac.tick(teamG, nil, nil, 70.36)
+  assert(heroG:GetAbsOrigin().y > yBeforeResume + 10, "External Evac.tick must resume based on last successful tick timestamp")
+
+  Evac.cleanup("test_g")
+  assert(env.countActiveParticles() == 0, "Zero particles may remain after Evac.cleanup (test g)")
+  assert(#env.getDoubleOps() == 0, "Zero double-destroy/release ops allowed (test g)")
+
   print("[WC] Evacuation & Greevils R7 behavioral self-tests passed")
  end)
  env.restore()

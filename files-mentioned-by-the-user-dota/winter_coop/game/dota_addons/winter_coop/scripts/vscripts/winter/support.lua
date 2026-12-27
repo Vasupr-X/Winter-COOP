@@ -2335,7 +2335,8 @@ function F.spin(m,h,a,u)
   X.timer(h,.04,function()
    if rec.cancelled or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) then return end
    if not u:HasModifier("modifier_batrider_flaming_lasso") then
-    if X.now()-t>.15 then local dt=math.min(C.spinLife+lassoDurBonus,X.now()-t) fling(m,h,a,u,Vector(-math.sin(ang),math.cos(ang),0),(C.rope+C.growth*dt)*C.spin*(1+.19*dt)) end
+    if not extended and X.now()-t<=.15 then return .025 end
+    if extended and X.now()-t>.15 then local dt=math.min(C.spinLife+lassoDurBonus,X.now()-t) fling(m,h,a,u,Vector(-math.sin(ang),math.cos(ang),0),(C.rope+C.growth*dt)*C.spin*(1+.19*dt)) end
     return
    end
    if not extended then
