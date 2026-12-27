@@ -149,42 +149,55 @@ local function copySocketArray(sockets)
 end
 
 function NPCs.useMasterService(playerId, serviceId, opts)
+ if playerId == nil then return false, "invalid_player", 0 end
  opts = opts or {}
  local spec = NPCs.MASTER_SERVICES[serviceId]
  if not spec then return false, "unknown_service", 0 end
 
+ local hero = opts.hero
+ local validHero = hero ~= nil and (not hero.IsNull or not hero:IsNull())
+ if validHero and hero.GetPlayerOwnerID then
+  local okOwner, ownerId = pcall(hero.GetPlayerOwnerID, hero)
+  if not okOwner or ownerId ~= playerId then
+   return false, "wrong_hero_owner", 0
+  end
+ end
+
  NPCs.state.masterUsed = NPCs.state.masterUsed or {}
  local used = NPCs.state.masterUsed[playerId]
- if not used then
-  used = {}
-  NPCs.state.masterUsed[playerId] = used
- end
- if used[serviceId] then
+ if used and used[serviceId] then
   return false, "already_used_this_visit", 0
  end
 
  local inv = Snowflakes.playerItems[playerId] or {}
  local item = opts.itemUid and inv[opts.itemUid] or nil
- local sockIdx = opts.socketIdx or 1
+ local sockIdx = tonumber(opts.socketIdx) or 1
  local cost = spec.cost
  if not cost then
-  local basePrice = opts.basePrice
+  local basePrice = tonumber(opts.basePrice)
+  if not basePrice or basePrice ~= basePrice or basePrice < 0 then
+   basePrice = nil
+  end
   if not basePrice and item and item.sockets and item.sockets[sockIdx] then
    local rarDef = Snowflakes.Data.RARITY_BY_ID[item.sockets[sockIdx].rarity or "common"]
    basePrice = rarDef and rarDef.price or nil
   end
   cost = math.floor((basePrice or 1200) * (spec.costPct or 0.75) + 0.5)
  end
+ cost = math.max(0, math.floor(tonumber(cost) or 0))
 
- local hero = opts.hero
- local validHero = hero ~= nil and (not hero.IsNull or not hero:IsNull())
  local availGold
  if validHero and type(hero.GetGold) == "function" then
-  availGold = hero:GetGold()
+  local okG, gVal = pcall(hero.GetGold, hero)
+  availGold = okG and gVal or 0
  else
   availGold = opts.gold
  end
- if (availGold or 0) < cost then
+ availGold = tonumber(availGold) or 0
+ if availGold ~= availGold or availGold < 0 then
+  availGold = 0
+ end
+ if availGold < cost then
   return false, "not_enough_gold", cost
  end
  if validHero and cost > 0 and not hero.SpendGold and not hero.ModifyGold then
@@ -193,6 +206,7 @@ function NPCs.useMasterService(playerId, serviceId, opts)
 
  local resultVal = serviceId
  local rng = opts.rng or RNG.stream("npc")
+ local hadSockets = item ~= nil and item.sockets ~= nil
  local prevSockets = item and copySocketArray(item.sockets) or nil
  local addedStashUids = {}
  local addedStashRefs = {}
@@ -222,7 +236,12 @@ function NPCs.useMasterService(playerId, serviceId, opts)
   for idx, sock in ipairs(item.sockets) do
    local def = (#pool > 0) and rng:pick(pool) or Snowflakes.Data.PERSONAL[1]
    local rar = (sock and sock.rarity) or "rare"
-   item.sockets[idx] = Snowflakes.createInstance(def.id, rar, nil)
+   local inst = Snowflakes.createInstance(def.id, rar, nil)
+   if not inst then
+    item.sockets = prevSockets
+    return false, "cannot_create_instance", cost
+   end
+   item.sockets[idx] = inst
   end
  elseif serviceId == "destroy" then
   if not item then return false, "no_item", cost end
@@ -270,7 +289,12 @@ function NPCs.useMasterService(playerId, serviceId, opts)
   while #item.sockets < maxSockets do
    local def = (#pool > 0) and rng:pick(pool) or Snowflakes.Data.PERSONAL[1]
    local rar = Snowflakes.rollRarity(rng)
-   item.sockets[#item.sockets + 1] = Snowflakes.createInstance(def.id, rar.id, nil)
+   local inst = Snowflakes.createInstance(def.id, rar.id, nil)
+   if not inst then
+    item.sockets = prevSockets
+    return false, "cannot_create_instance", cost
+   end
+   item.sockets[#item.sockets + 1] = inst
   end
  end
 
@@ -279,12 +303,14 @@ function NPCs.useMasterService(playerId, serviceId, opts)
   if removedItem and opts.itemUid ~= nil then
    inv[opts.itemUid] = item
   end
-  if item and prevSockets ~= nil then
+  if item and (prevSockets ~= nil or not hadSockets) then
    item.sockets = prevSockets
   end
   return false, "gold_deduct_failed", cost
  end
+ used = used or {}
  used[serviceId] = true
+ NPCs.state.masterUsed[playerId] = used
 
  local refreshHero = validHero and hero or (Snowflakes.playerHeroes and Snowflakes.playerHeroes[playerId])
  if refreshHero and (not refreshHero.IsNull or not refreshHero:IsNull()) and type(Snowflakes.applyToHero) == "function" then
@@ -300,6 +326,7 @@ end
 -- =========================================================================
 
 function NPCs.rollMephistoVisit(playerId, rng)
+ if playerId == nil then return nil, "invalid_player" end
  rng = rng or RNG.stream("npc")
  local shuffled = rng:shuffle(NPCs.MEPHISTO_DEALS)
  local rec = { offers = { shuffled[1], shuffled[2] }, accepted = false }
@@ -308,12 +335,14 @@ function NPCs.rollMephistoVisit(playerId, rng)
 end
 
 function NPCs.acceptMephistoDeal(playerId, dealId)
+ if playerId == nil then return false, "invalid_player" end
  local visit = NPCs.state.mephistoOffers[playerId]
- if not visit then return false, "no_visit" end
+ if not visit or type(visit.offers) ~= "table" then return false, "no_visit" end
  if visit.accepted then return false, "max_1_per_visit" end
+ if dealId == nil then return false, "deal_not_offered" end
  local chosen = nil
  for _, d in ipairs(visit.offers) do
-  if d.id == dealId then chosen = d break end
+  if d and d.id == dealId then chosen = d break end
  end
  if not chosen then return false, "deal_not_offered" end
  visit.accepted = true
@@ -328,6 +357,7 @@ end
 -- =========================================================================
 
 function NPCs.yaykinTakeEgg(playerId, act, doubleOrNothing)
+ if playerId == nil then return nil, "invalid_player" end
  local st = {
   act = act or 1,
   hasEgg = true,
@@ -343,6 +373,7 @@ function NPCs.yaykinTakeEgg(playerId, act, doubleOrNothing)
 end
 
 function NPCs.yaykinOnHeroDeath(playerId)
+ if playerId == nil then return false end
  local st = NPCs.state.yaykin[playerId]
  if st and st.hasEgg and not st.broken then
   st.broken = true
@@ -354,14 +385,15 @@ function NPCs.yaykinOnHeroDeath(playerId)
 end
 
 function NPCs.yaykinSettle(playerId, isBossStage)
+ if playerId == nil then return 0, "invalid_player" end
  if isBossStage ~= true then return 0, "not_boss_stage" end
  local st = NPCs.state.yaykin[playerId]
  if not st or st.settled then return 0 end
  st.settled = true
  if st.broken then
-  return -st.penalty
+  return -(st.penalty or 0)
  end
- return st.reward
+ return st.reward or 0
 end
 
 -- =========================================================================
@@ -369,13 +401,17 @@ end
 -- =========================================================================
 
 function NPCs.oraclePredict(playerId, stars)
- stars = math.max(0, math.min(3, math.floor(tonumber(stars) or 0)))
+ if playerId == nil then return nil, "invalid_player" end
+ local n = tonumber(stars) or 0
+ if n ~= n then n = 0 end
+ stars = math.max(0, math.min(3, math.floor(n)))
  NPCs.state.oracle[playerId] = NPCs.state.oracle[playerId] or {}
  NPCs.state.oracle[playerId].prediction = stars
  return stars
 end
 
 function NPCs.oracleResolve(playerId, actualStars, rng)
+ if playerId == nil then return nil, false end
  local st = NPCs.state.oracle[playerId]
  if not st or st.prediction == nil then return nil, false end
  local hit = (st.prediction == actualStars)
@@ -391,6 +427,7 @@ function NPCs.oracleResolve(playerId, actualStars, rng)
 end
 
 local function clearOracleCombatBuff(playerId)
+ if playerId == nil then return end
  local st = NPCs.state.oracle[playerId]
  if not st then return end
  local eff = st.activeEffect
@@ -450,14 +487,17 @@ function NPCs.applyFoolCreepKillBonus(playerId, baseCreepGold, hero)
  end
  local st = NPCs.state.oracle[playerId]
  local pct = st and tonumber(st.directKillGoldBonusPct) or 0
- if pct <= 0 then return 0 end
- local base = math.max(0, tonumber(baseCreepGold) or 0)
- if base <= 0 then return 0 end
+ if pct ~= pct or pct <= 0 then return 0 end
+ local base = tonumber(baseCreepGold) or 0
+ if base ~= base or base <= 0 then return 0 end
  pct = math.min(50, pct)
  return math.floor(base * pct / 100 + 0.5)
 end
 
 function NPCs.applyOracleCard(pid, hero, card, runState, Run, opts)
+ if pid == nil then
+  return false, { reason = "invalid_player" }
+ end
  if not card or not card.id then
   return false, { reason = "no_card" }
  end
@@ -555,7 +595,7 @@ function NPCs.applyOracleCard(pid, hero, card, runState, Run, opts)
    if validHero then
     local shortName = hero.GetUnitName and hero:GetUnitName():gsub("^npc_dota_hero_", "") or nil
     local hasShard = hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard") == true or false
-    heroCtx = { hero = shortName, ownsShard = hasShard }
+    heroCtx = { hero = shortName, ownsShard = hasShard, heroEntity = hero }
    end
    if type(Economy.unlockExtraSpecialSlots) == "function" then
     local _, totalSpecials = Economy.unlockExtraSpecialSlots(pid, heroCtx, RNG.stream("npc"))
@@ -574,7 +614,7 @@ function NPCs.applyOracleCard(pid, hero, card, runState, Run, opts)
   return true, { cardId = "wheel_of_fortune", freeRerolls = freeRerolls, extraSpecialSlots = extraSlots, shopUpdated = shopUpdated, specialCount = specialCount }
 
  elseif card.id == "the_star" then
-  local goldFallback = card.heartOrGold or 900
+  local goldFallback = math.max(0, math.floor(tonumber(card.heartOrGold) or 900))
   local grantedHeart = false
   local goldGranted = 0
   local heartsNow = nil
@@ -590,10 +630,10 @@ function NPCs.applyOracleCard(pid, hero, card, runState, Run, opts)
   end
   if not grantedHeart then
    if validHero and hero.ModifyGold then
-    goldGranted = goldFallback
-    hero:ModifyGold(goldGranted, true, rawget(_G, "DOTA_ModifyGold_Unspecified") or 0)
-   else
-    goldGranted = 0
+    local okG, retG = pcall(hero.ModifyGold, hero, goldFallback, true, rawget(_G, "DOTA_ModifyGold_Unspecified") or 0)
+    if okG and retG ~= false then
+     goldGranted = goldFallback
+    end
    end
   end
   st.activeEffect = { cardId = "the_star", grantedHeart = grantedHeart, goldGranted = goldGranted, hearts = heartsNow }
@@ -618,17 +658,21 @@ function NPCs.timberStackCost(nextStackIndex)
 end
 
 function NPCs.timberBuyStack(playerId, goldAvailable)
+ if playerId == nil then return false, "invalid_player", 0 end
  local st = NPCs.state.timber[playerId]
+ local curStacks = st and st.stacks or 0
+ local curSpent = st and st.spent or 0
+ if curStacks >= NPCs.TIMBER_CFG.maxStacks then return false, "max_stacks", 0 end
+ local cost = NPCs.timberStackCost(curStacks + 1)
+ if curSpent + cost > NPCs.TIMBER_CFG.maxTotalSpend then
+  cost = math.max(0, NPCs.TIMBER_CFG.maxTotalSpend - curSpent)
+ end
+ local avail = tonumber(goldAvailable) or 0
+ if avail ~= avail or avail < cost then return false, "not_enough_gold", cost end
  if not st then
   st = { stacks = 0, spent = 0, fightsLeft = NPCs.TIMBER_CFG.durationFights }
   NPCs.state.timber[playerId] = st
  end
- if st.stacks >= NPCs.TIMBER_CFG.maxStacks then return false, "max_stacks", 0 end
- local cost = NPCs.timberStackCost(st.stacks + 1)
- if st.spent + cost > NPCs.TIMBER_CFG.maxTotalSpend then
-  cost = math.max(0, NPCs.TIMBER_CFG.maxTotalSpend - st.spent)
- end
- if (goldAvailable or 0) < cost then return false, "not_enough_gold", cost end
  st.stacks = st.stacks + 1
  st.spent = st.spent + cost
  st.fightsLeft = NPCs.TIMBER_CFG.durationFights
@@ -659,6 +703,7 @@ NPCs.OGRE_MULT_WEIGHTS = {
 }
 
 function NPCs.ogreTesterSpellHit(playerId, rng, forcedMult)
+ if playerId == nil then return nil, false, NPCs.OGRE_SWAP_WARNING end
  rng = rng or RNG.stream("npc")
  local st = NPCs.state.ogreTester[playerId] or { hits = 0, wonX5 = false, swapped = false }
  NPCs.state.ogreTester[playerId] = st
@@ -672,15 +717,24 @@ function NPCs.ogreTesterSpellHit(playerId, rng, forcedMult)
 end
 
 function NPCs.ogreConfirmStrIntSwap(playerId, hero)
+ if playerId == nil then return false, "invalid_player" end
  local st = NPCs.state.ogreTester[playerId]
  if not st or not st.wonX5 or st.swapped then return false, "not_eligible" end
- st.swapped = true
- if hero and hero.GetBaseStrength and hero.SetBaseStrength then
+ local validHero = hero ~= nil and (not hero.IsNull or not hero:IsNull())
+ if validHero and hero.GetPlayerOwnerID then
+  local okOwner, ownerId = pcall(hero.GetPlayerOwnerID, hero)
+  if not okOwner or ownerId ~= playerId then
+   return false, "wrong_hero_owner"
+  end
+ end
+ if validHero and hero.GetBaseStrength and hero.SetBaseStrength and hero.GetBaseIntellect and hero.SetBaseIntellect then
   local str = hero:GetBaseStrength()
   local intl = hero:GetBaseIntellect()
   hero:SetBaseStrength(intl)
   hero:SetBaseIntellect(str)
+  if hero.CalculateStatBonus then pcall(hero.CalculateStatBonus, hero, true) end
  end
+ st.swapped = true
  Trace.log("npc", 1, "OGRE_STR_INT_SWAP", "player=" .. tostring(playerId))
  return true, nil
 end
@@ -698,7 +752,7 @@ function NPCs.phoenixStart(now)
   burnDps = 0, -- R6 §5.9 explicitly NO burn DoT!
   saved = false,
   startedAt = now or 0,
-  selfNovaOwners = NPCs.state.phoenix.selfNovaOwners or {},
+  selfNovaOwners = (NPCs.state.phoenix and NPCs.state.phoenix.selfNovaOwners) or {},
  }
  Trace.log("npc", 1, "PHOENIX_START", "hits=20")
  return NPCs.state.phoenix
@@ -726,10 +780,16 @@ function NPCs.phoenixCompleteDefend()
 end
 
 function NPCs.phoenixBuySelfSupernova(playerId, goldAvailable, cost)
- cost = cost or 1600 -- [П]
- if not NPCs.state.phoenix.saved then return false, "phoenix_not_saved", cost end
- if (goldAvailable or 0) < cost then return false, "not_enough_gold", cost end
- NPCs.state.phoenix.selfNovaOwners[playerId] = true
+ if playerId == nil then return false, "invalid_player", 0 end
+ local rawCost = tonumber(cost)
+ if rawCost == nil or rawCost ~= rawCost or rawCost < 0 then rawCost = 1600 end
+ cost = math.max(0, math.floor(rawCost)) -- [П]
+ local p = NPCs.state.phoenix
+ if not p or not p.saved then return false, "phoenix_not_saved", cost end
+ local avail = tonumber(goldAvailable) or 0
+ if avail ~= avail or avail < cost then return false, "not_enough_gold", cost end
+ p.selfNovaOwners = p.selfNovaOwners or {}
+ p.selfNovaOwners[playerId] = true
  Trace.log("npc", 1, "PHOENIX_BUY_NOVA", "player=" .. tostring(playerId), "cost=" .. cost)
  return true, nil, cost
 end

@@ -352,6 +352,447 @@ local function runInner()
   assertPureData(cgSnap, "winter_hud.commonGifts")
   assert(#cgSnap.active == 3 and #cgSnap.items == 3 and #cgSnap.runeStash == 1 and cgSnap.runeStash[1].kind == "arcane")
 
+  -- ----------------------------------------------------------------------
+  -- (f) NPCs.useMasterService ownership check & server hardening
+  -- ----------------------------------------------------------------------
+  local NPCs = require("winter.npcs")
+  local Economy = require("winter.economy")
+  local UISync = require("winter.ui_sync")
+  local RNG = require("winter.rng")
+  Snowflakes.reset()
+  Economy.reset()
+  NPCs.reset()
+  CommonGifts.reset()
+  UISync.reset()
+
+  local function makeOwnedHero(opts)
+   opts = opts or {}
+   local h = makeHero(opts)
+   h._ownerId = opts.ownerId
+   h._gold = opts.gold or 0
+   h._spentLog = {}
+   h._modGoldLog = {}
+   h._items = opts.items or {}
+   h._scepter = opts.scepter == true
+   h._str = opts.str or 30
+   h._intel = opts.intel or 15
+   h._statRecalc = 0
+   function h:GetPlayerOwnerID() return self._ownerId end
+   function h:GetGold() return self._gold end
+   function h:SpendGold(amt)
+    local loss = math.min(self._gold, math.max(0, math.floor(tonumber(amt) or 0)))
+    self._gold = self._gold - loss
+    self._spentLog[#self._spentLog + 1] = loss
+    return true
+   end
+   function h:ModifyGold(delta)
+    self._gold = math.max(0, self._gold + (tonumber(delta) or 0))
+    self._modGoldLog[#self._modGoldLog + 1] = delta
+    return self._gold
+   end
+   function h:GetItemInSlot(slot) return self._items[slot] end
+   function h:HasScepter() return self._scepter end
+   function h:GetLevel() return opts.level or 10 end
+   function h:GetMana() return opts.mp or 400 end
+   function h:GetMaxMana() return opts.maxMp or 400 end
+   function h:IsAlive() return opts.alive ~= false end
+   function h:GetBaseStrength() return self._str end
+   function h:SetBaseStrength(v) self._str = v end
+   function h:GetBaseIntellect() return self._intel end
+   function h:SetBaseIntellect(v) self._intel = v end
+   function h:CalculateStatBonus() self._statRecalc = self._statRecalc + 1 end
+   return h
+  end
+
+  local mItem = Snowflakes.registerItem(0, "item_sange", Snowflakes.createInstance("sf_sven_1", "common"), { maxSockets = 3 })
+  mItem.sockets[2] = Snowflakes.createInstance("sf_chen_8", "rare")
+  local foreignHero = makeOwnedHero({ ownerId = 1, gold = 5000, str = 40, intel = 12 })
+  for _, svc in ipairs({ "delete", "extract", "replace", "destroy", "copy", "fill" }) do
+   local okM, errM, costM = NPCs.useMasterService(0, svc, { itemUid = mItem.uid, socketIdx = 1, hero = foreignHero, heroCtx = { hero = "sven" } })
+   assert(okM == false and errM == "wrong_hero_owner" and costM == 0,
+    "Master service '" .. svc .. "' must reject wrong-owner hero with wrong_hero_owner")
+  end
+  assert(foreignHero:GetGold() == 5000 and #foreignHero._spentLog == 0 and #foreignHero._modGoldLog == 0,
+   "Wrong-owner Master rejection must never deduct or modify hero gold")
+  assert(Snowflakes.playerItems[0][mItem.uid] == mItem and #mItem.sockets == 2 and #Snowflakes.getStash(0) == 0,
+   "Wrong-owner Master rejection must never mutate items, sockets, or stash")
+  assert(NPCs.state.masterUsed[0] == nil, "Wrong-owner Master rejection must not pollute masterUsed")
+
+  local ownerHero = makeOwnedHero({ ownerId = 0, gold = 1000 })
+  local okOwn, _, costOwn = NPCs.useMasterService(0, "delete", { itemUid = mItem.uid, socketIdx = 1, hero = ownerHero })
+  assert(okOwn == true and costOwn == 400 and ownerHero:GetGold() == 600 and #mItem.sockets == 1 and NPCs.state.masterUsed[0].delete == true,
+   "Matching-owner Master delete must succeed and deduct exact 400g")
+
+  local okNilPid, errNilPid, costNilPid = NPCs.useMasterService(nil, "delete", { itemUid = mItem.uid, socketIdx = 1 })
+  assert(okNilPid == false and errNilPid == "invalid_player" and costNilPid == 0, "Master must reject nil playerId")
+
+  -- NPC hardening checks: NaN/negative gold, negative Phoenix cost, Ogre wrong owner
+  local okTNaN, errTNaN = NPCs.timberBuyStack(0, 0 / 0)
+  assert(okTNaN == false and errTNaN == "not_enough_gold" and NPCs.state.timber[0] == nil, "timberBuyStack must reject NaN gold")
+  local okTNeg, errTNeg = NPCs.timberBuyStack(0, -50)
+  assert(okTNeg == false and errTNeg == "not_enough_gold" and NPCs.state.timber[0] == nil, "timberBuyStack must reject negative gold")
+  NPCs.phoenixStart(simTime)
+  assert(NPCs.phoenixCompleteDefend() == true)
+  local okPNaN, errPNaN = NPCs.phoenixBuySelfSupernova(0, 0 / 0, 1600)
+  assert(okPNaN == false and errPNaN == "not_enough_gold", "phoenixBuySelfSupernova must reject NaN gold")
+  local okPNegCost, errPNegCost, pNegCost = NPCs.phoenixBuySelfSupernova(0, 100, -500)
+  assert(okPNegCost == false and errPNegCost == "not_enough_gold" and pNegCost == 1600,
+   "phoenixBuySelfSupernova must fall back negative cost to 1600g")
+  NPCs.ogreTesterSpellHit(0, nil, 5)
+  local okOgreWrong, errOgreWrong = NPCs.ogreConfirmStrIntSwap(0, foreignHero)
+  assert(okOgreWrong == false and errOgreWrong == "wrong_hero_owner" and foreignHero:GetBaseStrength() == 40 and foreignHero:GetBaseIntellect() == 12,
+   "ogreConfirmStrIntSwap must reject wrong-owner hero without swapping stats")
+  assert(not NPCs.state.ogreTester[0].swapped, "Rejected ogreConfirmStrIntSwap must not set swapped=true")
+
+  -- ----------------------------------------------------------------------
+  -- (g) UISync & Economy stashed Scepter/Shard parity (slots 0..14)
+  -- ----------------------------------------------------------------------
+  local function makeItemHandle(name)
+   return {
+    IsNull = function() return false end,
+    GetAbilityName = function() return name end,
+   }
+  end
+  local stashHero = makeOwnedHero({
+   ownerId = 0,
+   name = "npc_dota_hero_sven",
+   scepter = false,
+   gold = 5000,
+   items = {
+    [10] = makeItemHandle("item_ultimate_scepter"),
+    [11] = makeItemHandle("item_aghanims_shard"),
+   },
+  })
+  local emptyHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_sven", scepter = false, items = {} })
+  local outOfRangeHero = makeOwnedHero({
+   ownerId = 0,
+   name = "npc_dota_hero_sven",
+   scepter = false,
+   items = {
+    [15] = makeItemHandle("item_ultimate_scepter"),
+   },
+  })
+  assert(UISync.heroHasScepter(stashHero) == true, "UISync.heroHasScepter must detect stashed item_ultimate_scepter (slot 10)")
+  assert(UISync.heroHasShard(stashHero) == true, "UISync.heroHasShard must detect stashed item_aghanims_shard (slot 11)")
+  assert(UISync.heroHasScepter(emptyHero) == false and UISync.heroHasShard(emptyHero) == false,
+   "UISync helpers must return false when hero has no Scepter/Shard modifier or item")
+  assert(UISync.heroHasScepter(outOfRangeHero) == false,
+   "UISync.heroHasScepter must match economy.lua 0..14 slot bound (ignore slot 15)")
+
+  local capturedNet = {}
+  rawset(_G, "CustomNetTables", {
+   SetTableValue = function(_, tbl, key, val)
+    capturedNet[tbl] = capturedNet[tbl] or {}
+    capturedNet[tbl][key] = val
+   end,
+  })
+  local runState = { phase = "rest", act = 1, round = 1, hearts = {} }
+  local runStub = { hearts = function() return 3 end, config = { maxHearts = 5 } }
+  local UIContract = require("winter.ui_contract")
+  UISync.init({ runState = runState, Run = runStub, Economy = Economy, Snowflakes = Snowflakes, CommonGifts = CommonGifts, NPCs = NPCs, team = { [0] = stashHero } })
+  UISync.syncPlayerHud(0)
+  local hudFallback = capturedNet[UIContract.NET_TABLES.HUD] and capturedNet[UIContract.NET_TABLES.HUD][UIContract.playerKey(0)]
+  assert(hudFallback and hudFallback.hero.scepter == 1 and hudFallback.hero.shard == 1,
+   "UISync.syncPlayerHud fallback path must report scepter=1 and shard=1 for stashed items")
+
+  -- Even when Gifts.hudData returns scepter=0/shard=0, UISync.syncPlayerHud must enforce 0..14 parity
+  UISync.reset()
+  capturedNet = {}
+  UISync.init({
+   runState = runState,
+   Run = runStub,
+   Economy = Economy,
+   Snowflakes = Snowflakes,
+   CommonGifts = CommonGifts,
+   NPCs = NPCs,
+   Gifts = {
+    hudData = function()
+     return {
+      hero = { kind = "sven", unitName = "npc_dota_hero_sven", level = 10, hp = 1000, maxHp = 1000, mana = 400, maxMana = 400, scepter = 0, shard = 0 },
+      personalGifts = { limit = 4, maxAllowed = 2, flags = "0000", canToggle = 0, slots = {} },
+      abilityState = { statusText = "", metrics = {} },
+      voidLoan = nil,
+     }
+    end,
+   },
+   team = { [0] = stashHero },
+  })
+  UISync.syncPlayerHud(0)
+  local hudWithGifts = capturedNet[UIContract.NET_TABLES.HUD] and capturedNet[UIContract.NET_TABLES.HUD][UIContract.playerKey(0)]
+  assert(hudWithGifts and hudWithGifts.hero.scepter == 1 and hudWithGifts.hero.shard == 1,
+   "UISync.syncPlayerHud must upgrade stale Gifts.hudData scepter/shard flags when items sit in slots 0..14")
+
+  local parityShop = Economy.generateShop(0, 1, { hero = "sven", ownsScepter = false, ownsShard = false, heroEntity = stashHero }, {}, RNG.newStream(1234, "parity"), stashHero, NPCs.state)
+  assert(parityShop.lastHeroCtx.ownsScepter == true and parityShop.lastHeroCtx.ownsShard == true,
+   "Economy.generateShop lastHeroCtx must agree with UISync for stashed Scepter/Shard")
+
+  -- ----------------------------------------------------------------------
+  -- (h) C3 personal snowflake behavioral math, Client-VM guards & R7_EXCLUDED
+  -- ----------------------------------------------------------------------
+  local rarityOrder = { "common", "rare", "epic", "legendary" }
+  local expectedLevels = {
+   { id = "sf_pudge_16", statKey = "pudge_16", vals = { 0.25, 0.5, 0.75, 1 } },
+   { id = "sf_chen_10", statKey = "chen_10", vals = { 1, 2, 3, 4 } },
+   { id = "sf_earth_spirit_3", statKey = "earth_spirit_3", vals = { 3, 4, 5, 6 } },
+   { id = "sf_techies_4", statKey = "techies_4", vals = { 25, 50, 75, 100 } },
+   { id = "sf_bounty_hunter_6", statKey = "bounty_hunter_6", vals = { 5, 10, 15, 20 } },
+   { id = "sf_lich_8", statKey = "lich_8", vals = { 2, 3, 4, 5 } },
+  }
+  for _, spec in ipairs(expectedLevels) do
+   for tierIdx, rarId in ipairs(rarityOrder) do
+    Snowflakes.reset()
+    Snowflakes.registerItem(0, "item_broadsword", Snowflakes.createInstance(spec.id, rarId))
+    local got = Snowflakes.getStat(0, spec.statKey)
+    assert(math.abs(got - spec.vals[tierIdx]) < 1e-6,
+     spec.id .. " (" .. rarId .. ") expected getStat(" .. spec.statKey .. ")=" .. tostring(spec.vals[tierIdx]) .. ", got " .. tostring(got))
+   end
+  end
+
+  -- Real consumer math & Client-VM guard verification (second_pudge, chen, earth_spirit, combat)
+  local savedVec = rawget(_G, "Vector")
+  local savedFindSpace = rawget(_G, "FindClearSpaceForUnit")
+  local savedPM = rawget(_G, "ParticleManager")
+  local savedCfgMod = rawget(_G, "DOTA_DAMAGE_CATEGORY_ATTACK")
+  rawset(_G, "Vector", function(x, y, z)
+   return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, {
+    __add = function(a, b) return Vector(a.x + b.x, a.y + b.y, a.z + b.z) end,
+    __sub = function(a, b) return Vector(a.x - b.x, a.y - b.y, a.z - b.z) end,
+   })
+  end)
+  rawset(_G, "FindClearSpaceForUnit", function() end)
+  rawset(_G, "ParticleManager", {})
+  rawset(_G, "DOTA_DAMAGE_CATEGORY_ATTACK", 1)
+
+  -- 1) second_pudge.lua: pudge_16 fractional carry accumulator & Client-VM guard
+  Snowflakes.reset()
+  Snowflakes.registerItem(0, "item_ogre_axe", Snowflakes.createInstance("sf_pudge_16", "common")) -- +0.25
+  local pudgeHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_pudge" })
+  pudgeHero.GetAbsOrigin = function() return Vector(0, 0, 0) end
+  local pudgeMod = require("winter.second_pudge")
+  local function digestOne(mObj)
+   local alive = true
+   local creep = {
+    wcInside = true,
+    IsNull = function() return false end,
+    IsAlive = function() return alive end,
+    RemoveModifierByName = function() end,
+    RemoveNoDraw = function() end,
+    Kill = function() alive = false end,
+   }
+   mObj.belly = { { u = creep, at = simTime - 1, a = nil } }
+   pudgeMod.empty(mObj)
+  end
+  local pudgeState = { h = pudgeHero, belly = {}, digestStrFrac = 0, _stacks = 0 }
+  function pudgeState:GetStackCount() return self._stacks end
+  function pudgeState:SetStackCount(v) self._stacks = v end
+  for _ = 1, 3 do digestOne(pudgeState) end
+  assert(pudgeState._stacks == 9 and math.abs(pudgeState.digestStrFrac - 0.75) < 1e-6,
+   "pudge_16 3x common (+0.25) must grant 9 STR with 0.75 carry")
+  digestOne(pudgeState)
+  assert(pudgeState._stacks == 13 and math.abs(pudgeState.digestStrFrac - 0) < 1e-6,
+   "pudge_16 4x common (+0.25) must roll carry into +13 total STR and 0 leftover")
+
+  Snowflakes.reset()
+  Snowflakes.registerItem(0, "item_ogre_axe", Snowflakes.createInstance("sf_pudge_16", "epic")) -- +0.75
+  local pudgeEpicState = { h = pudgeHero, belly = {}, digestStrFrac = 0, _stacks = 0 }
+  function pudgeEpicState:GetStackCount() return self._stacks end
+  function pudgeEpicState:SetStackCount(v) self._stacks = v end
+  digestOne(pudgeEpicState)
+  digestOne(pudgeEpicState)
+  assert(pudgeEpicState._stacks == 7 and math.abs(pudgeEpicState.digestStrFrac - 0.5) < 1e-6,
+   "pudge_16 2x epic (+0.75) must grant 7 STR with 0.5 carry")
+
+  -- Client-VM guard on real second_pudge.lua sfStat (must return 0 without calling require)
+  Snowflakes.reset()
+  Snowflakes.registerItem(0, "item_broadsword", Snowflakes.createInstance("sf_pudge_2", "legendary")) -- +225 range
+  local fakeHookAb = {
+   GetCastRange = function() return 1300 end,
+   GetCooldown = function() return 14 end,
+  }
+  pudgeHero.FindAbilityByName = function(_, name)
+   if name == "pudge_meat_hook" then return fakeHookAb end
+   return nil
+  end
+  local hookCls = rawget(_G, "wc_reverse_hook")
+  hookCls.GetCaster = function() return pudgeHero end
+  assert(hookCls:GetCastRange(Vector(0, 0, 0), nil) == 1525, "Server VM wc_reverse_hook must add pudge_2 (+225)")
+  isServerFlag = false
+  local savedReq = rawget(_G, "require")
+  local clientReqErr = nil
+  rawset(_G, "require", function(modName)
+   clientReqErr = "Client VM called require(" .. tostring(modName) .. ")"
+   error(clientReqErr)
+  end)
+  local clientHookRange = hookCls:GetCastRange(Vector(0, 0, 0), nil)
+  rawset(_G, "require", savedReq)
+  isServerFlag = true
+  assert(clientReqErr == nil and clientHookRange == 1300,
+   "Client VM guard in second_pudge.lua must return 0 bonus without calling require()")
+
+  -- 2) chen.lua: chen_10 link heal & Client-VM guard
+  Snowflakes.reset()
+  Snowflakes.registerItem(0, "item_broadsword", Snowflakes.createInstance("sf_chen_10", "legendary")) -- +4 pp
+  local chenHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_chen" })
+  chenHero.FindAbilityByName = function() return nil end
+  local chenAlly = makeHero({ hp = 100, maxHp = 2000 })
+  chenAlly.IsAlive = function() return true end
+  local chenR = {
+   X = {
+    live = function(u) return u ~= nil and (not u.IsNull or not u:IsNull()) and (not u.IsAlive or u:IsAlive()) end,
+    valid = function(u) return u ~= nil and (not u.IsNull or not u:IsNull()) end,
+    fx = {},
+    all = function() return {} end,
+   },
+   config = { chen = { link = 0.5, convert = 0.5, barrier = 0.5 } },
+   modules = {},
+   mod = function() return {} end,
+   skill = function() return {} end,
+   val = function(_, _, d) return d end,
+  }
+  require("winter.chen")(chenR)
+  local chenState = { h = chenHero, bless = chenAlly, on = { 0, 0, 1, 0 } }
+  chenR.modules.chen.hurt(chenState, { unit = { winterFoe = true }, attacker = chenHero, damage = 1000 }, chenHero, chenState.on)
+  assert(math.abs(chenAlly._healLog[#chenAlly._healLog] - 540) < 1e-6,
+   "chen_10 legendary (+4 pp) must raise 0.50 link heal to 0.54 (540 on 1000 dmg)")
+  isServerFlag = false
+  clientReqErr = nil
+  rawset(_G, "require", function(modName) clientReqErr = "Client VM called require(" .. tostring(modName) .. ")"; error(clientReqErr) end)
+  chenR.modules.chen.hurt(chenState, { unit = { winterFoe = true }, attacker = chenHero, damage = 1000 }, chenHero, chenState.on)
+  rawset(_G, "require", savedReq)
+  isServerFlag = true
+  assert(clientReqErr == nil and math.abs(chenAlly._healLog[#chenAlly._healLog] - 500) < 1e-6,
+   "Client VM guard in chen.lua must ignore chen_10 without calling require()")
+
+  -- 3) earth_spirit.lua: earth_spirit_3 rockslow & Client-VM guard
+  Snowflakes.reset()
+  Snowflakes.registerItem(0, "item_broadsword", Snowflakes.createInstance("sf_earth_spirit_3", "legendary")) -- +6 pp
+  local esHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_earth_spirit" })
+  local esMods = {}
+  local esR = {
+   X = { live = function() return true end, valid = function() return true end, fx = {} },
+   config = { earth = { slow = 1.0, enemy = 4, ally = 4 } },
+   modules = {},
+   mod = function(name) local t = {}; esMods[name] = t; return t end,
+   skill = function() return {} end,
+   val = function(_, _, d) return d end,
+  }
+  require("winter.earth_spirit")(esR)
+  local rockSlow = esMods["rockslow"]
+  rockSlow.GetAbility = function() return { GetSpecialValueFor = function() return 50 end } end
+  rockSlow.GetCaster = function() return esHero end
+  assert(rockSlow:GetModifierMoveSpeedBonus_Percentage() == -56,
+   "earth_spirit_3 legendary (+6 pp) must increase 50% slow to -56%")
+  isServerFlag = false
+  clientReqErr = nil
+  rawset(_G, "require", function(modName) clientReqErr = "Client VM called require(" .. tostring(modName) .. ")"; error(clientReqErr) end)
+  local clientSlow = rockSlow:GetModifierMoveSpeedBonus_Percentage()
+  rawset(_G, "require", savedReq)
+  isServerFlag = true
+  assert(clientReqErr == nil and clientSlow == -50,
+   "Client VM guard in earth_spirit.lua must ignore earth_spirit_3 without calling require()")
+
+  -- 4) combat.lua: lich_8 cocoon heal math & Client-VM guard
+  Snowflakes.reset()
+  Snowflakes.registerItem(0, "item_broadsword", Snowflakes.createInstance("sf_lich_8", "legendary")) -- +5 pp total
+  local lichHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_lich" })
+  local lichTarget = makeHero({ hp = 100, maxHp = 1000 })
+  lichTarget.IsAlive = function() return true end
+  require("winter.combat")
+  local frozenCls = rawget(_G, "modifier_wc_frozen")
+  local frozenInst = {
+   last = 50.0,
+   stop = 55.0,
+   GetParent = function() return lichTarget end,
+   GetCaster = function() return lichHero end,
+   GetAbility = function() return nil end,
+  }
+  simTime = 51.0
+  frozenCls.OnIntervalThink(frozenInst)
+  assert(math.abs(lichTarget._healLog[#lichTarget._healLog] - 60) < 1e-6,
+   "lich_8 legendary (+5 pp) must raise 5s*5%=25% cocoon heal to 30% (60 HP/s on 1000 maxHP)")
+  isServerFlag = false
+  clientReqErr = nil
+  rawset(_G, "require", function(modName)
+   if modName == "winter.snowflakes" then
+    clientReqErr = "Client VM called require(winter.snowflakes)"
+    error(clientReqErr)
+   end
+   return savedReq(modName)
+  end)
+  simTime = 52.0
+  frozenCls.OnIntervalThink(frozenInst)
+  rawset(_G, "require", savedReq)
+  isServerFlag = true
+  assert(clientReqErr == nil and math.abs(lichTarget._healLog[#lichTarget._healLog] - 50) < 1e-6,
+   "Client VM guard in combat.lua must ignore lich_8 without calling require('winter.snowflakes')")
+
+  rawset(_G, "Vector", savedVec)
+  rawset(_G, "FindClearSpaceForUnit", savedFindSpace)
+  rawset(_G, "ParticleManager", savedPM)
+  rawset(_G, "DOTA_DAMAGE_CATEGORY_ATTACK", savedCfgMod)
+
+  -- R7_EXCLUDED exhaustive non-roll / non-generation guarantees
+  local requiredExcluded = {
+   "sf_pudge_17",
+   "sf_brewmaster_4",
+   "sf_brewmaster_12",
+   "sf_faceless_void_5",
+   "sf_faceless_void_7",
+   "sf_wisp_10",
+   "sf_techies_14",
+  }
+  local excludedHeroes = {}
+  local excludedSet = {}
+  for _, exId in ipairs(requiredExcluded) do
+   assert(Snowflakes.isExcludedInR7(exId) == true, exId .. " must be marked excluded in Snowflakes.R7_EXCLUDED")
+   excludedSet[exId] = true
+  end
+  for exId in pairs(Snowflakes.R7_EXCLUDED) do
+   excludedSet[exId] = true
+   local def = Snowflakes.getById(exId)
+   assert(def ~= nil, "R7_EXCLUDED id missing from catalog: " .. tostring(exId))
+   excludedHeroes[def.hero] = true
+   local okEx, whyEx = Snowflakes.isCompatible(exId, { hero = def.hero, personalGifts = { [1] = true, [2] = true, [3] = true, [4] = true } })
+   assert(not okEx and whyEx == "excluded_in_r7", exId .. " must fail isCompatible with excluded_in_r7")
+   assert(Snowflakes.createInstance(exId, "legendary") == nil, exId .. " createInstance must return nil")
+   local stEx, stExErr = Snowflakes.addToStash(0, { kind = "snowflake", flakeId = exId, rarity = "rare" })
+   assert(stEx == nil and stExErr == "excluded_in_r7", exId .. " addToStash must reject excluded snowflake")
+  end
+  local rollRng = RNG.newStream(987654, "excl")
+  for heroName in pairs(excludedHeroes) do
+   for mask = 0, 15 do
+    local pGifts = {
+     [1] = (mask % 2) == 1,
+     [2] = (math.floor(mask / 2) % 2) == 1,
+     [3] = (math.floor(mask / 4) % 2) == 1,
+     [4] = (math.floor(mask / 8) % 2) == 1,
+    }
+    local pool = Snowflakes.getEligiblePool({ hero = heroName, personalGifts = pGifts })
+    for _, def in ipairs(pool) do
+     assert(not excludedSet[def.id], "Excluded snowflake leaked into eligible pool: " .. tostring(def.id))
+    end
+   end
+   local fullCtx = { hero = heroName, personalGifts = { [1] = true, [2] = true, [3] = true, [4] = true } }
+   for _ = 1, 500 do
+    local sock = Snowflakes.rollComponentSocket(fullCtx, rollRng)
+    if sock and sock.flakeId then
+     assert(not excludedSet[sock.flakeId], "rollComponentSocket rolled excluded snowflake: " .. tostring(sock.flakeId))
+    end
+   end
+   for _ = 1, 300 do
+    local offer = Economy.rollSpecialSlot(fullCtx, rollRng, 0)
+    if offer and offer.flakeId then
+     assert(not excludedSet[offer.flakeId], "Economy.rollSpecialSlot generated excluded snowflake: " .. tostring(offer.flakeId))
+    end
+   end
+  end
+
+  Snowflakes.reset()
+  Economy.reset()
+  NPCs.reset()
+  CommonGifts.reset()
+  UISync.reset()
+
   print("[WC] Snowflakes R7 alignment, stash, modifier & panic-attack kill-heal tests passed")
  end)
 

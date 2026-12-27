@@ -85,8 +85,8 @@ local function buildHeroCtx(id,h)
    end
   end
  end
- local ownsShard=(h and h.HasModifier and h:HasModifier("modifier_item_aghanims_shard"))==true
- local ownsScepter=(h and ((h.HasScepter and h:HasScepter()) or (h.HasModifier and (h:HasModifier("modifier_item_ultimate_scepter_consumed") or h:HasModifier("modifier_item_ultimate_scepter")))))==true
+ local ownsShard=UISync.heroHasShard(h)
+ local ownsScepter=UISync.heroHasScepter(h)
  return {
   hero=(h and h.GetUnitName and h:GetUnitName():gsub("^npc_dota_hero_","")) or "",
   ownsShard=ownsShard,
