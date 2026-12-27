@@ -12,6 +12,17 @@ local detonatedByUnit={}
 local detonatedByEntindex={}
 local recentDetonations={}
 
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
+
 local function clonePos(p)
  if not p then return Vector(0,0,0) end
  return Vector(p.x or 0,p.y or 0,p.z or 0)
@@ -61,7 +72,9 @@ end
 local function mineRadius(h,a)
  local r=a and a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("radius")) or 0
  if not r or r<=0 then r=500 end
- return math.max(400,r)
+ -- G4 Pinball knockback radius hook (native mine explosion radius still awaits L3 OVERRIDE_ABILITY_SPECIAL;
+ -- remove +sfStat if native override later feeds GetSpecialValueFor("radius") to avoid double-counting).
+ return math.max(400,r+sfStat(h,"techies_12"))
 end
 
 local function pruneDetonations(nowT)

@@ -1503,6 +1503,98 @@ local function runWave2CTests(ctx)
    -- Start at 950/1000, +20*10=200 => 150 excess * 0.5 convert = 75 barrier
    assert(chenLiveAlly._mods["modifier_wc_excess"] and chenLiveAlly._mods["modifier_wc_excess"]:GetStackCount() == 75,
     "chen_12 excess HoT must feed Gift 4 barrier (expected 75)")
+
+   -- 7) winter.waves techies_12 (+100 legendary) Gift 4 Mine Pinball knockback radius hook
+   Snowflakes.reset()
+   local savedVecGlobal = rawget(_G, "Vector")
+   local savedGetGround = rawget(_G, "GetGroundPosition")
+   local savedBossImm = package.loaded["winter.boss_immunity"]
+   local savedPackCommon = package.loaded["winter.pack_common"]
+   local savedComplexCfg = package.loaded["winter.complex_cfg"]
+   local savedWaves = package.loaded["winter.waves"]
+   local mkWaveVec
+   mkWaveVec = function(x, y, z)
+    return {
+     x = x or 0, y = y or 0, z = z or 0,
+     Length2D = function(s) return math.sqrt(s.x * s.x + s.y * s.y) end,
+    }
+   end
+   local okW, errW = pcall(function()
+    rawset(_G, "Vector", mkWaveVec)
+    rawset(_G, "GetGroundPosition", function(p) return mkWaveVec(p.x, p.y, 0) end)
+    local Xw = require("winter.pack_common")
+    local origAll, origArc, origSafe, origLog, origNow, origLive, origValid, origEpoch =
+     Xw.all, Xw.arc, Xw.safe, Xw.log, Xw.now, Xw.live, Xw.valid, Xw.epoch
+    local okWInner, errWInner = pcall(function()
+     local scanRadii = {}
+     local arcDests = {}
+     local farEnemy = {
+      winterFoe = true,
+      IsNull = function() return false end,
+      IsAlive = function() return true end,
+      IsRealHero = function() return false end,
+      IsIllusion = function() return false end,
+      GetTeamNumber = function() return 3 end,
+      GetAbsOrigin = function() return mkWaveVec(550, 0, 0) end,
+      IsCurrentlyHorizontalMotionControlled = function() return false end,
+      IsCurrentlyVerticalMotionControlled = function() return false end,
+      HasModifier = function() return false end,
+      FindModifierByName = function() return nil end,
+     }
+     Xw.epoch = (origEpoch or 0) + 1
+     Xw.now = function() return 100.0 end
+     Xw.valid = function(u) return u ~= nil and (not u.IsNull or not u:IsNull()) end
+     Xw.live = function(u) return u ~= nil and (not u.IsNull or not u:IsNull()) and (not u.IsAlive or u:IsAlive()) end
+     Xw.log = function() end
+     Xw.safe = function(_, _, dest) return dest end
+     Xw.all = function(_, bp, radius)
+      scanRadii[#scanRadii + 1] = radius
+      local d = math.sqrt((farEnemy:GetAbsOrigin().x - bp.x)^2 + (farEnemy:GetAbsOrigin().y - bp.y)^2)
+      return d <= radius and { farEnemy } or {}
+     end
+     Xw.arc = function(_, _, v, dest, _, _, _, onDone)
+      arcDests[#arcDests + 1] = { u = v, x = dest.x, y = dest.y }
+      if onDone then onDone() end
+      return true
+     end
+     local techHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_techies" })
+     techHero.GetTeamNumber = function() return 2 end
+     techHero._mods["modifier_winter_gifts"] = {
+      has = function(_, k, idx) return k == "techies" and idx == 4 end,
+     }
+     local landMinesAb = {
+      GetAbilityName = function() return "techies_land_mines" end,
+      GetSpecialValueFor = function(_, k) return k == "radius" and 500 or 0 end,
+     }
+     techHero.FindAbilityByName = function(_, k) return k == "techies_land_mines" and landMinesAb or nil end
+     local Waves = require("winter.waves")
+     -- Base (no sf_techies_12): radius 500 misses enemy at 550
+     Waves.emit(techHero, mkWaveVec(0, 0, 0), 4, 0, {})
+     assert(scanRadii[#scanRadii] == 500 and #arcDests == 0,
+      "waves.lua without techies_12 must scan radius 500 and miss enemy at 550")
+     -- With sf_techies_12 legendary (+100): radius 600 hits enemy at 550
+     Snowflakes.registerItem(0, "item_ogre_axe", Snowflakes.createInstance("sf_techies_12", "legendary"))
+     Waves.emit(techHero, mkWaveVec(0, 0, 0), 4, 0, {})
+     assert(scanRadii[#scanRadii] == 600 and #arcDests == 1,
+      "waves.lua with techies_12 (+100) must scan radius 600 and launch enemy at 550")
+     -- Client VM guard: sfStat must return 0 on Client VM
+     setIsServer(false)
+     Waves.emit(techHero, mkWaveVec(0, 0, 0), 4, 0, {})
+     setIsServer(true)
+     assert(scanRadii[#scanRadii] == 500 and #arcDests == 1,
+      "waves.lua techies_12 hook must return 0 on Client VM")
+    end)
+    Xw.all, Xw.arc, Xw.safe, Xw.log, Xw.now, Xw.live, Xw.valid, Xw.epoch =
+     origAll, origArc, origSafe, origLog, origNow, origLive, origValid, origEpoch
+    if not okWInner then error(errWInner, 0) end
+   end)
+   rawset(_G, "Vector", savedVecGlobal)
+   rawset(_G, "GetGroundPosition", savedGetGround)
+   package.loaded["winter.boss_immunity"] = savedBossImm
+   package.loaded["winter.pack_common"] = savedPackCommon
+   package.loaded["winter.complex_cfg"] = savedComplexCfg
+   package.loaded["winter.waves"] = savedWaves
+   if not okW then error(errW, 0) end
 end
 
   runWave2CTests({
