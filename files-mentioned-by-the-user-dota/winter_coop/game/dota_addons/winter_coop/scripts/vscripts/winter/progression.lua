@@ -51,8 +51,13 @@ function Progression.validateRegistryPool(Registry)
  return true, nil
 end
 
+local function isFiniteNumber(v)
+ return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
 Progression.state = {
  active = false,
+ failed = false,
  act = 1,
  stageIndex = 1,
  fightIndex = 0, -- 1..11 pre-final fights for Economy.CFG.fightBudgets
@@ -65,6 +70,8 @@ function Progression.buildCampaign(rng)
  rng = rng or RNG.stream("director")
  local normals = rng:shuffle(Progression.NORMAL_POOL)
  local bosses = rng:shuffle(Progression.REGULAR_BOSS_POOL)
+ assert(type(normals) == "table" and #normals >= 9, "progression requires at least 9 normal encounters")
+ assert(type(bosses) == "table" and #bosses >= 2, "progression requires at least 2 regular bosses")
  local stages = {
   -- Act I: 3 normal + Boss 1 + Mini-game (Gift 2 unlock)
   { act = 1, kind = "normal", encounterId = normals[1], fightIndex = 1, normalIndex = 1 },
@@ -86,6 +93,7 @@ function Progression.buildCampaign(rng)
  }
  Progression.state = {
   active = true,
+  failed = false,
   act = 1,
   stageIndex = 1,
   fightIndex = 0,
@@ -97,15 +105,20 @@ function Progression.buildCampaign(rng)
 end
 
 function Progression.currentStage()
- return Progression.state.stages[Progression.state.stageIndex]
+ local stages = Progression.state.stages or {}
+ return stages[Progression.state.stageIndex]
 end
 
 function Progression.advanceStage(stars, killRatio, teamState, failed)
  local st = Progression.currentStage()
  if not st then return nil, "campaign_complete" end
+ if not Progression.state.active then
+  return nil, Progression.state.failed and "campaign_failed" or "campaign_inactive"
+ end
  if failed == true and Progression.isFinalBossStage(st) then
   if Progression.state.finalRetryUsed then
    Progression.state.active = false
+   Progression.state.failed = true
    pcall(CommonGifts.clearCombatEffects)
    Trace.log("economy", 1, "STAGE_FINAL_FAILED", "stage=" .. tostring(st.encounterId))
    return nil, "campaign_failed"
@@ -117,15 +130,19 @@ function Progression.advanceStage(stars, killRatio, teamState, failed)
   Trace.log("economy", 1, "STAGE_RETRY_FINAL", "stage=" .. tostring(st.encounterId))
   return st, { payouts = {}, restNpcs = {}, finalWipe = true, retry = true }
  end
+ local safeStars = isFiniteNumber(tonumber(stars)) and math.max(0, math.min(3, math.floor(tonumber(stars)))) or 2
+ local safeKillRatio = isFiniteNumber(tonumber(killRatio)) and math.max(0, math.min(1, tonumber(killRatio))) or 1.0
  local payouts = {}
  if st.fightIndex then
   Progression.state.fightIndex = st.fightIndex
   for pid, info in pairs(teamState or {}) do
+   local rawHearts = type(info) == "table" and tonumber(info.hearts) or nil
+   local hearts = isFiniteNumber(rawHearts) and rawHearts or 3
    local gold = Economy.computeFightReward(
     st.fightIndex,
-    stars or 2,
-    killRatio or 1.0,
-    info.hearts or 3,
+    safeStars,
+    safeKillRatio,
+    hearts,
     CommonGifts.has(pid, "heritage")
    )
    payouts[pid] = gold
@@ -156,9 +173,11 @@ function Progression.getDiagnostics()
  local cur = Progression.currentStage()
  return {
   active = Progression.state.active,
+  failed = Progression.state.failed == true,
+  finalRetryUsed = Progression.state.finalRetryUsed == true,
   act = Progression.state.act,
   stageIndex = Progression.state.stageIndex,
-  totalStages = #Progression.state.stages,
+  totalStages = #(Progression.state.stages or {}),
   current = cur and cur.encounterId or "none",
   currentKind = cur and cur.kind or "none",
   activeRestNpcs = NPCs.state.activeRestNpcs,
