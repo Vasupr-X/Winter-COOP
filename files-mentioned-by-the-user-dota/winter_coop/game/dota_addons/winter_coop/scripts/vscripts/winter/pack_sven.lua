@@ -25,6 +25,13 @@ local function clampCourt(pos,unit)
  end
  return pos
 end
+local function clampStepToCourt(cur,dest,unit)
+ if not dest or not cur then return dest end
+ local center=(unit and unit._wcArenaCenter) or Vector(0,0,dest.z or 0)
+ local lim=(ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or 1720
+ if math.abs(cur.x-center.x)>lim or math.abs(cur.y-center.y)>lim then return cur end
+ return clampCourt(dest,unit)
+end
 local function cleanupCtxAnchors(ctx)
  if not ctx or not ctx.activeAnchors then return end
  for ent in pairs(ctx.activeAnchors) do
@@ -332,8 +339,10 @@ function S.tick(m)
     if dist>1 and dist<pushInner and rel:Dot(fwd)>=-0.2*dist then
      local sign=(rel:Dot(side)>=0) and 1 or -1
      local pushDir=(side*sign*0.75+rel:Normalized()*0.25):Normalized()
-     local safeDest=X.safe(v,cur,cur+pushDir*step)
-     if (safeDest-cur):Length2D()>0.1 then
+     local goal=clampStepToCourt(cur,cur+pushDir*step,h)
+     local safeDest=X.safe(v,cur,goal)
+     local navOk=not GridNav or ((not GridNav.IsTraversable or GridNav:IsTraversable(safeDest)) and (not GridNav.IsBlocked or not GridNav:IsBlocked(safeDest)))
+     if navOk and (safeDest-cur):Length2D()>0.1 then
       v:SetAbsOrigin(safeDest)
       activePush[v]=true
      end

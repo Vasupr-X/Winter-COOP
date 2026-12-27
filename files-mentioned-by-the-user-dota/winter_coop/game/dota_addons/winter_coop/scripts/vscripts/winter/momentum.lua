@@ -62,17 +62,59 @@ function shard:GetModifierStatusResistanceStacking()
  if not h or (h.IsNull and h:IsNull()) or not h.GetModifierStackCount then return 0 end
  return 8*(h:GetModifierStackCount("modifier_primal_beast_uproar",h) or 0)
 end
+local colossal=R.mod("colossalSf",{MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL,MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE})
+local COLOSSAL_KEYS={base_slow_resist=true,slow_resistance_per_threshold=true,aoe_per_threshold=true}
+-- UNVERIFIED_L3: confirm live patch-7052 primal_beast_colossal KV keys & dynamic refresh under OVERRIDE_ABILITY_SPECIAL.
+function colossal:IsHidden() return true end
+function colossal:IsPurgable() return false end
+function colossal:RemoveOnDeath() return false end
+function colossal:OnCreated()
+ self.pct=0
+ if IsServer() and self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
+end
+function colossal:AddCustomTransmitterData() return {pct=self.pct or 0} end
+function colossal:HandleCustomTransmitterData(d) if d then self.pct=tonumber(d.pct) or 0 end end
+function colossal:GetModifierOverrideAbilitySpecial(e)
+ if e and e.ability and (not e.ability.IsNull or not e.ability:IsNull()) and e.ability.GetAbilityName
+  and e.ability:GetAbilityName()=="primal_beast_colossal" and COLOSSAL_KEYS[e.ability_special_value] then
+  return (self.pct or 0)>0 and 1 or 0
+ end
+ return 0
+end
+function colossal:GetModifierOverrideAbilitySpecialValue(e)
+ if not e or not e.ability or (e.ability.IsNull and e.ability:IsNull()) or not e.ability.GetLevelSpecialValueNoOverride then return 0 end
+ local base=e.ability:GetLevelSpecialValueNoOverride(e.ability_special_value,e.ability_special_level or 0) or 0
+ return base*(1+(self.pct or 0)/100)
+end
+local function syncColossal(h)
+ if not X.live(h) or not h.FindModifierByName then return end
+ local colPct=sfStat(h,"primal_beast_18")
+ if colPct>0 then
+  local ab=h.FindAbilityByName and h:FindAbilityByName("primal_beast_colossal") or nil
+  local cb=h:FindModifierByName("modifier_wc_colossalSf") or R.buff(h,h,"colossalSf",-1,ab)
+  if cb then
+   local changed=math.abs((cb.pct or 0)-colPct)>=0.05
+   cb.pct=colPct
+   if changed and cb.SendBuffRefreshToClients then cb:SendBuffRefreshToClients() end
+  end
+ elseif h.RemoveModifierByName then
+  h:RemoveModifierByName("modifier_wc_colossalSf")
+ end
+end
 function P.sync(m,e,h,on)
  local a=R.swap(m,"momentum",on[1]==1)
  local o=h:FindAbilityByName("primal_beast_onslaught")
  if a and o and on[1]==1 and a:GetLevel()>o:GetLevel() then o:SetLevel(a:GetLevel()) end
  if on[1]~=1 then h:RemoveModifierByName("modifier_wc_momentum") m.running=false m.speed=nil end
  if h:HasModifier("modifier_item_aghanims_shard") and not h:HasModifier("modifier_wc_uproarShard") then R.buff(h,h,"uproarShard",-1,h:FindAbilityByName("primal_beast_uproar")) end
+ syncColossal(h)
  local rock=h:FindAbilityByName("primal_beast_rock_throw")
  if rock and on[3]~=1 then rock:SetHidden(false) rock:SetActivated(true) if rock:GetLevel()==0 then rock:SetLevel(1) end end
 end
 function P.tick(m,e,h,on)
- if on[1]~=1 or not X.live(h) then return end
+ if not X.live(h) then return end
+ syncColossal(h)
+ if on[1]~=1 then return end
  local a=h:FindAbilityByName("primal_beast_onslaught")
  if not a or a:GetLevel()==0 then return end
  local passive=h:FindAbilityByName("wc_momentum")
@@ -184,10 +226,10 @@ function B:AddCustomTransmitterData()
 end
 function B:HandleCustomTransmitterData(d)
  if not d then return end
- self.dmgPct=d.dmgPct or 0
- self.dmgBonus=d.dmgBonus or 0
- self.armorBonus=d.armorBonus or 0
- self.mrBonus=d.mrBonus or 0
+ self.dmgPct=tonumber(d.dmgPct) or 0
+ self.dmgBonus=tonumber(d.dmgBonus) or 0
+ self.armorBonus=tonumber(d.armorBonus) or 0
+ self.mrBonus=tonumber(d.mrBonus) or 0
 end
 function B:GetModifierBaseDamageOutgoing_Percentage() return self.dmgPct or 0 end
 function B:GetModifierPreAttack_BonusDamage() return self.dmgBonus or 0 end
@@ -243,9 +285,10 @@ function S.tick(m,e,h,on)
    or math.abs((b.armorBonus or 0)-armorBonus)>=0.05
    or math.abs((b.mrBonus or 0)-mrBonus)>=0.05
   b.dmgPct=dmgPct b.dmgBonus=dmgBonus b.armorBonus=armorBonus b.mrBonus=mrBonus
-  if b:GetStackCount()~=n then b:SetStackCount(n) end
-  m.svenInnate={attackers=n,atkGain=atkGain,extArmorGain=extArmorGain,dmgPct=dmgPct,dmgBonus=dmgBonus,armorBonus=armorBonus,mrBonus=mrBonus}
-  if changed and b.SendBuffRefreshToClients then b:SendBuffRefreshToClients() end
+  local stackChanged=b:GetStackCount()~=n
+  if stackChanged then b:SetStackCount(n) end
+  m.svenInnate={attackers=n,atkGain=atkGain,extArmorGain=extArmorGain,dmgPct=dmgPct,dmgBonus=dmgBonus,armorBonus=armorBonus,armorFromAtk=armorFromAtk,armorFromCurve=armorFromCurve,eff=eff,mrBonus=mrBonus}
+  if (changed or stackChanged) and b.SendBuffRefreshToClients then b:SendBuffRefreshToClients() end
  end)
  m._inPressureTick=nil
  if not ok then error(err,0) end

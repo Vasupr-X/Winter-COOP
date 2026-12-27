@@ -1,7 +1,18 @@
 local X=require("winter.pack_common")
 local BossImmunity=require("winter.boss_immunity")
+local ArenaCfg=require("winter.arena_cfg")
 local C=require("winter.second_cfg").pudge
 local P={}
+local function clampStepToCourt(cur,dest,unit)
+ if not dest or not cur then return dest end
+ local center=(unit and unit._wcArenaCenter) or Vector(0,0,dest.z or 0)
+ local lim=(ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or 1720
+ if math.abs(cur.x-center.x)>lim or math.abs(cur.y-center.y)>lim then return cur end
+ if ArenaCfg and ArenaCfg.clampPointToCourt then
+  return ArenaCfg.clampPointToCourt(center,dest)
+ end
+ return dest
+end
 local function sfStat(h,key)
  if IsServer and not IsServer() then return 0 end
  if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
@@ -36,6 +47,7 @@ P.ASSETS={
 if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_pudge_innate","wc_second",LUA_MODIFIER_MOTION_NONE)
  LinkLuaModifier("modifier_wc_rot_self","wc_second",LUA_MODIFIER_MOTION_NONE)
+ LinkLuaModifier("modifier_wc_rot_slow_bonus","wc_second",LUA_MODIFIER_MOTION_NONE)
 end
 modifier_wc_pudge_innate=class({})
 function modifier_wc_pudge_innate:IsHidden() return false end
@@ -53,6 +65,32 @@ function modifier_wc_rot_self:GetTexture() return "pudge_rot" end
 function modifier_wc_rot_self:DeclareFunctions() return {MODIFIER_PROPERTY_HEAL_AMPLIFY_PERCENTAGE_TARGET,MODIFIER_PROPERTY_HP_REGEN_AMPLIFY_PERCENTAGE} end
 function modifier_wc_rot_self:GetModifierHealAmplify_PercentageTarget() return P.CFG.rotHealReductionPct end
 function modifier_wc_rot_self:GetModifierHPRegenAmplify_Percentage() return P.CFG.rotRegenReductionPct end
+modifier_wc_rot_slow_bonus=class({})
+function modifier_wc_rot_slow_bonus:IsHidden() return true end
+function modifier_wc_rot_slow_bonus:IsDebuff() return true end
+function modifier_wc_rot_slow_bonus:IsPurgable() return false end
+function modifier_wc_rot_slow_bonus:GetTexture() return "pudge_rot" end
+function modifier_wc_rot_slow_bonus:OnCreated(kv)
+ self.slowPct=0
+ if IsServer() then
+  self.slowPct=math.max(0,tonumber(kv and kv.slow_pct) or 0)
+  if self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
+  if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
+ end
+end
+function modifier_wc_rot_slow_bonus:OnRefresh(kv)
+ if IsServer() then
+  self.slowPct=math.max(0,tonumber(kv and kv.slow_pct) or 0)
+  if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
+ end
+end
+function modifier_wc_rot_slow_bonus:AddCustomTransmitterData() return {slowPct=self.slowPct or 0} end
+function modifier_wc_rot_slow_bonus:HandleCustomTransmitterData(d) if d then self.slowPct=math.max(0,tonumber(d.slowPct) or 0) end end
+function modifier_wc_rot_slow_bonus:DeclareFunctions() return {MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE} end
+function modifier_wc_rot_slow_bonus:GetModifierMoveSpeedBonus_Percentage()
+ local v=self.slowPct or 0
+ return v>0 and -v or 0
+end
 function P.computeInnateBonusStr(baseStr,totalStr,lastAppliedBonus)
  local base=math.max(0,tonumber(baseStr) or 0)
  local total=tonumber(totalStr) or 0
@@ -139,7 +177,9 @@ function wc_reverse_hook:OnSpellStart()
  local forced=h.wcForceHook and (not h.wcForceHookUntil or X.now()<=h.wcForceHookUntil)
  h.wcForceHook=nil h.wcForceHookUntil=nil
  if not forced and not self:ShouldAltCast() then
-  X.log("NATIVE_HOOK",h,nil,self:GetCursorPosition())
+  local cursorPos=self:GetCursorPosition()
+  X.log("NATIVE_HOOK",h,nil,cursorPos)
+  if h.SetCursorPosition then h:SetCursorPosition(cursorPos) end
   o:OnSpellStart()
   return
  end
@@ -175,8 +215,9 @@ function wc_reverse_hook:OnSpellStart()
    if dist>C.stop then
     dir=delta:Normalized()
     local step=math.min(dist-C.stop,C.pull*dt)
-    local q=X.safe(h,p,p+dir*step)
-    if step>1 and (q-p):Length2D()<1 then X.log("HOOK_BLOCK",h,target,p) return end
+    local q=X.safe(h,p,clampStepToCourt(p,p+dir*step,h))
+    local navOk=not GridNav or ((not GridNav.IsTraversable or GridNav:IsTraversable(q)) and (not GridNav.IsBlocked or not GridNav:IsBlocked(q)))
+    if not navOk or (step>1 and (q-p):Length2D()<1) then X.log("HOOK_BLOCK",h,target,p) return end
     h:SetAbsOrigin(q) h:SetForwardVector(dir)
    end
    if (tip-h:GetAbsOrigin()):Length2D()<=C.stop+8 then
@@ -187,7 +228,7 @@ function wc_reverse_hook:OnSpellStart()
      if v~=h and (v.winterFoe or v:IsRealHero()) and (v==target or (from-h:GetAbsOrigin()):Normalized():Dot(dir)>C.cone) then
       if v.winterFoe then X.hurt(h,self,v,C.bonus) end
       if X.live(v) and not BossImmunity.isBoss(v) then
-       X.arc(h,self,v,X.safe(v,from,from+dir*C.push),C.time,95,function(q) X.log("HOOK_PUSH",h,v,from,q) end)
+       X.arc(h,self,v,X.safe(v,from,clampStepToCourt(from,from+dir*C.push,h)),C.time,95,function(q) X.log("HOOK_PUSH",h,v,from,q) end)
       end
      end
     end
@@ -373,10 +414,14 @@ function P.tick(m)
   local auraR=math.max(P.CFG.rotAuraMinRadius,a:GetSpecialValueFor("rot_radius") or P.CFG.rotAuraMinRadius)+sfStat(h,"pudge_5")
   local rotDps=math.max(P.CFG.rotAuraMinDps,a:GetSpecialValueFor("rot_damage") or 60)+sfStat(h,"pudge_4")
   startPassiveRot(m,a,auraR)
+  local rotSlowBonus=math.max(0,sfStat(h,"pudge_6"))
   for _,u in ipairs(X.all(h,p,auraR)) do
    if u.winterFoe and X.live(u) then
     X.hurt(h,a,u,rotDps*C.tick)
     u:AddNewModifier(h,a,"modifier_pudge_rot_slow",{duration=0.4})
+    if rotSlowBonus>0 then
+     u:AddNewModifier(h,a,"modifier_wc_rot_slow_bonus",{duration=0.4,slow_pct=rotSlowBonus})
+    end
    end
   end
  end

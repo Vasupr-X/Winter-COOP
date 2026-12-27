@@ -1,5 +1,6 @@
 local X=require("winter.pack_common")
 local BossImmunity=require("winter.boss_immunity")
+local ArenaCfg=require("winter.arena_cfg")
 local C=X.cfg.primal_beast
 local P={}
 local function sfStat(h,key)
@@ -30,7 +31,18 @@ end
 local function isBossUnit(v)
  return BossImmunity.isBoss(v)
 end
+local function clampStepToCourt(cur,dest,unit)
+ if not dest or not cur then return dest end
+ local center=(unit and unit._wcArenaCenter) or Vector(0,0,dest.z or 0)
+ local lim=(ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or 1720
+ if math.abs(cur.x-center.x)>lim or math.abs(cur.y-center.y)>lim then return cur end
+ if ArenaCfg and ArenaCfg.clampPointToCourt then
+  return ArenaCfg.clampPointToCourt(center,dest)
+ end
+ return dest
+end
 local function pushUnit(h,state,v,dir)
+ if isBossUnit(v) or not X.live(v) or isMotionControlled(v) then return end
  local prev=state.pushes[v]
  if prev then prev.cancelled=true end
  local rec={cancelled=false}
@@ -46,7 +58,7 @@ local function pushUnit(h,state,v,dir)
  local maxDur=dur*2.5
  local settle=true
  X.timer(h,tick,function()
-  if state.cancelled or rec.cancelled or not X.live(v) or isMotionControlled(v) then settle=false return end
+  if state.cancelled or rec.cancelled or isBossUnit(v) or not X.live(v) or isMotionControlled(v) then settle=false return end
   local nowT=X.now()
   local dt=math.max(0,nowT-lastAt)
   lastAt=nowT
@@ -56,16 +68,17 @@ local function pushUnit(h,state,v,dir)
   local step=math.min(rem,maxStep,speed*dt)
   if step<=0 then return tick end
   local cur=v:GetAbsOrigin()
-  local safeDest=X.safe(v,cur,cur+dir*step)
+  local safeDest=X.safe(v,cur,clampStepToCourt(cur,cur+dir*step,h))
+  local navOk=not GridNav or ((not GridNav.IsTraversable or GridNav:IsTraversable(safeDest)) and (not GridNav.IsBlocked or not GridNav:IsBlocked(safeDest)))
   local actual=(safeDest-cur):Length2D()
-  if actual<=0.1 then return end
+  if not navOk or actual<=0.1 then return end
   v:SetAbsOrigin(safeDest)
   moved=moved+actual
   if moved>=totalDist-0.1 then return end
   return tick
  end,function()
   if state.pushes[v]==rec then state.pushes[v]=nil end
-  if settle and not rec.cancelled and not state.cancelled and X.live(v) and not isMotionControlled(v) then
+  if settle and not rec.cancelled and not state.cancelled and not isBossUnit(v) and X.live(v) and not isMotionControlled(v) then
    FindClearSpaceForUnit(v,GetGroundPosition(v:GetAbsOrigin(),v),false)
   end
   clearIfIdle(h,state)
@@ -220,7 +233,16 @@ function P.throw(a)
    shaken[key]=true
    ScreenShake(q,second and 6 or 8,90,second and 0.20 or 0.28,700,0,true)
   end
-  X.area(h,a,q,r,damage*(second and C.bounceFactor or 1),o:GetSpecialValueFor("stun_duration"))
+  local hitDmg=damage*(second and C.bounceFactor or 1)
+  local stunDur=o:GetSpecialValueFor("stun_duration")
+  local hitCount=0
+  for _,u in ipairs(X.all(h,q,r)) do
+   if u.winterFoe and not u:IsMagicImmune() then
+    if stunDur and not BossImmunity.isBoss(u) then u:AddNewModifier(h,a,"modifier_stunned",{duration=stunDur}) end
+    X.hurt(h,a,u,hitDmg,true) hitCount=hitCount+1
+   end
+  end
+  X.log("AREA",h,nil,(a and a.GetAbilityName and a:GetAbilityName()) or "-",q,r,hitCount)
   X.log("ROCK_LAND",h,nil,q,second)
  end
  local function stone(from,to,time,height,land)
@@ -240,12 +262,12 @@ function P.throw(a)
  local function launch(i,u)
   local angle=(i-3.5)*step
   local axis=dir*math.cos(angle)+Vector(-dir.y,dir.x,0)*math.sin(angle)
-  local q=GetGroundPosition(p+axis*range,h)
+  local q=GetGroundPosition(clampStepToCourt(p,p+axis*range,h),h)
   if GridNav:IsBlocked(q) or not GridNav:IsTraversable(q) then q=X.safe(h,p,q) end
   local function first(pos)
    hit(pos,false)
    -- R7 §17.3.1: second bounce travels slightly farther (1.25x [П]) with heavier impact feel
-   local to=X.safe(h,pos,pos+axis*(C.bounce*1.25))
+   local to=X.safe(h,pos,clampStepToCourt(pos,pos+axis*(C.bounce*1.25),h))
    if (to-pos):Length2D()<20 then return end
    local function second(goal) hit(goal,true) end
    if u then
@@ -286,14 +308,15 @@ function P.slam(m,u)
  local channel=false
  local hit=false
  X.timer(h,0,function()
-  if not X.live(u) or not X.live(h) or not X.valid(own) or not X.valid(lock) then return end
+  if not X.live(u) or not X.live(h) or isBossUnit(u) or not X.valid(own) or not X.valid(lock) then return end
   local t=math.min(1,(X.now()-start)/C.slam)
   if t>.2 and not channel then
    channel=true
    h:StartGestureWithPlaybackRate(ACT_DOTA_CHANNEL_ABILITY_5,animRate)
    u:StartGesture(ACT_DOTA_FLAIL)
   end
-  local goal=h:GetAbsOrigin()+h:GetForwardVector()*155
+  local hPos=h:GetAbsOrigin()
+  local goal=X.safe(h,hPos,clampStepToCourt(hPos,hPos+h:GetForwardVector()*155,h))
   local lift=t<.68 and math.sin(t/.68*math.pi/2) or 1-((t-.68)/.32)^2
   u:SetAbsOrigin(p+(goal-p)*t+Vector(0,0,C.lift*lift))
   if t<1 then return .02 end

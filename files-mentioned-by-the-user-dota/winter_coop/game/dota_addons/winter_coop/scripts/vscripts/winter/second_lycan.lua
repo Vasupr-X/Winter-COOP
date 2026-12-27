@@ -331,7 +331,17 @@ end
 
 function L.tick(m)
  local h=m.h
- if not m:has("lycan",4) or not X.live(h) then return end
+ if not X.live(h) then return end
+ if m:has("lycan",4) then
+  local auraMod=h.FindModifierByName and h:FindModifierByName("modifier_wc_lycan_feral_pounce")
+  if auraMod and auraMod.SetStackCount then
+   local stacks=math.max(0,math.floor(sfStat(h,"lycan_7")*100+0.5))
+   if (auraMod.GetStackCount and auraMod:GetStackCount() or 0)~=stacks then
+    auraMod:SetStackCount(stacks)
+   end
+  end
+ end
+ if not m:has("lycan",4) then return end
  if not L.isAutoPounceEnabled(h) then return end
  local ab=h:FindAbilityByName("wc_lycan_pounce")
  if not ab or ab:IsHidden() then return end
@@ -620,10 +630,22 @@ function L.cleanup(m)
  local h=m.h
  m.sacrifice=nil
  m.rageAt=nil
+ if m.ghosts then
+  for i=#m.ghosts,1,-1 do
+   X.remove(m.ghosts[i])
+   m.ghosts[i]=nil
+  end
+  m.ghosts=nil
+ end
+ m.wolfCount=nil
  if not X.valid(h) then return end
- local mods={"modifier_wc_rage","modifier_wc_pounce_leap","modifier_wc_pounce_rush"}
+ local mods={"modifier_wc_rage","modifier_wc_pounce_leap","modifier_wc_pounce_rush","modifier_wc_packwolf"}
  h.wcPounceToken=(h.wcPounceToken or 0)+1
  for _,name in ipairs(mods) do removeMod(h,name) end
+ local auraMod=h.FindModifierByName and h:FindModifierByName("modifier_wc_lycan_feral_pounce")
+ if auraMod and auraMod.SetStackCount and (auraMod.GetStackCount and auraMod:GetStackCount() or 0)~=0 then
+  auraMod:SetStackCount(0)
+ end
  h.wcPounceCdUntil=nil
  h.wcPounceLastOrderAt=nil
  h.wcRageOrder=nil
@@ -642,6 +664,9 @@ function L.cleanup(m)
     u.wcRageOrder=nil
     u.wcRageUntil=nil
     if u.SetForceAttackTarget then u:SetForceAttackTarget(nil) end
+   elseif u.wcGhost and u.GetTeamNumber and u:GetTeamNumber()==h:GetTeamNumber()
+    and u.GetPlayerOwnerID and u:GetPlayerOwnerID()==h:GetPlayerOwnerID() then
+    X.remove(u)
    end
   end
  end
