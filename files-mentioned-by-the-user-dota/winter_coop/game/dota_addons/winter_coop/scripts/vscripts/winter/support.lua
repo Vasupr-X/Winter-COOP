@@ -12,6 +12,18 @@ local function sfStat(h,key)
  if not okV or type(val)~="number" then return 0 end
  return val
 end
+local function adjustNativeCooldown(h,ab,key)
+ local delta=sfStat(h,key)
+ if delta==0 or not X.valid(ab) or not ab.GetCooldownTimeRemaining then return end
+ X.timer(h,0.01,function()
+  if not X.valid(ab) or not ab.EndCooldown or not ab.StartCooldown then return end
+  local rem=ab:GetCooldownTimeRemaining() or 0
+  if rem>0 then
+   ab:EndCooldown()
+   ab:StartCooldown(math.max(0.1,rem+delta))
+  end
+ end)
+end
 X.fx=X.fx or {}
 -- Benevolent Companion Arcana Io Portal Pair visuals (VPK vpk_paths.txt:70386,70391,70416,70424; UNVERIFIED_CP pending L3 check)
 X.fx.portalA=X.fx.portalA or "particles/econ/items/wisp/wisp_relocate_marker_ti7.vpcf"
@@ -89,8 +101,8 @@ function brewVoidShell:GetTexture() return "brewmaster_primal_split" end
 function brewVoidShell:GetModifierEvasion_Constant() return self.evasion or 50 end
 function brewVoidShell:GetModifierIncomingDamage_Percentage() return -(self.dr or 75) end
 -- R7 §17.3.16: Thunder Clap launches nearby enemies upward like Walrus Punch & knocks Brewmaster backward!
--- UNVERIFIED_L3: WalrusPunch/WalrusKick particle CP layouts & sound event names pending local VPK/.vsndevts check.
-R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
+-- UNVERIFIED_L3: WalrusPunch/WalrusKick particle CP layouts & primal_beast_pulverize_hit CP3/CP62 pending local VPK check.
+local clapAbility=R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
  local nativeApplied=false
  if o and o.OnSpellStart then
   local okOrig,errOrig=pcall(o.OnSpellStart,o)
@@ -116,27 +128,32 @@ R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
   return uname.." hmc="..tostring(hmc).." vmc="..tostring(vmc).." mods=["..table.concat(names,",").."]"
  end
  local origin=h:GetAbsOrigin()
- local radius=math.max(B.CFG.clapMinRadius,(o and o.GetSpecialValueFor and o:GetSpecialValueFor("radius")) or B.CFG.clapMinRadius)
- local nativeDmg=0
+ local clapDmgBonus=sfStat(h,"brewmaster_1")
+ local clapRadBonus=math.max(0,sfStat(h,"brewmaster_2"))
+ local baseRadius=math.max(B.CFG.clapMinRadius,(o and o.GetSpecialValueFor and o:GetSpecialValueFor("radius")) or B.CFG.clapMinRadius)
+ local radius=baseRadius+clapRadBonus
+ local nativeDmg=(o and o.GetSpecialValueFor and tonumber(o:GetSpecialValueFor("damage"))) or 0
  local nativeDur=7
+ local rawDur=(o and o.GetSpecialValueFor and tonumber(o:GetSpecialValueFor("duration"))) or 0
+ if rawDur>0 then nativeDur=rawDur end
  if not nativeApplied then
-  nativeDmg=(o and o.GetSpecialValueFor and tonumber(o:GetSpecialValueFor("damage"))) or 0
-  local rawDur=(o and o.GetSpecialValueFor and tonumber(o:GetSpecialValueFor("duration"))) or 0
-  if rawDur>0 then nativeDur=rawDur end
   h:EmitSound("Hero_Brewmaster.ThunderClap")
  end
  h:EmitSound("Hero_Tusk.WalrusPunch.Target")
  X.pop("slam",origin,radius)
  X.pop("ring",origin,radius)
+ local srcNative=X.valid(o) and o or (X.valid(a) and a or nil)
+ local bonusDmg=B.CFG.clapBonusDamage+clapDmgBonus
  for _,v in ipairs(X.all(h,origin,radius)) do
   if v.winterFoe and X.live(v) then
-   if not nativeApplied then
-    if nativeDmg>0 then X.hurt(h,o or a,v,nativeDmg,false) end
-    if X.live(v) and v.AddNewModifier then
-     v:AddNewModifier(h,o or a,"modifier_brewmaster_thunder_clap",{duration=nativeDur})
+   local inOuter=clapRadBonus>0 and (v:GetAbsOrigin()-origin):Length2D()>baseRadius
+   if not nativeApplied or inOuter then
+    if nativeDmg>0 then X.hurt(h,srcNative,v,nativeDmg,false) end
+    if X.live(v) and v.AddNewModifier and (not inOuter or not v.HasModifier or not v:HasModifier("modifier_brewmaster_thunder_clap")) then
+     v:AddNewModifier(h,srcNative,"modifier_brewmaster_thunder_clap",{duration=nativeDur})
     end
    end
-   if B.CFG.clapBonusDamage>0 and X.live(v) then X.hurt(h,a,v,B.CFG.clapBonusDamage,false) end
+   if bonusDmg>0 and X.live(v) then X.hurt(h,a,v,bonusDmg,false) end
    if not BossImmunity.isBoss(v) and X.live(v) then
     local vp=v:GetAbsOrigin()
     X.pop("walrusPunch",vp,nil,v)
@@ -170,6 +187,14 @@ R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
   print("[WC][Brewmaster] skip kick: degenerate forward vector on "..diagUnit(h))
  end
 end,true)
+function clapAbility:GetCooldown(i)
+ local h=self:GetCaster()
+ local o=h and h:FindAbilityByName("brewmaster_thunder_clap")
+ local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ if base<=0 then return 0 end
+ local delta=sfStat(h,"brewmaster_3")
+ return delta~=0 and math.max(0.1,base+delta) or base
+end
 local clock=R.mod("brewclock")
 function clock:GetTexture() return "brewmaster_cinder_brew" end
 local function available(u)
@@ -572,16 +597,72 @@ function B.sync(m,e,h,on)
 end
 
 function B.cast(m,e,h,on)
- if not m or not e or e.unit~=h or not on or on[4]~=1 then return end
+ if not m or not e or e.unit~=h then return end
  local a=e.ability
  if not a or (a.IsNull and a:IsNull()) then return end
- if a:GetAbilityName()=="brewmaster_primal_split" and not m.shellState then
+ local k=a:GetAbilityName()
+ if k=="brewmaster_primal_split" and on and on[4]==1 and not m.shellState then
   -- Regression guard: manual Primal Split cast must never waste the Spirit Shells cooldown while G4 is active.
   if a.EndCooldown then a:EndCooldown() end
   if a.RefundManaCost then a:RefundManaCost() end
   if a.SetActivated then a:SetActivated(false) end
   if h.Stop then h:Stop() end
   X.log("BREW_SPLIT_BLOCKED",h,nil,"g4_active")
+  return
+ end
+ if k=="brewmaster_thunder_clap" and (not on or on[1]~=1) then
+  adjustNativeCooldown(h,a,"brewmaster_3")
+  local dmgBonus=sfStat(h,"brewmaster_1")
+  local radBonus=math.max(0,sfStat(h,"brewmaster_2"))
+  if dmgBonus>0 or radBonus>0 then
+   local origin=h:GetAbsOrigin()
+   local baseRad=R.val(a,"radius",B.CFG.clapMinRadius)
+   local nativeDmg=R.val(a,"damage",0)
+   local nativeDur=R.val(a,"duration",3.5)
+   X.timer(h,0.01,function()
+    if not X.live(h) then return end
+    local srcAb=X.valid(a) and a or nil
+    for _,v in ipairs(X.all(h,origin,baseRad+radBonus)) do
+     if v.winterFoe and X.live(v) then
+      local dist=(v:GetAbsOrigin()-origin):Length2D()
+      if dist<=baseRad then
+       if dmgBonus>0 then X.hurt(h,srcAb,v,dmgBonus,false) end
+      elseif radBonus>0 then
+       local outerDmg=nativeDmg+dmgBonus
+       if outerDmg>0 then X.hurt(h,srcAb,v,outerDmg,false) end
+       if X.live(v) and v.AddNewModifier and (not v.HasModifier or not v:HasModifier("modifier_brewmaster_thunder_clap")) then
+        v:AddNewModifier(h,srcAb,"modifier_brewmaster_thunder_clap",{duration=nativeDur})
+       end
+      end
+     end
+    end
+   end)
+  end
+ elseif k=="brewmaster_cinder_brew" then
+  adjustNativeCooldown(h,a,"brewmaster_7")
+  local radBonus=math.max(0,sfStat(h,"brewmaster_6"))
+  if radBonus>0 and a.GetCursorPosition then
+   local origin=h:GetAbsOrigin()
+   local targetPos=a:GetCursorPosition()
+   if targetPos then
+    local baseRad=R.val(a,"radius",400)
+    local projSpeed=R.val(a,"projectile_speed",950)
+    local dur=R.val(a,"duration",5)
+    local delay=math.max(0.05,(targetPos-origin):Length2D()/projSpeed)
+    -- UNVERIFIED_ENGINE: native Cinder Brew barrel splash timing (dist/projectile_speed); outer ring avoids double-application inside baseRad.
+    X.timer(h,delay,function()
+     if not X.valid(h) then return end
+     local srcAb=X.valid(a) and a or nil
+     for _,v in ipairs(X.all(h,targetPos,baseRad+radBonus)) do
+      if v.winterFoe and X.live(v) and (v:GetAbsOrigin()-targetPos):Length2D()>baseRad then
+       if v.AddNewModifier and (not v.HasModifier or not v:HasModifier("modifier_brewmaster_cinder_brew")) then
+        v:AddNewModifier(h,srcAb,"modifier_brewmaster_cinder_brew",{duration=dur})
+       end
+      end
+     end
+    end)
+   end
+  end
  end
 end
 
@@ -871,9 +952,38 @@ local function getActiveLinks(m,h)
  end
  return list,set
 end
+local overchargeAs=R.mod("overcharge_as",{MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT})
+function overchargeAs:IsHidden() return true end
+function overchargeAs:GetTexture() return "wisp_overcharge" end
+function overchargeAs:GetModifierAttackSpeedBonus_Constant() return self:GetStackCount() end
+local overchargeAmp=R.mod("overcharge_amp",{MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE})
+function overchargeAmp:IsHidden() return true end
+function overchargeAmp:GetTexture() return "wisp_overcharge" end
+function overchargeAmp:GetModifierSpellAmplify_Percentage() return self:GetStackCount() end
+local function clearOverchargeBonus(u)
+ if X.valid(u) and u.RemoveModifierByName then
+  u:RemoveModifierByName("modifier_wc_overcharge_as")
+  u:RemoveModifierByName("modifier_wc_overcharge_amp")
+ end
+end
+local function syncOverchargeBonuses(m)
+ if not m or not m.overchargeBuffed then return end
+ for u in pairs(m.overchargeBuffed) do
+  if not X.live(u) or u.wcGone or not u.HasModifier or not u:HasModifier("modifier_wisp_overcharge") then
+   clearOverchargeBonus(u)
+   m.overchargeBuffed[u]=nil
+  end
+ end
+ if next(m.overchargeBuffed)==nil then m.overchargeBuffed=nil end
+end
+local function stopTetherSoundIfEmpty(m,h)
+ if m and m.links and next(m.links)~=nil then return end
+ if X.valid(h) and h.StopSound then h:StopSound("Hero_Wisp.Tether") end
+end
 local function unlink(m,u)
  if m.links and m.links[u] then X.cut(m.links[u]) m.links[u]=nil end
  if m.linksExit and m.linksExit[u] then X.cut(m.linksExit[u]) m.linksExit[u]=nil end
+ stopTetherSoundIfEmpty(m,m.h)
 end
 local function clearAllLinks(m)
  if not m then return end
@@ -883,6 +993,7 @@ local function clearAllLinks(m)
  local exitKeys={}
  for u in pairs(m.linksExit or {}) do exitKeys[#exitKeys+1]=u end
  for _,u in ipairs(exitKeys) do X.cut(m.linksExit[u]) m.linksExit[u]=nil end
+ stopTetherSoundIfEmpty(m,m.h)
 end
 local PORTAL_B_REFRESH_INTERVAL=2.8
 local function clearPortalFx(m)
@@ -1175,7 +1286,8 @@ local linkAbility=R.skill("link","wisp_tether",function(m,a,o,h,u)
  local hp=h:GetAbsOrigin() local up=u:GetAbsOrigin()
  m.links[u]=R.line("link",hp+Vector(0,0,85),up+Vector(0,0,85))
  syncChargeModifier(m,h,m.on)
- h:EmitSound("Hero_Wisp.Tether")
+ -- Hero_Wisp.Tether is looping (soundevents_index.json is_loop_hint=true); start once on 0->1 and stop on 1->0 / cleanup.
+ h:EmitSound(cnt==0 and "Hero_Wisp.Tether" or "Hero_Wisp.Tether.Target")
  X.log("TETHER_ADD",h,u,cnt+1)
 end,true)
 function linkAbility:GetCooldown(i)
@@ -1405,6 +1517,53 @@ function I.cast(m,e,h,on)
  elseif k=="wisp_tether_break" then
   m.nativeTetherTarget=nil
   m.nativeTetherCastAt=nil
+ elseif k=="wisp_overcharge" then
+  local asBonus=sfStat(h,"wisp_7")
+  local ampBonus=sfStat(h,"wisp_8")
+  local durBonus=sfStat(h,"wisp_9")
+  if asBonus>0 or ampBonus>0 or durBonus~=0 then
+   local ab=e.ability
+   X.timer(h,0.01,function()
+    if not X.live(h) then return end
+    local srcAb=X.valid(ab) and ab or nil
+    local baseDur=(srcAb and R.val(srcAb,"duration",7)) or 7
+    local targets={h}
+    local seen={[h]=true}
+    for _,ally in ipairs(getActiveLinks(m,h)) do
+     if not seen[ally] and X.live(ally) and not ally.wcGone then
+      seen[ally]=true
+      targets[#targets+1]=ally
+     end
+    end
+    for _,u in ipairs(targets) do
+     local ocMod=u.FindModifierByName and u:FindModifierByName("modifier_wisp_overcharge")
+     if ocMod then
+      local rem=(ocMod.GetRemainingTime and tonumber(ocMod:GetRemainingTime())) or baseDur
+      local finalDur=rem
+      if durBonus~=0 and rem>0 then
+       finalDur=math.max(0.1,rem+durBonus)
+       if ocMod.SetDuration then ocMod:SetDuration(finalDur,true) end
+      elseif finalDur<=0 then
+       finalDur=math.max(0.1,baseDur+durBonus)
+      end
+      if asBonus>0 then
+       local am=R.buff(h,u,"overcharge_as",finalDur,srcAb)
+       if am then am:SetStackCount(math.max(0,math.floor(asBonus+0.5))) end
+      end
+      if ampBonus>0 then
+       local pm=R.buff(h,u,"overcharge_amp",finalDur,srcAb)
+       if pm then pm:SetStackCount(math.max(0,math.floor(ampBonus+0.5))) end
+      end
+      if asBonus>0 or ampBonus>0 then
+       m.overchargeBuffed=m.overchargeBuffed or {}
+       m.overchargeBuffed[u]=true
+      end
+     end
+    end
+   end)
+  end
+ elseif k=="wisp_relocate" and (not on or on[4]~=1) then
+  adjustNativeCooldown(h,e.ability,"wisp_11")
  end
 end
 function I.cleanup(m)
@@ -1417,6 +1576,11 @@ function I.cleanup(m)
  m.portals=nil
  clearPortalFx(m)
  clearAllLinks(m)
+ if X.valid(h) and h.StopSound then h:StopSound("Hero_Wisp.Tether") end
+ if m.overchargeBuffed then
+  for u in pairs(m.overchargeBuffed) do clearOverchargeBonus(u) end
+  m.overchargeBuffed=nil
+ end
  m.nativeTetherTarget=nil
  m.nativeTetherCastAt=nil
  m.empathyPreReduced=nil
@@ -1428,6 +1592,7 @@ function I.cleanup(m)
   m.rotatingDisabled=nil
  end
  if X.valid(h) then
+  clearOverchargeBonus(h)
   h:RemoveModifierByName("modifier_wc_charge")
   h:RemoveModifierByName("modifier_wc_bigspirit")
  end
@@ -1453,6 +1618,7 @@ function I.sync(m,e,h,on)
   m.portals=nil
   clearPortalFx(m)
  end
+ syncOverchargeBonuses(m)
  syncChargeModifier(m,h,on)
 end
 function I.tick(m,e,h,on)
@@ -1520,6 +1686,7 @@ function I.tick(m,e,h,on)
    end
   end
  end
+ syncOverchargeBonuses(m)
  syncChargeModifier(m,h,on)
 end
 function I.status(m)
@@ -1578,9 +1745,10 @@ end
 local function attachLassoLeash(h,u)
  local path=(X.fx and X.fx.ropeBat) or "particles/units/heroes/hero_batrider/batrider_flaming_lasso.vpcf"
  local id=ParticleManager:CreateParticle(path,PATTACH_CUSTOMORIGIN or PATTACH_ABSORIGIN_FOLLOW or 0,h)
+ if id==nil then return nil,false end
  local bound=false
  if ParticleManager.SetParticleControlEnt then
-  -- UNVERIFIED_CP: batrider_flaming_lasso.vpcf CP0/CP1 attach_hitloc attachment names pending L3 check (VPK vpk_paths.txt:82572)
+  -- UNVERIFIED_CP: batrider_flaming_lasso.vpcf CP0/CP1 attach_hitloc attachment names & CP2/60/61/62 color defaults pending L3 check (VPK vpk_paths.txt:82572)
   local attachType=PATTACH_POINT_FOLLOW or PATTACH_ABSORIGIN_FOLLOW or 1
   local ok0=pcall(ParticleManager.SetParticleControlEnt,ParticleManager,id,0,h,attachType,"attach_hitloc",h:GetAbsOrigin(),true)
   local ok1=pcall(ParticleManager.SetParticleControlEnt,ParticleManager,id,1,u,attachType,"attach_hitloc",u:GetAbsOrigin(),true)
@@ -1716,11 +1884,17 @@ local function explode(m,h,a,p,small)
  end
  ignite(m,p,r)
  EmitSoundOnLocationWithCaster(p,"Hero_Batrider.Flamebreak.Impact",h)
+ local napalmBonus=sfStat(h,"batrider_1")
  R.foes(h,p,r,function(v)
   local pos=v:GetAbsOrigin()
   local dir=pos-p dir.z=0
   if dir:Length2D()<1 then dir=h:GetForwardVector() end
-  X.hurt(h,a,v,a:GetSpecialValueFor("damage_impact")*factor)
+  local napalmExtra=0
+  if napalmBonus>0 and v.GetModifierStackCount then
+   local stacks=tonumber(v:GetModifierStackCount("modifier_batrider_sticky_napalm",h)) or 0
+   if stacks>0 then napalmExtra=stacks*napalmBonus end
+  end
+  X.hurt(h,a,v,a:GetSpecialValueFor("damage_impact")*factor+napalmExtra)
   if X.live(v) then
    local life=a:GetSpecialValueFor("damage_duration")
    local dps=a:GetSpecialValueFor("damage_per_second")*factor
@@ -1746,31 +1920,86 @@ end
 F.explode=explode
 function F.cast(m,e,h,on)
  if e.unit~=h then return end
- local a=e.ability local k=a:GetAbilityName() local p=GetGroundPosition(a:GetCursorPosition(),h)
- if k=="batrider_sticky_napalm" and on[1]==1 then
-  m.oil=m.oil or {}
-  local puddleDur=C.puddle+sfStat(h,"batrider_4")
-  local b={r=R.val(a,"radius",375)+sfStat(h,"batrider_2"),p=p,a=a,finish=X.now()+puddleDur,epoch=X.epoch}
-  b.flames={}
-  table.insert(m.oil,b)
-  X.timer(h,puddleDur,function() end,function() destroyPuddle(b) end)
-  X.log("OIL_POOL",h,nil,p,b.r,0)
-  -- Cohesive native Batrider oil puddle (2 persistent FX: oilPool already includes oilPoolColor & stickynapalm_impact already includes oilPool; oilSmoke binds CP3=p).
-  -- UNVERIFIED_CP: batrider_oil_pool.vpcf CP1 radius pending L3 check (VPK vpk_paths.txt:82593)
-  b.poolFx=X.particle("oilPool",p,b.r)
-  b.smoke=X.particle("oilSmoke",p)
-  if b.smoke~=nil and ParticleManager and ParticleManager.SetParticleControl then
-   ParticleManager:SetParticleControl(b.smoke,3,p)
+ local a=e.ability local k=a:GetAbilityName()
+ if k=="batrider_sticky_napalm" then
+  adjustNativeCooldown(h,a,"batrider_3")
+  if on and on[1]==1 then
+   local p=GetGroundPosition(a:GetCursorPosition(),h)
+   m.oil=m.oil or {}
+   local puddleDur=C.puddle+sfStat(h,"batrider_4")
+   local b={r=R.val(a,"radius",375)+sfStat(h,"batrider_2"),p=p,a=a,finish=X.now()+puddleDur,epoch=X.epoch}
+   b.flames={}
+   table.insert(m.oil,b)
+   X.timer(h,puddleDur,function() end,function() destroyPuddle(b) end)
+   X.log("OIL_POOL",h,nil,p,b.r,0)
+   -- Cohesive native Batrider oil puddle (2 persistent FX: oilPool already includes oilPoolColor & stickynapalm_impact already includes oilPool; oilSmoke binds CP3=p).
+   -- UNVERIFIED_CP: batrider_oil_pool.vpcf CP1 radius pending L3 check (VPK vpk_paths.txt:82593)
+   b.poolFx=X.particle("oilPool",p,b.r)
+   b.smoke=X.particle("oilSmoke",p)
+   if b.smoke~=nil and ParticleManager and ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(b.smoke,3,p)
+   end
+   for _,v in ipairs(m.oil) do if v.fire and not v.dead then ignite(m,v.p,v.r) end end
   end
-  for _,v in ipairs(m.oil) do if v.fire and not v.dead then ignite(m,v.p,v.r) end end
-
  elseif k=="batrider_flamebreak" then
+  adjustNativeCooldown(h,a,"batrider_7")
+  local p=GetGroundPosition(a:GetCursorPosition(),h)
+  local fbRad=R.val(a,"explosion_radius",400)+sfStat(h,"batrider_6")
   X.timer(h,(p-h:GetAbsOrigin()):Length2D()/R.val(a,"speed",1700),function()
-   ignite(m,p,R.val(a,"explosion_radius",400)+sfStat(h,"batrider_6"))
-
+   ignite(m,p,fbRad)
   end)
- elseif k=="batrider_flaming_lasso" and on[4]==1 then
-  F.spin(m,h,a,e.target or a:GetCursorTarget())
+ elseif k=="batrider_firefly" and (not on or on[3]~=1) then
+  adjustNativeCooldown(h,a,"batrider_11")
+ elseif k=="batrider_flaming_lasso" then
+  local target=e.target or (a.GetCursorTarget and a:GetCursorTarget())
+  if on and on[4]==1 then
+   if not (target and isBossTarget(target)) then
+    adjustNativeCooldown(h,a,"batrider_15")
+   end
+   F.spin(m,h,a,target)
+  else
+   adjustNativeCooldown(h,a,"batrider_15")
+  end
+ end
+end
+function F.land(m,e,h,on)
+ if not m or not e or e.attacker~=h then return end
+ local target=e.target
+ if not X.live(target) or not target.winterFoe then return end
+ local napalmBonus=sfStat(h,"batrider_1")
+ if napalmBonus>0 and target.GetModifierStackCount then
+  local stacks=tonumber(target:GetModifierStackCount("modifier_batrider_sticky_napalm",h)) or 0
+  if stacks>0 then
+   local napAb=h.FindAbilityByName and h:FindAbilityByName("batrider_sticky_napalm")
+   -- UNVERIFIED_ENGINE: DOTA_DAMAGE_FLAG_REFLECTION used to avoid native Sticky Napalm double-proccing on snowflake bonus damage.
+   pcall(ApplyDamage,{
+    victim=target,
+    attacker=h,
+    ability=X.valid(napAb) and napAb or nil,
+    damage=stacks*napalmBonus,
+    damage_type=DAMAGE_TYPE_MAGICAL,
+    damage_flags=(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0),
+   })
+  end
+ end
+ local resinBonusPct=sfStat(h,"batrider_16")
+ if resinBonusPct>0 and (not h.PassivesDisabled or not h:PassivesDisabled()) then
+  local resinAb=h.FindAbilityByName and h:FindAbilityByName("batrider_smoldering_resin")
+  if X.valid(resinAb) and (not resinAb.GetLevel or (resinAb:GetLevel() or 0)>0) then
+   local totalTicks=math.max(1,math.floor(R.val(resinAb,"total_ticks",2)+0.5))
+   local tickRate=math.max(0.1,R.val(resinAb,"tick_rate",1))
+   local atkDmg=tonumber(e.original_damage or e.damage) or (h.GetAverageTrueAttackDamage and h:GetAverageTrueAttackDamage(target)) or 0
+   local tickDmg=atkDmg*(resinBonusPct/100)
+   if tickDmg>0 then
+    local ticks=0
+    X.timer(h,tickRate,function()
+     if not X.live(h) or not X.live(target) or target.wcGone then return end
+     X.hurt(h,X.valid(resinAb) and resinAb or nil,target,tickDmg,true)
+     ticks=ticks+1
+     if ticks<totalTicks then return tickRate end
+    end)
+   end
+  end
  end
 end
 function F.children(m,h,a,p)
@@ -1785,7 +2014,11 @@ function F.children(m,h,a,p)
     if body~=nil and ParticleManager and ParticleManager.SetParticleControl then
      local spd=math.max(1,(q-p):Length2D()/0.78)
      ParticleManager:SetParticleControl(body,1,dir*spd)
+     ParticleManager:SetParticleControl(body,3,p)
      ParticleManager:SetParticleControl(body,5,q)
+    end
+    if fx~=nil and ParticleManager and ParticleManager.SetParticleControl then
+     ParticleManager:SetParticleControl(fx,3,p)
     end
     local fire=X.particle("oilFire",p,60)
     local marker=X.particle("ring",q,220)
@@ -1794,9 +2027,11 @@ function F.children(m,h,a,p)
      local f=math.min(1,(X.now()-t)/.78)
      local at=p+(q-p)*f+Vector(0,0,85*(1-f)+1120*f*(1-f))
      if X.valid(bottle) then bottle:SetAbsOrigin(at) bottle:SetAngles(f*540,VectorToAngles(dir).y,0) end
-     ParticleManager:SetParticleControl(body,0,at)
-     ParticleManager:SetParticleControl(fx,0,at)
-     ParticleManager:SetParticleControl(fire,0,at)
+     if ParticleManager and ParticleManager.SetParticleControl then
+      if body~=nil then ParticleManager:SetParticleControl(body,0,at) ParticleManager:SetParticleControl(body,3,at) end
+      if fx~=nil then ParticleManager:SetParticleControl(fx,0,at) ParticleManager:SetParticleControl(fx,3,at) end
+      if fire~=nil then ParticleManager:SetParticleControl(fire,0,at) end
+     end
      if f<1 then return .025 end
      X.log("FLAME_LAND",h,nil,i,q)
      explode(m,h,a,q,true)
@@ -1820,6 +2055,8 @@ function F.startBossReverseLasso(m,h,a,u)
    or (a.GetCooldown and tonumber(a:GetCooldown(lvl-1))) or 0
   if baseCd>0 then savedCd=baseCd end
  end
+ local lassoCdDelta=sfStat(h,"batrider_15")
+ if savedCd>0 and lassoCdDelta~=0 then savedCd=math.max(0.1,savedCd+lassoCdDelta) end
  local hp,bp=h:GetAbsOrigin(),u:GetAbsOrigin()
  local initial=math.atan2(hp.y-bp.y,hp.x-bp.x)
  -- UNVERIFIED_KV: batrider_flaming_lasso "damage" special key (DPS vs total) pending L3 check.
@@ -1887,7 +2124,13 @@ function F.startBossReverseLasso(m,h,a,u)
  end
  om.onTick=function()
   if rec.cancelled or rec.finished or rec.epoch~=X.epoch or not X.live(h) or not X.live(u) or isLassoHardInterrupted(h) then return end
-  X.hurt(h,a,u,tickDmg)
+  local napalmBonus=sfStat(h,"batrider_1")
+  local napalmExtra=0
+  if napalmBonus>0 and u.GetModifierStackCount then
+   local stacks=tonumber(u:GetModifierStackCount("modifier_batrider_sticky_napalm",h)) or 0
+   if stacks>0 then napalmExtra=stacks*napalmBonus end
+  end
+  X.hurt(h,X.valid(a) and a or nil,u,tickDmg+napalmExtra)
  end
  om.onEnd=function(natural,ang,speed)
   local hardInterrupted=(om._interrupted==true) or isLassoHardInterrupted(h)
@@ -1981,7 +2224,16 @@ function F.spin(m,h,a,u)
     ParticleManager:SetParticleControl(rec.leash,1,safePos+Vector(0,0,80))
    end
    R.foes(h,safePos,130,function(v)
-    if v~=u and (hits[v] or -1)<X.now() then X.hurt(h,a,v,120+lassoDmgBonus) hits[v]=X.now()+.6 end
+    if v~=u and (hits[v] or -1)<X.now() then
+     local napalmBonus=sfStat(h,"batrider_1")
+     local napalmExtra=0
+     if napalmBonus>0 and v.GetModifierStackCount then
+      local stacks=tonumber(v:GetModifierStackCount("modifier_batrider_sticky_napalm",h)) or 0
+      if stacks>0 then napalmExtra=stacks*napalmBonus end
+     end
+     X.hurt(h,X.valid(a) and a or nil,v,120+lassoDmgBonus+napalmExtra)
+     hits[v]=X.now()+.6
+    end
    end)
    return .025
   end,function() finishLasso(m,rec,u) end)
@@ -2010,6 +2262,8 @@ function F.cleanup(m)
   m.lassos=nil
  end
  m._wcRequestLassoRelease=nil
+ m.fireTrail=nil
+ m.fireTrailTickAt=nil
  m.air=nil
  m.flying=false
  m.costAt=nil
@@ -2048,12 +2302,64 @@ function F.tick(m,e,h,on)
    })
   end
  end
- if not m.oil or (m.oilAt or -1)>X.now() then return end
- m.oilAt=X.now()+C.oilTick
+ local now=X.now()
+ local ffDpsBonus=math.max(0,sfStat(h,"batrider_9"))
+ local ffRadBonus=math.max(0,sfStat(h,"batrider_10"))
+ local ffActive=h:IsAlive() and h.HasModifier and h:HasModifier("modifier_batrider_firefly")
+ if ffActive and (ffDpsBonus>0 or ffRadBonus>0) then
+  local ffAb=h.FindAbilityByName and h:FindAbilityByName("batrider_firefly")
+  local baseR=(X.valid(ffAb) and R.val(ffAb,"radius",250)) or 250
+  local trailDur=(X.valid(ffAb) and R.val(ffAb,"duration",15)) or 15
+  local baseDps=(X.valid(ffAb) and R.val(ffAb,"damage_per_second",0)) or 0
+  local hp=h:GetAbsOrigin()
+  m.fireTrail=m.fireTrail or {}
+  local last=m.fireTrail[#m.fireTrail]
+  if last and (hp-last.p):Length2D()<40 then
+   last.expire=now+trailDur
+   last.baseR=baseR
+   last.r=baseR+ffRadBonus
+   last.baseDps=baseDps
+  else
+   m.fireTrail[#m.fireTrail+1]={p=hp,expire=now+trailDur,baseR=baseR,r=baseR+ffRadBonus,baseDps=baseDps,a=ffAb}
+  end
+ end
+ if m.fireTrail and #m.fireTrail>0 then
+  for i=#m.fireTrail,1,-1 do
+   if m.fireTrail[i].expire<=now then table.remove(m.fireTrail,i) end
+  end
+  if #m.fireTrail==0 then
+   m.fireTrail=nil
+   m.fireTrailTickAt=nil
+  elseif (ffDpsBonus>0 or ffRadBonus>0) and now>=(m.fireTrailTickAt or -1) then
+   m.fireTrailTickAt=now+0.5
+   local hit={}
+   for _,node in ipairs(m.fireTrail) do
+    local srcAb=X.valid(node.a) and node.a or nil
+    for _,v in ipairs(X.all(h,node.p,node.r)) do
+     if v.winterFoe and X.live(v) then
+      local inBase=(v:GetAbsOrigin()-node.p):Length2D()<=node.baseR
+      local prev=hit[v]
+      if not prev then
+       hit[v]={inBase=inBase,baseDps=node.baseDps,a=srcAb}
+      elseif inBase then
+       prev.inBase=true
+       prev.a=srcAb
+      end
+     end
+    end
+   end
+   for v,info in pairs(hit) do
+    local dps=info.inBase and ffDpsBonus or ((ffRadBonus>0) and (info.baseDps+ffDpsBonus) or 0)
+    if dps>0 then X.hurt(h,info.a,v,dps*0.5,false) end
+   end
+  end
+ end
+ if not m.oil or (m.oilAt or -1)>now then return end
+ m.oilAt=now+C.oilTick
  local targets={}
  for i=#m.oil,1,-1 do
   local b=m.oil[i]
-  if b.dead or b.epoch~=X.epoch or b.finish<=X.now() then
+  if b.dead or b.epoch~=X.epoch or b.finish<=now then
    destroyPuddle(b)
    table.remove(m.oil,i)
   end
@@ -2063,12 +2369,22 @@ function F.tick(m,e,h,on)
   if b.fire then ensurePuddleFlames(m,b) end
   R.foes(h,b.p,b.r,function(u) if not targets[u] or b.fire then targets[u]=b end end)
  end
+ local napalmBonus=sfStat(h,"batrider_1")
  for v,b in pairs(targets) do
   local key="modifier_batrider_sticky_napalm"
   local old=v:GetModifierStackCount(key,h)
-  local mod=v:AddNewModifier(h,b.a,key,{duration=R.val(b.a,"duration",6)})
-  if mod then mod:SetStackCount(math.min(10,old+1)) end
-  if b.fire then local before=v:GetHealth() X.hurt(h,b.a,v,C.burn*C.oilTick) X.log("NAPALM_TICK",h,v,before,X.valid(v) and v:GetHealth() or 0) end
+  local newStacks=math.min(10,old+1)
+  local napAb=X.valid(b.a) and b.a or (h.FindAbilityByName and h:FindAbilityByName("batrider_sticky_napalm"))
+  local srcAb=X.valid(napAb) and napAb or nil
+  local mod=v:AddNewModifier(h,srcAb,key,{duration=srcAb and R.val(srcAb,"duration",6) or 6})
+  if mod then mod:SetStackCount(newStacks) end
+  if b.fire then
+   local before=v:GetHealth()
+   local napalmStacks=mod and newStacks or old
+   local extra=napalmBonus>0 and (napalmStacks*napalmBonus) or 0
+   X.hurt(h,srcAb,v,C.burn*C.oilTick+extra)
+   X.log("NAPALM_TICK",h,v,before,X.valid(v) and v:GetHealth() or 0)
+  end
  end
 end
 end
