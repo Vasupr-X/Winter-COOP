@@ -162,8 +162,12 @@ local function runSuite()
    _team = opts.team or 2,
    _hp = opts.hp or 1000,
    _maxHp = opts.maxHp or 1000,
+   _baseMaxHp = opts.maxHp or 1000,
+   _bonusMaxHp = 0,
    _mana = opts.mana or 500,
    _maxMana = opts.maxMana or 500,
+   _baseMaxMana = opts.maxMana or 500,
+   _bonusMaxMana = 0,
    _alive = (opts.alive ~= false),
    _null = false,
    _isHero = (opts.isHero ~= false),
@@ -198,21 +202,54 @@ local function runSuite()
   function u:GetTeamNumber() return self._team end
   function u:GetPlayerOwnerID() return self._playerId end
   function u:GetHealth() return self._hp end
-  function u:GetMaxHealth() return self._maxHp end
+  function u:GetMaxHealth()
+   local modBonus = 0
+   for _, m in pairs(self._mods) do
+    if m and not m:IsNull() and m.GetModifierHealthBonus then
+     modBonus = modBonus + (tonumber(m:GetModifierHealthBonus()) or 0)
+    end
+   end
+   return math.max(1, (self._baseMaxHp or self._maxHp) + (self._bonusMaxHp or 0) + modBonus)
+  end
+  function u:CalculateStatBonus()
+   self._maxHp = self:GetMaxHealth()
+   self._maxMana = self:GetMaxMana()
+   if self._hp > self._maxHp then self._hp = self._maxHp end
+   if self._mana > self._maxMana then self._mana = self._maxMana end
+  end
   function u:SetHealth(v)
-   self._hp = math.max(0, math.min(self._maxHp, v))
+   local mx = self:GetMaxHealth()
+   self._hp = math.max(0, math.min(mx, v))
    if self._hp <= 0 then self._alive = false end
   end
   function u:Heal(amt)
    self._heals[#self._heals + 1] = amt
-   self._hp = math.min(self._maxHp, self._hp + amt)
+   local mx = self:GetMaxHealth()
+   self._hp = math.min(mx, self._hp + amt)
   end
   function u:GetMana() return self._mana end
-  function u:GetMaxMana() return self._maxMana end
-  function u:SetMana(v) self._mana = math.max(0, math.min(self._maxMana, v)) end
+  function u:GetMaxMana()
+   return math.max(1, (self._baseMaxMana or self._maxMana) + (self._bonusMaxMana or 0))
+  end
+  function u:SetMana(v)
+   local mx = self:GetMaxMana()
+   self._mana = math.max(0, math.min(mx, v))
+  end
   function u:GiveMana(amt)
    self._manaGained[#self._manaGained + 1] = amt
-   self._mana = math.min(self._maxMana, self._mana + amt)
+   local mx = self:GetMaxMana()
+   self._mana = math.min(mx, self._mana + amt)
+   local bm = self._mods["modifier_wc_blue"]
+   if bm and bm.OnManaGained then bm:OnManaGained({ unit = self, gain = amt }) end
+  end
+  function u:RespawnHero()
+   self._alive = true
+   local mxHp = self:GetMaxHealth()
+   local mxMp = self:GetMaxMana()
+   self._hp = mxHp
+   self._mana = mxMp
+   local bm = self._mods["modifier_wc_blue"]
+   if bm and bm.OnRespawn then bm:OnRespawn({ unit = self }) end
   end
   function u:HasScepter() return self._hasScepter end
   function u:IsAlive() return self._alive and not self._null end
@@ -408,6 +445,13 @@ local function runSuite()
  _G.MODIFIER_PROPERTY_DISABLE_HEALING = 10
  _G.MODIFIER_PROPERTY_MODEL_CHANGE = 11
  _G.MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE = 12
+ _G.MODIFIER_PROPERTY_HEALTH_BONUS = 23
+ _G.MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL = 24
+ _G.MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE = 25
+ _G.MODIFIER_EVENT_ON_SPENT_MANA = 26
+ _G.MODIFIER_EVENT_ON_ABILITY_EXECUTED = 27
+ _G.MODIFIER_EVENT_ON_RESPAWN = 28
+ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
  _G.MODIFIER_STATE_NO_HEALTH_BAR = 13
  _G.MODIFIER_STATE_NOT_ON_MINIMAP = 14
  _G.MODIFIER_STATE_ATTACK_IMMUNE = 15
@@ -424,6 +468,7 @@ local function runSuite()
  package.loaded["winter.ai.pudge_junior_ai"] = { cfg = { evalInterval = 0.2 } }
  package.loaded["winter.run"] = { config = { reward = 200 }, hearts = function() return 3 end }
  package.loaded["winter.trace"] = {
+  log = function() end,
   event = function() end,
   particleCreate = function() end,
   particlePop = function() end,
@@ -631,31 +676,146 @@ local function runSuite()
  end
 
  -- =========================================================================
- -- (b) Lich R7 tests
+ -- (b) Lich R7 + Reverse-Huskar Vital Mana (Items 3, 4, 5) tests
  -- =========================================================================
  do
-  local hl = makeUnit("npc_dota_hero_lich", makeVec(0, 0, 0), { team = 2, hp = 1000, maxHp = 1000, mana = 600, maxMana = 600 })
+  local hl = makeUnit("npc_dota_hero_lich", makeVec(0, 0, 0), { team = 2, hp = 1000, maxHp = 1000, mana = 1000, maxMana = 1000 })
   local ml = { h = hl, on = { 1, 1, 1, 1 } }
   local nova = makeAbility("lich_frost_nova", { caster = hl, manaCost = 100, specials = { aoe_damage = 120 } })
-  local itemAb = makeAbility("item_dagon", { caster = hl, isItem = true })
+  local itemAb = makeAbility("item_dagon", { caster = hl, isItem = true, manaCost = 120 })
+  local passiveAb = makeAbility("lich_innate", { caster = hl, manaCost = 50 })
+  passiveAb.GetBehaviorInt = function() return DOTA_ABILITY_BEHAVIOR_PASSIVE end
+  local exitAb = makeAbility("wc_exit", { caster = hl })
+  local jumpAb = makeAbility("wc_jump", { caster = hl })
   hl._abilities.lich_frost_nova = nova
 
-  -- 1. I.sync immediately attaches and removes modifier_wc_blue without calling I.tick
+  -- 1. I.sync immediately attaches modifier_wc_blue (Reverse-Huskar, NO MANACOST_PERCENTAGE_STACKING, unconditional DISABLE_HEALING=1)
   I.sync(ml, nil, hl, ml.on)
   local blue = hl:FindModifierByName("modifier_wc_blue")
   assert(blue ~= nil, "I.sync with on[4]==1 must attach modifier_wc_blue immediately")
-  assert(blue:GetModifierPercentageManacostStacking() == 100, "modifier_wc_blue must zero native mana cost")
+  assert(blue.GetModifierPercentageManacostStacking == nil, "modifier_wc_blue must NOT declare MANACOST_PERCENTAGE_STACKING (def_mana_tax collision)")
+  local declared = blue:DeclareFunctions()
+  local sawOverride, sawOverrideVal, sawHpBonus, sawDisableHeal, sawManacostStack = false, false, false, false, false
+  for _, fnEnum in ipairs(declared) do
+   if fnEnum == MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL then sawOverride = true end
+   if fnEnum == MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE then sawOverrideVal = true end
+   if fnEnum == MODIFIER_PROPERTY_HEALTH_BONUS then sawHpBonus = true end
+   if fnEnum == MODIFIER_PROPERTY_DISABLE_HEALING then sawDisableHeal = true end
+   if fnEnum == MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING then sawManacostStack = true end
+  end
+  assert(sawOverride and sawOverrideVal and sawHpBonus and sawDisableHeal and not sawManacostStack,
+   "modifier_wc_blue DeclareFunctions contract mismatch")
   local blueState = blue:CheckState()
   assert(blueState and blueState[MODIFIER_STATE_NO_HEALTH_BAR] == true, "modifier_wc_blue must hide native overhead health bar")
 
-  -- Preserve modifier_wc_frozen healing cocoon fix (modifier_wc_blue.lua)
-  assert(blue:GetDisableHealing() == 1, "Vital Mana must block ordinary healing outside cocoon")
+  -- Unconditional DISABLE_HEALING = 1 (NO Frost Shield / modifier_wc_frozen / allowHeal exceptions!)
+  assert(blue:GetDisableHealing() == 1, "Vital Mana must unconditionally disable healing")
   hl:AddNewModifier(hl, nil, "modifier_lich_frost_shield", { duration = 5 })
-  assert(blue:GetDisableHealing() == 0, "Vital Mana must allow healing during modifier_lich_frost_shield")
+  assert(blue:GetDisableHealing() == 1, "Item 5: Vital Mana must block healing even during modifier_lich_frost_shield")
   hl:RemoveModifierByName("modifier_lich_frost_shield")
   hl:AddNewModifier(hl, nil, "modifier_wc_frozen", { duration = 5 })
-  assert(blue:GetDisableHealing() == 0, "Vital Mana must allow healing during modifier_wc_frozen cocoon")
+  assert(blue:GetDisableHealing() == 1, "Item 5: Vital Mana must block healing even during modifier_wc_frozen")
   hl:RemoveModifierByName("modifier_wc_frozen")
+
+  -- Item 3: OVERRIDE_ABILITY_SPECIAL / _VALUE on Server & Client VM via CustomTransmitterData
+  local pNova = { ability = nova, ability_special_value = "AbilityManaCost" }
+  assert(blue:GetModifierOverrideAbilitySpecial(pNova) == 1, "Must override AbilityManaCost on hero spell")
+  assert(blue:GetModifierOverrideAbilitySpecialValue(pNova) == 150, "Overridden AbilityManaCost must be 15% of MaxMana (150)")
+  assert(blue:GetModifierOverrideAbilitySpecial({ ability = itemAb, ability_special_value = "AbilityManaCost" }) == 0, "Must NOT override item mana cost")
+  assert(blue:GetModifierOverrideAbilitySpecial({ ability = passiveAb, ability_special_value = "AbilityManaCost" }) == 0, "Must NOT override passive ability")
+  assert(blue:GetModifierOverrideAbilitySpecial({ ability = exitAb, ability_special_value = "AbilityManaCost" }) == 0, "Must NOT override wc_exit")
+  assert(blue:GetModifierOverrideAbilitySpecial({ ability = jumpAb, ability_special_value = "AbilityManaCost" }) == 0, "Must NOT override wc_jump")
+  local tx = blue:AddCustomTransmitterData()
+  local savedIsServer = _G.IsServer
+  _G.IsServer = function() return false end
+  local clientBlue = setmetatable({ GetParent = function() return hl end }, { __index = _G.modifier_wc_blue })
+  clientBlue:OnCreated()
+  clientBlue:HandleCustomTransmitterData(tx)
+  assert(clientBlue:GetModifierHealthBonus() == tx.hpComp, "Client VM must replicate hpComp")
+  assert(clientBlue:GetModifierOverrideAbilitySpecial(pNova) == 1 and clientBlue:GetModifierOverrideAbilitySpecialValue(pNova) == 150,
+   "Client VM must render 150 AbilityManaCost via CustomTransmitterData")
+  _G.IsServer = savedIsServer
+  blue:SetSecondWindFree(true)
+  assert(blue:GetModifierOverrideAbilitySpecialValue(pNova) == 0, "Second Wind must override AbilityManaCost to 0")
+  local txSw = blue:AddCustomTransmitterData()
+  _G.IsServer = function() return false end
+  clientBlue:HandleCustomTransmitterData(txSw)
+  assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pNova) == 0, "Client VM must replicate Second Wind free=0 cost")
+  _G.IsServer = savedIsServer
+  blue:SetSecondWindFree(false)
+
+  -- Item 4: Reverse-Huskar 1:1 MaxHP == MaxMana locking (STR/Vit/Heart/SF-HP=0, INT/Energy/Mystic/SF-MP=1:1, PointBooster/Scepter=MP only)
+  local baseHp0 = hl:GetMaxHealth()
+  local baseMp0 = hl:GetMaxMana()
+  assert(baseHp0 == 1000 and baseMp0 == 1000, "Initial Reverse-Huskar lock must match 1000 == 1000")
+  -- +STR / Vitality Booster / Heart / Snowflake health (+600 HP only)
+  hl._bonusMaxHp = 600
+  blue:SyncVitalMana()
+  assert(hl:GetMaxHealth() == 1000 and blue:GetModifierHealthBonus() == -600, "STR/Vitality/Heart/SF health must yield 0 net MaxHP")
+  -- +INT / Energy Booster / Mystic Staff / Snowflake mana (+250 MP only)
+  hl._bonusMaxHp = 0
+  hl._bonusMaxMana = 250
+  hl._mana = hl._mana * (1250 / 1000)
+  blue:SyncVitalMana()
+  assert(hl:GetMaxHealth() == 1250 and hl:GetMaxMana() == 1250 and blue:GetModifierHealthBonus() == 250,
+   "INT/EnergyBooster/MysticStaff/SF mana must scale MaxHP 1:1 with MaxMana")
+  -- Point Booster / Scepter (+175 HP and +175 MP simultaneously -> ONLY +175 total, zero double-counting!)
+  hl._bonusMaxHp = 175
+  hl._bonusMaxMana = 425
+  hl._mana = hl._mana * (1425 / 1250)
+  blue:SyncVitalMana()
+  assert(hl:GetMaxHealth() == 1425 and hl:GetMaxMana() == 1425 and blue:GetModifierHealthBonus() == 250,
+   "Point Booster/Scepter must grant ONLY Mana component with ZERO double-counting")
+  -- Restore baseline 1000/1000 and test anti-exploit drop/pickup (exact % ratio, ZERO free heal!)
+  hl._bonusMaxHp = 0
+  hl._bonusMaxMana = 0
+  hl._mana = 500
+  blue._maxMana = 1000
+  blue._vital = 500
+  blue._syncedHp = 500
+  blue._syncedMana = 500
+  hl._hp = 500
+  blue:SyncVitalMana()
+  -- Percentage-scaled pickup & drop Energy Booster (+250 MP)
+  hl._bonusMaxMana = 250
+  hl._mana = 625 -- 50% of 1250
+  blue:SyncVitalMana()
+  assert(math.abs(blue._vital - 625) < 0.01 and hl:GetHealth() == 625, "Pickup Energy Booster at 50% must yield 625/1250")
+  hl._bonusMaxMana = 0
+  hl._mana = 500 -- 50% of 1000
+  blue:SyncVitalMana()
+  assert(math.abs(blue._vital - 500) < 0.01 and hl:GetHealth() == 500, "Drop Energy Booster must yield exact 500/1000 (0 free heal)")
+  -- Worst-case flat-clamped drop (engine leaves mana at 625 instead of scaling to 500)
+  hl._bonusMaxMana = 250
+  hl._mana = 625
+  blue:SyncVitalMana()
+  hl._bonusMaxMana = 0
+  hl._mana = 625 -- naive flat clamp!
+  blue:SyncVitalMana()
+  assert(math.abs(blue._vital - 500) < 0.01 and hl:GetHealth() == 500, "Even flat-clamped Energy Booster drop must give 0 free heal")
+  -- Phantom upward HP ignored & overwritten back down
+  hl._hp = 900
+  blue:SyncVitalMana()
+  assert(hl:GetHealth() == 500 and math.abs(blue._vital - 500) < 0.01, "Phantom upward HP must be ignored and overwritten")
+  -- Genuine mana restoration (passive regen, GiveMana Arcane Boots, mana potion, combo potion mana-only, Regen rune mana)
+  hl:GiveMana(135) -- triggers OnManaGained -> SyncVitalMana
+  assert(math.abs(blue._vital - 635) < 0.01 and hl:GetHealth() == 635, "GiveMana (Arcane Boots) must restore Vital Mana & engine HP")
+  -- Passive regen drift on tick
+  hl._mana = hl._mana + 12.5
+  blue:OnIntervalThink()
+  assert(math.abs(blue._vital - 647.5) < 0.01 and hl:GetHealth() == 648, "Passive mana regen must restore Vital Mana")
+  -- HP drop from real damage reduces Vital Mana
+  hl._hp = 448
+  blue:OnTakeDamage({ unit = hl, damage = 200 })
+  assert(math.abs(blue._vital - 447.5) < 0.01 and hl:GetHealth() == 448, "Damage drop must subtract from Vital Mana")
+  -- Lethal death -> Respawn reset (NEVER SetHealth(1) on dead hero!)
+  hl._hp = 0
+  hl._alive = false
+  blue:SyncVitalMana()
+  assert(blue._wasDead == true and blue._vital == 0 and hl._hp == 0 and not hl:IsAlive(), "Dead hero must never be forced to 1 HP")
+  hl:RespawnHero()
+  assert(blue._wasDead == false and blue._vital == 1000 and hl:GetHealth() == 1000 and hl:GetMana() == 1000,
+   "Respawn must reset Vital Mana to full MaxMana")
 
   -- Valve KV base mana fallbacks (no orig lich_frost_nova on caster so fallback table is exercised for wc_snow)
   local gazeFb = makeAbility("lich_sinister_gaze", { caster = hl, level = 3, manaCost = 0 })
@@ -665,66 +825,136 @@ local function runSuite()
   assert(I.getBaseManaCost(gazeFb) == 25, "lich_sinister_gaze lvl 3 fallback must be 25")
   assert(I.getBaseManaCost(snowFb) == 150, "wc_snow lvl 4 fallback must be 150")
 
-  -- Dynamic status readout: cost depends on MAX Vital Mana (150 at 1000/400/1 HP)
-  local st1 = I.status(ml)
-  assert(st1 == "MP 1000/1000 · стоимость 150", "Unexpected Vital Mana status: " .. tostring(st1))
-  hl:SetHealth(400)
-  assert(I.status(ml) == "MP 400/1000 · стоимость 150", "MAX-based spell cost must remain 150 at 400/1000 HP")
-  hl:SetHealth(1)
-  assert(I.status(ml) == "MP 1/1000 · стоимость 150", "MAX-based spell cost must remain 150 at 1/1000 HP")
+  -- Item 3: I.status no longer emits "MP X/Y · стоимость Z"
+  assert(I.status(ml) == nil, "Item 3: I.status must NOT emit 'MP X/Y · стоимость Z'")
   hl.wcOrbit = {}
-  assert(I.status(ml) == nil, "I.status must defer to orbit HUD while orbiting")
+  assert(I.status(ml) == nil, "I.status must return nil while orbiting")
   hl.wcOrbit = nil
 
-  -- Cast affordability enforcement (MAX-based 150 cost)
+  -- Cast affordability enforcement (MAX-based 150 cost) & ZERO double-charging when native deducted mana!
   hl._abilityList = { nova }
-  hl:SetHealth(400)
+  hl._hp = 400; hl._mana = 400; blue._vital = 400; blue._syncedHp = 400; blue._syncedMana = 400
   local costs400 = I.computeAbilityCosts(hl, 0)
-  assert(costs400[1].cost == 150 and costs400[1].affordable == 1, "At 400/1000 HP cost must be 150 and affordable")
-  hl:SetHealth(149)
+  assert(costs400[1].cost == 150 and costs400[1].affordable == 1, "At 400/1000 Vital Mana cost must be 150 and affordable")
+  -- Native deducted 150 mana (400 -> 250) before I.cast runs -> I.cast MUST NOT double-charge to 100!
+  hl._mana = 250
+  local resNative = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
+  assert(resNative == true and hl:GetHealth() == 250 and hl:GetMana() == 250 and math.abs(blue._vital - 250) < 0.01,
+   "I.cast must NOT double-charge when native OVERRIDE_ABILITY_SPECIAL already deducted spellCost")
+  -- Unaffordable cast (149 < 150)
+  hl._hp = 149; hl._mana = 149; blue._vital = 149; blue._syncedHp = 149; blue._syncedMana = 149
   local costs149 = I.computeAbilityCosts(hl, 0)
-  assert(costs149[1].cost == 150 and costs149[1].affordable == 0, "At 149/1000 HP cost must be 150 and unaffordable")
+  assert(costs149[1].cost == 150 and costs149[1].affordable == 0, "At 149/1000 cost must be 150 and unaffordable")
   local okAff149, req149 = I.canAffordAbility(hl, nova, 0)
   assert(okAff149 == false and req149 == 150, "canAffordAbility must reject 149 < 150")
   feedbackEvents = {}
   nova._cdEnded = 0
   local res149 = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
   assert(res149 == false and hl:GetHealth() == 149 and nova._cdEnded == 1 and #feedbackEvents == 1,
-   "Unaffordable I.cast must abort, refund cooldown, preserve HP, and emit HUD error")
+   "Unaffordable I.cast must abort, refund cooldown, preserve Vital Mana, and emit HUD error")
   assert(feedbackEvents[1].event == "wc_ui_feedback" and feedbackEvents[1].payload.reason == "not_enough_vital_mana")
-  hl:SetHealth(150)
+  -- Boundary cast 150 >= 150 (clamping to 1 Vital Mana, native deducted 0 fallback!)
+  hl._hp = 150; hl._mana = 150; blue._vital = 150; blue._syncedHp = 150; blue._syncedMana = 150
   local okAff150 = I.canAffordAbility(hl, nova, 0)
-  assert(okAff150 == true, "canAffordAbility must allow 150 >= 150 (clamping to 1 HP)")
+  assert(okAff150 == true, "canAffordAbility must allow 150 >= 150 (clamping to 1)")
   local res150 = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
-  assert(res150 == true and hl:GetHealth() == 1, "Affordable 150/150 cast must succeed and keep Lich alive at 1 HP")
-  hl:SetHealth(1)
+  assert(res150 == true and hl:GetHealth() == 1 and hl:GetMana() == 1, "Affordable 150/150 cast must succeed and keep Lich alive at 1")
   local res1 = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
-  assert(res1 == false and hl:GetHealth() == 1, "Cast at 1/1000 HP must be rejected")
-  hl:SetHealth(500)
+  assert(res1 == false and hl:GetHealth() == 1, "Cast at 1/1000 must be rejected")
+  hl._hp = 500; hl._mana = 500; blue._vital = 500; blue._syncedHp = 500; blue._syncedMana = 500
 
-  -- Toggling G4 off via I.sync IMMEDIATELY removes modifier_wc_blue (no 0.2s tick lag!)
-  ml.on = { 1, 1, 1, 0 }
-  I.sync(ml, nil, hl, ml.on)
-  assert(not hl:HasModifier("modifier_wc_blue"), "I.sync must remove modifier_wc_blue immediately when on[4]~=1")
-
-  -- Re-enable and verify I.hurt null/invalid guards + valid spell leech
-  ml.on = { 1, 1, 1, 1 }
-  I.sync(ml, nil, hl, ml.on)
+  -- Item 5: I.hurt spell-leech COMPLETELY removed (0 heals on valid enemy spell hit!)
+  hl._heals = {}
   I.hurt(ml, nil, hl, ml.on)
-  I.hurt(ml, { attacker = hl, unit = nil, inflictor = nova, damage = 200 }, hl, ml.on)
-  local nullUnit = makeUnit("npc_dead", makeVec(0, 0, 0), { team = 3, winterFoe = true })
-  nullUnit._null = true
-  I.hurt(ml, { attacker = hl, unit = nullUnit, inflictor = nova, damage = 200 }, hl, ml.on)
-  I.hurt(ml, { attacker = hl, unit = makeUnit("npc_foe", makeVec(0, 0, 0), { team = 3, winterFoe = true }), inflictor = nova, damage = nil }, hl, ml.on)
-  I.hurt(ml, { attacker = hl, unit = makeUnit("npc_foe", makeVec(0, 0, 0), { team = 3, winterFoe = true }), inflictor = itemAb, damage = 200 }, hl, ml.on)
-  assert(#hl._heals == 0, "Invalid/nil/null/item hurt events must produce 0 heals without crashing")
-
   local foe = makeUnit("npc_dota_creep_badguys_melee", makeVec(100, 0, 0), { team = 3, isHero = false, winterFoe = true })
   I.hurt(ml, { attacker = hl, unit = foe, inflictor = nova, damage = 200 }, hl, ml.on)
-  assert(#hl._heals == 1 and math.abs(hl._heals[1] - 24) < 0.01, "Valid spell hit must leech 12% (24 HP)")
-  assert(hl:FindModifierByName("modifier_wc_blue").allowHeal == nil, "allowHeal flag must be cleared after spell leech")
+  assert(#hl._heals == 0, "Item 5: I.hurt must NOT spell-leech Heal() on Vital-Mana Lich")
+
+  -- Item 5: Chen Hand of God / Penitence heal, CommonGifts (Panic/Kill/Regen rune), Potions (HP/Mana/Combo)
+  do
+   local prevHealCnt = #hl._heals
+   -- Potions: HP potion (k=1) skipped; Mana potion (k=2) restores via GiveMana; Combo potion (k=4) mana-only
+   package.loaded["winter.potions"] = nil
+   local Potions = require("winter.potions")
+   hl._hp = 500; hl._mana = 500; blue._vital = 500; blue._syncedHp = 500; blue._syncedMana = 500
+   -- Test k=1 (HP), k=2 (Mana), k=4 (Combo) directly via drop? No, drop uses RandomInt, so verify Chen + CommonGifts directly and check potions source logic via forced RandomInt!
+   local savedXProp = X.prop
+   X.prop = function(_, p) return makeUnit("prop_dynamic", p, { team = 2, isHero = false }) end
+   local savedHlPos = hl:GetAbsOrigin()
+   local isoPos = makeVec(5000, 5000, 0)
+   hl:SetAbsOrigin(isoPos)
+   local savedRandInt = _G.RandomInt
+   _G.RandomInt = function() return 1 end -- k=1 (weight 35)
+   local savedRandVec = _G.RandomVector
+   _G.RandomVector = function() return makeVec(0, 0, 0) end
+   Potions.drop(hl, isoPos)
+   stepTimers(now + 1.0)
+   assert(#hl._heals == prevHealCnt and math.abs(blue._vital - 500) < 0.01, "Item 5: HP potion (k=1) must NOT heal Vital-Mana Lich")
+   _G.RandomInt = function() return 50 end -- k=2 (35 < 50 <= 60)
+   Potions.drop(hl, isoPos)
+   stepTimers(now + 1.0)
+   assert(#hl._heals == prevHealCnt and math.abs(blue._vital - 750) < 0.01 and hl:GetHealth() == 750,
+    "Item 5: Mana potion (k=2) must restore 25% Vital Mana (500 -> 750)")
+   hl._hp = 500; hl._mana = 500; blue._vital = 500; blue._syncedHp = 500; blue._syncedMana = 500
+   _G.RandomInt = function() return 95 end -- k=4 (combo)
+   Potions.drop(hl, isoPos)
+   stepTimers(now + 35.0)
+   assert(#hl._heals == prevHealCnt and blue._vital > 500 and countActiveTimers() == 0,
+    "Item 5: Combo potion (k=4) must restore Vital Mana via GiveMana ONLY (0 Heal, 0 leaked timers)")
+   hl:SetAbsOrigin(savedHlPos)
+   _G.RandomInt = savedRandInt
+   _G.RandomVector = savedRandVec
+   X.prop = savedXProp
+
+   -- CommonGifts: Panic Attack trigger + kill heal + Regeneration rune (HP skipped, MP works)
+   package.loaded["winter.common_gifts"] = nil
+   package.loaded["winter.snowflakes"] = { getStat = function() return 0 end, aggregateStats = function() return { stats = {} } end }
+   local CG = require("winter.common_gifts")
+   CG.grant(0, "panic_attack")
+   CG.grant(0, "rune_stash")
+   hl._hp = 200; hl._mana = 200; blue._vital = 200; blue._syncedHp = 200; blue._syncedMana = 200
+   hl.GetHealthPercent = function() return 20 end
+   local okP, buffP = CG.onHeroDamaged(0, hl, now)
+   assert(okP == true and buffP.heal == 0 and #hl._heals == prevHealCnt and hl:GetHealth() == 200,
+    "Item 5: Panic Attack must NOT heal Vital-Mana Lich")
+   local okK, healK = CG.onHeroKill(0, hl, now)
+   assert(okK == true and healK == 0 and #hl._heals == prevHealCnt and hl:GetHealth() == 200,
+    "Item 5: Panic Attack kill heal must NOT heal Vital-Mana Lich")
+   CG.storeRune(0, "regeneration")
+   local okR, _, effR = CG.consumeRune(0, hl)
+   assert(okR == true and effR.healed == 0 and effR.manaRestored == 800 and #hl._heals == prevHealCnt,
+    "Item 5: Regeneration rune must skip HP heal and restore full mana on Vital-Mana Lich")
+   hl.GetHealthPercent = nil
+
+   -- Chen Hand of God / Penitence heal skipped (0 Heal, 0 fake G4 excess barrier!)
+   package.loaded["winter.chen"] = nil
+   local chenMod = { on = { 1, 1, 1, 1 }, h = makeUnit("npc_dota_hero_chen", makeVec(0, 0, 0), { team = 2 }), arena = { foes = {}, units = {} } }
+   local savedRMods = R.modules.chen
+   local chenSkills = {}
+   local savedSkill = R.skill
+   R.skill = function(k, b, fn) chenSkills[k] = fn; return class({}) end
+   require("winter.chen")(R)
+   R.skill = savedSkill
+   hl._hp = 900; hl._mana = 900; blue._vital = 900; blue._syncedHp = 900; blue._syncedMana = 900
+   chenMod.h._abilities.chen_penitence = makeAbility("chen_penitence", { caster = chenMod.h, level = 4, specials = { speed = 50000, duration = 6 } })
+   chenSkills.pen(chenMod, nil, nil, chenMod.h, hl)
+   stepTimers(now + 0.5)
+   assert(#hl._heals == prevHealCnt and not hl:HasModifier("modifier_wc_excess"),
+    "Item 5: Chen heal must NOT heal or grant fake G4 overheal barrier to Vital-Mana Lich")
+   R.modules.chen = savedRMods
+  end
+
+  -- Toggling G4 off via I.sync IMMEDIATELY removes modifier_wc_blue (restoring real Strength HP pool!)
+  ml.on = { 1, 1, 1, 0 }
+  hl._bonusMaxHp = 500
+  I.sync(ml, nil, hl, ml.on)
+  assert(not hl:HasModifier("modifier_wc_blue"), "I.sync must remove modifier_wc_blue immediately when on[4]~=1")
+  assert(hl:GetMaxHealth() == 1500, "Removing modifier_wc_blue must immediately restore real HP pool")
+  hl._bonusMaxHp = 0
 
   -- I.cleanup removes modifier_wc_blue cleanly
+  ml.on = { 1, 1, 1, 1 }
+  I.sync(ml, nil, hl, ml.on)
   I.cleanup(ml)
   assert(not hl:HasModifier("modifier_wc_blue"), "I.cleanup must remove modifier_wc_blue")
   I.cleanup(nil)
@@ -741,13 +971,15 @@ local function runSuite()
   assert(nova._onSpellStartCalls == 0, "wc_snow must NOT bypass directly to lich_frost_nova:OnSpellStart() on boss")
   assert(snow._cdEnded == 1 and #hl._manaGained == manaBefore + 1, "Rejected boss cast must reset CD and refund mana when Vital Mana is OFF")
 
-  -- Vital Mana ON must NOT refund mana via GiveMana (prevents free HP heal exploit)
-  hl:AddNewModifier(hl, nil, "modifier_wc_blue", { duration = -1 })
+  -- Item 3: Vital Mana ON MUST refund mana via GiveMana and sync modifier_wc_blue on rejected wc_snow cast!
+  local blueRef = hl:AddNewModifier(hl, nil, "modifier_wc_blue", { duration = -1 })
+  hl._hp = 600; hl._mana = 600; blueRef._vital = 600; blueRef._syncedHp = 600; blueRef._syncedMana = 600
   local manaBeforeBlue = #hl._manaGained
   local healsBeforeBlue = #hl._heals
   snow:OnSpellStart()
-  assert(nova._onSpellStartCalls == 0 and #hl._manaGained == manaBeforeBlue and #hl._heals == healsBeforeBlue,
-   "Rejected boss cast under Vital Mana must NOT call GiveMana or heal")
+  assert(nova._onSpellStartCalls == 0 and #hl._manaGained == manaBeforeBlue + 1 and #hl._heals == healsBeforeBlue,
+   "Item 3: Rejected boss cast under Vital Mana must refund mana via GiveMana (0 Heal)")
+  assert(hl:GetHealth() == 700 and math.abs(blueRef._vital - 700) < 0.01, "Refunded wc_snow mana must sync back into Vital Mana")
   hl:RemoveModifierByName("modifier_wc_blue")
 
   -- Disallowed captain check (temporarily toggle allowCaptain = false)
@@ -962,7 +1194,7 @@ local function runSuite()
   end
  end
 
- print("[WC] Faceless Void & Lich R7 regression tests passed (MK precache, G2 no-op, cleanup, Vital Mana sync/hurt/status/cocoon, wc_snow boss/captain reject, native wc_orbit)")
+ print("[WC] Faceless Void & Lich R7 regression tests passed (MK precache, G2 no-op, cleanup, Reverse-Huskar Vital Mana, OVERRIDE_ABILITY_SPECIAL, mana-only restoration, Chen/CG/Potions, wc_snow refund, native wc_orbit)")
 end
 
 local function run()

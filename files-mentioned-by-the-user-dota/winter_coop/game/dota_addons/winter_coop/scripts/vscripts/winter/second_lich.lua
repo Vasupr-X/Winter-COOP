@@ -171,7 +171,11 @@ function wc_snow:OnSpellStart()
  if BossImmunity.isBoss(u) or (u.captain and not C.allowCaptain) then
   self:EndCooldown()
   local mc=self.GetManaCost and self:GetManaCost(math.max(0,(self.GetLevel and self:GetLevel() or 1)-1)) or 0
-  if mc>0 and not h:HasModifier("modifier_wc_blue") then h:GiveMana(mc) end
+  if mc>0 and h.GiveMana then
+   h:GiveMana(mc)
+   local blue=h.FindModifierByName and h:FindModifierByName("modifier_wc_blue")
+   if blue and blue.SyncVitalMana then blue:SyncVitalMana() end
+  end
   X.log("SNOW_REJECT",h,u,BossImmunity.isBoss(u) and "boss" or "captain")
   return
  end
@@ -179,7 +183,11 @@ function wc_snow:OnSpellStart()
  if not point or (point-p):Length2D()<1 then
   self:EndCooldown()
   local mc=self.GetManaCost and self:GetManaCost(math.max(0,(self.GetLevel and self:GetLevel() or 1)-1)) or 0
-  if mc>0 and not h:HasModifier("modifier_wc_blue") then h:GiveMana(mc) end
+  if mc>0 and h.GiveMana then
+   h:GiveMana(mc)
+   local blue=h.FindModifierByName and h:FindModifierByName("modifier_wc_blue")
+   if blue and blue.SyncVitalMana then blue:SyncVitalMana() end
+  end
   print("[WC] ERROR missing vector order") return
  end
  local d=point-p d.z=0 d=d:Normalized()

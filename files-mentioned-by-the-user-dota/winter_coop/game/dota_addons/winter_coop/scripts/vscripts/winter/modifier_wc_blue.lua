@@ -1,9 +1,50 @@
--- Client-VM safe modifier for Lich Gift 4 (Unified Blue Vital Mana).
+-- Client-VM safe modifier for Lich Gift 4 (Unified Blue Vital Mana — Reverse-Huskar Architecture).
 -- ZERO require() calls, ZERO server-only globals, ZERO top-level Valve enum reads.
 -- Hides native green+blue overhead bar via MODIFIER_STATE_NO_HEALTH_BAR so Panorama
 -- renders the crisp 60 FPS #LichOverheadBar directly.
+--
+-- Reverse-Huskar contract:
+--   * MaxHealth is locked 1:1 to MaxMana via MODIFIER_PROPERTY_HEALTH_BONUS (_hpComp).
+--     STR, Vitality Booster, Heart, and Snowflake health contribute 0 net MaxHP.
+--     INT, Energy Booster, Mystic Staff, and Snowflake mana contribute +1:1 Max Vital Mana.
+--     Point Booster / Scepter contribute ONLY their Mana component (no double-counting).
+--   * Authoritative _vital float is driven ONLY by genuine mana gains and damage drops.
+--     Phantom upward HP is ignored and overwritten. MaxMana changes preserve exact % ratio
+--     (zero free heal on item drop/buy/sell/swap/level-up).
+--   * GetDisableHealing() returns 1 unconditionally (no Heal/lifesteal/Frost Shield bypass).
+--   * Native AbilityManaCost overridden via OVERRIDE_ABILITY_SPECIAL (+ CustomTransmitterData)
+--     without MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING (no def_mana_tax collision).
 
 modifier_wc_blue = class({})
+
+local function clamp(v, lo, hi)
+ if v < lo then return lo end
+ if v > hi then return hi end
+ return v
+end
+
+local function isValidEnt(u)
+ return u ~= nil and (not u.IsNull or not u:IsNull())
+end
+
+local function isOverridableAbility(ab, parent)
+ if not isValidEnt(ab) then return false end
+ if ab.IsItem and ab:IsItem() then return false end
+ local name = (ab.GetAbilityName and ab:GetAbilityName()) or ""
+ if name == "" or name == "wc_exit" or name == "wc_jump" then return false end
+ if parent ~= nil and ab.GetCaster then
+  local okC, caster = pcall(ab.GetCaster, ab)
+  if okC and caster ~= nil and caster ~= parent then return false end
+ end
+ local passiveMask = rawget(_G, "DOTA_ABILITY_BEHAVIOR_PASSIVE") or 0
+ if passiveMask > 0 and ab.GetBehaviorInt and bit and bit.band then
+  local okB, behavior = pcall(ab.GetBehaviorInt, ab)
+  if okB and type(behavior) == "number" and bit.band(behavior, passiveMask) ~= 0 then
+   return false
+  end
+ end
+ return true
+end
 
 function modifier_wc_blue:IsHidden() return false end
 function modifier_wc_blue:IsDebuff() return false end
@@ -13,9 +54,15 @@ function modifier_wc_blue:GetTexture() return "lich_frost_nova" end
 
 function modifier_wc_blue:DeclareFunctions()
  return {
-  MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING,
-  MODIFIER_EVENT_ON_MANA_GAINED,
+  MODIFIER_PROPERTY_HEALTH_BONUS,
   MODIFIER_PROPERTY_DISABLE_HEALING,
+  MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL,
+  MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE,
+  MODIFIER_EVENT_ON_MANA_GAINED,
+  MODIFIER_EVENT_ON_SPENT_MANA,
+  MODIFIER_EVENT_ON_TAKEDAMAGE,
+  MODIFIER_EVENT_ON_ABILITY_EXECUTED,
+  MODIFIER_EVENT_ON_RESPAWN,
  }
 end
 
@@ -25,27 +72,242 @@ function modifier_wc_blue:CheckState()
  }
 end
 
-function modifier_wc_blue:GetModifierPercentageManacostStacking()
- return 100
+function modifier_wc_blue:GetModifierHealthBonus()
+ return self._hpComp or 0
 end
 
--- R6 §3.14: Lich Gift 4 blocks ordinary HP healing/regen except mana-linked heals,
--- spell leech, and Frost Shield (W) cocoon (modifier_lich_frost_shield / modifier_wc_frozen).
 function modifier_wc_blue:GetDisableHealing()
- if self.allowHeal then return 0 end
- local p = self:GetParent()
- if p and (not p.IsNull or not p:IsNull()) and p.HasModifier and
-    (p:HasModifier("modifier_lich_frost_shield") or p:HasModifier("modifier_wc_frozen")) then
-  return 0
- end
  return 1
 end
 
-function modifier_wc_blue:OnManaGained(e)
- if not IsServer() or self.adjust or not e or e.unit ~= self:GetParent() then return end
- if e.gain and e.gain > 0 and e.unit and e.unit.Heal then
-  self.allowHeal = true
-  e.unit:Heal(e.gain, nil)
-  self.allowHeal = nil
+function modifier_wc_blue:GetModifierOverrideAbilitySpecial(params)
+ if not params or params.ability_special_value ~= "AbilityManaCost" then return 0 end
+ local p = self.GetParent and self:GetParent() or nil
+ if not isOverridableAbility(params.ability, p) then return 0 end
+ return 1
+end
+
+function modifier_wc_blue:GetModifierOverrideAbilitySpecialValue(params)
+ if not params or params.ability_special_value ~= "AbilityManaCost" then return nil end
+ local p = self.GetParent and self:GetParent() or nil
+ if not isOverridableAbility(params.ability, p) then return nil end
+ if self._secondWindFree == 1 then return 0 end
+ local maxM = tonumber(self._maxMana)
+ if not maxM or maxM <= 0 then
+  maxM = (isValidEnt(p) and p.GetMaxMana and tonumber(p:GetMaxMana())) or 1
  end
+ local frac = tonumber(self._costFrac) or 0.15
+ return math.max(1, math.floor(math.max(1, maxM) * frac + 0.5))
+end
+
+function modifier_wc_blue:OnCreated(kv)
+ self._hpComp = 0
+ self._costFrac = (kv and tonumber(kv.cost_frac)) or 0.15
+ self._maxMana = nil
+ self._spellCost = 1
+ self._secondWindFree = 0
+ self._vital = nil
+ self._syncedHp = nil
+ self._syncedMana = nil
+ self._wasDead = false
+ self._syncing = false
+ if not IsServer() then return end
+ if self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
+ if self.StartIntervalThink then self:StartIntervalThink(0.03) end
+ self:SyncVitalMana({ init = true })
+end
+
+function modifier_wc_blue:OnRefresh(kv)
+ if kv and tonumber(kv.cost_frac) then
+  self._costFrac = tonumber(kv.cost_frac)
+ end
+ if not IsServer() then return end
+ self:SyncVitalMana()
+end
+
+function modifier_wc_blue:OnDestroy()
+ if not IsServer() then return end
+ local h = self.GetParent and self:GetParent() or nil
+ self._hpComp = 0
+ if isValidEnt(h) and h.CalculateStatBonus then
+  pcall(h.CalculateStatBonus, h, true)
+ end
+end
+
+function modifier_wc_blue:AddCustomTransmitterData()
+ return {
+  hpComp = self._hpComp or 0,
+  maxMana = self._maxMana or 1,
+  costFrac = self._costFrac or 0.15,
+  spellCost = self._spellCost or 1,
+  secondWindFree = self._secondWindFree or 0,
+ }
+end
+
+function modifier_wc_blue:HandleCustomTransmitterData(d)
+ if not d then return end
+ self._hpComp = tonumber(d.hpComp) or 0
+ self._maxMana = math.max(1, tonumber(d.maxMana) or 1)
+ self._costFrac = tonumber(d.costFrac) or 0.15
+ self._spellCost = math.max(1, tonumber(d.spellCost) or 1)
+ self._secondWindFree = (tonumber(d.secondWindFree) == 1) and 1 or 0
+end
+
+function modifier_wc_blue:SetSecondWindFree(flag)
+ if not IsServer() then return end
+ local nextVal = (flag == true or flag == 1) and 1 or 0
+ if nextVal ~= (self._secondWindFree or 0) then
+  self._secondWindFree = nextVal
+  if self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
+ end
+end
+
+function modifier_wc_blue:SyncVitalMana(opts)
+ if not IsServer() or self._syncing then return end
+ local h = self.GetParent and self:GetParent() or nil
+ if not isValidEnt(h) then return end
+ self._syncing = true
+ local ok, err = pcall(function()
+  local dirty = false
+  if h.IsAlive and not h:IsAlive() then
+   self._wasDead = true
+   self._vital = 0
+   self._syncedHp = 0
+   self._syncedMana = 0
+   return
+  end
+
+  local curMaxMana = math.max(1, (h.GetMaxMana and tonumber(h:GetMaxMana())) or 1)
+  local targetMax = math.max(1, math.floor(curMaxMana + 0.5))
+  local hpCompChanged = false
+  if h.GetMaxHealth then
+   local rawCurMaxHp = tonumber(h:GetMaxHealth()) or targetMax
+   local rawNonBlueMaxHp = rawCurMaxHp - (self._hpComp or 0)
+   local nextComp = math.floor((targetMax - rawNonBlueMaxHp) + 0.5)
+   if nextComp ~= (self._hpComp or 0) then
+    self._hpComp = nextComp
+    hpCompChanged = true
+    dirty = true
+    if h.CalculateStatBonus then pcall(h.CalculateStatBonus, h, true) end
+   end
+  end
+
+  local nextSpellCost = math.max(1, math.floor(targetMax * (self._costFrac or 0.15) + 0.5))
+  if nextSpellCost ~= (self._spellCost or 0) then
+   self._spellCost = nextSpellCost
+   dirty = true
+  end
+
+  local respawned = self._wasDead or (opts and opts.respawn == true)
+  if respawned then
+   self._wasDead = false
+   self._maxMana = curMaxMana
+   self._vital = curMaxMana
+   dirty = true
+   local targetHp = math.max(1, math.floor(self._vital + 0.5))
+   if h.SetHealth and (not h.GetHealth or h:GetHealth() ~= targetHp) then
+    h:SetHealth(targetHp)
+   end
+   if h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0) - self._vital) > 0.5) then
+    h:SetMana(self._vital)
+   end
+   self._syncedHp = targetHp
+   self._syncedMana = self._vital
+   if dirty and self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
+   return
+  end
+
+  local curHp = (h.GetHealth and tonumber(h:GetHealth())) or curMaxMana
+  local curMana = (h.GetMana and tonumber(h:GetMana())) or curMaxMana
+
+  if self._vital == nil or self._maxMana == nil then
+   self._maxMana = curMaxMana
+   self._vital = clamp(curMana, 1, curMaxMana)
+   self._syncedHp = math.max(1, math.floor(self._vital + 0.5))
+   self._syncedMana = self._vital
+   dirty = true
+   if h.SetHealth and curHp ~= self._syncedHp then h:SetHealth(self._syncedHp) end
+   if h.SetMana and math.abs(curMana - self._vital) > 0.5 then h:SetMana(self._vital) end
+   if dirty and self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
+   return
+  end
+
+  local baseMana = self._syncedMana
+  local maxManaChanged = false
+  local shrankMaxMana = false
+  if math.abs(curMaxMana - self._maxMana) > 0.01 then
+   maxManaChanged = true
+   local oldMax = math.max(1, self._maxMana)
+   shrankMaxMana = curMaxMana < oldMax
+   local ratio = clamp(self._vital / oldMax, 0, 1)
+   local expected = ratio * curMaxMana
+   self._vital = expected
+   self._maxMana = curMaxMana
+   baseMana = expected
+   dirty = true
+  end
+
+  if baseMana == nil then baseMana = curMana end
+  local manaDelta = curMana - baseMana
+  if manaDelta > 0 and not shrankMaxMana then
+   self._vital = clamp(self._vital + manaDelta, 0, curMaxMana)
+  end
+
+  local skipHpDrop = (opts and opts.skipHpDrop == true) or maxManaChanged or hpCompChanged
+  if not skipHpDrop and self._syncedHp ~= nil then
+   local hpDrop = self._syncedHp - curHp
+   if hpDrop > 0 then
+    self._vital = math.max(0, self._vital - hpDrop)
+   end
+  elseif (maxManaChanged or hpCompChanged) and opts and tonumber(opts.damage) and tonumber(opts.damage) > 0 then
+   self._vital = math.max(0, self._vital - tonumber(opts.damage))
+  end
+
+  local targetHp = (self._vital <= 0) and 0 or math.max(1, math.floor(self._vital + 0.5))
+  if targetHp > 0 and h.SetHealth and (not h.GetHealth or h:GetHealth() ~= targetHp) then
+   h:SetHealth(targetHp)
+  end
+  local preserveManaDrop = (opts and opts.preserveManaDrop == true)
+  if not preserveManaDrop and h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0) - self._vital) > 0.5) then
+   h:SetMana(self._vital)
+  end
+  self._syncedHp = targetHp
+  if not (preserveManaDrop and curMana < self._vital) then
+   self._syncedMana = self._vital
+  end
+
+  if dirty and self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
+ end)
+ self._syncing = false
+ if not ok then error(err, 0) end
+end
+
+function modifier_wc_blue:OnIntervalThink()
+ if not IsServer() then return end
+ self:SyncVitalMana()
+end
+
+function modifier_wc_blue:OnRespawn(e)
+ if not IsServer() or not e or e.unit ~= self:GetParent() then return end
+ self:SyncVitalMana({ respawn = true })
+end
+
+function modifier_wc_blue:OnTakeDamage(e)
+ if not IsServer() or not e or e.unit ~= self:GetParent() then return end
+ self:SyncVitalMana({ damage = e.damage })
+end
+
+function modifier_wc_blue:OnManaGained(e)
+ if not IsServer() or not e or e.unit ~= self:GetParent() then return end
+ self:SyncVitalMana()
+end
+
+function modifier_wc_blue:OnSpentMana(e)
+ if not IsServer() or not e or e.unit ~= self:GetParent() then return end
+ self:SyncVitalMana({ preserveManaDrop = (e.ability ~= nil) })
+end
+
+function modifier_wc_blue:OnAbilityExecuted(e)
+ if not IsServer() or not e or e.unit ~= self:GetParent() then return end
+ self:SyncVitalMana({ preserveManaDrop = (e.ability ~= nil) })
 end

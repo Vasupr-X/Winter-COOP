@@ -158,6 +158,7 @@ end
 local Commons=require("winter.common_gifts")
 function M:OnSpentMana(e)
  if not IsServer() or e.unit~=self.h or not e.ability or e.ability:IsItem() or (e.cost or 0)<=0 or bit.band(e.ability:GetBehaviorInt(),DOTA_ABILITY_BEHAVIOR_TOGGLE)~=0 then return end
+ if self.kind=="lich" and self.on and self.on[4]==1 then return end
  if Commons.spent(self.h:GetPlayerOwnerID(),e.cost or 0,now()) then self.h:GiveMana(e.cost) end
 end
 function M:GetModifierSpellAmplify_Percentage()
@@ -969,8 +970,9 @@ function G.hudData(pid)
  local costFrac=0.15
  local okCfg,ccfg=pcall(require,"winter.complex_cfg")
  if okCfg and ccfg and ccfg.lich and ccfg.lich.cost then costFrac=ccfg.lich.cost end
- local spellCost=vitalActive==1 and math.max(1,math.floor(maxHp*costFrac+0.5)) or 0
+ local spellCost=vitalActive==1 and math.max(1,math.floor(((maxMp>0 and maxMp) or maxHp)*costFrac+0.5)) or 0
  local vitalAbilities=vitalActive==1 and computeLichAbilityCosts(h,pid,hp,spellCost) or {}
+ local manaRegen=math.floor((tonumber(h.GetManaRegen and h:GetManaRegen()) or 0)*10+0.5)/10
  local on=m.on or {0,0,0,0}
  local limit=m.limit or 4
  local canToggle=(Mode.cfg().allowToggleAnytime or (R.game and R.game.phase=="lobby")) and 1 or 0
@@ -988,10 +990,6 @@ function G.hudData(pid)
  end
  if m.kind=="juggernaut" then metrics.stance=m.stance or 1 end
  if m.kind=="drow_ranger" then metrics.power=m.power and 1 or 0 end
- if m.kind=="lich" and vitalActive==1 then
-  metrics.vitalHp=hp
-  metrics.costPct=math.floor(costFrac*100+0.5)
- end
  if m.kind=="lycan" then
   local pounceAb=h.FindAbilityByName and h:FindAbilityByName("wc_lycan_pounce") or nil
   local hasPounce=(m.on and m.on[4]==1) or (pounceAb and (not pounceAb.IsHidden or not pounceAb:IsHidden()))
@@ -1034,6 +1032,7 @@ function G.hudData(pid)
     active=vitalActive,
     current=vitalActive==1 and hp or mp,
     max=vitalActive==1 and maxHp or maxMp,
+    regen=manaRegen,
     spellCost=spellCost,
     orbiting=(h.wcOrbit~=nil) and 1 or 0,
     heroEntIndex=(h.entindex and h:entindex()) or -1,

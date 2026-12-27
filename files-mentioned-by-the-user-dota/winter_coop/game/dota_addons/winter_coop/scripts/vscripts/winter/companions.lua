@@ -7,10 +7,39 @@ end
 local I,P={},{}
 R.modules.lich=I R.modules.pudge=P
 local function getSpellVitalCost(h)
- local maxHp=math.max(1,math.floor((tonumber(h and h.GetMaxHealth and h:GetMaxHealth()) or 1)+0.5))
- return math.max(1,math.floor(maxHp*cfg.lich.cost+0.5))
+ local maxMana=tonumber(h and h.GetMaxMana and h:GetMaxMana()) or 0
+ if maxMana<=0 then maxMana=tonumber(h and h.GetMaxHealth and h:GetMaxHealth()) or 1 end
+ maxMana=math.max(1,math.floor(maxMana+0.5))
+ return math.max(1,math.floor(maxMana*cfg.lich.cost+0.5))
 end
 I.getSpellVitalCost=getSpellVitalCost
+local function isSecondWindFree(pid)
+ if pid==nil or pid<0 then return false end
+ local okCG,CG=pcall(require,"winter.common_gifts")
+ if not okCG or not CG then return false end
+ if type(CG.isSecondWindReady)=="function" then
+  local okR,ready=pcall(CG.isSecondWindReady,pid)
+  return okR and ready==true
+ end
+ local st=CG.playerState and CG.playerState[pid]
+ local nowT=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+ return (st and st.active and st.active.second_wind and st.nextFree and nowT>=st.nextFree) and true or false
+end
+local function syncBlueMod(h,b)
+ if not b then return end
+ b._costFrac=cfg.lich.cost
+ local pid=h and h.GetPlayerOwnerID and h:GetPlayerOwnerID()
+ if b.SetSecondWindFree then
+  b:SetSecondWindFree(isSecondWindFree(pid))
+ else
+  local nextVal=isSecondWindFree(pid) and 1 or 0
+  if nextVal~=(b._secondWindFree or 0) then
+   b._secondWindFree=nextVal
+   if b.SendBuffRefreshToClients then b:SendBuffRefreshToClients() end
+  end
+ end
+ if b.SyncVitalMana then b:SyncVitalMana() end
+end
 function I.sync(m,e,h,on)
  h=h or (m and m.h)
  on=on or (m and m.on)
@@ -19,9 +48,11 @@ function I.sync(m,e,h,on)
   h:RemoveModifierByName("modifier_wc_blue")
   return
  end
- if X.live(h) and not h:HasModifier("modifier_wc_blue") then
-  R.buff(h,h,"blue",-1,nil)
+ local b=h:FindModifierByName("modifier_wc_blue")
+ if not b and X.live(h) then
+  b=R.buff(h,h,"blue",-1,nil)
  end
+ if b then syncBlueMod(h,b) end
 end
 function I.cleanup(m)
  local h=m and m.h
@@ -43,18 +74,15 @@ local function sfStat(h,key)
 end
 function I.tick(m,e,h,on)
  if not on or on[4]~=1 then if X.valid(h) then h:RemoveModifierByName("modifier_wc_blue") end return end
- if not X.live(h) then return end
- local b=h:FindModifierByName("modifier_wc_blue") or R.buff(h,h,"blue",-1,nil)
- if not b then return end
- local maxHp=h:GetMaxHealth()
- local curHp=h:GetHealth()
- local maxMana=h:GetMaxMana()
- if isFiniteNum(maxHp) and maxHp>0 and isFiniteNum(curHp) and isFiniteNum(maxMana) then
-  b.adjust=true
-  local okSet,errSet=pcall(h.SetMana,h,maxMana*curHp/maxHp)
-  b.adjust=nil
-  if not okSet then error(errSet,0) end
+ if not X.valid(h) then return end
+ local b=h:FindModifierByName("modifier_wc_blue")
+ if not X.live(h) then
+  if b and b.SyncVitalMana then b:SyncVitalMana() end
+  return
  end
+ b=b or R.buff(h,h,"blue",-1,nil)
+ if not b then return end
+ syncBlueMod(h,b)
 end
 -- Fallback Lich base mana costs when GetManaCost returns 0 under 100% reduction
 -- and KV/SpecialValue queries are unavailable. Frost Nova & Sinister Gaze aligned to Valve KV;
@@ -145,18 +173,6 @@ function I.getBaseManaCost(ab)
  end
  return 0
 end
-local function isSecondWindFree(pid)
- if pid==nil or pid<0 then return false end
- local okCG,CG=pcall(require,"winter.common_gifts")
- if not okCG or not CG then return false end
- if type(CG.isSecondWindReady)=="function" then
-  local okR,ready=pcall(CG.isSecondWindReady,pid)
-  return okR and ready==true
- end
- local st=CG.playerState and CG.playerState[pid]
- local nowT=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
- return (st and st.active and st.active.second_wind and st.nextFree and nowT>=st.nextFree) and true or false
-end
 local function syncHudNow(pid)
  if pid==nil or pid<0 then return end
  pcall(function() require("winter.ui_sync").syncPlayerHud(pid) end)
@@ -180,7 +196,8 @@ local function emitVitalManaError(h,pid,cost)
 end
 function I.canAffordAbility(h,ab,pid)
  if not X.valid(h) or not X.valid(ab) then return true,0 end
- if not h.HasModifier or not h:HasModifier("modifier_wc_blue") then return true,0 end
+ local mod=h.FindModifierByName and h:FindModifierByName("modifier_wc_blue") or nil
+ if not mod then return true,0 end
  local name=(ab.GetAbilityName and ab:GetAbilityName()) or ""
  if name=="wc_exit" or name=="wc_jump" then return true,0 end
  local rawCost=I.getBaseManaCost(ab)
@@ -190,15 +207,17 @@ function I.canAffordAbility(h,ab,pid)
   local okP,ownerId=pcall(h.GetPlayerOwnerID,h)
   if okP then pid=ownerId end
  end
+ if mod.SyncVitalMana then mod:SyncVitalMana() end
+ local curVital=(mod._vital~=nil) and mod._vital or (tonumber(h:GetHealth()) or 0)
  if not isItem then
   local toggleMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_TOGGLE") or 0
   local behavior=(ab.GetBehaviorInt and tonumber(ab:GetBehaviorInt())) or 0
   local isToggle=toggleMask>0 and bit and bit.band and bit.band(behavior,toggleMask)~=0
   if not isToggle and isSecondWindFree(pid) then return true,0 end
   local cost=getSpellVitalCost(h)
-  return (tonumber(h:GetHealth()) or 0)>=cost,cost
+  return curVital>=cost,cost
  end
- return (tonumber(h:GetHealth()) or 0)>=rawCost,rawCost
+ return curVital>=rawCost,rawCost
 end
 function I.computeAbilityCosts(h,pid)
  local out={}
@@ -282,6 +301,9 @@ function I.cast(m,e,h,on)
  if rawCost>0 then
   local isItem=(e.ability.IsItem and e.ability:IsItem()) and true or false
   local pid=h.GetPlayerOwnerID and h:GetPlayerOwnerID()
+  local mod=h.FindModifierByName and h:FindModifierByName("modifier_wc_blue") or nil
+  local curMana=(h.GetMana and tonumber(h:GetMana())) or 0
+  local actualManaSpent=mod and math.max(0,(mod._syncedMana or curMana)-curMana) or 0
   if not isItem then
    local toggleMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_TOGGLE") or 0
    local behavior=(e.ability.GetBehaviorInt and tonumber(e.ability:GetBehaviorInt())) or 0
@@ -295,12 +317,44 @@ function I.cast(m,e,h,on)
      consumed=okS and resS==true
     end
     if consumed then
+     if mod then
+      if actualManaSpent>0 and h.GiveMana then h:GiveMana(actualManaSpent) end
+      if mod.SetSecondWindFree then mod:SetSecondWindFree(false) end
+      if mod.SyncVitalMana then mod:SyncVitalMana() end
+     end
      syncHudNow(pid)
      return true
     end
    end
   end
   local cost=isItem and math.floor(rawCost+0.5) or getSpellVitalCost(h)
+  if mod then
+   local beforeVital=(mod._vital~=nil) and mod._vital or (tonumber(h:GetHealth()) or 0)
+   if not isFiniteNum(beforeVital) then beforeVital=0 end
+   if beforeVital<cost then
+    if actualManaSpent>0 and h.GiveMana then h:GiveMana(actualManaSpent) end
+    if mod.SyncVitalMana then mod:SyncVitalMana({skipHpDrop=true}) end
+    if e.ability.EndCooldown then e.ability:EndCooldown() end
+    emitVitalManaError(h,pid,cost)
+    syncHudNow(pid)
+    return false
+   end
+   local extraDeduct=cost-actualManaSpent
+   local nextVital=math.max(1,beforeVital-actualManaSpent-extraDeduct)
+   mod._vital=nextVital
+   mod._syncedMana=nextVital
+   local targetHp=math.max(1,math.floor(nextVital+0.5))
+   mod._syncedHp=targetHp
+   local prevSync=mod._syncing
+   mod._syncing=true
+   if h.SetHealth and (not h.GetHealth or h:GetHealth()~=targetHp) then h:SetHealth(targetHp) end
+   if h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0)-nextVital)>0.5) then h:SetMana(nextVital) end
+   mod._syncing=prevSync
+   if nextVital~=beforeVital then
+    syncHudNow(pid)
+   end
+   return true
+  end
   local beforeHp=tonumber(h:GetHealth())
   if not isFiniteNum(beforeHp) then beforeHp=0 end
   if beforeHp<cost then
@@ -318,24 +372,11 @@ function I.cast(m,e,h,on)
  end
 end
 function I.hurt(m,e,h,on)
- if on and on[4]==1 and e and e.attacker==h and X.valid(e.unit) and e.unit.winterFoe and X.valid(e.inflictor) and not e.inflictor:IsItem() and X.live(h) and e.damage and e.damage>0 then
-  local b=h:FindModifierByName("modifier_wc_blue")
-  if b then b.allowHeal=true end
-  local okHeal,errHeal=pcall(h.Heal,h,e.damage*cfg.lich.leech,e.inflictor)
-  if b then b.allowHeal=nil end
-  if not okHeal then error(errHeal,0) end
-  syncHudNow(h.GetPlayerOwnerID and h:GetPlayerOwnerID())
- end
+ -- Item 5: Vital-Mana Lich has strictly mana-only restoration; spell-leech Heal() removed.
 end
 function I.status(m,e,h,on)
- h=h or (m and m.h)
- on=on or (m and m.on)
- if on and on[4]==1 and X.valid(h) and not h.wcOrbit then
-  local hp=math.floor(tonumber(h:GetHealth()) or 0)
-  local maxHp=math.floor(tonumber(h:GetMaxHealth()) or 0)
-  local cost=getSpellVitalCost(h)
-  return "MP "..hp.."/"..maxHp.." · стоимость "..cost
- end
+ -- Item 3: Native HUD/ability costs replace the obsolete "MP X/Y · стоимость Z" readout.
+ return nil
 end
 local PJ=require("winter.ai.pudge_junior_ai")
 X.models.son="models/heroes/pudge_cute/pudge_cute.vmdl"
