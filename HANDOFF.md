@@ -3,7 +3,8 @@
 ## Статус веток (27.12.2026 — Единый накопительный пакет Package 8c)
 
 - **`dev/r7-pkg8-l3fixes` (АКТИВНАЯ ВЕТКА — НАКОПИТЕЛЬНЫЙ ПАКЕТ PACKAGE 8c: `inner_3840` 8×8 + ET + LICH 15%/25% CURRENT + DROW + NATIVE WEARABLES + 3 ТОРГОВЦА И 7 NPC + W2/W3 ФИКСЫ + 209/253 СНЕЖИНОК):**
-  - **Замороженный проверенный игровой коммит:** **`1783ae7159c4e0f5fa004522020270e65413eebe`** (`reviewed_tree_sha = 51160b970c75c7a9d104307e3be5dd592967b881`). *(Текущий коммит документации поверх `1783ae7` меняет только 4 `.md`-файла и не затрагивает код, KV, карты или инструменты.)*
+  - **Замороженный проверенный игровой коммит:** **`1783ae7159c4e0f5fa004522020270e65413eebe`** (`reviewed_tree_sha = 51160b970c75c7a9d104307e3be5dd592967b881`). *(Коммиты документации и handoff поверх `1783ae7` не затрагивают `files-mentioned-by-the-user-dota/` или `tools/`.)*
+  - **Файлы передачи Guard 2 (`ReqId = r7-pkg8c-final`):** `handoff/requests/r7-pkg8c-final.json`, `handoff/reviews/r7-pkg8c-final.json`, `handoff/reviews/r7-pkg8c-final.md`.
   - **Установленная база у владельца (НЕ тронута, сохранять бэкап):** **`dev/r7-trunk`** — Package 7 **`05a049a496121e74591aab890a3c8f8877753c14`** (reviewed `eb875addf3b19d4045dbab855a7c749b50fcaaa1`).
   - **`dev/r7-pkg8` (архив Batches 1–3, не изменялась):** `79905fe989192f646070952d8fe832abf7e65a1f` (reviewed `0a6841d397ed70c8364f7a9985c43662fb344f3d`).
   - **`main` (не изменялась):** `f38d2b796445f9e38dc33f10aef3b407de8aa69d`.

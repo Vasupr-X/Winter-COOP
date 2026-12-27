@@ -1,0 +1,18 @@
+{
+    "schema_version":  1,
+    "req_id":  "r7-pkg8c-final",
+    "branch":  "dev/r7-pkg8-l3fixes",
+    "slice":  "Package 8c Cumulative - Native Hero Wearables, Drow Vertical Overhaul, inner_3840 8x8 Option A \u0026 ET 32/64, Lich 15/25 Current Vital Mana, 3 Trade Merchants \u0026 7 Full NPCs, 16 Heroes, Bosses/AI/Economy, 209/253 Snowflakes",
+    "include_content":  true,
+    "vmap_changed":  true,
+    "expected_vpk_sha256":  "",
+    "playtest_card":  "docs/CODEX_L3_COMPACT_RUNBOOK.md",
+    "l3_tasks":  [
+                     "Step 1 (sync): git fetch origin dev/r7-pkg8-l3fixes; git checkout dev/r7-pkg8-l3fixes; git pull --ff-only origin dev/r7-pkg8-l3fixes",
+                     "Step 2 (compile inner_3840 map/court.vmat/Panorama): powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId r7-pkg8c-final -GeometryProfile inner_3840 -CompileTargets map,panorama -DotaRoot \"D:\\SteamLibrary\\steamapps\\common\\dota 2 beta\"",
+                     "Step 3 (atomic install ONLY after explicit owner approval): powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -ReqId r7-pkg8c-final -BuildManifest handoff/builds/r7-pkg8c-final.build.json -DotaRoot \"D:\\SteamLibrary\\steamapps\\common\\dota 2 beta\"",
+                     "Step 4 (compact L3 console/VScript probe per docs/CODEX_L3_COMPACT_RUNBOOK.md; do NOT play Dota 2 for L4)"
+                 ],
+    "created_utc":  "2026-12-27T19:55:19.8913105Z",
+    "geometry_profile":  "inner_3840"
+}

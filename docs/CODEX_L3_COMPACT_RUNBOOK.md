@@ -1,7 +1,8 @@
 # Codex L3 Compact Runbook (Quota-Saving, Zero-GUI Protocol)
 
 > **Purpose:** Execute ALL pending `L3_ENGINE_TECH` verification for the cumulative **`dev/r7-pkg8-l3fixes`** package (**Package 8c**) in **ONE** compile, **ONE** atomic install *(only after explicit owner approval)*, and **ONE** automated console/VScript probe outputting **ONE** compact report file.  
-> **Target Frozen Code Commit:** `reviewed_commit_sha = 1783ae7159c4e0f5fa004522020270e65413eebe` (`reviewed_tree_sha = 51160b970c75c7a9d104307e3be5dd592967b881`) on branch **`dev/r7-pkg8-l3fixes`**. *(Docs commit on top adds zero code changes.)*  
+> **Target Frozen Code Commit:** `reviewed_commit_sha = 1783ae7159c4e0f5fa004522020270e65413eebe` (`reviewed_tree_sha = 51160b970c75c7a9d104307e3be5dd592967b881`) on branch **`dev/r7-pkg8-l3fixes`**. *(Docs/handoff commits on top add zero changes under `files-mentioned-by-the-user-dota/` or `tools/`.)*  
+> **Handoff Request / Review ID:** `ReqId = r7-pkg8c-final` (`handoff/requests/r7-pkg8c-final.json`, `handoff/reviews/r7-pkg8c-final.json`).  
 > **Currently Installed Owner Build (Keep Backup!):** Package 7 on `dev/r7-trunk` (`05a049a496121e74591aab890a3c8f8877753c14`).  
 > **Strict Quota & Safety Rules:**
 > - **NO** manual GUI clicking tours, **NO** screenshot galleries, **NO** exploratory gameplay edits inside the L3 session.
@@ -12,11 +13,11 @@
 
 ## Step 1 — Single Compile & Real RERL Sample (`tools/build_local_artifacts.ps1`)
 
-Run from the clean, review-approved checkout (replace `<ReqId>`, `<RepoRoot>`, `<DotaRoot>`):
+Run from the clean, review-approved checkout (replace `<RepoRoot>`, `<DotaRoot>`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "<RepoRoot>\tools\build_local_artifacts.ps1" `
-  -ReqId "<ReqId>" `
+  -ReqId "r7-pkg8c-final" `
   -RepoRoot "<RepoRoot>" `
   -DotaRoot "<DotaRoot>" `
   -GeometryProfile "inner_3840" `
@@ -24,7 +25,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<RepoRoot>\tools\build_loca
 ```
 
 **Verify & record (exact stdout only):**
-1. Exit code `0` and manifest written at `handoff\builds\<ReqId>.build.json` with `geometry_profile: "inner_3840"`.
+1. Exit code `0` and manifest written at `handoff\builds\r7-pkg8c-final.build.json` with `geometry_profile: "inner_3840"`.
 2. `court_vmat_g_tspecular_<8hex>.vtex_c` exists in `output_hashes` (any superseded hash listed in `deleted_obsolete_outputs`).
 3. `RERL check PASS` printed for both `materials/wc_frost/court.vmat_c` and `materials/overviews/winter_coliseum.vmat_c`.
 4. **Save ONE verbatim `resourceinfo.exe -all` RERL excerpt** for `court.vmat_c` (block header + texture dependency lines) into the final report.
@@ -41,16 +42,16 @@ Keep the installed **Package 7 (`05a049a`)** backup intact via a dedicated exter
 ```powershell
 # Optional dry-run first:
 powershell -NoProfile -ExecutionPolicy Bypass -File "<RepoRoot>\tools\process_handoff.ps1" `
-  -ReqId "<ReqId>" -RepoRoot "<RepoRoot>" -DotaRoot "<DotaRoot>" -BackupDir "<BackupDir>" `
-  -BuildManifest "<RepoRoot>\handoff\builds\<ReqId>.build.json" -WhatIf
+  -ReqId "r7-pkg8c-final" -RepoRoot "<RepoRoot>" -DotaRoot "<DotaRoot>" -BackupDir "<BackupDir>" `
+  -BuildManifest "<RepoRoot>\handoff\builds\r7-pkg8c-final.build.json" -WhatIf
 
 # Real atomic install (owner-approved only):
 powershell -NoProfile -ExecutionPolicy Bypass -File "<RepoRoot>\tools\process_handoff.ps1" `
-  -ReqId "<ReqId>" -RepoRoot "<RepoRoot>" -DotaRoot "<DotaRoot>" -BackupDir "<BackupDir>" `
-  -BuildManifest "<RepoRoot>\handoff\builds\<ReqId>.build.json"
+  -ReqId "r7-pkg8c-final" -RepoRoot "<RepoRoot>" -DotaRoot "<DotaRoot>" -BackupDir "<BackupDir>" `
+  -BuildManifest "<RepoRoot>\handoff\builds\r7-pkg8c-final.build.json"
 ```
 
-**Verify:** exit `0`, `handoff\results\<ReqId>.result.json` has `install_status: "COMMITTED"`, `validators_exit: 0`, and `backup_dir` populated (preserving Package 7 `05a049a`).
+**Verify:** exit `0`, `handoff\results\r7-pkg8c-final.result.json` has `install_status: "COMMITTED"`, `validators_exit: 0`, and `backup_dir` populated (preserving Package 7 `05a049a`).
 
 ---
 
