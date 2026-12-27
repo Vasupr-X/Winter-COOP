@@ -1,0 +1,18 @@
+{
+    "schema_version":  1,
+    "req_id":  "r7-pkg7-final",
+    "branch":  "dev/r7-trunk",
+    "slice":  "Playtest Package 7 Final - Forensic Recovery + Patch-7052 Calibration + Ogre Option A + Modular KV Wearables + Shop/H9/C3 46 Snowflakes + First Ancient Winter Colosseum Artistic Pass (5280x5280 core 100pct free)",
+    "include_content":  true,
+    "vmap_changed":  true,
+    "expected_vpk_sha256":  "",
+    "playtest_card":  "docs/PLAYTHROUGH_GUIDE_R7.md",
+    "l3_tasks":  [
+                     "Step 1 (sync): git fetch origin dev/r7-trunk; git checkout dev/r7-trunk; git pull --ff-only origin dev/r7-trunk",
+                     "Step 2 (compile inner_5280 map/court.vmat/Panorama): powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId r7-pkg7-final -GeometryProfile inner_5280 -DotaRoot \"D:\\SteamLibrary\\steamapps\\common\\dota 2 beta\"",
+                     "Step 3 (atomic install with Guard 1-4 and full validators): powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -RequestFile handoff/requests/r7-pkg7-final.json -BuildManifest handoff/builds/r7-pkg7-final.build.json -DotaRoot \"D:\\SteamLibrary\\steamapps\\common\\dota 2 beta\"",
+                     "Step 4 (report L3 compile results and SHA-256 install summary; do NOT launch Dota 2 or Steam without owner consent)"
+                 ],
+    "created_utc":  "2026-12-27T00:07:55.9305719Z",
+    "geometry_profile":  "inner_5280"
+}

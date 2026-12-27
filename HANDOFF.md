@@ -1,7 +1,9 @@
 # Winter Coop — Актуальная точка передачи (`dev/r7-trunk`)
 
 - **Единая рабочая основа (`ACTIVE_BASE`):** `dev/r7-trunk` (`main` не изменялся, остаётся на `f38d2b796445f9e38dc33f10aef3b407de8aa69d`).
-- **Статус установки (решение владельца 26–27.12.2026):** Установка игровой сборки по-прежнему требует отдельного разрешения владельца (установленная сборка владельца не изменялась, 233/233 SHA-256). Все результаты сохранены и интегрированы в `origin/dev/r7-trunk` (с учётом возможного прекращения удалённого доступа 29 декабря).
+- **Статус установки (разрешено владельцем 27.12.2026):** **Package 7 (`r7-pkg7-final`) РАЗРЕШЁН владельцем к локальной компиляции и установке Codex** на базе проверенного неизменяемого коммита **`eb875addf3b19d4045dbab855a7c749b50fcaaa1`** (`reviewed_tree_sha = e086b5beb2bc5b59b4d12027bc0a4f92a60fd16b`).
+  - Request: [handoff/requests/r7-pkg7-final.json](handoff/requests/r7-pkg7-final.json)
+  - Review: [handoff/reviews/r7-pkg7-final.json](handoff/reviews/r7-pkg7-final.json) ([summary](handoff/reviews/r7-pkg7-final.md), `APPROVE_FOR_PLAYTEST`, `SAME_FAMILY_FALLBACK`)
 - **Каталог патча `7052` развёрнут локально** (gitignored `local_vpk_cache/auto-7052-v2/`): `105 920` путей VPK, `283/283` VMDL, `294/298` VPCF, `70/70` звуковых банков (`3 174` событий), `25/25` VMAT, `9/9` HUD XML, `5 959` предметов, `74` портрета, 8 PNG-листов пилота.
 
 ---

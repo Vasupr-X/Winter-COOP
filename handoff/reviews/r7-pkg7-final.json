@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "req_id": "r7-pkg7-final",
+    "base_ref": "af65ad1",
+    "reviewed_commit_sha": "eb875addf3b19d4045dbab855a7c749b50fcaaa1",
+    "reviewed_tree_sha": "e086b5beb2bc5b59b4d12027bc0a4f92a60fd16b",
+    "verdict": "APPROVE_FOR_PLAYTEST",
+    "reviewer_model": "wc-reviewer independent multi-stream Red-Team audits across all vertical slices (Package 7 Forensic Recovery + Catalog v2/Roster/Bosses/Mirrors + Ogre Option A/ResourceInfo + Patch-7052 CP/Sound/Wearables/Shop/H9/C3 + First Colosseum Artistic Pass & 5280x5280 Core Clearance, Round-2 APPROVE on all streams) [SAME_FAMILY_FALLBACK; third-party Claude quota exhausted]",
+    "review_family": "SAME_FAMILY_FALLBACK",
+    "attempts": 2,
+    "validators_exit": 0,
+    "timestamp_utc": "2026-12-27T00:07:00.0000000Z",
+    "summary_path": "handoff/reviews/r7-pkg7-final.md"
+}
