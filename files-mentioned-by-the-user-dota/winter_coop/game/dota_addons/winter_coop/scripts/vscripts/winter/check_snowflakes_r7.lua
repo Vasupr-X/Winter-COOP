@@ -1612,6 +1612,172 @@ end
    setIsServer = function(v) isServerFlag = v end,
   })
 
+  -- ----------------------------------------------------------------------
+  -- Direction H Regressions:
+  --  1. Synchronous dota_item_combined inside AddItemByName preserves offer.socket
+  --  2. Transient ground-drop / courier grace window (DROP_GRACE_SEC = 10.0)
+  -- ----------------------------------------------------------------------
+  local function makeInvHero(pid, startGold, startEnt)
+   local h = {
+    _pid = pid,
+    _gold = startGold or 5000,
+    _slots = {},
+    _nextEnt = startEnt or 900,
+    _mods = {},
+   }
+   function h:IsNull() return false end
+   function h:GetPlayerOwnerID() return self._pid end
+   function h:GetGold() return self._gold end
+   function h:SpendGold(amt) self._gold = math.max(0, self._gold - amt) end
+   function h:ModifyGold(d) self._gold = math.max(0, self._gold + d) end
+   function h:GetItemInSlot(slot) return self._slots[slot] end
+   function h:AddItemByName(name)
+    for slot = 0, 14 do
+     if not self._slots[slot] then
+      self._nextEnt = self._nextEnt + 1
+      local ei = self._nextEnt
+      local it = {
+       _ent = ei,
+       _name = name,
+       IsNull = function() return false end,
+       entindex = function() return ei end,
+       GetAbilityName = function() return name end,
+      }
+      self._slots[slot] = it
+      return it
+     end
+    end
+    return nil
+   end
+   function h:RemoveItem(it)
+    for slot = 0, 14 do
+     if self._slots[slot] == it then self._slots[slot] = nil; return true end
+    end
+    return false
+   end
+   function h:FindModifierByName(n) return self._mods[n] end
+   function h:AddNewModifier(_, _, n, kv)
+    local cls = rawget(_G, n)
+    if cls then
+     local m = makeModInstance(cls, kv)
+     self._mods[n] = m
+     return m
+    end
+    return nil
+   end
+   function h:RemoveModifierByName(n) self._mods[n] = nil end
+   return h
+  end
+
+  -- 1a. Sync dota_item_combined with 1 tracked component + bought component socket
+  Snowflakes.reset()
+  Economy.reset()
+  simTime = 200.0
+  local scHero = makeInvHero(71, 5000, 1000)
+  local scBlade = scHero:AddItemByName("item_blades_of_attack")
+  Snowflakes.registerItem(71, "item_blades_of_attack", Snowflakes.createInstance("sf_sven_1", "common"), { entindex = scBlade:entindex(), slot = 0, maxSockets = 1 })
+  local scShop = Economy.generateShop(71, 1, { hero = "sven" }, {}, RNG.newStream(771, "eco"))
+  scShop.columns[1] = { itemId = "item_chainmail", itemName = "item_chainmail", baseCost = 550, price = 500, varianceTag = "normal", socket = Snowflakes.createInstance("sf_sven_2", "rare"), socketTag = "clean", locked = false, purchased = false }
+  scHero.AddItemByName = function(self)
+   self._slots[0] = nil
+   local bm = { _ent = 1500, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 1500 end, GetAbilityName = function() return "item_blade_mail" end }
+   self._slots[0] = bm
+   -- Simulate real engine synchronous dota_item_combined BEFORE AddItemByName returns!
+   Snowflakes.reconcileInventory(71, self, { itemName = "item_blade_mail", allowCombine = true, now = simTime })
+   return bm
+  end
+  local scBuy = Economy.purchaseShopSlot(71, 1, scHero, "columns")
+  assert(scBuy.ok and scBuy.snowflakeItem ~= nil, "Sync combine buy must return crafted snowflakeItem")
+  assert(scBuy.snowflakeItem.itemName == "item_blade_mail" and #scBuy.snowflakeItem.sockets == 2 and scBuy.snowflakeItem.maxSockets == 2,
+   "Sync dota_item_combined must preserve BOTH existing component socket and bought offer.socket")
+  assert(scBuy.snowflakeItem.sockets[1].flakeId == "sf_sven_1" and scBuy.snowflakeItem.sockets[2].flakeId == "sf_sven_2",
+   "Sync combine must preserve exact flake IDs sf_sven_1 and sf_sven_2")
+  assert(Snowflakes.pendingBuySocket[71] == nil, "pendingBuySocket must be cleared immediately after AddItemByName")
+
+  -- 1b. Sync dota_item_combined with EMPTY playerItems (combining untracked item + bought socketed component)
+  Snowflakes.reset()
+  Economy.reset()
+  local euHero = makeInvHero(72, 5000, 1100)
+  local euUntracked = euHero:AddItemByName("item_blades_of_attack")
+  Snowflakes.reconcileInventory(72, euHero, { now = simTime })
+  local euShop = Economy.generateShop(72, 1, { hero = "sven" }, {}, RNG.newStream(772, "eco"))
+  euShop.columns[1] = { itemId = "item_chainmail", itemName = "item_chainmail", baseCost = 550, price = 500, varianceTag = "normal", socket = Snowflakes.createInstance("sf_sven_2", "epic"), socketTag = "clean", locked = false, purchased = false }
+  euHero.AddItemByName = function(self)
+   assert(euUntracked ~= nil)
+   self._slots[0] = nil
+   local bm = { _ent = 1600, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 1600 end, GetAbilityName = function() return "item_blade_mail" end }
+   self._slots[0] = bm
+   Snowflakes.reconcileInventory(72, self, { itemName = "item_blade_mail", allowCombine = true, now = simTime })
+   return bm
+  end
+  local euBuy = Economy.purchaseShopSlot(72, 1, euHero, "columns")
+  assert(euBuy.ok and euBuy.snowflakeItem ~= nil and euBuy.snowflakeItem.itemName == "item_blade_mail"
+   and #euBuy.snowflakeItem.sockets == 1 and euBuy.snowflakeItem.sockets[1].flakeId == "sf_sven_2",
+   "Sync combine with empty playerItems must still transfer offer.socket onto combined item")
+
+  -- 1c. Sync dota_item_combined when combined item is absent from slots 0..14 -> preserves offer.socket in stash
+  Snowflakes.reset()
+  Economy.reset()
+  local stHero = makeInvHero(73, 5000, 1200)
+  local stShop = Economy.generateShop(73, 1, { hero = "sven" }, {}, RNG.newStream(773, "eco"))
+  stShop.columns[1] = { itemId = "item_chainmail", itemName = "item_chainmail", baseCost = 550, price = 500, varianceTag = "normal", socket = Snowflakes.createInstance("sf_sven_1", "rare"), socketTag = "clean", locked = false, purchased = false }
+  stHero.AddItemByName = function(self)
+   Snowflakes.reconcileInventory(73, self, { itemName = "item_blade_mail", allowCombine = true, now = simTime })
+   return { _ent = 1700, _name = "item_blade_mail", IsNull = function() return false end, entindex = function() return 1700 end, GetAbilityName = function() return "item_blade_mail" end }
+  end
+  local stBuy = Economy.purchaseShopSlot(73, 1, stHero, "columns")
+  assert(stBuy.ok and #Snowflakes.getStash(73) == 1 and Snowflakes.getStash(73)[1].flakeId == "sf_sven_1",
+   "Sync combine with missing combined slot handle must stash offer.socket instead of dropping it")
+
+  -- 2. Transient Ground-Drop / Courier Grace Window (DROP_GRACE_SEC = 10.0)
+  Snowflakes.reset()
+  Economy.reset()
+  assert(Snowflakes.DROP_GRACE_SEC == 10.0, "DROP_GRACE_SEC must equal 10.0s")
+  local drHero = makeInvHero(74, 5000, 1300)
+  local drItem = drHero:AddItemByName("item_chainmail")
+  local drRec = Snowflakes.registerItem(74, "item_chainmail", Snowflakes.createInstance("sf_chen_8", "rare"), { entindex = drItem:entindex(), slot = 0, maxSockets = 1 })
+  Snowflakes.applyToHero(74, drHero)
+  assert(math.abs(Snowflakes.getStat(74, "chen_8") - 1.0) < 1e-6, "Setup: active item gives +1.0 chen_8")
+  -- Drop item onto ground at t=300
+  drHero._slots[0] = nil
+  local gDrop = Snowflakes.reconcileInventory(74, drHero, { allowCombine = false, now = 300.0 })
+  assert(gDrop.changed == true and #gDrop.pruned == 0 and Snowflakes.playerItems[74][drRec.uid] ~= nil and drRec.missingSince == 300.0,
+   "Dropping item must enter missingSince grace without wiping record")
+  assert(Snowflakes.getStat(74, "chen_8") == 0 and Snowflakes.aggregateStats(74, drHero).snowflakeCount == 0,
+   "Dropped item in grace must NOT contribute passive stats")
+  -- Unrelated combine during grace must NOT swallow dropped item
+  local drComp = drHero:AddItemByName("item_blades_of_attack")
+  Snowflakes.registerItem(74, "item_blades_of_attack", Snowflakes.createInstance("sf_sven_1", "common"), { entindex = drComp:entindex(), slot = 0, maxSockets = 1 })
+  drHero._slots[0] = nil
+  drHero._slots[1] = { _ent = 1800, _name = "item_broadsword", IsNull = function() return false end, entindex = function() return 1800 end, GetAbilityName = function() return "item_broadsword" end }
+  local gComb = Snowflakes.reconcileInventory(74, drHero, { itemName = "item_broadsword", allowCombine = true, now = 301.0 })
+  assert(gComb.crafted ~= nil and #gComb.crafted.sockets == 1 and gComb.crafted.sockets[1].flakeId == "sf_sven_1" and Snowflakes.playerItems[74][drRec.uid] ~= nil,
+   "Dropped item inside grace window must NOT be swallowed by unrelated combine")
+  -- Pick up item at t=302.0 (2s later < 10s grace) -> preserves ALL snowflakes and restores stats!
+  drHero._slots[2] = drItem
+  local gPick = Snowflakes.reconcileInventory(74, drHero, { allowCombine = false, now = 302.0 })
+  assert(gPick.changed == true and drRec.missingSince == nil and math.abs(Snowflakes.getStat(74, "chen_8") - 1.0) < 1e-6,
+   "Picking item back up within 2s must clear missingSince and restore all snowflakes")
+  -- Drop again at t=310.0, leave until t=321.0 (11s > 10s grace) -> purged!
+  drHero._slots[2] = nil
+  Snowflakes.reconcileInventory(74, drHero, { allowCombine = false, now = 310.0 })
+  assert(Snowflakes.playerItems[74][drRec.uid] ~= nil and drRec.missingSince == 310.0)
+  local gExp = Snowflakes.reconcileInventory(74, drHero, { allowCombine = false, now = 321.0 })
+  assert(gExp.changed == true and #gExp.pruned == 1 and gExp.pruned[1].uid == drRec.uid and Snowflakes.playerItems[74][drRec.uid] == nil,
+   "Leaving item dropped for 11s (> 10s grace) must purge tracked record")
+  -- Picking up purged handle at t=322.0 must NOT revive purged snowflakes
+  drHero._slots[2] = drItem
+  Snowflakes.reconcileInventory(74, drHero, { allowCombine = false, now = 322.0 })
+  assert(Snowflakes.playerItems[74][drRec.uid] == nil and Snowflakes.getStat(74, "chen_8") == 0,
+   "Re-picking item after grace expiry must NOT revive purged snowflakes")
+  -- Explicit Economy.sellItem bypasses grace and purges immediately!
+  local sellIt = drHero:AddItemByName("item_chainmail")
+  local sellRec = Snowflakes.registerItem(74, "item_chainmail", Snowflakes.createInstance("sf_chen_8", "legendary"), { entindex = sellIt:entindex(), slot = 3, maxSockets = 1 })
+  local goldPreSell = drHero:GetGold()
+  local sellRes = Economy.sellItem(74, sellRec.uid, drHero, Snowflakes)
+  assert(sellRes.ok == true and drHero:GetGold() > goldPreSell and Snowflakes.playerItems[74][sellRec.uid] == nil and Snowflakes.getStat(74, "chen_8") == 0,
+   "Economy.sellItem must bypass DROP_GRACE_SEC and purge item snowflakes immediately")
+
   Snowflakes.reset()
   Economy.reset()
   NPCs.reset()

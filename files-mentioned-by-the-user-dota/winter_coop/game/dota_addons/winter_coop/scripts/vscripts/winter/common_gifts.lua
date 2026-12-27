@@ -66,6 +66,7 @@ end
 local function clearPanicBuff(st, playerId)
  if not st or not st.panicBuff then return false end
  local pb = st.panicBuff
+ pb.shield = 0
  st.panicBuff = nil
  local hero = pb.hero
  if hero and (not hero.IsNull or not hero:IsNull()) then
@@ -401,6 +402,7 @@ function CommonGifts.onHeroDamaged(pid, hero, now)
   expiresAt = now + dur,
   heal = healAmt,
   shield = shieldAmt,
+  maxShield = shieldAmt,
   msBonusPct = CommonGifts.CFG.panicMsBonusPct,
   origMs = origMs,
   hero = hero,
@@ -420,6 +422,36 @@ function CommonGifts.onHeroDamaged(pid, hero, now)
 
  Trace.log("combat", 1, "PANIC_ATTACK", "player=" .. tostring(pid), "hpPct=" .. tostring(hpPct), "heal=" .. tostring(healAmt), "shield=" .. tostring(shieldAmt), "cd=" .. tostring(cd))
  return true, buff
+end
+
+function CommonGifts.GetPanicShieldRemaining(pid, now)
+ local st = CommonGifts.playerState[pid]
+ if not st or not st.panicBuff then return 0 end
+ now = tonumber(now) or (GameRules and GameRules.GetGameTime and GameRules:GetGameTime() or 0)
+ if now >= st.panicBuff.expiresAt then
+  clearPanicBuff(st, pid)
+  return 0
+ end
+ return math.max(0, tonumber(st.panicBuff.shield) or 0)
+end
+
+-- Absorbs incoming damage up to active panic_attack shield without ending the MS / kill-heal buff early.
+-- Returns (remainingDamage, absorbed). Designed to be called from SetDamageFilter.
+function CommonGifts.absorbPanicShield(pid, damage, now)
+ local dmg = tonumber(damage) or 0
+ if dmg ~= dmg or dmg <= 0 or dmg == math.huge then
+  return dmg, 0
+ end
+ local rem = CommonGifts.GetPanicShieldRemaining(pid, now)
+ if rem <= 0 then
+  return dmg, 0
+ end
+ local st = CommonGifts.playerState[pid]
+ local absorbed = math.min(rem, dmg)
+ st.panicBuff.shield = math.max(0, rem - absorbed)
+ local outDmg = math.max(0, dmg - absorbed)
+ Trace.log("combat", 2, "PANIC_SHIELD_ABSORB", "player=" .. tostring(pid), "absorbed=" .. tostring(absorbed), "left=" .. tostring(st.panicBuff.shield))
+ return outDmg, absorbed
 end
 
 function CommonGifts.onHeroKill(pid, hero, now)
@@ -492,6 +524,7 @@ function CommonGifts.serializePlayer(pid, now)
      charges = charges,
      stacks = stacks,
      activeBuff = (g.id == "panic_attack" and st.panicBuff ~= nil and now < st.panicBuff.expiresAt) or false,
+     shieldRemaining = (g.id == "panic_attack") and CommonGifts.GetPanicShieldRemaining(pid, now) or nil,
     }
    end
   end

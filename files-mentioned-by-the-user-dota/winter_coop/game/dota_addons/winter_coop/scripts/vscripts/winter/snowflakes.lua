@@ -212,10 +212,13 @@ end
 
 Snowflakes.computeItemPassiveBonus = computeItemPassiveBonus
 
-Snowflakes.playerItems = {} -- [playerId] = { [itemUid] = { uid, itemName, entindex, maxSockets, sockets = { ... }, passiveAmpPct = 0 } }
+Snowflakes.DROP_GRACE_SEC = 10.0
+Snowflakes.playerItems = {} -- [playerId] = { [itemUid] = { uid, itemName, entindex, maxSockets, sockets = { ... }, passiveAmpPct = 0, missingSince = nil } }
 Snowflakes.playerStash = {} -- [playerId] = { { stashUid="st_N", kind="snowflake"|"passive_amp", ... } }
 Snowflakes.playerHeroes = {} -- [playerId] = hero entity (optional binding for automatic modifier refresh)
 Snowflakes.seenUntracked = {} -- [playerId] = { [entindex] = true } snapshot to prevent false combine on sell
+Snowflakes.pendingBuySocket = {} -- [playerId] = { itemName, socket, at, consumed, crafted, stashed, stashEntry }
+Snowflakes.lastReconcileAt = {} -- [playerId] = gameTime of last full inventory reconcile
 Snowflakes.nextUid = 1
 Snowflakes.nextStashUid = 1
 
@@ -240,6 +243,7 @@ end
 
 local function isItemActive(item, slotByEnt, extra)
  if not item then return false, nil end
+ if item.missingSince ~= nil then return false, nil end
  -- Backward compatibility: pure-Lua records without entindex stay active when slot is omitted;
  -- when slot is explicitly provided, honor active slot bounds.
  if item.entindex == nil then
@@ -296,6 +300,8 @@ function Snowflakes.resetPlayer(playerId)
  Snowflakes.playerStash[playerId] = nil
  Snowflakes.playerHeroes[playerId] = nil
  Snowflakes.seenUntracked[playerId] = nil
+ Snowflakes.pendingBuySocket[playerId] = nil
+ Snowflakes.lastReconcileAt[playerId] = nil
 end
 
 function Snowflakes.reset()
@@ -308,6 +314,8 @@ function Snowflakes.reset()
  Snowflakes.playerStash = {}
  Snowflakes.playerHeroes = {}
  Snowflakes.seenUntracked = {}
+ Snowflakes.pendingBuySocket = {}
+ Snowflakes.lastReconcileAt = {}
  Snowflakes.nextUid = 1
  Snowflakes.nextStashUid = 1
 end
@@ -624,18 +632,39 @@ end
 
 Snowflakes.isNonSocketableItem = isNonSocketableItem
 
+function Snowflakes.removeItem(playerId, itemUid, opts)
+ local inv = Snowflakes.playerItems[playerId]
+ if not inv or not itemUid or inv[itemUid] == nil then return false end
+ inv[itemUid] = nil
+ if not (opts and opts.skipRefresh) then
+  refreshBoundHero(playerId)
+ end
+ return true
+end
+
 -- Live inventory reconciliation (C1): scans inventory+backpack+stash (slots 0..14),
 -- auto-inherits snowflakes ONLY on explicit combine events (allowCombine=true),
--- and prunes sold/dropped components on ordinary periodic/purchase ticks.
+-- transfers pendingBuySocket when dota_item_combined fires synchronously inside AddItemByName,
+-- and holds transiently absent items in missingSince for DROP_GRACE_SEC (stats inactive)
+-- before purging so ground-drops / courier transfers never wipe item snowflakes.
 -- Only tracked records with a non-nil entindex participate so pure-Lua mock records stay intact.
 function Snowflakes.reconcileInventory(playerId, hero, opts)
  opts = opts or {}
  if not isValidHero(hero) or type(hero.GetItemInSlot) ~= "function" then
   return { changed = false, crafted = nil, pruned = {} }
  end
+ local now = tonumber(opts.now) or (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+ local allowCombine = (opts.allowCombine == true)
+ local forcePrune = (opts.forcePrune == true)
  local inv = Snowflakes.playerItems[playerId]
  local seen = Snowflakes.seenUntracked[playerId] or {}
  Snowflakes.seenUntracked[playerId] = seen
+ local pending = Snowflakes.pendingBuySocket[playerId]
+ if pending and pending.consumed then pending = nil end
+ if pending and pending.at ~= nil and (now - pending.at) > 5.0 then
+  Snowflakes.pendingBuySocket[playerId] = nil
+  pending = nil
+ end
 
  local liveByEntIdx = {}
  local liveList = {}
@@ -652,13 +681,6 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
   end
  end
 
- if not inv or not next(inv) then
-  local freshSeen = {}
-  for _, entry in ipairs(liveList) do freshSeen[entry.entindex] = true end
-  Snowflakes.seenUntracked[playerId] = freshSeen
-  return { changed = false, crafted = nil, pruned = {} }
- end
-
  local onlyUidSet = nil
  if type(opts.onlyUids) == "table" then
   onlyUidSet = {}
@@ -671,10 +693,22 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
   end
  end
 
+ if (not inv or not next(inv)) and not (allowCombine and pending ~= nil) then
+  local freshSeen = {}
+  for _, entry in ipairs(liveList) do freshSeen[entry.entindex] = true end
+  Snowflakes.seenUntracked[playerId] = freshSeen
+  if onlyUidSet == nil then
+   Snowflakes.lastReconcileAt[playerId] = now
+  end
+  return { changed = false, crafted = nil, pruned = {} }
+ end
+ inv = inv or {}
+
  local extra = getExtraBackpackSlots(playerId)
  local slotActiveChanged = false
  local trackedEntIdx = {}
  local missingUids = {}
+ local graceHoldUids = {}
  for _, uid in ipairs(sortItemUids(inv)) do
   local rec = inv[uid]
   if rec and rec.entindex ~= nil then
@@ -682,49 +716,116 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
    local liveEntry = liveByEntIdx[rec.entindex]
    if liveEntry == nil then
     if not onlyUidSet or onlyUidSet[uid] then
-     missingUids[#missingUids + 1] = uid
+     if allowCombine and onlyUidSet == nil and rec.missingSince ~= nil then
+      graceHoldUids[#graceHoldUids + 1] = uid
+     else
+      missingUids[#missingUids + 1] = uid
+     end
     end
    else
+    local wasMissing = (rec.missingSince ~= nil)
+    if wasMissing then
+     rec.missingSince = nil
+     Trace.log("economy", 1, "SNOWFLAKE_DROP_RECOVER", "player=" .. tostring(playerId), uid, tostring(rec.itemName), "slot=" .. tostring(liveEntry.slot))
+    end
     local prevActive = (rec.active == nil) and true or rec.active
     local newActive = isSlotActive(liveEntry.slot, extra)
     rec.slot = liveEntry.slot
     rec.active = newActive
-    if prevActive ~= newActive then
+    if wasMissing or prevActive ~= newActive then
      slotActiveChanged = true
     end
    end
   end
  end
 
- local crafted = nil
- local pruned = {}
- local changed = slotActiveChanged
- if #missingUids > 0 then
-  local allowCombine = (opts.allowCombine == true)
-  local chosen = nil
-  local canInherit = false
-  if allowCombine then
-   local newLive = {}
-   local targetName = opts.combinedItemName or opts.itemName
-   local preferred = nil
-   for _, entry in ipairs(liveList) do
-    if trackedEntIdx[entry.entindex] == nil and not seen[entry.entindex] then
-     if not isNonSocketableItem(entry.itemName) then
-      newLive[#newLive + 1] = entry
-      if targetName and entry.itemName == targetName and not preferred then
-       preferred = entry
-      end
+ local function findCombineCandidate()
+  local newLive = {}
+  local targetName = opts.combinedItemName or opts.itemName
+  local preferred = nil
+  for _, entry in ipairs(liveList) do
+   if trackedEntIdx[entry.entindex] == nil and not seen[entry.entindex] then
+    if not isNonSocketableItem(entry.itemName) then
+     newLive[#newLive + 1] = entry
+     if targetName and entry.itemName == targetName and not preferred then
+      preferred = entry
      end
     end
    end
-   chosen = preferred
-   if not chosen and not (onlyUidSet ~= nil and targetName ~= nil) then
-    chosen = newLive[1]
+  end
+  local c = preferred
+  if not c and not (onlyUidSet ~= nil and targetName ~= nil) then
+   c = newLive[1]
+  end
+  return c
+ end
+
+ local function applyPendingToCrafted(rec)
+  rec.sockets = rec.sockets or {}
+  rec.maxSockets = math.max(1, math.floor(tonumber(rec.maxSockets) or 1)) + 1
+  if pending.socket ~= nil then
+   rec.sockets[#rec.sockets + 1] = pending.socket
+   if #rec.sockets > rec.maxSockets then
+    rec.maxSockets = #rec.sockets
    end
+  end
+  pending.consumed = true
+  pending.crafted = rec
+  pending.combinedItemName = rec.itemName
+ end
+
+ local crafted = nil
+ local pruned = {}
+ local changed = slotActiveChanged
+
+ local function handleGraceOrPrune(uidList)
+  local newlyPruned = 0
+  for _, uid in ipairs(uidList) do
+   local rec = inv[uid]
+   if rec then
+    if forcePrune then
+     pruned[#pruned + 1] = { uid = uid, itemName = rec.itemName }
+     inv[uid] = nil
+     newlyPruned = newlyPruned + 1
+     changed = true
+    elseif rec.missingSince == nil then
+     local prevActive = (rec.active == nil) and true or rec.active
+     rec.missingSince = now
+     rec.active = false
+     rec.slot = nil
+     if prevActive then changed = true end
+     Trace.log("economy", 1, "SNOWFLAKE_DROP_GRACE", "player=" .. tostring(playerId), uid, tostring(rec.itemName), "grace=" .. tostring(Snowflakes.DROP_GRACE_SEC))
+    elseif now < rec.missingSince then
+     rec.missingSince = now
+     rec.active = false
+     rec.slot = nil
+    elseif (now - rec.missingSince) >= Snowflakes.DROP_GRACE_SEC then
+     pruned[#pruned + 1] = { uid = uid, itemName = rec.itemName }
+     inv[uid] = nil
+     newlyPruned = newlyPruned + 1
+     changed = true
+    else
+     rec.active = false
+     rec.slot = nil
+    end
+   end
+  end
+  if newlyPruned > 0 then
+   Trace.log("economy", 1, "SNOWFLAKE_RECONCILE_PRUNE", "player=" .. tostring(playerId), "count=" .. tostring(newlyPruned))
+  end
+ end
+
+ if #missingUids > 0 then
+  local chosen = nil
+  local canInherit = false
+  if allowCombine then
+   chosen = findCombineCandidate()
    if chosen then
     if onlyUidSet ~= nil then
      canInherit = true
     elseif #missingUids >= 2 then
+     canInherit = true
+    elseif pending ~= nil then
      canInherit = true
     elseif opts.combinedItemName ~= nil and opts.combinedItemName == chosen.itemName then
      canInherit = true
@@ -742,17 +843,44 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
   if canInherit and chosen then
    crafted = Snowflakes.craftInherit(playerId, chosen.itemName, missingUids, { entindex = chosen.entindex, slot = chosen.slot })
    trackedEntIdx[chosen.entindex] = crafted.uid
+   if allowCombine and pending and not pending.consumed then
+    applyPendingToCrafted(crafted)
+   end
    changed = true
    Trace.log("economy", 1, "SNOWFLAKE_RECONCILE_CRAFT", "player=" .. tostring(playerId), chosen.itemName, "consumed=" .. tostring(#missingUids))
   else
-   for _, uid in ipairs(missingUids) do
-    local rec = inv[uid]
-    pruned[#pruned + 1] = { uid = uid, itemName = rec and rec.itemName or nil }
-    inv[uid] = nil
-   end
-   changed = changed or (#pruned > 0)
-   if changed then
-    Trace.log("economy", 1, "SNOWFLAKE_RECONCILE_PRUNE", "player=" .. tostring(playerId), "count=" .. tostring(#pruned))
+   handleGraceOrPrune(missingUids)
+  end
+ end
+
+ if #graceHoldUids > 0 then
+  handleGraceOrPrune(graceHoldUids)
+ end
+
+ -- Synchronous dota_item_combined during AddItemByName when no tracked component was consumed
+ -- (e.g., bought component combined with untracked items, or combined item missing from slots 0..14).
+ if allowCombine and pending and not pending.consumed and not crafted then
+  local chosen = findCombineCandidate()
+  if chosen then
+   crafted = Snowflakes.registerItem(playerId, chosen.itemName, pending.socket, {
+    entindex = chosen.entindex,
+    slot = chosen.slot,
+    maxSockets = 1,
+   })
+   trackedEntIdx[chosen.entindex] = crafted.uid
+   pending.consumed = true
+   pending.crafted = crafted
+   pending.combinedItemName = chosen.itemName
+   changed = true
+   Trace.log("economy", 1, "SNOWFLAKE_PENDING_BUY_COMBINE", "player=" .. tostring(playerId), chosen.itemName)
+  elseif pending.socket and pending.socket.kind == "snowflake" and type(Snowflakes.addToStash) == "function" then
+   local st = Snowflakes.addToStash(playerId, pending.socket)
+   if st then
+    pending.consumed = true
+    pending.stashed = true
+    pending.stashEntry = st
+    changed = true
+    Trace.log("economy", 1, "SNOWFLAKE_PENDING_BUY_STASH", "player=" .. tostring(playerId), tostring(pending.socket.flakeId))
    end
   end
  end
@@ -764,6 +892,9 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
   end
  end
  Snowflakes.seenUntracked[playerId] = nextSeen
+ if onlyUidSet == nil then
+  Snowflakes.lastReconcileAt[playerId] = now
+ end
 
  if changed then
   Snowflakes.applyToHero(playerId, hero)
@@ -1104,6 +1235,7 @@ function Snowflakes.serializePlayer(pid, hero)
    entindex = rec.entindex,
    slot = slot,
    active = active and true or false,
+   missingSince = rec.missingSince,
    maxSockets = math.max(1, math.floor(tonumber(rec.maxSockets) or 1)),
    passiveAmpPct = rec.passiveAmpPct or 0,
    sockets = socks,

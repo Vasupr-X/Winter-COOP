@@ -805,77 +805,114 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
   end
  end
 
+ local pendingBuy = nil
+ local function clearPendingBuy()
+  if pendingBuy and snowMod and type(snowMod.pendingBuySocket) == "table" and snowMod.pendingBuySocket[pid] == pendingBuy then
+   snowMod.pendingBuySocket[pid] = nil
+  end
+ end
+
  local okCall, applyOk, applyInfo = pcall(function()
   if itemName then
+   if section ~= "specials" and snowMod and type(snowMod) == "table" then
+    snowMod.pendingBuySocket = snowMod.pendingBuySocket or {}
+    local now = (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+    pendingBuy = {
+     itemName = itemName,
+     socket = offer.socket,
+     at = now,
+     consumed = false,
+     crafted = nil,
+     stashed = false,
+     stashEntry = nil,
+    }
+    snowMod.pendingBuySocket[pid] = pendingBuy
+   end
    grantedItem = hero:AddItemByName(itemName)
+   clearPendingBuy()
    if not grantedItem then
     return false, "inventory_full"
    end
    -- Opus M3 + C1: register bought components with live entindex (even with empty socket so stashed snowflakes can be socketed later),
    -- NEVER register consumable shard/scepter or specials as socketable items.
    if section ~= "specials" then
-    local entIdx = nil
-    local grantedName = itemName
-    if type(grantedItem) == "table" or type(grantedItem) == "userdata" then
-     if grantedItem.entindex then
-      local okE, val = pcall(grantedItem.entindex, grantedItem)
-      if okE and type(val) == "number" then entIdx = val end
-     elseif grantedItem.GetEntityIndex then
-      local okE, val = pcall(grantedItem.GetEntityIndex, grantedItem)
-      if okE and type(val) == "number" then entIdx = val end
-     end
-     if grantedItem.GetAbilityName then
-      local okN, val = pcall(grantedItem.GetAbilityName, grantedItem)
-      if okN and type(val) == "string" and val ~= "" then grantedName = val end
-     end
-    end
-    if grantedName ~= itemName and type(hero.GetItemInSlot) == "function" and type(snowMod.reconcileInventory) == "function" then
-     local postEnts = scanLiveEntSlots()
-     local tempRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = -1, maxSockets = 1 })
-     if not tempRec then
-      if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
-      grantedItem = nil
-      return false, "register_item_failed"
-     end
-     local vanishedUids = {}
-     for uid, ei in pairs(preLiveTrackedUids) do
-      if postEnts[ei] == nil then
-       vanishedUids[#vanishedUids + 1] = uid
-      end
-     end
-     sortItemUids(vanishedUids)
-     local onlyUids = { tempRec.uid }
-     for _, uid in ipairs(vanishedUids) do
-      onlyUids[#onlyUids + 1] = uid
-     end
-     local recRes = snowMod.reconcileInventory(pid, hero, {
-      itemName = grantedName,
-      allowCombine = true,
-      onlyUids = onlyUids,
-     })
-     if recRes and recRes.crafted then
-      flakeRec = recRes.crafted
-     else
-      if snowMod.playerItems and snowMod.playerItems[pid] and snowMod.playerItems[pid][tempRec.uid] ~= nil then
-       snowMod.playerItems[pid][tempRec.uid] = nil
-      end
-      local nonSocketable = snowMod.isNonSocketableItem and snowMod.isNonSocketableItem(grantedName)
-      if entIdx == nil and not nonSocketable then
-       flakeRec = snowMod.registerItem(pid, grantedName, offer.socket, { entindex = nil, maxSockets = 1 })
-      else
-       flakeRec = nil
-      end
+    if pendingBuy and pendingBuy.consumed then
+     if pendingBuy.crafted then
+      flakeRec = pendingBuy.crafted
+     elseif pendingBuy.stashed then
+      stashEntry = pendingBuy.stashEntry
+      flakeRec = nil
      end
     else
-     local grantedSlot = nil
-     if entIdx ~= nil then
-      grantedSlot = scanLiveEntSlots()[entIdx]
+     local entIdx = nil
+     local grantedName = itemName
+     if type(grantedItem) == "table" or type(grantedItem) == "userdata" then
+      if grantedItem.entindex then
+       local okE, val = pcall(grantedItem.entindex, grantedItem)
+       if okE and type(val) == "number" then entIdx = val end
+      elseif grantedItem.GetEntityIndex then
+       local okE, val = pcall(grantedItem.GetEntityIndex, grantedItem)
+       if okE and type(val) == "number" then entIdx = val end
+      end
+      if grantedItem.GetAbilityName then
+       local okN, val = pcall(grantedItem.GetAbilityName, grantedItem)
+       if okN and type(val) == "string" and val ~= "" then grantedName = val end
+      end
      end
-     flakeRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = entIdx, slot = grantedSlot, maxSockets = 1 })
-     if not flakeRec then
-      if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
-      grantedItem = nil
-      return false, "register_item_failed"
+     if grantedName ~= itemName and type(hero.GetItemInSlot) == "function" and type(snowMod.reconcileInventory) == "function" then
+      local postEnts = scanLiveEntSlots()
+      local tempRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = -1, maxSockets = 1 })
+      if not tempRec then
+       if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
+       grantedItem = nil
+       return false, "register_item_failed"
+      end
+      local vanishedUids = {}
+      for uid, ei in pairs(preLiveTrackedUids) do
+       if postEnts[ei] == nil then
+        vanishedUids[#vanishedUids + 1] = uid
+       end
+      end
+      sortItemUids(vanishedUids)
+      local onlyUids = { tempRec.uid }
+      for _, uid in ipairs(vanishedUids) do
+       onlyUids[#onlyUids + 1] = uid
+      end
+      local recRes = snowMod.reconcileInventory(pid, hero, {
+       itemName = grantedName,
+       allowCombine = true,
+       onlyUids = onlyUids,
+      })
+      if recRes and recRes.crafted then
+       flakeRec = recRes.crafted
+      else
+       if snowMod.playerItems and snowMod.playerItems[pid] and snowMod.playerItems[pid][tempRec.uid] ~= nil then
+        snowMod.playerItems[pid][tempRec.uid] = nil
+       end
+       local nonSocketable = snowMod.isNonSocketableItem and snowMod.isNonSocketableItem(grantedName)
+       if entIdx == nil and not nonSocketable then
+        flakeRec = snowMod.registerItem(pid, grantedName, offer.socket, { entindex = nil, maxSockets = 1 })
+       else
+        if offer.socket and offer.socket.kind == "snowflake" and type(snowMod.addToStash) == "function" then
+         local okSt, stRec = pcall(snowMod.addToStash, pid, offer.socket)
+         if okSt and stRec then
+          stashEntry = (type(stRec) == "table") and stRec or offer.socket
+         end
+        end
+        flakeRec = nil
+       end
+      end
+     else
+      local grantedSlot = nil
+      if entIdx ~= nil then
+       grantedSlot = scanLiveEntSlots()[entIdx]
+      end
+      flakeRec = snowMod.registerItem(pid, itemName, offer.socket, { entindex = entIdx, slot = grantedSlot, maxSockets = 1 })
+      if not flakeRec then
+       if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
+       grantedItem = nil
+       return false, "register_item_failed"
+      end
      end
     end
    end
@@ -935,6 +972,7 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
   return false, "unknown_offer_kind"
  end)
 
+ clearPendingBuy()
  if not okCall then
   if grantedItem and hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
   refundGold()
@@ -1026,8 +1064,13 @@ function Economy.sellItem(playerId, itemUid, hero, snowMod)
  local refund = math.max(0, math.floor(baseCost * 0.5 + 0.5))
 
  -- Mark & remove item BEFORE crediting gold so double-submit can never dupe gold.
+ -- Explicitly purge immediately (bypassing Snowflakes.DROP_GRACE_SEC).
  rec._wcSold = true
- inv[itemUid] = nil
+ if snowMod and type(snowMod.removeItem) == "function" then
+  snowMod.removeItem(playerId, itemUid, { skipRefresh = true })
+ else
+  inv[itemUid] = nil
+ end
  if liveItem and hero.RemoveItem then
   pcall(hero.RemoveItem, hero, liveItem)
  elseif liveItem and UTIL_Remove then

@@ -6,6 +6,9 @@ local UISync = {}
 UISync.deps = nil
 UISync._regManager = nil
 UISync.lastActionAt = {}
+UISync.lastReconcileAt = {}
+UISync._tickSnowCache = nil
+UISync._tickReconciled = nil
 UISync.lastSigs = { run = nil, hud = {}, shop = {} }
 
 local function sortItemUids(uids)
@@ -344,6 +347,17 @@ local function serializeSnowflakes(snowMod, pid, hero)
  }
 end
 
+local function getCachedSnowflakes(snowMod, pid, hero)
+ if UISync._tickSnowCache and UISync._tickSnowCache[pid] ~= nil then
+  return UISync._tickSnowCache[pid]
+ end
+ local data = serializeSnowflakes(snowMod, pid, hero)
+ if UISync._tickSnowCache then
+  UISync._tickSnowCache[pid] = data
+ end
+ return data
+end
+
 local function serializeStash(snowMod, shop, pid)
  if snowMod and type(snowMod.getStash) == "function" then
   local okG, stash = pcall(snowMod.getStash, pid)
@@ -496,6 +510,9 @@ end
 function UISync.reset()
  UISync.deps = nil
  UISync.lastActionAt = {}
+ UISync.lastReconcileAt = {}
+ UISync._tickSnowCache = nil
+ UISync._tickReconciled = nil
  UISync.lastSigs = { run = nil, hud = {}, shop = {} }
 end
 
@@ -588,13 +605,13 @@ function UISync.syncPlayerHud(pid)
   gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0),
   hearts = (Run and Run.hearts and Run.hearts(s, pid)) or 3,
   maxHearts = resolveMaxHearts(Run, deps.Economy),
-  snowflakes = serializeSnowflakes(deps.Snowflakes, pid, hero),
+  snowflakes = getCachedSnowflakes(deps.Snowflakes, pid, hero),
   commonGifts = serializeCommonGifts(deps.CommonGifts, pid),
  }
  return pushNetTable(C.NET_TABLES.HUD, C.playerKey(pid), payload, "hud", pid)
 end
 
-function UISync.syncPlayerShop(pid)
+function UISync.syncPlayerShop(pid, opts)
  local deps = UISync.deps
  if not deps then return false end
  pid = tonumber(pid)
@@ -606,7 +623,17 @@ function UISync.syncPlayerShop(pid)
  local Run = deps.Run
  local Economy = deps.Economy
  if deps.Snowflakes and type(deps.Snowflakes.reconcileInventory) == "function" then
-  pcall(deps.Snowflakes.reconcileInventory, pid, hero)
+  local now = getGameTime()
+  local forceRec = (opts and opts.forceReconcile == true)
+  local snowLast = deps.Snowflakes.lastReconcileAt and deps.Snowflakes.lastReconcileAt[pid]
+  local tickDone = UISync._tickReconciled and UISync._tickReconciled[pid]
+  local uiLast = UISync.lastReconcileAt and UISync.lastReconcileAt[pid]
+  local alreadyReconciled = (not forceRec) and (tickDone == true or (snowLast ~= nil and snowLast == now) or (uiLast ~= nil and uiLast == now))
+  if not alreadyReconciled then
+   UISync.lastReconcileAt[pid] = now
+   if UISync._tickReconciled then UISync._tickReconciled[pid] = true end
+   pcall(deps.Snowflakes.reconcileInventory, pid, hero)
+  end
  end
  local isTest = isTestMode(deps)
  if Economy and Economy.shops and not Economy.shops[pid] and isUniversalShop(deps) then
@@ -662,6 +689,22 @@ function UISync.syncPlayerShop(pid)
  local hasFavor = hasFavorFlag and 1 or 0
  local canShop = (s.phase == "rest" or isTest) and 1 or 0
  local initialized = (shop ~= nil) and 1 or 0
+ local cachedSnow = nil
+ if deps.Snowflakes and UISync._tickSnowCache then
+  cachedSnow = getCachedSnowflakes(deps.Snowflakes, pid, hero)
+ end
+ local stashOut
+ if cachedSnow and type(cachedSnow.stash) == "table" and deps.Snowflakes and type(deps.Snowflakes.serializePlayer) == "function" then
+  stashOut = cachedSnow.stash
+ else
+  stashOut = serializeStash(deps.Snowflakes, shop, pid)
+ end
+ local itemsOut
+ if cachedSnow and type(cachedSnow.items) == "table" then
+  itemsOut = cachedSnow.items
+ else
+  itemsOut = serializeItemsList(deps.Snowflakes, pid, hero)
+ end
  local payload = {
   open = canShop,
   canTransact = canShop,
@@ -681,8 +724,8 @@ function UISync.syncPlayerShop(pid)
   extraSpecialSlots = shop and tonumber(shop.extraSpecialSlots) or 0,
   columns = columns,
   specials = specials,
-  stash = serializeStash(deps.Snowflakes, shop, pid),
-  items = serializeItemsList(deps.Snowflakes, pid, hero),
+  stash = stashOut,
+  items = itemsOut,
  }
  return pushNetTable(C.NET_TABLES.SHOP, C.playerKey(pid), payload, "shop", pid)
 end
@@ -690,14 +733,24 @@ end
 function UISync.syncAll()
  local deps = UISync.deps
  if not deps then return false end
- local changed = UISync.syncRun()
- local pids = {}
- for pid in pairs(deps.team or {}) do pids[#pids + 1] = pid end
- table.sort(pids, function(a, b) return (tonumber(a) or 0) < (tonumber(b) or 0) end)
- for _, pid in ipairs(pids) do
-  if UISync.syncPlayerShop(pid) then changed = true end
-  if UISync.syncPlayerHud(pid) then changed = true end
- end
+ local prevCache = UISync._tickSnowCache
+ local prevRec = UISync._tickReconciled
+ UISync._tickSnowCache = {}
+ UISync._tickReconciled = {}
+ local ok, changed = pcall(function()
+  local ch = UISync.syncRun()
+  local pids = {}
+  for pid in pairs(deps.team or {}) do pids[#pids + 1] = pid end
+  table.sort(pids, function(a, b) return (tonumber(a) or 0) < (tonumber(b) or 0) end)
+  for _, pid in ipairs(pids) do
+   if UISync.syncPlayerShop(pid) then ch = true end
+   if UISync.syncPlayerHud(pid) then ch = true end
+  end
+  return ch
+ end)
+ UISync._tickSnowCache = prevCache
+ UISync._tickReconciled = prevRec
+ if not ok then error(changed, 0) end
  return changed
 end
 
@@ -1237,8 +1290,9 @@ function UISync.handleRequestSync(pid, _ev)
  UISync.lastSigs.run = nil
  UISync.lastSigs.hud[pid] = nil
  UISync.lastSigs.shop[pid] = nil
+ UISync.lastReconcileAt[pid] = nil
  UISync.syncRun()
- UISync.syncPlayerShop(pid)
+ UISync.syncPlayerShop(pid, { forceReconcile = true })
  UISync.syncPlayerHud(pid)
  UISync.sendNpcState(pid)
  return true, { category = "ui", ok = 1, reason = "synced", message = "" }
@@ -1247,6 +1301,9 @@ end
 function UISync.init(deps)
  UISync.deps = deps or {}
  UISync.lastActionAt = {}
+ UISync.lastReconcileAt = {}
+ UISync._tickSnowCache = nil
+ UISync._tickReconciled = nil
  UISync.lastSigs = { run = nil, hud = {}, shop = {} }
  UISync.playerModals = {}
 
