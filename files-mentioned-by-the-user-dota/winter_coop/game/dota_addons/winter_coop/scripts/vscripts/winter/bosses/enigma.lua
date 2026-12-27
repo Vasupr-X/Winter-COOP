@@ -425,9 +425,15 @@ function Enigma.castMidnightPulse(mgr, st, pos)
   end
   -- Spawns 1 Eidolon per tick per hero standing inside Midnight Pulse (capped at 14 total).
   for _, h in pairs(mgr.team or {}) do
+   if not isAlive(st.boss) then
+    endPulse("boss_died")
+    return nil
+   end
    if isAlive(h) and (h:GetAbsOrigin() - pos):Length2D() <= Enigma.CFG.pulseRadius then
     Driver.damage({ victim = h, attacker = st.boss, damage = h:GetMaxHealth() * 0.04, damage_type = DAMAGE_TYPE_PURE })
-    Enigma.spawnEidolon(mgr, st, h:GetAbsOrigin() + RandomVector(120), false)
+    if isAlive(st.boss) then
+     Enigma.spawnEidolon(mgr, st, h:GetAbsOrigin() + RandomVector(120), false)
+    end
    end
   end
   local remaining = endsAt - GameRules:GetGameTime()
@@ -595,6 +601,8 @@ function Enigma.tryEidolonMerge(mgr, st)
   if ParticleManager then
    local mfx = ParticleManager:CreateParticle(Enigma.ASSETS.mergeFx, PATTACH_WORLDORIGIN, nil)
    ParticleManager:SetParticleControl(mfx, 0, mid)
+   -- Patch-7052 enigma_demonic_conversion.vpcf binds CP1 to C_OP_ConstrainDistanceToPath.m_nStartControlPointNumber.
+   ParticleManager:SetParticleControl(mfx, 1, mid)
    mgr:trackParticle(mfx)
    local fxActive = true
    local function releaseMfx()
@@ -812,6 +820,10 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
    mgr.objects:updateHazard(hid, { pos = { x = cur.x, y = cur.y, z = cur.z }, telegraph = false })
    local vortexIdx = (vortexDummy and not vortexDummy:IsNull() and vortexDummy.entindex) and vortexDummy:entindex() or -1
    for _, h in pairs(mgr.team or {}) do
+    if not isAlive(st.boss) then
+     endHole("boss_died")
+     return nil
+    end
     if isAlive(h) then
      local rel = cur - h:GetAbsOrigin()
      rel.z = 0
@@ -859,22 +871,22 @@ end
 
 local function cleanupState(st)
  if not st then return end
- if st.endMerge then st.endMerge() end
+ if st.endMerge then pcall(st.endMerge) end
  if st.activeHoles then
   local list = {}
   for _, fn in pairs(st.activeHoles) do list[#list + 1] = fn end
-  for i = 1, #list do list[i]("enigma_cleanup") end
+  for i = 1, #list do pcall(list[i], "enigma_cleanup") end
   st.activeHoles = {}
  end
  if st.pulses then
   local list = {}
   for _, fn in pairs(st.pulses) do list[#list + 1] = fn end
-  for i = 1, #list do list[i]("enigma_cleanup") end
+  for i = 1, #list do pcall(list[i], "enigma_cleanup") end
   st.pulses = {}
  end
+ st.holeSoundPlaying = false
  if st.boss then
-  st.holeSoundPlaying = false
-  stopEnigmaSounds(st.boss)
+  pcall(stopEnigmaSounds, st.boss)
  end
 end
 
@@ -888,6 +900,7 @@ function Enigma.init()
    local c = arenaCenter(mgr)
    local spawnY = (ArenaCfg.active().bossSpawns and ArenaCfg.active().bossSpawns.defaultOffsetY) or 650
    local boss = CreateUnitByName(Enigma.CFG.unitName, c + Vector(0, spawnY, 0), true, nil, nil, DOTA_TEAM_BADGUYS)
+   if not boss or boss:IsNull() then return end
    boss.winterFoe = true
    boss.boss = true
    boss.wc = "enigma"
@@ -943,6 +956,7 @@ function Enigma.init()
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
    local now = GameRules:GetGameTime()
    local bState = mgr.bosses:getBoss("enigma")
+   if not bState then return end
    local targets = Driver.tick(mgr, bState, world, now)
    if not targets or now < st.nextActionAt then return end
    local patId, hint = Driver.choose(mgr, bState, world, now, targets)

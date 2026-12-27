@@ -82,7 +82,7 @@ local function clampToCourt(mgr, pos)
 end
 
 local function popImpactFx(path, pos)
- if not ParticleManager then return end
+ if not ParticleManager or not path or not pos then return end
  local fx = ParticleManager:CreateParticle(path, PATTACH_WORLDORIGIN, nil)
  ParticleManager:SetParticleControl(fx, 0, pos)
  ParticleManager:SetParticleControl(fx, 3, pos)
@@ -135,7 +135,7 @@ local function removeSnowmanRecord(mgr, rec, reason)
   local m = rec.unit.FindModifierByName and rec.unit:FindModifierByName("modifier_wc_aa_snowman_hits")
   if m then m._allowKill = true end
   if isAlive(rec.unit) and rec.unit.ForceKill then
-   rec.unit:ForceKill(false)
+   pcall(rec.unit.ForceKill, rec.unit, false)
   end
  end
 end
@@ -169,9 +169,10 @@ function AA.getMiniBlastStepDamage(step)
 end
 
 function AA.addBoneChill(boss, hero, stacks)
- if not isAlive(hero) then return 0, false end
+ if not isAlive(hero) or not hero.AddNewModifier then return 0, false end
+ local caster = (boss and not boss:IsNull()) and boss or nil
  local mod = hero:FindModifierByName("modifier_wc_bone_chill")
-  or hero:AddNewModifier(boss, nil, "modifier_wc_bone_chill", {
+  or hero:AddNewModifier(caster, nil, "modifier_wc_bone_chill", {
    duration = AA.CFG.boneChillDuration,
    dps_per_stack = AA.CFG.boneChillDpsPerStack,
   })
@@ -179,11 +180,13 @@ function AA.addBoneChill(boss, hero, stacks)
  local nextStacks = mod:GetStackCount() + (stacks or AA.CFG.boneChillStacksPerHit)
  if nextStacks >= AA.CFG.boneChillThreshold then
   mod:Destroy()
-  hero:AddNewModifier(boss, nil, "modifier_wc_cold_feet_boss", {
-   duration = AA.CFG.coldFeetDuration,
-   break_dist = AA.CFG.coldFeetBreakDist,
-   freeze_dur = AA.CFG.coldFeetFreeze,
-  })
+  if isAlive(hero) then
+   hero:AddNewModifier(caster, nil, "modifier_wc_cold_feet_boss", {
+    duration = AA.CFG.coldFeetDuration,
+    break_dist = AA.CFG.coldFeetBreakDist,
+    freeze_dur = AA.CFG.coldFeetFreeze,
+   })
+  end
   return AA.CFG.boneChillThreshold, true
  end
  mod:SetStackCount(nextStacks)
@@ -232,7 +235,9 @@ function AA.fireSnowmanSnowball(mgr, st, rec, target)
    releaseBall()
    popImpactFx(AA.ASSETS.snowballImpactFx, dst)
    Driver.damage({ victim = target, attacker = st.boss, damage = AA.CFG.snowballDamage, damage_type = DAMAGE_TYPE_MAGICAL })
-   AA.addBoneChill(st.boss, target, AA.CFG.snowballChillStacks)
+   if st.boss and not st.boss:IsNull() then
+    AA.addBoneChill(st.boss, target, AA.CFG.snowballChillStacks)
+   end
    return nil
   end
   cur = cur + d:Normalized() * step
@@ -248,6 +253,7 @@ function AA.fireSnowmanSnowball(mgr, st, rec, target)
 end
 
 local function applyVortexSlowInRadius(mgr, st, pos)
+ if not st or not st.boss or st.boss:IsNull() then return end
  for _, h in pairs(mgr.team or {}) do
   if isAlive(h) and (h:GetAbsOrigin() - pos):Length2D() <= AA.CFG.vortexRadius then
    if h.AddNewModifier then
@@ -524,11 +530,14 @@ function AA.fireMiniIceBlast(mgr, st, targetUnit, opts)
     -- Strictly NO shatter instant-kill threshold per R6 §2.4.4!
     Driver.damage({ victim = h, attacker = st.boss, damage = damage, damage_type = DAMAGE_TYPE_MAGICAL })
     if isAlive(h) then
-     if h.AddNewModifier then
-      local nh = h:AddNewModifier(st.boss, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
+     local caster = (st.boss and not st.boss:IsNull()) and st.boss or nil
+     if h.AddNewModifier and caster then
+      local nh = h:AddNewModifier(caster, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
       if nh and nh.SetDuration then nh:SetDuration(AA.CFG.noHealDuration, true) end
      end
-     AA.addBoneChill(st.boss, h, AA.CFG.boneChillStacksPerHit)
+     if caster then
+      AA.addBoneChill(caster, h, AA.CFG.boneChillStacksPerHit)
+     end
     end
    end
   end
@@ -624,6 +633,7 @@ function AA.init()
    local prof = ArenaCfg.active()
    local spawnPos = clampToCourt(mgr, c + Vector(0, prof.bossSpawns.defaultOffsetY or 650, 0))
    local boss = CreateUnitByName(AA.CFG.unitName, spawnPos, true, nil, nil, DOTA_TEAM_BADGUYS)
+   if not boss or boss:IsNull() then return end
    boss.winterFoe = true
    boss.boss = true
    boss.wc = "ancient_apparition"
@@ -674,6 +684,7 @@ function AA.init()
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
    local now = GameRules:GetGameTime()
    local bState = mgr.bosses:getBoss("ancient_apparition")
+   if not bState then return end
    local targets = Driver.tick(mgr, bState, world, now)
    local pCfg = AA.getPhaseConfig(bState and bState.phase)
    if bState and bState.phase ~= st.lastPhase then
@@ -747,12 +758,16 @@ function AA.init()
       table.remove(st.snowmen, i)
      elseif not rec.forming then
       for _, h in pairs(mgr.team or {}) do
+       if not isAlive(st.boss) then break end
        if isAlive(h) and (h:GetAbsOrigin() - rec.pos):Length2D() <= AA.CFG.vortexRadius then
         Driver.damage({ victim = h, attacker = st.boss, damage = AA.CFG.vortexSlowDamage * 0.5, damage_type = DAMAGE_TYPE_MAGICAL })
-        if h.AddNewModifier then
-         h:AddNewModifier(st.boss, nil, "modifier_wc_aa_vortex_slow", { duration = AA.CFG.vortexSlowDuration })
+        local caster = (st.boss and not st.boss:IsNull()) and st.boss or nil
+        if caster and isAlive(h) then
+         if h.AddNewModifier then
+          h:AddNewModifier(caster, nil, "modifier_wc_aa_vortex_slow", { duration = AA.CFG.vortexSlowDuration })
+         end
+         AA.addBoneChill(caster, h, 2)
         end
-        AA.addBoneChill(st.boss, h, 2)
        end
       end
      end
@@ -772,9 +787,12 @@ function AA.init()
    end)
   end,
   onCleanup = function(mgr, encState)
-   clearAllBlasts(mgr, encState.aaState, "aa_encounter_cleanup")
-   cleanupSnowmen(mgr, encState.aaState, "aa_encounter_cleanup")
-   encState.aaState = nil
+   local st = encState and encState.aaState
+   if st then
+    pcall(clearAllBlasts, mgr, st, "aa_encounter_cleanup")
+    pcall(cleanupSnowmen, mgr, st, "aa_encounter_cleanup")
+   end
+   if encState then encState.aaState = nil end
   end,
  })
 end
