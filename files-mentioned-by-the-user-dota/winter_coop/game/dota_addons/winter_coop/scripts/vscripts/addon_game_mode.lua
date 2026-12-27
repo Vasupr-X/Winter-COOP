@@ -338,6 +338,7 @@ local function tick()
     h.deathPlace=nil
     h:RespawnHero(false,false)
     FindClearSpaceForUnit(h,H.pads[id%4+1].v,true)
+    pcall(function() require("winter.roster").settle(h,id,s) end)
    end
    if s.campaign then advanceCampaign(t,true) else s.phase="test_idle" end
    if s.phase=="rest" then refreshRestShops() end
@@ -352,7 +353,7 @@ local function tick()
   if evacNow and not s.returning then
    Encounters:cancelReinforcements()
    s.returning=true
-   Evac.start({center=A.center,now=t,director=Encounters:getController(),world=Encounters:getWorldSnapshot(false)})
+   Evac.start({center=A.center,now=t,director=Encounters:getController(),world=Encounters:getWorldSnapshot(false),team=team,runState=s,runModule=R})
   end
   local allSafe=false
   if s.returning then
@@ -713,6 +714,9 @@ function Activate()
         if iv<=0 then iv=1.0 end
         ft.damage=ft.damage+b*iv
        end
+      elseif infName=="pudge_meat_hook" then
+       local b=sfStat(atk,"pudge_1")
+       if b>0 then ft.damage=ft.damage+b end
       end
      end)
      if not okSf then logFilterError("filter.sf_dmg",errSf) end
@@ -728,6 +732,20 @@ function Activate()
         logFilterError("filter.wisp.dmg",err)
        end
        break
+      end
+     end
+    end
+    -- Pass 2.5 CommonGifts panic_attack damage-absorbing shield
+    if not isBrewStagger and Commons and Commons.absorbPanicShield and vIdx and EntIndexToHScript and ft and (ft.damage or 0)>0 then
+     local vic=EntIndexToHScript(vIdx)
+     if vic and not (vic.IsNull and vic:IsNull()) and vic.IsRealHero and vic:IsRealHero() and vic.GetPlayerOwnerID then
+      local vPid=vic:GetPlayerOwnerID()
+      if vPid~=nil and vPid>=0 then
+       local okSh,remDmg,absorbed=pcall(Commons.absorbPanicShield,vPid,ft.damage,GameRules:GetGameTime())
+       if okSh and absorbed and absorbed>0 then
+        ft.damage=math.max(0,remDmg or 0)
+        if ft.damage<=0 then return false end
+       end
       end
      end
     end
@@ -768,13 +786,21 @@ function Activate()
       end
      end
     end
-    -- Pass 3: Personal Snowflake modifier extensions & companion bonus modifiers
+    -- Pass 3: WorldState CC telemetry + Personal Snowflake modifier extensions & companion bonus modifiers
     local okSfMod,errSfMod=pcall(function()
      if not ft or not EntIndexToHScript then return end
      local modName=ft.name_const
-     if type(modName)~="string" or modName:sub(1,12)=="modifier_wc_" then return end
+     if type(modName)~="string" then return end
      local caster=ft.entindex_caster_const and EntIndexToHScript(ft.entindex_caster_const) or nil
      local parent=ft.entindex_parent_const and EntIndexToHScript(ft.entindex_parent_const) or nil
+     if parent and not (parent.IsNull and parent:IsNull()) and parent.IsRealHero and parent:IsRealHero() and BossImmunity and BossImmunity.BLOCKED_MODIFIERS and BossImmunity.BLOCKED_MODIFIERS[modName] then
+      if caster and not (caster.IsNull and caster:IsNull()) and caster.GetTeamNumber and parent.GetTeamNumber and caster:GetTeamNumber()~=parent:GetTeamNumber() then
+       if Encounters and Encounters.world and Encounters.world.recordHeroCC then
+        pcall(Encounters.world.recordHeroCC,Encounters.world,parent,modName)
+       end
+      end
+     end
+     if modName:sub(1,12)=="modifier_wc_" then return end
      if not caster or (caster.IsNull and caster:IsNull()) or not parent or (parent.IsNull and parent:IsNull()) then return end
      local ab=ft.entindex_ability_const and EntIndexToHScript(ft.entindex_ability_const) or nil
      local abName=ab and (not ab.IsNull or not ab:IsNull()) and ab.GetAbilityName and ab:GetAbilityName() or nil
