@@ -64,8 +64,9 @@ local function close(p)
   pcall(ParticleManager.ReleaseParticleIndex,ParticleManager,fx)
  end
 end
-function A.queue(trial,n,index,team,t,captain)
+function A.queue(trial,n,index,team,t,captain,meta)
  local radii=A.getWaveSpawnRadii()
+ local isCap=(type(meta)=="table" and (meta.captain==true or meta.category=="captain")) or nil
  for i=1,n do
   for j=0,11 do
    local r=radii[((i+index)%#radii)+1] or (1900+((i+index)%3)*300)
@@ -79,7 +80,17 @@ function A.queue(trial,n,index,team,t,captain)
      if soundCaster and soundCaster.IsNull and soundCaster:IsNull() then soundCaster=nil end
      EmitSoundOnLocationWithCaster(p,"Hero_Muerta.Ofrenda.Spawn",soundCaster)
     end
-    table.insert(A.pending,{p=p,at=t+cfg.warning+.07*i,kind=captain or trial.pool[1+(i-1+index)%#trial.pool],fx=fx})
+    table.insert(A.pending,{
+     p=p,
+     at=t+cfg.warning+.07*i,
+     kind=captain or trial.pool[1+(i-1+index)%#trial.pool],
+     fx=fx,
+     category=type(meta)=="table" and meta.category or nil,
+     role=type(meta)=="table" and meta.role or nil,
+     captain=isCap,
+     groupId=type(meta)=="table" and meta.groupId or nil,
+     tags=type(meta)=="table" and meta.tags or nil,
+    })
     break
    end
   end
@@ -91,7 +102,14 @@ function A.update(team,t)
   local q=A.pending[i]
   if t>=q.at then
    if free(q.p,team) then
-    A.spawn(q.kind,1,1,1,q.p)
+    local opts=(q.category~=nil or q.role~=nil or q.captain~=nil or q.groupId~=nil or q.tags~=nil) and {
+     category=q.category,
+     role=q.role,
+     captain=q.captain,
+     groupId=q.groupId,
+     tags=q.tags,
+    } or nil
+    A.spawn(q.kind,1,1,1,q.p,opts)
     close(q) table.remove(A.pending,i)
    else q.at=t+.5 end
   end
@@ -130,7 +148,20 @@ function A.spawn(kind,i,n,r,pos,opts)
  if wd and wd.equipUnit and not (wd.usesNativeCreatureWearables and wd.usesNativeCreatureWearables(unitName)) then
   wd.equipUnit(u)
  end
- if opts and opts.boss then u.boss=true end
+ if opts then
+  if opts.boss then u.boss=true end
+  if opts.captain==true or opts.category=="captain" then u.captain=true end
+  if opts.category then u.wcCategory=opts.category end
+  if opts.role then u.wcRole=opts.role end
+  if opts.groupId then u.wcGroupId=opts.groupId end
+  if opts.tags then u.wcTags=opts.tags end
+ end
+ if not u.wcCategory then
+  u.wcCategory=u.boss and "boss" or (u.captain and "captain" or "ordinary")
+ end
+ if not u.wcRole and (u.boss or u.captain) then
+  u.wcRole=u.boss and "boss" or "captain"
+ end
  BossImmunity.apply(u)
  require("winter.trace").entityCreate(u,"foe:"..kind,nil)
  if kind~="ice" then u.winterFoe=true table.insert(A.foes,u) end

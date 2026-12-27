@@ -60,6 +60,91 @@ local EXCLUDED_COPY_ABILITIES = {
  twin_gate_portal_warp = true,
 }
 
+-- Map active gift-swapped wc_* hero abilities back to their native Dota 2 counterparts
+-- so Mirror Copies cast real functional spells at the matching level instead of missing swapped slots.
+local KNOWN_SWAPPED_TO_NATIVE = {
+ wc_reverse_hook = "pudge_meat_hook",
+ wc_snow = "lich_frost_nova",
+ wc_orbit = "lich_chain_frost",
+ wc_drow_slide_multishot = "drow_ranger_multishot",
+ wc_lycan_pounce = "lycan_feral_impulse",
+ wc_dash = "juggernaut_blade_fury",
+ wc_dance = "juggernaut_blade_dance",
+ wc_steps = "juggernaut_omni_slash",
+ wc_track = "bounty_hunter_track",
+ wc_toss = "bounty_hunter_shuriken_toss",
+ wc_weak = "bane_enfeeble",
+ wc_sap = "bane_brain_sap",
+ wc_gripboss = "bane_fiends_grip",
+ wc_pen = "chen_penitence",
+ wc_tame = "chen_holy_persuasion",
+ wc_favor = "chen_divine_favor",
+ wc_rolling = "earth_spirit_rolling_boulder",
+ wc_allyrock = "earth_spirit_petrify",
+ wc_gripstone = "earth_spirit_geomagnetic_grip",
+ wc_dilate = "faceless_void_time_dilation",
+ wc_zone = "faceless_void_chronosphere",
+ wc_borrow = "rubick_spell_steal",
+ wc_lift = "rubick_telekinesis",
+ wc_fade = "rubick_fade_bolt",
+ wc_orb = "puck_illusory_orb",
+ wc_phase = "puck_phase_shift",
+ wc_anchor = "puck_dream_coil",
+ wc_shiftcoil = "puck_dream_coil",
+ wc_vow = "silencer_glaives_of_wisdom",
+ wc_airraid = "batrider_flamebreak",
+ wc_salvo = "batrider_flamebreak",
+ wc_momentum = "primal_beast_onslaught",
+ wc_clap = "brewmaster_thunder_clap",
+ wc_element = "brewmaster_primal_split",
+ wc_link = "wisp_tether",
+ wc_rotate = "wisp_spirits",
+ wc_move = "wisp_relocate",
+ wc_fire = "batrider_firefly",
+}
+
+local function resolveSwappedNative(name)
+ if type(name) ~= "string" or not string.find(name, "^wc_") then return nil end
+ local key = string.sub(name, 4)
+ local roster = package.loaded["winter.roster"]
+ if roster and type(roster.spells) == "table" and type(roster.spells[key]) == "string" then
+  return roster.spells[key]
+ end
+ return KNOWN_SWAPPED_TO_NATIVE[name]
+end
+
+local function getEffectiveAttackRange(u)
+ if not u then return nil end
+ if u.Script_GetAttackRange then
+  local okR, r = pcall(u.Script_GetAttackRange, u)
+  if okR and type(r) == "number" and r > 0 then return r end
+ end
+ if u.GetAttackRange then
+  local okR, r = pcall(u.GetAttackRange, u)
+  if okR and type(r) == "number" and r > 0 then return r end
+ end
+ if u.IsRangedAttacker then
+  local okA, isR = pcall(u.IsRangedAttacker, u)
+  if okA then return isR and 550 or 150 end
+ end
+ return nil
+end
+
+local function derivePreferredRange(copyState, summary)
+ if summary and summary.syntheticId then
+  return summary.preferredRange
+ end
+ if summary and summary.preferredRange and summary.preferredRange ~= 420 then
+  return summary.preferredRange
+ end
+ local atkR = getEffectiveAttackRange(copyState and copyState.entity)
+ if atkR then
+  if atkR <= 300 then return math.max(150, atkR) end
+  return math.min(680, math.max(420, atkR - 60))
+ end
+ return (summary and summary.preferredRange) or 420
+end
+
 local SNOWFLAKE_MOD_FIELDS = {
  "armor",
  "health",
@@ -883,6 +968,7 @@ function Mirror.getAbilityReadiness(u, summary, targetDist, allyUnderFire)
   hasDamageReady = false,
   hasControlReady = false,
   hasDefensiveReady = false,
+  hasAllyDefensiveReady = false,
   hasMobilityReady = false,
  }
  if not isAlive(u) or isUnitHardCCed(u) then
@@ -922,6 +1008,9 @@ function Mirror.getAbilityReadiness(u, summary, targetDist, allyUnderFire)
    if not (itemSpec and itemSpec.selfOnly and hpPct >= 75 and allyUnderFire) then
     readiness.hasDefensiveReady = true
    end
+   if not (itemSpec and itemSpec.selfOnly) and isAllyDefensiveSpell(ab, abName, itemSpec) then
+    readiness.hasAllyDefensiveReady = true
+   end
   else readiness.hasDamageReady = true end
  end
  if not silenced and u.GetAbilityCount and u.GetAbilityByIndex then
@@ -956,14 +1045,41 @@ function Mirror.captureBuildSnapshot(hero, playerId)
  local neutralItem = nil
  local hasScepter, hasShard = false, false
  if hero and hero.GetAbilityCount and hero.GetAbilityByIndex then
+  local abIndexByName = {}
+  local function addSnapAbility(outName, outLvl, isTalent)
+   local idx = abIndexByName[outName]
+   if idx then
+    if outLvl > (abilities[idx].level or 0) then
+     abilities[idx].level = outLvl
+    end
+   else
+    abilities[#abilities + 1] = { name = outName, level = outLvl, isTalent = isTalent or nil }
+    abIndexByName[outName] = #abilities
+   end
+  end
   local rawCount = hero:GetAbilityCount()
   local abCount = (type(rawCount) == "number" and rawCount > 0) and math.min(48, rawCount) or 24
   for i = 0, abCount - 1 do
    local okA, a = pcall(hero.GetAbilityByIndex, hero, i)
-   if okA and a then
-    local keep, name, lvl, isTalent = shouldCopyAbility(a)
-    if keep then
-     abilities[#abilities + 1] = { name = name, level = lvl, isTalent = isTalent or nil }
+   if okA and a and not (a.IsNull and a:IsNull()) then
+    local rawName = getAbilityNameSafe(a)
+    local mappedNative = resolveSwappedNative(rawName)
+    if mappedNative then
+     if not (a.IsHidden and a:IsHidden()) then
+      local lvl = 0
+      if a.GetLevel then
+       local okL, v = pcall(a.GetLevel, a)
+       if okL and type(v) == "number" then lvl = v end
+      end
+      if lvl >= 1 then
+       addSnapAbility(mappedNative, lvl, false)
+      end
+     end
+    else
+     local keep, name, lvl, isTalent = shouldCopyAbility(a)
+     if keep then
+      addSnapAbility(name, lvl, isTalent)
+     end
     end
    end
   end
@@ -1175,12 +1291,18 @@ function Mirror.scoreActions(copyState, worldCtx, profiler, teamBoard)
  local coarseCtx = hpPct < 35 and "low_hp" or (worldCtx.clustered and "clustered" or "duel")
  local dist = profiler:getActionDistribution(pid, coarseCtx, "std")
  local summary = profiler:getSummary(pid) or { preferredRange = 420, retreatHpPct = 30, reactionDelay = 0.2, targetBias = "nearest" }
+ local prefRange = derivePreferredRange(copyState, summary)
 
  local targetDist = worldCtx.targetDist or 450
  local allyUnderFire = worldCtx.allyUnderFire == true
  local hasDamageReady = worldCtx.hasDamageReady ~= false
  local hasControlReady = worldCtx.hasControlReady ~= false
  local hasDefensiveReady = worldCtx.hasDefensiveReady == true
+ local hasAllyDefReady = worldCtx.hasAllyDefensiveReady == true
+ local canPeel = hasControlReady or hasAllyDefReady
+ if worldCtx.hasControlReady == nil and worldCtx.hasAllyDefensiveReady == nil then
+  canPeel = hasDefensiveReady
+ end
 
  local boardBoost = {}
  local now = worldCtx.time or 0
@@ -1209,7 +1331,7 @@ function Mirror.scoreActions(copyState, worldCtx, profiler, teamBoard)
   cast_damage = hasDamageReady,
   cast_control = hasControlReady,
   cast_defensive = hasDefensiveReady,
-  peel_ally = allyUnderFire,
+  peel_ally = allyUnderFire and canPeel,
   retreat_low_hp = hpPct <= (summary.retreatHpPct + 20),
   hold_attack = true,
  }
@@ -1220,9 +1342,9 @@ function Mirror.scoreActions(copyState, worldCtx, profiler, teamBoard)
   if legal[a] then
    local baseline = 0.35
    if a == "engage_melee" then
-    baseline = targetDist > summary.preferredRange and 0.55 or 0.42
+    baseline = targetDist > prefRange and 0.55 or 0.42
    elseif a == "kite_range" then
-    baseline = targetDist < (summary.preferredRange - 90) and 0.60 or 0.28
+    baseline = targetDist < (prefRange - 90) and 0.60 or 0.28
    elseif a == "cast_damage" then
     baseline = 0.52
    elseif a == "cast_control" then
@@ -1241,7 +1363,7 @@ function Mirror.scoreActions(copyState, worldCtx, profiler, teamBoard)
    local teamSignal = (boardBoost[a] or 0) * Mirror.CFG.teamSignalWeight
    local risk = 0
    if a == "engage_melee" and hpPct < summary.retreatHpPct then risk = Mirror.CFG.riskWeight end
-   if a == "kite_range" and targetDist > summary.preferredRange + 250 then risk = 0.35 end
+   if a == "kite_range" and targetDist > prefRange + 250 then risk = 0.35 end
 
    local score = baseline + styleDev + continuity + teamSignal - risk
    scores[a] = score
@@ -1516,7 +1638,9 @@ local function executeAction(copyStateOrEntity, action, targetHeroOrEntity, summ
   end
   return false
  else
-  if action == "engage_melee" and enemyDist > 500 and hpPct > (summary.retreatHpPct or 30) then
+  local atkRange = getEffectiveAttackRange(u)
+  local isRanged = atkRange ~= nil and atkRange > 300
+  if action == "engage_melee" and not isRanged and enemyDist > 500 and hpPct > (summary.retreatHpPct or 30) then
    local clampedBlink = ArenaCfg.clampPointToCourt(center, tPos, Mirror.CFG.kiteMargin)
    local blinkDest = makeGroundVector(clampedBlink.x, clampedBlink.y, clampedBlink.z or tPos.z or 0, u)
    if isPointWalkable(blinkDest, nil) then
@@ -2063,7 +2187,7 @@ function Mirror.init()
    collectMirrorSummons(st, mgr, now, false)
 
    pruneTeamBoard(st.teamBoard, now)
-   local allyUnderFire = false
+   local lowHpSet = {}
    local aliveCopies = {}
    for _, cs in ipairs(st.copies) do
     if not isAlive(cs.entity) then
@@ -2073,13 +2197,17 @@ function Mirror.init()
       cs.ringFx = nil
      end
      if not cs.wardrobeCleared and isValidEnt(cs.entity) then
-      cs.wardrobeCleared = true
-      local okW, Wardrobe = pcall(require, "winter.wardrobe")
-      if okW and type(Wardrobe) == "table" and Wardrobe.clear then
-       pcall(Wardrobe.clear, cs.entity)
+      cs.deadAt = cs.deadAt or now
+      if (now - cs.deadAt) >= 2.5 then
+       cs.wardrobeCleared = true
+       local okW, Wardrobe = pcall(require, "winter.wardrobe")
+       if okW and type(Wardrobe) == "table" and Wardrobe.clear then
+        pcall(Wardrobe.clear, cs.entity)
+       end
       end
      end
     else
+     cs.deadAt = nil
      tickMirrorPanicAttack(cs, now)
      aliveCopies[#aliveCopies + 1] = cs
     end
@@ -2087,7 +2215,7 @@ function Mirror.init()
    if #aliveCopies >= 2 then
     for _, cs in ipairs(aliveCopies) do
      if getHpPct(cs.entity) < Mirror.CFG.peelHpPct then
-      allyUnderFire = true
+      lowHpSet[cs] = true
       cs.requestCooldowns = cs.requestCooldowns or {}
       postTeamRequest(st.teamBoard, cs.id, "peel_request", now, cs.requestCooldowns, Mirror.CFG.peelRequestCooldown)
      end
@@ -2107,6 +2235,13 @@ function Mirror.init()
       -- Never issue orders while hard CCed or mid-cast windup
       cs.nextDecisionAt = now + Mirror.CFG.decisionInterval
      else
+      local allyUnderFire = false
+      for _, other in ipairs(aliveCopies) do
+       if other ~= cs and other.entity ~= cs.entity and lowHpSet[other] then
+        allyUnderFire = true
+        break
+       end
+      end
       cs.hpPct = getHpPct(cs.entity)
       local summary = Profiler.shared:getSummary(cs.profilePlayerId)
        or { targetBias = "nearest", reactionDelay = 0.20, retreatHpPct = 30 }
@@ -2121,6 +2256,7 @@ function Mirror.init()
         hasDamageReady = readiness.hasDamageReady,
         hasControlReady = readiness.hasControlReady,
         hasDefensiveReady = readiness.hasDefensiveReady,
+        hasAllyDefensiveReady = readiness.hasAllyDefensiveReady,
        }, Profiler.shared, st.teamBoard)
        local isEmergency = (action == "retreat_low_hp" and cs.hpPct <= (summary.retreatHpPct or 30))
         or (action == "peel_ally" and allyUnderFire and cs.lastAction ~= "peel_ally")

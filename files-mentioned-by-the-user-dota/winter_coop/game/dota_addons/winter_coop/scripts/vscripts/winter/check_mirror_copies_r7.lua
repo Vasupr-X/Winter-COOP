@@ -555,6 +555,68 @@ local function run()
 
   def.onCleanup(mgr, encState)
   assert(encState.mirrorState == nil, "onCleanup must clear mirrorState")
+
+  -- (i) Wave 2B regressions: melee fallback preferredRange, allyUnderFire self-trigger, swapped wc_* mapping
+  Profiler.shared:reset()
+  local meleeCopy = makeUnit("npc_dota_hero_sven", makeVec(0, 0, 0), DOTA_TEAM_BADGUYS, false, -1)
+  meleeCopy.IsRangedAttacker = function() return false end
+  meleeCopy.Script_GetAttackRange = function() return 150 end
+  local meleeAct, _, meleeScores = Mirror.scoreActions(
+   { id = "melee_test", profilePlayerId = 99, entity = meleeCopy, hpPct = 100 },
+   { time = 1, targetDist = 260, hasDamageReady = false, hasControlReady = false, hasDefensiveReady = false },
+   Profiler.shared,
+   {}
+  )
+  assert(meleeAct ~= "kite_range" and meleeScores.engage_melee > meleeScores.kite_range,
+   "Melee copy with no profile samples must NOT kite away at <330u (got " .. tostring(meleeAct) .. ")")
+
+  -- Ranged copy must NOT Blink into melee when executing engage_melee
+  local rangedCopy = makeUnit("npc_dota_hero_drow_ranger", makeVec(0, 0, 0), DOTA_TEAM_BADGUYS, false, -1)
+  rangedCopy.IsRangedAttacker = function() return true end
+  rangedCopy.Script_GetAttackRange = function() return 625 end
+  rangedCopy._items[0] = makeItem("item_blink", { behaviorInt = DOTA_ABILITY_BEHAVIOR_POINT })
+  rangedCopy:clearLogs()
+  Mirror.executeAction({ entity = rangedCopy }, "engage_melee", makeUnit("npc_dota_hero_sven", makeVec(700, 0, 0), DOTA_TEAM_GOODGUYS, true, 0), {}, { now = 20 })
+  assert(#rangedCopy._casts == 0, "Ranged copy must NEVER Blink into melee on engage_melee")
+
+  -- Swapped wc_* abilities map back to native Dota abilities at the same level
+  local swapHero = makeUnit("npc_dota_hero_lich", makeVec(0, 0, 0), DOTA_TEAM_GOODGUYS, true, 5)
+  swapHero:AddAbility("wc_orbit", { level = 2 })
+  swapHero:AddAbility("wc_drow_slide_multishot", { level = 3 })
+  swapHero:AddAbility("wc_reverse_hook", { level = 4 })
+  local swapSnap = Mirror.captureBuildSnapshot(swapHero, 5)
+  local swapMap = {}
+  for _, ab in ipairs(swapSnap.abilities) do swapMap[ab.name] = ab.level end
+  assert(swapMap["lich_chain_frost"] == 2, "wc_orbit must map back to lich_chain_frost at same level")
+  assert(swapMap["drow_ranger_multishot"] == 3 and swapMap["wc_drow_slide_multishot"] == nil, "wc_drow_slide_multishot must map back to drow_ranger_multishot at same level")
+  assert(swapMap["pudge_meat_hook"] == 4, "wc_reverse_hook must map back to pudge_meat_hook at same level")
+
+  -- allyUnderFire must NOT self-trigger when only self is low HP; peel_ally gated on control/ally-defensive
+  local noPeelAct, _, noPeelScores = Mirror.scoreActions(
+   { id = "self_low", profilePlayerId = 98, entity = meleeCopy, hpPct = 80 },
+   { time = 2, targetDist = 400, allyUnderFire = true, hasDamageReady = true, hasControlReady = false, hasDefensiveReady = true, hasAllyDefensiveReady = false },
+   Profiler.shared,
+   {}
+  )
+  assert(noPeelScores.peel_ally == nil and noPeelAct ~= "peel_ally", "peel_ally must be illegal without ready control or ally-defensive spell")
+
+  local enc2 = { mirrorLeadIn = false }
+  local h2a = makeUnit("npc_dota_hero_sven", makeVec(100, 0, 0), DOTA_TEAM_GOODGUYS, true, 2)
+  local h2b = makeUnit("npc_dota_hero_lina", makeVec(200, 0, 0), DOTA_TEAM_GOODGUYS, true, 3)
+  local mgr2 = makeMockMgr({ [2] = h2a, [3] = h2b })
+  def.onStart(mgr2, enc2)
+  local st2 = enc2.mirrorState
+  local cLow, cFull = st2.copies[1], st2.copies[2]
+  cLow.entity:AddAbility("sven_storm_bolt", { level = 2, behaviorInt = DOTA_ABILITY_BEHAVIOR_UNIT_TARGET, targetTeam = DOTA_UNIT_TARGET_TEAM_ENEMY })
+  cLow.entity:SetHealth(500) -- 25% HP (< 42%)
+  cFull.entity:AddAbility("sven_storm_bolt", { level = 2, behaviorInt = DOTA_ABILITY_BEHAVIOR_UNIT_TARGET, targetTeam = DOTA_UNIT_TARGET_TEAM_ENEMY })
+  cFull.entity:SetHealth(2000) -- 100% HP
+  cLow.nextDecisionAt = 0
+  cFull.nextDecisionAt = 0
+  env.setTime(env.getTime() + 1.0)
+  def.onTick(mgr2, enc2, 0.2, mgr2:getWorldSnapshot())
+  assert(cLow.lastAction ~= "peel_ally", "Low-HP copy must NOT self-trigger allyUnderFire peel_ally on itself")
+  def.onCleanup(mgr2, enc2)
  end)
  env.restore()
  if not ok then error(err) end

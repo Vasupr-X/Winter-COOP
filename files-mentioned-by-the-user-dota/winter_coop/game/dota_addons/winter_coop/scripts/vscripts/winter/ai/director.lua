@@ -133,6 +133,9 @@ function AIDirector:reset()
   pcall(self._lastObserver.setReservedThreat, self._lastObserver, 0)
  end
  self._lastObserver = nil
+ if self.bossAI and self.bossAI.reset then
+  self.bossAI:reset()
+ end
 end
 
 function AIDirector:setBossAI(bossAI)
@@ -411,7 +414,8 @@ local function buildCandidates(self, ctx, world, now)
   motifs = { crisis = 0.45, cooperation = 0.90, respite = 0.25 },
  }
 
- if def.captain and not (world.encounter and world.encounter.captainSpawned) then
+ local hasScheduledCaptain = ctx.state and ctx.state.captainSchedule ~= nil
+ if def.captain and not hasScheduledCaptain and not (world.encounter and world.encounter.captainSpawned) then
   candidates[#candidates + 1] = {
    id = "SPAWN_CAPTAIN",
    kind = "captain",
@@ -461,6 +465,8 @@ local function filterCandidates(self, candidates, ctx, world, now)
   if c.kind == "reinforce" then
    if self.pacingState == AIDirector.STATES.EVAC or self.pacingState == AIDirector.STATES.DONE then
     why = "evac_or_done"
+   elseif self.pacingState == AIDirector.STATES.DRAIN then
+    why = "drain_phase_window"
    elseif self.pacingState == AIDirector.STATES.SPACE then
     why = "breathing_space_window"
    elseif now >= lastWave and (now - lastWave) < waveCd then
@@ -547,28 +553,38 @@ function AIDirector:onEncounterStart(ctx, world)
   if ctx.manager.setReinforcementPolicy then
    ctx.manager:setReinforcementPolicy({ enabled = false })
   end
-  local cfg = ctx.runConfig or {}
-  local players = math.max(1, math.floor(finiteOr((world and world.heroCount) or ctx.participants, 1)))
-  local startCount = math.max(1, math.floor(finiteOr(def.startCount or cfg.start, 10))) + players
-  local cap = math.max(0, finiteOr(def.cap or cfg.cap, 64))
-  local res = self:reserveSpawn("opening", startCount, cap, 0, now, 0.04)
-  if res then
-   if ctx.manager.queueGroup then
-    ctx.manager:queueGroup({
-     groupId = "director_open_0",
-     waveIndex = 0,
-     count = res.count,
-     pool = def.pool,
-     category = "ordinary",
-     telegraphed = true,
-    })
-    self:commitReservation(res.id)
-    if ctx.manager.director and ctx.manager.director.recordDecision then
-     ctx.manager.director:recordDecision("director_open_wave", { count = res.count, state = self.pacingState }, "encounter_open")
+  local alreadyPending = math.max(0, finiteOr(world and world.pendingCount, 0))
+  local alreadyAlive = math.max(0, finiteOr(world and world.enemyCount, 0))
+  if world == nil and ctx.manager.arena then
+   alreadyPending = math.max(alreadyPending, #(ctx.manager.arena.pending or {}))
+   alreadyAlive = math.max(alreadyAlive, #(ctx.manager.arena.foes or {}))
+  end
+  if alreadyPending <= 0 and alreadyAlive <= 0 then
+   local cfg = ctx.runConfig or {}
+   local players = math.max(1, math.floor(finiteOr((world and world.heroCount) or ctx.participants, 1)))
+   local startCount = math.max(1, math.floor(finiteOr(def.startCount or cfg.start, 10))) + players
+   local cap = math.max(0, finiteOr(def.cap or cfg.cap, 64))
+   local res = self:reserveSpawn("opening", startCount, cap, 0, now, 0.04)
+   if res then
+    if ctx.manager.queueGroup then
+     ctx.manager:queueGroup({
+      groupId = "director_open_0",
+      waveIndex = 0,
+      count = res.count,
+      pool = def.pool,
+      category = "ordinary",
+      telegraphed = true,
+     })
+     self:commitReservation(res.id)
+     if ctx.manager.director and ctx.manager.director.recordDecision then
+      ctx.manager.director:recordDecision("director_open_wave", { count = res.count, state = self.pacingState }, "encounter_open")
+     end
+    else
+     self:cancelReservation(res.id)
     end
-   else
-    self:cancelReservation(res.id)
    end
+  elseif ctx.manager.director and ctx.manager.director.recordDecision then
+   ctx.manager.director:recordDecision("director_open_skipped", { pending = alreadyPending, alive = alreadyAlive, state = self.pacingState }, "encounter_onStart_queued")
   end
  end
 end
