@@ -269,7 +269,7 @@ function Seed-ProvenanceRepo([string]$Dir, [string]$Profile = "enlarged_9000") {
     Write-Utf8 (Join-Path $game "resource\overviews\winter_coliseum.txt") (New-SyntheticOverviewTxt $Profile)
     Write-Utf8 (Join-Path $content "maps\winter_coliseum.vmap") (New-SyntheticVmapText $Profile)
     Write-Utf8 (Join-Path $content "materials\wc_frost\court.tga") "TGA_COURT_SEED"
-    Write-Utf8 (Join-Path $content "materials\wc_frost\court.vmat") "Layer0 {}`n"
+    Write-Utf8 (Join-Path $content "materials\wc_frost\court.vmat") "Layer0`n{`n`tF_SPECULAR `"1`"`n`tTextureColor `"materials/wc_frost/court.tga`"`n}`n"
     Write-Utf8 (Join-Path $content "materials\overviews\winter_coliseum.tga") "TGA_OV_SEED"
     Write-Utf8 (Join-Path $content "materials\overviews\winter_coliseum.vmat") "Layer0 {}`n"
     Write-Utf8 (Join-Path $content "panorama\layout\custom_game\custom_ui_manifest.xml") "<root />`n"
@@ -280,6 +280,7 @@ function Seed-ProvenanceRepo([string]$Dir, [string]$Profile = "enlarged_9000") {
     Write-Utf8 (Join-Path $game "maps\winter_coliseum.vpk") "OLD_VPK_V0"
     Write-Utf8 (Join-Path $game "materials\wc_frost\court.vmat_c") "OLD_COURT_VMAT_C"
     Write-Utf8 (Join-Path $game "materials\wc_frost\court_tga_00000000.vtex_c") "OLD_COURT_VTEX"
+    Write-Utf8 (Join-Path $game "materials\wc_frost\court_vmat_g_tspecular_00000000.vtex_c") "OLD_COURT_SPECULAR_VTEX"
     Write-Utf8 (Join-Path $game "materials\overviews\winter_coliseum.vmat_c") "OLD_OV_VMAT_C"
     Write-Utf8 (Join-Path $game "materials\overviews\winter_coliseum_tga_00000001.vtex_c") "OLD_OV_VTEX"
     Write-Utf8 (Join-Path $game "panorama\layout\custom_game\custom_ui_manifest.vxml_c") "OLD_MANIFEST_VXML"
@@ -342,16 +343,17 @@ function Seed-FakeDotaRoot([string]$DotaDir) {
     New-Item -ItemType Directory -Path (Join-Path $DotaDir "content\dota_addons") -Force | Out-Null
 }
 
-function Write-SyntheticCompilerStub([string]$Dir, [switch]$FailMode, [string]$CallLogPath = "") {
+function Write-SyntheticCompilerStub([string]$Dir, [switch]$FailMode, [string]$CallLogPath = "", [switch]$OmitSpecular) {
     $stubPs = Join-Path $Dir "stub_compiler.ps1"
     $stubCmd = Join-Path $Dir "stub_compiler.cmd"
     $logLine = if ([string]::IsNullOrWhiteSpace($CallLogPath)) { "" } else {
         "[System.IO.File]::AppendAllText('$($CallLogPath.Replace("'", "''"))', (`$args -join ' ') + `"`n`", (New-Object System.Text.UTF8Encoding(`$false)))`r`n"
     }
+    $specLine = if ($OmitSpecular) { "" } else { "        Put `"materials\wc_frost\court_vmat_g_tspecular_99aabbcc.vtex_c`" `"COMPILED_COURT_SPECULAR_VTEX_V2`"`r`n" }
     if ($FailMode) {
         Write-Utf8 $stubPs ($logLine + "Write-Output '[STUB] Forced compile failure'`nexit 2`n")
     } else {
-        Write-Utf8 $stubPs ($logLine + @'
+        $body = @'
 $gameDir = ""
 $addonName = ""
 $inPath = ""
@@ -408,7 +410,7 @@ switch ($leaf) {
         if ($hasNoAssetBuild) { [Console]::Error.WriteLine("STUB ERROR: court.vmat must not pass -noassetbuild"); exit 10 }
         Put "materials\wc_frost\court.vmat_c" "COMPILED_COURT_VMAT_V2"
         Put "materials\wc_frost\court_tga_11223344.vtex_c" "COMPILED_COURT_VTEX_V2"
-    }
+__SPEC_LINE__    }
     "winter_coliseum.vmat" {
         if ($hasNoAssetBuild) { [Console]::Error.WriteLine("STUB ERROR: overview vmat must not pass -noassetbuild"); exit 11 }
         Put "materials\overviews\winter_coliseum.vmat_c" "COMPILED_OV_VMAT_V2"
@@ -421,8 +423,56 @@ switch ($leaf) {
     default { Write-Error "Unexpected input: $inPath"; exit 3 }
 }
 exit 0
-'@)
+'@
+        Write-Utf8 $stubPs ($logLine + $body.Replace("__SPEC_LINE__", $specLine))
     }
+    Write-Utf8 $stubCmd "@echo off`r`npowershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$stubPs`" %*`r`nexit /b %ERRORLEVEL%`r`n"
+    return $stubCmd
+}
+
+function Write-SyntheticResourceInfoStub([string]$Dir, [ValidateSet("ok", "missing_dep", "fail_exit", "no_rerl")][string]$Mode = "ok") {
+    $stubPs = Join-Path $Dir "stub_resourceinfo.ps1"
+    $stubCmd = Join-Path $Dir "stub_resourceinfo.cmd"
+    $body = @'
+$mode = "__MODE__"
+$inPath = ""
+for ($i = 0; $i -lt $args.Count; $i++) {
+    if ([string]$args[$i] -eq "-i" -and ($i + 1) -lt $args.Count) {
+        $inPath = [string]$args[$i + 1]
+        $i++
+    }
+}
+if ($mode -eq "fail_exit") {
+    [Console]::Error.WriteLine("[STUB resourceinfo] forced failure")
+    exit 3
+}
+if ($mode -eq "no_rerl") {
+    Write-Output "Resource Type: vmat"
+    Write-Output "--- vmat block DATA (64 bytes) ---"
+    Write-Output "  m_shaderName = `"global_lit_simple.vfx`""
+    exit 0
+}
+$norm = $inPath.Replace('\', '/').ToLowerInvariant()
+Write-Output "Resource Type: vmat"
+Write-Output "--- vmat block RERL (256 bytes) ---"
+if ($norm.EndsWith("/materials/wc_frost/court.vmat_c")) {
+    Write-Output "  00: 0x0000000011223344  materials/wc_frost/court_tga_11223344.vtex"
+    Write-Output "  01: 0x0000000099aabbcc  materials/wc_frost/court_vmat_g_tspecular_99aabbcc.vtex"
+    Write-Output "  02: 0x00000000abcdef01  materials/default/default_normal.vtex"
+    if ($mode -eq "missing_dep") {
+        Write-Output "  03: 0x00000000deadbeef  materials/wc_frost/court_vmat_g_tmissing_deadbeef.vtex"
+    }
+} elseif ($norm.EndsWith("/materials/overviews/winter_coliseum.vmat_c")) {
+    Write-Output "  00: 0x0000000055667788  materials/overviews/winter_coliseum_tga_55667788.vtex"
+} else {
+    [Console]::Error.WriteLine("[STUB resourceinfo] unexpected input: $inPath")
+    exit 9
+}
+Write-Output "--- vmat block DATA (128 bytes) ---"
+Write-Output "  g_tColor = `"materials/wc_frost/court_vmat_g_tignored_data_block_12345678.vtex`""
+exit 0
+'@
+    Write-Utf8 $stubPs $body.Replace("__MODE__", $Mode)
     Write-Utf8 $stubCmd "@echo off`r`npowershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$stubPs`" %*`r`nexit /b %ERRORLEVEL%`r`n"
     return $stubCmd
 }
@@ -1408,6 +1458,119 @@ try {
     Assert-Test ($cliViolations.Count -eq 0 -and $selfOkAll -and $validCliFlags.Contains("RequestFile") -and $validCliFlags.Contains("BuildManifest") -and $validCliFlags.Contains("AllowSyntheticManifestForTest")) `
         "doc_cli_flags_match_process_handoff_params" `
         "validFlags=$($validCliFlags.Count), violations=$($cliViolations.Count), selfOk=$selfOkAll, bad=$($cliViolations -join '; ')"
+
+    # ========================================================================
+    # L3 Track A: court_vmat_g_tspecular_<8hex>.vtex_c contract + RERL checks
+    # ========================================================================
+    Write-Output "--- L3 Track A Specular & RERL Dependency Tests ---"
+
+    . $contractScript
+    $specValidRel = "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex_c"
+    $specInvalidRel = "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/materials/wc_frost/court_vmat_g_tspecular_BAD.vtex_c"
+    $specRule = Get-DerivedArtifactRule $specValidRel
+    $specRuleOk = ($null -ne $specRule -and $specRule.obsolete_group -ceq "wc_frost_court_specular_vtex" -and -not (Test-AllowedDerivedArtifactPath $specInvalidRel))
+
+    $specRepo = Join-Path $tmpRoot "repo_spec"
+    $specDota = Join-Path $tmpRoot "dota_spec"
+    $specBackup = Join-Path $tmpRoot "backup_spec"
+    Seed-FakeDotaRoot $specDota
+    New-Item -ItemType Directory -Path $specBackup -Force | Out-Null
+    $specInfo = Seed-ProvenanceRepo $specRepo "inner_5280"
+    $noSpecCompiler = Write-SyntheticCompilerStub (Join-Path $tmpRoot "stub_nospec") -OmitSpecular
+
+    # 1. Missing specular .vtex_c when court.vmat has F_SPECULAR "1" MUST fail fast
+    $specMissRun = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $specRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $specRepo, "-DotaRoot", $specDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-CompilerExe", $noSpecCompiler, "-AllowSyntheticCompilerForTest")
+    $specMissBlocked = ($specMissRun.exit_code -eq 1 -and $specMissRun.stdout.Contains("wc_frost_court_specular_vtex") -and -not (Test-Path -LiteralPath $specInfo.manifest_file))
+
+    # 2. Normal build rotates obsolete 00000000 -> 99aabbcc in repo, manifest, and installed Dota dir
+    $specOkRun = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $specRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $specRepo, "-DotaRoot", $specDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $specOldRepoRel = "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/materials/wc_frost/court_vmat_g_tspecular_00000000.vtex_c"
+    $specNewRepoRel = "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/materials/wc_frost/court_vmat_g_tspecular_99aabbcc.vtex_c"
+    $specManObj = if (Test-Path -LiteralPath $specInfo.manifest_file) { Get-Content -LiteralPath $specInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $specOldGoneRepo = -not (Test-Path -LiteralPath (Join-Path $specInfo.game_dir "materials\wc_frost\court_vmat_g_tspecular_00000000.vtex_c"))
+    $specNewExistsRepo = Test-Path -LiteralPath (Join-Path $specInfo.game_dir "materials\wc_frost\court_vmat_g_tspecular_99aabbcc.vtex_c")
+    $specManOk = ($null -ne $specManObj -and (@($specManObj.allowed_outputs) -contains $specNewRepoRel) -and (@($specManObj.deleted_obsolete_outputs) -contains $specOldRepoRel))
+    $specReqPath = Join-Path $tmpRoot "spec_inner_req.json"
+    $specReqObj = Get-Content -LiteralPath $specInfo.req_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $specReqObj | Add-Member -NotePropertyName "geometry_profile" -NotePropertyValue "inner_5280"
+    Write-Utf8 $specReqPath (($specReqObj | ConvertTo-Json -Depth 6) + "`n")
+    $specHandoff = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $specRepo "tools\process_handoff.ps1"),
+        "-RequestFile", $specReqPath, "-BuildManifest", $specInfo.manifest_file,
+        "-DotaRoot", $specDota, "-BackupDir", $specBackup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+    $specOldGoneLive = -not (Test-Path -LiteralPath (Join-Path $specDota "game\dota_addons\winter_coop\materials\wc_frost\court_vmat_g_tspecular_00000000.vtex_c"))
+    $specNewExistsLive = Test-Path -LiteralPath (Join-Path $specDota "game\dota_addons\winter_coop\materials\wc_frost\court_vmat_g_tspecular_99aabbcc.vtex_c")
+
+    # 3. Undeclared extra specular .vtex_c blocked by Guard 2
+    $extraSpecVtex = Join-Path $specInfo.game_dir "materials\wc_frost\court_vmat_g_tspecular_deadbeef.vtex_c"
+    Write-Utf8 $extraSpecVtex "UNDECLARED_SPECULAR"
+    $specUndecl = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $specRepo "tools\install_local.ps1"),
+        "-DotaRoot", $specDota, "-RepoRoot", $specRepo, "-BackupDir", $specBackup,
+        "-ExpectedBranch", "dev/r7-trunk", "-RequireClean", "-RequireVerified",
+        "-ReviewFile", $specInfo.rev_file, "-BuildManifest", $specInfo.manifest_file,
+        "-ExpectedProfile", "inner_5280", "-RequestId", "prov-pkg61", "-SkipOriginCheck", "-IgnoreDotaProcess", "-ForceReinstall", "-AllowSyntheticManifestForTest")
+    Remove-Item -LiteralPath $extraSpecVtex -Force
+
+    Assert-Test ($specRuleOk -and $specMissBlocked -and $specOkRun.exit_code -eq 0 -and $specOldGoneRepo -and $specNewExistsRepo -and $specManOk -and $specHandoff.exit_code -eq 0 -and $specOldGoneLive -and $specNewExistsLive -and $specUndecl.exit_code -ne 0 -and $specUndecl.stdout.Contains("Guard 2 FAILED")) `
+        "proto_l3a_court_specular_vtex_contract_and_hash_rotation" `
+        "ruleOk=$specRuleOk, missBlocked=$specMissBlocked, buildExit=$($specOkRun.exit_code), oldGoneRepo=$specOldGoneRepo, newRepo=$specNewExistsRepo, manOk=$specManOk, handoffExit=$($specHandoff.exit_code), oldGoneLive=$specOldGoneLive, newLive=$specNewExistsLive, undeclExit=$($specUndecl.exit_code)"
+
+    # RERL dependency check tests (patch-7052 format, .vtex without _c, DATA-block ignore, fail-fast on missing dep/exit/no-RERL)
+    $rerlRepo = Join-Path $tmpRoot "repo_rerl"
+    $rerlDota = Join-Path $tmpRoot "dota_rerl"
+    Seed-FakeDotaRoot $rerlDota
+    $rerlInfo = Seed-ProvenanceRepo $rerlRepo "inner_5280"
+    $riOk = Write-SyntheticResourceInfoStub (Join-Path $tmpRoot "ri_ok") -Mode "ok"
+    $riMissing = Write-SyntheticResourceInfoStub (Join-Path $tmpRoot "ri_missing") -Mode "missing_dep"
+    $riFail = Write-SyntheticResourceInfoStub (Join-Path $tmpRoot "ri_fail") -Mode "fail_exit"
+    $riNoRerl = Write-SyntheticResourceInfoStub (Join-Path $tmpRoot "ri_norerl") -Mode "no_rerl"
+
+    $rerlOkRun = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $rerlRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $rerlRepo, "-DotaRoot", $rerlDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riOk, "-AllowSyntheticCompilerForTest")
+    $rerlManObj = if (Test-Path -LiteralPath $rerlInfo.manifest_file) { Get-Content -LiteralPath $rerlInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $rerlOkMeta = ($null -ne $rerlManObj -and $rerlManObj.verification_results.compile_exit_codes.'rerl:court.vmat_c' -eq 0 -and $rerlManObj.verification_results.compile_exit_codes.'rerl:winter_coliseum.vmat_c' -eq 0 -and [bool]$rerlManObj.tool_versions.resourceinfo.synthetic)
+
+    # Clean fresh repo for negative RERL tests to confirm refusal, ZERO copy-back, and stale manifest removal
+    $rerlNegRepo = Join-Path $tmpRoot "repo_rerl_neg"
+    $rerlNegDota = Join-Path $tmpRoot "dota_rerl_neg"
+    Seed-FakeDotaRoot $rerlNegDota
+    $rerlNegInfo = Seed-ProvenanceRepo $rerlNegRepo "inner_5280"
+    # Non-resourceinfo.exe refused without -AllowSyntheticCompilerForTest (must run on clean repo with fake rc + pak01_dir.vpk!)
+    $rerlRefusedDota = Join-Path $tmpRoot "dota_rerl_refused"
+    Seed-FakeDotaRoot $rerlRefusedDota
+    Write-Utf8 (Join-Path $rerlRefusedDota "game\dota\pak01_dir.vpk") "DUMMY_PAK01"
+    Write-Utf8 (Join-Path $rerlRefusedDota "game\bin\win64\resourcecompiler.exe") "DUMMY_RC"
+    $rerlRefused = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $rerlNegRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $rerlNegRepo, "-DotaRoot", $rerlRefusedDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map", "-ResourceInfoExe", $riOk)
+    Write-Utf8 $rerlNegInfo.manifest_file '{"stale":true}'
+    $rerlMissRun = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $rerlNegRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $rerlNegRepo, "-DotaRoot", $rerlNegDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riMissing, "-AllowSyntheticCompilerForTest")
+    $rerlNegNoCopyBack = ((Get-Content -Raw (Join-Path $rerlNegInfo.game_dir "materials\wc_frost\court.vmat_c")) -ceq "OLD_COURT_VMAT_C")
+    $rerlNegStaleGone = -not (Test-Path -LiteralPath $rerlNegInfo.manifest_file)
+    $rerlNegScratch = @(Get-ChildItem -LiteralPath (Join-Path $rerlNegDota "game\dota_addons") -Directory -Filter "wc_build_*" -ErrorAction SilentlyContinue).Count +
+                      @(Get-ChildItem -LiteralPath (Join-Path $rerlNegDota "content\dota_addons") -Directory -Filter "wc_build_*" -ErrorAction SilentlyContinue).Count
+    $rerlFailRun = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $rerlNegRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $rerlNegRepo, "-DotaRoot", $rerlNegDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riFail, "-AllowSyntheticCompilerForTest")
+    $rerlNoBlockRun = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $rerlNegRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $rerlNegRepo, "-DotaRoot", $rerlNegDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riNoRerl, "-AllowSyntheticCompilerForTest")
+
+    Assert-Test ($rerlOkRun.exit_code -eq 0 -and $rerlOkMeta -and $rerlRefused.exit_code -eq 1 -and $rerlRefused.stdout.Contains("Non-resourceinfo executable") -and $rerlMissRun.exit_code -eq 1 -and $rerlMissRun.stdout.Contains("RERL dependency check FAILED") -and $rerlMissRun.stdout.Contains("court_vmat_g_tmissing_deadbeef.vtex_c") -and $rerlNegNoCopyBack -and $rerlNegStaleGone -and $rerlNegScratch -eq 0 -and $rerlFailRun.exit_code -eq 1 -and $rerlNoBlockRun.exit_code -eq 1 -and $rerlNoBlockRun.stdout.Contains("no RERL block found")) `
+        "proto_l3a_rerl_dependency_check_pass_and_fail_fast" `
+        "okExit=$($rerlOkRun.exit_code), okMeta=$rerlOkMeta, refusedExit=$($rerlRefused.exit_code), missExit=$($rerlMissRun.exit_code), noCopyBack=$rerlNegNoCopyBack, staleGone=$rerlNegStaleGone, scratch=$rerlNegScratch, failExit=$($rerlFailRun.exit_code), noRerlExit=$($rerlNoBlockRun.exit_code)"
 
     Write-Output "--- Installer Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }

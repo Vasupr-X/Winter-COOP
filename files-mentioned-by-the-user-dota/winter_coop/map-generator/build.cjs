@@ -251,7 +251,7 @@ function abyssSlab(x0,x1,y0,y1,z,h){
  all[all.length-1]=all[all.length-1].replace('materials/blends/'+rock+'.vmat',abyssMat);
 }
 function slab(x0,x1,y0,y1,z,h,mat,b=x0,c=x1,top=h,support=false,useCourtTop=false,skipBack=false){
-if(!support && !skipBack && mat!==rock && h-z>2) slab(x0,x1,y0,y1,z,h-1,mat===rim?snowBacking:mat,b,c,top-1,true,false,true);
+if(!support && !skipBack && mat!==rock && h-z>2) slab(x0,x1,y0,y1,z,h-1,snowBacking,b,c,top-1,true,false,true);
 let m='materials/blends/'+mat+'.vmat';if(!matSet.has(m))throw Error(m);
 let p=[[x0,y0,h],[x1,y0,h],[b,y1,top],[x1,y0,z],[b,y1,z],[c,y1,z],[c,y1,top],[x0,y0,z]];
 let mid=[(x0+x1+b+c)/4,(y0+y1)/2,z/2+(h+top)/4],o=[...xy(...mid),mid[2]],f=n=>+n.toFixed(3);
@@ -280,7 +280,7 @@ function oct(r,z,h,m){let t=r*k;slab(-r,r,-t,t,z,h,m);slab(-t,t,-r,-t,z,h,m,-r,r
 function court(){
  const C=P.courtHalf,G=P.etGridHalf,T=P.etTileSize,H=T/2,A=(2*G+1)*H,W=A+64;
  // Top surface stays court.vmat (face 0); vertical chasm rim (-128..-288) uses dark rockwall instead of white snow.
- // Preserves exact aaa4666 snow-nav-backing (slab(): mat===rim?snowBacking:mat).
+ // Preserves exact aaa4666 snow-nav-backing beneath every walkable slab (slab(): snowBacking).
  // inner_5280: C=2880, A=2640 (11x11 x 480u = 5280x5280 destructible floor), indestructible rim = 240u per side.
  // enlarged_9000: C=4500, A=4256 (7x7 x 1216u = 8512x8512 destructible floor), indestructible rim = 244u per side.
  for(const [a,b,c,d] of [[-C,-A,-C,C],[A,C,-C,C],[-A,A,-C,-A],[-A,A,A,C]])
@@ -356,16 +356,7 @@ for(let i=0;i<8;i+=2){
  slab(-w-210,w+210,end,end+240,-200,start?150:410,darkSlate,-w-210,w+210,start?150:410,false,false,true);
  slab(-w-210,w+210,end,end+240,start?150:410,start?169:436,snowDrifts,-w-210,w+210,start?169:436,false,false,true);
 }
-// 5 env_cubemap entities (confirmed in core/lights.fgd): center arena + 4 outer rooms.
-for(const [name,pos] of [
- ['cubemap_center',[0,0,0]],
- ['cubemap_north',[0,4780+S,128]],
- ['cubemap_west',[-(4780+S),0,128]],
- ['cubemap_south',[0,-(4950+S),128]],
- ['cubemap_east',[4780+S,0,128]],
-]){
- all.push(makeEntity(pos,'env_cubemap',name));
-}
+// Note: env_cubemap entities omitted intentionally; resourcecompiler.exe does not bake cubemap .vtex_c without Hammer/buildcubemaps, causing 5 ERROR_FILEOPEN errors in engine.txt.
 all.push(applyLighting(read('global-light.txt'),'global'));
 all.push(applyLighting(read('dota-lighting.txt'),'dota'));
 all.push(read("world-bounds.txt")
