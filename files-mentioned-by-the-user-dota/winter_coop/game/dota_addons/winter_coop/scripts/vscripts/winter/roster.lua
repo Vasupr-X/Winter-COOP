@@ -104,32 +104,59 @@ function R.skill(key,base,cast,custom)
   if not c or (c.IsNull and c:IsNull()) or not c.FindAbilityByName then return nil end
   return c:FindAbilityByName(base)
  end
+ local function baseNum(a,method,arg1,arg2)
+  local bc=a and a.BaseClass
+  if bc and type(bc[method])=="function" then
+   local v
+   if method=="GetCastRange" then v=bc[method](a,arg1,arg2) else v=bc[method](a,arg1) end
+   if type(v)=="number" then return v end
+  end
+  return 0
+ end
+ local function origNum(a,method,arg1,arg2)
+  if not IsServer or IsServer() then
+   local o=orig(a)
+   if o and type(o[method])=="function" then
+    local v
+    if method=="GetCastRange" then v=o[method](o,arg1,arg2) else v=o[method](o,arg1) end
+    if type(v)=="number" then return v end
+   end
+  end
+  return baseNum(a,method,arg1,arg2)
+ end
  if key=="rotate" or key=="phase" or key=="clap" then
-  function cl:GetCooldown(i) local o=orig(self) return o and o.GetCooldown and o:GetCooldown(i) or self.BaseClass.GetCooldown(self,i) end
-  function cl:GetManaCost(i) local o=orig(self) return o and o.GetManaCost and o:GetManaCost(i) or self.BaseClass.GetManaCost(self,i) end
+  function cl:GetCooldown(i) return origNum(self,"GetCooldown",i) end
+  function cl:GetManaCost(i) return origNum(self,"GetManaCost",i) end
  elseif not custom then
-  function cl:GetCooldown(i) local o=orig(self) return o and o.GetCooldown and o:GetCooldown(i) or self.BaseClass.GetCooldown(self,i) end
-  function cl:GetManaCost(i) local o=orig(self) return o and o.GetManaCost and o:GetManaCost(i) or self.BaseClass.GetManaCost(self,i) end
-  function cl:GetCastRange(p,u) local o=orig(self) return o and o.GetCastRange and o:GetCastRange(p,u) or self.BaseClass.GetCastRange(self,p,u) end
+  function cl:GetCooldown(i) return origNum(self,"GetCooldown",i) end
+  function cl:GetManaCost(i) return origNum(self,"GetManaCost",i) end
+  function cl:GetCastRange(p,u) return origNum(self,"GetCastRange",p,u) end
  end
  if key=="sap" or key=="gripboss" then
   local function numbers(a)
-   local h=a:GetCaster()
+   local h=a and a.GetCaster and a:GetCaster()
+   if not h or (h.IsNull and h:IsNull()) or not h.FindModifierByName then return nil end
    local b=h:FindModifierByName("modifier_wc_symmetry")
-   if b and b:GetStackCount()>0 then return R.symCalc(b:GetStackCount()) end
+   if b and (not b.IsNull or not b:IsNull()) and b.GetStackCount and b:GetStackCount()>0 and R.symCalc then return R.symCalc(b:GetStackCount()) end
   end
   function cl:GetCooldown(i)
    local n=numbers(self)
    if n then return key=="sap" and n.cd or n.ult end
-   return (orig(self) and orig(self).GetCooldown and orig(self):GetCooldown(i) or self.BaseClass.GetCooldown(self,i))
+   return origNum(self,"GetCooldown",i)
   end
   function cl:GetManaCost(i)
    local n=numbers(self)
-   return n and n.cost or (orig(self) and orig(self).GetManaCost and orig(self):GetManaCost(i) or self.BaseClass.GetManaCost(self,i))
+   if n then return n.cost end
+   return origNum(self,"GetManaCost",i)
   end
   function cl:GetCastRange(p,u)
    local n=numbers(self)
-   return n and (n.cast-self:GetCaster():GetCastRangeBonus()) or (orig(self) and orig(self).GetCastRange and orig(self):GetCastRange(p,u) or self.BaseClass.GetCastRange(self,p,u))
+   if n then
+    local h=self and self.GetCaster and self:GetCaster()
+    local bonus=(h and (not h.IsNull or not h:IsNull()) and type(h.GetCastRangeBonus)=="function" and h:GetCastRangeBonus()) or 0
+    return n.cast-bonus
+   end
+   return origNum(self,"GetCastRange",p,u)
   end
  end
  local function fire(a)

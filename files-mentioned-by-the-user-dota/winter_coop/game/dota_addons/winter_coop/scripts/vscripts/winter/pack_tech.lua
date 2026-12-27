@@ -159,7 +159,12 @@ function B.tazer(a)
  end,function() X.cut(id) end)
 end
 function B.cost(h)
- return math.ceil((C.maximum and h:GetMaxHealth() or h:GetHealth())*C.fraction),math.ceil((C.maximum and h:GetMaxMana() or h:GetMana())*C.fraction)
+ if not h or (h.IsNull and h:IsNull()) then return 0,0 end
+ local hpFn=C.maximum and h.GetMaxHealth or h.GetHealth
+ local mpFn=C.maximum and h.GetMaxMana or h.GetMana
+ local hp=(type(hpFn)=="function" and tonumber(hpFn(h))) or 0
+ local mp=(type(mpFn)=="function" and tonumber(mpFn(h))) or 0
+ return math.ceil(hp*C.fraction),math.ceil(mp*C.fraction)
 end
 function B.jump(a)
  local h=a:GetCaster()

@@ -191,10 +191,15 @@ local clapAbility=R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
  end
 end,true)
 function clapAbility:GetCooldown(i)
- local h=self:GetCaster()
- local o=h and h:FindAbilityByName("brewmaster_thunder_clap")
- local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
- if base<=0 then return 0 end
+ local h=self and self.GetCaster and self:GetCaster() or nil
+ local o=(not IsServer or IsServer()) and X.valid(h) and h.FindAbilityByName and h:FindAbilityByName("brewmaster_thunder_clap") or nil
+ local base
+ if o and type(o.GetCooldown)=="function" then
+  base=o:GetCooldown(i)
+ elseif self and self.BaseClass and type(self.BaseClass.GetCooldown)=="function" then
+  base=self.BaseClass.GetCooldown(self,i)
+ end
+ if type(base)~="number" or base<=0 then return 0 end
  local delta=sfStat(h,"brewmaster_3")
  return delta~=0 and math.max(0.1,base+delta) or base
 end
@@ -247,7 +252,9 @@ local element=R.skill("element","brewmaster_primal_split",function(m,a,o,h,u)
  X.log("SPLIT",h,u,k,hp)
 end,true)
 function element:CastFilterResultTarget(u)
- if not u:IsRealHero() or u:GetTeamNumber()~=self:GetCaster():GetTeamNumber() or (IsServer() and not available(u)) then return UF_FAIL_CUSTOM end
+ local h=self and self.GetCaster and self:GetCaster() or nil
+ if not X.valid(h) or not X.valid(u) then return UF_FAIL_CUSTOM end
+ if (u.IsRealHero and not u:IsRealHero()) or (u.GetTeamNumber and h.GetTeamNumber and u:GetTeamNumber()~=h:GetTeamNumber()) or (IsServer() and not available(u)) then return UF_FAIL_CUSTOM end
  return UF_SUCCESS
 end
 function element:GetCustomCastErrorTarget() return "Нет свободной стихии или цель недоступна" end
@@ -1298,18 +1305,19 @@ local linkAbility=R.skill("link","wisp_tether",function(m,a,o,h,u)
  X.log("TETHER_ADD",h,u,cnt+1)
 end,true)
 function linkAbility:GetCooldown(i)
- local cd=self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)
- return (cd and cd>0) and cd or 0.4
+ local cd=(self and self.BaseClass and type(self.BaseClass.GetCooldown)=="function") and self.BaseClass.GetCooldown(self,i) or nil
+ return (type(cd)=="number" and cd>0) and cd or 0.4
 end
 function linkAbility:GetManaCost(i)
- local mc=self.BaseClass and self.BaseClass.GetManaCost and self.BaseClass.GetManaCost(self,i)
- return (mc and mc>0) and mc or 15
+ local mc=(self and self.BaseClass and type(self.BaseClass.GetManaCost)=="function") and self.BaseClass.GetManaCost(self,i) or nil
+ return (type(mc)=="number" and mc>0) and mc or 15
 end
 function linkAbility:CastFilterResultTarget(u)
- local h=self:GetCaster()
- if not u or u:IsNull() or u==h or u:GetTeamNumber()~=h:GetTeamNumber() then return UF_FAIL_CUSTOM end
+ local h=self and self.GetCaster and self:GetCaster() or nil
+ if not X.valid(h) or not X.valid(u) or u==h then return UF_FAIL_CUSTOM end
+ if u.GetTeamNumber and h.GetTeamNumber and u:GetTeamNumber()~=h:GetTeamNumber() then return UF_FAIL_CUSTOM end
  if (u.IsRealHero and not u:IsRealHero()) or (u.IsIllusion and u:IsIllusion()) then return UF_FAIL_CUSTOM end
- if IsServer() then
+ if IsServer() and h.FindModifierByName then
   local m=h:FindModifierByName("modifier_winter_gifts")
   if m and m.links and not m.links[u] then
    local cnt=0
@@ -1320,9 +1328,9 @@ function linkAbility:CastFilterResultTarget(u)
  return UF_SUCCESS
 end
 function linkAbility:GetCustomCastErrorTarget(u)
- local h=self:GetCaster()
- if not u or u:IsNull() or u==h then return "Нельзя связать себя" end
- if u:GetTeamNumber()~=h:GetTeamNumber() then return "Цель должна быть союзником" end
+ local h=self and self.GetCaster and self:GetCaster() or nil
+ if not X.valid(u) or (X.valid(h) and u==h) then return "Нельзя связать себя" end
+ if X.valid(h) and u.GetTeamNumber and h.GetTeamNumber and u:GetTeamNumber()~=h:GetTeamNumber() then return "Цель должна быть союзником" end
  if (u.IsRealHero and not u:IsRealHero()) or (u.IsIllusion and u:IsIllusion()) then return "Только союзные герои" end
  return "Максимум 3 связи"
 end
@@ -1362,26 +1370,32 @@ local rotateAbility=R.skill("rotate","wisp_spirits",function(m,a,o,h,u)
  end)
 end)
 function rotateAbility:GetCooldown(i)
- local h=self:GetCaster()
- local o=h and h:FindAbilityByName("wisp_spirits")
- local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
- if base<=0 then return 0 end
+ local h=self and self.GetCaster and self:GetCaster() or nil
+ local o=(not IsServer or IsServer()) and X.valid(h) and h.FindAbilityByName and h:FindAbilityByName("wisp_spirits") or nil
+ local base
+ if o and type(o.GetCooldown)=="function" then
+  base=o:GetCooldown(i)
+ elseif self and self.BaseClass and type(self.BaseClass.GetCooldown)=="function" then
+  base=self.BaseClass.GetCooldown(self,i)
+ end
+ if type(base)~="number" or base<=0 then return 0 end
  return math.max(0.1,base+sfStat(h,"wisp_6"))
 end
 function rotateAbility:CastFilterResultTarget(u)
- local h=self:GetCaster()
- if not u or u:IsNull() or u==h or u:GetTeamNumber()~=h:GetTeamNumber() then return UF_FAIL_CUSTOM end
+ local h=self and self.GetCaster and self:GetCaster() or nil
+ if not X.valid(h) or not X.valid(u) or u==h then return UF_FAIL_CUSTOM end
+ if u.GetTeamNumber and h.GetTeamNumber and u:GetTeamNumber()~=h:GetTeamNumber() then return UF_FAIL_CUSTOM end
  if (u.IsRealHero and not u:IsRealHero()) or (u.IsIllusion and u:IsIllusion()) then return UF_FAIL_CUSTOM end
- if IsServer() then
+ if IsServer() and h.FindModifierByName then
   local m=h:FindModifierByName("modifier_winter_gifts")
   if m and m.rotating then return UF_FAIL_CUSTOM end
  end
  return UF_SUCCESS
 end
 function rotateAbility:GetCustomCastErrorTarget(u)
- local h=self:GetCaster()
- if not u or u:IsNull() or u==h then return "Нельзя выбрать себя" end
- if u:GetTeamNumber()~=h:GetTeamNumber() then return "Цель должна быть союзником" end
+ local h=self and self.GetCaster and self:GetCaster() or nil
+ if not X.valid(u) or (X.valid(h) and u==h) then return "Нельзя выбрать себя" end
+ if X.valid(h) and u.GetTeamNumber and h.GetTeamNumber and u:GetTeamNumber()~=h:GetTeamNumber() then return "Цель должна быть союзником" end
  if (u.IsRealHero and not u:IsRealHero()) or (u.IsIllusion and u:IsIllusion()) then return "Только союзные герои" end
  return "Уже в форме духа"
 end

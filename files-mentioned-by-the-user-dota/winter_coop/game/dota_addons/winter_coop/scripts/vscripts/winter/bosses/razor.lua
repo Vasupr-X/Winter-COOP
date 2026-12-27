@@ -76,6 +76,18 @@ local function setColor(u, rgb)
  end
 end
 
+local function bindGenHitlocCP(fx, cp, gen, fallbackPos, fallbackZ)
+ if not ParticleManager or not gen or gen:IsNull() then return end
+ local pos = fallbackPos or gen:GetAbsOrigin()
+ local attIdx = gen.ScriptLookupAttachment and gen:ScriptLookupAttachment("attach_hitloc") or 0
+ if attIdx and attIdx > 0 and ParticleManager.SetParticleControlEnt then
+  ParticleManager:SetParticleControlEnt(fx, cp, gen, PATTACH_POINT_FOLLOW, "attach_hitloc", pos, true)
+ elseif ParticleManager.SetParticleControl then
+  -- radiant_tower001.vmdl (ModelScale 0.65) may lack attach_hitloc; fall back to elevated world-space CP (UNVERIFIED_L3 height & razor_static_link CP0 check).
+  ParticleManager:SetParticleControl(fx, cp, pos + Vector(0, 0, fallbackZ or 150))
+ end
+end
+
 local function collectTargets(mgr)
  local out = {}
  local seen = {}
@@ -370,7 +382,7 @@ function Razor.castStaticLink(mgr, st, target, world)
  local shieldFx = nil
  if ParticleManager then
   fx = ParticleManager:CreateParticle(Razor.ASSETS.linkFx, PATTACH_POINT_FOLLOW, caster)
-  ParticleManager:SetParticleControlEnt(fx, 0, caster, PATTACH_POINT_FOLLOW, "attach_hitloc", caster:GetAbsOrigin(), true)
+  bindGenHitlocCP(fx, 0, caster, caster:GetAbsOrigin(), 150)
   ParticleManager:SetParticleControlEnt(fx, 1, target, PATTACH_POINT_FOLLOW, "attach_hitloc", target:GetAbsOrigin(), true)
   mgr:trackParticle(fx)
 
@@ -672,7 +684,10 @@ local function handleGeneratorDeath(mgr, st, deadGen)
    if ParticleManager then
     local sPos = s:GetAbsOrigin()
     local surge = ParticleManager:CreateParticle(Razor.ASSETS.chainFx, PATTACH_ABSORIGIN_FOLLOW, s)
-    ParticleManager:SetParticleControlEnt(surge, 1, s, PATTACH_POINT_FOLLOW, "attach_hitloc", sPos, true)
+    local attIdx = s.ScriptLookupAttachment and s:ScriptLookupAttachment("attach_hitloc") or 0
+    local surgeAttach = (attIdx and attIdx > 0) and PATTACH_POINT_FOLLOW or PATTACH_ABSORIGIN_FOLLOW
+    local surgeName = (attIdx and attIdx > 0) and "attach_hitloc" or ""
+    ParticleManager:SetParticleControlEnt(surge, 1, s, surgeAttach, surgeName, sPos, true)
     ParticleManager:ReleaseParticleIndex(surge)
    end
    setColor(s, COLOR_OVERLOAD)
@@ -745,7 +760,7 @@ function Razor.fireChainedAttack(mgr, st, primaryTarget)
      genDischarged = true
      if ParticleManager then
       local beam = ParticleManager:CreateParticle(Razor.ASSETS.linkFx, PATTACH_POINT_FOLLOW, g)
-      ParticleManager:SetParticleControlEnt(beam, 0, g, PATTACH_POINT_FOLLOW, "attach_hitloc", gPos, true)
+      bindGenHitlocCP(beam, 0, g, gPos, 150)
       ParticleManager:SetParticleControlEnt(beam, 1, h, PATTACH_POINT_FOLLOW, "attach_hitloc", h:GetAbsOrigin(), true)
       mgr:trackParticle(beam)
       beams[#beams + 1] = beam

@@ -17,13 +17,29 @@ end
 local function getOrig(self)
  local c=self and self.GetCaster and self:GetCaster()
  if not c or (c.IsNull and c:IsNull()) or not c.FindAbilityByName or not self.GetAbilityName then return nil end
- return c:FindAbilityByName(self:GetAbilityName():sub(4))
+ local name=self:GetAbilityName()
+ if type(name)~="string" or #name<=3 then return nil end
+ return c:FindAbilityByName(name:sub(4))
+end
+local function origNum(self,method,i)
+ if not IsServer or IsServer() then
+  local o=getOrig(self)
+  if o and type(o[method])=="function" then
+   local v=o[method](o,i)
+   if type(v)=="number" then return v end
+  end
+ end
+ if self and self.BaseClass and type(self.BaseClass[method])=="function" then
+  local v=self.BaseClass[method](self,i)
+  if type(v)=="number" then return v end
+ end
+ return nil
 end
 local function sfCooldown(self,key,i)
- local o=getOrig(self)
- local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ local base=origNum(self,"GetCooldown",i) or 0
  if base<=0 then return 0 end
- return math.max(0.1,base+sfStat(self:GetCaster(),key))
+ local c=self and self.GetCaster and self:GetCaster() or nil
+ return math.max(0.1,base+sfStat(c,key))
 end
 local slots={
  sven={[1]="sven_storm_bolt"},
@@ -47,32 +63,37 @@ local function define(k,i)
    if self.links and self.links[id] then self.links[id](u,p) end
    return true
   end
-  function cl:GetAOERadius() local o=getOrig(self) return (o and o.GetSpecialValueFor and o:GetSpecialValueFor("bolt_aoe")) or 0 end
-  function cl:GetCastRange(p,u) local c=self:GetCaster() return (c and c.HasScepter and c:HasScepter()) and 780 or 600 end
+  function cl:GetAOERadius() local o=getOrig(self) return (o and type(o.GetSpecialValueFor)=="function" and o:GetSpecialValueFor("bolt_aoe")) or 0 end
+  function cl:GetCastRange(p,u) local c=self and self.GetCaster and self:GetCaster() or nil return (c and (not c.IsNull or not c:IsNull()) and type(c.HasScepter)=="function" and c:HasScepter()) and 780 or 600 end
   function cl:GetCooldown(i) return sfCooldown(self,"sven_3",i) end
-  function cl:GetManaCost(i) local o=getOrig(self) return (o and o.GetManaCost and o:GetManaCost(i)) or (self.BaseClass and self.BaseClass.GetManaCost and self.BaseClass.GetManaCost(self,i)) or 0 end
+  function cl:GetManaCost(i) return origNum(self,"GetManaCost",i) or 110 end
  elseif k=="techies_reactive_tazer" then
   function cl:GetCooldown(i) return sfCooldown(self,"techies_6",i) end
  elseif k=="techies_suicide" then
-  function cl:GetManaCost() local c=self:GetCaster() if not c then return 0 end local _,mp=B.cost(c) return mp end
+  function cl:GetManaCost()
+   local c=self and self.GetCaster and self:GetCaster() or nil
+   if not c or (c.IsNull and c:IsNull()) then return 0 end
+   local _,mp=B.cost(c)
+   return type(mp)=="number" and mp or 0
+  end
   function cl:OnAbilityPhaseStart()
-   local h=self:GetCaster()
-   if not h then return false end
+   local h=self and self.GetCaster and self:GetCaster() or nil
+   if not h or (h.IsNull and h:IsNull()) then return false end
    local hp=B.cost(h)
    return h:GetHealth()>hp and not h.wcJump
   end
   function cl:OnSpellStart()
-   local h=self:GetCaster()
-   if not h then return end
+   local h=self and self.GetCaster and self:GetCaster() or nil
+   if not h or (h.IsNull and h:IsNull()) then return end
    -- First mana payment is performed by the engine.
    X.log("JUMP_START",h,nil,h:GetMana(),self:GetCursorPosition())
    B.jump(self)
   end
-  function cl:GetAOERadius() local o=getOrig(self) return ((o and o.GetSpecialValueFor and o:GetSpecialValueFor("radius")) or 0)+sfStat(self:GetCaster(),"techies_9") end
+  function cl:GetAOERadius() local o=getOrig(self) local c=self and self.GetCaster and self:GetCaster() or nil return ((o and type(o.GetSpecialValueFor)=="function" and o:GetSpecialValueFor("radius")) or 0)+sfStat(c,"techies_9") end
  elseif k=="primal_beast_trample" then
-  function cl:GetAOERadius() local o=getOrig(self) return (o and o.GetSpecialValueFor and o:GetSpecialValueFor("effect_radius")) or 0 end
+  function cl:GetAOERadius() local o=getOrig(self) return (o and type(o.GetSpecialValueFor)=="function" and o:GetSpecialValueFor("effect_radius")) or 0 end
   function cl:GetCooldown(i) return sfCooldown(self,"primal_beast_8",i) end
-  function cl:GetCastRange(p,u) return C.primal_beast.leap+sfStat(self:GetCaster(),"primal_beast_9") end
+  function cl:GetCastRange(p,u) local c=self and self.GetCaster and self:GetCaster() or nil return C.primal_beast.leap+sfStat(c,"primal_beast_9") end
  elseif k=="primal_beast_rock_throw" then
   function cl:GetCastRange() return C.primal_beast.range end
  end
