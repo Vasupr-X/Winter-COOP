@@ -2,6 +2,16 @@ local X=require("winter.pack_common")
 local BossImmunity=require("winter.boss_immunity")
 local C=require("winter.second_cfg").pudge
 local P={}
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
 -- Preliminary R7 §17.3.3 tuning ([П] — not final balance)
 P.CFG={
  innateStrBonusPct=0.50,    -- [П] +50% Strength from bonus/non-base sources
@@ -111,11 +121,21 @@ local function startPassiveRot(m,a,auraR)
  end
 end
 wc_reverse_hook=class({})
-function wc_reverse_hook:GetCastRange(p,u) return self:GetCaster():FindAbilityByName("pudge_meat_hook"):GetCastRange(p,u) end
-function wc_reverse_hook:GetCooldown(l) return self:GetCaster():FindAbilityByName("pudge_meat_hook"):GetCooldown(l) end
+function wc_reverse_hook:GetCastRange(p,u)
+ local c=self.GetCaster and self:GetCaster() or nil
+ local o=c and c.FindAbilityByName and c:FindAbilityByName("pudge_meat_hook")
+ return (o and o.GetCastRange and o:GetCastRange(p,u) or 0)+sfStat(c,"pudge_2")
+end
+function wc_reverse_hook:GetCooldown(l)
+ local c=self.GetCaster and self:GetCaster() or nil
+ local o=c and c.FindAbilityByName and c:FindAbilityByName("pudge_meat_hook")
+ local base=(o and o.GetCooldown and o:GetCooldown(l)) or 0
+ return base>0 and math.max(0.1,base+sfStat(c,"pudge_3")) or 0
+end
 function wc_reverse_hook:OnSpellStart()
  local h=self:GetCaster()
- local o=h:FindAbilityByName("pudge_meat_hook")
+ local o=h and h.FindAbilityByName and h:FindAbilityByName("pudge_meat_hook")
+ if not o then return end
  local forced=h.wcForceHook and (not h.wcForceHookUntil or X.now()<=h.wcForceHookUntil)
  h.wcForceHook=nil h.wcForceHookUntil=nil
  if not forced and not self:ShouldAltCast() then
@@ -125,7 +145,8 @@ function wc_reverse_hook:OnSpellStart()
  end
  local start=h:GetAbsOrigin()
  local dir=self:GetCursorPosition()-start dir.z=0
- dir=dir:Normalized()
+ if dir:Length2D()<0.01 then dir=h:GetForwardVector() dir.z=0 end
+ dir=dir:Length2D()>0.01 and dir:Normalized() or Vector(1,0,0)
  local speed=o:GetSpecialValueFor("hook_speed")
  local width=o:GetSpecialValueFor("hook_width")
  local limit=self:GetCastRange(start,nil)+h:GetCastRangeBonus()
@@ -185,7 +206,7 @@ function wc_reverse_hook:OnSpellStart()
      lock=X.lock(h,self,h,C.flightLimit) back=t+C.flightLimit
      h:EmitSound("Hero_Pudge.AttackHookRetract")
      if v.winterFoe then
-      local dealt=ApplyDamage({victim=v,attacker=h,ability=self,damage=o:GetSpecialValueFor("damage"),damage_type=DAMAGE_TYPE_PURE})
+      local dealt=ApplyDamage({victim=v,attacker=h,ability=self,damage=o:GetSpecialValueFor("damage")+sfStat(h,"pudge_1"),damage_type=DAMAGE_TYPE_PURE})
       X.log("HOOK_HIT",h,v,dealt)
      end
      break
@@ -239,7 +260,13 @@ function P.empty(m,reason)
      if not reason then
       u:Kill(b.a,h)
       if not X.live(u) then
-       m:SetStackCount(m:GetStackCount()+C.str) h:CalculateStatBonus(true)
+       local gainRaw=(m.digestStrFrac or 0)+C.str+sfStat(h,"pudge_16")
+       local gain=math.floor(gainRaw+1e-6)
+       m.digestStrFrac=math.max(0,gainRaw-gain)
+       if gain>0 then
+        m:SetStackCount(m:GetStackCount()+gain)
+        h:CalculateStatBonus(true)
+       end
        X.log("DIGEST",h,u,m:GetStackCount())
       end
      end
@@ -302,8 +329,8 @@ function P.tick(m)
    if a.StartCooldown then a:StartCooldown(P.CFG.rotPushCooldown) end
    if h.EmitSound then h:EmitSound(P.ASSETS.gasPushSound) end
    m.gas=m.gas or {}
-   local cloudDur=C.cloud
-   local cloudR=math.max(P.CFG.rotCloudRadiusMin,C.radius*P.CFG.rotCloudRadiusMult)
+   local cloudDur=math.max(0.1,C.cloud+sfStat(h,"pudge_7"))
+   local cloudR=math.max(P.CFG.rotCloudRadiusMin,C.radius*P.CFG.rotCloudRadiusMult)+sfStat(h,"pudge_5")
    local fx=X.particle("rot",p,cloudR)
    local gasFx=nil
    if ParticleManager and ParticleManager.CreateParticle then
@@ -343,8 +370,8 @@ function P.tick(m)
  -- + active gas push forward (12-15s CD [П]) leaving ONE enlarged stationary cloud (C.cloud, slows allies without dmg).
  if passiveOn then
   local p=h:GetAbsOrigin()
-  local auraR=math.max(P.CFG.rotAuraMinRadius,a:GetSpecialValueFor("rot_radius") or P.CFG.rotAuraMinRadius)
-  local rotDps=math.max(P.CFG.rotAuraMinDps,a:GetSpecialValueFor("rot_damage") or 60)
+  local auraR=math.max(P.CFG.rotAuraMinRadius,a:GetSpecialValueFor("rot_radius") or P.CFG.rotAuraMinRadius)+sfStat(h,"pudge_5")
+  local rotDps=math.max(P.CFG.rotAuraMinDps,a:GetSpecialValueFor("rot_damage") or 60)+sfStat(h,"pudge_4")
   startPassiveRot(m,a,auraR)
   for _,u in ipairs(X.all(h,p,auraR)) do
    if u.winterFoe and X.live(u) then
@@ -354,6 +381,8 @@ function P.tick(m)
   end
  end
  local seen={}
+ local cloudSlow=math.max(0,math.min(95,C.slow+sfStat(h,"pudge_6")))
+ local cloudDpsBonus=sfStat(h,"pudge_4")
  for i=#m.gas,1,-1 do
   local c=m.gas[i]
   if t>=c.at or c.epoch~=X.epoch then
@@ -364,10 +393,10 @@ function P.tick(m)
     if u~=h and (u.winterFoe or u:IsRealHero()) and (seen[u] or 0)<C.overlap then
      seen[u]=(seen[u] or 0)+1
      local friend=u:GetTeamNumber()==h:GetTeamNumber()
-     u:AddNewModifier(h,a,"modifier_wc_gas",{duration=C.tick+.15,slow=friend and -C.slow/2 or -C.slow})
+     u:AddNewModifier(h,a,"modifier_wc_gas",{duration=C.tick+.15,slow=friend and -C.slow/2 or -cloudSlow})
      if not friend then
       local rotLvl=(a and a:GetLevel()>0) and a:GetLevel() or c.level or 1
-      local dps=C.dps[math.min(#C.dps,math.max(1,rotLvl))] or 0
+      local dps=(C.dps[math.min(#C.dps,math.max(1,rotLvl))] or 0)+cloudDpsBonus
       X.hurt(h,a,u,dps*C.tick)
      end
     end

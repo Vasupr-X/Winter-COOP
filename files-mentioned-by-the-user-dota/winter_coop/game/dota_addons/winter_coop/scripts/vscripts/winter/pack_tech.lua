@@ -2,6 +2,16 @@ local X=require("winter.pack_common")
 local BossImmunity=require("winter.boss_immunity")
 local C=X.cfg.techies
 local B={}
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
 local function anchor(u,point,z)
  local p=u:GetAbsOrigin()
  local i=u:ScriptLookupAttachment(point)
@@ -81,11 +91,14 @@ function B.launch(m,e)
   last=t
   if not b.at or t<b.at then return .02 end
   local q=GetGroundPosition(b.center or b.pos,h)
-  X.pop("bomb",q,C.bombRadius)
+  local bombR=C.bombRadius+sfStat(h,"techies_2")
+  local dmgIdx=math.min(#C.bombDamage,math.max(1,b.level or 1))
+  local bombDmg=C.bombDamage[dmgIdx]+sfStat(h,"techies_1")
+  X.pop("bomb",q,bombR)
   EmitSoundOnLocationWithCaster(q,"Hero_Techies.StickyBomb.Detonate",h)
   X.log("BOMB_DETONATE",h,u,b.record,q)
-  require("winter.waves").emit(h,q,1,C.bombDamage[b.level])
-  X.area(h,a,q,C.bombRadius,C.bombDamage[b.level])
+  require("winter.waves").emit(h,q,1,bombDmg)
+  X.area(h,a,q,bombR,bombDmg)
  end,function() X.cut(trail) X.cut(fuse) X.remove(obj) if m.bombs then m.bombs[b.record]=nil end end)
  if X.valid(obj) then
   trail=X.particle("cartTrail",nil,nil,obj)
@@ -98,7 +111,7 @@ function B.launch(m,e)
 end
 function B.attach(m,e)
  local b=m.bombs and m.bombs[e.record]
- if not b then return end
+ if not b or not X.valid(e.target) then return end
  b.at=X.now()+C.fuse
  b.center=e.target:GetAbsOrigin()
  b.pos=stickPos(e.target,b)
@@ -109,11 +122,14 @@ end
 function B.radius(i,base) return base*(C.first+(i-1)*C.growth) end
 function B.tazer(a)
  local h,u=a:GetCaster(),a:GetCursorTarget()
- local id=X.particle("electric",nil,nil,u)
  local o=X.original(a)
+ if not X.valid(u) or not o then return end
+ local id=X.particle("electric",nil,nil,u)
  local i=0
  u:EmitSound("Hero_Techies.ReactiveTazer.Cast")
  local base=o:GetSpecialValueFor("explosion_radius")
+ local disarmDur=o:GetSpecialValueFor("disarm_duration")
+ local tazerLvl=math.min(#C.pulseDamage,math.max(1,a:GetLevel() or 1))
  local gap=C.gap
  local duration=C.pulses*gap
  local start=X.now()
@@ -122,8 +138,9 @@ function B.tazer(a)
   if not X.live(u) then return end
   i=i+1
   local p=u:GetAbsOrigin()
-  local r=B.radius(i,base)
-  require("winter.waves").emit(h,p,2,C.pulseDamage[a:GetLevel()])
+  local r=B.radius(i,base)+sfStat(h,"techies_4")
+  local pulseDmg=C.pulseDamage[tazerLvl]*(1+sfStat(h,"techies_7")/100)
+  require("winter.waves").emit(h,p,2,pulseDmg)
   X.pop("pulse",p,r) X.ring(h,p,r,.45)
   local count=math.ceil(2*math.pi*r/180)
   for n=1,count do
@@ -134,8 +151,8 @@ function B.tazer(a)
   X.log("PULSE",h,u,i,p,r,X.now()-start)
   for _,v in ipairs(X.all(h,p,r)) do
    if v.winterFoe and not v:IsMagicImmune() then
-    if not BossImmunity.isBoss(v) then v:AddNewModifier(h,a,"modifier_disarmed",{duration=o:GetSpecialValueFor("disarm_duration")}) end
-    X.hurt(h,a,v,C.pulseDamage[a:GetLevel()])
+    if not BossImmunity.isBoss(v) then v:AddNewModifier(h,a,"modifier_disarmed",{duration=disarmDur}) end
+    X.hurt(h,a,v,pulseDmg)
    end
   end
   if i<C.pulses then return math.max(.01,start+gap*(i+1)-X.now()) end
@@ -147,11 +164,12 @@ end
 function B.jump(a)
  local h=a:GetCaster()
  local o=X.original(a)
+ if not o then return end
  local id=h:GetPlayerOwnerID()
  local state={dest=a:GetCursorPosition(),id=DoUniqueString("jump")}
  h.wcJump=state
  local function notify(value)
-  local pl=PlayerResource:GetPlayer(id)
+  local pl=(id~=nil and id>=0 and PlayerResource and PlayerResource.GetPlayer) and PlayerResource:GetPlayer(id) or nil
   if pl then CustomGameEventManager:Send_ServerToPlayer(pl,"wc_aim",{active=value,token=state.id}) end
  end
  local function finish()
@@ -174,10 +192,12 @@ function B.jump(a)
   local arrived=false
   if not X.arc(h,a,h,q,C.time,C.height,function(pos)
    arrived=true
-   local r=o:GetSpecialValueFor("radius")
+   local r=o:GetSpecialValueFor("radius")+sfStat(h,"techies_9")
+   local dmg=o:GetSpecialValueFor("damage")+sfStat(h,"techies_8")
+   local stun=o:GetSpecialValueFor("stun_duration")+sfStat(h,"techies_10")
    X.pop("blast",pos,r) h:EmitSound("Hero_Techies.Suicide")
-   require("winter.waves").emit(h,pos,3,o:GetSpecialValueFor("damage"))
-   X.area(h,a,pos,r,o:GetSpecialValueFor("damage"),o:GetSpecialValueFor("stun_duration"))
+   require("winter.waves").emit(h,pos,3,dmg)
+   X.area(h,a,pos,r,dmg,stun)
    if not state.aimed then state.dest=pos+d:Normalized()*C.range end
    hop()
   end,function()
