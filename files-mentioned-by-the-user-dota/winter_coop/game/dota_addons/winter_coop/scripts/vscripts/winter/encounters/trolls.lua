@@ -453,6 +453,49 @@ end
 -- Encounter Definition & Universal Test Tools Registration
 -- =========================================================================
 
+local function indexFoesForHeal(foes,cellSize)
+ local size=math.max(64,tonumber(cellSize) or 250)
+ local aliveList={}
+ local injuredCount=0
+ local lowestInjured=nil
+ local cells={}
+ for i=1,#(foes or {}) do
+  local ally=foes[i]
+  if E.isAlive(ally) then
+   local pos=E.getPos(ally)
+   local px=pos and pos.x or 0
+   local py=pos and pos.y or 0
+   local hp=ally.GetHealth and ally:GetHealth() or nil
+   local maxHp=ally.GetMaxHealth and ally:GetMaxHealth() or nil
+   local injured=(hp~=nil and maxHp~=nil and maxHp>0 and hp<maxHp)
+   local ratio=injured and (hp/maxHp) or 1.0
+   local rec={ent=ally,x=px,y=py,injured=injured,ratio=ratio}
+   aliveList[#aliveList+1]=rec
+   if injured then
+    injuredCount=injuredCount+1
+    if not lowestInjured or ratio<lowestInjured.ratio then
+     lowestInjured=rec
+    end
+   end
+   local cx=math.floor(px/size)
+   local cy=math.floor(py/size)
+   local col=cells[cx]
+   if not col then col={} cells[cx]=col end
+   local cell=col[cy]
+   if not cell then cell={} col[cy]=cell end
+   cell[#cell+1]=rec
+  end
+ end
+ return {
+  alive=aliveList,
+  injuredCount=injuredCount,
+  lowestInjured=lowestInjured,
+  cells=cells,
+  cellSize=size,
+ }
+end
+Trolls.indexFoesForHeal=indexFoesForHeal
+
 function Trolls.buildDefinition()
  return {
   id=C.encounter.id,title=C.encounter.title,kind="normal",
@@ -463,7 +506,12 @@ function Trolls.buildDefinition()
    -- Always reward gold when Troll Thief is killed (§2.3.3) & immediately clean nets/healer channels on death.
    local tok=manager.events:on("unit_died",function(ev)
     local d=ev.data or {}
-    if d.unit then Trolls.onUnitDied(d.unit) end
+    if d.unit then
+     Trolls.onUnitDied(d.unit)
+     if manager and manager.hordeAI and manager.hordeAI.releaseAttackToken then
+      manager.hordeAI:releaseAttackToken(d.unit,"dangerous_ability")
+     end
+    end
     if d.kind=="troll_thief" then
      local pos=E.getPos(d.unit)
      -- vpcf_raw_meta_s2v.json confirms lasthit_coins.vpcf binds CP1 via CreateWithinSphere/AttractToControlPoint (position, not radius).
@@ -517,24 +565,46 @@ function Trolls.buildDefinition()
     if not E.isAlive(u) then Trolls.runtime.netNext[u]=nil end
    end
 
+   local healIndex=indexFoesForHeal(foes,voodooR)
+   local voodooR2=voodooR*voodooR
    for _,u in ipairs(foes) do
     if E.isAlive(u) and not E.isAiPaused(u) then
      if u.wc=="troll_healer" then
-      local hasInjured=false
-      local uPos=E.getPos(u)
-      for _,ally in ipairs(foes) do
-       if E.isAlive(ally) and ally.GetHealth and ally:GetHealth()<ally:GetMaxHealth() and E.dist2D(uPos,E.getPos(ally))<=voodooR then
-        hasInjured=true break
-       end
-      end
       local mana=u.GetMana and u:GetMana() or 100
-      if not isCasterIncapacitated(u) and hasInjured and mana>=C.healer.manaPerSec*dt then
-       Trolls.setVoodooActive(u,true)
-       if u.ReduceMana then pcall(function() u:ReduceMana(C.healer.manaPerSec*dt,nil) end) end
-       for _,ally in ipairs(foes) do
-        if E.isAlive(ally) and E.dist2D(uPos,E.getPos(ally))<=voodooR and ally.Heal then
-         ally:Heal(C.healer.healPerSec*dt,u)
+      if healIndex.injuredCount>0 and not isCasterIncapacitated(u) and mana>=C.healer.manaPerSec*dt then
+       local uPos=E.getPos(u)
+       local ux,uy=uPos and uPos.x or 0,uPos and uPos.y or 0
+       local cx=math.floor(ux/healIndex.cellSize)
+       local cy=math.floor(uy/healIndex.cellSize)
+       local hasInjured=false
+       local nearby={}
+       for dx=-1,1 do
+        local col=healIndex.cells[cx+dx]
+        if col then
+         for dy=-1,1 do
+          local cell=col[cy+dy]
+          if cell then
+           for j=1,#cell do
+            local rec=cell[j]
+            local rx,ry=rec.x-ux,rec.y-uy
+            if rx*rx+ry*ry<=voodooR2 then
+             nearby[#nearby+1]=rec
+             if rec.injured then hasInjured=true end
+            end
+           end
+          end
+         end
         end
+       end
+       if hasInjured then
+        Trolls.setVoodooActive(u,true)
+        if u.ReduceMana then pcall(function() u:ReduceMana(C.healer.manaPerSec*dt,nil) end) end
+        for j=1,#nearby do
+         local ally=nearby[j].ent
+         if ally.Heal then ally:Heal(C.healer.healPerSec*dt,u) end
+        end
+       elseif u.wcVoodooOn then
+        Trolls.setVoodooActive(u,false)
        end
       elseif u.wcVoodooOn then
        Trolls.setVoodooActive(u,false)
@@ -542,8 +612,14 @@ function Trolls.buildDefinition()
      elseif u.wc=="troll_net" and not u.wcBusy and t>=(Trolls.runtime.netNext[u] or 0) then
       local h,d=E.findNearestHero(u,C.net.maxRange)
       if h and d<=C.net.maxRange then
-       Trolls.runtime.netNext[u]=t+C.net.cooldown
-       Trolls.castGroundNet(u,h)
+       local allowed=true
+       if manager and manager.hordeAI and manager.hordeAI.requestAttackToken then
+        allowed=manager.hordeAI:requestAttackToken(u,"dangerous_ability",t)
+       end
+       if allowed then
+        Trolls.runtime.netNext[u]=t+C.net.cooldown
+        Trolls.castGroundNet(u,h)
+       end
       end
      elseif u.wc=="troll_thief" then
       local st=Trolls.runtime.thiefState[u] or {jinadaReadyAt=0,stolenTotal=0}

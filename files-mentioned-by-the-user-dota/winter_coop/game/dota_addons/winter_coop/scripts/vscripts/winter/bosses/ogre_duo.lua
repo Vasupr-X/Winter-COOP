@@ -71,8 +71,8 @@ local function dist2D(a,b)
 end
 
 local function safeGround(u,from,to,mgr)
- local center=mgr and mgr.arena and mgr.arena.center or nil
- local clamped=center and ArenaCfg.clampPointToCourt(center,to) or to
+ local center=(mgr and mgr.arena and mgr.arena.center) or Vector(0,0,0)
+ local clamped=ArenaCfg.clampPointToCourt(center,to)
  if not GridNav then return clamped end
  local X=require("winter.pack_common")
  return X.safe(u,from,clamped)
@@ -1495,13 +1495,15 @@ local function setupOrders(ctx)
    if d<best then target,best=hero,d end
   end
   if not target then return 0.05 end
+  local center=(ctx.manager and ctx.manager.arena and ctx.manager.arena.center) or Vector(0,0,0)
   local q=target:GetAbsOrigin()
+  local qClamped=ArenaCfg.clampPointToCourt(center,q)
   if anchor==b and not b.wcBusy and not isHardCC(b) then
-   if dist2D(p,q)>C.brute.smashReach then travel(b,q) else halt(b) end
+   if dist2D(p,q)>C.brute.smashReach then travel(b,qClamped) else halt(b) end
   end
   if isAlive(m) and not m.wcBusy and not isHardCC(m) then
    local mp=m:GetAbsOrigin()
-   local goal=anchor==b and p+flatDir(q,p)*C.encounter.supportDistance or q+flatDir(q,mp)*380
+   local goal=anchor==b and p+flatDir(qClamped,p)*C.encounter.supportDistance or qClamped+flatDir(qClamped,mp)*380
    if dist2D(mp,q)<150 then
     halt(m)
     if (not m.IsDisarmed or not m:IsDisarmed()) and not m.wcSwingPending and now()>=nextMelee then
@@ -1582,6 +1584,7 @@ function OgreDuo.buildDefinition()
     patterns={
      {
       id="smash",cooldown=2.8,duration=C.brute.smashWindup+3,priority=4,
+      prefersMelee=true,prefersCluster=true,major=false,phaseTag="duo_active",
       canExecute=function(boss,world)
        for _,h in ipairs(aliveHeroesFromWorld(world,manager.team)) do
         if dist2D(brute:GetAbsOrigin(),h:GetAbsOrigin())<=C.brute.smashReach then return true end
@@ -1595,6 +1598,7 @@ function OgreDuo.buildDefinition()
       id="leap_rocks",phases={"duo_active"},
       cooldown=C.brute.leapCooldown,initialDelay=C.brute.leapInitialDelay,
       duration=C.brute.leapWindup+C.brute.leapDuration+3,priority=10,
+      prefersCluster=true,prefersRanged=true,major=true,phaseTag="duo_active",
       tags={"leap","aoe","rocks","telegraph"},
       canExecute=function(boss,world) return world.aliveHeroCount>0 end,
       execute=function(boss,hint,world) executeBruteLeap(ctx,boss,hint,world) end,
@@ -1604,6 +1608,7 @@ function OgreDuo.buildDefinition()
       id="four_fissures",phases={"duo_active"},
       cooldown=C.brute.fissureCooldown,initialDelay=C.brute.fissureInitialDelay,
       duration=C.brute.fissureCount*(C.brute.fissureWindup+C.brute.fissurePause)+1.0,priority=8,
+      prefersRanged=true,major=true,phaseTag="duo_active",
       tags={"fissure","wall","zone_split"},
       canExecute=function(boss,world) return world.aliveHeroCount>0 end,
       execute=function(boss,hint,world) executeBruteFourFissures(ctx,boss,hint,world) end,
@@ -1622,6 +1627,7 @@ function OgreDuo.buildDefinition()
       id="heal_beam",phases={"duo_active"},
       cooldown=C.mage.healCooldown,initialDelay=C.mage.healInitialDelay,
       duration=C.mage.supportWindup+C.mage.healDuration+3,priority=12,
+      major=false,phaseTag="duo_active",
       tags={"heal","channel","interruptible"},
       canExecute=function(boss,world)
        if not isAlive(ctx.brute) or not isAlive(ctx.mage) then return false end
@@ -1635,6 +1641,7 @@ function OgreDuo.buildDefinition()
       id="frost_push",phases={"duo_active"},
       cooldown=C.mage.pushCooldown,initialDelay=C.mage.pushInitialDelay,
       duration=C.mage.pushWindup+C.mage.pushLength/(C.mage.pushWaveSpeed or 1100)+3,priority=9,
+      prefersMelee=true,prefersCluster=true,major=false,phaseTag="duo_active",
       tags={"knockback","frontal","synergy"},
       canExecute=function(boss,world)
        if not isAlive(ctx.mage) or world.aliveHeroCount==0 then return false end
@@ -1651,6 +1658,7 @@ function OgreDuo.buildDefinition()
       id="frost_shield",phases={"duo_active"},
       cooldown=C.mage.shieldCooldown,initialDelay=C.mage.shieldInitialDelay,
       duration=C.mage.supportWindup+3,priority=7,
+      major=false,phaseTag="duo_active",
       tags={"shield","armor","transferable"},
       canExecute=function(boss,world)
        if not isAlive(ctx.mage) then return false end

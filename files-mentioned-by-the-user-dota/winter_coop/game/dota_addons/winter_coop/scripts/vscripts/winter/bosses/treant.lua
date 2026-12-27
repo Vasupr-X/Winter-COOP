@@ -1428,7 +1428,9 @@ local function executeAmbush(ctx,bossState,hint,world)
    end
   end
   if boss.MoveToPosition then
-   boss:MoveToPosition(groundPos(moveDest,boss))
+   local center=(ctx.manager and ctx.manager.arena and ctx.manager.arena.center) or {x=0,y=0,z=0}
+   local clampedDest=(ArenaCfg and ArenaCfg.clampPointToCourt) and ArenaCfg.clampPointToCourt(center,moveDest) or moveDest
+   boss:MoveToPosition(groundPos(clampedDest,boss))
   end
   return C.ambush.thinkInterval
  end,function(wasCancelled)
@@ -1980,6 +1982,9 @@ function TreantBoss.buildDefinition()
       initialDelay=C.ambush.initialDelay,
       duration=C.ambush.maxStalkDuration+0.6,
       priority=10,
+      prefersRanged=true,
+      major=true,
+      phaseTag="prowl",
       tags={"stealth","root","tree_dependent"},
       canExecute=function(bState,world)
        if not isAlive(boss) then return false end
@@ -2004,6 +2009,9 @@ function TreantBoss.buildDefinition()
       initialDelay=C.enchanted.initialDelay,
       duration=C.enchanted.castDuration,
       priority=12,
+      prefersCluster=true,
+      major=true,
+      phaseTag="prowl",
       tags={"shield","objects","vines","tree_dependent"},
       canExecute=function(bState,world)
        if not isAlive(boss) then return false end
@@ -2041,6 +2049,16 @@ function TreantBoss.buildDefinition()
    if not ctx or ctx.cleaned then return end
    syncCutOrdinaryTrees(ctx)
    TreantBoss.syncLivingEnts(ctx)
+   if isAlive(ctx.boss) and ArenaCfg and ArenaCfg.clampPointToCourt then
+    local center=(manager.arena and manager.arena.center) or {x=0,y=0,z=0}
+    local bPos=getPos(ctx.boss)
+    local clamped=ArenaCfg.clampPointToCourt(center,bPos)
+    if dist2D(bPos,clamped)>16 and not ctx.boss.wcEnchantCasting and not ctx.boss.wcAmbushWindup then
+     if ctx.boss.MoveToPosition then
+      ctx.boss:MoveToPosition(groundPos(clamped,ctx.boss))
+     end
+    end
+   end
    if not ctx.ambushState then
     TreantBoss.updateNaturesGuise(ctx,now())
    end

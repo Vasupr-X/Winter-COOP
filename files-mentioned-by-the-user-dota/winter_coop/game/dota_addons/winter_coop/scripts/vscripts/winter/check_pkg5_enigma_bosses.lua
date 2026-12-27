@@ -825,6 +825,35 @@ local function runTests()
   local okT2 = Enigma.tryEidolonMerge(mgr, st)
   assert(not okT2 and not st.merging, "Tier-2 eidolons must NEVER self-re-merge")
 
+  -- Mixed-tier 14-cap non-stall guard: 6 tier-2 + 4 tier-1 + 4 tier-0 = 14 eidolons (only 4 pairs < minMergePairs=5).
+  -- Non-greater Midnight Pulse spawns must recycle oldest tier-2 eidolons so merge phase never stalls!
+  for _, e in ipairs(st.eidolons) do UTIL_Remove(e) end
+  st.eidolons = {}
+  for i = 1, 6 do
+   assert(Enigma.spawnEidolon(mgr, st, makeVec(i * 25, 100, 128), true, Enigma.CFG.maxMergeTier))
+  end
+  for i = 1, 4 do
+   assert(Enigma.spawnEidolon(mgr, st, makeVec(i * 25, 200, 128), true, 1))
+  end
+  for i = 1, 4 do
+   assert(Enigma.spawnEidolon(mgr, st, makeVec(i * 25, 300, 128), false))
+  end
+  assert(#st.eidolons == 14, "Mixed-tier setup must hold 14 live eidolons")
+  assert(bState.patterns.eidolon_merge.canExecute() == false, "Mixed-tier 6/4/4 (4 pairs) must initially be below minMergePairs=5")
+  -- Greater spawns must still respect hard cap without evicting max-tier units.
+  assert(Enigma.spawnEidolon(mgr, st, makeVec(0, 0, 128), true, 1) == nil, "Greater spawn at cap 14 must NOT evict tier-2 eidolons")
+  -- Two non-greater spawns (Midnight Pulse ticks) recycle 2 oldest tier-2s -> 4 tier-2 + 4 tier-1 + 6 tier-0 (5 pairs).
+  assert(Enigma.spawnEidolon(mgr, st, makeVec(50, 400, 128), false) ~= nil, "First anti-stall spawn must recycle oldest tier-2")
+  assert(Enigma.spawnEidolon(mgr, st, makeVec(80, 400, 128), false) ~= nil, "Second anti-stall spawn must recycle oldest tier-2")
+  assert(#st.eidolons == 14, "Anti-stall recycle must keep total live eidolons capped at 14")
+  local tCounts = { [0] = 0, [1] = 0, [2] = 0 }
+  for _, e in ipairs(st.eidolons) do
+   tCounts[e.wcMergeTier or 0] = (tCounts[e.wcMergeTier or 0] or 0) + 1
+  end
+  assert(tCounts[2] == 4 and tCounts[1] == 4 and tCounts[0] == 6,
+   string.format("Expected 4/4/6 tier distribution after anti-stall recycle, got t2=%d t1=%d t0=%d", tCounts[2], tCounts[1], tCounts[0]))
+  assert(bState.patterns.eidolon_merge.canExecute() == true, "After anti-stall recycle, 5 mergeable pairs must unlock eidolon_merge")
+
   -- Reset to 10 tier-0 eidolons (5 pairs) for full 5x1.4s = 7.0s continuous pull + FX + player-kill test
   for _, e in ipairs(st.eidolons) do UTIL_Remove(e) end
   st.eidolons = {}

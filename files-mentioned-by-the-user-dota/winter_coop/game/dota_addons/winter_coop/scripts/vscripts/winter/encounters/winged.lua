@@ -362,6 +362,9 @@ function Winged.buildDefinition()
     local u=d.unit
     if u then
      Winged.runtime.ripperNext[u]=nil
+     if manager and manager.hordeAI and manager.hordeAI.releaseAttackToken then
+      manager.hordeAI:releaseAttackToken(u,"dangerous_ability")
+     end
      if Winged.runtime.tornadoes[u] then destroyTornado(Winged.runtime.tornadoes[u],"ripper_dead") end
      if Winged.runtime.flocks[u] then destroyFlock(u) end
     end
@@ -391,8 +394,14 @@ function Winged.buildDefinition()
      elseif u.wc=="wildwing_ripper" and not E.isAiPaused(u) and not u.wcBusy and t>=(Winged.runtime.ripperNext[u] or 0) then
       local h,d=E.findNearestHero(u,950)
       if h and d<=950 then
-       Winged.runtime.ripperNext[u]=t+C.tornado.cooldown
-       Winged.castTornado(u)
+       local allowed=true
+       if manager and manager.hordeAI and manager.hordeAI.requestAttackToken then
+        allowed=manager.hordeAI:requestAttackToken(u,"dangerous_ability",t)
+       end
+       if allowed then
+        Winged.runtime.ripperNext[u]=t+C.tornado.cooldown
+        Winged.castTornado(u)
+       end
       end
      end
     end

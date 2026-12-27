@@ -572,6 +572,46 @@ local function run()
   assert(env.countActiveParticles() == 0, "Zero particles may remain after Evac.cleanup (test d)")
   assert(#env.getDoubleOps() == 0, "Zero double-destroy/release ops allowed across full lifecycle (test d)")
 
+  -- -----------------------------------------------------------------------
+  -- (f) Single-clock discipline: active 20 Hz context think skips duplicate 5 Hz external Evac.tick
+  -- -----------------------------------------------------------------------
+  env.clearFxTracking()
+  env.clearThinkHistory()
+  env.setTime(60.0)
+  local heroF = env.makeUnit("npc_dota_hero_sven", makeVec(0, 0, 128))
+  local teamF = { [0] = heroF }
+  Evac.start({ center = { x = 0, y = 0, z = 0 }, safeRoomId = "bottom", now = 60.0, team = teamF })
+  local thinkF = nil
+  for _, rec in pairs(env.getThinks()) do thinkF = rec end
+  assert(thinkF ~= nil and Evac.state.contextThinkActive == true, "Context think must be marked active on Evac.start")
+  assert(Evac.latchGreevil(Evac.state.greevils[1], heroF, 60.0))
+
+  -- Step 1 via context think at t = 60.05 -> drags 22u
+  env.setTime(60.05)
+  assertNear(thinkF.fn(), 0.05, 1e-6, "Context think must return 0.05s interval")
+  local yAfterThink1 = heroF:GetAbsOrigin().y
+  assertNear(yAfterThink1, 440 * 0.05, 0.5, "Context think step 1 must advance hero 22u")
+
+  -- External 5 Hz call at t = 60.10 (strictly > dragTickInterval after lastTickAt!) must be skipped cleanly
+  env.setTime(60.10)
+  local allSafeExt, safeExt, aliveExt = Evac.tick(teamF, nil, nil, 60.10)
+  assertNear(heroF:GetAbsOrigin().y, yAfterThink1, 1e-4, "External Evac.tick must be skipped while 20 Hz context think is active")
+  assert(allSafeExt == false and safeExt == 0 and aliveExt == 1, "Skipped external Evac.tick must return cached evacuation state")
+
+  -- Context think at t = 60.10 drives the tick itself -> drags another 22u
+  assertNear(thinkF.fn(), 0.05, 1e-6, "Context think must still fire at t=60.10")
+  local yAfterThink2 = heroF:GetAbsOrigin().y
+  assertNear(yAfterThink2, 440 * 0.10, 0.5, "Context think step 2 must advance hero to 44u")
+
+  -- If context think stalls for >= 0.25s, external Evac.tick resumes driving cleanly
+  env.setTime(60.40)
+  Evac.tick(teamF, nil, nil, 60.40)
+  assert(heroF:GetAbsOrigin().y > yAfterThink2 + 10, "External Evac.tick must resume if context think stalls >= 0.25s")
+  Evac.cleanup("test_f")
+  assert(Evac.state.contextThinkActive == false and Evac.state.contextThinkDrivenAt == nil, "Cleanup must clear context think flags")
+  assert(env.countActiveParticles() == 0, "Zero particles may remain after Evac.cleanup (test f)")
+  assert(#env.getDoubleOps() == 0, "Zero double-destroy/release ops allowed (test f)")
+
   print("[WC] Evacuation & Greevils R7 behavioral self-tests passed")
  end)
  env.restore()

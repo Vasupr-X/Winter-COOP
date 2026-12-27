@@ -742,6 +742,127 @@ local function runTests()
   end
   Mode.current = prevMode
  end
+
+ -- (g) Ogre Duo court-boundary pursuit leash + BossAI formation pattern tags
+ do
+  local env = installEnv()
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
+  local heroOut = env.makeUnit("npc_dota_hero_sven", makeVec(lim + 1200, 0, 128), 2, true, 0)
+  local mgr = makeManager(env, heroOut)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  OgreDuo.init()
+  mgr:start("ogre_duo", 1, env.now)
+  local bruteBoss = assert(mgr.bosses:getBoss("ogre_brute"))
+  local mageBoss = assert(mgr.bosses:getBoss("ogre_frostmage"))
+  local brute = bruteBoss.entity
+  local mage = mageBoss.entity
+  brute:SetAbsOrigin(makeVec(0, 0, 128))
+  mage:SetAbsOrigin(makeVec(-200, 0, 128))
+  local bruteMoves, mageMoves = {}, {}
+  function brute:MoveToPosition(p) bruteMoves[#bruteMoves + 1] = makeVec(p.x, p.y, p.z) end
+  function mage:MoveToPosition(p) mageMoves[#mageMoves + 1] = makeVec(p.x, p.y, p.z) end
+  env.advance(0.6)
+  assert(#bruteMoves >= 1, "Ogre Brute must issue pursuit MoveToPosition toward out-of-court hero")
+  for _, p in ipairs(bruteMoves) do
+   assert(math.abs(p.x) <= lim + 1e-3 and math.abs(p.y) <= lim + 1e-3,
+    string.format("Ogre Brute pursuit must clamp to courtLimit (%.1f), got (%.1f, %.1f)", lim, p.x, p.y))
+  end
+  for _, p in ipairs(mageMoves) do
+   assert(math.abs(p.x) <= lim + 1e-3 and math.abs(p.y) <= lim + 1e-3,
+    string.format("Ogre Frostmage pursuit must clamp to courtLimit (%.1f), got (%.1f, %.1f)", lim, p.x, p.y))
+  end
+
+  -- Verify BossAI formation tags on Ogre Duo patterns
+  local pSmash = assert(bruteBoss.patterns.smash)
+  local pLeap = assert(bruteBoss.patterns.leap_rocks)
+  local pFissure = assert(bruteBoss.patterns.four_fissures)
+  assert(pSmash.prefersMelee == true and pSmash.prefersCluster == true and pSmash.major == false and pSmash.phaseTag == "duo_active",
+   "Ogre smash BossAI tags missing/invalid")
+  assert(pLeap.prefersCluster == true and pLeap.prefersRanged == true and pLeap.major == true and pLeap.phaseTag == "duo_active",
+   "Ogre leap_rocks BossAI tags missing/invalid")
+  assert(pFissure.prefersRanged == true and pFissure.major == true and pFissure.phaseTag == "duo_active",
+   "Ogre four_fissures BossAI tags missing/invalid")
+  local pPush = assert(mageBoss.patterns.frost_push)
+  local pHeal = assert(mageBoss.patterns.heal_beam)
+  local pShield = assert(mageBoss.patterns.frost_shield)
+  assert(pPush.prefersMelee == true and pPush.prefersCluster == true and pPush.major == false and pPush.phaseTag == "duo_active",
+   "Frostmage frost_push BossAI tags missing/invalid")
+  assert(pHeal.phaseTag == "duo_active" and pShield.phaseTag == "duo_active",
+   "Frostmage support pattern phaseTag missing")
+
+  -- Confirm BossAI:selectAttack skips major patterns when another major telegraph is active
+  local BossAI = require("winter.ai.boss_ai")
+  local bai = BossAI.new()
+  local pickId = bai:selectAttack(bruteBoss, { pLeap, pFissure, pSmash }, {}, {
+   time = 100.0,
+   heroes = { { alive = true, entity = heroOut, pos = { x = 200, y = 0, z = 128 }, nearestAllyDistance = 200 } },
+   hazards = { { telegraph = true, severity = 3 } },
+  })
+  assert(pickId == "smash", "BossAI must prefer non-major smash when a major telegraph is already active, got " .. tostring(pickId))
+  mgr:abort("ogre_r7_leash_done")
+ end
+
+ -- (h) Treant court-boundary pursuit leash + BossAI formation pattern tags
+ do
+  local env = installEnv()
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(0, 0, 128), 2, true, 0)
+  local mgr = makeManager(env, hero)
+  local Treant = require("winter.bosses.treant")
+  Treant.init()
+  mgr:start("treant", 1, env.now)
+  local tBoss = assert(mgr.bosses:getBoss("treant_protector"))
+  local treantEnt = tBoss.entity
+  local moves = {}
+  function treantEnt:MoveToPosition(p) moves[#moves + 1] = makeVec(p.x, p.y, p.z) end
+
+  -- Place Treant outside court boundary -> onTick must leash it back inside courtLimit()
+  treantEnt:SetAbsOrigin(makeVec(lim + 350, -lim - 200, 128))
+  mgr:update(env.now + 0.1)
+  assert(#moves >= 1, "Treant onTick must leash boss back when outside courtLimit")
+  local leashPt = moves[#moves]
+  assert(math.abs(leashPt.x) <= lim + 1e-3 and math.abs(leashPt.y) <= lim + 1e-3,
+   string.format("Treant leash destination must lie within courtLimit (%.1f), got (%.1f, %.1f)", lim, leashPt.x, leashPt.y))
+
+  -- Verify BossAI formation tags on Treant patterns
+  local pAmbush = assert(tBoss.patterns.ambush)
+  local pEnchant = assert(tBoss.patterns.enchant_trees)
+  assert(pAmbush.prefersRanged == true and pAmbush.major == true and pAmbush.phaseTag == "prowl",
+   "Treant ambush BossAI tags missing/invalid")
+  assert(pEnchant.prefersCluster == true and pEnchant.major == true and pEnchant.phaseTag == "prowl",
+   "Treant enchant_trees BossAI tags missing/invalid")
+  mgr:abort("treant_r7_leash_done")
+ end
+
+ -- (i) Jakiro castPathTrail fallback segment (when i=1 exceeds courtLimit) emits telegraph FX & hazard
+ do
+  local env = installEnv()
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(lim + 50, 0, 128), 2, true, 0)
+  local mgr = makeManager(env, hero)
+  local Jakiro = require("winter.bosses.jakiro")
+  Jakiro.init()
+  mgr:start("boss_jakiro", 1, env.now)
+  local st = assert(mgr.active.jakiroState)
+  st.boss:SetAbsOrigin(makeVec(lim - 10, 0, 128))
+  st.boss:SetForwardVector(makeVec(1, 0, 0))
+  env.resetFx()
+  assert(Jakiro.castMacropyreTrail(mgr, st, makeVec(lim + 500, 0, 128)) == true)
+  local teleHazards = mgr.objects:getHazards({ kind = "jakiro_macropyre" })
+  assert(#teleHazards == 1 and teleHazards[1].telegraph == true,
+   "Jakiro fallback segment must register telegraph AI hazard before eruption (got " .. #teleHazards .. ")")
+  assert(#env.createdFx >= 1,
+   "Jakiro fallback segment must emit telegraph FX before eruption")
+  local hPos = teleHazards[1].pos
+  assert(math.abs(hPos.x) <= lim + 1e-3 and math.abs(hPos.y) <= lim + 1e-3,
+   string.format("Jakiro fallback telegraph hazard must be clamped to courtLimit (%.1f), got (%.1f, %.1f)", lim, hPos.x, hPos.y))
+  mgr:abort("jakiro_r7_fallback_tele_done")
+  assert(env.liveFxCount() == 0, "Jakiro fallback telegraph abort must release all FX")
+  assert(#env.doubleDestroyed == 0, "Jakiro fallback telegraph abort must not double-destroy FX")
+ end
 end
 
 local M = {}
