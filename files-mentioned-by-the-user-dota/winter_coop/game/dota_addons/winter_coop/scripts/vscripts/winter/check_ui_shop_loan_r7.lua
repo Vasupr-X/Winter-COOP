@@ -517,7 +517,7 @@ local function runInner()
    assert(registeredListeners[evName] ~= nil, "Missing C2S listener registration for " .. evName)
    evCount = evCount + 1
   end
-  assert(evCount == 8, "Expected 8 registered C2S listeners")
+  assert(evCount == 11, "Expected 11 registered C2S listeners, got " .. tostring(evCount))
 
   -- Phase guard: fight in game mode rejects shop & loan
   local okPhShop, fbPhShop = UISync.handleShopBuyHeart(0, {})

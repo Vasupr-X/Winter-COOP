@@ -76,6 +76,7 @@ BossImmunity.ALLOWED_NON_CC_MODIFIERS = {
  modifier_wc_poison_vuln = true,
  modifier_wc_slow3 = true,
  modifier_pudge_rot_slow = true,
+ modifier_wc_rot_slow_bonus = true,
  modifier_wc_rockslow = true,
  modifier_wc_satellite = true,
  modifier_wc_dilate = true,

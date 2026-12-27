@@ -2846,6 +2846,7 @@ local suites = {
     { mod = "winter.check_evacuation_r7" },
     { mod = "winter.check_duels_r7" },
     { mod = "winter.check_economy_npcs_r7" },
+    { mod = "winter.check_merchants_npcs_r7" },
     { mod = "winter.check_batrider_r7" },
     { mod = "winter.check_pkg4_assets_r7" },
     { mod = "winter.check_snowflakes_r7" },
@@ -3251,6 +3252,26 @@ do
             npc_winter_tiny = {
                 itemDefs = { 497 },
                 excluded = { [493] = true, [494] = true, [495] = true, [496] = true },
+            },
+            npc_winter_npc_master = {
+                itemDefs = { 367, 463, 464, 465, 466, 467 },
+                excluded = { [515] = true, [618] = true },
+            },
+            npc_winter_npc_oracle = {
+                itemDefs = { 546, 547, 548, 549 },
+                excluded = {},
+            },
+            npc_winter_npc_timber = {
+                itemDefs = { 386, 388, 389, 390, 400, 401, 402 },
+                excluded = {},
+            },
+            npc_winter_npc_ogre_magi = {
+                itemDefs = { 105, 133, 134, 135, 136 },
+                excluded = {},
+            },
+            npc_winter_npc_phoenix = {
+                itemDefs = { 592, 626 },
+                excluded = {},
             },
         }
         local globalOwnedIds = {}
