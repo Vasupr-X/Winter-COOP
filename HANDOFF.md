@@ -2,16 +2,16 @@
 
 ## Статус веток (27.12.2026)
 
-- **`dev/r7-pkg8-l3fixes` (АКТИВНАЯ ВЕТКА ИСПРАВЛЕНИЙ L3 `tech/pkg7-local-05a049a` ПОВЕРХ PACKAGE 8):**
-  - Проверенный игровой коммит: **`41a155d24052ef49d85e0f558c73b15854f6f8a3`** (`reviewed_tree_sha = b8f8d359cdc8cf8cb6b075d6640fb1871dcc57f1`).
-  - Независимое Red-Team ревью (`wc-reviewer`, 2 потока, Round 2, `SAME_FAMILY_FALLBACK`): оба потока выдали **`APPROVE`** (`0 CRITICAL, 0 MAJOR`; все 7 `MAJOR` из Round 1 исправлены и перепроверены на диске).
-  - **4-уровневая верификация `dev/r7-pkg8-l3fixes` (`41a155d`):**
-    - `VMAP Geometry` (`inner_5280`): **PASS** (`et_tiles=121` `480×480`, `env_cubemap=0`, `mod_radiant_snow_default_001=47`, `413` элементов, `lighting=A`).
-    - `L1_STATIC`: **PASS** (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`; `L1_MODIFIER_API_CONTRACT`: `207` Lua / `137` модификаторов / `266` записей).
-    - `L2_MOCK_LUA`: **PASS** (`0 FAIL, 1 WARN [pre-existing 7 legacy wrappers], 93 PASS`, `34/34` Client-VM, `L2_CLIENT_VM_ABILITY_PROXIES`: `52` класса `wc_*`, `L2_PANORAMA_JS_HYGIENE`: PASS, `L2_JUGGERNAUT_SF9_COUNTER_HEAL`: PASS).
-    - `tools/test_installer.ps1`: **42 PASS, 0 FAIL** (включая `proto_l3a_court_specular_vtex_contract_and_hash_rotation` и `proto_l3a_rerl_dependency_check_pass_and_fail_fast` с кавычечными заголовками `--- Data for block "RERL" ---` и изоляцией неизвестных блоков).
+- **`dev/r7-pkg8-l3fixes` (ЕДИНЫЙ НАКОПИТЕЛЬНЫЙ ПАКЕТ: L3-ФИКСЫ + ELDER TITAN ГРАФ + LICH REVERSE-HUSKAR + 208/253 СНЕЖИНОК):**
+  - Проверенный игровой коммит: **`d2a99d51834410be2093a381f0228d932ab2249e`** (`reviewed_tree_sha = 5e2d53fe6d2213a69d795e69c434483349cd5a68`).
+  - Независимое Red-Team ревью (`wc-reviewer`, 2 потока, `SAME_FAMILY_FALLBACK`): оба потока выдали **`APPROVE`** (`0 CRITICAL, 0 MAJOR`; в предыдущей волне `41a155d` исправлены 7 `MAJOR`, в новой волне `d2a99d5` исправлены и перепроверены все `2 CRITICAL + 7 MAJOR` Round 1, `1 CRITICAL + 2 MAJOR` Round 2 и `1 CRITICAL` Round 3).
+  - **4-уровневая верификация `dev/r7-pkg8-l3fixes` (`d2a99d5`):**
+    - `VMAP Geometry` (`inner_5280`, размеры карты НЕ менялись): **PASS** (`et_tiles=121` `480×480`, `env_cubemap=0`, `mod_radiant_snow_default_001=47`, `413` элементов, `lighting=A`).
+    - `L1_STATIC`: **PASS** (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`; `L1_MODIFIER_API_CONTRACT`: `207` Lua / `137` модификаторов / `272` записей).
+    - `L2_MOCK_LUA`: **PASS** (`0 FAIL, 1 WARN [pre-existing 7 legacy wrappers], 93 PASS`, `34/34` Client-VM, `L2_CLIENT_VM_ABILITY_PROXIES`: `52` класса `wc_*`, `L2_PANORAMA_JS_HYGIENE`: PASS, `L2_SUITE_WINTER_CHECK_PKG6_ET_8SPIRITS`: stress `11×11` 200 drops / 168 внутренних / `0` островков + stress `9×9` 200 drops / 157 внутренних / `0` островков, `L2_SUITE_WINTER_CHECK_VOID_LICH_R7`: PASS).
+    - `tools/test_installer.ps1`: **42 PASS, 0 FAIL** (`court_vmat_g_tspecular_*` + `resourceinfo.exe` RERL fail-closed).
     - Standalone-наборы: `check_mirror_copies_polish` **16/16**, `check_hall_dressing` **8/8**, `check_ogre_polish` **9/9**, `check_jakiro_razor_polish` **10/10**, `node --check winter.js` **exit 0**.
-    - `L3_ENGINE_TECH`: **PENDING** (требуется локальная компиляция `winter_coliseum.vmap` / `court.vmat` / `winter.js` и живая техническая проверка Codex в Source 2 — см. список ниже).
+    - `L3_ENGINE_TECH`: **PENDING** — использовать **только** сверхкомпактный автоматизированный регламент [docs/CODEX_L3_COMPACT_RUNBOOK.md](docs/CODEX_L3_COMPACT_RUNBOOK.md) (одна компиляция + одна установка по разрешению владельца + один консольный зонд без кликов по UI и скриншот-туров!).
     - `L4_AUTHOR_PLAYTEST`: **PENDING** (исключительно ручная игровая приёмка владельца).
 - **`dev/r7-pkg8` (предыдущая база Batches 1–3, не изменялась):** `79905fe989192f646070952d8fe832abf7e65a1f` (reviewed `0a6841d397ed70c8364f7a9985c43662fb344f3d`).
 - **`dev/r7-trunk` (ЗАМОРОЖЕНА — установленный Package 7):** `05a049a496121e74591aab890a3c8f8877753c14` (reviewed `eb875addf3b19d4045dbab855a7c749b50fcaaa1`).
@@ -19,7 +19,29 @@
 
 ---
 
-## Что завершено на `dev/r7-pkg8-l3fixes` (поверх `79905fe`, `41a155d`)
+## Что добавлено поверх `4f4799f` в накопительный пакет `dev/r7-pkg8-l3fixes` (`d2a99d5`)
+
+### 1. Elder Titan — Интеллектуальное связное разрушение арены (`1b647ea` + Red-Team фиксы)
+- [titan_floor.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/titan_floor.lua), [titan_spirit.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/titan_spirit.lua), [elder_titan.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/bosses/elder_titan.lua), [check_pkg6_et_8spirits.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_pkg6_et_8spirits.lua):
+  - Полностью **независимый от размера сетки** (0 зашитых `5`/`11`/`121`; проверено стресс-тестами и на `11×11`, и на `9×9`) граф навигации со строгой **4-связностью по ортогонали** (диагональное соприкосновение через две ямы НЕ считается проходом!) и внешним каменным ободом.
+  - Двойной инвариант `Floor.canSafelyDestroyTile`: разрушение кандидата по отдельности И в объединении со всеми резервациями/варнингами остальных духов всегда оставляет **ровно 1 связную компоненту** (0 изолированных островков), сохраняет взаимную достижимость Титана и всех живых героев и защищает полный 56u-контур опоры Титана (`isBossOnTile`).
+  - Последовательное скоординированное планирование всех 8 духов + ленивый BFS после O(1)-сортировки по тактическому скорингу (`+1.60` приоритет внутренних пропастей и сужения коридоров вместо примитивного снятия краёв) + троттлинг перепривязки `Spirit.tick` (`0.25s`) + ограничение локального фолбэка `startStomp` (`<= 0.75 * tileSize`, исключён телепорт духа через арену) + повторная проверка прямо перед `st.floor.drop` в `finishStomp` (с чистым пропуском разрушения без поломки урона/сна Echo Stomp). Восстановление усиленным топотом (`>50%`) сохранено.
+
+### 2. Lich — Жизненная мана (Reverse-Huskar + строго мановое восстановление + HUD/тултипы) (`a71b469` + Red-Team фиксы R1–R3)
+- [modifier_wc_blue.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/modifier_wc_blue.lua), [companions.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/companions.lua), [second_lich.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/second_lich.lua), [gifts.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/gifts.lua), [addon_game_mode.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/addon_game_mode.lua), [chen.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/chen.lua), [common_gifts.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/common_gifts.lua), [potions.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/potions.lua), [modifier_wc_snowflakes.lua](files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/modifier_wc_snowflakes.lua), [winter.js](files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/panorama/scripts/custom_game/winter.js), [winter.css](files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/panorama/styles/custom_game/winter.css):
+  - **Обратный Huskar (`MaxHealth == MaxMana`):** `MODIFIER_PROPERTY_HEALTH_BONUS` синхронно компенсирует Силу и бонус-HP до `0` (включая мгновенную 1-шаговую сходимость при сбросе Heart `+1200` HP без окна `MaxHP==1`); INT и `+Mana` масштабируют макс. Жизненную ману и её реген 1:1; Point Booster / Scepter не удваивают ресурс; перекладывание/покупка/продажа предметов сохраняет точный `%` (0 бесплатного хила); закрыты эксплойты `item_soul_ring` (включая переключение Power Treads и переполнение капа), возврата `wc_snow` с `Second Wind` (`RestoreEngineManaOnly`/`RefundVitalMana` вместо `GiveMana`), 2x двойного счёта `OnManaGained` и воскрешения на дробном летальном `_vital < 0.5`.
+  - **Строго мановое восстановление:** безусловный `MODIFIER_PROPERTY_DISABLE_HEALING = 1` (сняты исключения Frost Shield / `allowHeal` / `Heal()` в `OnManaGained`), централизованный `SetHealingFilter` в `addon_game_mode.lua`, удалён устаревший R6-вампиризм заклинаниями `I.hurt`, закрыты обходы в `chen.lua` (0 лечения и 0 фальшивого барьера G4), `common_gifts.lua` (`SetHealth`-фолбэки и перевод рун на `GiveMana`), `potions.lua` (зелья HP игнорируются, комбо-зелья применяют только `GiveMana`).
+  - **Нативная стоимость и HUD:** `MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL("AbilityManaCost")` + `_VALUE` с репликацией `CustomTransmitterData` (и освобождением от `def_mana_tax` в `modifier_wc_snowflakes`), без двойного списания в `I.cast`; в `winter.js` скрыт зелёный `#HealthBurner`, `#HealthRegenLabel` показывает реген Жизненной маны и корректно восстанавливается живым HP-регеном при переключении портрета, убрано мигание зелёно-синих полос на экране смерти, удалена выдача верхних debug-строк, усилена обводка `#LichOverheadBar` на снегу.
+
+### 3. База знаний, пропорции `9×9`, точный учёт `253` снежинок (`208/253`) и компактный регламент Codex
+- [Winter_Coop_Knowledge_Base.md](Winter_Coop_Knowledge_Base.md) (§17.12): зафиксированы утверждённые правила Elder Titan и Lich Vital Mana; уменьшение площадки до `9×9 × 480 = 4320×4320` помечено как **«рассматривается владельцем, НЕ утверждено»** (`inner_5280` не менялась).
+- [docs/MAP_9X9_IMPACT_ANALYSIS.md](docs/MAP_9X9_IMPACT_ANALYSIS.md): полная сравнительная сводка последствий `9×9` (Вариант A vs Вариант B) для решения владельца.
+- Подключены ещё **2** снежинки без L3-догадок: `earth_spirit_13` (`addon_game_mode.lua` `SetDamageFilter`, `damage_interval=1` подтверждён по `earth_spirit.md:197`) и `techies_12` (радиус пинбола G4 в `waves.lua:72-78`). Точная сверка всех `253` активных ключей (`208 + 4 Void + 2 Wisp [wisp_12, wisp_13] + 2 дизайна [techies_5, lich_11] + 37 L3 = 253`) в [docs/REMAINING_SNOWFLAKES_R7_AUDIT.md](docs/REMAINING_SNOWFLAKES_R7_AUDIT.md) (BH и Faceless Void не тронуты).
+- [docs/CODEX_L3_COMPACT_RUNBOOK.md](docs/CODEX_L3_COMPACT_RUNBOOK.md): минимальный неинтерактивный регламент для экономии 5-часового лимита Codex (1 сборка, 1 установка после разрешения, 1 консольный зонд без кликов по UI и туров со скриншотами).
+
+---
+
+## Что завершено на `dev/r7-pkg8-l3fixes` ранее (поверх `79905fe`, `41a155d`)
 
 ### 1. Исправления воспроизведённых дефектов Source 2 (`tech/pkg7-local-05a049a` / `0569c6a`)
 - **Трек A — Карта, specular-текстура пола, RERL-контроль, navmesh и cubemaps (`2fd2db1` + Red-Team фиксы):**
