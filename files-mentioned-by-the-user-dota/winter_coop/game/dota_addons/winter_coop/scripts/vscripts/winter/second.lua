@@ -146,13 +146,24 @@ local function recordHeroProfilerOrder(e)
    local dy=(a.y or 0)-(b.y or 0)
    return math.sqrt(dx*dx+dy*dy)
   end
+  local function toXY(p)
+   local tp=type(p)
+   if tp~="table" and tp~="userdata" then return nil end
+   local okX,px=pcall(function() return p.x end)
+   local okY,py=pcall(function() return p.y end)
+   if okX and okY and type(px)=="number" and type(py)=="number" then return {x=px,y=py} end
+   return nil
+  end
   local function getPosSafe(u)
    if not X.valid(u) then return nil end
    if u.GetAbsOrigin then
     local okP,p=pcall(u.GetAbsOrigin,u)
-    if okP and type(p)=="table" and type(p.x)=="number" and type(p.y)=="number" then return p end
+    if okP then
+     local xy=toXY(p)
+     if xy then return xy end
+    end
    end
-   return (type(u.pos)=="table" and type(u.pos.x)=="number" and type(u.pos.y)=="number") and u.pos or nil
+   return toXY(u.pos)
   end
   local function classifyTarget(t)
    if not X.valid(t) then return nil end

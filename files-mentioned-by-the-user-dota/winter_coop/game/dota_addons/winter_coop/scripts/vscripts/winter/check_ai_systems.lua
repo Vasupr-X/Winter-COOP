@@ -592,5 +592,99 @@ return function()
  assert(cSpread.snipe_ranged > cSpread.aoe_cluster and cSpread.snipe_ranged > cSpread.cleave_melee, "Spread/ranged formation must favor snipe_ranged (cluster=" .. cSpread.aoe_cluster .. ", ranged=" .. cSpread.snipe_ranged .. ", melee=" .. cSpread.cleave_melee .. ")")
  assert(cMelee.cleave_melee > cMelee.aoe_cluster and cMelee.cleave_melee > cMelee.snipe_ranged, "Melee formation must favor cleave_melee (cluster=" .. cMelee.aoe_cluster .. ", ranged=" .. cMelee.snipe_ranged .. ", melee=" .. cMelee.cleave_melee .. ")")
 
+ -- 17. RT Part 2 MAJOR #1 regression: getPosSafe must accept live Source 2 userdata Vectors identically to tables
+ assert(type(newproxy) == "function", "LuaJIT/Lua 5.1 newproxy required to test userdata Vector positions")
+ local function mkUserdataVec(x, y, z)
+  local u = newproxy(true)
+  local mt = getmetatable(u)
+  local data = { x = x, y = y, z = z or 0 }
+  mt.__index = data
+  return u
+ end
+ local svEntIdxU = rawget(_G, "EntIndexToHScript")
+ local svFindU = rawget(_G, "FindUnitsInRadius")
+ local svLinkU = rawget(_G, "LinkLuaModifier")
+ local svGRU = rawget(_G, "GameRules")
+ local svRosterU = package.loaded["winter.roster"]
+ local svOrderConstsU = {}
+ for i, nm in ipairs(orderConstNames) do
+  svOrderConstsU[nm] = rawget(_G, nm)
+  _G[nm] = i * 10
+ end
+ local uClock = 500.0
+ local uEnts, uFoes, uOrderFilter = {}, {}, nil
+ _G.EntIndexToHScript = function(idx) return uEnts[idx] end
+ _G.FindUnitsInRadius = function() return uFoes end
+ _G.LinkLuaModifier = function() end
+ _G.GameRules = { GetGameTime = function() return uClock end }
+ package.loaded["winter.roster"] = { bossOrder = function() return false end, steer = function() return false end }
+ local okUd, errUd = pcall(function()
+  local secMod = require("winter.second")
+  secMod.init({ SetExecuteOrderFilter = function(_, fn) uOrderFilter = fn end })
+  Profiler.shared:reset(920)
+  Profiler.shared:reset(921)
+  local function mkUdHero(idx, x, y, hp, maxHp)
+   local uv = mkUserdataVec(x, y, 0)
+   assert(type(uv) == "userdata", "Expected userdata Vector")
+   return {
+    pos = uv,
+    _hp = hp, _maxHp = maxHp,
+    IsNull = function() return false end,
+    IsAlive = function() return true end,
+    IsRealHero = function() return true end,
+    IsRangedAttacker = function() return false end,
+    HasModifier = function() return false end,
+    FindModifierByName = function() return nil end,
+    GetHealth = function(s) return s._hp end,
+    GetMaxHealth = function(s) return s._maxHp end,
+    GetAbsOrigin = function(s) return s.pos end,
+    GetTeamNumber = function() return goodTeam end,
+    GetUnitName = function() return "npc_dota_hero_sven" end,
+   }
+  end
+  local function mkUdFoe(x, y, flags)
+   local f = { pos = mkUserdataVec(x, y, 0) }
+   for k, v in pairs(flags or {}) do f[k] = v end
+   function f:IsNull() return false end
+   function f:IsAlive() return true end
+   function f:GetAbsOrigin() return self.pos end
+   return f
+  end
+  local hUdBrawl = mkUdHero(401, 0, 0, 900, 1000)
+  local hUdKite = mkUdHero(402, 0, 0, 900, 1000)
+  local fUdBoss = mkUdFoe(200, 0, { boss = true, wcCategory = "boss" })
+  local fUdFar = mkUdFoe(650, 0, { wc = "wolf" })
+  uEnts[401] = hUdBrawl
+  uEnts[402] = hUdKite
+  uEnts[501] = fUdBoss
+  uFoes = { fUdBoss }
+  for i = 1, 6 do
+   uClock = uClock + 0.5
+   uOrderFilter(nil, { issuer_player_id_const = 920, order_type = DOTA_UNIT_ORDER_ATTACK_TARGET, units = { [0] = 401 }, entindex_target = 501 })
+  end
+  uFoes = { fUdFar }
+  for i = 1, 6 do
+   uClock = uClock + 0.5
+   uOrderFilter(nil, { issuer_player_id_const = 921, order_type = DOTA_UNIT_ORDER_MOVE_TO_POSITION, units = { [0] = 402 }, position_x = -260, position_y = 0 })
+  end
+  local sUdBrawl = Profiler.shared:getSummary(920)
+  local sUdKite = Profiler.shared:getSummary(921)
+  assert(sUdBrawl and sUdKite, "Userdata Vector order streams must populate Profiler summaries")
+  assert(math.abs(sUdBrawl.preferredRange - 200) <= 25, "Userdata brawler preferredRange must be near 200u (got " .. tostring(sUdBrawl.preferredRange) .. ")")
+  assert(math.abs(sUdKite.preferredRange - 650) <= 25, "Userdata kiter preferredRange must be near 650u (got " .. tostring(sUdKite.preferredRange) .. ")")
+  assert((sUdBrawl.targetKindCounts.boss or 0) >= 1, "Userdata brawler stream must classify boss target")
+  assert(Mirror.scoreActions({ id = "ub", profilePlayerId = 920, hpPct = 80 }, { time = 520, targetDist = 320, hasDamageReady = true, hasControlReady = true, hasDefensiveReady = true }, Profiler.shared, {}) == "engage_melee", "Userdata brawler profile must select engage_melee")
+  assert(Mirror.scoreActions({ id = "uk", profilePlayerId = 921, hpPct = 80 }, { time = 520, targetDist = 320, hasDamageReady = true, hasControlReady = true, hasDefensiveReady = true }, Profiler.shared, {}) == "kite_range", "Userdata kiter profile must select kite_range")
+ end)
+ Profiler.shared:reset(920)
+ Profiler.shared:reset(921)
+ rawset(_G, "EntIndexToHScript", svEntIdxU)
+ rawset(_G, "FindUnitsInRadius", svFindU)
+ rawset(_G, "LinkLuaModifier", svLinkU)
+ rawset(_G, "GameRules", svGRU)
+ package.loaded["winter.roster"] = svRosterU
+ for _, nm in ipairs(orderConstNames) do rawset(_G, nm, svOrderConstsU[nm]) end
+ assert(okUd, errUd)
+
  print("[WC] AI systems pure-Lua self-tests passed")
 end

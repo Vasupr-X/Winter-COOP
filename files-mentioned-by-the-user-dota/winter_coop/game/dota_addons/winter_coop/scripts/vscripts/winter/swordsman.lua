@@ -182,40 +182,42 @@ local function ward(m,e)
    -- R7 §17.3.7: Healing Ward pulses independently on EVERY 3rd auto-attack of EACH ally!
    w.wcAllyHits=w.wcAllyHits or {}
    w.wcAllyRecs=w.wcAllyRecs or {}
-   if e.record and w.wcAllyRecs[user]==e.record then return end
-   w.wcAllyRecs[user]=e.record
-   w.wcAllyHits[user]=(w.wcAllyHits[user] or 0)+1
-   if (w.wcAllyHits[user]%3)~=0 then return end
-   local healPct=a:GetSpecialValueFor("healing_ward_heal_amount") or 0
-   if healPct<=0 then healPct=a:GetSpecialValueFor("heal_per_sec") or 0 end
-   if healPct<=0 then healPct=2 end
-   local baseHealPct=math.max(2,healPct)+sfStat(h,"juggernaut_4")
-   m:record(3,user)
-   w:EmitSound("Hero_Necrolyte.DeathPulse")
-   local p=w:GetAbsOrigin()+Vector(0,0,65)
-   X.pop("healJ",nil,nil,w) X.pop("ring",w:GetAbsOrigin(),r)
-   for _,v in ipairs(FindUnitsInRadius(h:GetTeamNumber(),w:GetAbsOrigin(),nil,r,DOTA_UNIT_TARGET_TEAM_FRIENDLY,DOTA_UNIT_TARGET_HERO,DOTA_UNIT_TARGET_FLAG_INVULNERABLE,FIND_ANY_ORDER,false)) do
-    if v:IsRealHero() and not v:IsIllusion() then
-     local before=v:GetHealth()
-     local pulseHeal=math.max(C.pulse or 40,v:GetMaxHealth()*(baseHealPct/100)*1.5)
-     v:Heal(pulseHeal,a)
-     X.log("WARD_PULSE",user,v,e.record,w:entindex(),v:GetHealth()-before)
-     local fx=X.particle("pulseJ",p)
-     if fx and ParticleManager and ParticleManager.SetParticleControl then
-      ParticleManager:SetParticleControl(fx,1,v:GetAbsOrigin()+Vector(0,0,90))
-     end
-     local t=X.now()
-     X.timer(h,0,function()
-      if not X.live(v) then return end
-      local k=math.min(1,(X.now()-t)/.25)
-      local tgt=v:GetAbsOrigin()+Vector(0,0,90)
-      if fx and ParticleManager and ParticleManager.SetParticleControl then
-       ParticleManager:SetParticleControl(fx,0,p+(tgt-p)*k)
-       ParticleManager:SetParticleControl(fx,1,tgt)
+   if not (e.record and w.wcAllyRecs[user]==e.record) then
+    w.wcAllyRecs[user]=e.record
+    w.wcAllyHits[user]=(w.wcAllyHits[user] or 0)+1
+    if (w.wcAllyHits[user]%3)==0 then
+     local healPct=a:GetSpecialValueFor("healing_ward_heal_amount") or 0
+     if healPct<=0 then healPct=a:GetSpecialValueFor("heal_per_sec") or 0 end
+     if healPct<=0 then healPct=2 end
+     local baseHealPct=math.max(2,healPct)+sfStat(h,"juggernaut_4")
+     m:record(3,user)
+     w:EmitSound("Hero_Necrolyte.DeathPulse")
+     local p=w:GetAbsOrigin()+Vector(0,0,65)
+     X.pop("healJ",nil,nil,w) X.pop("ring",w:GetAbsOrigin(),r)
+     for _,v in ipairs(FindUnitsInRadius(h:GetTeamNumber(),w:GetAbsOrigin(),nil,r,DOTA_UNIT_TARGET_TEAM_FRIENDLY,DOTA_UNIT_TARGET_HERO,DOTA_UNIT_TARGET_FLAG_INVULNERABLE,FIND_ANY_ORDER,false)) do
+      if v:IsRealHero() and not v:IsIllusion() then
+       local before=v:GetHealth()
+       local pulseHeal=math.max(C.pulse or 40,v:GetMaxHealth()*(baseHealPct/100)*1.5)
+       v:Heal(pulseHeal,a)
+       X.log("WARD_PULSE",user,v,e.record,w:entindex(),v:GetHealth()-before)
+       local fx=X.particle("pulseJ",p)
+       if fx and ParticleManager and ParticleManager.SetParticleControl then
+        ParticleManager:SetParticleControl(fx,1,v:GetAbsOrigin()+Vector(0,0,90))
+       end
+       local t=X.now()
+       X.timer(h,0,function()
+        if not X.live(v) then return end
+        local k=math.min(1,(X.now()-t)/.25)
+        local tgt=v:GetAbsOrigin()+Vector(0,0,90)
+        if fx and ParticleManager and ParticleManager.SetParticleControl then
+         ParticleManager:SetParticleControl(fx,0,p+(tgt-p)*k)
+         ParticleManager:SetParticleControl(fx,1,tgt)
+        end
+        if k<1 then return .025 end
+        X.pop("healJ",nil,nil,v)
+       end,function() X.cut(fx) end)
       end
-      if k<1 then return .025 end
-      X.pop("healJ",nil,nil,v)
-     end,function() X.cut(fx) end)
+     end
     end
    end
   end
@@ -470,8 +472,8 @@ function wc_steps:OnSpellStart()
     local bonusDmg=sfStat(h,"juggernaut_11")
     local didAttack=false
     if X.live(u) and h.PerformAttack then
-     local okAtk=pcall(h.PerformAttack,h,u,true,true,true,false,false,false,true)
-     didAttack=(okAtk==true)
+     local okAtk,atkRet=pcall(h.PerformAttack,h,u,true,true,true,false,false,false,true)
+     didAttack=(okAtk and atkRet~=false)
     end
     if not didAttack then
      if X.valid(u) then X.hurt(h,self,u,h:GetAverageTrueAttackDamage(u)+bonusDmg,true) end

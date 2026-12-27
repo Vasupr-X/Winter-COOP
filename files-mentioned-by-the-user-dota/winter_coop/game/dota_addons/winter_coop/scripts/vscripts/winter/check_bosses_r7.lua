@@ -820,11 +820,25 @@ local function runTests()
 
   -- Place Treant outside court boundary -> onTick must leash it back inside courtLimit()
   treantEnt:SetAbsOrigin(makeVec(lim + 350, -lim - 200, 128))
-  mgr:update(env.now + 0.1)
-  assert(#moves >= 1, "Treant onTick must leash boss back when outside courtLimit")
+  env.now = env.now + 0.1
+  mgr:update(env.now)
+  assert(#moves == 1, "Treant onTick must leash boss back when outside courtLimit (got " .. #moves .. ")")
   local leashPt = moves[#moves]
   assert(math.abs(leashPt.x) <= lim + 1e-3 and math.abs(leashPt.y) <= lim + 1e-3,
    string.format("Treant leash destination must lie within courtLimit (%.1f), got (%.1f, %.1f)", lim, leashPt.x, leashPt.y))
+
+  -- RT Part 2 MINOR #1: 0.6s leash order throttle + skip while ambushState is active
+  env.now = env.now + 0.2
+  mgr:update(env.now)
+  assert(#moves == 1, "Treant leash must throttle duplicate MoveToPosition orders inside 0.6s (got " .. #moves .. ")")
+  mgr.active.treantCtx.ambushState = { active = true }
+  env.now = env.now + 0.8
+  mgr:update(env.now)
+  assert(#moves == 1, "Treant leash must NOT fight active ambushState (got " .. #moves .. ")")
+  mgr.active.treantCtx.ambushState = nil
+  env.now = env.now + 0.1
+  mgr:update(env.now)
+  assert(#moves == 2, "Treant leash must resume once ambushState ends and 0.6s throttle expired (got " .. #moves .. ")")
 
   -- Verify BossAI formation tags on Treant patterns
   local pAmbush = assert(tBoss.patterns.ambush)

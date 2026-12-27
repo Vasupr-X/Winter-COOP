@@ -568,9 +568,10 @@ function Evac.start(opts)
    if not Evac.state.active or Evac.state.gen ~= myGen then return nil end
    local t = GameRules and GameRules:GetGameTime() or 0
    if Evac.state.team then
-    Evac.state.contextThinkDrivenAt = t
     local ok, err = pcall(Evac.tick, Evac.state.team, Evac.state.runState, Evac.state.runModule, t, true)
-    if not ok then
+    if ok then
+     Evac.state.contextThinkDrivenAt = t
+    else
      Trace.log("greevil", 1, "EVAC_THINK_ERR", tostring(err))
     end
    end
