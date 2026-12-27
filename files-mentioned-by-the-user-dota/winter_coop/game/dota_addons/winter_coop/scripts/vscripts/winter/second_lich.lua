@@ -186,20 +186,18 @@ function wc_snow:OnSpellStart()
      return
     end
     local refund=tonumber(rec.spent) or 0
-    if refund>0 and hero.GiveMana then
-     hero:GiveMana(refund)
-     -- Do NOT pass explicit gain=refund here: GiveMana either triggers OnManaGained or raises curMana for SyncVitalMana (idempotent!).
-     if blue.SyncVitalMana then blue:SyncVitalMana({skipHpDrop=true}) end
+    if refund>0 and blue.RefundVitalMana then
+     -- Credit Vital Mana & engine HP/Mana directly under _syncing=true (bypassing GiveMana/OnManaGained/SoulRing/Tether).
+     blue:RefundVitalMana(refund)
     end
     return
    end
-   -- Reverse-order fallback (OnSpellStart before OnAbilityExecuted): mark rejected so subsequent I.cast skips charging!
+   -- Reverse-order fallback (OnSpellStart before OnAbilityExecuted): restore ONLY engine mana (never mutate _vital!).
    ab._wcRejectedAt=nowT
    local curM=(hero.GetMana and tonumber(hero:GetMana())) or 0
    local drop=math.max(0,(blue._syncedMana or curM)-curM)
-   if drop>0 and hero.GiveMana then
-    hero:GiveMana(drop)
-    if blue.SyncVitalMana then blue:SyncVitalMana({skipHpDrop=true}) end
+   if drop>0 and blue.RestoreEngineManaOnly then
+    blue:RestoreEngineManaOnly(drop)
    end
    return
   end

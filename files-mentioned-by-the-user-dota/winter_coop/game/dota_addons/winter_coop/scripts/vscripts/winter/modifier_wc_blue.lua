@@ -162,6 +162,42 @@ function modifier_wc_blue:SetSecondWindFree(flag)
  end
 end
 
+function modifier_wc_blue:RestoreEngineManaOnly(amount)
+ if not IsServer() then return end
+ amount = tonumber(amount) or 0
+ if amount <= 0 then return end
+ local h = self.GetParent and self:GetParent() or nil
+ if not isValidEnt(h) then return end
+ local maxMana = math.max(1, (h.GetMaxMana and tonumber(h:GetMaxMana())) or (self._maxMana or 1))
+ local curMana = (h.GetMana and tonumber(h:GetMana())) or 0
+ local nextMana = clamp(curMana + amount, 0, maxMana)
+ local prevSync = self._syncing
+ self._syncing = true
+ if h.SetMana and math.abs(curMana - nextMana) > 0.01 then h:SetMana(nextMana) end
+ self._syncedMana = nextMana
+ self._syncing = prevSync
+end
+
+function modifier_wc_blue:RefundVitalMana(amount)
+ if not IsServer() then return end
+ amount = tonumber(amount) or 0
+ if amount <= 0 then return end
+ local h = self.GetParent and self:GetParent() or nil
+ if not isValidEnt(h) or (h.IsAlive and not h:IsAlive()) then return end
+ local maxMana = math.max(1, (h.GetMaxMana and tonumber(h:GetMaxMana())) or (self._maxMana or 1))
+ local nextVital = clamp((self._vital or 0) + amount, 0, maxMana)
+ local targetHp = (nextVital < 0.5) and 0 or math.max(1, math.floor(nextVital + 0.5))
+ local desiredMana = clamp(nextVital + (self._soulRingTempMana or 0), 0, maxMana)
+ local prevSync = self._syncing
+ self._syncing = true
+ self._vital = nextVital
+ self._syncedHp = targetHp
+ self._syncedMana = desiredMana
+ if targetHp > 0 and h.SetHealth and (not h.GetHealth or h:GetHealth() ~= targetHp) then h:SetHealth(targetHp) end
+ if h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0) - desiredMana) > 0.01) then h:SetMana(desiredMana) end
+ self._syncing = prevSync
+end
+
 function modifier_wc_blue:SyncVitalMana(opts)
  if not IsServer() or self._syncing then return end
  local h = self.GetParent and self:GetParent() or nil
@@ -261,26 +297,39 @@ function modifier_wc_blue:SyncVitalMana(opts)
    dirty = true
   end
 
-  local nowT = (GameRules and GameRules.GetGameTime and tonumber(GameRules:GetGameTime())) or 0
-  local soulRingWindow = (self._soulRingIgnoreUntil ~= nil and nowT <= self._soulRingIgnoreUntil)
   local hasSoulRingBuff = (h.HasModifier and h:HasModifier("modifier_item_soul_ring_buff")) and true or false
-  if not hasSoulRingBuff and not soulRingWindow then
+  if hasSoulRingBuff and not self._hadSoulRingBuff then
+   -- Buff transitioned false -> true (covers OnManaGained arriving before OnAbilityExecuted too!).
+   self._soulRingBudget = math.max(self._soulRingBudget or 0, 150)
+  elseif not hasSoulRingBuff and not (opts and opts.soulRingCast == true) then
    self._soulRingTempMana = 0
+   self._soulRingBudget = 0
   end
+  self._hadSoulRingBuff = hasSoulRingBuff
 
   if baseMana == nil then baseMana = curMana end
   local explicitGain = (opts and tonumber(opts.gain) and tonumber(opts.gain) > 0) and tonumber(opts.gain) or 0
   local manaDelta = curMana - baseMana
   local appliedGain = 0
-  if explicitGain > 0 then
-   appliedGain = explicitGain
-  elseif manaDelta > 0 and not shrankMaxMana then
+  -- Idempotent mana accounting: on normal ticks use manaDelta (zero 2x double-count if SyncVitalMana ran before OnManaGained);
+  -- only use explicitGain on shrankMaxMana ticks where curMana dropped below old _syncedMana.
+  if shrankMaxMana then
+   if explicitGain > 0 then appliedGain = explicitGain end
+  elseif manaDelta > 0 then
    appliedGain = manaDelta
   end
   if appliedGain > 0 then
-   if soulRingWindow then
-    -- Block item_soul_ring temporary mana from becoming permanent Vital Mana / free HP heal!
-    self._soulRingTempMana = (self._soulRingTempMana or 0) + appliedGain
+   local budget = self._soulRingBudget or 0
+   if budget > 0 and (hasSoulRingBuff or (opts and opts.soulRingCast == true)) then
+    -- Divert ONLY up to the 150 Soul Ring budget (capped to actual headroom below MaxMana); genuine simultaneous gains (e.g. Arcane Boots) pass through!
+    local divert = math.min(appliedGain, budget)
+    self._soulRingBudget = math.max(0, budget - divert)
+    local headroom = math.max(0, curMaxMana - self._vital - (self._soulRingTempMana or 0))
+    self._soulRingTempMana = (self._soulRingTempMana or 0) + math.min(divert, headroom)
+    local genuine = appliedGain - divert
+    if genuine > 0 then
+     self._vital = clamp(self._vital + genuine, 0, curMaxMana)
+    end
    else
     self._vital = clamp(self._vital + appliedGain, 0, curMaxMana)
    end
@@ -349,8 +398,12 @@ function modifier_wc_blue:OnAbilityExecuted(e)
  if not IsServer() or not e or e.unit ~= self:GetParent() then return end
  local abName = e.ability and e.ability.GetAbilityName and e.ability:GetAbilityName() or nil
  if abName == "item_soul_ring" then
-  local nowT = (GameRules and GameRules.GetGameTime and tonumber(GameRules:GetGameTime())) or 0
-  self._soulRingIgnoreUntil = nowT + 0.15
+  -- Only arm budget if buff transition has not already allocated/consumed it on this cast!
+  if not self._hadSoulRingBuff then
+   self._soulRingBudget = math.max(self._soulRingBudget or 0, 150)
+  end
+  self:SyncVitalMana({ preserveManaDrop = false, soulRingCast = true })
+  return
  end
  self:SyncVitalMana({ preserveManaDrop = (e.ability ~= nil) })
 end

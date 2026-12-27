@@ -308,9 +308,8 @@ function I.cast(m,e,h,on)
   -- If OnSpellStart already rejected this cast (reverse callback order), skip charging/consuming Second Wind.
   if e.ability._wcRejectedAt and math.abs(nowT-e.ability._wcRejectedAt)<=0.1 then
    e.ability._wcRejectedAt=nil
-   if mod and actualManaSpent>0 and h.GiveMana then
-    h:GiveMana(actualManaSpent)
-    if mod.SyncVitalMana then mod:SyncVitalMana({skipHpDrop=true}) end
+   if mod and actualManaSpent>0 and mod.RestoreEngineManaOnly then
+    mod:RestoreEngineManaOnly(actualManaSpent)
    end
    return false
   end
@@ -328,7 +327,7 @@ function I.cast(m,e,h,on)
     end
     if consumed then
      if mod then
-      if actualManaSpent>0 and h.GiveMana then h:GiveMana(actualManaSpent) end
+      if actualManaSpent>0 and mod.RestoreEngineManaOnly then mod:RestoreEngineManaOnly(actualManaSpent) end
       if mod.SetSecondWindFree then mod:SetSecondWindFree(false) end
       mod._lastCast={ ability=e.ability, name=name, spent=0, swConsumed=true, swPrevNextFree=prevNextFree, pid=pid, at=nowT }
       if mod.SyncVitalMana then mod:SyncVitalMana({skipHpDrop=true}) end
@@ -343,8 +342,7 @@ function I.cast(m,e,h,on)
    local beforeVital=(mod._vital~=nil) and mod._vital or (tonumber(h:GetHealth()) or 0)
    if not isFiniteNum(beforeVital) then beforeVital=0 end
    if beforeVital<cost then
-    if actualManaSpent>0 and h.GiveMana then h:GiveMana(actualManaSpent) end
-    if mod.SyncVitalMana then mod:SyncVitalMana({skipHpDrop=true}) end
+    if actualManaSpent>0 and mod.RestoreEngineManaOnly then mod:RestoreEngineManaOnly(actualManaSpent) end
     if e.ability.EndCooldown then e.ability:EndCooldown() end
     emitVitalManaError(h,pid,cost)
     syncHudNow(pid)
@@ -353,15 +351,17 @@ function I.cast(m,e,h,on)
    local extraDeduct=cost-actualManaSpent
    local nextVital=math.max(1,beforeVital-actualManaSpent-extraDeduct)
    local netDeducted=math.max(0,beforeVital-nextVital)
+   local maxMana=math.max(1,(h.GetMaxMana and tonumber(h:GetMaxMana())) or (mod._maxMana or 1))
+   local desiredMana=math.max(0,math.min(maxMana,nextVital+(mod._soulRingTempMana or 0)))
    mod._vital=nextVital
-   mod._syncedMana=nextVital
+   mod._syncedMana=desiredMana
    mod._lastCast={ ability=e.ability, name=name, spent=netDeducted, swConsumed=false, pid=pid, at=nowT }
    local targetHp=math.max(1,math.floor(nextVital+0.5))
    mod._syncedHp=targetHp
    local prevSync=mod._syncing
    mod._syncing=true
    if h.SetHealth and (not h.GetHealth or h:GetHealth()~=targetHp) then h:SetHealth(targetHp) end
-   if h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0)-nextVital)>0.5) then h:SetMana(nextVital) end
+   if h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0)-desiredMana)>0.5) then h:SetMana(desiredMana) end
    mod._syncing=prevSync
    if nextVital~=beforeVital then
     syncHudNow(pid)

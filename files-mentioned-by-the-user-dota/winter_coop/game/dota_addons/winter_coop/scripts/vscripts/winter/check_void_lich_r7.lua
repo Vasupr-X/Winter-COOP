@@ -1034,19 +1034,68 @@ local function runSuite()
   assert(sfModInst:GetModifierPercentageManacostStacking() == 0,
    "modifier_wc_snowflakes must exempt modifier_wc_blue from def_mana_tax so 15% Vital Mana cost stays consistent")
 
-  -- Red-Team MAJOR #6: item_soul_ring temporary mana (+150) MUST NOT heal Vital Mana / engine HP!
-  hl._baseMaxMana = 1000; hl._bonusMaxMana = 0; hl._maxMana = 1000; hl._mana = 100; hl._hp = 100
-  blueRef._maxMana = 1000; blueRef._vital = 100; blueRef._syncedHp = 100; blueRef._syncedMana = 100
+  -- Red-Team MAJOR #6 + Round-2 CRITICAL #1 (Paths A/B/C) & MAJOR #2/#3:
+  -- Path B: Reverse order (OnSpellStart before I.cast) on rejected boss cast MUST restore engine mana with ZERO free Vital Mana heal!
+  hl._baseMaxMana = 1000; hl._bonusMaxMana = 0; hl._maxMana = 1000; hl._mana = 450; hl._hp = 600
+  blueRef._maxMana = 1000; blueRef._vital = 600; blueRef._syncedHp = 600; blueRef._syncedMana = 600; blueRef._lastCast = nil
+  snow:OnSpellStart()
+  assert(math.abs(blueRef._vital - 600) < 0.01 and hl:GetHealth() == 600 and hl:GetMana() == 600,
+   "Path B reverse-order rejected wc_snow must NOT free-heal Vital Mana (got vital=" .. tostring(blueRef._vital) .. ", mana=" .. tostring(hl:GetMana()) .. ")")
+  local revOk = I.cast(ml, { unit = hl, ability = snow }, hl, { 1, 1, 1, 1 })
+  assert(revOk == false and math.abs(blueRef._vital - 600) < 0.01 and hl:GetHealth() == 600,
+   "Path B follow-up I.cast must skip charging rejected cast and keep Vital Mana=600")
+
+  -- Path C: Second Wind cast where engine already spent 150 mana restores engine mana WITHOUT inflating _vital!
+  CGMod.grant(0, "second_wind", 0, "test")
+  CGMod.playerState[0].nextFree = 0
+  hl._mana = 450; hl._hp = 600; blueRef._vital = 600; blueRef._syncedHp = 600; blueRef._syncedMana = 600
+  local swSpentOk = I.cast(ml, { unit = hl, ability = snow }, hl, { 1, 1, 1, 1 })
+  assert(swSpentOk == true and math.abs(blueRef._vital - 600) < 0.01 and hl:GetHealth() == 600 and hl:GetMana() == 600,
+   "Path C Second Wind with actualManaSpent=150 must restore engine mana without inflating Vital Mana (got vital=" .. tostring(blueRef._vital) .. ")")
+  CGMod.reset()
+
+  -- Round-2 MAJOR #2: SyncVitalMana() observed BEFORE OnManaGained({ gain = 135 }) MUST NOT double-count (300 -> 435, NEVER 570)!
+  hl._mana = 435; hl._hp = 300; blueRef._vital = 300; blueRef._syncedHp = 300; blueRef._syncedMana = 300
+  blueRef:SyncVitalMana()
+  blueRef:OnManaGained({ unit = hl, gain = 135 })
+  assert(math.abs(blueRef._vital - 435) < 0.01 and hl:GetHealth() == 435,
+   "SyncVitalMana before OnManaGained must NOT 2x double-count mana gain (got vital=" .. tostring(blueRef._vital) .. ")")
+
+  -- Round-2 MAJOR #3 + CRITICAL #1 Path A: Soul Ring (+150) + simultaneous Arcane Boots (+135) + unaffordable cast attempt + over-cap check!
+  hl._mana = 100; hl._hp = 100
+  blueRef._vital = 100; blueRef._syncedHp = 100; blueRef._syncedMana = 100; blueRef._hadSoulRingBuff = false; blueRef._soulRingBudget = 0; blueRef._soulRingTempMana = 0
   local soulRingAb = makeAbility("item_soul_ring", { caster = hl, manaCost = 0 })
   hl._mods["modifier_item_soul_ring_buff"] = { IsNull = function() return false end }
-  blueRef:OnAbilityExecuted({ unit = hl, ability = soulRingAb })
+  -- Even if OnManaGained fires BEFORE OnAbilityExecuted, buff transition catches the 150 Soul Ring budget!
   hl._mana = 250
   blueRef:OnManaGained({ unit = hl, gain = 150 })
-  assert(math.abs(blueRef._vital - 100) < 0.01 and hl:GetHealth() == 100,
+  blueRef:OnAbilityExecuted({ unit = hl, ability = soulRingAb })
+  assert(math.abs(blueRef._vital - 100) < 0.01 and hl:GetHealth() == 100 and math.abs(blueRef._soulRingTempMana - 150) < 0.01,
    "item_soul_ring temporary mana MUST NOT grant free Vital Mana / HP heal (got vital=" .. tostring(blueRef._vital) .. ", hp=" .. tostring(hl:GetHealth()) .. ")")
+  -- Path A: Unaffordable spell cast (cost=150 > _vital=100) while Soul Ring temp mana makes engine allow cast (curMana=250 -> 100)
+  hl._mana = 100
+  blueRef:OnSpentMana({ unit = hl, ability = snow })
+  local soulCastOk = I.cast(ml, { unit = hl, ability = snow }, hl, { 1, 1, 1, 1 })
+  assert(soulCastOk == false and math.abs(blueRef._vital - 100) < 0.01 and hl:GetHealth() == 100 and hl:GetMana() == 250,
+   "Path A unaffordable cast with Soul Ring active MUST NOT convert temp mana into permanent Vital Mana (got vital=" .. tostring(blueRef._vital) .. ", hp=" .. tostring(hl:GetHealth()) .. ")")
+  -- Genuine Arcane Boots (+135) right after Soul Ring passes through cleanly (budget already consumed!)
+  hl._mana = 385
+  blueRef:OnManaGained({ unit = hl, gain = 135 })
+  assert(math.abs(blueRef._vital - 235) < 0.01 and hl:GetHealth() == 235,
+   "Arcane Boots (+135) right after Soul Ring must NOT be swallowed (got vital=" .. tostring(blueRef._vital) .. ")")
+  -- Over-cap check: Soul Ring at 950/1000 caps _soulRingTempMana to 50 (headroom), not 150!
   hl._mods["modifier_item_soul_ring_buff"] = nil
-  blueRef._soulRingIgnoreUntil = nil
-  blueRef._soulRingTempMana = 0
+  blueRef:SyncVitalMana()
+  hl._mana = 950; hl._hp = 950; blueRef._vital = 950; blueRef._syncedHp = 950; blueRef._syncedMana = 950
+  hl._mods["modifier_item_soul_ring_buff"] = { IsNull = function() return false end }
+  hl._mana = 1000
+  blueRef:OnAbilityExecuted({ unit = hl, ability = soulRingAb })
+  assert(blueRef._soulRingTempMana <= 50.01 and math.abs(blueRef._vital - 950) < 0.01,
+   "Soul Ring at 950/1000 must cap _soulRingTempMana to headroom <= 50 (got " .. tostring(blueRef._soulRingTempMana) .. ")")
+  hl._mods["modifier_item_soul_ring_buff"] = nil
+  blueRef:SyncVitalMana()
+  assert(blueRef._soulRingTempMana == 0 and math.abs(blueRef._vital - 950) < 0.01,
+   "Soul Ring expiry must clear _soulRingTempMana without losing genuine Vital Mana")
 
   hl:RemoveModifierByName("modifier_wc_blue")
   hl._baseMaxHp = 1000; hl._bonusMaxHp = 0; hl._baseMaxMana = 1000; hl._bonusMaxMana = 0; hl._maxMana = 1000; hl._mana = 1000; hl._hp = 1000
