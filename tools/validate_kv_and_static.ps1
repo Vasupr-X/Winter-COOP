@@ -742,6 +742,97 @@ if ($etRulingFails -eq 0) {
 }
 
 # ---------------------------------------------------------------------------
+# L1.10 Hero Native Wearables Guard (npc_heroes_custom.txt) & Creature AttachWearables ItemDefs
+# ---------------------------------------------------------------------------
+$heroesFails = 0
+if ($parsedKv.ContainsKey("npc_heroes_custom.txt") -and $parsedKv["npc_heroes_custom.txt"] -and $parsedKv["npc_heroes_custom.txt"].Contains("DOTAHeroes")) {
+    $heroesRel = Get-RelPath (Join-Path $NpcDir "npc_heroes_custom.txt")
+    $heroesBlock = $parsedKv["npc_heroes_custom.txt"]["DOTAHeroes"].Value
+    foreach ($heroName in $heroesBlock.Keys) {
+        if ($heroName -eq "Version") { continue }
+        $hEntry = $heroesBlock[$heroName]
+        if (-not $hEntry.IsBlock) { continue }
+        if ($hEntry.Value.Contains("DisableWearables")) {
+            $dw = $hEntry.Value["DisableWearables"]
+            if ($dw.Value.Trim() -eq "1") {
+                $heroesFails++
+                Add-Finding "FAIL" "L1_HERO_DISABLE_WEARABLES" "Hero '$heroName' sets DisableWearables '1' (strips native Valve wearables, Arcanas, Personas, and portraits!)" "${heroesRel}:$($dw.Line)"
+            }
+        }
+    }
+    if ($heroesFails -eq 0) {
+        Add-Finding "PASS" "L1_HERO_DISABLE_WEARABLES" "No hero in npc_heroes_custom.txt sets DisableWearables '1'" "npc_heroes_custom.txt"
+    }
+}
+
+$wearableCacheInfo = $null
+$vpkCacheDir = Join-Path $RepoRoot "local_vpk_cache\auto-7052-v2"
+if (-not (Test-Path $vpkCacheDir)) {
+    $parentDir = Split-Path -Parent $RepoRoot
+    if ($parentDir -and (Split-Path -Leaf $parentDir) -eq ".worktrees") {
+        $mainRepo = Split-Path -Parent $parentDir
+        $candidate = Join-Path $mainRepo "local_vpk_cache\auto-7052-v2"
+        if (Test-Path $candidate) { $vpkCacheDir = $candidate }
+    }
+}
+$itemsSubsetPath = Join-Path $vpkCacheDir "items_subset.json"
+$vpkPathsPath = Join-Path $vpkCacheDir "vpk_paths.txt"
+if ((Test-Path $itemsSubsetPath) -and (Test-Path $vpkPathsPath)) {
+    if ($parsedKv.ContainsKey("npc_units_custom.txt") -and $parsedKv["npc_units_custom.txt"] -and $parsedKv["npc_units_custom.txt"].Contains("DOTAUnits")) {
+        $unitsRel = Get-RelPath (Join-Path $NpcDir "npc_units_custom.txt")
+        $itemsJson = [System.IO.File]::ReadAllText($itemsSubsetPath) | ConvertFrom-Json
+        $itemMap = @{}
+        foreach ($itemEntry in $itemsJson.entries) {
+            if ($null -ne $itemEntry.item_def) {
+                $itemMap[[string]$itemEntry.item_def] = $itemEntry
+            }
+        }
+        $vpkSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($vpkLine in [System.IO.File]::ReadLines($vpkPathsPath)) {
+            $trimmed = $vpkLine.Trim()
+            if ($trimmed) { [void]$vpkSet.Add($trimmed) }
+        }
+        $unitDefFails = 0
+        $checkedDefs = 0
+        $unitsBlock = $parsedKv["npc_units_custom.txt"]["DOTAUnits"].Value
+        foreach ($uName in $unitsBlock.Keys) {
+            if ($uName -eq "Version") { continue }
+            $uEntry = $unitsBlock[$uName]
+            if (-not $uEntry.IsBlock -or -not $uEntry.Value.Contains("Creature")) { continue }
+            $creatureEntry = $uEntry.Value["Creature"]
+            if (-not $creatureEntry.IsBlock -or -not $creatureEntry.Value.Contains("AttachWearables")) { continue }
+            $awEntry = $creatureEntry.Value["AttachWearables"]
+            if (-not $awEntry.IsBlock) { continue }
+            foreach ($wKey in $awEntry.Value.Keys) {
+                $wEntry = $awEntry.Value[$wKey]
+                if (-not $wEntry.IsBlock -or -not $wEntry.Value.Contains("ItemDef")) { continue }
+                $idNode = $wEntry.Value["ItemDef"]
+                $itemDefId = $idNode.Value.Trim()
+                $checkedDefs++
+                if (-not $itemMap.ContainsKey($itemDefId)) {
+                    $unitDefFails++
+                    Add-Finding "FAIL" "L1_UNIT_WEARABLE_ITEMDEF" "Unit '$uName' $wKey references ItemDef '$itemDefId' missing from items_subset.json" "${unitsRel}:$($idNode.Line)"
+                } else {
+                    $mp = $itemMap[$itemDefId].model_player
+                    if ([string]::IsNullOrWhiteSpace($mp)) {
+                        $unitDefFails++
+                        Add-Finding "FAIL" "L1_UNIT_WEARABLE_ITEMDEF" "Unit '$uName' $wKey ItemDef '$itemDefId' has empty model_player in items_subset.json" "${unitsRel}:$($idNode.Line)"
+                    } elseif (-not $vpkSet.Contains($mp)) {
+                        $unitDefFails++
+                        Add-Finding "FAIL" "L1_UNIT_WEARABLE_ITEMDEF" "Unit '$uName' $wKey ItemDef '$itemDefId' model_player '$mp' missing from vpk_paths.txt" "${unitsRel}:$($idNode.Line)"
+                    }
+                }
+            }
+        }
+        if ($unitDefFails -eq 0) {
+            Add-Finding "PASS" "L1_UNIT_WEARABLE_ITEMDEF" "All $checkedDefs Creature.AttachWearables ItemDefs verified in items_subset.json and vpk_paths.txt" "npc_units_custom.txt"
+        }
+    }
+} else {
+    $wearableCacheInfo = "[INFO] L1_UNIT_WEARABLE_ITEMDEF [npc_units_custom.txt]: Skipped (local_vpk_cache/auto-7052-v2/{items_subset.json,vpk_paths.txt} absent)"
+}
+
+# ---------------------------------------------------------------------------
 # Output Summary
 # ---------------------------------------------------------------------------
 $fails = @($findings | Where-Object { $_.Severity -eq "FAIL" })
@@ -753,6 +844,7 @@ foreach ($f in $findings) {
     $loc = if ($f.Location) { " [$($f.Location)]" } else { "" }
     Write-Output ("[{0}] {1}{2}: {3}" -f $f.Severity, $f.RuleId, $loc, $f.Message)
 }
+if ($wearableCacheInfo) { Write-Output $wearableCacheInfo }
 Write-Output ("--- L1_STATIC Summary: {0} FAIL, {1} WARN, {2} PASS ---" -f $fails.Count, $warns.Count, $passes.Count)
 
 if ($JsonSummary) {

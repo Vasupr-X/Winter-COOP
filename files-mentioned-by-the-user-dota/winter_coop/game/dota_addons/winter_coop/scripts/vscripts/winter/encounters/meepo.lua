@@ -228,6 +228,78 @@ function Meepo.spawnHole(pos,owner,manager)
  return rec,"Выкопана разрушаемая нора Meepo"
 end
 
+local function replaceInList(list,oldEnt,newEnt,appendIfMissing)
+ if type(list)~="table" then return false end
+ local found=false
+ for i=1,#list do
+  if list[i]==oldEnt then
+   list[i]=newEnt
+   found=true
+  end
+ end
+ if not found and appendIfMissing then
+  list[#list+1]=newEnt
+ end
+ return found
+end
+
+local function replaceMegaWithMeepo(mega,EM,origin,teamNum)
+ if not CreateUnitByName then return nil end
+ local fwd=mega.GetForwardVector and mega:GetForwardVector() or nil
+ local hp=mega.GetHealth and mega:GetHealth() or nil
+ local maxHp=mega.GetMaxHealth and mega:GetMaxHealth() or nil
+ local aggroTarget=mega.GetAttackTarget and mega:GetAttackTarget() or nil
+ local replacement=CreateUnitByName("npc_winter_meepo",E.toVector(origin),true,nil,nil,teamNum)
+ if not E.isValid(replacement) then return nil end
+ if replacement.GetTeamNumber and replacement.SetTeam and replacement:GetTeamNumber()~=teamNum then
+  pcall(replacement.SetTeam,replacement,teamNum)
+ end
+ if fwd and replacement.SetForwardVector then pcall(replacement.SetForwardVector,replacement,fwd) end
+ if maxHp and maxHp>0 then
+  if replacement.SetBaseMaxHealth then pcall(replacement.SetBaseMaxHealth,replacement,maxHp) end
+  if replacement.SetMaxHealth then pcall(replacement.SetMaxHealth,replacement,maxHp) end
+ end
+ if hp and hp>0 and replacement.SetHealth then
+  local clampedHp=maxHp and maxHp>0 and math.min(maxHp,hp) or hp
+  pcall(replacement.SetHealth,replacement,math.max(1,clampedHp))
+ end
+ replacement.winterFoe=(mega.winterFoe==nil) and true or mega.winterFoe
+ replacement.wc="meepo"
+ replacement.captain=mega.captain
+ replacement.wcCategory=mega.wcCategory
+ replacement.wcRole=mega.wcRole
+ replacement.wcGroupId=mega.wcGroupId
+ replacement.wcTags=mega.wcTags
+ replacement.wcAiPaused=mega.wcAiPaused
+ replacement.wcFromMega=true
+ if EM then
+  if EM.arena then
+   replaceInList(EM.arena.foes,mega,replacement,replacement.winterFoe==true)
+   replaceInList(EM.arena.units,mega,replacement,true)
+  end
+  local replacedTemp=false
+  if type(EM.tempEntities)=="table" then
+   for i=1,#EM.tempEntities do
+    local entry=EM.tempEntities[i]
+    if entry and entry.ent==mega then
+     entry.ent=replacement
+     replacedTemp=true
+    end
+   end
+  end
+  if not replacedTemp and EM.trackEntity then pcall(EM.trackEntity,EM,replacement,"meepo") end
+  if EM.world and EM.world.invalidate then pcall(EM.world.invalidate,EM.world) end
+ end
+ if E.isAlive(aggroTarget) and replacement.MoveToTargetToAttack then
+  pcall(replacement.MoveToTargetToAttack,replacement,aggroTarget)
+ end
+ Meepo.runtime.megaState[mega]=nil
+ local okW,wd=pcall(require,"winter.wardrobe")
+ if okW and wd and wd.clear then pcall(wd.clear,mega) end
+ if UTIL_Remove then pcall(UTIL_Remove,mega) end
+ return replacement
+end
+
 -- MegaMeepo Fling: throws 1 Meepo with AoE stun+damage, shrinks MegaMeepo by 1 stage, may dig hole (§2.3.7).
 function Meepo.castMegaFling(mega,targetHero,forceDigHole)
  if not E.isAlive(mega) then return false,"MegaMeepo мёртв" end
@@ -240,12 +312,6 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
  -- Sync MegaMeepo stack stage immediately (shrinks 5->4->3->2->1)
  local m=mega.FindModifierByName and mega:FindModifierByName("modifier_wc_megameepo_stack")
  if m then m:SetStackCount(newStack) end
- if newStack<=1 and mega.SetModel then
-  if mega.SetOriginalModel then pcall(function() mega:SetOriginalModel("models/heroes/meepo/meepo.vmdl") end) end
-  pcall(function() mega:SetModel("models/heroes/meepo/meepo.vmdl") end)
-  local okW,wd=pcall(require,"winter.wardrobe")
-  if okW and wd and wd.equipUnit then pcall(wd.equipUnit,mega,"npc_winter_meepo") end
- end
 
  local origin=E.getPos(mega)
  local target=E.isAlive(targetHero) and targetHero or E.findNearestHero(mega,C.megameepo.flingRange)
@@ -256,28 +322,35 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
  end
  local landPos=E.groundPos(landRaw,nil)
 
- if mega.FaceTowards then mega:FaceTowards(landPos) end
- if mega.StartGesture then pcall(function() mega:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
- E.playSound(C.assets.sounds.fling,mega,origin)
-
  local EM=E.getEM()
  local teamNum=(E.isValid(mega) and mega.GetTeamNumber and mega:GetTeamNumber()) or DOTA_TEAM_BADGUYS
+ local caster=mega
+ if newStack<=1 then
+  -- Replace MegaMeepo with a native KV-equipped npc_winter_meepo (zero runtime prop_dynamic wearables).
+  local replaced=replaceMegaWithMeepo(mega,EM,origin,teamNum)
+  if replaced then caster=replaced end
+ end
+
+ if E.isValid(caster) and caster.FaceTowards then caster:FaceTowards(landPos) end
+ if E.isValid(caster) and caster.StartGesture then pcall(function() caster:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
+ E.playSound(C.assets.sounds.fling,caster,origin)
+
  local arcEnt=nil
  local arcOutfit=nil
  if CreateUnitByName then
-  arcEnt=CreateUnitByName("npc_winter_meepo",E.toVector(origin),false,mega,mega,teamNum)
+  arcEnt=CreateUnitByName("npc_winter_meepo",E.toVector(origin),false,caster,caster,teamNum)
   if E.isValid(arcEnt) then
    local okW,wd=pcall(require,"winter.wardrobe")
    if okW and wd and wd.equipUnit and not (wd.usesNativeCreatureWearables and wd.usesNativeCreatureWearables("npc_winter_meepo")) then pcall(wd.equipUnit,arcEnt) end
    arcOutfit=arcEnt.wcOutfit
    if arcEnt.AddNewModifier then
-    arcEnt:AddNewModifier(mega,nil,"modifier_wc_enc_helper_fly",{duration=C.megameepo.flingTravelTime+0.25})
+    arcEnt:AddNewModifier(caster,nil,"modifier_wc_enc_helper_fly",{duration=C.megameepo.flingTravelTime+0.25})
    end
   end
  end
  local arcFx=E.createParticle(C.assets.particles.poof,origin,arcEnt,90,SESSION)
  local flingRec={
-  owner=mega,
+  owner=caster,
   manager=EM,
   teleFx=E.createParticle(C.assets.particles.telegraph,landPos,nil,C.megameepo.flingRadius,SESSION),
   arcEnt=arcEnt,
@@ -291,7 +364,7 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
  if EM and EM.objects then
   local hz=EM:registerHazard({
    kind="megameepo_fling",shape="circle",pos=landPos,radius=C.megameepo.flingRadius,
-   owner=mega,expiresAt=E.now()+C.megameepo.flingTravelTime+0.15,severity=3,telegraph=true,tags={"meepo","fling"},
+   owner=caster,expiresAt=E.now()+C.megameepo.flingTravelTime+0.15,severity=3,telegraph=true,tags={"meepo","fling"},
   })
   if hz then flingRec.hzId=hz.id end
  end
@@ -316,18 +389,18 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
   E.popParticle(C.assets.particles.poof,landPos,nil,C.megameepo.flingRadius)
   E.playSound(C.assets.sounds.land,nil,landPos)
 
-  local hitTeam=(E.isValid(mega) and mega.GetTeamNumber and mega:GetTeamNumber()) or teamNum
+  local hitTeam=(E.isValid(caster) and caster.GetTeamNumber and caster:GetTeamNumber()) or teamNum
   for _,h in ipairs(E.findOpposingHeroes(hitTeam,landPos,C.megameepo.flingRadius)) do
-   if ApplyDamage then ApplyDamage({victim=h,attacker=(E.isValid(mega) and mega) or h,damage=C.megameepo.flingDamage,damage_type=DAMAGE_TYPE_MAGICAL}) end
+   if ApplyDamage then ApplyDamage({victim=h,attacker=(E.isValid(caster) and caster) or h,damage=C.megameepo.flingDamage,damage_type=DAMAGE_TYPE_MAGICAL}) end
    if E.isAlive(h) and h.AddNewModifier then
-    h:AddNewModifier((E.isValid(mega) and mega) or nil,nil,"modifier_stunned",{duration=C.megameepo.flingStun})
+    h:AddNewModifier((E.isValid(caster) and caster) or nil,nil,"modifier_stunned",{duration=C.megameepo.flingStun})
    end
   end
   if EM then
    EM:spawnUnit("meepo",landPos,{category="ordinary",role="flung_meepo",bypassLimits=true})
   end
   if digHole then
-   Meepo.spawnHole(landPos,mega,EM)
+   Meepo.spawnHole(landPos,caster,EM)
   end
   return nil
  end,function(wasCancelled)

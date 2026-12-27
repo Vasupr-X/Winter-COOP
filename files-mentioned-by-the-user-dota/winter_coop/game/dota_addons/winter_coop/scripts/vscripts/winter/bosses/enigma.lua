@@ -56,6 +56,8 @@ Enigma.CFG = {
 }
 
 Enigma.ASSETS = {
+ ambientEyesFx = "particles/units/heroes/hero_enigma/enigma_ambient_eyes.vpcf",
+ ambientBodyFx = "particles/units/heroes/hero_enigma/enigma_ambient_body.vpcf",
  pulseFx = "particles/units/heroes/hero_enigma/enigma_midnight_pulse.vpcf",
  holeFx = "particles/units/heroes/hero_enigma/enigma_blackhole.vpcf",
  maleficeProjFx = "particles/units/heroes/hero_enigma/enigma_base_attack.vpcf",
@@ -857,6 +859,8 @@ function Enigma.precache(ctx)
  PrecacheUnitByNameSync(Enigma.CFG.unitName, ctx)
  PrecacheUnitByNameSync(Enigma.CFG.eidolonUnitName, ctx)
  PrecacheUnitByNameSync(Enigma.CFG.greaterEidolonUnitName, ctx)
+ PrecacheResource("particle", Enigma.ASSETS.ambientEyesFx, ctx)
+ PrecacheResource("particle", Enigma.ASSETS.ambientBodyFx, ctx)
  PrecacheResource("particle", Enigma.ASSETS.pulseFx, ctx)
  PrecacheResource("particle", Enigma.ASSETS.holeFx, ctx)
  PrecacheResource("particle", Enigma.ASSETS.maleficeProjFx, ctx)
@@ -869,9 +873,17 @@ function Enigma.precache(ctx)
  PrecacheResource("soundfile", "soundevents/game_sounds_heroes/game_sounds_enigma.vsndevts", ctx)
 end
 
-local function cleanupState(st)
+local function cleanupState(st, mgr)
  if not st then return end
  if st.endMerge then pcall(st.endMerge) end
+ if st.ambientFx then
+  for _, fx in ipairs(st.ambientFx) do
+   if fx and mgr and mgr.releaseParticle then
+    pcall(mgr.releaseParticle, mgr, fx)
+   end
+  end
+  st.ambientFx = nil
+ end
  if st.activeHoles then
   local list = {}
   for _, fn in pairs(st.activeHoles) do list[#list + 1] = fn end
@@ -909,8 +921,20 @@ function Enigma.init()
    BossImmunity.apply(boss)
    mgr:trackEntity(boss, "boss_enigma")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
+   -- UNVERIFIED_L3: enigma_ambient_eyes/body.vpcf verified in VPK 7052-v2; confirm exact attachment/CP layout in live L3 check.
+   local ambientFx = {}
+   if ParticleManager then
+    for _, fxPath in ipairs({ Enigma.ASSETS.ambientEyesFx, Enigma.ASSETS.ambientBodyFx }) do
+     local afx = ParticleManager:CreateParticle(fxPath, PATTACH_ABSORIGIN_FOLLOW, boss)
+     if afx then
+      mgr:trackParticle(afx)
+      ambientFx[#ambientFx + 1] = afx
+     end
+    end
+   end
    encState.enigmaState = {
     boss = boss,
+    ambientFx = ambientFx,
     eidolons = {},
     pulses = {},
     activeHoles = {},
@@ -950,7 +974,7 @@ function Enigma.init()
    local st = encState.enigmaState
    if not st then return end
    if not isAlive(st.boss) then
-    cleanupState(st)
+    cleanupState(st, mgr)
     return
    end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
@@ -977,7 +1001,7 @@ function Enigma.init()
   end,
   onCleanup = function(mgr, encState)
    if not encState then return end
-   cleanupState(encState.enigmaState)
+   cleanupState(encState.enigmaState, mgr)
    encState.enigmaState = nil
   end,
  })

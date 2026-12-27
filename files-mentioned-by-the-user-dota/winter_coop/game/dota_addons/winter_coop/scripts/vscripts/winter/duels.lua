@@ -276,16 +276,6 @@ local function spawnSparringBot(hero, playerId, pos)
   local spawned = CreateUnitByName(unitName, spawnPos, true, nil, nil, badTeam)
   if isValidEntity(spawned) then
    bot = spawned
-   local heroKey = type(unitName) == "string" and unitName:gsub("^npc_dota_hero_", "") or nil
-   if heroKey and heroKey ~= "" then
-    local okW, Wardrobe = pcall(require, "winter.wardrobe")
-    if okW and type(Wardrobe) == "table" and Wardrobe.equip then
-     local okE, errE = pcall(Wardrobe.equip, bot, heroKey)
-     if not okE then
-      Trace.log("mirror", 1, "SPARRING_EQUIP_ERR", heroKey, tostring(errE))
-     end
-    end
-   end
    if bot.SetControllableByPlayer then
     for pid = 0, 3 do bot:SetControllableByPlayer(pid, false) end
    end

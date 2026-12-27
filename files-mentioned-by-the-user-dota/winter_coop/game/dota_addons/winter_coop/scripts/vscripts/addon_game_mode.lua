@@ -261,10 +261,6 @@ local function tick()
   end
  end
  register()
- if t>=(s.outfitAt or -1000) then
-  s.outfitAt=t+.75
-  for _,hero in pairs(team) do G.prepare(hero) end
- end
  if Mode.cfg().dummy or Mode.cfg().partners then
   local goodPartners,msg=pcall(require("winter.partners").tick,A,participants,s.phase,t)
   if not goodPartners and msg~=s.partnerError then print("[WC] ERROR partners "..tostring(msg)) s.partnerError=msg end
