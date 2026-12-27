@@ -329,51 +329,260 @@ function Get-ResourceInfoRerlVtexDeps([string]$ResourceInfoText, [string]$Label 
     if ([string]::IsNullOrWhiteSpace($ResourceInfoText)) {
         throw "RERL dependency check FAILED: resourceinfo output is empty for '$ctx'."
     }
-    $knownBlockNames = 'RERL|RED2|REDI|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM'
+    $knownBlockNames = 'RERL|RED2|REDI|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM|INSG|VBIB|SNAP'
+    $extRefsHeaderPattern = '^\s*(?:={2,}|-{2,})\s*Resource\s+External\s+Refs\s*:?\s*(?:={2,}|-{2,})?\s*$'
+    $valveNamedBlockHeaderPattern = '^\s*(?:={2,}|-{2,})\s*"?([A-Z][A-Z0-9_]{1,7})"?\s+[Bb]lock(?:\s*\([^)]*\))?\s*(?:={2,}|-{2,})?\s*$'
     $quotedBlockHeaderPattern = '^\s*(?:={2,}|-{2,})\s*Data\s+for\s+block\s+"([A-Z][A-Z0-9_]{1,7})"\s*(?:={2,}|-{2,})?\s*$'
     $headerPrefix = '(?:={2,}\s*|-{2,}\s*|Block\s*[:=]\s*)(?:(?:[A-Za-z0-9_]+\s+)?[Bb]lock\s*[:=]?\s*)?'
     $headerLinePattern = '^\s*' + $headerPrefix + '"?(' + $knownBlockNames + ')"?\b(?:\s*\([^)]*\))?(?:\s*[:=-]+\s*.*)?\s*$'
-    $genericBlockHeaderPattern = '^\s*(?:(?:={2,}|-{2,})\s*.*?\b[Bb]lock\b.*|Block\s*[:=]\s*\S.*)$'
-    $summaryBlockLinePattern = '^\s*--\s*Block\s*:\s*[A-Z][A-Z0-9_]*\s+Size\s*:'
-    $curBlock = $null
-    $rerlSb = $null
+    $summaryBlockLinePattern = '^\s*--\s*Block(?:\s+\d+)?\s*:\s*[A-Z][A-Z0-9_]*\s+Size\s*:'
+    $genericSectionHeaderPattern = '^\s*(?:(?:={2,}|-{2,})\s*.+?\s*(?:={2,}|-{2,})?\s*|Block\s*[:=]\s*\S.*)$'
+
+    $extRefsColHeaderPattern = '^\s*Id\s*:\s*Resource\s+Name\s*:?\s*$'
+    $refInfoListHeaderPattern = '^\s*ResourceRefInfoList\s*\(\s*(\d+)\s*\)\s*:\s*$'
+    $quotedRefEntryPattern = '^\s*(?:0x)?([0-9a-fA-F]{16})\s*-\s*"([^"\r\n]+)"\s*$'
+    $tabularRefEntryPattern = '^\s*(?:\d+\s*:\s*)?(?:0x)?([0-9a-fA-F]{16})\s+([^\s"\r\n]+)\s*$'
+
+    $activeSection = $null
+    $sawExtRefs = $false
+    $sawRerlBlock = $false
+    $declaredRerlCount = $null
+    $extRefs = New-Object System.Collections.Generic.List[object]
+    $rerlBlockRefs = New-Object System.Collections.Generic.List[object]
+
     foreach ($rawLine in ($ResourceInfoText -split "`r?`n")) {
-        # Ignore summary table lines like "-- Block: RERL  Size: 256 ..." so they never open or bleed into RERL
-        if ($rawLine -cmatch $summaryBlockLinePattern) {
-            $curBlock = $null
+        $line = [string]$rawLine
+
+        # Ignore block summary lines ("-- Block 0: RERL Size: 139 bytes +5b padding" or "-- Block: RERL Size: 256 ...")
+        if ($line -cmatch $summaryBlockLinePattern) {
+            $activeSection = $null
             continue
         }
-        if ($rawLine -cmatch $quotedBlockHeaderPattern) {
-            $curBlock = $Matches[1].ToUpperInvariant()
-            if ($curBlock -ceq "RERL" -and $null -eq $rerlSb) {
-                $rerlSb = New-Object System.Text.StringBuilder
+
+        # Real Valve top-level "Resource External Refs" section header
+        if ($line -imatch $extRefsHeaderPattern) {
+            if ($sawExtRefs) {
+                throw "RERL dependency check FAILED: duplicate Resource External Refs section in resourceinfo output for '$ctx'."
+            }
+            $sawExtRefs = $true
+            $activeSection = "EXT_REFS"
+            continue
+        }
+
+        # Real Valve block header: "--- RERL Block (ResourceExtRefList_t) ---", "--- RED2 Block (CResourceEditInfo) ---", etc.
+        if ($line -cmatch $valveNamedBlockHeaderPattern) {
+            $blkName = $Matches[1].ToUpperInvariant()
+            if ($blkName -ceq "RERL") {
+                if ($sawRerlBlock) {
+                    throw "RERL dependency check FAILED: duplicate RERL block in resourceinfo output for '$ctx'."
+                }
+                $sawRerlBlock = $true
+                $activeSection = "RERL_BLOCK"
+            } else {
+                $activeSection = $null
             }
             continue
         }
-        if ($rawLine -cmatch $headerLinePattern) {
-            $curBlock = $Matches[1].ToUpperInvariant()
-            if ($curBlock -ceq "RERL" -and $null -eq $rerlSb) {
-                $rerlSb = New-Object System.Text.StringBuilder
+
+        # Quoted block header: '--- Data for block "RERL" ---' / '--- Data for block "XXXX" ---'
+        if ($line -cmatch $quotedBlockHeaderPattern) {
+            $blkName = $Matches[1].ToUpperInvariant()
+            if ($blkName -ceq "RERL") {
+                if ($sawRerlBlock) {
+                    throw "RERL dependency check FAILED: duplicate RERL block in resourceinfo output for '$ctx'."
+                }
+                $sawRerlBlock = $true
+                $activeSection = "RERL_BLOCK"
+            } else {
+                $activeSection = $null
             }
             continue
         }
-        if ($rawLine -cmatch $genericBlockHeaderPattern) {
-            $curBlock = $null
+
+        # Legacy / synthetic typed block header: "--- vmat block RERL (256 bytes) ---" / "Block: RERL"
+        if ($line -cmatch $headerLinePattern) {
+            $blkName = $Matches[1].ToUpperInvariant()
+            if ($blkName -ceq "RERL") {
+                if ($sawRerlBlock) {
+                    throw "RERL dependency check FAILED: duplicate RERL block in resourceinfo output for '$ctx'."
+                }
+                $sawRerlBlock = $true
+                $activeSection = "RERL_BLOCK"
+            } else {
+                $activeSection = $null
+            }
             continue
         }
-        if ($curBlock -ceq "RERL" -and $null -ne $rerlSb) {
-            [void]$rerlSb.AppendLine($rawLine)
+
+        # Any other section/block delimiter ("--- Resource Blocks: Count 4 ---", "--- Unknown ---", etc.) closes active RERL section
+        if ($line -cmatch $genericSectionHeaderPattern) {
+            $activeSection = $null
+            continue
+        }
+
+        if ($null -eq $activeSection) { continue }
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+
+        if ($activeSection -ceq "EXT_REFS") {
+            if ($line -imatch $extRefsColHeaderPattern) { continue }
+            if ($line -cmatch $tabularRefEntryPattern) {
+                $idHex = $Matches[1].ToUpperInvariant()
+                $rawPath = $Matches[2].Replace('\', '/').Trim()
+                $extRefs.Add(@{ id = $idHex; path = $rawPath })
+                continue
+            }
+            if ($line -cmatch $quotedRefEntryPattern) {
+                $idHex = $Matches[1].ToUpperInvariant()
+                $rawPath = $Matches[2].Replace('\', '/').Trim()
+                $extRefs.Add(@{ id = $idHex; path = $rawPath })
+                continue
+            }
+            throw "RERL dependency check FAILED: malformed entry in Resource External Refs for '$ctx': '$($line.Trim())'."
+        }
+
+        if ($activeSection -ceq "RERL_BLOCK") {
+            if ($line -cmatch $refInfoListHeaderPattern) {
+                $parsedDecl = [int]$Matches[1]
+                if ($null -ne $declaredRerlCount) {
+                    throw "RERL dependency check FAILED: duplicate ResourceRefInfoList header in RERL block for '$ctx'."
+                }
+                $declaredRerlCount = $parsedDecl
+                continue
+            }
+            if ($line -cmatch $quotedRefEntryPattern) {
+                $idHex = $Matches[1].ToUpperInvariant()
+                $rawPath = $Matches[2].Replace('\', '/').Trim()
+                $rerlBlockRefs.Add(@{ id = $idHex; path = $rawPath })
+                continue
+            }
+            if ($line -cmatch $tabularRefEntryPattern) {
+                $idHex = $Matches[1].ToUpperInvariant()
+                $rawPath = $Matches[2].Replace('\', '/').Trim()
+                $rerlBlockRefs.Add(@{ id = $idHex; path = $rawPath })
+                continue
+            }
+            throw "RERL dependency check FAILED: malformed entry in RERL block for '$ctx': '$($line.Trim())'."
         }
     }
-    if ($null -eq $rerlSb) {
+
+    if (-not $sawRerlBlock -and -not $sawExtRefs) {
         throw "RERL dependency check FAILED: no RERL block found in resourceinfo output for '$ctx'."
     }
-    $rerlText = $rerlSb.ToString().Replace('\', '/')
-    $deps = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($m in [regex]::Matches($rerlText, '(?i)(?<![a-z0-9_/])(materials/(?:wc_frost|overviews)/[a-z0-9_/\-\.]+\.vtex)(?:_c)?(?![a-z0-9_])')) {
-        $depPath = $m.Groups[1].Value.ToLowerInvariant() + "_c"
-        [void]$deps.Add($depPath)
+
+    if ($sawRerlBlock -and $null -ne $declaredRerlCount -and $rerlBlockRefs.Count -ne $declaredRerlCount) {
+        throw "RERL dependency check FAILED: RERL reference count mismatch for '$ctx' (declared=$declaredRerlCount, parsed=$($rerlBlockRefs.Count))."
     }
+
+    if ($sawExtRefs -and $sawRerlBlock) {
+        if ($extRefs.Count -ne $rerlBlockRefs.Count) {
+            throw "RERL dependency check FAILED: reference count mismatch between Resource External Refs ($($extRefs.Count)) and RERL Block ($($rerlBlockRefs.Count)) for '$ctx'."
+        }
+        $extKeys = @($extRefs | ForEach-Object { "$($_.id)|$($_.path.ToLowerInvariant())" } | Sort-Object)
+        $blkKeys = @($rerlBlockRefs | ForEach-Object { "$($_.id)|$($_.path.ToLowerInvariant())" } | Sort-Object)
+        for ($i = 0; $i -lt $extKeys.Count; $i++) {
+            if ($extKeys[$i] -cne $blkKeys[$i]) {
+                throw "RERL dependency check FAILED: entry mismatch between Resource External Refs ('$($extKeys[$i])') and RERL Block ('$($blkKeys[$i])') for '$ctx'."
+            }
+        }
+    }
+
+    $authoritativeRefs = if ($sawRerlBlock) { $rerlBlockRefs } else { $extRefs }
+    if ($authoritativeRefs.Count -eq 0) {
+        throw "RERL dependency check FAILED: zero external references found in RERL for '$ctx'."
+    }
+
+    $deps = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($ref in $authoritativeRefs) {
+        $p = ([string]$ref.path).Replace('\', '/').Trim()
+        while ($p.StartsWith("./", [System.StringComparison]::Ordinal)) { $p = $p.Substring(2) }
+        if ($p -imatch '^(materials/(?:wc_frost|overviews)/[a-z0-9_/\-\.]+\.vtex)(?:_c)?$') {
+            $depPath = $Matches[1].ToLowerInvariant() + "_c"
+            [void]$deps.Add($depPath)
+        }
+    }
+
+    $sorted = New-Object System.Collections.Generic.List[string]
+    foreach ($d in ($deps | Sort-Object)) {
+        $sorted.Add([string]$d)
+    }
+    return ,$sorted.ToArray()
+}
+
+function Get-CompiledResourceBinaryRerlVtexDeps([string]$FilePath, [string]$Label = "") {
+    $ctx = if ([string]::IsNullOrWhiteSpace($Label)) { $FilePath } else { $Label }
+    if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) {
+        throw "Binary RERL check FAILED: file not found '$ctx'."
+    }
+    $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+    if ($bytes.Length -lt 16) {
+        throw "Binary RERL check FAILED: compiled resource '$ctx' is truncated ($($bytes.Length) bytes)."
+    }
+    $fileSize = [BitConverter]::ToUInt32($bytes, 0)
+    $headerVer = [BitConverter]::ToUInt16($bytes, 4)
+    $blockOff = [BitConverter]::ToUInt32($bytes, 8)
+    $blockCnt = [BitConverter]::ToUInt32($bytes, 12)
+    if ($headerVer -ne 12) {
+        throw "Binary RERL check FAILED: unsupported Source 2 header version $headerVer in '$ctx' (expected 12)."
+    }
+    if ($fileSize -lt 16 -or $fileSize -gt [uint32]$bytes.Length) {
+        throw "Binary RERL check FAILED: header fileSize ($fileSize) out of bounds for actual size ($($bytes.Length)) in '$ctx'."
+    }
+    $tableStart = 8L + [int64]$blockOff
+    if ($blockCnt -eq 0 -or $blockCnt -gt 64 -or ($tableStart + ([int64]$blockCnt * 12L)) -gt [int64]$bytes.Length) {
+        throw "Binary RERL check FAILED: invalid block directory (offset=$blockOff, count=$blockCnt) in '$ctx'."
+    }
+
+    $rerlAbsOff = -1L
+    $rerlSize = 0L
+    $rerlFoundCount = 0
+    $dirEnd = $tableStart + ([int64]$blockCnt * 12L)
+    for ($i = 0; $i -lt [int]$blockCnt; $i++) {
+        $entryPos = [int]($tableStart + ($i * 12L))
+        $fourCc = [System.Text.Encoding]::ASCII.GetString($bytes, $entryPos, 4)
+        $relOff = [int64][BitConverter]::ToUInt32($bytes, $entryPos + 4)
+        $sz = [int64][BitConverter]::ToUInt32($bytes, $entryPos + 8)
+        if ($fourCc -ceq "RERL") {
+            $rerlFoundCount++
+            if ($rerlFoundCount -gt 1) {
+                throw "Binary RERL check FAILED: duplicate RERL block directory entry in '$ctx'."
+            }
+            $rerlAbsOff = [int64]($entryPos + 4) + $relOff
+            $rerlSize = $sz
+        }
+    }
+    if ($rerlFoundCount -ne 1 -or $rerlAbsOff -lt $dirEnd -or $rerlSize -lt 8 -or ($rerlAbsOff + $rerlSize) -gt [int64]$fileSize) {
+        throw "Binary RERL check FAILED: valid RERL block not found in compiled resource '$ctx'."
+    }
+
+    $arrRel = [int64][BitConverter]::ToUInt32($bytes, [int]$rerlAbsOff)
+    $refCnt = [int64][BitConverter]::ToUInt32($bytes, [int]($rerlAbsOff + 4))
+    $arrStart = $rerlAbsOff + $arrRel
+    if ($refCnt -lt 0 -or $refCnt -gt 4096 -or $arrStart -lt ($rerlAbsOff + 8L) -or ($arrStart + ($refCnt * 16L)) -gt ($rerlAbsOff + $rerlSize)) {
+        throw "Binary RERL check FAILED: corrupt RERL reference array (offset=$arrRel, count=$refCnt) in '$ctx'."
+    }
+
+    $deps = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    for ($j = 0; $j -lt [int]$refCnt; $j++) {
+        $ep = [int]($arrStart + ($j * 16L))
+        $strRel = [int64][BitConverter]::ToUInt32($bytes, $ep + 8)
+        $strAbs = [int64]($ep + 8) + $strRel
+        if ($strAbs -lt $rerlAbsOff -or $strAbs -ge ($rerlAbsOff + $rerlSize)) {
+            throw "Binary RERL check FAILED: out-of-bounds RERL string offset at index $j in '$ctx'."
+        }
+        $end = [int]$strAbs
+        $limit = [int]($rerlAbsOff + $rerlSize)
+        while ($end -lt $limit -and $bytes[$end] -ne 0) { $end++ }
+        if ($end -ge $limit) {
+            throw "Binary RERL check FAILED: unterminated RERL string at index $j in '$ctx'."
+        }
+        $rawPath = [System.Text.Encoding]::UTF8.GetString($bytes, [int]$strAbs, $end - [int]$strAbs).Replace('\', '/').Trim()
+        while ($rawPath.StartsWith("./", [System.StringComparison]::Ordinal)) { $rawPath = $rawPath.Substring(2) }
+        if ($rawPath -imatch '^(materials/(?:wc_frost|overviews)/[a-z0-9_/\-\.]+\.vtex)(?:_c)?$') {
+            $depPath = $Matches[1].ToLowerInvariant() + "_c"
+            [void]$deps.Add($depPath)
+        }
+    }
+
     $sorted = New-Object System.Collections.Generic.List[string]
     foreach ($d in ($deps | Sort-Object)) {
         $sorted.Add([string]$d)
@@ -996,11 +1205,13 @@ function Assert-Guard2WithProvenance(
 
     # 2. Compute all mandatory reviewed source anchors for declared outputs
     $mandatorySources = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    $hasMapGenOutput = $false
     foreach ($outRel in $manifest.allowed_outputs) {
         $rule = Get-DerivedArtifactRule $outRel
         if ($null -eq $rule) {
             throw "Guard 2 FAILED: Disallowed output path '$outRel'."
         }
+        if ($rule.kind -ceq "mapgen") { $hasMapGenOutput = $true }
         foreach ($immSrc in @($rule.immutable_source_inputs)) {
             [void]$mandatorySources.Add([string]$immSrc)
         }
@@ -1008,6 +1219,15 @@ function Assert-Guard2WithProvenance(
             $cmpInStr = [string]$cmpIn
             if (-not $manifest.allowed_output_set.Contains($cmpInStr)) {
                 [void]$mandatorySources.Add($cmpInStr)
+            }
+        }
+    }
+    if ($hasMapGenOutput) {
+        foreach ($reqNodeKey in @("node:build.cjs", "node:frost.cjs", "node:overview.cjs")) {
+            if (-not (Test-ContractHasProperty $manifest.compile_exit_codes_obj $reqNodeKey) -or
+                -not (Test-ContractIsInteger $manifest.compile_exit_codes_obj.$reqNodeKey) -or
+                ([int64]$manifest.compile_exit_codes_obj.$reqNodeKey -ne 0L)) {
+                throw "Guard 2 FAILED: Mapgen output declared in allowed_outputs without verified '$reqNodeKey=0' in compile_exit_codes."
             }
         }
     }

@@ -434,7 +434,7 @@ exit 0
     return $stubCmd
 }
 
-function Write-SyntheticResourceInfoStub([string]$Dir, [ValidateSet("ok", "ok_quoted", "missing_dep", "fail_exit", "no_rerl")][string]$Mode = "ok") {
+function Write-SyntheticResourceInfoStub([string]$Dir, [ValidateSet("ok", "ok_quoted", "ok_valve", "missing_dep", "fail_exit", "no_rerl")][string]$Mode = "ok") {
     $stubPs = Join-Path $Dir "stub_resourceinfo.ps1"
     $stubCmd = Join-Path $Dir "stub_resourceinfo.cmd"
     $body = @'
@@ -457,6 +457,51 @@ if ($mode -eq "no_rerl") {
     exit 0
 }
 $norm = $inPath.Replace('\', '/').ToLowerInvariant()
+if ($mode -eq "ok_valve") {
+    if ($norm.EndsWith("/materials/wc_frost/court.vmat_c")) {
+        Write-Output "--- Resource External Refs: ---"
+        Write-Output "Id:               Resource Name:"
+        Write-Output "    097D150E77772737  materials/wc_frost/court_tga_11223344.vtex"
+        Write-Output "`tED3B03BD5A076225`tmaterials/wc_frost/court_vmat_g_tspecular_99aabbcc.vtex"
+        Write-Output ""
+        Write-Output "--- Resource Blocks: Count 4 ---"
+        Write-Output "    -- Block 0: RERL Size: 139 bytes +5b padding"
+        Write-Output "    -- Block 1: RED2 Size: 1,490 bytes +14b padding"
+        Write-Output "    -- Block 2: DATA Size: 761 bytes +7b padding"
+        Write-Output "    -- Block 3: INSG Size: 522 bytes +0b padding"
+        Write-Output ""
+        Write-Output "--- RERL Block (ResourceExtRefList_t) ---"
+        Write-Output "    ResourceRefInfoList (2):"
+        Write-Output "097D150E77772737 - `"materials/wc_frost/court_tga_11223344.vtex`""
+        Write-Output "`t`tED3B03BD5A076225 - `"materials/wc_frost/court_vmat_g_tspecular_99aabbcc.vtex`""
+        Write-Output ""
+        Write-Output "--- RED2 Block (CResourceEditInfo) ---"
+        Write-Output "  m_InputDependencies = `"materials/wc_frost/court_vmat_g_tred2_decoy_deadbeef.vtex`""
+        Write-Output "--- DATA Block (CMaterial2) ---"
+        Write-Output "  g_tColor = `"materials/wc_frost/court_vmat_g_tdata_decoy_cafebabe.vtex`""
+        exit 0
+    } elseif ($norm.EndsWith("/materials/overviews/winter_coliseum.vmat_c")) {
+        Write-Output "--- Resource External Refs: ---"
+        Write-Output "    Id:               Resource Name:"
+        Write-Output "50882AEEF476D47E  materials/overviews/winter_coliseum_tga_55667788.vtex"
+        Write-Output ""
+        Write-Output "--- Resource Blocks: Count 4 ---"
+        Write-Output "    -- Block 0: RERL Size: 78 bytes +2b padding"
+        Write-Output "    -- Block 1: RED2 Size: 1,228 bytes +4b padding"
+        Write-Output "    -- Block 2: DATA Size: 548 bytes +12b padding"
+        Write-Output "    -- Block 3: INSG Size: 345 bytes +3b padding"
+        Write-Output ""
+        Write-Output "--- RERL Block (ResourceExtRefList_t) ---"
+        Write-Output "    ResourceRefInfoList (1):"
+        Write-Output "        50882AEEF476D47E - `"materials/overviews/winter_coliseum_tga_55667788.vtex`""
+        Write-Output "--- RED2 Block (CResourceEditInfo) ---"
+        Write-Output "  m_InputDependencies = `"materials/overviews/winter_coliseum_decoy_deadbeef.vtex`""
+        exit 0
+    } else {
+        [Console]::Error.WriteLine("[STUB resourceinfo] unexpected input: $inPath")
+        exit 9
+    }
+}
 Write-Output "Resource Type: vmat"
 if ($mode -eq "ok_quoted") {
     Write-Output "-- Block: RERL  Size: 256 bytes"
@@ -1613,6 +1658,296 @@ try {
     Assert-Test ($rerlOkRun.exit_code -eq 0 -and $rerlOkMeta -and $rerlQuotedRun.exit_code -eq 0 -and $rerlRefused.exit_code -eq 1 -and $rerlRefused.stdout.Contains("Non-resourceinfo executable") -and $rerlMissRun.exit_code -eq 1 -and $rerlMissRun.stdout.Contains("RERL dependency check FAILED") -and $rerlMissRun.stdout.Contains("court_vmat_g_tmissing_deadbeef.vtex_c") -and $rerlNegNoCopyBack -and $rerlNegStaleGone -and $rerlNegScratch -eq 0 -and $rerlFailRun.exit_code -eq 1 -and $rerlNoBlockRun.exit_code -eq 1 -and $rerlNoBlockRun.stdout.Contains("no RERL block found")) `
         "proto_l3a_rerl_dependency_check_pass_and_fail_fast" `
         "okExit=$($rerlOkRun.exit_code), quotedExit=$($rerlQuotedRun.exit_code), okMeta=$rerlOkMeta, refusedExit=$($rerlRefused.exit_code), missExit=$($rerlMissRun.exit_code), noCopyBack=$rerlNegNoCopyBack, staleGone=$rerlNegStaleGone, scratch=$rerlNegScratch, failExit=$($rerlFailRun.exit_code), noRerlExit=$($rerlNoBlockRun.exit_code)"
+
+    # ========================================================================
+    # Real Valve resourceinfo.exe -all format regression + negative tests + binary RERL + Quarantine/Resume
+    # ========================================================================
+    Write-Output "--- Real Valve RERL Parser, Binary RERL & Quarantine/Resume Tests ---"
+
+    $valveCourtTxt = @"
+--- Resource External Refs: ---
+Id:               Resource Name:
+    097D150E77772737  materials/wc_frost/court_tga_d97bc73d.vtex
+`tED3B03BD5A076225`tmaterials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex
+
+--- Resource Blocks: Count 4 ---
+    -- Block 0: RERL Size: 139 bytes +5b padding
+    -- Block 1: RED2 Size: 1,490 bytes +14b padding
+    -- Block 2: DATA Size: 761 bytes +7b padding
+    -- Block 3: INSG Size: 522 bytes +0b padding
+
+--- RERL Block (ResourceExtRefList_t) ---
+    ResourceRefInfoList (2):
+097D150E77772737 - "materials/wc_frost/court_tga_d97bc73d.vtex"
+`t`tED3B03BD5A076225 - "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex"
+
+--- RED2 Block (CResourceEditInfo) ---
+    m_InputDependencies = "materials/wc_frost/court_vmat_g_tred2_decoy_deadbeef.vtex"
+--- DATA Block (CMaterial2) ---
+    g_tColor = "materials/wc_frost/court_vmat_g_tdata_decoy_cafebabe.vtex"
+--- INSG Block (CInsg) ---
+    decoy = "materials/wc_frost/court_vmat_g_tinsg_decoy_11223344.vtex"
+"@
+    $valveOvTxt = @"
+--- Resource External Refs: ---
+    Id:               Resource Name:
+50882AEEF476D47E  materials/overviews/winter_coliseum_tga_1a1e5769.vtex
+
+--- Resource Blocks: Count 4 ---
+    -- Block 0: RERL Size: 78 bytes +2b padding
+    -- Block 1: RED2 Size: 1,228 bytes +4b padding
+    -- Block 2: DATA Size: 548 bytes +12b padding
+    -- Block 3: INSG Size: 345 bytes +3b padding
+
+--- RERL Block (ResourceExtRefList_t) ---
+    ResourceRefInfoList (1):
+        50882AEEF476D47E - "materials/overviews/winter_coliseum_tga_1a1e5769.vtex"
+--- RED2 Block (CResourceEditInfo) ---
+    m_InputDependencies = "materials/overviews/winter_coliseum_decoy_deadbeef.vtex"
+"@
+
+    $vcDeps = Get-ResourceInfoRerlVtexDeps $valveCourtTxt "materials/wc_frost/court.vmat_c"
+    $voDeps = Get-ResourceInfoRerlVtexDeps $valveOvTxt "materials/overviews/winter_coliseum.vmat_c"
+    $vcOk = ($vcDeps.Count -eq 2 -and $vcDeps[0] -ceq "materials/wc_frost/court_tga_d97bc73d.vtex_c" -and $vcDeps[1] -ceq "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex_c")
+    $voOk = ($voDeps.Count -eq 1 -and $voDeps[0] -ceq "materials/overviews/winter_coliseum_tga_1a1e5769.vtex_c")
+
+    function Test-RerlThrows([string]$Txt, [string]$ExpectedSubstr) {
+        try {
+            $null = Get-ResourceInfoRerlVtexDeps $Txt "test.vmat_c"
+            return $false
+        } catch {
+            return ([string]$_.Exception.Message).Contains($ExpectedSubstr)
+        }
+    }
+
+    $negEmpty = Test-RerlThrows "   `r`n  " "output is empty"
+    $negUsage = Test-RerlThrows "Usage: resourceinfo.exe -i <file> [-all]`n  -game <path>" "no RERL block found"
+    $negRed2Only = Test-RerlThrows @"
+--- Resource Blocks: Count 2 ---
+    -- Block 0: RED2 Size: 1,490 bytes +14b padding
+    -- Block 1: DATA Size: 761 bytes +7b padding
+--- RED2 Block (CResourceEditInfo) ---
+    m_InputDependencies = "materials/wc_frost/court_tga_d97bc73d.vtex"
+--- DATA Block (CMaterial2) ---
+    g_tColor = "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex"
+"@ "no RERL block found"
+    $negCorruptBlk = Test-RerlThrows @"
+--- RERL Block (ResourceExtRefList_t) ---
+    ResourceRefInfoList (1):
+        CORRUPT_GARBAGE_LINE_WITHOUT_HEX_ID
+--- RED2 Block (CResourceEditInfo) ---
+"@ "malformed entry in RERL block"
+    $negCorruptExt = Test-RerlThrows @"
+--- Resource External Refs: ---
+    Id:               Resource Name:
+    NOT_A_VALID_REF_ROW
+--- Resource Blocks: Count 1 ---
+"@ "malformed entry in Resource External Refs"
+    $negCountMismatch = Test-RerlThrows @"
+--- RERL Block (ResourceExtRefList_t) ---
+    ResourceRefInfoList (2):
+        097D150E77772737 - "materials/wc_frost/court_tga_d97bc73d.vtex"
+--- RED2 Block (CResourceEditInfo) ---
+"@ "reference count mismatch"
+    $negCrossMismatch = Test-RerlThrows @"
+--- Resource External Refs: ---
+    Id:               Resource Name:
+    097D150E77772737  materials/wc_frost/court_tga_d97bc73d.vtex
+--- RERL Block (ResourceExtRefList_t) ---
+    ResourceRefInfoList (2):
+        097D150E77772737 - "materials/wc_frost/court_tga_d97bc73d.vtex"
+        ED3B03BD5A076225 - "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex"
+--- RED2 Block (CResourceEditInfo) ---
+"@ "mismatch between Resource External Refs"
+    $negDupBlock = Test-RerlThrows @"
+--- RERL Block (ResourceExtRefList_t) ---
+    ResourceRefInfoList (1):
+        097D150E77772737 - "materials/wc_frost/court_tga_d97bc73d.vtex"
+--- RERL Block (ResourceExtRefList_t) ---
+    ResourceRefInfoList (1):
+        097D150E77772737 - "materials/wc_frost/court_tga_d97bc73d.vtex"
+"@ "duplicate RERL block"
+
+    Assert-Test ($vcOk -and $voOk -and $negEmpty -and $negUsage -and $negRed2Only -and $negCorruptBlk -and $negCorruptExt -and $negCountMismatch -and $negCrossMismatch -and $negDupBlock) `
+        "proto_l3a_valve_real_rerl_parser_and_negative_cases" `
+        "vcOk=$vcOk, voOk=$voOk, empty=$negEmpty, usage=$negUsage, red2Only=$negRed2Only, corruptBlk=$negCorruptBlk, corruptExt=$negCorruptExt, countMis=$negCountMismatch, crossMis=$negCrossMismatch, dupBlk=$negDupBlock"
+
+    # Binary Source 2 RERL reader tested on REAL compiled .vmat_c binaries in repo + corrupt binary negative test
+    $realCourtVmatC = Join-Path $repoRoot "files-mentioned-by-the-user-dota\winter_coop\game\dota_addons\winter_coop\materials\wc_frost\court.vmat_c"
+    $realOvVmatC = Join-Path $repoRoot "files-mentioned-by-the-user-dota\winter_coop\game\dota_addons\winter_coop\materials\overviews\winter_coliseum.vmat_c"
+    $binCourt = Get-CompiledResourceBinaryRerlVtexDeps $realCourtVmatC "court.vmat_c"
+    $binOv = Get-CompiledResourceBinaryRerlVtexDeps $realOvVmatC "winter_coliseum.vmat_c"
+    $binCourtOk = ($binCourt.Count -ge 1 -and ($binCourt -contains "materials/wc_frost/court_tga_d97bc73d.vtex_c"))
+    $binOvOk = ($binOv.Count -ge 1 -and ($binOv -contains "materials/overviews/winter_coliseum_tga_1a1e5769.vtex_c"))
+    $corruptBinPath = Join-Path $tmpRoot "corrupt_vmat.vmat_c"
+    Write-Utf8 $corruptBinPath "NOT_A_SOURCE2_RESOURCE_BINARY"
+    $binCorruptBlocked = $false
+    try {
+        $null = Get-CompiledResourceBinaryRerlVtexDeps $corruptBinPath "corrupt.vmat_c"
+    } catch {
+        $binCorruptBlocked = ([string]$_.Exception.Message).Contains("Binary RERL check FAILED")
+    }
+    Assert-Test ($binCourtOk -and $binOvOk -and $binCorruptBlocked) `
+        "proto_l3a_binary_rerl_reader_real_vmat_c" `
+        "binCourt=$($binCourt -join ','), binOv=$($binOv -join ','), corruptBlocked=$binCorruptBlocked"
+
+    # Quarantine preservation on post-compile RERL failure + tampered refusal + source-change refusal + verified resume & atomic install
+    $quarRepo = Join-Path $tmpRoot "repo_quar"
+    $quarDota = Join-Path $tmpRoot "dota_quar"
+    $quarBackup = Join-Path $tmpRoot "backup_quar"
+    Seed-FakeDotaRoot $quarDota
+    New-Item -ItemType Directory -Path $quarBackup -Force | Out-Null
+    $quarInfo = Seed-ProvenanceRepo $quarRepo "inner_5280"
+    $riValve = Write-SyntheticResourceInfoStub (Join-Path $tmpRoot "ri_valve") -Mode "ok_valve"
+    $quarCallLog = Join-Path $tmpRoot "quar_compiler_calls.log"
+    $quarCompiler = Write-SyntheticCompilerStub (Join-Path $tmpRoot "stub_quar_comp") -CallLogPath $quarCallLog
+
+    # Step 1: Compile succeeds but RERL fails -> artifacts quarantined (UNVERIFIED), repo untouched, no .build.json, direct install refused
+    $qFailBuild = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $quarRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $quarRepo, "-DotaRoot", $quarDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-CompilerExe", $quarCompiler, "-ResourceInfoExe", $riNoRerl, "-AllowSyntheticCompilerForTest")
+    $qManifestPath = Join-Path $quarRepo "handoff\builds\quarantine\prov-pkg61\quarantine.json"
+    $qExists = Test-Path -LiteralPath $qManifestPath -PathType Leaf
+    $qObj = if ($qExists) { Get-Content -LiteralPath $qManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $qStatusOk = ($null -ne $qObj -and $qObj.status -ceq "QUARANTINED_UNVERIFIED")
+    $qNoBuildManifest = -not (Test-Path -LiteralPath $quarInfo.manifest_file)
+    $qRepoUntouched = ((Get-Content -Raw (Join-Path $quarInfo.game_dir "materials\wc_frost\court.vmat_c")) -ceq "OLD_COURT_VMAT_C")
+    $qDirectInstallRefused = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $quarRepo "tools\process_handoff.ps1"),
+        "-RequestFile", $quarInfo.req_file, "-BuildManifest", $qManifestPath,
+        "-DotaRoot", $quarDota, "-BackupDir", $quarBackup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+
+    # Step 2: Tamper with quarantined file -> -ResumeFromQuarantine MUST fail and leave repo untouched
+    $qCourtFile = Join-Path $quarRepo "handoff\builds\quarantine\prov-pkg61\files\files-mentioned-by-the-user-dota\winter_coop\game\dota_addons\winter_coop\materials\wc_frost\court.vmat_c"
+    $origQCourt = Get-Content -LiteralPath $qCourtFile -Raw
+    Write-Utf8 $qCourtFile "TAMPERED_COURT_VMAT_V2"
+    $qTamperResume = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $quarRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $quarRepo, "-DotaRoot", $quarDota,
+        "-GeometryProfile", "inner_5280", "-ResumeFromQuarantine", $qManifestPath,
+        "-ResourceInfoExe", $riValve, "-AllowSyntheticCompilerForTest")
+    Write-Utf8 $qCourtFile $origQCourt
+
+    # Step 3: Commit a tools/-only fix (zero compile-input diffs), update review JSON, and resume with real-format valve RERL stub -> 0 recompiles + valid manifest + COMMITTED install
+    $callsBeforeResume = @(Get-Content -LiteralPath $quarCallLog).Count
+    Write-Utf8 (Join-Path $quarRepo "tools\rerl_fix_note.txt") "fixed parser"
+    Run-Git $quarRepo @("add", "tools/rerl_fix_note.txt")
+    Run-Git $quarRepo @("commit", "-m", "fix(tools): real valve RERL parser")
+    $newQuarSha = (Invoke-ContractGitCapture $quarRepo @("rev-parse", "HEAD")).output
+    $newQuarTree = (Invoke-ContractGitCapture $quarRepo @("rev-parse", "HEAD^{tree}")).output
+    $qRevObj = Get-Content -LiteralPath $quarInfo.rev_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $qRevObj.reviewed_commit_sha = $newQuarSha
+    $qRevObj.reviewed_tree_sha = $newQuarTree
+    Write-Utf8 $quarInfo.rev_file (($qRevObj | ConvertTo-Json -Depth 6) + "`n")
+    Run-Git $quarRepo @("add", "handoff/reviews/prov-pkg61.json")
+    Run-Git $quarRepo @("commit", "-m", "chore(handoff): rebind review after tools fix")
+
+    $qResumeOk = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $quarRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $quarRepo, "-DotaRoot", $quarDota,
+        "-GeometryProfile", "inner_5280", "-ResumeFromQuarantine", $qManifestPath,
+        "-ResourceInfoExe", $riValve, "-AllowSyntheticCompilerForTest")
+    $callsAfterResume = @(Get-Content -LiteralPath $quarCallLog).Count
+    $qZeroRecompiles = ($callsAfterResume -eq $callsBeforeResume)
+    $qCleanedUp = -not (Test-Path -LiteralPath (Join-Path $quarRepo "handoff\builds\quarantine\prov-pkg61"))
+    $qResumedMan = if (Test-Path -LiteralPath $quarInfo.manifest_file) { Get-Content -LiteralPath $quarInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $qResumedMetaOk = ($null -ne $qResumedMan -and $null -ne $qResumedMan.reused_from -and $qResumedMan.verification_results.compile_exit_codes.'rerl:court.vmat_c' -eq 0 -and $qResumedMan.verification_results.compile_exit_codes.'rerl:winter_coliseum.vmat_c' -eq 0)
+
+    $qReqPath = Join-Path $tmpRoot "quar_inner_req.json"
+    $qReqObj = Get-Content -LiteralPath $quarInfo.req_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $qReqObj | Add-Member -NotePropertyName "geometry_profile" -NotePropertyValue "inner_5280"
+    Write-Utf8 $qReqPath (($qReqObj | ConvertTo-Json -Depth 6) + "`n")
+    $qHandoffOk = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $quarRepo "tools\process_handoff.ps1"),
+        "-RequestFile", $qReqPath, "-BuildManifest", $quarInfo.manifest_file,
+        "-DotaRoot", $quarDota, "-BackupDir", $quarBackup, "-SkipOriginCheck", "-IgnoreDotaProcess", "-AllowSyntheticManifestForTest")
+
+    # Step 4: Source change after quarantine MUST refuse resume (separate clean repo)
+    $qSrcRepo = Join-Path $tmpRoot "repo_quar_srcchg"
+    $qSrcDota = Join-Path $tmpRoot "dota_quar_srcchg"
+    Seed-FakeDotaRoot $qSrcDota
+    $qSrcInfo = Seed-ProvenanceRepo $qSrcRepo "inner_5280"
+    $qExtDir = Join-Path $tmpRoot "ext_quar_srcchg"
+    $null = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $qSrcRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $qSrcRepo, "-DotaRoot", $qSrcDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-QuarantineDir", $qExtDir, "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riNoRerl, "-AllowSyntheticCompilerForTest")
+    Write-Utf8 (Join-Path $qSrcInfo.content_dir "materials\wc_frost\court.vmat") "Layer0`n{`n    F_SPECULAR `"1`"`n    TextureColor `"materials/wc_frost/court.tga`"`n    // changed`n}`n"
+    Run-Git $qSrcRepo @("add", "files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/materials/wc_frost/court.vmat")
+    Run-Git $qSrcRepo @("commit", "-m", "feat: change court.vmat")
+    $qSrcSha = (Invoke-ContractGitCapture $qSrcRepo @("rev-parse", "HEAD")).output
+    $qSrcTree = (Invoke-ContractGitCapture $qSrcRepo @("rev-parse", "HEAD^{tree}")).output
+    $qSrcRev = Get-Content -LiteralPath $qSrcInfo.rev_file -Raw -Encoding UTF8 | ConvertFrom-Json
+    $qSrcRev.reviewed_commit_sha = $qSrcSha
+    $qSrcRev.reviewed_tree_sha = $qSrcTree
+    Write-Utf8 $qSrcInfo.rev_file (($qSrcRev | ConvertTo-Json -Depth 6) + "`n")
+    Run-Git $qSrcRepo @("add", "handoff/reviews/prov-pkg61.json")
+    Run-Git $qSrcRepo @("commit", "-m", "chore: update review after court.vmat change")
+    $qSrcChgResume = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $qSrcRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $qSrcRepo, "-DotaRoot", $qSrcDota,
+        "-GeometryProfile", "inner_5280", "-ResumeFromQuarantine", (Join-Path $qExtDir "quarantine.json"),
+        "-ResourceInfoExe", $riValve, "-AllowSyntheticCompilerForTest")
+
+    Assert-Test ($qFailBuild.exit_code -eq 1 -and $qExists -and $qStatusOk -and $qNoBuildManifest -and $qRepoUntouched -and $qDirectInstallRefused.exit_code -ne 0 -and $qTamperResume.exit_code -eq 1 -and $qResumeOk.exit_code -eq 0 -and $qZeroRecompiles -and $qCleanedUp -and $qResumedMetaOk -and $qHandoffOk.exit_code -eq 0 -and $qSrcChgResume.exit_code -eq 1 -and $qSrcChgResume.stdout.Contains("Compile input(s) changed")) `
+        "proto_l3a_quarantine_unverified_and_verified_resume" `
+        "failExit=$($qFailBuild.exit_code), qExists=$qExists, qStatusOk=$qStatusOk, noMan=$qNoBuildManifest, untouched=$qRepoUntouched, directRefused=$($qDirectInstallRefused.exit_code), tamperExit=$($qTamperResume.exit_code), resumeExit=$($qResumeOk.exit_code), zeroRecomp=$qZeroRecompiles, cleaned=$qCleanedUp, metaOk=$qResumedMetaOk, handoffExit=$($qHandoffOk.exit_code), srcChgExit=$($qSrcChgResume.exit_code)"
+
+    # Security hardening tests for quarantine/resume (MAJOR #1-#3): mapgen smuggling, unsafe -QuarantineDir, partial compile_exit_codes, duplicate canonical keys
+    $qSecRepo = Join-Path $tmpRoot "repo_quar_sec"
+    $qSecDota = Join-Path $tmpRoot "dota_quar_sec"
+    Seed-FakeDotaRoot $qSecDota
+    $qSecInfo = Seed-ProvenanceRepo $qSecRepo "inner_5280"
+    $qSecBadDirRepoRoot = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $qSecRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $qSecRepo, "-DotaRoot", $qSecDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-QuarantineDir", $qSecRepo, "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riNoRerl, "-AllowSyntheticCompilerForTest")
+    $qSecBadDirGit = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $qSecRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $qSecRepo, "-DotaRoot", $qSecDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-QuarantineDir", (Join-Path $qSecRepo ".git"), "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riNoRerl, "-AllowSyntheticCompilerForTest")
+    $qSecValidDir = Join-Path $tmpRoot "ext_quar_sec"
+    $null = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $qSecRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $qSecRepo, "-DotaRoot", $qSecDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-QuarantineDir", $qSecValidDir, "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riNoRerl, "-AllowSyntheticCompilerForTest")
+    $qSecMan = Join-Path $qSecValidDir "quarantine.json"
+    $qSecOrigText = Get-Content -LiteralPath $qSecMan -Raw -Encoding UTF8
+
+    # 1. Smuggling mapgen court.vmat inside quarantined_files MUST be blocked
+    $qSmugObj = $qSecOrigText | ConvertFrom-Json
+    $smugRel = "files-mentioned-by-the-user-dota/winter_coop/content/dota_addons/winter_coop/materials/wc_frost/court.vmat"
+    $smugAbs = Join-Path $qSecValidDir ("files\" + $smugRel.Replace('/', '\'))
+    New-Item -ItemType Directory -Path (Split-Path -Parent $smugAbs) -Force | Out-Null
+    Write-Utf8 $smugAbs "SMUGGLED_COURT_VMAT"
+    $smugSha = (Get-FileHash -LiteralPath $smugAbs -Algorithm SHA256).Hash.ToUpperInvariant()
+    $smugLen = [int64](Get-Item -LiteralPath $smugAbs).Length
+    $qSmugObj.quarantined_files | Add-Member -NotePropertyName $smugRel -NotePropertyValue ([ordered]@{ rel_path = "files/$smugRel"; sha256 = $smugSha; size = $smugLen })
+    $qSmugObj.source_hashes.PSObject.Properties.Remove($smugRel)
+    Write-Utf8 $qSecMan (($qSmugObj | ConvertTo-Json -Depth 10) + "`n")
+    $qSecSmugRun = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $qSecRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $qSecRepo, "-DotaRoot", $qSecDota,
+        "-GeometryProfile", "inner_5280", "-ResumeFromQuarantine", $qSecMan,
+        "-ResourceInfoExe", $riValve, "-AllowSyntheticCompilerForTest")
+
+    # 2. Missing required per-target compile_exit_codes key MUST be blocked
+    $qPartObj = $qSecOrigText | ConvertFrom-Json
+    $qPartObj.compile_exit_codes.PSObject.Properties.Remove("map:winter_coliseum.vmap")
+    Write-Utf8 $qSecMan (($qPartObj | ConvertTo-Json -Depth 10) + "`n")
+    $qSecPartRun = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $qSecRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $qSecRepo, "-DotaRoot", $qSecDota,
+        "-GeometryProfile", "inner_5280", "-ResumeFromQuarantine", $qSecMan,
+        "-ResourceInfoExe", $riValve, "-AllowSyntheticCompilerForTest")
+
+    # 3. Duplicate canonical key ("./files-...") in quarantined_files MUST be blocked
+    $qDupObj = $qSecOrigText | ConvertFrom-Json
+    $dupSrcKey = "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/materials/wc_frost/court.vmat_c"
+    $qDupObj.quarantined_files | Add-Member -NotePropertyName ("./" + $dupSrcKey) -NotePropertyValue $qDupObj.quarantined_files.$dupSrcKey
+    Write-Utf8 $qSecMan (($qDupObj | ConvertTo-Json -Depth 10) + "`n")
+    $qSecDupRun = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $qSecRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $qSecRepo, "-DotaRoot", $qSecDota,
+        "-GeometryProfile", "inner_5280", "-ResumeFromQuarantine", $qSecMan,
+        "-ResourceInfoExe", $riValve, "-AllowSyntheticCompilerForTest")
+
+    Assert-Test ($qSecBadDirRepoRoot.exit_code -eq 1 -and $qSecBadDirGit.exit_code -eq 1 -and $qSecSmugRun.exit_code -eq 1 -and $qSecSmugRun.stdout.Contains("non-compiled") -and $qSecPartRun.exit_code -eq 1 -and $qSecPartRun.stdout.Contains("missing required step") -and $qSecDupRun.exit_code -eq 1 -and $qSecDupRun.stdout.Contains("Duplicate canonical")) `
+        "proto_l3a_quarantine_security_guards_mapgen_dir_codes_dups" `
+        "badRoot=$($qSecBadDirRepoRoot.exit_code), badGit=$($qSecBadDirGit.exit_code), smug=$($qSecSmugRun.exit_code), part=$($qSecPartRun.exit_code), dup=$($qSecDupRun.exit_code)"
 
     Write-Output "--- Installer Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }

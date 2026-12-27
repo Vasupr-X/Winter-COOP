@@ -766,10 +766,15 @@ function Split-ResourceInfoBlocks([string]$Text) {
     if ([string]::IsNullOrWhiteSpace($Text)) {
         return [ordered]@{ blocks = $blocks; recognized_header = $false; full_text = "" }
     }
-    $knownBlockNames = 'RERL|RED2|REDI|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM'
+    $knownBlockNames = 'RERL|RED2|REDI|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM|INSG|VBIB|SNAP'
+    $extRefsHeaderPattern = '^\s*(?:={2,}|-{2,})\s*Resource\s+External\s+Refs\s*:?\s*(?:={2,}|-{2,})?\s*$'
+    $resourceBlocksHeaderPattern = '^\s*(?:={2,}|-{2,})\s*Resource\s+Blocks\s*:.*$'
+    $summaryBlockLinePattern = '^\s*--\s*Block(?:\s+\d+)?\s*:\s*[A-Z][A-Z0-9_]*\s+Size\s*:'
+    $valveNamedBlockHeaderPattern = '^\s*(?:={2,}|-{2,})\s*"?([A-Z][A-Z0-9_]{1,7})"?\s+[Bb]lock(?:\s*\([^)]*\))?\s*(?:={2,}|-{2,})?\s*$'
+    $quotedBlockHeaderPattern = '^\s*(?:={2,}|-{2,})\s*Data\s+for\s+block\s+"([A-Z][A-Z0-9_]{1,7})"\s*(?:={2,}|-{2,})?\s*$'
     $headerPrefix = '(?:={2,}\s*|-{2,}\s*|Block\s*[:=]\s*)(?:(?:[A-Za-z0-9_]+\s+)?[Bb]lock\s*[:=]?\s*)?'
-    $headerLinePattern = '^\s*' + $headerPrefix + '(' + $knownBlockNames + ')\b(?:\s*\([^)]*\))?(?:\s*[:=-]+\s*.*)?\s*$'
-    $recognizedPattern = '(?m)(?:^|\n)\s*' + $headerPrefix + '(?:' + $knownBlockNames + ')\b'
+    $headerLinePattern = '^\s*' + $headerPrefix + '"?(' + $knownBlockNames + ')"?\b(?:\s*\([^)]*\))?(?:\s*[:=-]+\s*.*)?\s*$'
+    $recognizedPattern = '(?m)(?:^|\n)\s*(?:' + $headerPrefix + '(?:' + $knownBlockNames + ')\b|(?:={2,}|-{2,})\s*(?:(?:' + $knownBlockNames + ')\s+[Bb]lock\b|Resource\s+External\s+Refs\b|Data\s+for\s+block\s+"[A-Z][A-Z0-9_]{1,7}"))'
     $unknownTypedHeaderPattern = '^\s*(?:={2,}|-{2,})\s+[A-Za-z0-9_]+\s+[Bb]lock\s+[A-Z][A-Z0-9]{2,3}\s*\(\d+\s*bytes?\)\s*(?:={2,}|-{2,})\s*$'
     if ($Text -cmatch $recognizedPattern -or $Text -match '(?im)Resource\s+Type:|<!--\s*kv3\b') {
         $recognized = $true
@@ -777,7 +782,45 @@ function Split-ResourceInfoBlocks([string]$Text) {
     $lines = $Text -split '\r?\n'
     $curBlock = $null
     $sbMap = @{}
+    $extRefsSb = $null
     foreach ($line in $lines) {
+        if ($line -cmatch $summaryBlockLinePattern -or $line -imatch $resourceBlocksHeaderPattern) {
+            $curBlock = $null
+            $recognized = $true
+            continue
+        }
+        if ($line -imatch $extRefsHeaderPattern) {
+            $curBlock = "__EXT_REFS__"
+            if ($null -eq $extRefsSb) { $extRefsSb = New-Object System.Text.StringBuilder }
+            $recognized = $true
+            continue
+        }
+        if ($line -cmatch $valveNamedBlockHeaderPattern) {
+            $cand = $Matches[1].ToUpperInvariant()
+            $recognized = $true
+            if ($cand -cmatch ('^(?:' + $knownBlockNames + ')$')) {
+                $curBlock = $cand
+                if (-not $sbMap.ContainsKey($curBlock)) {
+                    $sbMap[$curBlock] = New-Object System.Text.StringBuilder
+                }
+            } else {
+                $curBlock = $null
+            }
+            continue
+        }
+        if ($line -cmatch $quotedBlockHeaderPattern) {
+            $cand = $Matches[1].ToUpperInvariant()
+            $recognized = $true
+            if ($cand -cmatch ('^(?:' + $knownBlockNames + ')$')) {
+                $curBlock = $cand
+                if (-not $sbMap.ContainsKey($curBlock)) {
+                    $sbMap[$curBlock] = New-Object System.Text.StringBuilder
+                }
+            } else {
+                $curBlock = $null
+            }
+            continue
+        }
         if ($line -cmatch $headerLinePattern) {
             $curBlock = $Matches[1].ToUpperInvariant()
             if (-not $sbMap.ContainsKey($curBlock)) {
@@ -786,17 +829,22 @@ function Split-ResourceInfoBlocks([string]$Text) {
             $recognized = $true
             continue
         }
-        if ($line -cmatch $unknownTypedHeaderPattern) {
+        if ($line -cmatch $unknownTypedHeaderPattern -or $line -cmatch '^\s*(?:={2,}|-{2,})\s*.+?\s*(?:={2,}|-{2,})\s*$') {
             $curBlock = $null
             $recognized = $true
             continue
         }
-        if ($null -ne $curBlock) {
+        if ($curBlock -ceq "__EXT_REFS__" -and $null -ne $extRefsSb) {
+            [void]$extRefsSb.AppendLine($line)
+        } elseif ($null -ne $curBlock) {
             [void]$sbMap[$curBlock].AppendLine($line)
         }
     }
     foreach ($k in $sbMap.Keys) {
         $blocks[$k] = $sbMap[$k].ToString()
+    }
+    if (-not $blocks.ContainsKey("RERL") -and $null -ne $extRefsSb -and $extRefsSb.Length -gt 0) {
+        $blocks["RERL"] = $extRefsSb.ToString()
     }
     return [ordered]@{
         blocks            = $blocks

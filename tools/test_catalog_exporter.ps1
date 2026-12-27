@@ -1098,6 +1098,48 @@ public class MockS2vSidecar {
         "T18b_patch7052_agrp_at_prefix_ref_index_and_vpcf_header" `
         "idle=$(if ($idleSeq.Count -eq 1) { "$($idleSeq[0].frame_count)f/$($idleSeq[0].fps)fps/loop=$($idleSeq[0].looping)" } else { 'miss' }), ref=$(if ($refSeq.Count -eq 1) { "$($refSeq[0].frame_count)f/$($refSeq[0].events -join ',')" } else { 'miss' }), vpcf=$($p7052Vpcf.extraction_status)/maxP=$($p7052Vpcf.max_particles)"
 
+    # T19: Real Valve resourceinfo.exe -all header format ("--- RERL Block (ResourceExtRefList_t) ---", "--- RED2 Block (CResourceEditInfo) ---")
+    $expAst = [System.Management.Automation.Language.Parser]::ParseFile($exporterScript, [ref]$null, [ref]$null)
+    $splitFnAst = $expAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Split-ResourceInfoBlocks" }, $true) | Select-Object -First 1
+    Invoke-Expression $splitFnAst.Extent.Text
+    $valveRealDump = @"
+--- Resource External Refs: ---
+Id:               Resource Name:
+    097D150E77772737  materials/wc_frost/court_tga_d97bc73d.vtex
+    ED3B03BD5A076225  materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex
+
+--- Resource Blocks: Count 4 ---
+    -- Block 0: RERL Size: 139 bytes +5b padding
+    -- Block 1: RED2 Size: 1,490 bytes +14b padding
+    -- Block 2: DATA Size: 761 bytes +7b padding
+    -- Block 3: INSG Size: 522 bytes +0b padding
+
+--- RERL Block (ResourceExtRefList_t) ---
+    ResourceRefInfoList (2):
+        097D150E77772737 - "materials/wc_frost/court_tga_d97bc73d.vtex"
+        ED3B03BD5A076225 - "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex"
+
+--- RED2 Block (CResourceEditInfo) ---
+    m_InputDependencies = "materials/wc_frost/decoy_red2.vtex"
+
+--- DATA Block (CMaterial2) ---
+    m_shaderName = "global_lit_simple.vfx"
+    g_tColor = "materials/wc_frost/decoy_data.vtex"
+"@
+    $splitReal = Split-ResourceInfoBlocks $valveRealDump
+    $t19Ok = ($splitReal.recognized_header `
+        -and $splitReal.blocks.ContainsKey("RERL") `
+        -and $splitReal.blocks.ContainsKey("RED2") `
+        -and $splitReal.blocks.ContainsKey("DATA") `
+        -and $splitReal.blocks["RERL"].Contains("court_tga_d97bc73d.vtex") `
+        -and $splitReal.blocks["RERL"].Contains("court_vmat_g_tspecular_9486e11c.vtex") `
+        -and -not $splitReal.blocks["RERL"].Contains("decoy_red2.vtex") `
+        -and -not $splitReal.blocks["RERL"].Contains("decoy_data.vtex") `
+        -and $splitReal.blocks["DATA"].Contains("global_lit_simple.vfx"))
+    Assert-Test $t19Ok `
+        "T19_valve_named_block_header_rerl_red2_isolation" `
+        "recognized=$($splitReal.recognized_header), blocks=$($splitReal.blocks.Keys -join ',')"
+
     Write-Output "--- Catalog Exporter Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }
     exit 0
