@@ -66,6 +66,39 @@ local function isTestMode(deps)
  return (deps and deps.Mode and deps.Mode.isTest and deps.Mode.isTest()) == true
 end
 
+local function isUniversalShop(deps)
+ local mode = deps and deps.Mode
+ if not mode then return false end
+ if type(mode.cfg) == "function" then
+  local ok, cfg = pcall(mode.cfg)
+  if ok and type(cfg) == "table" and cfg.universalShop ~= nil then
+   return cfg.universalShop == true
+  end
+ end
+ return isTestMode(deps)
+end
+
+local function resolveHeartCost(Economy)
+ local raw = Economy and Economy.CFG and Economy.CFG.heartCost
+ if raw == nil then raw = C.LIMITS.HEART_COST end
+ return math.max(0, math.floor(tonumber(raw) or C.LIMITS.HEART_COST))
+end
+
+local function resolveMaxHearts(Run, Economy)
+ local raw = (Run and Run.config and Run.config.maxHearts) or (Economy and Economy.CFG and Economy.CFG.maxHearts) or C.LIMITS.MAX_HEARTS
+ return math.max(1, math.floor(tonumber(raw) or C.LIMITS.MAX_HEARTS))
+end
+
+local function resolveRerollCost(Economy, act, rerolls, freeRerollsLeft)
+ if Economy and type(Economy.computeRerollCost) == "function" then
+  return math.max(0, math.floor(tonumber(Economy.computeRerollCost(act, rerolls, freeRerollsLeft)) or 0))
+ end
+ if freeRerollsLeft > 0 then return 0 end
+ local baseTbl = Economy and Economy.CFG and Economy.CFG.rerollBaseByAct
+ local B = (baseTbl and baseTbl[act]) or 100
+ return math.max(0, math.floor(B + 30 * rerolls + 10 * rerolls * rerolls))
+end
+
 local function getHero(deps, pid)
  if not deps or not deps.team then return nil end
  local h = deps.team[pid]
@@ -222,10 +255,10 @@ local function serializeSocket(sock)
  return out
 end
 
-local function serializeItemsList(snowMod, pid)
+local function serializeItemsList(snowMod, pid, hero)
  if not snowMod then return {} end
  if type(snowMod.serializePlayer) == "function" then
-  local okS, res = pcall(snowMod.serializePlayer, pid)
+  local okS, res = pcall(snowMod.serializePlayer, pid, hero)
   if okS and type(res) == "table" and type(res.items) == "table" then
    return res.items
   end
@@ -254,15 +287,15 @@ local function serializeItemsList(snowMod, pid)
  return out
 end
 
-local function serializeSnowflakes(snowMod, pid)
+local function serializeSnowflakes(snowMod, pid, hero)
  if not snowMod then return { aggregate = { snowflakeCount = 0, passiveAmpPct = 0, stats = {}, defects = {} }, items = {}, stash = {} } end
  if type(snowMod.serializePlayer) == "function" then
-  local okS, res = pcall(snowMod.serializePlayer, pid)
+  local okS, res = pcall(snowMod.serializePlayer, pid, hero)
   if okS and type(res) == "table" then
    return res
   end
  end
- local totals = (type(snowMod.aggregateStats) == "function" and snowMod.aggregateStats(pid)) or { stats = {}, defects = {}, passiveAmpPct = 0, snowflakeCount = 0 }
+ local totals = (type(snowMod.aggregateStats) == "function" and snowMod.aggregateStats(pid, hero)) or { stats = {}, defects = {}, passiveAmpPct = 0, snowflakeCount = 0 }
  return {
   aggregate = {
    snowflakeCount = tonumber(totals.snowflakeCount) or 0,
@@ -270,7 +303,7 @@ local function serializeSnowflakes(snowMod, pid)
    stats = totals.stats or {},
    defects = totals.defects or {},
   },
-  items = serializeItemsList(snowMod, pid),
+  items = serializeItemsList(snowMod, pid, hero),
   stash = {},
  }
 end
@@ -344,6 +377,32 @@ local function pushNetTable(tableName, key, payload, slotKind, pid)
  return true
 end
 
+local function ensureInitialShop(deps, pid, hero)
+ local Economy = deps and deps.Economy
+ if not Economy or not Economy.shops or type(Economy.generateShop) ~= "function" then
+  return nil
+ end
+ if Economy.shops[pid] then
+  return Economy.shops[pid]
+ end
+ local act = (deps.runState and deps.runState.act) or 1
+ local okG, shopOrErr = pcall(
+  Economy.generateShop,
+  pid,
+  act,
+  buildHeroCtx(deps, pid, hero),
+  collectOwnedRecipes(deps, hero),
+  nil,
+  hero,
+  deps.NPCs and deps.NPCs.state
+ )
+ if not okG then
+  print("[WC] WARN ui_sync ensureInitialShop player=" .. tostring(pid) .. " " .. tostring(shopOrErr))
+  return nil
+ end
+ return Economy.shops[pid] or shopOrErr
+end
+
 local function checkGuard(pidRaw, eventKey, opts)
  opts = opts or {}
  local deps = UISync.deps
@@ -377,9 +436,8 @@ local function checkGuard(pidRaw, eventKey, opts)
   end
  end
  if opts.ensureShop and deps.Economy and deps.Economy.shops then
-  if not deps.Economy.shops[pid] and isTest and type(deps.Economy.generateShop) == "function" then
-   local act = (deps.runState and deps.runState.act) or 1
-   deps.Economy.generateShop(pid, act, buildHeroCtx(deps, pid, hero), collectOwnedRecipes(deps, hero), nil, hero, deps.NPCs and deps.NPCs.state)
+  if not deps.Economy.shops[pid] and isUniversalShop(deps) then
+   ensureInitialShop(deps, pid, hero)
   end
  end
  return true, hero, nil, nil
@@ -434,8 +492,8 @@ function UISync.syncRun()
   wipes = tonumber(s.wipes) or 0,
   maxWipes = (Run and Run.config and Run.config.maxWipes) or 2,
   heartsByPlayer = heartsByPlayer,
-  maxHearts = (Run and Run.config and Run.config.maxHearts) or C.LIMITS.MAX_HEARTS,
-  heartCost = (Economy and Economy.CFG and Economy.CFG.heartCost) or C.LIMITS.HEART_COST,
+  maxHearts = resolveMaxHearts(Run, Economy),
+  heartCost = resolveHeartCost(Economy),
   paused = isGamePaused() and 1 or 0,
   activeRestNpcs = restNpcs,
   stageId = curStage and tostring(curStage.encounterId or "") or "",
@@ -493,8 +551,8 @@ function UISync.syncPlayerHud(pid)
   voidLoan = base.voidLoan,
   gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0),
   hearts = (Run and Run.hearts and Run.hearts(s, pid)) or 3,
-  maxHearts = (Run and Run.config and Run.config.maxHearts) or C.LIMITS.MAX_HEARTS,
-  snowflakes = serializeSnowflakes(deps.Snowflakes, pid),
+  maxHearts = resolveMaxHearts(Run, deps.Economy),
+  snowflakes = serializeSnowflakes(deps.Snowflakes, pid, hero),
   commonGifts = serializeCommonGifts(deps.CommonGifts, pid),
  }
  return pushNetTable(C.NET_TABLES.HUD, C.playerKey(pid), payload, "hud", pid)
@@ -514,8 +572,11 @@ function UISync.syncPlayerShop(pid)
  if deps.Snowflakes and type(deps.Snowflakes.reconcileInventory) == "function" then
   pcall(deps.Snowflakes.reconcileInventory, pid, hero)
  end
- local shop = Economy and Economy.shops and Economy.shops[pid] or nil
  local isTest = isTestMode(deps)
+ if Economy and Economy.shops and not Economy.shops[pid] and isUniversalShop(deps) then
+  ensureInitialShop(deps, pid, hero)
+ end
+ local shop = Economy and Economy.shops and Economy.shops[pid] or nil
 
  local columns = {}
  local specials = {}
@@ -526,8 +587,8 @@ function UISync.syncPlayerShop(pid)
     slotIndex = i,
     itemId = tostring(slot.itemId or ""),
     itemName = tostring(slot.itemName or ""),
-    baseCost = tonumber(slot.baseCost) or 0,
-    price = tonumber(slot.price) or 0,
+    baseCost = math.max(0, math.floor(tonumber(slot.baseCost) or 0)),
+    price = math.max(0, math.floor(tonumber(slot.price) or 0)),
     varianceTag = tostring(slot.varianceTag or "normal"),
     socket = serializeSocket(slot.socket),
     socketTag = tostring(slot.socketTag or "empty"),
@@ -545,37 +606,47 @@ function UISync.syncPlayerShop(pid)
     rarity = tostring(slot.rarity or ""),
     ampPct = tonumber(slot.ampPct) or 0,
     label = tostring(slot.label or ""),
-    price = tonumber(slot.price) or 0,
+    price = math.max(0, math.floor(tonumber(slot.price) or 0)),
     locked = slot.locked and 1 or 0,
     purchased = slot.purchased and 1 or 0,
    }
   end
  end
 
- local rerollCost = 0
- if shop and Economy and type(Economy.computeRerollCost) == "function" then
-  rerollCost = Economy.computeRerollCost(shop.act, shop.rerolls, shop.freeRerollsLeft)
+ local act = shop and (tonumber(shop.act) or 1) or (tonumber(s.act) or 1)
+ local rerolls = shop and math.max(0, math.floor(tonumber(shop.rerolls) or 0)) or 0
+ local freeRerollsLeft = shop and math.max(0, math.floor(tonumber(shop.freeRerollsLeft) or 0)) or 0
+ local rerollCost = resolveRerollCost(Economy, act, rerolls, freeRerollsLeft)
+ local hasFavorFlag
+ if deps.CommonGifts and type(deps.CommonGifts.has) == "function" then
+  hasFavorFlag = deps.CommonGifts.has(pid, "merchants_favor") == true
+ else
+  hasFavorFlag = (shop and shop.hasFavor) == true
  end
+ local hasFavor = hasFavorFlag and 1 or 0
  local canShop = (s.phase == "rest" or isTest) and 1 or 0
+ local initialized = (shop ~= nil) and 1 or 0
  local payload = {
   open = canShop,
   canTransact = canShop,
-  hasShop = shop ~= nil and 1 or 0,
+  initialized = initialized,
+  hasShop = initialized,
   gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0),
   hearts = (Run and Run.hearts and Run.hearts(s, pid)) or 3,
-  maxHearts = (Run and Run.config and Run.config.maxHearts) or C.LIMITS.MAX_HEARTS,
-  heartCost = (Economy and Economy.CFG and Economy.CFG.heartCost) or C.LIMITS.HEART_COST,
-  act = shop and tonumber(shop.act) or (tonumber(s.act) or 1),
-  rerolls = shop and tonumber(shop.rerolls) or 0,
-  freeRerollsLeft = shop and tonumber(shop.freeRerollsLeft) or 0,
+  maxHearts = resolveMaxHearts(Run, Economy),
+  heartCost = resolveHeartCost(Economy),
+  act = act,
+  rerolls = rerolls,
+  freeRerollsLeft = freeRerollsLeft,
   rerollCost = rerollCost,
   discountPct = shop and tonumber(shop.discountPct) or 0,
   bhDiscountPct = shop and tonumber(shop.bhDiscountPct) or 0,
+  hasFavor = hasFavor,
   extraSpecialSlots = shop and tonumber(shop.extraSpecialSlots) or 0,
   columns = columns,
   specials = specials,
   stash = serializeStash(deps.Snowflakes, shop, pid),
-  items = serializeItemsList(deps.Snowflakes, pid),
+  items = serializeItemsList(deps.Snowflakes, pid, hero),
  }
  return pushNetTable(C.NET_TABLES.SHOP, C.playerKey(pid), payload, "shop", pid)
 end
@@ -588,8 +659,8 @@ function UISync.syncAll()
  for pid in pairs(deps.team or {}) do pids[#pids + 1] = pid end
  table.sort(pids, function(a, b) return (tonumber(a) or 0) < (tonumber(b) or 0) end)
  for _, pid in ipairs(pids) do
-  if UISync.syncPlayerHud(pid) then changed = true end
   if UISync.syncPlayerShop(pid) then changed = true end
+  if UISync.syncPlayerHud(pid) then changed = true end
  end
  return changed
 end
@@ -634,6 +705,8 @@ function UISync.handleShopPurchase(pid, ev)
  })
  if not res or not res.ok then
   local reason = res and res.reason or "purchase_failed"
+  UISync.syncPlayerShop(pid)
+  UISync.syncPlayerHud(pid)
   return sendFeedback(pid, "shop", false, reason, "Покупка не удалась: " .. tostring(reason))
  end
  UISync.syncPlayerShop(pid)
@@ -642,7 +715,7 @@ function UISync.handleShopPurchase(pid, ev)
 end
 
 function UISync.handleShopReroll(pid, _ev)
- local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.SHOP_REROLL, { requireRestOrTest = true, ensureShop = true })
+ local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.SHOP_REROLL, { requireRestOrTest = true, ensureShop = false })
  if not okG then
   return sendFeedback(tonumber(pid) or -1, "shop", false, errReason, errMsg)
  end
@@ -654,15 +727,31 @@ function UISync.handleShopReroll(pid, _ev)
  end
  local shop = Economy.shops and Economy.shops[pid]
  if not shop then
-  return sendFeedback(pid, "shop", false, "no_shop", "Магазин не создан")
+  local phase = deps.runState and deps.runState.phase
+  if isUniversalShop(deps) or phase == "rest" then
+   shop = ensureInitialShop(deps, pid, hero)
+   if not shop then
+    UISync.syncPlayerShop(pid)
+    UISync.syncPlayerHud(pid)
+    return sendFeedback(pid, "shop", false, "shop_not_ready", "Магазин не готов")
+   end
+   UISync.syncPlayerShop(pid)
+   UISync.syncPlayerHud(pid)
+   return sendFeedback(pid, "shop", true, "shop_initialized", "Магазин сформирован (0 золота)")
+  end
+  UISync.syncPlayerShop(pid)
+  UISync.syncPlayerHud(pid)
+  return sendFeedback(pid, "shop", false, "shop_not_ready", "Магазин ещё не готов")
  end
  local expectedCost = Economy.computeRerollCost(shop.act, shop.rerolls, shop.freeRerollsLeft)
  if expectedCost > 0 and not hero.SpendGold and not hero.ModifyGold then
   return sendFeedback(pid, "shop", false, "cannot_spend_gold", "Невозможно списать золото")
  end
- local gold = hero.GetGold and hero:GetGold() or 0
+ local gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0)
  local newShop, rErr, cost = Economy.rerollShop(pid, gold, buildHeroCtx(deps, pid, hero), collectOwnedRecipes(deps, hero), nil, hero)
  if not newShop then
+  UISync.syncPlayerShop(pid)
+  UISync.syncPlayerHud(pid)
   return sendFeedback(pid, "shop", false, rErr or "reroll_failed", "Обновление не удалось: " .. tostring(rErr))
  end
  if (cost or 0) > 0 then
@@ -714,6 +803,9 @@ function UISync.handleShopBuyHeart(pid, _ev)
  end
  local okBuy, res = deps.Economy.purchaseHeart(pid, hero, deps.runState, deps.Run)
  if not okBuy then
+  UISync.syncRun()
+  UISync.syncPlayerShop(pid)
+  UISync.syncPlayerHud(pid)
   return sendFeedback(pid, "shop", false, tostring(res or "buy_heart_failed"), "Покупка сердца не удалась: " .. tostring(res))
  end
  UISync.syncRun()
@@ -784,8 +876,8 @@ function UISync.handleVoidLoanTake(pid, ev)
  if not okL then
   return sendFeedback(pid, "loan", false, tostring(res or "loan_failed"), "Кредит недоступен: " .. tostring(res))
  end
- UISync.syncPlayerHud(pid)
  UISync.syncPlayerShop(pid)
+ UISync.syncPlayerHud(pid)
  return sendFeedback(pid, "loan", true, "loan_taken", tostring(res.message or ("Получено " .. tostring(res.debt))))
 end
 
@@ -833,8 +925,8 @@ function UISync.handleCommonGiftAction(pid, ev)
   if deps.Snowflakes and type(deps.Snowflakes.applyToHero) == "function" then
    pcall(deps.Snowflakes.applyToHero, pid, hero)
   end
-  UISync.syncPlayerHud(pid)
   UISync.syncPlayerShop(pid)
+  UISync.syncPlayerHud(pid)
   return sendFeedback(pid, "gift", true, "heritage_upgraded", "Снежинки улучшены (Heritage)")
  else
   return sendFeedback(pid, "gift", false, "unknown_action", "Неизвестное действие: " .. tostring(action))
@@ -851,8 +943,8 @@ function UISync.handleRequestSync(pid, _ev)
  UISync.lastSigs.hud[pid] = nil
  UISync.lastSigs.shop[pid] = nil
  UISync.syncRun()
- UISync.syncPlayerHud(pid)
  UISync.syncPlayerShop(pid)
+ UISync.syncPlayerHud(pid)
  return true, { category = "ui", ok = 1, reason = "synced", message = "" }
 end
 

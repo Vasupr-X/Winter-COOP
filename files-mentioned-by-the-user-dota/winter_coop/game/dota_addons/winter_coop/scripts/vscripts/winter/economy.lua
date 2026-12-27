@@ -82,7 +82,7 @@ end
 -- Exact R6 §4.5 Reroll Formula: B + 30*n + 10*n^2 (B = 100/250/400).
 function Economy.computeRerollCost(act, rerollIndex, freeRerollsLeft)
  if (freeRerollsLeft or 0) > 0 then return 0 end
- local B = Economy.CFG.rerollBaseByAct[act] or 100
+ local B = Economy.CFG.rerollBaseByAct[tonumber(act) or act] or 100
  local n = math.max(0, math.floor(tonumber(rerollIndex) or 0))
  return B + 30 * n + 10 * n * n
 end
@@ -222,7 +222,7 @@ local function makePassiveAmpOffer(rng, discountPct)
   rarity = rar.id,
   ampPct = rar.ampPct,
   label = "Усилитель пассивки +" .. tostring(rar.ampPct) .. "%",
-  price = math.floor(rar.price * (1 - (discountPct or 0)) + 0.5),
+  price = math.max(0, math.floor(rar.price * (1 - (discountPct or 0)) + 0.5)),
   locked = false,
   purchased = false,
  }
@@ -257,7 +257,7 @@ local function rollSpecialSlot(heroCtx, rng, discountPct)
    flakeId = def.id,
    rarity = rar.id,
    label = def.label .. " [" .. rar.label .. "]",
-   price = math.floor(rar.price * (1 - (discountPct or 0)) + 0.5),
+   price = math.max(0, math.floor(rar.price * (1 - (discountPct or 0)) + 0.5)),
    locked = false,
    purchased = false,
   }
@@ -267,7 +267,7 @@ local function rollSpecialSlot(heroCtx, rng, discountPct)
   return {
    kind = "defect_remover",
    label = "Снятие дефекта",
-   price = math.floor(Economy.CFG.defectRemoverCost * (1 - (discountPct or 0)) + 0.5),
+   price = math.max(0, math.floor(Economy.CFG.defectRemoverCost * (1 - (discountPct or 0)) + 0.5)),
    locked = false,
    purchased = false,
   }
@@ -276,7 +276,7 @@ local function rollSpecialSlot(heroCtx, rng, discountPct)
    kind = "shard",
    itemName = "item_aghanims_shard",
    label = "Aghanim's Shard",
-   price = math.floor(Economy.CFG.shardCost * (1 - (discountPct or 0)) + 0.5),
+   price = math.max(0, math.floor(Economy.CFG.shardCost * (1 - (discountPct or 0)) + 0.5)),
    locked = false,
    purchased = false,
   }
@@ -475,6 +475,7 @@ function Economy.generateShop(playerId, act, heroCtx, ownedRecipes, rng, hero, n
   freeRerollsLeft = (hasFavor and CommonGifts.BY_ID.merchants_favor.freeRerolls or 0) + bonusFreeRerolls,
   discountPct = discount,
   bhDiscountPct = bhPct,
+  hasFavor = hasFavor == true,
   extraSpecialSlots = bonusExtraSpecials,
   lastHeroCtx = savedCtx,
   ownedRecipes = mergedRecipes,
@@ -508,7 +509,8 @@ function Economy.rerollShop(playerId, goldAvailable, heroCtx, ownedRecipes, rng,
  local shop = Economy.shops[playerId]
  if not shop then return nil, "no_shop" end
  local cost = Economy.computeRerollCost(shop.act, shop.rerolls, shop.freeRerollsLeft)
- if (goldAvailable or 0) < cost then return nil, "not_enough_gold", cost end
+ local gold = math.floor(tonumber(goldAvailable) or 0)
+ if gold < cost then return nil, "not_enough_gold", cost end
  rng = rng or RNG.stream("economy")
  local effCtx = shop.lastHeroCtx or {}
  if heroCtx then
@@ -526,7 +528,7 @@ function Economy.rerollShop(playerId, goldAvailable, heroCtx, ownedRecipes, rng,
   shop.rerolls = shop.rerolls + 1
  end
  if (effCtx and effCtx.bhDiscountPct ~= nil) or hero or (effCtx and effCtx.heroEntity) then
-  shop.discountPct, shop.bhDiscountPct = resolveDiscount(playerId, effCtx, hero)
+  shop.discountPct, shop.bhDiscountPct, shop.hasFavor = resolveDiscount(playerId, effCtx, hero)
  end
  shop.ownedRecipes = mergeRecipes(shop.ownedRecipes, ownedRecipes)
  for c = 1, 3 do
@@ -565,23 +567,25 @@ function Economy.purchaseHeart(pid, hero, runState, RunMod)
  if not runState or not RunMod or type(RunMod.hearts) ~= "function" or type(RunMod.addHeart) ~= "function" then
   return false, "no_run_state"
  end
- local maxHearts = Economy.CFG.maxHearts or 5
+ local maxHearts = (RunMod and RunMod.config and RunMod.config.maxHearts) or Economy.CFG.maxHearts or 5
  local curHearts = RunMod.hearts(runState, pid)
  if curHearts >= maxHearts then
   return false, "max_hearts"
  end
  local cost = math.max(0, math.floor(tonumber(Economy.CFG.heartCost) or 800))
- local gold = hero.GetGold and hero:GetGold() or 0
+ local gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0)
  if gold < cost then
   return false, "not_enough_gold"
  end
- local spendReason = rawget(_G, "DOTA_ModifyGold_PurchaseItem") or rawget(_G, "DOTA_ModifyGold_Unspecified") or 0
- if hero.SpendGold then
-  hero:SpendGold(cost, spendReason)
- elseif hero.ModifyGold then
-  hero:ModifyGold(-cost, false, spendReason)
- else
-  return false, "cannot_spend_gold"
+ if cost > 0 then
+  local spendReason = rawget(_G, "DOTA_ModifyGold_PurchaseItem") or rawget(_G, "DOTA_ModifyGold_Unspecified") or 0
+  if hero.SpendGold then
+   hero:SpendGold(cost, spendReason)
+  elseif hero.ModifyGold then
+   hero:ModifyGold(-cost, false, spendReason)
+  else
+   return false, "cannot_spend_gold"
+  end
  end
  local newHearts = RunMod.addHeart(runState, pid, 1)
  Trace.log("economy", 1, "BUY_HEART", "player=" .. tostring(pid), "cost=" .. tostring(cost), "hearts=" .. tostring(newHearts))
@@ -740,14 +744,16 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
  end
 
  local price = math.max(0, math.floor(tonumber(offer.price) or 0))
- local gold = hero.GetGold and hero:GetGold() or 0
+ local gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0)
  if gold < price then
   return { ok = false, reason = "not_enough_gold", price = price, gold = gold }
  end
 
  local spendReason = rawget(_G, "DOTA_ModifyGold_PurchaseItem") or rawget(_G, "DOTA_ModifyGold_Unspecified") or 0
  local spentVia = nil
- if hero.SpendGold then
+ if price <= 0 then
+  spentVia = "free"
+ elseif hero.SpendGold then
   hero:SpendGold(price, spendReason)
   spentVia = "spend"
  elseif hero.ModifyGold then
@@ -947,7 +953,7 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
   end
  end
  Trace.log("economy", 1, "SHOP_PURCHASE", "player=" .. tostring(pid), "slot=" .. tostring(slotIndex), "item=" .. tostring(itemName or offer.kind), "price=" .. tostring(price), "via=" .. tostring(spentVia))
- return { ok = true, offer = offer, item = grantedItem, snowflakeItem = flakeRec, stashEntry = stashEntry }
+ return { ok = true, offer = offer, item = grantedItem, snowflakeItem = flakeRec, stashEntry = stashEntry, price = price }
 end
 
 return Economy

@@ -610,6 +610,207 @@ local function runInner()
   assert(netTables[C.NET_TABLES.SHOP][C.playerKey(0)] ~= nil)
   assert(lastFeedbackFor(0) ~= nil)
 
+  -- ----------------------------------------------------------------------
+  -- (f) L3 Track C Shop Lifecycle & Server-Authoritative Parity Regressions
+  -- ----------------------------------------------------------------------
+  -- 1. Game mode (universalShop=false): nil shop emits initialized=0 and NEVER rerollCost=0 (100/250/400 by act)
+  CommonGifts.reset()
+  Economy.reset()
+  Snowflakes.reset()
+  local parityHero = makeHero({ pid = 4, name = "npc_dota_hero_sven", gold = 99999 })
+  local parityRun = Run.new()
+  parityRun.phase = "prepare"
+  parityRun.act = 1
+  Run.setHearts(parityRun, 4, 2)
+  Mode.current = "game"
+  UISync.reset()
+  UISync.init({
+   runState = parityRun,
+   Run = Run,
+   Mode = Mode,
+   Gifts = Gifts,
+   Economy = Economy,
+   Snowflakes = mockSnow,
+   CommonGifts = CommonGifts,
+   NPCs = NPCs,
+   Progression = Progression,
+   Roster = mockR,
+   team = { [4] = parityHero },
+  })
+
+  UISync.syncPlayerShop(4)
+  local gamePrepShop = netTables[C.NET_TABLES.SHOP][C.playerKey(4)]
+  assert(gamePrepShop ~= nil and gamePrepShop.initialized == 0 and gamePrepShop.hasShop == 0,
+   "Game mode nil shop must emit initialized=0 and hasShop=0")
+  assert(gamePrepShop.canTransact == 0 and gamePrepShop.open == 0,
+   "Game mode prepare-phase canTransact/open gating must remain 0")
+  assert(gamePrepShop.rerollCost == 100,
+   "Act 1 nil shop must emit rerollCost=100 (never 0), got " .. tostring(gamePrepShop.rerollCost))
+  assert(Economy.shops[4] == nil and parityHero:GetGold() == 99999,
+   "Syncing nil shop in game mode must not auto-generate shop or spend gold")
+
+  parityRun.act = 2
+  UISync.syncPlayerShop(4)
+  assert(netTables[C.NET_TABLES.SHOP][C.playerKey(4)].rerollCost == 250,
+   "Act 2 nil shop must emit rerollCost=250")
+  parityRun.act = 3
+  UISync.syncPlayerShop(4)
+  assert(netTables[C.NET_TABLES.SHOP][C.playerKey(4)].rerollCost == 400,
+   "Act 3 nil shop must emit rerollCost=400")
+  parityRun.act = 1
+
+  -- 2. Triggering wc_shop_reroll while Economy.shops[pid] == nil NEVER deducts 100g
+  -- (a) game mode prepare -> wrong_phase, 0g spent
+  simTime = simTime + 0.2
+  local okGamePrepR, fbGamePrepR = UISync.handleShopReroll(4, {})
+  assert(okGamePrepR == false and fbGamePrepR.reason == "wrong_phase" and parityHero:GetGold() == 99999 and Economy.shops[4] == nil,
+   "Game mode prepare reroll on nil shop must reject with wrong_phase and spend 0g")
+
+  -- (b) game mode rest with nil shop -> initializes shop for 0g (never charges 100g)
+  parityRun.phase = "rest"
+  simTime = simTime + 0.2
+  local okGameRestInit, fbGameRestInit = UISync.handleShopReroll(4, {})
+  assert(okGameRestInit == true and fbGameRestInit.reason == "shop_initialized" and parityHero:GetGold() == 99999,
+   "Rest-phase reroll on nil shop must initialize for 0g, got reason=" .. tostring(fbGameRestInit and fbGameRestInit.reason) .. " gold=" .. tostring(parityHero:GetGold()))
+  local restInitPayload = netTables[C.NET_TABLES.SHOP][C.playerKey(4)]
+  assert(restInitPayload.initialized == 1 and #restInitPayload.columns == 3 and #restInitPayload.specials >= 3 and restInitPayload.rerollCost == 100,
+   "Rest-phase initialized shop must expose 3 columns, >=3 specials, initialized=1, rerollCost=100")
+
+  -- (c) test mode (universalShop=true) with nil shop -> wc_shop_reroll initializes for 0g
+  Mode.current = "test"
+  parityRun.phase = "prepare"
+  Economy.shops[4] = nil
+  simTime = simTime + 0.2
+  local okTestInitR, fbTestInitR = UISync.handleShopReroll(4, {})
+  assert(okTestInitR == true and fbTestInitR.reason == "shop_initialized" and parityHero:GetGold() == 99999 and Economy.shops[4] ~= nil,
+   "Test mode reroll on nil shop must initialize for 0g (never deduct 100g)")
+
+  -- (d) custom Mode with isTest()=true and universalShop=false during fight -> shop_not_ready, 0g spent
+  local origModeCfg = Mode.cfg
+  Mode.cfg = function()
+   local t = origModeCfg()
+   local c = {}
+   for k, v in pairs(t) do c[k] = v end
+   c.universalShop = false
+   return c
+  end
+  parityRun.phase = "fight"
+  Economy.shops[4] = nil
+  simTime = simTime + 0.2
+  local okNotReady, fbNotReady = UISync.handleShopReroll(4, {})
+  assert(okNotReady == false and fbNotReady.reason == "shop_not_ready" and parityHero:GetGold() == 99999 and Economy.shops[4] == nil,
+   "Non-universalShop non-rest reroll on nil shop must reject with shop_not_ready and spend 0g")
+  Mode.cfg = origModeCfg
+
+  -- 3. Test mode (universalShop=true): syncPlayerShop lazily initializes full shop for 0g
+  parityRun.phase = "prepare"
+  Economy.shops[4] = nil
+  UISync.syncPlayerShop(4)
+  local testShopPayload = netTables[C.NET_TABLES.SHOP][C.playerKey(4)]
+  assert(testShopPayload.initialized == 1 and testShopPayload.hasShop == 1 and #testShopPayload.columns == 3 and #testShopPayload.specials >= 3,
+   "Test mode syncPlayerShop must initialize full shop (3 columns + specials, initialized=1)")
+  assert(parityHero:GetGold() == 99999 and testShopPayload.gold == 99999,
+   "Test mode shop initialization must spend 0g")
+  assert(testShopPayload.rerollCost == Economy.computeRerollCost(testShopPayload.act, 0, 0),
+   "Test mode displayed rerollCost must match Economy.computeRerollCost")
+  assert(testShopPayload.heartCost == Economy.CFG.heartCost and netTables[C.NET_TABLES.RUN][C.NET_KEYS.RUN_STATE].heartCost == Economy.CFG.heartCost,
+   "Displayed heartCost in winter_shop and winter_run must match Economy.CFG.heartCost")
+
+  -- 4. Exact server-authoritative price parity across component purchase, special purchase (BH discount),
+  --    fractional float normalization, reroll escalation, free reroll (merchants_favor), and heart purchase.
+  local col1Price = testShopPayload.columns[1].price
+  assert(col1Price == Economy.shops[4].columns[1].price and col1Price == math.floor(col1Price),
+   "Displayed column price must match integer server offer price")
+  local gBeforeCol = parityHero:GetGold()
+  simTime = simTime + 0.2
+  local okColBuy = UISync.handleShopPurchase(4, { section = "columns", slotIndex = 1 })
+  assert(okColBuy == true and parityHero:GetGold() == gBeforeCol - col1Price,
+   "Component purchase must deduct exact displayed slot.price")
+  assert(netTables[C.NET_TABLES.SHOP][C.playerKey(4)].gold == parityHero:GetGold() and netTables[C.NET_TABLES.HUD][C.playerKey(4)].gold == parityHero:GetGold(),
+   "Shop and HUD gold must match hero gold immediately after component purchase")
+
+  -- Fractional price truncation parity (ui_sync must display floored integer matching economy deduction)
+  Economy.shops[4].columns[2].price = 450.9
+  UISync.syncPlayerShop(4)
+  local flooredCol2 = netTables[C.NET_TABLES.SHOP][C.playerKey(4)].columns[2].price
+  assert(flooredCol2 == 450, "ui_sync must floor fractional offer.price to match economy deduction (got " .. tostring(flooredCol2) .. ")")
+  local gBeforeCol2 = parityHero:GetGold()
+  simTime = simTime + 0.2
+  local okCol2Buy = UISync.handleShopPurchase(4, { section = "columns", slotIndex = 2 })
+  assert(okCol2Buy == true and parityHero:GetGold() == gBeforeCol2 - flooredCol2,
+   "Component purchase must deduct exact floored displayed price (450)")
+
+  -- BH-discounted Scepter + Shard + Snowflake special slot price parity
+  Economy.shops[4].bhDiscountPct = 20
+  Economy.shops[4].discountPct = 0.20
+  Economy.shops[4].specials[1] = Economy.rollSpecialSlot({ hero = "sven", bhDiscountPct = 20, ownsScepter = false, ownsShard = false }, {
+   weightedPick = function() return { kind = "scepter" } end,
+   floatRange = function(_, a) return a end,
+  }, 0.20)
+  Economy.shops[4].specials[2] = Economy.rollSpecialSlot({ hero = "sven", bhDiscountPct = 20, ownsScepter = false, ownsShard = false }, {
+   weightedPick = function() return { kind = "shard" } end,
+  }, 0.20)
+  Economy.shops[4].specials[3] = Economy.rollSpecialSlot({ hero = "sven", bhDiscountPct = 20, ownsScepter = false, ownsShard = false }, {
+   weightedPick = function(_, list)
+    if list[1] and list[1].kind then return { kind = "snowflake" } end
+    return list[1]
+   end,
+   pick = function(_, list) return list[1] end,
+   float = function() return 0 end,
+  }, 0.20)
+  UISync.syncPlayerShop(4)
+  local spPayload = netTables[C.NET_TABLES.SHOP][C.playerKey(4)]
+  assert(spPayload.bhDiscountPct == 20 and spPayload.specials[1].price == 3192, "BH 20% discounted Scepter must display 3192g, got " .. tostring(spPayload.specials[1].price))
+  assert(spPayload.specials[2].price == 1120, "BH 20% discounted Shard must display 1120g, got " .. tostring(spPayload.specials[2].price))
+  for _, sIdx in ipairs({ 1, 2, 3 }) do
+   local dispPrice = netTables[C.NET_TABLES.SHOP][C.playerKey(4)].specials[sIdx].price
+   local gBeforeSp = parityHero:GetGold()
+   simTime = simTime + 0.2
+   local okSpBuy, fbSpBuy = UISync.handleShopPurchase(4, { section = "specials", slotIndex = sIdx })
+   assert(okSpBuy == true, "Special slot " .. tostring(sIdx) .. " purchase failed: " .. tostring(fbSpBuy and fbSpBuy.reason))
+   assert(parityHero:GetGold() == gBeforeSp - dispPrice, "Special slot " .. tostring(sIdx) .. " must deduct exact displayed price " .. tostring(dispPrice))
+   assert(netTables[C.NET_TABLES.SHOP][C.playerKey(4)].gold == parityHero:GetGold() and netTables[C.NET_TABLES.HUD][C.playerKey(4)].gold == parityHero:GetGold(),
+    "Shop and HUD gold must stay synced after special slot " .. tostring(sIdx) .. " purchase")
+  end
+
+  -- Paid reroll parity (100 -> 140)
+  local shownReroll1 = netTables[C.NET_TABLES.SHOP][C.playerKey(4)].rerollCost
+  assert(shownReroll1 == 100, "First paid reroll must display 100g")
+  local gBeforeR1 = parityHero:GetGold()
+  simTime = simTime + 0.2
+  assert(UISync.handleShopReroll(4, {}) == true)
+  assert(parityHero:GetGold() == gBeforeR1 - shownReroll1, "First paid reroll must deduct exact displayed rerollCost (100g)")
+  local shownReroll2 = netTables[C.NET_TABLES.SHOP][C.playerKey(4)].rerollCost
+  assert(shownReroll2 == 140, "Second paid reroll must display 140g (got " .. tostring(shownReroll2) .. ")")
+  assert(netTables[C.NET_TABLES.SHOP][C.playerKey(4)].gold == parityHero:GetGold() and netTables[C.NET_TABLES.HUD][C.playerKey(4)].gold == parityHero:GetGold(),
+   "Shop and HUD gold must match hero gold after reroll")
+
+  -- Free reroll parity (merchants_favor -> hasFavor=1, rerollCost=0, deducts 0g; revoke -> hasFavor=0)
+  assert(CommonGifts.grant(4, "merchants_favor", 0, "test") == true)
+  Economy.shops[4] = nil
+  UISync.syncPlayerShop(4)
+  local favorPayload = netTables[C.NET_TABLES.SHOP][C.playerKey(4)]
+  assert(favorPayload.hasFavor == 1 and favorPayload.freeRerollsLeft == 2 and favorPayload.rerollCost == 0,
+   "merchants_favor shop must emit hasFavor=1, freeRerollsLeft=2, rerollCost=0")
+  local gBeforeFree = parityHero:GetGold()
+  simTime = simTime + 0.2
+  assert(UISync.handleShopReroll(4, {}) == true)
+  assert(parityHero:GetGold() == gBeforeFree and netTables[C.NET_TABLES.SHOP][C.playerKey(4)].freeRerollsLeft == 1 and netTables[C.NET_TABLES.SHOP][C.playerKey(4)].rerollCost == 0,
+   "Free reroll must deduct 0g and decrement freeRerollsLeft 2 -> 1")
+  assert(CommonGifts.revoke(4, "merchants_favor") == true)
+  UISync.syncPlayerShop(4)
+  assert(netTables[C.NET_TABLES.SHOP][C.playerKey(4)].hasFavor == 0 and netTables[C.NET_TABLES.SHOP][C.playerKey(4)].freeRerollsLeft == 1,
+   "Revoking merchants_favor must immediately emit hasFavor=0 even when freeRerollsLeft > 0 (e.g. Oracle)")
+
+  -- Heart cost parity
+  local shownHeartCost = netTables[C.NET_TABLES.SHOP][C.playerKey(4)].heartCost
+  local gBeforeHeart = parityHero:GetGold()
+  simTime = simTime + 0.2
+  assert(UISync.handleShopBuyHeart(4, {}) == true)
+  assert(parityHero:GetGold() == gBeforeHeart - shownHeartCost, "Heart purchase must deduct exact displayed heartCost")
+  assert(netTables[C.NET_TABLES.SHOP][C.playerKey(4)].gold == parityHero:GetGold() and netTables[C.NET_TABLES.HUD][C.playerKey(4)].gold == parityHero:GetGold(),
+   "Shop and HUD gold must match hero gold after heart purchase")
+
   Mode.current = savedMode
   print("[WC] Package 4 Track 3 UI/Shop/Loan/NPC R7 tests passed")
  end)
