@@ -199,7 +199,16 @@ local function removeSparringUnit()
  Duels.state.sparringNextActAt = nil
  Duels.state.sparringCycle = nil
  if isValidEntity(u) then
+  if u.FindAbilityByName then
+   local okR, rot = pcall(u.FindAbilityByName, u, "pudge_rot")
+   if okR and rot and rot.GetToggleState and rot.ToggleAbility then
+    local okT, on = pcall(rot.GetToggleState, rot)
+    if okT and on then pcall(rot.ToggleAbility, rot) end
+   end
+  end
+  if u.RemoveModifierByName then pcall(u.RemoveModifierByName, u, "modifier_pudge_rot") end
   if u.StopSound then pcall(u.StopSound, u, "Hero_Pudge.Rot") end
+  if StopSoundOn then pcall(StopSoundOn, "Hero_Pudge.Rot", u) end
   local okW, Wardrobe = pcall(require, "winter.wardrobe")
   if okW and type(Wardrobe) == "table" and Wardrobe.clear then
    pcall(Wardrobe.clear, u)
@@ -208,10 +217,10 @@ local function removeSparringUnit()
    local ok, err = pcall(UTIL_Remove, u)
    if not ok then
     Trace.log("mirror", 1, "SPARRING_REMOVE_ERR", tostring(err))
-    if u.ForceKill then u:ForceKill(false) end
+    if u.ForceKill then pcall(u.ForceKill, u, false) end
    end
   elseif u.ForceKill then
-   u:ForceKill(false)
+   pcall(u.ForceKill, u, false)
   end
  end
 end
@@ -367,6 +376,8 @@ function Duels.start(team, now, center, opts)
  local schedule = Duels.generateSchedule(ids)
  Duels.state = {
   active = #schedule > 0,
+  completed = false,
+  aborted = false,
   round = 1,
   rounds = schedule,
   scores = {},
@@ -637,6 +648,8 @@ function Duels.tick(team, now)
    local cx, cy, cz = c.x or 0, c.y or 0, c.z or 0
    -- Mark inactive before returning heroes so re-entrant callbacks cannot double-complete the tournament.
    Duels.state.active = false
+   Duels.state.completed = true
+   Duels.state.aborted = false
    Duels.state.activePairs = {}
    local retIds = {}
    for id, h in pairs(team or {}) do
@@ -672,6 +685,8 @@ end
 function Duels.stop()
  restoreRoundState()
  Duels.state.active = false
+ Duels.state.completed = false
+ Duels.state.aborted = true
  Duels.state.activePairs = {}
 end
 

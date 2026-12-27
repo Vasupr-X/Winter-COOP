@@ -679,7 +679,7 @@ function Evac.tick(team, runState, runModule, now)
  local aliveCount, safeCount = 0, 0
  local heroInfos = {}
  for id, h in pairs(team or {}) do
-  local reincarnating = h and not h:IsNull() and not h:IsAlive() and h.IsReincarnating and h:IsReincarnating() == true
+  local reincarnating = h and (not h.IsNull or not h:IsNull()) and (not h.IsAlive or not h:IsAlive()) and h.IsReincarnating and h:IsReincarnating() == true
   if isAlive(h) or reincarnating then
    aliveCount = aliveCount + 1
    if not reincarnating then

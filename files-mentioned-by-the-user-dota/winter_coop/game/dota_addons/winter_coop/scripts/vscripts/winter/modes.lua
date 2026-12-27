@@ -257,11 +257,24 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
   end
   local okTr,tr=pcall(require,"winter.trace")
   if bomb.marker~=nil and okTr and tr and tr.particleCreate then tr.particleCreate(bomb.marker,"calldownMarker",markerPath,nil,q,radius) end
-  local function cleanupBomb()
-   X.cut(bomb.marker) X.cut(bomb.trail)
+  local function cleanupBomb(immediateTrail)
+   X.cut(bomb.marker)
+   if bomb.trail~=nil then
+    local trId=bomb.trail
+    bomb.trail=nil
+    if immediateTrail and ParticleManager and ParticleManager.DestroyParticle then
+     local okT,trMod=pcall(require,"winter.trace")
+     if okT and trMod and trMod.particleDestroy then pcall(trMod.particleDestroy,trId) end
+     pcall(ParticleManager.DestroyParticle,ParticleManager,trId,true)
+     if ParticleManager.ReleaseParticleIndex then pcall(ParticleManager.ReleaseParticleIndex,ParticleManager,trId) end
+    else
+     X.cut(trId)
+    end
+   end
    X.remove(bomb.model)
-   bomb.marker=nil bomb.trail=nil bomb.model=nil
+   bomb.marker=nil bomb.model=nil
   end
+  local launched=false
   X.timer(h,delay,function()
    if bomb.cancelled or not X.valid(h) or h.wcGone then cleanupBomb() return end
    local dropStart=X.now()
@@ -271,19 +284,20 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
    local yaw=VectorToAngles(Vector(flightDir.x,flightDir.y,0)).y
    -- Verified in soundevents_index.json (is_loop_hint=false, game_sounds_batrider.vsndevts); explicit precache gap UNVERIFIED_L3.
    EmitSoundOnLocationWithCaster(q,"Hero_Batrider.Flamebreak",h)
-   -- Cohesive bomb visuals: batrider_molotov.vmdl (in vpk_paths.txt) + full parent batrider_flamebreak.vpcf (CP1/3/4/5; explosion child uses CP3/5).
-   -- UNVERIFIED_L3: batrider_flamebreak.vpcf CP1 velocity-vs-target & CP4/CP5 live semantics pending L3 check.
+   -- Cohesive bomb visuals: batrider_molotov.vmdl (in vpk_paths.txt) + full parent batrider_flamebreak.vpcf (CP1=velocity per C_INIT_VelocityFromCP; CP3/4/5).
+   -- UNVERIFIED_L3: batrider_flamebreak.vpcf unparsed children & CP4/CP5 live semantics pending L3 check.
    bomb.model=X.prop("molotov",skyOrigin,scale)
    bomb.trail=X.particle("pitchTrail",skyOrigin)
    if bomb.trail~=nil and ParticleManager and ParticleManager.SetParticleControl then
     ParticleManager:SetParticleControl(bomb.trail,0,skyOrigin)
-    ParticleManager:SetParticleControl(bomb.trail,1,q)
+    ParticleManager:SetParticleControl(bomb.trail,1,flightDir*flightSpeed)
     ParticleManager:SetParticleControl(bomb.trail,2,Vector(flightSpeed,0,0))
     ParticleManager:SetParticleControl(bomb.trail,3,skyOrigin)
     ParticleManager:SetParticleControl(bomb.trail,4,q)
     ParticleManager:SetParticleControl(bomb.trail,5,q)
    end
    X.log("SALVO_DROP",h,nil,i,q,radius,fallTime)
+   launched=true
    X.timer(h,0,function()
     if bomb.cancelled or not X.valid(h) or h.wcGone then return end
     local f=math.min(1,(X.now()-dropStart)/fallTime)
@@ -300,13 +314,14 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
      ParticleManager:SetParticleControl(bomb.trail,3,curPos)
     end
     if f<1 then return .02 end
-    cleanupBomb()
+    -- Immediate trail destroy suppresses duplicate end_cap explosion child before F.explode spawns radius-scaled blastBat.
+    cleanupBomb(true)
     if X.valid(o) then F.explode(m,h,o,q) end
    end,function()
     cleanupBomb()
    end)
   end,function()
-   if bomb.cancelled then cleanupBomb() end
+   if bomb.cancelled or not launched then cleanupBomb() end
   end)
  end
 end,true)

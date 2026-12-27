@@ -233,7 +233,16 @@ local function tick()
  if Duels.state.active then
   Duels.tick(team,t)
   if not Duels.state.active then
-   if s.tournament then s.tournament=nil advanceCampaign(t,false) end
+   if s.tournament then
+    s.tournament=nil
+    if Duels.state.aborted then
+     print("[WC] duel tournament aborted (invalid/missing participant); returning to rest phase without campaign win")
+     s.phase="rest"
+     s.untilTime=t+R.config.rest
+    else
+     advanceCampaign(t,false)
+    end
+   end
    for _,hero in pairs(team) do
     if not hero:IsAlive() then hero:RespawnHero(false,false) end
    end

@@ -125,7 +125,7 @@ function Run.new()
 end
 
 function Run.down(s, id, t)
- if not s or id == nil then return end
+ if not s or id == nil or s.phase == "won" or s.phase == "lost" then return end
  s.dead = s.dead or {}
  s.lives = s.lives or {}
  s.waiting = s.waiting or {}
@@ -156,6 +156,7 @@ end
 -- R6 §1.5: First wipe rescues the team and advances past the failed wave with 0 stars; second wipe is defeat.
 function Run.handleWipe(s, teamIds)
  if not s then return false, "invalid_state" end
+ if s.phase == "won" or s.phase == "lost" then return false, "run_terminal" end
  s.wipes = (s.wipes or 0) + 1
  if s.wipes >= (Run.config.maxWipes or 2) then
   s.phase = "lost"
@@ -215,15 +216,23 @@ function Run.test()
  assert(Run.goldMultiplierFor(s, 0) == 0 and Run.goldMultiplierFor(s, 1) == 1)
  -- Test R6 1st wipe rescue vs 2nd wipe defeat
  local rescued, reason1 = Run.handleWipe(s, { 0, 1 })
- assert(rescued and reason1 == "first_wipe_recovery" and Run.hearts(s, 0) == 1)
+ assert(rescued and reason1 == "first_wipe_recovery" and Run.hearts(s, 0) == 1 and not s.zeroHeartPlayers[0])
  local rescued2, reason2 = Run.handleWipe(s, { 0, 1 })
  assert(not rescued2 and reason2 == "second_wipe_defeat" and s.phase == "lost")
+ -- Terminal-state guards on Run.down and Run.handleWipe
+ local revLost = s.revision
+ Run.down(s, 1, 99)
+ assert(not s.dead[1], "Run.down must be no-op in terminal lost phase")
+ local rTerm, reasonTerm = Run.handleWipe(s, { 0, 1 })
+ assert(not rTerm and reasonTerm == "run_terminal" and s.phase == "lost" and s.revision == revLost)
  -- Legacy advance assertions
  s = Run.new()
  Run.advance(s, 10)
  assert(s.round == 2 and s.phase == "rest" and s.untilTime == 10 + Run.config.rest)
  Run.advance(s, 21)
  assert(s.phase == "won")
+ local rWon, reasonWon = Run.handleWipe(s, { 0, 1 })
+ assert(not rWon and reasonWon == "run_terminal" and s.phase == "won")
 end
 
 return Run

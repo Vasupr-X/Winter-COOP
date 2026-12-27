@@ -154,6 +154,11 @@ local function pickNavSafeMoveDest(self, role, targetPos, safeRoomPos, flankVx, 
   pushCand(targetPos.x + (flankVy * side) * (off * 0.5), targetPos.y + (-flankVx * side) * (off * 0.5))
  end
  pushCand(targetPos.x, targetPos.y)
+ -- Cardinal fallback offsets so pursuer/rescuer_harasser never stall if hero stands on a curb/obstruction seam.
+ pushCand(targetPos.x + 120, targetPos.y)
+ pushCand(targetPos.x - 120, targetPos.y)
+ pushCand(targetPos.x, targetPos.y + 120)
+ pushCand(targetPos.x, targetPos.y - 120)
 
  for _, cand in ipairs(candidates) do
   local g = clampGround(cand, unit)
