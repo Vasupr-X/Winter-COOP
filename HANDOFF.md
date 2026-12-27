@@ -3,7 +3,7 @@
 ## Статус веток (27.12.2026 — Единый накопительный пакет Package 8c)
 
 - **`dev/r7-pkg8-l3fixes` (АКТИВНАЯ ВЕТКА — НАКОПИТЕЛЬНЫЙ ПАКЕТ PACKAGE 8c: `inner_3840` 8×8 + ET + LICH 15%/25% CURRENT + DROW + NATIVE WEARABLES + 3 ТОРГОВЦА И 7 NPC + W2/W3 ФИКСЫ + 209/253 СНЕЖИНОК):**
-  - **Замороженный проверенный игровой коммит:** **`7413c7a6951b5b54fae4b3ff24396adbb400b42b`** (`reviewed_tree_sha = 9c056c95c3296a66c857f075c0f8ff7e78bebff5`). *(Текущий коммит документации поверх `7413c7a` меняет только 4 `.md`-файла и не затрагивает код, KV, карты или инструменты.)*
+  - **Замороженный проверенный игровой коммит:** **`1783ae7159c4e0f5fa004522020270e65413eebe`** (`reviewed_tree_sha = 51160b970c75c7a9d104307e3be5dd592967b881`). *(Текущий коммит документации поверх `1783ae7` меняет только 4 `.md`-файла и не затрагивает код, KV, карты или инструменты.)*
   - **Установленная база у владельца (НЕ тронута, сохранять бэкап):** **`dev/r7-trunk`** — Package 7 **`05a049a496121e74591aab890a3c8f8877753c14`** (reviewed `eb875addf3b19d4045dbab855a7c749b50fcaaa1`).
   - **`dev/r7-pkg8` (архив Batches 1–3, не изменялась):** `79905fe989192f646070952d8fe832abf7e65a1f` (reviewed `0a6841d397ed70c8364f7a9985c43662fb344f3d`).
   - **`main` (не изменялась):** `f38d2b796445f9e38dc33f10aef3b407de8aa69d`.
@@ -11,7 +11,7 @@
 
 ---
 
-## 4-уровневая верификация `dev/r7-pkg8-l3fixes` (`7413c7a`)
+## 4-уровневая верификация `dev/r7-pkg8-l3fixes` (`1783ae7`)
 
 | Уровень / Набор | Результат | Фактические детали (наблюдённый вывод) |
 |---|---|---|
@@ -51,10 +51,10 @@
 - **W3-H — Экономика, инвентарь, прогрессия и HUD (`7e3b765`):** сохранение сокетов при авто-комбайне предметов, `10s` льготное окно для выброшенных предметов (без фантомных статов), фикс прогрессии при вайпе, panic shield, оптимизация `UISync`.
 - **W3 Wiring (`5cc23fa`):** хуки `addon_game_mode.lua` (расчёт Void при вайпе, Evac team/run, нативный `pudge_1`, panic shield, WorldState CC).
 
-### Red-Team ревью и финальные фиксы (`bc7d9f3`, `e4785f6`, `6bb3638`, `d64a4ab`, `7413c7a`)
+### Red-Team ревью и финальные фиксы (`bc7d9f3`, `e4785f6`, `6bb3638`, `d64a4ab`, `1783ae7`)
 - **`bc7d9f3` / `6bb3638` (fix-rt-1):** закрыты `C1–C5`, `M1–M5`, `M7`, `M9` (авторизация NPC, анти-дюп sell/escrow, Phoenix одноразовый / Client-VM, Oracle `report_max == 0` truthiness, Master destroy/claim, Timber multi-tick, panic MS, таймеры испытаний, откат `pendingBuy`, гигиена Panorama/Phoenix).
 - **`e4785f6` / `d64a4ab` (fix-rt-2):** закрыты 4 `MAJOR` + Treant leash guard (`second.lua` `toXY(p)` для Source 2 `Vector` userdata, grace `F.spin` у Batrider, перекрывающиеся варды Juggernaut, `Evac.state.contextThinkDrivenAt`).
-- **`7413c7a` (rt-final):** сохранение унаследованных снежинок при откате `pendingBuy` (`pendingBuy.inheritedExisting`), восстановление rest-NPC и выдача `masterEscrow` при спасении от вайпа, защита от реентерабельности деревьев Timbersaw и проверка инфликтора Ogre.
+- **`1783ae7` (rt-final):** сохранение унаследованных снежинок при откате `pendingBuy` (`pendingBuy.inheritedExisting`), восстановление rest-NPC и выдача `masterEscrow` при спасении от вайпа, защита от реентерабельности деревьев Timbersaw и проверка инфликтора Ogre.
 
 ---
 
