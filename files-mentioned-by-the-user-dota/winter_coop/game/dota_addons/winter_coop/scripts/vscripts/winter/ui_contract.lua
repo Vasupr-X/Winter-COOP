@@ -24,6 +24,9 @@ C.EVENTS_C2S = {
   SHOP_REROLL        = "wc_shop_reroll",         -- {}
   SHOP_TOGGLE_LOCK   = "wc_shop_toggle_lock",    -- { section="columns"|"specials", slotIndex=1..N }
   SHOP_BUY_HEART     = "wc_shop_buy_heart",      -- {}
+  SHOP_SELL_ITEM     = "wc_shop_sell_item",      -- { itemUid="it_1" }
+  SHOP_OPEN_CLOSE    = "wc_shop_open_close",     -- { open=0|1 }
+  NPC_ACTION         = "wc_npc_action",          -- { npcId, action, itemUid?, socketIdx?, dealId?, stars?, amount?, direction?, double?, cost? }
   SNOWFLAKE_SOCKET   = "wc_snowflake_socket",    -- { stashUid="st_1", targetItemUid="it_1" }
   VOID_LOAN_TAKE     = "wc_void_loan_take",      -- { amount? }
   COMMON_GIFT_ACTION = "wc_common_gift_action",  -- { action="consume_rune"|"heritage_upgrade", targetItemUid? }
@@ -38,7 +41,9 @@ C.EVENTS_LEGACY_C2S = {
 
 -- Server -> Client events
 C.EVENTS_S2C = {
-  FEEDBACK = "wc_ui_feedback",                   -- { category="shop"|"loan"|"snowflake"|"gift", ok=0|1, reason="", message="" }
+  FEEDBACK   = "wc_ui_feedback",                 -- { category="shop"|"loan"|"snowflake"|"gift"|"npc", ok=0|1, reason="", message="" }
+  NPC_STATE  = "wc_npc_state",                   -- { nearbyNpc="", inShopRange=0|1, shopId="", modalOpen=0|1, activeNpc="", npcData={} }
+  SHOP_MODAL = "wc_shop_modal",                  -- { open=0|1, shopId="", inShopRange=0|1 }
 }
 
 C.LIMITS = {

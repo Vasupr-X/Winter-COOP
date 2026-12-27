@@ -52,4 +52,34 @@
 			"mana_restore_pct"		"5"
 		}
 	}
+"item_wc_yaykin_egg"
+	{
+		"AbilityTextureName"			"item_ancient_janggo"
+		"AbilityBehavior"				"DOTA_ABILITY_BEHAVIOR_PASSIVE"
+		"Model"							"models/props_winter/egg.vmdl"
+		"ItemCost"						"0"
+		"ItemPurchasable"				"0"
+		"ItemSellable"					"0"
+		"ItemDroppable"					"0"
+		"ItemKillable"					"0"
+		"ItemDisassembleRule"			"DOTA_ITEM_DISASSEMBLE_NEVER"
+		"ItemShareability"				"ITEM_NOT_SHAREABLE"
+		"ItemPermanent"					"1"
+		"ItemQuality"					"artifact"
+	}
+"item_wc_yaykin_egg_slot"
+	{
+		"AbilityTextureName"			"item_ancient_janggo"
+		"AbilityBehavior"				"DOTA_ABILITY_BEHAVIOR_PASSIVE"
+		"Model"							"models/props_winter/egg.vmdl"
+		"ItemCost"						"0"
+		"ItemPurchasable"				"0"
+		"ItemSellable"					"0"
+		"ItemDroppable"					"0"
+		"ItemKillable"					"0"
+		"ItemDisassembleRule"			"DOTA_ITEM_DISASSEMBLE_NEVER"
+		"ItemShareability"				"ITEM_NOT_SHAREABLE"
+		"ItemPermanent"					"1"
+		"ItemQuality"					"artifact"
+	}
 }

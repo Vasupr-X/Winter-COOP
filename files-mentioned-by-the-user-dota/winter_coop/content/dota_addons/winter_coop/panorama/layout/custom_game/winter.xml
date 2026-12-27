@@ -169,6 +169,9 @@
       <Panel id="ShopSpecials"/>
 
       <Panel id="ShopFooter">
+        <Button id="ShopSellSelectedBtn" class="FooterHeartBtn">
+          <Label id="ShopSellSelectedLabel" text="Продать выбранный (50%)"/>
+        </Button>
         <Button id="BuyHeartBtn" class="FooterHeartBtn">
           <Label id="BuyHeartLabel" text="Сердце +1 (800g)"/>
         </Button>
@@ -176,6 +179,27 @@
           <Label id="RerollLabel" text="Обновить (100g)"/>
         </Button>
       </Panel>
+    </Panel>
+
+    <!-- Nearby NPC Interact Prompt Pill (per-player) -->
+    <Panel id="NpcInteractPrompt" hittest="true">
+      <Button id="NpcInteractBtn" class="ActionBtn">
+        <Label id="NpcInteractLabel" text="Поговорить с NPC"/>
+      </Button>
+    </Panel>
+
+    <!-- Approved NPC Service & Trial Modal (per-player) -->
+    <Panel id="NpcServiceModal" class="ModalPanel" hittest="true">
+      <Panel class="ModalHeader">
+        <Panel class="ModalHeaderLeft">
+          <Label id="NpcModalTitle" class="ModalTitle" text="NPC"/>
+        </Panel>
+        <Button id="NpcModalClose" class="CloseBtn">
+          <Label text="Закрыть"/>
+        </Button>
+      </Panel>
+      <Label id="NpcModalFeedback" class="ModalFeedback" text=""/>
+      <Panel id="NpcModalBody"/>
     </Panel>
 
     <!-- Snowflakes & Stats Drawer Modal -->

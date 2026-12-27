@@ -259,6 +259,10 @@ local function tick()
   if Encounters and Encounters.world and Encounters.world.setDoorPositions and Evac and Evac.getSafeRoomPositions then
    Encounters.world:setDoorPositions(Evac.getSafeRoomPositions(A.center))
   end
+  pcall(H.spawnMerchants)
+  if Mode.isTest() then
+   pcall(H.spawnRestNpcs,"test")
+  end
  end
  register()
  if Mode.cfg().dummy or Mode.cfg().partners then
@@ -297,7 +301,7 @@ local function tick()
     h.deathPlace=room and Vector(room.pos.x,room.pos.y,room.pos.z) or h.deathPlace or h:GetAbsOrigin()
     if s.phase=="fight" then
      Commons.onDeath(team,id)
-     pcall(NPCs.yaykinOnHeroDeath,id)
+     pcall(NPCs.yaykinOnHeroDeath,id,h)
     end
     R.down(s,id,t) s.revision=(s.revision or 0)+1
     Encounters.world:recordHeroDown(id,h,R.hearts(s,id))
@@ -355,6 +359,7 @@ local function tick()
    allSafe=Evac.tick(team,s,R,t)
   end
   if bossCleared or (s.returning and allSafe) then
+   local lastSafeRoomId=(Evac.state and Evac.state.safeRoomId) or "left"
    s.returning=false
    Evac.cleanup("cleared")
    Commons.onFightEnd(team)
@@ -378,12 +383,17 @@ local function tick()
     for id,h in pairs(team) do
      if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
      reconcilePlayerInventory(id)
-     local yDelta=NPCs.yaykinSettle(id,wasBoss)
+     local yDelta=NPCs.yaykinSettle(id,wasBoss,h)
      if yDelta and yDelta>0 then
       h:ModifyGold(yDelta,true,DOTA_ModifyGold_Unspecified)
      elseif yDelta and yDelta<0 and h.GetGold then
       spendGoldSafe(h,-yDelta)
      end
+     pcall(NPCs.yaykinOnFightComplete,id,h)
+     pcall(NPCs.oracleOnFightComplete)
+     pcall(NPCs.timberOnFightComplete)
+     pcall(NPCs.ogreOnFightComplete)
+     pcall(NPCs.syncHeroNpcModifiers,id,h)
      if wasBoss and Commons.has(id,"heritage") and Commons.grantHeritageCharge then
       pcall(Commons.grantHeritageCharge,id,1)
      end
@@ -396,6 +406,10 @@ local function tick()
      if not okShop then print("[WC] WARN generateShop player="..tostring(id).." "..tostring(shopErr)) end
      pcall(Snowflakes.applyToHero,id,h)
      require("winter.roster").settle(h,id,s)
+    end
+    if not Mode.isTest() and s.phase=="rest" then
+     local stageNpcs=(NPCs.state and NPCs.state.activeRestNpcs and #NPCs.state.activeRestNpcs>0) and NPCs.state.activeRestNpcs or NPCs.getRestNpcsForStage(Campaign.state.normalIndex or s.round or 1,s.act or 1)
+     pcall(H.spawnRestNpcs,"game",lastSafeRoomId,stageNpcs)
     end
     pcall(UISync.syncAll)
    end
@@ -436,6 +450,8 @@ local function tick()
    return 0.1
   end
   local enc=Encounters:start(stage and stage.encounterId or R.trials[s.round],participants,t)
+  pcall(NPCs.cleanupAllTrials)
+  if not Mode.isTest() then pcall(H.cleanupRestNpcs) end
   pcall(Commons.onFightStart,team)
   s.untilTime=enc and enc.endsAt or (t+R.config.duration) s.nextWave=t+R.config.interval s.wave=0
   s.phase="fight" left=#A.foes
@@ -493,6 +509,11 @@ function Activate()
    if u:IsRealHero() and u:GetTeamNumber()==good then
     Encounters.world:recordHeroDamage(u:entindex(),e.damage or 0,atk,infName,u:GetMaxHealth())
     if s.phase=="fight" then pcall(Commons.onHeroDamaged,u:GetPlayerOwnerID(),u,GameRules:GetGameTime()) end
+   elseif NPCs.state.phoenix and u==NPCs.state.phoenix.eggUnit then
+    pcall(NPCs.onPhoenixEggAttacked)
+   elseif NPCs.state.ogreTrial and NPCs.state.ogreTrial.active and u==H.getNpcUnit("ogre_magi") then
+    local atkPid=(atk and not atk:IsNull() and atk.GetPlayerOwnerID and atk:GetPlayerOwnerID()) or 0
+    pcall(NPCs.ogreRollMulticast,atkPid,nil,nil,u)
    elseif u.winterFoe then
     Encounters.world:recordUnitDamage(u,e.damage or 0,atk,infName)
    end
@@ -502,14 +523,36 @@ function Activate()
  ListenToGameEvent("entity_killed",function(e)
   local ok,err=pcall(function()
    local u=e and e.entindex_killed and EntIndexToHScript(e.entindex_killed)
-   if not u or u:IsNull() or not u.winterFoe then return end
+   if not u or u:IsNull() then return end
+   if u.wcTimberTreeIdx then
+    pcall(NPCs.chopTimberTree,u.wcTimberTreeIdx)
+    return
+   end
+   if not u.winterFoe then return end
    local atk=e.entindex_attacker and EntIndexToHScript(e.entindex_attacker)
    Encounters.world:recordUnitDeath(u,atk)
    if s.phase=="fight" and atk and not atk:IsNull() and atk.GetPlayerOwnerID then
     local pid=atk:GetPlayerOwnerID()
     local killerHero=pid and team[pid]
-    if killerHero and not killerHero:IsNull() and killerHero:IsAlive() and Commons.onHeroKill then
-     pcall(Commons.onHeroKill,pid,killerHero,GameRules:GetGameTime())
+    if killerHero and not killerHero:IsNull() and killerHero:IsAlive() then
+     if Commons.onHeroKill then
+      pcall(Commons.onHeroKill,pid,killerHero,GameRules:GetGameTime())
+     end
+     local baseGold=(u.GetGoldBounty and tonumber(u:GetGoldBounty())) or 0
+     if baseGold>0 then
+      local foolBonus=NPCs.applyFoolCreepKillBonus(pid,baseGold,killerHero)
+      if foolBonus>0 and killerHero.ModifyGold then
+       pcall(killerHero.ModifyGold,killerHero,foolBonus,true,DOTA_ModifyGold_Unspecified)
+       if EmitSoundOn then pcall(EmitSoundOn,"General.Coins",killerHero) end
+       if ParticleManager and ParticleManager.CreateParticle and killerHero.GetAbsOrigin then
+        local fx=ParticleManager:CreateParticle("particles/generic_gameplay/lasthit_coins.vpcf",PATTACH_ABSORIGIN_FOLLOW or 1,killerHero)
+        if fx then
+         ParticleManager:SetParticleControl(fx,0,killerHero:GetAbsOrigin())
+         ParticleManager:ReleaseParticleIndex(fx)
+        end
+       end
+      end
+     end
     end
    end
   end)
@@ -542,7 +585,10 @@ function Activate()
    end
    if h:IsIllusion() or h:GetTeamNumber()~=good then return end
    local id=h:GetPlayerOwnerID()
-   if id and id>=0 and (team[id]==h or PlayerResource:GetSelectedHeroEntity(id)==h) then G.prepare(h) end
+   if id and id>=0 and (team[id]==h or PlayerResource:GetSelectedHeroEntity(id)==h) then
+    G.prepare(h)
+    pcall(NPCs.syncHeroNpcModifiers,id,h)
+   end
   end)
   if not ok then print("[WC] WARN npc_spawned "..tostring(err)) end
  end,nil)
@@ -568,7 +614,7 @@ function Activate()
  RosterMod.init(s)
  G.init(s,team)
  local uiOk,uiErr=pcall(function()
-  UISyncRef.init({runState=s,Run=R,Mode=Mode,Gifts=G,Economy=Economy,Snowflakes=Snowflakes,CommonGifts=Commons,NPCs=NPCs,Progression=Campaign,Roster=RosterMod,team=team})
+  UISyncRef.init({runState=s,Run=R,Mode=Mode,Gifts=G,Economy=Economy,Snowflakes=Snowflakes,CommonGifts=Commons,NPCs=NPCs,Progression=Campaign,Roster=RosterMod,Hall=H,team=team})
  end)
  if not uiOk then print("[WC] ERROR initializing UISync "..tostring(uiErr)) end
  local TestTools=require("winter.test_tools").init({runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters})
@@ -852,6 +898,78 @@ function Activate()
    for id=0,23 do if PlayerResource:IsValidPlayerID(id) then PlayerResource:SetCustomTeamAssignment(id,good) end end
   end
  end,nil)
+ if mode.SetExecuteOrderFilter then
+  mode:SetExecuteOrderFilter(function(_,ft)
+   local okO,ret=pcall(function()
+    if not ft or not EntIndexToHScript then return true end
+    local ord=ft.order_type
+    local moveTo=rawget(_G,"DOTA_UNIT_ORDER_MOVE_TO_TARGET")
+    local atkTo=rawget(_G,"DOTA_UNIT_ORDER_ATTACK_TARGET")
+    if ord~=moveTo and ord~=atkTo then return true end
+    local tgt=ft.entindex_target and EntIndexToHScript(ft.entindex_target) or nil
+    if not tgt or (tgt.IsNull and tgt:IsNull()) then return true end
+    local info=H.getInteractableKind and H.getInteractableKind(tgt) or nil
+    if not info then return true end
+    -- Allow attacking Ogre Magi while his Strength-Tester trial is active
+    if info.kind=="npc" and info.id=="ogre_magi" and ord==atkTo and NPCs.state.ogreTrial and NPCs.state.ogreTrial.active then
+     return true
+    end
+    local pid=ft.issuer_player_id_const
+    local hero=pid and team[pid]
+    if not hero or (hero.IsNull and hero:IsNull()) then return false end
+    local dist=(hero:GetAbsOrigin()-tgt:GetAbsOrigin()):Length2D()
+    local openR=(info.kind=="merchant") and H.INTERACT_RADIUS.shopOpen or H.INTERACT_RADIUS.npcOpen
+    local player=PlayerResource and PlayerResource.GetPlayer and PlayerResource:GetPlayer(pid)
+    if dist<=openR then
+     if player and EmitSoundOnClient then pcall(EmitSoundOnClient,"General.ButtonClick",player)
+     elseif EmitSoundOn then pcall(EmitSoundOn,"General.ButtonClick",hero) end
+     if info.kind=="merchant" then
+      UISync.sendShopModal(pid,true,info.id,true)
+     else
+      UISync.sendNpcState(pid,{modalOpen=true,activeNpc=info.id})
+     end
+    else
+     local st=H.playerNear[pid] or {inShopRange=false,shopId=nil,nearbyNpc=nil}
+     st.pendingTarget={kind=info.kind,id=info.id}
+     H.playerNear[pid]=st
+     if hero.MoveToPosition then pcall(hero.MoveToPosition,hero,tgt:GetAbsOrigin()) end
+    end
+    return false
+   end)
+   if not okO then
+    logFilterError("filter.order",ret)
+    return true
+   end
+   return ret~=false
+  end,{})
+ end
+ mode:SetContextThink("winter_interact_poll",function()
+  if not GameRules:IsGamePaused() and GameRules:State_Get()>=DOTA_GAMERULES_STATE_GAME_IN_PROGRESS then
+   pcall(H.pollProximity,team,{
+    onShopRangeChanged=function(pid,inRange,shopId,prevInRange)
+     if prevInRange and not inRange then
+      UISync.sendShopModal(pid,false,"",false)
+     end
+     UISync.sendNpcState(pid)
+    end,
+    onNpcRangeChanged=function(pid,nearbyNpc,prevNpc)
+     if prevNpc and not nearbyNpc then
+      UISync.sendNpcState(pid,{modalOpen=false})
+     else
+      UISync.sendNpcState(pid)
+     end
+    end,
+    onInteractOpen=function(pid,kind,id)
+     if kind=="merchant" then
+      UISync.sendShopModal(pid,true,id,true)
+     else
+      UISync.sendNpcState(pid,{modalOpen=true,activeNpc=id})
+     end
+    end,
+   })
+  end
+  return 0.2
+ end,0.5)
  mode:SetContextThink("winter_orbits",function()
   if s.phase=="fight" and not GameRules:IsGamePaused() then C.tick(team,GameRules:GetGameTime()) end
   return .033

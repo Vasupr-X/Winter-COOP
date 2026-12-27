@@ -966,6 +966,122 @@ function M.init(tt)
    return hit ~= nil and hit.id == "near", "Первая цель на отрезке: " .. tostring(hit and hit.id or "nil")
   end,
  })
+
+ -- =========================================================================
+ -- 10. Direction R: Physical Trade-Room Merchants & Approved NPCs Actions
+ --     (strictly under existing categories: units / encounters / debug)
+ -- =========================================================================
+ reg(tt, {
+  id = "npc.tp_room",
+  label = "NPC: телепорт в торговую комнату",
+  category = "units",
+  params = { { name = "room", label = "Комната", type = "string", options = { "left", "right", "bottom", "north" }, default = "left" } },
+  handler = function(ctx)
+   local h = ctx.hero
+   if not h or (h.IsNull and h:IsNull()) then return false, "Нет героя" end
+   local coords = {
+    left = Vector(-4550, 0, 0),
+    right = Vector(4550, 0, 0),
+    bottom = Vector(0, -5200, -96),
+    north = Vector(0, 4800, 36),
+   }
+   local room = ctx.params.room or "left"
+   local dst = coords[room]
+   if not dst then return false, "Неизвестная комната: " .. tostring(room) end
+   if FindClearSpaceForUnit then
+    FindClearSpaceForUnit(h, dst, true)
+   elseif h.SetAbsOrigin then
+    h:SetAbsOrigin(dst)
+   end
+   return true, "Телепорт в комнату: " .. tostring(room)
+  end,
+ })
+
+ reg(tt, {
+  id = "npc.spawn_all_test",
+  label = "NPC: заспавнить 3 торговцев + всех 7 NPC",
+  category = "units",
+  handler = function()
+   local Hall = tt.hall or require("winter.hall")
+   local mCount = Hall.spawnMerchants and Hall.spawnMerchants() or 0
+   local list = Hall.spawnRestNpcs and Hall.spawnRestNpcs("test") or {}
+   return true, string.format("Торговцев +%d, NPC заспавнено: %d (%s)", mCount, #list, table.concat(list, ", "))
+  end,
+ })
+
+ reg(tt, {
+  id = "npc.open_modal",
+  label = "NPC: открыть окно сервиса NPC",
+  category = "units",
+  params = { { name = "npcId", label = "NPC", type = "string", options = { "master", "oracle", "mephistopheles", "yaykin", "timber", "ogre_magi", "phoenix" }, default = "master" } },
+  handler = function(ctx)
+   local okU, UISync = pcall(require, "winter.ui_sync")
+   if not okU or not UISync or not UISync.sendNpcState then return false, "UISync недоступен" end
+   local npcId = ctx.params.npcId or "master"
+   UISync.sendNpcState(ctx.playerId, { modalOpen = true, activeNpc = npcId })
+   return true, "Открыто окно NPC: " .. tostring(npcId)
+  end,
+ })
+
+ reg(tt, {
+  id = "npc.start_trial",
+  label = "NPC: запустить испытание (timber/ogre/phoenix)",
+  category = "encounters",
+  params = { { name = "npcId", label = "Испытание", type = "string", options = { "timber", "ogre_magi", "phoenix" }, default = "timber" } },
+  handler = function(ctx)
+   local Hall = tt.hall or require("winter.hall")
+   local npcId = ctx.params.npcId or "timber"
+   if npcId == "timber" then
+    local u = Hall.getNpcUnit and Hall.getNpcUnit("timber") or nil
+    local pos = u and u.GetAbsOrigin and u:GetAbsOrigin() or nil
+    NPCs.startTimberTrial(pos, u)
+    return true, "Тимберсоу: спавн 5 зимних сосен"
+   elseif npcId == "ogre_magi" then
+    local u = Hall.getNpcUnit and Hall.getNpcUnit("ogre_magi") or nil
+    NPCs.startOgreTrial(u)
+    return true, "Огр-Маг: режим силомера (20с)"
+   elseif npcId == "phoenix" then
+    NPCs.startPhoenixTrial({})
+    return true, "Феникс: защита яйца Supernova (20 ударов)"
+   end
+   return false, "Неизвестное испытание: " .. tostring(npcId)
+  end,
+ })
+
+ reg(tt, {
+  id = "npc.resolve_trial",
+  label = "NPC: завершить испытание (успех)",
+  category = "encounters",
+  params = { { name = "npcId", label = "Испытание", type = "string", options = { "timber", "ogre_magi", "phoenix" }, default = "timber" } },
+  handler = function(ctx)
+   local Hall = tt.hall or require("winter.hall")
+   local npcId = ctx.params.npcId or "timber"
+   if npcId == "timber" then
+    for i = 1, 5 do NPCs.chopTimberTree(i) end
+    return true, "Тимберсоу: испытание завершено (деревья очищены)"
+   elseif npcId == "ogre_magi" then
+    local u = Hall.getNpcUnit and Hall.getNpcUnit("ogre_magi") or nil
+    NPCs.ogreRollMulticast(ctx.playerId, nil, 5, u)
+    return true, "Огр-Маг: выпал x5! " .. NPCs.OGRE_SWAP_WARNING
+   elseif npcId == "phoenix" then
+    local ok, res = NPCs.completePhoenixTrial()
+    return ok, ok and "Феникс: яйцо защищено, Перерождение открыто!" or ("Ошибка: " .. tostring(res))
+   end
+   return false, "Неизвестное испытание: " .. tostring(npcId)
+  end,
+ })
+
+ reg(tt, {
+  id = "npc.cleanup_all",
+  label = "NPC: очистить все испытания и rest NPC",
+  category = "debug",
+  handler = function()
+   local Hall = tt.hall or require("winter.hall")
+   NPCs.cleanupAllTrials()
+   if Hall.cleanupRestNpcs then Hall.cleanupRestNpcs() end
+   return true, "Все испытания NPC и rest NPC очищены"
+  end,
+ })
 end
 
 return M

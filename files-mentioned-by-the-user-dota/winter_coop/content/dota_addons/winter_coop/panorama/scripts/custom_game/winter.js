@@ -18,6 +18,9 @@
     SHOP_REROLL: "wc_shop_reroll",
     SHOP_TOGGLE_LOCK: "wc_shop_toggle_lock",
     SHOP_BUY_HEART: "wc_shop_buy_heart",
+    SHOP_SELL_ITEM: "wc_shop_sell_item",
+    SHOP_OPEN_CLOSE: "wc_shop_open_close",
+    NPC_ACTION: "wc_npc_action",
     SNOWFLAKE_SOCKET: "wc_snowflake_socket",
     VOID_LOAN_TAKE: "wc_void_loan_take",
     COMMON_GIFT_ACTION: "wc_common_gift_action",
@@ -25,7 +28,9 @@
   };
 
   var EVENTS_S2C = {
-    FEEDBACK: "wc_ui_feedback"
+    FEEDBACK: "wc_ui_feedback",
+    NPC_STATE: "wc_npc_state",
+    SHOP_MODAL: "wc_shop_modal"
   };
 
   var FALLBACK_CARDS = {
@@ -135,9 +140,11 @@
   var shopPanelOpen = false;
   var snowflakesPanelOpen = false;
   var selectedTargetItemUid = "";
+  var npcState = { nearbyNpc: "", nearbyLabel: "", inShopRange: 0, shopId: "", modalOpen: 0, activeNpc: "", npcData: {} };
   var toastGen = 0;
   var shopFeedbackGen = 0;
   var sfFeedbackGen = 0;
+  var npcFeedbackGen = 0;
 
   var EVENTS_LEGACY_C2S = {
     BH_MIX: "winter_mix",
@@ -2202,7 +2209,13 @@
       }
     }
 
-    // Footer buttons: Permanent Heart & Reroll
+    // Footer buttons: Sell Selected, Permanent Heart & Reroll
+    var sellBtn = $("#ShopSellSelectedBtn");
+    if (sellBtn) {
+      sellBtn.enabled = canTransact && Boolean(selItem);
+      $("#ShopSellSelectedLabel").text = selItem ? ("Продать: " + getItemDisplayName(selItem) + " (50%)") : "Продать (выберите предмет)";
+    }
+
     var heartBtn = $("#BuyHeartBtn");
     if (heartBtn) {
       var canBuyHeart = canTransact && hearts < maxHearts && gold >= heartCost;
@@ -2385,6 +2398,182 @@
     }
   }
 
+  function sendNpcAction(npcId, action, extra) {
+    var payload = { npcId: String(npcId || ""), action: String(action || "") };
+    if (extra && typeof extra === "object") {
+      for (var k in extra) {
+        if (extra.hasOwnProperty(k)) {
+          payload[k] = extra[k];
+        }
+      }
+    }
+    sendToServer(EVENTS_C2S.NPC_ACTION, payload);
+  }
+
+  function makeNpcButton(parent, labelText, enabled, onClick) {
+    var b = makeEl("Button", parent, "ActionBtn");
+    b.enabled = Boolean(enabled);
+    makeLabel(b, labelText, "");
+    b.SetPanelEvent("onactivate", onClick);
+    return b;
+  }
+
+  function renderNpcPrompt() {
+    var prompt = $("#NpcInteractPrompt");
+    if (!prompt) {
+      return;
+    }
+    var nearNpc = npcState && npcState.nearbyNpc ? String(npcState.nearbyNpc) : "";
+    var show = nearNpc !== "" && !asBool(npcState.modalOpen);
+    prompt.visible = show;
+    if (show) {
+      var lbl = $("#NpcInteractLabel");
+      if (lbl) {
+        lbl.text = "Поговорить: " + String(npcState.nearbyLabel || nearNpc);
+      }
+    }
+  }
+
+  function renderNpcModal() {
+    var modal = $("#NpcServiceModal");
+    if (!modal) {
+      return;
+    }
+    var isOpen = Boolean(npcState && asBool(npcState.modalOpen) && npcState.activeNpc);
+    modal.visible = isOpen;
+    if (!isOpen) {
+      return;
+    }
+    var npcId = String(npcState.activeNpc || "");
+    var d = npcState.npcData || {};
+    var titleEl = $("#NpcModalTitle");
+    if (titleEl) {
+      titleEl.text = String(d.title || npcState.nearbyLabel || npcId);
+    }
+    var body = $("#NpcModalBody");
+    clearPanel(body);
+    var selItem = ensureValidSelectedItem();
+    var selUid = selItem ? String(selItem.uid || "") : "";
+    var isTest = Boolean(runState && (asBool(runState.test) || asBool(runState.testMode)));
+
+    if (npcId === "master") {
+      makeLabel(body, selItem ? ("Выбран предмет: " + getItemDisplayName(selItem)) : "Выберите предмет в «Снежинки и статы»", "EmptyNote");
+      var services = toArray(d.services);
+      for (var i = 0; i < services.length; i++) {
+        (function (sv) {
+          var costTxt = sv.cost > 0 ? (String(sv.cost) + "g") : (String(Math.round((sv.costPct || 0.75) * 100)) + "%");
+          var txt = String(sv.label || sv.id) + " (" + costTxt + ")" + (asBool(sv.used) ? " [ИСПОЛЬЗ.]" : "");
+          makeNpcButton(body, txt, !asBool(sv.used) && Boolean(selItem), function () {
+            sendNpcAction("master", sv.id, { itemUid: selUid, socketIdx: 1 });
+          });
+        })(services[i]);
+      }
+      makeNpcButton(body, "Отдать в эскроу на заполнение (800g)", Boolean(selItem), function () {
+        sendNpcAction("master", "escrow_fill", { itemUid: selUid });
+      });
+      if (isTest) {
+        makeNpcButton(body, "Завершить тест-визит (вернуть эскроу: " + String(asNum(d.escrowCount, 0)) + ")", true, function () {
+          sendNpcAction("master", "finish_test_visit", {});
+        });
+      }
+    } else if (npcId === "mephistopheles") {
+      makeLabel(body, "Принято сделок: " + String(asNum(d.acceptedCount, 0)), "EmptyNote");
+      var offers = toArray(d.offers);
+      for (var m = 0; m < offers.length; m++) {
+        (function (of) {
+          makeNpcButton(body, "Принять: " + String(of.label || of.id), !asBool(d.visited), function () {
+            sendNpcAction("mephistopheles", "accept", { dealId: String(of.id || "") });
+          });
+        })(offers[m]);
+      }
+      makeNpcButton(body, "Обновить предложения (тест)", isTest, function () {
+        sendNpcAction("mephistopheles", "roll", {});
+      });
+    } else if (npcId === "oracle") {
+      makeLabel(body, "Активная карта: " + String(d.activeCard || "нет"), "EmptyNote");
+      var predRow = makeEl("Panel", body, "ShopCardBtns");
+      for (var st = 0; st <= 3; st++) {
+        (function (starsVal) {
+          makeNpcButton(predRow, String(starsVal) + "★", true, function () {
+            sendNpcAction("oracle", "predict", { stars: starsVal });
+          });
+        })(st);
+      }
+      if (isTest) {
+        makeNpcButton(body, "Проверить прогноз (тест)", true, function () {
+          sendNpcAction("oracle", "resolve_test", {});
+        });
+      }
+    } else if (npcId === "yaykin") {
+      makeLabel(body, asBool(d.hasEgg) ? ("Яйцо активно · +" + String(asNum(d.reward, 3000)) + "g / -" + String(asNum(d.penalty, 1500)) + "g") : "Яйца нет", "EmptyNote");
+      makeNpcButton(body, "Взять яйцо (Акт I, 2 слота)", !asBool(d.hasEgg), function () {
+        sendNpcAction("yaykin", "take_egg", { double: 0 });
+      });
+      makeNpcButton(body, "Взять яйцо (Акт II x2, 2 слота)", !asBool(d.hasEgg), function () {
+        sendNpcAction("yaykin", "take_egg", { double: 1 });
+      });
+      if (isTest) {
+        makeNpcButton(body, "Разбить яйцо (тест смерти)", asBool(d.hasEgg), function () {
+          sendNpcAction("yaykin", "break_test", {});
+        });
+        makeNpcButton(body, "Рассчитать награду босса (тест)", asBool(d.hasEgg) || asBool(d.broken), function () {
+          sendNpcAction("yaykin", "settle_test", {});
+        });
+      }
+    } else if (npcId === "timber") {
+      makeLabel(body, "Сосен срублено: " + String(asNum(d.chopped, 0)) + " / " + String(asNum(d.total, 5)) + " · Стаков: " + String(asNum(d.stacks, 0)) + "/20", "EmptyNote");
+      makeNpcButton(body, "Начать испытание (5 зимних сосен)", !asBool(d.trialActive), function () {
+        sendNpcAction("timber", "start_trial", {});
+      });
+      if (asBool(d.trialActive)) {
+        makeNpcButton(body, "Срубить следующую сосну", true, function () {
+          sendNpcAction("timber", "chop_tree", {});
+        });
+      }
+      var tCost = asNum(d.nextCost, 0);
+      makeNpcButton(body, asNum(d.stacks, 0) < 20 ? ("Купить стак Reactive Armor (" + String(tCost) + "g)") : "Максимум стаков (20/20)", asNum(d.stacks, 0) < 20, function () {
+        sendNpcAction("timber", "buy_stack", {});
+      });
+    } else if (npcId === "ogre_magi") {
+      makeLabel(body, "Ударов: " + String(asNum(d.hits, 0)) + " · Мультикастов: " + String(asNum(d.multicasts, 0)) + (asBool(d.wonX5) ? " · ВЫПАЛО x5!" : ""), "EmptyNote");
+      makeLabel(body, String(d.warning || ""), "SideCardHint");
+      makeNpcButton(body, "Запустить силомер (20с)", !asBool(d.trialActive), function () {
+        sendNpcAction("ogre_magi", "start_trial", {});
+      });
+      makeNpcButton(body, "Бросить мультикаст", true, function () {
+        sendNpcAction("ogre_magi", "roll_multicast", {});
+      });
+      makeNpcButton(body, "Купить бафф Огра (400g)", true, function () {
+        sendNpcAction("ogre_magi", "buy_buff", {});
+      });
+      makeNpcButton(body, "Обмен СИЛ→ИНТ", true, function () {
+        sendNpcAction("ogre_magi", "swap_custom", { direction: "str_to_int", amount: 20 });
+      });
+      makeNpcButton(body, "Обмен ИНТ→СИЛ", true, function () {
+        sendNpcAction("ogre_magi", "swap_custom", { direction: "int_to_str", amount: 20 });
+      });
+      makeNpcButton(body, "Полный обмен СИЛ↔ИНТ (x5)", asBool(d.wonX5) && !asBool(d.swapped), function () {
+        sendNpcAction("ogre_magi", "swap_full", {});
+      });
+    } else if (npcId === "phoenix") {
+      makeLabel(body, "Яйцо: " + String(asNum(d.hitsLeft, 20)) + "/" + String(asNum(d.maxHits, 20)) + (asBool(d.saved) ? " · СПАСЕНО" : ""), "EmptyNote");
+      makeNpcButton(body, "Запустить защиту яйца Supernova", !asBool(d.trialActive), function () {
+        sendNpcAction("phoenix", "start_trial", {});
+      });
+      if (isTest && asBool(d.trialActive)) {
+        makeNpcButton(body, "Удар по яйцу (тест)", true, function () {
+          sendNpcAction("phoenix", "egg_hit_test", {});
+        });
+        makeNpcButton(body, "Завершить защиту успешно (тест)", true, function () {
+          sendNpcAction("phoenix", "complete_trial_test", {});
+        });
+      }
+      makeNpcButton(body, asBool(d.ownsSave) ? "Перерождение уже активно" : "Купить Перерождение (" + String(asNum(d.cost, 1600)) + "g)", asBool(d.saved) && !asBool(d.ownsSave), function () {
+        sendNpcAction("phoenix", "buy_save", {});
+      });
+    }
+  }
+
   function renderAll() {
     if (runState) {
       renderBoard(runState);
@@ -2397,6 +2586,8 @@
     renderHeroTelemetry();
     renderShop();
     renderSnowflakesPanel();
+    renderNpcPrompt();
+    renderNpcModal();
   }
 
   // ------------------------------------------------------------------
@@ -2952,6 +3143,7 @@
 
   $("#ShopClose").SetPanelEvent("onactivate", function () {
     shopPanelOpen = false;
+    sendToServer(EVENTS_C2S.SHOP_OPEN_CLOSE, { open: 0 });
     renderAll();
   });
 
@@ -2973,6 +3165,28 @@
 
   $("#ShopTargetCycleBtn").SetPanelEvent("onactivate", function () {
     cycleSelectedItem();
+  });
+
+  $("#ShopSellSelectedBtn").SetPanelEvent("onactivate", function () {
+    var sel = ensureValidSelectedItem();
+    if (!sel) {
+      showToast(false, "Сначала выберите предмет в «Снежинки и статы»");
+      return;
+    }
+    sendToServer(EVENTS_C2S.SHOP_SELL_ITEM, { itemUid: String(sel.uid) });
+  });
+
+  $("#NpcInteractBtn").SetPanelEvent("onactivate", function () {
+    if (npcState && npcState.nearbyNpc) {
+      sendNpcAction(npcState.nearbyNpc, "open", {});
+    }
+  });
+
+  $("#NpcModalClose").SetPanelEvent("onactivate", function () {
+    npcState.modalOpen = 0;
+    npcState.activeNpc = "";
+    sendNpcAction("", "close", {});
+    renderAll();
   });
 
   $("#BuyHeartBtn").SetPanelEvent("onactivate", function () {
@@ -3135,7 +3349,49 @@
       showInlineFeedback("#ShopFeedback", true, ok, msg);
     } else if (e.category === "snowflake") {
       showInlineFeedback("#SfFeedback", false, ok, msg);
+    } else if (e.category === "npc") {
+      var nf = $("#NpcModalFeedback");
+      if (nf) {
+        npcFeedbackGen += 1;
+        var myNpcGen = npcFeedbackGen;
+        nf.text = String(msg);
+        nf.SetHasClass("Ok", ok);
+        nf.SetHasClass("Err", !ok);
+        nf.visible = true;
+        $.Schedule(3.5, function () {
+          if (myNpcGen === npcFeedbackGen && nf) {
+            nf.visible = false;
+          }
+        });
+      }
     }
+  });
+
+  GameEvents.Subscribe(EVENTS_S2C.SHOP_MODAL, function (e) {
+    if (!e) {
+      return;
+    }
+    shopPanelOpen = asBool(e.open);
+    if (shopPanelOpen) {
+      snowflakesPanelOpen = false;
+    }
+    renderAll();
+  });
+
+  GameEvents.Subscribe(EVENTS_S2C.NPC_STATE, function (e) {
+    if (!e) {
+      return;
+    }
+    npcState = {
+      nearbyNpc: String(e.nearbyNpc || ""),
+      nearbyLabel: String(e.nearbyLabel || ""),
+      inShopRange: asNum(e.inShopRange, 0),
+      shopId: String(e.shopId || ""),
+      modalOpen: asNum(e.modalOpen, 0),
+      activeNpc: String(e.activeNpc || ""),
+      npcData: e.npcData || {}
+    };
+    renderAll();
   });
 
   // CustomNetTables lifecycle

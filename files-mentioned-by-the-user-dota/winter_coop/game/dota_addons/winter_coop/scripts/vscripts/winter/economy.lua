@@ -956,4 +956,92 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
  return { ok = true, offer = offer, item = grantedItem, snowflakeItem = flakeRec, stashEntry = stashEntry, price = price }
 end
 
+local UNSELLABLE_ITEMS = {
+ item_wc_yaykin_egg = true,
+ item_wc_yaykin_egg_slot = true,
+}
+
+-- Server-authoritative 50% refund item sale with anti-dupe and Yaykin egg protection.
+function Economy.sellItem(playerId, itemUid, hero, snowMod)
+ if playerId == nil or type(itemUid) ~= "string" or itemUid == "" then
+  return { ok = false, reason = "invalid_item" }
+ end
+ if not hero or (hero.IsNull and hero:IsNull()) then
+  return { ok = false, reason = "no_hero" }
+ end
+ if hero.GetPlayerOwnerID then
+  local okOwner, ownerId = pcall(hero.GetPlayerOwnerID, hero)
+  if not okOwner or ownerId ~= playerId then
+   return { ok = false, reason = "wrong_hero_owner" }
+  end
+ end
+ snowMod = snowMod or Snowflakes
+ local inv = snowMod and snowMod.playerItems and snowMod.playerItems[playerId]
+ local rec = inv and inv[itemUid] or nil
+ if not rec then
+  return { ok = false, reason = "item_not_found" }
+ end
+ if rec._wcSold then
+  return { ok = false, reason = "already_sold" }
+ end
+ local itemName = tostring(rec.itemName or "")
+ if UNSELLABLE_ITEMS[itemName] then
+  return { ok = false, reason = "unsellable_item" }
+ end
+
+ -- Locate live inventory handle if present (verify not Yaykin egg)
+ local liveItem = nil
+ if type(hero.GetItemInSlot) == "function" then
+  for slot = 0, 14 do
+   local it = hero:GetItemInSlot(slot)
+   if it and (not it.IsNull or not it:IsNull()) then
+    local ei = nil
+    if it.entindex then
+     local okE, v = pcall(it.entindex, it)
+     if okE and type(v) == "number" then ei = v end
+    elseif it.GetEntityIndex then
+     local okE, v = pcall(it.GetEntityIndex, it)
+     if okE and type(v) == "number" then ei = v end
+    end
+    local nm = (it.GetAbilityName and it:GetAbilityName()) or (it.GetName and it:GetName()) or it.name
+    if rec.entindex ~= nil and ei == rec.entindex then
+     if nm and UNSELLABLE_ITEMS[nm] then
+      return { ok = false, reason = "unsellable_item" }
+     end
+     liveItem = it
+     break
+    elseif rec.entindex == nil and liveItem == nil and nm == itemName then
+     liveItem = it
+    end
+   end
+  end
+ end
+
+ local comp = findComponentById(itemName)
+ local baseCost = tonumber(rec.baseCost) or (comp and comp.cost) or tonumber(rec.price) or 0
+ if baseCost <= 0 and liveItem and liveItem.GetCost then
+  local okC, cVal = pcall(liveItem.GetCost, liveItem)
+  if okC and tonumber(cVal) and tonumber(cVal) > 0 then baseCost = tonumber(cVal) end
+ end
+ local refund = math.max(0, math.floor(baseCost * 0.5 + 0.5))
+
+ -- Mark & remove item BEFORE crediting gold so double-submit can never dupe gold.
+ rec._wcSold = true
+ inv[itemUid] = nil
+ if liveItem and hero.RemoveItem then
+  pcall(hero.RemoveItem, hero, liveItem)
+ elseif liveItem and UTIL_Remove then
+  pcall(UTIL_Remove, liveItem)
+ end
+
+ if refund > 0 and hero.ModifyGold then
+  pcall(hero.ModifyGold, hero, refund, true, rawget(_G, "DOTA_ModifyGold_Unspecified") or 0)
+ end
+ if snowMod and type(snowMod.applyToHero) == "function" then
+  pcall(snowMod.applyToHero, playerId, hero)
+ end
+ Trace.log("economy", 1, "SHOP_SELL", "player=" .. tostring(playerId), "uid=" .. itemUid, "item=" .. itemName, "refund=" .. tostring(refund))
+ return { ok = true, itemUid = itemUid, itemName = itemName, refund = refund }
+end
+
 return Economy

@@ -398,6 +398,21 @@ return function(s,team,A,G,R,H)
     local _,msg=TT:execute(id,cmd=="boss" and "boss.start" or "encounter.start",{encounterId=eid,bossId=eid})
     say(msg)
    end
+  elseif cmd=="npc" then
+   local TT=GameRules and GameRules.WinterTestTools
+   if not TT then say("TestTools unavailable") return end
+   local map={
+    tp={"npc.tp_room",{room=arg2~="" and arg2 or "left"}},
+    spawn={"npc.spawn_all_test",{}},
+    open={"npc.open_modal",{npcId=arg2~="" and arg2 or "master"}},
+    trial={"npc.start_trial",{npcId=arg2~="" and arg2 or "timber"}},
+    resolve={"npc.resolve_trial",{npcId=arg2~="" and arg2 or "timber"}},
+    cleanup={"npc.cleanup_all",{}},
+   }
+   local entry=map[arg]
+   if not entry then say("Usage: -wc npc tp|spawn|open|trial|resolve|cleanup [ARG]") return end
+   local _,msg=TT:execute(id,entry[1],entry[2])
+   say(msg)
   elseif cmd=="dev" then
    local TT=GameRules and GameRules.WinterTestTools
    local actionId,param1=e.text:match("^%-wc%s+dev%s+([%w_%.]+)%s*([%w_%-%.]*)")
