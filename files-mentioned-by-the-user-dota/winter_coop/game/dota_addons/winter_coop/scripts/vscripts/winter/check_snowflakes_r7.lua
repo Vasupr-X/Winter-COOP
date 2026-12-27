@@ -535,7 +535,7 @@ local function runInner()
   assert(silTimerCount >= 2, "Silencer Arcane Curse & Global Silence snowflakes must schedule via R.X.timer (got " .. tostring(silTimerCount) .. ")")
 
   -- ----------------------------------------------------------------------
-  -- (g) UISync & Economy stashed Scepter/Shard parity (slots 0..14)
+  -- (g) UISync & Economy Scepter/Shard split: 0..14 shop ownership vs active-only HUD status
   -- ----------------------------------------------------------------------
   local function makeItemHandle(name)
    return {
@@ -553,6 +553,16 @@ local function runInner()
     [11] = makeItemHandle("item_aghanims_shard"),
    },
   })
+  local activeHero = makeOwnedHero({
+   ownerId = 0,
+   name = "npc_dota_hero_sven",
+   scepter = false,
+   gold = 5000,
+   items = {
+    [2] = makeItemHandle("item_ultimate_scepter"),
+   },
+  })
+  activeHero._mods["modifier_item_aghanims_shard"] = {}
   local emptyHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_sven", scepter = false, items = {} })
   local outOfRangeHero = makeOwnedHero({
    ownerId = 0,
@@ -562,12 +572,18 @@ local function runInner()
     [15] = makeItemHandle("item_ultimate_scepter"),
    },
   })
-  assert(UISync.heroHasScepter(stashHero) == true, "UISync.heroHasScepter must detect stashed item_ultimate_scepter (slot 10)")
-  assert(UISync.heroHasShard(stashHero) == true, "UISync.heroHasShard must detect stashed item_aghanims_shard (slot 11)")
+  -- Ownership helpers (shop anti-duplicate): include slots 0..14
+  assert(UISync.heroHasScepter(stashHero) == true, "UISync.heroHasScepter must detect stashed item_ultimate_scepter (slot 10) for shop anti-duplicate")
+  assert(UISync.heroHasShard(stashHero) == true, "UISync.heroHasShard must detect stashed item_aghanims_shard (slot 11) for shop anti-duplicate")
   assert(UISync.heroHasScepter(emptyHero) == false and UISync.heroHasShard(emptyHero) == false,
    "UISync helpers must return false when hero has no Scepter/Shard modifier or item")
   assert(UISync.heroHasScepter(outOfRangeHero) == false,
    "UISync.heroHasScepter must match economy.lua 0..14 slot bound (ignore slot 15)")
+  -- Active HUD helpers: backpack (6..8) and stash (9..14) MUST NOT report active Scepter/Shard!
+  assert(UISync.heroHasActiveScepter(stashHero) == false and UISync.heroHasActiveShard(stashHero) == false,
+   "UISync active HUD helpers must NOT report stashed Scepter/Shard as active")
+  assert(UISync.heroHasActiveScepter(activeHero) == true and UISync.heroHasActiveShard(activeHero) == true,
+   "UISync active HUD helpers must detect active-slot Scepter (0..5) and consumed Shard buff")
 
   local capturedNet = {}
   rawset(_G, "CustomNetTables", {
@@ -581,11 +597,10 @@ local function runInner()
   local UIContract = require("winter.ui_contract")
   UISync.init({ runState = runState, Run = runStub, Economy = Economy, Snowflakes = Snowflakes, CommonGifts = CommonGifts, NPCs = NPCs, team = { [0] = stashHero } })
   UISync.syncPlayerHud(0)
-  local hudFallback = capturedNet[UIContract.NET_TABLES.HUD] and capturedNet[UIContract.NET_TABLES.HUD][UIContract.playerKey(0)]
-  assert(hudFallback and hudFallback.hero.scepter == 1 and hudFallback.hero.shard == 1,
-   "UISync.syncPlayerHud fallback path must report scepter=1 and shard=1 for stashed items")
+  local hudStash = capturedNet[UIContract.NET_TABLES.HUD] and capturedNet[UIContract.NET_TABLES.HUD][UIContract.playerKey(0)]
+  assert(hudStash and hudStash.hero.scepter == 0 and hudStash.hero.shard == 0,
+   "UISync.syncPlayerHud must NOT report stashed Scepter/Shard as active in HUD")
 
-  -- Even when Gifts.hudData returns scepter=0/shard=0, UISync.syncPlayerHud must enforce 0..14 parity
   UISync.reset()
   capturedNet = {}
   UISync.init({
@@ -605,16 +620,16 @@ local function runInner()
      }
     end,
    },
-   team = { [0] = stashHero },
+   team = { [0] = activeHero },
   })
   UISync.syncPlayerHud(0)
   local hudWithGifts = capturedNet[UIContract.NET_TABLES.HUD] and capturedNet[UIContract.NET_TABLES.HUD][UIContract.playerKey(0)]
   assert(hudWithGifts and hudWithGifts.hero.scepter == 1 and hudWithGifts.hero.shard == 1,
-   "UISync.syncPlayerHud must upgrade stale Gifts.hudData scepter/shard flags when items sit in slots 0..14")
+   "UISync.syncPlayerHud must upgrade stale Gifts.hudData scepter/shard flags when Scepter is in active slot 0..5 / Shard buff is active")
 
   local parityShop = Economy.generateShop(0, 1, { hero = "sven", ownsScepter = false, ownsShard = false, heroEntity = stashHero }, {}, RNG.newStream(1234, "parity"), stashHero, NPCs.state)
   assert(parityShop.lastHeroCtx.ownsScepter == true and parityShop.lastHeroCtx.ownsShard == true,
-   "Economy.generateShop lastHeroCtx must agree with UISync for stashed Scepter/Shard")
+   "Economy.generateShop lastHeroCtx must still detect stashed Scepter/Shard (0..14) for anti-duplicate shop rules")
 
   -- ----------------------------------------------------------------------
   -- (h) C3 personal snowflake behavioral math, Client-VM guards & R7_EXCLUDED
@@ -1038,30 +1053,33 @@ local function runWave2CTests(ctx)
    assert(guardMod:GetModifierAttackPointConstant() == nil, "GetModifierAttackPointConstant guard must handle nil parent")
    setIsServer(true)
 
-   local stashedSven = makeOwnedHero({
+   local activeSven = makeOwnedHero({
     ownerId = 0,
     name = "npc_dota_hero_sven",
     scepter = false,
     items = {
-     [10] = makeItemHandle("item_ultimate_scepter"),
-     [11] = makeItemHandle("item_aghanims_shard"),
+     [3] = makeItemHandle("item_ultimate_scepter"),
     },
    })
-   local slot15Only = makeOwnedHero({
+   activeSven._mods["modifier_item_aghanims_shard"] = {}
+   local stashedOnly = makeOwnedHero({
     ownerId = 1,
     name = "npc_dota_hero_sven",
     scepter = false,
-    items = { [15] = makeItemHandle("item_ultimate_scepter") },
+    items = {
+     [6] = makeItemHandle("item_ultimate_scepter"),
+     [11] = makeItemHandle("item_aghanims_shard"),
+    },
    })
-   stashedSven.GetBaseAttackTime = function() return 1.7 end
+   activeSven.GetBaseAttackTime = function() return 1.7 end
    Gifts.mods = {
-    [0] = { h = stashedSven, kind = "sven", on = { 0, 0, 0, 0 }, stance = 1, power = false, temp = {}, perm = 0, limit = 4, SendBuffRefreshToClients = function() end },
-    [1] = { h = slot15Only, kind = "sven", on = { 0, 0, 0, 0 }, stance = 1, power = false, temp = {}, perm = 0, limit = 4, SendBuffRefreshToClients = function() end },
+    [0] = { h = activeSven, kind = "sven", on = { 0, 0, 0, 0 }, stance = 1, power = false, temp = {}, perm = 0, limit = 4, SendBuffRefreshToClients = function() end },
+    [1] = { h = stashedOnly, kind = "sven", on = { 0, 0, 0, 0 }, stance = 1, power = false, temp = {}, perm = 0, limit = 4, SendBuffRefreshToClients = function() end },
    }
    local hd0 = Gifts.hudData(0)
    local hd1 = Gifts.hudData(1)
-   assert(hd0.hero.scepter == 1 and hd0.hero.shard == 1, "Gifts.hudData must detect Scepter/Shard in slots 0..14")
-   assert(hd1.hero.scepter == 0 and hd1.hero.shard == 0, "Gifts.hudData must ignore slot 15")
+   assert(hd0.hero.scepter == 1 and hd0.hero.shard == 1, "Gifts.hudData must detect active Scepter (0..5) and consumed Shard buff")
+   assert(hd1.hero.scepter == 0 and hd1.hero.shard == 0, "Gifts.hudData must NOT report backpack/stashed Scepter/Shard as active")
    local savedPR = rawget(_G, "PlayerResource")
    local savedCGEM = rawget(_G, "CustomGameEventManager")
    local sentGiftsEvent = nil
@@ -1069,11 +1087,11 @@ local function runWave2CTests(ctx)
    rawset(_G, "CustomGameEventManager", { Send_ServerToPlayer = function(_, _, ev, data) if ev == "winter_gifts" then sentGiftsEvent = data end end })
    Gifts.sync(0, Gifts.mods[0])
    assert(sentGiftsEvent and sentGiftsEvent.scepter == 1 and sentGiftsEvent.shard == 1,
-    "Gifts.sync must report scepter=1 and shard=1 for stashed slots 0..14")
+    "Gifts.sync must report scepter=1 and shard=1 for active Scepter/consumed Shard")
    sentGiftsEvent = nil
    Gifts.sync(1, Gifts.mods[1])
    assert(sentGiftsEvent and sentGiftsEvent.scepter == 0 and sentGiftsEvent.shard == 0,
-    "Gifts.sync must ignore slot 15")
+    "Gifts.sync must NOT report backpack/stashed Scepter/Shard as active")
    rawset(_G, "PlayerResource", savedPR)
    rawset(_G, "CustomGameEventManager", savedCGEM)
 

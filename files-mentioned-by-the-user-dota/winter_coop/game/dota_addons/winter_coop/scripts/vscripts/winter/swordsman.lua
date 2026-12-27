@@ -396,7 +396,7 @@ function wc_steps:GetManaCost(i)
   local v=self.BaseClass.GetManaCost(self,i)
   if type(v)=="number" then return v end
  end
- local costs={50,69,88}
+ local costs={50,68,87}
  local idx=math.floor(tonumber(i) or 0)+1
  return costs[math.max(1,math.min(#costs,idx))]
 end

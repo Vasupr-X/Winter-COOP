@@ -329,12 +329,26 @@ function Get-ResourceInfoRerlVtexDeps([string]$ResourceInfoText, [string]$Label 
         throw "RERL dependency check FAILED: resourceinfo output is empty for '$ctx'."
     }
     $knownBlockNames = 'RERL|RED2|REDI|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM'
+    $quotedBlockHeaderPattern = '^\s*(?:={2,}|-{2,})\s*Data\s+for\s+block\s+"([A-Z][A-Z0-9_]{1,7})"\s*(?:={2,}|-{2,})?\s*$'
     $headerPrefix = '(?:={2,}\s*|-{2,}\s*|Block\s*[:=]\s*)(?:(?:[A-Za-z0-9_]+\s+)?[Bb]lock\s*[:=]?\s*)?'
-    $headerLinePattern = '^\s*' + $headerPrefix + '(' + $knownBlockNames + ')\b(?:\s*\([^)]*\))?(?:\s*[:=-]+\s*.*)?\s*$'
-    $unknownTypedHeaderPattern = '^\s*(?:={2,}|-{2,})\s+[A-Za-z0-9_]+\s+[Bb]lock\s+[A-Z][A-Z0-9]{2,3}\s*\(\d+\s*bytes?\)\s*(?:={2,}|-{2,})\s*$'
+    $headerLinePattern = '^\s*' + $headerPrefix + '"?(' + $knownBlockNames + ')"?\b(?:\s*\([^)]*\))?(?:\s*[:=-]+\s*.*)?\s*$'
+    $genericBlockHeaderPattern = '^\s*(?:(?:={2,}|-{2,})\s*.*?\b[Bb]lock\b.*|Block\s*[:=]\s*\S.*)$'
+    $summaryBlockLinePattern = '^\s*--\s*Block\s*:\s*[A-Z][A-Z0-9_]*\s+Size\s*:'
     $curBlock = $null
     $rerlSb = $null
     foreach ($rawLine in ($ResourceInfoText -split "`r?`n")) {
+        # Ignore summary table lines like "-- Block: RERL  Size: 256 ..." so they never open or bleed into RERL
+        if ($rawLine -cmatch $summaryBlockLinePattern) {
+            $curBlock = $null
+            continue
+        }
+        if ($rawLine -cmatch $quotedBlockHeaderPattern) {
+            $curBlock = $Matches[1].ToUpperInvariant()
+            if ($curBlock -ceq "RERL" -and $null -eq $rerlSb) {
+                $rerlSb = New-Object System.Text.StringBuilder
+            }
+            continue
+        }
         if ($rawLine -cmatch $headerLinePattern) {
             $curBlock = $Matches[1].ToUpperInvariant()
             if ($curBlock -ceq "RERL" -and $null -eq $rerlSb) {
@@ -342,7 +356,7 @@ function Get-ResourceInfoRerlVtexDeps([string]$ResourceInfoText, [string]$Label 
             }
             continue
         }
-        if ($rawLine -cmatch $unknownTypedHeaderPattern) {
+        if ($rawLine -cmatch $genericBlockHeaderPattern) {
             $curBlock = $null
             continue
         }

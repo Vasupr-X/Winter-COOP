@@ -53,6 +53,7 @@ local EXCLUDED_COPY_ABILITIES = {
  wc_exit = true,
  wc_client = true,
  wc_drow_slide_multishot = true,
+ wc_jump = true,
  generic_hidden = true,
  ability_capture = true,
  ability_lamp_use = true,
@@ -101,6 +102,13 @@ local KNOWN_SWAPPED_TO_NATIVE = {
  wc_rotate = "wisp_spirits",
  wc_move = "wisp_relocate",
  wc_fire = "batrider_firefly",
+ wc_sven_storm_bolt = "sven_storm_bolt",
+ wc_techies_sticky_bomb = "techies_sticky_bomb",
+ wc_techies_reactive_tazer = "techies_reactive_tazer",
+ wc_techies_suicide = "techies_suicide",
+ wc_primal_beast_trample = "primal_beast_trample",
+ wc_primal_beast_rock_throw = "primal_beast_rock_throw",
+ wc_primal_beast_pulverize = "primal_beast_pulverize",
 }
 
 local function resolveSwappedNative(name)

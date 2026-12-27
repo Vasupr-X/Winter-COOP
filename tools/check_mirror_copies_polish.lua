@@ -699,7 +699,7 @@ check("SNAPSHOT_FIDELITY_ABILITIES_ITEMS_SNOWFLAKES_COMMON_GIFTS", function()
  assert(abNames["special_bonus_unique_sven_1"] == 1, "Leveled hidden talent must be copied")
  assert(abNames["special_bonus_unique_sven_2"] == nil, "Unleveled talent must be skipped")
  assert(abNames["sven_vanquisher"] == 1, "Leveled innate must be copied")
- assert(abNames["wc_sven_storm_bolt"] == 4, "Custom ability past slot 5 must be copied")
+ assert(abNames["sven_storm_bolt"] == 4 and abNames["wc_sven_storm_bolt"] == nil, "Swapped custom ability past slot 5 (wc_sven_storm_bolt) must map to native sven_storm_bolt at level 4")
  assert(abNames["sven_shard_sub"] == 1, "Sub-ability past slot 5 must be copied")
  assert(abNames["wc_exit"] == nil and abNames["wc_client"] == nil and abNames["wc_drow_slide_multishot"] == nil and abNames["generic_hidden"] == nil,
   "Excluded/hidden placeholder abilities must be skipped")

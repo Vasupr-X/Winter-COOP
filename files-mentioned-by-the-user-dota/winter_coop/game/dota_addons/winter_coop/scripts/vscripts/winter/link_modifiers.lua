@@ -48,6 +48,10 @@ function LinkModifiers.registerAll()
  reg("modifier_wc_lycan_feral_pounce_buff", "winter/modifier_wc_lycan_feral_pounce", motionNone)
  reg("modifier_wc_sven_bolt_flight", "winter/modifier_wc_sven_bolt_flight", motionBoth)
  reg("modifier_wc_snowflakes", "winter/modifier_wc_snowflakes", motionNone)
+ reg("modifier_wc_warcry_bonus", "winter/modifier_wc_sf_bonuses", motionNone)
+ reg("modifier_wc_gods_strength_bonus", "winter/modifier_wc_sf_bonuses", motionNone)
+ reg("modifier_wc_lycan_wolf_bonus", "winter/modifier_wc_sf_bonuses", motionNone)
+ reg("modifier_wc_frost_arrow_slow_bonus", "winter/modifier_wc_sf_bonuses", motionNone)
 
  -- Brewmaster Package 6 cyclic active ultimate R
  reg("modifier_wc_brew_fire_fury", "winter/modifier_wc_brew_cyclic", motionNone)

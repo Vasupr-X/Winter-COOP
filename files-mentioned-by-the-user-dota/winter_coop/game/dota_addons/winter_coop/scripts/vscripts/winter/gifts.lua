@@ -16,9 +16,10 @@ local B,J,D,S="bounty_hunter","juggernaut","drow_ranger","silencer"
 local names={bane=true,earth_spirit=true,faceless_void=true,chen=true,wisp=true,puck=true,batrider=true,templar_assassin=true,lycan=true,lich=true,sven=true,primal_beast=true,techies=true,rubick=true,brewmaster=true,pudge=true,[B]=true,[J]=true,[D]=true,[S]=true}
 local function now() return GameRules:GetGameTime() end
 local function live(u) return u and not u:IsNull() and u:IsAlive() end
-local function heroHasSlotItem(h,itemName)
+local function heroHasActiveSlotItem(h,itemName)
  if not h or (h.IsNull and h:IsNull()) or type(h.GetItemInSlot)~="function" then return false end
- for slot=0,14 do
+ -- Active inventory slots 0..5 only; backpack (6..8) and stash (9..14) grant no active Scepter effect.
+ for slot=0,5 do
   local it=h:GetItemInSlot(slot)
   if it and (not it.IsNull or not it:IsNull()) then
    local nm=(it.GetAbilityName and it:GetAbilityName()) or (it.GetName and it:GetName()) or it.name
@@ -27,16 +28,17 @@ local function heroHasSlotItem(h,itemName)
  end
  return false
 end
-local function heroHasScepterParity(h)
+local function heroHasActiveScepter(h)
  if not h or (h.IsNull and h:IsNull()) then return false end
  if h.HasScepter and h:HasScepter() then return true end
  if h.HasModifier and (h:HasModifier("modifier_item_ultimate_scepter_consumed") or h:HasModifier("modifier_item_ultimate_scepter")) then return true end
- return heroHasSlotItem(h,"item_ultimate_scepter")
+ return heroHasActiveSlotItem(h,"item_ultimate_scepter")
 end
-local function heroHasShardParity(h)
+local function heroHasActiveShard(h)
  if not h or (h.IsNull and h:IsNull()) then return false end
+ if h.HasShard and h:HasShard() then return true end
  if h.HasModifier and h:HasModifier("modifier_item_aghanims_shard") then return true end
- return heroHasSlotItem(h,"item_aghanims_shard")
+ return false
 end
 local function sfStat(h,key)
  if IsServer and not IsServer() then return 0 end
@@ -961,8 +963,8 @@ function G.hudData(pid)
  local mp=math.floor(tonumber(h.GetMana and h:GetMana()) or 0)
  local maxMp=math.max(0,math.floor(tonumber(h.GetMaxMana and h:GetMaxMana()) or 0))
  local level=math.floor(tonumber(h.GetLevel and h:GetLevel()) or 1)
- local scepter=heroHasScepterParity(h) and 1 or 0
- local shard=heroHasShardParity(h) and 1 or 0
+ local scepter=heroHasActiveScepter(h) and 1 or 0
+ local shard=heroHasActiveShard(h) and 1 or 0
  local vitalActive=(m.kind=="lich" and m.on and m.on[4]==1) and 1 or 0
  local costFrac=0.15
  local okCfg,ccfg=pcall(require,"winter.complex_cfg")
@@ -1059,8 +1061,8 @@ function G.sync(id,m)
  end
  local ok,err=pcall(function() Pack.sync(m) Y.sync(m) Z.sync(m) R.call(m,"sync") end)
  if not ok and m.packError~=err then m.packError=err T.note("ERROR","swap",m.kind,err) end
- local scepter=heroHasScepterParity(m.h) and 1 or 0
- local shard=heroHasShardParity(m.h) and 1 or 0
+ local scepter=heroHasActiveScepter(m.h) and 1 or 0
+ local shard=heroHasActiveShard(m.h) and 1 or 0
  local bhWheelPayload,bhMixPayload=nil,nil
  local bhSig=""
  if m.kind=="bounty_hunter" then

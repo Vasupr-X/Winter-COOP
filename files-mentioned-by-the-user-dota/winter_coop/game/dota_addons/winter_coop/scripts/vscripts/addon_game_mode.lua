@@ -634,8 +634,11 @@ function Activate()
      end
     end
     if not ft or (ft.damage or 0)<=0 then return true end
-    -- Pass 1.5 Personal Snowflake flat/interval damage bonuses (before Io Empathy split; skip Brewmaster stagger).
-    if not isBrewStagger and ft.entindex_inflictor_const and ft.entindex_attacker_const and EntIndexToHScript then
+    -- Pass 1.5 Personal Snowflake flat/interval damage bonuses (before Io Empathy split; skip Brewmaster stagger & reflection).
+    local dmgFlags=tonumber(ft.damage_flags or 0) or 0
+    local reflFlag=rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 16
+    local isReflection=(bit and bit.band and bit.band(dmgFlags,reflFlag)~=0) or false
+    if not isBrewStagger and not isReflection and ft.entindex_inflictor_const and ft.entindex_attacker_const and EntIndexToHScript then
      local okSf,errSf=pcall(function()
       local inf=EntIndexToHScript(ft.entindex_inflictor_const)
       local atk=EntIndexToHScript(ft.entindex_attacker_const)
@@ -651,7 +654,9 @@ function Activate()
        local b=sfStat(atk,"puck_4")
        if b>0 then ft.damage=ft.damage+b end
       elseif infName=="lich_frost_shield" then
-       local b=sfStat(atk,"lich_5")
+       -- Resolve Lich caster via inflictor:GetCaster() first in case engine attributes Frost Shield damage to the shielded ally.
+       local src=(inf.GetCaster and inf:GetCaster()) or atk
+       local b=sfStat(src,"lich_5")
        if b>0 then
         -- UNVERIFIED_L3: confirm lich_frost_shield interval key name in live Dota 2 KV.
         local iv=(inf.GetSpecialValueFor and tonumber(inf:GetSpecialValueFor("interval"))) or 0

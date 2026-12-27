@@ -121,8 +121,10 @@ end
 wc_snow=class({})
 function wc_snow:GetCooldown(l)
  local h=self:GetCaster()
- local o=h and h:FindAbilityByName("lich_frost_nova")
- local base=(o and o.GetCooldown and o:GetCooldown(l)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,l)) or 0
+ local o=h and h.FindAbilityByName and h:FindAbilityByName("lich_frost_nova")
+ local base=(o and type(o.GetCooldown)=="function" and o:GetCooldown(l))
+  or (self.BaseClass and type(self.BaseClass.GetCooldown)=="function" and self.BaseClass.GetCooldown(self,l))
+  or 7
  if base<=0 then return 0 end
  return math.max(0.1,base+sfStat(h,"lich_3"))
 end

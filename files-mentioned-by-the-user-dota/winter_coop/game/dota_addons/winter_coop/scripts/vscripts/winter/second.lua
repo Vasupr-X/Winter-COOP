@@ -103,6 +103,7 @@ end
 local _cachedProfiler=nil
 local function classifyProfilerCast(name)
  if type(name)~="string" or name=="" or name=="wc_exit" or name=="wc_client" then return nil end
+ if name=="rubick_fade_bolt" then return "cast_damage" end
  if name:find("stun") or name:find("bolt") or name:find("hook") or name:find("hex") or name:find("silence")
   or name:find("grip") or name:find("sleep") or name:find("chronosphere") or name:find("roar")
   or name:find("tornado") or name:find("coil") or name:find("fissure") or name:find("stomp")
@@ -120,37 +121,47 @@ local function classifyProfilerCast(name)
  return "cast_damage"
 end
 local function recordHeroProfilerOrder(e)
- local pid=e and e.issuer_player_id_const
- if type(pid)~="number" or pid<0 then return end
- local ot=e.order_type
- if not ot then return end
- local actionKind,castName=nil,nil
- if ot==DOTA_UNIT_ORDER_ATTACK_TARGET then
-  actionKind="engage_melee"
-  for _,idx in pairs(e.units or {}) do
-   local u=EntIndexToHScript(idx)
-   if X.valid(u) and u.IsRangedAttacker then
-    local okR,isR=pcall(u.IsRangedAttacker,u)
+ pcall(function()
+  local pid=type(e)=="table" and e.issuer_player_id_const
+  if type(pid)~="number" or pid<0 then return end
+  local ot=e.order_type
+  if not ot then return end
+  local actionKind,castName=nil,nil
+  if ot==DOTA_UNIT_ORDER_ATTACK_TARGET then
+   actionKind="engage_melee"
+   local chosen=nil
+   if type(e.units)=="table" then
+    for _,idx in pairs(e.units) do
+     local u=type(idx)=="number" and EntIndexToHScript(idx) or nil
+     if X.valid(u) then
+      if not chosen then chosen=u end
+      if u.IsRealHero and u:IsRealHero() then chosen=u break end
+     end
+    end
+   end
+   if X.valid(chosen) and chosen.IsRangedAttacker then
+    local okR,isR=pcall(chosen.IsRangedAttacker,chosen)
     if okR and isR then actionKind="hold_attack" end
    end
-   break
+  elseif ot==DOTA_UNIT_ORDER_CAST_TARGET or ot==DOTA_UNIT_ORDER_CAST_POSITION
+   or ot==DOTA_UNIT_ORDER_CAST_NO_TARGET or ot==DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION then
+   local abIdx=tonumber(e.entindex_ability) or -1
+   local a=abIdx>0 and EntIndexToHScript(abIdx) or nil
+   if X.valid(a) and a.GetAbilityName then
+    castName=a:GetAbilityName()
+    actionKind=classifyProfilerCast(castName)
+   end
   end
- elseif ot==DOTA_UNIT_ORDER_CAST_TARGET or ot==DOTA_UNIT_ORDER_CAST_POSITION
-  or ot==DOTA_UNIT_ORDER_CAST_NO_TARGET or ot==DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION then
-  local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
-  if X.valid(a) and a.GetAbilityName then
-   castName=a:GetAbilityName()
-   actionKind=classifyProfilerCast(castName)
+  if not actionKind then return end
+  if _cachedProfiler==nil then
+   local okP,prof=pcall(require,"winter.ai.player_profiler")
+   _cachedProfiler=(okP and type(prof)=="table" and type(prof.recordMatchAction)=="function") and prof or false
   end
- end
- if not actionKind then return end
- if _cachedProfiler==nil then
-  local okP,prof=pcall(require,"winter.ai.player_profiler")
-  _cachedProfiler=(okP and type(prof)=="table" and type(prof.recordMatchAction)=="function") and prof or false
- end
- if _cachedProfiler then
-  pcall(_cachedProfiler.recordMatchAction,pid,actionKind,castName,X.now())
- end
+  if _cachedProfiler then
+   local nowT=(X.now and X.now()) or 0
+   _cachedProfiler.recordMatchAction(pid,actionKind,castName,nowT)
+  end
+ end)
 end
 function Y.init(mode)
  for _,name in ipairs({"gust_ice","inside","rage","pounce_rush","orbit","satellite","arrows","bite_ice"}) do

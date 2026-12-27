@@ -309,11 +309,10 @@ function Manager:update(t)
   world={enemyCount=0}
  end
 
- -- Scheduled captain spawn
+ -- Scheduled captain spawn (retry with brief backoff if arena cap temporarily blocked spawn)
  local capSched=self.active.captainSchedule
- if capSched and not self.active.captainSpawned and now>=capSched.at then
-  self.active.captainSpawned=true
-  local okCap,errCap=pcall(self.queueGroup,self,{
+ if capSched and not self.active.captainSpawned and now>=capSched.at and now>=(self.active.captainRetryAt or 0) then
+  local okCap,queuedCap=pcall(self.queueGroup,self,{
    groupId="captain",
    waveIndex=3,
    count=1,
@@ -323,8 +322,16 @@ function Manager:update(t)
    captain=true,
    telegraphed=true,
   })
-  if not okCap then logLifecycleError(self,"queueGroup(captain)",errCap,now) end
-  pcall(self.events.emit,self.events,"captain_spawned",{encounterId=self.active.id,kind=capSched.kind})
+  if not okCap then
+   logLifecycleError(self,"queueGroup(captain)",queuedCap,now)
+   self.active.captainRetryAt=now+2.0
+  elseif tonumber(queuedCap) and tonumber(queuedCap)>0 then
+   self.active.captainSpawned=true
+   self.active.captainRetryAt=nil
+   pcall(self.events.emit,self.events,"captain_spawned",{encounterId=self.active.id,kind=capSched.kind})
+  else
+   self.active.captainRetryAt=now+2.0
+  end
  end
 
  -- Periodic reinforcement policy

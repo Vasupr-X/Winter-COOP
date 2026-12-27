@@ -1021,8 +1021,10 @@ try {
                             }
                             Write-Output "[INFO] RERL check PASS for '$vmatRel': $($rerlDeps -join ', ')"
                         }
+                    } elseif (-not $AllowSyntheticCompilerForTest) {
+                        throw "RERL dependency check FAILED: resourceinfo.exe not found under '$resolvedDotaRoot\game\bin\win64' (pass -ResourceInfoExe or repair Dota 2 Workshop Tools; real map builds fail closed without RERL verification)."
                     } else {
-                        Write-Output "[WARN] resourceinfo.exe not found under '$resolvedDotaRoot\game\bin\win64'; skipping post-compile RERL .vtex_c dependency check."
+                        Write-Output "[WARN] [TEST-ONLY] resourceinfo.exe not provided under -AllowSyntheticCompilerForTest; skipping RERL check."
                     }
                 }
 

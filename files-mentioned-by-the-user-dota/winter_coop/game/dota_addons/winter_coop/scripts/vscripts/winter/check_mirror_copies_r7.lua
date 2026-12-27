@@ -579,17 +579,32 @@ local function run()
   Mirror.executeAction({ entity = rangedCopy }, "engage_melee", makeUnit("npc_dota_hero_sven", makeVec(700, 0, 0), DOTA_TEAM_GOODGUYS, true, 0), {}, { now = 20 })
   assert(#rangedCopy._casts == 0, "Ranged copy must NEVER Blink into melee on engage_melee")
 
-  -- Swapped wc_* abilities map back to native Dota abilities at the same level
+  -- Swapped wc_* abilities (including pack.lua swaps) map back to native Dota abilities at the same level; wc_jump is excluded
   local swapHero = makeUnit("npc_dota_hero_lich", makeVec(0, 0, 0), DOTA_TEAM_GOODGUYS, true, 5)
   swapHero:AddAbility("wc_orbit", { level = 2 })
+  swapHero:AddAbility("wc_jump", { level = 2 })
   swapHero:AddAbility("wc_drow_slide_multishot", { level = 3 })
   swapHero:AddAbility("wc_reverse_hook", { level = 4 })
+  swapHero:AddAbility("wc_sven_storm_bolt", { level = 4 })
+  swapHero:AddAbility("wc_techies_sticky_bomb", { level = 3 })
+  swapHero:AddAbility("wc_techies_reactive_tazer", { level = 2 })
+  swapHero:AddAbility("wc_techies_suicide", { level = 4 })
+  swapHero:AddAbility("wc_primal_beast_trample", { level = 3 })
+  swapHero:AddAbility("wc_primal_beast_rock_throw", { level = 1 })
+  swapHero:AddAbility("wc_primal_beast_pulverize", { level = 2 })
   local swapSnap = Mirror.captureBuildSnapshot(swapHero, 5)
   local swapMap = {}
   for _, ab in ipairs(swapSnap.abilities) do swapMap[ab.name] = ab.level end
-  assert(swapMap["lich_chain_frost"] == 2, "wc_orbit must map back to lich_chain_frost at same level")
+  assert(swapMap["lich_chain_frost"] == 2 and swapMap["wc_jump"] == nil, "wc_orbit must map back to lich_chain_frost and wc_jump must be excluded")
   assert(swapMap["drow_ranger_multishot"] == 3 and swapMap["wc_drow_slide_multishot"] == nil, "wc_drow_slide_multishot must map back to drow_ranger_multishot at same level")
   assert(swapMap["pudge_meat_hook"] == 4, "wc_reverse_hook must map back to pudge_meat_hook at same level")
+  assert(swapMap["sven_storm_bolt"] == 4 and swapMap["wc_sven_storm_bolt"] == nil, "wc_sven_storm_bolt must map to sven_storm_bolt")
+  assert(swapMap["techies_sticky_bomb"] == 3 and swapMap["wc_techies_sticky_bomb"] == nil, "wc_techies_sticky_bomb must map to techies_sticky_bomb")
+  assert(swapMap["techies_reactive_tazer"] == 2 and swapMap["wc_techies_reactive_tazer"] == nil, "wc_techies_reactive_tazer must map to techies_reactive_tazer")
+  assert(swapMap["techies_suicide"] == 4 and swapMap["wc_techies_suicide"] == nil, "wc_techies_suicide must map to techies_suicide")
+  assert(swapMap["primal_beast_trample"] == 3 and swapMap["wc_primal_beast_trample"] == nil, "wc_primal_beast_trample must map to primal_beast_trample")
+  assert(swapMap["primal_beast_rock_throw"] == 1 and swapMap["wc_primal_beast_rock_throw"] == nil, "wc_primal_beast_rock_throw must map to primal_beast_rock_throw")
+  assert(swapMap["primal_beast_pulverize"] == 2 and swapMap["wc_primal_beast_pulverize"] == nil, "wc_primal_beast_pulverize must map to primal_beast_pulverize")
 
   -- allyUnderFire must NOT self-trigger when only self is low HP; peel_ally gated on control/ally-defensive
   local noPeelAct, _, noPeelScores = Mirror.scoreActions(

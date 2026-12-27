@@ -584,8 +584,9 @@ local function fly(a,m,from,target,visited,isBounce,originPos)
  m._bhFlights=m._bhFlights or {}
  m._bhFlights[a]=m._bhFlights[a] or {}
  m._bhFlights[a][id]=true
+ local nat=native(a)
  local opts={Ability=a,Target=target,EffectName=isBounce and FX_TOSS_BOUNCE or X.fx.toss,
-  iMoveSpeed=native(a):GetSpecialValueFor("speed"),bDodgeable=true,bIsAttack=false,bVisibleToEnemies=true,
+  iMoveSpeed=(nat and nat.GetSpecialValueFor and nat:GetSpecialValueFor("speed")) or 1000,bDodgeable=true,bIsAttack=false,bVisibleToEnemies=true,
   ExtraData={flight=id}}
  if srcEnt then
   opts.Source=srcEnt
@@ -621,7 +622,8 @@ function wc_toss:OnProjectileThink_ExtraData(p,k)
  if not s or s.epoch~=X.epoch or not X.valid(s.m) or s.m.h.wcGone then return end
  if not s.prev then s.prev=p return end
  local h=s.m.h
- local width=native(self):GetSpecialValueFor("passthrough_width")
+ local nat=native(self)
+ local width=(nat and nat.GetSpecialValueFor and nat:GetSpecialValueFor("passthrough_width")) or 150
  for _,u in ipairs(FindUnitsInLine(h:GetTeamNumber(),s.prev,p,nil,width,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,0)) do
   if u.winterFoe and u~=s.target then impact(self,s,u,true) end
  end
@@ -639,7 +641,9 @@ function wc_toss:OnProjectileHit_ExtraData(u,p,k)
  impact(self,s,u,false)
  if not X.live(m.h) or s.epoch~=X.epoch or not X.valid(m) or m.h.wcGone then return true end
  local nextTargets={}
- for _,v in ipairs(X.all(m.h,hitPos,native(self):GetSpecialValueFor("bounce_aoe"))) do
+ local nat=native(self)
+ local bounceAoe=(nat and nat.GetSpecialValueFor and nat:GetSpecialValueFor("bounce_aoe")) or 1200
+ for _,v in ipairs(X.all(m.h,hitPos,bounceAoe)) do
   if not s.visited[v] and v.winterFoe and (m.marks[v] or -1)>X.now() and not v:IsMagicImmune() then table.insert(nextTargets,v) end
  end
  if #nextTargets>0 and m.on[1]==1 and not s.visited.split and wasTracked then

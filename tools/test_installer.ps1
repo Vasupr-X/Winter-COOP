@@ -430,7 +430,7 @@ exit 0
     return $stubCmd
 }
 
-function Write-SyntheticResourceInfoStub([string]$Dir, [ValidateSet("ok", "missing_dep", "fail_exit", "no_rerl")][string]$Mode = "ok") {
+function Write-SyntheticResourceInfoStub([string]$Dir, [ValidateSet("ok", "ok_quoted", "missing_dep", "fail_exit", "no_rerl")][string]$Mode = "ok") {
     $stubPs = Join-Path $Dir "stub_resourceinfo.ps1"
     $stubCmd = Join-Path $Dir "stub_resourceinfo.cmd"
     $body = @'
@@ -454,7 +454,13 @@ if ($mode -eq "no_rerl") {
 }
 $norm = $inPath.Replace('\', '/').ToLowerInvariant()
 Write-Output "Resource Type: vmat"
-Write-Output "--- vmat block RERL (256 bytes) ---"
+if ($mode -eq "ok_quoted") {
+    Write-Output "-- Block: RERL  Size: 256 bytes"
+    Write-Output "-- Block: XXXX  Size: 64 bytes"
+    Write-Output "--- Data for block `"RERL`" ---"
+} else {
+    Write-Output "--- vmat block RERL (256 bytes) ---"
+}
 if ($norm.EndsWith("/materials/wc_frost/court.vmat_c")) {
     Write-Output "  00: 0x0000000011223344  materials/wc_frost/court_tga_11223344.vtex"
     Write-Output "  01: 0x0000000099aabbcc  materials/wc_frost/court_vmat_g_tspecular_99aabbcc.vtex"
@@ -468,7 +474,13 @@ if ($norm.EndsWith("/materials/wc_frost/court.vmat_c")) {
     [Console]::Error.WriteLine("[STUB resourceinfo] unexpected input: $inPath")
     exit 9
 }
-Write-Output "--- vmat block DATA (128 bytes) ---"
+if ($mode -eq "ok_quoted") {
+    Write-Output "--- Data for block `"XXXX`" ---"
+    Write-Output "  leaked_unknown = `"materials/wc_frost/court_vmat_g_tbleed_unknown_deadbeef.vtex`""
+    Write-Output "--- Data for block `"DATA`" ---"
+} else {
+    Write-Output "--- vmat block DATA (128 bytes) ---"
+}
 Write-Output "  g_tColor = `"materials/wc_frost/court_vmat_g_tignored_data_block_12345678.vtex`""
 exit 0
 '@
@@ -1526,6 +1538,7 @@ try {
     Seed-FakeDotaRoot $rerlDota
     $rerlInfo = Seed-ProvenanceRepo $rerlRepo "inner_5280"
     $riOk = Write-SyntheticResourceInfoStub (Join-Path $tmpRoot "ri_ok") -Mode "ok"
+    $riQuoted = Write-SyntheticResourceInfoStub (Join-Path $tmpRoot "ri_quoted") -Mode "ok_quoted"
     $riMissing = Write-SyntheticResourceInfoStub (Join-Path $tmpRoot "ri_missing") -Mode "missing_dep"
     $riFail = Write-SyntheticResourceInfoStub (Join-Path $tmpRoot "ri_fail") -Mode "fail_exit"
     $riNoRerl = Write-SyntheticResourceInfoStub (Join-Path $tmpRoot "ri_norerl") -Mode "no_rerl"
@@ -1536,6 +1549,16 @@ try {
         "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riOk, "-AllowSyntheticCompilerForTest")
     $rerlManObj = if (Test-Path -LiteralPath $rerlInfo.manifest_file) { Get-Content -LiteralPath $rerlInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
     $rerlOkMeta = ($null -ne $rerlManObj -and $rerlManObj.verification_results.compile_exit_codes.'rerl:court.vmat_c' -eq 0 -and $rerlManObj.verification_results.compile_exit_codes.'rerl:winter_coliseum.vmat_c' -eq 0 -and [bool]$rerlManObj.tool_versions.resourceinfo.synthetic)
+
+    # Quoted Valve header format ('--- Data for block "RERL" ---') + unknown block ('XXXX') bleed isolation
+    $rerlQuotedRepo = Join-Path $tmpRoot "repo_rerl_quoted"
+    $rerlQuotedDota = Join-Path $tmpRoot "dota_rerl_quoted"
+    Seed-FakeDotaRoot $rerlQuotedDota
+    $null = Seed-ProvenanceRepo $rerlQuotedRepo "inner_5280"
+    $rerlQuotedRun = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $rerlQuotedRepo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $rerlQuotedRepo, "-DotaRoot", $rerlQuotedDota,
+        "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
+        "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riQuoted, "-AllowSyntheticCompilerForTest")
 
     # Clean fresh repo for negative RERL tests to confirm refusal, ZERO copy-back, and stale manifest removal
     $rerlNegRepo = Join-Path $tmpRoot "repo_rerl_neg"
@@ -1568,9 +1591,9 @@ try {
         "-GeometryProfile", "inner_5280", "-CompileTargets", "map",
         "-CompilerExe", $okCompiler, "-ResourceInfoExe", $riNoRerl, "-AllowSyntheticCompilerForTest")
 
-    Assert-Test ($rerlOkRun.exit_code -eq 0 -and $rerlOkMeta -and $rerlRefused.exit_code -eq 1 -and $rerlRefused.stdout.Contains("Non-resourceinfo executable") -and $rerlMissRun.exit_code -eq 1 -and $rerlMissRun.stdout.Contains("RERL dependency check FAILED") -and $rerlMissRun.stdout.Contains("court_vmat_g_tmissing_deadbeef.vtex_c") -and $rerlNegNoCopyBack -and $rerlNegStaleGone -and $rerlNegScratch -eq 0 -and $rerlFailRun.exit_code -eq 1 -and $rerlNoBlockRun.exit_code -eq 1 -and $rerlNoBlockRun.stdout.Contains("no RERL block found")) `
+    Assert-Test ($rerlOkRun.exit_code -eq 0 -and $rerlOkMeta -and $rerlQuotedRun.exit_code -eq 0 -and $rerlRefused.exit_code -eq 1 -and $rerlRefused.stdout.Contains("Non-resourceinfo executable") -and $rerlMissRun.exit_code -eq 1 -and $rerlMissRun.stdout.Contains("RERL dependency check FAILED") -and $rerlMissRun.stdout.Contains("court_vmat_g_tmissing_deadbeef.vtex_c") -and $rerlNegNoCopyBack -and $rerlNegStaleGone -and $rerlNegScratch -eq 0 -and $rerlFailRun.exit_code -eq 1 -and $rerlNoBlockRun.exit_code -eq 1 -and $rerlNoBlockRun.stdout.Contains("no RERL block found")) `
         "proto_l3a_rerl_dependency_check_pass_and_fail_fast" `
-        "okExit=$($rerlOkRun.exit_code), okMeta=$rerlOkMeta, refusedExit=$($rerlRefused.exit_code), missExit=$($rerlMissRun.exit_code), noCopyBack=$rerlNegNoCopyBack, staleGone=$rerlNegStaleGone, scratch=$rerlNegScratch, failExit=$($rerlFailRun.exit_code), noRerlExit=$($rerlNoBlockRun.exit_code)"
+        "okExit=$($rerlOkRun.exit_code), quotedExit=$($rerlQuotedRun.exit_code), okMeta=$rerlOkMeta, refusedExit=$($rerlRefused.exit_code), missExit=$($rerlMissRun.exit_code), noCopyBack=$rerlNegNoCopyBack, staleGone=$rerlNegStaleGone, scratch=$rerlNegScratch, failExit=$($rerlFailRun.exit_code), noRerlExit=$($rerlNoBlockRun.exit_code)"
 
     Write-Output "--- Installer Harness Summary: $script:failCount FAIL, $script:passCount PASS ---"
     if ($script:failCount -gt 0) { exit 1 }
