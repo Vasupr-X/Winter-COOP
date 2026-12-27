@@ -1314,6 +1314,7 @@ function NPCs.phoenixBuySelfSupernova(playerId, goldAvailable, cost, hero)
  cost = math.max(0, math.floor(rawCost)) -- [П]
  local p = NPCs.state.phoenix
  if not p or not p.saved then return false, "phoenix_not_saved", cost end
+ if p.selfNovaOwners and p.selfNovaOwners[playerId] then return false, "already_owns", cost end
  local avail = isEntValid(hero) and hero.GetGold and (tonumber(hero:GetGold()) or 0) or (tonumber(goldAvailable) or 0)
  if avail ~= avail or avail < cost then return false, "not_enough_gold", cost end
  if isEntValid(hero) and cost > 0 then
@@ -1424,17 +1425,20 @@ local TIMBER_TREE_OFFSETS = {
 function NPCs.cleanupTimberTrial()
  local tt = NPCs.state.timberTrial
  if not tt then return end
- for _, fx in ipairs(tt.fxList or {}) do safeDestroyFx(fx) end
+ local trees = tt.trees or {}
+ local fxList = tt.fxList or {}
+ tt.active = false
+ tt.trees = {}
  tt.fxList = {}
- for _, tree in ipairs(tt.trees or {}) do
+ for _, fx in ipairs(fxList) do safeDestroyFx(fx) end
+ for _, tree in ipairs(trees) do
   if isEntValid(tree) then
+   tree.wcTimberTreeIdx = nil
    if tree.CutDown then pcall(tree.CutDown, tree, -1)
    elseif tree.ForceKill then pcall(tree.ForceKill, tree, false)
    else removeEnt(tree) end
   end
  end
- tt.trees = {}
- tt.active = false
 end
 
 function NPCs.startTimberTrial(anchorPos, timberUnit)
@@ -1479,14 +1483,20 @@ end
 function NPCs.chopTimberTree(idx)
  local tt = NPCs.state.timberTrial
  if not tt or not tt.active then return false, "trial_not_active" end
- local tree = idx and tt.trees and tt.trees[idx] or nil
- if not tree then
+ local tree = nil
+ if idx ~= nil then
+  tree = tt.trees and tt.trees[idx] or nil
+  if not tree or not isEntValid(tree) then return false, "already_chopped" end
+ else
   for i, cand in ipairs(tt.trees or {}) do
    if isEntValid(cand) then tree = cand; idx = i; break end
   end
  end
  if not tree or not isEntValid(tree) then return false, "no_tree" end
  local tPos = tree.GetAbsOrigin and tree:GetAbsOrigin() or nil
+ -- Detach before CutDown/ForceKill so synchronous entity_killed cannot re-enter or double-count.
+ tree.wcTimberTreeIdx = nil
+ tt.trees[idx] = nil
  local tu = tt.unit
  if isEntValid(tu) then
   if tPos and tu.MoveToPosition then pcall(tu.MoveToPosition, tu, tPos) end
@@ -1500,7 +1510,6 @@ function NPCs.chopTimberTree(idx)
  if tree.CutDown then pcall(tree.CutDown, tree, -1)
  elseif tree.ForceKill then pcall(tree.ForceKill, tree, false)
  else removeEnt(tree) end
- tt.trees[idx] = nil
  tt.chopped = (tt.chopped or 0) + 1
  if tt.chopped >= (tt.total or 5) then
   tt.active = false

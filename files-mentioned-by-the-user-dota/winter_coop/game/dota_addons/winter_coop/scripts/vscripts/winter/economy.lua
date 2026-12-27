@@ -986,7 +986,20 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
  local function rollbackPendingBuy()
   if not (pendingBuy and pendingBuy.consumed and snowMod) then return end
   if pendingBuy.crafted and pendingBuy.crafted.uid and snowMod.playerItems and snowMod.playerItems[pid] then
-   snowMod.playerItems[pid][pendingBuy.crafted.uid] = nil
+   if pendingBuy.inheritedExisting then
+    -- Preserve pre-existing components/snowflakes on inherited crafted item; undo ONLY the appended pending socket.
+    local rec = snowMod.playerItems[pid][pendingBuy.crafted.uid] or pendingBuy.crafted
+    if rec and type(rec.sockets) == "table" and pendingBuy.prevSocketCount ~= nil then
+     while #rec.sockets > pendingBuy.prevSocketCount do
+      table.remove(rec.sockets)
+     end
+    end
+    if rec and pendingBuy.prevMaxSockets ~= nil then
+     rec.maxSockets = pendingBuy.prevMaxSockets
+    end
+   else
+    snowMod.playerItems[pid][pendingBuy.crafted.uid] = nil
+   end
   end
   if pendingBuy.stashEntry and snowMod.playerStash and type(snowMod.playerStash[pid]) == "table" then
    local stList = snowMod.playerStash[pid]

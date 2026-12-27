@@ -764,7 +764,9 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
 
  local function applyPendingToCrafted(rec)
   rec.sockets = rec.sockets or {}
-  rec.maxSockets = math.max(1, math.floor(tonumber(rec.maxSockets) or 1)) + 1
+  local prevCount = #rec.sockets
+  local prevMax = math.max(1, math.floor(tonumber(rec.maxSockets) or 1))
+  rec.maxSockets = prevMax + 1
   if pending.socket ~= nil then
    rec.sockets[#rec.sockets + 1] = pending.socket
    if #rec.sockets > rec.maxSockets then
@@ -773,6 +775,9 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
   end
   pending.consumed = true
   pending.crafted = rec
+  pending.inheritedExisting = true
+  pending.prevSocketCount = prevCount
+  pending.prevMaxSockets = prevMax
   pending.combinedItemName = rec.itemName
  end
 
@@ -872,6 +877,7 @@ function Snowflakes.reconcileInventory(playerId, hero, opts)
    trackedEntIdx[chosen.entindex] = crafted.uid
    pending.consumed = true
    pending.crafted = crafted
+   pending.inheritedExisting = false
    pending.combinedItemName = chosen.itemName
    changed = true
    Trace.log("economy", 1, "SNOWFLAKE_PENDING_BUY_COMBINE", "player=" .. tostring(playerId), chosen.itemName)

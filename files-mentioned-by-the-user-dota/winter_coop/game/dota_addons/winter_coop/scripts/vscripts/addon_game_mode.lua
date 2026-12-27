@@ -342,7 +342,22 @@ local function tick()
     pcall(function() require("winter.roster").settle(h,id,s) end)
    end
    if s.campaign then advanceCampaign(t,true) else s.phase="test_idle" end
-   if s.phase=="rest" then refreshRestShops() end
+   if s.phase=="rest" then
+    refreshRestShops()
+    if not Mode.isTest() then
+     local stageNpcs=(NPCs.state and NPCs.state.activeRestNpcs and #NPCs.state.activeRestNpcs>0) and NPCs.state.activeRestNpcs or NPCs.getRestNpcsForStage(Campaign.state.normalIndex or s.round or 1,s.act or 1)
+     pcall(H.spawnRestNpcs,"game","bottom",stageNpcs)
+     local hasMaster=false
+     for _,nId in ipairs(stageNpcs or {}) do
+      if nId=="master" then hasMaster=true break end
+     end
+     if hasMaster then
+      for id,h in pairs(team) do
+       if h and not h:IsNull() then pcall(NPCs.claimMasterEscrow,id,h) end
+      end
+     end
+    end
+   end
   end
  elseif s.phase=="fight" then
   Encounters:update(t)
@@ -523,10 +538,12 @@ function Activate()
     Encounters.world:recordHeroDamage(u:entindex(),e.damage or 0,atk,infName,u:GetMaxHealth())
     if s.phase=="fight" then pcall(Commons.onHeroDamaged,u:GetPlayerOwnerID(),u,GameRules:GetGameTime()) end
    elseif NPCs.state.phoenix and u==NPCs.state.phoenix.eggUnit then
-    pcall(NPCs.onPhoenixEggAttacked)
+    if not atk or atk:IsNull() or not atk.GetTeamNumber or atk:GetTeamNumber()~=good then
+     pcall(NPCs.onPhoenixEggAttacked)
+    end
    elseif NPCs.state.ogreTrial and NPCs.state.ogreTrial.active and u==H.getNpcUnit("ogre_magi") then
     local atkPid=(atk and not atk:IsNull() and atk.GetPlayerOwnerID and atk:GetPlayerOwnerID()) or -1
-    if type(atkPid)=="number" and atkPid>=0 and e.entindex_inflictor~=nil then
+    if type(atkPid)=="number" and atkPid>=0 and inf~=nil and not (inf.IsNull and inf:IsNull()) then
      pcall(NPCs.ogreRollMulticast,atkPid,nil,nil,u)
     end
    elseif u.winterFoe then
