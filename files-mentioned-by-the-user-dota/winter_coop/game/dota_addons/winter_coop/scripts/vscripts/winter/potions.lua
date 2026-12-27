@@ -21,16 +21,26 @@ local function apply(u,k,mult)
  if k==1 then
   if isBlue then return end
   u:Heal(u:GetMaxHealth()*C.restore*eff,nil)
- elseif k==2 then u:GiveMana(u:GetMaxMana()*C.restore*eff)
- elseif k==3 then u:AddNewModifier(u,nil,"modifier_wc_tipsy",{duration=C.time})
+ elseif k==2 then
+  u:GiveMana(u:GetMaxMana()*C.restore*eff)
+  if isBlue and u.FindModifierByName then
+   local bm=u:FindModifierByName("modifier_wc_blue")
+   if bm and bm.SyncVitalMana then bm:SyncVitalMana() end
+  end
+ elseif k==3 then u:AddNewModifier(u,nil,"modifier_wc_tipsy",{duration=C.time*eff})
  else
   local n=0
   X.timer(u,1,function()
    if not X.live(u) then return end
-   if not (u.HasModifier and u:HasModifier("modifier_wc_blue")) then
+   local blueNow=u.HasModifier and u:HasModifier("modifier_wc_blue")
+   if not blueNow then
     u:Heal(u:GetMaxHealth()*C.regen*eff,nil)
    end
    u:GiveMana(u:GetMaxMana()*C.regen*eff)
+   if blueNow and u.FindModifierByName then
+    local bm=u:FindModifierByName("modifier_wc_blue")
+    if bm and bm.SyncVitalMana then bm:SyncVitalMana() end
+   end
    n=n+1 if n<C.time then return 1 end
   end)
  end

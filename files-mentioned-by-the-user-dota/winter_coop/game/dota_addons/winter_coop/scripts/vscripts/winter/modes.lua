@@ -1,5 +1,6 @@
 return function(R)
 local BossImmunity=require("winter.boss_immunity")
+local ArenaCfg=require("winter.arena_cfg")
 local X=R.X
 local S,F=R.modules.silencer,R.modules.batrider
 local cfg=require("winter.complex_cfg")
@@ -62,6 +63,14 @@ function S.healCurseAlly(h,v,a,dt)
  end
  return amount
 end
+local function canCommandArmyUnit(u)
+ if not X.live(u) then return false end
+ if u.IsStunned and u:IsStunned() then return false end
+ if u.IsCommandRestricted and u:IsCommandRestricted() then return false end
+ if u.IsCurrentlyHorizontalMotionControlled and u:IsCurrentlyHorizontalMotionControlled() then return false end
+ if u.IsCurrentlyVerticalMotionControlled and u:IsCurrentlyVerticalMotionControlled() then return false end
+ return true
+end
 function S.cleanup(m)
  if not m then return end
  if m.buff then
@@ -75,9 +84,12 @@ function S.cleanup(m)
  end
  if m.army then
   for u in pairs(m.army) do
-   if X.live(u) then u:Stop() end
+   if canCommandArmyUnit(u) and u.Stop then u:Stop() end
    m.army[u]=nil
   end
+ end
+ if m.armyOrders then
+  for u in pairs(m.armyOrders) do m.armyOrders[u]=nil end
  end
  if m.h then
   curseFx[m.h]=nil
@@ -137,15 +149,30 @@ function S.tick(m,e,h,on)
  local p=h:GetAbsOrigin() local diff=p-(m.moveP or p) m.moveP=p
  local go=on[4]==1 and X.live(h) and h:IsMoving() and diff:Length2D()>1 and diff:Length2D()<240 and not h:IsStunned()
  m.army=m.army or {}
+ m.armyOrders=m.armyOrders or {}
  for u in pairs(m.army) do
   if not X.live(u) or not go or not u:HasModifier("modifier_winter_mute") then
-   if X.live(u) then u:Stop() end m.army[u]=nil
+   if canCommandArmyUnit(u) and u.Stop then u:Stop() end
+   m.army[u]=nil
+   m.armyOrders[u]=nil
+  elseif not canCommandArmyUnit(u) then
+   m.armyOrders[u]=nil
   end
  end
- if on[4]==1 and X.live(h) then
+ if go then
+  local dir=diff:Normalized()
+  local stepVec=dir*220
   R.foes(h,p,FIND_UNITS_EVERYWHERE,function(u)
-   if not BossImmunity.isBoss(u) and u:HasModifier("modifier_winter_mute") and not u:IsStunned() then
-    if go then m.army[u]=true u:MoveToPosition(u:GetAbsOrigin()+diff:Normalized()*220) else u:Stop() end
+   if not BossImmunity.isBoss(u) and u:HasModifier("modifier_winter_mute") and canCommandArmyUnit(u) then
+    local dest=u:GetAbsOrigin()+stepVec
+    local prev=m.armyOrders[u]
+    local sameDir=prev and prev.dir and (prev.dir.x*dir.x+prev.dir.y*dir.y)>0.96
+    local nearPrev=prev and prev.dest and (dest-prev.dest):Length2D()<100
+    m.army[u]=true
+    if not (sameDir and nearPrev) then
+     m.armyOrders[u]={dir=dir,dest=dest}
+     if u.MoveToPosition then u:MoveToPosition(dest) end
+    end
    end
   end)
  end
@@ -230,7 +257,10 @@ end
 R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
  if not m.air then return end
  p=GetGroundPosition(p,h)
- if not GridNav:IsTraversable(p) or GridNav:IsBlocked(p) then a:EndCooldown() return end
+ if ArenaCfg and ArenaCfg.clampPointToCourt then
+  p=GetGroundPosition(ArenaCfg.clampPointToCourt(Vector(0,0,0),p),h)
+ end
+ if GridNav and (not GridNav:IsTraversable(p) or GridNav:IsBlocked(p)) then a:EndCooldown() return end
  m.air.p=p
  local radius=R.val(o,"explosion_radius",400)
  local fallTime=cfg.air.fallTime or 0.85
@@ -242,7 +272,26 @@ R.skill("salvo","batrider_flamebreak",function(m,a,o,h,u,p)
  for i=1,3 do
   local theta=(i-1)*2.0944+0.35
   local offsetDir=Vector(math.cos(theta),math.sin(theta),0)
-  local q=GetGroundPosition(p+offsetDir*cfg.air.spacing,h)
+  local rawQ=p+offsetDir*cfg.air.spacing
+  if ArenaCfg and ArenaCfg.clampPointToCourt then
+   rawQ=ArenaCfg.clampPointToCourt(Vector(0,0,0),rawQ)
+  end
+  local q=GetGroundPosition(rawQ,h)
+  if GridNav and (not GridNav:IsTraversable(q) or GridNav:IsBlocked(q)) then
+   local found=nil
+   for _,frac in ipairs({0.66,0.33}) do
+    local candRaw=p+offsetDir*(cfg.air.spacing*frac)
+    if ArenaCfg and ArenaCfg.clampPointToCourt then
+     candRaw=ArenaCfg.clampPointToCourt(Vector(0,0,0),candRaw)
+    end
+    local cand=GetGroundPosition(candRaw,h)
+    if GridNav:IsTraversable(cand) and not GridNav:IsBlocked(cand) then
+     found=cand
+     break
+    end
+   end
+   q=found or p
+  end
   local delay=(i-1)*stagger
   local skyOrigin=q-offsetDir*skyDrift+Vector(0,0,skyH)
   local bomb={cancelled=false}

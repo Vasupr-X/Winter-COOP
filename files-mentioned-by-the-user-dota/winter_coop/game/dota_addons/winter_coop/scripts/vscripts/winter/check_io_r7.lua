@@ -710,9 +710,21 @@ local function runSuite()
   end
   assert(hitSeg1 == 1 and hitSeg2 == 1 and hitMid == 0, "Shard must hit both portal segments once each and skip empty space between portals")
 
-  -- Unlinking last ally drops Tether MS back to 0
+  -- Unlinking last ally drops Tether MS back to 0 (server AND Client-VM stack sync!)
   castAs(spells.link, h, a1)
   assert(charge:GetModifierMoveSpeedBonus_Percentage() == 0, "Tether MS must return to 0 after unlinking last ally")
+  assert(charge:GetStackCount() == 0, "Tether MS stack count must return to 0 after unlinking last ally")
+  -- Client-VM read check: flipping IsServer -> false still reports synced stack count
+  castAs(spells.link, h, a1)
+  assert(charge:GetStackCount() == 12, "Tether MS stack count must sync to 12 when linked")
+  local origIsServer = _G.IsServer
+  _G.IsServer = function() return false end
+  assert(charge:GetModifierMoveSpeedBonus_Percentage() == 12, "Client VM must read synced Tether MS stack (12)")
+  _G.IsServer = origIsServer
+  castAs(spells.link, h, a1)
+  _G.IsServer = function() return false end
+  assert(charge:GetModifierMoveSpeedBonus_Percentage() == 0, "Client VM must read 0 after unlink")
+  _G.IsServer = origIsServer
  end
 
  -- =========================================================================
@@ -787,23 +799,50 @@ local function runSuite()
   stepTimers(now + 0.10)
   assert(countActiveTimers() == 0, "Portal thinker must auto-stop after cleanup")
 
-  -- Verify Portal B seamless periodic visual refresh across full 25s lifetime + expiry cleanup
+  -- Verify BOTH Portal A (blue entrance) and Portal B (endpoint) refresh cleanly every 2.8s across full 25s lifetime + expiry cleanup
   fxCreated = {}
+  local destroyOrder = {}
+  local origDestroy = ParticleManager.DestroyParticle
+  local origCreate = ParticleManager.CreateParticle
+  ParticleManager.DestroyParticle = function(self, id, imm)
+   if activeFx[id] then destroyOrder[#destroyOrder + 1] = "D:" .. tostring(activeFx[id]) end
+   return origDestroy(self, id, imm)
+  end
+  ParticleManager.CreateParticle = function(self, path, attach, owner)
+   destroyOrder[#destroyOrder + 1] = "C:" .. tostring(path)
+   return origCreate(self, path, attach, owner)
+  end
   castAs(spells.move, h, nil, makeVec(1000, 0, 0))
   assert(countActiveFx() == 2 and countActiveTimers() == 1)
-  local portalBCreates = 0
-  for step = 1, 24 do
+  local portalACreates, portalBCreates = 0, 0
+  -- Advance past first 2.8s refresh and verify both portals refreshed with destroy-before-create ordering
+  stepTimers(now + 2.9)
+  assert(countActiveFx() == 2, "Exactly 2 persistent portal FX must remain after 2.8s refresh")
+  local firstRefreshAIdx, firstDestroyAIdx
+  for idx, ev in ipairs(destroyOrder) do
+   if ev == "D:" .. X.fx.portalA and not firstDestroyAIdx then firstDestroyAIdx = idx end
+   if ev == "C:" .. X.fx.portalA and firstDestroyAIdx and not firstRefreshAIdx then firstRefreshAIdx = idx end
+  end
+  assert(firstDestroyAIdx and firstRefreshAIdx and firstDestroyAIdx < firstRefreshAIdx,
+   "Portal A refresh must destroy & release previous handle before recreating")
+  for step = 1, 21 do
    stepTimers(now + 1.0)
    assert(countActiveFx() == 2, "Exactly 2 persistent portal FX must stay active across 25s (step " .. step .. ", got " .. countActiveFx() .. ")")
   end
+  ParticleManager.DestroyParticle = origDestroy
+  ParticleManager.CreateParticle = origCreate
   for _, rec in ipairs(fxCreated) do
-   if rec.path == X.fx.portalB then
+   if rec.path == X.fx.portalA then
+    portalACreates = portalACreates + 1
+    assert(rec.cps and rec.cps[1] == nil, "Refreshed Portal A must NOT pollute CP1 with 110")
+   elseif rec.path == X.fx.portalB then
     portalBCreates = portalBCreates + 1
     assert(rec.cps and rec.cps[1] == nil, "Refreshed Portal B must NOT pollute CP1 with 110")
    end
   end
+  assert(portalACreates >= 8, "Portal A must seamlessly refresh every 2.8s across 25s lifetime (got " .. portalACreates .. " creates)")
   assert(portalBCreates >= 8, "Portal B must seamlessly refresh across 25s lifetime (got " .. portalBCreates .. " creates)")
-  stepTimers(now + IoR7.CFG.portalDuration - 24.0 + 0.2)
+  stepTimers(now + IoR7.CFG.portalDuration - 23.9 + 0.2)
   assert(countActiveFx() == 0 and countActiveTimers() == 0 and IoR7.activePortals[h:entindex()] == nil, "Expired portals must clear FX, state, and auto-stop thinker")
  end
 

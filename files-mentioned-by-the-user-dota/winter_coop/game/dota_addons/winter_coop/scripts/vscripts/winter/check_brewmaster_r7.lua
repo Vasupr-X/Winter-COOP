@@ -779,6 +779,174 @@ local function runSuite()
   assert(ok9NoG3, "sf_brewmaster_9 must remain compatible when Gift 3 is absent")
  end
 
+ -- 12. potions.lua on Lich Vital Mana (modifier_wc_blue) + Tipsy duration scaling with brewmaster_8
+ do
+  now = 900.0
+  local origModels = X.models
+  local origProp = X.prop
+  X.models = X.models or {}
+  local droppedProps = {}
+  X.prop = function(k, p)
+   local obj = {
+    _null = false,
+    _pos = p,
+    IsNull = function(s) return s._null end,
+    SetAbsOrigin = function(s, np) s._pos = np end,
+   }
+   droppedProps[#droppedProps + 1] = obj
+   return obj
+  end
+  local origAll = X.all
+  X.all = function(h, p, r, both)
+   local out = {}
+   for _, u in ipairs(allUnits) do
+    if u:IsAlive() and not u:IsNull() and (both or u:GetTeamNumber() ~= h:GetTeamNumber()) then
+     if (u:GetAbsOrigin() - p):Length2D() <= r then out[#out + 1] = u end
+    end
+   end
+   return out
+  end
+  local prevPack = package.loaded["winter.pack_common"]
+  local prevPot = package.loaded["winter.potions"]
+  local prevSf = package.loaded["winter.snowflakes"]
+  local prevRandVec = _G.RandomVector
+  _G.RandomVector = function() return makeVec(0, 0, 0) end
+  local brew8Bonus = 20
+  package.loaded["winter.pack_common"] = X
+  package.loaded["winter.potions"] = nil
+  package.loaded["winter.snowflakes"] = {
+   getStat = function(_, key) return key == "brewmaster_8" and brew8Bonus or 0 end,
+  }
+  local Potions = require("winter.potions")
+  local DrinkCfg = require("winter.complex_cfg").drink
+
+  local function makeLich(pos, mana, maxMana)
+   local u = makeUnit("npc_dota_hero_lich", _G.DOTA_TEAM_GOODGUYS, pos, { isHero = true, hp = mana, maxHp = maxMana })
+   u._mana = mana
+   u._maxMana = maxMana
+   u._heals = {}
+   u._manaGains = {}
+   function u:GetMana() return self._mana end
+   function u:GetMaxMana() return self._maxMana end
+   function u:SetMana(v) self._mana = math.max(0, math.min(self._maxMana, v)) end
+   function u:Heal(amt)
+    self._heals[#self._heals + 1] = amt
+    self._hp = math.min(self._maxHp, self._hp + amt)
+   end
+   function u:GiveMana(amt)
+    self._manaGains[#self._manaGains + 1] = amt
+    self._mana = math.min(self._maxMana, self._mana + amt)
+   end
+   local blue = u:AddNewModifier(u, nil, "modifier_wc_blue", { duration = -1 })
+   blue._vital = mana
+   blue._maxMana = maxMana
+   blue._syncedHp = mana
+   blue._syncedMana = mana
+   function blue:SyncVitalMana()
+    local delta = u._mana - (self._syncedMana or u._mana)
+    if delta > 0 then self._vital = math.min(self._maxMana, self._vital + delta) end
+    self._syncedMana = u._mana
+    self._syncedHp = math.floor(self._vital + 0.5)
+    u:SetHealth(self._syncedHp)
+    u:SetMana(self._vital)
+   end
+   return u, blue
+  end
+
+  local brewer = makeUnit("npc_dota_hero_brewmaster", _G.DOTA_TEAM_GOODGUYS, makeVec(500, 0, 0), { isHero = true })
+
+  -- k==1 HP potion: MUST NOT heal or restore Lich Vital Mana
+  allUnits = { brewer }
+  local lich1, blue1 = makeLich(makeVec(10, 0, 0), 400, 1000)
+  allUnits[#allUnits + 1] = lich1
+  rollIntOverrides = { 10 } -- weight 35 -> k=1
+  Potions.drop(brewer, makeVec(10, 0, 0))
+  advanceTo(902.0)
+  assert(#lich1._heals == 0 and #lich1._manaGains == 0 and approx(blue1._vital, 400), "k==1 HP potion must NOT restore Lich Vital Mana")
+
+  -- k==2 Mana potion: MUST restore Lich Vital Mana via GiveMana (with brewmaster_8 +20% scaling!) and NO Heal
+  allUnits = { brewer }
+  local lich2, blue2 = makeLich(makeVec(10, 0, 0), 400, 1000)
+  allUnits[#allUnits + 1] = lich2
+  rollIntOverrides = { 50 } -- 50 > 35, 15 <= 25 -> k=2
+  Potions.drop(brewer, makeVec(10, 0, 0))
+  advanceTo(904.0)
+  local expectedManaGain = 1000 * DrinkCfg.restore * 1.2
+  assert(#lich2._heals == 0, "k==2 Mana potion must NEVER call Heal on Lich")
+  assert(#lich2._manaGains == 1 and approx(lich2._manaGains[1], expectedManaGain), "k==2 must scale mana restore with brewmaster_8 (+20%)")
+  assert(approx(blue2._vital, 400 + expectedManaGain) and lich2:GetHealth() == math.floor(400 + expectedManaGain + 0.5),
+   "k==2 Mana potion must update Lich Vital Mana immediately")
+
+  -- k==3 Tipsy potion: duration MUST scale with eff (brewmaster_8 +20% -> 30 * 1.2 = 36s)
+  allUnits = { brewer }
+  local lich3 = makeLich(makeVec(10, 0, 0), 500, 1000)
+  allUnits[#allUnits + 1] = lich3
+  rollIntOverrides = { 70 } -- 70-35=35, 35-25=10 <= 15 -> k=3
+  Potions.drop(brewer, makeVec(10, 0, 0))
+  advanceTo(906.0)
+  local tipsyMod = lich3:FindModifierByName("modifier_wc_tipsy")
+  assert(tipsyMod and approx(tipsyMod._duration, DrinkCfg.time * 1.2), "k==3 Tipsy duration must scale with brewmaster_8 eff")
+
+  -- k==4 Mixed regen potion: MUST restore ONLY mana component on Lich (0 Heal calls, mana synced to Vital Mana)
+  allUnits = { brewer }
+  local lich4, blue4 = makeLich(makeVec(10, 0, 0), 400, 1000)
+  allUnits[#allUnits + 1] = lich4
+  rollIntOverrides = { 90 } -- k=4
+  Potions.drop(brewer, makeVec(10, 0, 0))
+  advanceTo(910.0)
+  assert(#lich4._heals == 0, "k==4 mixed potion must NEVER call Heal on Lich")
+  assert(#lich4._manaGains >= 2 and blue4._vital > 400, "k==4 mixed potion must restore ONLY its mana component into Lich Vital Mana")
+
+  package.loaded["winter.pack_common"] = prevPack
+  package.loaded["winter.potions"] = prevPot
+  package.loaded["winter.snowflakes"] = prevSf
+  _G.RandomVector = prevRandVec
+  X.models = origModels
+  X.prop = origProp
+  X.all = origAll
+  allUnits = {}
+  timers = {}
+ end
+
+ -- 13. Drunken Stagger: ArenaCfg court clamp, GridNav:IsTraversable guard, and HMC skip
+ do
+  now = 1000.0
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
+  local hEdge, mEdge = newBrew({ pos = makeVec(0, lim - 3, 0), fwd = makeVec(1, 0, 0), moving = true, on = { 0, 0, 1, 0 } })
+  rollPctResult = 10
+  rollFloatOverrides = { 30.0, 0.6 }
+  rollIntOverrides = { 10, 0 } -- +y drift right toward edge
+  B.tick(mEdge, nil, hEdge, mEdge.on)
+  advanceTo(1000.7)
+  assert(hEdge:GetAbsOrigin().y <= lim + 1e-3, "Drunken Stagger must clamp inside ArenaCfg court limit (got y=" .. tostring(hEdge:GetAbsOrigin().y) .. ")")
+  B.cleanup(mEdge)
+
+  -- Blocked GridNav stops drift cleanly
+  local origTrav = _G.GridNav.IsTraversable
+  _G.GridNav.IsTraversable = function(_, p) return p.y <= 5 end
+  local hWall, mWall = newBrew({ pos = makeVec(0, 0, 0), fwd = makeVec(1, 0, 0), moving = true, on = { 0, 0, 1, 0 } })
+  rollPctResult = 10
+  rollFloatOverrides = { 30.0, 0.6 }
+  rollIntOverrides = { 10, 0 }
+  B.tick(mWall, nil, hWall, mWall.on)
+  advanceTo(1000.7)
+  assert(hWall:GetAbsOrigin().y <= 5 + 1e-3, "Drunken Stagger must respect GridNav:IsTraversable")
+  _G.GridNav.IsTraversable = origTrav
+  B.cleanup(mWall)
+
+  -- Horizontal motion control skips stagger completely
+  local hHmc, mHmc = newBrew({ pos = makeVec(0, 0, 0), fwd = makeVec(1, 0, 0), moving = true, on = { 0, 0, 1, 0 } })
+  hHmc.IsCurrentlyHorizontalMotionControlled = function() return true end
+  rollPctResult = 10
+  rollFloatOverrides = { 30.0, 0.6 }
+  rollIntOverrides = { 10, 0 }
+  B.tick(mHmc, nil, hHmc, mHmc.on)
+  advanceTo(1000.7)
+  assert(hHmc:GetAbsOrigin().x == 0 and hHmc:GetAbsOrigin().y == 0, "Drunken Stagger must skip while IsCurrentlyHorizontalMotionControlled")
+  B.cleanup(mHmc)
+ end
+
  print("[WC] Brewmaster R7 behavioral tests passed")
 end
 
