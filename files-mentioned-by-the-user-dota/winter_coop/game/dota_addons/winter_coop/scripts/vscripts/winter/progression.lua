@@ -130,27 +130,35 @@ function Progression.advanceStage(stars, killRatio, teamState, failed)
   Trace.log("economy", 1, "STAGE_RETRY_FINAL", "stage=" .. tostring(st.encounterId))
   return st, { payouts = {}, restNpcs = {}, finalWipe = true, retry = true }
  end
- local safeStars = isFiniteNumber(tonumber(stars)) and math.max(0, math.min(3, math.floor(tonumber(stars)))) or 2
- local safeKillRatio = isFiniteNumber(tonumber(killRatio)) and math.max(0, math.min(1, tonumber(killRatio))) or 1.0
+ local isFailed = (failed == true)
+ local safeStars = isFiniteNumber(tonumber(stars)) and math.max(0, math.min(3, math.floor(tonumber(stars)))) or (isFailed and 0 or 2)
+ local safeKillRatio = isFiniteNumber(tonumber(killRatio)) and math.max(0, math.min(1, tonumber(killRatio))) or (isFailed and 0 or 1.0)
  local payouts = {}
  if st.fightIndex then
   Progression.state.fightIndex = st.fightIndex
-  for pid, info in pairs(teamState or {}) do
-   local rawHearts = type(info) == "table" and tonumber(info.hearts) or nil
-   local hearts = isFiniteNumber(rawHearts) and rawHearts or 3
-   local gold = Economy.computeFightReward(
-    st.fightIndex,
-    safeStars,
-    safeKillRatio,
-    hearts,
-    CommonGifts.has(pid, "heritage")
-   )
-   payouts[pid] = gold
+  if not isFailed then
+   for pid, info in pairs(teamState or {}) do
+    local rawHearts = type(info) == "table" and tonumber(info.hearts) or nil
+    local hearts = isFiniteNumber(rawHearts) and rawHearts or 3
+    local gold = Economy.computeFightReward(
+     st.fightIndex,
+     safeStars,
+     safeKillRatio,
+     hearts,
+     CommonGifts.has(pid, "heritage")
+    )
+    payouts[pid] = gold
+   end
+   NPCs.timberOnFightComplete()
   end
-  NPCs.timberOnFightComplete()
  end
- -- Opus M5: tick down Oracle buffs after every completed stage (including regular bosses & final boss)
- if not failed then
+ if isFailed then
+  -- KB §1.3 / run.lua:156: 1st non-final wipe clears combat effects and advances to rest
+  -- with zero fake completion payouts and no Timber/Oracle fight-completion ticks.
+  -- (Emergency wipe reward policy remains open in KB §1.3.)
+  pcall(CommonGifts.clearCombatEffects)
+ else
+  -- Opus M5: tick down Oracle buffs after every completed stage (including regular bosses & final boss)
   NPCs.oracleOnFightComplete()
  end
  local restNpcs = {}
@@ -165,8 +173,14 @@ function Progression.advanceStage(stars, killRatio, teamState, failed)
  else
   Progression.state.active = false
  end
- Trace.log("economy", 1, "STAGE_ADVANCE", "done=" .. tostring(st.encounterId), "next=" .. tostring(nextSt and nextSt.encounterId or "VICTORY"))
- return nextSt, { payouts = payouts, restNpcs = restNpcs }
+ Trace.log("economy", 1, isFailed and "STAGE_WIPE_ADVANCE" or "STAGE_ADVANCE", "done=" .. tostring(st.encounterId), "next=" .. tostring(nextSt and nextSt.encounterId or "VICTORY"))
+ return nextSt, {
+  payouts = payouts,
+  restNpcs = restNpcs,
+  failed = isFailed or nil,
+  wipe = isFailed or nil,
+  killRatio = isFailed and safeKillRatio or nil,
+ }
 end
 
 function Progression.getDiagnostics()

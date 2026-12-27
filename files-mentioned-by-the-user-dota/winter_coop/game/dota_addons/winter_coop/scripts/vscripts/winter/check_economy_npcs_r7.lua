@@ -273,19 +273,31 @@ local function runInner()
   assert(pOk == true and pBuff.msBonusPct == 35 and pBuff.heal > 0 and pBuff.shield > 0, "Panic Attack must trigger <=35% HP")
   assert(pHero:GetHealth() == 450, "Panic Attack must apply 15% burst heal (300 -> 450)")
   assert(pHero:GetBaseMoveSpeed() == 405, "Panic Attack must boost base MS by +35% (300 -> 405)")
+  assert(CommonGifts.GetPanicShieldRemaining(0, 100) == 100, "Panic Attack shield must start at 10% max HP (100)")
+  local rem1, abs1 = CommonGifts.absorbPanicShield(0, 60, 101)
+  assert(rem1 == 0 and abs1 == 60 and CommonGifts.GetPanicShieldRemaining(0, 101) == 40 and pHero:GetBaseMoveSpeed() == 405,
+   "Panic Attack shield must fully absorb 60 dmg and leave 40 shield with active MS buff")
+  local rem2, abs2 = CommonGifts.absorbPanicShield(0, 70, 102)
+  assert(rem2 == 30 and abs2 == 40 and CommonGifts.GetPanicShieldRemaining(0, 102) == 0 and pHero:GetBaseMoveSpeed() == 405,
+   "Panic Attack shield must partially absorb 40/70 dmg, hit 0, and NOT cancel active MS buff early")
+  local rem3, abs3 = CommonGifts.absorbPanicShield(0, 50, 102.5)
+  assert(rem3 == 50 and abs3 == 0, "Exhausted Panic Attack shield must absorb 0 dmg")
   pHero:SetHealth(250)
   local cdOk, cdWhy = CommonGifts.onHeroDamaged(0, pHero, 110)
   assert(cdOk == false and cdWhy == "cooldown", "Panic Attack must respect 20s cooldown")
-  assert(pHero:GetBaseMoveSpeed() == 300, "Expired panic MS buff must revert cleanly even while on cooldown")
+  assert(pHero:GetBaseMoveSpeed() == 300 and CommonGifts.GetPanicShieldRemaining(0, 110) == 0, "Expired panic MS buff must revert cleanly even while on cooldown")
   local reOk = CommonGifts.onHeroDamaged(0, pHero, 121)
-  assert(reOk == true and pHero:GetBaseMoveSpeed() == 405, "Panic Attack must trigger again after 20s cooldown")
-  assert(pHero._thinks["wc_panic_attack_end"] ~= nil, "Panic Attack must schedule think timer to revert MS")
-  pHero._thinks["wc_panic_attack_end"].fn()
-  assert(pHero:GetBaseMoveSpeed() == 300, "Panic Attack think callback must revert base MS to 300")
+  assert(reOk == true and pHero:GetBaseMoveSpeed() == 405 and CommonGifts.GetPanicShieldRemaining(0, 121) == 100, "Panic Attack must trigger again after 20s cooldown with fresh shield")
+  assert(CommonGifts.GetPanicShieldRemaining(0, 124.1) == 0 and pHero:GetBaseMoveSpeed() == 300, "Panic Attack shield & MS must expire cleanly after duration")
   pHero:SetHealth(250)
-  assert(CommonGifts.onHeroDamaged(0, pHero, 145) == true and pHero:GetBaseMoveSpeed() == 405)
+  local thOk = CommonGifts.onHeroDamaged(0, pHero, 145)
+  assert(thOk == true and pHero._thinks["wc_panic_attack_end"] ~= nil and CommonGifts.GetPanicShieldRemaining(0, 145) == 100, "Panic Attack must schedule think timer to revert MS")
+  pHero._thinks["wc_panic_attack_end"].fn()
+  assert(pHero:GetBaseMoveSpeed() == 300 and CommonGifts.GetPanicShieldRemaining(0, 146) == 0, "Panic Attack think callback must revert base MS and clear shield")
+  pHero:SetHealth(250)
+  assert(CommonGifts.onHeroDamaged(0, pHero, 170) == true and pHero:GetBaseMoveSpeed() == 405 and CommonGifts.GetPanicShieldRemaining(0, 170) == 100)
   CommonGifts.onFightEnd({ [0] = pHero })
-  assert(pHero:GetBaseMoveSpeed() == 300, "Fight end must clear active panic MS buff")
+  assert(pHero:GetBaseMoveSpeed() == 300 and CommonGifts.GetPanicShieldRemaining(0, 171) == 0, "Fight end must clear active panic MS buff and shield")
 
   -- Rune Stash
   assert(CommonGifts.storeRune(0, "haste") == false, "Rune Stash must require owning gift")
@@ -487,6 +499,32 @@ local function runInner()
   require("winter.ai.mirror_copies").init()
   local regOkReal, missingReal = Progression.validateRegistryPool(Registry)
   assert(regOkReal == true and missingReal == nil, "Real Registry must contain all 9 normal + 7 bosses + boss_mirror_copies (missing: " .. table.concat(missingReal or {}, ", ") .. ")")
+
+  -- Non-final wipe: zero fake payouts (killRatio defaults to 0, NOT 1.0), no Timber/Oracle tick, clears combat effects
+  Progression.buildCampaign(RNG.newStream(43, "dir"))
+  NPCs.reset()
+  local timberTicks = 0
+  local oracleTicks = 0
+  local clearCalls = 0
+  local origTimber = NPCs.timberOnFightComplete
+  local origOracle = NPCs.oracleOnFightComplete
+  local origClear = CommonGifts.clearCombatEffects
+  NPCs.timberOnFightComplete = function(...) timberTicks = timberTicks + 1; return origTimber(...) end
+  NPCs.oracleOnFightComplete = function(...) oracleTicks = oracleTicks + 1; return origOracle(...) end
+  CommonGifts.clearCombatEffects = function(...) clearCalls = clearCalls + 1; return origClear(...) end
+  local okWipe, errWipe = pcall(function()
+   local nextSt, meta = Progression.advanceStage(0, nil, { [0] = { hearts = 2 } }, true)
+   assert(nextSt ~= nil and Progression.state.stageIndex == 2, "1st non-final wipe advances to rest/next stage per run.lua:156")
+   assert(type(meta) == "table" and meta.wipe == true and meta.failed == true and meta.killRatio == 0,
+    "Non-final wipe with nil killRatio must default killRatio=0 and flag wipe=true")
+   assert(next(meta.payouts) == nil, "Non-final wipe must NEVER compute fake 40%/60% payouts")
+   assert(timberTicks == 0 and oracleTicks == 0, "Non-final wipe must NOT tick Timber or Oracle fight-completion counters")
+   assert(clearCalls == 1, "Non-final wipe must clear combat effects")
+  end)
+  NPCs.timberOnFightComplete = origTimber
+  NPCs.oracleOnFightComplete = origOracle
+  CommonGifts.clearCombatEffects = origClear
+  if not okWipe then error(errWipe, 0) end
 
   Progression.buildCampaign(RNG.newStream(42, "dir"))
   assert(Progression.isFinalBossStage(nil) == false)

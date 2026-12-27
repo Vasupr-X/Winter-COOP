@@ -196,6 +196,7 @@ local function run()
  end
 
  -- C1: purchaseShopSlot passes entindex, reconcileInventory runs craftInherit on combine & prunes sold items
+ do
  Snowflakes.reset()
  Economy.reset()
  local c1Hero = makeShopHero({ pid = 42, gold = 5000, startEnt = 100 })
@@ -219,13 +220,17 @@ local function run()
  assert(scanCombine.crafted.itemName == "item_blade_mail" and scanCombine.crafted.entindex == 999, "C1: crafted item must track combined name and entindex")
  assert(#scanCombine.crafted.sockets == 2 and scanCombine.crafted.maxSockets == 2, "C1: crafted item must inherit both sockets and sum maxSockets=2")
  assert(Snowflakes.playerItems[42][buyA.snowflakeItem.uid] == nil and Snowflakes.playerItems[42][buyB.snowflakeItem.uid] == nil, "C1: consumed component UIDs must be removed")
- -- Simulate selling item_blade_mail while pre-existing item_branches remains -> must PRUNE, not mis-inherit!
+ -- Simulate removing item_blade_mail while pre-existing item_branches remains -> must hold in grace (inactive, zero stats, no mis-inherit),
+ -- then prune cleanly after DROP_GRACE_SEC expires!
  c1Hero._slots[3] = nil
- local scanSell = Snowflakes.reconcileInventory(42, c1Hero)
- assert(scanSell.changed and scanSell.crafted == nil and #scanSell.pruned == 1, "C1: selling combined item with pre-existing untracked branch must prune cleanly")
- assert(next(Snowflakes.playerItems[42]) == nil and Snowflakes.getStat(42, "sven_1") == 0, "C1: sold item must leave zero ghost snowflake stats")
+ local scanSellGrace = Snowflakes.reconcileInventory(42, c1Hero, { now = 100 })
+ assert(scanSellGrace.changed and scanSellGrace.crafted == nil and #scanSellGrace.pruned == 0, "C1: removed item must enter drop grace without mis-inheriting onto pre-existing branch")
+ assert(Snowflakes.getStat(42, "sven_1") == 0, "C1: dropped item in grace must contribute zero passive stats")
+ local scanSell = Snowflakes.reconcileInventory(42, c1Hero, { now = 100 + Snowflakes.DROP_GRACE_SEC + 1 })
+ assert(scanSell.changed and scanSell.crafted == nil and #scanSell.pruned == 1, "C1: removed item must prune cleanly once drop grace expires")
+ assert(next(Snowflakes.playerItems[42]) == nil and Snowflakes.getStat(42, "sven_1") == 0, "C1: expired dropped item must leave zero ghost snowflake stats")
 
- -- S2-M2: Selling tracked item + buying unrelated item in same tick (allowCombine=false) must prune, NOT transfer sockets;
+ -- S2-M2: Selling tracked item + buying unrelated item in same tick (allowCombine=false) must NOT transfer sockets (holds inactive in grace, prunes after grace);
  -- non-socketable consumables must be excluded even with allowCombine=true; allowCombine=true (dota_item_combined) inherits.
  Snowflakes.reset()
  local m2Hero = makeShopHero({ pid = 48, gold = 5000, startEnt = 200 })
@@ -234,9 +239,12 @@ local function run()
  -- Sell item_blades_of_attack and buy unrelated item_boots in the same tick
  m2Hero._slots[0] = nil
  m2Hero:AddItemByName("item_boots")
- local m2Tick = Snowflakes.reconcileInventory(48, m2Hero, { itemName = "item_boots", allowCombine = false })
+ local m2Grace = Snowflakes.reconcileInventory(48, m2Hero, { itemName = "item_boots", allowCombine = false, now = 100 })
+ assert(m2Grace.changed and m2Grace.crafted == nil and #m2Grace.pruned == 0 and Snowflakes.getStat(48, "sven_1") == 0,
+  "S2-M2: removing tracked item + buying item_boots with allowCombine=false must NOT craftInherit (holds inactive in grace)")
+ local m2Tick = Snowflakes.reconcileInventory(48, m2Hero, { itemName = "item_boots", allowCombine = false, now = 111 })
  assert(m2Tick.changed and m2Tick.crafted == nil and #m2Tick.pruned == 1 and m2Tick.pruned[1].uid == m2Rec.uid,
-  "S2-M2: selling tracked item + buying item_boots with allowCombine=false must prune, not craftInherit")
+  "S2-M2: selling tracked item + buying item_boots with allowCombine=false must prune after grace, not craftInherit")
  assert(next(Snowflakes.playerItems[48]) == nil and Snowflakes.getStat(48, "sven_1") == 0,
   "S2-M2: sold item sockets must NOT transfer to unrelated item_boots")
  -- Repeat with item_tango (non-socketable) even when allowCombine=true
@@ -244,9 +252,12 @@ local function run()
  local m2Rec2 = Snowflakes.registerItem(48, "item_chainmail", Snowflakes.createInstance("sf_sven_2", "rare"), { entindex = m2Sold2:entindex(), maxSockets = 1 })
  m2Hero._slots[1] = nil
  m2Hero:AddItemByName("item_tango")
- local m2Tango = Snowflakes.reconcileInventory(48, m2Hero, { itemName = "item_tango", allowCombine = true })
- assert(m2Tango.changed and m2Tango.crafted == nil and #m2Tango.pruned == 1 and m2Tango.pruned[1].uid == m2Rec2.uid,
+ local m2TangoGrace = Snowflakes.reconcileInventory(48, m2Hero, { itemName = "item_tango", allowCombine = true, now = 120 })
+ assert(m2TangoGrace.changed and m2TangoGrace.crafted == nil and #m2TangoGrace.pruned == 0 and Snowflakes.getStat(48, "sven_2") == 0,
   "S2-M2: non-socketable item_tango must never be selected as craftInherit target")
+ local m2Tango = Snowflakes.reconcileInventory(48, m2Hero, { itemName = "item_tango", allowCombine = true, now = 131 })
+ assert(m2Tango.changed and m2Tango.crafted == nil and #m2Tango.pruned == 1 and m2Tango.pruned[1].uid == m2Rec2.uid,
+  "S2-M2: non-socketable item_tango must never be selected as craftInherit target and tracked item prunes after grace")
  -- Explicit dota_item_combined (allowCombine=true) DOES inherit into combined item
  local m2CompA = m2Hero:AddItemByName("item_blades_of_attack")
  local m2CompB = m2Hero:AddItemByName("item_chainmail")
@@ -258,6 +269,7 @@ local function run()
  local m2Combined = Snowflakes.reconcileInventory(48, m2Hero, { itemName = "item_blade_mail", allowCombine = true })
  assert(m2Combined.changed and m2Combined.crafted ~= nil and m2Combined.crafted.itemName == "item_blade_mail" and #m2Combined.crafted.sockets == 2,
   "S2-M2: allowCombine=true (dota_item_combined) must inherit sockets into combined item")
+ end
 
  -- S2-M3: purchaseShopSlot auto-combine scopes strictly to vanished live component + tempRec and never returns pruned tempRec
  Snowflakes.reset()
@@ -791,10 +803,11 @@ return function()
  local rng=require("winter.rng")
  local a,b,c,d,e,f,g=gifts.playerState,flakes.playerItems,flakes.nextUid,shop.shops,npcs.state,campaign.state,rng.streams
  local h,i,j,k=flakes.playerStash,flakes.nextStashUid,flakes.playerHeroes,flakes.seenUntracked
+ local pbs,lra=flakes.pendingBuySocket,flakes.lastReconcileAt
  local origExtra=gifts.CFG.extraBackpackSlots
- gifts.playerState,flakes.playerItems,flakes.playerStash,flakes.playerHeroes,flakes.seenUntracked,shop.shops,rng.streams={},{},{},{},{},{},{}
+ gifts.playerState,flakes.playerItems,flakes.playerStash,flakes.playerHeroes,flakes.seenUntracked,flakes.pendingBuySocket,flakes.lastReconcileAt,shop.shops,rng.streams={},{},{},{},{},{},{},{},{}
  local ok,err=pcall(run)
  gifts.CFG.extraBackpackSlots=origExtra
- gifts.playerState,flakes.playerItems,flakes.nextUid,flakes.playerStash,flakes.nextStashUid,flakes.playerHeroes,flakes.seenUntracked,shop.shops,npcs.state,campaign.state,rng.streams=a,b,c,h,i,j,k,d,e,f,g
+ gifts.playerState,flakes.playerItems,flakes.nextUid,flakes.playerStash,flakes.nextStashUid,flakes.playerHeroes,flakes.seenUntracked,flakes.pendingBuySocket,flakes.lastReconcileAt,shop.shops,npcs.state,campaign.state,rng.streams=a,b,c,h,i,j,k,pbs,lra,d,e,f,g
  if not ok then error(err) end
 end

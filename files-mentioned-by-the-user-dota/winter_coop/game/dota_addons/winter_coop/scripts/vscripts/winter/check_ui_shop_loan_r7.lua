@@ -811,6 +811,61 @@ local function runInner()
   assert(netTables[C.NET_TABLES.SHOP][C.playerKey(4)].gold == parityHero:GetGold() and netTables[C.NET_TABLES.HUD][C.playerKey(4)].gold == parityHero:GetGold(),
    "Shop and HUD gold must match hero gold after heart purchase")
 
+  -- ----------------------------------------------------------------------
+  -- (g) Direction M: UISync.syncAll() deduplicates reconcileInventory & aggregateStats
+  -- ----------------------------------------------------------------------
+  local recCount, serCount, aggCount = 0, 0, 0
+  local perfSnow
+  perfSnow = {
+   playerItems = Snowflakes.playerItems,
+   lastReconcileAt = {},
+   reconcileInventory = function(pid)
+    recCount = recCount + 1
+    perfSnow.lastReconcileAt = perfSnow.lastReconcileAt or {}
+    perfSnow.lastReconcileAt[pid] = simTime
+    return { changed = false, crafted = nil, pruned = {} }
+   end,
+   aggregateStats = function()
+    aggCount = aggCount + 1
+    return { stats = {}, defects = {}, passiveAmpPct = 0, snowflakeCount = 0 }
+   end,
+   serializePlayer = function()
+    serCount = serCount + 1
+    perfSnow.aggregateStats()
+    return { aggregate = { stats = {}, defects = {}, passiveAmpPct = 0, snowflakeCount = 0 }, items = {}, stash = {} }
+   end,
+   getStash = function() return {} end,
+  }
+  UISync.reset()
+  UISync.init({
+   runState = parityRun,
+   Run = Run,
+   Mode = Mode,
+   Gifts = Gifts,
+   Economy = Economy,
+   Snowflakes = perfSnow,
+   CommonGifts = CommonGifts,
+   NPCs = NPCs,
+   Progression = Progression,
+   Roster = mockR,
+   team = { [4] = parityHero },
+  })
+  -- Case 1: already reconciled at this tick (e.g., addon_game_mode.lua:180) -> 0 extra reconcile, 1 serializePlayer/aggregateStats!
+  simTime = simTime + 0.25
+  perfSnow.reconcileInventory(4)
+  assert(recCount == 1)
+  UISync.syncAll()
+  assert(recCount == 1, "UISync.syncAll must NOT re-run reconcileInventory when already reconciled at same gameTime (got " .. tostring(recCount) .. ")")
+  assert(serCount == 1 and aggCount == 1, "UISync.syncAll must cache serializePlayer/aggregateStats once per player across shop+hud (ser=" .. tostring(serCount) .. ", agg=" .. tostring(aggCount) .. ")")
+  -- Case 2: next tick without external reconcile -> exactly 1 reconcile + 1 serializePlayer/aggregateStats
+  simTime = simTime + 0.25
+  recCount, serCount, aggCount = 0, 0, 0
+  UISync.syncAll()
+  assert(recCount == 1 and serCount == 1 and aggCount == 1, "UISync.syncAll on new tick must reconcile once and serialize/aggregate once (rec=" .. tostring(recCount) .. ", ser=" .. tostring(serCount) .. ", agg=" .. tostring(aggCount) .. ")")
+  -- Case 3: explicit handleRequestSync forces fresh reconcile even at same gameTime
+  UISync.handleRequestSync(4, {})
+  assert(recCount == 2, "handleRequestSync must force fresh reconcileInventory even at same gameTime")
+
   Mode.current = savedMode
   print("[WC] Package 4 Track 3 UI/Shop/Loan/NPC R7 tests passed")
  end)
