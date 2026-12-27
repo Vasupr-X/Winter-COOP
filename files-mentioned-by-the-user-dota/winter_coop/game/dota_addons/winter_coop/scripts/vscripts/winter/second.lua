@@ -1,7 +1,7 @@
 local X=require("winter.pack_common")
 local C=require("winter.second_cfg")
 local Y={cfg=C,limit={bane=4,pudge=4,lycan=4,templar_assassin=4,lich=4,bounty_hunter=4,drow_ranger=4}}
-local art={shardBase="tusk/tusk_ice_shards_base",shardCrystal="tusk/tusk_ice_shards_crystal",shardProj="tusk/tusk_ice_shards_projectile",shardBurst="tusk/tusk_ice_shards_ground_burst",iceCore="lich/lich_chain_frost_c",iceRing="lich/lich_chain_frost_rings",hook="pudge/pudge_meathook",hookhit="pudge/pudge_meathook_impact",rot="pudge/pudge_rot",
+local art={shardCrystal="tusk/tusk_ice_shards_crystal",shardProj="tusk/tusk_ice_shards_projectile",shardBurst="tusk/tusk_ice_shards_ground_burst",iceCore="lich/lich_chain_frost_c",iceRing="lich/lich_chain_frost_rings",hook="pudge/pudge_meathook",hookhit="pudge/pudge_meathook_impact",rot="pudge/pudge_rot",
  wolves="lycan/lycan_summon_wolves_spawn",rage="troll_warlord/troll_warlord_battletrance_buff",ragecast="troll_warlord/troll_warlord_battletrance_cast",
  snowroll="tusk/tusk_snowball",snowend="tusk/tusk_snowball_destroy",nova="lich/lich_frost_nova",orb="lich/lich_chain_frost",orbHit="lich/lich_chain_frost_explode",
  frostbite="crystalmaiden/maiden_frostbite",frosthit="drow/drow_frost_arrow_explosion",heavy="windrunner/windrunner_spell_powershot",shard="tusk/tusk_ice_shards_model",
@@ -17,14 +17,17 @@ Y.pudge=P Y.lycan=L Y.lich=I Y.drow=D
 function Y.precache(ctx)
  PrecacheModel("models/heroes/tiny/tiny_01/tiny_empty.vmdl",ctx)
  PrecacheModel("models/props_frostivus/frostivus_snowman.vmdl",ctx)
- PrecacheModel("models/particle/ice_shards.vmdl",ctx)
+ PrecacheModel("models/particle/snowball.vmdl",ctx)
+ PrecacheModel("models/heroes/crystal_maiden/crystal_maiden_ice.vmdl",ctx)
  PrecacheResource("particle","particles/econ/events/frostivus/frostivus_snowman_cast.vpcf",ctx)
  PrecacheResource("particle","particles/hw_fx/snowball_summon_aoe_snow_burst.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_drow/drow_frost_arrow_explosion.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_crystalmaiden/maiden_frostbite.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_snowball_destroy.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_projectile.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_model.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_crystal.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_ground_burst.vpcf",ctx)
- PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_base.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_drow/drow_multishot_proj_linear_proj.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_drow/drow_multishot_proj_launch.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_drow/drow_multishot_proj_explosion.vpcf",ctx)
@@ -35,6 +38,7 @@ function Y.precache(ctx)
  PrecacheResource("particle","particles/units/heroes/hero_ringmaster/ringmaster_innate_whoopee_cushion_cloud.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_ringmaster/ringmaster_innate_whoopee_cushion_burst.vpcf",ctx)
  PrecacheUnitByNameSync("npc_wc_ball",ctx)
+ PrecacheUnitByNameSync("npc_wc_gust_ice",ctx)
  for _,k in ipairs({"tusk","crystalmaiden","pudge","lycan","troll_warlord","drowranger","lich","winter_wyvern"}) do
   PrecacheResource("soundfile","soundevents/game_sounds_heroes/game_sounds_"..k..".vsndevts",ctx)
  end
@@ -164,7 +168,7 @@ local function recordHeroProfilerOrder(e)
  end)
 end
 function Y.init(mode)
- for _,name in ipairs({"gust_ice","inside","rage","pounce_rush","orbit","satellite","arrows","bite_ice"}) do
+ for _,name in ipairs({"gust_ice","inside","rage","pounce_rush","orbit","satellite","arrows","bite_ice","drow_hypothermia","drow_hypothermia_slow"}) do
   LinkLuaModifier("modifier_wc_"..name,"wc_second",LUA_MODIFIER_MOTION_NONE)
  end
  mode:SetExecuteOrderFilter(function(_,e)
@@ -236,7 +240,6 @@ local function swap(m,key,k,alt,enabled)
  if not a then return end
  local prev=enabled and o or a
  local curr=enabled and a or o
- if not enabled and alt=="wc_heavy" and a:GetToggleState() then a:ToggleAbility() end
  curr:SetLevel(prev:GetLevel())
  local cd=prev:GetCooldownTimeRemaining()
  h:SwapAbilities(k,alt,not enabled,enabled)
@@ -257,14 +260,7 @@ function Y.sync(m)
   swap(m,"orbSwap","lich_chain_frost","wc_orbit",m.on[3]==1)
  elseif m.kind=="drow_ranger" then
   -- R7 §17.3.9 / W2-1: Swap native drow_ranger_multishot <-> wc_drow_slide_multishot when Gift 3 toggles.
-  -- Keep legacy wc_heavy permanently hidden/inactive.
-  local a=h:FindAbilityByName("wc_heavy")
-  if a then
-   if a:GetToggleState() then a:ToggleAbility() end
-   a:SetHidden(true) a:SetActivated(false)
-  end
-  D.mode(m,false)
-  if m.on[3]==0 then D.cleanup(m,"gift_disabled") end
+  if m.on[3]==0 then D.stopSlide(m,"gift_disabled") end
   swap(m,"msSwap","drow_ranger_multishot","wc_drow_slide_multishot",m.on[3]==1)
  elseif m.kind=="lycan" then
   local o=h:FindAbilityByName("lycan_feral_impulse")

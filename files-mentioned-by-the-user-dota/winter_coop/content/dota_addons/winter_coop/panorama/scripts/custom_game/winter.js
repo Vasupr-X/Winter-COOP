@@ -3066,6 +3066,30 @@
     }
   });
 
+  var lastAimWorldPos = null;
+  function sampleAimWorldPos(xy) {
+    if (!xy || typeof xy[0] !== "number" || typeof xy[1] !== "number") {
+      return lastAimWorldPos;
+    }
+    var p = null;
+    try {
+      p = GameUI.GetScreenWorldPosition(xy[0], xy[1]);
+    } catch (err2) {
+      p = null;
+    }
+    if (!p || !isFinite(p[0]) || !isFinite(p[1])) {
+      try {
+        p = GameUI.GetScreenWorldPosition(xy);
+      } catch (err1) {
+        p = null;
+      }
+    }
+    if (p && isFinite(p[0]) && isFinite(p[1])) {
+      lastAimWorldPos = [p[0], p[1]];
+    }
+    return lastAimWorldPos;
+  }
+
   GameEvents.Subscribe("wc_aim", function (e) {
     if (!e) {
       return;
@@ -3073,6 +3097,7 @@
     if (asNum(e.active, 0) === 1) {
       aiming = e.token;
       aimGen += 1;
+      lastAimWorldPos = null;
       var myGen = aimGen;
       var myToken = e.token;
       function sample() {
@@ -3083,7 +3108,7 @@
             typeof GameUI.GetCursorPosition === "function" &&
             typeof GameUI.GetScreenWorldPosition === "function") {
           var xy = GameUI.GetCursorPosition();
-          var p = xy ? GameUI.GetScreenWorldPosition(xy) : null;
+          var p = sampleAimWorldPos(xy);
           if (p && isFinite(p[0]) && isFinite(p[1])) {
             sendToServer("wc_cursor", { token: aiming, x: p[0], y: p[1] });
           }
@@ -3094,6 +3119,7 @@
     } else if (!e.token || aiming === e.token) {
       aiming = null;
       aimGen += 1;
+      lastAimWorldPos = null;
     }
   });
 

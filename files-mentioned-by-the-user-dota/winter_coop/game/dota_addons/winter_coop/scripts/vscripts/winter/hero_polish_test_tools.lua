@@ -392,27 +392,113 @@ function M.init(TT)
  })
 
  -- =========================================================================
- -- 6. Drow Ranger Test Tools (Frost Arrows Snowman 3-stage Assembly)
+ -- 6. Drow Ranger Test Tools (All 4 Gifts: Snowman, Gust Wall, Slide MS, 500% Mark)
  -- =========================================================================
  TT:registerProvider({
   id="hero_drow_tools",
-  title="Герой: Drow Ranger (Снеговик Frost Arrows)",
+  title="Герой: Drow Ranger (Все 4 подарка)",
   category="heroes",
   kind="hero",
+  getState=function(ctx)
+   local m=getHeroMod(ctx,"drow_ranger")
+   if not m then return {active=false} end
+   local wallCount=0
+   for _ in pairs(m.walls or {}) do wallCount=wallCount+1 end
+   return {
+    active=true,
+    gifts=m.on,
+    walls=wallCount,
+    marks=m.markCount or 0,
+    sliding=ctx.hero and ctx.hero.wcDrowSlideSession~=nil or false,
+   }
+  end,
   actions={
    {
-    id="drow.apply_frost_stack",label="Drow: +1 стак снеговика на цель",category="heroes",requiresTarget="hero",
+    id="drow.apply_frost_stack",label="Drow G1: +1 стак снеговика на цель",category="heroes",requiresTarget="hero",
     run=function(ctx)
      local m,err=getHeroMod(ctx,"drow_ranger")
      if not m then return false,err end
      m.on[1]=1 ctx.gifts.sync(ctx.playerId,m)
-     local target=findNearestEnemy(ctx.hero,ctx,1200)
+     local h=ctx.hero
+     local frost=h:FindAbilityByName("drow_ranger_frost_arrows")
+     if frost and frost:GetLevel()<1 then frost:SetLevel(1) end
+     local target=findNearestEnemy(h,ctx,1200)
      if not target then
-      target=require("winter.partners").spawnDummy(ctx.arena,GetGroundPosition(ctx.hero:GetAbsOrigin()+ctx.hero:GetForwardVector()*420,ctx.hero))
+      target=require("winter.partners").spawnDummy(ctx.arena,GetGroundPosition(h:GetAbsOrigin()+h:GetForwardVector()*420,h))
      end
      if not target then return false,"Цель для снеговика не найдена" end
      require("winter.second_drow").stack(m,target)
      return true,"Наложен стак Frost Arrows (снеговик)"
+    end,
+   },
+   {
+    id="drow.test_gust_wall",label="Drow G2: Ледяная «П»-стена (Gust)",category="heroes",requiresTarget="hero",
+    run=function(ctx)
+     local m,err=getHeroMod(ctx,"drow_ranger")
+     if not m then return false,err end
+     m.on[2]=1 ctx.gifts.sync(ctx.playerId,m)
+     local h=ctx.hero
+     local gust=h:FindAbilityByName("drow_ranger_wave_of_silence")
+     if not gust then return false,"Способность drow_ranger_wave_of_silence не найдена" end
+     if gust:GetLevel()<1 then gust:SetLevel(1) end
+     gust:EndCooldown()
+     local pos=GetGroundPosition(h:GetAbsOrigin()+h:GetForwardVector()*760,h)
+     if h.CastAbilityOnPosition then
+      h:CastAbilityOnPosition(pos,gust,ctx.playerId)
+     else
+      require("winter.second_drow").wall(m,gust)
+     end
+     return true,"Запущен Gust с ледяной «П»-стеной"
+    end,
+   },
+   {
+    id="drow.test_slide_multishot",label="Drow G3: Скользящий Multishot назад",category="heroes",requiresTarget="hero",
+    run=function(ctx)
+     local m,err=getHeroMod(ctx,"drow_ranger")
+     if not m then return false,err end
+     m.on[3]=1 ctx.gifts.sync(ctx.playerId,m)
+     local h=ctx.hero
+     local ms=h:FindAbilityByName("drow_ranger_multishot")
+     if ms and ms:GetLevel()<1 then ms:SetLevel(1) end
+     ctx.gifts.sync(ctx.playerId,m)
+     local slideAb=h:FindAbilityByName("wc_drow_slide_multishot")
+     if not slideAb then return false,"Способность wc_drow_slide_multishot не найдена" end
+     slideAb:EndCooldown()
+     local target=findNearestEnemy(h,ctx,1200)
+     local pos=target and target:GetAbsOrigin() or GetGroundPosition(h:GetAbsOrigin()+h:GetForwardVector()*600,h)
+     if h.CastAbilityOnPosition then
+      h:CastAbilityOnPosition(pos,slideAb,ctx.playerId)
+     elseif slideAb.OnSpellStart then
+      slideAb:OnSpellStart()
+     end
+     return true,"Запущен скользящий Multishot"
+    end,
+   },
+   {
+    id="drow.test_marksmanship_target",label="Drow G4: Наложить метку 500% Marksmanship",category="heroes",requiresTarget="hero",
+    run=function(ctx)
+     local m,err=getHeroMod(ctx,"drow_ranger")
+     if not m then return false,err end
+     m.on[4]=1 ctx.gifts.sync(ctx.playerId,m)
+     local h=ctx.hero
+     local ult=h:FindAbilityByName("drow_ranger_marksmanship")
+     if ult and ult:GetLevel()<1 then ult:SetLevel(1) end
+     local target=findNearestEnemy(h,ctx,h.Script_GetAttackRange and h:Script_GetAttackRange() or 625)
+     if not target then
+      target=require("winter.partners").spawnDummy(ctx.arena,GetGroundPosition(h:GetAbsOrigin()+h:GetForwardVector()*420,h))
+     end
+     if not target then return false,"Цель для метки Marksmanship не найдена" end
+     local ok=require("winter.second_drow").markTarget(m,target,6.0)
+     return ok,ok and "Наложена метка Marksmanship (500% на автоатаку)" or "Не удалось наложить метку"
+    end,
+   },
+   {
+    id="drow.cleanup_all",label="Drow: Очистить стены, снеговиков и метки",category="heroes",requiresTarget="hero",
+    run=function(ctx)
+     local m,err=getHeroMod(ctx,"drow_ranger")
+     if not m then return false,err end
+     require("winter.second_drow").cleanup(m,"cleanup")
+     return true,"Все эффекты Drow очищены"
     end,
    },
   },
