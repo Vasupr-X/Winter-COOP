@@ -1426,13 +1426,15 @@ function NPCs.cleanupTimberTrial()
  local tt = NPCs.state.timberTrial
  if not tt then return end
  local trees = tt.trees or {}
+ local total = tt.total or #TIMBER_TREE_OFFSETS
  local fxList = tt.fxList or {}
  tt.active = false
  tt.trees = {}
  tt.fxList = {}
  for _, fx in ipairs(fxList) do safeDestroyFx(fx) end
- for _, tree in ipairs(trees) do
-  if isEntValid(tree) then
+ for i = 1, math.max(total, #trees) do
+  local tree = trees[i]
+  if tree and isEntValid(tree) then
    tree.wcTimberTreeIdx = nil
    if tree.CutDown then pcall(tree.CutDown, tree, -1)
    elseif tree.ForceKill then pcall(tree.ForceKill, tree, false)
@@ -1461,7 +1463,9 @@ function NPCs.startTimberTrial(anchorPos, timberUnit)
   end
   if tree then
    tree.wcTimberTreeIdx = i
-   trees[#trees + 1] = tree
+   trees[i] = tree
+  else
+   trees[i] = false
   end
  end
  NPCs.state.timberTrial = {
@@ -1488,15 +1492,17 @@ function NPCs.chopTimberTree(idx)
   tree = tt.trees and tt.trees[idx] or nil
   if not tree or not isEntValid(tree) then return false, "already_chopped" end
  else
-  for i, cand in ipairs(tt.trees or {}) do
-   if isEntValid(cand) then tree = cand; idx = i; break end
+  local total = tt.total or #TIMBER_TREE_OFFSETS
+  for i = 1, math.max(total, #(tt.trees or {})) do
+   local cand = tt.trees and tt.trees[i] or nil
+   if cand and isEntValid(cand) then tree = cand; idx = i; break end
   end
  end
  if not tree or not isEntValid(tree) then return false, "no_tree" end
  local tPos = tree.GetAbsOrigin and tree:GetAbsOrigin() or nil
  -- Detach before CutDown/ForceKill so synchronous entity_killed cannot re-enter or double-count.
  tree.wcTimberTreeIdx = nil
- tt.trees[idx] = nil
+ tt.trees[idx] = false
  local tu = tt.unit
  if isEntValid(tu) then
   if tPos and tu.MoveToPosition then pcall(tu.MoveToPosition, tu, tPos) end

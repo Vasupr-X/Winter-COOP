@@ -1000,6 +1000,9 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
    else
     snowMod.playerItems[pid][pendingBuy.crafted.uid] = nil
    end
+   if type(snowMod.applyToHero) == "function" then
+    pcall(snowMod.applyToHero, pid, hero)
+   end
   end
   if pendingBuy.stashEntry and snowMod.playerStash and type(snowMod.playerStash[pid]) == "table" then
    local stList = snowMod.playerStash[pid]
@@ -1013,7 +1016,7 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
  end
  if not okCall then
   rollbackPendingBuy()
-  if grantedItem and hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
+  if grantedItem and not (pendingBuy and pendingBuy.inheritedExisting) and hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
   refundGold()
   return { ok = false, reason = "apply_error", error = tostring(applyOk) }
  end
