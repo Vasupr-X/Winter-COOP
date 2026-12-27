@@ -7,6 +7,7 @@
 --  * Low-HP retreat, Rot safety toggle, Dismember, Flesh Heap, normal Dota 2 melee attack cycle.
 --  * Anti-clumping flanking follow position (never hugs father's heels or blocks corridors).
 --  * Out-of-combat peaceful exploration/curiosity around preparation zone (yields immediately to combat/father).
+local ArenaCfg=require("winter.arena_cfg")
 local UtilityAI=require("winter.ai.utility_ai")
 
 local PJ={}
@@ -60,47 +61,117 @@ PJ.cfg={
  boredActionMaxTime=14.0,
 }
 
+local function isFiniteNum(v)
+ return type(v)=="number" and v==v and v~=math.huge and v~=-math.huge
+end
+
+local function finiteOr(v,fallback)
+ if isFiniteNum(v) then return v end
+ return fallback
+end
+
+local function isValidPos(p)
+ return p~=nil and isFiniteNum(p.x) and isFiniteNum(p.y)
+end
+
 local function vec(x,y,z)
- if Vector then return Vector(x or 0,y or 0,z or 0) end
- return {x=x or 0,y=y or 0,z=z or 0}
-end
-
-local function posOf(u)
- if not u then return nil end
- if u.GetAbsOrigin then return u:GetAbsOrigin() end
- return u.pos
-end
-
-local function dist2D(a,b)
- if not a or not b then return math.huge end
- local dx=(a.x or 0)-(b.x or 0)
- local dy=(a.y or 0)-(b.y or 0)
- return math.sqrt(dx*dx+dy*dy)
-end
-
-local function norm2D(dx,dy)
- local l=math.sqrt(dx*dx+dy*dy)
- if l<0.001 then return 1,0,0 end
- return dx/l,dy/l,l
+ local sx,sy,sz=finiteOr(x,0),finiteOr(y,0),finiteOr(z,0)
+ if Vector then return Vector(sx,sy,sz) end
+ return {x=sx,y=sy,z=sz}
 end
 
 local function isValid(u)
- return u~=nil and (type(u)~="userdata" or not u:IsNull())
+ if u==nil then return false end
+ if (type(u)=="userdata" or type(u)=="table") and u.IsNull then
+  local ok,isNull=pcall(u.IsNull,u)
+  return ok and not isNull
+ end
+ return true
+end
+
+local function posOf(u)
+ if not isValid(u) then return nil end
+ if u.GetAbsOrigin then
+  local ok,p=pcall(u.GetAbsOrigin,u)
+  if ok and isValidPos(p) then return p end
+  return nil
+ end
+ return isValidPos(u.pos) and u.pos or nil
+end
+
+local function dist2D(a,b)
+ if not isValidPos(a) or not isValidPos(b) then return math.huge end
+ local dx=a.x-b.x
+ local dy=a.y-b.y
+ local d=math.sqrt(dx*dx+dy*dy)
+ return isFiniteNum(d) and d or math.huge
+end
+
+local function norm2D(dx,dy)
+ if not isFiniteNum(dx) or not isFiniteNum(dy) then return 1,0,0 end
+ local l=math.sqrt(dx*dx+dy*dy)
+ if not isFiniteNum(l) or l<0.001 then return 1,0,0 end
+ return dx/l,dy/l,l
 end
 
 local function isAlive(u)
  if not isValid(u) then return false end
- if u.IsAlive then return u:IsAlive() end
+ if u.IsAlive then
+  local ok,alive=pcall(u.IsAlive,u)
+  return ok and alive==true
+ end
  return u.alive~=false
 end
 
+local function resolveArenaCenter()
+ local em=GameRules and GameRules.WinterEncounters
+ local c=em and em.arena and em.arena.center
+ if isValidPos(c) then return c end
+ return {x=0,y=0,z=0}
+end
+
+-- Clamp points strictly inside playable court when refPos is on-court (or omitted)
+-- so patrol/orbit/dodge/reposition never enter inner_5280 curb/outer-ring stone arcs.
+-- If father/refPos is legitimately in an outer safe room/corridor, clamp to worldBoundsHalf - margin.
+local function clampToArena(p,refPos)
+ if not isValidPos(p) then return nil end
+ local c=resolveArenaCenter()
+ local prof=ArenaCfg and ArenaCfg.active and ArenaCfg.active() or nil
+ local courtLim=(ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or 2440
+ local z=finiteOr(p.z,0)
+ if refPos==nil or (isValidPos(refPos) and math.abs(refPos.x-c.x)<=courtLim and math.abs(refPos.y-c.y)<=courtLim) then
+  local clamped=ArenaCfg.clampPointToCourt(c,vec(p.x,p.y,z))
+  return isValidPos(clamped) and clamped or nil
+ end
+ local margin=(prof and prof.combat and prof.combat.courtPlayableMargin) or 200
+ local worldHalf=(prof and prof.map and prof.map.worldBoundsHalf) or 6144
+ local lim=math.max(400,worldHalf-margin)
+ local dx=math.max(-lim,math.min(lim,p.x-c.x))
+ local dy=math.max(-lim,math.min(lim,p.y-c.y))
+ return vec(c.x+dx,c.y+dy,z)
+end
+
+-- Fail-closed on GridNav errors and non-finite coordinates.
 local function isNavFree(p)
+ if not isValidPos(p) then return false end
  if not GridNav then return true end
- return GridNav:IsTraversable(p) and not GridNav:IsBlocked(p)
+ if GridNav.IsTraversable then
+  local ok,trav=pcall(GridNav.IsTraversable,GridNav,p)
+  if not ok or not trav then return false end
+ end
+ if GridNav.IsBlocked then
+  local ok,blk=pcall(GridNav.IsBlocked,GridNav,p)
+  if not ok or blk then return false end
+ end
+ return true
 end
 
 local function clampGround(p,u)
- if GetGroundPosition then return GetGroundPosition(p,u) end
+ if not isValidPos(p) then return nil end
+ if GetGroundPosition then
+  local ok,gp=pcall(GetGroundPosition,p,u)
+  if ok and isValidPos(gp) then return gp end
+ end
  return p
 end
 
@@ -113,8 +184,11 @@ end
 -- =========================================================================
 function PJ.evaluateHookShot(sonPos,targetPos,blockers,fatherEntity,cfg)
  cfg=cfg or PJ.cfg
- local dx=(targetPos.x or 0)-(sonPos.x or 0)
- local dy=(targetPos.y or 0)-(sonPos.y or 0)
+ if not isValidPos(sonPos) or not isValidPos(targetPos) then
+  return {clear=false,reason="invalid_pos",dist=math.huge,score=0}
+ end
+ local dx=targetPos.x-sonPos.x
+ local dy=targetPos.y-sonPos.y
  local ux,uy,dist=norm2D(dx,dy)
  if dist<(cfg.hookMinRange or 260) then
   return {clear=false,reason="too_close",dist=dist,score=0}
@@ -207,16 +281,17 @@ end
 -- or lines up directly behind father's hook path.
 function PJ.computeFlankFollowPos(fatherPos,fatherFwd,sonPos,cfg)
  cfg=cfg or PJ.cfg
- local fx,fy=norm2D(fatherFwd and fatherFwd.x or 1,fatherFwd and fatherFwd.y or 0)
+ if not isValidPos(fatherPos) or not isValidPos(sonPos) then return nil end
+ local fx,fy=norm2D(finiteOr(fatherFwd and fatherFwd.x,1),finiteOr(fatherFwd and fatherFwd.y,0))
  local rx,ry=-fy,fx
  -- Keep Junior on whichever lateral side he is already closer to (prevents crossing back and forth!)
- local relX=(sonPos.x or 0)-(fatherPos.x or 0)
- local relY=(sonPos.y or 0)-(fatherPos.y or 0)
+ local relX=sonPos.x-fatherPos.x
+ local relY=sonPos.y-fatherPos.y
  local side=(relX*rx+relY*ry)>=0 and 1 or -1
- local ideal=cfg.followIdealDist or 310
- local gx=(fatherPos.x or 0)+rx*side*(ideal*0.78)-fx*(ideal*0.42)
- local gy=(fatherPos.y or 0)+ry*side*(ideal*0.78)-fy*(ideal*0.42)
- return vec(gx,gy,fatherPos.z or 0)
+ local ideal=finiteOr(cfg.followIdealDist,310)
+ local gx=fatherPos.x+rx*side*(ideal*0.78)-fx*(ideal*0.42)
+ local gy=fatherPos.y+ry*side*(ideal*0.78)-fy*(ideal*0.42)
+ return clampToArena(vec(gx,gy,finiteOr(fatherPos.z,0)),fatherPos)
 end
 
 -- Compute a parallel-offset Hook aim point when assisting father's recent Hook throw,
@@ -224,18 +299,20 @@ end
 -- and checking the shifted lane for obstacles via PJ.evaluateHookShot.
 function PJ.computeParallelHookAim(sonPos,fatherPos,fatherFwd,targetPos,blockers,fatherEntity,cfg)
  cfg=cfg or PJ.cfg
- local offset=cfg.hookParallelOffset or 145
- if offset<=0 or not sonPos or not targetPos then return nil end
+ local offset=finiteOr(cfg.hookParallelOffset,145)
+ if offset<=0 or not isValidPos(sonPos) or not isValidPos(targetPos) then return nil end
+ local fpx=isValidPos(fatherPos) and fatherPos.x or sonPos.x
+ local fpy=isValidPos(fatherPos) and fatherPos.y or sonPos.y
  local fx,fy=norm2D(
-  fatherFwd and fatherFwd.x or ((targetPos.x or 0)-(fatherPos and fatherPos.x or sonPos.x or 0)),
-  fatherFwd and fatherFwd.y or ((targetPos.y or 0)-(fatherPos and fatherPos.y or sonPos.y or 0))
+  fatherFwd and isFiniteNum(fatherFwd.x) and fatherFwd.x or (targetPos.x-fpx),
+  fatherFwd and isFiniteNum(fatherFwd.y) and fatherFwd.y or (targetPos.y-fpy)
  )
  local rx,ry=-fy,fx
- local refX=(sonPos.x or 0)-(fatherPos and fatherPos.x or sonPos.x or 0)
- local refY=(sonPos.y or 0)-(fatherPos and fatherPos.y or sonPos.y or 0)
+ local refX=sonPos.x-fpx
+ local refY=sonPos.y-fpy
  local primarySide=(refX*rx+refY*ry)>=0 and 1 or -1
  for _,side in ipairs({primarySide,-primarySide}) do
-  local aim=vec((targetPos.x or 0)+rx*side*offset,(targetPos.y or 0)+ry*side*offset,targetPos.z or 0)
+  local aim=vec(targetPos.x+rx*side*offset,targetPos.y+ry*side*offset,finiteOr(targetPos.z,0))
   local eval=PJ.evaluateHookShot(sonPos,aim,blockers,fatherEntity,cfg)
   if eval.clear then
    eval.parallelOffset=offset*side
@@ -317,14 +394,16 @@ function PJ.findActiveThreat(ctx,cfg)
  if not sonPos then return nil end
  local bestThreat=nil
  for _,hz in ipairs(ctx.hazards or {}) do
-  local hp=hz.pos
-  local rad=(hz.radius or 220)+75
-  if hp then
-   local d=dist2D(sonPos,hp)
-   if d<=rad then
-    local sev=(hz.severity or (hz.telegraph and 3 or 3))
-    if not bestThreat or sev>bestThreat.severity then
-     bestThreat={pos=hp,radius=rad,severity=sev,kind=hz.kind or (hz.telegraph and "telegraph" or "hazard"),id=hz.id or "hz"}
+  if type(hz)=="table" then
+   local hp=hz.pos
+   local rad=math.max(0,finiteOr(hz.radius,220))+75
+   if isValidPos(hp) then
+    local d=dist2D(sonPos,hp)
+    if d<=rad then
+     local sev=finiteOr(hz.severity,3)
+     if not bestThreat or sev>bestThreat.severity then
+      bestThreat={pos=hp,radius=rad,severity=sev,kind=hz.kind or (hz.telegraph and "telegraph" or "hazard"),id=hz.id or "hz"}
+     end
     end
    end
   end
@@ -335,20 +414,27 @@ function PJ.findActiveThreat(ctx,cfg)
    local atk=e.activeAttack or (ctx.bossAttacks and ctx.bossAttacks[e]) or nil
    if atk or e.wcBusy==true then
     local atkPos=(type(atk)=="table" and (atk.pos or atk.targetPos or atk.origin or (atk.hint and atk.hint.pos))) or ep
-    local atkRad=(type(atk)=="table" and tonumber(atk.radius)) or 420
-    if atkPos and dist2D(sonPos,atkPos)<=atkRad+75 then
-     local sev=(type(atk)=="table" and tonumber(atk.severity)) or 3.0
+    local atkRad=math.max(0,finiteOr(type(atk)=="table" and tonumber(atk.radius),420))
+    if isValidPos(atkPos) and dist2D(sonPos,atkPos)<=atkRad+75 then
+     local sev=finiteOr(type(atk)=="table" and tonumber(atk.severity),3.0)
      if not bestThreat or sev>bestThreat.severity then
-      local atkId=(type(atk)=="table" and atk.id) or (e.entindex and e:entindex() or 0)
+      local eid=0
+      if e.entindex then local okId,vId=pcall(e.entindex,e); if okId and vId~=nil then eid=vId end end
+      local atkId=(type(atk)=="table" and atk.id) or eid
       bestThreat={pos=atkPos,radius=atkRad+75,severity=sev,kind=atk and "boss_lua_attack" or "boss_busy_windup",id="lua_atk_"..tostring(atkId)}
      end
     end
    end
-   if e.IsCastingAbility and e:IsCastingAbility() then
-    local d=dist2D(sonPos,ep)
-    if d<=420 then
-     if not bestThreat or 2.5>bestThreat.severity then
-      bestThreat={pos=ep,radius=420,severity=2.5,kind="enemy_cast",id="cast_"..tostring(e.entindex and e:entindex() or 0)}
+   if e.IsCastingAbility then
+    local okCast,casting=pcall(e.IsCastingAbility,e)
+    if okCast and casting and isValidPos(ep) then
+     local d=dist2D(sonPos,ep)
+     if d<=420 then
+      if not bestThreat or 2.5>bestThreat.severity then
+       local eid=0
+       if e.entindex then local okId,vId=pcall(e.entindex,e); if okId and vId~=nil then eid=vId end end
+       bestThreat={pos=ep,radius=420,severity=2.5,kind="enemy_cast",id="cast_"..tostring(eid)}
+      end
      end
     end
    end
@@ -358,10 +444,11 @@ function PJ.findActiveThreat(ctx,cfg)
 end
 
 local function isAbilityObjReady(a)
- if not a or (a:GetLevel() or 0)<1 then return false end
+ if not isValid(a) or not a.GetLevel then return false end
+ if (a:GetLevel() or 0)<1 then return false end
  if a.IsActivated and not a:IsActivated() then return false end
  if a.IsFullyCastable and not a:IsFullyCastable() then return false end
- if a.GetCooldownTimeRemaining and a:GetCooldownTimeRemaining()>0.05 then return false end
+ if a.GetCooldownTimeRemaining and finiteOr(a:GetCooldownTimeRemaining(),0)>0.05 then return false end
  return true
 end
 
@@ -397,14 +484,15 @@ local function isActiveHookReady(son,preferReverse)
 end
 
 local function issueMove(son,pos,ai,throttle)
- if not isAlive(son) or not son.MoveToPosition then return end
- local t=ai:now()
- local gap=throttle or PJ.cfg.moveOrderThrottle
+ if not isAlive(son) or not isValidPos(pos) or not son.MoveToPosition then return end
+ local t=finiteOr(ai:now(),0)
+ local gap=finiteOr(throttle,PJ.cfg.moveOrderThrottle)
  local lastPos=ai.memory.lastMovePos
- if lastPos and dist2D(lastPos,pos)<32 and (t-(ai.memory.lastMoveAt or -100))<gap then return end
- if (t-(ai.memory.lastMoveAt or -100))<gap*0.6 then return end
+ local lastAt=finiteOr(ai.memory.lastMoveAt,-100)
+ if lastPos and dist2D(lastPos,pos)<32 and t>=lastAt and (t-lastAt)<gap then return end
+ if t>=lastAt and (t-lastAt)<gap*0.6 then return end
  local goal=clampGround(pos,son)
- if isNavFree(goal) then
+ if goal and isNavFree(goal) then
   son:MoveToPosition(goal)
   ai.memory.lastMovePos=goal
   ai.memory.lastMoveAt=t
@@ -413,8 +501,12 @@ end
 
 local function issueAttack(son,target,ai)
  if not isAlive(son) or not isAlive(target) or not son.MoveToTargetToAttack then return end
- local t=ai:now()
- if ai.memory.lastAtkTarget==target and (t-(ai.memory.lastAtkAt or -100))<PJ.cfg.attackOrderThrottle then
+ local t=finiteOr(ai:now(),0)
+ local lastAt=finiteOr(ai.memory.lastAtkAt,-100)
+ if ai.memory.lastAtkTarget and not isAlive(ai.memory.lastAtkTarget) then
+  ai.memory.lastAtkTarget=nil
+ end
+ if ai.memory.lastAtkTarget==target and t>=lastAt and (t-lastAt)<PJ.cfg.attackOrderThrottle then
   if son.GetAttackTarget and son:GetAttackTarget()==target then return end
  end
  son:MoveToTargetToAttack(target)
@@ -426,6 +518,7 @@ end
 function PJ.castHookOn(ctx,targetPos,useReverse)
  local son,father=ctx.son,ctx.father
  if not isAlive(son) then return false,"dead" end
+ if not isValidPos(targetPos) then return false,"invalid_pos" end
  local ready,castAb,castName=isActiveHookReady(son,useReverse==true)
  if not ready or not castAb then return false,"cooldown" end
  if useReverse and castName=="pudge_meat_hook" and son.FindAbilityByName then
@@ -452,13 +545,14 @@ function PJ.castHookOn(ctx,targetPos,useReverse)
  if useReverse and castName=="wc_reverse_hook" then
   son.wcForceHook=true
   local nowT=(okPack and packX and packX.now and packX.now()) or (GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
-  son.wcForceHookUntil=nowT+0.8
+  son.wcForceHookUntil=finiteOr(nowT,0)+0.8
  else
   son.wcForceHook=nil
   son.wcForceHookUntil=nil
  end
- local pid=(father and father.GetPlayerOwnerID) and father:GetPlayerOwnerID() or -1
+ local pid=(isValid(father) and father.GetPlayerOwnerID) and father:GetPlayerOwnerID() or -1
  local aim=clampGround(targetPos,son)
+ if not aim then return false,"invalid_pos" end
  if son.CastAbilityOnPosition then
   son:CastAbilityOnPosition(aim,castAb,pid)
  end
@@ -481,7 +575,7 @@ function PJ.syncRot(ctx,wantOn)
  local son=ctx.son
  if not isAlive(son) or not son.FindAbilityByName then return end
  local rot=son:FindAbilityByName("pudge_rot")
- if not rot or rot:GetLevel()<1 or not rot.GetToggleState or not rot.ToggleAbility then return end
+ if not isValid(rot) or not rot.GetLevel or (rot:GetLevel() or 0)<1 or not rot.GetToggleState or not rot.ToggleAbility then return end
  if rot:GetToggleState()~=wantOn then
   rot:ToggleAbility()
  end
@@ -496,15 +590,15 @@ end
 
 local function hasCombatOrThreat(ctx,cfg)
  if #(ctx.enemies or {})>0 or ctx.forcedTarget~=nil then return true end
- if (ctx.hpPct or 100)<=(cfg.retreatHpPct or 28) then return true end
+ if finiteOr(ctx.hpPct,100)<=finiteOr(cfg.retreatHpPct,28) then return true end
  if PJ.findActiveThreat(ctx,cfg)~=nil then return true end
  return false
 end
 
 local function boredScore(boredom,bonus,isRepeat)
- local bRatio=math.max(0,math.min(1,(boredom or 0)/100))
- local s=0.22+0.16*bRatio+(bonus or 0)-(isRepeat and 0.03 or 0)
- if s<0.22 then return 0.22 end
+ local bRatio=math.max(0,math.min(1,finiteOr(boredom,0)/100))
+ local s=0.22+0.16*bRatio+finiteOr(bonus,0)-(isRepeat and 0.03 or 0)
+ if not isFiniteNum(s) or s<0.22 then return 0.22 end
  if s>0.38 then return 0.38 end
  return s
 end
@@ -512,79 +606,90 @@ end
 function PJ.updateBoredom(ctx,st,cfg)
  cfg=cfg or PJ.cfg
  if not st or not st.memory then return 0 end
- local t=st:now()
- local maxB=cfg.boredomMax or 100
- local rate=cfg.boredomRate or 10
+ local t=finiteOr(st:now(),0)
+ local maxB=finiteOr(cfg.boredomMax,100)
+ local rate=finiteOr(cfg.boredomRate,10)
  if hasCombatOrThreat(ctx,cfg) then
   st.memory.boredom=0
   st.memory.lastBoredomTick=t
   return 0
  end
+ local curB=math.max(0,math.min(maxB,finiteOr(st.memory.boredom,0)))
  local last=st.memory.lastBoredomTick
- if last==nil then
-  st.memory.boredom=math.max(0,math.min(maxB,st.memory.boredom or 0))
+ if not isFiniteNum(last) then
+  st.memory.boredom=curB
   st.memory.lastBoredomTick=t
-  return st.memory.boredom
+  return curB
  end
  local dt=math.max(0,t-last)
  st.memory.lastBoredomTick=t
  local curId=st.current and st.current.action and st.current.action.id or nil
  if not isBoredActionId(curId) and dt>0 then
-  st.memory.boredom=math.min(maxB,(st.memory.boredom or 0)+rate*dt)
+  st.memory.boredom=math.min(maxB,curB+rate*dt)
+ else
+  st.memory.boredom=curB
  end
- return st.memory.boredom or 0
+ return st.memory.boredom
 end
 
 local function pickNavFreeAround(centerPos,radii,angleCount,st,son)
- if not centerPos then return nil end
- local count=math.max(6,angleCount or 8)
+ if not isValidPos(centerPos) or not radii or #radii==0 then return nil end
+ local count=math.max(6,math.floor(finiteOr(angleCount,8)))
  local step=(2*math.pi)/count
  for _=1,count do
-  local idx=(st.memory.exploreIdx or 0)
+  local idx=math.floor(finiteOr(st.memory.exploreIdx,0))
   st.memory.exploreIdx=idx+1 -- ALWAYS advance on blocked angles to prevent deadlocks
   local slot=(idx%count)+1
   local ang=(slot-1)*step+0.35
-  local rad=radii[((slot-1)%#radii)+1]
-  local raw=vec((centerPos.x or 0)+math.cos(ang)*rad,(centerPos.y or 0)+math.sin(ang)*rad,centerPos.z or 0)
-  local cand=clampGround(raw,son)
-  if isNavFree(cand) then return cand end
+  local rad=finiteOr(radii[((slot-1)%#radii)+1],240)
+  local raw=vec(centerPos.x+math.cos(ang)*rad,centerPos.y+math.sin(ang)*rad,finiteOr(centerPos.z,0))
+  local clamped=clampToArena(raw,centerPos)
+  local cand=clamped and clampGround(clamped,son) or nil
+  if cand and isNavFree(cand) then return cand end
  end
  return nil
 end
 
 local function pickLapWaypoint(centerPos,radius,wpCount,wpIdx,son)
- if not centerPos then return nil,wpIdx end
- local count=math.max(6,wpCount or 8)
+ local safeIdx=math.max(1,math.floor(finiteOr(wpIdx,1)))
+ if not isValidPos(centerPos) then return nil,safeIdx end
+ local count=math.max(6,math.floor(finiteOr(wpCount,8)))
+ local rad=finiteOr(radius,240)
  local step=(2*math.pi)/count
  for tries=0,count-1 do
-  local idx=wpIdx+tries
+  local idx=safeIdx+tries
   local ang=((idx-1)%count)*step
-  local raw=vec((centerPos.x or 0)+math.cos(ang)*radius,(centerPos.y or 0)+math.sin(ang)*radius,centerPos.z or 0)
-  local cand=clampGround(raw,son)
-  if isNavFree(cand) then return cand,idx end
+  local raw=vec(centerPos.x+math.cos(ang)*rad,centerPos.y+math.sin(ang)*rad,finiteOr(centerPos.z,0))
+  local clamped=clampToArena(raw,centerPos)
+  local cand=clamped and clampGround(clamped,son) or nil
+  if cand and isNavFree(cand) then return cand,idx end
  end
- return nil,wpIdx+count
+ return nil,safeIdx+count
 end
 
 local function initIdleProgress(payload,son,t,maxDur)
+ t=finiteOr(t,0)
  payload.startedAt=t
- payload.maxDuration=maxDur
+ payload.maxDuration=finiteOr(maxDur,PJ.cfg.boredActionMaxTime)
  payload.lastPos=posOf(son)
  payload.lastProgressAt=t
  payload.completed=false
 end
 
 local function checkStallAndTimeout(son,payload,t,cfg)
- if (t-(payload.startedAt or t))>=(payload.maxDuration or cfg.boredActionMaxTime or 14.0) then
+ t=finiteOr(t,0)
+ local startT=finiteOr(payload.startedAt,t)
+ if t>=startT and (t-startT)>=finiteOr(payload.maxDuration,finiteOr(cfg.boredActionMaxTime,14.0)) then
   return true
  end
  local sp=posOf(son)
- if sp and payload.lastPos and dist2D(sp,payload.lastPos)>=18 then
+ if isValidPos(sp) and isValidPos(payload.lastPos) and dist2D(sp,payload.lastPos)>=18 then
   payload.lastPos=sp
   payload.lastProgressAt=t
   return false
  end
- if (t-(payload.lastProgressAt or t))>=(cfg.boredStallTimeout or 2.2) then
+ local progT=finiteOr(payload.lastProgressAt,t)
+ if t>=progT and (t-progT)>=finiteOr(cfg.boredStallTimeout,2.2) then
   return true
  end
  return false
@@ -612,7 +717,11 @@ local function findBoredAllyTarget(ctx,fp,cfg)
  local pool={}
  for _,ally in ipairs(ctx.allies or {}) do
   if ally~=ctx.son and ally~=ctx.father and isAlive(ally) and not ally.wcSon then
-   local isHero=(ally.IsRealHero==nil) or ally:IsRealHero()
+   local isHero=true
+   if ally.IsRealHero then
+    local okH,rh=pcall(ally.IsRealHero,ally)
+    isHero=okH and rh==true
+   end
    if isHero then
     local ap=posOf(ally)
     local d=ap and dist2D(fp,ap) or math.huge
@@ -654,25 +763,35 @@ function PJ.createAI(opts)
     id="dodge_hazard",label="Уклонение от угрозы",minCommit=0.65,interruptThreshold=0.45,cooldown=0.6,
     evaluate=function(ctx,st)
      local threat=PJ.findActiveThreat(ctx,cfg)
-     if not threat then st.memory.threatSeenAt=nil return 0 end
-     local t=st:now()
-     if st.memory.threatId~=threat.id then
+     if not threat or not isValidPos(threat.pos) then st.memory.threatSeenAt=nil return 0 end
+     local sp=posOf(ctx.son)
+     if not sp then return 0 end
+     local t=finiteOr(st:now(),0)
+     local seenAt=finiteOr(st.memory.threatSeenAt,t)
+     if st.memory.threatId~=threat.id or t<seenAt then
       st.memory.threatId=threat.id
       st.memory.threatSeenAt=t
+      seenAt=t
      end
      -- Human-like delayed reaction (300-500ms), not instant inhuman frame-0 dodge
-     if (t-(st.memory.threatSeenAt or t))<(cfg.threatReactionDelay or 0.38) then
+     if (t-seenAt)<finiteOr(cfg.threatReactionDelay,0.38) then
       return 0
      end
-     local sp=posOf(ctx.son)
-     local ux,uy=norm2D((sp.x or 0)-(threat.pos.x or 0),(sp.y or 0)-(threat.pos.y or 0))
-     local step=cfg.hazardDodgeStep or 275
-     local dest=vec((sp.x or 0)+ux*step,(sp.y or 0)+uy*step,sp.z or 0)
-     if not isNavFree(dest) then
-      -- Try lateral escape if direct backstep hits a wall
-      dest=vec((sp.x or 0)+(-uy)*step,(sp.y or 0)+ux*step,sp.z or 0)
+     local ux,uy=norm2D(sp.x-threat.pos.x,sp.y-threat.pos.y)
+     local step=finiteOr(cfg.hazardDodgeStep,275)
+     local cands={
+      vec(sp.x+ux*step,sp.y+uy*step,finiteOr(sp.z,0)),
+      vec(sp.x+(-uy)*step,sp.y+ux*step,finiteOr(sp.z,0)),
+      vec(sp.x+uy*step,sp.y+(-ux)*step,finiteOr(sp.z,0)),
+     }
+     local dest=nil
+     for _,raw in ipairs(cands) do
+      local clamped=clampToArena(raw,sp)
+      local g=clamped and clampGround(clamped,ctx.son) or nil
+      if g and isNavFree(g) then dest=g break end
      end
-     local score=0.92+math.min(0.28,(threat.severity or 2)*0.07)
+     if not dest then return 0 end
+     local score=0.92+math.min(0.28,finiteOr(threat.severity,2)*0.07)
      return score,{pos=dest,threat=threat},"hazard:"..tostring(threat.kind)
     end,
     start=function(ctx,payload,st)
@@ -691,21 +810,24 @@ function PJ.createAI(opts)
    {
     id="retreat_low_hp",emergency=true,label="Отход при низком HP",minCommit=1.1,interruptThreshold=0.35,
     evaluate=function(ctx,st)
-     local hpPct=ctx.hpPct or 100
-     if hpPct>(cfg.retreatHpPct or 28) then return 0 end
+     local hpPct=finiteOr(ctx.hpPct,100)
+     if hpPct>finiteOr(cfg.retreatHpPct,28) then return 0 end
      if #(ctx.enemies or {})==0 then return 0 end
      local fp=posOf(ctx.father)
      local sp=posOf(ctx.son)
      local dest
      if fp and ctx.fatherFwd then
-      dest=vec((fp.x or 0)-(ctx.fatherFwd.x or 1)*320,(fp.y or 0)-(ctx.fatherFwd.y or 0)*320,fp.z or 0)
+      local fx,fy=norm2D(finiteOr(ctx.fatherFwd.x,1),finiteOr(ctx.fatherFwd.y,0))
+      dest=clampToArena(vec(fp.x-fx*320,fp.y-fy*320,finiteOr(fp.z,0)),fp)
      elseif sp and ctx.nearestEnemy then
       local ep=posOf(ctx.nearestEnemy)
-      local ux,uy=norm2D((sp.x or 0)-(ep.x or 0),(sp.y or 0)-(ep.y or 0))
-      dest=vec((sp.x or 0)+ux*380,(sp.y or 0)+uy*380,sp.z or 0)
+      if not ep then return 0 end
+      local ux,uy=norm2D(sp.x-ep.x,sp.y-ep.y)
+      dest=clampToArena(vec(sp.x+ux*380,sp.y+uy*380,finiteOr(sp.z,0)),sp)
      else
       return 0
      end
+     if not dest then return 0 end
      return 0.96,{pos=dest},"low_hp:"..tostring(math.floor(hpPct)).."%"
     end,
     start=function(ctx,payload,st)
@@ -713,7 +835,7 @@ function PJ.createAI(opts)
      issueMove(ctx.son,payload.pos,st,0.2)
     end,
     tick=function(ctx,payload,st)
-     if not isAlive(ctx.son) or (ctx.hpPct or 100)>=(cfg.safeHpPct or 50) then return "done" end
+     if not isAlive(ctx.son) or finiteOr(ctx.hpPct,100)>=(cfg.safeHpPct or 50) then return "done" end
      issueMove(ctx.son,payload.pos,st,0.35)
      return "running"
     end,
@@ -739,7 +861,7 @@ function PJ.createAI(opts)
     start=function(ctx,payload)
      local ready,a=isAbilityReady(ctx.son,"pudge_dismember")
      if ready and isAlive(payload.target) and ctx.son.CastAbilityOnTarget then
-      local pid=(ctx.father and ctx.father.GetPlayerOwnerID) and ctx.father:GetPlayerOwnerID() or -1
+      local pid=(isValid(ctx.father) and ctx.father.GetPlayerOwnerID) and ctx.father:GetPlayerOwnerID() or -1
       ctx.son:CastAbilityOnTarget(payload.target,a,pid)
      end
     end,
@@ -784,22 +906,26 @@ function PJ.createAI(opts)
      if not ready then return 0 end
      local bestClear,bestBlocked=PJ.selectBestHook(ctx,cfg)
      if bestClear and bestClear.eval.reason=="parallel_assist_hook" and bestClear.eval.directClear==false then
+      local sp=posOf(ctx.son)
       local movePos=(bestClear.eval.flankClear and bestClear.eval.flankPos) or (bestClear.eval.directEval and bestClear.eval.directEval.repositionPos) or bestClear.eval.flankPos
-      if not movePos or not isNavFree(movePos) then
+      local clampedMove=movePos and clampToArena(movePos,sp) or nil
+      if not clampedMove or not isNavFree(clampedMove) then
        local fallback=bestClear.eval.directEval and bestClear.eval.directEval.repositionPos
-       if fallback and isNavFree(fallback) then movePos=fallback else return 0 end
+       local clampedFb=fallback and clampToArena(fallback,sp) or nil
+       if clampedFb and isNavFree(clampedFb) then clampedMove=clampedFb else return 0 end
       end
-      return 0.78,{target=bestClear.target,pos=movePos},"flank_parallel_hook"
+      return 0.78,{target=bestClear.target,pos=clampedMove},"flank_parallel_hook"
      end
      if bestClear or not bestBlocked then return 0 end
-     if not isNavFree(bestBlocked.eval.repositionPos) then return 0 end
-     return 0.78,{target=bestBlocked.target,pos=bestBlocked.eval.repositionPos},"sidestep_"..tostring(bestBlocked.eval.reason)
+     local repo=clampToArena(bestBlocked.eval.repositionPos,posOf(ctx.son))
+     if not repo or not isNavFree(repo) then return 0 end
+     return 0.78,{target=bestBlocked.target,pos=repo},"sidestep_"..tostring(bestBlocked.eval.reason)
     end,
     start=function(ctx,payload,st)
      issueMove(ctx.son,payload.pos,st,0.2)
     end,
     tick=function(ctx,payload,st)
-     if not isAlive(ctx.son) then return "done" end
+     if not isAlive(ctx.son) or not isValidPos(payload.pos) then return "done" end
      if dist2D(posOf(ctx.son),payload.pos)<=55 then return "done" end
      issueMove(ctx.son,payload.pos,st,0.3)
      return "running"
@@ -818,14 +944,14 @@ function PJ.createAI(opts)
       if isAlive(e) and dist2D(sp,posOf(e))<=480 then nearCount=nearCount+1 end
      end
      local fatherHeapRecent=ctx.fatherFleshHeapAt and ctx.now and (ctx.now-ctx.fatherFleshHeapAt)<=(cfg.fatherImitateWindow or 2.5)
-     if nearCount==0 and (ctx.hpPct or 100)>75 and not fatherHeapRecent then return 0 end
+     if nearCount==0 and finiteOr(ctx.hpPct,100)>75 and not fatherHeapRecent then return 0 end
      local score=0.76+(fatherHeapRecent and 0.12 or 0)
-     return score,{},(fatherHeapRecent and "imitate_meat_shield" or "meat_shield")..(" near=%d hp=%d%%"):format(nearCount,math.floor(ctx.hpPct or 100))
+     return score,{},(fatherHeapRecent and "imitate_meat_shield" or "meat_shield")..(" near=%d hp=%d%%"):format(nearCount,math.floor(finiteOr(ctx.hpPct,100)))
     end,
     start=function(ctx)
      local ready,a=isAbilityReady(ctx.son,"pudge_flesh_heap")
      if ready and ctx.son.CastAbilityNoTarget then
-      local pid=(ctx.father and ctx.father.GetPlayerOwnerID) and ctx.father:GetPlayerOwnerID() or -1
+      local pid=(isValid(ctx.father) and ctx.father.GetPlayerOwnerID) and ctx.father:GetPlayerOwnerID() or -1
       ctx.son:CastAbilityNoTarget(a,pid)
      end
     end,
@@ -842,6 +968,7 @@ function PJ.createAI(opts)
      elseif isAlive(ctx.nearestEnemy) and dist2D(posOf(ctx.son),posOf(ctx.nearestEnemy))<=(cfg.meleeChaseRange or 1150) then target=ctx.nearestEnemy end
      if not target then return 0 end
      local d=dist2D(posOf(ctx.son),posOf(target))
+     if not isFiniteNum(d) then return 0 end
      local score=0.58+math.max(0,0.16*(1-d/1150))+(target==ctx.forcedTarget and 0.25 or 0)
      return score,{target=target},"attack_d="..math.floor(d)
     end,
@@ -861,15 +988,23 @@ function PJ.createAI(opts)
     evaluate=function(ctx,st)
      if not isAlive(ctx.father) then return 0 end
      local sp,fp=posOf(ctx.son),posOf(ctx.father)
+     if not sp or not fp then return 0 end
      local d=dist2D(sp,fp)
+     if not isFiniteNum(d) then return 0 end
      if d>(cfg.leashMaxDist or 1080) then
-      return 0.90,{pos=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)},"leash_return d="..math.floor(d)
+      local p=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)
+      if not p then return 0 end
+      return 0.90,{pos=p},"leash_return d="..math.floor(d)
      end
      if d>(cfg.followMaxDist or 660) then
-      return 0.68,{pos=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)},"catch_up d="..math.floor(d)
+      local p=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)
+      if not p then return 0 end
+      return 0.68,{pos=p},"catch_up d="..math.floor(d)
      end
      if #(ctx.enemies or {})>0 and d<(cfg.followMinDist or 220)*0.65 then
-      return 0.42,{pos=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)},"anti_clump_spread"
+      local p=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)
+      if not p then return 0 end
+      return 0.42,{pos=p},"anti_clump_spread"
      end
      return 0
     end,
@@ -877,7 +1012,7 @@ function PJ.createAI(opts)
      issueMove(ctx.son,payload.pos,st,0.25)
     end,
     tick=function(ctx,payload,st)
-     if not isAlive(ctx.son) then return "done" end
+     if not isAlive(ctx.son) or not isValidPos(payload.pos) then return "done" end
      if dist2D(posOf(ctx.son),payload.pos)<=75 then return "done" end
      issueMove(ctx.son,payload.pos,st,0.35)
      return "running"
@@ -1085,8 +1220,9 @@ function PJ.createAI(opts)
      local d=dist2D(sp,fp)
      local afterMove=(st.memory.lastBoredAction=="bored_lap_father" or st.memory.lastBoredAction=="bored_lap_ally" or st.memory.lastBoredAction=="bored_reposition")
      if not afterMove and d<=(cfg.followIdealDist or 310)+120 then return 0 end
-     local flank=clampGround(PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg),ctx.son)
-     if not isNavFree(flank) then
+     local rawFlank=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)
+     local flank=rawFlank and clampGround(rawFlank,ctx.son) or nil
+     if not flank or not isNavFree(flank) then
       flank=pickNavFreeAround(fp,{cfg.followIdealDist or 310,220},8,st,ctx.son)
      end
      if not flank then return 0 end
@@ -1129,19 +1265,45 @@ end
 -- Build live perception context from Dota 2 world for Pudge Junior
 function PJ.perceive(m,son,father,ai)
  local X=require("winter.pack_common")
- local t=ai:now()
- local sp=son:GetAbsOrigin()
+ local t=ai and finiteOr(ai:now(),0) or 0
+ local sp=isAlive(son) and posOf(son) or nil
+ if not sp then
+  return {
+   now=t,
+   son=son,
+   father=father,
+   fatherFwd=vec(1,0,0),
+   enemies={},
+   allies={},
+   hazards={},
+   bossAttacks={},
+   hpPct=100,
+  }
+ end
+ local sonTeam=nil
+ if son.GetTeamNumber then local okT,tm=pcall(son.GetTeamNumber,son); if okT then sonTeam=tm end end
  local enemies={}
  local allies={}
  local nearestEnemy,nearestDist=nil,math.huge
- for _,u in ipairs(X.all(son,sp,1400,true)) do
-  if isAlive(u) and u~=son and not u.wcInside and not u:IsOutOfGame() then
+ for _,u in ipairs(X.all(son,sp,1400,true) or {}) do
+  local outOfGame=false
+  if isAlive(u) and u.IsOutOfGame then
+   local okO,og=pcall(u.IsOutOfGame,u)
+   outOfGame=okO and og==true
+  end
+  if isAlive(u) and u~=son and not u.wcInside and not outOfGame then
    if u.winterFoe then
     enemies[#enemies+1]=u
-    local d=dist2D(sp,u:GetAbsOrigin())
+    local d=dist2D(sp,posOf(u))
     if d<nearestDist then nearestEnemy=u nearestDist=d end
-   elseif u:GetTeamNumber()==son:GetTeamNumber() and (u:IsRealHero() or u.wcSon) then
-    allies[#allies+1]=u
+   else
+    local uTeam=nil
+    if u.GetTeamNumber then local okT,tm=pcall(u.GetTeamNumber,u); if okT then uTeam=tm end end
+    local isHero=false
+    if u.IsRealHero then local okH,rh=pcall(u.IsRealHero,u); isHero=okH and rh==true end
+    if sonTeam~=nil and uTeam==sonTeam and (isHero or u.wcSon) then
+     allies[#allies+1]=u
+    end
    end
   end
  end
@@ -1160,29 +1322,41 @@ function PJ.perceive(m,son,father,ai)
   end
  end
 
- local forced=ai.forcedTarget
+ local forced=ai and ai.forcedTarget or nil
  if forced and not isAlive(forced) then
-  ai.forcedTarget=nil
+  if ai then ai.forcedTarget=nil end
   forced=nil
  end
 
  local fatherTarget=(isAlive(father) and father.GetAttackTarget) and father:GetAttackTarget() or nil
  if fatherTarget and (not isAlive(fatherTarget) or not fatherTarget.winterFoe) then fatherTarget=nil end
 
+ local hpPct=100
+ if son.GetHealthPercent then
+  local okHp,val=pcall(son.GetHealthPercent,son)
+  if okHp then hpPct=finiteOr(val,100) end
+ end
+
  -- Manage Rot continuously based on immediate proximity, father imitation & safety
- local fatherRotRecent=m and m.lastFatherRotAt and (t-m.lastFatherRotAt)<=(PJ.cfg.fatherImitateWindow or 2.5)
+ local fatherRotRecent=m and isFiniteNum(m.lastFatherRotAt) and (t-m.lastFatherRotAt)<=(PJ.cfg.fatherImitateWindow or 2.5)
  local rotRange=fatherRotRecent and (PJ.cfg.rotEngageRange*1.4) or PJ.cfg.rotEngageRange
  local shouldRot=false
- if ai.enabled and (son:GetHealthPercent() or 100)>(PJ.cfg.retreatHpPct+8) and nearestEnemy and nearestDist<=rotRange then
+ if ai and ai.enabled and hpPct>(PJ.cfg.retreatHpPct+8) and nearestEnemy and nearestDist<=rotRange then
   shouldRot=true
  end
  PJ.syncRot({son=son},shouldRot)
+
+ local fatherFwd=vec(1,0,0)
+ if isAlive(father) and father.GetForwardVector then
+  local okF,fv=pcall(father.GetForwardVector,father)
+  if okF and isValidPos(fv) then fatherFwd=fv end
+ end
 
  return {
   now=t,
   son=son,
   father=father,
-  fatherFwd=isAlive(father) and father:GetForwardVector() or vec(1,0,0),
+  fatherFwd=fatherFwd,
   fatherTarget=fatherTarget,
   fatherAltHook=m and m.on and m.on[1]==1 and m.lastFatherReverseHook==true,
   fatherHookAt=m and m.lastFatherHookAt or nil,
@@ -1198,7 +1372,7 @@ function PJ.perceive(m,son,father,ai)
   hazards=hazards,
   bossAttacks=bossAttacks,
   forcedTarget=forced,
-  hpPct=son:GetHealthPercent() or 100,
+  hpPct=hpPct,
  }
 end
 
