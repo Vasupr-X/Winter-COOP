@@ -4,6 +4,28 @@ local A={}
 X.fx.ray="particles/units/heroes/hero_puck/puck_dreamcoil_tether.vpcf"
 X.fx.rayCap="particles/units/heroes/hero_templar_assassin/templar_assassin_psi_blade_impact.vpcf"
 
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or pid==nil or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
+
+-- templar_assassin_psi_blade_impact.vpcf spawns particles via C_INIT_CreateWithinSphere on CP3.
+local function popCap(pos)
+ local path=X.fx.rayCap
+ if not path then return end
+ local id=ParticleManager:CreateParticle(path,PATTACH_WORLDORIGIN,nil)
+ ParticleManager:SetParticleControl(id,0,pos)
+ ParticleManager:SetParticleControl(id,3,pos)
+ ParticleManager:ReleaseParticleIndex(id)
+end
+
 local function flatDir(v)
  local d=Vector(v.x,v.y,0)
  local len=d:Length2D()
@@ -30,8 +52,8 @@ local function draw(v)
  v.lowId=X.particle("ray",pGround+Vector(0,0,18))
  ParticleManager:SetParticleControl(v.lowId,1,qGround+Vector(0,0,18))
  -- Clear boundary caps at start and end of wall
- X.pop("rayCap",pGround+Vector(0,0,45))
- X.pop("rayCap",qGround+Vector(0,0,45))
+ popCap(pGround+Vector(0,0,45))
+ popCap(qGround+Vector(0,0,45))
  -- Evenly spaced physical obstructions synchronized with wall length
  local spacing=C.blockSpacing or 56
  local n=math.max(1,math.ceil(v.len/spacing))
@@ -129,25 +151,31 @@ end
 
 function A.clearAll(m)
  if not m or not m.rays then return end
- for _,v in ipairs(m.rays) do clear(v) end
+ local list=m.rays
  m.rays=nil
+ for i=#list,1,-1 do
+  clear(list[i])
+  list[i]=nil
+ end
 end
 
 function A.add(m,a,p,q,damage)
  local h=m.h
+ local wallLife=C.life+sfStat(h,"templar_assassin_10")
  local list=m.rays
  if not list then
   list={} m.rays=list
   local nextHit=X.now()+1
   local halfW=C.wallHalfWidth or 55
   X.timer(h,.05,function()
+   if m.rays~=list then return end
    local hit={}
    local nowT=X.now()
    for i=#list,1,-1 do
     local v=list[i]
     if v.t<=nowT or not m.on or m.on[4]==0 then
-     X.pop("rayCap",v.p+Vector(0,0,40))
-     X.pop("rayCap",v.p+v.dir*v.len+Vector(0,0,40))
+     popCap(v.p+Vector(0,0,40))
+     popCap(v.p+v.dir*v.len+Vector(0,0,40))
      clear(v)
      table.remove(list,i)
     elseif nowT>=nextHit then
@@ -162,7 +190,13 @@ function A.add(m,a,p,q,damage)
     nextHit=nowT+1
    end
    if #list>0 then return .1 end
-  end,function() for _,v in ipairs(list) do clear(v) end m.rays=nil end)
+  end,function()
+   for i=#list,1,-1 do
+    clear(list[i])
+    list[i]=nil
+   end
+   if m.rays==list then m.rays=nil end
+  end)
  end
 
  local plan=A.planSegment(list,p,q,C)
@@ -178,7 +212,7 @@ function A.add(m,a,p,q,damage)
  if plan.action=="merge" then
   local v=list[plan.index]
   if not v then return end
-  v.t=X.now()+C.life
+  v.t=X.now()+wallLife
   v.damage=math.max(v.damage or 0,damage or 0)
   local side=Vector(-v.dir.y,v.dir.x,0)
   local newLen=plan.maxAlong-plan.minAlong
@@ -203,7 +237,7 @@ function A.add(m,a,p,q,damage)
   if oldest then clear(oldest) end
  end
 
- local v={dir=plan.dir,len=plan.len,p=plan.p,damage=damage or 0,t=X.now()+C.life,blocks={}}
+ local v={dir=plan.dir,len=plan.len,p=plan.p,damage=damage or 0,t=X.now()+wallLife,blocks={}}
  list[#list+1]=v
  draw(v)
  X.log("RAY_CREATE",h,nil,#list,v.len)
