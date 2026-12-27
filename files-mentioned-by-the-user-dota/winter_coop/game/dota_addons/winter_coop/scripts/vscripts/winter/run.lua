@@ -76,19 +76,34 @@ function Run.getDuelArenaOffsetX()
  return (prof.combat and prof.combat.duelArenaOffsetX) or 1400
 end
 
+local function isFiniteNumber(v)
+ return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
 function Run.hearts(s, id)
- return s.lives[id] ~= nil and s.lives[id] or Run.config.hearts
+ local v = s and s.lives and s.lives[id]
+ if v == nil or not isFiniteNumber(v) then return Run.config.hearts end
+ return v
 end
 
 function Run.setHearts(s, id, value)
- local v = math.max(0, math.min(Run.config.maxHearts, math.floor(tonumber(value) or Run.config.hearts)))
+ if not s or id == nil then return Run.config.hearts end
+ s.lives = s.lives or {}
+ local n = tonumber(value)
+ if not isFiniteNumber(n) then n = Run.config.hearts end
+ local v = math.max(0, math.min(Run.config.maxHearts, math.floor(n)))
  s.lives[id] = v
+ if v > 0 and s.zeroHeartPlayers then
+  s.zeroHeartPlayers[id] = nil
+ end
  s.revision = (s.revision or 0) + 1
  return v
 end
 
 function Run.addHeart(s, id, delta)
- return Run.setHearts(s, id, Run.hearts(s, id) + (delta or 1))
+ local d = (delta == nil) and 1 or tonumber(delta)
+ if not isFiniteNumber(d) then d = 0 end
+ return Run.setHearts(s, id, Run.hearts(s, id) + d)
 end
 
 function Run.new()
@@ -99,6 +114,7 @@ function Run.new()
   stageIndex = 1,
   normalCount = 0,
   wipes = 0,
+  revision = 0,
   lives = {},
   waiting = {},
   dead = {},
@@ -109,38 +125,51 @@ function Run.new()
 end
 
 function Run.down(s, id, t)
+ if not s or id == nil then return end
+ s.dead = s.dead or {}
+ s.lives = s.lives or {}
+ s.waiting = s.waiting or {}
+ s.zeroHeartPlayers = s.zeroHeartPlayers or {}
  if s.dead[id] then return end
  s.dead[id] = true
  local current = Run.hearts(s, id)
  if current > 0 then
   s.lives[id] = current - 1
-  s.waiting[id] = t + Run.config.revive
+  local nowT = isFiniteNumber(tonumber(t)) and tonumber(t) or 0
+  s.waiting[id] = nowT + Run.config.revive
  else
   s.zeroHeartPlayers[id] = true
  end
 end
 
 function Run.up(s, id)
- s.dead[id] = nil
- s.waiting[id] = nil
+ if not s or id == nil then return end
+ if s.dead then s.dead[id] = nil end
+ if s.waiting then s.waiting[id] = nil end
 end
 
 function Run.wipe(s, count)
- return count == 0 and not next(s.waiting)
+ if not s then return false end
+ return count == 0 and not next(s.waiting or {})
 end
 
 -- R6 §1.5: First wipe rescues the team and advances past the failed wave with 0 stars; second wipe is defeat.
 function Run.handleWipe(s, teamIds)
+ if not s then return false, "invalid_state" end
  s.wipes = (s.wipes or 0) + 1
  if s.wipes >= (Run.config.maxWipes or 2) then
   s.phase = "lost"
+  s.revision = (s.revision or 0) + 1
   return false, "second_wipe_defeat"
  end
  s.dead = {}
  s.waiting = {}
+ s.lives = s.lives or {}
+ s.zeroHeartPlayers = s.zeroHeartPlayers or {}
  for _, id in ipairs(teamIds or {}) do
   if Run.hearts(s, id) <= 0 then
    s.lives[id] = 1
+   s.zeroHeartPlayers[id] = nil
   end
  end
  s.lastStars = 0
@@ -155,7 +184,10 @@ function Run.goldMultiplierFor(s, id)
 end
 
 function Run.recordStars(s, stars)
- stars = math.max(0, math.min(3, math.floor(tonumber(stars) or 0)))
+ if not s then return 0 end
+ local n = tonumber(stars)
+ if not isFiniteNumber(n) then n = 0 end
+ stars = math.max(0, math.min(3, math.floor(n)))
  s.lastStars = stars
  s.starsHistory = s.starsHistory or {}
  s.starsHistory[#s.starsHistory + 1] = stars
@@ -163,12 +195,14 @@ function Run.recordStars(s, stars)
 end
 
 function Run.advance(s, t)
- s.round = s.round + 1
+ if not s or s.phase == "won" or s.phase == "lost" then return end
+ s.round = (s.round or 1) + 1
  if not Run.trials[s.round] then
   s.phase = "won"
  else
   s.phase = "rest"
-  s.untilTime = t + Run.config.rest
+  local nowT = isFiniteNumber(tonumber(t)) and tonumber(t) or 0
+  s.untilTime = nowT + Run.config.rest
  end
 end
 

@@ -27,16 +27,22 @@ function I.cleanup(m)
  local h=m and m.h
  if X.valid(h) then h:RemoveModifierByName("modifier_wc_blue") end
 end
+local function isFiniteNum(v)
+ return type(v)=="number" and v==v and v~=math.huge and v~=-math.huge
+end
 function I.tick(m,e,h,on)
  if not on or on[4]~=1 then if X.valid(h) then h:RemoveModifierByName("modifier_wc_blue") end return end
  if not X.live(h) then return end
  local b=h:FindModifierByName("modifier_wc_blue") or R.buff(h,h,"blue",-1,nil)
  if not b then return end
  local maxHp=h:GetMaxHealth()
- if maxHp and maxHp>0 then
+ local curHp=h:GetHealth()
+ local maxMana=h:GetMaxMana()
+ if isFiniteNum(maxHp) and maxHp>0 and isFiniteNum(curHp) and isFiniteNum(maxMana) then
   b.adjust=true
-  h:SetMana(h:GetMaxMana()*h:GetHealth()/maxHp)
+  local okSet,errSet=pcall(h.SetMana,h,maxMana*curHp/maxHp)
   b.adjust=nil
+  if not okSet then error(errSet,0) end
  end
 end
 -- Fallback Lich base mana costs when GetManaCost returns 0 under 100% reduction
@@ -284,7 +290,8 @@ function I.cast(m,e,h,on)
    end
   end
   local cost=isItem and math.floor(rawCost+0.5) or getSpellVitalCost(h)
-  local beforeHp=h:GetHealth()
+  local beforeHp=tonumber(h:GetHealth())
+  if not isFiniteNum(beforeHp) then beforeHp=0 end
   if beforeHp<cost then
    if e.ability.EndCooldown then e.ability:EndCooldown() end
    emitVitalManaError(h,pid,cost)
@@ -303,8 +310,9 @@ function I.hurt(m,e,h,on)
  if on and on[4]==1 and e and e.attacker==h and X.valid(e.unit) and e.unit.winterFoe and X.valid(e.inflictor) and not e.inflictor:IsItem() and X.live(h) and e.damage and e.damage>0 then
   local b=h:FindModifierByName("modifier_wc_blue")
   if b then b.allowHeal=true end
-  h:Heal(e.damage*cfg.lich.leech,e.inflictor)
+  local okHeal,errHeal=pcall(h.Heal,h,e.damage*cfg.lich.leech,e.inflictor)
   if b then b.allowHeal=nil end
+  if not okHeal then error(errHeal,0) end
   syncHudNow(h.GetPlayerOwnerID and h:GetPlayerOwnerID())
  end
 end
@@ -312,8 +320,8 @@ function I.status(m,e,h,on)
  h=h or (m and m.h)
  on=on or (m and m.on)
  if on and on[4]==1 and X.valid(h) and not h.wcOrbit then
-  local hp=math.floor(h:GetHealth())
-  local maxHp=math.floor(h:GetMaxHealth())
+  local hp=math.floor(tonumber(h:GetHealth()) or 0)
+  local maxHp=math.floor(tonumber(h:GetMaxHealth()) or 0)
   local cost=getSpellVitalCost(h)
   return "MP "..hp.."/"..maxHp.." · стоимость "..cost
  end
@@ -327,25 +335,34 @@ function P.getAI(m)
 end
 function P.cleanup(m)
  if not m then return end
+ -- Snapshot and clear fields before entity/AI callbacks so re-entrant cleanup cannot double-remove.
  local s=m.son
- if X.valid(s) and s.FindAbilityByName then
-  local rot=s:FindAbilityByName("pudge_rot")
-  if rot and rot.GetToggleState and rot.ToggleAbility and rot:GetToggleState() then
-   rot:ToggleAbility()
-  end
-  if s.StopSound then s:StopSound("Hero_Pudge.Rot") end
-  if s.RemoveModifierByName then s:RemoveModifierByName("modifier_pudge_rot") end
- end
- local A=require("winter.arena")
- if m.son and A.unregisterCombatAlly then A.unregisterCombatAlly(m.son) end
- if m.sonAI then m.sonAI:reset(nil) m.sonAI=nil end
- for _,v in ipairs(m.toys or {}) do X.remove(v) end
- X.remove(m.son) m.son=nil m.toys=nil m.sonHookSwap=nil m.sonDue=nil m.nextSon=nil
+ local toys=m.toys
+ local ai=m.sonAI
+ m.son=nil m.toys=nil m.sonAI=nil m.sonHookSwap=nil m.sonDue=nil m.nextSon=nil
  m.lastFatherCast=nil m.lastFatherHookAt=nil m.lastFatherHookTarget=nil m.lastFatherReverseHook=nil
  m.lastFatherRotAt=nil m.lastFatherDismemberAt=nil m.lastFatherDismemberTarget=nil m.lastFatherFleshHeapAt=nil
+ if X.valid(s) and s.FindAbilityByName then
+  local rot=s:FindAbilityByName("pudge_rot")
+  if rot and (not rot.IsNull or not rot:IsNull()) and rot.GetToggleState and rot.ToggleAbility and rot:GetToggleState() then
+   pcall(rot.ToggleAbility,rot)
+  end
+  if s.StopSound then
+   s:StopSound("Hero_Pudge.Rot")
+  elseif StopSoundOn then
+   pcall(StopSoundOn,"Hero_Pudge.Rot",s)
+  end
+  if s.RemoveModifierByName then s:RemoveModifierByName("modifier_pudge_rot") end
+ end
+ local okA,A=pcall(require,"winter.arena")
+ if s and okA and type(A)=="table" and A.unregisterCombatAlly then A.unregisterCombatAlly(s) end
+ if ai then if ai.reset then ai:reset(nil) end end
+ for _,v in ipairs(toys or {}) do X.remove(v) end
+ X.remove(s)
 end
 local keys={"pudge_meat_hook","pudge_rot","pudge_flesh_heap","pudge_dismember"}
 local function syncSonHook(m,s,h,wantAlt)
+ if not X.valid(s) or not X.valid(h) then return end
  local o=s:FindAbilityByName("pudge_meat_hook")
  local hookO=h:FindAbilityByName("pudge_meat_hook")
  local hookLvl=hookO and hookO:GetLevel() or 0
@@ -413,47 +430,68 @@ function P.recordFatherCast(m,abilityName,target,isReverse)
  end
 end
 function P.tick(m,e,h,on)
- if on[4]==0 then if m.son then P.cleanup(m) end return end
+ if not m or not on or on[4]~=1 then if m and m.son then P.cleanup(m) end return end
+ if not X.valid(h) then if m.son then P.cleanup(m) end return end
  local t=X.now()
+ if not isFiniteNum(t) then return end
  if t<(m.nextSon or 0) then return end
  m.nextSon=t+PJ.cfg.evalInterval
  if not X.valid(m.son) then
-  if not X.live(h) then return end
-  local spawnPos=GetGroundPosition(h:GetAbsOrigin()+RandomVector(220),h)
+  if not X.live(h) or not CreateUnitByName then return end
+  local spawnPos=h:GetAbsOrigin()+RandomVector(220)
+  if GetGroundPosition then spawnPos=GetGroundPosition(spawnPos,h) end
   local s=CreateUnitByName("npc_dota_hero_pudge",spawnPos,true,h,h,h:GetTeamNumber())
   if not X.valid(s) then return end
   s.wcSon=true s.wcAutonomousAlly=true m.son=s m.toys={} m.sonHookSwap=false
   -- Autonomous ally per KB §3.3.1: do NOT grant direct player manual control!
-  s:SetOwner(h)
-  s:SetIdleAcquire(false)
-  s:SetOriginalModel(X.models.son) s:SetModel(X.models.son) s:SetModelScale(.67)
+  if s.SetOwner then s:SetOwner(h) end
+  if s.SetIdleAcquire then s:SetIdleAcquire(false) end
+  if s.SetOriginalModel then s:SetOriginalModel(X.models.son) end
+  if s.SetModel then s:SetModel(X.models.son) end
+  if s.SetModelScale then s:SetModelScale(.67) end
   for _,k in ipairs(pieces) do
    local part=X.prop("toy"..k,s:GetAbsOrigin(),.67)
-   if X.valid(part) then m.toys[#m.toys+1]=part part:FollowEntity(s,true) end
+   if X.valid(part) then m.toys[#m.toys+1]=part if part.FollowEntity then part:FollowEntity(s,true) end end
   end
   m.sonAI=PJ.createAI()
-  local A=require("winter.arena")
-  if A.registerCombatAlly then A.registerCombatAlly(s) end
+  local okA,A=pcall(require,"winter.arena")
+  if okA and type(A)=="table" and A.registerCombatAlly then A.registerCombatAlly(s) end
   X.log("PUDGE_JUNIOR_SPAWN",h,s,spawnPos)
  end
  local s=m.son
  if not X.live(s) then
-  if s.StopSound then s:StopSound("Hero_Pudge.Rot") end
+  if s.StopSound then
+   s:StopSound("Hero_Pudge.Rot")
+  elseif StopSoundOn then
+   pcall(StopSoundOn,"Hero_Pudge.Rot",s)
+  end
+  if s.RemoveModifierByName then s:RemoveModifierByName("modifier_pudge_rot") end
   if m.sonAI and m.sonAI.current then m.sonAI:_stopCurrent(nil,"dead") end
   m.sonDue=m.sonDue or t+cfg.son.respawn
   if t>=m.sonDue and X.live(h) then
    -- Respawn preserves Pudge Junior's own inventory/items per KB §3.3.1
    s:RespawnHero(false,false)
-   FindClearSpaceForUnit(s,GetGroundPosition(h:GetAbsOrigin()+RandomVector(220),h),true)
+   if FindClearSpaceForUnit then
+    local rpos=h:GetAbsOrigin()+RandomVector(220)
+    if GetGroundPosition then rpos=GetGroundPosition(rpos,h) end
+    FindClearSpaceForUnit(s,rpos,true)
+   end
    m.sonDue=nil
-   if m.sonAI then m.sonAI:reset(nil) end
+   if m.sonAI and m.sonAI.reset then m.sonAI:reset(nil) end
    X.log("PUDGE_JUNIOR_RESPAWN",h,s)
   end
   return
  end
  -- R7 §17.3.3: Sync father's actual hero level AND strictly only learned abilities (level 0 if unlearned!)
- if s.HeroLevelUp and h.GetLevel then
-  while s:GetLevel()<h:GetLevel() do s:HeroLevelUp(false) end
+ if s.HeroLevelUp and h.GetLevel and s.GetLevel then
+  local wantHeroLvl=tonumber(h:GetLevel()) or 0
+  local curHeroLvl=tonumber(s:GetLevel()) or 0
+  while curHeroLvl<wantHeroLvl do
+   s:HeroLevelUp(false)
+   local afterLvl=tonumber(s:GetLevel()) or (curHeroLvl+1)
+   if afterLvl<=curHeroLvl then break end
+   curHeroLvl=afterLvl
+  end
  end
  for _,k in ipairs(keys) do
   local a,o=s:FindAbilityByName(k),h:FindAbilityByName(k)
@@ -466,12 +504,13 @@ function P.tick(m,e,h,on)
  -- Sync father Gift 1 (wc_reverse_hook) onto Pudge Junior with clean swap & cooldown transfer.
  syncSonHook(m,s,h,on[1]==1)
  if not m.sonAI then m.sonAI=PJ.createAI() end
- if s:IsStunned() or s:IsHexed() or s:HasModifier("modifier_wc_flight") or s:IsCurrentlyHorizontalMotionControlled() or s:IsCurrentlyVerticalMotionControlled() then return end
+ if (s.IsStunned and s:IsStunned()) or (s.IsHexed and s:IsHexed()) or (s.HasModifier and s:HasModifier("modifier_wc_flight")) or (s.IsCurrentlyHorizontalMotionControlled and s:IsCurrentlyHorizontalMotionControlled()) or (s.IsCurrentlyVerticalMotionControlled and s:IsCurrentlyVerticalMotionControlled()) then return end
  local ctx=PJ.perceive(m,s,h,m.sonAI)
  m.sonAI:step(ctx)
 end
 function P.cast(m,e,h,on)
- if on[4]~=1 or e.unit~=h or not X.live(m.son) or not e.ability then return end
+ if not m or not e or not on or on[4]~=1 or e.unit~=h or not X.live(m.son) or not e.ability then return end
+ if not e.ability.GetAbilityName then return end
  local k=e.ability:GetAbilityName()
  local u=e.target or (e.ability.GetCursorTarget and e.ability:GetCursorTarget())
  local isRev=(k=="wc_reverse_hook" and e.ability.ShouldAltCast and e.ability:ShouldAltCast()) or false
