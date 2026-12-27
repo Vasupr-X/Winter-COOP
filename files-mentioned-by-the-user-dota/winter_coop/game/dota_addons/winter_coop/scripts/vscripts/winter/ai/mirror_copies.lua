@@ -1150,16 +1150,6 @@ function Mirror.spawnCopyEntity(snapshot, pos)
  local spawnPos = makeGroundVector(pos and pos.x or 0, pos and pos.y or 0, pos and pos.z or 0, nil)
  local copy = CreateUnitByName(snapshot.unitName, spawnPos, true, nil, nil, DOTA_TEAM_BADGUYS)
  if not copy or copy:IsNull() then return nil end
- local heroKey = type(snapshot.unitName) == "string" and snapshot.unitName:gsub("^npc_dota_hero_", "") or nil
- if heroKey and heroKey ~= "" then
-  local okW, Wardrobe = pcall(require, "winter.wardrobe")
-  if okW and type(Wardrobe) == "table" and Wardrobe.equip then
-   local okE, errE = pcall(Wardrobe.equip, copy, heroKey)
-   if not okE then
-    Trace.log("mirror", 1, "MIRROR_EQUIP_ERR", heroKey, tostring(errE))
-   end
-  end
- end
  copy.winterFoe = true
  copy.boss = true
  copy.wc = "mirror_copy"

@@ -5,7 +5,7 @@ sven={"models/items/sven/frostivus2018_sven_icewrack_guardian_arms/frostivus2018
 pudge={"models/items/pudge/frostivus2018_pudge_walrus_slaughterer_arms/frostivus2018_pudge_walrus_slaughterer_arms.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_back/frostivus2018_pudge_walrus_slaughterer_back.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_belt/frostivus2018_pudge_walrus_slaughterer_belt.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_head/frostivus2018_pudge_walrus_slaughterer_head.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_off_hand/frostivus2018_pudge_walrus_slaughterer_off_hand.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_shoulder/frostivus2018_pudge_walrus_slaughterer_shoulder.vmdl","models/items/pudge/frostivus2018_pudge_walrus_slaughterer_weapon/frostivus2018_pudge_walrus_slaughterer_weapon.vmdl"},
 lycan={"models/items/lycan/frostivus2018_lycan_savage_beast_armor/frostivus2018_lycan_savage_beast_armor.vmdl","models/items/lycan/frostivus2018_lycan_savage_beast_belt/frostivus2018_lycan_savage_beast_belt.vmdl","models/items/lycan/frostivus2018_lycan_savage_beast_head/frostivus2018_lycan_savage_beast_head.vmdl","models/items/lycan/frostivus2018_lycan_savage_beast_shoulders/frostivus2018_lycan_savage_beast_shoulders.vmdl","models/items/lycan/frostivus2018_lycan_savage_beast_weapon/frostivus2018_lycan_savage_beast_weapon.vmdl"},
 juggernaut={"models/items/juggernaut/frostivus2018_jugg_northern_wanderer_arms/frostivus2018_jugg_northern_wanderer_arms.vmdl","models/items/juggernaut/frostivus2018_jugg_northern_wanderer_back/frostivus2018_jugg_northern_wanderer_back.vmdl","models/items/juggernaut/frostivus2018_jugg_northern_wanderer_head/frostivus2018_jugg_northern_wanderer_head.vmdl","models/items/juggernaut/frostivus2018_jugg_northern_wanderer_legs/frostivus2018_jugg_northern_wanderer_legs.vmdl","models/items/juggernaut/frostivus2018_jugg_northern_wanderer_weapon/frostivus2018_jugg_northern_wanderer_weapon.vmdl"},
-drow_ranger={"models/items/drow/ice_bracers.vmdl","models/items/drow/ice_cape.vmdl","models/items/drow/ice_greaves.vmdl"},
+drow_ranger={"models/heroes/drow/drow_bracer.vmdl","models/heroes/drow/drow_cape.vmdl","models/heroes/drow/drow_legs.vmdl","models/heroes/drow/drow_weapon.vmdl","models/heroes/drow/drow_quiver.vmdl","models/heroes/drow/drow_armor.vmdl","models/heroes/drow/drow_haircowl.vmdl"},
 silencer={"models/items/silencer/frostivus2018_silencer_high_priest_arms/frostivus2018_silencer_high_priest_arms.vmdl","models/items/silencer/frostivus2018_silencer_high_priest_belt/frostivus2018_silencer_high_priest_belt.vmdl","models/items/silencer/frostivus2018_silencer_high_priest_head/frostivus2018_silencer_high_priest_head.vmdl","models/items/silencer/frostivus2018_silencer_high_priest_off_hand/frostivus2018_silencer_high_priest_off_hand.vmdl","models/items/silencer/frostivus2018_silencer_high_priest_shoulder/frostivus2018_silencer_high_priest_shoulder.vmdl","models/items/silencer/frostivus2018_silencer_high_priest_weapon/frostivus2018_silencer_high_priest_weapon.vmdl"},
 rubick={"models/items/rubick/nutcracker_back/nutcracker_back.vmdl","models/items/rubick/nutcracker_head/nutcracker_head.vmdl","models/items/rubick/nutcracker_shoulder/nutcracker_shoulder.vmdl","models/items/rubick/nutcracker_weapon/nutcracker_weapon.vmdl"},
 puck={"models/items/puck/puck_snowflake_elf_back/puck_snowflake_elf_back.vmdl","models/items/puck/puck_snowflake_elf_head/puck_snowflake_elf_head.vmdl","models/items/puck/puck_snowflake_elf_tail/puck_snowflake_elf_tail.vmdl"},
@@ -94,32 +94,51 @@ local enemySets={
   "models/heroes/tiny/tiny_tree/tiny_tree.vmdl",
  },
 }
-local cubeGlow="particles/econ/items/wisp/wisp_ambient_ti7.vpcf"
-local core="particles/units/heroes/hero_wisp/wisp_ambient.vpcf"
-local function glow(h,part)
- local stacks=h.GetModifierStackCount and (h:GetModifierStackCount("modifier_wc_charge",h) or 0) or 0
- local big=h.HasModifier and h:HasModifier("modifier_wc_bigspirit") and .55 or 0
- local size=1+stacks*.015+big
- if part then for _,piece in pairs(h.wcOutfit or {}) do if piece and (not piece.IsNull or not piece:IsNull()) and piece.SetModelScale then piece:SetModelScale(size) end end end
- if h.wcCubePart==part then return end
- h.wcCubeSize=size
- if h.wcCore then if ParticleManager then ParticleManager:DestroyParticle(h.wcCore,true) ParticleManager:ReleaseParticleIndex(h.wcCore) end h.wcCore=nil end
- if part and ParticleManager then h.wcCore=ParticleManager:CreateParticle(core,PATTACH_ABSORIGIN_FOLLOW,part) end
- if h.wcCubeFX then
-  if ParticleManager then
-   ParticleManager:DestroyParticle(h.wcCubeFX,true)
-   ParticleManager:ReleaseParticleIndex(h.wcCubeFX)
-  end
-  h.wcCubeFX=nil
- end
- h.wcCubePart=part
- if part and ParticleManager then h.wcCubeFX=ParticleManager:CreateParticle(cubeGlow,PATTACH_ABSORIGIN_FOLLOW,part) end
-end
-for _,slot in ipairs({"weapon","quiver","armor","haircowl"}) do
- table.insert(sets.drow_ranger,"models/heroes/drow/drow_"..slot..".vmdl")
-end
-local W={}
+local W={
+ PRESERVE_NATIVE_HERO_WEARABLES=true,
+}
+local EF_NODRAW=32
 local wearable={dota_item_wearable=true,econ_wearable=true,wearable_item_server=true}
+local function isPlayableHero(h)
+ if not h or (h.IsNull and h:IsNull()) then return false end
+ if h.IsRealHero then
+  local ok,isHero=pcall(h.IsRealHero,h)
+  if ok and isHero==true then return true end
+ end
+ if h.GetUnitName then
+  local ok,name=pcall(h.GetUnitName,h)
+  if ok and type(name)=="string" and name:find("^npc_dota_hero_")~=nil then return true end
+ end
+ return false
+end
+local function forEachNativeWearable(h,fn)
+ if not h or (h.IsNull and h:IsNull()) or not h.FirstMoveChild then return end
+ local okFirst,child=pcall(h.FirstMoveChild,h)
+ if not okFirst then return end
+ local seen={}
+ while child do
+  if seen[child] then break end
+  seen[child]=true
+  local peer=nil
+  if child.NextMovePeer then
+   local okPeer,nextPeer=pcall(child.NextMovePeer,child)
+   if okPeer then peer=nextPeer end
+  end
+  if not (child.IsNull and child:IsNull()) and child.GetClassname then
+   local okCls,cls=pcall(child.GetClassname,child)
+   if okCls and cls and wearable[cls] then fn(child) end
+  end
+  child=peer
+ end
+end
+local function setEntityNoDraw(e,hidden)
+ if not e or (e.IsNull and e:IsNull()) then return end
+ if hidden then
+  if e.AddEffects then e:AddEffects(EF_NODRAW) end
+ else
+  if e.RemoveEffects then e:RemoveEffects(EF_NODRAW) end
+ end
+end
 local loggedWearable={}
 local function logWearableSpawn(h,m,requestedClass,actualClass,fallback,err,slotIdx,slotTotal)
  local ownerName=(h and h.GetUnitName and h:GetUnitName()) or "unknown"
@@ -159,12 +178,14 @@ local function spawnWearablePiece(h,m,slotIdx,slotTotal)
   if e.SetOwner then pcall(e.SetOwner,e,h) end
   if e.FollowEntity then e:FollowEntity(h,true) end
   if h.wcColor and e.SetRenderColor then e:SetRenderColor(h.wcColor[1],h.wcColor[2],h.wcColor[3]) end
-  if h.wcHide and e.AddEffects then e:AddEffects(32) end
+  if h.wcHide and e.AddEffects then e:AddEffects(EF_NODRAW) end
   return e
  end
  return nil
 end
 local function strip(h)
+ if not h or (h.IsNull and h:IsNull()) then return end
+ if W.PRESERVE_NATIVE_HERO_WEARABLES then return end
  local log=require("winter.trace").event
  local seen={}
  local owned={}
@@ -184,7 +205,7 @@ local function strip(h)
   if seen[e] or e:IsNull() or isOwned(e) then return end
   seen[e]=true
   log("WARDROBE_STRIP",h,nil,e:GetClassname(),e:entindex(),e:GetModelName())
-  e:AddEffects(32)
+  e:AddEffects(EF_NODRAW)
   UTIL_Remove(e)
  end
  local child=h:FirstMoveChild()
@@ -213,27 +234,42 @@ local function strip(h)
   end
  end
 end
+W.strip=strip
 function W.precache(ctx)
- PrecacheResource("particle",core,ctx)
- PrecacheResource("particle",cubeGlow,ctx)
- for _,list in pairs(sets) do for _,m in ipairs(list) do PrecacheModel(m,ctx) end end
+ for k,list in pairs(sets) do
+  if nativeCreatureWearables[k] or not W.PRESERVE_NATIVE_HERO_WEARABLES then
+   for _,m in ipairs(list) do PrecacheModel(m,ctx) end
+  end
+ end
  for _,list in pairs(enemySets) do for _,m in ipairs(list) do PrecacheModel(m,ctx) end end
 end
 function W.clear(h)
  if not h then return end
- if not (h.IsNull and h:IsNull()) then glow(h,nil) end
- for _,e in pairs(h.wcOutfit or {}) do if e and (not e.IsNull or not e:IsNull()) and UTIL_Remove then UTIL_Remove(e) end end
- h.wcOutfit=nil h.wcScan=nil h.wcSeenModel=nil h.wcColor=nil
+ if h.wcHiddenNative then
+  for e in pairs(h.wcHiddenNative) do
+   setEntityNoDraw(e,false)
+  end
+  h.wcHiddenNative=nil
+ end
+ for _,e in pairs(h.wcOutfit or {}) do
+  if e and e._wcOwnedWearable~=false and (not e.IsNull or not e:IsNull()) and UTIL_Remove then
+   UTIL_Remove(e)
+  end
+ end
+ h.wcOutfit=nil h.wcHide=nil h.wcScan=nil h.wcSeenModel=nil h.wcColor=nil
 end
 function W.setColor(h,r,g,b)
  if not h or (h.IsNull and h:IsNull()) or r==nil or g==nil or b==nil then return end
  h.wcColor={r,g,b}
  if h.SetRenderColor then h:SetRenderColor(r,g,b) end
- for _,e in pairs(h.wcOutfit or {}) do
-  if e and (not e.IsNull or not e:IsNull()) and e.SetRenderColor then
-   e:SetRenderColor(r,g,b)
-  end
+ local seen={}
+ local function applyColor(e)
+  if not e or (e.IsNull and e:IsNull()) or seen[e] then return end
+  seen[e]=true
+  if e.SetRenderColor then e:SetRenderColor(r,g,b) end
  end
+ for _,e in pairs(h.wcOutfit or {}) do applyColor(e) end
+ forEachNativeWearable(h,applyColor)
 end
 function W.usesNativeCreatureWearables(unitName)
  return unitName~=nil and nativeCreatureEnemyUnits[unitName]==true
@@ -265,17 +301,38 @@ function W.refreshIo(h)
  while u do log("IO_CHILD",h,nil,u:GetClassname(),u:GetModelName()) u=u:NextMovePeer() end
 end
 function W.hide(h,hidden)
- if not h.wcOutfit then return end
+ if not h or (h.IsNull and h:IsNull()) then return end
+ hidden=(hidden==true)
+ local hadState=(h.wcHide==true) or (h.wcHiddenNative~=nil) or (h.wcOutfit~=nil)
+ if not hidden and not hadState then return end
  h.wcHide=hidden
- if hidden then glow(h,nil) end
- for _,e in pairs(h.wcOutfit) do
-  if not e:IsNull() then
-   if hidden then e:AddEffects(32) else e:RemoveEffects(32) end
+ local seen={}
+ local function toggle(e)
+  if not e or (e.IsNull and e:IsNull()) or seen[e] then return end
+  seen[e]=true
+  setEntityNoDraw(e,hidden)
+ end
+ for _,e in pairs(h.wcOutfit or {}) do
+  toggle(e)
+ end
+ if hidden then
+  h.wcHiddenNative=h.wcHiddenNative or {}
+  forEachNativeWearable(h,function(e)
+   h.wcHiddenNative[e]=true
+   toggle(e)
+  end)
+ else
+  for e in pairs(h.wcHiddenNative or {}) do
+   toggle(e)
   end
+  forEachNativeWearable(h,toggle)
+  h.wcHiddenNative=nil
  end
 end
 function W.equip(h,k)
+ if not h or (h.IsNull and h:IsNull()) then return end
  if k=="wisp" or nativeCreatureWearables[k] then return end -- Preserve engine wearables; blood/prophet use KV Creature.AttachWearables (no duplicate runtime pieces).
+ if W.PRESERVE_NATIVE_HERO_WEARABLES and (isPlayableHero(h) or sets[k]) then return end
  local list=sets[k]
  if not list then return end
  strip(h)
