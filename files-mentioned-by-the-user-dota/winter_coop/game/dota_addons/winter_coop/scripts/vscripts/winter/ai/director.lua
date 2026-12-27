@@ -38,6 +38,7 @@ AIDirector.DEFAULTS = {
  transitionCd = 2.5,
  crestIntensityEnter = 0.64,
  crestIntensityExit = 0.44,
+ heroOverloadThreshold = 0.75,
  drainThreatThreshold = 0.72,
  highReserveThreshold = 0.72,
  lowReserveThreshold = 0.34,
@@ -83,6 +84,74 @@ local function clamp(v, lo, hi)
  if v < lo then return lo end
  if v > hi then return hi end
  return v
+end
+
+local function heroSemanticTags(h, rawTel)
+ local hSem = (type(h) == "table" and type(h.semantics) == "table") and h.semantics or nil
+ local oSem = (rawTel and type(rawTel.heroSemantics) == "table" and h and h.playerId ~= nil) and rawTel.heroSemantics[h.playerId] or nil
+ return hSem, oSem
+end
+
+local function hasCoopSemantic(h, rawTel)
+ local hSem, oSem = heroSemanticTags(h, rawTel)
+ if hSem and (hSem.voidDebt or hSem.highBounty or next(hSem) ~= nil) then return true end
+ if oSem and (oSem.voidDebt or oSem.highBounty or next(oSem) ~= nil) then return true end
+ return false
+end
+
+local function hasTargetSemantic(h, rawTel)
+ local hSem, oSem = heroSemanticTags(h, rawTel)
+ if hSem and (hSem.voidDebt or hSem.highBounty) then return true end
+ if oSem and (oSem.voidDebt or oSem.highBounty) then return true end
+ return false
+end
+
+local function isHeroOverloaded(playerId, rawTel, overloadThresh)
+ if not rawTel or playerId == nil then return false end
+ if rawTel.crisisHeroId ~= nil and rawTel.crisisHeroId == playerId then return true end
+ local perHero = rawTel.perHeroIntensity
+ if type(perHero) == "table" and perHero[playerId] ~= nil then
+  return finiteOr(tonumber(perHero[playerId]), 0) >= overloadThresh
+ end
+ return false
+end
+
+-- Convert Observer counters (heals, ccEvents, targetSwitches) and perHeroIntensity
+-- into bounded pacing/scoring signals so combat telemetry actively drives Director decisions.
+local function deriveTelemetrySignals(self, rawTel)
+ rawTel = rawTel or {}
+ local counters = rawTel.counters or {}
+ local heals = math.max(0, finiteOr(tonumber(counters.heals), 0))
+ local ccEvents = math.max(0, finiteOr(tonumber(counters.ccEvents), 0))
+ local switches = math.max(0, finiteOr(tonumber(counters.targetSwitches), 0))
+ local perHero = rawTel.perHeroIntensity or {}
+ local overloadThresh = finiteOr(self.cfg.heroOverloadThreshold, 0.75)
+ local maxHeroInt, overloadedCount = 0, 0
+ for _, v in pairs(perHero) do
+  local iv = finiteOr(tonumber(v), 0)
+  if iv > maxHeroInt then maxHeroInt = iv end
+  if iv >= overloadThresh then overloadedCount = overloadedCount + 1 end
+ end
+ local healSignal = clamp(heals / 8.0, 0, 1.0)
+ local ccSignal = clamp(ccEvents / 6.0, 0, 1.0)
+ local switchSignal = clamp(switches / 10.0, 0, 1.0)
+ local baseIntensity = finiteOr(rawTel.intensity, 0)
+ -- High sustain nudges effective intensity slightly upward (anti-sustain pressure);
+ -- heavy CC relieves burst pressure to avoid unfair stunlock piling.
+ local effectiveIntensity = clamp(baseIntensity + healSignal * 0.14 - ccSignal * 0.10, 0, 1)
+ return {
+  heals = heals,
+  ccEvents = ccEvents,
+  targetSwitches = switches,
+  healSignal = healSignal,
+  ccSignal = ccSignal,
+  switchSignal = switchSignal,
+  maxHeroInt = maxHeroInt,
+  overloadedCount = overloadedCount,
+  overloadThresh = overloadThresh,
+  baseIntensity = baseIntensity,
+  effectiveIntensity = effectiveIntensity,
+ }
 end
 
 function AIDirector.new(opts)
@@ -281,7 +350,9 @@ function AIDirector:_updatePacing(now, world)
  end
 
  local rawTel = world and world.telemetry or {}
- local intensity = finiteOr(rawTel.intensity, 0)
+ local sig = deriveTelemetrySignals(self, rawTel)
+ local intensity = sig.baseIntensity
+ local pressureIntensity = clamp(intensity + sig.healSignal * 0.14, 0, 1)
  local upcomingThreat = finiteOr(rawTel.upcomingThreat, 0)
  local teamReserve = finiteOr(rawTel.teamReserve, 1)
  local enteredAt = finiteOr(self.stateEnteredAt, now)
@@ -291,15 +362,15 @@ function AIDirector:_updatePacing(now, world)
 
  local st = self.pacingState
  if st == AIDirector.STATES.OPEN then
-  if dwell >= self.cfg.openDuration or intensity >= 0.35 then
+  if dwell >= self.cfg.openDuration or pressureIntensity >= 0.35 then
    transitionState(self, AIDirector.STATES.RISE, now, "opening_complete")
   end
  elseif st == AIDirector.STATES.RISE then
-  if dwell >= self.cfg.minStateTime and (intensity >= self.cfg.crestIntensityEnter or upcomingThreat >= self.cfg.drainThreatThreshold or dwell >= self.cfg.maxRiseTime) then
+  if dwell >= self.cfg.minStateTime and (pressureIntensity >= self.cfg.crestIntensityEnter or upcomingThreat >= self.cfg.drainThreatThreshold or dwell >= self.cfg.maxRiseTime) then
    transitionState(self, AIDirector.STATES.CREST, now, "pressure_peaked")
   end
  elseif st == AIDirector.STATES.CREST then
-  if dwell >= self.cfg.minStateTime and (intensity <= self.cfg.crestIntensityExit or teamReserve <= self.cfg.lowReserveThreshold or dwell >= self.cfg.maxCrestTime) then
+  if dwell >= self.cfg.minStateTime and (intensity <= self.cfg.crestIntensityExit or teamReserve <= self.cfg.lowReserveThreshold or (sig.ccSignal >= 0.65 and intensity >= 0.55) or dwell >= self.cfg.maxCrestTime) then
    transitionState(self, AIDirector.STATES.DRAIN, now, "crest_complete")
   end
  elseif st == AIDirector.STATES.DRAIN then
@@ -324,7 +395,8 @@ function AIDirector:_selectMotif(now, world)
   return self.motif
  end
  local rawTel = world and world.telemetry or {}
- local intensity = finiteOr(rawTel.intensity, 0)
+ local sig = deriveTelemetrySignals(self, rawTel)
+ local intensity = sig.baseIntensity
  local teamReserve = finiteOr(rawTel.teamReserve, 1)
  local desired = "pressure"
  if self.pacingState == AIDirector.STATES.DRAIN or self.pacingState == AIDirector.STATES.SPACE then
@@ -332,16 +404,16 @@ function AIDirector:_selectMotif(now, world)
  elseif rawTel.crisisHeroId ~= nil or finiteOr(rawTel.zeroHeartCount, 0) > 0 then
   desired = "crisis"
  elseif self.pacingState == AIDirector.STATES.CREST then
-  -- Check if any hero has a cooperative semantic hook (e.g. Void debt or isolated hero)
+  -- Check if any hero has a cooperative semantic hook (e.g. Void debt, high Bounty, or isolated hero)
   local hasCoopHook = false
   for _, h in ipairs((world and world.heroes) or {}) do
-   if type(h) == "table" and h.alive and isValidEntity(h.entity) and ((h.semantics and next(h.semantics) ~= nil) or finiteOr(h.nearestAllyDistance, 0) > 1300) then
+   if type(h) == "table" and h.alive and isValidEntity(h.entity) and (hasCoopSemantic(h, rawTel) or finiteOr(h.nearestAllyDistance, 0) > 1300) then
     hasCoopHook = true
     break
    end
   end
   desired = hasCoopHook and "cooperation" or "pressure"
- elseif teamReserve >= self.cfg.highReserveThreshold and intensity < 0.35 then
+ elseif teamReserve >= self.cfg.highReserveThreshold and (intensity < 0.35 or (sig.healSignal >= 0.5 and sig.ccSignal < 0.5 and sig.overloadedCount == 0)) then
   desired = "pressure"
  else
   desired = "cooperation"
@@ -425,12 +497,26 @@ local function buildCandidates(self, ctx, world, now)
   }
  end
 
- -- Semantic cooperation hint candidate (Alien: Isolation bounded target hint)
- local taggedHero = nil
+ -- Semantic cooperation hint candidate (Alien: Isolation bounded target hint).
+ -- Skips overloaded/crisis heroes (perHeroIntensity >= heroOverloadThreshold) and prefers lowest-stress tagged hero.
+ local rawTel = world.telemetry or {}
+ local perHero = rawTel.perHeroIntensity or {}
+ local overloadThresh = finiteOr(self.cfg.heroOverloadThreshold, 0.75)
+ local taggedHero, bestHeroInt, bestHeroId = nil, math.huge, nil
+ local skippedOverloaded = false
  for _, h in ipairs(world.heroes or {}) do
-  if type(h) == "table" and h.alive and isValidEntity(h.entity) and h.semantics and (h.semantics.voidDebt or h.semantics.highBounty or finiteOr(h.nearestAllyDistance, 0) > 1400) then
-   taggedHero = h
-   break
+  if type(h) == "table" and h.alive and isValidEntity(h.entity) and (hasTargetSemantic(h, rawTel) or finiteOr(h.nearestAllyDistance, 0) > 1400) then
+   if isHeroOverloaded(h.playerId, rawTel, overloadThresh) then
+    skippedOverloaded = true
+   else
+    local heroInt = (h.playerId ~= nil and perHero[h.playerId] ~= nil) and finiteOr(tonumber(perHero[h.playerId]), 0) or 0
+    local hKey = tostring(h.playerId ~= nil and h.playerId or "")
+    if heroInt < bestHeroInt or (heroInt == bestHeroInt and (bestHeroId == nil or hKey < bestHeroId)) then
+     taggedHero = h
+     bestHeroInt = heroInt
+     bestHeroId = hKey
+    end
+   end
   end
  end
  if taggedHero then
@@ -439,6 +525,7 @@ local function buildCandidates(self, ctx, world, now)
    kind = "hint",
    count = 0,
    targetHero = taggedHero,
+   skippedOverloaded = skippedOverloaded,
    motifs = { cooperation = 1.0, pressure = 0.55 },
   }
  end
@@ -455,9 +542,11 @@ local function filterCandidates(self, candidates, ctx, world, now)
  local cap = math.max(0, finiteOr((ctx.definition and ctx.definition.cap) or (ctx.runConfig and ctx.runConfig.cap), 64))
  local curLoad = math.max(0, finiteOr(world.enemyCount, 0)) + math.max(0, finiteOr(world.pendingCount, 0)) + self:getReservedCount(now)
  local rawTel = world.telemetry or {}
- local telIntensity = finiteOr(rawTel.intensity, 0)
+ local sig = deriveTelemetrySignals(self, rawTel)
+ local telIntensity = sig.baseIntensity
  local telReserve = finiteOr(rawTel.teamReserve, 1)
- local waveCd = (self.pacingState == AIDirector.STATES.CREST) and self.cfg.minWaveCd or self.cfg.baseWaveCd
+ local baseCd = (self.pacingState == AIDirector.STATES.CREST) and self.cfg.minWaveCd or self.cfg.baseWaveCd
+ local waveCd = math.max(self.cfg.minWaveCd * 0.85, baseCd * (1.0 - 0.15 * sig.healSignal))
  local lastWave = finiteOr(self.lastWaveAt, -100)
 
  for _, c in ipairs(candidates or {}) do
@@ -473,7 +562,7 @@ local function filterCandidates(self, candidates, ctx, world, now)
     why = "wave_cooldown"
    elseif curLoad + math.max(0, finiteOr(c.count, 0)) > cap then
     why = "cap_exceeded"
-   elseif telIntensity >= 0.88 and telReserve <= 0.28 then
+   elseif (telIntensity >= 0.88 and telReserve <= 0.28) or (sig.ccSignal >= 0.65 and telIntensity + sig.ccSignal * 0.15 >= 0.88 and telReserve <= 0.35) then
     why = "fairness_crisis_guard"
    elseif (world.hazards and #world.hazards or 0) >= 12 and c.id == "REINFORCE_PRESSURE" then
     why = "escape_route_hazard_guard"
@@ -508,7 +597,8 @@ end
 
 local function scoreCandidate(self, c, world)
  local rawTel = world and world.telemetry or {}
- local intensity = finiteOr(rawTel.intensity, 0)
+ local sig = deriveTelemetrySignals(self, rawTel)
+ local intensity = sig.baseIntensity
  local upcomingThreat = finiteOr(rawTel.upcomingThreat, 0)
  local teamReserve = finiteOr(rawTel.teamReserve, 1)
  local fitToMotif = finiteOr(c.motifs and c.motifs[self.motif], 0.35)
@@ -525,9 +615,24 @@ local function scoreCandidate(self, c, world)
   excessPressure = math.max(0, (intensity - 0.55) * 0.9 + (upcomingThreat - 0.70) * 0.7)
  end
  local repetition = (self.recentCandidates[#self.recentCandidates] == c.id and c.id ~= "WAIT") and 0.22 or 0
- local targetOverload = (rawTel.crisisHeroId ~= nil and c.id == "REINFORCE_PRESSURE") and 0.35 or 0
+ local anyHeroOverloaded = rawTel.crisisHeroId ~= nil or sig.overloadedCount > 0
+ local targetOverload = (anyHeroOverloaded and c.id == "REINFORCE_PRESSURE") and 0.35 or 0
+ -- Telemetry feedback: high heals favor anti-sustain pressure; high CC favors breathing room;
+ -- high target switches favor flanking/skirmishing over rigid frontal pressure.
+ local telAdj = 0
+ if c.id == "REINFORCE_PRESSURE" then
+  telAdj = telAdj + 0.30 * sig.healSignal - 0.35 * sig.ccSignal - 0.10 * sig.switchSignal
+ elseif c.id == "SPAWN_CAPTAIN" then
+  telAdj = telAdj + 0.25 * sig.healSignal - 0.20 * sig.ccSignal
+ elseif c.id == "REINFORCE_FLANK" then
+  telAdj = telAdj + 0.22 * sig.switchSignal - 0.18 * sig.ccSignal
+ elseif c.id == "REINFORCE_SKIRMISH" then
+  telAdj = telAdj + 0.16 * sig.switchSignal
+ elseif c.id == "WAIT" then
+  telAdj = telAdj - 0.25 * sig.healSignal + 0.28 * sig.ccSignal + (anyHeroOverloaded and 0.18 or 0)
+ end
  local runtimeCost = math.max(0, finiteOr(c.count, 0)) * 0.012
- local score = fitToMotif + novelty + buildOpp + teamCoop - excessPressure - repetition - targetOverload - runtimeCost
+ local score = fitToMotif + novelty + buildOpp + teamCoop + telAdj - excessPressure - repetition - targetOverload - runtimeCost
  if not isFiniteNum(score) then score = 0.05 end
  return math.max(0.05, score)
 end
@@ -594,9 +699,12 @@ function AIDirector:onTick(ctx, world, dt)
  local now = finiteOr(world.time, 0)
  self:_pruneReservations(now, world)
 
- -- Prune expired or stale/null-entity semantic hints
+ -- Prune expired, stale/null-entity, or overloaded-hero semantic hints
+ local rawTel = world.telemetry or {}
+ local overloadThresh = finiteOr(self.cfg.heroOverloadThreshold, 0.75)
  for tag, hint in pairs(self.targetHints) do
-  if not hint or finiteOr(hint.expiresAt, -math.huge) <= now or not isAliveEntity(hint.heroEntity) then
+  if not hint or finiteOr(hint.expiresAt, -math.huge) <= now or not isAliveEntity(hint.heroEntity)
+   or isHeroOverloaded(hint.playerId, rawTel, overloadThresh) then
    self.targetHints[tag] = nil
   end
  end
@@ -684,6 +792,7 @@ function AIDirector:onTick(ctx, world, dt)
   execNote = "hint_hero_" .. tostring(chosen.targetHero.playerId)
  end
 
+ local sig = deriveTelemetrySignals(self, rawTel)
  local rec = {
   t = now,
   state = self.pacingState,
@@ -693,9 +802,15 @@ function AIDirector:onTick(ctx, world, dt)
   result = execNote,
   rejectedCount = #rejected,
   rejected = rejected,
-  intensity = finiteOr(world.telemetry and world.telemetry.intensity, 0),
-  threat = finiteOr(world.telemetry and world.telemetry.upcomingThreat, 0),
-  reserve = finiteOr(world.telemetry and world.telemetry.teamReserve, 1),
+  intensity = sig.baseIntensity,
+  effectiveIntensity = sig.effectiveIntensity,
+  threat = finiteOr(rawTel.upcomingThreat, 0),
+  reserve = finiteOr(rawTel.teamReserve, 1),
+  heals = sig.heals,
+  ccEvents = sig.ccEvents,
+  targetSwitches = sig.targetSwitches,
+  overloadedCount = sig.overloadedCount,
+  hintSkippedOverloaded = chosen.skippedOverloaded == true,
  }
  self:_pushLog(rec)
  if chosen.id ~= "WAIT" then
@@ -735,6 +850,10 @@ function AIDirector:selectTarget(unit, candidates, ctx, world)
  end
  if world and isFiniteNum(world.time) and finiteOr(hint.expiresAt, -math.huge) <= world.time then
   self.targetHints.cooperation = nil
+  return nil
+ end
+ local rawTel = world and world.telemetry or nil
+ if rawTel and isHeroOverloaded(hint.playerId, rawTel, finiteOr(self.cfg.heroOverloadThreshold, 0.75)) then
   return nil
  end
  local role = unit.wcRole or unit.wcCategory or unit.wc or ""

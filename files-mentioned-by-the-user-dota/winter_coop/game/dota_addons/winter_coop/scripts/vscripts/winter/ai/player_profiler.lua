@@ -141,6 +141,7 @@ function Profiler:ensureProfile(playerId, heroName)
    reactionSum = 0,
    reactionCount = 0,
    targetCounts = { nearest = 0, lowest_hp = 0, backline = 0, peel_ally = 0 },
+   targetKindCounts = { boss = 0, captain = 0, caster = 0, creep = 0 },
    syntheticId = nil,
   }
   self.profiles[playerId] = p
@@ -209,8 +210,14 @@ function Profiler:recordOpportunity(playerId, opts)
   p.reactionSum = p.reactionSum + math.max(0.08, math.min(0.8, opts.reactionDelay))
   p.reactionCount = p.reactionCount + 1
  end
- if opts.targetKind ~= nil and p.targetCounts[opts.targetKind] ~= nil then
-  p.targetCounts[opts.targetKind] = p.targetCounts[opts.targetKind] + 1
+ if opts.targetKind ~= nil then
+  if p.targetCounts[opts.targetKind] ~= nil then
+   p.targetCounts[opts.targetKind] = p.targetCounts[opts.targetKind] + 1
+  end
+  p.targetKindCounts = p.targetKindCounts or { boss = 0, captain = 0, caster = 0, creep = 0 }
+  if p.targetKindCounts[opts.targetKind] ~= nil then
+   p.targetKindCounts[opts.targetKind] = p.targetKindCounts[opts.targetKind] + 1
+  end
  end
  return true
 end
@@ -286,13 +293,28 @@ function Profiler:getActionDistribution(playerId, coarseCtx, fineTag)
  return dist
 end
 
+local TARGET_BIAS_ORDER = { "nearest", "lowest_hp", "backline", "peel_ally" }
+
 function Profiler:getSummary(playerId)
  if playerId == nil then return nil end
  local p = self.profiles[playerId]
  if not p then return nil end
  local bestTarget, bestCnt = "nearest", -1
- for k, v in pairs(p.targetCounts) do
-  local safeV = finiteOr(v, 0)
+ local seen = {}
+ for _, k in ipairs(TARGET_BIAS_ORDER) do
+  if p.targetCounts[k] ~= nil then
+   seen[k] = true
+   local safeV = finiteOr(p.targetCounts[k], 0)
+   if safeV > bestCnt then bestCnt = safeV bestTarget = k end
+  end
+ end
+ local extraKeys = {}
+ for k in pairs(p.targetCounts) do
+  if not seen[k] then extraKeys[#extraKeys + 1] = tostring(k) end
+ end
+ table.sort(extraKeys)
+ for _, k in ipairs(extraKeys) do
+  local safeV = finiteOr(p.targetCounts[k], 0)
   if safeV > bestCnt then bestCnt = safeV bestTarget = k end
  end
  local prefRange = (p.rangeCount > 0 and isFiniteNum(p.rangeSum / p.rangeCount)) and (p.rangeSum / p.rangeCount) or 420
@@ -308,6 +330,7 @@ function Profiler:getSummary(playerId)
   retreatHpPct = retHp,
   reactionDelay = react,
   targetBias = bestTarget,
+  targetKindCounts = p.targetKindCounts,
   castCounts=p.castCounts,
   distribution = self:getActionDistribution(playerId, "neutral", "std"),
  }
@@ -338,7 +361,7 @@ function Profiler:compareProfiles(playerIdA, playerIdB, ctx)
  }
 end
 
-local function recordMatchActionImpl(target, playerId, actionKind, castName, time)
+local function recordMatchActionImpl(target, playerId, actionKind, castName, time, opts)
  if not target or not target.recordOpportunity then return false end
  if type(playerId) ~= "number" or playerId < 0 or playerId ~= playerId or playerId == math.huge or playerId == -math.huge then
   return false
@@ -353,24 +376,39 @@ local function recordMatchActionImpl(target, playerId, actionKind, castName, tim
   end
  end
  if not validAction then return false end
+ opts = (type(opts) == "table") and opts or {}
  local safeCast = (type(castName) == "string" and castName ~= "") and castName or nil
- local safeTime = (type(time) == "number" and time == time and time ~= math.huge and time ~= -math.huge) and time or nil
+ local safeTime = isFiniteNum(time) and time or nil
+ local safeBucket = (type(opts.bucket) == "string" and Profiler.BUCKETS[opts.bucket]) and opts.bucket or "pve_normal"
+ local safeCoarse = (type(opts.coarseCtx) == "string" and opts.coarseCtx ~= "") and opts.coarseCtx or "neutral"
+ local safeHpPct = isFiniteNum(opts.hpPct) and math.max(0, math.min(100, opts.hpPct)) or nil
+ local safeRange = (isFiniteNum(opts.range) and opts.range >= 0) and opts.range or nil
+ local safeTargetKind = (type(opts.targetKind) == "string" and opts.targetKind ~= "") and opts.targetKind or nil
+ local safeHeroName = (type(opts.heroName) == "string" and opts.heroName ~= "") and opts.heroName or nil
+ local safeFineTag = (type(opts.fineTag) == "string" and opts.fineTag ~= "") and opts.fineTag or nil
+ local safeLegal = (type(opts.legalActions) == "table") and opts.legalActions or nil
  local ok, res = pcall(target.recordOpportunity, target, playerId, {
   chosenAction = actionKind,
   castName = safeCast,
   time = safeTime,
-  bucket = "pve_normal",
-  coarseCtx = "neutral",
+  bucket = safeBucket,
+  coarseCtx = safeCoarse,
+  hpPct = safeHpPct,
+  range = safeRange,
+  targetKind = safeTargetKind,
+  heroName = safeHeroName,
+  fineTag = safeFineTag,
+  legalActions = safeLegal,
  })
  return ok and res == true
 end
 
-function Profiler.recordMatchAction(playerId, actionKind, castName, time)
- return recordMatchActionImpl(Profiler.shared, playerId, actionKind, castName, time)
+function Profiler.recordMatchAction(playerId, actionKind, castName, time, opts)
+ return recordMatchActionImpl(Profiler.shared, playerId, actionKind, castName, time, opts)
 end
 
 Profiler.shared = Profiler.new()
-Profiler.shared.recordMatchAction = function(self, playerId, actionKind, castName, time)
- return recordMatchActionImpl(self, playerId, actionKind, castName, time)
+Profiler.shared.recordMatchAction = function(self, playerId, actionKind, castName, time, opts)
+ return recordMatchActionImpl(self, playerId, actionKind, castName, time, opts)
 end
 return Profiler

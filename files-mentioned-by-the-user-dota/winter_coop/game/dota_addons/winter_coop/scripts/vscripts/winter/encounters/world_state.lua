@@ -107,7 +107,12 @@ function WorldState:recordHeroCC(heroKey,duration)
 end
 
 function WorldState:recordTargetSwitch()
- if self.observer then self.observer:onTargetSwitch() end
+ if self.observer then
+  self.observer:onTargetSwitch()
+  if self.cached and self.cached.telemetry and self.cached.telemetry.counters then
+   self.cached.telemetry.counters.targetSwitches=self.observer.counters.targetSwitches
+  end
+ end
 end
 
 function WorldState:setDoorPositions(doors)

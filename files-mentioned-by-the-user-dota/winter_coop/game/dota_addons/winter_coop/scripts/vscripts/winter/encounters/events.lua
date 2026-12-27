@@ -9,14 +9,18 @@ end
 
 function Events.new(opts)
  opts=opts or {}
+ local maxH=math.max(1,math.floor(opts.maxHistory or 256))
  return setmetatable({
-  maxHistory=opts.maxHistory or 256,
+  maxHistory=maxH,
   timeFn=opts.timeFn or defaultTime,
   traceEnabled=opts.traceEnabled~=false,
   seq=0,
   listeners={},
   anyListeners={},
   history={},
+  histHead=1,
+  histTail=0,
+  histCount=0,
  },Events)
 end
 
@@ -54,9 +58,14 @@ function Events:emit(kind,payload)
   time=self.timeFn(),
   data=payload or {},
  }
- table.insert(self.history,record)
- if #self.history>self.maxHistory then
-  table.remove(self.history,1)
+ local maxH=self.maxHistory
+ local tail=(self.histTail%maxH)+1
+ self.histTail=tail
+ self.history[tail]=record
+ if self.histCount<maxH then
+  self.histCount=self.histCount+1
+ else
+  self.histHead=(self.histHead%maxH)+1
  end
  if self.traceEnabled and GameRules then
   local ok,T=pcall(require,"winter.trace")
@@ -91,8 +100,9 @@ function Events:getHistory(filter)
  local kind=filter.kind
  local since=filter.since
  local limit=filter.limit
- for i=1,#self.history do
-  local ev=self.history[i]
+ for i=0,self.histCount-1 do
+  local idx=((self.histHead-1+i)%self.maxHistory)+1
+  local ev=self.history[idx]
   if (not kind or ev.kind==kind) and (not since or ev.time>=since) then
    out[#out+1]=ev
   end
@@ -111,11 +121,12 @@ function Events:recent(windowSec,kind)
 end
 
 function Events:count(kind,windowSec)
- if not windowSec and not kind then return #self.history end
+ if not windowSec and not kind then return self.histCount end
  local since=windowSec and (self.timeFn()-windowSec) or nil
  local n=0
- for i=1,#self.history do
-  local ev=self.history[i]
+ for i=0,self.histCount-1 do
+  local idx=((self.histHead-1+i)%self.maxHistory)+1
+  local ev=self.history[idx]
   if (not kind or ev.kind==kind) and (not since or ev.time>=since) then n=n+1 end
  end
  return n
@@ -123,6 +134,9 @@ end
 
 function Events:clearHistory()
  self.history={}
+ self.histHead=1
+ self.histTail=0
+ self.histCount=0
 end
 
 return Events
