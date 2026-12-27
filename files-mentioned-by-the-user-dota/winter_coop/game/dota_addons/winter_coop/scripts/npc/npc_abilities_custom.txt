@@ -168,18 +168,6 @@
   "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_BOTH"
   "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"
  }
- "wc_heavy"
- {
-  "BaseClass" "ability_lua"
-  "ScriptFile" "wc_second"
-  "AbilityTextureName" "windrunner_powershot"
-  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_TOGGLE | DOTA_ABILITY_BEHAVIOR_IMMEDIATE"
-  "MaxLevel" "4"
-  "AbilityCastRange" "0"
-  "AbilityCastPoint" "0"
-  "AbilityCooldown" "0"
-  "AbilityManaCost" "0"
- }
  "wc_lycan_pounce"
  {
   "BaseClass" "ability_lua"
@@ -300,7 +288,7 @@
   "BaseClass" "ability_lua"
   "ScriptFile" "wc_second"
   "AbilityTextureName" "drow_ranger_multishot"
-  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_CHANNELLED"
+  "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_DIRECTIONAL | DOTA_ABILITY_BEHAVIOR_CHANNELLED"
   "AbilityUnitTargetTeam" "DOTA_UNIT_TARGET_TEAM_ENEMY"
   "AbilityUnitTargetType" "DOTA_UNIT_TARGET_HERO | DOTA_UNIT_TARGET_BASIC"
   "AbilityUnitDamageType" "DAMAGE_TYPE_PHYSICAL"
@@ -310,7 +298,7 @@
   "AbilityCooldown" "24 21 18 15"
   "AbilityManaCost" "70 85 100 115"
   "AbilityCastRange" "0"
-  "AbilityCastAnimation" "ACT_DOTA_CHANNEL_ABILITY_3"
+  "AbilityChannelAnimation" "ACT_DOTA_CHANNEL_ABILITY_3"
  }
  "wc_lasso_release" { "BaseClass" "ability_lua" "ScriptFile" "winter/wc_lasso_release" "AbilityTextureName" "batrider_flaming_lasso" "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE | DOTA_ABILITY_BEHAVIOR_HIDDEN | DOTA_ABILITY_BEHAVIOR_NOT_LEARNABLE" "MaxLevel" "1" "AbilityCastPoint" "0" "AbilityCooldown" "0" "AbilityManaCost" "0" }
 }

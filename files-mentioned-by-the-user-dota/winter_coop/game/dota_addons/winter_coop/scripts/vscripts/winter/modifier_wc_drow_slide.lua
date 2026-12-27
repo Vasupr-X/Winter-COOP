@@ -9,6 +9,21 @@ function modifier_wc_drow_slide:IsHidden() return true end
 function modifier_wc_drow_slide:IsDebuff() return false end
 function modifier_wc_drow_slide:IsPurgable() return false end
 function modifier_wc_drow_slide:RemoveOnDeath() return true end
+function modifier_wc_drow_slide:CheckState()
+ return {
+  [MODIFIER_STATE_NO_UNIT_COLLISION] = true,
+ }
+end
+-- NOTE (L3): MODIFIER_PROPERTY_DISABLE_TURNING behaviorVerified=false in dota_modifier_api.json;
+-- verify smooth cursor-aimed facing on live Source 2 server (L4).
+function modifier_wc_drow_slide:DeclareFunctions()
+ return {
+  MODIFIER_PROPERTY_DISABLE_TURNING,
+ }
+end
+function modifier_wc_drow_slide:GetModifierDisableTurning()
+ return 1
+end
 
 local function flatNorm(v)
  if not v then return nil end
@@ -58,7 +73,14 @@ local function safeStep(me, cur, desired)
    probe = GetGroundPosition(probe, me)
   end
   local blocked = false
-  if GridNav then
+  local bounds = me and me.wcArenaBounds
+  if bounds then
+   if (bounds.minX and probe.x < bounds.minX) or (bounds.maxX and probe.x > bounds.maxX)
+    or (bounds.minY and probe.y < bounds.minY) or (bounds.maxY and probe.y > bounds.maxY) then
+    blocked = true
+   end
+  end
+  if not blocked and GridNav then
    if GridNav.IsTraversable and not GridNav:IsTraversable(probe) then blocked = true end
    if GridNav.IsBlocked and GridNav:IsBlocked(probe) then blocked = true end
   end

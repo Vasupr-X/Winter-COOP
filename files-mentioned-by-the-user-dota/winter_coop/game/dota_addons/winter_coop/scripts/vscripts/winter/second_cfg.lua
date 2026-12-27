@@ -22,5 +22,8 @@ return {
  drow_ranger={stacks=3,life=6,freeze=3.0,wallTime=4,segments=17,spacing=60,wallDistance=760,damage=75,
   stepRate=.03,interval=2.75,range=2600,ratio=.9,cap=90,
   slideDuration=2.5,slideBonusSpeed=150,slideTrailGap=.18,slideTrailCap=6,
-  snowBaseScale=.48,snowBaseZ=16,snowMidScale=.36,snowMidZ=58,snowmanScale=.95}
+  snowBaseScale=.45,snowBaseZ=43,snowMidScale=.35,snowMidZ=105,snowmanScale=.95,snowmanZ=0,
+  iceWallZ=38,iceWallZJitter=6,iceWallScale=1.35,iceWallScaleJitter=.12,iceWallWingCount=3,
+  bossShatterDmg=90, -- [П] bonus shatter damage when stack 3 pops on a CC-immune boss
+  hypothermia={bonusDmgPerStack=22,stackDuration=7,regenReductionPct=13,burstRadius=650,burstDmgPerStack=70,burstSlowPct=40,burstSlowDuration=2,maxStacks=7}}
 }

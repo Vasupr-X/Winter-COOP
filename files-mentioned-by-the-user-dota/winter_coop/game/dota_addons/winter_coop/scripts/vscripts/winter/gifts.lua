@@ -135,9 +135,28 @@ function M:CheckState()
 end
 function M:GetModifierBonusStats_Intellect() if self.kind==S then return self.perm+#self.temp end end
 function M:GetModifierTotalDamageOutgoing_Percentage(e)
- if not IsServer() or not enemy(e.target) then return end
+ if not IsServer() then return end
+ local isDrowPractice=self:has(D,4) and live(e.target) and e.target.wcPractice
+ if not enemy(e.target) and not isDrowPractice then return end
  if self.kind==B and self.strike and self.strike.target==e.target and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then return self.strike.bonus end
- if self:has(D,4) and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK and skill(self.h,"drow_ranger_marksmanship") then local shot=self.shots and self.shots[e.record] return shot and shot.crit or Y.drow.bonus(self,e.target) end
+ if self:has(D,4) and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK and skill(self.h,"drow_ranger_marksmanship") then
+  if e.inflictor or (self.h.PassivesDisabled and self.h:PassivesDisabled())
+   or self.h.wcDrowSlideSession
+   or (self.h.IsChanneling and self.h:IsChanneling())
+   or (self.h.HasModifier and self.h:HasModifier("modifier_drow_ranger_multishot")) then
+   return 0
+  end
+  if (e.target.IsAttackImmune and e.target:IsAttackImmune()) or (e.target.IsInvulnerable and e.target:IsInvulnerable()) then return 0 end
+  local shot=self.shots and self.shots[e.record]
+  if shot then
+   if shot.fromMultishot then return 0 end
+   if shot.crit==nil then shot.crit=Y.drow.bonus(self,e.target) end
+   return shot.crit
+  end
+  -- Real Source 2 attack events supply e.record; missing e.record fallback preserves legacy check_gifts.lua:35.
+  if e.record~=nil then return 0 end
+  return Y.drow.bonus(self,e.target)
+ end
  if self:has("brewmaster",3) and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then if self.double then return -25 end if live(self.mistake) then return -100 end return ({-50,0,50,100,10,20,-25})[self.roll or 2] end
  if self.kind==J and e.damage_category==DOTA_DAMAGE_CATEGORY_ATTACK then
   return Z.J.bonus(self,e.target)
@@ -179,7 +198,7 @@ function M:record(i,target)
  print("[Winter] effect "..self.kind.." "..i)
 end
 function M:GetModifierProjectileName()
- if self:has("techies",1) or (self.kind==D and self.power) then return require("winter.pack_common").fx.empty end
+ if self:has("techies",1) then return require("winter.pack_common").fx.empty end
 end
 function M:OnAttack(e)
  if IsServer() and self.kind=="sven" and e.target==self.h then R.call(self,"attack",e) end
@@ -197,18 +216,12 @@ function M:OnAttackFail(e)
  if IsServer() and e.attacker==self.h and self.bombs and self.bombs[e.record] then self.bombs[e.record].failed=true end
 end
 function M:GetModifierAttackPointConstant()
- local h=self.GetParent and self:GetParent()
- if self.kind==D and self.power and h and (not h.IsNull or not h:IsNull()) and h.GetBaseAttackTime then return h:GetBaseAttackTime()*.9 end
 end
 function M:OnAttackStart(e)
  if not IsServer() or e.attacker~=self.h then return end
  local h=self.h
  R.call(self,"start",e)
  if self:has("techies",1) then require("winter.pack_tech").prime(self) end
- if self.kind==D and self.power then
-  h:StartGestureWithPlaybackRate(ACT_DOTA_CHANNEL_ABILITY_3,1/math.max(.3,h:GetSecondsPerAttack(false)))
-  require("winter.pack_common").pop("draw",nil,nil,h)
- end
  if self.kind==B then Z.B.start(self,e) end
  if self.kind==D then
   local a=skill(h,"drow_ranger_frost_arrows")
@@ -223,16 +236,29 @@ function M:OnAttackLanded(e)
  if e.attacker~=h or not u or u:IsNull() then return end
  if self.kind=="techies" or u.winterFoe or u.wcDummy then Pack.landed(self,e) end
  if self.kind==B and (u.winterFoe or u.wcPractice) then Z.B.landed(self,e) end
- if not u.winterFoe then return end
+ if not u.winterFoe and not (self.kind==D and u.wcPractice) then return end
  if self.kind==D then
   local shot=self.shots and self.shots[e.record]
-  Y.drow.consume(self,u)
+  local isDirect=shot and not e.inflictor and not shot.fromMultishot
+  if isDirect and self:has(D,4) and skill(h,"drow_ranger_marksmanship")
+   and not (h.PassivesDisabled and h:PassivesDisabled())
+   and not (u.IsAttackImmune and u:IsAttackImmune())
+   and not (u.IsInvulnerable and u:IsInvulnerable()) then
+   if shot.crit==nil then shot.crit=Y.drow.bonus(self,u) end
+   if shot.crit>0 and not shot.markConsumed then
+    shot.markConsumed=true
+    if u.EmitSound then u:EmitSound("Hero_DrowRanger.Marksmanship.Target") elseif h.EmitSound then h:EmitSound("Hero_DrowRanger.Marksmanship.Target") end
+    Y.drow.consume(self,u)
+   end
+  end
   if shot and shot.ice and not shot.landed then
    shot.landed=true
    local frostAb=h:FindAbilityByName("drow_ranger_frost_arrows")
    local frostBonus=sfStat(h,"drow_ranger_1")
    if frostBonus>0 and not (u.IsMagicImmune and u:IsMagicImmune()) then
-    if frostAb and frostAb:GetLevel()>0 then hit(h,u,frostBonus,frostAb,true) end
+    if frostAb and frostAb:GetLevel()>0 and (enemy(u) or u.wcPractice) then
+     ApplyDamage({victim=u,attacker=h,damage=frostBonus,ability=frostAb,damage_type=DAMAGE_TYPE_PHYSICAL})
+    end
    end
    local slowBonus=sfStat(h,"drow_ranger_2")
    if slowBonus>0 and not (u.IsMagicImmune and u:IsMagicImmune()) and u.AddNewModifier then
@@ -391,7 +417,6 @@ function M:OnAbilityExecuted(e)
   if self:has(D,2) then Y.drow.wall(self,a) end
  elseif k=="drow_ranger_multishot" then
   adjustNativeCooldown(h,a,"drow_ranger_9")
-  if self:has(D,3) then Y.drow.startSlideMultishot(self,a) end
  elseif k=="silencer_curse_of_the_silent" or k=="silencer_arcane_curse" then
   adjustNativeCooldown(h,a,"silencer_4")
   local q=a:GetCursorPosition()
@@ -989,7 +1014,6 @@ function G.hudData(pid)
   if okD and type(dVal)=="number" then metrics.shopDiscountPct=dVal end
  end
  if m.kind=="juggernaut" then metrics.stance=m.stance or 1 end
- if m.kind=="drow_ranger" then metrics.power=m.power and 1 or 0 end
  if m.kind=="lycan" then
   local pounceAb=h.FindAbilityByName and h:FindAbilityByName("wc_lycan_pounce") or nil
   local hasPounce=(m.on and m.on[4]==1) or (pounceAb and (not pounceAb.IsHidden or not pounceAb:IsHidden()))
