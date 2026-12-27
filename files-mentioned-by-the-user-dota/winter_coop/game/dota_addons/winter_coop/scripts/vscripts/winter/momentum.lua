@@ -3,16 +3,37 @@ local X=R.X
 local cfg=require("winter.complex_cfg")
 local BossImmunity=require("winter.boss_immunity")
 local C=cfg.run
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
 X.fx.rush="particles/units/heroes/hero_primal_beast/primal_beast_onslaught_charge_active.vpcf"
 local P,S={},{}
 R.modules.primal_beast=P R.modules.sven=S
 R.skill("momentum","primal_beast_onslaught",function() end,true)
 local M=R.mod("momentum",{MODIFIER_PROPERTY_MOVESPEED_BONUS_CONSTANT,MODIFIER_PROPERTY_MOVESPEED_LIMIT,MODIFIER_PROPERTY_MOVESPEED_MAX_OVERRIDE,MODIFIER_PROPERTY_TRANSLATE_ACTIVITY_MODIFIERS,MODIFIER_PROPERTY_IGNORE_MOVESPEED_LIMIT,MODIFIER_PROPERTY_OVERRIDE_ANIMATION})
+function M:OnCreated()
+ self.cap=C.cap
+ if IsServer() and self.SetHasCustomTransmitterData then self:SetHasCustomTransmitterData(true) end
+end
+function M:AddCustomTransmitterData()
+ return {cap=self.cap or C.cap}
+end
+function M:HandleCustomTransmitterData(d)
+ if not d then return end
+ self.cap=tonumber(d.cap) or C.cap
+end
 function M:GetTexture() return "primal_beast_onslaught" end
 function M:GetModifierMoveSpeedBonus_Constant() return self:GetStackCount() end
-function M:GetModifierMoveSpeed_Limit() return C.cap end
+function M:GetModifierMoveSpeed_Limit() return self.cap or C.cap end
 function M:GetActivityTranslationModifiers() if self.active then return "onslaught" end end
-function M:GetModifierMoveSpeed_MaxOverride() return C.cap end
+function M:GetModifierMoveSpeed_MaxOverride() return self.cap or C.cap end
 function M:GetModifierIgnoreMovespeedLimit() return 1 end
 function M:GetOverrideAnimation() if self.active then return ACT_DOTA_RUN end end
 function M:CheckState() return {[MODIFIER_STATE_NO_UNIT_COLLISION]=self.active==true} end
@@ -29,15 +50,17 @@ end
 function M:OnDestroy() if IsServer() then stop(self) end end
 local shard=R.mod("uproarShard",{MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL,MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE,MODIFIER_PROPERTY_STATUS_RESISTANCE_STACKING})
 function shard:GetModifierOverrideAbilitySpecial(e)
- if e.ability and e.ability:GetAbilityName()=="primal_beast_uproar" and e.ability_special_value=="stack_limit" then return 1 end
+ if e and e.ability and (not e.ability.IsNull or not e.ability:IsNull()) and e.ability.GetAbilityName and e.ability:GetAbilityName()=="primal_beast_uproar" and e.ability_special_value=="stack_limit" then return 1 end
  return 0
 end
 function shard:GetModifierOverrideAbilitySpecialValue(e)
- return e.ability:GetLevelSpecialValueNoOverride("stack_limit",e.ability_special_level)+2
+ if not e or not e.ability or (e.ability.IsNull and e.ability:IsNull()) or not e.ability.GetLevelSpecialValueNoOverride then return 0 end
+ return (e.ability:GetLevelSpecialValueNoOverride("stack_limit",e.ability_special_level or 0) or 0)+2
 end
 function shard:GetModifierStatusResistanceStacking()
- local h=self:GetParent()
- return 8*h:GetModifierStackCount("modifier_primal_beast_uproar",h)
+ local h=self.GetParent and self:GetParent()
+ if not h or (h.IsNull and h:IsNull()) or not h.GetModifierStackCount then return 0 end
+ return 8*(h:GetModifierStackCount("modifier_primal_beast_uproar",h) or 0)
 end
 function P.sync(m,e,h,on)
  local a=R.swap(m,"momentum",on[1]==1)
@@ -61,8 +84,16 @@ function P.tick(m,e,h,on)
  -- Position updates and modifier ticks can occur on different frames.
  local elapsed=t-(b.sampleAt or t)
  local distance=(p-(b.samplePos or p)):Length2D()
+ local cap=C.cap+sfStat(h,"primal_beast_5")
+ local prevCap=b.cap or C.cap
+ b.cap=cap
+ if math.abs(prevCap-cap)>=0.05 and b.SendBuffRefreshToClients then b:SendBuffRefreshToClients() end
+ local rampMult=1+sfStat(h,"primal_beast_4")/100
+ if rampMult<=0 then rampMult=1 end
+ local effSeconds=C.seconds/rampMult
+ local effGain=C.gain*rampMult
  local forced=h:HasModifier("modifier_wc_flight") or h:HasModifier("modifier_knockback") or h:IsStunned() or h:IsRooted() or h:IsCurrentlyHorizontalMotionControlled() or h:IsCurrentlyVerticalMotionControlled() or h:PassivesDisabled()
- local moved=distance>.5 and distance<=C.cap*elapsed+24 and elapsed<=.25
+ local moved=distance>.5 and distance<=cap*elapsed+24 and elapsed<=.25
  if forced or not b.samplePos or distance>.5 or elapsed>.15 then
   b.sampleAt=t b.samplePos=Vector(p.x,p.y,p.z)
  end
@@ -73,11 +104,11 @@ function P.tick(m,e,h,on)
  local baseWithoutMomentum=math.max(100,actual-(b:GetStackCount() or 0))
  if not b.initial then b.initial=baseWithoutMomentum end
  if moving then
-  local first=math.min(C.seconds,(b.time or 0)+dt)-math.min(C.seconds,b.time or 0)
-  b.time=math.min(C.seconds+1,(b.time or 0)+dt)
-  local rate=math.max(0,C.threshold-b.initial)/C.seconds
-  local maxBonus=math.max(0,C.cap-baseWithoutMomentum)
-  b.bonus=math.min(maxBonus,(b.bonus or 0)+first*rate+(dt-first)*C.gain)
+  local first=math.min(effSeconds,(b.time or 0)+dt)-math.min(effSeconds,b.time or 0)
+  b.time=math.min(effSeconds+1,(b.time or 0)+dt)
+  local rate=math.max(0,C.threshold-b.initial)/effSeconds
+  local maxBonus=math.max(0,cap-baseWithoutMomentum)
+  b.bonus=math.min(maxBonus,(b.bonus or 0)+first*rate+(dt-first)*effGain)
  else
   b.time=0 b.bonus=math.max(0,(b.bonus or 0)-C.loss*dt)
   if b.bonus==0 then b.initial=nil end
@@ -85,8 +116,10 @@ function P.tick(m,e,h,on)
  local stacks=math.floor(b.bonus+.5)
  if stacks~=b:GetStackCount() then b:SetStackCount(stacks) end
  m.walkTime=b.time
+ m.cap=cap
+ m.effSeconds=effSeconds
  m.speed=h:GetMoveSpeedModifier(h:GetBaseMoveSpeed(),false)
- m.running=moving and b.time>=C.seconds and m.speed>=C.threshold
+ m.running=moving and b.time>=effSeconds and m.speed>=C.threshold
  if not m.running then stop(b) return end
  if not b.active then
   R.buff(h,h,"running",-1,a) b.active=true b.fx=X.particle("rush",nil,nil,h)
@@ -103,17 +136,29 @@ function P.tick(m,e,h,on)
   -- R7 §17.3.1: Heavy Onslaught collision feedback (impact + shockwave FX, camera shake, hit SFX)
   X.pop("eat",upos,190) X.pop("slam",upos,190) u:EmitSound("Hero_PrimalBeast.Onslaught.Hit")
   if not shaken and ScreenShake then shaken=true ScreenShake(upos,8,90,0.28,700,0,true) end
-  X.hurt(h,a,u,a:GetSpecialValueFor("knockback_damage"),true)
-  if X.live(u) and not BossImmunity.isBoss(u) then
-   local d=R.val(a,"knockback_duration",.2)
-   u:AddNewModifier(h,a,"modifier_knockback",{duration=d,knockback_duration=d,knockback_distance=R.val(a,"knockback_distance",200),knockback_height=60,center_x=p.x,center_y=p.y,center_z=p.z})
-   u:AddNewModifier(h,a,"modifier_stunned",{duration=a:GetSpecialValueFor("stun_duration")})
-  end
+  h._wcMomentumDmgActive=true
+  local okCol,errCol=pcall(function()
+   X.hurt(h,a,u,(a:GetSpecialValueFor("knockback_damage") or 0)+sfStat(h,"primal_beast_1"),true)
+   if X.live(u) and not BossImmunity.isBoss(u) then
+    local d=R.val(a,"knockback_duration",.2)
+    u:AddNewModifier(h,a,"modifier_knockback",{duration=d,knockback_duration=d,knockback_distance=R.val(a,"knockback_distance",200),knockback_height=60,center_x=p.x,center_y=p.y,center_z=p.z})
+    u:AddNewModifier(h,a,"modifier_stunned",{duration=(a:GetSpecialValueFor("stun_duration") or 0)+sfStat(h,"primal_beast_2")})
+   end
+  end)
+  h._wcMomentumDmgActive=nil
+  if not okCol then error(errCol,0) end
  end)
  b.touch=touching
  for u,v in pairs(b.hit) do if v<=t then b.hit[u]=nil end end
 end
-function P.status(m) if m.on[1]==1 then return ("Onslaught %d / %d  %s"):format(m.speed or 0,C.cap,m.running and "ON" or ("%.1f / %d s"):format(math.min(C.seconds,m.walkTime or 0),C.seconds)) end end
+function P.status(m)
+ if m.on[1]==1 then
+  local cap=m.cap or C.cap
+  local secs=m.effSeconds or C.seconds
+  local fmt=(secs==math.floor(secs)) and "%.1f / %d s" or "%.1f / %.1f s"
+  return ("Onslaught %d / %d  %s"):format(m.speed or 0,cap,m.running and "ON" or fmt:format(math.min(secs,m.walkTime or 0),secs))
+ end
+end
 -- R7 §17.3.2: Sven G4 Innate (sven_wrath_of_god) Armor <-> Attack coupling [П].
 -- Cached values updated strictly in S.tick (zero recursion inside modifier property getters).
 S.CFG=cfg.pressure
@@ -187,8 +232,9 @@ function S.tick(m,e,h,on)
   local extArmorGain=clamp(extArmor-baseArmor,0,pc.maxArmorInput or 80)
   local baseMR=(h.GetBaseMagicalResistanceValue and h:GetBaseMagicalResistanceValue()) or 25
   local dmgPct=clamp(v,pc.minDmgPct or -50,pc.maxDmgPct or 50)
-  local dmgBonus=clamp(extArmorGain*(pc.dmgPerArmor or 0),0,pc.maxDmgBonus or 120)
-  local armorFromAtk=clamp(atkGain*(pc.armorPerAtkGain or 0),0,pc.maxArmorFromAtk or 18)
+  local eff=1+sfStat(h,"sven_16")/100
+  local dmgBonus=clamp(extArmorGain*(pc.dmgPerArmor or 0)*eff,0,(pc.maxDmgBonus or 120)*eff)
+  local armorFromAtk=clamp(atkGain*(pc.armorPerAtkGain or 0)*eff,0,(pc.maxArmorFromAtk or 18)*eff)
   local armorFromCurve=(-v)*(pc.armorPerCurvePct or 0.16)
   local armorBonus=clamp(armorFromAtk+armorFromCurve,pc.minArmorTotal or -8,pc.maxArmorTotal or 28)
   local mrBonus=clamp(baseMR*(-v)/100,-baseMR,baseMR)

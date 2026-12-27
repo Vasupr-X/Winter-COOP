@@ -877,6 +877,631 @@ local function runInner()
    end
   end
 
+local function runWave2CTests(ctx)
+  local linkedMods = ctx.linkedMods
+  local Snowflakes = ctx.Snowflakes
+  local Gifts = ctx.Gifts
+  local Roster = ctx.Roster
+  local makeModInstance = ctx.makeModInstance
+  local makeHero = ctx.makeHero
+  local makeOwnedHero = ctx.makeOwnedHero
+  local makeItemHandle = ctx.makeItemHandle
+  local assertPureData = ctx.assertPureData
+  local getSimTime, setSimTime = ctx.getSimTime, ctx.setSimTime
+  local setIsServer = ctx.setIsServer
+  local extraProps = {
+    "MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE",
+    "MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE",
+    "MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE",
+    "MODIFIER_PROPERTY_MOVESPEED_LIMIT",
+    "MODIFIER_PROPERTY_MOVESPEED_MAX_OVERRIDE",
+    "MODIFIER_PROPERTY_TRANSLATE_ACTIVITY_MODIFIERS",
+    "MODIFIER_PROPERTY_IGNORE_MOVESPEED_LIMIT",
+    "MODIFIER_PROPERTY_OVERRIDE_ANIMATION",
+    "MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL",
+    "MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE",
+    "MODIFIER_PROPERTY_STATUS_RESISTANCE_STACKING",
+    "MODIFIER_STATE_NO_UNIT_COLLISION",
+    "DOTA_TEAM_GOODGUYS",
+    "DOTA_TEAM_BADGUYS",
+    "FIND_UNITS_EVERYWHERE",
+    "FIND_CLOSEST",
+    "DOTA_UNIT_TARGET_TEAM_FRIENDLY",
+    "DOTA_UNIT_TARGET_TEAM_ENEMY",
+    "DOTA_UNIT_TARGET_HERO",
+    "DOTA_UNIT_TARGET_ALL",
+    "DOTA_UNIT_TARGET_FLAG_NONE",
+    "DAMAGE_TYPE_PHYSICAL",
+    "DAMAGE_TYPE_MAGICAL",
+    "ACT_DOTA_RUN",
+   }
+   for idx, name in ipairs(extraProps) do
+    if rawget(_G, name) == nil then rawset(_G, name, 3000 + idx) end
+   end
+   local vecMT
+   vecMT = {
+    __add = function(a, b) return setmetatable({ x = a.x + b.x, y = a.y + b.y, z = a.z + b.z }, vecMT) end,
+    __sub = function(a, b) return setmetatable({ x = a.x - b.x, y = a.y - b.y, z = a.z - b.z }, vecMT) end,
+    __mul = function(a, s) return setmetatable({ x = a.x * s, y = a.y * s, z = a.z * s }, vecMT) end,
+    __index = {
+     Length2D = function(v) return math.sqrt(v.x * v.x + v.y * v.y) end,
+     Normalized = function(v)
+      local l = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+      if l < 1e-6 then return setmetatable({ x = 0, y = 0, z = 0 }, vecMT) end
+      return setmetatable({ x = v.x / l, y = v.y / l, z = v.z / l }, vecMT)
+     end,
+    },
+   }
+   local function mkVec(x, y, z) return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, vecMT) end
+   rawset(_G, "Vector", mkVec)
+   rawset(_G, "FindClearSpaceForUnit", function() end)
+   rawset(_G, "GetGroundPosition", function(p) return p end)
+   rawset(_G, "ScreenShake", function() end)
+   rawset(_G, "ParticleManager", {
+    CreateParticle = function() return 1 end,
+    SetParticleControl = function() end,
+    SetParticleControlForward = function() end,
+    DestroyParticle = function() end,
+    ReleaseParticleIndex = function() end,
+   })
+   local uniqIdx = 0
+   rawset(_G, "DoUniqueString", function(p) uniqIdx = uniqIdx + 1; return tostring(p) .. "_" .. uniqIdx end)
+   local nearbyUnits = {}
+   rawset(_G, "FindUnitsInRadius", function(_, _, _, _, teamFilter)
+    local out = {}
+    for _, u in ipairs(nearbyUnits) do
+     if teamFilter == DOTA_UNIT_TARGET_TEAM_FRIENDLY then
+      if u._team == DOTA_TEAM_GOODGUYS then out[#out + 1] = u end
+     elseif teamFilter == DOTA_UNIT_TARGET_TEAM_ENEMY then
+      if u._team == DOTA_TEAM_BADGUYS then out[#out + 1] = u end
+     else
+      out[#out + 1] = u
+     end
+    end
+    return out
+   end)
+
+   -- 1) modifier_wc_sf_bonuses strict Client-VM load & transmitter round-trip
+   for _, mName in ipairs({ "modifier_wc_warcry_bonus", "modifier_wc_gods_strength_bonus", "modifier_wc_lycan_wolf_bonus", "modifier_wc_frost_arrow_slow_bonus" }) do
+    assert(linkedMods[mName] ~= nil and linkedMods[mName].file == "winter/modifier_wc_sf_bonuses",
+     "gifts.lua must register " .. mName .. " -> winter/modifier_wc_sf_bonuses")
+   end
+   package.loaded["winter.modifier_wc_sf_bonuses"] = nil
+   local savedReq2 = rawget(_G, "require")
+   local sfModReqErr = nil
+   setIsServer(false)
+   rawset(_G, "require", function(m)
+    sfModReqErr = "Client VM modifier_wc_sf_bonuses called require(" .. tostring(m) .. ")"
+    error(sfModReqErr)
+   end)
+   local srcPath = (debug and debug.getinfo and debug.getinfo(1, "S").source) or ""
+   local sfModPath = srcPath:gsub("^@", ""):gsub("check_snowflakes_r7%.lua$", "modifier_wc_sf_bonuses.lua")
+   local sfChunk, sfLoadErr = loadfile(sfModPath)
+   assert(sfChunk ~= nil, "Failed to load modifier_wc_sf_bonuses.lua from " .. tostring(sfModPath) .. ": " .. tostring(sfLoadErr))
+   sfChunk()
+   rawset(_G, "require", savedReq2)
+   setIsServer(true)
+   assert(sfModReqErr == nil, tostring(sfModReqErr))
+
+   local function roundTrip(modName, kv, parent)
+    local cls = rawget(_G, modName)
+    assert(cls ~= nil, "Missing class " .. modName)
+    local srv = makeModInstance(cls, kv)
+    srv.GetParent = function() return parent end
+    assert(srv._txEnabled == true, modName .. " must enable CustomTransmitterData on server")
+    local tx = srv:AddCustomTransmitterData()
+    assertPureData(tx, modName .. ".tx")
+    setIsServer(false)
+    local cli = makeModInstance(cls, nil)
+    cli.GetParent = function() return parent end
+    cli:HandleCustomTransmitterData(tx)
+    setIsServer(true)
+    return srv, cli
+   end
+
+   local gsParent = makeHero({ name = "npc_dota_hero_sven" })
+   local wcSrv, wcCli = roundTrip("modifier_wc_warcry_bonus", { armor = 5, ms_pct = 6 }, gsParent)
+   assert(wcSrv:IsHidden() and wcSrv:IsPurgable() and not wcSrv:IsDebuff())
+   assert(wcCli:GetModifierPhysicalArmorBonus() == 5 and wcCli:GetModifierMoveSpeedBonus_Percentage() == 6)
+   wcSrv:OnRefresh({ armor = 3, ms_pct = 4 })
+   wcCli:HandleCustomTransmitterData(wcSrv:AddCustomTransmitterData())
+   assert(wcCli:GetModifierPhysicalArmorBonus() == 3 and wcCli:GetModifierMoveSpeedBonus_Percentage() == 4)
+
+   local gsSrv, gsCli = roundTrip("modifier_wc_gods_strength_bonus", { dmg_pct = 25 }, gsParent)
+   assert(gsSrv:IsHidden() and not gsSrv:IsPurgable())
+   assert(gsSrv:GetModifierBaseDamageOutgoing_Percentage() == 0 and gsCli:GetModifierBaseDamageOutgoing_Percentage() == 0,
+    "modifier_wc_gods_strength_bonus must return 0 without modifier_sven_gods_strength")
+   gsParent._mods["modifier_sven_gods_strength"] = {}
+   assert(gsSrv:GetModifierBaseDamageOutgoing_Percentage() == 25 and gsCli:GetModifierBaseDamageOutgoing_Percentage() == 25,
+    "modifier_wc_gods_strength_bonus must return dmg_pct while modifier_sven_gods_strength is active")
+
+   local wolfSrv, wolfCli = roundTrip("modifier_wc_lycan_wolf_bonus", { hp = 125, dmg = 20 }, gsParent)
+   assert(wolfSrv:IsHidden() and not wolfSrv:IsPurgable() and wolfSrv:IsPermanent())
+   assert(wolfCli:GetModifierHealthBonus() == 125 and wolfCli:GetModifierBaseAttack_BonusDamage() == 20)
+
+   local slowSrv, slowCli = roundTrip("modifier_wc_frost_arrow_slow_bonus", { slow_pct = 6 }, gsParent)
+   assert(slowSrv:IsHidden() and slowSrv:IsDebuff() and slowSrv:IsPurgable())
+   assert(slowCli:GetModifierMoveSpeedBonus_Percentage() == -6)
+   local slowZero = makeModInstance(rawget(_G, "modifier_wc_frost_arrow_slow_bonus"), { slow_pct = 0 })
+   assert(slowZero:GetModifierMoveSpeedBonus_Percentage() == 0 and (1 / slowZero:GetModifierMoveSpeedBonus_Percentage()) > 0,
+    "modifier_wc_frost_arrow_slow_bonus must return +0 (not -0) when slow_pct == 0")
+
+   -- 2) gifts.lua Client-VM getter guards + Scepter/Shard 0..14 parity in G.hudData & G.sync
+   setIsServer(false)
+   local guardMod = setmetatable({ kind = "bounty_hunter", on = { 0, 0, 1, 0 }, h = nil }, { __index = modifier_winter_gifts })
+   guardMod.GetParent = function() return nil end
+   local cs = guardMod:CheckState()
+   assert(type(cs) == "table" and next(cs) == nil, "CheckState guard must return {} with nil parent")
+   assert(guardMod:GetModifierSpellAmplify_Percentage() == 0, "GetModifierSpellAmplify_Percentage must return 0 on Client VM")
+   guardMod.kind = "drow_ranger"
+   guardMod.power = true
+   assert(guardMod:GetModifierAttackPointConstant() == nil, "GetModifierAttackPointConstant guard must handle nil parent")
+   setIsServer(true)
+
+   local stashedSven = makeOwnedHero({
+    ownerId = 0,
+    name = "npc_dota_hero_sven",
+    scepter = false,
+    items = {
+     [10] = makeItemHandle("item_ultimate_scepter"),
+     [11] = makeItemHandle("item_aghanims_shard"),
+    },
+   })
+   local slot15Only = makeOwnedHero({
+    ownerId = 1,
+    name = "npc_dota_hero_sven",
+    scepter = false,
+    items = { [15] = makeItemHandle("item_ultimate_scepter") },
+   })
+   stashedSven.GetBaseAttackTime = function() return 1.7 end
+   Gifts.mods = {
+    [0] = { h = stashedSven, kind = "sven", on = { 0, 0, 0, 0 }, stance = 1, power = false, temp = {}, perm = 0, limit = 4, SendBuffRefreshToClients = function() end },
+    [1] = { h = slot15Only, kind = "sven", on = { 0, 0, 0, 0 }, stance = 1, power = false, temp = {}, perm = 0, limit = 4, SendBuffRefreshToClients = function() end },
+   }
+   local hd0 = Gifts.hudData(0)
+   local hd1 = Gifts.hudData(1)
+   assert(hd0.hero.scepter == 1 and hd0.hero.shard == 1, "Gifts.hudData must detect Scepter/Shard in slots 0..14")
+   assert(hd1.hero.scepter == 0 and hd1.hero.shard == 0, "Gifts.hudData must ignore slot 15")
+   local savedPR = rawget(_G, "PlayerResource")
+   local savedCGEM = rawget(_G, "CustomGameEventManager")
+   local sentGiftsEvent = nil
+   rawset(_G, "PlayerResource", { GetPlayer = function() return {} end })
+   rawset(_G, "CustomGameEventManager", { Send_ServerToPlayer = function(_, _, ev, data) if ev == "winter_gifts" then sentGiftsEvent = data end end })
+   Gifts.sync(0, Gifts.mods[0])
+   assert(sentGiftsEvent and sentGiftsEvent.scepter == 1 and sentGiftsEvent.shard == 1,
+    "Gifts.sync must report scepter=1 and shard=1 for stashed slots 0..14")
+   sentGiftsEvent = nil
+   Gifts.sync(1, Gifts.mods[1])
+   assert(sentGiftsEvent and sentGiftsEvent.scepter == 0 and sentGiftsEvent.shard == 0,
+    "Gifts.sync must ignore slot 15")
+   rawset(_G, "PlayerResource", savedPR)
+   rawset(_G, "CustomGameEventManager", savedCGEM)
+
+   -- 3) gifts.lua pudge_10 (both pudge_meat_shield and pudge_flesh_heap), sven_10/11/12/13/14, drow_ranger_2
+   local scheduled = {}
+   local origGiftTimer = Roster.X.timer
+   Roster.X.timer = function(h, delay, fn)
+    scheduled[#scheduled + 1] = { h = h, delay = delay, fn = fn }
+   end
+   local function flushTimers()
+    local cur = scheduled
+    scheduled = {}
+    for _, t in ipairs(cur) do
+     if t.fn then t.fn() end
+    end
+   end
+
+   Snowflakes.reset()
+   Snowflakes.registerItem(0, "item_chainmail", Snowflakes.createInstance("sf_pudge_10", "legendary")) -- -4s
+   local pudgeCdHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_pudge" })
+   pudgeCdHero.GetAbsOrigin = function() return mkVec(0, 0, 0) end
+   local pudgeCdMod = setmetatable({ h = pudgeCdHero, kind = "pudge", on = { 0, 0, 0, 0 }, buff = {}, temp = {} }, { __index = modifier_winter_gifts })
+   for _, abName in ipairs({ "pudge_meat_shield", "pudge_flesh_heap" }) do
+    local remCd = 10
+    local ab = {
+     IsItem = function() return false end,
+     GetAbilityName = function() return abName end,
+     GetCooldownTimeRemaining = function() return remCd end,
+     EndCooldown = function() remCd = 0 end,
+     StartCooldown = function(_, v) remCd = v end,
+     IsNull = function() return false end,
+    }
+    pudgeCdMod:OnAbilityExecuted({ unit = pudgeCdHero, ability = ab })
+    flushTimers()
+    assert(math.abs(remCd - 6) < 1e-6, abName .. " must apply pudge_10 (-4s): expected 6, got " .. tostring(remCd))
+   end
+
+   -- sven_10 (+5 armor), sven_11 (+6 ms%), sven_12 (+2.5s), sven_13 (+25% dmg), sven_14 (+5s)
+   Snowflakes.reset()
+   Snowflakes.registerItem(0, "item_platemail", Snowflakes.createInstance("sf_sven_10", "legendary"))
+   Snowflakes.registerItem(0, "item_boots", Snowflakes.createInstance("sf_sven_11", "legendary"))
+   Snowflakes.registerItem(0, "item_ogre_axe", Snowflakes.createInstance("sf_sven_12", "legendary"))
+   Snowflakes.registerItem(0, "item_broadsword", Snowflakes.createInstance("sf_sven_13", "legendary"))
+   Snowflakes.registerItem(0, "item_reaver", Snowflakes.createInstance("sf_sven_14", "legendary"))
+   local svenHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_sven" })
+   svenHero._team = DOTA_TEAM_GOODGUYS
+   svenHero.GetTeamNumber = function() return DOTA_TEAM_GOODGUYS end
+   svenHero.GetAbsOrigin = function() return mkVec(0, 0, 0) end
+   local svenAlly = makeOwnedHero({ ownerId = 1, name = "npc_dota_hero_chen" })
+   svenAlly._team = DOTA_TEAM_GOODGUYS
+   svenAlly.GetTeamNumber = function() return DOTA_TEAM_GOODGUYS end
+   svenAlly.GetAbsOrigin = function() return mkVec(100, 0, 0) end
+   nearbyUnits = { svenHero, svenAlly }
+   local function makeTimedMod(dur)
+    return { _dur = dur, GetRemainingTime = function(s) return s._dur end, SetDuration = function(s, v) s._dur = v end, GetCaster = function() return svenHero end }
+   end
+   svenHero._mods["modifier_sven_warcry"] = makeTimedMod(8)
+   svenAlly._mods["modifier_sven_warcry"] = makeTimedMod(8)
+   local svenMod = setmetatable({ h = svenHero, kind = "sven", on = { 0, 0, 0, 0 }, buff = {}, temp = {} }, { __index = modifier_winter_gifts })
+   setSimTime(100)
+   svenMod:OnAbilityExecuted({
+    unit = svenHero,
+    ability = {
+     IsItem = function() return false end,
+     IsNull = function() return false end,
+     GetAbilityName = function() return "sven_warcry" end,
+     GetSpecialValueFor = function(_, k) return k == "duration" and 8 or (k == "radius" and 700 or 0) end,
+    },
+   })
+   assert(math.abs(svenMod.cryEnd - 110.5) < 1e-6, "sven_12 must extend cryEnd from 108 to 110.5")
+   flushTimers()
+   assert(math.abs(svenHero._mods["modifier_sven_warcry"]._dur - 10.5) < 1e-6, "sven_12 fallback must extend Sven Warcry to 10.5")
+   assert(math.abs(svenAlly._mods["modifier_sven_warcry"]._dur - 10.5) < 1e-6, "sven_12 fallback must extend ally Warcry to 10.5")
+   assert(svenHero._mods["modifier_wc_warcry_bonus"]:GetModifierPhysicalArmorBonus() == 5
+    and svenAlly._mods["modifier_wc_warcry_bonus"]:GetModifierMoveSpeedBonus_Percentage() == 6,
+    "sven_10/11 fallback must attach modifier_wc_warcry_bonus on Sven and allies")
+   -- Second cast where SetModifierGainedFilter already ran at simTime=120 -> fallback must NOT double-extend
+   setSimTime(120)
+   svenHero._mods["modifier_sven_warcry"] = makeTimedMod(10.5)
+   svenHero._wcWarcryDurAt = 120
+   svenHero._wcWarcryBonusAt = 120
+   svenHero._mods["modifier_wc_warcry_bonus"] = nil
+   svenMod:OnAbilityExecuted({
+    unit = svenHero,
+    ability = {
+     IsItem = function() return false end,
+     IsNull = function() return false end,
+     GetAbilityName = function() return "sven_warcry" end,
+     GetSpecialValueFor = function(_, k) return k == "duration" and 8 or (k == "radius" and 700 or 0) end,
+    },
+   })
+   flushTimers()
+   assert(math.abs(svenHero._mods["modifier_sven_warcry"]._dur - 10.5) < 1e-6, "Warcry fallback must NOT double-extend when filter ran")
+   assert(svenHero._mods["modifier_wc_warcry_bonus"] == nil, "Warcry fallback must NOT re-add bonus when filter ran")
+
+   -- God's Strength fallback & no-double-extend
+   setSimTime(130)
+   svenHero._mods["modifier_sven_gods_strength"] = makeTimedMod(30)
+   svenMod:OnAbilityExecuted({
+    unit = svenHero,
+    ability = {
+     IsItem = function() return false end,
+     IsNull = function() return false end,
+     GetAbilityName = function() return "sven_gods_strength" end,
+     GetSpecialValueFor = function(_, k) return k == "duration" and 30 or 0 end,
+     GetCooldownTimeRemaining = function() return 0 end,
+    },
+   })
+   flushTimers()
+   assert(math.abs(svenHero._mods["modifier_sven_gods_strength"]._dur - 35) < 1e-6, "sven_14 fallback must extend GS to 35s")
+   assert(svenHero._mods["modifier_wc_gods_strength_bonus"] and svenHero._mods["modifier_wc_gods_strength_bonus"].dmg_pct == 25,
+    "sven_13 fallback must attach modifier_wc_gods_strength_bonus (25%)")
+   setSimTime(140)
+   svenHero._mods["modifier_sven_gods_strength"] = makeTimedMod(35)
+   svenHero._wcGsDurAt = 140
+   svenHero._wcGsBonusAt = 140
+   svenMod:OnAbilityExecuted({
+    unit = svenHero,
+    ability = {
+     IsItem = function() return false end,
+     IsNull = function() return false end,
+     GetAbilityName = function() return "sven_gods_strength" end,
+     GetSpecialValueFor = function(_, k) return k == "duration" and 30 or 0 end,
+     GetCooldownTimeRemaining = function() return 0 end,
+    },
+   })
+   flushTimers()
+   assert(math.abs(svenHero._mods["modifier_sven_gods_strength"]._dur - 35) < 1e-6, "GS fallback must NOT double-extend when filter ran")
+
+   -- pack_sven.lua S.dummy (sven_13 + sven_14 + _wcGsSkipDur guard)
+   local PackSven = require("winter.pack_sven")
+   local savedCreateUnit = rawget(_G, "CreateUnitByName")
+   rawset(_G, "CreateUnitByName", function() return nil end)
+   local gsDummyHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_sven" })
+   gsDummyHero.EmitSound = function() end
+   local origAdd = gsDummyHero.AddNewModifier
+   local capturedGsKv, sawSkipFlag = nil, false
+   gsDummyHero.AddNewModifier = function(self, c, ab, name, kv)
+    if name == "modifier_sven_gods_strength" then
+     sawSkipFlag = (self._wcGsSkipDur == true)
+     capturedGsKv = kv
+     self._mods[name] = makeTimedMod(kv.duration)
+     return self._mods[name]
+    end
+    return origAdd(self, c, ab, name, kv)
+   end
+   local origFindAb = gsDummyHero.FindAbilityByName
+   gsDummyHero.FindAbilityByName = function() return { OnSpellStart = function() end } end
+   PackSven.dummy({
+    GetCaster = function() return gsDummyHero end,
+    GetAbilityName = function() return "wc_sven_dummy" end,
+    GetCursorPosition = function() return mkVec(0, 0, 0) end,
+   })
+   gsDummyHero.FindAbilityByName = origFindAb
+   rawset(_G, "CreateUnitByName", savedCreateUnit)
+   assert(sawSkipFlag and gsDummyHero._wcGsSkipDur == nil, "S.dummy must guard fallback modifier_sven_gods_strength with _wcGsSkipDur and clear it")
+   assert(capturedGsKv and math.abs(capturedGsKv.duration - 35) < 1e-6, "S.dummy must apply C.godLife + sven_14 = 35s")
+   assert(gsDummyHero._mods["modifier_wc_gods_strength_bonus"] and gsDummyHero._mods["modifier_wc_gods_strength_bonus"].dmg_pct == 25,
+    "S.dummy must attach modifier_wc_gods_strength_bonus (25%)")
+
+   -- 4) drow_ranger_2 in gifts.lua (shot.ice) and second_drow.lua (multishot)
+   Snowflakes.reset()
+   Snowflakes.registerItem(0, "item_blades_of_attack", Snowflakes.createInstance("sf_drow_ranger_2", "legendary")) -- +6 pp
+   local drowHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_drow_ranger" })
+   local frostAb = { GetLevel = function() return 4 end, GetDuration = function() return 1.5 end }
+   drowHero.FindAbilityByName = function(_, k) return k == "drow_ranger_frost_arrows" and frostAb or nil end
+   drowHero.GetAverageTrueAttackDamage = function() return 100 end
+   local drowTarget = makeHero({ name = "npc_dota_creep_goodguys_melee" })
+   drowTarget.winterFoe = true
+   drowTarget.IsAlive = function() return true end
+   drowTarget.IsMagicImmune = function() return false end
+   local drowMod = setmetatable({ h = drowHero, kind = "drow_ranger", on = { 0, 0, 0, 0 }, marks = {}, frost = {}, shots = { [77] = { ice = true } } }, { __index = modifier_winter_gifts })
+   drowMod:OnAttackLanded({ attacker = drowHero, target = drowTarget, record = 77 })
+   assert(drowTarget._mods["modifier_wc_frost_arrow_slow_bonus"] and drowTarget._mods["modifier_wc_frost_arrow_slow_bonus"]:GetModifierMoveSpeedBonus_Percentage() == -6,
+    "gifts.lua shot.ice must attach modifier_wc_frost_arrow_slow_bonus (-6%)")
+
+   local savedSecondDrowMod = package.loaded["winter.second_drow"]
+   package.loaded["winter.second_drow"] = nil
+   local DrowPkg = require("winter.second_drow")
+   local msTarget = makeHero({ name = "npc_dota_creep_badguys_melee" })
+   msTarget.winterFoe = true
+   msTarget.IsAlive = function() return true end
+   msTarget.IsMagicImmune = function() return false end
+   msTarget.GetAbsOrigin = function() return mkVec(0, 0, 0) end
+   local msOrigAdd = msTarget.AddNewModifier
+   msTarget.AddNewModifier = function(self, c, ab, name, kv)
+    if name == "modifier_drow_ranger_frost_arrows_slow" then self._mods[name] = kv; return kv end
+    return msOrigAdd(self, c, ab, name, kv)
+   end
+   local msAbCls = rawget(_G, "wc_drow_slide_multishot")
+   local savedApplyDmg = rawget(_G, "ApplyDamage")
+   rawset(_G, "ApplyDamage", function() return 80 end)
+   local msInst = setmetatable({
+    _salvos = { s1 = { epoch = require("winter.pack_common").epoch, waveHits = {} } },
+    GetCaster = function() return drowHero end,
+   }, { __index = msAbCls })
+   msInst:OnProjectileHit_ExtraData(msTarget, mkVec(0, 0, 0), { salvoId = "s1", wave = 1, dmgPct = 80, hasFrost = 1 })
+   rawset(_G, "ApplyDamage", savedApplyDmg)
+   package.loaded["winter.second_drow"] = savedSecondDrowMod
+   assert(msTarget._mods["modifier_wc_frost_arrow_slow_bonus"] and msTarget._mods["modifier_wc_frost_arrow_slow_bonus"]:GetModifierMoveSpeedBonus_Percentage() == -6,
+    "second_drow.lua multishot must attach modifier_wc_frost_arrow_slow_bonus (-6%)")
+   assert(DrowPkg ~= nil)
+
+   Roster.X.timer = origGiftTimer
+
+   -- 5) momentum.lua: primal_beast_1/2/4/5, uproarShard Client-VM guards, sven_16
+   Snowflakes.reset()
+   Snowflakes.registerItem(0, "item_broadsword", Snowflakes.createInstance("sf_primal_beast_1", "legendary")) -- +75 dmg
+   Snowflakes.registerItem(0, "item_broadsword", Snowflakes.createInstance("sf_primal_beast_2", "legendary")) -- +0.4 stun
+   Snowflakes.registerItem(0, "item_boots", Snowflakes.createInstance("sf_primal_beast_4", "legendary")) -- +25% ramp
+   Snowflakes.registerItem(0, "item_boots", Snowflakes.createInstance("sf_primal_beast_5", "legendary")) -- +100 cap
+   local hurtLog = {}
+   local momMods = {}
+   local pbEnemy = makeHero({ name = "npc_dota_creep_badguys_melee" })
+   pbEnemy.winterFoe = true
+   pbEnemy.IsAlive = function() return true end
+   pbEnemy.EmitSound = function() end
+   pbEnemy.GetAbsOrigin = function() return mkVec(10, 0, 0) end
+   local pbHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_primal_beast", ms = 300 })
+   local pbPos = mkVec(0, 0, 0)
+   local pbAb = {
+    GetLevel = function() return 4 end,
+    GetSpecialValueFor = function(_, k)
+     if k == "knockback_damage" then return 100 end
+     if k == "stun_duration" then return 1.0 end
+     if k == "knockback_radius" then return 190 end
+     return 0
+    end,
+   }
+   pbHero.GetAbsOrigin = function() return pbPos end
+   pbHero.FindAbilityByName = function(_, k) return k == "primal_beast_onslaught" and pbAb or nil end
+   pbHero.IsStunned = function() return false end
+   pbHero.IsRooted = function() return false end
+   pbHero.IsCurrentlyHorizontalMotionControlled = function() return false end
+   pbHero.IsCurrentlyVerticalMotionControlled = function() return false end
+   pbHero.PassivesDisabled = function() return false end
+   pbHero.EmitSound = function() end
+   pbHero.StopSound = function() end
+   pbHero.GetPhysicalArmorBaseValue = function() return 5 end
+   pbHero.GetPhysicalArmorValue = function(s) return 5 + (s._extArmor or 0) + ((s._mods.modifier_wc_pressure and s._mods.modifier_wc_pressure.armorBonus) or 0) end
+   pbHero.GetBaseDamageMin = function() return 100 end
+   pbHero.GetBaseDamageMax = function() return 100 end
+   pbHero.GetAverageTrueAttackDamage = function(s)
+    local p = s._mods.modifier_wc_pressure
+    return 100 + (s._extAtk or 0) + (p and (p.dmgBonus + 100 * p.dmgPct / 100) or 0)
+   end
+   pbHero.GetBaseMagicalResistanceValue = function() return 25 end
+   pbHero.GetMoveSpeedModifier = function(s, base)
+    local b = s._mods.modifier_wc_momentum
+    local cap = (b and b.cap) or 950
+    return math.min(cap, (base or 300) + (b and b:GetStackCount() or 0))
+   end
+   local pbOrigAdd = pbEnemy.AddNewModifier
+   local stunFlagInside = nil
+   local stunDurSeen = nil
+   pbEnemy.AddNewModifier = function(self, c, ab, name, kv)
+    if name == "modifier_stunned" then
+     stunFlagInside = pbHero._wcMomentumDmgActive
+     stunDurSeen = kv and kv.duration
+    end
+    self._mods[name] = kv
+    return kv
+   end
+   local momR = {
+    X = {
+     live = function(u) return u ~= nil and (not u.IsNull or not u:IsNull()) and (not u.IsAlive or u:IsAlive()) end,
+     valid = function(u) return u ~= nil and (not u.IsNull or not u:IsNull()) end,
+     now = getSimTime,
+     fx = {},
+     particle = function() return 1 end,
+     pop = function() end,
+     cut = function() end,
+     hurt = function(h, _, u, dmg)
+      hurtLog[#hurtLog + 1] = { dmg = dmg, flag = h._wcMomentumDmgActive }
+      if pbHero._boomHurt then error("boom_hurt") end
+     end,
+    },
+    modules = {},
+    mod = function(name)
+     local t = {}
+     function t:GetStackCount() return self._stacks or 0 end
+     function t:SetStackCount(v) self._stacks = v end
+     momMods[name] = t
+     return t
+    end,
+    skill = function() end,
+    val = function(_, _, d) return d end,
+    buff = function(_, target, key)
+     local cls = momMods[key]
+     local inst = makeModInstance(cls, nil)
+     target._mods["modifier_wc_" .. key] = inst
+     return inst
+    end,
+    foes = function(_, _, _, fn) fn(pbEnemy) end,
+   }
+   require("winter.momentum")(momR)
+   -- uproarShard Client-VM guards
+   local shardCls = momMods["uproarShard"]
+   assert(shardCls.GetModifierOverrideAbilitySpecial({}, nil) == 0)
+   assert(shardCls.GetModifierOverrideAbilitySpecialValue({}, nil) == 0)
+   assert(shardCls.GetModifierStatusResistanceStacking({ GetParent = function() return nil end }) == 0)
+
+   local pbState = { record = function() end, on = { 1, 0, 0, 0 } }
+   setSimTime(200.0)
+   momR.modules.primal_beast.tick(pbState, nil, pbHero, pbState.on)
+   local momBuff = pbHero._mods["modifier_wc_momentum"]
+   assert(pbState.cap == 1050 and momBuff.cap == 1050, "primal_beast_5 (+100) must raise cap to 1050")
+   assert(math.abs(pbState.effSeconds - 8.0) < 1e-6, "primal_beast_4 (+25%) must lower ramp seconds from 10s to 8s")
+   -- Client-VM transmitter round-trip for cap
+   local momTx = momBuff:AddCustomTransmitterData()
+   setIsServer(false)
+   local momCli = makeModInstance(momMods["momentum"], nil)
+   momCli:HandleCustomTransmitterData(momTx)
+   setIsServer(true)
+   assert(momCli:GetModifierMoveSpeed_Limit() == 1050 and momCli:GetModifierMoveSpeed_MaxOverride() == 1050,
+    "modifier_wc_momentum must sync cap=1050 to Client VM")
+   -- Advance moving past 8.0s (45 ticks of 0.19s = 8.55s) so running activates with primal_beast_1/2
+   for step = 1, 45 do
+    setSimTime(200.0 + step * 0.19)
+    pbPos = mkVec(step * 40, 0, 0)
+    momR.modules.primal_beast.tick(pbState, nil, pbHero, pbState.on)
+   end
+   assert(pbState.running == true, "primal_beast_4 (+25%) must reach running state by 8.55s")
+   assert(#hurtLog == 1 and hurtLog[1].dmg == 175 and hurtLog[1].flag == true,
+    "primal_beast_1 (+75) must deal 175 dmg with _wcMomentumDmgActive=true inside X.hurt")
+   assert(math.abs((stunDurSeen or 0) - 1.4) < 1e-6 and stunFlagInside == true,
+    "primal_beast_2 (+0.4) must stun for 1.4s with _wcMomentumDmgActive=true inside AddNewModifier")
+   assert(pbHero._wcMomentumDmgActive == nil, "_wcMomentumDmgActive must be cleared after collision")
+   -- Error path must still clear _wcMomentumDmgActive
+   pbHero._boomHurt = true
+   setSimTime(getSimTime() + 2.0)
+   pbPos = mkVec(pbPos.x + 40, 0, 0)
+   momBuff.touch = nil
+   momBuff.hit = {}
+   local okBoom = pcall(momR.modules.primal_beast.tick, pbState, nil, pbHero, pbState.on)
+   pbHero._boomHurt = false
+   assert(not okBoom and pbHero._wcMomentumDmgActive == nil, "_wcMomentumDmgActive must be cleared even if X.hurt errors")
+   pbEnemy.AddNewModifier = pbOrigAdd
+
+   -- sven_16 (+25% legendary) on S.tick
+   Snowflakes.reset()
+   local svenInnateHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_sven" })
+   svenInnateHero._extArmor = 20
+   svenInnateHero._extAtk = 200
+   svenInnateHero.GetPhysicalArmorBaseValue = pbHero.GetPhysicalArmorBaseValue
+   svenInnateHero.GetPhysicalArmorValue = pbHero.GetPhysicalArmorValue
+   svenInnateHero.GetBaseDamageMin = pbHero.GetBaseDamageMin
+   svenInnateHero.GetBaseDamageMax = pbHero.GetBaseDamageMax
+   svenInnateHero.GetAverageTrueAttackDamage = pbHero.GetAverageTrueAttackDamage
+   svenInnateHero.GetBaseMagicalResistanceValue = pbHero.GetBaseMagicalResistanceValue
+   local siStateBase = { on = { 0, 0, 0, 1 } }
+   momR.modules.sven.tick(siStateBase, nil, svenInnateHero, siStateBase.on)
+   assert(math.abs(siStateBase.svenInnate.dmgBonus - 30) < 1e-6 and math.abs(siStateBase.svenInnate.armorBonus - (10 - 50 * 0.16)) < 1e-6)
+   Snowflakes.registerItem(0, "item_sange", Snowflakes.createInstance("sf_sven_16", "legendary")) -- +25%
+   momR.modules.sven.tick(siStateBase, nil, svenInnateHero, siStateBase.on)
+   assert(math.abs(siStateBase.svenInnate.dmgBonus - 37.5) < 1e-6, "sven_16 (+25%) must scale dmgBonus from 30 to 37.5")
+   assert(math.abs(siStateBase.svenInnate.armorBonus - (12.5 - 50 * 0.16)) < 1e-6, "sven_16 (+25%) must scale armorFromAtk from 10 to 12.5")
+
+   -- 6) chen.lua chen_12 (+20 HP/s HoT over 10 ticks, skips dead, feeds Gift 4 barrier)
+   Snowflakes.reset()
+   Snowflakes.registerItem(0, "item_mekansm", Snowflakes.createInstance("sf_chen_12", "legendary")) -- +20 HP/s
+   local chenTimers = {}
+   local chenLiveAlly = makeHero({ hp = 950, maxHp = 1000 })
+   chenLiveAlly.IsAlive = function() return true end
+   local chenDeadAlly = makeHero({ hp = 0, maxHp = 1000 })
+   chenDeadAlly.IsAlive = function() return false end
+   local chenHotHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_chen" })
+   chenHotHero.GetAbsOrigin = function() return mkVec(0, 0, 0) end
+   local chenHotR = {
+    X = {
+     live = function(u) return u ~= nil and (not u.IsNull or not u:IsNull()) and (not u.IsAlive or u:IsAlive()) end,
+     valid = function(u) return u ~= nil and (not u.IsNull or not u:IsNull()) end,
+     fx = {},
+     all = function() return {} end,
+     timer = function(_, delay, fn) chenTimers[#chenTimers + 1] = { delay = delay, fn = fn } end,
+    },
+    config = { chen = { link = 0.5, convert = 0.5, barrier = 0.5 } },
+    modules = {},
+    mod = function() return {} end,
+    skill = function() return {} end,
+    val = function(_, _, d) return d end,
+    allies = function(_, _, _, fn) fn(chenLiveAlly); fn(chenDeadAlly) end,
+    buff = function(_, target, name)
+     local inst = { _s = 0, GetStackCount = function(s) return s._s end, SetStackCount = function(s, v) s._s = v end }
+     target._mods["modifier_wc_" .. name] = inst
+     return inst
+    end,
+   }
+   require("winter.chen")(chenHotR)
+   local chenHotState = { h = chenHotHero, on = { 0, 0, 0, 1 } }
+   chenHotR.modules.chen.cast(chenHotState, {
+    unit = chenHotHero,
+    ability = {
+     GetAbilityName = function() return "chen_hand_of_god" end,
+     GetSpecialValueFor = function(_, k) if k == "hot_duration" then return 10 end return 0 end,
+     IsNull = function() return false end,
+    },
+   }, chenHotHero, chenHotState.on)
+   assert(#chenTimers == 1 and chenTimers[1].delay == 1.0, "chen_12 must schedule 1.0s HoT timer")
+   local tickCount = 0
+   local nextRet = 1.0
+   while nextRet ~= nil and tickCount < 20 do
+    tickCount = tickCount + 1
+    nextRet = chenTimers[1].fn()
+   end
+   assert(tickCount == 10 and nextRet == nil, "chen_12 must run exactly 10 ticks and terminate (got " .. tostring(tickCount) .. ")")
+   assert(#chenLiveAlly._healLog == 10 and chenLiveAlly._healLog[10] == 20, "chen_12 must heal living ally 20 HP per tick")
+   assert(#chenDeadAlly._healLog == 0, "chen_12 must skip dead allies")
+   -- Start at 950/1000, +20*10=200 => 150 excess * 0.5 convert = 75 barrier
+   assert(chenLiveAlly._mods["modifier_wc_excess"] and chenLiveAlly._mods["modifier_wc_excess"]:GetStackCount() == 75,
+    "chen_12 excess HoT must feed Gift 4 barrier (expected 75)")
+end
+
+  runWave2CTests({
+   linkedMods = linkedMods,
+   Snowflakes = Snowflakes,
+   Gifts = Gifts,
+   Roster = Roster,
+   makeModInstance = makeModInstance,
+   makeHero = makeHero,
+   makeOwnedHero = makeOwnedHero,
+   makeItemHandle = makeItemHandle,
+   assertPureData = assertPureData,
+   getSimTime = function() return simTime end,
+   setSimTime = function(v) simTime = v end,
+   setIsServer = function(v) isServerFlag = v end,
+  })
+
   Snowflakes.reset()
   Economy.reset()
   NPCs.reset()

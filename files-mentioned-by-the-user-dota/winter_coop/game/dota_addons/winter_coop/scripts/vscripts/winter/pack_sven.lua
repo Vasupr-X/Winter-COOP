@@ -371,9 +371,24 @@ function S.dummy(a)
  local h=a:GetCaster()
  local o=X.original(a)
  if C.keepGod then
+  local gsDur=C.godLife+sfStat(h,"sven_14")
+  local gsDmg=sfStat(h,"sven_13")
   local ok,err=pcall(function() o:OnSpellStart() end)
   if not ok then print("[WC] ERROR native gods strength "..tostring(err)) end
-  if not h:HasModifier("modifier_sven_gods_strength") then h:AddNewModifier(h,o,"modifier_sven_gods_strength",{duration=C.godLife}) end
+  if not h:HasModifier("modifier_sven_gods_strength") then
+   h._wcGsSkipDur=true
+   local okAdd,errAdd=pcall(h.AddNewModifier,h,h,o,"modifier_sven_gods_strength",{duration=gsDur})
+   h._wcGsSkipDur=nil
+   if not okAdd then print("[WC] ERROR fallback gods strength "..tostring(errAdd)) end
+   h._wcGsDurAt=X.now()
+  end
+  if gsDmg>0 and h.AddNewModifier then
+   local gs=h.FindModifierByName and h:FindModifierByName("modifier_sven_gods_strength")
+   local rem=(gs and gs.GetRemainingTime and gs:GetRemainingTime()) or 0
+   local bonusDur=(rem>0) and rem or gsDur
+   h:AddNewModifier(h,o,"modifier_wc_gods_strength_bonus",{duration=bonusDur,dmg_pct=gsDmg})
+   h._wcGsBonusAt=X.now()
+  end
  else h:EmitSound("Hero_Sven.GodsStrength") end
  local u=CreateUnitByName("npc_wc_target",a:GetCursorPosition(),true,nil,nil,DOTA_TEAM_BADGUYS)
  if not u then return end

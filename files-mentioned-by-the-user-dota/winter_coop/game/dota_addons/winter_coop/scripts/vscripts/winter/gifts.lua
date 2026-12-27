@@ -7,10 +7,37 @@ local Y=require("winter.second")
 local Pack=require("winter.pack")
 local T=require("winter.trace")
 local BossImmunity=require("winter.boss_immunity")
+if LinkLuaModifier then
+ for _,name in ipairs({"modifier_wc_warcry_bonus","modifier_wc_gods_strength_bonus","modifier_wc_lycan_wolf_bonus","modifier_wc_frost_arrow_slow_bonus"}) do
+  LinkLuaModifier(name,"winter/modifier_wc_sf_bonuses",LUA_MODIFIER_MOTION_NONE or 0)
+ end
+end
 local B,J,D,S="bounty_hunter","juggernaut","drow_ranger","silencer"
 local names={bane=true,earth_spirit=true,faceless_void=true,chen=true,wisp=true,puck=true,batrider=true,templar_assassin=true,lycan=true,lich=true,sven=true,primal_beast=true,techies=true,rubick=true,brewmaster=true,pudge=true,[B]=true,[J]=true,[D]=true,[S]=true}
 local function now() return GameRules:GetGameTime() end
 local function live(u) return u and not u:IsNull() and u:IsAlive() end
+local function heroHasSlotItem(h,itemName)
+ if not h or (h.IsNull and h:IsNull()) or type(h.GetItemInSlot)~="function" then return false end
+ for slot=0,14 do
+  local it=h:GetItemInSlot(slot)
+  if it and (not it.IsNull or not it:IsNull()) then
+   local nm=(it.GetAbilityName and it:GetAbilityName()) or (it.GetName and it:GetName()) or it.name
+   if nm==itemName then return true end
+  end
+ end
+ return false
+end
+local function heroHasScepterParity(h)
+ if not h or (h.IsNull and h:IsNull()) then return false end
+ if h.HasScepter and h:HasScepter() then return true end
+ if h.HasModifier and (h:HasModifier("modifier_item_ultimate_scepter_consumed") or h:HasModifier("modifier_item_ultimate_scepter")) then return true end
+ return heroHasSlotItem(h,"item_ultimate_scepter")
+end
+local function heroHasShardParity(h)
+ if not h or (h.IsNull and h:IsNull()) then return false end
+ if h.HasModifier and h:HasModifier("modifier_item_aghanims_shard") then return true end
+ return heroHasSlotItem(h,"item_aghanims_shard")
+end
 local function sfStat(h,key)
  if IsServer and not IsServer() then return 0 end
  if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
@@ -100,7 +127,8 @@ end
 function M:has(k,i) return self.kind==k and self.on and self.on[i]==1 end
 function M:GetModifierConstantHealthRegen() if self.kind=="pudge" and self.belly then return #self.belly*(Y.cfg.pudge.regen+sfStat(self.h,"pudge_15")) end end
 function M:CheckState()
- if self.kind==B and self.on and self.on[3]==1 and self.h:HasModifier("modifier_bounty_hunter_wind_walk") then return {[MODIFIER_STATE_NO_UNIT_COLLISION]=true} end
+ local h=self.h or (self.GetParent and self:GetParent())
+ if self.kind==B and self.on and self.on[3]==1 and h and (not h.IsNull or not h:IsNull()) and h.HasModifier and h:HasModifier("modifier_bounty_hunter_wind_walk") then return {[MODIFIER_STATE_NO_UNIT_COLLISION]=true} end
  return {}
 end
 function M:GetModifierBonusStats_Intellect() if self.kind==S then return self.perm+#self.temp end end
@@ -131,9 +159,12 @@ function M:OnSpentMana(e)
  if Commons.spent(self.h:GetPlayerOwnerID(),e.cost or 0,now()) then self.h:GiveMana(e.cost) end
 end
 function M:GetModifierSpellAmplify_Percentage()
- local st=self.h and Commons.playerState[self.h:GetPlayerOwnerID()]
+ if not IsServer() then return 0 end
+ local h=self.h or (self.GetParent and self:GetParent())
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local st=Commons.playerState[h:GetPlayerOwnerID()]
  local bonus=st and st.amp or 0
- if self:has("rubick",3) and skill(self.h,"rubick_arcane_supremacy") then bonus=bonus+math.min(R.C.focus,math.floor(now()-(self.focusAt or now()))) end
+ if self:has("rubick",3) and skill(h,"rubick_arcane_supremacy") then bonus=bonus+math.min(R.C.focus,math.floor(now()-(self.focusAt or now()))) end
  return bonus
 end
 function M:GetModifierBonusStats_Strength() return self:GetStackCount() end
@@ -163,7 +194,8 @@ function M:OnAttackFail(e)
  if IsServer() and e.attacker==self.h and self.bombs and self.bombs[e.record] then self.bombs[e.record].failed=true end
 end
 function M:GetModifierAttackPointConstant()
- if self.kind==D and self.power then return self:GetParent():GetBaseAttackTime()*.9 end
+ local h=self.GetParent and self:GetParent()
+ if self.kind==D and self.power and h and (not h.IsNull or not h:IsNull()) and h.GetBaseAttackTime then return h:GetBaseAttackTime()*.9 end
 end
 function M:OnAttackStart(e)
  if not IsServer() or e.attacker~=self.h then return end
@@ -194,10 +226,16 @@ function M:OnAttackLanded(e)
   Y.drow.consume(self,u)
   if shot and shot.ice and not shot.landed then
    shot.landed=true
+   local frostAb=h:FindAbilityByName("drow_ranger_frost_arrows")
    local frostBonus=sfStat(h,"drow_ranger_1")
    if frostBonus>0 and not (u.IsMagicImmune and u:IsMagicImmune()) then
-    local frostAb=h:FindAbilityByName("drow_ranger_frost_arrows")
     if frostAb and frostAb:GetLevel()>0 then hit(h,u,frostBonus,frostAb,true) end
+   end
+   local slowBonus=sfStat(h,"drow_ranger_2")
+   if slowBonus>0 and not (u.IsMagicImmune and u:IsMagicImmune()) and u.AddNewModifier then
+    local frostDur=(frostAb and frostAb.GetDuration and frostAb:GetDuration()) or 0
+    if frostDur<=0 then frostDur=1.5 end
+    u:AddNewModifier(h,frostAb,"modifier_wc_frost_arrow_slow_bonus",{duration=frostDur,slow_pct=slowBonus})
    end
    Y.drow.stack(self,u)
   end
@@ -238,15 +276,79 @@ function M:OnAbilityExecuted(e)
  if e.unit~=h then return end
  if (k=="pudge_dismember" or k=="lich_frost_shield") and not u then u=a:GetCursorTarget() end
  if k=="sven_warcry" and self.kind=="sven" then
-  self.crySeen=false self.cryEnd=now()+a:GetSpecialValueFor("duration")
-  self.swingAt=now()
+  local castAt=now()
+  local baseCryDur=(a and a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("duration"))) or 0
+  local cryDurBonus=sfStat(h,"sven_12")
+  local cryArmorBonus=sfStat(h,"sven_10")
+  local cryMsBonus=sfStat(h,"sven_11")
+  self.crySeen=false self.cryEnd=castAt+baseCryDur+cryDurBonus
+  self.swingAt=castAt
   T.event("WARCRY_START",h,nil,self.cryEnd)
+  if cryDurBonus>0 or cryArmorBonus>0 or cryMsBonus>0 then
+   local cryRadius=(a and a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("radius"))) or 0
+   if cryRadius<=0 then cryRadius=700 end
+   local srcAb=a
+   -- UNVERIFIED_L3: fallback if SetModifierGainedFilter did not fire for modifier_sven_warcry on Sven/allies.
+   R.X.timer(h,0.03,function()
+    if not live(h) then return end
+    local allies={}
+    local seenSelf=false
+    for _,v in ipairs(near(h,h:GetAbsOrigin(),cryRadius,true)) do
+     allies[#allies+1]=v
+     if v==h then seenSelf=true end
+    end
+    if not seenSelf then allies[#allies+1]=h end
+    for _,v in ipairs(allies) do
+     if live(v) and v.FindModifierByName then
+      local wc=v:FindModifierByName("modifier_sven_warcry")
+      if wc and (not wc.GetCaster or wc:GetCaster()==h) then
+       local rem=(wc.GetRemainingTime and wc:GetRemainingTime()) or 0
+       if cryDurBonus>0 and rem>0 and (v._wcWarcryDurAt==nil or v._wcWarcryDurAt<castAt) and wc.SetDuration then
+        rem=math.max(0.1,rem+cryDurBonus)
+        wc:SetDuration(rem,true)
+        v._wcWarcryDurAt=now()
+       end
+       if (cryArmorBonus>0 or cryMsBonus>0) and (v._wcWarcryBonusAt==nil or v._wcWarcryBonusAt<castAt) and v.AddNewModifier then
+        local bonusDur=(rem>0) and rem or math.max(0.1,baseCryDur+cryDurBonus)
+        v:AddNewModifier(h,R.X.valid(srcAb) and srcAb or nil,"modifier_wc_warcry_bonus",{duration=bonusDur,armor=cryArmorBonus,ms_pct=cryMsBonus})
+        v._wcWarcryBonusAt=now()
+       end
+      end
+     end
+    end
+   end)
+  end
  end
  if self:has("pudge",3) and k=="pudge_dismember" then Y.pudge.eat(self,u,a) end
  if k=="pudge_dismember" then adjustNativeCooldown(h,a,"pudge_14")
- elseif k=="pudge_meat_shield" then adjustNativeCooldown(h,a,"pudge_10")
+ elseif k=="pudge_meat_shield" or k=="pudge_flesh_heap" then adjustNativeCooldown(h,a,"pudge_10")
  elseif k=="sven_storm_bolt" then adjustNativeCooldown(h,a,"sven_3")
- elseif k=="sven_gods_strength" then adjustNativeCooldown(h,a,"sven_15")
+ elseif k=="sven_gods_strength" then
+  adjustNativeCooldown(h,a,"sven_15")
+  local gsCastAt=now()
+  local gsDurBonus=sfStat(h,"sven_14")
+  local gsDmgBonus=sfStat(h,"sven_13")
+  if gsDurBonus>0 or gsDmgBonus>0 then
+   local baseGsDur=(a and a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("duration"))) or 0
+   local srcAb=a
+   -- UNVERIFIED_L3: fallback if SetModifierGainedFilter did not fire for modifier_sven_gods_strength.
+   R.X.timer(h,0.03,function()
+    if not live(h) or not h.FindModifierByName then return end
+    local gs=h:FindModifierByName("modifier_sven_gods_strength")
+    if not gs then return end
+    local rem=(gs.GetRemainingTime and gs:GetRemainingTime()) or 0
+    if gsDurBonus>0 and rem>0 and (h._wcGsDurAt==nil or h._wcGsDurAt<gsCastAt) and gs.SetDuration then
+     rem=math.max(0.1,rem+gsDurBonus)
+     gs:SetDuration(rem,true)
+     h._wcGsDurAt=now()
+    end
+    if gsDmgBonus>0 and (h._wcGsBonusAt==nil or h._wcGsBonusAt<gsCastAt) and h.AddNewModifier then
+     local bonusDur=(rem>0) and rem or math.max(0.1,baseGsDur+gsDurBonus)
+     h:AddNewModifier(h,R.X.valid(srcAb) and srcAb or nil,"modifier_wc_gods_strength_bonus",{duration=bonusDur,dmg_pct=gsDmgBonus})
+     h._wcGsBonusAt=now()
+    end
+   end)
+  end
  elseif k=="primal_beast_onslaught" and not self:has("primal_beast",1) then adjustNativeCooldown(h,a,"primal_beast_3")
  elseif k=="primal_beast_trample" then adjustNativeCooldown(h,a,"primal_beast_8")
  elseif k=="primal_beast_pulverize" and not self:has("primal_beast",4) then adjustNativeCooldown(h,a,"primal_beast_16")
@@ -859,8 +961,8 @@ function G.hudData(pid)
  local mp=math.floor(tonumber(h.GetMana and h:GetMana()) or 0)
  local maxMp=math.max(0,math.floor(tonumber(h.GetMaxMana and h:GetMaxMana()) or 0))
  local level=math.floor(tonumber(h.GetLevel and h:GetLevel()) or 1)
- local scepter=(h.HasScepter and h:HasScepter()) and 1 or 0
- local shard=(h.HasModifier and h:HasModifier("modifier_item_aghanims_shard")) and 1 or 0
+ local scepter=heroHasScepterParity(h) and 1 or 0
+ local shard=heroHasShardParity(h) and 1 or 0
  local vitalActive=(m.kind=="lich" and m.on and m.on[4]==1) and 1 or 0
  local costFrac=0.15
  local okCfg,ccfg=pcall(require,"winter.complex_cfg")
@@ -957,8 +1059,8 @@ function G.sync(id,m)
  end
  local ok,err=pcall(function() Pack.sync(m) Y.sync(m) Z.sync(m) R.call(m,"sync") end)
  if not ok and m.packError~=err then m.packError=err T.note("ERROR","swap",m.kind,err) end
- local scepter=m.h.HasScepter and (m.h:HasScepter() and 1 or 0) or 0
- local shard=(m.h.HasModifier and m.h:HasModifier("modifier_item_aghanims_shard")) and 1 or 0
+ local scepter=heroHasScepterParity(m.h) and 1 or 0
+ local shard=heroHasShardParity(m.h) and 1 or 0
  local bhWheelPayload,bhMixPayload=nil,nil
  local bhSig=""
  if m.kind=="bounty_hunter" then

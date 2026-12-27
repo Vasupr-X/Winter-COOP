@@ -578,6 +578,10 @@ function wc_drow_slide_multishot:OnProjectileHit_ExtraData(u,p,extra)
    local frostDur=(frostAb.GetDuration and frostAb:GetDuration()) or 0
    if frostDur<=0 then frostDur=1.5 end
    u:AddNewModifier(h,frostAb,"modifier_drow_ranger_frost_arrows_slow",{duration=frostDur})
+   local slowBonus=sfStat(h,"drow_ranger_2")
+   if slowBonus>0 and u.AddNewModifier then
+    u:AddNewModifier(h,frostAb,"modifier_wc_frost_arrow_slow_bonus",{duration=frostDur,slow_pct=slowBonus})
+   end
    local frostBonus=sfStat(h,"drow_ranger_1")
    if frostBonus>0 then X.hurt(h,frostAb,u,frostBonus,true) end
    local m=h.FindModifierByName and h:FindModifierByName("modifier_winter_gifts") or nil
