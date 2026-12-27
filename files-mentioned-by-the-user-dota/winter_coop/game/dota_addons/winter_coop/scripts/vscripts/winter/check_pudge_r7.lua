@@ -508,6 +508,9 @@ local function run()
             "modifier_wc_pudge_innate must be linked to wc_second")
         assert(env.linkedModifiers["modifier_wc_rot_self"] and env.linkedModifiers["modifier_wc_rot_self"].file == "wc_second",
             "modifier_wc_rot_self must be linked to wc_second")
+        assert(env.linkedModifiers["modifier_wc_rot_slow_bonus"] and env.linkedModifiers["modifier_wc_rot_slow_bonus"].file == "wc_second",
+            "modifier_wc_rot_slow_bonus must be linked to wc_second")
+        assert(C.cloud == 6.0, "KB §17.3.3: Pudge Rot stationary cloud duration C.cloud must be 6.0s, got " .. tostring(C.cloud))
         assert(modifier_wc_gas:IsDebuff() == true, "modifier_wc_gas:IsDebuff() must return true")
         assert(modifier_wc_gas:GetTexture() == "pudge_rot", "modifier_wc_gas:GetTexture() must return 'pudge_rot'")
         assert(modifier_wc_rot_self:IsDebuff() == true, "modifier_wc_rot_self:IsDebuff() must return true")
@@ -620,6 +623,84 @@ local function run()
         assert(ally:GetHealth() == 1500, "Ally in cloud must take ZERO damage")
         assert(#env.damageEvents > dmgBefore and foeInOuterCloud:GetHealth() < 1000,
             "Enemy in outer cloud band must take cloud damage")
+
+        -- pudge_6 (+6 pp slow) must apply to BOTH passive Rot aura AND stationary cloud (not allies!)
+        local savedSf = package.loaded["winter.snowflakes"]
+        package.loaded["winter.snowflakes"] = { getStat = function(_, k) return k == "pudge_6" and 6 or 0 end }
+        local foeNear = env.makeUnit({
+            name = "npc_winter_wolf_near", team = 3, winterFoe = true,
+            pos = env.Vec(100, 0, 128), hp = 1000,
+        })
+        env.stepTime(C.tick + 0.01)
+        P.tick(m)
+        local auraSlowMod = foeNear:FindModifierByName("modifier_wc_rot_slow_bonus")
+        assert(auraSlowMod ~= nil and auraSlowMod:GetModifierMoveSpeedBonus_Percentage() == -6,
+            "pudge_6 must attach modifier_wc_rot_slow_bonus (-6%) on passive Rot aura targets")
+        local auraSlowClient = setmetatable({}, { __index = modifier_wc_rot_slow_bonus })
+        auraSlowClient:HandleCustomTransmitterData(auraSlowMod:AddCustomTransmitterData())
+        assert(auraSlowClient:GetModifierMoveSpeedBonus_Percentage() == -6, "modifier_wc_rot_slow_bonus transmitter round-trip must preserve -6%")
+        local zeroSlowMod = setmetatable({}, { __index = modifier_wc_rot_slow_bonus })
+        zeroSlowMod:OnCreated({ slow_pct = 0 })
+        assert(zeroSlowMod:GetModifierMoveSpeedBonus_Percentage() == 0, "Zero slow_pct must return 0 (never -0)")
+        assert(foeInOuterCloud:FindModifierByName("modifier_wc_gas"):GetModifierMoveSpeedBonus_Percentage() == -(C.slow + 6),
+            "pudge_6 must add +6 slow to stationary cloud enemy slow")
+        assert(ally:FindModifierByName("modifier_wc_gas"):GetModifierMoveSpeedBonus_Percentage() == -C.slow / 2,
+            "pudge_6 must NOT increase ally half-slow in stationary cloud")
+        package.loaded["winter.snowflakes"] = savedSf
+
+        -- wc_reverse_hook non-alt cast must forward cursor position via h:SetCursorPosition before o:OnSpellStart()
+        local fwdCursor, nativeHookCalls = nil, 0
+        pudge.SetCursorPosition = function(_, pos) fwdCursor = pos end
+        local nativeHook = pudge:FindAbilityByName("pudge_meat_hook")
+        nativeHook.OnSpellStart = function() nativeHookCalls = nativeHookCalls + 1 end
+        local revAb = setmetatable({
+            GetCaster = function() return pudge end,
+            ShouldAltCast = function() return false end,
+            GetCursorPosition = function() return env.Vec(777, -123, 128) end,
+        }, { __index = wc_reverse_hook })
+        revAb:OnSpellStart()
+        assert(nativeHookCalls == 1 and fwdCursor and fwdCursor.x == 777 and fwdCursor.y == -123,
+            "Non-alt wc_reverse_hook must forward cursor position via SetCursorPosition before native o:OnSpellStart()")
+        pudge.SetCursorPosition = nil
+
+        -- Alt-cast reverse hook pull respects GridNav & motion-controller interrupt without escaping court bounds
+        local ArenaCfg = require("winter.arena_cfg")
+        local lim = ArenaCfg.courtLimit()
+        local savedFindLine = rawget(_G, "FindUnitsInLine")
+        local savedGridNav = rawget(_G, "GridNav")
+        local savedFxHook = X.fx.hook
+        local savedHmc = pudge.IsCurrentlyHorizontalMotionControlled
+        X.fx.hook = "particles/units/heroes/hero_pudge/pudge_meathook.vpcf"
+        local outTarget = env.makeUnit({ name = "npc_winter_wolf_edge", team = 3, winterFoe = true, pos = env.Vec(lim + 300, 0, 128), hp = 1000 })
+        pudge:SetAbsOrigin(env.Vec(lim - 20, 0, 128))
+        pudge:SetForwardVector(env.Vec(1, 0, 0))
+        pudge.ScriptLookupAttachment = function() return 0 end
+        pudge.GetCastRangeBonus = function() return 0 end
+        rawset(_G, "FindUnitsInLine", function() return { outTarget } end)
+        local altHook = setmetatable({
+            GetCaster = function() return pudge end,
+            ShouldAltCast = function() return true end,
+            GetCursorPosition = function() return env.Vec(lim + 300, 0, 128) end,
+            GetCastRange = function() return 1000 end,
+        }, { __index = wc_reverse_hook })
+        altHook:OnSpellStart()
+        for _ = 1, 20 do env.stepTime(0.05) end
+        assert(pudge:GetAbsOrigin().x <= lim + 0.01, "Alt-cast reverse hook pull must never clip Pudge past ArenaCfg.courtLimit(), got x=" .. tostring(pudge:GetAbsOrigin().x))
+        -- Also abort pull immediately if Pudge becomes horizontally motion-controlled
+        pudge:SetAbsOrigin(env.Vec(0, 0, 128))
+        outTarget:SetAbsOrigin(env.Vec(400, 0, 128))
+        pudge.IsCurrentlyHorizontalMotionControlled = function() return true end
+        altHook:OnSpellStart()
+        env.stepTime(0.10)
+        assert(pudge:GetAbsOrigin().x == 0, "Alt-cast reverse hook pull must abort when IsCurrentlyHorizontalMotionControlled() is true")
+        pudge.IsCurrentlyHorizontalMotionControlled = savedHmc
+        rawset(_G, "FindUnitsInLine", savedFindLine)
+        rawset(_G, "GridNav", savedGridNav)
+        X.fx.hook = savedFxHook
+        outTarget._alive = false
+        outTarget._null = true
+        pudge:SetAbsOrigin(env.Vec(0, 0, 128))
+        pudge:SetForwardVector(env.Vec(1, 0, 0))
 
         -- Disable passive Rot -> VFX, modifier_wc_rot_self cleaned up cleanly (still 0 Hero_Pudge.Rot emits)
         m.on[2] = 0

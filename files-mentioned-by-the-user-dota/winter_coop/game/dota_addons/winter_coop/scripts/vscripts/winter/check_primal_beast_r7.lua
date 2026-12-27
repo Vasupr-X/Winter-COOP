@@ -88,7 +88,7 @@ function M.run()
   "modifier_wc_flight", "modifier_wc_feast", "modifier_wc_training",
   "modifier_wc_target", "modifier_wc_passenger", "modifier_wc_sticky_visual",
   "modifier_wc_sven_anchor", "modifier_wc_momentum", "modifier_wc_running",
-  "modifier_wc_uproarShard", "modifier_wc_pressure",
+  "modifier_wc_uproarShard", "modifier_wc_colossalSf", "modifier_wc_pressure",
  }
  for _, k in ipairs(trackedGlobals) do
   savedG[k] = rawget(_G, k)
@@ -786,6 +786,38 @@ function M.run()
    end
    assert(sawStop, "Destroying modifier_wc_momentum must stop looping Hero_PrimalBeast.Onslaught sound")
    assertNoLeakedParticles("Onslaught")
+
+   -- Innate Colossal (primal_beast_18): OVERRIDE_ABILITY_SPECIAL scaling + CustomTransmitterData + clean removal
+   local savedSf = package.loaded["winter.snowflakes"]
+   local colVal = 25
+   package.loaded["winter.snowflakes"] = { getStat = function(_, k) return k == "primal_beast_18" and colVal or 0 end }
+   pb.GetPlayerOwnerID = function() return 0 end
+   local colAb = {
+    GetAbilityName = function() return "primal_beast_colossal" end,
+    IsNull = function() return false end,
+    GetLevelSpecialValueNoOverride = function(_, key)
+     if key == "base_slow_resist" then return 10 end
+     if key == "slow_resistance_per_threshold" then return 0.75 end
+     if key == "aoe_per_threshold" then return 0.5 end
+     return 0
+    end,
+   }
+   pb._abilities.primal_beast_colossal = colAb
+   M1.tick(m, nil, pb, { 0, 0, 0, 0 })
+   local colMod = pb:FindModifierByName("modifier_wc_colossalSf")
+   assert(colMod ~= nil, "primal_beast_18 > 0 must attach modifier_wc_colossalSf even with G1 off")
+   assert(colMod:GetModifierOverrideAbilitySpecial({ ability = colAb, ability_special_value = "base_slow_resist" }) == 1)
+   assert(colMod:GetModifierOverrideAbilitySpecial({ ability = colAb, ability_special_value = "unrelated_key" }) == 0)
+   assert(approx(colMod:GetModifierOverrideAbilitySpecialValue({ ability = colAb, ability_special_value = "base_slow_resist" }), 12.5, 1e-4))
+   assert(approx(colMod:GetModifierOverrideAbilitySpecialValue({ ability = colAb, ability_special_value = "aoe_per_threshold" }), 0.625, 1e-4))
+   local colClient = modifier_wc_colossalSf()
+   colClient:HandleCustomTransmitterData(colMod:AddCustomTransmitterData())
+   assert(approx(colClient:GetModifierOverrideAbilitySpecialValue({ ability = colAb, ability_special_value = "slow_resistance_per_threshold" }), 0.9375, 1e-4))
+   colVal = 0
+   M1.tick(m, nil, pb, { 0, 0, 0, 0 })
+   assert(not pb:HasModifier("modifier_wc_colossalSf"), "primal_beast_18 == 0 must remove modifier_wc_colossalSf")
+   package.loaded["winter.snowflakes"] = savedSf
+   pb.GetPlayerOwnerID = nil
   end
 
   -- =========================================================================
@@ -813,11 +845,32 @@ function M.run()
    assert((shakeLog[2].center - shakeLog[1].center):Length2D() > C.bounce * 1.15,
     "Second bounce must land farther than original C.bounce (1.25x multiplier)")
    assert(f1:GetHealth() < 5000, "Rock Throw must still damage enemy")
+   assert(#damageLog >= 1, "Rock Throw must log at least one ApplyDamage event")
+   for _, d in ipairs(damageLog) do
+    assert(d.damage_type == DAMAGE_TYPE_PHYSICAL, "Rock Throw AoE damage must be DAMAGE_TYPE_PHYSICAL")
+   end
+   assert(approx(damageLog[1].damage, 100 + 80, 0.01), "Rock Throw must use base_damage + STR * damage_str_pct / 100 (180), got " .. tostring(damageLog[1].damage))
    for _, prop in ipairs(spawnedProps) do
     assert(removedEnts[prop], "Rock Throw stone prop must be removed after landing")
    end
    assertNoLeakedParticles("RockThrow")
    assert(countThinks() == 0, "Rock Throw must leave 0 leaked thinks")
+
+   -- Rock Throw arena court clamp near edge (rocks never leave playable court bounds)
+   local ArenaCfg = require("winter.arena_cfg")
+   local lim = ArenaCfg.courtLimit()
+   local pbEdge = makePB(makeVec(lim - 200, 0, 128))
+   pbEdge._abilities.wc_primal_beast_rock_throw.GetCursorPosition = function() return makeVec(lim + 1200, 0, 128) end
+   allUnits = { pbEdge }
+   clearLogs()
+   particles = {}
+   spawnedProps = {}
+   removedEnts = {}
+   P.throw(pbEdge._abilities.wc_primal_beast_rock_throw)
+   advanceTime(2.0)
+   for _, s in ipairs(shakeLog) do
+    assert(s.center.x <= lim + 0.01, "Rock Throw landing/bounce must clamp to ArenaCfg.courtLimit(), got x=" .. tostring(s.center.x))
+   end
   end
 
   -- =========================================================================

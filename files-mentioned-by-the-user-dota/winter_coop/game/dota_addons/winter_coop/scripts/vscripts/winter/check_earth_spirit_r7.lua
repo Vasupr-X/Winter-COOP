@@ -207,6 +207,7 @@ local function makeHarness(damageMitigation)
    raw = raw,
    dealt = dealt,
    damage_type = spec.damage_type,
+   damage_flags = spec.damage_flags,
   }
   if spec.victim and not spec.victim:IsNull() then
    spec.victim:SetHealth(math.max(1, spec.victim:GetHealth() - dealt))
@@ -411,6 +412,7 @@ local function run()
   env.advance(0.02, 15)
   assert(#env.damageLog == 1, "Level-0 G1 stone must hit target once")
   assert(env.damageLog[1].damage_type == DAMAGE_TYPE_PHYSICAL, "G1 stone must deal physical damage")
+  assert(env.damageLog[1].damage_flags == (rawget(_G, "DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL") or 512), "G1 stone must set DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL")
   assert(approx(env.damageLog[1].raw, 145), "Level-0 G1 stone must use fallback 120 + 0.25*100 = 145")
   ES.cleanup(m0); m0.on = nil
 
@@ -543,7 +545,18 @@ local function run()
   assert(approx(ES.computeLifestealPct(lh), 0.16), "Paladin Sword in neutral slot 16 must be 16%")
   lh._items[16] = nil
   lh._items[6] = makeItem("item_lifesteal")
-  assert(approx(ES.computeLifestealPct(lh), 0), "Backpack slot 6 item must NOT grant lifesteal")
+  assert(approx(ES.computeLifestealPct(lh), 0), "Backpack slot 6 item must NOT grant lifesteal without Roomy Backpack")
+  -- With CommonGifts Roomy Backpack active, backpack slots 6..8 DO grant lifesteal!
+  local savedCG = package.loaded["winter.common_gifts"]
+  package.loaded["winter.common_gifts"] = { getExtraBackpackSlots = function(pid) return pid == 0 and 3 or 0 end }
+  lh.GetPlayerOwnerID = function() return 0 end
+  assert(approx(ES.computeLifestealPct(lh), 0.18), "Backpack slot 6 must grant lifesteal when Roomy Backpack is active")
+  lh._items[6] = nil
+  lh._items[8] = makeItem("item_mask_of_madness")
+  assert(approx(ES.computeLifestealPct(lh), 0.24), "Backpack slot 8 must grant lifesteal when Roomy Backpack is active (3 slots)")
+  package.loaded["winter.common_gifts"] = savedCG
+  lh.GetPlayerOwnerID = nil
+  lh._items[8] = nil
 
   -- Fallback HasItemInInventory mock compatibility
   local minimalHero = { HasItemInInventory = function(_, name) return name == "item_lifesteal" end }
@@ -605,7 +618,25 @@ local function run()
    end
   end
   assert(foundRollHit, "Expected amplified Rolling Boulder hit on foe")
+  -- Rolling Boulder reflects cleanly at ArenaCfg.courtLimit()
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
+  rollHero:SetAbsOrigin(makeVec(lim - 2, 0, 0))
+  rollHero.wcRoll.v = makeVec(900, 0, 0)
+  rollHero.wcRoll.aim = makeVec(1, 0, 0)
+  env.advance(0.02, 2)
+  assert(rollHero:GetAbsOrigin().x <= lim + 0.01 and rollHero.wcRoll.v.x < 0,
+   "Rolling Boulder must reflect inward at ArenaCfg.courtLimit() (" .. tostring(lim) .. ")")
   ES.cleanup(mr); mr.on = nil
+
+  -- Gripstone: skip ally pull arc on BossImmunity.isBoss(u)
+  local gHero = env.makeHero(4, 320, 200)
+  local bossAlly = makeUnit("npc_winter_ogre_brute", makeVec(300, 0, 0), { team = 2, boss = true })
+  local bAlly0 = bossAlly:GetAbsOrigin()
+  R.spells.gripstone.cast(mr, gHero._abilities["earth_spirit_boulder_smash"], gHero._abilities["earth_spirit_boulder_smash"], gHero, bossAlly, bossAlly:GetAbsOrigin())
+  assert(not bossAlly:HasModifier("modifier_wc_flight") and (bossAlly:GetAbsOrigin() - bAlly0):Length2D() == 0,
+   "Gripstone ally pull must NOT displace BossImmunity.isBoss(u)")
+  ES.cleanup({ h = gHero })
  end)
  env.restore()
  if not ok then error(err) end

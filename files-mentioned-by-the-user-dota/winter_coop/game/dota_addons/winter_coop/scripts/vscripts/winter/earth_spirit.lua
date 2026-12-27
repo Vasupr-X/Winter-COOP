@@ -1,6 +1,17 @@
 return function(R)
 local BossImmunity=require("winter.boss_immunity")
+local ArenaCfg=require("winter.arena_cfg")
 local M,X,C={},R.X,R.config.earth R.modules.earth_spirit=M
+local function clampStepToCourt(cur,dest,unit)
+ if not dest or not cur then return dest end
+ local center=(unit and unit._wcArenaCenter) or Vector(0,0,dest.z or 0)
+ local lim=(ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or 1720
+ if math.abs(cur.x-center.x)>lim or math.abs(cur.y-center.y)>lim then return cur end
+ if ArenaCfg and ArenaCfg.clampPointToCourt then
+  return ArenaCfg.clampPointToCourt(center,dest)
+ end
+ return dest
+end
 local function sfStat(h,key)
  if IsServer and not IsServer() then return 0 end
  if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
@@ -54,11 +65,25 @@ M.CFG={
   {modifier="modifier_item_vladmir_aura",pct=0.20,group="vladmir"},   -- Vladmir's aura [П]
  },
 }
+local function getExtraBackpackSlots(hero)
+ if IsServer and not IsServer() then return 0 end
+ if not hero or (hero.IsNull and hero:IsNull()) or not hero.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(hero.GetPlayerOwnerID,hero)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,cg=pcall(require,"winter.common_gifts")
+ if not ok or type(cg)~="table" or type(cg.getExtraBackpackSlots)~="function" then return 0 end
+ local okE,extra=pcall(cg.getExtraBackpackSlots,pid)
+ if not okE or type(extra)~="number" then return 0 end
+ return math.max(0,math.min(3,math.floor(extra)))
+end
 local function hasHeroItem(hero,itemName)
  if not hero then return false end
  if hero.GetItemInSlot then
   local neutralSlot=DOTA_ITEM_NEUTRAL_SLOT or 16 -- unverified vs live Valve slot enum on newer patches
-  for _,slot in ipairs({0,1,2,3,4,5,neutralSlot}) do
+  local slots={0,1,2,3,4,5,neutralSlot}
+  local extra=getExtraBackpackSlots(hero)
+  for s=6,5+extra do slots[#slots+1]=s end
+  for _,slot in ipairs(slots) do
    local it=hero:GetItemInSlot(slot)
    if it and not (it.IsNull and it:IsNull()) then
     local n=(it.GetAbilityName and it:GetAbilityName()) or (it.GetName and it:GetName())
@@ -472,7 +497,8 @@ local function update(m,dt)
        local critMult,isCrit=M.rollG1Crit(h,v)
        local dmg=b.damage*mult*critMult
        local hpBefore=v:GetHealth()
-       local dealt=ApplyDamage({victim=v,attacker=h,ability=a,damage=dmg,damage_type=DAMAGE_TYPE_PHYSICAL})
+       local noSpellLs=rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL") or 512
+       local dealt=ApplyDamage({victim=v,attacker=h,ability=a,damage=dmg,damage_type=DAMAGE_TYPE_PHYSICAL,damage_flags=noSpellLs})
        if type(dealt)~="number" or dealt<0 then
         dealt=math.max(0,hpBefore-(X.valid(v) and v:GetHealth() or 0))
        end
@@ -501,7 +527,11 @@ local function update(m,dt)
  v=v*math.cos(ang)+Vector(-v.y,v.x,0)*math.sin(ang)
  local p=h:GetAbsOrigin()
  local q=GetGroundPosition(p+v*C.speed*dt,h)
- if not GridNav:IsTraversable(q) or GridNav:IsBlocked(q) or math.abs(q.z-p.z)>120 then
+ local center=(h and h._wcArenaCenter) or Vector(0,0,q.z or 0)
+ local lim=(ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or 1720
+ local outOfCourt=(math.abs(q.x-center.x)>lim and math.abs(q.x-center.x)>math.abs(p.x-center.x))
+  or (math.abs(q.y-center.y)>lim and math.abs(q.y-center.y)>math.abs(p.y-center.y))
+ if outOfCourt or not GridNav:IsTraversable(q) or GridNav:IsBlocked(q) or math.abs(q.z-p.z)>120 then
   v=-v b.aim=v q=p
  end
  b.v=v*C.speed h:SetForwardVector(v) h:SetAbsOrigin(q)
@@ -574,7 +604,8 @@ local gripAb=R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,
    if b.pull~=token or not X.live(h) or not X.live(b.u) or b.v:Length2D()>1 then return end
    local start=b.u:GetAbsOrigin() local d=flat(h:GetAbsOrigin()-start)
    local t=X.now() local step=math.min(d:Length2D(),speed*(t-last)) last=t
-   local q=GetGroundPosition(start+norm(d)*step,h)
+   local q=GetGroundPosition(clampStepToCourt(start,start+norm(d)*step,h),h)
+   if not GridNav:IsTraversable(q) or GridNav:IsBlocked(q) then X.log("GRIP_STONE_BLOCK",h,b.u,q) return end
    b.u:SetAbsOrigin(q)
    ParticleManager:SetParticleControl(pullFx,0,h:GetAbsOrigin()+Vector(0,0,80))
    ParticleManager:SetParticleControl(pullFx,1,q+Vector(0,0,60))
@@ -624,7 +655,7 @@ local gripAb=R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,
   end)
  end
  apply()
- if friend and u~=h then
+ if friend and u~=h and not BossImmunity.isBoss(u) then
   local pullFx=R.line("link",h:GetAbsOrigin()+Vector(0,0,80),u:GetAbsOrigin()+Vector(0,0,80))
   local pullTimerDone=false
   X.timer(h,0,function()
@@ -633,7 +664,8 @@ local gripAb=R.skill("gripstone","earth_spirit_geomagnetic_grip",function(m,a,o,
    ParticleManager:SetParticleControl(pullFx,1,u:GetAbsOrigin()+Vector(0,0,80))
    return .02
   end,function() X.cut(pullFx) end)
-  X.arc(h,a,u,h:GetAbsOrigin(),.4,65,function() pullTimerDone=true end,function() pullTimerDone=true end)
+  local pullDest=X.safe(u,u:GetAbsOrigin(),clampStepToCourt(u:GetAbsOrigin(),h:GetAbsOrigin(),h))
+  X.arc(h,a,u,pullDest,.4,65,function() pullTimerDone=true end,function() pullTimerDone=true end)
  end
 end)
 if gripAb then

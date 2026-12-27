@@ -313,6 +313,7 @@ local function testPudgeSilentRotAndWhoopeeCloud()
  -- Advance past cloud expiry: both cloud.fx and cloud.gasFx must be cut with 0 double-destroys
  stepTime(C.cloud + 0.1)
  assert(cloud.fx == nil and cloud.gasFx == nil, "Expiry timer must cut and nil both cloud.fx and cloud.gasFx")
+ assert(C.cloud == 6.0, "KB §17.3.3: C.cloud must be 6.0s")
  assert(#doubleDestroyed == 0, "Zero double-destroys on cloud expiry")
 
  -- Spawn a second cloud and tear down via P.cleanup
@@ -594,6 +595,12 @@ local function testLycanUnifiedPounceAndModifiers(vscriptsDir)
   "modifier_wc_lycan_feral_pounce must link to winter/modifier_wc_lycan_feral_pounce")
  assert(linked.modifier_wc_lycan_feral_pounce_buff and linked.modifier_wc_lycan_feral_pounce_buff.file == "winter/modifier_wc_lycan_feral_pounce",
   "modifier_wc_lycan_feral_pounce_buff must link to winter/modifier_wc_lycan_feral_pounce")
+ -- Zero-require check with lycan_7 stack count on aura modifier
+ local sfAura = setmetatable({ _st = 550, GetStackCount = function(s) return s._st end }, { __index = modifier_wc_lycan_feral_pounce })
+ local sfLycan = { mods = { modifier_wc_lycan_feral_pounce = sfAura }, IsNull = function() return false end, FindModifierByName = function(s, n) return s.mods[n] end, PassivesDisabled = function() return false end }
+ local sfAb = { IsNull = function() return false end, IsHidden = function() return false end, IsActivated = function() return true end, GetLevel = function() return 4 end, GetSpecialValueFor = function() return 40 end }
+ local sfBuff = setmetatable({ GetCaster = function() return sfLycan end, GetAbility = function() return sfAb end }, { __index = modifier_wc_lycan_feral_pounce_buff })
+ assert(math.abs(sfBuff:GetModifierDamageOutgoing_Percentage() - 45.5) < 1e-6, "modifier_wc_lycan_feral_pounce_buff must add lycan_7 stacks/100 (40 + 5.5)")
 
  -- 2. Intrinsic modifier name
  assert(wc_lycan_pounce:GetIntrinsicModifierName() == "modifier_wc_lycan_feral_pounce",

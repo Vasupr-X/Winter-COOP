@@ -64,7 +64,7 @@ local function define(k,i)
    return true
   end
   function cl:GetAOERadius() local o=getOrig(self) return (o and type(o.GetSpecialValueFor)=="function" and o:GetSpecialValueFor("bolt_aoe")) or 0 end
-  function cl:GetCastRange(p,u) local c=self and self.GetCaster and self:GetCaster() or nil return (c and (not c.IsNull or not c:IsNull()) and type(c.HasScepter)=="function" and c:HasScepter()) and 780 or 600 end
+  function cl:GetCastRange(p,u) local o=getOrig(self) local v=(o and type(o.GetCastRange)=="function") and o:GetCastRange(p,u) or nil if type(v)=="number" and v>0 then return v end local bc=self and self.BaseClass and type(self.BaseClass.GetCastRange)=="function" and self.BaseClass.GetCastRange(self,p,u) or nil if type(bc)=="number" and bc>0 then return bc end local c=self and self.GetCaster and self:GetCaster() or nil return (c and (not c.IsNull or not c:IsNull()) and type(c.HasScepter)=="function" and c:HasScepter()) and 780 or 600 end
   function cl:GetCooldown(i) return sfCooldown(self,"sven_3",i) end
   function cl:GetManaCost(i) return origNum(self,"GetManaCost",i) or 110 end
  elseif k=="techies_reactive_tazer" then

@@ -115,8 +115,21 @@ function modifier_wc_lycan_feral_pounce_buff:DeclareFunctions()
  }
 end
 
+local function readSnowflakeBonusDamage(mod)
+ local caster = mod.GetCaster and mod:GetCaster() or nil
+ if not isValidUnit(caster) or not caster.FindModifierByName then return 0 end
+ local aura = caster:FindModifierByName("modifier_wc_lycan_feral_pounce")
+ if aura and aura.GetStackCount then
+  local stacks = tonumber(aura:GetStackCount()) or 0
+  if stacks > 0 then return stacks / 100 end
+ end
+ return 0
+end
+
 function modifier_wc_lycan_feral_pounce_buff:GetModifierDamageOutgoing_Percentage()
- return readAuraLevelValue(self, "bonus_damage", DEFAULT_BONUS_DAMAGE)
+ local base = readAuraLevelValue(self, "bonus_damage", DEFAULT_BONUS_DAMAGE)
+ if base <= 0 then return 0 end
+ return base + readSnowflakeBonusDamage(self)
 end
 
 function modifier_wc_lycan_feral_pounce_buff:GetModifierConstantHealthRegen()

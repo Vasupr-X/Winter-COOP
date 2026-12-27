@@ -258,6 +258,7 @@ local function run()
    function u:IsCurrentlyVerticalMotionControlled() return false end
    function u:GetAverageTrueAttackDamage() return self.atkDmg end
    function u:Script_GetAttackRange() return self.atkRange end
+   function u:GetAttackTarget() return self.attackTarget end
    function u:Stop() end
    function u:StartGesture() end
    function u:StartGestureWithPlaybackRate() end
@@ -306,6 +307,8 @@ local function run()
     function mod:GetCaster() return self.caster end
     function mod:GetAbility() return self.ability end
     function mod:GetRemainingTime() return self.expiresAt and math.max(0, self.expiresAt - now) or -1 end
+    function mod:GetStackCount() return self._stacks or 0 end
+    function mod:SetStackCount(n) self._stacks = n end
     function mod:SetDuration(dur)
      self.duration = dur
      self.expiresAt = now + dur
@@ -586,6 +589,36 @@ local function run()
   advanceTime(1.0, 0.03, { lycan, pounceWolf, enemy })
   assert(#appliedDamages == dmgCountBeforeCleanup, "cleaned-up pounce timer must NOT deal landing damage")
   assert(not lycan:HasModifier("modifier_wc_pounce_rush") and not pounceWolf:HasModifier("modifier_wc_pounce_rush"), "cleaned-up pounce timer must NOT apply rush buff")
+
+  -- lycan_7 sync into modifier_wc_lycan_feral_pounce stacks + ghost wolf cleanup in L.cleanup(m)
+  local savedSf = package.loaded["winter.snowflakes"]
+  package.loaded["winter.snowflakes"] = { getStat = function(_, k) return k == "lycan_7" and 7.5 or 0 end }
+  local auraMod = lycan:AddNewModifier(lycan, lycan.abilities.wc_lycan_pounce, "modifier_wc_lycan_feral_pounce", {})
+  local buffMod = lycan:AddNewModifier(lycan, lycan.abilities.wc_lycan_pounce, "modifier_wc_lycan_feral_pounce_buff", {})
+  lycan.abilities.wc_lycan_pounce.specials = { bonus_damage = 40 }
+  L.tick(m)
+  assert(auraMod:GetStackCount() == 750, "L.tick must encode lycan_7 (7.5 -> 750) on modifier_wc_lycan_feral_pounce, got " .. tostring(auraMod:GetStackCount()))
+  assert(math.abs(buffMod:GetModifierDamageOutgoing_Percentage() - 47.5) < 1e-6, "Both Lycan and wolves must receive 40 + 7.5% = 47.5%")
+  package.loaded["winter.snowflakes"] = savedSf
+
+  local removedGhosts = {}
+  local savedRemove = _G.UTIL_Remove
+  _G.UTIL_Remove = function(u) removedGhosts[u] = true; u.alive = false end
+  local trackedGhost = makeUnit({ name = "npc_dota_lycan_spirit_wolf", team = 2, ownerId = 0, isCreep = true, wcGhost = true })
+  local orphanGhost = makeUnit({ name = "npc_dota_lycan_spirit_wolf", team = 2, ownerId = 0, isCreep = true, wcGhost = true })
+  local otherGhost = makeUnit({ name = "npc_dota_lycan_spirit_wolf", team = 2, ownerId = 1, isCreep = true, wcGhost = true })
+  m.ghosts = { trackedGhost }
+  m.wolfCount = 1
+  _G.modifier_wc_packwolf = class({})
+  lycan:AddNewModifier(lycan, nil, "modifier_wc_packwolf", {})
+  unitsPool = { lycan, orphanGhost, otherGhost }
+  L.cleanup(m)
+  _G.UTIL_Remove = savedRemove
+  assert(m.ghosts == nil and m.wolfCount == nil, "L.cleanup must clear m.ghosts and m.wolfCount")
+  assert(not lycan:HasModifier("modifier_wc_packwolf"), "L.cleanup must remove modifier_wc_packwolf")
+  assert(removedGhosts[trackedGhost] and removedGhosts[orphanGhost], "L.cleanup must remove tracked and orphaned Lycan-owned ghost wolves")
+  assert(not removedGhosts[otherGhost], "L.cleanup must NOT remove another player's ghost wolf")
+  assert(auraMod:GetStackCount() == 0, "L.cleanup must reset modifier_wc_lycan_feral_pounce stack count to 0")
  end)
 
  restore()

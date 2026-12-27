@@ -497,6 +497,18 @@ function M.run()
    local ab, base = makeStormBolt(sven, { dmg = 200 })
    assert(ab:GetCooldown(2) == 10, "wc_sven_storm_bolt:GetCooldown must delegate to base sven_storm_bolt")
    assert(ab:GetManaCost(1) == 120, "wc_sven_storm_bolt:GetManaCost must delegate to base sven_storm_bolt")
+   -- Dynamic GetCastRange delegation (pack.lua:67)
+   base.GetCastRange = function() return 600 end
+   assert(ab:GetCastRange(nil, nil) == 600, "GetCastRange must delegate to native sven_storm_bolt (600)")
+   base.GetCastRange = function() return 780 end
+   sven._scepter = true
+   assert(ab:GetCastRange(nil, nil) == 780, "GetCastRange must return native Scepter range (780)")
+   base.GetCastRange = function() return 910 end
+   assert(ab:GetCastRange(nil, nil) == 910, "GetCastRange must follow native value dynamically (910), not hardcode 780/600")
+   base.GetCastRange = nil
+   assert(ab:GetCastRange(nil, nil) == 780, "GetCastRange fallback with Scepter must return 780")
+   sven._scepter = false
+   assert(ab:GetCastRange(nil, nil) == 600, "GetCastRange fallback without Scepter must return 600")
 
    local t1 = makeUnit("creep1", makeVec(300, 0, 128), 3, { winterFoe = true, hp = 150, maxHp = 150 })
    local ally = makeUnit("ally", makeVec(500, 0, 128), 2, { hero = true, hp = 1000, maxHp = 1000 })
@@ -720,6 +732,30 @@ function M.run()
    sven:SetAbsOrigin(beforeBlink + makeVec(200, 0, 0))
    S.tick(m)
    assert((creep:GetAbsOrigin() - beforeBlink):Length2D() == 0, "Blink (>=96u) must not push creeps")
+
+   -- Arena court boundary guard: Warcry push must clamp smoothly to ArenaCfg.courtLimit() without clipping out
+   local ArenaCfg = require("winter.arena_cfg")
+   local lim = ArenaCfg.courtLimit()
+   local edgeCreep = makeUnit("edgeCreep", makeVec(lim - 2, 10, 128), 3, { winterFoe = true, hp = 500, maxHp = 500 })
+   sven:SetAbsOrigin(makeVec(lim - 60, 0, 128))
+   sven:SetForwardVector(makeVec(1, 0, 0))
+   allUnits = { sven, edgeCreep }
+   m.lastStep = nil
+   m.lastTickAt = nil
+   S.tick(m)
+   now = now + 0.03
+   sven:SetAbsOrigin(makeVec(lim - 48, 0, 128))
+   S.tick(m)
+   assert(edgeCreep:GetAbsOrigin().x <= lim + 0.01 and edgeCreep:GetAbsOrigin().y <= lim + 0.01,
+    "Warcry push must clamp smoothly to ArenaCfg.courtLimit() (" .. tostring(lim) .. "), got x=" .. tostring(edgeCreep:GetAbsOrigin().x))
+   -- Already outside court: must NOT snap backward
+   local outsideCreep = makeUnit("outsideCreep", makeVec(lim + 80, 10, 128), 3, { winterFoe = true, hp = 500, maxHp = 500 })
+   allUnits = { sven, outsideCreep }
+   local out0 = outsideCreep:GetAbsOrigin()
+   now = now + 0.03
+   sven:SetAbsOrigin(makeVec(lim + 20, 0, 128))
+   S.tick(m)
+   assert((outsideCreep:GetAbsOrigin() - out0):Length2D() == 0, "Already out-of-bounds creep must not snap backward")
   end
 
   -- =========================================================================
@@ -784,12 +820,30 @@ function M.run()
 
    -- God's Strength (+160% of 100 = +160 bonus dmg) must raise armor immediately and converge cleanly!
    sven._extDmgPct = 160
+   local refreshesBefore = pMod._refreshes or 0
    S4.tick(m4, nil, sven, m4.on)
    local gsArmor1 = pMod:GetModifierPhysicalArmorBonus()
    assert(approx(gsArmor1, 0, 0.01), "God's Strength (+160 dmg) must raise armor by +8.0 (from -8 to 0), got " .. tostring(gsArmor1))
+   assert(approx(m4.svenInnate.armorFromAtk, 8, 0.01) and approx(m4.svenInnate.armorFromCurve, -8, 0.01),
+    "m.svenInnate must expose armorFromAtk=8 and armorFromCurve=-8 at n=0")
+   assert((pMod._refreshes or 0) > refreshesBefore, "God's Strength armor change must call SendBuffRefreshToClients for Client-VM HUD sync")
    S4.tick(m4, nil, sven, m4.on)
    S4.tick(m4, nil, sven, m4.on)
    assert(approx(pMod:GetModifierPhysicalArmorBonus(), gsArmor1, 0.001), "Fixed-point convergence required (no feedback drift)")
+
+   -- Verify sven_16 (+25%) visibly scales God's Strength armorFromAtk (+8 -> +10) and Client-VM round-trip!
+   local savedSf = package.loaded["winter.snowflakes"]
+   package.loaded["winter.snowflakes"] = { getStat = function(_, k) return k == "sven_16" and 25 or 0 end }
+   sven.GetPlayerOwnerID = function() return 0 end
+   S4.tick(m4, nil, sven, m4.on)
+   assert(approx(m4.svenInnate.armorFromAtk, 10, 0.01) and approx(pMod:GetModifierPhysicalArmorBonus(), 2, 0.01),
+    "sven_16 (+25%) must scale God's Strength armorFromAtk from 8 to 10 (total armorBonus 2 at n=0)")
+   local gsClient = modifier_wc_pressure()
+   gsClient:HandleCustomTransmitterData(pMod:AddCustomTransmitterData())
+   assert(approx(gsClient:GetModifierPhysicalArmorBonus(), 2, 0.001), "Client-VM copy must display updated God's Strength armorBonus=2")
+   package.loaded["winter.snowflakes"] = savedSf
+   sven.GetPlayerOwnerID = nil
+   S4.tick(m4, nil, sven, m4.on)
 
    -- Daedalus (+88 flat) + Warcry (+20 external armor) -> bidirectional coupling!
    sven._extDmgFlat = 88
