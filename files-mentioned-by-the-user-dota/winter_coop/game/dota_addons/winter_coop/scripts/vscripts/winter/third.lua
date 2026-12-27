@@ -3,6 +3,16 @@ local C=require("winter.third_cfg")
 local B=require("winter.hunter")
 local J=require("winter.swordsman")
 local Z={B=B,J=J}
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
 local art={spinJ="juggernaut/juggernaut_blade_fury",
  toss="bounty_hunter/bounty_hunter_suriken_toss",
  surikenImpact="bounty_hunter/bounty_hunter_suriken_impact",
@@ -40,6 +50,23 @@ function Z.init(mode,s,mods)
   local u=EntIndexToHScript(e.entindex)
   if X.valid(u) and u.GetUnitName and u:GetUnitName()=="npc_dota_juggernaut_healing_ward" then
    J.wards[u]=true
+   local owner=(u.GetOwnerEntity and u:GetOwnerEntity()) or nil
+   if not X.valid(owner) and u.GetPlayerOwnerID and PlayerResource and PlayerResource.GetSelectedHeroEntity then
+    local pid=u:GetPlayerOwnerID()
+    if pid and pid>=0 then owner=PlayerResource:GetSelectedHeroEntity(pid) end
+   end
+   local durBonus=sfStat(owner,"juggernaut_6")
+   if durBonus~=0 and X.valid(owner) then
+    -- UNVERIFIED_L3: verify npc_dota_juggernaut_healing_ward lifetime uses modifier_kill.
+    X.timer(owner,0.03,function()
+     if not X.live(u) or not u.FindModifierByName then return end
+     local km=u:FindModifierByName("modifier_kill")
+     if km and km.GetRemainingTime and km.SetDuration then
+      local rem=km:GetRemainingTime() or 0
+      if rem>0 then km:SetDuration(math.max(0.1,rem+durBonus),true) end
+     end
+    end)
+   end
    X.log("WARD_SPAWN",u,nil,u:GetClassname(),u:GetPlayerOwnerID())
   end
  end,nil)

@@ -85,11 +85,25 @@ function R.flash(h,key,p,q)
  local id=R.line(key,p,q)
  X.timer(h,.35,function() end,function() X.cut(id) end)
 end
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
 function R.skill(key,base,cast,custom)
  local cl=class({})
  _G["wc_"..key]=cl
  R.spells[key]=base
- local function orig(a) return a:GetCaster():FindAbilityByName(base) end
+ local function orig(a)
+  local c=a and a.GetCaster and a:GetCaster()
+  if not c or (c.IsNull and c:IsNull()) or not c.FindAbilityByName then return nil end
+  return c:FindAbilityByName(base)
+ end
  if key=="rotate" or key=="phase" or key=="clap" then
   function cl:GetCooldown(i) local o=orig(self) return o and o.GetCooldown and o:GetCooldown(i) or self.BaseClass.GetCooldown(self,i) end
   function cl:GetManaCost(i) local o=orig(self) return o and o.GetManaCost and o:GetManaCost(i) or self.BaseClass.GetManaCost(self,i) end
@@ -159,7 +173,8 @@ function R.block(e)
   else
    local h,u=EntIndexToHScript(src),EntIndexToHScript(dst)
    if X.valid(h) and X.live(u) and u:IsRealHero() and h:GetTeamNumber()~=u:GetTeamNumber() and u:GetTeamNumber()==b.h:GetTeamNumber() and (u:GetAbsOrigin()-b.p):Length2D()<=b.r and (h:GetAbsOrigin()-b.p):Length2D()>b.r then
-    u:Heal(u:GetMaxHealth()*C.restore/100,b.a) u:GiveMana(u:GetMaxMana()*C.restore/100)
+    local restorePct=C.restore+sfStat(b.h,"puck_15")
+    u:Heal(u:GetMaxHealth()*restorePct/100,b.a) u:GiveMana(u:GetMaxMana()*restorePct/100)
     X.pop("healJ",nil,nil,u) X.log("DOME",h,u) return true
    end
   end
@@ -188,5 +203,55 @@ require("winter.bane")(R)
 require("winter.momentum")(R)
 require("winter.companions")(R)
 require("winter.modes")(R)
+if R.modules.silencer then
+ local S=R.modules.silencer
+ if type(S.healCurseAlly)=="function" then
+  local origHeal=S.healCurseAlly
+  S.healCurseAlly=function(h,v,a,dt)
+   local amt=origHeal(h,v,a,dt)
+   if amt and amt>0 and dt and dt>0 and X.live(v) then
+    local bonus=sfStat(h,"silencer_1")*dt
+    if bonus>0 then
+     local ab=a
+     if not X.valid(ab) and X.valid(h) then
+      ab=h:FindAbilityByName("silencer_curse_of_the_silent") or h:FindAbilityByName("silencer_arcane_curse")
+     end
+     v:Heal(bonus,ab)
+     amt=amt+bonus
+    end
+   end
+   return amt
+  end
+ end
+ if type(S.land)=="function" then
+  local BossImmunity=require("winter.boss_immunity")
+  local cfg=require("winter.complex_cfg")
+  S.land=function(m,e,h,on)
+   if not m or not m.vow or not on or on[2]~=1 or not e or e.attacker~=h or not e.target or not e.target.winterFoe then return end
+   local a=X.valid(h) and h.FindAbilityByName and h:FindAbilityByName("silencer_glaives_of_wisdom") or nil
+   if not a then return end
+   local intPct=(a:GetSpecialValueFor("intellect_damage_pct") or 0)+sfStat(h,"silencer_5")
+   local bounceRange=a:GetSpecialValueFor("bounce_range") or 0
+   local bounceCount=a:GetSpecialValueFor("bounce_count") or 0
+   local seen={}
+   local function hit(u,left)
+    if not X.live(u) or not X.live(h) then return end
+    seen[u]=true
+    if not BossImmunity.isBoss(u) then u:AddNewModifier(h,a,"modifier_winter_mute",{duration=cfg.silence.localTime}) end
+    X.pop("wordhit",nil,nil,u)
+    local intl=(h.GetIntellect and select(2,pcall(h.GetIntellect,h,false))) or 0
+    if type(intl)~="number" then intl=0 end
+    ApplyDamage({victim=u,attacker=h,ability=a,damage_type=DAMAGE_TYPE_PURE,damage=intl*intPct/100})
+    if left>0 and bounceRange>0 then
+     for _,w in ipairs(X.all(h,u:GetAbsOrigin(),bounceRange)) do if w.winterFoe and not seen[w] then
+      R.flash(h,"fade",u:GetAbsOrigin(),w:GetAbsOrigin())
+      X.timer(h,.16,function() hit(w,left-1) end) break
+     end end
+    end
+   end
+   hit(e.target,bounceCount)
+  end
+ end
+end
 R.modules.techies=require("winter.waves")
 return R

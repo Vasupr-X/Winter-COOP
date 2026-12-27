@@ -12,6 +12,18 @@ local function sfStat(h,key)
  if not okV or type(val)~="number" then return 0 end
  return val
 end
+local function adjustNativeCooldown(h,ab,key)
+ local delta=sfStat(h,key)
+ if delta==0 or not X.valid(ab) or not ab.GetCooldownTimeRemaining then return end
+ X.timer(h,0.01,function()
+  if not X.valid(ab) or not ab.EndCooldown or not ab.StartCooldown then return end
+  local rem=ab:GetCooldownTimeRemaining() or 0
+  if rem>0 then
+   ab:EndCooldown()
+   ab:StartCooldown(math.max(0.1,rem+delta))
+  end
+ end)
+end
 if LinkLuaModifier then
  local mn=rawget(_G,"LUA_MODIFIER_MOTION_NONE") or 0
  LinkLuaModifier("modifier_wc_poison_dot","winter/modifier_wc_bh_poisons",mn)
@@ -353,6 +365,21 @@ end
 function B.landed(m,e)
  if m.strike and e.target==m.strike.target then
   local u=e.target m.strike=nil m.shadow=0
+  local stunBonus=sfStat(m.h,"bounty_hunter_7")
+  if stunBonus>0 and X.live(u) and not (X.isBoss and X.isBoss(u)) then
+   -- UNVERIFIED_L3: confirm patch 7052 Shadow Walk applies modifier_stunned with ability bounty_hunter_wind_walk.
+   X.timer(m.h,0.01,function()
+    if not X.live(u) or (X.isBoss and X.isBoss(u)) or not u.FindModifierByName then return end
+    local st=u:FindModifierByName("modifier_stunned")
+    if st and st.GetRemainingTime and st.SetDuration and (not st.GetCaster or st:GetCaster()==m.h) then
+     local ab=st.GetAbility and st:GetAbility() or nil
+     if ab and ab.GetAbilityName and ab:GetAbilityName()=="bounty_hunter_wind_walk" then
+      local rem=st:GetRemainingTime() or 0
+      if rem>0 then st:SetDuration(math.max(0.1,rem+stunBonus),true) end
+     end
+    end
+   end)
+  end
   X.timer(m.h,.03,function()
    if not X.live(u) and X.live(m.h) then
     local a=m.h:FindAbilityByName("bounty_hunter_wind_walk")
@@ -366,6 +393,7 @@ function B.landed(m,e)
  if j.a:IsCooldownReady() and not j.enabled then return end
  mark(m,e.target)
  jin(m,e.target,j.a,true)
+ adjustNativeCooldown(m.h,j.a,"bounty_hunter_5")
  if not X.live(e.target) then B.kill(m,e.target) end
 end
 function B.walk(m)

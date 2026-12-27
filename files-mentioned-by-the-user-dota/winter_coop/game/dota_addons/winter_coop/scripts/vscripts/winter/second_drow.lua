@@ -46,6 +46,47 @@ local function clearSnowParts(u)
  u.wcSnowParts=nil
  u.wcSnowToken=(u.wcSnowToken or 0)+1
 end
+local function emitSnowBreak(pos,r,isPop)
+ if not ParticleManager or not ParticleManager.CreateParticle or not X.fx.snowBreak then return nil end
+ if isPop then
+  local id=ParticleManager:CreateParticle(X.fx.snowBreak,PATTACH_WORLDORIGIN,nil)
+  if id~=nil then
+   if ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(id,0,pos)
+    if r then ParticleManager:SetParticleControl(id,1,Vector(r,r,r)) end
+    ParticleManager:SetParticleControl(id,3,pos)
+   end
+   local okTr,tr=pcall(require,"winter.trace")
+   if okTr and tr and tr.particlePop then tr.particlePop(id,"snowBreak",X.fx.snowBreak,nil,pos,r) end
+   if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(id) end
+  end
+  return id
+ end
+ local id=X.particle("snowBreak",pos,r)
+ if id~=nil and ParticleManager.SetParticleControl then
+  ParticleManager:SetParticleControl(id,3,pos)
+ end
+ return id
+end
+local function popCp3OnUnit(key,u)
+ local path=X.fx and X.fx[key]
+ if not path or not u or not ParticleManager or not ParticleManager.CreateParticle then return nil end
+ local attach=rawget(_G,"PATTACH_ABSORIGIN_FOLLOW") or PATTACH_WORLDORIGIN
+ local id=ParticleManager:CreateParticle(path,attach,u)
+ if id~=nil then
+  local pos=u.GetAbsOrigin and u:GetAbsOrigin() or nil
+  local ptAttach=rawget(_G,"PATTACH_POINT_FOLLOW") or attach
+  if ParticleManager.SetParticleControlEnt then
+   ParticleManager:SetParticleControlEnt(id,3,u,ptAttach,"attach_hitloc",pos,true)
+  elseif pos and ParticleManager.SetParticleControl then
+   ParticleManager:SetParticleControl(id,3,pos)
+  end
+  local okTr,tr=pcall(require,"winter.trace")
+  if okTr and tr and tr.particlePop then tr.particlePop(id,key,path,u,pos,nil) end
+  if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(id) end
+ end
+ return id
+end
 D.clearSnowParts=clearSnowParts
 function D.bonus(m,u)
  local v=m.marks[u]
@@ -87,7 +128,7 @@ function modifier_wc_bite_ice:OnDestroy()
  if X.valid(u) then
   local pos=u:GetAbsOrigin()
   clearSnowParts(u)
-  X.pop("snowBreak",pos,140)
+  emitSnowBreak(pos,140,true)
   X.pop("snowend",pos,120)
   EmitSoundOnLocationWithCaster(pos,"Hero_Tusk.Snowball.ProjectileHit",X.valid(h) and h or u)
   X.log("SNOWMAN_SHATTER",h,u,pos)
@@ -146,7 +187,7 @@ function D.stack(m,u)
  end,function()
   if u.wcSnowToken==token then clearSnowParts(u) else for _,obj in ipairs(parts) do X.remove(obj) end end
  end)
- X.pop("frosthit",nil,nil,u)
+ popCp3OnUnit("frosthit",u)
  X.log("ICE_STACK",h,u,stacks)
  if full then
   b:Destroy()
@@ -279,7 +320,7 @@ local function emitTrailBurst(h,session)
  session.nextTrail=t+gap
  local trailFx=session.trailFx
  if #trailFx>=cap then X.cut(table.remove(trailFx,1)) end
- local fxId=X.particle("snowBreak",GetGroundPosition(h:GetAbsOrigin(),h))
+ local fxId=emitSnowBreak(GetGroundPosition(h:GetAbsOrigin(),h),nil,false)
  if fxId~=nil then
   trailFx[#trailFx+1]=fxId
   session.trailSpawned=(session.trailSpawned or 0)+1
@@ -292,8 +333,9 @@ local function fireMultishotWave(h,ab,session,aimDir)
  local hasFrost=(frostAb and frostAb.GetLevel and frostAb:GetLevel()>0) and 1 or 0
  local launchFx=ParticleManager and ParticleManager.CreateParticle and ParticleManager:CreateParticle(X.fx.msLaunch,PATTACH_ABSORIGIN_FOLLOW,h) or nil
  if launchFx~=nil then
-  ParticleManager:SetParticleControlForward(launchFx,0,aimDir)
-  ParticleManager:ReleaseParticleIndex(launchFx)
+  if ParticleManager.SetParticleControlForward then ParticleManager:SetParticleControlForward(launchFx,0,aimDir) end
+  if ParticleManager.SetParticleControl and h.GetAbsOrigin then ParticleManager:SetParticleControl(launchFx,1,h:GetAbsOrigin()+aimDir*150) end
+  if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(launchFx) end
  end
  if h.EmitSound then h:EmitSound(MS_SOUND_ATTACK) end
  local arrowCount=math.max(1,math.floor(session.arrowCount or 4))
@@ -536,11 +578,13 @@ function wc_drow_slide_multishot:OnProjectileHit_ExtraData(u,p,extra)
    local frostDur=(frostAb.GetDuration and frostAb:GetDuration()) or 0
    if frostDur<=0 then frostDur=1.5 end
    u:AddNewModifier(h,frostAb,"modifier_drow_ranger_frost_arrows_slow",{duration=frostDur})
+   local frostBonus=sfStat(h,"drow_ranger_1")
+   if frostBonus>0 then X.hurt(h,frostAb,u,frostBonus,true) end
    local m=h.FindModifierByName and h:FindModifierByName("modifier_winter_gifts") or nil
    if m then D.stack(m,u) end
   end
  end
- X.pop("msHit",nil,nil,u)
+ popCp3OnUnit("msHit",u)
  -- KB §17.3.9: Multishot NEVER triggers or consumes 500% Marksmanship marks.
  return true
 end
@@ -674,7 +718,7 @@ function D.startSlideMultishot(m,a)
   if t>=nextTrail then
    nextTrail=t+trailGap
    if #trailFx>=trailCap then X.cut(table.remove(trailFx,1)) end
-   local fxId=X.particle("snowBreak",GetGroundPosition(h:GetAbsOrigin(),h))
+   local fxId=emitSnowBreak(GetGroundPosition(h:GetAbsOrigin(),h),nil,false)
    if fxId~=nil then
     trailFx[#trailFx+1]=fxId
     state.trailSpawned=state.trailSpawned+1
@@ -713,7 +757,7 @@ function wc_heavy:OnProjectileHit_ExtraData(u,p,k)
    D.stack(s.m,u)
   end
  end
- X.pop("frosthit",nil,nil,u)
+ popCp3OnUnit("frosthit",u)
  X.hurt(h,self,u,n,true)
  X.log("PIERCE_HIT",h,u,k.record,n)
  return false

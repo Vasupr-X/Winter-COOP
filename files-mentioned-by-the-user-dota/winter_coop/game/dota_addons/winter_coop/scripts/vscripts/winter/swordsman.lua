@@ -191,11 +191,18 @@ local function ward(m,e)
      v:Heal(pulseHeal,a)
      X.log("WARD_PULSE",user,v,e.record,w:entindex(),v:GetHealth()-before)
      local fx=X.particle("pulseJ",p)
+     if fx and ParticleManager and ParticleManager.SetParticleControl then
+      ParticleManager:SetParticleControl(fx,1,v:GetAbsOrigin()+Vector(0,0,90))
+     end
      local t=X.now()
      X.timer(h,0,function()
       if not X.live(v) then return end
       local k=math.min(1,(X.now()-t)/.25)
-      ParticleManager:SetParticleControl(fx,0,p+(v:GetAbsOrigin()+Vector(0,0,90)-p)*k)
+      local tgt=v:GetAbsOrigin()+Vector(0,0,90)
+      if fx and ParticleManager and ParticleManager.SetParticleControl then
+       ParticleManager:SetParticleControl(fx,0,p+(tgt-p)*k)
+       ParticleManager:SetParticleControl(fx,1,tgt)
+      end
       if k<1 then return .025 end
       X.pop("healJ",nil,nil,v)
      end,function() X.cut(fx) end)
@@ -320,7 +327,7 @@ function wc_dash:OnSpellStart()
    if retFrac>0.96 and dist<=45 then return end
   end
   local pos=p+Vector(0,0,70)
-  ParticleManager:SetParticleControl(fx,0,pos)
+  if fx and ParticleManager and ParticleManager.SetParticleControl then ParticleManager:SetParticleControl(fx,0,pos) end
   if now>=nextDmg then
    nextDmg=now+0.25
    for _,u in ipairs(X.all(h,p,radius)) do
@@ -392,7 +399,8 @@ function wc_steps:OnSpellStart()
   if entry.stopped or not X.live(h) then return end
   local f=math.min(1,(X.now()-t)/dashDur)
   local pos=GetGroundPosition(p+(q-p)*f,h)
-  h:SetAbsOrigin(pos) ParticleManager:SetParticleControl(fx,0,pos)
+  h:SetAbsOrigin(pos)
+  if fx and ParticleManager and ParticleManager.SetParticleControl then ParticleManager:SetParticleControl(fx,0,pos) end
   for _,u in ipairs(X.all(h,pos,hitRadius)) do
    if u.winterFoe and not seen[u] then
     seen[u]=true X.pop("flashJ",nil,nil,u)

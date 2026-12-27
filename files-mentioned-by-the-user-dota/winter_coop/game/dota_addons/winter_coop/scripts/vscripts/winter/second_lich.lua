@@ -195,7 +195,7 @@ function wc_snow:OnSpellStart()
  grab(u)
  if not held[u] then return end
  local ball=CreateUnitByName("npc_wc_ball",p,false,nil,nil,h:GetTeamNumber())
- local fx
+ local fx=X.particle("snowroll",p,C.radius)
  local start=X.now()
  local pos=p
  local hit=false
@@ -209,7 +209,7 @@ function wc_snow:OnSpellStart()
    ball:SetAbsOrigin(pos+Vector(0,0,85))
    ball:SetAngles(s*.65,VectorToAngles(d).y,0)
   end
-  ParticleManager:SetParticleControl(fx,0,pos)
+  if fx and ParticleManager and ParticleManager.SetParticleControl then ParticleManager:SetParticleControl(fx,0,pos) end
   for _,v in ipairs(X.all(h,pos,C.radius)) do grab(v) end
   for v,m in pairs(held) do if X.live(v) and X.valid(m) then v:SetAbsOrigin(pos) end end
   if s<len then return .02 end
@@ -233,7 +233,6 @@ function wc_snow:OnSpellStart()
   end
   X.log("SNOW_RELEASE",h,nil,count,pos,hit)
  end)
- fx=X.particle("snowroll",p,C.radius)
  if X.valid(ball) then ball:AddNewModifier(h,self,"modifier_wc_sticky_visual",{}) end
  u:EmitSound("Hero_Tusk.Snowball.Cast") u:EmitSound("Hero_Tusk.Snowball.Loop")
 end
@@ -430,7 +429,21 @@ function wc_orbit:OnSpellStart()
    if delta:Length2D()<=speed*dt+15 then
     p=center s.arrived=t s.jumps=s.jumps+1
     h:SetAbsOrigin(p)
-    X.pop("orbHit",center,150)
+    if ParticleManager and ParticleManager.CreateParticle and X.fx.orbHit then
+     local hitFx=ParticleManager:CreateParticle(X.fx.orbHit,PATTACH_WORLDORIGIN,nil)
+     if hitFx~=nil then
+      if ParticleManager.SetParticleControl then
+       ParticleManager:SetParticleControl(hitFx,0,center)
+       ParticleManager:SetParticleControl(hitFx,1,Vector(150,150,150))
+       ParticleManager:SetParticleControl(hitFx,3,center)
+      end
+      local okTr,tr=pcall(require,"winter.trace")
+      if okTr and tr and tr.particleCreate then tr.particleCreate(hitFx,"orbHit",X.fx.orbHit,nil,center,150) end
+      X.timer(h,0.05,function() end,function() X.cut(hitFx) end)
+     end
+    else
+     X.pop("orbHit",center,150)
+    end
     target:EmitSound(target:IsRealHero() and "Hero_Lich.ChainFrostImpact.Hero" or "Hero_Lich.ChainFrostImpact.Creep")
     if target.winterFoe then
      local baseDmg=o:GetSpecialValueFor("damage")+sfStat(h,"lich_12")
