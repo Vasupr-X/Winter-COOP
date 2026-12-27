@@ -481,7 +481,17 @@ local function testArenaProfileCoordinates(env)
  local OldYear = require("winter.old_year")
  OldYear.reset()
 
- -- inner_5280 (default)
+ -- inner_3840 (default)
+ local cInner3840 = OldYear.resolveLayout({ x = 0, y = 0, z = 0 })
+ assert(cInner3840.profileId == "inner_3840")
+ assert(cInner3840.thronePos.y == 5040 and cInner3840.activePos.y == 4600)
+ assert(cInner3840.seatPos.y == 5022 and cInner3840.seatPos.z == 54)
+ assert(cInner3840.standPos.y == 4920 and cInner3840.standPos.z == 36)
+ assert(Hall.getLayout().thronePos.y == 5040)
+
+ -- inner_5280 (legacy preserved)
+ local origProfile = ArenaCfg.ACTIVE_PROFILE
+ ArenaCfg.ACTIVE_PROFILE = "inner_5280"
  local cInner = OldYear.resolveLayout({ x = 0, y = 0, z = 0 })
  assert(cInner.profileId == "inner_5280")
  assert(cInner.thronePos.y == 5040 and cInner.activePos.y == 4600)
@@ -490,7 +500,6 @@ local function testArenaProfileCoordinates(env)
  assert(Hall.getLayout().thronePos.y == 5040)
 
  -- current_6000 (legacy preserved)
- local origProfile = ArenaCfg.ACTIVE_PROFILE
  ArenaCfg.ACTIVE_PROFILE = "current_6000"
  local c6 = OldYear.resolveLayout({ x = 0, y = 0, z = 0 })
  assert(c6.profileId == "current_6000")

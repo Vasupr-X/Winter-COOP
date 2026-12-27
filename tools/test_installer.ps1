@@ -165,15 +165,19 @@ function New-SyntheticVmapText(
     [switch]$OmitAbyssWall
 ) {
     $isEnlarged = ($Profile -eq "enlarged_9000")
+    $isInner3840 = ($Profile -eq "inner_3840")
     $isInner = ($Profile -eq "inner_5280")
-    $hasRimAndAbyss = ($isEnlarged -or $isInner)
-    $G = if ($isEnlarged) { 3 } elseif ($isInner) { 5 } else { 2 }
+    $hasRimAndAbyss = ($isEnlarged -or $isInner -or $isInner3840)
+    $GMin = if ($isInner3840) { 0 } elseif ($isEnlarged) { -3 } elseif ($isInner) { -5 } else { -2 }
+    $GMax = if ($isInner3840) { 7 } elseif ($isEnlarged) { 3 } elseif ($isInner) { 5 } else { 2 }
+    $CenterIdx = ($GMin + $GMax) * 0.5
+    $Count = $GMax - $GMin + 1
     $T = if ($isEnlarged) { 1216 } else { 480 }
     $H = $T / 2
-    $C = if ($isEnlarged) { 4500 } elseif ($isInner) { 2880 } else { 3000 }
-    $A = (2 * $G + 1) * $H
+    $C = if ($isEnlarged) { 4500 } elseif ($isInner3840) { 2160 } elseif ($isInner) { 2880 } else { 3000 }
+    $A = $Count * $H
     $W = $A + 64
-    $wb = if ($isEnlarged) { 7800 } elseif ($isInner) { 6144 } else { 6200 }
+    $wb = if ($isEnlarged) { 7800 } elseif ($isInner -or $isInner3840) { 6144 } else { 6200 }
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
     $blocks = New-Object System.Collections.Generic.List[string]
 
@@ -197,11 +201,11 @@ function New-SyntheticVmapText(
         $blocks.Add((New-SyntheticMeshBlock (-$C) (-$A) (-$C) $C -288 -129 @("materials/blends/mod_radiant_snow_default_001.vmat")))
     }
 
-    for ($i = -$G; $i -le $G; $i++) {
-        for ($j = -$G; $j -le $G; $j++) {
-            $x = $i * $T
-            $y = $j * $T
-            $shiftX = if ($i -eq -$G -and $j -eq -$G) { $ShiftFirstTileMeshX } else { 0.0 }
+    for ($i = $GMin; $i -le $GMax; $i++) {
+        for ($j = $GMin; $j -le $GMax; $j++) {
+            $x = ($i - $CenterIdx) * $T
+            $y = ($j - $CenterIdx) * $T
+            $shiftX = if ($i -eq $GMin -and $j -eq $GMin) { $ShiftFirstTileMeshX } else { 0.0 }
             $mesh = New-SyntheticMeshBlock ($x - $H) ($x + $H) ($y - $H) ($y + $H) -208 -128 @("materials/blends/stone_path001_winter.vmat", "materials/wc_frost/court.vmat") -OriginOffsetX $shiftX
             $blocks.Add(@"
 "CMapEntity"
@@ -242,7 +246,7 @@ $mesh
 }
 
 function New-SyntheticOverviewTxt([string]$Profile) {
-    if ($Profile -eq "inner_5280") {
+    if ($Profile -eq "inner_3840" -or $Profile -eq "inner_5280") {
         return "`"winter_coliseum`"`n{`n    `"material`" `"materials/overviews/winter_coliseum.vmat`"`n    `"pos_x`" `"-6144`"`n    `"pos_y`" `"6144`"`n    `"scale`" `"12.0`"`n}`n"
     }
     if ($Profile -eq "enlarged_9000") {
@@ -1079,7 +1083,22 @@ try {
         "proto_reg1_geometry_profile_downgrade_blocked" `
         "genHasProp=$genHasProp, genOmitsProp=$genOmitsProp, downBuild=$($rbDown.exit_code), handoffExit=$($rDownHandoff.exit_code), installExit=$($rDownInstall.exit_code)"
 
-    # REG #1b: inner_5280 accepted by gen_handoff, build_local_artifacts (default!), and install_local; mismatched ExpectedProfile blocked
+    # REG #1b: inner_3840 default in build_local_artifacts + verify_vmap_geometry; inner_5280 kept compatible with gen_handoff/install_local
+    $inner3840Repo = Join-Path $tmpRoot "repo_inner_3840"
+    $inner3840Dota = Join-Path $tmpRoot "dota_inner_3840"
+    Seed-FakeDotaRoot $inner3840Dota
+    $inner3840Info = Seed-ProvenanceRepo $inner3840Repo "inner_3840"
+    $rbInner3840Def = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $inner3840Repo "tools\build_local_artifacts.ps1"),
+        "-ReqId", "prov-pkg61", "-RepoRoot", $inner3840Repo, "-DotaRoot", $inner3840Dota,
+        "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+    $inner3840ManObj = if (Test-Path -LiteralPath $inner3840Info.manifest_file) { Get-Content -LiteralPath $inner3840Info.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    $inner3840DefOk = ($rbInner3840Def.exit_code -eq 0 -and $null -ne $inner3840ManObj -and $inner3840ManObj.geometry_profile -ceq "inner_3840")
+    $rv3840 = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $inner3840Repo "tools\verify_vmap_geometry.ps1"),
+        "-RepoRoot", $inner3840Repo, "-ExpectedProfile", "inner_3840")
+    Assert-Test ($inner3840DefOk -and $rv3840.exit_code -eq 0) `
+        "inner_3840_default_profile_and_vmap_geometry" `
+        "buildDef3840Ok=$inner3840DefOk, buildExit=$($rbInner3840Def.exit_code), vmapExit=$($rv3840.exit_code)"
+
     $genInner = Join-Path $tmpRoot "gen_inner_5280.json"
     $rGenInner = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $genHandoffScript,
         "-ReqId", "gen-inner-1", "-Branch", "dev/r7-trunk", "-Slice", "test-inner", "-VmapChanged",
@@ -1093,7 +1112,7 @@ try {
     $innerInfo = Seed-ProvenanceRepo $innerRepo "inner_5280"
     $rbInnerDef = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $innerRepo "tools\build_local_artifacts.ps1"),
         "-ReqId", "prov-pkg61", "-RepoRoot", $innerRepo, "-DotaRoot", $innerDota,
-        "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
+        "-GeometryProfile", "inner_5280", "-CompilerExe", $okCompiler, "-AllowSyntheticCompilerForTest")
     $innerManObj = if (Test-Path -LiteralPath $innerInfo.manifest_file) { Get-Content -LiteralPath $innerInfo.manifest_file -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
     $innerDefProfileOk = ($rbInnerDef.exit_code -eq 0 -and $null -ne $innerManObj -and $innerManObj.geometry_profile -ceq "inner_5280")
     $rInnerMismatch = Run-Ps @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $innerRepo "tools\install_local.ps1"),

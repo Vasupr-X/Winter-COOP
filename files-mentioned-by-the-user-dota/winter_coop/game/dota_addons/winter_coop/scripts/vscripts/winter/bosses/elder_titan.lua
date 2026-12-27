@@ -21,6 +21,10 @@ function ET.effectiveCfg(baseCfg)
  local etProf = (ArenaCfg and ArenaCfg.active and ArenaCfg.active().et) or {}
  local out = {}
  for k, v in pairs(ET.CFG) do out[k] = v end
+ if etProf.gridMin ~= nil then out.gridMin = etProf.gridMin end
+ if etProf.gridMax ~= nil then out.gridMax = etProf.gridMax end
+ if etProf.gridCount ~= nil then out.gridCount = etProf.gridCount end
+ if etProf.centerIdx ~= nil then out.centerIdx = etProf.centerIdx end
  if etProf.gridHalf ~= nil then out.gridHalf = etProf.gridHalf end
  if etProf.tileSize ~= nil then out.tileSize = etProf.tileSize end
  if etProf.rimWidth ~= nil then out.rimWidth = etProf.rimWidth end
@@ -64,28 +68,63 @@ local function makeTileId(gx, gy)
  return "et_tile_" .. tostring(gx) .. "_" .. tostring(gy)
 end
 
-local function tileWorldCenter(center, gx, gy, tileSize)
+local function resolveGrid(cfg, st)
+ local stMin, stMax = st and st.gridMin, st and st.gridMax
+ local cMin, cMax = cfg and cfg.gridMin, cfg and cfg.gridMax
+ local stHalf, cHalf = st and st.gridHalf, cfg and cfg.gridHalf
+ local function fromHalf(h)
+  if math.abs(h - math.floor(h)) > 1e-6 then
+   local cnt = math.floor(h * 2 + 1 + 0.5)
+   return 0, cnt - 1, cnt, (cnt - 1) * 0.5
+  end
+  return -h, h, 2 * h + 1, 0
+ end
+ local gMin, gMax, gCount, cIdx
+ if stMin ~= nil and stMax ~= nil then
+  gMin, gMax, gCount, cIdx = stMin, stMax, stMax - stMin + 1, (stMin + stMax) * 0.5
+ elseif stHalf ~= nil then
+  if cMin ~= nil and cMax ~= nil and math.abs((cMax - cMin) - stHalf * 2) < 1e-6 then
+   gMin, gMax, gCount, cIdx = cMin, cMax, cMax - cMin + 1, (cMin + cMax) * 0.5
+  else
+   gMin, gMax, gCount, cIdx = fromHalf(stHalf)
+  end
+ elseif cMin ~= nil and cMax ~= nil then
+  if cHalf ~= nil and math.abs((cMax - cMin) - cHalf * 2) > 1e-6 then
+   gMin, gMax, gCount, cIdx = fromHalf(cHalf)
+  else
+   gMin, gMax, gCount, cIdx = cMin, cMax, cMax - cMin + 1, (cMin + cMax) * 0.5
+  end
+ elseif cHalf ~= nil then
+  gMin, gMax, gCount, cIdx = fromHalf(cHalf)
+ else
+  gMin, gMax, gCount, cIdx = fromHalf(ET.CFG.gridHalf or 2)
+ end
+ local ts = (st and st.tileSize) or (cfg and cfg.tileSize) or ET.CFG.tileSize or 480
+ return gMin, gMax, gCount, cIdx, ts
+end
+
+local function tileWorldCenter(center, gx, gy, tileSize, centerIdx)
  local ts = tileSize or ET.effectiveCfg().tileSize
+ local ci = centerIdx or 0
  return {
-  x = center.x + gx * ts,
-  y = center.y + gy * ts,
+  x = center.x + (gx - ci) * ts,
+  y = center.y + (gy - ci) * ts,
   z = center.z or 0,
  }
 end
 
 function ET.buildTileGrid(center, cfg)
  local eff = ET.effectiveCfg(cfg)
- local half = eff.gridHalf
- local ts = eff.tileSize
+ local gridMin, gridMax, _, centerIdx, ts = resolveGrid(eff, nil)
  local tiles = {}
- for gx = -half, half do
-  for gy = -half, half do
+ for gx = gridMin, gridMax do
+  for gy = gridMin, gridMax do
    local id = makeTileId(gx, gy)
    tiles[id] = {
     id = id,
     gx = gx,
     gy = gy,
-    center = tileWorldCenter(center, gx, gy, ts),
+    center = tileWorldCenter(center, gx, gy, ts, centerIdx),
     halfSize = ts * 0.5,
     destructible = true,
     state = "solid", -- solid | warning | collapsed
@@ -222,7 +261,8 @@ end
 local function clampGridPos(st,x,y)
  local c=st.center
  local cfg=st.cfg or ET.CFG
- local maxBound=(st.gridHalf or cfg.gridHalf or 3)*(st.tileSize or cfg.tileSize or 1216)
+ local _,_,gCount,_,ts=resolveGrid(cfg,st)
+ local maxBound=(gCount-1)*0.5*ts
  local cx=math.max(c.x-maxBound,math.min(c.x+maxBound,x))
  local cy=math.max(c.y-maxBound,math.min(c.y+maxBound,y))
  return cx,cy
@@ -546,9 +586,9 @@ function ET.castEarthSplitter(m,st,pattern)
 end
 local function bossGridCellKey(st, pos)
  local c = st.center
- local ts = (st.cfg and st.cfg.tileSize) or ET.CFG.tileSize
- local gx = math.floor(((pos.x or 0) - c.x) / ts + 0.5)
- local gy = math.floor(((pos.y or 0) - c.y) / ts + 0.5)
+ local _, _, _, cIdx, ts = resolveGrid(st.cfg or ET.CFG, st)
+ local gx = math.floor(((pos.x or 0) - c.x) / ts + cIdx + 0.5)
+ local gy = math.floor(((pos.y or 0) - c.y) / ts + cIdx + 0.5)
  return tostring(gx) .. ":" .. tostring(gy)
 end
 
@@ -856,9 +896,16 @@ function ET.init()
     end
    end
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
+   local gMin, gMax, gCount, cIdx, tsEff = resolveGrid(effCfg, nil)
    local st = {
     boss = boss,
     center=c,
+    gridMin = gMin,
+    gridMax = gMax,
+    gridCount = gCount,
+    centerIdx = cIdx,
+    gridHalf = (gMax - gMin) * 0.5,
+    tileSize = tsEff,
     tiles = ET.buildTileGrid({ x = c.x, y = c.y, z = c.z }, effCfg),
     spirits = {},
     reservedTiles = {},

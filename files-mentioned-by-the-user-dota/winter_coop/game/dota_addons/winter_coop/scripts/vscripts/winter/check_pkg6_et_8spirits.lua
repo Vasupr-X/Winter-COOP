@@ -101,7 +101,7 @@ local function makeEnv()
 
  local function restore()
   local ArenaCfg = package.loaded["winter.arena_cfg"]
-  if ArenaCfg then ArenaCfg.ACTIVE_PROFILE = "inner_5280" end
+  if ArenaCfg then ArenaCfg.ACTIVE_PROFILE = "inner_3840" end
   for k in pairs(package.loaded) do
    if savedLoaded[k] == nil then package.loaded[k] = nil end
   end
@@ -122,12 +122,17 @@ local function makeEnv()
   return b
  end
 
- function env.populateGridBrushes(gridHalf, tileSize, brushMidZ)
+ function env.populateGridBrushes(gridHalf, tileSize, brushMidZ, gridMin, gridMax)
   env.brushes = {}
-  for gx = -gridHalf, gridHalf do
-   for gy = -gridHalf, gridHalf do
+  local gMin = gridMin ~= nil and gridMin or -gridHalf
+  local gMax = gridMax ~= nil and gridMax or gridHalf
+  local cIdx = (gMin + gMax) * 0.5
+  for gx = gMin, gMax do
+   for gy = gMin, gMax do
     local id = "et_tile_" .. tostring(gx) .. "_" .. tostring(gy)
-    env.brushes[#env.brushes + 1] = env.makeBrush(id, gx, gy, tileSize, brushMidZ)
+    local b = env.makeBrush(id, gx, gy, tileSize, brushMidZ)
+    b._pos = makeVec((gx - cIdx) * tileSize, (gy - cIdx) * tileSize, brushMidZ or -168)
+    env.brushes[#env.brushes + 1] = b
    end
   end
  end
@@ -407,22 +412,22 @@ local function testFloorRimAndThreshold(env)
  local Floor = require("winter.bosses.titan_floor")
  require("winter.bosses.titan_modifiers")
 
- assert(ArenaCfg.ACTIVE_PROFILE == "inner_5280", "default profile must be inner_5280")
+ assert(ArenaCfg.ACTIVE_PROFILE == "inner_3840", "default profile must be inner_3840")
  local eff = ET.effectiveCfg(ET.CFG)
- assert(eff.gridHalf == 5 and eff.tileSize == 480)
- assert(eff.rimWidth == 240 and eff.rimCenterOffset == 2760)
- assert(eff.restorativeThreshold == 0.50 and eff.restorativeStompRadius == 950)
+ assert(eff.gridMin == 0 and eff.gridMax == 7 and eff.gridCount == 8 and eff.centerIdx == 3.5 and eff.tileSize == 480)
+ assert(eff.rimWidth == 240 and eff.rimCenterOffset == 2040)
+ assert(eff.restorativeThreshold == 0.50 and eff.restorativeStompRadius == 850)
  assert(eff.spiritCount == 8 and eff.spiritCooldown == 9.0 and eff.spiritCastInterval == 9.0)
  assert(eff.speed == 1050 and eff.returnSpeed == 1350 and eff.spiritAnchorStagger == 0.15)
- assert(eff.north == 2640 and eff.squareRadii[1] == 1800 and eff.squareRadii[2] == 900)
+ assert(eff.north == 1920 and eff.squareRadii[1] == 1350 and eff.squareRadii[2] == 675)
  assert(eff.splitterWidth == 630 and eff.splitterLength == 2400 and math.abs(eff.splitterWindup - 2.7182) < 1e-4)
  assert(eff.splitSpeed == 1100 and eff.castPoint == 0.4 and eff.splitterDamage == 380)
 
- env.populateGridBrushes(5, 480, -168)
+ env.populateGridBrushes(3.5, 480, -168, 0, 7)
  Arena.center = makeVec(0, 0, -128)
  Arena.foes = {}
- local hIn = env.makeUnit("npc_dota_hero_sven", makeVec(920, 650, -128), DOTA_TEAM_GOODGUYS, true, 0)
- local hOut = env.makeUnit("npc_dota_hero_lina", makeVec(980, 650, -128), DOTA_TEAM_GOODGUYS, true, 1)
+ local hIn = env.makeUnit("npc_dota_hero_sven", makeVec(820, 650, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ local hOut = env.makeUnit("npc_dota_hero_lina", makeVec(880, 650, -128), DOTA_TEAM_GOODGUYS, true, 1)
  local team = { [0] = hIn, [1] = hOut }
  local mgr = Manager.new({ timeFn = function() return env.now end })
  mgr:bind({ arena = Arena, run = Run, runState = Run.new(), team = team })
@@ -431,87 +436,88 @@ local function testFloorRimAndThreshold(env)
  local st = assert(mgr.active.etState)
  local nav = assert(st.floorNav)
 
- -- Verify 11x11x480u aperture = 5280x5280 (+/-2640), mesh = +/-2880, rim = 240u.
+ -- Verify 8x8x480u aperture = 3840x3840 (+/-1920), mesh = +/-2160, rim = 240u, et_tile_0_0..et_tile_7_7.
  local count = 0
  for _, t in pairs(st.tiles) do
   count = count + 1
   assert(t.halfSize == 240)
   assert(t.brush ~= nil and not t.brush:IsNull())
  end
- assert(count == 121, "expected 121 tiles on 11x11, got " .. count)
- assert((5 + 0.5) * 480 == 2640 and 2880 - 2640 == 240)
+ assert(count == 64, "expected 64 tiles on 8x8, got " .. count)
+ assert(st.tiles.et_tile_0_0 ~= nil and st.tiles.et_tile_7_7 ~= nil and st.tiles["et_tile_-1_0"] == nil)
+ assert(st.tiles.et_tile_0_0.center.x == -1680 and st.tiles.et_tile_7_7.center.x == 1680)
  local bState = mgr.bosses:getBoss("elder_titan")
  local bPattern = bState and bState.patterns and bState.patterns.astral_spirits
- assert(bPattern and bPattern.cooldown == 9.0, "astral_spirits cooldown must equal 9.0 on inner_5280")
+ assert(bPattern and bPattern.cooldown == 9.0, "astral_spirits cooldown must equal 9.0 on inner_3840")
 
- -- 1a. Full collapsed central column (gx=0, gy=-5..5) -> routes across +/-2760 north/south rim.
- st.boss:SetAbsOrigin(makeVec(-960, 0, -128))
+ -- 1a. Full collapsed column (gx=4, gy=0..7) -> routes across +/-2040 north/south rim.
+ st.boss:SetAbsOrigin(makeVec(-720, 240, -128))
  st.lastSafePos = st.boss:GetAbsOrigin()
- for gy = -5, 5 do
-  assert(Floor.drop(mgr, st, st.tiles["et_tile_0_" .. gy]) == true)
+ for gy = 0, 7 do
+  assert(Floor.drop(mgr, st, st.tiles["et_tile_4_" .. gy]) == true)
  end
- local pCol = nav:findSafePath(makeVec(-480, 0, -128), makeVec(480, 0, -128), 56)
+ local pCol = nav:findSafePath(makeVec(-240, 240, -128), makeVec(720, 240, -128), 56)
  assert(pCol and #pCol >= 2, "expected rim detour around full collapsed column")
  local sawColRim = false
- local prev = makeVec(-480, 0, -128)
+ local prev = makeVec(-240, 240, -128)
  for i, wp in ipairs(pCol) do
-  assert(math.abs(wp.x) <= 2880 and math.abs(wp.y) <= 2880, "column rim wp " .. i .. " outside +/-2880")
+  assert(math.abs(wp.x) <= 2160 and math.abs(wp.y) <= 2160, "column rim wp " .. i .. " outside +/-2160")
   assert(not nav:isPointInPit(wp, 56), "column rim wp " .. i .. " in pit")
   assert(not nav:segmentCrossesPit(prev, wp, 56), "column rim segment " .. i .. " crosses pit")
-  if math.abs(math.abs(wp.y) - 2760) < 1e-3 then sawColRim = true end
+  if math.abs(math.abs(wp.y) - 2040) < 1e-3 then sawColRim = true end
   prev = wp
  end
- assert(sawColRim, "expected waypoint strictly on +/-2760 rim for collapsed column")
+ assert(sawColRim, "expected waypoint strictly on +/-2040 rim for collapsed column")
  Floor.restoreAll(mgr, st, { animate = false })
 
- -- 1b. Outer corner (5,5) collapsed -> rim route passes via (2760, 2760).
- assert(Floor.drop(mgr, st, st.tiles["et_tile_5_5"]) == true)
- local pCorner = nav:findSafePath(makeVec(1920, 2760, -128), makeVec(2760, 1920, -128), 56)
+ -- 1b. Outer corner (7,7) collapsed -> rim route passes via (2040, 2040).
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_7_7"]) == true)
+ local pCorner = nav:findSafePath(makeVec(1200, 2040, -128), makeVec(2040, 1200, -128), 56)
  assert(pCorner and #pCorner >= 2, "expected outer corner rim detour")
- prev = makeVec(1920, 2760, -128)
+ prev = makeVec(1200, 2040, -128)
  local sawCorner = false
  for i, wp in ipairs(pCorner) do
-  assert(math.abs(wp.x) <= 2880 and math.abs(wp.y) <= 2880, "corner wp outside +/-2880")
-  assert(not nav:segmentCrossesPit(prev, wp, 56), "corner segment " .. i .. " clips pit (5,5)")
-  if math.abs(wp.x - 2760) < 1e-3 and math.abs(wp.y - 2760) < 1e-3 then sawCorner = true end
+  assert(math.abs(wp.x) <= 2160 and math.abs(wp.y) <= 2160, "corner wp outside +/-2160")
+  assert(not nav:segmentCrossesPit(prev, wp, 56), "corner segment " .. i .. " clips pit (7,7)")
+  if math.abs(wp.x - 2040) < 1e-3 and math.abs(wp.y - 2040) < 1e-3 then sawCorner = true end
   prev = wp
  end
- assert(sawCorner, "corner detour must pass through (2760, 2760)")
+ assert(sawCorner, "corner detour must pass through (2040, 2040)")
  Floor.restoreAll(mgr, st, { animate = false })
 
- -- 1c. Strict >50% threshold on 121 tiles: 60/121 does NOT restore; 61/121 DOES trigger radius 950 restorative stomp.
+ -- 1c. Frozen owner threshold on 64 tiles: 31/64 does NOT restore; 32/64 (50%) DOES trigger radius 850 restorative stomp.
  st.boss:SetAbsOrigin(makeVec(0, 650, -128))
  local ordered = {}
  for _, t in pairs(st.tiles) do
   if not ET.isInsideTile(st.boss:GetAbsOrigin(), t) then ordered[#ordered + 1] = t end
  end
  table.sort(ordered, function(a, b) return a.id < b.id end)
- for i = 1, 60 do assert(Floor.drop(mgr, st, ordered[i]) == true) end
- local s60 = Floor.getDestructionStats(st)
- assert(s60.destroyed == 60 and s60.total == 121 and not s60.exceedsThreshold, "60/121 must NOT exceed 50%")
+ for i = 1, 31 do assert(Floor.drop(mgr, st, ordered[i]) == true) end
+ local s31 = Floor.getDestructionStats(st)
+ assert(s31.destroyed == 31 and s31.total == 64 and not s31.exceedsThreshold, "31/64 must NOT trigger restorative stomp")
  assert(ET.castRestorativeStomp(mgr, st, false) == false)
  st.nextActionAt = env.now + 999
  mgr:update(env.now)
- assert(st.restorative == nil, "onTick must NOT start restorative stomp at 60/121")
+ assert(st.restorative == nil, "onTick must NOT start restorative stomp at 31/64")
 
- assert(Floor.drop(mgr, st, ordered[61]) == true)
- local s61 = Floor.getDestructionStats(st)
- assert(s61.destroyed == 61 and s61.total == 121 and s61.exceedsThreshold, "61/121 MUST exceed 50%")
- hIn:SetAbsOrigin(makeVec(930, 650, -128))  -- dist = 930 <= 950
- hOut:SetAbsOrigin(makeVec(970, 650, -128)) -- dist = 970 > 950
+ assert(Floor.drop(mgr, st, ordered[32]) == true)
+ local s32 = Floor.getDestructionStats(st)
+ assert(s32.destroyed == 32 and s32.total == 64 and s32.exceedsThreshold, "32/64 (50%) MUST trigger restorative stomp")
+ hIn:SetAbsOrigin(makeVec(830, 650, -128))  -- dist = 830 <= 850
+ hOut:SetAbsOrigin(makeVec(870, 650, -128)) -- dist = 870 > 850
  local dmgBefore = #env.damageEvents
  mgr:update(env.now)
- assert(st.restorative ~= nil and st.restorative.radius == 950, "restorative stomp must use radius 950 on inner_5280")
+ assert(st.restorative ~= nil and st.restorative.radius == 850, "restorative stomp must use radius 850 on inner_3840")
  env.advance(st.cfg.restorativeStompWindup + 0.15, 0.03)
  assert(st.restorative == nil)
- assert(Floor.getDestructionStats(st).destroyed == 0, "all 61 collapsed tiles must restore")
+ assert(Floor.getDestructionStats(st).destroyed == 0, "all 32 collapsed tiles must restore")
  local hitIn, hitOut = 0, 0
  for i = dmgBefore + 1, #env.damageEvents do
   local ev = env.damageEvents[i]
   if ev.victim == hIn then hitIn = hitIn + ev.damage end
   if ev.victim == hOut then hitOut = hitOut + ev.damage end
  end
- assert(hitIn == eff.restorativeStompDamage and hitOut == 0, "radius 950 must hit 930u and miss 970u")
+ assert(hitIn == eff.restorativeStompDamage and hitOut == 0, "radius 850 must hit 830u and miss 870u")
  assert(hIn:HasModifier("modifier_wc_et_stun") and not hOut:HasModifier("modifier_wc_et_stun"))
 
  env.advance(st.cfg.riseMaxDelay + st.cfg.riseDuration + 0.15, 0.03)
@@ -530,13 +536,13 @@ local function testEightSpiritsRolesAndInterception(env)
  local Spirit = require("winter.bosses.titan_spirit")
  require("winter.bosses.titan_modifiers")
 
- env.populateGridBrushes(5, 480, -168)
+ env.populateGridBrushes(3.5, 480, -168, 0, 7)
  Arena.center = makeVec(0, 0, -128)
  Arena.foes = {}
 
  local h1 = env.makeUnit("npc_dota_hero_sven", makeVec(-960, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
  local h2 = env.makeUnit("npc_dota_hero_lina", makeVec(0, 960, -128), DOTA_TEAM_GOODGUYS, true, 1)
- local h3 = env.makeUnit("npc_dota_hero_pudge", makeVec(960, 960, -128), DOTA_TEAM_GOODGUYS, true, 2)
+ local h3 = env.makeUnit("npc_dota_hero_pudge", makeVec(720, 720, -128), DOTA_TEAM_GOODGUYS, true, 2)
  local h4 = env.makeUnit("npc_dota_hero_io", makeVec(0, -960, -128), DOTA_TEAM_GOODGUYS, true, 3)
  local team = { [0] = h1, [1] = h2, [2] = h3, [3] = h4 }
  local mgr = Manager.new({ timeFn = function() return env.now end })
@@ -544,7 +550,7 @@ local function testEightSpiritsRolesAndInterception(env)
  ET.init()
  mgr:start("boss_elder_titan", 4, env.now)
  local st = assert(mgr.active.etState)
- st.boss:SetAbsOrigin(makeVec(0, 1440, -128))
+ st.boss:SetAbsOrigin(makeVec(0, 1200, -128))
  st.lastSafePos = st.boss:GetAbsOrigin()
  st.nextActionAt = env.now + 999
 
@@ -552,10 +558,10 @@ local function testEightSpiritsRolesAndInterception(env)
   env.now = env.now + 0.1
   h1:SetAbsOrigin(makeVec(-960 + step * 50, 0, -128))
   h2:SetAbsOrigin(makeVec(0, 960 - step * 40, -128))
-  h3:SetAbsOrigin(makeVec(960 + step * 35, 960 + step * 35, -128))
+  h3:SetAbsOrigin(makeVec(720 + step * 35, 720 + step * 35, -128))
   ET.recordHeroMotion(st, env.now)
  end
- assert(Floor.drop(mgr, st, st.tiles["et_tile_-1_0"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_2_4"]) == true)
 
  assert(ET.castAstralSpirits(mgr, st) == true)
  assert(#st.spirits == 8, "expected 8 Astral Spirits")
@@ -585,7 +591,7 @@ local function testEightSpiritsRolesAndInterception(env)
   local hp = pair.hero:GetAbsOrigin()
   assert((spInt.targetTile.center.x - hp.x) * pair.dx + (spInt.targetTile.center.y - hp.y) * pair.dy > 0,
    "interceptor for " .. pair.name .. " must target ahead of hero")
-  assert(spInt.targetTile.id ~= "et_tile_-1_0")
+  assert(spInt.targetTile.id ~= "et_tile_2_4")
  end
 
  -- Mid-flight collapse re-pick
@@ -638,31 +644,31 @@ local function testSquareStompTelegraphAndSplitterParity(env)
  local Split = require("winter.bosses.titan_splitter")
  require("winter.bosses.titan_modifiers")
 
- env.populateGridBrushes(5, 480, -168)
+ env.populateGridBrushes(3.5, 480, -168, 0, 7)
  Arena.center = makeVec(0, 0, -128)
  Arena.foes = {}
 
- -- Target tile et_tile_1_0 center (480, 0), halfSize = 240.
- local hCorner = env.makeUnit("npc_dota_hero_sven", makeVec(710, 230, -128), DOTA_TEAM_GOODGUYS, true, 0)
- local hOutside = env.makeUnit("npc_dota_hero_lina", makeVec(735, 0, -128), DOTA_TEAM_GOODGUYS, true, 1)
+ -- Target tile et_tile_5_4 center (720, 240), halfSize = 240.
+ local hCorner = env.makeUnit("npc_dota_hero_sven", makeVec(950, 470, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ local hOutside = env.makeUnit("npc_dota_hero_lina", makeVec(975, 240, -128), DOTA_TEAM_GOODGUYS, true, 1)
  local team = { [0] = hCorner, [1] = hOutside }
  local mgr = Manager.new({ timeFn = function() return env.now end })
  mgr:bind({ arena = Arena, run = Run, runState = Run.new(), team = team })
  ET.init()
  mgr:start("boss_elder_titan", 2, env.now)
  local st = assert(mgr.active.etState)
- st.boss:SetAbsOrigin(makeVec(-960, 0, -128))
+ st.boss:SetAbsOrigin(makeVec(-720, 240, -128))
  st.lastSafePos = st.boss:GetAbsOrigin()
  st.nextActionAt = env.now + 999
 
  -- 1. Spirit telegraph replaces 4 tiny 96u corner dots with 1 crisp centered ring matching halfSize=240.
- local tile = assert(st.tiles["et_tile_1_0"])
+ local tile = assert(st.tiles["et_tile_5_4"])
  assert(Spirit.isPointInTileSquare(hCorner:GetAbsOrigin(), tile) == true)
  assert((hCorner:GetAbsOrigin() - makeVec(tile.center.x, tile.center.y, -128)):Length2D() > tile.halfSize)
  assert(Spirit.isPointInTileSquare(hOutside:GetAbsOrigin(), tile) == false)
 
  env.gestures = {}
- local sp = Spirit.send(st, { dest = makeVec(480, 0, -128), targetTile = tile, role = "interceptor", mode = "interceptor", anchorDelay = 0 })
+ local sp = Spirit.send(st, { dest = makeVec(720, 240, -128), targetTile = tile, role = "interceptor", mode = "interceptor", anchorDelay = 0 })
  sp.unit:SetAbsOrigin(makeVec(tile.center.x, tile.center.y, -128))
  assert(Spirit.startStomp(st, sp) == true)
  local rec = assert(sp.stompRecord)
@@ -671,7 +677,7 @@ local function testSquareStompTelegraphAndSplitterParity(env)
  local ringFxId = rec.effects[2]
  assert(env.fxControls[ringFxId][1].x == 240 and env.fxControls[ringFxId][1].y == 240,
   "telegraph ring CP1 must match tile halfSize=240")
- assert(math.abs(env.fxControls[ringFxId][0].x - 480) < 1e-3 and math.abs(env.fxControls[ringFxId][0].y) < 1e-3,
+ assert(math.abs(env.fxControls[ringFxId][0].x - 720) < 1e-3 and math.abs(env.fxControls[ringFxId][0].y - 240) < 1e-3,
   "telegraph ring CP0 must be centered on tile")
  local sawAct5 = false
  for _, g in ipairs(env.gestures) do
@@ -838,12 +844,12 @@ local function testSquareStompTelegraphAndSplitterParity(env)
  st.spirits = {}
  st.reservedTiles = {}
 
- -- Verify radial_fissure subdivides 3600u outer sides into chunks <= 2400u arriving before detonation, and abort destroys FX.
+ -- Verify radial_fissure subdivides 2700u outer sides into chunks <= 2400u arriving before detonation, and abort destroys FX.
  assert(ET.castEarthSplitter(mgr, st, "radial_fissure") == true)
- assert(#st.split.lines == 12, "inner_5280 radial_fissure must subdivide outer 3600u square (8 segs) + inner 1800u square (4 segs) = 12, got " .. #st.split.lines)
- assert(st.split.lines[1].a.x == -1800 and st.split.lines[9].a.x == -900, "inner_5280 radial_fissure must use squareRadii={1800,900}")
- assert(math.abs(st.split.lines[1].len - 2400) < 1e-3 and math.abs(st.split.lines[2].len - 1200) < 1e-3,
-  "outer 3600u side must subdivide into 2400u + 1200u chunks")
+ assert(#st.split.lines == 12, "inner_3840 radial_fissure must subdivide outer 2700u square (8 segs) + inner 1350u square (4 segs) = 12, got " .. #st.split.lines)
+ assert(st.split.lines[1].a.x == -1350 and st.split.lines[9].a.x == -675, "inner_3840 radial_fissure must use squareRadii={1350,675}")
+ assert(math.abs(st.split.lines[1].len - 2400) < 1e-3 and math.abs(st.split.lines[2].len - 300) < 1e-3,
+  "outer 2700u side must subdivide into 2400u + 300u chunks")
  assert(math.abs(st.split.lines[2].delay - (2400 / st.cfg.splitSpeed)) < 1e-4,
   "subdivided chunk delay must advance by chunkLen / splitSpeed")
  for i, seg in ipairs(st.split.lines) do
@@ -863,7 +869,7 @@ local function testSquareStompTelegraphAndSplitterParity(env)
  assertCleanState(env, mgr, st, st.team)
 end
 
-local function testInner5280Pacing(env)
+local function testInner3840Pacing(env)
  local Arena = require("winter.arena")
  local Run = require("winter.run")
  local BossAI = require("winter.ai.boss_ai")
@@ -873,7 +879,7 @@ local function testInner5280Pacing(env)
  local Floor = require("winter.bosses.titan_floor")
  require("winter.bosses.titan_modifiers")
 
- env.populateGridBrushes(5, 480, -168)
+ env.populateGridBrushes(3.5, 480, -168, 0, 7)
  Arena.center = makeVec(0, 0, -128)
  Arena.foes = {}
 
@@ -889,7 +895,7 @@ local function testInner5280Pacing(env)
   local mgr = Manager.new({ timeFn = function() return env.now end })
   mgr:bind({ arena = Arena, run = Run, runState = Run.new(), team = team })
   local dir = mgr:useAIDirector(true)
-  dir:setBossAI(BossAI.new({ rng = RNG.stream("w1_pacing_" .. seed) }))
+  dir:setBossAI(BossAI.new({ rng = RNG.stream("w1c_pacing_" .. seed) }))
   ET.init()
   mgr:start("boss_elder_titan", 4, env.now)
   local st = assert(mgr.active.etState)
@@ -910,22 +916,22 @@ local function testInner5280Pacing(env)
    local dStats = Floor.getDestructionStats(st)
    if not firstCastChecked and #st.spirits > 0 then
     firstCastChecked = true
-    assert(#st.spirits == 8 and (#st.spirits / dStats.total) <= 0.10,
-     "Cast 1 must target <=10% tiles (got " .. #st.spirits .. "/" .. dStats.total .. ")")
+    assert(#st.spirits == 8 and dStats.total == 64,
+     "Cast 1 must send 8 spirits on 64 tiles (got " .. #st.spirits .. "/" .. dStats.total .. ")")
    end
    if st.restorative ~= nil then
     restoredAt = env.now - tStart
     break
    end
   end
-  assert(restoredAt ~= nil and restoredAt <= 100.0,
-   string.format("seed=%d failed to reach 61/121 restorative stomp within 100s (restoredAt=%s, destroyed=%d/121)",
+  assert(restoredAt ~= nil and restoredAt <= 75.0,
+   string.format("seed=%d failed to reach 32/64 restorative stomp within 75s (restoredAt=%s, destroyed=%d/64)",
     seed, tostring(restoredAt), Floor.getDestructionStats(st).destroyed))
   times[#times + 1] = string.format("%.1fs", restoredAt)
-  mgr:abort("w1_pacing_" .. seed)
+  mgr:abort("w1c_pacing_" .. seed)
   assertCleanState(env, mgr, st, team)
  end
- print("[WC] inner_5280 ET pacing (61/121 -> Restorative Stomp): " .. table.concat(times, ", "))
+ print("[WC] inner_3840 ET pacing (32/64 -> Restorative Stomp): " .. table.concat(times, ", "))
 end
 
 local function testConnectivityAndMultiSpiritStress(env)
@@ -937,9 +943,13 @@ local function testConnectivityAndMultiSpiritStress(env)
  local Spirit = require("winter.bosses.titan_spirit")
  require("winter.bosses.titan_modifiers")
 
- -- Helper to build an isolated ET encounter state on an arbitrary gridHalf x tileSize.
- local function startCustomGrid(gridHalf, tileSize, team)
-  env.populateGridBrushes(gridHalf, tileSize, -168)
+ -- Helper to build an isolated ET encounter state on an arbitrary [gMin..gMax] x tileSize (odd or even).
+ local function startCustomGrid(gridHalf, tileSize, team, gridMinOpt, gridMaxOpt)
+  local gMin = gridMinOpt ~= nil and gridMinOpt or -gridHalf
+  local gMax = gridMaxOpt ~= nil and gridMaxOpt or gridHalf
+  local gCount = gMax - gMin + 1
+  local cIdx = (gMin + gMax) * 0.5
+  env.populateGridBrushes(gridHalf, tileSize, -168, gMin, gMax)
   Arena.center = makeVec(0, 0, -128)
   Arena.foes = {}
   local mgr = Manager.new({ timeFn = function() return env.now end })
@@ -949,12 +959,20 @@ local function testConnectivityAndMultiSpiritStress(env)
   local st = assert(mgr.active.etState)
   st.cfg = {}
   for k, v in pairs(ET.effectiveCfg(ET.CFG)) do st.cfg[k] = v end
-  st.cfg.gridHalf = gridHalf
+  st.cfg.gridMin = gMin
+  st.cfg.gridMax = gMax
+  st.cfg.gridCount = gCount
+  st.cfg.centerIdx = cIdx
+  st.cfg.gridHalf = (gMax - gMin) * 0.5
   st.cfg.tileSize = tileSize
-  st.cfg.rimCenterOffset = (gridHalf + 0.5) * tileSize + math.min(tileSize * 0.5, 120)
+  st.cfg.rimCenterOffset = gCount * tileSize * 0.5 + math.min(tileSize * 0.5, 120)
   st.cfg.rimWidth = 240
-  st.cfg.north = (gridHalf + 0.5) * tileSize
-  st.gridHalf = gridHalf
+  st.cfg.north = gCount * tileSize * 0.5
+  st.gridMin = gMin
+  st.gridMax = gMax
+  st.gridCount = gCount
+  st.centerIdx = cIdx
+  st.gridHalf = (gMax - gMin) * 0.5
   st.tileSize = tileSize
   st.tiles = ET.buildTileGrid({ x = 0, y = 0, z = -128 }, st.cfg)
   for _, tile in pairs(st.tiles) do
@@ -1168,9 +1186,11 @@ local function testConnectivityAndMultiSpiritStress(env)
  mPre:abort("conn_pre_done")
  assertCleanState(env, mPre, sPre, preTeam)
 
- -- 4. Multi-spirit concurrent stress test: 8 spirits x 25 waves on BOTH 11x11 (gridHalf=5) and 9x9 (gridHalf=4).
- for _, spec in ipairs({ { name = "11x11", half = 5 }, { name = "9x9", half = 4 } }) do
+ -- 4. Multi-spirit concurrent stress test: 8 spirits x 25 waves on 8x8 (even 0..7), 11x11 (-5..5), and 9x9 (-4..4).
+ for _, spec in ipairs({ { name = "8x8", half = 3.5, gMin = 0, gMax = 7 }, { name = "11x11", half = 5, gMin = -5, gMax = 5 }, { name = "9x9", half = 4, gMin = -4, gMax = 4 } }) do
   local ts = 480
+  local cIdx = (spec.gMin + spec.gMax) * 0.5
+  local gCount = spec.gMax - spec.gMin + 1
   local hs = {
    env.makeUnit("npc_dota_hero_sven", makeVec(-ts, 0, -128), DOTA_TEAM_GOODGUYS, true, 0),
    env.makeUnit("npc_dota_hero_lina", makeVec(0, ts, -128), DOTA_TEAM_GOODGUYS, true, 1),
@@ -1178,7 +1198,7 @@ local function testConnectivityAndMultiSpiritStress(env)
    env.makeUnit("npc_dota_hero_io", makeVec(0, -ts, -128), DOTA_TEAM_GOODGUYS, true, 3),
   }
   local sTeam = { [0] = hs[1], [1] = hs[2], [2] = hs[3], [3] = hs[4] }
-  local mStr, sStr = startCustomGrid(spec.half, ts, sTeam)
+  local mStr, sStr = startCustomGrid(spec.half, ts, sTeam, spec.gMin, spec.gMax)
   local origDrop = Floor.drop
   local totalDrops, interiorDrops, edgeDrops, restorativeCount = 0, 0, 0, 0
   local peakOpen = 0
@@ -1211,7 +1231,7 @@ local function testConnectivityAndMultiSpiritStress(env)
    local dropped = origDrop(mArg, stArg, tileArg)
    if dropped then
     totalDrops = totalDrops + 1
-    if math.abs(tileArg.gx) < spec.half and math.abs(tileArg.gy) < spec.half then
+    if tileArg.gx > spec.gMin and tileArg.gx < spec.gMax and tileArg.gy > spec.gMin and tileArg.gy < spec.gMax then
      interiorDrops = interiorDrops + 1
     else
      edgeDrops = edgeDrops + 1
@@ -1235,25 +1255,26 @@ local function testConnectivityAndMultiSpiritStress(env)
     h:RemoveModifierByName("modifier_wc_et_fall")
     h:RemoveModifierByName("modifier_wc_et_sleep")
     local a = ang + (idxH - 1) * (math.pi * 0.5)
-    local gx = math.max(-spec.half + 1, math.min(spec.half - 1, math.floor(math.cos(a) * rad / ts + 0.5)))
-    local gy = math.max(-spec.half + 1, math.min(spec.half - 1, math.floor(math.sin(a) * rad / ts + 0.5)))
+    local gx = math.max(spec.gMin + 1, math.min(spec.gMax - 1, math.floor(math.cos(a) * rad / ts + cIdx + 0.5)))
+    local gy = math.max(spec.gMin + 1, math.min(spec.gMax - 1, math.floor(math.sin(a) * rad / ts + cIdx + 0.5)))
     local targetTile = sStr.tiles["et_tile_" .. gx .. "_" .. gy]
     if targetTile and not targetTile.collapsed and targetTile.state ~= "rising" then
      h:SetAbsOrigin(makeVec(targetTile.center.x, targetTile.center.y, -128))
     else
      -- Fall back to permanent rim so hero always starts the wave on a valid walkable cell.
-     h:SetAbsOrigin(makeVec((spec.half + 0.5) * ts + 120, 0, -128))
+     h:SetAbsOrigin(makeVec(gCount * ts * 0.5 + 120, 0, -128))
     end
    end
    -- Move boss to an intact interior or rim cell for variety.
-   local bgi = (wave % 3) - 1
-   local bgy = ((wave + 1) % 3) - 1
+   local bBase = (cIdx == 0) and 0 or math.floor(cIdx + 0.5)
+   local bgi = bBase + ((wave % 3) - 1)
+   local bgy = bBase + (((wave + 1) % 3) - 1)
    local bTile = sStr.tiles["et_tile_" .. bgi .. "_" .. bgy]
    if bTile and not bTile.collapsed and bTile.state ~= "rising" then
     sStr.boss:SetAbsOrigin(makeVec(bTile.center.x, bTile.center.y, -128))
     sStr.lastSafePos = sStr.boss:GetAbsOrigin()
    else
-    sStr.boss:SetAbsOrigin(makeVec(0, (spec.half + 0.5) * ts + 120, -128))
+    sStr.boss:SetAbsOrigin(makeVec(0, gCount * ts * 0.5 + 120, -128))
     sStr.lastSafePos = sStr.boss:GetAbsOrigin()
    end
    ET.recordHeroMotion(sStr, env.now)
@@ -1266,7 +1287,7 @@ local function testConnectivityAndMultiSpiritStress(env)
    end
    assert(#sStr.spirits == 0, spec.name .. " wave " .. wave .. " spirits did not return")
    for _, h in ipairs(hs) do
-    if not h:IsAlive() then h:RespawnHero() h:SetAbsOrigin(makeVec((spec.half + 0.5) * ts + 120, 0, -128)) end
+    if not h:IsAlive() then h:RespawnHero() h:SetAbsOrigin(makeVec(gCount * ts * 0.5 + 120, 0, -128)) end
    end
    checkAllInvariants("wave#" .. wave .. "_end")
    if Floor.getDestructionStats(sStr).exceedsThreshold then
@@ -1295,11 +1316,11 @@ function M.run()
   testEightSpiritsRolesAndInterception(env)
   testSquareStompTelegraphAndSplitterParity(env)
   testConnectivityAndMultiSpiritStress(env)
-  testInner5280Pacing(env)
+  testInner3840Pacing(env)
  end)
  env.restore()
  if not ok then error(err, 0) end
- print("[WC] check_pkg6_et_8spirits passed (inner_5280 11x11x480, 240u +/-2760 rim A*, 60/61 threshold, 8 spirits 4P+4I, centered telegraph, Earth Splitter Valve parity + pull + guards, connectivity-preserving 11x11+9x9 stress, 61/121 pacing <=100s)")
+ print("[WC] check_pkg6_et_8spirits passed (inner_3840 8x8x480, 240u +/-2040 rim A*, 31/32 threshold, 8 spirits 4P+4I, centered telegraph, Earth Splitter Valve parity + pull + guards, connectivity-preserving 8x8+11x11+9x9 stress, 32/64 pacing <=75s)")
  return true
 end
 

@@ -943,6 +943,30 @@ local function runSuite()
   ArenaCfg.PROFILES.inner_5280 = savedInnerProf
   ArenaCfg.ACTIVE_PROFILE = "current_6000"
   assert(okInnerRun, errInnerRun)
+
+  -- (e9) inner_3840 (Option A 8x8) full labyrinth, corridors, enchant swap & 100% abort cleanup
+  resetEnv()
+  local ok3840Run, err3840Run = pcall(function()
+   ArenaCfg.ACTIVE_PROFILE = "inner_3840"
+   local mgr38 = makeManager({ x = 180, y = 0, z = -128 })
+   mgr38:start("treant", 1, now)
+   local ctx38 = mgr38.active.treantCtx
+   local nTrees38 = #ctx38.forestTrees
+   assert(nTrees38 >= 40 and nTrees38 <= 140, "inner_3840 must spawn 40..140 trees, got " .. tostring(nTrees38))
+   for _, ct in ipairs(createdTrees) do
+    assert(ct.model == "models/props_tree/tree_pine_01_heavysnow.vmdl")
+    assert(dist2D(ct.pos, { x = 0, y = 0 }) >= 460, "inner_3840 clearing must be 460u")
+    assert(math.abs(ct.pos.x) >= 210 and math.abs(ct.pos.y) >= 210, "inner_3840 cardinal corridor must be 210u half")
+    assert(math.abs(math.abs(ct.pos.x) - math.abs(ct.pos.y)) / math.sqrt(2) >= 129.5,
+     "inner_3840 diagonal corridor must stay open")
+    assert(math.abs(ct.pos.x) <= 1540 and math.abs(ct.pos.y) <= 1540, "inner_3840 maxCoord must be 1540")
+   end
+   mgr38:abort("w1_c_inner_3840_cleanup")
+   for _, ct in ipairs(createdTrees) do assert(ct.entity:IsNull()) end
+   assert(countLiveParticles() == 0 and #particles.doubleOps == 0, "Abort on inner_3840 leaked FX")
+  end)
+  ArenaCfg.ACTIVE_PROFILE = "inner_3840"
+  assert(ok3840Run, err3840Run)
  end
 
  print("[WC] check_pkg5_treant passed")

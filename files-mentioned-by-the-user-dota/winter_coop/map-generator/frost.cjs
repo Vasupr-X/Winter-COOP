@@ -1,11 +1,13 @@
 const fs=require('fs'),path=require('path')
 const profileArg=process.argv.slice(2).find(a=>a.startsWith('--profile='))
-const profileName=profileArg?profileArg.slice('--profile='.length):(process.env.WC_MAP_PROFILE||'inner_5280')
-const isInner=profileName==='inner_5280'
+const profileName=profileArg?profileArg.slice('--profile='.length):(process.env.WC_MAP_PROFILE||'inner_3840')
+const isInner3840=profileName==='inner_3840'
+const isInner5280=profileName==='inner_5280'
+const isInner=isInner3840||isInner5280
 const enlarged=profileName==='enlarged_9000'
 const S=isInner?-120:(enlarged?1500:0),scale=enlarged?1.5:1.0,step=enlarged?4:3,halfSpan=enlarged?8192:6144
 const rInner=1000*scale,rIceOuter=1340*scale,rBridgeMax=1512*scale,rMedallion=isInner?530:(886*scale),bridgeHalf=332*scale
-const courtAperture=2640,courtRimOuter=2880
+const courtAperture=isInner3840?1920:2640,courtRimOuter=isInner3840?2160:2880
 const dir=path.join(__dirname,'../content/dota_addons/winter_coop/materials/wc_frost')
 fs.mkdirSync(dir,{recursive:true})
 const N=4096,buf=Buffer.alloc(18+3*N*N)
@@ -37,13 +39,15 @@ for(let j=0,p=18;j<N;j++)for(let i=0;i<N;i++){
  let row=floor(v/96),col=u+row*81,dx=seam(col,172),dy=seam(v,96)
  let bevel=min(dx,dy,(dx+dy-8)*.72),stone=116+38*(rnd(floor(col/172),row)-.5)+22*n+21*fine+13*grain-51*sat(1-bevel/6)+17*sat(1-abs(bevel-9)/4)
  if(isInner&&sq<=courtAperture){
-  // Subtle 480u tile mortar grid aligned with et_tile_* Hammer brush seams (+/-240, +/-720, ..., +/-2640).
-  let tileSeam=min(seam(x-240,480),seam(y-240,480))
+  // Subtle 480u tile mortar grid aligned 1:1 with et_tile_* Hammer brush seams.
+  // inner_3840 (8x8 even): 0, +/-480, +/-960, +/-1440, +/-1920.
+  // inner_5280 (11x11 odd): +/-240, +/-720, ..., +/-2640.
+  let tileSeam=isInner3840?min(seam(x,480),seam(y,480)):min(seam(x-240,480),seam(y-240,480))
   stone=stone-32*sat(1-tileSeam/5)+12*sat(1-abs(tileSeam-9)/4)
  }
  let R=stone*.87,G=stone,B=stone*1.16
  if(isInner&&sq>courtAperture&&sq<=courtRimOuter){
-  let curbJoint=min(seam(x-240,240),seam(y-240,240))
+  let curbJoint=isInner3840?min(seam(x,240),seam(y,240)):min(seam(x-240,240),seam(y-240,240))
   let slate=80+24*(rnd(floor(x/240),floor(y/240))-.5)+18*n+14*fine+10*grain-30*sat(1-curbJoint/6)
   R=slate*.78;G=slate*.88;B=slate*1.04
  }
@@ -59,7 +63,7 @@ for(let j=0,p=18;j<N;j++)for(let i=0;i<N;i++){
     R=198+fine*25;G=171+fine*25;B=114;amount-=.48
    }
   }
-  // Unmistakable crisp square perimeter curb straddling max(|x|,|y|) = 2640 + outer rim lip at 2880.
+  // Unmistakable crisp square perimeter curb straddling max(|x|,|y|) = courtAperture + outer rim lip at courtRimOuter.
   let dBorder=abs(sq-courtAperture)
   if(dBorder<=30){
    amount=-1

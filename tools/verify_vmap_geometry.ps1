@@ -14,7 +14,7 @@
 .PARAMETER OverviewTxtPath
     Optional explicit path to resource/overviews/winter_coliseum.txt.
 .PARAMETER ExpectedProfile
-    Expected arena geometry profile: inner_5280 (default), enlarged_9000, or current_6000.
+    Expected arena geometry profile: inner_3840 (default), inner_5280, enlarged_9000, or current_6000.
 .PARAMETER JsonOut
     Optional path to write a UTF-8 no-BOM JSON verification summary.
 #>
@@ -22,8 +22,8 @@ param(
     [string]$RepoRoot = "",
     [string]$VmapPath = "",
     [string]$OverviewTxtPath = "",
-    [ValidateSet("inner_5280", "enlarged_9000", "current_6000")]
-    [string]$ExpectedProfile = "inner_5280",
+    [ValidateSet("inner_3840", "inner_5280", "enlarged_9000", "current_6000")]
+    [string]$ExpectedProfile = "inner_3840",
     [string]$JsonOut = ""
 )
 
@@ -65,6 +65,27 @@ function Write-Utf8NoBomLocal([string]$FilePath, [string]$Content) {
 }
 
 $Profiles = @{
+    "inner_3840" = @{
+        gridMin = 0
+        gridMax = 7
+        etGridHalf = 3.5
+        etTileSize = 480.0
+        tileHalf = 240.0
+        tileOriginZ = -168.0
+        tileMinZ = -208.0
+        tileMaxZ = -128.0
+        expectedTileCount = 64
+        worldBoundsMin = "-6144 -6144 0"
+        worldBoundsMax = "6144 6144 0"
+        courtHalf = 2160.0
+        apertureHalf = 1920.0
+        requireRockwallRim = $true
+        requireBlackAbyss = $true
+        requireNavWalkable = $true
+        overviewPosX = "-6144"
+        overviewPosY = "6144"
+        overviewScale = "12.0"
+    }
     "inner_5280" = @{
         etGridHalf = 5
         etTileSize = 480.0
@@ -414,7 +435,9 @@ foreach ($rawLine in [System.IO.File]::ReadLines($vmapResolved)) {
 $seenTiles = @{}
 $dupTiles = New-Object System.Collections.Generic.List[string]
 $badTileNames = New-Object System.Collections.Generic.List[string]
-$G = [int]$spec.etGridHalf
+$GMin = if ($spec.ContainsKey("gridMin")) { [int]$spec.gridMin } else { -[int]$spec.etGridHalf }
+$GMax = if ($spec.ContainsKey("gridMax")) { [int]$spec.gridMax } else { [int]$spec.etGridHalf }
+$CenterIdx = ($GMin + $GMax) * 0.5
 $T = [double]$spec.etTileSize
 $H = [double]$spec.tileHalf
 $oz = [double]$spec.tileOriginZ
@@ -433,13 +456,13 @@ foreach ($tile in $etTiles) {
     }
     $seenTiles[$tname] = $tile
 
-    if ($ti -lt (-$G) -or $ti -gt $G -or $tj -lt (-$G) -or $tj -gt $G) {
-        $errors.Add("Tile '$tname' is outside expected grid [-$G..$G] x [-$G..$G] for profile '$ExpectedProfile'.")
+    if ($ti -lt $GMin -or $ti -gt $GMax -or $tj -lt $GMin -or $tj -gt $GMax) {
+        $errors.Add("Tile '$tname' is outside expected grid [$GMin..$GMax] x [$GMin..$GMax] for profile '$ExpectedProfile'.")
         continue
     }
 
-    $expOx = $ti * $T
-    $expOy = $tj * $T
+    $expOx = ($ti - $CenterIdx) * $T
+    $expOy = ($tj - $CenterIdx) * $T
     if ($null -eq $tile.origin) {
         $errors.Add("Tile '$tname' is missing entity origin.")
     } else {
@@ -513,8 +536,8 @@ foreach ($tile in $etTiles) {
 }
 
 $missingTiles = New-Object System.Collections.Generic.List[string]
-for ($i = -$G; $i -le $G; $i++) {
-    for ($j = -$G; $j -le $G; $j++) {
+for ($i = $GMin; $i -le $GMax; $i++) {
+    for ($j = $GMin; $j -le $GMax; $j++) {
         $expectedName = "et_tile_${i}_${j}"
         if (-not $seenTiles.ContainsKey($expectedName)) {
             $missingTiles.Add($expectedName)

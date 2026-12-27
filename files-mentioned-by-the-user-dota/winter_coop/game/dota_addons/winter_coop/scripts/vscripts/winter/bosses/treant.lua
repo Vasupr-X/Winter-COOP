@@ -254,7 +254,7 @@ function TreantBoss.pointToSegmentDist2D(p,a,b)
 end
 
 -- Parameterized arena bounds sourced dynamically from winter.arena_cfg.active(),
--- with clean profile override fallback (e.g. inner_5280) before arena_cfg profile registration.
+-- with clean profile override fallback (e.g. inner_3840 / inner_5280) before arena_cfg profile registration.
 function TreantBoss.getArenaBounds(cfg)
  local F=cfg or C.forest
  local L=F.labyrinth

@@ -1,4 +1,4 @@
--- Standalone L2 verification for Ancient Winter Colosseum dressing, central 5280x5280
+-- Standalone L2 verification for Ancient Winter Colosseum dressing, central 3840x3840
 -- exclusion zone (full scaled bounding footprints!), flat Z=0 outer-ring playability,
 -- VPK path integrity (patch 7052), precache, Start Hall gate isolation, and removal of
 -- dead Elder Titan tile-collapse Hall hooks.
@@ -219,7 +219,7 @@ check("vpk_paths_and_no_frostivus_tree", function()
   assert(precachedFxSet[fx], "Config particle not precached (" .. k .. "): " .. fx)
  end
 
- ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+ ArenaCfg.ACTIVE_PROFILE = "inner_3840"
  Hall.init()
  for _, p in ipairs(env.props) do
   assert(not p._model:find("frostivus_tree", 1, true), "FORBIDDEN frostivus_tree spawned: " .. p._model)
@@ -232,7 +232,7 @@ check("vpk_paths_and_no_frostivus_tree", function()
  end
 end)
 
--- 2. Central 5280x5280 square ([-2640, 2640]^2) 100% FREE of ALL props & obstructions (full footprint!)
+-- 2. Central 3840x3840 square ([-1920, 1920]^2) 100% FREE of ALL props & obstructions (full footprint!)
 check("central_court_100pct_free_full_footprint", function()
  local r = DressingCfg.RULES
  local half = r.courtHalf
@@ -426,12 +426,12 @@ check("outer_ring_playability_clearances", function()
  end
  assert(minInterArc >= r.minInterArcClear, string.format("Inter-arc clearance %.0f < %d", minInterArc, r.minInterArcClear))
 
- -- Confirm NO legacy symmetric mid-wing outer_wing pines or diag_wall props in inner_5280
+ -- Confirm NO legacy symmetric mid-wing outer_wing pines or diag_wall props in inner_3840
  for _, dp in ipairs(Hall.dressingProps) do
-  assert(dp.zone ~= "diag_wall", "inner_5280 should not spawn legacy diag_wall props")
-  assert(dp.zone ~= "abyss_lip", "inner_5280 should not spawn abyss_lip icicles overhanging central court")
+  assert(dp.zone ~= "diag_wall", "inner_3840 should not spawn legacy diag_wall props")
+  assert(dp.zone ~= "abyss_lip", "inner_3840 should not spawn abyss_lip icicles overhanging central court")
   if dp.zone == "outer_wing" then
-   assert(dp.key == "tree", "inner_5280 outer_wing should only keep perimeter-outside trees, found " .. dp.key)
+   assert(dp.key == "tree", "inner_3840 outer_wing should only keep perimeter-outside trees, found " .. dp.key)
   end
  end
 
@@ -515,7 +515,7 @@ end)
 -- 7. Dead Elder Titan Hall collapse/restore hooks cleanly removed
 check("no_legacy_hall_tile_collapse_hooks", function()
  for _, sym in ipairs({ "tileIndexForXY", "onTileCollapsed", "onTileRestored", "onTilesRestored", "tileProps", "collapsedTiles" }) do
-  assert(Hall[sym] == nil, "Hall." .. sym .. " must be removed now that central 5280x5280 court is empty")
+  assert(Hall[sym] == nil, "Hall." .. sym .. " must be removed now that central court is empty")
  end
  local etPath = vscripts .. "/winter/bosses/elder_titan.lua"
  local tfPath = vscripts .. "/winter/bosses/titan_floor.lua"
@@ -531,15 +531,25 @@ check("no_legacy_hall_tile_collapse_hooks", function()
  assert(Floor._wcHallHooked == nil, "titan_floor.lua must not have _wcHallHooked after loading elder_titan.lua")
 end)
 
--- 8. Multi-profile compatibility (current_6000 & enlarged_9000)
+-- 8. Multi-profile compatibility (inner_5280, current_6000 & enlarged_9000)
 check("multi_profile_compatibility", function()
  local orig = ArenaCfg.ACTIVE_PROFILE
+ resetEnv()
+ ArenaCfg.ACTIVE_PROFILE = "inner_5280"
+ Hall.init()
+ assert(#Hall.arcStats == 4, "inner_5280 must still spawn 4 outer-ring stone arcs")
+ assert(Hall.throne:GetAbsOrigin().y == 5040)
+ assert(Hall.pads[1].v.y == -4288)
+ assert(Hall.gates[1].v.y == -3940)
+ for _, p in ipairs(env.props) do
+  assert(not p._model:find("frostivus_tree", 1, true), "inner_5280 must NOT spawn frostivus_tree")
+ end
  for _, prof in ipairs({ { id = "current_6000", ty = 5160, py = -4408, gy = -4060 }, { id = "enlarged_9000", ty = 6660, py = -5908, gy = -5560 } }) do
   resetEnv()
   ArenaCfg.ACTIVE_PROFILE = prof.id
   Hall.init()
-  assert(#Hall.arcStats == 0, prof.id .. " must NOT spawn inner_5280 outer-ring stone arcs")
-  assert(#Hall.combatBlocks == 0, prof.id .. " must NOT spawn inner_5280 outer-ring combat blocks")
+  assert(#Hall.arcStats == 0, prof.id .. " must NOT spawn inner outer-ring stone arcs")
+  assert(#Hall.combatBlocks == 0, prof.id .. " must NOT spawn inner outer-ring combat blocks")
   assert(Hall.throne:GetAbsOrigin().y == prof.ty, prof.id .. " throne Y mismatch")
   assert(Hall.pads[1].v.y == prof.py, prof.id .. " pad Y mismatch")
   assert(Hall.gates[1].v.y == prof.gy, prof.id .. " gate Y mismatch")
