@@ -221,7 +221,8 @@ end
 
 local function clampGridPos(st,x,y)
  local c=st.center
- local maxBound=(st.cfg.gridHalf or 3)*(st.cfg.tileSize or 1216)
+ local cfg=st.cfg or ET.CFG
+ local maxBound=(st.gridHalf or cfg.gridHalf or 3)*(st.tileSize or cfg.tileSize or 1216)
  local cx=math.max(c.x-maxBound,math.min(c.x+maxBound,x))
  local cy=math.max(c.y-maxBound,math.min(c.y+maxBound,y))
  return cx,cy
@@ -231,8 +232,9 @@ local function tileDestVec(t)
  return GetGroundPosition(Vector(t.center.x,t.center.y,t.center.z or 128),nil)
 end
 
--- Plan 8 Astral Spirits: 4 pursuers (round-robin on living heroes) + 4 intelligent interceptors
--- projecting live observed hero velocity onto distinct unreserved intact tile centers.
+-- Plan Astral Spirits sequentially (4 pursuers + 4 intelligent interceptors on default config):
+-- every spirit simulates connectivity against ALL already-planned + active reserved/warning tiles,
+-- protects Titan's footing box, and selects high-value interior chasm/corridor-narrowing tiles.
 function ET.planSpirits(st)
  local heroes={}
  local o=st.boss:GetAbsOrigin()
@@ -253,73 +255,73 @@ function ET.planSpirits(st)
  if #heroes==0 then return {} end
 
  local cfg=st.cfg or ET.CFG
- local ts=cfg.tileSize or 480
+ local ts=st.tileSize or cfg.tileSize or 480
  local targetTotal=math.max(cfg.spiritCount or 8,#heroes)
  local pursuerTarget=math.min(targetTotal,math.max(cfg.spiritPursuerCount or math.ceil(targetTotal*0.5),#heroes))
  local interceptorTarget=math.max(0,targetTotal-pursuerTarget)
 
  local intactTiles={}
- local intactByCoord={}
  for _,t in pairs(st.tiles or {}) do
-  if Floor.isDestructible(t) and not t.collapsed and not ET.isInsideTile(o,t) then
+  local blocked=t.collapsed==true or t.state=="collapsed" or t.state=="rising" or t.rise~=nil
+  local bossOn=Floor.isBossOnTile and Floor.isBossOnTile(st,t,o) or ET.isInsideTile(o,t)
+  if Floor.isDestructible(t) and not blocked and not bossOn then
    intactTiles[#intactTiles+1]=t
-   intactByCoord[tostring(t.gx)..":"..tostring(t.gy)]=true
   end
  end
  table.sort(intactTiles,function(a,b) return tostring(a.id)<tostring(b.id) end)
 
- local function intactNeighborCount(t)
-  local n=0
-  for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
-   if intactByCoord[tostring(t.gx+d[1])..":"..tostring(t.gy+d[2])] then n=n+1 end
-  end
-  return n
- end
-
- local plannedReserved={}
+ -- Accumulate all active reservations, stomping tiles, and foreign warnings BEFORE sequential planning.
+ local plannedBlocked={}
  for tileId,owner in pairs(st.reservedTiles or {}) do
-  if owner then plannedReserved[tileId]=true end
+  if owner and (type(owner)~="table" or not owner.disposed) then
+   plannedBlocked[tileId]=true
+  end
+ end
+ for _,sp in ipairs(st.spirits or {}) do
+  if sp and not sp.disposed then
+   if sp.reservedTileId then plannedBlocked[sp.reservedTileId]=true end
+   if sp.stompRecord and sp.stompRecord.tiles then
+    for tile in pairs(sp.stompRecord.tiles) do
+     if tile and tile.id then plannedBlocked[tile.id]=true end
+    end
+   end
+  end
+ end
+ for tileId,t in pairs(st.tiles or {}) do
+  if t and not t.collapsed and t.state~="rising" and t.rise==nil and t.warnings and next(t.warnings) then
+   plannedBlocked[tileId]=true
+  end
  end
 
- local function pickNearestTile(px,py,preferUnreserved,forwardOrigin,fwdX,fwdY)
-  local passes=preferUnreserved and {true,false} or {false}
-  for _,requireFree in ipairs(passes) do
-   local bestFwd,bestFwdScore=nil,math.huge
-   local bestAny,bestAnyScore=nil,math.huge
-   for _,t in ipairs(intactTiles) do
-    if not requireFree or not plannedReserved[t.id] then
-     local dx=t.center.x-px
-     local dy=t.center.y-py
-     local d=math.sqrt(dx*dx+dy*dy)
-     local score=d
+ local function pickBestSafeTile(role,anchorX,anchorY,heroPos,forwardOrigin,fwdX,fwdY)
+  local anchorPos=Vector(anchorX,anchorY,st.center.z or 0)
+  local bestFwd,bestFwdScore=nil,-math.huge
+  local bestAny,bestAnyScore=nil,-math.huge
+  for _,t in ipairs(intactTiles) do
+   if not plannedBlocked[t.id] then
+    local ok=Floor.canSafelyDestroyTile(st,t,o,heroes,plannedBlocked)
+    if ok then
+     local score=Floor.scoreDestructionCandidate(st,t,{
+      role=role,
+      anchorPos=anchorPos,
+      heroPos=heroPos,
+      heroes=heroes,
+      extraBlockedIds=plannedBlocked,
+     })
      if forwardOrigin then
-      local nb=intactNeighborCount(t)
-      if nb>=1 then score=score-ts*0.15 end
       local fx=t.center.x-forwardOrigin.x
       local fy=t.center.y-forwardOrigin.y
-      local dot=fx*fwdX+fy*fwdY
-      if dot>0 and score<bestFwdScore then
+      if (fx*fwdX+fy*fwdY)>0 and score>bestFwdScore then
        bestFwd,bestFwdScore=t,score
       end
      end
-     if score<bestAnyScore then
+     if score>bestAnyScore then
       bestAny,bestAnyScore=t,score
      end
     end
    end
-   if bestFwd then return bestFwd end
-   if bestAny then return bestAny end
   end
-  return nil
- end
-
- local function pickHeroContainingTile(pos,requireFree)
-  for _,t in ipairs(intactTiles) do
-   if (not requireFree or not plannedReserved[t.id]) and ET.isInsideTile(pos,t) then
-    return t
-   end
-  end
-  return nil
+  return bestFwd or bestAny
  end
 
  local plans={}
@@ -327,13 +329,13 @@ function ET.planSpirits(st)
  for i=1,pursuerTarget do
   local rec=heroes[((i-1)%#heroes)+1]
   local isPrimary=(i<=#heroes)
-  local tile=pickHeroContainingTile(rec.pos,true)
-   or pickNearestTile(rec.pos.x,rec.pos.y,true,nil,0,0)
-  if tile then plannedReserved[tile.id]=true end
+  local tile=pickBestSafeTile("pursuer",rec.pos.x,rec.pos.y,rec.pos,nil,0,0)
+  if tile then plannedBlocked[tile.id]=true end
   local dest=tile and tileDestVec(tile) or rec.pos
   plans[#plans+1]={
    dest=dest,
    targetTile=tile,
+   skipTileDrop=(tile==nil),
    targetHero=rec.hero,
    role="pursuer",
    mode="pursue",
@@ -366,7 +368,7 @@ function ET.planSpirits(st)
    local rdx,rdy=rotateVec2(mot.dirX,mot.dirY,prof.ang)
    local leadDist=math.max(ts*0.85,math.min(ts*2.5,mot.speed*leadTime*prof.leadScale))
    local px,py=clampGridPos(st,rec.pos.x+rdx*leadDist,rec.pos.y+rdy*leadDist)
-   tile=pickNearestTile(px,py,true,prof.strictFwd and rec.pos or nil,mot.dirX,mot.dirY)
+   tile=pickBestSafeTile("interceptor",px,py,rec.pos,prof.strictFwd and rec.pos or nil,mot.dirX,mot.dirY)
   else
    local ax,ay=rec.pos.x-o.x,rec.pos.y-o.y
    local al=math.sqrt(ax*ax+ay*ay)
@@ -380,13 +382,14 @@ function ET.planSpirits(st)
    local rdx,rdy=rotateVec2(bx,by,ang)
    local flankDist=ts*1.1
    local px,py=clampGridPos(st,rec.pos.x+rdx*flankDist,rec.pos.y+rdy*flankDist)
-   tile=pickNearestTile(px,py,true,rec.pos,rdx,rdy)
+   tile=pickBestSafeTile("interceptor",px,py,rec.pos,rec.pos,rdx,rdy)
   end
-  if tile then plannedReserved[tile.id]=true end
+  if tile then plannedBlocked[tile.id]=true end
   local dest=tile and tileDestVec(tile) or rec.pos
   plans[#plans+1]={
    dest=dest,
    targetTile=tile,
+   skipTileDrop=(tile==nil),
    targetHero=rec.hero,
    role="interceptor",
    mode="interceptor",

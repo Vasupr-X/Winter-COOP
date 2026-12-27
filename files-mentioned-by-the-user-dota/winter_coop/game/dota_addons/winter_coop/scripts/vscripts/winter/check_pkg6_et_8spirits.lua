@@ -928,17 +928,375 @@ local function testInner5280Pacing(env)
  print("[WC] inner_5280 ET pacing (61/121 -> Restorative Stomp): " .. table.concat(times, ", "))
 end
 
+local function testConnectivityAndMultiSpiritStress(env)
+ local Arena = require("winter.arena")
+ local Run = require("winter.run")
+ local Manager = require("winter.encounters.manager")
+ local ET = require("winter.bosses.elder_titan")
+ local Floor = require("winter.bosses.titan_floor")
+ local Spirit = require("winter.bosses.titan_spirit")
+ require("winter.bosses.titan_modifiers")
+
+ -- Helper to build an isolated ET encounter state on an arbitrary gridHalf x tileSize.
+ local function startCustomGrid(gridHalf, tileSize, team)
+  env.populateGridBrushes(gridHalf, tileSize, -168)
+  Arena.center = makeVec(0, 0, -128)
+  Arena.foes = {}
+  local mgr = Manager.new({ timeFn = function() return env.now end })
+  mgr:bind({ arena = Arena, run = Run, runState = Run.new(), team = team })
+  ET.init()
+  mgr:start("boss_elder_titan", 4, env.now)
+  local st = assert(mgr.active.etState)
+  st.cfg = {}
+  for k, v in pairs(ET.effectiveCfg(ET.CFG)) do st.cfg[k] = v end
+  st.cfg.gridHalf = gridHalf
+  st.cfg.tileSize = tileSize
+  st.cfg.rimCenterOffset = (gridHalf + 0.5) * tileSize + math.min(tileSize * 0.5, 120)
+  st.cfg.rimWidth = 240
+  st.cfg.north = (gridHalf + 0.5) * tileSize
+  st.gridHalf = gridHalf
+  st.tileSize = tileSize
+  st.tiles = ET.buildTileGrid({ x = 0, y = 0, z = -128 }, st.cfg)
+  for _, tile in pairs(st.tiles) do
+   assert(Floor.mount(tile, st.cfg, mgr) == true, "mount failed for " .. tostring(tile.id))
+  end
+  st.floorNav = Floor.bind(st)
+  st.nextActionAt = env.now + 9999
+  st.boss:SetAbsOrigin(makeVec(-tileSize * 2, 0, -128))
+  st.lastSafePos = st.boss:GetAbsOrigin()
+  return mgr, st
+ end
+
+ -- 1. Diagonal non-connectivity + Titan isolation + 56u footing box + 1x1 / 2x2 islands + hero escape trap.
+ local h1 = env.makeUnit("npc_dota_hero_sven", makeVec(1440, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ local h2 = env.makeUnit("npc_dota_hero_lina", makeVec(1440, 480, -128), DOTA_TEAM_GOODGUYS, true, 1)
+ local team = { [0] = h1, [1] = h2 }
+ local mgr, st = startCustomGrid(5, 480, team)
+
+ -- 1a. Diagonal pinch around empty interior (0,0): all 4 diagonal neighbors remain intact.
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_1_0"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_-1_0"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_0_1"]) == true)
+ local okDiag, reasonDiag = Floor.canSafelyDestroyTile(st, st.tiles["et_tile_0_-1"], st.boss:GetAbsOrigin(), team, {})
+ assert(okDiag == false and reasonDiag == "disconnects_island",
+  "closing diagonal pinch around (0,0) must be rejected (got " .. tostring(okDiag) .. ", " .. tostring(reasonDiag) .. ")")
+ -- Confirm analyzeConnectivity flags diagonal-only contact as an isolated island.
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_0_-1"]) == true)
+ local repDiag = Floor.analyzeConnectivity(st)
+ assert(repDiag.connected == false and repDiag.isolatedComponents == 1 and repDiag.unreachableIntact == 1,
+  "diagonal-only tile (0,0) must be reported isolated")
+ assert(repDiag.isolatedTiles[1] == "et_tile_0_0" and not repDiag.isCellReachable(0, 0) and repDiag.isCellReachable(6, 0))
+ Floor.restoreAll(mgr, st, { animate = false })
+
+ -- 1b. Titan isolation prevention (3 orthogonal neighbors collapsed -> 4th rejected) + 56u footing box.
+ st.boss:SetAbsOrigin(makeVec(0, 0, -128))
+ st.lastSafePos = st.boss:GetAbsOrigin()
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_1_0"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_-1_0"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_0_1"]) == true)
+ local okBoss4, reasonBoss4 = Floor.canSafelyDestroyTile(st, st.tiles["et_tile_0_-1"], st.boss:GetAbsOrigin(), team, {})
+ assert(okBoss4 == false and reasonBoss4 == "disconnects_island",
+  "4th neighbor around Titan must be rejected (got " .. tostring(okBoss4) .. ", " .. tostring(reasonBoss4) .. ")")
+ local okBossSelf, reasonBossSelf = Floor.canSafelyDestroyTile(st, st.tiles["et_tile_0_0"], st.boss:GetAbsOrigin(), team, {})
+ assert(okBossSelf == false and reasonBossSelf == "boss_occupied", "Titan tile must be protected")
+ local okBossBlocked, reasonBossBlocked = Floor.canSafelyDestroyTile(st, st.tiles["et_tile_2_2"], st.boss:GetAbsOrigin(), team, { et_tile_0_0 = true })
+ assert(okBossBlocked == false and reasonBossBlocked == "boss_cell_blocked", "extraBlocked containing Titan cell must be rejected")
+ Floor.restoreAll(mgr, st, { animate = false })
+
+ -- Footing box straddling seam: x=296 is exactly 56u outside et_tile_0_0 edge (x=240).
+ st.boss:SetAbsOrigin(makeVec(296, 0, -128))
+ local okEdge, rEdge = Floor.canSafelyDestroyTile(st, st.tiles["et_tile_0_0"], st.boss:GetAbsOrigin(), team, {})
+ assert(okEdge == false and rEdge == "boss_occupied", "Titan 56u footing margin must protect adjacent tile at exact boundary")
+ local okCur, rCur = Floor.canSafelyDestroyTile(st, st.tiles["et_tile_1_0"], st.boss:GetAbsOrigin(), team, {})
+ assert(okCur == false and rCur == "boss_occupied", "Titan center tile must be protected")
+ st.boss:SetAbsOrigin(makeVec(297, 0, -128))
+ assert(Floor.canSafelyDestroyTile(st, st.tiles["et_tile_0_0"], st.boss:GetAbsOrigin(), team, {}) == true,
+  "tile strictly past 56u footing margin should be destroyable when connected")
+ st.boss:SetAbsOrigin(makeVec(-1440, 0, -128))
+
+ -- 1c. 2x2 isolated block prevention: 11 of 12 orthogonal ring tiles collapsed -> 12th rejected.
+ local ring12 = {
+  { -1, 0 }, { -1, 1 }, { 0, -1 }, { 1, -1 }, { 2, 0 }, { 2, 1 }, { 0, 2 }, { 1, 2 },
+ }
+ for _, rc in ipairs(ring12) do
+  local id = "et_tile_" .. rc[1] .. "_" .. rc[2]
+  if not (rc[1] == 1 and rc[2] == 2) then
+   assert(Floor.drop(mgr, st, st.tiles[id]) == true)
+  end
+ end
+ local okBlock, rBlock = Floor.canSafelyDestroyTile(st, st.tiles["et_tile_1_2"], st.boss:GetAbsOrigin(), team, {})
+ assert(okBlock == false and rBlock == "disconnects_island",
+  "closing 2x2 interior island must be rejected (got " .. tostring(okBlock) .. ", " .. tostring(rBlock) .. ")")
+ Floor.restoreAll(mgr, st, { animate = false })
+
+ -- 1d. Hero on interior tile: moating hero rejected; dropping hero tile alone allowed; simultaneous last-escape trap rejected.
+ h1:SetAbsOrigin(makeVec(0, 0, -128))
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_1_0"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_-1_0"]) == true)
+ assert(Floor.drop(mgr, st, st.tiles["et_tile_0_1"]) == true)
+ assert(Floor.canSafelyDestroyTile(st, st.tiles["et_tile_0_-1"], st.boss:GetAbsOrigin(), team, {}) == false,
+  "cannot moat living hero on (0,0)")
+ assert(Floor.canSafelyDestroyTile(st, st.tiles["et_tile_0_0"], st.boss:GetAbsOrigin(), team, {}) == true,
+  "dropping hero tile (0,0) with intact escape neighbor (0,-1) must remain allowed")
+ local okTrap, rTrap = Floor.canSafelyDestroyTile(st, st.tiles["et_tile_0_0"], st.boss:GetAbsOrigin(), team, { ["et_tile_0_-1"] = true })
+ assert(okTrap == false and rTrap == "hero_trapped",
+  "dropping hero tile together with last orthogonal escape tile must be rejected (got " .. tostring(okTrap) .. ", " .. tostring(rTrap) .. ")")
+ mgr:abort("conn_part1_done")
+ assertCleanState(env, mgr, st, team)
+
+ -- 2. Sequential planning: only 1 tile can drop safely without breaking connectivity -> 1 reserved, 7 skipTileDrop.
+ local hSolo = env.makeUnit("npc_dota_hero_sven", makeVec(0, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ local soloTeam = { [0] = hSolo }
+ local mSeq, sSeq = startCustomGrid(2, 480, soloTeam)
+ sSeq.boss:SetAbsOrigin(makeVec(960, 960, -128)) -- (2,2), directly adjacent to rim
+ for gx = -2, 2 do
+  for gy = -2, 2 do
+   local keep = (gx == 2 and gy == 2) or (gx == 0 and gy == 0) or (gx == 0 and gy == 1) or (gx == 0 and gy == 2)
+   if not keep then
+    assert(Floor.drop(mSeq, sSeq, sSeq.tiles["et_tile_" .. gx .. "_" .. gy]) == true)
+   end
+  end
+ end
+ local plansSeq = ET.planSpirits(sSeq)
+ assert(#plansSeq == 8, "expected 8 spirit plans")
+ local withTile, skippedCount = 0, 0
+ for _, p in ipairs(plansSeq) do
+  if p.targetTile then
+   withTile = withTile + 1
+   assert(p.targetTile.id == "et_tile_0_0" and not p.skipTileDrop, "only leaf et_tile_0_0 may be planned")
+  else
+   skippedCount = skippedCount + 1
+   assert(p.skipTileDrop == true, "unassigned plans must set skipTileDrop=true")
+  end
+ end
+ assert(withTile == 1 and skippedCount == 7, "sequential planning must assign 1 safe tile and skip 7 (got " .. withTile .. "/" .. skippedCount .. ")")
+ assert(ET.castAstralSpirits(mSeq, sSeq) == true)
+ local resCount, skipSp = 0, 0
+ for _, sp in ipairs(sSeq.spirits) do
+  if sp.targetTile then resCount = resCount + 1 else assert(sp.skipTileDrop == true) skipSp = skipSp + 1 end
+ end
+ assert(resCount == 1 and skipSp == 7, "Spirit.send must honor skipTileDrop and never grab illegal tiles")
+ mSeq:abort("conn_seq_done")
+ assertCleanState(env, mSeq, sSeq, soloTeam)
+
+ -- 3. Pre-execution re-validation (startStomp, finishStomp connectivity shift, finishStomp boss footing, concurrent race).
+ local hPre = env.makeUnit("npc_dota_hero_sven", makeVec(0, -480, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ local preTeam = { [0] = hPre }
+ local mPre, sPre = startCustomGrid(5, 480, preTeam)
+ sPre.boss:SetAbsOrigin(makeVec(-1440, 0, -128))
+
+ -- 3a. startStomp: target becomes a bridge mid-flight -> never warned; fallback or skipTileDrop.
+ local spA = Spirit.send(sPre, { dest = makeVec(0, -480, -128), targetTile = sPre.tiles["et_tile_0_-1"], role = "pursuer", mode = "pursue" })
+ assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_1_0"]) == true)
+ assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_-1_0"]) == true)
+ assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_0_1"]) == true)
+ spA.unit:SetAbsOrigin(makeVec(0, -480, -128))
+ assert(Spirit.startStomp(sPre, spA) == true)
+ assert(not next(sPre.tiles["et_tile_0_-1"].warnings or {}), "startStomp must NOT warn now-illegal bridge tile et_tile_0_-1")
+ assert(spA.targetTile == nil or spA.targetTile.id ~= "et_tile_0_-1", "startStomp must release illegal bridge tile")
+ Spirit.finishStomp(sPre, spA, false)
+ Spirit.dispose(spA, sPre)
+ sPre.spirits = {}
+ Floor.restoreAll(mPre, sPre, { animate = false })
+
+ -- 3b. finishStomp connectivity shift mid-windup: skips drop, still deals Echo Stomp dmg + sleep!
+ hPre:RemoveModifierByName("modifier_wc_et_sleep")
+ hPre:SetAbsOrigin(makeVec(0, -480, -128))
+ local spB = Spirit.send(sPre, { dest = makeVec(0, -480, -128), targetTile = sPre.tiles["et_tile_0_-1"], role = "pursuer", mode = "pursue" })
+ spB.unit:SetAbsOrigin(makeVec(0, -480, -128))
+ assert(Spirit.startStomp(sPre, spB) == true)
+ assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_1_0"]) == true)
+ assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_-1_0"]) == true)
+ assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_0_1"]) == true)
+ local dmgBefore = #env.damageEvents
+ Spirit.finishStomp(sPre, spB, true)
+ assert(not sPre.tiles["et_tile_0_-1"].collapsed, "finishStomp must skip dropping tile that became a bridge mid-windup")
+ assert(not next(sPre.tiles["et_tile_0_-1"].warnings or {}), "warning must be cleared when drop is skipped")
+ assert(tostring(spB.lastSkipReason):match("^skip_connectivity:disconnects_island"), "expected skip_connectivity reason, got " .. tostring(spB.lastSkipReason))
+ local stompDmg = 0
+ for i = dmgBefore + 1, #env.damageEvents do
+  if env.damageEvents[i].victim == hPre then stompDmg = stompDmg + env.damageEvents[i].damage end
+ end
+ assert(stompDmg == sPre.cfg.echoStompDamage and hPre:HasModifier("modifier_wc_et_sleep"),
+  "skipped tile drop must STILL execute Echo Stomp damage and sleep")
+ Spirit.dispose(spB, sPre)
+ sPre.spirits = {}
+ Floor.restoreAll(mPre, sPre, { animate = false })
+
+ -- 3c. finishStomp Titan moves into 56u footing box mid-windup.
+ hPre:RemoveModifierByName("modifier_wc_et_sleep")
+ hPre:SetAbsOrigin(makeVec(480, 0, -128))
+ local spC = Spirit.send(sPre, { dest = makeVec(480, 0, -128), targetTile = sPre.tiles["et_tile_1_0"], role = "pursuer", mode = "pursue" })
+ spC.unit:SetAbsOrigin(makeVec(480, 0, -128))
+ assert(Spirit.startStomp(sPre, spC) == true)
+ sPre.boss:SetAbsOrigin(makeVec(190, 0, -128)) -- 50u west of et_tile_1_0 left edge (240)
+ dmgBefore = #env.damageEvents
+ Spirit.finishStomp(sPre, spC, true)
+ assert(not sPre.tiles["et_tile_1_0"].collapsed, "finishStomp must skip drop when Titan enters 56u footing box")
+ assert(spC.lastSkipReason == "skip_connectivity:boss_occupied", "got " .. tostring(spC.lastSkipReason))
+ stompDmg = 0
+ for i = dmgBefore + 1, #env.damageEvents do
+  if env.damageEvents[i].victim == hPre then stompDmg = stompDmg + env.damageEvents[i].damage end
+ end
+ assert(stompDmg == sPre.cfg.echoStompDamage and hPre:HasModifier("modifier_wc_et_sleep"))
+ Spirit.dispose(spC, sPre)
+ sPre.spirits = {}
+ Floor.restoreAll(mPre, sPre, { animate = false })
+
+ -- 3d. Concurrent stomp race: both spirits start valid windups on (-1,0) and (0,-1);
+ -- then (1,0) and (0,1) drop mid-windup so individually each is safe but together they isolate (0,0).
+ sPre.boss:SetAbsOrigin(makeVec(-1440, 0, -128))
+ hPre:RemoveModifierByName("modifier_wc_et_sleep")
+ hPre:SetAbsOrigin(makeVec(-480, 0, -128))
+ local spR1 = Spirit.send(sPre, { dest = makeVec(-480, 0, -128), targetTile = sPre.tiles["et_tile_-1_0"], role = "pursuer", mode = "pursue" })
+ local spR2 = Spirit.send(sPre, { dest = makeVec(0, -480, -128), targetTile = sPre.tiles["et_tile_0_-1"], role = "interceptor", mode = "interceptor" })
+ spR1.unit:SetAbsOrigin(makeVec(-480, 0, -128))
+ spR2.unit:SetAbsOrigin(makeVec(0, -480, -128))
+ assert(Spirit.startStomp(sPre, spR1) == true)
+ assert(Spirit.startStomp(sPre, spR2) == true)
+ assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_1_0"]) == true)
+ assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_0_1"]) == true)
+ Spirit.finishStomp(sPre, spR1, true)
+ assert(not sPre.tiles["et_tile_-1_0"].collapsed and tostring(spR1.lastSkipReason):match("^skip_connectivity:"))
+ assert(hPre:HasModifier("modifier_wc_et_sleep"))
+ Spirit.finishStomp(sPre, spR2, true)
+ assert(sPre.tiles["et_tile_0_-1"].collapsed == true, "second spirit must drop cleanly once first released its reservation")
+ assert(Floor.analyzeConnectivity(sPre).connected == true)
+ mPre:abort("conn_pre_done")
+ assertCleanState(env, mPre, sPre, preTeam)
+
+ -- 4. Multi-spirit concurrent stress test: 8 spirits x 25 waves on BOTH 11x11 (gridHalf=5) and 9x9 (gridHalf=4).
+ for _, spec in ipairs({ { name = "11x11", half = 5 }, { name = "9x9", half = 4 } }) do
+  local ts = 480
+  local hs = {
+   env.makeUnit("npc_dota_hero_sven", makeVec(-ts, 0, -128), DOTA_TEAM_GOODGUYS, true, 0),
+   env.makeUnit("npc_dota_hero_lina", makeVec(0, ts, -128), DOTA_TEAM_GOODGUYS, true, 1),
+   env.makeUnit("npc_dota_hero_pudge", makeVec(ts, 0, -128), DOTA_TEAM_GOODGUYS, true, 2),
+   env.makeUnit("npc_dota_hero_io", makeVec(0, -ts, -128), DOTA_TEAM_GOODGUYS, true, 3),
+  }
+  local sTeam = { [0] = hs[1], [1] = hs[2], [2] = hs[3], [3] = hs[4] }
+  local mStr, sStr = startCustomGrid(spec.half, ts, sTeam)
+  local origDrop = Floor.drop
+  local totalDrops, interiorDrops, edgeDrops, restorativeCount = 0, 0, 0, 0
+  local peakOpen = 0
+  local function checkAllInvariants(label, droppedTile)
+   local rep = Floor.analyzeConnectivity(sStr)
+   assert(rep.connected == true and rep.componentCount == 1 and rep.isolatedComponents == 0,
+    spec.name .. " " .. label .. " broke connectivity: comps=" .. rep.componentCount .. " isolated=" .. #rep.isolatedTiles)
+   assert(rep.isWorldPosReachable(sStr.boss:GetAbsOrigin()) == true,
+    spec.name .. " " .. label .. " boss unreachable")
+   for idxH, h in ipairs(hs) do
+    if h:IsAlive() then
+     local hp = h:GetAbsOrigin()
+     local inJustDropped = droppedTile and ET.isInsideTile(hp, droppedTile)
+     if inJustDropped then
+      local hasEscape = rep.isCellReachable(droppedTile.gx - 1, droppedTile.gy)
+       or rep.isCellReachable(droppedTile.gx + 1, droppedTile.gy)
+       or rep.isCellReachable(droppedTile.gx, droppedTile.gy - 1)
+       or rep.isCellReachable(droppedTile.gx, droppedTile.gy + 1)
+      assert(hasEscape, spec.name .. " " .. label .. " hero " .. idxH .. " trapped on dropped tile " .. droppedTile.id)
+     elseif not h:HasModifier("modifier_wc_et_fall") and not Floor.isPointInPit(sStr, hp, 0) then
+      assert(rep.isWorldPosReachable(hp) == true,
+       spec.name .. " " .. label .. " hero " .. idxH .. " unreachable")
+     end
+    end
+   end
+  end
+  sStr.floor = {}
+  for k, v in pairs(Floor) do sStr.floor[k] = v end
+  sStr.floor.drop = function(mArg, stArg, tileArg)
+   local dropped = origDrop(mArg, stArg, tileArg)
+   if dropped then
+    totalDrops = totalDrops + 1
+    if math.abs(tileArg.gx) < spec.half and math.abs(tileArg.gy) < spec.half then
+     interiorDrops = interiorDrops + 1
+    else
+     edgeDrops = edgeDrops + 1
+    end
+    local ds = Floor.getDestructionStats(stArg)
+    if ds.destroyed > peakOpen then peakOpen = ds.destroyed end
+    checkAllInvariants("drop#" .. totalDrops .. "(" .. tileArg.id .. ")", tileArg)
+   end
+   return dropped
+  end
+  local waves = 0
+  for wave = 1, 25 do
+   waves = wave
+   -- Move heroes & boss along intact walkable positions to stress dynamic re-targeting & boss protection.
+   local ang = wave * 0.55
+   local rad = ts * math.max(1, spec.half - 1.5)
+   for idxH, h in ipairs(hs) do
+    if not h:IsAlive() then
+     h:RespawnHero()
+    end
+    h:RemoveModifierByName("modifier_wc_et_fall")
+    h:RemoveModifierByName("modifier_wc_et_sleep")
+    local a = ang + (idxH - 1) * (math.pi * 0.5)
+    local gx = math.max(-spec.half + 1, math.min(spec.half - 1, math.floor(math.cos(a) * rad / ts + 0.5)))
+    local gy = math.max(-spec.half + 1, math.min(spec.half - 1, math.floor(math.sin(a) * rad / ts + 0.5)))
+    local targetTile = sStr.tiles["et_tile_" .. gx .. "_" .. gy]
+    if targetTile and not targetTile.collapsed and targetTile.state ~= "rising" then
+     h:SetAbsOrigin(makeVec(targetTile.center.x, targetTile.center.y, -128))
+    else
+     -- Fall back to permanent rim so hero always starts the wave on a valid walkable cell.
+     h:SetAbsOrigin(makeVec((spec.half + 0.5) * ts + 120, 0, -128))
+    end
+   end
+   -- Move boss to an intact interior or rim cell for variety.
+   local bgi = (wave % 3) - 1
+   local bgy = ((wave + 1) % 3) - 1
+   local bTile = sStr.tiles["et_tile_" .. bgi .. "_" .. bgy]
+   if bTile and not bTile.collapsed and bTile.state ~= "rising" then
+    sStr.boss:SetAbsOrigin(makeVec(bTile.center.x, bTile.center.y, -128))
+    sStr.lastSafePos = sStr.boss:GetAbsOrigin()
+   else
+    sStr.boss:SetAbsOrigin(makeVec(0, (spec.half + 0.5) * ts + 120, -128))
+    sStr.lastSafePos = sStr.boss:GetAbsOrigin()
+   end
+   ET.recordHeroMotion(sStr, env.now)
+   assert(ET.castAstralSpirits(mStr, sStr) == true, spec.name .. " wave " .. wave .. " failed to cast 8 spirits")
+   assert(#sStr.spirits == 8, spec.name .. " wave " .. wave .. " must spawn 8 spirits")
+   -- Drive all 8 spirits through seek -> stomp -> return.
+   for _ = 1, 220 do
+    env.advance(0.06, 0.03)
+    if #sStr.spirits == 0 then break end
+   end
+   assert(#sStr.spirits == 0, spec.name .. " wave " .. wave .. " spirits did not return")
+   for _, h in ipairs(hs) do
+    if not h:IsAlive() then h:RespawnHero() h:SetAbsOrigin(makeVec((spec.half + 0.5) * ts + 120, 0, -128)) end
+   end
+   checkAllInvariants("wave#" .. wave .. "_end")
+   if Floor.getDestructionStats(sStr).exceedsThreshold then
+    assert(ET.castRestorativeStomp(mStr, sStr, false) == true, spec.name .. " restorative stomp failed to cast")
+    env.advance(sStr.cfg.restorativeStompWindup + sStr.cfg.riseMaxDelay + sStr.cfg.riseDuration + 0.25, 0.03)
+    assert(Floor.getDestructionStats(sStr).destroyed == 0, spec.name .. " restorative stomp must restore all tiles")
+    restorativeCount = restorativeCount + 1
+    checkAllInvariants("wave#" .. wave .. "_restored")
+   end
+  end
+  assert(waves == 25 and totalDrops >= 100, spec.name .. " expected >=100 drops across 25 waves (got " .. totalDrops .. ")")
+  assert(interiorDrops > 0 and interiorDrops > edgeDrops,
+   spec.name .. " scoring must carve interior chasms instead of edge-peeling (interior=" .. interiorDrops .. ", edge=" .. edgeDrops .. ")")
+  assert(restorativeCount >= 1, spec.name .. " expected >=1 restorative stomp cycle across 25 waves")
+  print(string.format("[WC] stress %s: waves=%d drops=%d interior=%d edge=%d peakOpen=%d restores=%d",
+   spec.name, waves, totalDrops, interiorDrops, edgeDrops, peakOpen, restorativeCount))
+  mStr:abort("conn_stress_" .. spec.name)
+  assertCleanState(env, mStr, sStr, sTeam)
+ end
+end
+
 function M.run()
  local env = makeEnv()
  local ok, err = pcall(function()
   testFloorRimAndThreshold(env)
   testEightSpiritsRolesAndInterception(env)
   testSquareStompTelegraphAndSplitterParity(env)
+  testConnectivityAndMultiSpiritStress(env)
   testInner5280Pacing(env)
  end)
  env.restore()
  if not ok then error(err, 0) end
- print("[WC] check_pkg6_et_8spirits passed (inner_5280 11x11x480, 240u +/-2760 rim A*, 60/61 threshold, 8 spirits 4P+4I, centered telegraph, Earth Splitter Valve parity + pull + guards, 61/121 pacing <=100s)")
+ print("[WC] check_pkg6_et_8spirits passed (inner_5280 11x11x480, 240u +/-2760 rim A*, 60/61 threshold, 8 spirits 4P+4I, centered telegraph, Earth Splitter Valve parity + pull + guards, connectivity-preserving 11x11+9x9 stress, 61/121 pacing <=100s)")
  return true
 end
 

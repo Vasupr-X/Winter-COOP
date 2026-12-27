@@ -167,13 +167,13 @@ end
 local function gridSpec(st)
  local c=(st and st.cfg) or {}
  local et=getArenaEt()
- local gridHalf=c.gridHalf or et.gridHalf or 2
- local tileSize=c.tileSize or et.tileSize or 480
+ local gridHalf=(st and st.gridHalf) or c.gridHalf or et.gridHalf or 2
+ local tileSize=(st and st.tileSize) or c.tileSize or et.tileSize or 480
  local floorZ=c.floorZ or et.floorZ or -128
  local brushMidZ=c.brushMidZ or et.brushMidZ or -168
  local center=(st and st.center) or Vector(0,0,floorZ)
  local margin=c.pitMargin or c.footRadius or 56
- local sameProfileGrid=(c.gridHalf==nil or c.gridHalf==et.gridHalf) and (c.tileSize==nil or c.tileSize==et.tileSize)
+ local sameProfileGrid=(gridHalf==et.gridHalf) and (tileSize==et.tileSize)
  local halfAperture=(gridHalf+0.5)*tileSize
  local rimWidth=c.rimWidth or (sameProfileGrid and et.rimWidth or nil)
  local fallbackRim=halfAperture+math.min(tileSize*0.5,math.max(96,(rimWidth or tileSize)*0.5))
@@ -209,6 +209,15 @@ local function pointInBlockedTile(px,py,t,center,tileSize,margin)
  local dy=math.max(0,math.abs(py-ty)-half)
  if dx==0 and dy==0 then return true end
  if margin>0 and (dx*dx+dy*dy)<(margin*margin) then return true end
+ return false
+end
+local function pointInExpandedTile(px,py,t,center,tileSize,margin)
+ local tx,ty=tileCenterXY(t,center,tileSize)
+ local half=tileHalfSize(t,tileSize)
+ local dx=math.max(0,math.abs(px-tx)-half)
+ local dy=math.max(0,math.abs(py-ty)-half)
+ if dx==0 and dy==0 then return true end
+ if margin>0 and (dx*dx+dy*dy)<=(margin*margin) then return true end
  return false
 end
 local function segmentHitsExpandedBox(ax,ay,bx,by,cx,cy,halfExt)
@@ -665,10 +674,390 @@ function F.clampToSafeRim(st,pos,prevSafePos,margin)
  end
  return ground(Vector(center.x,center.y,floorZ)),true
 end
+local function isTruthSetMember(setTbl,id)
+ return setTbl~=nil and id~=nil and setTbl[id] and true or false
+end
+local function buildGridArrays(st,extraBlockedIds,candidateId)
+ local gridHalf,tileSize,center,_,_,margin=gridSpec(st)
+ local rimHalf=gridHalf+1
+ local stride=2*rimHalf+1
+ local totalCells=stride*stride
+ local walkable={}
+ local tilesByIdx={}
+ local tileIdsByIdx={}
+ local rimCells=0
+ local totalIntact=0
+ for ix=0,stride-1 do
+  local gx=ix-rimHalf
+  local rowBase=ix*stride
+  for iy=0,stride-1 do
+   local gy=iy-rimHalf
+   local idx=rowBase+iy+1
+   if ix==0 or ix==stride-1 or iy==0 or iy==stride-1 then
+    walkable[idx]=true
+    rimCells=rimCells+1
+   else
+    local t=findTileByGrid(st,gx,gy)
+    if t then
+     tilesByIdx[idx]=t
+     tileIdsByIdx[idx]=t.id
+     local blocked=tileBlockedForTitan(t)
+      or (candidateId~=nil and t.id==candidateId)
+      or isTruthSetMember(extraBlockedIds,t.id)
+     if not blocked then
+      walkable[idx]=true
+      totalIntact=totalIntact+1
+     end
+    else
+     -- Match tileBlockedForTitan(nil)==false so sparse mock grids treat unmodeled cells as intact floor.
+     walkable[idx]=true
+     totalIntact=totalIntact+1
+    end
+   end
+  end
+ end
+ return gridHalf,tileSize,center,margin,rimHalf,stride,totalCells,rimCells,totalIntact,walkable,tilesByIdx,tileIdsByIdx
+end
+local function runRimBfs(rimHalf,stride,walkable)
+ local visited={}
+ local queue={}
+ local head,tail=1,1
+ local startIdx=(rimHalf+rimHalf)*stride+rimHalf+1
+ visited[startIdx]=true
+ queue[1]=startIdx
+ local reachableWalkable=0
+ while head<=tail do
+  local cur=queue[head]
+  head=head+1
+  reachableWalkable=reachableWalkable+1
+  local zero=cur-1
+  local ix=math.floor(zero/stride)
+  local iy=zero-ix*stride
+  if ix>0 then
+   local n=cur-stride
+   if walkable[n] and not visited[n] then visited[n]=true tail=tail+1 queue[tail]=n end
+  end
+  if ix<stride-1 then
+   local n=cur+stride
+   if walkable[n] and not visited[n] then visited[n]=true tail=tail+1 queue[tail]=n end
+  end
+  if iy>0 then
+   local n=cur-1
+   if walkable[n] and not visited[n] then visited[n]=true tail=tail+1 queue[tail]=n end
+  end
+  if iy<stride-1 then
+   local n=cur+1
+   if walkable[n] and not visited[n] then visited[n]=true tail=tail+1 queue[tail]=n end
+  end
+ end
+ return visited,reachableWalkable
+end
+local function resolveLivingHeroPos(entry)
+ if not entry then return nil,nil end
+ if type(entry)=="table" then
+  if entry.GetAbsOrigin then
+   if not live(entry) then return nil,nil end
+   return entry:GetAbsOrigin(),entry
+  end
+  if entry.hero~=nil then
+   if not live(entry.hero) then return nil,nil end
+   return entry.pos or entry.hero:GetAbsOrigin(),entry.hero
+  end
+  if entry.pos then return entry.pos,nil end
+  if entry.x~=nil and entry.y~=nil then return entry,nil end
+ end
+ return nil,nil
+end
+local function analyzeConnectivityInternal(st,extraBlockedIds,candidateId,collectIsolated)
+ local gridHalf,tileSize,center,margin,rimHalf,stride,totalCells,rimCells,totalIntact,walkable,tilesByIdx,tileIdsByIdx=
+  buildGridArrays(st,extraBlockedIds,candidateId)
+ local visited,reachableWalkable=runRimBfs(rimHalf,stride,walkable)
+ local reachableIntact=reachableWalkable-rimCells
+ local unreachableIntact=totalIntact-reachableIntact
+ local isolatedComponents=0
+ local isolatedTiles={}
+ if unreachableIntact>0 and collectIsolated then
+  local seenComp={}
+  local q={}
+  for idx=1,totalCells do
+   if walkable[idx] and not visited[idx] and not seenComp[idx] then
+    isolatedComponents=isolatedComponents+1
+    seenComp[idx]=true
+    local h,tl=1,1
+    q[1]=idx
+    while h<=tl do
+     local cur=q[h]
+     h=h+1
+     if tileIdsByIdx[cur] then
+      isolatedTiles[#isolatedTiles+1]=tileIdsByIdx[cur]
+     end
+     local zero=cur-1
+     local ix=math.floor(zero/stride)
+     local iy=zero-ix*stride
+     if ix>0 then
+      local n=cur-stride
+      if walkable[n] and not visited[n] and not seenComp[n] then seenComp[n]=true tl=tl+1 q[tl]=n end
+     end
+     if ix<stride-1 then
+      local n=cur+stride
+      if walkable[n] and not visited[n] and not seenComp[n] then seenComp[n]=true tl=tl+1 q[tl]=n end
+     end
+     if iy>0 then
+      local n=cur-1
+      if walkable[n] and not visited[n] and not seenComp[n] then seenComp[n]=true tl=tl+1 q[tl]=n end
+     end
+     if iy<stride-1 then
+      local n=cur+1
+      if walkable[n] and not visited[n] and not seenComp[n] then seenComp[n]=true tl=tl+1 q[tl]=n end
+     end
+    end
+   end
+  end
+  table.sort(isolatedTiles)
+ end
+ return {
+  gridHalf=gridHalf,
+  tileSize=tileSize,
+  center=center,
+  margin=margin,
+  rimHalf=rimHalf,
+  stride=stride,
+  rimCells=rimCells,
+  totalIntact=totalIntact,
+  reachableIntact=reachableIntact,
+  unreachableIntact=unreachableIntact,
+  totalWalkable=rimCells+totalIntact,
+  reachableWalkable=reachableWalkable,
+  componentCount=1+(collectIsolated and isolatedComponents or (unreachableIntact>0 and 1 or 0)),
+  isolatedComponents=isolatedComponents,
+  isolatedTiles=isolatedTiles,
+  connected=(unreachableIntact==0),
+  walkable=walkable,
+  visited=visited,
+  tilesByIdx=tilesByIdx,
+ }
+end
+function F.isBossOnTile(st,tile,bossPos)
+ if not st or not tile then return false end
+ local pos=bossPos
+ if not pos and st.boss and live(st.boss) then pos=st.boss:GetAbsOrigin() end
+ if not pos then return false end
+ local _,tileSize,center,_,_,margin=gridSpec(st)
+ return pointInExpandedTile(pos.x or 0,pos.y or 0,tile,center,tileSize,math.max(0,margin or 56))
+end
+-- Strictly 4-neighbor orthogonal connectivity analysis anchored at the outer walkable rim (rimHalf, 0).
+function F.analyzeConnectivity(st,extraBlockedIds)
+ local r=analyzeConnectivityInternal(st,extraBlockedIds,nil,true)
+ local rimHalf,stride,center,gridHalf,tileSize=r.rimHalf,r.stride,r.center,r.gridHalf,r.tileSize
+ local visited=r.visited
+ local function cellIdx(gx,gy)
+  if math.abs(gx)>rimHalf or math.abs(gy)>rimHalf then return nil end
+  return (gx+rimHalf)*stride+(gy+rimHalf)+1
+ end
+ return {
+  gridHalf=gridHalf,
+  tileSize=tileSize,
+  rimHalf=rimHalf,
+  stride=stride,
+  rimCells=r.rimCells,
+  totalIntact=r.totalIntact,
+  reachableIntact=r.reachableIntact,
+  unreachableIntact=r.unreachableIntact,
+  totalWalkable=r.totalWalkable,
+  reachableWalkable=r.reachableWalkable,
+  componentCount=r.componentCount,
+  isolatedComponents=r.isolatedComponents,
+  isolatedTiles=r.isolatedTiles,
+  connected=r.connected,
+  isCellReachable=function(gx,gy)
+   local idx=cellIdx(gx,gy)
+   return idx~=nil and visited[idx]==true
+  end,
+  isWorldPosReachable=function(pos)
+   if not pos then return false end
+   local gc,gr=worldToCell(pos,center,gridHalf,tileSize,rimHalf)
+   local idx=cellIdx(gc,gr)
+   return idx~=nil and visited[idx]==true
+  end,
+ }
+end
+-- Verify candidate tile removal alongside extraBlockedIds preserves:
+--   1) Titan footing box protection (never drop a tile under Titan including pitMargin/footRadius)
+--   2) Single 4-orthogonal connected component rooted at the outer rim (zero isolated islands)
+--   3) Mutual orthogonal reachability between Titan and all living heroes (and escape neighbor if hero stands on a targeted tile)
+function F.canSafelyDestroyTile(st,tile,bossPos,heroes,extraBlockedIds)
+ if not st or not tile or not tile.id then return false,"invalid_tile" end
+ if tileBlockedForTitan(tile) then return false,"tile_blocked" end
+ if not F.isDestructible(tile) then return false,"not_destructible" end
+ local gridHalf,tileSize,center,_,_,defaultMargin=gridSpec(st)
+ local margin=math.max(0,defaultMargin or 56)
+ local rimHalf=gridHalf+1
+ local bPos=bossPos
+ if not bPos and st.boss and live(st.boss) then bPos=st.boss:GetAbsOrigin() end
+ if bPos then
+  if pointInExpandedTile(bPos.x or 0,bPos.y or 0,tile,center,tileSize,margin) then
+   return false,"boss_occupied"
+  end
+  local bc,br=worldToCell(bPos,center,gridHalf,tileSize,rimHalf)
+  if math.abs(bc)<=gridHalf and math.abs(br)<=gridHalf then
+   if bc==tile.gx and br==tile.gy then return false,"boss_occupied" end
+   local bossTile=findTileByGrid(st,bc,br)
+   if bossTile and isTruthSetMember(extraBlockedIds,bossTile.id) then
+    return false,"boss_cell_blocked"
+   end
+  end
+ end
+ -- 1a. Dropping candidate RIGHT NOW (without assuming other still-intact reservations also drop) must leave 1 component.
+ if extraBlockedIds~=nil and next(extraBlockedIds)~=nil then
+  local rNow=analyzeConnectivityInternal(st,nil,tile.id,false)
+  if not rNow.connected then
+   return false,"disconnects_island"
+  end
+ end
+ -- 1b. Dropping candidate TOGETHER WITH all extraBlockedIds must also leave 1 component.
+ local r=analyzeConnectivityInternal(st,extraBlockedIds,tile.id,false)
+ if not r.connected then
+  return false,"disconnects_island"
+ end
+ local stride=r.stride
+ local visited=r.visited
+ local function cellIdx(gx,gy)
+  return (gx+rimHalf)*stride+(gy+rimHalf)+1
+ end
+ local function hasVisitedOrthNeighbor(gx,gy)
+  if gx>-rimHalf and visited[cellIdx(gx-1,gy)] then return true end
+  if gx<rimHalf and visited[cellIdx(gx+1,gy)] then return true end
+  if gy>-rimHalf and visited[cellIdx(gx,gy-1)] then return true end
+  if gy<rimHalf and visited[cellIdx(gx,gy+1)] then return true end
+  return false
+ end
+ if bPos then
+  local bc,br=worldToCell(bPos,center,gridHalf,tileSize,rimHalf)
+  if not visited[cellIdx(bc,br)] then
+   return false,"boss_unreachable"
+  end
+ end
+ local heroPool=heroes
+ if heroPool==nil then heroPool=(st and st.team) or {} end
+ for _,entry in pairs(heroPool) do
+  local hp,hUnit=resolveLivingHeroPos(entry)
+  if hp then
+   local hc,hr=worldToCell(hp,center,gridHalf,tileSize,rimHalf)
+   local onRim=(math.abs(hc)==rimHalf or math.abs(hr)==rimHalf)
+   if not onRim then
+    local hTile=findTileByGrid(st,hc,hr)
+    local isTargeted=(hc==tile.gx and hr==tile.gy)
+     or (hTile~=nil and isTruthSetMember(extraBlockedIds,hTile.id))
+    local inPreExistingPitOrRise=(hTile~=nil and tileBlockedForTitan(hTile))
+     or (hUnit~=nil and hUnit.HasModifier and hUnit:HasModifier("modifier_wc_et_fall"))
+    if inPreExistingPitOrRise then
+     -- Hero is already falling into an open chasm (or riding a rising tile); do not freeze unrelated spirits.
+    elseif isTargeted then
+     -- Hero stands on a tile being dropped/reserved: must retain at least 1 walkable orthogonal escape neighbor.
+     if not hasVisitedOrthNeighbor(hc,hr) then
+      return false,"hero_trapped"
+     end
+    elseif not visited[cellIdx(hc,hr)] then
+     return false,"hero_unreachable"
+    end
+   end
+  end
+ end
+ return true,"ok"
+end
+local ORTH_DIRS={{1,0},{-1,0},{0,1},{0,-1}}
+-- Grid-size agnostic tactical scoring (higher is better):
+-- rewards interior chasm carving, corridor narrowing (1..2 adjacent pits/reservations),
+-- hero maneuvering-space pressure, and role-specific distance to pursuer/interceptor anchors.
+function F.scoreDestructionCandidate(st,tile,ctx)
+ if not st or not tile then return -math.huge end
+ ctx=ctx or {}
+ local gridHalf,tileSize,center=gridSpec(st)
+ local rimHalf=gridHalf+1
+ local role=ctx.role or "pursuer"
+ local anchor=ctx.anchorPos or ctx.heroPos or tile.center
+ local extraBlocked=ctx.extraBlockedIds
+ local tx,ty=tileCenterXY(tile,center,tileSize)
+ local dx=tx-(anchor.x or 0)
+ local dy=ty-(anchor.y or 0)
+ local distTiles=math.sqrt(dx*dx+dy*dy)/math.max(1,tileSize)
+ local score=0
+ -- 1. Explicit interior chasm bonus to avoid primitive outer edge-peeling.
+ local isInterior=(math.abs(tile.gx)<gridHalf and math.abs(tile.gy)<gridHalf)
+ if isInterior then
+  score=score+1.60
+ end
+ -- 2. Role-specific proximity to anchor / hero.
+ if role=="interceptor" then
+  score=score-1.15*distTiles
+  if ctx.heroPos then
+   local hdx=tx-(ctx.heroPos.x or 0)
+   local hdy=ty-(ctx.heroPos.y or 0)
+   local hDistTiles=math.sqrt(hdx*hdx+hdy*hdy)/math.max(1,tileSize)
+   if hDistTiles>=0.75 and hDistTiles<=2.6 then
+    score=score+0.35
+   end
+  end
+ else
+  score=score-1.45*distTiles
+  if ctx.heroPos then
+   local half=tileHalfSize(tile,tileSize)
+   if math.abs((ctx.heroPos.x or 0)-tx)<=half and math.abs((ctx.heroPos.y or 0)-ty)<=half then
+    score=score+3.00
+   end
+  end
+ end
+ -- 3. Corridor narrowing / trench sculpting using existing collapsed/rising tiles + reservations.
+ local adjBlocked=0
+ for i=1,4 do
+  local nx,ny=tile.gx+ORTH_DIRS[i][1],tile.gy+ORTH_DIRS[i][2]
+  if math.abs(nx)<=gridHalf and math.abs(ny)<=gridHalf then
+   local nb=findTileByGrid(st,nx,ny)
+   if nb and (tileBlockedForTitan(nb) or isTruthSetMember(extraBlocked,nb.id)) then
+    adjBlocked=adjBlocked+1
+   end
+  end
+ end
+ if adjBlocked==1 then
+  score=score+0.75
+ elseif adjBlocked==2 then
+  score=score+0.95
+ elseif adjBlocked>=3 then
+  score=score+0.15
+ elseif isInterior then
+  score=score+0.25
+ end
+ -- 4. Living hero maneuvering-space pressure (constrains nearby escape routes / builds detours).
+ local heroPool=ctx.heroes or (st and st.team)
+ if heroPool then
+  local pressure=0
+  for _,entry in pairs(heroPool) do
+   local hp=resolveLivingHeroPos(entry)
+   if hp then
+    local hc,hr=worldToCell(hp,center,gridHalf,tileSize,rimHalf)
+    if math.abs(hc)<=gridHalf and math.abs(hr)<=gridHalf then
+     local md=math.abs(tile.gx-hc)+math.abs(tile.gy-hr)
+     if md==1 then
+      pressure=pressure+(role=="pursuer" and 0.65 or 0.40)
+     elseif md==2 then
+      pressure=pressure+0.20
+     end
+    end
+   end
+  end
+  if pressure>0.90 then pressure=0.90 end
+  score=score+pressure
+ end
+ return score
+end
 function F.bind(st)
  return {
   state=st,
   isTileBlockedForTitan=function(self,col,row) return F.isTileBlockedForTitan(self.state,col,row) end,
+  isBossOnTile=function(self,tile,bossPos) return F.isBossOnTile(self.state,tile,bossPos) end,
+  analyzeConnectivity=function(self,extraBlockedIds) return F.analyzeConnectivity(self.state,extraBlockedIds) end,
+  canSafelyDestroyTile=function(self,tile,bossPos,heroes,extraBlockedIds) return F.canSafelyDestroyTile(self.state,tile,bossPos,heroes,extraBlockedIds) end,
+  scoreDestructionCandidate=function(self,tile,ctx) return F.scoreDestructionCandidate(self.state,tile,ctx) end,
   isPointInPit=function(self,pos,margin) return F.isPointInPit(self.state,pos,margin) end,
   segmentCrossesPit=function(self,fromPos,toPos,margin) return F.segmentCrossesPit(self.state,fromPos,toPos,margin) end,
   findSafePath=function(self,fromPos,toPos,margin) return F.findSafePath(self.state,fromPos,toPos,margin) end,
