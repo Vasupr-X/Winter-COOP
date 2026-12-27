@@ -30,6 +30,17 @@ end
 local function isFiniteNum(v)
  return type(v)=="number" and v==v and v~=math.huge and v~=-math.huge
 end
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ if not okV or type(val)~="number" then return 0 end
+ return val
+end
 function I.tick(m,e,h,on)
  if not on or on[4]~=1 then if X.valid(h) then h:RemoveModifierByName("modifier_wc_blue") end return end
  if not X.live(h) then return end
@@ -467,7 +478,7 @@ function P.tick(m,e,h,on)
   end
   if s.RemoveModifierByName then s:RemoveModifierByName("modifier_pudge_rot") end
   if m.sonAI and m.sonAI.current then m.sonAI:_stopCurrent(nil,"dead") end
-  m.sonDue=m.sonDue or t+cfg.son.respawn
+  m.sonDue=m.sonDue or (t+math.max(1,cfg.son.respawn+sfStat(h,"pudge_11")))
   if t>=m.sonDue and X.live(h) then
    -- Respawn preserves Pudge Junior's own inventory/items per KB §3.3.1
    s:RespawnHero(false,false)

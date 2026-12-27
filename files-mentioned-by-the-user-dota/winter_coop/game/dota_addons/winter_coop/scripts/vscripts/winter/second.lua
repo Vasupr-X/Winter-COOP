@@ -100,6 +100,58 @@ local function isBlockedLichVitalOrder(e)
  end
  return false
 end
+local _cachedProfiler=nil
+local function classifyProfilerCast(name)
+ if type(name)~="string" or name=="" or name=="wc_exit" or name=="wc_client" then return nil end
+ if name:find("stun") or name:find("bolt") or name:find("hook") or name:find("hex") or name:find("silence")
+  or name:find("grip") or name:find("sleep") or name:find("chronosphere") or name:find("roar")
+  or name:find("tornado") or name:find("coil") or name:find("fissure") or name:find("stomp")
+  or name:find("orchid") or name:find("bloodthorn") or name:find("abyssal") or name:find("sheepstick")
+  or name:find("atos") or name:find("gungnir") or name:find("telekinesis") or name:find("lift") or name:find("net") then
+  return "cast_control"
+ end
+ if name:find("shield") or name:find("heal") or name:find("warcry") or name:find("tether") or name:find("link")
+  or name:find("phase") or name:find("embrace") or name:find("black_king_bar") or name:find("satanic")
+  or name:find("glimmer") or name:find("lotus") or name:find("force_staff") or name:find("mekansm")
+  or name:find("greaves") or name:find("pipe") or name:find("crimson") or name:find("ghost")
+  or name:find("armor") or name:find("flesh_heap") or name:find("favor") then
+  return "cast_defensive"
+ end
+ return "cast_damage"
+end
+local function recordHeroProfilerOrder(e)
+ local pid=e and e.issuer_player_id_const
+ if type(pid)~="number" or pid<0 then return end
+ local ot=e.order_type
+ if not ot then return end
+ local actionKind,castName=nil,nil
+ if ot==DOTA_UNIT_ORDER_ATTACK_TARGET then
+  actionKind="engage_melee"
+  for _,idx in pairs(e.units or {}) do
+   local u=EntIndexToHScript(idx)
+   if X.valid(u) and u.IsRangedAttacker then
+    local okR,isR=pcall(u.IsRangedAttacker,u)
+    if okR and isR then actionKind="hold_attack" end
+   end
+   break
+  end
+ elseif ot==DOTA_UNIT_ORDER_CAST_TARGET or ot==DOTA_UNIT_ORDER_CAST_POSITION
+  or ot==DOTA_UNIT_ORDER_CAST_NO_TARGET or ot==DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION then
+  local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
+  if X.valid(a) and a.GetAbilityName then
+   castName=a:GetAbilityName()
+   actionKind=classifyProfilerCast(castName)
+  end
+ end
+ if not actionKind then return end
+ if _cachedProfiler==nil then
+  local okP,prof=pcall(require,"winter.ai.player_profiler")
+  _cachedProfiler=(okP and type(prof)=="table" and type(prof.recordMatchAction)=="function") and prof or false
+ end
+ if _cachedProfiler then
+  pcall(_cachedProfiler.recordMatchAction,pid,actionKind,castName,X.now())
+ end
+end
 function Y.init(mode)
  for _,name in ipairs({"gust_ice","inside","rage","pounce_rush","orbit","satellite","arrows","bite_ice"}) do
   LinkLuaModifier("modifier_wc_"..name,"wc_second",LUA_MODIFIER_MOTION_NONE)
@@ -156,6 +208,7 @@ function Y.init(mode)
    local u=EntIndexToHScript(idx)
    if X.valid(u) and u.HasModifier and not u.wcRageOrder and u:HasModifier("modifier_wc_rage") then return false end
   end
+  recordHeroProfilerOrder(e)
   return true
  end,Y)
 end

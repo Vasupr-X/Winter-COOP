@@ -305,7 +305,7 @@ function WorldState:getSnapshot(ctx,force)
     sumD=sumD+d cnt=cnt+1
    end
   end
-  heroes[i].nearestAllyDistance=minD or 0
+  heroes[i].nearestAllyDistance=minD
   heroes[i].avgAllyDistance=cnt>0 and (sumD/cnt) or 0
  end
 

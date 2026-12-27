@@ -182,7 +182,7 @@ end
 -- NEVER globally bans father Pudge; instead computes a situational penalty
 -- and an intelligent lateral reposition coordinate to clear the line of fire.
 -- =========================================================================
-function PJ.evaluateHookShot(sonPos,targetPos,blockers,fatherEntity,cfg)
+function PJ.evaluateHookShot(sonPos,targetPos,blockers,fatherEntity,cfg,allySet)
  cfg=cfg or PJ.cfg
  if not isValidPos(sonPos) or not isValidPos(targetPos) then
   return {clear=false,reason="invalid_pos",dist=math.huge,score=0}
@@ -202,6 +202,11 @@ function PJ.evaluateHookShot(sonPos,targetPos,blockers,fatherEntity,cfg)
  local blockedByAlly=false
  local blockedByEnemy=false
  local blockerSide=1
+ local allyTeam=nil
+ if fatherEntity~=nil and fatherEntity.GetTeamNumber then
+  local okFT,ft=pcall(fatherEntity.GetTeamNumber,fatherEntity)
+  if okFT then allyTeam=ft end
+ end
 
  for _,b in ipairs(blockers or {}) do
   local bp=posOf(b)
@@ -213,7 +218,17 @@ function PJ.evaluateHookShot(sonPos,targetPos,blockers,fatherEntity,cfg)
     local perp=bx*(-uy)+by*ux -- signed lateral offset
     if math.abs(perp)<=halfWidth then
      local isFather=(fatherEntity~=nil and b==fatherEntity)
-     local sameTeam=(b.team~=nil and b.team=="ally") or (b.isAlly==true) or isFather
+     local bTeam=nil
+     if (type(b)=="table" or type(b)=="userdata") and b.GetTeamNumber then
+      local okBT,bt=pcall(b.GetTeamNumber,b)
+      if okBT then bTeam=bt end
+     end
+     local sameTeam=isFather
+      or (allySet~=nil and allySet[b]==true)
+      or (b.team~=nil and b.team=="ally")
+      or (b.isAlly==true)
+      or (b.wcSon==true)
+      or (allyTeam~=nil and bTeam~=nil and bTeam==allyTeam)
      if isFather then
       blockedByFather=true
       blockerSide=(perp>=0) and -1 or 1 -- step opposite to father's side
@@ -297,7 +312,7 @@ end
 -- Compute a parallel-offset Hook aim point when assisting father's recent Hook throw,
 -- shifting laterally by cfg.hookParallelOffset perpendicular to father's hook direction
 -- and checking the shifted lane for obstacles via PJ.evaluateHookShot.
-function PJ.computeParallelHookAim(sonPos,fatherPos,fatherFwd,targetPos,blockers,fatherEntity,cfg)
+function PJ.computeParallelHookAim(sonPos,fatherPos,fatherFwd,targetPos,blockers,fatherEntity,cfg,allySet)
  cfg=cfg or PJ.cfg
  local offset=finiteOr(cfg.hookParallelOffset,145)
  if offset<=0 or not isValidPos(sonPos) or not isValidPos(targetPos) then return nil end
@@ -313,7 +328,7 @@ function PJ.computeParallelHookAim(sonPos,fatherPos,fatherFwd,targetPos,blockers
  local primarySide=(refX*rx+refY*ry)>=0 and 1 or -1
  for _,side in ipairs({primarySide,-primarySide}) do
   local aim=vec(targetPos.x+rx*side*offset,targetPos.y+ry*side*offset,finiteOr(targetPos.z,0))
-  local eval=PJ.evaluateHookShot(sonPos,aim,blockers,fatherEntity,cfg)
+  local eval=PJ.evaluateHookShot(sonPos,aim,blockers,fatherEntity,cfg,allySet)
   if eval.clear then
    eval.parallelOffset=offset*side
    eval.directAimPos=targetPos
@@ -344,26 +359,27 @@ function PJ.selectBestHook(ctx,cfg)
    local ep=posOf(enemy)
    if ep then
     local blockers={}
-    if isAlive(father) then blockers[#blockers+1]=father end
+    local allySet={}
+    if isAlive(father) then blockers[#blockers+1]=father allySet[father]=true end
     for _,ally in ipairs(ctx.allies or {}) do
-     if ally~=son and ally~=father and isAlive(ally) then blockers[#blockers+1]=ally end
+     if ally~=son and ally~=father and isAlive(ally) then blockers[#blockers+1]=ally allySet[ally]=true end
     end
     for _,other in ipairs(enemies) do
      if other~=enemy and isAlive(other) then blockers[#blockers+1]=other end
     end
-    local directEval=PJ.evaluateHookShot(sonPos,ep,blockers,father,cfg)
+    local directEval=PJ.evaluateHookShot(sonPos,ep,blockers,father,cfg,allySet)
     local eval=directEval
     local priorityBonus=0
     if forced and enemy==forced then priorityBonus=priorityBonus+0.30 end
     if ctx.fatherTarget and enemy==ctx.fatherTarget then priorityBonus=priorityBonus+0.12 end
     if enemy.captain or enemy.boss then priorityBonus=priorityBonus+0.08 end
     if fatherAssist then
-     local parallelEval=PJ.computeParallelHookAim(sonPos,fatherPos,ctx.fatherFwd,ep,blockers,father,cfg)
+     local parallelEval=PJ.computeParallelHookAim(sonPos,fatherPos,ctx.fatherFwd,ep,blockers,father,cfg,allySet)
      if parallelEval and (not eval.clear or enemy==ctx.fatherHookTarget) then
       parallelEval.directClear=directEval.clear
       parallelEval.directEval=directEval
       if parallelEval.flankPos then
-       parallelEval.flankClear=PJ.evaluateHookShot(parallelEval.flankPos,ep,blockers,father,cfg).clear
+       parallelEval.flankClear=PJ.evaluateHookShot(parallelEval.flankPos,ep,blockers,father,cfg,allySet).clear
       end
       eval=parallelEval
       priorityBonus=priorityBonus+0.12
@@ -648,6 +664,18 @@ local function pickNavFreeAround(centerPos,radii,angleCount,st,son)
   if cand and isNavFree(cand) then return cand end
  end
  return nil
+end
+
+local function computeNearestLapStartIdx(centerPos,sonPos,wpCount)
+ if not isValidPos(centerPos) or not isValidPos(sonPos) then return 1 end
+ local count=math.max(6,math.floor(finiteOr(wpCount,8)))
+ local dx=sonPos.x-centerPos.x
+ local dy=sonPos.y-centerPos.y
+ if (dx*dx+dy*dy)<1 then return 1 end
+ local ang=math.atan2(dy,dx)
+ if ang<0 then ang=ang+2*math.pi end
+ local step=(2*math.pi)/count
+ return (math.floor((ang/step)+0.5)%count)+1
 end
 
 local function pickLapWaypoint(centerPos,radius,wpCount,wpIdx,son)
@@ -991,18 +1019,28 @@ function PJ.createAI(opts)
      if not sp or not fp then return 0 end
      local d=dist2D(sp,fp)
      if not isFiniteNum(d) then return 0 end
-     if d>(cfg.leashMaxDist or 1080) then
+     local function resolveFollowDest()
       local p=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)
+      local g=p and clampGround(p,ctx.son) or nil
+      if g and isNavFree(g) then return g end
+      local alt=pickNavFreeAround(fp,{cfg.followIdealDist or 310,220,160},8,st,ctx.son)
+      if alt then return alt end
+      local fpg=clampGround(fp,ctx.son)
+      if fpg and isNavFree(fpg) then return fpg end
+      return fp
+     end
+     if d>(cfg.leashMaxDist or 1080) then
+      local p=resolveFollowDest()
       if not p then return 0 end
       return 0.90,{pos=p},"leash_return d="..math.floor(d)
      end
      if d>(cfg.followMaxDist or 660) then
-      local p=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)
+      local p=resolveFollowDest()
       if not p then return 0 end
       return 0.68,{pos=p},"catch_up d="..math.floor(d)
      end
      if #(ctx.enemies or {})>0 and d<(cfg.followMinDist or 220)*0.65 then
-      local p=PJ.computeFlankFollowPos(fp,ctx.fatherFwd,sp,cfg)
+      local p=resolveFollowDest()
       if not p then return 0 end
       return 0.42,{pos=p},"anti_clump_spread"
      end
@@ -1080,11 +1118,12 @@ function PJ.createAI(opts)
      if not fp or not sp or dist2D(sp,fp)>(cfg.followMaxDist or 660) then return 0 end
      local wpCount=cfg.boredLapWaypoints or 8
      local rad=cfg.boredLapFatherRadius or 240
-     local wp,startIdx=pickLapWaypoint(fp,rad,wpCount,1,ctx.son)
+     local desiredStart=computeNearestLapStartIdx(fp,sp,wpCount)
+     local wp,startIdx=pickLapWaypoint(fp,rad,wpCount,desiredStart,ctx.son)
      if not wp then return 0 end
      local laps=(((st.memory.boredCycle or 0)%2)==0) and 2 or 1
      local score=boredScore(boredom,0.02,st.memory.lastBoredAction=="bored_lap_father")
-     return score,{laps=laps,wpCount=wpCount,wpIdx=startIdx,wpTotal=laps*wpCount,rad=rad,wp=wp},"bored:lap_father"
+     return score,{laps=laps,wpCount=wpCount,wpIdx=startIdx,wpTotal=startIdx+laps*wpCount-1,rad=rad,wp=wp},"bored:lap_father"
     end,
     start=function(ctx,payload,st)
      local t=st:now()
@@ -1152,11 +1191,12 @@ function PJ.createAI(opts)
      local ap=posOf(ally)
      local wpCount=cfg.boredLapWaypoints or 8
      local rad=cfg.boredLapAllyRadius or 190
-     local wp,startIdx=pickLapWaypoint(ap,rad,wpCount,1,ctx.son)
+     local desiredStart=computeNearestLapStartIdx(ap,sp,wpCount)
+     local wp,startIdx=pickLapWaypoint(ap,rad,wpCount,desiredStart,ctx.son)
      if not wp then return 0 end
      local laps=(((st.memory.boredCycle or 0)%2)==0) and 2 or 1
      local score=boredScore(boredom,0.025,st.memory.lastBoredAction=="bored_lap_ally")
-     return score,{ally=ally,laps=laps,wpCount=wpCount,wpIdx=startIdx,wpTotal=laps*wpCount,rad=rad,wp=wp},"bored:lap_ally"
+     return score,{ally=ally,laps=laps,wpCount=wpCount,wpIdx=startIdx,wpTotal=startIdx+laps*wpCount-1,rad=rad,wp=wp},"bored:lap_ally"
     end,
     start=function(ctx,payload,st)
      local t=st:now()
@@ -1292,13 +1332,13 @@ function PJ.perceive(m,son,father,ai)
    outOfGame=okO and og==true
   end
   if isAlive(u) and u~=son and not u.wcInside and not outOfGame then
-   if u.winterFoe then
+   local uTeam=nil
+   if u.GetTeamNumber then local okT,tm=pcall(u.GetTeamNumber,u); if okT then uTeam=tm end end
+   if u.winterFoe and u~=father and (sonTeam==nil or uTeam~=sonTeam) then
     enemies[#enemies+1]=u
     local d=dist2D(sp,posOf(u))
     if d<nearestDist then nearestEnemy=u nearestDist=d end
    else
-    local uTeam=nil
-    if u.GetTeamNumber then local okT,tm=pcall(u.GetTeamNumber,u); if okT then uTeam=tm end end
     local isHero=false
     if u.IsRealHero then local okH,rh=pcall(u.IsRealHero,u); isHero=okH and rh==true end
     if sonTeam~=nil and uTeam==sonTeam and (isHero or u.wcSon) then
@@ -1329,7 +1369,11 @@ function PJ.perceive(m,son,father,ai)
  end
 
  local fatherTarget=(isAlive(father) and father.GetAttackTarget) and father:GetAttackTarget() or nil
- if fatherTarget and (not isAlive(fatherTarget) or not fatherTarget.winterFoe) then fatherTarget=nil end
+ if fatherTarget and (not isAlive(fatherTarget) or not fatherTarget.winterFoe or fatherTarget==father) then fatherTarget=nil end
+ if fatherTarget and sonTeam~=nil and fatherTarget.GetTeamNumber then
+  local okFT,ft=pcall(fatherTarget.GetTeamNumber,fatherTarget)
+  if okFT and ft==sonTeam then fatherTarget=nil end
+ end
 
  local hpPct=100
  if son.GetHealthPercent then
@@ -1352,13 +1396,14 @@ function PJ.perceive(m,son,father,ai)
   if okF and isValidPos(fv) then fatherFwd=fv end
  end
 
+ local fatherHookRecent=m and isFiniteNum(m.lastFatherHookAt) and t>=m.lastFatherHookAt and (t-m.lastFatherHookAt)<=(PJ.cfg.fatherAssistWindow or 1.6)
  return {
   now=t,
   son=son,
   father=father,
   fatherFwd=fatherFwd,
   fatherTarget=fatherTarget,
-  fatherAltHook=m and m.on and m.on[1]==1 and m.lastFatherReverseHook==true,
+  fatherAltHook=m and m.on and m.on[1]==1 and m.lastFatherReverseHook==true and fatherHookRecent,
   fatherHookAt=m and m.lastFatherHookAt or nil,
   fatherHookTarget=m and m.lastFatherHookTarget or nil,
   fatherRotAt=m and m.lastFatherRotAt or nil,

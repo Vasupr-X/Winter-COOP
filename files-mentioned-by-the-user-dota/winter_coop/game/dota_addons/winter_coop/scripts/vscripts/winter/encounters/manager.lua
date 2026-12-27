@@ -319,6 +319,8 @@ function Manager:update(t)
    count=1,
    unitKind=capSched.kind,
    category="captain",
+   role="captain",
+   captain=true,
    telegraphed=true,
   })
   if not okCap then logLifecycleError(self,"queueGroup(captain)",errCap,now) end
@@ -454,6 +456,7 @@ function Manager:spawnUnit(kind,pos,opts)
  end
  if u then
   if opts.boss then u.boss=true end
+  if opts.captain==true or opts.category=="captain" then u.captain=true end
   u.wcCategory=opts.category or (u.boss and "boss" or (u.captain and "captain" or "ordinary"))
   u.wcRole=opts.role or u.wcCategory
   u.wcGroupId=opts.groupId
@@ -505,7 +508,13 @@ function Manager:queueGroup(spec)
  local now=spec.time or self.timeFn()
  if self.arena and self.arena.queue then
   local pseudoTrial={pool=spec.pool or {spec.unitKind}}
-  self.arena.queue(pseudoTrial,allowed,spec.waveIndex or 0,self.team,now,spec.unitKind)
+  self.arena.queue(pseudoTrial,allowed,spec.waveIndex or 0,self.team,now,spec.unitKind,{
+   category=spec.category,
+   role=spec.role,
+   captain=spec.captain,
+   groupId=spec.groupId,
+   tags=spec.tags,
+  })
  end
  self.world:invalidate()
  self.events:emit("group_queued",{groupId=spec.groupId,count=allowed,kind=spec.unitKind,category=spec.category or "ordinary",waveIndex=spec.waveIndex or 0})

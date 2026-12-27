@@ -20,8 +20,9 @@ HordeAI.DEFAULTS = {
  rangedMinDist = 360,
  rangedIdealDist = 520,
  rangedMaxDist = 660,
+ kiteHysteresis = 90,
  casterIdealDist = 620,
- supportOrbitDist = 420,
+ supportOrbitDist = 220,
  cellSize = 300,
  maxUnitsPerSlice = 18,
  overloadThreshold = 48,
@@ -147,7 +148,9 @@ function HordeAI.inferRole(u)
  if u.wcRole and u.wcRole ~= "ordinary" then return u.wcRole end
  if u.captain or u.wcCategory == "captain" then return "captain" end
  local k = tostring(u.wc or u.kind or "")
- if k == "tinker" or k == "prophet" or k == "shaman" or k == "troll_priest" or k == "treant_mage" or k == "meepo_caster" then
+ if k == "troll_thief" or k == "tiny" or k == "hawk_main" or k == "ursa" or k == "tinker" or k == "hoodwink" or k == "megameepo" or k == "blood" or k == "prophet" then
+  return "captain"
+ elseif k == "troll_net" or k == "wildwing_ripper" or k == "shaman" or k == "troll_priest" or k == "treant_mage" or k == "meepo_caster" then
   return "caster"
  elseif k == "troll_healer" or k == "support" or k == "enchanter" then
   return "support"
@@ -173,6 +176,7 @@ function HordeAI.new(opts)
   gridBuiltAt = -100,
   sliceCursor = 0,
   diagnostics = {}, -- [uKey] = last decision summary
+  kiting = {}, -- [uKey] = true while backing off to exit hysteresis band
   overloaded = false,
  }, HordeAI)
 end
@@ -185,6 +189,7 @@ function HordeAI:reset()
  self.gridBuiltAt = -100
  self.sliceCursor = 0
  self.diagnostics = {}
+ self.kiting = {}
  self.overloaded = false
 end
 
@@ -414,10 +419,44 @@ end
 -- Per-Unit Role Decision
 -- =========================================================================
 
-local function findNearestHazardEscape(uPos, world)
+local function getUnitAttackRange(u)
+ if not isValid(u) then return nil end
+ if u.Script_GetAttackRange then
+  local okR, r = pcall(u.Script_GetAttackRange, u)
+  if okR and type(r) == "number" and r > 0 then return r end
+ end
+ if u.GetAttackRange then
+  local okR, r = pcall(u.GetAttackRange, u)
+  if okR and type(r) == "number" and r > 0 then return r end
+ end
+ return nil
+end
+
+local function isFriendlyHazard(hz, unit)
+ if not hz then return false end
+ local uTeam = nil
+ if unit and unit.GetTeamNumber then
+  local okT, tm = pcall(unit.GetTeamNumber, unit)
+  if okT then uTeam = tm end
+ end
+ local badTeam = rawget(_G, "DOTA_TEAM_BADGUYS") or 3
+ local ownTeam = uTeam or badTeam
+ if hz.team ~= nil and hz.team == ownTeam then return true end
+ local owner = hz.owner
+ if owner then
+  if owner.winterFoe == true then return true end
+  if owner.GetTeamNumber then
+   local okO, oTeam = pcall(owner.GetTeamNumber, owner)
+   if okO and oTeam == ownTeam then return true end
+  end
+ end
+ return false
+end
+
+local function findNearestHazardEscape(uPos, world, unit)
  if not world then return nil end
  for _, hz in ipairs(world.hazards or {}) do
-  if hz.pos and (hz.radius or 0) > 0 then
+  if not isFriendlyHazard(hz, unit) and hz.pos and (hz.radius or 0) > 0 then
    local d = dist2D(uPos, hz.pos)
    if d < hz.radius + 45 then
     local dx = (uPos.x or 0) - (hz.pos.x or 0)
@@ -450,7 +489,7 @@ function HordeAI:decide(unit, target, dist, world)
 
  -- Hazard sidestep for non-overloaded ranged/caster/support units
  if not self.overloaded and (role == "ranged" or role == "caster" or role == "support") then
-  local esc = findNearestHazardEscape(uPos, world)
+  local esc = findNearestHazardEscape(uPos, world, unit)
   if esc then
    cmd = { action = "move", pos = toVec(esc) }
    reason = "hazard_sidestep"
@@ -485,20 +524,42 @@ function HordeAI:decide(unit, target, dist, world)
  elseif not cmd and (role == "ranged" or role == "caster") then
   local minD = role == "caster" and (self.cfg.casterIdealDist - 140) or self.cfg.rangedMinDist
   local maxD = role == "caster" and (self.cfg.casterIdealDist + 140) or self.cfg.rangedMaxDist
-  if dist < minD then
+  local atkR = getUnitAttackRange(unit)
+  if atkR and atkR > 0 then
+   maxD = math.min(maxD, atkR)
+   if minD > atkR * 0.8 then
+    minD = math.max(160, atkR * 0.65)
+   end
+  end
+  local hyst = self.cfg.kiteHysteresis or 90
+  local kiteStop = math.min(maxD - 20, minD + hyst)
+  if kiteStop < minD then kiteStop = minD end
+  local isKiting = self.kiting[uKey] == true
+  if dist < minD or (isKiting and dist < kiteStop) then
+   self.kiting[uKey] = true
    local dx = (uPos.x or 0) - (tPos.x or 0)
    local dy = (uPos.y or 0) - (tPos.y or 0)
    local len = math.max(1, math.sqrt(dx * dx + dy * dy))
-   local step = math.min(240, minD - dist + 90)
-   local pt, usedAngle = pickWalkableOffset(uPos, dx / len, dy / len, step, FALLBACK_ANGLES_DEG)
-   if pt then
-    cmd = { action = "retreat", pos = toVec(pt) }
-    reason = role .. (usedAngle == 0 and "_kite_back" or "_kite_flank")
+   local desiredStep = math.min(240, kiteStop - dist)
+   local roomToMax = math.max(0, maxD - dist)
+   local step = math.min(desiredStep, roomToMax)
+   if step >= 24 then
+    local pt, usedAngle = pickWalkableOffset(uPos, dx / len, dy / len, step, FALLBACK_ANGLES_DEG)
+    if pt then
+     cmd = { action = "retreat", pos = toVec(pt) }
+     reason = role .. (usedAngle == 0 and "_kite_back" or "_kite_flank")
+    else
+     self.kiting[uKey] = nil
+     cmd = { action = "attack", target = target }
+     reason = role .. "_kite_blocked_attack"
+    end
    else
+    self.kiting[uKey] = nil
     cmd = { action = "attack", target = target }
-    reason = role .. "_kite_blocked_attack"
+    reason = role .. "_engage_band"
    end
   elseif dist <= maxD then
+   self.kiting[uKey] = nil
    if role == "caster" and not self:requestAttackToken(unit, "dangerous_ability", now) then
     cmd = { action = "attack", target = target }
     reason = "caster_wait_token"
@@ -507,6 +568,7 @@ function HordeAI:decide(unit, target, dist, world)
     reason = role .. "_engage_band"
    end
   else
+   self.kiting[uKey] = nil
    cmd = nil
    reason = role .. "_advance"
   end

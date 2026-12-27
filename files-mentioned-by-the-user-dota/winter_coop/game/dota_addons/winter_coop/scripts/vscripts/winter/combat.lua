@@ -148,11 +148,27 @@ function modifier_wc_bite:OnAttackLanded(e)
 end
 modifier_wc_rest=class({})
 function modifier_wc_rest:CheckState() return {[MODIFIER_STATE_SILENCED]=true,[MODIFIER_STATE_MUTED]=true,[MODIFIER_STATE_INVULNERABLE]=true} end
+local KIND_ROLE={
+ troll_net="caster",
+ wildwing_ripper="caster",
+ blood="captain",
+ prophet="captain",
+ troll_thief="captain",
+ tiny="captain",
+ hawk_main="captain",
+ ursa="captain",
+ tinker="captain",
+ hoodwink="captain",
+ megameepo="captain",
+}
 function C.setup(u,k)
+ local canonRole=KIND_ROLE[k]
  u.wc=k
- u.captain=k=="blood" or k=="prophet"
+ u.captain=(canonRole=="captain") or (u.captain==true)
+ u.wcCategory=u.boss and "boss" or (u.captain and "captain" or (u.wcCategory or "ordinary"))
+ u.wcRole=canonRole or u.wcRole or (u.captain and "captain" or nil)
  u.nextSpell=0
- if u.captain then require("winter.wardrobe").equip(u,k) end
+ if k=="blood" or k=="prophet" then require("winter.wardrobe").equip(u,k) end
  for i=0,u:GetAbilityCount()-1 do
   local a=u:GetAbilityByIndex(i)
   if a then
@@ -512,7 +528,7 @@ function C.order(u,h,range,foes)
    end
   end
  end
- if not u.captain then return false end
+ if not u.captain or (u.wc~="blood" and u.wc~="prophet") then return false end
  if u:IsStunned() or u:IsSilenced() or u:IsChanneling() then return true end
  local blood=u.wc=="blood"
  if blood then

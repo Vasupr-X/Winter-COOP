@@ -103,7 +103,7 @@ local function computeHeroSpread(world, bossPos)
     sumDist = sumDist + dist2D(bossPos, h.pos)
     distCount = distCount + 1
    end
-   if finiteOr(h.nearestAllyDistance, 9999) < 420 then clustered = clustered + 1 end
+   if h.nearestAllyDistance ~= nil and isFiniteNum(h.nearestAllyDistance) and h.nearestAllyDistance < 420 then clustered = clustered + 1 end
   end
  end
  return {
@@ -200,7 +200,7 @@ function BossAI:selectAttack(bossState, eligiblePatterns, ctx, world)
    if type(h) == "table" and h.alive and isValidEntity(h.entity) and hasFinitePos(h.pos) then
     local d = dist2D(bossPos, h.pos)
     local metric = chosen.prefersRanged and d or (-d)
-    if chosen.prefersCluster and finiteOr(h.nearestAllyDistance, 9999) < 420 then metric = metric + 350 end
+    if chosen.prefersCluster and h.nearestAllyDistance ~= nil and isFiniteNum(h.nearestAllyDistance) and h.nearestAllyDistance < 420 then metric = metric + 350 end
     if isFiniteNum(metric) and metric > bestMetric then bestMetric = metric bestH = h end
    end
   end
