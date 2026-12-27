@@ -1,0 +1,71 @@
+12/27 13:37:30 Version out of date (GC wants 7058, we are 7052)!
+12/27 13:37:45 [ResourceSystem] Failed loading resource "materials/particle/particle_ring_blurry_generic_projected.vmat_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:10 [ResourceSystem] Failed loading resource "particles/neutral_fx/miniboss_damage_reflect_explosion.vpcf_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:12 [ResourceSystem] Failed loading resource "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:13 [ResourceSystem] Failed loading resource "maps/winter_coliseum/cubemaps/env_cubemap_463913589.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:13 [ResourceSystem] Failed loading resource "maps/winter_coliseum/cubemaps/env_cubemap_463913588.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:13 [ResourceSystem] Failed loading resource "maps/winter_coliseum/cubemaps/env_cubemap_463913587.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:13 [ResourceSystem] Failed loading resource "maps/winter_coliseum/cubemaps/env_cubemap_463913585.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:13 [ResourceSystem] Failed loading resource "maps/winter_coliseum/cubemaps/env_cubemap_463913586.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:50 [MeshSystem] Model models/items/lich/dark_carnival_lich/dark_carnival_lich_weapon.vmdl: Attempted to attach attachment attach_hose_top_L_REF to an unknown bone hose_top_end_L!
+12/27 13:38:50 [MeshSystem] Model models/items/lich/dark_carnival_lich/dark_carnival_lich_weapon.vmdl: Attempted to attach attachment attach_hose_top_R_REF to an unknown bone hose_top_end_R!
+12/27 13:38:50 [MeshSystem] Model models/items/lich/dark_carnival_lich/dark_carnival_lich_weapon.vmdl: Attempted to attach attachment attach_hose_bot_L_REF to an unknown bone hose_bot_end_L!
+12/27 13:38:50 [MeshSystem] Model models/items/lich/dark_carnival_lich/dark_carnival_lich_weapon.vmdl: Attempted to attach attachment attach_hose_bot_R_REF to an unknown bone hose_bot_end_R!
+12/27 13:38:55 [ResourceSystem] Failed loading resource "maps/winter_coliseum/fog_flow_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:55 [ResourceSystem] Failed loading resource "maps/winter_coliseum/water_flow_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:55 [ResourceSystem] Failed loading resource "maps/winter_coliseum/fog_opacity_map.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:38:55 [VScript] [WC] encounter infrastructure self-test passed
+12/27 13:38:55 [VScript] [WC] treant boss self-test passed
+12/27 13:38:55 [VScript] [WC] ogre duo boss self-test passed
+12/27 13:38:55 [VScript] [WC] hero polish, Ogre Duo, Pudge Junior AI, and test tools self-test passed
+12/27 13:38:55 [VScript] [WC] test tools registry self-test passed
+12/27 13:38:55 [VScript] [WC] mechanical encounter self-test passed
+12/27 13:38:55 [VScript] [WC] all 9 normal encounters self-test passed
+12/27 13:38:55 [VScript] [WC] pack self-test passed
+12/27 13:38:55 [VScript] [Winter] mode=test maxGifts=4 universalShop=true
+12/27 13:38:56 Version out of date (GC wants 7058, we are 7052)!
+12/27 13:38:56 Version out of date (GC wants 7058, we are 7052)!
+12/27 13:39:09 Version out of date (GC wants 7058, we are 7052)!
+12/27 13:39:33 [VScript] [Winter] nav Vector [0.000000 -5230.000000 -96.000000] path=false
+12/27 13:39:33 [VScript] [Winter] nav Vector [140.000000 -4288.000000 4.000000] path=false
+12/27 13:39:33 [VScript] [Winter] nav Vector [0.000000 -3380.000000 -47.887207] path=true
+12/27 13:39:33 [VScript] [Winter] nav Vector [0.000000 5000.000000 27.000000] path=false
+12/27 13:39:33 [VScript] [Winter] nav Vector [-4680.000000 0.000000 2.000000] path=false
+12/27 13:39:33 [VScript] [Winter] nav Vector [4680.000000 0.000000 0.000977] path=false
+12/27 13:39:33 [VScript] [Winter] nav Vector [0.000000 -1200.000000 -129.000000] path=true
+12/27 13:39:33 [VScript] [Winter] nav Vector [0.000000 0.000000 -129.000000] path=true
+12/27 13:39:33 [VScript] [Winter] nav Vector [-4430.000000 0.000000 2.000000] path=false
+12/27 13:39:33 [VScript] [Winter] nav Vector [4430.000000 0.000000 0.000977] path=false
+12/27 13:39:33 [VScript] [Winter] nav Vector [0.000000 -4430.000000 4.000000] path=false
+12/27 13:39:33 [VScript] [Winter] nav Vector [0.000000 4600.000000 9.000000] path=false
+12/27 13:39:33 Version out of date (GC wants 7058, we are 7052)!
+12/27 13:39:33 Version out of date (GC wants 7058, we are 7052)!
+12/27 13:39:36 [VScript] [WC] t=68.433 n=1 GIFTS_ACTIVE npc_dota_hero_lich#794 mode=test flags=1111 active=1,2,3,4 limit=4 scepter=1 shard=1
+12/27 13:39:36 [VScript] [WC] t=68.433 n=2 GIFTS_ACTIVE npc_dota_hero_lich#794 mode=test flags=1111 active=1,2,3,4 limit=4 scepter=1 shard=1
+12/27 13:39:37 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:267: attempt to call method 'GetManaCost' (a nil value)
+12/27 13:39:37 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:267: attempt to call method 'GetManaCost' (a nil value)
+12/27 13:39:37 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:267: attempt to call method 'GetManaCost' (a nil value)
+12/27 13:39:37 [PanoramaScript] [WC] Panorama R6 tabs heroes=45 encounters=101 bosses=38 units=6 rules=6 debug=8 economy=5 npcs=9 evacuation=3 ai_director=4 group_ai=3 mirror=8
+12/27 13:39:37 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:267: attempt to call method 'GetManaCost' (a nil value)
+12/27 13:39:37 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:267: attempt to call method 'GetManaCost' (a nil value)
+12/27 13:39:37 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:267: attempt to call method 'GetManaCost' (a nil value)
+12/27 13:39:37 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:267: attempt to call method 'GetManaCost' (a nil value)
+12/27 13:39:37 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:267: attempt to call method 'GetManaCost' (a nil value)
+12/27 13:39:37 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:267: attempt to call method 'GetManaCost' (a nil value)
+12/27 13:39:37 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:267: attempt to call method 'GetManaCost' (a nil value)
+12/27 13:40:05 [PanoramaScript] [WC] Panorama R6 tabs heroes=45 encounters=101 bosses=38 units=6 rules=6 debug=8 economy=5 npcs=9 evacuation=3 ai_director=4 group_ai=3 mirror=8
+12/27 13:41:48 [VScript] [WC][Treant] forest spawned profile=inner_5280 positions=159 createdModel=159 createdFallback=0 gridFound=0 pendingBind=0 failed=0 center=(0,0,-129)
+12/27 13:42:23 [ResourceSystem] Failed loading resource "panorama/images/heroes/npc_winter_treant_boss_png.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:42:23 [ResourceSystem] Failed loading resource "panorama/images/heroes/npc_winter_elder_titan_boss_png.vtex_c" (ERROR_FILEOPEN: File not found)
+12/27 13:42:46 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:272: attempt to call method 'GetCastRange' (a nil value)
+12/27 13:42:46 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:272: attempt to call method 'GetCastRange' (a nil value)
+12/27 13:42:46 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:272: attempt to call method 'GetCastRange' (a nil value)
+12/27 13:42:46 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:272: attempt to call method 'GetCastRange' (a nil value)
+12/27 13:42:46 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:272: attempt to call method 'GetCastRange' (a nil value)
+12/27 13:42:46 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:272: attempt to call method 'GetCastRange' (a nil value)
+12/27 13:42:46 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:272: attempt to call method 'GetCastRange' (a nil value)
+12/27 13:42:46 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:272: attempt to call method 'GetCastRange' (a nil value)
+12/27 13:42:46 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:272: attempt to call method 'GetCastRange' (a nil value)
+12/27 13:42:46 [VScript] Script Runtime Error: scripts\vscripts\winter/second_lich.lua:272: attempt to call method 'GetCastRange' (a nil value)
+12/27 13:42:52 WARNING : Trying to create Projectile From npc_dota_hero_lich Missing Attachment attach_attack1 on model models/heroes/tiny/tiny_01/tiny_empty.vmdl!!
+12/27 13:38:56 [RenderSystem] Texture manager doesn't know about texture "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex" when setting param "?" - returning error texture in CTextureManagerDx11::GetResourceView
