@@ -1078,7 +1078,7 @@ local function runSuite()
   local I = R.modules.lich
   assert(I.getBaseManaCost and I.computeAbilityCosts, "companions.lua must export I.getBaseManaCost & I.computeAbilityCosts")
 
-  local lich = makeHero("npc_dota_hero_lich", makeVec(0, 0, 0), makeVec(1, 0, 0), { hp = 1000, maxHp = 1000, pid = 0 })
+  local lich = makeHero("npc_dota_hero_lich", makeVec(0, 0, 0), makeVec(1, 0, 0), { hp = 1000, maxHp = 1000, mana = 1000, maxMana = 1000, pid = 0 })
   local q = makeAbility("lich_frost_nova", { caster = lich, level = 2, manaCost = 0, svMana = 120 })
   local w = makeAbility("lich_frost_shield", { caster = lich, level = 1, manaCost = 0, kvMana = "100 110 120 130" })
   local e = makeAbility("lich_sinister_gaze", { caster = lich, level = 3, manaCost = 0 }) -- exercises fallback table
@@ -1160,8 +1160,9 @@ local function runSuite()
   assert(lich:GetHealth() == 730, "I.cast on wc_jump must deduct 0 HP")
   local foe = makeHero("npc_foe", makeVec(100, 0, 0), makeVec(-1, 0, 0), { team = 3, isRealHero = false, winterFoe = true })
   hudSyncCalls = {}
+  local healsBeforeHurt = #lich._heals
   I.hurt(ml, { attacker = lich, unit = foe, inflictor = q, damage = 200 }, lich, ml.on)
-  assert(#hudSyncCalls == 1 and hudSyncCalls[1] == 0, "I.hurt must call UISync.syncPlayerHud immediately after spell leech")
+  assert(#lich._heals == healsBeforeHurt and #hudSyncCalls == 0, "Item 5: I.hurt must NOT spell-leech Heal() or sync HUD on Vital-Mana Lich")
  end
 
  print("[WC] check_pkg5_drow_lich passed")

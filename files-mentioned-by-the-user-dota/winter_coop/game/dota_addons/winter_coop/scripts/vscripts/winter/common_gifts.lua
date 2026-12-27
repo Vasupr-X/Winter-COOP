@@ -373,10 +373,11 @@ function CommonGifts.onHeroDamaged(pid, hero, now)
 
  local bonus = stats(pid)
  local cd = math.max(1.0, CommonGifts.CFG.panicCooldown + (bonus.panic_attack_cd or 0))
+ local isBlue = hero.HasModifier and hero:HasModifier("modifier_wc_blue")
  local maxHp = hero.GetMaxHealth and hero:GetMaxHealth() or 0
- local healAmt = math.floor(maxHp * (CommonGifts.CFG.panicHealPct / 100) + 0.5)
+ local healAmt = isBlue and 0 or math.floor(maxHp * (CommonGifts.CFG.panicHealPct / 100) + 0.5)
  local shieldAmt = math.floor(maxHp * (CommonGifts.CFG.panicShieldPct / 100) + 0.5)
- if healAmt > 0 then
+ if healAmt > 0 and not isBlue then
   if hero.Heal then
    hero:Heal(healAmt, nil)
   elseif hero.SetHealth and hero.GetHealth and maxHp > 0 then
@@ -439,9 +440,10 @@ function CommonGifts.onHeroKill(pid, hero, now)
  local bonusPct = require("winter.snowflakes").getStat(pid, "panic_attack_heal")
  local basePct = CommonGifts.BY_ID.panic_attack.healPct or 2
  local totalPct = math.max(0, basePct + bonusPct)
+ local isBlue = hero.HasModifier and hero:HasModifier("modifier_wc_blue")
  local maxHp = hero.GetMaxHealth and hero:GetMaxHealth() or 0
- local healAmt = math.floor(maxHp * (totalPct / 100) + 0.5)
- if healAmt > 0 then
+ local healAmt = isBlue and 0 or math.floor(maxHp * (totalPct / 100) + 0.5)
+ if healAmt > 0 and not isBlue then
   if hero.Heal then
    hero:Heal(healAmt, nil)
   elseif hero.SetHealth and hero.GetHealth and maxHp > 0 then
@@ -567,7 +569,8 @@ function CommonGifts.consumeRune(pid, hero)
  local effect = { kind = entry.kind, enumName = entry.enumName, label = entry.label, healed = 0, manaRestored = 0, modifierUnverified = true }
  -- Zero unlinked/unverified Valve rune modifiers; apply safe direct restores where unambiguous.
  if entry.kind == "regeneration" then
-  if hero.GetMaxHealth and hero.GetHealth then
+  local isBlue = hero.HasModifier and hero:HasModifier("modifier_wc_blue")
+  if not isBlue and hero.GetMaxHealth and hero.GetHealth then
    local missHp = math.max(0, hero:GetMaxHealth() - hero:GetHealth())
    if missHp > 0 then
     if hero.Heal then hero:Heal(missHp, nil) elseif hero.SetHealth then hero:SetHealth(hero:GetMaxHealth()) end

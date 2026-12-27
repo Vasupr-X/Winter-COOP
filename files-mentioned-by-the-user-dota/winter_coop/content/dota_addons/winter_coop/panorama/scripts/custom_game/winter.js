@@ -1164,6 +1164,12 @@
       var rec = lichOrigHealthMana[keys[i]];
       if (rec && isPanelValid(rec.panel)) {
         restoreInlineStyle(rec.panel, rec.styles);
+        if (rec.hasOwnProperty("origText") && rec.lastWrittenText !== null && rec.panel.text === rec.lastWrittenText) {
+          rec.panel.text = rec.origText;
+        }
+        if (rec.hasOwnProperty("lastWrittenText")) {
+          rec.lastWrittenText = null;
+        }
       }
     }
     lichOrigHealthMana = null;
@@ -1339,7 +1345,7 @@
   // (ManaContainer, BarSpacer, HealthContainer, HealthLabel, HealthProgress, HealthProgress_Left, HealthRegenLabel).
   // UNVERIFIED_L3: runtime HealthProgress_Right, washColor "#ffffff", HealthBurner tint, and #Ability0..5
   // ManaCost/AbilityImage contrast require live L3/L4 Dota 2 Panorama inspection.
-  function applyLichHealthManaStyle(localHeroIdx) {
+  function applyLichHealthManaStyle(localHeroIdx, vm) {
     var hm = getCachedHealthMana();
     if (!hm) {
       return;
@@ -1365,6 +1371,7 @@
       var hpProg = findHudChild(hm, "HealthProgress");
       var hpLeft = findHudChild(hm, "HealthProgress_Left");
       var hpRight = findHudChild(hm, "HealthProgress_Right");
+      var hpBurner = findHudChild(hm, "HealthBurner");
       var hpLbl = findHudChild(hm, "HealthLabel");
       var hpRegen = findHudChild(hm, "HealthRegenLabel");
       lichOrigHealthMana = {
@@ -1374,8 +1381,14 @@
         hpProg: { panel: hpProg, styles: snapshotInlineStyle(hpProg, ["width", "height", "backgroundColor"]) },
         hpLeft: { panel: hpLeft, styles: snapshotInlineStyle(hpLeft, ["backgroundImage", "backgroundColor", "washColor"]) },
         hpRight: { panel: hpRight, styles: snapshotInlineStyle(hpRight, ["backgroundImage", "backgroundColor"]) },
+        hpBurner: { panel: hpBurner, styles: snapshotInlineStyle(hpBurner, ["visibility", "opacity"]) },
         hpLbl: { panel: hpLbl, styles: snapshotInlineStyle(hpLbl, ["color", "textShadow"]) },
-        hpRegen: { panel: hpRegen, styles: snapshotInlineStyle(hpRegen, ["color"]) }
+        hpRegen: {
+          panel: hpRegen,
+          styles: snapshotInlineStyle(hpRegen, ["color"]),
+          origText: (isPanelValid(hpRegen) && typeof hpRegen.text !== "undefined" && hpRegen.text !== null) ? hpRegen.text : "",
+          lastWrittenText: null
+        }
       };
       lichHealthManaHeroIdx = localHeroIdx;
     }
@@ -1402,9 +1415,13 @@
       setStyleIfDiff(c.hpLeft.panel, "washColor", "#ffffff");
       setStyleIfDiff(c.hpLeft.panel, "backgroundColor", "#2478ee");
     }
-    if (isPanelValid(c.hpRight.panel)) {
+    if (c.hpRight && isPanelValid(c.hpRight.panel)) {
       setStyleIfDiff(c.hpRight.panel, "backgroundImage", "none");
       setStyleIfDiff(c.hpRight.panel, "backgroundColor", "#081830");
+    }
+    if (c.hpBurner && isPanelValid(c.hpBurner.panel)) {
+      setStyleIfDiff(c.hpBurner.panel, "visibility", "collapse");
+      setStyleIfDiff(c.hpBurner.panel, "opacity", "0");
     }
     if (isPanelValid(c.hpLbl.panel)) {
       setStyleIfDiff(c.hpLbl.panel, "color", "#e8f4ff");
@@ -1412,6 +1429,30 @@
     }
     if (isPanelValid(c.hpRegen.panel)) {
       setStyleIfDiff(c.hpRegen.panel, "color", "#9ed0ff");
+      var manaRegen = NaN;
+      if (typeof Entities !== "undefined" && typeof Entities.GetManaThinkRegen === "function" && localHeroIdx >= 0) {
+        try {
+          var liveRegen = asNum(Entities.GetManaThinkRegen(localHeroIdx), NaN);
+          if (isFinite(liveRegen)) {
+            manaRegen = liveRegen;
+          }
+        } catch (errMr) {
+          manaRegen = NaN;
+        }
+      }
+      if (!isFinite(manaRegen) && vm && typeof vm.regen !== "undefined") {
+        var svrRegen = asNum(vm.regen, NaN);
+        if (isFinite(svrRegen)) {
+          manaRegen = svrRegen;
+        }
+      }
+      if (isFinite(manaRegen)) {
+        var regenText = (manaRegen >= 0 ? "+" : "") + manaRegen.toFixed(1);
+        if (c.hpRegen.panel.text !== regenText) {
+          c.hpRegen.panel.text = regenText;
+        }
+        c.hpRegen.lastWrittenText = regenText;
+      }
     }
   }
 
@@ -1507,6 +1548,21 @@
       }
       var isFree = asBool(entry.free);
       var cost = Math.max(0, Math.round(asNum(entry.cost, 0)));
+      var expectedNative = isFree ? 0 : cost;
+      // When native OVERRIDE_ABILITY_SPECIAL already matches expected cost, preserve native DOM & blue insufficient-mana border.
+      if (info.manaCost !== null && info.manaCost === expectedNative) {
+        if (manaRec && isPanelValid(manaLbl)) {
+          restoreInlineStyle(manaLbl, manaRec.styles);
+          if (manaRec.lastWrittenText !== null && manaLbl.text === manaRec.lastWrittenText && manaRec.text !== null && typeof manaRec.text !== "undefined") {
+            manaLbl.text = manaRec.text;
+          }
+          manaRec.lastWrittenText = null;
+        }
+        if (imgRec && isPanelValid(abImg)) {
+          restoreInlineStyle(abImg, imgRec.styles);
+        }
+        continue;
+      }
       var canAfford = isFree || (curHp >= cost);
       var targetText = isFree ? "0" : (cost > 0 ? String(cost) : "");
       var targetColor = isFree ? "#5effa3" : (!canAfford ? "#ff6666" : "#8fd4ff");
@@ -1729,11 +1785,11 @@
         lichHudPanelCache.slots = {};
       }
       var portraitValid = isEntityValidClient(portraitEnt);
-      var localHeroAlive = isEntityAliveClient(localHeroIdx);
-      var viewingLocalLich = Boolean(localIsLichBlue && localHeroIdx >= 0 && localHeroAlive && portraitValid && portraitEnt === localHeroIdx);
+      // Keep single blue bar while Lich is dead (portraitEnt === localHeroIdx); restore immediately on portrait switch.
+      var viewingLocalLich = Boolean(localIsLichBlue && localHeroIdx >= 0 && portraitValid && portraitEnt === localHeroIdx);
 
       if (viewingLocalLich) {
-        applyLichHealthManaStyle(localHeroIdx);
+        applyLichHealthManaStyle(localHeroIdx, vm);
         applyLichAbilityCosts(localHeroIdx, vm);
       } else {
         restoreLichHealthMana();

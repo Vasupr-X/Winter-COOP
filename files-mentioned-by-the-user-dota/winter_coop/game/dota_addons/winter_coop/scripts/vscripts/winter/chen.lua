@@ -69,6 +69,7 @@ function tamedBoost:GetModifierExtraHealthPercentage() return 25+sfStat(self:Get
 function tamedBoost:GetModifierBaseDamageOutgoing_Percentage() return 25+sfStat(self:GetCaster(),"chen_5") end
 local function heal(m,v,n,a,already)
  if not X.live(v) or not n or n<=0 then return end
+ if v.HasModifier and v:HasModifier("modifier_wc_blue") then return end
  local excess=math.max(0,n+v:GetHealth()-v:GetMaxHealth())
  if not already then v:Heal(n,a) end
  if m.on[4]==1 and excess>0 then

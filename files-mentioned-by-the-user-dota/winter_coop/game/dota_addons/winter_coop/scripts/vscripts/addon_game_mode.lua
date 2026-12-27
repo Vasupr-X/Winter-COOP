@@ -663,6 +663,14 @@ function Activate()
         if iv<=0 then iv=1.0 end
         ft.damage=ft.damage+b*iv
        end
+      elseif infName=="earth_spirit_magnetize" then
+       local b=sfStat(atk,"earth_spirit_13")
+       if b>0 then
+        -- damage_interval = 1 verified in docs/reference/dota2/heroes/earth_spirit.md:197.
+        local iv=(inf.GetSpecialValueFor and tonumber(inf:GetSpecialValueFor("damage_interval"))) or 0
+        if iv<=0 then iv=1.0 end
+        ft.damage=ft.damage+b*iv
+       end
       end
      end)
      if not okSf then logFilterError("filter.sf_dmg",errSf) end
@@ -773,6 +781,26 @@ function Activate()
    if not okAll then
     if IoR7Mod then IoR7Mod.empathyModGuard=false end
     logFilterError("filter.modifier",ret)
+    return true
+   end
+   return ret~=false
+  end,{})
+ end
+ if mode.SetHealingFilter then
+  mode:SetHealingFilter(function(_,ft)
+   local okAll,ret=pcall(function()
+    if not ft or not EntIndexToHScript then return true end
+    -- UNVERIFIED_L3: confirm SetHealingFilter table fields entindex_target_const/heal in live Dota 2 logs.
+    local tIdx=ft.entindex_target_const
+    local target=tIdx and EntIndexToHScript(tIdx) or nil
+    if target and (not target.IsNull or not target:IsNull()) and target.HasModifier and target:HasModifier("modifier_wc_blue") then
+     ft.heal=0
+     return false
+    end
+    return true
+   end)
+   if not okAll then
+    logFilterError("filter.healing",ret)
     return true
    end
    return ret~=false

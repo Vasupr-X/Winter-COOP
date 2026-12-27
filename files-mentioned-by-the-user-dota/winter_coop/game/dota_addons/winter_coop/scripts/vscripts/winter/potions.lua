@@ -17,14 +17,20 @@ end
 local function apply(u,k,mult)
  if not X.live(u) then return end
  local eff=math.max(0,tonumber(mult) or 1)
- if k==1 then u:Heal(u:GetMaxHealth()*C.restore*eff,nil)
+ local isBlue=u.HasModifier and u:HasModifier("modifier_wc_blue")
+ if k==1 then
+  if isBlue then return end
+  u:Heal(u:GetMaxHealth()*C.restore*eff,nil)
  elseif k==2 then u:GiveMana(u:GetMaxMana()*C.restore*eff)
  elseif k==3 then u:AddNewModifier(u,nil,"modifier_wc_tipsy",{duration=C.time})
  else
   local n=0
   X.timer(u,1,function()
    if not X.live(u) then return end
-   u:Heal(u:GetMaxHealth()*C.regen*eff,nil) u:GiveMana(u:GetMaxMana()*C.regen*eff)
+   if not (u.HasModifier and u:HasModifier("modifier_wc_blue")) then
+    u:Heal(u:GetMaxHealth()*C.regen*eff,nil)
+   end
+   u:GiveMana(u:GetMaxMana()*C.regen*eff)
    n=n+1 if n<C.time then return 1 end
   end)
  end
