@@ -6,11 +6,59 @@ if LinkLuaModifier then
 end
 local I,P={},{}
 R.modules.lich=I R.modules.pudge=P
-local function getSpellVitalCost(h)
- local maxMana=tonumber(h and h.GetMaxMana and h:GetMaxMana()) or 0
- if maxMana<=0 then maxMana=tonumber(h and h.GetMaxHealth and h:GetMaxHealth()) or 1 end
- maxMana=math.max(1,math.floor(maxMana+0.5))
- return math.max(1,math.floor(maxMana*cfg.lich.cost+0.5))
+local function isFiniteNum(v)
+ return type(v)=="number" and v==v and v~=math.huge and v~=-math.huge
+end
+local function isUltimateAbility(ab)
+ if not X.valid(ab) then return false end
+ local name=(ab.GetAbilityName and ab:GetAbilityName()) or ""
+ if name=="lich_chain_frost" or name=="wc_orbit" then return true end
+ if ab.GetAbilityType then
+  local ultType=rawget(_G,"ABILITY_TYPE_ULTIMATE") or 1
+  local okT,t=pcall(ab.GetAbilityType,ab)
+  if okT and t==ultType then return true end
+ end
+ return false
+end
+local function isOrbitRepeatFree(h,ab)
+ if not X.valid(ab) then return false end
+ local name=(ab.GetAbilityName and ab:GetAbilityName()) or ""
+ if name~="wc_orbit" then return false end
+ local caster=h
+ if not X.valid(caster) and ab.GetCaster then
+  local okC,c=pcall(ab.GetCaster,ab)
+  if okC then caster=c end
+ end
+ return X.valid(caster) and caster.HasModifier and caster:HasModifier("modifier_wc_orbit") and true or false
+end
+local function getCurrentVitalMana(h,mod)
+ if not mod and X.valid(h) and h.FindModifierByName then
+  mod=h:FindModifierByName("modifier_wc_blue")
+ end
+ local raw
+ if mod and mod._vital~=nil then
+  raw=tonumber(mod._vital)
+ else
+  raw=tonumber(h and h.GetHealth and h:GetHealth())
+ end
+ if not isFiniteNum(raw) or raw<0.5 then return 0 end
+ return math.floor(raw+0.5)
+end
+local function getSpellVitalCost(h,ab,opts)
+ if isOrbitRepeatFree(h,ab) then return 0 end
+ local frac
+ if opts and tonumber(opts.frac) then
+  frac=tonumber(opts.frac)
+ elseif (opts and opts.isUlt) or isUltimateAbility(ab) then
+  frac=cfg.lich.ultCost or 0.25
+ else
+  frac=cfg.lich.cost or 0.15
+ end
+ local curVital=(opts and opts.curVital~=nil) and tonumber(opts.curVital) or getCurrentVitalMana(h,opts and opts.mod)
+ if not isFiniteNum(curVital) or curVital<=0 then return 0 end
+ curVital=math.floor(curVital+0.5)
+ if curVital<=0 or frac<=0 then return 0 end
+ return math.floor(curVital*frac+0.5)
 end
 I.getSpellVitalCost=getSpellVitalCost
 local function isSecondWindFree(pid)
@@ -28,6 +76,7 @@ end
 local function syncBlueMod(h,b)
  if not b then return end
  b._costFrac=cfg.lich.cost
+ b._ultCostFrac=cfg.lich.ultCost or 0.25
  local pid=h and h.GetPlayerOwnerID and h:GetPlayerOwnerID()
  if b.SetSecondWindFree then
   b:SetSecondWindFree(isSecondWindFree(pid))
@@ -40,6 +89,18 @@ local function syncBlueMod(h,b)
  end
  if b.SyncVitalMana then b:SyncVitalMana() end
 end
+local function ensureBlueMod(h)
+ if not X.valid(h) then return nil end
+ local b=h:FindModifierByName("modifier_wc_blue")
+ if not b and X.live(h) then
+  if h.AddNewModifier then
+   b=h:AddNewModifier(h,nil,"modifier_wc_blue",{duration=-1,cost_frac=cfg.lich.cost,ult_cost_frac=cfg.lich.ultCost or 0.25})
+  else
+   b=R.buff(h,h,"blue",-1,nil)
+  end
+ end
+ return b
+end
 function I.sync(m,e,h,on)
  h=h or (m and m.h)
  on=on or (m and m.on)
@@ -48,18 +109,12 @@ function I.sync(m,e,h,on)
   h:RemoveModifierByName("modifier_wc_blue")
   return
  end
- local b=h:FindModifierByName("modifier_wc_blue")
- if not b and X.live(h) then
-  b=R.buff(h,h,"blue",-1,nil)
- end
+ local b=ensureBlueMod(h)
  if b then syncBlueMod(h,b) end
 end
 function I.cleanup(m)
  local h=m and m.h
  if X.valid(h) then h:RemoveModifierByName("modifier_wc_blue") end
-end
-local function isFiniteNum(v)
- return type(v)=="number" and v==v and v~=math.huge and v~=-math.huge
 end
 local function sfStat(h,key)
  if IsServer and not IsServer() then return 0 end
@@ -80,7 +135,7 @@ function I.tick(m,e,h,on)
   if b and b.SyncVitalMana then b:SyncVitalMana() end
   return
  end
- b=b or R.buff(h,h,"blue",-1,nil)
+ b=ensureBlueMod(h)
  if not b then return end
  syncBlueMod(h,b)
 end
@@ -214,7 +269,7 @@ function I.canAffordAbility(h,ab,pid)
   local behavior=(ab.GetBehaviorInt and tonumber(ab:GetBehaviorInt())) or 0
   local isToggle=toggleMask>0 and bit and bit.band and bit.band(behavior,toggleMask)~=0
   if not isToggle and isSecondWindFree(pid) then return true,0 end
-  local cost=getSpellVitalCost(h)
+  local cost=getSpellVitalCost(h,ab,{mod=mod,curVital=curVital})
   return curVital>=cost,cost
  end
  return curVital>=rawCost,rawCost
@@ -226,9 +281,10 @@ function I.computeAbilityCosts(h,pid)
   local okP,ownerId=pcall(h.GetPlayerOwnerID,h)
   if okP then pid=ownerId end
  end
- local hp=math.max(0,math.floor(tonumber(h.GetHealth and h:GetHealth()) or 0))
+ local mod=h.FindModifierByName and h:FindModifierByName("modifier_wc_blue") or nil
+ local curVital=getCurrentVitalMana(h,mod)
+ local hp=math.max(0,curVital)
  local swFree=isSecondWindFree(pid)
- local spellHpCost=getSpellVitalCost(h)
  local passiveMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_PASSIVE") or 0
  local toggleMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_TOGGLE") or 0
  if h.GetAbilityByIndex then
@@ -246,7 +302,7 @@ function I.computeAbilityCosts(h,pid)
       local isFree=(baseMana>0 and swFree and not isToggle) and 1 or 0
       local cost=0
       if baseMana>0 and isFree==0 then
-       cost=spellHpCost
+       cost=getSpellVitalCost(h,ab,{mod=mod,curVital=curVital})
       end
       local affordable=(isFree==1 or hp>=cost) and 1 or 0
       local cdLeft=(ab.GetCooldownTimeRemaining and tonumber(ab:GetCooldownTimeRemaining())) or 0
@@ -337,10 +393,13 @@ function I.cast(m,e,h,on)
     end
    end
   end
-  local cost=isItem and math.floor(rawCost+0.5) or getSpellVitalCost(h)
+  local cost=isItem and math.floor(rawCost+0.5) or getSpellVitalCost(h,e.ability,{mod=mod})
   if mod then
    local beforeVital=(mod._vital~=nil) and mod._vital or (tonumber(h:GetHealth()) or 0)
    if not isFiniteNum(beforeVital) then beforeVital=0 end
+   if not isItem then
+    cost=getSpellVitalCost(h,e.ability,{mod=mod,curVital=beforeVital})
+   end
    if beforeVital<cost then
     if actualManaSpent>0 and mod.RestoreEngineManaOnly then mod:RestoreEngineManaOnly(actualManaSpent) end
     if e.ability.EndCooldown then e.ability:EndCooldown() end
@@ -363,6 +422,9 @@ function I.cast(m,e,h,on)
    if h.SetHealth and (not h.GetHealth or h:GetHealth()~=targetHp) then h:SetHealth(targetHp) end
    if h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0)-desiredMana)>0.5) then h:SetMana(desiredMana) end
    mod._syncing=prevSync
+   if mod.UpdateVitalAndTransmit then
+    mod:UpdateVitalAndTransmit(nextVital)
+   end
    if nextVital~=beforeVital then
     syncHudNow(pid)
    end
