@@ -898,8 +898,18 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
          if okSt and stRec then
           stashEntry = (type(stRec) == "table") and stRec or offer.socket
          end
+         flakeRec = nil
+        elseif offer.socket and offer.socket.kind == "negative" then
+         -- Preserve standalone negative on fallback combine (never silently cleanse!).
+         flakeRec = snowMod.registerItem(pid, grantedName, offer.socket, { entindex = nonSocketable and nil or entIdx, maxSockets = 1 })
+         if not flakeRec then
+          if hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
+          grantedItem = nil
+          return false, "register_item_failed"
+         end
+        else
+         flakeRec = nil
         end
-        flakeRec = nil
        end
       end
      else
@@ -973,12 +983,29 @@ function Economy.purchaseShopSlot(pid, arg2, arg3, arg4, arg5, arg6, arg7)
  end)
 
  clearPendingBuy()
+ local function rollbackPendingBuy()
+  if not (pendingBuy and pendingBuy.consumed and snowMod) then return end
+  if pendingBuy.crafted and pendingBuy.crafted.uid and snowMod.playerItems and snowMod.playerItems[pid] then
+   snowMod.playerItems[pid][pendingBuy.crafted.uid] = nil
+  end
+  if pendingBuy.stashEntry and snowMod.playerStash and type(snowMod.playerStash[pid]) == "table" then
+   local stList = snowMod.playerStash[pid]
+   for i = #stList, 1, -1 do
+    local e = stList[i]
+    if e == pendingBuy.stashEntry or (pendingBuy.stashEntry.stashUid and e and e.stashUid == pendingBuy.stashEntry.stashUid) then
+     table.remove(stList, i)
+    end
+   end
+  end
+ end
  if not okCall then
+  rollbackPendingBuy()
   if grantedItem and hero.RemoveItem then pcall(hero.RemoveItem, hero, grantedItem) end
   refundGold()
   return { ok = false, reason = "apply_error", error = tostring(applyOk) }
  end
  if applyOk ~= true then
+  rollbackPendingBuy()
   refundGold()
   return { ok = false, reason = tostring(applyInfo or "apply_failed") }
  end
@@ -1022,6 +1049,9 @@ function Economy.sellItem(playerId, itemUid, hero, snowMod)
  if rec._wcSold then
   return { ok = false, reason = "already_sold" }
  end
+ if rec.missingSince ~= nil then
+  return { ok = false, reason = "item_not_in_inventory" }
+ end
  local itemName = tostring(rec.itemName or "")
  if UNSELLABLE_ITEMS[itemName] then
   return { ok = false, reason = "unsellable_item" }
@@ -1063,18 +1093,35 @@ function Economy.sellItem(playerId, itemUid, hero, snowMod)
  end
  local refund = math.max(0, math.floor(baseCost * 0.5 + 0.5))
 
- -- Mark & remove item BEFORE crediting gold so double-submit can never dupe gold.
+ if rec.entindex ~= nil then
+  if not liveItem then
+   return { ok = false, reason = "item_not_in_inventory" }
+  end
+  if not hero.RemoveItem then
+   return { ok = false, reason = "remove_item_failed" }
+  end
+ end
+ if liveItem then
+  if hero.RemoveItem then
+   local okRem, remRes = pcall(hero.RemoveItem, hero, liveItem)
+   if not okRem or remRes == false then
+    return { ok = false, reason = "remove_item_failed" }
+   end
+  elseif UTIL_Remove then
+   local okRem = pcall(UTIL_Remove, liveItem)
+   if not okRem then
+    return { ok = false, reason = "remove_item_failed" }
+   end
+  end
+ end
+
+ -- Mark & remove tracking state ONLY after physical item removal succeeded.
  -- Explicitly purge immediately (bypassing Snowflakes.DROP_GRACE_SEC).
  rec._wcSold = true
  if snowMod and type(snowMod.removeItem) == "function" then
   snowMod.removeItem(playerId, itemUid, { skipRefresh = true })
  else
   inv[itemUid] = nil
- end
- if liveItem and hero.RemoveItem then
-  pcall(hero.RemoveItem, hero, liveItem)
- elseif liveItem and UTIL_Remove then
-  pcall(UTIL_Remove, liveItem)
  end
 
  if refund > 0 and hero.ModifyGold then

@@ -1141,8 +1141,28 @@ function UISync.handleShopOpenClose(pid, ev)
  return true, { category = "shop", ok = 1, reason = wantOpen and "opened" or "closed", message = "" }
 end
 
+local function isNpcTrialActive(NPCs, npcId)
+ local st = NPCs and NPCs.state
+ if not st then return false end
+ if npcId == "timber" then return st.timberTrial and st.timberTrial.active == true end
+ if npcId == "ogre_magi" then return st.ogreTrial and st.ogreTrial.active == true end
+ if npcId == "phoenix" then return st.phoenix and st.phoenix.active == true end
+ return false
+end
+
+local function isNpcActiveInRest(NPCs, npcId)
+ local list = NPCs and NPCs.state and NPCs.state.activeRestNpcs
+ if type(list) ~= "table" then return false end
+ for _, name in ipairs(list) do
+  if name == npcId then return true end
+ end
+ return false
+end
+
 function UISync.handleNpcAction(pid, ev)
- local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.NPC_ACTION, { requireRestOrTest = false, ensureShop = false, allowDead = true })
+ local action = type(ev and ev.action) == "string" and ev.action or ""
+ local wantClose = (action == "close")
+ local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.NPC_ACTION, { requireRestOrTest = false, ensureShop = false, allowDead = wantClose })
  if not okG then
   return sendFeedback(tonumber(pid) or -1, "npc", false, errReason, errMsg)
  end
@@ -1153,24 +1173,48 @@ function UISync.handleNpcAction(pid, ev)
   return sendFeedback(pid, "npc", false, "npcs_unavailable", "NPC недоступны")
  end
  local npcId = type(ev and ev.npcId) == "string" and ev.npcId or ""
- local action = type(ev and ev.action) == "string" and ev.action or ""
- if action == "close" then
+ if wantClose then
   UISync.sendNpcState(pid, { modalOpen = false })
   return true, { category = "npc", ok = 1, reason = "closed", message = "" }
  end
+ if action == "open" and npcId == "" then
+  local near = (deps.Hall and deps.Hall.playerNear and deps.Hall.playerNear[pid]) or {}
+  npcId = near.nearbyNpc or ""
+ end
+ if npcId == "" then
+  return sendFeedback(pid, "npc", false, "no_npc", "Рядом нет NPC")
+ end
+
+ local isTest = isTestMode(deps)
+ if not isTest then
+  local trialActive = isNpcTrialActive(NPCs, npcId)
+  local phase = deps.runState and deps.runState.phase
+  if phase ~= "rest" and not trialActive then
+   return sendFeedback(pid, "npc", false, "wrong_phase", "Доступно только в передышке")
+  end
+  if not trialActive and not isNpcActiveInRest(NPCs, npcId) then
+   return sendFeedback(pid, "npc", false, "npc_not_active", "NPC сейчас недоступен")
+  end
+  local near = (deps.Hall and deps.Hall.playerNear and deps.Hall.playerNear[pid]) or {}
+  local isNear = (near.nearbyNpc == npcId)
+  if not isNear and deps.Hall and type(deps.Hall.getNpcUnit) == "function" then
+   local npcUnit = deps.Hall.getNpcUnit(npcId)
+   if npcUnit and (not npcUnit.IsNull or not npcUnit:IsNull()) and npcUnit.GetAbsOrigin and hero.GetAbsOrigin then
+    local diff = hero:GetAbsOrigin() - npcUnit:GetAbsOrigin()
+    local dist = (diff and diff.Length2D and diff:Length2D()) or math.huge
+    if dist <= 400 then isNear = true end
+   end
+  end
+  if not isNear then
+   return sendFeedback(pid, "npc", false, "out_of_range", "Подойдите ближе к NPC")
+  end
+ end
+
  if action == "open" then
-  if npcId == "" then
-   local near = (deps.Hall and deps.Hall.playerNear and deps.Hall.playerNear[pid]) or {}
-   npcId = near.nearbyNpc or ""
-  end
-  if npcId == "" then
-   return sendFeedback(pid, "npc", false, "no_npc", "Рядом нет NPC")
-  end
   UISync.sendNpcState(pid, { modalOpen = true, activeNpc = npcId })
   return true, { category = "npc", ok = 1, reason = "opened", message = "" }
  end
 
- local isTest = isTestMode(deps)
  local ok, msg, reason = false, "Действие не выполнено", "unknown_action"
 
  if npcId == "master" then
@@ -1189,7 +1233,10 @@ function UISync.handleNpcAction(pid, ev)
   end
  elseif npcId == "mephistopheles" then
   if action == "roll" then
-   NPCs.rollMephistoVisit(pid)
+   if not isTest then
+    return sendFeedback(pid, "npc", false, "test_only", "Доступно только в тестовом режиме")
+   end
+   NPCs.rollMephistoVisit(pid, nil, hero)
    ok, reason, msg = true, "rolled", "Мефистофель обновил предложения"
   elseif action == "accept" then
    local aOk, aRes = NPCs.acceptMephistoDeal(pid, ev.dealId, hero)
@@ -1214,8 +1261,18 @@ function UISync.handleNpcAction(pid, ev)
   end
  elseif npcId == "yaykin" then
   if action == "take_egg" then
-   local dbl = ev.double == 1 or ev.double == true or ev.double == "1"
-   local st, err = NPCs.yaykinTakeEgg(pid, dbl and 2 or 1, dbl, hero, { fightHatch = ev.fightHatch == 1 or ev.fightHatch == true })
+   local dbl, actNum, fightHatch
+   if isTest then
+    dbl = ev.double == 1 or ev.double == true or ev.double == "1"
+    actNum = dbl and 2 or 1
+    fightHatch = ev.fightHatch == 1 or ev.fightHatch == true
+   else
+    local cAct = (deps.Progression and deps.Progression.state and tonumber(deps.Progression.state.act)) or (deps.runState and tonumber(deps.runState.act)) or 1
+    actNum = (cAct >= 2) and 2 or 1
+    dbl = (actNum >= 2)
+    fightHatch = false
+   end
+   local st, err = NPCs.yaykinTakeEgg(pid, actNum, dbl, hero, { fightHatch = fightHatch })
    ok, reason, msg = st ~= nil, st and "egg_taken" or tostring(err), st and ("Яйцо получено (+" .. tostring(st.reward) .. "g / -" .. tostring(st.penalty) .. "g)") or ("Ошибка: " .. tostring(err))
   elseif action == "break_test" and isTest then
    local b = NPCs.yaykinOnHeroDeath(pid, hero)
@@ -1232,6 +1289,9 @@ function UISync.handleNpcAction(pid, ev)
    NPCs.startTimberTrial(pos, unit)
    ok, reason, msg = true, "trial_started", "Тимберсоу: вырубите 5 зимних сосен!"
   elseif action == "chop_tree" then
+   if not isTest then
+    return sendFeedback(pid, "npc", false, "test_only", "Доступно только в тестовом режиме")
+   end
    local cOk, cRes = NPCs.chopTimberTree(tonumber(ev.idx))
    ok, reason, msg = cOk, tostring(cRes), cOk and (cRes == "completed" and "Испытание Тимберсоу пройдено!" or "Дерево срублено") or ("Ошибка: " .. tostring(cRes))
   elseif action == "buy_stack" then
@@ -1246,6 +1306,9 @@ function UISync.handleNpcAction(pid, ev)
    NPCs.startOgreTrial(unit)
    ok, reason, msg = true, "trial_started", "Огр-Маг: атакуйте/кастуйте заклинания (20с)!"
   elseif action == "roll_multicast" then
+   if not isTest then
+    return sendFeedback(pid, "npc", false, "test_only", "Доступно только в тестовом режиме")
+   end
    local mult, won = NPCs.ogreRollMulticast(pid, nil, nil, unit)
    ok, reason, msg = true, "multicast", won and ("Мультикаст x5! " .. NPCs.OGRE_SWAP_WARNING) or ("Мультикаст x" .. tostring(mult))
   elseif action == "buy_buff" then

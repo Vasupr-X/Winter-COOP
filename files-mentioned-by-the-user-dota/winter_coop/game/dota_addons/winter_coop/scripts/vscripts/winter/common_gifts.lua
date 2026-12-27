@@ -386,9 +386,14 @@ function CommonGifts.onHeroDamaged(pid, hero, now)
   end
  end
 
+ local prevOrigMs = nil
+ if st.panicBuff then
+  prevOrigMs = st.panicBuff.origMs
+  clearPanicBuff(st, pid)
+ end
  local origMs = nil
  if hero.GetBaseMoveSpeed and hero.SetBaseMoveSpeed then
-  origMs = hero:GetBaseMoveSpeed()
+  origMs = (prevOrigMs ~= nil) and prevOrigMs or hero:GetBaseMoveSpeed()
   local boostedMs = math.floor(origMs * (1 + CommonGifts.CFG.panicMsBonusPct / 100) + 0.5)
   hero:SetBaseMoveSpeed(boostedMs)
  end

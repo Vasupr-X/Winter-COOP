@@ -298,6 +298,15 @@ local function runInner()
   assert(CommonGifts.onHeroDamaged(0, pHero, 170) == true and pHero:GetBaseMoveSpeed() == 405 and CommonGifts.GetPanicShieldRemaining(0, 170) == 100)
   CommonGifts.onFightEnd({ [0] = pHero })
   assert(pHero:GetBaseMoveSpeed() == 300 and CommonGifts.GetPanicShieldRemaining(0, 171) == 0, "Fight end must clear active panic MS buff and shield")
+  -- M2: re-trigger while panicBuff is still active must preserve origMs (never compound 1.35 * 1.35)
+  pHero:SetHealth(250)
+  assert(CommonGifts.onHeroDamaged(0, pHero, 200) == true and pHero:GetBaseMoveSpeed() == 405)
+  CommonGifts.playerState[0].panicCooldownUntil = 200 -- simulate shorter cooldown than buff duration
+  pHero:SetHealth(250)
+  assert(CommonGifts.onHeroDamaged(0, pHero, 201) == true and pHero:GetBaseMoveSpeed() == 405 and CommonGifts.playerState[0].panicBuff.origMs == 300,
+   "M2: Re-triggering Panic Attack while buff active must preserve origMs=300 and never compound MS")
+  CommonGifts.onFightEnd({ [0] = pHero })
+  assert(pHero:GetBaseMoveSpeed() == 300, "M2: Fight end must restore original MS=300")
 
   -- Rune Stash
   assert(CommonGifts.storeRune(0, "haste") == false, "Rune Stash must require owning gift")

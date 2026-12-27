@@ -270,6 +270,7 @@ local function tick()
   if not goodPartners and msg~=s.partnerError then print("[WC] ERROR partners "..tostring(msg)) s.partnerError=msg end
  end
  if participants==0 then return 0.25 end
+ pcall(NPCs.tickTrials,t)
  if Duels.state.active then
   Duels.tick(team,t)
   if not Duels.state.active then
@@ -381,6 +382,11 @@ local function tick()
    R.recordStars(s,stars)
    if s.campaign then advanceCampaign(t,false) else s.phase="test_idle" end
    if s.phase~="won" then
+    pcall(NPCs.ogreOnFightComplete)
+    if not s.campaign then
+     pcall(NPCs.timberOnFightComplete)
+     pcall(NPCs.oracleOnFightComplete)
+    end
     for id,h in pairs(team) do
      if not h:IsAlive() then h:RespawnHero(false,false) R.up(s,id) end
      reconcilePlayerInventory(id)
@@ -391,9 +397,6 @@ local function tick()
       spendGoldSafe(h,-yDelta)
      end
      pcall(NPCs.yaykinOnFightComplete,id,h)
-     pcall(NPCs.oracleOnFightComplete)
-     pcall(NPCs.timberOnFightComplete)
-     pcall(NPCs.ogreOnFightComplete)
      pcall(NPCs.syncHeroNpcModifiers,id,h)
      if wasBoss and Commons.has(id,"heritage") and Commons.grantHeritageCharge then
       pcall(Commons.grantHeritageCharge,id,1)
@@ -411,6 +414,15 @@ local function tick()
     if not Mode.isTest() and s.phase=="rest" then
      local stageNpcs=(NPCs.state and NPCs.state.activeRestNpcs and #NPCs.state.activeRestNpcs>0) and NPCs.state.activeRestNpcs or NPCs.getRestNpcsForStage(Campaign.state.normalIndex or s.round or 1,s.act or 1)
      pcall(H.spawnRestNpcs,"game",lastSafeRoomId,stageNpcs)
+     local hasMaster=false
+     for _,nId in ipairs(stageNpcs or {}) do
+      if nId=="master" then hasMaster=true break end
+     end
+     if hasMaster then
+      for id,h in pairs(team) do
+       if h and not h:IsNull() then pcall(NPCs.claimMasterEscrow,id,h) end
+      end
+     end
     end
     pcall(UISync.syncAll)
    end
@@ -513,8 +525,10 @@ function Activate()
    elseif NPCs.state.phoenix and u==NPCs.state.phoenix.eggUnit then
     pcall(NPCs.onPhoenixEggAttacked)
    elseif NPCs.state.ogreTrial and NPCs.state.ogreTrial.active and u==H.getNpcUnit("ogre_magi") then
-    local atkPid=(atk and not atk:IsNull() and atk.GetPlayerOwnerID and atk:GetPlayerOwnerID()) or 0
-    pcall(NPCs.ogreRollMulticast,atkPid,nil,nil,u)
+    local atkPid=(atk and not atk:IsNull() and atk.GetPlayerOwnerID and atk:GetPlayerOwnerID()) or -1
+    if type(atkPid)=="number" and atkPid>=0 and e.entindex_inflictor~=nil then
+     pcall(NPCs.ogreRollMulticast,atkPid,nil,nil,u)
+    end
    elseif u.winterFoe then
     Encounters.world:recordUnitDamage(u,e.damage or 0,atk,infName)
    end
@@ -540,7 +554,7 @@ function Activate()
       pcall(Commons.onHeroKill,pid,killerHero,GameRules:GetGameTime())
      end
      local baseGold=(u.GetGoldBounty and tonumber(u:GetGoldBounty())) or 0
-     if baseGold>0 then
+     if baseGold>0 and atk==killerHero then
       local foolBonus=NPCs.applyFoolCreepKillBonus(pid,baseGold,killerHero)
       if foolBonus>0 and killerHero.ModifyGold then
        pcall(killerHero.ModifyGold,killerHero,foolBonus,true,DOTA_ModifyGold_Unspecified)

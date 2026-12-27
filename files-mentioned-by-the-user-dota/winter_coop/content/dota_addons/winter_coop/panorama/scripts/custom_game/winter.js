@@ -815,7 +815,7 @@
         activeCount += 1;
       }
     }
-    // Preserve exact const active idiom checked by L2_PKG2_HERO_BLACKBOX_QA (smoke_mock_dota.lua:3296)
+    // Preserve exact const active idiom checked by smoke_mock_dota.lua & check_pkg6_bh_wheel.lua
     const active = hero === "lycan" && flag(1);
     var show = canPick || activeCount > 0 || active || hero === "silencer" || Boolean(statusText) || hasScepter || hasShard;
     panel.visible = show;
@@ -2661,7 +2661,7 @@
   }
 
   function isModalOverlayOpen() {
-    if (shopPanelOpen || snowflakesPanelOpen) {
+    if (shopPanelOpen || snowflakesPanelOpen || (npcState && asBool(npcState.modalOpen))) {
       return true;
     }
     var sp = $("#ShopPanel");
@@ -2672,7 +2672,19 @@
     if (sfp && sfp.visible) {
       return true;
     }
+    var nm = $("#NpcServiceModal");
+    if (nm && nm.visible) {
+      return true;
+    }
     return false;
+  }
+
+  function closeNpcModalLocal() {
+    if (npcState && (asBool(npcState.modalOpen) || npcState.activeNpc)) {
+      npcState.modalOpen = 0;
+      npcState.activeNpc = "";
+      sendNpcAction("", "close", {});
+    }
   }
 
   function getLocalHeroEntityIndex() {
@@ -3125,6 +3137,7 @@
   setPanelVisible("#SnowflakesPanel", false);
   setPanelVisible("#ShopFeedback", false);
   setPanelVisible("#SfFeedback", false);
+  setPanelVisible("#NpcModalFeedback", false);
 
   for (var gi = 1; gi <= 5; gi++) {
     bindGiftButton(gi);
@@ -3134,6 +3147,7 @@
     shopPanelOpen = !shopPanelOpen;
     if (shopPanelOpen) {
       snowflakesPanelOpen = false;
+      closeNpcModalLocal();
       if (bhWheelActive) {
         closeBhWheel();
       }
@@ -3374,6 +3388,7 @@
     shopPanelOpen = asBool(e.open);
     if (shopPanelOpen) {
       snowflakesPanelOpen = false;
+      closeNpcModalLocal();
     }
     renderAll();
   });
@@ -3391,6 +3406,10 @@
       activeNpc: String(e.activeNpc || ""),
       npcData: e.npcData || {}
     };
+    if (asBool(npcState.modalOpen) && shopPanelOpen) {
+      shopPanelOpen = false;
+      sendToServer(EVENTS_C2S.SHOP_OPEN_CLOSE, { open: 0 });
+    }
     renderAll();
   });
 

@@ -277,7 +277,8 @@ function H.spawnRestNpcs(mode, roomId, stageNpcs)
     H.npcs[spec.id] = u
     spawned[#spawned + 1] = spec.id
     for _, pr in ipairs(spec.props or {}) do
-     local pe = spawnSimpleProp(pr.model, Vector(pos.x + 65, pos.y + 30, pos.z), anchor.yaw, pr.scale)
+     local dz = (pr.z or 0) - (spec.z or 0)
+     local pe = spawnSimpleProp(pr.model, Vector(pos.x + 65, pos.y + 30, pos.z + dz), anchor.yaw, pr.scale)
      if pe then H.npcProps[#H.npcProps + 1] = pe end
     end
     if spec.followWearables then

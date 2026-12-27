@@ -188,6 +188,7 @@ NPCs.state = {
  timber = {}, -- [playerId] = { stacks, spent, fightsLeft }
  timberTrial = { active = false, completed = false, trees = {}, chopped = 0, total = 5, fxList = {} },
  ogreTester = {}, -- [playerId] = { hits, multicasts, wonX5, swapped }
+ ogreSwapUsed = {}, -- [playerId] = true (1x per visit)
  ogreTrial = { active = false, completed = false, endsAt = 0, totalHits = 0, multicasts = 0, threshold = 3, unit = nil },
  ogreBuff = {}, -- [playerId] = { asBonus, msPct, spellAmpPct, fightsLeft }
  phoenix = { active = false, hitsLeft = 20, maxHits = 20, saved = false, selfNovaOwners = {}, eggUnit = nil, eggFx = nil, attackers = {}, endsAt = 0 },
@@ -208,6 +209,7 @@ function NPCs.reset()
   timber = {},
   timberTrial = { active = false, completed = false, trees = {}, chopped = 0, total = 5, fxList = {} },
   ogreTester = {},
+  ogreSwapUsed = {},
   ogreTrial = { active = false, completed = false, endsAt = 0, totalHits = 0, multicasts = 0, threshold = 3, unit = nil },
   ogreBuff = {},
   phoenix = { active = false, hitsLeft = 20, maxHits = 20, saved = false, selfNovaOwners = {}, eggUnit = nil, eggFx = nil, attackers = {}, endsAt = 0 },
@@ -282,6 +284,46 @@ local function copySocketArray(sockets)
  return out
 end
 
+local function getItemEntIndex(it)
+ if not isEntValid(it) then return nil end
+ if it.entindex then
+  local okE, v = pcall(it.entindex, it)
+  if okE and type(v) == "number" then return v end
+ elseif it.GetEntityIndex then
+  local okE, v = pcall(it.GetEntityIndex, it)
+  if okE and type(v) == "number" then return v end
+ end
+ return nil
+end
+
+local function findLiveItemByEntIndex(hero, targetEntIdx)
+ if not isEntValid(hero) or targetEntIdx == nil or type(hero.GetItemInSlot) ~= "function" then
+  return nil
+ end
+ for slot = 0, 14 do
+  local okIt, it = pcall(hero.GetItemInSlot, hero, slot)
+  if okIt and isEntValid(it) and getItemEntIndex(it) == targetEntIdx then
+   return it
+  end
+ end
+ return nil
+end
+
+local function tryRestoreRemovedItem(hero, item, prevEntIndex)
+ if not isEntValid(hero) or not item or not item.itemName or not hero.AddItemByName then
+  return
+ end
+ local okAdd, granted = pcall(hero.AddItemByName, hero, item.itemName)
+ if okAdd and granted then
+  local newEi = getItemEntIndex(granted)
+  if newEi ~= nil then
+   item.entindex = newEi
+  else
+   item.entindex = prevEntIndex
+  end
+ end
+end
+
 function NPCs.useMasterService(playerId, serviceId, opts)
  if playerId == nil then return false, "invalid_player", 0 end
  opts = opts or {}
@@ -308,6 +350,9 @@ function NPCs.useMasterService(playerId, serviceId, opts)
 
  local inv = Snowflakes.playerItems[playerId] or {}
  local item = opts.itemUid and inv[opts.itemUid] or nil
+ if item and item.missingSince ~= nil then
+  return false, "item_not_in_inventory", 0
+ end
  local sockIdx = tonumber(opts.socketIdx) or 1
  local cost = spec.cost
  if not cost then
@@ -348,6 +393,8 @@ function NPCs.useMasterService(playerId, serviceId, opts)
  local addedStashUids = {}
  local addedStashRefs = {}
  local removedItem = false
+ local removedLiveItem = false
+ local prevEntIndex = item and item.entindex or nil
 
  if serviceId == "delete" then
   if not item or not item.sockets or not item.sockets[sockIdx] then return false, "no_socket", cost end
@@ -382,6 +429,20 @@ function NPCs.useMasterService(playerId, serviceId, opts)
   end
  elseif serviceId == "destroy" then
   if not item then return false, "no_item", cost end
+  if validHero and item.entindex ~= nil then
+   local liveItem = findLiveItemByEntIndex(hero, item.entindex)
+   if not liveItem then
+    return false, "item_not_in_inventory", cost
+   end
+   if not hero.RemoveItem then
+    return false, "remove_item_failed", cost
+   end
+   local okRem, remRes = pcall(hero.RemoveItem, hero, liveItem)
+   if not okRem or remRes == false then
+    return false, "remove_item_failed", cost
+   end
+   removedLiveItem = true
+  end
   local saved = item.sockets or {}
   if playerId ~= nil and type(Snowflakes.addToStash) == "function" then
    for _, sock in ipairs(saved) do
@@ -389,6 +450,7 @@ function NPCs.useMasterService(playerId, serviceId, opts)
      local stRec, stErr = Snowflakes.addToStash(playerId, sock)
      if not stRec then
       rollbackAddedStashEntries(playerId, addedStashUids, addedStashRefs)
+      if removedLiveItem then tryRestoreRemovedItem(hero, item, prevEntIndex) end
       return false, stErr or "stash_add_failed", cost
      end
      if type(stRec) == "table" then
@@ -437,6 +499,9 @@ function NPCs.useMasterService(playerId, serviceId, opts)
 
  if validHero and cost > 0 and not deductMasterGold(hero, cost) then
   rollbackAddedStashEntries(playerId, addedStashUids, addedStashRefs)
+  if removedLiveItem then
+   tryRestoreRemovedItem(hero, item, prevEntIndex)
+  end
   if removedItem and opts.itemUid ~= nil then
    inv[opts.itemUid] = item
   end
@@ -466,18 +531,56 @@ end
 function NPCs.escrowMasterItem(playerId, itemUid, hero, opts)
  if playerId == nil or type(itemUid) ~= "string" then return false, "invalid_params", 0 end
  opts = opts or {}
+ if hero ~= nil and hero.IsNull and hero:IsNull() then
+  return false, "invalid_hero", 0
+ end
+ local validHero = hero ~= nil
+ if validHero and hero.GetPlayerOwnerID then
+  local okOwner, ownerId = pcall(hero.GetPlayerOwnerID, hero)
+  if not okOwner or ownerId ~= playerId then
+   return false, "wrong_hero_owner", 0
+  end
+ end
+ NPCs.state.masterUsed = NPCs.state.masterUsed or {}
+ local used = NPCs.state.masterUsed[playerId]
+ if used and used.fill then
+  return false, "already_used_this_visit", 0
+ end
  local inv = Snowflakes.playerItems[playerId] or {}
  local item = inv[itemUid]
  if not item then return false, "no_item", 0 end
  if item._inEscrow then return false, "already_escrowed", 0 end
+ if item.missingSince ~= nil then return false, "item_not_in_inventory", 0 end
  local cost = NPCs.MASTER_SERVICES.fill.cost or 800
- if hero and isEntValid(hero) and hero.GetGold then
+ if validHero and hero.GetGold then
   if (tonumber(hero:GetGold()) or 0) < cost then
    return false, "not_enough_gold", cost
   end
-  if not deductMasterGold(hero, cost) then
+  if cost > 0 and not hero.SpendGold and not hero.ModifyGold then
    return false, "gold_deduct_failed", cost
   end
+ end
+ local removedLiveItem = false
+ local prevEntIndex = item.entindex
+ if validHero and item.entindex ~= nil then
+  local liveItem = findLiveItemByEntIndex(hero, item.entindex)
+  if not liveItem then
+   return false, "item_not_in_inventory", 0
+  end
+  if not hero.RemoveItem then
+   return false, "remove_item_failed", 0
+  end
+  local okRem, remRes = pcall(hero.RemoveItem, hero, liveItem)
+  if not okRem or remRes == false then
+   return false, "remove_item_failed", 0
+  end
+  removedLiveItem = true
+ end
+ if validHero and cost > 0 and not deductMasterGold(hero, cost) then
+  if removedLiveItem then
+   tryRestoreRemovedItem(hero, item, prevEntIndex)
+  end
+  return false, "gold_deduct_failed", cost
  end
  local entry = {
   itemUid = itemUid,
@@ -487,23 +590,14 @@ function NPCs.escrowMasterItem(playerId, itemUid, hero, opts)
   passiveAmpPct = tonumber(item.passiveAmpPct) or 0,
   paid = cost,
  }
+ used = used or {}
+ used.fill = true
+ NPCs.state.masterUsed[playerId] = used
  NPCs.state.masterEscrow = NPCs.state.masterEscrow or {}
  NPCs.state.masterEscrow[playerId] = NPCs.state.masterEscrow[playerId] or {}
  NPCs.state.masterEscrow[playerId][#NPCs.state.masterEscrow[playerId] + 1] = entry
  inv[itemUid] = nil
- if hero and isEntValid(hero) and type(hero.GetItemInSlot) == "function" and hero.RemoveItem then
-  for slot = 0, 14 do
-   local it = hero:GetItemInSlot(slot)
-   if isEntValid(it) then
-    local ei = it.entindex and it:entindex() or nil
-    if item.entindex ~= nil and ei == item.entindex then
-     pcall(hero.RemoveItem, hero, it)
-     break
-    end
-   end
-  end
- end
- if hero and isEntValid(hero) then
+ if validHero then
   safePlayFx(NPCs.ASSETS.particles.tinkerRearm, hero)
   safePlaySound("Hero_Tinker.LaserImpact", hero)
  end
@@ -522,44 +616,52 @@ function NPCs.claimMasterEscrow(playerId, hero, rng)
   heroCtx.hero = tostring(hero:GetUnitName()):gsub("^npc_dota_hero_", "")
  end
  local returned = {}
+ local remaining = {}
  local inv = Snowflakes.playerItems[playerId] or {}
  Snowflakes.playerItems[playerId] = inv
+ local needPhysical = hero and isEntValid(hero) and hero.AddItemByName ~= nil
  for _, entry in ipairs(queue) do
-  local sockets = copySocketArray(entry.sockets) or {}
-  local pool = Snowflakes.getEligiblePool(heroCtx)
-  while #sockets < entry.maxSockets do
-   local def = (#pool > 0) and rng:pick(pool) or Snowflakes.Data.PERSONAL[1]
-   local rar = Snowflakes.rollRarity(rng)
-   local inst = Snowflakes.createInstance(def.id, rar.id, nil)
-   if not inst then break end
-   sockets[#sockets + 1] = inst
-  end
   local entIdx = nil
-  if hero and isEntValid(hero) and hero.AddItemByName and entry.itemName then
-   local granted = hero:AddItemByName(entry.itemName)
-   if granted and granted.entindex then
-    local okE, val = pcall(granted.entindex, granted)
-    if okE and type(val) == "number" then entIdx = val end
+  local canClaim = true
+  if needPhysical and entry.itemName then
+   local okAdd, granted = pcall(hero.AddItemByName, hero, entry.itemName)
+   if not okAdd or not granted then
+    canClaim = false
+   else
+    entIdx = getItemEntIndex(granted)
    end
   end
-  local restored = {
-   uid = entry.itemUid,
-   itemName = entry.itemName,
-   sockets = sockets,
-   maxSockets = entry.maxSockets,
-   passiveAmpPct = entry.passiveAmpPct or 0,
-   entindex = entIdx,
-  }
-  inv[entry.itemUid] = restored
-  returned[#returned + 1] = restored
+  if not canClaim then
+   remaining[#remaining + 1] = entry
+  else
+   local sockets = copySocketArray(entry.sockets) or {}
+   local pool = Snowflakes.getEligiblePool(heroCtx)
+   while #sockets < entry.maxSockets do
+    local def = (#pool > 0) and rng:pick(pool) or Snowflakes.Data.PERSONAL[1]
+    local rar = Snowflakes.rollRarity(rng)
+    local inst = Snowflakes.createInstance(def.id, rar.id, nil)
+    if not inst then break end
+    sockets[#sockets + 1] = inst
+   end
+   local restored = {
+    uid = entry.itemUid,
+    itemName = entry.itemName,
+    sockets = sockets,
+    maxSockets = entry.maxSockets,
+    passiveAmpPct = entry.passiveAmpPct or 0,
+    entindex = entIdx,
+   }
+   inv[entry.itemUid] = restored
+   returned[#returned + 1] = restored
+  end
  end
- NPCs.state.masterEscrow[playerId] = {}
- if hero and isEntValid(hero) then
+ NPCs.state.masterEscrow[playerId] = remaining
+ if #returned > 0 and hero and isEntValid(hero) then
   if type(Snowflakes.applyToHero) == "function" then pcall(Snowflakes.applyToHero, playerId, hero) end
   safePlayFx(NPCs.ASSETS.particles.tinkerRearm, hero)
   safePlaySound("Hero_Tinker.LaserImpact", hero)
  end
- Trace.log("npc", 1, "MASTER_ESCROW_CLAIM", "player=" .. tostring(playerId), "count=" .. tostring(#returned))
+ Trace.log("npc", 1, "MASTER_ESCROW_CLAIM", "player=" .. tostring(playerId), "count=" .. tostring(#returned), "remaining=" .. tostring(#remaining))
  return #returned, returned
 end
 
@@ -573,10 +675,34 @@ end
 -- Mephistopheles (2 offered from 10-deal pool, max 1 accepted per visit)
 -- =========================================================================
 
-function NPCs.rollMephistoVisit(playerId, rng)
+local MEPHISTO_LICH_SKIP = {
+ magic_ward = true,
+ arcane_surge = true,
+ vital_mending = true,
+ titan_bulk = true,
+}
+
+function NPCs.rollMephistoVisit(playerId, rngOrHero, maybeHero)
  if playerId == nil then return nil, "invalid_player" end
+ local rng, hero = nil, maybeHero
+ if type(rngOrHero) == "table" and type(rngOrHero.shuffle) == "function" then
+  rng = rngOrHero
+ elseif rngOrHero ~= nil and maybeHero == nil then
+  hero = rngOrHero
+ end
  rng = rng or RNG.stream("npc")
- local shuffled = rng:shuffle(NPCs.MEPHISTO_DEALS)
+ local isBlue = false
+ if isEntValid(hero) and hero.HasModifier then
+  local okB, vB = pcall(hero.HasModifier, hero, "modifier_wc_blue")
+  if okB and vB == true then isBlue = true end
+ end
+ local pool = {}
+ for _, d in ipairs(NPCs.MEPHISTO_DEALS) do
+  if d and d.id ~= "wide_reach" and (not isBlue or not MEPHISTO_LICH_SKIP[d.id]) then
+   pool[#pool + 1] = d
+  end
+ end
+ local shuffled = rng:shuffle(pool)
  local rec = { offers = { shuffled[1], shuffled[2] }, accepted = false }
  NPCs.state.mephistoOffers[playerId] = rec
  return rec
@@ -638,6 +764,10 @@ end
 
 function NPCs.yaykinTakeEgg(playerId, act, doubleOrNothing, hero, opts)
  if playerId == nil then return nil, "invalid_player" end
+ local existing = NPCs.state.yaykin and NPCs.state.yaykin[playerId]
+ if existing and (existing.hasEgg or existing.broken or not existing.settled) then
+  return nil, existing.broken and "egg_broken_pending_settle" or "already_has_egg"
+ end
  local eggItems = nil
  if isEntValid(hero) and type(hero.AddItemByName) == "function" then
   if countFreeInvSlots(hero) < 2 then
@@ -1402,6 +1532,7 @@ end
 
 function NPCs.startOgreTrial(ogreUnit, now)
  local t = now or getTime()
+ NPCs.state.ogreSwapUsed = {}
  if isEntValid(ogreUnit) and ogreUnit.FindModifierByName then
   local mod = ogreUnit:FindModifierByName("modifier_wc_npc_interactable")
   if mod and mod.SetStackCount then pcall(mod.SetStackCount, mod, 1) end
@@ -1475,6 +1606,7 @@ function NPCs.ogreBuyBuff(playerId, hero, cost)
 end
 
 function NPCs.ogreOnFightComplete()
+ NPCs.state.ogreSwapUsed = {}
  for pid, st in pairs(NPCs.state.ogreBuff or {}) do
   st.fightsLeft = (st.fightsLeft or 0) - 1
   if st.fightsLeft <= 0 then
@@ -1483,11 +1615,15 @@ function NPCs.ogreOnFightComplete()
  end
 end
 
--- Real parameterized KB §15.6 stat swap: sacrifices 10..50 -> gains 1.0..1.5x (cap 75), never below 1.
+-- Real parameterized KB §15.6 stat swap: sacrifices 10..50 -> gains 1.0..1.5x (cap 75), never below 1 (1x per visit).
 function NPCs.ogreCustomStatSwap(playerId, hero, amount, direction, rng)
  if playerId == nil or not isEntValid(hero) then return false, "invalid_hero" end
  if not (hero.GetBaseStrength and hero.SetBaseStrength and hero.GetBaseIntellect and hero.SetBaseIntellect) then
   return false, "unsupported_hero"
+ end
+ NPCs.state.ogreSwapUsed = NPCs.state.ogreSwapUsed or {}
+ if NPCs.state.ogreSwapUsed[playerId] then
+  return false, "already_used_this_visit"
  end
  rng = rng or RNG.stream("npc")
  local rawAmt = tonumber(amount) or rng:intRange(10, 50)
@@ -1504,6 +1640,7 @@ function NPCs.ogreCustomStatSwap(playerId, hero, amount, direction, rng)
   hero:SetBaseStrength(math.max(1, curStr - actualLoss))
   hero:SetBaseIntellect(curInt + gained)
   if hero.CalculateStatBonus then pcall(hero.CalculateStatBonus, hero, true) end
+  NPCs.state.ogreSwapUsed[playerId] = true
   Trace.log("npc", 1, "OGRE_CUSTOM_SWAP", "player=" .. tostring(playerId), "str_to_int", "loss=" .. actualLoss, "gain=" .. gained)
   return true, { direction = dir, lost = actualLoss, gained = gained, mult = mult }
  else
@@ -1513,6 +1650,7 @@ function NPCs.ogreCustomStatSwap(playerId, hero, amount, direction, rng)
   hero:SetBaseIntellect(math.max(1, curInt - actualLoss))
   hero:SetBaseStrength(curStr + gained)
   if hero.CalculateStatBonus then pcall(hero.CalculateStatBonus, hero, true) end
+  NPCs.state.ogreSwapUsed[playerId] = true
   Trace.log("npc", 1, "OGRE_CUSTOM_SWAP", "player=" .. tostring(playerId), "int_to_str", "loss=" .. actualLoss, "gain=" .. gained)
   return true, { direction = dir, lost = actualLoss, gained = gained, mult = mult }
  end
@@ -1614,6 +1752,18 @@ function NPCs.completePhoenixTrial()
  return false, "egg_broken"
 end
 
+function NPCs.tickTrials(now)
+ local t = tonumber(now) or getTime()
+ local ph = NPCs.state.phoenix
+ if ph and ph.active and (ph.endsAt or 0) > 0 and t >= ph.endsAt and (ph.hitsLeft or 0) > 0 then
+  NPCs.completePhoenixTrial()
+ end
+ local ot = NPCs.state.ogreTrial
+ if ot and ot.active and (ot.endsAt or 0) > 0 and t >= ot.endsAt then
+  NPCs.cleanupOgreTrial()
+ end
+end
+
 function NPCs.cleanupAllTrials()
  NPCs.cleanupTimberTrial()
  NPCs.cleanupOgreTrial()
@@ -1643,7 +1793,7 @@ function NPCs.buildModalPayload(playerId, npcId, hero)
   return { npcId = "master", title = NPCs.LABELS.master, services = services, escrowCount = #escrow }
  elseif npcId == "mephistopheles" then
   local v = NPCs.state.mephistoOffers and NPCs.state.mephistoOffers[playerId]
-  if not v then v = NPCs.rollMephistoVisit(playerId) end
+  if not v then v = NPCs.rollMephistoVisit(playerId, nil, hero) end
   local offers = {}
   for i, d in ipairs(v.offers or {}) do
    offers[i] = { id = d.id, label = d.label }
