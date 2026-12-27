@@ -10,6 +10,67 @@ local H = {
  arcStats = {},
  throne = nil,
  throneModelUsed = nil,
+ merchants = {},
+ merchantProps = {},
+ npcs = {},
+ npcProps = {},
+ npcWearables = {},
+ playerNear = {},
+}
+
+H.INTERACT_RADIUS = {
+ shopOpen = 340,
+ npcOpen = 300,
+ autoClose = 400,
+}
+
+H.MERCHANT_SPECS = {
+ { id = "merchant_west", room = "left", unit = "npc_winter_merchant_west", x = -4980, y = 0, z = 0, yaw = 0 },
+ { id = "merchant_east", room = "right", unit = "npc_winter_merchant_east", x = 5030, y = -340, z = 0, yaw = 180 },
+ { id = "merchant_bottom", room = "bottom", unit = "npc_winter_merchant_bottom", x = -420, y = -5560, z = -96, yaw = 45,
+   booth = { model = "models/props_structures/shopkeeper_store001.vmdl", x = -500, y = -5660, z = -96, yaw = 45, scale = 1.0 } },
+}
+
+-- Temporary full-roster placement across all 3 trade rooms (test mode) + safe-room ring offsets (game mode).
+H.NPC_TEST_SPECS = {
+ { id = "master", unit = "npc_winter_npc_master", room = "left", x = -4700, y = 360, z = 0, yaw = 315,
+   props = { { model = "models/props_gameplay/anvil/anvil_00.vmdl", x = -4640, y = 310, z = 0, yaw = 225, scale = 1.0 } } },
+ { id = "oracle", unit = "npc_winter_npc_oracle", room = "left", x = -4700, y = -360, z = 0, yaw = 45 },
+ { id = "mephistopheles", unit = "npc_winter_npc_mephisto", room = "left", x = -4250, y = 520, z = 0, yaw = 270,
+   -- UNVERIFIED_L3: doom_bringer default ItemDefs absent from items_subset.json; attach verified VPK default .vmdls via FollowEntity.
+   followWearables = {
+    "models/heroes/doom/belt.vmdl",
+    "models/heroes/doom/bracer.vmdl",
+    "models/heroes/doom/doom_helm.vmdl",
+    "models/heroes/doom/doom_sword.vmdl",
+    "models/heroes/doom/shoulders.vmdl",
+    "models/heroes/doom/tail.vmdl",
+    "models/heroes/doom/wings.vmdl",
+   } },
+ { id = "yaykin", unit = "npc_winter_npc_yaykin", room = "left", x = -4250, y = -520, z = 0, yaw = 90,
+   props = {
+    { model = "models/props_winter/nest_01.vmdl", x = -4180, y = -490, z = 0, yaw = 0, scale = 1.0 },
+    { model = "models/props_winter/egg.vmdl", x = -4180, y = -490, z = 14, yaw = 0, scale = 1.0 },
+   } },
+ { id = "timber", unit = "npc_winter_npc_timber", room = "right", x = 4360, y = 240, z = 0, yaw = 180 },
+ { id = "ogre_magi", unit = "npc_winter_npc_ogre_magi", room = "right", x = 4360, y = -320, z = 0, yaw = 180 },
+ { id = "phoenix", unit = "npc_winter_npc_phoenix", room = "bottom", x = 360, y = -5540, z = -96, yaw = 135 },
+}
+
+H.NPC_ROOM_ANCHORS = {
+ left = { x = -4550, y = 0, z = 0, yaw = 0 },
+ right = { x = 4550, y = 0, z = 0, yaw = 180 },
+ bottom = { x = 0, y = -5200, z = -96, yaw = 90 },
+}
+
+local NPC_ROOM_RING_OFFSETS = {
+ master = { dx = -150, dy = 240 },
+ oracle = { dx = -150, dy = -240 },
+ mephistopheles = { dx = 180, dy = 260 },
+ yaykin = { dx = 180, dy = -260 },
+ timber = { dx = 0, dy = 260 },
+ ogre_magi = { dx = 0, dy = -260 },
+ phoenix = { dx = 260, dy = 0 },
 }
 
 local models = DressingCfg.MODELS
@@ -53,6 +114,288 @@ function H.precache(ctx)
  end
  for _, p in ipairs({ flame, halo, wind, flakes, glow }) do
   PrecacheResource("particle", p, ctx)
+ end
+ for _, spec in ipairs(H.MERCHANT_SPECS) do
+  if PrecacheUnitByNameSync then pcall(PrecacheUnitByNameSync, spec.unit, ctx) end
+  if spec.booth then PrecacheModel(spec.booth.model, ctx) end
+ end
+ for _, spec in ipairs(H.NPC_TEST_SPECS) do
+  if PrecacheUnitByNameSync then pcall(PrecacheUnitByNameSync, spec.unit, ctx) end
+  for _, pr in ipairs(spec.props or {}) do PrecacheModel(pr.model, ctx) end
+  for _, w in ipairs(spec.followWearables or {}) do PrecacheModel(w, ctx) end
+ end
+ local okN, NPCs = pcall(require, "winter.npcs")
+ if okN and NPCs and type(NPCs.precache) == "function" then
+  pcall(NPCs.precache, ctx)
+ end
+end
+
+local function isEntValid(e)
+ return e ~= nil and (not e.IsNull or not e:IsNull())
+end
+
+local function safeRemove(e)
+ if isEntValid(e) and UTIL_Remove then
+  pcall(UTIL_Remove, e)
+ end
+end
+
+local function yawToForward(yaw)
+ local rad = math.rad(yaw or 0)
+ return Vector(math.cos(rad), math.sin(rad), 0)
+end
+
+local function spawnSimpleProp(modelPath, pos, yaw, scale)
+ if not SpawnEntityFromTableSynchronous then return nil end
+ return SpawnEntityFromTableSynchronous("prop_dynamic", {
+  model = modelPath,
+  origin = pos,
+  angles = Vector(0, yaw or 0, 0),
+  solid = 0,
+  modelscale = scale or 1.0,
+ })
+end
+
+local function attachFollowWearables(unit, modelList)
+ local attached = {}
+ if not isEntValid(unit) or not modelList or not SpawnEntityFromTableSynchronous then
+  return attached
+ end
+ local origin = (unit.GetAbsOrigin and unit:GetAbsOrigin()) or Vector(0, 0, 0)
+ for _, mdl in ipairs(modelList) do
+  local propEnt = SpawnEntityFromTableSynchronous("prop_dynamic", {
+   model = mdl,
+   origin = origin,
+   solid = 0,
+  })
+  if isEntValid(propEnt) then
+   if propEnt.FollowEntity then pcall(propEnt.FollowEntity, propEnt, unit, true) end
+   attached[#attached + 1] = propEnt
+  end
+ end
+ return attached
+end
+
+local function makeInteractableUnit(unitName, pos, yaw, interactKind, interactId)
+ if not CreateUnitByName then return nil end
+ local teamNum = rawget(_G, "DOTA_TEAM_GOODGUYS") or 2
+ local u = CreateUnitByName(unitName, pos, true, nil, nil, teamNum)
+ if not isEntValid(u) then return nil end
+ if u.SetAbsOrigin then pcall(u.SetAbsOrigin, u, pos) end
+ if u.SetForwardVector then pcall(u.SetForwardVector, u, yawToForward(yaw)) end
+ if u.AddNewModifier then
+  local okM, mod = pcall(u.AddNewModifier, u, u, nil, "modifier_wc_npc_interactable", { duration = -1 })
+  if okM and mod and mod.SetStackCount then
+   pcall(mod.SetStackCount, mod, 0)
+  end
+ end
+ u.wcInteractKind = interactKind
+ u.wcInteractId = interactId
+ return u
+end
+
+function H.spawnMerchants()
+ local spawned = 0
+ for _, spec in ipairs(H.MERCHANT_SPECS) do
+  local existing = H.merchants[spec.id]
+  if not isEntValid(existing) or (existing.IsAlive and not existing:IsAlive()) then
+   local pos = Vector(spec.x, spec.y, spec.z)
+   local u = makeInteractableUnit(spec.unit, pos, spec.yaw, "merchant", spec.id)
+   if u then
+    H.merchants[spec.id] = u
+    spawned = spawned + 1
+   end
+  end
+  if spec.booth and not isEntValid(H.merchantProps[spec.id]) then
+   local b = spec.booth
+   local bp = spawnSimpleProp(b.model, Vector(b.x, b.y, b.z), b.yaw, b.scale)
+   if bp then H.merchantProps[spec.id] = bp end
+  end
+ end
+ return spawned
+end
+
+function H.cleanupRestNpcs()
+ for id, u in pairs(H.npcs) do
+  safeRemove(u)
+  H.npcs[id] = nil
+ end
+ for i = #H.npcProps, 1, -1 do
+  safeRemove(H.npcProps[i])
+  H.npcProps[i] = nil
+ end
+ for i = #H.npcWearables, 1, -1 do
+  safeRemove(H.npcWearables[i])
+  H.npcWearables[i] = nil
+ end
+end
+
+local function specById(id)
+ for _, spec in ipairs(H.NPC_TEST_SPECS) do
+  if spec.id == id then return spec end
+ end
+ return nil
+end
+
+function H.spawnRestNpcs(mode, roomId, stageNpcs)
+ H.cleanupRestNpcs()
+ local spawned = {}
+ if mode == "test" then
+  for _, spec in ipairs(H.NPC_TEST_SPECS) do
+   local pos = Vector(spec.x, spec.y, spec.z)
+   local u = makeInteractableUnit(spec.unit, pos, spec.yaw, "npc", spec.id)
+   if u then
+    H.npcs[spec.id] = u
+    spawned[#spawned + 1] = spec.id
+    for _, pr in ipairs(spec.props or {}) do
+     local pe = spawnSimpleProp(pr.model, Vector(pr.x, pr.y, pr.z), pr.yaw, pr.scale)
+     if pe then H.npcProps[#H.npcProps + 1] = pe end
+    end
+    if spec.followWearables then
+     local ws = attachFollowWearables(u, spec.followWearables)
+     for _, w in ipairs(ws) do H.npcWearables[#H.npcWearables + 1] = w end
+    end
+   end
+  end
+  return spawned
+ end
+
+ -- Normal "game" mode: populate ONLY the active safe room with stage-gated NPCs.
+ local anchor = H.NPC_ROOM_ANCHORS[roomId or "left"] or H.NPC_ROOM_ANCHORS.left
+ local wanted = stageNpcs
+ if type(wanted) ~= "table" then
+  local okN, NPCs = pcall(require, "winter.npcs")
+  if okN and NPCs and NPCs.state then wanted = NPCs.state.activeRestNpcs end
+ end
+ for _, npcId in ipairs(wanted or {}) do
+  local spec = specById(npcId)
+  if spec then
+   local off = NPC_ROOM_RING_OFFSETS[npcId] or { dx = 120, dy = 0 }
+   local pos = Vector(anchor.x + off.dx, anchor.y + off.dy, anchor.z)
+   local u = makeInteractableUnit(spec.unit, pos, anchor.yaw, "npc", spec.id)
+   if u then
+    H.npcs[spec.id] = u
+    spawned[#spawned + 1] = spec.id
+    for _, pr in ipairs(spec.props or {}) do
+     local pe = spawnSimpleProp(pr.model, Vector(pos.x + 65, pos.y + 30, pos.z), anchor.yaw, pr.scale)
+     if pe then H.npcProps[#H.npcProps + 1] = pe end
+    end
+    if spec.followWearables then
+     local ws = attachFollowWearables(u, spec.followWearables)
+     for _, w in ipairs(ws) do H.npcWearables[#H.npcWearables + 1] = w end
+    end
+   end
+  end
+ end
+ return spawned
+end
+
+function H.getInteractableKind(unit)
+ if not isEntValid(unit) then return nil end
+ if unit.wcInteractKind and unit.wcInteractId then
+  return { kind = unit.wcInteractKind, id = unit.wcInteractId, unit = unit }
+ end
+ for id, u in pairs(H.merchants) do
+  if u == unit then return { kind = "merchant", id = id, unit = u } end
+ end
+ for id, u in pairs(H.npcs) do
+  if u == unit then return { kind = "npc", id = id, unit = u } end
+ end
+ return nil
+end
+
+function H.getNpcUnit(npcId)
+ local u = H.npcs[npcId]
+ if isEntValid(u) then return u end
+ return nil
+end
+
+function H.getMerchantUnit(shopId)
+ local u = H.merchants[shopId]
+ if isEntValid(u) then return u end
+ return nil
+end
+
+function H.findNearestShop(pos)
+ if not pos then return nil, math.huge end
+ local bestId, bestDist = nil, math.huge
+ for id, u in pairs(H.merchants) do
+  if isEntValid(u) and u.GetAbsOrigin then
+   local d = (pos - u:GetAbsOrigin()):Length2D()
+   if d < bestDist then bestId, bestDist = id, d end
+  end
+ end
+ return bestId, bestDist
+end
+
+function H.findNearestNpc(pos)
+ if not pos then return nil, math.huge end
+ local bestId, bestDist = nil, math.huge
+ for id, u in pairs(H.npcs) do
+  if isEntValid(u) and u.GetAbsOrigin then
+   local d = (pos - u:GetAbsOrigin()):Length2D()
+   if d < bestDist then bestId, bestDist = id, d end
+  end
+ end
+ return bestId, bestDist
+end
+
+-- Per-player proximity poll (0.2s interval). NEVER broadcasts modal state across players!
+function H.pollProximity(team, opts)
+ opts = opts or {}
+ local shopOpenR = H.INTERACT_RADIUS.shopOpen
+ local npcOpenR = H.INTERACT_RADIUS.npcOpen
+ local closeR = H.INTERACT_RADIUS.autoClose
+ for pid, h in pairs(team or {}) do
+  if isEntValid(h) and (not h.IsAlive or h:IsAlive()) and h.GetAbsOrigin then
+   local pos = h:GetAbsOrigin()
+   local st = H.playerNear[pid] or { inShopRange = false, shopId = nil, nearbyNpc = nil, pendingTarget = nil }
+   H.playerNear[pid] = st
+
+   local sId, sDist = H.findNearestShop(pos)
+   local prevInShop = st.inShopRange
+   local prevShopId = st.shopId
+   local nextInShop = prevInShop
+   local nextShopId = prevShopId
+   if sId and sDist <= shopOpenR then
+    nextInShop = true
+    nextShopId = sId
+   elseif sDist > closeR then
+    nextInShop = false
+    nextShopId = nil
+   end
+   st.inShopRange = nextInShop
+   st.shopId = nextShopId
+
+   local nId, nDist = H.findNearestNpc(pos)
+   local prevNpc = st.nearbyNpc
+   local nextNpc = prevNpc
+   if nId and nDist <= npcOpenR then
+    nextNpc = nId
+   elseif nDist > closeR then
+    nextNpc = nil
+   end
+   st.nearbyNpc = nextNpc
+
+   if (nextInShop ~= prevInShop or nextShopId ~= prevShopId) and type(opts.onShopRangeChanged) == "function" then
+    opts.onShopRangeChanged(pid, nextInShop, nextShopId, prevInShop)
+   end
+   if nextNpc ~= prevNpc and type(opts.onNpcRangeChanged) == "function" then
+    opts.onNpcRangeChanged(pid, nextNpc, prevNpc)
+   end
+
+   -- Auto-open on arrival after ExecuteOrderFilter redirected player to walk over.
+   local pending = st.pendingTarget
+   if pending then
+    if pending.kind == "merchant" and nextInShop and nextShopId == pending.id then
+     st.pendingTarget = nil
+     if type(opts.onInteractOpen) == "function" then opts.onInteractOpen(pid, "merchant", pending.id) end
+    elseif pending.kind == "npc" and nextNpc == pending.id then
+     st.pendingTarget = nil
+     if type(opts.onInteractOpen) == "function" then opts.onInteractOpen(pid, "npc", pending.id) end
+    end
+   end
+  end
  end
 end
 

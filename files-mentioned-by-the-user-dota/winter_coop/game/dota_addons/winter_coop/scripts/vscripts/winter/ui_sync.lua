@@ -969,6 +969,265 @@ function UISync.handleCommonGiftAction(pid, ev)
  end
 end
 
+local function sendToPlayerEvent(pid, eventName, payload)
+ if CustomGameEventManager and CustomGameEventManager.Send_ServerToPlayer and PlayerResource and PlayerResource.GetPlayer then
+  local player = PlayerResource:GetPlayer(pid)
+  if player then
+   CustomGameEventManager:Send_ServerToPlayer(player, eventName, payload)
+   return true
+  end
+ end
+ return false
+end
+
+UISync.playerModals = UISync.playerModals or {} -- [pid] = { shopOpen=bool, activeNpc=str|nil }
+
+local function ensureModalState(pid)
+ UISync.playerModals = UISync.playerModals or {}
+ if not UISync.playerModals[pid] then
+  UISync.playerModals[pid] = { shopOpen = false, activeNpc = nil }
+ end
+ return UISync.playerModals[pid]
+end
+
+function UISync.sendShopModal(pid, open, shopId, inShopRange)
+ pid = tonumber(pid)
+ if pid == nil then return false end
+ local ms = ensureModalState(pid)
+ ms.shopOpen = open == true
+ local payload = {
+  open = ms.shopOpen and 1 or 0,
+  shopId = tostring(shopId or ""),
+  inShopRange = inShopRange and 1 or 0,
+ }
+ return sendToPlayerEvent(pid, C.EVENTS_S2C.SHOP_MODAL, payload)
+end
+
+function UISync.sendNpcState(pid, opts)
+ pid = tonumber(pid)
+ if pid == nil then return false end
+ opts = opts or {}
+ local deps = UISync.deps or {}
+ local ms = ensureModalState(pid)
+ local near = (deps.Hall and deps.Hall.playerNear and deps.Hall.playerNear[pid]) or {}
+ if opts.modalOpen ~= nil then
+  if opts.modalOpen then
+   ms.activeNpc = opts.activeNpc or near.nearbyNpc or ms.activeNpc
+  else
+   ms.activeNpc = nil
+  end
+ end
+ local activeNpc = ms.activeNpc
+ local npcData = {}
+ if activeNpc and deps.NPCs and type(deps.NPCs.buildModalPayload) == "function" then
+  local hero = deps.team and deps.team[pid]
+  local okP, data = pcall(deps.NPCs.buildModalPayload, pid, activeNpc, hero)
+  if okP and type(data) == "table" then npcData = data end
+ end
+ local payload = {
+  nearbyNpc = tostring(near.nearbyNpc or ""),
+  nearbyLabel = (near.nearbyNpc and deps.NPCs and deps.NPCs.LABELS and deps.NPCs.LABELS[near.nearbyNpc]) or "",
+  inShopRange = near.inShopRange and 1 or 0,
+  shopId = tostring(near.shopId or ""),
+  modalOpen = activeNpc and 1 or 0,
+  activeNpc = tostring(activeNpc or ""),
+  npcData = npcData,
+ }
+ return sendToPlayerEvent(pid, C.EVENTS_S2C.NPC_STATE, payload)
+end
+
+function UISync.handleShopSellItem(pid, ev)
+ local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.SHOP_SELL_ITEM, { requireRestOrTest = true, ensureShop = true })
+ if not okG then
+  return sendFeedback(tonumber(pid) or -1, "shop", false, errReason, errMsg)
+ end
+ pid = tonumber(pid)
+ local itemUid = ev and ev.itemUid
+ if type(itemUid) ~= "string" or itemUid == "" then
+  return sendFeedback(pid, "shop", false, "invalid_item", "Не указан предмет для продажи")
+ end
+ local deps = UISync.deps
+ if not deps.Economy or type(deps.Economy.sellItem) ~= "function" then
+  return sendFeedback(pid, "shop", false, "shop_unavailable", "Продажа недоступна")
+ end
+ local res = deps.Economy.sellItem(pid, itemUid, hero, deps.Snowflakes)
+ if not res or not res.ok then
+  local reason = res and res.reason or "sell_failed"
+  UISync.syncPlayerShop(pid)
+  UISync.syncPlayerHud(pid)
+  return sendFeedback(pid, "shop", false, reason, "Не удалось продать: " .. tostring(reason))
+ end
+ if EmitSoundOn and hero then pcall(EmitSoundOn, "General.Coins", hero) end
+ if ParticleManager and ParticleManager.CreateParticle and hero and hero.GetAbsOrigin then
+  local fx = ParticleManager:CreateParticle("particles/generic_gameplay/lasthit_coins.vpcf", rawget(_G, "PATTACH_ABSORIGIN_FOLLOW") or 1, hero)
+  if fx then
+   if ParticleManager.SetParticleControl then ParticleManager:SetParticleControl(fx, 0, hero:GetAbsOrigin()) end
+   if ParticleManager.ReleaseParticleIndex then ParticleManager:ReleaseParticleIndex(fx) end
+  end
+ end
+ UISync.syncPlayerShop(pid)
+ UISync.syncPlayerHud(pid)
+ return sendFeedback(pid, "shop", true, "sold", "Продано за +" .. tostring(res.refund or 0) .. "g")
+end
+
+function UISync.handleShopOpenClose(pid, ev)
+ local numPid = tonumber(pid)
+ if not numPid or numPid < 0 then return sendFeedback(-1, "shop", false, "invalid_player", "Неверный PlayerID") end
+ local deps = UISync.deps or {}
+ local wantOpen = ev and (ev.open == 1 or ev.open == true or ev.open == "1")
+ local near = (deps.Hall and deps.Hall.playerNear and deps.Hall.playerNear[numPid]) or {}
+ local isTest = isTestMode(deps)
+ if wantOpen and not isTest and not near.inShopRange and (deps.runState and deps.runState.phase ~= "rest") then
+  return sendFeedback(numPid, "shop", false, "out_of_range", "Подойдите к торговцу")
+ end
+ UISync.sendShopModal(numPid, wantOpen, near.shopId, near.inShopRange)
+ if wantOpen then
+  UISync.syncPlayerShop(numPid)
+  UISync.syncPlayerHud(numPid)
+ end
+ return true, { category = "shop", ok = 1, reason = wantOpen and "opened" or "closed", message = "" }
+end
+
+function UISync.handleNpcAction(pid, ev)
+ local okG, hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.NPC_ACTION, { requireRestOrTest = false, ensureShop = false, allowDead = true })
+ if not okG then
+  return sendFeedback(tonumber(pid) or -1, "npc", false, errReason, errMsg)
+ end
+ pid = tonumber(pid)
+ local deps = UISync.deps
+ local NPCs = deps.NPCs
+ if not NPCs then
+  return sendFeedback(pid, "npc", false, "npcs_unavailable", "NPC недоступны")
+ end
+ local npcId = type(ev and ev.npcId) == "string" and ev.npcId or ""
+ local action = type(ev and ev.action) == "string" and ev.action or ""
+ if action == "close" then
+  UISync.sendNpcState(pid, { modalOpen = false })
+  return true, { category = "npc", ok = 1, reason = "closed", message = "" }
+ end
+ if action == "open" then
+  if npcId == "" then
+   local near = (deps.Hall and deps.Hall.playerNear and deps.Hall.playerNear[pid]) or {}
+   npcId = near.nearbyNpc or ""
+  end
+  if npcId == "" then
+   return sendFeedback(pid, "npc", false, "no_npc", "Рядом нет NPC")
+  end
+  UISync.sendNpcState(pid, { modalOpen = true, activeNpc = npcId })
+  return true, { category = "npc", ok = 1, reason = "opened", message = "" }
+ end
+
+ local isTest = isTestMode(deps)
+ local ok, msg, reason = false, "Действие не выполнено", "unknown_action"
+
+ if npcId == "master" then
+  if action == "finish_test_visit" then
+   if not isTest then
+    return sendFeedback(pid, "npc", false, "test_only", "Доступно только в тестовом режиме")
+   end
+   local cnt = NPCs.finishMasterTestVisit(pid, hero)
+   ok, reason, msg = true, "escrow_claimed", "Тест-визит завершён (возвращено предметов: " .. tostring(cnt) .. ")"
+  elseif action == "escrow_fill" then
+   local eOk, eRes, eCost = NPCs.escrowMasterItem(pid, ev.itemUid, hero)
+   ok, reason, msg = eOk, eOk and "escrowed" or tostring(eRes), eOk and ("Предмет принят на заполнение (-" .. tostring(eCost) .. "g)") or ("Ошибка: " .. tostring(eRes))
+  else
+   local mOk, mRes, mCost = NPCs.useMasterService(pid, action, { itemUid = ev.itemUid, socketIdx = ev.socketIdx, hero = hero, heroCtx = buildHeroCtx(deps, pid, hero) })
+   ok, reason, msg = mOk, mOk and "master_ok" or tostring(mRes), mOk and ("Услуга выполнена (-" .. tostring(mCost) .. "g)") or ("Ошибка: " .. tostring(mRes))
+  end
+ elseif npcId == "mephistopheles" then
+  if action == "roll" then
+   NPCs.rollMephistoVisit(pid)
+   ok, reason, msg = true, "rolled", "Мефистофель обновил предложения"
+  elseif action == "accept" then
+   local aOk, aRes = NPCs.acceptMephistoDeal(pid, ev.dealId, hero)
+   ok, reason, msg = aOk, aOk and "deal_accepted" or tostring(aRes), aOk and ("Сделка принята: " .. tostring(aRes.label)) or ("Отклонено: " .. tostring(aRes))
+  end
+ elseif npcId == "oracle" then
+  if action == "predict" then
+   local stars = NPCs.oraclePredict(pid, ev.stars or 0)
+   ok, reason, msg = true, "predicted", "Прогноз записан: " .. tostring(stars) .. "★"
+  elseif action == "resolve_test" then
+   if not isTest then
+    return sendFeedback(pid, "npc", false, "test_only", "Доступно только в тестовом режиме")
+   end
+   local actual = tonumber(ev.stars) or (NPCs.state.oracle[pid] and NPCs.state.oracle[pid].prediction) or 0
+   local card, hit = NPCs.oracleResolve(pid, actual)
+   if hit and card then
+    pcall(NPCs.applyOracleCard, pid, hero, card, deps.runState, deps.Run)
+    ok, reason, msg = true, "oracle_hit", "Карта: " .. tostring(card.label)
+   else
+    ok, reason, msg = false, "oracle_miss", "Прогноз не совпал"
+   end
+  end
+ elseif npcId == "yaykin" then
+  if action == "take_egg" then
+   local dbl = ev.double == 1 or ev.double == true or ev.double == "1"
+   local st, err = NPCs.yaykinTakeEgg(pid, dbl and 2 or 1, dbl, hero, { fightHatch = ev.fightHatch == 1 or ev.fightHatch == true })
+   ok, reason, msg = st ~= nil, st and "egg_taken" or tostring(err), st and ("Яйцо получено (+" .. tostring(st.reward) .. "g / -" .. tostring(st.penalty) .. "g)") or ("Ошибка: " .. tostring(err))
+  elseif action == "break_test" and isTest then
+   local b = NPCs.yaykinOnHeroDeath(pid, hero)
+   ok, reason, msg = b, b and "broken" or "no_egg", b and "Яйцо разбито" or "У вас нет яйца"
+  elseif action == "settle_test" and isTest then
+   local delta = NPCs.yaykinSettle(pid, true, hero)
+   if delta > 0 and hero.ModifyGold then pcall(hero.ModifyGold, hero, delta, true, rawget(_G, "DOTA_ModifyGold_Unspecified") or 0) end
+   ok, reason, msg = true, "settled", "Итог Яйкина: " .. tostring(delta) .. "g"
+  end
+ elseif npcId == "timber" then
+  if action == "start_trial" then
+   local unit = deps.Hall and deps.Hall.getNpcUnit and deps.Hall.getNpcUnit("timber") or nil
+   local pos = unit and unit.GetAbsOrigin and unit:GetAbsOrigin() or nil
+   NPCs.startTimberTrial(pos, unit)
+   ok, reason, msg = true, "trial_started", "Тимберсоу: вырубите 5 зимних сосен!"
+  elseif action == "chop_tree" then
+   local cOk, cRes = NPCs.chopTimberTree(tonumber(ev.idx))
+   ok, reason, msg = cOk, tostring(cRes), cOk and (cRes == "completed" and "Испытание Тимберсоу пройдено!" or "Дерево срублено") or ("Ошибка: " .. tostring(cRes))
+  elseif action == "buy_stack" then
+   local gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0)
+   local bOk, resOrErr, cost = NPCs.timberBuyStack(pid, gold, hero)
+   if bOk and (cost or 0) > 0 then spendGold(hero, cost) end
+   ok, reason, msg = bOk, bOk and "timber_bought" or tostring(resOrErr), bOk and ("Reactive Armor: " .. tostring(resOrErr) .. "/20 (-" .. tostring(cost) .. "g)") or ("Ошибка: " .. tostring(resOrErr))
+  end
+ elseif npcId == "ogre_magi" then
+  local unit = deps.Hall and deps.Hall.getNpcUnit and deps.Hall.getNpcUnit("ogre_magi") or nil
+  if action == "start_trial" then
+   NPCs.startOgreTrial(unit)
+   ok, reason, msg = true, "trial_started", "Огр-Маг: атакуйте/кастуйте заклинания (20с)!"
+  elseif action == "roll_multicast" then
+   local mult, won = NPCs.ogreRollMulticast(pid, nil, nil, unit)
+   ok, reason, msg = true, "multicast", won and ("Мультикаст x5! " .. NPCs.OGRE_SWAP_WARNING) or ("Мультикаст x" .. tostring(mult))
+  elseif action == "buy_buff" then
+   local bOk, bRes, cost = NPCs.ogreBuyBuff(pid, hero, 400)
+   ok, reason, msg = bOk, bOk and "buff_bought" or tostring(bRes), bOk and ("Бафф Огра-Мага получен (-" .. tostring(cost) .. "g)") or ("Ошибка: " .. tostring(bRes))
+  elseif action == "swap_custom" then
+   local sOk, sRes = NPCs.ogreCustomStatSwap(pid, hero, ev.amount, ev.direction)
+   ok, reason, msg = sOk, sOk and "swapped" or tostring(sRes), sOk and ("Обмен: -" .. tostring(sRes.lost) .. " / +" .. tostring(sRes.gained)) or ("Ошибка: " .. tostring(sRes))
+  elseif action == "swap_full" then
+   local sOk, sErr = NPCs.ogreConfirmStrIntSwap(pid, hero)
+   ok, reason, msg = sOk, sOk and "swapped" or tostring(sErr), sOk and "Сила и Интеллект обменяны!" or ("Недоступно: " .. tostring(sErr))
+  end
+ elseif npcId == "phoenix" then
+  if action == "start_trial" then
+   NPCs.startPhoenixTrial({})
+   ok, reason, msg = true, "trial_started", "Феникс: защитите яйцо Supernova (20 ударов)!"
+  elseif action == "egg_hit_test" and isTest then
+   local hOk, hRes = NPCs.onPhoenixEggAttacked()
+   ok, reason, msg = hOk, tostring(hRes), "Яйцо Феникса: " .. tostring(hRes)
+  elseif action == "complete_trial_test" and isTest then
+   local cOk, cRes = NPCs.completePhoenixTrial()
+   ok, reason, msg = cOk, tostring(cRes), cOk and "Яйцо Феникса защищено! Доступно Перерождение." or ("Ошибка: " .. tostring(cRes))
+  elseif action == "buy_save" then
+   local gold = math.floor(tonumber(hero.GetGold and hero:GetGold()) or 0)
+   local pOk, pErr, cost = NPCs.phoenixBuySelfSupernova(pid, gold, 1600, hero)
+   ok, reason, msg = pOk, pOk and "phoenix_save_bought" or tostring(pErr), pOk and ("Перерождение Феникса активно (-" .. tostring(cost) .. "g)") or ("Ошибка: " .. tostring(pErr))
+  end
+ end
+
+ UISync.syncPlayerShop(pid)
+ UISync.syncPlayerHud(pid)
+ UISync.sendNpcState(pid, { activeNpc = npcId })
+ return sendFeedback(pid, "npc", ok, reason, msg)
+end
+
 function UISync.handleRequestSync(pid, _ev)
  local okG, _hero, errReason, errMsg = checkGuard(pid, C.EVENTS_C2S.UI_REQUEST_SYNC, { requireRestOrTest = false, ensureShop = false, allowDead = true })
  if not okG then
@@ -981,6 +1240,7 @@ function UISync.handleRequestSync(pid, _ev)
  UISync.syncRun()
  UISync.syncPlayerShop(pid)
  UISync.syncPlayerHud(pid)
+ UISync.sendNpcState(pid)
  return true, { category = "ui", ok = 1, reason = "synced", message = "" }
 end
 
@@ -988,6 +1248,7 @@ function UISync.init(deps)
  UISync.deps = deps or {}
  UISync.lastActionAt = {}
  UISync.lastSigs = { run = nil, hud = {}, shop = {} }
+ UISync.playerModals = {}
 
  if CustomGameEventManager and type(CustomGameEventManager.RegisterListener) == "function" and UISync._regManager ~= CustomGameEventManager then
   UISync._regManager = CustomGameEventManager
@@ -996,6 +1257,9 @@ function UISync.init(deps)
    { C.EVENTS_C2S.SHOP_REROLL,        UISync.handleShopReroll },
    { C.EVENTS_C2S.SHOP_TOGGLE_LOCK,   UISync.handleShopToggleLock },
    { C.EVENTS_C2S.SHOP_BUY_HEART,     UISync.handleShopBuyHeart },
+   { C.EVENTS_C2S.SHOP_SELL_ITEM,     UISync.handleShopSellItem },
+   { C.EVENTS_C2S.SHOP_OPEN_CLOSE,    UISync.handleShopOpenClose },
+   { C.EVENTS_C2S.NPC_ACTION,         UISync.handleNpcAction },
    { C.EVENTS_C2S.SNOWFLAKE_SOCKET,   UISync.handleSnowflakeSocket },
    { C.EVENTS_C2S.VOID_LOAN_TAKE,     UISync.handleVoidLoanTake },
    { C.EVENTS_C2S.COMMON_GIFT_ACTION, UISync.handleCommonGiftAction },

@@ -1419,4 +1419,287 @@
   "BountyGoldMin" "0"
   "BountyGoldMax" "0"
  }
+ "npc_winter_merchant_west"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/props_gameplay/shopkeeper_fountain/shopkeeper_fountain.vmdl"
+  "ModelScale" "1.15"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "99999"
+  "StatusHealthRegen" "100"
+  "ArmorPhysical" "50"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
+  "MovementSpeed" "0"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1200"
+  "VisionNighttimeRange" "1200"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+ }
+ "npc_winter_merchant_east"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/props_gameplay/sithil/sithil.vmdl"
+  "ModelScale" "1.15"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "99999"
+  "StatusHealthRegen" "100"
+  "ArmorPhysical" "50"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
+  "MovementSpeed" "0"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1200"
+  "VisionNighttimeRange" "1200"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+ }
+ "npc_winter_merchant_bottom"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/props_gameplay/shopkeeper_dire/secretshopkeeper_dire.vmdl"
+  "ModelScale" "1.15"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "99999"
+  "StatusHealthRegen" "100"
+  "ArmorPhysical" "50"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
+  "MovementSpeed" "0"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1200"
+  "VisionNighttimeRange" "1200"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+ }
+ "npc_winter_npc_master"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/heroes/tinker/tinker.vmdl"
+  "SoundSet" "Hero_Tinker"
+  "ModelScale" "1.10"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "99999"
+  "StatusHealthRegen" "100"
+  "ArmorPhysical" "50"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
+  "MovementSpeed" "0"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1200"
+  "VisionNighttimeRange" "1200"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "367" }
+    "Wearable2" { "ItemDef" "463" }
+    "Wearable3" { "ItemDef" "464" }
+    "Wearable4" { "ItemDef" "465" }
+    "Wearable5" { "ItemDef" "466" }
+    "Wearable6" { "ItemDef" "467" }
+   }
+  }
+ }
+ "npc_winter_npc_oracle"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/heroes/oracle/oracle.vmdl"
+  "SoundSet" "Hero_Oracle"
+  "ModelScale" "1.10"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "99999"
+  "StatusHealthRegen" "100"
+  "ArmorPhysical" "50"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
+  "MovementSpeed" "0"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1200"
+  "VisionNighttimeRange" "1200"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "546" }
+    "Wearable2" { "ItemDef" "547" }
+    "Wearable3" { "ItemDef" "548" }
+    "Wearable4" { "ItemDef" "549" }
+   }
+  }
+ }
+ "npc_winter_npc_mephisto"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/heroes/doom/doom.vmdl"
+  "SoundSet" "Hero_DoomBringer"
+  "ModelScale" "1.10"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "99999"
+  "StatusHealthRegen" "100"
+  "ArmorPhysical" "50"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
+  "MovementSpeed" "0"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1200"
+  "VisionNighttimeRange" "1200"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+ }
+ "npc_winter_npc_yaykin"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/creeps/neutral_creeps/n_creep_forest_trolls/neutral_stash_troll.vmdl"
+  "SoundSet" "n_creep_Melee"
+  "ModelScale" "1.10"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "99999"
+  "StatusHealthRegen" "100"
+  "ArmorPhysical" "50"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
+  "MovementSpeed" "0"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1200"
+  "VisionNighttimeRange" "1200"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+ }
+ "npc_winter_npc_timber"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/heroes/shredder/shredder.vmdl"
+  "SoundSet" "Hero_Shredder"
+  "ModelScale" "1.10"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "99999"
+  "StatusHealthRegen" "100"
+  "ArmorPhysical" "50"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_GROUND"
+  "MovementSpeed" "330"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1200"
+  "VisionNighttimeRange" "1200"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "386" }
+    "Wearable2" { "ItemDef" "388" }
+    "Wearable3" { "ItemDef" "389" }
+    "Wearable4" { "ItemDef" "390" }
+    "Wearable5" { "ItemDef" "400" }
+    "Wearable6" { "ItemDef" "401" }
+    "Wearable7" { "ItemDef" "402" }
+   }
+  }
+ }
+ "npc_winter_npc_ogre_magi"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/heroes/ogre_magi/ogre_magi.vmdl"
+  "SoundSet" "Hero_OgreMagi"
+  "ModelScale" "1.15"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "99999"
+  "StatusHealthRegen" "100"
+  "ArmorPhysical" "0"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
+  "MovementSpeed" "0"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1200"
+  "VisionNighttimeRange" "1200"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "105" }
+    "Wearable2" { "ItemDef" "133" }
+    "Wearable3" { "ItemDef" "134" }
+    "Wearable4" { "ItemDef" "135" }
+    "Wearable5" { "ItemDef" "136" }
+   }
+  }
+ }
+ "npc_winter_npc_phoenix"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/heroes/phoenix/phoenix.vmdl"
+  "SoundSet" "Hero_Phoenix"
+  "ModelScale" "1.10"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "99999"
+  "StatusHealthRegen" "100"
+  "ArmorPhysical" "50"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
+  "MovementSpeed" "0"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1200"
+  "VisionNighttimeRange" "1200"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+  "Creature"
+  {
+   "AttachWearables"
+   {
+    "Wearable1" { "ItemDef" "592" }
+    "Wearable2" { "ItemDef" "626" }
+   }
+  }
+ }
+ "npc_winter_phoenix_egg"
+ {
+  "BaseClass" "npc_dota_creature"
+  "Model" "models/heroes/phoenix/phoenix_egg.vmdl"
+  "SoundSet" "Hero_Phoenix"
+  "ModelScale" "1.20"
+  "Level" "1"
+  "ConsideredHero" "0"
+  "StatusHealth" "20"
+  "StatusHealthRegen" "0"
+  "HealthBarPips" "20"
+  "ArmorPhysical" "0"
+  "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
+  "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
+  "MovementSpeed" "0"
+  "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
+  "VisionDaytimeRange" "1600"
+  "VisionNighttimeRange" "1600"
+  "BountyXP" "0"
+  "BountyGoldMin" "0"
+  "BountyGoldMax" "0"
+ }
 }
