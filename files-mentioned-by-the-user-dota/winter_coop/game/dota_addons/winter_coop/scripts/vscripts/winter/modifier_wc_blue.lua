@@ -27,11 +27,55 @@ local function isValidEnt(u)
  return u ~= nil and (not u.IsNull or not u:IsNull())
 end
 
+local function isUltimateAbility(ab)
+ if not isValidEnt(ab) then return false end
+ local name = (ab.GetAbilityName and ab:GetAbilityName()) or ""
+ if name == "lich_chain_frost" or name == "wc_orbit" then return true end
+ if ab.GetAbilityType then
+  local ultType = rawget(_G, "ABILITY_TYPE_ULTIMATE") or 1
+  local okT, t = pcall(ab.GetAbilityType, ab)
+  if okT and t == ultType then return true end
+ end
+ return false
+end
+
+local function computeVitalCost(curVital, frac)
+ local v = tonumber(curVital) or 0
+ if v <= 0 then return 0 end
+ local f = tonumber(frac) or 0
+ if f <= 0 then return 0 end
+ return math.floor(v * f + 0.5)
+end
+
+local function updateDerivedCosts(self)
+ local rawVital = (self._vital ~= nil) and tonumber(self._vital) or 0
+ local nextCur = (rawVital < 0.5) and 0 or math.max(0, math.floor(rawVital + 0.5))
+ local nextSpellCost = computeVitalCost(nextCur, self._costFrac or 0.15)
+ local nextUltCost = computeVitalCost(nextCur, self._ultCostFrac or 0.25)
+ local changed = false
+ if nextCur ~= self._curVital then
+  self._curVital = nextCur
+  changed = true
+ end
+ if nextSpellCost ~= self._spellCost then
+  self._spellCost = nextSpellCost
+  changed = true
+ end
+ if nextUltCost ~= self._ultCost then
+  self._ultCost = nextUltCost
+  changed = true
+ end
+ return changed
+end
+
 local function isOverridableAbility(ab, parent)
  if not isValidEnt(ab) then return false end
  if ab.IsItem and ab:IsItem() then return false end
  local name = (ab.GetAbilityName and ab:GetAbilityName()) or ""
  if name == "" or name == "wc_exit" or name == "wc_jump" then return false end
+ if name == "wc_orbit" and isValidEnt(parent) and parent.HasModifier and parent:HasModifier("modifier_wc_orbit") then
+  return false
+ end
  if parent ~= nil and ab.GetCaster then
   local okC, caster = pcall(ab.GetCaster, ab)
   if okC and caster ~= nil and caster ~= parent then return false end
@@ -92,19 +136,22 @@ function modifier_wc_blue:GetModifierOverrideAbilitySpecialValue(params)
  local p = self.GetParent and self:GetParent() or nil
  if not isOverridableAbility(params.ability, p) then return nil end
  if self._secondWindFree == 1 then return 0 end
- local maxM = tonumber(self._maxMana)
- if not maxM or maxM <= 0 then
-  maxM = (isValidEnt(p) and p.GetMaxMana and tonumber(p:GetMaxMana())) or 1
+ local curV = tonumber(self._curVital)
+ if curV == nil then
+  curV = (isValidEnt(p) and p.GetHealth and tonumber(p:GetHealth())) or 0
  end
- local frac = tonumber(self._costFrac) or 0.15
- return math.max(1, math.floor(math.max(1, maxM) * frac + 0.5))
+ local frac = isUltimateAbility(params.ability) and (tonumber(self._ultCostFrac) or 0.25) or (tonumber(self._costFrac) or 0.15)
+ return computeVitalCost(curV, frac)
 end
 
 function modifier_wc_blue:OnCreated(kv)
  self._hpComp = 0
  self._costFrac = (kv and tonumber(kv.cost_frac)) or 0.15
+ self._ultCostFrac = (kv and tonumber(kv.ult_cost_frac)) or 0.25
  self._maxMana = nil
- self._spellCost = 1
+ self._curVital = nil
+ self._spellCost = 0
+ self._ultCost = 0
  self._secondWindFree = 0
  self._vital = nil
  self._syncedHp = nil
@@ -121,6 +168,9 @@ function modifier_wc_blue:OnRefresh(kv)
  if kv and tonumber(kv.cost_frac) then
   self._costFrac = tonumber(kv.cost_frac)
  end
+ if kv and tonumber(kv.ult_cost_frac) then
+  self._ultCostFrac = tonumber(kv.ult_cost_frac)
+ end
  if not IsServer() then return end
  self:SyncVitalMana()
 end
@@ -135,11 +185,19 @@ function modifier_wc_blue:OnDestroy()
 end
 
 function modifier_wc_blue:AddCustomTransmitterData()
+ local curV = self._curVital
+ if curV == nil then
+  local rawV = (self._vital ~= nil) and tonumber(self._vital) or 0
+  curV = (rawV < 0.5) and 0 or math.max(0, math.floor(rawV + 0.5))
+ end
  return {
   hpComp = self._hpComp or 0,
   maxMana = self._maxMana or 1,
+  curVital = curV,
   costFrac = self._costFrac or 0.15,
-  spellCost = self._spellCost or 1,
+  ultCostFrac = self._ultCostFrac or 0.25,
+  spellCost = self._spellCost or 0,
+  ultCost = self._ultCost or 0,
   secondWindFree = self._secondWindFree or 0,
  }
 end
@@ -148,9 +206,25 @@ function modifier_wc_blue:HandleCustomTransmitterData(d)
  if not d then return end
  self._hpComp = tonumber(d.hpComp) or 0
  self._maxMana = math.max(1, tonumber(d.maxMana) or 1)
+ if d.curVital ~= nil then
+  self._curVital = math.max(0, tonumber(d.curVital) or 0)
+ end
  self._costFrac = tonumber(d.costFrac) or 0.15
- self._spellCost = math.max(1, tonumber(d.spellCost) or 1)
+ self._ultCostFrac = tonumber(d.ultCostFrac) or 0.25
+ self._spellCost = math.max(0, tonumber(d.spellCost) or 0)
+ self._ultCost = math.max(0, tonumber(d.ultCost) or 0)
  self._secondWindFree = (tonumber(d.secondWindFree) == 1) and 1 or 0
+end
+
+function modifier_wc_blue:UpdateVitalAndTransmit(nextVital)
+ if not IsServer() then return end
+ local val = tonumber(nextVital)
+ if val == nil then return end
+ if val < 0 then val = 0 end
+ self._vital = val
+ if updateDerivedCosts(self) and self.SendBuffRefreshToClients then
+  self:SendBuffRefreshToClients()
+ end
 end
 
 function modifier_wc_blue:SetSecondWindFree(flag)
@@ -196,6 +270,7 @@ function modifier_wc_blue:RefundVitalMana(amount)
  if targetHp > 0 and h.SetHealth and (not h.GetHealth or h:GetHealth() ~= targetHp) then h:SetHealth(targetHp) end
  if h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0) - desiredMana) > 0.01) then h:SetMana(desiredMana) end
  self._syncing = prevSync
+ if updateDerivedCosts(self) and self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
 end
 
 function modifier_wc_blue:SyncVitalMana(opts)
@@ -210,6 +285,8 @@ function modifier_wc_blue:SyncVitalMana(opts)
    self._vital = 0
    self._syncedHp = 0
    self._syncedMana = 0
+   if updateDerivedCosts(self) then dirty = true end
+   if dirty and self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
    return
   end
 
@@ -242,12 +319,6 @@ function modifier_wc_blue:SyncVitalMana(opts)
    end
   end
 
-  local nextSpellCost = math.max(1, math.floor(targetMax * (self._costFrac or 0.15) + 0.5))
-  if nextSpellCost ~= (self._spellCost or 0) then
-   self._spellCost = nextSpellCost
-   dirty = true
-  end
-
   local respawned = self._wasDead or (opts and opts.respawn == true)
   if respawned then
    self._wasDead = false
@@ -263,6 +334,7 @@ function modifier_wc_blue:SyncVitalMana(opts)
    end
    self._syncedHp = targetHp
    self._syncedMana = self._vital
+   updateDerivedCosts(self)
    if dirty and self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
    return
   end
@@ -278,6 +350,7 @@ function modifier_wc_blue:SyncVitalMana(opts)
    dirty = true
    if h.SetHealth and curHp ~= self._syncedHp then h:SetHealth(self._syncedHp) end
    if h.SetMana and math.abs(curMana - self._vital) > 0.5 then h:SetMana(self._vital) end
+   updateDerivedCosts(self)
    if dirty and self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
    return
   end
@@ -365,6 +438,9 @@ function modifier_wc_blue:SyncVitalMana(opts)
   self._syncedHp = targetHp
   if not (preserveManaDrop and curMana < desiredMana) then
    self._syncedMana = desiredMana
+  end
+  if updateDerivedCosts(self) then
+   dirty = true
   end
 
   if dirty and self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end

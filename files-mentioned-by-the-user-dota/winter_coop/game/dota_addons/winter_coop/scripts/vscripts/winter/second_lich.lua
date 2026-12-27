@@ -29,10 +29,19 @@ local function checkVitalManaAfford(h,ab)
   return lichMod.canAffordAbility(h,ab,h.GetPlayerOwnerID and h:GetPlayerOwnerID())
  end
  local okC,ccfg=pcall(require,"winter.complex_cfg")
- local frac=(okC and ccfg and ccfg.lich and ccfg.lich.cost) or 0.15
- local maxHp=math.max(1,math.floor((tonumber(h.GetMaxHealth and h:GetMaxHealth()) or 1)+0.5))
- local cost=math.max(1,math.floor(maxHp*frac+0.5))
- return (tonumber(h.GetHealth and h:GetHealth()) or 0)>=cost,cost
+ local abName=(X.valid(ab) and ab.GetAbilityName and ab:GetAbilityName()) or ""
+ if abName=="wc_orbit" and h:HasModifier("modifier_wc_orbit") then return true,0 end
+ local isUlt=(abName=="lich_chain_frost" or abName=="wc_orbit")
+ if not isUlt and X.valid(ab) and ab.GetAbilityType then
+  local ultType=rawget(_G,"ABILITY_TYPE_ULTIMATE") or 1
+  local okT,t=pcall(ab.GetAbilityType,ab)
+  if okT and t==ultType then isUlt=true end
+ end
+ local lichCfg=okC and ccfg and ccfg.lich or nil
+ local frac=isUlt and ((lichCfg and lichCfg.ultCost) or 0.25) or ((lichCfg and lichCfg.cost) or 0.15)
+ local curHp=math.max(0,math.floor((tonumber(h.GetHealth and h:GetHealth()) or 0)+0.5))
+ local cost=math.floor(curHp*frac+0.5)
+ return curHp>=cost,cost
 end
 local function emitVitalManaError(h,cost)
  local pid=h and h.GetPlayerOwnerID and h:GetPlayerOwnerID()

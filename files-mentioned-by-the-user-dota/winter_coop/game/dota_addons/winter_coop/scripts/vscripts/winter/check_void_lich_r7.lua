@@ -451,7 +451,9 @@ local function runSuite()
  _G.MODIFIER_EVENT_ON_SPENT_MANA = 26
  _G.MODIFIER_EVENT_ON_ABILITY_EXECUTED = 27
  _G.MODIFIER_EVENT_ON_RESPAWN = 28
- _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
+ _G.ABILITY_TYPE_BASIC = 0
+_G.ABILITY_TYPE_ULTIMATE = 1
+_G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
  _G.MODIFIER_STATE_NO_HEALTH_BAR = 13
  _G.MODIFIER_STATE_NOT_ON_MINIMAP = 14
  _G.MODIFIER_STATE_ATTACK_IMMUNE = 15
@@ -717,30 +719,57 @@ local function runSuite()
   assert(blue:GetDisableHealing() == 1, "Item 5: Vital Mana must block healing even during modifier_wc_frozen")
   hl:RemoveModifierByName("modifier_wc_frozen")
 
-  -- Item 3: OVERRIDE_ABILITY_SPECIAL / _VALUE on Server & Client VM via CustomTransmitterData
+  -- Item 3: OVERRIDE_ABILITY_SPECIAL / _VALUE on Server & Client VM via CustomTransmitterData (CURRENT Vital Mana: 15% reg / 25% ult)
+  local cfCostAb = makeAbility("lich_chain_frost", { caster = hl, manaCost = 180 })
+  local orbCostAb = makeAbility("wc_orbit", { caster = hl, manaCost = 180 })
+  local customUltAb = makeAbility("custom_test_ult", { caster = hl, manaCost = 150 })
+  customUltAb.GetAbilityType = function() return ABILITY_TYPE_ULTIMATE end
   local pNova = { ability = nova, ability_special_value = "AbilityManaCost" }
+  local pCf = { ability = cfCostAb, ability_special_value = "AbilityManaCost" }
+  local pOrb = { ability = orbCostAb, ability_special_value = "AbilityManaCost" }
+  local pCustomUlt = { ability = customUltAb, ability_special_value = "AbilityManaCost" }
   assert(blue:GetModifierOverrideAbilitySpecial(pNova) == 1, "Must override AbilityManaCost on hero spell")
-  assert(blue:GetModifierOverrideAbilitySpecialValue(pNova) == 150, "Overridden AbilityManaCost must be 15% of MaxMana (150)")
+  assert(blue:GetModifierOverrideAbilitySpecialValue(pNova) == 150, "Overridden AbilityManaCost must be 15% of current Vital Mana (150)")
+  assert(blue:GetModifierOverrideAbilitySpecial(pCf) == 1 and blue:GetModifierOverrideAbilitySpecialValue(pCf) == 250,
+   "Overridden lich_chain_frost AbilityManaCost must be 25% of current Vital Mana (250)")
+  assert(blue:GetModifierOverrideAbilitySpecial(pOrb) == 1 and blue:GetModifierOverrideAbilitySpecialValue(pOrb) == 250,
+   "Overridden wc_orbit AbilityManaCost must be 25% of current Vital Mana (250) when not orbiting")
+  assert(blue:GetModifierOverrideAbilitySpecial(pCustomUlt) == 1 and blue:GetModifierOverrideAbilitySpecialValue(pCustomUlt) == 250,
+   "Overridden ABILITY_TYPE_ULTIMATE AbilityManaCost must be 25% of current Vital Mana (250)")
+  hl:AddNewModifier(hl, nil, "modifier_wc_orbit", { duration = -1 })
+  assert(blue:GetModifierOverrideAbilitySpecial(pOrb) == 0 and blue:GetModifierOverrideAbilitySpecialValue(pOrb) == nil,
+   "Active modifier_wc_orbit must exclude wc_orbit from override so repeat cost stays 0")
+  hl:RemoveModifierByName("modifier_wc_orbit")
   assert(blue:GetModifierOverrideAbilitySpecial({ ability = itemAb, ability_special_value = "AbilityManaCost" }) == 0, "Must NOT override item mana cost")
   assert(blue:GetModifierOverrideAbilitySpecial({ ability = passiveAb, ability_special_value = "AbilityManaCost" }) == 0, "Must NOT override passive ability")
   assert(blue:GetModifierOverrideAbilitySpecial({ ability = exitAb, ability_special_value = "AbilityManaCost" }) == 0, "Must NOT override wc_exit")
   assert(blue:GetModifierOverrideAbilitySpecial({ ability = jumpAb, ability_special_value = "AbilityManaCost" }) == 0, "Must NOT override wc_jump")
   local tx = blue:AddCustomTransmitterData()
+  assert(tx.curVital == 1000 and tx.ultCostFrac == 0.25 and tx.spellCost == 150 and tx.ultCost == 250,
+   "Transmitter data must include curVital=1000, ultCostFrac=0.25, spellCost=150, ultCost=250")
   local savedIsServer = _G.IsServer
   _G.IsServer = function() return false end
   local clientBlue = setmetatable({ GetParent = function() return hl end }, { __index = _G.modifier_wc_blue })
   clientBlue:OnCreated()
+  assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pNova) == 150 and clientBlue:GetModifierOverrideAbilitySpecialValue(pCf) == 250,
+   "Client VM before transmitter must fall back to parent GetHealth()")
   clientBlue:HandleCustomTransmitterData(tx)
   assert(clientBlue:GetModifierHealthBonus() == tx.hpComp, "Client VM must replicate hpComp")
+  assert(clientBlue._curVital == 1000 and clientBlue._spellCost == 150 and clientBlue._ultCost == 250,
+   "Client VM must replicate curVital, spellCost, and ultCost")
   assert(clientBlue:GetModifierOverrideAbilitySpecial(pNova) == 1 and clientBlue:GetModifierOverrideAbilitySpecialValue(pNova) == 150,
    "Client VM must render 150 AbilityManaCost via CustomTransmitterData")
+  assert(clientBlue:GetModifierOverrideAbilitySpecial(pCf) == 1 and clientBlue:GetModifierOverrideAbilitySpecialValue(pCf) == 250,
+   "Client VM must render 250 ultimate AbilityManaCost via CustomTransmitterData")
   _G.IsServer = savedIsServer
   blue:SetSecondWindFree(true)
-  assert(blue:GetModifierOverrideAbilitySpecialValue(pNova) == 0, "Second Wind must override AbilityManaCost to 0")
+  assert(blue:GetModifierOverrideAbilitySpecialValue(pNova) == 0 and blue:GetModifierOverrideAbilitySpecialValue(pCf) == 0,
+   "Second Wind must override regular and ultimate AbilityManaCost to 0")
   local txSw = blue:AddCustomTransmitterData()
   _G.IsServer = function() return false end
   clientBlue:HandleCustomTransmitterData(txSw)
-  assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pNova) == 0, "Client VM must replicate Second Wind free=0 cost")
+  assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pNova) == 0 and clientBlue:GetModifierOverrideAbilitySpecialValue(pCf) == 0,
+   "Client VM must replicate Second Wind free=0 cost")
   _G.IsServer = savedIsServer
   blue:SetSecondWindFree(false)
 
@@ -831,37 +860,132 @@ local function runSuite()
   assert(I.status(ml) == nil, "I.status must return nil while orbiting")
   hl.wcOrbit = nil
 
-  -- Cast affordability enforcement (MAX-based 150 cost) & ZERO double-charging when native deducted mana!
-  hl._abilityList = { nova }
+  -- Cast affordability enforcement (CURRENT-based 15% reg / 25% ult) & ZERO double-charging when native deducted mana!
+  hl._abilityList = { nova, cfCostAb }
   hl._hp = 400; hl._mana = 400; blue._vital = 400; blue._syncedHp = 400; blue._syncedMana = 400
+  blue:SyncVitalMana()
   local costs400 = I.computeAbilityCosts(hl, 0)
-  assert(costs400[1].cost == 150 and costs400[1].affordable == 1, "At 400/1000 Vital Mana cost must be 150 and affordable")
-  -- Native deducted 150 mana (400 -> 250) before I.cast runs -> I.cast MUST NOT double-charge to 100!
-  hl._mana = 250
+  assert(costs400[1].cost == 60 and costs400[1].affordable == 1, "At 400/1000 Vital Mana regular cost must be 60 (15% current) and affordable")
+  assert(costs400[2].cost == 100 and costs400[2].affordable == 1, "At 400/1000 Vital Mana ultimate cost must be 100 (25% current) and affordable")
+  -- Native deducted 60 mana (400 -> 340) before I.cast runs -> I.cast MUST NOT double-charge to 280!
+  hl._mana = 340
   local resNative = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
-  assert(resNative == true and hl:GetHealth() == 250 and hl:GetMana() == 250 and math.abs(blue._vital - 250) < 0.01,
-   "I.cast must NOT double-charge when native OVERRIDE_ABILITY_SPECIAL already deducted spellCost")
-  -- Unaffordable cast (149 < 150)
+  assert(resNative == true and hl:GetHealth() == 340 and hl:GetMana() == 340 and math.abs(blue._vital - 340) < 0.01,
+   "I.cast must NOT double-charge when native OVERRIDE_ABILITY_SPECIAL already deducted 15% current cost (60)")
+  -- At 149/1000: regular = 22 (affordable), ultimate = 37 (affordable)
   hl._hp = 149; hl._mana = 149; blue._vital = 149; blue._syncedHp = 149; blue._syncedMana = 149
+  blue:SyncVitalMana()
   local costs149 = I.computeAbilityCosts(hl, 0)
-  assert(costs149[1].cost == 150 and costs149[1].affordable == 0, "At 149/1000 cost must be 150 and unaffordable")
+  assert(costs149[1].cost == 22 and costs149[1].affordable == 1, "At 149/1000 regular cost must be 22 (15% current) and affordable")
+  assert(costs149[2].cost == 37 and costs149[2].affordable == 1, "At 149/1000 ultimate cost must be 37 (25% current) and affordable")
   local okAff149, req149 = I.canAffordAbility(hl, nova, 0)
-  assert(okAff149 == false and req149 == 150, "canAffordAbility must reject 149 < 150")
+  assert(okAff149 == true and req149 == 22, "canAffordAbility must allow 149 >= 22")
+  -- Unaffordable flat-cost item (119 < 120 item_dagon)
+  hl._hp = 119; hl._mana = 119; blue._vital = 119; blue._syncedHp = 119; blue._syncedMana = 119
+  blue:SyncVitalMana()
+  local okAffItem, reqItem = I.canAffordAbility(hl, itemAb, 0)
+  assert(okAffItem == false and reqItem == 120, "canAffordAbility must reject item_dagon 119 < 120")
   feedbackEvents = {}
-  nova._cdEnded = 0
-  local res149 = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
-  assert(res149 == false and hl:GetHealth() == 149 and nova._cdEnded == 1 and #feedbackEvents == 1,
-   "Unaffordable I.cast must abort, refund cooldown, preserve Vital Mana, and emit HUD error")
+  itemAb._cdEnded = 0
+  local resItem = I.cast(ml, { unit = hl, ability = itemAb }, hl, ml.on)
+  assert(resItem == false and hl:GetHealth() == 119 and itemAb._cdEnded == 1 and #feedbackEvents == 1,
+   "Unaffordable item I.cast must abort, refund cooldown, preserve Vital Mana, and emit HUD error")
   assert(feedbackEvents[1].event == "wc_ui_feedback" and feedbackEvents[1].payload.reason == "not_enough_vital_mana")
-  -- Boundary cast 150 >= 150 (clamping to 1 Vital Mana, native deducted 0 fallback!)
-  hl._hp = 150; hl._mana = 150; blue._vital = 150; blue._syncedHp = 150; blue._syncedMana = 150
-  local okAff150 = I.canAffordAbility(hl, nova, 0)
-  assert(okAff150 == true, "canAffordAbility must allow 150 >= 150 (clamping to 1)")
-  local res150 = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
-  assert(res150 == true and hl:GetHealth() == 1 and hl:GetMana() == 1, "Affordable 150/150 cast must succeed and keep Lich alive at 1")
-  local res1 = I.cast(ml, { unit = hl, ability = nova }, hl, ml.on)
-  assert(res1 == false and hl:GetHealth() == 1, "Cast at 1/1000 must be rejected")
-  hl._hp = 500; hl._mana = 500; blue._vital = 500; blue._syncedHp = 500; blue._syncedMana = 500
+
+  -- Owner exact numerical chain (2000 -> 1700 -> 1445 -> 1084) through I.cast + Client VM CustomTransmitterData + refresh throttling
+  do
+   local refreshCount = 0
+   blue.SendBuffRefreshToClients = function() refreshCount = refreshCount + 1 end
+   hl._baseMaxMana = 2000; hl._bonusMaxMana = 0; hl._maxMana = 2000
+   hl._hp = 2000; hl._mana = 2000
+   blue._maxMana = 2000; blue._vital = 2000; blue._syncedHp = 2000; blue._syncedMana = 2000; blue._hpComp = 0
+   blue:SyncVitalMana()
+   assert(blue._curVital == 2000 and blue._spellCost == 300 and blue._ultCost == 500)
+   -- Sub-integer regen tick must NOT spam SendBuffRefreshToClients()
+   refreshCount = 0
+   hl._mana = 1999.2; blue._vital = 1999.1; blue._syncedMana = 1999.1; blue._syncedHp = 1999; hl._hp = 1999
+   blue:SyncVitalMana()
+   assert(blue._curVital == 1999 and blue._spellCost == 300 and blue._ultCost == 500)
+   refreshCount = 0
+   hl._mana = 1999.3
+   blue:OnIntervalThink()
+   assert(refreshCount == 0, "Sub-integer regen tick (1999.2 -> 1999.3) must NOT spam SendBuffRefreshToClients()")
+   -- Reset cleanly to 2000 and execute owner's exact sequence: 2000 -> 1700 -> 1445 -> 1084
+   hl._hp = 2000; hl._mana = 2000; blue._vital = 2000; blue._syncedHp = 2000; blue._syncedMana = 2000
+   blue:SyncVitalMana()
+   assert(blue._curVital == 2000 and blue._spellCost == 300 and blue._ultCost == 500)
+   -- Cast 1: regular at 2000 -> costs 300 -> 1700 (Client VM: spellCost=255, ultCost=425)
+   refreshCount = 0
+   hl._mana = 1700 -- simulate native OVERRIDE_ABILITY_SPECIAL deduction of 300
+   assert(I.cast(ml, { unit = hl, ability = nova }, hl, ml.on) == true)
+   assert(hl:GetHealth() == 1700 and hl:GetMana() == 1700 and math.abs(blue._vital - 1700) < 0.01)
+   assert(refreshCount == 1, "I.cast must immediately transmit updated Vital Mana & costs to Client VM")
+   local tx1 = blue:AddCustomTransmitterData()
+   _G.IsServer = function() return false end
+   clientBlue:HandleCustomTransmitterData(tx1)
+   assert(clientBlue._curVital == 1700 and clientBlue._spellCost == 255 and clientBlue._ultCost == 425)
+   assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pNova) == 255)
+   assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pCf) == 425)
+   _G.IsServer = savedIsServer
+   -- Cast 2: regular at 1700 -> costs 255 -> 1445 (Client VM: spellCost=217, ultCost=361)
+   refreshCount = 0
+   hl._mana = 1445
+   assert(I.cast(ml, { unit = hl, ability = nova }, hl, ml.on) == true)
+   assert(hl:GetHealth() == 1445 and hl:GetMana() == 1445 and math.abs(blue._vital - 1445) < 0.01)
+   assert(refreshCount == 1)
+   local tx2 = blue:AddCustomTransmitterData()
+   _G.IsServer = function() return false end
+   clientBlue:HandleCustomTransmitterData(tx2)
+   assert(clientBlue._curVital == 1445 and clientBlue._spellCost == 217 and clientBlue._ultCost == 361)
+   assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pNova) == 217)
+   assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pCf) == 361)
+   assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pOrb) == 361)
+   _G.IsServer = savedIsServer
+   -- Cast 3A: ultimate lich_chain_frost at 1445 -> costs 361 -> 1084 (Client VM: spellCost=163, ultCost=271)
+   refreshCount = 0
+   hl._mana = 1084
+   assert(I.cast(ml, { unit = hl, ability = cfCostAb }, hl, ml.on) == true)
+   assert(hl:GetHealth() == 1084 and hl:GetMana() == 1084 and math.abs(blue._vital - 1084) < 0.01)
+   assert(refreshCount == 1)
+   local tx3 = blue:AddCustomTransmitterData()
+   _G.IsServer = function() return false end
+   clientBlue:HandleCustomTransmitterData(tx3)
+   assert(clientBlue._curVital == 1084 and clientBlue._spellCost == 163 and clientBlue._ultCost == 271)
+   assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pNova) == 163)
+   assert(clientBlue:GetModifierOverrideAbilitySpecialValue(pCf) == 271)
+   _G.IsServer = savedIsServer
+   -- Cast 3B: ultimate wc_orbit at 1445 -> costs 361 -> 1084; repeat jump while modifier_wc_orbit active -> 0
+   hl._hp = 1445; hl._mana = 1445; blue._vital = 1445; blue._syncedHp = 1445; blue._syncedMana = 1445
+   blue:SyncVitalMana()
+   assert(I.cast(ml, { unit = hl, ability = orbCostAb }, hl, ml.on) == true)
+   assert(hl:GetHealth() == 1084 and hl:GetMana() == 1084, "wc_orbit initial cast at 1445 must cost 361 -> 1084")
+   hl:AddNewModifier(hl, nil, "modifier_wc_orbit", { duration = -1 })
+   assert(I.getSpellVitalCost(hl, orbCostAb) == 0, "Active-orbit wc_orbit repeat cost must be 0")
+   assert(I.cast(ml, { unit = hl, ability = orbCostAb }, hl, ml.on) == nil and hl:GetHealth() == 1084,
+    "Active-orbit wc_orbit repeat cast must spend 0 Vital Mana")
+   hl:RemoveModifierByName("modifier_wc_orbit")
+
+   -- Low Vital Mana (1..5) rounding safety & zero artificial minimum cost floor
+   local expectedReg = { [1] = 0, [2] = 0, [3] = 0, [4] = 1, [5] = 1 }
+   local expectedUlt = { [1] = 0, [2] = 1, [3] = 1, [4] = 1, [5] = 1 }
+   for v = 1, 5 do
+    hl._hp = v; hl._mana = v; blue._vital = v; blue._syncedHp = v; blue._syncedMana = v
+    blue:SyncVitalMana()
+    assert(blue:GetModifierOverrideAbilitySpecialValue(pNova) == expectedReg[v], "At vital=" .. v .. " regular cost mismatch")
+    assert(blue:GetModifierOverrideAbilitySpecialValue(pCf) == expectedUlt[v], "At vital=" .. v .. " ult cost mismatch")
+    assert(I.cast(ml, { unit = hl, ability = nova }, hl, ml.on) == true and hl:GetHealth() == math.max(1, v - expectedReg[v]),
+     "Non-lethal regular cast failed at vital=" .. v)
+    hl._hp = v; hl._mana = v; blue._vital = v; blue._syncedHp = v; blue._syncedMana = v
+    blue:SyncVitalMana()
+    assert(I.cast(ml, { unit = hl, ability = cfCostAb }, hl, ml.on) == true and hl:GetHealth() == math.max(1, v - expectedUlt[v]),
+     "Non-lethal ult cast failed at vital=" .. v)
+   end
+   -- Restore 1000 maxMana / 500 vital baseline and drop spy
+   blue.SendBuffRefreshToClients = nil
+   hl._baseMaxMana = 1000; hl._bonusMaxMana = 0; hl._maxMana = 1000
+   hl._hp = 500; hl._mana = 500; blue._maxMana = 1000; blue._vital = 500; blue._syncedHp = 500; blue._syncedMana = 500
+   blue:SyncVitalMana()
+  end
 
   -- Item 5: I.hurt spell-leech COMPLETELY removed (0 heals on valid enemy spell hit!)
   hl._heals = {}
@@ -976,10 +1100,10 @@ local function runSuite()
   local blueRef = hl:AddNewModifier(hl, nil, "modifier_wc_blue", { duration = -1 })
   hl._maxMana = 1000; hl._mana = 600; hl._hp = 600
   blueRef._vital = 600; blueRef._maxMana = 1000; blueRef._syncedHp = 600; blueRef._syncedMana = 600; blueRef._hpComp = 0
-  -- Case A: Paid cast (I.cast deducts 150 -> 450, then OnSpellStart rejects boss -> refunds exactly 150 -> 600, 0 free heal)
+  -- Case A: Paid cast (I.cast deducts 15% of 600 = 90 -> 510, then OnSpellStart rejects boss -> refunds exact 90 -> 600, 0 free heal)
   local paidCastOk = I.cast(ml, { unit = hl, ability = snow }, hl, { 1, 1, 1, 1 })
-  assert(paidCastOk == true and hl:GetHealth() == 450 and math.abs(blueRef._vital - 450) < 0.01,
-   "I.cast must deduct 150 Vital Mana before rejected wc_snow")
+  assert(paidCastOk == true and hl:GetHealth() == 510 and math.abs(blueRef._vital - 510) < 0.01,
+   "I.cast must deduct 90 Vital Mana (15% of 600) before rejected wc_snow")
   local healsBeforeBlue = #hl._heals
   snow:OnSpellStart()
   assert(nova._onSpellStartCalls == 0 and #hl._heals == healsBeforeBlue,
@@ -1032,7 +1156,7 @@ local function runSuite()
   require("winter.modifier_wc_snowflakes")
   local sfModInst = setmetatable({ mana_cost_pct = 12, GetParent = function() return hl end }, { __index = _G.modifier_wc_snowflakes })
   assert(sfModInst:GetModifierPercentageManacostStacking() == 0,
-   "modifier_wc_snowflakes must exempt modifier_wc_blue from def_mana_tax so 15% Vital Mana cost stays consistent")
+   "modifier_wc_snowflakes must exempt modifier_wc_blue from def_mana_tax so 15%/25% current Vital Mana cost stays consistent")
 
   -- Red-Team MAJOR #6 + Round-2 CRITICAL #1 (Paths A/B/C) & MAJOR #2/#3:
   -- Path B: Reverse order (OnSpellStart before I.cast) on rejected boss cast MUST restore engine mana with ZERO free Vital Mana heal!
@@ -1072,12 +1196,14 @@ local function runSuite()
   blueRef:OnAbilityExecuted({ unit = hl, ability = soulRingAb })
   assert(math.abs(blueRef._vital - 100) < 0.01 and hl:GetHealth() == 100 and math.abs(blueRef._soulRingTempMana - 150) < 0.01,
    "item_soul_ring temporary mana MUST NOT grant free Vital Mana / HP heal (got vital=" .. tostring(blueRef._vital) .. ", hp=" .. tostring(hl:GetHealth()) .. ")")
-  -- Path A: Unaffordable spell cast (cost=150 > _vital=100) while Soul Ring temp mana makes engine allow cast (curMana=250 -> 100)
-  hl._mana = 100
-  blueRef:OnSpentMana({ unit = hl, ability = snow })
-  local soulCastOk = I.cast(ml, { unit = hl, ability = snow }, hl, { 1, 1, 1, 1 })
+  -- Path A: Unaffordable item cast (flat cost=120 > _vital=100) while Soul Ring temp mana makes engine allow cast (curMana=250 -> 130)
+  hl._mana = 130
+  blueRef:OnSpentMana({ unit = hl, ability = itemAb })
+  local soulCastOk = I.cast(ml, { unit = hl, ability = itemAb }, hl, { 1, 1, 1, 1 })
   assert(soulCastOk == false and math.abs(blueRef._vital - 100) < 0.01 and hl:GetHealth() == 100 and hl:GetMana() == 250,
    "Path A unaffordable cast with Soul Ring active MUST NOT convert temp mana into permanent Vital Mana (got vital=" .. tostring(blueRef._vital) .. ", hp=" .. tostring(hl:GetHealth()) .. ")")
+  -- Spell cost under Soul Ring uses _vital=100 (15% = 15), NOT engine mana 250 (38)
+  assert(I.getSpellVitalCost(hl, snow, { mod = blueRef }) == 15, "Soul Ring temp mana must NOT inflate spell Vital Mana cost")
   -- Genuine Arcane Boots (+135) right after Soul Ring passes through cleanly (budget already consumed!)
   hl._mana = 385
   blueRef:OnManaGained({ unit = hl, gain = 135 })
@@ -1160,15 +1286,100 @@ local function runSuite()
   hl._abilityList = { nova, cf, makeAbility("a3", { caster = hl }), makeAbility("a4", { caster = hl }), makeAbility("a5", { caster = hl }), makeAbility("a6", { caster = hl }) }
   local orb = setmetatable(makeAbility("wc_orbit", { caster = hl, cursorTarget = orbitTarget }), { __index = _G.wc_orbit })
   orb.OnSpellStart = nil
-  -- Verify unaffordable wc_snow / wc_orbit blocked under Vital Mana
+  -- Verify wc_snow / wc_orbit affordability uses CURRENT Vital Mana (15% / 25%) and second_lich fallback matches
   hl:AddNewModifier(hl, nil, "modifier_wc_blue", { duration = -1 })
   hl:SetHealth(100)
   snow._cursorTarget = normal
-  assert(snow:CastFilterResultTarget(normal) == UF_FAIL_CUSTOM, "wc_snow must reject cast when HP < MAX-based cost")
-  assert(orb:CastFilterResultTarget(orbitTarget) == UF_FAIL_CUSTOM, "wc_orbit must reject cast when HP < MAX-based cost")
-  createdUnits = {}
-  orb:OnSpellStart()
-  assert(hl.wcOrbit == nil and #createdUnits == 0, "Unaffordable wc_orbit must abort cleanly")
+  assert(snow:CastFilterResultTarget(normal) == UF_SUCCESS, "wc_snow at 100 current Vital Mana costs 15 (affordable)")
+  assert(orb:CastFilterResultTarget(orbitTarget) == UF_SUCCESS, "wc_orbit at 100 current Vital Mana costs 25 (affordable)")
+  do
+   local savedCanAfford = I.canAffordAbility
+   local savedRosterMod = package.loaded["winter.roster"]
+   local bmTmp = hl:FindModifierByName("modifier_wc_blue")
+   hl._baseMaxMana = 2000; hl._maxMana = 2000; hl._mana = 1445
+   bmTmp._maxMana = 2000; bmTmp._vital = 1445; bmTmp._syncedHp = 1445; bmTmp._syncedMana = 1445; bmTmp._hpComp = 0
+   bmTmp:SyncVitalMana()
+   hl:SetHealth(1445)
+   local savedLichCfg = require("winter.complex_cfg").lich
+   local okS, costS = savedCanAfford(hl, snow, 0)
+   local okO, costO = savedCanAfford(hl, orb, 0)
+   assert(okS and costS == 217 and okO and costO == 361, "At 1445 current Vital Mana wc_snow=217 and wc_orbit=361 (got " .. tostring(costS) .. ", " .. tostring(costO) .. ")")
+   hl:AddNewModifier(hl, nil, "modifier_wc_orbit", { duration = -1 })
+   local okORepeat, costORepeat = savedCanAfford(hl, orb, 0)
+   assert(okORepeat == true and costORepeat == 0, "Active-orbit wc_orbit repeat cast must cost 0")
+   hl:RemoveModifierByName("modifier_wc_orbit")
+   -- Verify second_lich.lua fallback path directly (no R.modules.lich.canAffordAbility):
+   package.loaded["winter.roster"] = { modules = { lich = {} } }
+   local fbSnowRes = snow:CastFilterResultTarget(normal)
+   local fbOrbRes = orb:CastFilterResultTarget(orbitTarget)
+   assert(fbSnowRes == UF_SUCCESS and fbOrbRes == UF_SUCCESS, "second_lich fallback must allow affordable casts at 1445")
+   package.loaded["winter.roster"] = savedRosterMod
+   I.canAffordAbility = savedCanAfford
+   assert(savedLichCfg.ultCost == 0.25)
+
+   -- Verify gifts.lua G.hudData reports current-based spellCost=217, ultCost=361, and per-ability costs (both primary and fallback paths)
+   local savedGMod = package.loaded["winter.gifts"]
+   local savedCompMod = package.loaded["winter.companions"]
+   local savedThirdMod = package.loaded["winter.third"]
+   local savedSecondMod = package.loaded["winter.second"]
+   local savedPackMod = package.loaded["winter.pack"]
+   local savedModeMod = package.loaded["winter.mode_cfg"]
+   local savedBossMod = package.loaded["winter.boss_immunity"]
+   local savedRosterG = package.loaded["winter.roster"]
+   local savedOrbLevel = orb._level
+   local savedOrbMana = orb._manaCost
+   local savedCfMana = cf._manaCost
+   local savedNovaMana = nova._manaCost
+   local savedAbilityList = hl._abilityList
+   orb._level = 1; orb._manaCost = 180; cf._manaCost = 180; nova._manaCost = 100
+   hl._abilityList = { nova, cf, orb }
+   package.loaded["winter.mode_cfg"] = { cfg = function() return { allowToggleAnytime = true } end, maxGifts = function() return 4 end }
+   package.loaded["winter.roster"] = { game = { phase = "lobby" }, modules = { lich = {} }, call = function() return "" end }
+   package.loaded["winter.third"] = { B = { discount = function() return 0 end }, status = function() return "" end }
+   package.loaded["winter.second"] = { status = function() return "" end }
+   package.loaded["winter.pack"] = { sync = function() end }
+   package.loaded["winter.boss_immunity"] = {}
+   package.loaded["winter.companions"] = { computeAbilityCosts = nil }
+   package.loaded["winter.gifts"] = nil
+   local GTest = require("winter.gifts")
+   GTest.mods = { [0] = { kind = "lich", h = hl, on = { 1, 1, 1, 1 }, limit = 4 } }
+   local hdFb = GTest.hudData(0)
+   assert(hdFb and hdFb.hero and hdFb.hero.vitalMana, "G.hudData must return vitalMana")
+   local vmFb = hdFb.hero.vitalMana
+   assert(vmFb.current == 1445 and vmFb.spellCost == 217 and vmFb.ultCost == 361,
+    "G.hudData fallback must compute spellCost=217 and ultCost=361 at 1445/2000 (got " .. tostring(vmFb.current) .. ", " .. tostring(vmFb.spellCost) .. ", " .. tostring(vmFb.ultCost) .. ")")
+   local byNameFb = {}
+   for _, a in ipairs(vmFb.abilities) do byNameFb[a.name] = a end
+   assert(byNameFb.lich_frost_nova and byNameFb.lich_frost_nova.cost == 217, "G.hudData fallback nova cost must be 217")
+   assert(byNameFb.lich_chain_frost and byNameFb.lich_chain_frost.cost == 361, "G.hudData fallback chain frost cost must be 361")
+   assert(byNameFb.wc_orbit and byNameFb.wc_orbit.cost == 361, "G.hudData fallback wc_orbit cost must be 361")
+   hl:AddNewModifier(hl, nil, "modifier_wc_orbit", { duration = -1 })
+   local hdOrb = GTest.hudData(0)
+   local orbCostActive = nil
+   for _, a in ipairs(hdOrb.hero.vitalMana.abilities) do if a.name == "wc_orbit" then orbCostActive = a.cost end end
+   assert(orbCostActive == 0, "G.hudData fallback active-orbit wc_orbit cost must be 0 (got " .. tostring(orbCostActive) .. ")")
+   hl:RemoveModifierByName("modifier_wc_orbit")
+   -- Primary path through companions.computeAbilityCosts
+   package.loaded["winter.companions"] = { computeAbilityCosts = I.computeAbilityCosts }
+   local hdPri = GTest.hudData(0)
+   local byNamePri = {}
+   for _, a in ipairs(hdPri.hero.vitalMana.abilities) do byNamePri[a.name] = a end
+   assert(hdPri.hero.vitalMana.spellCost == 217 and hdPri.hero.vitalMana.ultCost == 361)
+   assert(byNamePri.lich_frost_nova.cost == 217 and byNamePri.lich_chain_frost.cost == 361 and byNamePri.wc_orbit.cost == 361)
+   -- Restore
+   hl._abilityList = savedAbilityList
+   orb._level = savedOrbLevel; orb._manaCost = savedOrbMana; cf._manaCost = savedCfMana; nova._manaCost = savedNovaMana
+   package.loaded["winter.gifts"] = savedGMod
+   package.loaded["winter.companions"] = savedCompMod
+   package.loaded["winter.third"] = savedThirdMod
+   package.loaded["winter.second"] = savedSecondMod
+   package.loaded["winter.pack"] = savedPackMod
+   package.loaded["winter.mode_cfg"] = savedModeMod
+   package.loaded["winter.boss_immunity"] = savedBossMod
+   package.loaded["winter.roster"] = savedRosterG
+   hl._baseMaxMana = 1000; hl._maxMana = 1000; hl._mana = 1000
+   bmTmp._maxMana = 1000; bmTmp._vital = 1000; bmTmp._syncedHp = 1000; bmTmp._syncedMana = 1000; bmTmp._hpComp = 0
+  end
   hl:SetHealth(1000)
   hl:RemoveModifierByName("modifier_wc_blue")
   createdUnits = {}
@@ -1245,7 +1456,7 @@ local function runSuite()
    local filterOrder = nil
    local mockMode = { SetExecuteOrderFilter = function(_, fn) filterOrder = fn end }
    hl:AddNewModifier(hl, nil, "modifier_wc_blue", { duration = -1 })
-   hl:SetHealth(100) -- < 150 MAX-based cost
+   hl:SetHealth(100) -- < 120 flat item_dagon cost, while regular spell costs 15 (affordable!)
    ml.kind = "lich"
    ml.on = { 1, 1, 1, 1 }
    package.loaded["winter.gifts"] = { mods = { [0] = ml } }
@@ -1261,17 +1472,28 @@ local function runSuite()
    local summonId = regEnt(summon)
    local novaId = regEnt(nova)
    local snowId = regEnt(snow)
+   local itemAbId = regEnt(itemAb)
    local summonAbId = regEnt(summonAb)
    local summonNilCasterAbId = regEnt(summonNilCasterAb)
 
-   -- Unaffordable VECTOR_TARGET_POSITION on Lich's wc_snow -> blocked + message= (not text=), no wcVector pollution
+   -- Affordable regular spell at 100 current Vital Mana (15 <= 100) -> allowed!
+   feedbackEvents = {}
+   local okNovaOrder = filterOrder(nil, {
+    issuer_player_id_const = 0,
+    order_type = DOTA_UNIT_ORDER_CAST_POSITION,
+    entindex_ability = novaId,
+    units = { [0] = lichId },
+   })
+   assert(okNovaOrder == true and #feedbackEvents == 0, "Regular spell at 100 current Vital Mana (cost=15) must be allowed")
+
+   -- Unaffordable VECTOR_TARGET_POSITION on Lich's item (120 > 100) -> blocked + message= (not text=), no wcVector pollution
    feedbackEvents = {}
    hl.wcVectors = nil
    hl.wcVector = nil
    local vecRes = filterOrder(nil, {
     issuer_player_id_const = 0,
     order_type = DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION,
-    entindex_ability = snowId,
+    entindex_ability = itemAbId,
     units = { [0] = lichId },
     position_x = 300,
     position_y = 200,
@@ -1281,17 +1503,17 @@ local function runSuite()
    assert(hl.wcVectors == nil and hl.wcVector == nil, "Blocked vector order must not store wcVectors/wcVector")
    assert(#feedbackEvents == 1 and feedbackEvents[1].event == "wc_ui_feedback", "Blocked vector order must emit wc_ui_feedback")
    local vp = feedbackEvents[1].payload
-   assert(vp.ok == 0 and vp.category == "vital_mana" and vp.reason == "not_enough_vital_mana" and vp.cost == 150,
-    "Blocked vector order feedback must include ok=0, category='vital_mana', reason, cost")
+   assert(vp.ok == 0 and vp.category == "vital_mana" and vp.reason == "not_enough_vital_mana" and vp.cost == 120,
+    "Blocked vector order feedback must include ok=0, category='vital_mana', reason, cost=120")
    assert(vp.message == "Недостаточно жизненной маны" and vp.text == nil,
     "Blocked vector order feedback must send message= (not text=)")
 
-   -- Unaffordable CAST_POSITION on Lich -> blocked + message= (not text=)
+   -- Unaffordable CAST_POSITION on Lich (item_dagon 120 > 100) -> blocked + message= (not text=)
    feedbackEvents = {}
    local posRes = filterOrder(nil, {
     issuer_player_id_const = 0,
     order_type = DOTA_UNIT_ORDER_CAST_POSITION,
-    entindex_ability = novaId,
+    entindex_ability = itemAbId,
     units = { [0] = lichId },
    })
    assert(posRes == false and #feedbackEvents == 1 and feedbackEvents[1].payload.message ~= nil and feedbackEvents[1].payload.text == nil,

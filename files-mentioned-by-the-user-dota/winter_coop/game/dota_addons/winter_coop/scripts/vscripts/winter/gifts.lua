@@ -872,7 +872,7 @@ local function sanitizeAbilityCostEntry(entry,idx)
  local affordable=(entry.affordable==nil or entry.affordable==true or entry.affordable==1) and 1 or 0
  return {slot=slot,name=name,label=label,cost=cost,isItem=isItem,free=free,ready=ready,affordable=affordable}
 end
-local function computeLichAbilityCosts(h,pid,hp,spellCost)
+local function computeLichAbilityCosts(h,pid,hp,spellCost,ultCost)
  local okComp,comp=pcall(require,"winter.companions")
  local fn=(okComp and type(comp)=="table" and type(comp.computeAbilityCosts)=="function") and comp.computeAbilityCosts or nil
  if not fn and R.modules and R.modules.lich and type(R.modules.lich.computeAbilityCosts)=="function" then
@@ -916,10 +916,20 @@ local function computeLichAbilityCosts(h,pid,hp,spellCost)
       elseif a.GetCooldownTimeRemaining then cdReady=(tonumber(a:GetCooldownTimeRemaining()) or 0)<=0.05 end
       local cost=0
       local free=0
-      if name~="wc_jump" then
+      if name~="wc_jump" and not (name=="wc_orbit" and h.HasModifier and h:HasModifier("modifier_wc_orbit")) then
        local rawCost=(a.GetManaCost and tonumber(a:GetManaCost(math.max(0,lvl-1)))) or 0
        if rawCost>0 then
-        if swReady then cost=0 free=1 else cost=spellCost free=0 end
+        if swReady then cost=0 free=1
+        else
+         local isUlt=(name=="lich_chain_frost" or name=="wc_orbit")
+         if not isUlt and a.GetAbilityType then
+          local ultType=rawget(_G,"ABILITY_TYPE_ULTIMATE") or 1
+          local okT,t=pcall(a.GetAbilityType,a)
+          if okT and t==ultType then isUlt=true end
+         end
+         cost=isUlt and (ultCost or spellCost) or spellCost
+         free=0
+        end
        end
       end
       out[#out+1]={slot=slot,name=name,label=label,cost=cost,isItem=0,free=free,affordable=(free==1 or hp>=cost) and 1 or 0,ready=cdReady and 1 or 0}
@@ -993,10 +1003,23 @@ function G.hudData(pid)
  local shard=heroHasActiveShard(h) and 1 or 0
  local vitalActive=(m.kind=="lich" and m.on and m.on[4]==1) and 1 or 0
  local costFrac=0.15
+ local ultCostFrac=0.25
  local okCfg,ccfg=pcall(require,"winter.complex_cfg")
- if okCfg and ccfg and ccfg.lich and ccfg.lich.cost then costFrac=ccfg.lich.cost end
- local spellCost=vitalActive==1 and math.max(1,math.floor(((maxMp>0 and maxMp) or maxHp)*costFrac+0.5)) or 0
- local vitalAbilities=vitalActive==1 and computeLichAbilityCosts(h,pid,hp,spellCost) or {}
+ if okCfg and ccfg and ccfg.lich then
+  if ccfg.lich.cost then costFrac=ccfg.lich.cost end
+  if ccfg.lich.ultCost then ultCostFrac=ccfg.lich.ultCost end
+ end
+ local curVitalHp=hp
+ if vitalActive==1 and h.FindModifierByName then
+  local blueMod=h:FindModifierByName("modifier_wc_blue")
+  if blueMod and blueMod._vital~=nil then
+   local rv=tonumber(blueMod._vital)
+   if rv then curVitalHp=(rv<0.5) and 0 or math.max(0,math.floor(rv+0.5)) end
+  end
+ end
+ local spellCost=vitalActive==1 and math.floor(math.max(0,curVitalHp)*costFrac+0.5) or 0
+ local ultCost=vitalActive==1 and math.floor(math.max(0,curVitalHp)*ultCostFrac+0.5) or 0
+ local vitalAbilities=vitalActive==1 and computeLichAbilityCosts(h,pid,curVitalHp,spellCost,ultCost) or {}
  local manaRegen=math.floor((tonumber(h.GetManaRegen and h:GetManaRegen()) or 0)*10+0.5)/10
  local on=m.on or {0,0,0,0}
  local limit=m.limit or 4
@@ -1054,10 +1077,11 @@ function G.hudData(pid)
    shard=shard,
    vitalMana={
     active=vitalActive,
-    current=vitalActive==1 and hp or mp,
+    current=vitalActive==1 and curVitalHp or mp,
     max=vitalActive==1 and maxHp or maxMp,
     regen=manaRegen,
     spellCost=spellCost,
+    ultCost=ultCost,
     orbiting=(h.wcOrbit~=nil) and 1 or 0,
     heroEntIndex=(h.entindex and h:entindex()) or -1,
     abilities=vitalAbilities,

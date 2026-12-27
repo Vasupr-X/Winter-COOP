@@ -1098,20 +1098,22 @@ local function runSuite()
   local costs1000 = I.computeAbilityCosts(lich, 0)
   assert(#costs1000 == 6, "Expected 5 learned abilities + 1 costing item (zero-mana branch & unlearned excluded), got " .. #costs1000)
   assert(costs1000[1].cost == 150 and costs1000[1].isItem == 0 and costs1000[1].free == 0)
-  assert(costs1000[4].cost == 150 and costs1000[4].name == "lich_chain_frost")
+  assert(costs1000[4].cost == 250 and costs1000[4].name == "lich_chain_frost", "Ultimate must cost 25% of current Vital Mana (250), got " .. tostring(costs1000[4].cost))
   assert(costs1000[5].name == "wc_jump" and costs1000[5].cost == 0)
   assert(costs1000[6].name == "item_dagon" and costs1000[6].isItem == 1 and costs1000[6].cost == 120)
 
-  -- MAX Vital Mana scaling at 50/1000 HP: cost stays 15% of MAX (150), affordable=0!
+  -- CURRENT Vital Mana scaling at 50/1000 HP: regular 15% = 8, ultimate 25% = 13 (both affordable!), item flat 120 (unaffordable!)
   lich:SetHealth(50)
   local costs50 = I.computeAbilityCosts(lich, 0)
-  assert(costs50[1].cost == 150 and costs50[1].affordable == 0, "At 50/1000 HP, MAX-based 15% cost = 150 and unaffordable, got " .. tostring(costs50[1].cost))
+  assert(costs50[1].cost == 8 and costs50[1].affordable == 1, "At 50/1000 HP, current-based 15% cost = 8 and affordable, got " .. tostring(costs50[1].cost))
+  assert(costs50[4].cost == 13 and costs50[4].affordable == 1, "At 50/1000 HP, current-based 25% ult cost = 13 and affordable, got " .. tostring(costs50[4].cost))
   assert(costs50[6].cost == 120 and costs50[6].affordable == 0, "At 50/1000 HP, 120-mana item stays 120 and unaffordable, got " .. tostring(costs50[6].cost))
 
   -- Second Wind free flag sets cost = 0, free = 1 on active spells ONLY (items stay charged per gifts.lua:102)
   secondWindReady = true
   local costsFree = I.computeAbilityCosts(lich, 0)
   assert(costsFree[1].cost == 0 and costsFree[1].free == 1 and costsFree[1].affordable == 1, "Second Wind must zero spell cost and set free=1, affordable=1")
+  assert(costsFree[4].cost == 0 and costsFree[4].free == 1 and costsFree[4].affordable == 1, "Second Wind must zero ultimate spell cost and set free=1, affordable=1")
   assert(costsFree[6].cost == 120 and costsFree[6].free == 0 and costsFree[6].affordable == 0, "Second Wind must NOT mark items free")
 
   -- M5 regression: hidden swapped abilities, wc_exit, and passives must NEVER leak into computeAbilityCosts
@@ -1129,7 +1131,7 @@ local function runSuite()
   lich._abilityList = savedList
 
   -- M5 regression: I.cast with Second Wind ready deducts 0 HP, starts 60s cooldown via Commons.spent, refreshes HUD;
-  -- next cast deducts normal 15% HP (items never consume Second Wind).
+  -- next cast deducts normal 15% CURRENT HP (items never consume Second Wind).
   lich:SetHealth(1000)
   hudSyncCalls = {}
   swSpentCalls = {}
@@ -1145,8 +1147,20 @@ local function runSuite()
   assert(commonGiftsState[0] and commonGiftsState[0].nextFree == now + 60, "Commons.spent must start 60s cooldown")
   assert(#hudSyncCalls == 2 and hudSyncCalls[2] == 0, "Free Second Wind cast must refresh HUD immediately")
   I.cast(ml, { unit = lich, ability = q }, lich, ml.on)
-  assert(lich:GetHealth() == 730, "Next spell cast after Second Wind consumed must deduct 15% MAX HP (880 - 150 = 730), got " .. tostring(lich:GetHealth()))
+  assert(lich:GetHealth() == 748, "Next spell cast after Second Wind consumed must deduct 15% CURRENT HP (880 - 132 = 748), got " .. tostring(lich:GetHealth()))
   secondWindReady = false
+
+  -- Owner exact numerical chain: 2000 -> regular (300) -> 1700 -> regular (255) -> 1445 -> ult (361) -> 1084
+  lich._maxHp = 2000; lich._baseMaxHp = 2000; lich:SetHealth(2000)
+  hudSyncCalls = {}
+  I.cast(ml, { unit = lich, ability = q }, lich, ml.on)
+  assert(lich:GetHealth() == 1700, "At 2000 current Vital Mana, regular must cost 300 -> 1700, got " .. tostring(lich:GetHealth()))
+  I.cast(ml, { unit = lich, ability = w }, lich, ml.on)
+  assert(lich:GetHealth() == 1445, "At 1700 current Vital Mana, regular must cost 255 -> 1445, got " .. tostring(lich:GetHealth()))
+  I.cast(ml, { unit = lich, ability = r }, lich, ml.on)
+  assert(lich:GetHealth() == 1084, "At 1445 current Vital Mana, ultimate must cost 361 -> 1084, got " .. tostring(lich:GetHealth()))
+  assert(#hudSyncCalls == 3 and hudSyncCalls[3] == 0, "Each Vital Mana cast must refresh HUD immediately")
+  lich._maxHp = 1000; lich._baseMaxHp = 1000
 
   -- I.cast MUST deduct HP even when GetManaCost() returns 0 under 100% reduction!
   lich:SetHealth(1000)
