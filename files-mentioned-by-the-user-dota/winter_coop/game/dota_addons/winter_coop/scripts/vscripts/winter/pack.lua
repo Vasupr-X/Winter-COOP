@@ -4,6 +4,27 @@ local B=require("winter.pack_tech")
 local P=require("winter.pack_beast")
 local W={}
 local C=X.cfg
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
+local function getOrig(self)
+ local c=self and self.GetCaster and self:GetCaster()
+ if not c or (c.IsNull and c:IsNull()) or not c.FindAbilityByName or not self.GetAbilityName then return nil end
+ return c:FindAbilityByName(self:GetAbilityName():sub(4))
+end
+local function sfCooldown(self,key,i)
+ local o=getOrig(self)
+ local base=(o and o.GetCooldown and o:GetCooldown(i)) or (self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ if base<=0 then return 0 end
+ return math.max(0.1,base+sfStat(self:GetCaster(),key))
+end
 local slots={
  sven={[1]="sven_storm_bolt"},
  techies={"techies_sticky_bomb","techies_reactive_tazer","techies_suicide"},
@@ -26,26 +47,32 @@ local function define(k,i)
    if self.links and self.links[id] then self.links[id](u,p) end
    return true
   end
-  function cl:GetAOERadius() return X.original(self):GetSpecialValueFor("bolt_aoe") end
-  function cl:GetCastRange(p,u) return self:GetCaster():HasScepter() and 780 or 600 end
-  function cl:GetCooldown(i) local o=X.original(self) return o and o.GetCooldown and o:GetCooldown(i) or self.BaseClass.GetCooldown(self,i) end
-  function cl:GetManaCost(i) local o=X.original(self) return o and o.GetManaCost and o:GetManaCost(i) or self.BaseClass.GetManaCost(self,i) end
+  function cl:GetAOERadius() local o=getOrig(self) return (o and o.GetSpecialValueFor and o:GetSpecialValueFor("bolt_aoe")) or 0 end
+  function cl:GetCastRange(p,u) local c=self:GetCaster() return (c and c.HasScepter and c:HasScepter()) and 780 or 600 end
+  function cl:GetCooldown(i) return sfCooldown(self,"sven_3",i) end
+  function cl:GetManaCost(i) local o=getOrig(self) return (o and o.GetManaCost and o:GetManaCost(i)) or (self.BaseClass and self.BaseClass.GetManaCost and self.BaseClass.GetManaCost(self,i)) or 0 end
+ elseif k=="techies_reactive_tazer" then
+  function cl:GetCooldown(i) return sfCooldown(self,"techies_6",i) end
  elseif k=="techies_suicide" then
-  function cl:GetManaCost() local _,mp=B.cost(self:GetCaster()) return mp end
+  function cl:GetManaCost() local c=self:GetCaster() if not c then return 0 end local _,mp=B.cost(c) return mp end
   function cl:OnAbilityPhaseStart()
    local h=self:GetCaster()
+   if not h then return false end
    local hp=B.cost(h)
    return h:GetHealth()>hp and not h.wcJump
   end
   function cl:OnSpellStart()
    local h=self:GetCaster()
+   if not h then return end
    -- First mana payment is performed by the engine.
    X.log("JUMP_START",h,nil,h:GetMana(),self:GetCursorPosition())
    B.jump(self)
   end
-  function cl:GetAOERadius() return X.original(self):GetSpecialValueFor("radius") end
+  function cl:GetAOERadius() local o=getOrig(self) return ((o and o.GetSpecialValueFor and o:GetSpecialValueFor("radius")) or 0)+sfStat(self:GetCaster(),"techies_9") end
  elseif k=="primal_beast_trample" then
-  function cl:GetAOERadius() return X.original(self):GetSpecialValueFor("effect_radius") end
+  function cl:GetAOERadius() local o=getOrig(self) return (o and o.GetSpecialValueFor and o:GetSpecialValueFor("effect_radius")) or 0 end
+  function cl:GetCooldown(i) return sfCooldown(self,"primal_beast_8",i) end
+  function cl:GetCastRange(p,u) return C.primal_beast.leap+sfStat(self:GetCaster(),"primal_beast_9") end
  elseif k=="primal_beast_rock_throw" then
   function cl:GetCastRange() return C.primal_beast.range end
  end
@@ -98,11 +125,12 @@ end
 function W.landed(m,e)
  if m:has("techies",1) then B.attach(m,e)
  elseif m:has("sven",2) then S.wave(m,e)
- elseif m:has("primal_beast",4) and e.target.winterFoe then P.slam(m,e.target) end
+ elseif m:has("primal_beast",4) and e.target and e.target.winterFoe then P.slam(m,e.target) end
 end
 function W.init(team)
  for _,k in ipairs({"flight","target","training","sticky_visual","passenger","sven_anchor"}) do LinkLuaModifier("modifier_wc_"..k,"wc_pack",LUA_MODIFIER_MOTION_NONE) end
  CustomGameEventManager:RegisterListener("wc_cursor",function(_,args)
+  if not args or not team then return end
   local h=team[args.PlayerID]
   if not X.live(h) then return end
   local x,y=tonumber(args.x),tonumber(args.y)
@@ -133,7 +161,7 @@ function modifier_wc_target:CheckState() return {[MODIFIER_STATE_ROOTED]=true,[M
 function modifier_wc_target:DeclareFunctions() return {MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE,MODIFIER_EVENT_ON_ATTACK_LANDED} end
 function modifier_wc_target:GetModifierIncomingDamage_Percentage() return -100 end
 function modifier_wc_target:OnAttackLanded(e)
- if not IsServer() or e.target~=self:GetParent() or not e.attacker:IsRealHero() or e.attacker:IsIllusion() or e.attacker:GetTeamNumber()~=DOTA_TEAM_GOODGUYS then return end
+ if not IsServer() or e.target~=self:GetParent() or not e.attacker or not e.attacker.IsRealHero or not e.attacker:IsRealHero() or e.attacker:IsIllusion() or e.attacker:GetTeamNumber()~=DOTA_TEAM_GOODGUYS then return end
  local u,h=e.target,e.attacker
  if not X.live(u) then return end
  local buff=h:AddNewModifier(h,nil,"modifier_wc_training",{duration=C.sven.bonusLife})

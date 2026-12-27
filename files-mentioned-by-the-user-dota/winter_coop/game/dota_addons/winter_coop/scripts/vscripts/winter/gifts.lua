@@ -11,6 +11,33 @@ local B,J,D,S="bounty_hunter","juggernaut","drow_ranger","silencer"
 local names={bane=true,earth_spirit=true,faceless_void=true,chen=true,wisp=true,puck=true,batrider=true,templar_assassin=true,lycan=true,lich=true,sven=true,primal_beast=true,techies=true,rubick=true,brewmaster=true,pudge=true,[B]=true,[J]=true,[D]=true,[S]=true}
 local function now() return GameRules:GetGameTime() end
 local function live(u) return u and not u:IsNull() and u:IsAlive() end
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ local ok,sf=pcall(require,"winter.snowflakes")
+ if not ok or type(sf)~="table" or type(sf.getStat)~="function" then return 0 end
+ local okV,val=pcall(sf.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
+local function adjustNativeCooldown(h,ab,key)
+ local delta=sfStat(h,key)
+ if delta==0 or not R.X.valid(ab) or not ab.GetCooldownTimeRemaining then return end
+ R.X.timer(h,0.01,function()
+  if not R.X.valid(ab) or not ab.EndCooldown or not ab.StartCooldown then return end
+  local rem=ab:GetCooldownTimeRemaining() or 0
+  if rem>0 then
+   ab:EndCooldown()
+   ab:StartCooldown(math.max(0.1,rem+delta))
+  end
+ end)
+end
+local function safeInt(u)
+ if not u or (u.IsNull and u:IsNull()) or not u.GetIntellect then return 0 end
+ local ok,val=pcall(u.GetIntellect,u,false)
+ return (ok and type(val)=="number") and val or 0
+end
 local function enemy(u) return live(u) and u.winterFoe end
 local function skill(h,k)
  local a=h:FindAbilityByName(k)
@@ -71,7 +98,7 @@ function M:HandleCustomTransmitterData(d)
  self.stance=d.stance self.power=d.power==1 self.extra=d.extra self.perm=d.intel
 end
 function M:has(k,i) return self.kind==k and self.on and self.on[i]==1 end
-function M:GetModifierConstantHealthRegen() if self.kind=="pudge" and self.belly then return #self.belly*Y.cfg.pudge.regen end end
+function M:GetModifierConstantHealthRegen() if self.kind=="pudge" and self.belly then return #self.belly*(Y.cfg.pudge.regen+sfStat(self.h,"pudge_15")) end end
 function M:CheckState()
  if self.kind==B and self.on and self.on[3]==1 and self.h:HasModifier("modifier_bounty_hunter_wind_walk") then return {[MODIFIER_STATE_NO_UNIT_COLLISION]=true} end
  return {}
@@ -165,7 +192,15 @@ function M:OnAttackLanded(e)
  if self.kind==D then
   local shot=self.shots and self.shots[e.record]
   Y.drow.consume(self,u)
-  if shot and shot.ice and not shot.landed then shot.landed=true Y.drow.stack(self,u) end
+  if shot and shot.ice and not shot.landed then
+   shot.landed=true
+   local frostBonus=sfStat(h,"drow_ranger_1")
+   if frostBonus>0 and not (u.IsMagicImmune and u:IsMagicImmune()) then
+    local frostAb=h:FindAbilityByName("drow_ranger_frost_arrows")
+    if frostAb and frostAb:GetLevel()>0 then hit(h,u,frostBonus,frostAb,true) end
+   end
+   Y.drow.stack(self,u)
+  end
  elseif self.kind=="lycan" then Y.lycan.onAttackLanded(self,u) end
 end
 -- R7 §17.3.11: Pure-Lua diminishing multiplier for Silencer Last Word chain (100/50/25...% capped at 200% total).
@@ -208,30 +243,70 @@ function M:OnAbilityExecuted(e)
   T.event("WARCRY_START",h,nil,self.cryEnd)
  end
  if self:has("pudge",3) and k=="pudge_dismember" then Y.pudge.eat(self,u,a) end
- if self:has("lich",2) and k=="lich_frost_shield" and live(u) and u:IsRealHero() then
-  u:AddNewModifier(h,a,"modifier_wc_rescue",{duration=a:GetSpecialValueFor("duration")})
+ if k=="pudge_dismember" then adjustNativeCooldown(h,a,"pudge_14")
+ elseif k=="pudge_meat_shield" then adjustNativeCooldown(h,a,"pudge_10")
+ elseif k=="sven_storm_bolt" then adjustNativeCooldown(h,a,"sven_3")
+ elseif k=="sven_gods_strength" then adjustNativeCooldown(h,a,"sven_15")
+ elseif k=="primal_beast_onslaught" and not self:has("primal_beast",1) then adjustNativeCooldown(h,a,"primal_beast_3")
+ elseif k=="primal_beast_trample" then adjustNativeCooldown(h,a,"primal_beast_8")
+ elseif k=="primal_beast_pulverize" and not self:has("primal_beast",4) then adjustNativeCooldown(h,a,"primal_beast_16")
+ elseif k=="techies_sticky_bomb" then adjustNativeCooldown(h,a,"techies_3")
+ elseif k=="techies_reactive_tazer" then adjustNativeCooldown(h,a,"techies_6")
+ elseif k=="lycan_summon_wolves" then adjustNativeCooldown(h,a,"lycan_3")
+ elseif k=="lycan_shapeshift" then adjustNativeCooldown(h,a,"lycan_11")
+ elseif k=="juggernaut_blade_fury" then adjustNativeCooldown(h,a,"juggernaut_2")
+ elseif k=="juggernaut_omni_slash" then adjustNativeCooldown(h,a,"juggernaut_13")
+ elseif k=="lich_frost_nova" then adjustNativeCooldown(h,a,"lich_3")
+ elseif k=="lich_sinister_gaze" then adjustNativeCooldown(h,a,"lich_10")
+ elseif k=="lich_chain_frost" then adjustNativeCooldown(h,a,"lich_14")
+ elseif k=="lich_frost_shield" then
+  adjustNativeCooldown(h,a,"lich_7")
+  local shieldBonus=sfStat(h,"lich_6")
+  if self:has("lich",2) and live(u) and u:IsRealHero() then
+   u:AddNewModifier(h,a,"modifier_wc_rescue",{duration=a:GetSpecialValueFor("duration")+shieldBonus})
+  end
+  if shieldBonus~=0 and live(u) then
+   -- UNVERIFIED_L3: confirm modifier_lich_frost_shield is already attached within 0.03s of OnAbilityExecuted.
+   R.X.timer(h,0.03,function()
+    if not live(u) or not u.FindModifierByName then return end
+    local fs=u:FindModifierByName("modifier_lich_frost_shield")
+    if fs and fs.GetRemainingTime and fs.SetDuration and (not fs.GetCaster or fs:GetCaster()==h) then
+     local rem=fs:GetRemainingTime() or 0
+     if rem>0 then fs:SetDuration(math.max(0.1,rem+shieldBonus),true) end
+    end
+   end)
+  end
  end
  local p=h:GetAbsOrigin()
- if k=="bounty_hunter_wind_walk" then self.pockets={}
+ if k=="bounty_hunter_wind_walk" then self.pockets={} adjustNativeCooldown(h,a,"bounty_hunter_8")
  elseif k=="lycan_howl" and self:has("lycan",1) then
   Y.lycan.onHowl(self,a)
- elseif (k=="drow_ranger_wave_of_silence" or k=="drow_ranger_gust") and self:has(D,2) then
-  Y.drow.wall(self,a)
- elseif k=="drow_ranger_multishot" and self:has(D,3) then
-  Y.drow.startSlideMultishot(self,a)
+ elseif k=="drow_ranger_wave_of_silence" or k=="drow_ranger_gust" then
+  adjustNativeCooldown(h,a,"drow_ranger_5")
+  if self:has(D,2) then Y.drow.wall(self,a) end
+ elseif k=="drow_ranger_multishot" then
+  adjustNativeCooldown(h,a,"drow_ranger_9")
+  if self:has(D,3) then Y.drow.startSlideMultishot(self,a) end
  elseif k=="silencer_curse_of_the_silent" or k=="silencer_arcane_curse" then
+  adjustNativeCooldown(h,a,"silencer_4")
   local q=a:GetCursorPosition()
-  if self:has(S,1) then for _,v in ipairs(near(h,q,425,true)) do self.buff[v]=now()+6 end end
+  local curseR=425+sfStat(h,"silencer_2")
+  local curseDur=6+sfStat(h,"silencer_3")
+  if self:has(S,1) then for _,v in ipairs(near(h,q,curseR,true)) do self.buff[v]=now()+curseDur end end
   local w=skill(h,"silencer_last_word")
   if w then
-   local targets=near(h,q,425)
+   local targets=near(h,q,curseR)
    for _,v in ipairs(targets) do if enemy(v) then self:word(v,w,{}) break end end
   end
- elseif k=="silencer_last_word" and enemy(u) then self:word(u,a,{})
+ elseif k=="silencer_last_word" then
+  adjustNativeCooldown(h,a,"silencer_11")
+  if enemy(u) then self:word(u,a,{}) end
  elseif k=="silencer_global_silence" then
+  adjustNativeCooldown(h,a,"silencer_13")
   local dur=(a and a.GetSpecialValueFor and (a:GetSpecialValueFor("tooltip_duration") or 0)) or 0
   if dur<=0 and a and a.GetSpecialValueFor then dur=a:GetSpecialValueFor("duration") or 0 end
   if dur<=0 then dur=3+a:GetLevel() end
+  dur=dur+sfStat(h,"silencer_12")
   self.global=now()+dur
   self.globalMoveDist=0 self.globalExtUsed=0 self.globalLastPos=h:GetAbsOrigin()
   if self:has(S,4) then
@@ -252,7 +327,14 @@ function M:OnDeath(e)
  if not IsServer() or e.unit.wcPractice or not e.unit.winterFoe then return end
  local h=self.h
  if self.kind==S then
-  if e.attacker==h and skill(h,"silencer_glaives_of_wisdom") then table.insert(self.temp,now()+35) table.insert(self.temp,now()+35) end
+  if e.attacker==h and skill(h,"silencer_glaives_of_wisdom") then
+   local life=35+sfStat(h,"silencer_6")
+   local exp=now()+life
+   local gainRaw=(self.tempIntFrac or 0)+2+sfStat(h,"silencer_7")
+   local gain=math.floor(gainRaw+1e-6)
+   self.tempIntFrac=math.max(0,gainRaw-gain)
+   for _=1,gain do table.insert(self.temp,exp) end
+  end
   h:CalculateStatBonus(true)
  elseif self.kind==B then Z.B.kill(self,e.unit) end
 end
@@ -279,14 +361,16 @@ function M:OnIntervalThink()
  if self.kind==B then Z.B.tick(self)
  elseif self.kind==J then Z.J.tick(self,Z.swap)
  elseif self.kind==S then
-  while self.temp[1] and self.temp[1]<=t do table.remove(self.temp,1) h:CalculateStatBonus(true) end
+  local removedInt=false
+  for i=#self.temp,1,-1 do if self.temp[i]<=t then table.remove(self.temp,i) removedInt=true end end
+  if removedInt then h:CalculateStatBonus(true) end
   if self:has(S,1) then
    local curse=skill(h,"silencer_curse_of_the_silent") or skill(h,"silencer_arcane_curse")
    local sMod=R.modules and R.modules.silencer
    for v,untilTime in pairs(self.buff) do
     if live(v) and t<untilTime then
      self:record(1,v)
-     if sMod and sMod.healCurseAlly then sMod.healCurseAlly(h,v,curse,0.2) else v:Heal(9,nil) end
+     if sMod and sMod.healCurseAlly then sMod.healCurseAlly(h,v,curse,0.2) else v:Heal(9+sfStat(h,"silencer_1")*0.2,nil) end
     else self.buff[v]=nil end
    end
   else
@@ -317,14 +401,20 @@ function M:OnIntervalThink()
    elseif t>=w.at then
     R.X.cut(w.fx) R.X.pop("wordhit",nil,nil,u) u:EmitSound("Hero_Silencer.LastWord.Damage")
     self.words[u]=nil
-    for _,v in ipairs(near(h,u:GetAbsOrigin(),390)) do
+    for _,v in ipairs(near(h,u:GetAbsOrigin(),390+sfStat(h,"silencer_10"))) do
      if self:has(S,3) then
       if enemy(v) and not w.seen[v] then self:record(3) end
       if not self.words[v] then self:word(v,w.a,w.seen,w.chainId,w.hitCounts) end
      end
      w.hitCounts[v]=(w.hitCounts[v] or 0)+1
      local mult=G.lastWordChainScale(w.hitCounts[v])
-     if mult>0 then hit(h,v,45*w.a:GetLevel()*mult,w.a) end
+     if mult>0 then
+      local lwLvl=(w.a and w.a.GetLevel and w.a:GetLevel()) or 1
+      local lwDmg=45*lwLvl+sfStat(h,"silencer_8")
+      local intMult=sfStat(h,"silencer_9")
+      if intMult~=0 then lwDmg=lwDmg+math.max(0,safeInt(h)-safeInt(v))*intMult end
+      hit(h,v,lwDmg*mult,w.a)
+     end
     end
    end
   end
