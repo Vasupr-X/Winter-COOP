@@ -210,6 +210,17 @@ function Get-DerivedArtifactCatalog {
             immutable_source_inputs = $frostSrc
         },
         @{
+            pattern = "^files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/materials/wc_frost/court_vmat_g_tspecular_[0-9a-f]{8}\.vtex_c$"
+            is_regex = $true
+            kind = "compiled"
+            tool = "resourcecompiler.exe"
+            generator = ""
+            target = "map"
+            obsolete_group = "wc_frost_court_specular_vtex"
+            compile_inputs = @("$script:WcContentDir/materials/wc_frost/court.vmat")
+            immutable_source_inputs = $frostSrc
+        },
+        @{
             pattern = "$script:WcGameDir/materials/overviews/winter_coliseum.vmat_c"
             is_regex = $false
             kind = "compiled"
@@ -297,6 +308,62 @@ function Get-DerivedArtifactRule([string]$RelPath) {
 
 function Test-AllowedDerivedArtifactPath([string]$RelPath) {
     return ($null -ne (Get-DerivedArtifactRule $RelPath))
+}
+
+function Test-VmatHasSpecularEnabled([string]$VmatPath) {
+    if (-not (Test-Path -LiteralPath $VmatPath -PathType Leaf)) { return $false }
+    $raw = [System.IO.File]::ReadAllText($VmatPath, [System.Text.Encoding]::UTF8)
+    $noBlock = [regex]::Replace($raw, '(?s)/\*.*?\*/', '')
+    foreach ($rawLine in ($noBlock -split "`r?`n")) {
+        $stripped = [regex]::Replace($rawLine, '//.*$', '').Trim()
+        if ($stripped -match '^"?F_SPECULAR"?\s+"?1"?(\s|$)') {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Get-ResourceInfoRerlVtexDeps([string]$ResourceInfoText, [string]$Label = "") {
+    $ctx = if ([string]::IsNullOrWhiteSpace($Label)) { "<resource>" } else { $Label }
+    if ([string]::IsNullOrWhiteSpace($ResourceInfoText)) {
+        throw "RERL dependency check FAILED: resourceinfo output is empty for '$ctx'."
+    }
+    $knownBlockNames = 'RERL|RED2|REDI|DATA|ASEQ|AGRP|MDAT|CTRL|NTRO|MBUF|PHYS|ANIM'
+    $headerPrefix = '(?:={2,}\s*|-{2,}\s*|Block\s*[:=]\s*)(?:(?:[A-Za-z0-9_]+\s+)?[Bb]lock\s*[:=]?\s*)?'
+    $headerLinePattern = '^\s*' + $headerPrefix + '(' + $knownBlockNames + ')\b(?:\s*\([^)]*\))?(?:\s*[:=-]+\s*.*)?\s*$'
+    $unknownTypedHeaderPattern = '^\s*(?:={2,}|-{2,})\s+[A-Za-z0-9_]+\s+[Bb]lock\s+[A-Z][A-Z0-9]{2,3}\s*\(\d+\s*bytes?\)\s*(?:={2,}|-{2,})\s*$'
+    $curBlock = $null
+    $rerlSb = $null
+    foreach ($rawLine in ($ResourceInfoText -split "`r?`n")) {
+        if ($rawLine -cmatch $headerLinePattern) {
+            $curBlock = $Matches[1].ToUpperInvariant()
+            if ($curBlock -ceq "RERL" -and $null -eq $rerlSb) {
+                $rerlSb = New-Object System.Text.StringBuilder
+            }
+            continue
+        }
+        if ($rawLine -cmatch $unknownTypedHeaderPattern) {
+            $curBlock = $null
+            continue
+        }
+        if ($curBlock -ceq "RERL" -and $null -ne $rerlSb) {
+            [void]$rerlSb.AppendLine($rawLine)
+        }
+    }
+    if ($null -eq $rerlSb) {
+        throw "RERL dependency check FAILED: no RERL block found in resourceinfo output for '$ctx'."
+    }
+    $rerlText = $rerlSb.ToString().Replace('\', '/')
+    $deps = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($m in [regex]::Matches($rerlText, '(?i)(?<![a-z0-9_/])(materials/(?:wc_frost|overviews)/[a-z0-9_/\-\.]+\.vtex)(?:_c)?(?![a-z0-9_])')) {
+        $depPath = $m.Groups[1].Value.ToLowerInvariant() + "_c"
+        [void]$deps.Add($depPath)
+    }
+    $sorted = New-Object System.Collections.Generic.List[string]
+    foreach ($d in ($deps | Sort-Object)) {
+        $sorted.Add([string]$d)
+    }
+    return ,$sorted.ToArray()
 }
 
 function Get-AllImmutableReviewedSourcePaths {

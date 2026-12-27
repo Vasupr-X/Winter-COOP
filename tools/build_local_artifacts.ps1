@@ -32,6 +32,10 @@
 .PARAMETER CompilerExe
     Optional compiler executable override (real runs require resourcecompiler.exe;
     non-resourcecompiler executables require -AllowSyntheticCompilerForTest).
+.PARAMETER ResourceInfoExe
+    Optional resourceinfo executable override used for post-compile RERL dependency
+    verification on compiled .vmat_c files (defaults to <DotaRoot>\game\bin\win64\resourceinfo.exe;
+    non-resourceinfo executables require -AllowSyntheticCompilerForTest).
 .PARAMETER OutManifest
     Output build manifest path. Defaults to handoff/builds/<ReqId>.build.json.
 .PARAMETER ReuseManifest
@@ -63,6 +67,7 @@ param(
     [switch]$RunMapGen,
     [string[]]$CompileTargets = @("map", "panorama"),
     [string]$CompilerExe = "",
+    [string]$ResourceInfoExe = "",
     [string]$OutManifest = "",
     [string]$ReuseManifest = "",
     [switch]$ProbeOnly,
@@ -158,6 +163,7 @@ function Get-CurrentVtexMap([string]$RepoPath) {
     $results = New-Object System.Collections.Generic.List[object]
     $specs = @(
         @{ dir = "$script:WcGameDir/materials/wc_frost"; regex = '^court_tga_[0-9a-f]{8}\.vtex_c$'; group = "wc_frost_court_vtex" },
+        @{ dir = "$script:WcGameDir/materials/wc_frost"; regex = '^court_vmat_g_tspecular_[0-9a-f]{8}\.vtex_c$'; group = "wc_frost_court_specular_vtex" },
         @{ dir = "$script:WcGameDir/materials/overviews"; regex = '^winter_coliseum_tga_[0-9a-f]{8}\.vtex_c$'; group = "overview_winter_coliseum_vtex" }
     )
     foreach ($sp in $specs) {
@@ -646,6 +652,8 @@ try {
 
     $compilerPath = ""
     $isSyntheticCompiler = $false
+    $resourceInfoPath = ""
+    $isSyntheticResourceInfo = $false
     $resolvedDotaRoot = ""
     $dotaGameDir = ""
     $dotaContentAddonsDir = ""
@@ -708,6 +716,27 @@ try {
         Assert-NotReparsePoint $dotaGameAddonsDir "game\dota_addons directory"
 
         $toolVersions["resourcecompiler"] = Get-ToolMetadata $compilerPath $isSyntheticCompiler
+        if (-not [string]::IsNullOrWhiteSpace($ResourceInfoExe)) {
+            if (-not (Test-Path -LiteralPath $ResourceInfoExe -PathType Leaf)) {
+                throw "Specified -ResourceInfoExe does not exist: $ResourceInfoExe"
+            }
+            $resourceInfoPath = [System.IO.Path]::GetFullPath($ResourceInfoExe)
+            $riLeaf = Split-Path -Path $resourceInfoPath -Leaf
+            if (-not $riLeaf.Equals("resourceinfo.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
+                if (-not $AllowSyntheticCompilerForTest) {
+                    throw "Non-resourceinfo executable '$riLeaf' refused without -AllowSyntheticCompilerForTest."
+                }
+                $isSyntheticResourceInfo = $true
+            }
+        } else {
+            $candidateRi = Join-Path $resolvedDotaRoot "game\bin\win64\resourceinfo.exe"
+            if (Test-Path -LiteralPath $candidateRi -PathType Leaf) {
+                $resourceInfoPath = $candidateRi
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($resourceInfoPath)) {
+            $toolVersions["resourceinfo"] = Get-ToolMetadata $resourceInfoPath $isSyntheticResourceInfo
+        }
         Write-Output "[INFO] Preflight PASS: gameinfo.gi='$gameInfoPath', compiler='$compilerPath', dota_root='$resolvedDotaRoot'."
     }
 
@@ -892,6 +921,7 @@ try {
                 $stagedCopyPlan = New-Object System.Collections.Generic.List[hashtable]
                 $newVtexByGroup = @{
                     "wc_frost_court_vtex" = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal))
+                    "wc_frost_court_specular_vtex" = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal))
                     "overview_winter_coliseum_vtex" = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal))
                 }
 
@@ -905,9 +935,12 @@ try {
                         $repoRel = "$script:WcGameDir/$relOut"
                         $stagedCopyPlan.Add(@{ src = $srcOut; repo_rel = $repoRel })
                     }
+                    $courtVmatRepoAbs = ConvertTo-RepoAbsPath $resolvedRepoRoot "$script:WcContentDir/materials/wc_frost/court.vmat"
+                    $requireCourtSpecular = (Test-VmatHasSpecularEnabled $courtVmatRepoAbs)
                     $vtexGroups = @(
-                        @{ sub = "materials/wc_frost"; regex = '^court_tga_[0-9a-f]{8}\.vtex_c$'; group = "wc_frost_court_vtex" },
-                        @{ sub = "materials/overviews"; regex = '^winter_coliseum_tga_[0-9a-f]{8}\.vtex_c$'; group = "overview_winter_coliseum_vtex" }
+                        @{ sub = "materials/wc_frost"; regex = '^court_tga_[0-9a-f]{8}\.vtex_c$'; group = "wc_frost_court_vtex"; required = $true },
+                        @{ sub = "materials/wc_frost"; regex = '^court_vmat_g_tspecular_[0-9a-f]{8}\.vtex_c$'; group = "wc_frost_court_specular_vtex"; required = $requireCourtSpecular },
+                        @{ sub = "materials/overviews"; regex = '^winter_coliseum_tga_[0-9a-f]{8}\.vtex_c$'; group = "overview_winter_coliseum_vtex"; required = $true }
                     )
                     foreach ($vg in $vtexGroups) {
                         $vDir = Join-Path $scratchGameDir ($vg.sub.Replace('/', '\'))
@@ -915,7 +948,7 @@ try {
                         if (Test-Path -LiteralPath $vDir -PathType Container) {
                             $matched = @(Get-ChildItem -LiteralPath $vDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -cmatch $vg.regex })
                         }
-                        if ($matched.Count -eq 0) {
+                        if ($matched.Count -eq 0 -and [bool]$vg.required) {
                             throw "Compile verification FAILED: no compiled 8-hex .vtex_c produced in scratch dir for group '$($vg.group)'."
                         }
                         foreach ($mf in $matched) {
@@ -949,6 +982,47 @@ try {
                     }
                     if ((Get-Item -LiteralPath $sPath).Length -le 0) {
                         throw "Compile verification FAILED: scratch output is empty (0 bytes): '$sPath'."
+                    }
+                }
+
+                # Structural RERL dependency verification: fail fast BEFORE copying any file to <RepoRoot>
+                # if any compiled .vmat_c references an addon .vtex_c missing from $stagedCopyPlan.
+                if ($targetSet.Contains("map")) {
+                    if (-not [string]::IsNullOrWhiteSpace($resourceInfoPath)) {
+                        $stagedRepoRelSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+                        foreach ($entry in $stagedCopyPlan) {
+                            [void]$stagedRepoRelSet.Add([string]$entry.repo_rel)
+                        }
+                        $riLabel = if ($isSyntheticResourceInfo) { (Split-Path -Path $resourceInfoPath -Leaf) + "[SYNTHETIC]" } else { "resourceinfo.exe" }
+                        foreach ($vmatRel in @(
+                            "materials/wc_frost/court.vmat_c",
+                            "materials/overviews/winter_coliseum.vmat_c"
+                        )) {
+                            $vmatAbs = Join-Path $scratchGameDir ($vmatRel.Replace('/', '\'))
+                            $vmatLeaf = Split-Path -Path $vmatRel -Leaf
+                            $riArgs = @("-game", $dotaGameDir, "-i", $vmatAbs, "-all")
+                            $riCmdStr = "$riLabel $($riArgs -join ' ')"
+                            Write-Output "[INFO] Running RERL check: $riCmdStr"
+                            $riRes = Invoke-ToolProcess $resourceInfoPath $riArgs $resolvedDotaRoot
+                            $commandsExecuted.Add($riCmdStr)
+                            $compileExitCodes["rerl:$vmatLeaf"] = $riRes.exit_code
+                            if ($riRes.exit_code -ne 0) {
+                                throw "RERL dependency check FAILED: resourceinfo exited $($riRes.exit_code) for '$vmatRel': $($riRes.stderr)"
+                            }
+                            $rerlDeps = Get-ResourceInfoRerlVtexDeps $riRes.stdout $vmatRel
+                            if ($rerlDeps.Count -eq 0) {
+                                throw "RERL dependency check FAILED: zero addon .vtex dependencies found in RERL block for '$vmatRel' (possible unexpected resourceinfo format)."
+                            }
+                            foreach ($depRel in $rerlDeps) {
+                                $expectedRepoRel = "$script:WcGameDir/$depRel"
+                                if (-not $stagedRepoRelSet.Contains($expectedRepoRel)) {
+                                    throw "RERL dependency check FAILED: compiled '$vmatRel' references '$depRel', which is missing from staged copy plan ('$expectedRepoRel')."
+                                }
+                            }
+                            Write-Output "[INFO] RERL check PASS for '$vmatRel': $($rerlDeps -join ', ')"
+                        }
+                    } else {
+                        Write-Output "[WARN] resourceinfo.exe not found under '$resolvedDotaRoot\game\bin\win64'; skipping post-compile RERL .vtex_c dependency check."
                     }
                 }
 
@@ -1039,9 +1113,17 @@ try {
         $requiredExactOutputs.Add("$script:WcGameDir/maps/winter_coliseum.vpk")
         $requiredExactOutputs.Add("$script:WcGameDir/materials/wc_frost/court.vmat_c")
         $requiredExactOutputs.Add("$script:WcGameDir/materials/overviews/winter_coliseum.vmat_c")
-        foreach ($grp in @("wc_frost_court_vtex", "overview_winter_coliseum_vtex")) {
+        $courtVmatPostAbs = ConvertTo-RepoAbsPath $resolvedRepoRoot "$script:WcContentDir/materials/wc_frost/court.vmat"
+        $requireCourtSpecularPost = (Test-VmatHasSpecularEnabled $courtVmatPostAbs)
+        $postVtexSpecs = @(
+            @{ group = "wc_frost_court_vtex"; required = $true },
+            @{ group = "wc_frost_court_specular_vtex"; required = $requireCourtSpecularPost },
+            @{ group = "overview_winter_coliseum_vtex"; required = $true }
+        )
+        foreach ($pvs in $postVtexSpecs) {
+            $grp = [string]$pvs.group
             $grpFiles = @($postVtex | Where-Object { $_.group -ceq $grp })
-            if ($grpFiles.Count -eq 0) {
+            if ($grpFiles.Count -eq 0 -and [bool]$pvs.required) {
                 throw "Post-build check FAILED: No compiled 8-hex .vtex_c found for group '$grp'."
             }
             foreach ($gf in $grpFiles) {
