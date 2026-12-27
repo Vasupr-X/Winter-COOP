@@ -340,7 +340,7 @@ function Get-ResourceInfoRerlVtexDeps([string]$ResourceInfoText, [string]$Label 
 
     $extRefsColHeaderPattern = '^\s*Id\s*:\s*Resource\s+Name\s*:?\s*$'
     $refInfoListHeaderPattern = '^\s*ResourceRefInfoList\s*\(\s*(\d+)\s*\)\s*:\s*$'
-    $quotedRefEntryPattern = '^\s*(?:0x)?([0-9a-fA-F]{16})\s*-\s*"([^"\r\n]+)"\s*$'
+    $quotedRefEntryPattern = '^\s*(?:0x)?([0-9a-fA-F]{16})\s*(?:->|=>|-|:|=)\s*"([^"\r\n]+)"\s*$'
     $tabularRefEntryPattern = '^\s*(?:\d+\s*:\s*)?(?:0x)?([0-9a-fA-F]{16})\s+([^\s"\r\n]+)\s*$'
 
     $activeSection = $null

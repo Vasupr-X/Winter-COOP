@@ -472,8 +472,8 @@ if ($mode -eq "ok_valve") {
         Write-Output ""
         Write-Output "--- RERL Block (ResourceExtRefList_t) ---"
         Write-Output "    ResourceRefInfoList (2):"
-        Write-Output "097D150E77772737 - `"materials/wc_frost/court_tga_11223344.vtex`""
-        Write-Output "`t`tED3B03BD5A076225 - `"materials/wc_frost/court_vmat_g_tspecular_99aabbcc.vtex`""
+        Write-Output "        097D150E77772737 -> `"materials/wc_frost/court_tga_11223344.vtex`""
+        Write-Output "`t`tED3B03BD5A076225 -> `"materials/wc_frost/court_vmat_g_tspecular_99aabbcc.vtex`""
         Write-Output ""
         Write-Output "--- RED2 Block (CResourceEditInfo) ---"
         Write-Output "  m_InputDependencies = `"materials/wc_frost/court_vmat_g_tred2_decoy_deadbeef.vtex`""
@@ -493,7 +493,7 @@ if ($mode -eq "ok_valve") {
         Write-Output ""
         Write-Output "--- RERL Block (ResourceExtRefList_t) ---"
         Write-Output "    ResourceRefInfoList (1):"
-        Write-Output "        50882AEEF476D47E - `"materials/overviews/winter_coliseum_tga_55667788.vtex`""
+        Write-Output "        50882AEEF476D47E -> `"materials/overviews/winter_coliseum_tga_55667788.vtex`""
         Write-Output "--- RED2 Block (CResourceEditInfo) ---"
         Write-Output "  m_InputDependencies = `"materials/overviews/winter_coliseum_decoy_deadbeef.vtex`""
         exit 0
@@ -1678,8 +1678,8 @@ Id:               Resource Name:
 
 --- RERL Block (ResourceExtRefList_t) ---
     ResourceRefInfoList (2):
-097D150E77772737 - "materials/wc_frost/court_tga_d97bc73d.vtex"
-`t`tED3B03BD5A076225 - "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex"
+        097D150E77772737 -> "materials/wc_frost/court_tga_d97bc73d.vtex"
+`t`tED3B03BD5A076225 -> "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex"
 
 --- RED2 Block (CResourceEditInfo) ---
     m_InputDependencies = "materials/wc_frost/court_vmat_g_tred2_decoy_deadbeef.vtex"
@@ -1701,7 +1701,7 @@ Id:               Resource Name:
 
 --- RERL Block (ResourceExtRefList_t) ---
     ResourceRefInfoList (1):
-        50882AEEF476D47E - "materials/overviews/winter_coliseum_tga_1a1e5769.vtex"
+        50882AEEF476D47E -> "materials/overviews/winter_coliseum_tga_1a1e5769.vtex"
 --- RED2 Block (CResourceEditInfo) ---
     m_InputDependencies = "materials/overviews/winter_coliseum_decoy_deadbeef.vtex"
 "@
@@ -1762,15 +1762,28 @@ Id:               Resource Name:
     $negDupBlock = Test-RerlThrows @"
 --- RERL Block (ResourceExtRefList_t) ---
     ResourceRefInfoList (1):
-        097D150E77772737 - "materials/wc_frost/court_tga_d97bc73d.vtex"
+        097D150E77772737 -> "materials/wc_frost/court_tga_d97bc73d.vtex"
+--- RERL Block (ResourceExtRefList_t) ---
+    ResourceRefInfoList (1):
+        097D150E77772737 -> "materials/wc_frost/court_tga_d97bc73d.vtex"
+"@ "duplicate RERL block"
+    $negBadSep = Test-RerlThrows @"
+--- RERL Block (ResourceExtRefList_t) ---
+    ResourceRefInfoList (1):
+        097D150E77772737 -- "materials/wc_frost/court_tga_d97bc73d.vtex"
+"@ "malformed entry in RERL block"
+    $valveDashCompatTxt = @"
 --- RERL Block (ResourceExtRefList_t) ---
     ResourceRefInfoList (1):
         097D150E77772737 - "materials/wc_frost/court_tga_d97bc73d.vtex"
-"@ "duplicate RERL block"
+--- RED2 Block (CResourceEditInfo) ---
+"@
+    $dashCompatDeps = Get-ResourceInfoRerlVtexDeps $valveDashCompatTxt "court_dash.vmat_c"
+    $dashCompatOk = ($dashCompatDeps.Count -eq 1 -and $dashCompatDeps[0] -ceq "materials/wc_frost/court_tga_d97bc73d.vtex_c")
 
-    Assert-Test ($vcOk -and $voOk -and $negEmpty -and $negUsage -and $negRed2Only -and $negCorruptBlk -and $negCorruptExt -and $negCountMismatch -and $negCrossMismatch -and $negDupBlock) `
+    Assert-Test ($vcOk -and $voOk -and $dashCompatOk -and $negEmpty -and $negUsage -and $negRed2Only -and $negCorruptBlk -and $negCorruptExt -and $negCountMismatch -and $negCrossMismatch -and $negDupBlock -and $negBadSep) `
         "proto_l3a_valve_real_rerl_parser_and_negative_cases" `
-        "vcOk=$vcOk, voOk=$voOk, empty=$negEmpty, usage=$negUsage, red2Only=$negRed2Only, corruptBlk=$negCorruptBlk, corruptExt=$negCorruptExt, countMis=$negCountMismatch, crossMis=$negCrossMismatch, dupBlk=$negDupBlock"
+        "vcOk=$vcOk, voOk=$voOk, dashOk=$dashCompatOk, empty=$negEmpty, usage=$negUsage, red2Only=$negRed2Only, corruptBlk=$negCorruptBlk, corruptExt=$negCorruptExt, countMis=$negCountMismatch, crossMis=$negCrossMismatch, dupBlk=$negDupBlock, badSep=$negBadSep"
 
     # Binary Source 2 RERL reader tested on REAL compiled .vmat_c binaries in repo + corrupt binary negative test
     $realCourtVmatC = Join-Path $repoRoot "files-mentioned-by-the-user-dota\winter_coop\game\dota_addons\winter_coop\materials\wc_frost\court.vmat_c"

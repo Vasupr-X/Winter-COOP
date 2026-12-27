@@ -1116,8 +1116,8 @@ Id:               Resource Name:
 
 --- RERL Block (ResourceExtRefList_t) ---
     ResourceRefInfoList (2):
-        097D150E77772737 - "materials/wc_frost/court_tga_d97bc73d.vtex"
-        ED3B03BD5A076225 - "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex"
+        097D150E77772737 -> "materials/wc_frost/court_tga_d97bc73d.vtex"
+        ED3B03BD5A076225 -> "materials/wc_frost/court_vmat_g_tspecular_9486e11c.vtex"
 
 --- RED2 Block (CResourceEditInfo) ---
     m_InputDependencies = "materials/wc_frost/decoy_red2.vtex"
