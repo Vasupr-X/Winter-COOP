@@ -332,12 +332,8 @@ local function castPathTrail(mgr, st, targetPos, cfg)
  local positions = {}
  local center = (mgr and mgr.arena and mgr.arena.center) or Vector(0, 0, 0)
  local lim = ArenaCfg.courtLimit()
- for i = 1, cfg.segments do
-  local pos = groundPos(origin + dir * (i * cfg.stepDist))
-  if math.abs(pos.x - center.x) > lim or math.abs(pos.y - center.y) > lim then
-   break
-  end
-  positions[#positions + 1] = pos
+ local function addSegmentTelegraph(i, pos)
+  positions[i] = pos
   local teleHid = nextHazardId(st, cfg.hazardPrefix .. "_tele", i, now0)
   teleHidBySeg[i] = teleHid
   st.hazardIds[teleHid] = true
@@ -353,8 +349,15 @@ local function castPathTrail(mgr, st, targetPos, cfg)
   })
   teleFxBySeg[i] = makeTelegraphFx(mgr, pos, cfg.radius)
  end
+ for i = 1, cfg.segments do
+  local pos = groundPos(origin + dir * (i * cfg.stepDist))
+  if math.abs(pos.x - center.x) > lim or math.abs(pos.y - center.y) > lim then
+   break
+  end
+  addSegmentTelegraph(i, pos)
+ end
  if #positions == 0 then
-  positions[1] = groundPos(ArenaCfg.clampPointToCourt(center, origin + dir * cfg.stepDist))
+  addSegmentTelegraph(1, groundPos(ArenaCfg.clampPointToCourt(center, origin + dir * cfg.stepDist)))
  end
 
  local function clearSegmentTelegraph(idx, reason)

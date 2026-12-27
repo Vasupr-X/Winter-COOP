@@ -88,5 +88,106 @@ return function()
  local ok5,rem5=Meepo.consumeMegaFling(ms)
  assert(ok5==false and rem5==1,"MegaMeepo at stage 1 must not fling further")
 
+ -- 8. Trolls single-pass heal index (O(N)) + caster attack-token throttling (trolls & winged)
+ do
+  local origGR = _G.GameRules
+  local origVec = _G.Vector
+  local nowT = 100.0
+  local function mkVec(x, y, z) return { x = x or 0, y = y or 0, z = z or 0 } end
+  local okT, errT = pcall(function()
+   _G.Vector = mkVec
+   _G.GameRules = { GetGameTime = function() return nowT end, IsGamePaused = function() return false end }
+   local function mkFoe(kind, x, y, hp, maxHp, hpCallsRef)
+    return {
+     wc = kind,
+     _pos = mkVec(x, y, 0),
+     _hp = hp,
+     _maxHp = maxHp,
+     _mana = 500,
+     _healed = 0,
+     IsNull = function() return false end,
+     IsAlive = function() return true end,
+     GetAbsOrigin = function(s) return s._pos end,
+     GetHealth = function(s) if hpCallsRef then hpCallsRef.n = hpCallsRef.n + 1 end return s._hp end,
+     GetMaxHealth = function(s) return s._maxHp end,
+     GetMana = function(s) return s._mana end,
+     ReduceMana = function(s, v) s._mana = math.max(0, s._mana - v) end,
+     Heal = function(s, v) s._healed = s._healed + v; s._hp = math.min(s._maxHp, s._hp + v) end,
+     IsStunned = function() return false end,
+     IsHexed = function() return false end,
+     IsSilenced = function() return false end,
+    }
+   end
+   local hpCalls = { n = 0 }
+   local foes = {}
+   for i = 1, 4 do foes[#foes + 1] = mkFoe("troll_healer", i * 50, 0, 1000, 1000, hpCalls) end
+   for i = 1, 7 do foes[#foes + 1] = mkFoe("troll_melee", i * 40, 20, 1000, 1000, hpCalls) end
+   local lowest = mkFoe("troll_melee", 60, 10, 200, 1000, hpCalls) -- 0.2 ratio
+   foes[#foes + 1] = lowest
+   foes[#foes + 1] = mkFoe("troll_melee", 90, 10, 500, 1000, hpCalls) -- 0.5 ratio
+   local idx = Trolls.indexFoesForHeal(foes, 250)
+   assert(idx.injuredCount == 2 and idx.lowestInjured and idx.lowestInjured.ent == lowest,
+    "indexFoesForHeal must identify lowest HP ratio injured ally in single pass")
+   assert(hpCalls.n == #foes, "indexFoesForHeal must read GetHealth once per foe, got " .. hpCalls.n)
+
+   -- Verify Trolls.onTick performs O(N) health reads across 4 healers x 13 foes
+   hpCalls.n = 0
+   local mgrT = Manager.new({ timeFn = function() return nowT end, traceEnabled = false })
+   mgrT.arena = { foes = foes, center = mkVec(0, 0, 0) }
+   Trolls.buildDefinition().onTick(mgrT, {}, 0.1, {})
+   assert(hpCalls.n == #foes, "Trolls onTick must read GetHealth strictly once per foe (O(N)), got " .. hpCalls.n)
+   assert(lowest._healed > 0, "Healer must heal nearby injured ally inside Voodoo radius")
+   Trolls.clearAll()
+
+   -- Verify attack-token throttling (dangerous_ability cap = 2) for troll_net
+   local hero = mkFoe("hero", 0, 0, 1000, 1000, nil)
+   hero.IsHero = function() return true end
+   local netters = {
+    mkFoe("troll_net", 100, 0, 500, 500, nil),
+    mkFoe("troll_net", 120, 0, 500, 500, nil),
+    mkFoe("troll_net", 140, 0, 500, 500, nil),
+   }
+   local netCasts = 0
+   local origCastNet = Trolls.castGroundNet
+   Trolls.castGroundNet = function() netCasts = netCasts + 1; return true end
+   local mgrNet = Manager.new({ timeFn = function() return nowT end, traceEnabled = false })
+   mgrNet.team = { [0] = hero }
+   mgrNet.arena = { foes = netters, center = mkVec(0, 0, 0) }
+   local origFindHero = require("winter.encounters.common").findNearestHero
+   require("winter.encounters.common").findNearestHero = function() return hero, 150 end
+   local okNet, errNet = pcall(function()
+    Trolls.buildDefinition().onTick(mgrNet, {}, 0.1, {})
+    assert(netCasts == 2, "troll_net must throttle simultaneous casts via dangerous_ability token cap=2, got " .. netCasts)
+   end)
+   Trolls.castGroundNet = origCastNet
+   Trolls.clearAll()
+   if not okNet then require("winter.encounters.common").findNearestHero = origFindHero; error(errNet) end
+
+   -- Verify attack-token throttling (dangerous_ability cap = 2) for wildwing_ripper
+   local rippers = {
+    mkFoe("wildwing_ripper", 100, 0, 500, 500, nil),
+    mkFoe("wildwing_ripper", 120, 0, 500, 500, nil),
+    mkFoe("wildwing_ripper", 140, 0, 500, 500, nil),
+   }
+   local tornadoCasts = 0
+   local origCastTornado = Winged.castTornado
+   Winged.castTornado = function() tornadoCasts = tornadoCasts + 1; return true end
+   local mgrWing = Manager.new({ timeFn = function() return nowT end, traceEnabled = false })
+   mgrWing.team = { [0] = hero }
+   mgrWing.arena = { foes = rippers, center = mkVec(0, 0, 0) }
+   local okWing, errWing = pcall(function()
+    Winged.buildDefinition().onTick(mgrWing, {}, 0.1, {})
+    assert(tornadoCasts == 2, "wildwing_ripper must throttle simultaneous casts via dangerous_ability token cap=2, got " .. tornadoCasts)
+   end)
+   Winged.castTornado = origCastTornado
+   require("winter.encounters.common").findNearestHero = origFindHero
+   Winged.clearAll()
+   if not okWing then error(errWing) end
+  end)
+  _G.GameRules = origGR
+  _G.Vector = origVec
+  if not okT then error(errT) end
+ end
+
  print("[WC] all 9 normal encounters self-test passed")
 end

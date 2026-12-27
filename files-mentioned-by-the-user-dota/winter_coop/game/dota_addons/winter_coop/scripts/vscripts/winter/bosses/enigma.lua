@@ -229,7 +229,34 @@ function Enigma.spawnEidolon(mgr, st, pos, greater, tier)
  if not st or not isAlive(st.boss) then return nil end
  local alive = pruneEidolons(st)
  -- hard cap of 14 live Eidolons total (normal + greater).
- if #alive >= Enigma.CFG.pulseMaxEidolons then return nil end
+ -- Anti-stall guard: if the cap is full with mixed tiers yielding < minMergePairs
+ -- (e.g., 6 tier-2 + 4 tier-1 + 4 tier-0 = 14 eidolons, 4 pairs), let non-greater
+ -- Midnight Pulse spawns replace the oldest max-tier eidolon so merge phase never stalls.
+ if #alive >= Enigma.CFG.pulseMaxEidolons then
+  if not greater and not st.merging and countMergeablePairs(st) < Enigma.CFG.minMergePairs then
+   local oldestIdx, oldestEnt = nil, nil
+   for i, oldE in ipairs(alive) do
+    if eidolonTier(oldE) >= Enigma.CFG.maxMergeTier then
+     oldestIdx = i
+     oldestEnt = oldE
+     break
+    end
+   end
+   if oldestEnt then
+    table.remove(st.eidolons, oldestIdx)
+    removeFromFoes(mgr, { [oldestEnt] = true })
+    if oldestEnt and not oldestEnt:IsNull() and UTIL_Remove then
+     pcall(UTIL_Remove, oldestEnt)
+    end
+    alive = pruneEidolons(st)
+    Trace.log("boss", 2, "ENIGMA_EIDOLON_CAP_RECYCLE", "tier=" .. tostring(Enigma.CFG.maxMergeTier))
+   else
+    return nil
+   end
+  else
+   return nil
+  end
+ end
  local uname = greater and Enigma.CFG.greaterEidolonUnitName or Enigma.CFG.eidolonUnitName
  local e = CreateUnitByName(uname, pos, true, st.boss, st.boss, DOTA_TEAM_BADGUYS)
  if not e or e:IsNull() then return nil end

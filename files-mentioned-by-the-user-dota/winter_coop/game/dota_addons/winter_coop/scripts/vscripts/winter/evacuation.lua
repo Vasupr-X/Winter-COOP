@@ -142,6 +142,11 @@ Evac.state = {
  lastAiTick = 0,
  lastDragTick = 0,
  lastTickAt = 0,
+ contextThinkActive = false,
+ contextThinkDrivenAt = nil,
+ lastAllSafe = false,
+ lastSafeCount = 0,
+ lastAliveCount = 0,
  startedAt = 0,
  deliveries = 0,
  rescues = 0,
@@ -490,6 +495,11 @@ function Evac.start(opts)
  Evac.state.lastAiTick = now
  Evac.state.lastDragTick = now
  Evac.state.lastTickAt = now
+ Evac.state.contextThinkActive = false
+ Evac.state.contextThinkDrivenAt = nil
+ Evac.state.lastAllSafe = false
+ Evac.state.lastSafeCount = 0
+ Evac.state.lastAliveCount = 0
  Evac.state.deliveries = 0
  Evac.state.rescues = 0
  Evac.state.ai:reset()
@@ -553,11 +563,13 @@ function Evac.start(opts)
  local mode = getModeEntity()
  if mode then
   local myGen = Evac.state.gen
+  Evac.state.contextThinkActive = true
   mode:SetContextThink(EVAC_THINK_KEY, function()
    if not Evac.state.active or Evac.state.gen ~= myGen then return nil end
    local t = GameRules and GameRules:GetGameTime() or 0
    if Evac.state.team then
-    local ok, err = pcall(Evac.tick, Evac.state.team, Evac.state.runState, Evac.state.runModule, t)
+    Evac.state.contextThinkDrivenAt = t
+    local ok, err = pcall(Evac.tick, Evac.state.team, Evac.state.runState, Evac.state.runModule, t, true)
     if not ok then
      Trace.log("greevil", 1, "EVAC_THINK_ERR", tostring(err))
     end
@@ -655,12 +667,20 @@ local function stepJump(rec, team, dt, now)
 end
 
 -- Main Evacuation tick. Returns allSafe (bool), safeCount, aliveCount.
-function Evac.tick(team, runState, runModule, now)
+function Evac.tick(team, runState, runModule, now, fromContextThink)
  if not Evac.state.active then return false, 0, 0 end
  if team ~= nil then Evac.state.team = team end
  if runState ~= nil then Evac.state.runState = runState end
  if runModule ~= nil then Evac.state.runModule = runModule end
  now = resolveTime(now)
+ -- Single-clock discipline: when the 20 Hz context think is actively driving Evac.tick,
+ -- skip overlapping external 5 Hz calls cleanly instead of relying solely on TICK_EPS jitter.
+ -- External calls remain allowed before the thinker's first run (so team binds cleanly) and
+ -- if the thinker ever stalls (>= 0.25s without firing).
+ local drivenAt = Evac.state.contextThinkDrivenAt
+ if not fromContextThink and Evac.state.contextThinkActive and drivenAt ~= nil and now >= drivenAt and (now - drivenAt) < 0.25 then
+  return Evac.state.lastAllSafe == true, Evac.state.lastSafeCount or 0, Evac.state.lastAliveCount or 0
+ end
  local geom = buildArenaGeometry()
  local room = Evac.state.safeRoom
  if not room or not room.pos then return false, 0, 0 end
@@ -858,6 +878,9 @@ function Evac.tick(team, runState, runModule, now)
  end
 
  local allSafe = aliveCount > 0 and safeCount == aliveCount
+ Evac.state.lastAllSafe = allSafe
+ Evac.state.lastSafeCount = safeCount
+ Evac.state.lastAliveCount = aliveCount
  return allSafe, safeCount, aliveCount
 end
 
@@ -884,6 +907,11 @@ function Evac.cleanup(reason)
  Evac.state.lastAiTick = 0
  Evac.state.lastDragTick = 0
  Evac.state.lastTickAt = 0
+ Evac.state.contextThinkActive = false
+ Evac.state.contextThinkDrivenAt = nil
+ Evac.state.lastAllSafe = false
+ Evac.state.lastSafeCount = 0
+ Evac.state.lastAliveCount = 0
  Evac.state.beaconFx = nil
  Evac.state.oldYear = nil
  Evac.state.oldYearOwned = false
