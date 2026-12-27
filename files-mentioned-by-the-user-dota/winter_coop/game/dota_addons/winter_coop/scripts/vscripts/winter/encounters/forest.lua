@@ -143,7 +143,15 @@ end
 
 local function launchBouncingVisual(fromPos,targetUnit,speed,particlePath,onArrive)
  local startPos=E.toVector({x=fromPos.x or 0,y=fromPos.y or 0,z=(fromPos.z or 0)+65})
+ local tpInit=E.getPos(targetUnit)
+ local initDst=E.toVector({x=tpInit.x or 0,y=tpInit.y or 0,z=(tpInit.z or 0)+65})
  local fx=E.createParticle(particlePath,startPos,nil,nil,SESSION)
+ -- vpcf_raw_meta_s2v.json confirms CP1 uses C_OP_AttractToControlPoint on both pinecone & acorn tracking VPCFs.
+ -- Exact CP2/CP3/CP7 semantics remain L3-unverified.
+ if fx and ParticleManager then
+  ParticleManager:SetParticleControl(fx,1,initDst)
+  ParticleManager:SetParticleControl(fx,2,E.toVector({x=speed,y=0,z=0}))
+ end
  local projRec={fx=fx,cleaned=false,cancel=nil}
  Forest.runtime.activeProjectiles[projRec]=true
  local t0=E.now()
@@ -162,7 +170,10 @@ local function launchBouncingVisual(fromPos,targetUnit,speed,particlePath,onArri
   end
   local dir=E.flatDir(cur,dst)
   cur=E.toVector({x=cur.x+dir.x*step,y=cur.y+dir.y*step,z=cur.z+(dst.z-cur.z)*0.2})
-  if projRec.fx and ParticleManager then ParticleManager:SetParticleControl(projRec.fx,0,cur) end
+  if projRec.fx and ParticleManager then
+   ParticleManager:SetParticleControl(projRec.fx,0,cur)
+   ParticleManager:SetParticleControl(projRec.fx,1,dst)
+  end
   return 0.03
  end,function()
   cleanupProjectile(projRec)
@@ -352,6 +363,7 @@ function Forest.buildDefinition()
    local tok=manager.events:on("unit_died",function(ev)
     local d=ev.data or {}
     if d.unit then
+     Forest.runtime.hoodNext[d.unit]=nil
      local clouds={}
      for rec in pairs(Forest.runtime.activeClouds) do
       if rec.ownerWasAlive and rec.owner==d.unit then clouds[#clouds+1]=rec end
@@ -378,6 +390,11 @@ function Forest.buildDefinition()
      cleanupCloud(rec,rec.ownerWasAlive and not E.isAlive(rec.owner) and "caster_dead_tick" or "cloud_expired_tick")
     end
    end
+   local deadHoods={}
+   for hu in pairs(Forest.runtime.hoodNext) do
+    if not E.isAlive(hu) then deadHoods[#deadHoods+1]=hu end
+   end
+   for i=1,#deadHoods do Forest.runtime.hoodNext[deadHoods[i]]=nil end
    for _,u in ipairs((manager.arena and manager.arena.foes) or {}) do
     if E.isAlive(u) and not E.isAiPaused(u) then
      if u.wc=="pinecone" and not u.wcPineconeShotUsed then

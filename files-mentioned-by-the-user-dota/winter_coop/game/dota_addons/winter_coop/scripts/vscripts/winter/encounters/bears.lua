@@ -435,9 +435,12 @@ function Bears.buildDefinition()
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()
-   -- Clean any dead bear FX/casts that missed unit_died
+   -- Clean any dead bear FX/casts/states that missed unit_died
    local tracked={}
    for u in pairs(Bears.runtime.unitFx) do tracked[#tracked+1]=u end
+   for u in pairs(Bears.runtime.states) do
+    if not Bears.runtime.unitFx[u] then tracked[#tracked+1]=u end
+   end
    for i=1,#tracked do
     if not isBearAlive(tracked[i]) then Bears.onUnitDied(tracked[i]) end
    end

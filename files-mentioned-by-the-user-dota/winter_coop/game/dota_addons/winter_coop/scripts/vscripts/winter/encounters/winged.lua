@@ -54,10 +54,11 @@ local Winged={
    },
   },
  },
- runtime={timers={},tornadoes={},flocks={},ripperNext={}},
+ runtime={timers={},tornadoes={},flocks={},ripperNext={},eventTokens={}},
 }
 
 local C=Winged.cfg
+local SESSION="winged"
 
 -- =========================================================================
 -- Pure / Testable Core Mechanics
@@ -114,10 +115,15 @@ local function destroyTornado(rec,reason)
   for h in pairs(rec.liftedHeroes or {}) do abortCyclone(h) end
  end
  rec.liftedHeroes={}
+ if rec.soundRec then
+  E.stopTrackedSound(rec.soundRec)
+  rec.soundRec=nil
+ else
+  E.stopSound(C.assets.sounds.tornadoCast,rec.dummy or rec.owner)
+ end
+ if E.isValid(rec.owner) then E.stopSound(C.assets.sounds.tornadoCast,rec.owner) end
  E.cutParticle(rec.fx)
  rec.fx=nil
- E.stopSound(C.assets.sounds.tornadoCast,rec.dummy or rec.owner)
- if E.isValid(rec.owner) then E.stopSound(C.assets.sounds.tornadoCast,rec.owner) end
  if E.isValid(rec.dummy) and UTIL_Remove then pcall(UTIL_Remove,rec.dummy) end
  rec.dummy=nil
  local EM=E.getEM()
@@ -153,10 +159,10 @@ function Winged.castTornado(ripper)
   dummy=nil
  end
 
- local fx=E.createParticle(C.assets.particles.tornado,pos,dummy,nil)
- E.playSound(C.assets.sounds.tornadoCast,dummy or ripper,pos)
+ local fx=E.createParticle(C.assets.particles.tornado,pos,dummy,nil,SESSION)
+ local soundRec=E.playSound(C.assets.sounds.tornadoCast,dummy or ripper,pos,SESSION,true)
 
- local rec={owner=ripper,dummy=dummy,pos={x=pos.x or 0,y=pos.y or 0,z=pos.z or 0},
+ local rec={owner=ripper,dummy=dummy,hadDummy=(dummy~=nil),soundRec=soundRec,pos={x=pos.x or 0,y=pos.y or 0,z=pos.z or 0},
   heading=initHeading,target=initTarget,fx=fx,hits={},liftedHeroes={},dead=false,endsAt=E.now()+C.tornado.duration}
  local EM=E.getEM()
  if EM and EM.objects then
@@ -174,6 +180,10 @@ function Winged.castTornado(ripper)
   local t=E.now()
   local stunned=E.isAlive(ripper) and ((ripper.IsStunned and ripper:IsStunned()) or (ripper.IsHexed and ripper:IsHexed()))
   local okOwner,why=Winged.isTornadoOwnerValid(E.isAlive(ripper),stunned)
+  if rec.hadDummy and not E.isValid(rec.dummy) then
+   destroyTornado(rec,"dummy_removed")
+   return nil
+  end
   if not okOwner or t>=rec.endsAt then
    destroyTornado(rec,why or "expired")
    return nil
@@ -212,7 +222,7 @@ function Winged.castTornado(ripper)
    end
   end
   return 0.05
- end,function() destroyTornado(rec,"stopped") end)
+ end,function() destroyTornado(rec,"stopped") end,SESSION)
  return true,"Большой крылан поддерживает торнадо"
 end
 
@@ -263,7 +273,7 @@ function Winged.forceHawkDive(mainHawk,targetHero)
    end
   end
   return nil
- end,function() diver.diving=false end)
+ end,function() diver.diving=false end,SESSION)
  return true,"Ястреб стаи пикирует на героя (замедление 50%)"
 end
 
@@ -304,7 +314,8 @@ function Winged.setupHawkFlock(mainHawk)
     local EM=E.getEM()
     local center=(EM and EM.arena and EM.arena.center) or mPos
     local ang=t*0.7
-    local dst=E.groundPos({x=(center.x or 0)+math.cos(ang)*C.hawk.wanderRadius,y=(center.y or 0)+math.sin(ang)*C.hawk.wanderRadius,z=center.z or 0},mainHawk)
+    local rawDst={x=(center.x or 0)+math.cos(ang)*C.hawk.wanderRadius,y=(center.y or 0)+math.sin(ang)*C.hawk.wanderRadius,z=center.z or 0}
+    local dst=E.groundPos(ArenaCfg.clampPointToCourt(center,rawDst),mainHawk)
     if mainHawk.MoveToPosition then mainHawk:MoveToPosition(dst) end
    end
    if t>=fl.nextDive then
@@ -314,7 +325,7 @@ function Winged.setupHawkFlock(mainHawk)
    end
   end
   return 0.05
- end,function() destroyFlock(mainHawk) end)
+ end,function() destroyFlock(mainHawk) end,SESSION)
 end
 
 function Winged.clearAll()
@@ -325,7 +336,13 @@ function Winged.clearAll()
  for m in pairs(Winged.runtime.flocks) do hMains[#hMains+1]=m end
  for i=1,#hMains do destroyFlock(hMains[i]) end
  E.cancelBucket(Winged.runtime.timers)
+ E.clearSession(SESSION,true)
  Winged.runtime.ripperNext={}
+ local EM=E.getEM()
+ if EM and EM.events then
+  for _,rec in ipairs(Winged.runtime.eventTokens) do EM.events:off(rec.kind,rec.token) end
+ end
+ Winged.runtime.eventTokens={}
 end
 
 -- =========================================================================
@@ -339,12 +356,32 @@ function Winged.buildDefinition()
   limits={maxTotalEnemies=C.encounter.maxTotalEnemies,perKindCap={hawk_main=2,wildwing_ripper=5}},
   onStart=function(manager,state)
    Winged.clearAll()
+   local tok=manager.events:on("unit_died",function(ev)
+    local d=ev.data or {}
+    local u=d.unit
+    if u then
+     Winged.runtime.ripperNext[u]=nil
+     if Winged.runtime.tornadoes[u] then destroyTornado(Winged.runtime.tornadoes[u],"ripper_dead") end
+     if Winged.runtime.flocks[u] then destroyFlock(u) end
+    end
+   end)
+   Winged.runtime.eventTokens[#Winged.runtime.eventTokens+1]={kind="unit_died",token=tok}
    manager:queueGroup({groupId="winged_start",waveIndex=0,count=C.encounter.initialWaveCount+(state.participants or 1),pool=C.encounter.pool,category="ordinary",telegraphed=true})
    manager:scheduleCaptain("hawk_main",C.encounter.captainAt)
    manager:setReinforcementPolicy({enabled=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()
+   local deadRippers={}
+   for u in pairs(Winged.runtime.ripperNext) do
+    if not E.isAlive(u) then deadRippers[#deadRippers+1]=u end
+   end
+   for i=1,#deadRippers do Winged.runtime.ripperNext[deadRippers[i]]=nil end
+   local deadFlocks={}
+   for m in pairs(Winged.runtime.flocks) do
+    if not E.isAlive(m) then deadFlocks[#deadFlocks+1]=m end
+   end
+   for i=1,#deadFlocks do destroyFlock(deadFlocks[i]) end
    for _,u in ipairs((manager.arena and manager.arena.foes) or {}) do
     if E.isAlive(u) then
      if u.wc=="hawk_main" then

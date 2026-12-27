@@ -200,7 +200,11 @@ function Meepo.spawnHole(pos,owner,manager)
    return nil
   end
   return 0.1
- end,nil,SESSION)
+ end,function(wasCancelled)
+  if wasCancelled and not rec.closed then
+   Meepo.closeHole(rec,"hole_watch_cancelled")
+  end
+ end,SESSION)
 
  rec.cancel=E.scheduleTimer(Meepo.runtime.timers,C.hole.spawnInterval,function()
   if rec.closed or not rec.alive or (rec.unit and not E.isAlive(rec.unit)) then
@@ -216,7 +220,11 @@ function Meepo.spawnHole(pos,owner,manager)
    end
   end
   return C.hole.spawnInterval
- end,nil,SESSION)
+ end,function(wasCancelled)
+  if wasCancelled and not rec.closed then
+   Meepo.closeHole(rec,"hole_spawn_cancelled")
+  end
+ end,SESSION)
  return rec,"Выкопана разрушаемая нора Meepo"
 end
 
@@ -312,7 +320,7 @@ function Meepo.castMegaFling(mega,targetHero,forceDigHole)
   for _,h in ipairs(E.findOpposingHeroes(hitTeam,landPos,C.megameepo.flingRadius)) do
    if ApplyDamage then ApplyDamage({victim=h,attacker=(E.isValid(mega) and mega) or h,damage=C.megameepo.flingDamage,damage_type=DAMAGE_TYPE_MAGICAL}) end
    if E.isAlive(h) and h.AddNewModifier then
-    h:AddNewModifier(mega,nil,"modifier_stunned",{duration=C.megameepo.flingStun})
+    h:AddNewModifier((E.isValid(mega) and mega) or nil,nil,"modifier_stunned",{duration=C.megameepo.flingStun})
    end
   end
   if EM then
@@ -378,6 +386,11 @@ function Meepo.buildDefinition()
      Meepo.closeHole(holes[i],"hole_died_tick")
     end
    end
+   local deadMegas={}
+   for mu in pairs(Meepo.runtime.megaState) do
+    if not E.isAlive(mu) then deadMegas[#deadMegas+1]=mu end
+   end
+   for i=1,#deadMegas do Meepo.runtime.megaState[deadMegas[i]]=nil end
    for _,u in ipairs((manager.arena and manager.arena.foes) or {}) do
     if E.isAlive(u) and u.wc=="megameepo" then
      Meepo.setupMega(u)
