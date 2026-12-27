@@ -693,7 +693,7 @@ function Enigma.castMovingBlackHole(mgr, st, startPos, targetPos)
   if soundStarted then
    soundStarted = false
    st.holeSoundPlaying = false
-   stopHoleSound(st.boss)
+   pcall(stopHoleSound, st.boss)
   end
   clearPullModifiers(mgr.team)
   if vortexDummy and not vortexDummy:IsNull() then
@@ -976,6 +976,7 @@ function Enigma.init()
    end)
   end,
   onCleanup = function(mgr, encState)
+   if not encState then return end
    cleanupState(encState.enigmaState)
    encState.enigmaState = nil
   end,

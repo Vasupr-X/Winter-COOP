@@ -155,7 +155,10 @@ function NPCs.useMasterService(playerId, serviceId, opts)
  if not spec then return false, "unknown_service", 0 end
 
  local hero = opts.hero
- local validHero = hero ~= nil and (not hero.IsNull or not hero:IsNull())
+ if hero ~= nil and hero.IsNull and hero:IsNull() then
+  return false, "invalid_hero", 0
+ end
+ local validHero = hero ~= nil
  if validHero and hero.GetPlayerOwnerID then
   local okOwner, ownerId = pcall(hero.GetPlayerOwnerID, hero)
   if not okOwner or ownerId ~= playerId then
@@ -592,10 +595,16 @@ function NPCs.applyOracleCard(pid, hero, card, runState, Run, opts)
    shop.freeRerollsLeft = (shop.freeRerollsLeft or 0) + freeRerolls
    shop.extraSpecialSlots = (shop.extraSpecialSlots or 0) + extraSlots
    local heroCtx = nil
+   if type(shop.lastHeroCtx) == "table" then
+    heroCtx = {}
+    for k, v in pairs(shop.lastHeroCtx) do heroCtx[k] = v end
+   end
    if validHero then
-    local shortName = hero.GetUnitName and hero:GetUnitName():gsub("^npc_dota_hero_", "") or nil
-    local hasShard = hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard") == true or false
-    heroCtx = { hero = shortName, ownsShard = hasShard, heroEntity = hero }
+    heroCtx = heroCtx or {}
+    local rawName = hero.GetUnitName and hero:GetUnitName() or nil
+    local shortName = type(rawName) == "string" and rawName:gsub("^npc_dota_hero_", "") or nil
+    if shortName and shortName ~= "" then heroCtx.hero = shortName end
+    heroCtx.heroEntity = hero
    end
    if type(Economy.unlockExtraSpecialSlots) == "function" then
     local _, totalSpecials = Economy.unlockExtraSpecialSlots(pid, heroCtx, RNG.stream("npc"))
@@ -720,7 +729,8 @@ function NPCs.ogreConfirmStrIntSwap(playerId, hero)
  if playerId == nil then return false, "invalid_player" end
  local st = NPCs.state.ogreTester[playerId]
  if not st or not st.wonX5 or st.swapped then return false, "not_eligible" end
- local validHero = hero ~= nil and (not hero.IsNull or not hero:IsNull())
+ if hero ~= nil and hero.IsNull and hero:IsNull() then return false, "invalid_hero" end
+ local validHero = hero ~= nil
  if validHero and hero.GetPlayerOwnerID then
   local okOwner, ownerId = pcall(hero.GetPlayerOwnerID, hero)
   if not okOwner or ownerId ~= playerId then

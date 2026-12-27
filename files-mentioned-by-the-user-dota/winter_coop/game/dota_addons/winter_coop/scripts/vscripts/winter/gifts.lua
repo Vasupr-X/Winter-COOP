@@ -290,9 +290,34 @@ function M:OnAbilityExecuted(e)
  elseif k=="silencer_curse_of_the_silent" or k=="silencer_arcane_curse" then
   adjustNativeCooldown(h,a,"silencer_4")
   local q=a:GetCursorPosition()
-  local curseR=425+sfStat(h,"silencer_2")
-  local curseDur=6+sfStat(h,"silencer_3")
+  local baseCurseR=(a and a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("radius"))) or 0
+  if baseCurseR<=0 then baseCurseR=425 end
+  local radBonus=math.max(0,sfStat(h,"silencer_2"))
+  local durBonus=math.max(0,sfStat(h,"silencer_3"))
+  local curseR=baseCurseR+radBonus
+  local baseCurseDur=(a and a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("duration"))) or 0
+  if baseCurseDur<=0 then baseCurseDur=6 end
+  local curseDur=baseCurseDur+durBonus
   if self:has(S,1) then for _,v in ipairs(near(h,q,curseR,true)) do self.buff[v]=now()+curseDur end end
+  if radBonus>0 or durBonus>0 then
+   local srcAb=a
+   timer(h,0.03,function()
+    if not live(h) then return end
+    for _,v in ipairs(near(h,q,curseR)) do
+     if enemy(v) and not (v.IsMagicImmune and v:IsMagicImmune()) then
+      local mod=v.FindModifierByName and v:FindModifierByName("modifier_silencer_curse_of_the_silent")
+      if mod then
+       if durBonus>0 and mod.GetRemainingTime and mod.SetDuration then
+        local rem=mod:GetRemainingTime() or 0
+        if rem>0 then mod:SetDuration(math.max(0.1,rem+durBonus),true) end
+       end
+      elseif radBonus>0 and (v:GetAbsOrigin()-q):Length2D()>baseCurseR and v.AddNewModifier then
+       v:AddNewModifier(h,srcAb,"modifier_silencer_curse_of_the_silent",{duration=curseDur})
+      end
+     end
+    end
+   end)
+  end
   local w=skill(h,"silencer_last_word")
   if w then
    local targets=near(h,q,curseR)
@@ -306,9 +331,22 @@ function M:OnAbilityExecuted(e)
   local dur=(a and a.GetSpecialValueFor and (a:GetSpecialValueFor("tooltip_duration") or 0)) or 0
   if dur<=0 and a and a.GetSpecialValueFor then dur=a:GetSpecialValueFor("duration") or 0 end
   if dur<=0 then dur=3+a:GetLevel() end
-  dur=dur+sfStat(h,"silencer_12")
+  local gsBonus=math.max(0,sfStat(h,"silencer_12"))
+  dur=dur+gsBonus
   self.global=now()+dur
   self.globalMoveDist=0 self.globalExtUsed=0 self.globalLastPos=h:GetAbsOrigin()
+  if gsBonus>0 then
+   timer(h,0.03,function()
+    if not live(h) then return end
+    R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
+     local mod=v.FindModifierByName and v:FindModifierByName("modifier_silencer_global_silence")
+     if mod and mod.GetRemainingTime and mod.SetDuration then
+      local rem=mod:GetRemainingTime() or 0
+      if rem>0 then mod:SetDuration(math.max(0.1,rem+gsBonus),true) end
+     end
+    end)
+   end)
+  end
   if self:has(S,4) then
    R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) if not BossImmunity.isBoss(v) then v:AddNewModifier(h,a,"modifier_winter_mute",{duration=dur}) end end)
   end
@@ -375,6 +413,16 @@ function M:OnIntervalThink()
    end
   else
    for v in pairs(self.buff) do self.buff[v]=nil end
+  end
+  local curseDpsBonus=sfStat(h,"silencer_1")
+  if curseDpsBonus>0 and live(h) then
+   local curseAb=skill(h,"silencer_curse_of_the_silent") or skill(h,"silencer_arcane_curse")
+   local noProcFlags=(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0)
+   R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
+    if live(v) and not (v.IsMagicImmune and v:IsMagicImmune()) and v.HasModifier and v:HasModifier("modifier_silencer_curse_of_the_silent") then
+     pcall(ApplyDamage,{victim=v,attacker=h,ability=curseAb,damage=curseDpsBonus*0.2,damage_type=DAMAGE_TYPE_MAGICAL,damage_flags=noProcFlags})
+    end
+   end)
   end
   -- R7 §17.3.11: Silent Army gentle movement extension (+0.25s per 300u, capped at +1.5s, ignores teleports/forced motion)
   if self:has(S,4) and self.global and t<self.global and live(h) and not h:IsCurrentlyHorizontalMotionControlled() then

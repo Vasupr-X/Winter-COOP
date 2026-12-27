@@ -356,6 +356,11 @@ local function jin(m,u,a,fromAttack)
 end
 function B.start(m,e)
  if B.walk(m) then m.strike={target=e.target,bonus=m.shadow or 0,at=X.now()} end
+ if m.h and m.h.HasModifier and m.h:HasModifier("modifier_bounty_hunter_wind_walk") and m.h.IsInvisible and m.h:IsInvisible() then
+  m.nativeWalkBreak={target=e.target,at=X.now()}
+ else
+  m.nativeWalkBreak=nil
+ end
  local a=m.h:FindAbilityByName("bounty_hunter_jinada")
  m.jinPending=nil
  if a and a:GetLevel()>0 and a:IsCooldownReady() and not m.h:PassivesDisabled() and e.target and (e.target.winterFoe or e.target.wcPractice) then
@@ -363,8 +368,12 @@ function B.start(m,e)
  end
 end
 function B.landed(m,e)
- if m.strike and e.target==m.strike.target then
-  local u=e.target m.strike=nil m.shadow=0
+ local hadGiftStrike=m.strike and e.target==m.strike.target
+ local hadNativeWalk=m.nativeWalkBreak and e.target==m.nativeWalkBreak.target
+ if hadGiftStrike or hadNativeWalk then
+  local u=e.target
+  if hadGiftStrike then m.strike=nil m.shadow=0 end
+  if hadNativeWalk then m.nativeWalkBreak=nil end
   local stunBonus=sfStat(m.h,"bounty_hunter_7")
   if stunBonus>0 and X.live(u) and not (X.isBoss and X.isBoss(u)) then
    -- UNVERIFIED_L3: confirm patch 7052 Shadow Walk applies modifier_stunned with ability bounty_hunter_wind_walk.
@@ -380,12 +389,14 @@ function B.landed(m,e)
     end
    end)
   end
-  X.timer(m.h,.03,function()
-   if not X.live(u) and X.live(m.h) then
-    local a=m.h:FindAbilityByName("bounty_hunter_wind_walk")
-    m.h:AddNewModifier(m.h,a,"modifier_bounty_hunter_wind_walk",{duration=a:GetSpecialValueFor("duration")})
-   end
-  end)
+  if hadGiftStrike then
+   X.timer(m.h,.03,function()
+    if not X.live(u) and X.live(m.h) then
+     local a=m.h:FindAbilityByName("bounty_hunter_wind_walk")
+     m.h:AddNewModifier(m.h,a,"modifier_bounty_hunter_wind_walk",{duration=a:GetSpecialValueFor("duration")})
+    end
+   end)
+  end
  end
  local j=m.jinPending
  if not j or j.target~=e.target or (j.record and e.record and e.record~=j.record) then return end

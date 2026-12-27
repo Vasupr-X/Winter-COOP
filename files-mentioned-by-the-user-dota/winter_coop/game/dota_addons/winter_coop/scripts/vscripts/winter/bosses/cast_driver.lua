@@ -7,14 +7,14 @@ function D.register(m,spec)
  spec.meta={localSchedule=true}
  for _,p in ipairs(spec.patterns) do if p.phaseTag then p.phases={p.phaseTag} end end
  local b=m:registerBoss(spec)
- if not b or not b.entity or b.entity:IsNull() then return b end
+ if not b or not b.entity or (b.entity.IsNull and b.entity:IsNull()) then return b end
  b.entity.wcCastDiag=nil
  b.diag={ticks=0,from=m.timeFn(),casts=0,errors=0}
  b.entity.wcCastDiag=b.diag
  return b
 end
 function D.tick(m,b,w,now)
- if not b or not b.diag or not b.entity or b.entity:IsNull() then return nil end
+ if not b or not b.diag or not b.entity or (b.entity.IsNull and b.entity:IsNull()) then return nil end
  local d=b.diag
  d.ticks=d.ticks+1
  local u=b.entity
@@ -69,6 +69,7 @@ function D.choose(m,b,w,now,targets)
  return id,{target=h.entity,pos=h.pos,playerId=h.playerId}
 end
 function D.issue(m,b,id,target,fn)
+ if not b or not b.diag then return false end
  local d=b.diag
  d.choice=id
  d.target=(target and (not target.IsNull or not target:IsNull()) and target.GetUnitName and target:GetUnitName()) or "area"
@@ -130,9 +131,9 @@ function D.damage(spec)
    d.lastError=tostring(amount)
   end
   print("[WC][BossDiag] ApplyDamage error: "..tostring(amount))
-  return 0
+  error(amount,0)
  end
- if d and amount and amount>0 then
+ if d and type(amount)=="number" and amount>0 then
   d.hits=(d.hits or 0)+1
   d.damage=(d.damage or 0)+amount
  end

@@ -227,9 +227,24 @@ if R.modules.silencer then
   local BossImmunity=require("winter.boss_immunity")
   local cfg=require("winter.complex_cfg")
   S.land=function(m,e,h,on)
-   if not m or not m.vow or not on or on[2]~=1 or not e or e.attacker~=h or not e.target or not e.target.winterFoe then return end
+   if not m or not e or e.attacker~=h or not e.target or not e.target.winterFoe then return end
    local a=X.valid(h) and h.FindAbilityByName and h:FindAbilityByName("silencer_glaives_of_wisdom") or nil
    if not a then return end
+   if not m.vow or not on or on[2]~=1 then
+    local bonusPct=sfStat(h,"silencer_5")
+    if bonusPct>0 and (a.GetLevel and (a:GetLevel() or 0)>0) and X.live(e.target) and not (e.target.IsMagicImmune and e.target:IsMagicImmune()) then
+     local autoOn=a.GetAutoCastState and a:GetAutoCastState()
+     local activeOrb=h.GetCurrentActiveAbility and h:GetCurrentActiveAbility()==a
+     if autoOn or activeOrb then
+      local intl=(h.GetIntellect and select(2,pcall(h.GetIntellect,h,false))) or 0
+      if type(intl)=="number" and intl>0 then
+       local noProcFlags=(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0)
+       pcall(ApplyDamage,{victim=e.target,attacker=h,ability=a,damage_type=DAMAGE_TYPE_PURE,damage=intl*bonusPct/100,damage_flags=noProcFlags})
+      end
+     end
+    end
+    return
+   end
    local intPct=(a:GetSpecialValueFor("intellect_damage_pct") or 0)+sfStat(h,"silencer_5")
    local bounceRange=a:GetSpecialValueFor("bounce_range") or 0
    local bounceCount=a:GetSpecialValueFor("bounce_count") or 0

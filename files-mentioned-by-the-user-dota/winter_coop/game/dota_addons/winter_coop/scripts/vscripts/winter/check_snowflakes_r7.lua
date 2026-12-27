@@ -444,6 +444,36 @@ local function runInner()
    "ogreConfirmStrIntSwap must reject wrong-owner hero without swapping stats")
   assert(not NPCs.state.ogreTester[0].swapped, "Rejected ogreConfirmStrIntSwap must not set swapped=true")
 
+  -- Nulled hero handle must return invalid_hero (never silently fall back to opts.gold or burn Ogre swap)
+  local nulledHero = makeOwnedHero({ ownerId = 0, gold = 5000 })
+  nulledHero.IsNull = function() return true end
+  local okNullMaster, errNullMaster = NPCs.useMasterService(0, "extract", { itemUid = mItem.uid, socketIdx = 1, hero = nulledHero, gold = 9999 })
+  assert(okNullMaster == false and errNullMaster == "invalid_hero", "Master must reject nulled hero handle with invalid_hero")
+  local okNullOgre, errNullOgre = NPCs.ogreConfirmStrIntSwap(0, nulledHero)
+  assert(okNullOgre == false and errNullOgre == "invalid_hero" and not NPCs.state.ogreTester[0].swapped,
+   "Ogre swap must reject nulled hero handle without burning swap")
+
+  -- Master gold_deduct_failed rollback must restore item.sockets intact
+  local failGoldHero = makeOwnedHero({ ownerId = 0, gold = 5000 })
+  failGoldHero.SpendGold = nil
+  failGoldHero.ModifyGold = nil
+  local beforeFailSockCount = #mItem.sockets
+  local okFailGold, errFailGold = NPCs.useMasterService(0, "extract", { itemUid = mItem.uid, socketIdx = 1, hero = failGoldHero })
+  assert(okFailGold == false and errFailGold == "gold_deduct_failed" and #mItem.sockets == beforeFailSockCount,
+   "Master gold_deduct_failed must reject and leave item.sockets intact")
+
+  -- Oracle wheel_of_fortune immediate-apply must preserve shop.lastHeroCtx (personalGifts/commonGifts)
+  Economy.reset()
+  local wofHero = makeOwnedHero({ ownerId = 0, name = "npc_dota_hero_sven", gold = 2000 })
+  local wofShop = Economy.generateShop(0, 2, { hero = "sven", heroEntity = wofHero, personalGifts = { [1] = true }, commonGifts = { lucky = true } }, {}, RNG.newStream(777, "eco"))
+  NPCs.oraclePredict(0, 3)
+  NPCs.oracleResolve(0, 3)
+  local okWof, resWof = NPCs.applyOracleCard(0, wofHero, { id = "wheel_of_fortune", freeRerolls = 2 }, nil, nil, { deferToNextShop = false })
+  assert(okWof == true and resWof and resWof.shopUpdated == true, "wheel_of_fortune immediate-apply must update open shop")
+  assert(wofShop.lastHeroCtx and wofShop.lastHeroCtx.personalGifts and wofShop.lastHeroCtx.personalGifts[1] == true
+   and wofShop.lastHeroCtx.commonGifts and wofShop.lastHeroCtx.commonGifts.lucky == true,
+   "wheel_of_fortune must preserve shop.lastHeroCtx.personalGifts and commonGifts")
+
   -- ----------------------------------------------------------------------
   -- (g) UISync & Economy stashed Scepter/Shard parity (slots 0..14)
   -- ----------------------------------------------------------------------

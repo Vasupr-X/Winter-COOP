@@ -77,7 +77,7 @@ local function popCp3OnUnit(key,u)
   local pos=u.GetAbsOrigin and u:GetAbsOrigin() or nil
   local ptAttach=rawget(_G,"PATTACH_POINT_FOLLOW") or attach
   if ParticleManager.SetParticleControlEnt then
-   ParticleManager:SetParticleControlEnt(id,3,u,ptAttach,"attach_hitloc",pos,true)
+   ParticleManager:SetParticleControlEnt(id,3,u,ptAttach,"attach_hitloc",pos or Vector(0,0,0),true)
   elseif pos and ParticleManager.SetParticleControl then
    ParticleManager:SetParticleControl(id,3,pos)
   end

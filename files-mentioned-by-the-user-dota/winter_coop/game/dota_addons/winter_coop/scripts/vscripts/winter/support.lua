@@ -146,14 +146,17 @@ local clapAbility=R.skill("clap","brewmaster_thunder_clap",function(m,a,o,h,u,p)
  local bonusDmg=B.CFG.clapBonusDamage+clapDmgBonus
  for _,v in ipairs(X.all(h,origin,radius)) do
   if v.winterFoe and X.live(v) then
+   local magicImmune=v.IsMagicImmune and v:IsMagicImmune()
    local inOuter=clapRadBonus>0 and (v:GetAbsOrigin()-origin):Length2D()>baseRadius
-   if not nativeApplied or inOuter then
-    if nativeDmg>0 then X.hurt(h,srcNative,v,nativeDmg,false) end
-    if X.live(v) and v.AddNewModifier and (not inOuter or not v.HasModifier or not v:HasModifier("modifier_brewmaster_thunder_clap")) then
-     v:AddNewModifier(h,srcNative,"modifier_brewmaster_thunder_clap",{duration=nativeDur})
+   if not magicImmune then
+    if not nativeApplied or inOuter then
+     if nativeDmg>0 then X.hurt(h,srcNative,v,nativeDmg,false) end
+     if X.live(v) and v.AddNewModifier and (not inOuter or not v.HasModifier or not v:HasModifier("modifier_brewmaster_thunder_clap")) then
+      v:AddNewModifier(h,srcNative,"modifier_brewmaster_thunder_clap",{duration=nativeDur})
+     end
     end
+    if bonusDmg>0 and X.live(v) then X.hurt(h,a,v,bonusDmg,false) end
    end
-   if bonusDmg>0 and X.live(v) then X.hurt(h,a,v,bonusDmg,false) end
    if not BossImmunity.isBoss(v) and X.live(v) then
     local vp=v:GetAbsOrigin()
     X.pop("walrusPunch",vp,nil,v)
@@ -619,18 +622,22 @@ function B.cast(m,e,h,on)
    local baseRad=R.val(a,"radius",B.CFG.clapMinRadius)
    local nativeDmg=R.val(a,"damage",0)
    local nativeDur=R.val(a,"duration",3.5)
+   local snapDists={}
+   for _,v in ipairs(X.all(h,origin,baseRad+radBonus)) do
+    if v.winterFoe and X.live(v) then snapDists[v]=(v:GetAbsOrigin()-origin):Length2D() end
+   end
    X.timer(h,0.01,function()
     if not X.live(h) then return end
     local srcAb=X.valid(a) and a or nil
-    for _,v in ipairs(X.all(h,origin,baseRad+radBonus)) do
-     if v.winterFoe and X.live(v) then
-      local dist=(v:GetAbsOrigin()-origin):Length2D()
+    for v,dist in pairs(snapDists) do
+     if X.live(v) and not (v.IsMagicImmune and v:IsMagicImmune()) then
       if dist<=baseRad then
        if dmgBonus>0 then X.hurt(h,srcAb,v,dmgBonus,false) end
       elseif radBonus>0 then
-       local outerDmg=nativeDmg+dmgBonus
+       local alreadyHit=v.HasModifier and v:HasModifier("modifier_brewmaster_thunder_clap")
+       local outerDmg=(alreadyHit and 0 or nativeDmg)+dmgBonus
        if outerDmg>0 then X.hurt(h,srcAb,v,outerDmg,false) end
-       if X.live(v) and v.AddNewModifier and (not v.HasModifier or not v:HasModifier("modifier_brewmaster_thunder_clap")) then
+       if X.live(v) and v.AddNewModifier and not alreadyHit then
         v:AddNewModifier(h,srcAb,"modifier_brewmaster_thunder_clap",{duration=nativeDur})
        end
       end
@@ -654,7 +661,7 @@ function B.cast(m,e,h,on)
      if not X.valid(h) then return end
      local srcAb=X.valid(a) and a or nil
      for _,v in ipairs(X.all(h,targetPos,baseRad+radBonus)) do
-      if v.winterFoe and X.live(v) and (v:GetAbsOrigin()-targetPos):Length2D()>baseRad then
+      if v.winterFoe and X.live(v) and not (v.IsMagicImmune and v:IsMagicImmune()) and (v:GetAbsOrigin()-targetPos):Length2D()>baseRad then
        if v.AddNewModifier and (not v.HasModifier or not v:HasModifier("modifier_brewmaster_cinder_brew")) then
         v:AddNewModifier(h,srcAb,"modifier_brewmaster_cinder_brew",{duration=dur})
        end
@@ -1988,13 +1995,16 @@ function F.land(m,e,h,on)
   if X.valid(resinAb) and (not resinAb.GetLevel or (resinAb:GetLevel() or 0)>0) then
    local totalTicks=math.max(1,math.floor(R.val(resinAb,"total_ticks",2)+0.5))
    local tickRate=math.max(0.1,R.val(resinAb,"tick_rate",1))
-   local atkDmg=tonumber(e.original_damage or e.damage) or (h.GetAverageTrueAttackDamage and h:GetAverageTrueAttackDamage(target)) or 0
+   local rawOrig=tonumber(e.original_damage)
+   local rawDmg=tonumber(e.damage)
+   local atkDmg=(rawOrig and rawOrig>0 and rawOrig) or (rawDmg and rawDmg>0 and rawDmg) or (h.GetAverageTrueAttackDamage and h:GetAverageTrueAttackDamage(target)) or 0
    local tickDmg=atkDmg*(resinBonusPct/100)
    if tickDmg>0 then
     local ticks=0
+    local noProcFlags=(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0)
     X.timer(h,tickRate,function()
      if not X.live(h) or not X.live(target) or target.wcGone then return end
-     X.hurt(h,X.valid(resinAb) and resinAb or nil,target,tickDmg,true)
+     pcall(ApplyDamage,{victim=target,attacker=h,ability=X.valid(resinAb) and resinAb or nil,damage=tickDmg,damage_type=DAMAGE_TYPE_PHYSICAL,damage_flags=noProcFlags})
      ticks=ticks+1
      if ticks<totalTicks then return tickRate end
     end)
@@ -2304,7 +2314,8 @@ function F.tick(m,e,h,on)
  end
  local now=X.now()
  local ffDpsBonus=math.max(0,sfStat(h,"batrider_9"))
- local ffRadBonus=math.max(0,sfStat(h,"batrider_10"))
+ local ffWidthBonus=math.max(0,sfStat(h,"batrider_10"))
+ local ffRadBonus=ffWidthBonus*0.5 -- batrider_10 is trail width ("Ширина следа"); radius expands by width/2.
  local ffActive=h:IsAlive() and h.HasModifier and h:HasModifier("modifier_batrider_firefly")
  if ffActive and (ffDpsBonus>0 or ffRadBonus>0) then
   local ffAb=h.FindAbilityByName and h:FindAbilityByName("batrider_firefly")
@@ -2336,7 +2347,7 @@ function F.tick(m,e,h,on)
    for _,node in ipairs(m.fireTrail) do
     local srcAb=X.valid(node.a) and node.a or nil
     for _,v in ipairs(X.all(h,node.p,node.r)) do
-     if v.winterFoe and X.live(v) then
+     if v.winterFoe and X.live(v) and not (v.IsMagicImmune and v:IsMagicImmune()) then
       local inBase=(v:GetAbsOrigin()-node.p):Length2D()<=node.baseR
       local prev=hit[v]
       if not prev then
@@ -2348,9 +2359,17 @@ function F.tick(m,e,h,on)
      end
     end
    end
+   local noProcFlags=(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0)
    for v,info in pairs(hit) do
     local dps=info.inBase and ffDpsBonus or ((ffRadBonus>0) and (info.baseDps+ffDpsBonus) or 0)
-    if dps>0 then X.hurt(h,info.a,v,dps*0.5,false) end
+    if dps>0 then
+     if info.inBase then
+      -- Avoid double-proccing native Sticky Napalm inside base Firefly radius.
+      pcall(ApplyDamage,{victim=v,attacker=h,ability=info.a,damage=dps*0.5,damage_type=DAMAGE_TYPE_MAGICAL,damage_flags=noProcFlags})
+     else
+      X.hurt(h,info.a,v,dps*0.5,false)
+     end
+    end
    end
   end
  end

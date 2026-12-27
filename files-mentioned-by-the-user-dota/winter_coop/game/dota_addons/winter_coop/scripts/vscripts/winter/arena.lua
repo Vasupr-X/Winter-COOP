@@ -60,8 +60,8 @@ local function close(p)
  local fx=p.fx
  p.fx=nil
  if ParticleManager then
-  ParticleManager:DestroyParticle(fx,true)
-  ParticleManager:ReleaseParticleIndex(fx)
+  pcall(ParticleManager.DestroyParticle,ParticleManager,fx,true)
+  pcall(ParticleManager.ReleaseParticleIndex,ParticleManager,fx)
  end
 end
 function A.queue(trial,n,index,team,t,captain)
@@ -100,9 +100,9 @@ end
 function A.clear()
  local pack=require("winter.pack_common") pack.epoch=pack.epoch+1
  local T=require("winter.trace")
- for _,p in ipairs(A.pending or {}) do close(p) end
+ for _,p in ipairs(A.pending or {}) do pcall(close,p) end
  A.pending={}
- C.clear()
+ pcall(C.clear)
  for _,u in ipairs(A.units or {}) do
   if u and not u:IsNull() then
    pcall(T.entityRemove,u,"arena_clear")
