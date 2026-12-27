@@ -1,0 +1,3010 @@
+-- Deterministic Headless Source 2 Lua API Emulation Layer (Winter Coop Simulation Lab)
+-- Emulates clock, Park-Miller PRNG, unified sorted context thinks, real Valve KV parsing,
+-- kinematics with turn rate & hull separation, auto-attack FSM, lethal ApplyDamage,
+-- Lua modifier engine (including MOTION_HORIZONTAL/VERTICAL/BOTH), ability casting,
+-- active tracking & linear ProjectileManager, and real map_nav / GridNav integration.
+
+local bit = bit or rawget(_G, "bit")
+if not bit then
+    -- Minimal pure-Lua 32-bit bitwise fallback for non-LuaJIT Lua 5.1 interpreters
+    bit = {}
+    function bit.band(a, b)
+        local r, p = 0, 1
+        a, b = math.floor(a or 0), math.floor(b or 0)
+        for _ = 0, 31 do
+            local aa, bb = a % 2, b % 2
+            if aa == 1 and bb == 1 then r = r + p end
+            a = (a - aa) / 2
+            b = (b - bb) / 2
+            p = p * 2
+        end
+        return r
+    end
+    function bit.bor(a, b)
+        local r, p = 0, 1
+        a, b = math.floor(a or 0), math.floor(b or 0)
+        for _ = 0, 31 do
+            local aa, bb = a % 2, b % 2
+            if aa == 1 or bb == 1 then r = r + p end
+            a = (a - aa) / 2
+            b = (b - bb) / 2
+            p = p * 2
+        end
+        return r
+    end
+end
+
+local S2Adapter = {}
+
+-- ============================================================================
+-- Valve KeyValues Parser
+-- ============================================================================
+
+local function parseKVFile(fullPath)
+    local fh = io.open(fullPath, "rb")
+    if not fh then return {} end
+    local text = fh:read("*a")
+    fh:close()
+    -- Strip optional UTF-8 BOM
+    if text:sub(1, 3) == "\239\187\191" then
+        text = text:sub(4)
+    end
+    local tokens = {}
+    local i, n = 1, #text
+    while i <= n do
+        local c = text:sub(i, i)
+        if c == " " or c == "\t" or c == "\r" or c == "\n" then
+            i = i + 1
+        elseif c == "/" and text:sub(i + 1, i + 1) == "/" then
+            local nl = text:find("\n", i, true)
+            i = nl and (nl + 1) or (n + 1)
+        elseif c == "{" or c == "}" then
+            tokens[#tokens + 1] = c
+            i = i + 1
+        elseif c == '"' then
+            local j = i + 1
+            local buf = {}
+            while j <= n do
+                local ch = text:sub(j, j)
+                if ch == "\\" and j < n then
+                    buf[#buf + 1] = text:sub(j + 1, j + 1)
+                    j = j + 2
+                elseif ch == '"' then
+                    j = j + 1
+                    break
+                else
+                    buf[#buf + 1] = ch
+                    j = j + 1
+                end
+            end
+            tokens[#tokens + 1] = { str = table.concat(buf) }
+            i = j
+        else
+            local j = i
+            while j <= n and not text:sub(j, j):match("[%s{}\"]") do j = j + 1 end
+            tokens[#tokens + 1] = { str = text:sub(i, j - 1) }
+            i = j
+        end
+    end
+    local idx = 1
+    local function parseBlock()
+        local t = {}
+        while idx <= #tokens do
+            local tok = tokens[idx]
+            if tok == "}" then
+                idx = idx + 1
+                return t
+            end
+            if type(tok) ~= "table" then
+                idx = idx + 1
+            else
+                local key = tok.str
+                idx = idx + 1
+                local val = tokens[idx]
+                if val == "{" then
+                    idx = idx + 1
+                    t[key] = parseBlock()
+                elseif type(val) == "table" then
+                    idx = idx + 1
+                    t[key] = val.str
+                end
+            end
+        end
+        return t
+    end
+    local root = parseBlock()
+    local firstKey, firstVal = next(root)
+    if firstKey and next(root, firstKey) == nil and type(firstVal) == "table" then
+        return firstVal
+    end
+    return root
+end
+
+local function parseLevelValue(raw, level, defaultVal)
+    if raw == nil then return defaultVal end
+    if type(raw) == "number" then return raw end
+    local s = tostring(raw)
+    if s == "" then return defaultVal end
+    local vals = {}
+    for tok in s:gmatch("[^%s]+") do
+        local num = tonumber(tok)
+        if num ~= nil then vals[#vals + 1] = num end
+    end
+    if #vals == 0 then return defaultVal end
+    local idx = math.max(1, math.min(#vals, math.floor(level or 1)))
+    return vals[idx]
+end
+
+local function parseTableLevelValue(tblOrNum, level, defaultVal)
+    if tblOrNum == nil then return defaultVal end
+    if type(tblOrNum) == "number" then return tblOrNum end
+    if type(tblOrNum) == "table" then
+        local idx = math.max(1, math.min(#tblOrNum, math.floor(level or 1)))
+        return tblOrNum[idx] ~= nil and tblOrNum[idx] or defaultVal
+    end
+    return parseLevelValue(tblOrNum, level, defaultVal)
+end
+
+-- ============================================================================
+-- Compact Base Dota 2 Data (4 v1 Heroes & Their Original Abilities)
+-- ============================================================================
+
+local HERO_BASE_STATS = {
+    npc_dota_hero_juggernaut = {
+        hp = 1850, hpRegen = 7.5, mana = 820, manaRegen = 3.8,
+        armor = 13, mr = 25, dmgMin = 112, dmgMax = 118,
+        attackRate = 1.15, attackPoint = 0.33, attackRange = 150,
+        projSpeed = 0, projModel = "", moveSpeed = 330, hull = 24,
+        ranged = false, turnRate = 0.9, str = 62, agi = 84, int = 38,
+    },
+    npc_dota_hero_puck = {
+        hp = 1420, hpRegen = 5.0, mana = 1380, manaRegen = 7.5,
+        armor = 8, mr = 25, dmgMin = 84, dmgMax = 94,
+        attackRate = 1.35, attackPoint = 0.30, attackRange = 550,
+        projSpeed = 900, projModel = "particles/units/heroes/hero_puck/puck_base_attack.vpcf",
+        moveSpeed = 315, hull = 24, ranged = true, turnRate = 0.9,
+        str = 46, agi = 54, int = 86,
+    },
+    npc_dota_hero_bounty_hunter = {
+        hp = 1620, hpRegen = 6.0, mana = 900, manaRegen = 4.5,
+        armor = 12, mr = 25, dmgMin = 98, dmgMax = 110,
+        attackRate = 1.22, attackPoint = 0.32, attackRange = 150,
+        projSpeed = 0, projModel = "", moveSpeed = 345, hull = 24,
+        ranged = false, turnRate = 0.9, str = 54, agi = 74, int = 44,
+    },
+    npc_dota_hero_sven = {
+        hp = 2250, hpRegen = 8.5, mana = 760, manaRegen = 3.5,
+        armor = 15, mr = 25, dmgMin = 135, dmgMax = 145,
+        attackRate = 1.35, attackPoint = 0.40, attackRange = 150,
+        projSpeed = 0, projModel = "", moveSpeed = 335, hull = 24,
+        ranged = false, turnRate = 0.7, str = 88, agi = 48, int = 36,
+    },
+}
+
+local BASE_ABILITY_KV = {
+    -- Juggernaut
+    juggernaut_blade_fury = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = { 30, 26, 22, 18 },
+        manaCost = { 110, 110, 110, 110 },
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            blade_fury_radius = 260,
+            blade_fury_damage = { 90, 115, 140, 165 },
+            duration = 5.0,
+        },
+    },
+    juggernaut_omni_slash = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        cooldown = { 120, 110, 100 },
+        manaCost = { 200, 275, 350 },
+        castRange = 350,
+        maxLevel = 3,
+        specials = {
+            duration = { 3.0, 3.25, 3.5 },
+            bonus_damage = { 30, 40, 50 },
+            omni_slash_radius = 425,
+        },
+    },
+    juggernaut_blade_dance = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_PASSIVE",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 4,
+        specials = {
+            blade_dance_crit_chance = { 20, 25, 30, 35 },
+            blade_dance_crit_mult = 190,
+        },
+    },
+    juggernaut_healing_ward = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = 60, manaCost = { 140, 140, 140, 140 }, castRange = 350, maxLevel = 4,
+        specials = {
+            healing_ward_aura_radius = 500,
+            healing_ward_heal_amount = { 2, 3, 4, 5 },
+            duration = 25,
+        },
+    },
+    -- Puck
+    puck_illusory_orb = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = { 12, 11, 10, 9 },
+        manaCost = { 90, 100, 110, 120 },
+        castRange = 1950,
+        castPoint = 0.1,
+        maxLevel = 4,
+        specials = {
+            orb_speed = 650,
+            max_distance = 1950,
+            radius = 225,
+            damage = { 75, 150, 225, 300 },
+        },
+    },
+    puck_ethereal_jaunt = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 1,
+        specials = {},
+    },
+    puck_phase_shift = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = { 8, 7.5, 7, 6.5 },
+        manaCost = 0, castRange = 0, castPoint = 0.01, maxLevel = 4,
+        specials = {
+            duration = { 1.0, 1.75, 2.5, 3.25 },
+        },
+    },
+    puck_waning_rift = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = { 16, 15, 14, 13 },
+        manaCost = { 100, 110, 120, 130 },
+        castRange = 400, maxLevel = 4,
+        specials = {
+            radius = 400,
+            damage = { 70, 130, 190, 250 },
+            silence_duration = { 1.5, 2.0, 2.5, 3.0 },
+        },
+    },
+    puck_dream_coil = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = { 80, 75, 70 },
+        manaCost = { 125, 175, 225 },
+        castRange = 750, castPoint = 0.1, maxLevel = 3,
+        specials = {
+            coil_radius = 375,
+            coil_break_radius = 600,
+            coil_duration = { 6.0, 6.0, 6.0 },
+            coil_initial_damage = { 150, 225, 300 },
+            coil_break_damage = { 200, 300, 400 },
+            coil_stun_duration = { 1.5, 2.25, 3.0 },
+            attack_rate_pct = 90,
+        },
+    },
+    -- Bounty Hunter
+    bounty_hunter_shuriken_toss = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        cooldown = 5,
+        manaCost = { 75, 85, 95, 105 },
+        castRange = { 375, 425, 475, 525 },
+        castPoint = 0.3,
+        maxLevel = 4,
+        specials = {
+            bonus_damage = { 100, 175, 250, 325 },
+            speed = 1000,
+            slow = { 25, 30, 35, 40 },
+            slow_duration = 1.5,
+            passthrough_width = 150,
+            bounce_aoe = 1200,
+        },
+    },
+    bounty_hunter_track = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        cooldown = 4,
+        manaCost = 60,
+        castRange = 1000,
+        maxLevel = 3,
+        specials = {
+            bonus_gold_self = { 130, 225, 320 },
+            bonus_gold = { 40, 80, 120 },
+            bonus_gold_radius = 1200,
+            target_damage_amp = { 14, 18, 22 },
+            duration = 30,
+        },
+    },
+    bounty_hunter_jinada = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_AUTOCAST",
+        cooldown = { 9, 7, 5, 3 },
+        manaCost = 0, castRange = 150, maxLevel = 4,
+        specials = {
+            bonus_damage = { 70, 110, 150, 190 },
+            gold_steal = { 12, 20, 28, 36 },
+        },
+    },
+    bounty_hunter_wind_walk = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = { 15, 14, 13, 12 },
+        manaCost = { 65, 65, 65, 65 },
+        castRange = 0, maxLevel = 4,
+        specials = {
+            duration = { 20, 25, 30, 35 },
+            fade_time = 0.25,
+        },
+    },
+    -- Sven
+    sven_storm_bolt = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = { 21, 18, 15, 12 },
+        manaCost = { 110, 110, 110, 110 },
+        castRange = 600,
+        castPoint = 0.2,
+        damage = { 95, 170, 245, 320 },
+        maxLevel = 4,
+        specials = {
+            bolt_aoe = 255,
+            bolt_speed = 1000,
+            bolt_stun_duration = { 1.25, 1.5, 1.75, 2.0 },
+            scepter_bonus_damage = 180,
+        },
+    },
+    sven_great_cleave = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_PASSIVE",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 4,
+        specials = {
+            great_cleave_damage = { 30, 50, 70, 90 },
+            cleave_distance = 650,
+        },
+    },
+    sven_warcry = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = { 32, 27, 22, 17 },
+        manaCost = { 30, 40, 50, 60 },
+        castRange = 0, maxLevel = 4,
+        specials = {
+            duration = 8.0,
+            radius = 700,
+            movespeed = { 10, 14, 18, 22 },
+            bonus_armor = { 6, 9, 12, 15 },
+        },
+    },
+    sven_gods_strength = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = { 110, 100, 90 },
+        manaCost = { 100, 150, 200 },
+        castRange = 0, maxLevel = 3,
+        specials = {
+            duration = 30.0,
+            gods_strength_damage = { 110, 150, 190 },
+        },
+    },
+}
+
+local HULL_BY_NAME = {
+    DOTA_HULL_SIZE_SMALL = 16,
+    DOTA_HULL_SIZE_REGULAR = 24,
+    DOTA_HULL_SIZE_SIEGE = 32,
+    DOTA_HULL_SIZE_HERO = 24,
+    DOTA_HULL_SIZE_HUGE = 48,
+    DOTA_HULL_SIZE_TOWER = 80,
+    DOTA_HULL_SIZE_BUILDING = 96,
+}
+
+-- ============================================================================
+-- Adapter Factory
+-- ============================================================================
+
+local function angleDiff(target, cur)
+    local d = (target - cur) % (math.pi * 2)
+    if d > math.pi then d = d - math.pi * 2 end
+    return d
+end
+
+local function clamp(v, lo, hi)
+    if type(v) ~= "number" or v ~= v then return lo end
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+function S2Adapter.new(opts)
+    opts = opts or {}
+    local addonRoot = (opts.addonRoot or ""):gsub("\\", "/"):gsub("/+$", "")
+    local mapNav = opts.mapNav
+    local subStep = math.max(0.01, tonumber(opts.subStep) or 0.05)
+
+    local physics = {
+        turnRateScale = 1.0,
+        moveSpeedScale = 1.0,
+        windupScale = 1.0,
+        hullSeparation = true,
+    }
+    if opts.physics then
+        for k, v in pairs(opts.physics) do physics[k] = v end
+    end
+
+    -- Mutable simulation state
+    local now = 10.0
+    local nextEntIdx = 100
+    local nextThinkSeq = 0
+    local nextProjId = 1
+    local nextParticleId = 1
+    local nextAttackRecord = 1
+    local nextListenerToken = 1
+    local damageDepth = 0
+
+    local MOD_PRIME = 2147483647
+    local MUL_PRIME = 48271
+    local rngState = 1234567
+
+    local unitList = {}
+    local entitiesByIdx = {}
+    local contextThinks = {}
+    local activeParticles = {}
+    local activeTrackProjs = {}
+    local activeLinProjs = {}
+    local gameEventListeners = {}
+    local customEventListeners = {}
+    local linkedModifiers = {}
+    local netTables = {}
+    local playerHeroes = {}
+    local cameraTargets = {}
+    local soundLog = {}
+    local eventLog = {}
+    local maxEventLog = opts.maxEventLog or 256
+    local unitKV = {}
+    local abilityKV = {}
+    local kvLoaded = false
+
+    local damageFilterFn = nil
+    local damageFilterCtx = nil
+    local orderFilterFn = nil
+    local orderFilterCtx = nil
+    local modGainedFilterFn = nil
+    local modGainedFilterCtx = nil
+    local modifyGoldFilterFn = nil
+    local modifyGoldFilterCtx = nil
+
+    local stats = {
+        damageDealt = 0,
+        damageTaken = 0,
+        heroDamageTaken = 0,
+        enemyDamageTaken = 0,
+        kills = 0,
+        heroDeaths = 0,
+        enemyKills = 0,
+        runtimeErrors = 0,
+        abilitiesCast = 0,
+        attacksLanded = 0,
+        projectilesFired = 0,
+        particlesCreated = 0,
+        particlesDestroyed = 0,
+    }
+
+    local function pushEventLog(kind, payload)
+        eventLog[#eventLog + 1] = { t = now, kind = kind, data = payload }
+        if #eventLog > maxEventLog then
+            table.remove(eventLog, 1)
+        end
+    end
+
+    local function rngNextInt()
+        local q = 44488
+        local r = 3399
+        local hi = math.floor(rngState / q)
+        local lo = rngState - hi * q
+        local t = MUL_PRIME * lo - r * hi
+        if t <= 0 then t = t + MOD_PRIME end
+        rngState = t
+        return t
+    end
+
+    local function rngFloat()
+        return (rngNextInt() - 1) / (MOD_PRIME - 1)
+    end
+
+    local function setSeed(seed)
+        local s = math.floor(math.abs(tonumber(seed) or 42)) % (MOD_PRIME - 1) + 1
+        if s <= 0 or s >= MOD_PRIME then s = 1234567 end
+        rngState = s
+        math.randomseed(s)
+        local rngMod = package.loaded["winter.rng"]
+        if rngMod and rngMod.setSeed then
+            rngMod.setSeed(s)
+        end
+        return s
+    end
+
+    setSeed(opts.seed or 42)
+
+    local function ensureKVLoaded()
+        if kvLoaded then return end
+        kvLoaded = true
+        if addonRoot ~= "" then
+            unitKV = parseKVFile(addonRoot .. "/scripts/npc/npc_units_custom.txt")
+            abilityKV = parseKVFile(addonRoot .. "/scripts/npc/npc_abilities_custom.txt")
+        end
+    end
+
+    -- Forward declarations
+    local makeUnit, makeAbility, fireGameEvent, getUnitModifiersSorted
+
+    -- Vector & QAngle implementation
+    local VecMT = {}
+    VecMT.__index = VecMT
+    local function newVector(x, y, z)
+        return setmetatable({ x = tonumber(x) or 0, y = tonumber(y) or 0, z = tonumber(z) or 0 }, VecMT)
+    end
+    function VecMT:__add(b) return newVector(self.x + b.x, self.y + b.y, self.z + b.z) end
+    function VecMT:__sub(b) return newVector(self.x - b.x, self.y - b.y, self.z - b.z) end
+    function VecMT:__mul(s)
+        if type(self) == "number" then return newVector(self * s.x, self * s.y, self * s.z) end
+        if type(s) == "table" then return newVector(self.x * s.x, self.y * s.y, self.z * s.z) end
+        return newVector(self.x * s, self.y * s, self.z * s)
+    end
+    function VecMT:__div(s) return newVector(self.x / s, self.y / s, self.z / s) end
+    function VecMT:__unm() return newVector(-self.x, -self.y, -self.z) end
+    function VecMT:__eq(b)
+        return type(b) == "table" and self.x == b.x and self.y == b.y and self.z == b.z
+    end
+    function VecMT:__tostring()
+        return string.format("Vector(%.2f, %.2f, %.2f)", self.x, self.y, self.z)
+    end
+    function VecMT:Length2D() return math.sqrt(self.x * self.x + self.y * self.y) end
+    function VecMT:Length() return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z) end
+    function VecMT:Normalized()
+        local l = self:Length()
+        if l < 1e-6 then return newVector(1, 0, 0) end
+        return newVector(self.x / l, self.y / l, self.z / l)
+    end
+    function VecMT:Dot(b) return self.x * b.x + self.y * b.y + self.z * b.z end
+    function VecMT:Cross(b)
+        return newVector(
+            self.y * b.z - self.z * b.y,
+            self.z * b.x - self.x * b.z,
+            self.x * b.y - self.y * b.x
+        )
+    end
+
+    local function newQAngle(p, y, r)
+        return newVector(p or 0, y or 0, r or 0)
+    end
+
+    local function groundZ(x, y)
+        if mapNav and mapNav.getGroundZ then
+            return mapNav:getGroundZ(x, y)
+        end
+        return -128
+    end
+
+    local function isBehaviorFlag(mask, flag)
+        return bit.band(mask or 0, flag or 0) ~= 0
+    end
+
+    local function parseBehaviorString(str)
+        if type(str) == "number" then return str end
+        if type(str) ~= "string" or str == "" then return 0 end
+        local mask = 0
+        for tok in str:gmatch("[A-Z0-9_]+") do
+            local val = rawget(_G, tok)
+            if type(val) == "number" then
+                mask = bit.bor(mask, val)
+            end
+        end
+        return mask
+    end
+
+    local function resolveModifierClass(name)
+        local cls = rawget(_G, name)
+        if type(cls) == "table" then return cls end
+        local link = linkedModifiers[name]
+        if link and link.path then
+            local modPath = link.path:gsub("\\", "/"):gsub("/", "."):gsub("%.lua$", "")
+            pcall(require, modPath)
+            cls = rawget(_G, name)
+            if type(cls) == "table" then return cls end
+            -- Also try winter.<basename> if link path used legacy wc_* prefix
+            local base = modPath:match("[^%.]+$")
+            if base then
+                pcall(require, "winter." .. base)
+                cls = rawget(_G, name)
+                if type(cls) == "table" then return cls end
+            end
+        end
+        -- Built-in standard Dota / minimal encounter fallback modifiers
+        if name == "modifier_stunned" then
+            return { CheckState = function() return { [MODIFIER_STATE_STUNNED] = true } end, IsDebuff = function() return true end }
+        elseif name == "modifier_silence" then
+            return { CheckState = function() return { [MODIFIER_STATE_SILENCED] = true } end, IsDebuff = function() return true end }
+        elseif name == "modifier_rooted" or name == "modifier_wc_troll_net_root" then
+            return { CheckState = function() return { [MODIFIER_STATE_ROOTED] = true } end, IsDebuff = function() return true end }
+        elseif name == "modifier_disarmed" then
+            return { CheckState = function() return { [MODIFIER_STATE_DISARMED] = true } end, IsDebuff = function() return true end }
+        elseif name == "modifier_wc_troll_thief_flee" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function() return 25 end,
+            }
+        elseif name == "modifier_wc_calling_slow" or name == "modifier_wc_spirit_siphon_slow" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function() return -15 end,
+                IsDebuff = function() return true end,
+            }
+        elseif name == "modifier_rubick_fade_bolt_debuff" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE } end,
+                GetModifierPreAttack_BonusDamage = function() return -20 end,
+                IsDebuff = function() return true end,
+            }
+        elseif name == "modifier_bounty_hunter_wind_walk" then
+            return {
+                CheckState = function() return { [MODIFIER_STATE_INVISIBLE] = true } end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function() return 20 end,
+            }
+        elseif name == "modifier_sven_warcry" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS, MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierPhysicalArmorBonus = function(s) local a = s:GetAbility(); return (a and a:GetSpecialValueFor("bonus_armor")) or 9 end,
+                GetModifierMoveSpeedBonus_Percentage = function(s) local a = s:GetAbility(); return (a and a:GetSpecialValueFor("movespeed")) or 14 end,
+            }
+        elseif name == "modifier_sven_gods_strength" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE } end,
+                GetModifierBaseDamageOutgoing_Percentage = function(s) local a = s:GetAbility(); return (a and a:GetSpecialValueFor("gods_strength_damage")) or 150 end,
+            }
+        elseif name == "modifier_kill" then
+            return {
+                IsHidden = function() return true end,
+                OnDestroy = function(s)
+                    local p = s:GetParent()
+                    if p and not p:IsNull() and p:IsAlive() then p:ForceKill(false) end
+                end,
+            }
+        end
+        return {}
+    end
+
+    local function hasDeclared(mod, enumVal)
+        if not enumVal or type(mod.DeclareFunctions) ~= "function" then return false end
+        local ok, funcs = pcall(mod.DeclareFunctions, mod)
+        if not ok or type(funcs) ~= "table" then return false end
+        for i = 1, #funcs do
+            if funcs[i] == enumVal then return true end
+        end
+        return false
+    end
+
+    getUnitModifiersSorted = function(u)
+        local list = {}
+        if not u or u._null then return list end
+        for i = 1, #u._modOrder do
+            local m = u._modOrder[i]
+            if m and not m._null then list[#list + 1] = m end
+        end
+        return list
+    end
+
+    local function unitHasState(u, stateEnum)
+        if not u or u._null or not stateEnum then return false end
+        for i = 1, #u._modOrder do
+            local m = u._modOrder[i]
+            if m and not m._null and type(m.CheckState) == "function" then
+                local ok, st = pcall(m.CheckState, m)
+                if ok and type(st) == "table" and st[stateEnum] == true then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function sumModifierProp(u, enumVal, methodName, arg)
+        local sum = 0
+        if not u or u._null or not enumVal then return sum end
+        for i = 1, #u._modOrder do
+            local m = u._modOrder[i]
+            if m and not m._null and hasDeclared(m, enumVal) and type(m[methodName]) == "function" then
+                local ok, v = pcall(m[methodName], m, arg)
+                if ok and type(v) == "number" and v == v then
+                    sum = sum + v
+                end
+            end
+        end
+        return sum
+    end
+
+    local function maxModifierProp(u, enumVal, methodName, arg)
+        local best = 0
+        if not u or u._null or not enumVal then return best end
+        for i = 1, #u._modOrder do
+            local m = u._modOrder[i]
+            if m and not m._null and hasDeclared(m, enumVal) and type(m[methodName]) == "function" then
+                local ok, v = pcall(m[methodName], m, arg)
+                if ok and type(v) == "number" and v == v and v > best then
+                    best = v
+                end
+            end
+        end
+        return best
+    end
+
+    local function dispatchModifierEvent(u, enumVal, methodName, ev)
+        if not u or u._null or not enumVal then return end
+        local snap = getUnitModifiersSorted(u)
+        for i = 1, #snap do
+            local m = snap[i]
+            if not m._null and hasDeclared(m, enumVal) and type(m[methodName]) == "function" then
+                local ok, err = pcall(m[methodName], m, ev)
+                if not ok then
+                    print("[WC][S2Adapter] Modifier event " .. methodName .. " error (" .. tostring(m._name) .. "): " .. tostring(err))
+                end
+            end
+        end
+    end
+
+    local function dispatchEventAllUnits(enumVal, methodName, ev)
+        local unitsSnap = {}
+        for i = 1, #unitList do
+            local u = unitList[i]
+            if u and not u._null then unitsSnap[#unitsSnap + 1] = u end
+        end
+        for i = 1, #unitsSnap do
+            dispatchModifierEvent(unitsSnap[i], enumVal, methodName, ev)
+        end
+    end
+
+    local function destroyParticleInternal(id)
+        local p = activeParticles[id]
+        if not p or p.destroyed then return end
+        p.destroyed = true
+        p.released = true
+        stats.particlesDestroyed = stats.particlesDestroyed + 1
+    end
+
+    fireGameEvent = function(eventName, payload)
+        pushEventLog(eventName, payload)
+        local list = gameEventListeners[eventName]
+        if not list then return end
+        local snap = {}
+        for i = 1, #list do
+            if list[i] then snap[#snap + 1] = list[i] end
+        end
+        for i = 1, #snap do
+            local ok, err = pcall(snap[i].fn, payload)
+            if not ok then
+                print("[WC][S2Adapter] GameEvent " .. tostring(eventName) .. " error: " .. tostring(err))
+            end
+        end
+    end
+
+    -- ========================================================================
+    -- Ability Factory
+    -- ========================================================================
+
+    makeAbility = function(owner, name, optsAb)
+        optsAb = optsAb or {}
+        ensureKVLoaded()
+        local customKV = abilityKV[name]
+        local baseKV = BASE_ABILITY_KV[name]
+        local kv = customKV or baseKV or {}
+        local cls = rawget(_G, name)
+        if not cls and customKV and type(customKV.ScriptFile) == "string" then
+            local sf = customKV.ScriptFile:gsub("\\", "/"):gsub("/", "."):gsub("%.lua$", "")
+            pcall(require, sf)
+            cls = rawget(_G, name)
+        end
+
+        local behaviorRaw = optsAb.behaviorInt or kv.AbilityBehavior or kv.behavior or 0
+        local behaviorInt = parseBehaviorString(behaviorRaw)
+        if behaviorInt == 0 and not kv.AbilityBehavior and not kv.behavior then
+            behaviorInt = DOTA_ABILITY_BEHAVIOR_NO_TARGET
+        end
+
+        local ab = {
+            _name = name,
+            _owner = owner,
+            _level = optsAb.level or 0,
+            _maxLevel = tonumber(kv.MaxLevel or kv.maxLevel) or 4,
+            _cdEnd = 0,
+            _hidden = isBehaviorFlag(behaviorInt, DOTA_ABILITY_BEHAVIOR_HIDDEN),
+            _activated = true,
+            _toggleState = false,
+            _autoCast = false,
+            _behaviorInt = behaviorInt,
+            _cursorPos = newVector(0, 0, 0),
+            _cursorTarget = nil,
+            _kv = kv,
+            _customKV = customKV,
+            _baseKV = baseKV,
+            _null = false,
+            BaseClass = {},
+        }
+        -- Inherit real Lua ability script methods if defined on _G[name]
+        local mt = {}
+        if type(cls) == "table" then
+            mt.__index = function(t, k)
+                local v = cls[k]
+                if v ~= nil then return v end
+                return rawget(t, k)
+            end
+        end
+
+        local baseMethods = {
+            GetAbilityName = function(s) return s._name end,
+            GetName = function(s) return s._name end,
+            GetCaster = function(s) return s._owner end,
+            GetOwner = function(s) return s._owner end,
+            GetLevel = function(s) return s._level end,
+            SetLevel = function(s, l) s._level = math.max(0, math.floor(tonumber(l) or 0)) end,
+            GetMaxLevel = function(s) return s._maxLevel end,
+            IsNull = function(s) return s._null end,
+            IsItem = function() return false end,
+            IsActivated = function(s) return s._activated end,
+            SetActivated = function(s, b) s._activated = (b == true) end,
+            IsHidden = function(s) return s._hidden end,
+            SetHidden = function(s, b) s._hidden = (b == true) end,
+            IsPassive = function(s) return isBehaviorFlag(s._behaviorInt, DOTA_ABILITY_BEHAVIOR_PASSIVE) end,
+            IsToggle = function(s) return isBehaviorFlag(s._behaviorInt, DOTA_ABILITY_BEHAVIOR_TOGGLE) end,
+            GetToggleState = function(s) return s._toggleState end,
+            ToggleAbility = function(s)
+                s._toggleState = not s._toggleState
+                if type(s.OnToggle) == "function" then pcall(s.OnToggle, s) end
+            end,
+            GetAutoCastState = function(s) return s._autoCast end,
+            SetAutoCastState = function(s, b) s._autoCast = (b == true) end,
+            IsCooldownReady = function(s) return now >= s._cdEnd - 1e-6 end,
+            GetCooldownTimeRemaining = function(s) return math.max(0, s._cdEnd - now) end,
+            StartCooldown = function(s, d)
+                local dur = tonumber(d) or s:GetCooldown(math.max(0, s._level - 1)) or 0
+                s._cdEnd = now + math.max(0, dur)
+            end,
+            EndCooldown = function(s) s._cdEnd = 0 end,
+            RefreshCharges = function() end,
+            RefundManaCost = function(s)
+                if s._owner and not s._owner._null then
+                    s._owner:GiveMana(s._lastManaPaid or s:GetManaCost(math.max(0, s._level - 1)) or 0)
+                end
+            end,
+            GetBehaviorInt = function(s) return s._behaviorInt end,
+            GetBehavior = function(s) return s._behaviorInt end,
+            GetCursorTarget = function(s) return s._cursorTarget end,
+            GetCursorPosition = function(s)
+                if s._cursorPos then return newVector(s._cursorPos.x, s._cursorPos.y, s._cursorPos.z) end
+                return s._owner and s._owner:GetAbsOrigin() or newVector(0, 0, 0)
+            end,
+            SetCursorPosition = function(s, p)
+                if p then s._cursorPos = newVector(p.x, p.y, p.z) end
+            end,
+            SetCursorTarget = function(s, t)
+                s._cursorTarget = t
+            end,
+            GetDuration = function(s)
+                local v = s:GetSpecialValueFor("duration")
+                return (v and v > 0) and v or 0
+            end,
+            GetAbilityDamage = function(s)
+                local lvl = math.max(1, s._level)
+                local raw = s._kv.AbilityDamage or s._kv.damage
+                if raw ~= nil then return parseTableLevelValue(raw, lvl, 0) end
+                return s:GetSpecialValueFor("damage") or 0
+            end,
+            GetCooldown = function(s, lvlIdx)
+                local lvl = (type(lvlIdx) == "number" and lvlIdx >= 0) and (lvlIdx + 1) or math.max(1, s._level)
+                if s._kv.AbilityCooldown ~= nil then
+                    return parseLevelValue(s._kv.AbilityCooldown, lvl, 0)
+                end
+                return parseTableLevelValue(s._kv.cooldown, lvl, 0)
+            end,
+            GetManaCost = function(s, lvlIdx)
+                local lvl = (type(lvlIdx) == "number" and lvlIdx >= 0) and (lvlIdx + 1) or math.max(1, s._level)
+                if s._kv.AbilityManaCost ~= nil then
+                    return parseLevelValue(s._kv.AbilityManaCost, lvl, 0)
+                end
+                return parseTableLevelValue(s._kv.manaCost, lvl, 0)
+            end,
+            GetCastRange = function(s)
+                local lvl = math.max(1, s._level)
+                if s._kv.AbilityCastRange ~= nil then
+                    return parseLevelValue(s._kv.AbilityCastRange, lvl, 0)
+                end
+                return parseTableLevelValue(s._kv.castRange, lvl, 0)
+            end,
+            GetEffectiveCastRange = function(s, pos, target)
+                local base = s:GetCastRange(pos, target) or 0
+                local bonus = (s._owner and s._owner.GetCastRangeBonus and s._owner:GetCastRangeBonus()) or 0
+                return base + bonus
+            end,
+            GetCastPoint = function(s)
+                if s._kv.AbilityCastPoint ~= nil then
+                    return parseLevelValue(s._kv.AbilityCastPoint, math.max(1, s._level), 0.1)
+                end
+                return tonumber(s._kv.castPoint) or 0.1
+            end,
+            GetSpecialValueFor = function(s, key)
+                local lvl = math.max(1, s._level)
+                if optsAb.specials and optsAb.specials[key] ~= nil then
+                    return parseTableLevelValue(optsAb.specials[key], lvl, 0)
+                end
+                if s._kv.specials and s._kv.specials[key] ~= nil then
+                    return parseTableLevelValue(s._kv.specials[key], lvl, 0)
+                end
+                if type(s._kv.AbilityValues) == "table" and s._kv.AbilityValues[key] ~= nil then
+                    local av = s._kv.AbilityValues[key]
+                    if type(av) == "table" and av.value ~= nil then
+                        return parseLevelValue(av.value, lvl, 0)
+                    end
+                    return parseLevelValue(av, lvl, 0)
+                end
+                return 0
+            end,
+            GetLevelSpecialValueFor = function(s, key, lvlIdx)
+                local old = s._level
+                s._level = math.max(1, (tonumber(lvlIdx) or 0) + 1)
+                local v = s:GetSpecialValueFor(key)
+                s._level = old
+                return v
+            end,
+            IsFullyCastable = function(s)
+                if s._null or s._level <= 0 or not s._activated or s:IsPassive() then return false end
+                if not s:IsCooldownReady() then return false end
+                local mc = s:GetManaCost(math.max(0, s._level - 1)) or 0
+                if s._owner and s._owner._mana < mc then return false end
+                return true
+            end,
+            entindex = function(s)
+                if not s._entIdx then
+                    nextEntIdx = nextEntIdx + 1
+                    s._entIdx = nextEntIdx
+                end
+                return s._entIdx
+            end,
+        }
+
+        for k, fn in pairs(baseMethods) do
+            ab.BaseClass[k] = fn
+            if not (type(cls) == "table" and type(cls[k]) == "function") then
+                ab[k] = fn
+            end
+        end
+        if type(cls) == "table" then
+            setmetatable(ab, { __index = cls })
+            -- Ensure methods defined directly on cls (like OnSpellStart, GetCooldown, OnProjectileHit_ExtraData) are callable
+            -- and missing base methods remain on ab.
+        end
+        return ab
+    end
+
+    -- ========================================================================
+    -- Combat & Damage
+    -- ========================================================================
+
+    local function applyDamageImpl(spec)
+        if type(spec) ~= "table" then return 0 end
+        local victim = spec.victim
+        local attacker = spec.attacker
+        local ability = spec.ability
+        local rawDmg = tonumber(spec.damage) or 0
+        local dmgType = spec.damage_type or DAMAGE_TYPE_PURE
+        local dmgFlags = spec.damage_flags or DOTA_DAMAGE_FLAG_NONE
+        if not victim or victim._null or not victim._alive or victim._isNonNpc then return 0 end
+        if victim:IsInvulnerable() or victim:IsOutOfGame() then return 0 end
+        if type(rawDmg) ~= "number" or rawDmg ~= rawDmg or math.abs(rawDmg) == math.huge or rawDmg <= 0 then return 0 end
+
+        -- Run registered DamageFilter
+        if damageFilterFn then
+            local ft = {
+                entindex_victim_const = victim:entindex(),
+                entindex_attacker_const = (attacker and not attacker._null) and attacker:entindex() or -1,
+                entindex_inflictor_const = (ability and not ability._null and ability.entindex) and ability:entindex() or -1,
+                damage = rawDmg,
+                damagetype_const = dmgType,
+            }
+            local okF, keep = pcall(damageFilterFn, damageFilterCtx, ft)
+            if okF then
+                if keep == false then return 0 end
+                if type(ft.damage) == "number" then rawDmg = ft.damage end
+                if type(ft.damagetype_const) == "number" then dmgType = ft.damagetype_const end
+            else
+                stats.runtimeErrors = (stats.runtimeErrors or 0) + 1
+            end
+        end
+        if type(rawDmg) ~= "number" or rawDmg ~= rawDmg or math.abs(rawDmg) == math.huge or rawDmg <= 0 then return 0 end
+
+        -- Absolute immunity checks
+        if dmgType == DAMAGE_TYPE_PHYSICAL and maxModifierProp(victim, MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PHYSICAL, "GetAbsoluteNoDamagePhysical", spec) >= 1 then
+            return 0
+        end
+        if dmgType == DAMAGE_TYPE_MAGICAL and maxModifierProp(victim, MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_MAGICAL, "GetAbsoluteNoDamageMagical", spec) >= 1 then
+            return 0
+        end
+        if dmgType == DAMAGE_TYPE_PURE and maxModifierProp(victim, MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PURE, "GetAbsoluteNoDamagePure", spec) >= 1 then
+            return 0
+        end
+
+        local dmg = rawDmg
+        local isAttackCat = (spec.damage_category == DOTA_DAMAGE_CATEGORY_ATTACK)
+
+        -- Outgoing damage % modifiers on attacker
+        if attacker and not attacker._null then
+            local evOut = {
+                attacker = attacker,
+                target = victim,
+                damage_type = dmgType,
+                damage_category = spec.damage_category or (ability and 0 or DOTA_DAMAGE_CATEGORY_ATTACK),
+                inflictor = ability,
+                record = spec.record,
+            }
+            local outPct = sumModifierProp(attacker, MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE, "GetModifierTotalDamageOutgoing_Percentage", evOut)
+            if isAttackCat then
+                outPct = outPct + sumModifierProp(attacker, MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE, "GetModifierBaseDamageOutgoing_Percentage", evOut)
+            end
+            dmg = dmg * math.max(0, 1 + outPct / 100)
+        end
+
+        -- Mitigation formula (real Dota 2 armor & MR formulas)
+        if dmgType == DAMAGE_TYPE_PHYSICAL then
+            local armor = victim:GetPhysicalArmorValue(false)
+            local mult = 1 - (0.06 * armor) / (1 + 0.06 * math.abs(armor))
+            dmg = dmg * math.max(0, mult)
+        elseif dmgType == DAMAGE_TYPE_MAGICAL then
+            local mr = victim:GetMagicalArmorValue()
+            dmg = dmg * math.max(0, 1 - mr)
+        end
+
+        -- Incoming damage % modifiers on victim
+        local inPct = sumModifierProp(victim, MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE, "GetModifierIncomingDamage_Percentage", {
+            attacker = attacker,
+            target = victim,
+            damage = dmg,
+            damage_type = dmgType,
+            inflictor = ability,
+        })
+        dmg = math.max(0, dmg * math.max(0, 1 + inPct / 100))
+
+        local minHp = maxModifierProp(victim, MODIFIER_PROPERTY_MIN_HEALTH, "GetMinHealth", spec)
+        if isBehaviorFlag(dmgFlags, DOTA_DAMAGE_FLAG_NON_LETHAL) and minHp < 1 then
+            minHp = 1
+        end
+
+        local oldHp = victim._hp
+        local newHp = math.max(minHp, oldHp - dmg)
+        local actual = math.max(0, oldHp - newHp)
+        victim._hp = newHp
+
+        -- Update adapter stats
+        stats.damageDealt = stats.damageDealt + actual
+        stats.damageTaken = stats.damageTaken + actual
+        if victim._isHero then
+            stats.heroDamageTaken = stats.heroDamageTaken + actual
+        else
+            stats.enemyDamageTaken = stats.enemyDamageTaken + actual
+        end
+
+        local hurtEv = {
+            entindex_killed = victim:entindex(),
+            entindex_attacker = (attacker and not attacker._null) and attacker:entindex() or -1,
+            entindex_inflictor = (ability and not ability._null and ability.entindex) and ability:entindex() or -1,
+            damagebits = dmgFlags,
+            damage = actual,
+            damage_type = dmgType,
+        }
+        fireGameEvent("entity_hurt", hurtEv)
+
+        if damageDepth < 6 then
+            damageDepth = damageDepth + 1
+            local modEv = {
+                unit = victim,
+                attacker = attacker,
+                damage = actual,
+                original_damage = rawDmg,
+                damage_type = dmgType,
+                inflictor = ability,
+                record = spec.record,
+            }
+            dispatchModifierEvent(victim, MODIFIER_EVENT_ON_TAKEDAMAGE, "OnTakeDamage", modEv)
+            if attacker and attacker ~= victim and not attacker._null then
+                dispatchModifierEvent(attacker, MODIFIER_EVENT_ON_TAKEDAMAGE, "OnTakeDamage", modEv)
+            end
+            damageDepth = damageDepth - 1
+        end
+
+        if victim._hp <= 0 and victim._alive then
+            victim._alive = false
+            victim._hp = 0
+            victim._order = nil
+            victim._atkState = "idle"
+            victim._isMoving = false
+            stats.kills = stats.kills + 1
+            if victim._isHero then
+                stats.heroDeaths = stats.heroDeaths + 1
+            else
+                stats.enemyKills = stats.enemyKills + 1
+            end
+            local killEv = {
+                entindex_killed = victim:entindex(),
+                entindex_attacker = (attacker and not attacker._null) and attacker:entindex() or -1,
+                entindex_inflictor = (ability and not ability._null and ability.entindex) and ability:entindex() or -1,
+            }
+            dispatchEventAllUnits(MODIFIER_EVENT_ON_DEATH, "OnDeath", { unit = victim, attacker = attacker })
+            fireGameEvent("entity_killed", killEv)
+            -- Remove non-persistent modifiers on death
+            local snap = getUnitModifiersSorted(victim)
+            for i = 1, #snap do
+                local m = snap[i]
+                if not m._null then
+                    local keepOnDeath = (type(m.RemoveOnDeath) == "function" and m:RemoveOnDeath() == false)
+                    if not keepOnDeath then
+                        m:Destroy()
+                    end
+                end
+            end
+        end
+
+        return actual
+    end
+
+    -- ========================================================================
+    -- Projectile Manager
+    -- ========================================================================
+
+    local function spawnAttackProjectile(attacker, target, dmg, record, optsAtk)
+        nextProjId = nextProjId + 1
+        local id = nextProjId
+        local startPos = attacker:GetAbsOrigin() + newVector(0, 0, 70)
+        local speed = math.max(100, attacker._projSpeed or 900)
+        activeTrackProjs[id] = {
+            id = id,
+            isAttack = true,
+            source = attacker,
+            target = target,
+            pos = startPos,
+            speed = speed,
+            dmg = dmg,
+            record = record,
+            processProcs = optsAtk and optsAtk.processProcs ~= false,
+        }
+        stats.projectilesFired = stats.projectilesFired + 1
+        return id
+    end
+
+    local function performAttackImpl(u, target, useCastAttackOrb, processProcs, skipCooldown, ignoreInvis, useProjectile, fakeAttack, neverMiss)
+        if not u or u._null or not u._alive then return false end
+        if not target or target._null or not target._alive then return false end
+        if target:IsInvulnerable() or target:IsOutOfGame() or target:IsAttackImmune() then return false end
+        if u:IsDisarmed() and not skipCooldown then return false end
+
+        nextAttackRecord = nextAttackRecord + 1
+        local record = nextAttackRecord
+        local dmg = u:GetAverageTrueAttackDamage(target)
+        local atkEv = {
+            attacker = u,
+            target = target,
+            record = record,
+            original_damage = dmg,
+            damage = dmg,
+            damage_category = DOTA_DAMAGE_CATEGORY_ATTACK,
+        }
+        dispatchModifierEvent(u, MODIFIER_EVENT_ON_ATTACK, "OnAttack", atkEv)
+
+        if not skipCooldown then
+            u._atkReadyAt = now + u:GetSecondsPerAttack(false)
+        end
+
+        if useProjectile and u._isRanged and u._projSpeed and u._projSpeed > 0 then
+            spawnAttackProjectile(u, target, dmg, record, { processProcs = processProcs })
+            return true
+        end
+
+        local dealt = applyDamageImpl({
+            victim = target,
+            attacker = u,
+            damage = dmg,
+            damage_type = DAMAGE_TYPE_PHYSICAL,
+            damage_category = DOTA_DAMAGE_CATEGORY_ATTACK,
+            record = record,
+        })
+        atkEv.damage = dealt
+        stats.attacksLanded = stats.attacksLanded + 1
+        if processProcs ~= false then
+            dispatchModifierEvent(u, MODIFIER_EVENT_ON_ATTACK_LANDED, "OnAttackLanded", atkEv)
+            dispatchModifierEvent(target, MODIFIER_EVENT_ON_ATTACK_LANDED, "OnAttackLanded", atkEv)
+        end
+        return true
+    end
+
+    -- ========================================================================
+    -- Ability Casting
+    -- ========================================================================
+
+    local function executeAbilityCast(u, ab, target, pos, pid)
+        if not u or u._null or not u._alive then return false end
+        if not ab or ab._null or ab._level <= 0 or not ab._activated then return false end
+        if u:IsStunned() or u:IsHexed() or u:IsSilenced() then return false end
+        if not ab:IsCooldownReady() then return false end
+
+        local lvlIdx = math.max(0, ab._level - 1)
+        local mc = ab:GetManaCost(lvlIdx) or 0
+        if u._mana < mc then return false end
+
+        -- Optional custom cast filter check
+        if pos and type(ab.CastFilterResultLocation) == "function" then
+            local okF, code = pcall(ab.CastFilterResultLocation, ab, pos)
+            if okF and code ~= UF_SUCCESS then return false end
+        end
+
+        ab._cursorTarget = target
+        ab._cursorPos = pos and newVector(pos.x, pos.y, pos.z) or (target and target:GetAbsOrigin() or u:GetAbsOrigin())
+
+        -- Turn toward cast location
+        if not target or target ~= u then
+            local dest = target and target:GetAbsOrigin() or ab._cursorPos
+            if dest and (dest - u._pos):Length2D() > 1 then
+                u:FaceTowards(dest)
+            end
+        end
+
+        if type(ab.OnAbilityPhaseStart) == "function" then
+            local okP, proceed = pcall(ab.OnAbilityPhaseStart, ab)
+            if okP and proceed == false then return false end
+        end
+
+        -- Deduct mana & start cooldown
+        ab._lastManaPaid = mc
+        if mc > 0 then
+            u._mana = math.max(0, u._mana - mc)
+            dispatchModifierEvent(u, MODIFIER_EVENT_ON_SPENT_MANA, "OnSpentMana", { unit = u, ability = ab, cost = mc })
+        end
+        local cd = ab:GetCooldown(lvlIdx) or 0
+        if cd > 0 then
+            ab:StartCooldown(cd)
+        end
+        stats.abilitiesCast = stats.abilitiesCast + 1
+
+        dispatchEventAllUnits(MODIFIER_EVENT_ON_ABILITY_EXECUTED, "OnAbilityExecuted", {
+            unit = u, ability = ab, target = target,
+        })
+
+        if type(ab.OnSpellStart) == "function" then
+            local okS, errS = pcall(ab.OnSpellStart, ab)
+            if not okS then
+                print("[WC][S2Adapter] OnSpellStart error (" .. tostring(ab._name) .. "): " .. tostring(errS))
+                return false
+            end
+        end
+        return true
+    end
+
+    -- ========================================================================
+    -- Unit Factory
+    -- ========================================================================
+
+    makeUnit = function(unitName, pos, teamNum, isHero, playerId, extraOpts)
+        ensureKVLoaded()
+        extraOpts = extraOpts or {}
+        nextEntIdx = nextEntIdx + 1
+        local idx = nextEntIdx
+
+        local uKV = unitKV[unitName] or {}
+        local hKV = isHero and HERO_BASE_STATS[unitName] or nil
+        local initX = pos and pos.x or 0
+        local initY = pos and pos.y or 0
+        local initZ = (pos and pos.z) or groundZ(initX, initY)
+
+        local atkCap = uKV.AttackCapabilities or ""
+        local isRanged = (hKV and hKV.ranged) or (atkCap == "DOTA_UNIT_CAP_RANGED_ATTACK")
+        local hull = (hKV and hKV.hull) or HULL_BY_NAME[uKV.BoundsHullName or ""] or 24
+        local maxHp = tonumber(uKV.StatusHealth) or (hKV and hKV.hp) or (isHero and 1600 or 500)
+        local maxMana = tonumber(uKV.StatusMana) or (hKV and hKV.mana) or (isHero and 800 or 0)
+        local dmgMin = tonumber(uKV.AttackDamageMin) or (hKV and hKV.dmgMin) or 35
+        local dmgMax = tonumber(uKV.AttackDamageMax) or (hKV and hKV.dmgMax) or math.max(dmgMin, 45)
+        local atkRate = tonumber(uKV.AttackRate) or (hKV and hKV.attackRate) or 1.5
+        local atkPoint = tonumber(uKV.AttackAnimationPoint) or (hKV and hKV.attackPoint) or 0.33
+        local atkRange = tonumber(uKV.AttackRange) or (hKV and hKV.attackRange) or (isRanged and 480 or 145)
+        local projSpeed = tonumber(uKV.ProjectileSpeed) or (hKV and hKV.projSpeed) or (isRanged and 900 or 0)
+        local projModel = uKV.ProjectileModel or (hKV and hKV.projModel) or ""
+        local moveSpeed = tonumber(uKV.MovementSpeed) or (hKV and hKV.moveSpeed) or 310
+        if uKV.MovementCapabilities == "DOTA_UNIT_CAP_MOVE_NONE" then moveSpeed = 0 end
+        local armor = tonumber(uKV.ArmorPhysical) or (hKV and hKV.armor) or 0
+        local mr = (tonumber(uKV.MagicalResistance) or (hKV and hKV.mr) or 0) / 100.0
+        local hpRegen = tonumber(uKV.StatusHealthRegen) or (hKV and hKV.hpRegen) or 0
+        local manaRegen = tonumber(uKV.StatusManaRegen) or (hKV and hKV.manaRegen) or 0
+        local modelScale = tonumber(uKV.ModelScale) or 1.0
+        local level = tonumber(uKV.Level) or (isHero and 18 or 3)
+        local turnRate = tonumber(uKV.MovementTurnRate) or (hKV and hKV.turnRate) or 0.7
+
+        local u = {
+            _idx = idx,
+            _name = unitName or "npc_test_unit",
+            _classname = extraOpts.classname or (isHero and "npc_dota_hero" or "npc_dota_creature"),
+            _pos = newVector(initX, initY, initZ),
+            _fwd = newVector(1, 0, 0),
+            _angles = newVector(0, 0, 0),
+            _team = teamNum or DOTA_TEAM_BADGUYS,
+            _isHero = not not isHero,
+            _isConsideredHero = (tonumber(uKV.ConsideredHero) == 1) or not not isHero,
+            _playerId = playerId or -1,
+            _owner = nil,
+            _alive = true,
+            _null = false,
+            _hp = maxHp,
+            _maxHp = maxHp,
+            _hpRegen = hpRegen,
+            _mana = maxMana,
+            _maxMana = maxMana,
+            _manaRegen = manaRegen,
+            _armor = armor,
+            _mr = mr,
+            _dmgMin = dmgMin,
+            _dmgMax = dmgMax,
+            _atkRate = atkRate,
+            _atkPoint = atkPoint,
+            _atkRange = atkRange,
+            _isRanged = isRanged,
+            _projSpeed = projSpeed,
+            _projModel = projModel,
+            _moveSpeed = moveSpeed,
+            _hull = hull,
+            _turnRate = turnRate, -- rad per 0.03s Dota convention
+            _modelScale = modelScale,
+            _model = uKV.Model or "models/test/mock_unit.vmdl",
+            _level = level,
+            _gold = isHero and 600 or 0,
+            _str = hKV and hKV.str or 0,
+            _agi = hKV and hKV.agi or 0,
+            _int = hKV and hKV.int or 0,
+            _noDraw = false,
+            _scepter = false,
+            _shard = false,
+            _activeAbility = nil,
+            _modifiers = {},    -- [name] = mod (latest if multiple)
+            _modOrder = {},     -- deterministic list of active modifier instances
+            _hMotionMods = {},  -- active horizontal motion controller modifiers
+            _vMotionMods = {},  -- active vertical motion controller modifiers
+            _abilities = {},
+            _items = {},
+            _thinks = {},
+            _order = nil,       -- nil | "move" | "attack_move" | "attack_target" | "hold"
+            _moveGoal = nil,
+            _attackTarget = nil,
+            _isMoving = false,
+            _desiredFwd = nil,
+            _atkState = "idle", -- "idle" | "windup"
+            _atkReadyAt = 0,
+            _atkLandAt = 0,
+            _atkSwingTarget = nil,
+            _bountyGoldMin = tonumber(uKV.BountyGoldMin) or 0,
+            _bountyGoldMax = tonumber(uKV.BountyGoldMax) or 0,
+        }
+
+        function u:entindex() return self._idx end
+        function u:GetEntityIndex() return self._idx end
+        function u:GetUnitName() return self._name end
+        function u:GetName() return self._name end
+        function u:GetClassname() return self._classname end
+        function u:GetAbsOrigin() return newVector(self._pos.x, self._pos.y, self._pos.z) end
+        function u:SetAbsOrigin(p)
+            if p then self._pos = newVector(p.x, p.y, p.z) end
+        end
+        function u:SetOrigin(p) self:SetAbsOrigin(p) end
+        function u:GetForwardVector() return newVector(self._fwd.x, self._fwd.y, self._fwd.z) end
+        function u:SetForwardVector(v)
+            if not v then return end
+            local nv = newVector(v.x, v.y, 0)
+            if nv:Length2D() > 1e-4 then
+                self._fwd = nv:Normalized()
+                self._desiredFwd = nil
+                self._angles.y = math.deg(math.atan2(self._fwd.y, self._fwd.x))
+            end
+        end
+        function u:FaceTowards(p)
+            if not p then return end
+            if maxModifierProp(self, MODIFIER_PROPERTY_DISABLE_TURNING, "GetModifierDisableTurning") >= 1 then return end
+            local d = newVector(p.x - self._pos.x, p.y - self._pos.y, 0)
+            if d:Length2D() > 1 then
+                self._desiredFwd = d:Normalized()
+            end
+        end
+        function u:SetAngles(p, y, r) self._angles = newVector(p or 0, y or 0, r or 0) end
+        function u:SetAbsAngles(p, y, r) self._angles = newVector(p or 0, y or 0, r or 0) end
+        function u:GetAbsAngles() return self._angles.x, self._angles.y, self._angles.z end
+        function u:GetAngles() return newQAngle(self._angles.x, self._angles.y, self._angles.z) end
+        function u:GetTeamNumber() return self._team end
+        function u:GetTeam() return self._team end
+        function u:SetTeam(t) self._team = t end
+        function u:IsRealHero() return self._isHero end
+        function u:IsHero() return self._isHero end
+        function u:IsConsideredHero() return self._isConsideredHero end
+        function u:IsIllusion() return false end
+        function u:IsCreep() return not self._isHero end
+        function u:IsCreature() return not self._isHero end
+        function u:IsBuilding() return false end
+        function u:IsTower() return false end
+        function u:IsAncient() return false end
+        function u:IsMechanical() return false end
+        function u:IsOther() return false end
+        function u:IsAlive() return self._alive and not self._null end
+        function u:IsNull() return self._null end
+        function u:IsReincarnating() return false end
+        function u:IsStunned() return unitHasState(self, MODIFIER_STATE_STUNNED) end
+        function u:IsHexed() return unitHasState(self, MODIFIER_STATE_HEXED) end
+        function u:IsSilenced() return unitHasState(self, MODIFIER_STATE_SILENCED) end
+        function u:IsDisarmed() return unitHasState(self, MODIFIER_STATE_DISARMED) end
+        function u:IsRooted() return unitHasState(self, MODIFIER_STATE_ROOTED) end
+        function u:IsInvulnerable() return unitHasState(self, MODIFIER_STATE_INVULNERABLE) end
+        function u:IsMagicImmune() return unitHasState(self, MODIFIER_STATE_MAGIC_IMMUNE) end
+        function u:IsDebuffImmune() return unitHasState(self, MODIFIER_STATE_DEBUFF_IMMUNE) or self:IsMagicImmune() end
+        function u:IsAttackImmune() return unitHasState(self, MODIFIER_STATE_ATTACK_IMMUNE) end
+        function u:IsOutOfGame() return unitHasState(self, MODIFIER_STATE_OUT_OF_GAME) end
+        function u:IsInvisible() return unitHasState(self, MODIFIER_STATE_INVISIBLE) end
+        function u:IsCommandRestricted() return unitHasState(self, MODIFIER_STATE_COMMAND_RESTRICTED) end
+        function u:PassivesDisabled() return unitHasState(self, MODIFIER_STATE_PASSIVES_DISABLED) end
+        function u:IsChanneling() return self:HasModifier("modifier_wc_ogre_channel") end
+        function u:TriggerSpellAbsorb() return false end
+        function u:IsCurrentlyHorizontalMotionControlled() return #self._hMotionMods > 0 end
+        function u:IsCurrentlyVerticalMotionControlled() return #self._vMotionMods > 0 end
+        function u:RemoveHorizontalMotionController(mod)
+            for i = #self._hMotionMods, 1, -1 do
+                if self._hMotionMods[i] == mod then table.remove(self._hMotionMods, i) end
+            end
+        end
+        function u:RemoveVerticalMotionController(mod)
+            for i = #self._vMotionMods, 1, -1 do
+                if self._vMotionMods[i] == mod then table.remove(self._vMotionMods, i) end
+            end
+        end
+        function u:InterruptMotionControllers()
+            local hCopy = {}
+            for i = 1, #self._hMotionMods do hCopy[i] = self._hMotionMods[i] end
+            for i = 1, #hCopy do
+                if hCopy[i] and not hCopy[i]._null and type(hCopy[i].OnHorizontalMotionInterrupted) == "function" then
+                    pcall(hCopy[i].OnHorizontalMotionInterrupted, hCopy[i])
+                end
+            end
+            self._hMotionMods = {}
+            local vCopy = {}
+            for i = 1, #self._vMotionMods do vCopy[i] = self._vMotionMods[i] end
+            for i = 1, #vCopy do
+                if vCopy[i] and not vCopy[i]._null and type(vCopy[i].OnVerticalMotionInterrupted) == "function" then
+                    pcall(vCopy[i].OnVerticalMotionInterrupted, vCopy[i])
+                end
+            end
+            self._vMotionMods = {}
+        end
+        function u:AddNoDraw() self._noDraw = true end
+        function u:RemoveNoDraw() self._noDraw = false end
+        function u:GetHealth() return self._hp end
+        function u:GetMaxHealth() return self._maxHp end
+        function u:GetHealthPercent() return (self._maxHp > 0) and (self._hp / self._maxHp * 100) or 0 end
+        function u:SetHealth(v) self._hp = clamp(tonumber(v) or 0, 0, self._maxHp) end
+        function u:SetBaseMaxHealth(v)
+            local nv = math.max(1, tonumber(v) or 1)
+            self._maxHp = nv
+            self._hp = math.min(self._hp, nv)
+        end
+        function u:SetMaxHealth(v)
+            local nv = math.max(1, tonumber(v) or 1)
+            self._maxHp = nv
+            self._hp = math.min(self._hp, nv)
+        end
+        function u:Heal(v)
+            if not self._alive or self._null then return end
+            local amt = math.max(0, tonumber(v) or 0)
+            self._hp = math.min(self._maxHp, self._hp + amt)
+        end
+        function u:GetMana() return self._mana end
+        function u:GetMaxMana() return self._maxMana end
+        function u:SetMana(v) self._mana = clamp(tonumber(v) or 0, 0, self._maxMana) end
+        function u:GiveMana(v) self._mana = clamp(self._mana + math.max(0, tonumber(v) or 0), 0, self._maxMana) end
+        function u:ReduceMana(v) self._mana = clamp(self._mana - math.max(0, tonumber(v) or 0), 0, self._maxMana) end
+        function u:SpendMana(v, ab)
+            local cost = math.max(0, tonumber(v) or 0)
+            self._mana = math.max(0, self._mana - cost)
+            dispatchModifierEvent(self, MODIFIER_EVENT_ON_SPENT_MANA, "OnSpentMana", { unit = self, ability = ab, cost = cost })
+        end
+        function u:GetLevel() return self._level end
+        function u:GetStrength() return self._str + sumModifierProp(self, MODIFIER_PROPERTY_STATS_STRENGTH_BONUS, "GetModifierBonusStats_Strength") end
+        function u:GetAgility() return self._agi + sumModifierProp(self, MODIFIER_PROPERTY_STATS_AGILITY_BONUS, "GetModifierBonusStats_Agility") end
+        function u:GetIntellect() return self._int + sumModifierProp(self, MODIFIER_PROPERTY_STATS_INTELLECT_BONUS, "GetModifierBonusStats_Intellect") end
+        function u:GetPlayerOwnerID() return self._playerId end
+        function u:GetPlayerID() return self._playerId end
+        function u:GetOwner() return self._owner end
+        function u:GetOwnerEntity() return self._owner end
+        function u:SetOwner(o) self._owner = o end
+        function u:GetGold() return self._gold end
+        function u:SetGold(g) self._gold = math.max(0, tonumber(g) or 0) end
+        function u:ModifyGold(d, reliable, reason)
+            local delta = tonumber(d) or 0
+            if modifyGoldFilterFn then
+                local ft = { player_id_const = self._playerId, gold = delta, reliable_const = reliable and 1 or 0, reason_const = reason or 0 }
+                local okF, keep = pcall(modifyGoldFilterFn, modifyGoldFilterCtx, ft)
+                if okF and keep == false then return 0 end
+                if okF and type(ft.gold) == "number" then delta = ft.gold end
+            end
+            self._gold = math.max(0, self._gold + delta)
+            return delta
+        end
+        function u:HasScepter() return self._scepter or self:HasModifier("modifier_item_ultimate_scepter") or self:HasModifier("modifier_item_ultimate_scepter_consumed") end
+        function u:HasShard() return self._shard or self:HasModifier("modifier_item_aghanims_shard") end
+        function u:GetCastRangeBonus() return sumModifierProp(self, MODIFIER_PROPERTY_CAST_RANGE_BONUS_STACKING, "GetModifierCastRangeBonusStacking") end
+        function u:Script_GetAttackRange()
+            return self._atkRange + sumModifierProp(self, MODIFIER_PROPERTY_ATTACK_RANGE_BONUS, "GetModifierAttackRangeBonus")
+        end
+        function u:GetBaseAttackRange() return self._atkRange end
+        function u:GetBaseDamageMin() return self._dmgMin end
+        function u:GetBaseDamageMax() return self._dmgMax end
+        function u:SetBaseDamageMin(v) self._dmgMin = tonumber(v) or self._dmgMin end
+        function u:SetBaseDamageMax(v) self._dmgMax = tonumber(v) or self._dmgMax end
+        function u:GetAverageTrueAttackDamage(target)
+            local avg = (self._dmgMin + self._dmgMax) * 0.5
+            local bonus = sumModifierProp(self, MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE, "GetModifierPreAttack_BonusDamage", target)
+                + sumModifierProp(self, MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE, "GetModifierBaseAttack_BonusDamage", target)
+            return math.max(1, avg + bonus)
+        end
+        function u:GetPhysicalArmorValue()
+            return self._armor + sumModifierProp(self, MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS, "GetModifierPhysicalArmorBonus")
+        end
+        function u:SetPhysicalArmorBaseValue(v) self._armor = tonumber(v) or self._armor end
+        function u:GetMagicalArmorValue()
+            local bonus = sumModifierProp(self, MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS, "GetModifierMagicalResistanceBonus") / 100.0
+            return clamp(self._mr + bonus, -1.0, 0.99)
+        end
+        function u:GetBaseMagicalResistanceValue() return self._mr * 100 end
+        function u:SetBaseMagicalResistanceValue(v) self._mr = (tonumber(v) or 0) / 100.0 end
+        function u:GetSecondsPerAttack()
+            local bonusAS = sumModifierProp(self, MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT, "GetModifierAttackSpeedBonus_Constant")
+            local asMult = math.max(0.2, (100 + bonusAS) / 100)
+            return math.max(0.2, self._atkRate / asMult)
+        end
+        function u:GetAttackSpeed() return math.max(0.2, 1.0 + sumModifierProp(self, MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT, "GetModifierAttackSpeedBonus_Constant") / 100) end
+        function u:GetDisplayAttackSpeed() return self:GetAttackSpeed() * 100 end
+        function u:GetRangedProjectileName() return self._projModel end
+        function u:GetProjectileSpeed() return self._projSpeed end
+        function u:SetBaseMoveSpeed(s) self._moveSpeed = math.max(0, tonumber(s) or self._moveSpeed) end
+        function u:GetBaseMoveSpeed() return self._moveSpeed end
+        function u:GetIdealSpeed()
+            local absMs = maxModifierProp(self, MODIFIER_PROPERTY_MOVESPEED_ABSOLUTE, "GetModifierMoveSpeed_Absolute")
+            if absMs > 0 then return absMs * physics.moveSpeedScale end
+            local add = sumModifierProp(self, MODIFIER_PROPERTY_MOVESPEED_BONUS_CONSTANT, "GetModifierMoveSpeedBonus_Constant")
+            local pct = sumModifierProp(self, MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE, "GetModifierMoveSpeedBonus_Percentage")
+            return clamp((self._moveSpeed + add) * math.max(0.15, 1 + pct / 100) * physics.moveSpeedScale, 0, 550 * math.max(1.0, physics.moveSpeedScale))
+        end
+        function u:GetMoveSpeedModifier(base) return self:GetIdealSpeed() end
+        function u:GetModelName() return self._model end
+        function u:GetModelScale() return self._modelScale end
+        function u:SetModelScale(s) self._modelScale = tonumber(s) or self._modelScale end
+        function u:SetRenderColor() end
+        function u:GetHullRadius() return self._hull end
+        function u:SetHullRadius(r) self._hull = math.max(8, tonumber(r) or self._hull) end
+        function u:IsMoving() return self._isMoving end
+        function u:GetAttackTarget() return self._attackTarget end
+        function u:SetForceAttackTarget(t) self._attackTarget = t; if t then self._order = "attack_target" end end
+        function u:SetMinimumGoldBounty(v) self._bountyGoldMin = v end
+        function u:SetMaximumGoldBounty(v) self._bountyGoldMax = v end
+        function u:SetDeathXP() end
+        function u:SetControllableByPlayer() end
+        function u:SetIdleAcquire() end
+        function u:SetAcquisitionRange() end
+        function u:StartGesture() end
+        function u:StartGestureWithPlaybackRate() end
+        function u:FadeGesture() end
+        function u:GetCurrentActiveAbility() return self._activeAbility end
+        function u:Stop()
+            self._order = "hold"
+            self._moveGoal = nil
+            self._isMoving = false
+            self._atkState = "idle"
+            self._atkSwingTarget = nil
+        end
+        function u:Interrupt() self:Stop() end
+        function u:MoveToPosition(p)
+            if not self._alive or self._null or not p then return end
+            self._order = "move"
+            self._moveGoal = newVector(p.x, p.y, p.z or groundZ(p.x, p.y))
+            self._attackTarget = nil
+            self._atkState = "idle"
+        end
+        function u:MoveToPositionAggressive(p)
+            if not self._alive or self._null or not p then return end
+            self._order = "attack_move"
+            self._moveGoal = newVector(p.x, p.y, p.z or groundZ(p.x, p.y))
+        end
+        function u:MoveToTargetToAttack(t)
+            if not self._alive or self._null or not t or t._null then return end
+            self._order = "attack_target"
+            self._attackTarget = t
+            self._moveGoal = nil
+        end
+        function u:PerformAttack(target, a, b, c, d, e, f, g)
+            return performAttackImpl(self, target, a, b, c, d, e, f, g)
+        end
+        function u:CastAbilityOnTarget(target, ab, pid)
+            return executeAbilityCast(self, ab, target, target and target:GetAbsOrigin() or nil, pid)
+        end
+        function u:CastAbilityOnPosition(pos, ab, pid)
+            return executeAbilityCast(self, ab, nil, pos, pid)
+        end
+        function u:CastAbilityNoTarget(ab, pid)
+            return executeAbilityCast(self, ab, nil, self:GetAbsOrigin(), pid)
+        end
+        function u:CastAbilityImmediately(ab, pid)
+            return executeAbilityCast(self, ab, nil, self:GetAbsOrigin(), pid)
+        end
+        function u:EmitSound(s) soundLog[#soundLog + 1] = { t = now, op = "start", sound = s, unit = self._name } end
+        function u:StopSound(s) soundLog[#soundLog + 1] = { t = now, op = "stop", sound = s, unit = self._name } end
+
+        function u:AddNewModifier(caster, ab, name, kv)
+            if self._null then return nil end
+            kv = kv or {}
+            local dur = tonumber(kv.duration)
+            if modGainedFilterFn then
+                local ft = {
+                    entindex_parent_const = self:entindex(),
+                    entindex_caster_const = (caster and not caster._null) and caster:entindex() or -1,
+                    entindex_ability_const = (ab and not ab._null and ab.entindex) and ab:entindex() or -1,
+                    name_const = name,
+                    duration = dur or -1,
+                }
+                local okF, keep = pcall(modGainedFilterFn, modGainedFilterCtx, ft)
+                if okF and keep == false then return nil end
+                if okF and type(ft.duration) == "number" and ft.duration >= 0 then
+                    dur = ft.duration
+                end
+            end
+
+            local cls = resolveModifierClass(name)
+            local isMultiple = (type(cls.GetAttributes) == "function" and cls:GetAttributes() == MODIFIER_ATTRIBUTE_MULTIPLE)
+                or (type(cls.IsMultiple) == "function" and cls:IsMultiple() == true)
+            local existing = self._modifiers[name]
+            if existing and not existing._null and not isMultiple then
+                if dur and dur >= 0 then
+                    existing._endTime = now + dur
+                else
+                    existing._endTime = nil
+                end
+                existing._caster = caster
+                existing._ability = ab
+                if type(existing.OnRefresh) == "function" then
+                    local okR, errR = pcall(existing.OnRefresh, existing, kv)
+                    if not okR then print("[WC][S2Adapter] OnRefresh error (" .. name .. "): " .. tostring(errR)) end
+                end
+                return existing
+            end
+
+            local link = linkedModifiers[name]
+            local mod = setmetatable({
+                _name = name,
+                _parent = self,
+                _caster = caster,
+                _ability = ab,
+                _motion = link and link.motion or LUA_MODIFIER_MOTION_NONE,
+                _createdAt = now,
+                _endTime = (dur and dur >= 0) and (now + dur) or nil,
+                _stacks = 0,
+                _interval = -1,
+                _nextThink = nil,
+                _particles = {},
+                _null = false,
+            }, { __index = cls })
+
+            function mod:IsNull() return self._null end
+            function mod:GetName() return self._name end
+            function mod:GetParent() return self._parent end
+            function mod:GetCaster() return self._caster end
+            function mod:GetAbility() return self._ability end
+            function mod:GetElapsedTime() return math.max(0, now - self._createdAt) end
+            function mod:GetRemainingTime() return self._endTime and math.max(0, self._endTime - now) or -1 end
+            function mod:GetDuration() return self._endTime and math.max(0, self._endTime - self._createdAt) or -1 end
+            function mod:SetDuration(d)
+                if d and d >= 0 then self._endTime = now + d else self._endTime = nil end
+            end
+            function mod:ForceRefresh()
+                if type(self.OnRefresh) == "function" then pcall(self.OnRefresh, self, kv) end
+            end
+            function mod:SetStackCount(c) self._stacks = math.floor(tonumber(c) or 0) end
+            function mod:IncrementStackCount() self._stacks = self._stacks + 1 end
+            function mod:DecrementStackCount() self._stacks = math.max(0, self._stacks - 1) end
+            function mod:GetStackCount() return self._stacks end
+            function mod:SetHasCustomTransmitterData() end
+            function mod:SendBuffRefreshToClients() end
+            function mod:AddParticle(fxId)
+                if fxId then self._particles[#self._particles + 1] = fxId end
+            end
+            function mod:StartIntervalThink(dt)
+                local iv = tonumber(dt) or -1
+                self._interval = iv
+                if iv > 0 then
+                    self._nextThink = now + iv
+                else
+                    self._nextThink = nil
+                end
+            end
+            function mod:ApplyHorizontalMotionController()
+                if self._null or not self._parent or self._parent._null then return false end
+                local found = false
+                for i = 1, #self._parent._hMotionMods do
+                    if self._parent._hMotionMods[i] == self then found = true break end
+                end
+                if not found then self._parent._hMotionMods[#self._parent._hMotionMods + 1] = self end
+                return true
+            end
+            function mod:ApplyVerticalMotionController()
+                if self._null or not self._parent or self._parent._null then return false end
+                local found = false
+                for i = 1, #self._parent._vMotionMods do
+                    if self._parent._vMotionMods[i] == self then found = true break end
+                end
+                if not found then self._parent._vMotionMods[#self._parent._vMotionMods + 1] = self end
+                return true
+            end
+            function mod:Destroy()
+                if self._null then return end
+                self._null = true
+                local p = self._parent
+                if p then
+                    p:RemoveHorizontalMotionController(self)
+                    p:RemoveVerticalMotionController(self)
+                    if p._modifiers[self._name] == self then
+                        p._modifiers[self._name] = nil
+                    end
+                    for i = #p._modOrder, 1, -1 do
+                        if p._modOrder[i] == self then table.remove(p._modOrder, i) end
+                    end
+                end
+                if type(self.OnDestroy) == "function" then
+                    local okD, errD = pcall(self.OnDestroy, self)
+                    if not okD then print("[WC][S2Adapter] OnDestroy error (" .. tostring(self._name) .. "): " .. tostring(errD)) end
+                end
+                for i = 1, #self._particles do
+                    destroyParticleInternal(self._particles[i])
+                end
+                self._particles = {}
+            end
+
+            self._modifiers[name] = mod
+            self._modOrder[#self._modOrder + 1] = mod
+
+            if type(mod.OnCreated) == "function" then
+                local okC, errC = pcall(mod.OnCreated, mod, kv)
+                if not okC then
+                    print("[WC][S2Adapter] OnCreated error (" .. name .. "): " .. tostring(errC))
+                end
+            end
+            return mod
+        end
+
+        function u:HasModifier(name)
+            local m = self._modifiers[name]
+            return m ~= nil and not m._null
+        end
+        function u:FindModifierByName(name)
+            local m = self._modifiers[name]
+            if m and not m._null then return m end
+            return nil
+        end
+        function u:FindAllModifiers() return getUnitModifiersSorted(self) end
+        function u:RemoveModifierByName(name)
+            local m = self._modifiers[name]
+            if m and not m._null then m:Destroy() end
+        end
+
+        function u:GetAbilityCount() return #self._abilities end
+        function u:GetAbilityByIndex(i) return self._abilities[i + 1] end
+        function u:FindAbilityByName(n)
+            for i = 1, #self._abilities do
+                if self._abilities[i]._name == n then return self._abilities[i] end
+            end
+            return nil
+        end
+        function u:AddAbility(n, optsAb)
+            local existing = self:FindAbilityByName(n)
+            if existing then return existing end
+            local a = makeAbility(self, n, optsAb)
+            self._abilities[#self._abilities + 1] = a
+            return a
+        end
+        function u:SwapAbilities(aName, bName, showA, showB)
+            local a = self:FindAbilityByName(aName)
+            local b = self:FindAbilityByName(bName)
+            if a then a:SetHidden(not showA) end
+            if b then b:SetHidden(not showB) end
+        end
+        function u:GetItemInSlot(i) return self._items[i + 1] end
+
+        function u:ForceKill()
+            if not self._alive or self._null then return end
+            applyDamageImpl({ victim = self, attacker = self, damage = self._hp + 1, damage_type = DAMAGE_TYPE_PURE, damage_flags = DOTA_DAMAGE_FLAG_BYPASSES_INVULNERABILITY })
+        end
+        function u:Kill() self:ForceKill() end
+        function u:RespawnHero()
+            self._alive = true
+            self._hp = self._maxHp
+            self._mana = self._maxMana
+            self._order = nil
+            self._isMoving = false
+        end
+        function u:RemoveSelf()
+            if self._null then return end
+            self._null = true
+            self._alive = false
+            self._thinks = {}
+            -- Remove dynamic obstacle if this entity was a point_simple_obstruction
+            if self._obstacleId and mapNav then
+                mapNav:removeObstacle(self._obstacleId)
+                self._obstacleId = nil
+            end
+            -- Destroy active modifiers cleanly
+            local snap = getUnitModifiersSorted(self)
+            for i = 1, #snap do
+                if not snap[i]._null then snap[i]:Destroy() end
+            end
+        end
+        function u:SetContextThink(key, fn, delay)
+            if fn == nil then
+                self._thinks[key] = nil
+            else
+                nextThinkSeq = nextThinkSeq + 1
+                self._thinks[key] = { key = key, seq = nextThinkSeq, fn = fn, nextAt = now + math.max(0, tonumber(delay) or 0) }
+            end
+        end
+
+        -- Auto-populate KV abilities (Ability1..Ability16) for real custom units
+        for slot = 1, 16 do
+            local abName = uKV["Ability" .. slot]
+            if type(abName) == "string" and abName ~= "" then
+                u:AddAbility(abName, { level = 1 })
+            end
+        end
+
+        if name == "npc_dota_thinker" then
+            u._isNonNpc = true
+        end
+        entitiesByIdx[idx] = u
+        if not u._isNonNpc then
+            unitList[#unitList + 1] = u
+        end
+        if isHero and playerId ~= nil and playerId >= 0 then
+            playerHeroes[playerId] = u
+        end
+        return u
+    end
+
+    -- ========================================================================
+    -- Sub-tick Simulation Step
+    -- ========================================================================
+
+    local function runSortedThinks(thinkMap, label)
+        local list = {}
+        for _, th in pairs(thinkMap) do
+            if th and now >= th.nextAt - 1e-6 then
+                list[#list + 1] = th
+            end
+        end
+        table.sort(list, function(a, b) return a.seq < b.seq end)
+        for i = 1, #list do
+            local th = list[i]
+            if thinkMap[th.key] == th and now >= th.nextAt - 1e-6 then
+                local ok, nxt = pcall(th.fn)
+                if not ok then
+                    thinkMap[th.key] = nil
+                    print("[WC][S2Adapter] " .. label .. " think error (" .. tostring(th.key) .. "): " .. tostring(nxt))
+                elseif type(nxt) == "number" then
+                    if thinkMap[th.key] == th then
+                        th.nextAt = now + math.max(0, nxt)
+                    end
+                else
+                    if thinkMap[th.key] == th then
+                        thinkMap[th.key] = nil
+                    end
+                end
+            end
+        end
+    end
+
+    local function stepTurn(u, dt)
+        if not u._desiredFwd then return end
+        local curAng = math.atan2(u._fwd.y, u._fwd.x)
+        local dstAng = math.atan2(u._desiredFwd.y, u._desiredFwd.x)
+        local diff = angleDiff(dstAng, curAng)
+        -- Dota turn rate is radians per 0.03s tick
+        local maxTurn = (u._turnRate / 0.03) * physics.turnRateScale * dt
+        if math.abs(diff) <= maxTurn then
+            u._fwd = newVector(u._desiredFwd.x, u._desiredFwd.y, 0):Normalized()
+            u._desiredFwd = nil
+        else
+            local newAng = curAng + (diff > 0 and maxTurn or -maxTurn)
+            u._fwd = newVector(math.cos(newAng), math.sin(newAng), 0)
+        end
+        u._angles.y = math.deg(math.atan2(u._fwd.y, u._fwd.x))
+    end
+
+    local function findNearestEnemyForUnit(u, maxRange)
+        local best, bestD = nil, maxRange
+        for i = 1, #unitList do
+            local e = unitList[i]
+            if e and not e._null and e._alive and e._team ~= u._team and not e:IsInvulnerable() and not e:IsOutOfGame() then
+                local d = (e._pos - u._pos):Length2D()
+                if d < bestD then
+                    best = e
+                    bestD = d
+                end
+            end
+        end
+        return best, bestD
+    end
+
+    local function stepUnitMovementAndAttack(u, dt)
+        if not u._alive or u._null then return end
+
+        -- Regen
+        local hpReg = u._hpRegen + sumModifierProp(u, MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT, "GetModifierConstantHealthRegen")
+        local mpReg = u._manaRegen + sumModifierProp(u, MODIFIER_PROPERTY_MANA_REGEN_CONSTANT, "GetModifierConstantManaRegen")
+        if hpReg > 0 then u._hp = math.min(u._maxHp, u._hp + hpReg * dt) end
+        if mpReg > 0 then u._mana = math.min(u._maxMana, u._mana + mpReg * dt) end
+
+        stepTurn(u, dt)
+
+        -- Blocked by hard CC or active motion controller
+        if u:IsStunned() or u:IsHexed() or u:IsOutOfGame() or u:IsChanneling() then
+            u._isMoving = false
+            u._atkState = "idle"
+            return
+        end
+        if u:IsCurrentlyHorizontalMotionControlled() then
+            u._isMoving = false
+            return
+        end
+
+        -- Finish active auto-attack windup
+        if u._atkState == "windup" then
+            local tgt = u._atkSwingTarget
+            if not tgt or tgt._null or not tgt._alive or u:IsDisarmed() then
+                u._atkState = "idle"
+                u._atkSwingTarget = nil
+            elseif now >= u._atkLandAt - 1e-6 then
+                u._atkState = "idle"
+                u._atkSwingTarget = nil
+                performAttackImpl(u, tgt, true, true, true, false, u._isRanged, false, false)
+            else
+                u._isMoving = false
+                return
+            end
+        end
+
+        -- Determine active attack target or move goal
+        local target = u._attackTarget
+        local moveGoal = u._moveGoal
+
+        if u._order == "attack_move" then
+            if not target or target._null or not target._alive then
+                target = findNearestEnemyForUnit(u, math.max(u._atkRange + 250, 600))
+                u._attackTarget = target
+            end
+        end
+
+        if (u._order == "attack_target" or u._order == "attack_move") and target and not target._null and target._alive then
+            local rel = target._pos - u._pos
+            local dist = rel:Length2D()
+            local reach = u:Script_GetAttackRange() + (target._hull or 24) + (u._hull or 24)
+            if dist <= reach then
+                u._isMoving = false
+                u:FaceTowards(target._pos)
+                if not u:IsDisarmed() and now >= u._atkReadyAt - 1e-6 then
+                    local windup = math.max(0.05, u._atkPoint * physics.windupScale)
+                    u._atkState = "windup"
+                    u._atkSwingTarget = target
+                    u._atkLandAt = now + windup
+                    u._atkReadyAt = now + u:GetSecondsPerAttack(false)
+                    nextAttackRecord = nextAttackRecord + 1
+                    dispatchModifierEvent(u, MODIFIER_EVENT_ON_ATTACK_START, "OnAttackStart", {
+                        attacker = u, target = target, record = nextAttackRecord,
+                    })
+                end
+                return
+            elseif not u:IsRooted() then
+                moveGoal = target._pos
+            else
+                u._isMoving = false
+                return
+            end
+        end
+
+        -- Execute movement toward goal
+        if moveGoal and not u:IsRooted() then
+            local dx = moveGoal.x - u._pos.x
+            local dy = moveGoal.y - u._pos.y
+            local dist = math.sqrt(dx * dx + dy * dy)
+            local speed = u:GetIdealSpeed()
+            if dist > 8 and speed > 1 then
+                local step = math.min(dist, speed * dt)
+                local dirX, dirY = dx / dist, dy / dist
+                u:FaceTowards(moveGoal)
+                -- Slow down slightly when facing sharply away (realistic turn rate inertia)
+                local dot = u._fwd.x * dirX + u._fwd.y * dirY
+                if dot < 0.25 and physics.turnRateScale > 0 then
+                    step = step * 0.45
+                end
+                local nx = u._pos.x + dirX * step
+                local ny = u._pos.y + dirY * step
+                if mapNav then
+                    local rx, ry, _, rz = mapNav:resolveMovement(u._pos.x, u._pos.y, nx, ny, u._hull)
+                    u._pos.x, u._pos.y, u._pos.z = rx, ry, rz
+                else
+                    u._pos.x, u._pos.y, u._pos.z = nx, ny, groundZ(nx, ny)
+                end
+                u._isMoving = true
+                if u._order == "move" and (moveGoal - u._pos):Length2D() <= 16 then
+                    u._moveGoal = nil
+                    u._order = nil
+                    u._isMoving = false
+                end
+            else
+                u._isMoving = false
+                if u._order == "move" then
+                    u._moveGoal = nil
+                    u._order = nil
+                end
+            end
+        else
+            u._isMoving = false
+        end
+    end
+
+    local function stepHullSeparation()
+        if not physics.hullSeparation then return end
+        local mobile = {}
+        for i = 1, #unitList do
+            local u = unitList[i]
+            if u and not u._null and u._alive
+                and not unitHasState(u, MODIFIER_STATE_NO_UNIT_COLLISION)
+                and not u:IsCurrentlyHorizontalMotionControlled()
+                and not u:IsOutOfGame() then
+                mobile[#mobile + 1] = u
+            end
+        end
+        for i = 1, #mobile do
+            local a = mobile[i]
+            for j = i + 1, #mobile do
+                local b = mobile[j]
+                local dx = b._pos.x - a._pos.x
+                local dy = b._pos.y - a._pos.y
+                local minDist = (a._hull or 24) + (b._hull or 24)
+                local dSq = dx * dx + dy * dy
+                if dSq < (minDist * minDist) then
+                    local d = math.sqrt(dSq)
+                    local nx, ny
+                    if d < 1e-3 then
+                        local ang = (i * 1.618 + j * 2.399) % (math.pi * 2)
+                        nx, ny = math.cos(ang), math.sin(ang)
+                        d = 0
+                    else
+                        nx, ny = dx / d, dy / d
+                    end
+                    local push = (minDist - d) * 0.35
+                    local ax, ay = a._pos.x - nx * push, a._pos.y - ny * push
+                    local bx, by = b._pos.x + nx * push, b._pos.y + ny * push
+                    if mapNav then
+                        local rax, ray, _, raz = mapNav:resolveMovement(a._pos.x, a._pos.y, ax, ay, a._hull)
+                        local rbx, rby, _, rbz = mapNav:resolveMovement(b._pos.x, b._pos.y, bx, by, b._hull)
+                        a._pos.x, a._pos.y, a._pos.z = rax, ray, raz
+                        b._pos.x, b._pos.y, b._pos.z = rbx, rby, rbz
+                    else
+                        a._pos.x, a._pos.y = ax, ay
+                        b._pos.x, b._pos.y = bx, by
+                    end
+                end
+            end
+        end
+    end
+
+    local function stepModifiers(dt)
+        local unitsSnap = {}
+        for i = 1, #unitList do
+            local u = unitList[i]
+            if u and not u._null then unitsSnap[#unitsSnap + 1] = u end
+        end
+        for i = 1, #unitsSnap do
+            local u = unitsSnap[i]
+            if not u._null then
+                local mods = getUnitModifiersSorted(u)
+                for j = 1, #mods do
+                    local m = mods[j]
+                    if not m._null then
+                        -- Motion controllers
+                        local isH = false
+                        local isV = false
+                        for k = 1, #u._hMotionMods do if u._hMotionMods[k] == m then isH = true break end end
+                        for k = 1, #u._vMotionMods do if u._vMotionMods[k] == m then isV = true break end end
+                        if isH and type(m.UpdateHorizontalMotion) == "function" then
+                            local okH, errH = pcall(m.UpdateHorizontalMotion, m, u, dt)
+                            if not okH then print("[WC][S2Adapter] UpdateHorizontalMotion error: " .. tostring(errH)) end
+                        end
+                        if not m._null and isV and type(m.UpdateVerticalMotion) == "function" then
+                            local okV, errV = pcall(m.UpdateVerticalMotion, m, u, dt)
+                            if not okV then print("[WC][S2Adapter] UpdateVerticalMotion error: " .. tostring(errV)) end
+                        end
+                        -- Interval think
+                        if not m._null and m._nextThink and now >= m._nextThink - 1e-6 then
+                            if m._interval and m._interval > 0 then
+                                m._nextThink = now + m._interval
+                            else
+                                m._nextThink = nil
+                            end
+                            if type(m.OnIntervalThink) == "function" then
+                                local okI, errI = pcall(m.OnIntervalThink, m)
+                                if not okI then print("[WC][S2Adapter] OnIntervalThink error (" .. tostring(m._name) .. "): " .. tostring(errI)) end
+                            end
+                        end
+                        -- Expiration
+                        if not m._null and m._endTime and now >= m._endTime - 1e-6 then
+                            m:Destroy()
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local function stepProjectiles(dt)
+        -- Tracking projectiles (sorted by id for determinism)
+        local trackIds = {}
+        for id in pairs(activeTrackProjs) do trackIds[#trackIds + 1] = id end
+        table.sort(trackIds)
+        for i = 1, #trackIds do
+            local id = trackIds[i]
+            local pr = activeTrackProjs[id]
+            if pr then
+                local tgt = pr.target
+                if not tgt or tgt._null or not tgt._alive then
+                    activeTrackProjs[id] = nil
+                    if not pr.isAttack and pr.ability and not pr.ability._null then
+                        if type(pr.ability.OnProjectileHitHandle) == "function" then
+                            pcall(pr.ability.OnProjectileHitHandle, pr.ability, tgt, pr.pos, id)
+                        elseif type(pr.ability.OnProjectileHit_ExtraData) == "function" then
+                            pcall(pr.ability.OnProjectileHit_ExtraData, pr.ability, tgt, pr.pos, pr.extraData or {})
+                        end
+                    end
+                else
+                    local dst = tgt:GetAbsOrigin() + newVector(0, 0, 60)
+                    local d = dst - pr.pos
+                    local dist = d:Length()
+                    local step = pr.speed * dt
+                    if dist <= step + 32 then
+                        pr.pos = dst
+                        activeTrackProjs[id] = nil
+                        if pr.isAttack then
+                            local dealt = applyDamageImpl({
+                                victim = tgt,
+                                attacker = pr.source,
+                                damage = pr.dmg,
+                                damage_type = DAMAGE_TYPE_PHYSICAL,
+                                damage_category = DOTA_DAMAGE_CATEGORY_ATTACK,
+                                record = pr.record,
+                            })
+                            stats.attacksLanded = stats.attacksLanded + 1
+                            if pr.processProcs ~= false then
+                                local ev = { attacker = pr.source, target = tgt, record = pr.record, original_damage = pr.dmg, damage = dealt, damage_category = DOTA_DAMAGE_CATEGORY_ATTACK }
+                                if pr.source and not pr.source._null then dispatchModifierEvent(pr.source, MODIFIER_EVENT_ON_ATTACK_LANDED, "OnAttackLanded", ev) end
+                                dispatchModifierEvent(tgt, MODIFIER_EVENT_ON_ATTACK_LANDED, "OnAttackLanded", ev)
+                            end
+                        elseif pr.ability and not pr.ability._null then
+                            if type(pr.ability.OnProjectileHitHandle) == "function" then
+                                local okH, errH = pcall(pr.ability.OnProjectileHitHandle, pr.ability, tgt, dst, id)
+                                if not okH then print("[WC][S2Adapter] OnProjectileHitHandle error: " .. tostring(errH)) end
+                            end
+                            if type(pr.ability.OnProjectileHit_ExtraData) == "function" then
+                                local okE, errE = pcall(pr.ability.OnProjectileHit_ExtraData, pr.ability, tgt, dst, pr.extraData or {})
+                                if not okE then print("[WC][S2Adapter] OnProjectileHit_ExtraData error: " .. tostring(errE)) end
+                            end
+                        end
+                    else
+                        pr.pos = pr.pos + d:Normalized() * step
+                        if not pr.isAttack and pr.ability and not pr.ability._null and type(pr.ability.OnProjectileThink_ExtraData) == "function" then
+                            local okT, errT = pcall(pr.ability.OnProjectileThink_ExtraData, pr.ability, pr.pos, pr.extraData or {})
+                            if not okT then print("[WC][S2Adapter] OnProjectileThink_ExtraData error: " .. tostring(errT)) end
+                        end
+                    end
+                end
+            end
+        end
+
+        -- Linear projectiles
+        local linIds = {}
+        for id in pairs(activeLinProjs) do linIds[#linIds + 1] = id end
+        table.sort(linIds)
+        for i = 1, #linIds do
+            local id = linIds[i]
+            local pr = activeLinProjs[id]
+            if pr then
+                local moveVec = pr.vel * dt
+                local stepLen = moveVec:Length2D()
+                pr.pos = pr.pos + moveVec
+                pr.traveled = pr.traveled + stepLen
+                local frac = (pr.distance > 0) and clamp(pr.traveled / pr.distance, 0, 1) or 0
+                local rad = pr.startRadius + (pr.endRadius - pr.startRadius) * frac
+                if pr.ability and not pr.ability._null and type(pr.ability.OnProjectileThink_ExtraData) == "function" then
+                    pcall(pr.ability.OnProjectileThink_ExtraData, pr.ability, pr.pos, pr.extraData or {})
+                end
+                local hitRemoved = false
+                if rad > 2 and pr.ability and not pr.ability._null then
+                    for j = 1, #unitList do
+                        local u = unitList[j]
+                        if u and not u._null and u._alive and not pr.hitSet[u] and u._team ~= pr.team then
+                            if (u._pos - pr.pos):Length2D() <= rad + (u._hull or 24) then
+                                pr.hitSet[u] = true
+                                if type(pr.ability.OnProjectileHitHandle) == "function" then
+                                    local okH, ret = pcall(pr.ability.OnProjectileHitHandle, pr.ability, u, pr.pos, id)
+                                    if okH and ret == true and pr.deleteOnHit then
+                                        activeLinProjs[id] = nil
+                                        hitRemoved = true
+                                        break
+                                    end
+                                elseif type(pr.ability.OnProjectileHit_ExtraData) == "function" then
+                                    local okH, ret = pcall(pr.ability.OnProjectileHit_ExtraData, pr.ability, u, pr.pos, pr.extraData or {})
+                                    if okH and ret == true and pr.deleteOnHit then
+                                        activeLinProjs[id] = nil
+                                        hitRemoved = true
+                                        break
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                if not hitRemoved and pr.traveled >= pr.distance then
+                    activeLinProjs[id] = nil
+                    if pr.ability and not pr.ability._null and type(pr.ability.OnProjectileHit_ExtraData) == "function" then
+                        pcall(pr.ability.OnProjectileHit_ExtraData, pr.ability, nil, pr.pos, pr.extraData or {})
+                    end
+                end
+            end
+        end
+    end
+
+    local function stepSingleSubTick(dt)
+        now = now + dt
+        runSortedThinks(contextThinks, "mode")
+        local unitsSnap = {}
+        for i = 1, #unitList do
+            local u = unitList[i]
+            if u and not u._null then unitsSnap[#unitsSnap + 1] = u end
+        end
+        for i = 1, #unitsSnap do
+            local u = unitsSnap[i]
+            if not u._null then
+                runSortedThinks(u._thinks, u._name)
+            end
+        end
+        stepModifiers(dt)
+        stepProjectiles(dt)
+        for i = 1, #unitsSnap do
+            local u = unitsSnap[i]
+            if not u._null and u._alive then
+                stepUnitMovementAndAttack(u, dt)
+            end
+        end
+        stepHullSeparation()
+    end
+
+    local function step(dt)
+        local remaining = math.max(0, tonumber(dt) or subStep)
+        if remaining == 0 then
+            stepSingleSubTick(0)
+            return now
+        end
+        while remaining > 1e-6 do
+            local chunk = math.min(subStep, remaining)
+            stepSingleSubTick(chunk)
+            remaining = remaining - chunk
+        end
+        return now
+    end
+
+    -- ========================================================================
+    -- Install Globals
+    -- ========================================================================
+
+    local function install()
+        rawset(_G, "class", function(base) return base or {} end)
+        rawset(_G, "bit", bit)
+        rawset(_G, "Vector", newVector)
+        rawset(_G, "QAngle", newQAngle)
+        rawset(_G, "VectorToAngles", function(v)
+            if not v then return newQAngle(0, 0, 0) end
+            return newQAngle(0, math.deg(math.atan2(v.y or 0, v.x or 0)), 0)
+        end)
+        rawset(_G, "RotatePosition", function(origin, qangle, point)
+            local ox, oy, oz = origin.x or 0, origin.y or 0, origin.z or 0
+            local yaw = math.rad((qangle and (qangle.y or qangle[2])) or 0)
+            local dx, dy = (point.x or 0) - ox, (point.y or 0) - oy
+            local c, s = math.cos(yaw), math.sin(yaw)
+            return newVector(ox + dx * c - dy * s, oy + dx * s + dy * c, point.z or oz)
+        end)
+
+        -- Core constants
+        DOTA_TEAM_GOODGUYS = 2
+        DOTA_TEAM_BADGUYS = 3
+        DOTA_TEAM_NEUTRALS = 4
+        DOTA_TEAM_CUSTOM_1 = 6
+        DOTA_TEAM_CUSTOM_2 = 7
+        DOTA_GAMERULES_STATE_PRE_GAME = 6
+        DOTA_GAMERULES_STATE_GAME_IN_PROGRESS = 7
+        DOTA_GAMERULES_STATE_POST_GAME = 8
+        DOTA_UNIT_TARGET_TEAM_FRIENDLY = 1
+        DOTA_UNIT_TARGET_TEAM_ENEMY = 2
+        DOTA_UNIT_TARGET_TEAM_BOTH = 3
+        DOTA_UNIT_TARGET_HERO = 1
+        DOTA_UNIT_TARGET_BASIC = 18
+        DOTA_UNIT_TARGET_ALL = 55
+        DOTA_UNIT_TARGET_FLAG_NONE = 0
+        DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES = 16
+        DOTA_UNIT_TARGET_FLAG_NOT_MAGIC_IMMUNE_ALLIES = 32
+        DOTA_UNIT_TARGET_FLAG_INVULNERABLE = 64
+        DOTA_UNIT_ORDER_MOVE_TO_POSITION = 1
+        DOTA_UNIT_ORDER_MOVE_TO_TARGET = 2
+        DOTA_UNIT_ORDER_ATTACK_MOVE = 3
+        DOTA_UNIT_ORDER_ATTACK_TARGET = 4
+        DOTA_UNIT_ORDER_CAST_POSITION = 5
+        DOTA_UNIT_ORDER_CAST_TARGET = 6
+        DOTA_UNIT_ORDER_CAST_NO_TARGET = 8
+        DOTA_UNIT_ORDER_CAST_TOGGLE = 9
+        DOTA_UNIT_ORDER_HOLD_POSITION = 10
+        DOTA_UNIT_ORDER_STOP = 21
+        DOTA_ABILITY_BEHAVIOR_HIDDEN = 1
+        DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
+        DOTA_ABILITY_BEHAVIOR_NO_TARGET = 4
+        DOTA_ABILITY_BEHAVIOR_UNIT_TARGET = 8
+        DOTA_ABILITY_BEHAVIOR_POINT = 16
+        DOTA_ABILITY_BEHAVIOR_AOE = 32
+        DOTA_ABILITY_BEHAVIOR_CHANNELLED = 128
+        DOTA_ABILITY_BEHAVIOR_TOGGLE = 512
+        DOTA_ABILITY_BEHAVIOR_AUTOCAST = 4096
+        DOTA_ABILITY_BEHAVIOR_INNATE_UI = 8192
+        DAMAGE_TYPE_PHYSICAL = 1
+        DAMAGE_TYPE_MAGICAL = 2
+        DAMAGE_TYPE_PURE = 4
+        DOTA_DAMAGE_FLAG_NONE = 0
+        DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION = 16
+        DOTA_DAMAGE_FLAG_NON_LETHAL = 128
+        DOTA_ModifyGold_Unspecified = 0
+        DOTA_ModifyGold_CreepKill = 13
+        DOTA_ModifyGold_AbilityGold = 18
+        PATTACH_ABSORIGIN = 0
+        PATTACH_ABSORIGIN_FOLLOW = 1
+        PATTACH_CUSTOMORIGIN = 2
+        PATTACH_POINT = 4
+        PATTACH_POINT_FOLLOW = 5
+        PATTACH_WORLDORIGIN = 8
+        FIND_ANY_ORDER = 0
+        FIND_CLOSEST = 1
+        FIND_UNITS_EVERYWHERE = -1
+        ACT_INVALID = -1
+        ACT_DOTA_ATTACK = 1503
+        ACT_DOTA_CAST_ABILITY_1 = 1510
+        ACT_DOTA_CAST_ABILITY_2 = 1511
+        ACT_DOTA_CAST_ABILITY_3 = 1512
+        ACT_DOTA_CAST_ABILITY_4 = 1513
+        ACT_DOTA_CAST_ABILITY_5 = 1514
+        ACT_DOTA_CAST_ABILITY_6 = 1515
+        ACT_DOTA_TELEPORT = 1525
+        ACT_DOTA_CHANNEL_ABILITY_1 = 1530
+        LUA_MODIFIER_MOTION_NONE = 0
+        LUA_MODIFIER_MOTION_HORIZONTAL = 1
+        LUA_MODIFIER_MOTION_VERTICAL = 2
+        LUA_MODIFIER_MOTION_BOTH = 3
+        MODIFIER_ATTRIBUTE_NONE = 0
+        MODIFIER_ATTRIBUTE_PERMANENT = 1
+        MODIFIER_ATTRIBUTE_IGNORE_INVULNERABLE = 2
+        MODIFIER_ATTRIBUTE_MULTIPLE = 4
+        DOTA_MOTION_CONTROLLER_PRIORITY_LOW = 1
+        DOTA_MOTION_CONTROLLER_PRIORITY_MEDIUM = 2
+        DOTA_MOTION_CONTROLLER_PRIORITY_HIGH = 3
+        DOTA_MOTION_CONTROLLER_PRIORITY_ULTRA = 4
+        UF_SUCCESS = 0
+        UF_FAIL_CUSTOM = 1
+        UF_FAIL_FRIENDLY = 2
+
+        local dotaEnums = {
+            "MODIFIER_STATE_ROOTED","MODIFIER_STATE_DISARMED","MODIFIER_STATE_ATTACK_IMMUNE",
+            "MODIFIER_STATE_SILENCED","MODIFIER_STATE_MUTED","MODIFIER_STATE_STUNNED",
+            "MODIFIER_STATE_HEXED","MODIFIER_STATE_INVISIBLE","MODIFIER_STATE_INVULNERABLE",
+            "MODIFIER_STATE_MAGIC_IMMUNE","MODIFIER_STATE_PROVIDES_VISION","MODIFIER_STATE_NIGHTMARED",
+            "MODIFIER_STATE_BLOCK_DISABLED","MODIFIER_STATE_EVADE_DISABLED","MODIFIER_STATE_UNSELECTABLE",
+            "MODIFIER_STATE_CANNOT_MISS","MODIFIER_STATE_SPECIALLY_DENIABLE","MODIFIER_STATE_FROZEN",
+            "MODIFIER_STATE_COMMAND_RESTRICTED","MODIFIER_STATE_NOT_ON_MINIMAP","MODIFIER_STATE_LOW_ATTACK_PRIORITY",
+            "MODIFIER_STATE_NO_HEALTH_BAR","MODIFIER_STATE_FLYING","MODIFIER_STATE_NO_UNIT_COLLISION",
+            "MODIFIER_STATE_NO_TEAM_MOVE_TO","MODIFIER_STATE_NO_TEAM_SELECT","MODIFIER_STATE_PASSIVES_DISABLED",
+            "MODIFIER_STATE_DOMINATED","MODIFIER_STATE_BLIND","MODIFIER_STATE_OUT_OF_GAME",
+            "MODIFIER_STATE_FAKE_ALLY","MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY",
+            "MODIFIER_STATE_TRUESIGHT_IMMUNE","MODIFIER_STATE_UNTARGETABLE","MODIFIER_STATE_DEBUFF_IMMUNE",
+            "MODIFIER_STATE_TETHERED","MODIFIER_STATE_NO_HEALTH_BAR_FOR_ENEMIES","MODIFIER_STATE_FEARED",
+            "MODIFIER_STATE_TAUNTED","MODIFIER_STATE_CANNOT_BE_MOTION_CONTROLLED","MODIFIER_STATE_ALLOW_PATHING_THROUGH_TREES",
+            "MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE","MODIFIER_PROPERTY_MOVESPEED_BONUS_CONSTANT",
+            "MODIFIER_PROPERTY_MOVESPEED_ABSOLUTE","MODIFIER_PROPERTY_MOVESPEED_LIMIT","MODIFIER_PROPERTY_MOVESPEED_MAX_OVERRIDE",
+            "MODIFIER_PROPERTY_IGNORE_MOVESPEED_LIMIT","MODIFIER_PROPERTY_ATTACK_POINT_CONSTANT",
+            "MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE","MODIFIER_PROPERTY_DISABLE_TURNING",
+            "MODIFIER_PROPERTY_EVASION_CONSTANT","MODIFIER_PROPERTY_INCOMING_DAMAGE_CONSTANT",
+            "MODIFIER_PROPERTY_MAGICAL_RESISTANCE_DIRECT_MODIFICATION","MODIFIER_PROPERTY_MANACOST_PERCENTAGE_STACKING",
+            "MODIFIER_PROPERTY_MISS_PERCENTAGE","MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL",
+            "MODIFIER_PROPERTY_OVERRIDE_ABILITY_SPECIAL_VALUE","MODIFIER_PROPERTY_PROJECTILE_NAME",
+            "MODIFIER_PROPERTY_TOTAL_CONSTANT_BLOCK","MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT",
+            "MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE","MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE",
+            "MODIFIER_PROPERTY_DAMAGEOUTGOING_PERCENTAGE","MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE",
+            "MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS","MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS",
+            "MODIFIER_PROPERTY_HEALTH_BONUS","MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT",
+            "MODIFIER_PROPERTY_HEALTH_REGEN_PERCENTAGE","MODIFIER_PROPERTY_MANA_REGEN_CONSTANT",
+            "MODIFIER_PROPERTY_STATS_STRENGTH_BONUS","MODIFIER_PROPERTY_STATS_AGILITY_BONUS",
+            "MODIFIER_PROPERTY_STATS_INTELLECT_BONUS","MODIFIER_PROPERTY_MODEL_CHANGE",
+            "MODIFIER_PROPERTY_MODEL_SCALE","MODIFIER_PROPERTY_MIN_HEALTH","MODIFIER_PROPERTY_DISABLE_HEALING",
+            "MODIFIER_PROPERTY_STATUS_RESISTANCE_STACKING","MODIFIER_PROPERTY_ATTACK_RANGE_BONUS",
+            "MODIFIER_PROPERTY_CAST_RANGE_BONUS_STACKING","MODIFIER_PROPERTY_COOLDOWN_PERCENTAGE",
+            "MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE","MODIFIER_PROPERTY_IGNORE_CAST_ANGLE",
+            "MODIFIER_PROPERTY_OVERRIDE_ANIMATION","MODIFIER_PROPERTY_OVERRIDE_ANIMATION_RATE",
+            "MODIFIER_PROPERTY_TRANSLATE_ACTIVITY_MODIFIERS","MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PHYSICAL",
+            "MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_MAGICAL","MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PURE",
+            "MODIFIER_PROPERTY_AVOID_DAMAGE","MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE",
+            "MODIFIER_PROPERTY_MANA_BONUS","MODIFIER_PROPERTY_BONUS_DAY_VISION","MODIFIER_PROPERTY_BONUS_NIGHT_VISION",
+            "MODIFIER_PROPERTY_EXTRA_HEALTH_BONUS","MODIFIER_PROPERTY_EXTRA_HEALTH_PERCENTAGE",
+            "MODIFIER_PROPERTY_PROCATTACK_BONUS_DAMAGE_PHYSICAL","MODIFIER_PROPERTY_PROCATTACK_BONUS_DAMAGE_MAGICAL",
+            "MODIFIER_PROPERTY_PREATTACK_CRITICALSTRIKE","MODIFIER_PROPERTY_BASE_ATTACK_TIME_CONSTANT",
+            "MODIFIER_PROPERTY_TURN_RATE_PERCENTAGE","MODIFIER_PROPERTY_INVISIBILITY_LEVEL",
+            "MODIFIER_PROPERTY_VISUAL_Z_DELTA","MODIFIER_PROPERTY_PERSISTENT_INVISIBILITY",
+            "MODIFIER_PROPERTY_PHYSICAL_ARMOR_BASE_PERCENTAGE","MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BASE_REDUCTION",
+            "MODIFIER_EVENT_ON_ATTACK_LANDED","MODIFIER_EVENT_ON_ATTACK_START","MODIFIER_EVENT_ON_ATTACK",
+            "MODIFIER_EVENT_ON_TAKEDAMAGE","MODIFIER_EVENT_ON_DEATH","MODIFIER_EVENT_ON_ABILITY_EXECUTED",
+            "MODIFIER_EVENT_ON_ABILITY_FULLY_CAST","MODIFIER_EVENT_ON_UNIT_MOVED","MODIFIER_EVENT_ON_ORDER",
+            "MODIFIER_EVENT_ON_HEAL_RECEIVED","MODIFIER_EVENT_ON_SPENT_MANA","MODIFIER_EVENT_ON_RESPAWN",
+            "MODIFIER_EVENT_ON_ATTACK_FAIL","MODIFIER_EVENT_ON_MODEL_CHANGED","MODIFIER_EVENT_ON_STATE_CHANGED",
+            "MODIFIER_EVENT_ON_HEALTH_GAINED","MODIFIER_EVENT_ON_MANA_GAINED","MODIFIER_EVENT_ON_MODIFIER_ADDED",
+            "DOTA_UNIT_TARGET_FLAG_DEAD","DOTA_UNIT_TARGET_FLAG_NOT_ILLUSIONS","DOTA_UNIT_TARGET_FLAG_NO_INVIS",
+            "DOTA_UNIT_TARGET_FLAG_FOW_VISIBLE","DOTA_UNIT_TARGET_FLAG_OUT_OF_WORLD",
+            "DOTA_UNIT_TARGET_BUILDING","DOTA_UNIT_TARGET_CREEP","DOTA_UNIT_TARGET_MECHANICAL",
+            "DOTA_UNIT_TARGET_TREE","DOTA_UNIT_TARGET_OTHER","DOTA_UNIT_TARGET_CUSTOM",
+            "DOTA_ABILITY_BEHAVIOR_DIRECTIONAL","DOTA_ABILITY_BEHAVIOR_IMMEDIATE","DOTA_ABILITY_BEHAVIOR_IGNORE_BACKSWING",
+            "DOTA_ABILITY_BEHAVIOR_DONT_RESUME_ATTACK","DOTA_ABILITY_BEHAVIOR_NOT_LEARNABLE",
+            "DOTA_ABILITY_BEHAVIOR_ROOT_DISABLES","DOTA_ABILITY_BEHAVIOR_UNRESTRICTED",
+            "DOTA_ABILITY_BEHAVIOR_VECTOR_TARGETING","DOTA_ABILITY_BEHAVIOR_ALT_CASTABLE",
+            "DOTA_PROJECTILE_ATTACHMENT_ATTACK_1","DOTA_PROJECTILE_ATTACHMENT_ATTACK_2","DOTA_PROJECTILE_ATTACHMENT_NONE",
+            "DOTA_PROJECTILE_ATTACHMENT_HITLOCATION","DOTA_DAMAGE_FLAG_HPLOSS","DOTA_DAMAGE_FLAG_REFLECTION",
+            "DOTA_DAMAGE_FLAG_IGNORES_BASE_PHYSICAL_ARMOR","DOTA_DAMAGE_FLAG_BYPASSES_INVULNERABILITY",
+            "DOTA_DAMAGE_FLAG_BYPASSES_BLOCK","DOTA_DAMAGE_FLAG_NO_DAMAGE_MULTIPLIERS",
+            "DOTA_DAMAGE_CATEGORY_ATTACK","DOTA_UNIT_ORDER_CAST_TARGET_TREE","DOTA_UNIT_ORDER_PICKUP_ITEM",
+            "DOTA_UNIT_ORDER_GIVE_ITEM","DOTA_UNIT_ORDER_PURCHASE_ITEM","DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION",
+            "ACT_DOTA_RUN","ACT_DOTA_IDLE","ACT_DOTA_DIE","ACT_DOTA_FLAIL","ACT_DOTA_SPAWN","ACT_DOTA_DISABLED",
+            "ACT_DOTA_VICTORY","ACT_DOTA_DEFEAT","ACT_DOTA_TELEPORT_END","ACT_DOTA_OVERRIDE_ABILITY_1",
+            "ACT_DOTA_OVERRIDE_ABILITY_2","ACT_DOTA_OVERRIDE_ABILITY_3","ACT_DOTA_OVERRIDE_ABILITY_4",
+            "ACT_DOTA_CHANNEL_ABILITY_2","ACT_DOTA_CHANNEL_ABILITY_3","ACT_DOTA_CHANNEL_ABILITY_4",
+            "ACT_DOTA_CHANNEL_ABILITY_5","ACT_DOTA_CHANNEL_ABILITY_6","ACT_DOTA_ATTACK2","ACT_DOTA_ATTACK_EVENT",
+            "ACT_DOTA_CAST_ABILITY_7","ACT_DOTA_CAST_GHOST_WALK",
+            "DOTA_ATTRIBUTE_STRENGTH","DOTA_ATTRIBUTE_AGILITY","DOTA_ATTRIBUTE_INTELLECT","DOTA_ATTRIBUTE_ALL",
+            "DOTA_RUNE_DOUBLEDAMAGE","DOTA_RUNE_HASTE","DOTA_RUNE_ILLUSION","DOTA_RUNE_INVISIBILITY",
+            "DOTA_RUNE_REGENERATION","DOTA_RUNE_ARCANE","DOTA_RUNE_SHIELD",
+            "PATTACH_OVERHEAD_FOLLOW","PATTACH_EYES_FOLLOW","PATTACH_ROOTBONE_FOLLOW","PATTACH_RENDERORIGIN_FOLLOW",
+        }
+        for idx, ename in ipairs(dotaEnums) do
+            if rawget(_G, ename) == nil then
+                rawset(_G, ename, 1000 + idx)
+            end
+        end
+
+        -- Deterministic RNG globals
+        RandomInt = function(a, b)
+            local lo = math.floor(tonumber(a) or 0)
+            local hi = math.floor(tonumber(b) or lo)
+            if hi <= lo then return lo end
+            return lo + (rngNextInt() % (hi - lo + 1))
+        end
+        RandomFloat = function(a, b)
+            local lo = tonumber(a) or 0
+            local hi = tonumber(b) or lo
+            if hi <= lo then return lo end
+            return lo + rngFloat() * (hi - lo)
+        end
+        RandomVector = function(len)
+            local ang = rngFloat() * math.pi * 2
+            local l = tonumber(len) or 1
+            return newVector(math.cos(ang) * l, math.sin(ang) * l, 0)
+        end
+        RollPercentage = function(pct)
+            return (rngFloat() * 100) < (tonumber(pct) or 0)
+        end
+
+        -- Ground & Navigation globals (wired directly to real map_nav)
+        GetGroundHeight = function(v)
+            if not v then return -128 end
+            return groundZ(v.x or 0, v.y or 0)
+        end
+        GetGroundPosition = function(v)
+            local x = v and v.x or 0
+            local y = v and v.y or 0
+            return newVector(x, y, groundZ(x, y))
+        end
+        FindClearSpaceForUnit = function(u, pos)
+            if not u or u._null or not pos then return end
+            local x, y, z = pos.x or 0, pos.y or 0, nil
+            if mapNav then
+                x, y, z = mapNav:clampWalkable(x, y, u._hull or 24)
+            else
+                z = groundZ(x, y)
+            end
+            u._pos = newVector(x, y, z)
+        end
+        GridNav = {
+            IsTraversable = function(_, p)
+                if not mapNav or not p then return true end
+                return mapNav:isTraversable(p.x or 0, p.y or 0, 0)
+            end,
+            IsBlocked = function(_, p)
+                if not mapNav or not p then return false end
+                return mapNav:isBlocked(p.x or 0, p.y or 0, 0)
+            end,
+            CanFindPath = function(_, a, b)
+                if not mapNav or not a or not b then return true end
+                return mapNav:canFindPath(a.x or 0, a.y or 0, b.x or 0, b.y or 0, 0)
+            end,
+            DestroyTreesAroundPoint = function() end,
+            RegrowAllTrees = function() end,
+        }
+
+        -- Entity & Unit globals
+        CreateUnitByName = function(name, pos, findClear, owner, _, teamNum)
+            local u = makeUnit(name, pos, teamNum, false, -1)
+            if owner then u._owner = owner end
+            if findClear then FindClearSpaceForUnit(u, u._pos) end
+            fireGameEvent("npc_spawned", { entindex = u:entindex() })
+            return u
+        end
+        CreateUnitByNameAsync = function(name, pos, findClear, owner, _, teamNum, cb)
+            local u = CreateUnitByName(name, pos, findClear, owner, _, teamNum)
+            if cb then cb(u) end
+        end
+        CreateModifierThinker = function(caster, ab, modName, kv, pos, teamNum)
+            local u = makeUnit("npc_dota_thinker", pos, teamNum or (caster and caster:GetTeamNumber() or DOTA_TEAM_GOODGUYS), false, -1)
+            u._owner = caster
+            u:AddNewModifier(caster, ab, modName, kv)
+            return u
+        end
+        SpawnEntityFromTableSynchronous = function(cls, kv)
+            kv = kv or {}
+            local origin = kv.origin or newVector(0, 0, groundZ(0, 0))
+            local e = makeUnit(cls, origin, DOTA_TEAM_NEUTRALS, false, -1, { classname = cls })
+            e._isNonNpc = true
+            e._alive = false
+            e._maxHp = 100
+            e._hp = 100
+            e._hull = 16
+            e._isObstruction = (cls == "point_simple_obstruction")
+            -- Remove non-NPC helper entity from combat unitList if previously inserted
+            for i = #unitList, 1, -1 do
+                if unitList[i] == e then table.remove(unitList, i) break end
+            end
+            function e:SetEnabled(en)
+                if self._isObstruction and mapNav then
+                    if en then
+                        self._obstacleId = self._obstacleId or ("obs_" .. self._idx)
+                        mapNav:addCircleObstacle(self._obstacleId, self._pos.x, self._pos.y, 48)
+                    elseif self._obstacleId then
+                        mapNav:removeObstacle(self._obstacleId)
+                        self._obstacleId = nil
+                    end
+                end
+            end
+            function e:FireOutput() end
+            if e._isObstruction and (kv.enabled == 1 or kv.enabled == true) and mapNav then
+                e._obstacleId = "obs_" .. e._idx
+                mapNav:addCircleObstacle(e._obstacleId, e._pos.x, e._pos.y, 48)
+            end
+            return e
+        end
+        DoEntFireByInstanceHandle = function(ent, input)
+            if not ent or ent._null then return end
+            if input == "Enable" and ent.SetEnabled then ent:SetEnabled(true)
+            elseif input == "Disable" and ent.SetEnabled then ent:SetEnabled(false) end
+        end
+        EntIndexToHScript = function(idx) return entitiesByIdx[idx] end
+        UTIL_Remove = function(u) if u and u.RemoveSelf then u:RemoveSelf() end end
+        UTIL_RemoveImmediate = UTIL_Remove
+        IsValidEntity = function(u) return u ~= nil and (not u.IsNull or not u:IsNull()) end
+        IsServer = function() return true end
+        IsClient = function() return false end
+        DoUniqueString = function(prefix)
+            nextEntIdx = nextEntIdx + 1
+            return (prefix or "u") .. tostring(nextEntIdx)
+        end
+
+        FindUnitsInRadius = function(teamNum, pos, _, radius, targetTeam, targetType, targetFlags, order)
+            local out = {}
+            local r = tonumber(radius) or 0
+            local everywhere = (r == FIND_UNITS_EVERYWHERE or r < 0)
+            local px, py = pos and pos.x or 0, pos and pos.y or 0
+            local allowInvuln = isBehaviorFlag(targetFlags or 0, DOTA_UNIT_TARGET_FLAG_INVULNERABLE)
+            for i = 1, #unitList do
+                local u = unitList[i]
+                if u and not u._null and u._alive then
+                    if allowInvuln or not u:IsInvulnerable() then
+                        local okTeam = (targetTeam == DOTA_UNIT_TARGET_TEAM_BOTH)
+                            or (targetTeam == DOTA_UNIT_TARGET_TEAM_ENEMY and u._team ~= teamNum)
+                            or (targetTeam == DOTA_UNIT_TARGET_TEAM_FRIENDLY and u._team == teamNum)
+                        if okTeam then
+                            local dx, dy = u._pos.x - px, u._pos.y - py
+                            local dSq = dx * dx + dy * dy
+                            if everywhere or dSq <= (r * r) then
+                                out[#out + 1] = u
+                            end
+                        end
+                    end
+                end
+            end
+            if order == FIND_CLOSEST then
+                table.sort(out, function(a, b)
+                    local da = (a._pos.x - px) ^ 2 + (a._pos.y - py) ^ 2
+                    local db = (b._pos.x - px) ^ 2 + (b._pos.y - py) ^ 2
+                    if da ~= db then return da < db end
+                    return a._idx < b._idx
+                end)
+            end
+            return out
+        end
+
+        FindUnitsInLine = function(teamNum, startPos, endPos, _, width, targetTeam)
+            local out = {}
+            local sx, sy = startPos.x or 0, startPos.y or 0
+            local segX, segY = (endPos.x or 0) - sx, (endPos.y or 0) - sy
+            local segLenSq = segX * segX + segY * segY
+            local halfW = tonumber(width) or 0
+            for i = 1, #unitList do
+                local u = unitList[i]
+                if u and not u._null and u._alive then
+                    local okTeam = (targetTeam == DOTA_UNIT_TARGET_TEAM_BOTH)
+                        or (targetTeam == DOTA_UNIT_TARGET_TEAM_ENEMY and u._team ~= teamNum)
+                        or (targetTeam == DOTA_UNIT_TARGET_TEAM_FRIENDLY and u._team == teamNum)
+                    if okTeam then
+                        local t = 0
+                        if segLenSq > 1e-6 then
+                            t = clamp(((u._pos.x - sx) * segX + (u._pos.y - sy) * segY) / segLenSq, 0, 1)
+                        end
+                        local dx = u._pos.x - (sx + segX * t)
+                        local dy = u._pos.y - (sy + segY * t)
+                        if (dx * dx + dy * dy) <= (halfW * halfW) then
+                            out[#out + 1] = u
+                        end
+                    end
+                end
+            end
+            return out
+        end
+
+        ApplyDamage = applyDamageImpl
+        LinkLuaModifier = function(name, path, motion)
+            linkedModifiers[name] = { path = path, motion = motion or LUA_MODIFIER_MOTION_NONE }
+        end
+        ListenToGameEvent = function(ev, fn)
+            nextListenerToken = nextListenerToken + 1
+            local tok = nextListenerToken
+            gameEventListeners[ev] = gameEventListeners[ev] or {}
+            table.insert(gameEventListeners[ev], { token = tok, fn = fn })
+            return tok
+        end
+        StopListeningToGameEvent = function(tok)
+            for _, list in pairs(gameEventListeners) do
+                for i = #list, 1, -1 do
+                    if list[i].token == tok then table.remove(list, i) end
+                end
+            end
+        end
+        LoadKeyValues = function(relPath)
+            if not relPath or addonRoot == "" then return {} end
+            return parseKVFile(addonRoot .. "/" .. tostring(relPath))
+        end
+
+        ExecuteOrderFromTable = function(order)
+            if type(order) ~= "table" then return false end
+            if orderFilterFn then
+                local okF, keep = pcall(orderFilterFn, orderFilterCtx, order)
+                if okF and keep == false then return false end
+            end
+            local unit = nil
+            if order.Units and order.Units["0"] then
+                unit = EntIndexToHScript(order.Units["0"])
+            elseif order.Units and order.Units[1] then
+                unit = EntIndexToHScript(order.Units[1])
+            elseif order.entindex_unit then
+                unit = EntIndexToHScript(order.entindex_unit)
+            end
+            if not unit or unit._null or not unit._alive then return false end
+            local ot = order.OrderType
+            if ot == DOTA_UNIT_ORDER_MOVE_TO_POSITION and order.Position then
+                unit:MoveToPosition(order.Position)
+                return true
+            elseif ot == DOTA_UNIT_ORDER_ATTACK_MOVE and order.Position then
+                unit:MoveToPositionAggressive(order.Position)
+                return true
+            elseif ot == DOTA_UNIT_ORDER_ATTACK_TARGET or ot == DOTA_UNIT_ORDER_MOVE_TO_TARGET then
+                local tgt = EntIndexToHScript(order.TargetIndex)
+                if tgt then unit:MoveToTargetToAttack(tgt); return true end
+            elseif ot == DOTA_UNIT_ORDER_STOP or ot == DOTA_UNIT_ORDER_HOLD_POSITION then
+                unit:Stop()
+                return true
+            elseif ot == DOTA_UNIT_ORDER_CAST_POSITION then
+                local ab = EntIndexToHScript(order.AbilityIndex) or unit:FindAbilityByName(order.AbilityName or "")
+                if ab then return unit:CastAbilityOnPosition(order.Position, ab, order.Issuer or unit._playerId) end
+            elseif ot == DOTA_UNIT_ORDER_CAST_TARGET then
+                local ab = EntIndexToHScript(order.AbilityIndex) or unit:FindAbilityByName(order.AbilityName or "")
+                local tgt = EntIndexToHScript(order.TargetIndex)
+                if ab and tgt then return unit:CastAbilityOnTarget(tgt, ab, order.Issuer or unit._playerId) end
+            elseif ot == DOTA_UNIT_ORDER_CAST_NO_TARGET then
+                local ab = EntIndexToHScript(order.AbilityIndex) or unit:FindAbilityByName(order.AbilityName or "")
+                if ab then return unit:CastAbilityNoTarget(ab, order.Issuer or unit._playerId) end
+            elseif ot == DOTA_UNIT_ORDER_CAST_TOGGLE then
+                local ab = EntIndexToHScript(order.AbilityIndex) or unit:FindAbilityByName(order.AbilityName or "")
+                if ab and ab.ToggleAbility then ab:ToggleAbility(); return true end
+            end
+            return false
+        end
+
+        ParticleManager = {
+            CreateParticle = function(_, path, attach, owner)
+                local id = nextParticleId
+                nextParticleId = nextParticleId + 1
+                stats.particlesCreated = stats.particlesCreated + 1
+                activeParticles[id] = { id = id, path = path, attach = attach, owner = owner, destroyed = false, released = false, cps = {} }
+                return id
+            end,
+            CreateParticleForPlayer = function(self, path, attach, owner)
+                return self:CreateParticle(path, attach, owner)
+            end,
+            SetParticleControl = function(_, id, cp, val)
+                local p = activeParticles[id]
+                if p and not p.destroyed then p.cps[cp] = val end
+            end,
+            SetParticleControlEnt = function(_, id, cp, ent)
+                local p = activeParticles[id]
+                if p and not p.destroyed then p.cps[cp] = ent and ent:GetAbsOrigin() or nil end
+            end,
+            SetParticleControlForward = function() end,
+            DestroyParticle = function(_, id) destroyParticleInternal(id) end,
+            ReleaseParticleIndex = function(_, id)
+                local p = activeParticles[id]
+                if p then p.released = true end
+            end,
+        }
+
+        ProjectileManager = {
+            CreateTrackingProjectile = function(_, projOpts)
+                if type(projOpts) ~= "table" or not projOpts.Target then return nil end
+                nextProjId = nextProjId + 1
+                local id = nextProjId
+                local src = projOpts.Source
+                local startPos = projOpts.vSourceLoc and newVector(projOpts.vSourceLoc.x, projOpts.vSourceLoc.y, projOpts.vSourceLoc.z)
+                    or (src and not src._null and (src:GetAbsOrigin() + newVector(0, 0, 70)))
+                    or newVector(0, 0, 0)
+                activeTrackProjs[id] = {
+                    id = id,
+                    isAttack = false,
+                    source = src,
+                    target = projOpts.Target,
+                    ability = projOpts.Ability,
+                    pos = startPos,
+                    speed = math.max(50, tonumber(projOpts.iMoveSpeed) or 900),
+                    dodgeable = projOpts.bDodgeable ~= false,
+                    extraData = projOpts.ExtraData,
+                }
+                stats.projectilesFired = stats.projectilesFired + 1
+                return id
+            end,
+            CreateLinearProjectile = function(_, projOpts)
+                if type(projOpts) ~= "table" then return nil end
+                nextProjId = nextProjId + 1
+                local id = nextProjId
+                local spawn = projOpts.vSpawnOrigin or newVector(0, 0, 0)
+                local vel = projOpts.vVelocity or newVector(600, 0, 0)
+                activeLinProjs[id] = {
+                    id = id,
+                    source = projOpts.Source,
+                    team = (projOpts.Source and projOpts.Source.GetTeamNumber and projOpts.Source:GetTeamNumber()) or DOTA_TEAM_GOODGUYS,
+                    ability = projOpts.Ability,
+                    pos = newVector(spawn.x, spawn.y, spawn.z),
+                    vel = newVector(vel.x, vel.y, vel.z),
+                    distance = tonumber(projOpts.fDistance) or 1000,
+                    traveled = 0,
+                    startRadius = tonumber(projOpts.fStartRadius) or 100,
+                    endRadius = tonumber(projOpts.fEndRadius) or tonumber(projOpts.fStartRadius) or 100,
+                    deleteOnHit = projOpts.bDeleteOnHit == true,
+                    hitSet = {},
+                    extraData = projOpts.ExtraData,
+                }
+                stats.projectilesFired = stats.projectilesFired + 1
+                return id
+            end,
+            DestroyLinearProjectile = function(_, id) activeLinProjs[id] = nil end,
+            DestroyTrackingProjectile = function(_, id) activeTrackProjs[id] = nil end,
+            ProjectileDodge = function(_, unit)
+                for id, pr in pairs(activeTrackProjs) do
+                    if pr.target == unit and pr.dodgeable ~= false then
+                        activeTrackProjs[id] = nil
+                    end
+                end
+            end,
+        }
+
+        EmitSoundOn = function(s, u) soundLog[#soundLog + 1] = { t = now, op = "start", sound = s, unit = u and u._name or nil } end
+        EmitSoundOnLocationWithCaster = function(_, s) soundLog[#soundLog + 1] = { t = now, op = "loc", sound = s } end
+        StopSoundOn = function(s, u) soundLog[#soundLog + 1] = { t = now, op = "stop", sound = s, unit = u and u._name or nil } end
+        EmitSoundOnClient = function() end
+        ScreenShake = function() end
+        DebugDrawCircle = function() end
+        DebugDrawLine = function() end
+        DebugDrawBox = function() end
+        PrecacheResource = function() end
+        PrecacheUnitByNameSync = function() end
+        PrecacheItemByNameSync = function() end
+        PrecacheModel = function() end
+        AddFOWViewer = function() end
+        SendToServerConsole = function() end
+        Say = function() end
+
+        CustomGameEventManager = {
+            RegisterListener = function(_, name, fn) customEventListeners[name] = fn; return 1 end,
+            Send_ServerToAllClients = function() end,
+            Send_ServerToPlayer = function() end,
+        }
+        CustomNetTables = {
+            SetTableValue = function(_, tbl, key, val)
+                netTables[tbl] = netTables[tbl] or {}
+                netTables[tbl][key] = val
+            end,
+            GetTableValue = function(_, tbl, key)
+                return netTables[tbl] and netTables[tbl][key] or nil
+            end,
+        }
+        Entities = {
+            FindByName = function() return nil end,
+            FindByClassname = function() return nil end,
+            FindAllByClassname = function() return {} end,
+            FindAllInSphere = function() return {} end,
+            FindAllByName = function() return {} end,
+        }
+        PlayerResource = {
+            IsValidPlayerID = function(_, id) return type(id) == "number" and id >= 0 and id < 4 end,
+            GetTeam = function() return DOTA_TEAM_GOODGUYS end,
+            GetSelectedHeroEntity = function(_, id) return playerHeroes[id] end,
+            SetCameraTarget = function(_, id, ent) cameraTargets[id] = ent end,
+            GetPlayer = function() return nil end,
+            GetPlayerCountForTeam = function()
+                local c = 0
+                for _, h in pairs(playerHeroes) do if h and not h._null then c = c + 1 end end
+                return c
+            end,
+            ReplaceHeroWith = function(_, id, name)
+                return makeUnit(name, newVector(0, 0, groundZ(0, 0)), DOTA_TEAM_GOODGUYS, true, id)
+            end,
+        }
+
+        local modeEntity = {
+            _thinks = contextThinks,
+            SetContextThink = function(_, key, fn, delay)
+                if fn == nil then
+                    contextThinks[key] = nil
+                else
+                    nextThinkSeq = nextThinkSeq + 1
+                    contextThinks[key] = { key = key, seq = nextThinkSeq, fn = fn, nextAt = now + math.max(0, tonumber(delay) or 0) }
+                end
+            end,
+            SetThink = function(self, fn, key, delay)
+                self:SetContextThink(key or "think", fn, delay)
+            end,
+            SetExecuteOrderFilter = function(_, fn, ctx) orderFilterFn, orderFilterCtx = fn, ctx end,
+            SetDamageFilter = function(_, fn, ctx) damageFilterFn, damageFilterCtx = fn, ctx end,
+            SetModifierGainedFilter = function(_, fn, ctx) modGainedFilterFn, modGainedFilterCtx = fn, ctx end,
+            SetModifyGoldFilter = function(_, fn, ctx) modifyGoldFilterFn, modifyGoldFilterCtx = fn, ctx end,
+            SetBuybackEnabled = function() end,
+            SetDaynightCycleDisabled = function() end,
+            SetFogOfWarDisabled = function() end,
+            SetUnseenFogOfWarEnabled = function() end,
+            SetCustomGameForceHero = function() end,
+            SetFixedRespawnTime = function() end,
+            SetCameraDistanceOverride = function() end,
+        }
+
+        GameRules = {
+            GetGameTime = function() return now end,
+            GetDOTATime = function() return now end,
+            State_Get = function() return DOTA_GAMERULES_STATE_GAME_IN_PROGRESS end,
+            IsGamePaused = function() return false end,
+            GetGameModeEntity = function() return modeEntity end,
+            SetCustomGameTeamMaxPlayers = function() end,
+            SetHeroRespawnEnabled = function() end,
+            SetCustomGameSetupTimeout = function() end,
+            SetHeroSelectionTime = function() end,
+            SetStrategyTime = function() end,
+            SetPreGameTime = function() end,
+            SetShowcaseTime = function() end,
+            SetGoldPerTick = function() end,
+            SetUseUniversalShopMode = function() end,
+            SetGameWinner = function() end,
+            SetTimeOfDay = function() end,
+            SendCustomMessage = function() end,
+        }
+    end
+
+    local function resetState(newSeed, newPhysics)
+        -- Cleanly destroy all existing entities and obstacles
+        for i = 1, #unitList do
+            local u = unitList[i]
+            if u and not u._null then u:RemoveSelf() end
+        end
+        now = 10.0
+        nextEntIdx = 100
+        nextThinkSeq = 0
+        nextProjId = 1
+        nextParticleId = 1
+        nextAttackRecord = 1
+        damageDepth = 0
+        unitList = {}
+        entitiesByIdx = {}
+        contextThinks = {}
+        activeParticles = {}
+        activeTrackProjs = {}
+        activeLinProjs = {}
+        playerHeroes = {}
+        cameraTargets = {}
+        soundLog = {}
+        eventLog = {}
+        stats = {
+            damageDealt = 0,
+            damageTaken = 0,
+            heroDamageTaken = 0,
+            enemyDamageTaken = 0,
+            kills = 0,
+            heroDeaths = 0,
+            enemyKills = 0,
+            abilitiesCast = 0,
+            attacksLanded = 0,
+            projectilesFired = 0,
+            particlesCreated = 0,
+            particlesDestroyed = 0,
+        }
+        if mapNav then mapNav:clearObstacles() end
+        if newPhysics then
+            for k, v in pairs(newPhysics) do physics[k] = v end
+        end
+        if newSeed ~= nil then setSeed(newSeed) end
+        -- Re-bind modeEntity._thinks to new contextThinks table
+        if GameRules and GameRules.GetGameModeEntity then
+            GameRules:GetGameModeEntity()._thinks = contextThinks
+        end
+    end
+
+    local adapter = {
+        install = install,
+        step = step,
+        setSeed = setSeed,
+        reset = resetState,
+        getTime = function() return now end,
+        getPhysics = function() return physics end,
+        setPhysics = function(p)
+            if p then for k, v in pairs(p) do physics[k] = v end end
+        end,
+        getMapNav = function() return mapNav end,
+        createHero = function(name, pos, teamNum, playerId)
+            return makeUnit(name, pos, teamNum or DOTA_TEAM_GOODGUYS, true, playerId or 0)
+        end,
+        getUnits = function() return unitList end,
+        getActiveProjectiles = function()
+            return { tracking = activeTrackProjs, linear = activeLinProjs }
+        end,
+        getActiveParticleCount = function()
+            local c = 0
+            for _, p in pairs(activeParticles) do if not p.destroyed then c = c + 1 end end
+            return c
+        end,
+        getEventLog = function() return eventLog end,
+        getSoundLog = function() return soundLog end,
+        getStats = function() return stats end,
+        getUnitKV = function(name) ensureKVLoaded(); return unitKV[name] end,
+        getAbilityKV = function(name) ensureKVLoaded(); return abilityKV[name] or BASE_ABILITY_KV[name] end,
+        clearGameEventListeners = function() gameEventListeners = {} end,
+        fireGameEvent = function(ev, payload) fireGameEvent(ev, payload) end,
+    }
+
+    return adapter
+end
+
+return S2Adapter

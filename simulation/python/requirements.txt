@@ -1,0 +1,7 @@
+# Winter Coop Simulation Lab — Python RL/MARL dependencies
+# Install CPU-only PyTorch wheels with:
+#   pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
+numpy>=1.26
+gymnasium>=1.0
+pettingzoo>=1.24
+torch>=2.2

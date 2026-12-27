@@ -1,0 +1,3429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Winter Coop Simulation Lab — 2D Tactical Observer</title>
+<style>
+  :root {
+    --bg: #080d14;
+    --panel: #101824;
+    --panel-alt: #0c131d;
+    --border: #1e2d40;
+    --text: #dce6f2;
+    --muted: #7f93ad;
+    --accent: #38bdf8;
+    --good: #22c55e;
+    --warn: #f59e0b;
+    --bad: #ef4444;
+    --crimson: #e11d48;
+    --purple: #a855f7;
+    --font-ui: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-mono: "Cascadia Code", "Consolas", "SFMono-Regular", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    overflow: hidden;
+  }
+
+  .app {
+    display: grid;
+    grid-template-rows: auto auto 1fr auto;
+    height: 100vh;
+  }
+  .app.metrics-mode {
+    grid-template-rows: auto 1fr;
+  }
+  .hidden { display: none !important; }
+
+  /* View tabs */
+  .view-tabs {
+    display: inline-flex;
+    background: #0a111a;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .view-tab {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .view-tab:hover {
+    background: #142030;
+    border-color: transparent;
+    color: var(--text);
+  }
+  .view-tab.active {
+    background: #0c3552;
+    border-color: #0284c7;
+    color: #e0f2fe;
+  }
+
+  /* Header provenance bar */
+  .prov-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 5px 14px;
+    background: var(--panel-alt);
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px;
+  }
+  .prov-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #0f1825;
+    border: 1px solid #1c2c3f;
+    border-radius: 4px;
+    padding: 2px 7px;
+  }
+  .prov-chip .pk {
+    color: var(--muted);
+    font-size: 10.5px;
+  }
+  .prov-chip .pv {
+    font-family: var(--font-mono);
+    color: #e2ecf8;
+    font-size: 11px;
+  }
+  .prov-right {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .proto-note {
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    border-radius: 4px;
+    padding: 1px 6px;
+  }
+
+  /* Active preset highlight */
+  button.preset-active {
+    background: #0d3a4a;
+    border-color: #38bdf8;
+    color: #e0f2fe;
+  }
+
+  /* Header toolbar */
+  header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-right: 10px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: #eaf2fb;
+  }
+  .brand span {
+    font-size: 11px;
+    color: var(--accent);
+    font-family: var(--font-mono);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    background: rgba(56, 189, 248, 0.08);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+
+  button, .file-btn {
+    background: #172334;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-family: var(--font-ui);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  button:hover, .file-btn:hover {
+    background: #1f3046;
+    border-color: #365070;
+  }
+  button.primary, .file-btn.primary {
+    background: #0c3552;
+    border-color: #0284c7;
+    color: #e0f2fe;
+  }
+  button.primary:hover, .file-btn.primary:hover {
+    background: #0e4469;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .file-btn input[type="file"] { display: none; }
+
+  .toggles {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+  .toggle-lbl {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.5px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .toggle-lbl input { accent-color: var(--accent); margin: 0; }
+
+  /* Main split */
+  main {
+    display: grid;
+    grid-template-columns: 1fr 330px;
+    min-height: 0;
+  }
+
+  .canvas-wrap {
+    position: relative;
+    background: radial-gradient(circle at 50% 50%, #0d1622 0%, #070b11 100%);
+    overflow: hidden;
+    min-width: 0;
+    min-height: 0;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+  }
+  canvas.dragging { cursor: grabbing; }
+
+  .hud-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: rgba(12, 19, 29, 0.86);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    pointer-events: none;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+  .hud-hint {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    font-size: 11px;
+    color: rgba(127, 147, 173, 0.78);
+    font-family: var(--font-mono);
+    pointer-events: none;
+  }
+  .legend {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    background: rgba(12, 19, 29, 0.86);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 9px;
+    display: flex;
+    gap: 9px;
+    flex-wrap: wrap;
+    max-width: 390px;
+    font-size: 11px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .leg-item { display: inline-flex; align-items: center; gap: 4px; }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  .empty-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .empty-card {
+    background: rgba(12, 19, 29, 0.92);
+    border: 1px dashed #2e4663;
+    border-radius: 10px;
+    padding: 18px 24px;
+    max-width: 440px;
+    text-align: center;
+    pointer-events: auto;
+  }
+  .empty-card h2 {
+    margin: 0 0 8px;
+    font-size: 15px;
+    color: #eaf2fb;
+  }
+  .empty-card p {
+    margin: 0 0 12px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+  .empty-card code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--accent);
+    background: rgba(56, 189, 248, 0.08);
+    padding: 1px 5px;
+    border-radius: 3px;
+  }
+  .status-banner {
+    position: absolute;
+    bottom: 32px;
+    left: 10px;
+    background: rgba(127, 29, 29, 0.92);
+    border: 1px solid #ef4444;
+    color: #fee2e2;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    max-width: 460px;
+    display: none;
+  }
+  .drop-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 25, 42, 0.78);
+    border: 3px dashed var(--accent);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    font-weight: 600;
+    color: #e0f2fe;
+    z-index: 999;
+    pointer-events: none;
+  }
+  .drop-overlay.active { display: flex; }
+
+  /* Side panel */
+  aside {
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .sec {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .sec h3 {
+    margin: 0 0 7px;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .kv-grid {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 10px;
+    font-size: 11.5px;
+  }
+  .kv-grid .k { color: var(--muted); }
+  .kv-grid .v {
+    font-family: var(--font-mono);
+    text-align: right;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    border: 1px solid transparent;
+  }
+  .badge-victory { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.45); color: #86efac; }
+  .badge-defeat { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+  .badge-timeout { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: #fde68a; }
+  .badge-neutral { background: rgba(148, 163, 184, 0.14); border-color: rgba(148, 163, 184, 0.35); color: #cbd5e1; }
+  .badge-phase { background: rgba(168, 85, 247, 0.15); border-color: rgba(168, 85, 247, 0.42); color: #d8b4fe; }
+
+  .intensity-bar {
+    height: 7px;
+    background: #0a1018;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+    margin-top: 6px;
+  }
+  .intensity-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #22c55e, #eab308, #ef4444);
+    transition: width 0.08s linear;
+  }
+
+  .counts-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .stat-box {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 6px 5px;
+    text-align: center;
+  }
+  .stat-box .num {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .stat-box .lbl {
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .events-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .ev-row {
+    background: var(--panel-alt);
+    border: 1px solid #172434;
+    border-left: 3px solid #475569;
+    border-radius: 3px;
+    padding: 3px 6px;
+    cursor: pointer;
+    display: grid;
+    grid-template-columns: 44px 1fr;
+    gap: 6px;
+  }
+  .ev-row:hover { border-color: #365070; }
+  .ev-row .et { color: var(--muted); }
+  .ev-row .em { word-break: break-word; }
+  .ev-cast { border-left-color: #38bdf8; }
+  .ev-death { border-left-color: #ef4444; }
+  .ev-stage, .ev-phase { border-left-color: #a855f7; }
+  .ev-warn, .ev-hang, .ev-softlock { border-left-color: #f59e0b; }
+  .ev-damage { border-left-color: #f97316; }
+
+  .summary-stages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+  }
+  .stage-chip {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    padding: 2px 6px;
+    border-radius: 4px;
+    color: #b9cae0;
+  }
+
+  /* Bottom playback bar */
+  footer {
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .scrub-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 140px;
+  }
+  input[type="range"] {
+    flex: 1;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .time-readout {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: #cfe0f4;
+    min-width: 132px;
+    text-align: right;
+  }
+  select {
+    background: #172334;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 4px 7px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  /* Training & Eval panel */
+  .metrics-view {
+    overflow-y: auto;
+    min-height: 0;
+    padding: 14px 16px 28px;
+    background: radial-gradient(circle at 18% 0%, #0e1928 0%, #070b11 65%);
+  }
+  .metrics-inner {
+    max-width: 1420px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .metrics-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .metrics-toolbar-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .metrics-divider {
+    width: 1px;
+    height: 22px;
+    background: var(--border);
+    margin: 0 4px;
+  }
+  .metrics-status-strip {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .metrics-pill {
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--panel-alt);
+  }
+  .metrics-pill.ok {
+    border-color: rgba(34, 197, 94, 0.42);
+    background: rgba(34, 197, 94, 0.12);
+    color: #86efac;
+  }
+  .metrics-banner {
+    background: rgba(127, 29, 29, 0.85);
+    border: 1px solid #ef4444;
+    color: #fee2e2;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    display: none;
+  }
+  .metrics-warn {
+    background: rgba(120, 53, 15, 0.45);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #fde68a;
+    padding: 7px 12px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-family: var(--font-mono);
+    display: none;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(180px, 1fr));
+    gap: 10px;
+  }
+  .kpi-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .kpi-card .kl {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .kpi-card .kv {
+    font-family: var(--font-mono);
+    font-size: 18px;
+    font-weight: 600;
+    color: #edf5ff;
+  }
+  .kpi-card .ks {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 3px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .charts-grid {
+    display: grid;
+    grid-template-columns: 1.12fr 1fr;
+    gap: 14px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    min-width: 0;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .card-head h2 {
+    margin: 0;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #cfe0f4;
+  }
+  .card-sub {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .card-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .chart-box {
+    position: relative;
+    height: 290px;
+    background: var(--panel-alt);
+    border: 1px solid #182638;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .chart-box canvas {
+    cursor: crosshair;
+  }
+  .chart-tooltip {
+    position: absolute;
+    pointer-events: none;
+    background: rgba(8, 13, 20, 0.95);
+    border: 1px solid #355070;
+    border-radius: 5px;
+    padding: 6px 8px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #e6f0fc;
+    white-space: pre;
+    display: none;
+    z-index: 10;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+  .chart-legend {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .chart-leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .swatch {
+    width: 11px;
+    height: 4px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+  .table-scroll {
+    overflow-x: auto;
+    border: 1px solid #182638;
+    border-radius: 6px;
+    background: var(--panel-alt);
+  }
+  table.data-tbl {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+  table.data-tbl th,
+  table.data-tbl td {
+    padding: 7px 9px;
+    border-bottom: 1px solid #172434;
+    text-align: right;
+    white-space: nowrap;
+  }
+  table.data-tbl th:first-child,
+  table.data-tbl td:first-child,
+  table.data-tbl th.txt-left,
+  table.data-tbl td.txt-left {
+    text-align: left;
+  }
+  table.data-tbl th {
+    background: #0d1622;
+    color: var(--muted);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-weight: 600;
+    position: sticky;
+    top: 0;
+  }
+  table.data-tbl tbody tr:last-child td { border-bottom: none; }
+  table.data-tbl tbody tr:hover { background: rgba(56, 189, 248, 0.05); }
+  table.data-tbl tr.row-nominal td:first-child { border-left: 3px solid #38bdf8; }
+  table.data-tbl tr.row-stress td:first-child { border-left: 3px solid #f59e0b; }
+  .val-good { color: #86efac; }
+  .val-bad { color: #fca5a5; }
+  .val-muted { color: var(--muted); }
+  .val-sub {
+    display: block;
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .eff-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    justify-content: flex-end;
+  }
+  .eff-bar {
+    width: 68px;
+    height: 7px;
+    background: #08101a;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .eff-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #0284c7, #22c55e);
+  }
+  .tables-split {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 14px;
+  }
+  .empty-tbl-cell {
+    text-align: center !important;
+    color: var(--muted);
+    padding: 16px !important;
+    font-family: var(--font-ui);
+  }
+
+  @media (max-width: 1120px) {
+    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .charts-grid, .tables-split { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; grid-template-rows: 1fr 260px; }
+    aside { border-left: none; border-top: 1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+<div class="drop-overlay" id="dropOverlay">Drop simulation trace, training_metrics, or evaluation_report JSON</div>
+
+<div class="app" id="appRoot">
+  <header>
+    <div class="brand">
+      <h1>Winter Coop Sim Observer</h1>
+      <span>inner_3840</span>
+    </div>
+
+    <div class="view-tabs" role="tablist" aria-label="Observer views">
+      <button id="tabArena" type="button" class="view-tab active" role="tab" aria-selected="true">Arena View</button>
+      <button id="tabMetrics" type="button" class="view-tab" role="tab" aria-selected="false">Training &amp; Eval</button>
+    </div>
+
+    <div id="arenaHeaderControls" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <label class="file-btn primary">
+        Load Trace JSON
+        <input type="file" id="fileInput" accept=".json,application/json">
+      </label>
+      <button id="btnLoadDemoLua" type="button" title="Fetch ../artifacts/demo_run_trace.json (requires local HTTP server)">
+        Demo: Trained Lua
+      </button>
+      <button id="btnLoadDemoBaseline" type="button" title="Fetch ../artifacts/demo_baseline_trace.json (requires local HTTP server)">
+        Demo: Baseline HordeAI
+      </button>
+      <button id="btnResetView" type="button" title="Reset pan/zoom (R)">Reset View</button>
+    </div>
+
+    <div class="toggles" id="arenaToggles">
+      <label class="toggle-lbl"><input type="checkbox" id="tgTargets" checked> Target lines</label>
+      <label class="toggle-lbl"><input type="checkbox" id="tgMoves" checked> Move arrows</label>
+      <label class="toggle-lbl"><input type="checkbox" id="tgLabels" checked> AI labels</label>
+      <label class="toggle-lbl"><input type="checkbox" id="tgGrid" checked> 8x8 grid</label>
+      <label class="toggle-lbl"><input type="checkbox" id="tgHazards" checked> Hazards</label>
+      <label class="toggle-lbl"><input type="checkbox" id="tgRooms" checked> Doorways</label>
+    </div>
+  </header>
+
+  <div class="prov-bar" id="provenanceBar">
+    <span class="prov-chip"><span class="pk">policy</span><span class="pv" id="provPolicy">-</span></span>
+    <span class="prov-chip"><span class="pk">seed</span><span class="pv" id="provSeed">-</span></span>
+    <span class="prov-chip"><span class="pk">hero_strategy</span><span class="pv" id="provHeroStrategy">-</span></span>
+    <span class="prov-chip"><span class="pk">outcome</span><span id="provOutcome" class="badge badge-neutral">IDLE</span></span>
+    <span class="prov-chip"><span class="pk">replay_hash</span><span class="pv" id="provReplayHash">-</span></span>
+    <span class="prov-chip"><span class="pk">duration_s</span><span class="pv" id="provDuration">-</span></span>
+    <div class="prov-right">
+      <span id="provSource">no trace loaded</span>
+      <span id="protoNotice" class="proto-note hidden">file:// mode: use file picker or drag/drop</span>
+    </div>
+  </div>
+
+  <main id="arenaMain">
+    <div class="canvas-wrap" id="canvasWrap">
+      <canvas id="arenaCanvas"></canvas>
+
+      <div class="hud-badge" id="hudBadge">
+        <span id="hudStage">NO TRACE LOADED</span>
+        <span id="hudTime" style="color:var(--accent)">t = 0.00s</span>
+      </div>
+
+      <div class="legend">
+        <span class="leg-item"><span class="dot" style="background:#38bdf8"></span>hero</span>
+        <span class="leg-item"><span class="dot" style="background:#f97316"></span>melee</span>
+        <span class="leg-item"><span class="dot" style="background:#eab308"></span>ranged</span>
+        <span class="leg-item"><span class="dot" style="background:#a855f7"></span>caster</span>
+        <span class="leg-item"><span class="dot" style="background:#22c55e"></span>support</span>
+        <span class="leg-item"><span class="dot" style="background:#ef4444"></span>captain</span>
+        <span class="leg-item"><span class="dot" style="background:#f43f5e;border:1px solid #ffe4e6"></span>boss</span>
+      </div>
+
+      <div class="empty-overlay" id="emptyOverlay">
+        <div class="empty-card">
+          <h2>No Simulation Trace Loaded</h2>
+          <p>
+            Drop a JSON trace file anywhere onto this window, click <strong>Load Trace JSON</strong>,
+            or serve <code>simulation/</code> over local HTTP and click
+            <strong>Demo: Trained Lua</strong> (<code>../artifacts/demo_run_trace.json</code>) or
+            <strong>Demo: Baseline HordeAI</strong> (<code>../artifacts/demo_baseline_trace.json</code>).
+          </p>
+          <p style="font-size:11.5px;margin-bottom:0">
+            Schema: <code>{ meta, summary, frames[] }</code> &middot; Arena blueprint shown behind (+Y North, +X East).
+          </p>
+        </div>
+      </div>
+
+      <div class="status-banner" id="statusBanner"></div>
+      <div class="hud-hint">Scroll: zoom &middot; Drag: pan &middot; Click unit: inspect &middot; Space: play/pause &middot; &larr;/&rarr;: step</div>
+    </div>
+
+    <aside>
+      <section class="sec">
+        <h3>Run Metadata <span id="outcomeBadge" class="badge badge-neutral">IDLE</span></h3>
+        <div class="kv-grid">
+          <div class="k">Seed</div><div class="v" id="metaSeed">-</div>
+          <div class="k">Policy</div><div class="v" id="metaPolicy">-</div>
+          <div class="k">Hero Strategy</div><div class="v" id="metaHeroStrategy">-</div>
+          <div class="k">Base SHA</div><div class="v" id="metaSha">-</div>
+          <div class="k">Duration</div><div class="v" id="metaDuration">-</div>
+          <div class="k">Frames</div><div class="v" id="metaFrames">0</div>
+          <div class="k">Replay Hash</div><div class="v" id="metaHash">-</div>
+        </div>
+      </section>
+
+      <section class="sec">
+        <h3>AI Director <span id="dirPhase" class="badge badge-phase">-</span></h3>
+        <div class="kv-grid">
+          <div class="k">Intensity</div><div class="v" id="dirIntensity">0.00</div>
+          <div class="k">Active Tokens</div><div class="v" id="dirTokens">0</div>
+          <div class="k">Stage</div><div class="v" id="curStage">-</div>
+        </div>
+        <div class="intensity-bar"><div class="intensity-fill" id="dirIntensityBar"></div></div>
+      </section>
+
+      <section class="sec">
+        <h3>Force Counts</h3>
+        <div class="counts-row">
+          <div class="stat-box"><div class="num" id="cntHeroes" style="color:#38bdf8">0/0</div><div class="lbl">Heroes</div></div>
+          <div class="stat-box"><div class="num" id="cntEnemies" style="color:#f97316">0/0</div><div class="lbl">Enemies</div></div>
+          <div class="stat-box"><div class="num" id="cntBosses" style="color:#f43f5e">0</div><div class="lbl">Bosses</div></div>
+          <div class="stat-box"><div class="num" id="cntHazards" style="color:#eab308">0</div><div class="lbl">Hazards</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="inspectSec">
+        <h3>Selected Unit <span id="selClear" style="cursor:pointer;color:var(--accent);display:none">clear</span></h3>
+        <div id="inspectBody" style="color:var(--muted);font-size:11.5px">Click any unit on the canvas to inspect state.</div>
+      </section>
+
+      <section class="sec" style="flex:1;min-height:120px">
+        <h3>Recent Events <span id="evCount" style="font-family:var(--font-mono);color:var(--muted)">0</span></h3>
+        <div class="events-list" id="eventsList"></div>
+      </section>
+
+      <section class="sec">
+        <h3>Summary Metrics</h3>
+        <div class="kv-grid" id="summaryMetrics"></div>
+        <div class="summary-stages" id="summaryStages"></div>
+      </section>
+    </aside>
+  </main>
+
+  <section class="metrics-view hidden" id="metricsView" aria-label="Training and evaluation metrics">
+    <div class="metrics-inner">
+      <div class="metrics-toolbar">
+        <div class="metrics-toolbar-group">
+          <label class="file-btn primary">
+            Load Training JSON
+            <input type="file" id="fileInputTraining" accept=".json,application/json">
+          </label>
+          <button id="btnLoadTraining" type="button" title="Fetch ../artifacts/training_metrics.json (requires local HTTP server)">
+            Quick: training_metrics.json
+          </button>
+        </div>
+
+        <div class="metrics-divider"></div>
+
+        <div class="metrics-toolbar-group">
+          <label class="file-btn primary">
+            Load Eval JSON
+            <input type="file" id="fileInputEval" accept=".json,application/json">
+          </label>
+          <button id="btnLoadEval" type="button" title="Fetch ../artifacts/evaluation_report.json (requires local HTTP server)">
+            Quick: evaluation_report.json
+          </button>
+        </div>
+
+        <div class="metrics-status-strip">
+          <span class="metrics-pill" id="pillTraining">training: not loaded</span>
+          <span class="metrics-pill" id="pillEval">eval: not loaded</span>
+        </div>
+      </div>
+
+      <div class="metrics-banner" id="metricsStatusBanner"></div>
+      <div class="metrics-warn" id="metricsWarnings"></div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kl">Best Eval Tactical Score</div>
+          <div class="kv" id="kpiBestScore">-</div>
+          <div class="ks" id="kpiBestSub">load training_metrics.json</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kl">Training Scale</div>
+          <div class="kv" id="kpiTrainSteps">-</div>
+          <div class="ks" id="kpiTrainSub">env steps / transitions</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kl">Lua Export Parity</div>
+          <div class="kv" id="kpiParity">-</div>
+          <div class="ks" id="kpiParitySub">argmax agreement / max diff</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kl">Eval Stress Retention</div>
+          <div class="kv" id="kpiRetention">-</div>
+          <div class="ks" id="kpiRetentionSub">load evaluation_report.json</div>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Learning Curve (Eval Checkpoints)</h2>
+              <div class="card-sub" id="lcSubtitle">Load training_metrics.json to plot eval_history</div>
+            </div>
+            <div class="card-controls">
+              <label class="toggle-lbl"><input type="checkbox" id="tgLcAutoY"> Zoom Y</label>
+            </div>
+          </div>
+          <div class="chart-box" id="lcChartWrap">
+            <canvas id="learningCurveCanvas"></canvas>
+            <div class="chart-tooltip" id="lcTooltip"></div>
+          </div>
+          <div class="chart-legend" id="lcLegend">
+            <span class="chart-leg-item"><span class="swatch" style="background:#38bdf8"></span>tactical_score</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#22c55e"></span>angular_spread</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#a855f7"></span>role_fidelity</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#f97316"></span>clumping_rate</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Action Distribution (A0..A8)</h2>
+              <div class="card-sub" id="adSubtitle">Load evaluation_report.json to compare policies</div>
+            </div>
+            <div class="card-controls">
+              <select id="actionRegimeSelect" title="Evaluation regime">
+                <option value="nominal" selected>Nominal</option>
+                <option value="stress">Stress</option>
+              </select>
+            </div>
+          </div>
+          <div class="chart-box" id="adChartWrap">
+            <canvas id="actionDistCanvas"></canvas>
+            <div class="chart-tooltip" id="adTooltip"></div>
+          </div>
+          <div class="chart-legend" id="adLegend">
+            <span class="chart-leg-item"><span class="swatch" style="background:#38bdf8"></span>rl_dr</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#22c55e"></span>exported_lua</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#f97316"></span>rl_nodr</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Baseline vs Trained Comparison</h2>
+            <div class="card-sub" id="cmpSubtitle">Nominal &amp; Sim-to-Real Stress regimes, paired delta vs baseline, retention %</div>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-tbl">
+            <thead>
+              <tr>
+                <th>Policy</th>
+                <th class="txt-left">Regime</th>
+                <th>Tactical Score</th>
+                <th>&Delta; vs Base</th>
+                <th>Retention %</th>
+                <th>Spread</th>
+                <th>Role Fid.</th>
+                <th>Clumping</th>
+                <th>Pressure</th>
+                <th>Stall</th>
+                <th>Deaths</th>
+                <th>Outcomes (V/D/T)</th>
+              </tr>
+            </thead>
+            <tbody id="comparisonTableBody">
+              <tr><td colspan="12" class="empty-tbl-cell">Load evaluation_report.json to inspect baseline vs trained comparisons.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="tables-split">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Sim-to-Real Retention Breakdown</h2>
+              <div class="card-sub">Stress / Nominal % per key metric (lower-is-better ratios noted)</div>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-tbl">
+              <thead>
+                <tr>
+                  <th>Policy</th>
+                  <th>Tactical</th>
+                  <th>Spread</th>
+                  <th>Role Fid.</th>
+                  <th>Clumping*</th>
+                  <th>Pressure</th>
+                  <th>Stall*</th>
+                </tr>
+              </thead>
+              <tbody id="retentionTableBody">
+                <tr><td colspan="7" class="empty-tbl-cell">No sim_to_real retention data loaded.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Parallel Throughput Scaling</h2>
+              <div class="card-sub" id="tpSubtitle">LuaJIT worker benchmark from evaluation_report.json</div>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-tbl">
+              <thead>
+                <tr>
+                  <th>Workers</th>
+                  <th>Steps/W</th>
+                  <th>Wall (s)</th>
+                  <th>Env/s</th>
+                  <th>Sim s/s</th>
+                  <th>Agent/s</th>
+                  <th>Efficiency</th>
+                </tr>
+              </thead>
+              <tbody id="throughputTableBody">
+                <tr><td colspan="7" class="empty-tbl-cell">No throughput_benchmark data loaded.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer id="arenaFooter">
+    <button id="btnStart" type="button" title="Jump to start" disabled>|&lt;</button>
+    <button id="btnPrev" type="button" title="Previous frame (Left Arrow)" disabled>&lt;</button>
+    <button id="btnPlay" type="button" class="primary" title="Play / Pause (Space)" disabled style="min-width:68px">Play</button>
+    <button id="btnNext" type="button" title="Next frame (Right Arrow)" disabled>&gt;</button>
+    <select id="speedSelect" title="Playback speed">
+      <option value="0.5">0.5x</option>
+      <option value="1" selected>1x</option>
+      <option value="2">2x</option>
+      <option value="4">4x</option>
+    </select>
+
+    <div class="scrub-wrap">
+      <input type="range" id="scrubber" min="0" max="0" value="0" step="1" disabled>
+      <div class="time-readout" id="timeReadout">0.00 / 0.00s (0/0)</div>
+    </div>
+  </footer>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const DEFAULT_ARENA = {
+    court_half: 1920,
+    curb_half: 2160,
+    court_limit: 1720
+  };
+
+  const ROLE_COLORS = {
+    hero: "#38bdf8",
+    melee: "#f97316",
+    ranged: "#eab308",
+    caster: "#a855f7",
+    support: "#22c55e",
+    captain: "#ef4444",
+    boss: "#f43f5e"
+  };
+
+  const ACTION_SHORT = {
+    ENGAGE_PRIMARY_DIRECT: "ENGAGE",
+    FLANK_LEFT_PRIMARY: "FLANK_L",
+    FLANK_RIGHT_PRIMARY: "FLANK_R",
+    SWITCH_ALT_HERO: "SW_ALT",
+    STANDOFF_KITE_SMART: "KITE",
+    ORBIT_PRESSURE: "ORBIT",
+    SUPPORT_CLUSTER: "CLUSTER",
+    EVADE_HAZARD_SAFE: "EVADE",
+    COORDINATED_HOLD_STRIKE: "HOLD_STRIKE"
+  };
+
+  const DEFAULT_ACTION_NAMES = [
+    "ENGAGE_PRIMARY_DIRECT",
+    "FLANK_LEFT_PRIMARY",
+    "FLANK_RIGHT_PRIMARY",
+    "SWITCH_ALT_HERO",
+    "STANDOFF_KITE_SMART",
+    "ORBIT_PRESSURE",
+    "SUPPORT_CLUSTER",
+    "EVADE_HAZARD_SAFE",
+    "COORDINATED_HOLD_STRIKE"
+  ];
+
+  const ACTION_SHORT_BY_IDX = [
+    "ENGAGE",
+    "FLANK_L",
+    "FLANK_R",
+    "SW_ALT",
+    "KITE",
+    "ORBIT",
+    "CLUSTER",
+    "EVADE",
+    "HOLD_STRIKE"
+  ];
+
+  const LC_SERIES = [
+    { key: "tactical_score", label: "tactical_score", color: "#38bdf8", dash: [], get: (s) => numOrNull(s.tactical_score) },
+    { key: "angular_spread", label: "angular_spread", color: "#22c55e", dash: [], get: (s) => numOrNull(s.metrics && s.metrics.angular_spread) },
+    { key: "role_fidelity", label: "role_fidelity", color: "#a855f7", dash: [], get: (s) => numOrNull(s.metrics && s.metrics.role_fidelity) },
+    { key: "clumping_rate", label: "clumping_rate", color: "#f97316", dash: [5, 4], get: (s) => numOrNull(s.metrics && s.metrics.clumping_rate) }
+  ];
+
+  const AD_SERIES = [
+    { key: "rl_dr", label: "rl_dr", color: "#38bdf8" },
+    { key: "exported_lua", label: "exported_lua", color: "#22c55e" },
+    { key: "rl_nodr", label: "rl_nodr", color: "#f97316" }
+  ];
+
+  const state = {
+    activeTab: "arena",
+    trace: null,
+    traceSource: "",
+    activePreset: null,
+    arena: Object.assign({}, DEFAULT_ARENA),
+    frames: [],
+    frameIndex: 0,
+    playbackTime: 0,
+    playing: false,
+    speed: 1,
+    lastRafTs: 0,
+    selectedUnitId: null,
+    hoveredUnitId: null,
+    // Camera (pan in world units, zoom multiplier where 1.0 fits curb_half comfortably)
+    camX: 0,
+    camY: 0,
+    zoom: 1.0,
+    dragging: false,
+    dragStartX: 0,
+    dragStartY: 0,
+    dragCamX: 0,
+    dragCamY: 0,
+    dragMoved: false,
+    // Cumulative events precomputed with frameIndex
+    eventIndex: [],
+    // Training & evaluation artifacts
+    training: null,
+    trainingSource: "",
+    evaluation: null,
+    evaluationSource: "",
+    actionRegime: "nominal",
+    lcHoverIdx: -1,
+    lcPoints: [],
+    adHoverIdx: -1,
+    adGroups: []
+  };
+
+  // DOM helpers
+  const el = (id) => document.getElementById(id);
+  const canvas = el("arenaCanvas");
+  const ctx = canvas.getContext("2d");
+  const canvasWrap = el("canvasWrap");
+
+  const toggles = {
+    targets: el("tgTargets"),
+    moves: el("tgMoves"),
+    labels: el("tgLabels"),
+    grid: el("tgGrid"),
+    hazards: el("tgHazards"),
+    rooms: el("tgRooms")
+  };
+
+  function showError(msg) {
+    const banner = el("statusBanner");
+    banner.textContent = msg;
+    banner.style.display = "block";
+    window.clearTimeout(showError._t);
+    showError._t = window.setTimeout(() => { banner.style.display = "none"; }, 7000);
+  }
+
+  function clearError() {
+    el("statusBanner").style.display = "none";
+  }
+
+  function showMetricsError(msg) {
+    const banner = el("metricsStatusBanner");
+    banner.textContent = msg;
+    banner.style.display = "block";
+    window.clearTimeout(showMetricsError._t);
+    showMetricsError._t = window.setTimeout(() => { banner.style.display = "none"; }, 8000);
+  }
+
+  function clearMetricsError() {
+    el("metricsStatusBanner").style.display = "none";
+  }
+
+  function numOrNull(v) {
+    if (v === null || v === undefined || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function fmtNum(v, digits = 3) {
+    const n = numOrNull(v);
+    return n === null ? "—" : n.toFixed(digits);
+  }
+
+  function fmtPct(v, digits = 1) {
+    const n = numOrNull(v);
+    return n === null ? "—" : n.toFixed(digits) + "%";
+  }
+
+  function fmtInt(v) {
+    const n = numOrNull(v);
+    return n === null ? "—" : Math.round(n).toLocaleString();
+  }
+
+  function setOutcomeBadgeElement(badge, outcome) {
+    const txt = outcome ? String(outcome).toUpperCase() : "IDLE";
+    badge.textContent = txt;
+    badge.className = "badge ";
+    if (txt.includes("VICTORY") || txt.includes("CLEAR") || txt.includes("PASS")) {
+      badge.className += "badge-victory";
+    } else if (txt.includes("DEFEAT") || txt.includes("WIPE") || txt.includes("FAIL")) {
+      badge.className += "badge-defeat";
+    } else if (txt.includes("TIME") || txt.includes("HANG") || txt.includes("SOFTLOCK") || txt.includes("TRUNC")) {
+      badge.className += "badge-timeout";
+    } else {
+      badge.className += "badge-neutral";
+    }
+  }
+
+  function setActiveTab(tab) {
+    state.activeTab = tab === "metrics" ? "metrics" : "arena";
+    const isArena = state.activeTab === "arena";
+    el("tabArena").classList.toggle("active", isArena);
+    el("tabMetrics").classList.toggle("active", !isArena);
+    el("tabArena").setAttribute("aria-selected", isArena ? "true" : "false");
+    el("tabMetrics").setAttribute("aria-selected", isArena ? "false" : "true");
+
+    el("appRoot").classList.toggle("metrics-mode", !isArena);
+    el("arenaHeaderControls").classList.toggle("hidden", !isArena);
+    el("arenaToggles").classList.toggle("hidden", !isArena);
+    el("provenanceBar").classList.toggle("hidden", !isArena);
+    el("arenaMain").classList.toggle("hidden", !isArena);
+    el("arenaFooter").classList.toggle("hidden", !isArena);
+    el("metricsView").classList.toggle("hidden", isArena);
+
+    if (!isArena && state.playing) {
+      state.playing = false;
+      updateControlsEnabled();
+    }
+
+    window.requestAnimationFrame(() => {
+      if (isArena) {
+        resizeCanvas();
+      } else {
+        drawLearningCurve();
+        drawActionDistribution();
+      }
+    });
+  }
+
+  function updatePresetButtons() {
+    el("btnLoadDemoLua").classList.toggle("preset-active", state.activePreset === "lua");
+    el("btnLoadDemoBaseline").classList.toggle("preset-active", state.activePreset === "baseline");
+  }
+
+  function shortActionLabel(act) {
+    if (act === undefined || act === null || act === "") return "-";
+    const s = String(act);
+    const mapped = ACTION_SHORT[s];
+    return mapped ? (s + " (" + mapped + ")") : s;
+  }
+
+  function shortHash(val, maxLen = 10) {
+    if (val === undefined || val === null || val === "") return "-";
+    const s = String(val);
+    return s.length > maxLen ? s.slice(0, maxLen) + "..." : s;
+  }
+
+  function shortAction(act) {
+    if (!act) return "";
+    const s = String(act);
+    return ACTION_SHORT[s] || s;
+  }
+
+  function getUnitColor(u) {
+    if (u.team === "hero") return ROLE_COLORS.hero;
+    const role = String(u.role || "melee").toLowerCase();
+    return ROLE_COLORS[role] || "#fb923c";
+  }
+
+  function getUnitRadiusWorld(u) {
+    const role = String(u.role || "").toLowerCase();
+    if (role === "boss") return 78;
+    if (role === "captain") return 54;
+    if (u.team === "hero") return 46;
+    return 38;
+  }
+
+  function normalizeTrace(raw) {
+    if (!raw || typeof raw !== "object") {
+      throw new Error("Trace JSON root must be an object.");
+    }
+    if (!Array.isArray(raw.frames)) {
+      throw new Error("Trace JSON must include a 'frames' array.");
+    }
+    const meta = (raw.meta && typeof raw.meta === "object") ? raw.meta : {};
+    const arenaIn = (meta.arena && typeof meta.arena === "object") ? meta.arena : {};
+    const arena = {
+      court_half: Number(arenaIn.court_half) > 0 ? Number(arenaIn.court_half) : DEFAULT_ARENA.court_half,
+      curb_half: Number(arenaIn.curb_half) > 0 ? Number(arenaIn.curb_half) : DEFAULT_ARENA.curb_half,
+      court_limit: Number(arenaIn.court_limit) > 0 ? Number(arenaIn.court_limit) : DEFAULT_ARENA.court_limit
+    };
+    const frames = raw.frames.map((f, idx) => ({
+      t: Number.isFinite(Number(f.t)) ? Number(f.t) : idx * 0.2,
+      stage: f.stage ? String(f.stage) : "",
+      director: (f.director && typeof f.director === "object") ? f.director : {},
+      units: Array.isArray(f.units) ? f.units : [],
+      hazards: Array.isArray(f.hazards) ? f.hazards : [],
+      events: Array.isArray(f.events) ? f.events : []
+    }));
+    frames.sort((a, b) => a.t - b.t);
+
+    const eventIndex = [];
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      for (const ev of f.events) {
+        eventIndex.push({
+          frameIndex: i,
+          t: Number.isFinite(Number(ev.t)) ? Number(ev.t) : f.t,
+          type: ev.type ? String(ev.type) : "info",
+          src: ev.src ? String(ev.src) : "",
+          detail: ev.detail !== undefined && ev.detail !== null ? String(ev.detail) : ""
+        });
+      }
+    }
+
+    return {
+      raw,
+      meta,
+      summary: (raw.summary && typeof raw.summary === "object") ? raw.summary : {},
+      arena,
+      frames,
+      eventIndex
+    };
+  }
+
+  function loadTraceObject(raw, sourceLabel, presetKey) {
+    try {
+      const parsed = normalizeTrace(raw);
+      clearError();
+      state.trace = parsed;
+      state.traceSource = sourceLabel || "local file";
+      state.activePreset = presetKey || null;
+      state.arena = parsed.arena;
+      state.frames = parsed.frames;
+      state.eventIndex = parsed.eventIndex;
+      state.frameIndex = 0;
+      state.playbackTime = parsed.frames.length > 0 ? parsed.frames[0].t : 0;
+      state.playing = false;
+      state.selectedUnitId = null;
+      updatePresetButtons();
+      resetCamera();
+      updateControlsEnabled();
+      renderMetaAndSummary();
+      syncScrubber();
+      updateSidePanelForFrame();
+      el("emptyOverlay").style.display = parsed.frames.length > 0 ? "none" : "flex";
+      draw();
+      if (sourceLabel && parsed.frames.length === 0) {
+        showError("Loaded " + sourceLabel + ", but it contains 0 frames.");
+      }
+    } catch (err) {
+      showError("Failed to parse trace: " + err.message);
+    }
+  }
+
+  function updateControlsEnabled() {
+    const hasFrames = state.frames.length > 0;
+    el("btnStart").disabled = !hasFrames;
+    el("btnPrev").disabled = !hasFrames;
+    el("btnPlay").disabled = !hasFrames;
+    el("btnNext").disabled = !hasFrames;
+    el("scrubber").disabled = !hasFrames;
+    el("scrubber").max = hasFrames ? String(state.frames.length - 1) : "0";
+    el("btnPlay").textContent = state.playing ? "Pause" : "Play";
+  }
+
+  function setOutcomeBadge(outcome) {
+    setOutcomeBadgeElement(el("outcomeBadge"), outcome);
+    setOutcomeBadgeElement(el("provOutcome"), outcome);
+  }
+
+  function renderMetaAndSummary() {
+    if (!state.trace) return;
+    const { meta, summary, frames } = state.trace;
+    const seedText = meta.seed !== undefined && meta.seed !== null ? String(meta.seed) : "-";
+    const policyText = meta.policy ? String(meta.policy) : "-";
+    const heroStrategyText = meta.hero_strategy ? String(meta.hero_strategy) : "-";
+    el("metaSeed").textContent = seedText;
+    el("metaPolicy").textContent = policyText;
+    el("metaHeroStrategy").textContent = heroStrategyText;
+    const shaEl = el("metaSha");
+    shaEl.textContent = shortHash(meta.base_sha, 12);
+    shaEl.title = meta.base_sha ? String(meta.base_sha) : "";
+
+    const dur = Number.isFinite(Number(summary.duration_s))
+      ? Number(summary.duration_s)
+      : (frames.length > 0 ? frames[frames.length - 1].t : 0);
+    const durText = dur.toFixed(2) + "s";
+    el("metaDuration").textContent = durText;
+    el("metaFrames").textContent = String(frames.length);
+
+    const hashFull = summary.replay_hash ? String(summary.replay_hash) : "";
+    const hashShort = shortHash(summary.replay_hash, 12);
+    const hashEl = el("metaHash");
+    hashEl.textContent = hashShort;
+    hashEl.title = hashFull;
+
+    // Header provenance bar
+    el("provPolicy").textContent = policyText;
+    el("provSeed").textContent = seedText;
+    el("provHeroStrategy").textContent = heroStrategyText;
+    el("provReplayHash").textContent = hashShort;
+    el("provReplayHash").title = hashFull;
+    el("provDuration").textContent = durText;
+    el("provSource").textContent = state.traceSource || "loaded trace";
+    el("provSource").title = state.traceSource || "";
+
+    setOutcomeBadge(summary.outcome || (frames.length ? "LOADED" : "EMPTY"));
+
+    // Summary key-value metrics (safe DOM creation, no raw innerHTML of JSON strings)
+    const grid = el("summaryMetrics");
+    grid.textContent = "";
+    const skipKeys = new Set(["stages", "outcome", "duration_s", "replay_hash"]);
+    const entries = Object.entries(summary).filter(([k]) => !skipKeys.has(k));
+    if (entries.length === 0) {
+      const kDiv = document.createElement("div");
+      kDiv.className = "k";
+      kDiv.textContent = "Extra metrics";
+      const vDiv = document.createElement("div");
+      vDiv.className = "v";
+      vDiv.textContent = "none";
+      grid.append(kDiv, vDiv);
+    } else {
+      for (const [k, v] of entries) {
+        const kDiv = document.createElement("div");
+        kDiv.className = "k";
+        kDiv.textContent = k;
+        const vDiv = document.createElement("div");
+        vDiv.className = "v";
+        const rendered = typeof v === "number"
+          ? (Number.isInteger(v) ? String(v) : v.toFixed(3))
+          : (typeof v === "object" ? JSON.stringify(v) : String(v));
+        vDiv.textContent = rendered;
+        vDiv.title = rendered;
+        grid.append(kDiv, vDiv);
+      }
+    }
+
+    const stagesWrap = el("summaryStages");
+    stagesWrap.textContent = "";
+    if (Array.isArray(summary.stages)) {
+      for (const st of summary.stages) {
+        const chip = document.createElement("span");
+        chip.className = "stage-chip";
+        chip.textContent = typeof st === "object" ? (st.name || JSON.stringify(st)) : String(st);
+        stagesWrap.appendChild(chip);
+      }
+    }
+  }
+
+  function currentFrame() {
+    if (state.frames.length === 0) return null;
+    return state.frames[Math.max(0, Math.min(state.frameIndex, state.frames.length - 1))];
+  }
+
+  function syncScrubber() {
+    const f = currentFrame();
+    const total = state.frames.length;
+    el("scrubber").value = String(state.frameIndex);
+    if (!f) {
+      el("timeReadout").textContent = "0.00 / 0.00s (0/0)";
+      el("hudTime").textContent = "t = 0.00s";
+      el("hudStage").textContent = "NO TRACE LOADED";
+      return;
+    }
+    const endT = state.frames[total - 1].t;
+    el("timeReadout").textContent =
+      f.t.toFixed(2) + " / " + endT.toFixed(2) + "s (" + (state.frameIndex + 1) + "/" + total + ")";
+    el("hudTime").textContent = "t = " + f.t.toFixed(2) + "s";
+    el("hudStage").textContent = f.stage || "RUNNING";
+  }
+
+  function updateSidePanelForFrame() {
+    const f = currentFrame();
+    if (!f) {
+      el("dirPhase").textContent = "-";
+      el("dirIntensity").textContent = "0.00";
+      el("dirTokens").textContent = "0";
+      el("curStage").textContent = "-";
+      el("dirIntensityBar").style.width = "0%";
+      el("cntHeroes").textContent = "0/0";
+      el("cntEnemies").textContent = "0/0";
+      el("cntBosses").textContent = "0";
+      el("cntHazards").textContent = "0";
+      el("eventsList").textContent = "";
+      el("evCount").textContent = "0";
+      return;
+    }
+
+    const dir = f.director || {};
+    const intensity = Number.isFinite(Number(dir.intensity)) ? Math.max(0, Math.min(1, Number(dir.intensity))) : 0;
+    el("dirPhase").textContent = dir.phase ? String(dir.phase).toUpperCase() : "-";
+    el("dirIntensity").textContent = intensity.toFixed(2);
+    el("dirTokens").textContent = dir.tokens_active !== undefined ? String(dir.tokens_active) : "0";
+    el("curStage").textContent = f.stage || "-";
+    el("curStage").title = f.stage || "";
+    el("dirIntensityBar").style.width = (intensity * 100).toFixed(1) + "%";
+
+    let heroAlive = 0, heroTotal = 0;
+    let enemyAlive = 0, enemyTotal = 0;
+    let bossAlive = 0;
+    let selectedUnit = null;
+    const unitById = new Map();
+
+    for (const u of f.units) {
+      unitById.set(u.id, u);
+      if (u.id === state.selectedUnitId) selectedUnit = u;
+      const alive = u.alive !== false;
+      if (u.team === "hero") {
+        heroTotal++;
+        if (alive) heroAlive++;
+      } else {
+        enemyTotal++;
+        if (alive) {
+          enemyAlive++;
+          if (String(u.role || "").toLowerCase() === "boss") bossAlive++;
+        }
+      }
+    }
+
+    el("cntHeroes").textContent = heroAlive + "/" + heroTotal;
+    el("cntEnemies").textContent = enemyAlive + "/" + enemyTotal;
+    el("cntBosses").textContent = String(bossAlive);
+    el("cntHazards").textContent = String(f.hazards.length);
+
+    // Enhanced selected unit inspector
+    const inspectBody = el("inspectBody");
+    const selClear = el("selClear");
+    inspectBody.textContent = "";
+    if (!state.selectedUnitId) {
+      selClear.style.display = "none";
+      inspectBody.style.color = "var(--muted)";
+      inspectBody.textContent = "Click any unit on the canvas to inspect state.";
+    } else if (!selectedUnit) {
+      selClear.style.display = "inline";
+      inspectBody.style.color = "var(--muted)";
+      inspectBody.textContent = "Unit '" + state.selectedUnitId + "' not present in this frame.";
+    } else {
+      selClear.style.display = "inline";
+      inspectBody.style.color = "var(--text)";
+      const grid = document.createElement("div");
+      grid.className = "kv-grid";
+      const ux = numOrNull(selectedUnit.x);
+      const uy = numOrNull(selectedUnit.y);
+      const hp = numOrNull(selectedUnit.hp);
+      const maxHp = numOrNull(selectedUnit.max_hp);
+      const hpText = (hp !== null && maxHp !== null && maxHp > 0)
+        ? (Math.round(hp) + " / " + Math.round(maxHp) + " (" + Math.round((hp / maxHp) * 100) + "%)")
+        : ((hp !== null ? Math.round(hp) : "—") + " / " + (maxHp !== null ? Math.round(maxHp) : "—"));
+      const mana = numOrNull(selectedUnit.mana);
+      const maxMana = numOrNull(selectedUnit.max_mana);
+      const manaText = (mana !== null || maxMana !== null)
+        ? ((mana !== null ? Math.round(mana) : "0") + " / " + (maxMana !== null ? Math.round(maxMana) : "0"))
+        : "-";
+      const posText = (ux !== null && uy !== null)
+        ? (Math.round(ux) + ", " + Math.round(uy))
+        : "-";
+
+      const tgtId = selectedUnit.target_id !== undefined && selectedUnit.target_id !== null && selectedUnit.target_id !== ""
+        ? String(selectedUnit.target_id)
+        : "";
+      const tgtUnit = tgtId ? unitById.get(tgtId) : null;
+      const tgtLabel = tgtId
+        ? (tgtUnit && tgtUnit.name ? tgtId + " (" + tgtUnit.name + ")" : tgtId)
+        : "-";
+      let tgtDistText = "-";
+      if (tgtId) {
+        if (!tgtUnit) {
+          tgtDistText = "not in frame";
+        } else {
+          const tx = numOrNull(tgtUnit.x);
+          const ty = numOrNull(tgtUnit.y);
+          if (ux !== null && uy !== null && tx !== null && ty !== null) {
+            tgtDistText = Math.round(Math.hypot(tx - ux, ty - uy)) + " u";
+          }
+        }
+      }
+
+      const rows = [
+        ["ID", selectedUnit.id !== undefined && selectedUnit.id !== null ? String(selectedUnit.id) : "-"],
+        ["Name", selectedUnit.name ? String(selectedUnit.name) : "-"],
+        ["Team", selectedUnit.team ? String(selectedUnit.team) : "-"],
+        ["Role", selectedUnit.role ? String(selectedUnit.role) : "-"],
+        ["Alive", selectedUnit.alive === false ? "NO" : "YES"],
+        ["HP", hpText],
+        ["Mana", manaText],
+        ["Pos", posText],
+        ["Target ID", tgtLabel],
+        ["Target Dist", tgtDistText],
+        ["Action", shortActionLabel(selectedUnit.action)]
+      ];
+      const mtx = numOrNull(selectedUnit.tx);
+      const mty = numOrNull(selectedUnit.ty);
+      if (mtx !== null && mty !== null && ux !== null && uy !== null) {
+        rows.push(["Move Goal", Math.round(mtx) + ", " + Math.round(mty) + " (" + Math.round(Math.hypot(mtx - ux, mty - uy)) + " u)"]);
+      }
+      for (const [k, v] of rows) {
+        const kd = document.createElement("div");
+        kd.className = "k";
+        kd.textContent = k;
+        const vd = document.createElement("div");
+        vd.className = "v";
+        vd.textContent = String(v);
+        vd.title = String(v);
+        grid.append(kd, vd);
+      }
+      inspectBody.appendChild(grid);
+    }
+
+    // Recent events up to current frame (newest first, capped at 30)
+    const evWrap = el("eventsList");
+    evWrap.textContent = "";
+    const recent = [];
+    for (let i = state.eventIndex.length - 1; i >= 0; i--) {
+      const ev = state.eventIndex[i];
+      if (ev.frameIndex <= state.frameIndex) {
+        recent.push(ev);
+        if (recent.length >= 30) break;
+      }
+    }
+    el("evCount").textContent = String(
+      state.eventIndex.filter((e) => e.frameIndex <= state.frameIndex).length
+    );
+    for (const ev of recent) {
+      const row = document.createElement("div");
+      const typeSlug = ev.type.toLowerCase().replace(/[^a-z0-9_]/g, "");
+      row.className = "ev-row ev-" + typeSlug;
+      const tDiv = document.createElement("div");
+      tDiv.className = "et";
+      tDiv.textContent = ev.t.toFixed(1) + "s";
+      const mDiv = document.createElement("div");
+      mDiv.className = "em";
+      mDiv.textContent = "[" + ev.type + "] " + (ev.src ? ev.src + ": " : "") + ev.detail;
+      row.append(tDiv, mDiv);
+      row.title = "Jump to frame " + (ev.frameIndex + 1);
+      row.addEventListener("click", () => {
+        state.playing = false;
+        setFrameIndex(ev.frameIndex);
+        updateControlsEnabled();
+      });
+      evWrap.appendChild(row);
+    }
+  }
+
+  function setFrameIndex(idx) {
+    if (state.frames.length === 0) return;
+    state.frameIndex = Math.max(0, Math.min(idx, state.frames.length - 1));
+    state.playbackTime = state.frames[state.frameIndex].t;
+    syncScrubber();
+    updateSidePanelForFrame();
+    draw();
+  }
+
+  function resetCamera() {
+    state.camX = 0;
+    state.camY = 0;
+    state.zoom = 1.0;
+  }
+
+  // Coordinate transforms (Dota 2: +X east/right, +Y north/up)
+  function getTransform() {
+    const w = canvasWrap.clientWidth || 1;
+    const h = canvasWrap.clientHeight || 1;
+    const span = state.arena.curb_half * 2.38;
+    const baseScale = Math.min(w, h) / span;
+    const scale = baseScale * state.zoom;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    return {
+      w, h, scale,
+      toScreenX: (wx) => cx + (wx - state.camX) * scale,
+      toScreenY: (wy) => cy - (wy - state.camY) * scale,
+      toWorldX: (sx) => state.camX + (sx - cx) / scale,
+      toWorldY: (sy) => state.camY - (sy - cy) / scale
+    };
+  }
+
+  function resizeCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvasWrap.clientWidth || 1;
+    const h = canvasWrap.clientHeight || 1;
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+
+  function drawArrow(x1, y1, x2, y2, color, lineWidth, headLen) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 6) return;
+    const ang = Math.atan2(dy, dx);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - headLen * Math.cos(ang - 0.48), y2 - headLen * Math.sin(ang - 0.48));
+    ctx.lineTo(x2 - headLen * Math.cos(ang + 0.48), y2 - headLen * Math.sin(ang + 0.48));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawArena(tr) {
+    const { court_half: courtHalf, curb_half: curbHalf, court_limit: courtLimit } = state.arena;
+
+    // Stone curb outer slab
+    const curbL = tr.toScreenX(-curbHalf);
+    const curbR = tr.toScreenX(curbHalf);
+    const curbT = tr.toScreenY(curbHalf);
+    const curbB = tr.toScreenY(-curbHalf);
+
+    ctx.fillStyle = "#192433";
+    ctx.fillRect(curbL, curbT, curbR - curbL, curbB - curbT);
+    ctx.strokeStyle = "#334863";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(curbL, curbT, curbR - curbL, curbB - curbT);
+
+    // Optional cardinal doorways & safe-room hints
+    if (toggles.rooms.checked) {
+      const doorW = Math.round(courtHalf * 0.28);
+      const roomD = Math.max(180, (curbHalf - courtHalf) * 1.15);
+      const doors = [
+        { x: -doorW / 2, y: curbHalf, w: doorW, h: roomD, lbl: "N SAFE" },
+        { x: -doorW / 2, y: -curbHalf - roomD, w: doorW, h: roomD, lbl: "S SAFE" },
+        { x: curbHalf, y: -doorW / 2, w: roomD, h: doorW, lbl: "E SAFE" },
+        { x: -curbHalf - roomD, y: -doorW / 2, w: roomD, h: doorW, lbl: "W SAFE" }
+      ];
+      ctx.save();
+      ctx.fillStyle = "rgba(30, 58, 84, 0.28)";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.28)";
+      ctx.lineWidth = 1.25;
+      ctx.font = "10px monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const d of doors) {
+        const sx = tr.toScreenX(d.x);
+        const sy = tr.toScreenY(d.y + d.h);
+        const sw = d.w * tr.scale;
+        const sh = d.h * tr.scale;
+        ctx.fillRect(sx, sy, sw, sh);
+        ctx.strokeRect(sx, sy, sw, sh);
+        ctx.fillStyle = "rgba(148, 197, 232, 0.5)";
+        ctx.fillText(d.lbl, sx + sw * 0.5, sy + sh * 0.5);
+        ctx.fillStyle = "rgba(30, 58, 84, 0.28)";
+      }
+      ctx.restore();
+    }
+
+    // Main court floor
+    const cL = tr.toScreenX(-courtHalf);
+    const cR = tr.toScreenX(courtHalf);
+    const cT = tr.toScreenY(courtHalf);
+    const cB = tr.toScreenY(-courtHalf);
+    ctx.fillStyle = "#0f1926";
+    ctx.fillRect(cL, cT, cR - cL, cB - cT);
+    ctx.strokeStyle = "#486587";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cL, cT, cR - cL, cB - cT);
+
+    // 8x8 tile grid
+    if (toggles.grid.checked) {
+      ctx.save();
+      const tile = (courtHalf * 2) / 8;
+      for (let i = 1; i < 8; i++) {
+        const pos = -courtHalf + i * tile;
+        const isCenter = (i === 4);
+        ctx.strokeStyle = isCenter ? "rgba(125, 165, 208, 0.28)" : "rgba(72, 101, 135, 0.22)";
+        ctx.lineWidth = isCenter ? 1.2 : 1;
+
+        const vx = tr.toScreenX(pos);
+        ctx.beginPath();
+        ctx.moveTo(vx, cT);
+        ctx.lineTo(vx, cB);
+        ctx.stroke();
+
+        const hy = tr.toScreenY(pos);
+        ctx.beginPath();
+        ctx.moveTo(cL, hy);
+        ctx.lineTo(cR, hy);
+        ctx.stroke();
+      }
+      // Subtle tile corner coordinate tags
+      ctx.fillStyle = "rgba(127, 147, 173, 0.48)";
+      ctx.font = "10px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("-" + courtHalf, cL, cB + 14);
+      ctx.fillText("0", tr.toScreenX(0), cB + 14);
+      ctx.fillText("+" + courtHalf, cR, cB + 14);
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText("+" + courtHalf, cL - 6, cT);
+      ctx.fillText("-" + courtHalf, cL - 6, cB);
+      ctx.restore();
+    }
+
+    // Playable clamp limit dashed box (+-1720)
+    const lL = tr.toScreenX(-courtLimit);
+    const lR = tr.toScreenX(courtLimit);
+    const lT = tr.toScreenY(courtLimit);
+    const lB = tr.toScreenY(-courtLimit);
+    ctx.save();
+    ctx.setLineDash([7, 5]);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.36)";
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(lL, lT, lR - lL, lB - lT);
+    ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.45)";
+    ctx.font = "10px monospace";
+    ctx.textAlign = "left";
+    ctx.fillText("limit ±" + courtLimit, lL + 6, lT + 12);
+    ctx.restore();
+
+    // Center crosshair
+    const cx = tr.toScreenX(0);
+    const cy = tr.toScreenY(0);
+    ctx.save();
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(8, 120 * tr.scale), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawHazards(tr, hazards) {
+    if (!toggles.hazards.checked || !hazards.length) return;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const hz of hazards) {
+      const sx = tr.toScreenX(Number(hz.x) || 0);
+      const sy = tr.toScreenY(Number(hz.y) || 0);
+      const sr = Math.max(4, (Number(hz.radius) || 120) * tr.scale);
+      const isHero = hz.team === "hero";
+      const fill = isHero ? "rgba(56, 189, 248, 0.14)" : "rgba(239, 68, 68, 0.16)";
+      const stroke = isHero ? "rgba(56, 189, 248, 0.72)" : "rgba(248, 113, 113, 0.78)";
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (hz.kind && sr >= 14) {
+        ctx.font = "10.5px monospace";
+        ctx.fillStyle = isHero ? "#bae6fd" : "#fecaca";
+        ctx.fillText(String(hz.kind), sx, sy);
+      }
+    }
+    ctx.restore();
+  }
+
+  function draw() {
+    const tr = getTransform();
+    ctx.clearRect(0, 0, tr.w, tr.h);
+    drawArena(tr);
+
+    const f = currentFrame();
+    if (!f) return;
+
+    drawHazards(tr, f.hazards);
+
+    const unitById = new Map();
+    for (const u of f.units) {
+      unitById.set(u.id, u);
+    }
+
+    // Pass 1: Target lines & move arrows (behind unit bodies)
+    for (const u of f.units) {
+      if (u.alive === false) continue;
+      const sx = tr.toScreenX(Number(u.x) || 0);
+      const sy = tr.toScreenY(Number(u.y) || 0);
+
+      if (toggles.targets.checked && u.target_id && unitById.has(u.target_id)) {
+        const tgt = unitById.get(u.target_id);
+        if (tgt && tgt.alive !== false) {
+          const tx = tr.toScreenX(Number(tgt.x) || 0);
+          const ty = tr.toScreenY(Number(tgt.y) || 0);
+          ctx.save();
+          ctx.strokeStyle = u.team === "hero"
+            ? "rgba(56, 189, 248, 0.34)"
+            : "rgba(251, 146, 60, 0.28)";
+          ctx.lineWidth = u.team === "hero" ? 1.3 : 1.0;
+          ctx.setLineDash(u.team === "hero" ? [] : [4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(tx, ty);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      if (toggles.moves.checked && Number.isFinite(Number(u.tx)) && Number.isFinite(Number(u.ty))) {
+        const wtx = Number(u.tx);
+        const wty = Number(u.ty);
+        const dist = Math.hypot(wtx - (Number(u.x) || 0), wty - (Number(u.y) || 0));
+        if (dist > 30) {
+          // Draw direction vector capped visually so arrows stay legible
+          const maxVec = Math.min(dist, 280);
+          const ux = (wtx - (Number(u.x) || 0)) / dist;
+          const uy = (wty - (Number(u.y) || 0)) / dist;
+          const ex = tr.toScreenX((Number(u.x) || 0) + ux * maxVec);
+          const ey = tr.toScreenY((Number(u.y) || 0) + uy * maxVec);
+          const color = u.team === "hero"
+            ? "rgba(125, 211, 252, 0.65)"
+            : "rgba(253, 186, 116, 0.58)";
+          drawArrow(sx, sy, ex, ey, color, 1.3, 6);
+        }
+      }
+    }
+
+    // Pass 2: Dead markers (subtle)
+    for (const u of f.units) {
+      if (u.alive !== false) continue;
+      const sx = tr.toScreenX(Number(u.x) || 0);
+      const sy = tr.toScreenY(Number(u.y) || 0);
+      const isHero = u.team === "hero";
+      const s = isHero ? 8 : 5;
+      ctx.save();
+      ctx.strokeStyle = isHero ? "rgba(248, 113, 113, 0.85)" : "rgba(148, 163, 184, 0.35)";
+      ctx.lineWidth = isHero ? 2.2 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(sx - s, sy - s);
+      ctx.lineTo(sx + s, sy + s);
+      ctx.moveTo(sx + s, sy - s);
+      ctx.lineTo(sx - s, sy + s);
+      ctx.stroke();
+      if (isHero && toggles.labels.checked) {
+        ctx.font = "10px monospace";
+        ctx.fillStyle = "rgba(252, 165, 165, 0.85)";
+        ctx.textAlign = "center";
+        ctx.fillText((u.name || u.id) + " [KO]", sx, sy + 18);
+      }
+      ctx.restore();
+    }
+
+    // Pass 3: Alive units (enemies first, bosses/heroes cleanly visible)
+    const aliveUnits = f.units.filter((u) => u.alive !== false);
+    aliveUnits.sort((a, b) => {
+      const rank = (u) => {
+        if (u.team === "hero") return 3;
+        if (String(u.role || "").toLowerCase() === "boss") return 2;
+        if (String(u.role || "").toLowerCase() === "captain") return 1;
+        return 0;
+      };
+      return rank(a) - rank(b);
+    });
+
+    for (const u of aliveUnits) {
+      const sx = tr.toScreenX(Number(u.x) || 0);
+      const sy = tr.toScreenY(Number(u.y) || 0);
+      const isHero = u.team === "hero";
+      const role = String(u.role || "").toLowerCase();
+      const isBoss = role === "boss";
+      const r = Math.max(isBoss ? 12 : (isHero ? 8 : 6), getUnitRadiusWorld(u) * tr.scale);
+      const color = getUnitColor(u);
+      const selected = u.id === state.selectedUnitId;
+      const hovered = u.id === state.hoveredUnitId;
+
+      // Selection / hover halo
+      if (selected || hovered) {
+        ctx.save();
+        ctx.strokeStyle = selected ? "#f8fafc" : "rgba(226, 232, 240, 0.55)";
+        ctx.lineWidth = selected ? 2.4 : 1.5;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r + 5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Boss outer crimson ring
+      if (isBoss) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(244, 63, 94, 0.55)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r + 4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Main unit body
+      ctx.save();
+      ctx.fillStyle = isHero ? "#082f49" : color;
+      ctx.strokeStyle = isHero ? "#38bdf8" : (isBoss ? "#ffe4e6" : "#0b1118");
+      ctx.lineWidth = isHero ? 2.2 : (isBoss ? 2.2 : 1.5);
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner dot for hero clarity or captain diamond
+      if (isHero) {
+        ctx.fillStyle = "#7dd3fc";
+        ctx.beginPath();
+        ctx.arc(sx, sy, Math.max(2.5, r * 0.42), 0, Math.PI * 2);
+        ctx.fill();
+      } else if (role === "captain" || isBoss) {
+        ctx.strokeStyle = "#fff1f2";
+        ctx.lineWidth = 1.4;
+        const d = Math.max(3, r * 0.48);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - d);
+        ctx.lineTo(sx + d, sy);
+        ctx.lineTo(sx, sy + d);
+        ctx.lineTo(sx - d, sy);
+        ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // HP & Mana bars above unit
+      const hp = Math.max(0, Number(u.hp) || 0);
+      const maxHp = Math.max(1, Number(u.max_hp) || 1);
+      const hpPct = Math.min(1, hp / maxHp);
+      const barW = Math.max(isBoss ? 48 : (isHero ? 36 : 26), r * 2.5);
+      const barH = isBoss ? 5 : 4;
+      const barX = sx - barW * 0.5;
+      const barY = sy - r - (isHero && Number(u.max_mana) > 0 ? 13 : 9);
+
+      ctx.fillStyle = "rgba(8, 13, 20, 0.9)";
+      ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
+      let hpColor = "#22c55e";
+      if (!isHero) {
+        hpColor = isBoss ? "#f43f5e" : "#fb923c";
+      } else if (hpPct < 0.25) {
+        hpColor = "#ef4444";
+      } else if (hpPct < 0.55) {
+        hpColor = "#eab308";
+      }
+      ctx.fillStyle = hpColor;
+      ctx.fillRect(barX, barY, barW * hpPct, barH);
+
+      if (isHero && Number(u.max_mana) > 0) {
+        const mpPct = Math.max(0, Math.min(1, (Number(u.mana) || 0) / Number(u.max_mana)));
+        const mpY = barY + barH + 1;
+        ctx.fillStyle = "rgba(8, 13, 20, 0.9)";
+        ctx.fillRect(barX - 1, mpY, barW + 2, 4);
+        ctx.fillStyle = "#38bdf8";
+        ctx.fillRect(barX, mpY + 1, barW * mpPct, 2.5);
+      }
+
+      // Labels
+      if (toggles.labels.checked) {
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.font = isHero ? "bold 10.5px sans-serif" : "10px monospace";
+        if (isHero) {
+          ctx.fillStyle = "#e0f2fe";
+          ctx.fillText(u.name || u.id, sx, barY - 3);
+        } else if (isBoss) {
+          ctx.fillStyle = "#ffe4e6";
+          ctx.fillText(u.name || u.id, sx, barY - 3);
+        }
+        const actTag = shortAction(u.action);
+        if (actTag) {
+          ctx.font = "9.5px monospace";
+          ctx.fillStyle = isHero ? "#7dd3fc" : "#fde68a";
+          ctx.fillText(actTag, sx, sy + r + 11);
+        }
+        ctx.restore();
+      }
+    }
+
+    // Highlight selected unit -> target distance vector
+    if (state.selectedUnitId && unitById.has(state.selectedUnitId)) {
+      const sel = unitById.get(state.selectedUnitId);
+      if (sel && sel.target_id && unitById.has(sel.target_id)) {
+        const tgt = unitById.get(sel.target_id);
+        const ux = numOrNull(sel.x), uy = numOrNull(sel.y);
+        const tx = tgt ? numOrNull(tgt.x) : null, ty = tgt ? numOrNull(tgt.y) : null;
+        if (ux !== null && uy !== null && tx !== null && ty !== null) {
+          const sx = tr.toScreenX(ux), sy = tr.toScreenY(uy);
+          const ex = tr.toScreenX(tx), ey = tr.toScreenY(ty);
+          const dist = Math.round(Math.hypot(tx - ux, ty - uy));
+          ctx.save();
+          ctx.strokeStyle = "rgba(248, 250, 252, 0.85)";
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const mx = (sx + ex) * 0.5;
+          const my = (sy + ey) * 0.5;
+          const tag = dist + "u";
+          ctx.font = "bold 10px monospace";
+          const tw = ctx.measureText(tag).width + 8;
+          ctx.fillStyle = "rgba(8, 13, 20, 0.9)";
+          ctx.fillRect(mx - tw * 0.5, my - 8, tw, 15);
+          ctx.strokeStyle = "rgba(248, 250, 252, 0.45)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(mx - tw * 0.5, my - 8, tw, 15);
+          ctx.fillStyle = "#f8fafc";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(tag, mx, my);
+          ctx.restore();
+        }
+      }
+    }
+  }
+
+  function pickUnitAtScreen(sx, sy) {
+    const f = currentFrame();
+    if (!f) return null;
+    const tr = getTransform();
+    let best = null;
+    let bestDist = Infinity;
+    for (const u of f.units) {
+      const ux = tr.toScreenX(Number(u.x) || 0);
+      const uy = tr.toScreenY(Number(u.y) || 0);
+      const r = Math.max(10, getUnitRadiusWorld(u) * tr.scale + 4);
+      const d = Math.hypot(sx - ux, sy - uy);
+      if (d <= r && d < bestDist) {
+        best = u;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  // Playback loop
+  function tick(ts) {
+    if (state.playing && state.frames.length > 1) {
+      if (state.lastRafTs === 0) state.lastRafTs = ts;
+      const dtSec = Math.min(0.25, (ts - state.lastRafTs) / 1000);
+      state.lastRafTs = ts;
+      state.playbackTime += dtSec * state.speed;
+
+      const endT = state.frames[state.frames.length - 1].t;
+      if (state.playbackTime >= endT) {
+        state.playbackTime = endT;
+        state.frameIndex = state.frames.length - 1;
+        state.playing = false;
+        updateControlsEnabled();
+      } else {
+        let idx = state.frameIndex;
+        while (idx + 1 < state.frames.length && state.frames[idx + 1].t <= state.playbackTime) {
+          idx++;
+        }
+        while (idx > 0 && state.frames[idx].t > state.playbackTime) {
+          idx--;
+        }
+        if (idx !== state.frameIndex) {
+          state.frameIndex = idx;
+          syncScrubber();
+          updateSidePanelForFrame();
+          draw();
+        }
+      }
+      if (!state.playing) {
+        syncScrubber();
+        updateSidePanelForFrame();
+        draw();
+      }
+    } else {
+      state.lastRafTs = ts;
+    }
+    window.requestAnimationFrame(tick);
+  }
+
+  function togglePlay() {
+    if (state.frames.length === 0) return;
+    if (!state.playing && state.frameIndex >= state.frames.length - 1) {
+      state.frameIndex = 0;
+      state.playbackTime = state.frames[0].t;
+    }
+    state.playing = !state.playing;
+    state.lastRafTs = 0;
+    updateControlsEnabled();
+    syncScrubber();
+    updateSidePanelForFrame();
+    draw();
+  }
+
+  // ---- Training & Eval loading & rendering ----
+  function loadTrainingObject(raw, sourceLabel) {
+    if (!raw || typeof raw !== "object" || (!Array.isArray(raw.eval_history) && !Array.isArray(raw.history))) {
+      showMetricsError("Invalid training metrics JSON (" + (sourceLabel || "file") + "): expected eval_history or history array.");
+      return;
+    }
+    clearMetricsError();
+    state.training = raw;
+    state.trainingSource = sourceLabel || "local file";
+    state.lcHoverIdx = -1;
+    renderMetricsPanel();
+  }
+
+  function loadEvaluationObject(raw, sourceLabel) {
+    if (!raw || typeof raw !== "object" || !raw.policies || typeof raw.policies !== "object") {
+      showMetricsError("Invalid evaluation report JSON (" + (sourceLabel || "file") + "): expected 'policies' object.");
+      return;
+    }
+    clearMetricsError();
+    state.evaluation = raw;
+    state.evaluationSource = sourceLabel || "local file";
+    state.adHoverIdx = -1;
+    renderMetricsPanel();
+  }
+
+  function loadAutoDetectedJson(obj, sourceLabel) {
+    if (obj && typeof obj === "object") {
+      if (Array.isArray(obj.frames)) {
+        loadTraceObject(obj, sourceLabel, null);
+        setActiveTab("arena");
+        return;
+      }
+      if (obj.policies && typeof obj.policies === "object") {
+        loadEvaluationObject(obj, sourceLabel);
+        setActiveTab("metrics");
+        return;
+      }
+      if (Array.isArray(obj.eval_history) || Array.isArray(obj.history)) {
+        loadTrainingObject(obj, sourceLabel);
+        setActiveTab("metrics");
+        return;
+      }
+    }
+    const msg = "Unrecognized JSON schema in " + sourceLabel + ". Expected trace ({frames[]}), training_metrics ({eval_history[]}), or evaluation_report ({policies{}}).";
+    if (state.activeTab === "metrics") showMetricsError(msg);
+    else showError(msg);
+  }
+
+  function renderMetricsPanel() {
+    renderMetricsPillsAndKpis();
+    renderComparisonTable();
+    renderRetentionTable();
+    renderThroughputTable();
+    if (state.activeTab === "metrics") {
+      drawLearningCurve();
+      drawActionDistribution();
+    }
+  }
+
+  function renderMetricsPillsAndKpis() {
+    const pillTrain = el("pillTraining");
+    const pillEval = el("pillEval");
+
+    if (state.training) {
+      const cfg = (state.training.config && typeof state.training.config === "object") ? state.training.config : {};
+      const sum = (state.training.summary && typeof state.training.summary === "object") ? state.training.summary : {};
+      const dr = cfg.domain_rand === true ? "DR=on" : (cfg.domain_rand === false ? "DR=off" : "DR=?");
+      const upd = Array.isArray(state.training.history) ? state.training.history.length : (cfg.updates || 0);
+      pillTrain.textContent = "training: " + dr + ", " + upd + " upd" + (sum.best_update !== undefined ? ", best@" + sum.best_update : "");
+      pillTrain.title = state.trainingSource;
+      pillTrain.classList.add("ok");
+
+      el("kpiBestScore").textContent = fmtNum(sum.best_eval_score, 4);
+      el("kpiBestSub").textContent = (sum.best_update !== undefined && sum.best_update !== null)
+        ? ("best update @" + sum.best_update + " | scenario: " + (cfg.scenario || "-"))
+        : (state.trainingSource || "loaded");
+
+      const envSteps = numOrNull(sum.total_env_steps);
+      const trans = numOrNull(sum.total_agent_transitions);
+      const wallS = numOrNull(sum.wall_time_s);
+      el("kpiTrainSteps").textContent = envSteps !== null ? fmtInt(envSteps) : "—";
+      el("kpiTrainSub").textContent =
+        (trans !== null ? fmtInt(trans) + " agent trans" : "—") +
+        (wallS !== null ? " · " + wallS.toFixed(1) + "s" : "");
+
+      const le = (sum.lua_export && typeof sum.lua_export === "object") ? sum.lua_export : null;
+      const parity = (le && le.parity && typeof le.parity === "object") ? le.parity : null;
+      if (parity) {
+        const passLabel = parity.passed === true ? "PASS" : (parity.passed === false ? "FAIL" : "—");
+        el("kpiParity").textContent = passLabel + (numOrNull(parity.argmax_agreement) !== null
+          ? " " + (Number(parity.argmax_agreement) * 100).toFixed(1) + "%"
+          : "");
+        el("kpiParity").style.color = parity.passed === true ? "#86efac" : (parity.passed === false ? "#fca5a5" : "");
+        const maxDiff = numOrNull(parity.max_abs_diff);
+        el("kpiParitySub").textContent =
+          (le.source ? le.source + " · " : "") +
+          (maxDiff !== null ? "max diff " + maxDiff.toExponential(2) : "");
+      } else {
+        el("kpiParity").textContent = "—";
+        el("kpiParity").style.color = "";
+        el("kpiParitySub").textContent = "no lua_export parity recorded";
+      }
+    } else {
+      pillTrain.textContent = "training: not loaded";
+      pillTrain.title = "";
+      pillTrain.classList.remove("ok");
+      el("kpiBestScore").textContent = "-";
+      el("kpiBestSub").textContent = "load training_metrics.json";
+      el("kpiTrainSteps").textContent = "-";
+      el("kpiTrainSub").textContent = "env steps / transitions";
+      el("kpiParity").textContent = "-";
+      el("kpiParity").style.color = "";
+      el("kpiParitySub").textContent = "argmax agreement / max diff";
+    }
+
+    const warnBox = el("metricsWarnings");
+    if (state.evaluation) {
+      const cfg = (state.evaluation.config && typeof state.evaluation.config === "object") ? state.evaluation.config : {};
+      const seedsCount = Array.isArray(cfg.eval_seeds) ? cfg.eval_seeds.length : null;
+      pillEval.textContent = "eval: " + (cfg.scenario || "loaded") + (seedsCount !== null ? ", " + seedsCount + " seeds" : "");
+      pillEval.title = state.evaluationSource;
+      pillEval.classList.add("ok");
+
+      const policies = state.evaluation.policies;
+      const focusKey = policies.exported_lua ? "exported_lua" : (policies.rl_dr ? "rl_dr" : Object.keys(policies)[0]);
+      const focusPolicy = focusKey ? policies[focusKey] : null;
+      const retPct = numOrNull(focusPolicy && focusPolicy.sim_to_real && focusPolicy.sim_to_real.tactical_score && focusPolicy.sim_to_real.tactical_score.retention_pct);
+      el("kpiRetention").textContent = retPct !== null ? fmtPct(retPct, 1) : "—";
+      el("kpiRetentionSub").textContent = focusKey
+        ? (focusKey + " tactical_score (stress/nominal)")
+        : "no retention field";
+
+      const warnings = Array.isArray(state.evaluation.warnings) ? state.evaluation.warnings : [];
+      if (warnings.length > 0) {
+        warnBox.textContent = "Report warnings: " + warnings.map(String).join("  |  ");
+        warnBox.style.display = "block";
+      } else {
+        warnBox.textContent = "";
+        warnBox.style.display = "none";
+      }
+    } else {
+      pillEval.textContent = "eval: not loaded";
+      pillEval.title = "";
+      pillEval.classList.remove("ok");
+      el("kpiRetention").textContent = "-";
+      el("kpiRetentionSub").textContent = "load evaluation_report.json";
+      warnBox.textContent = "";
+      warnBox.style.display = "none";
+    }
+  }
+
+  function prepChartCanvas(canvasEl, wrapEl) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(120, wrapEl.clientWidth || 120);
+    const h = Math.max(120, wrapEl.clientHeight || 120);
+    const pw = Math.floor(w * dpr);
+    const ph = Math.floor(h * dpr);
+    if (canvasEl.width !== pw || canvasEl.height !== ph) {
+      canvasEl.width = pw;
+      canvasEl.height = ph;
+    }
+    const c = canvasEl.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+    return { c, w, h };
+  }
+
+  function drawEmptyChartMessage(c, w, h, title, sub) {
+    c.save();
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillStyle = "#9fb3c8";
+    c.font = "600 13px sans-serif";
+    c.fillText(title, w * 0.5, h * 0.5 - 10);
+    c.fillStyle = "#6b7f96";
+    c.font = "11px monospace";
+    c.fillText(sub, w * 0.5, h * 0.5 + 12);
+    c.restore();
+  }
+
+  function drawLearningCurve() {
+    const canvasEl = el("learningCurveCanvas");
+    const wrapEl = el("lcChartWrap");
+    if (!canvasEl || !wrapEl) return;
+    const { c, w, h } = prepChartCanvas(canvasEl, wrapEl);
+    state.lcPoints = [];
+
+    const evalHist = (state.training && Array.isArray(state.training.eval_history))
+      ? state.training.eval_history.filter((e) => e && typeof e === "object" && e.summary && typeof e.summary === "object")
+      : [];
+
+    if (!evalHist.length) {
+      el("lcSubtitle").textContent = "Load training_metrics.json to plot eval_history";
+      drawEmptyChartMessage(c, w, h, "No Evaluation History", "Use Load Training JSON or Quick: training_metrics.json");
+      return;
+    }
+
+    const cfg = (state.training.config && typeof state.training.config === "object") ? state.training.config : {};
+    const sum = (state.training.summary && typeof state.training.summary === "object") ? state.training.summary : {};
+    const bestUpdate = numOrNull(sum.best_update);
+    el("lcSubtitle").textContent =
+      (cfg.scenario || "run") +
+      " · domain_rand=" + String(cfg.domain_rand !== undefined ? cfg.domain_rand : "?") +
+      " · " + evalHist.length + " eval checkpoints" +
+      (bestUpdate !== null ? " · best@" + bestUpdate : "");
+
+    const sorted = evalHist.slice().sort((a, b) => (numOrNull(a.update) || 0) - (numOrNull(b.update) || 0));
+    const updates = sorted.map((e, i) => numOrNull(e.update) !== null ? Number(e.update) : i);
+    const minU = Math.min(...updates);
+    const maxU = Math.max(...updates);
+    const spanU = Math.max(1, maxU - minU);
+
+    // Y range
+    let yMin = 0;
+    let yMax = 1.0;
+    if (el("tgLcAutoY").checked) {
+      const vals = [];
+      for (const e of sorted) {
+        for (const s of LC_SERIES) {
+          const v = s.get(e.summary);
+          if (v !== null) vals.push(v);
+        }
+      }
+      if (vals.length) {
+        const rawMin = Math.min(...vals);
+        const rawMax = Math.max(...vals);
+        const pad = Math.max(0.04, (rawMax - rawMin) * 0.14);
+        yMin = Math.max(0, Math.floor((rawMin - pad) * 20) / 20);
+        yMax = Math.min(1.05, Math.ceil((rawMax + pad) * 20) / 20);
+        if (yMax - yMin < 0.1) yMax = yMin + 0.1;
+      }
+    }
+
+    const padL = 46, padR = 16, padT = 18, padB = 30;
+    const plotW = Math.max(40, w - padL - padR);
+    const plotH = Math.max(40, h - padT - padB);
+    const xAt = (u) => sorted.length === 1 ? padL + plotW * 0.5 : padL + ((u - minU) / spanU) * plotW;
+    const yAt = (v) => padT + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+
+    // Grid & axes
+    c.save();
+    c.font = "10px monospace";
+    c.lineWidth = 1;
+    const yTicks = 5;
+    for (let i = 0; i <= yTicks; i++) {
+      const val = yMin + (i / yTicks) * (yMax - yMin);
+      const py = yAt(val);
+      c.strokeStyle = i === 0 ? "#2e445e" : "rgba(72, 101, 135, 0.22)";
+      c.beginPath();
+      c.moveTo(padL, py);
+      c.lineTo(padL + plotW, py);
+      c.stroke();
+      c.fillStyle = "#7f93ad";
+      c.textAlign = "right";
+      c.textBaseline = "middle";
+      c.fillText(val.toFixed(2), padL - 6, py);
+    }
+
+    // X ticks
+    c.textAlign = "center";
+    c.textBaseline = "top";
+    for (let i = 0; i < sorted.length; i++) {
+      const u = updates[i];
+      const px = xAt(u);
+      c.strokeStyle = "rgba(72, 101, 135, 0.15)";
+      c.beginPath();
+      c.moveTo(px, padT);
+      c.lineTo(px, padT + plotH);
+      c.stroke();
+      if (sorted.length <= 12 || i % Math.ceil(sorted.length / 10) === 0 || i === sorted.length - 1) {
+        c.fillStyle = "#7f93ad";
+        c.fillText(String(u), px, padT + plotH + 7);
+      }
+    }
+    c.fillStyle = "#6e849e";
+    c.fillText("training update", padL + plotW * 0.5, h - 13);
+
+    // Best update marker
+    if (bestUpdate !== null && bestUpdate >= minU && bestUpdate <= maxU) {
+      const bx = xAt(bestUpdate);
+      c.save();
+      c.setLineDash([4, 4]);
+      c.strokeStyle = "rgba(250, 204, 21, 0.55)";
+      c.beginPath();
+      c.moveTo(bx, padT);
+      c.lineTo(bx, padT + plotH);
+      c.stroke();
+      c.setLineDash([]);
+      c.fillStyle = "#fde68a";
+      c.textAlign = bx > padL + plotW * 0.8 ? "right" : "left";
+      c.textBaseline = "bottom";
+      c.fillText("best@" + bestUpdate, bx + (bx > padL + plotW * 0.8 ? -4 : 4), padT + 10);
+      c.restore();
+    }
+
+    // Hover vertical guide
+    if (state.lcHoverIdx >= 0 && state.lcHoverIdx < sorted.length) {
+      const hx = xAt(updates[state.lcHoverIdx]);
+      c.strokeStyle = "rgba(226, 232, 240, 0.35)";
+      c.beginPath();
+      c.moveTo(hx, padT);
+      c.lineTo(hx, padT + plotH);
+      c.stroke();
+    }
+
+    // Lines & points
+    for (const s of LC_SERIES) {
+      c.save();
+      c.strokeStyle = s.color;
+      c.lineWidth = s.key === "tactical_score" ? 2.4 : 1.9;
+      c.setLineDash(s.dash);
+      let drawing = false;
+      c.beginPath();
+      for (let i = 0; i < sorted.length; i++) {
+        const v = s.get(sorted[i].summary);
+        if (v === null) {
+          drawing = false;
+          continue;
+        }
+        const px = xAt(updates[i]);
+        const py = yAt(v);
+        if (!drawing) {
+          c.moveTo(px, py);
+          drawing = true;
+        } else {
+          c.lineTo(px, py);
+        }
+      }
+      c.stroke();
+      c.setLineDash([]);
+
+      for (let i = 0; i < sorted.length; i++) {
+        const v = s.get(sorted[i].summary);
+        if (v === null) continue;
+        const px = xAt(updates[i]);
+        const py = yAt(v);
+        const hovered = i === state.lcHoverIdx;
+        const isBest = bestUpdate !== null && updates[i] === bestUpdate && s.key === "tactical_score";
+        c.fillStyle = isBest ? "#fde047" : s.color;
+        c.beginPath();
+        c.arc(px, py, hovered ? 4.8 : (isBest ? 4.5 : 3.0), 0, Math.PI * 2);
+        c.fill();
+        if (hovered || isBest) {
+          c.strokeStyle = "#080d14";
+          c.lineWidth = 1.2;
+          c.stroke();
+        }
+      }
+      c.restore();
+    }
+    c.restore();
+
+    // Record hitboxes for hover tooltip
+    state.lcPoints = sorted.map((entry, i) => ({
+      x: xAt(updates[i]),
+      update: updates[i],
+      transitions: numOrNull(entry.total_transitions),
+      values: LC_SERIES.map((s) => ({ label: s.label, val: s.get(entry.summary) }))
+    }));
+
+    // Update legend with latest values
+    const lastSum = sorted[sorted.length - 1].summary;
+    const leg = el("lcLegend");
+    leg.textContent = "";
+    for (const s of LC_SERIES) {
+      const item = document.createElement("span");
+      item.className = "chart-leg-item";
+      const sw = document.createElement("span");
+      sw.className = "swatch";
+      sw.style.background = s.color;
+      const latest = s.get(lastSum);
+      item.append(sw, document.createTextNode(s.label + " (" + fmtNum(latest, 3) + ")"));
+      leg.appendChild(item);
+    }
+  }
+
+  function drawActionDistribution() {
+    const canvasEl = el("actionDistCanvas");
+    const wrapEl = el("adChartWrap");
+    if (!canvasEl || !wrapEl) return;
+    const { c, w, h } = prepChartCanvas(canvasEl, wrapEl);
+    state.adGroups = [];
+
+    const policies = (state.evaluation && state.evaluation.policies && typeof state.evaluation.policies === "object")
+      ? state.evaluation.policies
+      : null;
+    if (!policies) {
+      el("adSubtitle").textContent = "Load evaluation_report.json to compare policies";
+      drawEmptyChartMessage(c, w, h, "No Evaluation Report", "Use Load Eval JSON or Quick: evaluation_report.json");
+      return;
+    }
+
+    const regime = state.actionRegime === "stress" ? "stress" : "nominal";
+    const availableSeries = [];
+    const missingSeries = [];
+    for (const s of AD_SERIES) {
+      const reg = policies[s.key] && policies[s.key][regime];
+      const dist = reg && reg.summary && Array.isArray(reg.summary.action_distribution) ? reg.summary.action_distribution : null;
+      const counts = reg && reg.summary && Array.isArray(reg.summary.action_counts) ? reg.summary.action_counts : null;
+      if (dist && dist.length > 0) {
+        availableSeries.push({ key: s.key, label: s.label, color: s.color, dist, counts });
+      } else {
+        missingSeries.push(s.label);
+      }
+    }
+
+    if (!availableSeries.length) {
+      el("adSubtitle").textContent = "Regime: " + regime + " · no action_distribution arrays available";
+      drawEmptyChartMessage(c, w, h, "Action Distribution Unavailable", "No policy contains action_distribution for " + regime);
+      return;
+    }
+
+    const cfgNames = (state.evaluation.config && Array.isArray(state.evaluation.config.action_names))
+      ? state.evaluation.config.action_names
+      : DEFAULT_ACTION_NAMES;
+    const numActions = Math.max(9, ...availableSeries.map((s) => s.dist.length));
+    const labels = [];
+    const fullNames = [];
+    for (let i = 0; i < numActions; i++) {
+      const full = cfgNames[i] ? String(cfgNames[i]) : (DEFAULT_ACTION_NAMES[i] || ("ACTION_" + i));
+      const shortLbl = ACTION_SHORT[full] || ACTION_SHORT_BY_IDX[i] || full;
+      labels.push("A" + i + " " + shortLbl);
+      fullNames.push("A" + i + " " + full);
+    }
+
+    el("adSubtitle").textContent =
+      "Regime: " + regime + " · comparing " + availableSeries.map((s) => s.label).join(", ") +
+      (missingSeries.length ? " (n/a: " + missingSeries.join(", ") + ")" : "");
+
+    let maxVal = 0.05;
+    for (const s of availableSeries) {
+      for (const v of s.dist) {
+        const n = numOrNull(v);
+        if (n !== null && n > maxVal) maxVal = n;
+      }
+    }
+    const yMax = Math.min(1.0, Math.max(0.25, Math.ceil(maxVal * 10) / 10));
+
+    const padL = 42, padR = 12, padT = 18, padB = 46;
+    const plotW = Math.max(60, w - padL - padR);
+    const plotH = Math.max(40, h - padT - padB);
+    const groupW = plotW / numActions;
+    const innerW = groupW * 0.78;
+    const barGap = 2;
+    const barW = Math.max(3, (innerW - barGap * (availableSeries.length - 1)) / availableSeries.length);
+    const yAt = (v) => padT + plotH - (Math.max(0, Math.min(yMax, v)) / yMax) * plotH;
+
+    // Grid
+    c.save();
+    c.font = "10px monospace";
+    for (let i = 0; i <= 5; i++) {
+      const val = (i / 5) * yMax;
+      const py = yAt(val);
+      c.strokeStyle = i === 0 ? "#2e445e" : "rgba(72, 101, 135, 0.22)";
+      c.beginPath();
+      c.moveTo(padL, py);
+      c.lineTo(padL + plotW, py);
+      c.stroke();
+      c.fillStyle = "#7f93ad";
+      c.textAlign = "right";
+      c.textBaseline = "middle";
+      c.fillText(Math.round(val * 100) + "%", padL - 6, py);
+    }
+
+    // Bars
+    for (let ai = 0; ai < numActions; ai++) {
+      const gx = padL + ai * groupW;
+      const startX = gx + (groupW - innerW) * 0.5;
+      if (ai === state.adHoverIdx) {
+        c.fillStyle = "rgba(56, 189, 248, 0.08)";
+        c.fillRect(gx + 1, padT, groupW - 2, plotH);
+      }
+
+      const items = [];
+      for (let si = 0; si < availableSeries.length; si++) {
+        const s = availableSeries[si];
+        const val = numOrNull(s.dist[ai]);
+        const cnt = s.counts ? numOrNull(s.counts[ai]) : null;
+        items.push({ label: s.label, val, cnt });
+        if (val === null || val <= 0) continue;
+        const bx = startX + si * (barW + barGap);
+        const by = yAt(val);
+        const bh = Math.max(1.5, padT + plotH - by);
+        c.fillStyle = s.color;
+        c.fillRect(bx, by, barW, bh);
+        if (val >= 0.04) {
+          c.fillStyle = "#dce6f2";
+          c.font = "9px monospace";
+          c.textAlign = "center";
+          c.textBaseline = "bottom";
+          c.fillText(Math.round(val * 100) + "", bx + barW * 0.5, by - 2);
+        }
+      }
+
+      // X-axis label (slightly tilted for legibility on narrow screens)
+      c.save();
+      c.translate(gx + groupW * 0.5, padT + plotH + 7);
+      c.rotate(-0.32);
+      c.fillStyle = ai === state.adHoverIdx ? "#e0f2fe" : "#93a8c0";
+      c.font = "9.5px monospace";
+      c.textAlign = "right";
+      c.textBaseline = "top";
+      c.fillText(labels[ai], 10, 0);
+      c.restore();
+
+      state.adGroups.push({
+        x0: gx,
+        x1: gx + groupW,
+        cx: gx + groupW * 0.5,
+        title: fullNames[ai],
+        items
+      });
+    }
+    c.restore();
+
+    const leg = el("adLegend");
+    leg.textContent = "";
+    for (const s of availableSeries) {
+      const item = document.createElement("span");
+      item.className = "chart-leg-item";
+      const sw = document.createElement("span");
+      sw.className = "swatch";
+      sw.style.background = s.color;
+      item.append(sw, document.createTextNode(s.label));
+      leg.appendChild(item);
+    }
+  }
+
+  function makeCell(text, cls, title) {
+    const td = document.createElement("td");
+    if (cls) td.className = cls;
+    td.textContent = text;
+    if (title) td.title = title;
+    return td;
+  }
+
+  function formatOutcomes(outcomes) {
+    if (!outcomes || typeof outcomes !== "object") return "—";
+    const v = numOrNull(outcomes.victory) || 0;
+    const d = numOrNull(outcomes.defeat) || 0;
+    const t = numOrNull(outcomes.timeout) || 0;
+    const other = Object.entries(outcomes)
+      .filter(([k]) => k !== "victory" && k !== "defeat" && k !== "timeout")
+      .reduce((acc, [, val]) => acc + (numOrNull(val) || 0), 0);
+    return v + "/" + d + "/" + t + (other > 0 ? " (+" + other + ")" : "");
+  }
+
+  function renderComparisonTable() {
+    const tbody = el("comparisonTableBody");
+    tbody.textContent = "";
+    const evalData = state.evaluation;
+    if (!evalData || !evalData.policies || typeof evalData.policies !== "object") {
+      const tr = document.createElement("tr");
+      const td = makeCell("Load evaluation_report.json to inspect baseline vs trained comparisons.", "empty-tbl-cell");
+      td.colSpan = 12;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    const cfg = (evalData.config && typeof evalData.config === "object") ? evalData.config : {};
+    const seedsN = Array.isArray(cfg.eval_seeds) ? cfg.eval_seeds.length : null;
+    const stratsN = Array.isArray(cfg.hero_strategies) ? cfg.hero_strategies.length : null;
+    el("cmpSubtitle").textContent =
+      "Scenario: " + (cfg.scenario || "-") +
+      (seedsN !== null ? " · " + seedsN + " eval seeds" : "") +
+      (stratsN !== null ? " · " + stratsN + " hero strategies" : "") +
+      " · Nominal & Sim-to-Real Stress";
+
+    const policies = evalData.policies;
+    const deltas = (evalData.paired_deltas_vs_baseline && typeof evalData.paired_deltas_vs_baseline === "object")
+      ? evalData.paired_deltas_vs_baseline
+      : {};
+    const order = ["baseline", "rl_nodr", "rl_dr", "exported_lua"];
+    const policyKeys = Array.from(new Set([...order.filter((k) => policies[k]), ...Object.keys(policies)]));
+
+    let rowCount = 0;
+    for (const pk of policyKeys) {
+      const pObj = policies[pk];
+      if (!pObj || typeof pObj !== "object") continue;
+      for (const reg of ["nominal", "stress"]) {
+        const regObj = pObj[reg];
+        if (!regObj || !regObj.summary || typeof regObj.summary !== "object") continue;
+        rowCount++;
+        const s = regObj.summary;
+        const m = (s.metrics && typeof s.metrics === "object") ? s.metrics : {};
+        const tr = document.createElement("tr");
+        tr.className = reg === "stress" ? "row-stress" : "row-nominal";
+
+        const pTd = makeCell(pk, "txt-left");
+        if (pObj.source) pTd.title = String(pObj.source);
+        tr.appendChild(pTd);
+        tr.appendChild(makeCell(reg === "stress" ? "Stress" : "Nominal", "txt-left"));
+        tr.appendChild(makeCell(fmtNum(s.tactical_score, 4)));
+
+        // Paired delta vs baseline
+        const dTd = document.createElement("td");
+        if (pk === "baseline") {
+          dTd.textContent = "base";
+          dTd.className = "val-muted";
+        } else {
+          const dt = deltas[pk] && deltas[pk][reg] && deltas[pk][reg].deltas && deltas[pk][reg].deltas.tactical_score;
+          const dm = numOrNull(dt && dt.mean);
+          const se = numOrNull(dt && dt.se);
+          if (dm !== null) {
+            dTd.textContent = (dm >= 0 ? "+" : "") + dm.toFixed(4);
+            dTd.className = dm > 0.0001 ? "val-good" : (dm < -0.0001 ? "val-bad" : "val-muted");
+            if (se !== null) {
+              const sub = document.createElement("span");
+              sub.className = "val-sub";
+              sub.textContent = "±" + se.toFixed(4) + " SE";
+              dTd.appendChild(sub);
+            }
+          } else {
+            dTd.textContent = "—";
+            dTd.className = "val-muted";
+          }
+        }
+        tr.appendChild(dTd);
+
+        // Sim-to-Real Retention % on Stress row (and subtle ref on Nominal)
+        const rTd = document.createElement("td");
+        const ret = numOrNull(pObj.sim_to_real && pObj.sim_to_real.tactical_score && pObj.sim_to_real.tactical_score.retention_pct);
+        if (reg === "stress" && ret !== null) {
+          rTd.textContent = fmtPct(ret, 1);
+          rTd.className = ret >= 90 ? "val-good" : (ret < 80 ? "val-bad" : "");
+        } else {
+          rTd.textContent = reg === "nominal" ? "100.0%" : "—";
+          rTd.className = "val-muted";
+        }
+        tr.appendChild(rTd);
+
+        tr.appendChild(makeCell(fmtNum(m.angular_spread, 3)));
+        tr.appendChild(makeCell(fmtNum(m.role_fidelity, 3)));
+        tr.appendChild(makeCell(fmtNum(m.clumping_rate, 3)));
+        tr.appendChild(makeCell(fmtNum(m.pressure_balance, 3)));
+        tr.appendChild(makeCell(fmtNum(m.stall_rate, 3)));
+        tr.appendChild(makeCell(fmtNum(s.mean_hero_deaths, 2)));
+        tr.appendChild(makeCell(formatOutcomes(s.outcomes)));
+        tbody.appendChild(tr);
+      }
+    }
+
+    if (rowCount === 0) {
+      const tr = document.createElement("tr");
+      const td = makeCell("No nominal/stress policy summaries found in report.", "empty-tbl-cell");
+      td.colSpan = 12;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    }
+  }
+
+  function renderRetentionTable() {
+    const tbody = el("retentionTableBody");
+    tbody.textContent = "";
+    const policies = (state.evaluation && state.evaluation.policies && typeof state.evaluation.policies === "object")
+      ? state.evaluation.policies
+      : null;
+    if (!policies) {
+      const tr = document.createElement("tr");
+      const td = makeCell("No sim_to_real retention data loaded.", "empty-tbl-cell");
+      td.colSpan = 7;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    const order = ["baseline", "rl_nodr", "rl_dr", "exported_lua"];
+    const policyKeys = Array.from(new Set([...order.filter((k) => policies[k]), ...Object.keys(policies)]));
+    let rows = 0;
+    for (const pk of policyKeys) {
+      const s2r = policies[pk] && policies[pk].sim_to_real;
+      if (!s2r || typeof s2r !== "object") continue;
+      rows++;
+      const tr = document.createElement("tr");
+      tr.appendChild(makeCell(pk, "txt-left"));
+      const m = (s2r.metrics && typeof s2r.metrics === "object") ? s2r.metrics : {};
+      const cols = [
+        { entry: s2r.tactical_score, lowerBetter: false },
+        { entry: m.angular_spread, lowerBetter: false },
+        { entry: m.role_fidelity, lowerBetter: false },
+        { entry: m.clumping_rate, lowerBetter: true },
+        { entry: m.pressure_balance, lowerBetter: false },
+        { entry: m.stall_rate, lowerBetter: true }
+      ];
+      for (const col of cols) {
+        const pct = numOrNull(col.entry && col.entry.retention_pct);
+        const td = makeCell(fmtPct(pct, 1));
+        if (pct === null) {
+          td.className = "val-muted";
+        } else if (!col.lowerBetter) {
+          td.className = pct >= 92 ? "val-good" : (pct < 82 ? "val-bad" : "");
+        } else {
+          td.className = pct <= 105 ? "val-good" : (pct >= 150 ? "val-bad" : "");
+        }
+        const nom = numOrNull(col.entry && col.entry.nominal);
+        const str = numOrNull(col.entry && col.entry.stress);
+        if (nom !== null && str !== null) {
+          td.title = "nominal=" + nom.toFixed(4) + "  stress=" + str.toFixed(4);
+        }
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+
+    if (rows === 0) {
+      const tr = document.createElement("tr");
+      const td = makeCell("Report has no sim_to_real entries.", "empty-tbl-cell");
+      td.colSpan = 7;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    }
+  }
+
+  function renderThroughputTable() {
+    const tbody = el("throughputTableBody");
+    tbody.textContent = "";
+    const rows = (state.evaluation && Array.isArray(state.evaluation.throughput_benchmark))
+      ? state.evaluation.throughput_benchmark
+      : [];
+    if (!rows.length) {
+      const tr = document.createElement("tr");
+      const td = makeCell("No throughput_benchmark data loaded.", "empty-tbl-cell");
+      td.colSpan = 7;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    const bestEnvS = Math.max(...rows.map((r) => numOrNull(r && r.env_steps_per_sec) || 0));
+    el("tpSubtitle").textContent = "Peak env throughput: " + bestEnvS.toFixed(1) + " steps/s";
+
+    for (const r of rows) {
+      if (!r || typeof r !== "object") continue;
+      const tr = document.createElement("tr");
+      tr.appendChild(makeCell(fmtInt(r.num_workers)));
+      tr.appendChild(makeCell(fmtInt(r.steps_per_worker)));
+      tr.appendChild(makeCell(fmtNum(r.wall_time_s, 3)));
+      tr.appendChild(makeCell(fmtNum(r.env_steps_per_sec, 1)));
+      tr.appendChild(makeCell(fmtNum(r.sim_seconds_per_wall_sec, 1)));
+      tr.appendChild(makeCell(fmtNum(r.agent_steps_per_sec, 1)));
+
+      const effTd = document.createElement("td");
+      const eff = numOrNull(r.scaling_efficiency_pct);
+      const wrap = document.createElement("div");
+      wrap.className = "eff-wrap";
+      const bar = document.createElement("div");
+      bar.className = "eff-bar";
+      const fill = document.createElement("div");
+      fill.className = "eff-fill";
+      fill.style.width = eff !== null ? Math.max(0, Math.min(100, eff)).toFixed(1) + "%" : "0%";
+      bar.appendChild(fill);
+      const lbl = document.createElement("span");
+      lbl.textContent = fmtPct(eff, 1);
+      wrap.append(bar, lbl);
+      effTd.appendChild(wrap);
+      tr.appendChild(effTd);
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function fetchJsonArtifact(url, onSuccess, onError, hintLabel) {
+    try {
+      const resp = await fetch(url, { cache: "no-store" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status + " " + resp.statusText);
+      const data = await resp.json();
+      onSuccess(data, url);
+    } catch (err) {
+      onError(
+        "Could not fetch " + url + " (" + err.message + "). " +
+        "When opening via file://, use " + hintLabel + " or drag/drop the file, " +
+        "or serve simulation/ over a local HTTP server."
+      );
+    }
+  }
+
+  // File loading
+  function readJsonFile(file, targetKind) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const obj = JSON.parse(String(reader.result));
+        if (targetKind === "training") {
+          loadTrainingObject(obj, file.name);
+        } else if (targetKind === "evaluation") {
+          loadEvaluationObject(obj, file.name);
+        } else if (targetKind === "trace") {
+          loadTraceObject(obj, file.name, null);
+        } else {
+          loadAutoDetectedJson(obj, file.name);
+        }
+      } catch (err) {
+        const msg = "Invalid JSON in " + file.name + ": " + err.message;
+        if (targetKind === "training" || targetKind === "evaluation" || state.activeTab === "metrics") {
+          showMetricsError(msg);
+        } else {
+          showError(msg);
+        }
+      }
+    };
+    reader.onerror = () => {
+      const msg = "Could not read file " + file.name;
+      if (state.activeTab === "metrics") showMetricsError(msg);
+      else showError(msg);
+    };
+    reader.readAsText(file, "utf-8");
+  }
+
+  el("tabArena").addEventListener("click", () => setActiveTab("arena"));
+  el("tabMetrics").addEventListener("click", () => setActiveTab("metrics"));
+
+  el("fileInput").addEventListener("change", (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (f) readJsonFile(f, "trace");
+    ev.target.value = "";
+  });
+
+  el("fileInputTraining").addEventListener("change", (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (f) readJsonFile(f, "training");
+    ev.target.value = "";
+  });
+
+  el("fileInputEval").addEventListener("change", (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (f) readJsonFile(f, "evaluation");
+    ev.target.value = "";
+  });
+
+  el("btnLoadDemoLua").addEventListener("click", () => {
+    fetchJsonArtifact(
+      "../artifacts/demo_run_trace.json",
+      (data, url) => loadTraceObject(data, url, "lua"),
+      showError,
+      "'Load Trace JSON'"
+    );
+  });
+
+  el("btnLoadDemoBaseline").addEventListener("click", () => {
+    fetchJsonArtifact(
+      "../artifacts/demo_baseline_trace.json",
+      (data, url) => loadTraceObject(data, url, "baseline"),
+      showError,
+      "'Load Trace JSON'"
+    );
+  });
+
+  el("btnLoadTraining").addEventListener("click", () => {
+    fetchJsonArtifact(
+      "../artifacts/training_metrics.json",
+      loadTrainingObject,
+      showMetricsError,
+      "'Load Training JSON'"
+    );
+  });
+
+  el("btnLoadEval").addEventListener("click", () => {
+    fetchJsonArtifact(
+      "../artifacts/evaluation_report.json",
+      loadEvaluationObject,
+      showMetricsError,
+      "'Load Eval JSON'"
+    );
+  });
+
+  el("tgLcAutoY").addEventListener("change", drawLearningCurve);
+  el("actionRegimeSelect").addEventListener("change", (ev) => {
+    state.actionRegime = ev.target.value === "stress" ? "stress" : "nominal";
+    state.adHoverIdx = -1;
+    drawActionDistribution();
+  });
+
+  // Chart hover tooltips
+  el("learningCurveCanvas").addEventListener("mousemove", (ev) => {
+    if (!state.lcPoints.length) return;
+    const rect = ev.target.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    let best = -1, bestDist = Infinity;
+    for (let i = 0; i < state.lcPoints.length; i++) {
+      const d = Math.abs(state.lcPoints[i].x - mx);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    }
+    const tip = el("lcTooltip");
+    if (best >= 0 && bestDist <= 42) {
+      if (state.lcHoverIdx !== best) {
+        state.lcHoverIdx = best;
+        drawLearningCurve();
+      }
+      const pt = state.lcPoints[best];
+      const lines = ["update: " + pt.update + (pt.transitions !== null ? " (" + fmtInt(pt.transitions) + " tr)" : "")];
+      for (const item of pt.values) {
+        lines.push(item.label + ": " + fmtNum(item.val, 4));
+      }
+      tip.textContent = lines.join("\n");
+      tip.style.display = "block";
+      const tx = Math.min(rect.width - 175, Math.max(8, mx + 12));
+      const ty = Math.min(rect.height - 96, Math.max(8, my - 10));
+      tip.style.left = tx + "px";
+      tip.style.top = ty + "px";
+    } else if (state.lcHoverIdx !== -1) {
+      state.lcHoverIdx = -1;
+      tip.style.display = "none";
+      drawLearningCurve();
+    }
+  });
+  el("learningCurveCanvas").addEventListener("mouseleave", () => {
+    el("lcTooltip").style.display = "none";
+    if (state.lcHoverIdx !== -1) {
+      state.lcHoverIdx = -1;
+      drawLearningCurve();
+    }
+  });
+
+  el("actionDistCanvas").addEventListener("mousemove", (ev) => {
+    if (!state.adGroups.length) return;
+    const rect = ev.target.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const idx = state.adGroups.findIndex((g) => mx >= g.x0 && mx <= g.x1);
+    const tip = el("adTooltip");
+    if (idx >= 0) {
+      if (state.adHoverIdx !== idx) {
+        state.adHoverIdx = idx;
+        drawActionDistribution();
+      }
+      const g = state.adGroups[idx];
+      const lines = [g.title];
+      for (const it of g.items) {
+        const pct = it.val !== null ? (it.val * 100).toFixed(2) + "%" : "—";
+        lines.push(it.label + ": " + pct + (it.cnt !== null ? " (" + fmtInt(it.cnt) + ")" : ""));
+      }
+      tip.textContent = lines.join("\n");
+      tip.style.display = "block";
+      const tx = Math.min(rect.width - 195, Math.max(8, mx + 12));
+      const ty = Math.min(rect.height - 88, Math.max(8, my - 10));
+      tip.style.left = tx + "px";
+      tip.style.top = ty + "px";
+    } else if (state.adHoverIdx !== -1) {
+      state.adHoverIdx = -1;
+      tip.style.display = "none";
+      drawActionDistribution();
+    }
+  });
+  el("actionDistCanvas").addEventListener("mouseleave", () => {
+    el("adTooltip").style.display = "none";
+    if (state.adHoverIdx !== -1) {
+      state.adHoverIdx = -1;
+      drawActionDistribution();
+    }
+  });
+
+  el("btnResetView").addEventListener("click", () => { resetCamera(); draw(); });
+  el("btnStart").addEventListener("click", () => { state.playing = false; setFrameIndex(0); updateControlsEnabled(); });
+  el("btnPrev").addEventListener("click", () => { state.playing = false; setFrameIndex(state.frameIndex - 1); updateControlsEnabled(); });
+  el("btnNext").addEventListener("click", () => { state.playing = false; setFrameIndex(state.frameIndex + 1); updateControlsEnabled(); });
+  el("btnPlay").addEventListener("click", togglePlay);
+  el("speedSelect").addEventListener("change", (ev) => { state.speed = Number(ev.target.value) || 1; });
+  el("scrubber").addEventListener("input", (ev) => {
+    state.playing = false;
+    setFrameIndex(Number(ev.target.value) || 0);
+    updateControlsEnabled();
+  });
+  el("selClear").addEventListener("click", () => {
+    state.selectedUnitId = null;
+    updateSidePanelForFrame();
+    draw();
+  });
+
+  Object.values(toggles).forEach((chk) => chk.addEventListener("change", draw));
+
+  // Drag & drop anywhere on page
+  let dragDepth = 0;
+  window.addEventListener("dragenter", (ev) => {
+    ev.preventDefault();
+    dragDepth++;
+    el("dropOverlay").classList.add("active");
+  });
+  window.addEventListener("dragover", (ev) => { ev.preventDefault(); });
+  window.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) el("dropOverlay").classList.remove("active");
+  });
+  window.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    dragDepth = 0;
+    el("dropOverlay").classList.remove("active");
+    const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    if (file) readJsonFile(file, "auto");
+  });
+
+  // Canvas pan / zoom / inspect
+  canvas.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const factor = ev.deltaY < 0 ? 1.12 : (1 / 1.12);
+    state.zoom = Math.max(0.35, Math.min(8.0, state.zoom * factor));
+    draw();
+  }, { passive: false });
+
+  canvas.addEventListener("mousedown", (ev) => {
+    state.dragging = true;
+    state.dragMoved = false;
+    state.dragStartX = ev.clientX;
+    state.dragStartY = ev.clientY;
+    state.dragCamX = state.camX;
+    state.dragCamY = state.camY;
+    canvas.classList.add("dragging");
+  });
+
+  window.addEventListener("mousemove", (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    const sx = ev.clientX - rect.left;
+    const sy = ev.clientY - rect.top;
+
+    if (state.dragging) {
+      const dx = ev.clientX - state.dragStartX;
+      const dy = ev.clientY - state.dragStartY;
+      if (Math.hypot(dx, dy) > 4) state.dragMoved = true;
+      const tr = getTransform();
+      state.camX = state.dragCamX - dx / tr.scale;
+      state.camY = state.dragCamY + dy / tr.scale;
+      draw();
+      return;
+    }
+
+    if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
+      const hit = pickUnitAtScreen(sx, sy);
+      const nextId = hit ? hit.id : null;
+      if (nextId !== state.hoveredUnitId) {
+        state.hoveredUnitId = nextId;
+        canvas.style.cursor = nextId ? "pointer" : "grab";
+        draw();
+      }
+    }
+  });
+
+  window.addEventListener("mouseup", (ev) => {
+    if (!state.dragging) return;
+    state.dragging = false;
+    canvas.classList.remove("dragging");
+    if (!state.dragMoved) {
+      const rect = canvas.getBoundingClientRect();
+      const hit = pickUnitAtScreen(ev.clientX - rect.left, ev.clientY - rect.top);
+      state.selectedUnitId = hit ? hit.id : null;
+      updateSidePanelForFrame();
+      draw();
+    }
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener("keydown", (ev) => {
+    const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "select" || tag === "textarea") return;
+    if (state.activeTab !== "arena") return;
+    if (ev.code === "Space") {
+      ev.preventDefault();
+      togglePlay();
+    } else if (ev.code === "ArrowLeft") {
+      ev.preventDefault();
+      state.playing = false;
+      setFrameIndex(state.frameIndex - 1);
+      updateControlsEnabled();
+    } else if (ev.code === "ArrowRight") {
+      ev.preventDefault();
+      state.playing = false;
+      setFrameIndex(state.frameIndex + 1);
+      updateControlsEnabled();
+    } else if (ev.code === "KeyR") {
+      resetCamera();
+      draw();
+    }
+  });
+
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      if (state.activeTab === "arena") resizeCanvas();
+    }).observe(canvasWrap);
+    new ResizeObserver(() => {
+      if (state.activeTab === "metrics") drawLearningCurve();
+    }).observe(el("lcChartWrap"));
+    new ResizeObserver(() => {
+      if (state.activeTab === "metrics") drawActionDistribution();
+    }).observe(el("adChartWrap"));
+  }
+  window.addEventListener("resize", () => {
+    if (state.activeTab === "arena") {
+      resizeCanvas();
+    } else {
+      drawLearningCurve();
+      drawActionDistribution();
+    }
+  });
+
+  if (window.location && window.location.protocol === "file:") {
+    el("protoNotice").classList.remove("hidden");
+  }
+
+  resizeCanvas();
+  updateControlsEnabled();
+  renderMetricsPanel();
+  window.requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

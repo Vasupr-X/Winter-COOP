@@ -1,0 +1,9 @@
+# Winter Coop Simulation Lab — local runtime & ML artifacts (keep repo clean)
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+runs/
+*.tmp
+*.log

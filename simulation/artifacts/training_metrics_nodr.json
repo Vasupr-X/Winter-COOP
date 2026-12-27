@@ -1,0 +1,4523 @@
+{
+  "config": {
+    "scenario": "trolls",
+    "updates": 50,
+    "steps_per_update": 64,
+    "num_workers": 6,
+    "seed": 202,
+    "domain_rand": false,
+    "order_cadence": 0.2,
+    "max_time": 90.0,
+    "gamma": 0.88,
+    "gae_lambda": 0.95,
+    "clip_eps": 0.2,
+    "vf_coef": 0.5,
+    "ent_start": 0.035,
+    "ent_end": 0.012,
+    "max_grad_norm": 0.5,
+    "lr": 0.001,
+    "anneal_lr": true,
+    "ppo_epochs": 4,
+    "minibatch_size": 256,
+    "hidden_dim": 64,
+    "eval_every": 5,
+    "eval_seeds": [
+      5000,
+      5001,
+      5002,
+      5003
+    ],
+    "hero_strategies": [
+      "balanced",
+      "deathball",
+      "kiting_split",
+      "aggressive_focus"
+    ]
+  },
+  "summary": {
+    "wall_time_s": 110.855,
+    "total_env_steps": 19200,
+    "total_agent_transitions": 151801,
+    "best_update": 40,
+    "best_eval_score": 0.4056009518849306,
+    "final_checkpoint": "E:\\Projects\\tempdoner\\.worktrees\\wc-simulation\\simulation\\artifacts\\horde_policy_nodr.pt",
+    "best_checkpoint": "E:\\Projects\\tempdoner\\.worktrees\\wc-simulation\\simulation\\artifacts\\horde_policy_nodr_best.pt",
+    "lua_export": null
+  },
+  "history": [
+    {
+      "update": 1,
+      "elapsed_s": 1.552,
+      "update_s": 1.312,
+      "env_steps": 384,
+      "transitions": 3994,
+      "transitions_per_sec": 3043.6,
+      "total_env_steps": 384,
+      "total_transitions": 3994,
+      "lr": 0.001,
+      "ent_coef": 0.035,
+      "ppo": {
+        "policy_loss": -0.011359508578607347,
+        "value_loss": 0.7043406530283391,
+        "entropy": 2.186427380889654,
+        "approx_kl": 0.010563667707174318,
+        "clip_frac": 0.12289626873098314,
+        "explained_var": 0.05341267332587363
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 2,
+      "elapsed_s": 3.065,
+      "update_s": 1.512,
+      "env_steps": 384,
+      "transitions": 4222,
+      "transitions_per_sec": 2791.7,
+      "total_env_steps": 768,
+      "total_transitions": 8216,
+      "lr": 0.0009816326530612245,
+      "ent_coef": 0.034530612244897965,
+      "ppo": {
+        "policy_loss": -0.01046649764997282,
+        "value_loss": 0.7222127844305599,
+        "entropy": 2.1706067043192245,
+        "approx_kl": 0.00689082730369752,
+        "clip_frac": 0.09877414524774342,
+        "explained_var": 0.19248323386371857
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 3,
+      "elapsed_s": 4.475,
+      "update_s": 1.41,
+      "env_steps": 384,
+      "transitions": 3851,
+      "transitions_per_sec": 2730.3,
+      "total_env_steps": 1152,
+      "total_transitions": 12067,
+      "lr": 0.000963265306122449,
+      "ent_coef": 0.03406122448979592,
+      "ppo": {
+        "policy_loss": -0.00391004302946385,
+        "value_loss": 0.7394108572043478,
+        "entropy": 2.163992688059807,
+        "approx_kl": 0.004364423412880569,
+        "clip_frac": 0.03706498583778739,
+        "explained_var": 0.2878847500288878
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 4,
+      "elapsed_s": 5.523,
+      "update_s": 1.047,
+      "env_steps": 384,
+      "transitions": 2520,
+      "transitions_per_sec": 2406.1,
+      "total_env_steps": 1536,
+      "total_transitions": 14587,
+      "lr": 0.0009448979591836734,
+      "ent_coef": 0.03359183673469388,
+      "ppo": {
+        "policy_loss": -0.008083515288308262,
+        "value_loss": 0.602395112067461,
+        "entropy": 2.1587688624858856,
+        "approx_kl": 0.0038702202291460708,
+        "clip_frac": 0.03828486693091691,
+        "explained_var": 0.2620061050204858
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.2799617783602916,
+        "tactical_score": 0.2799617783602916,
+        "mean_episode_reward": 501.9714686000029,
+        "mean_sim_time": 48.4,
+        "mean_env_steps": 224.0,
+        "mean_agent_steps": 1793.0,
+        "mean_enemy_kills": 35.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.11418872412060373,
+          "r_role": 0.06320491345616874,
+          "r_pressure_balance": 0.08539921831379109,
+          "r_survival_flow": -0.005287548855388056,
+          "r_engagement_cap": 0.022198265773311,
+          "angular_spread": 0.691608,
+          "clumping_rate": 0.0597432,
+          "role_fidelity": 0.475154,
+          "pressure_balance": 0.978358,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0161921
+        },
+        "action_counts": [
+          189,
+          172,
+          208,
+          143,
+          152,
+          168,
+          142,
+          127,
+          156
+        ],
+        "action_distribution": [
+          0.12971859986273165,
+          0.11805078929306795,
+          0.14275909402882636,
+          0.09814687714481812,
+          0.10432395332875773,
+          0.1153054221002059,
+          0.09746053534660261,
+          0.08716540837336993,
+          0.10706932052161977
+        ]
+      }
+    },
+    {
+      "update": 5,
+      "elapsed_s": 6.557,
+      "update_s": 1.034,
+      "env_steps": 384,
+      "transitions": 2960,
+      "transitions_per_sec": 2862.9,
+      "total_env_steps": 1920,
+      "total_transitions": 17547,
+      "lr": 0.000926530612244898,
+      "ent_coef": 0.03312244897959184,
+      "ppo": {
+        "policy_loss": -0.01599591112850855,
+        "value_loss": 0.6027791375915209,
+        "entropy": 2.1229161769151688,
+        "approx_kl": 0.007432513113599271,
+        "clip_frac": 0.09563078700254361,
+        "explained_var": 0.21059963457421482
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.18681471524181043,
+        "tactical_score": 0.18681471524181043,
+        "mean_episode_reward": 478.99292988000195,
+        "mean_sim_time": 57.0,
+        "mean_env_steps": 274.0,
+        "mean_agent_steps": 2564.0,
+        "mean_enemy_kills": 35.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.0790757429039817,
+          "r_role": 0.06428181108508911,
+          "r_pressure_balance": 0.028415300546448224,
+          "r_survival_flow": -0.004367681498829051,
+          "r_engagement_cap": 0.01872594734582368,
+          "angular_spread": 0.673008,
+          "clumping_rate": 0.173302,
+          "role_fidelity": 0.457845,
+          "pressure_balance": 0.756492,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.010929
+        },
+        "action_counts": [
+          235,
+          264,
+          214,
+          203,
+          207,
+          210,
+          203,
+          158,
+          200
+        ],
+        "action_distribution": [
+          0.12407602956705385,
+          0.13938753959873285,
+          0.11298838437170011,
+          0.10718057022175291,
+          0.10929250263991552,
+          0.11087645195353749,
+          0.10718057022175291,
+          0.08342133051742344,
+          0.10559662090813093
+        ]
+      }
+    },
+    {
+      "update": 6,
+      "elapsed_s": 12.547,
+      "update_s": 1.166,
+      "env_steps": 384,
+      "transitions": 3580,
+      "transitions_per_sec": 3071.4,
+      "total_env_steps": 2304,
+      "total_transitions": 21127,
+      "lr": 0.0009081632653061225,
+      "ent_coef": 0.0326530612244898,
+      "ppo": {
+        "policy_loss": -0.0076613954983518594,
+        "value_loss": 0.6032591520675591,
+        "entropy": 2.0801234415599277,
+        "approx_kl": 0.0075277054815420085,
+        "clip_frac": 0.07953337589944047,
+        "explained_var": 0.34986671070593167
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 7,
+      "elapsed_s": 13.688,
+      "update_s": 1.142,
+      "env_steps": 384,
+      "transitions": 3300,
+      "transitions_per_sec": 2890.3,
+      "total_env_steps": 2688,
+      "total_transitions": 24427,
+      "lr": 0.000889795918367347,
+      "ent_coef": 0.03218367346938776,
+      "ppo": {
+        "policy_loss": -0.006887216635872251,
+        "value_loss": 0.8774352910426947,
+        "entropy": 2.056341148339785,
+        "approx_kl": 0.004838737489010852,
+        "clip_frac": 0.04884789353952958,
+        "explained_var": 0.33289692299424856
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 8,
+      "elapsed_s": 14.668,
+      "update_s": 0.98,
+      "env_steps": 384,
+      "transitions": 2604,
+      "transitions_per_sec": 2657.2,
+      "total_env_steps": 3072,
+      "total_transitions": 27031,
+      "lr": 0.0008714285714285715,
+      "ent_coef": 0.031714285714285716,
+      "ppo": {
+        "policy_loss": -0.01887328626947816,
+        "value_loss": 0.7186611884019591,
+        "entropy": 2.0389938679608433,
+        "approx_kl": 0.005304332970726219,
+        "clip_frac": 0.04692342470992695,
+        "explained_var": 0.2898387056754208
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 9,
+      "elapsed_s": 15.577,
+      "update_s": 0.909,
+      "env_steps": 384,
+      "transitions": 2546,
+      "transitions_per_sec": 2801.8,
+      "total_env_steps": 3456,
+      "total_transitions": 29577,
+      "lr": 0.0008530612244897959,
+      "ent_coef": 0.031244897959183678,
+      "ppo": {
+        "policy_loss": -0.007560919167008251,
+        "value_loss": 0.6614415377378464,
+        "entropy": 1.9917841583490372,
+        "approx_kl": 0.0055453326902352275,
+        "clip_frac": 0.04796132482588291,
+        "explained_var": 0.36189405939454844
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 10,
+      "elapsed_s": 16.692,
+      "update_s": 1.115,
+      "env_steps": 384,
+      "transitions": 2697,
+      "transitions_per_sec": 2419.0,
+      "total_env_steps": 3840,
+      "total_transitions": 32274,
+      "lr": 0.0008346938775510204,
+      "ent_coef": 0.030775510204081636,
+      "ppo": {
+        "policy_loss": -0.006085743090476502,
+        "value_loss": 0.6225405850193717,
+        "entropy": 2.0093150599436327,
+        "approx_kl": 0.005473606177309359,
+        "clip_frac": 0.048277309968728914,
+        "explained_var": 0.35366287571857313
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.35677134049586784,
+        "tactical_score": 0.35677134049586784,
+        "mean_episode_reward": 647.5399830000001,
+        "mean_sim_time": 60.0,
+        "mean_env_steps": 289.0,
+        "mean_agent_steps": 1815.0,
+        "mean_enemy_kills": 31.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.11427245339216904,
+          "r_role": 0.11027027027027163,
+          "r_pressure_balance": 0.11737451737451542,
+          "r_survival_flow": -0.004671814671814666,
+          "r_engagement_cap": 0.018992843574186343,
+          "angular_spread": 0.752239,
+          "clumping_rate": 0.0987314,
+          "role_fidelity": 0.576393,
+          "pressure_balance": 1.0,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0104799
+        },
+        "action_counts": [
+          195,
+          238,
+          216,
+          58,
+          99,
+          85,
+          73,
+          60,
+          218
+        ],
+        "action_distribution": [
+          0.1570048309178744,
+          0.19162640901771336,
+          0.17391304347826086,
+          0.04669887278582931,
+          0.07971014492753623,
+          0.06843800322061191,
+          0.05877616747181964,
+          0.04830917874396135,
+          0.17552334943639292
+        ]
+      }
+    },
+    {
+      "update": 11,
+      "elapsed_s": 22.904,
+      "update_s": 1.219,
+      "env_steps": 384,
+      "transitions": 3666,
+      "transitions_per_sec": 3006.5,
+      "total_env_steps": 4224,
+      "total_transitions": 35940,
+      "lr": 0.0008163265306122449,
+      "ent_coef": 0.030306122448979594,
+      "ppo": {
+        "policy_loss": -0.011479392119993766,
+        "value_loss": 0.6287572314341863,
+        "entropy": 1.9417621453603109,
+        "approx_kl": 0.00834295863751322,
+        "clip_frac": 0.095247395709157,
+        "explained_var": 0.40442282583800504
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 12,
+      "elapsed_s": 23.989,
+      "update_s": 1.085,
+      "env_steps": 384,
+      "transitions": 3180,
+      "transitions_per_sec": 2931.1,
+      "total_env_steps": 4608,
+      "total_transitions": 39120,
+      "lr": 0.0007979591836734694,
+      "ent_coef": 0.029836734693877553,
+      "ppo": {
+        "policy_loss": -0.0028378960828726683,
+        "value_loss": 0.8046258859909498,
+        "entropy": 1.969987039382641,
+        "approx_kl": 0.006672045112981533,
+        "clip_frac": 0.06038550574045915,
+        "explained_var": 0.366727558324892
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 13,
+      "elapsed_s": 25.023,
+      "update_s": 1.034,
+      "env_steps": 384,
+      "transitions": 2871,
+      "transitions_per_sec": 2777.7,
+      "total_env_steps": 4992,
+      "total_transitions": 41991,
+      "lr": 0.000779591836734694,
+      "ent_coef": 0.02936734693877551,
+      "ppo": {
+        "policy_loss": -0.007383108236050854,
+        "value_loss": 0.7582011247674624,
+        "entropy": 2.005009432633718,
+        "approx_kl": 0.007573152237455361,
+        "clip_frac": 0.0976547699732085,
+        "explained_var": 0.40952635921487746
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 14,
+      "elapsed_s": 25.856,
+      "update_s": 0.833,
+      "env_steps": 384,
+      "transitions": 2000,
+      "transitions_per_sec": 2401.0,
+      "total_env_steps": 5376,
+      "total_transitions": 43991,
+      "lr": 0.0007612244897959184,
+      "ent_coef": 0.028897959183673473,
+      "ppo": {
+        "policy_loss": -0.0072625782340765,
+        "value_loss": 0.6640078825876117,
+        "entropy": 1.9527700878679752,
+        "approx_kl": 0.005559349578106776,
+        "clip_frac": 0.056640625232830644,
+        "explained_var": 0.48969197470999115
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 15,
+      "elapsed_s": 26.713,
+      "update_s": 0.857,
+      "env_steps": 384,
+      "transitions": 1954,
+      "transitions_per_sec": 2279.0,
+      "total_env_steps": 5760,
+      "total_transitions": 45945,
+      "lr": 0.0007428571428571429,
+      "ent_coef": 0.02842857142857143,
+      "ppo": {
+        "policy_loss": -0.006595535189262591,
+        "value_loss": 0.7001551613211632,
+        "entropy": 1.9440802298486233,
+        "approx_kl": 0.0033397235438314965,
+        "clip_frac": 0.0352843482978642,
+        "explained_var": 0.31489954336261605
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.33239025657386245,
+        "tactical_score": 0.33239025657386245,
+        "mean_episode_reward": 585.0068515699979,
+        "mean_sim_time": 58.8,
+        "mean_env_steps": 283.0,
+        "mean_agent_steps": 1760.0,
+        "mean_enemy_kills": 31.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.11954502175199203,
+          "r_role": 0.106547212741753,
+          "r_pressure_balance": 0.09169510807736045,
+          "r_survival_flow": -0.00498862343572241,
+          "r_engagement_cap": 0.018655687201365064,
+          "angular_spread": 0.768423,
+          "clumping_rate": 0.0887372,
+          "role_fidelity": 0.549488,
+          "pressure_balance": 0.943128,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0136519
+        },
+        "action_counts": [
+          203,
+          225,
+          226,
+          30,
+          74,
+          89,
+          86,
+          25,
+          176
+        ],
+        "action_distribution": [
+          0.17901234567901234,
+          0.1984126984126984,
+          0.19929453262786595,
+          0.026455026455026454,
+          0.06525573192239859,
+          0.07848324514991181,
+          0.07583774250440917,
+          0.02204585537918871,
+          0.15520282186948853
+        ]
+      }
+    },
+    {
+      "update": 16,
+      "elapsed_s": 32.786,
+      "update_s": 1.307,
+      "env_steps": 384,
+      "transitions": 3700,
+      "transitions_per_sec": 2831.8,
+      "total_env_steps": 6144,
+      "total_transitions": 49645,
+      "lr": 0.0007244897959183674,
+      "ent_coef": 0.02795918367346939,
+      "ppo": {
+        "policy_loss": -0.004472943112098922,
+        "value_loss": 0.49933901776870093,
+        "entropy": 1.9411689201990763,
+        "approx_kl": 0.005434536076306055,
+        "clip_frac": 0.04443471627309918,
+        "explained_var": 0.5090699291784024
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 17,
+      "elapsed_s": 33.958,
+      "update_s": 1.172,
+      "env_steps": 384,
+      "transitions": 3262,
+      "transitions_per_sec": 2783.7,
+      "total_env_steps": 6528,
+      "total_transitions": 52907,
+      "lr": 0.0007061224489795919,
+      "ent_coef": 0.027489795918367352,
+      "ppo": {
+        "policy_loss": -0.0071407855900291065,
+        "value_loss": 0.7265427376215274,
+        "entropy": 1.9423605409952311,
+        "approx_kl": 0.004346402594819665,
+        "clip_frac": 0.033904510335280344,
+        "explained_var": 0.5054187155831427
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 18,
+      "elapsed_s": 35.219,
+      "update_s": 1.26,
+      "env_steps": 384,
+      "transitions": 3041,
+      "transitions_per_sec": 2413.1,
+      "total_env_steps": 6912,
+      "total_transitions": 55948,
+      "lr": 0.0006877551020408164,
+      "ent_coef": 0.027020408163265307,
+      "ppo": {
+        "policy_loss": -0.005746876238845289,
+        "value_loss": 0.6345496159046888,
+        "entropy": 1.9221290598313014,
+        "approx_kl": 0.004338215905590914,
+        "clip_frac": 0.04021267363956819,
+        "explained_var": 0.4951782659273669
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 19,
+      "elapsed_s": 36.166,
+      "update_s": 0.947,
+      "env_steps": 384,
+      "transitions": 2358,
+      "transitions_per_sec": 2489.9,
+      "total_env_steps": 7296,
+      "total_transitions": 58306,
+      "lr": 0.0006693877551020408,
+      "ent_coef": 0.02655102040816327,
+      "ppo": {
+        "policy_loss": -0.0081686703953892,
+        "value_loss": 0.744690328836441,
+        "entropy": 1.9043481260538102,
+        "approx_kl": 0.0046059591477387585,
+        "clip_frac": 0.03846932873129845,
+        "explained_var": 0.3554404895324338
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 20,
+      "elapsed_s": 37.117,
+      "update_s": 0.951,
+      "env_steps": 384,
+      "transitions": 2407,
+      "transitions_per_sec": 2530.0,
+      "total_env_steps": 7680,
+      "total_transitions": 60713,
+      "lr": 0.0006510204081632653,
+      "ent_coef": 0.026081632653061227,
+      "ppo": {
+        "policy_loss": -0.0038479450391605496,
+        "value_loss": 0.6447377592325211,
+        "entropy": 1.901093703508377,
+        "approx_kl": 0.003287711700249929,
+        "clip_frac": 0.022488432982936502,
+        "explained_var": 0.4819341790892979
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.36077236808236796,
+        "tactical_score": 0.36077236808236796,
+        "mean_episode_reward": 560.6402599999998,
+        "mean_sim_time": 59.0,
+        "mean_env_steps": 284.0,
+        "mean_agent_steps": 1554.0,
+        "mean_enemy_kills": 33.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.13693988273196006,
+          "r_role": 0.099143041237113,
+          "r_pressure_balance": 0.11411082474226707,
+          "r_survival_flow": -0.004954896907216485,
+          "r_engagement_cap": 0.015747137886597866,
+          "angular_spread": 0.796406,
+          "clumping_rate": 0.0335052,
+          "role_fidelity": 0.534794,
+          "pressure_balance": 0.995437,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0115979
+        },
+        "action_counts": [
+          210,
+          177,
+          219,
+          20,
+          60,
+          92,
+          68,
+          43,
+          157
+        ],
+        "action_distribution": [
+          0.20076481835564053,
+          0.16921606118546845,
+          0.20936902485659656,
+          0.019120458891013385,
+          0.05736137667304015,
+          0.08795411089866156,
+          0.06500956022944551,
+          0.04110898661567878,
+          0.15009560229445507
+        ]
+      }
+    },
+    {
+      "update": 21,
+      "elapsed_s": 42.93,
+      "update_s": 1.346,
+      "env_steps": 384,
+      "transitions": 3699,
+      "transitions_per_sec": 2749.0,
+      "total_env_steps": 8064,
+      "total_transitions": 64412,
+      "lr": 0.0006326530612244898,
+      "ent_coef": 0.025612244897959185,
+      "ppo": {
+        "policy_loss": -0.0077518028051902855,
+        "value_loss": 0.6202488809823989,
+        "entropy": 1.8779355724652609,
+        "approx_kl": 0.005994962574914098,
+        "clip_frac": 0.0686560235451907,
+        "explained_var": 0.5140294354874873
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 22,
+      "elapsed_s": 44.218,
+      "update_s": 1.287,
+      "env_steps": 384,
+      "transitions": 3897,
+      "transitions_per_sec": 3027.8,
+      "total_env_steps": 8448,
+      "total_transitions": 68309,
+      "lr": 0.0006142857142857143,
+      "ent_coef": 0.025142857142857147,
+      "ppo": {
+        "policy_loss": -0.012486706873460207,
+        "value_loss": 0.6677502654492855,
+        "entropy": 1.875623669475317,
+        "approx_kl": 0.006557180913659977,
+        "clip_frac": 0.06770726258400828,
+        "explained_var": 0.5417981300934517
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 23,
+      "elapsed_s": 45.377,
+      "update_s": 1.159,
+      "env_steps": 384,
+      "transitions": 3550,
+      "transitions_per_sec": 3062.8,
+      "total_env_steps": 8832,
+      "total_transitions": 71859,
+      "lr": 0.0005959183673469389,
+      "ent_coef": 0.024673469387755102,
+      "ppo": {
+        "policy_loss": -0.006398244636199836,
+        "value_loss": 0.7105497249535152,
+        "entropy": 1.9027572252920695,
+        "approx_kl": 0.004997220494260546,
+        "clip_frac": 0.051573057392878194,
+        "explained_var": 0.45944686834495185
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 24,
+      "elapsed_s": 46.358,
+      "update_s": 0.981,
+      "env_steps": 384,
+      "transitions": 2137,
+      "transitions_per_sec": 2178.4,
+      "total_env_steps": 9216,
+      "total_transitions": 73996,
+      "lr": 0.0005775510204081634,
+      "ent_coef": 0.024204081632653064,
+      "ppo": {
+        "policy_loss": 0.0018182290045337544,
+        "value_loss": 0.675254311826494,
+        "entropy": 1.8811219102806516,
+        "approx_kl": 0.002905996514730052,
+        "clip_frac": 0.017403782448834844,
+        "explained_var": 0.4824494005893689
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.32332252051595517,
+        "tactical_score": 0.32332252051595517,
+        "mean_episode_reward": 607.8463385699957,
+        "mean_sim_time": 44.6,
+        "mean_env_steps": 212.0,
+        "mean_agent_steps": 1880.0,
+        "mean_enemy_kills": 27.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.12345307342918176,
+          "r_role": 0.11339723109691249,
+          "r_pressure_balance": 0.07124600638977731,
+          "r_survival_flow": -0.004898828541001065,
+          "r_engagement_cap": 0.019464556443024444,
+          "angular_spread": 0.737319,
+          "clumping_rate": 0.158147,
+          "role_fidelity": 0.540469,
+          "pressure_balance": 0.831427,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0106496
+        },
+        "action_counts": [
+          281,
+          154,
+          222,
+          26,
+          72,
+          101,
+          75,
+          48,
+          239
+        ],
+        "action_distribution": [
+          0.23070607553366174,
+          0.12643678160919541,
+          0.18226600985221675,
+          0.021346469622331693,
+          0.059113300492610835,
+          0.08292282430213464,
+          0.06157635467980296,
+          0.03940886699507389,
+          0.1962233169129721
+        ]
+      }
+    },
+    {
+      "update": 25,
+      "elapsed_s": 47.518,
+      "update_s": 1.16,
+      "env_steps": 384,
+      "transitions": 2926,
+      "transitions_per_sec": 2521.5,
+      "total_env_steps": 9600,
+      "total_transitions": 76922,
+      "lr": 0.0005591836734693878,
+      "ent_coef": 0.023734693877551023,
+      "ppo": {
+        "policy_loss": -0.004938047888572328,
+        "value_loss": 0.587946904823184,
+        "entropy": 1.8543110489845276,
+        "approx_kl": 0.004008635124288655,
+        "clip_frac": 0.024761777875634532,
+        "explained_var": 0.3991094708190909
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.27757193462595886,
+        "tactical_score": 0.27757193462595886,
+        "mean_episode_reward": 686.4353943299963,
+        "mean_sim_time": 65.0,
+        "mean_env_steps": 314.0,
+        "mean_agent_steps": 2473.0,
+        "mean_enemy_kills": 43.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.09203462870093142,
+          "r_role": 0.12941319303925744,
+          "r_pressure_balance": 0.040772966410360496,
+          "r_survival_flow": -0.006151355726426577,
+          "r_engagement_cap": 0.020302565317685282,
+          "angular_spread": 0.710957,
+          "clumping_rate": 0.148523,
+          "role_fidelity": 0.537839,
+          "pressure_balance": 0.775894,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0141643
+        },
+        "action_counts": [
+          377,
+          202,
+          262,
+          61,
+          113,
+          182,
+          97,
+          74,
+          338
+        ],
+        "action_distribution": [
+          0.22098475967174677,
+          0.11840562719812427,
+          0.15357561547479484,
+          0.03575615474794842,
+          0.06623681125439625,
+          0.10668229777256741,
+          0.056858147713950764,
+          0.04337631887456037,
+          0.1981242672919109
+        ]
+      }
+    },
+    {
+      "update": 26,
+      "elapsed_s": 54.375,
+      "update_s": 1.263,
+      "env_steps": 384,
+      "transitions": 3318,
+      "transitions_per_sec": 2627.1,
+      "total_env_steps": 9984,
+      "total_transitions": 80240,
+      "lr": 0.0005408163265306123,
+      "ent_coef": 0.02326530612244898,
+      "ppo": {
+        "policy_loss": -0.006700164770826142,
+        "value_loss": 0.5697285034335576,
+        "entropy": 1.815984886426192,
+        "approx_kl": 0.005562476043661053,
+        "clip_frac": 0.0550179066709601,
+        "explained_var": 0.5264658794519723
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 27,
+      "elapsed_s": 55.789,
+      "update_s": 1.414,
+      "env_steps": 384,
+      "transitions": 2731,
+      "transitions_per_sec": 1931.7,
+      "total_env_steps": 10368,
+      "total_transitions": 82971,
+      "lr": 0.0005224489795918367,
+      "ent_coef": 0.02279591836734694,
+      "ppo": {
+        "policy_loss": -0.005860281113365834,
+        "value_loss": 0.6620428684082899,
+        "entropy": 1.8535529618913478,
+        "approx_kl": 0.0037876981868149332,
+        "clip_frac": 0.025785195725885304,
+        "explained_var": 0.512866981802079
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 28,
+      "elapsed_s": 57.073,
+      "update_s": 1.284,
+      "env_steps": 384,
+      "transitions": 2955,
+      "transitions_per_sec": 2301.6,
+      "total_env_steps": 10752,
+      "total_transitions": 85926,
+      "lr": 0.0005040816326530613,
+      "ent_coef": 0.0223265306122449,
+      "ppo": {
+        "policy_loss": -0.003341634049623584,
+        "value_loss": 0.6329695414751768,
+        "entropy": 1.8325997044642766,
+        "approx_kl": 0.005232480344905828,
+        "clip_frac": 0.037575408428286515,
+        "explained_var": 0.5322108760040667
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 29,
+      "elapsed_s": 58.117,
+      "update_s": 1.044,
+      "env_steps": 384,
+      "transitions": 2158,
+      "transitions_per_sec": 2066.7,
+      "total_env_steps": 11136,
+      "total_transitions": 88084,
+      "lr": 0.00048571428571428577,
+      "ent_coef": 0.02185714285714286,
+      "ppo": {
+        "policy_loss": -0.006245419615879655,
+        "value_loss": 0.9100135366121928,
+        "entropy": 1.8044411771827273,
+        "approx_kl": 0.003950451088409561,
+        "clip_frac": 0.04472656258278423,
+        "explained_var": 0.5863790148333374
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.31333806864231734,
+        "tactical_score": 0.31333806864231734,
+        "mean_episode_reward": 454.65353760000244,
+        "mean_sim_time": 52.2,
+        "mean_env_steps": 250.0,
+        "mean_agent_steps": 1451.0,
+        "mean_enemy_kills": 29.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.10994294223602502,
+          "r_role": 0.09398895790200061,
+          "r_pressure_balance": 0.09496204278813025,
+          "r_survival_flow": -0.00570738440303657,
+          "r_engagement_cap": 0.02000145596963409,
+          "angular_spread": 0.740911,
+          "clumping_rate": 0.0289855,
+          "role_fidelity": 0.491373,
+          "pressure_balance": 0.990392,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0165631
+        },
+        "action_counts": [
+          218,
+          133,
+          207,
+          22,
+          72,
+          90,
+          51,
+          50,
+          191
+        ],
+        "action_distribution": [
+          0.21083172147001933,
+          0.1286266924564797,
+          0.20019342359767892,
+          0.02127659574468085,
+          0.06963249516441006,
+          0.08704061895551257,
+          0.04932301740812379,
+          0.048355899419729204,
+          0.18471953578336556
+        ]
+      }
+    },
+    {
+      "update": 30,
+      "elapsed_s": 59.249,
+      "update_s": 1.132,
+      "env_steps": 384,
+      "transitions": 2761,
+      "transitions_per_sec": 2438.7,
+      "total_env_steps": 11520,
+      "total_transitions": 90845,
+      "lr": 0.0004673469387755102,
+      "ent_coef": 0.021387755102040818,
+      "ppo": {
+        "policy_loss": -0.005118875425647606,
+        "value_loss": 0.5860581567341631,
+        "entropy": 1.7770703732967377,
+        "approx_kl": 0.0028411142735752615,
+        "clip_frac": 0.028387448432939975,
+        "explained_var": 0.7462009116692488
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.3974421879271075,
+        "tactical_score": 0.3974421879271075,
+        "mean_episode_reward": 697.9084820000007,
+        "mean_sim_time": 60.4,
+        "mean_env_steps": 291.0,
+        "mean_agent_steps": 1756.0,
+        "mean_enemy_kills": 39.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.15894456259977352,
+          "r_role": 0.09950399087799308,
+          "r_pressure_balance": 0.1165336374002263,
+          "r_survival_flow": -0.0064025085518814315,
+          "r_engagement_cap": 0.028982860433295534,
+          "angular_spread": 0.790615,
+          "clumping_rate": 0.0359179,
+          "role_fidelity": 0.532497,
+          "pressure_balance": 1.0,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0148233
+        },
+        "action_counts": [
+          274,
+          158,
+          263,
+          16,
+          140,
+          155,
+          69,
+          43,
+          283
+        ],
+        "action_distribution": [
+          0.19557458957887222,
+          0.11277658815132048,
+          0.18772305496074232,
+          0.011420413990007138,
+          0.09992862241256245,
+          0.11063526052819414,
+          0.04925053533190578,
+          0.030692362598144184,
+          0.20199857244825126
+        ]
+      }
+    },
+    {
+      "update": 31,
+      "elapsed_s": 66.771,
+      "update_s": 1.366,
+      "env_steps": 384,
+      "transitions": 3651,
+      "transitions_per_sec": 2673.6,
+      "total_env_steps": 11904,
+      "total_transitions": 94496,
+      "lr": 0.00044897959183673463,
+      "ent_coef": 0.020918367346938777,
+      "ppo": {
+        "policy_loss": -0.005040025268681347,
+        "value_loss": 0.5008304342627525,
+        "entropy": 1.7737542986869812,
+        "approx_kl": 0.004012881688928853,
+        "clip_frac": 0.037643812115614614,
+        "explained_var": 0.5369472664152686
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 32,
+      "elapsed_s": 68.271,
+      "update_s": 1.5,
+      "env_steps": 384,
+      "transitions": 4175,
+      "transitions_per_sec": 2783.9,
+      "total_env_steps": 12288,
+      "total_transitions": 98671,
+      "lr": 0.00043061224489795915,
+      "ent_coef": 0.020448979591836735,
+      "ppo": {
+        "policy_loss": -0.005294675178661504,
+        "value_loss": 0.6709327123620931,
+        "entropy": 1.82105054750162,
+        "approx_kl": 0.006263854749062482,
+        "clip_frac": 0.03777835300356588,
+        "explained_var": 0.49511026806576064
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 33,
+      "elapsed_s": 69.442,
+      "update_s": 1.171,
+      "env_steps": 384,
+      "transitions": 3112,
+      "transitions_per_sec": 2657.7,
+      "total_env_steps": 12672,
+      "total_transitions": 101783,
+      "lr": 0.0004122448979591837,
+      "ent_coef": 0.019979591836734697,
+      "ppo": {
+        "policy_loss": -0.003454697533295705,
+        "value_loss": 0.6950490405926337,
+        "entropy": 1.8692296949716716,
+        "approx_kl": 0.005490233591095043,
+        "clip_frac": 0.05154747609049082,
+        "explained_var": 0.5804700260155409
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 34,
+      "elapsed_s": 70.359,
+      "update_s": 0.918,
+      "env_steps": 384,
+      "transitions": 2021,
+      "transitions_per_sec": 2202.4,
+      "total_env_steps": 13056,
+      "total_transitions": 103804,
+      "lr": 0.0003938775510204082,
+      "ent_coef": 0.019510204081632655,
+      "ppo": {
+        "policy_loss": -0.004167250159866853,
+        "value_loss": 0.6481585465371609,
+        "entropy": 1.8220554180443287,
+        "approx_kl": 0.0017227257194463164,
+        "clip_frac": 0.006915363221196458,
+        "explained_var": 0.5990974921534084
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 35,
+      "elapsed_s": 71.628,
+      "update_s": 1.269,
+      "env_steps": 384,
+      "transitions": 3271,
+      "transitions_per_sec": 2578.3,
+      "total_env_steps": 13440,
+      "total_transitions": 107075,
+      "lr": 0.00037551020408163263,
+      "ent_coef": 0.019040816326530614,
+      "ppo": {
+        "policy_loss": -0.0036229932268794915,
+        "value_loss": 0.6723981213111144,
+        "entropy": 1.7755450147848864,
+        "approx_kl": 0.0035415802536030803,
+        "clip_frac": 0.029995983502326105,
+        "explained_var": 0.4768906909174949
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.42745064714364334,
+        "tactical_score": 0.42745064714364334,
+        "mean_episode_reward": 770.693516799989,
+        "mean_sim_time": 60.4,
+        "mean_env_steps": 291.0,
+        "mean_agent_steps": 1803.0,
+        "mean_enemy_kills": 29.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.15548190011105045,
+          "r_role": 0.12239311493614685,
+          "r_pressure_balance": 0.1290671848972767,
+          "r_survival_flow": -0.0054858411993337075,
+          "r_engagement_cap": 0.024999988561910148,
+          "angular_spread": 0.813923,
+          "clumping_rate": 0.0144364,
+          "role_fidelity": 0.559134,
+          "pressure_balance": 0.99569,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.00888395
+        },
+        "action_counts": [
+          280,
+          167,
+          227,
+          23,
+          132,
+          126,
+          48,
+          48,
+          208
+        ],
+        "action_distribution": [
+          0.22239872915011913,
+          0.13264495631453535,
+          0.18030182684670373,
+          0.018268467037331215,
+          0.10484511517077046,
+          0.10007942811755362,
+          0.03812549642573471,
+          0.03812549642573471,
+          0.16521048451151707
+        ]
+      }
+    },
+    {
+      "update": 36,
+      "elapsed_s": 78.888,
+      "update_s": 1.345,
+      "env_steps": 384,
+      "transitions": 3497,
+      "transitions_per_sec": 2599.8,
+      "total_env_steps": 13824,
+      "total_transitions": 110572,
+      "lr": 0.0003571428571428571,
+      "ent_coef": 0.018571428571428572,
+      "ppo": {
+        "policy_loss": -0.003284002354900752,
+        "value_loss": 0.6923581308552197,
+        "entropy": 1.7815758373056139,
+        "approx_kl": 0.004886856435665062,
+        "clip_frac": 0.04029166452320559,
+        "explained_var": 0.5212424075814452
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 37,
+      "elapsed_s": 80.106,
+      "update_s": 1.219,
+      "env_steps": 384,
+      "transitions": 3094,
+      "transitions_per_sec": 2538.8,
+      "total_env_steps": 14208,
+      "total_transitions": 113666,
+      "lr": 0.0003387755102040816,
+      "ent_coef": 0.01810204081632653,
+      "ppo": {
+        "policy_loss": -0.0060298285590341455,
+        "value_loss": 0.7845424121389022,
+        "entropy": 1.794258903998595,
+        "approx_kl": 0.0030589199181681927,
+        "clip_frac": 0.02416138551556147,
+        "explained_var": 0.5085720441798531
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 38,
+      "elapsed_s": 81.367,
+      "update_s": 1.26,
+      "env_steps": 384,
+      "transitions": 3047,
+      "transitions_per_sec": 2417.5,
+      "total_env_steps": 14592,
+      "total_transitions": 116713,
+      "lr": 0.0003204081632653062,
+      "ent_coef": 0.017632653061224492,
+      "ppo": {
+        "policy_loss": -0.0029900927135410407,
+        "value_loss": 0.7810693097611269,
+        "entropy": 1.791371149321397,
+        "approx_kl": 0.0024515406015173844,
+        "clip_frac": 0.01778069483892371,
+        "explained_var": 0.53022685718333
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 39,
+      "elapsed_s": 82.365,
+      "update_s": 0.999,
+      "env_steps": 384,
+      "transitions": 2247,
+      "transitions_per_sec": 2249.7,
+      "total_env_steps": 14976,
+      "total_transitions": 118960,
+      "lr": 0.00030204081632653057,
+      "ent_coef": 0.01716326530612245,
+      "ppo": {
+        "policy_loss": -0.004449174998121129,
+        "value_loss": 0.7687296867370605,
+        "entropy": 1.7883817189269595,
+        "approx_kl": 0.0015707894146746388,
+        "clip_frac": 0.007177270910081764,
+        "explained_var": 0.4991562536209637
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.3939357186147219,
+        "tactical_score": 0.3939357186147219,
+        "mean_episode_reward": 363.996604000003,
+        "mean_sim_time": 48.6,
+        "mean_env_steps": 223.0,
+        "mean_agent_steps": 924.0,
+        "mean_enemy_kills": 25.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.1538286336225593,
+          "r_role": 0.11206073752711405,
+          "r_pressure_balance": 0.10607375271149767,
+          "r_survival_flow": -0.006095444685466369,
+          "r_engagement_cap": 0.027078747288503124,
+          "angular_spread": 0.883601,
+          "clumping_rate": 0.0,
+          "role_fidelity": 0.549892,
+          "pressure_balance": 1.0,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0151844
+        },
+        "action_counts": [
+          111,
+          120,
+          139,
+          9,
+          77,
+          96,
+          17,
+          24,
+          151
+        ],
+        "action_distribution": [
+          0.14919354838709678,
+          0.16129032258064516,
+          0.1868279569892473,
+          0.012096774193548387,
+          0.10349462365591398,
+          0.12903225806451613,
+          0.0228494623655914,
+          0.03225806451612903,
+          0.20295698924731181
+        ]
+      }
+    },
+    {
+      "update": 40,
+      "elapsed_s": 83.499,
+      "update_s": 1.133,
+      "env_steps": 384,
+      "transitions": 2810,
+      "transitions_per_sec": 2479.5,
+      "total_env_steps": 15360,
+      "total_transitions": 121770,
+      "lr": 0.0002836734693877551,
+      "ent_coef": 0.01669387755102041,
+      "ppo": {
+        "policy_loss": -0.002597129067660055,
+        "value_loss": 0.5814959576184099,
+        "entropy": 1.7881153523921967,
+        "approx_kl": 0.0022613616165472195,
+        "clip_frac": 0.021463778462599625,
+        "explained_var": 0.5246811399879266
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.1636835716567299,
+        "tactical_score": 0.1636835716567299,
+        "mean_episode_reward": 384.3290262500018,
+        "mean_sim_time": 57.0,
+        "mean_env_steps": 274.0,
+        "mean_agent_steps": 2348.0,
+        "mean_enemy_kills": 33.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.07240073693947212,
+          "r_role": 0.10904518329070838,
+          "r_pressure_balance": -0.030456095481670525,
+          "r_survival_flow": -0.005362318840579729,
+          "r_engagement_cap": 0.017416752131287315,
+          "angular_spread": 0.640039,
+          "clumping_rate": 0.20503,
+          "role_fidelity": 0.494885,
+          "pressure_balance": 0.571291,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0110827
+        },
+        "action_counts": [
+          248,
+          185,
+          227,
+          64,
+          108,
+          146,
+          67,
+          48,
+          363
+        ],
+        "action_distribution": [
+          0.17032967032967034,
+          0.12706043956043955,
+          0.1559065934065934,
+          0.04395604395604396,
+          0.07417582417582418,
+          0.10027472527472528,
+          0.04601648351648352,
+          0.03296703296703297,
+          0.24931318681318682
+        ]
+      }
+    },
+    {
+      "update": 41,
+      "elapsed_s": 89.555,
+      "update_s": 1.252,
+      "env_steps": 384,
+      "transitions": 3661,
+      "transitions_per_sec": 2923.1,
+      "total_env_steps": 15744,
+      "total_transitions": 125431,
+      "lr": 0.00026530612244897954,
+      "ent_coef": 0.016224489795918368,
+      "ppo": {
+        "policy_loss": -0.005352537574556966,
+        "value_loss": 0.5851818566521009,
+        "entropy": 1.7594021459420521,
+        "approx_kl": 0.002737878872236858,
+        "clip_frac": 0.016814630664885043,
+        "explained_var": 0.5192939243546233
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 42,
+      "elapsed_s": 90.878,
+      "update_s": 1.324,
+      "env_steps": 384,
+      "transitions": 4069,
+      "transitions_per_sec": 3073.8,
+      "total_env_steps": 16128,
+      "total_transitions": 129500,
+      "lr": 0.00024693877551020405,
+      "ent_coef": 0.015755102040816326,
+      "ppo": {
+        "policy_loss": -0.002978456330311019,
+        "value_loss": 0.6576885040849447,
+        "entropy": 1.7917758356779814,
+        "approx_kl": 0.002577687746452284,
+        "clip_frac": 0.015212413010885939,
+        "explained_var": 0.5045105671446517
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 43,
+      "elapsed_s": 92.141,
+      "update_s": 1.263,
+      "env_steps": 384,
+      "transitions": 3801,
+      "transitions_per_sec": 3009.7,
+      "total_env_steps": 16512,
+      "total_transitions": 133301,
+      "lr": 0.00022857142857142865,
+      "ent_coef": 0.015285714285714288,
+      "ppo": {
+        "policy_loss": -0.005660901738641162,
+        "value_loss": 0.715913646419843,
+        "entropy": 1.756296545267105,
+        "approx_kl": 0.0033773151459172367,
+        "clip_frac": 0.03636022708378732,
+        "explained_var": 0.5329541929019905
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 44,
+      "elapsed_s": 93.149,
+      "update_s": 1.007,
+      "env_steps": 384,
+      "transitions": 2411,
+      "transitions_per_sec": 2393.5,
+      "total_env_steps": 16896,
+      "total_transitions": 135712,
+      "lr": 0.00021020408163265303,
+      "ent_coef": 0.014816326530612246,
+      "ppo": {
+        "policy_loss": 0.0008800484705716371,
+        "value_loss": 0.6239289402961731,
+        "entropy": 1.7259156465530396,
+        "approx_kl": 0.002923111530253664,
+        "clip_frac": 0.02369852513074875,
+        "explained_var": 0.5724896064711613
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 45,
+      "elapsed_s": 94.1,
+      "update_s": 0.951,
+      "env_steps": 384,
+      "transitions": 2500,
+      "transitions_per_sec": 2628.6,
+      "total_env_steps": 17280,
+      "total_transitions": 138212,
+      "lr": 0.0001918367346938775,
+      "ent_coef": 0.014346938775510205,
+      "ppo": {
+        "policy_loss": -0.0026486400398425757,
+        "value_loss": 0.5607726566493512,
+        "entropy": 1.7329032868146896,
+        "approx_kl": 0.0021399320474301932,
+        "clip_frac": 0.016117267310619354,
+        "explained_var": 0.43645773442754554
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.2769888849438189,
+        "tactical_score": 0.2769888849438189,
+        "mean_episode_reward": 665.6042905199969,
+        "mean_sim_time": 65.0,
+        "mean_env_steps": 309.0,
+        "mean_agent_steps": 2403.0,
+        "mean_enemy_kills": 35.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.09793190391503712,
+          "r_role": 0.09753436068304884,
+          "r_pressure_balance": 0.059433569346106246,
+          "r_survival_flow": -0.005826738858808856,
+          "r_engagement_cap": 0.02801324210745561,
+          "angular_spread": 0.631344,
+          "clumping_rate": 0.157851,
+          "role_fidelity": 0.519783,
+          "pressure_balance": 0.885607,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.00957934
+        },
+        "action_counts": [
+          310,
+          277,
+          226,
+          57,
+          182,
+          224,
+          57,
+          69,
+          469
+        ],
+        "action_distribution": [
+          0.16568679850347406,
+          0.14804917156600747,
+          0.1207910208444682,
+          0.030464991982896848,
+          0.09727418492784608,
+          0.11972207375734902,
+          0.030464991982896848,
+          0.03687867450561197,
+          0.2506680919294495
+        ]
+      }
+    },
+    {
+      "update": 46,
+      "elapsed_s": 101.641,
+      "update_s": 1.176,
+      "env_steps": 384,
+      "transitions": 3376,
+      "transitions_per_sec": 2871.6,
+      "total_env_steps": 17664,
+      "total_transitions": 141588,
+      "lr": 0.00017346938775510202,
+      "ent_coef": 0.013877551020408163,
+      "ppo": {
+        "policy_loss": 0.0008444460940414242,
+        "value_loss": 0.5028364115527698,
+        "entropy": 1.7117130990539278,
+        "approx_kl": 0.000983103815607527,
+        "clip_frac": 0.0,
+        "explained_var": 0.5974246676971532
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 47,
+      "elapsed_s": 102.709,
+      "update_s": 1.069,
+      "env_steps": 384,
+      "transitions": 2923,
+      "transitions_per_sec": 2734.9,
+      "total_env_steps": 18048,
+      "total_transitions": 144511,
+      "lr": 0.0001551020408163265,
+      "ent_coef": 0.013408163265306122,
+      "ppo": {
+        "policy_loss": -0.006056000672591229,
+        "value_loss": 0.8343676974376043,
+        "entropy": 1.7491064220666885,
+        "approx_kl": 0.0021213727555580895,
+        "clip_frac": 0.017603984102606773,
+        "explained_var": 0.4560834013648538
+      },
+      "completed_episodes": {
+        "num_episodes": 0
+      }
+    },
+    {
+      "update": 48,
+      "elapsed_s": 103.716,
+      "update_s": 1.006,
+      "env_steps": 384,
+      "transitions": 2772,
+      "transitions_per_sec": 2754.8,
+      "total_env_steps": 18432,
+      "total_transitions": 147283,
+      "lr": 0.000136734693877551,
+      "ent_coef": 0.012938775510204083,
+      "ppo": {
+        "policy_loss": -0.0011326945148704742,
+        "value_loss": 0.6882648048075762,
+        "entropy": 1.7273349491032688,
+        "approx_kl": 0.0005162772703525578,
+        "clip_frac": 0.0,
+        "explained_var": 0.5309596307516853
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.30593473350495154,
+        "tactical_score": 0.30593473350495154,
+        "mean_episode_reward": 463.4911212600016,
+        "mean_sim_time": 40.6,
+        "mean_env_steps": 192.0,
+        "mean_agent_steps": 1515.0,
+        "mean_enemy_kills": 25.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.10250630660938553,
+          "r_role": 0.13996034368803797,
+          "r_pressure_balance": 0.04629874421678832,
+          "r_survival_flow": -0.0064441506939854655,
+          "r_engagement_cap": 0.022788551685393142,
+          "angular_spread": 0.632147,
+          "clumping_rate": 0.122935,
+          "role_fidelity": 0.606742,
+          "pressure_balance": 0.891775,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.00991408
+        },
+        "action_counts": [
+          193,
+          187,
+          90,
+          50,
+          89,
+          82,
+          26,
+          45,
+          243
+        ],
+        "action_distribution": [
+          0.19203980099502488,
+          0.18606965174129353,
+          0.08955223880597014,
+          0.04975124378109453,
+          0.08855721393034825,
+          0.08159203980099503,
+          0.025870646766169153,
+          0.04477611940298507,
+          0.2417910447761194
+        ]
+      }
+    },
+    {
+      "update": 49,
+      "elapsed_s": 104.656,
+      "update_s": 0.94,
+      "env_steps": 384,
+      "transitions": 2517,
+      "transitions_per_sec": 2676.7,
+      "total_env_steps": 18816,
+      "total_transitions": 149800,
+      "lr": 0.00011836734693877549,
+      "ent_coef": 0.012469387755102042,
+      "ppo": {
+        "policy_loss": -0.002883835195098072,
+        "value_loss": 0.7219343662261963,
+        "entropy": 1.7106110543012618,
+        "approx_kl": 0.0004363720283436123,
+        "clip_frac": 0.0,
+        "explained_var": 0.537685352033054
+      },
+      "completed_episodes": {
+        "num_episodes": 1,
+        "mean_step_reward": 0.40234889800866014,
+        "tactical_score": 0.40234889800866014,
+        "mean_episode_reward": 464.71297720000246,
+        "mean_sim_time": 49.6,
+        "mean_env_steps": 235.0,
+        "mean_agent_steps": 1155.0,
+        "mean_enemy_kills": 25.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.12009974272333065,
+          "r_role": 0.1485342584562021,
+          "r_pressure_balance": 0.11851691240242915,
+          "r_survival_flow": -0.00627059843885515,
+          "r_engagement_cap": 0.021776214483954788,
+          "angular_spread": 0.808792,
+          "clumping_rate": 0.117953,
+          "role_fidelity": 0.62706,
+          "pressure_balance": 0.984568,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0182134
+        },
+        "action_counts": [
+          143,
+          163,
+          87,
+          14,
+          83,
+          71,
+          8,
+          31,
+          183
+        ],
+        "action_distribution": [
+          0.1826309067688378,
+          0.2081736909323116,
+          0.1111111111111111,
+          0.017879948914431672,
+          0.10600255427841634,
+          0.09067688378033206,
+          0.010217113665389528,
+          0.03959131545338442,
+          0.23371647509578544
+        ]
+      }
+    },
+    {
+      "update": 50,
+      "elapsed_s": 105.489,
+      "update_s": 0.833,
+      "env_steps": 384,
+      "transitions": 2001,
+      "transitions_per_sec": 2401.0,
+      "total_env_steps": 19200,
+      "total_transitions": 151801,
+      "lr": 9.999999999999998e-05,
+      "ent_coef": 0.012,
+      "ppo": {
+        "policy_loss": -0.0010397684236522764,
+        "value_loss": 0.6922569777816534,
+        "entropy": 1.6927934512495995,
+        "approx_kl": 0.0004779882116281442,
+        "clip_frac": 0.0,
+        "explained_var": 0.445350389896112
+      },
+      "completed_episodes": {
+        "num_episodes": 2,
+        "mean_step_reward": 0.3536676409430646,
+        "tactical_score": 0.3536676409430646,
+        "mean_episode_reward": 801.5751950349961,
+        "mean_sim_time": 65.0,
+        "mean_env_steps": 314.0,
+        "mean_agent_steps": 2261.0,
+        "mean_enemy_kills": 35.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 2
+        },
+        "metrics": {
+          "r_encircle": 0.11497043609267545,
+          "r_role": 0.1019612302287585,
+          "r_pressure_balance": 0.11822390060720425,
+          "r_survival_flow": -0.0068817453231796236,
+          "r_engagement_cap": 0.02597706094610495,
+          "angular_spread": 0.6700125,
+          "clumping_rate": 0.1183695,
+          "role_fidelity": 0.5134285000000001,
+          "pressure_balance": 0.993492,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.00980213
+        },
+        "action_counts": [
+          720,
+          681,
+          412,
+          70,
+          335,
+          328,
+          59,
+          111,
+          941
+        ],
+        "action_distribution": [
+          0.19688269073010664,
+          0.18621821164889255,
+          0.11266065080667213,
+          0.019141372709871478,
+          0.0916051408258135,
+          0.08969100355482636,
+          0.01613344271260596,
+          0.030352748154224774,
+          0.2573147388569866
+        ]
+      }
+    }
+  ],
+  "eval_history": [
+    {
+      "update": 5,
+      "total_transitions": 17547,
+      "summary": {
+        "num_episodes": 4,
+        "mean_step_reward": 0.35737075692756304,
+        "tactical_score": 0.35737075692756304,
+        "mean_episode_reward": 1097.8441307074877,
+        "mean_sim_time": 80.95,
+        "mean_env_steps": 393.5,
+        "mean_agent_steps": 3010.0,
+        "mean_enemy_kills": 43.25,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "timeout": 3,
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.14317002526750094,
+          "r_role": 0.09145406111631166,
+          "r_pressure_balance": 0.10039659810509347,
+          "r_survival_flow": -0.0015437460427868124,
+          "r_engagement_cap": 0.029222312675247414,
+          "angular_spread": 0.77883725,
+          "clumping_rate": 0.118371525,
+          "role_fidelity": 0.4948265,
+          "pressure_balance": 0.88325375,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.010306932500000001
+        },
+        "action_counts": [
+          1540,
+          2608,
+          2157,
+          0,
+          989,
+          0,
+          0,
+          0,
+          1386
+        ],
+        "action_distribution": [
+          0.1774193548387097,
+          0.30046082949308756,
+          0.24850230414746544,
+          0.0,
+          0.11394009216589862,
+          0.0,
+          0.0,
+          0.0,
+          0.1596774193548387
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5000,
+          "hero_strategy": "balanced",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 438,
+          "agent_steps": 2983,
+          "total_reward": 1274.5481419999812,
+          "mean_step_reward": 0.4272705806235271,
+          "tactical_score": 0.4272705806235271,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.16964868465482244,
+            "r_role": 0.08915584415584561,
+            "r_pressure_balance": 0.14251537935747946,
+            "r_survival_flow": -0.0017190704032809291,
+            "r_engagement_cap": 0.03586513646616606,
+            "angular_spread": 0.83752,
+            "clumping_rate": 0.0604921,
+            "role_fidelity": 0.488722,
+            "pressure_balance": 1.0,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0140123
+          },
+          "action_counts": [
+            479,
+            733,
+            609,
+            0,
+            286,
+            0,
+            0,
+            0,
+            226
+          ],
+          "action_distribution": [
+            0.2053150450064295,
+            0.3141877411058723,
+            0.26103729104157736,
+            0.0,
+            0.12258894127732534,
+            0.0,
+            0.0,
+            0.0,
+            0.09687098156879555
+          ],
+          "enemy_kills": 57.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5001,
+          "hero_strategy": "deathball",
+          "outcome": "victory",
+          "sim_time": 53.8,
+          "env_steps": 258,
+          "agent_steps": 1963,
+          "total_reward": 543.6374935300012,
+          "mean_step_reward": 0.2769421770402451,
+          "tactical_score": 0.2769421770402451,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.12077475297619096,
+            "r_role": 0.10192028985507265,
+            "r_pressure_balance": 0.03594720496894448,
+            "r_survival_flow": -0.0015890269151138713,
+            "r_engagement_cap": 0.024219056107660574,
+            "angular_spread": 0.740873,
+            "clumping_rate": 0.130952,
+            "role_fidelity": 0.480849,
+            "pressure_balance": 0.714787,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.00983437
+          },
+          "action_counts": [
+            170,
+            462,
+            151,
+            0,
+            121,
+            0,
+            0,
+            0,
+            303
+          ],
+          "action_distribution": [
+            0.14084507042253522,
+            0.3827671913835957,
+            0.1251035625517813,
+            0.0,
+            0.10024855012427507,
+            0.0,
+            0.0,
+            0.0,
+            0.2510356255178128
+          ],
+          "enemy_kills": 31.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5002,
+          "hero_strategy": "kiting_split",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 3798,
+          "total_reward": 1382.2607436399849,
+          "mean_step_reward": 0.36394437694575693,
+          "tactical_score": 0.36394437694575693,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.14947230128689348,
+            "r_role": 0.06688912523265092,
+            "r_pressure_balance": 0.12172294602498888,
+            "r_survival_flow": -0.0012443499069396426,
+            "r_engagement_cap": 0.03060675517149756,
+            "angular_spread": 0.766863,
+            "clumping_rate": 0.126562,
+            "role_fidelity": 0.472481,
+            "pressure_balance": 0.929302,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.00691306
+          },
+          "action_counts": [
+            481,
+            932,
+            684,
+            0,
+            267,
+            0,
+            0,
+            0,
+            559
+          ],
+          "action_distribution": [
+            0.16455696202531644,
+            0.31885049606568594,
+            0.23400615805679098,
+            0.0,
+            0.09134450906602805,
+            0.0,
+            0.0,
+            0.0,
+            0.19124187478617857
+          ],
+          "enemy_kills": 37.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5003,
+          "hero_strategy": "aggressive_focus",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 3296,
+          "total_reward": 1190.930143659983,
+          "mean_step_reward": 0.361325893100723,
+          "tactical_score": 0.361325893100723,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.13278436215209694,
+            "r_role": 0.10785098522167744,
+            "r_pressure_balance": 0.10140086206896104,
+            "r_survival_flow": -0.001622536945812807,
+            "r_engagement_cap": 0.026198302955665456,
+            "angular_spread": 0.770093,
+            "clumping_rate": 0.15548,
+            "role_fidelity": 0.537254,
+            "pressure_balance": 0.888926,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.010468
+          },
+          "action_counts": [
+            410,
+            481,
+            713,
+            0,
+            315,
+            0,
+            0,
+            0,
+            298
+          ],
+          "action_distribution": [
+            0.18493459630130807,
+            0.2169598556608029,
+            0.32160577356788456,
+            0.0,
+            0.14208389715832206,
+            0.0,
+            0.0,
+            0.0,
+            0.13441587731168245
+          ],
+          "enemy_kills": 48.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        }
+      ]
+    },
+    {
+      "update": 10,
+      "total_transitions": 32274,
+      "summary": {
+        "num_episodes": 4,
+        "mean_step_reward": 0.3164001289274091,
+        "tactical_score": 0.3164001289274091,
+        "mean_episode_reward": 943.0233301672412,
+        "mean_sim_time": 79.7,
+        "mean_env_steps": 387.5,
+        "mean_agent_steps": 3013.5,
+        "mean_enemy_kills": 44.5,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "timeout": 3,
+          "victory": 1
+        },
+        "metrics": {
+          "r_encircle": 0.12106921334331447,
+          "r_role": 0.09534140715186151,
+          "r_pressure_balance": 0.07982819032370139,
+          "r_survival_flow": -0.0018236031071844619,
+          "r_engagement_cap": 0.026793057163721535,
+          "angular_spread": 0.73224425,
+          "clumping_rate": 0.1493455,
+          "role_fidelity": 0.51315575,
+          "pressure_balance": 0.874653,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.01370548
+        },
+        "action_counts": [
+          0,
+          4183,
+          1864,
+          0,
+          794,
+          0,
+          0,
+          0,
+          1555
+        ],
+        "action_distribution": [
+          0.0,
+          0.49821343496903286,
+          0.222010481181515,
+          0.0,
+          0.09456884230585993,
+          0.0,
+          0.0,
+          0.0,
+          0.1852072415435922
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5000,
+          "hero_strategy": "balanced",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 3209,
+          "total_reward": 1074.2825932999806,
+          "mean_step_reward": 0.33477176481769416,
+          "tactical_score": 0.33477176481769416,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.12733036121673333,
+            "r_role": 0.08678707224334768,
+            "r_pressure_balance": 0.09675221799746196,
+            "r_survival_flow": -0.001828263624841571,
+            "r_engagement_cap": 0.03129062582382821,
+            "angular_spread": 0.752948,
+            "clumping_rate": 0.155894,
+            "role_fidelity": 0.511407,
+            "pressure_balance": 0.958154,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0123574
+          },
+          "action_counts": [
+            0,
+            1312,
+            663,
+            0,
+            146,
+            0,
+            0,
+            0,
+            237
+          ],
+          "action_distribution": [
+            0.0,
+            0.556403731976251,
+            0.2811704834605598,
+            0.0,
+            0.06191687871077184,
+            0.0,
+            0.0,
+            0.0,
+            0.1005089058524173
+          ],
+          "enemy_kills": 53.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5001,
+          "hero_strategy": "deathball",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 3526,
+          "total_reward": 826.1280425689903,
+          "mean_step_reward": 0.2342960982895605,
+          "tactical_score": 0.2342960982895605,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.09705862884283423,
+            "r_role": 0.09625215889464676,
+            "r_pressure_balance": 0.020869314910766282,
+            "r_survival_flow": -0.0026309729418537747,
+            "r_engagement_cap": 0.02616902331606264,
+            "angular_spread": 0.65007,
+            "clumping_rate": 0.143926,
+            "role_fidelity": 0.504606,
+            "pressure_balance": 0.690515,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0238918
+          },
+          "action_counts": [
+            0,
+            1047,
+            342,
+            0,
+            323,
+            0,
+            0,
+            0,
+            706
+          ],
+          "action_distribution": [
+            0.0,
+            0.43300248138957814,
+            0.141439205955335,
+            0.0,
+            0.13358147229114972,
+            0.0,
+            0.0,
+            0.0,
+            0.2919768403639371
+          ],
+          "enemy_kills": 52.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5002,
+          "hero_strategy": "kiting_split",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 3454,
+          "total_reward": 1244.7644050999934,
+          "mean_step_reward": 0.3603834409669929,
+          "tactical_score": 0.3603834409669929,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.1409485744053921,
+            "r_role": 0.08059168131224445,
+            "r_pressure_balance": 0.12038664323373861,
+            "r_survival_flow": -0.0014323374340949027,
+            "r_engagement_cap": 0.024084032571763704,
+            "angular_spread": 0.754499,
+            "clumping_rate": 0.125073,
+            "role_fidelity": 0.464558,
+            "pressure_balance": 0.93064,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.00820152
+          },
+          "action_counts": [
+            0,
+            1273,
+            491,
+            0,
+            239,
+            0,
+            0,
+            0,
+            392
+          ],
+          "action_distribution": [
+            0.0,
+            0.5315240083507307,
+            0.20501043841336117,
+            0.0,
+            0.09979123173277661,
+            0.0,
+            0.0,
+            0.0,
+            0.16367432150313152
+          ],
+          "enemy_kills": 40.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5003,
+          "hero_strategy": "aggressive_focus",
+          "outcome": "victory",
+          "sim_time": 48.8,
+          "env_steps": 233,
+          "agent_steps": 1865,
+          "total_reward": 626.9182797000004,
+          "mean_step_reward": 0.33614921163538897,
+          "tactical_score": 0.33614921163538897,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.11893928890829822,
+            "r_role": 0.11773471615720713,
+            "r_pressure_balance": 0.08130458515283871,
+            "r_survival_flow": -0.0014028384279475986,
+            "r_engagement_cap": 0.02562854694323159,
+            "angular_spread": 0.77146,
+            "clumping_rate": 0.172489,
+            "role_fidelity": 0.572052,
+            "pressure_balance": 0.919303,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0103712
+          },
+          "action_counts": [
+            0,
+            551,
+            368,
+            0,
+            86,
+            0,
+            0,
+            0,
+            220
+          ],
+          "action_distribution": [
+            0.0,
+            0.44979591836734695,
+            0.3004081632653061,
+            0.0,
+            0.07020408163265306,
+            0.0,
+            0.0,
+            0.0,
+            0.17959183673469387
+          ],
+          "enemy_kills": 33.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        }
+      ]
+    },
+    {
+      "update": 15,
+      "total_transitions": 45945,
+      "summary": {
+        "num_episodes": 4,
+        "mean_step_reward": 0.3233425883739395,
+        "tactical_score": 0.3233425883739395,
+        "mean_episode_reward": 984.5737004574919,
+        "mean_sim_time": 77.55,
+        "mean_env_steps": 372.25,
+        "mean_agent_steps": 3203.5,
+        "mean_enemy_kills": 44.25,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 2,
+          "timeout": 2
+        },
+        "metrics": {
+          "r_encircle": 0.11076225447902584,
+          "r_role": 0.10905068942059103,
+          "r_pressure_balance": 0.0801362668421355,
+          "r_survival_flow": -0.001649342386695947,
+          "r_engagement_cap": 0.02999741080306199,
+          "angular_spread": 0.73901375,
+          "clumping_rate": 0.181670475,
+          "role_fidelity": 0.52523325,
+          "pressure_balance": 0.879856,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.015612225
+        },
+        "action_counts": [
+          1189,
+          119,
+          4917,
+          17,
+          833,
+          193,
+          0,
+          7,
+          2500
+        ],
+        "action_distribution": [
+          0.12163682864450127,
+          0.01217391304347826,
+          0.5030179028132993,
+          0.0017391304347826088,
+          0.08521739130434783,
+          0.019744245524296676,
+          0.0,
+          0.0007161125319693095,
+          0.2557544757033248
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5000,
+          "hero_strategy": "balanced",
+          "outcome": "victory",
+          "sim_time": 82.6,
+          "env_steps": 398,
+          "agent_steps": 2893,
+          "total_reward": 1216.5861667999943,
+          "mean_step_reward": 0.42052753778084834,
+          "tactical_score": 0.42052753778084834,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.14885421425053166,
+            "r_role": 0.12048557353976305,
+            "r_pressure_balance": 0.12111189303307143,
+            "r_survival_flow": -0.0012385643912737508,
+            "r_engagement_cap": 0.03882656843772064,
+            "angular_spread": 0.789923,
+            "clumping_rate": 0.115412,
+            "role_fidelity": 0.571429,
+            "pressure_balance": 1.0,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0102041
+          },
+          "action_counts": [
+            270,
+            8,
+            1376,
+            0,
+            314,
+            64,
+            0,
+            0,
+            370
+          ],
+          "action_distribution": [
+            0.11240632805995004,
+            0.0033305578684429643,
+            0.5728559533721899,
+            0.0,
+            0.13072439633638636,
+            0.026644462947543714,
+            0.0,
+            0.0,
+            0.1540383014154871
+          ],
+          "enemy_kills": 51.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5001,
+          "hero_strategy": "deathball",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 432,
+          "agent_steps": 2776,
+          "total_reward": 796.4985183699914,
+          "mean_step_reward": 0.28692309739553007,
+          "tactical_score": 0.28692309739553007,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.10675179718165281,
+            "r_role": 0.12148256880734098,
+            "r_pressure_balance": 0.04278899082568807,
+            "r_survival_flow": -0.0017908256880733951,
+            "r_engagement_cap": 0.022947881504587386,
+            "angular_spread": 0.74667,
+            "clumping_rate": 0.0550459,
+            "role_fidelity": 0.54055,
+            "pressure_balance": 0.820628,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0187156
+          },
+          "action_counts": [
+            286,
+            14,
+            909,
+            0,
+            242,
+            45,
+            0,
+            0,
+            316
+          ],
+          "action_distribution": [
+            0.15783664459161148,
+            0.00772626931567329,
+            0.5016556291390728,
+            0.0,
+            0.1335540838852097,
+            0.024834437086092714,
+            0.0,
+            0.0,
+            0.17439293598233996
+          ],
+          "enemy_kills": 51.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5002,
+          "hero_strategy": "kiting_split",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 5243,
+          "total_reward": 1272.3664260699861,
+          "mean_step_reward": 0.24267908183673204,
+          "tactical_score": 0.24267908183673204,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.09178559244658484,
+            "r_role": 0.06981328200192591,
+            "r_pressure_balance": 0.05621751684311682,
+            "r_survival_flow": -0.002325312800769975,
+            "r_engagement_cap": 0.02938557940327302,
+            "angular_spread": 0.672176,
+            "clumping_rate": 0.283157,
+            "role_fidelity": 0.418287,
+            "pressure_balance": 0.793978,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0223292
+          },
+          "action_counts": [
+            440,
+            83,
+            1851,
+            17,
+            196,
+            45,
+            0,
+            7,
+            1595
+          ],
+          "action_distribution": [
+            0.10392064241851677,
+            0.019603212092583845,
+            0.4371752479924421,
+            0.00401511572980633,
+            0.046291922531884744,
+            0.010628247520075578,
+            0.0,
+            0.0016532829475673122,
+            0.3767123287671233
+          ],
+          "enemy_kills": 48.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5003,
+          "hero_strategy": "aggressive_focus",
+          "outcome": "victory",
+          "sim_time": 47.6,
+          "env_steps": 220,
+          "agent_steps": 1902,
+          "total_reward": 652.8436905899955,
+          "mean_step_reward": 0.34324063648264747,
+          "tactical_score": 0.34324063648264747,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.09565741403733405,
+            "r_role": 0.12442133333333417,
+            "r_pressure_balance": 0.10042666666666565,
+            "r_survival_flow": -0.0012426666666666669,
+            "r_engagement_cap": 0.02882961386666691,
+            "angular_spread": 0.747286,
+            "clumping_rate": 0.273067,
+            "role_fidelity": 0.570667,
+            "pressure_balance": 0.904818,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0112
+          },
+          "action_counts": [
+            193,
+            14,
+            781,
+            0,
+            81,
+            39,
+            0,
+            0,
+            219
+          ],
+          "action_distribution": [
+            0.14544084400904295,
+            0.010550113036925395,
+            0.5885455915599096,
+            0.0,
+            0.06103993971363979,
+            0.0293896006028636,
+            0.0,
+            0.0,
+            0.1650339110776187
+          ],
+          "enemy_kills": 27.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        }
+      ]
+    },
+    {
+      "update": 20,
+      "total_transitions": 60713,
+      "summary": {
+        "num_episodes": 4,
+        "mean_step_reward": 0.35601252958899354,
+        "tactical_score": 0.35601252958899354,
+        "mean_episode_reward": 1016.2411495099863,
+        "mean_sim_time": 71.8,
+        "mean_env_steps": 345.75,
+        "mean_agent_steps": 2827.0,
+        "mean_enemy_kills": 36.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 3,
+          "timeout": 1
+        },
+        "metrics": {
+          "r_encircle": 0.11785604147394492,
+          "r_role": 0.13096693973283585,
+          "r_pressure_balance": 0.08566304928194056,
+          "r_survival_flow": -0.0029117157118506384,
+          "r_engagement_cap": 0.029727915039565934,
+          "angular_spread": 0.730711,
+          "clumping_rate": 0.128925475,
+          "role_fidelity": 0.5739655,
+          "pressure_balance": 0.9249975,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.028583125
+        },
+        "action_counts": [
+          4297,
+          0,
+          822,
+          0,
+          933,
+          528,
+          2,
+          0,
+          1859
+        ],
+        "action_distribution": [
+          0.5090629072384788,
+          0.0,
+          0.09738182679777277,
+          0.0,
+          0.1105319274967421,
+          0.06255183035185405,
+          0.00023693875133278048,
+          0.0,
+          0.22023456936381947
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5000,
+          "hero_strategy": "balanced",
+          "outcome": "victory",
+          "sim_time": 81.4,
+          "env_steps": 396,
+          "agent_steps": 2394,
+          "total_reward": 919.0819120999894,
+          "mean_step_reward": 0.3839105731411819,
+          "tactical_score": 0.3839105731411819,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.15806538199234024,
+            "r_role": 0.10861643252448017,
+            "r_pressure_balance": 0.09472115793954719,
+            "r_survival_flow": -0.0017369093231162198,
+            "r_engagement_cap": 0.03155766338867648,
+            "angular_spread": 0.830327,
+            "clumping_rate": 0.0506599,
+            "role_fidelity": 0.533844,
+            "pressure_balance": 0.929961,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0153257
+          },
+          "action_counts": [
+            874,
+            0,
+            219,
+            0,
+            235,
+            121,
+            0,
+            0,
+            222
+          ],
+          "action_distribution": [
+            0.5230400957510473,
+            0.0,
+            0.1310592459605027,
+            0.0,
+            0.14063435068821065,
+            0.07241172950329144,
+            0.0,
+            0.0,
+            0.13285457809694792
+          ],
+          "enemy_kills": 45.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5001,
+          "hero_strategy": "deathball",
+          "outcome": "victory",
+          "sim_time": 36.2,
+          "env_steps": 170,
+          "agent_steps": 1239,
+          "total_reward": 403.9884370200024,
+          "mean_step_reward": 0.32606007830508665,
+          "tactical_score": 0.32606007830508665,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.08340610271828638,
+            "r_role": 0.15392092257001616,
+            "r_pressure_balance": 0.0685337726523897,
+            "r_survival_flow": -0.0036408566721581564,
+            "r_engagement_cap": 0.030471701070840126,
+            "angular_spread": 0.704015,
+            "clumping_rate": 0.155684,
+            "role_fidelity": 0.600494,
+            "pressure_balance": 0.884892,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0362438
+          },
+          "action_counts": [
+            559,
+            0,
+            54,
+            0,
+            58,
+            41,
+            0,
+            0,
+            291
+          ],
+          "action_distribution": [
+            0.5573280159521435,
+            0.0,
+            0.053838484546360914,
+            0.0,
+            0.05782652043868395,
+            0.040877367896311065,
+            0.0,
+            0.0,
+            0.2901296111665005
+          ],
+          "enemy_kills": 25.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5002,
+          "hero_strategy": "kiting_split",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 4728,
+          "total_reward": 1692.3693090299687,
+          "mean_step_reward": 0.3579461313515162,
+          "tactical_score": 0.3579461313515162,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.11439338302707566,
+            "r_role": 0.1482754210189753,
+            "r_pressure_balance": 0.07218077169046777,
+            "r_survival_flow": -0.004602430185461511,
+            "r_engagement_cap": 0.03052227047537904,
+            "angular_spread": 0.688084,
+            "clumping_rate": 0.172245,
+            "role_fidelity": 0.604136,
+            "pressure_balance": 0.898487,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0507355
+          },
+          "action_counts": [
+            1745,
+            0,
+            268,
+            0,
+            402,
+            201,
+            0,
+            0,
+            1131
+          ],
+          "action_distribution": [
+            0.46570589805177476,
+            0.0,
+            0.0715238857752869,
+            0.0,
+            0.10728582866293035,
+            0.053642914331465175,
+            0.0,
+            0.0,
+            0.3018414731785428
+          ],
+          "enemy_kills": 37.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5003,
+          "hero_strategy": "aggressive_focus",
+          "outcome": "victory",
+          "sim_time": 79.6,
+          "env_steps": 378,
+          "agent_steps": 2947,
+          "total_reward": 1049.5249398899846,
+          "mean_step_reward": 0.35613333555818955,
+          "tactical_score": 0.35613333555818955,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.11555929815807738,
+            "r_role": 0.1130549828178718,
+            "r_pressure_balance": 0.10721649484535759,
+            "r_survival_flow": -0.0016666666666666663,
+            "r_engagement_cap": 0.026360025223368087,
+            "angular_spread": 0.700418,
+            "clumping_rate": 0.137113,
+            "role_fidelity": 0.557388,
+            "pressure_balance": 0.98665,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0120275
+          },
+          "action_counts": [
+            1119,
+            0,
+            281,
+            0,
+            238,
+            165,
+            2,
+            0,
+            215
+          ],
+          "action_distribution": [
+            0.553960396039604,
+            0.0,
+            0.13910891089108912,
+            0.0,
+            0.11782178217821782,
+            0.08168316831683169,
+            0.0009900990099009901,
+            0.0,
+            0.10643564356435643
+          ],
+          "enemy_kills": 37.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        }
+      ]
+    },
+    {
+      "update": 25,
+      "total_transitions": 76922,
+      "summary": {
+        "num_episodes": 4,
+        "mean_step_reward": 0.3599243303934191,
+        "tactical_score": 0.3599243303934191,
+        "mean_episode_reward": 1104.4462905549872,
+        "mean_sim_time": 79.5,
+        "mean_env_steps": 384.25,
+        "mean_agent_steps": 3192.5,
+        "mean_enemy_kills": 39.25,
+        "mean_hero_deaths": 0.25,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1,
+          "timeout": 3
+        },
+        "metrics": {
+          "r_encircle": 0.1315806174188076,
+          "r_role": 0.11764517021808338,
+          "r_pressure_balance": 0.08834185703679312,
+          "r_survival_flow": -0.00191217870344988,
+          "r_engagement_cap": 0.02933304916584835,
+          "angular_spread": 0.7416327500000001,
+          "clumping_rate": 0.097383125,
+          "role_fidelity": 0.533594,
+          "pressure_balance": 0.86099275,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0154582
+        },
+        "action_counts": [
+          2025,
+          0,
+          1786,
+          4,
+          1377,
+          1196,
+          0,
+          0,
+          2962
+        ],
+        "action_distribution": [
+          0.21657754010695188,
+          0.0,
+          0.19101604278074866,
+          0.000427807486631016,
+          0.14727272727272728,
+          0.1279144385026738,
+          0.0,
+          0.0,
+          0.31679144385026736
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5000,
+          "hero_strategy": "balanced",
+          "outcome": "victory",
+          "sim_time": 48.0,
+          "env_steps": 220,
+          "agent_steps": 1518,
+          "total_reward": 658.3790059999986,
+          "mean_step_reward": 0.4337147602108028,
+          "tactical_score": 0.4337147602108028,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.16775800953660366,
+            "r_role": 0.09817998656816589,
+            "r_pressure_balance": 0.14022834116856728,
+            "r_survival_flow": -0.0016319677635997318,
+            "r_engagement_cap": 0.03738707528542682,
+            "angular_spread": 0.795471,
+            "clumping_rate": 0.0188046,
+            "role_fidelity": 0.521155,
+            "pressure_balance": 1.0,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0107455
+          },
+          "action_counts": [
+            275,
+            0,
+            276,
+            0,
+            226,
+            200,
+            0,
+            0,
+            258
+          ],
+          "action_distribution": [
+            0.22267206477732793,
+            0.0,
+            0.22348178137651822,
+            0.0,
+            0.18299595141700406,
+            0.16194331983805668,
+            0.0,
+            0.0,
+            0.2089068825910931
+          ],
+          "enemy_kills": 29.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5001,
+          "hero_strategy": "deathball",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 3247,
+          "total_reward": 1160.9564694299788,
+          "mean_step_reward": 0.35754741898059095,
+          "tactical_score": 0.35754741898059095,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.13872149480949683,
+            "r_role": 0.1331324172392278,
+            "r_pressure_balance": 0.0639600249843834,
+            "r_survival_flow": -0.002414116177389132,
+            "r_engagement_cap": 0.029008090287320883,
+            "angular_spread": 0.75961,
+            "clumping_rate": 0.0737039,
+            "role_fidelity": 0.539663,
+            "pressure_balance": 0.789382,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0237352
+          },
+          "action_counts": [
+            354,
+            0,
+            214,
+            4,
+            358,
+            208,
+            0,
+            0,
+            1011
+          ],
+          "action_distribution": [
+            0.1647277803629595,
+            0.0,
+            0.09958120055839925,
+            0.0018613308515588647,
+            0.1665891112145184,
+            0.09678920428106096,
+            0.0,
+            0.0,
+            0.470451372731503
+          ],
+          "enemy_kills": 45.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5002,
+          "hero_strategy": "kiting_split",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 4774,
+          "total_reward": 1557.3689637899843,
+          "mean_step_reward": 0.3262188864243788,
+          "tactical_score": 0.3262188864243788,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.10515247399746956,
+            "r_role": 0.11053398058252545,
+            "r_pressure_balance": 0.0895842127479911,
+            "r_survival_flow": -0.002135922330097089,
+            "r_engagement_cap": 0.02551737207682619,
+            "angular_spread": 0.671398,
+            "clumping_rate": 0.17328,
+            "role_fidelity": 0.508231,
+            "pressure_balance": 0.876294,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0166737
+          },
+          "action_counts": [
+            918,
+            0,
+            819,
+            0,
+            428,
+            531,
+            0,
+            0,
+            1104
+          ],
+          "action_distribution": [
+            0.24157894736842106,
+            0.0,
+            0.21552631578947368,
+            0.0,
+            0.11263157894736842,
+            0.13973684210526316,
+            0.0,
+            0.0,
+            0.2905263157894737
+          ],
+          "enemy_kills": 36.0,
+          "hero_deaths": 1.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5003,
+          "hero_strategy": "aggressive_focus",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 3231,
+          "total_reward": 1041.0807229999868,
+          "mean_step_reward": 0.3222162559579037,
+          "tactical_score": 0.3222162559579037,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.11469049133166039,
+            "r_role": 0.12873429648241438,
+            "r_pressure_balance": 0.059594849246230694,
+            "r_survival_flow": -0.0014667085427135672,
+            "r_engagement_cap": 0.025419659013819495,
+            "angular_spread": 0.740052,
+            "clumping_rate": 0.123744,
+            "role_fidelity": 0.565327,
+            "pressure_balance": 0.778295,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0106784
+          },
+          "action_counts": [
+            478,
+            0,
+            477,
+            0,
+            365,
+            257,
+            0,
+            0,
+            589
+          ],
+          "action_distribution": [
+            0.22068328716528163,
+            0.0,
+            0.22022160664819945,
+            0.0,
+            0.16851338873499538,
+            0.11865189289012004,
+            0.0,
+            0.0,
+            0.2719298245614035
+          ],
+          "enemy_kills": 47.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        }
+      ]
+    },
+    {
+      "update": 30,
+      "total_transitions": 90845,
+      "summary": {
+        "num_episodes": 4,
+        "mean_step_reward": 0.3102253089696536,
+        "tactical_score": 0.3102253089696536,
+        "mean_episode_reward": 956.059063929993,
+        "mean_sim_time": 83.5,
+        "mean_env_steps": 406.0,
+        "mean_agent_steps": 3214.25,
+        "mean_enemy_kills": 43.5,
+        "mean_hero_deaths": 0.5,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1,
+          "timeout": 3
+        },
+        "metrics": {
+          "r_encircle": 0.11031195634018492,
+          "r_role": 0.10715060605896463,
+          "r_pressure_balance": 0.07048275641426832,
+          "r_survival_flow": -0.0013001566696034172,
+          "r_engagement_cap": 0.02840069365350393,
+          "angular_spread": 0.734276,
+          "clumping_rate": 0.1484091,
+          "role_fidelity": 0.52335875,
+          "pressure_balance": 0.84481975,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0122272
+        },
+        "action_counts": [
+          5496,
+          40,
+          1187,
+          0,
+          1612,
+          562,
+          0,
+          0,
+          421
+        ],
+        "action_distribution": [
+          0.5898261429491307,
+          0.0042927666881305004,
+          0.1273878514702726,
+          0.0,
+          0.17299849753165916,
+          0.060313371968233526,
+          0.0,
+          0.0,
+          0.045181369392573514
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5000,
+          "hero_strategy": "balanced",
+          "outcome": "victory",
+          "sim_time": 64.0,
+          "env_steps": 309,
+          "agent_steps": 2139,
+          "total_reward": 778.5665204999947,
+          "mean_step_reward": 0.36398621809256415,
+          "tactical_score": 0.36398621809256415,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.14481095922857298,
+            "r_role": 0.11271904761904912,
+            "r_pressure_balance": 0.08269047619047581,
+            "r_survival_flow": -0.0010428571428571433,
+            "r_engagement_cap": 0.03147559509523846,
+            "angular_spread": 0.789099,
+            "clumping_rate": 0.0514286,
+            "role_fidelity": 0.558095,
+            "pressure_balance": 0.881969,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0109524
+          },
+          "action_counts": [
+            910,
+            9,
+            111,
+            0,
+            349,
+            61,
+            0,
+            0,
+            2
+          ],
+          "action_distribution": [
+            0.6310679611650486,
+            0.0062413314840499305,
+            0.0769764216366158,
+            0.0,
+            0.2420249653259362,
+            0.04230235783633842,
+            0.0,
+            0.0,
+            0.0013869625520110957
+          ],
+          "enemy_kills": 39.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5001,
+          "hero_strategy": "deathball",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 437,
+          "agent_steps": 2627,
+          "total_reward": 660.1974114299998,
+          "mean_step_reward": 0.2513122997449561,
+          "tactical_score": 0.2513122997449561,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.067906215896245,
+            "r_role": 0.09094076655052272,
+            "r_pressure_balance": 0.07421602787456391,
+            "r_survival_flow": -0.0014711575687185443,
+            "r_engagement_cap": 0.02395639558652755,
+            "angular_spread": 0.685644,
+            "clumping_rate": 0.202478,
+            "role_fidelity": 0.464963,
+            "pressure_balance": 0.886708,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0135501
+          },
+          "action_counts": [
+            1002,
+            10,
+            100,
+            0,
+            445,
+            104,
+            0,
+            0,
+            7
+          ],
+          "action_distribution": [
+            0.6007194244604317,
+            0.005995203836930456,
+            0.05995203836930456,
+            0.0,
+            0.2667865707434053,
+            0.06235011990407674,
+            0.0,
+            0.0,
+            0.004196642685851319
+          ],
+          "enemy_kills": 44.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5002,
+          "hero_strategy": "kiting_split",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 5220,
+          "total_reward": 1309.7042673199915,
+          "mean_step_reward": 0.2509012006360137,
+          "tactical_score": 0.2509012006360137,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.08362168045200126,
+            "r_role": 0.10523662352714121,
+            "r_pressure_balance": 0.03483677805678943,
+            "r_survival_flow": -0.0014042881977979521,
+            "r_engagement_cap": 0.030694383542592907,
+            "angular_spread": 0.660319,
+            "clumping_rate": 0.262507,
+            "role_fidelity": 0.508209,
+            "pressure_balance": 0.746341,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0123624
+          },
+          "action_counts": [
+            2257,
+            5,
+            752,
+            0,
+            514,
+            301,
+            0,
+            0,
+            348
+          ],
+          "action_distribution": [
+            0.540339956906871,
+            0.0011970313622216902,
+            0.1800335168781422,
+            0.0,
+            0.12305482403638976,
+            0.07206128800574575,
+            0.0,
+            0.0,
+            0.08331338281062964
+          ],
+          "enemy_kills": 43.0,
+          "hero_deaths": 1.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5003,
+          "hero_strategy": "aggressive_focus",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 2871,
+          "total_reward": 1075.768056469986,
+          "mean_step_reward": 0.37470151740508045,
+          "tactical_score": 0.37470151740508045,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.14490896978392048,
+            "r_role": 0.11970598653914549,
+            "r_pressure_balance": 0.09018774353524411,
+            "r_survival_flow": -0.0012823237690400286,
+            "r_engagement_cap": 0.027476400389656794,
+            "angular_spread": 0.802042,
+            "clumping_rate": 0.0772228,
+            "role_fidelity": 0.562168,
+            "pressure_balance": 0.864261,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0120439
+          },
+          "action_counts": [
+            1327,
+            16,
+            224,
+            0,
+            304,
+            96,
+            0,
+            0,
+            64
+          ],
+          "action_distribution": [
+            0.6533727227966519,
+            0.007877892663712457,
+            0.11029049729197439,
+            0.0,
+            0.14967996061053668,
+            0.047267355982274745,
+            0.0,
+            0.0,
+            0.03151157065484983
+          ],
+          "enemy_kills": 48.0,
+          "hero_deaths": 1.0,
+          "hang_detected": false
+        }
+      ]
+    },
+    {
+      "update": 35,
+      "total_transitions": 107075,
+      "summary": {
+        "num_episodes": 4,
+        "mean_step_reward": 0.3399428489566825,
+        "tactical_score": 0.3399428489566825,
+        "mean_episode_reward": 1126.4207064127374,
+        "mean_sim_time": 87.05,
+        "mean_env_steps": 421.5,
+        "mean_agent_steps": 3499.75,
+        "mean_enemy_kills": 43.0,
+        "mean_hero_deaths": 0.25,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 2,
+          "timeout": 2
+        },
+        "metrics": {
+          "r_encircle": 0.13564286145895887,
+          "r_role": 0.10806356851042784,
+          "r_pressure_balance": 0.07405787412107669,
+          "r_survival_flow": -0.0020568092204045893,
+          "r_engagement_cap": 0.028933038822487184,
+          "angular_spread": 0.781523,
+          "clumping_rate": 0.117043725,
+          "role_fidelity": 0.5278715,
+          "pressure_balance": 0.86933975,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0164677575
+        },
+        "action_counts": [
+          826,
+          8,
+          2305,
+          95,
+          1247,
+          1620,
+          54,
+          0,
+          3774
+        ],
+        "action_distribution": [
+          0.08319065364085003,
+          0.0008057206163762715,
+          0.23214825259341323,
+          0.009567932319468224,
+          0.12559170107765133,
+          0.163158424816195,
+          0.005438614160539833,
+          0.0,
+          0.3800987007755061
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5000,
+          "hero_strategy": "balanced",
+          "outcome": "victory",
+          "sim_time": 88.0,
+          "env_steps": 421,
+          "agent_steps": 2379,
+          "total_reward": 935.4074969999898,
+          "mean_step_reward": 0.39319356746531725,
+          "tactical_score": 0.39319356746531725,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.1619148868466188,
+            "r_role": 0.09176520994001763,
+            "r_pressure_balance": 0.11808054841473561,
+            "r_survival_flow": -0.0016666666666666666,
+            "r_engagement_cap": 0.030534781062553966,
+            "angular_spread": 0.841545,
+            "clumping_rate": 0.0304199,
+            "role_fidelity": 0.502142,
+            "pressure_balance": 1.0,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0119966
+          },
+          "action_counts": [
+            178,
+            4,
+            597,
+            0,
+            455,
+            317,
+            0,
+            0,
+            254
+          ],
+          "action_distribution": [
+            0.09861495844875347,
+            0.00221606648199446,
+            0.33074792243767315,
+            0.0,
+            0.2520775623268698,
+            0.17562326869806094,
+            0.0,
+            0.0,
+            0.1407202216066482
+          ],
+          "enemy_kills": 45.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5001,
+          "hero_strategy": "deathball",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 5582,
+          "total_reward": 1388.6549164109942,
+          "mean_step_reward": 0.24877372203708245,
+          "tactical_score": 0.24877372203708245,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.10432237278169783,
+            "r_role": 0.14403689636462358,
+            "r_pressure_balance": -0.0220202568276356,
+            "r_survival_flow": -0.0038560318321577067,
+            "r_engagement_cap": 0.028636641472237944,
+            "angular_spread": 0.721359,
+            "clumping_rate": 0.182854,
+            "role_fidelity": 0.572617,
+            "pressure_balance": 0.583828,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0368964
+          },
+          "action_counts": [
+            214,
+            0,
+            339,
+            87,
+            359,
+            695,
+            54,
+            0,
+            2045
+          ],
+          "action_distribution": [
+            0.05641972053783285,
+            0.0,
+            0.0893751647772212,
+            0.02293698919061429,
+            0.09464803585552334,
+            0.1832322699709992,
+            0.014236751911415766,
+            0.0,
+            0.5391510677563933
+          ],
+          "enemy_kills": 53.0,
+          "hero_deaths": 1.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5002,
+          "hero_strategy": "kiting_split",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 436,
+          "agent_steps": 3382,
+          "total_reward": 1281.6788032499833,
+          "mean_step_reward": 0.3789706692046077,
+          "tactical_score": 0.3789706692046077,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.14763806167214455,
+            "r_role": 0.08828008360704896,
+            "r_pressure_balance": 0.11607942669453124,
+            "r_survival_flow": -0.0014272917288742893,
+            "r_engagement_cap": 0.03213464774559629,
+            "angular_spread": 0.77263,
+            "clumping_rate": 0.15318,
+            "role_fidelity": 0.504031,
+            "pressure_balance": 0.945652,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.00627053
+          },
+          "action_counts": [
+            324,
+            1,
+            851,
+            8,
+            242,
+            358,
+            0,
+            0,
+            783
+          ],
+          "action_distribution": [
+            0.12621737436696534,
+            0.00038955979742890534,
+            0.33151538761199845,
+            0.0031164783794312427,
+            0.09427347097779509,
+            0.1394624074795481,
+            0.0,
+            0.0,
+            0.30502532138683286
+          ],
+          "enemy_kills": 33.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5003,
+          "hero_strategy": "aggressive_focus",
+          "outcome": "victory",
+          "sim_time": 80.2,
+          "env_steps": 390,
+          "agent_steps": 2656,
+          "total_reward": 899.9416089899827,
+          "mean_step_reward": 0.3388334371197224,
+          "tactical_score": 0.3388334371197224,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.1286961245353743,
+            "r_role": 0.10817208413002115,
+            "r_pressure_balance": 0.08409177820267548,
+            "r_survival_flow": -0.0012772466539196941,
+            "r_engagement_cap": 0.024426085009560543,
+            "angular_spread": 0.790558,
+            "clumping_rate": 0.101721,
+            "role_fidelity": 0.532696,
+            "pressure_balance": 0.947879,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0107075
+          },
+          "action_counts": [
+            110,
+            3,
+            518,
+            0,
+            191,
+            250,
+            0,
+            0,
+            692
+          ],
+          "action_distribution": [
+            0.06235827664399093,
+            0.0017006802721088435,
+            0.29365079365079366,
+            0.0,
+            0.1082766439909297,
+            0.1417233560090703,
+            0.0,
+            0.0,
+            0.3922902494331066
+          ],
+          "enemy_kills": 41.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        }
+      ]
+    },
+    {
+      "update": 40,
+      "total_transitions": 121770,
+      "summary": {
+        "num_episodes": 4,
+        "mean_step_reward": 0.4056009518849306,
+        "tactical_score": 0.4056009518849306,
+        "mean_episode_reward": 1024.110737984989,
+        "mean_sim_time": 71.85,
+        "mean_env_steps": 346.0,
+        "mean_agent_steps": 2454.75,
+        "mean_enemy_kills": 39.0,
+        "mean_hero_deaths": 0.0,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 3,
+          "timeout": 1
+        },
+        "metrics": {
+          "r_encircle": 0.14476261676117763,
+          "r_role": 0.14094502422919447,
+          "r_pressure_balance": 0.09839839681479057,
+          "r_survival_flow": -0.0016268037863954618,
+          "r_engagement_cap": 0.029939509624222753,
+          "angular_spread": 0.786627,
+          "clumping_rate": 0.057555024999999996,
+          "role_fidelity": 0.5924825,
+          "pressure_balance": 0.9205274999999999,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.01530455
+        },
+        "action_counts": [
+          117,
+          242,
+          3,
+          45,
+          1723,
+          408,
+          0,
+          0,
+          4811
+        ],
+        "action_distribution": [
+          0.015920533405905567,
+          0.03292965029255681,
+          0.0004082188052796299,
+          0.006123282079194449,
+          0.23445366716560076,
+          0.05551775751802966,
+          0.0,
+          0.0,
+          0.6546468907334331
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5000,
+          "hero_strategy": "balanced",
+          "outcome": "victory",
+          "sim_time": 62.0,
+          "env_steps": 299,
+          "agent_steps": 2014,
+          "total_reward": 635.2052216600001,
+          "mean_step_reward": 0.31539484690168823,
+          "tactical_score": 0.31539484690168823,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.12920686299443765,
+            "r_role": 0.11548811330298582,
+            "r_pressure_balance": 0.05020232675771434,
+            "r_survival_flow": -0.0014466363176530099,
+            "r_engagement_cap": 0.027767192867982047,
+            "angular_spread": 0.781104,
+            "clumping_rate": 0.114315,
+            "role_fidelity": 0.52959,
+            "pressure_balance": 0.812687,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0136571
+          },
+          "action_counts": [
+            17,
+            88,
+            0,
+            20,
+            337,
+            65,
+            0,
+            0,
+            809
+          ],
+          "action_distribution": [
+            0.012724550898203593,
+            0.0658682634730539,
+            0.0,
+            0.014970059880239521,
+            0.2522455089820359,
+            0.048652694610778445,
+            0.0,
+            0.0,
+            0.6055389221556886
+          ],
+          "enemy_kills": 37.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5001,
+          "hero_strategy": "deathball",
+          "outcome": "victory",
+          "sim_time": 67.4,
+          "env_steps": 326,
+          "agent_steps": 2024,
+          "total_reward": 829.3079944799961,
+          "mean_step_reward": 0.40973715142292294,
+          "tactical_score": 0.40973715142292294,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.13407760685829725,
+            "r_role": 0.1656379223398912,
+            "r_pressure_balance": 0.09104891578416466,
+            "r_survival_flow": -0.0020927887039838625,
+            "r_engagement_cap": 0.029230880484115245,
+            "angular_spread": 0.751243,
+            "clumping_rate": 0.0272315,
+            "role_fidelity": 0.616742,
+            "pressure_balance": 0.897392,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0201715
+          },
+          "action_counts": [
+            31,
+            26,
+            0,
+            15,
+            485,
+            94,
+            0,
+            0,
+            774
+          ],
+          "action_distribution": [
+            0.02175438596491228,
+            0.018245614035087718,
+            0.0,
+            0.010526315789473684,
+            0.34035087719298246,
+            0.06596491228070175,
+            0.0,
+            0.0,
+            0.5431578947368421
+          ],
+          "enemy_kills": 41.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5002,
+          "hero_strategy": "kiting_split",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 4038,
+          "total_reward": 1879.0951277999698,
+          "mean_step_reward": 0.4653529291233209,
+          "tactical_score": 0.4653529291233209,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.1595882168995756,
+            "r_role": 0.14787628349612095,
+            "r_pressure_balance": 0.12912597044827945,
+            "r_survival_flow": -0.0017280240420736292,
+            "r_engagement_cap": 0.03571482409216202,
+            "angular_spread": 0.774498,
+            "clumping_rate": 0.0641122,
+            "role_fidelity": 0.614826,
+            "pressure_balance": 0.979098,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0162785
+          },
+          "action_counts": [
+            60,
+            54,
+            0,
+            10,
+            644,
+            184,
+            0,
+            0,
+            2407
+          ],
+          "action_distribution": [
+            0.017862459065197976,
+            0.016076213158678177,
+            0.0,
+            0.002977076510866329,
+            0.1917237272997916,
+            0.054778207799940457,
+            0.0,
+            0.0,
+            0.7165823161655255
+          ],
+          "enemy_kills": 45.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5003,
+          "hero_strategy": "aggressive_focus",
+          "outcome": "victory",
+          "sim_time": 68.0,
+          "env_steps": 320,
+          "agent_steps": 1743,
+          "total_reward": 752.8346079999909,
+          "mean_step_reward": 0.4319188800917905,
+          "tactical_score": 0.4319188800917905,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.1561777802924,
+            "r_role": 0.13477777777777997,
+            "r_pressure_balance": 0.12321637426900385,
+            "r_survival_flow": -0.0012397660818713454,
+            "r_engagement_cap": 0.027045141052631696,
+            "angular_spread": 0.839663,
+            "clumping_rate": 0.0245614,
+            "role_fidelity": 0.608772,
+            "pressure_balance": 0.992933,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0111111
+          },
+          "action_counts": [
+            9,
+            74,
+            3,
+            0,
+            257,
+            65,
+            0,
+            0,
+            821
+          ],
+          "action_distribution": [
+            0.007323026851098454,
+            0.060211554109031735,
+            0.0024410089503661514,
+            0.0,
+            0.20911310008136696,
+            0.05288852725793328,
+            0.0,
+            0.0,
+            0.6680227827502034
+          ],
+          "enemy_kills": 33.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        }
+      ]
+    },
+    {
+      "update": 45,
+      "total_transitions": 138212,
+      "summary": {
+        "num_episodes": 4,
+        "mean_step_reward": 0.30897705692683647,
+        "tactical_score": 0.30897705692683647,
+        "mean_episode_reward": 1405.5416670542309,
+        "mean_sim_time": 88.4,
+        "mean_env_steps": 429.75,
+        "mean_agent_steps": 4811.25,
+        "mean_enemy_kills": 48.25,
+        "mean_hero_deaths": 0.75,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1,
+          "timeout": 3
+        },
+        "metrics": {
+          "r_encircle": 0.12170857225059589,
+          "r_role": 0.13077584600301745,
+          "r_pressure_balance": 0.03289196095130788,
+          "r_survival_flow": -0.0030937295832582034,
+          "r_engagement_cap": 0.030635888770183015,
+          "angular_spread": 0.726164,
+          "clumping_rate": 0.139560225,
+          "role_fidelity": 0.56969125,
+          "pressure_balance": 0.74337725,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.032595475
+        },
+        "action_counts": [
+          247,
+          201,
+          1,
+          350,
+          2251,
+          407,
+          1,
+          0,
+          11084
+        ],
+        "action_distribution": [
+          0.016985284004951175,
+          0.013822032732774034,
+          6.876633200385091e-05,
+          0.02406821620134782,
+          0.15479301334066842,
+          0.02798789712556732,
+          6.876633200385091e-05,
+          0.0,
+          0.7622060239306835
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5000,
+          "hero_strategy": "balanced",
+          "outcome": "victory",
+          "sim_time": 83.6,
+          "env_steps": 406,
+          "agent_steps": 2789,
+          "total_reward": 1055.6765425999886,
+          "mean_step_reward": 0.3785143573323731,
+          "tactical_score": 0.3785143573323731,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.1550500257320685,
+            "r_role": 0.09806002928257714,
+            "r_pressure_balance": 0.10212298682283774,
+            "r_survival_flow": -0.0015629575402635431,
+            "r_engagement_cap": 0.03263499732796534,
+            "angular_spread": 0.790097,
+            "clumping_rate": 0.0270864,
+            "role_fidelity": 0.523426,
+            "pressure_balance": 1.0,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0142753
+          },
+          "action_counts": [
+            92,
+            94,
+            0,
+            2,
+            589,
+            35,
+            0,
+            0,
+            1479
+          ],
+          "action_distribution": [
+            0.04015713662156264,
+            0.04103011785246617,
+            0.0,
+            0.0008729812309035355,
+            0.2570929725010912,
+            0.015277171540811872,
+            0.0,
+            0.0,
+            0.6455696202531646
+          ],
+          "enemy_kills": 57.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5001,
+          "hero_strategy": "deathball",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 5960,
+          "total_reward": 1524.0627791569932,
+          "mean_step_reward": 0.25571523140218005,
+          "tactical_score": 0.25571523140218005,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.10250652885390332,
+            "r_role": 0.1700321652276954,
+            "r_pressure_balance": -0.04178940240392939,
+            "r_survival_flow": -0.004862028102251537,
+            "r_engagement_cap": 0.03204007267648624,
+            "angular_spread": 0.716659,
+            "clumping_rate": 0.20535,
+            "role_fidelity": 0.616049,
+            "pressure_balance": 0.518924,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0531573
+          },
+          "action_counts": [
+            48,
+            9,
+            0,
+            272,
+            602,
+            168,
+            0,
+            0,
+            3296
+          ],
+          "action_distribution": [
+            0.010921501706484642,
+            0.0020477815699658703,
+            0.0,
+            0.06188850967007964,
+            0.13697383390216156,
+            0.03822525597269624,
+            0.0,
+            0.0,
+            0.7499431171786121
+          ],
+          "enemy_kills": 53.0,
+          "hero_deaths": 1.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5002,
+          "hero_strategy": "kiting_split",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 6973,
+          "total_reward": 1864.95108549996,
+          "mean_step_reward": 0.2674531887996501,
+          "tactical_score": 0.2674531887996501,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.08505635859697189,
+            "r_role": 0.12894448449891815,
+            "r_pressure_balance": 0.02645277577505221,
+            "r_survival_flow": -0.003701514059120378,
+            "r_engagement_cap": 0.03216658050468719,
+            "angular_spread": 0.639899,
+            "clumping_rate": 0.252199,
+            "role_fidelity": 0.566547,
+            "pressure_balance": 0.75146,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0416727
+          },
+          "action_counts": [
+            36,
+            29,
+            0,
+            53,
+            739,
+            118,
+            1,
+            0,
+            4512
+          ],
+          "action_distribution": [
+            0.006559766763848397,
+            0.0052842565597667635,
+            0.0,
+            0.009657434402332361,
+            0.13465743440233235,
+            0.021501457725947522,
+            0.00018221574344023323,
+            0.0,
+            0.8221574344023324
+          ],
+          "enemy_kills": 38.0,
+          "hero_deaths": 1.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5003,
+          "hero_strategy": "aggressive_focus",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 435,
+          "agent_steps": 3523,
+          "total_reward": 1177.4762609599813,
+          "mean_step_reward": 0.3342254501731426,
+          "tactical_score": 0.3342254501731426,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.14422137581943983,
+            "r_role": 0.1260667050028791,
+            "r_pressure_balance": 0.044781483611270954,
+            "r_survival_flow": -0.002248418631397355,
+            "r_engagement_cap": 0.025701904571593288,
+            "angular_spread": 0.758001,
+            "clumping_rate": 0.0736055,
+            "role_fidelity": 0.572743,
+            "pressure_balance": 0.703125,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0212766
+          },
+          "action_counts": [
+            71,
+            69,
+            1,
+            23,
+            321,
+            86,
+            0,
+            0,
+            1797
+          ],
+          "action_distribution": [
+            0.029983108108108107,
+            0.029138513513513514,
+            0.0004222972972972973,
+            0.009712837837837838,
+            0.13555743243243243,
+            0.036317567567567564,
+            0.0,
+            0.0,
+            0.7588682432432432
+          ],
+          "enemy_kills": 45.0,
+          "hero_deaths": 1.0,
+          "hang_detected": false
+        }
+      ]
+    },
+    {
+      "update": 50,
+      "total_transitions": 151801,
+      "summary": {
+        "num_episodes": 4,
+        "mean_step_reward": 0.3753192327423336,
+        "tactical_score": 0.3753192327423336,
+        "mean_episode_reward": 1369.5646161949785,
+        "mean_sim_time": 89.4,
+        "mean_env_steps": 432.0,
+        "mean_agent_steps": 3714.75,
+        "mean_enemy_kills": 49.25,
+        "mean_hero_deaths": 0.25,
+        "hang_count": 0,
+        "outcomes": {
+          "victory": 1,
+          "timeout": 3
+        },
+        "metrics": {
+          "r_encircle": 0.12660931968527722,
+          "r_role": 0.13223415263865115,
+          "r_pressure_balance": 0.0908710134434264,
+          "r_survival_flow": -0.0016961249585549854,
+          "r_engagement_cap": 0.032730159892696606,
+          "angular_spread": 0.7431805,
+          "clumping_rate": 0.1429085,
+          "role_fidelity": 0.5734742500000001,
+          "pressure_balance": 0.86934175,
+          "hazard_exposure_rate": 0.0,
+          "stall_rate": 0.0136931
+        },
+        "action_counts": [
+          3639,
+          14,
+          0,
+          302,
+          2145,
+          282,
+          0,
+          0,
+          4681
+        ],
+        "action_distribution": [
+          0.3289342854560246,
+          0.0012654795263490916,
+          0.0,
+          0.02729820121124469,
+          0.19388954171562867,
+          0.02549037331646027,
+          0.0,
+          0.0,
+          0.4231221187742927
+        ]
+      },
+      "episodes": [
+        {
+          "seed": 5000,
+          "hero_strategy": "balanced",
+          "outcome": "victory",
+          "sim_time": 87.6,
+          "env_steps": 423,
+          "agent_steps": 3159,
+          "total_reward": 1263.119054489981,
+          "mean_step_reward": 0.39984775387463783,
+          "tactical_score": 0.39984775387463783,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.13977975535783763,
+            "r_role": 0.11178916827853254,
+            "r_pressure_balance": 0.1223887814313303,
+            "r_survival_flow": -0.0015764023210831717,
+            "r_engagement_cap": 0.034711726305609925,
+            "angular_spread": 0.763899,
+            "clumping_rate": 0.0996132,
+            "role_fidelity": 0.555126,
+            "pressure_balance": 0.986056,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0106383
+          },
+          "action_counts": [
+            867,
+            3,
+            0,
+            28,
+            589,
+            87,
+            0,
+            0,
+            675
+          ],
+          "action_distribution": [
+            0.38550466874166295,
+            0.0013339261894175188,
+            0.0,
+            0.012449977767896843,
+            0.2618941751889729,
+            0.03868385949310805,
+            0.0,
+            0.0,
+            0.30013339261894173
+          ],
+          "enemy_kills": 57.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5001,
+          "hero_strategy": "deathball",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 427,
+          "agent_steps": 2598,
+          "total_reward": 1024.0861646999876,
+          "mean_step_reward": 0.3941825114318659,
+          "tactical_score": 0.3941825114318659,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.1149838442599858,
+            "r_role": 0.14835160532498265,
+            "r_pressure_balance": 0.11078700078308255,
+            "r_survival_flow": -0.0015700861393891936,
+            "r_engagement_cap": 0.028314516718872685,
+            "angular_spread": 0.729635,
+            "clumping_rate": 0.0849648,
+            "role_fidelity": 0.576742,
+            "pressure_balance": 0.940138,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0144871
+          },
+          "action_counts": [
+            544,
+            0,
+            0,
+            64,
+            509,
+            48,
+            0,
+            0,
+            618
+          ],
+          "action_distribution": [
+            0.3051037577117218,
+            0.0,
+            0.0,
+            0.0358945597307908,
+            0.2854739203589456,
+            0.0269209197980931,
+            0.0,
+            0.0,
+            0.3466068424004487
+          ],
+          "enemy_kills": 44.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5002,
+          "hero_strategy": "kiting_split",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 5095,
+          "total_reward": 1672.33941887998,
+          "mean_step_reward": 0.32823148555053583,
+          "tactical_score": 0.32823148555053583,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.11139210211443337,
+            "r_role": 0.11709166501682748,
+            "r_pressure_balance": 0.07110473173628601,
+            "r_survival_flow": -0.002163927935062368,
+            "r_engagement_cap": 0.033611164561473755,
+            "angular_spread": 0.67932,
+            "clumping_rate": 0.202732,
+            "role_fidelity": 0.531182,
+            "pressure_balance": 0.773872,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0180162
+          },
+          "action_counts": [
+            1094,
+            7,
+            0,
+            179,
+            569,
+            112,
+            0,
+            0,
+            2021
+          ],
+          "action_distribution": [
+            0.27473631341034654,
+            0.0017579105976896032,
+            0.0,
+            0.044952285283776997,
+            0.14289301858362632,
+            0.02812656956303365,
+            0.0,
+            0.0,
+            0.5075339025615269
+          ],
+          "enemy_kills": 44.0,
+          "hero_deaths": 0.0,
+          "hang_detected": false
+        },
+        {
+          "seed": 5003,
+          "hero_strategy": "aggressive_focus",
+          "outcome": "timeout",
+          "sim_time": 90.0,
+          "env_steps": 439,
+          "agent_steps": 4007,
+          "total_reward": 1518.7138267099651,
+          "mean_step_reward": 0.3790151801122948,
+          "tactical_score": 0.3790151801122948,
+          "tactical_score_source": "mean_step_reward",
+          "metrics": {
+            "r_encircle": 0.1402815770088521,
+            "r_role": 0.15170417193426194,
+            "r_pressure_balance": 0.059203539823006704,
+            "r_survival_flow": -0.001474083438685208,
+            "r_engagement_cap": 0.03428323198483007,
+            "angular_spread": 0.799868,
+            "clumping_rate": 0.184324,
+            "role_fidelity": 0.630847,
+            "pressure_balance": 0.777301,
+            "hazard_exposure_rate": 0.0,
+            "stall_rate": 0.0116308
+          },
+          "action_counts": [
+            1134,
+            4,
+            0,
+            31,
+            478,
+            35,
+            0,
+            0,
+            1367
+          ],
+          "action_distribution": [
+            0.37192522138406037,
+            0.0013119055428009183,
+            0.0,
+            0.010167267956707117,
+            0.15677271236470974,
+            0.011479173499508036,
+            0.0,
+            0.0,
+            0.44834371925221383
+          ],
+          "enemy_kills": 52.0,
+          "hero_deaths": 1.0,
+          "hang_detected": false
+        }
+      ]
+    }
+  ]
+}
