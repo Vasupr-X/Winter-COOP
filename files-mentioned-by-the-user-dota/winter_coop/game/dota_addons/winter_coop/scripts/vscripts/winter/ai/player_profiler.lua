@@ -8,6 +8,15 @@ local Trace = require("winter.trace")
 local Profiler = {}
 Profiler.__index = Profiler
 
+local function isFiniteNum(v)
+ return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function finiteOr(v, fallback)
+ if isFiniteNum(v) then return v end
+ return fallback
+end
+
 Profiler.ACTIONS = {
  "engage_melee",
  "kite_range",
@@ -91,18 +100,25 @@ Profiler.SYNTHETIC_PROFILES = {
 
 function Profiler.new(opts)
  opts = opts or {}
+ local alpha = (isFiniteNum(opts.alpha) and opts.alpha > 0) and opts.alpha or 6.0
+ local minGap = (isFiniteNum(opts.minActionGap) and opts.minActionGap >= 0) and opts.minActionGap or 0.25
  return setmetatable({
-  alpha = opts.alpha or 6.0, -- Dirichlet smoothing strength
-  minActionGap = opts.minActionGap or 0.25, -- click-spam filter
+  alpha = alpha, -- Dirichlet smoothing strength
+  minActionGap = minGap, -- click-spam filter
   profiles = {}, -- [playerId] = profile table
  }, Profiler)
 end
 
-function Profiler:reset()
- self.profiles = {}
+function Profiler:reset(playerId)
+ if playerId ~= nil then
+  self.profiles[playerId] = nil
+ else
+  self.profiles = {}
+ end
 end
 
 function Profiler:ensureProfile(playerId, heroName)
+ if playerId == nil then return nil end
  local p = self.profiles[playerId]
  if not p then
   p = {
@@ -136,6 +152,7 @@ end
 
 function Profiler:bumpBuildRevision(playerId)
  local p = self:ensureProfile(playerId)
+ if not p then return nil end
  p.buildRev = p.buildRev + 1
  return p.buildRev
 end
@@ -143,31 +160,36 @@ end
 -- Record a player behavioral observation with opportunity denominators and spam/autocast filtering.
 function Profiler:recordOpportunity(playerId, opts)
  opts = opts or {}
- if opts.isAutocast or opts.isForcedMotion then return false end
+ if playerId == nil or opts.isAutocast or opts.isForcedMotion then return false end
  local p = self:ensureProfile(playerId, opts.heroName)
- local now = opts.time or 0
- if opts.time and (now - p.lastActionAt) < self.minActionGap then return false end
- if opts.time then p.lastActionAt = now end
+ if not p then return false end
+ if opts.time ~= nil and isFiniteNum(opts.time) then
+  local now = opts.time
+  local lastAt = finiteOr(p.lastActionAt, -10)
+  if now >= lastAt and (now - lastAt) < self.minActionGap then return false end
+  p.lastActionAt = now
+ end
 
  local bucket = opts.bucket or "pve_normal"
  local w = Profiler.BUCKETS[bucket] or 1.0
+ if not isFiniteNum(w) or w <= 0 then w = 1.0 end
  local coarseCtx = opts.coarseCtx or "neutral"
  local fineCtx = tostring(p.buildRev) .. ":" .. coarseCtx .. ":" .. tostring(opts.fineTag or "std")
- local chosen = opts.chosenAction or "hold_attack"
- if opts.castName then
-  p.castCounts=p.castCounts or {}
-  local counts=p.castCounts[chosen] or {}
-  counts[opts.castName]=(counts[opts.castName] or 0)+w
-  p.castCounts[chosen]=counts
+ local chosen = (type(opts.chosenAction) == "string" and opts.chosenAction ~= "") and opts.chosenAction or "hold_attack"
+ if type(opts.castName) == "string" and opts.castName ~= "" then
+  p.castCounts = p.castCounts or {}
+  local counts = p.castCounts[chosen] or {}
+  counts[opts.castName] = finiteOr(counts[opts.castName], 0) + w
+  p.castCounts[chosen] = counts
  end
 
  p.fineCounts[fineCtx] = p.fineCounts[fineCtx] or {}
- p.fineCounts[fineCtx][chosen] = (p.fineCounts[fineCtx][chosen] or 0) + w
- p.fineTotals[fineCtx] = (p.fineTotals[fineCtx] or 0) + w
+ p.fineCounts[fineCtx][chosen] = finiteOr(p.fineCounts[fineCtx][chosen], 0) + w
+ p.fineTotals[fineCtx] = finiteOr(p.fineTotals[fineCtx], 0) + w
 
  p.coarseCounts[coarseCtx] = p.coarseCounts[coarseCtx] or {}
- p.coarseCounts[coarseCtx][chosen] = (p.coarseCounts[coarseCtx][chosen] or 0) + w
- p.coarseTotals[coarseCtx] = (p.coarseTotals[coarseCtx] or 0) + w
+ p.coarseCounts[coarseCtx][chosen] = finiteOr(p.coarseCounts[coarseCtx][chosen], 0) + w
+ p.coarseTotals[coarseCtx] = finiteOr(p.coarseTotals[coarseCtx], 0) + w
 
  for _, a in ipairs(opts.legalActions or Profiler.ACTIONS) do
   p.opportunities[a] = (p.opportunities[a] or 0) + 1
@@ -175,19 +197,19 @@ function Profiler:recordOpportunity(playerId, opts)
 
  p.totalSamples = p.totalSamples + 1
  if bucket == "pvp_duel" then p.duelSamples = p.duelSamples + 1 end
- if opts.range then
+ if isFiniteNum(opts.range) and opts.range >= 0 then
   p.rangeSum = p.rangeSum + opts.range
   p.rangeCount = p.rangeCount + 1
  end
- if chosen == "retreat_low_hp" and opts.hpPct then
+ if chosen == "retreat_low_hp" and isFiniteNum(opts.hpPct) then
   p.retreatHpSum = p.retreatHpSum + opts.hpPct
   p.retreatCount = p.retreatCount + 1
  end
- if opts.reactionDelay then
+ if isFiniteNum(opts.reactionDelay) then
   p.reactionSum = p.reactionSum + math.max(0.08, math.min(0.8, opts.reactionDelay))
   p.reactionCount = p.reactionCount + 1
  end
- if opts.targetKind and p.targetCounts[opts.targetKind] ~= nil then
+ if opts.targetKind ~= nil and p.targetCounts[opts.targetKind] ~= nil then
   p.targetCounts[opts.targetKind] = p.targetCounts[opts.targetKind] + 1
  end
  return true
@@ -195,10 +217,12 @@ end
 
 -- Load one of the 4 synthetic test profiles onto a playerId (for A/B Mirror Copy tests on the same hero).
 function Profiler:loadSyntheticProfile(playerId, syntheticId, heroName)
+ if playerId == nil then return nil end
  local spec = Profiler.SYNTHETIC_PROFILES[syntheticId]
  if not spec then return nil end
  self.profiles[playerId] = nil
  local p = self:ensureProfile(playerId, heroName or "npc_dota_hero_sven")
+ if not p then return nil end
  p.syntheticId = spec.id
  local totalWeight = 40
  for _, ctxName in ipairs({ "neutral", "low_hp", "clustered", "duel" }) do
@@ -229,52 +253,60 @@ end
 -- Smoothed categorical frequency model with hierarchical backoff:
 -- p(a|c) = (count(c,a) + alpha * p_backoff(a|c)) / (N(c) + alpha)
 function Profiler:getActionDistribution(playerId, coarseCtx, fineTag)
- local p = self.profiles[playerId]
+ local p = (playerId ~= nil) and self.profiles[playerId] or nil
  coarseCtx = coarseCtx or "neutral"
- local alpha = self.alpha
+ local alpha = (isFiniteNum(self.alpha) and self.alpha > 0) and self.alpha or 6.0
  local dist = {}
  local total = 0
+ local uniform = 1 / #Profiler.ACTIONS
 
  for _, a in ipairs(Profiler.ACTIONS) do
-  local prior = Profiler.DEFAULT_PRIOR[a] or (1 / #Profiler.ACTIONS)
+  local prior = finiteOr(Profiler.DEFAULT_PRIOR[a], uniform)
   if not p then
    dist[a] = prior
   else
-   local cN = p.coarseTotals[coarseCtx] or 0
-   local cCnt = (p.coarseCounts[coarseCtx] and p.coarseCounts[coarseCtx][a]) or 0
+   local cN = math.max(0, finiteOr(p.coarseTotals[coarseCtx], 0))
+   local cCnt = math.max(0, finiteOr(p.coarseCounts[coarseCtx] and p.coarseCounts[coarseCtx][a], 0))
    local pCoarse = (cCnt + alpha * prior) / (cN + alpha)
 
    local fineCtx = tostring(p.buildRev) .. ":" .. coarseCtx .. ":" .. tostring(fineTag or "std")
-   local fN = p.fineTotals[fineCtx] or 0
-   local fCnt = (p.fineCounts[fineCtx] and p.fineCounts[fineCtx][a]) or 0
+   local fN = math.max(0, finiteOr(p.fineTotals[fineCtx], 0))
+   local fCnt = math.max(0, finiteOr(p.fineCounts[fineCtx] and p.fineCounts[fineCtx][a], 0))
    local pFine = (fCnt + alpha * pCoarse) / (fN + alpha)
-   dist[a] = pFine
+   dist[a] = isFiniteNum(pFine) and pFine or prior
   end
   total = total + dist[a]
  end
 
- if total > 0 then
+ if isFiniteNum(total) and total > 0 then
   for a, v in pairs(dist) do dist[a] = v / total end
+ else
+  for _, a in ipairs(Profiler.ACTIONS) do dist[a] = uniform end
  end
  return dist
 end
 
 function Profiler:getSummary(playerId)
+ if playerId == nil then return nil end
  local p = self.profiles[playerId]
  if not p then return nil end
  local bestTarget, bestCnt = "nearest", -1
  for k, v in pairs(p.targetCounts) do
-  if v > bestCnt then bestCnt = v bestTarget = k end
+  local safeV = finiteOr(v, 0)
+  if safeV > bestCnt then bestCnt = safeV bestTarget = k end
  end
+ local prefRange = (p.rangeCount > 0 and isFiniteNum(p.rangeSum / p.rangeCount)) and (p.rangeSum / p.rangeCount) or 420
+ local retHp = (p.retreatCount > 0 and isFiniteNum(p.retreatHpSum / p.retreatCount)) and (p.retreatHpSum / p.retreatCount) or 30
+ local react = (p.reactionCount > 0 and isFiniteNum(p.reactionSum / p.reactionCount)) and (p.reactionSum / p.reactionCount) or 0.22
  return {
   playerId = playerId,
   heroName = p.heroName,
   syntheticId = p.syntheticId,
   totalSamples = p.totalSamples,
   duelSamples = p.duelSamples,
-  preferredRange = p.rangeCount > 0 and (p.rangeSum / p.rangeCount) or 420,
-  retreatHpPct = p.retreatCount > 0 and (p.retreatHpSum / p.retreatCount) or 30,
-  reactionDelay = p.reactionCount > 0 and (p.reactionSum / p.reactionCount) or 0.22,
+  preferredRange = prefRange,
+  retreatHpPct = retHp,
+  reactionDelay = react,
   targetBias = bestTarget,
   castCounts=p.castCounts,
   distribution = self:getActionDistribution(playerId, "neutral", "std"),
@@ -283,9 +315,11 @@ end
 
 -- Total Variation Distance TVD = 0.5 * sum(|p1(a) - p2(a)|) + behavioral range delta.
 function Profiler.compareDistributions(distA, distB)
+ distA = distA or {}
+ distB = distB or {}
  local sumAbs = 0
  for _, a in ipairs(Profiler.ACTIONS) do
-  sumAbs = sumAbs + math.abs((distA[a] or 0) - (distB[a] or 0))
+  sumAbs = sumAbs + math.abs(finiteOr(distA[a], 0) - finiteOr(distB[a], 0))
  end
  return 0.5 * sumAbs
 end

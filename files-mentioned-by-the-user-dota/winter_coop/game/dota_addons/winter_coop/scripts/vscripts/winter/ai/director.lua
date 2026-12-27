@@ -50,7 +50,36 @@ AIDirector.DEFAULTS = {
  maxLogEntries = 80,
 }
 
+local function isFiniteNum(v)
+ return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function finiteOr(v, fallback)
+ if isFiniteNum(v) then return v end
+ return fallback
+end
+
+local function isValidEntity(ent)
+ if ent == nil then return true end
+ if (type(ent) == "userdata" or type(ent) == "table") and ent.IsNull then
+  local ok, isNull = pcall(ent.IsNull, ent)
+  return ok and not isNull
+ end
+ return true
+end
+
+local function isAliveEntity(ent)
+ if ent == nil then return false end
+ if not isValidEntity(ent) then return false end
+ if ent.IsAlive then
+  local ok, alive = pcall(ent.IsAlive, ent)
+  return ok and alive == true
+ end
+ return true
+end
+
 local function clamp(v, lo, hi)
+ if not isFiniteNum(v) then return lo end
  if v < lo then return lo end
  if v > hi then return hi end
  return v
@@ -98,7 +127,12 @@ function AIDirector:reset()
  self.recentCandidates = {}
  self.decisionLog = {}
  self.selectedSafeRoom = nil
+ self.encounterStartedAt = 0
  self.overrides = {}
+ if self._lastObserver and self._lastObserver.setReservedThreat then
+  pcall(self._lastObserver.setReservedThreat, self._lastObserver, 0)
+ end
+ self._lastObserver = nil
 end
 
 function AIDirector:setBossAI(bossAI)
@@ -109,7 +143,7 @@ function AIDirector:forcePacingState(state, now)
  if AIDirector.STATES[state] then
   self.overrides.pacingState = state
   self.pacingState = state
-  self.stateEnteredAt = now or 0
+  self.stateEnteredAt = finiteOr(now, 0)
   return true
  end
  self.overrides.pacingState = nil
@@ -139,17 +173,19 @@ end
 -- =========================================================================
 
 function AIDirector:_pruneReservations(now, world)
+ now = finiteOr(now, 0)
  local totalCount = 0
  local totalThreat = 0
  for id, r in pairs(self.reservations) do
-  if r.expiresAt <= now or r.committed then
+  local expAt = finiteOr(r and r.expiresAt, -math.huge)
+  if not r or expAt <= now or r.committed then
    self.reservations[id] = nil
   else
-   totalCount = totalCount + r.count
-   totalThreat = totalThreat + r.threat
+   totalCount = totalCount + math.max(0, finiteOr(r.count, 0))
+   totalThreat = totalThreat + math.max(0, finiteOr(r.threat, 0))
   end
  end
- if world and world.telemetry and self._lastObserver then
+ if world and world.telemetry and self._lastObserver and self._lastObserver.setReservedThreat then
   self._lastObserver:setReservedThreat(totalThreat)
  end
  return totalCount, totalThreat
@@ -157,30 +193,36 @@ end
 
 function AIDirector:getReservedCount(now)
  local c = 0
+ local hasNow = isFiniteNum(now)
  for _, r in pairs(self.reservations) do
-  if not r.committed and (not now or r.expiresAt > now) then
-   c = c + r.count
+  if r and not r.committed and (not hasNow or finiteOr(r.expiresAt, -math.huge) > now) then
+   c = c + math.max(0, finiteOr(r.count, 0))
   end
  end
  return c
 end
 
 function AIDirector:reserveSpawn(kind, count, cap, activeAndPending, now, threatWeight)
- count = math.max(0, math.floor(count or 0))
+ count = math.max(0, math.floor(finiteOr(count, 0)))
  if count <= 0 then return nil, "zero_count" end
+ now = finiteOr(now, 0)
+ local safeCap = math.max(0, finiteOr(cap, 64))
+ local safeActive = math.max(0, finiteOr(activeAndPending, 0))
  local reserved = self:getReservedCount(now)
- local room = math.max(0, (cap or 64) - (activeAndPending or 0) - reserved)
+ local room = math.max(0, safeCap - safeActive - reserved)
  local granted = math.min(count, room)
  if granted <= 0 then return nil, "cap_reserved_full" end
  local id = "res_" .. tostring(self.nextResId)
  self.nextResId = self.nextResId + 1
+ local tw = math.max(0, finiteOr(threatWeight, 0.05))
+ local ttl = math.max(0, finiteOr(self.cfg.reservationTTL, 4.0))
  self.reservations[id] = {
   id = id,
   kind = kind or "group",
   count = granted,
-  threat = granted * (threatWeight or 0.05),
+  threat = granted * tw,
   createdAt = now,
-  expiresAt = now + self.cfg.reservationTTL,
+  expiresAt = now + ttl,
   committed = false,
  }
  return self.reservations[id], nil
@@ -204,6 +246,7 @@ end
 
 local function transitionState(self, nextState, now, reason)
  if self.pacingState == nextState then return end
+ now = finiteOr(now, 0)
  local prev = self.pacingState
  self.pacingState = nextState
  self.stateEnteredAt = now
@@ -223,39 +266,45 @@ function AIDirector:_updatePacing(now, world)
   self.pacingState = self.overrides.pacingState
   return
  end
+ now = finiteOr(now, 0)
  local enc = world and world.encounter or {}
  if not enc.active then
   transitionState(self, AIDirector.STATES.DONE, now, "encounter_inactive")
   return
  end
- if enc.evacuationOpen or (enc.kind ~= "boss" and (enc.remaining or 1) <= 0) then
+ if enc.evacuationOpen or (enc.kind ~= "boss" and finiteOr(enc.remaining, 1) <= 0) then
   transitionState(self, AIDirector.STATES.EVAC, now, "evacuation_triggered")
   return
  end
 
- local tel = world.telemetry or { intensity = 0, upcomingThreat = 0, teamReserve = 1 }
- local dwell = now - self.stateEnteredAt
- if now - self.lastTransitionAt < self.cfg.transitionCd then return end
+ local rawTel = world and world.telemetry or {}
+ local intensity = finiteOr(rawTel.intensity, 0)
+ local upcomingThreat = finiteOr(rawTel.upcomingThreat, 0)
+ local teamReserve = finiteOr(rawTel.teamReserve, 1)
+ local enteredAt = finiteOr(self.stateEnteredAt, now)
+ local dwell = math.max(0, now - enteredAt)
+ local lastTrans = finiteOr(self.lastTransitionAt, -100)
+ if now >= lastTrans and (now - lastTrans) < finiteOr(self.cfg.transitionCd, 2.5) then return end
 
  local st = self.pacingState
  if st == AIDirector.STATES.OPEN then
-  if dwell >= self.cfg.openDuration or tel.intensity >= 0.35 then
+  if dwell >= self.cfg.openDuration or intensity >= 0.35 then
    transitionState(self, AIDirector.STATES.RISE, now, "opening_complete")
   end
  elseif st == AIDirector.STATES.RISE then
-  if dwell >= self.cfg.minStateTime and (tel.intensity >= self.cfg.crestIntensityEnter or tel.upcomingThreat >= self.cfg.drainThreatThreshold or dwell >= self.cfg.maxRiseTime) then
+  if dwell >= self.cfg.minStateTime and (intensity >= self.cfg.crestIntensityEnter or upcomingThreat >= self.cfg.drainThreatThreshold or dwell >= self.cfg.maxRiseTime) then
    transitionState(self, AIDirector.STATES.CREST, now, "pressure_peaked")
   end
  elseif st == AIDirector.STATES.CREST then
-  if dwell >= self.cfg.minStateTime and (tel.intensity <= self.cfg.crestIntensityExit or tel.teamReserve <= self.cfg.lowReserveThreshold or dwell >= self.cfg.maxCrestTime) then
+  if dwell >= self.cfg.minStateTime and (intensity <= self.cfg.crestIntensityExit or teamReserve <= self.cfg.lowReserveThreshold or dwell >= self.cfg.maxCrestTime) then
    transitionState(self, AIDirector.STATES.DRAIN, now, "crest_complete")
   end
  elseif st == AIDirector.STATES.DRAIN then
-  if dwell >= self.cfg.minStateTime and ((tel.intensity <= 0.38 and tel.upcomingThreat <= 0.45) or dwell >= self.cfg.maxDrainTime) then
+  if dwell >= self.cfg.minStateTime and ((intensity <= 0.38 and upcomingThreat <= 0.45) or dwell >= self.cfg.maxDrainTime) then
    transitionState(self, AIDirector.STATES.SPACE, now, "wave_drained")
   end
  elseif st == AIDirector.STATES.SPACE then
-  if dwell >= self.cfg.minStateTime and (dwell >= self.cfg.maxSpaceTime or (tel.teamReserve >= 0.55 and tel.upcomingThreat <= 0.30)) then
+  if dwell >= self.cfg.minStateTime and (dwell >= self.cfg.maxSpaceTime or (teamReserve >= 0.55 and upcomingThreat <= 0.30)) then
    transitionState(self, AIDirector.STATES.RISE, now, "space_ended")
   end
  end
@@ -271,23 +320,25 @@ function AIDirector:_selectMotif(now, world)
   self.motif = self.overrides.motif
   return self.motif
  end
- local tel = world.telemetry or { intensity = 0, upcomingThreat = 0, teamReserve = 1 }
+ local rawTel = world and world.telemetry or {}
+ local intensity = finiteOr(rawTel.intensity, 0)
+ local teamReserve = finiteOr(rawTel.teamReserve, 1)
  local desired = "pressure"
  if self.pacingState == AIDirector.STATES.DRAIN or self.pacingState == AIDirector.STATES.SPACE then
-  desired = (tel.teamReserve <= self.cfg.lowReserveThreshold) and "respite" or "triumph"
- elseif tel.crisisHeroId ~= nil or (tel.zeroHeartCount or 0) > 0 then
+  desired = (teamReserve <= self.cfg.lowReserveThreshold) and "respite" or "triumph"
+ elseif rawTel.crisisHeroId ~= nil or finiteOr(rawTel.zeroHeartCount, 0) > 0 then
   desired = "crisis"
  elseif self.pacingState == AIDirector.STATES.CREST then
   -- Check if any hero has a cooperative semantic hook (e.g. Void debt or isolated hero)
   local hasCoopHook = false
-  for _, h in ipairs(world.heroes or {}) do
-   if h.alive and ((h.semantics and next(h.semantics) ~= nil) or (h.nearestAllyDistance or 0) > 1300) then
+  for _, h in ipairs((world and world.heroes) or {}) do
+   if type(h) == "table" and h.alive and isValidEntity(h.entity) and ((h.semantics and next(h.semantics) ~= nil) or finiteOr(h.nearestAllyDistance, 0) > 1300) then
     hasCoopHook = true
     break
    end
   end
   desired = hasCoopHook and "cooperation" or "pressure"
- elseif tel.teamReserve >= self.cfg.highReserveThreshold and tel.intensity < 0.35 then
+ elseif teamReserve >= self.cfg.highReserveThreshold and intensity < 0.35 then
   desired = "pressure"
  else
   desired = "cooperation"
@@ -312,9 +363,11 @@ end
 -- =========================================================================
 
 local function buildCandidates(self, ctx, world, now)
+ ctx = ctx or {}
+ world = world or {}
  local def = ctx.definition or {}
- local players = math.max(1, world.heroCount or ctx.participants or 1)
- local baseReinforce = (def.reinforce or (ctx.runConfig and ctx.runConfig.reinforce) or 4)
+ local players = math.max(1, math.floor(finiteOr(world.heroCount or ctx.participants, 1)))
+ local baseReinforce = math.max(1, math.floor(finiteOr(def.reinforce or (ctx.runConfig and ctx.runConfig.reinforce), 4)))
  local candidates = {
   { id = "WAIT", kind = "wait", count = 0, motifs = { respite = 1.0, triumph = 0.65, crisis = 0.55 } },
  }
@@ -371,7 +424,7 @@ local function buildCandidates(self, ctx, world, now)
  -- Semantic cooperation hint candidate (Alien: Isolation bounded target hint)
  local taggedHero = nil
  for _, h in ipairs(world.heroes or {}) do
-  if h.alive and h.semantics and (h.semantics.voidDebt or h.semantics.highBounty or (h.nearestAllyDistance or 0) > 1400) then
+  if type(h) == "table" and h.alive and isValidEntity(h.entity) and h.semantics and (h.semantics.voidDebt or h.semantics.highBounty or finiteOr(h.nearestAllyDistance, 0) > 1400) then
    taggedHero = h
    break
   end
@@ -390,32 +443,38 @@ local function buildCandidates(self, ctx, world, now)
 end
 
 local function filterCandidates(self, candidates, ctx, world, now)
+ ctx = ctx or {}
+ world = world or {}
+ now = finiteOr(now, 0)
  local legal, rejected = {}, {}
  local enc = world.encounter or {}
- local cap = (ctx.definition and ctx.definition.cap) or (ctx.runConfig and ctx.runConfig.cap) or 64
- local curLoad = (world.enemyCount or 0) + (world.pendingCount or 0) + self:getReservedCount(now)
- local tel = world.telemetry or { intensity = 0, upcomingThreat = 0, teamReserve = 1 }
+ local cap = math.max(0, finiteOr((ctx.definition and ctx.definition.cap) or (ctx.runConfig and ctx.runConfig.cap), 64))
+ local curLoad = math.max(0, finiteOr(world.enemyCount, 0)) + math.max(0, finiteOr(world.pendingCount, 0)) + self:getReservedCount(now)
+ local rawTel = world.telemetry or {}
+ local telIntensity = finiteOr(rawTel.intensity, 0)
+ local telReserve = finiteOr(rawTel.teamReserve, 1)
  local waveCd = (self.pacingState == AIDirector.STATES.CREST) and self.cfg.minWaveCd or self.cfg.baseWaveCd
+ local lastWave = finiteOr(self.lastWaveAt, -100)
 
- for _, c in ipairs(candidates) do
+ for _, c in ipairs(candidates or {}) do
   local why = nil
   if c.kind == "reinforce" then
    if self.pacingState == AIDirector.STATES.EVAC or self.pacingState == AIDirector.STATES.DONE then
     why = "evac_or_done"
    elseif self.pacingState == AIDirector.STATES.SPACE then
     why = "breathing_space_window"
-   elseif now - self.lastWaveAt < waveCd then
+   elseif now >= lastWave and (now - lastWave) < waveCd then
     why = "wave_cooldown"
-   elseif curLoad + c.count > cap then
+   elseif curLoad + math.max(0, finiteOr(c.count, 0)) > cap then
     why = "cap_exceeded"
-   elseif tel.intensity >= 0.88 and tel.teamReserve <= 0.28 then
+   elseif telIntensity >= 0.88 and telReserve <= 0.28 then
     why = "fairness_crisis_guard"
    elseif (world.hazards and #world.hazards or 0) >= 12 and c.id == "REINFORCE_PRESSURE" then
     why = "escape_route_hazard_guard"
    end
   elseif c.kind == "captain" then
-   local minTime = (ctx.definition and ctx.definition.captainAt) or ctx.captainAt or 14
-   if (enc.elapsed or 0) < minTime then
+   local minTime = finiteOr((ctx.definition and ctx.definition.captainAt) or ctx.captainAt, 14)
+   if finiteOr(enc.elapsed, 0) < minTime then
     why = "captain_too_early"
    elseif curLoad + 1 > cap then
     why = "cap_exceeded"
@@ -423,7 +482,7 @@ local function filterCandidates(self, candidates, ctx, world, now)
     why = "invalid_pacing_state"
    end
   elseif c.kind == "hint" then
-   if (world.enemyCount or 0) <= 0 then
+   if finiteOr(world.enemyCount, 0) <= 0 then
     why = "no_active_enemies"
    end
   end
@@ -442,24 +501,28 @@ local function filterCandidates(self, candidates, ctx, world, now)
 end
 
 local function scoreCandidate(self, c, world)
- local tel = world.telemetry or { intensity = 0, upcomingThreat = 0, teamReserve = 1 }
- local fitToMotif = (c.motifs and c.motifs[self.motif]) or 0.35
+ local rawTel = world and world.telemetry or {}
+ local intensity = finiteOr(rawTel.intensity, 0)
+ local upcomingThreat = finiteOr(rawTel.upcomingThreat, 0)
+ local teamReserve = finiteOr(rawTel.teamReserve, 1)
+ local fitToMotif = finiteOr(c.motifs and c.motifs[self.motif], 0.35)
  local novelty = 0.25
  for i = math.max(1, #self.recentCandidates - 2), #self.recentCandidates do
   if self.recentCandidates[i] == c.id then
    novelty = novelty - 0.14
   end
  end
- local buildOpp = (c.kind == "reinforce" and tel.teamReserve >= 0.65) and 0.25 or 0.05
+ local buildOpp = (c.kind == "reinforce" and teamReserve >= 0.65) and 0.25 or 0.05
  local teamCoop = (c.kind == "hint" or c.id == "REINFORCE_FLANK" or c.id == "SPAWN_CAPTAIN") and 0.20 or 0.0
  local excessPressure = 0
  if c.kind == "reinforce" then
-  excessPressure = math.max(0, (tel.intensity - 0.55) * 0.9 + (tel.upcomingThreat - 0.70) * 0.7)
+  excessPressure = math.max(0, (intensity - 0.55) * 0.9 + (upcomingThreat - 0.70) * 0.7)
  end
  local repetition = (self.recentCandidates[#self.recentCandidates] == c.id and c.id ~= "WAIT") and 0.22 or 0
- local targetOverload = (tel.crisisHeroId ~= nil and c.id == "REINFORCE_PRESSURE") and 0.35 or 0
- local runtimeCost = (c.count or 0) * 0.012
+ local targetOverload = (rawTel.crisisHeroId ~= nil and c.id == "REINFORCE_PRESSURE") and 0.35 or 0
+ local runtimeCost = math.max(0, finiteOr(c.count, 0)) * 0.012
  local score = fitToMotif + novelty + buildOpp + teamCoop - excessPressure - repetition - targetOverload - runtimeCost
+ if not isFiniteNum(score) then score = 0.05 end
  return math.max(0.05, score)
 end
 
@@ -468,7 +531,8 @@ end
 -- =========================================================================
 
 function AIDirector:onEncounterStart(ctx, world)
- local now = (world and world.time) or 0
+ if not ctx then return end
+ local now = finiteOr(world and world.time, 0)
  self:reset()
  self.encounterStartedAt = now
  self.stateEnteredAt = now
@@ -479,39 +543,50 @@ function AIDirector:onEncounterStart(ctx, world)
  local def = ctx.definition
  if not def then return end
  -- Disable blind fixed-interval reinforcement loop; AIDirector schedules waves dynamically.
- if def.kind ~= "boss" then
-  ctx.manager:setReinforcementPolicy({ enabled = false })
+ if def.kind ~= "boss" and ctx.manager then
+  if ctx.manager.setReinforcementPolicy then
+   ctx.manager:setReinforcementPolicy({ enabled = false })
+  end
   local cfg = ctx.runConfig or {}
-  local players = math.max(1, (world and world.heroCount) or ctx.participants or 1)
-  local startCount = (def.startCount or cfg.start or 10) + players
-  local cap = def.cap or cfg.cap or 64
+  local players = math.max(1, math.floor(finiteOr((world and world.heroCount) or ctx.participants, 1)))
+  local startCount = math.max(1, math.floor(finiteOr(def.startCount or cfg.start, 10))) + players
+  local cap = math.max(0, finiteOr(def.cap or cfg.cap, 64))
   local res = self:reserveSpawn("opening", startCount, cap, 0, now, 0.04)
   if res then
-   ctx.manager:queueGroup({
-    groupId = "director_open_0",
-    waveIndex = 0,
-    count = res.count,
-    pool = def.pool,
-    category = "ordinary",
-    telegraphed = true,
-   })
-   self:commitReservation(res.id)
-   ctx.manager.director:recordDecision("director_open_wave", { count = res.count, state = self.pacingState }, "encounter_open")
+   if ctx.manager.queueGroup then
+    ctx.manager:queueGroup({
+     groupId = "director_open_0",
+     waveIndex = 0,
+     count = res.count,
+     pool = def.pool,
+     category = "ordinary",
+     telegraphed = true,
+    })
+    self:commitReservation(res.id)
+    if ctx.manager.director and ctx.manager.director.recordDecision then
+     ctx.manager.director:recordDecision("director_open_wave", { count = res.count, state = self.pacingState }, "encounter_open")
+    end
+   else
+    self:cancelReservation(res.id)
+   end
   end
  end
 end
 
 function AIDirector:onTick(ctx, world, dt)
- if not world or not world.encounter or not world.encounter.active then return end
- local now = world.time or 0
+ if not ctx or not world or not world.encounter or not world.encounter.active then return end
+ local now = finiteOr(world.time, 0)
  self:_pruneReservations(now, world)
 
- -- Prune expired semantic hints
+ -- Prune expired or stale/null-entity semantic hints
  for tag, hint in pairs(self.targetHints) do
-  if hint.expiresAt <= now then self.targetHints[tag] = nil end
+  if not hint or finiteOr(hint.expiresAt, -math.huge) <= now or not isAliveEntity(hint.heroEntity) then
+   self.targetHints[tag] = nil
+  end
  end
 
- if now - self.lastDecisionAt < self.cfg.decisionCadence then return end
+ local lastDec = finiteOr(self.lastDecisionAt, -100)
+ if now >= lastDec and (now - lastDec) < finiteOr(self.cfg.decisionCadence, 0.5) then return end
  self.lastDecisionAt = now
 
  self:_updatePacing(now, world)
@@ -520,7 +595,9 @@ function AIDirector:onTick(ctx, world, dt)
  if self.pacingState == AIDirector.STATES.EVAC then
   if not self.selectedSafeRoom then
    self.selectedSafeRoom = self:selectSafeRoom(world)
-   ctx.manager.director:recordDecision("select_safe_room", { room = self.selectedSafeRoom }, "evacuation_weighted_random")
+   if ctx.manager and ctx.manager.director and ctx.manager.director.recordDecision then
+    ctx.manager.director:recordDecision("select_safe_room", { room = self.selectedSafeRoom }, "evacuation_weighted_random")
+   end
   end
   return
  end
@@ -540,16 +617,16 @@ function AIDirector:onTick(ctx, world, dt)
  self.recentCandidates[#self.recentCandidates + 1] = chosen.id
  if #self.recentCandidates > 8 then table.remove(self.recentCandidates, 1) end
 
- local cap = (ctx.definition and ctx.definition.cap) or (ctx.runConfig and ctx.runConfig.cap) or 64
- local curLoad = (world.enemyCount or 0) + (world.pendingCount or 0)
+ local cap = math.max(0, finiteOr((ctx.definition and ctx.definition.cap) or (ctx.runConfig and ctx.runConfig.cap), 64))
+ local curLoad = math.max(0, finiteOr(world.enemyCount, 0)) + math.max(0, finiteOr(world.pendingCount, 0))
  local execNote = "wait"
 
  if chosen.kind == "reinforce" then
   local res, err = self:reserveSpawn(chosen.id, chosen.count, cap, curLoad, now, 0.045)
   if res then
    -- Pre-spawn revalidation
-   if curLoad + res.count <= cap then
-    local waveNum = (ctx.state and ctx.state.wave or 0) + 1
+   if curLoad + res.count <= cap and ctx.manager and ctx.manager.queueGroup then
+    local waveNum = math.floor(finiteOr(ctx.state and ctx.state.wave, 0)) + 1
     ctx.manager:queueGroup({
      groupId = "dir_" .. chosen.id .. "_" .. tostring(waveNum),
      waveIndex = waveNum,
@@ -572,16 +649,21 @@ function AIDirector:onTick(ctx, world, dt)
  elseif chosen.kind == "captain" then
   local res = self:reserveSpawn("captain", 1, cap, curLoad, now, 0.24)
   if res then
-   ctx.manager:scheduleCaptain(chosen.captainKind, 0.5)
-   self:commitReservation(res.id)
-   execNote = "captain_scheduled:" .. tostring(chosen.captainKind)
+   if ctx.manager and ctx.manager.scheduleCaptain then
+    ctx.manager:scheduleCaptain(chosen.captainKind, 0.5)
+    self:commitReservation(res.id)
+    execNote = "captain_scheduled:" .. tostring(chosen.captainKind)
+   else
+    self:cancelReservation(res.id)
+    execNote = "captain_no_manager"
+   end
   end
- elseif chosen.kind == "hint" and chosen.targetHero then
+ elseif chosen.kind == "hint" and chosen.targetHero and isValidEntity(chosen.targetHero.entity) then
   self.targetHints.cooperation = {
    heroEntity = chosen.targetHero.entity,
    playerId = chosen.targetHero.playerId,
    reason = "semantic_cooperation",
-   expiresAt = now + self.cfg.hintTTL,
+   expiresAt = now + finiteOr(self.cfg.hintTTL, 6.0),
   }
   execNote = "hint_hero_" .. tostring(chosen.targetHero.playerId)
  end
@@ -591,44 +673,58 @@ function AIDirector:onTick(ctx, world, dt)
   state = self.pacingState,
   motif = self.motif,
   chosen = chosen.id,
-  score = chosenEntry and chosenEntry.score or 0,
+  score = finiteOr(chosenEntry and chosenEntry.score, 0),
   result = execNote,
   rejectedCount = #rejected,
   rejected = rejected,
-  intensity = world.telemetry and world.telemetry.intensity or 0,
-  threat = world.telemetry and world.telemetry.upcomingThreat or 0,
-  reserve = world.telemetry and world.telemetry.teamReserve or 1,
+  intensity = finiteOr(world.telemetry and world.telemetry.intensity, 0),
+  threat = finiteOr(world.telemetry and world.telemetry.upcomingThreat, 0),
+  reserve = finiteOr(world.telemetry and world.telemetry.teamReserve, 1),
  }
  self:_pushLog(rec)
  if chosen.id ~= "WAIT" then
-  ctx.manager.director:recordDecision("director_pipeline", rec, chosen.id)
+  if ctx.manager and ctx.manager.director and ctx.manager.director.recordDecision then
+   ctx.manager.director:recordDecision("director_pipeline", rec, chosen.id)
+  end
   Trace.log("director", 2, "DECIDE", chosen.id, "state=" .. self.pacingState, "motif=" .. self.motif, "res=" .. execNote, string.format("I=%.2f T=%.2f R=%.2f", rec.intensity, rec.threat, rec.reserve))
  end
 end
 
 function AIDirector:onEvent(ctx, event, world)
  if not event or not world then return end
- local now = world.time or 0
+ local now = finiteOr(world.time, 0)
  if event.kind == "hero_down" and self.pacingState == AIDirector.STATES.CREST then
   transitionState(self, AIDirector.STATES.DRAIN, now, "hero_down_pressure_release")
  end
 end
 
 function AIDirector:onEncounterEnd(ctx, reason, world)
- local now = world and world.time or 0
+ local now = finiteOr(world and world.time, 0)
  transitionState(self, AIDirector.STATES.DONE, now, reason or "ended")
  self.reservations = {}
  self.targetHints = {}
+ if self._lastObserver and self._lastObserver.setReservedThreat then
+  pcall(self._lastObserver.setReservedThreat, self._lastObserver, 0)
+ end
+ self._lastObserver = nil
 end
 
 -- Bounded semantic target hint (only applied to matching flanker/thief roles, never global wallhack).
 function AIDirector:selectTarget(unit, candidates, ctx, world)
+ if not unit or not isValidEntity(unit) then return nil end
  local hint = self.targetHints.cooperation
- if not hint or not hint.heroEntity then return nil end
- local role = unit and (unit.wcRole or unit.wcCategory or unit.wc) or ""
+ if not hint or not hint.heroEntity or not isAliveEntity(hint.heroEntity) then
+  self.targetHints.cooperation = nil
+  return nil
+ end
+ if world and isFiniteNum(world.time) and finiteOr(hint.expiresAt, -math.huge) <= world.time then
+  self.targetHints.cooperation = nil
+  return nil
+ end
+ local role = unit.wcRole or unit.wcCategory or unit.wc or ""
  if role == "troll_thief" or role == "thief" or role == "captain" or role == "flanker" then
   for _, c in ipairs(candidates or {}) do
-   if c == hint.heroEntity then
+   if c == hint.heroEntity and isAliveEntity(c) then
     return c
    end
   end
@@ -662,12 +758,18 @@ end
 -- =========================================================================
 
 function AIDirector:selectSafeRoom(world, doorIds)
- doorIds = doorIds or { "left", "right", "bottom" }
+ if type(doorIds) ~= "table" or #doorIds == 0 then
+  doorIds = { "left", "right", "bottom" }
+ end
  local exposure = (world and world.telemetry and world.telemetry.doorExposure) or {}
+ local minW = math.max(0.01, finiteOr(self.cfg.doorMinWeight, 0.15))
+ local penalty = math.max(0, finiteOr(self.cfg.doorCampPenalty, 3.2))
  local weighted = {}
  for _, id in ipairs(doorIds) do
-  local exp = math.max(0, tonumber(exposure[id]) or 0)
-  local w = math.max(self.cfg.doorMinWeight, 1.0 / (1.0 + self.cfg.doorCampPenalty * exp))
+  local exp = math.max(0, finiteOr(tonumber(exposure[id]), 0))
+  local denom = 1.0 + penalty * exp
+  local rawW = (isFiniteNum(denom) and denom > 0) and (1.0 / denom) or minW
+  local w = isFiniteNum(rawW) and math.max(minW, rawW) or minW
   weighted[#weighted + 1] = { id = id, weight = w, exposure = exp }
  end
  local pick = self.evacRng:weightedPick(weighted, function(item) return item.weight end)

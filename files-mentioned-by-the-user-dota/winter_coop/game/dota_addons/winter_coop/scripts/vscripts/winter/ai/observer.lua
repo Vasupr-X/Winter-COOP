@@ -6,17 +6,41 @@ local ArenaCfg = require("winter.arena_cfg")
 local Observer = {}
 Observer.__index = Observer
 
+local function isFiniteNum(v)
+ return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function finiteOr(v, fallback)
+ if isFiniteNum(v) then return v end
+ return fallback
+end
+
+local function hasFinitePos(p)
+ return p ~= nil and isFiniteNum(p.x) and isFiniteNum(p.y)
+end
+
+local function isValidEntity(ent)
+ if ent == nil then return true end
+ if (type(ent) == "userdata" or type(ent) == "table") and ent.IsNull then
+  local ok, isNull = pcall(ent.IsNull, ent)
+  return ok and not isNull
+ end
+ return true
+end
+
 local function clamp(v, lo, hi)
+ if not isFiniteNum(v) then return lo end
  if v < lo then return lo end
  if v > hi then return hi end
  return v
 end
 
 local function dist2D(a, b)
- if not a or not b then return 0 end
- local dx = (a.x or 0) - (b.x or 0)
- local dy = (a.y or 0) - (b.y or 0)
- return math.sqrt(dx * dx + dy * dy)
+ if not hasFinitePos(a) or not hasFinitePos(b) then return math.huge end
+ local dx = a.x - b.x
+ local dy = a.y - b.y
+ local d = math.sqrt(dx * dx + dy * dy)
+ return isFiniteNum(d) and d or math.huge
 end
 
 -- Provisional R6 / AI Research tuning parameters (all configurable).
@@ -54,11 +78,19 @@ local function isDummyOrSelf(heroKey, attacker, abilityName)
  if abilityName == "pudge_rot" or abilityName == "huskar_burning_spear" or abilityName == "phoenix_icarus_dive" or abilityName == "phoenix_sun_ray" then
   return true
  end
- if attacker then
-  local atkKey = attacker.entindex and attacker:entindex() or attacker.id
+ if attacker and isValidEntity(attacker) then
+  local atkKey = attacker.id
+  if attacker.entindex then
+   local ok, idx = pcall(attacker.entindex, attacker)
+   if ok and idx ~= nil then atkKey = idx end
+  end
   if atkKey ~= nil and atkKey == heroKey then return true end
-  local name = attacker.GetUnitName and attacker:GetUnitName() or attacker.unitName
-  if name and string.find(name, "dummy", 1, true) then return true end
+  local name = attacker.unitName
+  if attacker.GetUnitName then
+   local ok, n = pcall(attacker.GetUnitName, attacker)
+   if ok and type(n) == "string" then name = n end
+  end
+  if type(name) == "string" and string.find(name, "dummy", 1, true) then return true end
  end
  return false
 end
@@ -102,41 +134,45 @@ function Observer:setDoorPositions(doors)
 end
 
 function Observer:setReservedThreat(value)
- self.reservedThreat = math.max(0, tonumber(value) or 0)
+ self.reservedThreat = math.max(0, finiteOr(tonumber(value), 0))
 end
 
 function Observer:onHeroDamage(heroKey, amount, attacker, abilityName, maxHp)
- if not heroKey or (amount or 0) <= 0 then return end
+ local safeAmt = finiteOr(tonumber(amount), 0)
+ if heroKey == nil or safeAmt <= 0 then return end
  if isDummyOrSelf(heroKey, attacker, abilityName) then return end
- local denom = math.max(100, tonumber(maxHp) or self.heroLastMaxHp[heroKey] or 1000)
- local delta = (amount / denom) * self.cfg.damageWeightMaxHp
- self.heroPendingDelta[heroKey] = (self.heroPendingDelta[heroKey] or 0) + math.min(0.65, delta)
+ local lastMax = finiteOr(self.heroLastMaxHp[heroKey], 1000)
+ local denom = math.max(100, finiteOr(tonumber(maxHp), lastMax))
+ local delta = (safeAmt / denom) * finiteOr(self.cfg.damageWeightMaxHp, 1.65)
+ if not isFiniteNum(delta) or delta <= 0 then return end
+ self.heroPendingDelta[heroKey] = finiteOr(self.heroPendingDelta[heroKey], 0) + math.min(0.65, delta)
 end
 
 function Observer:onHeroDown(heroKey)
- if not heroKey then return end
- self.heroPendingDelta[heroKey] = (self.heroPendingDelta[heroKey] or 0) + self.cfg.downDelta
+ if heroKey == nil then return end
+ self.heroPendingDelta[heroKey] = finiteOr(self.heroPendingDelta[heroKey], 0) + finiteOr(self.cfg.downDelta, 0.55)
 end
 
 function Observer:onHeroRevive(heroKey)
- if not heroKey then return end
- self.heroIntensity[heroKey] = math.min(self.heroIntensity[heroKey] or 0, 0.45)
+ if heroKey == nil then return end
+ self.heroIntensity[heroKey] = math.min(finiteOr(self.heroIntensity[heroKey], 0), 0.45)
 end
 
 function Observer:onHeroHeal(heroKey, amount)
  self.counters.heals = self.counters.heals + 1
- if heroKey and (amount or 0) > 0 then
-  local denom = math.max(100, self.heroLastMaxHp[heroKey] or 1000)
-  local relief = math.min(0.12, (amount / denom) * 0.25)
-  self.heroIntensity[heroKey] = clamp((self.heroIntensity[heroKey] or 0) - relief, 0, 1)
+ local safeAmt = finiteOr(tonumber(amount), 0)
+ if heroKey ~= nil and safeAmt > 0 then
+  local denom = math.max(100, finiteOr(self.heroLastMaxHp[heroKey], 1000))
+  local relief = math.min(0.12, (safeAmt / denom) * 0.25)
+  self.heroIntensity[heroKey] = clamp(finiteOr(self.heroIntensity[heroKey], 0) - relief, 0, 1)
  end
 end
 
 function Observer:onHeroCC(heroKey, duration)
  self.counters.ccEvents = self.counters.ccEvents + 1
- if heroKey then
-  local scale = clamp((tonumber(duration) or 1.0) / 1.5, 0.35, 1.5)
-  self.heroPendingDelta[heroKey] = (self.heroPendingDelta[heroKey] or 0) + self.cfg.ccDelta * scale
+ if heroKey ~= nil then
+  local scale = clamp(finiteOr(tonumber(duration), 1.0) / 1.5, 0.35, 1.5)
+  self.heroPendingDelta[heroKey] = finiteOr(self.heroPendingDelta[heroKey], 0) + finiteOr(self.cfg.ccDelta, 0.16) * scale
  end
 end
 
@@ -146,11 +182,11 @@ end
 
 local function resolveDoors(self, center)
  if self.doorPositions then return self.doorPositions end
- local cx, cy = center and center.x or 0, center and center.y or 0
+ local cx, cy = finiteOr(center and center.x, 0), finiteOr(center and center.y, 0)
  local prof = ArenaCfg and ArenaCfg.active and ArenaCfg.active() or nil
- local scale = (prof and prof.scaleFactor) or 1.0
+ local scale = finiteOr(prof and prof.scaleFactor, 1.0)
  local isInner = prof and prof.id == "inner_5280"
- local coliseumHalf = (prof and prof.map and prof.map.coliseumHalf) or 5000
+ local coliseumHalf = finiteOr(prof and prof.map and prof.map.coliseumHalf, 5000)
  local ringOffset = isInner and (coliseumHalf - 5000) or 0
  local out = {}
  for id, off in pairs(Observer.DEFAULT_DOOR_OFFSETS) do
@@ -162,17 +198,21 @@ local function resolveDoors(self, center)
 end
 
 local function sampleDoors(self, now, heroes, center)
+ now = finiteOr(now, 0)
  local doors = resolveDoors(self, center)
  local prof = ArenaCfg and ArenaCfg.active and ArenaCfg.active() or nil
- local scale = (prof and prof.scaleFactor) or 1.0
+ local scale = finiteOr(prof and prof.scaleFactor, 1.0)
  local courtLim = (ArenaCfg and ArenaCfg.courtLimit and ArenaCfg.courtLimit()) or math.huge
- local nearR = math.min(self.cfg.doorNearRadius * scale, courtLim)
+ local nearR = math.max(1, math.min(finiteOr(self.cfg.doorNearRadius, 2200) * scale, isFiniteNum(courtLim) and courtLim or math.huge))
+ if #self.doorSamples > 0 and finiteOr(self.doorSamples[#self.doorSamples].t, -math.huge) > now then
+  self.doorSamples = {}
+ end
  local sample = { t = now, weights = {} }
  for doorId, dpos in pairs(doors) do
   local score = 0
   local aliveCnt = 0
   for _, h in ipairs(heroes or {}) do
-   if h.alive then
+   if type(h) == "table" and h.alive and isValidEntity(h.entity) then
     aliveCnt = aliveCnt + 1
     local d = dist2D(h.pos, dpos)
     if d < nearR then
@@ -183,15 +223,15 @@ local function sampleDoors(self, now, heroes, center)
   sample.weights[doorId] = aliveCnt > 0 and (score / aliveCnt) or 0
  end
  self.doorSamples[#self.doorSamples + 1] = sample
- local cutoff = now - self.cfg.doorWindowSeconds
- while #self.doorSamples > 0 and self.doorSamples[1].t < cutoff do
+ local cutoff = now - math.max(0, finiteOr(self.cfg.doorWindowSeconds, 30.0))
+ while #self.doorSamples > 0 and (not isFiniteNum(self.doorSamples[1].t) or self.doorSamples[1].t < cutoff) do
   table.remove(self.doorSamples, 1)
  end
  local avg = {}
  for doorId in pairs(doors) do
   local sum = 0
   for i = 1, #self.doorSamples do
-   sum = sum + (self.doorSamples[i].weights[doorId] or 0)
+   sum = sum + finiteOr(self.doorSamples[i].weights[doorId], 0)
   end
   avg[doorId] = #self.doorSamples > 0 and (sum / #self.doorSamples) or 0
  end
@@ -200,85 +240,122 @@ end
 
 -- Update all 3 Director metrics + door exposure from a freshly built WorldState snapshot.
 function Observer:update(snap)
- local now = snap.time or 0
- local dt = self.lastUpdateAt and math.max(0, math.min(2.0, now - self.lastUpdateAt)) or 0.2
+ snap = snap or {}
+ local now = finiteOr(snap.time, isFiniteNum(self.lastUpdateAt) and self.lastUpdateAt or 0)
+ local dt = (self.lastUpdateAt and isFiniteNum(self.lastUpdateAt)) and math.max(0, math.min(2.0, now - self.lastUpdateAt)) or 0.2
  self.lastUpdateAt = now
- local decay = math.exp(-dt / math.max(0.5, self.cfg.intensityTau))
+ local decay = math.exp(-dt / math.max(0.5, finiteOr(self.cfg.intensityTau, 11.0)))
 
  -- 1. Per-hero & Team Intensity
  local perHero = {}
+ local seenKeys = {}
  local livingMax, livingSum, livingCount = 0, 0, 0
  local zeroHeartCount = 0
  local crisisHeroId = nil
  local maxPersonalCrisis = 0
  local hpRatioSum, mpRatioSum, heartRatioSum, readyRatioSum = 0, 0, 0, 0
 
- for _, h in ipairs(snap.heroes or {}) do
-  local key = h.entindex or h.playerId
-  self.heroLastMaxHp[key] = math.max(100, h.maxHp or 1000)
-  local prev = self.heroIntensity[key] or 0
-  local delta = self.heroPendingDelta[key] or 0
-  self.heroPendingDelta[key] = 0
+ local heroes = snap.heroes or {}
+ for _, h in ipairs(heroes) do
+  if type(h) == "table" then
+   local key = h.entindex
+   if key == nil then key = h.playerId end
+   if key ~= nil and isValidEntity(h.entity) then
+    seenKeys[key] = true
+    self.heroLastMaxHp[key] = math.max(100, finiteOr(tonumber(h.maxHp), 1000))
+    local prev = finiteOr(self.heroIntensity[key], 0)
+    local delta = finiteOr(self.heroPendingDelta[key], 0)
+    self.heroPendingDelta[key] = 0
 
-  if h.alive then
-   if (h.hpPct or 100) < self.cfg.lowHpBoostThreshold then
-    delta = delta + self.cfg.lowHpBoostPerSec * dt
-   end
-   if h.status and (h.status.stunned or h.status.rooted or h.status.silenced) then
-    delta = delta + 0.08 * dt
+    local hpPct = finiteOr(tonumber(h.hpPct), h.alive and 100 or 0)
+    local manaPct = finiteOr(tonumber(h.manaPct), 0)
+    local hearts = finiteOr(tonumber(h.hearts), 0)
+
+    if h.alive then
+     if hpPct < finiteOr(self.cfg.lowHpBoostThreshold, 35) then
+      delta = delta + finiteOr(self.cfg.lowHpBoostPerSec, 0.045) * dt
+     end
+     if h.status and (h.status.stunned or h.status.rooted or h.status.silenced) then
+      delta = delta + 0.08 * dt
+     end
+    end
+
+    local cur = clamp(prev * decay + delta, 0, 1)
+    self.heroIntensity[key] = cur
+    if h.playerId ~= nil then perHero[h.playerId] = cur end
+
+    if hearts <= 0 then zeroHeartCount = zeroHeartCount + 1 end
+    if h.alive then
+     livingCount = livingCount + 1
+     livingSum = livingSum + cur
+     if cur > livingMax then livingMax = cur end
+     hpRatioSum = hpRatioSum + clamp(hpPct / 100, 0, 1)
+     mpRatioSum = mpRatioSum + clamp(manaPct / 100, 0, 1)
+     heartRatioSum = heartRatioSum + clamp(hearts / 3, 0, 1)
+     local abList = h.abilities or {}
+     local readyCnt, abCnt = 0, #abList
+     for _, ab in ipairs(abList) do
+      if type(ab) == "table" and ab.ready then readyCnt = readyCnt + 1 end
+     end
+     readyRatioSum = readyRatioSum + (abCnt > 0 and (readyCnt / abCnt) or 0.5)
+
+     local personalCrisis = 0
+     if hpPct <= 22 then personalCrisis = personalCrisis + 0.55 end
+     if hearts <= 0 then personalCrisis = personalCrisis + 0.45 end
+     if personalCrisis > maxPersonalCrisis then
+      maxPersonalCrisis = personalCrisis
+      crisisHeroId = h.playerId
+     end
+    end
    end
   end
+ end
 
-  local cur = clamp(prev * decay + delta, 0, 1)
-  self.heroIntensity[key] = cur
-  perHero[h.playerId] = cur
-
-  if (h.hearts or 0) <= 0 then zeroHeartCount = zeroHeartCount + 1 end
-  if h.alive then
-   livingCount = livingCount + 1
-   livingSum = livingSum + cur
-   if cur > livingMax then livingMax = cur end
-   hpRatioSum = hpRatioSum + clamp((h.hpPct or 0) / 100, 0, 1)
-   mpRatioSum = mpRatioSum + clamp((h.manaPct or 0) / 100, 0, 1)
-   heartRatioSum = heartRatioSum + clamp((h.hearts or 0) / 3, 0, 1)
-   local readyCnt, abCnt = 0, #(h.abilities or {})
-   for _, ab in ipairs(h.abilities or {}) do
-    if ab.ready then readyCnt = readyCnt + 1 end
+ -- Prune stale hero state entries when a live hero list is present and no pending delta awaits consumption
+ if next(seenKeys) ~= nil then
+  for k in pairs(self.heroIntensity) do
+   if not seenKeys[k] and finiteOr(self.heroPendingDelta[k], 0) == 0 then
+    self.heroIntensity[k] = nil
+    self.heroPendingDelta[k] = nil
+    self.heroLastMaxHp[k] = nil
    end
-   readyRatioSum = readyRatioSum + (abCnt > 0 and (readyCnt / abCnt) or 0.5)
-
-   local personalCrisis = 0
-   if (h.hpPct or 100) <= 22 then personalCrisis = personalCrisis + 0.55 end
-   if (h.hearts or 0) <= 0 then personalCrisis = personalCrisis + 0.45 end
-   if personalCrisis > maxPersonalCrisis then
-    maxPersonalCrisis = personalCrisis
-    crisisHeroId = h.playerId
+  end
+  for k in pairs(self.heroLastMaxHp) do
+   if not seenKeys[k] and self.heroIntensity[k] == nil and finiteOr(self.heroPendingDelta[k], 0) == 0 then
+    self.heroLastMaxHp[k] = nil
    end
   end
  end
 
  local livingMean = livingCount > 0 and (livingSum / livingCount) or 0
  local teamIntensity = clamp(0.65 * livingMax + 0.35 * livingMean, 0, 1)
- if maxPersonalCrisis >= 0.85 and teamIntensity < self.cfg.personalCrisisFloor then
-  teamIntensity = self.cfg.personalCrisisFloor
+ local crisisFloor = finiteOr(self.cfg.personalCrisisFloor, 0.72)
+ if maxPersonalCrisis >= 0.85 and teamIntensity < crisisFloor then
+  teamIntensity = crisisFloor
  end
 
  -- 2. Upcoming Threat (enemies + hazards + pending + reserved)
  local enemyThreat = 0
+ local roleThreat = self.cfg.roleThreat or Observer.DEFAULTS.roleThreat
  for _, e in ipairs(snap.enemies or {}) do
-  local w = self.cfg.roleThreat[e.category] or self.cfg.roleThreat[e.role] or self.cfg.roleThreat.ordinary
-  enemyThreat = enemyThreat + w
+  if type(e) == "table" then
+   local w = finiteOr(roleThreat[e.category] or roleThreat[e.role] or roleThreat.ordinary, 0.035)
+   enemyThreat = enemyThreat + w
+  end
  end
  local hazardThreat = 0
  for _, hz in ipairs(snap.hazards or {}) do
-  hazardThreat = hazardThreat + 0.06 * (hz.severity or 1) + (hz.telegraph and 0.05 or 0)
+  if type(hz) == "table" then
+   hazardThreat = hazardThreat + 0.06 * finiteOr(tonumber(hz.severity), 1) + (hz.telegraph and 0.05 or 0)
+  end
  end
- local pendingThreat = (snap.pendingCount or 0) * 0.055
- local upcomingThreat = clamp(enemyThreat + hazardThreat + pendingThreat + self.reservedThreat, 0, 2.0)
+ local pendingThreat = math.max(0, finiteOr(tonumber(snap.pendingCount), 0)) * 0.055
+ local safeReserved = math.max(0, finiteOr(self.reservedThreat, 0))
+ local upcomingThreat = clamp(enemyThreat + hazardThreat + pendingThreat + safeReserved, 0, 2.0)
 
  -- 3. Team Reserve (hearts, HP/MP, cooldowns, alive fraction)
- local totalHeroes = math.max(1, snap.heroCount or 1)
- local aliveFrac = livingCount / totalHeroes
+ local totalHeroes = math.max(1, finiteOr(tonumber(snap.heroCount), 1))
+ local aliveFrac = clamp(livingCount / totalHeroes, 0, 1)
  local avgHp = livingCount > 0 and (hpRatioSum / livingCount) or 0
  local avgMp = livingCount > 0 and (mpRatioSum / livingCount) or 0
  local avgHearts = livingCount > 0 and (heartRatioSum / livingCount) or 0
@@ -289,7 +366,7 @@ function Observer:update(snap)
  )
 
  -- 4. Rolling 30s door exposure for R6 §16.4 weighted-random safe-room selection
- local doorExposure = sampleDoors(self, now, snap.heroes, snap.environment and snap.environment.center)
+ local doorExposure = sampleDoors(self, now, heroes, snap.environment and snap.environment.center)
 
  local summary = {
   intensity = teamIntensity,
@@ -316,19 +393,21 @@ end
 -- Strict information-isolation view for local combat units (Alien: Isolation rule).
 -- Never exposes Director metrics, team reserve, economy/debt tags, or hidden safe-room choice.
 function Observer.localPerception(world, unit, radius)
- local r = tonumber(radius) or Observer.DEFAULTS.localVisionRadius
+ local r = math.max(0, finiteOr(tonumber(radius), Observer.DEFAULTS.localVisionRadius))
  local pos = { x = 0, y = 0, z = 0 }
- if unit then
+ if unit and isValidEntity(unit) then
   if unit.GetAbsOrigin then
-   local p = unit:GetAbsOrigin()
-   pos = { x = p.x, y = p.y, z = p.z }
-  elseif unit.pos then
-   pos = unit.pos
+   local ok, p = pcall(unit.GetAbsOrigin, unit)
+   if ok and hasFinitePos(p) then
+    pos = { x = p.x, y = p.y, z = finiteOr(p.z, 0) }
+   end
+  elseif hasFinitePos(unit.pos) then
+   pos = { x = unit.pos.x, y = unit.pos.y, z = finiteOr(unit.pos.z, 0) }
   end
  end
  local visibleHeroes, nearbyAllies, nearbyHazards, nearbyObjects = {}, {}, {}, {}
  for _, h in ipairs((world and world.heroes) or {}) do
-  if h.alive and dist2D(pos, h.pos) <= r then
+  if type(h) == "table" and h.alive and isValidEntity(h.entity) and dist2D(pos, h.pos) <= r then
    visibleHeroes[#visibleHeroes + 1] = {
     playerId = h.playerId,
     entity = h.entity,
@@ -341,7 +420,7 @@ function Observer.localPerception(world, unit, radius)
   end
  end
  for _, e in ipairs((world and world.enemies) or {}) do
-  if e.alive and e.entity ~= unit and dist2D(pos, e.pos) <= r then
+  if type(e) == "table" and e.alive and isValidEntity(e.entity) and e.entity ~= unit and dist2D(pos, e.pos) <= r then
    nearbyAllies[#nearbyAllies + 1] = {
     entity = e.entity,
     kind = e.kind,
@@ -353,18 +432,18 @@ function Observer.localPerception(world, unit, radius)
   end
  end
  for _, hz in ipairs((world and world.hazards) or {}) do
-  if hz.pos and dist2D(pos, hz.pos) <= r + (hz.radius or 0) then
+  if type(hz) == "table" and hasFinitePos(hz.pos) and dist2D(pos, hz.pos) <= r + math.max(0, finiteOr(hz.radius, 0)) then
    nearbyHazards[#nearbyHazards + 1] = {
     id = hz.id,
     kind = hz.kind,
     pos = hz.pos,
-    radius = hz.radius or 0,
+    radius = math.max(0, finiteOr(hz.radius, 0)),
     telegraph = hz.telegraph == true,
    }
   end
  end
  for _, obj in ipairs((world and world.objects) or {}) do
-  if obj.pos and dist2D(pos, obj.pos) <= r then
+  if type(obj) == "table" and hasFinitePos(obj.pos) and dist2D(pos, obj.pos) <= r then
    nearbyObjects[#nearbyObjects + 1] = obj
   end
  end
