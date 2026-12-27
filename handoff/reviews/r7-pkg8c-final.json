@@ -2,13 +2,13 @@
     "schema_version": 1,
     "req_id": "r7-pkg8c-final",
     "base_ref": "05a049a",
-    "reviewed_commit_sha": "fc524e355e385ce9f549674318c49e0dc7e04f5b",
-    "reviewed_tree_sha": "446e1531b2e95503792cff2a41eb2aee114499ab",
+    "reviewed_commit_sha": "0f86449facb97147d4b541f99b045f4103750938",
+    "reviewed_tree_sha": "4a572757e9b4283e170d09c6a50bcee2f0886636",
     "verdict": "APPROVE_FOR_PLAYTEST",
-    "reviewer_model": "wc-reviewer independent multi-wave Red-Team audits (gameplay waves frozen at 1783ae7 + tools/ real Valve RERL parser, binary RERL cross-check, and quarantine/resume Round 1 3 MAJOR fixed -> Round 2 APPROVE_FOR_PLAYTEST at fc524e3) [SAME_FAMILY_FALLBACK; third-party Claude quota unavailable]",
+    "reviewer_model": "wc-reviewer independent multi-wave Red-Team audits (gameplay frozen at 1783ae7; tools/ real Valve RERL parser, binary RERL, quarantine/resume APPROVE at fc524e3; verbatim '->' separator fix APPROVE at 0f86449) [SAME_FAMILY_FALLBACK; third-party Claude quota unavailable]",
     "review_family": "SAME_FAMILY_FALLBACK",
-    "attempts": 4,
+    "attempts": 5,
     "validators_exit": 0,
-    "timestamp_utc": "2026-12-27T20:41:00.0000000Z",
+    "timestamp_utc": "2026-12-27T21:05:00.0000000Z",
     "summary_path": "handoff/reviews/r7-pkg8c-final.md"
 }

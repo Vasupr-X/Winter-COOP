@@ -3,8 +3,8 @@
 - **Request ID:** `r7-pkg8c-final`
 - **Branch:** `dev/r7-pkg8-l3fixes`
 - **Base Ref:** `05a049a` *(frozen installed Package 7 baseline on `dev/r7-trunk`)*
-- **Reviewed Commit SHA:** `fc524e355e385ce9f549674318c49e0dc7e04f5b` *(gameplay/map/materials/KV/Panorama unchanged since `1783ae7159c4e0f5fa004522020270e65413eebe`; `fc524e3` updates `tools/` only)*
-- **Reviewed Tree SHA:** `446e1531b2e95503792cff2a41eb2aee114499ab`
+- **Reviewed Commit SHA:** `0f86449facb97147d4b541f99b045f4103750938` *(gameplay/map/materials/KV/Panorama unchanged since `1783ae7159c4e0f5fa004522020270e65413eebe`; `fc524e3` and `0f86449` update `tools/` only)*
+- **Reviewed Tree SHA:** `4a572757e9b4283e170d09c6a50bcee2f0886636`
 - **Verdict:** `APPROVE_FOR_PLAYTEST`
 - **Review Family:** `SAME_FAMILY_FALLBACK` *(third-party Claude Opus quota unavailable; independent read-only `wc-reviewer` Red-Team audits conducted across all waves with multi-round fix verification)*
 
@@ -26,7 +26,11 @@
    - **Root cause reproduced:** `Get-ResourceInfoRerlVtexDeps` and `Split-ResourceInfoBlocks` failed on real Dota 2 `resourceinfo.exe -all` output (`--- Resource External Refs: ---`, `-- Block 0: RERL Size: ...`, `--- RERL Block (ResourceExtRefList_t) ---`, `ResourceRefInfoList (N):`, `<16hex> - "<path>"`, `--- RED2 Block (CResourceEditInfo) ---`) for both `court.vmat_c` and `winter_coliseum.vmat_c`.
    - **Fix & Red-Team audit (`wc-reviewer`, `pro`):** Updated `Get-ResourceInfoRerlVtexDeps` (strict count & cross-section consistency, zero `RED2`/`DATA`/`INSG` bleed, fail-fast on corrupt/usage/empty output), added pure-PowerShell Source 2 binary `RERL` cross-check (`Get-CompiledResourceBinaryRerlVtexDeps`), updated `Split-ResourceInfoBlocks`, and added safe unverified quarantine + `-ResumeFromQuarantine` in `tools/build_local_artifacts.ps1`. Round 1 flagged `3 MAJOR` security/provenance gaps (`mapgen` smuggling in quarantine, unsafe `-QuarantineDir` / leaf-only reparse-point check, incomplete per-target `compile_exit_codes` / duplicate canonical keys); all 3 MAJORs fixed and verified in Round 2 -> **`APPROVE_FOR_PLAYTEST`** (`0 CRITICAL, 0 MAJOR`).
 
-## Observed Automated Verification on `fc524e355e385ce9f549674318c49e0dc7e04f5b`
+5. **`tools/` Real Valve `RERL` `->` Separator Fix (`0f86449`):**
+   - **Root cause:** Real Valve `resourceinfo.exe -all` prints `->` between the 16-hex ID and quoted path (`097D150E77772737 -> "materials/wc_frost/court_tga_d97bc73d.vtex"`), whereas the CLI chat transport previously stripped `>` so earlier fixtures saw `-`.
+   - **Fix & Review (`wc-reviewer`, `pro`):** Updated `$quotedRefEntryPattern` (`tools/local_build_contract.ps1:343`) to accept `->` (while retaining `-` compatibility and rejecting `--`/corrupt separators), updated verbatim `->` fixtures in `tools/test_installer.ps1` and `tools/test_catalog_exporter.ps1`, confirmed `-ResumeFromQuarantine` from `fc524e3` safely resumes all 10 quarantined artifacts with 0 recompilations -> **`APPROVE_FOR_PLAYTEST`** (`0 CRITICAL, 0 MAJOR`).
+
+## Observed Automated Verification on `0f86449facb97147d4b541f99b045f4103750938`
 
 - `tools/run_validators.ps1`:
   - **`L1_STATIC`: PASS** (`12 PASS, 0 FAIL, 1 WARN` pre-existing `L1_TICK_RATE_5HZ`; `L1_HERO_DISABLE_WEARABLES=PASS`, `L1_UNIT_WEARABLE_ITEMDEF=PASS (89/89)`, `L1_MODIFIER_API_CONTRACT=PASS (212 Lua / 148 modifiers / 311 entries)`).

@@ -1,7 +1,7 @@
 # Codex L3 Compact Runbook (Quota-Saving, Zero-GUI Protocol)
 
 > **Purpose:** Execute ALL pending `L3_ENGINE_TECH` verification for the cumulative **`dev/r7-pkg8-l3fixes`** package (**Package 8c**) in **ONE** compile, **ONE** atomic install *(only after explicit owner approval)*, and **ONE** automated console/VScript probe outputting **ONE** compact report file.  
-> **Target Frozen Code Commit:** `reviewed_commit_sha = fc524e355e385ce9f549674318c49e0dc7e04f5b` (`reviewed_tree_sha = 446e1531b2e95503792cff2a41eb2aee114499ab`) on branch **`dev/r7-pkg8-l3fixes`**. *(Gameplay/map/materials/KV/Panorama unchanged since `1783ae7159c4e0f5fa004522020270e65413eebe`; `fc524e3` fixes `tools/` Valve `resourceinfo.exe -all` RERL parsing, binary RERL cross-check, and safe quarantine/resume. Docs/handoff commit on top adds zero changes under `files-mentioned-by-the-user-dota/` or `tools/`.)*  
+> **Target Frozen Code Commit:** `reviewed_commit_sha = 0f86449facb97147d4b541f99b045f4103750938` (`reviewed_tree_sha = 4a572757e9b4283e170d09c6a50bcee2f0886636`) on branch **`dev/r7-pkg8-l3fixes`**. *(Gameplay/map/materials/KV/Panorama unchanged since `1783ae7159c4e0f5fa004522020270e65413eebe`; `fc524e3` and `0f86449` fix `tools/` Valve `resourceinfo.exe -all` RERL parsing [including verbatim `->` separator], binary RERL cross-check, and safe quarantine/resume. Docs/handoff commit on top adds zero changes under `files-mentioned-by-the-user-dota/` or `tools/`.)*  
 > **Handoff Request / Review ID:** `ReqId = r7-pkg8c-final` (`handoff/requests/r7-pkg8c-final.json`, `handoff/reviews/r7-pkg8c-final.json`).  
 > **Currently Installed Owner Build (Keep Backup!):** Package 7 on `dev/r7-trunk` (`05a049a496121e74591aab890a3c8f8877753c14`).  
 > **Strict Quota & Safety Rules:**
