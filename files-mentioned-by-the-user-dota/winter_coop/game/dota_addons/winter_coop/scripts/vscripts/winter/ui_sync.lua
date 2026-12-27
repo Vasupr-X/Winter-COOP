@@ -80,6 +80,27 @@ local function heroShortName(hero)
  return tostring(hero:GetUnitName()):gsub("^npc_dota_hero_", "")
 end
 
+local function heroHasItemByName(hero, targetName, startSlot, endSlot)
+ if not hero or (hero.IsNull and hero:IsNull()) or type(hero.GetItemInSlot) ~= "function" then return false end
+ for slot = (startSlot or 0), (endSlot or 14) do
+  local okIt, it = pcall(hero.GetItemInSlot, hero, slot)
+  if okIt and it and (not it.IsNull or not it:IsNull()) then
+   local name = nil
+   if it.GetAbilityName then
+    local okN, v = pcall(it.GetAbilityName, it)
+    if okN and type(v) == "string" then name = v end
+   elseif it.GetName then
+    local okN, v = pcall(it.GetName, it)
+    if okN and type(v) == "string" then name = v end
+   elseif type(it.name) == "string" then
+    name = it.name
+   end
+   if name == targetName then return true end
+  end
+ end
+ return false
+end
+
 local function heroHasScepter(hero)
  if not hero or (hero.IsNull and hero:IsNull()) then return false end
  if hero.HasScepter then
@@ -92,8 +113,24 @@ local function heroHasScepter(hero)
   local ok2, v2 = pcall(hero.HasModifier, hero, "modifier_item_ultimate_scepter")
   if ok2 and v2 == true then return true end
  end
+ -- Match economy.lua: scan active, backpack, and stash slots (0..14) for unequipped Scepter.
+ if heroHasItemByName(hero, "item_ultimate_scepter", 0, 14) then return true end
  return false
 end
+
+local function heroHasShard(hero)
+ if not hero or (hero.IsNull and hero:IsNull()) then return false end
+ if hero.HasModifier then
+  local ok, v = pcall(hero.HasModifier, hero, "modifier_item_aghanims_shard")
+  if ok and v == true then return true end
+ end
+ -- Match economy.lua: scan active, backpack, and stash slots (0..14) for unconsumed Shard.
+ if heroHasItemByName(hero, "item_aghanims_shard", 0, 14) then return true end
+ return false
+end
+
+UISync.heroHasScepter = heroHasScepter
+UISync.heroHasShard = heroHasShard
 
 local function buildHeroCtx(deps, pid, hero)
  local pGifts = {}
@@ -110,7 +147,7 @@ local function buildHeroCtx(deps, pid, hero)
    if v then cGifts[k] = true end
   end
  end
- local ownsShard = (hero and hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard")) == true
+ local ownsShard = heroHasShard(hero)
  local ownsScepter = heroHasScepter(hero)
  return {
   hero = heroShortName(hero),
@@ -431,7 +468,7 @@ function UISync.syncPlayerHud(pid)
     mana = mp,
     maxMana = maxMp,
     scepter = heroHasScepter(hero) and 1 or 0,
-    shard = (hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard")) and 1 or 0,
+    shard = heroHasShard(hero) and 1 or 0,
     vitalMana = { active = 0, current = mp, max = maxMp, spellCost = 0, orbiting = 0, heroEntIndex = (hero.entindex and hero:entindex()) or -1, abilities = {} },
    },
    personalGifts = { limit = 4, maxAllowed = 2, flags = "0000", canToggle = 0, slots = {} },
@@ -439,10 +476,18 @@ function UISync.syncPlayerHud(pid)
    voidLoan = nil,
   }
  end
+ local heroInfo = base.hero
+ if type(heroInfo) == "table" then
+  local copy = {}
+  for k, v in pairs(heroInfo) do copy[k] = v end
+  copy.scepter = (heroInfo.scepter == 1 or heroHasScepter(hero)) and 1 or 0
+  copy.shard = (heroInfo.shard == 1 or heroHasShard(hero)) and 1 or 0
+  heroInfo = copy
+ end
  local s = deps.runState or {}
  local Run = deps.Run
  local payload = {
-  hero = base.hero,
+  hero = heroInfo,
   personalGifts = base.personalGifts,
   abilityState = base.abilityState,
   voidLoan = base.voidLoan,
