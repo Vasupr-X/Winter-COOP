@@ -71,7 +71,7 @@ Execute **one** non-interactive Source 2 launch / Tools console probe run and wr
    - `disable_healing`: confirm `MODIFIER_PROPERTY_DISABLE_HEALING` return behavior on Lich.
    - `healing_filter`: confirm whether `SetHealingFilter` exists/fires on: (a) HP heal (`Mekansm` / `Heal`), (b) mana restore (`Arcane Boots` / `GiveMana`), (c) combined item (`Guardian Greaves` / `Bottle`).
    - `set_health_behavior`: confirm `SetHealth(v)` clamping & death behavior when `v <= 0` vs `v == 1`.
-4. **Snowflakes 5-Case `OVERRIDE_ABILITY_SPECIAL` Probe (unlocks remaining 38/37 keys):**
+4. **Snowflakes 5-Case `OVERRIDE_ABILITY_SPECIAL` Probe (unlocks remaining 37 L3-pending keys):**
    - Passive: `sven_great_cleave` (`cleave_distance`) / `drow_ranger_marksmanship` (`chance`, `bonus_damage`).
    - Innate passive: `templar_assassin_inner_peace` (`max_hp_regen`, `max_mana_regen`) / `drow_ranger_trueshot` (`trueshot_agi_bonus`) / `primal_beast_colossal`.
    - Channel KV header: `pudge_dismember` (`AbilityChannelTime`) / `primal_beast_pulverize` (`channel_time`) / `lich_sinister_gaze` (`AbilityChannelTime`, `channel_duration`).

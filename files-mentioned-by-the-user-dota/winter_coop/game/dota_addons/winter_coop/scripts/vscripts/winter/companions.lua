@@ -304,13 +304,23 @@ function I.cast(m,e,h,on)
   local mod=h.FindModifierByName and h:FindModifierByName("modifier_wc_blue") or nil
   local curMana=(h.GetMana and tonumber(h:GetMana())) or 0
   local actualManaSpent=mod and math.max(0,(mod._syncedMana or curMana)-curMana) or 0
+  local nowT=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+  -- If OnSpellStart already rejected this cast (reverse callback order), skip charging/consuming Second Wind.
+  if e.ability._wcRejectedAt and math.abs(nowT-e.ability._wcRejectedAt)<=0.1 then
+   e.ability._wcRejectedAt=nil
+   if mod and actualManaSpent>0 and h.GiveMana then
+    h:GiveMana(actualManaSpent)
+    if mod.SyncVitalMana then mod:SyncVitalMana({skipHpDrop=true}) end
+   end
+   return false
+  end
   if not isItem then
    local toggleMask=rawget(_G,"DOTA_ABILITY_BEHAVIOR_TOGGLE") or 0
    local behavior=(e.ability.GetBehaviorInt and tonumber(e.ability:GetBehaviorInt())) or 0
    local isToggle=toggleMask>0 and bit and bit.band and bit.band(behavior,toggleMask)~=0
    if not isToggle and isSecondWindFree(pid) then
-    local nowT=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
     local okCG,CG=pcall(require,"winter.common_gifts")
+    local prevNextFree=(okCG and CG and CG.playerState and CG.playerState[pid]) and CG.playerState[pid].nextFree or nil
     local consumed=false
     if okCG and CG and type(CG.spent)=="function" then
      local okS,resS=pcall(CG.spent,pid,rawCost,nowT)
@@ -320,7 +330,8 @@ function I.cast(m,e,h,on)
      if mod then
       if actualManaSpent>0 and h.GiveMana then h:GiveMana(actualManaSpent) end
       if mod.SetSecondWindFree then mod:SetSecondWindFree(false) end
-      if mod.SyncVitalMana then mod:SyncVitalMana() end
+      mod._lastCast={ ability=e.ability, name=name, spent=0, swConsumed=true, swPrevNextFree=prevNextFree, pid=pid, at=nowT }
+      if mod.SyncVitalMana then mod:SyncVitalMana({skipHpDrop=true}) end
      end
      syncHudNow(pid)
      return true
@@ -341,8 +352,10 @@ function I.cast(m,e,h,on)
    end
    local extraDeduct=cost-actualManaSpent
    local nextVital=math.max(1,beforeVital-actualManaSpent-extraDeduct)
+   local netDeducted=math.max(0,beforeVital-nextVital)
    mod._vital=nextVital
    mod._syncedMana=nextVital
+   mod._lastCast={ ability=e.ability, name=name, spent=netDeducted, swConsumed=false, pid=pid, at=nowT }
    local targetHp=math.max(1,math.floor(nextVital+0.5))
    mod._syncedHp=targetHp
    local prevSync=mod._syncing

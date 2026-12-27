@@ -1085,13 +1085,16 @@ local function testConnectivityAndMultiSpiritStress(env)
  local mPre, sPre = startCustomGrid(5, 480, preTeam)
  sPre.boss:SetAbsOrigin(makeVec(-1440, 0, -128))
 
- -- 3a. startStomp: target becomes a bridge mid-flight -> never warned; fallback or skipTileDrop.
+ -- 3a. startStomp: target becomes a bridge mid-flight -> never warned; fallback bounded locally or skipTileDrop (ZERO cross-arena teleport!).
  local spA = Spirit.send(sPre, { dest = makeVec(0, -480, -128), targetTile = sPre.tiles["et_tile_0_-1"], role = "pursuer", mode = "pursue" })
  assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_1_0"]) == true)
  assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_-1_0"]) == true)
  assert(Floor.drop(mPre, sPre, sPre.tiles["et_tile_0_1"]) == true)
- spA.unit:SetAbsOrigin(makeVec(0, -480, -128))
+ local beforePosA = makeVec(0, -480, -128)
+ spA.unit:SetAbsOrigin(beforePosA)
  assert(Spirit.startStomp(sPre, spA) == true)
+ assert((spA.unit:GetAbsOrigin() - beforePosA):Length2D() <= (sPre.tileSize or 480) * 0.75 + 1,
+  "startStomp fallback MUST NEVER teleport spirit across the arena")
  assert(not next(sPre.tiles["et_tile_0_-1"].warnings or {}), "startStomp must NOT warn now-illegal bridge tile et_tile_0_-1")
  assert(spA.targetTile == nil or spA.targetTile.id ~= "et_tile_0_-1", "startStomp must release illegal bridge tile")
  Spirit.finishStomp(sPre, spA, false)

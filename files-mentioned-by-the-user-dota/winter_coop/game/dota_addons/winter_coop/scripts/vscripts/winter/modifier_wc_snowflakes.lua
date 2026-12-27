@@ -153,6 +153,10 @@ end
 -- Unverified L3 sign convention (needsL3Verification in dota_modifier_api.json):
 -- Valve manacost stacking returns positive for cost reduction and negative for cost tax.
 function modifier_wc_snowflakes:GetModifierPercentageManacostStacking()
+ local parent = self.GetParent and self:GetParent() or nil
+ if parent and (not parent.IsNull or not parent:IsNull()) and parent.HasModifier and parent:HasModifier("modifier_wc_blue") then
+  return 0
+ end
  return -(self.mana_cost_pct or 0)
 end
 

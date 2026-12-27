@@ -182,13 +182,27 @@ function modifier_wc_blue:SyncVitalMana(opts)
   local hpCompChanged = false
   if h.GetMaxHealth then
    local rawCurMaxHp = tonumber(h:GetMaxHealth()) or targetMax
-   local rawNonBlueMaxHp = rawCurMaxHp - (self._hpComp or 0)
-   local nextComp = math.floor((targetMax - rawNonBlueMaxHp) + 0.5)
-   if nextComp ~= (self._hpComp or 0) then
+   local rawNonBlueMaxHp
+   -- CRITICAL anti-clamp fix: if dropping a large +HP item (e.g. Heart +1200 HP) clamped engine MaxHP to 1
+   -- under a large negative _hpComp, temporarily probe unclamped MaxHP so we converge in ONE synchronous step!
+   if rawCurMaxHp <= 1 and (self._hpComp or 0) < 0 and h.CalculateStatBonus then
+    self._hpComp = 0
+    pcall(h.CalculateStatBonus, h, true)
+    rawNonBlueMaxHp = tonumber(h:GetMaxHealth()) or targetMax
+    local nextComp = math.floor((targetMax - rawNonBlueMaxHp) + 0.5)
     self._hpComp = nextComp
     hpCompChanged = true
     dirty = true
-    if h.CalculateStatBonus then pcall(h.CalculateStatBonus, h, true) end
+    pcall(h.CalculateStatBonus, h, true)
+   else
+    rawNonBlueMaxHp = rawCurMaxHp - (self._hpComp or 0)
+    local nextComp = math.floor((targetMax - rawNonBlueMaxHp) + 0.5)
+    if nextComp ~= (self._hpComp or 0) then
+     self._hpComp = nextComp
+     hpCompChanged = true
+     dirty = true
+     if h.CalculateStatBonus then pcall(h.CalculateStatBonus, h, true) end
+    end
    end
   end
 
@@ -247,10 +261,29 @@ function modifier_wc_blue:SyncVitalMana(opts)
    dirty = true
   end
 
+  local nowT = (GameRules and GameRules.GetGameTime and tonumber(GameRules:GetGameTime())) or 0
+  local soulRingWindow = (self._soulRingIgnoreUntil ~= nil and nowT <= self._soulRingIgnoreUntil)
+  local hasSoulRingBuff = (h.HasModifier and h:HasModifier("modifier_item_soul_ring_buff")) and true or false
+  if not hasSoulRingBuff and not soulRingWindow then
+   self._soulRingTempMana = 0
+  end
+
   if baseMana == nil then baseMana = curMana end
+  local explicitGain = (opts and tonumber(opts.gain) and tonumber(opts.gain) > 0) and tonumber(opts.gain) or 0
   local manaDelta = curMana - baseMana
-  if manaDelta > 0 and not shrankMaxMana then
-   self._vital = clamp(self._vital + manaDelta, 0, curMaxMana)
+  local appliedGain = 0
+  if explicitGain > 0 then
+   appliedGain = explicitGain
+  elseif manaDelta > 0 and not shrankMaxMana then
+   appliedGain = manaDelta
+  end
+  if appliedGain > 0 then
+   if soulRingWindow then
+    -- Block item_soul_ring temporary mana from becoming permanent Vital Mana / free HP heal!
+    self._soulRingTempMana = (self._soulRingTempMana or 0) + appliedGain
+   else
+    self._vital = clamp(self._vital + appliedGain, 0, curMaxMana)
+   end
   end
 
   local skipHpDrop = (opts and opts.skipHpDrop == true) or maxManaChanged or hpCompChanged
@@ -263,17 +296,22 @@ function modifier_wc_blue:SyncVitalMana(opts)
    self._vital = math.max(0, self._vital - tonumber(opts.damage))
   end
 
-  local targetHp = (self._vital <= 0) and 0 or math.max(1, math.floor(self._vital + 0.5))
+  -- Prevent fractional 0 < _vital < 0.5 from resurrecting a lethal-damaged hero via SetHealth(1)!
+  if curHp <= 0 or self._vital < 0.5 then
+   self._vital = 0
+  end
+  local targetHp = (self._vital < 0.5) and 0 or math.max(1, math.floor(self._vital + 0.5))
   if targetHp > 0 and h.SetHealth and (not h.GetHealth or h:GetHealth() ~= targetHp) then
    h:SetHealth(targetHp)
   end
   local preserveManaDrop = (opts and opts.preserveManaDrop == true)
-  if not preserveManaDrop and h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0) - self._vital) > 0.5) then
-   h:SetMana(self._vital)
+  local desiredMana = clamp(self._vital + (self._soulRingTempMana or 0), 0, curMaxMana)
+  if not preserveManaDrop and h.SetMana and (not h.GetMana or math.abs((tonumber(h:GetMana()) or 0) - desiredMana) > 0.5) then
+   h:SetMana(desiredMana)
   end
   self._syncedHp = targetHp
-  if not (preserveManaDrop and curMana < self._vital) then
-   self._syncedMana = self._vital
+  if not (preserveManaDrop and curMana < desiredMana) then
+   self._syncedMana = desiredMana
   end
 
   if dirty and self.SendBuffRefreshToClients then self:SendBuffRefreshToClients() end
@@ -299,7 +337,7 @@ end
 
 function modifier_wc_blue:OnManaGained(e)
  if not IsServer() or not e or e.unit ~= self:GetParent() then return end
- self:SyncVitalMana()
+ self:SyncVitalMana({ gain = e.gain })
 end
 
 function modifier_wc_blue:OnSpentMana(e)
@@ -309,5 +347,10 @@ end
 
 function modifier_wc_blue:OnAbilityExecuted(e)
  if not IsServer() or not e or e.unit ~= self:GetParent() then return end
+ local abName = e.ability and e.ability.GetAbilityName and e.ability:GetAbilityName() or nil
+ if abName == "item_soul_ring" then
+  local nowT = (GameRules and GameRules.GetGameTime and tonumber(GameRules:GetGameTime())) or 0
+  self._soulRingIgnoreUntil = nowT + 0.15
+ end
  self:SyncVitalMana({ preserveManaDrop = (e.ability ~= nil) })
 end

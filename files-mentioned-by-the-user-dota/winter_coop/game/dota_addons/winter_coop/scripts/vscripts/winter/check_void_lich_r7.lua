@@ -971,16 +971,85 @@ local function runSuite()
   assert(nova._onSpellStartCalls == 0, "wc_snow must NOT bypass directly to lich_frost_nova:OnSpellStart() on boss")
   assert(snow._cdEnded == 1 and #hl._manaGained == manaBefore + 1, "Rejected boss cast must reset CD and refund mana when Vital Mana is OFF")
 
-  -- Item 3: Vital Mana ON MUST refund mana via GiveMana and sync modifier_wc_blue on rejected wc_snow cast!
+  -- Item 3 & Red-Team CRITICAL #2: Rejected wc_snow cast under Vital Mana must refund ONLY actual spent mana (NEVER free heal),
+  -- and rejected Second Wind cast must grant 0 Vital Mana and restore Second Wind!
   local blueRef = hl:AddNewModifier(hl, nil, "modifier_wc_blue", { duration = -1 })
-  hl._hp = 600; hl._mana = 600; blueRef._vital = 600; blueRef._syncedHp = 600; blueRef._syncedMana = 600
-  local manaBeforeBlue = #hl._manaGained
+  hl._maxMana = 1000; hl._mana = 600; hl._hp = 600
+  blueRef._vital = 600; blueRef._maxMana = 1000; blueRef._syncedHp = 600; blueRef._syncedMana = 600; blueRef._hpComp = 0
+  -- Case A: Paid cast (I.cast deducts 150 -> 450, then OnSpellStart rejects boss -> refunds exactly 150 -> 600, 0 free heal)
+  local paidCastOk = I.cast(ml, { unit = hl, ability = snow }, hl, { 1, 1, 1, 1 })
+  assert(paidCastOk == true and hl:GetHealth() == 450 and math.abs(blueRef._vital - 450) < 0.01,
+   "I.cast must deduct 150 Vital Mana before rejected wc_snow")
   local healsBeforeBlue = #hl._heals
   snow:OnSpellStart()
-  assert(nova._onSpellStartCalls == 0 and #hl._manaGained == manaBeforeBlue + 1 and #hl._heals == healsBeforeBlue,
-   "Item 3: Rejected boss cast under Vital Mana must refund mana via GiveMana (0 Heal)")
-  assert(hl:GetHealth() == 700 and math.abs(blueRef._vital - 700) < 0.01, "Refunded wc_snow mana must sync back into Vital Mana")
+  assert(nova._onSpellStartCalls == 0 and #hl._heals == healsBeforeBlue,
+   "Rejected boss cast under Vital Mana must NEVER call Heal()")
+  assert(hl:GetHealth() == 600 and math.abs(blueRef._vital - 600) < 0.01,
+   "Rejected paid wc_snow must restore exact pre-cast Vital Mana (600, zero free heal; got " .. tostring(blueRef._vital) .. ")")
+
+  -- Case B: Second Wind free cast rejected on boss -> 0 free Vital Mana AND Second Wind restored!
+  local CGMod = require("winter.common_gifts")
+  CGMod.grant(0, "second_wind", 0, "test")
+  CGMod.playerState[0].nextFree = 0
+  blueRef:SetSecondWindFree(true)
+  local swCastOk = I.cast(ml, { unit = hl, ability = snow }, hl, { 1, 1, 1, 1 })
+  assert(swCastOk == true and math.abs(blueRef._vital - 600) < 0.01 and blueRef._secondWindFree == 0,
+   "Second Wind cast must spend 0 Vital Mana and mark Second Wind consumed")
+  snow:OnSpellStart()
+  assert(math.abs(blueRef._vital - 600) < 0.01 and hl:GetHealth() == 600,
+   "Rejected Second Wind wc_snow MUST NOT grant free Vital Mana (got " .. tostring(blueRef._vital) .. ")")
+  assert(blueRef._secondWindFree == 1 and CGMod.playerState[0].nextFree == 0,
+   "Rejected Second Wind wc_snow must restore Second Wind readiness")
+  CGMod.reset()
+
+  -- Red-Team CRITICAL #1: Dropping huge +HP item (+1200 HP Heart on 500 MaxMana Lich, clamping MaxHP to 1) converges in ONE SyncVitalMana call!
+  hl._baseMaxHp = 1000; hl._bonusMaxHp = 1200; hl._baseMaxMana = 500; hl._bonusMaxMana = 0; hl._maxMana = 500; hl._mana = 500; hl._hp = 500
+  blueRef._hpComp = -1700; blueRef._maxMana = 500; blueRef._vital = 500; blueRef._syncedHp = 500; blueRef._syncedMana = 500
+  hl._bonusMaxHp = 0 -- Drop Heart: raw GetMaxHealth() clamps to max(1, 1000 - 1700) == 1!
+  assert(hl:GetMaxHealth() == 1, "Precondition: dropping Heart clamps engine MaxHP to 1 before SyncVitalMana")
+  blueRef:SyncVitalMana()
+  assert(hl:GetMaxHealth() == 500 and hl:GetHealth() == 500 and blueRef._hpComp == -500,
+   "Dropping +1200 HP Heart MUST converge to MaxHP=500 in ONE synchronous SyncVitalMana call (got MaxHP=" .. tostring(hl:GetMaxHealth()) .. ", hpComp=" .. tostring(blueRef._hpComp) .. ")")
+
+  -- Red-Team MAJOR #3: Fractional lethal hit (0 < _vital < 0.5, curHp == 0) MUST NOT resurrect via SetHealth(1)!
+  hl._baseMaxMana = 500; hl._bonusMaxMana = 0; hl._maxMana = 500; hl._mana = 150.4; hl._hp = 150
+  blueRef._vital = 150.4; blueRef._syncedHp = 150; blueRef._syncedMana = 150.4; blueRef._maxMana = 500
+  hl._hp = 0
+  blueRef:OnTakeDamage({ unit = hl, damage = 150 })
+  assert(blueRef._vital == 0 and hl:GetHealth() == 0,
+   "Fractional lethal hit (0.4 remaining, curHp==0) must NOT call SetHealth(1) (got hp=" .. tostring(hl:GetHealth()) .. ", vital=" .. tostring(blueRef._vital) .. ")")
+
+  -- Red-Team MAJOR #4: Explicit OnManaGained on the SAME tick MaxMana shrinks preserves the genuine mana gain!
+  hl._baseMaxMana = 1250; hl._bonusMaxMana = 0; hl._maxMana = 1250; hl._mana = 625; hl._hp = 625
+  blueRef._maxMana = 1250; blueRef._vital = 625; blueRef._syncedHp = 625; blueRef._syncedMana = 625; blueRef._hpComp = 0
+  hl._baseMaxMana = 1000; hl._maxMana = 1000 -- Drop Energy Booster (expected 50% = 500) AND Arcane Boots (+135) on same tick
+  hl._mana = 635
+  blueRef:OnManaGained({ unit = hl, gain = 135 })
+  assert(math.abs(blueRef._vital - 635) < 0.01 and hl:GetHealth() == 635,
+   "Explicit OnManaGained (+135) on shrankMaxMana tick must be preserved (got vital=" .. tostring(blueRef._vital) .. ")")
+
+  -- Red-Team MAJOR #5: def_mana_tax in modifier_wc_snowflakes returns 0 when parent has modifier_wc_blue!
+  require("winter.modifier_wc_snowflakes")
+  local sfModInst = setmetatable({ mana_cost_pct = 12, GetParent = function() return hl end }, { __index = _G.modifier_wc_snowflakes })
+  assert(sfModInst:GetModifierPercentageManacostStacking() == 0,
+   "modifier_wc_snowflakes must exempt modifier_wc_blue from def_mana_tax so 15% Vital Mana cost stays consistent")
+
+  -- Red-Team MAJOR #6: item_soul_ring temporary mana (+150) MUST NOT heal Vital Mana / engine HP!
+  hl._baseMaxMana = 1000; hl._bonusMaxMana = 0; hl._maxMana = 1000; hl._mana = 100; hl._hp = 100
+  blueRef._maxMana = 1000; blueRef._vital = 100; blueRef._syncedHp = 100; blueRef._syncedMana = 100
+  local soulRingAb = makeAbility("item_soul_ring", { caster = hl, manaCost = 0 })
+  hl._mods["modifier_item_soul_ring_buff"] = { IsNull = function() return false end }
+  blueRef:OnAbilityExecuted({ unit = hl, ability = soulRingAb })
+  hl._mana = 250
+  blueRef:OnManaGained({ unit = hl, gain = 150 })
+  assert(math.abs(blueRef._vital - 100) < 0.01 and hl:GetHealth() == 100,
+   "item_soul_ring temporary mana MUST NOT grant free Vital Mana / HP heal (got vital=" .. tostring(blueRef._vital) .. ", hp=" .. tostring(hl:GetHealth()) .. ")")
+  hl._mods["modifier_item_soul_ring_buff"] = nil
+  blueRef._soulRingIgnoreUntil = nil
+  blueRef._soulRingTempMana = 0
+
   hl:RemoveModifierByName("modifier_wc_blue")
+  hl._baseMaxHp = 1000; hl._bonusMaxHp = 0; hl._baseMaxMana = 1000; hl._bonusMaxMana = 0; hl._maxMana = 1000; hl._mana = 1000; hl._hp = 1000
 
   -- Disallowed captain check (temporarily toggle allowCaptain = false)
   local lichCfg = require("winter.second_cfg").lich

@@ -1128,7 +1128,7 @@ function F.restoreAll(m,st,opts)
 end
 function F.drop(m,st,t)
  if not t or st.closed or st.tiles[t.id]~=t or not F.isDestructible(t) or t.collapsed
-    or not live(st.boss) or st.inside(st.boss:GetAbsOrigin(),t) then return false end
+    or not live(st.boss) or F.isBossOnTile(st,t,st.boss:GetAbsOrigin()) then return false end
  local c=st.cfg or t.cfg or {}
  local tNow=now()
  local curZ=valid(t.brush) and t.brush:GetAbsOrigin().z or t.home.z

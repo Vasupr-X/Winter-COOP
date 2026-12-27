@@ -295,33 +295,39 @@ function ET.planSpirits(st)
 
  local function pickBestSafeTile(role,anchorX,anchorY,heroPos,forwardOrigin,fwdX,fwdY)
   local anchorPos=Vector(anchorX,anchorY,st.center.z or 0)
-  local bestFwd,bestFwdScore=nil,-math.huge
-  local bestAny,bestAnyScore=nil,-math.huge
+  local scored={}
+  local scoreCtx={
+   role=role,
+   anchorPos=anchorPos,
+   heroPos=heroPos,
+   heroes=heroes,
+   extraBlockedIds=plannedBlocked,
+  }
   for _,t in ipairs(intactTiles) do
    if not plannedBlocked[t.id] then
-    local ok=Floor.canSafelyDestroyTile(st,t,o,heroes,plannedBlocked)
-    if ok then
-     local score=Floor.scoreDestructionCandidate(st,t,{
-      role=role,
-      anchorPos=anchorPos,
-      heroPos=heroPos,
-      heroes=heroes,
-      extraBlockedIds=plannedBlocked,
-     })
-     if forwardOrigin then
-      local fx=t.center.x-forwardOrigin.x
-      local fy=t.center.y-forwardOrigin.y
-      if (fx*fwdX+fy*fwdY)>0 and score>bestFwdScore then
-       bestFwd,bestFwdScore=t,score
-      end
-     end
-     if score>bestAnyScore then
-      bestAny,bestAnyScore=t,score
-     end
+    local score=Floor.scoreDestructionCandidate(st,t,scoreCtx)
+    local isFwd=false
+    if forwardOrigin then
+     local fx=t.center.x-forwardOrigin.x
+     local fy=t.center.y-forwardOrigin.y
+     isFwd=(fx*fwdX+fy*fwdY)>0
     end
+    scored[#scored+1]={ tile=t, score=score, isFwd=isFwd, id=tostring(t.id) }
    end
   end
-  return bestFwd or bestAny
+  if #scored==0 then return nil end
+  -- Sort by O(1) tactical score descending (preferring forward intercept tiles when requested), then BFS-validate lazily.
+  table.sort(scored,function(a,b)
+   if forwardOrigin and a.isFwd~=b.isFwd then return a.isFwd end
+   if a.score~=b.score then return a.score>b.score end
+   return a.id<b.id
+  end)
+  for _,entry in ipairs(scored) do
+   if Floor.canSafelyDestroyTile(st,entry.tile,o,heroes,plannedBlocked) then
+    return entry.tile
+   end
+  end
+  return nil
  end
 
  local plans={}

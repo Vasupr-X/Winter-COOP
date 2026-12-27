@@ -168,26 +168,52 @@ function wc_snow:OnSpellStart()
  end
  X.log("VECTOR_CAST",h,u,point)
  if not legal(h,u) then return end
- if BossImmunity.isBoss(u) or (u.captain and not C.allowCaptain) then
-  self:EndCooldown()
-  local mc=self.GetManaCost and self:GetManaCost(math.max(0,(self.GetLevel and self:GetLevel() or 1)-1)) or 0
-  if mc>0 and h.GiveMana then
-   h:GiveMana(mc)
-   local blue=h.FindModifierByName and h:FindModifierByName("modifier_wc_blue")
-   if blue and blue.SyncVitalMana then blue:SyncVitalMana() end
+ local function refundRejectedCast(ab,hero)
+  ab:EndCooldown()
+  local blue=hero.FindModifierByName and hero:FindModifierByName("modifier_wc_blue")
+  if blue then
+   local rec=blue._lastCast
+   local nowT=X.now()
+   if rec and rec.ability==ab and math.abs(nowT-(rec.at or -999))<=0.25 then
+    blue._lastCast=nil
+    if rec.swConsumed then
+     -- Restore Second Wind without granting ANY free Vital Mana!
+     local okCG,CG=pcall(require,"winter.common_gifts")
+     if okCG and CG and CG.playerState and rec.pid~=nil and CG.playerState[rec.pid] then
+      CG.playerState[rec.pid].nextFree=rec.swPrevNextFree
+     end
+     if blue.SetSecondWindFree then blue:SetSecondWindFree(true) end
+     return
+    end
+    local refund=tonumber(rec.spent) or 0
+    if refund>0 and hero.GiveMana then
+     hero:GiveMana(refund)
+     -- Do NOT pass explicit gain=refund here: GiveMana either triggers OnManaGained or raises curMana for SyncVitalMana (idempotent!).
+     if blue.SyncVitalMana then blue:SyncVitalMana({skipHpDrop=true}) end
+    end
+    return
+   end
+   -- Reverse-order fallback (OnSpellStart before OnAbilityExecuted): mark rejected so subsequent I.cast skips charging!
+   ab._wcRejectedAt=nowT
+   local curM=(hero.GetMana and tonumber(hero:GetMana())) or 0
+   local drop=math.max(0,(blue._syncedMana or curM)-curM)
+   if drop>0 and hero.GiveMana then
+    hero:GiveMana(drop)
+    if blue.SyncVitalMana then blue:SyncVitalMana({skipHpDrop=true}) end
+   end
+   return
   end
+  local mc=ab.GetManaCost and ab:GetManaCost(math.max(0,(ab.GetLevel and ab:GetLevel() or 1)-1)) or 0
+  if mc>0 and hero.GiveMana then hero:GiveMana(mc) end
+ end
+ if BossImmunity.isBoss(u) or (u.captain and not C.allowCaptain) then
+  refundRejectedCast(self,h)
   X.log("SNOW_REJECT",h,u,BossImmunity.isBoss(u) and "boss" or "captain")
   return
  end
  local p=u:GetAbsOrigin()
  if not point or (point-p):Length2D()<1 then
-  self:EndCooldown()
-  local mc=self.GetManaCost and self:GetManaCost(math.max(0,(self.GetLevel and self:GetLevel() or 1)-1)) or 0
-  if mc>0 and h.GiveMana then
-   h:GiveMana(mc)
-   local blue=h.FindModifierByName and h:FindModifierByName("modifier_wc_blue")
-   if blue and blue.SyncVitalMana then blue:SyncVitalMana() end
-  end
+  refundRejectedCast(self,h)
   print("[WC] ERROR missing vector order") return
  end
  local d=point-p d.z=0 d=d:Normalized()

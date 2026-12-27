@@ -68,19 +68,10 @@ local function findTileContaining(st,pos)
  table.sort(list,function(a,b) return tostring(a.id)<tostring(b.id) end)
  return list[1]
 end
-local function findSafeTile(st,pos,selfSp,role,heroPos,otherBlocked)
+local function findSafeTile(st,pos,selfSp,role,heroPos,otherBlocked,maxDist)
  if not st or not st.tiles or not pos then return nil end
  otherBlocked=otherBlocked or otherBlockedIds(st,selfSp)
  local bossPos=bossPosOf(st)
- local list={}
- for _,t in pairs(st.tiles) do
-  if Spirit.isTileEligible(st,t) and not otherBlocked[t.id] then
-   list[#list+1]=t
-  end
- end
- if #list==0 then return nil end
- table.sort(list,function(a,b) return tostring(a.id)<tostring(b.id) end)
- local best,bestScore=nil,-math.huge
  local useScore=st.floor and st.floor.scoreDestructionCandidate
  local scoreCtx={
   role=role or (selfSp and selfSp.role) or "pursuer",
@@ -90,23 +81,36 @@ local function findSafeTile(st,pos,selfSp,role,heroPos,otherBlocked)
   extraBlockedIds=otherBlocked,
  }
  local px,py=pos.x or 0,pos.y or 0
- for _,t in ipairs(list) do
-  local ok=canDropTile(st,t,bossPos,st.team,otherBlocked)
-  if ok then
-   local sc
-   if useScore then
-    sc=useScore(st,t,scoreCtx)
-   else
-    local dx=px-t.center.x
-    local dy=py-t.center.y
-    sc=-math.sqrt(dx*dx+dy*dy)
-   end
-   if sc>bestScore then
-    best,bestScore=t,sc
+ local maxDistSq=(type(maxDist)=="number" and maxDist>0) and (maxDist*maxDist) or nil
+ local scored={}
+ for _,t in pairs(st.tiles) do
+  if Spirit.isTileEligible(st,t) and not otherBlocked[t.id] then
+   local dx=px-t.center.x
+   local dy=py-t.center.y
+   local dSq=dx*dx+dy*dy
+   if not maxDistSq or dSq<=maxDistSq then
+    local sc
+    if useScore then
+     sc=useScore(st,t,scoreCtx)
+    else
+     sc=-math.sqrt(dSq)
+    end
+    scored[#scored+1]={ tile=t, score=sc, id=tostring(t.id) }
    end
   end
  end
- return best
+ if #scored==0 then return nil end
+ -- Score in O(1) first, sort descending, then run connectivity BFS and return on first passing tile.
+ table.sort(scored,function(a,b)
+  if a.score~=b.score then return a.score>b.score end
+  return a.id<b.id
+ end)
+ for _,entry in ipairs(scored) do
+  if canDropTile(st,entry.tile,bossPos,st.team,otherBlocked) then
+   return entry.tile
+  end
+ end
+ return nil
 end
 
 local function tooCloseToStompingSpirit(st,sp,pos)
@@ -512,7 +516,10 @@ function Spirit.startStomp(st,sp)
    Spirit.releaseTile(st,sp)
    sp.targetTile=nil
    local heroPos=(live(sp.targetHero) and sp.targetHero:GetAbsOrigin()) or nil
-   local fallback=findSafeTile(st,sp.dest or sp.unit:GetAbsOrigin(),sp,sp.role or "pursuer",heroPos,otherBlocked)
+   -- Bound startStomp snap fallback to local tile vicinity (<= 0.75 * tileSize) so spirit NEVER teleports across the arena.
+   local curPos=sp.unit:GetAbsOrigin()
+   local maxSnapDist=((st.tileSize or (st.cfg and st.cfg.tileSize) or 480)*0.75)
+   local fallback=findSafeTile(st,curPos,sp,sp.role or "pursuer",heroPos,otherBlocked,maxSnapDist)
    if fallback and Spirit.reserveTile(st,sp,fallback) then
     sp.dest=tileCenterVec(fallback)
     sp.skipTileDrop=false
@@ -675,7 +682,8 @@ function Spirit.tick(st,sp)
       sp.dest=tileCenterVec(safeHeroTile)
      end
     end
-   elseif not sp.targetTile or (sp.dest-hPos):Length2D()>((st.cfg.tileSize or 480)*1.8) then
+   elseif not sp.targetTile or ((sp.dest-hPos):Length2D()>((st.tileSize or (st.cfg and st.cfg.tileSize) or 480)*1.8) and tNow>=(sp.nextRepickAt or 0)) then
+    sp.nextRepickAt=tNow+0.25
     local adjTile=findSafeTile(st,hPos,sp,"pursuer",hPos,otherBlocked)
     if adjTile and Spirit.reserveTile(st,sp,adjTile) then
      sp.dest=tileCenterVec(adjTile)

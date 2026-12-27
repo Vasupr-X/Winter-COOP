@@ -577,20 +577,23 @@ function CommonGifts.consumeRune(pid, hero)
     effect.healed = missHp
    end
   end
-  if hero.GetMaxMana and hero.GetMana and hero.SetMana then
+  if hero.GetMaxMana and hero.GetMana then
    local missMp = math.max(0, hero:GetMaxMana() - hero:GetMana())
    if missMp > 0 then
-    hero:SetMana(hero:GetMaxMana())
+    if hero.GiveMana then hero:GiveMana(missMp) elseif hero.SetMana then hero:SetMana(hero:GetMaxMana()) end
     effect.manaRestored = missMp
    end
   end
   effect.modifierUnverified = false
  elseif entry.kind == "arcane" then
-  if hero.GetMaxMana and hero.GetMana and hero.SetMana then
+  if hero.GetMaxMana and hero.GetMana then
    local gain = math.floor(hero:GetMaxMana() * 0.40 + 0.5)
    local nextMp = math.min(hero:GetMaxMana(), hero:GetMana() + gain)
-   effect.manaRestored = math.max(0, nextMp - hero:GetMana())
-   hero:SetMana(nextMp)
+   local actualGain = math.max(0, nextMp - hero:GetMana())
+   effect.manaRestored = actualGain
+   if actualGain > 0 then
+    if hero.GiveMana then hero:GiveMana(actualGain) elseif hero.SetMana then hero:SetMana(nextMp) end
+   end
   end
  end
  st.activeRune = effect

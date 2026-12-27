@@ -1155,16 +1155,31 @@
     }
   }
 
-  function restoreLichHealthMana() {
+  function restoreLichHealthMana(portraitEnt, portraitValid) {
     if (!lichOrigHealthMana) {
       return;
     }
     var keys = Object.keys(lichOrigHealthMana);
     for (var i = 0; i < keys.length; i++) {
-      var rec = lichOrigHealthMana[keys[i]];
+      var key = keys[i];
+      var rec = lichOrigHealthMana[key];
       if (rec && isPanelValid(rec.panel)) {
         restoreInlineStyle(rec.panel, rec.styles);
-        if (rec.hasOwnProperty("origText") && rec.lastWrittenText !== null && rec.panel.text === rec.lastWrittenText) {
+        if (key === "hpRegen" && rec.lastWrittenText !== null && rec.panel.text === rec.lastWrittenText) {
+          // Never write Lich's stale "+0.0" origText onto another unit; populate live HP regen or clear for native HUD.
+          var targetRegenText = "";
+          if (portraitValid && isEntityAliveClient(portraitEnt) && typeof Entities !== "undefined" && typeof Entities.GetHealthThinkRegen === "function") {
+            try {
+              var liveHpRegen = asNum(Entities.GetHealthThinkRegen(portraitEnt), NaN);
+              if (isFinite(liveHpRegen)) {
+                targetRegenText = (liveHpRegen >= 0 ? "+" : "") + liveHpRegen.toFixed(1);
+              }
+            } catch (errHr) {
+              targetRegenText = "";
+            }
+          }
+          rec.panel.text = targetRegenText;
+        } else if (rec.hasOwnProperty("origText") && rec.lastWrittenText !== null && rec.panel.text === rec.lastWrittenText) {
           rec.panel.text = rec.origText;
         }
         if (rec.hasOwnProperty("lastWrittenText")) {
@@ -1792,7 +1807,7 @@
         applyLichHealthManaStyle(localHeroIdx, vm);
         applyLichAbilityCosts(localHeroIdx, vm);
       } else {
-        restoreLichHealthMana();
+        restoreLichHealthMana(portraitEnt, portraitValid);
         restoreLichAbilityCosts(portraitEnt, portraitValid);
       }
 
