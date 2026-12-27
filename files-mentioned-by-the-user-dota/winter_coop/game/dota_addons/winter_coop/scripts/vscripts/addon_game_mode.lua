@@ -17,6 +17,15 @@ local UISync=require("winter.ui_sync")
 local RosterMod=nil
 local IoR7Mod=nil
 local filterErrAt={}
+local function sfStat(h,key)
+ if IsServer and not IsServer() then return 0 end
+ if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
+ local okP,pid=pcall(h.GetPlayerOwnerID,h)
+ if not okP or type(pid)~="number" or pid<0 then return 0 end
+ if not Snowflakes or type(Snowflakes.getStat)~="function" then return 0 end
+ local okV,val=pcall(Snowflakes.getStat,pid,key,h)
+ return (okV and type(val)=="number") and val or 0
+end
 local function logFilterError(tag,err)
  local now=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
  if not filterErrAt[tag] or (now-filterErrAt[tag])>=5.0 then
@@ -27,6 +36,25 @@ end
 local Encounters=require("winter.encounters.manager").new()
 local good,bad=DOTA_TEAM_GOODGUYS,DOTA_TEAM_BADGUYS
 local s,team=R.new(),{}
+local function applyLycanWolfSnowflakes(u)
+ if not u or (u.IsNull and u:IsNull()) or (u.IsAlive and not u:IsAlive()) or u.wcGhost then return true end
+ if u.GetTeamNumber and u:GetTeamNumber()~=good then return true end
+ local owner=u.GetOwnerEntity and u:GetOwnerEntity()
+ if not owner or (owner.IsNull and owner:IsNull()) or (owner.IsRealHero and not owner:IsRealHero()) then
+  local pid=u.GetPlayerOwnerID and u:GetPlayerOwnerID()
+  if type(pid)=="number" and pid>=0 then
+   owner=team[pid] or (PlayerResource and PlayerResource.GetSelectedHeroEntity and PlayerResource:GetSelectedHeroEntity(pid))
+  end
+ end
+ if not owner or (owner.IsNull and owner:IsNull()) then return false end
+ local hp=sfStat(owner,"lycan_1")
+ local dmg=sfStat(owner,"lycan_2")
+ if (hp>0 or dmg>0) and u.AddNewModifier then
+  local mod=u:AddNewModifier(owner,nil,"modifier_wc_lycan_wolf_bonus",{duration=-1,hp=hp,dmg=dmg})
+  if mod and u.SetHealth and u.GetMaxHealth then u:SetHealth(u:GetMaxHealth()) end
+ end
+ return true
+end
 local participants,nextOrder,last=0,0,""
 local snow="particles/rain_fx/snow.vpcf"
 function Precache(ctx) require("winter.roster").precache(ctx) require("winter.third").precache(ctx) require("winter.second").precache(ctx) require("winter.pack_common").precache(ctx) H.precache(ctx)
@@ -226,7 +254,12 @@ local function tick()
   if t>=s.finish then GameRules:SetGameWinner(s.phase=="won" and good or bad) return end
   return 0.2
  end
- if not A.center then A.init() A.clear() H.init() end
+ if not A.center then
+  A.init() A.clear() H.init()
+  if Encounters and Encounters.world and Encounters.world.setDoorPositions and Evac and Evac.getSafeRoomPositions then
+   Encounters.world:setDoorPositions(Evac.getSafeRoomPositions(A.center))
+  end
+ end
  register()
  if t>=(s.outfitAt or -1000) then
   s.outfitAt=t+.75
@@ -490,12 +523,28 @@ function Activate()
   LinkLuaModifier(name,name,LUA_MODIFIER_MOTION_NONE)
  end
  LinkLuaModifier("modifier_wc_boss_cc_immune","winter/modifier_wc_boss_cc_immune",LUA_MODIFIER_MOTION_NONE)
+ for _,name in ipairs({"modifier_wc_warcry_bonus","modifier_wc_gods_strength_bonus","modifier_wc_lycan_wolf_bonus","modifier_wc_frost_arrow_slow_bonus"}) do
+  LinkLuaModifier(name,"winter/modifier_wc_sf_bonuses",LUA_MODIFIER_MOTION_NONE or 0)
+ end
  G=require("winter.gifts")
  require("winter.pack").init(team)
  ListenToGameEvent("npc_spawned",function(e)
   local ok,err=pcall(function()
    local h=e and e.entindex and EntIndexToHScript(e.entindex)
-   if not h or h:IsNull() or not h:IsRealHero() or h:IsIllusion() or h:GetTeamNumber()~=good then return end
+   if not h or h:IsNull() then return end
+   if not h:IsRealHero() then
+    local uName=h.GetUnitName and h:GetUnitName() or ""
+    if uName:find("^npc_dota_lycan_wolf%d+$") and not h.wcGhost and (not h.IsIllusion or not h:IsIllusion()) then
+     if not applyLycanWolfSnowflakes(h) then
+      local mode=GameRules and GameRules.GetGameModeEntity and GameRules:GetGameModeEntity()
+      if mode and mode.SetContextThink then
+       mode:SetContextThink(DoUniqueString("wc_wolf_sf"),function() pcall(applyLycanWolfSnowflakes,h) end,0.01)
+      end
+     end
+    end
+    return
+   end
+   if h:IsIllusion() or h:GetTeamNumber()~=good then return end
    local id=h:GetPlayerOwnerID()
    if id and id>=0 and (team[id]==h or PlayerResource:GetSelectedHeroEntity(id)==h) then G.prepare(h) end
   end)
@@ -585,6 +634,34 @@ function Activate()
      end
     end
     if not ft or (ft.damage or 0)<=0 then return true end
+    -- Pass 1.5 Personal Snowflake flat/interval damage bonuses (before Io Empathy split; skip Brewmaster stagger).
+    if not isBrewStagger and ft.entindex_inflictor_const and ft.entindex_attacker_const and EntIndexToHScript then
+     local okSf,errSf=pcall(function()
+      local inf=EntIndexToHScript(ft.entindex_inflictor_const)
+      local atk=EntIndexToHScript(ft.entindex_attacker_const)
+      local vic=vIdx and EntIndexToHScript(vIdx) or nil
+      if not inf or (inf.IsNull and inf:IsNull()) or not inf.GetAbilityName then return end
+      if not atk or (atk.IsNull and atk:IsNull()) then return end
+      if vic and (not vic.IsNull or not vic:IsNull()) and (vic==atk or (vic.GetTeamNumber and atk.GetTeamNumber and vic:GetTeamNumber()==atk:GetTeamNumber())) then return end
+      local infName=inf:GetAbilityName()
+      if infName=="primal_beast_onslaught" and not atk._wcMomentumDmgActive then
+       local b=sfStat(atk,"primal_beast_1")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="puck_waning_rift" then
+       local b=sfStat(atk,"puck_4")
+       if b>0 then ft.damage=ft.damage+b end
+      elseif infName=="lich_frost_shield" then
+       local b=sfStat(atk,"lich_5")
+       if b>0 then
+        -- UNVERIFIED_L3: confirm lich_frost_shield interval key name in live Dota 2 KV.
+        local iv=(inf.GetSpecialValueFor and tonumber(inf:GetSpecialValueFor("interval"))) or 0
+        if iv<=0 then iv=1.0 end
+        ft.damage=ft.damage+b*iv
+       end
+      end
+     end)
+     if not okSf then logFilterError("filter.sf_dmg",errSf) end
+    end
     -- Pass 2 Io Empathy (only on non-stagger live positive damage)
     if not isBrewStagger and ioMod and ioMod.filterDamage then
      for _,mod in pairs(G.mods) do
@@ -636,6 +713,56 @@ function Activate()
       end
      end
     end
+    -- Pass 3: Personal Snowflake modifier extensions & companion bonus modifiers
+    local okSfMod,errSfMod=pcall(function()
+     if not ft or not EntIndexToHScript then return end
+     local modName=ft.name_const
+     if type(modName)~="string" or modName:sub(1,12)=="modifier_wc_" then return end
+     local caster=ft.entindex_caster_const and EntIndexToHScript(ft.entindex_caster_const) or nil
+     local parent=ft.entindex_parent_const and EntIndexToHScript(ft.entindex_parent_const) or nil
+     if not caster or (caster.IsNull and caster:IsNull()) or not parent or (parent.IsNull and parent:IsNull()) then return end
+     local ab=ft.entindex_ability_const and EntIndexToHScript(ft.entindex_ability_const) or nil
+     local abName=ab and (not ab.IsNull or not ab:IsNull()) and ab.GetAbilityName and ab:GetAbilityName() or nil
+     local isEnemy=parent~=caster and (not parent.GetTeamNumber or not caster.GetTeamNumber or parent:GetTeamNumber()~=caster:GetTeamNumber())
+     local nowT=(GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0
+     local rawDur=tonumber(ft.duration) or 0
+     if abName=="primal_beast_onslaught" and not caster._wcMomentumDmgActive and isEnemy and rawDur>0 and modName:lower():find("stun",1,true) then
+      -- UNVERIFIED_L3: confirm native Onslaught stun modifier name & whether it fires SetModifierGainedFilter.
+      local st=sfStat(caster,"primal_beast_2")
+      if st>0 then ft.duration=rawDur+st end
+     elseif abName=="sven_warcry" and modName=="modifier_sven_warcry" then
+      local dBonus=sfStat(caster,"sven_12")
+      if dBonus>0 and rawDur>0 then
+       ft.duration=rawDur+dBonus
+       rawDur=ft.duration
+       parent._wcWarcryDurAt=nowT
+      end
+      local armor=sfStat(caster,"sven_10")
+      local ms=sfStat(caster,"sven_11")
+      if (armor>0 or ms>0) and parent.AddNewModifier then
+       parent:AddNewModifier(caster,nil,"modifier_wc_warcry_bonus",{duration=rawDur>0 and rawDur or -1,armor=armor,ms_pct=ms})
+       parent._wcWarcryBonusAt=nowT
+      end
+     elseif abName=="sven_gods_strength" and modName=="modifier_sven_gods_strength" then
+      local dBonus=sfStat(caster,"sven_14")
+      if dBonus>0 and rawDur>0 and not caster._wcGsSkipDur then
+       ft.duration=rawDur+dBonus
+       rawDur=ft.duration
+       parent._wcGsDurAt=nowT
+      end
+      local dmgPct=sfStat(caster,"sven_13")
+      if dmgPct>0 and parent.AddNewModifier then
+       parent:AddNewModifier(caster,nil,"modifier_wc_gods_strength_bonus",{duration=rawDur>0 and rawDur or -1,dmg_pct=dmgPct})
+       parent._wcGsBonusAt=nowT
+      end
+     elseif isEnemy and (modName=="modifier_drow_ranger_frost_arrows_slow" or (abName=="drow_ranger_frost_arrows" and modName:lower():find("slow",1,true))) then
+      local slowPct=sfStat(caster,"drow_ranger_2")
+      if slowPct>0 and parent.AddNewModifier then
+       parent:AddNewModifier(caster,nil,"modifier_wc_frost_arrow_slow_bonus",{duration=rawDur>0 and rawDur or 1.5,slow_pct=slowPct})
+      end
+     end
+    end)
+    if not okSfMod then logFilterError("filter.sf_mod",errSfMod) end
     return true
    end)
    if not okAll then

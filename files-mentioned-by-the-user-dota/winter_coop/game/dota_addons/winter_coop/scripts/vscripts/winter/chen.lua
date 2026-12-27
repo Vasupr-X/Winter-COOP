@@ -203,6 +203,22 @@ function M.cast(m,e,h,on)
     if bonusHeal>0 then heal(m,v,bonusHeal,a) end
    end)
   end
+  local hot=sfStat(h,"chen_12")
+  if hot>0 and X.timer then
+   -- UNVERIFIED_L3: confirm chen_hand_of_god hot_duration KV key name in live Dota 2.
+   local rawDur=(a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("hot_duration"))) or 0
+   local ticks=math.max(1,math.floor((rawDur>0 and rawDur or 10)+0.5))
+   local done=0
+   local srcAb=a
+   X.timer(h,1.0,function()
+    if not X.valid(h) then return end
+    done=done+1
+    R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
+     if X.live(v) then heal(m,v,hot,X.valid(srcAb) and srcAb or nil) end
+    end)
+    if done<ticks then return 1.0 end
+   end)
+  end
  end
 end
 function M.tick(m,e,h,on)
