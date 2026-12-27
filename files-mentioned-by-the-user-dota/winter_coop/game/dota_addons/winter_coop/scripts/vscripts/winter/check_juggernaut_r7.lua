@@ -608,7 +608,7 @@ local function run()
   foeB._pos = makeVec(550, 0, 128)
   foeC._pos = makeVec(0, 1000, 128)
   stepsAb._cursor = makeVec(900, 0, 128)
-  local dmgOmniBefore = #damageLog
+  local atkOmniBefore = #hero.attacks
   local gestureBefore = #gestureLog
   local omniSfxBefore = countSound(soundLog, "Hero_Juggernaut.OmniSlash")
   local atkSfxBefore = countSound(soundLog, "Hero_Juggernaut.Attack")
@@ -626,7 +626,8 @@ local function run()
   assert(countSound(soundLog, "Hero_Juggernaut.OmniSlash") == omniSfxBefore + 1, "wc_steps must emit OmniSlash SFX")
   advance(0.30)
   assert(not hero:HasModifier("modifier_wc_dash"), "modifier_wc_dash must be removed after dash finishes")
-  assert(#damageLog == dmgOmniBefore + 2, "Dash must hit both enemies along path once each")
+  assert(#hero.attacks == atkOmniBefore + 2, "Dash must execute real PerformAttack slashes on both enemies along path once each (got " .. (#hero.attacks - atkOmniBefore) .. ")")
+  assert(hero.attacks[atkOmniBefore + 1] == foeA and hero.attacks[atkOmniBefore + 2] == foeB, "Dash slashes must target foeA and foeB")
   assert(countSound(soundLog, "Hero_Juggernaut.Attack") == atkSfxBefore + 1, "Dash must emit Attack SFX once per dash on hit")
 
   -- Advance 12s (> old fake 7s window!) -> remaining 3 charges MUST NOT be wiped!
@@ -673,6 +674,32 @@ local function run()
   advance(5.0)
   Z.swap(hero, "juggernaut_blade_fury", "wc_dash", true)
   assert(math.abs(dashAb:GetCooldownTimeRemaining() - 9.0) < 1e-4, "Z.swap ON must preserve remaining CD on gift ability")
+
+  -- Counterattack fires against last engaged target even when GetAttackTarget() is nil on the hit frame, without altering Sharpness!
+  hero._pos = makeVec(0, 0, 128)
+  foeA._pos = makeVec(120, 0, 128)
+  hero._attackTarget = nil
+  m.stance = 1
+  m.counter = -1
+  J.landed(m, { attacker = hero, target = foeA, record = 499 })
+  local chainEng = m.chain
+  local focusEng = m.focus
+  local atkEngBefore = #hero.attacks
+  J.landed(m, { attacker = foeA, target = hero, record = 4990 })
+  assert(#hero.attacks == atkEngBefore + 1, "Counterattack must fire against lastEngagedTarget when GetAttackTarget() is nil")
+  assert(m.chain == chainEng and m.focus == focusEng, "Counterattack via lastEngagedTarget must NOT mutate Sharpness")
+
+  -- wc_steps clamps destination to ArenaCfg.courtLimit()
+  local ArenaCfg = require("winter.arena_cfg")
+  hero._pos = makeVec(1500, 0, 128)
+  stepsAb._cursor = makeVec(5000, 0, 128)
+  stepsAb:OnSpellStart()
+  advance(0.30)
+  assert(hero._pos.x <= ArenaCfg.courtLimit() + 1e-3, "wc_steps must clamp dash destination inside courtLimit (got " .. tostring(hero._pos.x) .. ")")
+  hero._pos = makeVec(0, 0, 128)
+  stepsAb._cursor = makeVec(900, 0, 128)
+  m.omniCharges = 4
+  m.omniNextRestoreAt = nil
 
   -- Full J.cleanup mid-flight of BOTH Blade Fury ring AND Omnislash dash + Sharpness modifier
   J.landed(m, { attacker = hero, target = foeA, record = 500 })

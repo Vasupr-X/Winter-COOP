@@ -675,6 +675,37 @@ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
   stepTimers(now + 12.0)
   assert(countActiveTimers() == 0 and countActiveFx() == 0 and #doubleCutFx == 0,
    "After V.cleanup and timer drain: 0 timers, 0 FX, 0 double-destroys")
+
+  -- 4. Scepter Time Walk copy landing clamps to ArenaCfg.courtLimit() and triggers 25% Time Lock bash (no stun on bosses, bonus dmg on both!)
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
+  hv._hasScepter = true
+  local tl = makeAbility("faceless_void_time_lock", { caster = hv, level = 1, specials = { bonus_damage = 30, duration = 0.5 } })
+  hv._abilities.faceless_void_time_lock = tl
+  tw._cursorPos = makeVec(5000, 0, 0) -- outside arena -> clamps to lim
+  tw._specials.radius = 325
+  local regFoe = makeUnit("npc_wc_creep", makeVec(lim - 50, 0, 0), { team = 3, isHero = false, winterFoe = true, hp = 500, maxHp = 500 })
+  local bossFoe = makeUnit("npc_wc_boss", makeVec(lim - 80, 0, 0), { team = 3, isHero = false, winterFoe = true, boss = true, hp = 2000, maxHp = 2000 })
+  damageLog = {}
+  mv.on = { 1, 0, 0, 0 }
+  V.tick(mv, nil, hv, mv.on)
+  now = now + R.config.void.interval + 0.01
+  V.tick(mv, nil, hv, mv.on)
+  local copyScep = mv.past[1]
+  assert(copyScep ~= nil, "Scepter landing test must spawn a Void copy")
+  V.cast(mv, { unit = hv, ability = tw }, hv, mv.on)
+  stepTimers(now + 0.5)
+  assert(copyScep:GetAbsOrigin().x <= lim + 1e-3, "Copy Time Walk landing must clamp inside ArenaCfg.courtLimit(), got " .. tostring(copyScep:GetAbsOrigin().x))
+  assert(regFoe:HasModifier("modifier_stunned"), "Scepter copy landing must stun regular enemy via Time Lock")
+  assert(not bossFoe:HasModifier("modifier_stunned"), "Scepter copy landing must respect BossImmunity (no stun on boss)")
+  local expectedDmg = (100 + 30) * R.config.void.landing
+  local hitReg, hitBoss = false, false
+  for _, d in ipairs(damageLog) do
+   if d.victim == regFoe and math.abs(d.damage - expectedDmg) < 0.01 then hitReg = true end
+   if d.victim == bossFoe and math.abs(d.damage - expectedDmg) < 0.01 then hitBoss = true end
+  end
+  assert(hitReg and hitBoss, "Scepter copy landing must deal 25% Time Lock bonus damage to both regular enemy and boss")
+  V.cleanup(mv)
  end
 
  -- =========================================================================
@@ -1065,6 +1096,7 @@ _G.DOTA_ABILITY_BEHAVIOR_PASSIVE = 2
    stepTimers(now + 0.5)
    assert(#hl._heals == prevHealCnt and not hl:HasModifier("modifier_wc_excess"),
     "Item 5: Chen heal must NOT heal or grant fake G4 overheal barrier to Vital-Mana Lich")
+   for _, u in ipairs(allUnits) do u:RemoveModifierByName("modifier_wc_excess") end -- tear down Chen G4 barrier FX on bystanders
    R.modules.chen = savedRMods
   end
 

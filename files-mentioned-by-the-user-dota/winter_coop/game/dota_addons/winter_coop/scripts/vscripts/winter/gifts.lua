@@ -431,7 +431,7 @@ function M:OnAbilityExecuted(e)
   local baseCurseDur=(a and a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("duration"))) or 0
   if baseCurseDur<=0 then baseCurseDur=6 end
   local curseDur=baseCurseDur+durBonus
-  if self:has(S,1) then for _,v in ipairs(near(h,q,curseR,true)) do self.buff[v]=now()+curseDur end end
+  if self:has(S,1) then for _,v in ipairs(near(h,q,curseR,true)) do if v:GetTeamNumber()==h:GetTeamNumber() and not enemy(v) then self.buff[v]=now()+curseDur end end end
   if radBonus>0 or durBonus>0 then
    local srcAb=a
    R.X.timer(h,0.03,function()
@@ -461,9 +461,13 @@ function M:OnAbilityExecuted(e)
   if enemy(u) then self:word(u,a,{}) end
  elseif k=="silencer_global_silence" then
   adjustNativeCooldown(h,a,"silencer_13")
-  local dur=(a and a.GetSpecialValueFor and (a:GetSpecialValueFor("tooltip_duration") or 0)) or 0
-  if dur<=0 and a and a.GetSpecialValueFor then dur=a:GetSpecialValueFor("duration") or 0 end
-  if dur<=0 then dur=3+a:GetLevel() end
+  local dur=(a and a.GetSpecialValueFor and tonumber(a:GetSpecialValueFor("AbilityDuration"))) or 0
+  if dur<=0 and a and a.GetDuration then dur=tonumber(a:GetDuration()) or 0 end
+  if dur<=0 and a and a.GetSpecialValueFor then dur=tonumber(a:GetSpecialValueFor("duration")) or 0 end
+  if dur<=0 then
+   local lvl=math.max(1,math.min(3,(a and a.GetLevel and a:GetLevel()) or 1))
+   dur=({4.5,5.25,6})[lvl]
+  end
   local gsBonus=math.max(0,sfStat(h,"silencer_12"))
   dur=dur+gsBonus
   self.global=now()+dur
@@ -593,10 +597,13 @@ function M:OnIntervalThink()
      w.hitCounts[v]=(w.hitCounts[v] or 0)+1
      local mult=G.lastWordChainScale(w.hitCounts[v])
      if mult>0 then
-      local lwLvl=(w.a and w.a.GetLevel and w.a:GetLevel()) or 1
-      local lwDmg=45*lwLvl+sfStat(h,"silencer_8")
-      local intMult=sfStat(h,"silencer_9")
-      if intMult~=0 then lwDmg=lwDmg+math.max(0,safeInt(h)-safeInt(v))*intMult end
+      local lwLvl=math.max(1,math.min(4,(w.a and w.a.GetLevel and w.a:GetLevel()) or 1))
+      local baseLwDmg=(w.a and w.a.GetSpecialValueFor and tonumber(w.a:GetSpecialValueFor("damage"))) or 0
+      if baseLwDmg<=0 then baseLwDmg=({120,160,200,240})[lwLvl] end
+      local baseIntMult=(w.a and w.a.GetSpecialValueFor and tonumber(w.a:GetSpecialValueFor("int_multiplier"))) or 0
+      if baseIntMult<=0 then baseIntMult=({1,1.5,2,2.5})[lwLvl] end
+      local intDiff=math.max(0,safeInt(h)-safeInt(v))
+      local lwDmg=baseLwDmg+sfStat(h,"silencer_8")+intDiff*(baseIntMult+sfStat(h,"silencer_9"))
       hit(h,v,lwDmg*mult,w.a)
      end
     end
@@ -607,7 +614,7 @@ end
 function M:action()
  local h=self.h
  if not live(h) or h:IsStunned() or h:IsHexed() or h:IsChanneling() then return end
- if self:has("lycan",1) then Y.lycan.activate(self,true) end
+ -- KB §17.3.4: Lycan Frenzy moved to Howl; legacy Gift 5 action trigger removed.
 end
 -- Test-mode-only upgrades (gold, Aghanim's Blessing, Shard). Never applied in game mode.
 local function testUpgrades(h)

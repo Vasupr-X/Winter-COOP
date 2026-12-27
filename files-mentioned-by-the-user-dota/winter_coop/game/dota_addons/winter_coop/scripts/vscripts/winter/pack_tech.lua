@@ -97,7 +97,6 @@ function B.launch(m,e)
   X.pop("bomb",q,bombR)
   EmitSoundOnLocationWithCaster(q,"Hero_Techies.StickyBomb.Detonate",h)
   X.log("BOMB_DETONATE",h,u,b.record,q)
-  require("winter.waves").emit(h,q,1,bombDmg)
   X.area(h,a,q,bombR,bombDmg)
  end,function() X.cut(trail) X.cut(fuse) X.remove(obj) if m.bombs then m.bombs[b.record]=nil end end)
  if X.valid(obj) then
@@ -140,7 +139,6 @@ function B.tazer(a)
   local p=u:GetAbsOrigin()
   local r=B.radius(i,base)+sfStat(h,"techies_4")
   local pulseDmg=C.pulseDamage[tazerLvl]*(1+sfStat(h,"techies_7")/100)
-  require("winter.waves").emit(h,p,2,pulseDmg)
   X.pop("pulse",p,r) X.ring(h,p,r,.45)
   local count=math.ceil(2*math.pi*r/180)
   for n=1,count do
@@ -190,7 +188,10 @@ function B.jump(a)
   if first then mp=0 first=false
   elseif d:Length2D()<32 then d=h:GetForwardVector()*C.range
   else d=d:Normalized()*C.range end
-  local q=X.safe(h,p,p+d:Normalized()*math.min(C.range,d:Length2D()))
+  local okA,ArenaCfg=pcall(require,"winter.arena_cfg")
+  local rawDest=p+d:Normalized()*math.min(C.range,d:Length2D())
+  local clampedDest=(okA and ArenaCfg and ArenaCfg.clampPointToCourt) and ArenaCfg.clampPointToCourt(nil,rawDest) or rawDest
+  local q=X.safe(h,p,clampedDest)
   if h:GetHealth()<=hp or h:GetMana()<mp or (q-p):Length2D()<32 then finish() return end
   h:SetForwardVector(d:Normalized())
   local fx=X.particle("trail",nil,nil,h)
@@ -201,7 +202,6 @@ function B.jump(a)
    local dmg=o:GetSpecialValueFor("damage")+sfStat(h,"techies_8")
    local stun=o:GetSpecialValueFor("stun_duration")+sfStat(h,"techies_10")
    X.pop("blast",pos,r) h:EmitSound("Hero_Techies.Suicide")
-   require("winter.waves").emit(h,pos,3,dmg)
    X.area(h,a,pos,r,dmg,stun)
    if not state.aimed then state.dest=pos+d:Normalized()*C.range end
    hop()

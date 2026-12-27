@@ -1,4 +1,5 @@
 return function(R)
+local BossImmunity=require("winter.boss_immunity")
 local X,C=R.X,R.config.void
 local M={} R.modules.faceless_void=M
 local function sfStat(h,key)
@@ -255,24 +256,8 @@ end)
 if zoneAb then
  function zoneAb:GetCooldown(i) return sfCooldown(self,"faceless_void_chronosphere","faceless_void_13",i) end
 end
-local waves={}
-function R.timeRate(p,t)
- for w in pairs(waves) do if math.abs((p-w.p):Length2D()-w.r)<120 then return C.slow end end
+function R.timeRate()
  return 1
-end
-local function accelerate(h,v)
- local left=1
- X.timer(h,.1,function()
-  if not X.live(v) then return end
-  for i=0,v:GetAbilityCount()-1 do
-   local a=v:GetAbilityByIndex(i)
-   if a and a:GetCooldownTimeRemaining()>0 then
-    local cd=a:GetCooldownTimeRemaining()-.1*C.cd
-    a:EndCooldown() if cd>0 then a:StartCooldown(cd) end
-   end
-  end
-  left=left-.1 if left>.01 then return .1 end
- end)
 end
 function M.cast(m,e,h,on)
  if not m or not e or e.unit~=h or not e.ability then return end
@@ -281,24 +266,45 @@ function M.cast(m,e,h,on)
  if abName=="wc_pulse" then return end
  if abName=="faceless_void_time_walk" then
   adjustNativeCooldown(h,e.ability,"faceless_void_3")
-  local q=e.ability:GetCursorPosition()
+  local okA,ArenaCfg=pcall(require,"winter.arena_cfg")
+  local center=(m.arena and m.arena.center) or nil
+  local rawQ=e.ability:GetCursorPosition()
+  local q=(okA and ArenaCfg and ArenaCfg.clampPointToCourt) and ArenaCfg.clampPointToCourt(center,rawQ) or rawQ
   m.walkFx=m.walkFx or {}
   local walkGen=m.walkGen or 0
   for _,u in ipairs(m.past or {}) do
    if X.live(u) then
     local p=u:GetAbsOrigin()
+    local dest=GetGroundPosition and GetGroundPosition(q,u) or q
+    if okA and ArenaCfg and ArenaCfg.clampPointToCourt then
+     dest=ArenaCfg.clampPointToCourt(center,dest)
+    end
     u.wcPreWalkPos=Vector(p.x,p.y,p.z) -- saved for Reverse Time Walk (R7 §17.3.10)
     local t=X.now() local fx=X.particle("walk7",nil,nil,u)
     m.walkFx[fx]=true
     X.timer(h,0,function()
      if (m.walkGen or 0)~=walkGen or not X.live(u) then return end
      local f=math.min(1,(X.now()-t)/.38)
-     u:SetAbsOrigin(p+(q-p)*f+Vector(0,0,360*f*(1-f)))
+     u:SetAbsOrigin(p+(dest-p)*f+Vector(0,0,360*f*(1-f)))
      if f<1 then return .02 end
-     FindClearSpaceForUnit(u,q,true)
+     FindClearSpaceForUnit(u,dest,true)
      if h:HasScepter() then
       local a=h:FindAbilityByName("faceless_void_time_lock")
-      if a then X.area(h,a,q,350,(h:GetAverageTrueAttackDamage(nil)+a:GetSpecialValueFor("bonus_damage")+sfStat(h,"faceless_void_9"))*C.landing) end
+      if a and (not a.GetLevel or a:GetLevel()>0) then
+       local dmg=(h:GetAverageTrueAttackDamage(nil)+a:GetSpecialValueFor("bonus_damage")+sfStat(h,"faceless_void_9"))*C.landing
+       local stunDur=a:GetSpecialValueFor("duration")
+       if not stunDur or stunDur<=0 then stunDur=0.5 end
+       local rad=e.ability and R.val(e.ability,"radius",325) or 325
+       if rad<=0 then rad=325 end
+       for _,v in ipairs(X.all(h,dest,rad)) do
+        if v.winterFoe and X.live(v) then
+         if not BossImmunity.isBoss(v) then
+          v:AddNewModifier(h,a,"modifier_stunned",{duration=stunDur})
+         end
+         X.hurt(h,a,v,dmg)
+        end
+       end
+      end
      end
     end,function()
      if m.walkFx and m.walkFx[fx] then m.walkFx[fx]=nil X.cut(fx) end

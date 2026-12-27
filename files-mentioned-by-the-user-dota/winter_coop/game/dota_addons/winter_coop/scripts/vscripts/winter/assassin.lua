@@ -42,7 +42,6 @@ function R.precache(ctx)
  end
 end
 local function shield(h)
- if RandomInt(1,#shields+1)==1 then return end
  h:RemoveModifierByName("modifier_templar_assassin_refraction_absorb")
  h:RemoveModifierByName("modifier_templar_assassin_refraction")
  local k=shields[RollPercentage(C.rare) and #shields or RandomInt(1,#shields-1)]
@@ -184,29 +183,37 @@ function A.land(m,e,h,on)
   end
   return best
  end
- local function segment(native,segLen)
+ local function spawnPulse(startPos,endPos)
+  local start,finish=startPos+Vector(0,0,85),endPos+Vector(0,0,85)
+  local function emit()
+   local beam=R.line("psi",start,finish)
+   X.timer(h,.31,function() end,function() X.cut(beam) end)
+  end
+  emit()
+  for i=1,3 do
+   X.timer(h,i*.23,emit)
+  end
+ end
+ local function segment(native,segLen,renderLen)
   local len=(segLen and segLen>0) and segLen or range
   local q=p+dir*len
   local lineHits=FindUnitsInLine(h:GetTeamNumber(),p,q,nil,width,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES)
+  local wallLen=(native and renderLen and renderLen>0) and math.min(len,renderLen) or len
+  local wallQ=p+dir*wallLen
+  local wallHits=(wallLen<len-0.001)
+   and FindUnitsInLine(h:GetTeamNumber(),p,wallQ,nil,width,DOTA_UNIT_TARGET_TEAM_ENEMY,DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES)
+   or lineHits
   local spillTriggered=false
-  for _,enemy in ipairs(lineHits) do
+  for _,enemy in ipairs(wallHits) do
    if enemy.winterFoe and enemy~=v then spillTriggered=true break end
   end
   -- R7 §17.3.8: Materialized Psi Blades wall ONLY spawns when Psi Blades spill actually hits another target, with 4s internal CD [П]!
-  if on[4]==1 and spillTriggered and len>=24 and X.now()>=(m.nextPsiWallAt or 0) then
+  if on[4]==1 and spillTriggered and wallLen>=24 and X.now()>=(m.nextPsiWallAt or 0) then
    m.nextPsiWallAt=X.now()+4.0
-   rays.add(m,a,p,q,e.damage or 0)
+   rays.add(m,a,p,wallQ,e.damage or 0)
   end
   if not native then
-   local start,finish=p+Vector(0,0,85),q+Vector(0,0,85)
-   local function spawnPulse()
-    local beam=R.line("psi",start,finish)
-    X.timer(h,.31,function() end,function() X.cut(beam) end)
-   end
-   spawnPulse()
-   for i=1,3 do
-    X.timer(h,i*.23,spawnPulse)
-   end
+   spawnPulse(p,q)
    X.log("PRISM",u,nil,p,q,width,amount)
   end
   for _,enemy in ipairs(lineHits) do
@@ -217,7 +224,13 @@ function A.land(m,e,h,on)
   end
  end
  local t=on[3]==1 and nearest(true)
- segment(true,range)
+ local primRenderLen=nil
+ if t then
+  local td=t:GetAbsOrigin()-p td.z=0
+  local tLen=td:Length2D()
+  if tLen>0.001 then primRenderLen=math.min(range,tLen) end
+ end
+ segment(true,range,primRenderLen)
  local bounces,maxBounces=0,32
  while t and bounces<maxBounces and not visited[t] do
   bounces=bounces+1
@@ -233,13 +246,15 @@ function A.land(m,e,h,on)
    if len>0.001 then
     dir=d/len
     segLen=len
+   else
+    segLen=0
    end
   else
    local d=p-prevP d.z=0
    local len=d:Length2D()
    if len>0.001 then dir=d/len end
   end
-  segment(false,segLen)
+  if segLen>0.001 then segment(false,segLen) end
   t=nextT
  end
 end
@@ -248,8 +263,33 @@ function pack:GetModifierHealthBonus() return self:GetStackCount()*C.hp*(1+sfSta
 function pack:GetModifierBaseAttack_BonusDamage() return self:GetStackCount()*C.damage*(1+sfStat(self:GetCaster(),"lycan_14")/100) end
 function pack:GetTexture() return "lycan_summon_wolves" end
 R.mod("specter",nil,{[MODIFIER_STATE_DISARMED]=true,[MODIFIER_STATE_UNSELECTABLE]=true,[MODIFIER_STATE_INVULNERABLE]=true,[MODIFIER_STATE_NO_UNIT_COLLISION]=true})
+function L.cleanup(m)
+ if not m then return end
+ if m.ghosts then
+  for i=#m.ghosts,1,-1 do
+   local u=m.ghosts[i]
+   m.ghosts[i]=nil
+   if X.valid(u) then X.remove(u) end
+  end
+  m.ghosts=nil
+ end
+ m.wolfCount=0
+ m.kills=0
+ local h=m.h
+ if X.valid(h) then
+  if h.RemoveModifierByName then h:RemoveModifierByName("modifier_wc_packwolf") end
+  if h.CalculateStatBonus then h:CalculateStatBonus(true) end
+ end
+end
+function L.sync(m,e,h,on)
+ if not m then return end
+ on=on or m.on or {}
+ h=h or m.h
+ if on[3]~=1 or not X.live(h) or h.wcGone then L.cleanup(m) end
+end
 function L.death(m,e,h,on)
- if on[3]==0 or e.attacker~=h or not X.valid(e.unit) or not e.unit.winterFoe or e.unit.wcPractice or not X.live(h) then return end
+ if e and e.unit==h then L.cleanup(m) return end
+ if not on or on[3]==0 or e.attacker~=h or not X.valid(e.unit) or not e.unit.winterFoe or e.unit.wcPractice or not X.live(h) then return end
  m.kills=(m.kills or 0)+1
  if m.kills<C.wolfKills then return end
  m.kills=0 m.ghosts=m.ghosts or {}
@@ -270,6 +310,14 @@ function L.death(m,e,h,on)
  X.log("SPIRIT_WOLF",h,u,#m.ghosts)
 end
 function L.tick(m,e,h,on)
+ on=on or (m and m.on) or {}
+ h=h or (m and m.h)
+ if on[3]~=1 or not X.live(h) or h.wcGone then
+  if m and (m.ghosts or (m.wolfCount or 0)~=0 or (X.valid(h) and h.HasModifier and h:HasModifier("modifier_wc_packwolf"))) then
+   L.cleanup(m)
+  end
+  return
+ end
  if not m.ghosts then return end
  for i=#m.ghosts,1,-1 do if not X.live(m.ghosts[i]) then table.remove(m.ghosts,i) end end
  local n=#m.ghosts

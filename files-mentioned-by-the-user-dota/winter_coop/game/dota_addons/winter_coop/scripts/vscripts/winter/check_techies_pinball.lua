@@ -421,9 +421,9 @@ local function run()
   --     maxChainHops = 6 cap, clean landing reset, and fresh chain afterwards.
   resetScenario()
   h, landMines, giftMod, on = makeTechies(-1500, 0)
-  local runner = mock.makeUnit({ name = "npc_wc_creep", x = 50, y = 0, team = 3, winterFoe = true })
+  local runner = mock.makeUnit({ name = "npc_wc_creep", x = -1200, y = 0, team = 3, winterFoe = true })
   local mods = {}
-  local hopMine = mock.makeUnit({ name = "npc_dota_techies_land_mine", x = 0, y = 0, team = 2, owner = h, ownerID = 0, register = false })
+  local hopMine = mock.makeUnit({ name = "npc_dota_techies_land_mine", x = -1250, y = 0, team = 2, owner = h, ownerID = 0, register = false })
   W.observe(hopMine)
   hopMine._alive = false
   hopMine._null = true
@@ -522,6 +522,23 @@ local function run()
   W.tick(giftMod, nil, h, on)
   assert(countPinballLogs(allyX) == 1 and countPinballLogs(allyY) == 1, "3c: both simultaneously dead mines must launch their nearby allies")
   assert(mock.state.damageCalls == 0, "3c: strictly 0 ally damage")
+
+  -- 3d. Pinball clamps destination to ArenaCfg.courtLimit() and ignores non-mine W.hurt (k~=4).
+  resetScenario()
+  local ArenaCfg = require("winter.arena_cfg")
+  local lim = ArenaCfg.courtLimit()
+  h, landMines, giftMod, on = makeTechies(lim - 250, 0)
+  local edgeMine = mock.makeUnit({ name = "npc_dota_techies_land_mine", x = lim - 120, y = 0, team = 2, owner = h, ownerID = 0, register = false })
+  local edgeFoe = mock.makeUnit({ name = "npc_wc_creep", x = lim - 40, y = 0, team = 3, winterFoe = true })
+  local stickyAb = mock.makeAbility("techies_sticky_bomb", h, 300)
+  W.hurt(giftMod, { attacker = h, inflictor = stickyAb, unit = edgeFoe, original_damage = 200 }, h, on)
+  assert(countPinballLogs(edgeFoe) == 0, "3d: non-mine W.hurt must be ignored cleanly")
+  W.observe(edgeMine)
+  edgeMine._alive = false
+  edgeMine._null = true
+  W.tick(giftMod, nil, h, on)
+  mock.advance(0.8)
+  assert(edgeFoe._pos.x <= lim + 1e-3, "3d: pinball destination must clamp inside ArenaCfg.courtLimit(), got x=" .. tostring(edgeFoe._pos.x))
  end)
 
  X.epoch = origEpoch

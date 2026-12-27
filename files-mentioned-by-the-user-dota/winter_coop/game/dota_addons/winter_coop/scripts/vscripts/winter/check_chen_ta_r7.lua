@@ -557,8 +557,9 @@ local function testChen(env)
     assert(m.bless == ally, "G3 Divine Favor cast must set m.bless to target ally")
     assert(ally:HasModifier("modifier_wc_favor_link"), "G3 Divine Favor cast must apply modifier_wc_favor_link")
     assert(wcFavor:GetCooldownTimeRemaining() == 30, "G3 Divine Favor cast must set 30s cooldown")
-    local fxId = ParticleManager:CreateParticle("particles/units/heroes/hero_chen/chen_penitence_proj_hit.vpcf", env.enums.PATTACH_WORLDORIGIN, nil)
-    m.blessFx = fxId
+    local fxId = m.blessFx
+    assert(fxId ~= nil and env.particles[fxId] and env.particles[fxId].path:find("wisp_tether%.vpcf"),
+        "G3 Divine Favor cast must create m.blessFx link particle (wisp_tether.vpcf)")
     chenMod.hurt(m, { unit = foe, attacker = chen, damage = 200 }, chen, m.on)
     assert(#env.healEvents == 1 and env.healEvents[1].unit == ally and approx(env.healEvents[1].amount, 50),
         "G3 Divine Favor link must heal ally for 25% of damage (50)")
@@ -614,6 +615,52 @@ local function testChen(env)
     assert(type(linkTex) == "string" and #linkTex > 0, "modifier_wc_favor_link:GetTexture() must return non-empty string")
     local favTex = _G.modifier_wc_favor:GetTexture()
     assert(type(favTex) == "string" and #favTex > 0, "modifier_wc_favor:GetTexture() must return non-empty string")
+
+    -- (b7) G4 Hand of God post-heal overheal math + modifier_wc_excess barrier FX lifecycle
+    m.on[4] = 1
+    local hogAb = chen:AddAbility("chen_hand_of_god", { level = 1, specials = { heal_amount = 200 } })
+    ally:SetHealth(800) -- 800/1000
+    chenMod.tick(m, {}, chen, m.on) -- tracks ally pre-heal HP = 800
+    ally:Heal(200, hogAb) -- Hand of God brings ally exactly to 1000/1000 (0 overheal!)
+    chenMod.cast(m, { unit = chen, ability = hogAb }, chen, m.on)
+    assert(not ally:HasModifier("modifier_wc_excess"), "800/1000 + 200 post-heal must grant 0 excess barrier (no double-count)")
+    -- 900/1000 + 300 -> 200 overheal (NOT 300!)
+    hogAb._specials.heal_amount = 300
+    ally:SetHealth(900)
+    chenMod.tick(m, {}, chen, m.on)
+    ally:Heal(300, hogAb)
+    chenMod.cast(m, { unit = chen, ability = hogAb }, chen, m.on)
+    assert(ally:GetModifierStackCount("modifier_wc_excess") == 200, "900/1000 + 300 post-heal must grant exactly 200 barrier, got " .. tostring(ally:GetModifierStackCount("modifier_wc_excess")))
+    -- 1000/1000 + 400 -> capped at maxHp * 0.25 = 250
+    hogAb._specials.heal_amount = 400
+    ally:SetHealth(1000)
+    chenMod.tick(m, {}, chen, m.on)
+    chenMod.cast(m, { unit = chen, ability = hogAb }, chen, m.on)
+    assert(ally:GetModifierStackCount("modifier_wc_excess") == 250, "Barrier must cap at 25% maxHP (250), got " .. tostring(ally:GetModifierStackCount("modifier_wc_excess")))
+    -- Verify modifier_wc_excess creates & cleans up verified medallion shield FX
+    local exModInst = setmetatable({ GetParent = function() return ally end }, { __index = _G.modifier_wc_excess })
+    _G.modifier_wc_excess.OnCreated(exModInst)
+    local exFx = exModInst.fx
+    assert(exFx ~= nil and env.particles[exFx] and env.particles[exFx].path:find("medallion_of_courage_friend_shield%.vpcf"),
+        "modifier_wc_excess:OnCreated must spawn medallion shield barrier FX")
+    _G.modifier_wc_excess.OnDestroy(exModInst)
+    assert(exModInst.fx == nil and env.particles[exFx].destroyed and env.particles[exFx].released,
+        "modifier_wc_excess:OnDestroy must destroy & release barrier FX")
+
+    -- (b8) wc_tame calls SetOwner(chen)
+    local tameTarget = env.makeUnit("npc_wc_creep_tame", Vector(200, 0, 128), env.enums.DOTA_TEAM_BADGUYS, { winterFoe = true, hp = 500, maxHp = 500 })
+    local tameOwnerSet = nil
+    tameTarget.SetOwner = function(_, o) tameOwnerSet = o end
+    tameTarget.Stop = function() end
+    tameTarget.SetTeam = function(s, t) s._team = t end
+    tameTarget.SetIdleAcquire = function() end
+    tameTarget.IsAncient = function() return false end
+    local wcTame = chen:FindAbilityByName("wc_tame")
+    wcTame._cursorTarget = tameTarget
+    m.arena = { foes = { tameTarget }, units = { tameTarget } }
+    _G.wc_tame.OnSpellStart(wcTame)
+    assert(tameOwnerSet == chen and tameTarget.wcTamed == chen, "wc_tame must call u:SetOwner(chen) while preserving autonomous wcTamed state")
+    chenMod.cleanup(m)
 end
 
 local function testTemplarAssassin(env)
@@ -747,11 +794,42 @@ local function testTemplarAssassin(env)
     for _, b in ipairs(psiBeams()) do
         local p0, p1 = b.cps[0], b.cps[1]
         assert(p0.x == p0.x and p1.x == p1.x and p0.y == p0.y and p1.y == p1.y, "Beam coordinates must never be NaN")
+        local segL = math.sqrt((p1.x - p0.x)^2 + (p1.y - p0.y)^2)
+        if approx(p0.x, 200, 1) and approx(p0.y, 0, 1) then
+            assert(approx(segL, 600, 2), "Exit segment after coincident traps must be full range (600)")
+        end
     end
+    -- Coincident trap hop is skipped; only the exit segment from t2->(800,0) (600u) emits 4 pulse beams!
     env.advance(1.5)
+    assert(#psiBeams() == 1 * 4, "Coincident trap pair must skip zero-length hop (expected 4 beams, got " .. tostring(#psiBeams()) .. ")")
     assert(#env.doubleDestroyed == 0, "Zero double-destroy/release after coincident traps")
 
-    -- 40-trap chain must terminate at <= 32 bounces (4 pulses * 32 = 128 max beams)
+    -- (c4) Single-trap (nextT == nil) with primary spill enemy eMid materializes v->t1 (200u) + transition beam AND emits full 600u exit beam
+    R.traps = {}
+    makeTrap(200, 0)
+    local eMid = env.makeUnit("npc_wc_emid", Vector(100, 0, 128), env.enums.DOTA_TEAM_BADGUYS, { winterFoe = true, hp = 1000, maxHp = 1000 })
+    env.clearLogs()
+    m.rays = nil
+    m.on[3], m.on[4] = 1, 1
+    m.nextPsiWallAt = 0
+    taMod.land(m, { attacker = ta, target = v, damage = 180 }, ta, m.on)
+    env.advance(0.05)
+    assert(m.rays and #m.rays == 1 and approx(m.rays[1].len, 200, 2), "Primary spill with trap at 200u must materialize 200u wall stopping at trap")
+    local sawSinglePrimary, sawSingleExit = false, false
+    for _, b in ipairs(psiBeams()) do
+        if b.cps[0] and b.cps[1] and approx(b.cps[0].x, 0, 1) and approx(b.cps[1].x, 200, 1) then
+            sawSinglePrimary = true
+        end
+        if b.cps[0] and b.cps[1] and approx(b.cps[0].x, 200, 1) and approx(b.cps[1].x, 800, 1) then
+            sawSingleExit = true
+        end
+    end
+    assert(sawSinglePrimary, "Materialized primary spill with trap at 200u must emit v(0,0)->t1(200,0) transition beam")
+    assert(sawSingleExit, "Single-trap nextT==nil must emit full range (600u) exit ray t1(200,0)->(800,0)")
+    eMid:RemoveSelf()
+    env.advance(1.5)
+
+    -- 40-trap chain must terminate at <= 32 bounces (32 * 4 = 128 max beams)
     R.traps = {}
     for i = 1, 40 do
         makeTrap(150 + i * 20, 0)
@@ -763,6 +841,25 @@ local function testTemplarAssassin(env)
     local cappedBeams = psiBeams()
     assert(#cappedBeams == 32 * 4, "40-trap chain must cap cleanly at 32 bounces (128 pulse beams), got " .. tostring(#cappedBeams))
     assert(#env.doubleDestroyed == 0, "Zero double-destroy/release after 40-trap chain")
+
+    -- (c5) Refraction shield() must never roll an empty no-op outcome even when RandomInt returns 1
+    local refAb = ta:AddAbility("templar_assassin_refraction", { level = 1 })
+    ta.SetCursorPosition = function() end
+    ta.SetCursorCastTarget = function() end
+    local oldAdd = ta.AddAbility
+    local shieldsGranted = {}
+    ta.AddAbility = function(self, name, opts)
+        local ab = oldAdd(self, name, opts)
+        ab.GetMaxLevel = function() return 4 end
+        ab.OnSpellStart = function() shieldsGranted[#shieldsGranted + 1] = name end
+        return ab
+    end
+    m.on[1] = 1
+    taMod.cast(m, { unit = ta, ability = refAb }, ta, m.on)
+    env.advance(0.1)
+    assert(#shieldsGranted == 1, "Refraction G1 must ALWAYS grant a shield (zero empty no-op roll)")
+    ta.AddAbility = oldAdd
+
     taMod.cleanup(m)
     v:RemoveSelf()
 end

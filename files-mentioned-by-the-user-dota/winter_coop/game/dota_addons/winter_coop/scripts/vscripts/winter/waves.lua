@@ -377,7 +377,10 @@ local function launchPinball(h, a, v, blastPos, radius, otherMines)
  local vp = v:GetAbsOrigin()
  local destTbl, toMine, d = W.computeMineKnockback(blastPos, vp, radius, otherMines)
  local groundVp = GetGroundPosition(vp, v)
- local dest = X.safe(v, groundVp, Vector(destTbl.x, destTbl.y, destTbl.z))
+ local okA, ArenaCfg = pcall(require, "winter.arena_cfg")
+ local rawDest = Vector(destTbl.x, destTbl.y, destTbl.z)
+ local clampedDest = (okA and ArenaCfg and ArenaCfg.clampPointToCourt) and ArenaCfg.clampPointToCourt(nil, rawDest) or rawDest
+ local dest = X.safe(v, groundVp, clampedDest)
  local dur = math.max(0.18, math.min(0.65, d / W.MINE_CFG.speed))
 
  local ok = X.arc(h, a, v, dest, dur, W.MINE_CFG.height, function()
@@ -520,67 +523,54 @@ function W.hurt(m,e,h,on)
  syncEpoch()
  if not on or on[4]~=1 or not X.valid(e.inflictor) or not X.valid(e.unit) or e.unit==h then return end
  local a=e.inflictor local k=native[a:GetAbilityName()]
- if not k or (m.fronts and m.fronts.secondary) or m.customBlast then return end
+ if k~=4 or (m.fronts and m.fronts.secondary) or m.customBlast then return end
  local src=e.attacker
  local caster=a.GetCaster and a:GetCaster() or nil
  local srcValid=X.valid(src)
- if k==4 then
-  local srcRec=src~=nil and mines[src] or nil
-  local ownsSrc=(src==h) or (caster==h) or (srcValid and src.GetOwnerEntity and src:GetOwnerEntity()==h) or (srcRec~=nil and ownsMine(srcRec,h))
-  if not ownsSrc then return end
-  local nowT=X.now()
-  pruneDetonations(nowT)
-  local landMines=(h.FindAbilityByName and h:FindAbilityByName("techies_land_mines")) or a
-  local radius=mineRadius(h,landMines)
-  local vp=e.unit:GetAbsOrigin()
-  if src~=nil and src~=h then
-   local srcEid=(srcRec and srcRec.entindex) or (srcValid and safeEntindex(src)) or nil
-   if isEntityDetonated(src,srcEid,nowT) then return end
-   local rec=srcRec or (srcEid~=nil and findMineByEntindex(h,srcEid)) or nil
-   if rec then
-    detonateMineRecord(h,m,rec,landMines)
-    return
-   end
-   if srcValid then
-    local p=clonePos(src:GetAbsOrigin())
-    markDetonated(src,srcEid,h,p,radius,nowT)
-    m.lastBlast=m.lastBlast or {} m.lastBlast[4]=nowT
-    W.mineKnockback(h,landMines,p,radius,src)
-    return
-   end
-  end
-  local maxSearch=math.max(700,radius+100)
-  local deadRec,deadDist=findNearestMine(h,vp,maxSearch,true)
-  local recentDet,recentDist=findRecentSameFrameDetonation(h,vp,nowT)
-  if recentDet and (not deadRec or recentDist<deadDist) then return end
-  if deadRec then
-   detonateMineRecord(h,m,deadRec,landMines)
+ local srcRec=src~=nil and mines[src] or nil
+ local ownsSrc=(src==h) or (caster==h) or (srcValid and src.GetOwnerEntity and src:GetOwnerEntity()==h) or (srcRec~=nil and ownsMine(srcRec,h))
+ if not ownsSrc then return end
+ local nowT=X.now()
+ pruneDetonations(nowT)
+ local landMines=(h.FindAbilityByName and h:FindAbilityByName("techies_land_mines")) or a
+ local radius=mineRadius(h,landMines)
+ local vp=e.unit:GetAbsOrigin()
+ if src~=nil and src~=h then
+  local srcEid=(srcRec and srcRec.entindex) or (srcValid and safeEntindex(src)) or nil
+  if isEntityDetonated(src,srcEid,nowT) then return end
+  local rec=srcRec or (srcEid~=nil and findMineByEntindex(h,srcEid)) or nil
+  if rec then
+   detonateMineRecord(h,m,rec,landMines)
    return
   end
-  if recentDet then return end
-  local liveRec=findNearestMine(h,vp,maxSearch,false)
-  if liveRec then
-   detonateMineRecord(h,m,liveRec,landMines)
+  if srcValid then
+   local p=clonePos(src:GetAbsOrigin())
+   markDetonated(src,srcEid,h,p,radius,nowT)
+   m.lastBlast=m.lastBlast or {} m.lastBlast[4]=nowT
+   W.mineKnockback(h,landMines,p,radius,src)
    return
   end
-  local key="4:"..tostring(safeEntindex(h))
-  m.nativeAt=m.nativeAt or {}
-  if m.nativeAt[key]==nowT then return end
-  m.nativeAt[key]=nowT
-  m.lastBlast=m.lastBlast or {} m.lastBlast[4]=nowT
-  W.mineKnockback(h,landMines,clonePos(vp),radius,nil)
+ end
+ local maxSearch=math.max(700,radius+100)
+ local deadRec,deadDist=findNearestMine(h,vp,maxSearch,true)
+ local recentDet,recentDist=findRecentSameFrameDetonation(h,vp,nowT)
+ if recentDet and (not deadRec or recentDist<deadDist) then return end
+ if deadRec then
+  detonateMineRecord(h,m,deadRec,landMines)
   return
  end
- if not srcValid or (src~=h and src:GetOwnerEntity()~=h and caster~=h) then return end
- local key=k..":"..tostring(src:entindex())
+ if recentDet then return end
+ local liveRec=findNearestMine(h,vp,maxSearch,false)
+ if liveRec then
+  detonateMineRecord(h,m,liveRec,landMines)
+  return
+ end
+ local key="4:"..tostring(safeEntindex(h))
  m.nativeAt=m.nativeAt or {}
- if m.nativeAt[key]==X.now() then return end
- m.nativeAt[key]=X.now()
- local p=src:GetAbsOrigin()
- if k==1 and src==h then p=e.unit:GetAbsOrigin() end
- m.lastBlast=m.lastBlast or {} m.lastBlast[k]=X.now()
- if k==2 and X.live(m.carrier) then p=m.carrier:GetAbsOrigin() end
- W.emit(h,p,k,math.max(a:GetSpecialValueFor("damage"),e.original_damage or 0))
+ if m.nativeAt[key]==nowT then return end
+ m.nativeAt[key]=nowT
+ m.lastBlast=m.lastBlast or {} m.lastBlast[4]=nowT
+ W.mineKnockback(h,landMines,clonePos(vp),radius,nil)
 end
 -- Pinball starts on actual mine detonation (hurt or observed mine death/removal).
 function W.cast() end

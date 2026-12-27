@@ -1,6 +1,8 @@
 return function(R)
 local X,C=R.X,R.config.chen
 local M={} R.modules.chen=M
+X.fx.excessBarrier=X.fx.excessBarrier or "particles/items2_fx/medallion_of_courage_friend_shield.vpcf"
+X.fx.favorLink=X.fx.favorLink or X.fx.link or "particles/units/heroes/hero_wisp/wisp_tether.vpcf"
 local function sfStat(h,key)
  if IsServer and not IsServer() then return 0 end
  if not h or (h.IsNull and h:IsNull()) or not h.GetPlayerOwnerID then return 0 end
@@ -50,9 +52,22 @@ function vet:GetModifierBaseAttack_BonusDamage() return self:GetStackCount()*C.d
 function vet:GetModifierModelScale() return math.min(60,self:GetStackCount()*C.size) end
 local shield=R.mod("excess",{MODIFIER_PROPERTY_INCOMING_DAMAGE_CONSTANT})
 function shield:GetTexture() return "chen_hand_of_god" end
+function shield:OnCreated()
+ if IsServer() then
+  local p=self:GetParent()
+  -- UNVERIFIED_L3: confirm medallion_of_courage_friend_shield.vpcf attachment/scale on allies in live Dota 2.
+  if X.valid(p) and not self.fx then
+   self.fx=X.particle("excessBarrier",nil,nil,p)
+  end
+ end
+end
+function shield:OnDestroy()
+ if IsServer() and self.fx then X.cut(self.fx) self.fx=nil end
+end
 function shield:GetModifierIncomingDamageConstant(e)
  local n=self:GetStackCount()
  if not IsServer() then return n end
+ if not e or not e.damage or e.damage<=0 then return 0 end
  local stop=math.min(n,e.damage)
  self:SetStackCount(math.floor(n-stop))
  if self:GetStackCount()==0 then self:Destroy() end
@@ -67,14 +82,36 @@ function favorLink:GetTexture() return "chen_divine_favor" end
 local tamedBoost=R.mod("tamed_boost",{MODIFIER_PROPERTY_EXTRA_HEALTH_PERCENTAGE,MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE})
 function tamedBoost:GetModifierExtraHealthPercentage() return 25+sfStat(self:GetCaster(),"chen_5") end
 function tamedBoost:GetModifierBaseDamageOutgoing_Percentage() return 25+sfStat(self:GetCaster(),"chen_5") end
+local function trackHp(m,v)
+ if not m or not X.live(v) or not v.GetHealth then return end
+ m.lastHp=m.lastHp or {}
+ m.lastHp[v]=v:GetHealth()
+end
 local function heal(m,v,n,a,already)
  if not X.live(v) or not n or n<=0 then return end
  if v.HasModifier and v:HasModifier("modifier_wc_blue") then return end
- local excess=math.max(0,n+v:GetHealth()-v:GetMaxHealth())
- if not already then v:Heal(n,a) end
+ local curHp=v:GetHealth()
+ local maxHp=v:GetMaxHealth()
+ local excess=0
+ if already then
+  -- Post-heal callback (e.g., Hand of God): curHp already includes n.
+  -- If still below maxHp, overheal is strictly 0; otherwise compute from tracked pre-heal HP.
+  if curHp>=maxHp then
+   local preHp=(m.lastHp and m.lastHp[v]~=nil) and math.min(m.lastHp[v],curHp) or curHp
+   excess=math.max(0,preHp+n-maxHp)
+  end
+ else
+  excess=math.max(0,n+curHp-maxHp)
+  v:Heal(n,a)
+ end
+ trackHp(m,v)
  if m.on[4]==1 and excess>0 then
+  local cap=math.floor(maxHp*C.barrier)
   local b=v:FindModifierByName("modifier_wc_excess") or R.buff(m.h,v,"excess",-1,a)
-  b:SetStackCount(math.floor(math.min(v:GetMaxHealth()*C.barrier,b:GetStackCount()+excess*C.convert)))
+  if b then
+   local nextStacks=math.floor(math.min(cap,b:GetStackCount()+excess*C.convert))
+   if nextStacks>0 then b:SetStackCount(nextStacks) elseif b.Destroy then b:Destroy() end
+  end
  end
 end
 local function pen(m,v,from)
@@ -121,6 +158,7 @@ end
 local tame=R.skill("tame","chen_holy_persuasion",function(m,a,o,h,u)
  if not X.ordinary(u) or count(m)>=(m.on[2]==1 and C.max or C.base) then a:EndCooldown() h:GiveMana(a:GetManaCost(math.max(0,a:GetLevel()-1))) return end
  u:Stop() u:SetTeam(h:GetTeamNumber()) u:SetIdleAcquire(false)
+ if u.SetOwner then u:SetOwner(h) end
  u.winterFoe=nil u.wcTamed=h u.wcChenState="FOLLOW"
  R.buff(h,u,"tamed_boost",-1,a)
  if u.SetHealth and u.GetMaxHealth then u:SetHealth(u:GetMaxHealth()) end
@@ -142,6 +180,21 @@ local function clearBless(m)
  if m.blessFx then X.cut(m.blessFx) m.blessFx=nil end
  m.bless=nil m.favorEnd=nil m.blessLink=nil
 end
+local function ensureBlessFx(m,h,u)
+ if m.blessFx then return end
+ if not X.live(h) or not X.live(u) or not ParticleManager or not ParticleManager.CreateParticle then return end
+ -- UNVERIFIED_L3: confirm wisp_tether.vpcf CP0/CP1 attach points and visual color on Chen link in live Dota 2.
+ local fx=ParticleManager:CreateParticle(X.fx.favorLink,PATTACH_ABSORIGIN_FOLLOW,h)
+ local attach=PATTACH_POINT_FOLLOW or PATTACH_ABSORIGIN_FOLLOW
+ if ParticleManager.SetParticleControlEnt then
+  ParticleManager:SetParticleControlEnt(fx,0,h,attach,"attach_hitloc",h:GetAbsOrigin(),true)
+  ParticleManager:SetParticleControlEnt(fx,1,u,attach,"attach_hitloc",u:GetAbsOrigin(),true)
+ elseif ParticleManager.SetParticleControl then
+  ParticleManager:SetParticleControl(fx,0,h:GetAbsOrigin()+Vector(0,0,80))
+  ParticleManager:SetParticleControl(fx,1,u:GetAbsOrigin()+Vector(0,0,80))
+ end
+ m.blessFx=fx
+end
 R.skill("favor","chen_divine_favor",function(m,a,o,h,u)
  clearBless(m)
  if not X.live(u) then return end
@@ -150,6 +203,7 @@ R.skill("favor","chen_divine_favor",function(m,a,o,h,u)
  if m.on[3]==1 then
   m.blessLink=true
   R.buff(h,u,"favor_link",-1,a)
+  ensureBlessFx(m,h,u)
   if a and a.EndCooldown and a.StartCooldown then
    a:EndCooldown()
    a:StartCooldown(30)
@@ -165,6 +219,9 @@ function M.sync(m,e,h,on)
  if o and o:IsActivated() then o:SetActivated(false) h:RemoveModifierByName("modifier_chen_zealot_aura") end
  h:RemoveModifierByName("modifier_chen_divine_favor_aura")
  if (on[3]~=1 and m.blessLink~=false) or not X.live(m.bless) or (on[3]~=1 and X.now()>=(m.favorEnd or 0)) then clearBless(m) end
+ if on[4]==1 and X.live(h) then
+  R.allies(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v) trackHp(m,v) end)
+ end
 end
 function M.death(m,e,h,on)
  local u=e.unit
@@ -182,6 +239,9 @@ function M.death(m,e,h,on)
  end
 end
 function M.hurt(m,e,h,on)
+ if e and e.unit and X.live(e.unit) and e.unit.GetTeamNumber and h and h.GetTeamNumber and e.unit:GetTeamNumber()==h:GetTeamNumber() then
+  trackHp(m,e.unit)
+ end
  if on[3]~=1 then
   if m.bless and m.blessLink~=false then clearBless(m) end
   return
@@ -273,9 +333,15 @@ function M.tick(m,e,h,on)
   elseif on[3]==1 and not m.blessLink then
    m.blessLink=true
    R.buff(h,m.bless,"favor_link",-1,a)
+   ensureBlessFx(m,h,m.bless)
+  elseif on[3]==1 and m.blessLink and not m.blessFx then
+   ensureBlessFx(m,h,m.bless)
   end
  end
  if not h:IsAlive() then return end
+ if on[4]==1 then
+  R.allies(h,p,FIND_UNITS_EVERYWHERE,function(v) trackHp(m,v) end)
+ end
  local favorOn=a and a:GetLevel()>0
  local auraRadius=a and R.val(a,"aura_radius",1200) or 1200
  local searchRadius=math.max(C.aura,auraRadius)
@@ -292,9 +358,12 @@ function M.tick(m,e,h,on)
    if u~=h and u:IsRealHero() and not u:IsIllusion() and d<=C.aura then n=n+C.hero end
    if favorOn and d<=auraRadius then
     local mult=(on[3]==0 and u==m.bless and m.favorEnd and t<m.favorEnd) and C.favor or 1
+    -- chen_8/chen_9 are already granted directly to Chen via snowflakes.lua; share with aura allies without double-counting on Chen.
+    local bonusArmor=(u~=h) and sfStat(h,"chen_8") or 0
+    local bonusRegen=(u~=h) and sfStat(h,"chen_9") or 0
     local fb=R.buff(h,u,"favor",.45,a)
-    if fb then fb:SetStackCount(R.val(a,"armor",3)*mult) end
-    if pulse then heal(m,u,R.val(a,"heal_rate",6)*mult,a) end
+    if fb then fb:SetStackCount((R.val(a,"armor",3)+bonusArmor)*mult) end
+    if pulse then heal(m,u,(R.val(a,"heal_rate",6)+bonusRegen)*mult,a) end
     activeFavor[u]=true
    elseif not favorOn then
     u:RemoveModifierByName("modifier_wc_favor")
@@ -317,6 +386,7 @@ function M.cleanup(m)
  m.favorUnits=nil
  for u in pairs(m.flock or {}) do X.remove(u) end
  m.flock=nil
+ m.lastHp=nil
 end
 function M.status(m) return "Паства  "..count(m).."  •  Дальность +"..m.h:GetModifierStackCount("modifier_wc_flock",m.h) end
 end
