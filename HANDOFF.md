@@ -3,7 +3,7 @@
 ## Статус веток (27.12.2026 — Единый накопительный пакет Package 8c)
 
 - **`dev/r7-pkg8-l3fixes` (АКТИВНАЯ ВЕТКА — НАКОПИТЕЛЬНЫЙ ПАКЕТ PACKAGE 8c: `inner_3840` 8×8 + ET + LICH 15%/25% CURRENT + DROW + NATIVE WEARABLES + 3 ТОРГОВЦА И 7 NPC + W2/W3 ФИКСЫ + 209/253 СНЕЖИНОК):**
-  - **Замороженный проверенный игровой коммит:** **`1783ae7159c4e0f5fa004522020270e65413eebe`** (`reviewed_tree_sha = 51160b970c75c7a9d104307e3be5dd592967b881`). *(Коммиты документации и handoff поверх `1783ae7` не затрагивают `files-mentioned-by-the-user-dota/` или `tools/`.)*
+  - **Замороженный проверенный коммит:** **`fc524e355e385ce9f549674318c49e0dc7e04f5b`** (`reviewed_tree_sha = 446e1531b2e95503792cff2a41eb2aee114499ab`). *(Игровой код, карта, материалы, KV и Panorama не менялись с `1783ae7159c4e0f5fa004522020270e65413eebe`; `fc524e3` исправляет только `tools/` — парсер реального `resourceinfo.exe -all` RERL, бинарную сверку RERL и безопасный карантин/возобновление.)*
   - **Файлы передачи Guard 2 (`ReqId = r7-pkg8c-final`):** `handoff/requests/r7-pkg8c-final.json`, `handoff/reviews/r7-pkg8c-final.json`, `handoff/reviews/r7-pkg8c-final.md`.
   - **Установленная база у владельца (НЕ тронута, сохранять бэкап):** **`dev/r7-trunk`** — Package 7 **`05a049a496121e74591aab890a3c8f8877753c14`** (reviewed `eb875addf3b19d4045dbab855a7c749b50fcaaa1`).
   - **`dev/r7-pkg8` (архив Batches 1–3, не изменялась):** `79905fe989192f646070952d8fe832abf7e65a1f` (reviewed `0a6841d397ed70c8364f7a9985c43662fb344f3d`).
@@ -20,7 +20,7 @@
 | **`L1_MODIFIER_API_CONTRACT`** | **PASS** | **`212` Lua-файлов, `148` объявлений модификаторов, `311` записей `MODIFIER_PROPERTY/EVENT`** против `dota_modifier_api.json`. |
 | **`L2_MOCK_LUA`** | **PASS** (`96 PASS / 0 FAIL / 1 WARN`) | `246` действий `WinterTestTools` / `12` категорий; `153` runtime Lua link-integrity; `36` linked Client-VM модификаторов (pre-existing `WARN`: `7` legacy wrappers); **`52` класса `wc_*`** под усечённым Client-VM прокси; `L2_PANORAMA_JS_HYGIENE = PASS`; `inner_3840` ET pacing (`32/64 → Restorative Stomp`): **`39.1s, 39.5s, 35.8s, 43.6s, 39.6s`** (все `≤75s`), стресс `8×8 + 11×11 + 9×9` = PASS. |
 | **`verify_vmap_geometry.ps1`** | **PASS (`inner_3840`)** | `et_tiles=64 (480×480, half=240×240, originZ=-168)`, `world_bounds=-6144..6144`, `dota_nav_walkable=[-1920..1920]`, `rim_rockwall=4`, `aaa4666_snow_nav_backing=4`, `black_abyss_slabs=5 (A=1920, W=1984)`, `overview=(-6144, 6144, scale=12.0)`. |
-| **`tools/test_installer.ps1`** | **PASS (`43 PASS / 0 FAIL`)** | Guard 1/2 provenance, `inner_3840`, `court_vmat_g_tspecular_*`, RERL fail-closed, rollback & idempotency. |
+| **`tools/test_installer.ps1`** | **PASS (`47 PASS / 0 FAIL`)** | Guard 1/2 provenance, `inner_3840`, `court_vmat_g_tspecular_*`, реальный формат `resourceinfo.exe -all` RERL + негативные сценарии, бинарный `RERL`, карантин/возобновление и security-гарды (`test_catalog_exporter.ps1`: `28 PASS / 0 FAIL`, включая `T19`). |
 | **`check_hall_dressing.lua`** | **PASS (`8/8`)** | `105 920` VPK-путей, `0` `frostivus_tree`, `446` props (`+85.9u` мин. зазор), `100` obs (`+2020.0u`), `totalObs=82`, совместимость `inner_3840` / `inner_5280` / `enlarged_9000`. |
 | **`check_mirror_copies_polish.lua`** | **PASS (`16/16`)** | Commit/CC/disarm/filter/peel/kite/snapshot/lead-in/TestTools/backpack/silence-vs-mute. |
 | **`check_ogre_polish.lua`** | **PASS (`9/9`)** | Client-VM sandbox, selective interrupt, patch-7052 gestures/rates/soundevents. |
