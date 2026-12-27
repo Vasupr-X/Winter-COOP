@@ -1,4 +1,40 @@
-# Winter Coop — Актуальная точка передачи (`dev/r7-trunk`)
+# Winter Coop — Актуальная точка передачи (`dev/r7-trunk` & `dev/r7-pkg8`)
+
+## Статус веток (27.12.2026)
+
+- **`dev/r7-trunk` (ЗАМОРОЖЕНА для локальной установки Package 7 Codex):**
+  - HEAD: `05a049a496121e74591aab890a3c8f8877753c14` (проверенный игровой коммит `eb875addf3b19d4045dbab855a7c749b50fcaaa1`, `reviewed_tree_sha = e086b5beb2bc5b59b4d12027bc0a4f92a60fd16b`).
+  - Request: [handoff/requests/r7-pkg7-final.json](handoff/requests/r7-pkg7-final.json) | Review: [handoff/reviews/r7-pkg7-final.json](handoff/reviews/r7-pkg7-final.json) (`APPROVE_FOR_PLAYTEST`, `SAME_FAMILY_FALLBACK`).
+- **`dev/r7-pkg8` (АКТИВНАЯ ВЕТКА АВТОНОМНОЙ РАЗРАБОТКИ — Batches 1–3 завершены и одобрены):**
+  - Проверенный игровой коммит: **`0a6841d397ed70c8364f7a9985c43662fb344f3d`** (все 3 партии прошли по 2 независимых Red-Team ревью -> `APPROVE` с `0 CRITICAL, 0 MAJOR`).
+  - **4-уровневая верификация `dev/r7-pkg8` (`0a6841d`):**
+    - `L1_STATIC`: **PASS** (`0 FAIL, 1 WARN [pre-existing addon_game_mode 5Hz tick], 10 PASS`; `L1_MODIFIER_API_CONTRACT`: `206` Lua / `133` модификаторов / `260` записей).
+    - `L2_MOCK_LUA`: **PASS** (`0 FAIL, 1 WARN [pre-existing 7 legacy wrappers], 90 PASS`, `33/33` Client-VM, `236` действий `WinterTestTools`).
+    - Standalone-наборы: `check_mirror_copies_polish` **16/16**, `check_hall_dressing` **8/8**, `check_ogre_polish` **9/9**, `check_jakiro_razor_polish` **10/10** (`0 FAIL`).
+    - `L3_ENGINE_TECH`: **PENDING** (ожидает следующего пакета Codex после установки и приёмки Package 7).
+    - `L4_AUTHOR_PLAYTEST`: **PENDING** (исключительно ручная игровая приёмка владельца).
+- **`main`:** не изменялась (`f38d2b796445f9e38dc33f10aef3b407de8aa69d`).
+
+---
+
+## Что завершено на `dev/r7-pkg8` (Package 8, Batches 1–3 поверх `05a049a`)
+
+1. **Персональные снежинки `C3`: покрытие доведено с `46/253` до `188/253` (~74.3% всех активных снежинок 18 героев, `0` запрещённых `R7_EXCLUDED`):**
+   - **100% покрытие:** Bounty Hunter (`11/11`), Silencer (`14/14`), Batrider (`16/16`).
+   - **Высокое покрытие:** Puck (`14/15`), Chen (`11/13`), Io (`10/12`), Earth Spirit (`12/15`), Juggernaut (`11/15`), Lich (`11/15`), Pudge (`11/16`), Drow (`9/13`), Techies (`9/13`), Faceless Void (`8/12`), Brewmaster (`6/9`, включая `brewmaster_8` в `potions.lua`), Lycan (`10/16`), Sven (`9/16`), Primal Beast (`10/18`), TA (`6/14`). Оставшиеся ~65 ключей — нативные C++-способности Valve без Lua-хука (намеренно не имитировались).
+   - Все `sfStat` защищены для Client VM (`IsServer()` + `pcall`); исправлены нативные `requiresGift = nil` пути (`silencer_1/2/3/5/12`, `bounty_hunter_7`), `DOTA_DAMAGE_FLAG_REFLECTION` против двойного прока Sticky Napalm (`batrider_1/9/16`), `batrider_10` как ширина следа (`width * 0.5`), иммунитет к магии на бонусном уроне Brewmaster/Batrider, дробные накопители (`pudge_16`, `silencer_7`).
+2. **Полная реализация `C2` (`itemPassiveAmp`) + укрепление магазина, HUD и NPC (без самовольного изменения дизайна):**
+   - `winter/snowflakes.lua` + `winter/modifier_wc_snowflakes.lua`: усиление положительных пассивных статов Dota-предметов (`ITEM_PASSIVE_STATS`, добавлены STR/AGI/INT/Evasion + дробная броня `armor = true`, чтобы `+10%` на `item_chainmail` давал `+0.4`, исключён нестекаемый CDR `item_octarine_core` до L3) при `0%` инфляции геройских снежинок.
+   - `winter/economy.lua`, `winter/ui_sync.lua`, `addon_game_mode.lua`: единый паритет проверки Scepter/Shard по слотам `0..14` (инвентарь + рюкзак + стеш) и живая перепроверка `copyHeroCtx` после выброса/продажи.
+   - `winter/npcs.lua`: авторитетная проверка `hero:GetGold()`, проверка владельца `wrong_hero_owner`, отказ на удалённом хендле `invalid_hero`, защита от `NaN`/отрицательного золота, сохранение `shop.lastHeroCtx` в `wheel_of_fortune`, атомарные откаты `prevSockets`/стеша + реальные регрессионные тесты в `check_r6_systems.lua` и `check_snowflakes_r7.lua`.
+3. **28+ подтверждённых по каталогу `7052` исправлений CP частиц, звуков и жизненного цикла (герои, 9 обычных столкновений, боссы, системы):**
+   - **Герои:** `puck_illusory_orb_sphere` CP3 (`mages.lua`, `synthesis.lua`), `chen_penitence_proj`/`_hit` CP3 (`chen.lua`, `earth_spirit.lua`), `templar_assassin_psi_blade_impact` CP3 + `rays.clearAll`, `earth_spirit` `finishRoll` (устранён double-release `b.fx` и зависание `RollingBoulder.Loop`), `Hero_Wisp.Tether` (устранена утечка зацикленного звука `is_loop_hint=true`), `batrider_flamebreak` CP1=velocity / CP3 / CP4 / CP5 + немедленный `DestroyParticle(true)` против дубля `end_cap` взрыва + `launched` против утечки `bomb.marker`, `blastBat` CP0, `brewmaster_barrel_of_ale_glow` CP1/2/3, `snowball_summon_aoe_snow_burst`/`drow_frost_arrow_explosion`/`drow_multishot_proj_explosion` CP3, `drow_multishot_proj_launch` CP1, `lich_chain_frost_explode`/`_rings` CP3, `necrolyte_pulse_friend` CP1, `techies_remote_cart_fuse` CP1, `juggernaut_blade_fury` CP5, `primal_beast_rock_throw`/`_impact` CP4/CP3.
+   - **9 обычных столкновений и боссы:** `rattletrap_cog_attack` (устранён double-release + CP1 entity-binding), `pine_cone_seed_shot_tracking`/`hoodwink_acorn_shot_tracking` CP1/2, `mud_golem_hurl_boulder_explode` CP3, `tiny_craggy_cleave` CP2, `troll_warlord_net_projectile` CP4, `lasthit_coins` CP1 + precache `General.Coins`, `winged.lua` `SESSION="winged"` + `hardCut`, `teleport_end` CP1/3, `bloodritual_impact` CP1, `bloodritual_explode` CP3, `enigma_demonic_conversion` CP1 + `pcall` остановка `Hero_Enigma.Black_Hole`, `treant_naturesguise_cast`/`_pulse` CP1=origin (вместо радиуса), `treant_leech_seed` CP5, `evacuation.lua` `range_finder_aoe` CP0/2/3/6 (ранее в CP2 передавался RGB!).
+   - **Жизненный цикл и ИИ:** `encounters/manager.lua` (`assert(def)` до cleanup, откат при ошибке `onStart`, `pcall`-изоляция), `bosses/cast_driver.lua` (запись диагностики + проброс ошибки в cleanup-`pcall` боссов), `duels.lua` + `addon_game_mode.lua` (`completed`/`aborted`, очистка Rot у спарринг-бота), `companions.lua` (очистка Rot у Младшего), `run.lua` & `progression.lua` (терминальные гарды `won`/`lost`, очистка `zeroHeartPlayers`), `horde_ai.lua` & `mirror_copies.lua` (fail-closed `GridNav` + midpoint, строгий фильтр `cast_defensive`/ally-defensive/`visage_grave_chill`), и все 6 модулей ИИ (`boss_ai`, `director`, `greevil_ai`, `observer`, `player_profiler`, `pudge_junior_ai`: `inner_5280` клампинг, fail-closed `GridNav`, защита от `NaN`/отката времени/stale-хендлов).
+
+---
+
+## Базовый релиз Package 7 (`dev/r7-trunk` — `05a049a`)
 
 - **Единая рабочая основа (`ACTIVE_BASE`):** `dev/r7-trunk` (`main` не изменялся, остаётся на `f38d2b796445f9e38dc33f10aef3b407de8aa69d`).
 - **Статус установки (разрешено владельцем 27.12.2026):** **Package 7 (`r7-pkg7-final`) РАЗРЕШЁН владельцем к локальной компиляции и установке Codex** на базе проверенного неизменяемого коммита **`eb875addf3b19d4045dbab855a7c749b50fcaaa1`** (`reviewed_tree_sha = e086b5beb2bc5b59b4d12027bc0a4f92a60fd16b`).
