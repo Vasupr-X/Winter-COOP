@@ -526,7 +526,7 @@ switch ($Action) {
                     if ($lgData.PSObject.Properties.Name -contains "autotest_events" -and $lgData.autotest_events) {
                         foreach ($ev in $lgData.autotest_events) {
                             [void]$stepEvents.Add([string]$ev)
-                            if ([string]$ev -match '(?i)(done|completed|pass|fail|finished)') { $sawDone = $true }
+                            if ([string]$ev -match 'CASE_DONE') { $sawDone = $true }
                         }
                     }
                 }

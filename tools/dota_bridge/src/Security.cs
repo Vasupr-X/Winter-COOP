@@ -39,7 +39,7 @@ namespace WinterCoop.DotaBridge
             TtlMinutes = 30;
             DotaRoot = "";
             ConsoleLogOverride = "";
-            NetconPort = 2121;
+            NetconPort = 29000;
             AllowPeers = new List<IPAddress>();
             AllowRemoteResume = false;
             NoHooks = false;
