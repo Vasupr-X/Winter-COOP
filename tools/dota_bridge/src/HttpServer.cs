@@ -531,6 +531,28 @@ namespace WinterCoop.DotaBridge
                    GetForegroundWindow() == hwnd;
         }
 
+        private bool CheckLiveForegroundOrLocked(NetworkStream stream, string pauseReason, out int status, out string note)
+        {
+            if (LiveDotaForeground())
+            {
+                status = 200;
+                note = "";
+                return true;
+            }
+            if (_killSwitch.IsArmedForTargetFocus)
+            {
+                status = 423;
+                note = "armed_waiting_for_dota_focus";
+                SendJsonError(stream, 423, "armed_waiting_for_dota_focus", null);
+                return false;
+            }
+            _killSwitch.PauseInputByHuman(pauseReason);
+            status = 423;
+            note = pauseReason;
+            SendJsonError(stream, 423, pauseReason, null);
+            return false;
+        }
+
         private int RouteRequest(NetworkStream stream, HttpRequest req, out string note)
         {
             note = "";
@@ -547,12 +569,9 @@ namespace WinterCoop.DotaBridge
                 if (isStrictCapture && p != "/health" && p != "/kill")
                 {
                     if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
-                    if (!LiveDotaForeground())
+                    if (!CheckLiveForegroundOrLocked(stream, "owner_or_focus", out status, out note))
                     {
-                        _killSwitch.PauseInputByHuman("owner_or_focus");
-                        note = "owner_or_focus";
-                        SendJsonError(stream, 423, "owner_or_focus", null);
-                        return 423;
+                        return status;
                     }
                     if (m != "GET" || p != "/capture" || _config.TestTargetPid != 0 ||
                         GetQueryDecoded(req, "run_id", "") != "" ||
@@ -593,6 +612,7 @@ namespace WinterCoop.DotaBridge
                     res["netcon_connected"] = netconLive;
                     res["kill_switch_tripped"] = _killSwitch.KillSwitchTripped;
                     res["input_paused_by_human"] = _killSwitch.InputPausedByHuman;
+                    res["armed_for_dota_focus"] = _killSwitch.IsArmedForTargetFocus;
                     res["hooks_active"] = _killSwitch.HooksActive;
                     res["test_mode"] = (_config.TestTargetPid > 0);
                     res["ttl_remaining_sec"] = Math.Max(0, Math.Round((_security.ExpiresUtc - DateTime.UtcNow).TotalSeconds, 1));
@@ -618,6 +638,7 @@ namespace WinterCoop.DotaBridge
                     res["kill_reason"] = _killSwitch.KillReason;
                     res["input_paused_by_human"] = _killSwitch.InputPausedByHuman;
                     res["input_pause_reason"] = _killSwitch.InputPausedReason;
+                    res["armed_for_dota_focus"] = _killSwitch.IsArmedForTargetFocus;
                     res["hooks_active"] = _killSwitch.HooksActive;
                     res["hook_error"] = _killSwitch.HookError;
                     res["netcon_connected"] = _dota.ProbeNetconConnected();
@@ -791,12 +812,9 @@ namespace WinterCoop.DotaBridge
                             SendJsonError(stream, 400, "invalid_capture_mode", null);
                             return 400;
                         }
-                        if (!LiveDotaForeground())
+                        if (!CheckLiveForegroundOrLocked(stream, "owner_or_focus", out status, out note))
                         {
-                            _killSwitch.PauseInputByHuman("owner_or_focus");
-                            note = "owner_or_focus";
-                            SendJsonError(stream, 423, "owner_or_focus", null);
-                            return 423;
+                            return status;
                         }
                     }
 
@@ -815,12 +833,9 @@ namespace WinterCoop.DotaBridge
                         return status;
                     }
 
-                    if ((isVConsolePilot || isStrictCapture) && !LiveDotaForeground())
+                    if ((isVConsolePilot || isStrictCapture) && !CheckLiveForegroundOrLocked(stream, "focus_lost", out status, out note))
                     {
-                        _killSwitch.PauseInputByHuman("focus_lost");
-                        note = "focus_lost";
-                        SendJsonError(stream, 423, "focus_lost", null);
-                        return 423;
+                        return status;
                     }
 
                     Dictionary<string, string> extraHeaders = new Dictionary<string, string>();
@@ -856,6 +871,7 @@ namespace WinterCoop.DotaBridge
                 if (m == "GET" && p == "/capture/burst")
                 {
                     if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
+                    if (!RequireLease(stream, req, out status)) { note = "lease_denied"; return status; }
                     string mode = (GetQueryDecoded(req, "mode", "auto") ?? "auto").Trim().ToLowerInvariant();
                     if (mode == "dota_jpeg")
                     {
@@ -870,18 +886,33 @@ namespace WinterCoop.DotaBridge
                         return 400;
                     }
 
-                    int count = 6;
-                    int.TryParse(GetQueryDecoded(req, "count", "6"), NumberStyles.Integer, CultureInfo.InvariantCulture, out count);
+                    int count;
+                    if (!int.TryParse(GetQueryDecoded(req, "count", "6"), NumberStyles.Integer, CultureInfo.InvariantCulture, out count))
+                    {
+                        note = "invalid_burst_param";
+                        SendJsonError(stream, 400, "invalid_burst_param", "count");
+                        return 400;
+                    }
                     if (count < 2) count = 2;
                     if (count > 12) count = 12;
 
-                    int intervalMs = 350;
-                    int.TryParse(GetQueryDecoded(req, "interval_ms", "350"), NumberStyles.Integer, CultureInfo.InvariantCulture, out intervalMs);
+                    int intervalMs;
+                    if (!int.TryParse(GetQueryDecoded(req, "interval_ms", "350"), NumberStyles.Integer, CultureInfo.InvariantCulture, out intervalMs))
+                    {
+                        note = "invalid_burst_param";
+                        SendJsonError(stream, 400, "invalid_burst_param", "interval_ms");
+                        return 400;
+                    }
                     if (intervalMs < 150) intervalMs = 150;
                     if (intervalMs > 2000) intervalMs = 2000;
 
-                    int quality = 78;
-                    int.TryParse(GetQueryDecoded(req, "quality", "78"), NumberStyles.Integer, CultureInfo.InvariantCulture, out quality);
+                    int quality;
+                    if (!int.TryParse(GetQueryDecoded(req, "quality", "78"), NumberStyles.Integer, CultureInfo.InvariantCulture, out quality))
+                    {
+                        note = "invalid_burst_param";
+                        SendJsonError(stream, 400, "invalid_burst_param", "quality");
+                        return 400;
+                    }
 
                     if ((count - 1) * intervalMs > 10000)
                     {
@@ -906,7 +937,6 @@ namespace WinterCoop.DotaBridge
 
                     if (saveToRun)
                     {
-                        if (!RequireLease(stream, req, out status)) { note = "lease_denied"; return status; }
                         if (!SecurityManager.IsValidSafeId(runId))
                         {
                             note = "invalid_run_id";
@@ -915,12 +945,9 @@ namespace WinterCoop.DotaBridge
                         }
                     }
 
-                    if (isVConsolePilot && !LiveDotaForeground())
+                    if (isVConsolePilot && !CheckLiveForegroundOrLocked(stream, "owner_or_focus", out status, out note))
                     {
-                        _killSwitch.PauseInputByHuman("owner_or_focus");
-                        note = "owner_or_focus";
-                        SendJsonError(stream, 423, "owner_or_focus", null);
-                        return 423;
+                        return status;
                     }
 
                     List<BurstFrameData> collected = new List<BurstFrameData>(count);
@@ -938,12 +965,9 @@ namespace WinterCoop.DotaBridge
                             while (true)
                             {
                                 if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
-                                if (isVConsolePilot && !LiveDotaForeground())
+                                if (isVConsolePilot && !CheckLiveForegroundOrLocked(stream, "focus_lost", out status, out note))
                                 {
-                                    _killSwitch.PauseInputByHuman("focus_lost");
-                                    note = "focus_lost";
-                                    SendJsonError(stream, 423, "focus_lost", null);
-                                    return 423;
+                                    return status;
                                 }
                                 int elapsedNow = (int)Math.Round((DateTime.UtcNow - burstStartUtc).TotalMilliseconds);
                                 if (elapsedNow >= targetMs || elapsedNow >= 10000) break;
@@ -955,12 +979,9 @@ namespace WinterCoop.DotaBridge
                         }
 
                         if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
-                        if (isVConsolePilot && !LiveDotaForeground())
+                        if (isVConsolePilot && !CheckLiveForegroundOrLocked(stream, "focus_lost", out status, out note))
                         {
-                            _killSwitch.PauseInputByHuman("focus_lost");
-                            note = "focus_lost";
-                            SendJsonError(stream, 423, "focus_lost", null);
-                            return 423;
+                            return status;
                         }
 
                         CaptureResult cr;
@@ -979,12 +1000,9 @@ namespace WinterCoop.DotaBridge
                         prevTMs = tMs;
 
                         if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
-                        if (isVConsolePilot && !LiveDotaForeground())
+                        if (isVConsolePilot && !CheckLiveForegroundOrLocked(stream, "focus_lost", out status, out note))
                         {
-                            _killSwitch.PauseInputByHuman("focus_lost");
-                            note = "focus_lost";
-                            SendJsonError(stream, 423, "focus_lost", null);
-                            return 423;
+                            return status;
                         }
 
                         string savedRel = "";

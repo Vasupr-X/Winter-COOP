@@ -494,6 +494,7 @@ switch ($Action) {
         $lData = $lr.Text | ConvertFrom-Json
         $activeLease = [string]$lData.lease_id
         $activeRun = ""
+        $runFinished = $false
         $dotaLaunched = $false
         $sawDone = $false
         $caseDoneOk = $false
@@ -566,6 +567,8 @@ switch ($Action) {
                                     $suffix = "_${tMs}ms"
                                     $maxStepLen = [Math]::Max(1, 64 - $suffix.Length)
                                     $safeStep = if ($stepName.Length -gt $maxStepLen) { $stepName.Substring(0, $maxStepLen) } else { $stepName }
+                                    $safeStep = $safeStep.TrimEnd('.')
+                                    if (-not $safeStep) { $safeStep = "step" }
                                     $frameId = $safeStep + $suffix
                                     $capQ = "/capture?mode=" + [Uri]::EscapeDataString($CaptureMode) + "&quality=$Quality&run_id=" + [Uri]::EscapeDataString($activeRun) + "&name=" + [Uri]::EscapeDataString($frameId)
                                     $capRes = Invoke-BridgeRaw -Method "GET" -PathAndQuery $capQ -ActiveLeaseId $activeLease
@@ -618,7 +621,8 @@ switch ($Action) {
             }
             $finSummary = "pilot_drow_g2 outcome=$outcome policy=$pilotPolicy case_done_ok=$caseDoneOk focus_lost=$focusLost steps=$($stepEvents.Count) captured=$($stepCaptures.Count) probes=$probeTotal lua_err=$luaErrTotal fileopen_err=$fileOpenErrTotal"
             $finObj = @{ run_id = $activeRun; outcome = $outcome; summary = $finSummary } | ConvertTo-Json -Compress
-            $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/run/finish" -JsonBody $finObj -ActiveLeaseId $activeLease
+            $finResp = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/run/finish" -JsonBody $finObj -ActiveLeaseId $activeLease
+            if ($finResp.StatusCode -eq 200) { $runFinished = $true }
 
             $dl = Download-RunArtifacts -TargetRunId $activeRun -DestDir $OutDir
             $stepsJsonPath = Join-Path $dl.out_dir "pilot_steps.json"
@@ -648,6 +652,15 @@ switch ($Action) {
             if ($outcome -ne "pass") { exit 1 }
             exit 0
         } finally {
+            if ($activeRun -and -not $runFinished) {
+                $earlyOutcome = "fail"
+                $earlySum = "pilot_drow_g2 early_exit outcome=$earlyOutcome policy=$pilotPolicy focus_lost=$focusLost"
+                $earlyFinObj = @{ run_id = $activeRun; outcome = $earlyOutcome; summary = $earlySum } | ConvertTo-Json -Compress
+                try {
+                    $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/run/finish" -JsonBody $earlyFinObj -ActiveLeaseId $activeLease
+                    $runFinished = $true
+                } catch {}
+            }
             if ($dotaLaunched) {
                 try { $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/dota/stop" -JsonBody "{}" -ActiveLeaseId $activeLease } catch {}
             }

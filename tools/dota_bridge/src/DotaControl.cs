@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace WinterCoop.DotaBridge
@@ -45,6 +46,9 @@ namespace WinterCoop.DotaBridge
         private const uint ERROR_INSUFFICIENT_BUFFER = 122;
         private const uint LOOPBACK_NET_ORDER = 0x0100007F; // 127.0.0.1 in network byte order
         private const long MAX_RUN_FILE_BYTES = 25L * 1024L * 1024L;
+        private static readonly Regex WcLineStartRegex = new Regex(
+            @"^(?:\d{1,2}/\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+)?(?:\[(?:VScript|PanoramaScript|Server)\]\s+)?\[WC\]",
+            RegexOptions.Compiled);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct MIB_TCPROW_OWNER_PID
@@ -567,19 +571,30 @@ namespace WinterCoop.DotaBridge
             {
                 bool confirmed = false;
                 byte[] discard = new byte[2048];
+                long baseOffset = logStart;
+                long pollOffset = logStart;
                 DateTime ackDeadline = DateTime.UtcNow.AddMilliseconds(1500);
                 while (!confirmed)
                 {
                     // Drain/discard any incoming VConsole bytes to prevent TCP backpressure without leaking them.
                     int drained = 0;
-                    while (drained < 65536 && stream.DataAvailable)
+                    try
                     {
-                        int n = stream.Read(discard, 0, discard.Length);
-                        if (n <= 0) break;
-                        drained += n;
+                        stream.ReadTimeout = 50;
+                        while (drained < 65536 && stream.DataAvailable)
+                        {
+                            int n = stream.Read(discard, 0, discard.Length);
+                            if (n <= 0) break;
+                            drained += n;
+                        }
+                    }
+                    catch (IOException)
+                    {
+                        // Non-blocking discard drain timed out or peer reset; proceed to console.log poll.
                     }
 
-                    LogTailResult lt = ReadLogs(logStart, 65536, "", false);
+                    long prevPoll = pollOffset;
+                    LogTailResult lt = ReadLogs(pollOffset, 65536, "", false);
                     for (int i = 0; i < lt.Lines.Count && !confirmed; i++)
                     {
                         string line = lt.Lines[i];
@@ -595,6 +610,21 @@ namespace WinterCoop.DotaBridge
                     if (confirmed || DateTime.UtcNow >= ackDeadline)
                     {
                         break;
+                    }
+                    if (lt.Truncated)
+                    {
+                        baseOffset = 0;
+                        pollOffset = Math.Max(0, lt.NextOffset - 256);
+                    }
+                    else if (lt.NextOffset > prevPoll)
+                    {
+                        pollOffset = Math.Max(baseOffset, lt.NextOffset - 256);
+                    }
+
+                    bool hasMore = (lt.NextOffset < lt.FileSize && (lt.Truncated || lt.NextOffset > prevPoll + 256));
+                    if (hasMore)
+                    {
+                        continue;
                     }
                     Thread.Sleep(50);
                 }
@@ -805,7 +835,7 @@ namespace WinterCoop.DotaBridge
                     string line = rawLines[i];
                     if (i == rawLines.Length - 1 && line.Length == 0) continue;
 
-                    bool isWcLine = (line.IndexOf("[WC]", StringComparison.Ordinal) >= 0);
+                    bool isWcLine = WcLineStartRegex.IsMatch(line);
 
                     if (line.IndexOf("Script Runtime Error", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         line.IndexOf("[WC] ERROR", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -819,11 +849,11 @@ namespace WinterCoop.DotaBridge
                         res.FileOpenErrorCount++;
                         if ((!wcLinesOnly || isWcLine) && res.FileOpenErrors.Count < 100) res.FileOpenErrors.Add(line);
                     }
-                    if (line.IndexOf("[WC][PROBE]", StringComparison.Ordinal) >= 0)
+                    if ((!wcLinesOnly || isWcLine) && line.IndexOf("[WC][PROBE]", StringComparison.Ordinal) >= 0)
                     {
                         res.Probes.Add(line);
                     }
-                    if (line.IndexOf("[WC][AUTOTEST]", StringComparison.Ordinal) >= 0)
+                    if ((!wcLinesOnly || isWcLine) && line.IndexOf("[WC][AUTOTEST]", StringComparison.Ordinal) >= 0)
                     {
                         res.AutotestEvents.Add(line);
                     }

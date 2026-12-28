@@ -1110,10 +1110,12 @@ namespace WinterCoop.DotaBridge
                     ImageCodecInfo jpegCodec = GetJpegCodec();
                     if (jpegCodec != null)
                     {
-                        EncoderParameters ep = new EncoderParameters(1);
-                        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
-                        bmp.Save(ms, jpegCodec, ep);
-                        ep.Dispose();
+                        using (EncoderParameters ep = new EncoderParameters(1))
+                        using (EncoderParameter qp = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality))
+                        {
+                            ep.Param[0] = qp;
+                            bmp.Save(ms, jpegCodec, ep);
+                        }
                     }
                     else
                     {
@@ -1150,91 +1152,102 @@ namespace WinterCoop.DotaBridge
             if (quality < 30) quality = 30;
             if (quality > 98) quality = 98;
 
-            int firstW = 1280;
-            int firstH = 720;
             try
             {
-                using (MemoryStream ms0 = new MemoryStream(frames[0].Bytes))
-                using (Bitmap b0 = new Bitmap(ms0))
+                int firstW = 1280;
+                int firstH = 720;
+                try
                 {
-                    if (b0.Width > 0 && b0.Height > 0)
+                    using (MemoryStream ms0 = new MemoryStream(frames[0].Bytes))
+                    using (Bitmap b0 = new Bitmap(ms0))
                     {
-                        firstW = b0.Width;
-                        firstH = b0.Height;
+                        if (b0.Width > 0 && b0.Height > 0)
+                        {
+                            firstW = b0.Width;
+                            firstH = b0.Height;
+                        }
                     }
+                }
+                catch (Exception ex)
+                {
+                    error = "decode_first_frame_failed:" + ex.Message;
+                    return false;
+                }
+
+                int cols = frames.Count <= 4 ? 2 : 3;
+                int rows = (frames.Count + cols - 1) / cols;
+                const int targetWidth = 1280;
+                const int pad = 8;
+                int cellW = (targetWidth - pad * (cols + 1)) / cols;
+                double aspect = (double)firstH / (double)firstW;
+                int cellH = (int)Math.Round(cellW * aspect);
+                if (cellH < 120) cellH = 120;
+                if (cellH > 480) cellH = 480;
+
+                sheetWidth = pad + cols * (cellW + pad);
+                sheetHeight = pad + rows * (cellH + pad);
+
+                using (Bitmap sheet = new Bitmap(sheetWidth, sheetHeight, PixelFormat.Format24bppRgb))
+                using (Graphics g = Graphics.FromImage(sheet))
+                using (Font labelFont = new Font("Segoe UI", 12f, FontStyle.Bold))
+                using (Brush bgBrush = new SolidBrush(Color.FromArgb(200, 0, 0, 0)))
+                using (Brush textBrush = new SolidBrush(Color.White))
+                using (Pen borderPen = new Pen(Color.FromArgb(90, 100, 120), 1f))
+                {
+                    g.Clear(Color.FromArgb(22, 24, 28));
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+                    for (int i = 0; i < frames.Count; i++)
+                    {
+                        BurstFrameData fr = frames[i];
+                        int col = i % cols;
+                        int row = i / cols;
+                        int x = pad + col * (cellW + pad);
+                        int y = pad + row * (cellH + pad);
+                        Rectangle tileRect = new Rectangle(x, y, cellW, cellH);
+
+                        using (Brush tileBg = new SolidBrush(Color.Black))
+                        {
+                            g.FillRectangle(tileBg, tileRect);
+                        }
+
+                        using (MemoryStream fms = new MemoryStream(fr.Bytes))
+                        using (Bitmap src = new Bitmap(fms))
+                        {
+                            double scaleX = (double)cellW / (double)src.Width;
+                            double scaleY = (double)cellH / (double)src.Height;
+                            double scale = Math.Min(scaleX, scaleY);
+                            int drawW = Math.Max(1, (int)Math.Round(src.Width * scale));
+                            int drawH = Math.Max(1, (int)Math.Round(src.Height * scale));
+                            int drawX = x + (cellW - drawW) / 2;
+                            int drawY = y + (cellH - drawH) / 2;
+                            g.DrawImage(src, new Rectangle(drawX, drawY, drawW, drawH));
+                        }
+
+                        g.DrawRectangle(borderPen, x, y, cellW - 1, cellH - 1);
+
+                        string label = string.Format(CultureInfo.InvariantCulture, "#{0} +{1}ms", fr.Index, fr.TMs);
+                        SizeF sz = g.MeasureString(label, labelFont);
+                        int badgeW = (int)Math.Ceiling(sz.Width) + 12;
+                        int badgeH = (int)Math.Ceiling(sz.Height) + 4;
+                        g.FillRectangle(bgBrush, x + 6, y + 6, badgeW, badgeH);
+                        g.DrawString(label, labelFont, textBrush, (float)(x + 12), (float)(y + 8));
+                    }
+
+                    CaptureResult encoded = EncodeBitmap(sheet, "jpeg", quality, "contact_sheet", ComputeNonBlackRatio(sheet), "");
+                    jpegBytes = encoded.Bytes;
+                    return true;
                 }
             }
             catch (Exception ex)
             {
-                error = "decode_first_frame_failed:" + ex.Message;
+                jpegBytes = null;
+                sheetWidth = 0;
+                sheetHeight = 0;
+                error = "contact_sheet_exception:" + ex.Message;
                 return false;
-            }
-
-            int cols = frames.Count <= 4 ? 2 : 3;
-            int rows = (frames.Count + cols - 1) / cols;
-            const int targetWidth = 1280;
-            const int pad = 8;
-            int cellW = (targetWidth - pad * (cols + 1)) / cols;
-            double aspect = (double)firstH / (double)firstW;
-            int cellH = (int)Math.Round(cellW * aspect);
-            if (cellH < 120) cellH = 120;
-            if (cellH > 480) cellH = 480;
-
-            sheetWidth = pad + cols * (cellW + pad);
-            sheetHeight = pad + rows * (cellH + pad);
-
-            using (Bitmap sheet = new Bitmap(sheetWidth, sheetHeight, PixelFormat.Format24bppRgb))
-            using (Graphics g = Graphics.FromImage(sheet))
-            using (Font labelFont = new Font("Segoe UI", 12f, FontStyle.Bold))
-            using (Brush bgBrush = new SolidBrush(Color.FromArgb(200, 0, 0, 0)))
-            using (Brush textBrush = new SolidBrush(Color.White))
-            using (Pen borderPen = new Pen(Color.FromArgb(90, 100, 120), 1f))
-            {
-                g.Clear(Color.FromArgb(22, 24, 28));
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-
-                for (int i = 0; i < frames.Count; i++)
-                {
-                    BurstFrameData fr = frames[i];
-                    int col = i % cols;
-                    int row = i / cols;
-                    int x = pad + col * (cellW + pad);
-                    int y = pad + row * (cellH + pad);
-                    Rectangle tileRect = new Rectangle(x, y, cellW, cellH);
-
-                    using (Brush tileBg = new SolidBrush(Color.Black))
-                    {
-                        g.FillRectangle(tileBg, tileRect);
-                    }
-
-                    using (MemoryStream fms = new MemoryStream(fr.Bytes))
-                    using (Bitmap src = new Bitmap(fms))
-                    {
-                        double scaleX = (double)cellW / (double)src.Width;
-                        double scaleY = (double)cellH / (double)src.Height;
-                        double scale = Math.Min(scaleX, scaleY);
-                        int drawW = Math.Max(1, (int)Math.Round(src.Width * scale));
-                        int drawH = Math.Max(1, (int)Math.Round(src.Height * scale));
-                        int drawX = x + (cellW - drawW) / 2;
-                        int drawY = y + (cellH - drawH) / 2;
-                        g.DrawImage(src, new Rectangle(drawX, drawY, drawW, drawH));
-                    }
-
-                    g.DrawRectangle(borderPen, x, y, cellW - 1, cellH - 1);
-
-                    string label = string.Format(CultureInfo.InvariantCulture, "#{0} +{1}ms", fr.Index, fr.TMs);
-                    SizeF sz = g.MeasureString(label, labelFont);
-                    int badgeW = (int)Math.Ceiling(sz.Width) + 12;
-                    int badgeH = (int)Math.Ceiling(sz.Height) + 4;
-                    g.FillRectangle(bgBrush, x + 6, y + 6, badgeW, badgeH);
-                    g.DrawString(label, labelFont, textBrush, (float)(x + 12), (float)(y + 8));
-                }
-
-                CaptureResult encoded = EncodeBitmap(sheet, "jpeg", quality, "contact_sheet", ComputeNonBlackRatio(sheet), "");
-                jpegBytes = encoded.Bytes;
-                return true;
             }
         }
 

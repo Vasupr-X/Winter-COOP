@@ -56,6 +56,16 @@ namespace WinterCoop.DotaBridge
 
                 killSwitch.ActiveLeaseCheck = delegate() { return leases.HasActiveLeaseFast; };
                 killSwitch.ActiveLeaseIdGetter = delegate() { return leases.ActiveLeaseIdFast; };
+                killSwitch.TargetForegroundChecker = delegate(IntPtr h)
+                {
+                    IntPtr th;
+                    int pid;
+                    string n, e;
+                    return h != IntPtr.Zero &&
+                        capture.ResolveTargetWindow(out th, out pid, out n, out e) &&
+                        th == h &&
+                        capture.VerifyTargetWindow(th, pid);
+                };
                 leases.OnNewLeaseGranted = delegate(string leaseId, string agentId)
                 {
                     string prefix = agentId + ":" + leaseId.Substring(0, Math.Min(8, leaseId.Length));
@@ -95,6 +105,12 @@ namespace WinterCoop.DotaBridge
 
                 PrintBanner(config, security, killSwitch);
 
+                if (!config.NoHooks && killSwitch.HooksActive)
+                {
+                    Console.WriteLine("[BRIDGE] ARMED (15s): click/Alt-Tab into Dota 2 window now to activate remote testing! (Any later focus switch, key press, or mouse move >80px pauses immediately.)");
+                    killSwitch.ArmForTargetFocus(15);
+                }
+
                 // Interactive console listener (only when not redirected)
                 if (!Console.IsInputRedirected)
                 {
@@ -118,7 +134,12 @@ namespace WinterCoop.DotaBridge
                                 }
                                 else if (trimmed == "" || trimmed == "r" || trimmed == "resume")
                                 {
-                                    if (killSwitch.InputPausedByHuman)
+                                    if (!config.NoHooks && killSwitch.HooksActive)
+                                    {
+                                        Console.WriteLine("[BRIDGE] ARMED (15s): click/Alt-Tab into Dota 2 window now to activate remote testing! (Any later focus switch, key press, or mouse move >80px pauses immediately.)");
+                                        killSwitch.ArmForTargetFocus(15);
+                                    }
+                                    else if (killSwitch.InputPausedByHuman)
                                     {
                                         killSwitch.ResumeInput("local_console");
                                         Console.ForegroundColor = ConsoleColor.Green;

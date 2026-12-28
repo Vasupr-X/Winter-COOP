@@ -405,6 +405,7 @@ local function run()
   local runState = { phase = "test_idle", round = 1, lives = { [0] = 3 } }
   local spawnedWolves = {}
   local mockBaselineStuck = false
+  local mockBaselineShort = false
   local mockPostCleanupStuck = false
   local mockWolfPassesWall = false
   local mockHeroTeleport = false
@@ -458,7 +459,11 @@ local function run()
      if hasWall and not mockWolfPassesWall then
       -- Blocked by active Ice Shards wall at x=760
       w._pos = makeVec(715, 0, target.z)
+     elseif isBaseline and mockBaselineShort then
+      -- Moves >=100 units (620 -> 740), past old 700 gate, but fails tightened >780 wall-plane crossing check
+      w._pos = makeVec(740, target.y, target.z)
      else
+      -- Normal wolf travel: 620 + 310 * 0.8 = 868 > 780 (strictly crosses wall plane x=760)
       local dx = target.x - w._pos.x
       local step = math.min(math.abs(dx), w._speed * 0.8)
       w._pos = makeVec(w._pos.x + (dx >= 0 and step or -step), target.y, target.z)
@@ -927,6 +932,17 @@ local function run()
   assert(#arena.foes == 0 and spawnedWolves[1] and spawnedWolves[1]._null, "baseline failure must remove test wolf")
   assert(fakeTT.rules.enemyAiEnabled == true, "baseline failure must restore enemyAiEnabled=true")
   mockBaselineStuck = false
+
+  -- 6c-ii. Negative regression 2b: Wolf moves 120 units (620 -> 740) without crossing wall plane (x > 780) -> ok=false
+  mockBaselineShort = true
+  logs = {}
+  consoleCmds = {}
+  spawnedWolves = {}
+  wallCleanedCount = 0
+  registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
+  advanceTo(now + 5.0)
+  assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false baseline_unit_did_not_move"), "drow_g2 must fail when wolf stops at x=740 (<= 780); logs=" .. table.concat(logs, " | "))
+  mockBaselineShort = false
 
   -- 6d. Negative regression 3: Wall leaks obstructions/models on cleanup -> ok=false (cleanEnd=false)
   wallShouldLeak = true

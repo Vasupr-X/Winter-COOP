@@ -396,11 +396,11 @@ try {
     $healthRaw = & powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -Action health
     $hExit = $LASTEXITCODE
     $healthObj = $healthRaw | ConvertFrom-Json
-    Assert-Test ($hExit -eq 0 -and $healthObj.ok -eq $true -and $healthObj.netcon_connected -eq $true) "GET /health via remote_client.ps1 (netcon_connected=true)" "hooks=$($healthObj.hooks_active)"
+    Assert-Test ($hExit -eq 0 -and $healthObj.ok -eq $true -and $healthObj.netcon_connected -eq $true -and ($healthObj.PSObject.Properties.Name -contains "armed_for_dota_focus")) "GET /health via remote_client.ps1 (netcon_connected=true, armed_for_dota_focus exposed)" "hooks=$($healthObj.hooks_active) armed=$($healthObj.armed_for_dota_focus)"
 
     $rStatus = Invoke-HttpRaw -Url "$baseUrl/status" -Token $token
     $statusObj = $rStatus.Text | ConvertFrom-Json
-    Assert-Test ($rStatus.StatusCode -eq 200 -and $statusObj.dota.dota_root -eq $mockDotaRoot -and $statusObj.dota.console_log_path -eq $testLogPath) "GET /status -> 200 with exact paths containing spaces" "dota_root=$($statusObj.dota.dota_root)"
+    Assert-Test ($rStatus.StatusCode -eq 200 -and $statusObj.dota.dota_root -eq $mockDotaRoot -and $statusObj.dota.console_log_path -eq $testLogPath -and ($statusObj.PSObject.Properties.Name -contains "armed_for_dota_focus")) "GET /status -> 200 with exact paths containing spaces & armed_for_dota_focus" "dota_root=$($statusObj.dota.dota_root) armed=$($statusObj.armed_for_dota_focus)"
 
     # Pre-auth Expect: 100-continue must return 401 immediately WITHOUT 100 Continue!
     $tcpPreAuth = New-Object System.Net.Sockets.TcpClient
@@ -722,6 +722,88 @@ try {
         $psPause.Dispose()
     }
 
+    # M2: Deterministic in-process KillSwitch arming, foreground, key, hotkey, and mouse tests
+    $dotaHwnd = [IntPtr]0x12345
+    $otherHwnd = [IntPtr]0x67890
+    $ksDet = New-Object WinterCoop.DotaBridge.KillSwitch($false, $false)
+    $ksDetMouse = New-Object WinterCoop.DotaBridge.KillSwitch($false, $false)
+    try {
+        $fgChecker = [Func[IntPtr, bool]]{
+            param($h)
+            return ($h.ToInt64() -eq 0x12345)
+        }
+        $ksDet.TargetForegroundChecker = $fgChecker
+
+        # 1. ArmForTargetFocus(15) -> armed=true, paused=true
+        $ksDet.ArmForTargetFocus(15)
+        Assert-Test ($ksDet.IsArmedForTargetFocus -and $ksDet.InputPausedByHuman) "M2-1: ArmForTargetFocus(15) sets armed=true and keeps input paused" "armed=$($ksDet.IsArmedForTargetFocus) paused=$($ksDet.InputPausedByHuman) reason=$($ksDet.InputPausedReason)"
+
+        # 2. HandleForegroundEvent(otherHwnd) while armed -> stays paused (foreground_changed), disarmed
+        $ksDet.HandleForegroundEvent($otherHwnd)
+        Assert-Test ((-not $ksDet.IsArmedForTargetFocus) -and $ksDet.InputPausedByHuman -and $ksDet.InputPausedReason -eq "foreground_changed") "M2-2: Non-target foreground event disarms and pauses with foreground_changed" "armed=$($ksDet.IsArmedForTargetFocus) reason=$($ksDet.InputPausedReason)"
+
+        # 3. Re-arm -> HandleForegroundEvent(dotaHwnd) -> unpaused and disarmed
+        $ksDet.ArmForTargetFocus(15)
+        $ksDet.HandleForegroundEvent($dotaHwnd)
+        Assert-Test ((-not $ksDet.IsArmedForTargetFocus) -and (-not $ksDet.InputPausedByHuman)) "M2-3: Target Dota 2 focus activates session (unpaused + disarmed)" "armed=$($ksDet.IsArmedForTargetFocus) paused=$($ksDet.InputPausedByHuman)"
+
+        # 4. Subsequent HandleForegroundEvent(otherHwnd) -> immediately re-paused (foreground_changed)
+        $ksDet.HandleForegroundEvent($otherHwnd)
+        Assert-Test ($ksDet.InputPausedByHuman -and $ksDet.InputPausedReason -eq "foreground_changed") "M2-4: Subsequent focus switch immediately re-pauses (foreground_changed)" "reason=$($ksDet.InputPausedReason)"
+
+        # 5. Re-arm -> focus Dota -> physical VK_A pauses (owner_key); injected VK_A stays unpaused
+        $ksDet.ArmForTargetFocus(15)
+        $ksDet.HandleForegroundEvent($dotaHwnd)
+        $null = $ksDet.HandleKeyEvent(0x41, $true, $false, $true)
+        $injKeyOk = (-not $ksDet.InputPausedByHuman)
+        $null = $ksDet.HandleKeyEvent(0x41, $true, $false, $false)
+        $physKeyPaused = ($ksDet.InputPausedByHuman -and $ksDet.InputPausedReason -eq "owner_key")
+        Assert-Test ($injKeyOk -and $physKeyPaused) "M2-5: Injected key stays active; physical key pauses (owner_key)" "injOk=$injKeyOk physPaused=$physKeyPaused reason=$($ksDet.InputPausedReason)"
+
+        # 6. Ctrl+Alt+F12 trips irreversible KillSwitchTripped=true
+        $null = $ksDet.HandleKeyEvent(0xA2, $true, $false, $false) # VK_LCONTROL
+        $null = $ksDet.HandleKeyEvent(0xA4, $true, $false, $false) # VK_LMENU
+        $trippedRet = $ksDet.HandleKeyEvent(0x7B, $true, $false, $false) # VK_F12
+        $resumeDenied = (-not $ksDet.ResumeInput("try_after_kill"))
+        Assert-Test ($trippedRet -and $ksDet.KillSwitchTripped -and $resumeDenied) "M2-6: Ctrl+Alt+F12 trips irreversible kill switch" "tripped=$($ksDet.KillSwitchTripped) resumeDenied=$resumeDenied reason=$($ksDet.KillReason)"
+
+        # 7. Mouse events: injected click stays active; physical click pauses (owner_mouse)
+        $ksDetMouse.TargetForegroundChecker = $fgChecker
+        $ksDetMouse.ArmForTargetFocus(15)
+        $ksDetMouse.HandleForegroundEvent($dotaHwnd)
+        $ksDetMouse.HandleMouseEvent(0x0201, 100, 100, $true) # WM_LBUTTONDOWN injected
+        $injMouseOk = (-not $ksDetMouse.InputPausedByHuman)
+        $ksDetMouse.HandleMouseEvent(0x0201, 100, 100, $false) # WM_LBUTTONDOWN physical
+        $physMousePaused = ($ksDetMouse.InputPausedByHuman -and $ksDetMouse.InputPausedReason -eq "owner_mouse")
+        Assert-Test ($injMouseOk -and $physMousePaused) "M2-7: Injected click stays active; physical click pauses (owner_mouse)" "injOk=$injMouseOk physPaused=$physMousePaused reason=$($ksDetMouse.InputPausedReason)"
+    } finally {
+        $ksDet.Dispose()
+        $ksDetMouse.Dispose()
+    }
+
+    # Minor #5: ComposeContactSheet returns false + error instead of throwing on corrupt frame(s)
+    Add-Type -AssemblyName System.Drawing
+    $badFirstFrames = New-Object 'System.Collections.Generic.List[WinterCoop.DotaBridge.BurstFrameData]'
+    $badFd1 = New-Object WinterCoop.DotaBridge.BurstFrameData
+    $badFd1.Index = 1; $badFd1.TMs = 0; $badFd1.Bytes = [byte[]]@(1, 2, 3, 4)
+    $badFirstFrames.Add($badFd1)
+    [byte[]]$csOut = $null; [int]$csW = 0; [int]$csH = 0; [string]$csErr = $null
+    $csOk1 = [WinterCoop.DotaBridge.CaptureManager]::ComposeContactSheet($badFirstFrames, 78, [ref]$csOut, [ref]$csW, [ref]$csH, [ref]$csErr)
+    Assert-Test ((-not $csOk1) -and (-not [string]::IsNullOrEmpty($csErr))) "Minor #5: ComposeContactSheet returns false + error on corrupt first frame" "err=$csErr"
+
+    $tinyMs = New-Object System.IO.MemoryStream
+    $tinyBmp = New-Object System.Drawing.Bitmap(16, 16)
+    try { $tinyBmp.Save($tinyMs, [System.Drawing.Imaging.ImageFormat]::Jpeg); $tinyJpg = $tinyMs.ToArray() } finally { $tinyBmp.Dispose(); $tinyMs.Dispose() }
+    $badSecondFrames = New-Object 'System.Collections.Generic.List[WinterCoop.DotaBridge.BurstFrameData]'
+    $goodFd = New-Object WinterCoop.DotaBridge.BurstFrameData
+    $goodFd.Index = 1; $goodFd.TMs = 0; $goodFd.Bytes = $tinyJpg
+    $badFd2 = New-Object WinterCoop.DotaBridge.BurstFrameData
+    $badFd2.Index = 2; $badFd2.TMs = 200; $badFd2.Bytes = [byte[]]@(9, 8, 7, 6)
+    $badSecondFrames.Add($goodFd); $badSecondFrames.Add($badFd2)
+    $csOut = $null; $csW = 0; $csH = 0; $csErr = $null
+    $csOk2 = [WinterCoop.DotaBridge.CaptureManager]::ComposeContactSheet($badSecondFrames, 78, [ref]$csOut, [ref]$csW, [ref]$csH, [ref]$csErr)
+    Assert-Test ((-not $csOk2) -and ($csErr -like 'contact_sheet_exception:*')) "Minor #5: ComposeContactSheet catches corrupt second frame cleanly" "err=$csErr"
+
     Write-Host ""
     Write-Host "=== 10. Run Artifact Lifecycle, Path Traversal Block & Download ==="
     $rsRaw = & powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -LeaseId $leaseB -RunId "run_selftest_01" -AutotestCase "drow_g2" -Summary "bridge e2e" -Action run_start
@@ -758,9 +840,19 @@ try {
 
     Write-Host ""
     Write-Host "=== 10b. Burst Capture + Compact Contact Sheet (GET /capture/burst) ==="
+    # M1: Unleased GET /capture/burst MUST return 409 Conflict unconditionally (even without run_id!)
+    $rBurstNoLease = Invoke-HttpRaw -Url "$baseUrl/capture/burst?count=2&interval_ms=200&mode=auto" -Token $token
+    Assert-Test ($rBurstNoLease.StatusCode -eq 409) "M1: Unleased GET /capture/burst -> 409 Conflict" "status=$($rBurstNoLease.StatusCode) resp=$($rBurstNoLease.Text)"
+
     $brsStartRaw = & powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -LeaseId $leaseB -RunId "run_burst_01" -AutotestCase "burst_test" -Summary "burst e2e" -Action run_start
     $brsStartObj = $brsStartRaw | ConvertFrom-Json
     Assert-Test ($brsStartObj.ok -eq $true) "POST /run/start for burst capture"
+
+    # Minor #6: Non-numeric query params rejected with 400 invalid_burst_param
+    foreach ($badBp in @("count=abc&interval_ms=200", "count=2&interval_ms=xyz", "count=2&interval_ms=200&quality=bad")) {
+        $rBadBp = Invoke-HttpRaw -Url "$baseUrl/capture/burst?$badBp" -Token $token -LeaseId $leaseB
+        Assert-Test ($rBadBp.StatusCode -eq 400 -and $rBadBp.Text -match 'invalid_burst_param') "Minor #6: Burst invalid param ($badBp) -> 400 invalid_burst_param" "resp=$($rBadBp.Text)"
+    }
 
     $rBurstBudget = Invoke-HttpRaw -Url "$baseUrl/capture/burst?count=12&interval_ms=2000&mode=auto" -Token $token -LeaseId $leaseB
     Assert-Test ($rBurstBudget.StatusCode -eq 400 -and $rBurstBudget.Text -match 'burst_budget_exceeded') "Burst budget > 10000ms rejected -> 400 burst_budget_exceeded" "resp=$($rBurstBudget.Text)"
@@ -919,7 +1011,9 @@ try {
 
             if (-not (Test-Path $NoAckFlag)) {
                 if ($cmd -eq "wc_probe") {
-                    [System.IO.File]::AppendAllText($LogPath, "[WC][PROBE] {`"ok`":true,`"src`":`"vc2`"}`r`n", (New-Object System.Text.UTF8Encoding($false)))
+                    # Write >68 KB noise burst BEFORE marker to verify chunk-advancing pollOffset + 256-byte overlap!
+                    $burstNoise = ("NOISE_PADDING_LINE_0123456789ABCDEF0123456789ABCDEF`r`n") * 1400
+                    [System.IO.File]::AppendAllText($LogPath, ($burstNoise + "[WC][PROBE] {`"ok`":true,`"src`":`"vc2`"}`r`n"), (New-Object System.Text.UTF8Encoding($false)))
                 } elseif ($cmd -eq "wc_autotest drow_g2") {
                     [System.IO.File]::AppendAllText($LogPath, "[WC][AUTOTEST] CASE_START case=drow_g2`r`n", (New-Object System.Text.UTF8Encoding($false)))
                 } elseif ($cmd -eq "wc_autotest stop") {
@@ -1006,7 +1100,10 @@ try {
         "NON_WC_SECRET_LINE_1",
         "Script Runtime Error: NON_WC_SECRET_ERR",
         "ERROR_FILEOPEN: NON_WC_SECRET_FILE",
+        "12/28 23:52:02 [Server] Player1: hello [WC] CHAT_LEAK_SECRET",
+        "Player2: [WC][PROBE] FAKE_CHAT_PROBE",
         "[WC] allowed info line",
+        "12/28 23:52:02 [VScript] [WC] valid timestamped line",
         "[WC][PROBE] {`"ok`":true}",
         "[WC][AUTOTEST] CASE_START case=drow_g2"
     ) -join "`r`n"
@@ -1014,13 +1111,13 @@ try {
 
     $plg = Invoke-HttpRaw -Url "$baseUrl3/logs?since_offset=0&max_bytes=65536" -Token $tok3
     $plgObj = $plg.Text | ConvertFrom-Json
-    $noNonWcLeak = ($plg.Text -notmatch 'NON_WC_SECRET') -and ($plg.Text -notmatch 'Boot secret line')
-    Assert-Test ($plg.StatusCode -eq 200 -and $noNonWcLeak -and $plgObj.lines.Count -eq 3 -and $plgObj.lua_errors -eq 1 -and $plgObj.fileopen_errors -eq 1 -and $plgObj.lua_error_samples.Count -eq 0 -and $plgObj.fileopen_error_samples.Count -eq 0) "vconsole_pilot /logs strictly filters to [WC] lines with zero non-[WC] leakage" "lines=$($plgObj.lines.Count) luaCnt=$($plgObj.lua_errors) foCnt=$($plgObj.fileopen_errors)"
+    $noNonWcLeak = ($plg.Text -notmatch 'NON_WC_SECRET') -and ($plg.Text -notmatch 'Boot secret line') -and ($plg.Text -notmatch 'CHAT_LEAK_SECRET') -and ($plg.Text -notmatch 'FAKE_CHAT_PROBE')
+    Assert-Test ($plg.StatusCode -eq 200 -and $noNonWcLeak -and $plgObj.lines.Count -eq 4 -and $plgObj.probes.Count -eq 1 -and $plgObj.lua_errors -eq 1 -and $plgObj.fileopen_errors -eq 1 -and $plgObj.lua_error_samples.Count -eq 0 -and $plgObj.fileopen_error_samples.Count -eq 0) "vconsole_pilot /logs strictly filters to start-anchored [WC] lines (zero chat/mid-line leak)" "lines=$($plgObj.lines.Count) probes=$($plgObj.probes.Count) luaCnt=$($plgObj.lua_errors) foCnt=$($plgObj.fileopen_errors)"
 
     # /run/finish console.log artifact MUST also filter non-[WC] lines in vconsole_pilot
     $null = Invoke-HttpRaw -Url "$baseUrl3/run/finish" -Method "POST" -Token $tok3 -LeaseId $lease3 -Body '{"run_id":"pilot_log_test","outcome":"pass"}'
     $rfLog = Invoke-HttpRaw -Url "$baseUrl3/run/file?run_id=pilot_log_test&path=console.log" -Token $tok3
-    Assert-Test ($rfLog.StatusCode -eq 200 -and ($rfLog.Text -notmatch 'NON_WC_SECRET') -and ($rfLog.Text -match '\[WC\]\[PROBE\]')) "vconsole_pilot /run/finish console.log filters non-[WC] lines"
+    Assert-Test ($rfLog.StatusCode -eq 200 -and ($rfLog.Text -notmatch 'NON_WC_SECRET') -and ($rfLog.Text -notmatch 'CHAT_LEAK_SECRET') -and ($rfLog.Text -match 'valid timestamped line') -and ($rfLog.Text -match '\[WC\]\[PROBE\]')) "vconsole_pilot /run/finish console.log filters non-[WC] & mid-line chat [WC]"
 
     # Valid VConsole2 binary roundtrips: wc_probe, wc_autotest drow_g2, wc_autotest stop
     foreach ($vcCmd in @("wc_probe", "wc_autotest drow_g2", "wc_autotest stop")) {

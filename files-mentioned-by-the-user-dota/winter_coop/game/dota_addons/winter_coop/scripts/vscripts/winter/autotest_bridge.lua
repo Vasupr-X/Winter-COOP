@@ -1108,7 +1108,7 @@ local function runDrowG2(run)
     local baseEnd = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
     local baseDisp = (baseStart and baseEnd) and round(dist2D(baseStart, baseEnd), 1) or -1
     local baseEndX = baseEnd and round(baseEnd.x - c.x, 1) or -9999
-    local baselineMoveOk = (baseMoved == true and baseEnd ~= nil and baseDisp >= 100 and baseEndX > 700)
+    local baselineMoveOk = (baseMoved == true and baseEnd ~= nil and baseDisp >= 100 and baseEndX > 780)
     logLine("BASELINE_MOVE", string.format(
      "case=drow_g2 moved=%s startX=%.1f endX=%.1f disp=%.1f speed=%.1f hasMoveCap=%s baselineMoveOk=%s",
      tostring(baseMoved), baseStart and (baseStart.x - c.x) or -9999, baseEndX, baseDisp, idealSpeed, tostring(hasMoveCap), tostring(baselineMoveOk)
@@ -1228,7 +1228,7 @@ local function runDrowG2(run)
         local postEnd = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
         local postDisp = (postStart and postEnd) and round(dist2D(postStart, postEnd), 1) or -1
         local postEndX = postEnd and round(postEnd.x - c.x, 1) or -9999
-        local postCleanupMoveOk = (postMoved == true and isAliveEnt(wolf) and postEnd ~= nil and postDisp >= 100 and postEndX > 700)
+        local postCleanupMoveOk = (postMoved == true and isAliveEnt(wolf) and postEnd ~= nil and postDisp >= 100 and postEndX > 780)
         logLine("STEP", "case=drow_g2 step=05_post_cleanup_move")
         Bridge.emitProbe("drow_g2")
         logLine("POST_CLEANUP_MOVE", string.format(

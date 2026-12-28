@@ -110,6 +110,9 @@ namespace WinterCoop.DotaBridge
         [DllImport("kernel32.dll")]
         private static extern uint GetCurrentThreadId();
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
         private sealed class PendingEvent
         {
             public bool IsKill;
@@ -130,12 +133,13 @@ namespace WinterCoop.DotaBridge
         private string _pauseReason = "";
         private DateTime? _pausedUtc;
         private string _pausedLeaseId = "";
+        private DateTime _armedUntilUtc = DateTime.MinValue;
         private long _lastRemoteInputTicks;
 
-        private bool _lCtrlDown;
-        private bool _rCtrlDown;
-        private bool _lAltDown;
-        private bool _rAltDown;
+        private volatile bool _lCtrlDown;
+        private volatile bool _rCtrlDown;
+        private volatile bool _lAltDown;
+        private volatile bool _rAltDown;
         private bool _hasMouseAnchor;
         private int _anchorX;
         private int _anchorY;
@@ -155,6 +159,7 @@ namespace WinterCoop.DotaBridge
 
         public Func<bool> ActiveLeaseCheck;
         public Func<string> ActiveLeaseIdGetter;
+        public Func<IntPtr, bool> TargetForegroundChecker;
         public Action<string> OnKillTripped;
         public Action<string> OnInputPaused;
 
@@ -232,6 +237,16 @@ namespace WinterCoop.DotaBridge
 
         public bool KillSwitchTripped { get { return _killTripped; } }
         public bool InputPausedByHuman { get { return _inputPaused; } }
+        public bool IsArmedForTargetFocus
+        {
+            get
+            {
+                lock (_stateLock)
+                {
+                    return !_killTripped && _inputPaused && _armedUntilUtc != DateTime.MinValue && DateTime.UtcNow < _armedUntilUtc;
+                }
+            }
+        }
         public bool HooksActive { get { return _hooksActive; } }
         public string HookError { get { return _hookError; } }
 
@@ -264,12 +279,66 @@ namespace WinterCoop.DotaBridge
             }
         }
 
+        public void ArmForTargetFocus(int windowSeconds = 15)
+        {
+            if (windowSeconds < 1) windowSeconds = 1;
+            if (_killTripped) return;
+
+            bool alreadyFocused = false;
+            Func<IntPtr, bool> checker = TargetForegroundChecker;
+            if (checker != null)
+            {
+                try
+                {
+                    IntPtr fg = GetForegroundWindow();
+                    if (fg != IntPtr.Zero && checker(fg))
+                    {
+                        alreadyFocused = true;
+                    }
+                }
+                catch
+                {
+                    alreadyFocused = false;
+                }
+            }
+
+            bool activatedNow = false;
+            lock (_stateLock)
+            {
+                if (_killTripped) return;
+                if (alreadyFocused)
+                {
+                    _armedUntilUtc = DateTime.MinValue;
+                    _inputPaused = false;
+                    _pauseReason = "";
+                    _pausedUtc = null;
+                    _pausedLeaseId = "";
+                    _hasMouseAnchor = false;
+                    activatedNow = true;
+                }
+                else
+                {
+                    _armedUntilUtc = DateTime.UtcNow.AddSeconds(windowSeconds);
+                    _inputPaused = true;
+                    _pauseReason = "armed_waiting_for_dota_focus";
+                    _pausedUtc = DateTime.UtcNow;
+                    _hasMouseAnchor = false;
+                }
+            }
+
+            if (activatedNow)
+            {
+                Console.WriteLine("[KILLSWITCH] ARMED -> Target Dota 2 focused; remote session ACTIVE.");
+            }
+        }
+
         public void Trip(string reason)
         {
             string captured = string.IsNullOrEmpty(reason) ? "unspecified" : reason;
             bool newlyTripped = false;
             lock (_stateLock)
             {
+                _armedUntilUtc = DateTime.MinValue;
                 if (!_killTripped)
                 {
                     _killTripped = true;
@@ -298,7 +367,9 @@ namespace WinterCoop.DotaBridge
             bool newlyPaused = false;
             lock (_stateLock)
             {
-                if (!_killTripped && !_inputPaused)
+                bool wasArmedWaiting = (_armedUntilUtc != DateTime.MinValue && _pauseReason == "armed_waiting_for_dota_focus");
+                _armedUntilUtc = DateTime.MinValue;
+                if (!_killTripped && (!_inputPaused || wasArmedWaiting))
                 {
                     _inputPaused = true;
                     _pauseReason = captured;
@@ -319,6 +390,7 @@ namespace WinterCoop.DotaBridge
             lock (_stateLock)
             {
                 if (_killTripped) return false;
+                _armedUntilUtc = DateTime.MinValue;
                 if (!_inputPaused) return true;
                 _inputPaused = false;
                 _pauseReason = "";
@@ -335,7 +407,7 @@ namespace WinterCoop.DotaBridge
             if (!_allowRemoteResume) return;
             lock (_stateLock)
             {
-                if (_killTripped || !_inputPaused) return;
+                if (_killTripped || !_inputPaused || _armedUntilUtc != DateTime.MinValue) return;
                 if (!string.IsNullOrEmpty(leaseId) && leaseId != _pausedLeaseId)
                 {
                     _inputPaused = false;
@@ -347,11 +419,144 @@ namespace WinterCoop.DotaBridge
             }
         }
 
+        public void HandleForegroundEvent(IntPtr hwnd)
+        {
+            bool isArmed;
+            lock (_stateLock)
+            {
+                if (_killTripped) return;
+                isArmed = (_armedUntilUtc != DateTime.MinValue && DateTime.UtcNow < _armedUntilUtc);
+            }
+
+            bool isTarget = false;
+            if (isArmed)
+            {
+                Func<IntPtr, bool> checker = TargetForegroundChecker;
+                if (checker != null && hwnd != IntPtr.Zero)
+                {
+                    try { isTarget = checker(hwnd); } catch { isTarget = false; }
+                }
+            }
+
+            if (isArmed && isTarget)
+            {
+                bool activated = false;
+                lock (_stateLock)
+                {
+                    if (!_killTripped && _armedUntilUtc != DateTime.MinValue && DateTime.UtcNow < _armedUntilUtc)
+                    {
+                        _armedUntilUtc = DateTime.MinValue;
+                        _inputPaused = false;
+                        _pauseReason = "";
+                        _pausedUtc = null;
+                        _pausedLeaseId = "";
+                        _hasMouseAnchor = false;
+                        activated = true;
+                    }
+                }
+                if (activated)
+                {
+                    Console.WriteLine("[KILLSWITCH] ARMED -> Target Dota 2 focused; remote session ACTIVE.");
+                    return;
+                }
+            }
+
+            PauseInputByHuman("foreground_changed");
+        }
+
+        public bool HandleKeyEvent(int vkCode, bool isDown, bool isUp, bool injected)
+        {
+            uint vk = (uint)vkCode;
+            if (vk == VK_LCONTROL) { if (isDown) _lCtrlDown = true; else if (isUp) _lCtrlDown = false; }
+            else if (vk == VK_RCONTROL) { if (isDown) _rCtrlDown = true; else if (isUp) _rCtrlDown = false; }
+            else if (vk == VK_LMENU) { if (isDown) _lAltDown = true; else if (isUp) _lAltDown = false; }
+            else if (vk == VK_RMENU) { if (isDown) _rAltDown = true; else if (isUp) _rAltDown = false; }
+
+            // Check irreversible kill-switch hotkeys FIRST.
+            bool trippedNow = false;
+            if (isDown && (vk == VK_PAUSE || vk == VK_F12))
+            {
+                bool ctrlHeld = _lCtrlDown || _rCtrlDown || (GetAsyncKeyState((int)VK_CONTROL) < 0);
+                bool altHeld = _lAltDown || _rAltDown || (GetAsyncKeyState((int)VK_MENU) < 0);
+                if (ctrlHeld && altHeld)
+                {
+                    string reason = vk == VK_PAUSE ? "hotkey_ctrl_alt_pause" : "hotkey_ctrl_alt_f12";
+                    Trip(reason);
+                    trippedNow = true;
+                }
+            }
+
+            // Any non-injected physical owner key press immediately pauses automation (and clears arming window).
+            if (!trippedNow && isDown && !injected)
+            {
+                PauseInputByHuman("owner_key");
+            }
+            return trippedNow;
+        }
+
+        public void HandleMouseEvent(int msg, int x, int y, bool injected)
+        {
+            if (!injected && msg != WM_MOUSEMOVE)
+            {
+                PauseInputByHuman("owner_mouse");
+                return;
+            }
+
+            if (msg == WM_MOUSEMOVE)
+            {
+                if (injected)
+                {
+                    // Reset physical mouse anchor to the injected cursor location to prevent false triggers
+                    lock (_stateLock)
+                    {
+                        _hasMouseAnchor = true;
+                        _anchorX = x;
+                        _anchorY = y;
+                    }
+                    return;
+                }
+
+                if (!_killTripped && !_inputPaused)
+                {
+                    bool shouldPause = false;
+                    lock (_stateLock)
+                    {
+                        if (!_hasMouseAnchor)
+                        {
+                            _hasMouseAnchor = true;
+                            _anchorX = x;
+                            _anchorY = y;
+                        }
+                        else
+                        {
+                            double dx = (double)(x - _anchorX);
+                            double dy = (double)(y - _anchorY);
+                            if (Math.Sqrt(dx * dx + dy * dy) > HUMAN_MOVE_THRESHOLD_PX)
+                            {
+                                shouldPause = true;
+                            }
+                        }
+                    }
+                    if (shouldPause)
+                    {
+                        PauseInputByHuman("physical_mouse_moved_gt_80px");
+                    }
+                }
+                else
+                {
+                    lock (_stateLock)
+                    {
+                        _hasMouseAnchor = false;
+                    }
+                }
+            }
+        }
+
         private void ForegroundEventCallback(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
         {
             if (eventType == EVENT_SYSTEM_FOREGROUND)
             {
-                PauseInputByHuman("foreground_changed");
+                HandleForegroundEvent(hwnd);
             }
         }
 
@@ -423,32 +628,9 @@ namespace WinterCoop.DotaBridge
                 int msg = wParam.ToInt32();
                 KBDLLHOOKSTRUCT info = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
                 bool isDown = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+                bool isUp = (msg == WM_KEYUP || msg == WM_SYSKEYUP);
                 bool injected = ((info.flags & LLKHF_INJECTED) != 0) || ((info.flags & LLKHF_LOWER_IL_INJECTED) != 0);
-
-                if (info.vkCode == VK_LCONTROL) { _lCtrlDown = isDown; }
-                else if (info.vkCode == VK_RCONTROL) { _rCtrlDown = isDown; }
-                else if (info.vkCode == VK_LMENU) { _lAltDown = isDown; }
-                else if (info.vkCode == VK_RMENU) { _rAltDown = isDown; }
-
-                // Check irreversible kill-switch hotkeys FIRST.
-                bool trippedNow = false;
-                if (isDown && (info.vkCode == VK_PAUSE || info.vkCode == VK_F12))
-                {
-                    bool ctrlHeld = _lCtrlDown || _rCtrlDown || (GetAsyncKeyState((int)VK_CONTROL) < 0);
-                    bool altHeld = _lAltDown || _rAltDown || (GetAsyncKeyState((int)VK_MENU) < 0);
-                    if (ctrlHeld && altHeld)
-                    {
-                        string reason = info.vkCode == VK_PAUSE ? "hotkey_ctrl_alt_pause" : "hotkey_ctrl_alt_f12";
-                        Trip(reason);
-                        trippedNow = true;
-                    }
-                }
-
-                // Any non-injected physical owner key press immediately pauses automation.
-                if (!trippedNow && isDown && !injected)
-                {
-                    PauseInputByHuman("owner_key");
-                }
+                HandleKeyEvent((int)info.vkCode, isDown, isUp, injected);
             }
             return CallNextHookEx(_kbdHook, nCode, wParam, lParam);
         }
@@ -460,61 +642,7 @@ namespace WinterCoop.DotaBridge
                 int msg = wParam.ToInt32();
                 MSLLHOOKSTRUCT info = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
                 bool injected = ((info.flags & LLMHF_INJECTED) != 0) || ((info.flags & LLMHF_LOWER_IL_INJECTED) != 0);
-
-                if (!injected && msg != WM_MOUSEMOVE)
-                {
-                    PauseInputByHuman("owner_mouse");
-                    return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
-                }
-
-                if (msg == WM_MOUSEMOVE)
-                {
-                    if (injected)
-                    {
-                        // Reset physical mouse anchor to the injected cursor location to prevent false triggers
-                        lock (_stateLock)
-                        {
-                            _hasMouseAnchor = true;
-                            _anchorX = info.pt.x;
-                            _anchorY = info.pt.y;
-                        }
-                        return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
-                    }
-
-                    if (!_killTripped && !_inputPaused)
-                    {
-                        bool shouldPause = false;
-                        lock (_stateLock)
-                        {
-                            if (!_hasMouseAnchor)
-                            {
-                                _hasMouseAnchor = true;
-                                _anchorX = info.pt.x;
-                                _anchorY = info.pt.y;
-                            }
-                            else
-                            {
-                                double dx = (double)(info.pt.x - _anchorX);
-                                double dy = (double)(info.pt.y - _anchorY);
-                                if (Math.Sqrt(dx * dx + dy * dy) > HUMAN_MOVE_THRESHOLD_PX)
-                                {
-                                    shouldPause = true;
-                                }
-                            }
-                        }
-                        if (shouldPause)
-                        {
-                            PauseInputByHuman("physical_mouse_moved_gt_80px");
-                        }
-                    }
-                    else
-                    {
-                        lock (_stateLock)
-                        {
-                            _hasMouseAnchor = false;
-                        }
-                    }
-                }
+                HandleMouseEvent(msg, info.pt.x, info.pt.y, injected);
             }
             return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
         }
