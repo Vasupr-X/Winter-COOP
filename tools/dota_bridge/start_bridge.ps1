@@ -13,6 +13,10 @@ param(
     [int]$TtlMinutes = 30,
     [string]$DotaRoot = "",
     [int]$NetconPort = 29000,
+    [ValidateSet("vconsole_pilot", "strict_capture", "full")]
+    [string]$PilotPolicy = "vconsole_pilot",
+    [ValidateSet("", "vconsole2", "plaintext")]
+    [string]$VConsoleProtocol = "",
     [string]$AllowPeers = "",
     [switch]$AllowRemoteResume,
     [string]$ExePath = ""
@@ -133,6 +137,10 @@ $argList = New-Object System.Collections.ArrayList
 [void]$argList.Add("--port"); [void]$argList.Add("$Port")
 [void]$argList.Add("--ttl-minutes"); [void]$argList.Add("$TtlMinutes")
 [void]$argList.Add("--netcon-port"); [void]$argList.Add("$NetconPort")
+[void]$argList.Add("--pilot-policy"); [void]$argList.Add($PilotPolicy)
+if ($VConsoleProtocol) {
+    [void]$argList.Add("--vconsole-protocol"); [void]$argList.Add($VConsoleProtocol)
+}
 [void]$argList.Add("--data-dir"); [void]$argList.Add($dataDir)
 [void]$argList.Add("--token-file"); [void]$argList.Add($tokenFile)
 if ($DotaRoot) {
@@ -171,9 +179,11 @@ if (Test-Path $tokenFile) {
     Write-Host "  Bridge URL    : $baseUrl" -ForegroundColor Green
     Write-Host "  Session Token : $token" -ForegroundColor Green
     Write-Host "  Token File    : $tokenFile"
+    Write-Host "  Pilot Policy  : $PilotPolicy" -ForegroundColor Cyan
+    Write-Host "  VConsole Proto: $(if ($VConsoleProtocol) { $VConsoleProtocol } else { 'vconsole2 (auto live)' })" -ForegroundColor Cyan
     Write-Host "  Expires In    : $TtlMinutes min"
     Write-Host "  Kill Switch   : Ctrl+Alt+Pause  OR  Ctrl+Alt+F12  OR  Ctrl+C" -ForegroundColor Yellow
-    Write-Host "  Human Override: Move mouse > 80px (Enter/R resumes)" -ForegroundColor Yellow
+    Write-Host "  Human Override: Key / mouse click / move > 80px / focus change (Enter/R resumes)" -ForegroundColor Yellow
     Write-Host "=============================================================" -ForegroundColor Green
     Write-Host ""
 } else {
