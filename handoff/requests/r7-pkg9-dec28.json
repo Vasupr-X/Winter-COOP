@@ -1,0 +1,18 @@
+{
+    "schema_version": 1,
+    "req_id": "r7-pkg9-dec28",
+    "branch": "dev/r7-pkg9-dec28",
+    "slice": "Package 9 (Dec 28 Design Delta) - All 7 Bosses (ET +50% stomp 2.4s & 1/2/4-hero spread & Cleave, Ogre Duo, Treant Sprout+Leech Seed, AA, Jakiro, Enigma outward 2500u, Razor Arc/Ball Lightning/chains) + Mirror Copies Anti-Exploit + Unified ExecuteOrderFilter + Drow Ranger G1-G4 Overhaul + P0/P1 Heroes + All 9 Normal Encounters + Pure-Lua Act I-III Density Config",
+    "include_content": true,
+    "vmap_changed": false,
+    "expected_vpk_sha256": "",
+    "playtest_card": "HANDOFF.md",
+    "l3_tasks": [
+        "Step 1 (optional — ONLY after owner finishes separate Package 8c L4 check and explicitly approves Package 9 install): git fetch origin dev/r7-pkg9-dec28; git checkout dev/r7-pkg9-dec28; git pull --ff-only origin dev/r7-pkg9-dec28",
+        "Step 2 (Codex L3 VPK catalog lookup for 5 missing VPCF paths & soundevents): export/verify exact patch-7052 VPCF paths for ancient_apparition_chilling_touch, maiden_crystal_nova, invoker_ice_wall, phoenix_icarus_dive, stormspirit_ball_lightning, hoodwink_bushwhack, and soundevents Hero_Crystal.CrystalNova / Hero_Zuus.ArcLightning.Cast / Hero_Furion.Sprout / Hero_Treant.LeechSeed.Cast / Hero_Hoodwink.Bushwhack.*",
+        "Step 3 (build reusing or compiling inner_3840 artifacts): powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId r7-pkg9-dec28 -GeometryProfile inner_3840 -CompileTargets map,panorama -DotaRoot \"D:\\SteamLibrary\\steamapps\\common\\dota 2 beta\"",
+        "Step 4 (atomic install ONLY after explicit owner approval): powershell -NoProfile -ExecutionPolicy Bypass -File tools/process_handoff.ps1 -ReqId r7-pkg9-dec28 -BuildManifest handoff/builds/r7-pkg9-dec28.build.json -DotaRoot \"D:\\SteamLibrary\\steamapps\\common\\dota 2 beta\""
+    ],
+    "created_utc": "2026-12-28T16:53:00.0000000Z",
+    "geometry_profile": "inner_3840"
+}

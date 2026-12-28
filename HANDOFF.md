@@ -1,6 +1,27 @@
-# Winter Coop — Актуальная точка передачи (`dev/r7-pkg8-l3fixes`, `dev/r7-pkg8`, `dev/r7-trunk`)
+# Winter Coop — Актуальная точка передачи (`dev/r7-pkg9-dec28`, `dev/r7-pkg8-l3fixes`, `dev/r7-trunk`)
 
-## Статус веток (27.12.2026 — Единый накопительный пакет Package 8c)
+## Статус веток (28.12.2026 — Package 9 по Дизайн-дельте R7 от 28.12.2026)
+
+- **`dev/r7-pkg9-dec28` (НОВАЯ ВЕТКА РАЗРАБОТКИ — PACKAGE 9 ПО ДИЗАЙН-ДЕЛЬТЕ 28.12.2026; НЕ УСТАНАВЛИВАТЬ ДО ЗАВЕРШЕНИЯ РУЧНОЙ ПРОВЕРКИ PACKAGE 8c):**
+  - **Замороженный проверенный игровой коммит:** **`40f4d4be6e7242888fafab662f392169ef041efc`** (`reviewed_tree_sha = f1ed6e63897e5ce33cbd1543108e6dde0099905f`).
+  - **Файлы передачи Guard 2 (`ReqId = r7-pkg9-dec28`):** [handoff/requests/r7-pkg9-dec28.json](handoff/requests/r7-pkg9-dec28.json), [handoff/reviews/r7-pkg9-dec28.json](handoff/reviews/r7-pkg9-dec28.json), [handoff/reviews/r7-pkg9-dec28.md](handoff/reviews/r7-pkg9-dec28.md).
+  - **Синхронизация с Simulation Lab:** [docs/SIMULATION_LAB_SYNC_PKG9.md](docs/SIMULATION_LAB_SYNC_PKG9.md) (чисто-Lua `winter/encounters/density_cfg.lua` + контракты боссов/столкновений; ветка `experiment/wc-simulation` @ `083125b` не тронута).
+  - **Исследование Cua Driver и миграции на сервер:** [docs/research/CUA_DRIVER_AND_AGENT_DOTA_TESTING_2026-12-28.md](docs/research/CUA_DRIVER_AND_AGENT_DOTA_TESTING_2026-12-28.md).
+  - **4-уровневая верификация `40f4d4b`:**
+    - **`L1_STATIC`:** **PASS** (`12 PASS / 0 FAIL / 1 WARN` pre-existing `L1_TICK_RATE_5HZ`), **`L1_MODIFIER_API_CONTRACT`: PASS** (`215` Lua-файлов, `154` модификатора, `317` записей).
+    - **`L2_MOCK_LUA`:** **PASS** (`98 PASS / 0 FAIL / 1 WARN`, включая новые сьюты `check_pkg9_bosses_b` и `check_pkg9_heroes_hooks`), `check_ogre_polish` **10/10**, `check_jakiro_razor_polish` **10/10**, `check_mirror_copies_polish` **17/17**, `verify_vmap_geometry (inner_3840)` **PASS**, `test_installer.ps1` **47/47 PASS**.
+    - **Независимое 2-поточное Red-Team ревью (`wc-reviewer`, `SAME_FAMILY_FALLBACK`):** оба потока — **`APPROVE_WITH_MINOR`** после закрытия `2 CRITICAL + 9 MAJOR` (R1: `C1`, `M1–M5`; R2: `C1`, `M1–M4`) в `40f4d4b`.
+    - **`L3_ENGINE_TECH`:** **PENDING** (нужен экспорт 5 отсутствующих в удалённом манифесте VPCF-путей и проверка звуков/CP у Codex).
+    - **`L4_AUTHOR_PLAYTEST`:** **PENDING** (исключительно владелец, после отдельной приёмки Package 8c).
+- **Сохранённые НЕтронутые ветки:**
+  - **`dev/r7-pkg8-l3fixes` (Package 8c — сохранён отдельно для независимой приёмки владельца!):** `29bd6548809e66d6029b63fdc79cd37a4d785fb4` (reviewed `0f86449facb97147d4b541f99b045f4103750938`).
+  - **`dev/r7-trunk` (установленный Package 7):** `05a049a496121e74591aab890a3c8f8877753c14`.
+  - **`main`:** `f38d2b796445f9e38dc33f10aef3b407de8aa69d`.
+  - **`experiment/wc-simulation` (Simulation Lab):** `083125b`.
+
+---
+
+## Статус веток (27.12.2026 — Единый накопительный пакет Package 8c, сохранён без изменений)
 
 - **`dev/r7-pkg8-l3fixes` (АКТИВНАЯ ВЕТКА — НАКОПИТЕЛЬНЫЙ ПАКЕТ PACKAGE 8c: `inner_3840` 8×8 + ET + LICH 15%/25% CURRENT + DROW + NATIVE WEARABLES + 3 ТОРГОВЦА И 7 NPC + W2/W3 ФИКСЫ + 209/253 СНЕЖИНОК):**
   - **Замороженный проверенный коммит:** **`0f86449facb97147d4b541f99b045f4103750938`** (`reviewed_tree_sha = 4a572757e9b4283e170d09c6a50bcee2f0886636`). *(Игровой код, карта, материалы, KV и Panorama не менялись с `1783ae7159c4e0f5fa004522020270e65413eebe`; `fc524e3` и `0f86449` исправляют только `tools/` — парсер реального `resourceinfo.exe -all` RERL с разделителем `->`, бинарную сверку RERL и безопасный карантин/возобновление.)*
