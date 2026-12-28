@@ -4,6 +4,7 @@
 -- and R6 §16.4 weighted-random safe-room selection.
 local RNG = require("winter.rng")
 local Trace = require("winter.trace")
+local DensityCfg = require("winter.encounters.density_cfg")
 
 local AIDirector = {}
 AIDirector.__index = AIDirector
@@ -46,6 +47,11 @@ AIDirector.DEFAULTS = {
  hintTTL = 6.0,
  baseWaveCd = 9.5,
  minWaveCd = 6.5,
+ -- [TRIAL_PARAM] Overlapping wave parameters (Dec 28 Design Delta §1)
+ overlappingWaves = DensityCfg.flags.overlappingWavesEnabled,
+ overlapAliveRatio = DensityCfg.overlap.overlapAliveRatio,
+ overlapTimeSec = DensityCfg.overlap.overlapTimeSec,
+ minOverlapGapSec = DensityCfg.overlap.minOverlapGapSec,
  doorCampPenalty = 3.2, -- §16.4 lowers weight of camped doors without making them 0 [П]
  doorMinWeight = 0.15,
  maxLogEntries = 80,
@@ -169,6 +175,7 @@ function AIDirector.new(opts)
   lastTransitionAt = -100,
   lastDecisionAt = -100,
   lastWaveAt = -100,
+  lastWaveSize = 0,
   motif = "pressure",
   motifHistory = {},
   reservations = {}, -- [id] = { id, kind, count, threat, expiresAt, committed }
@@ -189,6 +196,7 @@ function AIDirector:reset()
  self.lastTransitionAt = -100
  self.lastDecisionAt = -100
  self.lastWaveAt = -100
+ self.lastWaveSize = 0
  self.motif = "pressure"
  self.motifHistory = {}
  self.reservations = {}
@@ -437,12 +445,56 @@ end
 -- 8-Step Candidate Decision Pipeline
 -- =========================================================================
 
+local function isActDensityActive(ctx)
+ local def = ctx and ctx.definition or nil
+ if def and def.useActDensity ~= nil then return def.useActDensity == true end
+ if def and def.trial and def.trial.useActDensity ~= nil then return def.trial.useActDensity == true end
+ if ctx and ctx.state and ctx.state.useActDensity ~= nil then return ctx.state.useActDensity == true end
+ return false
+end
+
+local function resolveLiveCap(ctx, world)
+ local def = ctx and ctx.definition or nil
+ local cfg = ctx and ctx.runConfig or nil
+ local enc = world and world.encounter or nil
+ local act = (world and world.act) or (enc and enc.act) or (ctx and ctx.state and ctx.state.act) or (ctx and ctx.runState and ctx.runState.act) or 1
+ local actProf = (world and world.actProf) or DensityCfg.getActProfile(act)
+ local raw = (world and world.liveCap) or (ctx and ctx.state and ctx.state.liveCap) or (def and def.cap) or (isActDensityActive(ctx) and actProf.liveCap) or (cfg and cfg.cap) or actProf.liveCap or 64
+ return math.max(0, finiteOr(raw, 64)), actProf
+end
+
 local function buildCandidates(self, ctx, world, now)
  ctx = ctx or {}
  world = world or {}
+ now = finiteOr(now, 0)
  local def = ctx.definition or {}
  local players = math.max(1, math.floor(finiteOr(world.heroCount or ctx.participants, 1)))
  local baseReinforce = math.max(1, math.floor(finiteOr(def.reinforce or (ctx.runConfig and ctx.runConfig.reinforce), 4)))
+ local useActDensity = isActDensityActive(ctx)
+ local cap, resolvedProf = resolveLiveCap(ctx, world)
+ local actProf = world.actProf or (useActDensity and resolvedProf or nil)
+ local flankCount = baseReinforce + math.floor(players * 0.5)
+ local pressureCount = baseReinforce + players
+ local skirmishCount = math.max(2, math.floor(baseReinforce * 0.65))
+ if actProf then
+  local curLoad = math.max(0, finiteOr(world.enemyCount, 0)) + math.max(0, finiteOr(world.pendingCount, 0)) + self:getReservedCount(now)
+  local roomLive = math.max(0, cap - curLoad)
+  local maxPending = math.max(0, finiteOr(world.maxPendingSpawns, DensityCfg.getMaxPendingSpawns(actProf.act or 1)))
+  local roomPending = math.max(0, maxPending - math.max(0, finiteOr(world.pendingCount, 0)))
+  local budgetRem = math.max(0, finiteOr(actProf.totalPrimaryMax, math.huge) - math.max(0, finiteOr(world.primarySpawned, 0)))
+  local wMin = math.max(1, math.floor(finiteOr(actProf.waveSizeMin, flankCount)))
+  local wMax = math.max(wMin, math.floor(finiteOr(actProf.waveSizeMax, wMin)))
+  local wTarget = math.max(wMin, math.min(wMax, math.floor(finiteOr(actProf.waveSizeTarget, math.floor((wMin + wMax) * 0.5)))))
+  local function scaleWave(rawTarget)
+   local desired = math.max(wMin, math.min(wMax, math.floor(rawTarget)))
+   local allowed = math.min(desired, roomLive, roomPending, budgetRem)
+   if allowed <= 0 then return desired end
+   return allowed
+  end
+  flankCount = scaleWave(wTarget)
+  pressureCount = scaleWave(wMax)
+  skirmishCount = scaleWave(wMin)
+ end
  local candidates = {
   { id = "WAIT", kind = "wait", count = 0, motifs = { respite = 1.0, triumph = 0.65, crisis = 0.55 } },
  }
@@ -464,7 +516,7 @@ local function buildCandidates(self, ctx, world, now)
  candidates[#candidates + 1] = {
   id = "REINFORCE_FLANK",
   kind = "reinforce",
-  count = baseReinforce + math.floor(players * 0.5),
+  count = flankCount,
   pool = def.pool,
   formation = "flank",
   motifs = { pressure = 0.85, cooperation = 0.80, triumph = 0.45 },
@@ -472,7 +524,7 @@ local function buildCandidates(self, ctx, world, now)
  candidates[#candidates + 1] = {
   id = "REINFORCE_PRESSURE",
   kind = "reinforce",
-  count = baseReinforce + players,
+  count = pressureCount,
   pool = def.pool,
   formation = "ring",
   motifs = { pressure = 1.0, triumph = 0.60 },
@@ -480,7 +532,7 @@ local function buildCandidates(self, ctx, world, now)
  candidates[#candidates + 1] = {
   id = "REINFORCE_SKIRMISH",
   kind = "reinforce",
-  count = math.max(2, math.floor(baseReinforce * 0.65)),
+  count = skirmishCount,
   pool = def.pool,
   formation = "split",
   motifs = { crisis = 0.45, cooperation = 0.90, respite = 0.25 },
@@ -539,7 +591,9 @@ local function filterCandidates(self, candidates, ctx, world, now)
  now = finiteOr(now, 0)
  local legal, rejected = {}, {}
  local enc = world.encounter or {}
- local cap = math.max(0, finiteOr((ctx.definition and ctx.definition.cap) or (ctx.runConfig and ctx.runConfig.cap), 64))
+ local cap, actProf = resolveLiveCap(ctx, world)
+ local act = actProf.act or world.act or enc.act or (ctx.runState and ctx.runState.act) or 1
+ local enforceBudget = isActDensityActive(ctx)
  local curLoad = math.max(0, finiteOr(world.enemyCount, 0)) + math.max(0, finiteOr(world.pendingCount, 0)) + self:getReservedCount(now)
  local rawTel = world.telemetry or {}
  local sig = deriveTelemetrySignals(self, rawTel)
@@ -547,7 +601,21 @@ local function filterCandidates(self, candidates, ctx, world, now)
  local telReserve = finiteOr(rawTel.teamReserve, 1)
  local baseCd = (self.pacingState == AIDirector.STATES.CREST) and self.cfg.minWaveCd or self.cfg.baseWaveCd
  local waveCd = math.max(self.cfg.minWaveCd * 0.85, baseCd * (1.0 - 0.15 * sig.healSignal))
- local lastWave = finiteOr(self.lastWaveAt, -100)
+ local lastWave = finiteOr(enc.lastWaveAt or self.lastWaveAt, -100)
+ local useOverlap = (self.cfg.overlappingWaves ~= false) and DensityCfg.flags.overlappingWavesEnabled
+ local overlapAllowed = false
+ if useOverlap then
+  overlapAllowed = DensityCfg.shouldTriggerOverlap(act, {
+   now = now,
+   lastWaveAt = lastWave,
+   liveCount = world.enemyCount or 0,
+   pendingCount = (world.pendingCount or 0) + self:getReservedCount(now),
+   lastWaveSize = enc.lastWaveSize or self.lastWaveSize or 0,
+   primarySpawned = enforceBudget and (world.primarySpawned or 0) or nil,
+   liveCap = cap,
+  })
+ end
+ local primarySpawned = finiteOr(world.primarySpawned, 0)
 
  for _, c in ipairs(candidates or {}) do
   local why = nil
@@ -558,7 +626,9 @@ local function filterCandidates(self, candidates, ctx, world, now)
     why = "drain_phase_window"
    elseif self.pacingState == AIDirector.STATES.SPACE then
     why = "breathing_space_window"
-   elseif now >= lastWave and (now - lastWave) < waveCd then
+   elseif enforceBudget and primarySpawned + math.max(0, finiteOr(c.count, 0)) > actProf.totalPrimaryMax then
+    why = "primary_budget_exhausted"
+   elseif (not overlapAllowed) and now >= lastWave and (now - lastWave) < waveCd then
     why = "wave_cooldown"
    elseif curLoad + math.max(0, finiteOr(c.count, 0)) > cap then
     why = "cap_exceeded"
@@ -649,6 +719,7 @@ function AIDirector:onEncounterStart(ctx, world)
  self.stateEnteredAt = now
  self.lastDecisionAt = now
  self.lastWaveAt = now
+ self.lastWaveSize = 0
  self._lastObserver = ctx.manager and ctx.manager.world and ctx.manager.world.observer or nil
 
  local def = ctx.definition
@@ -668,7 +739,7 @@ function AIDirector:onEncounterStart(ctx, world)
    local cfg = ctx.runConfig or {}
    local players = math.max(1, math.floor(finiteOr((world and world.heroCount) or ctx.participants, 1)))
    local startCount = math.max(1, math.floor(finiteOr(def.startCount or cfg.start, 10))) + players
-   local cap = math.max(0, finiteOr(def.cap or cfg.cap, 64))
+   local cap = resolveLiveCap(ctx, world)
    local res = self:reserveSpawn("opening", startCount, cap, 0, now, 0.04)
    if res then
     if ctx.manager.queueGroup then
@@ -741,7 +812,7 @@ function AIDirector:onTick(ctx, world, dt)
  self.recentCandidates[#self.recentCandidates + 1] = chosen.id
  if #self.recentCandidates > 8 then table.remove(self.recentCandidates, 1) end
 
- local cap = math.max(0, finiteOr((ctx.definition and ctx.definition.cap) or (ctx.runConfig and ctx.runConfig.cap), 64))
+ local cap = resolveLiveCap(ctx, world)
  local curLoad = math.max(0, finiteOr(world.enemyCount, 0)) + math.max(0, finiteOr(world.pendingCount, 0))
  local execNote = "wait"
 
@@ -751,7 +822,7 @@ function AIDirector:onTick(ctx, world, dt)
    -- Pre-spawn revalidation
    if curLoad + res.count <= cap and ctx.manager and ctx.manager.queueGroup then
     local waveNum = math.floor(finiteOr(ctx.state and ctx.state.wave, 0)) + 1
-    ctx.manager:queueGroup({
+    local queued = ctx.manager:queueGroup({
      groupId = "dir_" .. chosen.id .. "_" .. tostring(waveNum),
      waveIndex = waveNum,
      count = res.count,
@@ -760,9 +831,17 @@ function AIDirector:onTick(ctx, world, dt)
      telegraphed = true,
      formation = chosen.formation,
     })
-    self:commitReservation(res.id)
-    self.lastWaveAt = now
-    execNote = "spawned_" .. tostring(res.count)
+    if queued == nil or (tonumber(queued) or 0) > 0 then
+     local actualCount = (queued ~= nil and tonumber(queued)) or res.count
+     if ctx.state then ctx.state.wave = waveNum end
+     self:commitReservation(res.id)
+     self.lastWaveAt = now
+     self.lastWaveSize = actualCount
+     execNote = "spawned_" .. tostring(actualCount)
+    else
+     self:cancelReservation(res.id)
+     execNote = "queue_rejected"
+    end
    else
     self:cancelReservation(res.id)
     execNote = "revalidation_cancelled"

@@ -591,29 +591,57 @@ local function runSuite()
   -- Stack 1: single snowball raised tangent to ground (~43u at 0.45 scale)
   D.stack(m, target)
   assert(target.wcSnowParts and #target.wcSnowParts == 1, "Stack 1 must spawn 1 base snowball")
-  assert(target.wcSnowParts[1].model == "models/particle/snowball.vmdl")
-  assert(math.abs(target.wcSnowParts[1].origin.z - C.snowBaseZ) < 1e-3, "Stack 1 snowball must sit at snowBaseZ=" .. tostring(C.snowBaseZ))
-  assert(math.abs(target.wcSnowParts[1].scale - C.snowBaseScale) < 1e-3)
+  local ball1 = target.wcSnowParts[1]
+  assert(ball1.model == "models/particle/snowball.vmdl")
+  assert(math.abs(ball1.origin.z - C.snowBaseZ) < 1e-3, "Stack 1 snowball must sit at snowBaseZ=" .. tostring(C.snowBaseZ))
+  assert(math.abs(ball1.scale - C.snowBaseScale) < 1e-3)
+  advance(0.10, 0.05)
+  assert(target.wcSnowParts and #target.wcSnowParts == 1 and not ball1._removed,
+   "Stack 1 snowball must remain valid and unremoved across ticks")
 
-  -- Stack 2: base + mid spheres raised properly (43u & 105u)
+  -- Stack 2: base + mid spheres raised properly (43u & 105u); superseded stack 1 timer must NOT delete ball 1!
   D.stack(m, target)
   assert(target.wcSnowParts and #target.wcSnowParts == 2, "Stack 2 must spawn 2 snowballs")
-  assert(math.abs(target.wcSnowParts[1].origin.z - C.snowBaseZ) < 1e-3)
-  assert(math.abs(target.wcSnowParts[2].origin.z - C.snowMidZ) < 1e-3)
+  local ball2 = target.wcSnowParts[2]
+  assert(math.abs(ball1.origin.z - C.snowBaseZ) < 1e-3)
+  assert(math.abs(ball2.origin.z - C.snowMidZ) < 1e-3)
+  advance(0.10, 0.05)
+  assert(target.wcSnowParts and #target.wcSnowParts == 2 and not ball1._removed and not ball2._removed,
+   "Stack 2 snowballs must survive superseded stack 1 timer onEnd across ticks")
 
-  -- Stack 3 (non-boss): REAL b:Destroy() -> OnDestroy() must NOT wipe frostivus_snowman.vmdl!
+  -- Stack 3 (non-boss): MUST keep snowballs 1 & 2, add head snowball 3, and survive b:Destroy() -> OnDestroy() & superseded timer onEnd!
   D.stack(m, target)
   assert(target:HasModifier("modifier_wc_bite_ice"), "Stack 3 on non-boss must apply modifier_wc_bite_ice")
   assert(not target:HasModifier("modifier_wc_arrows"), "Stack 3 must destroy modifier_wc_arrows")
-  assert(target.wcSnowParts and #target.wcSnowParts == 1, "Snowman prop MUST survive b:Destroy() -> OnDestroy()")
-  assert(target.wcSnowParts[1].model == "models/props_frostivus/frostivus_snowman.vmdl", "Stack 3 must encase target in frostivus_snowman.vmdl")
-  assert(target.wcSnowParts[1].origin.z == (C.snowmanZ or 0), "Ground-based snowman must sit at groundZ + snowmanZ")
-  local snowmanProp = target.wcSnowParts[1]
-  assert(snowmanProp._gestures[1] == ACT_DOTA_SPAWN, "Snowman prop should attempt ACT_DOTA_SPAWN")
+  assert(target.wcSnowParts and #target.wcSnowParts == 3, "Stack 3 MUST keep balls 1 & 2 and add ball 3 (got " .. tostring(target.wcSnowParts and #target.wcSnowParts) .. ")")
+  assert(target.wcSnowParts[1] == ball1 and not ball1._removed, "Ball 1 must NOT be deleted on stack 3")
+  assert(target.wcSnowParts[2] == ball2 and not ball2._removed, "Ball 2 must NOT be deleted on stack 3")
+  assert(target.wcSnowParts[3].model == "models/particle/snowball.vmdl", "Ball 3 head must be snowball.vmdl")
+  assert(target.wcSnowParts[3].origin.z > target.wcSnowParts[2].origin.z and target.wcSnowParts[2].origin.z > target.wcSnowParts[1].origin.z,
+   "Snowman balls must stack strictly ascending in Z")
+  local ball3 = target.wcSnowParts[3]
+  advance(0.10, 0.05)
+  assert(target.wcSnowParts and #target.wcSnowParts == 3 and not ball1._removed and not ball2._removed and not ball3._removed,
+   "All 3 stacked snowman balls must survive superseded stack 2 timer onEnd across ticks")
 
-  -- Expiry of modifier_wc_bite_ice removes snowman prop cleanly
+  -- Frostbite DoT derives from Frost Arrows damage (level 4 = 30 -> 30 per 0.5s tick), NOT Marksmanship M.dps (60*0.5=30 coincides at lv4, test lv1=12 -> 12!).
+  local biteMod = target:FindModifierByName("modifier_wc_bite_ice")
+  damageLog = {}
+  biteMod:OnIntervalThink()
+  assert(#damageLog == 1 and damageLog[1].damage == 30, "Lv4 Frost Arrows DoT tick must equal 30, got " .. tostring(damageLog[1] and damageLog[1].damage))
+  local savedLv = frostAb._level
+  local savedDmgSpec = frostAb._specials.damage
+  frostAb._level = 1; frostAb._specials.damage = 12
+  biteMod._tickDmg = nil
+  damageLog = {}
+  biteMod:OnIntervalThink()
+  assert(#damageLog == 1 and damageLog[1].damage == 12, "Lv1 Frost Arrows DoT tick must derive from Frost Arrows config (12), NOT Marksmanship M.dps (30), got " .. tostring(damageLog[1] and damageLog[1].damage))
+  frostAb._level = savedLv; frostAb._specials.damage = savedDmgSpec
+
+  -- Expiry of modifier_wc_bite_ice removes ALL 3 snowman balls together
   target:RemoveModifierByName("modifier_wc_bite_ice")
-  assert(snowmanProp._removed and target.wcSnowParts == nil, "Snowman prop must be removed on bite_ice destroy")
+  assert(ball1._removed and ball2._removed and ball3._removed and target.wcSnowParts == nil,
+   "All 3 stacked snowman balls must be removed together on bite_ice destroy")
 
   -- Gift 1 disabled mid-stack cleans up snow parts immediately
   D.stack(m, target)
@@ -633,18 +661,63 @@ local function runSuite()
   assert(boss.wcSnowParts == nil, "Boss must NEVER have orphaned wcSnowParts after stack 3")
   assert(#damageLog >= 1 and damageLog[#damageLog].damage == C.bossShatterDmg, "Boss stack 3 must deal bonus shatter damage")
 
-  -- Practice dummy parity via gifts.lua OnAttackLanded
-  local practice = makeUnit("npc_wc_practice", makeVec(320, 0, 0), { wcPractice = true, winterFoe = false, hp = 20000 })
+  -- Single latest-windup record prevents cancelled stutter-step & OnAttackFail leaks onto normal arrows
+  local practice2 = makeUnit("npc_wc_practice_2", makeVec(320, 0, 0), { wcPractice = true, winterFoe = false, hp = 20000 })
+  local gmQ = setmetatable({
+   kind = "drow_ranger", h = drow, on = { 1, 0, 0, 0 }, marks = {}, shots = {},
+   has = modifier_winter_gifts.has,
+  }, { __index = modifier_winter_gifts })
+  -- Case 1: Cancelled Frost Arrow windup overwritten by normal OnAttackStart (stutter-step without OnAttackFail)
+  frostAb._autocast = true
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  frostAb._autocast = false
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  gmQ:OnAttack({ attacker = drow, target = practice2, record = 501 })
+  assert(gmQ.shots[501] and gmQ.shots[501].ice == false, "Cancelled Frost Arrow windup must NOT leak onto subsequent normal arrow")
+
+  -- Case 2: Frost Arrow OnAttackStart -> OnAttackFail -> normal OnAttackStart + OnAttack + OnAttackLanded => NO Snowman stack!
+  frostAb._autocast = true
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  gmQ:OnAttackFail({ attacker = drow, target = practice2 })
+  frostAb._autocast = false
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  gmQ:OnAttack({ attacker = drow, target = practice2, record = 502 })
+  gmQ:OnAttackLanded({ attacker = drow, target = practice2, record = 502 })
+  assert(gmQ.shots[502] and gmQ.shots[502].ice == false, "OnAttackFail must clear stale Frost Arrow windup")
+  assert(not practice2:HasModifier("modifier_wc_arrows") and practice2.wcSnowParts == nil,
+   "Normal arrow after failed Frost Arrow windup must NOT add Snowman stack")
+
+  -- Case 3: Launched back-to-back arrows keep independent shots[record].ice flags, and in-flight OnAttackFail preserves fresh windup
+  frostAb._autocast = true
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  gmQ:OnAttack({ attacker = drow, target = practice2, record = 503 })
+  frostAb._autocast = false
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  gmQ:OnAttack({ attacker = drow, target = practice2, record = 504 })
+  assert(gmQ.shots[503] and gmQ.shots[503].ice == true, "Launched Frost Arrow must retain ice=true")
+  assert(gmQ.shots[504] and gmQ.shots[504].ice == false, "Subsequent normal arrow must retain ice=false")
+  frostAb._autocast = true
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  gmQ:OnAttackFail({ attacker = drow, target = practice2, record = 503 })
+  assert(gmQ.shots[503] == nil, "In-flight OnAttackFail must clear failed shot record")
+  gmQ:OnAttack({ attacker = drow, target = practice2, record = 505 })
+  assert(gmQ.shots[505] and gmQ.shots[505].ice == true, "In-flight OnAttackFail must NOT clear fresh active Frost Arrow windup")
+  frostAb._autocast = true
+
+  -- Practice dummy parity via gifts.lua OnAttackLanded + centralized D.applyFrostSlowBonus
+  sfValues = { drow_ranger_2 = 8 }
   local giftsMod = setmetatable({
    kind = "drow_ranger", h = drow, on = { 1, 0, 0, 0 }, marks = {},
    shots = { [11] = { ice = true } },
    has = modifier_winter_gifts.has,
   }, { __index = modifier_winter_gifts })
-  giftsMod:OnAttackLanded({ attacker = drow, target = practice, record = 11 })
-  assert(practice:HasModifier("modifier_wc_arrows") and practice.wcSnowParts and #practice.wcSnowParts == 1,
+  giftsMod:OnAttackLanded({ attacker = drow, target = practice2, record = 11 })
+  assert(practice2:HasModifier("modifier_wc_arrows") and practice2.wcSnowParts and #practice2.wcSnowParts == 1,
    "Gift 1 auto-attack OnAttackLanded must work on wcPractice dummies")
+  assert(practice2:HasModifier("modifier_wc_frost_arrow_slow_bonus"), "Centralized applyFrostSlowBonus must attach slow bonus")
+  sfValues = {}
   D.cleanup(giftsMod, "cleanup")
-  assert(practice.wcSnowParts == nil, "D.cleanup must clear all active snow parts")
+  assert(practice2.wcSnowParts == nil, "D.cleanup must clear all active snow parts")
  end
 
  -- =========================================================================
@@ -679,14 +752,15 @@ local function runSuite()
    "iceWallScale must be 1.48 (+/-0.08) to close visual gap at 60u spacing")
   assert(spawnedUnits[1].scale >= C.iceWallScale - C.iceWallScaleJitter - 1e-4 and spawnedUnits[1].scale <= C.iceWallScale + C.iceWallScaleJitter + 1e-4,
    "Wall crystal scale must match configured range")
-  local sawBaseFx, sawCrystalFx, sawBurstFx, sawWallSound = false, 0, false, false
+  local sawBaseFx, sawModelFx, sawCrystalFx, sawBurstFx, sawWallSound = false, false, 0, false, false
   for _, c in ipairs(particles.created) do
    if c.path:find("tusk_ice_shards_base", 1, true) then sawBaseFx = true end
+   if c.path:find("tusk_ice_shards_model", 1, true) then sawModelFx = true end
    if c.path:find("tusk_ice_shards_crystal", 1, true) then sawCrystalFx = sawCrystalFx + 1 end
    if c.path:find("tusk_ice_shards_ground_burst", 1, true) then sawBurstFx = true end
   end
   for _, s in ipairs(sounds) do if s.name == "Hero_Tusk.IceShards" then sawWallSound = true end end
-  assert(not sawBaseFx, "D.wall must NOT use broken tusk_ice_shards_base.vpcf")
+  assert(sawBaseFx and sawModelFx, "D.wall must spawn native tusk_ice_shards_base + tusk_ice_shards_model VFX")
   assert(sawBurstFx and sawCrystalFx == C.segments + 6, "D.wall must spawn ground_burst + 23 tusk_ice_shards_crystal FX")
   assert(sawWallSound, "D.wall must emit Hero_Tusk.IceShards on wall spawn")
 
@@ -723,8 +797,8 @@ local function runSuite()
    "Dead legacy wc_heavy / D.startSlideMultishot / D.mode must be removed")
   assert(modifier_wc_drow_slide:CheckState()[MODIFIER_STATE_NO_UNIT_COLLISION] == true,
    "modifier_wc_drow_slide must grant MODIFIER_STATE_NO_UNIT_COLLISION")
-  assert(modifier_wc_drow_slide:GetModifierDisableTurning() == 1,
-   "modifier_wc_drow_slide must return DISABLE_TURNING=1")
+  assert(modifier_wc_drow_slide.GetModifierDisableTurning == nil and #modifier_wc_drow_slide:DeclareFunctions() == 0,
+   "modifier_wc_drow_slide must NOT apply DISABLE_TURNING (fights SetForwardVector cursor steering)")
 
   groundZFn = function() return 128 end -- simulate Shard Glacier elevation
   local drow = makeUnit("npc_dota_hero_drow_ranger", makeVec(0, 0, 128), { team = 2, pid = 0, isRealHero = true, scepter = true, avgAtk = 100 })
@@ -753,11 +827,19 @@ local function runSuite()
 
   sounds = {}
   linearProjectiles = {}
+  particles.created = {}
+  assert(slideAb:GetChannelTime() == 1.75, "wc_drow_slide_multishot must use native 1.75s duration")
   slideAb:OnSpellStart()
-  drow._channeling = true
+  assert(drow.wcDrowSlideSession and #drow.wcDrowSlideSession.waveTimes == 3, "Multishot must fire native 3 waves (no +1)")
+  drow._channeling = false -- non-channelled: movement input does NOT cancel slide
   advance(0.18, 0.03, { drow })
-  slideAb:OnChannelThink(0.03)
   assert(#linearProjectiles == 4, "Wave 1 must fire 4 projectiles")
+  local sawTrailFollow, sawIcePatch = false, false
+  for _, c in ipairs(particles.created) do
+   if c.path:find("winter_effects_snow_kickup", 1, true) then sawTrailFollow = true end
+   if c.path:find("jakiro_ice_path_b", 1, true) then sawIcePatch = true end
+  end
+  assert(sawTrailFollow and sawIcePatch, "Slide must lay continuous snowTrail + iceTrailPatch VFX")
   assert(linearProjectiles[1].vSpawnOrigin.z >= 200, "Arrow spawn origin must respect elevated Glacier ground Z (+80)")
   local sawFrostSound = false
   for _, s in ipairs(sounds) do if s.name == "Hero_DrowRanger.Multishot.FrostArrows" then sawFrostSound = true end end
@@ -839,17 +921,37 @@ local function runSuite()
    has = modifier_winter_gifts.has,
   }, { __index = modifier_winter_gifts })
 
-  -- Mark foe -> OnAttack -> OnAttackLanded -> GetModifierTotalDamageOutgoing_Percentage
+  -- Marksmanship uses non-BH verified marker VFX + crit overhead popup + atomic no-double-proc on multi-arrows!
+  local savedSendOh = _G.SendOverheadEventMessage
+  local savedAlertCrit = _G.OVERHEAD_ALERT_CRITICAL
+  local ohEvents = {}
+  _G.OVERHEAD_ALERT_CRITICAL = 2
+  _G.SendOverheadEventMessage = function(_, kind, unit, val) ohEvents[#ohEvents + 1] = { kind = kind, unit = unit, val = val } end
+  particles.created = {}
   sounds = {}
   D.markTarget(gm, foe, 6.0)
+  local sawBhScroll, sawIceMark = false, false
+  for _, c in ipairs(particles.created) do
+   if c.path:find("bounty_hunter_track_scroll", 1, true) then sawBhScroll = true end
+   if c.path:find("lich_chain_frost_frostbound_marker", 1, true) then sawIceMark = true end
+  end
+  assert(not sawBhScroll and sawIceMark, "Marksmanship mark MUST replace bounty_hunter_track_scroll with verified ice marker VFX")
+  -- Multi-arrow race: Arrow 1 checks GetModifierTotalDamageOutgoing_Percentage FIRST, then Arrow 2 BEFORE OnAttackLanded!
   gm:OnAttack({ attacker = drow, target = foe, record = 101 })
-  gm:OnAttackLanded({ attacker = drow, target = foe, record = 101 })
-  local crit1 = gm:GetModifierTotalDamageOutgoing_Percentage({ target = foe, record = 101, damage_category = DOTA_DAMAGE_CATEGORY_ATTACK })
+  gm:OnAttack({ attacker = drow, target = foe, record = 199 })
+  local crit1 = gm:GetModifierTotalDamageOutgoing_Percentage({ target = foe, record = 101, damage_category = DOTA_DAMAGE_CATEGORY_ATTACK, original_damage = 100 })
+  local critSplit = gm:GetModifierTotalDamageOutgoing_Percentage({ target = foe, record = 199, damage_category = DOTA_DAMAGE_CATEGORY_ATTACK, original_damage = 100 })
   assert(crit1 == 450, "First direct hit on marked foe must return +450% (+400 base + 50 sf), got " .. tostring(crit1))
-  local sawMarkSnd = false
-  for _, s in ipairs(sounds) do if s.name == "Hero_DrowRanger.Marksmanship.Target" then sawMarkSnd = true end end
-  assert(sawMarkSnd, "Marksmanship crit must emit Hero_DrowRanger.Marksmanship.Target")
-  assert(gm.marks[foe] == nil, "Mark must be consumed after direct hit")
+  assert(critSplit == 0, "Second split/multi arrow MUST return 0% (atomic consume prevents double-proc), got " .. tostring(critSplit))
+  assert(#ohEvents == 1 and ohEvents[1].kind == 2 and ohEvents[1].val == 550, "Marksmanship proc must fire overhead crit popup (550)")
+  gm:OnAttackLanded({ attacker = drow, target = foe, record = 101 })
+  gm:OnAttackLanded({ attacker = drow, target = foe, record = 199 })
+  _G.SendOverheadEventMessage = savedSendOh
+  _G.OVERHEAD_ALERT_CRITICAL = savedAlertCrit
+  local markSndCount = 0
+  for _, s in ipairs(sounds) do if s.name == "Hero_DrowRanger.Marksmanship.Target" then markSndCount = markSndCount + 1 end end
+  assert(markSndCount == 1, "Marksmanship crit must emit Hero_DrowRanger.Marksmanship.Target exactly once, got " .. tostring(markSndCount))
+  assert(gm.marks[foe] == nil, "Mark must be consumed atomically on first proc")
 
   -- Second attack on same foe returns 0%
   gm:OnAttack({ attacker = drow, target = foe, record = 102 })
@@ -981,8 +1083,12 @@ local function runSuite()
   assert(precachedParticles["particles/units/heroes/hero_drow/drow_frost_arrow_explosion.vpcf"])
   assert(precachedParticles["particles/units/heroes/hero_crystalmaiden/maiden_frostbite.vpcf"])
   assert(precachedParticles["particles/units/heroes/hero_tusk/tusk_snowball_destroy.vpcf"])
-  assert(not precachedModels["models/particle/ice_shards.vmdl"], "dead ice_shards.vmdl should not be precached")
-  assert(not precachedParticles["particles/units/heroes/hero_tusk/tusk_ice_shards_base.vpcf"], "dead shardBase should not be precached")
+  assert(precachedModels["models/particle/ice_shards.vmdl"], "ice_shards.vmdl must be precached")
+  assert(precachedParticles["particles/units/heroes/hero_tusk/tusk_ice_shards_base.vpcf"], "tusk_ice_shards_base.vpcf must be precached")
+  assert(precachedParticles["particles/units/heroes/hero_tusk/tusk_ice_shards_model.vpcf"], "tusk_ice_shards_model.vpcf must be precached")
+  assert(precachedParticles["particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker.vpcf"], "frostbound marker must be precached")
+  assert(precachedParticles["particles/generic_gameplay/winter_effects_snow_kickup.vpcf"], "snow kickup trail must be precached")
+  assert(precachedParticles["particles/units/heroes/hero_jakiro/jakiro_ice_path_b.vpcf"], "ice path trail patch must be precached")
   assert(BossImmunity.ALLOWED_NON_CC_MODIFIERS.modifier_wc_frost_arrow_slow_bonus == true,
    "BossImmunity must allow modifier_wc_frost_arrow_slow_bonus")
   assert(BossImmunity.ALLOWED_NON_CC_MODIFIERS.modifier_wc_drow_hypothermia == true)

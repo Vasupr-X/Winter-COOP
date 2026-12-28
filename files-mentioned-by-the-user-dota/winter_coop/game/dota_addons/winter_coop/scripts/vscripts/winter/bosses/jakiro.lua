@@ -30,13 +30,13 @@ Jakiro.CFG = {
  icePathDuration = 4.5,
  icePathStun = 1.8,
  icePathDamage = 135,
- -- Independent Fire Head: Liquid Fire projectile laying reduced Macropyre segments (KB §2.4.5)
+ -- Independent Fire Head: Liquid Fire projectile laying 1.5s Macropyre segments (Dec 28 §3.5)
  liquidFireSpeed = 900,
  liquidFireRange = 1100,
  liquidFireStepDt = 0.05,
  liquidFireSegmentStep = 175,
  liquidFireRadius = 115,
- liquidFireDuration = 3.5,
+ liquidFireDuration = 1.5, -- [У] Dec 28 §3.5: 1.5s fire trail (was 3.5s)
  liquidFireTrailDps = 85,
  liquidFireImpactRadius = 175,
  liquidFireImpactDamage = 65,
@@ -44,20 +44,38 @@ Jakiro.CFG = {
  liquidFireAsSlow = -40,
  liquidFireDebuffDur = 4.0,
  liquidFireCd = 3.2,
- -- Independent Ice Head: Liquid Frost projectile laying reduced Ice Path segments (KB §2.4.5)
+ -- Independent Ice Head: Liquid Frost projectile laying 1.5s slowing Invoker Ice Wall (NO STUN per Dec 28 §3.5!)
  liquidFrostSpeed = 850,
  liquidFrostRange = 1100,
  liquidFrostStepDt = 0.05,
  liquidFrostSegmentStep = 175,
  liquidFrostRadius = 110,
- liquidFrostDuration = 2.8,
- liquidFrostStun = 1.0,
- liquidFrostDamage = 65,
+ liquidFrostDuration = 1.5, -- [У] Dec 28 §3.5: 1.5s ice trail (was 2.8s)
+ liquidFrostStun = 0, -- [И] Ice Path stun on basic attack is EXCLUDED
+ liquidFrostDamage = 0, -- slow-wall ticks deal iceWallDps instead of stun burst
+ iceWallDps = 45, -- [TRIAL_PARAM] slowing Ice Wall periodic damage
+ iceWallMsSlow = -35, -- [TRIAL_PARAM] Invoker Ice Wall movement slow
+ iceWallSlowDur = 1.5, -- [TRIAL_PARAM]
  liquidFrostImpactRadius = 175,
  liquidFrostImpactDamage = 65,
  liquidFrostMsSlow = -25,
  liquidFrostDebuffDur = 4.0,
  liquidFrostCd = 3.6,
+ -- Sequential alternating head shot cadence (Dec 28 §3.5: slower readable Fire -> Ice -> Fire -> Ice)
+ headAttackInterval = 2.0, -- [TRIAL_PARAM] within 1.8s-2.2s
+ -- Circular Icarus Dive Ring + Center 360 deg Dual Breath (Dec 28 §3.5)
+ ringDuration = 10.0, -- [У] ring persists 10s once formed
+ ringGapAfterExpire = 5.0, -- [У] 5s gap AFTER previous ring disappears
+ ringDiveDuration = 1.6, -- [TRIAL_PARAM] circular flight time around hero cluster
+ ringSegments = 12, -- [TRIAL_PARAM] segments forming full 360 deg ring
+ ringRadiusMin = 380, -- [TRIAL_PARAM]
+ ringRadiusMax = 680, -- [TRIAL_PARAM]
+ ringPadding = 160, -- [TRIAL_PARAM] margin outside farthest enclosed hero
+ ringTrailRadius = 150, -- [TRIAL_PARAM]
+ ringCenterMoveTime = 0.65, -- [TRIAL_PARAM] smooth move from ring edge to center
+ ringSweepDuration = 4.0, -- [TRIAL_PARAM] ONE full smooth 360 deg sweep
+ ringSweepWindup = 0.25, -- [TRIAL_PARAM] brief windup once positioned at center
+ ringInitialDelay = 6.5, -- [TRIAL_PARAM]
  -- Continuous sweeping Dual Breath cone
  dualBreathWindup = 0.8, -- arc windup telegraph before sweep starts
  dualBreathDuration = 2.4, -- sweeping cone [П]
@@ -80,6 +98,10 @@ Jakiro.CFG = {
 Jakiro.ASSETS = {
  macroFx = "particles/units/heroes/hero_jakiro/jakiro_macropyre.vpcf",
  iceFx = "particles/units/heroes/hero_jakiro/jakiro_ice_path_b.vpcf",
+ -- [UNVERIFIED_L3] particles/units/heroes/hero_invoker/invoker_ice_wall.vpcf is absent from local filter_manifest.json;
+ -- fallback to verified ancient_ice_vortex.vpcf so slowing Ice Wall stays visually distinct from stunning Ice Path!
+ iceWallFx = "particles/units/heroes/hero_ancient_apparition/ancient_ice_vortex.vpcf",
+ -- [UNVERIFIED_L3] phoenix_icarus_dive.vpcf is absent from local filter_manifest.json; dive draws verified macroFx/iceFx progressively.
  breathFx = "particles/units/heroes/hero_jakiro/jakiro_dual_breath_fire.vpcf",
  breathIceFx = "particles/units/heroes/hero_jakiro/jakiro_dual_breath_ice.vpcf",
  telegraphFx = "particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
@@ -163,13 +185,13 @@ local function dualBreathVel(startPos, endPos, speed)
 end
 
 -- Patch-7052 jakiro_dual_breath_fire (CP1) & _ice (CP1,2,6) bind CP1 = C_INIT_VelocityFromCP (velocity, NOT destination).
-local function breathBeamFx(mgr, st, asset, startPos, endPos, speed, duration, setCp2)
+local function breathBeamFx(mgr, st, asset, startPos, endPos, speed, duration, setCp2, explicitVel)
  if not ParticleManager then return nil end
  local fx = ParticleManager:CreateParticle(asset, PATTACH_WORLDORIGIN, nil)
  st.effects = st.effects or {}
  st.effects[fx] = duration and (GameRules:GetGameTime() + duration) or math.huge
  ParticleManager:SetParticleControl(fx, 0, startPos)
- ParticleManager:SetParticleControl(fx, 1, dualBreathVel(startPos, endPos, speed))
+ ParticleManager:SetParticleControl(fx, 1, explicitVel or dualBreathVel(startPos, endPos, speed))
  if setCp2 and duration then
   -- Note (L3): jakiro_dual_breath_ice.vpcf binds CP2 = C_INIT_InitFloat; confirm scalar meaning in Particle Editor.
   ParticleManager:SetParticleControl(fx, 2, Vector(duration, 0, 0))
@@ -253,8 +275,10 @@ local function clearTrailsAndHazards(mgr, st, reason)
  st.hazardIds = {}
  st.trails = {}
  st.sweeping = false
+ st.diveActive = false
  if st.boss and not st.boss:IsNull() then
   st.boss.wcBusy = false
+  if st.boss.RemoveModifierByName then st.boss:RemoveModifierByName("modifier_wc_jakiro_dive_flight") end
  end
 end
 
@@ -674,15 +698,16 @@ function Jakiro.castLiquidFrost(mgr, st, targetPos)
   sound = Jakiro.ASSETS.soundLiquidFrost,
   projFx = Jakiro.ASSETS.liquidFrostProjFx,
   impactFx = nil,
-  trailFx = Jakiro.ASSETS.iceFx,
+  trailFx = Jakiro.ASSETS.iceWallFx,
   speed = Jakiro.CFG.liquidFrostSpeed,
   range = Jakiro.CFG.liquidFrostRange,
   stepDt = Jakiro.CFG.liquidFrostStepDt,
   segmentStep = Jakiro.CFG.liquidFrostSegmentStep,
   radius = Jakiro.CFG.liquidFrostRadius,
   duration = Jakiro.CFG.liquidFrostDuration,
-  stun = Jakiro.CFG.liquidFrostStun,
-  damage = Jakiro.CFG.liquidFrostDamage,
+  dps = Jakiro.CFG.iceWallDps,
+  stun = 0,
+  damage = 0,
   impactRadius = Jakiro.CFG.liquidFrostImpactRadius,
   impactDamage = Jakiro.CFG.liquidFrostImpactDamage,
   debuffName = "modifier_wc_jakiro_liquid_frost",
@@ -690,40 +715,84 @@ function Jakiro.castLiquidFrost(mgr, st, targetPos)
    duration = Jakiro.CFG.liquidFrostDebuffDur,
    ms_slow = Jakiro.CFG.liquidFrostMsSlow,
   },
-  hazardPrefix = "jakiro_lfrost",
-  hazardKind = "jakiro_ice_path",
-  trailKind = "ice",
+  hazardPrefix = "jakiro_icewall",
+  hazardKind = "jakiro_ice_wall",
+  trailKind = "ice_wall",
   severity = 2,
   thinkPrefix = "jakiro_lfrost",
   traceTag = "JAKIRO_LIQUID_FROST",
  })
 end
 
-function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
+-- Dec 28 §3.5: Compute a circular ring enclosing ALL living heroes within arena bounds.
+-- Returns center, radius, true on success; or nil, nil, false if heroes cannot be enclosed.
+function Jakiro.computeEnclosingRing(mgr, targets)
+ local list = {}
+ for _, entry in ipairs(targets or {}) do
+  local u = type(entry) == "table" and entry.entity or entry
+  if isAlive(u) then
+   list[#list + 1] = u:GetAbsOrigin()
+  end
+ end
+ if #list == 0 then
+  for _, h in ipairs(collectTargets(mgr)) do
+   list[#list + 1] = h:GetAbsOrigin()
+  end
+ end
+ if #list == 0 then return nil, nil, false end
+ local sx, sy, sz = 0, 0, list[1].z or 0
+ for _, p in ipairs(list) do sx = sx + p.x; sy = sy + p.y end
+ local cx, cy = sx / #list, sy / #list
+ local maxDist = 0
+ for _, p in ipairs(list) do
+  local dx, dy = p.x - cx, p.y - cy
+  local d = math.sqrt(dx * dx + dy * dy)
+  if d > maxDist then maxDist = d end
+ end
+ local radius = math.max(Jakiro.CFG.ringRadiusMin, maxDist + Jakiro.CFG.ringPadding)
+ if radius > Jakiro.CFG.ringRadiusMax then
+  return nil, nil, false
+ end
+ local arenaCenter = (mgr and mgr.arena and mgr.arena.center) or Vector(0, 0, sz)
+ local lim = ArenaCfg.courtLimit()
+ if math.abs(cx - arenaCenter.x) + radius > lim or math.abs(cy - arenaCenter.y) + radius > lim then
+  return nil, nil, false
+ end
+ local center = groundPos(Vector(cx, cy, sz))
+ return center, radius, true
+end
+
+function Jakiro.castSweepingDualBreath(mgr, st, targetPos, opts)
  if not st or not isAlive(st.boss) then return false end
  if st.sweeping then return false end
+ opts = opts or {}
  local origin = st.boss:GetAbsOrigin()
+ local arcRad = opts.arcRad or Jakiro.CFG.dualBreathArcRad
+ local sweepDuration = opts.duration or Jakiro.CFG.dualBreathDuration
+ local sweepDir = opts.sweepDir or 1
  local baseAng = targetPos and math.atan2((targetPos.y or 0) - origin.y, (targetPos.x or 0) - origin.x) or 0
- local startAng = baseAng - Jakiro.CFG.dualBreathArcRad * 0.5
+ local startAng = (arcRad >= math.pi * 2 - 1e-4) and baseAng or (baseAng - arcRad * 0.5)
  local endPt = origin + Vector(math.cos(startAng), math.sin(startAng), 0) * Jakiro.CFG.dualBreathRange
- local windup = math.max(0.05, Jakiro.CFG.dualBreathWindup)
+ local windup = math.max(0.05, opts.windup or Jakiro.CFG.dualBreathWindup)
  local minDot = math.cos(math.rad(Jakiro.CFG.dualBreathConeHalfDeg))
 
  -- Lock boss orders so arena.step stops fighting FaceTowards during windup & sweep!
  st.boss.wcBusy = true
  st.sweeping = true
+ st.lastSweepArcRad = arcRad
+ st.lastSweepDir = sweepDir
  if st.boss.FaceTowards then st.boss:FaceTowards(endPt) end
  if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_1) end
 
- -- Clear 0.8s arc windup telegraph before beams fire
+ -- Clear windup telegraph before beams fire
  local now0 = GameRules:GetGameTime()
  local teleFxList = {}
  local teleHids = {}
  st.hazardIds = st.hazardIds or {}
- local arcSamples = 5
+ local arcSamples = (arcRad >= math.pi * 2 - 1e-4) and 8 or 5
  for i = 0, arcSamples - 1 do
-  local frac = (arcSamples > 1) and (i / (arcSamples - 1)) or 0
-  local ang = startAng + Jakiro.CFG.dualBreathArcRad * frac
+  local frac = (arcRad >= math.pi * 2 - 1e-4) and (i / arcSamples) or ((arcSamples > 1) and (i / (arcSamples - 1)) or 0)
+  local ang = startAng + sweepDir * arcRad * frac
   local pos = groundPos(origin + Vector(math.cos(ang), math.sin(ang), 0) * (Jakiro.CFG.dualBreathRange * 0.65))
   local hid = nextHazardId(st, "jakiro_breath_tele", i + 1, now0)
   teleHids[#teleHids + 1] = hid
@@ -797,31 +866,32 @@ function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
     clearTelegraphs("windup_complete")
     if st.boss.EmitSound then st.boss:EmitSound(Jakiro.ASSETS.soundBreath) end
    end
-   local frac = (now - sweepStartedAt) / Jakiro.CFG.dualBreathDuration
+   local frac = (now - sweepStartedAt) / math.max(0.1, sweepDuration)
    if frac > 1 then
     finishSweep("complete")
     return nil
    end
-   local ang = startAng + Jakiro.CFG.dualBreathArcRad * frac
+   -- Unified rotating facing vector so fire + ice render as ONE combined Dual Breath stream!
+   local ang = startAng + sweepDir * arcRad * frac
    local dir = Vector(math.cos(ang), math.sin(ang), 0)
-   local side = Vector(-dir.y, dir.x, 0) * 24
    local curOrigin = st.boss:GetAbsOrigin()
-   -- Fire head uses attach_attack1, Ice head uses attach_attack2 (fallback to offset muzzle).
-   local mouthFire = getHeadOrigin(st.boss, "attach_attack1", side)
-   local mouthIce = getHeadOrigin(st.boss, "attach_attack2", Vector(-side.x, -side.y, 0))
+   local mouthFire = getHeadOrigin(st.boss, "attach_attack1", Vector(0, 0, 0))
+   local mouthIce = getHeadOrigin(st.boss, "attach_attack2", Vector(0, 0, 0))
    local tip = curOrigin + dir * Jakiro.CFG.dualBreathRange
+   local beamVel = dualBreathVel(curOrigin, tip, Jakiro.CFG.dualBreathSpeed)
+   st.lastSweepAngle = ang
    if st.boss.FaceTowards then st.boss:FaceTowards(tip) end
    if not fireBeam then
-    fireBeam = breathBeamFx(mgr, st, Jakiro.ASSETS.breathFx, mouthFire, tip + side, Jakiro.CFG.dualBreathSpeed, Jakiro.CFG.dualBreathDuration, false)
+    fireBeam = breathBeamFx(mgr, st, Jakiro.ASSETS.breathFx, mouthFire, tip, Jakiro.CFG.dualBreathSpeed, sweepDuration, false, beamVel)
    elseif st.effects and st.effects[fireBeam] and ParticleManager then
     ParticleManager:SetParticleControl(fireBeam, 0, mouthFire)
-    ParticleManager:SetParticleControl(fireBeam, 1, dualBreathVel(mouthFire, tip + side, Jakiro.CFG.dualBreathSpeed))
+    ParticleManager:SetParticleControl(fireBeam, 1, beamVel)
    end
    if not iceBeam then
-    iceBeam = breathBeamFx(mgr, st, Jakiro.ASSETS.breathIceFx, mouthIce, tip - side, Jakiro.CFG.dualBreathSpeed, Jakiro.CFG.dualBreathDuration, true)
+    iceBeam = breathBeamFx(mgr, st, Jakiro.ASSETS.breathIceFx, mouthIce, tip, Jakiro.CFG.dualBreathSpeed, sweepDuration, true, beamVel)
    elseif st.effects and st.effects[iceBeam] and ParticleManager then
     ParticleManager:SetParticleControl(iceBeam, 0, mouthIce)
-    ParticleManager:SetParticleControl(iceBeam, 1, dualBreathVel(mouthIce, tip - side, Jakiro.CFG.dualBreathSpeed))
+    ParticleManager:SetParticleControl(iceBeam, 1, beamVel)
    end
    for _, h in ipairs(collectTargets(mgr)) do
     if not isAlive(st.boss) then
@@ -865,7 +935,165 @@ function Jakiro.castSweepingDualBreath(mgr, st, targetPos)
   end
   return res
  end, windup)
- Trace.log("boss", 2, "JAKIRO_DUAL_BREATH_SWEEP", "arc=" .. tostring(Jakiro.CFG.dualBreathArcRad), "windup=" .. tostring(windup))
+ Trace.log("boss", 2, "JAKIRO_DUAL_BREATH_SWEEP", "arc=" .. tostring(arcRad), "windup=" .. tostring(windup))
+ return true
+end
+
+-- Dec 28 §3.5: Circular Icarus Dive forming a 10s Macropyre OR Ice Path ring,
+-- followed by moving to ring center and channeling ONE combined 360 deg Dual Breath sweep!
+function Jakiro.castCircularDiveRing(mgr, st, ringKind, opts)
+ if not st or not isAlive(st.boss) then return false end
+ if st.diveActive or st.sweeping then return false end
+ opts = opts or {}
+ local now0 = GameRules:GetGameTime()
+ if not opts.ignoreCooldown and now0 < (st.nextRingAllowedAt or 0) then return false end
+
+ local ringCenter, ringRadius
+ if opts.center and opts.radius then
+  ringCenter = groundPos(opts.center)
+  ringRadius = opts.radius
+ else
+  local okEnclose
+  ringCenter, ringRadius, okEnclose = Jakiro.computeEnclosingRing(mgr, opts.targets)
+  if not okEnclose then return false end
+ end
+
+ local kind = ringKind or st.nextRingKind or "fire"
+ if kind ~= "fire" and kind ~= "ice" then kind = "fire" end
+ st.nextRingKind = (kind == "fire") and "ice" or "fire"
+
+ local diveDur = math.max(0.2, Jakiro.CFG.ringDiveDuration)
+ local segCount = math.max(6, Jakiro.CFG.ringSegments)
+ local ringDur = Jakiro.CFG.ringDuration
+ local moveTime = math.max(0.1, Jakiro.CFG.ringCenterMoveTime)
+ local stepDt = 0.05
+ local startPos = st.boss:GetAbsOrigin()
+ local startAng = math.atan2(startPos.y - ringCenter.y, startPos.x - ringCenter.x)
+ local sharedFrozen = (kind == "ice") and {} or nil
+ st.castSeq = (st.castSeq or 0) + 1
+ local castId = "ring_" .. kind .. "_" .. st.castSeq
+
+ st.diveActive = true
+ st.boss.wcBusy = true
+ if st.boss.AddNewModifier then
+  st.boss:AddNewModifier(st.boss, nil, "modifier_wc_jakiro_dive_flight", { duration = diveDur + moveTime + 0.5 })
+ end
+ if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_4) end
+ if st.boss.EmitSound then
+  st.boss:EmitSound(kind == "fire" and Jakiro.ASSETS.soundMacro or Jakiro.ASSETS.soundIce)
+ end
+
+ local active = true
+ local castRec
+ local function finishDive(reason, keepBusy)
+  if not active then return end
+  active = false
+  st.diveActive = false
+  if st.boss and not st.boss:IsNull() then
+   if st.boss.RemoveModifierByName then st.boss:RemoveModifierByName("modifier_wc_jakiro_dive_flight") end
+   if not keepBusy then st.boss.wcBusy = false end
+  end
+  finishCast(st, castRec)
+ end
+ castRec = trackCast(st, "circular_dive_ring", function(r) finishDive(r, false) end)
+ mgr:trackTimer(function() finishDive("aborted", false) end)
+
+ local startedAt = now0
+ local segsPlaced = 0
+ local ringFormed = false
+ local moveStartedAt = nil
+ local endEdgePos = nil
+ local stepDist = (2 * math.pi * ringRadius) / segCount
+
+ Driver.think(mgr, st, DoUniqueString("jakiro_ring_dive"), function()
+  local ok, res = pcall(function()
+   if not active or not isAlive(st.boss) then
+    finishDive("boss_died", false)
+    return nil
+   end
+   local now = GameRules:GetGameTime()
+   if not ringFormed then
+    local frac = math.max(0, math.min(1, (now - startedAt) / diveDur))
+    local ang = startAng + frac * math.pi * 2
+    local cur = groundPos(Vector(ringCenter.x + math.cos(ang) * ringRadius, ringCenter.y + math.sin(ang) * ringRadius, ringCenter.z))
+    if st.boss.SetAbsOrigin then st.boss:SetAbsOrigin(cur) end
+    local tangent = Vector(-math.sin(ang), math.cos(ang), 0)
+    if st.boss.FaceTowards then st.boss:FaceTowards(cur + tangent * 200) end
+    local targetSegs = math.min(segCount, math.floor(frac * segCount))
+    while segsPlaced < targetSegs do
+     segsPlaced = segsPlaced + 1
+     local sAng = startAng + (segsPlaced - 1) * (math.pi * 2 / segCount)
+     local sPos = groundPos(Vector(ringCenter.x + math.cos(sAng) * ringRadius, ringCenter.y + math.sin(sAng) * ringRadius, ringCenter.z))
+     local sDir = Vector(-math.sin(sAng), math.cos(sAng), 0)
+     addTrailSegment(mgr, st, {
+      hazardPrefix = "jakiro_ring_" .. kind,
+      hazardKind = (kind == "fire") and "jakiro_macropyre" or "jakiro_ice_path",
+      trailKind = kind,
+      castId = castId,
+      seg = segsPlaced,
+      pos = sPos,
+      dir = sDir,
+      stepDist = stepDist,
+      radius = Jakiro.CFG.ringTrailRadius,
+      duration = ringDur,
+      severity = 3,
+      fx = (kind == "fire") and Jakiro.ASSETS.macroFx or Jakiro.ASSETS.iceFx,
+      dps = (kind == "fire") and Jakiro.CFG.macropyreDps or nil,
+      stun = (kind == "ice") and Jakiro.CFG.icePathStun or nil,
+      damage = (kind == "ice") and Jakiro.CFG.icePathDamage or nil,
+      frozenSet = sharedFrozen,
+     })
+    end
+    if frac >= 1 then
+     ringFormed = true
+     moveStartedAt = now
+     endEdgePos = cur
+     st.ringActiveKind = kind
+     st.ringExpiresAt = now + ringDur
+     st.nextRingAllowedAt = st.ringExpiresAt + Jakiro.CFG.ringGapAfterExpire
+     if mgr and mgr.events then
+      mgr.events:emit("jakiro_ring_formed", {
+       kind = kind,
+       center = ringCenter,
+       radius = ringRadius,
+       segments = segsPlaced,
+       expiresAt = st.ringExpiresAt,
+       nextAllowedAt = st.nextRingAllowedAt,
+      })
+     end
+    end
+    return stepDt
+   end
+
+   local mFrac = math.max(0, math.min(1, (now - moveStartedAt) / moveTime))
+   local mPos = endEdgePos + (ringCenter - endEdgePos) * mFrac
+   if st.boss.SetAbsOrigin then st.boss:SetAbsOrigin(mPos) end
+   if mFrac >= 1 then
+    if st.boss.SetAbsOrigin then st.boss:SetAbsOrigin(ringCenter) end
+    finishDive("ring_complete", true)
+    st.sweepDir = -(st.sweepDir or -1)
+    local targetPt = ringCenter + Vector(math.cos(startAng), math.sin(startAng), 0) * Jakiro.CFG.dualBreathRange
+    Jakiro.castSweepingDualBreath(mgr, st, targetPt, {
+     windup = Jakiro.CFG.ringSweepWindup,
+     duration = Jakiro.CFG.ringSweepDuration,
+     arcRad = math.pi * 2,
+     sweepDir = st.sweepDir,
+     fromCenter = true,
+    })
+    return nil
+   end
+   return stepDt
+  end)
+  if not ok then
+   finishDive("dive_error", false)
+   error(res, 0)
+  end
+  return res
+ end, stepDt, function()
+  finishDive("dive_error", false)
+ end)
+
+ Trace.log("boss", 2, "JAKIRO_CIRCULAR_DIVE_RING", "kind=" .. kind, "r=" .. math.floor(ringRadius))
  return true
 end
 
@@ -873,6 +1101,7 @@ function Jakiro.precache(ctx)
  PrecacheUnitByNameSync(Jakiro.CFG.unitName, ctx)
  PrecacheResource("particle", Jakiro.ASSETS.macroFx, ctx)
  PrecacheResource("particle", Jakiro.ASSETS.iceFx, ctx)
+ PrecacheResource("particle", Jakiro.ASSETS.iceWallFx, ctx)
  PrecacheResource("particle", Jakiro.ASSETS.breathFx, ctx)
  PrecacheResource("particle", Jakiro.ASSETS.breathIceFx, ctx)
  PrecacheResource("particle", Jakiro.ASSETS.telegraphFx, ctx)
@@ -889,6 +1118,9 @@ function Jakiro.init()
   for _, name in ipairs({
    "modifier_wc_jakiro_liquid_fire",
    "modifier_wc_jakiro_liquid_frost",
+   "modifier_wc_jakiro_ice_wall_slow",
+   "modifier_wc_jakiro_disarm",
+   "modifier_wc_jakiro_dive_flight",
    "modifier_wc_jakiro_dual_breath_burn",
    "modifier_wc_jakiro_dual_breath_slow",
   }) do
@@ -909,6 +1141,11 @@ function Jakiro.init()
    boss.wc = "jakiro"
    boss.wcCategory = "boss"
    BossImmunity.apply(boss)
+   -- Disable untrailed right-clicks & arena.lua chase orders; Jakiro alternates Fire/Ice projectile trails!
+   boss.wcBehaviorHook = function() return true end
+   if boss.AddNewModifier then
+    boss:AddNewModifier(boss, nil, "modifier_wc_jakiro_disarm", {})
+   end
    mgr:trackEntity(boss, "boss_jakiro")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
    local now = GameRules:GetGameTime()
@@ -921,11 +1158,13 @@ function Jakiro.init()
     castSeq = 0,
     activeCasts = {},
     sweeping = false,
-    nextLiquidFireAt = now + 1.6,
-    nextLiquidFrostAt = now + 2.2,
-    nextFireHeadAt = now + 5.5,
-    nextIceHeadAt = now + 7.0,
-    nextSweepAt = now + 11.0,
+    diveActive = false,
+    nextHead = "fire",
+    nextHeadShotAt = now + Jakiro.CFG.headAttackInterval,
+    nextRingKind = "fire",
+    nextRingAllowedAt = now + Jakiro.CFG.ringInitialDelay,
+    ringExpiresAt = 0,
+    sweepDir = 1,
     nextTrailTick = now + 0.5,
    }
    encState.jakiroState = st
@@ -991,6 +1230,24 @@ function Jakiro.init()
       end,
      },
      {
+      id = "circular_dive_ring",
+      cooldown = Jakiro.CFG.ringDuration + Jakiro.CFG.ringGapAfterExpire,
+      duration = Jakiro.CFG.ringDiveDuration + Jakiro.CFG.ringCenterMoveTime + Jakiro.CFG.ringSweepWindup + Jakiro.CFG.ringSweepDuration,
+      priority = 2.0,
+      major = true,
+      canExecute = function(_, world)
+       local _, _, ok = Jakiro.computeEnclosingRing(mgr, world and world.heroes)
+       return ok and GameRules:GetGameTime() >= (st.nextRingAllowedAt or 0)
+      end,
+      execute = function()
+       return Jakiro.castCircularDiveRing(mgr, st, nil)
+      end,
+      onInterrupt = function(_, reason)
+       cancelCastsByKind(st, "circular_dive_ring", reason)
+       cancelCastsByKind(st, "dual_breath_sweep", reason)
+      end,
+     },
+     {
       id = "dual_breath_sweep",
       cooldown = Jakiro.CFG.sweepCd,
       duration = Jakiro.CFG.dualBreathWindup + Jakiro.CFG.dualBreathDuration,
@@ -1023,8 +1280,9 @@ function Jakiro.init()
    if now >= st.nextTrailTick then
     st.nextTrailTick = now + Jakiro.CFG.trailTickInterval
     local aliveUnits = collectTargets(mgr)
-    -- Deduplicate fire DPS across ALL active Macropyre / Liquid Fire segments (max single-segment DPS, never 2x!).
+    -- Deduplicate fire & ice_wall DPS across overlapping segments (never 2x!).
     local fireBestDps = {}
+    local iceWallBestDps = {}
     for i = #st.trails, 1, -1 do
      local tr = st.trails[i]
      if now >= tr.expiresAt then
@@ -1041,8 +1299,20 @@ function Jakiro.init()
          if not fireBestDps[h] or dps > fireBestDps[h] then
           fireBestDps[h] = dps
          end
+        elseif tr.kind == "ice_wall" then
+         -- Basic Ice attack: Invoker Ice Wall slow ONLY, strictly NO STUN (Dec 28 §3.5)!
+         local dps = tr.dps or Jakiro.CFG.iceWallDps
+         if not iceWallBestDps[h] or dps > iceWallBestDps[h] then
+          iceWallBestDps[h] = dps
+         end
+         if h.AddNewModifier then
+          h:AddNewModifier(st.boss, nil, "modifier_wc_jakiro_ice_wall_slow", {
+           duration = Jakiro.CFG.iceWallSlowDur,
+           ms_slow = Jakiro.CFG.iceWallMsSlow,
+          })
+         end
         elseif tr.kind == "ice" and now >= (tr.armedAt or 0) and not tr.frozen[h] then
-         -- tr.frozen is shared per-cast so segment seams NEVER double-stun or double-damage!
+         -- tr.frozen is shared per-cast so Ice Path ring/line seams NEVER double-stun or double-damage!
          tr.frozen[h] = true
          if h.AddNewModifier then
           h:AddNewModifier(st.boss, nil, "modifier_wc_boss_frozen", { duration = tr.stun or Jakiro.CFG.icePathStun })
@@ -1056,37 +1326,34 @@ function Jakiro.init()
     for h, dps in pairs(fireBestDps) do
      Driver.damage({ victim = h, attacker = st.boss, damage = dps * Jakiro.CFG.trailTickInterval, damage_type = DAMAGE_TYPE_MAGICAL })
     end
+    for h, dps in pairs(iceWallBestDps) do
+     Driver.damage({ victim = h, attacker = st.boss, damage = dps * Jakiro.CFG.trailTickInterval, damage_type = DAMAGE_TYPE_MAGICAL })
+    end
    end
-   -- Independent Fire Head & Ice Head scheduling (KB §2.4.5)
-   if not targets or st.sweeping then return end
+   -- Sequential Fire -> Ice head alternation & Circular Icarus Dive Ring (Dec 28 §3.5)
+   if not targets or st.sweeping or st.diveActive then return end
    local fireEntry, iceEntry = Jakiro.pickHeadTargets(targets)
    local targetA = fireEntry and fireEntry.pos or nil
    local targetB = iceEntry and iceEntry.pos or nil
-   if now >= st.nextSweepAt then
-    st.nextSweepAt = now + Jakiro.CFG.sweepCd
-    Driver.issue(mgr, bState, "dual_breath_sweep", fireEntry.entity, function()
-     return Jakiro.castSweepingDualBreath(mgr, st, targetA)
-    end)
-   else
-    if now >= st.nextFireHeadAt then
-     st.nextFireHeadAt = now + Jakiro.CFG.fireHeadCd
-     Driver.issue(mgr, bState, "macropyre_trail", fireEntry.entity, function()
-      return Jakiro.castMacropyreTrail(mgr, st, targetA)
+   if now >= (st.nextRingAllowedAt or 0) then
+    local _, _, canEnclose = Jakiro.computeEnclosingRing(mgr, targets)
+    if canEnclose then
+     Driver.issue(mgr, bState, "circular_dive_ring", fireEntry and fireEntry.entity, function()
+      return Jakiro.castCircularDiveRing(mgr, st, nil, { targets = targets })
      end)
-    elseif now >= st.nextLiquidFireAt then
-     st.nextLiquidFireAt = now + Jakiro.CFG.liquidFireCd
-     Driver.issue(mgr, bState, "liquid_fire", fireEntry.entity, function()
+     return
+    end
+   end
+   if now >= (st.nextHeadShotAt or 0) then
+    st.nextHeadShotAt = now + Jakiro.CFG.headAttackInterval
+    if st.nextHead == "fire" then
+     st.nextHead = "ice"
+     Driver.issue(mgr, bState, "liquid_fire", fireEntry and fireEntry.entity, function()
       return Jakiro.castLiquidFire(mgr, st, targetA)
      end)
-    end
-    if now >= st.nextIceHeadAt then
-     st.nextIceHeadAt = now + Jakiro.CFG.iceHeadCd
-     Driver.issue(mgr, bState, "ice_path_trail", iceEntry.entity, function()
-      return Jakiro.castIcePathTrail(mgr, st, targetB)
-     end)
-    elseif now >= st.nextLiquidFrostAt then
-     st.nextLiquidFrostAt = now + Jakiro.CFG.liquidFrostCd
-     Driver.issue(mgr, bState, "liquid_frost", iceEntry.entity, function()
+    else
+     st.nextHead = "fire"
+     Driver.issue(mgr, bState, "liquid_frost", iceEntry and iceEntry.entity, function()
       return Jakiro.castLiquidFrost(mgr, st, targetB)
      end)
     end

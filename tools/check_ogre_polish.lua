@@ -603,7 +603,7 @@ check("Brute Leap real MOTION_BOTH arc, interrupt, and rejection fallback", func
   mgr:abort("done")
  end)
 
- -- Interrupt test: OnHorizontalMotionInterrupted skips landing impact & clear space
+ -- Interrupt test: OnHorizontalMotionInterrupted skips landing impact & clear space AND clears activeAttack/action_lock
  withEnv({ realMotion = true }, function(env)
   local OgreDuo = require("winter.bosses.ogre_duo")
   local C = require("winter.bosses.ogre_duo_cfg")
@@ -611,13 +611,17 @@ check("Brute Leap real MOTION_BOTH arc, interrupt, and rejection fallback", func
   local hero = env.makeUnit("npc_dota_hero_sven", makeVec(450, 120, 128), DOTA_TEAM_GOODGUYS, true)
   local mgr = env.makeManager({ [0] = hero })
   mgr:start("ogre_duo", 1, env.getTime())
-  local brute = mgr.bosses:getBoss("ogre_brute").entity
+  local bruteBoss = mgr.bosses:getBoss("ogre_brute")
+  local brute = bruteBoss.entity
   assert(mgr.bosses:executeAttack("ogre_brute", "leap_rocks", { pos = makeVec(450, 120, 128) }, mgr:getWorldSnapshot(true)) == true)
   env.advance(C.brute.leapWindup + 0.1)
   local mod = assert(brute:FindModifierByName("modifier_wc_ogre_leap_motion"))
+  assert(bruteBoss.activeAttack ~= nil and brute:HasModifier("modifier_wc_ogre_action_lock"))
   env.resetStats()
   mod:OnHorizontalMotionInterrupted()
   assert(not brute:HasModifier("modifier_wc_ogre_leap_motion"), "Interrupted leap must remove modifier")
+  assert(bruteBoss.activeAttack == nil, "Interrupted leap must clear boss.activeAttack (never strand Brute!)")
+  assert(not brute.wcBusy and not brute:HasModifier("modifier_wc_ogre_action_lock"), "Interrupted leap must clear action_lock and wcBusy")
   assert((brute._cleared or 0) == 0, "Interrupted leap must skip FindClearSpaceForUnit")
   assert(#env.damages() == 0, "Interrupted leap must NOT deal landing damage")
   local nonShieldLive = 0
@@ -1300,6 +1304,217 @@ check("Patch-7052 Ogre Duo gestures, playback rates, and soundevent names", func
   assertNear(brute._gestureRates[1].rate, math.max(0.5, math.min(2.0, 0.7667 / C.brute.smashWindup)), "brute smash rate")
 
   mgr:abort("patch_7052_ogre_done")
+ end)
+end)
+
+-- 10. Dec 28 Design Delta §3.1: shared shield removal, Brute enrage + 2 post-impact rocks,
+--     ice projectile (dodge/hero Frostbite/Brute pulse), Push->Brute, Solo Mage 2.5s pulse,
+--     Brute smash friendly stun on Mage, and <5% HP auto Cold Embrace (physical-only block).
+check("Dec 28 Delta §3.1: shield death rule, enrage rocks, ice proj, push->brute, solo pulse, friendly stun, Cold Embrace", function()
+ -- 10a. Frostmage death removes shield, enables Brute enrage + 2 post-impact smash rocks (0 during windup)
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  require("winter.bosses.ogre_duo_modifiers")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(-240, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local ctx = mgr.active.ogreCtx
+  local brute = ctx.brute
+  local mage = ctx.mage
+  assert(brute:HasModifier("modifier_wc_ogre_frost_shield") and ctx.shieldHolder == "ogre_brute")
+
+  -- Brute smash friendly stun on Frostmage when inside AoE radius
+  mage:SetAbsOrigin(makeVec(-250, 120, 128))
+  assert(mgr.bosses:executeAttack("ogre_brute", "smash", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.brute.smashWindup + 0.05)
+  assert(mage:HasModifier("modifier_wc_ogre_duo_stun"), "Brute basic AoE smash must briefly stun Frostmage inside radius")
+  mage:RemoveModifierByName("modifier_wc_ogre_duo_stun")
+  env.advance(C.encounter.recovery + 1.1)
+
+  -- Kill Frostmage: shield removed immediately + permanent Brute enrage + cannot re-apply shield
+  mage:ForceKill()
+  mgr.events:emit("boss_died", { bossId = "ogre_frostmage" })
+  assert(not brute:HasModifier("modifier_wc_ogre_frost_shield") and ctx.shieldHolder == nil, "Brute shield must be removed immediately when Frostmage dies")
+  assert(OgreDuo.applySingleShield(ctx, "ogre_brute") == false, "Shared shield must NEVER re-apply after Frostmage dies")
+  assert(brute:HasModifier("modifier_wc_ogre_enrage"), "Brute must gain permanent enrage on Frostmage death")
+  assert(modifier_wc_ogre_enrage:GetModifierAttackSpeedBonus_Constant() == C.brute.enrageAttackSpeed)
+
+  -- Enraged smash: 0 rocks during windup, 2 separate rocks AFTER impact!
+  env.resetStats()
+  local rocksBefore = 0
+  for _, hz in pairs(mgr.objects.hazards or {}) do if hz.kind == "ogre_rock" then rocksBefore = rocksBefore + 1 end end
+  assert(mgr.bosses:executeAttack("ogre_brute", "smash", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.brute.smashWindup * 0.5)
+  local rocksMid = 0
+  for _, hz in pairs(mgr.objects.hazards or {}) do if hz.kind == "ogre_rock" then rocksMid = rocksMid + 1 end end
+  assert(rocksMid == rocksBefore, "Enraged smash must NOT spawn rocks during windup")
+  env.advance(C.brute.smashWindup * 0.5 + 0.05)
+  local smashRocks = {}
+  for _, hz in pairs(mgr.objects.hazards or {}) do if hz.kind == "ogre_rock" then smashRocks[#smashRocks + 1] = hz end end
+  assert(#smashRocks == 2, "Enraged smash must launch 2 rocks after impact, got " .. tostring(#smashRocks))
+  assert(dist2D(smashRocks[1].pos, smashRocks[2].pos) > 50, "2 enraged smash rocks must have separate landing points")
+  mgr:abort("dec28_enrage_done")
+ end)
+
+ -- 10b. Brute death removes shield from Mage + starts autonomous 2.5s solo Frostbite pulse
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(450, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local ctx = mgr.active.ogreCtx
+  OgreDuo.applySingleShield(ctx, "ogre_frostmage")
+  assert(ctx.mage:HasModifier("modifier_wc_ogre_frost_shield"))
+  ctx.brute:ForceKill()
+  mgr.events:emit("boss_died", { bossId = "ogre_brute" })
+  assert(not ctx.mage:HasModifier("modifier_wc_ogre_frost_shield") and ctx.shieldHolder == nil, "Frostmage shield must be removed immediately when Brute dies")
+  assert(ctx.mageSolo == true)
+  env.advance(C.mage.soloPulseInterval + 0.1)
+  assert(hero:HasModifier("modifier_wc_ogre_frostbite"), "Solo Frostmage must trigger autonomous 2.5s Frostbite pulse")
+  mgr:abort("dec28_solo_mage_done")
+ end)
+
+ -- 10c. Ice projectile: dodgeable, hero Frostbite 2.0s, and Brute hit triggers Frostbite pulse around Brute
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(-100, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local ctx = mgr.active.ogreCtx
+  ctx.brute:SetAbsOrigin(makeVec(-340, 120, 128))
+  ctx.mage:SetAbsOrigin(makeVec(340, 120, 128))
+  -- Dodge test
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "ice_projectile", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.mage.iceProjWindup + 0.05)
+  hero:SetAbsOrigin(makeVec(-100, 420, 128)) -- sidestep off y=120
+  env.advance(C.mage.iceProjTravelTime + 0.1)
+  assert(not hero:HasModifier("modifier_wc_ogre_frostbite"), "Sidestepping hero must dodge slow linear ice projectile")
+
+  -- Direct hero hit
+  env.advance(C.encounter.recovery + 1.1)
+  hero:SetAbsOrigin(makeVec(140, 120, 128)) -- 200u in front of Mage at (340,120)
+  ctx.mage:SetAbsOrigin(makeVec(340, 120, 128))
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "ice_projectile", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.mage.iceProjWindup + 0.65)
+  assert(hero:HasModifier("modifier_wc_ogre_frostbite"), "Ice projectile must apply Frostbite on hero hit")
+
+  -- Brute hit triggers Frostbite pulse around Brute (affecting nearby hero, NOT rooting Brute)
+  hero:RemoveModifierByName("modifier_wc_ogre_frostbite")
+  env.advance(C.encounter.recovery + 2.5)
+  ctx.brute:SetAbsOrigin(makeVec(0, 120, 128))
+  ctx.mage:SetAbsOrigin(makeVec(340, 120, 128))
+  hero:SetAbsOrigin(makeVec(-150, 320, 128)) -- outside linear lane, within 380u pulse radius of Brute at (0,120)
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "ice_projectile", { target = ctx.brute }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.mage.iceProjWindup + 1.0)
+  assert(hero:HasModifier("modifier_wc_ogre_frostbite"), "Ice projectile hitting Brute must trigger Frostbite pulse onto nearby heroes")
+  assert(not ctx.brute:HasModifier("modifier_wc_ogre_frostbite"), "Brute must NOT be rooted by his own Frostbite synergy pulse")
+  mgr:abort("dec28_ice_proj_done")
+ end)
+
+ -- 10d. Frost Push pushes Brute (intentional friendly boss-duo synergy)
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(100, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local ctx = mgr.active.ogreCtx
+  ctx.mage:SetAbsOrigin(makeVec(340, 120, 128))
+  ctx.brute:SetAbsOrigin(makeVec(140, 120, 128))
+  local bruteStartX = ctx.brute:GetAbsOrigin().x
+  assert(mgr.bosses:executeAttack("ogre_frostmage", "frost_push", { target = hero }, mgr:getWorldSnapshot(true)) == true)
+  env.advance(C.mage.pushWindup + 0.8)
+  assert(ctx.brute:GetAbsOrigin().x < bruteStartX - 200, "Frost Push must knock back Brute along wave direction, got x=" .. tostring(ctx.brute:GetAbsOrigin().x))
+  mgr:abort("dec28_push_brute_done")
+ end)
+
+ -- 10e. Auto Cold Embrace at <5% HP: 3.0s, 25% max HP heal, physical-only block, no loop, re-arms above 10%
+ withEnv({ realMotion = true }, function(env)
+  local OgreDuo = require("winter.bosses.ogre_duo")
+  local C = require("winter.bosses.ogre_duo_cfg")
+  require("winter.bosses.ogre_duo_modifiers")
+  OgreDuo.init()
+  local hero = env.makeUnit("npc_dota_hero_sven", makeVec(0, 120, 128), DOTA_TEAM_GOODGUYS, true)
+  local mgr = env.makeManager({ [0] = hero })
+  mgr:start("ogre_duo", 1, env.getTime())
+  local ctx = mgr.active.ogreCtx
+  local brute = ctx.brute
+  local emEvents = 0
+  mgr.events:on("ogre_cold_embrace", function() emEvents = emEvents + 1 end)
+
+  -- Above 5% -> does NOT trigger
+  brute:SetHealth(brute:GetMaxHealth() * 0.08)
+  mgr.events:emit("unit_damaged", { unit = brute, source = hero, amount = 50 })
+  assert(not brute:HasModifier("modifier_wc_ogre_cold_embrace") and emEvents == 0)
+
+  -- Below 5% -> triggers Cold Embrace (3.0s, physical-only immunity, 25% max HP heal)
+  brute:SetHealth(brute:GetMaxHealth() * 0.04) -- 80 / 2000
+  mgr.events:emit("unit_damaged", { unit = brute, source = hero, amount = 50 })
+  local mod = assert(brute:FindModifierByName("modifier_wc_ogre_cold_embrace"), "Shielded Brute <5% HP must auto-cast Cold Embrace")
+  assert(emEvents == 1)
+  assert(mod:GetEffectName() == "particles/units/heroes/hero_winter_wyvern/wyvern_cold_embrace_buff.vpcf")
+  assert(mod:GetAbsoluteNoDamagePhysical() == 1, "Cold Embrace must block physical damage")
+  assert(mod.GetAbsoluteNoDamageMagical == nil and mod.GetAbsoluteNoDamagePure == nil, "Cold Embrace must NOT block magical or pure damage")
+
+  -- Re-taking damage while active does NOT refresh/re-trigger
+  mgr.events:emit("unit_damaged", { unit = brute, source = hero, amount = 10 })
+  assert(emEvents == 1, "Cold Embrace must NOT infinitely refresh while active")
+
+  -- Drive interval ticks for 3.0s -> total heal MUST equal exactly 25% max HP (500 on 2000 max HP)
+  local hpBefore = brute:GetHealth()
+  for _ = 1, 12 do mod:OnIntervalThink() end
+  assert(math.abs((brute:GetHealth() - hpBefore) - brute:GetMaxHealth() * 0.25) < 1e-2,
+   "Cold Embrace must heal 25% max HP over 3.0s, healed=" .. tostring(brute:GetHealth() - hpBefore))
+  assert(not brute:HasModifier("modifier_wc_ogre_cold_embrace"), "Cold Embrace must destroy itself at end of 3.0s")
+
+  -- Re-arm works automatically when Cold Embrace ends (direct single-hit burst 29% -> 3%, NO intermediate 1-damage event!)
+  assert(brute:GetHealthPercent() >= 28, "Expected Cold Embrace to heal Brute from 4% to ~29%, got " .. tostring(brute:GetHealthPercent()))
+  brute:SetHealth(brute:GetMaxHealth() * 0.03)
+  mgr.events:emit("unit_damaged", { unit = brute, source = hero, amount = 520 })
+  assert(emEvents == 2, "Cold Embrace must auto re-arm on end and trigger on direct 29%->3% burst without intermediate hit")
+  brute:RemoveModifierByName("modifier_wc_ogre_cold_embrace")
+
+  -- Minor checks: unified LinkLuaModifier path & chooseShieldRecipient dead-partner guard even with hint.targetBoss
+  assert(OgreDuo.chooseShieldRecipient("ogre_brute", false, 0, true, 50, false, { targetBoss = "ogre_frostmage" }, C.mage) == nil,
+   "chooseShieldRecipient must return nil when Brute is dead even if hint.targetBoss is set")
+  assert(OgreDuo.chooseShieldRecipient("ogre_frostmage", true, 50, false, 0, false, { targetBoss = "ogre_brute" }, C.mage) == nil,
+   "chooseShieldRecipient must return nil when Mage is dead even if hint.targetBoss is set")
+  for _, mName in ipairs({
+   "modifier_wc_ogre_action_lock",
+   "modifier_wc_ogre_frost_shield",
+   "modifier_wc_ogre_frost_slow",
+   "modifier_wc_ogre_channel",
+   "modifier_wc_ogre_enrage",
+   "modifier_wc_ogre_frostbite",
+   "modifier_wc_ogre_duo_stun",
+   "modifier_wc_ogre_cold_embrace",
+  }) do
+   assert(env.linked[mName] and env.linked[mName].file == "winter/bosses/ogre_duo_modifiers",
+    mName .. " must link to winter/bosses/ogre_duo_modifiers, got " .. tostring(env.linked[mName] and env.linked[mName].file))
+  end
+
+  -- Verify shielded Frostmage also triggers Cold Embrace when <5% HP, and NEVER after Brute dies
+  OgreDuo.applySingleShield(ctx, "ogre_frostmage")
+  ctx.mage:SetHealth(ctx.mage:GetMaxHealth() * 0.04)
+  mgr.events:emit("unit_damaged", { unit = ctx.mage, source = hero, amount = 10 })
+  assert(ctx.mage:HasModifier("modifier_wc_ogre_cold_embrace") and emEvents == 3, "Shielded Frostmage <5% HP must auto-cast Cold Embrace")
+  ctx.mage:RemoveModifierByName("modifier_wc_ogre_cold_embrace")
+  ctx.brute:ForceKill()
+  mgr.events:emit("boss_died", { bossId = "ogre_brute" })
+  ctx.mage:SetHealth(ctx.mage:GetMaxHealth() * 0.20)
+  mgr.events:emit("unit_damaged", { unit = ctx.mage, source = hero, amount = 1 })
+  ctx.mage:SetHealth(ctx.mage:GetMaxHealth() * 0.04)
+  mgr.events:emit("unit_damaged", { unit = ctx.mage, source = hero, amount = 1 })
+  assert(emEvents == 3, "Cold Embrace must NEVER trigger after partner dies")
+
+  mgr:abort("dec28_cold_embrace_done")
  end)
 end)
 

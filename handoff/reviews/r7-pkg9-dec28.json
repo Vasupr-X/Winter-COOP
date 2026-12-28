@@ -1,0 +1,14 @@
+{
+    "schema_version": 1,
+    "req_id": "r7-pkg9-dec28",
+    "base_ref": "29bd6548809e66d6029b63fdc79cd37a4d785fb4",
+    "reviewed_commit_sha": "40f4d4be6e7242888fafab662f392169ef041efc",
+    "reviewed_tree_sha": "f1ed6e63897e5ce33cbd1543108e6dde0099905f",
+    "verdict": "APPROVE_FOR_PLAYTEST",
+    "reviewer_model": "wc-reviewer independent 2-stream Red-Team audit + Round-2 Re-Review at 40f4d4b (Stream 1 Bosses+Mirrors: APPROVE_WITH_MINOR after fixing C1, M1-M5; Stream 2 Heroes+Encounters+Density: APPROVE_WITH_MINOR after fixing C1, M1-M4) [SAME_FAMILY_FALLBACK]",
+    "review_family": "SAME_FAMILY_FALLBACK",
+    "attempts": 2,
+    "validators_exit": 0,
+    "timestamp_utc": "2026-12-28T16:53:00.0000000Z",
+    "summary_path": "handoff/reviews/r7-pkg9-dec28.md"
+}

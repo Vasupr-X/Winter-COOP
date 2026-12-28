@@ -38,6 +38,15 @@
     non-resourceinfo executables require -AllowSyntheticCompilerForTest).
 .PARAMETER OutManifest
     Output build manifest path. Defaults to handoff/builds/<ReqId>.build.json.
+.PARAMETER QuarantineDir
+    Optional directory where compiled scratch artifacts are safely quarantined (UNVERIFIED,
+    NOT installable) if compilation succeeds but a post-compile validation step (such as RERL
+    verification) fails. Defaults to <OutManifestDir>\quarantine\<ReqId>.
+.PARAMETER ResumeFromQuarantine
+    Path to a quarantine.json written by a prior aborted build whose compilation succeeded.
+    Re-verifies source immutability (across prior reviewed commit, current reviewed commit,
+    and disk), tool versions, quarantined file SHA-256 hashes, VMAP geometry, and full RERL
+    dependencies before copying verified artifacts into the repo and emitting -OutManifest.
 .PARAMETER ReuseManifest
     Path to a prior valid provenance manifest (e.g. compiled on an earlier ancestor reviewed
     commit). Verifies that EVERY compile input/dependency is byte-for-byte unchanged between
@@ -69,6 +78,8 @@ param(
     [string]$CompilerExe = "",
     [string]$ResourceInfoExe = "",
     [string]$OutManifest = "",
+    [string]$QuarantineDir = "",
+    [string]$ResumeFromQuarantine = "",
     [string]$ReuseManifest = "",
     [switch]$ProbeOnly,
     [switch]$AllowSyntheticCompilerForTest
@@ -181,11 +192,19 @@ function Get-CurrentVtexMap([string]$RepoPath) {
 }
 
 function Assert-NotReparsePoint([string]$PathToCheck, [string]$Label) {
-    if (Test-Path -LiteralPath $PathToCheck) {
-        $item = Get-Item -LiteralPath $PathToCheck -Force
-        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw "Preflight FAILED: $Label '$PathToCheck' must not be a symlink/junction (reparse point)."
+    if ([string]::IsNullOrWhiteSpace($PathToCheck)) { return }
+    $cur = [System.IO.Path]::GetFullPath($PathToCheck).TrimEnd('\', '/')
+    $root = [System.IO.Path]::GetPathRoot($cur).TrimEnd('\', '/')
+    while (-not [string]::IsNullOrWhiteSpace($cur) -and -not $cur.Equals($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if (Test-Path -LiteralPath $cur) {
+            $item = Get-Item -LiteralPath $cur -Force
+            if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "Preflight FAILED: $Label '$PathToCheck' contains a symlink/junction (reparse point) at '$cur'."
+            }
         }
+        $parent = Split-Path -Path $cur -Parent
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent.Equals($cur, [System.StringComparison]::OrdinalIgnoreCase)) { break }
+        $cur = $parent.TrimEnd('\', '/')
     }
 }
 
@@ -222,6 +241,217 @@ function Remove-StaleManifest([string]$PathToDelete) {
     }
 }
 
+function Assert-SafeQuarantineDir([string]$CandidateDir, [string]$RepoRootPath, [string]$DotaRootPath, [string]$ReviewFilePath, [string]$OutManifestPath) {
+    $fullCand = [System.IO.Path]::GetFullPath($CandidateDir).TrimEnd('\', '/')
+    $rootPart = [System.IO.Path]::GetPathRoot($fullCand).TrimEnd('\', '/')
+    if ($fullCand.Equals($rootPart, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Invalid -QuarantineDir '$fullCand': cannot be a drive root."
+    }
+    $candPrefix = $fullCand + "\"
+    $normRepo = [System.IO.Path]::GetFullPath($RepoRootPath).TrimEnd('\', '/')
+    $normReview = [System.IO.Path]::GetFullPath($ReviewFilePath).TrimEnd('\', '/')
+    $normOut = [System.IO.Path]::GetFullPath($OutManifestPath).TrimEnd('\', '/')
+
+    # Reject if QuarantineDir equals or is an ancestor of RepoRoot, ReviewFile, OutManifest, or DotaRoot
+    foreach ($protected in @($normRepo, $normReview, $normOut)) {
+        if ($fullCand.Equals($protected, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $protected.StartsWith($candPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Invalid -QuarantineDir '$fullCand': must not equal or contain '$protected'."
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($DotaRootPath)) {
+        $normDota = [System.IO.Path]::GetFullPath($DotaRootPath).TrimEnd('\', '/')
+        if ($fullCand.Equals($normDota, [System.StringComparison]::OrdinalIgnoreCase) -or
+            $fullCand.StartsWith($normDota + "\", [System.StringComparison]::OrdinalIgnoreCase) -or
+            $normDota.StartsWith($candPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Invalid -QuarantineDir '$fullCand': must not equal, contain, or point inside -DotaRoot '$normDota'."
+        }
+    }
+    # Any QuarantineDir inside RepoRoot is strictly restricted to <RepoRoot>\handoff\builds\quarantine\<child>
+    if ($fullCand.StartsWith($normRepo + "\", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $allowedInsideRepoBase = [System.IO.Path]::GetFullPath((Join-Path $normRepo "handoff\builds\quarantine")).TrimEnd('\', '/') + "\"
+        if (-not $fullCand.StartsWith($allowedInsideRepoBase, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Invalid -QuarantineDir '$fullCand': paths inside RepoRoot are strictly limited to '$allowedInsideRepoBase<child>'."
+        }
+    }
+    Assert-NotReparsePoint $fullCand "QuarantineDir"
+    return $fullCand
+}
+
+function Remove-QuarantineDirIfInsideBuilds([string]$QDir, [string]$OutManifestPath) {
+    if ([string]::IsNullOrWhiteSpace($QDir) -or -not (Test-Path -LiteralPath $QDir -PathType Container)) { return }
+    $fullQ = [System.IO.Path]::GetFullPath($QDir).TrimEnd('\', '/')
+    $qBase = [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Path $OutManifestPath -Parent) "quarantine")).TrimEnd('\', '/')
+    if (-not $fullQ.StartsWith($qBase + "\", [System.StringComparison]::OrdinalIgnoreCase)) { return }
+    try {
+        Assert-NotReparsePoint $qBase "Quarantine base"
+        Assert-NotReparsePoint $fullQ "Quarantine dir"
+    } catch {
+        return
+    }
+    Remove-Item -LiteralPath $fullQ -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $qBase -PathType Container) {
+        $rem = @(Get-ChildItem -LiteralPath $qBase -Force -ErrorAction SilentlyContinue)
+        if ($rem.Count -eq 0) {
+            Remove-Item -LiteralPath $qBase -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Invoke-MapRerlVerification(
+    [hashtable]$VmatPathsByRel,
+    [System.Collections.Generic.HashSet[string]]$StagedRepoRelSet,
+    [string]$ResourceInfoPath,
+    [bool]$IsSyntheticResourceInfo,
+    [string]$DotaGameDir,
+    [string]$WorkingDir,
+    [bool]$AllowSynthetic,
+    [System.Collections.Generic.List[string]]$CommandsExecuted,
+    [System.Collections.Specialized.OrderedDictionary]$CompileExitCodes
+) {
+    if ([string]::IsNullOrWhiteSpace($ResourceInfoPath)) {
+        if (-not $AllowSynthetic) {
+            throw "RERL dependency check FAILED: resourceinfo.exe not found under DotaRoot\game\bin\win64 (pass -ResourceInfoExe or repair Dota 2 Workshop Tools; real map builds fail closed without RERL verification)."
+        }
+        Write-Output "[WARN] [TEST-ONLY] resourceinfo.exe not provided under -AllowSyntheticCompilerForTest; skipping RERL check."
+        return
+    }
+
+    $riLabel = if ($IsSyntheticResourceInfo) { (Split-Path -Path $ResourceInfoPath -Leaf) + "[SYNTHETIC]" } else { "resourceinfo.exe" }
+    foreach ($vmatRel in @("materials/wc_frost/court.vmat_c", "materials/overviews/winter_coliseum.vmat_c")) {
+        if (-not $VmatPathsByRel.ContainsKey($vmatRel)) {
+            throw "RERL dependency check FAILED: compiled material path missing for '$vmatRel'."
+        }
+        $vmatAbs = [string]$VmatPathsByRel[$vmatRel]
+        $vmatLeaf = Split-Path -Path $vmatRel -Leaf
+        $riArgs = @("-game", $DotaGameDir, "-i", $vmatAbs, "-all")
+        $riCmdStr = "$riLabel $($riArgs -join ' ')"
+        Write-Output "[INFO] Running RERL check: $riCmdStr"
+        $riRes = Invoke-ToolProcess $ResourceInfoPath $riArgs $WorkingDir
+        $CommandsExecuted.Add($riCmdStr)
+        $CompileExitCodes["rerl:$vmatLeaf"] = $riRes.exit_code
+        if ($riRes.exit_code -ne 0) {
+            throw "RERL dependency check FAILED: resourceinfo exited $($riRes.exit_code) for '$vmatRel': $($riRes.stderr)"
+        }
+        try {
+            $rerlDeps = Get-ResourceInfoRerlVtexDeps $riRes.stdout $vmatRel
+        } catch {
+            $previewLines = @(([string]$riRes.stdout -split "`r?`n") | Select-Object -First 20)
+            if ($previewLines.Count -gt 0) {
+                Write-Output "[DIAG] resourceinfo stdout preview for '$vmatRel' (first $($previewLines.Count) lines):"
+                foreach ($pl in $previewLines) { Write-Output "  | $pl" }
+            }
+            throw
+        }
+        if ($rerlDeps.Count -eq 0) {
+            throw "RERL dependency check FAILED: zero addon .vtex dependencies found in RERL block for '$vmatRel' (possible unexpected resourceinfo format)."
+        }
+        # Cross-verify against authoritative Source 2 binary RERL block for real compiled .vmat_c resources
+        if (-not $IsSyntheticResourceInfo -and -not $AllowSynthetic) {
+            $binDeps = Get-CompiledResourceBinaryRerlVtexDeps $vmatAbs $vmatRel
+            if ($binDeps.Count -ne $rerlDeps.Count) {
+                throw "RERL dependency check FAILED: binary RERL ($($binDeps -join ', ')) disagrees with resourceinfo RERL ($($rerlDeps -join ', ')) for '$vmatRel'."
+            }
+            for ($bi = 0; $bi -lt $binDeps.Count; $bi++) {
+                if (-not $binDeps[$bi].Equals($rerlDeps[$bi], [System.StringComparison]::OrdinalIgnoreCase)) {
+                    throw "RERL dependency check FAILED: binary RERL entry '$($binDeps[$bi])' disagrees with resourceinfo entry '$($rerlDeps[$bi])' for '$vmatRel'."
+                }
+            }
+        }
+        foreach ($depRel in $rerlDeps) {
+            $expectedRepoRel = "$script:WcGameDir/$depRel"
+            if (-not $StagedRepoRelSet.Contains($expectedRepoRel)) {
+                throw "RERL dependency check FAILED: compiled '$vmatRel' references '$depRel', which is missing from staged copy plan ('$expectedRepoRel')."
+            }
+        }
+        Write-Output "[INFO] RERL check PASS for '$vmatRel': $($rerlDeps -join ', ')"
+    }
+}
+
+function Save-QuarantinedArtifacts(
+    [string]$TargetQuarantineDir,
+    [System.Collections.Generic.List[hashtable]]$StagedCopyPlan,
+    [string]$ReqIdVal,
+    [string]$ReviewedCommitSha,
+    [string]$ReviewedTreeSha,
+    [string]$GeometryProfileVal,
+    [string[]]$CompileTargetsList,
+    [System.Collections.Specialized.OrderedDictionary]$SourceHashes,
+    [System.Collections.Specialized.OrderedDictionary]$ToolVersions,
+    [string[]]$CommandsList,
+    [System.Collections.Specialized.OrderedDictionary]$CompileCodesSnapshot,
+    [string]$FailureReason
+) {
+    $qFilesRoot = Join-Path $TargetQuarantineDir "files"
+    if (Test-Path -LiteralPath $TargetQuarantineDir) {
+        Assert-NotReparsePoint $TargetQuarantineDir "QuarantineDir"
+        $existingChildren = @(Get-ChildItem -LiteralPath $TargetQuarantineDir -Force -ErrorAction SilentlyContinue)
+        if ($existingChildren.Count -gt 0) {
+            $existingQJson = Join-Path $TargetQuarantineDir "quarantine.json"
+            $canOverwrite = $false
+            if (Test-Path -LiteralPath $existingQJson -PathType Leaf) {
+                try {
+                    $exObj = Get-Content -LiteralPath $existingQJson -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($null -ne $exObj -and (Test-ContractHasProperty $exObj "status") -and ([string]$exObj.status -ceq "QUARANTINED_UNVERIFIED")) {
+                        $canOverwrite = $true
+                    }
+                } catch { $canOverwrite = $false }
+            }
+            if (-not $canOverwrite) {
+                throw "Refusing to wipe non-empty -QuarantineDir '$TargetQuarantineDir' without an existing QUARANTINED_UNVERIFIED quarantine.json."
+            }
+            Remove-Item -LiteralPath $TargetQuarantineDir -Recurse -Force
+        }
+    }
+    New-Item -ItemType Directory -Path $qFilesRoot -Force | Out-Null
+
+    $allowedTargetSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    foreach ($ct in @($CompileTargetsList)) { [void]$allowedTargetSet.Add(([string]$ct).Trim().ToLowerInvariant()) }
+
+    $qFilesMeta = [ordered]@{}
+    foreach ($entry in $StagedCopyPlan) {
+        $srcFile = [string]$entry.src
+        $repoRel = [string]$entry.repo_rel
+        $canonRel = ConvertTo-CanonicalRepoRelPath $repoRel
+        $qRule = if ($null -ne $canonRel) { Get-DerivedArtifactRule $canonRel } else { $null }
+        if ($null -eq $canonRel -or $null -eq $qRule -or $qRule.kind -cne "compiled" -or (-not $allowedTargetSet.Contains([string]$qRule.target))) {
+            throw "Quarantine refused non-compiled or out-of-target path '$repoRel'."
+        }
+        $dstQAbs = [System.IO.Path]::GetFullPath((Join-Path $qFilesRoot ($canonRel.Replace('/', '\'))))
+        $qPrefix = [System.IO.Path]::GetFullPath($qFilesRoot).TrimEnd('\', '/') + "\"
+        if (-not $dstQAbs.StartsWith($qPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Quarantine path escape blocked for '$canonRel'."
+        }
+        Copy-FileIntoDir $srcFile $dstQAbs
+        $fi = Get-Item -LiteralPath $dstQAbs
+        $qFilesMeta[$canonRel] = [ordered]@{
+            rel_path = "files/$canonRel"
+            sha256 = (Get-FileSha256Hex $dstQAbs)
+            size = [int64]$fi.Length
+        }
+    }
+
+    $qDoc = [ordered]@{
+        schema_version = 1
+        status = "QUARANTINED_UNVERIFIED"
+        req_id = $ReqIdVal
+        reviewed_commit_sha = $ReviewedCommitSha
+        reviewed_tree_sha = $ReviewedTreeSha
+        geometry_profile = $GeometryProfileVal
+        compile_targets = @($CompileTargetsList)
+        source_hashes = $SourceHashes
+        tool_versions = $ToolVersions
+        commands = @($CommandsList)
+        compile_exit_codes = $CompileCodesSnapshot
+        quarantined_files = $qFilesMeta
+        failure_reason = $FailureReason
+        created_utc = (Get-Date).ToUniversalTime().ToString("o")
+    }
+    $qManifestPath = Join-Path $TargetQuarantineDir "quarantine.json"
+    Write-JsonAtomicNoBom $qManifestPath (($qDoc | ConvertTo-Json -Depth 10) + "`n")
+    return $qManifestPath
+}
+
 # 1. Validate inputs strictly
 if ($ReqId -cnotmatch '^[a-zA-Z0-9._-]+$' -or $ReqId.Contains("..")) {
     Write-Output "[FAIL] Invalid -ReqId '$ReqId'."
@@ -229,12 +459,17 @@ if ($ReqId -cnotmatch '^[a-zA-Z0-9._-]+$' -or $ReqId.Contains("..")) {
 }
 
 $isReuseMode = -not [string]::IsNullOrWhiteSpace($ReuseManifest)
+$isResumeQuarantineMode = -not [string]::IsNullOrWhiteSpace($ResumeFromQuarantine)
 if ($ProbeOnly -and $RunMapGen) {
     Write-Output "[FAIL] -ProbeOnly cannot be combined with -RunMapGen (probe must be strictly non-destructive)."
     exit 1
 }
-if ($isReuseMode -and ($RunMapGen -or $ProbeOnly)) {
-    Write-Output "[FAIL] -ReuseManifest cannot be combined with -RunMapGen or -ProbeOnly."
+if ($isReuseMode -and ($RunMapGen -or $ProbeOnly -or $isResumeQuarantineMode)) {
+    Write-Output "[FAIL] -ReuseManifest cannot be combined with -RunMapGen, -ProbeOnly, or -ResumeFromQuarantine."
+    exit 1
+}
+if ($isResumeQuarantineMode -and ($RunMapGen -or $ProbeOnly)) {
+    Write-Output "[FAIL] -ResumeFromQuarantine cannot be combined with -RunMapGen or -ProbeOnly."
     exit 1
 }
 
@@ -281,7 +516,7 @@ foreach ($t in @($CompileTargets)) {
         }
     }
 }
-if (-not $ProbeOnly -and -not $RunMapGen -and $normalizedTargets.Count -eq 0) {
+if (-not $ProbeOnly -and -not $RunMapGen -and -not $isResumeQuarantineMode -and $normalizedTargets.Count -eq 0) {
     Write-Output "[FAIL] Nothing to build: pass -RunMapGen and/or non-empty -CompileTargets."
     exit 1
 }
@@ -326,6 +561,32 @@ if ($isReuseMode) {
         Write-Output "[FAIL] Invalid or missing -ReuseManifest '$resolvedReuseManifest' (must be an existing .build.json file)."
         exit 1
     }
+}
+$resolvedResumeQuarantine = ""
+if ($isResumeQuarantineMode) {
+    $resolvedResumeQuarantine = [System.IO.Path]::GetFullPath($ResumeFromQuarantine)
+    if (-not (Split-Path -Path $resolvedResumeQuarantine -Leaf).Equals("quarantine.json", [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not (Test-Path -LiteralPath $resolvedResumeQuarantine -PathType Leaf)) {
+        Write-Output "[FAIL] Invalid or missing -ResumeFromQuarantine '$resolvedResumeQuarantine' (must be an existing quarantine.json file)."
+        exit 1
+    }
+    try {
+        Assert-NotReparsePoint $resolvedResumeQuarantine "ResumeFromQuarantine"
+    } catch {
+        Write-Output "[FAIL] $($_.Exception.Message)"
+        exit 1
+    }
+}
+$resolvedQuarantineDir = if ([string]::IsNullOrWhiteSpace($QuarantineDir)) {
+    [System.IO.Path]::GetFullPath((Join-Path (Split-Path -Path $resolvedOutManifest -Parent) ("quarantine\" + $ReqId)))
+} else {
+    [System.IO.Path]::GetFullPath($QuarantineDir)
+}
+try {
+    $resolvedQuarantineDir = Assert-SafeQuarantineDir $resolvedQuarantineDir $resolvedRepoRoot $DotaRoot $resolvedReviewFile $resolvedOutManifest
+} catch {
+    Write-Output "[FAIL] $($_.Exception.Message)"
+    exit 1
 }
 $preserveOutOnError = ($ProbeOnly -or ($isReuseMode -and $resolvedOutManifest.Equals($resolvedReuseManifest, [System.StringComparison]::OrdinalIgnoreCase)))
 
@@ -554,6 +815,481 @@ try {
         }
         Write-JsonAtomicNoBom $resolvedOutManifest (($reusedDoc | ConvertTo-Json -Depth 10) + "`n")
         Write-Output "[PASS] Reused provenance manifest written: $resolvedOutManifest ($($verifiedOutputHashes.Count) verified artifact(s) reused from $($prior.reviewed_commit_sha), 0 recompilations)."
+        exit 0
+    }
+
+    if ($isResumeQuarantineMode) {
+        Write-Output "[INFO] mode            : RESUME_FROM_QUARANTINE ($resolvedResumeQuarantine)"
+
+        $qRawBytes = [System.IO.File]::ReadAllBytes($resolvedResumeQuarantine)
+        if ($qRawBytes.Length -eq 0) {
+            throw "Resume FAILED: Quarantine manifest is empty: '$resolvedResumeQuarantine'."
+        }
+        $qShaObj = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $qManifestSha256 = ([System.BitConverter]::ToString($qShaObj.ComputeHash($qRawBytes)).Replace("-", "")).ToUpperInvariant()
+        } finally {
+            $qShaObj.Dispose()
+        }
+        $qUtf8 = New-Object System.Text.UTF8Encoding($false)
+        $qBom = if ($qRawBytes.Length -ge 3 -and $qRawBytes[0] -eq 0xEF -and $qRawBytes[1] -eq 0xBB -and $qRawBytes[2] -eq 0xBF) { 3 } else { 0 }
+        $qObj = ($qUtf8.GetString($qRawBytes, $qBom, $qRawBytes.Length - $qBom)) | ConvertFrom-Json
+        if ($null -eq $qObj -or -not ($qObj -is [System.Management.Automation.PSCustomObject])) {
+            throw "Resume FAILED: Quarantine manifest is not a valid JSON object: '$resolvedResumeQuarantine'."
+        }
+
+        $allowedQKeys = @(
+            "schema_version", "status", "req_id", "reviewed_commit_sha", "reviewed_tree_sha",
+            "geometry_profile", "compile_targets", "source_hashes", "tool_versions", "commands",
+            "compile_exit_codes", "quarantined_files", "failure_reason", "created_utc"
+        )
+        foreach ($qp in $qObj.PSObject.Properties) {
+            if ($allowedQKeys -notcontains $qp.Name) {
+                throw "Resume FAILED: Disallowed/unknown key '$($qp.Name)' in quarantine manifest."
+            }
+        }
+        if (-not (Test-ContractHasProperty $qObj "schema_version") -or -not (Test-ContractIsInteger $qObj.schema_version) -or ([int64]$qObj.schema_version -ne 1L)) {
+            throw "Resume FAILED: Quarantine schema_version must be integer 1."
+        }
+        $qStatus = if (Test-ContractHasProperty $qObj "status") { [string]$qObj.status } else { "" }
+        if ($qStatus -cne "QUARANTINED_UNVERIFIED") {
+            throw "Resume FAILED: Quarantine status is '$qStatus' (expected 'QUARANTINED_UNVERIFIED')."
+        }
+        $qReqId = if (Test-ContractHasProperty $qObj "req_id") { [string]$qObj.req_id } else { "" }
+        if ([string]::IsNullOrWhiteSpace($qReqId) -or $qReqId.Contains("..") -or ($qReqId -cnotmatch '^[a-zA-Z0-9._-]+$')) {
+            throw "Resume FAILED: Quarantine req_id '$qReqId' is invalid."
+        }
+        $qProfile = if ((Test-ContractHasProperty $qObj "geometry_profile") -and ($qObj.geometry_profile -is [string])) { [string]$qObj.geometry_profile } else { "" }
+        if ($qProfile -cne $GeometryProfile) {
+            throw "Resume FAILED: Quarantine geometry_profile '$qProfile' does not match -GeometryProfile '$GeometryProfile'."
+        }
+        $qCommit = if (Test-ContractHasProperty $qObj "reviewed_commit_sha") { ([string]$qObj.reviewed_commit_sha).ToLowerInvariant() } else { "" }
+        $qTree = if (Test-ContractHasProperty $qObj "reviewed_tree_sha") { ([string]$qObj.reviewed_tree_sha).ToLowerInvariant() } else { "" }
+        if ($qCommit -cnotmatch '^[0-9a-f]{40}$' -or $qTree -cnotmatch '^[0-9a-f]{40}$') {
+            throw "Resume FAILED: Quarantine commit/tree SHA format invalid."
+        }
+        $qTreeRes = Invoke-ContractGitCapture $resolvedRepoRoot @("rev-parse", "${qCommit}^{tree}")
+        if (-not $qTreeRes.ok -or -not $qTreeRes.output.Equals($qTree, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Resume FAILED: Quarantine reviewed_tree_sha mismatch for '$qCommit'."
+        }
+        $qAncRes = Invoke-ContractGitCapture $resolvedRepoRoot @("merge-base", "--is-ancestor", $qCommit, $reviewedCommitSha)
+        if (-not $qAncRes.ok) {
+            throw "Resume FAILED: Quarantine reviewed_commit_sha '$qCommit' is not an ancestor of '$reviewedCommitSha'."
+        }
+        $qCreatedUtc = if ((Test-ContractHasProperty $qObj "created_utc") -and ($qObj.created_utc -is [string])) { [string]$qObj.created_utc } else { "" }
+        if ([string]::IsNullOrWhiteSpace($qCreatedUtc)) {
+            throw "Resume FAILED: Quarantine manifest missing created_utc."
+        }
+
+        # Pre-resume cleanliness checks for tools/, .gitattributes, and game scope
+        $toolsDiff = Get-GitDiffNameStatusEntries -RepoPath $resolvedRepoRoot -FromSha $reviewedCommitSha -ToRef "HEAD" -ScopePaths @("tools/", ".gitattributes")
+        if ($toolsDiff.Count -gt 0) {
+            throw "Resume FAILED: 'tools/' or '.gitattributes' modified after $reviewedCommitSha."
+        }
+        $toolsDirty = Get-GitStatusEntries -RepoPath $resolvedRepoRoot -ScopePaths @("tools/", ".gitattributes") -IncludeIgnored
+        if ($toolsDirty.Count -gt 0) {
+            throw "Resume FAILED: Uncommitted/ignored modifications in 'tools/' or '.gitattributes'."
+        }
+        $gameScope = "$script:WcAddonBase/"
+        $preGameDiff = Get-GitDiffNameStatusEntries -RepoPath $resolvedRepoRoot -FromSha $reviewedCommitSha -ToRef "HEAD" -ScopePaths @($gameScope)
+        if ($preGameDiff.Count -gt 0) {
+            $lines = @($preGameDiff | ForEach-Object { $_.raw }) -join "; "
+            throw "Resume FAILED: '$gameScope' already differs from $reviewedCommitSha ($lines)."
+        }
+        $preGameDirty = Get-GitStatusEntries -RepoPath $resolvedRepoRoot -ScopePaths @($gameScope) -IncludeIgnored
+        if ($preGameDirty.Count -gt 0) {
+            $lines = @($preGameDirty | ForEach-Object { $_.raw }) -join "; "
+            throw "Resume FAILED: Uncommitted/ignored files exist in '$gameScope' before resume ($lines)."
+        }
+
+        # Validate compile_targets, tool_versions, commands, and compile_exit_codes
+        $qTargetSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        if (-not (Test-ContractHasProperty $qObj "compile_targets") -or $null -eq $qObj.compile_targets -or -not ($qObj.compile_targets -is [System.Array])) {
+            throw "Resume FAILED: Quarantine manifest compile_targets must be a JSON array."
+        }
+        foreach ($qt in @($qObj.compile_targets)) {
+            if (-not ($qt -is [string])) {
+                throw "Resume FAILED: Quarantine compile_targets entries must be strings."
+            }
+            $qtl = ([string]$qt).Trim().ToLowerInvariant()
+            if ($qtl -ne "map" -and $qtl -ne "panorama") {
+                throw "Resume FAILED: Invalid target '$qt' in quarantine compile_targets."
+            }
+            [void]$qTargetSet.Add($qtl)
+        }
+        if ($qTargetSet.Count -eq 0) {
+            throw "Resume FAILED: Quarantine compile_targets cannot be empty."
+        }
+
+        if (-not (Test-ContractHasProperty $qObj "tool_versions") -or $null -eq $qObj.tool_versions -or -not ($qObj.tool_versions -is [System.Management.Automation.PSCustomObject])) {
+            throw "Resume FAILED: Quarantine manifest missing tool_versions."
+        }
+        $resumeToolVersions = [ordered]@{}
+        $hasRcTool = $false
+        foreach ($tvProp in $qObj.tool_versions.PSObject.Properties) {
+            $tvVal = $tvProp.Value
+            if ($null -eq $tvVal -or -not ($tvVal -is [System.Management.Automation.PSCustomObject])) {
+                throw "Resume FAILED: Quarantine tool_versions.$($tvProp.Name) must be an object."
+            }
+            if (-not (Test-ContractHasProperty $tvVal "synthetic") -or -not ($tvVal.synthetic -is [bool])) {
+                throw "Resume FAILED: Quarantine tool_versions.$($tvProp.Name).synthetic must be boolean."
+            }
+            if ([bool]$tvVal.synthetic -and -not $AllowSyntheticCompilerForTest) {
+                throw "Resume FAILED: Quarantine tool_versions.$($tvProp.Name) has synthetic=true (rejected without -AllowSyntheticCompilerForTest)."
+            }
+            $tvSha = if (Test-ContractHasProperty $tvVal "sha256") { [string]$tvVal.sha256 } else { "" }
+            if ($tvSha -cnotmatch '^[0-9a-fA-F]{64}$') {
+                throw "Resume FAILED: Quarantine tool_versions.$($tvProp.Name).sha256 is invalid."
+            }
+            if ($tvProp.Name -ceq "resourcecompiler") { $hasRcTool = $true }
+            if ($tvProp.Name -cne "resourceinfo" -and $tvProp.Name -cne "verify_vmap_geometry") {
+                $resumeToolVersions[$tvProp.Name] = $tvVal
+            }
+        }
+        if (-not $hasRcTool) {
+            throw "Resume FAILED: Quarantine tool_versions missing required 'resourcecompiler' provenance."
+        }
+
+        if (-not (Test-ContractHasProperty $qObj "compile_exit_codes") -or $null -eq $qObj.compile_exit_codes -or -not ($qObj.compile_exit_codes -is [System.Management.Automation.PSCustomObject])) {
+            throw "Resume FAILED: Quarantine manifest missing compile_exit_codes."
+        }
+        $resumeExitCodes = [ordered]@{}
+        foreach ($ceProp in $qObj.compile_exit_codes.PSObject.Properties) {
+            if ($ceProp.Name.StartsWith("rerl:", [System.StringComparison]::Ordinal)) { continue }
+            if (-not (Test-ContractIsInteger $ceProp.Value) -or ([int64]$ceProp.Value -ne 0L)) {
+                throw "Resume FAILED: Quarantine compile_exit_codes.'$($ceProp.Name)' is not 0 (got '$($ceProp.Value)')."
+            }
+            $resumeExitCodes[$ceProp.Name] = 0
+        }
+        $requiredCompileKeys = New-Object System.Collections.Generic.List[string]
+        if ($qTargetSet.Contains("map")) {
+            foreach ($k in @("map:court.vmat", "map:winter_coliseum.vmat", "map:winter_coliseum.vmap")) { $requiredCompileKeys.Add($k) }
+        }
+        if ($qTargetSet.Contains("panorama")) {
+            foreach ($k in @("panorama:winter.css", "panorama:winter.js", "panorama:winter.xml", "panorama:custom_ui_manifest.xml")) { $requiredCompileKeys.Add($k) }
+        }
+        foreach ($reqKey in $requiredCompileKeys) {
+            if (-not $resumeExitCodes.Contains($reqKey)) {
+                throw "Resume FAILED: Quarantine compile_exit_codes missing required step '$reqKey=0'."
+            }
+        }
+
+        $resumeCommands = New-Object System.Collections.Generic.List[string]
+        if (-not (Test-ContractHasProperty $qObj "commands") -or $null -eq $qObj.commands -or -not ($qObj.commands -is [System.Array])) {
+            throw "Resume FAILED: Quarantine manifest commands must be a non-empty JSON array."
+        }
+        foreach ($qc in @($qObj.commands)) {
+            if (-not ($qc -is [string]) -or [string]::IsNullOrWhiteSpace([string]$qc)) {
+                throw "Resume FAILED: Quarantine manifest commands entries must be non-empty strings."
+            }
+            $resumeCommands.Add([string]$qc)
+        }
+        if ($resumeCommands.Count -lt $requiredCompileKeys.Count) {
+            throw "Resume FAILED: Quarantine manifest commands count ($($resumeCommands.Count)) is smaller than required compile steps ($($requiredCompileKeys.Count))."
+        }
+
+        # Validate quarantined files strictly (whitelisted paths, no path escape, no reparse point, SHA-256 + size match)
+        if (-not (Test-ContractHasProperty $qObj "quarantined_files") -or $null -eq $qObj.quarantined_files -or -not ($qObj.quarantined_files -is [System.Management.Automation.PSCustomObject])) {
+            throw "Resume FAILED: Quarantine manifest missing quarantined_files."
+        }
+        $qParentDir = [System.IO.Path]::GetFullPath((Split-Path -Path $resolvedResumeQuarantine -Parent)).TrimEnd('\', '/')
+        $qFilesPrefix = [System.IO.Path]::GetFullPath((Join-Path $qParentDir "files")).TrimEnd('\', '/') + "\"
+        Assert-NotReparsePoint $qParentDir "Quarantine parent dir"
+
+        $resumeCopyPlan = New-Object System.Collections.Generic.List[hashtable]
+        $resumeRepoRelSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        $resumeVmatPaths = @{}
+        $resumeNewVtexByGroup = @{
+            "wc_frost_court_vtex" = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal))
+            "wc_frost_court_specular_vtex" = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal))
+            "overview_winter_coliseum_vtex" = (New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal))
+        }
+        foreach ($qfProp in $qObj.quarantined_files.PSObject.Properties) {
+            $canonOut = ConvertTo-CanonicalRepoRelPath $qfProp.Name
+            $rule = if ($null -ne $canonOut) { Get-DerivedArtifactRule $canonOut } else { $null }
+            if ($null -eq $canonOut -or $null -eq $rule -or $rule.kind -cne "compiled" -or (-not $qTargetSet.Contains([string]$rule.target))) {
+                throw "Resume FAILED: Disallowed, non-compiled, or out-of-target quarantined output path '$($qfProp.Name)'."
+            }
+            if (-not $resumeRepoRelSet.Add($canonOut)) {
+                throw "Resume FAILED: Duplicate canonical quarantined output path '$canonOut'."
+            }
+            $meta = $qfProp.Value
+            if ($null -eq $meta -or -not ($meta -is [System.Management.Automation.PSCustomObject])) {
+                throw "Resume FAILED: Invalid metadata entry for quarantined file '$canonOut'."
+            }
+            $relQ = if (Test-ContractHasProperty $meta "rel_path") { ConvertTo-CanonicalRepoRelPath ([string]$meta.rel_path) } else { $null }
+            $expQSha = if (Test-ContractHasProperty $meta "sha256") { [string]$meta.sha256 } else { "" }
+            if ($null -eq $relQ -or $relQ -cne "files/$canonOut" -or $expQSha -cnotmatch '^[0-9a-fA-F]{64}$') {
+                throw "Resume FAILED: Corrupt quarantined_files entry for '$canonOut'."
+            }
+            if (-not (Test-ContractHasProperty $meta "size") -or -not (Test-ContractIsInteger $meta.size) -or ([int64]$meta.size -le 0L)) {
+                throw "Resume FAILED: Invalid quarantined file size for '$canonOut'."
+            }
+            $absQFile = [System.IO.Path]::GetFullPath((Join-Path $qParentDir ($relQ.Replace('/', '\'))))
+            if (-not $absQFile.StartsWith($qFilesPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "Resume FAILED: Quarantined file escapes quarantine files directory: '$relQ'."
+            }
+            Assert-NotReparsePoint $absQFile "Quarantined artifact"
+            if (-not (Test-Path -LiteralPath $absQFile -PathType Leaf)) {
+                throw "Resume FAILED: Quarantined artifact missing on disk: '$absQFile'."
+            }
+            $actualLen = [int64](Get-Item -LiteralPath $absQFile).Length
+            if ($actualLen -ne [int64]$meta.size) {
+                throw "Resume FAILED: Quarantined artifact size mismatch for '$canonOut' (expected=$($meta.size), live=$actualLen)."
+            }
+            $actualSha = Get-FileSha256Hex $absQFile
+            if (-not $actualSha.Equals($expQSha, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "Resume FAILED: Quarantined artifact SHA-256 mismatch for '$canonOut' (manifest=$expQSha, live=$actualSha)."
+            }
+            $resumeCopyPlan.Add(@{ src = $absQFile; repo_rel = $canonOut })
+            if (-not [string]::IsNullOrWhiteSpace([string]$rule.obsolete_group) -and $resumeNewVtexByGroup.ContainsKey([string]$rule.obsolete_group)) {
+                [void]$resumeNewVtexByGroup[[string]$rule.obsolete_group].Add($canonOut)
+            }
+            if ($canonOut -ceq "$script:WcGameDir/materials/wc_frost/court.vmat_c") {
+                $resumeVmatPaths["materials/wc_frost/court.vmat_c"] = $absQFile
+            } elseif ($canonOut -ceq "$script:WcGameDir/materials/overviews/winter_coliseum.vmat_c") {
+                $resumeVmatPaths["materials/overviews/winter_coliseum.vmat_c"] = $absQFile
+            }
+        }
+        if ($resumeCopyPlan.Count -eq 0) {
+            throw "Resume FAILED: Quarantine manifest contains zero quarantined files."
+        }
+
+        # Verify all mandatory outputs for compiled targets are present in quarantine
+        if ($qTargetSet.Contains("map")) {
+            foreach ($reqMapOut in @(
+                "$script:WcGameDir/maps/winter_coliseum.vpk",
+                "$script:WcGameDir/materials/wc_frost/court.vmat_c",
+                "$script:WcGameDir/materials/overviews/winter_coliseum.vmat_c"
+            )) {
+                if (-not $resumeRepoRelSet.Contains($reqMapOut)) {
+                    throw "Resume FAILED: Required map artifact missing from quarantine: '$reqMapOut'."
+                }
+            }
+            $courtVmatResumeAbs = ConvertTo-RepoAbsPath $resolvedRepoRoot "$script:WcContentDir/materials/wc_frost/court.vmat"
+            $reqSpecResume = (Test-VmatHasSpecularEnabled $courtVmatResumeAbs)
+            if ($resumeNewVtexByGroup["wc_frost_court_vtex"].Count -eq 0) {
+                throw "Resume FAILED: Quarantined map outputs missing court_tga_<8hex>.vtex_c."
+            }
+            if ($reqSpecResume -and $resumeNewVtexByGroup["wc_frost_court_specular_vtex"].Count -eq 0) {
+                throw "Resume FAILED: Quarantined map outputs missing required court_vmat_g_tspecular_<8hex>.vtex_c."
+            }
+            if ($resumeNewVtexByGroup["overview_winter_coliseum_vtex"].Count -eq 0) {
+                throw "Resume FAILED: Quarantined map outputs missing winter_coliseum_tga_<8hex>.vtex_c."
+            }
+        }
+        if ($qTargetSet.Contains("panorama")) {
+            foreach ($reqPanOut in @(
+                "$script:WcGameDir/panorama/layout/custom_game/custom_ui_manifest.vxml_c",
+                "$script:WcGameDir/panorama/layout/custom_game/winter.vxml_c",
+                "$script:WcGameDir/panorama/scripts/custom_game/winter.vjs_c",
+                "$script:WcGameDir/panorama/styles/custom_game/winter.vcss_c"
+            )) {
+                if (-not $resumeRepoRelSet.Contains($reqPanOut)) {
+                    throw "Resume FAILED: Required panorama artifact missing from quarantine: '$reqPanOut'."
+                }
+            }
+        }
+
+        # Verify ALL mandatory sources for quarantined outputs are in source_hashes AND unchanged across qCommit -> reviewedCommitSha -> live disk
+        if (-not (Test-ContractHasProperty $qObj "source_hashes") -or $null -eq $qObj.source_hashes -or -not ($qObj.source_hashes -is [System.Management.Automation.PSCustomObject])) {
+            throw "Resume FAILED: Quarantine manifest missing source_hashes."
+        }
+        $qSourceMap = @{}
+        foreach ($sp in $qObj.source_hashes.PSObject.Properties) {
+            $cs = ConvertTo-CanonicalRepoRelPath $sp.Name
+            $sv = [string]$sp.Value
+            if ($null -eq $cs -or $sv -cnotmatch '^[0-9a-fA-F]{64}$') {
+                throw "Resume FAILED: Invalid quarantine source_hashes entry '$($sp.Name)'."
+            }
+            $qSourceMap[$cs] = $sv.ToUpperInvariant()
+        }
+        $mandatoryQSources = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        foreach ($entry in $resumeCopyPlan) {
+            $rule = Get-DerivedArtifactRule ([string]$entry.repo_rel)
+            foreach ($imm in @($rule.immutable_source_inputs)) { [void]$mandatoryQSources.Add([string]$imm) }
+            foreach ($cin in @($rule.compile_inputs)) {
+                if (-not $resumeRepoRelSet.Contains([string]$cin)) { [void]$mandatoryQSources.Add([string]$cin) }
+            }
+        }
+        foreach ($ms in $mandatoryQSources) {
+            if (-not $qSourceMap.ContainsKey($ms)) {
+                throw "Resume FAILED: Mandatory compile input '$ms' missing from quarantine source_hashes."
+            }
+        }
+        $allQSources = @($qSourceMap.Keys | Sort-Object)
+        $qSrcDiff = Get-GitDiffNameStatusEntries -RepoPath $resolvedRepoRoot -FromSha $qCommit -ToRef $reviewedCommitSha -ScopePaths $allQSources
+        if ($qSrcDiff.Count -gt 0) {
+            $dLines = @($qSrcDiff | ForEach-Object { $_.raw }) -join "; "
+            throw "Resume FAILED: Compile input(s) changed between $qCommit and $reviewedCommitSha (must recompile): $dLines"
+        }
+        $verifiedQSourceHashes = [ordered]@{}
+        foreach ($srcRel in $allQSources) {
+            Assert-LiveFileMatchesReviewedCommit -RepoPath $resolvedRepoRoot -ReviewedCommitSha $reviewedCommitSha -CanonRelPath $srcRel
+            $liveSha = Get-FileSha256Hex (ConvertTo-RepoAbsPath $resolvedRepoRoot $srcRel)
+            if (-not $liveSha.Equals([string]$qSourceMap[$srcRel], [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "Resume FAILED: Live SHA-256 mismatch for source '$srcRel' (quarantine=$($qSourceMap[$srcRel]), live=$liveSha)."
+            }
+            $verifiedQSourceHashes[$srcRel] = $liveSha
+        }
+        Write-Output "[INFO] Quarantine source check PASS ($($verifiedQSourceHashes.Count) compile input(s) identical across $qCommit, $reviewedCommitSha, and disk)."
+
+        # Re-run deterministic VMAP geometry verifier on live winter_coliseum.vmap
+        $verifierScript = Join-Path $PSScriptRoot "verify_vmap_geometry.ps1"
+        if (-not (Test-Path -LiteralPath $verifierScript -PathType Leaf)) {
+            throw "Resume FAILED: Geometry verifier missing: $verifierScript"
+        }
+        $resumeToolVersions["verify_vmap_geometry"] = Get-ToolMetadata $verifierScript $false
+        $psExe = (Get-Command "powershell.exe").Source
+        $verArgs = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $verifierScript, "-RepoRoot", $resolvedRepoRoot, "-ExpectedProfile", $GeometryProfile)
+        $verCmdStr = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/verify_vmap_geometry.ps1 -ExpectedProfile $GeometryProfile"
+        Write-Output "[INFO] Running live VMAP geometry check for quarantined artifacts..."
+        $verRes = Invoke-ToolProcess $psExe $verArgs $resolvedRepoRoot
+        $resumeCommands.Add($verCmdStr)
+        $resumeExitCodes["verify_vmap_geometry"] = $verRes.exit_code
+        if ($verRes.stdout) { Write-Output $verRes.stdout }
+        if ($verRes.exit_code -ne 0) {
+            throw "Resume FAILED: VMAP geometry verification failed for profile '$GeometryProfile' (exit=$($verRes.exit_code)): $($verRes.stderr)"
+        }
+
+        # Re-run full RERL verification on quarantined .vmat_c files BEFORE copying anything into <RepoRoot>
+        if ($qTargetSet.Contains("map")) {
+            $resumeRiPath = ""
+            $resumeRiSynth = $false
+            $resumeDotaRoot = ""
+            $resumeDotaGameDir = ""
+            if (-not [string]::IsNullOrWhiteSpace($DotaRoot)) {
+                if (-not (Test-Path -LiteralPath $DotaRoot -PathType Container)) {
+                    throw "Resume FAILED: -DotaRoot does not exist: '$DotaRoot'."
+                }
+                $resumeDotaRoot = [System.IO.Path]::GetFullPath($DotaRoot).TrimEnd('\', '/')
+                $resumeDotaGameDir = Join-Path $resumeDotaRoot "game\dota"
+                $giPath = Join-Path $resumeDotaGameDir "gameinfo.gi"
+                if (-not (Test-Path -LiteralPath $giPath -PathType Leaf)) {
+                    throw "Resume FAILED: gameinfo.gi not found at '$giPath'."
+                }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($ResourceInfoExe)) {
+                if (-not (Test-Path -LiteralPath $ResourceInfoExe -PathType Leaf)) {
+                    throw "Resume FAILED: -ResourceInfoExe does not exist: '$ResourceInfoExe'."
+                }
+                $resumeRiPath = [System.IO.Path]::GetFullPath($ResourceInfoExe)
+                $riLeaf = Split-Path -Path $resumeRiPath -Leaf
+                if (-not $riLeaf.Equals("resourceinfo.exe", [System.StringComparison]::OrdinalIgnoreCase)) {
+                    if (-not $AllowSyntheticCompilerForTest) {
+                        throw "Resume FAILED: Non-resourceinfo executable '$riLeaf' refused without -AllowSyntheticCompilerForTest."
+                    }
+                    $resumeRiSynth = $true
+                }
+            } elseif (-not [string]::IsNullOrWhiteSpace($resumeDotaRoot)) {
+                $candRi = Join-Path $resumeDotaRoot "game\bin\win64\resourceinfo.exe"
+                if (Test-Path -LiteralPath $candRi -PathType Leaf) { $resumeRiPath = $candRi }
+            }
+            if (-not [string]::IsNullOrWhiteSpace($resumeRiPath)) {
+                if ([string]::IsNullOrWhiteSpace($resumeDotaGameDir)) {
+                    throw "Resume FAILED: -DotaRoot (with game\dota\gameinfo.gi) is required for RERL verification."
+                }
+                $resumeToolVersions["resourceinfo"] = Get-ToolMetadata $resumeRiPath $resumeRiSynth
+            }
+            Invoke-MapRerlVerification `
+                -VmatPathsByRel $resumeVmatPaths `
+                -StagedRepoRelSet $resumeRepoRelSet `
+                -ResourceInfoPath $resumeRiPath `
+                -IsSyntheticResourceInfo $resumeRiSynth `
+                -DotaGameDir $resumeDotaGameDir `
+                -WorkingDir $(if ($resumeDotaRoot) { $resumeDotaRoot } else { $resolvedRepoRoot }) `
+                -AllowSynthetic ([bool]$AllowSyntheticCompilerForTest) `
+                -CommandsExecuted $resumeCommands `
+                -CompileExitCodes $resumeExitCodes
+        }
+
+        # ALL checks passed: copy verified quarantined files into <RepoRoot> and rotate obsolete .vtex_c hashes
+        $preVtexResume = Get-CurrentVtexMap $resolvedRepoRoot
+        foreach ($entry in $resumeCopyPlan) {
+            $dstRepoAbs = ConvertTo-RepoAbsPath $resolvedRepoRoot ([string]$entry.repo_rel)
+            Copy-FileIntoDir ([string]$entry.src) $dstRepoAbs
+        }
+        if ($qTargetSet.Contains("map")) {
+            foreach ($pv in $preVtexResume) {
+                $grp = [string]$pv.group
+                $oldRel = [string]$pv.rel
+                $oldAbs = [string]$pv.abs
+                if ($resumeNewVtexByGroup.ContainsKey($grp) -and $resumeNewVtexByGroup[$grp].Count -gt 0 -and (-not $resumeNewVtexByGroup[$grp].Contains($oldRel))) {
+                    if (Test-Path -LiteralPath $oldAbs -PathType Leaf) {
+                        Remove-Item -LiteralPath $oldAbs -Force
+                    }
+                }
+            }
+        }
+
+        # Post-copy verification & build manifest emission
+        foreach ($srcRel in $verifiedQSourceHashes.Keys) {
+            Assert-LiveFileMatchesReviewedCommit -RepoPath $resolvedRepoRoot -ReviewedCommitSha $reviewedCommitSha -CanonRelPath $srcRel
+            $postSha = Get-FileSha256Hex (ConvertTo-RepoAbsPath $resolvedRepoRoot $srcRel)
+            if (-not $postSha.Equals([string]$verifiedQSourceHashes[$srcRel], [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "Resume post-check FAILED: Reviewed source '$srcRel' changed during resume."
+            }
+        }
+        $resumeChangedMap = @{}
+        foreach ($de in (Get-GitDiffNameStatusEntries -RepoPath $resolvedRepoRoot -FromSha $reviewedCommitSha -ToRef "HEAD" -ScopePaths @($gameScope))) { $resumeChangedMap[$de.path] = $de.status }
+        foreach ($se in (Get-GitStatusEntries -RepoPath $resolvedRepoRoot -ScopePaths @($gameScope) -IncludeIgnored)) { $resumeChangedMap[$se.path] = $se.status }
+        $resumeDiffList = New-Object System.Collections.Generic.List[string]
+        $resumeAllowedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        $resumeDeletedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        foreach ($entry in $resumeCopyPlan) { [void]$resumeAllowedSet.Add([string]$entry.repo_rel) }
+        foreach ($pv in $preVtexResume) {
+            if (-not (Test-Path -LiteralPath ([string]$pv.abs) -PathType Leaf)) { [void]$resumeDeletedSet.Add([string]$pv.rel) }
+        }
+        foreach ($chgPath in ($resumeChangedMap.Keys | Sort-Object)) {
+            $chgStatus = $resumeChangedMap[$chgPath]
+            $resumeDiffList.Add($chgPath)
+            if ($chgStatus -ceq "D") {
+                if (-not $resumeDeletedSet.Contains($chgPath)) {
+                    throw "Resume post-check FAILED: Unexpected deleted file '$chgPath'."
+                }
+            } elseif (-not $resumeAllowedSet.Contains($chgPath)) {
+                throw "Resume post-check FAILED: Undeclared file modified/created during resume: '$chgPath'."
+            }
+        }
+        $sortedResumeAllowed = @($resumeAllowedSet | Sort-Object)
+        $resumeOutputHashes = [ordered]@{}
+        foreach ($ao in $sortedResumeAllowed) {
+            if ($verifiedQSourceHashes.Contains($ao)) {
+                throw "Resume post-check FAILED: Path '$ao' overlaps between source_hashes and allowed_outputs."
+            }
+            $resumeOutputHashes[$ao] = Get-FileSha256Hex (ConvertTo-RepoAbsPath $resolvedRepoRoot $ao)
+        }
+        $resumedDoc = [ordered]@{
+            schema_version = 1
+            req_id = $ReqId
+            reviewed_commit_sha = $reviewedCommitSha
+            reviewed_tree_sha = $reviewedTreeSha
+            geometry_profile = $GeometryProfile
+            source_hashes = $verifiedQSourceHashes
+            commands = @($resumeCommands.ToArray())
+            tool_versions = $resumeToolVersions
+            allowed_outputs = $sortedResumeAllowed
+            output_hashes = $resumeOutputHashes
+            deleted_obsolete_outputs = @($resumeDeletedSet | Sort-Object)
+            verification_results = [ordered]@{
+                pre_source_check = "PASS"
+                post_source_check = "PASS"
+                vmap_geometry = "PASS"
+                compile_exit_codes = $resumeExitCodes
+            }
+            diff_from_reviewed_tree = @($resumeDiffList.ToArray())
+            reused_from = [ordered]@{
+                prior_req_id = $qReqId
+                prior_reviewed_commit_sha = $qCommit
+                prior_reviewed_tree_sha = $qTree
+                prior_manifest_sha256 = $qManifestSha256
+                prior_created_utc = $qCreatedUtc
+            }
+            created_utc = (Get-Date).ToUniversalTime().ToString("o")
+        }
+        Write-JsonAtomicNoBom $resolvedOutManifest (($resumedDoc | ConvertTo-Json -Depth 10) + "`n")
+        Remove-QuarantineDirIfInsideBuilds $qParentDir $resolvedOutManifest
+        Write-Output "[PASS] Resumed and verified quarantined build: $resolvedOutManifest ($($sortedResumeAllowed.Count) output(s), 0 recompilations)."
         exit 0
     }
 
@@ -987,44 +1723,54 @@ try {
 
                 # Structural RERL dependency verification: fail fast BEFORE copying any file to <RepoRoot>
                 # if any compiled .vmat_c references an addon .vtex_c missing from $stagedCopyPlan.
+                # If compilation succeeded but post-compile RERL verification fails, quarantine the compiled
+                # outputs outside game scope (UNVERIFIED, NOT installable) so verification can safely resume
+                # after fixing the validator without recompiling the map/materials from scratch.
                 if ($targetSet.Contains("map")) {
-                    if (-not [string]::IsNullOrWhiteSpace($resourceInfoPath)) {
-                        $stagedRepoRelSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-                        foreach ($entry in $stagedCopyPlan) {
-                            [void]$stagedRepoRelSet.Add([string]$entry.repo_rel)
+                    $preRerlExitCodes = [ordered]@{}
+                    foreach ($ck in $compileExitCodes.Keys) { $preRerlExitCodes[$ck] = $compileExitCodes[$ck] }
+                    $preRerlCommands = @($commandsExecuted.ToArray())
+                    $stagedRepoRelSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+                    foreach ($entry in $stagedCopyPlan) {
+                        [void]$stagedRepoRelSet.Add([string]$entry.repo_rel)
+                    }
+                    $vmatPathsByRel = @{
+                        "materials/wc_frost/court.vmat_c" = (Join-Path $scratchGameDir "materials\wc_frost\court.vmat_c")
+                        "materials/overviews/winter_coliseum.vmat_c" = (Join-Path $scratchGameDir "materials\overviews\winter_coliseum.vmat_c")
+                    }
+                    try {
+                        Invoke-MapRerlVerification `
+                            -VmatPathsByRel $vmatPathsByRel `
+                            -StagedRepoRelSet $stagedRepoRelSet `
+                            -ResourceInfoPath $resourceInfoPath `
+                            -IsSyntheticResourceInfo $isSyntheticResourceInfo `
+                            -DotaGameDir $dotaGameDir `
+                            -WorkingDir $resolvedDotaRoot `
+                            -AllowSynthetic ([bool]$AllowSyntheticCompilerForTest) `
+                            -CommandsExecuted $commandsExecuted `
+                            -CompileExitCodes $compileExitCodes
+                    } catch {
+                        $rerlErrMsg = $_.Exception.Message
+                        try {
+                            $savedQManifest = Save-QuarantinedArtifacts `
+                                -TargetQuarantineDir $resolvedQuarantineDir `
+                                -StagedCopyPlan $stagedCopyPlan `
+                                -ReqIdVal $ReqId `
+                                -ReviewedCommitSha $reviewedCommitSha `
+                                -ReviewedTreeSha $reviewedTreeSha `
+                                -GeometryProfileVal $GeometryProfile `
+                                -CompileTargetsList @($normalizedTargets.ToArray()) `
+                                -SourceHashes $preSourceHashes `
+                                -ToolVersions $toolVersions `
+                                -CommandsList $preRerlCommands `
+                                -CompileCodesSnapshot $preRerlExitCodes `
+                                -FailureReason $rerlErrMsg
+                            Write-Output "[WARN] Compiled artifacts safely quarantined (UNVERIFIED, NOT installable): $savedQManifest"
+                            Write-Output "[INFO] Resume after fixing validator: powershell -NoProfile -ExecutionPolicy Bypass -File tools/build_local_artifacts.ps1 -ReqId $ReqId -GeometryProfile $GeometryProfile -DotaRoot `"$resolvedDotaRoot`" -ResumeFromQuarantine `"$savedQManifest`""
+                        } catch {
+                            Write-Output "[WARN] Could not save quarantine copy: $($_.Exception.Message)"
                         }
-                        $riLabel = if ($isSyntheticResourceInfo) { (Split-Path -Path $resourceInfoPath -Leaf) + "[SYNTHETIC]" } else { "resourceinfo.exe" }
-                        foreach ($vmatRel in @(
-                            "materials/wc_frost/court.vmat_c",
-                            "materials/overviews/winter_coliseum.vmat_c"
-                        )) {
-                            $vmatAbs = Join-Path $scratchGameDir ($vmatRel.Replace('/', '\'))
-                            $vmatLeaf = Split-Path -Path $vmatRel -Leaf
-                            $riArgs = @("-game", $dotaGameDir, "-i", $vmatAbs, "-all")
-                            $riCmdStr = "$riLabel $($riArgs -join ' ')"
-                            Write-Output "[INFO] Running RERL check: $riCmdStr"
-                            $riRes = Invoke-ToolProcess $resourceInfoPath $riArgs $resolvedDotaRoot
-                            $commandsExecuted.Add($riCmdStr)
-                            $compileExitCodes["rerl:$vmatLeaf"] = $riRes.exit_code
-                            if ($riRes.exit_code -ne 0) {
-                                throw "RERL dependency check FAILED: resourceinfo exited $($riRes.exit_code) for '$vmatRel': $($riRes.stderr)"
-                            }
-                            $rerlDeps = Get-ResourceInfoRerlVtexDeps $riRes.stdout $vmatRel
-                            if ($rerlDeps.Count -eq 0) {
-                                throw "RERL dependency check FAILED: zero addon .vtex dependencies found in RERL block for '$vmatRel' (possible unexpected resourceinfo format)."
-                            }
-                            foreach ($depRel in $rerlDeps) {
-                                $expectedRepoRel = "$script:WcGameDir/$depRel"
-                                if (-not $stagedRepoRelSet.Contains($expectedRepoRel)) {
-                                    throw "RERL dependency check FAILED: compiled '$vmatRel' references '$depRel', which is missing from staged copy plan ('$expectedRepoRel')."
-                                }
-                            }
-                            Write-Output "[INFO] RERL check PASS for '$vmatRel': $($rerlDeps -join ', ')"
-                        }
-                    } elseif (-not $AllowSyntheticCompilerForTest) {
-                        throw "RERL dependency check FAILED: resourceinfo.exe not found under '$resolvedDotaRoot\game\bin\win64' (pass -ResourceInfoExe or repair Dota 2 Workshop Tools; real map builds fail closed without RERL verification)."
-                    } else {
-                        Write-Output "[WARN] [TEST-ONLY] resourceinfo.exe not provided under -AllowSyntheticCompilerForTest; skipping RERL check."
+                        throw
                     }
                 }
 
@@ -1207,6 +1953,7 @@ try {
         created_utc = (Get-Date).ToUniversalTime().ToString("o")
     }
     Write-JsonAtomicNoBom $resolvedOutManifest (($manifestDoc | ConvertTo-Json -Depth 10) + "`n")
+    Remove-QuarantineDirIfInsideBuilds $resolvedQuarantineDir $resolvedOutManifest
     Write-Output "[PASS] Build provenance manifest written: $resolvedOutManifest ($($sortedAllowedOutputs.Count) output(s), $($preSourceHashes.Count) source(s))."
     exit 0
 } catch {

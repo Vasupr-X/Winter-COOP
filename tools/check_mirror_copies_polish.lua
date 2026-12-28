@@ -977,5 +977,90 @@ check("S2_M10_SILENCE_VS_MUTE_AND_ROOT_AND_SUMMON_THROTTLE", function()
  _G.FindUnitsInRadius = realFind
 end)
 
+-- 8. Dec 28 Delta §3.8 [Э] Anti-Exploit: read-only stash (9..14) + player-owned ground-dropped item capture
+check("DEC28_ANTI_EXPLOIT_STASH_AND_GROUND_DROPS", function()
+ local hero = makeUnit("npc_dota_hero_sven", makeVec(0, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ local otherHero = makeUnit("npc_dota_hero_lina", makeVec(200, 0, -128), DOTA_TEAM_GOODGUYS, true, 1)
+ hero._items[0] = makeAbility("item_blink")
+ hero._items[9] = makeAbility("item_black_king_bar")   -- stash slot 9
+ hero._items[14] = makeAbility("item_sheepstick")      -- stash slot 14
+
+ local function makePhysDrop(itemName, purchaser, pos)
+  local item = makeAbility(itemName)
+  item.GetPurchaser = function() return purchaser end
+  local phys = {
+   _pos = makeVec(pos.x, pos.y, pos.z),
+   _null = false,
+   IsNull = function(s) return s._null end,
+   GetAbsOrigin = function(s) return s._pos end,
+   GetContainedItem = function() return item end,
+  }
+  return phys, item
+ end
+
+ local dropMine, itemMine = makePhysDrop("item_satanic", hero, { x = 120, y = 40, z = -128 })
+ local dropOther = makePhysDrop("item_rapier", otherHero, { x = 120, y = 40, z = -128 })
+ local dropFar = makePhysDrop("item_heart", hero, { x = 7500, y = 0, z = -128 })
+ local physList = { dropMine, dropOther, dropFar }
+ local savedEntities = _G.Entities
+ _G.Entities = {
+  FindAllByClassname = function(_, cls)
+   if cls == "dota_item_physical" then return physList end
+   return {}
+  end,
+ }
+
+ local snap = Mirror.captureBuildSnapshot(hero, 0)
+ assert(#snap.stashItems == 2 and snap.stashItems[1] == "item_black_king_bar" and snap.stashItems[2] == "item_sheepstick",
+  "Must capture stash slots 9..14")
+ assert(#snap.groundItems == 2 and snap.groundItems[1] == "item_satanic" and snap.groundItems[2] == "item_heart",
+  "Must capture ALL player-owned ground drops map-wide (including 7500u prep room, ignoring other hero)")
+ local hasItem = {}
+ for _, nm in ipairs(snap.items) do hasItem[nm] = true end
+ assert(hasItem["item_blink"] and hasItem["item_black_king_bar"] and hasItem["item_sheepstick"] and hasItem["item_satanic"] and hasItem["item_heart"],
+  "Stash & owned ground items (including prep room 7500u drop) must fill copy active slots")
+ assert(not hasItem["item_rapier"], "Other player's drop must NOT leak into copy")
+ -- Strict non-confiscation check: player's real stash items & physical drops stay untouched!
+ assert(hero._items[9] ~= nil and hero._items[14] ~= nil and not dropMine._null and not itemMine._null,
+  "Anti-exploit scan MUST NEVER delete or confiscate player items")
+
+ -- 6-Iron-Branch bypass & dropped neutral item routing
+ local branchHero = makeUnit("npc_dota_hero_sven", makeVec(0, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ for slot = 0, 5 do
+  local br = makeAbility("item_branches")
+  br.GetCost = function() return 50 end
+  branchHero._items[slot] = br
+ end
+ local dropCrit = makePhysDrop("item_greater_crit", branchHero, { x = 0, y = -7500, z = -128 })
+ dropCrit:GetContainedItem().GetCost = function() return 5150 end
+ local dropBkb = makePhysDrop("item_black_king_bar", branchHero, { x = 300, y = -7500, z = -128 })
+ dropBkb:GetContainedItem().GetCost = function() return 4050 end
+ local dropNeutral = makePhysDrop("item_vambrace", branchHero, { x = 100, y = -7500, z = -128 })
+ dropNeutral:GetContainedItem().IsNeutralDrop = function() return true end
+ physList = { dropCrit, dropBkb, dropNeutral }
+
+ local snapBranch = Mirror.captureBuildSnapshot(branchHero, 0)
+ assert(#snapBranch.items == 6, "Expected 6 active items")
+ assert(snapBranch.items[1] == "item_greater_crit" and snapBranch.items[2] == "item_black_king_bar",
+  "High-value dropped Daedalus/BKB must be promoted ahead of cheap Iron Branches! got " .. tostring(snapBranch.items[1]) .. ", " .. tostring(snapBranch.items[2]))
+ local hasNeutralInMain = false
+ for _, nm in ipairs(snapBranch.items) do if nm == "item_vambrace" then hasNeutralInMain = true end end
+ for _, nm in ipairs(snapBranch.backpack) do if nm == "item_vambrace" then hasNeutralInMain = true end end
+ assert(not hasNeutralInMain, "Dropped neutral item must NOT waste active/backpack slots")
+ assert(snapBranch.neutralItem == "item_vambrace", "Dropped neutral item must route to neutralItem, got " .. tostring(snapBranch.neutralItem))
+ assert(#snapBranch.backpack == 2 and snapBranch.backpack[1] == "item_branches" and snapBranch.backpack[2] == "item_branches",
+  "Displaced cheap Iron Branches should move into backpack slots")
+
+ -- Config flag disables anti-exploit scan cleanly
+ physList = { dropMine, dropOther, dropFar }
+ Mirror.CFG.antiExploitScanStashAndGround = false
+ local snapOff = Mirror.captureBuildSnapshot(hero, 0)
+ Mirror.CFG.antiExploitScanStashAndGround = true
+ assert(#snapOff.items == 1 and #snapOff.stashItems == 0 and #snapOff.groundItems == 0,
+  "antiExploitScanStashAndGround=false must disable stash/ground scanning")
+
+ _G.Entities = savedEntities
+end)
+
 print(string.format("\n=== check_mirror_copies_polish: %d PASS, %d FAIL ===", passCount, failCount))
 if failCount > 0 then os.exit(1) end

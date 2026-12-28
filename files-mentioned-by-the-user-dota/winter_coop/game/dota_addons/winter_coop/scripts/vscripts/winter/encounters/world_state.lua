@@ -2,6 +2,7 @@
 -- Event-updated counters + lazily cached snapshots (configurable TTL) to stay lightweight on Source 2.
 local ArenaCfg=require("winter.arena_cfg")
 local Observer=require("winter.ai.observer")
+local DensityCfg=require("winter.encounters.density_cfg")
 local WorldState={}
 WorldState.__index=WorldState
 
@@ -37,6 +38,7 @@ end
 
 function WorldState.new(refs)
  refs=refs or {}
+ local act=refs.act or 1
  return setmetatable({
   events=refs.events,
   objects=refs.objects,
@@ -46,6 +48,12 @@ function WorldState.new(refs)
   damageWindow=refs.damageWindow or 5.0,
   cached=nil,
   cachedAt=-1000,
+  -- §1 density accounting (primary vs summoned kept strictly separate)
+  act=act,
+  primarySpawned=0,
+  summonedSpawned=0,
+  liveCap=refs.liveCap,
+  spawnRejections={},
   -- Rolling combat telemetry
   heroDamage={},     -- [heroKey] = { {t=..., dmg=...}, ... }
   recentCasts={},    -- bounded list of recent casts
@@ -63,11 +71,38 @@ end
 function WorldState:reset()
  self.cached=nil
  self.cachedAt=-1000
+ self.primarySpawned=0
+ self.summonedSpawned=0
+ self.spawnRejections={}
  self.heroDamage={}
  self.recentCasts={}
  self.unavailableZones={}
  self.counters={heroDowns=0,heroRevives=0,enemiesKilled=0,totalHeroDamage=0}
  if self.observer then self.observer:reset() end
+end
+
+function WorldState:setAct(act,liveCapOverride)
+ self.act=DensityCfg.getActProfile(act).act
+ self.liveCap=liveCapOverride
+ self:invalidate()
+end
+
+function WorldState:recordSpawn(isSummon,count)
+ local n=math.max(0,math.floor(tonumber(count) or 1))
+ if n==0 then return end
+ if isSummon then
+  self.summonedSpawned=(self.summonedSpawned or 0)+n
+ else
+  self.primarySpawned=(self.primarySpawned or 0)+n
+ end
+ self:invalidate()
+end
+
+function WorldState:recordSpawnRejection(reason,count)
+ local key=tostring(reason or "unknown")
+ local n=math.max(1,math.floor(tonumber(count) or 1))
+ self.spawnRejections[key]=(self.spawnRejections[key] or 0)+n
+ self:invalidate()
 end
 
 -- Register an extensible semantic provider: fn(hero, heroSnap, context) -> table|nil
@@ -348,13 +383,31 @@ function WorldState:getSnapshot(ctx,force)
 
  -- 5. Encounter & Environment context
  local enc=ctx.encounter or {}
+ local act=(ctx.runState and ctx.runState.act) or enc.act or self.act or 1
+ local actProf=DensityCfg.getActProfile(act)
+ local liveCap=self.liveCap or enc.liveCap or enc.cap or actProf.liveCap
  local snap={
   time=now,
+  act=actProf.act,
+  primarySpawned=self.primarySpawned or 0,
+  summonedSpawned=self.summonedSpawned or 0,
+  liveCap=liveCap,
+  spawnRejections=self.spawnRejections,
   encounter={
    id=enc.id,
    title=enc.title,
    kind=enc.kind or "normal",
    active=enc.active==true,
+   act=actProf.act,
+   primarySpawned=self.primarySpawned or 0,
+   summonedSpawned=self.summonedSpawned or 0,
+   liveCap=liveCap,
+   totalPrimaryTarget=actProf.totalPrimaryTarget,
+   totalPrimaryMax=actProf.totalPrimaryMax,
+   waveSizeMin=actProf.waveSizeMin,
+   waveSizeMax=actProf.waveSizeMax,
+   lastWaveAt=enc.lastWaveAt,
+   lastWaveSize=enc.lastWaveSize,
    round=ctx.runState and ctx.runState.round or 0,
    phase=ctx.runState and ctx.runState.phase or "idle",
    elapsed=enc.startedAt and math.max(0,now-enc.startedAt) or 0,
@@ -388,6 +441,8 @@ function WorldState:getSnapshot(ctx,force)
    heroRevives=self.counters.heroRevives,
    enemiesKilled=self.counters.enemiesKilled,
    totalHeroDamage=self.counters.totalHeroDamage,
+   primarySpawned=self.primarySpawned or 0,
+   summonedSpawned=self.summonedSpawned or 0,
   },
   recentEvents=self.events and self.events:recent(10) or {},
  }

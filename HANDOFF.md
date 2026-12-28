@@ -1,9 +1,30 @@
-# Winter Coop — Актуальная точка передачи (`dev/r7-pkg8-l3fixes`, `dev/r7-pkg8`, `dev/r7-trunk`)
+# Winter Coop — Актуальная точка передачи (`dev/r7-pkg9-dec28`, `dev/r7-pkg8-l3fixes`, `dev/r7-trunk`)
 
-## Статус веток (27.12.2026 — Единый накопительный пакет Package 8c)
+## Статус веток (28.12.2026 — Package 9 по Дизайн-дельте R7 от 28.12.2026)
+
+- **`dev/r7-pkg9-dec28` (НОВАЯ ВЕТКА РАЗРАБОТКИ — PACKAGE 9 ПО ДИЗАЙН-ДЕЛЬТЕ 28.12.2026; НЕ УСТАНАВЛИВАТЬ ДО ЗАВЕРШЕНИЯ РУЧНОЙ ПРОВЕРКИ PACKAGE 8c):**
+  - **Замороженный проверенный игровой коммит:** **`40f4d4be6e7242888fafab662f392169ef041efc`** (`reviewed_tree_sha = f1ed6e63897e5ce33cbd1543108e6dde0099905f`).
+  - **Файлы передачи Guard 2 (`ReqId = r7-pkg9-dec28`):** [handoff/requests/r7-pkg9-dec28.json](handoff/requests/r7-pkg9-dec28.json), [handoff/reviews/r7-pkg9-dec28.json](handoff/reviews/r7-pkg9-dec28.json), [handoff/reviews/r7-pkg9-dec28.md](handoff/reviews/r7-pkg9-dec28.md).
+  - **Синхронизация с Simulation Lab:** [docs/SIMULATION_LAB_SYNC_PKG9.md](docs/SIMULATION_LAB_SYNC_PKG9.md) (чисто-Lua `winter/encounters/density_cfg.lua` + контракты боссов/столкновений; ветка `experiment/wc-simulation` @ `083125b` не тронута).
+  - **Исследование Cua Driver и миграции на сервер:** [docs/research/CUA_DRIVER_AND_AGENT_DOTA_TESTING_2026-12-28.md](docs/research/CUA_DRIVER_AND_AGENT_DOTA_TESTING_2026-12-28.md).
+  - **4-уровневая верификация `40f4d4b`:**
+    - **`L1_STATIC`:** **PASS** (`12 PASS / 0 FAIL / 1 WARN` pre-existing `L1_TICK_RATE_5HZ`), **`L1_MODIFIER_API_CONTRACT`: PASS** (`215` Lua-файлов, `154` модификатора, `317` записей).
+    - **`L2_MOCK_LUA`:** **PASS** (`98 PASS / 0 FAIL / 1 WARN`, включая новые сьюты `check_pkg9_bosses_b` и `check_pkg9_heroes_hooks`), `check_ogre_polish` **10/10**, `check_jakiro_razor_polish` **10/10**, `check_mirror_copies_polish` **17/17**, `verify_vmap_geometry (inner_3840)` **PASS**, `test_installer.ps1` **47/47 PASS**.
+    - **Независимое 2-поточное Red-Team ревью (`wc-reviewer`, `SAME_FAMILY_FALLBACK`):** оба потока — **`APPROVE_WITH_MINOR`** после закрытия `2 CRITICAL + 9 MAJOR` (R1: `C1`, `M1–M5`; R2: `C1`, `M1–M4`) в `40f4d4b`.
+    - **`L3_ENGINE_TECH`:** **PENDING** (нужен экспорт 5 отсутствующих в удалённом манифесте VPCF-путей и проверка звуков/CP у Codex).
+    - **`L4_AUTHOR_PLAYTEST`:** **PENDING** (исключительно владелец, после отдельной приёмки Package 8c).
+- **Сохранённые НЕтронутые ветки:**
+  - **`dev/r7-pkg8-l3fixes` (Package 8c — сохранён отдельно для независимой приёмки владельца!):** `29bd6548809e66d6029b63fdc79cd37a4d785fb4` (reviewed `0f86449facb97147d4b541f99b045f4103750938`).
+  - **`dev/r7-trunk` (установленный Package 7):** `05a049a496121e74591aab890a3c8f8877753c14`.
+  - **`main`:** `f38d2b796445f9e38dc33f10aef3b407de8aa69d`.
+  - **`experiment/wc-simulation` (Simulation Lab):** `083125b`.
+
+---
+
+## Статус веток (27.12.2026 — Единый накопительный пакет Package 8c, сохранён без изменений)
 
 - **`dev/r7-pkg8-l3fixes` (АКТИВНАЯ ВЕТКА — НАКОПИТЕЛЬНЫЙ ПАКЕТ PACKAGE 8c: `inner_3840` 8×8 + ET + LICH 15%/25% CURRENT + DROW + NATIVE WEARABLES + 3 ТОРГОВЦА И 7 NPC + W2/W3 ФИКСЫ + 209/253 СНЕЖИНОК):**
-  - **Замороженный проверенный игровой коммит:** **`1783ae7159c4e0f5fa004522020270e65413eebe`** (`reviewed_tree_sha = 51160b970c75c7a9d104307e3be5dd592967b881`). *(Коммиты документации и handoff поверх `1783ae7` не затрагивают `files-mentioned-by-the-user-dota/` или `tools/`.)*
+  - **Замороженный проверенный коммит:** **`0f86449facb97147d4b541f99b045f4103750938`** (`reviewed_tree_sha = 4a572757e9b4283e170d09c6a50bcee2f0886636`). *(Игровой код, карта, материалы, KV и Panorama не менялись с `1783ae7159c4e0f5fa004522020270e65413eebe`; `fc524e3` и `0f86449` исправляют только `tools/` — парсер реального `resourceinfo.exe -all` RERL с разделителем `->`, бинарную сверку RERL и безопасный карантин/возобновление.)*
   - **Файлы передачи Guard 2 (`ReqId = r7-pkg8c-final`):** `handoff/requests/r7-pkg8c-final.json`, `handoff/reviews/r7-pkg8c-final.json`, `handoff/reviews/r7-pkg8c-final.md`.
   - **Установленная база у владельца (НЕ тронута, сохранять бэкап):** **`dev/r7-trunk`** — Package 7 **`05a049a496121e74591aab890a3c8f8877753c14`** (reviewed `eb875addf3b19d4045dbab855a7c749b50fcaaa1`).
   - **`dev/r7-pkg8` (архив Batches 1–3, не изменялась):** `79905fe989192f646070952d8fe832abf7e65a1f` (reviewed `0a6841d397ed70c8364f7a9985c43662fb344f3d`).
@@ -20,7 +41,7 @@
 | **`L1_MODIFIER_API_CONTRACT`** | **PASS** | **`212` Lua-файлов, `148` объявлений модификаторов, `311` записей `MODIFIER_PROPERTY/EVENT`** против `dota_modifier_api.json`. |
 | **`L2_MOCK_LUA`** | **PASS** (`96 PASS / 0 FAIL / 1 WARN`) | `246` действий `WinterTestTools` / `12` категорий; `153` runtime Lua link-integrity; `36` linked Client-VM модификаторов (pre-existing `WARN`: `7` legacy wrappers); **`52` класса `wc_*`** под усечённым Client-VM прокси; `L2_PANORAMA_JS_HYGIENE = PASS`; `inner_3840` ET pacing (`32/64 → Restorative Stomp`): **`39.1s, 39.5s, 35.8s, 43.6s, 39.6s`** (все `≤75s`), стресс `8×8 + 11×11 + 9×9` = PASS. |
 | **`verify_vmap_geometry.ps1`** | **PASS (`inner_3840`)** | `et_tiles=64 (480×480, half=240×240, originZ=-168)`, `world_bounds=-6144..6144`, `dota_nav_walkable=[-1920..1920]`, `rim_rockwall=4`, `aaa4666_snow_nav_backing=4`, `black_abyss_slabs=5 (A=1920, W=1984)`, `overview=(-6144, 6144, scale=12.0)`. |
-| **`tools/test_installer.ps1`** | **PASS (`43 PASS / 0 FAIL`)** | Guard 1/2 provenance, `inner_3840`, `court_vmat_g_tspecular_*`, RERL fail-closed, rollback & idempotency. |
+| **`tools/test_installer.ps1`** | **PASS (`47 PASS / 0 FAIL`)** | Guard 1/2 provenance, `inner_3840`, `court_vmat_g_tspecular_*`, реальный формат `resourceinfo.exe -all` RERL + негативные сценарии, бинарный `RERL`, карантин/возобновление и security-гарды (`test_catalog_exporter.ps1`: `28 PASS / 0 FAIL`, включая `T19`). |
 | **`check_hall_dressing.lua`** | **PASS (`8/8`)** | `105 920` VPK-путей, `0` `frostivus_tree`, `446` props (`+85.9u` мин. зазор), `100` obs (`+2020.0u`), `totalObs=82`, совместимость `inner_3840` / `inner_5280` / `enlarged_9000`. |
 | **`check_mirror_copies_polish.lua`** | **PASS (`16/16`)** | Commit/CC/disarm/filter/peel/kite/snapshot/lead-in/TestTools/backpack/silence-vs-mute. |
 | **`check_ogre_polish.lua`** | **PASS (`9/9`)** | Client-VM sandbox, selective interrupt, patch-7052 gestures/rates/soundevents. |

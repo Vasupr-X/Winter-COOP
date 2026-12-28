@@ -26,8 +26,13 @@ AA.CFG = {
  vortexLinger = 2.0, -- R6 §2.4.4: Ice Vortex remains 2s after Snowman dies
  vortexSlowDamage = 65, -- [П]
  vortexSlowDuration = 0.85, -- refreshed on 0.5s vortex ticks [П]
+ crystalNovaRadius = 300, -- [У] Dec 28 §3.4: equal to Ice Vortex radius (300)
+ crystalNovaDamage = 180, -- [TRIAL_PARAM] Snowman death Crystal Nova magic damage
+ crystalNovaSlowDur = 3.0, -- [TRIAL_PARAM] MS & AS slow duration (NOT Frostbite root)
+ crystalNovaMsSlow = -30, -- [TRIAL_PARAM]
+ crystalNovaAsSlow = -30, -- [TRIAL_PARAM]
  miniBlastAttackInterval = 1.6, -- matches npc_winter_aa_boss AttackRate 1.6 [П]
- miniBlastRange = 1100, -- basic-attack Mini Ice Blast acquisition range [П]
+ miniBlastRange = 1200, -- [У] Dec 28 §3.4: stationary ranged attack range 1200 (up from 1100)
  miniBlastWindup = 1.45, -- flight duration to ground danger marker [П]
  miniBlastTick = 0.04, -- 25 Hz linear projectile interpolation [П]
  miniBlastStagger = 0.45, -- sequential stagger between 1..5 blasts [П]
@@ -37,9 +42,16 @@ AA.CFG = {
  miniBlastMaxRadius = 250, -- strict cap at 250 [У]
  miniBlastDamage = 240, -- [П]
  miniBlastDmgStep = 40, -- escalating damage per step 1..5 [П]
+ bigBlastRange = 1200, -- [TRIAL_PARAM] Big Ice Blast self-flight max range
+ bigBlastRadius = 320, -- [TRIAL_PARAM] impact radius
+ bigBlastDamage = 320, -- [TRIAL_PARAM] impact magic damage (NO instant shatter kill!)
+ bigBlastFlightTime = 1.35, -- [TRIAL_PARAM] AA projectile flight duration
+ bigBlastCooldown = 14.0, -- [TRIAL_PARAM]
+ bigBlastInitialDelay = 8.0, -- [TRIAL_PARAM]
  noHealDuration = 5.0, -- Pkg6 §3 [П] refreshed on repeat hit (strictly NO shatter kill!)
  boneChillStacksPerHit = 5, -- 4 hits -> 20 stacks [П]
- boneChillThreshold = 20, -- R6 §2.4.4: 20 stacks trigger Cold Feet
+ boneChillThreshold = 20, -- R6 §2.4.4: 20 stacks threshold
+ boneChillColdFeetEnabled = false, -- [OPEN_CONFLICT: DD §3.4 vs Bosses doc] gated off pending owner ruling
  boneChillDuration = 8.0, -- Pkg6 §3 [П] provisional stack duration (refreshed on repeat hit)
  boneChillDpsPerStack = 3, -- Periodic DoT per stack (non-self-stacking) [П]
  coldFeetDuration = 4.0,
@@ -62,6 +74,11 @@ end
 -- confirm visual scale/trajectory in owner L4 playtest (see CP assignments below).
 AA.ASSETS = {
  vortexFx = "particles/units/heroes/hero_ancient_apparition/ancient_ice_vortex.vpcf",
+ -- [UNVERIFIED_L3] cm_crystal_nova.vpcf is absent from local filter_manifest.json; fallback to verified ice_vortex + snowball_impact burst.
+ crystalNovaFx = "particles/units/heroes/hero_ancient_apparition/ancient_ice_vortex.vpcf",
+ -- [UNVERIFIED_L3] ancient_apparition_chilling_touch.vpcf is absent from local filter_manifest.json (only _buff exists in resource_references.csv);
+ -- use verified ice_blast_initial.vpcf on basic shots instead of ice_blast_final.vpcf!
+ chillingTouchProjFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_blast_initial.vpcf",
  blastFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_blast_explode.vpcf",
  blastProjFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_blast_final.vpcf",
  blastMarkerFx = "particles/units/heroes/hero_ancient_apparition/ancient_apparition_ice_blast_marker.vpcf",
@@ -69,6 +86,7 @@ AA.ASSETS = {
  snowballImpactFx = "particles/neutral_fx/tusk_frostmage_snowball_impact.vpcf",
  soundVortex = "Hero_Ancient_Apparition.IceVortexCast",
  soundBlast = "Hero_Ancient_Apparition.IceBlast.Target",
+ soundCrystalNova = "Hero_Crystal.CrystalNova", -- [UNVERIFIED_L3] verify event resolution in patch 7052
 }
 
 local function isAlive(u)
@@ -114,6 +132,7 @@ end
 
 local function removeSnowmanRecord(mgr, rec, reason)
  if not rec then return end
+ rec.novaTriggered = true -- strictly suppress Crystal Nova during cleanup/boss death
  rec.cancelFlight = true
  if rec.ballFx and mgr then
   mgr:releaseParticle(rec.ballFx)
@@ -178,7 +197,7 @@ function AA.addBoneChill(boss, hero, stacks)
   })
  if not mod then return 0, false end
  local nextStacks = mod:GetStackCount() + (stacks or AA.CFG.boneChillStacksPerHit)
- if nextStacks >= AA.CFG.boneChillThreshold then
+ if AA.CFG.boneChillColdFeetEnabled and nextStacks >= AA.CFG.boneChillThreshold then
   mod:Destroy()
   if isAlive(hero) then
    hero:AddNewModifier(caster, nil, "modifier_wc_cold_feet_boss", {
@@ -189,12 +208,53 @@ function AA.addBoneChill(boss, hero, stacks)
   end
   return AA.CFG.boneChillThreshold, true
  end
- mod:SetStackCount(nextStacks)
- mod:ForceRefresh()
+ local capped = math.min(AA.CFG.boneChillThreshold, nextStacks)
+ mod:SetStackCount(capped)
+ if mod.ForceRefresh then mod:ForceRefresh() end
  if mod.SetDuration then
   mod:SetDuration(AA.CFG.boneChillDuration, true)
  end
- return nextStacks, false
+ return capped, false
+end
+
+-- Dec 28 §3.4: On Snowman death, trigger Crystal Nova burst (radius == Ice Vortex == 300),
+-- dealing magic damage + MS & AS slow (strictly NOT Frostbite root, NO extra Bone Chill stacks!).
+function AA.triggerSnowmanCrystalNova(mgr, st, pos)
+ if not st or not isAlive(st.boss) or not pos then return false end
+ local radius = AA.CFG.crystalNovaRadius or AA.CFG.vortexRadius
+ if ParticleManager then
+  local fx = ParticleManager:CreateParticle(AA.ASSETS.crystalNovaFx, PATTACH_WORLDORIGIN, nil)
+  if fx then
+   ParticleManager:SetParticleControl(fx, 0, pos)
+   ParticleManager:SetParticleControl(fx, 1, Vector(radius, 1, 1))
+   ParticleManager:ReleaseParticleIndex(fx)
+  end
+  popImpactFx(AA.ASSETS.snowballImpactFx, pos)
+ end
+ if EmitSoundOnLocationWithCaster then
+  EmitSoundOnLocationWithCaster(pos, AA.ASSETS.soundCrystalNova, st.boss)
+ elseif st.boss.EmitSound then
+  st.boss:EmitSound(AA.ASSETS.soundCrystalNova)
+ end
+ local hitCount = 0
+ for _, h in pairs(mgr.team or {}) do
+  if isAlive(h) and (h:GetAbsOrigin() - pos):Length2D() <= radius then
+   hitCount = hitCount + 1
+   Driver.damage({ victim = h, attacker = st.boss, damage = AA.CFG.crystalNovaDamage, damage_type = DAMAGE_TYPE_MAGICAL })
+   if isAlive(h) and h.AddNewModifier then
+    h:AddNewModifier(st.boss, nil, "modifier_wc_aa_crystal_nova_slow", {
+     duration = AA.CFG.crystalNovaSlowDur,
+     ms_slow = AA.CFG.crystalNovaMsSlow,
+     as_slow = AA.CFG.crystalNovaAsSlow,
+    })
+   end
+  end
+ end
+ if mgr and mgr.events then
+  mgr.events:emit("aa_snowman_crystal_nova", { pos = pos, radius = radius, hits = hitCount })
+ end
+ Trace.log("boss", 2, "AA_SNOWMAN_NOVA", "hits=" .. hitCount, "r=" .. radius)
+ return true
 end
 
 function AA.fireSnowmanSnowball(mgr, st, rec, target)
@@ -321,6 +381,7 @@ function AA.spawnSnowmanVortex(mgr, st, pos)
   forming = true,
   cancelFlight = false,
   skipLinger = false,
+  novaTriggered = false,
   deadAt = nil,
   nextSnowballAt = startedAt + flightTime + AA.CFG.snowballInterval * 0.5,
  }
@@ -355,6 +416,10 @@ function AA.spawnSnowmanVortex(mgr, st, pos)
    if hitMod then hitMod._allowKill = true end
    if m then m._allowKill = true end
    if sm.ForceKill then sm:ForceKill(false) end
+   if not rec.novaTriggered and isAlive(st.boss) then
+    rec.novaTriggered = true
+    AA.triggerSnowmanCrystalNova(mgr, st, rec.pos)
+   end
   else
    if sm.SetHealth then sm:SetHealth(obj.segments) end
   end
@@ -421,8 +486,9 @@ function AA.fireMiniIceBlast(mgr, st, targetUnit, opts)
   step = math.max(1, math.min(AA.CFG.miniBlastMaxSteps, math.floor(tonumber(opts.step) or 1)))
  else
   step = math.max(1, math.min(AA.CFG.miniBlastMaxSteps, math.floor(tonumber(st.miniBlastStep) or 1)))
+  -- Single canonical progression: only advance st.miniBlastStep when firing the basic sequence (no duplicate mutation from castMiniIceBlasts).
+  st.miniBlastStep = (step % AA.CFG.miniBlastMaxSteps) + 1
  end
- st.miniBlastStep = (step % AA.CFG.miniBlastMaxSteps) + 1
 
  local windup = AA.CFG.miniBlastWindup
  local radius = AA.getMiniBlastStepRadius(step)
@@ -461,7 +527,8 @@ function AA.fireMiniIceBlast(mgr, st, targetUnit, opts)
 
   local delta = endPos - startPos
   local vel = delta * (1 / math.max(0.1, windup))
-  projFx = ParticleManager:CreateParticle(AA.ASSETS.blastProjFx, PATTACH_WORLDORIGIN, nil)
+  -- Use Chilling Touch / verified ice_blast_initial.vpcf on basic shots (NOT ice_blast_final.vpcf!).
+  projFx = ParticleManager:CreateParticle(AA.ASSETS.chillingTouchProjFx, PATTACH_WORLDORIGIN, nil)
   ParticleManager:SetParticleControl(projFx, 0, startPos)
   ParticleManager:SetParticleControl(projFx, 1, vel)
   ParticleManager:SetParticleControl(projFx, 3, startPos)
@@ -606,22 +673,199 @@ function AA.castMiniIceBlasts(mgr, st, countOverride)
  return true
 end
 
+-- Dec 28 §3.4: Big Ice Blast self-flight mobility.
+-- AA transforms/flies himself along the Ice Blast trajectory (hidden/invulnerable/untargetable),
+-- explodes at impact with Ice Blast effects (NO shatter kill), and safely reappears at impact point.
+function AA.castBigIceBlast(mgr, st, targetPosOverride)
+ if not st or not isAlive(st.boss) or st.bigBlastFlying then return false end
+ local boss = st.boss
+ local startPos = boss:GetAbsOrigin()
+ local rawTarget = targetPosOverride
+ if not rawTarget then
+  local sx, sy, cnt = 0, 0, 0
+  for _, h in pairs(mgr.team or {}) do
+   if isAlive(h) then
+    local p = h:GetAbsOrigin()
+    sx = sx + p.x; sy = sy + p.y; cnt = cnt + 1
+   end
+  end
+  if cnt == 0 then return false end
+  rawTarget = Vector(sx / cnt, sy / cnt, startPos.z)
+ end
+ local delta = Vector((rawTarget.x or 0) - startPos.x, (rawTarget.y or 0) - startPos.y, 0)
+ local dLen = delta:Length2D()
+ local maxRange = AA.CFG.bigBlastRange or 1200
+ local clampedTarget = rawTarget
+ if dLen > maxRange then
+  local dir = delta:Normalized()
+  clampedTarget = Vector(startPos.x + dir.x * maxRange, startPos.y + dir.y * maxRange, startPos.z)
+ end
+ local destPos = clampToCourt(mgr, clampedTarget)
+ local flightTime = math.max(0.1, AA.CFG.bigBlastFlightTime or 1.35)
+ local radius = AA.CFG.bigBlastRadius or 320
+ local damage = AA.CFG.bigBlastDamage or 320
+ local startedAt = GameRules:GetGameTime()
+
+ st.bigBlastFlying = true
+ st.bigBlastNoDraw = false
+ boss.wcBusy = true
+ if boss.FaceTowards then boss:FaceTowards(destPos) end
+ if boss.StartGesture then boss:StartGesture(ACT_DOTA_CAST_ABILITY_4) end
+ if boss.AddNewModifier then
+  boss:AddNewModifier(boss, nil, "modifier_wc_aa_ice_blast_flight", { duration = flightTime + 0.5 })
+ end
+ if boss.AddNoDraw then
+  boss:AddNoDraw()
+  st.bigBlastNoDraw = true
+ end
+
+ local hid = DoUniqueString("aa_big_blast")
+ st.blastHazardIds = st.blastHazardIds or {}
+ st.blastHazardIds[hid] = true
+ mgr.objects:registerHazard({
+  id = hid,
+  kind = "aa_big_ice_blast",
+  shape = "circle",
+  pos = { x = destPos.x, y = destPos.y, z = destPos.z },
+  radius = radius,
+  telegraph = true,
+  severity = 4,
+  expiresAt = startedAt + flightTime,
+ })
+
+ local teleFx, initFx, finalFx = nil, nil, nil
+ if ParticleManager then
+  teleFx = ParticleManager:CreateParticle(AA.ASSETS.blastMarkerFx, PATTACH_WORLDORIGIN, nil)
+  ParticleManager:SetParticleControl(teleFx, 0, destPos)
+  ParticleManager:SetParticleControl(teleFx, 1, Vector(radius, 1, 1))
+  mgr:trackParticle(teleFx)
+
+  local vel = (destPos - startPos) * (1 / flightTime)
+  initFx = ParticleManager:CreateParticle(AA.ASSETS.chillingTouchProjFx, PATTACH_WORLDORIGIN, nil)
+  ParticleManager:SetParticleControl(initFx, 0, startPos)
+  ParticleManager:SetParticleControl(initFx, 1, vel)
+  ParticleManager:SetParticleControl(initFx, 3, startPos)
+  mgr:trackParticle(initFx)
+
+  finalFx = ParticleManager:CreateParticle(AA.ASSETS.blastProjFx, PATTACH_WORLDORIGIN, nil)
+  ParticleManager:SetParticleControl(finalFx, 0, startPos)
+  ParticleManager:SetParticleControl(finalFx, 1, vel)
+  ParticleManager:SetParticleControl(finalFx, 3, startPos)
+  ParticleManager:SetParticleControl(finalFx, 5, Vector(flightTime, 0, 0))
+  mgr:trackParticle(finalFx)
+ end
+
+ local finished = false
+ local function finishFlight(reason, arrived)
+  if finished then return end
+  finished = true
+  st.cancelBigBlast = nil
+  st.bigBlastFlying = false
+  if teleFx then mgr:releaseParticle(teleFx); teleFx = nil end
+  if initFx then mgr:releaseParticle(initFx); initFx = nil end
+  if finalFx then mgr:releaseParticle(finalFx); finalFx = nil end
+  if st.blastHazardIds then st.blastHazardIds[hid] = nil end
+  if mgr and mgr.objects then mgr.objects:removeHazard(hid, reason or "aa_big_blast_ended") end
+  if boss and not boss:IsNull() then
+   boss.wcBusy = false
+   if boss.RemoveModifierByName then boss:RemoveModifierByName("modifier_wc_aa_ice_blast_flight") end
+   if st.bigBlastNoDraw and boss.RemoveNoDraw then
+    boss:RemoveNoDraw()
+   end
+   st.bigBlastNoDraw = false
+   if arrived and boss.SetAbsOrigin then
+    boss:SetAbsOrigin(destPos)
+   elseif boss.SetAbsOrigin then
+    boss:SetAbsOrigin(clampToCourt(mgr, boss:GetAbsOrigin()))
+   end
+  else
+   st.bigBlastNoDraw = false
+  end
+ end
+
+ st.cancelBigBlast = function(reason) finishFlight(reason or "aa_big_blast_cancelled", false) end
+ mgr:trackTimer(function() finishFlight("aa_big_blast_aborted", false) end)
+
+ Driver.think(mgr, st, DoUniqueString("aa_big_blast_flight"), function()
+  local ok, res = pcall(function()
+   if finished then return nil end
+   if not isAlive(boss) then
+    finishFlight("aa_boss_died", false)
+    return nil
+   end
+   local elapsed = GameRules:GetGameTime() - startedAt
+   if elapsed < flightTime then
+    local frac = math.max(0, math.min(1, elapsed / flightTime))
+    local cur = startPos + (destPos - startPos) * frac
+    if boss.SetAbsOrigin then boss:SetAbsOrigin(cur) end
+    if initFx and ParticleManager then
+     ParticleManager:SetParticleControl(initFx, 0, cur)
+     ParticleManager:SetParticleControl(initFx, 3, cur)
+    end
+    if finalFx and ParticleManager then
+     ParticleManager:SetParticleControl(finalFx, 0, cur)
+     ParticleManager:SetParticleControl(finalFx, 3, cur)
+    end
+    return AA.CFG.miniBlastTick
+   end
+
+   finishFlight("aa_big_blast_impact", true)
+   popImpactFx(AA.ASSETS.blastFx, destPos)
+   if EmitSoundOnLocationWithCaster then
+    EmitSoundOnLocationWithCaster(destPos, AA.ASSETS.soundBlast, boss)
+   elseif boss.EmitSound then
+    boss:EmitSound(AA.ASSETS.soundBlast)
+   end
+   for _, h in pairs(mgr.team or {}) do
+    if isAlive(h) and (h:GetAbsOrigin() - destPos):Length2D() <= radius then
+     Driver.damage({ victim = h, attacker = boss, damage = damage, damage_type = DAMAGE_TYPE_MAGICAL })
+     if isAlive(h) then
+      if h.AddNewModifier then
+       local nh = h:AddNewModifier(boss, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
+       if nh and nh.SetDuration then nh:SetDuration(AA.CFG.noHealDuration, true) end
+      end
+      AA.addBoneChill(boss, h, AA.CFG.boneChillStacksPerHit)
+     end
+    end
+   end
+   if mgr and mgr.events then
+    mgr.events:emit("aa_big_ice_blast_landed", { pos = destPos, radius = radius })
+   end
+   return nil
+  end)
+  if not ok then
+   finishFlight("aa_big_blast_error", false)
+   error(res, 0)
+  end
+  return res
+ end, AA.CFG.miniBlastTick, function()
+  finishFlight("aa_big_blast_error", false)
+ end)
+ Trace.log("boss", 2, "AA_BIG_ICE_BLAST", "dur=" .. tostring(flightTime), "r=" .. tostring(radius))
+ return true
+end
+
 function AA.precache(ctx)
  PrecacheUnitByNameSync(AA.CFG.unitName, ctx)
  PrecacheUnitByNameSync(AA.CFG.snowmanUnitName, ctx)
  PrecacheResource("particle", AA.ASSETS.vortexFx, ctx)
+ PrecacheResource("particle", AA.ASSETS.crystalNovaFx, ctx)
+ PrecacheResource("particle", AA.ASSETS.chillingTouchProjFx, ctx)
  PrecacheResource("particle", AA.ASSETS.blastFx, ctx)
  PrecacheResource("particle", AA.ASSETS.blastProjFx, ctx)
  PrecacheResource("particle", AA.ASSETS.blastMarkerFx, ctx)
  PrecacheResource("particle", AA.ASSETS.snowballFx, ctx)
  PrecacheResource("particle", AA.ASSETS.snowballImpactFx, ctx)
  PrecacheResource("soundfile", "soundevents/game_sounds_heroes/game_sounds_ancient_apparition.vsndevts", ctx)
+ PrecacheResource("soundfile", "soundevents/game_sounds_heroes/game_sounds_crystalmaiden.vsndevts", ctx)
 end
 
 function AA.init()
  if LinkLuaModifier then
   LinkLuaModifier("modifier_wc_aa_vortex_slow", "wc_bosses_extra", LUA_MODIFIER_MOTION_NONE)
   LinkLuaModifier("modifier_wc_aa_boss_disarm", "wc_bosses_extra", LUA_MODIFIER_MOTION_NONE)
+  LinkLuaModifier("modifier_wc_aa_crystal_nova_slow", "wc_bosses_extra", LUA_MODIFIER_MOTION_NONE)
+  LinkLuaModifier("modifier_wc_aa_ice_blast_flight", "wc_bosses_extra", LUA_MODIFIER_MOTION_NONE)
  end
  Registry.register({
   id = "boss_ancient_apparition",
@@ -639,14 +883,15 @@ function AA.init()
    boss.wc = "ancient_apparition"
    boss.wcCategory = "boss"
    BossImmunity.apply(boss)
-   -- Disable ordinary right-click auto-attacks so every basic attack is a non-homing Mini Ice Blast.
+   -- Disable ordinary right-click auto-attacks & arena.lua chase orders so AA stays stationary ranged at 1200.
+   boss.wcBehaviorHook = function() return true end
    if boss.AddNewModifier then
     boss:AddNewModifier(boss, nil, "modifier_wc_aa_boss_disarm", {})
    end
    mgr:trackEntity(boss, "boss_aa")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
    local now = GameRules:GetGameTime()
-   encState.aaState = {
+   local st = {
     boss = boss,
     snowmen = {},
     blastHazardIds = {},
@@ -658,6 +903,7 @@ function AA.init()
     nextActionAt = now + 2.5,
     nextVortexTick = now + 0.5,
    }
+   encState.aaState = st
    Driver.register(mgr, {
     id = "ancient_apparition",
     kind = "ancient_apparition",
@@ -670,6 +916,8 @@ function AA.init()
     patterns = {
      { id = "snowman_vortex", cooldown = AA.PHASE_CFG.phase_1.vortexCooldown, priority = 1.8 },
      { id = "mini_ice_blast", cooldown = AA.PHASE_CFG.phase_1.blastCooldown, priority = 1.7, major = true, prefersRanged = true },
+     { id = "big_ice_blast", cooldown = AA.CFG.bigBlastCooldown, initialDelay = AA.CFG.bigBlastInitialDelay, priority = 1.6, major = true,
+       onInterrupt = function() if st.cancelBigBlast then st.cancelBigBlast("interrupted") end end },
     },
    })
   end,
@@ -677,9 +925,17 @@ function AA.init()
    local st = encState.aaState
    if not st then return end
    if not isAlive(st.boss) then
+    if st.cancelBigBlast then st.cancelBigBlast("aa_boss_died") end
     clearAllBlasts(mgr, st, "aa_boss_died")
     cleanupSnowmen(mgr, st, "aa_boss_died")
     return
+   end
+   if not st.bigBlastFlying and st.boss.GetAbsOrigin and st.boss.SetAbsOrigin then
+    local bPosNow = st.boss:GetAbsOrigin()
+    local clamped = clampToCourt(mgr, bPosNow)
+    if (bPosNow - clamped):Length2D() > 16 then
+     st.boss:SetAbsOrigin(clamped)
+    end
    end
    world = type(world) == "table" and world or mgr:getWorldSnapshot(false)
    local now = GameRules:GetGameTime()
@@ -695,7 +951,7 @@ function AA.init()
     end
    end
    -- Periodic non-homing Mini Ice Blast replacing AA's basic auto-attack (130->160->190->220->250->130)
-   if targets and now >= (st.nextBasicBlastAt or 0) then
+   if not st.bigBlastFlying and targets and now >= (st.nextBasicBlastAt or 0) then
     local bPos = st.boss:GetAbsOrigin()
     local nearestHero, bestHeroDist = nil, AA.CFG.miniBlastRange + 1
     for _, h in pairs(mgr.team or {}) do
@@ -745,6 +1001,10 @@ function AA.init()
        mgr:releaseParticle(rec.ballFx)
        rec.ballFx = nil
       end
+      if not rec.novaTriggered and isAlive(st.boss) then
+       rec.novaTriggered = true
+       AA.triggerSnowmanCrystalNova(mgr, st, rec.pos)
+      end
       if rec.forming then
        rec.skipLinger = true
        rec.forming = false
@@ -783,12 +1043,16 @@ function AA.init()
      return AA.spawnSnowmanVortex(mgr, st, p)
     elseif patId == "mini_ice_blast" then
      return AA.castMiniIceBlasts(mgr, st)
+    elseif patId == "big_ice_blast" then
+     local p = hint and hint.pos and Vector(hint.pos.x, hint.pos.y, hint.pos.z) or nil
+     return AA.castBigIceBlast(mgr, st, p)
     end
    end)
   end,
   onCleanup = function(mgr, encState)
    local st = encState and encState.aaState
    if st then
+    if st.cancelBigBlast then pcall(st.cancelBigBlast, "aa_encounter_cleanup") end
     pcall(clearAllBlasts, mgr, st, "aa_encounter_cleanup")
     pcall(cleanupSnowmen, mgr, st, "aa_encounter_cleanup")
    end

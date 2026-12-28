@@ -41,6 +41,7 @@ Mirror.CFG = {
  selfBuffEnemyProximity = 1200,
  woundedAllyHpPct = 50,
  peelHpPct = 42,
+ antiExploitScanStashAndGround = true, -- [TRIAL_PARAM] Dec 28 Delta §3.8: scan stash 9..14 + all owned ground drops map-wide
 }
 
 -- Safe copy exclusion rules for build snapshots:
@@ -1054,11 +1055,192 @@ function Mirror.precache(ctx)
  return true
 end
 
+local function isItemOwnedByHero(phys, item, hero, playerId)
+ if not item or (item.IsNull and item:IsNull()) then return false end
+ if item.GetPurchaser then
+  local okP, purchaser = pcall(item.GetPurchaser, item)
+  if okP and purchaser ~= nil then
+   if purchaser == hero then return true end
+   if playerId ~= nil and purchaser.GetPlayerOwnerID then
+    local okPid, pPid = pcall(purchaser.GetPlayerOwnerID, purchaser)
+    if okPid and pPid == playerId then return true end
+   end
+   return false
+  end
+ end
+ if item.GetPlayerOwnerID and playerId ~= nil then
+  local okId, itPid = pcall(item.GetPlayerOwnerID, item)
+  if okId and type(itPid) == "number" and itPid >= 0 then
+   return itPid == playerId
+  end
+ end
+ if phys and phys.GetOwner then
+  local okO, owner = pcall(phys.GetOwner, phys)
+  if okO and owner ~= nil then
+   if owner == hero then return true end
+   if playerId ~= nil and owner.GetPlayerOwnerID then
+    local okOP, oPid = pcall(owner.GetPlayerOwnerID, owner)
+    if okOP and oPid == playerId then return true end
+   end
+   return false
+  end
+ end
+ if item.GetOwner then
+  local okO, owner = pcall(item.GetOwner, item)
+  if okO and owner ~= nil then
+   if owner == hero then return true end
+   return false
+  end
+ end
+ return false
+end
+
+-- Fallback item gold costs ONLY used when Valve item:GetCost() / GetItemCost() are unavailable (e.g. L2 mocks).
+local FALLBACK_ITEM_COSTS = {
+ item_branches = 50,
+ item_clarity = 50,
+ item_ward_sentry = 50,
+ item_smoke_of_deceit = 50,
+ item_mango = 65,
+ item_faerie_fire = 65,
+ item_dust = 80,
+ item_tango = 90,
+ item_tpscroll = 100,
+ item_quelling_blade = 100,
+ item_flask = 110,
+ item_gauntlets = 140,
+ item_slippers = 140,
+ item_mantle = 140,
+ item_circlet = 155,
+ item_magic_stick = 200,
+ item_magic_wand = 450,
+ item_ghost = 1500,
+ item_mekansm = 1775,
+ item_blade_mail = 2100,
+ item_glimmer_cape = 2150,
+ item_force_staff = 2200,
+ item_blink = 2250,
+ item_rod_of_atos = 2250,
+ item_cyclone = 2600,
+ item_orchid = 3275,
+ item_heavens_halberd = 3550,
+ item_pipe = 3725,
+ item_crimson_guard = 3725,
+ item_lotus_orb = 3850,
+ item_black_king_bar = 4050,
+ item_nullifier = 4375,
+ item_hurricane_pike = 4450,
+ item_manta = 4650,
+ item_radiance = 4700,
+ item_monkey_king_bar = 4700,
+ item_guardian_greaves = 4950,
+ item_refresher = 5000,
+ item_satanic = 5050,
+ item_assault = 5125,
+ item_greater_crit = 5150,
+ item_gungnir = 5150,
+ item_shivas_guard = 5175,
+ item_heart = 5200,
+ item_skadi = 5300,
+ item_ethereal_blade = 5375,
+ item_butterfly = 5450,
+ item_silver_edge = 5450,
+ item_mjollnir = 5500,
+ item_sheepstick = 5550,
+ item_rapier = 5600,
+ item_abyssal_blade = 6250,
+ item_bloodthorn = 6625,
+ item_overwhelming_blink = 6800,
+ item_swift_blink = 6800,
+ item_arcane_blink = 6800,
+ item_wind_waker = 6825,
+}
+
+-- Fallback set of known neutral items used when IsNeutralDrop()/IsNeutralItem() is unavailable in mocks.
+local KNOWN_NEUTRAL_ITEMS = {
+ item_keen_optic = true, item_broom_handle = true, item_arcane_ring = true, item_trusty_shovel = true,
+ item_pig_pole = true, item_vambrace = true, item_grove_bow = true, item_pupils_gift = true,
+ item_paladin_sword = true, item_mind_breaker = true, item_trickster_cloak = true, item_spell_prism = true,
+ item_timeless_relic = true, item_mirror_shield = true, item_apex = true, item_ballista = true,
+ item_force_boots = true, item_seer_stone = true, item_giants_ring = true, item_pirate_hat = true,
+ item_book_of_shadows = true, item_fallen_sky = true, item_stygian_desolator = true, item_desolator_2 = true,
+ item_ex_machina = true, item_philosophers_stone = true, item_ninja_gear = true, item_flicker = true,
+ item_minotaur_horn = true, item_quickening_charm = true, item_bullwhip = true, item_enchanted_quiver = true,
+ item_dragon_scale = true, item_essence_ring = true, item_nether_shawl = true, item_ring_of_aquila = true,
+ item_titan_sliver = true, item_telescopic_lens = true, item_prism_stone = true, item_ceremonial_robe = true,
+ item_cloak_of_flames = true, item_stormcrafter = true, item_penta_edged_sword = true, item_ascetic_cap = true,
+ item_witchbane = true, item_havoc_hammer = true, item_martyrs_plate = true, item_unwavering_condition = true,
+ item_rattlecage = true, item_dandelion_amulet = true, item_whisper_of_the_dread = true, item_gossamer_cape = true,
+ item_defiant_shell = true, item_doubloon = true, item_vindicators_axe = true, item_ogre_seal_totem = true,
+ item_craggy_coat = true, item_seeds_of_serenity = true, item_lance_of_pursuit = true, item_occult_bracelet = true,
+ item_duelist_gloves = true, item_royal_jelly = true, item_mysterious_hat = true, item_ironwood_tree = true,
+ item_faded_broach = true, item_possessed_mask = true, item_spark_of_courage = true, item_safety_bubble = true,
+ item_light_collector = true, item_nemesis_curse = true, item_specialists_array = true, item_avianas_feather = true,
+ item_ancient_guardian = true, item_magic_lamp = true,
+}
+
+local function resolveItemCost(item, itemName)
+ if item and item.GetCost then
+  local okC, val = pcall(item.GetCost, item)
+  if okC and type(val) == "number" and val > 0 then return val end
+ end
+ local globalGetCost = rawget(_G, "GetItemCost")
+ if type(globalGetCost) == "function" and itemName and itemName ~= "" then
+  local okG, val = pcall(globalGetCost, itemName)
+  if okG and type(val) == "number" and val > 0 then return val end
+ end
+ local fb = itemName and FALLBACK_ITEM_COSTS[itemName]
+ if fb then return fb end
+ if itemName and getTacticalItemSpec(itemName) then return 4000 end
+ return 0
+end
+
+local function isNeutralItemCandidate(item, itemName)
+ -- [UNVERIFIED_L3] Confirm IsNeutralDrop() / IsNeutralItem() method availability in patch 7052 VScript API.
+ if item and item.IsNeutralDrop then
+  local okN, val = pcall(item.IsNeutralDrop, item)
+  if okN and val == true then return true end
+ end
+ if item and item.IsNeutralItem then
+  local okN, val = pcall(item.IsNeutralItem, item)
+  if okN and val == true then return true end
+ end
+ return (itemName ~= nil and KNOWN_NEUTRAL_ITEMS[itemName] == true)
+end
+
+local function scanGroundDroppedItems(hero, playerId)
+ local names, recs = {}, {}
+ if not Entities or not Entities.FindAllByClassname then return names, recs end
+ local okList, drops = pcall(Entities.FindAllByClassname, Entities, "dota_item_physical")
+ if not okList or type(drops) ~= "table" then return names, recs end
+ local order = 0
+ for _, phys in ipairs(drops) do
+  if isValidEnt(phys) and phys.GetContainedItem then
+   local okIt, item = pcall(phys.GetContainedItem, phys)
+   if okIt and item and isItemOwnedByHero(phys, item, hero, playerId) then
+    local name = getAbilityNameSafe(item)
+    if name ~= "" then
+     order = order + 1
+     names[#names + 1] = name
+     recs[#recs + 1] = {
+      name = name,
+      cost = resolveItemCost(item, name),
+      isNeutral = isNeutralItemCandidate(item, name),
+      bucket = 3,
+      order = order,
+     }
+    end
+   end
+  end
+ end
+ return names, recs
+end
+
 -- Layer 1: Pure Build Snapshot (copies values, NEVER entity handles or player ownership).
 function Mirror.captureBuildSnapshot(hero, playerId)
  local unitName = hero and (hero.GetUnitName and hero:GetUnitName() or hero.unitName) or "npc_dota_hero_sven"
  local level = hero and (hero.GetLevel and hero:GetLevel() or hero.level) or 18
- local abilities, items, backpack = {}, {}, {}
+ local abilities, items, backpack, stashItems, groundItems = {}, {}, {}, {}, {}
  local neutralItem = nil
  local hasScepter, hasShard = false, false
  if hero and hero.GetAbilityCount and hero.GetAbilityByIndex then
@@ -1101,19 +1283,29 @@ function Mirror.captureBuildSnapshot(hero, playerId)
    end
   end
  end
+ local function sortByCostDesc(a, b)
+  if a.cost ~= b.cost then return a.cost > b.cost end
+  if a.bucket ~= b.bucket then return a.bucket < b.bucket end
+  return a.order < b.order
+ end
  if hero and hero.GetItemInSlot then
+  local activeRecs, bpRecs, extraRecs, neutralExtras = {}, {}, {}, {}
   for slot = 0, 5 do
    local okIt, it = pcall(hero.GetItemInSlot, hero, slot)
    if okIt and it and (not it.IsNull or not it:IsNull()) then
     local name = getAbilityNameSafe(it)
-    if name ~= "" then items[#items + 1] = name end
+    if name ~= "" then
+     activeRecs[#activeRecs + 1] = { name = name, cost = resolveItemCost(it, name), isNeutral = isNeutralItemCandidate(it, name), bucket = 0, order = slot }
+    end
    end
   end
   for slot = 6, 8 do
    local okBp, it = pcall(hero.GetItemInSlot, hero, slot)
    if okBp and it and (not it.IsNull or not it:IsNull()) then
     local name = getAbilityNameSafe(it)
-    if name ~= "" then backpack[#backpack + 1] = name end
+    if name ~= "" then
+     bpRecs[#bpRecs + 1] = { name = name, cost = resolveItemCost(it, name), isNeutral = isNeutralItemCandidate(it, name), bucket = 1, order = slot }
+    end
    end
   end
   local neutralSlot = DOTA_ITEM_NEUTRAL_SLOT or 16 -- UNVERIFIED_L3: verify live Valve slot constant if global missing
@@ -1122,6 +1314,74 @@ function Mirror.captureBuildSnapshot(hero, playerId)
    local nName = getAbilityNameSafe(nit)
    if nName ~= "" then neutralItem = nName end
   end
+  -- Dec 28 Delta §3.8 [Э] anti-exploit: read-only scan of stash (9..14) and all player-owned physical drops
+  -- map-wide so stashing/dropping gear or filling active slots with cheap branches cannot cheese weak copies.
+  if Mirror.CFG.antiExploitScanStashAndGround ~= false then
+   local function routeExtra(rec)
+    if rec.isNeutral then
+     neutralExtras[#neutralExtras + 1] = rec
+    else
+     extraRecs[#extraRecs + 1] = rec
+    end
+   end
+   for slot = 9, 14 do
+    local okSt, sit = pcall(hero.GetItemInSlot, hero, slot)
+    if okSt and sit and (not sit.IsNull or not sit:IsNull()) then
+     local sName = getAbilityNameSafe(sit)
+     if sName ~= "" then
+      stashItems[#stashItems + 1] = sName
+      routeExtra({ name = sName, cost = resolveItemCost(sit, sName), isNeutral = isNeutralItemCandidate(sit, sName), bucket = 2, order = slot })
+     end
+    end
+   end
+   local groundRecs
+   groundItems, groundRecs = scanGroundDroppedItems(hero, playerId)
+   for _, gRec in ipairs(groundRecs) do
+    routeExtra(gRec)
+   end
+   if #neutralExtras > 0 and (not neutralItem or neutralItem == "") then
+    table.sort(neutralExtras, sortByCostDesc)
+    neutralItem = neutralExtras[1].name
+   end
+  end
+  if #extraRecs > 0 then
+   local pool = {}
+   for _, r in ipairs(activeRecs) do
+    if r.isNeutral then
+     if not neutralItem or neutralItem == "" then neutralItem = r.name end
+    else
+     pool[#pool + 1] = r
+    end
+   end
+   for _, r in ipairs(bpRecs) do
+    if r.isNeutral then
+     if not neutralItem or neutralItem == "" then neutralItem = r.name end
+    else
+     pool[#pool + 1] = r
+    end
+   end
+   for _, r in ipairs(extraRecs) do pool[#pool + 1] = r end
+   table.sort(pool, sortByCostDesc)
+   for i = 1, math.min(6, #pool) do items[#items + 1] = pool[i].name end
+   for i = 7, math.min(9, #pool) do backpack[#backpack + 1] = pool[i].name end
+  else
+   for _, r in ipairs(activeRecs) do items[#items + 1] = r.name end
+   for _, r in ipairs(bpRecs) do backpack[#backpack + 1] = r.name end
+  end
+ elseif Mirror.CFG.antiExploitScanStashAndGround ~= false then
+  local groundRecs
+  groundItems, groundRecs = scanGroundDroppedItems(hero, playerId)
+  local nonNeutral, neutralExtras = {}, {}
+  for _, r in ipairs(groundRecs) do
+   if r.isNeutral then neutralExtras[#neutralExtras + 1] = r else nonNeutral[#nonNeutral + 1] = r end
+  end
+  if #neutralExtras > 0 and (not neutralItem or neutralItem == "") then
+   table.sort(neutralExtras, sortByCostDesc)
+   neutralItem = neutralExtras[1].name
+  end
+  table.sort(nonNeutral, sortByCostDesc)
+  for i = 1, math.min(6, #nonNeutral) do items[#items + 1] = nonNeutral[i].name end
+  for i = 7, math.min(9, #nonNeutral) do backpack[#backpack + 1] = nonNeutral[i].name end
  end
  if hero then
   if hero.HasScepter and hero:HasScepter() then
@@ -1143,6 +1403,8 @@ function Mirror.captureBuildSnapshot(hero, playerId)
   abilities = abilities,
   items = items,
   backpack = backpack,
+  stashItems = stashItems,
+  groundItems = groundItems,
   neutralItem = neutralItem,
   hasScepter = hasScepter,
   hasShard = hasShard,

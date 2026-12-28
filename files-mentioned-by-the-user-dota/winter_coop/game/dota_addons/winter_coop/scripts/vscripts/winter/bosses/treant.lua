@@ -146,10 +146,14 @@ local function isTreeStillStanding(tr)
  return true
 end
 
+function TreantBoss.canEnchantTree(tr)
+ return isTreeStillStanding(tr) and not tr.isSproutTree
+end
+
 local function collectStandingOrdinaryTrees(trees)
  local out={}
  for _,tr in ipairs(trees or {}) do
-  if isTreeStillStanding(tr) then
+  if TreantBoss.canEnchantTree(tr) then
    out[#out+1]=tr
   end
  end
@@ -461,6 +465,11 @@ function TreantBoss.getAllLiveTrees(ctx)
    out[#out+1]=tr
   end
  end
+ for _,tr in ipairs(ctx and ctx.sproutTrees or {}) do
+  if isTreeStillStanding(tr) then
+   out[#out+1]=tr
+  end
+ end
  for _,et in pairs(ctx and ctx.enchantedTrees or {}) do
   if et.alive then
    out[#out+1]={id=et.id,pos=et.pos,alive=true,enchanted=true}
@@ -734,7 +743,7 @@ end
 -- Guarantees removal + ent spawn happen once (no duplicates from DoT ticks or double events).
 function TreantBoss.destroyOrdinaryTree(ctx,treeOrId,cause,attacker)
  local tr=type(treeOrId)=="string" and (ctx.treeById and ctx.treeById[treeOrId]) or treeOrId
- if not tr or not tr.alive or tr.enchanted or tr.entSpawned then
+ if not ctx or ctx.cleaned or not isAlive(ctx.boss) or not tr or not tr.alive or tr.enchanted or tr.entSpawned then
   return false,nil
  end
  -- Mark atomically BEFORE any engine calls or event emissions
@@ -749,11 +758,15 @@ function TreantBoss.destroyOrdinaryTree(ctx,treeOrId,cause,attacker)
  local ent=nil
  if ctx.manager then
   local pos=groundPos(tr.pos,nil)
+  local entCap=C.encounter.maxEnts or 16
+  if tr.isSproutTree then
+   entCap=math.max(32,entCap+#(ctx.sproutTrees or {}))
+  end
   ent=ctx.manager:spawnUnit("treant_ent",pos,{
    category="ordinary",
    role="ent",
-   tags={"boss_treant","ent"},
-   limits={perKindCap={treant_ent=C.encounter.maxEnts}},
+   tags=tr.isSproutTree and {"boss_treant","ent","sprout_ent"} or {"boss_treant","ent"},
+   limits={perKindCap={treant_ent=entCap}},
    mockSpawner=ctx.mockEntSpawner,
   })
   if ent then
@@ -763,7 +776,8 @@ function TreantBoss.destroyOrdinaryTree(ctx,treeOrId,cause,attacker)
   if ctx.manager.events then
    ctx.manager.events:emit("tree_destroyed",{
     id=tr.id,
-    kind="ordinary_tree",
+    kind=tr.isSproutTree and "sprout_tree" or "ordinary_tree",
+    isSproutTree=tr.isSproutTree==true,
     pos=tr.pos,
     cause=cause or "cut",
     source=attacker,
@@ -792,17 +806,21 @@ function TreantBoss.tryAbilityTreeBreak(ctx,impactPos,casterKey,abilityName,dama
   return false,nil
  end
 
- -- Find nearest alive non-enchanted ordinary tree within abilityBreakRadius
+ -- Find nearest alive non-enchanted ordinary or Sprout tree within abilityBreakRadius
  local bestTree,bestDist=nil,(F.abilityBreakRadius or 260)
- for _,tr in ipairs(ctx.forestTrees or {}) do
-  if tr.alive and not tr.enchanted and not tr.entSpawned then
-   local d=dist2D(impactPos,tr.pos)
-   if d<=bestDist then
-    bestDist=d
-    bestTree=tr
+ local function scanPool(list)
+  for _,tr in ipairs(list or {}) do
+   if tr.alive and not tr.enchanted and not tr.entSpawned then
+    local d=dist2D(impactPos,tr.pos)
+    if d<=bestDist then
+     bestDist=d
+     bestTree=tr
+    end
    end
   end
  end
+ scanPool(ctx.forestTrees)
+ scanPool(ctx.sproutTrees)
  if not bestTree then return false,nil end
 
  -- Apply throttle regardless of roll so rapid DoT ticks cannot brute-force the chance
@@ -1089,13 +1107,286 @@ local function spawnArenaForest(ctx,world)
 end
 
 local function syncCutOrdinaryTrees(ctx)
- for _,tr in ipairs(ctx.forestTrees or {}) do
-  if tr.alive and not tr.enchanted and not tr.entSpawned then
-   if tr.entity~=nil and not isTreeStillStanding(tr) then
-    TreantBoss.destroyOrdinaryTree(ctx,tr,"cut_detected",nil)
+ local function scanList(list)
+  for _,tr in ipairs(list or {}) do
+   if tr.alive and not tr.enchanted and not tr.entSpawned then
+    if tr.entity~=nil and not isTreeStillStanding(tr) then
+     TreantBoss.destroyOrdinaryTree(ctx,tr,"cut_detected",nil)
+    end
    end
   end
  end
+ scanList(ctx.forestTrees)
+ scanList(ctx.sproutTrees)
+end
+
+-- Remove all active Sprout trees silently (NO Ent spawn on boss death / arena cleanup).
+local function cleanupSproutSilent(ctx,reason)
+ for _,cancel in ipairs(ctx.sproutCancels or {}) do
+  pcall(cancel)
+ end
+ ctx.sproutCancels={}
+ for _,tr in ipairs(ctx.sproutTrees or {}) do
+  tr.alive=false
+  tr.entSpawned=true
+  removeTempTreeSilent(tr)
+  if ctx.treeById and tr.id then ctx.treeById[tr.id]=nil end
+ end
+ ctx.sproutTrees={}
+end
+
+-- Cancel active Leech Seed pulse timers and strip debuff cleanly on boss death / arena cleanup.
+local function cleanupLeechSeed(ctx,reason)
+ for _,rec in ipairs(ctx.leechSeedActive or {}) do
+  rec.cancelled=true
+  if rec.cancel then pcall(rec.cancel) end
+  if isValid(rec.target) and rec.target.RemoveModifierByName then
+   pcall(rec.target.RemoveModifierByName,rec.target,"modifier_wc_treant_leech_seed")
+  end
+ end
+ ctx.leechSeedActive={}
+end
+
+-- Cast Nature's Prophet Sprout: ring of real temporary trees (isSproutTree=true, NEVER enchantable).
+-- Each Sprout tree spawns EXACTLY ONE Ent via destroyOrdinaryTree either on early destroy OR expiry.
+function TreantBoss.castSprout(ctx,targetOrPos)
+ if not ctx or ctx.cleaned or not isAlive(ctx.boss) then return false,{} end
+ local S=C.sprout
+ local targetPos=nil
+ if targetOrPos then
+  if type(targetOrPos)=="table" and (targetOrPos.GetAbsOrigin or targetOrPos.IsAlive) then
+   if not isAlive(targetOrPos) then return false,{} end
+   targetPos=getPos(targetOrPos)
+  else
+   targetPos=targetOrPos
+  end
+ else
+  local heroes=aliveHeroesFromWorld(ctx.manager and ctx.manager:getWorldSnapshot(false),ctx.manager and ctx.manager.team)
+  if #heroes==0 then return false,{} end
+  targetPos=heroes[1].pos
+ end
+ if not targetPos then return false,{} end
+
+ local center=(ctx.manager and ctx.manager.arena and ctx.manager.arena.center) or {x=0,y=0,z=0}
+ local dur=S.duration or 5.0
+ local count=S.treeCount or 8
+ local radius=S.radius or 150
+ local spawnTime=now()
+ local trackedHandles={}
+ local spawned={}
+ ctx.sproutTrees=ctx.sproutTrees or {}
+ ctx.treeById=ctx.treeById or {}
+ ctx.sproutCancels=ctx.sproutCancels or {}
+ ctx.sproutSeq=(ctx.sproutSeq or 0)+1
+ local castId=ctx.sproutSeq
+
+ if ctx.boss.FaceTowards then ctx.boss:FaceTowards(toVector(targetPos)) end
+ if ctx.boss.StartGesture then pcall(function() ctx.boss:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
+ playSound(C.assets.sounds.sproutCast,ctx.boss,targetPos)
+ popParticle(C.assets.particles.sproutRing,groundPos(targetPos,nil),nil,radius)
+
+ for i=1,count do
+  local ang=(i-1)*(math.pi*2/count)
+  local raw={x=(targetPos.x or 0)+math.cos(ang)*radius,y=(targetPos.y or 0)+math.sin(ang)*radius,z=targetPos.z or 0}
+  local clamped=(ArenaCfg and ArenaCfg.clampPointToCourt) and ArenaCfg.clampPointToCourt(center,raw) or raw
+  local gp=groundPos(clamped,nil)
+  local ent=nil
+  local gridIndexed=false
+
+  if CreateTempTreeWithModel then
+   local ok,res=pcall(CreateTempTreeWithModel,gp,dur,C.assets.models.ordinaryTree)
+   if ok and (type(res)=="table" or type(res)=="userdata") and isValid(res) then
+    ent=res
+   elseif ok and res==nil then
+    local probed=findSpawnedTreeAt(gp,trackedHandles,64)
+    if probed then ent=probed; gridIndexed=true end
+   end
+  end
+  if not ent and CreateTempTree then
+   local ok,res=pcall(CreateTempTree,gp,dur)
+   if ok and (type(res)=="table" or type(res)=="userdata") and isValid(res) then
+    ent=res
+   elseif ok and res==nil then
+    local probed=findSpawnedTreeAt(gp,trackedHandles,64)
+    if probed then ent=probed; gridIndexed=true end
+   end
+  end
+
+  if ent then
+   trackedHandles[ent]=true
+   if not gridIndexed then gridIndexed=isTreeInGridNav(gp,ent,C.forest.treeCutMatchRadius or 72) end
+  end
+
+  local id="treant_sprout_"..tostring(castId).."_"..tostring(i)
+  local rec={
+   id=id,
+   entity=ent,
+   pos={x=gp.x or raw.x,y=gp.y or raw.y,z=gp.z or raw.z or 0},
+   alive=true,
+   enchanted=false,
+   isSproutTree=true, -- STRICTLY non-enchantable per Dec 28 Design (§3.2)!
+   entSpawned=false,
+   spawnedAt=spawnTime,
+   expiresAt=spawnTime+dur,
+   gridIndexed=gridIndexed,
+  }
+  ctx.sproutTrees[#ctx.sproutTrees+1]=rec
+  ctx.treeById[id]=rec
+  spawned[#spawned+1]=rec
+ end
+
+ local cancelExpire=runTimer(ctx,dur,function()
+  if ctx.cleaned or not isAlive(ctx.boss) then
+   for _,tr in ipairs(spawned) do
+    tr.alive=false
+    tr.entSpawned=true
+    removeTempTreeSilent(tr)
+   end
+   return nil
+  end
+  for _,tr in ipairs(spawned) do
+   if tr.alive and not tr.entSpawned then
+    TreantBoss.destroyOrdinaryTree(ctx,tr,"sprout_expired",nil)
+   end
+  end
+  return nil
+ end)
+ ctx.sproutCancels[#ctx.sproutCancels+1]=cancelExpire
+
+ if ctx.manager and ctx.manager.events then
+  ctx.manager.events:emit("treant_sprout_cast",{
+   castId=castId,
+   count=#spawned,
+   radius=radius,
+   duration=dur,
+   pos=targetPos,
+  })
+ end
+ return #spawned>0,spawned
+end
+
+-- Cast Leech Seed on a target hero: debuff carrier pulses damage and heals Treant & living Ents
+-- inside the hero's MOVING radius (never anchored to cast point or Treant!).
+function TreantBoss.castLeechSeed(ctx,target)
+ if not ctx or ctx.cleaned or not isAlive(ctx.boss) then return false end
+ local L=C.leechSeed
+ if not target then
+  local heroes=aliveHeroesFromWorld(ctx.manager and ctx.manager:getWorldSnapshot(false),ctx.manager and ctx.manager.team)
+  if #heroes==0 then return false end
+  table.sort(heroes,function(a,b) return dist2D(getPos(ctx.boss),a.pos)<dist2D(getPos(ctx.boss),b.pos) end)
+  target=heroes[1].entity
+ end
+ if not isAlive(target) then return false end
+
+ local dur=L.duration or 6.0
+ local interval=L.tickInterval or 1.0
+ local radius=L.radius or 500
+ local pulseDmg=L.pulseDamage or 55
+ local healAmt=L.healAmount or 180
+ local totalPulses=math.max(1,math.floor(dur/interval+0.5))
+
+ if ctx.boss.FaceTowards then ctx.boss:FaceTowards(toVector(getPos(target))) end
+ if ctx.boss.StartGesture then pcall(function() ctx.boss:StartGesture(ACT_DOTA_CAST_ABILITY_2) end) end
+ playSound(C.assets.sounds.leechSeedCast,ctx.boss,getPos(target))
+ if target.AddNewModifier then
+  target:AddNewModifier(ctx.boss,nil,"modifier_wc_treant_leech_seed",{duration=dur})
+ end
+
+ local rec={target=target,cancelled=false,cancel=nil,pulsesFired=0}
+ ctx.leechSeedActive=ctx.leechSeedActive or {}
+ ctx.leechSeedActive[#ctx.leechSeedActive+1]=rec
+
+ local function healUnit(u,amt)
+  if not isAlive(u) or amt<=0 then return false end
+  if u.Heal then
+   pcall(u.Heal,u,amt,ctx.boss)
+   return true
+  elseif u.GetHealth and u.GetMaxHealth and u.SetHealth then
+   local cur=u:GetHealth() or 0
+   local mx=u:GetMaxHealth() or cur
+   u:SetHealth(math.min(mx,cur+amt))
+   return true
+  end
+  return false
+ end
+
+ local function removeRec()
+  for i=#(ctx.leechSeedActive or {}),1,-1 do
+   if ctx.leechSeedActive[i]==rec then table.remove(ctx.leechSeedActive,i) end
+  end
+ end
+
+ rec.cancel=runTimer(ctx,interval,function()
+  if rec.cancelled or ctx.cleaned or not isAlive(ctx.boss) or not isAlive(target) then
+   removeRec()
+   return nil
+  end
+  if target.HasModifier and not target:HasModifier("modifier_wc_treant_leech_seed") then
+   removeRec()
+   return nil
+  end
+  rec.pulsesFired=rec.pulsesFired+1
+  -- Always sample the moving carrier's CURRENT position!
+  local heroPos=getPos(target)
+  if ParticleManager then
+   local fx=ParticleManager:CreateParticle(C.assets.particles.leechSeed,PATTACH_ABSORIGIN_FOLLOW,target)
+   if fx then
+    local hv=toVector(heroPos)
+    ParticleManager:SetParticleControl(fx,0,hv)
+    ParticleManager:SetParticleControl(fx,1,toVector(getPos(ctx.boss)))
+    ParticleManager:SetParticleControl(fx,5,hv)
+    ParticleManager:ReleaseParticleIndex(fx)
+   end
+  end
+  playSound(C.assets.sounds.leechSeedTarget,target,heroPos)
+  if ApplyDamage then
+   ApplyDamage({
+    victim=target,
+    attacker=ctx.boss,
+    damage=pulseDmg,
+    damage_type=DAMAGE_TYPE_MAGICAL,
+   })
+  end
+  TreantBoss.syncLivingEnts(ctx)
+  local healedBoss=false
+  if isAlive(ctx.boss) and dist2D(getPos(ctx.boss),heroPos)<=radius then
+   healedBoss=healUnit(ctx.boss,healAmt)
+  end
+  local healedEnts=0
+  for _,entRec in ipairs(ctx.livingEnts or {}) do
+   if isAlive(entRec.entity) and dist2D(getPos(entRec.entity),heroPos)<=radius then
+    if healUnit(entRec.entity,healAmt) then healedEnts=healedEnts+1 end
+   end
+  end
+  if ctx.manager and ctx.manager.events then
+   ctx.manager.events:emit("treant_leech_seed_pulse",{
+    target=target,
+    pos=heroPos,
+    radius=radius,
+    pulse=rec.pulsesFired,
+    healedBoss=healedBoss,
+    healedEnts=healedEnts,
+    healAmount=healAmt,
+   })
+  end
+  if rec.pulsesFired>=totalPulses then
+   if isValid(target) and target.RemoveModifierByName then
+    pcall(target.RemoveModifierByName,target,"modifier_wc_treant_leech_seed")
+   end
+   removeRec()
+   return nil
+  end
+  return interval
+ end)
+ if ctx.manager and ctx.manager.events then
+  ctx.manager.events:emit("treant_leech_seed_cast",{
+   target=target,
+   duration=dur,
+   radius=radius,
+   tickInterval=interval,
+  })
+ end
+ return true
 end
 
 -- Native-style tree-dependent Nature's Guise state machine.
@@ -1665,7 +1956,7 @@ local function executeEnchantTrees(ctx,bossState,hint,world)
   syncCutOrdinaryTrees(ctx)
   local spawnedCount=0
   for idx,tr in ipairs(chosen) do
-   if isTreeStillStanding(tr) then
+   if TreantBoss.canEnchantTree(tr) then
     -- Convert existing ordinary tree in-place to holiday Frostivus tree WITHOUT triggering ordinary-tree Ent spawn
     local exactPos={x=tr.pos.x,y=tr.pos.y,z=tr.pos.z or 0}
     tr.enchanted=true
@@ -1863,6 +2154,10 @@ function TreantBoss.buildDefinition()
     cleaned=false,
     boss=nil,
     forestTrees={},
+    sproutTrees={},
+    sproutCancels={},
+    sproutSeq=0,
+    leechSeedActive={},
     treeById={},
     enchantedTrees={},
     livingEnts={},
@@ -1902,12 +2197,16 @@ function TreantBoss.buildDefinition()
      if ctx.cleaned then return end
      local cutPos={x=e.tree_x or 0,y=e.tree_y or 0,z=0}
      local best,bestD=nil,C.forest.treeCutMatchRadius
-     for _,tr in ipairs(ctx.forestTrees) do
-      if tr.alive and not tr.enchanted and not tr.entSpawned then
-       local d=dist2D(cutPos,tr.pos)
-       if d<=bestD then bestD=d best=tr end
+     local function scanCut(list)
+      for _,tr in ipairs(list or {}) do
+       if tr.alive and not tr.enchanted and not tr.entSpawned then
+        local d=dist2D(cutPos,tr.pos)
+        if d<=bestD then bestD=d best=tr end
+       end
       end
      end
+     scanCut(ctx.forestTrees)
+     scanCut(ctx.sproutTrees)
      if best then
       TreantBoss.destroyOrdinaryTree(ctx,best,"tree_cut",nil)
      end
@@ -1951,13 +2250,15 @@ function TreantBoss.buildDefinition()
     end),
    }
 
-   -- Clean up enchanted trees and ambush state immediately if Treant dies
+   -- Clean up enchanted trees, sprout trees, leech seed, and ambush state immediately if Treant dies
    ctx.eventTokens[#ctx.eventTokens+1]={
     kind="boss_died",
     token=manager.events:on("boss_died",function(ev)
      if ev.data and ev.data.bossId==C.boss.id then
       endAmbush(ctx,"boss_died")
       endEnchantedPhase(ctx,"boss_died")
+      cleanupSproutSilent(ctx,"boss_died")
+      cleanupLeechSeed(ctx,"boss_died")
      end
     end),
    }
@@ -2031,6 +2332,51 @@ function TreantBoss.buildDefinition()
        end
       end,
      },
+     {
+      id="sprout",
+      phases={"prowl","enchanted_grove"},
+      cooldown=C.sprout.cooldown,
+      initialDelay=C.sprout.initialDelay,
+      duration=C.sprout.castDuration,
+      priority=9,
+      prefersCluster=false,
+      major=false,
+      tags={"trees","sprout","summon"},
+      canExecute=function(bState,world)
+       if not isAlive(boss) then return false end
+       return #aliveHeroesFromWorld(world,manager.team)>0
+      end,
+      execute=function(bState,hint,world)
+       local target=hint and hint.target or nil
+       TreantBoss.castSprout(ctx,target)
+       if ctx.manager and ctx.manager.bosses then
+        ctx.manager.bosses:finishAttack(C.boss.id,"sprout")
+       end
+      end,
+      onInterrupt=function() end,
+     },
+     {
+      id="leech_seed",
+      phases={"prowl","enchanted_grove"},
+      cooldown=C.leechSeed.cooldown,
+      initialDelay=C.leechSeed.initialDelay,
+      duration=0.4,
+      priority=8,
+      major=false,
+      tags={"heal","leech_seed","debuff"},
+      canExecute=function(bState,world)
+       if not isAlive(boss) then return false end
+       return #aliveHeroesFromWorld(world,manager.team)>0
+      end,
+      execute=function(bState,hint,world)
+       local target=hint and hint.target or nil
+       TreantBoss.castLeechSeed(ctx,target)
+       if ctx.manager and ctx.manager.bosses then
+        ctx.manager.bosses:finishAttack(C.boss.id,"leech_seed")
+       end
+      end,
+      onInterrupt=function() end,
+     },
     },
    })
 
@@ -2073,6 +2419,8 @@ function TreantBoss.buildDefinition()
 
    pcall(endAmbush,ctx,reason)
    pcall(endEnchantedPhase,ctx,reason)
+   pcall(cleanupSproutSilent,ctx,reason)
+   pcall(cleanupLeechSeed,ctx,reason)
    pcall(TreantBoss.breakNaturesGuise,ctx,reason,0)
 
    for _,rec in ipairs(ctx.eventTokens or {}) do

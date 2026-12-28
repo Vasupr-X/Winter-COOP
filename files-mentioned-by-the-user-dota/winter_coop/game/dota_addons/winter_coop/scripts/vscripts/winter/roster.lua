@@ -192,6 +192,7 @@ function R.call(m,method,e)
  if t and t[method] then return t[method](m,e,m.h,m.on) end
 end
 function R.block(e)
+ if not e then return false end
  local src,dst=e.entindex_source_const,e.entindex_target_const
  if not src or not dst or src<=0 or dst<=0 then return false end
  for i=#R.domes,1,-1 do
@@ -207,6 +208,18 @@ function R.block(e)
   end
  end
  return false
+end
+-- Unified TrackingProjectileFilter handler dispatching Puck G2 (R.block) and Earth Spirit G3 (R.intercept).
+-- Note: winter/trace.lua already registers mode:SetTrackingProjectileFilter calling R.block & R.intercept directly;
+-- avoid registering a second competing filter that would double-fire or clobber trace.lua probe logs.
+function R.onTrackingProjectile(k)
+ if not k then return true end
+ if R.block(k) then return false end
+ if type(R.intercept)=="function" then
+  local ok,handled=pcall(R.intercept,k)
+  if ok and handled then return false end
+ end
+ return true
 end
 function R.init(s)
  R.stoneListener()

@@ -3,8 +3,8 @@
 - **Request ID:** `r7-pkg8c-final`
 - **Branch:** `dev/r7-pkg8-l3fixes`
 - **Base Ref:** `05a049a` *(frozen installed Package 7 baseline on `dev/r7-trunk`)*
-- **Reviewed Commit SHA:** `1783ae7159c4e0f5fa004522020270e65413eebe`
-- **Reviewed Tree SHA:** `51160b970c75c7a9d104307e3be5dd592967b881`
+- **Reviewed Commit SHA:** `0f86449facb97147d4b541f99b045f4103750938` *(gameplay/map/materials/KV/Panorama unchanged since `1783ae7159c4e0f5fa004522020270e65413eebe`; `fc524e3` and `0f86449` update `tools/` only)*
+- **Reviewed Tree SHA:** `4a572757e9b4283e170d09c6a50bcee2f0886636`
 - **Verdict:** `APPROVE_FOR_PLAYTEST`
 - **Review Family:** `SAME_FAMILY_FALLBACK` *(third-party Claude Opus quota unavailable; independent read-only `wc-reviewer` Red-Team audits conducted across all waves with multi-round fix verification)*
 
@@ -22,13 +22,22 @@
    - **Re-Review Part 2 (`d64a4ab`):** Confirmed all 4 `MAJOR` defects and Treant guard fixed — **`APPROVE`** (`0 CRITICAL, 0 MAJOR`).
    - **Re-Review Part 1 (`d64a4ab` -> `7413c7a` -> `1783ae7`):** First re-review confirmed C1–C5 and most MAJORs, leaving 3 remaining MAJORs fixed in `7413c7a`; final re-review at `7413c7a` confirmed those 3 MAJORs fixed and noted 2 final edge items (Timbersaw `activeTrees` sparse-array cleanup and `rollbackPendingBuy` hero stat re-apply / inherited flakes), both resolved directly in `1783ae7` (along with rest-NPC restore & `masterEscrow` payout on wipe-save and Ogre inflictor check).
 
-## Observed Automated Verification on `1783ae7159c4e0f5fa004522020270e65413eebe`
+4. **`tools/` Real Valve `resourceinfo.exe -all` RERL Parser, Binary `RERL` Cross-Check & Quarantine/Resume (`fc524e3`):**
+   - **Root cause reproduced:** `Get-ResourceInfoRerlVtexDeps` and `Split-ResourceInfoBlocks` failed on real Dota 2 `resourceinfo.exe -all` output (`--- Resource External Refs: ---`, `-- Block 0: RERL Size: ...`, `--- RERL Block (ResourceExtRefList_t) ---`, `ResourceRefInfoList (N):`, `<16hex> - "<path>"`, `--- RED2 Block (CResourceEditInfo) ---`) for both `court.vmat_c` and `winter_coliseum.vmat_c`.
+   - **Fix & Red-Team audit (`wc-reviewer`, `pro`):** Updated `Get-ResourceInfoRerlVtexDeps` (strict count & cross-section consistency, zero `RED2`/`DATA`/`INSG` bleed, fail-fast on corrupt/usage/empty output), added pure-PowerShell Source 2 binary `RERL` cross-check (`Get-CompiledResourceBinaryRerlVtexDeps`), updated `Split-ResourceInfoBlocks`, and added safe unverified quarantine + `-ResumeFromQuarantine` in `tools/build_local_artifacts.ps1`. Round 1 flagged `3 MAJOR` security/provenance gaps (`mapgen` smuggling in quarantine, unsafe `-QuarantineDir` / leaf-only reparse-point check, incomplete per-target `compile_exit_codes` / duplicate canonical keys); all 3 MAJORs fixed and verified in Round 2 -> **`APPROVE_FOR_PLAYTEST`** (`0 CRITICAL, 0 MAJOR`).
+
+5. **`tools/` Real Valve `RERL` `->` Separator Fix (`0f86449`):**
+   - **Root cause:** Real Valve `resourceinfo.exe -all` prints `->` between the 16-hex ID and quoted path (`097D150E77772737 -> "materials/wc_frost/court_tga_d97bc73d.vtex"`), whereas the CLI chat transport previously stripped `>` so earlier fixtures saw `-`.
+   - **Fix & Review (`wc-reviewer`, `pro`):** Updated `$quotedRefEntryPattern` (`tools/local_build_contract.ps1:343`) to accept `->` (while retaining `-` compatibility and rejecting `--`/corrupt separators), updated verbatim `->` fixtures in `tools/test_installer.ps1` and `tools/test_catalog_exporter.ps1`, confirmed `-ResumeFromQuarantine` from `fc524e3` safely resumes all 10 quarantined artifacts with 0 recompilations -> **`APPROVE_FOR_PLAYTEST`** (`0 CRITICAL, 0 MAJOR`).
+
+## Observed Automated Verification on `0f86449facb97147d4b541f99b045f4103750938`
 
 - `tools/run_validators.ps1`:
   - **`L1_STATIC`: PASS** (`12 PASS, 0 FAIL, 1 WARN` pre-existing `L1_TICK_RATE_5HZ`; `L1_HERO_DISABLE_WEARABLES=PASS`, `L1_UNIT_WEARABLE_ITEMDEF=PASS (89/89)`, `L1_MODIFIER_API_CONTRACT=PASS (212 Lua / 148 modifiers / 311 entries)`).
   - **`L2_MOCK_LUA`: PASS** (`96 PASS, 0 FAIL, 1 WARN` pre-existing `7` legacy wrappers; `246` TestTools actions; `52 wc_*` classes under Client-VM; `L2_PANORAMA_JS_HYGIENE=PASS`; ET `inner_3840` pacing `39.1s..43.6s`).
 - `tools/verify_vmap_geometry.ps1 -ExpectedProfile inner_3840`: **PASS** (`et_tiles=64`, `480×480`, `±1920`, `world_bounds ±6144`, `rim_rockwall=4`, `aaa4666_snow_nav_backing=4`, `black_abyss_slabs=5`, `overview=(-6144, 6144, scale=12.0)`).
-- `tools/test_installer.ps1`: **PASS** (`43 PASS, 0 FAIL`).
+- `tools/test_installer.ps1`: **PASS** (`47 PASS, 0 FAIL` — includes real Valve RERL parser & negative cases, real `.vmat_c` binary RERL reader, quarantine/resume E2E, and MAJOR #1–#3 security guards).
+- `tools/test_catalog_exporter.ps1`: **PASS** (`28 PASS, 0 FAIL` — includes `T19_valve_named_block_header_rerl_red2_isolation`).
 - `tools/check_hall_dressing.lua`: **PASS** (`8 PASS, 0 FAIL`).
 - `tools/check_mirror_copies_polish.lua`: **PASS** (`16 PASS, 0 FAIL`); `tools/check_ogre_polish.lua`: **PASS** (`9 PASS, 0 FAIL`); `tools/check_jakiro_razor_polish.lua`: **PASS** (`10 PASS, 0 FAIL`); `node --check winter.js`: **PASS** (`exit 0`).
 - `L3_ENGINE_TECH` & `L4_AUTHOR_PLAYTEST`: Pending Codex local compile/probe (`docs/CODEX_L3_COMPACT_RUNBOOK.md`) and owner manual acceptance.

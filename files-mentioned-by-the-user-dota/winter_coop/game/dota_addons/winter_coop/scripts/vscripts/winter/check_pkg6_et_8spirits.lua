@@ -417,6 +417,7 @@ local function testFloorRimAndThreshold(env)
  assert(eff.gridMin == 0 and eff.gridMax == 7 and eff.gridCount == 8 and eff.centerIdx == 3.5 and eff.tileSize == 480)
  assert(eff.rimWidth == 240 and eff.rimCenterOffset == 2040)
  assert(eff.restorativeThreshold == 0.50 and eff.restorativeStompRadius == 850)
+ assert(eff.echoStompWindup == 2.4 and eff.minSpiritStompSeparation == 720)
  assert(eff.spiritCount == 8 and eff.spiritCooldown == 9.0 and eff.spiritCastInterval == 9.0)
  assert(eff.speed == 1050 and eff.returnSpeed == 1350 and eff.spiritAnchorStagger == 0.15)
  assert(eff.north == 1920 and eff.squareRadii[1] == 1350 and eff.squareRadii[2] == 675)
@@ -619,6 +620,8 @@ local function testEightSpiritsRolesAndInterception(env)
    if sp.role == "pursuer" then p2 = p2 + 1 else i2 = i2 + 1 end
   end
   assert(p2 == 4 and i2 == 4)
+  local rep2 = Floor.analyzeConnectivity(s2)
+  assert(rep2.connected == true, case.name .. " spirit plan must preserve connectivity")
   m2:abort("w1_" .. case.name)
   assertCleanState(env, m2, s2, case.team)
  end
@@ -1309,6 +1312,176 @@ local function testConnectivityAndMultiSpiritStress(env)
  end
 end
 
+local function computeSpreadMetrics(spirits)
+ local pts = {}
+ local seenTiles = {}
+ local minPair, sumPair, pairCount = math.huge, 0, 0
+ local minX, maxX, minY, maxY = math.huge, -math.huge, math.huge, -math.huge
+ local quadrants = {}
+ for _, sp in ipairs(spirits) do
+  local t = assert(sp.targetTile, "expected targetTile on every spirit")
+  assert(not seenTiles[t.id], "duplicate tile reservation: " .. tostring(t.id))
+  seenTiles[t.id] = true
+  local x, y = t.center.x, t.center.y
+  pts[#pts + 1] = { x = x, y = y }
+  if x < minX then minX = x end
+  if x > maxX then maxX = x end
+  if y < minY then minY = y end
+  if y > maxY then maxY = y end
+  local q = (x >= 0 and "E" or "W") .. (y >= 0 and "N" or "S")
+  quadrants[q] = true
+ end
+ for i = 1, #pts - 1 do
+  for j = i + 1, #pts do
+   local dx, dy = pts[i].x - pts[j].x, pts[i].y - pts[j].y
+   local d = math.sqrt(dx * dx + dy * dy)
+   if d < minPair then minPair = d end
+   sumPair = sumPair + d
+   pairCount = pairCount + 1
+  end
+ end
+ local qCount = 0
+ for _ in pairs(quadrants) do qCount = qCount + 1 end
+ return {
+  unique = #pts,
+  minPair = (pairCount > 0) and minPair or 0,
+  avgPair = (pairCount > 0) and (sumPair / pairCount) or 0,
+  spanX = maxX - minX,
+  spanY = maxY - minY,
+  quadrants = qCount,
+ }
+end
+
+local function testSpreadComparisonAndCleave(env)
+ local Arena = require("winter.arena")
+ local Run = require("winter.run")
+ local Manager = require("winter.encounters.manager")
+ local ET = require("winter.bosses.elder_titan")
+ local Floor = require("winter.bosses.titan_floor")
+ require("winter.bosses.titan_modifiers")
+
+ env.populateGridBrushes(3.5, 480, -168, 0, 7)
+ Arena.center = makeVec(0, 0, -128)
+ Arena.foes = {}
+
+ local cases = {
+  {
+   name = "1-hero",
+   team = {
+    [0] = env.makeUnit("npc_dota_hero_sven", makeVec(-480, 0, -128), DOTA_TEAM_GOODGUYS, true, 0),
+   },
+   minPairReq = 678.0, -- >= sqrt(480^2+480^2) (never orthogonal-hugging 480u)
+   minAvgReq = 1400.0,
+   minSpanReq = 1440.0, -- >= 3 * tileSize
+   minQuads = 3,
+  },
+  {
+   name = "2-hero",
+   team = {
+    [0] = env.makeUnit("npc_dota_hero_sven", makeVec(-960, 0, -128), DOTA_TEAM_GOODGUYS, true, 0),
+    [1] = env.makeUnit("npc_dota_hero_lina", makeVec(960, 0, -128), DOTA_TEAM_GOODGUYS, true, 1),
+   },
+   minPairReq = 678.0,
+   minAvgReq = 1400.0,
+   minSpanReq = 1920.0,
+   minQuads = 3,
+  },
+  {
+   name = "4-hero",
+   team = {
+    [0] = env.makeUnit("npc_dota_hero_sven", makeVec(-960, 0, -128), DOTA_TEAM_GOODGUYS, true, 0),
+    [1] = env.makeUnit("npc_dota_hero_lina", makeVec(0, 960, -128), DOTA_TEAM_GOODGUYS, true, 1),
+    [2] = env.makeUnit("npc_dota_hero_pudge", makeVec(960, 0, -128), DOTA_TEAM_GOODGUYS, true, 2),
+    [3] = env.makeUnit("npc_dota_hero_io", makeVec(0, -960, -128), DOTA_TEAM_GOODGUYS, true, 3),
+   },
+   minPairReq = 678.0,
+   minAvgReq = 1400.0,
+   minSpanReq = 1920.0,
+   minQuads = 4,
+  },
+ }
+
+ local reportLines = {}
+ for _, tc in ipairs(cases) do
+  local count = 0
+  for _ in pairs(tc.team) do count = count + 1 end
+  local mgr = Manager.new({ timeFn = function() return env.now end })
+  mgr:bind({ arena = Arena, run = Run, runState = Run.new(), team = tc.team })
+  ET.init()
+  mgr:start("boss_elder_titan", count, env.now)
+  local st = assert(mgr.active.etState)
+  st.boss:SetAbsOrigin(makeVec(0, 1200, -128))
+  st.lastSafePos = st.boss:GetAbsOrigin()
+  st.nextActionAt = env.now + 999
+  assert(ET.castAstralSpirits(mgr, st) == true and #st.spirits == 8)
+  local met = computeSpreadMetrics(st.spirits)
+  local plannedSet = {}
+  for _, sp in ipairs(st.spirits) do plannedSet[sp.targetTile.id] = true end
+  assert(Floor.analyzeConnectivity(st, plannedSet).connected == true,
+   tc.name .. " planned 8-spirit cast must keep floor connected")
+  reportLines[#reportLines + 1] = string.format(
+   "%s[unique=%d,minPair=%.1fu,avgPair=%.1fu,span=(%.0f,%.0f),quads=%d]",
+   tc.name, met.unique, met.minPair, met.avgPair, met.spanX, met.spanY, met.quadrants
+  )
+  assert(met.unique == 8, tc.name .. " must reserve 8 unique tiles")
+  assert(met.minPair >= tc.minPairReq,
+   string.format("%s minPair %.1fu < %.1fu (clustering detected)", tc.name, met.minPair, tc.minPairReq))
+  assert(met.avgPair >= tc.minAvgReq,
+   string.format("%s avgPair %.1fu < %.1fu", tc.name, met.avgPair, tc.minAvgReq))
+  assert(math.max(met.spanX, met.spanY) >= tc.minSpanReq,
+   string.format("%s max span %.0fu < %.0fu", tc.name, math.max(met.spanX, met.spanY), tc.minSpanReq))
+  assert(met.quadrants >= tc.minQuads,
+   string.format("%s quadrants %d < %d", tc.name, met.quadrants, tc.minQuads))
+  mgr:abort("spread_" .. tc.name)
+  assertCleanState(env, mgr, st, tc.team)
+ end
+ print("[WC] ET 8-spirit spread: " .. table.concat(reportLines, " | "))
+
+ -- Verify basic-attack physical Cleave cone ([У], [TRIAL_PARAM] values in elder_titan_cfg.lua)
+ local savedFind = rawget(_G, "FindUnitsInRadius")
+ local savedUnitTargetTeamEnemy = rawget(_G, "DOTA_UNIT_TARGET_TEAM_ENEMY")
+ local savedUnitTargetHero = rawget(_G, "DOTA_UNIT_TARGET_HERO")
+ local savedUnitTargetBasic = rawget(_G, "DOTA_UNIT_TARGET_BASIC")
+ local savedUnitTargetFlagMagic = rawget(_G, "DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES")
+ local savedFindAny = rawget(_G, "FIND_ANY_ORDER")
+ local boss = env.makeUnit("npc_winter_elder_titan_boss", makeVec(0, 0, -128), DOTA_TEAM_BADGUYS, false, -1)
+ local primary = env.makeUnit("npc_dota_hero_sven", makeVec(150, 0, -128), DOTA_TEAM_GOODGUYS, true, 0)
+ local inCone = env.makeUnit("npc_dota_hero_axe", makeVec(300, 120, -128), DOTA_TEAM_GOODGUYS, true, 1)
+ local outLat = env.makeUnit("npc_dota_hero_lina", makeVec(300, 350, -128), DOTA_TEAM_GOODGUYS, true, 2)
+ local behind = env.makeUnit("npc_dota_hero_io", makeVec(-120, 0, -128), DOTA_TEAM_GOODGUYS, true, 3)
+ local farBeyond = env.makeUnit("npc_dota_hero_pudge", makeVec(600, 0, -128), DOTA_TEAM_GOODGUYS, true, 4)
+ local pool = { primary, inCone, outLat, behind, farBeyond }
+ rawset(_G, "DOTA_UNIT_TARGET_TEAM_ENEMY", 2)
+ rawset(_G, "DOTA_UNIT_TARGET_HERO", 1)
+ rawset(_G, "DOTA_UNIT_TARGET_BASIC", 18)
+ rawset(_G, "DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES", 16)
+ rawset(_G, "FIND_ANY_ORDER", 0)
+ rawset(_G, "FindUnitsInRadius", function(_, _, _, _) return pool end)
+ env.damageEvents = {}
+ local cleaveMod = setmetatable({ GetParent = function() return boss end }, { __index = modifier_wc_et_cleave })
+ cleaveMod:OnAttackLanded({ attacker = boss, target = primary, original_damage = 200 })
+ -- Cleanup globals immediately
+ rawset(_G, "FindUnitsInRadius", savedFind)
+ rawset(_G, "DOTA_UNIT_TARGET_TEAM_ENEMY", savedUnitTargetTeamEnemy)
+ rawset(_G, "DOTA_UNIT_TARGET_HERO", savedUnitTargetHero)
+ rawset(_G, "DOTA_UNIT_TARGET_BASIC", savedUnitTargetBasic)
+ rawset(_G, "DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES", savedUnitTargetFlagMagic)
+ rawset(_G, "FIND_ANY_ORDER", savedFindAny)
+
+ local byVictim = {}
+ for _, ev in ipairs(env.damageEvents) do
+  byVictim[ev.victim] = (byVictim[ev.victim] or 0) + ev.damage
+  assert(ev.damage_type == DAMAGE_TYPE_PHYSICAL, "ET cleave must deal DAMAGE_TYPE_PHYSICAL")
+ end
+ local wantDmg = 200 * (ET.CFG.cleavePct / 100)
+ assert(byVictim[primary] == nil, "ET cleave must exclude primary target")
+ assert(byVictim[inCone] and math.abs(byVictim[inCone] - wantDmg) < 1e-3, "in-cone target must take cleave damage " .. tostring(wantDmg))
+ assert(byVictim[outLat] == nil, "wide-lateral target must take 0 cleave damage")
+ assert(byVictim[behind] == nil, "target behind Titan must take 0 cleave damage")
+ assert(byVictim[farBeyond] == nil, "target beyond cleaveDistance must take 0 cleave damage")
+ assert(ET.init ~= nil)
+end
+
 function M.run()
  local env = makeEnv()
  local ok, err = pcall(function()
@@ -1316,11 +1489,12 @@ function M.run()
   testEightSpiritsRolesAndInterception(env)
   testSquareStompTelegraphAndSplitterParity(env)
   testConnectivityAndMultiSpiritStress(env)
+  testSpreadComparisonAndCleave(env)
   testInner3840Pacing(env)
  end)
  env.restore()
  if not ok then error(err, 0) end
- print("[WC] check_pkg6_et_8spirits passed (inner_3840 8x8x480, 240u +/-2040 rim A*, 31/32 threshold, 8 spirits 4P+4I, centered telegraph, Earth Splitter Valve parity + pull + guards, connectivity-preserving 8x8+11x11+9x9 stress, 32/64 pacing <=75s)")
+ print("[WC] check_pkg6_et_8spirits passed (inner_3840 8x8x480, 240u +/-2040 rim A*, 31/32 threshold, 8 spirits 4P+4I, windup=2.4s, minSep=720u spread 1/2/4h, ET Cleave, centered telegraph, Earth Splitter Valve parity + pull + guards, connectivity-preserving 8x8+11x11+9x9 stress, 32/64 pacing <=75s)")
  return true
 end
 

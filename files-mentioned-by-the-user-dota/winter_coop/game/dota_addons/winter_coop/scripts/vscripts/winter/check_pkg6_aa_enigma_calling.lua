@@ -408,13 +408,20 @@ local function testAA()
   advance(5.2, nil, 0.05)
   assert(not hero:HasModifier("modifier_wc_aa_no_heal"), "No-heal should expire after 5.0s")
   assert(hero:HasModifier("modifier_wc_bone_chill"), "Bone Chill (8.0s) must still persist past 5.2s")
-  -- 2 more hits (+5 each = 20) -> Cold Feet!
+  -- 2 more hits (+5 each = 20): Cold Feet gated OFF by default ([OPEN_CONFLICT: DD §3.4 vs Bosses doc])
+  assert(AA.CFG.boneChillColdFeetEnabled == false, "boneChillColdFeetEnabled must default to false pending owner conflict resolution")
   AA.addBoneChill(st.boss, hero, 5)
   assert(hero:FindModifierByName("modifier_wc_bone_chill"):GetStackCount() == 15)
   local finalStacks, triggered = AA.addBoneChill(st.boss, hero, 5)
-  assert(finalStacks == 20 and triggered == true, "20 Bone Chill stacks must trigger Cold Feet")
+  assert(finalStacks == 20 and triggered == false, "20 Bone Chill stacks must NOT trigger Cold Feet while boneChillColdFeetEnabled == false")
+  assert(not hero:HasModifier("modifier_wc_cold_feet_boss"), "Cold Feet must stay inactive when flag is false")
+  -- Verify opt-in toggle works cleanly if owner enables it
+  AA.CFG.boneChillColdFeetEnabled = true
+  local cfStacks, cfTriggered = AA.addBoneChill(st.boss, hero, 5)
+  AA.CFG.boneChillColdFeetEnabled = false
+  assert(cfStacks >= 20 and cfTriggered == true, "20 Bone Chill stacks must trigger Cold Feet when boneChillColdFeetEnabled == true")
   assert(not hero:HasModifier("modifier_wc_bone_chill"), "Bone Chill must clear when Cold Feet triggers")
-  assert(hero:HasModifier("modifier_wc_cold_feet_boss"), "Cold Feet modifier missing at 20 stacks")
+  assert(hero:HasModifier("modifier_wc_cold_feet_boss"), "Cold Feet modifier missing when enabled at 20 stacks")
 
   -- 4. No instant shatter kill even at 5% HP (500 / 10000)
   hero:RemoveModifierByName("modifier_wc_cold_feet_boss")
@@ -625,12 +632,12 @@ local function testEnigma()
   local arena = { center = makeVec(0, 0, 128), foes = {}, pending = {}, units = {}, clear = function() end }
   arena.clear = function() arena.foes = {}; arena.pending = {}; arena.units = {} end
 
-  local heroIn = makeUnit("npc_dota_hero_sven", makeVec(3600, 0, 128), DOTA_TEAM_GOODGUYS, true, 0) -- 3600 <= 3750
-  local heroOut = makeUnit("npc_dota_hero_lina", makeVec(3900, 0, 128), DOTA_TEAM_GOODGUYS, true, 1) -- 3900 > 3750
+  local heroIn = makeUnit("npc_dota_hero_sven", makeVec(2300, 0, 128), DOTA_TEAM_GOODGUYS, true, 0) -- 2300 <= 2500
+  local heroOut = makeUnit("npc_dota_hero_lina", makeVec(2700, 0, 128), DOTA_TEAM_GOODGUYS, true, 1) -- 2700 > 2500
   local mgr = Manager.new({ timeFn = function() return env.now end })
   mgr:bind({ arena = arena, combat = Combat, run = Run, runState = Run.new(), team = { [0] = heroIn, [1] = heroOut } })
 
-  assert(Enigma.CFG.scepterPullRadius == 3750, "Enigma scepterPullRadius must be 3750")
+  assert(Enigma.CFG.scepterPullRadius == 2500, "Enigma scepterPullRadius must be 2500")
   assert(Enigma.CFG.scepterPullSpeed == 150, "Enigma scepterPullSpeed must be 150")
   assert(env.links.modifier_wc_enigma_scepter_pull.m == LUA_MODIFIER_MOTION_NONE, "scepter_pull must use LUA_MODIFIER_MOTION_NONE")
   assert(modifier_wc_enigma_scepter_pull.CheckState == nil, "scepter_pull must apply 0 disable states")
@@ -640,7 +647,7 @@ local function testEnigma()
   mgr:start("boss_enigma", 2, env.now)
   local st = assert(mgr.active.enigmaState)
   st.boss:SetAbsOrigin(makeVec(0, 0, 128))
-  -- Owner-approved: <5 pairs (<10 eidolons) must NOT start merge/gravity pull!
+  -- Owner-approved: <5 pairs (<10 eidolons) must NOT start merge/gravity push!
   Enigma.spawnEidolon(mgr, st, makeVec(-100, 0, 128), false)
   Enigma.spawnEidolon(mgr, st, makeVec(100, 0, 128), false)
   assert(not Enigma.tryEidolonMerge(mgr, st) and not st.merging, "Merge must NOT start with only 2 eidolons (1 pair)")
@@ -651,12 +658,12 @@ local function testEnigma()
   local started, planned = Enigma.tryEidolonMerge(mgr, st)
   assert(started == true and planned == 5 and st.merging == true, "10 tier-0 eidolons (5 pairs) must start merge")
   assert(Enigma.CFG.mergeCadence == 1.4, "Enigma mergeCadence must be 1.4s")
-  assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 3600u must be pulled (<=3750u)")
-  assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 3900u must NOT be pulled (>3750u)")
+  assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 2300u must be pushed (<=2500u)")
+  assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 2700u must NOT be pushed (>2500u)")
 
-  -- Patch-7052: enigma_gravity_effect[_rings].vpcf only bind CP0/CP7 (CP1 unused); perimeter FX clamps to min(3750, courtLimit)
+  -- Patch-7052: enigma_gravity_effect[_rings].vpcf only bind CP0/CP7 (CP1 unused); perimeter FX clamps to min(2500, courtLimit)
   local sawFieldFx, sawRingsFx, sawPerimCp = false, false, false
-  local wantPerimR = math.min(3750, ArenaCfg.courtLimit())
+  local wantPerimR = math.min(2500, ArenaCfg.courtLimit())
   for _, fx in ipairs(env.createdFx) do
    if fx.path == Enigma.ASSETS.scepterFieldFx then
     sawFieldFx = true
@@ -668,20 +675,20 @@ local function testEnigma()
     sawPerimCp = true
    end
   end
-  assert(sawFieldFx, "enigma_gravity_effect.vpcf must spawn during Scepter pull")
-  assert(sawRingsFx, "enigma_gravity_effect_rings.vpcf must spawn during Scepter pull")
-  assert(sawPerimCp, "Readable gravity pull perimeter FX CP1.x must match min(3750, courtLimit)")
+  assert(sawFieldFx, "enigma_gravity_effect.vpcf must spawn during merge push")
+  assert(sawRingsFx, "enigma_gravity_effect_rings.vpcf must spawn during merge push")
+  assert(sawPerimCp, "Readable merge push perimeter FX CP1.x must match min(2500, courtLimit)")
 
   -- Connector FX strictly only on heroIn (1 connector)
   local connCount = 0
   for _, fx in ipairs(env.createdFx) do
    if fx.path == Enigma.ASSETS.scepterConnectorFx then connCount = connCount + 1 end
   end
-  assert(connCount == 1, "Only hero at 3600u should get connector FX, got " .. connCount)
+  assert(connCount == 1, "Only hero at 2300u should get connector FX, got " .. connCount)
 
-  -- Exercise real modifier_wc_enigma_scepter_pull at 3600u (150 u/s, 0 dmg, yields to displacement)
+  -- Exercise real modifier_wc_enigma_scepter_pull at 2300u (150 u/s OUTWARD, 0 dmg, yields to displacement)
   local spKv = heroIn:FindModifierByName("modifier_wc_enigma_scepter_pull")._kv
-  assertNear(spKv.radius, 3750, 1e-3, "scepter_pull kv.radius must be 3750")
+  assertNear(spKv.radius, 2500, 1e-3, "scepter_pull kv.radius must be 2500")
   assertNear(spKv.pull_speed, 150, 1e-3, "scepter_pull kv.pull_speed must be 150")
   local spMod = setmetatable({
    _parent = heroIn, _caster = st.boss, _destroyed = false,
@@ -692,13 +699,12 @@ local function testEnigma()
   }, { __index = modifier_wc_enigma_scepter_pull })
   local savedNow = env.now
   spMod:OnCreated(spKv)
-  -- Pull for 1.0s (20 ticks of 0.05s? Modifier clamps dt<=0.1, so 30Hz ticks: 33 * 0.03 = 0.99s -> ~148.5u)
   for _ = 1, 20 do
    env.now = env.now + 0.03
    spMod:OnIntervalThink()
   end
-  assertNear(heroIn:GetAbsOrigin().x, 3600 - 20 * 0.03 * 150, 0.5, "Pull at 3600u must move at 150 u/s toward Enigma")
-  assert(#env.damageEvents == 0, "Enigma gravity pull must deal 0 damage")
+  assertNear(heroIn:GetAbsOrigin().x, 2300 + 20 * 0.03 * 150, 0.5, "Push at 2300u must move at 150 u/s AWAY from Enigma")
+  assert(#env.damageEvents == 0, "Enigma merge outward push must deal 0 damage")
 
   -- Yields to external displacement / motion modifiers
   local xBeforeBlock = heroIn:GetAbsOrigin().x
@@ -941,39 +947,37 @@ local function testCalling()
   local hero = makeUnit("npc_dota_hero_sven", makeVec(100, 0, 128), DOTA_TEAM_GOODGUYS, true)
   local team = { [0] = hero }
 
-  -- Verify cfg constants match Pkg6 §5
-  assert(Combat.cfg.radius == 340, "start radius must be 340")
-  assert(Combat.cfg.maxRadius == 3000, "max radius must be 3000")
-  assert(Combat.cfg.growth == 100, "growth speed must be 100 u/s")
-  assert(Combat.cfg.shrink == 90, "shrink speed must be 90 u/s")
+  -- Verify cfg constants match Dec 28 §2.2
+  assert(Combat.cfg.radius == 500, "start radius must be 500, got " .. tostring(Combat.cfg.radius))
+  assert(Combat.cfg.maxRadius == 2000, "max radius must be 2000, got " .. tostring(Combat.cfg.maxRadius))
+  assert(Combat.cfg.growth == 150, "growth speed must be 150 u/s, got " .. tostring(Combat.cfg.growth))
+  assert((Combat.cfg.shrink or 0) == 0, "shrink speed must be 0 (NO shrinking on exit), got " .. tostring(Combat.cfg.shrink))
   assert(Combat.cfg.spirits == 4, "initial spirits must be 4")
-  assert(Combat.cfg.maxSpirits == 18, "max spirits must be 18")
-  assert(Combat.cfg.step == 190, "growth step must be 190 (340 + 14*190 = 3000)")
-  assert(Combat.cfg.emptyFade == 3.0, "emptyFade must be 3.0s")
+  assert(Combat.cfg.maxSpirits == 14, "max spirits must be 14")
+  assert(Combat.cfg.minDuration == 3.0 and (Combat.cfg.maxDuration or Combat.cfg.duration) == 10.0, "Calling duration must be 3s min / 10s max")
   assert(Combat.cfg.damage == 65 and Combat.cfg.silence == 1.5, "spirit hit must be 65 dmg + 1.5s silence")
 
   assert(Combat.forceZone(dp, hero))
   local z = assert(Combat.zones[1])
-  assertNear(z.r, 340, 1e-3, "Calling must start at r=340")
+  assertNear(z.r, 500, 1e-3, "Calling must start at r=500")
 
-  -- Tick 0: 4 spirits uniformly spaced at r=340, hero receives -15% slow
+  -- Tick 0: 4 spirits uniformly spaced at r=500, hero receives -15% slow
   Combat.tick(team, now)
   assertUniformSpirits(z, 4, 1e-3)
   local slow = assert(hero:FindModifierByName("modifier_wc_calling_slow"))
   assert(slow:GetModifierMoveSpeedBonus_Percentage() == -15, "Slow inside zone must be -15%")
 
-  -- Expand smoothly at 100 u/s across n: 4 -> 5 boundary in 0.05s steps!
-  -- Verify NO teleport/snap of existing spirit #2 AND new spirit #5 spawns directly on perimeter r=z.r (not z.pos!)
-  for _ = 1, 37 do
+  -- Expand smoothly at +150 u/s across 1.0s boundary (4 -> 5 spirits, r: 500 -> 650)
+  for _ = 1, 19 do
    now = now + 0.05
    Combat.tick(team, now)
   end
   assert(#z.spirits == 4)
   local sp2PhaseBefore = z.spirits[2].phase
-  now = now + 0.05 -- +1.90s total -> r=530 -> n jumps 4 -> 5!
+  now = now + 0.05 -- +1.00s total -> r=650 -> n jumps 4 -> 5!
   Combat.tick(team, now)
-  assertNear(z.r, 530, 1e-2, "After 1.9s at 100 u/s radius must be 530")
-  assert(#z.spirits == 5, "Expected 5 spirits at r=530")
+  assertNear(z.r, 650, 1e-2, "After 1.0s at 150 u/s radius must be 650")
+  assert(#z.spirits == 5, "Expected 5 spirits at +1.0s")
   local targetPhase2 = (2 - 1) * (2 * math.pi / 5)
   local stepMoved = math.abs(z.spirits[2].phase - sp2PhaseBefore)
   assert(stepMoved <= Combat.cfg.phaseBlendSpeed * 0.05 + 1e-4, "Spirit #2 snapped instead of blending smoothly! delta=" .. tostring(stepMoved))
@@ -982,23 +986,21 @@ local function testCalling()
   assertNear(sp5SpawnDist, z.r, 1e-2, "New spirit #5 must spawn directly on orbit perimeter r=z.r, not at center z.pos")
   assert(createdFx[z.spirits[5].fx].fwd[0] ~= nil and createdFx[z.spirits[5].trail].fwd[0] ~= nil,
    "Both spirit run_model and trail must receive tangent SetParticleControlForward")
-  -- After ~0.50s more of 0.05s ticks (spirit #4 shifts 3*pi/2 -> 6*pi/5 = 0.942 rad @ 2.5 rad/s -> ~0.38s), all 5 converge!
-  for _ = 1, 10 do
+  for _ = 1, 12 do
    now = now + 0.05
    Combat.tick(team, now)
   end
   assertUniformSpirits(z, 5, 1e-3)
 
-  -- Expand to inner_5280 arena-clamped max r = min(3000, 2440) = 2440 -> 15 spirits
+  -- Expand smoothly up to ~9.5s (still within 10s maxDuration while hero inside): r clamped to min(2000, courtLimit)
   local ArenaCfg = require("winter.arena_cfg")
-  local wantMaxR = math.min(3000, ArenaCfg.courtLimit())
-  local wantMaxSpirits = math.min(18, 4 + math.floor((wantMaxR - 340) / 190))
-  for _ = 1, 25 do
-   now = now + 1.0
+  local wantMaxR = math.min(2000, ArenaCfg.courtLimit())
+  for _ = 1, 15 do
+   now = now + 0.5
    Combat.tick(team, now)
   end
-  assertNear(z.r, wantMaxR, 1e-3, "Calling must clamp cleanly to min(3000, ArenaCfg.courtLimit())=" .. tostring(wantMaxR))
-  assertUniformSpirits(z, wantMaxSpirits, 1e-3)
+  assert(#Combat.zones == 1, "Zone must remain active before 10s maxDuration while hero inside")
+  assert(z.r > 1500 and z.r <= wantMaxR + 1e-2, "Radius must grow smoothly toward " .. tostring(wantMaxR) .. ", got " .. tostring(z.r))
 
   -- Spirit collision test: move hero directly onto spirit #1 -> exact 65 dmg + 1.5s silence!
   local sp1Pos = z.spirits[1].prev
@@ -1011,46 +1013,22 @@ local function testCalling()
   local sil = assert(hero:FindModifierByName("modifier_silence"), "Spirit collision must apply silence")
   assertNear(sil:GetDuration(), 1.5, 1e-3, "Spirit collision silence must be 1.5s")
 
-  -- Empty timer hold (3.0s) & reset on re-entry
+  -- Hero exits: slow clears immediately, NO shrinking, and zone ends cleanly at 10s maxDuration!
+  local rAtExit = z.r
   hero:SetAbsOrigin(makeVec(3500, 0, 128))
   now = now + 0.1
   Combat.tick(team, now)
   assert(not hero:HasModifier("modifier_wc_calling_slow"), "Slow must clear on exit")
-  now = now + 2.5 -- 2.5s < 3.0s: STILL holding at wantMaxR!
-  Combat.tick(team, now)
-  assertNear(z.r, wantMaxR, 1e-3, "Zone must hold at maxR during 3.0s empty timer")
-  assert(not z.shrinking, "Zone must NOT shrink before 3.0s empty")
-
-  -- Re-enter at 2.5s -> resets empty timer!
-  hero:SetAbsOrigin(makeVec(100, 0, 128))
-  now = now + 0.1
-  Combat.tick(team, now)
-  assert(z.emptySince == nil and not z.shrinking, "Re-entry must reset empty timer")
-
-  -- Exit again: holds full fresh 3.0s, then shrinks at 90 u/s!
-  hero:SetAbsOrigin(makeVec(3500, 0, 128))
-  local exitAt = now + 0.1
-  now = exitAt
-  Combat.tick(team, now)
-  now = exitAt + 2.9
-  Combat.tick(team, now)
-  assertNear(z.r, wantMaxR, 1e-3, "Fresh 3.0s empty timer must hold until 3.0s after re-exit")
-  now = exitAt + 3.0
-  Combat.tick(team, now)
-  assert(z.shrinking == true and math.abs(z.r - wantMaxR) < 1e-3, "Must begin shrinking at exactly 3.0s empty")
-  now = exitAt + 13.0 -- 10s of shrink at 90 u/s = 900u shrunk
-  Combat.tick(team, now)
-  assertNear(z.r, wantMaxR - 900, 1e-2, "Must shrink at 90 u/s after 3.0s empty")
-  assertUniformSpirits(z, #z.spirits, 1e-3)
-
-  -- Continue shrinking until zone disappears at r<=0 -> 100% particle cleanup!
-  for _ = 1, 60 do
+  assert(not z.shrinking, "Calling must NOT shrink on exit (Dec 28 §2.2)")
+  assert(z.r >= rAtExit - 1e-3, "Calling radius must never shrink on exit")
+  -- Advance past maxDuration (10s) -> clean removal and 0 leaked FX!
+  for _ = 1, 10 do
    now = now + 0.5
    Combat.tick(team, now)
    if #Combat.zones == 0 then break end
   end
-  assert(#Combat.zones == 0, "Zone must disappear cleanly once shrunk to 0")
-  assert(countActiveFx() == 0, "Leaked Calling FX after shrink to 0: " .. countActiveFx())
+  assert(#Combat.zones == 0, "Zone must disappear cleanly at maxDuration (10s)")
+  assert(countActiveFx() == 0, "Leaked Calling FX after expiry: " .. countActiveFx())
   assert(#doubleDestroy == 0 and #doubleRelease == 0, "Double destroy/release in Calling test")
   local sawStop = false
   for _, rec in ipairs(soundsStopped) do
@@ -1066,7 +1044,7 @@ local function run()
  testAA()
  testEnigma()
  testCalling()
- print("[WC] check_pkg6_aa_enigma_calling passed (AA §3, Enigma §4 3750u, Ghosts The Calling §5 340->3000 / 18 uniform spirits)")
+ print("[WC] check_pkg6_aa_enigma_calling passed (AA §3.4, Enigma §3.6 2500u outward, Ghosts The Calling §2.2 500->2000 / 4->14)")
  return true
 end
 

@@ -310,8 +310,11 @@ function ET.planSpirits(st)
  end
  table.sort(intactTiles,function(a,b) return tostring(a.id)<tostring(b.id) end)
 
- -- Accumulate all active reservations, stomping tiles, and foreign warnings BEFORE sequential planning.
+ -- Accumulate pre-existing active reservations, stomping tiles, and foreign warnings BEFORE sequential planning.
+ -- Keep same-cast reservations/centers separate so scoring repels same-wave clumping instead of attracting to Pursuer 1.
  local plannedBlocked={}
+ local sameCastBlocked={}
+ local sameCastTiles={}
  for tileId,owner in pairs(st.reservedTiles or {}) do
   if owner and (type(owner)~="table" or not owner.disposed) then
    plannedBlocked[tileId]=true
@@ -319,10 +322,17 @@ function ET.planSpirits(st)
  end
  for _,sp in ipairs(st.spirits or {}) do
   if sp and not sp.disposed then
-   if sp.reservedTileId then plannedBlocked[sp.reservedTileId]=true end
+   if sp.reservedTileId then
+    plannedBlocked[sp.reservedTileId]=true
+    local rt=st.tiles and st.tiles[sp.reservedTileId]
+    if rt and rt.center then sameCastTiles[#sameCastTiles+1]={ x=rt.center.x, y=rt.center.y } end
+   end
    if sp.stompRecord and sp.stompRecord.tiles then
     for tile in pairs(sp.stompRecord.tiles) do
-     if tile and tile.id then plannedBlocked[tile.id]=true end
+     if tile and tile.id then
+      plannedBlocked[tile.id]=true
+      if tile.center then sameCastTiles[#sameCastTiles+1]={ x=tile.center.x, y=tile.center.y } end
+     end
     end
    end
   end
@@ -333,6 +343,24 @@ function ET.planSpirits(st)
   end
  end
 
+ local minSep=cfg.minSpiritStompSeparation or 720
+ local function minDistToSameCast(tx,ty)
+  local best=math.huge
+  for i=1,#sameCastTiles do
+   local oc=sameCastTiles[i]
+   local dx=tx-(oc.x or 0)
+   local dy=ty-(oc.y or 0)
+   local d=math.sqrt(dx*dx+dy*dy)
+   if d<best then best=d end
+  end
+  return best
+ end
+ local function markPlanned(tile)
+  if not tile then return end
+  plannedBlocked[tile.id]=true
+  sameCastBlocked[tile.id]=true
+  if tile.center then sameCastTiles[#sameCastTiles+1]={ x=tile.center.x, y=tile.center.y } end
+ end
  local function pickBestSafeTile(role,anchorX,anchorY,heroPos,forwardOrigin,fwdX,fwdY)
   local anchorPos=Vector(anchorX,anchorY,st.center.z or 0)
   local scored={}
@@ -342,6 +370,9 @@ function ET.planSpirits(st)
    heroPos=heroPos,
    heroes=heroes,
    extraBlockedIds=plannedBlocked,
+   sameCastBlockedIds=sameCastBlocked,
+   sameCastTiles=sameCastTiles,
+   minSep=minSep,
   }
   for _,t in ipairs(intactTiles) do
    if not plannedBlocked[t.id] then
@@ -352,13 +383,16 @@ function ET.planSpirits(st)
      local fy=t.center.y-forwardOrigin.y
      isFwd=(fx*fwdX+fy*fwdY)>0
     end
-    scored[#scored+1]={ tile=t, score=score, isFwd=isFwd, id=tostring(t.id) }
+    local meetsSep=(#sameCastTiles==0) or (minDistToSameCast(t.center.x,t.center.y)>=minSep-1e-3)
+    scored[#scored+1]={ tile=t, score=score, isFwd=isFwd, meetsSep=meetsSep, id=tostring(t.id) }
    end
   end
   if #scored==0 then return nil end
-  -- Sort by O(1) tactical score descending (preferring forward intercept tiles when requested), then BFS-validate lazily.
+  -- Forward intercept preference first (for moving heroes), then minSpiritStompSeparation preference,
+  -- then O(1) tactical score descending; connectivity BFS runs lazily until first valid tile passes.
   table.sort(scored,function(a,b)
    if forwardOrigin and a.isFwd~=b.isFwd then return a.isFwd end
+   if a.meetsSep~=b.meetsSep then return a.meetsSep end
    if a.score~=b.score then return a.score>b.score end
    return a.id<b.id
   end)
@@ -370,14 +404,57 @@ function ET.planSpirits(st)
   return nil
  end
 
+ local function sectorBaseAxis(rec)
+  local cx,cy=st.center.x or 0,st.center.y or 0
+  local toCx,toCy=cx-rec.pos.x,cy-rec.pos.y
+  local toCLen=math.sqrt(toCx*toCx+toCy*toCy)
+  -- When hero is off-center, orient spread sectors inward toward arena center so anchors don't stack on a wall.
+  if toCLen>ts*1.2 then
+   return toCx/toCLen,toCy/toCLen
+  end
+  local ax,ay=rec.pos.x-o.x,rec.pos.y-o.y
+  local al=math.sqrt(ax*ax+ay*ay)
+  if al<1 then ax,ay,al=1,0,1 end
+  return ax/al,ay/al
+ end
+
  local plans={}
- -- 1. Pursuers (4 on standard team; round-robin when <4 living heroes).
+ -- 1. Pursuers (4 on standard team; primary pursuers chase heroes directly,
+ --    secondary pursuers when #heroes < 4 fan out organically across distinct tactical sectors).
+ local pursuerOcc={}
+ local soloSecPursuerSectors={
+  { ang=math.rad(72),  rad=2.1 },
+  { ang=math.rad(-72), rad=2.3 },
+  { ang=math.rad(152), rad=2.7 },
+ }
  for i=1,pursuerTarget do
-  local rec=heroes[((i-1)%#heroes)+1]
+  local heroIdx=((i-1)%#heroes)+1
+  local rec=heroes[heroIdx]
   local isPrimary=(i<=#heroes)
-  local tile=pickBestSafeTile("pursuer",rec.pos.x,rec.pos.y,rec.pos,nil,0,0)
-  if tile then plannedBlocked[tile.id]=true end
-  local dest=tile and tileDestVec(tile) or rec.pos
+  local anchorX,anchorY=rec.pos.x,rec.pos.y
+  local anchorOffset=nil
+  if not isPrimary then
+   local pOcc=pursuerOcc[rec.motionKey] or 0
+   pursuerOcc[rec.motionKey]=pOcc+1
+   local bx,by=sectorBaseAxis(rec)
+   local ang,radTiles
+   if #heroes==1 then
+    local spec=soloSecPursuerSectors[(pOcc%#soloSecPursuerSectors)+1]
+    ang,radTiles=spec.ang,spec.rad
+   elseif #heroes==2 then
+    ang=math.rad(heroIdx==1 and 80 or -80)
+    radTiles=2.0
+   else
+    ang=math.rad((pOcc%2==0 and 1 or -1)*(65+pOcc*45))
+    radTiles=2.0+0.35*pOcc
+   end
+   local rdx,rdy=rotateVec2(bx,by,ang)
+   anchorX,anchorY=clampGridPos(st,rec.pos.x+rdx*ts*radTiles,rec.pos.y+rdy*ts*radTiles)
+   anchorOffset={ x=anchorX-rec.pos.x, y=anchorY-rec.pos.y }
+  end
+  local tile=pickBestSafeTile("pursuer",anchorX,anchorY,rec.pos,nil,0,0)
+  markPlanned(tile)
+  local dest=tile and tileDestVec(tile) or Vector(anchorX,anchorY,rec.pos.z or 0)
   plans[#plans+1]={
    dest=dest,
    targetTile=tile,
@@ -386,21 +463,29 @@ function ET.planSpirits(st)
    role="pursuer",
    mode="pursue",
    primaryPursuer=isPrimary,
+   anchorOffset=anchorOffset,
    index=#plans+1,
    anchorDelay=0,
   }
  end
 
- -- 2. Intelligent interceptors (4 on standard team) using observed hero velocity.
+ -- 2. Intelligent interceptors (4 on standard team) using observed hero velocity
+ --    and wider tactical cut-off/perimeter sectors when #heroes < 4.
  local minSpeed=cfg.heroMotionMinSpeed or 40
  local leadTime=cfg.interceptorLeadTime or 1.6
  local stagger=cfg.spiritAnchorStagger or 0.25
  local heroOcc={}
  local movingProfiles={
-  {leadScale=1.0,ang=0,strictFwd=true},
-  {leadScale=1.7,ang=0,strictFwd=true},
-  {leadScale=1.15,ang=math.rad(35),strictFwd=true},
-  {leadScale=1.15,ang=math.rad(-35),strictFwd=true},
+  {leadScale=1.0,minTiles=1.1,ang=0,strictFwd=true},
+  {leadScale=2.0,minTiles=1.9,ang=math.rad(48),strictFwd=true},
+  {leadScale=2.0,minTiles=1.9,ang=math.rad(-48),strictFwd=true},
+  {leadScale=2.9,minTiles=2.6,ang=math.rad(18),strictFwd=true},
+ }
+ local soloIdleSectors={
+  { ang=math.rad(25),   rad=2.8 },
+  { ang=math.rad(-25),  rad=3.1 },
+  { ang=math.rad(115),  rad=2.6 },
+  { ang=math.rad(-115), rad=3.3 },
  }
  local idleAngles={0,math.rad(60),math.rad(-60),math.pi}
  for j=1,interceptorTarget do
@@ -409,29 +494,31 @@ function ET.planSpirits(st)
   heroOcc[rec.motionKey]=occ+1
   local mot=st.heroMotion and st.heroMotion[rec.motionKey]
   local tile=nil
+  local fallbackX,fallbackY=rec.pos.x,rec.pos.y
   if mot and mot.speed>=minSpeed then
    local prof=movingProfiles[(occ%#movingProfiles)+1]
    local rdx,rdy=rotateVec2(mot.dirX,mot.dirY,prof.ang)
-   local leadDist=math.max(ts*0.85,math.min(ts*2.5,mot.speed*leadTime*prof.leadScale))
+   local leadDist=math.max(ts*prof.minTiles,math.min(ts*3.4,mot.speed*leadTime*prof.leadScale))
    local px,py=clampGridPos(st,rec.pos.x+rdx*leadDist,rec.pos.y+rdy*leadDist)
+   fallbackX,fallbackY=px,py
    tile=pickBestSafeTile("interceptor",px,py,rec.pos,prof.strictFwd and rec.pos or nil,mot.dirX,mot.dirY)
   else
-   local ax,ay=rec.pos.x-o.x,rec.pos.y-o.y
-   local al=math.sqrt(ax*ax+ay*ay)
-   if al<1 then
-    ax,ay=rec.pos.x-st.center.x,rec.pos.y-st.center.y
-    al=math.sqrt(ax*ax+ay*ay)
+   local bx,by=sectorBaseAxis(rec)
+   local ang,flankDist
+   if #heroes==1 then
+    local spec=soloIdleSectors[(occ%#soloIdleSectors)+1]
+    ang,flankDist=spec.ang,ts*spec.rad
+   else
+    ang=idleAngles[(occ%#idleAngles)+1]
+    flankDist=(occ==0) and (ts*1.65) or (ts*(2.2+0.4*occ))
    end
-   if al<1 then ax,ay,al=1,0,1 end
-   local bx,by=ax/al,ay/al
-   local ang=idleAngles[(occ%#idleAngles)+1]
    local rdx,rdy=rotateVec2(bx,by,ang)
-   local flankDist=ts*1.1
    local px,py=clampGridPos(st,rec.pos.x+rdx*flankDist,rec.pos.y+rdy*flankDist)
-   tile=pickBestSafeTile("interceptor",px,py,rec.pos,rec.pos,rdx,rdy)
+   fallbackX,fallbackY=px,py
+   tile=pickBestSafeTile("interceptor",px,py,rec.pos,(#heroes==1) and nil or rec.pos,rdx,rdy)
   end
-  if tile then plannedBlocked[tile.id]=true end
-  local dest=tile and tileDestVec(tile) or rec.pos
+  markPlanned(tile)
+  local dest=tile and tileDestVec(tile) or Vector(fallbackX,fallbackY,rec.pos.z or 0)
   plans[#plans+1]={
    dest=dest,
    targetTile=tile,
@@ -745,6 +832,7 @@ local function close(st)
  if st.boss and not st.boss:IsNull() then
   st.boss:RemoveModifierByName("modifier_wc_et_cast_lock")
   st.boss:RemoveModifierByName("modifier_wc_et_return")
+  st.boss:RemoveModifierByName("modifier_wc_et_cleave")
   st.boss.wcBusy=nil
   st.boss.wcBehaviorHook=nil
   st.boss.wcEtState=nil
@@ -863,6 +951,7 @@ function ET.init()
   "modifier_wc_et_order_spirit",
   "modifier_wc_et_slow",
   "modifier_wc_et_stun",
+  "modifier_wc_et_cleave",
  }) do
   LinkLuaModifier(name,"winter/bosses/titan_modifiers",LUA_MODIFIER_MOTION_NONE)
  end
@@ -882,6 +971,9 @@ function ET.init()
    boss.wc = "elder_titan"
    boss.wcCategory = "boss"
    BossImmunity.apply(boss)
+   if boss.AddNewModifier then
+    boss:AddNewModifier(boss,nil,"modifier_wc_et_cleave",{})
+   end
    mgr:trackEntity(boss, "boss_elder_titan")
    -- npc_dota_creature does not equip the default hero wearables.
    -- Pilot: when useNativeWearables is true, Creature.AttachWearables in npc_units_custom.txt handles cosmetics.

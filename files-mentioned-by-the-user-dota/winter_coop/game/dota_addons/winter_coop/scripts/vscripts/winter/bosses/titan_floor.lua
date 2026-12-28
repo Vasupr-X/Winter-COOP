@@ -1065,25 +1065,53 @@ function F.scoreDestructionCandidate(st,tile,ctx)
    end
   end
  end
- -- 3. Corridor narrowing / trench sculpting using existing collapsed/rising tiles + reservations.
- local adjBlocked=0
+ -- 3. Split real collapsed/rising cavities (organic trench sculpting) from same-wave planned
+ --    reservations (repulsion/spread penalty so spirits never greedily clump around Pursuer 1).
+ local sameCastSet=ctx.sameCastBlockedIds
+ local realAdjBlocked=0
+ local sameCastAdjBlocked=0
  for i=1,4 do
   local nx,ny=tile.gx+ORTH_DIRS[i][1],tile.gy+ORTH_DIRS[i][2]
   if nx>=gridMin and nx<=gridMax and ny>=gridMin and ny<=gridMax then
    local nb=findTileByGrid(st,nx,ny)
-   if nb and (tileBlockedForTitan(nb) or isTruthSetMember(extraBlocked,nb.id)) then
-    adjBlocked=adjBlocked+1
+   if nb then
+    if tileBlockedForTitan(nb) then
+     realAdjBlocked=realAdjBlocked+1
+    elseif sameCastSet then
+     if isTruthSetMember(sameCastSet,nb.id) then sameCastAdjBlocked=sameCastAdjBlocked+1 end
+    elseif isTruthSetMember(extraBlocked,nb.id) then
+     sameCastAdjBlocked=sameCastAdjBlocked+1
+    end
    end
   end
  end
- if adjBlocked==1 then
+ if realAdjBlocked==1 then
   score=score+0.75
- elseif adjBlocked==2 then
+ elseif realAdjBlocked==2 then
   score=score+0.95
- elseif adjBlocked>=3 then
+ elseif realAdjBlocked>=3 then
   score=score+0.15
  elseif isInterior then
   score=score+0.25
+ end
+ if sameCastAdjBlocked>0 then
+  score=score-1.50*sameCastAdjBlocked
+ end
+ -- 3b. Soft repulsion penalty for tiles within minSpiritStompSeparation of same-wave picks.
+ local minSep=ctx.minSep or (st.cfg and st.cfg.minSpiritStompSeparation) or 720
+ local sameCastTiles=ctx.sameCastTiles
+ if sameCastTiles and #sameCastTiles>0 and minSep>0 then
+  local nearest=math.huge
+  for i=1,#sameCastTiles do
+   local oc=sameCastTiles[i]
+   local odx=tx-(oc.x or 0)
+   local ody=ty-(oc.y or 0)
+   local od=math.sqrt(odx*odx+ody*ody)
+   if od<nearest then nearest=od end
+  end
+  if nearest<minSep then
+   score=score-(0.80+2.60*(1-nearest/minSep))
+  end
  end
  -- 4. Living hero maneuvering-space pressure (constrains nearby escape routes / builds detours).
  local heroPool=ctx.heroes or (st and st.team)
@@ -1350,7 +1378,7 @@ function F.tick(m,st)
       t.warnStage=3
       setColor(t,c.warnStage3Color or {148,136,126})
      end
-     local s3End=math.max(s2End+0.05,c.echoStompWindup or 1.6)
+     local s3End=math.max(s2End+0.05,c.echoStompWindup or 2.4)
      local u3=clamp((elapsed-s2End)/math.max(0.01,s3End-s2End),0,1)
      local ampXY=6
      ox=math.sin(elapsed*78+seed)*ampXY

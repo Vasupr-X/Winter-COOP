@@ -121,6 +121,20 @@ function modifier_wc_treant_vine_slow:GetModifierMoveSpeedBonus_Percentage()
  return C.enchanted.vineSlowPct
 end
 
+-- 6. Leech Seed debuff on target hero: moving-radius heal/damage pulses are driven by treant.lua
+--    so pulses cancel cleanly on dispel, death, or arena cleanup.
+modifier_wc_treant_leech_seed=class({})
+function modifier_wc_treant_leech_seed:IsHidden() return false end
+function modifier_wc_treant_leech_seed:IsDebuff() return true end
+function modifier_wc_treant_leech_seed:IsPurgable() return true end
+function modifier_wc_treant_leech_seed:GetTexture() return "treant_leech_seed" end
+function modifier_wc_treant_leech_seed:GetEffectName()
+ return C.assets.particles.leechSeed
+end
+function modifier_wc_treant_leech_seed:GetEffectAttachType()
+ return PATTACH_ABSORIGIN_FOLLOW
+end
+
 function M.init()
  for _,name in ipairs({
   "modifier_wc_treant_guise",
@@ -128,6 +142,7 @@ function M.init()
   "modifier_wc_treant_living_armor",
   "modifier_wc_treant_enchanted_tree",
   "modifier_wc_treant_vine_slow",
+  "modifier_wc_treant_leech_seed",
  }) do
   LinkLuaModifier(name,"wc_treant",LUA_MODIFIER_MOTION_NONE)
  end

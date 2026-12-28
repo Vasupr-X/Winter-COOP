@@ -9,6 +9,7 @@ local ScriptedController=require("winter.encounters.scripted_controller")
 local HordeAI=require("winter.ai.horde_ai")
 local Registry=require("winter.encounters.registry")
 local BossImmunity=require("winter.boss_immunity")
+local DensityCfg=require("winter.encounters.density_cfg")
 
 local Manager={}
 Manager.__index=Manager
@@ -238,16 +239,30 @@ function Manager:start(defOrTrial,participants,t)
 
  local cfg=self.run and self.run.config or {duration=180,interval=12,minInterval=8,cap=64}
  local duration=def.duration or cfg.duration
- local cap=def.cap or (def.limits and def.limits.maxTotalEnemies) or cfg.cap
+ local act=(self.runState and self.runState.act) or def.act or 1
+ local actProf=DensityCfg.getActProfile(act)
+ local useActDensity=def.useActDensity
+ if useActDensity==nil and def.trial and def.trial.useActDensity~=nil then
+  useActDensity=def.trial.useActDensity
+ end
+ local cap=def.cap or (useActDensity==true and actProf.liveCap) or (def.limits and def.limits.maxTotalEnemies) or cfg.cap
+ local maxPending=math.max(DensityCfg.getMaxPendingSpawns(act),self.director.limits.maxPendingSpawns or 96)
  self.director:setLimits({
   maxTotalEnemies=cap,
+  maxPendingSpawns=maxPending,
   perKindCap=(def.limits and def.limits.perKindCap) or {},
  })
+ if self.world and self.world.setAct then
+  self.world:setAct(actProf.act,cap)
+ end
 
  self.active={
   id=def.id,
   title=def.title or def.id,
   kind=def.kind or "normal",
+  act=actProf.act,
+  liveCap=cap,
+  useActDensity=(useActDensity==true),
   definition=def,
   active=true,
   participants=math.max(1,participants or 1),
@@ -255,6 +270,8 @@ function Manager:start(defOrTrial,participants,t)
   duration=duration,
   endsAt=now+duration,
   wave=0,
+  lastWaveAt=nil,
+  lastWaveSize=0,
   captainSpawned=false,
   captainSchedule=nil,
   reinforcementPolicy={enabled=false},
@@ -334,26 +351,54 @@ function Manager:update(t)
   end
  end
 
- -- Periodic reinforcement policy
+ -- Periodic reinforcement policy (supports §1 overlapping waves when enabled)
  local pol=self.active.reinforcementPolicy
- if okW and pol and pol.enabled and self.active.nextReinforcementAt and now>=self.active.nextReinforcementAt then
-  local want=(pol.baseCount or 4)+self.active.participants+math.floor(self.active.wave/2)
-  local allowed=self.director:clampSpawnCount(nil,want,world,{maxTotalEnemies=pol.cap})
-  if allowed>0 then
-   self.active.wave=self.active.wave+1
-   local okQ,errQ=pcall(self.queueGroup,self,{
-    groupId="wave_"..self.active.wave,
-    waveIndex=self.active.wave,
-    count=allowed,
-    pool=pol.pool,
-    category="ordinary",
-    telegraphed=true,
+ if okW and pol and pol.enabled then
+  local useOverlap=(pol.overlappingWaves~=false) and DensityCfg.flags.overlappingWavesEnabled
+  local shouldSpawn=false
+  local overlapReason=nil
+  if useOverlap and self.active.lastWaveAt~=nil then
+   shouldSpawn,overlapReason=DensityCfg.shouldTriggerOverlap(self.active.act or 1,{
+    now=now,
+    lastWaveAt=self.active.lastWaveAt,
+    liveCount=world.enemyCount or 0,
+    pendingCount=world.pendingCount or 0,
+    lastWaveSize=self.active.lastWaveSize or 0,
+    primarySpawned=pol.useActDensity and (world.primarySpawned or 0) or nil,
+    liveCap=pol.cap or self.active.liveCap,
    })
-   if not okQ then logLifecycleError(self,"queueGroup(wave)",errQ,now) end
-   pcall(self.events.emit,self.events,"reinforcement_triggered",{encounterId=self.active.id,wave=self.active.wave,count=allowed})
   end
-  local nextGap=math.max(pol.minInterval or 8,(pol.interval or 12)-self.active.wave)
-  self.active.nextReinforcementAt=now+nextGap
+  if (not shouldSpawn) and self.active.nextReinforcementAt and now>=self.active.nextReinforcementAt then
+   shouldSpawn=true
+   overlapReason="policy_interval"
+  end
+  if shouldSpawn then
+   local want=(pol.baseCount or 4)+self.active.participants+math.floor(self.active.wave/2)
+   local overrideCaps={maxTotalEnemies=pol.cap or self.active.liveCap}
+   if pol.useActDensity then
+    local actProf=DensityCfg.getActProfile(self.active.act or 1)
+    want=pol.waveSize or actProf.waveSizeTarget
+    overrideCaps.primaryBudgetRemaining=math.max(0,actProf.totalPrimaryMax-(world.primarySpawned or 0))
+   end
+   local allowed,clampWhy=self.director:clampSpawnCount(nil,want,world,overrideCaps)
+   if allowed>0 then
+    self.active.wave=self.active.wave+1
+    local okQ,errQ=pcall(self.queueGroup,self,{
+     groupId="wave_"..self.active.wave,
+     waveIndex=self.active.wave,
+     count=allowed,
+     pool=pol.pool,
+     category="ordinary",
+     telegraphed=true,
+    })
+    if not okQ then logLifecycleError(self,"queueGroup(wave)",errQ,now) end
+    pcall(self.events.emit,self.events,"reinforcement_triggered",{encounterId=self.active.id,wave=self.active.wave,count=allowed,reason=overlapReason})
+   elseif self.world and self.world.recordSpawnRejection then
+    self.world:recordSpawnRejection(clampWhy or "clamped_by_limits",want)
+   end
+   local nextGap=math.max(pol.minInterval or 8,(pol.interval or 12)-self.active.wave)
+   self.active.nextReinforcementAt=now+nextGap
+  end
  end
 
  -- Evacuation window signal
@@ -453,7 +498,12 @@ function Manager:spawnUnit(kind,pos,opts)
  local world=self:getWorldSnapshot(false)
  if not opts.bypassLimits then
   local allowed,why=self.director:clampSpawnCount(kind,1,world,opts.limits)
-  if allowed<1 then return nil,why end
+  if allowed<1 then
+   if self.world and self.world.recordSpawnRejection then
+    self.world:recordSpawnRejection(why or "clamped_by_limits",1)
+   end
+   return nil,why
+  end
  end
  local u=nil
  if self.arena and self.arena.spawn then
@@ -469,7 +519,15 @@ function Manager:spawnUnit(kind,pos,opts)
   u.wcGroupId=opts.groupId
   u.wcTags=opts.tags or {}
   BossImmunity.apply(u)
-  self.world:invalidate()
+  if self.world and self.world.recordSpawn then
+   local isSummon=opts.isSummon
+   if isSummon==nil then
+    isSummon=DensityCfg.isSummonCategory(u.wcCategory,u.wcRole,u.wcTags)
+   end
+   self.world:recordSpawn(isSummon,1)
+  else
+   self.world:invalidate()
+  end
   self.events:emit("unit_spawned",{unit=u,kind=kind,category=u.wcCategory,groupId=opts.groupId,pos=pos})
  end
  return u
@@ -510,22 +568,56 @@ function Manager:queueGroup(spec)
  assert(type(spec)=="table","queueGroup requires spec table")
  local world=self:getWorldSnapshot(false)
  local req=spec.count or 1
- local allowed=spec.bypassLimits and req or select(1,self.director:clampSpawnCount(spec.unitKind,req,world,spec.limits))
- if allowed<=0 then return 0,"clamped_by_limits" end
+ local allowed,clampWhy
+ if spec.bypassLimits then
+  allowed=req
+ else
+  allowed,clampWhy=self.director:clampSpawnCount(spec.unitKind,req,world,spec.limits)
+ end
+ if allowed<=0 then
+  if self.world and self.world.recordSpawnRejection then
+   self.world:recordSpawnRejection(clampWhy or "clamped_by_limits",req)
+  end
+  return 0,clampWhy or "clamped_by_limits"
+ end
+ if allowed<req and self.world and self.world.recordSpawnRejection then
+  self.world:recordSpawnRejection(clampWhy or "clamped_by_limits",req-allowed)
+ end
  local now=spec.time or self.timeFn()
+ local queuedCount=allowed
  if self.arena and self.arena.queue then
   local pseudoTrial={pool=spec.pool or {spec.unitKind}}
-  self.arena.queue(pseudoTrial,allowed,spec.waveIndex or 0,self.team,now,spec.unitKind,{
+  local res=self.arena.queue(pseudoTrial,allowed,spec.waveIndex or 0,self.team,now,spec.unitKind,{
    category=spec.category,
    role=spec.role,
    captain=spec.captain,
    groupId=spec.groupId,
    tags=spec.tags,
   })
+  if type(res)=="number" then
+   queuedCount=math.max(0,math.floor(res))
+  end
  end
- self.world:invalidate()
- self.events:emit("group_queued",{groupId=spec.groupId,count=allowed,kind=spec.unitKind,category=spec.category or "ordinary",waveIndex=spec.waveIndex or 0})
- return allowed
+ if queuedCount<allowed and self.world and self.world.recordSpawnRejection then
+  self.world:recordSpawnRejection("arena_queue_unplaced",allowed-queuedCount)
+ end
+ if self.world and self.world.recordSpawn then
+  if queuedCount>0 then
+   local isSummon=spec.isSummon
+   if isSummon==nil then
+    isSummon=DensityCfg.isSummonCategory(spec.category,spec.role,spec.tags)
+   end
+   self.world:recordSpawn(isSummon,queuedCount)
+  end
+ else
+  self.world:invalidate()
+ end
+ if self.active and queuedCount>0 and not spec.captain and spec.category~="captain" then
+  self.active.lastWaveAt=now
+  self.active.lastWaveSize=queuedCount
+ end
+ self.events:emit("group_queued",{groupId=spec.groupId,count=queuedCount,kind=spec.unitKind,category=spec.category or "ordinary",waveIndex=spec.waveIndex or 0})
+ return queuedCount
 end
 
 -- =========================================================================
@@ -571,6 +663,10 @@ function Manager:stepEnemies(team,shouldOrder)
   end
  end
  return self.arena.step(team or self.team,shouldOrder,function(u,defaultTarget,defaultDist)
+  -- §2.1: Always tick Alpha pack aura regardless of whether HordeAI handles movement!
+  if u and u.wc=="alpha" and self.combat and self.combat.tickAlphaAura then
+   pcall(self.combat.tickAlphaAura,u,self.arena and self.arena.foes)
+  end
   local chosenTarget=self.director:selectTarget(u,candidates,ctx,world) or defaultTarget
   local dist=defaultDist
   if chosenTarget~=defaultTarget and isValid(chosenTarget) then

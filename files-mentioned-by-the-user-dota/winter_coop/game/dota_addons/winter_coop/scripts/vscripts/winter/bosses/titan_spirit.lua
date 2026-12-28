@@ -68,9 +68,35 @@ local function findTileContaining(st,pos)
  table.sort(list,function(a,b) return tostring(a.id)<tostring(b.id) end)
  return list[1]
 end
+local function otherPlannedCenters(st,selfSp)
+ local centers={}
+ if not st then return centers end
+ for _,other in ipairs(st.spirits or {}) do
+  if other~=selfSp and not other.disposed then
+   if other.stompRecord and other.stompRecord.pos then
+    centers[#centers+1]={ x=other.stompRecord.pos.x, y=other.stompRecord.pos.y }
+   elseif other.targetTile and other.targetTile.center then
+    centers[#centers+1]={ x=other.targetTile.center.x, y=other.targetTile.center.y }
+   end
+  end
+ end
+ return centers
+end
+local function minDistToCenters(x,y,centers)
+ local best=math.huge
+ for i=1,#centers do
+  local dx=x-(centers[i].x or 0)
+  local dy=y-(centers[i].y or 0)
+  local d=math.sqrt(dx*dx+dy*dy)
+  if d<best then best=d end
+ end
+ return best
+end
 local function findSafeTile(st,pos,selfSp,role,heroPos,otherBlocked,maxDist)
  if not st or not st.tiles or not pos then return nil end
  otherBlocked=otherBlocked or otherBlockedIds(st,selfSp)
+ local otherCenters=otherPlannedCenters(st,selfSp)
+ local minSep=(st.cfg and st.cfg.minSpiritStompSeparation) or 720
  local bossPos=bossPosOf(st)
  local useScore=st.floor and st.floor.scoreDestructionCandidate
  local scoreCtx={
@@ -79,6 +105,9 @@ local function findSafeTile(st,pos,selfSp,role,heroPos,otherBlocked,maxDist)
   heroPos=heroPos,
   heroes=st.team,
   extraBlockedIds=otherBlocked,
+  sameCastBlockedIds=otherBlocked,
+  sameCastTiles=otherCenters,
+  minSep=minSep,
  }
  local px,py=pos.x or 0,pos.y or 0
  local maxDistSq=(type(maxDist)=="number" and maxDist>0) and (maxDist*maxDist) or nil
@@ -95,13 +124,15 @@ local function findSafeTile(st,pos,selfSp,role,heroPos,otherBlocked,maxDist)
     else
      sc=-math.sqrt(dSq)
     end
-    scored[#scored+1]={ tile=t, score=sc, id=tostring(t.id) }
+    local meetsSep=(#otherCenters==0) or (minDistToCenters(t.center.x,t.center.y,otherCenters)>=minSep-1e-3)
+    scored[#scored+1]={ tile=t, score=sc, meetsSep=meetsSep, id=tostring(t.id) }
    end
   end
  end
  if #scored==0 then return nil end
- -- Score in O(1) first, sort descending, then run connectivity BFS and return on first passing tile.
+ -- Prefer separated tiles first, then score descending; run connectivity BFS lazily on first passable tile.
  table.sort(scored,function(a,b)
+  if a.meetsSep~=b.meetsSep then return a.meetsSep end
   if a.score~=b.score then return a.score>b.score end
   return a.id<b.id
  end)
@@ -114,7 +145,7 @@ local function findSafeTile(st,pos,selfSp,role,heroPos,otherBlocked,maxDist)
 end
 
 local function tooCloseToStompingSpirit(st,sp,pos)
- local minSep=(st.cfg and st.cfg.minSpiritStompSeparation) or 260
+ local minSep=(st.cfg and st.cfg.minSpiritStompSeparation) or 720
  for _,other in ipairs(st.spirits or {}) do
   if other~=sp and other.state=="stomp" and other.stompRecord then
    if (other.stompRecord.pos-pos):Length2D()<minSep then return true end
@@ -229,6 +260,7 @@ function Spirit.send(st,plan)
   mode=mode,
   role=role,
   primaryPursuer=isTablePlan and plan.primaryPursuer,
+  anchorOffset=isTablePlan and plan.anchorOffset or nil,
   targetHero=isTablePlan and plan.targetHero or nil,
   targetTile=nil,
   reservedTileId=nil,
@@ -485,8 +517,13 @@ function Spirit.canStartStomp(st,sp,arrived)
  end
  if arrived then
   sp.arrivedAt=sp.arrivedAt or tNow
-  if (tNow-sp.arrivedAt)>=(sp.anchorDelay or 0) then
-   return true
+  local waited=tNow-sp.arrivedAt
+  local baseDelay=sp.anchorDelay or 0
+  if waited>=baseDelay then
+   local maxSepWait=c.spiritAnchorMaxSepWait or 1.2
+   if waited>=baseDelay+maxSepWait or not tooCloseToStompingSpirit(st,sp,pos) then
+    return true
+   end
   end
  end
  return false
@@ -682,9 +719,13 @@ function Spirit.tick(st,sp)
       sp.dest=tileCenterVec(safeHeroTile)
      end
     end
-   elseif not sp.targetTile or ((sp.dest-hPos):Length2D()>((st.tileSize or (st.cfg and st.cfg.tileSize) or 480)*1.8) and tNow>=(sp.nextRepickAt or 0)) then
+   elseif not sp.targetTile or (tNow>=(sp.nextRepickAt or 0) and (sp.dest-hPos):Length2D()>((st.tileSize or (st.cfg and st.cfg.tileSize) or 480)*(sp.anchorOffset and 3.8 or 3.2))) then
     sp.nextRepickAt=tNow+0.25
-    local adjTile=findSafeTile(st,hPos,sp,"pursuer",hPos,otherBlocked)
+    local repickRef=hPos
+    if sp.anchorOffset then
+     repickRef=Vector(hPos.x+(sp.anchorOffset.x or 0),hPos.y+(sp.anchorOffset.y or 0),hPos.z or 0)
+    end
+    local adjTile=findSafeTile(st,repickRef,sp,"pursuer",hPos,otherBlocked)
     if adjTile and Spirit.reserveTile(st,sp,adjTile) then
      sp.dest=tileCenterVec(adjTile)
     end

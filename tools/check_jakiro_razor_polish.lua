@@ -409,6 +409,10 @@ test("CLIENT_VM_WC_BOSSES_EXTRA_MODIFIERS", function()
  assert(modifier_wc_razor_plasma_slow.GetModifierMoveSpeedBonus_Percentage(fake) == -25)
  assert(modifier_wc_jakiro_dual_breath_slow.GetModifierMoveSpeedBonus_Percentage(fake) == -25)
  assert(modifier_wc_jakiro_dual_breath_slow.GetModifierAttackSpeedBonus_Constant(fake) == -25)
+ assert(modifier_wc_aa_crystal_nova_slow.GetModifierMoveSpeedBonus_Percentage(fake) == -30)
+ assert(modifier_wc_aa_crystal_nova_slow.GetModifierAttackSpeedBonus_Constant(fake) == -30)
+ assert(modifier_wc_jakiro_ice_wall_slow.GetModifierMoveSpeedBonus_Percentage(fake) == -35)
+ assert(modifier_wc_razor_overload_stun:CheckState()[MODIFIER_STATE_STUNNED] == true)
 
  for k, v in pairs(saved) do rawset(_G, k, v) end
 end)
@@ -439,15 +443,24 @@ test("JAKIRO_INDEPENDENT_HEADS_PROJECTILE_TRAILS", function()
  assert(env.hasFx("jakiro_liquid_ice_projectile_attack.vpcf"), "Ice Head missing projectile FX")
  assert(#st.trails == 0, "Trails should lay progressively along flight, not instantly at t=0")
 
- env.advance(1.6)
- local fireSegs, iceSegs = 0, 0
+ assert(Jakiro.CFG.liquidFireDuration == 1.5, "Basic Fire trail duration must be 1.5s")
+ assert(Jakiro.CFG.liquidFrostDuration == 1.5, "Basic Ice trail duration must be 1.5s")
+ assert(Jakiro.CFG.liquidFrostStun == 0, "Basic Ice trail must NOT stun")
+ assert(st.boss.wcBehaviorHook and st.boss.wcBehaviorHook() == true, "Jakiro must disable raw arena chase/right-clicks")
+ assert(st.boss:HasModifier("modifier_wc_jakiro_disarm"), "Jakiro must wear disarm modifier so all attacks are trails")
+
+ env.advance(1.0)
+ local fireSegs, iceWallSegs = 0, 0
  for _, tr in ipairs(st.trails) do
   if tr.kind == "fire" then fireSegs = fireSegs + 1 end
-  if tr.kind == "ice" then iceSegs = iceSegs + 1 end
+  if tr.kind == "ice_wall" then iceWallSegs = iceWallSegs + 1 end
+  assert(tr.kind ~= "ice", "Basic Liquid Frost must lay slow-only ice_wall, NOT stunning Ice Path")
  end
- assert(fireSegs >= 2 and iceSegs >= 2, string.format("Expected >=2 progressive fire & ice trail segs, got fire=%d ice=%d", fireSegs, iceSegs))
+ assert(fireSegs >= 1 and iceWallSegs >= 1, string.format("Expected >=1 progressive fire & ice_wall trail segs, got fire=%d ice_wall=%d", fireSegs, iceWallSegs))
+ env.advance(0.6)
  assert(h1:HasModifier("modifier_wc_jakiro_liquid_fire"), "Fire Head impact did not apply Liquid Fire debuff")
  assert(h2:HasModifier("modifier_wc_jakiro_liquid_frost"), "Ice Head impact did not apply Liquid Frost debuff")
+ assert(not h2:HasModifier("modifier_wc_boss_frozen"), "Basic Ice attack must NOT apply stun/frozen modifier!")
  assert(env.hasFx("jakiro_liquid_fire_explosion.vpcf"), "Fire Head impact burst FX missing")
  assert(h1:FindModifierByName("modifier_wc_jakiro_liquid_fire"):GetModifierAttackSpeedBonus_Constant() == -40)
  assert(h2:FindModifierByName("modifier_wc_jakiro_liquid_frost"):GetModifierMoveSpeedBonus_Percentage() == -25)
@@ -564,9 +577,9 @@ test("JAKIRO_DUAL_BREATH_CONE_DEBUFFS_INTERRUPT", function()
  mgr:start("boss_jakiro", 1, env.now)
  local st = assert(mgr.active.jakiroState)
 
- -- Verify BossPhase execute/duration/onInterrupt exist on all 5 patterns
+ -- Verify BossPhase execute/duration/onInterrupt exist on all 6 patterns
  local b = assert(mgr.bosses:getBoss("jakiro"))
- for _, pid in ipairs({ "liquid_fire", "liquid_frost", "macropyre_trail", "ice_path_trail", "dual_breath_sweep" }) do
+ for _, pid in ipairs({ "liquid_fire", "liquid_frost", "macropyre_trail", "ice_path_trail", "circular_dive_ring", "dual_breath_sweep" }) do
   local pat = assert(b.patterns[pid], "Missing Jakiro pattern: " .. pid)
   assert(type(pat.execute) == "function", "Missing execute on " .. pid)
   assert(type(pat.duration) == "number" and pat.duration > 0, "Missing duration on " .. pid)
@@ -619,7 +632,7 @@ test("RAZOR_PLASMA_ANNULUS_AND_OVERLAP_INDEPENDENCE", function()
  -- Strictly NO Eye of the Storm pattern
  local b = assert(mgr.bosses:getBoss("razor"))
  assert(not b.patterns["eye_of_the_storm"], "Forbidden Eye of the Storm found on Razor!")
- for _, pid in ipairs({ "static_link", "synced_plasma_field" }) do
+ for _, pid in ipairs({ "static_link", "synced_plasma_field", "arc_lightning", "ball_lightning_recovery" }) do
   local pat = assert(b.patterns[pid])
   assert(type(pat.execute) == "function" and type(pat.duration) == "number" and type(pat.onInterrupt) == "function")
  end

@@ -879,6 +879,7 @@ function Mechanical.buildDefinition()
   id=C.encounter.id,
   title=C.encounter.title,
   kind="normal",
+  useActDensity=true,
   duration=C.encounter.duration,
   pool=C.encounter.pool,
   captain="tinker",
@@ -908,10 +909,11 @@ function Mechanical.buildDefinition()
    manager:scheduleCaptain("tinker",C.encounter.captainAt)
    manager:setReinforcementPolicy({
     enabled=true,
+    useActDensity=true,
     baseCount=C.encounter.reinforceBase,
     interval=C.encounter.reinforceInterval,
     minInterval=C.encounter.reinforceMinInterval,
-    cap=C.encounter.maxTotalEnemies,
+    cap=state.liveCap or C.encounter.maxTotalEnemies,
     pool=C.encounter.pool,
     firstDelay=C.encounter.reinforceInterval,
    })

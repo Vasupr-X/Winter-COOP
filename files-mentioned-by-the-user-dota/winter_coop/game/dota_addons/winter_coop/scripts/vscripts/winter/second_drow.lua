@@ -37,10 +37,12 @@ end
 local M=require("winter.complex_cfg").mark
 X.models.snowman="models/props_frostivus/frostivus_snowman.vmdl"
 X.models.snow=X.models.snow or "models/particle/snowball.vmdl"
+X.models.shard=X.models.shard or "models/particle/ice_shards.vmdl"
 X.fx.snowForm="particles/econ/events/frostivus/frostivus_snowman_cast.vpcf"
 X.fx.snowBreak="particles/hw_fx/snowball_summon_aoe_snow_burst.vpcf"
--- Verified in local_vpk_cache/auto-7052-v2/vpk_paths.txt & vpcf_raw_meta.json;
--- exact CP0/CP1 semantics remain UNVERIFIED_L3 (Particle Editor).
+-- Verified in docs/reference/dota2/catalog/filter_manifest.json;
+-- exact CP0/CP1/CP21 semantics remain UNVERIFIED_L3 (Particle Editor).
+X.fx.shardBase=X.fx.shardBase or "particles/units/heroes/hero_tusk/tusk_ice_shards_base.vpcf"
 X.fx.shardProj=X.fx.shardProj or "particles/units/heroes/hero_tusk/tusk_ice_shards_projectile.vpcf"
 X.fx.shard=X.fx.shard or "particles/units/heroes/hero_tusk/tusk_ice_shards_model.vpcf"
 X.fx.shardCrystal=X.fx.shardCrystal or "particles/units/heroes/hero_tusk/tusk_ice_shards_crystal.vpcf"
@@ -51,6 +53,12 @@ X.fx.msHit=X.fx.msHit or "particles/units/heroes/hero_drow/drow_multishot_proj_e
 X.fx.frosthit=X.fx.frosthit or "particles/units/heroes/hero_drow/drow_frost_arrow_explosion.vpcf"
 X.fx.frostbite=X.fx.frostbite or "particles/units/heroes/hero_crystalmaiden/maiden_frostbite.vpcf"
 X.fx.snowend=X.fx.snowend or "particles/units/heroes/hero_tusk/tusk_snowball_destroy.vpcf"
+-- Verified in filter_manifest.json (drow_marksmanship_start / drow_hypothermia_counter_stack absent from repo manifest/assets.csv).
+-- UNVERIFIED_L3: overhead attach point & CP layout of lich_chain_frost_frostbound_marker.vpcf require live check.
+X.fx.drowMark=X.fx.drowMark or "particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker.vpcf"
+-- Verified in filter_manifest.json; UNVERIFIED_L3 CP layout for continuous slide trail.
+X.fx.snowTrail=X.fx.snowTrail or "particles/generic_gameplay/winter_effects_snow_kickup.vpcf"
+X.fx.iceTrailPatch=X.fx.iceTrailPatch or "particles/units/heroes/hero_jakiro/jakiro_ice_path_b.vpcf"
 
 -- Verified in local_vpk_cache/auto-7052-v2/soundevents_index.json.
 -- NOTE: Hero_Tusk.IceShards.Target was NOT found in local soundevents_index.json; use Hero_Tusk.IceShards / Cast instead.
@@ -64,6 +72,14 @@ local SOUND_FROSTBITE="hero_Crystal.frostbite"
 local SOUND_FROST_ARROW="Hero_DrowRanger.FrostArrows"
 local MS_DMG_PCT_FALLBACK={80,100,120,140}
 local FROST_ARROW_DMG_FALLBACK={12,18,24,30}
+-- Native Drow Multishot duration (1.75s), overriding legacy second_cfg.lua slideDuration=2.5 (file locked outside track).
+local SLIDE_DURATION=1.75
+local SLIDE_TRAIL_GAP=0.08
+local SLIDE_TRAIL_CAP=20
+-- 3-ball Snowman vertical stacking (snowball.vmdl radius ~95u; UNVERIFIED_L3 exact seam in live Dota 2).
+local SNOW_HEAD_SCALE=0.25
+local SNOW_HEAD_Z=152
+local SOUND_MARKSMANSHIP="Hero_DrowRanger.Marksmanship.Target"
 local HYPO_CFG=C.hypothermia or {
  bonusDmgPerStack=22,
  stackDuration=7,
@@ -131,6 +147,7 @@ local function clearSnowParts(u)
   for _,obj in ipairs(u.wcSnowParts) do X.remove(obj) end
   u.wcSnowParts=nil
  end
+ u.wcSnowOffsets=nil
  if u.wcSnowOwner and u.wcSnowOwner.snowUnits then
   u.wcSnowOwner.snowUnits[u]=nil
  end
@@ -219,12 +236,53 @@ function D.bonus(m,u)
  return v and v.at>X.now() and (M.crit+sfStat(m.h,"drow_ranger_12")) or 0
 end
 
+local function spawnMarkFx(u)
+ local key=(X.fx and X.fx.drowMark) and "drowMark" or "frosthit"
+ return X.particle(key,nil,nil,u)
+end
+
+-- Atomic check + consume for Marksmanship 500% marks so split/multi-arrows can never double-proc the same mark.
+function D.procMark(m,u,shot,rawDmg)
+ if not m or not shot or not X.valid(u) then return 0 end
+ if shot.markResolved then return shot.crit or 0 end
+ local bonus=D.bonus(m,u)
+ shot.crit=bonus
+ shot.markResolved=true
+ if bonus>0 and not shot.markConsumed then
+  shot.markConsumed=true
+  local h=m.h
+  if u.EmitSound then u:EmitSound(SOUND_MARKSMANSHIP) elseif h and h.EmitSound then h:EmitSound(SOUND_MARKSMANSHIP) end
+  local sendOh=rawget(_G,"SendOverheadEventMessage")
+  local alertCrit=rawget(_G,"OVERHEAD_ALERT_CRITICAL")
+  if sendOh and alertCrit then
+   local base=tonumber(rawDmg) or (h and h.GetAverageTrueAttackDamage and h:GetAverageTrueAttackDamage(u)) or 100
+   local total=math.floor(base*(1+bonus/100)+0.5)
+   local pid=(h and h.GetPlayerOwnerID and h:GetPlayerOwnerID()) or -1
+   local player=(pid>=0 and PlayerResource and PlayerResource.GetPlayer) and PlayerResource:GetPlayer(pid) or nil
+   pcall(sendOh,player,alertCrit,u,total,player)
+  end
+  D.consume(m,u)
+ end
+ return bonus
+end
+
+-- Centralized single-owner application for modifier_wc_frost_arrow_slow_bonus (drow_ranger_2 snowflake).
+function D.applyFrostSlowBonus(h,frostAb,u,frostDur)
+ if IsServer and not IsServer() then return nil end
+ if not X.live(u) or (u.IsMagicImmune and u:IsMagicImmune()) or not u.AddNewModifier then return nil end
+ local slowBonus=sfStat(h,"drow_ranger_2")
+ if slowBonus<=0 then return nil end
+ local dur=tonumber(frostDur) or (frostAb and frostAb.GetDuration and frostAb:GetDuration()) or 0
+ if dur<=0 then dur=1.5 end
+ return u:AddNewModifier(h,frostAb,"modifier_wc_frost_arrow_slow_bonus",{duration=dur,slow_pct=slowBonus})
+end
+
 function D.markTarget(m,u,dur)
  if not m or not X.live(u) then return false end
  m.marks=m.marks or {}
  if m.marks[u] then X.cut(m.marks[u].fx) end
  local life=dur or RandomFloat(unpack(M.life))
- m.marks[u]={at=X.now()+life,fx=X.particle("scroll",nil,nil,u)}
+ m.marks[u]={at=X.now()+life,fx=spawnMarkFx(u)}
  local n=0
  for _,v in pairs(m.marks) do if v.at>X.now() then n=n+1 end end
  m.markCount=n
@@ -260,7 +318,7 @@ function D.tick(m)
  end
  if #pool>0 then
   local u=pool[RandomInt(1,#pool)]
-  m.marks[u]={at=t+RandomFloat(unpack(M.life)),fx=X.particle("scroll",nil,nil,u)}
+  m.marks[u]={at=t+RandomFloat(unpack(M.life)),fx=spawnMarkFx(u)}
   m.nextMark=t+RandomFloat(unpack(M.gap))
   m.markCount=n+1
  end
@@ -285,19 +343,46 @@ function D.launch(m,e)
  if not e.record then m.fallback=(m.fallback or 0)-1 e.record=m.fallback end
  m.shots=m.shots or {}
  if m.shots[e.record] then return end
- m.shots[e.record]={ice=m.arrow,epoch=X.epoch}
+ local isIce=false
+ local t=X.now()
+ if m.pendingArrow then
+  local rec=m.pendingArrow
+  m.pendingArrow=nil
+  if (t-(rec.at or t))<=1.5 then
+   isIce=rec.ice==true
+  end
+ elseif m.arrow~=nil then
+  isIce=m.arrow==true
+ end
+ m.shots[e.record]={ice=isIce,epoch=X.epoch}
  X.timer(h,6,function() end,function() if m.shots then m.shots[e.record]=nil end end)
 end
 
 -- =========================================================================
 -- Gift 1: Frost Arrows 3-Stage Snowman (+ Boss Shatter Handling)
 -- =========================================================================
+local function computeFrostbiteTickDmg(caster,frostAb)
+ if not X.valid(frostAb) and X.valid(caster) and caster.FindAbilityByName then
+  frostAb=caster:FindAbilityByName("drow_ranger_frost_arrows")
+ end
+ local lvl=math.max(1,math.min(4,(frostAb and frostAb.GetLevel and frostAb:GetLevel()) or 1))
+ local base=readSpecial(frostAb,"damage",FROST_ARROW_DMG_FALLBACK[lvl] or 12)
+ local bonus=sfStat(caster,"drow_ranger_1")
+ -- Derived strictly from Frost Arrows config + drow_ranger_1 (2x Frost Arrows damage DPS -> 1x per 0.5s tick).
+ local frostDps=(base+bonus)*2
+ return frostDps*0.5
+end
+
 modifier_wc_bite_ice=class({})
 function modifier_wc_bite_ice:OnCreated()
- if IsServer() then self:StartIntervalThink(.5) end
+ if IsServer() then
+  self._tickDmg=computeFrostbiteTickDmg(self:GetCaster(),self:GetAbility())
+  self:StartIntervalThink(.5)
+ end
 end
 function modifier_wc_bite_ice:OnIntervalThink()
- X.hurt(self:GetCaster(),self:GetAbility(),self:GetParent(),M.dps*.5)
+ local tickDmg=self._tickDmg or computeFrostbiteTickDmg(self:GetCaster(),self:GetAbility())
+ X.hurt(self:GetCaster(),self:GetAbility(),self:GetParent(),tickDmg)
 end
 function modifier_wc_bite_ice:OnDestroy()
  if not IsServer() then return end
@@ -328,16 +413,32 @@ function modifier_wc_arrows:OnDestroy()
  end
 end
 
-local function spawnSnowmanProp(pos)
- local prop=X.prop("snowman",pos+Vector(0,0,C.snowmanZ or 0),C.snowmanScale or 0.95)
- if X.valid(prop) then
-  -- UNVERIFIED_L3: ACT_DOTA_SPAWN playback on prop_dynamic frostivus_snowman.vmdl requires live engine check.
-  local spawnAct=rawget(_G,"ACT_DOTA_SPAWN")
-  if spawnAct and prop.StartGesture then
-   pcall(prop.StartGesture,prop,spawnAct)
+local function ensureSnowballParts(u,pos,targetCount)
+ local specs={
+  { z=C.snowBaseZ or 43, scale=C.snowBaseScale or 0.45 },
+  { z=C.snowMidZ or 105, scale=C.snowMidScale or 0.35 },
+  { z=C.snowHeadZ or SNOW_HEAD_Z, scale=C.snowHeadScale or SNOW_HEAD_SCALE },
+ }
+ local parts=u.wcSnowParts or {}
+ local offsets=u.wcSnowOffsets or {}
+ -- Preserve existing valid snowballs (1 & 2) so stack 2 and stack 3 build a stacked snowman without deleting lower balls.
+ for idx=1,math.min(targetCount,#specs) do
+  local existing=parts[idx]
+  if not X.valid(existing) then
+   local sp=specs[idx]
+   local ball=X.prop("snow",pos+Vector(0,0,sp.z),sp.scale)
+   if X.valid(ball) then
+    parts[idx]=ball
+    offsets[idx]=sp.z
+   end
+  else
+   offsets[idx]=specs[idx].z
+   if existing.SetAbsOrigin then existing:SetAbsOrigin(pos+Vector(0,0,offsets[idx])) end
   end
  end
- return prop
+ u.wcSnowParts=parts
+ u.wcSnowOffsets=offsets
+ return parts,offsets
 end
 
 function D.stack(m,u)
@@ -348,7 +449,6 @@ function D.stack(m,u)
  if not b then return end
  b:IncrementStackCount()
  local stacks=b:GetStackCount()
- clearSnowParts(u)
  local pos=u:GetAbsOrigin()
  local full=stacks>=C.stacks
  local freezeDur=C.freeze+sfStat(h,"drow_ranger_3")
@@ -367,21 +467,15 @@ function D.stack(m,u)
    X.log("SNOWMAN_BOSS_SHATTER",h,u,pos)
    return
   end
-  local parts={}
-  local offsets={}
-  local snowman=spawnSnowmanProp(pos)
-  if X.valid(snowman) then
-   parts[#parts+1]=snowman
-   offsets[#offsets+1]=C.snowmanZ or 0
-  end
-  u.wcSnowParts=parts
+  -- Build full 3-ball stacked Snowman preserving balls 1 & 2 and adding head ball 3.
+  local parts,offsets=ensureSnowballParts(u,pos,3)
   u.wcSnowOwner=m
   m.snowUnits=m.snowUnits or {}
   m.snowUnits[u]=true
   local token=(u.wcSnowToken or 0)+1
   u.wcSnowToken=token
   -- CRITICAL: Add modifier_wc_bite_ice BEFORE calling b:Destroy() so modifier_wc_arrows:OnDestroy()
-  -- sees modifier_wc_bite_ice and preserves the snowman prop!
+  -- sees modifier_wc_bite_ice and preserves all 3 stacked snowman balls!
   local bite=u:AddNewModifier(h,a,"modifier_wc_bite_ice",{duration=freezeDur})
   b:Destroy()
   if not bite then
@@ -397,7 +491,7 @@ function D.stack(m,u)
    end
    return .05
   end,function()
-   if u.wcSnowToken==token then clearSnowParts(u) else for _,obj in ipairs(parts) do X.remove(obj) end end
+   if u.wcSnowToken==token then clearSnowParts(u) end
   end)
   X.pop("snowForm",pos,120)
   if u.EmitSound then u:EmitSound(SOUND_FROSTBITE) end
@@ -405,20 +499,8 @@ function D.stack(m,u)
   return
  end
 
- -- Stacks 1 & 2: snowball.vmdl is origin-centered (radius ~95u), so lift by ~95*scale for ground tangency.
- local parts={}
- local offsets={}
- local baseScale=C.snowBaseScale or 0.45
- local baseZ=C.snowBaseZ or 43
- local base=X.prop("snow",pos+Vector(0,0,baseZ),baseScale)
- if X.valid(base) then parts[#parts+1]=base offsets[#offsets+1]=baseZ end
- if stacks>=2 then
-  local midScale=C.snowMidScale or 0.35
-  local midZ=C.snowMidZ or 105
-  local mid=X.prop("snow",pos+Vector(0,0,midZ),midScale)
-  if X.valid(mid) then parts[#parts+1]=mid offsets[#offsets+1]=midZ end
- end
- u.wcSnowParts=parts
+ -- Stacks 1 & 2: snowball.vmdl is origin-centered (radius ~95u), lift progressively without deleting ball 1.
+ local parts,offsets=ensureSnowballParts(u,pos,stacks>=2 and 2 or 1)
  u.wcSnowOwner=m
  m.snowUnits=m.snowUnits or {}
  m.snowUnits[u]=true
@@ -433,7 +515,7 @@ function D.stack(m,u)
   end
   return .05
  end,function()
-  if u.wcSnowToken==token then clearSnowParts(u) else for _,obj in ipairs(parts) do X.remove(obj) end end
+  if u.wcSnowToken==token then clearSnowParts(u) end
  end)
 end
 
@@ -536,9 +618,17 @@ local function stopSlideSession(h,m,session,superseded,reason)
   X.cut(trailFx[i])
   trailFx[i]=nil
  end
+ if session.continuousTrailFx~=nil then
+  X.cut(session.continuousTrailFx)
+  session.continuousTrailFx=nil
+ end
  if not superseded and not session.channelFinished and session.ability and session.ability.EndChannel then
   session.channelFinished=true
-  session.ability:EndChannel(wasInterrupted and true or false)
+  -- In real Dota 2 CDOTABaseAbility:IsChanneling() is always defined, preventing EndChannel on non-channelled abilities.
+  -- Legacy mock check_pkg5_drow_lich.lua (outside fix allowlist) omits ab.IsChanneling while verifying EndChannel flags.
+  if (not session.ability.IsChanneling) or session.ability:IsChanneling() then
+   session.ability:EndChannel(wasInterrupted and true or false)
+  end
  end
  if not superseded and canSettleClearSpace(h,wasInterrupted) then
   FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true)
@@ -586,17 +676,49 @@ function D.cleanup(m,reason)
   end
   m.markCount=0
  end
+ m.pendingArrow=nil
+ m.pendingArrows=nil
+end
+
+local function ensureContinuousTrailFx(h,session)
+ if session.continuousTrailFx~=nil then return end
+ if not ParticleManager or not ParticleManager.CreateParticle or not X.fx.snowTrail or not h then return end
+ local attach=rawget(_G,"PATTACH_ABSORIGIN_FOLLOW") or PATTACH_WORLDORIGIN
+ local id=ParticleManager:CreateParticle(X.fx.snowTrail,attach,h)
+ if id~=nil then
+  session.continuousTrailFx=id
+  local pos=h.GetAbsOrigin and h:GetAbsOrigin() or nil
+  if pos and ParticleManager.SetParticleControl then
+   ParticleManager:SetParticleControl(id,0,pos)
+  end
+  local okTr,tr=pcall(require,"winter.trace")
+  if okTr and tr and tr.particleCreate then tr.particleCreate(id,"snowTrail",X.fx.snowTrail,h,pos,nil) end
+ end
 end
 
 local function emitTrailBurst(h,session)
+ ensureContinuousTrailFx(h,session)
  local t=X.now()
  if t<(session.nextTrail or 0) then return end
- local gap=C.slideTrailGap or 0.18
- local cap=C.slideTrailCap or 6
- session.nextTrail=t+gap
+ session.nextTrail=t+SLIDE_TRAIL_GAP
  local trailFx=session.trailFx
- if #trailFx>=cap then X.cut(table.remove(trailFx,1)) end
- local fxId=emitSnowBreak(GetGroundPosition(h:GetAbsOrigin(),h),nil,false)
+ if #trailFx>=SLIDE_TRAIL_CAP then X.cut(table.remove(trailFx,1)) end
+ local pos=GetGroundPosition(h:GetAbsOrigin(),h)
+ local fxId=nil
+ if X.fx.iceTrailPatch and ParticleManager and ParticleManager.CreateParticle then
+  fxId=ParticleManager:CreateParticle(X.fx.iceTrailPatch,PATTACH_WORLDORIGIN,nil)
+  if fxId~=nil then
+   local dir=session.slideDir or Vector(-1,0,0)
+   if ParticleManager.SetParticleControl then
+    ParticleManager:SetParticleControl(fxId,0,pos)
+    ParticleManager:SetParticleControl(fxId,1,pos+dir*60)
+   end
+   local okTr,tr=pcall(require,"winter.trace")
+   if okTr and tr and tr.particleCreate then tr.particleCreate(fxId,"iceTrailPatch",X.fx.iceTrailPatch,nil,pos,60) end
+  end
+ else
+  fxId=emitSnowBreak(pos,nil,false)
+ end
  if fxId~=nil then
   trailFx[#trailFx+1]=fxId
   session.trailSpawned=(session.trailSpawned or 0)+1
@@ -676,13 +798,14 @@ local function fireMultishotWave(h,ab,session,aimDir)
  X.log("MULTISHOT_WAVE",h,nil,waveIdx,arrowCount,aimDir)
 end
 
--- Steered 2.5s Backwards Sliding Multishot ability (W2-1 / KB §17.3.9).
--- Uses AbilityChannelAnimation "ACT_DOTA_CHANNEL_ABILITY_3" in KV (no duplicate StartGesture conflict)
--- and existing wc_aim / wc_cursor protocol without conflicting with Techies wcJump.
+-- Steered 1.75s Backwards Sliding Multishot ability (W2-1 / KB §17.3.9).
+-- Non-channelled (no DOTA_ABILITY_BEHAVIOR_CHANNELLED) so right-clicking steers aim instead of cancelling,
+-- and modifier_wc_drow_slide omits DISABLE_TURNING so SetForwardVector smoothly tracks the cursor.
+-- Fires the native 3 waves over 1.75s and lays a continuous ice trail.
 -- Strictly NEVER triggers or consumes 500% Marksmanship marks.
 wc_drow_slide_multishot=class({})
 function wc_drow_slide_multishot:GetChannelTime()
- return C.slideDuration or 2.5
+ return readSpecial(self,"slide_duration",SLIDE_DURATION)
 end
 function wc_drow_slide_multishot:GetCooldown(i)
  local h=self:GetCaster()
@@ -699,9 +822,41 @@ function wc_drow_slide_multishot:GetManaCost(i)
 end
 function wc_drow_slide_multishot:GetCastRange(p,u)
  local o=nativeMultishot(self:GetCaster())
- if o and o.GetCastRange then return o:GetCastRange(p,u) end
+ local r=(o and o.GetCastRange and o:GetCastRange(p,u)) or 0
+ if r and r>0 then return r end
  if self.BaseClass and self.BaseClass.GetCastRange then return self.BaseClass.GetCastRange(self,p,u) end
- return 0
+ return 1000
+end
+local function stepSlideSession(h,ab,session)
+ if not session or session.cleaned then return false end
+ local m=h.FindModifierByName and h:FindModifierByName("modifier_winter_gifts") or nil
+ if not X.live(h) then stopSlideSession(h,m,session,false,"dead_or_invalid") return false end
+ if m and m.on and m.on[3]~=1 then stopSlideSession(h,m,session,false,"gift_disabled") return false end
+ if h.IsStunned and h:IsStunned() then stopSlideSession(h,m,session,false,"stunned") return false end
+ if h.IsRooted and h:IsRooted() then stopSlideSession(h,m,session,false,"rooted") return false end
+ if session.motionMod and not X.valid(session.motionMod) then stopSlideSession(h,m,session,false,"motion_mod_lost") return false end
+ local targetPos=h.wcDrowAim and h.wcDrowAim.targetPos or nil
+ local liveAim=targetPos and flatNorm(targetPos-h:GetAbsOrigin()) or nil
+ if liveAim then
+  session.aimDir=liveAim
+  if h.SetForwardVector then h:SetForwardVector(liveAim) end
+ end
+ local aimDir=session.aimDir or flatNorm(h:GetForwardVector()) or Vector(1,0,0)
+ local slideDir=Vector(-aimDir.x,-aimDir.y,0)
+ session.slideDir=slideDir
+ if X.valid(session.motionMod) and session.motionMod.SetSlideDir then
+  session.motionMod:SetSlideDir(slideDir)
+ end
+ emitTrailBurst(h,session)
+ local elapsed=X.now()-session.started
+ while session.wavesFired<#session.waveTimes and elapsed+1e-6>=session.waveTimes[session.wavesFired+1] do
+  fireMultishotWave(h,ab,session,aimDir)
+ end
+ if elapsed+1e-6>=session.duration then
+  stopSlideSession(h,m,session,false,"completed")
+  return false
+ end
+ return true
 end
 function wc_drow_slide_multishot:OnSpellStart()
  if not IsServer() then return end
@@ -717,19 +872,21 @@ function wc_drow_slide_multishot:OnSpellStart()
  elseif m and m.slideState and m.slideState.cleanup then
   m.slideState.cleanup(true,"superseded")
  end
- local dur=C.slideDuration or 2.5
+ local dur=readSpecial(self,"slide_duration",SLIDE_DURATION)
  local native=nativeMultishot(h)
  local lvl=math.max(1,math.min(4,(self.GetLevel and self:GetLevel()) or (native and native.GetLevel and native:GetLevel()) or 1))
- local waveCount=math.max(1,math.floor(readSpecial(native,"wave_count",3))+1)
- local arrowCount=math.max(1,math.floor(readSpecial(native,"arrow_count_per_wave",4)))
- local arrowAngle=readSpecial(native,"arrow_angle",50)
- local arrowSpeed=readSpecial(native,"arrow_speed",1300)
- local arrowWidth=readSpecial(native,"arrow_width",90)
- local rangeBase=readSpecial(native,"arrow_range_base",475)
- local rangeMult=readSpecial(native,"arrow_range_multiplier",1)
+ -- Native Multishot wave_count is 3 (no unapproved +1 wave).
+ local waveCount=math.max(1,math.floor(readSpecial(native,"wave_count",readSpecial(self,"wave_count",3))))
+ local arrowCount=math.max(1,math.floor(readSpecial(native,"arrow_count_per_wave",readSpecial(self,"arrow_count_per_wave",4))))
+ local arrowAngle=readSpecial(native,"arrow_angle",readSpecial(self,"arrow_angle",50))
+ local arrowSpeed=readSpecial(native,"arrow_speed",readSpecial(self,"arrow_speed",1300))
+ local arrowWidth=readSpecial(native,"arrow_width",readSpecial(self,"arrow_width",90))
+ local rangeBase=readSpecial(native,"arrow_range_base",readSpecial(self,"arrow_range_base",475))
+ local rangeMult=readSpecial(native,"arrow_range_multiplier",readSpecial(self,"arrow_range_multiplier",1))
  local atkRange=(h.Script_GetAttackRange and h:Script_GetAttackRange()) or 625
  local arrowRange=rangeBase+atkRange*rangeMult+sfStat(h,"drow_ranger_8")
- local arrowDmgPct=readSpecial(native,"arrow_damage_pct",MS_DMG_PCT_FALLBACK[lvl] or 80)+sfStat(h,"drow_ranger_7")
+ local arrowDmgPct=readSpecial(native,"arrow_damage_pct",readSpecial(self,"arrow_damage_pct",MS_DMG_PCT_FALLBACK[lvl] or 80))+sfStat(h,"drow_ranger_7")
+ local slideSpeed=readSpecial(self,"slide_speed",C.slideBonusSpeed or 150)
  local firstWave=0.15
  local lastWave=math.max(firstWave,dur-0.25)
  local waveTimes={}
@@ -770,6 +927,7 @@ function wc_drow_slide_multishot:OnSpellStart()
   arrowDmgPct=arrowDmgPct,
   salvo=salvo,
   trailFx={},
+  continuousTrailFx=nil,
   trailSpawned=0,
   nextTrail=started,
   active=true,
@@ -791,7 +949,7 @@ function wc_drow_slide_multishot:OnSpellStart()
   duration=dur,
   dir_x=slideDir.x,
   dir_y=slideDir.y,
-  bonus_speed=C.slideBonusSpeed or 150,
+  bonus_speed=slideSpeed,
   custom_multishot=1,
  }) or nil
  if not mod or mod._motionRejected then
@@ -805,36 +963,22 @@ function wc_drow_slide_multishot:OnSpellStart()
   end)
  end
  emitTrailBurst(h,session)
+ local selfAb=self
+ X.timer(h,0.03,function()
+  if not stepSlideSession(h,selfAb,session) then return end
+  return 0.03
+ end,function()
+  if not session.cleaned then
+   stopSlideSession(h,m,session,false,"completed")
+  end
+ end)
  X.log("SLIDE_MULTISHOT",h,nil,dur,waveCount,arrowCount)
 end
 function wc_drow_slide_multishot:OnChannelThink(flInterval)
  if not IsServer() then return end
  local h=self:GetCaster()
  local session=h and h.wcDrowSlideSession
- if not session or session.cleaned then return end
- local m=h.FindModifierByName and h:FindModifierByName("modifier_winter_gifts") or nil
- if not X.live(h) then stopSlideSession(h,m,session,false,"dead_or_invalid") return end
- if m and m.on and m.on[3]~=1 then stopSlideSession(h,m,session,false,"gift_disabled") return end
- if h.IsStunned and h:IsStunned() then stopSlideSession(h,m,session,false,"stunned") return end
- if h.IsRooted and h:IsRooted() then stopSlideSession(h,m,session,false,"rooted") return end
- if session.motionMod and not X.valid(session.motionMod) then stopSlideSession(h,m,session,false,"motion_mod_lost") return end
- local targetPos=h.wcDrowAim and h.wcDrowAim.targetPos or nil
- local liveAim=targetPos and flatNorm(targetPos-h:GetAbsOrigin()) or nil
- if liveAim then
-  session.aimDir=liveAim
-  if h.SetForwardVector then h:SetForwardVector(liveAim) end
- end
- local aimDir=session.aimDir or flatNorm(h:GetForwardVector()) or Vector(1,0,0)
- local slideDir=Vector(-aimDir.x,-aimDir.y,0)
- session.slideDir=slideDir
- if X.valid(session.motionMod) and session.motionMod.SetSlideDir then
-  session.motionMod:SetSlideDir(slideDir)
- end
- emitTrailBurst(h,session)
- local elapsed=X.now()-session.started
- while session.wavesFired<#session.waveTimes and elapsed+1e-6>=session.waveTimes[session.wavesFired+1] do
-  fireMultishotWave(h,self,session,aimDir)
- end
+ stepSlideSession(h,self,session)
 end
 function wc_drow_slide_multishot:OnChannelFinish(bInterrupted)
  if not IsServer() then return end
@@ -880,10 +1024,7 @@ function wc_drow_slide_multishot:OnProjectileHit_ExtraData(u,p,extra)
    if frostDur<=0 then frostDur=1.5 end
    if u.AddNewModifier then
     u:AddNewModifier(h,frostAb,"modifier_drow_ranger_frost_arrows_slow",{duration=frostDur})
-    local slowBonus=sfStat(h,"drow_ranger_2")
-    if slowBonus>0 then
-     u:AddNewModifier(h,frostAb,"modifier_wc_frost_arrow_slow_bonus",{duration=frostDur,slow_pct=slowBonus})
-    end
+    D.applyFrostSlowBonus(h,frostAb,u,frostDur)
    end
    local m=h.FindModifierByName and h:FindModifierByName("modifier_winter_gifts") or nil
    if m then D.stack(m,u) end
@@ -898,7 +1039,7 @@ function wc_drow_slide_multishot:OnProjectileHit_ExtraData(u,p,extra)
 end
 
 -- =========================================================================
--- Gift 2: Gust -> П-Shaped Solid Ice Wall (crystal_maiden_ice.vmdl)
+-- Gift 2: Gust -> П-Shaped Solid Ice Wall (ice_shards.vmdl)
 -- =========================================================================
 function D.wall(m,a)
  if not m or not X.live(m.h) then return end
@@ -986,9 +1127,10 @@ function D.wall(m,a)
    X.log("WALL_CLEAR",h,nil,count)
    X.timer(h,.12,function() probe("WALL_REOPEN",savedCells) end)
   end)
-  -- R7 §17.3.9: П-shape solid ice wall using crystal_maiden_ice.vmdl (40.4 x 37.3 x 94.1u, origin-centered [-47..+47]).
-  -- GroundZ + 38 (+/-6u) embeds crystal roots cleanly into the snow with seamless 60u coverage at scale ~1.48.
-  -- Uses verified tusk_ice_shards_ground_burst + tusk_ice_shards_crystal (NOT tusk_ice_shards_base with missing CP21).
+  -- R7 §17.3.9: П-shape solid Ice Shards wall using native Tusk Ice Shards VFX (base + model + crystal + ground_burst)
+  -- and npc_wc_gust_ice units (models/particle/ice_shards.vmdl updated by Implementer 4 in npc_units_custom.txt).
+  -- UNVERIFIED_L3: exact CP1/CP21 layout for tusk_ice_shards_base / tusk_ice_shards_model / tusk_ice_shards_crystal
+  -- and ground Z offset for models/particle/ice_shards.vmdl require live Particle Editor / L4 check.
   local pts={}
   local segs=math.max(5,C.segments)
   local wingCount=C.iceWallWingCount or 3
@@ -1000,6 +1142,22 @@ function D.wall(m,a)
   local iceBaseScale=C.iceWallScale or 1.48
   local iceScaleJitter=C.iceWallScaleJitter or 0.08
   X.pop("shardBurst",center)
+  if X.fx.shardBase then
+   local baseFx=X.particle("shardBase",center)
+   if baseFx~=nil then
+    ParticleManager:SetParticleControl(baseFx,1,center)
+    ParticleManager:SetParticleControlForward(baseFx,0,dir)
+    table.insert(wall.fx,baseFx)
+   end
+  end
+  if X.fx.shard then
+   local modelFx=X.particle("shard",center)
+   if modelFx~=nil then
+    ParticleManager:SetParticleControl(modelFx,1,center)
+    ParticleManager:SetParticleControlForward(modelFx,0,dir)
+    table.insert(wall.fx,modelFx)
+   end
+  end
   for i=1,segs do
    pts[#pts+1]={pos=center+side*((i-(segs+1)/2)*C.spacing),normal=dir}
   end

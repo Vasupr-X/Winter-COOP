@@ -67,6 +67,7 @@ end
 function A.queue(trial,n,index,team,t,captain,meta)
  local radii=A.getWaveSpawnRadii()
  local isCap=(type(meta)=="table" and (meta.captain==true or meta.category=="captain")) or nil
+ local queuedCount=0
  for i=1,n do
   for j=0,11 do
    local r=radii[((i+index)%#radii)+1] or (1900+((i+index)%3)*300)
@@ -91,11 +92,13 @@ function A.queue(trial,n,index,team,t,captain,meta)
      groupId=type(meta)=="table" and meta.groupId or nil,
      tags=type(meta)=="table" and meta.tags or nil,
     })
+    queuedCount=queuedCount+1
     break
    end
   end
  end
- print("[WC] wave "..index.." scheduled "..n)
+ print("[WC] wave "..index.." scheduled "..queuedCount)
+ return queuedCount
 end
 function A.update(team,t)
  for i=#A.pending,1,-1 do

@@ -475,3 +475,161 @@ function modifier_wc_razor_chain_proc:OnAttackLanded(e)
   parent._wcChainProcGuard = false
  end
 end
+
+-- AA Snowman death Crystal Nova debuff: MS & AS slow ONLY (strictly NOT Frostbite root, Dec 28 §3.4).
+modifier_wc_aa_crystal_nova_slow = class({})
+function modifier_wc_aa_crystal_nova_slow:IsHidden() return false end
+function modifier_wc_aa_crystal_nova_slow:IsDebuff() return true end
+function modifier_wc_aa_crystal_nova_slow:IsPurgable() return true end
+function modifier_wc_aa_crystal_nova_slow:GetTexture() return "crystal_maiden_crystal_nova" end
+function modifier_wc_aa_crystal_nova_slow:OnCreated(kv)
+ if not IsServer or not IsServer() then return end
+ local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -30))
+ self:SetStackCount(msSlow > 0 and msSlow or 30)
+ local rawAs = kv and tonumber(kv.as_slow)
+ self.asSlow = rawAs ~= nil and math.abs(math.floor(rawAs)) or 30
+end
+function modifier_wc_aa_crystal_nova_slow:OnRefresh(kv)
+ if not IsServer or not IsServer() then return end
+ local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -30))
+ self:SetStackCount(msSlow > 0 and msSlow or 30)
+ local rawAs = kv and tonumber(kv.as_slow)
+ self.asSlow = rawAs ~= nil and math.abs(math.floor(rawAs)) or 30
+end
+function modifier_wc_aa_crystal_nova_slow:DeclareFunctions()
+ return {
+  MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,
+  MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT,
+ }
+end
+function modifier_wc_aa_crystal_nova_slow:GetModifierMoveSpeedBonus_Percentage()
+ local s = self:GetStackCount() or 0
+ return s > 0 and -s or -30
+end
+function modifier_wc_aa_crystal_nova_slow:GetModifierAttackSpeedBonus_Constant()
+ if self.asSlow ~= nil then
+  return -self.asSlow
+ end
+ return -30
+end
+
+-- AA Big Ice Blast self-flight state (hidden/invulnerable/untargetable during projectile transit).
+modifier_wc_aa_ice_blast_flight = class({})
+function modifier_wc_aa_ice_blast_flight:IsHidden() return true end
+function modifier_wc_aa_ice_blast_flight:IsDebuff() return false end
+function modifier_wc_aa_ice_blast_flight:IsPurgable() return false end
+function modifier_wc_aa_ice_blast_flight:CheckState()
+ return {
+  [MODIFIER_STATE_INVULNERABLE] = true,
+  [MODIFIER_STATE_UNTARGETABLE] = true,
+  [MODIFIER_STATE_NO_HEALTH_BAR] = true,
+  [MODIFIER_STATE_UNSELECTABLE] = true,
+  [MODIFIER_STATE_DISARMED] = true,
+  [MODIFIER_STATE_ROOTED] = true,
+  [MODIFIER_STATE_NO_UNIT_COLLISION] = true,
+ }
+end
+function modifier_wc_aa_ice_blast_flight:OnDestroy()
+ if IsServer and IsServer() then
+  local parent = self:GetParent()
+  if parent and not parent:IsNull() and parent.RemoveNoDraw then
+   parent:RemoveNoDraw()
+  end
+ end
+end
+
+-- Runtime disarm for Jakiro boss so every basic attack is an alternating Fire/Ice projectile trail (Dec 28 §3.5).
+modifier_wc_jakiro_disarm = class({})
+function modifier_wc_jakiro_disarm:IsHidden() return true end
+function modifier_wc_jakiro_disarm:IsDebuff() return false end
+function modifier_wc_jakiro_disarm:IsPurgable() return false end
+function modifier_wc_jakiro_disarm:CheckState()
+ return { [MODIFIER_STATE_DISARMED] = true }
+end
+
+-- Jakiro basic Ice trail (Invoker Ice Wall style): movement slow ONLY, strictly NO STUN (Dec 28 §3.5).
+modifier_wc_jakiro_ice_wall_slow = class({})
+function modifier_wc_jakiro_ice_wall_slow:IsHidden() return false end
+function modifier_wc_jakiro_ice_wall_slow:IsDebuff() return true end
+function modifier_wc_jakiro_ice_wall_slow:IsPurgable() return true end
+function modifier_wc_jakiro_ice_wall_slow:GetTexture() return "invoker_ice_wall" end
+function modifier_wc_jakiro_ice_wall_slow:OnCreated(kv)
+ if not IsServer or not IsServer() then return end
+ local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -35))
+ self:SetStackCount(msSlow > 0 and msSlow or 35)
+end
+function modifier_wc_jakiro_ice_wall_slow:OnRefresh(kv)
+ if not IsServer or not IsServer() then return end
+ local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -35))
+ self:SetStackCount(msSlow > 0 and msSlow or 35)
+end
+function modifier_wc_jakiro_ice_wall_slow:DeclareFunctions()
+ return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE }
+end
+function modifier_wc_jakiro_ice_wall_slow:GetModifierMoveSpeedBonus_Percentage()
+ local s = self:GetStackCount() or 0
+ return s > 0 and -s or -35
+end
+
+-- Jakiro circular Icarus Dive flight state (no unit collision + disarmed while drawing ring).
+modifier_wc_jakiro_dive_flight = class({})
+function modifier_wc_jakiro_dive_flight:IsHidden() return true end
+function modifier_wc_jakiro_dive_flight:IsDebuff() return false end
+function modifier_wc_jakiro_dive_flight:IsPurgable() return false end
+function modifier_wc_jakiro_dive_flight:CheckState()
+ return {
+  [MODIFIER_STATE_NO_UNIT_COLLISION] = true,
+  [MODIFIER_STATE_DISARMED] = true,
+ }
+end
+
+-- Razor Ball Lightning recovery flight / hosted-inside-generator state (invulnerable & untargetable while hosted).
+modifier_wc_razor_ball_flight = class({})
+function modifier_wc_razor_ball_flight:IsHidden() return false end
+function modifier_wc_razor_ball_flight:IsDebuff() return false end
+function modifier_wc_razor_ball_flight:IsPurgable() return false end
+function modifier_wc_razor_ball_flight:GetTexture() return "storm_spirit_ball_lightning" end
+function modifier_wc_razor_ball_flight:CheckState()
+ return {
+  [MODIFIER_STATE_INVULNERABLE] = true,
+  [MODIFIER_STATE_UNTARGETABLE] = true,
+  [MODIFIER_STATE_NO_HEALTH_BAR] = true,
+  [MODIFIER_STATE_UNSELECTABLE] = true,
+  [MODIFIER_STATE_DISARMED] = true,
+  [MODIFIER_STATE_ROOTED] = true,
+  [MODIFIER_STATE_NO_UNIT_COLLISION] = true,
+ }
+end
+function modifier_wc_razor_ball_flight:OnDestroy()
+ if IsServer and IsServer() then
+  local parent = self:GetParent()
+  if parent and not parent:IsNull() and parent.RemoveNoDraw then
+   parent:RemoveNoDraw()
+  end
+ end
+end
+
+-- Razor non-occupied generators blocked during Ball Lightning recovery phase (Dec 28 §3.7).
+modifier_wc_razor_gen_blocked = class({})
+function modifier_wc_razor_gen_blocked:IsHidden() return false end
+function modifier_wc_razor_gen_blocked:IsDebuff() return false end
+function modifier_wc_razor_gen_blocked:IsPurgable() return false end
+function modifier_wc_razor_gen_blocked:GetTexture() return "razor_static_link" end
+function modifier_wc_razor_gen_blocked:CheckState()
+ return {
+  [MODIFIER_STATE_ATTACK_IMMUNE] = true,
+  [MODIFIER_STATE_UNTARGETABLE] = true,
+  [MODIFIER_STATE_DISARMED] = true,
+ }
+end
+
+-- Razor self-inflicted punish stun when players destroy the node currently hosting Razor (Dec 28 §3.7).
+-- Applied with caster = Razor so BossImmunity same-team bypass cleanly allows this intentional mechanic break.
+modifier_wc_razor_overload_stun = class({})
+function modifier_wc_razor_overload_stun:IsHidden() return false end
+function modifier_wc_razor_overload_stun:IsDebuff() return true end
+function modifier_wc_razor_overload_stun:IsPurgable() return false end
+function modifier_wc_razor_overload_stun:GetTexture() return "razor_unstable_current" end
+function modifier_wc_razor_overload_stun:CheckState()
+ return { [MODIFIER_STATE_STUNNED] = true }
+end

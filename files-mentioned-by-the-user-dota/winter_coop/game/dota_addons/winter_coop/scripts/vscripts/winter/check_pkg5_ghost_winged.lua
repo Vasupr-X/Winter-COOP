@@ -522,16 +522,18 @@ local function testCallingAndAlpha(env)
  assert(ok, "forceZone should succeed: " .. tostring(msg))
  assert(#Combat.zones == 1, "Expected 1 active calling zone")
  local z = Combat.zones[1]
- assert(z.r == 340, "Initial calling radius should be 340, got " .. tostring(z.r))
+ assert(z.r == 500, "Initial calling radius should be 500 (Dec 28 §2.2), got " .. tostring(z.r))
 
  local aoeFx = env.findActiveFxByPath("particles/units/heroes/hero_muerta/muerta_calling_aoe.vpcf")
  local indFx = env.findActiveFxByPath("particles/units/heroes/hero_muerta/muerta_calling_aoe_indicator.vpcf")
  assert(aoeFx ~= nil, "The Calling must create muerta_calling_aoe.vpcf")
  assert(indFx ~= nil, "The Calling must create muerta_calling_aoe_indicator.vpcf")
 
- -- Hero stays inside: verify -15% slow, indefinite persistence (>9s), expansion up to EXACTLY 3000, and live CP1 sync
+ -- Hero stays inside up to 9.5s: verify -15% slow, smooth +150/s expansion, +1 spirit/s, live CP1 sync
  local baseTime = env.getTime()
- for step = 1, 80 do
+ local ArenaCfg = require("winter.arena_cfg")
+ local wantMaxR = math.min(2000, ArenaCfg.courtLimit())
+ for step = 1, 19 do
   env.setTime(baseTime + step * 0.5)
   Combat.tick(team, env.getTime())
   if step == 1 then
@@ -541,78 +543,39 @@ local function testCallingAndAlpha(env)
    assert(slowMod:GetModifierMoveSpeedBonus_Percentage() == -15,
     "The Calling slow must be -15%, got " .. tostring(slowMod:GetModifierMoveSpeedBonus_Percentage()))
   end
-  if step == 24 then -- +12s: well beyond old 9s fixed expiry
-   assert(#Combat.zones == 1, "The Calling must persist past 9s while a live hero remains inside")
-   assert(z.r > 740, "The Calling must expand beyond old 740 limit, got " .. tostring(z.r))
+  if step == 10 then -- +5.0s: r = min(wantMaxR, 500 + 750 = 1250), spirits = 9
+   assert(#Combat.zones == 1, "The Calling must extend past 3s minDuration while hero stays inside")
+   assert(z.r > 1100 and z.r <= wantMaxR + 0.01, "The Calling must grow smoothly at +150/s, got " .. tostring(z.r))
   end
  end
 
- local ArenaCfg = require("winter.arena_cfg")
- local wantMaxR = math.min(3000, ArenaCfg.courtLimit())
- local wantMaxSpirits = math.min(18, 4 + math.floor((wantMaxR - 340) / 190))
- assert(#Combat.zones == 1, "The Calling must still be active at +40s while hero stays inside")
- assert(z.r == wantMaxR, "The Calling must clamp cleanly to min(3000, courtLimit())=" .. tostring(wantMaxR) .. ", got " .. tostring(z.r))
- assert(aoeFx.cps[1] and math.abs(aoeFx.cps[1].x - wantMaxR) < 0.01, "aoe FX CP1 must track live clamped maxR")
- assert(indFx.cps[1] and math.abs(indFx.cps[1].x - wantMaxR) < 0.01, "indicator FX CP1 must track live clamped maxR")
- assert(#z.spirits == wantMaxSpirits, "Expected spirit count to scale up to " .. tostring(wantMaxSpirits) .. " at r=" .. tostring(wantMaxR) .. ", got " .. tostring(#z.spirits))
+ assert(#Combat.zones == 1, "The Calling must still be active at +9.5s while hero stays inside")
+ assert(z.r <= wantMaxR + 0.01 and z.r > 1500, "The Calling must approach min(2000, courtLimit())=" .. tostring(wantMaxR) .. ", got " .. tostring(z.r))
+ assert(aoeFx.cps[1] and math.abs(aoeFx.cps[1].x - z.r) < 0.05, "aoe FX CP1 must track live radius")
+ assert(indFx.cps[1] and math.abs(indFx.cps[1].x - z.r) < 0.05, "indicator FX CP1 must track live radius")
+ assert(#z.spirits >= 12 and #z.spirits <= 14, "Expected spirit count to scale toward 14 at +9.5s, got " .. tostring(#z.spirits))
 
  -- Simulate spirit silence + unrelated silence from another caster
  local otherBoss = env.makeUnit("npc_winter_blood", makeVec(500, 0, 128), DOTA_TEAM_BADGUYS, false)
  local hero2 = env.makeUnit("npc_dota_hero_crystal_maiden", makeVec(100, 50, 128), DOTA_TEAM_GOODGUYS, true)
- hero2:AddNewModifier(otherBoss, nil, "modifier_silence", { duration = 5 })
- hero:AddNewModifier(dp, nil, "modifier_silence", { duration = 5 })
+ hero2:AddNewModifier(otherBoss, nil, "modifier_silence", { duration = 60 })
+ hero:AddNewModifier(dp, nil, "modifier_silence", { duration = 60 })
  z.silencedHeroes[hero] = true
  z.slowedHeroes[hero2] = true
  z.silencedHeroes[hero2] = true -- should NOT strip hero2's unrelated silence!
 
- -- Hero exits zone: slow removed immediately, zone holds emptyFade (3.0s) before shrinking at 90 u/s until gone!
+ -- Hero exits zone: slow removed immediately, NO shrinking (Dec 28 §2.2), disappears cleanly at maxDuration (10s)
+ local rBeforeExit = z.r
  hero:SetAbsOrigin(makeVec(3500, 0, 128))
  hero2:SetAbsOrigin(makeVec(3500, 50, 128))
- local exitTime = env.getTime() + 0.1
- env.setTime(exitTime)
- Combat.tick(team, exitTime)
+ env.setTime(baseTime + 9.6)
+ Combat.tick(team, env.getTime())
  assert(not hero:HasModifier("modifier_wc_calling_slow"), "Slow must be removed immediately when hero exits")
- assert(#Combat.zones == 1, "Zone should remain active during emptyFade hold")
+ assert(#Combat.zones == 1 and not z.shrinking and z.r >= rBeforeExit - 0.01, "Zone must NOT shrink on exit")
 
- env.setTime(exitTime + 1.5)
+ env.setTime(baseTime + 10.5)
  Combat.tick(team, env.getTime())
- assert(#Combat.zones == 1, "Zone should still be holding at +1.5s after exit")
- assert(z.r == wantMaxR, "Zone radius should hold during emptyFade=3.0s before shrinking, got " .. tostring(z.r))
-
- -- Re-enter before emptyFade expires -> countdown resets and zone persists again!
- hero:SetAbsOrigin(makeVec(100, 0, 128))
- env.setTime(exitTime + 2.0)
- Combat.tick(team, env.getTime())
- assert(z.emptySince == nil and z.ends == nil and not z.shrinking, "Re-entering before emptyFade must reset timer")
-
- env.setTime(exitTime + 6.0)
- Combat.tick(team, env.getTime())
- assert(#Combat.zones == 1, "Zone must persist after re-entry beyond previous emptyFade deadline")
-
- -- Exit for full emptyFade (3.0s) -> holds 3s, then shrinks at 90 u/s until radius <= 0 and cleans 100% of FX + sound + calling silence
- hero:AddNewModifier(dp, nil, "modifier_silence", { duration = 60 })
- hero2:AddNewModifier(otherBoss, nil, "modifier_silence", { duration = 60 })
- z.silencedHeroes[hero] = true
- z.silencedHeroes[hero2] = true -- should NOT strip hero2's unrelated silence!
- hero:SetAbsOrigin(makeVec(3600, 0, 128))
- local exit2 = env.getTime() + 0.1
- env.setTime(exit2)
- Combat.tick(team, exit2)
- env.setTime(exit2 + 2.5)
- Combat.tick(team, env.getTime())
- assert(#Combat.zones == 1 and z.r == wantMaxR, "Zone must still hold at +2.5s empty")
- env.setTime(exit2 + 3.0)
- Combat.tick(team, env.getTime())
- assert(#Combat.zones == 1 and z.r == wantMaxR and z.shrinking == true, "Zone must start shrinking at +3.0s empty")
- env.setTime(exit2 + 13.0)
- Combat.tick(team, env.getTime())
- assert(#Combat.zones == 1 and math.abs(z.r - (wantMaxR - 900)) < 0.01, "Zone must shrink at 90 u/s (expected " .. tostring(wantMaxR - 900) .. ", got " .. tostring(z.r) .. ")")
- for step = 1, 50 do
-  env.setTime(exit2 + 13.0 + step * 0.5)
-  Combat.tick(team, env.getTime())
-  if #Combat.zones == 0 then break end
- end
- assert(#Combat.zones == 0, "The Calling must disappear cleanly once shrunk to 0")
+ assert(#Combat.zones == 0, "The Calling must disappear cleanly once 10s maxDuration elapses")
  assert(aoeFx.destroyed and aoeFx.released, "aoe FX must be destroyed & released on expiry")
  assert(indFx.destroyed and indFx.released, "indicator FX must be destroyed & released on expiry")
  assert(env.hasSoundStopped(dp, "Hero_Muerta.Revenants"), "Calling loop sound must stop on expiry")
@@ -904,7 +867,7 @@ local function run()
  end)
  restore(origG, origLoaded)
  if not ok then error(err) end
- print("[WC] check_pkg5_ghost_winged passed (The Calling maxR=3000/18 spirits/-15%/hold+shrink/cleanup, Spirit Siphon tether/cleanup, Alpha aura cleanup, Winged homing wildkin tornado/cyclone guards, Client-VM)")
+ print("[WC] check_pkg5_ghost_winged passed (The Calling maxR=2000/14 spirits/no shrink/cleanup, Spirit Siphon tether/cleanup, Alpha aura cleanup, Winged homing wildkin tornado/cyclone guards, Client-VM)")
 end
 
 -- Direct CLI invocation support (lua / luajit-cli.exe)

@@ -14,15 +14,9 @@ function modifier_wc_drow_slide:CheckState()
   [MODIFIER_STATE_NO_UNIT_COLLISION] = true,
  }
 end
--- NOTE (L3): MODIFIER_PROPERTY_DISABLE_TURNING behaviorVerified=false in dota_modifier_api.json;
--- verify smooth cursor-aimed facing on live Source 2 server (L4).
+-- Smooth cursor-steered facing: do NOT apply MODIFIER_PROPERTY_DISABLE_TURNING (fights SetForwardVector).
 function modifier_wc_drow_slide:DeclareFunctions()
- return {
-  MODIFIER_PROPERTY_DISABLE_TURNING,
- }
-end
-function modifier_wc_drow_slide:GetModifierDisableTurning()
- return 1
+ return {}
 end
 
 local function flatNorm(v)
@@ -96,7 +90,7 @@ end
 function modifier_wc_drow_slide:OnCreated(kv)
  if not IsServer() then return end
  self._bonusSpeed = tonumber(kv and kv.bonus_speed) or 150
- self._duration = tonumber(kv and kv.duration) or 2.5
+ self._duration = tonumber(kv and kv.duration) or 1.75
  local dir = nil
  if kv and (kv.dir_x ~= nil or kv.dir_y ~= nil) then
   dir = flatNorm(Vector(tonumber(kv.dir_x) or 0, tonumber(kv.dir_y) or 0, 0))
@@ -197,6 +191,7 @@ function modifier_wc_drow_slide:UpdateHorizontalMotion(me, dt)
  local liveAim = aimPos and flatNorm(Vector(aimPos.x - me:GetAbsOrigin().x, aimPos.y - me:GetAbsOrigin().y, 0)) or nil
  if liveAim then
   self._slideDir = Vector(-liveAim.x, -liveAim.y, 0)
+  if me.SetForwardVector then me:SetForwardVector(liveAim) end
  else
   local liveFwd = me.GetForwardVector and flatNorm(me:GetForwardVector()) or nil
   if liveFwd then
