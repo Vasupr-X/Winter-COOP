@@ -20,6 +20,7 @@ local Forest={
   },
   pinecone={
    castRange=680,          -- П/В
+   windup=0.55,            -- [TRIAL_PARAM] видимая подготовка и телеграф направления перед броском шишки
    bounceRadius=650,       -- [TRIAL_PARAM] поиск следующего героя при отскоке
    maxLineDistance=1200,   -- [TRIAL_PARAM] предел прямой линии до промаха
    hitRadius=75,           -- [TRIAL_PARAM] радиус перехвата линейного снаряда героем
@@ -75,11 +76,20 @@ local Forest={
    },
   },
  },
- runtime={timers={},activeProjectiles={},activeBushwhacks={},tempTrees={},hoodNext={},bushwhackNext={},eventTokens={}},
+ runtime={timers={},activeProjectiles={},activeWindups={},activeBushwhacks={},tempTrees={},hoodNext={},bushwhackNext={},eventTokens={}},
 }
 
 local C=Forest.cfg
 local SESSION="forest"
+
+local function cleanupWindup(wRec)
+ if not wRec or wRec.cleaned then return false end
+ wRec.cleaned=true
+ Forest.runtime.activeWindups[wRec]=nil
+ if wRec.cancel then pcall(wRec.cancel) wRec.cancel=nil end
+ if wRec.teleFx then E.cutParticle(wRec.teleFx,true) wRec.teleFx=nil end
+ return true
+end
 
 local function cleanupProjectile(projRec)
  if not projRec or projRec.cleaned then return false end
@@ -367,13 +377,59 @@ function Forest.castPineconeBounce(caster,initialHero,ignoreOnceFlag)
 
  caster.wcPineconeShotUsed=true
  local origin=E.getPos(caster)
- local dir=E.flatDir(origin,E.getPos(target))
- if caster.FaceTowards then caster:FaceTowards(E.toVector(E.getPos(target))) end
+ local targetPos=E.getPos(target)
+ local dir=E.flatDir(origin,targetPos)
+ if caster.FaceTowards then caster:FaceTowards(E.toVector(targetPos)) end
  if caster.StartGesture then pcall(function() caster:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
  E.playSound(C.assets.sounds.pineconeCast,caster,origin)
 
- local projRec=launchLinearPinecone(origin,dir.x,dir.y,nil,caster,teamNum,0)
- return true,"Шишка выпустила линейный отскакивающий снаряд (до первого промаха)",projRec
+ local windup=C.pinecone.windup or 0.55
+ local previewDist=math.min(C.pinecone.maxLineDistance or 1200,math.max(120,E.dist2D(origin,targetPos)))
+ local teleEnd=E.toVector({x=origin.x+dir.x*previewDist,y=origin.y+dir.y*previewDist,z=origin.z})
+ -- UNVERIFIED_L3: darkmoon_generic_aoe.vpcf CP0/CP1 semantics for directional windup telegraph require live check.
+ local teleFx=E.createParticle(C.assets.particles.telegraph,origin,nil,C.pinecone.hitRadius or 75,SESSION)
+ if teleFx and ParticleManager then
+  ParticleManager:SetParticleControl(teleFx,0,E.toVector(origin))
+  ParticleManager:SetParticleControl(teleFx,1,teleEnd)
+ end
+ local wRec={
+  owner=caster,
+  teleFx=teleFx,
+  dir=dir,
+  origin=origin,
+  cleaned=false,
+  cancel=nil,
+  projRec=nil,
+ }
+ Forest.runtime.activeWindups[wRec]=true
+ local launchAt=E.now()+windup
+ wRec.cancel=E.scheduleTimer(Forest.runtime.timers,0.05,function()
+  if wRec.cleaned then return nil end
+  local stunned=(caster.IsStunned and caster:IsStunned()) or (caster.IsHexed and caster:IsHexed())
+  if not E.isAlive(caster) or stunned then
+   cleanupWindup(wRec)
+   return nil
+  end
+  if E.now()<launchAt then return 0.05 end
+  local launchOrigin=E.getPos(caster)
+  cleanupWindup(wRec)
+  wRec.projRec=launchLinearPinecone(launchOrigin,dir.x,dir.y,nil,caster,teamNum,0)
+  return nil
+ end,function()
+  cleanupWindup(wRec)
+ end,SESSION)
+ return true,"Шишка готовит линейный отскакивающий снаряд (до первого промаха)",wRec
+end
+
+function Forest.onUnitDied(u)
+ if not u then return end
+ Forest.runtime.hoodNext[u]=nil
+ Forest.runtime.bushwhackNext[u]=nil
+ local ws={}
+ for wRec in pairs(Forest.runtime.activeWindups) do
+  if wRec.owner==u then ws[#ws+1]=wRec end
+ end
+ for i=1,#ws do cleanupWindup(ws[i]) end
 end
 
 -- Captain Hoodwink (§2.9): Acorn Shot bounces heal allied enemies (never heroes);
@@ -474,6 +530,10 @@ function Forest.castBushwhack(hoodwink,targetHero)
 end
 
 function Forest.clearAll()
+ local ws={}
+ for wRec in pairs(Forest.runtime.activeWindups) do ws[#ws+1]=wRec end
+ for i=1,#ws do cleanupWindup(ws[i]) end
+ Forest.runtime.activeWindups={}
  local projs={}
  for rec in pairs(Forest.runtime.activeProjectiles) do projs[#projs+1]=rec end
  for i=1,#projs do cleanupProjectile(projs[i]) end
@@ -503,7 +563,7 @@ end
 
 function Forest.buildDefinition()
  return {
-  id=C.encounter.id,title=C.encounter.title,kind="normal",
+  id=C.encounter.id,title=C.encounter.title,kind="normal",useActDensity=true,
   duration=C.encounter.duration,pool=C.encounter.pool,captain="hoodwink",captainAt=C.encounter.captainAt,
   limits={maxTotalEnemies=C.encounter.maxTotalEnemies,perKindCap={hoodwink=2}},
   onStart=function(manager,state)
@@ -511,8 +571,7 @@ function Forest.buildDefinition()
    local tok=manager.events:on("unit_died",function(ev)
     local d=ev.data or {}
     if d.unit then
-     Forest.runtime.hoodNext[d.unit]=nil
-     Forest.runtime.bushwhackNext[d.unit]=nil
+     Forest.onUnitDied(d.unit)
     end
     -- §2.9 [И]: Mushroom death cloud is EXCLUDED — mushrooms are plain melee creeps with zero abilities.
    end)
@@ -520,7 +579,7 @@ function Forest.buildDefinition()
 
    manager:queueGroup({groupId="forest_start",waveIndex=0,count=C.encounter.initialWaveCount+(state.participants or 1),pool=C.encounter.pool,category="ordinary",telegraphed=true})
    manager:scheduleCaptain("hoodwink",C.encounter.captainAt)
-   manager:setReinforcementPolicy({enabled=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
+   manager:setReinforcementPolicy({enabled=true,useActDensity=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=state.liveCap or C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()

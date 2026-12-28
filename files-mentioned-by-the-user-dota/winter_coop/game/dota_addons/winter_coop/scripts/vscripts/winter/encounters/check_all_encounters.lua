@@ -616,15 +616,36 @@ return function()
    assert(sleepB._hp==500,"Sleeping small bear (start 100 + 40*10) must restore strictly to sleep cap 500, got "..tostring(sleepB._hp))
    assert(awakeB._hp==300,"Clap must NEVER heal awake allied bear")
 
-   -- (11i) Forest: Linear non-homing pinecone miss + Hoodwink temp tree & Bushwhack
+   -- (11i) Forest: Telegraphed windup + Linear non-homing pinecone miss + cancel on death + Hoodwink temp tree & Bushwhack
    allUnits={} fxRecs={} dmgLog={}
    local pUnit=mkU("pinecone",3,0,0)
    local pHero=mkU("hero",2,400,0,{isHero=true,hp=1000,maxHp=1000})
    allUnits={pUnit,pHero}
    assert(Forest.castPineconeBounce(pUnit,pHero,true))
-   pHero._pos=mkVec(400,350,128) -- dodge sideways after launch!
-   adv(2.0,0.03)
+   local sawTele=false
+   for _,rec in pairs(fxRecs) do if rec.path==Forest.cfg.assets.particles.telegraph then sawTele=true end end
+   assert(sawTele,"Pinecone windup must show telegraph VFX")
+   pHero._pos=mkVec(400,350,128) -- dodge sideways before/after launch!
+   adv((Forest.cfg.pinecone.windup or 0.55)+2.0,0.03)
+   local sawProj=false
+   for _,rec in pairs(fxRecs) do if rec.path==Forest.cfg.assets.particles.pineconeProj then sawProj=true end end
+   assert(sawProj,"Pinecone must launch linear projectile after windup")
    assert(#dmgLog==0,"Non-homing linear pinecone must MISS when hero dodges sideways")
+   -- Telegraph cancel on death during windup: no projectile launched and telegraph destroyed
+   fxRecs={}
+   local pDead=mkU("pinecone",3,0,0)
+   assert(Forest.castPineconeBounce(pDead,pHero,true))
+   pDead._alive=false
+   adv(0.15,0.05)
+   for _,rec in pairs(fxRecs) do
+    if rec.path==Forest.cfg.assets.particles.telegraph then
+     assert(rec.destroyed,"Pinecone telegraph must be destroyed on caster death during windup")
+    end
+   end
+   adv((Forest.cfg.pinecone.windup or 0.55)+0.5,0.05)
+   local sawDeadProj=false
+   for _,rec in pairs(fxRecs) do if rec.path==Forest.cfg.assets.particles.pineconeProj then sawDeadProj=true end end
+   assert(not sawDeadProj,"Dead pinecone during windup must never launch a projectile")
    local hoodU=mkU("hoodwink",3,0,0,{captain=true})
    assert(Forest.castBushwhack(hoodU,pHero)==false,"Bushwhack must fail with no real tree near hero")
    local _,_,tRec=Forest.castHealingAcorn(hoodU,pHero._pos)
@@ -637,6 +658,92 @@ return function()
   package.loaded["winter.wardrobe"]=origWardrobe
   for k,v in pairs(origG) do rawset(_G,k,v) end
   if not okB then error(errB) end
+ end
+
+ -- 12. Black-box Manager + AIDirector density test in Act II (liveCap=100) and Act III (liveCap=120)
+ do
+  local AIDirector=require("winter.ai.director")
+  local function runActDensityTest(actNum,expectedCap)
+   local simTime=100.0
+   local queuedLog={}
+   local mockArena={center={x=0,y=0,z=0},foes={},pending={},units={},rejectNext=0}
+   function mockArena.clear()
+    mockArena.foes={} mockArena.pending={} mockArena.units={}
+   end
+   function mockArena.queue(trial,n,index,team,t,captain,meta)
+    local actual=math.max(0,n-mockArena.rejectNext)
+    mockArena.rejectNext=0
+    local gid=meta and meta.groupId or nil
+    queuedLog[#queuedLog+1]={count=actual,requested=n,waveIndex=index,groupId=gid,t=t}
+    for i=1,actual do
+     mockArena.pending[#mockArena.pending+1]={kind=captain or (trial.pool and trial.pool[1]) or "troll_melee",at=t+2}
+    end
+    return actual
+   end
+   function mockArena.update(team,t)
+    for i=#mockArena.pending,1,-1 do
+     if t>=mockArena.pending[i].at then
+      local q=table.remove(mockArena.pending,i)
+      mockArena.foes[#mockArena.foes+1]={wc=q.kind,winterFoe=true,alive=true,IsAlive=function(s) return s.alive end,IsNull=function() return false end}
+     end
+    end
+   end
+   local runState={act=actNum,phase="fight",round=1}
+   local mgr=Manager.new({arena=mockArena,run=Run,runState=runState,team={},timeFn=function() return simTime end,traceEnabled=false})
+   local aiDir=mgr:useAIDirector(true)
+   aiDir.cfg.decisionCadence=0
+   local def=Trolls.buildDefinition()
+   assert(def.useActDensity==true,"Normal encounter definitions must enable useActDensity=true")
+   local st=mgr:start(def,2,simTime)
+   assert(st.liveCap==expectedCap,"Act "..actNum.." liveCap must be "..expectedCap..", got "..tostring(st.liveCap))
+   -- Simulate partial arena placement on wave 0 check via direct queueGroup test
+   local beforePrimary=mgr:getWorldSnapshot(true).primarySpawned
+   mockArena.rejectNext=2
+   local placed=mgr:queueGroup({groupId="partial_test",waveIndex=99,count=5,pool=def.pool,category="ordinary"})
+   local snapAfterPartial=mgr:getWorldSnapshot(true)
+   assert(placed==3 and snapAfterPartial.primarySpawned==beforePrimary+3,
+    "primarySpawned must match actualQueued (3), not requested (5)")
+   assert((snapAfterPartial.spawnRejections.arena_queue_unplaced or 0)>=2,
+    "Unplaced arena queue entries must be recorded in spawnRejections")
+   -- Flush opening wave and drive AIDirector across multiple RISE waves
+   simTime=simTime+3
+   mgr:update(simTime)
+   local peakLoad=0
+   local dirWaveNums={}
+   local dirGroupIds={}
+   for step=1,5 do
+    aiDir:forcePacingState(AIDirector.STATES.RISE,simTime)
+    simTime=simTime+11
+    mgr:update(simTime)
+    simTime=simTime+3
+    mgr:update(simTime)
+    local snap=mgr:getWorldSnapshot(true)
+    local load=snap.enemyCount+snap.pendingCount
+    if load>peakLoad then peakLoad=load end
+    assert(load<=expectedCap,"Act "..actNum.." live+pending ("..load..") must NEVER exceed cap "..expectedCap)
+    -- Kill a few foes between later steps to verify unique sequential waves fill up to cap again
+    for k=1,math.min(12,#mockArena.foes) do
+     mockArena.foes[#mockArena.foes]=nil
+    end
+   end
+   for _,q in ipairs(queuedLog) do
+    if q.groupId and q.groupId:match("^dir_") then
+     assert(not dirGroupIds[q.groupId],"Duplicate Director groupId: "..tostring(q.groupId))
+     dirGroupIds[q.groupId]=true
+     dirWaveNums[#dirWaveNums+1]=q.waveIndex
+    end
+   end
+   assert(peakLoad>64,"Act "..actNum.." Manager+AIDirector must exceed legacy 64 cap (peak="..peakLoad..")")
+   assert(#dirWaveNums>=2,"Act "..actNum.." must trigger at least 2 distinct Director waves, got "..#dirWaveNums)
+   for i=2,#dirWaveNums do
+    assert(dirWaveNums[i]>dirWaveNums[i-1],"Director waveIndex must strictly increment: "..tostring(dirWaveNums[i-1]).." -> "..tostring(dirWaveNums[i]))
+   end
+   mgr:abort("test_done")
+  end
+  runActDensityTest(2,100)
+  runActDensityTest(3,120)
+  -- Verify Run.trials wolf & ghost also carry useActDensity=true
+  assert(Run.trials[1].useActDensity==true and Run.trials[2].useActDensity==true,"Run.trials wolf & ghost must set useActDensity=true")
  end
 
  print("[WC] all 9 normal encounters self-test passed")

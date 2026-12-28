@@ -4,8 +4,8 @@ local Run = {}
 
 -- Legacy 2-trial fallback retained for backward compatibility with Run.test() and quick tests.
 Run.trials = {
- { title = "Волчья стая", kind = "wolf", pool = { "wolf", "vhoul", "alpha", "wolf", "vhoul" }, captain = "blood", base = 3, extra = 2, ice = 0 },
- { title = "Духи зимней ночи", kind = "ghost", pool = { "ghost", "ghost", "wraith" }, captain = "prophet", base = 3, extra = 2, ice = 0 },
+ { title = "Волчья стая", kind = "wolf", pool = { "wolf", "vhoul", "alpha", "wolf", "vhoul" }, captain = "blood", base = 3, extra = 2, ice = 0, useActDensity = true },
+ { title = "Духи зимней ночи", kind = "ghost", pool = { "ghost", "ghost", "wraith" }, captain = "prophet", base = 3, extra = 2, ice = 0, useActDensity = true },
 }
 
 -- R6 3-Act campaign template (12 combat/event milestones + mandatory Act II Duel Tournament).

@@ -456,7 +456,7 @@ end
 
 function Bears.buildDefinition()
  return {
-  id=C.encounter.id,title=C.encounter.title,kind="normal",
+  id=C.encounter.id,title=C.encounter.title,kind="normal",useActDensity=true,
   duration=C.encounter.duration,pool=C.encounter.pool,captain="ursa",captainAt=C.encounter.captainAt,
   limits={maxTotalEnemies=C.encounter.maxTotalEnemies,perKindCap={ursa=2}},
   onStart=function(manager,state)
@@ -468,7 +468,7 @@ function Bears.buildDefinition()
    Bears.runtime.eventTokens[#Bears.runtime.eventTokens+1]={kind="unit_died",token=tok}
    manager:queueGroup({groupId="bears_start",waveIndex=0,count=C.encounter.initialWaveCount+(state.participants or 1),pool=C.encounter.pool,category="ordinary",telegraphed=true})
    manager:scheduleCaptain("ursa",C.encounter.captainAt)
-   manager:setReinforcementPolicy({enabled=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
+   manager:setReinforcementPolicy({enabled=true,useActDensity=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=state.liveCap or C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()

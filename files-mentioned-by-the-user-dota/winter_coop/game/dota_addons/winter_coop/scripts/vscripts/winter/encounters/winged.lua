@@ -352,7 +352,7 @@ end
 
 function Winged.buildDefinition()
  return {
-  id=C.encounter.id,title=C.encounter.title,kind="normal",
+  id=C.encounter.id,title=C.encounter.title,kind="normal",useActDensity=true,
   duration=C.encounter.duration,pool=C.encounter.pool,captain="hawk_main",captainAt=C.encounter.captainAt,
   limits={maxTotalEnemies=C.encounter.maxTotalEnemies,perKindCap={hawk_main=2,wildwing_ripper=5}},
   onStart=function(manager,state)
@@ -372,7 +372,7 @@ function Winged.buildDefinition()
    Winged.runtime.eventTokens[#Winged.runtime.eventTokens+1]={kind="unit_died",token=tok}
    manager:queueGroup({groupId="winged_start",waveIndex=0,count=C.encounter.initialWaveCount+(state.participants or 1),pool=C.encounter.pool,category="ordinary",telegraphed=true})
    manager:scheduleCaptain("hawk_main",C.encounter.captainAt)
-   manager:setReinforcementPolicy({enabled=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
+   manager:setReinforcementPolicy({enabled=true,useActDensity=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=state.liveCap or C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()

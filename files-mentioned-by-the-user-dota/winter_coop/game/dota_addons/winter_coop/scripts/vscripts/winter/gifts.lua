@@ -222,6 +222,13 @@ function M:OnAttack(e)
 end
 function M:OnAttackFail(e)
  if IsServer() and e.attacker==self.h and self.kind==B then self.jinPending=nil end
+ if IsServer() and e.attacker==self.h and self.kind==D then
+  if e.record~=nil and self.shots and self.shots[e.record] then
+   self.shots[e.record]=nil
+  else
+   self.pendingArrow=nil
+  end
+ end
  if IsServer() and e.attacker==self.h and self.bombs and self.bombs[e.record] then self.bombs[e.record].failed=true end
 end
 function M:GetModifierAttackPointConstant()
@@ -235,12 +242,8 @@ function M:OnAttackStart(e)
  if self.kind==D then
   local a=skill(h,"drow_ranger_frost_arrows")
   local isIce=(a and (a:GetAutoCastState() or h:GetCurrentActiveAbility()==a) and a:IsFullyCastable()) and true or false
-  local t=now()
-  self.pendingArrows=self.pendingArrows or {}
-  local q=self.pendingArrows
-  while #q>0 and (t-(q[1].at or t))>1.5 do table.remove(q,1) end
-  if #q>=16 then table.remove(q,1) end
-  q[#q+1]={ice=isIce,at=t}
+  -- Single latest-windup record: repeated OnAttackStart overwrites cancelled stutter-step windups cleanly.
+  self.pendingArrow={ice=isIce,at=now()}
  end
 end
 function M:OnAttackLanded(e)
@@ -523,7 +526,13 @@ end
 function M:OnIntervalThink()
  local h,t=self.h,now()
  local prevT=self._lastThinkAt
- local thinkDt=(prevT and (t-prevT)>=1e-6) and math.min(0.25,t-prevT) or (self._thinkInterval or 0.2)
+ local thinkDt
+ if prevT then
+  local elapsed=t-prevT
+  thinkDt=(elapsed<1e-6) and 0 or math.min(0.25,elapsed)
+ else
+  thinkDt=self._thinkInterval or 0.2
+ end
  self._lastThinkAt=t
  if self.kind=="lycan" then
   if h and h.wcOutfit then require("winter.wardrobe").hide(h,h:HasModifier("modifier_lycan_shapeshift")) end
@@ -563,23 +572,33 @@ function M:OnIntervalThink()
   end
   local curseDpsBonus=sfStat(h,"silencer_1")
   if curseDpsBonus>0 and live(h) then
-   local curseAb=skill(h,"silencer_curse_of_the_silent") or skill(h,"silencer_arcane_curse")
-   local noProcFlags=(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0)
-   R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
-    if live(v) and not (v.IsMagicImmune and v:IsMagicImmune()) and v.FindModifierByName then
-     local cMod=v:FindModifierByName("modifier_silencer_curse_of_the_silent")
-     if cMod and (not cMod.GetCaster or cMod:GetCaster()==h) then
-      pcall(ApplyDamage,{victim=v,attacker=h,ability=curseAb,damage=curseDpsBonus*thinkDt,damage_type=DAMAGE_TYPE_MAGICAL,damage_flags=noProcFlags})
+   self._curseScanAccum=(self._curseScanAccum or 0)+thinkDt
+   if self._curseScanAccum>=0.2-1e-6 then
+    local scanDt=self._curseScanAccum
+    self._curseScanAccum=0
+    local curseAb=skill(h,"silencer_curse_of_the_silent") or skill(h,"silencer_arcane_curse")
+    local noProcFlags=(rawget(_G,"DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION") or 0)+(rawget(_G,"DOTA_DAMAGE_FLAG_REFLECTION") or 0)
+    R.foes(h,h:GetAbsOrigin(),FIND_UNITS_EVERYWHERE,function(v)
+     if live(v) and not (v.IsMagicImmune and v:IsMagicImmune()) and v.FindModifierByName then
+      local cMod=v:FindModifierByName("modifier_silencer_curse_of_the_silent")
+      if cMod and (not cMod.GetCaster or cMod:GetCaster()==h) then
+       pcall(ApplyDamage,{victim=v,attacker=h,ability=curseAb,damage=curseDpsBonus*scanDt,damage_type=DAMAGE_TYPE_MAGICAL,damage_flags=noProcFlags})
+      end
      end
-    end
-   end)
+    end)
+   end
+  else
+   self._curseScanAccum=0
   end
   -- R7 §17.3.11: Silent Army gentle movement extension (+0.25s per 300u, capped at +1.5s, ignores teleports/forced motion)
   if self:has(S,4) and self.global and t<self.global and live(h) and not h:IsCurrentlyHorizontalMotionControlled() then
    local curPos=h:GetAbsOrigin()
    if self.globalLastPos then
     local step=(curPos-self.globalLastPos):Length2D()
-    if step>5 and step<350 then
+    if step>=350 then
+     self.globalLastPos=curPos
+    elseif step>5 then
+     self.globalLastPos=curPos
      self.globalMoveDist=(self.globalMoveDist or 0)+step
      while self.globalMoveDist>=300 and (self.globalExtUsed or 0)<1.5 do
       self.globalMoveDist=self.globalMoveDist-300
@@ -591,8 +610,9 @@ function M:OnIntervalThink()
       end)
      end
     end
+   else
+    self.globalLastPos=curPos
    end
-   self.globalLastPos=curPos
   end
   for u,w in pairs(self.words) do
    if not enemy(u) then R.X.cut(w.fx) self.words[u]=nil

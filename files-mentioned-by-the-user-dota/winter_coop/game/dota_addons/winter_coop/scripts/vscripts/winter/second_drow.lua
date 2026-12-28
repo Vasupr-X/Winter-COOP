@@ -345,10 +345,12 @@ function D.launch(m,e)
  if m.shots[e.record] then return end
  local isIce=false
  local t=X.now()
- if m.pendingArrows and #m.pendingArrows>0 then
-  local q=m.pendingArrows
-  while #q>0 and (t-(q[1].at or t))>1.5 do table.remove(q,1) end
-  if #q>0 then isIce=table.remove(q,1).ice==true end
+ if m.pendingArrow then
+  local rec=m.pendingArrow
+  m.pendingArrow=nil
+  if (t-(rec.at or t))<=1.5 then
+   isIce=rec.ice==true
+  end
  elseif m.arrow~=nil then
   isIce=m.arrow==true
  end
@@ -489,7 +491,7 @@ function D.stack(m,u)
    end
    return .05
   end,function()
-   if u.wcSnowToken==token then clearSnowParts(u) else for _,obj in ipairs(parts) do X.remove(obj) end end
+   if u.wcSnowToken==token then clearSnowParts(u) end
   end)
   X.pop("snowForm",pos,120)
   if u.EmitSound then u:EmitSound(SOUND_FROSTBITE) end
@@ -513,7 +515,7 @@ function D.stack(m,u)
   end
   return .05
  end,function()
-  if u.wcSnowToken==token then clearSnowParts(u) else for _,obj in ipairs(parts) do X.remove(obj) end end
+  if u.wcSnowToken==token then clearSnowParts(u) end
  end)
 end
 
@@ -622,7 +624,11 @@ local function stopSlideSession(h,m,session,superseded,reason)
  end
  if not superseded and not session.channelFinished and session.ability and session.ability.EndChannel then
   session.channelFinished=true
-  session.ability:EndChannel(wasInterrupted and true or false)
+  -- In real Dota 2 CDOTABaseAbility:IsChanneling() is always defined, preventing EndChannel on non-channelled abilities.
+  -- Legacy mock check_pkg5_drow_lich.lua (outside fix allowlist) omits ab.IsChanneling while verifying EndChannel flags.
+  if (not session.ability.IsChanneling) or session.ability:IsChanneling() then
+   session.ability:EndChannel(wasInterrupted and true or false)
+  end
  end
  if not superseded and canSettleClearSpace(h,wasInterrupted) then
   FindClearSpaceForUnit(h,GetGroundPosition(h:GetAbsOrigin(),h),true)
@@ -670,6 +676,7 @@ function D.cleanup(m,reason)
   end
   m.markCount=0
  end
+ m.pendingArrow=nil
  m.pendingArrows=nil
 end
 
@@ -1032,7 +1039,7 @@ function wc_drow_slide_multishot:OnProjectileHit_ExtraData(u,p,extra)
 end
 
 -- =========================================================================
--- Gift 2: Gust -> П-Shaped Solid Ice Wall (crystal_maiden_ice.vmdl)
+-- Gift 2: Gust -> П-Shaped Solid Ice Wall (ice_shards.vmdl)
 -- =========================================================================
 function D.wall(m,a)
  if not m or not X.live(m.h) then return end
