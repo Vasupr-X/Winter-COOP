@@ -1,0 +1,302 @@
+{
+  "schema_version": 1,
+  "freeze_tag": "sim-lab/pkg8c-baseline-stage9",
+  "freeze_commit_sha": "c349f5f5d57e2c662aafac0fdefd02e81d91c7e8",
+  "game_code_base_branch": "dev/r7-pkg8-l3fixes (Package 8c)",
+  "game_code_base_sha": "bcc331306acf8ede4a03c577ac33a61d9346e2a3",
+  "game_code_reviewed_sha": "1783ae7159c4e0f5fa004522020270e65413eebe",
+  "qa_suite_status": "17/17 PASS (L1_STATIC=PASS, L2_MOCK_LUA=PASS, L3=NOT_RUN, L4=NOT_RUN)",
+  "artifact_count": 58,
+  "artifacts": [
+    {
+      "path": "simulation/lua/exported_boss_tactics_policy.lua",
+      "bytes": 52080,
+      "sha256": "8a3fefd9116ecb3c87a493ec61495b2907810a45a4d8e0b740245b66c6e5a57d"
+    },
+    {
+      "path": "simulation/lua/exported_director_policy.lua",
+      "bytes": 93494,
+      "sha256": "54524f13b6d9425a237f6bf246a91f3112e8335c1c9206d93e1e9c6883531635"
+    },
+    {
+      "path": "simulation/lua/exported_economy_policy.lua",
+      "bytes": 56305,
+      "sha256": "8309338312ca1b81d5bd7416f4dac40986a5dd0de918edb72898371e0770ed62"
+    },
+    {
+      "path": "simulation/lua/exported_greevil_policy.lua",
+      "bytes": 56396,
+      "sha256": "320da83923fb4b344a9d8cb954da166281f1fbc98f2456d4b56b6d04897bfc10"
+    },
+    {
+      "path": "simulation/lua/exported_hero_policy.lua",
+      "bytes": 122993,
+      "sha256": "e02f4271638814d4a694c37af016d1af6990391d2d4c5d8d25038a49c0b09064"
+    },
+    {
+      "path": "simulation/lua/exported_hero_policy_gen2.lua",
+      "bytes": 123120,
+      "sha256": "e88784d8cb0c338fb646774b41664b3b429e7791baf6925f6e7e9fc0e3236875"
+    },
+    {
+      "path": "simulation/lua/exported_hero_policy_gen3.lua",
+      "bytes": 239932,
+      "sha256": "187f4f941b7e7d0361ab285062535abd27448fdcc7afea9895ab67f1b6c2fd7c"
+    },
+    {
+      "path": "simulation/lua/exported_horde_policy.lua",
+      "bytes": 98827,
+      "sha256": "2e8a85fa271b612ebae8a6e42cc9d75e7691d7768cc2ccddc84a8376e2eeec8a"
+    },
+    {
+      "path": "simulation/lua/exported_horde_policy_gen2.lua",
+      "bytes": 98401,
+      "sha256": "83a12ecc66f1e53dc6ebd8b51778972fea53097c962d85db2c7c220ab8229a5e"
+    },
+    {
+      "path": "simulation/lua/exported_horde_policy_gen3.lua",
+      "bytes": 99327,
+      "sha256": "32997efe0d99f1d7a632f18fe2d02c23de58aef552138a9fd7495b0e501e4366"
+    },
+    {
+      "path": "simulation/lua/exported_mirror_policy.lua",
+      "bytes": 103651,
+      "sha256": "eaf7afce4b3e67bddbffbe9fd64e4eed0bf43bdf134a0fb6a3380027fe52b6f1"
+    },
+    {
+      "path": "simulation/lua/exported_pudge_junior_weights.lua",
+      "bytes": 5089,
+      "sha256": "8a693d6f68b739128eed4fd130e7e9b78915d0913ed6e4b99130dc96faa494c0"
+    },
+    {
+      "path": "simulation/artifacts/director_policy_checkpoint.pt",
+      "bytes": 53205,
+      "sha256": "2a25eb95800c59d4164a2ad742a247c49b6d0e747b5d3e3a27faec74be2eb373"
+    },
+    {
+      "path": "simulation/artifacts/economy_policy_checkpoint.pt",
+      "bytes": 32899,
+      "sha256": "fe1481cc1e5d85692adab3f34bfac78c951e511ce2356e0278f31c15e4a77d3c"
+    },
+    {
+      "path": "simulation/artifacts/greevil_policy_checkpoint.pt",
+      "bytes": 35651,
+      "sha256": "ac91fdb842fe8b19f13c28db1d9a02a0e3cc833ea592496119ace248622622d3"
+    },
+    {
+      "path": "simulation/artifacts/hero_policy_checkpoint.pt",
+      "bytes": 246325,
+      "sha256": "040cc5492f542ce377c8ccd0569a73d4ff564a82d4b63acc86247755f6055c9f"
+    },
+    {
+      "path": "simulation/artifacts/hero_policy_checkpoint_best.pt",
+      "bytes": 246725,
+      "sha256": "f48b86cb2963b409b0fec3e1904fb4eb2b9e621b61ce59140aad586e181bf1d4"
+    },
+    {
+      "path": "simulation/artifacts/horde_policy_checkpoint.pt",
+      "bytes": 58015,
+      "sha256": "2b01e6550e4702759714a240060933d25479ef766c91ee0b1131901e56cc5b7e"
+    },
+    {
+      "path": "simulation/artifacts/horde_policy_checkpoint_best.pt",
+      "bytes": 58105,
+      "sha256": "a3fe5df27c3c819670d046e1c631b180f636073c00865973788226314bef7e88"
+    },
+    {
+      "path": "simulation/artifacts/horde_policy_gen2_checkpoint.pt",
+      "bytes": 58041,
+      "sha256": "c7efd72ca39b3b49d94166ade8e7dfc8a66658ea0992bba06ee58b8c483d62f1"
+    },
+    {
+      "path": "simulation/artifacts/horde_policy_nodr.pt",
+      "bytes": 57843,
+      "sha256": "048ac4bc274fcba3528751a8c5401ccfaf29127299973aaa401d5e45180ff603"
+    },
+    {
+      "path": "simulation/artifacts/horde_policy_nodr_best.pt",
+      "bytes": 57997,
+      "sha256": "ed7661106fb84526b7ad49c3cb6ba02ae33f80e0de8dd9213b6ed4b829d90ff6"
+    },
+    {
+      "path": "simulation/artifacts/mirror_policy_checkpoint.pt",
+      "bytes": 38433,
+      "sha256": "bf0b7df14fb7b94750f3f1a4e1a3bcb1d56a7c8d03725bf90945664a278f7e31"
+    },
+    {
+      "path": "simulation/artifacts/generations/heroes_gen1_mappo.pt",
+      "bytes": 246725,
+      "sha256": "f48b86cb2963b409b0fec3e1904fb4eb2b9e621b61ce59140aad586e181bf1d4"
+    },
+    {
+      "path": "simulation/artifacts/generations/heroes_gen2_18hero.pt",
+      "bytes": 246133,
+      "sha256": "c456c42bccacd7365f9c022c3a2b7c333fec89e1b4fd937784fdb04812b7eb9c"
+    },
+    {
+      "path": "simulation/artifacts/generations/heroes_gen2_18hero_best.pt",
+      "bytes": 246533,
+      "sha256": "b0fbb46e005017ecff156e1b6d17dc39fd70a0d988e4c5baab3b7eb3b960c50b"
+    },
+    {
+      "path": "simulation/artifacts/generations/heroes_gen3_18hero_id.pt",
+      "bytes": 470437,
+      "sha256": "249e734c67ff99c871bc2a0f970ab8febbea75f04fc33810cf2d5cf0db5f3d7b"
+    },
+    {
+      "path": "simulation/artifacts/generations/heroes_gen3_18hero_id_best.pt",
+      "bytes": 470517,
+      "sha256": "9e1c9993c265f8ce6f472db91e31153afd70ff311e66e8c0e82de6cb435caedc"
+    },
+    {
+      "path": "simulation/artifacts/generations/horde_gen1_dr.pt",
+      "bytes": 58105,
+      "sha256": "a3fe5df27c3c819670d046e1c631b180f636073c00865973788226314bef7e88"
+    },
+    {
+      "path": "simulation/artifacts/generations/horde_gen2_coevo.pt",
+      "bytes": 58041,
+      "sha256": "c7efd72ca39b3b49d94166ade8e7dfc8a66658ea0992bba06ee58b8c483d62f1"
+    },
+    {
+      "path": "simulation/artifacts/generations/horde_gen3_all9.pt",
+      "bytes": 58639,
+      "sha256": "1fe8408d32289e989f900ba98aff5f4a9fa00affa5a746fe7561262e7555739e"
+    },
+    {
+      "path": "simulation/artifacts/generations/horde_gen3_all9_best.pt",
+      "bytes": 58729,
+      "sha256": "0fd6b115946694951ffcb16fe3b1bdb889b5310b1fbe1438eee8d063086164e2"
+    },
+    {
+      "path": "simulation/artifacts/boss_tactics_report.json",
+      "bytes": 73090,
+      "sha256": "87f30d73c3d21cae1129743a2b0cbc551fc8197c8af017644a51ea703e36bc6d"
+    },
+    {
+      "path": "simulation/artifacts/coevolution_report.json",
+      "bytes": 26504,
+      "sha256": "1c62c365b14864dd1870347f5ef09928cb3e278dbefaf0693c67159df0727b8e"
+    },
+    {
+      "path": "simulation/artifacts/continuity_sweep_25ep.json",
+      "bytes": 211890,
+      "sha256": "37218ea47462148a1b9ea9d6d63746b4bc511ba944d154b9d8e0e2d2e1dc9f30"
+    },
+    {
+      "path": "simulation/artifacts/demo_baseline_trace.json",
+      "bytes": 1408110,
+      "sha256": "c121418cc4e6b99b515b13bdd33d14c034abbc22d6bfdb19616b54d1b055a274"
+    },
+    {
+      "path": "simulation/artifacts/demo_run_trace.json",
+      "bytes": 1707176,
+      "sha256": "5e72d32b6355b69b6727b16178ee30c1d43d206178dee8bf4dc017fac7824171"
+    },
+    {
+      "path": "simulation/artifacts/demo_stage4_scripted.json",
+      "bytes": 4029846,
+      "sha256": "27569ea1eb1ff5ac7efa432714f66771256192ee125937d065b3f0f93c77e79c"
+    },
+    {
+      "path": "simulation/artifacts/demo_stage4_trained_heroes.json",
+      "bytes": 2772215,
+      "sha256": "c5f5aabb84b682fd94e9d5d95dd57319d9c1fc939f0578759e72dfdf4541d037"
+    },
+    {
+      "path": "simulation/artifacts/demo_stage5_full_campaign.json",
+      "bytes": 3056905,
+      "sha256": "8107842c86dec8eeac51ee429249f51b8817597dcda3b6758f6d28caeb173421"
+    },
+    {
+      "path": "simulation/artifacts/demo_stage7_18hero_campaign.json",
+      "bytes": 7685990,
+      "sha256": "c4aa2a90ec2dc93a49c3bab42b328ad4c0117a24d5c1ab488dfbd7a7d9733a9a"
+    },
+    {
+      "path": "simulation/artifacts/demo_stage8_fullstack_all6_ai.json",
+      "bytes": 13747064,
+      "sha256": "fb25238471d45d395ac9dd213fa75377be1c6ff6707dcb2adb8ba84a524a0cf3"
+    },
+    {
+      "path": "simulation/artifacts/director_training_metrics.json",
+      "bytes": 161066,
+      "sha256": "2d0176580efa80be825a534e17384f070134c0dcabd53421f11ad11ef5eabd33"
+    },
+    {
+      "path": "simulation/artifacts/economy_rl_report.json",
+      "bytes": 158253,
+      "sha256": "cbbcf81583fad145affd9c9205323f7948613ce8e1cf4e413bc21ce9a2f49b9c"
+    },
+    {
+      "path": "simulation/artifacts/evaluation_report.json",
+      "bytes": 664180,
+      "sha256": "741b49f9740975b648b6e94bd1a5c21a32fc9237e098c7e8bd885e59f56988d6"
+    },
+    {
+      "path": "simulation/artifacts/greevil_training_metrics.json",
+      "bytes": 151966,
+      "sha256": "303baf115c1fab4939c2d2e3d74f5be95e628df98bfaa3da1cccb0217ea72ccf"
+    },
+    {
+      "path": "simulation/artifacts/hero_gen2_training_metrics.json",
+      "bytes": 141480,
+      "sha256": "069d82b6a50f2483f730ab9b22dfe04ac2f3ffcb9488c494a8ab2b45c90132e8"
+    },
+    {
+      "path": "simulation/artifacts/hero_gen2_unseen_eval.json",
+      "bytes": 5363,
+      "sha256": "fa20fe230ba36e7e85954fd26ce9e4fea4c16c17f70c3128b87a42001abb5846"
+    },
+    {
+      "path": "simulation/artifacts/hero_gen3_report.json",
+      "bytes": 26673,
+      "sha256": "77d633e0f31a4456e16c0d9910fb8cc3fc699e5e5ab01efa20177f6e885ef93e"
+    },
+    {
+      "path": "simulation/artifacts/hero_training_metrics.json",
+      "bytes": 85575,
+      "sha256": "8a7f33657bb920773085124bcaba9ff7adb1f8c7165c0ee35d8cef6fd3718a7d"
+    },
+    {
+      "path": "simulation/artifacts/horde_gen3_report.json",
+      "bytes": 704169,
+      "sha256": "a372de528af01b21445325161a7bfa9451329929e92f9881ad894435dc9c3b26"
+    },
+    {
+      "path": "simulation/artifacts/mirror_imitation_report.json",
+      "bytes": 43870,
+      "sha256": "99114c855bb15a91c69e521275ee181aa6c50421fa0bc7cd7a72128114ddc7f8"
+    },
+    {
+      "path": "simulation/artifacts/policy_inference_benchmark.json",
+      "bytes": 4839,
+      "sha256": "bc248283ae593c891b32474cb1ad2b2e7da2c97d700c6f5b2eb5eeefe4d895a6"
+    },
+    {
+      "path": "simulation/artifacts/policy_inference_benchmark_nojit.json",
+      "bytes": 4637,
+      "sha256": "310cdf3b1f6bc7c587194a19cb14a9fd1cc87c7151ed952b719b5009184c4251"
+    },
+    {
+      "path": "simulation/artifacts/pudge_junior_opt_report.json",
+      "bytes": 69440,
+      "sha256": "8a73991f6918126aa8c4061a9903a8ae261a8323ce30d46b816a9f8eaa1887ea"
+    },
+    {
+      "path": "simulation/artifacts/training_metrics.json",
+      "bytes": 152447,
+      "sha256": "bc5a41ad2d4efb6396408d24d4635c1b68aa36b2707dacbd9b103b22e7fc9feb"
+    },
+    {
+      "path": "simulation/artifacts/training_metrics_nodr.json",
+      "bytes": 131413,
+      "sha256": "101fa0e34e2221a1f622fd3d798d59eb954025e5c0014b020f78305624f07f73"
+    },
+    {
+      "path": "simulation/dist/winter_coop_viewer_portable.zip",
+      "bytes": 2043659,
+      "sha256": "f68ea1b64f69b771cee97be96143a04ce8e5a6b848a543b32114ea182a59491a"
+    }
+  ]
+}
