@@ -14,6 +14,9 @@ namespace WinterCoop.DotaBridge
     {
         private const int MAX_HEADER_BYTES = 32768;
         private const int MAX_BODY_BYTES = 2 * 1024 * 1024;
+        private const int MAX_CONCURRENT_CLIENTS = 32;
+        private const int HEADER_DEADLINE_MS = 5000;
+        private const int BODY_DEADLINE_MS = 10000;
         private const int SOCKET_TIMEOUT_MS = 10000;
 
         private sealed class HttpRequest
@@ -35,6 +38,7 @@ namespace WinterCoop.DotaBridge
         private readonly CaptureManager _capture;
         private readonly InputController _input;
         private readonly object _consoleLock = new object();
+        private readonly SemaphoreSlim _clientSlots = new SemaphoreSlim(MAX_CONCURRENT_CLIENTS, MAX_CONCURRENT_CLIENTS);
 
         private TcpListener _listener;
         private Thread _acceptThread;
@@ -110,11 +114,25 @@ namespace WinterCoop.DotaBridge
                     continue;
                 }
 
-                TcpClient captured = client;
-                ThreadPool.QueueUserWorkItem(delegate(object state)
+                if (!_clientSlots.Wait(0))
                 {
-                    HandleClient(captured);
-                });
+                    try { client.Close(); } catch { }
+                    continue;
+                }
+
+                TcpClient captured = client;
+                try
+                {
+                    ThreadPool.QueueUserWorkItem(delegate(object state)
+                    {
+                        HandleClient(captured);
+                    });
+                }
+                catch
+                {
+                    _clientSlots.Release();
+                    try { captured.Close(); } catch { }
+                }
             }
         }
 
@@ -148,9 +166,11 @@ namespace WinterCoop.DotaBridge
 
                     NetworkStream stream = client.GetStream();
                     HttpRequest req;
+                    byte[] leftover;
+                    int contentLength;
                     string parseErr;
                     int parseStatus;
-                    if (!TryReadRequest(stream, clientIp, out req, out parseStatus, out parseErr))
+                    if (!TryReadHeaders(stream, clientIp, out req, out leftover, out contentLength, out parseStatus, out parseErr))
                     {
                         statusCode = parseStatus;
                         SendJsonError(stream, parseStatus, parseErr, null);
@@ -162,7 +182,7 @@ namespace WinterCoop.DotaBridge
                     routeLabel = req.Path;
                     leaseLog = _leases.GetActiveLeaseIdForLog();
 
-                    // Session expiry guard
+                    // Session expiry guard (BEFORE 100 Continue & body read!)
                     if (_security.IsExpired)
                     {
                         statusCode = 503;
@@ -171,13 +191,21 @@ namespace WinterCoop.DotaBridge
                         return;
                     }
 
-                    // Mandatory Bearer Token Auth on EVERY endpoint (constant-time compare)
+                    // Mandatory Bearer Token Auth on EVERY endpoint (constant-time compare, BEFORE 100 Continue & body read!)
                     string authHeader = GetHeader(req, "Authorization");
                     if (!_security.ValidateAuthorizationHeader(authHeader))
                     {
                         statusCode = 401;
                         SendJsonError(stream, 401, "unauthorized", null);
                         LogAudit(clientIp, leaseLog, methodLabel, routeLabel, 401, (int)sw.ElapsedMilliseconds, "bad_token");
+                        return;
+                    }
+
+                    if (!TryReadBody(stream, req, leftover, contentLength, out parseStatus, out parseErr))
+                    {
+                        statusCode = parseStatus;
+                        SendJsonError(stream, parseStatus, parseErr, null);
+                        LogAudit(clientIp, leaseLog, methodLabel, routeLabel, parseStatus, (int)sw.ElapsedMilliseconds, parseErr);
                         return;
                     }
 
@@ -195,11 +223,17 @@ namespace WinterCoop.DotaBridge
             {
                 LogAudit(clientIp, leaseLog, methodLabel, routeLabel, statusCode, (int)sw.ElapsedMilliseconds, "unhandled:" + ex.Message);
             }
+            finally
+            {
+                _clientSlots.Release();
+            }
         }
 
-        private static bool TryReadRequest(NetworkStream stream, string clientIp, out HttpRequest req, out int errorStatus, out string errorCode)
+        private static bool TryReadHeaders(NetworkStream stream, string clientIp, out HttpRequest req, out byte[] leftover, out int contentLength, out int errorStatus, out string errorCode)
         {
             req = null;
+            leftover = new byte[0];
+            contentLength = 0;
             errorStatus = 400;
             errorCode = "bad_request";
 
@@ -207,10 +241,29 @@ namespace WinterCoop.DotaBridge
             byte[] readBuf = new byte[4096];
             int headerEndIndex = -1;
             int headerTotalLen = 0;
+            Stopwatch headerSw = Stopwatch.StartNew();
 
             while (headerEndIndex < 0)
             {
-                int n = stream.Read(readBuf, 0, readBuf.Length);
+                int remaining = HEADER_DEADLINE_MS - (int)headerSw.ElapsedMilliseconds;
+                if (remaining <= 0)
+                {
+                    errorStatus = 408;
+                    errorCode = "header_timeout";
+                    return false;
+                }
+                stream.ReadTimeout = remaining;
+                int n;
+                try
+                {
+                    n = stream.Read(readBuf, 0, readBuf.Length);
+                }
+                catch (IOException)
+                {
+                    errorStatus = 408;
+                    errorCode = "header_timeout";
+                    return false;
+                }
                 if (n <= 0)
                 {
                     errorStatus = 400;
@@ -296,7 +349,6 @@ namespace WinterCoop.DotaBridge
                 return false;
             }
 
-            int contentLength = 0;
             string clStr;
             if (r.Headers.TryGetValue("Content-Length", out clStr) && !string.IsNullOrEmpty(clStr))
             {
@@ -314,26 +366,60 @@ namespace WinterCoop.DotaBridge
                 }
             }
 
+            int bodyStart = headerEndIndex + 4;
+            int alreadyRead = allInitial.Length - bodyStart;
+            if (alreadyRead > 0)
+            {
+                leftover = new byte[alreadyRead];
+                Array.Copy(allInitial, bodyStart, leftover, 0, alreadyRead);
+            }
+
+            req = r;
+            return true;
+        }
+
+        private static bool TryReadBody(NetworkStream stream, HttpRequest req, byte[] leftover, int contentLength, out int errorStatus, out string errorCode)
+        {
+            errorStatus = 400;
+            errorCode = "bad_request";
+
             string expect;
-            if (r.Headers.TryGetValue("Expect", out expect) && expect.IndexOf("100-continue", StringComparison.OrdinalIgnoreCase) >= 0)
+            if (req.Headers.TryGetValue("Expect", out expect) && expect.IndexOf("100-continue", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 byte[] cont = Encoding.ASCII.GetBytes("HTTP/1.1 100 Continue\r\n\r\n");
                 stream.Write(cont, 0, cont.Length);
                 stream.Flush();
             }
 
-            int bodyStart = headerEndIndex + 4;
-            int alreadyRead = allInitial.Length - bodyStart;
-            if (alreadyRead < 0) alreadyRead = 0;
             byte[] body = new byte[contentLength];
-            int copied = Math.Min(alreadyRead, contentLength);
+            int copied = Math.Min(leftover.Length, contentLength);
             if (copied > 0)
             {
-                Array.Copy(allInitial, bodyStart, body, 0, copied);
+                Array.Copy(leftover, 0, body, 0, copied);
             }
+
+            Stopwatch bodySw = Stopwatch.StartNew();
             while (copied < contentLength)
             {
-                int n = stream.Read(body, copied, contentLength - copied);
+                int remaining = BODY_DEADLINE_MS - (int)bodySw.ElapsedMilliseconds;
+                if (remaining <= 0)
+                {
+                    errorStatus = 408;
+                    errorCode = "body_timeout";
+                    return false;
+                }
+                stream.ReadTimeout = remaining;
+                int n;
+                try
+                {
+                    n = stream.Read(body, copied, contentLength - copied);
+                }
+                catch (IOException)
+                {
+                    errorStatus = 408;
+                    errorCode = "body_timeout";
+                    return false;
+                }
                 if (n <= 0)
                 {
                     errorStatus = 400;
@@ -342,8 +428,7 @@ namespace WinterCoop.DotaBridge
                 }
                 copied += n;
             }
-            r.Body = body;
-            req = r;
+            req.Body = body;
             return true;
         }
 
@@ -618,25 +703,26 @@ namespace WinterCoop.DotaBridge
                     return status;
                 }
 
-                // --- Capture (GET /capture; lease required ONLY if saving into a run folder!) ---
+                // --- Capture (GET /capture; lease required when saving into a run folder OR using Netcon dota_jpeg!) ---
                 if (m == "GET" && p == "/capture")
                 {
                     if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
-                    string mode = GetQueryDecoded(req, "mode", "auto");
+                    string mode = (GetQueryDecoded(req, "mode", "auto") ?? "auto").Trim().ToLowerInvariant();
                     string format = GetQueryDecoded(req, "format", "jpeg");
                     int quality = 82;
                     int.TryParse(GetQueryDecoded(req, "quality", "82"), NumberStyles.Integer, CultureInfo.InvariantCulture, out quality);
                     string runId = GetQueryDecoded(req, "run_id", "");
                     string saveName = GetQueryDecoded(req, "name", "");
                     bool wantsSave = (!string.IsNullOrEmpty(saveName) || !string.IsNullOrEmpty(runId));
-                    if (wantsSave)
+                    if (wantsSave || mode == "dota_jpeg")
                     {
                         if (!RequireLease(stream, req, out status)) { note = "lease_denied"; return status; }
                     }
+                    bool allowDotaJpegFallback = _leases.MatchesActiveLease(GetHeader(req, "X-WC-Lease-Id"));
 
                     CaptureResult cr;
                     string capErr;
-                    if (!_capture.CaptureFrame(mode, format, quality, out cr, out status, out capErr))
+                    if (!_capture.CaptureFrame(mode, format, quality, allowDotaJpegFallback, out cr, out status, out capErr))
                     {
                         note = capErr;
                         SendJsonError(stream, status, capErr, null);
@@ -682,7 +768,17 @@ namespace WinterCoop.DotaBridge
                     string map = JsonUtil.GetString(body, "map", "");
                     int width = JsonUtil.GetInt(body, "width", 1280);
                     int height = JsonUtil.GetInt(body, "height", 720);
-                    int netconPort = JsonUtil.GetInt(body, "netcon_port", _config.NetconPort);
+                    int netconPort = _config.NetconPort;
+                    if (JsonUtil.HasKey(body, "netcon_port"))
+                    {
+                        int reqPort = JsonUtil.GetInt(body, "netcon_port", _config.NetconPort);
+                        if (reqPort != _config.NetconPort)
+                        {
+                            note = "netcon_port_override_forbidden";
+                            SendJsonError(stream, 400, "netcon_port_override_forbidden", "netcon_port is pinned to server --netcon-port");
+                            return 400;
+                        }
+                    }
                     string autotestCase = JsonUtil.GetString(body, "autotest_case", "");
                     bool svCheats = JsonUtil.GetBool(body, "sv_cheats", false);
                     double? timescale = JsonUtil.HasKey(body, "host_timescale") ? (double?)JsonUtil.GetDouble(body, "host_timescale", 1.0) : null;
@@ -727,7 +823,7 @@ namespace WinterCoop.DotaBridge
                     res["response"] = nc.Response;
                     res["elapsed_ms"] = nc.ElapsedMs;
                     res["error"] = nc.Error;
-                    status = nc.Ok ? 200 : (nc.Error == "command_empty" || nc.Error == "command_too_long" || nc.Error == "command_contains_control_chars" ? 400 : 502);
+                    status = nc.Ok ? 200 : (nc.StatusCode >= 400 ? nc.StatusCode : 502);
                     note = nc.Ok ? "ok" : (nc.Error ?? "err");
                     SendJson(stream, status, res);
                     return status;
@@ -920,6 +1016,7 @@ namespace WinterCoop.DotaBridge
                 case 401: return "Unauthorized";
                 case 403: return "Forbidden";
                 case 404: return "Not Found";
+                case 408: return "Request Timeout";
                 case 409: return "Conflict";
                 case 411: return "Length Required";
                 case 413: return "Payload Too Large";
@@ -929,6 +1026,20 @@ namespace WinterCoop.DotaBridge
                 case 503: return "Service Unavailable";
                 default: return "Error";
             }
+        }
+
+        private static string SanitizeLogText(string value, int maxLen)
+        {
+            if (string.IsNullOrEmpty(value)) return "";
+            StringBuilder sb = new StringBuilder(Math.Min(value.Length, maxLen));
+            for (int i = 0; i < value.Length && sb.Length < maxLen; i++)
+            {
+                char ch = value[i];
+                if (ch == '\r' || ch == '\n' || ch == '\t' || ch == '\x1b') sb.Append(' ');
+                else if (ch < 32 || ch == 127) sb.Append('?');
+                else sb.Append(ch);
+            }
+            return sb.ToString();
         }
 
         private void LogAudit(string clientIp, string leaseLog, string method, string path, int status, int elapsedMs, string note)
@@ -942,9 +1053,16 @@ namespace WinterCoop.DotaBridge
                 else Console.ForegroundColor = ConsoleColor.Green;
 
                 string ts = DateTime.Now.ToString("HH:mm:ss.fff");
+                string safeNote = SanitizeLogText(note, 300);
                 string line = string.Format("[{0}] {1} [{2}] {3} {4} -> {5} ({6}ms){7}",
-                    ts, clientIp, leaseLog, method, path, status, elapsedMs,
-                    string.IsNullOrEmpty(note) ? "" : (" | " + note));
+                    ts,
+                    SanitizeLogText(clientIp, 64),
+                    SanitizeLogText(leaseLog, 80),
+                    SanitizeLogText(method, 16),
+                    SanitizeLogText(path, 200),
+                    status,
+                    elapsedMs,
+                    string.IsNullOrEmpty(safeNote) ? "" : (" | " + safeNote));
                 Console.WriteLine(line);
                 Console.ForegroundColor = prev;
             }

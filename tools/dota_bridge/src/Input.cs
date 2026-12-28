@@ -41,6 +41,7 @@ namespace WinterCoop.DotaBridge
         private const ushort VK_TAB = 0x09;
         private const ushort VK_PAUSE = 0x13;
         private const ushort VK_ESCAPE = 0x1B;
+        private const ushort VK_SPACE = 0x20;
         private const ushort VK_SNAPSHOT = 0x2C;
         private const ushort VK_DELETE = 0x2E;
         private const ushort VK_LWIN = 0x5B;
@@ -48,7 +49,11 @@ namespace WinterCoop.DotaBridge
         private const ushort VK_APPS = 0x5D;
         private const ushort VK_SLEEP = 0x5F;
         private const ushort VK_F4 = 0x73;
+        private const ushort VK_F10 = 0x79;
         private const ushort VK_F12 = 0x7B;
+        private const uint GA_ROOT = 2;
+        private const int MAX_HELD_KEY_TTL_MS = 5000;
+        private const int WATCHDOG_INTERVAL_MS = 250;
         private const ushort VK_SHIFT = 0x10;
         private const ushort VK_CONTROL = 0x11;
         private const ushort VK_MENU = 0x12;
@@ -140,19 +145,46 @@ namespace WinterCoop.DotaBridge
         [DllImport("user32.dll")]
         private static extern int GetSystemMetrics(int nIndex);
 
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(POINT point);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out POINT lpPoint);
+
+        private sealed class HeldEntry
+        {
+            public DateTime DownUtc;
+            public IntPtr TargetHwnd;
+            public int TargetPid;
+        }
+
         private static readonly Dictionary<string, ushort> KeyMap = BuildKeyMap();
         private static readonly HashSet<ushort> ExtendedKeys = BuildExtendedKeys();
 
         private readonly CaptureManager _capture;
         private readonly KillSwitch _killSwitch;
         private readonly object _heldLock = new object();
-        private readonly HashSet<ushort> _heldVks = new HashSet<ushort>();
+        private readonly Dictionary<ushort, HeldEntry> _heldVks = new Dictionary<ushort, HeldEntry>();
+        private readonly Dictionary<uint, HeldEntry> _heldMouseUpFlags = new Dictionary<uint, HeldEntry>();
+        private readonly object _emitLock = new object();
         private readonly object _inputLock = new object();
+        private readonly Timer _watchdogTimer;
+        private volatile bool _disposed;
 
         public InputController(CaptureManager capture, KillSwitch killSwitch)
         {
             _capture = capture;
             _killSwitch = killSwitch;
+            _watchdogTimer = new Timer(new TimerCallback(WatchdogTick), null, WATCHDOG_INTERVAL_MS, WATCHDOG_INTERVAL_MS);
         }
 
         private static Dictionary<string, ushort> BuildKeyMap()
@@ -260,14 +292,14 @@ namespace WinterCoop.DotaBridge
             List<ushort> all = new List<ushort>();
             lock (_heldLock)
             {
-                foreach (ushort h in _heldVks) all.Add(h);
+                foreach (ushort h in _heldVks.Keys) all.Add(h);
             }
             if (modifierVks != null) all.AddRange(modifierVks);
             all.Add(primaryVk);
 
-            bool hasCtrl = false;
-            bool hasAlt = false;
-            bool hasShift = false;
+            bool hasCtrl = (GetAsyncKeyState((int)VK_CONTROL) & 0x8000) != 0;
+            bool hasAlt = (GetAsyncKeyState((int)VK_MENU) & 0x8000) != 0;
+            bool hasShift = (GetAsyncKeyState((int)VK_SHIFT) & 0x8000) != 0;
             for (int i = 0; i < all.Count; i++)
             {
                 ushort v = all[i];
@@ -294,15 +326,19 @@ namespace WinterCoop.DotaBridge
             if (hasAlt && primaryVk == VK_TAB) { reason = "blocked_alt_tab"; return true; }
             if (hasAlt && primaryVk == VK_F4) { reason = "blocked_alt_f4"; return true; }
             if (hasAlt && primaryVk == VK_ESCAPE) { reason = "blocked_alt_escape"; return true; }
+            if (hasAlt && primaryVk == VK_SPACE) { reason = "blocked_alt_space"; return true; }
+            if (hasShift && primaryVk == VK_F10) { reason = "blocked_shift_f10"; return true; }
             if (hasCtrl && primaryVk == VK_ESCAPE) { reason = "blocked_ctrl_escape"; return true; }
             if (hasCtrl && hasAlt && primaryVk == VK_DELETE) { reason = "blocked_ctrl_alt_delete"; return true; }
             if (hasCtrl && hasShift && primaryVk == VK_ESCAPE) { reason = "blocked_ctrl_shift_escape"; return true; }
             if (hasCtrl && hasAlt && primaryVk == VK_PAUSE) { reason = "blocked_killswitch_hotkey_pause"; return true; }
             if (hasCtrl && hasAlt && primaryVk == VK_F12) { reason = "blocked_killswitch_hotkey_f12"; return true; }
-            // Also block when modifiers list itself puts tab/f4/esc/del together
+            // Also block when modifiers list itself puts tab/f4/esc/del/space/f10 together
             if (hasCtrl && hasAlt && all.Contains(VK_DELETE)) { reason = "blocked_ctrl_alt_delete"; return true; }
             if (hasAlt && all.Contains(VK_TAB)) { reason = "blocked_alt_tab"; return true; }
             if (hasAlt && all.Contains(VK_F4)) { reason = "blocked_alt_f4"; return true; }
+            if (hasAlt && all.Contains(VK_SPACE)) { reason = "blocked_alt_space"; return true; }
+            if (hasShift && all.Contains(VK_F10)) { reason = "blocked_shift_f10"; return true; }
             if (hasCtrl && hasShift && all.Contains(VK_ESCAPE)) { reason = "blocked_ctrl_shift_escape"; return true; }
             if (hasCtrl && hasAlt && (all.Contains(VK_PAUSE) || all.Contains(VK_F12))) { reason = "blocked_killswitch_hotkey"; return true; }
             return false;
@@ -380,7 +416,7 @@ namespace WinterCoop.DotaBridge
             return true;
         }
 
-        private static bool ClientToAbsolute(IntPtr hwnd, int clientW, int clientH, bool useNormalized, double rawX, double rawY, out int clampedX, out int clampedY, out int absX, out int absY)
+        private static bool ClientToAbsolute(IntPtr hwnd, int clientW, int clientH, bool useNormalized, double rawX, double rawY, out int clampedX, out int clampedY, out int screenX, out int screenY, out int absX, out int absY)
         {
             double px = useNormalized ? (rawX * (clientW - 1)) : rawX;
             double py = useNormalized ? (rawY * (clientH - 1)) : rawY;
@@ -401,10 +437,14 @@ namespace WinterCoop.DotaBridge
             pt.y = clampedY;
             if (!ClientToScreen(hwnd, ref pt))
             {
+                screenX = 0;
+                screenY = 0;
                 absX = 0;
                 absY = 0;
                 return false;
             }
+            screenX = pt.x;
+            screenY = pt.y;
 
             int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
             int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -422,17 +462,33 @@ namespace WinterCoop.DotaBridge
             return true;
         }
 
-        private void SendMouseAbs(int absX, int absY, uint extraFlags)
+        private static bool IsScreenPointOwnedByTargetPid(POINT screenPt, int expectedPid)
         {
-            INPUT inp = new INPUT();
-            inp.type = INPUT_MOUSE;
-            inp.u.mi.dx = absX;
-            inp.u.mi.dy = absY;
-            inp.u.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | extraFlags;
-            SendInput(1, new INPUT[] { inp }, Marshal.SizeOf(typeof(INPUT)));
+            if (expectedPid <= 0) return false;
+            IntPtr hit = WindowFromPoint(screenPt);
+            if (hit == IntPtr.Zero) return false;
+            IntPtr root = GetAncestor(hit, GA_ROOT);
+            if (root == IntPtr.Zero) root = hit;
+            uint hitPid;
+            GetWindowThreadProcessId(root, out hitPid);
+            return (int)hitPid == expectedPid;
         }
 
-        private void SendMouseButton(uint flags)
+        private void SendMouseAbs(int absX, int absY, uint extraFlags)
+        {
+            lock (_emitLock)
+            {
+                if (_killSwitch.IsInputBlocked()) return;
+                INPUT inp = new INPUT();
+                inp.type = INPUT_MOUSE;
+                inp.u.mi.dx = absX;
+                inp.u.mi.dy = absY;
+                inp.u.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | extraFlags;
+                SendInput(1, new INPUT[] { inp }, Marshal.SizeOf(typeof(INPUT)));
+            }
+        }
+
+        private static void EmitMouseButtonRaw(uint flags)
         {
             INPUT inp = new INPUT();
             inp.type = INPUT_MOUSE;
@@ -440,7 +496,68 @@ namespace WinterCoop.DotaBridge
             SendInput(1, new INPUT[] { inp }, Marshal.SizeOf(typeof(INPUT)));
         }
 
-        private void SendKeyEvent(ushort vk, bool keyUp)
+        private bool TrySendMouseButtonDown(uint downFlag, uint upFlag, POINT screenPt, IntPtr hwnd, int pid, out int httpStatus, out string error)
+        {
+            lock (_emitLock)
+            {
+                if (_killSwitch.KillSwitchTripped)
+                {
+                    httpStatus = 503; error = "kill_switch_tripped"; return false;
+                }
+                if (_killSwitch.InputPausedByHuman)
+                {
+                    httpStatus = 423; error = "input_paused_by_human"; return false;
+                }
+                if (GetForegroundWindow() != hwnd)
+                {
+                    httpStatus = 409; error = "target_not_foreground"; return false;
+                }
+                if (!IsScreenPointOwnedByTargetPid(screenPt, pid))
+                {
+                    httpStatus = 409; error = "click_point_occluded_by_other_window"; return false;
+                }
+
+                HeldEntry entry = new HeldEntry();
+                entry.DownUtc = DateTime.UtcNow;
+                entry.TargetHwnd = hwnd;
+                entry.TargetPid = pid;
+                lock (_heldLock)
+                {
+                    _heldMouseUpFlags[upFlag] = entry;
+                }
+
+                _killSwitch.MarkRemoteInput();
+                EmitMouseButtonRaw(downFlag);
+
+                // Close race window if kill/pause triggered concurrently during SendInput
+                if (_killSwitch.IsInputBlocked())
+                {
+                    try { EmitMouseButtonRaw(upFlag); } catch { }
+                    lock (_heldLock) { _heldMouseUpFlags.Remove(upFlag); }
+                    httpStatus = _killSwitch.KillSwitchTripped ? 503 : 423;
+                    error = _killSwitch.KillSwitchTripped ? "kill_switch_tripped" : "input_paused_by_human";
+                    return false;
+                }
+
+                httpStatus = 200;
+                error = null;
+                return true;
+            }
+        }
+
+        private void SendMouseButtonUp(uint upFlag)
+        {
+            lock (_emitLock)
+            {
+                EmitMouseButtonRaw(upFlag);
+                lock (_heldLock)
+                {
+                    _heldMouseUpFlags.Remove(upFlag);
+                }
+            }
+        }
+
+        private static void EmitKeyRaw(ushort vk, bool keyUp)
         {
             uint scan = MapVirtualKey(vk, 0);
             INPUT inp = new INPUT();
@@ -463,11 +580,133 @@ namespace WinterCoop.DotaBridge
                 inp.u.ki.dwFlags = flags;
             }
             SendInput(1, new INPUT[] { inp }, Marshal.SizeOf(typeof(INPUT)));
+        }
 
+        private bool TrySendKeyDown(ushort vk, IntPtr targetHwnd, int targetPid, out int httpStatus, out string error)
+        {
+            lock (_emitLock)
+            {
+                if (_killSwitch.KillSwitchTripped)
+                {
+                    httpStatus = 503; error = "kill_switch_tripped"; return false;
+                }
+                if (_killSwitch.InputPausedByHuman)
+                {
+                    httpStatus = 423; error = "input_paused_by_human"; return false;
+                }
+                if (GetForegroundWindow() != targetHwnd)
+                {
+                    httpStatus = 409; error = "target_not_foreground"; return false;
+                }
+
+                HeldEntry entry = new HeldEntry();
+                entry.DownUtc = DateTime.UtcNow;
+                entry.TargetHwnd = targetHwnd;
+                entry.TargetPid = targetPid;
+                lock (_heldLock)
+                {
+                    _heldVks[vk] = entry;
+                }
+
+                _killSwitch.MarkRemoteInput();
+                EmitKeyRaw(vk, false);
+
+                if (_killSwitch.IsInputBlocked())
+                {
+                    try { EmitKeyRaw(vk, true); } catch { }
+                    lock (_heldLock) { _heldVks.Remove(vk); }
+                    httpStatus = _killSwitch.KillSwitchTripped ? 503 : 423;
+                    error = _killSwitch.KillSwitchTripped ? "kill_switch_tripped" : "input_paused_by_human";
+                    return false;
+                }
+
+                httpStatus = 200;
+                error = null;
+                return true;
+            }
+        }
+
+        private void SendKeyUp(ushort vk)
+        {
+            lock (_emitLock)
+            {
+                EmitKeyRaw(vk, true);
+                lock (_heldLock)
+                {
+                    _heldVks.Remove(vk);
+                }
+            }
+        }
+
+        private void WatchdogTick(object state)
+        {
+            if (_disposed) return;
+            bool hasHeld;
             lock (_heldLock)
             {
-                if (keyUp) _heldVks.Remove(vk);
-                else _heldVks.Add(vk);
+                hasHeld = (_heldVks.Count > 0 || _heldMouseUpFlags.Count > 0);
+            }
+            if (!hasHeld) return;
+
+            if (_killSwitch.IsInputBlocked())
+            {
+                ReleaseAllHeldKeys();
+                return;
+            }
+
+            DateTime now = DateTime.UtcNow;
+            IntPtr fg = GetForegroundWindow();
+            List<ushort> expiredKeys = null;
+            List<uint> expiredMouse = null;
+            lock (_heldLock)
+            {
+                foreach (KeyValuePair<ushort, HeldEntry> kv in _heldVks)
+                {
+                    bool ttlExpired = (now - kv.Value.DownUtc).TotalMilliseconds >= MAX_HELD_KEY_TTL_MS;
+                    bool lostFocus = (kv.Value.TargetHwnd != IntPtr.Zero && fg != kv.Value.TargetHwnd);
+                    bool targetGone = (kv.Value.TargetHwnd != IntPtr.Zero && !_capture.VerifyTargetWindow(kv.Value.TargetHwnd, kv.Value.TargetPid));
+                    if (ttlExpired || lostFocus || targetGone)
+                    {
+                        if (expiredKeys == null) expiredKeys = new List<ushort>();
+                        expiredKeys.Add(kv.Key);
+                    }
+                }
+                foreach (KeyValuePair<uint, HeldEntry> kv in _heldMouseUpFlags)
+                {
+                    bool ttlExpired = (now - kv.Value.DownUtc).TotalMilliseconds >= MAX_HELD_KEY_TTL_MS;
+                    bool lostFocus = (kv.Value.TargetHwnd != IntPtr.Zero && fg != kv.Value.TargetHwnd);
+                    bool targetGone = (kv.Value.TargetHwnd != IntPtr.Zero && !_capture.VerifyTargetWindow(kv.Value.TargetHwnd, kv.Value.TargetPid));
+                    if (ttlExpired || lostFocus || targetGone)
+                    {
+                        if (expiredMouse == null) expiredMouse = new List<uint>();
+                        expiredMouse.Add(kv.Key);
+                    }
+                }
+            }
+
+            if ((expiredKeys == null || expiredKeys.Count == 0) && (expiredMouse == null || expiredMouse.Count == 0))
+            {
+                return;
+            }
+
+            lock (_emitLock)
+            {
+                if (expiredKeys != null)
+                {
+                    for (int i = 0; i < expiredKeys.Count; i++)
+                    {
+                        try { EmitKeyRaw(expiredKeys[i], true); } catch { }
+                        lock (_heldLock) { _heldVks.Remove(expiredKeys[i]); }
+                    }
+                }
+                if (expiredMouse != null)
+                {
+                    for (int i = 0; i < expiredMouse.Count; i++)
+                    {
+                        try { EmitMouseButtonRaw(expiredMouse[i]); } catch { }
+                        lock (_heldLock) { _heldMouseUpFlags.Remove(expiredMouse[i]); }
+                    }
+                }
             }
         }
 
@@ -481,8 +720,8 @@ namespace WinterCoop.DotaBridge
                 {
                     res["ok"] = false; res["error"] = err; return res;
                 }
-                int cx; int cy; int ax; int ay;
-                if (!ClientToAbsolute(hwnd, cw, ch, useNormalized, x, y, out cx, out cy, out ax, out ay))
+                int cx; int cy; int sx; int sy; int ax; int ay;
+                if (!ClientToAbsolute(hwnd, cw, ch, useNormalized, x, y, out cx, out cy, out sx, out sy, out ax, out ay))
                 {
                     httpStatus = 500; res["ok"] = false; res["error"] = "client_to_screen_failed"; return res;
                 }
@@ -517,30 +756,50 @@ namespace WinterCoop.DotaBridge
                     res["ok"] = false; res["error"] = err; return res;
                 }
 
+                POINT clickPt = new POINT();
                 if (hasCoords)
                 {
-                    int cx; int cy; int ax; int ay;
-                    if (!ClientToAbsolute(hwnd, cw, ch, useNormalized, x, y, out cx, out cy, out ax, out ay))
+                    int cx; int cy; int sx; int sy; int ax; int ay;
+                    if (!ClientToAbsolute(hwnd, cw, ch, useNormalized, x, y, out cx, out cy, out sx, out sy, out ax, out ay))
                     {
                         httpStatus = 500; res["ok"] = false; res["error"] = "client_to_screen_failed"; return res;
+                    }
+                    clickPt.x = sx;
+                    clickPt.y = sy;
+                    if (!IsScreenPointOwnedByTargetPid(clickPt, pid))
+                    {
+                        httpStatus = 409; res["ok"] = false; res["error"] = "click_point_occluded_by_other_window"; return res;
                     }
                     SendMouseAbs(ax, ay, 0);
                     Thread.Sleep(15);
                     res["x"] = cx;
                     res["y"] = cy;
                 }
+                else
+                {
+                    if (!GetCursorPos(out clickPt))
+                    {
+                        httpStatus = 409; res["ok"] = false; res["error"] = "get_cursor_pos_failed"; return res;
+                    }
+                }
 
                 for (int i = 0; i < count; i++)
                 {
-                    if (_killSwitch.KillSwitchTripped || _killSwitch.InputPausedByHuman || GetForegroundWindow() != hwnd)
+                    bool downSent = false;
+                    try
                     {
-                        httpStatus = _killSwitch.KillSwitchTripped ? 503 : (_killSwitch.InputPausedByHuman ? 423 : 409);
-                        res["ok"] = false; res["error"] = "aborted_mid_click"; return res;
+                        string downErr;
+                        if (!TrySendMouseButtonDown(downFlag, upFlag, clickPt, hwnd, pid, out httpStatus, out downErr))
+                        {
+                            res["ok"] = false; res["error"] = downErr; return res;
+                        }
+                        downSent = true;
+                        Thread.Sleep(30);
                     }
-                    _killSwitch.MarkRemoteInput();
-                    SendMouseButton(downFlag);
-                    Thread.Sleep(30);
-                    SendMouseButton(upFlag);
+                    finally
+                    {
+                        if (downSent) SendMouseButtonUp(upFlag);
+                    }
                     if (i + 1 < count) Thread.Sleep(45);
                 }
 
@@ -603,31 +862,45 @@ namespace WinterCoop.DotaBridge
 
                 if (action == "down")
                 {
-                    SendKeyEvent(primaryVk, false);
+                    string downErr;
+                    if (!TrySendKeyDown(primaryVk, hwnd, pid, out httpStatus, out downErr))
+                    {
+                        res["ok"] = false; res["error"] = downErr; return res;
+                    }
                 }
                 else if (action == "up")
                 {
-                    SendKeyEvent(primaryVk, true);
+                    SendKeyUp(primaryVk);
                 }
                 else
                 {
                     List<ushort> pressedMods = new List<ushort>();
+                    bool primaryDown = false;
                     try
                     {
                         for (int i = 0; i < modVks.Count; i++)
                         {
-                            SendKeyEvent(modVks[i], false);
+                            string modErr;
+                            if (!TrySendKeyDown(modVks[i], hwnd, pid, out httpStatus, out modErr))
+                            {
+                                res["ok"] = false; res["error"] = modErr; return res;
+                            }
                             pressedMods.Add(modVks[i]);
                         }
-                        SendKeyEvent(primaryVk, false);
+                        string pErr;
+                        if (!TrySendKeyDown(primaryVk, hwnd, pid, out httpStatus, out pErr))
+                        {
+                            res["ok"] = false; res["error"] = pErr; return res;
+                        }
+                        primaryDown = true;
                         Thread.Sleep(durationMs);
                     }
                     finally
                     {
-                        SendKeyEvent(primaryVk, true);
+                        if (primaryDown) SendKeyUp(primaryVk);
                         for (int i = pressedMods.Count - 1; i >= 0; i--)
                         {
-                            SendKeyEvent(pressedMods[i], true);
+                            SendKeyUp(pressedMods[i]);
                         }
                     }
                 }
@@ -690,6 +963,7 @@ namespace WinterCoop.DotaBridge
                 }
 
                 List<ushort> pressedMods = new List<ushort>();
+                bool primaryDown = false;
                 bool aborted = false;
                 string abortReason = "";
                 int moveIdx = 0;
@@ -700,10 +974,19 @@ namespace WinterCoop.DotaBridge
                 {
                     for (int i = 0; i < modVks.Count; i++)
                     {
-                        SendKeyEvent(modVks[i], false);
+                        string modErr;
+                        if (!TrySendKeyDown(modVks[i], hwnd, pid, out httpStatus, out modErr))
+                        {
+                            res["ok"] = false; res["error"] = modErr; return res;
+                        }
                         pressedMods.Add(modVks[i]);
                     }
-                    SendKeyEvent(primaryVk, false);
+                    string pErr;
+                    if (!TrySendKeyDown(primaryVk, hwnd, pid, out httpStatus, out pErr))
+                    {
+                        res["ok"] = false; res["error"] = pErr; return res;
+                    }
+                    primaryDown = true;
 
                     while (sw.ElapsedMilliseconds < holdMs)
                     {
@@ -720,8 +1003,8 @@ namespace WinterCoop.DotaBridge
                         while (moveIdx < sortedMoves.Count && sortedMoves[moveIdx].TimeMs <= elapsed)
                         {
                             InputMoveStep st = sortedMoves[moveIdx++];
-                            int cx; int cy; int ax; int ay;
-                            if (ClientToAbsolute(hwnd, cw, ch, st.UseNormalized, st.X, st.Y, out cx, out cy, out ax, out ay))
+                            int cx; int cy; int sx; int sy; int ax; int ay;
+                            if (ClientToAbsolute(hwnd, cw, ch, st.UseNormalized, st.X, st.Y, out cx, out cy, out sx, out sy, out ax, out ay))
                             {
                                 _killSwitch.MarkRemoteInput();
                                 SendMouseAbs(ax, ay, 0);
@@ -734,10 +1017,10 @@ namespace WinterCoop.DotaBridge
                 }
                 finally
                 {
-                    SendKeyEvent(primaryVk, true);
+                    if (primaryDown) SendKeyUp(primaryVk);
                     for (int i = pressedMods.Count - 1; i >= 0; i--)
                     {
-                        SendKeyEvent(pressedMods[i], true);
+                        SendKeyUp(pressedMods[i]);
                     }
                 }
 
@@ -763,39 +1046,32 @@ namespace WinterCoop.DotaBridge
 
         public void ReleaseAllHeldKeys()
         {
-            List<ushort> toRelease;
-            lock (_heldLock)
+            List<ushort> keysToRelease;
+            List<uint> mouseToRelease;
+            lock (_emitLock)
             {
-                toRelease = new List<ushort>(_heldVks);
-                _heldVks.Clear();
-            }
-            for (int i = 0; i < toRelease.Count; i++)
-            {
-                try
+                lock (_heldLock)
                 {
-                    ushort vk = toRelease[i];
-                    uint scan = MapVirtualKey(vk, 0);
-                    INPUT inp = new INPUT();
-                    inp.type = INPUT_KEYBOARD;
-                    uint flags = KEYEVENTF_KEYUP | (ExtendedKeys.Contains(vk) ? KEYEVENTF_EXTENDEDKEY : 0);
-                    if (scan != 0)
-                    {
-                        inp.u.ki.wScan = (ushort)scan;
-                        inp.u.ki.dwFlags = flags | KEYEVENTF_SCANCODE;
-                    }
-                    else
-                    {
-                        inp.u.ki.wVk = vk;
-                        inp.u.ki.dwFlags = flags;
-                    }
-                    SendInput(1, new INPUT[] { inp }, Marshal.SizeOf(typeof(INPUT)));
+                    keysToRelease = new List<ushort>(_heldVks.Keys);
+                    _heldVks.Clear();
+                    mouseToRelease = new List<uint>(_heldMouseUpFlags.Keys);
+                    _heldMouseUpFlags.Clear();
                 }
-                catch { }
+                for (int i = 0; i < keysToRelease.Count; i++)
+                {
+                    try { EmitKeyRaw(keysToRelease[i], true); } catch { }
+                }
+                for (int i = 0; i < mouseToRelease.Count; i++)
+                {
+                    try { EmitMouseButtonRaw(mouseToRelease[i]); } catch { }
+                }
             }
         }
 
         public void Dispose()
         {
+            _disposed = true;
+            try { _watchdogTimer.Dispose(); } catch { }
             ReleaseAllHeldKeys();
         }
     }
