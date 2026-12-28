@@ -743,7 +743,7 @@ end
 -- Guarantees removal + ent spawn happen once (no duplicates from DoT ticks or double events).
 function TreantBoss.destroyOrdinaryTree(ctx,treeOrId,cause,attacker)
  local tr=type(treeOrId)=="string" and (ctx.treeById and ctx.treeById[treeOrId]) or treeOrId
- if not ctx or ctx.cleaned or not tr or not tr.alive or tr.enchanted or tr.entSpawned then
+ if not ctx or ctx.cleaned or not isAlive(ctx.boss) or not tr or not tr.alive or tr.enchanted or tr.entSpawned then
   return false,nil
  end
  -- Mark atomically BEFORE any engine calls or event emissions
@@ -758,11 +758,15 @@ function TreantBoss.destroyOrdinaryTree(ctx,treeOrId,cause,attacker)
  local ent=nil
  if ctx.manager then
   local pos=groundPos(tr.pos,nil)
+  local entCap=C.encounter.maxEnts or 16
+  if tr.isSproutTree then
+   entCap=math.max(32,entCap+#(ctx.sproutTrees or {}))
+  end
   ent=ctx.manager:spawnUnit("treant_ent",pos,{
    category="ordinary",
    role="ent",
    tags=tr.isSproutTree and {"boss_treant","ent","sprout_ent"} or {"boss_treant","ent"},
-   limits={perKindCap={treant_ent=C.encounter.maxEnts}},
+   limits={perKindCap={treant_ent=entCap}},
    mockSpawner=ctx.mockEntSpawner,
   })
   if ent then

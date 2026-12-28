@@ -227,7 +227,14 @@ function CE:OnIntervalThink()
  end
 end
 function CE:OnDestroy()
- if IsServer() and self.StartIntervalThink then self:StartIntervalThink(-1) end
+ if IsServer and IsServer() then
+  if self.StartIntervalThink then self:StartIntervalThink(-1) end
+  if type(self._wcOnDestroy)=="function" then
+   local cb=self._wcOnDestroy
+   self._wcOnDestroy=nil
+   pcall(cb,self)
+  end
+ end
 end
 
 function M.init()
@@ -240,10 +247,6 @@ function M.init()
   "modifier_wc_ogre_frost_shield",
   "modifier_wc_ogre_frost_slow",
   "modifier_wc_ogre_channel",
- }) do
-  link(name,"wc_ogre_duo",motionNone)
- end
- for _,name in ipairs({
   "modifier_wc_ogre_enrage",
   "modifier_wc_ogre_frostbite",
   "modifier_wc_ogre_duo_stun",
