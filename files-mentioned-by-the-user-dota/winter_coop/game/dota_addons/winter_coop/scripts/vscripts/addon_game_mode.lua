@@ -677,7 +677,13 @@ function Activate()
  if not r6Ok then print("[WC] ERROR r6 systems self-test "..tostring(r6Err)) end
  local r7Ok,r7Err=pcall(function() return require("winter.check_r7_reworks")() end)
  if not r7Ok then print("[WC] ERROR r7 reworks self-test "..tostring(r7Err)) end
- require("winter.dev")(s,team,A,G,R,H)
+ local devHandle=require("winter.dev")(s,team,A,G,R,H)
+ local atOk,atErr=pcall(function()
+  return require("winter.autotest_bridge").init({
+   runState=s,team=team,arena=A,gifts=G,run=R,hall=H,encounters=Encounters,testTools=TestTools,dev=devHandle,
+  })
+ end)
+ if not atOk then print("[WC] ERROR autotest_bridge "..tostring(atErr)) end
  local ok,err=pcall(function() return require("winter.check_gifts")() end)
  if not ok then print("[Winter] gift test failed "..tostring(err)) end
  local pass,why=pcall(function() require("winter.check_pack")() end)

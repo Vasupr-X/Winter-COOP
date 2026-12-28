@@ -1,0 +1,1375 @@
+-- Isolated Server-Only In-Game Autotest & Telemetry Bridge for Winter Coop.
+-- Exposes Netcon commands (wc_tt, wc_cmd, wc_probe, wc_autotest) and unattended
+-- ConVar auto-trigger (wc_autotest_case, wc_autotest_quit).
+-- Strictly disabled on Client VM and always loaded under pcall in addon_game_mode.lua.
+if IsServer and not IsServer() then return {} end
+
+local Bridge = {}
+
+local ARRAY_MT = { __wc_array = true }
+
+local function asArray(t)
+ return setmetatable(t or {}, ARRAY_MT)
+end
+
+local function isFiniteNumber(v)
+ return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function round(v, dec)
+ if not isFiniteNumber(v) then return 0 end
+ local mult = 10 ^ (dec or 2)
+ if v >= 0 then
+  return math.floor(v * mult + 0.5) / mult
+ end
+ return math.ceil(v * mult - 0.5) / mult
+end
+
+local function sanitize(s, maxLen)
+ local out = tostring(s == nil and "" or s)
+ out = out:gsub("[%c]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+ local limit = maxLen or 220
+ if #out > limit then
+  out = out:sub(1, limit)
+ end
+ return out
+end
+
+local function escapeJsonStr(s)
+ local out = tostring(s):gsub("\\", "\\\\")
+  :gsub('"', '\\"')
+  :gsub("\b", "\\b")
+  :gsub("\f", "\\f")
+  :gsub("\n", "\\n")
+  :gsub("\r", "\\r")
+  :gsub("\t", "\\t")
+  :gsub("[%z\1-\31]", function(c)
+   return string.format("\\u%04x", string.byte(c))
+  end)
+ return '"' .. out .. '"'
+end
+
+local function isArrayTable(t)
+ local mt = getmetatable(t)
+ if mt == ARRAY_MT then return true end
+ local count = 0
+ local maxIdx = 0
+ for k in pairs(t) do
+  if type(k) ~= "number" or k < 1 or k ~= math.floor(k) then
+   return false
+  end
+  count = count + 1
+  if k > maxIdx then maxIdx = k end
+ end
+ return count > 0 and maxIdx == count
+end
+
+local function jsonEncodeValue(v, depth, seen)
+ local tv = type(v)
+ if v == nil then return "null" end
+ if tv == "boolean" then return v and "true" or "false" end
+ if tv == "number" then
+  if not isFiniteNumber(v) then return "null" end
+  if v == math.floor(v) and math.abs(v) < 1e15 then
+   return string.format("%d", v)
+  end
+  return string.format("%.4g", v)
+ end
+ if tv == "string" then return escapeJsonStr(v) end
+ if tv ~= "table" then return escapeJsonStr(tostring(v)) end
+ if depth > 10 then return '"<max_depth>"' end
+ if seen[v] then return '"<cycle>"' end
+ seen[v] = true
+ local out
+ if isArrayTable(v) then
+  local parts = {}
+  for i = 1, #v do
+   parts[#parts + 1] = jsonEncodeValue(v[i], depth + 1, seen)
+  end
+  out = "[" .. table.concat(parts, ",") .. "]"
+ else
+  local keys = {}
+  for k in pairs(v) do
+   if type(k) == "string" or type(k) == "number" then
+    keys[#keys + 1] = k
+   end
+  end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  local parts = {}
+  for _, k in ipairs(keys) do
+   parts[#parts + 1] = escapeJsonStr(tostring(k)) .. ":" .. jsonEncodeValue(v[k], depth + 1, seen)
+  end
+  out = "{" .. table.concat(parts, ",") .. "}"
+ end
+ seen[v] = nil
+ return out
+end
+
+function Bridge.jsonEncode(v)
+ return jsonEncodeValue(v, 0, {})
+end
+
+local function logLine(tag, msg)
+ print("[WC][AUTOTEST] " .. tag .. (msg and (" " .. msg) or ""))
+end
+
+local state = {
+ runState = nil,
+ team = nil,
+ arena = nil,
+ gifts = nil,
+ run = nil,
+ hall = nil,
+ encounters = nil,
+ testTools = nil,
+ dev = nil,
+ convarsRef = nil,
+ activeRun = nil,
+ runSeq = 0,
+ lastTimescale = 1.0,
+ autoTriggered = false,
+ autoWatcherStarted = false,
+ quitScheduled = false,
+}
+
+local function now()
+ if GameRules and GameRules.GetGameTime then
+  local ok, t = pcall(GameRules.GetGameTime, GameRules)
+  if ok and isFiniteNumber(t) then return t end
+ end
+ return 0
+end
+
+local function getMode()
+ local ok, Mode = pcall(require, "winter.mode_cfg")
+ if ok and Mode then return Mode end
+ return nil
+end
+
+local function isTestAllowed()
+ local Mode = getMode()
+ local testCfg = Mode and Mode.cfg and Mode.cfg().testCommands
+ if testCfg then return true end
+ if IsInToolsMode and IsInToolsMode() then return true end
+ return false
+end
+
+local function getGameMode()
+ if GameRules and GameRules.GetGameModeEntity then
+  local ok, gm = pcall(GameRules.GetGameModeEntity, GameRules)
+  if ok and gm then return gm end
+ end
+ return nil
+end
+
+local function getTestTools()
+ return state.testTools or (GameRules and GameRules.WinterTestTools) or nil
+end
+
+local function getDevExec()
+ if GameRules and type(GameRules.WinterDevExec) == "function" then
+  return GameRules.WinterDevExec
+ end
+ if state.dev and type(state.dev.exec) == "function" then
+  return state.dev.exec
+ end
+ if type(state.dev) == "function" then
+  return state.dev
+ end
+ return nil
+end
+
+local function getEncounters()
+ return state.encounters or (GameRules and GameRules.WinterEncounters) or nil
+end
+
+local function isValidEnt(u)
+ return u ~= nil and (not u.IsNull or not u:IsNull())
+end
+
+local function isAliveEnt(u)
+ if not isValidEnt(u) then return false end
+ if u.IsAlive then
+  local ok, alive = pcall(u.IsAlive, u)
+  return ok and alive == true
+ end
+ return u.alive ~= false
+end
+
+local function getHero()
+ local h = state.team and state.team[0] or nil
+ if isValidEnt(h) then return h end
+ if PlayerResource and PlayerResource.GetSelectedHeroEntity then
+  local ok, sel = pcall(PlayerResource.GetSelectedHeroEntity, PlayerResource, 0)
+  if ok and isValidEnt(sel) then return sel end
+ end
+ return nil
+end
+
+local function vecToArr(v)
+ if not v then return asArray({ 0, 0, 0 }) end
+ return asArray({ round(v.x or 0, 1), round(v.y or 0, 1), round(v.z or 0, 1) })
+end
+
+local function makeVec(x, y, z)
+ if Vector then return Vector(x or 0, y or 0, z or 0) end
+ return { x = x or 0, y = y or 0, z = z or 0 }
+end
+
+local function arenaCenter()
+ local c = state.arena and state.arena.center or nil
+ if c then return makeVec(c.x or 0, c.y or 0, c.z or 0) end
+ return makeVec(0, 0, 0)
+end
+
+local function groundPos(p, ref)
+ if GetGroundPosition then
+  local ok, g = pcall(GetGroundPosition, p, ref)
+  if ok and g then return g end
+ end
+ return p
+end
+
+local function dist2D(a, b)
+ if not a or not b then return 0 end
+ local dx = (a.x or 0) - (b.x or 0)
+ local dy = (a.y or 0) - (b.y or 0)
+ return math.sqrt(dx * dx + dy * dy)
+end
+
+local function sendConsole(cmd)
+ if not SendToServerConsole then return false end
+ local ok = pcall(SendToServerConsole, cmd)
+ return ok
+end
+
+local function setTimescale(scale)
+ local sc = tonumber(scale) or 1.0
+ if not isFiniteNumber(sc) then sc = 1.0 end
+ if sc < 0.1 then sc = 0.1 elseif sc > 4.0 then sc = 4.0 end
+ state.lastTimescale = sc
+ local TT = getTestTools()
+ if TT and TT.rules then TT.rules.timescale = sc end
+ local formatted = (math.abs(sc - 1.0) < 0.001) and "1" or string.format("%.2f", sc)
+ sendConsole("host_timescale " .. formatted)
+ return sc
+end
+
+local function getTimescale()
+ local TT = getTestTools()
+ if TT and TT.rules and isFiniteNumber(TT.rules.timescale) then
+  return TT.rules.timescale
+ end
+ return state.lastTimescale or 1.0
+end
+
+local function parseScalar(raw)
+ local v = tostring(raw or "")
+ if #v >= 2 then
+  local q1, q2 = v:sub(1, 1), v:sub(-1)
+  if (q1 == '"' and q2 == '"') or (q1 == "'" and q2 == "'") then
+   v = v:sub(2, -2)
+  end
+ end
+ if v == "true" then return true end
+ if v == "false" then return false end
+ local num = tonumber(v)
+ if num and isFiniteNumber(num) then return num end
+ return v
+end
+
+local function parseKvArgs(list, startIdx)
+ local params = {}
+ local positional = {}
+ for i = startIdx or 1, #list do
+  local tok = list[i]
+  if type(tok) == "string" and tok ~= "" then
+   local k, v = tok:match("^([%w_%.%-]+)=(.*)$")
+   if k then
+    params[k] = parseScalar(v)
+   else
+    positional[#positional + 1] = tok
+   end
+  end
+ end
+ return params, positional
+end
+
+local function scheduleThink(run, delay, fn)
+ local gm = getGameMode()
+ if not gm or not gm.SetContextThink then
+  return false
+ end
+ local thinkName = "wc_at_" .. tostring(run.id) .. "_" .. tostring(run.stepSeq)
+ run.stepSeq = run.stepSeq + 1
+ if DoUniqueString then
+  thinkName = DoUniqueString(thinkName)
+ end
+ local ok = pcall(gm.SetContextThink, gm, thinkName, function()
+  if run.cancelled or state.activeRun ~= run then
+   return nil
+  end
+  local callOk, nextDelayOrErr = pcall(fn)
+  if not callOk then
+   local errMsg = sanitize(nextDelayOrErr, 200)
+   logLine("CASE_DONE", "case=" .. sanitize(run.case, 48) .. " ok=false err=" .. errMsg)
+   setTimescale(1)
+   if state.activeRun == run then state.activeRun = nil end
+   Bridge.maybeScheduleQuit()
+   return nil
+  end
+  if isFiniteNumber(nextDelayOrErr) and nextDelayOrErr >= 0 then
+   return nextDelayOrErr
+  end
+  return nil
+ end, math.max(0, tonumber(delay) or 0))
+ return ok
+end
+
+local function countEntitiesByName(name)
+ if not Entities or not Entities.FindAllByName then return 0 end
+ local ok, list = pcall(Entities.FindAllByName, Entities, name)
+ if not ok or type(list) ~= "table" then return 0 end
+ local n = 0
+ for _, e in ipairs(list) do
+  if isValidEnt(e) then n = n + 1 end
+ end
+ return n
+end
+
+local function countEntitiesByClass(cls)
+ if not Entities or not Entities.FindAllByClassname then return 0 end
+ local ok, list = pcall(Entities.FindAllByClassname, Entities, cls)
+ if not ok or type(list) ~= "table" then return 0 end
+ local n = 0
+ for _, e in ipairs(list) do
+  if isValidEnt(e) then n = n + 1 end
+ end
+ return n
+end
+
+local function collectDrowMetrics(hero)
+ local m = state.gifts and state.gifts.mods and state.gifts.mods[0] or nil
+ local isDrow = hero and hero.GetUnitName and hero:GetUnitName() == "npc_dota_hero_drow_ranger"
+ if not isDrow and not (m and m.kind == "drow_ranger") then
+  return nil
+ end
+ local wallCount, wallModels, wallBlocks, wallFx = 0, 0, 0, 0
+ if m and m.walls then
+  for w in pairs(m.walls) do
+   if w and w.active and not w.cleaned then
+    wallCount = wallCount + 1
+    for _, mdl in ipairs(w.models or {}) do
+     if isValidEnt(mdl) then wallModels = wallModels + 1 end
+    end
+    for _, blk in ipairs(w.blocks or {}) do
+     if isValidEnt(blk) then wallBlocks = wallBlocks + 1 end
+    end
+    wallFx = wallFx + #(w.fx or {})
+   end
+  end
+ end
+ local snowUnits = 0
+ if m and m.snowUnits then
+  for u in pairs(m.snowUnits) do
+   if isValidEnt(u) then snowUnits = snowUnits + 1 end
+  end
+ end
+ local markCount = 0
+ local curT = now()
+ if m and m.marks then
+  for u, info in pairs(m.marks) do
+   if isValidEnt(u) and info and (info.at or 0) > curT then
+    markCount = markCount + 1
+   end
+  end
+ end
+ local gustUnits = countEntitiesByName("npc_wc_gust_ice")
+ local obsEnts = countEntitiesByClass("point_simple_obstruction")
+ local slideSession = hero and hero.wcDrowSlideSession or nil
+ return {
+  wallCount = wallCount,
+  wallModels = wallModels,
+  wallBlocks = wallBlocks,
+  wallFx = wallFx,
+  gustIceUnits = gustUnits,
+  obstructionEnts = obsEnts,
+  snowUnits = snowUnits,
+  sliding = (slideSession ~= nil and not slideSession.cleaned) or false,
+  slideTrailCount = slideSession and #(slideSession.trail or {}) or 0,
+  marks = markCount,
+ }
+end
+
+local function collectBossState(EM, encState)
+ local out = nil
+ if EM and EM.bosses and EM.bosses.getBosses then
+  local okB, list = pcall(EM.bosses.getBosses, EM.bosses)
+  if okB and type(list) == "table" and #list > 0 then
+   local summaries = asArray({})
+   for _, b in ipairs(list) do
+    local ent = b.entity
+    summaries[#summaries + 1] = {
+     id = b.id,
+     kind = b.kind,
+     phase = b.phase,
+     alive = isAliveEnt(ent),
+     hp = isValidEnt(ent) and ent.GetHealth and round(ent:GetHealth(), 0) or 0,
+     maxHp = isValidEnt(ent) and ent.GetMaxHealth and round(ent:GetMaxHealth(), 0) or 0,
+     aiPaused = b.aiPaused == true,
+     activeAttack = b.activeAttack and b.activeAttack.id or nil,
+    }
+   end
+   out = out or {}
+   out.bosses = summaries
+  end
+ end
+ if encState and encState.etState then
+  local st = encState.etState
+  local totalTiles, collapsedTiles = 0, 0
+  for _, tile in pairs(st.tiles or {}) do
+   totalTiles = totalTiles + 1
+   if tile.collapsed or tile.state == "collapsed" then
+    collapsedTiles = collapsedTiles + 1
+   end
+  end
+  local spirits = asArray({})
+  for i, sp in ipairs(st.spirits or {}) do
+   if i <= 12 then
+    local pos = (sp.unit and isValidEnt(sp.unit) and sp.unit.GetAbsOrigin and sp.unit:GetAbsOrigin()) or sp.pos
+    spirits[#spirits + 1] = {
+     role = sp.role or "spirit",
+     state = sp.state or "active",
+     pos = vecToArr(pos),
+     tileId = sp.targetTile and sp.targetTile.id or nil,
+     skipReason = sp.lastSkipReason,
+    }
+   end
+  end
+  local connInfo = nil
+  local okF, Floor = pcall(require, "winter.bosses.titan_floor")
+  if okF and Floor and Floor.analyzeConnectivity then
+   local okC, conn = pcall(Floor.analyzeConnectivity, st)
+   if okC and type(conn) == "table" then
+    connInfo = {
+     connected = conn.connected == true,
+     components = conn.componentCount or conn.components or nil,
+     largest = conn.largestComponentSize or conn.largest or nil,
+    }
+   end
+  end
+  out = out or {}
+  out.et = {
+   spiritCount = #(st.spirits or {}),
+   spirits = spirits,
+   collapsedTiles = collapsedTiles,
+   totalTiles = totalTiles,
+   destroyedPct = totalTiles > 0 and round((collapsedTiles / totalTiles) * 100, 1) or 0,
+   echoStompWindup = st.cfg and st.cfg.echoStompWindup or nil,
+   floorCycle = st.floorCycle or 0,
+   bonusStacks = st.bonusStacks or 0,
+   restorativeActive = st.restorative ~= nil,
+   connectivity = connInfo,
+  }
+ end
+ if encState and encState.ogreCtx then
+  local ctx = encState.ogreCtx
+  local bAlive = isAliveEnt(ctx.brute)
+  local mAlive = isAliveEnt(ctx.mage)
+  local shieldTarget = nil
+  if isValidEnt(ctx.brute) and ctx.brute.HasModifier and ctx.brute:HasModifier("modifier_wc_ogre_frost_shield") then
+   shieldTarget = "ogre_brute"
+  elseif isValidEnt(ctx.mage) and ctx.mage.HasModifier and ctx.mage:HasModifier("modifier_wc_ogre_frost_shield") then
+   shieldTarget = "ogre_frostmage"
+  end
+  out = out or {}
+  out.ogre = {
+   bruteAlive = bAlive,
+   mageAlive = mAlive,
+   bruteEnraged = ctx.bruteEnraged == true,
+   mageSolo = ctx.mageSolo == true,
+   healBeamActive = ctx.healBeam ~= nil,
+   bruteColdEmbrace = isValidEnt(ctx.brute) and ctx.brute.HasModifier and ctx.brute:HasModifier("modifier_wc_ogre_cold_embrace") or false,
+   mageColdEmbrace = isValidEnt(ctx.mage) and ctx.mage.HasModifier and ctx.mage:HasModifier("modifier_wc_ogre_cold_embrace") or false,
+   shieldTarget = shieldTarget,
+   brutePos = isValidEnt(ctx.brute) and ctx.brute.GetAbsOrigin and vecToArr(ctx.brute:GetAbsOrigin()) or nil,
+   magePos = isValidEnt(ctx.mage) and ctx.mage.GetAbsOrigin and vecToArr(ctx.mage:GetAbsOrigin()) or nil,
+  }
+ end
+ return out
+end
+
+local function readOnlyLeaks()
+ local ents, fx = 0, 0
+ local okT, Trace = pcall(require, "winter.trace")
+ if okT and Trace then
+  for _, info in pairs(Trace.entities or {}) do
+   if info and info.ent and (not info.ent.IsNull or not info.ent:IsNull()) then
+    ents = ents + 1
+   end
+  end
+  for _ in pairs(Trace.particles or {}) do
+   fx = fx + 1
+  end
+ end
+ return { trackedEnts = ents, trackedFx = fx }
+end
+
+local function countDummies()
+ local seen = {}
+ local count = 0
+ local function add(u)
+  if not isAliveEnt(u) then return end
+  local key = (u.entindex and u:entindex()) or u
+  if not seen[key] then
+   seen[key] = true
+   count = count + 1
+  end
+ end
+ local okP, Partners = pcall(require, "winter.partners")
+ if okP and Partners and Partners.dummy and Partners.dummy.wcPractice then
+  add(Partners.dummy)
+ end
+ for _, u in ipairs((state.arena and state.arena.foes) or {}) do
+  if u and u.wcPractice then add(u) end
+ end
+ local TT = getTestTools()
+ for _, u in ipairs((TT and TT.spawnedUnits) or {}) do
+  if u and u.wcPractice then add(u) end
+ end
+ return count
+end
+
+function Bridge.buildProbe(scope)
+ local Mode = getMode()
+ local hero = getHero()
+ local heroData = nil
+ if isValidEnt(hero) then
+  local m = state.gifts and state.gifts.mods and state.gifts.mods[0] or nil
+  local giftsArr = asArray({})
+  if m and m.on then
+   for i = 1, (m.limit or 4) do
+    giftsArr[i] = tonumber(m.on[i]) or 0
+   end
+  end
+  local modsArr = asArray({})
+  if hero.FindAllModifiers then
+   local okM, mods = pcall(hero.FindAllModifiers, hero)
+   if okM and type(mods) == "table" then
+    for i, mod in ipairs(mods) do
+     if i > 64 then break end
+     if mod and (not mod.IsNull or not mod:IsNull()) then
+      local rem = 0
+      if mod.GetRemainingTime then
+       local okR, r = pcall(mod.GetRemainingTime, mod)
+       if okR and isFiniteNumber(r) then rem = round(r, 2) end
+      end
+      modsArr[#modsArr + 1] = {
+       name = mod.GetName and mod:GetName() or "unknown",
+       stacks = mod.GetStackCount and mod:GetStackCount() or 0,
+       rem = rem,
+      }
+     end
+    end
+   end
+  end
+  local abilsArr = asArray({})
+  local abCount = (hero.GetAbilityCount and hero:GetAbilityCount()) or 0
+  if abCount > 24 then abCount = 24 end
+  for slot = 0, abCount - 1 do
+   local ab = hero.GetAbilityByIndex and hero:GetAbilityByIndex(slot) or nil
+   if ab and (not ab.IsNull or not ab:IsNull()) then
+    local cd = 0
+    if ab.GetCooldownTimeRemaining then
+     local okC, c = pcall(ab.GetCooldownTimeRemaining, ab)
+     if okC and isFiniteNumber(c) then cd = round(c, 2) end
+    end
+    local manaCost = 0
+    if ab.GetManaCost then
+     local lv = (ab.GetLevel and ab:GetLevel()) or 1
+     local okMC, mc = pcall(ab.GetManaCost, ab, math.max(0, lv - 1))
+     if okMC and isFiniteNumber(mc) then manaCost = round(mc, 0) end
+    end
+    abilsArr[#abilsArr + 1] = {
+     name = ab.GetAbilityName and ab:GetAbilityName() or "unknown",
+     slot = slot,
+     cd = cd,
+     manaCost = manaCost,
+     hidden = ab.IsHidden and ab:IsHidden() or false,
+    }
+   end
+  end
+  local scepter = false
+  if hero.HasScepter then
+   local okS, v = pcall(hero.HasScepter, hero)
+   scepter = okS and v == true
+  end
+  local shard = hero.HasModifier and hero:HasModifier("modifier_item_aghanims_shard") or false
+  heroData = {
+   name = hero.GetUnitName and hero:GetUnitName() or "unknown",
+   entindex = hero.entindex and hero:entindex() or -1,
+   alive = isAliveEnt(hero),
+   pos = vecToArr(hero.GetAbsOrigin and hero:GetAbsOrigin() or nil),
+   fwd = vecToArr(hero.GetForwardVector and hero:GetForwardVector() or nil),
+   hp = hero.GetHealth and round(hero:GetHealth(), 0) or 0,
+   maxHp = hero.GetMaxHealth and round(hero:GetMaxHealth(), 0) or 0,
+   mana = hero.GetMana and round(hero:GetMana(), 0) or 0,
+   maxMana = hero.GetMaxMana and round(hero:GetMaxMana(), 0) or 0,
+   level = hero.GetLevel and hero:GetLevel() or 0,
+   gifts = giftsArr,
+   scepter = scepter,
+   shard = shard,
+   modifiers = modsArr,
+   abilities = abilsArr,
+  }
+ end
+
+ local foeCount = 0
+ local foeRoles = {}
+ for _, u in ipairs((state.arena and state.arena.foes) or {}) do
+  if isAliveEnt(u) then
+   foeCount = foeCount + 1
+   local k = u.wc or u.wcTestKind or (u.GetUnitName and u:GetUnitName()) or "foe"
+   foeRoles[k] = (foeRoles[k] or 0) + 1
+  end
+ end
+
+ local EM = getEncounters()
+ local encState = (EM and EM.getState and EM:getState()) or nil
+ local activeBoss = nil
+ if EM and EM.bosses and EM.bosses.getBosses then
+  local list = EM.bosses:getBosses() or {}
+  for _, b in ipairs(list) do
+   if isAliveEnt(b.entity) then
+    activeBoss = b.id
+    break
+   end
+  end
+ end
+ if not activeBoss and encState and encState.active and encState.kind == "boss" then
+  activeBoss = encState.id
+ end
+
+ local arenaData = {
+  foeCount = foeCount,
+  foeRoles = next(foeRoles) and foeRoles or nil,
+  activeEncounter = (encState and encState.active) and encState.id or nil,
+  activeBoss = activeBoss,
+  bossState = collectBossState(EM, encState),
+  dummyCount = countDummies(),
+  drow = collectDrowMetrics(hero),
+ }
+
+ return {
+  t = round(now(), 3),
+  scope = scope or "all",
+  mode = Mode and Mode.current or "unknown",
+  phase = state.runState and state.runState.phase or "unknown",
+  round = state.runState and state.runState.round or 0,
+  timescale = round(getTimescale(), 2),
+  hero = heroData,
+  arena = arenaData,
+  leaks = readOnlyLeaks(),
+ }
+end
+
+function Bridge.emitProbe(scope)
+ local payload = Bridge.buildProbe(scope)
+ print("[WC][PROBE] " .. Bridge.jsonEncode(payload))
+ return payload
+end
+
+local function takeShot(caseName, stepName)
+ logLine("SHOT", "case=" .. sanitize(caseName, 48) .. " step=" .. sanitize(stepName, 48) .. " t=" .. string.format("%.3f", now()))
+ sendConsole("jpeg")
+end
+
+local function finishCase(run, ok, extra)
+ if run.cancelled or state.activeRun ~= run then return end
+ setTimescale(1)
+ local details = "case=" .. sanitize(run.case, 48) .. " ok=" .. tostring(ok == true)
+ if extra and extra ~= "" then
+  details = details .. " " .. sanitize(extra, 180)
+ end
+ logLine("CASE_DONE", details)
+ state.activeRun = nil
+ Bridge.maybeScheduleQuit()
+end
+
+function Bridge.maybeScheduleQuit()
+ if state.quitScheduled then return end
+ if not Convars or not Convars.GetStr then return end
+ local okQ, val = pcall(Convars.GetStr, Convars, "wc_autotest_quit")
+ if not okQ or tostring(val or "") ~= "1" then return end
+ state.quitScheduled = true
+ local gm = getGameMode()
+ if gm and gm.SetContextThink then
+  local name = DoUniqueString and DoUniqueString("wc_at_quit") or "wc_at_quit"
+  pcall(gm.SetContextThink, gm, name, function()
+   logLine("AUTO_QUIT", "sending quit")
+   sendConsole("quit")
+   return nil
+  end, 2.0)
+ else
+  sendConsole("quit")
+ end
+end
+
+local function placeHero(hero, pos, fwd)
+ if not isValidEnt(hero) then return end
+ local target = groundPos(pos, hero)
+ if FindClearSpaceForUnit then
+  pcall(FindClearSpaceForUnit, hero, target, true)
+ elseif hero.SetAbsOrigin then
+  pcall(hero.SetAbsOrigin, hero, target)
+ end
+ if fwd then
+  if hero.SetForwardVector then pcall(hero.SetForwardVector, hero, fwd) end
+  if hero.FaceTowards then pcall(hero.FaceTowards, hero, target + fwd * 200) end
+ end
+end
+
+local function spawnDummyAt(pos, hero)
+ local okP, Partners = pcall(require, "winter.partners")
+ if okP and Partners and Partners.spawnDummy and state.arena then
+  local okS, u = pcall(Partners.spawnDummy, state.arena, groundPos(pos, hero))
+  if okS and isValidEnt(u) then
+   if u.SetAbsOrigin then pcall(u.SetAbsOrigin, u, groundPos(pos, hero)) end
+   local TT = getTestTools()
+   if TT and TT._trackSpawnedUnit then pcall(TT._trackSpawnedUnit, TT, u, "dummy", "enemy") end
+   return u
+  end
+ end
+ local TT = getTestTools()
+ if TT and TT.spawnCatalogUnit then
+  local spawned = TT:spawnCatalogUnit("wolf", "enemy", 1, hero, groundPos(pos, hero))
+  if type(spawned) == "table" and isValidEnt(spawned[1]) then
+   return spawned[1]
+  end
+ end
+ return nil
+end
+
+local function refreshHeroAndLevel(hero, level)
+ local TT = getTestTools()
+ if TT then
+  TT:execute(0, "hero.set_level", { level = level or 30 })
+  TT:execute(0, "hero.heal", {})
+ else
+  if hero and hero.SetHealth and hero.GetMaxHealth then hero:SetHealth(hero:GetMaxHealth()) end
+  if hero and hero.SetMana and hero.GetMaxMana then hero:SetMana(hero:GetMaxMana()) end
+ end
+end
+
+local function ensureHero(run, shortName, cb)
+ local targetName = "npc_dota_hero_" .. shortName
+ local h = getHero()
+ if isValidEnt(h) and h.GetUnitName and h:GetUnitName() == targetName then
+  if not isAliveEnt(h) and h.RespawnHero then pcall(h.RespawnHero, h, false, false) end
+  cb(h)
+  return
+ end
+ local TT = getTestTools()
+ local devExec = getDevExec()
+ if TT then
+  TT:execute(0, "hero.select", { hero = shortName })
+ elseif devExec then
+  pcall(devExec, 0, "-wc hero " .. shortName, { fromConsole = true })
+ end
+ local startedAt = now()
+ local function poll()
+  local cur = getHero()
+  if isValidEnt(cur) and cur.GetUnitName and cur:GetUnitName() == targetName and isAliveEnt(cur) then
+   cb(cur)
+   return nil
+  end
+  if (now() - startedAt) >= 5.0 then
+   finishCase(run, false, "reason=hero_switch_timeout target=" .. shortName)
+   return nil
+  end
+  return 0.15
+ end
+ local cur = getHero()
+ if isValidEnt(cur) and cur.GetUnitName and cur:GetUnitName() == targetName and isAliveEnt(cur) then
+  cb(cur)
+  return
+ end
+ scheduleThink(run, 0.15, poll)
+end
+
+local function castAbilityOnPos(hero, abilityName, pos)
+ if not isValidEnt(hero) then return false, "no_hero" end
+ local ab = hero.FindAbilityByName and hero:FindAbilityByName(abilityName) or nil
+ if not isValidEnt(ab) then return false, "missing_ability:" .. abilityName end
+ if ab.GetLevel and ab:GetLevel() < 1 and ab.SetLevel then pcall(ab.SetLevel, ab, 1) end
+ if ab.EndCooldown then pcall(ab.EndCooldown, ab) end
+ if ExecuteOrderFromTable and DOTA_UNIT_ORDER_CAST_POSITION and hero.entindex and ab.entindex then
+  local ok = pcall(ExecuteOrderFromTable, {
+   UnitIndex = hero:entindex(),
+   OrderType = DOTA_UNIT_ORDER_CAST_POSITION,
+   AbilityIndex = ab:entindex(),
+   Position = pos,
+   Queue = false,
+  })
+  if ok then return true, "order_cast_pos" end
+ end
+ if hero.CastAbilityOnPosition then
+  local ok = pcall(hero.CastAbilityOnPosition, hero, pos, ab, 0)
+  if ok then return true, "direct_cast_pos" end
+ end
+ return false, "cast_api_unavailable"
+end
+
+local function moveUnitTo(unit, pos)
+ if not isValidEnt(unit) then return false end
+ if ExecuteOrderFromTable and DOTA_UNIT_ORDER_MOVE_TO_POSITION and unit.entindex then
+  local ok = pcall(ExecuteOrderFromTable, {
+   UnitIndex = unit:entindex(),
+   OrderType = DOTA_UNIT_ORDER_MOVE_TO_POSITION,
+   Position = pos,
+   Queue = false,
+  })
+  if ok then return true end
+ end
+ if unit.MoveToPosition then
+  local ok = pcall(unit.MoveToPosition, unit, pos)
+  if ok then return true end
+ end
+ return false
+end
+
+local function clearArena()
+ local TT = getTestTools()
+ if TT then
+  TT:execute(0, "debug.clear_arena", {})
+ elseif state.arena and state.arena.clear then
+  pcall(state.arena.clear)
+ end
+end
+
+local function runDrowG2(run)
+ sendConsole("sv_cheats 1")
+ setTimescale(0.25)
+ ensureHero(run, "drow_ranger", function(hero)
+  clearArena()
+  refreshHeroAndLevel(hero, 30)
+  local TT = getTestTools()
+  if TT then
+   TT:execute(0, "hero.gifts_all", { state = "off" })
+   TT:execute(0, "hero.gift_toggle", { slot = 2, state = "on" })
+  elseif state.gifts and state.gifts.mods and state.gifts.mods[0] then
+   local m = state.gifts.mods[0]
+   for i = 1, (m.limit or 4) do m.on[i] = (i == 2) and 1 or 0 end
+   if state.gifts.sync then state.gifts.sync(0, m) end
+  end
+  local c = arenaCenter()
+  local fwd = makeVec(1, 0, 0)
+  local dummyPos = makeVec(c.x + 450, c.y, c.z)
+  placeHero(hero, c, fwd)
+  local dummy = spawnDummyAt(dummyPos, hero)
+
+  logLine("STEP", "case=drow_g2 step=01_precast")
+  Bridge.emitProbe("drow_g2")
+  takeShot("drow_g2", "01_precast")
+
+  local castOk, castMode = castAbilityOnPos(hero, "drow_ranger_wave_of_silence", dummyPos)
+  logLine("CAST", "case=drow_g2 ability=drow_ranger_wave_of_silence ok=" .. tostring(castOk) .. " mode=" .. tostring(castMode))
+
+  local peakModels, peakBlocks, peakGustUnits = 0, 0, 0
+  local function recordPeaks(probe)
+   local dw = probe and probe.arena and probe.arena.drow
+   if not dw then return end
+   if (dw.wallModels or 0) > peakModels then peakModels = dw.wallModels end
+   if (dw.wallBlocks or 0) > peakBlocks then peakBlocks = dw.wallBlocks end
+   if (dw.gustIceUnits or 0) > peakGustUnits then peakGustUnits = dw.gustIceUnits end
+  end
+
+  scheduleThink(run, 0.4, function()
+   logLine("STEP", "case=drow_g2 step=02_wall_active")
+   local pr = Bridge.emitProbe("drow_g2")
+   recordPeaks(pr)
+   takeShot("drow_g2", "02_wall_active")
+
+   scheduleThink(run, 1.1, function()
+    logLine("STEP", "case=drow_g2 step=03_blocked_path")
+    local hPos = isValidEnt(hero) and hero.GetAbsOrigin and hero:GetAbsOrigin() or c
+    local moved = moveUnitTo(dummy, hPos)
+    local dDist = (isValidEnt(dummy) and dummy.GetAbsOrigin) and round(dist2D(dummy:GetAbsOrigin(), hPos), 1) or -1
+    local pr2 = Bridge.emitProbe("drow_g2")
+    recordPeaks(pr2)
+    logLine("BLOCK_CHECK", "case=drow_g2 moved=" .. tostring(moved) .. " dummyDist=" .. tostring(dDist))
+    takeShot("drow_g2", "03_blocked_path")
+
+    scheduleThink(run, 4.0, function()
+     logLine("STEP", "case=drow_g2 step=04_cleanup")
+     local pr3 = Bridge.emitProbe("drow_g2")
+     local dw = pr3 and pr3.arena and pr3.arena.drow or {}
+     local endWalls = dw.wallCount or 0
+     local endModels = dw.wallModels or 0
+     local endBlocks = dw.wallBlocks or 0
+     local endGust = dw.gustIceUnits or 0
+     local endObs = dw.obstructionEnts or 0
+     takeShot("drow_g2", "04_cleanup")
+     local wallSeen = (peakModels > 0 or peakBlocks > 0 or peakGustUnits > 0)
+     local cleanEnd = (endWalls == 0 and endModels == 0 and endBlocks == 0 and endGust == 0 and endObs == 0)
+     local ok = castOk and wallSeen and cleanEnd
+     finishCase(run, ok, string.format(
+      "castOk=%s wallSeen=%s cleanEnd=%s peakModels=%d peakBlocks=%d endWalls=%d endBlocks=%d",
+      tostring(castOk), tostring(wallSeen), tostring(cleanEnd), peakModels, peakBlocks, endWalls, endBlocks
+     ))
+    end)
+   end)
+  end)
+ end)
+end
+
+local function runDrowFull(run)
+ sendConsole("sv_cheats 1")
+ setTimescale(0.5)
+ ensureHero(run, "drow_ranger", function(hero)
+  clearArena()
+  refreshHeroAndLevel(hero, 30)
+  local TT = getTestTools()
+  if TT then TT:execute(0, "hero.gifts_all", { state = "on" }) end
+  local c = arenaCenter()
+  local fwd = makeVec(1, 0, 0)
+  local dummyPos = makeVec(c.x + 450, c.y, c.z)
+  placeHero(hero, c, fwd)
+  local dummy = spawnDummyAt(dummyPos, hero)
+  local m = state.gifts and state.gifts.mods and state.gifts.mods[0] or nil
+  local okD, Drow = pcall(require, "winter.second_drow")
+
+  logLine("STEP", "case=drow_full step=01_g1_snowman")
+  if okD and Drow and Drow.stack and m and isValidEnt(dummy) then
+   for _ = 1, 3 do pcall(Drow.stack, m, dummy) end
+  end
+  Bridge.emitProbe("drow_full")
+  takeShot("drow_full", "01_g1_snowman")
+
+  scheduleThink(run, 0.8, function()
+   logLine("STEP", "case=drow_full step=02_g2_wall")
+   castAbilityOnPos(hero, "drow_ranger_wave_of_silence", dummyPos)
+   Bridge.emitProbe("drow_full")
+   takeShot("drow_full", "02_g2_wall")
+
+   scheduleThink(run, 1.0, function()
+    logLine("STEP", "case=drow_full step=03_g3_slide")
+    local castSlide = castAbilityOnPos(hero, "wc_drow_slide_multishot", dummyPos)
+    if not castSlide then castAbilityOnPos(hero, "drow_ranger_multishot", dummyPos) end
+    Bridge.emitProbe("drow_full")
+    takeShot("drow_full", "03_g3_slide")
+
+    scheduleThink(run, 1.2, function()
+     logLine("STEP", "case=drow_full step=04_g4_mark")
+     local bonus = 0
+     if okD and Drow and Drow.markTarget and m and isValidEnt(dummy) then
+      pcall(Drow.markTarget, m, dummy, 6)
+      if Drow.procMark then
+       local okP, b = pcall(Drow.procMark, m, dummy, {}, 100)
+       if okP and isFiniteNumber(b) then bonus = b end
+      end
+     end
+     logLine("MARK_CHECK", "case=drow_full bonus=" .. tostring(bonus))
+     Bridge.emitProbe("drow_full")
+     takeShot("drow_full", "04_g4_mark")
+
+     scheduleThink(run, 4.5, function()
+      logLine("STEP", "case=drow_full step=05_cleanup")
+      if okD and Drow and Drow.cleanup and m then pcall(Drow.cleanup, m, "autotest") end
+      local pr = Bridge.emitProbe("drow_full")
+      takeShot("drow_full", "05_cleanup")
+      local dw = pr and pr.arena and pr.arena.drow or {}
+      local clean = (dw.wallCount or 0) == 0 and (dw.snowUnits or 0) == 0 and not dw.sliding
+      finishCase(run, clean, "clean=" .. tostring(clean))
+     end)
+    end)
+   end)
+  end)
+ end)
+end
+
+local function runEtSpirits(run)
+ sendConsole("sv_cheats 1")
+ local TT = getTestTools()
+ if not TT then
+  finishCase(run, false, "reason=no_test_tools")
+  return
+ end
+ local okStart, startMsg = TT:execute(0, "boss.start", { bossId = "boss_elder_titan" })
+ local hero = getHero()
+ local c = arenaCenter()
+ if isValidEnt(hero) then
+  placeHero(hero, makeVec(c.x, c.y - 480, c.z), makeVec(0, 1, 0))
+ end
+ logLine("STEP", "case=et_spirits step=01_start ok=" .. tostring(okStart) .. " msg=" .. sanitize(startMsg, 80))
+ Bridge.emitProbe("et_spirits")
+ takeShot("et_spirits", "01_start")
+
+ scheduleThink(run, 0.6, function()
+  logLine("STEP", "case=et_spirits step=02_spirits_cast")
+  local okCast, castMsg = TT:execute(0, "boss.cast_pattern", { bossId = "elder_titan", patternId = "astral_spirits" })
+  logLine("CAST", "case=et_spirits pattern=astral_spirits ok=" .. tostring(okCast) .. " msg=" .. sanitize(castMsg, 80))
+  Bridge.emitProbe("et_spirits")
+  takeShot("et_spirits", "02_spirits_cast")
+
+  scheduleThink(run, 2.0, function()
+   logLine("STEP", "case=et_spirits step=03_spirits_active")
+   local pr = Bridge.emitProbe("et_spirits")
+   takeShot("et_spirits", "03_spirits_active")
+   local etInfo = pr and pr.arena and pr.arena.bossState and pr.arena.bossState.et
+   local spiritCount = etInfo and etInfo.spiritCount or 0
+
+   scheduleThink(run, 4.0, function()
+    logLine("STEP", "case=et_spirits step=04_cleanup")
+    TT:execute(0, "encounter.clear", {})
+    local prEnd = Bridge.emitProbe("et_spirits")
+    takeShot("et_spirits", "04_cleanup")
+    local clean = (prEnd and prEnd.arena and prEnd.arena.activeEncounter == nil)
+    finishCase(run, okStart and clean, "spirits=" .. tostring(spiritCount) .. " clean=" .. tostring(clean))
+   end)
+  end)
+ end)
+end
+
+local function runOgreDuo(run)
+ sendConsole("sv_cheats 1")
+ local TT = getTestTools()
+ if not TT then
+  finishCase(run, false, "reason=no_test_tools")
+  return
+ end
+ local okStart, startMsg = TT:execute(0, "boss.start", { bossId = "ogre_duo" })
+ local hero = getHero()
+ local c = arenaCenter()
+ if isValidEnt(hero) then
+  placeHero(hero, makeVec(c.x, c.y - 420, c.z), makeVec(0, 1, 0))
+ end
+ logLine("STEP", "case=ogre_duo step=01_start ok=" .. tostring(okStart) .. " msg=" .. sanitize(startMsg, 80))
+ Bridge.emitProbe("ogre_duo")
+ takeShot("ogre_duo", "01_start")
+
+ scheduleThink(run, 0.6, function()
+  logLine("STEP", "case=ogre_duo step=02_frost_push")
+  local okPush, pushMsg = TT:execute(0, "ogre.force_mage_push", {})
+  if not okPush then
+   okPush, pushMsg = TT:execute(0, "boss.cast_pattern", { bossId = "ogre_frostmage", patternId = "frost_push" })
+  end
+  logLine("CAST", "case=ogre_duo pattern=frost_push ok=" .. tostring(okPush) .. " msg=" .. sanitize(pushMsg, 80))
+  Bridge.emitProbe("ogre_duo")
+  takeShot("ogre_duo", "02_frost_push")
+
+  scheduleThink(run, 1.5, function()
+   logLine("STEP", "case=ogre_duo step=03_ice_proj")
+   local okIce, iceMsg = TT:execute(0, "boss.cast_pattern", { bossId = "ogre_frostmage", patternId = "ice_projectile" })
+   logLine("CAST", "case=ogre_duo pattern=ice_projectile ok=" .. tostring(okIce) .. " msg=" .. sanitize(iceMsg, 80))
+   Bridge.emitProbe("ogre_duo")
+   takeShot("ogre_duo", "03_ice_proj")
+
+   scheduleThink(run, 2.5, function()
+    logLine("STEP", "case=ogre_duo step=04_cleanup")
+    TT:execute(0, "encounter.clear", {})
+    local prEnd = Bridge.emitProbe("ogre_duo")
+    takeShot("ogre_duo", "04_cleanup")
+    local clean = (prEnd and prEnd.arena and prEnd.arena.activeEncounter == nil)
+    finishCase(run, okStart and clean, "clean=" .. tostring(clean))
+   end)
+  end)
+ end)
+end
+
+local function runMassEncounter(run, opts)
+ sendConsole("sv_cheats 1")
+ local TT = getTestTools()
+ if not TT then
+  finishCase(run, false, "reason=no_test_tools")
+  return
+ end
+ local encId = (opts and opts.encounter) or "wolf"
+ local EM = getEncounters()
+ if EM and EM.registry and EM.registry.get and not EM.registry.get(encId) then
+  encId = "wolf"
+ end
+ local okStart, startMsg = TT:execute(0, "encounter.start", { encounterId = encId })
+ logLine("STEP", "case=mass_encounter step=01_start enc=" .. sanitize(encId, 32) .. " ok=" .. tostring(okStart) .. " msg=" .. sanitize(startMsg, 80))
+ Bridge.emitProbe("mass_encounter")
+ takeShot("mass_encounter", "01_start")
+
+ scheduleThink(run, 1.5, function()
+  logLine("STEP", "case=mass_encounter step=02_wave_active")
+  local pr = Bridge.emitProbe("mass_encounter")
+  local foes = pr and pr.arena and pr.arena.foeCount or 0
+  takeShot("mass_encounter", "02_wave_active")
+
+  scheduleThink(run, 3.5, function()
+   logLine("STEP", "case=mass_encounter step=03_cleanup")
+   TT:execute(0, "encounter.clear", {})
+   local prEnd = Bridge.emitProbe("mass_encounter")
+   takeShot("mass_encounter", "03_cleanup")
+   local clean = (prEnd and prEnd.arena and prEnd.arena.activeEncounter == nil)
+   finishCase(run, okStart and clean, "enc=" .. sanitize(encId, 32) .. " foes=" .. tostring(foes) .. " clean=" .. tostring(clean))
+  end)
+ end)
+end
+
+local function runComplexInput(run, opts)
+ sendConsole("sv_cheats 1")
+ setTimescale(1)
+ local shortHero = (opts and opts.hero == "brewmaster") and "brewmaster" or "bounty_hunter"
+ ensureHero(run, shortHero, function(hero)
+  clearArena()
+  refreshHeroAndLevel(hero, 30)
+  local TT = getTestTools()
+  if TT then
+   if shortHero == "bounty_hunter" then
+    TT:execute(0, "hero.gifts_all", { state = "off" })
+    TT:execute(0, "hero.gift_toggle", { slot = 2, state = "on" })
+   else
+    TT:execute(0, "hero.gifts_all", { state = "on" })
+   end
+  end
+  local c = arenaCenter()
+  local fwd = makeVec(1, 0, 0)
+  local dummyPos = makeVec(c.x + 350, c.y, c.z)
+  placeHero(hero, c, fwd)
+  spawnDummyAt(dummyPos, hero)
+
+  logLine("STEP", "case=complex_input step=01_setup hero=" .. shortHero)
+  Bridge.emitProbe("complex_input")
+  takeShot("complex_input", "01_setup")
+  logLine("READY_FOR_INPUT", "case=complex_input hero=" .. shortHero .. " targetDist=350")
+
+  scheduleThink(run, 30.0, function()
+   finishCase(run, true, "hero=" .. shortHero .. " note=input_window_elapsed")
+  end)
+ end)
+end
+
+local SCENARIOS = {
+ drow_g2 = runDrowG2,
+ drow_full = runDrowFull,
+ et_spirits = runEtSpirits,
+ ogre_duo = runOgreDuo,
+ mass_encounter = runMassEncounter,
+ complex_input = runComplexInput,
+}
+
+function Bridge.stopActive(reason)
+ local prev = state.activeRun
+ if prev then
+  prev.cancelled = true
+  state.activeRun = nil
+  setTimescale(1)
+  logLine("STOPPED", "case=" .. sanitize(prev.case, 48) .. " reason=" .. sanitize(reason or "manual", 48))
+  return true
+ end
+ setTimescale(1)
+ return false
+end
+
+function Bridge.runScenario(caseName, opts)
+ if caseName == "stop" then
+  Bridge.stopActive("cmd_stop")
+  return true
+ end
+ local fn = SCENARIOS[caseName]
+ if not fn then
+  logLine("CASE_DONE", "case=" .. sanitize(caseName, 48) .. " ok=false err=unknown_case")
+  return false, "unknown_case"
+ end
+ if state.activeRun then
+  Bridge.stopActive("replaced_by_" .. caseName)
+ end
+ state.runSeq = state.runSeq + 1
+ local run = {
+  id = state.runSeq,
+  case = caseName,
+  cancelled = false,
+  stepSeq = 0,
+ }
+ state.activeRun = run
+ logLine("CASE_START", "case=" .. sanitize(caseName, 48))
+ local ok, err = pcall(fn, run, opts or {})
+ if not ok then
+  logLine("CASE_DONE", "case=" .. sanitize(caseName, 48) .. " ok=false err=" .. sanitize(err, 200))
+  setTimescale(1)
+  if state.activeRun == run then state.activeRun = nil end
+  Bridge.maybeScheduleQuit()
+  return false, tostring(err)
+ end
+ return true
+end
+
+function Bridge.checkAutoTrigger()
+ if state.autoTriggered then return false end
+ if not isTestAllowed() then return false end
+ if not Convars or not Convars.GetStr then return false end
+ local okC, raw = pcall(Convars.GetStr, Convars, "wc_autotest_case")
+ if not okC then return false end
+ local caseName = sanitize(raw, 64)
+ if caseName == "" then return false end
+ if GameRules and GameRules.State_Get then
+  local okS, grState = pcall(GameRules.State_Get, GameRules)
+  if not okS then return false end
+  if DOTA_GAMERULES_STATE_GAME_IN_PROGRESS and grState < DOTA_GAMERULES_STATE_GAME_IN_PROGRESS then
+   return false
+  end
+  if DOTA_GAMERULES_STATE_POST_GAME and grState >= DOTA_GAMERULES_STATE_POST_GAME then
+   return false
+  end
+ end
+ local hero = getHero()
+ if not isAliveEnt(hero) then return false end
+ state.autoTriggered = true
+ logLine("AUTO_TRIGGER", "case=" .. caseName)
+ local gm = getGameMode()
+ if gm and gm.SetContextThink then
+  local thinkName = DoUniqueString and DoUniqueString("wc_at_auto") or "wc_at_auto"
+  pcall(gm.SetContextThink, gm, thinkName, function()
+   Bridge.runScenario(caseName)
+   return nil
+  end, 2.0)
+ else
+  Bridge.runScenario(caseName)
+ end
+ return true
+end
+
+local function startAutoWatcher()
+ if state.autoWatcherStarted then return end
+ local gm = getGameMode()
+ if not gm or not gm.SetContextThink then return end
+ state.autoWatcherStarted = true
+ local name = DoUniqueString and DoUniqueString("wc_at_watch") or "wc_at_watch"
+ pcall(gm.SetContextThink, gm, name, function()
+  if state.autoTriggered then return nil end
+  if GameRules and GameRules.State_Get and DOTA_GAMERULES_STATE_POST_GAME then
+   local okS, st = pcall(GameRules.State_Get, GameRules)
+   if okS and st >= DOTA_GAMERULES_STATE_POST_GAME then return nil end
+  end
+  pcall(Bridge.checkAutoTrigger)
+  return 0.5
+ end, 0.5)
+end
+
+local function registerConvars()
+ if not Convars then return end
+ if state.convarsRef == Convars then return end
+ state.convarsRef = Convars
+
+ if Convars.RegisterConvar then
+  Convars:RegisterConvar("wc_autotest_case", "", "Auto-run Winter Coop autotest scenario on hero spawn", 0)
+  Convars:RegisterConvar("wc_autotest_quit", "0", "Quit Dota 2 2s after autotest CASE_DONE when set to 1", 0)
+ end
+
+ if Convars.RegisterCommand then
+  Convars:RegisterCommand("wc_tt", function(_, actionId, ...)
+   if not isTestAllowed() then
+    logLine("DENIED", "cmd=wc_tt reason=not_test_mode")
+    return
+   end
+   local id = sanitize(actionId, 80)
+   if id == "" then
+    logLine("TT_RESULT", "action= ok=false msg=missing_action_id")
+    return
+   end
+   local rawArgs = { ... }
+   local params = parseKvArgs(rawArgs, 1)
+   local TT = getTestTools()
+   if not TT then
+    logLine("TT_RESULT", "action=" .. id .. " ok=false msg=test_tools_unavailable")
+    return
+   end
+   local callOk, resOk, resMsg = pcall(TT.execute, TT, 0, id, params)
+   if not callOk then
+    logLine("TT_RESULT", "action=" .. id .. " ok=false msg=" .. sanitize(resOk, 180))
+    return
+   end
+   logLine("TT_RESULT", "action=" .. id .. " ok=" .. tostring(resOk == true) .. " msg=" .. sanitize(resMsg, 180))
+  end, "Execute a Winter Coop TestTools action: wc_tt <actionId> [key=val ...]", 0)
+
+  Convars:RegisterCommand("wc_cmd", function(_, ...)
+   if not isTestAllowed() then
+    logLine("DENIED", "cmd=wc_cmd reason=not_test_mode")
+    return
+   end
+   local parts = {}
+   local rawArgs = { ... }
+   for _, a in ipairs(rawArgs) do
+    local s = sanitize(a, 120)
+    if s ~= "" then parts[#parts + 1] = s end
+   end
+   local joined = table.concat(parts, " ")
+   local devExec = getDevExec()
+   if not devExec then
+    logLine("CMD_DONE", "cmd=" .. sanitize(joined, 160) .. " ok=false err=dev_exec_unavailable")
+    return
+   end
+   local ok, execOk, errOrMsg = pcall(devExec, 0, "-wc " .. joined, { fromConsole = true })
+   if not ok then
+    logLine("CMD_DONE", "cmd=" .. sanitize(joined, 160) .. " ok=false err=" .. sanitize(execOk, 160))
+    return
+   end
+   if execOk == false then
+    logLine("CMD_DONE", "cmd=" .. sanitize(joined, 160) .. " ok=false err=" .. sanitize(errOrMsg, 160))
+    return
+   end
+   logLine("CMD_DONE", "cmd=" .. sanitize(joined, 160))
+  end, "Execute a Winter Coop dev chat command: wc_cmd <cmd> [arg1] [arg2]", 0)
+
+  Convars:RegisterCommand("wc_probe", function(_, scope)
+   if not isTestAllowed() then
+    logLine("DENIED", "cmd=wc_probe reason=not_test_mode")
+    return
+   end
+   Bridge.emitProbe(sanitize(scope, 48) ~= "" and sanitize(scope, 48) or "all")
+  end, "Emit structured JSON telemetry probe: wc_probe [scope]", 0)
+
+  Convars:RegisterCommand("wc_autotest", function(_, caseName, ...)
+   if not isTestAllowed() then
+    logLine("DENIED", "cmd=wc_autotest reason=not_test_mode")
+    return
+   end
+   local name = sanitize(caseName, 48)
+   if name == "" then
+    logLine("CASE_DONE", "case= ok=false err=missing_case_name")
+    return
+   end
+   local rawArgs = { ... }
+   local opts, positional = parseKvArgs(rawArgs, 1)
+   if name == "mass_encounter" and not opts.encounter and positional[1] then
+    opts.encounter = positional[1]
+   elseif name == "complex_input" and not opts.hero and positional[1] then
+    opts.hero = positional[1]
+   end
+   Bridge.runScenario(name, opts)
+  end, "Run deterministic Winter Coop autotest scenario: wc_autotest <caseName|stop> [opts]", 0)
+ end
+end
+
+function Bridge.init(deps)
+ deps = deps or {}
+ state.runState = deps.runState or state.runState
+ state.team = deps.team or state.team
+ state.arena = deps.arena or state.arena
+ state.gifts = deps.gifts or state.gifts
+ state.run = deps.run or state.run
+ state.hall = deps.hall or state.hall
+ state.encounters = deps.encounters or state.encounters
+ state.testTools = deps.testTools or state.testTools
+ state.dev = deps.dev or state.dev
+ state.activeRun = nil
+ state.lastTimescale = 1.0
+ state.autoTriggered = false
+ state.autoWatcherStarted = false
+ state.quitScheduled = false
+ registerConvars()
+ startAutoWatcher()
+ if GameRules then GameRules.WinterAutotestBridge = Bridge end
+ return Bridge
+end
+
+function Bridge.getState()
+ return state
+end
+
+return Bridge
