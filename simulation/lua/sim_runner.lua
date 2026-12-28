@@ -1351,8 +1351,8 @@ function SimRunner.run(opts)
                 local now = runtime:tick(stepDt)
                 elapsed = elapsed + stepDt
 
-                -- Optional AI Director v2 PPO live pacing step (normal fights only, 2.0s cadence)
-                if directorBridge and directorBridge._attached and (not curStage.isBoss) and elapsed >= nextDirectorDecisionAt - 1e-6 then
+                -- Optional AI Director v2 PPO live pacing step (normal fights only, before evacuation/reinf cancel, 2.0s cadence)
+                if directorBridge and directorBridge._attached and (not curStage.isBoss) and (not reinfCancelled) and elapsed >= nextDirectorDecisionAt - 1e-6 then
                     local _, aliveEnDir = countAliveForces(runtime)
                     if aliveEnDir > 0 then
                         if prevDirectorAction ~= nil then
@@ -1428,6 +1428,17 @@ function SimRunner.run(opts)
                     local encSt = runtime.manager:getState()
                     if not reinfCancelled and stageElapsed >= trollsDuration then
                         reinfCancelled = true
+                        if directorBridge and directorBridge._attached then
+                            local aiDir = runtime.manager and ((runtime.manager.getController and runtime.manager:getController()) or runtime.manager.director)
+                            if aiDir then
+                                if aiDir.clearOverrides then pcall(aiDir.clearOverrides, aiDir) end
+                                if type(aiDir.overrides) == "table" then
+                                    aiDir.overrides.pacingState = nil
+                                    aiDir.overrides.motif = nil
+                                end
+                            end
+                            directorBridge.respitePaused = false
+                        end
                         runtime.manager:cancelReinforcements()
                         if encSt then
                             encSt.endsAt = GameRules:GetGameTime()

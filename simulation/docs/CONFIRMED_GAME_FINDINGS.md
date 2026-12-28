@@ -60,4 +60,29 @@
   1. `simulation/lua/hero_policy_bridge.lua:2395,2475-2479`: `h_2` (`techies`, HP `270..364 / 1600`, `< 45%`) selected `EVADE_HAZARD` with zero active hazards and sprinted away from `e_714` (`troll_thief`, hp `297.2/1650`) into the bottom-right corner `(1794.7, -1800)`.
   2. `simulation/lua/hero_policy_bridge.lua:2396,2505-2510`: `h_1` (`lycan`, 100% HP) and `h_3` (`brewmaster`, 100% HP) selected `PEEL_LOW_ALLY` to protect `techies`, which orders `_orderMove(ally.pos + dir * 110)` when `dist2D(hPos, attacker.pos) > 210`, huddling both full-HP melee heroes in the corner (`(1668.3, -1756.6)` and `(1714.4, -1752.4)`) instead of chasing `troll_thief`.
   3. `winter/second_lich.lua:288,486-505` (intentional R7 §17.3.13 design): `h_0` (`lich`, Gift 3 `wc_orbit`) remains `MODIFIER_STATE_INVULNERABLE` orbiting dead target `e_657`'s death point `(680, -630)` awaiting manual `wc_jump` (which `hero_policy_bridge.lua` does not cast when `target == nil`). Combined with `troll_thief` fleeing/flanking (`winter/encounters/trolls.lua:632-638`), zero damage/kills occurred for `18.3s` (`t=464.0..482.3s`).
-- **Action Needed:** Main-game `winter/` needs **no change** for this case (unless owner later desires an idle timeout on `wc_orbit`). Simulation Lab follow-up: update `hero_policy_bridge.lua` (out of Track 8A edit scope) so melee `PEEL_LOW_ALLY` engages the attacker when safe and Lich issues `wc_jump` when `wcOrbit.target == nil`.
+- **Action Needed:** Main-game `winter/` needs **no change** for this case (unless owner later desires an idle timeout on `wc_orbit`). Simulation Lab follow-up: fixed in Stage 8B (`simulation/lua/hero_policy_bridge.lua`: Lich `wc_jump`/`wc_exit` orbit escape, melee `PEEL_LOW_ALLY` threat intercept, `EVADE_HAZARD` corner-sprint guard; `v3_magic_summon` seed-14 full campaign now clears `VICTORY` in `944.3s`).
+
+---
+
+## Finding 5 (CRITICAL — Real Main-Game Final-Boss Softlock): Ally Chen `wc_tame` Can Tame Final Boss `MirrorCopies`
+
+- **Severity:** **CRITICAL** (100% permanent Final Boss softlock on Stage 32/33!)
+- **Observed In:** 25-Seed Full Act I–III Continuity Sweep (`simulation/artifacts/continuity_sweep_25ep.json`, `v4_control_burst`, `seed=7104`, Stage `32/33` `mirror_copies`, `outcome=SOFTLOCK_HANG`, `reason=boss_dead_encounter_not_completing`, `dur=803.2s`, `hash=c29e98c4822be941`).
+- **Root Cause (Verified in Real Unmodified Winter Coop Code):**
+  1. `winter/boss_immunity.lua:15,351,363-368` sets `INCLUDE_MIRROR_COPIES = false`, so `BossImmunity.isBoss(copy)` returns `false` for Act III Mirror Copies.
+  2. `winter/pack_common.lua:28` (`X.ordinary(u)`) checks `BossImmunity.isBoss(u)` and `u:IsRealHero()`, but **does NOT exclude** `u.boss`, `u.wcCategory == "boss"`, `u.wc == "mirror_copy"`, `u.wcDuelist`, `u.wcSparringBot`, or `u:IsHero()`.
+  3. `winter/chen.lua:158-167` (`wc_tame`) relies on `X.ordinary(target)` to decide whether a unit can be tamed. At `t=789.4s`, ally Chen (`h_0`) cast `wc_tame` on enemy `mirror_1` (`npc_dota_hero_earth_spirit`, `2883.7/3203` HP), flipping it to `DOTA_TEAM_GOODGUYS (2)`, setting `wcTamed`, healing it to full HP, and removing it from `arena.foes` — while `bosses:getBoss("mirror_1")` remained alive and untargetable by allies (`manager:isComplete() == false` forever!).
+- **L3 Engine Caveat:** Verify in live Source 2 whether `CreateUnitByName("npc_dota_hero_*", ..., DOTA_TEAM_BADGUYS)` returns `IsRealHero() == false`; regardless, `X.ordinary(u)` in `winter/pack_common.lua:28` should explicitly reject `u.boss`, `u.wcCategory == "boss"`, `u.wc == "mirror_copy"`, `u.wcDuelist`, `u.wcSparringBot`, and `u:IsHero()`.
+- **Action Needed (Main Team, when approved):** Harden `X.ordinary(u)` in `winter/pack_common.lua:28` (and/or add an explicit guard in `winter/chen.lua:158-167`). Simulation Lab did **not** modify `winter/`.
+
+---
+
+## Finding 6 (MAJOR — Real Main-Game Director Override Behavior): `AIDirector.overrides.pacingState` Precedes `evacuationOpen`
+
+- **Severity:** **MAJOR** (Affects any future `AI Director` override or ML integration; caused 10/15 stage timeouts in the 25-seed sweep!)
+- **Observed In:** `winter/ai/director.lua:336-350, 554-569` + `simulation/artifacts/continuity_sweep_25ep.json` (10 of 15 `TIMEOUT`s: `winged` ×5, `meepo` ×4, `stone` ×1).
+- **Root Cause (Verified in Real Unmodified Winter Coop Code):**
+  - `winter/ai/director.lua:336-350` checks `if self.overrides.pacingState then ... return end` **before** checking `enc.evacuationOpen` or `enc.remaining <= 0`, and `:554-569` schedules reinforcement waves whenever `pacingState ~= "EVAC"`.
+  - When `sim_runner.lua` kept calling `directorBridge:applyAction` after `cancelReinforcements()`, `forcePacingState("RISE"|"DRAIN"|"SPACE")` prevented `AIDirector` from transitioning to `"EVAC"`, spawning `12–15` waves past the `12s` encounter end timer.
+- **Mitigation:** Fixed cleanly in `simulation/lua/sim_runner.lua` (clears `aiDirector:clearOverrides()` and halts director actions once `reinfCancelled` is set) and documented as a mandatory invariant in `simulation/docs/SOURCE2_TRANSFER_BLUEPRINT.md`.
+- **Action Needed (Main Team, optional hardening):** In `winter/ai/director.lua:336-350`, let `enc.evacuationOpen` / `enc.remaining <= 0` always force `EVAC` even when `self.overrides.pacingState` is set (and auto-clear overrides inside `cancelReinforcements`). Simulation Lab did **not** modify `winter/`.

@@ -3055,7 +3055,7 @@
     ];
     for (const sp of specs) {
       const chip = document.createElement("span");
-      const isLua = sp.loaded === true || String(sp.policy || "").toLowerCase().includes("lua");
+      const isLua = sp.loaded === true;
       chip.className = "ai-chip " + (isLua ? "loaded" : "baseline");
       const kSpan = document.createElement("span");
       kSpan.className = "ak";
@@ -5144,13 +5144,15 @@
     for (const pDef of HORDE_GEN3_POLICIES) {
       const pObj = pols[pDef.key];
       if (!pObj) continue;
+      const rankNom = (r.honest_comparison_notes && Array.isArray(r.honest_comparison_notes.overall_tactical_score_ranking_nominal) && r.honest_comparison_notes.overall_tactical_score_ranking_nominal[0]) || "gen2_horde_lua";
+      const rankStr = (r.honest_comparison_notes && Array.isArray(r.honest_comparison_notes.overall_tactical_score_ranking_perturbed) && r.honest_comparison_notes.overall_tactical_score_ranking_perturbed[0]) || "gen3_horde_lua";
       for (const [rKey, rLabel] of regimes) {
         const regObj = pObj[rKey];
         const s = regObj && regObj.summary;
         if (!s) continue;
         const trEl = document.createElement("tr");
-        const isTopNom = pDef.key === "gen2_horde_lua" && rKey === "nominal";
-        const isTopStr = pDef.key === "gen3_horde_lua" && rKey === "physics_perturbed";
+        const isTopNom = pDef.key === rankNom && rKey === "nominal";
+        const isTopStr = pDef.key === rankStr && rKey === "physics_perturbed";
         if (isTopStr || isTopNom) trEl.className = "row-highlight";
         else trEl.className = rKey === "physics_perturbed" ? "row-stress" : "row-nominal";
 
@@ -5376,7 +5378,10 @@
       + "), combined_items (" + fmtNum(trained.mean_combined_items, 2) + " vs " + fmtNum(heur.mean_combined_items, 2)
       + "), defects_removed (" + fmtNum(trained.mean_defects_removed, 2) + " vs " + fmtNum(heur.mean_defects_removed, 2)
       + "), and hero_deaths (" + fmtNum(trained.mean_hero_deaths, 2) + " vs " + fmtNum(heur.mean_hero_deaths, 2)
-      + "). Note: heuristic_driver runs legacy rule logic (0 discrete RL head counts). "
+      + "). Important caveat: trained_economy_lua suffered " + String(trained.total_wipes != null ? trained.total_wipes : 1)
+      + " wipe vs heuristic " + String(heur.total_wipes != null ? heur.total_wipes : 0)
+      + ", and the +0.20/item combinedItem shaping bonus (+0.538) + lowHeartReserve (+0.025) account for more than the entire +0.521 campaign_return delta over heuristic. "
+      + "Note: heuristic_driver runs legacy rule logic (0 discrete RL head counts). "
       + "Py/Lua end-to-end parity: " + (totalSeeds - mismatches.length) + "/" + totalSeeds
       + " exact — " + mismatchTxt + " (stone.lua seed-6809 combat jitter; passed=" + String(Boolean(e2e.passed)) + ").";
     cav.classList.remove("hidden");

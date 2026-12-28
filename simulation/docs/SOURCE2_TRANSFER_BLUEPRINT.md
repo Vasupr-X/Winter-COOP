@@ -14,7 +14,7 @@
 
 Every exported policy in `simulation/lua/exported_*_policy*.lua` is a self-contained **pure Lua 5.1 / LuaJIT arithmetic module** verified by automated regex & AST/runtime checks (`simulation/python/tests/test_sim_lab.py`):
 - **Zero external dependencies:** No Python, no `ffi`, no `io.*`, no `os.*`, no `debug.*`, no `package.*`, no `require()`, no `loadfile()`/`dofile()`/`loadstring()`, no GPU, no local training server, and no paid/cloud APIs.
-- **Zero per-call dynamic heap allocations:** Pre-allocated scratch buffers (`_h1`, `_h2`, `_out`, `_probs`) yield **`0.00 B/call`** garbage collection in interpreter mode (`0.06–0.08 B/call` trace overhead under JIT).
+- **Zero per-call dynamic heap allocations (interpreter):** Pre-allocated scratch buffers (`_h1`, `_h2`, `_out`, `_probs`) yield **`0.00 B/call`** garbage collection in interpreter mode (`0.02–0.08 B/call` trace overhead for `act`, and `0.16 B/call` / `1.16 KB` retained trace overhead for `mirror_v2.act_sample` under JIT).
 - **Numerical parity verified against PyTorch (`< 1e-5` max abs diff, `200/200` argmax agreement)** before export.
 
 ---
@@ -25,25 +25,25 @@ Measured via [`simulation/lua/bench_policy_inference.lua`](../lua/bench_policy_i
 
 | Policy Module | Architecture | Params | File Size | Pure Lua | JIT-ON (`µs/call`) | Interpreter (`jit.off()`, `µs/call`) | Interpreter GC (`B/call`) |
 | :--- | :--- | ---: | ---: | :---: | ---: | ---: | ---: |
-| `exported_horde_policy.lua` | `28->64->64->9` | 6,601 | 98.8 KB | YES | `11.95 µs` | `190.05 µs` | `0.00 B` |
-| `exported_horde_policy_gen2.lua` | `28->64->64->9` | 6,601 | 98.4 KB | YES | `11.80 µs` | `174.75 µs` | `0.00 B` |
-| `exported_horde_policy_gen3.lua` | `28->64->64->9` | 6,601 | 99.3 KB | YES | `10.25 µs` | `170.75 µs` | `0.00 B` |
-| `exported_hero_policy.lua` | `44->64->64->10` + Draft `12->32->1` | 8,139 | 123.0 KB | YES | `12.55 µs` | `205.40 µs` | `0.00 B` |
+| `exported_horde_policy.lua` | `28->64->64->9` | 6,601 | 98.8 KB | YES | `11.65 µs` | `179.00 µs` | `0.00 B` |
+| `exported_horde_policy_gen2.lua` | `28->64->64->9` | 6,601 | 98.4 KB | YES | `11.65 µs` | `188.95 µs` | `0.00 B` |
+| `exported_horde_policy_gen3.lua` | `28->64->64->9` | 6,601 | 99.3 KB | YES | `11.70 µs` | `253.80 µs` | `0.00 B` |
+| `exported_hero_policy.lua` | `44->64->64->10` + Draft `12->32->1` | 8,139 | 123.0 KB | YES | `11.80 µs` | `254.85 µs` | `0.00 B` |
 | `exported_hero_policy_gen2.lua` | `44->64->64->10` + Draft `12->32->1` | 8,139 | 123.1 KB | YES | `11.80 µs` | `246.50 µs` | `0.00 B` |
 | `exported_hero_policy_gen3.lua` | `55->96->96->10` + Draft `12->32->1` | 16,107 | 239.9 KB | YES | `24.40 µs` | `447.75 µs` | `0.00 B` |
-| `exported_director_policy.lua` | `24->64->64->6` (masked) | 6,150 | 93.5 KB | YES | `9.90 µs` | `194.60 µs` | `0.00 B` |
-| `exported_mirror_policy.lua` | `32->64->64->8` (`act` & `act_sample`) | 6,792 | 103.7 KB | YES | `10.60 µs` | `207.70 µs` | `0.00 B` |
-| `exported_greevil_policy.lua` | `22->48->48->5` | 3,701 | 56.4 KB | YES | `5.80 µs` | `112.45 µs` | `0.00 B` |
-| `exported_economy_policy.lua` | `18->48->48->7` (masked, rest phase) | 3,607 | 56.3 KB | YES | `5.45 µs` | `103.80 µs` | `0.00 B` |
+| `exported_director_policy.lua` | `24->64->64->6` (masked) | 6,150 | 93.5 KB | YES | `9.20 µs` | `168.50 µs` | `0.00 B` |
+| `exported_mirror_policy.lua` | `32->64->64->8` (`act` / `act_sample`) | 6,792 | 103.7 KB | YES | `10.50 µs` / `10.85 µs` | `231.20 µs` / `238.30 µs` | `0.00 B` |
+| `exported_greevil_policy.lua` | `22->48->48->5` | 3,701 | 56.4 KB | YES | `5.80 µs` | `148.35 µs` | `0.00 B` |
+| `exported_economy_policy.lua` | `18->48->48->7` (masked, rest phase) | 3,607 | 56.3 KB | YES | `5.65 µs` | `138.50 µs` | `0.00 B` |
 
 ### Source 2 30 Hz (`33.33 ms/tick`) Frame-Budget Analysis
 
 | Load Scenario | JIT-ON Spike (`ms` / `% of 33.33ms`) | Interpreter (`jit.off()`) Simultaneous Spike | Recommended Staggered Interpreter Budget |
 | :--- | :---: | :---: | :---: |
-| **Normal Fight (`32` Horde + `4` Heroes + `1` Director)** | `0.437 ms` (`1.31%`) | `6.753 ms` (`20.26%`) | **`~1.4 ms` (`4.2%`)** with 4–6 enemies/tick round-robin |
-| **Evacuation (`16` Greevils + `4` Heroes)** | `0.143 ms` (`0.43%`) | `2.765 ms` (`8.30%`) | **`~1.1 ms` (`3.3%`)** with 4 Greevils/tick stagger |
-| **Final Boss (`4` Mirror Copies + `4` Heroes)** | `0.093 ms` (`0.28%`) | `1.882 ms` (`5.64%`) | **`1.88 ms` (`5.6%`)** (no stagger needed) |
-| **All Combat Systems Combined (artificial simultaneous peak)** | `0.573 ms` (`1.72%`) | `9.467 ms` (`28.40%`) | N/A (phases are mutually exclusive; Economy runs only during Rest at `<0.11 ms`) |
+| **Normal Fight (`32` Horde + `4` Heroes + `1` Director)** | `0.429 ms` (`1.29%`) | `7.201 ms` (`21.60%`) | **`~1.5 ms` (`4.5%`)** with 4–6 enemies/tick round-robin |
+| **Evacuation (`16` Greevils + `4` Heroes)** | `0.140 ms` (`0.42%`) | `3.360 ms` (`10.08%`) | **`~1.6 ms` (`4.8%`)** with 4 Greevils/tick stagger |
+| **Final Boss (`4` Mirror Copies + `4` Heroes)** | `0.091 ms` (`0.27%`) | `1.939 ms` (`5.82%`) | **`1.94 ms` (`5.8%`)** (no stagger needed) |
+| **All Combat Systems Combined (artificial simultaneous peak)** | `0.565 ms` (`1.70%`) | `10.528 ms` (`31.58%`) | N/A (phases are mutually exclusive; Economy runs only during Rest at `<0.14 ms`) |
 
 > **Critical Source 2 Engineering Recommendation (`L3_REQ`):**
 > Dota 2's embedded LuaJIT VM frequently aborts JIT compilation across C++ VScript engine calls, so **design for interpreter-mode timings (`jit.off()`)**. Staggering `HordeAI` ML decisions across `4–6` enemies per server tick over the `0.8s` (`24-tick`) order window in `addon_game_mode.lua:364-365` keeps worst-case AI inference below **`5%` of a single 33.33 ms server tick** even if JIT is completely disabled.
@@ -57,11 +57,12 @@ When owner approval is granted for a pilot integration, place exported modules i
 ```text
 scripts/vscripts/winter/ai/policies/
   policy_guard.lua                 -- Shared pcall + finite-output + fallback wrapper
-  exported_horde_policy.lua        -- (or gen2 / gen3)
+  exported_horde_policy_gen2.lua   -- (or gen3 for 0.8s live cadence)
   exported_director_policy.lua
   exported_mirror_policy.lua
   exported_greevil_policy.lua
-  exported_hero_policy_gen2.lua
+  exported_economy_policy.lua
+  exported_hero_policy_gen2.lua    -- (44-D best 4-bot win rate) / gen3 (55-D 18-hero ID)
 ```
 
 ### Mandatory `policy_guard.lua` Contract (Zero-Crash Algorithmic Fallback)
@@ -106,11 +107,11 @@ end
 
 | System | Exact Package 8c Integration Point | Observation Adapter Source | Hard Safety Guard & Algorithmic Fallback | Recommended Pilot Order |
 | :--- | :--- | :--- | :--- | :---: |
-| **`AI Director` v2 PPO** | `winter/ai/director.lua:350-435` (`_updatePacingState`, `_selectMotif`) inside `AIDirector:onTick` | `world.telemetry` (`intensity`, `upcomingThreat`, `teamReserve`, `overloadedCount`), hero HP/alive ratios, live `stateDwell` / `motifDwell` (`24-D` + `6-D` mask) | Hard `6.0s` `MIN_STATE_DWELL_S` mask + emergency respite override (`hp < 0.38` or `alive <= 2`); `PolicyGuard.safeAct == nil` or action `5` (`DEFER_BASELINE`) executes unmodified `director.lua` verbatim. Lowest CPU cost (`0.5 Hz`). | **1st (Lowest Risk)** |
+| **`AI Director` v2 PPO** | `winter/ai/director.lua:350-435` (`_updatePacingState`, `_selectMotif`) inside `AIDirector:onTick` | `world.telemetry` (`intensity`, `upcomingThreat`, `teamReserve`, `overloadedCount`), hero HP/alive ratios, live `stateDwell` / `motifDwell` (`24-D` + `6-D` mask) | Hard `6.0s` `MIN_STATE_DWELL_S` mask enforced inside the ML bridge wrapper (complementing native `director.lua:361,369` `transitionCd`/`minStateTime`) + emergency respite override (`hp < 0.38` or `alive <= 2`); **MANDATORY: call `aiDirector:clearOverrides()` and suspend ML decisions the instant `enc.evacuationOpen` or `cancelReinforcements()` fires** (otherwise `director.lua:336-350` overrides suppress `EVAC` and keep spawning waves!). `PolicyGuard.safeAct == nil` or action `5` (`DEFER_BASELINE`) executes unmodified `director.lua` verbatim. Lowest CPU cost (`0.5 Hz`). | **1st (Lowest Risk)** |
 | **`MirrorCopies` v2 IL** | `winter/ai/mirror_copies.lua` action selection inside per-copy combat tick (reading live `PlayerProfiler:getActionDistribution`) | `16-D` combat context + `16-D` `PlayerProfiler` summary (`32-D` + `8-D` legality mask) calling `M.act_sample(obs, mask, rngU, 0.85)` | Strict 8-action legality mask (cannot cast CD/OOM/silenced spells); fallback calls existing weighted `PlayerProfiler` heuristic in `mirror_copies.lua`. Active only in Act III Final Boss (`4` copies). | **2nd** |
 | **`GreevilAI` v2 CTDE MAPPO** | `winter/ai/greevil_ai.lua` (`planTick` / `pickNavSafeMoveDest` `:135-170`) during `winter/evacuation.lua` | `22-D` canonical `hero -> safeRoom` escape frame + deterministic `unit_parity`/`unit_slot_norm` using ONLY observed positions/velocities | Hard invariants enforced *after* policy intent: `maxLatchedPerHero = 4`, `jumpTriggerDist = 600`, `jumpFixedDist = 800`, `perHeroJumpStagger = 0.65`, `GridNav:IsTraversable` on jump midpoint & destination. Fallback runs unmodified `greevil_ai.lua`. | **3rd** |
 | **`HordeAI` Gen-2/3 MAPPO** | `winter/ai/horde_ai.lua` (`decide` / `acquireSlot` `:364-420`) called from `addon_game_mode.lua:364-365` (`Encounters:stepEnemies`) | `28-D` enemy-local obs (role, target dist, ally crowding, `WorldState` hazards, flank openness) | Stagger evaluation `4–6` units/tick across the `0.8s` window; keep `HordeAI`'s `acquireSlot` / `isWalkable` / `hasCrossTargetContention` collision guards; fallback runs unmodified `horde_ai.lua`. | **4th** |
-| **Allied Hero Bots + 3×3 Gift Draft** | Dedicated `winter/ai/allied_bot_controller.lua` hooked into `addon_game_mode.lua` ONLY for empty/bot-filled player slots (`1–3` human + `1–3` bot co-op) and `winter/gifts.lua` draft prompt | `44-D` hero obs + `10-D` strict action legality mask + `12-D` per-card `GiftDraftNet` (`M.choose_gift`) | Zero hidden info (no future encounter knowledge); respects identical cast ranges, cooldowns, mana, silence/root/stun states, and release economy rules as human players. **Requires Gen-3 per-hero embeddings & L3 native ability binding audit before pilot.** | **5th (Highest Scope)** |
+| **Allied Hero Bots + 3×3 Gift Draft + Economy RL** | Dedicated `winter/ai/allied_bot_controller.lua` hooked into `addon_game_mode.lua` ONLY for empty/bot-filled player slots (`1–3` human + `1–3` bot co-op), `winter/gifts.lua` draft prompt, and Rest shop (`winter/economy.lua` / `snowflakes.lua` / `npcs.lua`) | `44-D` (`gen2`) or `55-D` (`gen3` 18-hero unique one-hot) hero obs + `10-D` strict action legality mask + `12-D` per-card `GiftDraftNet` (**`M.pickGift`**) + `18-D` -> `7-D` masked `exported_economy_policy.lua` during Rest | Zero hidden info (no future encounter knowledge); respects identical cast ranges, cooldowns, mana, silence/root/stun states, and release economy rules as human players. **Note:** `gen2` (44-D) currently outperforms `gen3` (55-D) on 4-bot win rate & hazard avoidance (`41.7%` vs `38.3%`, `haz 0.114` vs `0.168`), and `exported_economy_policy.lua` needs progression-only reward tuning before live pilot; L3 native ability binding audit required. | **5th (Highest Scope)** |
 
 ---
 

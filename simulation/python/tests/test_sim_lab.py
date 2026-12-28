@@ -1597,20 +1597,25 @@ class TestWinterCoopSimLab(unittest.TestCase):
         self.assertEqual(int(show_sum.get("runtime_errors", -1)), 0)
         self.assertEqual(len(show_sum.get("gift_drafts") or []), 12)
 
-        # 5. Stage H Transfer Blueprint & Inference Benchmark
-        self.assertTrue((SIM_DIR / "docs" / "SOURCE2_TRANSFER_BLUEPRINT.md").is_file())
+        # 5. Stage H Transfer Blueprint & Inference Benchmark (verify API name M.pickGift and non-stale benchmark sync)
+        bp_path = SIM_DIR / "docs" / "SOURCE2_TRANSFER_BLUEPRINT.md"
+        self.assertTrue(bp_path.is_file())
+        bp_text = bp_path.read_text(encoding="utf-8")
+        self.assertIn("M.pickGift", bp_text, "Blueprint must reference actual exported M.pickGift API")
+        self.assertNotIn("M.choose_gift", bp_text, "Blueprint contains nonexistent M.choose_gift API")
         bench = _load_strict_json(ARTIFACTS_DIR / "policy_inference_benchmark.json")
         _assert_all_numbers_finite(self, bench, "policy_inference_benchmark")
-        self.assertGreaterEqual(len(bench.get("policies") or []), 9)
+        self.assertGreaterEqual(len(bench.get("policies") or []), 10)
         for p_entry in bench.get("policies") or []:
             self.assertIs(p_entry.get("pure_lua_verified"), True, f"Policy failed purity check: {p_entry}")
+            self.assertIn(Path(p_entry["path"]).name, bp_text, f"Blueprint missing benchmarked policy {p_entry['path']}")
 
     def test_stage8_determinism_fullstack_and_gen3_heroes(self) -> None:
         """Stage 8 black-box QA: Gen-3 55-D 18-hero policy, All-6-AI Full-Stack trace, and 6-system Lab catalog."""
         luajit_exe = str(discover_luajit_exe())
-        forbidden_re = re.compile(r"\b(?:ffi|io|os|debug|package|require|loadfile|dofile|loadstring|load)\b\s*[\(\.]")
+        forbidden_re = re.compile(r"\b(?:ffi|io|os|debug|package|require|loadfile|dofile|loadstring|load|getfenv|setfenv|coroutine)\b\s*[\(\.]")
 
-        # 1. Pure-Lua Gen-3 55-D Hero Policy: purity + LuaJIT execution (55-D obs + 10-D mask + choose_gift)
+        # 1. Pure-Lua Gen-3 55-D Hero Policy: purity + LuaJIT execution (55-D obs + 10-D mask + pickGift)
         gen3_lua = SIM_LUA_DIR / "exported_hero_policy_gen3.lua"
         self.assertTrue(gen3_lua.is_file(), f"Missing {gen3_lua}")
         code_body = "\n".join(
@@ -1677,6 +1682,72 @@ class TestWinterCoopSimLab(unittest.TestCase):
         hero_paths = [str(x.get("path", "")) for x in cat["hero_policies"]]
         self.assertTrue(any("exported_horde_policy_gen3.lua" in p for p in horde_paths), f"Missing Horde Gen-3 in {horde_paths}")
         self.assertTrue(any("exported_hero_policy_gen3.lua" in p for p in hero_paths), f"Missing Hero Gen-3 in {hero_paths}")
+
+    def test_stage9_pudge_junior_boss_tactics_and_continuity_sweep(self) -> None:
+        """Stage 9 black-box QA: PudgeJunior CMA-ES, BossAI Hybrid PPO, and 25-Seed Full-Campaign Continuity Sweep."""
+        luajit_exe = str(discover_luajit_exe())
+        forbidden_re = re.compile(r"\b(?:ffi|io|os|debug|package|require|loadfile|dofile|loadstring|load|getfenv|setfenv|coroutine)\b\s*[\(\.]")
+
+        # 1. Pure-Lua exported PudgeJunior weights & BossAI tactical policy: purity + LuaJIT execution
+        pj_lua = SIM_LUA_DIR / "exported_pudge_junior_weights.lua"
+        boss_lua = SIM_LUA_DIR / "exported_boss_tactics_policy.lua"
+        for p in (pj_lua, boss_lua):
+            self.assertTrue(p.is_file(), f"Missing Stage 9 exported Lua module: {p}")
+            code_body = "\n".join(
+                ln for ln in p.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("--")
+            )
+            self.assertIsNone(forbidden_re.search(code_body), f"{p.name} matched forbidden dependency pattern")
+            self.assertNotIn("ffi", code_body)
+
+        lua_check = (
+            "package.path='simulation/lua/?.lua;'..package.path;"
+            "local PJ=require('exported_pudge_junior_weights');"
+            "assert(type(PJ.CFG_WEIGHTS)=='table' and type(PJ.UTILITY_WEIGHTS)=='table' and type(PJ.apply)=='function', 'bad pj export');"
+            "local cfg={}; PJ.apply(cfg); assert(type(cfg.hysteresisBonus)=='number', 'pj apply failed');"
+            "local B=require('exported_boss_tactics_policy');"
+            "local obs={}; for i=1,16 do obs[i]=(i%4-1.5)*0.2 end;"
+            "local a=B.act(obs);"
+            "assert(type(a)=='number' and a>=0 and a<5, 'bad boss act '..tostring(a));"
+            "print('STAGE9_LUA_OK '..a)"
+        )
+        proc = _run_subprocess([luajit_exe, "-e", lua_check], cwd=WORKTREE_ROOT, timeout=20.0)
+        self.assertEqual(proc.returncode, 0, f"Stage 9 LuaJIT check failed:\n{proc.stderr}\n{proc.stdout}")
+        self.assertIn("STAGE9_LUA_OK", proc.stdout)
+
+        # 2. PudgeJunior CMA-ES report: finite, parity, 0 errors, beats baseline on unseen fitness
+        pj_rep = _load_strict_json(ARTIFACTS_DIR / "pudge_junior_opt_report.json")
+        _assert_all_numbers_finite(self, pj_rep, "pudge_junior_opt_report")
+        self.assertIs((pj_rep.get("export_verification") or {}).get("passed"), True)
+        self.assertEqual(float((pj_rep.get("export_verification") or {}).get("max_abs_diff", 1.0)), 0.0)
+        self.assertEqual(int(pj_rep.get("runtime_errors", -1)), 0)
+        self.assertGreater(
+            float(((pj_rep.get("paired_deltas") or {}).get("fitness") or {}).get("delta_mean", -1.0)),
+            0.0,
+            f"Optimized PudgeJunior must beat baseline on unseen fitness: {pj_rep.get('paired_deltas', {}).get('fitness')}",
+        )
+
+        # 3. BossAI Hybrid PPO report: finite, parity, strict invariants (0 telegraph/stat violations), py==lua 0.0
+        boss_rep = _load_strict_json(ARTIFACTS_DIR / "boss_tactics_report.json")
+        _assert_all_numbers_finite(self, boss_rep, "boss_tactics_report")
+        inv = boss_rep.get("strict_invariants") or {}
+        self.assertIs(inv.get("boss_hp_damage_cd_telegraph_modified"), False)
+        self.assertEqual(int(inv.get("telegraph_violations_hybrid", -1)), 0)
+        self.assertEqual(int(inv.get("mutated_boss_stats_hybrid", -1)), 0)
+        self.assertEqual(int(inv.get("runtime_errors_total", -1)), 0)
+        self.assertIs((boss_rep.get("export_parity") or {}).get("passed"), True)
+        self.assertLess(float((boss_rep.get("export_parity") or {}).get("max_abs_diff", 1.0)), 1e-5)
+        self.assertIs((boss_rep.get("closed_loop_parity") or {}).get("passed"), True)
+        self.assertEqual(float((boss_rep.get("closed_loop_parity") or {}).get("py_vs_lua_diff", 1.0)), 0.0)
+
+        # 4. 25-Seed All-5-Preset Continuity Sweep: finite, 25 runs, 18 heroes, 0 runtime errors, 0 ghost h_-1
+        sw = _load_strict_json(ARTIFACTS_DIR / "continuity_sweep_25ep.json")
+        _assert_all_numbers_finite(self, sw, "continuity_sweep_25ep")
+        self.assertEqual(int(sw.get("unique_heroes_count", 0)), 18)
+        ov = sw.get("overall") or {}
+        self.assertEqual(int(ov.get("runs", 0)), 25)
+        self.assertEqual(int(ov.get("runtime_errors_total", -1)), 0)
+        self.assertEqual(int(ov.get("ghost_h_minus_1_frames_total", -1)), 0)
+        self.assertTrue((SIM_DIR / "docs" / "CONTINUITY_SWEEP_REPORT.md").is_file())
 
 
 if __name__ == "__main__":

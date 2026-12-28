@@ -807,20 +807,27 @@ def aggregate_strategy_results(episodes: Sequence[Mapping[str, Any]]) -> dict[st
     return summary
 
 
+_LOWER_IS_BETTER_METRICS = {"hero_deaths", "unresolved_defects", "wipes", "total_wipes"}
+
+
 def paired_delta_stats(
     a_eps: Sequence[Mapping[str, Any]],
     b_eps: Sequence[Mapping[str, Any]],
     metric: str,
+    higher_is_better: bool | None = None,
 ) -> dict[str, Any]:
+    if higher_is_better is None:
+        higher_is_better = metric not in _LOWER_IS_BETTER_METRICS
     diffs = []
     wins, ties, losses = 0, 0, 0
     for ea, eb in zip(a_eps, b_eps):
         assert ea["seed"] == eb["seed"] and ea["team_preset"] == eb["team_preset"]
         d = float(ea["metrics"].get(metric, 0.0)) - float(eb["metrics"].get(metric, 0.0))
         diffs.append(d)
-        if d > 1e-9:
+        signed = d if higher_is_better else -d
+        if signed > 1e-9:
             wins += 1
-        elif d < -1e-9:
+        elif signed < -1e-9:
             losses += 1
         else:
             ties += 1
@@ -830,6 +837,7 @@ def paired_delta_stats(
         "std": float(np.std(arr)),
         "min": float(np.min(arr)),
         "max": float(np.max(arr)),
+        "higher_is_better": bool(higher_is_better),
         "wins": wins,
         "ties": ties,
         "losses": losses,
