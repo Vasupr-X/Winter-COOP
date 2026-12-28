@@ -646,13 +646,17 @@ function wc_toss:OnProjectileHit_ExtraData(u,p,k)
  for _,v in ipairs(X.all(m.h,hitPos,bounceAoe)) do
   if not s.visited[v] and v.winterFoe and (m.marks[v] or -1)>X.now() and not v:IsMagicImmune() then table.insert(nextTargets,v) end
  end
- if #nextTargets>0 and m.on[1]==1 and not s.visited.split and wasTracked then
+ if #nextTargets>=2 and m.on[1]==1 and not s.visited.split and wasTracked then
   for i=1,2 do
    local copy={split=true} for v in pairs(s.visited) do copy[v]=true end
-   fly(self,m,u,nextTargets[i] or nextTargets[1],copy,true,hitPos)
+   fly(self,m,u,nextTargets[i],copy,true,hitPos)
   end
  elseif #nextTargets>0 then
-  fly(self,m,u,nextTargets[1],s.visited,true,hitPos)
+  local nextVis=s.visited
+  if m.on[1]==1 and not s.visited.split and wasTracked then
+   nextVis={split=true} for v in pairs(s.visited) do nextVis[v]=true end
+  end
+  fly(self,m,u,nextTargets[1],nextVis,true,hitPos)
  end
  return true
 end

@@ -133,13 +133,14 @@ function R.redirect(e,p,owner)
 end
 -- Only replace missiles on intersecting paths. No projectile is spawned by the impact handler.
 function R.intercept(k)
- if not next(magnets) or (k.entindex_source_const or -1)<=0 or (k.entindex_target_const or -1)<=0 then return end
+ if not k or not next(magnets) or (k.entindex_source_const or -1)<=0 or (k.entindex_target_const or -1)<=0 then return end
  local src=EntIndexToHScript(k.entindex_source_const)
  local dst=EntIndexToHScript(k.entindex_target_const)
  if not X.live(src) or not X.live(dst) or src==dst or src:HasModifier("modifier_wc_kick") then return end
  X.log("MAGNET_SCAN",src,dst,k.is_attack,k.entindex_ability_const)
- local attack=tonumber(k.is_attack)==1 or k.is_attack==true or ((tonumber(k.entindex_ability_const) or -1)<=0 and src:IsRangedAttacker())
- if attack and not src:IsRangedAttacker() then return end
+ local srcRanged=(src.IsRangedAttacker and src:IsRangedAttacker()) and true or false
+ local attack=tonumber(k.is_attack)==1 or k.is_attack==true or ((tonumber(k.entindex_ability_const) or -1)<=0 and srcRanged)
+ if attack and not srcRanged then return end
  local a=(k.entindex_ability_const or -1)>0 and EntIndexToHScript(k.entindex_ability_const)
  local bolt=not attack and X.valid(a) and a:GetAbilityName()=="sven_storm_bolt" and not src:HasScepter()
  if not attack and not bolt then return end

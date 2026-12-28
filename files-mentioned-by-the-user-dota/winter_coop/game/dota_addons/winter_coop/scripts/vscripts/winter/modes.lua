@@ -249,7 +249,11 @@ local airraid=R.skill("airraid","batrider_flamebreak",function(m,a,o,h)
 end,true)
 function airraid:GetCooldown(i)
  local h=self.GetCaster and self:GetCaster()
- local base=(self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ local o=(not IsServer or IsServer()) and X.valid(h) and h.FindAbilityByName and h:FindAbilityByName("batrider_flamebreak") or nil
+ local base=(o and type(o.GetCooldown)=="function" and o:GetCooldown(i)) or 0
+ if base<=0 then
+  base=(self.BaseClass and self.BaseClass.GetCooldown and self.BaseClass.GetCooldown(self,i)) or 0
+ end
  if base<=0 then return 0 end
  local delta=sfStat(h,"batrider_7")
  return delta~=0 and math.max(0.1,base+delta) or base

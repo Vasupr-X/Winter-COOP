@@ -868,10 +868,7 @@ function Activate()
        parent._wcGsBonusAt=nowT
       end
      elseif isEnemy and (modName=="modifier_drow_ranger_frost_arrows_slow" or (abName=="drow_ranger_frost_arrows" and modName:lower():find("slow",1,true))) then
-      local slowPct=sfStat(caster,"drow_ranger_2")
-      if slowPct>0 and parent.AddNewModifier then
-       parent:AddNewModifier(caster,nil,"modifier_wc_frost_arrow_slow_bonus",{duration=rawDur>0 and rawDur or 1.5,slow_pct=slowPct})
-      end
+      -- Centralized in winter.second_drow.applyFrostSlowBonus (called from gifts.lua & second_drow.lua) to prevent duplicate application.
      end
     end)
     if not okSfMod then logFilterError("filter.sf_mod",errSfMod) end
@@ -956,42 +953,58 @@ function Activate()
   end
  end,nil)
  if mode.SetExecuteOrderFilter then
+  local SecondMod=require("winter.second")
   mode:SetExecuteOrderFilter(function(_,ft)
    local okO,ret=pcall(function()
-    if not ft or not EntIndexToHScript then return true end
-    local ord=ft.order_type
-    local moveTo=rawget(_G,"DOTA_UNIT_ORDER_MOVE_TO_TARGET")
-    local atkTo=rawget(_G,"DOTA_UNIT_ORDER_ATTACK_TARGET")
-    if ord~=moveTo and ord~=atkTo then return true end
-    local tgt=ft.entindex_target and EntIndexToHScript(ft.entindex_target) or nil
-    if not tgt or (tgt.IsNull and tgt:IsNull()) then return true end
-    local info=H.getInteractableKind and H.getInteractableKind(tgt) or nil
-    if not info then return true end
-    -- Allow attacking Ogre Magi while his Strength-Tester trial is active
-    if info.kind=="npc" and info.id=="ogre_magi" and ord==atkTo and NPCs.state.ogreTrial and NPCs.state.ogreTrial.active then
-     return true
-    end
-    local pid=ft.issuer_player_id_const
-    local hero=pid and team[pid]
-    if not hero or (hero.IsNull and hero:IsNull()) then return false end
-    local dist=(hero:GetAbsOrigin()-tgt:GetAbsOrigin()):Length2D()
-    local openR=(info.kind=="merchant") and H.INTERACT_RADIUS.shopOpen or H.INTERACT_RADIUS.npcOpen
-    local player=PlayerResource and PlayerResource.GetPlayer and PlayerResource:GetPlayer(pid)
-    if dist<=openR then
-     if player and EmitSoundOnClient then pcall(EmitSoundOnClient,"General.ButtonClick",player)
-     elseif EmitSoundOn then pcall(EmitSoundOn,"General.ButtonClick",hero) end
-     if info.kind=="merchant" then
-      UISync.sendShopModal(pid,true,info.id,true)
-     else
-      UISync.sendNpcState(pid,{modalOpen=true,activeNpc=info.id})
+    if not ft then return true end
+    -- Pass 1: Merchant & NPC interaction (only intercepts MOVE_TO_TARGET / ATTACK_TARGET on registered interactables).
+    if EntIndexToHScript then
+     local ord=ft.order_type
+     local moveTo=rawget(_G,"DOTA_UNIT_ORDER_MOVE_TO_TARGET")
+     local atkTo=rawget(_G,"DOTA_UNIT_ORDER_ATTACK_TARGET")
+     if ord==moveTo or ord==atkTo then
+      local tgt=ft.entindex_target and EntIndexToHScript(ft.entindex_target) or nil
+      if tgt and (not tgt.IsNull or not tgt:IsNull()) then
+       local info=H.getInteractableKind and H.getInteractableKind(tgt) or nil
+       if info then
+        -- Allow attacking Ogre Magi while his Strength-Tester trial is active
+        if not (info.kind=="npc" and info.id=="ogre_magi" and ord==atkTo and NPCs.state.ogreTrial and NPCs.state.ogreTrial.active) then
+         local pid=ft.issuer_player_id_const
+         local hero=pid and team[pid]
+         if not hero or (hero.IsNull and hero:IsNull()) then return false end
+         local dist=(hero:GetAbsOrigin()-tgt:GetAbsOrigin()):Length2D()
+         local openR=(info.kind=="merchant") and H.INTERACT_RADIUS.shopOpen or H.INTERACT_RADIUS.npcOpen
+         local player=PlayerResource and PlayerResource.GetPlayer and PlayerResource:GetPlayer(pid)
+         if dist<=openR then
+          if player and EmitSoundOnClient then pcall(EmitSoundOnClient,"General.ButtonClick",player)
+          elseif EmitSoundOn then pcall(EmitSoundOn,"General.ButtonClick",hero) end
+          if info.kind=="merchant" then
+           UISync.sendShopModal(pid,true,info.id,true)
+          else
+           UISync.sendNpcState(pid,{modalOpen=true,activeNpc=info.id})
+          end
+         else
+          local st=H.playerNear[pid] or {inShopRange=false,shopId=nil,nearbyNpc=nil}
+          st.pendingTarget={kind=info.kind,id=info.id}
+          H.playerNear[pid]=st
+          if hero.MoveToPosition then pcall(hero.MoveToPosition,hero,tgt:GetAbsOrigin()) end
+         end
+         return false
+        end
+       end
+      end
      end
-    else
-     local st=H.playerNear[pid] or {inShopRange=false,shopId=nil,nearbyNpc=nil}
-     st.pendingTarget={kind=info.kind,id=info.id}
-     H.playerNear[pid]=st
-     if hero.MoveToPosition then pcall(hero.MoveToPosition,hero,tgt:GetAbsOrigin()) end
     end
-    return false
+    -- Pass 2: Hero/ability order filter from winter.second (Lich vital mana & vector, Brew vector, ES steer, Lycan attack/rage, BH wheel, Drow slide steer, HeroProfiler).
+    if SecondMod and type(SecondMod.ExecuteOrderFilter)=="function" then
+     local okSec,secRet=pcall(SecondMod.ExecuteOrderFilter,ft)
+     if not okSec then
+      logFilterError("filter.second_order",secRet)
+      return true
+     end
+     if secRet==false then return false end
+    end
+    return true
    end)
    if not okO then
     logFilterError("filter.order",ret)

@@ -107,6 +107,14 @@ function M:DeclareFunctions()
  MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT,
  MODIFIER_PROPERTY_STATS_INTELLECT_BONUS,MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE}
 end
+local FAST_TICK_HEROES={
+ [J]=true,[B]=true,[D]=true,[S]=true,
+ sven=true,primal_beast=true,pudge=true,lycan=true,lich=true,wisp=true,
+}
+G.FAST_TICK_HEROES=FAST_TICK_HEROES
+function G.isFastTickHero(kind)
+ return FAST_TICK_HEROES[kind]==true
+end
 function M:OnCreated()
  self.h=self:GetParent()
  self.kind=self.h:GetUnitName():sub(15)
@@ -116,7 +124,9 @@ function M:OnCreated()
  self.stance=1 self.power=false self.temp={} self.perm=0 self.chain=0 self.buff={} self.marks={} self.pockets={} self.frost={} self.words={}
  if not IsServer() then return end
  self:SetHasCustomTransmitterData(true)
- self:StartIntervalThink((self.kind==J or self.kind==B or self.kind=="sven" or self.kind=="primal_beast" or self.kind=="pudge" or self.kind=="lycan" or self.kind=="lich") and .03 or .2)
+ self._thinkInterval=G.isFastTickHero(self.kind) and .03 or .2
+ self._lastThinkAt=nil
+ self:StartIntervalThink(self._thinkInterval)
 end
 function M:AddCustomTransmitterData()
  return {bits=table.concat(self.on),stance=self.stance,power=self.power and 1 or 0,extra=self.extra or 0,intel=self.perm+#self.temp}
@@ -150,8 +160,7 @@ function M:GetModifierTotalDamageOutgoing_Percentage(e)
   local shot=self.shots and self.shots[e.record]
   if shot then
    if shot.fromMultishot then return 0 end
-   if shot.crit==nil then shot.crit=Y.drow.bonus(self,e.target) end
-   return shot.crit
+   return Y.drow.procMark(self,e.target,shot,e.original_damage or e.damage)
   end
   -- Real Source 2 attack events supply e.record; missing e.record fallback preserves legacy check_gifts.lua:35.
   if e.record~=nil then return 0 end
@@ -225,7 +234,13 @@ function M:OnAttackStart(e)
  if self.kind==B then Z.B.start(self,e) end
  if self.kind==D then
   local a=skill(h,"drow_ranger_frost_arrows")
-  self.arrow=a and (a:GetAutoCastState() or h:GetCurrentActiveAbility()==a) and a:IsFullyCastable()
+  local isIce=(a and (a:GetAutoCastState() or h:GetCurrentActiveAbility()==a) and a:IsFullyCastable()) and true or false
+  local t=now()
+  self.pendingArrows=self.pendingArrows or {}
+  local q=self.pendingArrows
+  while #q>0 and (t-(q[1].at or t))>1.5 do table.remove(q,1) end
+  if #q>=16 then table.remove(q,1) end
+  q[#q+1]={ice=isIce,at=t}
  end
 end
 function M:OnAttackLanded(e)
@@ -240,37 +255,29 @@ function M:OnAttackLanded(e)
  if self.kind==D then
   local shot=self.shots and self.shots[e.record]
   local isDirect=shot and not e.inflictor and not shot.fromMultishot
-  if isDirect and self:has(D,4) and skill(h,"drow_ranger_marksmanship")
-   and not (h.PassivesDisabled and h:PassivesDisabled())
-   and not h.wcDrowSlideSession
-   and not (h.IsChanneling and h:IsChanneling())
-   and not (h.HasModifier and h:HasModifier("modifier_drow_ranger_multishot"))
-   and not (u.IsAttackImmune and u:IsAttackImmune())
-   and not (u.IsInvulnerable and u:IsInvulnerable()) then
-   if shot.crit==nil then shot.crit=Y.drow.bonus(self,u) end
-   if shot.crit>0 and not shot.markConsumed then
-    shot.markConsumed=true
-    if u.EmitSound then u:EmitSound("Hero_DrowRanger.Marksmanship.Target") elseif h.EmitSound then h:EmitSound("Hero_DrowRanger.Marksmanship.Target") end
-    Y.drow.consume(self,u)
+   if isDirect and self:has(D,4) and skill(h,"drow_ranger_marksmanship")
+    and not (h.PassivesDisabled and h:PassivesDisabled())
+    and not h.wcDrowSlideSession
+    and not (h.IsChanneling and h:IsChanneling())
+    and not (h.HasModifier and h:HasModifier("modifier_drow_ranger_multishot"))
+    and not (u.IsAttackImmune and u:IsAttackImmune())
+    and not (u.IsInvulnerable and u:IsInvulnerable()) then
+    Y.drow.procMark(self,u,shot,e.original_damage or e.damage)
    end
-  end
-  if shot and shot.ice and not shot.landed then
-   shot.landed=true
-   local frostAb=h:FindAbilityByName("drow_ranger_frost_arrows")
-   local frostBonus=sfStat(h,"drow_ranger_1")
-   if frostBonus>0 and not (u.IsMagicImmune and u:IsMagicImmune()) then
-    if frostAb and frostAb:GetLevel()>0 and (enemy(u) or u.wcPractice) then
-     ApplyDamage({victim=u,attacker=h,damage=frostBonus,ability=frostAb,damage_type=DAMAGE_TYPE_PHYSICAL})
+   if shot and shot.ice and not shot.landed then
+    shot.landed=true
+    local frostAb=h:FindAbilityByName("drow_ranger_frost_arrows")
+    local frostBonus=sfStat(h,"drow_ranger_1")
+    if frostBonus>0 and not (u.IsMagicImmune and u:IsMagicImmune()) then
+     if frostAb and frostAb:GetLevel()>0 and (enemy(u) or u.wcPractice) then
+      ApplyDamage({victim=u,attacker=h,damage=frostBonus,ability=frostAb,damage_type=DAMAGE_TYPE_PHYSICAL})
+     end
     end
-   end
-   local slowBonus=sfStat(h,"drow_ranger_2")
-   if slowBonus>0 and not (u.IsMagicImmune and u:IsMagicImmune()) and u.AddNewModifier then
     local frostDur=(frostAb and frostAb.GetDuration and frostAb:GetDuration()) or 0
     if frostDur<=0 then frostDur=1.5 end
-    u:AddNewModifier(h,frostAb,"modifier_wc_frost_arrow_slow_bonus",{duration=frostDur,slow_pct=slowBonus})
+    Y.drow.applyFrostSlowBonus(h,frostAb,u,frostDur)
+    Y.drow.stack(self,u)
    end
-   Y.drow.stack(self,u)
-  end
  elseif self.kind=="lycan" then Y.lycan.onAttackLanded(self,u) end
 end
 -- R7 §17.3.11: Pure-Lua diminishing multiplier for Silencer Last Word chain (100/50/25...% capped at 200% total).
@@ -515,6 +522,9 @@ function M:OnDeath(e)
 end
 function M:OnIntervalThink()
  local h,t=self.h,now()
+ local prevT=self._lastThinkAt
+ local thinkDt=(prevT and (t-prevT)>=1e-6) and math.min(0.25,t-prevT) or (self._thinkInterval or 0.2)
+ self._lastThinkAt=t
  if self.kind=="lycan" then
   if h and h.wcOutfit then require("winter.wardrobe").hide(h,h:HasModifier("modifier_lycan_shapeshift")) end
   Y.lycan.tick(self)
@@ -545,7 +555,7 @@ function M:OnIntervalThink()
    for v,untilTime in pairs(self.buff) do
     if live(v) and t<untilTime then
      self:record(1,v)
-     if sMod and sMod.healCurseAlly then sMod.healCurseAlly(h,v,curse,0.2) else v:Heal(9+sfStat(h,"silencer_1")*0.2,nil) end
+     if sMod and sMod.healCurseAlly then sMod.healCurseAlly(h,v,curse,thinkDt) else v:Heal(45*thinkDt+sfStat(h,"silencer_1")*thinkDt,nil) end
     else self.buff[v]=nil end
    end
   else
@@ -559,7 +569,7 @@ function M:OnIntervalThink()
     if live(v) and not (v.IsMagicImmune and v:IsMagicImmune()) and v.FindModifierByName then
      local cMod=v:FindModifierByName("modifier_silencer_curse_of_the_silent")
      if cMod and (not cMod.GetCaster or cMod:GetCaster()==h) then
-      pcall(ApplyDamage,{victim=v,attacker=h,ability=curseAb,damage=curseDpsBonus*0.2,damage_type=DAMAGE_TYPE_MAGICAL,damage_flags=noProcFlags})
+      pcall(ApplyDamage,{victim=v,attacker=h,ability=curseAb,damage=curseDpsBonus*thinkDt,damage_type=DAMAGE_TYPE_MAGICAL,damage_flags=noProcFlags})
      end
     end
    end)
