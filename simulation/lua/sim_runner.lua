@@ -26,6 +26,7 @@ local HeroBots = require("hero_bots")
 local HordePolicyBridge = require("horde_policy_bridge")
 local HeroPolicyBridge = require("hero_policy_bridge")
 local GiftDraft = require("gift_draft")
+local RestEconomy = require("rest_economy_driver")
 local HordeAI = require("winter.ai.horde_ai")
 
 local SimRunner = {}
@@ -33,25 +34,56 @@ local SimRunner = {}
 local BOSS_SCENARIOS = {
     ogre_duo = true,
     boss_ogre_duo = true,
+    treant = true,
+    boss_treant = true,
     enigma = true,
     boss_enigma = true,
     razor = true,
     boss_razor = true,
+    jakiro = true,
+    boss_jakiro = true,
+    aa = true,
+    ancient_apparition = true,
+    boss_ancient_apparition = true,
+    et = true,
+    elder_titan = true,
+    boss_elder_titan = true,
+    mirror = true,
+    mirror_copies = true,
+    boss_mirror_copies = true,
 }
 
 local ENCOUNTER_DISPLAY = {
-    boss_ogre_duo = "ogre_duo",
-    ogre = "ogre_duo",
-    ogre_duo = "ogre_duo",
-    boss_enigma = "enigma",
-    enigma = "enigma",
-    boss_razor = "razor",
-    razor = "razor",
     trolls = "trolls",
     forest = "forest",
     bears = "bears",
     mechanical = "mechanical",
     mech = "mechanical",
+    wolf = "wolf",
+    ghost = "ghost",
+    stone = "stone",
+    winged = "winged",
+    meepo = "meepo",
+    boss_ogre_duo = "ogre_duo",
+    ogre = "ogre_duo",
+    ogre_duo = "ogre_duo",
+    treant = "treant",
+    boss_treant = "treant",
+    boss_enigma = "enigma",
+    enigma = "enigma",
+    boss_razor = "razor",
+    razor = "razor",
+    boss_jakiro = "jakiro",
+    jakiro = "jakiro",
+    boss_ancient_apparition = "aa",
+    ancient_apparition = "aa",
+    aa = "aa",
+    boss_elder_titan = "et",
+    elder_titan = "et",
+    et = "et",
+    boss_mirror_copies = "mirror_copies",
+    mirror_copies = "mirror_copies",
+    mirror = "mirror_copies",
 }
 
 local BASE_FOUR_HEROES = {
@@ -674,7 +706,8 @@ function SimRunner.run(opts)
     local trollsDuration = tonumber(opts.trollsDuration) or 35.0
     local maxStageTime = tonumber(opts.maxStageTime) or 120.0
     local noProgressLimit = tonumber(opts.noProgressLimit) or 18.0
-    local releaseCampaign = opts.releaseCampaign == true
+    local fullCampaign = opts.fullCampaign == true
+    local releaseCampaign = (opts.releaseCampaign == true) or fullCampaign
     local singleScenarioRaw = (not releaseCampaign and opts.scenario and #tostring(opts.scenario) > 0) and tostring(opts.scenario) or nil
     local singleScenario = singleScenarioRaw and (ENCOUNTER_DISPLAY[singleScenarioRaw] or singleScenarioRaw) or nil
 
@@ -750,19 +783,56 @@ function SimRunner.run(opts)
     -- Build deterministic stage plan
     local stagePlan = {}
     local stages = {}
-    if releaseCampaign then
+    if fullCampaign then
+        -- Full 14-stage Act I -> Act II -> Act III playthrough from real winter/progression.lua!
+        local camp = runtime.modules.Progression.buildCampaign(runtime.modules.RNG.stream("director"))
+        local list = (camp and camp.stages) or {}
+        local normIdx = 0
+        local fightBudget = 0
+        local draftStageNum = 1
+        for i = 1, #list do
+            local st = list[i]
+            local actNum = tonumber(st.act) or 1
+            if st.kind == "normal" then
+                normIdx = normIdx + 1
+                fightBudget = fightBudget + 1
+                local encId = ENCOUNTER_DISPLAY[st.encounterId] or st.encounterId
+                stagePlan[#stagePlan + 1] = { kind = "fight", id = encId, isBoss = false, budgetIdx = fightBudget, act = actNum, normalIdx = normIdx }
+                stages[#stages + 1] = encId
+                stagePlan[#stagePlan + 1] = { kind = "evacuation", id = "evac_" .. encId, act = actNum, normalIdx = normIdx }
+                stages[#stages + 1] = "evac_" .. encId
+                stagePlan[#stagePlan + 1] = { kind = "rest_normal", id = "rest_normal", dur = 1.2, act = actNum, normalIdx = normIdx }
+                stages[#stages + 1] = "rest_normal"
+            elseif st.kind == "boss" then
+                fightBudget = fightBudget + 1
+                local encId = ENCOUNTER_DISPLAY[st.encounterId] or st.encounterId
+                draftStageNum = draftStageNum + 1
+                local nextEnc = list[i + 1] and list[i + 1].encounterId or nil
+                stagePlan[#stagePlan + 1] = { kind = "fight", id = encId, isBoss = true, budgetIdx = fightBudget, act = actNum, normalIdx = normIdx }
+                stages[#stages + 1] = encId
+                stagePlan[#stagePlan + 1] = { kind = "rest_boss", id = "rest_boss", dur = 1.5, draftStage = (draftStageNum <= 3) and draftStageNum or nil, nextEncId = nextEnc, act = math.min(3, actNum + 1), normalIdx = normIdx }
+                stages[#stages + 1] = "rest_boss"
+            elseif st.kind == "duels" then
+                stagePlan[#stagePlan + 1] = { kind = "duels", id = "duels", act = actNum, normalIdx = normIdx }
+                stages[#stages + 1] = "duels"
+            elseif st.kind == "final_boss" then
+                stagePlan[#stagePlan + 1] = { kind = "fight", id = "mirror_copies", isBoss = true, isFinalBoss = true, budgetIdx = 11, act = 3, normalIdx = normIdx }
+                stages[#stages + 1] = "mirror_copies"
+            end
+        end
+    elseif releaseCampaign then
         stagePlan = {
-            { kind = "fight", id = "trolls", isBoss = false, budgetIdx = 1 },
-            { kind = "rest_normal", id = "rest_normal", dur = 1.2 },
-            { kind = "fight", id = "forest", isBoss = false, budgetIdx = 2 },
-            { kind = "rest_normal", id = "rest_normal", dur = 1.2 },
-            { kind = "fight", id = "ogre_duo", isBoss = true, budgetIdx = 4 },
-            { kind = "rest_boss", id = "rest_boss", dur = 1.5, draftStage = 2, nextEncId = "bears" },
-            { kind = "fight", id = "bears", isBoss = false, budgetIdx = 5 },
-            { kind = "rest_normal", id = "rest_normal", dur = 1.2 },
-            { kind = "fight", id = "enigma", isBoss = true, budgetIdx = 8 },
-            { kind = "rest_boss", id = "rest_boss", dur = 1.5, draftStage = 3, nextEncId = "mechanical" },
-            { kind = "fight", id = "mechanical", isBoss = false, budgetIdx = 9 },
+            { kind = "fight", id = "trolls", isBoss = false, budgetIdx = 1, act = 1, normalIdx = 1 },
+            { kind = "rest_normal", id = "rest_normal", dur = 1.2, act = 1, normalIdx = 1 },
+            { kind = "fight", id = "forest", isBoss = false, budgetIdx = 2, act = 1, normalIdx = 2 },
+            { kind = "rest_normal", id = "rest_normal", dur = 1.2, act = 1, normalIdx = 2 },
+            { kind = "fight", id = "ogre_duo", isBoss = true, budgetIdx = 4, act = 1, normalIdx = 3 },
+            { kind = "rest_boss", id = "rest_boss", dur = 1.5, draftStage = 2, nextEncId = "bears", act = 2, normalIdx = 3 },
+            { kind = "fight", id = "bears", isBoss = false, budgetIdx = 5, act = 2, normalIdx = 4 },
+            { kind = "rest_normal", id = "rest_normal", dur = 1.2, act = 2, normalIdx = 4 },
+            { kind = "fight", id = "enigma", isBoss = true, budgetIdx = 8, act = 2, normalIdx = 6 },
+            { kind = "rest_boss", id = "rest_boss", dur = 1.5, draftStage = 3, nextEncId = "mechanical", act = 3, normalIdx = 6 },
+            { kind = "fight", id = "mechanical", isBoss = false, budgetIdx = 9, act = 3, normalIdx = 7 },
         }
         stages = { "trolls", "rest_normal", "forest", "rest_normal", "ogre_duo", "rest_boss", "bears", "rest_normal", "enigma", "rest_boss", "mechanical" }
     elseif singleScenario then
@@ -786,6 +856,27 @@ function SimRunner.run(opts)
     local outcome = nil
     local outcomeReason = ""
     local goldAwarded = 0
+    local economyTotals = {
+        goldSpent = 0,
+        itemsBought = 0,
+        heartsBought = 0,
+        sceptersBought = 0,
+        shardsBought = 0,
+        snowflakesBought = 0,
+        defectsRemoved = 0,
+        rerollsUsed = 0,
+        npcActions = 0,
+        mephistoAccepted = 0,
+        yaykinTaken = 0,
+        oracleCards = 0,
+        yaykinSettled = 0,
+    }
+    local function accumEconomy(s)
+        if type(s) ~= "table" then return end
+        for k, v in pairs(economyTotals) do
+            economyTotals[k] = v + (tonumber(s[k]) or 0)
+        end
+    end
     local orphansAfterRest = 0
     local restEndsAt = 0
     local frozenRestCds = nil
@@ -883,18 +974,31 @@ function SimRunner.run(opts)
                 for pid = 0, 3 do
                     respawnHeroOnSpot(runtime, pid, true)
                 end
-                -- Advance past the failed fight with 0 stars
+                -- Advance past the failed fight with 0 stars (skipping evacuation on wipe rescue -> rest_normal)
                 if stageIndex < #stagePlan then
                     stageIndex = stageIndex + 1
                     curStage = stagePlan[stageIndex]
+                    if curStage.kind == "evacuation" and stageIndex < #stagePlan then
+                        stageIndex = stageIndex + 1
+                        curStage = stagePlan[stageIndex]
+                    end
                     stageName = curStage.id
                     stageStartedAt = elapsed
                     if curStage.kind == "rest_normal" or curStage.kind == "rest_boss" then
                         if curStage.kind == "rest_boss" and giftMode == "draft" and not skipDraft and curStage.draftStage then
                             runDraftStageAndRecord(runtime, curStage.draftStage, curStage.nextEncId, heroBridge, pendingEvents, giftDraftEvents)
                         end
+                        local restSum = RestEconomy.runRestPhase(runtime, {
+                            act = curStage.act or 1,
+                            normalIndex = curStage.normalIdx or 1,
+                            isBossRest = (curStage.kind == "rest_boss"),
+                            emitEvent = emitEvent,
+                        })
+                        accumEconomy(restSum)
                         frozenRestCds = (curStage.kind == "rest_normal") and captureFrozenCooldowns(runtime) or nil
                         restEndsAt = elapsed + (curStage.dur or 1.2)
+                    elseif curStage.kind == "duels" then
+                        runtime:startDuels()
                     else
                         reinfCancelled = false
                         stageKillsAtStart = runtime.enemyKills or 0
@@ -905,8 +1009,16 @@ function SimRunner.run(opts)
                     end
                     resetProgress()
                 else
-                    outcome = "LEGITIMATE_WIPE"
-                    outcomeReason = "first_wipe_on_final_stage_" .. stageName
+                    -- Final stage 1st-wipe emergency rescue retry (Package 4 Opus C1 1-retry cap)
+                    reinfCancelled = false
+                    stageKillsAtStart = runtime.enemyKills or 0
+                    stageDeathsAtStart = runtime.heroDeaths or 0
+                    runtime:startEncounter(curStage.id)
+                    bridge:resetEpisode(runtime)
+                    if heroBridge then heroBridge:resetEpisode(runtime) end
+                    emitEvent("warn", stageName, "final boss 1st-wipe emergency retry started")
+                    resetProgress()
+                    return false
                 end
                 return true
             else
@@ -945,10 +1057,18 @@ function SimRunner.run(opts)
         curStage = stagePlan[stageIndex]
         stageName = curStage.id
         stageStartedAt = elapsed
-        local gained, hAlive = awardRestEconomy(runtime, killRatio, lastBudgetIdx, curStage.kind == "rest_normal", fightDeaths)
+        local gained, hAlive = awardRestEconomy(runtime, killRatio, lastBudgetIdx, releaseCampaign, fightDeaths)
         goldAwarded = goldAwarded + gained
 
-        if curStage.kind == "rest_legacy" then
+        if curStage.kind == "evacuation" then
+            local prevStars = (fightDeaths == 0) and 3 or ((fightDeaths == 1) and 2 or ((fightDeaths <= 3) and 1 or 0))
+            accumEconomy(RestEconomy.onFightComplete(runtime, { stars = prevStars, isBoss = false, emitEvent = emitEvent }))
+            runtime:startEvacuation()
+            emitEvent("stage", stageName, prevStage.id .. " cleared! +" .. tostring(gained) .. "g -> Evacuation (16 Greevils + Old Year)")
+        elseif curStage.kind == "duels" then
+            runtime:startDuels()
+            emitEvent("stage", stageName, "Act II Duel Tournament started!")
+        elseif curStage.kind == "rest_legacy" then
             resetHeroCooldownsAndHeal(runtime)
             local _, remEnemies, remPending = countAliveForces(runtime)
             orphansAfterRest = remEnemies + remPending
@@ -958,15 +1078,26 @@ function SimRunner.run(opts)
             restEndsAt = elapsed + (curStage.dur or 1.2)
             emitEvent("stage", "rest", "trolls cleared! +" .. tostring(gained) .. "g, healed & CDs reset")
         elseif curStage.kind == "rest_normal" then
-            -- Release-rules normal rest: NO auto HP/mana refill, frozen cooldowns!
+            -- Release-rules normal rest: NO auto HP/mana refill, frozen cooldowns, real Shop + Snowflakes + Rest NPCs!
+            local prevStars = (fightDeaths == 0) and 3 or ((fightDeaths == 1) and 2 or ((fightDeaths <= 3) and 1 or 0))
+            accumEconomy(RestEconomy.onFightComplete(runtime, { stars = prevStars, isBoss = prevStage.isBoss == true, emitEvent = emitEvent }))
+            local restSum = RestEconomy.runRestPhase(runtime, {
+                act = curStage.act or 1,
+                normalIndex = curStage.normalIdx or 1,
+                isBossRest = false,
+                emitEvent = emitEvent,
+            })
+            accumEconomy(restSum)
             frozenRestCds = captureFrozenCooldowns(runtime)
             local _, remEnemies, remPending = countAliveForces(runtime)
             orphansAfterRest = remEnemies + remPending
             assert(orphansAfterRest == 0, "REST_NORMAL invariant failed: orphan enemies=" .. tostring(orphansAfterRest))
             restEndsAt = elapsed + (curStage.dur or 1.2)
-            emitEvent("stage", "rest_normal", prevStage.id .. " cleared! +" .. tostring(gained) .. "g (no heal, CDs frozen)")
+            emitEvent("stage", "rest_normal", prevStage.id .. " cleared! +" .. tostring(gained) .. "g, spent " .. tostring(restSum.goldSpent or 0) .. "g (" .. tostring(restSum.itemsBought or 0) .. " items, no heal, CDs frozen)")
         elseif curStage.kind == "rest_boss" then
-            -- Release-rules boss rest: full HP/mana/CD reset + revive + Gift Draft 2/3!
+            -- Release-rules boss rest: full HP/mana/CD reset + revive + Gift Draft 2/3 + real Shop/Snowflakes/NPCs!
+            local prevStars = (fightDeaths == 0) and 3 or ((fightDeaths == 1) and 2 or ((fightDeaths <= 3) and 1 or 0))
+            accumEconomy(RestEconomy.onFightComplete(runtime, { stars = prevStars, isBoss = true, emitEvent = emitEvent }))
             for pid = 0, 3 do
                 respawnHeroOnSpot(runtime, pid, true)
             end
@@ -979,6 +1110,13 @@ function SimRunner.run(opts)
             if giftMode == "draft" and not skipDraft and curStage.draftStage then
                 runDraftStageAndRecord(runtime, curStage.draftStage, curStage.nextEncId, heroBridge, pendingEvents, giftDraftEvents)
             end
+            local restSum = RestEconomy.runRestPhase(runtime, {
+                act = curStage.act or 2,
+                normalIndex = curStage.normalIdx or 3,
+                isBossRest = true,
+                emitEvent = emitEvent,
+            })
+            accumEconomy(restSum)
         end
         resetProgress()
     end
@@ -1162,6 +1300,68 @@ function SimRunner.run(opts)
                     end
                 end
 
+            elseif curStage.kind == "evacuation" then
+                local evacDone, nowEv = runtime:tickEvacuation(stepDt)
+                elapsed = elapsed + stepDt
+                if processRevivesAndWipe(nowEv or runtime.adapter.getTime()) then
+                    return
+                end
+                local stageElapsed = elapsed - stageStartedAt
+                if evacDone or stageElapsed >= 45.0 then
+                    if not evacDone and runtime.modules.Evacuation and runtime.modules.Evacuation.cleanup then
+                        pcall(runtime.modules.Evacuation.cleanup, "timeout")
+                        runtime.runState.returning = false
+                    end
+                    for pid = 0, 3 do
+                        local h = runtime.team and runtime.team[pid]
+                        if isValid(h) and not isAlive(h) and runtime.modules.Run.hearts(runtime.runState, pid) > 0 then
+                            respawnHeroOnSpot(runtime, pid, false)
+                        end
+                    end
+                    local _, remEnemies, remPending = countAliveForces(runtime)
+                    orphansAfterRest = remEnemies + remPending
+                    emitEvent("stage", stageName, evacDone and "Evacuation cleared!" or "Evacuation timer elapsed")
+                    if stageIndex < #stagePlan then
+                        stageIndex = stageIndex + 1
+                        curStage = stagePlan[stageIndex]
+                        stageName = curStage.id
+                        stageStartedAt = elapsed
+                        local restSum = RestEconomy.runRestPhase(runtime, {
+                            act = curStage.act or 1,
+                            normalIndex = curStage.normalIdx or 1,
+                            isBossRest = false,
+                            emitEvent = emitEvent,
+                        })
+                        accumEconomy(restSum)
+                        frozenRestCds = captureFrozenCooldowns(runtime)
+                        restEndsAt = elapsed + (curStage.dur or 1.2)
+                        resetProgress()
+                    end
+                end
+            elseif curStage.kind == "duels" then
+                local duelsDone = runtime:tickDuels(stepDt)
+                elapsed = elapsed + stepDt
+                local stageElapsed = elapsed - stageStartedAt
+                if duelsDone or stageElapsed >= 150.0 then
+                    if not duelsDone and runtime.modules.Duels and runtime.modules.Duels.stop then
+                        pcall(runtime.modules.Duels.stop, "timeout")
+                    end
+                    emitEvent("stage", stageName, duelsDone and "Act II Duel Tournament finished!" or "Duel Tournament timed out")
+                    if stageIndex < #stagePlan then
+                        stageIndex = stageIndex + 1
+                        curStage = stagePlan[stageIndex]
+                        stageName = curStage.id
+                        stageStartedAt = elapsed
+                        reinfCancelled = false
+                        stageKillsAtStart = runtime.enemyKills or 0
+                        stageDeathsAtStart = runtime.heroDeaths or 0
+                        runtime:startEncounter(curStage.id)
+                        bridge:resetEpisode(runtime)
+                        if heroBridge then heroBridge:resetEpisode(runtime) end
+                        emitEvent("stage", stageName, (curStage.isBoss and "Boss encounter started!" or "Encounter started!"))
+                        resetProgress()
+                    end
+                end
             else
                 -- rest_legacy | rest_normal | rest_boss
                 local now = runtime.adapter.step(stepDt)
@@ -1189,13 +1389,34 @@ function SimRunner.run(opts)
                     curStage = stagePlan[stageIndex]
                     stageName = curStage.id
                     stageStartedAt = elapsed
-                    reinfCancelled = false
-                    stageKillsAtStart = runtime.enemyKills or 0
-                    stageDeathsAtStart = runtime.heroDeaths or 0
-                    runtime:startEncounter(curStage.id)
-                    bridge:resetEpisode(runtime)
-                    if heroBridge then heroBridge:resetEpisode(runtime) end
-                    emitEvent("stage", stageName, (curStage.isBoss and "Boss encounter started!" or "Encounter started!"))
+                    if curStage.kind == "duels" then
+                        runtime:startDuels()
+                        emitEvent("stage", stageName, "Act II Duel Tournament started!")
+                    else
+                        -- Return heroes who evacuated into outer safe rooms (|x|>1850 or |y|>1850) back into the arena
+                        for pid = 0, 3 do
+                            local h = runtime.team and runtime.team[pid]
+                            if isAlive(h) then
+                                local hp = h:GetAbsOrigin()
+                                if math.abs(hp.x or 0) > 1850 or math.abs(hp.y or 0) > 1850 then
+                                    local entry = Vector(-240 + pid * 160, -200, -128)
+                                    if FindClearSpaceForUnit then
+                                        FindClearSpaceForUnit(h, entry, true)
+                                    else
+                                        h:SetAbsOrigin(entry)
+                                    end
+                                    if h.Stop then h:Stop() end
+                                end
+                            end
+                        end
+                        reinfCancelled = false
+                        stageKillsAtStart = runtime.enemyKills or 0
+                        stageDeathsAtStart = runtime.heroDeaths or 0
+                        runtime:startEncounter(curStage.id)
+                        bridge:resetEpisode(runtime)
+                        if heroBridge then heroBridge:resetEpisode(runtime) end
+                        emitEvent("stage", stageName, (curStage.isBoss and "Boss encounter started!" or "Encounter started!"))
+                    end
                     resetProgress()
                 end
             end
@@ -1266,6 +1487,7 @@ function SimRunner.run(opts)
         wipes = wipeCount,
         revives = reviveCount,
         gift_drafts = json.array(giftDraftEvents),
+        economy = economyTotals,
     }
 
     local trace = {
@@ -1324,6 +1546,7 @@ local function parseArgs(argv)
         elseif a == "--test-softlock" then opts.mode = "softlock"
         elseif a == "--benchmark" then opts.mode = "benchmark"
         elseif a == "--release-campaign" then opts.releaseCampaign = true
+        elseif a == "--full-campaign" then opts.fullCampaign = true; opts.releaseCampaign = true
         elseif a == "--scenario" and argv[i + 1] then opts.scenario = argv[i + 1]; i = i + 1
         elseif a == "--team-preset" and argv[i + 1] then opts.teamPreset = argv[i + 1]; i = i + 1
         elseif a == "--heroes" and argv[i + 1] then opts.heroes = argv[i + 1]; i = i + 1
@@ -1365,6 +1588,7 @@ if isMainScript() then
         giftMode = opts.giftMode,
         scenario = opts.scenario,
         releaseCampaign = opts.releaseCampaign,
+        fullCampaign = opts.fullCampaign,
         orderCadence = opts.orderCadence,
         trollsDuration = opts.trollsDuration,
         maxStageTime = opts.maxStageTime,

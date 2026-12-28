@@ -942,47 +942,78 @@ function Bridge:_heroState(pid)
 end
 
 -- Collect alive enemies; when `alliesForVision` is provided, enforces shared Dota 2 allied day vision (1800u).
+local DESTRUCTIBLE_OBJECTIVE_NAMES = {
+    npc_winter_meepo_hole = true,
+    npc_winter_aa_snowman = true,
+    npc_winter_enchanted_tree = true,
+    npc_winter_phoenix_egg = true,
+}
+
 function Bridge:_collectEnemies(runtime, alliesForVision)
     local list = {}
+    local seenIdx = {}
     local foes = (runtime and runtime.modules and runtime.modules.Arena and runtime.modules.Arena.foes) or {}
     local teamVision = 1800.0
+    local function tryAddEnemy(u, fallbackIdx, forcedRole)
+        if not isAlive(u) then return end
+        if (u.IsInvulnerable and u:IsInvulnerable()) or (u.IsOutOfGame and u:IsOutOfGame()) then return end
+        local idx = (u.entindex and u:entindex()) or fallbackIdx
+        if seenIdx[idx] then return end
+        local p = getPos(u)
+        local visible = true
+        if alliesForVision and #alliesForVision > 0 then
+            visible = false
+            for a = 1, #alliesForVision do
+                if dist2D(alliesForVision[a].pos, p) <= teamVision then
+                    visible = true
+                    break
+                end
+            end
+        end
+        if not visible then return end
+        seenIdx[idx] = true
+        local hp = (u.GetHealth and u:GetHealth()) or 1
+        local maxHp = math.max(1, (u.GetMaxHealth and u:GetMaxHealth()) or 1)
+        local prevP = self.enemyPrevPos[idx]
+        local vx, vy = 0.0, 0.0
+        if prevP then
+            vx = prevP.x and (p.x - prevP.x) or 0.0
+            vy = prevP.y and (p.y - prevP.y) or 0.0
+        end
+        list[#list + 1] = {
+            unit = u,
+            pos = p,
+            vx = vx,
+            vy = vy,
+            hp = hp,
+            maxHp = maxHp,
+            hpPct = clamp(hp / maxHp, 0.0, 1.0),
+            isBoss = (u.boss == true or u.wcCategory == "boss"),
+            role = forcedRole or inferEnemyRole(u),
+            idx = idx,
+        }
+    end
     for i = 1, #foes do
-        local u = foes[i]
-        if isAlive(u) and not (u.IsInvulnerable and u:IsInvulnerable()) and not (u.IsOutOfGame and u:IsOutOfGame()) then
-            local p = getPos(u)
-            local visible = true
-            if alliesForVision and #alliesForVision > 0 then
-                visible = false
-                for a = 1, #alliesForVision do
-                    if dist2D(alliesForVision[a].pos, p) <= teamVision then
-                        visible = true
-                        break
-                    end
+        tryAddEnemy(foes[i], i, nil)
+    end
+    -- Also include enemy destructible encounter objectives (Meepo holes, AA snowmen, Treant trees)
+    if runtime and runtime.adapter and runtime.adapter.getUnits then
+        local allUnits = runtime.adapter.getUnits() or {}
+        local objUnits = {}
+        for i = 1, #allUnits do
+            local u = allUnits[i]
+            if isAlive(u) and u.GetTeamNumber and u:GetTeamNumber() ~= 2 then
+                local uname = u.GetUnitName and u:GetUnitName() or ""
+                if DESTRUCTIBLE_OBJECTIVE_NAMES[uname] then
+                    objUnits[#objUnits + 1] = u
                 end
             end
-            if visible then
-                local hp = (u.GetHealth and u:GetHealth()) or 1
-                local maxHp = math.max(1, (u.GetMaxHealth and u:GetMaxHealth()) or 1)
-                local idx = (u.entindex and u:entindex()) or i
-                local prevP = self.enemyPrevPos[idx]
-                local vx, vy = 0.0, 0.0
-                if prevP then
-                    vx = prevP.x and (p.x - prevP.x) or 0.0
-                    vy = prevP.y and (p.y - prevP.y) or 0.0
-                end
-                list[#list + 1] = {
-                    unit = u,
-                    pos = p,
-                    vx = vx,
-                    vy = vy,
-                    hp = hp,
-                    maxHp = maxHp,
-                    hpPct = clamp(hp / maxHp, 0.0, 1.0),
-                    isBoss = (u.boss == true or u.wcCategory == "boss"),
-                    role = inferEnemyRole(u),
-                    idx = idx,
-                }
-            end
+        end
+        table.sort(objUnits, function(a, b)
+            return ((a.entindex and a:entindex()) or 0) < ((b.entindex and b:entindex()) or 0)
+        end)
+        for i = 1, #objUnits do
+            tryAddEnemy(objUnits[i], 90000 + i, "support")
         end
     end
     return list
@@ -1848,15 +1879,15 @@ function Bridge:buildActionMask(runtime, h, kind, st, meta)
     local hasNearest = meta.nearestEnemy ~= nil
     local hasPrio = (meta.prioEnemy or meta.nearestEnemy) ~= nil
     local mask = {
-        hasNearest and 1 or 0,                                                       -- 0: ATTACK_NEAREST
+        1,                                                                           -- 0: ATTACK_NEAREST (or blind fog-of-war patrol if no enemy visible)
         hasPrio and 1 or 0,                                                          -- 1: FOCUS_PRIORITY
         self:_canCastPrimary(runtime, h, kind, meta) and 1 or 0,                     -- 2: CAST_PRIMARY
         self:_canCastControlUlt(runtime, h, kind, meta) and 1 or 0,                  -- 3: CAST_CONTROL_ULT
         self:_canCastUtilityDefense(runtime, h, kind, st, meta) and 1 or 0,          -- 4: CAST_UTILITY_DEFENSE
         hasNearest and 1 or 0,                                                       -- 5: KITE_SAFE_SPACE
-        ((meta.nearestHazard ~= nil and meta.hazardProx > 0.05) or meta.hpPct < 0.45) and 1 or 0, -- 6: EVADE_HAZARD
-        (meta.lowAlly ~= nil and meta.lowAlly.hpPct < 0.85) and 1 or 0,              -- 7: PEEL_LOW_ALLY
-        1,                                                                           -- 8: REGROUP_TEAM (always legal)
+        ((meta.nearestHazard ~= nil and meta.hazardProx > 0.05) or (hasNearest and meta.hpPct < 0.45)) and 1 or 0, -- 6: EVADE_HAZARD
+        (hasNearest and meta.lowAlly ~= nil and meta.lowAlly.hpPct < 0.85) and 1 or 0, -- 7: PEEL_LOW_ALLY
+        1,                                                                           -- 8: REGROUP_TEAM (always legal; blind patrol if grouped & no visible enemy)
         hasPrio and 1 or 0,                                                          -- 9: FLANK_BACKLINE
     }
     return mask
@@ -1877,8 +1908,12 @@ function Bridge:_executeHeroAction(runtime, h, pid, actionId, meta)
         if nearest then
             return self:_orderAttack(h, st, now, nearest.unit, label)
         end
-        local c = clampSafePos(runtime, meta.teamCentroid.x, meta.teamCentroid.y, hPos.z)
-        return self:_orderMove(h, st, now, c, "HOLD", nil)
+        -- Fog-of-war blind arena patrol when no enemy is within 1800u vision
+        local patrolPts = { { 0, 0 }, { 900, 900 }, { -900, 900 }, { -900, -900 }, { 900, -900 } }
+        local wpIdx = (math.floor(now / 4.0) + pid) % #patrolPts + 1
+        local wp = patrolPts[wpIdx]
+        local c = clampSafePos(runtime, wp[1], wp[2], hPos.z)
+        return self:_orderMove(h, st, now, c, "PATROL", nil)
 
     elseif actionId == 1 then
         -- FOCUS_PRIORITY
@@ -1999,7 +2034,11 @@ function Bridge:_executeHeroAction(runtime, h, pid, actionId, meta)
             return self:_orderMove(h, st, now, c, label, nil)
         end
         if nearest then return self:_orderAttack(h, st, now, nearest.unit, "ATK_FB") end
-        return false
+        -- Already regrouped with no visible enemies in 1800u vision -> blind arena search patrol
+        local patrolPts = { { 0, 0 }, { 900, 900 }, { -900, 900 }, { -900, -900 }, { 900, -900 } }
+        local wpIdx = (math.floor(now / 4.0) + pid) % #patrolPts + 1
+        local wp = patrolPts[wpIdx]
+        return self:_orderMove(h, st, now, clampSafePos(runtime, wp[1], wp[2], hPos.z), "PATROL", nil)
 
     elseif actionId == 9 then
         -- FLANK_BACKLINE
@@ -2131,7 +2170,11 @@ function Bridge:_driveScriptedHero(runtime, h, pid, meta)
     if target then
         return self:_orderAttack(h, st, now, target.unit, "SCRIPT_ATK")
     end
-    return false
+    -- Fog-of-war blind arena patrol when no enemy is within 1800u vision
+    local patrolPts = { { 0, 0 }, { 900, 900 }, { -900, 900 }, { -900, -900 }, { 900, -900 } }
+    local wpIdx = (math.floor(now / 4.0) + pid) % #patrolPts + 1
+    local wp = patrolPts[wpIdx]
+    return self:_orderMove(h, st, now, clampSafePos(runtime, wp[1], wp[2], hPos.z), "PATROL", nil)
 end
 
 -- Step all 4 heroes for the current tick (delegates baseline 4 heroes to HeroBots when in scripted mode).

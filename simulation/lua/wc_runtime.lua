@@ -168,18 +168,39 @@ local function resolveGiftMode(opts)
 end
 
 local ENCOUNTER_ALIASES = {
-    boss_ogre_duo = "ogre_duo",
-    ogre = "ogre_duo",
-    ogre_duo = "ogre_duo",
-    boss_enigma = "boss_enigma",
-    enigma = "boss_enigma",
-    boss_razor = "boss_razor",
-    razor = "boss_razor",
+    -- Normal encounters (all 9)
     trolls = "trolls",
     forest = "forest",
     bears = "bears",
     mechanical = "mechanical",
     mech = "mechanical",
+    wolf = "wolf",
+    ghost = "ghost",
+    stone = "stone",
+    winged = "winged",
+    meepo = "meepo",
+    -- Regular bosses (all 7)
+    boss_ogre_duo = "ogre_duo",
+    ogre = "ogre_duo",
+    ogre_duo = "ogre_duo",
+    treant = "treant",
+    boss_treant = "treant",
+    boss_enigma = "boss_enigma",
+    enigma = "boss_enigma",
+    boss_razor = "boss_razor",
+    razor = "boss_razor",
+    boss_jakiro = "boss_jakiro",
+    jakiro = "boss_jakiro",
+    boss_ancient_apparition = "boss_ancient_apparition",
+    ancient_apparition = "boss_ancient_apparition",
+    aa = "boss_ancient_apparition",
+    boss_elder_titan = "boss_elder_titan",
+    elder_titan = "boss_elder_titan",
+    et = "boss_elder_titan",
+    -- Final boss (Act III)
+    boss_mirror_copies = "boss_mirror_copies",
+    mirror_copies = "boss_mirror_copies",
+    mirror = "boss_mirror_copies",
 }
 
 local function sampleDomainRandPhysics(rngStream)
@@ -210,6 +231,11 @@ local function loadWinterModules(reusedList)
     M.Spatial = req("winter.spatial")
     M.Run = req("winter.run")
     M.Economy = req("winter.economy")
+    M.SnowflakesData = req("winter.snowflakes_data")
+    M.Snowflakes = req("winter.snowflakes")
+    M.ModifierSnowflakes = req("winter.modifier_wc_snowflakes")
+    M.NPCModifiers = req("winter.npc_modifiers")
+    M.NPCs = req("winter.npcs")
     M.Progression = req("winter.progression")
     M.BossImmunity = req("winter.boss_immunity")
     M.Trace = req("winter.trace")
@@ -237,16 +263,29 @@ local function loadWinterModules(reusedList)
     M.Arena = req("winter.arena")
     M.CastDriver = req("winter.bosses.cast_driver")
 
-    -- Real encounters / bosses + motion modifiers
+    -- Real encounters / bosses + motion modifiers (Stage 5B: all 9 normal + 7 regular bosses + final mirror copies)
     M.Trolls = req("winter.encounters.trolls")
     M.Forest = req("winter.encounters.forest")
     M.Bears = req("winter.encounters.bears")
     M.Mechanical = req("winter.encounters.mechanical")
+    M.Stone = req("winter.encounters.stone")
+    M.Winged = req("winter.encounters.winged")
+    M.Meepo = req("winter.encounters.meepo")
     M.OgreMotion = req("winter.bosses.modifier_wc_ogre_motion")
     M.OgreDuo = req("winter.bosses.ogre_duo")
+    M.Treant = req("winter.bosses.treant")
     M.EnigmaMotion = req("winter.bosses.modifier_wc_enigma_motion")
     M.Enigma = req("winter.bosses.enigma")
     M.Razor = req("winter.bosses.razor")
+    M.Jakiro = req("winter.bosses.jakiro")
+    M.AncientApparition = req("winter.bosses.ancient_apparition")
+    M.ElderTitan = req("winter.bosses.elder_titan")
+    -- Special phases: Evacuation/Greevils/Old Year, Act II Duels, Act III Mirror Copies
+    M.GreevilAI = req("winter.ai.greevil_ai")
+    M.OldYear = req("winter.old_year")
+    M.Evacuation = req("winter.evacuation")
+    M.Duels = req("winter.duels")
+    M.MirrorCopies = req("winter.ai.mirror_copies")
 
     -- Real hero kits (all 7 Stage-4 heroes loaded through real Winter Coop orchestration)
     M.PackCommon = req("winter.pack_common")
@@ -337,15 +376,30 @@ function Runtime.create(opts)
         adapter.setPhysics(activePhysics)
     end
 
-    -- Initialize real Winter Coop subsystems once
+    -- Initialize real Winter Coop subsystems once (all 9 normal encounters, 7 regular bosses, evacuation, duels, mirror copies)
     M.Combat.init()
+    M.Registry.registerDefaults(M.Run)
     M.Trolls.init()
     M.Forest.init()
     M.Bears.init()
     M.Mechanical.init()
+    M.Stone.init()
+    M.Winged.init()
+    M.Meepo.init()
     M.OgreDuo.init()
+    M.Treant.init()
     M.Enigma.init()
     M.Razor.init()
+    M.Jakiro.init()
+    M.AncientApparition.init()
+    M.ElderTitan.init()
+    M.MirrorCopies.init()
+    M.Evacuation.init()
+    M.OldYear.init()
+    M.Evacuation.setHooks({
+        onEvacStart = M.OldYear.onEvacuationStart,
+        onEvacCleanup = M.OldYear.onEvacuationEnd,
+    })
     M.Arena.init()
 
     local heroLoadouts = resolveHeroLoadouts(opts)
@@ -434,8 +488,21 @@ function Runtime:_initWorld()
     if manager.world and manager.world.setDoorPositions then
         manager.world:setDoorPositions(self.nav:getDoorPositions())
     end
-    -- Deterministically sort snap.hazards by id without modifying winter/encounters/world_state.lua
-    -- (eliminates pairs() iteration non-determinism in winter/ai/horde_ai.lua:findNearestHazardEscape).
+    -- Deterministically sort hazards at BOTH objects:getHazards() (consumed by PudgeJuniorAI & bosses)
+    -- and world:getSnapshot() (consumed by HordeAI & HeroPolicyBridge) without modifying winter/.
+    if manager.objects and type(manager.objects.getHazards) == "function" and not manager.objects._wcSimSortedWrap then
+        local origGetHz = manager.objects.getHazards
+        manager.objects.getHazards = function(objSelf, ...)
+            local hz = origGetHz(objSelf, ...)
+            if type(hz) == "table" and #hz > 1 then
+                table.sort(hz, function(a, b)
+                    return tostring(a and a.id or "") < tostring(b and b.id or "")
+                end)
+            end
+            return hz
+        end
+        manager.objects._wcSimSortedWrap = true
+    end
     if manager.world and type(manager.world.getSnapshot) == "function" and not manager.world._wcSimSortedWrap then
         local origGetSnap = manager.world.getSnapshot
         manager.world.getSnapshot = function(wsSelf, ctx, force)
@@ -451,13 +518,22 @@ function Runtime:_initWorld()
     end
 
     -- Ensure encounter & boss registry retains all Stage-4 modules after bind()
+    M.Registry.registerDefaults(M.Run)
     M.Registry.register(M.Trolls.buildDefinition())
     M.Registry.register(M.Forest.buildDefinition())
     M.Registry.register(M.Bears.buildDefinition())
     M.Registry.register(M.Mechanical.buildDefinition())
+    M.Registry.register(M.Stone.buildDefinition())
+    M.Registry.register(M.Winged.buildDefinition())
+    M.Registry.register(M.Meepo.buildDefinition())
     M.Registry.register(M.OgreDuo.buildDefinition())
-    M.Enigma.init() -- Enigma registers id="boss_enigma" directly (no buildDefinition)
-    M.Razor.init()  -- Razor registers id="boss_razor" directly (no buildDefinition)
+    M.Registry.register(M.Treant.buildDefinition())
+    M.Enigma.init()
+    M.Razor.init()
+    M.Jakiro.init()
+    M.AncientApparition.init()
+    M.ElderTitan.init()
+    M.MirrorCopies.init()
 
     M.Gifts.mods = self.heroGifts
     M.Progression.buildCampaign(M.RNG.stream("director"))
@@ -586,12 +662,17 @@ function Runtime:_wireGameListeners()
         local now = GameRules:GetGameTime()
         if victim:IsRealHero() then
             local pid = victim:GetPlayerOwnerID()
-            self.heroDeaths = self.heroDeaths + 1
-            M.Run.down(self.runState, pid, now)
-            if M.CommonGifts and type(M.CommonGifts.onDeath) == "function" then
-                pcall(M.CommonGifts.onDeath, pid, victim)
+            if pid ~= nil and pid >= 0 and self.team and self.team[pid] == victim then
+                self.heroDeaths = self.heroDeaths + 1
+                M.Run.down(self.runState, pid, now)
+                if M.CommonGifts and type(M.CommonGifts.onDeath) == "function" then
+                    pcall(M.CommonGifts.onDeath, pid, victim)
+                end
+                if M.NPCs and type(M.NPCs.yaykinOnHeroDeath) == "function" then
+                    pcall(M.NPCs.yaykinOnHeroDeath, pid, victim)
+                end
+                self.manager.world:recordHeroDown(pid, victim, M.Run.hearts(self.runState, pid))
             end
-            self.manager.world:recordHeroDown(pid, victim, M.Run.hearts(self.runState, pid))
         else
             if victim.winterFoe then
                 self.enemyKills = self.enemyKills + 1
@@ -703,9 +784,20 @@ function Runtime:reset(opts)
     if M.Forest and M.Forest.clearAll then pcall(M.Forest.clearAll) end
     if M.Bears and M.Bears.clearAll then pcall(M.Bears.clearAll) end
     if M.Mechanical and M.Mechanical.clearAll then pcall(M.Mechanical.clearAll, "sim_reset") end
+    if M.Stone and M.Stone.clearAll then pcall(M.Stone.clearAll) end
+    if M.Winged and M.Winged.clearAll then pcall(M.Winged.clearAll) end
+    if M.Meepo and M.Meepo.clearAll then pcall(M.Meepo.clearAll) end
     if M.OgreDuo and M.OgreDuo.clearAll then pcall(M.OgreDuo.clearAll) end
+    if M.Treant and M.Treant.clearAll then pcall(M.Treant.clearAll) end
     if M.Enigma and M.Enigma.clearAll then pcall(M.Enigma.clearAll) end
     if M.Razor and M.Razor.clearAll then pcall(M.Razor.clearAll) end
+    if M.Jakiro and M.Jakiro.clearAll then pcall(M.Jakiro.clearAll) end
+    if M.AncientApparition and M.AncientApparition.clearAll then pcall(M.AncientApparition.clearAll) end
+    if M.ElderTitan and M.ElderTitan.clearAll then pcall(M.ElderTitan.clearAll) end
+    if M.MirrorCopies and M.MirrorCopies.clearAll then pcall(M.MirrorCopies.clearAll) end
+    if M.Evacuation and M.Evacuation.cleanup then pcall(M.Evacuation.cleanup, "sim_reset") end
+    if M.OldYear and M.OldYear.cleanup then pcall(M.OldYear.cleanup) end
+    if M.Duels and M.Duels.stop then pcall(M.Duels.stop, "sim_reset") end
     if M.Combat and M.Combat.clear then pcall(M.Combat.clear) end
     if M.Arena and M.Arena.clear then pcall(M.Arena.clear) end
 
@@ -747,6 +839,8 @@ function Runtime:reset(opts)
     if self.manager and self.manager.hordeAI then self.manager.hordeAI:reset() end
     if self.profiler then self.profiler:reset() end
     if M.Economy then M.Economy.reset() end
+    if M.Snowflakes and M.Snowflakes.reset then pcall(M.Snowflakes.reset) end
+    if M.NPCs and M.NPCs.reset then pcall(M.NPCs.reset) end
 
     self.runState = M.Run.new()
     self.runState.phase = "fight"
@@ -773,13 +867,22 @@ function Runtime:reset(opts)
         runState = self.runState,
         team = self.team,
     })
+    M.Registry.registerDefaults(M.Run)
     M.Registry.register(M.Trolls.buildDefinition())
     M.Registry.register(M.Forest.buildDefinition())
     M.Registry.register(M.Bears.buildDefinition())
     M.Registry.register(M.Mechanical.buildDefinition())
+    M.Registry.register(M.Stone.buildDefinition())
+    M.Registry.register(M.Winged.buildDefinition())
+    M.Registry.register(M.Meepo.buildDefinition())
     M.Registry.register(M.OgreDuo.buildDefinition())
-    M.Enigma.init() -- Enigma registers id="boss_enigma" directly (no buildDefinition)
-    M.Razor.init()  -- Razor registers id="boss_razor" directly (no buildDefinition)
+    M.Registry.register(M.Treant.buildDefinition())
+    M.Enigma.init()
+    M.Razor.init()
+    M.Jakiro.init()
+    M.AncientApparition.init()
+    M.ElderTitan.init()
+    M.MirrorCopies.init()
     if self.manager.world and self.manager.world.setDoorPositions then
         self.manager.world:setDoorPositions(self.nav:getDoorPositions())
     end
@@ -981,22 +1084,31 @@ function Runtime:_syncHeroHazards(now)
         end
     end
 
-    -- Emit active timed cast hazards (wc_sven_storm_bolt, drow_ranger_wave_of_silence)
-    for hid, spec in pairs(self._timedHazards) do
-        if now >= spec.expiresAt or not spec.owner or spec.owner:IsNull() then
+    -- Emit active timed cast hazards in deterministic sorted key order
+    local timedIds = {}
+    for hid in pairs(self._timedHazards) do timedIds[#timedIds + 1] = hid end
+    table.sort(timedIds)
+    for i = 1, #timedIds do
+        local hid = timedIds[i]
+        local spec = self._timedHazards[hid]
+        if not spec or now >= spec.expiresAt or not spec.owner or spec.owner:IsNull() then
             self._timedHazards[hid] = nil
         else
             upsertHazard(hid, spec.kind, spec.pos, spec.radius, spec.expiresAt, spec.owner, spec.telegraph, spec.severity)
         end
     end
 
-    -- Remove stale hero hazards cleanly
+    -- Remove stale hero hazards cleanly in deterministic sorted key order
+    local staleIds = {}
     for hid in pairs(self._heroHazards) do
-        if not activeIds[hid] then
-            self._heroHazards[hid] = nil
-            objects:removeHazard(hid, "hero_hazard_ended")
-            changed = true
-        end
+        if not activeIds[hid] then staleIds[#staleIds + 1] = hid end
+    end
+    table.sort(staleIds)
+    for i = 1, #staleIds do
+        local hid = staleIds[i]
+        self._heroHazards[hid] = nil
+        objects:removeHazard(hid, "hero_hazard_ended")
+        changed = true
     end
 
     if changed and mgr.world and mgr.world.invalidate then
@@ -1026,6 +1138,165 @@ function Runtime:tick(dt)
     end
 
     return now
+end
+
+function Runtime:startEvacuation()
+    local M = self.modules
+    if not M.Evacuation then return nil end
+    local now = GameRules:GetGameTime()
+    local center = M.Arena.center or Vector(0, 0, -128)
+    if self.manager and self.manager.cancelReinforcements then
+        pcall(self.manager.cancelReinforcements, self.manager)
+    end
+    self.runState.returning = true
+    local ok, res = pcall(M.Evacuation.start, {
+        center = center,
+        now = now,
+        director = self.manager and self.manager.getController and self.manager:getController() or self.aiDirector,
+        world = self.manager and self.manager.getWorldSnapshot and self.manager:getWorldSnapshot(false) or nil,
+        team = self.team,
+        runState = self.runState,
+        runModule = M.Run,
+    })
+    if not ok then
+        print("[WC][Runtime] Evacuation.start error: " .. tostring(res))
+        return nil
+    end
+    return res
+end
+
+function Runtime:tickEvacuation(dt)
+    local stepDt = tonumber(dt) or 0.1
+    local M = self.modules
+    local now = self.adapter.step(stepDt)
+    local evac = M.Evacuation
+    if not evac then return true, now end
+
+    -- Guide alive heroes: self-rescue or peel latched Greevils in 1 hit (wc_evacuation.lua leaves hero attack free!),
+    -- otherwise sprint directly to the active safe room!
+    local rawRoomPos = (evac.state and evac.state.safeRoom and evac.state.safeRoom.pos) or { x = 0, y = -4430, z = 0 }
+    local roomPos = Vector(rawRoomPos.x or 0, rawRoomPos.y or 0, rawRoomPos.z or 0)
+    local greevils = (evac.state and evac.state.greevils) or {}
+    for pid = 0, 3 do
+        local h = self.team and self.team[pid]
+        if h and not h:IsNull() and h:IsAlive() then
+            local hp = h:GetAbsOrigin()
+            local distToRoom = math.sqrt((roomPos.x - hp.x) ^ 2 + (roomPos.y - hp.y) ^ 2)
+            local isDragged = h:HasModifier("modifier_wc_greevil_drag")
+            local latchedTarget = nil
+            if isDragged or distToRoom > 460 then
+                local peelRange = isDragged and 240 or (h._isRanged and math.max(380, h:Script_GetAttackRange()) or 220)
+                local bestD = peelRange
+                for _, rec in ipairs(greevils) do
+                    if rec and rec.state == "latched" and rec.unit and not rec.unit:IsNull() and rec.unit:IsAlive() then
+                        local gp = rec.unit:GetAbsOrigin()
+                        local d = math.sqrt((gp.x - hp.x) ^ 2 + (gp.y - hp.y) ^ 2)
+                        if d < bestD then
+                            bestD = d
+                            latchedTarget = rec.unit
+                        end
+                    end
+                end
+            end
+            if latchedTarget then
+                h:MoveToTargetToAttack(latchedTarget)
+            elseif distToRoom > 140 then
+                h:MoveToPosition(roomPos)
+            else
+                h:Stop()
+            end
+        end
+    end
+
+    if M.OldYear and M.OldYear.tick then
+        pcall(M.OldYear.tick, now)
+    end
+    -- Process 4s safe-room revives for heroes killed by Old Year during evacuation (matches addon_game_mode.lua:301-318)
+    if self.runState and self.runState.waiting then
+        for pid = 0, 3 do
+            local waitAt = self.runState.waiting[pid]
+            if waitAt and now >= waitAt then
+                local h = self.team and self.team[pid]
+                if h and not h:IsNull() and not h:IsAlive() then
+                    local dst = h.deathPlace or roomPos
+                    h:RespawnHero(false, false)
+                    FindClearSpaceForUnit(h, dst, true)
+                    M.Run.up(self.runState, pid)
+                else
+                    M.Run.up(self.runState, pid)
+                end
+            end
+        end
+    end
+    local okT, allSafe = pcall(evac.tick, self.team, self.runState, M.Run, now)
+    if not okT then
+        print("[WC][Runtime] Evacuation.tick error: " .. tostring(allSafe))
+        return true, now
+    end
+    if allSafe then
+        self.runState.returning = false
+        pcall(evac.cleanup, "cleared")
+        if self.manager and self.manager:getState() and self.manager:getState().active then
+            pcall(self.manager.finish, self.manager, "evac_cleared")
+        end
+        return true, now
+    end
+    return false, now
+end
+
+function Runtime:startDuels()
+    local M = self.modules
+    if not M.Duels then return false end
+    local now = GameRules:GetGameTime()
+    local center = M.Arena.center or Vector(0, 0, -128)
+    local ok, res = pcall(M.Duels.start, self.team, now, center)
+    if not ok then
+        print("[WC][Runtime] Duels.start error: " .. tostring(res))
+        return false
+    end
+    self.runState.tournament = true
+    return res ~= false
+end
+
+function Runtime:tickDuels(dt)
+    local stepDt = tonumber(dt) or 0.1
+    local M = self.modules
+    local now = self.adapter.step(stepDt)
+    local Duels = M.Duels
+    if not Duels or not Duels.state or not Duels.state.active then
+        self.runState.tournament = false
+        return true, now
+    end
+    -- Active duelists attack their current round opponent cleanly (using real Duels.state.activePairs / rounds[round]!)
+    local pairsList = nil
+    if type(Duels.state.activePairs) == "table" and #Duels.state.activePairs > 0 then
+        pairsList = Duels.state.activePairs
+    elseif type(Duels.state.rounds) == "table" and Duels.state.round then
+        pairsList = Duels.state.rounds[Duels.state.round]
+    end
+    if pairsList then
+        for _, pair in ipairs(pairsList) do
+            local idA = pair.a or pair[1]
+            local idB = pair.b or pair[2]
+            local hA = (idA ~= nil) and self.team and self.team[idA] or nil
+            local hB = (idB ~= nil) and self.team and self.team[idB] or nil
+            if hA and hB and not hA:IsNull() and not hB:IsNull() and hA:IsAlive() and hB:IsAlive() then
+                hA:MoveToTargetToAttack(hB)
+                hB:MoveToTargetToAttack(hA)
+            end
+        end
+    end
+    local okT, done = pcall(Duels.tick, self.team, now)
+    if not okT then
+        print("[WC][Runtime] Duels.tick error: " .. tostring(done))
+        self.runState.tournament = false
+        return true, now
+    end
+    if done then
+        self.runState.tournament = false
+        return true, now
+    end
+    return false, now
 end
 
 function Runtime:getWorldSnapshot(force)

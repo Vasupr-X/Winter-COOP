@@ -1620,7 +1620,8 @@
                 <label for="labRunMode">Run Mode</label>
                 <select id="labRunMode">
                   <option value="single" selected>Single Scenario</option>
-                  <option value="campaign">Release-Rules Campaign</option>
+                  <option value="campaign">Short Release Campaign (4 Stages)</option>
+                  <option value="full_campaign">Full Act I-III Campaign (14 Stages)</option>
                 </select>
               </div>
 
@@ -1805,14 +1806,16 @@
     demo_baseline_trace: "Baseline HordeAI",
     demo_run_trace: "Trained HordeAI (Lua)",
     demo_stage4_scripted: "Stage 4 Release Campaign (Scripted Heroes)",
-    demo_stage4_trained_heroes: "Stage 4 Release Campaign (Trained Heroes)"
+    demo_stage4_trained_heroes: "Stage 4 Release Campaign (Trained Heroes)",
+    demo_stage5_full_campaign: "Stage 5 Full Act I-III Campaign (Economy + NPCs + Duels + Mirrors)"
   };
 
   const BUNDLE_DEMO_ORDER = [
     "demo_baseline_trace",
     "demo_run_trace",
     "demo_stage4_scripted",
-    "demo_stage4_trained_heroes"
+    "demo_stage4_trained_heroes",
+    "demo_stage5_full_campaign"
   ];
 
   const GIFT_MODE_LABELS = {
@@ -2267,8 +2270,8 @@
     const teamPresetText = meta.team_preset ? String(meta.team_preset) : "";
     const giftModeText = meta.gift_mode ? String(meta.gift_mode) : "";
     const heroStrategyText = meta.hero_strategy ? String(meta.hero_strategy) : "-";
-    const scenarioText = meta.campaign === true
-      ? "release_campaign"
+    const scenarioText = (meta.campaign === true || meta.mode === "release_campaign" || meta.mode === "full_campaign")
+      ? (meta.mode ? String(meta.mode) : "release_campaign")
       : (meta.scenario ? String(meta.scenario) : "-");
 
     el("metaSeed").textContent = seedText;
@@ -4534,6 +4537,7 @@
       el("bundledDemosBar").classList.remove("hidden");
       // Prefer richest demo trace on initial open without auto-playing.
       const preferredOrder = [
+        "demo_stage5_full_campaign",
         "demo_stage4_trained_heroes",
         "demo_stage4_scripted",
         "demo_run_trace",
@@ -4772,7 +4776,7 @@
       }
     }
 
-    el("labScenario").disabled = el("labRunMode").value === "campaign";
+    el("labScenario").disabled = el("labRunMode").value !== "single";
     el("labCustomHeroesWrap").classList.toggle("hidden", el("labTeamPreset").value !== "custom");
     el("btnRunExperiment").disabled = state.labRunning;
     el("labRunStatus").textContent = "Ready";
@@ -4805,10 +4809,13 @@
     if (!state.labOnline || state.labRunning) return;
     showLabError("");
 
-    const campaign = el("labRunMode").value === "campaign";
+    const runMode = el("labRunMode").value;
+    const campaign = runMode === "campaign";
+    const full_campaign = runMode === "full_campaign";
     const preset = el("labTeamPreset").value;
     const payload = {
       campaign,
+      full_campaign,
       gift_mode: el("labGiftMode").value,
       horde_policy: el("labHordePolicy").value,
       hero_policy: el("labHeroPolicy").value,
@@ -4818,7 +4825,7 @@
       max_stage_time: parseFloat(el("labMaxStageTime").value),
       trolls_duration: parseFloat(el("labTrollsDuration").value)
     };
-    if (!campaign) {
+    if (!campaign && !full_campaign) {
       payload.scenario = el("labScenario").value;
     }
     if (preset === "custom") {
@@ -4870,7 +4877,7 @@
         throw new Error(msg);
       }
       const trace = await resp.json();
-      const label = "lab: " + (campaign ? "campaign" : payload.scenario) + " seed=" + payload.seed;
+      const label = "lab: " + (full_campaign ? "full_campaign" : (campaign ? "campaign" : payload.scenario)) + " seed=" + payload.seed;
       const elapsedS = ((Date.now() - state.labRunStartedMs) / 1000).toFixed(1);
       el("labRunStatus").textContent = "Done in " + elapsedS + "s";
       loadTraceObject(trace, label, null);
@@ -4983,7 +4990,7 @@
 
   // Lab controls
   el("labRunMode").addEventListener("change", () => {
-    el("labScenario").disabled = el("labRunMode").value === "campaign";
+    el("labScenario").disabled = el("labRunMode").value !== "single";
   });
   el("labTeamPreset").addEventListener("change", () => {
     const val = el("labTeamPreset").value;

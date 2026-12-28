@@ -35,7 +35,7 @@ REPO_ROOT = SIM_DIR.parent
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_REQUEST_BYTES = 65_536
-MAX_RUN_TIMEOUT_S = 180.0
+MAX_RUN_TIMEOUT_S = 300.0
 
 TEAM_PRESETS: dict[str, list[str]] = {
     "v2_core": [
@@ -68,8 +68,27 @@ HERO_SHORT_TO_FULL: dict[str, str] = {
 for _full in SUPPORTED_HEROES:
     HERO_SHORT_TO_FULL[_full] = _full
 
-ENCOUNTERS: tuple[str, ...] = ("trolls", "forest", "bears", "mechanical")
-BOSSES: tuple[str, ...] = ("ogre_duo", "enigma", "razor")
+ENCOUNTERS: tuple[str, ...] = (
+    "trolls",
+    "forest",
+    "bears",
+    "mechanical",
+    "wolf",
+    "ghost",
+    "stone",
+    "winged",
+    "meepo",
+)
+BOSSES: tuple[str, ...] = (
+    "ogre_duo",
+    "treant",
+    "enigma",
+    "razor",
+    "jakiro",
+    "aa",
+    "et",
+    "mirror_copies",
+)
 ALL_SCENARIOS: tuple[str, ...] = ENCOUNTERS + BOSSES
 GIFT_MODES: tuple[str, ...] = ("draft", "all", "none")
 HERO_STRATEGIES: tuple[str, ...] = (
@@ -264,7 +283,15 @@ def validate_experiment_request(
         team_preset = preset_name
         heroes = list(TEAM_PRESETS[preset_name])
 
-    # 2. Scenario or release campaign
+    # 2. Scenario, short release campaign, or full Act I-III campaign
+    raw_full_campaign = payload.get("full_campaign", False)
+    if isinstance(raw_full_campaign, str):
+        full_campaign = raw_full_campaign.strip().lower() in ("1", "true", "yes", "full")
+    elif isinstance(raw_full_campaign, bool):
+        full_campaign = raw_full_campaign
+    else:
+        raise LabValidationError("full_campaign must be a boolean.")
+
     raw_campaign = payload.get("campaign", False)
     if isinstance(raw_campaign, str):
         campaign = raw_campaign.strip().lower() in ("1", "true", "yes", "release")
@@ -275,7 +302,7 @@ def validate_experiment_request(
 
     scenario: str | None = None
     raw_scenario = payload.get("scenario")
-    if not campaign:
+    if not campaign and not full_campaign:
         scen = "trolls" if raw_scenario is None or raw_scenario == "" else str(raw_scenario).strip()
         if scen not in ALL_SCENARIOS:
             raise LabValidationError(
@@ -356,6 +383,7 @@ def validate_experiment_request(
         "team_preset": team_preset,
         "heroes": heroes,
         "campaign": campaign,
+        "full_campaign": full_campaign,
         "scenario": scenario,
         "horde_policy_mode": horde_mode,
         "horde_policy_path": horde_policy_path,
@@ -403,7 +431,9 @@ def build_sim_runner_cmd(
         "--out",
         str(out_path),
     ]
-    if params.get("campaign"):
+    if params.get("full_campaign"):
+        cmd.append("--full-campaign")
+    elif params.get("campaign"):
         cmd.append("--release-campaign")
     elif params.get("scenario"):
         cmd.extend(["--scenario", str(params["scenario"])])
@@ -512,9 +542,22 @@ class LabRequestHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _drain_small_body(self) -> None:
+        raw_len = self.headers.get("Content-Length")
+        try:
+            length = int(raw_len) if raw_len is not None else 0
+        except ValueError:
+            return
+        if 0 < length <= MAX_REQUEST_BYTES:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
+
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlsplit(self.path)
         if parsed.path != "/api/run_experiment":
+            self._drain_small_body()
             self._send_json(
                 HTTPStatus.NOT_FOUND,
                 {"ok": False, "error": f"Unknown API route: {parsed.path}"},
@@ -522,6 +565,7 @@ class LabRequestHandler(SimpleHTTPRequestHandler):
             return
 
         if not self._is_loopback_origin_valid():
+            self._drain_small_body()
             self._send_json(
                 HTTPStatus.FORBIDDEN,
                 {"ok": False, "error": "Cross-origin POST rejected (loopback Origin required)."},
@@ -530,6 +574,7 @@ class LabRequestHandler(SimpleHTTPRequestHandler):
 
         ctype_hdr = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if ctype_hdr != "application/json":
+            self._drain_small_body()
             self._send_json(
                 HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
                 {"ok": False, "error": "Content-Type must be application/json."},
@@ -612,14 +657,16 @@ class LabRequestHandler(SimpleHTTPRequestHandler):
                 return
 
             if proc.returncode not in (0, 2) or not out_trace.is_file():
+                sys.stderr.write(
+                    f"[LAB] sim_runner.lua failed rc={proc.returncode}\n"
+                    f"stderr={proc.stderr[-500:]}\n"
+                )
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     {
                         "ok": False,
-                        "error": "sim_runner.lua failed",
+                        "error": f"sim_runner.lua failed (returncode={proc.returncode}); check server stderr.",
                         "returncode": proc.returncode,
-                        "stdout": proc.stdout[-1000:],
-                        "stderr": proc.stderr[-1000:],
                     },
                 )
                 return

@@ -7,13 +7,14 @@
 
 ---
 
-## Finding 1 — Indefinite Pending-Enemy Spawn Deferral When Hero Occupies Spawn Point (`forest` Continuity Softlock Risk)
+## Finding 1 — Indefinite Pending-Enemy Spawn Deferral When Hero Occupies Spawn Point (`forest` / `stone` / `bears` Continuity Softlock Risk)
 
-- **Confidence:** **High (`CODE` + `L2_MOCK_LUA` reproduced)** — pure Lua logic in `winter/arena.lua:103-115` (applicable to Source 2 whenever a hero stands near a queued spawn point).
+- **Confidence:** **High (`CODE` + `L2_MOCK_LUA` reproduced across 3 encounters)** — pure Lua logic in `winter/arena.lua:103-115` (applicable to Source 2 whenever a hero stands near a queued spawn point).
 - **Location:** `files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/arena.lua:103-115`
 - **Reproduction Conditions:**
-  - Command: `luajit-cli.exe simulation/lua/sim_runner.lua --release-campaign --team-preset v2_core --gift-mode draft --seed 42 --trolls-duration 12 --max-stage-time 180`
-  - Stage: `forest` (`t = 105.10s`, 4 heroes alive, 20/21 enemies dead, `pending = 1`, `kind = pinecone`).
+  1. `forest`: `luajit-cli.exe simulation/lua/sim_runner.lua --release-campaign --team-preset v2_core --gift-mode draft --seed 42 --trolls-duration 12 --max-stage-time 180` (`t = 105.10s`, 4 heroes alive, 20/21 enemies dead, `pending = 1`, `kind = pinecone`).
+  2. `stone`: `luajit-cli.exe simulation/lua/sim_runner.lua --full-campaign --team-preset v2_core --gift-mode draft --seed 33 --trolls-duration 12 --max-stage-time 180` (pre-entry fix run: `t = 76.6s`, 57/57 spawned enemies dead, `pending >= 1`).
+  3. `bears`: `luajit-cli.exe simulation/lua/sim_runner.lua --full-campaign --team-preset v2_core --gift-mode draft --seed 22 --trolls-duration 12 --max-stage-time 180` (`t = 49.60s`, 4 heroes alive, 19/19 spawned bears dead, `pending >= 1`).
 - **Root Cause:** In `A.update`, when `free(q.p, team)` returns `false` (a hero is standing close to `q.p`), `A.update` sets `q.at = t + 0.5` with **no maximum retry counter and no fallback spawn-point relocation**. If a hero lingers near the queued spawn point (e.g. kiting/holding near a spawn location after clearing all other enemies), the last pending creep defers indefinitely and the encounter cannot complete until the hero walks away.
 - **Suggested Main-Team Fix:** After `N` deferrals (e.g., `q.retries >= 6`, `3.0s`), relocate `q.p` to an alternate free spawn point on `ArenaCfg.waveSpawnRadii` (or spawn at `FindClearSpaceForUnit` offset from the blocking hero) so encounters can never softlock on an occupied spawn pad.
 

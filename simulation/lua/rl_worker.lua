@@ -42,10 +42,23 @@ local GiftDraft = require("gift_draft")
 local BOSS_SCENARIOS = {
     ogre_duo = true,
     boss_ogre_duo = true,
+    treant = true,
+    boss_treant = true,
     enigma = true,
     boss_enigma = true,
     razor = true,
     boss_razor = true,
+    jakiro = true,
+    boss_jakiro = true,
+    aa = true,
+    ancient_apparition = true,
+    boss_ancient_apparition = true,
+    et = true,
+    elder_titan = true,
+    boss_elder_titan = true,
+    mirror = true,
+    mirror_copies = true,
+    boss_mirror_copies = true,
 }
 
 local BASE_FOUR_HEROES = {

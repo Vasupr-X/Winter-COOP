@@ -30,6 +30,7 @@ DEMO_TRACE_SPECS: tuple[tuple[str, str], ...] = (
     ("demo_run_trace.json", "Trained HordeAI (Lua)"),
     ("demo_stage4_scripted.json", "Stage 4 Release Campaign (Scripted Heroes)"),
     ("demo_stage4_trained_heroes.json", "Stage 4 Release Campaign (Trained Heroes)"),
+    ("demo_stage5_full_campaign.json", "Stage 5 Full Act I-III Campaign (Economy + NPCs + Duels + Mirrors)"),
 )
 
 METRIC_ARTIFACTS: tuple[tuple[str, str], ...] = (
@@ -40,7 +41,7 @@ METRIC_ARTIFACTS: tuple[tuple[str, str], ...] = (
 )
 
 CRITICAL_EVENT_TYPES: frozenset[str] = frozenset(
-    {"gift_draft", "stage", "phase", "death", "softlock", "hang", "warn"}
+    {"gift_draft", "stage", "phase", "death", "softlock", "hang", "warn", "shop", "npc", "evacuation", "duels"}
 )
 
 
@@ -427,10 +428,11 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(summary, indent=2, ensure_ascii=False))
     if summary["portable_js_bytes"] > summary["max_bytes"]:
         print(
-            f"[PORTABLE] WARNING: portable_data.js ({summary['portable_js_bytes'] / (1024*1024):.2f} MiB) "
+            f"[PORTABLE] ERROR: portable_data.js ({summary['portable_js_bytes'] / (1024*1024):.2f} MiB) "
             f"still exceeds budget ({args.max_mb:.2f} MiB) after subsampling.",
             file=sys.stderr,
         )
+        return 1
     return 0
 
 

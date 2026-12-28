@@ -4,7 +4,7 @@ Autonomous headless simulation, multi-agent reinforcement learning (MARL), and i
 
 - **Branch:** `experiment/wc-simulation`
 - **Pinned Base Commit (Package 8c):** `bcc331306acf8ede4a03c577ac33a61d9346e2a3` (HEAD of `dev/r7-pkg8-l3fixes`, containing frozen reviewed game commit `1783ae7159c4e0f5fa004522020270e65413eebe`)
-- **Strict Isolation:** Zero modifications to `files-mentioned-by-the-user-dota/`, main branches, `tools/`, `handoff/`, or global agent settings. Reuses **50 real Winter Coop Lua modules** directly via LuaJIT.
+- **Strict Isolation:** Zero modifications to `files-mentioned-by-the-user-dota/`, main branches, `tools/`, `handoff/`, or global agent settings. Reuses **71 real Winter Coop Lua modules** directly via LuaJIT.
 
 ---
 
@@ -45,13 +45,19 @@ $lj = "$env:USERPROFILE\tools\luajit\bin\luajit-cli.exe"
 
 ### C. Interactive 2D Observation Viewer, Portable Author ZIP & Interactive Lab
 - **Option 1 (Portable Offline ZIP — Zero Python, Zero LuaJIT, Zero CORS on Author's Laptop):**
-  Unzip [`simulation/dist/winter_coop_viewer_portable.zip`](dist/winter_coop_viewer_portable.zip) (`~1.01 MB`, unsubsampled `portable_data.js` with 4 bundled traces + 4 metrics JSONs + `VIEWER_README.txt`) anywhere and double-click `index.html`.
+  Unzip [`simulation/dist/winter_coop_viewer_portable.zip`](dist/winter_coop_viewer_portable.zip) (`~1.28 MB`, `portable_data.js` with 5 bundled traces including Stage 5 full Act I–III campaign + 4 metrics JSONs + `VIEWER_README.txt`) anywhere and double-click `index.html`.
 - **Option 2 (Interactive Lab Server — Custom Hero Rosters, Gifts, Policies & Live Experiments):**
   ```powershell
   simulation\.venv\Scripts\python.exe simulation\python\lab_server.py --host 127.0.0.1 --port 8765
   # Open http://127.0.0.1:8765/viewer/index.html
   ```
-  Use **Arena View** (with the Gift Drafts & Hero Builds panel), **Training & Eval** (HordeAI + Hero learning curves & Co-Evolution matchups), or **Interactive Lab** (configure 4-hero rosters from 7 heroes, gift modes, encounters/bosses, Horde & Hero policy generations, and run live experiments).
+  Use **Arena View** (with the Gift Drafts & Hero Builds panel), **Training & Eval** (HordeAI + Hero learning curves & Co-Evolution matchups), or **Interactive Lab** (configure 4-hero rosters from 7 heroes, gift modes, all 9 encounters, all 8 bosses, Short/Full Act I–III Campaign, Horde & Hero policy generations, and run live experiments).
+
+### D0. Stage 5 Command — Full Act I–III Release-Rules Playthrough (`Economy + Snowflakes + NPCs + Evacuation + Duels + Mirror Copies`)
+```powershell
+$lj = "$env:USERPROFILE\tools\luajit\bin\luajit-cli.exe"
+& $lj simulation\lua\sim_runner.lua --full-campaign --team-preset v2_core --gift-mode draft --hero-policy lua_policy --hero-policy-path simulation\lua\exported_hero_policy.lua --policy lua_policy --policy-path simulation\lua\exported_horde_policy_gen2.lua --seed 10 --trolls-duration 12 --max-stage-time 180 --out simulation\artifacts\demo_stage5_full_campaign.json
+```
 
 ### D. Stage 4 Commands — Allied Hero MARL, Co-Evolution, Release Campaign & Portable ZIP
 ```powershell

@@ -272,18 +272,57 @@ function HeroBots:_heroState(pid)
     return st
 end
 
+local DESTRUCTIBLE_OBJECTIVE_NAMES = {
+    npc_winter_meepo_hole = true,
+    npc_winter_aa_snowman = true,
+    npc_winter_enchanted_tree = true,
+    npc_winter_phoenix_egg = true,
+}
+
 function HeroBots:_collectEnemies(runtime)
     local list = {}
+    local seen = {}
     local foes = (runtime.modules and runtime.modules.Arena and runtime.modules.Arena.foes) or {}
     for i = 1, #foes do
         local u = foes[i]
         if isAlive(u) and not (u.IsInvulnerable and u:IsInvulnerable()) and not (u.IsOutOfGame and u:IsOutOfGame()) then
-            list[#list + 1] = {
-                unit = u,
-                pos = getPos(u),
-                role = inferEnemyRole(u),
-                idx = u:entindex(),
-            }
+            local idx = u:entindex()
+            if not seen[idx] then
+                seen[idx] = true
+                list[#list + 1] = {
+                    unit = u,
+                    pos = getPos(u),
+                    role = inferEnemyRole(u),
+                    idx = idx,
+                }
+            end
+        end
+    end
+    if runtime and runtime.adapter and runtime.adapter.getUnits then
+        local allUnits = runtime.adapter.getUnits() or {}
+        local objs = {}
+        for i = 1, #allUnits do
+            local u = allUnits[i]
+            if isAlive(u) and u.GetTeamNumber and u:GetTeamNumber() ~= 2 then
+                local uname = u.GetUnitName and u:GetUnitName() or ""
+                if DESTRUCTIBLE_OBJECTIVE_NAMES[uname] then
+                    objs[#objs + 1] = u
+                end
+            end
+        end
+        table.sort(objs, function(a, b) return a:entindex() < b:entindex() end)
+        for i = 1, #objs do
+            local u = objs[i]
+            local idx = u:entindex()
+            if not seen[idx] and not (u.IsInvulnerable and u:IsInvulnerable()) and not (u.IsOutOfGame and u:IsOutOfGame()) then
+                seen[idx] = true
+                list[#list + 1] = {
+                    unit = u,
+                    pos = getPos(u),
+                    role = "support",
+                    idx = idx,
+                }
+            end
         end
     end
     return list

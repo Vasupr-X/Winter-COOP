@@ -1028,14 +1028,15 @@ class TestWinterCoopSimLab(unittest.TestCase):
 
         catalog = lab_server.build_catalog()
         self.assertEqual(len(catalog["heroes"]), 7, f"Expected 7 heroes, got {catalog['heroes']}")
-        self.assertEqual(len(catalog["encounters"]), 4, f"Expected 4 encounters, got {catalog['encounters']}")
-        self.assertEqual(len(catalog["bosses"]), 3, f"Expected 3 bosses, got {catalog['bosses']}")
+        self.assertEqual(len(catalog["encounters"]), 9, f"Expected 9 encounters, got {catalog['encounters']}")
+        self.assertEqual(len(catalog["bosses"]), 8, f"Expected 8 bosses, got {catalog['bosses']}")
 
         valid = lab_server.validate_experiment_request(
             {
                 "team_preset": "v2_core",
                 "gift_mode": "draft",
                 "campaign": True,
+                "full_campaign": True,
                 "seed": 42,
                 "hero_strategy": "balanced",
                 "order_cadence": 0.2,
@@ -1044,6 +1045,7 @@ class TestWinterCoopSimLab(unittest.TestCase):
         self.assertEqual(valid["team_preset"], "v2_core")
         self.assertEqual(valid["gift_mode"], "draft")
         self.assertIs(valid["campaign"], True)
+        self.assertIs(valid["full_campaign"], True)
         self.assertEqual(len(valid["heroes"]), 4)
         self.assertEqual(len(set(valid["heroes"])), 4)
         self.assertAlmostEqual(float(valid["order_cadence"]), 0.2, places=6)
@@ -1084,6 +1086,11 @@ class TestWinterCoopSimLab(unittest.TestCase):
                         "http://",
                         portable_js,
                         "portable_data.js must not contain http:// external references",
+                    )
+                    self.assertNotIn(
+                        "https://",
+                        portable_js,
+                        "portable_data.js must not contain https:// external references",
                     )
                     self.assertIsNone(
                         re.search(r"<script[^>]+src=[\"']https?://", portable_js, re.IGNORECASE),
@@ -1184,6 +1191,134 @@ class TestWinterCoopSimLab(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             t.join(timeout=5)
+
+    def test_stage5_full_campaign_economy_and_all_scenarios(self) -> None:
+        """Stage 5 black-box check: all 17 encounters/bosses, Evacuation, Duels, Economy/NPCs, full Act I-III run."""
+        luajit_exe = str(discover_luajit_exe())
+
+        # 1. All 9 encounters + all 8 bosses must boot and execute live combat with 0 runtime errors (real runtimeErrors field!)
+        lua_all17 = (
+            "package.path='simulation/lua/?.lua;'..package.path;"
+            "local Runtime=require('wc_runtime');"
+            "local rt=Runtime.create({repoRoot='.',seed=901,teamPreset='v2_core',giftMode='draft',trollsDuration=12});"
+            "local Bots=require('hero_bots');"
+            "local scens={'trolls','forest','bears','mechanical','wolf','ghost','stone','winged','meepo',"
+            "'ogre_duo','treant','enigma','razor','jakiro','aa','et','mirror_copies'};"
+            "for i,sc in ipairs(scens) do "
+            "  if i>1 then rt:reset({seed=900+i,teamPreset='v2_core',giftMode='draft',trollsDuration=12}) end;"
+            "  assert(rt:startEncounter(sc), 'startEncounter failed: '..sc);"
+            "  local bots=Bots.new({strategy='balanced',orderInterval=0.2});"
+            "  for step=1,80 do rt:tick(0.1); bots:step(rt, 0.1) end;"
+            "  local st=rt.adapter.getStats();"
+            "  assert(type(st.runtimeErrors)=='number' and st.runtimeErrors==0, 'runtimeErrors in '..sc..': '..tostring(st.runtimeErrors));"
+            "end;"
+            "print('ALL_17_SCENARIOS_OK')"
+        )
+        p17 = _run_subprocess([luajit_exe, "-e", lua_all17], cwd=WORKTREE_ROOT, timeout=120.0)
+        self.assertEqual(p17.returncode, 0, f"All-17 scenarios check failed:\n{p17.stderr}\n{p17.stdout}")
+        self.assertIn("ALL_17_SCENARIOS_OK", p17.stdout)
+
+        # 2. Evacuation + 16 Greevils + Old Year AND Act II 3-Round PvP Duels (assert genuine combat kills before timeout!)
+        lua_special = (
+            "package.path='simulation/lua/?.lua;'..package.path;"
+            "local Runtime=require('wc_runtime');"
+            "local RestEconomy=require('rest_economy_driver');"
+            "local rt=Runtime.create({repoRoot='.',seed=777,teamPreset='v2_core',giftMode='draft'});"
+            "assert(rt:startEvacuation(), 'startEvacuation failed');"
+            "local cleared=false;"
+            "for step=1,600 do "
+            "  local done=rt:tickEvacuation(0.1);"
+            "  if done then cleared=true; break end;"
+            "end;"
+            "assert(cleared, 'evacuation did not clear');"
+            "local stE=rt.adapter.getStats();"
+            "assert(type(stE.runtimeErrors)=='number' and stE.runtimeErrors==0, 'evac runtimeErrors');"
+            "rt:reset({seed=778,teamPreset='v2_core',giftMode='draft'});"
+            "assert(rt:startDuels(), 'startDuels failed');"
+            "local dCleared, dSteps=false, 0;"
+            "for step=1,1200 do "
+            "  dSteps=step;"
+            "  local done=rt:tickDuels(0.1);"
+            "  if done then dCleared=true; break end;"
+            "end;"
+            "assert(dCleared, 'duels did not clear');"
+            "local stD=rt.adapter.getStats();"
+            "assert(type(stD.runtimeErrors)=='number' and stD.runtimeErrors==0, 'duels runtimeErrors');"
+            "assert((stD.damageDealt or 0)>5000, 'duels had insufficient real combat damage: '..tostring(stD.damageDealt));"
+            "assert((stD.kills or 0)>=3, 'duels must produce genuine lethal kills, got '..tostring(stD.kills));"
+            "assert(dSteps<1300, 'duels only ended via 3x45s timeout tiebreak! steps='..tostring(dSteps));"
+            "rt:reset({seed=779,teamPreset='v2_core',giftMode='draft'});"
+            "for pid=0,3 do rt.team[pid]:ModifyGold(5000, true, 0) end;"
+            "local r1=RestEconomy.runRestPhase(rt,{act=1,normalIndex=1,isBossRest=false});"
+            "local pool=rt.modules.Snowflakes.getEligiblePool({hero='sven',personalGifts={},commonGifts={}});"
+            "assert(#pool>0, 'Snowflakes eligible pool is empty!');"
+            "assert(r1.mephistoAccepted>=1, 'Mephisto deal was not accepted: '..tostring(r1.mephistoAccepted));"
+            "assert(r1.yaykinTaken==1, 'Yaykin must grant exactly 1 egg per rest, got '..tostring(r1.yaykinTaken));"
+            "local f1=RestEconomy.onFightComplete(rt,{stars=3,isBoss=true});"
+            "assert(f1.oracleCards>=1, 'Oracle prediction did not resolve into card: '..tostring(f1.oracleCards));"
+            "assert(f1.yaykinSettled>=1, 'Yaykin egg did not settle on boss: '..tostring(f1.yaykinSettled));"
+            "print('EVAC_DUELS_NPCS_OK steps='..dSteps..' dmg='..math.floor(stD.damageDealt or 0)..' pool='..#pool)"
+        )
+        psp = _run_subprocess([luajit_exe, "-e", lua_special], cwd=WORKTREE_ROOT, timeout=90.0)
+        self.assertEqual(psp.returncode, 0, f"Evac+Duels+NPCs check failed:\n{psp.stderr}\n{psp.stdout}")
+        self.assertIn("EVAC_DUELS_NPCS_OK", psp.stdout)
+
+        # 3. Full Act I -> Act II -> Act III release-rules campaign (Economy + Shop + Snowflakes + NPCs + Drafts + Duels + Mirrors)
+        out_trace = SIM_DIR / "runs" / "qa_stage5_full_campaign_seed10.json"
+        if out_trace.exists():
+            out_trace.unlink()
+        pfull = _run_subprocess(
+            [
+                luajit_exe,
+                str(SIM_RUNNER_LUA),
+                "--full-campaign",
+                "--team-preset",
+                "v2_core",
+                "--gift-mode",
+                "draft",
+                "--hero-policy",
+                "lua_policy",
+                "--hero-policy-path",
+                str(EXPORTED_HERO_POLICY_LUA),
+                "--policy",
+                "lua_policy",
+                "--policy-path",
+                str(SIM_LUA_DIR / "exported_horde_policy_gen2.lua"),
+                "--seed",
+                "10",
+                "--trolls-duration",
+                "12",
+                "--max-stage-time",
+                "180",
+                "--out",
+                str(out_trace),
+            ],
+            cwd=WORKTREE_ROOT,
+            timeout=120.0,
+        )
+        self.assertEqual(pfull.returncode, 0, f"Full campaign run failed:\n{pfull.stderr}\n{pfull.stdout}")
+        self.assertTrue(out_trace.is_file(), "Full campaign trace JSON not written")
+        trace = _load_strict_json(out_trace)
+        _assert_all_numbers_finite(self, trace, "stage5_full_campaign_trace")
+        summary = trace.get("summary") or {}
+        self.assertEqual(summary.get("outcome"), "VICTORY", f"Expected VICTORY on seed 10, got {summary}")
+        self.assertEqual(int(summary.get("runtime_errors", -1)), 0, f"Non-zero runtime_errors: {summary}")
+        drafts = summary.get("gift_drafts") or []
+        self.assertEqual(len(drafts), 12, f"Expected 12 gift drafts (3x4 heroes): len={len(drafts)}")
+        self.assertGreater(int(summary.get("enemy_kills", 0)), 100, f"Expected >100 enemy_kills: {summary}")
+        econ = summary.get("economy") or {}
+        self.assertGreater(int(econ.get("goldSpent", 0)), 0, f"Expected goldSpent > 0: {econ}")
+        self.assertGreater(int(econ.get("itemsBought", 0)), 0, f"Expected itemsBought > 0: {econ}")
+        self.assertGreater(int(econ.get("snowflakesBought", 0)), 0, f"Expected snowflakesBought > 0: {econ}")
+        self.assertGreater(int(econ.get("mephistoAccepted", 0)), 0, f"Expected mephistoAccepted > 0: {econ}")
+        self.assertGreater(int(econ.get("yaykinTaken", 0)), 0, f"Expected yaykinTaken > 0: {econ}")
+        self.assertGreater(int(econ.get("oracleCards", 0)), 0, f"Expected oracleCards > 0: {econ}")
+        # Verify zero ghost h_-1 player hero references in trace
+        raw_trace_text = out_trace.read_text(encoding="utf-8")
+        self.assertNotIn('"h_-1"', raw_trace_text, "Found ghost player hero h_-1 in Stage 5 trace!")
+        stages = [str(s) for s in (summary.get("stages") or [])]
+        self.assertIn("duels", stages, f"Full campaign missing Act II duels: {stages}")
+        self.assertIn("mirror_copies", stages, f"Full campaign missing Act III mirror_copies: {stages}")
 
 
 if __name__ == "__main__":

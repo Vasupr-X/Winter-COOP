@@ -12,7 +12,7 @@
 - **Main Game Files Modified:** **NONE** (`files-mentioned-by-the-user-dota/`, `tools/`, `handoff/`, `main`, `dev/r7-trunk`, `dev/r7-pkg8-l3fixes` are 100% untouched).
 - **4-Tier Verification Status:**
   - `L1_STATIC`: **PASS** (`0 FAIL / 1 pre-existing WARN / 12 PASS` — main addon untouched)
-  - `L2_MOCK_LUA`: **PASS** (`96/96` main suite + **11/11** `test_sim_lab.py` black-box QA suite)
+  - `L2_MOCK_LUA`: **PASS** (`96/96` main suite + **12/12** `test_sim_lab.py` strict black-box QA suite)
   - `L3_ENGINE_TECH`: **NOT RUN** (by design; no Source 2 / Codex / Steam / Dota 2 launch)
   - `L4_AUTHOR_PLAYTEST`: **NOT RUN** (owner playtest only after future approved integration)
 
@@ -48,31 +48,38 @@
 - **Portable Offline Author Viewer & Hardened Interactive Lab:** Built `simulation/dist/winter_coop_viewer_portable.zip` (`1.01 MB`, 4 unsubsampled traces, 4 metrics JSONs, offline `file://` zero-CORS) and `simulation/python/lab_server.py` (strict static allowlist, loopback `Origin` & `application/json` CSRF checks, non-blocking `429` lock).
 - **Red-Team Audit & Real Main-Game Findings:** Independent `wc-reviewer` audit caught 4 CRITICAL & 7 MAJOR issues (hero reward hacking, omnibus fallback action collapse, draft credit assignment, checkpoint resume, CSRF/static exposure, viewer co-evolution parsing) — ALL resolved and verified by **11/11** black-box QA tests. Surfaced 2 real main-game bugs in `simulation/docs/CONFIRMED_GAME_FINDINGS.md` without modifying `winter/`.
 
+### Stage 5 — Full Act I–III Release-Rules Campaign, Economy/Shop/Snowflakes/Rest NPCs & All 17 Scenarios (Red-Team Audited)
+- **Expanded Runtime (`71` real Winter Coop modules):** Wired ALL 9 normal encounters (`trolls, forest, bears, mechanical, wolf, ghost, stone, winged, meepo`), ALL 7 regular bosses (`ogre_duo, treant, enigma, razor, jakiro, aa, et`), **Evacuation + 16 Greevils + Old Year** (`evacuation.lua`, `old_year.lua`, `greevil_ai.lua`), **Act II 3-Round PvP Duels** (`duels.lua`, verified `5/6` rounds settled by lethal combat kills before timeout), and **Act III Final Boss `MirrorCopies`** (`mirror_copies.lua`).
+- **Release Economy, Shop, Snowflakes & Rest NPCs (`simulation/lua/rest_economy_driver.lua` + `s2_adapter.lua`):** Full 15-slot inventory aligned with all 20 `Economy.COMPONENTS`, auto-combining recipes (`dota_item_combined`), Scepter/Shard, Snowflakes (`Snowflakes.getEligiblePool`/`reconcileInventory`/`applyToHero`), Defect Remover, Passive Amp, Oracle predictions + cards, Mephistopheles deals, Yaykin Eggs + Boss settle, and Master escrow.
+- **Full Act I–III Release-Rules Victory (`simulation/artifacts/demo_stage5_full_campaign.json`, seed 10, trained Lua heroes + Gen-2 Lua HordeAI):** `VICTORY (release_campaign_cleared)` in `721.80s`, `194` kills, `12` gift drafts, `0` wipes, **`0` runtime errors**, **`0` ghost `h_-1`**; `goldSpent=119,075`, `itemsBought=32`, `heartsBought=33`, `sceptersBought=1`, `shardsBought=4`, `snowflakesBought=71`, `defectsRemoved=5`, `mephistoAccepted=12`, `oracleCards=36`, `yaykinTaken=2`, `yaykinSettled=2`.
+- **Stage 5 Red-Team Audit & Fixes:** Independent `wc-reviewer` caught 3 CRITICAL + 3 MAJOR issues (Act II Duels field name `rounds[round]`/`activePairs`, 6 `rest_economy_driver.lua` API mismatches for Snowflakes/Oracle/Mephisto/Yaykin/Rerolls/Defects, dead `st.errors` QA check -> `st.runtimeErrors`, `Economy.COMPONENTS` recipe sync, `IsRealHero()` `pid >= 0` fixing ghost `h_-1`, final-boss 1-retry + evacuation wipe handling) — ALL fixed and verified by **12/12** strict black-box QA tests + deterministic `manager.objects:getHazards()` sorting + blind fog-of-war arena patrol.
+- **Updated Interactive Lab & Portable Viewer:** `lab_server.py` & `viewer/index.html` now expose all 9 encounters, all 8 bosses, and Full Act I–III Campaign mode; `simulation/dist/winter_coop_viewer_portable.zip` (`1.28 MB`) bundles all 4 unsubsampled Stage 1–4 traces + Stage 5 full Act I–III campaign trace.
+- **Confirmed Main-Game Finding 1 Recurrences:** Logged `stone` (seed 33) and `bears` (seed 22) alongside `forest` (seed 42) in `simulation/docs/CONFIRMED_GAME_FINDINGS.md`.
+
 ---
 
 ## 3. Artifact & Model Registry
 
 | Artifact | Purpose / Generation |
 | :--- | :--- |
+| `simulation/artifacts/demo_stage5_full_campaign.json` | Stage 5 Full 14-Stage Act I–III Release Campaign Victory trace (trained Lua heroes + Gen-2 HordeAI, Economy/Snowflakes/NPCs/Duels/Mirrors) |
 | `simulation/artifacts/generations/horde_gen1_dr.pt` / `exported_horde_gen1.lua` | Gen-1 `HordeAI` CTDE MAPPO v1-DR (`seed=202`, `28->64->64->9`) |
 | `simulation/artifacts/generations/heroes_gen1_mappo.pt` / `exported_heroes_gen1.lua` | Gen-1 Allied Heroes CTDE MAPPO + `GiftDraftNet` (`44->64->64->10` masked + `12->32->1`) |
 | `simulation/artifacts/generations/horde_gen2_coevo.pt` / `exported_horde_gen2.lua` | Gen-2 Co-Evolved `HordeAI` across 4 encounters + hero AoEs + Gen-1 Lua heroes |
 | `simulation/artifacts/hero_training_metrics.json` & `coevolution_report.json` | Full Stage 4 training curves, unseen cross-generation matchups (`mean ± SE`), and multi-seed `step_sync` hashes |
 | `simulation/artifacts/demo_stage4_{scripted,trained_heroes}.json` | Paired seed-7 release-campaign traces (`v2_core`, `draft`, Gen-2 HordeAI) |
-| `simulation/dist/winter_coop_viewer_portable.zip` | Portable zero-dependency offline browser viewer bundle for author's PC (`1.01 MB`) |
+| `simulation/dist/winter_coop_viewer_portable.zip` | Portable zero-dependency offline browser viewer bundle for author's PC (`1.28 MB`, 5 demo traces + 4 metrics JSONs) |
 | `simulation/artifacts/horde_policy_checkpoint_best.pt` / `horde_policy_nodr_best.pt` | Stage 3 DR & NoDR checkpoints (`evaluation_report.json`, `demo_run_trace.json`, `demo_baseline_trace.json`) |
 
 ---
 
-## 4. Exact Continuation Plan (Stage 5 In Progress -> Stage 6)
+## 4. Exact Continuation Plan (Stage 6 Active)
 
-### Next Immediate Milestone — Stage 5A (Economy, Shop, Items, Snowflakes & Rest NPCs — Spec in `docs/STAGE5_CONTRACT.md`)
-1. **Extend `simulation/lua/s2_adapter.lua`:** 15-slot inventory (`AddItemByName`, `RemoveItem`, `SwapItems`, `FindItemInInventory`), real component stats & auto-combine emitting `dota_item_combined`, `SpendGold`, `HasScepter`/`HasShard`, base stat mutators (`SetBaseStrength/Agility/Intellect/Damage/Armor/MR`), `CreateTempTree`/`GridNav:GetAllTreesAroundPoint`/`tree_cut`, stateful `CustomNetTables` & `PlayerResource`.
-2. **Create `simulation/lua/rest_economy_driver.lua`:** Wire real `winter/economy.lua`, `winter/snowflakes.lua`, `winter/npcs.lua` into every rest phase (shop generation, heart/Scepter/Shard/component/snowflake/defect-remover purchasing, Oracle/Mephistopheles/Yaykin/Master interactions, `Snowflakes.applyToHero`, structured trace events).
-3. **Verify Itemized `v2_core` Release Campaign:** Confirm itemized `v2_core` overcomes `ogre_duo` `heal_beam` under strict release rules (no test-mode buffs!).
+### Stage 6A — Train Specialized Enemy AI Systems & Export to Pure Lua
+1. **`AI Director` (Gymnasium + PPO):** Train pacing/drama/encounter-variety controller (`train_director_ppo.py`) optimizing tension curve, respite windows, and variety (NEVER hero-kill maximization!) and export pure-Lua policy (`exported_director_policy.lua`).
+2. **`MirrorCopies` (Imitation Learning on `PlayerProfiler`):** Train behavioral-cloning policy (`train_mirror_imitation.py`) from hero match/duel trajectories so Act III Mirror Copies reproduce each hero's actual combat style, positioning, and spell cadence; export pure-Lua policy (`exported_mirror_policy.lua`) and compare behavioral similarity vs baseline `mirror_copies.lua`.
+3. **`GreevilAI` (MARL Pack Coordination):** Train multi-agent Greevil pack interception/flanking during real `evacuation.lua` runs (`train_greevil_mappo.py`), export `exported_greevil_policy.lua`, and evaluate vs baseline `greevil_ai.lua`.
 
-### Next Milestone — Stage 5B (All 9 Encounters, 7 Bosses, Evacuation/Greevils, Duels & Mirror Copies)
-- Wire `wolf`, `ghost` (`Combat.tick`), `stone`, `winged`, `meepo`; `treant` (temp trees), `boss_jakiro`, `boss_ancient_apparition` (6-hit Snowman), `boss_elder_titan` (64 `et_tile_0_0..7_7` `func_brush`); `evacuation.lua` + `old_year.lua` + `greevil_ai.lua` (1-hit detach); `duels.lua` + `mirror_copies.lua` (`boss_mirror_copies` 1-retry cap); run full 14-stage Act I -> Act III continuity sweeps.
-
-### Subsequent Milestone — Stage 6 (Multi-System AI & 18-Hero Expansion)
-- Train `AI Director` (pacing/drama PPO), `MirrorCopies` (Imitation Learning on `PlayerProfiler`), `GreevilAI` (MARL pack coordination), `BossAI`, `PudgeJuniorAI`, and multi-stage hero build/draft policies across all 18 heroes; keep updating portable viewer ZIP & pushing verified checkpoints.
+### Stage 6B — Gen-2 Multi-Scenario Allied Heroes, Gen-3 Co-Evolved HordeAI & 18-Hero Expansion
+- Retrain **Gen-2 Allied Heroes** across ALL 9 encounters + bosses (including destructible objectives like Meepo Holes & itemized builds) and **Gen-3 Co-Evolved HordeAI** across all 9 encounters.
+- Progressively expand hero adapter support from 7 heroes toward all 18 Winter Coop beta heroes (`lich`, `lycan`, `beastmaster`, `techies`, `brewmaster`, `chen`, `earth_spirit`, `templar_assassin`, `faceless_void`, `rubick`, `bane`).

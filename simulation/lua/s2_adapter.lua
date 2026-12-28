@@ -688,6 +688,9 @@ function S2Adapter.new(opts)
 
     local unitList = {}
     local entitiesByIdx = {}
+    local namedEntities = {}     -- [name] = ent (includes et_tile_0_0..7_7 func_brush)
+    local brushList = {}         -- deterministic list of func_brush entities
+    local tempTrees = {}         -- deterministic list of CreateTempTree* entities
     local contextThinks = {}
     local activeParticles = {}
     local activeTrackProjs = {}
@@ -776,7 +779,93 @@ function S2Adapter.new(opts)
     end
 
     -- Forward declarations
-    local makeUnit, makeAbility, fireGameEvent, getUnitModifiersSorted, endChannelInternal
+    local makeUnit, makeAbility, makeItem, recomputeItemBonuses, initFloorBrushes, fireGameEvent, getUnitModifiersSorted, endChannelInternal
+
+    -- Compact Dota 2 / Winter Coop item stat & recipe catalog (matches winter/economy.lua COMPONENTS)
+    local ITEM_DATA = {
+        -- Tier 1 components (exact Economy.COMPONENTS match)
+        item_blades_of_attack   = { cost = 450,  dmg = 9 },
+        item_boots              = { cost = 500,  ms = 45 },
+        item_chainmail          = { cost = 550,  armor = 4 },
+        item_cloak              = { cost = 800,  mr = 20 },
+        item_gloves             = { cost = 450,  as = 20 },
+        item_belt_of_strength   = { cost = 450,  str = 6 },
+        item_boots_of_elves     = { cost = 450,  agi = 6 },
+        item_robe               = { cost = 450,  int = 6 },
+        item_ring_of_health     = { cost = 700,  hpRegen = 4.5 },
+        item_void_stone         = { cost = 700,  manaRegen = 1.75 },
+        item_ogre_axe           = { cost = 1000, str = 10 },
+        item_blade_of_alacrity  = { cost = 1000, agi = 10 },
+        item_staff_of_wizardry  = { cost = 1000, int = 10 },
+        item_broadsword         = { cost = 1000, dmg = 15 },
+        item_claymore           = { cost = 1350, dmg = 20 },
+        item_javelin            = { cost = 900,  dmg = 18 },
+        item_mithril_hammer     = { cost = 1600, dmg = 24 },
+        item_vitality_booster   = { cost = 1000, hp = 250 },
+        item_energy_booster     = { cost = 800,  mana = 250 },
+        item_point_booster      = { cost = 1200, hp = 175, mana = 175 },
+        item_lifesteal          = { cost = 900,  lifesteal = 18 },
+        item_helm_of_iron_will  = { cost = 975,  armor = 6, hpRegen = 5 },
+        -- Tier 2 components
+        item_demon_edge         = { cost = 2200, dmg = 40 },
+        item_hyperstone         = { cost = 2000, as = 60 },
+        item_platemail          = { cost = 1400, armor = 10 },
+        item_talisman_of_evasion= { cost = 1300, armor = 3 },
+        item_ultimate_orb       = { cost = 2800, str = 15, agi = 15, int = 15 },
+        item_reaver             = { cost = 2800, str = 25 },
+        item_eagle              = { cost = 2800, agi = 25 },
+        item_mystic_staff       = { cost = 2800, int = 25 },
+        -- Tier 3 components
+        item_relic              = { cost = 3400, dmg = 55 },
+        item_sacred_relic       = { cost = 3400, dmg = 55 },
+        -- Combined / Special items
+        item_phase_boots        = { cost = 1500, ms = 50, dmg = 18, armor = 4 },
+        item_power_treads       = { cost = 1400, ms = 45, as = 25, str = 10, agi = 10, int = 10 },
+        item_lesser_crit        = { cost = 2000, dmg = 38 },
+        item_greater_crit       = { cost = 5100, dmg = 92 },
+        item_desolator          = { cost = 3500, dmg = 55 },
+        item_blade_mail         = { cost = 2100, dmg = 18, armor = 7 },
+        item_bfury              = { cost = 4100, dmg = 50, hpRegen = 7.5, manaRegen = 2.75 },
+        item_maelstrom          = { cost = 2950, dmg = 38, as = 15 },
+        item_mjollnir           = { cost = 5500, dmg = 42, as = 85 },
+        item_vanguard           = { cost = 1700, hp = 275, hpRegen = 6, armor = 3 },
+        item_black_king_bar     = { cost = 4050, str = 12, dmg = 26, mr = 10 },
+        item_monkey_king_bar    = { cost = 4700, dmg = 65, as = 45 },
+        item_butterfly          = { cost = 5450, agi = 35, dmg = 30, as = 35, armor = 5 },
+        item_heart              = { cost = 5200, str = 40, hp = 300, hpRegen = 18 },
+        item_assault            = { cost = 5125, armor = 15, as = 65 },
+        item_shivas_guard       = { cost = 5175, int = 25, armor = 16, hpRegen = 6 },
+        item_rapier             = { cost = 5950, dmg = 220 },
+        item_sange              = { cost = 2000, str = 16, hpRegen = 4 },
+        item_yasha              = { cost = 2000, agi = 16, as = 15, ms = 25 },
+        item_kaya               = { cost = 2000, int = 16, manaRegen = 2.5 },
+        item_sange_and_yasha    = { cost = 4000, str = 18, agi = 18, as = 25, ms = 32, hpRegen = 5 },
+        item_ultimate_scepter   = { cost = 4200, str = 10, agi = 10, int = 10, hp = 175, mana = 175 },
+        item_ultimate_scepter_2 = { cost = 4200, str = 10, agi = 10, int = 10, hp = 175, mana = 175 },
+        item_aghanims_shard     = { cost = 1400 },
+        item_wc_yaykin_egg      = { cost = 0 },
+        item_wc_yaykin_egg_slot = { cost = 0 },
+    }
+
+    -- Automatic recipe combinations strictly aligned with winter/economy.lua Economy.COMPONENTS
+    local ITEM_RECIPES = {
+        { result = "item_sange",            parts = { "item_ogre_axe", "item_belt_of_strength" } },
+        { result = "item_yasha",            parts = { "item_blade_of_alacrity", "item_boots_of_elves" } },
+        { result = "item_kaya",             parts = { "item_staff_of_wizardry", "item_robe" } },
+        { result = "item_sange_and_yasha",  parts = { "item_sange", "item_yasha" } },
+        { result = "item_blade_mail",       parts = { "item_broadsword", "item_chainmail" } },
+        { result = "item_lesser_crit",      parts = { "item_broadsword", "item_blades_of_attack" } },
+        { result = "item_greater_crit",     parts = { "item_lesser_crit", "item_demon_edge" } },
+        { result = "item_bfury",            parts = { "item_broadsword", "item_claymore" } },
+        { result = "item_maelstrom",        parts = { "item_javelin", "item_mithril_hammer" } },
+        { result = "item_mjollnir",         parts = { "item_maelstrom", "item_hyperstone" } },
+        { result = "item_desolator",        parts = { "item_mithril_hammer", "item_mithril_hammer" } },
+        { result = "item_black_king_bar",   parts = { "item_ogre_axe", "item_mithril_hammer" } },
+        { result = "item_monkey_king_bar",  parts = { "item_demon_edge", "item_javelin" } },
+        { result = "item_assault",          parts = { "item_platemail", "item_hyperstone" } },
+        { result = "item_shivas_guard",     parts = { "item_platemail", "item_mystic_staff" } },
+        { result = "item_rapier",           parts = { "item_sacred_relic", "item_demon_edge" } },
+    }
 
     -- Vector & QAngle implementation
     local VecMT = {}
@@ -1267,10 +1356,15 @@ function S2Adapter.new(opts)
                 end
                 local mg = h:FindModifierByName("modifier_winter_gifts")
                 if mg and mg.links then
+                    local linked = {}
                     for ally in pairs(mg.links) do
                         if ally and not ally._null and ally._alive then
-                            ally:AddNewModifier(h, s, "modifier_wisp_overcharge", { duration = dur })
+                            linked[#linked + 1] = ally
                         end
+                    end
+                    table.sort(linked, function(a, b) return a:entindex() < b:entindex() end)
+                    for i = 1, #linked do
+                        linked[i]:AddNewModifier(h, s, "modifier_wisp_overcharge", { duration = dur })
                     end
                 end
             end,
@@ -2056,6 +2150,7 @@ function S2Adapter.new(opts)
             _vMotionMods = {},  -- active vertical motion controller modifiers
             _abilities = {},
             _items = {},
+            _itemBonuses = { dmg = 0, armor = 0, mr = 0, as = 0, ms = 0, hp = 0, mana = 0, hpRegen = 0, manaRegen = 0, str = 0, agi = 0, int = 0, lifesteal = 0 },
             _thinks = {},
             _order = nil,       -- nil | "move" | "attack_move" | "attack_target" | "hold"
             _moveGoal = nil,
@@ -2105,9 +2200,9 @@ function S2Adapter.new(opts)
         function u:GetTeamNumber() return self._team end
         function u:GetTeam() return self._team end
         function u:SetTeam(t) self._team = t end
-        function u:IsRealHero() return self._isHero end
+        function u:IsRealHero() return self._isHero and self._playerId ~= nil and self._playerId >= 0 end
         function u:IsHero() return self._isHero end
-        function u:IsConsideredHero() return self._isConsideredHero end
+        function u:IsConsideredHero() return self._isConsideredHero or self._isHero end
         function u:IsIllusion() return false end
         function u:IsCreep() return not self._isHero end
         function u:IsCreature() return not self._isHero end
@@ -2175,47 +2270,63 @@ function S2Adapter.new(opts)
         function u:AddNoDraw() self._noDraw = true end
         function u:RemoveNoDraw() self._noDraw = false end
         function u:GetHealth() return self._hp end
-        function u:GetMaxHealth() return self._maxHp end
-        function u:GetHealthPercent() return (self._maxHp > 0) and (self._hp / self._maxHp * 100) or 0 end
-        function u:SetHealth(v) self._hp = clamp(tonumber(v) or 0, 0, self._maxHp) end
+        function u:GetMaxHealth()
+            local ib = self._itemBonuses
+            local bonusHp = (ib and ((ib.hp or 0) + (ib.str or 0) * 22)) or 0
+            local modHp = sumModifierProp(self, MODIFIER_PROPERTY_HEALTH_BONUS, "GetModifierHealthBonus")
+                + sumModifierProp(self, MODIFIER_PROPERTY_EXTRA_HEALTH_BONUS, "GetModifierExtraHealthBonus")
+            return math.max(1, self._maxHp + bonusHp + modHp)
+        end
+        function u:GetHealthPercent()
+            local mx = self:GetMaxHealth()
+            return (mx > 0) and (self._hp / mx * 100) or 0
+        end
+        function u:SetHealth(v) self._hp = clamp(tonumber(v) or 0, 0, self:GetMaxHealth()) end
         function u:SetBaseMaxHealth(v)
             local nv = math.max(1, tonumber(v) or 1)
             self._maxHp = nv
-            self._hp = math.min(self._hp, nv)
+            self._hp = math.min(self._hp, self:GetMaxHealth())
         end
         function u:SetMaxHealth(v)
             local nv = math.max(1, tonumber(v) or 1)
             self._maxHp = nv
-            self._hp = math.min(self._hp, nv)
+            self._hp = math.min(self._hp, self:GetMaxHealth())
         end
         function u:SetBaseHealthRegen(v) self._hpRegen = tonumber(v) or self._hpRegen end
         function u:Heal(v)
             if not self._alive or self._null then return end
             local amt = math.max(0, tonumber(v) or 0)
             local oldHp = self._hp
-            self._hp = math.min(self._maxHp, self._hp + amt)
+            self._hp = math.min(self:GetMaxHealth(), self._hp + amt)
             local gain = self._hp - oldHp
             if gain > 0 then
                 dispatchModifierEvent(self, MODIFIER_EVENT_ON_HEALTH_GAINED, "OnHealthGained", { unit = self, gain = gain })
             end
         end
         function u:GetMana() return self._mana end
-        function u:GetMaxMana() return self._maxMana end
-        function u:GetManaRegen()
-            return self._manaRegen + sumModifierProp(self, MODIFIER_PROPERTY_MANA_REGEN_CONSTANT, "GetModifierConstantManaRegen")
+        function u:GetMaxMana()
+            local ib = self._itemBonuses
+            local bonusMp = (ib and ((ib.mana or 0) + (ib.int or 0) * 12)) or 0
+            local modMp = sumModifierProp(self, MODIFIER_PROPERTY_MANA_BONUS, "GetModifierManaBonus")
+            return math.max(0, self._maxMana + bonusMp + modMp)
         end
-        function u:SetMana(v) self._mana = clamp(tonumber(v) or 0, 0, self._maxMana) end
+        function u:GetManaRegen()
+            local ib = self._itemBonuses
+            local iReg = (ib and ((ib.manaRegen or 0) + (ib.int or 0) * 0.05)) or 0
+            return self._manaRegen + iReg + sumModifierProp(self, MODIFIER_PROPERTY_MANA_REGEN_CONSTANT, "GetModifierConstantManaRegen")
+        end
+        function u:SetMana(v) self._mana = clamp(tonumber(v) or 0, 0, self:GetMaxMana()) end
         function u:GiveMana(v)
             if not self._alive or self._null then return end
             local amt = math.max(0, tonumber(v) or 0)
             local oldMp = self._mana
-            self._mana = clamp(self._mana + amt, 0, self._maxMana)
+            self._mana = clamp(self._mana + amt, 0, self:GetMaxMana())
             local gain = self._mana - oldMp
             if gain > 0 then
                 dispatchModifierEvent(self, MODIFIER_EVENT_ON_MANA_GAINED, "OnManaGained", { unit = self, gain = gain })
             end
         end
-        function u:ReduceMana(v) self._mana = clamp(self._mana - math.max(0, tonumber(v) or 0), 0, self._maxMana) end
+        function u:ReduceMana(v) self._mana = clamp(self._mana - math.max(0, tonumber(v) or 0), 0, self:GetMaxMana()) end
         function u:SpendMana(v, ab)
             local cost = math.max(0, tonumber(v) or 0)
             self._mana = math.max(0, self._mana - cost)
@@ -2228,20 +2339,36 @@ function S2Adapter.new(opts)
             self._agi = (self._agi or 15) + 1.5
             self._int = (self._int or 15) + 1.5
             self._maxHp = (self._maxHp or 500) + 45
-            self._hp = math.min(self._maxHp, (self._hp or 0) + 45)
+            self._hp = math.min(self:GetMaxHealth(), (self._hp or 0) + 45)
             self._maxMana = (self._maxMana or 0) + 24
-            self._mana = math.min(self._maxMana, (self._mana or 0) + 24)
+            self._mana = math.min(self:GetMaxMana(), (self._mana or 0) + 24)
             self._dmgMin = (self._dmgMin or 30) + 2
             self._dmgMax = (self._dmgMax or 35) + 2
         end
         function u:CalculateStatBonus()
-            self._hp = clamp(self._hp, 0, self._maxHp)
-            self._mana = clamp(self._mana, 0, self._maxMana)
+            recomputeItemBonuses(self)
+            self._hp = clamp(self._hp, 0, self:GetMaxHealth())
+            self._mana = clamp(self._mana, 0, self:GetMaxMana())
         end
         function u:GetBaseStrength() return self._str or 20 end
-        function u:GetStrength() return (self._str or 0) + sumModifierProp(self, MODIFIER_PROPERTY_STATS_STRENGTH_BONUS, "GetModifierBonusStats_Strength") end
-        function u:GetAgility() return (self._agi or 0) + sumModifierProp(self, MODIFIER_PROPERTY_STATS_AGILITY_BONUS, "GetModifierBonusStats_Agility") end
-        function u:GetIntellect() return (self._int or 0) + sumModifierProp(self, MODIFIER_PROPERTY_STATS_INTELLECT_BONUS, "GetModifierBonusStats_Intellect") end
+        function u:SetBaseStrength(v) self._str = math.max(1, tonumber(v) or self._str or 20) end
+        function u:GetBaseAgility() return self._agi or 15 end
+        function u:SetBaseAgility(v) self._agi = math.max(1, tonumber(v) or self._agi or 15) end
+        function u:GetBaseIntellect() return self._int or 15 end
+        function u:SetBaseIntellect(v) self._int = math.max(1, tonumber(v) or self._int or 15) end
+        function u:GetStrength()
+            local ib = self._itemBonuses
+            return (self._str or 0) + (ib and ib.str or 0) + sumModifierProp(self, MODIFIER_PROPERTY_STATS_STRENGTH_BONUS, "GetModifierBonusStats_Strength")
+        end
+        function u:GetAgility()
+            local ib = self._itemBonuses
+            return (self._agi or 0) + (ib and ib.agi or 0) + sumModifierProp(self, MODIFIER_PROPERTY_STATS_AGILITY_BONUS, "GetModifierBonusStats_Agility")
+        end
+        function u:GetIntellect(bExcludeBonus)
+            if bExcludeBonus then return self._int or 0 end
+            local ib = self._itemBonuses
+            return (self._int or 0) + (ib and ib.int or 0) + sumModifierProp(self, MODIFIER_PROPERTY_STATS_INTELLECT_BONUS, "GetModifierBonusStats_Intellect")
+        end
         function u:GetPlayerOwnerID() return self._playerId end
         function u:GetPlayerID() return self._playerId end
         function u:GetOwner() return self._owner end
@@ -2249,6 +2376,11 @@ function S2Adapter.new(opts)
         function u:SetOwner(o) self._owner = o end
         function u:GetGold() return self._gold end
         function u:SetGold(g) self._gold = math.max(0, tonumber(g) or 0) end
+        function u:SpendGold(amount, reason)
+            local amt = math.max(0, tonumber(amount) or 0)
+            if amt <= 0 then return 0 end
+            return self:ModifyGold(-amt, true, reason or DOTA_ModifyGold_PurchaseItem or 1)
+        end
         function u:ModifyGold(d, reliable, reason)
             local delta = tonumber(d) or 0
             if modifyGoldFilterFn then
@@ -2273,27 +2405,40 @@ function S2Adapter.new(opts)
         function u:SetBaseDamageMax(v) self._dmgMax = tonumber(v) or self._dmgMax end
         function u:GetAverageTrueAttackDamage(target)
             local avg = (self._dmgMin + self._dmgMax) * 0.5
-            local bonus = sumModifierProp(self, MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE, "GetModifierPreAttack_BonusDamage", target)
+            local ib = self._itemBonuses
+            local iDmg = (ib and ((ib.dmg or 0) + ((ib.str or 0) + (ib.agi or 0) + (ib.int or 0)) * 0.45)) or 0
+            local bonus = iDmg
+                + sumModifierProp(self, MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE, "GetModifierPreAttack_BonusDamage", target)
                 + sumModifierProp(self, MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE, "GetModifierBaseAttack_BonusDamage", target)
             return math.max(1, avg + bonus)
         end
         function u:GetPhysicalArmorBaseValue() return self._armor or 2 end
         function u:GetPhysicalArmorValue()
-            return self._armor + sumModifierProp(self, MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS, "GetModifierPhysicalArmorBonus")
+            local ib = self._itemBonuses
+            local iArm = (ib and ((ib.armor or 0) + (ib.agi or 0) * 0.167)) or 0
+            return self._armor + iArm + sumModifierProp(self, MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS, "GetModifierPhysicalArmorBonus")
         end
         function u:SetPhysicalArmorBaseValue(v) self._armor = tonumber(v) or self._armor end
         function u:GetMagicalArmorValue()
+            local ib = self._itemBonuses
+            local iMr = (ib and (ib.mr or 0) / 100.0) or 0.0
             local bonus = sumModifierProp(self, MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS, "GetModifierMagicalResistanceBonus") / 100.0
-            return clamp(self._mr + bonus, -1.0, 0.99)
+            return clamp(self._mr + iMr + bonus, -1.0, 0.99)
         end
         function u:GetBaseMagicalResistanceValue() return self._mr * 100 end
         function u:SetBaseMagicalResistanceValue(v) self._mr = (tonumber(v) or 0) / 100.0 end
         function u:GetSecondsPerAttack()
-            local bonusAS = sumModifierProp(self, MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT, "GetModifierAttackSpeedBonus_Constant")
+            local ib = self._itemBonuses
+            local iAs = (ib and ((ib.as or 0) + (ib.agi or 0))) or 0
+            local bonusAS = iAs + sumModifierProp(self, MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT, "GetModifierAttackSpeedBonus_Constant")
             local asMult = math.max(0.2, (100 + bonusAS) / 100)
             return math.max(0.2, self._atkRate / asMult)
         end
-        function u:GetAttackSpeed() return math.max(0.2, 1.0 + sumModifierProp(self, MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT, "GetModifierAttackSpeedBonus_Constant") / 100) end
+        function u:GetAttackSpeed()
+            local ib = self._itemBonuses
+            local iAs = (ib and ((ib.as or 0) + (ib.agi or 0))) or 0
+            return math.max(0.2, 1.0 + (iAs + sumModifierProp(self, MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT, "GetModifierAttackSpeedBonus_Constant")) / 100)
+        end
         function u:GetDisplayAttackSpeed() return self:GetAttackSpeed() * 100 end
         function u:GetRangedProjectileName() return self._projModel end
         function u:GetProjectileSpeed() return self._projSpeed end
@@ -2302,7 +2447,9 @@ function S2Adapter.new(opts)
         function u:GetIdealSpeed()
             local absMs = maxModifierProp(self, MODIFIER_PROPERTY_MOVESPEED_ABSOLUTE, "GetModifierMoveSpeed_Absolute")
             if absMs > 0 then return absMs * physics.moveSpeedScale end
-            local add = sumModifierProp(self, MODIFIER_PROPERTY_MOVESPEED_BONUS_CONSTANT, "GetModifierMoveSpeedBonus_Constant")
+            local ib = self._itemBonuses
+            local iMs = (ib and ib.ms) or 0
+            local add = iMs + sumModifierProp(self, MODIFIER_PROPERTY_MOVESPEED_BONUS_CONSTANT, "GetModifierMoveSpeedBonus_Constant")
             local pct = sumModifierProp(self, MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE, "GetModifierMoveSpeedBonus_Percentage")
             return clamp((self._moveSpeed + add) * math.max(0.15, 1 + pct / 100) * physics.moveSpeedScale, 0, 550 * math.max(1.0, physics.moveSpeedScale))
         end
@@ -2318,6 +2465,27 @@ function S2Adapter.new(opts)
         function u:SetForceAttackTarget(t) self._attackTarget = t; if t then self._order = "attack_target" end end
         function u:SetMinimumGoldBounty(v) self._bountyGoldMin = v end
         function u:SetMaximumGoldBounty(v) self._bountyGoldMax = v end
+        function u:GetGoldBounty() return math.floor(((self._bountyGoldMin or 0) + (self._bountyGoldMax or 0)) * 0.5) end
+        function u:SetMoveCapability(c) self._moveCap = c end
+        function u:SetSequence(s) self._seq = s end
+        function u:ResetSequence() self._seq = nil end
+        function u:Purge(rmPos, rmDebuff)
+            local snap = getUnitModifiersSorted(self)
+            for i = 1, #snap do
+                local m = snap[i]
+                if m and not m._null then
+                    local isDebuff = (type(m.IsDebuff) == "function") and (m:IsDebuff() == true)
+                    local isPurgable = (type(m.IsPurgable) ~= "function") or (m:IsPurgable() ~= false)
+                    if isPurgable and ((rmDebuff and isDebuff) or (rmPos and not isDebuff)) then
+                        m:Destroy()
+                    end
+                end
+            end
+        end
+        function u:GetModifierStackCount(name)
+            local m = self:FindModifierByName(name)
+            return m and m:GetStackCount() or 0
+        end
         function u:SetDeathXP() end
         function u:SetControllableByPlayer() end
         function u:SetIdleAcquire() end
@@ -2536,6 +2704,17 @@ function S2Adapter.new(opts)
             end
             return nil
         end
+        function u:HasAbility(n) return self:FindAbilityByName(n) ~= nil end
+        function u:RemoveAbility(n)
+            for i = #self._abilities, 1, -1 do
+                if self._abilities[i]._name == n then
+                    self._abilities[i]._null = true
+                    table.remove(self._abilities, i)
+                    return true
+                end
+            end
+            return false
+        end
         function u:AddAbility(n, optsAb)
             local existing = self:FindAbilityByName(n)
             if existing then return existing end
@@ -2549,17 +2728,147 @@ function S2Adapter.new(opts)
             if a then a:SetHidden(not showA) end
             if b then b:SetHidden(not showB) end
         end
-        function u:GetItemInSlot(i) return self._items[i + 1] end
-
-        function u:ForceKill()
-            if not self._alive or self._null then return end
-            applyDamageImpl({ victim = self, attacker = self, damage = self._hp + 1, damage_type = DAMAGE_TYPE_PURE, damage_flags = DOTA_DAMAGE_FLAG_BYPASSES_INVULNERABILITY })
+        function u:GetItemInSlot(i)
+            local slot = math.floor(tonumber(i) or 0)
+            local it = self._items[slot]
+            if it and not it._null then return it end
+            return nil
         end
-        function u:Kill() self:ForceKill() end
+        function u:FindItemInInventory(itemName)
+            for s = 0, 16 do
+                local it = self._items[s]
+                if it and not it._null and it._name == itemName then return it end
+            end
+            return nil
+        end
+        function u:SwapItems(slotA, slotB)
+            local a = math.floor(tonumber(slotA) or 0)
+            local b = math.floor(tonumber(slotB) or 0)
+            self._items[a], self._items[b] = self._items[b], self._items[a]
+            recomputeItemBonuses(self)
+        end
+        function u:RemoveItem(itemHandle)
+            if not itemHandle then return false end
+            for s = 0, 16 do
+                if self._items[s] == itemHandle then
+                    self._items[s] = nil
+                    itemHandle._null = true
+                    recomputeItemBonuses(self)
+                    return true
+                end
+            end
+            return false
+        end
+        function u:AddItemByName(itemName)
+            if type(itemName) ~= "string" or itemName == "" then return nil end
+            if itemName == "item_aghanims_shard" then
+                self._shard = true
+                self:AddNewModifier(self, nil, "modifier_item_aghanims_shard", {})
+                return makeItem(self, itemName)
+            end
+            if itemName == "item_ultimate_scepter_2" then
+                self._scepterConsumed = true
+                self._scepter = true
+                self:AddNewModifier(self, nil, "modifier_item_ultimate_scepter_consumed", {})
+                return makeItem(self, itemName)
+            end
+            local freeSlot = nil
+            for s = 0, 14 do
+                local cur = self._items[s]
+                if not cur or cur._null then freeSlot = s; break end
+            end
+            if freeSlot == nil then return nil end
+            local it = makeItem(self, itemName)
+            self._items[freeSlot] = it
+            -- Auto-combine standard Winter Coop recipes across slots 0..14
+            local combined = true
+            while combined do
+                combined = false
+                for _, rec in ipairs(ITEM_RECIPES) do
+                    local matchedSlots = {}
+                    local used = {}
+                    local allFound = true
+                    for _, partName in ipairs(rec.parts) do
+                        local foundSlot = nil
+                        for s = 0, 14 do
+                            local cur = self._items[s]
+                            if not used[s] and cur and not cur._null and cur._name == partName then
+                                foundSlot = s
+                                used[s] = true
+                                break
+                            end
+                        end
+                        if foundSlot == nil then
+                            allFound = false
+                            break
+                        end
+                        matchedSlots[#matchedSlots + 1] = foundSlot
+                    end
+                    if allFound and #matchedSlots == #rec.parts then
+                        local keepSlot = matchedSlots[1]
+                        for k = 1, #matchedSlots do
+                            local sl = matchedSlots[k]
+                            if sl < keepSlot then keepSlot = sl end
+                            if self._items[sl] then self._items[sl]._null = true end
+                            self._items[sl] = nil
+                        end
+                        -- Place combined item in lowest free active slot if keepSlot was in backpack/stash
+                        for s = 0, 5 do
+                            if not self._items[s] or self._items[s]._null then
+                                if s < keepSlot then keepSlot = s end
+                                break
+                            end
+                        end
+                        local newItem = makeItem(self, rec.result)
+                        self._items[keepSlot] = newItem
+                        it = newItem
+                        combined = true
+                        fireGameEvent("dota_item_combined", { PlayerID = self._playerId, itemname = rec.result })
+                        break
+                    end
+                end
+            end
+            recomputeItemBonuses(self)
+            return it
+        end
+
+        local function killDirect(self, killer)
+            if not self._alive or self._null then return end
+            self._alive = false
+            self._hp = 0
+            self._order = nil
+            self._atkState = "idle"
+            self._isMoving = false
+            endChannelInternal(self, true)
+            stats.kills = stats.kills + 1
+            if self._isHero then
+                stats.heroDeaths = stats.heroDeaths + 1
+            else
+                stats.enemyKills = stats.enemyKills + 1
+            end
+            local atk = (killer and not killer._null) and killer or self
+            local killEv = {
+                entindex_killed = self:entindex(),
+                entindex_attacker = atk:entindex(),
+                entindex_inflictor = -1,
+            }
+            dispatchEventAllUnits(MODIFIER_EVENT_ON_DEATH, "OnDeath", { unit = self, attacker = atk })
+            fireGameEvent("entity_killed", killEv)
+            local snap = getUnitModifiersSorted(self)
+            for i = 1, #snap do
+                local m = snap[i]
+                if not m._null then
+                    local keepOnDeath = (type(m.RemoveOnDeath) == "function" and m:RemoveOnDeath() == false)
+                    if not keepOnDeath then m:Destroy() end
+                end
+            end
+        end
+        function u:ForceKill() killDirect(self, self) end
+        function u:Kill(ab, killer) killDirect(self, killer or self) end
         function u:RespawnHero()
             self._alive = true
-            self._hp = self._maxHp
-            self._mana = self._maxMana
+            self._hp = self:GetMaxHealth()
+            self._mana = self:GetMaxMana()
             self._order = nil
             self._isMoving = false
         end
@@ -2607,6 +2916,136 @@ function S2Adapter.new(opts)
             playerHeroes[playerId] = u
         end
         return u
+    end
+
+    makeItem = function(owner, itemName)
+        nextEntIdx = nextEntIdx + 1
+        local idx = nextEntIdx
+        local info = ITEM_DATA[itemName] or {}
+        local it = {
+            _idx = idx,
+            _name = itemName,
+            _owner = owner,
+            _cost = tonumber(info.cost) or 500,
+            _cdEnd = 0,
+            _null = false,
+        }
+        function it:entindex() return self._idx end
+        function it:GetEntityIndex() return self._idx end
+        function it:GetAbilityName() return self._name end
+        function it:GetName() return self._name end
+        function it:GetCost() return self._cost end
+        function it:IsItem() return true end
+        function it:IsStackable() return false end
+        function it:IsNull() return self._null end
+        function it:EndCooldown() self._cdEnd = 0 end
+        function it:StartCooldown(d) self._cdEnd = now + math.max(0, tonumber(d) or 0) end
+        function it:GetCooldownTimeRemaining() return math.max(0, self._cdEnd - now) end
+        function it:IsCooldownReady() return now >= self._cdEnd - 1e-6 end
+        function it:IsFullyCastable() return (not self._null) and self:IsCooldownReady() end
+        function it:GetBehavior() return DOTA_ABILITY_BEHAVIOR_PASSIVE or 2 end
+        function it:GetBehaviorInt() return DOTA_ABILITY_BEHAVIOR_PASSIVE or 2 end
+        function it:GetCastRange() return 0 end
+        function it:GetAbilityTargetTeam() return DOTA_UNIT_TARGET_TEAM_ENEMY or 2 end
+        function it:GetSpecialValueFor() return 0 end
+        function it:CastFilterResult() return UF_SUCCESS or 0 end
+        function it:CastFilterResultTarget() return UF_SUCCESS or 0 end
+        function it:CastFilterResultLocation() return UF_SUCCESS or 0 end
+        function it:RemoveSelf() self._null = true end
+        entitiesByIdx[idx] = it
+        return it
+    end
+
+    recomputeItemBonuses = function(u)
+        if not u or u._null then return end
+        local oldMaxHp = u:GetMaxHealth()
+        local oldMaxMp = u:GetMaxMana()
+        local b = { dmg = 0, armor = 0, mr = 0, as = 0, ms = 0, hp = 0, mana = 0, hpRegen = 0, manaRegen = 0, str = 0, agi = 0, int = 0, lifesteal = 0 }
+        -- Active slots: 0..5 + up to 3 extra backpack slots if CommonGifts roomy_backpack is owned
+        local extraSlots = 0
+        local cg = package.loaded["winter.common_gifts"]
+        if cg and type(cg.getExtraBackpackSlots) == "function" and u._playerId ~= nil and u._playerId >= 0 then
+            local okE, ex = pcall(cg.getExtraBackpackSlots, u._playerId)
+            if okE and type(ex) == "number" then extraSlots = math.max(0, math.min(3, math.floor(ex))) end
+        end
+        local maxActive = 5 + extraSlots
+        local hasBootsMs = 0
+        local hasScepterItem = false
+        for s = 0, maxActive do
+            local it = u._items[s]
+            if it and not it._null then
+                local d = ITEM_DATA[it._name]
+                if it._name == "item_ultimate_scepter" then hasScepterItem = true end
+                if d then
+                    b.dmg = b.dmg + (d.dmg or 0)
+                    b.armor = b.armor + (d.armor or 0)
+                    b.mr = b.mr + (d.mr or 0)
+                    b.as = b.as + (d.as or 0)
+                    if (d.ms or 0) > hasBootsMs then hasBootsMs = d.ms end
+                    b.hp = b.hp + (d.hp or 0)
+                    b.mana = b.mana + (d.mana or 0)
+                    b.hpRegen = b.hpRegen + (d.hpRegen or 0)
+                    b.manaRegen = b.manaRegen + (d.manaRegen or 0)
+                    b.str = b.str + (d.str or 0)
+                    b.agi = b.agi + (d.agi or 0)
+                    b.int = b.int + (d.int or 0)
+                    if (d.lifesteal or 0) > b.lifesteal then b.lifesteal = d.lifesteal end
+                end
+            end
+        end
+        b.ms = hasBootsMs
+        u._itemBonuses = b
+        u._scepter = (u._scepterConsumed == true) or hasScepterItem
+        local newMaxHp = u:GetMaxHealth()
+        local newMaxMp = u:GetMaxMana()
+        if u._alive and newMaxHp > oldMaxHp then
+            u._hp = math.min(newMaxHp, u._hp + (newMaxHp - oldMaxHp))
+        else
+            u._hp = math.min(newMaxHp, u._hp)
+        end
+        if u._alive and newMaxMp > oldMaxMp then
+            u._mana = math.min(newMaxMp, u._mana + (newMaxMp - oldMaxMp))
+        else
+            u._mana = math.min(newMaxMp, u._mana)
+        end
+    end
+
+    initFloorBrushes = function()
+        namedEntities = {}
+        brushList = {}
+        -- 64 Hammer func_brush tiles (et_tile_0_0..7_7) for inner_3840 Elder Titan floor (titan_floor.lua)
+        -- Use dedicated high entindex range (50000+) so combat unit entindices stay deterministic & unchanged.
+        for gx = 0, 7 do
+            for gy = 0, 7 do
+                local idx = 50000 + gx * 8 + gy
+                local name = string.format("et_tile_%d_%d", gx, gy)
+                local pos = newVector((gx - 3.5) * 480, (gy - 3.5) * 480, -168)
+                local b = {
+                    _idx = idx,
+                    _name = name,
+                    _classname = "func_brush",
+                    _pos = pos,
+                    _angles = newVector(0, 0, 0),
+                    _enabled = true,
+                    _null = false,
+                }
+                function b:entindex() return self._idx end
+                function b:GetEntityIndex() return self._idx end
+                function b:GetName() return self._name end
+                function b:GetClassname() return self._classname end
+                function b:IsNull() return self._null end
+                function b:GetAbsOrigin() return newVector(self._pos.x, self._pos.y, self._pos.z) end
+                function b:SetAbsOrigin(p) if p then self._pos = newVector(p.x, p.y, p.z) end end
+                function b:SetAbsAngles(p, y, r) self._angles = newVector(p or 0, y or 0, r or 0) end
+                function b:GetAbsAngles() return self._angles.x, self._angles.y, self._angles.z end
+                function b:SetRenderColor() end
+                function b:SetEnabled(en) self._enabled = (en == true) end
+                function b:IsEnabled() return self._enabled end
+                entitiesByIdx[idx] = b
+                namedEntities[name] = b
+                brushList[#brushList + 1] = b
+            end
+        end
     end
 
     -- ========================================================================
@@ -2677,22 +3116,21 @@ function S2Adapter.new(opts)
     local function stepUnitMovementAndAttack(u, dt)
         if not u._alive or u._null then return end
 
-        -- Regen
-        local hpReg = u._hpRegen + sumModifierProp(u, MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT, "GetModifierConstantHealthRegen")
-        local mpReg = u._manaRegen + sumModifierProp(u, MODIFIER_PROPERTY_MANA_REGEN_CONSTANT, "GetModifierConstantManaRegen")
-        if hpReg > 0 then u._hp = math.min(u._maxHp, u._hp + hpReg * dt) end
-        if mpReg > 0 then u._mana = math.min(u._maxMana, u._mana + mpReg * dt) end
+        -- Regen (includes item & modifier HP/mana regen up to true GetMaxHealth/GetMaxMana)
+        local ib = u._itemBonuses
+        local iHpReg = (ib and ((ib.hpRegen or 0) + (ib.str or 0) * 0.1)) or 0
+        local iMpReg = (ib and ((ib.manaRegen or 0) + (ib.int or 0) * 0.05)) or 0
+        local hpReg = u._hpRegen + iHpReg + sumModifierProp(u, MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT, "GetModifierConstantHealthRegen")
+        local mpReg = u._manaRegen + iMpReg + sumModifierProp(u, MODIFIER_PROPERTY_MANA_REGEN_CONSTANT, "GetModifierConstantManaRegen")
+        if hpReg > 0 then u._hp = math.min(u:GetMaxHealth(), u._hp + hpReg * dt) end
+        if mpReg > 0 then u._mana = math.min(u:GetMaxMana(), u._mana + mpReg * dt) end
 
         stepTurn(u, dt)
 
-        -- Blocked by hard CC or active motion controller
+        -- Blocked by hard CC (Horizontal Motion Controllers override movement only, NOT auto-attacks like Greevil self-rescue!)
         if u:IsStunned() or u:IsHexed() or u:IsOutOfGame() or u:IsChanneling() then
             u._isMoving = false
             u._atkState = "idle"
-            return
-        end
-        if u:IsCurrentlyHorizontalMotionControlled() then
-            u._isMoving = false
             return
         end
 
@@ -2750,8 +3188,8 @@ function S2Adapter.new(opts)
             end
         end
 
-        -- Execute movement toward goal
-        if moveGoal and not u:IsRooted() then
+        -- Execute movement toward goal (disabled while rooted or horizontally motion-controlled)
+        if moveGoal and not u:IsRooted() and not u:IsCurrentlyHorizontalMotionControlled() then
             local dx = moveGoal.x - u._pos.x
             local dy = moveGoal.y - u._pos.y
             local dist = math.sqrt(dx * dx + dy * dy)
@@ -3140,8 +3578,12 @@ function S2Adapter.new(opts)
         DOTA_DAMAGE_FLAG_NO_SPELL_AMPLIFICATION = 16
         DOTA_DAMAGE_FLAG_NON_LETHAL = 128
         DOTA_ModifyGold_Unspecified = 0
+        DOTA_ModifyGold_PurchaseItem = 1
         DOTA_ModifyGold_CreepKill = 13
         DOTA_ModifyGold_AbilityGold = 18
+        DOTA_ITEM_NEUTRAL_SLOT = 16
+        DOTA_ITEM_STASH_MIN = 9
+        DOTA_ITEM_STASH_MAX = 14
         PATTACH_ABSORIGIN = 0
         PATTACH_ABSORIGIN_FOLLOW = 1
         PATTACH_CUSTOMORIGIN = 2
@@ -3306,6 +3748,44 @@ function S2Adapter.new(opts)
             end
             u._pos = newVector(x, y, z)
         end
+        local function createTempTreeImpl(pos, duration)
+            nextEntIdx = nextEntIdx + 1
+            local idx = nextEntIdx
+            local px = pos and pos.x or 0
+            local py = pos and pos.y or 0
+            local pz = pos and pos.z or groundZ(px, py)
+            local tree = {
+                _idx = idx,
+                _pos = newVector(px, py, pz),
+                _standing = true,
+                _expiresAt = (tonumber(duration) and tonumber(duration) > 0) and (now + tonumber(duration)) or nil,
+                _null = false,
+            }
+            function tree:entindex() return self._idx end
+            function tree:GetEntityIndex() return self._idx end
+            function tree:IsNull() return self._null end
+            function tree:GetAbsOrigin() return newVector(self._pos.x, self._pos.y, self._pos.z) end
+            function tree:IsStanding()
+                if self._null or not self._standing then return false end
+                if self._expiresAt and now >= self._expiresAt then self._standing = false; return false end
+                return true
+            end
+            function tree:CutDown()
+                if not self._standing then return end
+                self._standing = false
+                fireGameEvent("tree_cut", { tree_x = self._pos.x, tree_y = self._pos.y })
+            end
+            function tree:RemoveSelf()
+                self._standing = false
+                self._null = true
+            end
+            entitiesByIdx[idx] = tree
+            tempTrees[#tempTrees + 1] = tree
+            return tree
+        end
+        CreateTempTree = function(pos, duration) return createTempTreeImpl(pos, duration) end
+        CreateTempTreeWithModel = function(pos, duration) return createTempTreeImpl(pos, duration) end
+
         GridNav = {
             IsTraversable = function(_, p)
                 if not mapNav or not p then return true end
@@ -3319,8 +3799,35 @@ function S2Adapter.new(opts)
                 if not mapNav or not a or not b then return true end
                 return mapNav:canFindPath(a.x or 0, a.y or 0, b.x or 0, b.y or 0, 0)
             end,
-            DestroyTreesAroundPoint = function() end,
-            RegrowAllTrees = function() end,
+            GetAllTreesAroundPoint = function(_, pos, radius)
+                local out = {}
+                local px, py = pos and pos.x or 0, pos and pos.y or 0
+                local rSq = (tonumber(radius) or 0) ^ 2
+                for i = 1, #tempTrees do
+                    local tr = tempTrees[i]
+                    if tr and tr:IsStanding() then
+                        local dx, dy = tr._pos.x - px, tr._pos.y - py
+                        if (dx * dx + dy * dy) <= rSq then out[#out + 1] = tr end
+                    end
+                end
+                return out
+            end,
+            DestroyTreesAroundPoint = function(_, pos, radius)
+                local px, py = pos and pos.x or 0, pos and pos.y or 0
+                local rSq = (tonumber(radius) or 0) ^ 2
+                for i = 1, #tempTrees do
+                    local tr = tempTrees[i]
+                    if tr and tr:IsStanding() then
+                        local dx, dy = tr._pos.x - px, tr._pos.y - py
+                        if (dx * dx + dy * dy) <= rSq then tr:CutDown() end
+                    end
+                end
+            end,
+            RegrowAllTrees = function()
+                for i = 1, #tempTrees do
+                    if tempTrees[i] and not tempTrees[i]._null then tempTrees[i]._standing = true end
+                end
+            end,
         }
 
         -- Entity & Unit globals
@@ -3374,6 +3881,7 @@ function S2Adapter.new(opts)
                 end
             end
             function e:FireOutput() end
+            function e:FollowEntity() end
             if e._isObstruction and (kv.enabled == 1 or kv.enabled == true) and mapNav then
                 e._obstacleId = "obs_" .. e._idx
                 mapNav:addCircleObstacle(e._obstacleId, e._pos.x, e._pos.y, 48)
@@ -3614,6 +4122,7 @@ function S2Adapter.new(opts)
         EmitSoundOn = function(s, u) soundLog[#soundLog + 1] = { t = now, op = "start", sound = s, unit = u and u._name or nil } end
         EmitSoundOnLocationWithCaster = function(_, s) soundLog[#soundLog + 1] = { t = now, op = "loc", sound = s } end
         StopSoundOn = function(s, u) soundLog[#soundLog + 1] = { t = now, op = "stop", sound = s, unit = u and u._name or nil } end
+        StopSoundEvent = function(s, u) soundLog[#soundLog + 1] = { t = now, op = "stop", sound = s, unit = u and u._name or nil } end
         EmitSoundOnClient = function() end
         ScreenShake = function() end
         DebugDrawCircle = function() end
@@ -3641,19 +4150,61 @@ function S2Adapter.new(opts)
                 return netTables[tbl] and netTables[tbl][key] or nil
             end,
         }
+        initFloorBrushes()
         Entities = {
-            FindByName = function() return nil end,
-            FindByClassname = function() return nil end,
-            FindAllByClassname = function() return {} end,
-            FindAllInSphere = function() return {} end,
-            FindAllByName = function() return {} end,
+            FindByName = function(_, prev, name)
+                if prev ~= nil then return nil end
+                return namedEntities[name]
+            end,
+            FindByClassname = function(_, prev, cls)
+                if cls == "func_brush" then
+                    if prev == nil then return brushList[1] end
+                    for i = 1, #brushList do
+                        if brushList[i] == prev then return brushList[i + 1] end
+                    end
+                end
+                return nil
+            end,
+            FindAllByClassname = function(_, cls)
+                if cls == "func_brush" then
+                    local out = {}
+                    for i = 1, #brushList do out[i] = brushList[i] end
+                    return out
+                end
+                return {}
+            end,
+            FindAllInSphere = function(_, pos, radius)
+                local out = {}
+                local px, py = pos and pos.x or 0, pos and pos.y or 0
+                local rSq = (tonumber(radius) or 0) ^ 2
+                for i = 1, #unitList do
+                    local u = unitList[i]
+                    if u and not u._null then
+                        local dx, dy = u._pos.x - px, u._pos.y - py
+                        if (dx * dx + dy * dy) <= rSq then out[#out + 1] = u end
+                    end
+                end
+                return out
+            end,
+            FindAllByName = function(_, name)
+                local e = namedEntities[name]
+                return e and { e } or {}
+            end,
         }
         PlayerResource = {
             IsValidPlayerID = function(_, id) return type(id) == "number" and id >= 0 and id < 4 end,
             GetTeam = function() return DOTA_TEAM_GOODGUYS end,
             GetSelectedHeroEntity = function(_, id) return playerHeroes[id] end,
             SetCameraTarget = function(_, id, ent) cameraTargets[id] = ent end,
-            GetPlayer = function() return nil end,
+            SetCustomTeamAssignment = function() end,
+            GetPlayer = function(_, id)
+                if type(id) ~= "number" or id < 0 or id >= 4 then return nil end
+                return {
+                    GetPlayerID = function() return id end,
+                    GetAssignedHero = function() return playerHeroes[id] end,
+                    MakeRandomHeroSelection = function() end,
+                }
+            end,
             GetPlayerCountForTeam = function()
                 local c = 0
                 for _, h in pairs(playerHeroes) do if h and not h._null then c = c + 1 end end
@@ -3726,6 +4277,8 @@ function S2Adapter.new(opts)
         damageDepth = 0
         unitList = {}
         entitiesByIdx = {}
+        tempTrees = {}
+        initFloorBrushes()
         contextThinks = {}
         activeParticles = {}
         activeTrackProjs = {}
