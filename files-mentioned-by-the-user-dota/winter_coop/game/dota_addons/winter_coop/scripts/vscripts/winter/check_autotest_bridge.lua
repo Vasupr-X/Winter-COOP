@@ -169,7 +169,11 @@ local function run()
   Entities = rawget(_G, "Entities"),
   PlayerResource = rawget(_G, "PlayerResource"),
   PrecacheUnitByNameAsync = rawget(_G, "PrecacheUnitByNameAsync"),
+  UTIL_Remove = rawget(_G, "UTIL_Remove"),
+  CreateUnitByName = rawget(_G, "CreateUnitByName"),
+  ParticleManager = rawget(_G, "ParticleManager"),
   DOTA_TEAM_GOODGUYS = rawget(_G, "DOTA_TEAM_GOODGUYS"),
+  DOTA_TEAM_BADGUYS = rawget(_G, "DOTA_TEAM_BADGUYS"),
   DOTA_GAMERULES_STATE_GAME_IN_PROGRESS = rawget(_G, "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"),
   DOTA_GAMERULES_STATE_POST_GAME = rawget(_G, "DOTA_GAMERULES_STATE_POST_GAME"),
   DOTA_UNIT_ORDER_CAST_POSITION = rawget(_G, "DOTA_UNIT_ORDER_CAST_POSITION"),
@@ -201,6 +205,10 @@ local function run()
   local entSeq = 100
   local gustUnits = {}
   local obsEnts = {}
+  local cameraCalls = {}
+  local removedEnts = {}
+  local destroyedFx = {}
+  local releasedFx = {}
 
   _G.print = function(...)
    local parts = {}
@@ -214,10 +222,22 @@ local function run()
   _G.IsServer = function() return true end
   _G.IsInToolsMode = function() return true end
   _G.DOTA_TEAM_GOODGUYS = 2
+  _G.DOTA_TEAM_BADGUYS = 3
   _G.DOTA_GAMERULES_STATE_GAME_IN_PROGRESS = 7
   _G.DOTA_GAMERULES_STATE_POST_GAME = 8
   _G.DOTA_UNIT_ORDER_CAST_POSITION = 5
   _G.DOTA_UNIT_ORDER_MOVE_TO_POSITION = 1
+  _G.UTIL_Remove = function(u)
+   if u then
+    u._null = true
+    u._alive = false
+    removedEnts[#removedEnts + 1] = u
+   end
+  end
+  _G.ParticleManager = {
+   DestroyParticle = function(_, id) destroyedFx[#destroyedFx + 1] = id end,
+   ReleaseParticleIndex = function(_, id) releasedFx[#releasedFx + 1] = id end,
+  }
 
   -- 1. Client VM guard check
   _G.IsServer = function() return false end
@@ -383,12 +403,92 @@ local function run()
 
   local team = { [0] = makeMockHero("drow_ranger") }
   local runState = { phase = "test_idle", round = 1, lives = { [0] = 3 } }
-  local arena = {
+  local spawnedWolves = {}
+  local mockBaselineStuck = false
+  local mockPostCleanupStuck = false
+  local mockWolfPassesWall = false
+  local mockHeroTeleport = false
+  local wallCleanedCount = 0
+  local arena
+  local giftMod
+
+  local function makeMockWolf(pos)
+   entSeq = entSeq + 1
+   local w = {
+    _id = entSeq,
+    _name = "npc_winter_wolf",
+    _pos = makeVec(pos.x, pos.y, pos.z or 0),
+    _fwd = makeVec(1, 0, 0),
+    _hp = 380,
+    _maxHp = 380,
+    _alive = true,
+    _null = false,
+    _speed = 310,
+    _moveCap = true,
+    winterFoe = true,
+    wc = "wolf",
+   }
+   function w:IsNull() return self._null end
+   function w:IsAlive() return self._alive and not self._null end
+   function w:entindex() return self._id end
+   function w:GetUnitName() return self._name end
+   function w:GetAbsOrigin() return makeVec(self._pos.x, self._pos.y, self._pos.z) end
+   function w:SetAbsOrigin(p) self._pos = makeVec(p.x, p.y, p.z or 0) end
+   function w:GetForwardVector() return makeVec(self._fwd.x, self._fwd.y, self._fwd.z) end
+   function w:SetForwardVector(f) self._fwd = makeVec(f.x, f.y, f.z or 0) end
+   function w:FaceTowards() end
+   function w:Stop() self._orderGoal = nil end
+   function w:GetHealth() return self._hp end
+   function w:GetMaxHealth() return self._maxHp end
+   function w:SetBaseMaxHealth(v) self._maxHp = v end
+   function w:SetMaxHealth(v) self._maxHp = v end
+   function w:SetHealth(v) self._hp = v end
+   function w:HasMovementCapability() return self._moveCap end
+   function w:GetIdealSpeed() return self._speed end
+   function w:MoveToPosition(goal)
+    local isBaseline = (wallCleanedCount == 0 and next(giftMod.walls) == nil)
+    local isPostCleanup = (wallCleanedCount > 0 and next(giftMod.walls) == nil)
+    local hasWall = (next(giftMod.walls) ~= nil)
+    if (isBaseline and mockBaselineStuck) or (isPostCleanup and mockPostCleanupStuck) then
+     return
+    end
+    local target = makeVec(goal.x, goal.y, goal.z or 0)
+    gameMode:SetContextThink(DoUniqueString("mock_wolf_move"), function()
+     if not w:IsAlive() then return nil end
+     if hasWall and not mockWolfPassesWall then
+      -- Blocked by active Ice Shards wall at x=760
+      w._pos = makeVec(715, 0, target.z)
+     else
+      local dx = target.x - w._pos.x
+      local step = math.min(math.abs(dx), w._speed * 0.8)
+      w._pos = makeVec(w._pos.x + (dx >= 0 and step or -step), target.y, target.z)
+     end
+     return nil
+    end, 0.45)
+   end
+   return w
+  end
+
+  arena = {
    center = makeVec(0, 0, 0),
    foes = {},
-   clear = function() arena.foes = {} end,
+   units = {},
+   clear = function() arena.foes = {}; arena.units = {} end,
+   spawn = function(_, _, _, _, pos)
+    local w = makeMockWolf(pos or makeVec(0, 0, 0))
+    spawnedWolves[#spawnedWolves + 1] = w
+    arena.units[#arena.units + 1] = w
+    arena.foes[#arena.foes + 1] = w
+    return w
+   end,
   }
-  local giftMod = { kind = "drow_ranger", on = { 1, 0, 0, 0 }, limit = 4, walls = {}, snowUnits = {}, marks = {} }
+  _G.CreateUnitByName = function(name, pos)
+   if name == "npc_winter_wolf" then
+    return arena.spawn("wolf", 1, 1, 1, pos)
+   end
+   return nil
+  end
+  giftMod = { kind = "drow_ranger", on = { 1, 0, 0, 0 }, limit = 4, walls = {}, snowUnits = {}, marks = {} }
   local gifts = {
    mods = { [0] = giftMod },
    sync = function() end,
@@ -396,11 +496,14 @@ local function run()
    applyLoadout = function() end,
   }
   local runMod = { up = function() end, trials = { { title = "Wolf" } } }
-  local hall = { open = true, gates = {}, blocks = {}, spawn = function() end }
+  local hall = { open = true, gates = {}, blocks = {}, pads = {}, spawn = function() end }
 
   _G.PlayerResource = {
    GetPlayerCountForTeam = function() return 1 end,
    GetSelectedHeroEntity = function() return team[0] end,
+   SetCameraTarget = function(_, pid, ent)
+    cameraCalls[#cameraCalls + 1] = { pid = pid, ent = ent, t = now }
+   end,
    ReplaceHeroWith = function(_, name)
     local short = name:sub(15)
     local rep = makeMockHero(short)
@@ -534,15 +637,24 @@ local function run()
 
   local ttCalls = {}
   local fakeTT = {
-   rules = { timescale = 1.0 },
+   rules = { timescale = 1.0, enemyAiEnabled = true },
    spawnedUnits = {},
    _trackSpawnedUnit = function(s, u) s.spawnedUnits[#s.spawnedUnits + 1] = u end,
-   execute = function(_, pid, actionId, params)
+   execute = function(self, pid, actionId, params)
     ttCalls[#ttCalls + 1] = { pid = pid, actionId = actionId, params = params or {} }
     if actionId == "hero.select" then
      team[0] = makeMockHero(params.hero)
      giftMod.kind = params.hero
      return true, "Hero: " .. tostring(params.hero)
+    elseif actionId == "rule.toggle_enemy_ai" then
+     if params.enabled == "off" or params.enabled == false or params.enabled == 0 then
+      self.rules.enemyAiEnabled = false
+     elseif params.enabled == "on" or params.enabled == true or params.enabled == 1 then
+      self.rules.enemyAiEnabled = true
+     else
+      self.rules.enemyAiEnabled = not self.rules.enemyAiEnabled
+     end
+     return true, "AI=" .. tostring(self.rules.enemyAiEnabled)
     elseif actionId == "hero.gifts_all" then
      local val = (params.state == "on") and 1 or 0
      giftMod.on = { val, val, val, val }
@@ -633,13 +745,21 @@ local function run()
    WinterEncounters = encMgr,
   }
 
-  -- Simulate Drow G2 wall spawn & natural expiry when ExecuteOrderFromTable casts Gust!
+  -- Simulate Drow G2 wall spawn & natural expiry + mobile wolf MoveToPosition!
   local wallShouldLeak = false
   _G.ExecuteOrderFromTable = function(ord)
    ordersIssued[#ordersIssued + 1] = ord
-   if ord.OrderType == _G.DOTA_UNIT_ORDER_MOVE_TO_POSITION and mockDummyPassesWall and dummyEnt then
-    -- Simulate dummy illegally passing through the wall straight onto the hero position.
-    dummyEnt:SetAbsOrigin(ord.Position)
+   if ord.OrderType == _G.DOTA_UNIT_ORDER_MOVE_TO_POSITION then
+    if mockDummyPassesWall and dummyEnt then
+     dummyEnt:SetAbsOrigin(ord.Position)
+     return
+    end
+    for _, w in ipairs(spawnedWolves) do
+     if w:entindex() == ord.UnitIndex and w:IsAlive() then
+      w:MoveToPosition(ord.Position)
+      return
+     end
+    end
     return
    end
    if ord.OrderType == _G.DOTA_UNIT_ORDER_CAST_POSITION then
@@ -657,7 +777,7 @@ local function run()
      blocks = { { IsNull = function(s) return s._null end, _null = false } },
      fx = { 901 },
     }
-    -- Spawn after 0.25s, expire naturally at +4.4s (matching real Gust Ice Shards timing!)
+    -- Spawn after 0.65s (wallDist 760 / wave_speed 1200), expire naturally +4.0s later!
     gameMode:SetContextThink(DoUniqueString("mock_gust_spawn"), function()
      giftMod.walls[wallObj] = true
      gustUnits = wallObj.models
@@ -671,11 +791,12 @@ local function run()
        giftMod.walls[wallObj] = nil
        gustUnits = {}
        obsEnts = {}
+       wallCleanedCount = wallCleanedCount + 1
       end
       return nil
-     end, 4.15)
+     end, 4.0)
      return nil
-    end, 0.25)
+    end, 0.65)
    end
   end
 
@@ -730,33 +851,114 @@ local function run()
   assert(parsed.leaks and parsed.leaks.trackedEnts == 1 and parsed.leaks.trackedFx == 1, "Probe leaks count mismatch")
   assert(not liveTrackedEnt:IsNull(), "wc_probe must never destroy live entities")
 
-  -- 6. Verify wc_autotest drow_g2 runs all 4 steps, timescale 0.25 -> 1, SHOTs, CASE_DONE ok=true
+  -- 6. Verify wc_autotest drow_g2 opens lobby, sets test_idle, snaps+releases camera, runs 3-phase mobile wolf proof, emits NO jpeg!
+  runState.phase = "lobby"
+  hall.open = false
+  local mockGateEnt = { _null = false, IsNull = function(s) return s._null end }
+  local mockBlockEnt = { _null = false, IsNull = function(s) return s._null end }
+  hall.gates = { { e = mockGateEnt, v = makeVec(0, -4060, 0) } }
+  hall.blocks = { mockBlockEnt }
+  hall.pads = { { v = makeVec(0, -4408, 0), p = 42 } }
+  cameraCalls = {}
+  removedEnts = {}
+  destroyedFx = {}
+  releasedFx = {}
+  spawnedWolves = {}
+  wallCleanedCount = 0
+  fakeTT.rules.enemyAiEnabled = true
   logs = {}
   consoleCmds = {}
   ordersIssued = {}
   registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
+  assert(hall.open == true, "drow_g2 must open lobby hall")
+  assert(runState.phase == "test_idle", "drow_g2 must switch runState.phase to test_idle")
+  assert(mockGateEnt._null and mockBlockEnt._null, "drow_g2 must remove lobby gate and block entities")
+  assert(#hall.gates == 0 and #hall.blocks == 0, "drow_g2 must clear hall.gates and hall.blocks")
+  assert(destroyedFx[1] == 42 and releasedFx[1] == 42, "drow_g2 must destroy and release lobby pad fx")
   assert(hasLine(consoleCmds, "sv_cheats 1"), "drow_g2 must set sv_cheats 1")
-  assert(hasLine(consoleCmds, "host_timescale 0.25"), "drow_g2 must set host_timescale 0.25")
-  advanceTo(now + 6.5)
-  assert(hasLine(logs, "step=01_precast"), "drow_g2 missing 01_precast")
-  assert(hasLine(logs, "step=02_wall_active"), "drow_g2 missing 02_wall_active")
-  assert(hasLine(logs, "step=03_blocked_path"), "drow_g2 missing 03_blocked_path")
-  assert(hasLine(logs, "step=04_cleanup"), "drow_g2 missing 04_cleanup")
-  assert(countLines(logs, "[WC][AUTOTEST] SHOT case=drow_g2") == 4, "drow_g2 must emit 4 SHOT markers")
-  assert(countLines(consoleCmds, "jpeg") == 4, "drow_g2 must send jpeg 4 times")
+  advanceTo(now + 13.0)
+  assert(hasLine(logs, "step=01_baseline_move"), "drow_g2 missing 01_baseline_move; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "step=01_precast"), "drow_g2 missing 01_precast; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "step=02_wall_active"), "drow_g2 missing 02_wall_active; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "step=03_blocked_path"), "drow_g2 missing 03_blocked_path; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "step=04_cleanup"), "drow_g2 missing 04_cleanup; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "step=05_post_cleanup_move"), "drow_g2 missing 05_post_cleanup_move; logs=" .. table.concat(logs, " | "))
+  assert(countLines(logs, "[WC][AUTOTEST] SHOT case=drow_g2") == 6, "drow_g2 must emit 6 SHOT markers")
+  assert(countLines(consoleCmds, "jpeg") == 0, "drow_g2 must NEVER send unsupported jpeg command")
+  assert(hasLine(consoleCmds, "host_timescale 0.50"), "drow_g2 must set host_timescale 0.50 during wall phase")
   assert(hasLine(consoleCmds, "host_timescale 1"), "drow_g2 must restore host_timescale 1")
   assert(hasLine(logs, "[WC][AUTOTEST] CASE_DONE case=drow_g2 ok=true"), "drow_g2 must finish ok=true; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "heroStableOk=true baselineMoveOk=true castOk=true wallSeen=true wallBlockedOk=true cleanEnd=true postCleanupMoveOk=true"), "drow_g2 missing explicit proof flags; logs=" .. table.concat(logs, " | "))
   assert(Bridge.getState().activeRun == nil, "drow_g2 must clear activeRun")
+  assert(#arena.foes == 0 and #spawnedWolves == 1 and spawnedWolves[1]._null, "drow_g2 must remove mobile test wolf on cleanup")
+  assert(fakeTT.rules.enemyAiEnabled == true, "drow_g2 must restore enemyAiEnabled=true on cleanup")
+  local sawCamLock, sawCamRelease = false, false
+  for _, cc in ipairs(cameraCalls) do
+   if cc.ent ~= nil then sawCamLock = true end
+   if cc.ent == nil then sawCamRelease = true end
+  end
+  assert(sawCamLock and sawCamRelease, "drow_g2 must call SetCameraTarget(0, ent) and release SetCameraTarget(0, nil)")
 
-  -- 6b. Verify drow_g2 honestly reports ok=false when wall leaks
+  -- 6b. Negative regression 1: Hero teleports to [0, -4120, 4] -> ok=false (hero_position_unstable)
+  mockHeroTeleport = true
+  logs = {}
+  consoleCmds = {}
+  spawnedWolves = {}
+  wallCleanedCount = 0
+  registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
+  gameMode:SetContextThink(DoUniqueString("mock_lobby_tp"), function()
+   if mockHeroTeleport and team[0] then team[0]:SetAbsOrigin(makeVec(0, -4120, 4)) end
+   return nil
+  end, 0.10)
+  advanceTo(now + 5.0)
+  assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false hero_position_unstable"), "drow_g2 must fail with hero_position_unstable when hero teleports; logs=" .. table.concat(logs, " | "))
+  assert(fakeTT.rules.enemyAiEnabled == true, "hero_position_unstable must preserve enemyAiEnabled=true")
+  mockHeroTeleport = false
+
+  -- 6c. Negative regression 2: Mobile unit fails to move in Phase 1 -> ok=false (baseline_unit_did_not_move)
+  mockBaselineStuck = true
+  logs = {}
+  consoleCmds = {}
+  spawnedWolves = {}
+  wallCleanedCount = 0
+  registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
+  advanceTo(now + 5.0)
+  assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false baseline_unit_did_not_move"), "drow_g2 must fail with baseline_unit_did_not_move; logs=" .. table.concat(logs, " | "))
+  assert(#arena.foes == 0 and spawnedWolves[1] and spawnedWolves[1]._null, "baseline failure must remove test wolf")
+  assert(fakeTT.rules.enemyAiEnabled == true, "baseline failure must restore enemyAiEnabled=true")
+  mockBaselineStuck = false
+
+  -- 6d. Negative regression 3: Wall leaks obstructions/models on cleanup -> ok=false (cleanEnd=false)
   wallShouldLeak = true
   logs = {}
   consoleCmds = {}
+  spawnedWolves = {}
+  wallCleanedCount = 0
   registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
-  advanceTo(now + 6.5)
+  advanceTo(now + 13.0)
   assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false"), "drow_g2 must report ok=false when wall leaks")
+  assert(hasLine(logs, "cleanEnd=false"), "drow_g2 must report cleanEnd=false when wall leaks")
   assert(hasLine(consoleCmds, "host_timescale 1"), "drow_g2 must still restore host_timescale 1 on failure")
+  assert(#arena.foes == 0 and spawnedWolves[1] and spawnedWolves[1]._null, "wall leak failure must still remove test wolf")
+  assert(fakeTT.rules.enemyAiEnabled == true, "wall leak failure must still restore enemyAiEnabled=true")
   wallShouldLeak = false
+  gustUnits = {}
+  obsEnts = {}
+  giftMod.walls = {}
+
+  -- 6e. Negative regression 4: Mobile unit stays stuck after wall disappears -> ok=false (postCleanupMoveOk=false)
+  mockPostCleanupStuck = true
+  logs = {}
+  consoleCmds = {}
+  spawnedWolves = {}
+  wallCleanedCount = 0
+  registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
+  advanceTo(now + 13.0)
+  assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false"), "drow_g2 must fail when unit stays stuck post-cleanup; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "postCleanupMoveOk=false"), "drow_g2 must report postCleanupMoveOk=false; logs=" .. table.concat(logs, " | "))
+  assert(#arena.foes == 0 and spawnedWolves[1] and spawnedWolves[1]._null, "post-cleanup failure must remove test wolf")
+  assert(fakeTT.rules.enemyAiEnabled == true, "post-cleanup failure must restore enemyAiEnabled=true")
+  mockPostCleanupStuck = false
   gustUnits = {}
   obsEnts = {}
   giftMod.walls = {}
@@ -772,7 +974,13 @@ local function run()
   }) do
    logs = {}
    consoleCmds = {}
+   cameraCalls = {}
+   runState.phase = "lobby"
+   hall.open = false
    registeredCmds.wc_autotest.fn("wc_autotest", spec.case, spec.extra)
+   assert(hall.open == true and runState.phase == "test_idle", spec.case .. " must open hall and enter test_idle")
+   assert(countLines(consoleCmds, "jpeg") == 0, spec.case .. " must NEVER send jpeg")
+   assert(#cameraCalls >= 1 and cameraCalls[1].ent ~= nil, spec.case .. " must snap camera onto active scene")
    assert(hasLine(logs, spec.marker), spec.case .. " missing marker: " .. spec.marker .. " logs=" .. table.concat(logs, " | "))
    assert(hasLine(logs, "[WC][PROBE] "), spec.case .. " missing [WC][PROBE]")
    registeredCmds.wc_autotest.fn("wc_autotest", "stop")
@@ -819,28 +1027,35 @@ local function run()
   assert(hasLine(logs, "foes=0"), "mass_encounter failure log must report foes=0")
   mockMassEmpty = false
 
-  -- 8d. drow_g2 static map obstruction baseline (startObs=3) + wall-pass failure check
+  -- 8d. drow_g2 static map obstruction baseline (startObs=3) + Negative regression 5: wolf walks straight through active wall
   local sObs1 = { IsNull = function() return false end }
   local sObs2 = { IsNull = function() return false end }
   local sObs3 = { IsNull = function() return false end }
   mockStaticObs = { sObs1, sObs2, sObs3 }
+  spawnedWolves = {}
+  wallCleanedCount = 0
   logs = {}
   consoleCmds = {}
   registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
-  advanceTo(now + 7.0)
+  advanceTo(now + 13.0)
   assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=true"), "drow_g2 must pass when endObs <= startObs (3); logs=" .. table.concat(logs, " | "))
-  assert(hasLine(logs, "startObs=3 endObs=3"), "drow_g2 must log startObs=3 endObs=3")
+  assert(hasLine(logs, "startObs=3 endObs=3"), "drow_g2 must log startObs=3 endObs=3; logs=" .. table.concat(logs, " | "))
 
-  -- 8d-ii. drow_g2 must fail if dummy passes straight through wall onto hero position
-  mockDummyPassesWall = true
+  -- 8d-ii. Negative regression 5: mobile wolf walks straight through active wall -> ok=false (wallBlockedOk=false)
+  mockWolfPassesWall = true
+  spawnedWolves = {}
+  wallCleanedCount = 0
   logs = {}
   consoleCmds = {}
   registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
-  advanceTo(now + 7.0)
-  assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false"), "drow_g2 must fail when dummy crosses wall to hero; logs=" .. table.concat(logs, " | "))
-  assert(hasLine(logs, "blockedOk=false"), "drow_g2 must log blockedOk=false when dummy passes through")
-  mockDummyPassesWall = false
+  advanceTo(now + 13.0)
+  assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false"), "drow_g2 must fail when mobile wolf crosses active wall; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "wallBlockedOk=false"), "drow_g2 must log wallBlockedOk=false when wolf passes through; logs=" .. table.concat(logs, " | "))
+  mockWolfPassesWall = false
   mockStaticObs = {}
+  gustUnits = {}
+  obsEnts = {}
+  giftMod.walls = {}
 
   -- 8e. drow_full must fail when G3 slide never triggers, and pass when all 4 gifts + clean are observed
   mockDrowSlide = false
@@ -946,7 +1161,11 @@ local function run()
  rawset(_G, "Entities", saved.Entities)
  rawset(_G, "PlayerResource", saved.PlayerResource)
  rawset(_G, "PrecacheUnitByNameAsync", saved.PrecacheUnitByNameAsync)
+ rawset(_G, "UTIL_Remove", saved.UTIL_Remove)
+ rawset(_G, "CreateUnitByName", saved.CreateUnitByName)
+ rawset(_G, "ParticleManager", saved.ParticleManager)
  rawset(_G, "DOTA_TEAM_GOODGUYS", saved.DOTA_TEAM_GOODGUYS)
+ rawset(_G, "DOTA_TEAM_BADGUYS", saved.DOTA_TEAM_BADGUYS)
  rawset(_G, "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS", saved.DOTA_GAMERULES_STATE_GAME_IN_PROGRESS)
  rawset(_G, "DOTA_GAMERULES_STATE_POST_GAME", saved.DOTA_GAMERULES_STATE_POST_GAME)
  rawset(_G, "DOTA_UNIT_ORDER_CAST_POSITION", saved.DOTA_UNIT_ORDER_CAST_POSITION)
