@@ -296,6 +296,7 @@ local function parseKvArgs(list, startIdx)
 end
 
 local finishCase
+local runCleanups
 
 local function scheduleThink(run, delay, fn)
  local gm = getGameMode()
@@ -315,6 +316,7 @@ local function scheduleThink(run, delay, fn)
   local callOk, nextDelayOrErr = pcall(fn)
   if not callOk then
    local errMsg = sanitize(nextDelayOrErr, 200)
+   runCleanups(run)
    logLine("CASE_DONE", "case=" .. sanitize(run.case, 48) .. " ok=false err=" .. errMsg)
    setTimescale(1)
    if state.activeRun == run then state.activeRun = nil end
@@ -690,15 +692,30 @@ end
 
 local function takeShot(caseName, stepName)
  logLine("SHOT", "case=" .. sanitize(caseName, 48) .. " step=" .. sanitize(stepName, 48) .. " t=" .. string.format("%.3f", now()))
- sendConsole("jpeg")
+end
+
+local function addCleanup(run, fn)
+ if not run or type(fn) ~= "function" then return end
+ run.cleanups = run.cleanups or {}
+ run.cleanups[#run.cleanups + 1] = fn
+end
+
+runCleanups = function(run)
+ if not run or not run.cleanups then return end
+ local list = run.cleanups
+ run.cleanups = {}
+ for i = #list, 1, -1 do
+  pcall(list[i])
+ end
 end
 
 finishCase = function(run, ok, extra)
  if run.cancelled or state.activeRun ~= run then return end
+ runCleanups(run)
  setTimescale(1)
  local details = "case=" .. sanitize(run.case, 48) .. " ok=" .. tostring(ok == true)
  if extra and extra ~= "" then
-  details = details .. " " .. sanitize(extra, 180)
+  details = details .. " " .. sanitize(extra, 300)
  end
  logLine("CASE_DONE", details)
  state.activeRun = nil
@@ -724,17 +741,154 @@ function Bridge.maybeScheduleQuit()
  end
 end
 
-local function placeHero(hero, pos, fwd)
- if not isValidEnt(hero) then return end
- local target = groundPos(pos, hero)
+local function copyVec(v)
+ if not v then return nil end
+ return makeVec(v.x or 0, v.y or 0, v.z or 0)
+end
+
+local function placeEntity(ent, pos, fwd)
+ if not isValidEnt(ent) then return end
+ local target = groundPos(pos, ent)
  if FindClearSpaceForUnit then
-  pcall(FindClearSpaceForUnit, hero, target, true)
- elseif hero.SetAbsOrigin then
-  pcall(hero.SetAbsOrigin, hero, target)
+  pcall(FindClearSpaceForUnit, ent, target, true)
+ elseif ent.SetAbsOrigin then
+  pcall(ent.SetAbsOrigin, ent, target)
  end
  if fwd then
-  if hero.SetForwardVector then pcall(hero.SetForwardVector, hero, fwd) end
-  if hero.FaceTowards then pcall(hero.FaceTowards, hero, target + fwd * 200) end
+  if ent.SetForwardVector then pcall(ent.SetForwardVector, ent, fwd) end
+  if ent.FaceTowards then pcall(ent.FaceTowards, ent, target + fwd * 200) end
+ end
+end
+
+local function placeHero(hero, pos, fwd)
+ placeEntity(hero, pos, fwd)
+end
+
+local function getHall()
+ local TT = getTestTools()
+ return state.hall or (TT and TT.hall) or nil
+end
+
+local function prepareArenaForTest(run)
+ local H = getHall()
+ if H and not H.open then
+  for _, e in ipairs(H.blocks or {}) do
+   if isValidEnt(e) and UTIL_Remove then pcall(UTIL_Remove, e) end
+  end
+  H.blocks = {}
+  for _, g in ipairs(H.gates or {}) do
+   if g and isValidEnt(g.e) and UTIL_Remove then pcall(UTIL_Remove, g.e) end
+  end
+  H.gates = {}
+  for _, p in ipairs(H.pads or {}) do
+   if p then
+    if p.p and ParticleManager then
+     if ParticleManager.DestroyParticle then pcall(ParticleManager.DestroyParticle, ParticleManager, p.p, false) end
+     if ParticleManager.ReleaseParticleIndex then pcall(ParticleManager.ReleaseParticleIndex, ParticleManager, p.p) end
+     p.p = nil
+    end
+    if isValidEnt(p.light) and UTIL_Remove then
+     pcall(UTIL_Remove, p.light)
+     p.light = nil
+    end
+   end
+  end
+  H.since = nil
+  H.moving = false
+  H.open = true
+ end
+ if state.runState then
+  state.runState.phase = "test_idle"
+ end
+end
+
+local function snapCamera(playerId, entity)
+ if not isValidEnt(entity) then return false end
+ if not PlayerResource or not PlayerResource.SetCameraTarget then return false end
+ local pid = playerId or 0
+ local ok = pcall(PlayerResource.SetCameraTarget, PlayerResource, pid, entity)
+ if not ok then return false end
+ local gm = getGameMode()
+ if gm and gm.SetContextThink then
+  local name = "wc_at_cam_" .. tostring(pid)
+  pcall(gm.SetContextThink, gm, name, function()
+   if PlayerResource and PlayerResource.SetCameraTarget then
+    pcall(PlayerResource.SetCameraTarget, PlayerResource, pid, nil)
+   end
+   return nil
+  end, 0.25)
+ else
+  pcall(PlayerResource.SetCameraTarget, PlayerResource, pid, nil)
+ end
+ return true
+end
+
+local function stabilizeHeroAt(run, hero, pos, fwd, cb)
+ local target = groundPos(pos, hero)
+ placeHero(hero, target, fwd)
+ scheduleThink(run, 0.30, function()
+  local cur = getHero()
+  local alive = isAliveEnt(cur)
+  local actual = alive and copyVec(cur.GetAbsOrigin and cur:GetAbsOrigin() or nil) or nil
+  local drift = actual and dist2D(actual, target) or math.huge
+  if not alive or drift >= 120 then
+   logLine("HERO_STABILITY", string.format(
+    "case=%s ok=false alive=%s target=[%.1f,%.1f,%.1f] actual=%s drift=%.1f",
+    sanitize(run.case, 48), tostring(alive), target.x or 0, target.y or 0, target.z or 0,
+    actual and string.format("[%.1f,%.1f,%.1f]", actual.x or 0, actual.y or 0, actual.z or 0) or "nil",
+    isFiniteNumber(drift) and drift or -1
+   ))
+   finishCase(run, false, string.format("hero_position_unstable drift=%.1f", isFiniteNumber(drift) and drift or -1))
+   return nil
+  end
+  logLine("HERO_STABILITY", string.format("case=%s ok=true drift=%.1f", sanitize(run.case, 48), drift))
+  cb(cur, target)
+  return nil
+ end)
+end
+
+local function removeFromArray(arr, target)
+ if type(arr) ~= "table" then return end
+ for i = #arr, 1, -1 do
+  if arr[i] == target then table.remove(arr, i) end
+ end
+end
+
+local function spawnMobileTestUnit(pos, hero)
+ local spawnPos = groundPos(pos, hero)
+ local u = nil
+ if state.arena and state.arena.spawn then
+  local okS, res = pcall(state.arena.spawn, "wolf", 1, 1, 1, spawnPos, { unitName = "npc_winter_wolf" })
+  if okS and isValidEnt(res) then u = res end
+ end
+ if not isValidEnt(u) and CreateUnitByName then
+  local okC, res = pcall(CreateUnitByName, "npc_winter_wolf", spawnPos, true, nil, nil, DOTA_TEAM_BADGUYS or 3)
+  if okC and isValidEnt(res) then u = res end
+ end
+ if not isValidEnt(u) then return nil end
+ if u.SetBaseMaxHealth then pcall(u.SetBaseMaxHealth, u, 5000) end
+ if u.SetMaxHealth then pcall(u.SetMaxHealth, u, 5000) end
+ if u.SetHealth then pcall(u.SetHealth, u, 5000) end
+ u.wcAiPaused = true
+ u.wcTestUnit = true
+ u.wcTestKind = "wolf"
+ if u.Stop then pcall(u.Stop, u) end
+ placeEntity(u, spawnPos, makeVec(1, 0, 0))
+ return u
+end
+
+local function destroyTestUnit(u)
+ if not u then return end
+ if state.arena then
+  removeFromArray(state.arena.foes, u)
+  removeFromArray(state.arena.units, u)
+ end
+ local okT, Trace = pcall(require, "winter.trace")
+ if okT and Trace and Trace.entityRemove then
+  pcall(Trace.entityRemove, u, "autotest_cleanup")
+ end
+ if isValidEnt(u) and UTIL_Remove then
+  pcall(UTIL_Remove, u)
  end
 end
 
@@ -858,7 +1012,8 @@ end
 
 local function runDrowG2(run)
  sendConsole("sv_cheats 1")
- setTimescale(0.25)
+ prepareArenaForTest(run)
+ setTimescale(1.0)
  ensureHero(run, "drow_ranger", function(hero)
   clearArena()
   refreshHeroAndLevel(hero, 30)
@@ -873,82 +1028,268 @@ local function runDrowG2(run)
   end
   local c = arenaCenter()
   local fwd = makeVec(1, 0, 0)
-  local dummyPos = makeVec(c.x + 450, c.y, c.z)
-  placeHero(hero, c, fwd)
-  local dummy = spawnDummyAt(dummyPos, hero)
+  local heroHome = groundPos(makeVec(c.x, c.y, c.z), hero)
+  local corridorStart = groundPos(makeVec(c.x + 620, c.y, c.z), hero)
+  local wallTarget = groundPos(makeVec(c.x + 760, c.y, c.z), hero)
+  local corridorGoal = groundPos(makeVec(c.x + 960, c.y, c.z), hero)
 
-  logLine("STEP", "case=drow_g2 step=01_precast")
-  local startPr = Bridge.emitProbe("drow_g2")
-  local startObs = (startPr and startPr.arena and startPr.arena.drow and startPr.arena.drow.obstructionEnts) or 0
-  takeShot("drow_g2", "01_precast")
+  stabilizeHeroAt(run, hero, heroHome, fwd, function(stableHero, lockedHome)
+   local heroStableOk = true
+   local prevEnemyAi = (TT and TT.rules and TT.rules.enemyAiEnabled)
+   local prevArenaAiPaused = state.arena and state.arena.aiPaused or nil
+   if TT then
+    TT:execute(0, "rule.toggle_enemy_ai", { enabled = "off" })
+   end
+   if state.arena then state.arena.aiPaused = true end
+   addCleanup(run, function()
+    if TT and prevEnemyAi ~= nil then
+     TT:execute(0, "rule.toggle_enemy_ai", { enabled = prevEnemyAi and "on" or "off" })
+    end
+    if state.arena then state.arena.aiPaused = prevArenaAiPaused end
+   end)
 
-  local castOk, castMode = castAbilityOnPos(hero, "drow_ranger_wave_of_silence", dummyPos)
-  logLine("CAST", "case=drow_g2 ability=drow_ranger_wave_of_silence ok=" .. tostring(castOk) .. " mode=" .. tostring(castMode))
+   local wolf = spawnMobileTestUnit(corridorStart, stableHero)
+   if not isAliveEnt(wolf) then
+    finishCase(run, false, "mobile_unit_spawn_failed")
+    return
+   end
+   addCleanup(run, function()
+    destroyTestUnit(wolf)
+   end)
 
-  local peakModels, peakBlocks, peakGustUnits = 0, 0, 0
-  local function recordPeaks(probe)
-   local dw = probe and probe.arena and probe.arena.drow
-   if not dw then return end
-   if (dw.wallModels or 0) > peakModels then peakModels = dw.wallModels end
-   if (dw.wallBlocks or 0) > peakBlocks then peakBlocks = dw.wallBlocks end
-   if (dw.gustIceUnits or 0) > peakGustUnits then peakGustUnits = dw.gustIceUnits end
-  end
+   local hasMoveCap = true
+   if wolf.HasMovementCapability then
+    local okCap, cap = pcall(wolf.HasMovementCapability, wolf)
+    hasMoveCap = (okCap and cap == true)
+   end
+   local idealSpeed = 0
+   if wolf.GetIdealSpeed then
+    local okSpd, spd = pcall(wolf.GetIdealSpeed, wolf)
+    if okSpd and isFiniteNumber(spd) then idealSpeed = spd end
+   end
+   if not hasMoveCap or idealSpeed <= 0 then
+    logLine("MOBILITY_CHECK", string.format("case=drow_g2 hasMoveCap=%s speed=%.1f ok=false", tostring(hasMoveCap), idealSpeed))
+    finishCase(run, false, string.format("unit_not_mobile hasMoveCap=%s speed=%.1f", tostring(hasMoveCap), idealSpeed))
+    return
+   end
+   snapCamera(0, wolf)
 
-  if not scheduleThink(run, 0.4, function()
-   logLine("STEP", "case=drow_g2 step=02_wall_active")
-   local pr = Bridge.emitProbe("drow_g2")
-   recordPeaks(pr)
-   takeShot("drow_g2", "02_wall_active")
+   local function checkHeroStillStable()
+    local curH = getHero()
+    if not isAliveEnt(curH) then
+     heroStableOk = false
+     return false, -1
+    end
+    local drift = dist2D(curH:GetAbsOrigin(), lockedHome)
+    if drift >= 120 then
+     heroStableOk = false
+     return false, drift
+    end
+    return true, drift
+   end
 
-   if not scheduleThink(run, 1.1, function()
-    logLine("STEP", "case=drow_g2 step=03_blocked_path")
-    local hPos = isValidEnt(hero) and hero.GetAbsOrigin and hero:GetAbsOrigin() or c
-    local dStartRaw = isValidEnt(dummy) and dummy.GetAbsOrigin and dummy:GetAbsOrigin() or nil
-    local dStartPos = dStartRaw and makeVec(dStartRaw.x, dStartRaw.y, dStartRaw.z) or nil
-    local dDistBefore = dStartPos and round(dist2D(dStartPos, hPos), 1) or -1
-    local moved = moveUnitTo(dummy, hPos)
-    local pr2 = Bridge.emitProbe("drow_g2")
-    recordPeaks(pr2)
+   local function resetWolfAtStart()
+    if not isAliveEnt(wolf) then return false end
+    if wolf.Stop then pcall(wolf.Stop, wolf) end
+    placeEntity(wolf, corridorStart, fwd)
+    if wolf.SetHealth and wolf.GetMaxHealth then pcall(wolf.SetHealth, wolf, wolf:GetMaxHealth()) end
+    return true
+   end
 
-    if not scheduleThink(run, 0.5, function()
-     local dEndPos = isValidEnt(dummy) and dummy.GetAbsOrigin and dummy:GetAbsOrigin() or nil
-     local dDistAfter = dEndPos and round(dist2D(dEndPos, hPos), 1) or -1
-     local dDisp = (dStartPos and dEndPos) and round(dist2D(dStartPos, dEndPos), 1) or -1
-     local blockedOk = (dStartPos ~= nil and dEndPos ~= nil and dDistAfter > 120)
-     local pr2b = Bridge.emitProbe("drow_g2")
-     recordPeaks(pr2b)
-     logLine("BLOCK_CHECK", string.format(
-      "case=drow_g2 moved=%s dummyDistBefore=%.1f dummyDist=%.1f dummyDisp=%.1f blockedOk=%s",
-      tostring(moved), dDistBefore, dDistAfter, dDisp, tostring(blockedOk)
-     ))
-     takeShot("drow_g2", "03_blocked_path")
+   -- Phase 1: Baseline same-corridor movement with NO wall (timescale 1.0)
+   resetWolfAtStart()
+   local baseStart = copyVec(wolf:GetAbsOrigin())
+   logLine("STEP", "case=drow_g2 step=01_baseline_move")
+   Bridge.emitProbe("drow_g2")
+   takeShot("drow_g2", "01_baseline_move")
+   local baseMoved = moveUnitTo(wolf, corridorGoal)
 
-     if not scheduleThink(run, 3.5, function()
-      logLine("STEP", "case=drow_g2 step=04_cleanup")
-      local pr3 = Bridge.emitProbe("drow_g2")
-      local dw = pr3 and pr3.arena and pr3.arena.drow or {}
-      local endWalls = dw.wallCount or 0
-      local endModels = dw.wallModels or 0
-      local endBlocks = dw.wallBlocks or 0
-      local endGust = dw.gustIceUnits or 0
-      local endObs = dw.obstructionEnts or 0
-      takeShot("drow_g2", "04_cleanup")
-      local wallSeen = (peakModels > 0 or peakBlocks > 0 or peakGustUnits > 0)
-      local cleanEnd = (endWalls == 0 and endModels == 0 and endBlocks == 0 and endGust == 0 and endObs <= startObs)
-      local ok = castOk and wallSeen and blockedOk and cleanEnd
-      finishCase(run, ok, string.format(
-       "castOk=%s wallSeen=%s blockedOk=%s cleanEnd=%s peakModels=%d peakBlocks=%d endWalls=%d endBlocks=%d startObs=%d endObs=%d",
-       tostring(castOk), tostring(wallSeen), tostring(blockedOk), tostring(cleanEnd), peakModels, peakBlocks, endWalls, endBlocks, startObs, endObs
+   scheduleThink(run, 0.8, function()
+    local baseEnd = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
+    local baseDisp = (baseStart and baseEnd) and round(dist2D(baseStart, baseEnd), 1) or -1
+    local baseEndX = baseEnd and round(baseEnd.x - c.x, 1) or -9999
+    local baselineMoveOk = (baseMoved == true and baseEnd ~= nil and baseDisp >= 100 and baseEndX > 700)
+    logLine("BASELINE_MOVE", string.format(
+     "case=drow_g2 moved=%s startX=%.1f endX=%.1f disp=%.1f speed=%.1f hasMoveCap=%s baselineMoveOk=%s",
+     tostring(baseMoved), baseStart and (baseStart.x - c.x) or -9999, baseEndX, baseDisp, idealSpeed, tostring(hasMoveCap), tostring(baselineMoveOk)
+    ))
+    if not baselineMoveOk then
+     finishCase(run, false, string.format("baseline_unit_did_not_move disp=%.1f endX=%.1f", baseDisp, baseEndX))
+     return nil
+    end
+
+    local stillOk, drift = checkHeroStillStable()
+    if not stillOk then
+     finishCase(run, false, string.format("hero_position_unstable drift=%.1f", drift))
+     return nil
+    end
+
+    -- Phase 2: Reset, switch to timescale 0.5, cast Gust, poll until real wall forms
+    resetWolfAtStart()
+    placeHero(stableHero, lockedHome, fwd)
+    snapCamera(0, wolf)
+    setTimescale(0.5)
+    logLine("STEP", "case=drow_g2 step=01_precast")
+    local startPr = Bridge.emitProbe("drow_g2")
+    local startObs = (startPr and startPr.arena and startPr.arena.drow and startPr.arena.drow.obstructionEnts) or 0
+    takeShot("drow_g2", "01_precast")
+
+    local castOk, castMode = castAbilityOnPos(stableHero, "drow_ranger_wave_of_silence", wallTarget)
+    logLine("CAST", "case=drow_g2 ability=drow_ranger_wave_of_silence ok=" .. tostring(castOk) .. " mode=" .. tostring(castMode))
+
+    local peakModels, peakBlocks, peakGustUnits = 0, 0, 0
+    local function recordPeaks(probe)
+     local dw = probe and probe.arena and probe.arena.drow
+     if not dw then return end
+     if (dw.wallModels or 0) > peakModels then peakModels = dw.wallModels end
+     if (dw.wallBlocks or 0) > peakBlocks then peakBlocks = dw.wallBlocks end
+     if (dw.gustIceUnits or 0) > peakGustUnits then peakGustUnits = dw.gustIceUnits end
+    end
+
+    local wallPollStart = now()
+    local wallSeen = false
+    local function runBlockedPhase()
+     local hOk, hDrift = checkHeroStillStable()
+     if not hOk then
+      finishCase(run, false, string.format("hero_position_unstable drift=%.1f", hDrift))
+      return
+     end
+     if not isAliveEnt(wolf) then
+      finishCase(run, false, "mobile_unit_died_before_block_check")
+      return
+     end
+     -- Ensure wolf starts on the near side of the wall plane (x < 740)
+     local curWPos = copyVec(wolf:GetAbsOrigin())
+     local relX = curWPos.x - c.x
+     local relY = curWPos.y - c.y
+     if relX >= 740 or relX < 520 or math.abs(relY) > 60 then
+      resetWolfAtStart()
+     end
+     local blockStartPos = copyVec(wolf:GetAbsOrigin())
+     local preDw = collectDrowMetrics(stableHero) or {}
+     local preWallBlocks = preDw.wallBlocks or 0
+     local moved = moveUnitTo(wolf, corridorGoal)
+
+     -- Phase 3: Wait 1.0s game time and verify wall actually blocked straight crossing
+     scheduleThink(run, 1.0, function()
+      logLine("STEP", "case=drow_g2 step=03_blocked_path")
+      local prBlock = Bridge.emitProbe("drow_g2")
+      recordPeaks(prBlock)
+      local midDw = prBlock and prBlock.arena and prBlock.arena.drow or {}
+      local midWallBlocks = midDw.wallBlocks or 0
+      local blockEndPos = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
+      local blockStartX = round(blockStartPos.x - c.x, 1)
+      local blockEndX = blockEndPos and round(blockEndPos.x - c.x, 1) or -9999
+      local blockEndY = blockEndPos and round(blockEndPos.y - c.y, 1) or -9999
+      local blockDisp = blockEndPos and round(dist2D(blockStartPos, blockEndPos), 1) or -1
+      local wallActiveDuringCheck = (preWallBlocks > 0 and midWallBlocks > 0)
+      local wallBlockedOk = (moved == true and blockEndPos ~= nil and wallActiveDuringCheck and (blockEndX < 755 or math.abs(blockEndY) > 140))
+      logLine("BLOCK_CHECK", string.format(
+       "case=drow_g2 moved=%s blockStartX=%.1f blockEndX=%.1f blockEndY=%.1f disp=%.1f preWallBlocks=%d wallBlocks=%d wallBlockedOk=%s",
+       tostring(moved), blockStartX, blockEndX, blockEndY, blockDisp, preWallBlocks, midWallBlocks, tostring(wallBlockedOk)
       ))
-     end) then return end
-    end) then return end
-   end) then return end
-  end) then return end
+      takeShot("drow_g2", "03_blocked_path")
+
+      -- Phase 4: Poll until wall fully expires & cleans up (up to 6.0s game time)
+      local cleanPollStart = now()
+      local function pollCleanup()
+       local prChk = Bridge.buildProbe("drow_g2")
+       local dwChk = prChk and prChk.arena and prChk.arena.drow or {}
+       local curWalls = dwChk.wallCount or 0
+       local curModels = dwChk.wallModels or 0
+       local curBlocks = dwChk.wallBlocks or 0
+       local curFx = dwChk.wallFx or 0
+       local curGust = dwChk.gustIceUnits or 0
+       local curObs = dwChk.obstructionEnts or 0
+       local isClean = (curWalls == 0 and curModels == 0 and curBlocks == 0 and curFx == 0 and curGust == 0 and curObs <= startObs)
+       if not isClean and (now() - cleanPollStart) < 6.0 then
+        return 0.25
+       end
+
+       logLine("STEP", "case=drow_g2 step=04_cleanup")
+       local pr3 = Bridge.emitProbe("drow_g2")
+       local dw = pr3 and pr3.arena and pr3.arena.drow or {}
+       local endWalls = dw.wallCount or 0
+       local endModels = dw.wallModels or 0
+       local endBlocks = dw.wallBlocks or 0
+       local endFx = dw.wallFx or 0
+       local endGust = dw.gustIceUnits or 0
+       local endObs = dw.obstructionEnts or 0
+       takeShot("drow_g2", "04_cleanup")
+       local cleanEnd = (endWalls == 0 and endModels == 0 and endBlocks == 0 and endFx == 0 and endGust == 0 and endObs <= startObs)
+
+       -- Phase 5: Restore timescale 1.0 & prove same corridor is passable again
+       setTimescale(1.0)
+       resetWolfAtStart()
+       local postStart = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
+       local postMoved = moveUnitTo(wolf, corridorGoal)
+
+       scheduleThink(run, 0.8, function()
+        local postEnd = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
+        local postDisp = (postStart and postEnd) and round(dist2D(postStart, postEnd), 1) or -1
+        local postEndX = postEnd and round(postEnd.x - c.x, 1) or -9999
+        local postCleanupMoveOk = (postMoved == true and isAliveEnt(wolf) and postEnd ~= nil and postDisp >= 100 and postEndX > 700)
+        logLine("STEP", "case=drow_g2 step=05_post_cleanup_move")
+        Bridge.emitProbe("drow_g2")
+        logLine("POST_CLEANUP_MOVE", string.format(
+         "case=drow_g2 moved=%s startX=%.1f endX=%.1f disp=%.1f postCleanupMoveOk=%s",
+         tostring(postMoved), postStart and (postStart.x - c.x) or -9999, postEndX, postDisp, tostring(postCleanupMoveOk)
+        ))
+        takeShot("drow_g2", "05_post_cleanup_move")
+
+        checkHeroStillStable()
+        local ok = heroStableOk and baselineMoveOk and castOk and wallSeen and wallBlockedOk and cleanEnd and postCleanupMoveOk
+        finishCase(run, ok, string.format(
+         "heroStableOk=%s baselineMoveOk=%s castOk=%s wallSeen=%s wallBlockedOk=%s cleanEnd=%s postCleanupMoveOk=%s peakModels=%d peakBlocks=%d endWalls=%d endBlocks=%d endModels=%d endFx=%d startObs=%d endObs=%d",
+         tostring(heroStableOk), tostring(baselineMoveOk), tostring(castOk), tostring(wallSeen),
+         tostring(wallBlockedOk), tostring(cleanEnd), tostring(postCleanupMoveOk),
+         peakModels, peakBlocks, endWalls, endBlocks, endModels, endFx, startObs, endObs
+        ))
+        return nil
+       end)
+       return nil
+      end
+      scheduleThink(run, 0.25, pollCleanup)
+      return nil
+     end)
+    end
+
+    local function pollWallActive()
+     local pr = Bridge.buildProbe("drow_g2")
+     recordPeaks(pr)
+     local dw = pr and pr.arena and pr.arena.drow or {}
+     local curBlocks = dw.wallBlocks or 0
+     local curModels = dw.wallModels or 0
+     if curBlocks > 0 and curModels > 0 then
+      wallSeen = true
+      logLine("STEP", "case=drow_g2 step=02_wall_active")
+      Bridge.emitProbe("drow_g2")
+      takeShot("drow_g2", "02_wall_active")
+      runBlockedPhase()
+      return nil
+     end
+     if (now() - wallPollStart) >= 2.0 then
+      logLine("STEP", "case=drow_g2 step=02_wall_active")
+      Bridge.emitProbe("drow_g2")
+      takeShot("drow_g2", "02_wall_active")
+      finishCase(run, false, string.format(
+       "wall_did_not_form castOk=%s wallSeen=false peakModels=%d peakBlocks=%d",
+       tostring(castOk), peakModels, peakBlocks
+      ))
+      return nil
+     end
+     return 0.15
+    end
+    scheduleThink(run, 0.15, pollWallActive)
+    return nil
+   end)
+  end)
  end)
 end
 
 local function runDrowFull(run)
  sendConsole("sv_cheats 1")
+ prepareArenaForTest(run)
  setTimescale(0.5)
  ensureHero(run, "drow_ranger", function(hero)
   clearArena()
@@ -959,6 +1300,7 @@ local function runDrowFull(run)
   local fwd = makeVec(1, 0, 0)
   local dummyPos = makeVec(c.x + 450, c.y, c.z)
   placeHero(hero, c, fwd)
+  snapCamera(0, hero)
   local dummy = spawnDummyAt(dummyPos, hero)
   local m = state.gifts and state.gifts.mods and state.gifts.mods[0] or nil
   local okD, Drow = pcall(require, "winter.second_drow")
@@ -1047,6 +1389,7 @@ end
 
 local function runEtSpirits(run)
  sendConsole("sv_cheats 1")
+ prepareArenaForTest(run)
  local TT = getTestTools()
  if not TT then
   finishCase(run, false, "reason=no_test_tools")
@@ -1057,6 +1400,7 @@ local function runEtSpirits(run)
  local c = arenaCenter()
  if isValidEnt(hero) then
   placeHero(hero, makeVec(c.x, c.y - 480, c.z), makeVec(0, 1, 0))
+  snapCamera(0, hero)
  end
  logLine("STEP", "case=et_spirits step=01_start ok=" .. tostring(okStart) .. " msg=" .. sanitize(startMsg, 80))
  Bridge.emitProbe("et_spirits")
@@ -1114,6 +1458,7 @@ end
 
 local function runOgreDuo(run)
  sendConsole("sv_cheats 1")
+ prepareArenaForTest(run)
  local TT = getTestTools()
  if not TT then
   finishCase(run, false, "reason=no_test_tools")
@@ -1124,6 +1469,7 @@ local function runOgreDuo(run)
  local c = arenaCenter()
  if isValidEnt(hero) then
   placeHero(hero, makeVec(c.x, c.y - 420, c.z), makeVec(0, 1, 0))
+  snapCamera(0, hero)
  end
  logLine("STEP", "case=ogre_duo step=01_start ok=" .. tostring(okStart) .. " msg=" .. sanitize(startMsg, 80))
  Bridge.emitProbe("ogre_duo")
@@ -1173,6 +1519,7 @@ end
 
 local function runMassEncounter(run, opts)
  sendConsole("sv_cheats 1")
+ prepareArenaForTest(run)
  local TT = getTestTools()
  if not TT then
   finishCase(run, false, "reason=no_test_tools")
@@ -1184,6 +1531,15 @@ local function runMassEncounter(run, opts)
   encId = "wolf"
  end
  local okStart, startMsg = TT:execute(0, "encounter.start", { encounterId = encId })
+ local hero = getHero()
+ local c = arenaCenter()
+ if isValidEnt(hero) then
+  local hp = hero.GetAbsOrigin and hero:GetAbsOrigin() or nil
+  if hp and (hp.y or 0) < -2000 then
+   placeHero(hero, makeVec(c.x, c.y - 480, c.z), makeVec(0, 1, 0))
+  end
+  snapCamera(0, hero)
+ end
  logLine("STEP", "case=mass_encounter step=01_start enc=" .. sanitize(encId, 32) .. " ok=" .. tostring(okStart) .. " msg=" .. sanitize(startMsg, 80))
  Bridge.emitProbe("mass_encounter")
  takeShot("mass_encounter", "01_start")
@@ -1208,6 +1564,7 @@ end
 
 local function runComplexInput(run, opts)
  sendConsole("sv_cheats 1")
+ prepareArenaForTest(run)
  setTimescale(1)
  local shortHero = (opts and opts.hero == "brewmaster") and "brewmaster" or "bounty_hunter"
  ensureHero(run, shortHero, function(hero)
@@ -1226,6 +1583,7 @@ local function runComplexInput(run, opts)
   local fwd = makeVec(1, 0, 0)
   local dummyPos = makeVec(c.x + 350, c.y, c.z)
   placeHero(hero, c, fwd)
+  snapCamera(0, hero)
   spawnDummyAt(dummyPos, hero)
 
   logLine("STEP", "case=complex_input step=01_setup hero=" .. shortHero)
@@ -1253,6 +1611,7 @@ function Bridge.stopActive(reason)
  if prev then
   prev.cancelled = true
   state.activeRun = nil
+  runCleanups(prev)
   setTimescale(1)
   logLine("STOPPED", "case=" .. sanitize(prev.case, 48) .. " reason=" .. sanitize(reason or "manual", 48))
   return true
@@ -1280,11 +1639,13 @@ function Bridge.runScenario(caseName, opts)
   case = caseName,
   cancelled = false,
   stepSeq = 0,
+  cleanups = {},
  }
  state.activeRun = run
  logLine("CASE_START", "case=" .. sanitize(caseName, 48))
  local ok, err = pcall(fn, run, opts or {})
  if not ok then
+  runCleanups(run)
   logLine("CASE_DONE", "case=" .. sanitize(caseName, 48) .. " ok=false err=" .. sanitize(err, 200))
   setTimescale(1)
   if state.activeRun == run then state.activeRun = nil end
