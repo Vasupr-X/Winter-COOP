@@ -133,6 +133,14 @@
 
 ---
 
+## 5.2. Дополнительный подтверждённый баг основной игры (найден zero-shot бенчмарком Package 9)
+
+- **Файл:** `files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/encounters/meepo.lua:221` (**Meepo — обход `liveCap` при спавне из нор**).
+- **Суть бага:** `meepo_from_hole` спавнится напрямую через `EM:spawnUnit` с `{ category = "ordinary", role = "meepo_from_hole" }` **в обход `liveCap = 120`** (и не учитывается как `summonedSpawned`), в результате чего в Act III количество одновременных врагов на арене достигает **`145–173`** при установленном верхнем пределе `120` (`pkg9_zeroshot_benchmark.json`).
+- **Рекомендуемое исправление для основной команды:** проверять `liveCap` (или лимит `summonedCap` из `density_cfg.lua`) перед спавном `meepo_from_hole` и помечать его соответствующей категорией учёта бюджета.
+
+---
+
 ## 6. Команды применения и проверки (для основной команды)
 
 ```powershell

@@ -214,9 +214,16 @@ local function deriveContext(self, runtime, forceSnap)
         reservedCount = math.max(0, finiteOr(tonumber(dir:getReservedCount(now)), 0))
     end
 
-    local def = runtime and runtime.manager and runtime.manager.active and runtime.manager.active.definition or nil
+    local activeState = runtime and runtime.manager and runtime.manager.active or nil
+    local world = runtime and runtime.manager and runtime.manager.world or nil
+    local def = activeState and activeState.definition or nil
     local runCfg = runtime and runtime.runState and runtime.modules and runtime.modules.Run and runtime.modules.Run.config or nil
-    local cap = math.max(1, finiteOr(tonumber((def and def.cap) or (runCfg and runCfg.cap)), 64))
+    local cap = math.max(1, finiteOr(tonumber(
+        (activeState and activeState.liveCap)
+        or (world and world.liveCap)
+        or (def and def.cap)
+        or (runCfg and runCfg.cap)
+    ), 64))
 
     local elapsed = math.max(0.0, finiteOr(tonumber(enc.elapsed), 0.0))
     local duration = math.max(1.0, finiteOr(tonumber(enc.duration), 180.0))

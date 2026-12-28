@@ -317,7 +317,7 @@
   /* Main split */
   main {
     display: grid;
-    grid-template-columns: 1fr 330px;
+    grid-template-columns: 1fr 376px;
     min-height: 0;
   }
 
@@ -1377,6 +1377,290 @@
     color: #b9cae0;
   }
 
+  /* §10 Continuous Act I Inspector & Overlays */
+  .density-hud {
+    position: absolute;
+    top: 44px;
+    left: 10px;
+    background: rgba(10, 17, 27, 0.90);
+    border: 1px solid #243b55;
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #cfe0f4;
+    pointer-events: none;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    max-width: 560px;
+  }
+  .density-hud.high {
+    border-color: rgba(245, 158, 11, 0.65);
+    background: rgba(45, 28, 10, 0.88);
+    color: #fde68a;
+  }
+  .density-hud.crit {
+    border-color: rgba(239, 68, 68, 0.72);
+    background: rgba(56, 16, 20, 0.88);
+    color: #fecaca;
+  }
+  .density-hud .dh-sep { color: rgba(127, 147, 173, 0.55); }
+  .density-hud .dh-val { color: #38bdf8; font-weight: 600; }
+  .density-hud.high .dh-val { color: #fbbf24; }
+  .density-hud.crit .dh-val { color: #f87171; }
+
+  .stage-banner {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.90);
+    border: 1px solid rgba(168, 85, 247, 0.55);
+    border-radius: 999px;
+    padding: 4px 14px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #e9d5ff;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .stage-banner.rest { border-color: rgba(34, 197, 94, 0.62); color: #bbf7d0; background: rgba(10, 36, 24, 0.90); }
+  .stage-banner.evac { border-color: rgba(245, 158, 11, 0.68); color: #fde68a; background: rgba(45, 28, 8, 0.90); }
+  .stage-banner.boss { border-color: rgba(244, 63, 94, 0.75); color: #fecdd3; background: rgba(58, 14, 24, 0.92); }
+
+  .insp-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3px;
+    padding: 6px 8px;
+    background: var(--panel-alt);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .insp-tab {
+    justify-content: center;
+    padding: 4px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 4px;
+    background: #101926;
+    border: 1px solid #1c2c3f;
+    color: var(--muted);
+  }
+  .insp-tab.active {
+    background: #0c3552;
+    border-color: #38bdf8;
+    color: #e0f2fe;
+  }
+  .insp-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .unit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .unit-title {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: #eaf2fb;
+  }
+  .cat-badge {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    text-transform: uppercase;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #cbd5e1;
+  }
+  .cat-hero { border-color: rgba(56, 189, 248, 0.55); background: rgba(12, 74, 110, 0.45); color: #bae6fd; }
+  .cat-boss { border-color: rgba(244, 63, 94, 0.65); background: rgba(136, 19, 55, 0.45); color: #fecdd3; }
+  .cat-captain { border-color: rgba(239, 68, 68, 0.55); background: rgba(127, 29, 29, 0.4); color: #fecaca; }
+  .cat-medium { border-color: rgba(234, 179, 8, 0.55); background: rgba(113, 63, 18, 0.35); color: #fef08a; }
+  .cat-boss_summon { border-color: rgba(168, 85, 247, 0.55); background: rgba(88, 28, 135, 0.35); color: #e9d5ff; }
+  .cat-tamed { border-color: rgba(52, 211, 153, 0.65); background: rgba(6, 78, 59, 0.45); color: #a7f3d0; }
+
+  .bar-mini-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-bottom: 7px;
+  }
+  .bar-mini {
+    position: relative;
+    height: 13px;
+    background: #070d15;
+    border: 1px solid #1e2d40;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .bar-mini-fill { height: 100%; }
+  .bar-mini-text {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    color: #f8fafc;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  }
+  .sub-lbl {
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin: 7px 0 3px;
+    font-weight: 600;
+  }
+  .ab-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .ab-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid #22354a;
+    background: #0c141f;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #cbd5e1;
+    max-width: 100%;
+  }
+  .ab-chip.ready {
+    border-color: rgba(34, 197, 94, 0.5);
+    background: rgba(20, 83, 45, 0.25);
+    color: #bbf7d0;
+  }
+  .ab-chip.cd {
+    border-color: rgba(245, 158, 11, 0.42);
+    background: rgba(69, 26, 3, 0.35);
+    color: #fde68a;
+  }
+  .ab-chip .ab-cd { font-weight: 700; font-size: 9.5px; }
+  .pill-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .pill-item, .pill-gift, .pill-flake {
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    border: 1px solid #23384e;
+    background: #0b131e;
+    color: #cbd5e1;
+  }
+  .pill-item { border-color: rgba(245, 158, 11, 0.38); color: #fde68a; }
+  .pill-gift { border-color: rgba(168, 85, 247, 0.45); color: #e9d5ff; }
+  .pill-flake { border-color: rgba(56, 189, 248, 0.45); color: #bae6fd; }
+  .reason-box {
+    margin-top: 6px;
+    padding: 4px 6px;
+    border-radius: 4px;
+    border: 1px solid #22354a;
+    background: #0a121c;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #93c5fd;
+    word-break: break-word;
+  }
+
+  .dir-log, .eco-log {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 250px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+  }
+  .dir-row, .eco-row {
+    background: var(--panel-alt);
+    border: 1px solid #1a293c;
+    border-left: 3px solid #a855f7;
+    border-radius: 3px;
+    padding: 3px 6px;
+    cursor: pointer;
+    display: grid;
+    grid-template-columns: 42px 1fr;
+    gap: 5px;
+  }
+  .eco-row.eco-shop { border-left-color: #f59e0b; }
+  .eco-row.eco-npc { border-left-color: #22c55e; }
+  .eco-row.eco-gift { border-left-color: #a855f7; }
+  .dir-row:hover, .eco-row:hover { border-color: #365070; }
+  .build-card {
+    background: var(--panel-alt);
+    border: 1px solid #1b2a3e;
+    border-radius: 5px;
+    padding: 6px 7px;
+    margin-bottom: 5px;
+  }
+  .build-card-hdr {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: #e0f2fe;
+    margin-bottom: 4px;
+  }
+
+  .scrub-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 180px;
+  }
+  .stage-ribbon {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-wrap: wrap;
+  }
+  .stage-tick {
+    padding: 1px 6px;
+    font-size: 10px;
+    font-family: var(--font-mono);
+    border-radius: 3px;
+    border: 1px solid #22354a;
+    background: #0e1724;
+    color: #9bb1c9;
+    cursor: pointer;
+  }
+  .stage-tick:hover { border-color: #38bdf8; color: #e0f2fe; }
+  .stage-tick.evac { border-color: rgba(245, 158, 11, 0.45); color: #fde68a; }
+  .stage-tick.rest { border-color: rgba(34, 197, 94, 0.45); color: #bbf7d0; }
+  .stage-tick.boss { border-color: rgba(244, 63, 94, 0.55); color: #fecdd3; font-weight: 600; }
+  .stage-tick.active {
+    background: #0c3552;
+    border-color: #38bdf8;
+    color: #f8fafc;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.4);
+  }
+
   @media (max-width: 1120px) {
     .kpi-grid, .stage6-kpi-grid { grid-template-columns: repeat(2, 1fr); }
     .charts-grid, .tables-split, .lab-grid, .stage6-split { grid-template-columns: 1fr; }
@@ -1410,6 +1694,15 @@
         Load Trace JSON
         <input type="file" id="fileInput" accept=".json,application/json">
       </label>
+      <button id="btnLoadDemoAct1Classic" type="button" title="Fetch /artifacts/demo_act1_v1_classic_puck.json (requires Lab Server or local HTTP)">
+        Act I: Classic (Puck)
+      </button>
+      <button id="btnLoadDemoAct1Core" type="button" title="Fetch /artifacts/demo_act1_v2_core_pkg9.json (requires Lab Server or local HTTP)">
+        Act I: Core (Pkg9)
+      </button>
+      <button id="btnLoadDemoAct1Control" type="button" title="Fetch /artifacts/demo_act1_v4_control_pkg9.json (requires Lab Server or local HTTP)">
+        Act I: Control (Chen)
+      </button>
       <button id="btnLoadDemoStage8" type="button" title="Fetch /artifacts/demo_stage8_fullstack_all6_ai.json (requires Lab Server or local HTTP)">
         Demo: All-6-AI Full Stack
       </button>
@@ -1427,6 +1720,8 @@
 
     <div class="toggles" id="arenaToggles">
       <label class="toggle-lbl"><input type="checkbox" id="tgTargets" checked> Target lines</label>
+      <label class="toggle-lbl"><input type="checkbox" id="tgProjectiles" checked> Projectiles</label>
+      <label class="toggle-lbl"><input type="checkbox" id="tgWaves" checked> Wave flash</label>
       <label class="toggle-lbl"><input type="checkbox" id="tgMoves" checked> Move arrows</label>
       <label class="toggle-lbl"><input type="checkbox" id="tgLabels" checked> AI labels</label>
       <label class="toggle-lbl"><input type="checkbox" id="tgGrid" checked> 8x8 grid</label>
@@ -1472,15 +1767,18 @@
         <span id="hudStage">NO TRACE LOADED</span>
         <span id="hudTime" style="color:var(--accent)">t = 0.00s</span>
       </div>
+      <div class="density-hud hidden" id="densityHud"></div>
+      <div class="stage-banner hidden" id="stageBanner"></div>
 
       <div class="legend">
         <span class="leg-item"><span class="dot" style="background:#38bdf8"></span>hero</span>
-        <span class="leg-item"><span class="dot" style="background:#f97316"></span>melee</span>
-        <span class="leg-item"><span class="dot" style="background:#eab308"></span>ranged</span>
-        <span class="leg-item"><span class="dot" style="background:#a855f7"></span>caster</span>
-        <span class="leg-item"><span class="dot" style="background:#22c55e"></span>support</span>
+        <span class="leg-item"><span class="dot" style="background:#f97316"></span>small</span>
+        <span class="leg-item"><span class="dot" style="background:#eab308;border-radius:2px;transform:rotate(45deg)"></span>medium</span>
         <span class="leg-item"><span class="dot" style="background:#ef4444"></span>captain</span>
         <span class="leg-item"><span class="dot" style="background:#f43f5e;border:1px solid #ffe4e6"></span>boss</span>
+        <span class="leg-item"><span class="dot" style="background:#a855f7;border:1px dashed #e9d5ff"></span>summon</span>
+        <span class="leg-item"><span class="dot" style="background:#34d399"></span>tamed</span>
+        <span class="leg-item"><span class="dot" style="background:#e879f9"></span>wc_orb</span>
       </div>
 
       <div class="empty-overlay" id="emptyOverlay">
@@ -1503,73 +1801,111 @@
     </div>
 
     <aside>
-      <section class="sec">
-        <h3>Run Metadata <span id="outcomeBadge" class="badge badge-neutral">IDLE</span></h3>
-        <div class="kv-grid">
-          <div class="k">Seed</div><div class="v" id="metaSeed">-</div>
-          <div class="k">Policy</div><div class="v" id="metaPolicy">-</div>
-          <div class="k">Hero Policy</div><div class="v" id="metaHeroPolicy">-</div>
-          <div class="k">Team Preset</div><div class="v" id="metaTeamPreset">-</div>
-          <div class="k">Gift Mode</div><div class="v" id="metaGiftMode">-</div>
-          <div class="k">Hero Strategy</div><div class="v" id="metaHeroStrategy">-</div>
-          <div class="k">Scenario</div><div class="v" id="metaScenario">-</div>
-          <div class="k">Base SHA</div><div class="v" id="metaSha">-</div>
-          <div class="k">Duration</div><div class="v" id="metaDuration">-</div>
-          <div class="k">Frames</div><div class="v" id="metaFrames">0</div>
-          <div class="k">Replay Hash</div><div class="v" id="metaHash">-</div>
-        </div>
-      </section>
+      <div class="insp-tabs" role="tablist" aria-label="Inspector sections">
+        <button id="inspTabUnit" type="button" class="insp-tab active" role="tab" aria-selected="true">Unit</button>
+        <button id="inspTabDirector" type="button" class="insp-tab" role="tab" aria-selected="false">Director</button>
+        <button id="inspTabEconomy" type="button" class="insp-tab" role="tab" aria-selected="false">Economy</button>
+      </div>
 
-      <section class="sec">
-        <h3>AI Director <span id="dirPhase" class="badge badge-phase">-</span></h3>
-        <div class="kv-grid">
-          <div class="k">Intensity</div><div class="v" id="dirIntensity">0.00</div>
-          <div class="k">Active Tokens</div><div class="v" id="dirTokens">0</div>
-          <div class="k">Stage</div><div class="v" id="curStage">-</div>
-        </div>
-        <div class="intensity-bar"><div class="intensity-fill" id="dirIntensityBar"></div></div>
-      </section>
+      <div id="inspPaneUnit" class="insp-pane">
+        <section class="sec" id="inspectSec">
+          <h3>Selected Unit <span id="selClear" style="cursor:pointer;color:var(--accent);display:none">clear</span></h3>
+          <div id="inspectBody" style="color:var(--muted);font-size:11.5px">Click any hero or enemy on the canvas to inspect state.</div>
+        </section>
 
-      <section class="sec">
-        <h3>Force Counts</h3>
-        <div class="counts-row">
-          <div class="stat-box"><div class="num" id="cntHeroes" style="color:#38bdf8">0/0</div><div class="lbl">Heroes</div></div>
-          <div class="stat-box"><div class="num" id="cntEnemies" style="color:#f97316">0/0</div><div class="lbl">Enemies</div></div>
-          <div class="stat-box"><div class="num" id="cntBosses" style="color:#f43f5e">0</div><div class="lbl">Bosses</div></div>
-          <div class="stat-box"><div class="num" id="cntHazards" style="color:#eab308">0</div><div class="lbl">Hazards</div></div>
-        </div>
-      </section>
+        <section class="sec">
+          <h3>Force Counts</h3>
+          <div class="counts-row">
+            <div class="stat-box"><div class="num" id="cntHeroes" style="color:#38bdf8">0/0</div><div class="lbl">Heroes</div></div>
+            <div class="stat-box"><div class="num" id="cntEnemies" style="color:#f97316">0/0</div><div class="lbl">Enemies</div></div>
+            <div class="stat-box"><div class="num" id="cntBosses" style="color:#f43f5e">0</div><div class="lbl">Bosses</div></div>
+            <div class="stat-box"><div class="num" id="cntHazards" style="color:#eab308">0</div><div class="lbl">Hazards</div></div>
+          </div>
+        </section>
 
-      <section class="sec" id="giftDraftsSec">
-        <h3>
-          <span>Gift Drafts &amp; Hero Builds</span>
-          <span class="gift-hdr-controls">
-            <label title="Show all drafts in trace instead of filtering up to current frame time t">
-              <input type="checkbox" id="tgGiftsShowAll"> All
-            </label>
-            <span id="giftDraftCount" style="font-family:var(--font-mono);color:var(--muted)">0</span>
-          </span>
-        </h3>
-        <div class="gift-drafts-body" id="giftDraftsBody">
-          <div class="gift-empty-note">No gift drafts recorded in this trace.</div>
-        </div>
-      </section>
+        <section class="sec" style="flex:1;min-height:120px">
+          <h3>Recent Events <span id="evCount" style="font-family:var(--font-mono);color:var(--muted)">0</span></h3>
+          <div class="events-list" id="eventsList"></div>
+        </section>
+      </div>
 
-      <section class="sec" id="inspectSec">
-        <h3>Selected Unit <span id="selClear" style="cursor:pointer;color:var(--accent);display:none">clear</span></h3>
-        <div id="inspectBody" style="color:var(--muted);font-size:11.5px">Click any unit on the canvas to inspect state.</div>
-      </section>
+      <div id="inspPaneDirector" class="insp-pane hidden">
+        <section class="sec">
+          <h3>AI Director <span id="dirPhase" class="badge badge-phase">-</span></h3>
+          <div class="kv-grid">
+            <div class="k">Motif</div><div class="v" id="dirMotif">-</div>
+            <div class="k">Tension</div><div class="v" id="dirTension">0.00</div>
+            <div class="k">Intensity</div><div class="v" id="dirIntensity">0.00</div>
+            <div class="k">Live / Cap</div><div class="v" id="dirLiveCap">0 / 0</div>
+            <div class="k">Target Live</div><div class="v" id="dirTargetLive">0</div>
+            <div class="k">Primary / Summons</div><div class="v" id="dirPrimSum">0 / 0</div>
+            <div class="k">Pending Spawns</div><div class="v" id="dirPending">0</div>
+            <div class="k">Spawns This Tick</div><div class="v" id="dirSpawnsTick">0</div>
+            <div class="k">Active Tokens</div><div class="v" id="dirTokens">0</div>
+            <div class="k">Stage</div><div class="v" id="curStage">-</div>
+          </div>
+          <div class="sub-lbl">Tension / Intensity</div>
+          <div class="intensity-bar"><div class="intensity-fill" id="dirIntensityBar"></div></div>
+          <div class="sub-lbl">Live Density vs Cap</div>
+          <div class="intensity-bar"><div class="intensity-fill" id="dirDensityBar" style="background:linear-gradient(90deg,#38bdf8,#f59e0b,#ef4444)"></div></div>
+          <div class="reason-box" id="dirLastReason">No director decision recorded yet.</div>
+        </section>
 
-      <section class="sec" style="flex:1;min-height:120px">
-        <h3>Recent Events <span id="evCount" style="font-family:var(--font-mono);color:var(--muted)">0</span></h3>
-        <div class="events-list" id="eventsList"></div>
-      </section>
+        <section class="sec">
+          <h3>Recent Director Decisions <span id="dirLogCount" style="font-family:var(--font-mono);color:var(--muted)">0</span></h3>
+          <div class="dir-log" id="dirLogList"></div>
+        </section>
 
-      <section class="sec">
-        <h3>Summary Metrics</h3>
-        <div class="kv-grid" id="summaryMetrics"></div>
-        <div class="summary-stages" id="summaryStages"></div>
-      </section>
+        <section class="sec">
+          <h3>Run Metadata <span id="outcomeBadge" class="badge badge-neutral">IDLE</span></h3>
+          <div class="kv-grid">
+            <div class="k">Seed</div><div class="v" id="metaSeed">-</div>
+            <div class="k">Policy</div><div class="v" id="metaPolicy">-</div>
+            <div class="k">Hero Policy</div><div class="v" id="metaHeroPolicy">-</div>
+            <div class="k">Team Preset</div><div class="v" id="metaTeamPreset">-</div>
+            <div class="k">Gift Mode</div><div class="v" id="metaGiftMode">-</div>
+            <div class="k">Hero Strategy</div><div class="v" id="metaHeroStrategy">-</div>
+            <div class="k">Scenario</div><div class="v" id="metaScenario">-</div>
+            <div class="k">Base SHA</div><div class="v" id="metaSha">-</div>
+            <div class="k">Duration</div><div class="v" id="metaDuration">-</div>
+            <div class="k">Frames</div><div class="v" id="metaFrames">0</div>
+            <div class="k">Replay Hash</div><div class="v" id="metaHash">-</div>
+          </div>
+        </section>
+
+        <section class="sec">
+          <h3>Summary Metrics</h3>
+          <div class="kv-grid" id="summaryMetrics"></div>
+          <div class="summary-stages" id="summaryStages"></div>
+        </section>
+      </div>
+
+      <div id="inspPaneEconomy" class="insp-pane hidden">
+        <section class="sec" id="giftDraftsSec">
+          <h3>
+            <span>Gift Drafts &amp; Hero Builds</span>
+            <span class="gift-hdr-controls">
+              <label title="Show all drafts in trace instead of filtering up to current frame time t">
+                <input type="checkbox" id="tgGiftsShowAll"> All
+              </label>
+              <span id="giftDraftCount" style="font-family:var(--font-mono);color:var(--muted)">0</span>
+            </span>
+          </h3>
+          <div class="gift-drafts-body" id="giftDraftsBody">
+            <div class="gift-empty-note">No gift drafts recorded in this trace.</div>
+          </div>
+        </section>
+
+        <section class="sec">
+          <h3>Live / Final Hero Builds</h3>
+          <div id="heroBuildsBody"><div class="gift-empty-note">Load a trace to inspect hero builds.</div></div>
+        </section>
+
+        <section class="sec">
+          <h3>Inter-Fight Economy &amp; Shop Log <span id="ecoLogCount" style="font-family:var(--font-mono);color:var(--muted)">0</span></h3>
+          <div class="eco-log" id="ecoLogList"></div>
+        </section>
+      </div>
     </aside>
   </main>
 
@@ -2305,9 +2641,12 @@
       <option value="4">4x</option>
     </select>
 
-    <div class="scrub-wrap">
-      <input type="range" id="scrubber" min="0" max="0" value="0" step="1" disabled>
-      <div class="time-readout" id="timeReadout">0.00 / 0.00s (0/0)</div>
+    <div class="scrub-col">
+      <div class="stage-ribbon" id="stageRibbon"></div>
+      <div class="scrub-wrap">
+        <input type="range" id="scrubber" min="0" max="0" value="0" step="1" disabled>
+        <div class="time-readout" id="timeReadout">0.00 / 0.00s (0/0)</div>
+      </div>
     </div>
   </footer>
 </div>
@@ -2383,8 +2722,11 @@
   ];
 
   const BUNDLE_DEMO_LABELS = {
-    demo_baseline_trace: "Baseline HordeAI",
-    demo_run_trace: "Trained HordeAI (Lua)",
+    demo_act1_v1_classic_puck: "Act I Pkg9: Classic (Puck Orb/Jaunt)",
+    demo_act1_v2_core_pkg9: "Act I Pkg9: Core (Drow/Io/Pudge/Sven)",
+    demo_act1_v4_control_pkg9: "Act I Pkg9: Control (Chen/ES/Bat/Lich)",
+    demo_baseline_trace: "Baseline HordeAI (Pkg8c)",
+    demo_run_trace: "Trained HordeAI (Lua, Pkg8c)",
     demo_stage4_scripted: "Stage 4 Release Campaign (Scripted Heroes)",
     demo_stage4_trained_heroes: "Stage 4 Release Campaign (Trained Heroes)",
     demo_stage5_full_campaign: "Stage 5 Full Act I-III Campaign (Economy + NPCs + Duels + Mirrors)",
@@ -2393,13 +2735,16 @@
   };
 
   const BUNDLE_DEMO_ORDER = [
-    "demo_baseline_trace",
-    "demo_run_trace",
-    "demo_stage4_scripted",
-    "demo_stage4_trained_heroes",
-    "demo_stage5_full_campaign",
+    "demo_act1_v1_classic_puck",
+    "demo_act1_v2_core_pkg9",
+    "demo_act1_v4_control_pkg9",
+    "demo_stage8_fullstack_all6_ai",
     "demo_stage7_18hero_campaign",
-    "demo_stage8_fullstack_all6_ai"
+    "demo_stage5_full_campaign",
+    "demo_stage4_trained_heroes",
+    "demo_stage4_scripted",
+    "demo_run_trace",
+    "demo_baseline_trace"
   ];
 
   const HORDE_GEN3_POLICIES = [
@@ -2466,6 +2811,7 @@
 
   const state = {
     activeTab: "arena",
+    inspTab: "unit",
     trace: null,
     traceSource: "",
     activePreset: null,
@@ -2478,6 +2824,10 @@
     lastRafTs: 0,
     selectedUnitId: null,
     hoveredUnitId: null,
+    stageSegments: [],
+    directorLog: [],
+    economyLog: [],
+    waveFlashes: [],
     // Camera (pan in world units, zoom multiplier where 1.0 fits curb_half comfortably)
     camX: 0,
     camY: 0,
@@ -2550,6 +2900,8 @@
 
   const toggles = {
     targets: el("tgTargets"),
+    projectiles: el("tgProjectiles"),
+    waves: el("tgWaves"),
     moves: el("tgMoves"),
     labels: el("tgLabels"),
     grid: el("tgGrid"),
@@ -2676,7 +3028,35 @@
     });
   }
 
+  function setInspectorTab(tab) {
+    state.inspTab = (tab === "director" || tab === "economy") ? tab : "unit";
+    const isU = state.inspTab === "unit";
+    const isD = state.inspTab === "director";
+    const isE = state.inspTab === "economy";
+    if (el("inspTabUnit")) {
+      el("inspTabUnit").classList.toggle("active", isU);
+      el("inspTabUnit").setAttribute("aria-selected", isU ? "true" : "false");
+    }
+    if (el("inspTabDirector")) {
+      el("inspTabDirector").classList.toggle("active", isD);
+      el("inspTabDirector").setAttribute("aria-selected", isD ? "true" : "false");
+    }
+    if (el("inspTabEconomy")) {
+      el("inspTabEconomy").classList.toggle("active", isE);
+      el("inspTabEconomy").setAttribute("aria-selected", isE ? "true" : "false");
+    }
+    if (el("inspPaneUnit")) el("inspPaneUnit").classList.toggle("hidden", !isU);
+    if (el("inspPaneDirector")) el("inspPaneDirector").classList.toggle("hidden", !isD);
+    if (el("inspPaneEconomy")) el("inspPaneEconomy").classList.toggle("hidden", !isE);
+  }
+
   function updatePresetButtons() {
+    const a1c = el("btnLoadDemoAct1Classic");
+    if (a1c) a1c.classList.toggle("preset-active", state.activePreset === "act1_classic");
+    const a1k = el("btnLoadDemoAct1Core");
+    if (a1k) a1k.classList.toggle("preset-active", state.activePreset === "act1_core");
+    const a1v = el("btnLoadDemoAct1Control");
+    if (a1v) a1v.classList.toggle("preset-active", state.activePreset === "act1_control");
     const s8 = el("btnLoadDemoStage8");
     if (s8) s8.classList.toggle("preset-active", state.activePreset === "stage8");
     const s7 = el("btnLoadDemoStage7");
@@ -2712,17 +3092,66 @@
   }
 
   function getUnitColor(u) {
+    if (u.team === "hero" && u.state === "tamed") return "#34d399";
     if (u.team === "hero") return ROLE_COLORS.hero;
+    const cat = String(u.category || "").toLowerCase();
+    if (cat === "boss") return ROLE_COLORS.boss;
+    if (cat === "captain") return ROLE_COLORS.captain;
+    if (cat === "boss_summon") return "#a855f7";
     const role = String(u.role || "melee").toLowerCase();
     return ROLE_COLORS[role] || "#fb923c";
   }
 
   function getUnitRadiusWorld(u) {
     const role = String(u.role || "").toLowerCase();
-    if (role === "boss") return 78;
-    if (role === "captain") return 54;
-    if (u.team === "hero") return 46;
-    return 38;
+    const cat = String(u.category || "").toLowerCase();
+    if (role === "boss" || cat === "boss") return 84;
+    if (role === "captain" || cat === "captain") return 58;
+    if (u.team === "hero" && cat !== "small" && cat !== "medium") return 48;
+    if (cat === "medium") return 42;
+    if (cat === "boss_summon") return 34;
+    return 32;
+  }
+
+  function normalizeFrameUnits(f) {
+    if (Array.isArray(f.units) && f.units.length > 0) {
+      return f.units;
+    }
+    const merged = [];
+    if (Array.isArray(f.heroes)) {
+      for (const h of f.heroes) {
+        if (!h || typeof h !== "object") continue;
+        merged.push(Object.assign({}, h, {
+          team: "hero",
+          role: "hero",
+          category: "hero",
+          action: h.action || h.last_action || h.tactic || "IDLE"
+        }));
+      }
+    }
+    if (Array.isArray(f.enemies)) {
+      for (const e of f.enemies) {
+        if (!e || typeof e !== "object") continue;
+        const isTamed = e.state === "tamed" || e.team === "hero";
+        merged.push(Object.assign({}, e, {
+          name: e.name || (e.unit_name ? String(e.unit_name).replace(/^npc_winter_/, "") : e.id),
+          team: isTamed ? "hero" : "enemy",
+          alive: e.alive !== false,
+          role: e.role || (e.category === "boss" ? "boss" : "melee"),
+          category: e.category || (e.role === "boss" ? "boss" : "small"),
+          action: e.action || e.tactic || "IDLE"
+        }));
+      }
+    }
+    return merged;
+  }
+
+  function stageKindOf(stageName) {
+    const s = String(stageName || "").toLowerCase();
+    if (s.startsWith("evac")) return "evac";
+    if (s.startsWith("rest")) return "rest";
+    if (s === "ogre_duo" || s === "treant" || s === "enigma" || s === "razor" || s === "jakiro" || s === "aa" || s === "et" || s === "mirror_copies" || s.startsWith("boss_")) return "boss";
+    return "fight";
   }
 
   function normalizeTrace(raw) {
@@ -2742,8 +3171,12 @@
     const frames = raw.frames.map((f, idx) => ({
       t: Number.isFinite(Number(f.t)) ? Number(f.t) : idx * 0.2,
       stage: f.stage ? String(f.stage) : "",
+      density: (f.density && typeof f.density === "object") ? f.density : null,
       director: (f.director && typeof f.director === "object") ? f.director : {},
-      units: Array.isArray(f.units) ? f.units : [],
+      heroes: Array.isArray(f.heroes) ? f.heroes : null,
+      enemies: Array.isArray(f.enemies) ? f.enemies : null,
+      units: normalizeFrameUnits(f),
+      projectiles: Array.isArray(f.projectiles) ? f.projectiles : [],
       hazards: Array.isArray(f.hazards) ? f.hazards : [],
       events: Array.isArray(f.events) ? f.events : []
     }));
@@ -2752,6 +3185,11 @@
     const eventIndex = [];
     const giftDrafts = [];
     const draftMap = new Map();
+    const stageSegments = [];
+    const directorLog = [];
+    const economyLog = [];
+    const waveFlashes = [];
+    let lastDirKey = "";
 
     function normalizeGiftDraftRecord(d, frameIdx, fallbackT) {
       if (!d || typeof d !== "object") return null;
@@ -2807,9 +3245,48 @@
 
     for (let i = 0; i < frames.length; i++) {
       const f = frames[i];
+      const stName = f.stage || "unknown";
+      const prevSeg = stageSegments.length > 0 ? stageSegments[stageSegments.length - 1] : null;
+      if (!prevSeg || prevSeg.stage !== stName) {
+        stageSegments.push({
+          stage: stName,
+          kind: stageKindOf(stName),
+          startIdx: i,
+          endIdx: i,
+          startT: f.t,
+          endT: f.t
+        });
+      } else {
+        prevSeg.endIdx = i;
+        prevSeg.endT = f.t;
+      }
+
+      const dState = String(f.director.state || f.director.phase || "IDLE");
+      const dMotif = f.director.motif ? String(f.director.motif) : "";
+      const dReason = f.director.reason ? String(f.director.reason) : "";
+      const dirKey = dState + "|" + dMotif + "|" + dReason;
+      if (dirKey !== lastDirKey && (dState !== "IDLE" || dReason)) {
+        lastDirKey = dirKey;
+        directorLog.push({
+          frameIndex: i,
+          t: f.t,
+          state: dState,
+          motif: dMotif || "-",
+          reason: dReason || "-",
+          live: f.density ? Number(f.density.live || 0) : 0,
+          cap: f.density ? Number(f.density.cap || 0) : 0
+        });
+      }
+
+      const spawnsTick = Number(f.director.spawns_this_tick || 0);
+      if (spawnsTick > 0) {
+        waveFlashes.push({ frameIndex: i, t: f.t, count: spawnsTick, label: "+" + spawnsTick });
+      }
+
       for (const ev of f.events) {
         const evType = ev.type ? String(ev.type) : "info";
-        const isDraft = evType.toLowerCase() === "gift_draft";
+        const evLow = evType.toLowerCase();
+        const isDraft = evLow === "gift_draft";
         let src = ev.src ? String(ev.src) : "";
         let detail = ev.detail !== undefined && ev.detail !== null ? String(ev.detail) : "";
         if (isDraft) {
@@ -2819,6 +3296,19 @@
           if (!detail && rec) {
             detail = "Draft " + rec.stage + " -> " + (rec.chosen_title || String(rec.chosen_id || "?"));
           }
+        }
+        if (evLow === "shop" || evLow === "npc" || evLow === "gift_draft") {
+          economyLog.push({
+            frameIndex: i,
+            t: Number.isFinite(Number(ev.t)) ? Number(ev.t) : f.t,
+            type: evLow,
+            src,
+            detail
+          });
+        }
+        if (evLow === "phase" && src.startsWith("wave_")) {
+          const m = detail.match(/(\d+)/);
+          waveFlashes.push({ frameIndex: i, t: f.t, count: m ? Number(m[1]) : 1, label: src.toUpperCase() + (m ? (" +" + m[1]) : "") });
         }
         eventIndex.push({
           frameIndex: i,
@@ -2849,7 +3339,11 @@
       arena,
       frames,
       eventIndex,
-      giftDrafts
+      giftDrafts,
+      stageSegments,
+      directorLog,
+      economyLog,
+      waveFlashes
     };
   }
 
@@ -2864,6 +3358,10 @@
       state.frames = parsed.frames;
       state.eventIndex = parsed.eventIndex;
       state.giftDrafts = parsed.giftDrafts;
+      state.stageSegments = parsed.stageSegments || [];
+      state.directorLog = parsed.directorLog || [];
+      state.economyLog = parsed.economyLog || [];
+      state.waveFlashes = parsed.waveFlashes || [];
       state.frameIndex = 0;
       state.playbackTime = parsed.frames.length > 0 ? parsed.frames[0].t : 0;
       state.playing = false;
@@ -2872,6 +3370,7 @@
       resetCamera();
       updateControlsEnabled();
       renderMetaAndSummary();
+      renderStageRibbon();
       syncScrubber();
       updateSidePanelForFrame();
       el("emptyOverlay").style.display = parsed.frames.length > 0 ? "none" : "flex";
@@ -3085,6 +3584,33 @@
     return state.frames[Math.max(0, Math.min(state.frameIndex, state.frames.length - 1))];
   }
 
+  function renderStageRibbon() {
+    const wrap = el("stageRibbon");
+    if (!wrap) return;
+    wrap.textContent = "";
+    const segs = state.stageSegments || [];
+    if (!segs.length) return;
+    const f = currentFrame();
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "stage-tick " + seg.kind;
+      btn.dataset.segIdx = String(i);
+      btn.textContent = seg.stage.replace(/^rest_normal$/, "rest").replace(/^evac_/, "ev:");
+      btn.title = seg.stage + " (" + seg.startT.toFixed(1) + "s–" + seg.endT.toFixed(1) + "s) — click to jump";
+      if (f && state.frameIndex >= seg.startIdx && state.frameIndex <= seg.endIdx) {
+        btn.classList.add("active");
+      }
+      btn.addEventListener("click", () => {
+        state.playing = false;
+        setFrameIndex(seg.startIdx);
+        updateControlsEnabled();
+      });
+      wrap.appendChild(btn);
+    }
+  }
+
   function syncScrubber() {
     const f = currentFrame();
     const total = state.frames.length;
@@ -3093,6 +3619,8 @@
       el("timeReadout").textContent = "0.00 / 0.00s (0/0)";
       el("hudTime").textContent = "t = 0.00s";
       el("hudStage").textContent = "NO TRACE LOADED";
+      if (el("densityHud")) el("densityHud").classList.add("hidden");
+      if (el("stageBanner")) el("stageBanner").classList.add("hidden");
       return;
     }
     const endT = state.frames[total - 1].t;
@@ -3100,6 +3628,34 @@
       f.t.toFixed(2) + " / " + endT.toFixed(2) + "s (" + (state.frameIndex + 1) + "/" + total + ")";
     el("hudTime").textContent = "t = " + f.t.toFixed(2) + "s";
     el("hudStage").textContent = f.stage || "RUNNING";
+
+    const ribbon = el("stageRibbon");
+    if (ribbon) {
+      const segs = state.stageSegments || [];
+      const btns = ribbon.querySelectorAll("button.stage-tick");
+      for (const b of btns) {
+        const si = Number(b.dataset.segIdx);
+        const seg = segs[si];
+        b.classList.toggle("active", !!(seg && state.frameIndex >= seg.startIdx && state.frameIndex <= seg.endIdx));
+      }
+    }
+
+    const sb = el("stageBanner");
+    if (sb) {
+      const sk = stageKindOf(f.stage);
+      if (sk === "evac") {
+        sb.textContent = "EVACUATION — " + f.stage + " (GreevilAI escort)";
+        sb.className = "stage-banner evac";
+      } else if (sk === "rest") {
+        sb.textContent = "INTER-FIGHT REST — Shop / Snowflakes / NPCs (NO auto-heal, CDs frozen)";
+        sb.className = "stage-banner rest";
+      } else if (sk === "boss") {
+        sb.textContent = "BOSS ENCOUNTER — " + f.stage + " (§3/§3.1 CC rules)";
+        sb.className = "stage-banner boss";
+      } else {
+        sb.classList.add("hidden");
+      }
+    }
   }
 
   function isOfferedOptionChosen(draft, opt, optIdxZeroBased) {
@@ -3256,14 +3812,310 @@
     }
   }
 
+  function updateDensityHud(f, aliveEnemiesFallback) {
+    const hud = el("densityHud");
+    if (!hud) return;
+    if (!f) {
+      hud.classList.add("hidden");
+      return;
+    }
+    const d = f.density;
+    const act = d ? (Number(d.act) || 1) : (state.trace && state.trace.meta && Number(state.trace.meta.act)) || 1;
+    const live = d ? (Number(d.live) || 0) : (aliveEnemiesFallback || 0);
+    const cap = d ? (Number(d.cap) || 80) : 0;
+    const peak = d ? (Number(d.peak) || live) : live;
+    const prim = d ? (Number(d.primary) || 0) : 0;
+    const sum = d ? (Number(d.summons) || 0) : 0;
+    const pend = d ? (Number(d.pending) || 0) : 0;
+    const mode = d && d.mode ? String(d.mode) : "";
+
+    hud.textContent = "";
+    const addSeg = (lbl, val, isVal) => {
+      const sp = document.createElement("span");
+      if (lbl) sp.append(lbl + " ");
+      const vs = document.createElement("span");
+      if (isVal) vs.className = "dh-val";
+      vs.textContent = val;
+      sp.appendChild(vs);
+      hud.appendChild(sp);
+    };
+    const addSep = () => {
+      const sep = document.createElement("span");
+      sep.className = "dh-sep";
+      sep.textContent = "|";
+      hud.appendChild(sep);
+    };
+    const actRoman = act === 1 ? "I" : (act === 2 ? "II" : (act === 3 ? "III" : String(act)));
+    addSeg("Act", actRoman + (mode ? (" (" + mode + ")") : ""), false);
+    addSep();
+    addSeg("Live", cap > 0 ? (live + "/" + cap) : String(live), true);
+    addSep();
+    addSeg("Peak", String(peak), true);
+    if (d) {
+      addSep();
+      addSeg("P/S", prim + "/" + sum, false);
+      addSep();
+      addSeg("Pend", String(pend), pend > 0);
+    }
+    const ratio = cap > 0 ? (live / cap) : 0;
+    hud.className = "density-hud" + (ratio >= 0.9 ? " crit" : (ratio >= 0.7 ? " high" : ""));
+  }
+
+  function renderUnitInspectorRich(inspectBody, selectedUnit, unitById) {
+    const isHero = selectedUnit.team === "hero" && selectedUnit.state !== "tamed" && selectedUnit.role === "hero";
+    const cat = String(selectedUnit.state === "tamed" ? "tamed" : (selectedUnit.category || selectedUnit.role || "small")).toLowerCase();
+
+    const head = document.createElement("div");
+    head.className = "unit-head";
+    const title = document.createElement("span");
+    title.className = "unit-title";
+    title.textContent = selectedUnit.unit_name || selectedUnit.name || selectedUnit.id;
+    const badge = document.createElement("span");
+    badge.className = "cat-badge cat-" + cat.replace(/[^a-z_]/g, "");
+    badge.textContent = cat;
+    head.append(title, badge);
+    inspectBody.appendChild(head);
+
+    const hp = Math.max(0, Number(selectedUnit.hp) || 0);
+    const maxHp = Math.max(1, Number(selectedUnit.max_hp) || 1);
+    const hpPct = Math.min(100, Math.round((hp / maxHp) * 100));
+    const barsWrap = document.createElement("div");
+    barsWrap.className = "bar-mini-wrap";
+
+    const hpBar = document.createElement("div");
+    hpBar.className = "bar-mini";
+    const hpFill = document.createElement("div");
+    hpFill.className = "bar-mini-fill";
+    hpFill.style.width = hpPct + "%";
+    hpFill.style.background = isHero ? (hpPct < 30 ? "#ef4444" : (hpPct < 60 ? "#eab308" : "#22c55e")) : (cat === "boss" ? "#e11d48" : "#f97316");
+    const hpTxt = document.createElement("div");
+    hpTxt.className = "bar-mini-text";
+    hpTxt.textContent = "HP " + Math.round(hp) + " / " + Math.round(maxHp) + " (" + hpPct + "%)";
+    hpBar.append(hpFill, hpTxt);
+    barsWrap.appendChild(hpBar);
+
+    const maxMana = numOrNull(selectedUnit.max_mana);
+    if (isHero && maxMana !== null && maxMana > 0) {
+      const mp = Math.max(0, Number(selectedUnit.mana) || 0);
+      const mpPct = Math.min(100, Math.round((mp / maxMana) * 100));
+      const mpBar = document.createElement("div");
+      mpBar.className = "bar-mini";
+      const mpFill = document.createElement("div");
+      mpFill.className = "bar-mini-fill";
+      mpFill.style.width = mpPct + "%";
+      mpFill.style.background = "#0284c7";
+      const mpTxt = document.createElement("div");
+      mpTxt.className = "bar-mini-text";
+      mpTxt.textContent = "MP " + Math.round(mp) + " / " + Math.round(maxMana) + " (" + mpPct + "%)";
+      mpBar.append(mpFill, mpTxt);
+      barsWrap.appendChild(mpBar);
+    }
+    inspectBody.appendChild(barsWrap);
+
+    const grid = document.createElement("div");
+    grid.className = "kv-grid";
+    const ux = numOrNull(selectedUnit.x);
+    const uy = numOrNull(selectedUnit.y);
+    const tgtId = selectedUnit.target_id ? String(selectedUnit.target_id) : "";
+    const tgtUnit = tgtId ? unitById.get(tgtId) : null;
+    const tgtLabel = tgtId ? (tgtUnit && (tgtUnit.name || tgtUnit.unit_name) ? tgtId + " (" + (tgtUnit.name || tgtUnit.unit_name) + ")" : tgtId) : "-";
+    let tgtDistText = "-";
+    if (tgtId && tgtUnit && ux !== null && uy !== null) {
+      const tx = numOrNull(tgtUnit.x), ty = numOrNull(tgtUnit.y);
+      if (tx !== null && ty !== null) tgtDistText = Math.round(Math.hypot(tx - ux, ty - uy)) + " u";
+    }
+    const rows = [
+      ["ID", String(selectedUnit.id || "-")],
+      ["Role", String(selectedUnit.role || "-")],
+      ["State", selectedUnit.alive === false ? "KO" : String(selectedUnit.state || "alive")],
+      ["Pos", (ux !== null && uy !== null) ? (Math.round(ux) + ", " + Math.round(uy)) : "-"],
+      ["Target", tgtLabel + (tgtDistText !== "-" ? (" · " + tgtDistText) : "")]
+    ];
+    if (isHero) {
+      if (selectedUnit.lives !== undefined) rows.push(["Lives", String(selectedUnit.lives) + " ♥"]);
+      if (selectedUnit.gold !== undefined) rows.push(["Gold", fmtInt(selectedUnit.gold) + " g"]);
+    }
+    const actionLbl = selectedUnit.tactic || selectedUnit.last_action || selectedUnit.action;
+    if (actionLbl) rows.push([isHero ? "Last Action" : "Tactic", shortActionLabel(actionLbl)]);
+
+    for (const [k, v] of rows) {
+      const kd = document.createElement("div"); kd.className = "k"; kd.textContent = k;
+      const vd = document.createElement("div"); vd.className = "v"; vd.textContent = String(v); vd.title = String(v);
+      grid.append(kd, vd);
+    }
+    inspectBody.appendChild(grid);
+
+    const reason = selectedUnit.last_reason || (isHero ? selectedUnit.last_action : selectedUnit.tactic);
+    if (reason) {
+      const rb = document.createElement("div");
+      rb.className = "reason-box";
+      rb.textContent = (isHero ? "Reason: " : "AI Action: ") + String(reason);
+      inspectBody.appendChild(rb);
+    }
+
+    if (Array.isArray(selectedUnit.abilities) && selectedUnit.abilities.length > 0) {
+      const lbl = document.createElement("div");
+      lbl.className = "sub-lbl";
+      lbl.textContent = "Abilities";
+      inspectBody.appendChild(lbl);
+      const abWrap = document.createElement("div");
+      abWrap.className = "ab-grid";
+      for (const ab of selectedUnit.abilities) {
+        const chip = document.createElement("span");
+        if (typeof ab === "string") {
+          chip.className = "ab-chip";
+          chip.textContent = ab.replace(/^npc_winter_/, "").replace(/^wc_/, "wc:");
+        } else if (ab && typeof ab === "object") {
+          const cd = Number(ab.cd) || 0;
+          const isReady = ab.ready === true || cd <= 0.05;
+          chip.className = "ab-chip " + (isReady ? "ready" : "cd");
+          const nm = document.createElement("span");
+          nm.textContent = String(ab.name || "ab").replace(/^[a-z_]+_/, (m) => m === "wc_" ? "wc:" : "");
+          nm.title = String(ab.name || "");
+          const cs = document.createElement("span");
+          cs.className = "ab-cd";
+          cs.textContent = isReady ? "RDY" : (cd.toFixed(1) + "s");
+          chip.append(nm, cs);
+        }
+        abWrap.appendChild(chip);
+      }
+      inspectBody.appendChild(abWrap);
+    }
+
+    const addPillSection = (heading, arr, cls) => {
+      if (!Array.isArray(arr) || !arr.length) return;
+      const lbl = document.createElement("div"); lbl.className = "sub-lbl"; lbl.textContent = heading + " (" + arr.length + ")";
+      inspectBody.appendChild(lbl);
+      const strip = document.createElement("div"); strip.className = "pill-strip";
+      for (const x of arr) {
+        const p = document.createElement("span"); p.className = cls; p.textContent = String(x); strip.appendChild(p);
+      }
+      inspectBody.appendChild(strip);
+    };
+    if (isHero) {
+      addPillSection("Active Gifts", selectedUnit.gifts, "pill-gift");
+      addPillSection("Snowflakes", selectedUnit.snowflakes, "pill-flake");
+      addPillSection("Items", selectedUnit.items, "pill-item");
+    }
+  }
+
+  function renderDirectorInspector(f) {
+    const dir = (f && f.director) || {};
+    const d = (f && f.density) || null;
+    const stateStr = String(dir.state || dir.phase || "IDLE").toUpperCase();
+    const intensity = Number.isFinite(Number(dir.intensity)) ? Math.max(0, Math.min(1, Number(dir.intensity))) : 0;
+    const tension = Number.isFinite(Number(dir.tension)) ? Math.max(0, Math.min(1, Number(dir.tension))) : intensity;
+
+    el("dirPhase").textContent = stateStr;
+    if (el("dirMotif")) el("dirMotif").textContent = dir.motif ? String(dir.motif) : "-";
+    if (el("dirTension")) el("dirTension").textContent = tension.toFixed(2);
+    el("dirIntensity").textContent = intensity.toFixed(2);
+    el("dirTokens").textContent = dir.tokens_active !== undefined ? String(dir.tokens_active) : "0";
+    el("curStage").textContent = (f && f.stage) || "-";
+    el("curStage").title = (f && f.stage) || "";
+    el("dirIntensityBar").style.width = (intensity * 100).toFixed(1) + "%";
+
+    const live = d ? (Number(d.live) || 0) : 0;
+    const cap = d ? (Number(d.cap) || 0) : 0;
+    if (el("dirLiveCap")) el("dirLiveCap").textContent = cap > 0 ? (live + " / " + cap) : String(live);
+    if (el("dirTargetLive")) el("dirTargetLive").textContent = dir.target_live !== undefined ? String(dir.target_live) : "-";
+    if (el("dirPrimSum")) el("dirPrimSum").textContent = d ? ((Number(d.primary) || 0) + " / " + (Number(d.summons) || 0)) : "-";
+    if (el("dirPending")) el("dirPending").textContent = d ? String(Number(d.pending) || 0) : "0";
+    if (el("dirSpawnsTick")) el("dirSpawnsTick").textContent = String(Number(dir.spawns_this_tick) || 0);
+    if (el("dirDensityBar")) {
+      const pct = cap > 0 ? Math.min(100, (live / cap) * 100) : 0;
+      el("dirDensityBar").style.width = pct.toFixed(1) + "%";
+    }
+    if (el("dirLastReason")) {
+      el("dirLastReason").textContent = dir.reason ? ("Reason: " + String(dir.reason)) : "No active director reason on this frame.";
+    }
+
+    const logWrap = el("dirLogList");
+    const logCnt = el("dirLogCount");
+    if (logWrap && logCnt) {
+      logWrap.textContent = "";
+      const visible = (state.directorLog || []).filter((e) => e.frameIndex <= state.frameIndex).slice(-24).reverse();
+      logCnt.textContent = String(visible.length);
+      for (const item of visible) {
+        const row = document.createElement("div");
+        row.className = "dir-row";
+        const td = document.createElement("div"); td.style.color = "var(--muted)"; td.textContent = item.t.toFixed(1) + "s";
+        const md = document.createElement("div"); md.textContent = item.state + " [" + item.motif + "] " + item.reason + (item.cap > 0 ? (" (" + item.live + "/" + item.cap + ")") : "");
+        row.append(td, md);
+        row.addEventListener("click", () => {
+          state.playing = false; setFrameIndex(item.frameIndex); updateControlsEnabled();
+        });
+        logWrap.appendChild(row);
+      }
+    }
+  }
+
+  function renderEconomyInspector(f) {
+    const buildsWrap = el("heroBuildsBody");
+    if (buildsWrap) {
+      buildsWrap.textContent = "";
+      const sum = state.trace && state.trace.summary;
+      const heroes = (f && Array.isArray(f.heroes) && f.heroes.length > 0)
+        ? f.heroes
+        : ((sum && Array.isArray(sum.final_build)) ? sum.final_build : []);
+      if (!heroes.length) {
+        const note = document.createElement("div");
+        note.className = "gift-empty-note";
+        note.textContent = "No hero build snapshot on this frame.";
+        buildsWrap.appendChild(note);
+      } else {
+        for (const h of heroes) {
+          const card = document.createElement("div");
+          card.className = "build-card";
+          const hdr = document.createElement("div");
+          hdr.className = "build-card-hdr";
+          const nm = document.createElement("span");
+          nm.textContent = (h.hero || h.name || h.id) + (h.alive === false ? " [KO]" : "");
+          const rt = document.createElement("span");
+          rt.style.color = "#fde68a";
+          rt.textContent = (h.gold !== undefined ? (fmtInt(h.gold) + "g") : "") + (h.lives !== undefined ? (" · " + h.lives + "♥") : "");
+          hdr.append(nm, rt);
+          card.appendChild(hdr);
+          const strip = document.createElement("div");
+          strip.className = "pill-strip";
+          for (const g of (h.gifts || [])) { const s = document.createElement("span"); s.className = "pill-gift"; s.textContent = String(g); strip.appendChild(s); }
+          for (const fl of (h.snowflakes || [])) { const s = document.createElement("span"); s.className = "pill-flake"; s.textContent = String(fl); strip.appendChild(s); }
+          for (const it of (h.items || [])) { const s = document.createElement("span"); s.className = "pill-item"; s.textContent = String(it); strip.appendChild(s); }
+          if (!strip.childNodes.length) {
+            const empty = document.createElement("span"); empty.className = "gift-empty-note"; empty.textContent = "base loadout"; strip.appendChild(empty);
+          }
+          card.appendChild(strip);
+          buildsWrap.appendChild(card);
+        }
+      }
+    }
+
+    const logWrap = el("ecoLogList");
+    const logCnt = el("ecoLogCount");
+    if (logWrap && logCnt) {
+      logWrap.textContent = "";
+      const visible = (state.economyLog || []).slice().reverse().slice(0, 60);
+      logCnt.textContent = String(visible.length);
+      for (const item of visible) {
+        const row = document.createElement("div");
+        row.className = "eco-row eco-" + (item.type === "gift_draft" ? "gift" : item.type);
+        const td = document.createElement("div"); td.style.color = "var(--muted)"; td.textContent = item.t.toFixed(1) + "s";
+        const md = document.createElement("div"); md.textContent = "[" + item.type + "] " + (item.src ? (item.src + ": ") : "") + item.detail;
+        row.append(td, md);
+        row.addEventListener("click", () => {
+          state.playing = false; setFrameIndex(item.frameIndex); updateControlsEnabled();
+        });
+        logWrap.appendChild(row);
+      }
+    }
+  }
+
   function updateSidePanelForFrame() {
     const f = currentFrame();
     if (!f) {
-      el("dirPhase").textContent = "-";
-      el("dirIntensity").textContent = "0.00";
-      el("dirTokens").textContent = "0";
-      el("curStage").textContent = "-";
-      el("dirIntensityBar").style.width = "0%";
+      updateDensityHud(null, 0);
+      renderDirectorInspector(null);
+      renderEconomyInspector(null);
       el("cntHeroes").textContent = "0/0";
       el("cntEnemies").textContent = "0/0";
       el("cntBosses").textContent = "0";
@@ -3273,15 +4125,6 @@
       renderGiftDraftsPanel();
       return;
     }
-
-    const dir = f.director || {};
-    const intensity = Number.isFinite(Number(dir.intensity)) ? Math.max(0, Math.min(1, Number(dir.intensity))) : 0;
-    el("dirPhase").textContent = dir.phase ? String(dir.phase).toUpperCase() : "-";
-    el("dirIntensity").textContent = intensity.toFixed(2);
-    el("dirTokens").textContent = dir.tokens_active !== undefined ? String(dir.tokens_active) : "0";
-    el("curStage").textContent = f.stage || "-";
-    el("curStage").title = f.stage || "";
-    el("dirIntensityBar").style.width = (intensity * 100).toFixed(1) + "%";
 
     let heroAlive = 0, heroTotal = 0;
     let enemyAlive = 0, enemyTotal = 0;
@@ -3293,31 +4136,34 @@
       unitById.set(u.id, u);
       if (u.id === state.selectedUnitId) selectedUnit = u;
       const alive = u.alive !== false;
-      if (u.team === "hero") {
+      if (u.team === "hero" && u.state !== "tamed") {
         heroTotal++;
         if (alive) heroAlive++;
       } else {
         enemyTotal++;
         if (alive) {
           enemyAlive++;
-          if (String(u.role || "").toLowerCase() === "boss") bossAlive++;
+          if (String(u.role || "").toLowerCase() === "boss" || String(u.category || "").toLowerCase() === "boss") bossAlive++;
         }
       }
     }
+
+    updateDensityHud(f, enemyAlive);
+    renderDirectorInspector(f);
+    renderEconomyInspector(f);
 
     el("cntHeroes").textContent = heroAlive + "/" + heroTotal;
     el("cntEnemies").textContent = enemyAlive + "/" + enemyTotal;
     el("cntBosses").textContent = String(bossAlive);
     el("cntHazards").textContent = String(f.hazards.length);
 
-    // Enhanced selected unit inspector
     const inspectBody = el("inspectBody");
     const selClear = el("selClear");
     inspectBody.textContent = "";
     if (!state.selectedUnitId) {
       selClear.style.display = "none";
       inspectBody.style.color = "var(--muted)";
-      inspectBody.textContent = "Click any unit on the canvas to inspect state.";
+      inspectBody.textContent = "Click any hero or enemy on the canvas to inspect state.";
     } else if (!selectedUnit) {
       selClear.style.display = "inline";
       inspectBody.style.color = "var(--muted)";
@@ -3325,73 +4171,7 @@
     } else {
       selClear.style.display = "inline";
       inspectBody.style.color = "var(--text)";
-      const grid = document.createElement("div");
-      grid.className = "kv-grid";
-      const ux = numOrNull(selectedUnit.x);
-      const uy = numOrNull(selectedUnit.y);
-      const hp = numOrNull(selectedUnit.hp);
-      const maxHp = numOrNull(selectedUnit.max_hp);
-      const hpText = (hp !== null && maxHp !== null && maxHp > 0)
-        ? (Math.round(hp) + " / " + Math.round(maxHp) + " (" + Math.round((hp / maxHp) * 100) + "%)")
-        : ((hp !== null ? Math.round(hp) : "—") + " / " + (maxHp !== null ? Math.round(maxHp) : "—"));
-      const mana = numOrNull(selectedUnit.mana);
-      const maxMana = numOrNull(selectedUnit.max_mana);
-      const manaText = (mana !== null || maxMana !== null)
-        ? ((mana !== null ? Math.round(mana) : "0") + " / " + (maxMana !== null ? Math.round(maxMana) : "0"))
-        : "-";
-      const posText = (ux !== null && uy !== null)
-        ? (Math.round(ux) + ", " + Math.round(uy))
-        : "-";
-
-      const tgtId = selectedUnit.target_id !== undefined && selectedUnit.target_id !== null && selectedUnit.target_id !== ""
-        ? String(selectedUnit.target_id)
-        : "";
-      const tgtUnit = tgtId ? unitById.get(tgtId) : null;
-      const tgtLabel = tgtId
-        ? (tgtUnit && tgtUnit.name ? tgtId + " (" + tgtUnit.name + ")" : tgtId)
-        : "-";
-      let tgtDistText = "-";
-      if (tgtId) {
-        if (!tgtUnit) {
-          tgtDistText = "not in frame";
-        } else {
-          const tx = numOrNull(tgtUnit.x);
-          const ty = numOrNull(tgtUnit.y);
-          if (ux !== null && uy !== null && tx !== null && ty !== null) {
-            tgtDistText = Math.round(Math.hypot(tx - ux, ty - uy)) + " u";
-          }
-        }
-      }
-
-      const rows = [
-        ["ID", selectedUnit.id !== undefined && selectedUnit.id !== null ? String(selectedUnit.id) : "-"],
-        ["Name", selectedUnit.name ? String(selectedUnit.name) : "-"],
-        ["Team", selectedUnit.team ? String(selectedUnit.team) : "-"],
-        ["Role", selectedUnit.role ? String(selectedUnit.role) : "-"],
-        ["Alive", selectedUnit.alive === false ? "NO" : "YES"],
-        ["HP", hpText],
-        ["Mana", manaText],
-        ["Pos", posText],
-        ["Target ID", tgtLabel],
-        ["Target Dist", tgtDistText],
-        ["Action", shortActionLabel(selectedUnit.action)]
-      ];
-      const mtx = numOrNull(selectedUnit.tx);
-      const mty = numOrNull(selectedUnit.ty);
-      if (mtx !== null && mty !== null && ux !== null && uy !== null) {
-        rows.push(["Move Goal", Math.round(mtx) + ", " + Math.round(mty) + " (" + Math.round(Math.hypot(mtx - ux, mty - uy)) + " u)"]);
-      }
-      for (const [k, v] of rows) {
-        const kd = document.createElement("div");
-        kd.className = "k";
-        kd.textContent = k;
-        const vd = document.createElement("div");
-        vd.className = "v";
-        vd.textContent = String(v);
-        vd.title = String(v);
-        grid.append(kd, vd);
-      }
-      inspectBody.appendChild(grid);
+      renderUnitInspectorRich(inspectBody, selectedUnit, unitById);
     }
 
     // Recent events up to current frame (newest first, capped at 30)
@@ -3653,6 +4433,96 @@
     ctx.restore();
   }
 
+  function drawWaveFlashes(tr, f) {
+    if (!toggles.waves || !toggles.waves.checked) return;
+    const nowT = f.t;
+    const active = (state.waveFlashes || []).filter((wf) => nowT >= wf.t && (nowT - wf.t) <= 1.8);
+    if (!active.length) return;
+    const latest = active[active.length - 1];
+    const age = nowT - latest.t;
+    const alpha = Math.max(0, 1 - age / 1.8);
+    const l = tr.toScreenX(-state.arena.court_half);
+    const r = tr.toScreenX(state.arena.court_half);
+    const t = tr.toScreenY(state.arena.court_half);
+    const b = tr.toScreenY(-state.arena.court_half);
+    ctx.save();
+    ctx.strokeStyle = "rgba(250, 204, 21, " + (alpha * 0.72).toFixed(3) + ")";
+    ctx.lineWidth = 2 + alpha * 4;
+    ctx.strokeRect(l, t, r - l, b - t);
+    ctx.font = "bold 12px monospace";
+    ctx.fillStyle = "rgba(254, 240, 138, " + alpha.toFixed(3) + ")";
+    ctx.textAlign = "center";
+    ctx.fillText("WAVE " + latest.label, (l + r) * 0.5, t + 20);
+    ctx.restore();
+  }
+
+  function drawProjectiles(tr, projectiles) {
+    if (!toggles.projectiles || !toggles.projectiles.checked || !Array.isArray(projectiles) || !projectiles.length) return;
+    ctx.save();
+    for (const p of projectiles) {
+      const wx = Number(p.x) || 0;
+      const wy = Number(p.y) || 0;
+      const sx = tr.toScreenX(wx);
+      const sy = tr.toScreenY(wy);
+      const kind = String(p.kind || "proj");
+      const isOrb = kind === "wc_orb" || kind === "puck_illusory_orb";
+      const isHero = p.team === "hero";
+      const color = isOrb ? "#e879f9" : (isHero ? "#38bdf8" : "#fb923c");
+
+      if (isOrb) {
+        const rad = Math.max(12, (Number(p.r) || 225) * tr.scale);
+        ctx.fillStyle = "rgba(232, 121, 249, 0.14)";
+        ctx.strokeStyle = "rgba(232, 121, 249, 0.85)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = "bold 10px monospace";
+        ctx.fillStyle = "#f5d0fe";
+        ctx.textAlign = "center";
+        ctx.fillText("ORB", sx, sy - 6);
+      }
+
+      if (Number.isFinite(Number(p.target_x)) && Number.isFinite(Number(p.target_y))) {
+        const ex = tr.toScreenX(Number(p.target_x));
+        const ey = tr.toScreenY(Number(p.target_y));
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = isOrb ? 2.2 : 1.2;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      } else if (Number.isFinite(Number(p.vx)) && Number.isFinite(Number(p.vy))) {
+        const vx = Number(p.vx), vy = Number(p.vy);
+        const mag = Math.hypot(vx, vy);
+        if (mag > 1) {
+          const trail = Math.min(260, mag * 0.35);
+          const ex = tr.toScreenX(wx + (vx / mag) * trail);
+          const ey = tr.toScreenY(wy + (vy / mag) * trail);
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = 0.72;
+          ctx.lineWidth = isOrb ? 2.6 : 1.4;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+
+      ctx.fillStyle = isOrb ? "#f5d0fe" : color;
+      ctx.beginPath();
+      ctx.arc(sx, sy, isOrb ? 5.5 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function draw() {
     const tr = getTransform();
     ctx.clearRect(0, 0, tr.w, tr.h);
@@ -3661,6 +4531,7 @@
     const f = currentFrame();
     if (!f) return;
 
+    drawWaveFlashes(tr, f);
     drawHazards(tr, f.hazards);
 
     const unitById = new Map();
@@ -3752,10 +4623,15 @@
     for (const u of aliveUnits) {
       const sx = tr.toScreenX(Number(u.x) || 0);
       const sy = tr.toScreenY(Number(u.y) || 0);
-      const isHero = u.team === "hero";
+      const isHero = u.team === "hero" && u.state !== "tamed";
+      const isTamed = u.state === "tamed";
       const role = String(u.role || "").toLowerCase();
-      const isBoss = role === "boss";
-      const r = Math.max(isBoss ? 12 : (isHero ? 8 : 6), getUnitRadiusWorld(u) * tr.scale);
+      const cat = String(u.category || (role === "boss" ? "boss" : (role === "captain" ? "captain" : "small"))).toLowerCase();
+      const isBoss = role === "boss" || cat === "boss";
+      const isCaptain = role === "captain" || cat === "captain";
+      const isMedium = cat === "medium";
+      const isSummon = cat === "boss_summon";
+      const r = Math.max(isBoss ? 13 : (isCaptain ? 9 : (isHero ? 8.5 : (isMedium ? 6.5 : 5))), getUnitRadiusWorld(u) * tr.scale);
       const color = getUnitColor(u);
       const selected = u.id === state.selectedUnitId;
       const hovered = u.id === state.hoveredUnitId;
@@ -3771,26 +4647,57 @@
         ctx.restore();
       }
 
-      // Boss outer crimson ring
+      // Boss outer crimson ring + crown spikes
       if (isBoss) {
         ctx.save();
-        ctx.strokeStyle = "rgba(244, 63, 94, 0.55)";
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "rgba(244, 63, 94, 0.65)";
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
         ctx.arc(sx, sy, r + 4, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.fillStyle = "#fde047";
+        const cyTop = sy - r - 2;
+        ctx.beginPath();
+        ctx.moveTo(sx - 7, cyTop);
+        ctx.lineTo(sx - 7, cyTop - 7);
+        ctx.lineTo(sx - 3, cyTop - 3);
+        ctx.lineTo(sx, cyTop - 8);
+        ctx.lineTo(sx + 3, cyTop - 3);
+        ctx.lineTo(sx + 7, cyTop - 7);
+        ctx.lineTo(sx + 7, cyTop);
+        ctx.closePath();
+        ctx.fill();
         ctx.restore();
       }
 
-      // Main unit body
+      // Main unit body differentiated by category (small / medium / captain / boss / boss_summon / tamed)
       ctx.save();
-      ctx.fillStyle = isHero ? "#082f49" : color;
-      ctx.strokeStyle = isHero ? "#38bdf8" : (isBoss ? "#ffe4e6" : "#0b1118");
-      ctx.lineWidth = isHero ? 2.2 : (isBoss ? 2.2 : 1.5);
+      ctx.fillStyle = isHero ? "#082f49" : (isTamed ? "#064e3b" : color);
+      ctx.strokeStyle = isHero ? "#38bdf8" : (isTamed ? "#34d399" : (isBoss ? "#ffe4e6" : (isCaptain ? "#fecaca" : "#0b1118")));
+      ctx.lineWidth = isHero ? 2.2 : (isBoss ? 2.2 : (isCaptain ? 2.0 : 1.3));
+      if (isSummon) ctx.setLineDash([3, 2]);
       ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      if (isCaptain) {
+        for (let k = 0; k < 6; k++) {
+          const ang = (Math.PI / 3) * k - Math.PI / 6;
+          const px = sx + Math.cos(ang) * r;
+          const py = sy + Math.sin(ang) * r;
+          if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      } else if (isMedium && !isHero) {
+        const d = r * 1.15;
+        ctx.moveTo(sx, sy - d);
+        ctx.lineTo(sx + d, sy);
+        ctx.lineTo(sx, sy + d);
+        ctx.lineTo(sx - d, sy);
+        ctx.closePath();
+      } else {
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      }
       ctx.fill();
       ctx.stroke();
+      ctx.setLineDash([]);
 
       // Inner dot for hero clarity or captain diamond
       if (isHero) {
@@ -3798,10 +4705,10 @@
         ctx.beginPath();
         ctx.arc(sx, sy, Math.max(2.5, r * 0.42), 0, Math.PI * 2);
         ctx.fill();
-      } else if (role === "captain" || isBoss) {
+      } else if (isCaptain || isBoss) {
         ctx.strokeStyle = "#fff1f2";
         ctx.lineWidth = 1.4;
-        const d = Math.max(3, r * 0.48);
+        const d = Math.max(3, r * 0.45);
         ctx.beginPath();
         ctx.moveTo(sx, sy - d);
         ctx.lineTo(sx + d, sy);
@@ -3864,6 +4771,9 @@
         ctx.restore();
       }
     }
+
+    // Pass 4: Projectiles (including Puck wc_orb trajectories)
+    drawProjectiles(tr, f.projectiles);
 
     // Highlight selected unit -> target distance vector
     if (state.selectedUnitId && unitById.has(state.selectedUnitId)) {
@@ -6603,8 +7513,11 @@
 
     if (loadableKeys.length > 0) {
       el("bundledDemosBar").classList.remove("hidden");
-      // Prefer richest demo trace on initial open without auto-playing.
+      // Prefer newest Act I Pkg 9 continuous demo on initial open without auto-playing.
       const preferredOrder = [
+        "demo_act1_v1_classic_puck",
+        "demo_act1_v2_core_pkg9",
+        "demo_act1_v4_control_pkg9",
         "demo_stage8_fullstack_all6_ai",
         "demo_stage7_18hero_campaign",
         "demo_stage5_full_campaign",
@@ -7021,6 +7934,35 @@
     ev.target.value = "";
   });
 
+  el("inspTabUnit").addEventListener("click", () => setInspectorTab("unit"));
+  el("inspTabDirector").addEventListener("click", () => setInspectorTab("director"));
+  el("inspTabEconomy").addEventListener("click", () => setInspectorTab("economy"));
+
+  el("btnLoadDemoAct1Classic").addEventListener("click", () => {
+    fetchJsonArtifact(
+      "/artifacts/demo_act1_v1_classic_puck.json",
+      (data, url) => loadTraceObject(data, url, "act1_classic"),
+      showError,
+      "'Load Trace JSON'"
+    );
+  });
+  el("btnLoadDemoAct1Core").addEventListener("click", () => {
+    fetchJsonArtifact(
+      "/artifacts/demo_act1_v2_core_pkg9.json",
+      (data, url) => loadTraceObject(data, url, "act1_core"),
+      showError,
+      "'Load Trace JSON'"
+    );
+  });
+  el("btnLoadDemoAct1Control").addEventListener("click", () => {
+    fetchJsonArtifact(
+      "/artifacts/demo_act1_v4_control_pkg9.json",
+      (data, url) => loadTraceObject(data, url, "act1_control"),
+      showError,
+      "'Load Trace JSON'"
+    );
+  });
+
   el("btnLoadDemoStage8").addEventListener("click", () => {
     fetchJsonArtifact(
       "/artifacts/demo_stage8_fullstack_all6_ai.json",
@@ -7410,6 +8352,7 @@
       const rect = canvas.getBoundingClientRect();
       const hit = pickUnitAtScreen(ev.clientX - rect.left, ev.clientY - rect.top);
       state.selectedUnitId = hit ? hit.id : null;
+      if (hit) setInspectorTab("unit");
       updateSidePanelForFrame();
       draw();
     }

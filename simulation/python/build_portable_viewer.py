@@ -26,8 +26,11 @@ DEFAULT_MAX_MB = 11.4  # Strictly < 12.0 MB decimal (11.95 MB) and < 12.0 MiB bi
 
 # Canonical demo traces checked in simulation/artifacts/ (then simulation/runs/).
 DEMO_TRACE_SPECS: tuple[tuple[str, str], ...] = (
-    ("demo_baseline_trace.json", "Baseline HordeAI"),
-    ("demo_run_trace.json", "Trained HordeAI (Lua)"),
+    ("demo_act1_v1_classic_puck.json", "Act I Pkg9: Classic (Puck Orb/Jaunt)"),
+    ("demo_act1_v2_core_pkg9.json", "Act I Pkg9: Core (Drow/Io/Pudge/Sven)"),
+    ("demo_act1_v4_control_pkg9.json", "Act I Pkg9: Control (Chen/ES/Bat/Lich)"),
+    ("demo_baseline_trace.json", "Baseline HordeAI (Pkg8c)"),
+    ("demo_run_trace.json", "Trained HordeAI (Lua, Pkg8c)"),
     ("demo_stage4_scripted.json", "Stage 4 Release Campaign (Scripted Heroes)"),
     ("demo_stage4_trained_heroes.json", "Stage 4 Release Campaign (Trained Heroes)"),
     ("demo_stage5_full_campaign.json", "Stage 5 Full Act I-III Campaign (Economy + NPCs + Duels + Mirrors)"),
@@ -35,13 +38,15 @@ DEMO_TRACE_SPECS: tuple[tuple[str, str], ...] = (
     ("demo_stage8_fullstack_all6_ai.json", "Stage 8 Full-Stack All-6-AI Release Campaign"),
 )
 
-# Keep Stage 1-4 traces unsubsampled in portable_data.js; subsample newer campaign traces first.
+# Keep Stage 1-4 traces and Act I Pkg9 showcase demos unsubsampled as long as budget permits;
+# subsample bulky Stage 5-8 campaign traces first.
 PROTECTED_UNSUBSAMPLED_TRACES: frozenset[str] = frozenset(
     {
+        "demo_act1_v1_classic_puck.json",
+        "demo_act1_v2_core_pkg9.json",
+        "demo_act1_v4_control_pkg9.json",
         "demo_baseline_trace.json",
         "demo_run_trace.json",
-        "demo_stage4_scripted.json",
-        "demo_stage4_trained_heroes.json",
     }
 )
 
@@ -508,9 +513,12 @@ def build_readme_text(
         "2. Дважды кликните index.html в любом современном браузере (Chrome, Edge, Firefox, Safari).\n"
         "   Python, LuaJIT, Steam и Dota 2 НЕ требуются — всё работает локально через file:// без ошибок CORS.\n"
         "3. Вкладки:\n"
-        "   - Arena View: 2D-реплей 7 встроенных демо (включая All-6-AI Full Stack с чипами\n"
-        "     состояния всех 6 AI-моделей), панель Gift Drafts & Hero Builds (3×3 драфт, бейдж TRANSFORM),\n"
-        "     инспектор юнитов и лог событий. Можно перетаскивать любые JSON-трейсы из traces/.\n"
+        "   - Arena View: 2D-реплей 10 встроенных демо, включая 3 непрерывных прогона Act I Package 9\n"
+        "     (Classic/Puck Orb+Jaunt, Core Drow/Io/Pudge/Sven, Control Chen/ES/Bat/Lich) с живым\n"
+        "     Density HUD, траекториями снарядов (вкл. wc_orb), вспышками волн, категориями врагов,\n"
+        "     переходами Wolf->Evac->Rest->Ghost->Evac->Rest->Trolls->Evac->Rest->Ogre Duo,\n"
+        "     и вкладками инспектора Unit / Director / Economy (способности с CD, предметы, дары, снежинки).\n"
+        "     Также доступны сравнительные демо Package 8c и drag-and-drop любых JSON из traces/.\n"
         "   - Training & Eval: 10 панелей метрик — HordeAI, Allied Heroes (MAPPO + Gift Draft),\n"
         "     Evaluation Report (A0..A8, sim-to-real, throughput), Co-Evolution, AI Director v2 PPO,\n"
         "     MirrorCopies v2 (18/18), GreevilAI v2 CTDE MAPPO, 18-Hero Gen-2 unseen eval,\n"
@@ -524,9 +532,12 @@ def build_readme_text(
         "2. Double-click index.html in any modern browser (Windows / macOS / Linux).\n"
         "   ZERO Python, LuaJIT, Steam, or Dota 2 installation is required (works 100% offline via file://).\n"
         "3. Tabs:\n"
-        "   - Arena View: interactive 2D replay across 7 Bundled Demos (including All-6-AI Full Stack\n"
-        "     with active ai_stack status chips), Gift Drafts & Hero Builds sidebar, unit inspector,\n"
-        "     and event timeline. Drag-and-drop any JSON file from traces/ or elsewhere.\n"
+        "   - Arena View: interactive 2D replay across 10 Bundled Demos including 3 continuous Act I\n"
+        "     Package 9 playthroughs (Classic/Puck Orb+Jaunt, Core Drow/Io/Pudge/Sven, Control Chen/ES/Bat/Lich)\n"
+        "     with live Density HUD, projectile trajectories (incl. wc_orb), wave flashes, enemy category\n"
+        "     shapes, clickable stage timeline ribbon, and Unit / Director / Economy inspector tabs\n"
+        "     (abilities/CDs, items, gifts, snowflakes, Director motif/state/tension/density, shop log).\n"
+        "     Package 8c comparison demos remain accessible; drag-and-drop any JSON from traces/.\n"
         "   - Training & Eval: 10 metrics panels — HordeAI & Allied Heroes learning curves,\n"
         "     baseline vs trained evaluation (A0..A8, sim-to-real, throughput), Co-Evolution,\n"
         "     AI Director v2 PPO, MirrorCopies v2 (18/18), GreevilAI v2 CTDE MAPPO,\n"

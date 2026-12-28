@@ -373,12 +373,161 @@ local function unitTraceId(u)
     if not u then return nil end
     local idx = u.entindex and u:entindex() or 0
     if u.IsRealHero and u:IsRealHero() then
-        return "h_" .. tostring(u:GetPlayerOwnerID())
+        local pid = u.GetPlayerOwnerID and u:GetPlayerOwnerID() or -1
+        if pid >= 0 then
+            return "h_" .. tostring(pid)
+        end
+        return "mc_" .. tostring(idx)
     end
     if u.boss then
         return "b_" .. tostring(idx)
     end
     return "e_" .. tostring(idx)
+end
+
+local function floorInt(v)
+    if type(v) ~= "number" or v ~= v then return 0 end
+    return math.floor(v + 0.5)
+end
+
+local function collectHeroSnowflakeIds(runtime, pid)
+    local out = {}
+    local seen = {}
+    local M = runtime and runtime.modules
+    local items = M and M.Snowflakes and M.Snowflakes.playerItems and M.Snowflakes.playerItems[pid]
+    if type(items) == "table" then
+        local keys = {}
+        for k in pairs(items) do keys[#keys + 1] = k end
+        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        for _, k in ipairs(keys) do
+            local rec = items[k]
+            if type(rec) == "table" and type(rec.sockets) == "table" then
+                for _, sock in ipairs(rec.sockets) do
+                    if type(sock) == "table" then
+                        local sid = sock.flakeId and tostring(sock.flakeId)
+                            or (sock.defect and ("defect:" .. tostring(sock.defect)) or nil)
+                        if sid and sid ~= "" and not seen[sid] then
+                            seen[sid] = true
+                            out[#out + 1] = sid
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function collectHeroGiftIds(runtime, pid)
+    local out = {}
+    local M = runtime and runtime.modules
+    local mg = runtime and runtime.heroGifts and runtime.heroGifts[pid]
+    if mg and type(mg.on) == "table" then
+        local prefix = tostring(mg.kind or "hero") .. "_g"
+        for s = 1, 4 do
+            if mg.on[s] == 1 then
+                out[#out + 1] = prefix .. tostring(s)
+            end
+        end
+    end
+    if M and M.CommonGifts and type(M.CommonGifts.listActive) == "function" then
+        local okC, listC = pcall(M.CommonGifts.listActive, pid)
+        if okC and type(listC) == "table" then
+            local cids = {}
+            for _, g in ipairs(listC) do
+                local gid = type(g) == "table" and (g.id or g.key or g.name) or g
+                if gid ~= nil and tostring(gid) ~= "" then
+                    cids[#cids + 1] = "c:" .. tostring(gid)
+                end
+            end
+            table.sort(cids)
+            for i = 1, #cids do out[#out + 1] = cids[i] end
+        end
+    end
+    return out
+end
+
+local function collectHeroItems(h)
+    local out = {}
+    if h and h.GetItemInSlot then
+        for s = 0, 8 do
+            local it = h:GetItemInSlot(s)
+            if it and (not it.IsNull or not it:IsNull()) then
+                local nm = it.GetAbilityName and it:GetAbilityName() or tostring(it._name or "")
+                if nm ~= "" then
+                    out[#out + 1] = nm:gsub("^item_", "")
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function collectHeroAbilities(h, compact)
+    local out = {}
+    if h and h.GetAbilityCount and h.GetAbilityByIndex then
+        local cnt = h:GetAbilityCount()
+        for i = 0, cnt - 1 do
+            local ab = h:GetAbilityByIndex(i)
+            if ab and (not ab.IsNull or not ab:IsNull()) then
+                local hidden = ab.IsHidden and ab:IsHidden() == true
+                local nm = ab.GetAbilityName and ab:GetAbilityName() or ""
+                if (not hidden) and nm ~= "" and nm ~= "generic_hidden" then
+                    local rem = ab.GetCooldownTimeRemaining and (tonumber(ab:GetCooldownTimeRemaining()) or 0) or 0
+                    local maxCd = ab.GetCooldown and (tonumber(ab:GetCooldown()) or 0) or 0
+                    local ready = (ab.IsFullyCastable and ab:IsFullyCastable() == true) or false
+                    local row = {
+                        name = nm,
+                        cd = round1(math.max(0, rem)),
+                    }
+                    if (not compact) or maxCd > 0 then row.max_cd = round1(math.max(0, maxCd)) end
+                    if (not compact) or ready then row.ready = ready end
+                    out[#out + 1] = row
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function inferEnemyCategory(u)
+    if not u then return "small" end
+    if u.wcCategory and tostring(u.wcCategory) ~= "" then
+        return tostring(u.wcCategory)
+    end
+    if u.boss then return "boss" end
+    local role = inferRole(u)
+    if role == "captain" then return "captain" end
+    if u.tags then
+        if u.tags.summon == true or u.tags.split == true then return "boss_summon" end
+    end
+    if role == "caster" or role == "support" then return "medium" end
+    return "small"
+end
+
+local function collectEnemyAbilities(u)
+    local out = {}
+    if not (u and u.GetAbilityCount and u.GetAbilityByIndex) then return out end
+    local cnt = math.min(8, u:GetAbilityCount() or 0)
+    for i = 0, cnt - 1 do
+        local ab = u:GetAbilityByIndex(i)
+        if ab and (not ab.IsNull or not ab:IsNull()) then
+            local nm = ab.GetAbilityName and ab:GetAbilityName() or ""
+            if nm ~= "" and nm ~= "generic_hidden" then
+                out[#out + 1] = nm
+            end
+        end
+    end
+    return out
+end
+
+local function isEnemyTamed(u)
+    if not isValid(u) then return false end
+    if u.wcTamed then return true end
+    if u.GetTeamNumber and u:GetTeamNumber() == DOTA_TEAM_GOODGUYS and not (u.IsRealHero and u:IsRealHero()) then
+        return true
+    end
+    return false
 end
 
 local function inferRole(u)
@@ -482,53 +631,171 @@ local function checkEnemyOutOfBounds(runtime)
     return nil
 end
 
-local function collectFrame(runtime, elapsed, stageName, pendingEvents, bridge)
+local function collectFrame(runtime, elapsed, stageName, pendingEvents, bridge, traceOpts)
+    traceOpts = traceOpts or {}
+    local includeLegacyUnits = (traceOpts.omitUnits ~= true)
     local snap = runtime:getWorldSnapshot(false)
     local tel = (snap and snap.telemetry) or {}
     local aiDir = runtime.aiDirector
     local hordeSummary = runtime.manager and runtime.manager.hordeAI and runtime.manager.hordeAI:getSummary() or {}
+    local dens = runtime.getDensityTelemetry and runtime:getDensityTelemetry() or {}
+    local M = runtime.modules
+    local rs = runtime.runState
 
-    local units = {}
+    local curSpawnedTotal = (tonumber(dens.primarySpawned) or 0) + (tonumber(dens.summonedSpawned) or 0)
+    local prevSpawnedTotal = traceOpts.prevSpawnedTotal or curSpawnedTotal
+    local spawnsThisTick = math.max(0, curSpawnedTotal - prevSpawnedTotal)
+    traceOpts.prevSpawnedTotal = curSpawnedTotal
+
+    local lastDec = nil
+    if aiDir and type(aiDir.decisionLog) == "table" and #aiDir.decisionLog > 0 then
+        lastDec = aiDir.decisionLog[#aiDir.decisionLog]
+    end
+    local dirState = (aiDir and aiDir.pacingState) or "IDLE"
+    local dirMotif = (aiDir and aiDir.motif) or nil
+    local dirIntensity = round3(tonumber(tel.intensity) or 0)
+    local dirReason = (type(lastDec) == "table" and (lastDec.reason or lastDec.kind)) or nil
+    local dirTargetLive = (dens.actProfile and tonumber(dens.actProfile.waveSizeTarget)) or tonumber(dens.liveCap) or 0
+    if dirState == "CREST" or dirState == "PRESSURE" then
+        dirTargetLive = tonumber(dens.liveCap) or dirTargetLive
+    elseif dirState == "EASE" or dirState == "RESPITE" then
+        dirTargetLive = math.floor((tonumber(dens.liveCap) or 0) * 0.55)
+    elseif dirState == "BUILD" or dirState == "BUILD_UP" then
+        dirTargetLive = math.floor((tonumber(dens.liveCap) or 0) * 0.8)
+    end
+
+    local units = includeLegacyUnits and {} or nil
+    local heroes = {}
+    local enemies = {}
+    local unitPosByName = {}
+    local unitTeamByName = {}
+    local unitIdByRef = {}
+
     for pid = 0, 3 do
         local h = runtime.team and runtime.team[pid]
         if isValid(h) then
+            local hid = "h_" .. tostring(pid)
             local p = getPos(h)
             local tgt = h:GetAttackTarget() or h.wcBotTarget
             local goal = h._moveGoal
-            units[#units + 1] = {
-                id = unitTraceId(h),
+            local alive = isAlive(h)
+            local lives = (M and M.Run and M.Run.hearts and rs) and (tonumber(M.Run.hearts(rs, pid)) or 0) or 0
+            local gold = h.GetGold and floorInt(h:GetGold()) or 0
+            local lastAction = h.wcBotAction or (alive and "IDLE" or "KO")
+            local lastReason = h.wcBotReason or lastAction
+            local uname = h.GetUnitName and h:GetUnitName() or shortUnitName(h)
+            unitPosByName[uname] = p
+            unitTeamByName[uname] = "hero"
+            unitIdByRef[h] = hid
+
+            local hItems = collectHeroItems(h)
+            local hGifts = collectHeroGiftIds(runtime, pid)
+            local hFlakes = collectHeroSnowflakeIds(runtime, pid)
+            local hEntry = {
+                id = hid,
                 name = shortUnitName(h),
-                team = "hero",
-                role = "hero",
-                alive = isAlive(h),
-                x = round1(p.x),
-                y = round1(p.y),
-                hp = round1(h:GetHealth()),
-                max_hp = round1(h:GetMaxHealth()),
-                mana = round1(h:GetMana()),
-                max_mana = round1(h:GetMaxMana()),
+                alive = alive,
+                x = floorInt(p.x),
+                y = floorInt(p.y),
+                hp = floorInt(h:GetHealth()),
+                max_hp = floorInt(h:GetMaxHealth()),
+                mana = floorInt(h:GetMana()),
+                max_mana = floorInt(h:GetMaxMana()),
                 target_id = (tgt and isValid(tgt)) and unitTraceId(tgt) or nil,
-                action = h.wcBotAction or (isAlive(h) and "IDLE" or "KO"),
-                tx = goal and round1(goal.x) or nil,
-                ty = goal and round1(goal.y) or nil,
+                tx = goal and floorInt(goal.x) or nil,
+                ty = goal and floorInt(goal.y) or nil,
+                gold = gold,
+                lives = lives,
+                abilities = json.array(collectHeroAbilities(h, not includeLegacyUnits)),
+                last_action = lastAction,
             }
+            if includeLegacyUnits or #hItems > 0 then hEntry.items = json.array(hItems) end
+            if includeLegacyUnits or #hGifts > 0 then hEntry.gifts = json.array(hGifts) end
+            if includeLegacyUnits or #hFlakes > 0 then hEntry.snowflakes = json.array(hFlakes) end
+            if includeLegacyUnits or (lastReason ~= nil and lastReason ~= lastAction) then
+                hEntry.last_reason = lastReason
+            end
+            if includeLegacyUnits then
+                hEntry.tactic = lastAction
+            end
+            heroes[#heroes + 1] = hEntry
+
+            if units then
+                units[#units + 1] = {
+                    id = hid,
+                    name = shortUnitName(h),
+                    team = "hero",
+                    role = "hero",
+                    alive = alive,
+                    x = round1(p.x),
+                    y = round1(p.y),
+                    hp = round1(h:GetHealth()),
+                    max_hp = round1(h:GetMaxHealth()),
+                    mana = round1(h:GetMana()),
+                    max_mana = round1(h:GetMaxMana()),
+                    target_id = (tgt and isValid(tgt)) and unitTraceId(tgt) or nil,
+                    action = lastAction,
+                    tx = goal and round1(goal.x) or nil,
+                    ty = goal and round1(goal.y) or nil,
+                }
+            end
         end
     end
 
     local foes = (runtime.modules and runtime.modules.Arena and runtime.modules.Arena.foes) or {}
-    for i = 1, #foes do
-        local u = foes[i]
-        if isValid(u) then
-            local p = getPos(u)
-            local role = inferRole(u)
-            local tgt = (u.GetAttackTarget and u:GetAttackTarget()) or u.wcAiTarget
-            local goal = u._moveGoal
+    local seenEnIds = {}
+    local function pushEnemyUnit(u, forceTamed)
+        if not isValid(u) then return end
+        local eidx = u.entindex and u:entindex() or u
+        if seenEnIds[eidx] then return end
+        seenEnIds[eidx] = true
+        local alive = isAlive(u)
+        local p = getPos(u)
+        local role = inferRole(u)
+        local cat = inferEnemyCategory(u)
+        local tgt = (u.GetAttackTarget and u:GetAttackTarget()) or u.wcAiTarget
+        local goal = u._moveGoal
+        local uid = unitTraceId(u)
+        local tactic = u.wcAiActionLabel or u.wcAiTactic or u.wcTactic or (u.boss and (u.wcBusy and "BOSS_CAST" or "BOSS_ATK") or "IDLE")
+        local uname = u.GetUnitName and u:GetUnitName() or shortUnitName(u)
+        local tamed = forceTamed or isEnemyTamed(u)
+        if alive then
+            unitPosByName[uname] = p
+            unitTeamByName[uname] = tamed and "hero" or "enemy"
+            unitIdByRef[u] = uid
+            local enState = tamed and "tamed" or (u.wcBusy and "casting" or (u.IsStunned and u:IsStunned() and "stunned" or nil))
+            local enEntry = {
+                id = uid,
+                unit_name = uname,
+                category = cat,
+                role = role,
+                x = floorInt(p.x),
+                y = floorInt(p.y),
+                hp = floorInt(u:GetHealth()),
+                max_hp = floorInt(u:GetMaxHealth()),
+                target_id = (tgt and isValid(tgt)) and unitTraceId(tgt) or nil,
+                tactic = tamed and (u.wcChenState or "FOLLOW") or tactic,
+            }
+            if enState then enEntry.state = enState end
+            if cat == "boss" or cat == "captain" or cat == "medium" then
+                local abs = collectEnemyAbilities(u)
+                if #abs > 0 then enEntry.abilities = json.array(abs) end
+            end
+            if tamed then enEntry.team = "hero" end
+            if goal and (cat == "boss" or cat == "captain") then
+                enEntry.tx = floorInt(goal.x)
+                enEntry.ty = floorInt(goal.y)
+            end
+            enemies[#enemies + 1] = enEntry
+        end
+
+        if units and not forceTamed then
             units[#units + 1] = {
-                id = unitTraceId(u),
+                id = uid,
                 name = shortUnitName(u),
                 team = "enemy",
                 role = role,
-                alive = isAlive(u),
+                alive = alive,
                 x = round1(p.x),
                 y = round1(p.y),
                 hp = round1(u:GetHealth()),
@@ -542,8 +809,24 @@ local function collectFrame(runtime, elapsed, stageName, pendingEvents, bridge)
             }
         end
     end
+    for i = 1, #foes do
+        pushEnemyUnit(foes[i], false)
+    end
+    -- Include Chen's tamed creeps stored in heroGifts[pid].flock (removed from Arena.foes by winter/chen.lua:166)
+    for pid = 0, 3 do
+        local mg = runtime.heroGifts and runtime.heroGifts[pid]
+        if mg and type(mg.flock) == "table" then
+            for fu in pairs(mg.flock) do
+                pushEnemyUnit(fu, true)
+            end
+        end
+    end
 
-    table.sort(units, function(a, b) return a.id < b.id end)
+    table.sort(heroes, function(a, b) return a.id < b.id end)
+    table.sort(enemies, function(a, b) return a.id < b.id end)
+    if units then
+        table.sort(units, function(a, b) return a.id < b.id end)
+    end
 
     local hazards = {}
     for _, hz in ipairs((snap and snap.hazards) or {}) do
@@ -559,9 +842,9 @@ local function collectFrame(runtime, elapsed, stageName, pendingEvents, bridge)
                 id = tostring(hz.id or "hz"),
                 kind = tostring(hz.kind or "hazard"),
                 team = team,
-                x = round1(hz.pos.x),
-                y = round1(hz.pos.y),
-                radius = round1(hz.radius),
+                x = floorInt(hz.pos.x),
+                y = floorInt(hz.pos.y),
+                radius = floorInt(hz.radius),
             }
         end
     end
@@ -571,18 +854,95 @@ local function collectFrame(runtime, elapsed, stageName, pendingEvents, bridge)
         return a.y < b.y
     end)
 
+    -- Compact active projectiles (tracking + linear + Puck wc_orb!)
+    local projectiles = {}
+    local projRaw = runtime.getProjectileTelemetry and runtime:getProjectileTelemetry() or { tracking = {}, linear = {} }
+    local maxProj = traceOpts.maxProjectiles or 48
+    for _, tp in ipairs(projRaw.tracking or {}) do
+        if #projectiles >= maxProj then break end
+        local tPos = tp.target and unitPosByName[tp.target] or nil
+        local sTeam = (tp.source and unitTeamByName[tp.source]) or "enemy"
+        local kind = tp.ability and tostring(tp.ability) or "attack"
+        projectiles[#projectiles + 1] = {
+            id = "t_" .. tostring(tp.id or #projectiles),
+            kind = kind,
+            owner = tp.source and tp.source:gsub("^npc_dota_hero_", ""):gsub("^npc_winter_", "") or nil,
+            team = sTeam,
+            x = floorInt(tp.x),
+            y = floorInt(tp.y),
+            r = 16,
+            target_x = tPos and floorInt(tPos.x) or nil,
+            target_y = tPos and floorInt(tPos.y) or nil,
+        }
+    end
+    for _, lp in ipairs(projRaw.linear or {}) do
+        if #projectiles >= maxProj then break end
+        local sTeam = (lp.source and unitTeamByName[lp.source]) or "enemy"
+        local kind = lp.ability and tostring(lp.ability) or "linear"
+        projectiles[#projectiles + 1] = {
+            id = "l_" .. tostring(lp.id or #projectiles),
+            kind = kind,
+            owner = lp.source and lp.source:gsub("^npc_dota_hero_", ""):gsub("^npc_winter_", "") or nil,
+            team = sTeam,
+            x = floorInt(lp.x),
+            y = floorInt(lp.y),
+            vx = floorInt(lp.vx),
+            vy = floorInt(lp.vy),
+            r = floorInt(math.max(12, tonumber(lp.radius) or 40)),
+        }
+    end
+    -- Include Puck's custom wc_orb explicitly if active in modifier_winter_gifts
+    for pid = 0, 3 do
+        local mg = runtime.heroGifts and runtime.heroGifts[pid]
+        if mg and mg.kind == "puck" and mg.orb and not mg.orb.cancelled and mg.orb.p then
+            local vel = mg.orb.v or mg.orb.dir
+            projectiles[#projectiles + 1] = {
+                id = "orb_" .. tostring(pid),
+                kind = "wc_orb",
+                owner = "puck",
+                team = "hero",
+                x = floorInt(mg.orb.p.x),
+                y = floorInt(mg.orb.p.y),
+                vx = vel and floorInt((vel.x or 0) * ((mg.orb.v and 1) or (tonumber(mg.orb.speed) or 650))) or nil,
+                vy = vel and floorInt((vel.y or 0) * ((mg.orb.v and 1) or (tonumber(mg.orb.speed) or 650))) or nil,
+                r = 225,
+            }
+        end
+    end
+
     local frame = {
         t = round2(elapsed),
         stage = stageName,
+        density = {
+            act = tonumber(dens.act) or 1,
+            mode = tostring(dens.densityMode or "pkg9"),
+            live = tonumber(dens.liveEnemies) or #enemies,
+            cap = tonumber(dens.liveCap) or 80,
+            primary = tonumber(dens.primarySpawned) or 0,
+            summons = tonumber(dens.summonedSpawned) or 0,
+            pending = tonumber(dens.pendingSpawns) or 0,
+            peak = tonumber(dens.peakLiveEnemies) or #enemies,
+        },
         director = {
-            phase = (aiDir and aiDir.pacingState) or "IDLE",
-            intensity = round3(tonumber(tel.intensity) or 0),
+            phase = dirState,
+            state = dirState,
+            motif = dirMotif,
+            tension = dirIntensity,
+            intensity = dirIntensity,
+            target_live = dirTargetLive,
+            reason = dirReason,
+            spawns_this_tick = spawnsThisTick,
             tokens_active = tonumber(hordeSummary.activeTokens) or 0,
         },
-        units = json.array(units),
+        heroes = json.array(heroes),
+        enemies = json.array(enemies),
+        projectiles = json.array(projectiles),
         hazards = json.array(hazards),
         events = json.array(pendingEvents or {}),
     }
+    if units then
+        frame.units = json.array(units)
+    end
     return frame
 end
 
@@ -717,13 +1077,14 @@ function SimRunner.run(opts)
     local economyPolicyPath = (opts.economyPolicyPath and #tostring(opts.economyPolicyPath) > 0) and tostring(opts.economyPolicyPath) or (SIM_LUA .. "/exported_economy_policy.lua")
     local strategy = tostring(opts.heroStrategy or opts.strategy or "balanced")
     local recordTrace = opts.recordTrace ~= false
-    local frameDt = 0.2
+    local act1Campaign = opts.act1Campaign == true
+    local fullCampaign = (not act1Campaign) and (opts.fullCampaign == true)
+    local releaseCampaign = act1Campaign or fullCampaign or (opts.releaseCampaign == true)
+    local frameDt = tonumber(opts.frameDt) or (act1Campaign and 0.45 or 0.2)
     local stepDt = 0.1
-    local trollsDuration = tonumber(opts.trollsDuration) or 35.0
+    local trollsDuration = tonumber(opts.normalDuration) or tonumber(opts.trollsDuration) or (act1Campaign and 25.0 or 35.0)
     local maxStageTime = tonumber(opts.maxStageTime) or 120.0
     local noProgressLimit = tonumber(opts.noProgressLimit) or 18.0
-    local fullCampaign = opts.fullCampaign == true
-    local releaseCampaign = (opts.releaseCampaign == true) or fullCampaign
     local singleScenarioRaw = (not releaseCampaign and opts.scenario and #tostring(opts.scenario) > 0) and tostring(opts.scenario) or nil
     local singleScenario = singleScenarioRaw and (ENCOUNTER_DISPLAY[singleScenarioRaw] or singleScenarioRaw) or nil
 
@@ -852,7 +1213,24 @@ function SimRunner.run(opts)
     -- Build deterministic stage plan
     local stagePlan = {}
     local stages = {}
-    if fullCampaign then
+    if act1Campaign then
+        -- Owner Mandate §9 exact continuous Act I sequence:
+        -- Draft 1 -> wolf -> evac_wolf -> rest_normal -> ghost -> evac_ghost -> rest_normal
+        --         -> trolls -> evac_trolls -> rest_normal -> ogre_duo
+        stagePlan = {
+            { kind = "fight", id = "wolf", isBoss = false, budgetIdx = 1, act = 1, normalIdx = 1 },
+            { kind = "evacuation", id = "evac_wolf", act = 1, normalIdx = 1 },
+            { kind = "rest_normal", id = "rest_normal", dur = 1.2, act = 1, normalIdx = 1 },
+            { kind = "fight", id = "ghost", isBoss = false, budgetIdx = 2, act = 1, normalIdx = 2 },
+            { kind = "evacuation", id = "evac_ghost", act = 1, normalIdx = 2 },
+            { kind = "rest_normal", id = "rest_normal", dur = 1.2, act = 1, normalIdx = 2 },
+            { kind = "fight", id = "trolls", isBoss = false, budgetIdx = 3, act = 1, normalIdx = 3 },
+            { kind = "evacuation", id = "evac_trolls", act = 1, normalIdx = 3 },
+            { kind = "rest_normal", id = "rest_normal", dur = 1.2, act = 1, normalIdx = 3 },
+            { kind = "fight", id = "ogre_duo", isBoss = true, budgetIdx = 4, act = 1, normalIdx = 3 },
+        }
+        stages = { "wolf", "evac_wolf", "rest_normal", "ghost", "evac_ghost", "rest_normal", "trolls", "evac_trolls", "rest_normal", "ogre_duo" }
+    elseif fullCampaign then
         -- Full 14-stage Act I -> Act II -> Act III playthrough from real winter/progression.lua!
         local camp = runtime.modules.Progression.buildCampaign(runtime.modules.RNG.stream("director"))
         local list = (camp and camp.stages) or {}
@@ -1054,11 +1432,30 @@ function SimRunner.run(opts)
     local lastProgressKills = 0
     local lastProgressHeroDeaths = 0
     local bestDistSinceProgress = math.huge
-    local oobSince = nil
-    local emptyActiveSince = nil
     local totalTicks = 0
     local bridgeRewardAccum = 0
-    local bridgeSteps = 0
+
+    local liveTel = {
+        traceOpts = {
+            omitUnits = act1Campaign,
+            prevSpawnedTotal = 0,
+            maxProjectiles = act1Campaign and 36 or 48,
+        },
+        peakGlobal = 0,
+        peakByStage = {},
+        puckOrbCasts = 0,
+        puckJauntDisplacements = 0,
+        chenTamedSmallMedium = 0,
+        chenTamedIllegal = 0,
+        seenTamedEnts = {},
+        prevHeroPos = {},
+        prevHeroAbCd = {},
+        prevHeroItemCd = {},
+        lastCastEvAt = {},
+        oobSince = nil,
+        emptyActiveSince = nil,
+        softlockInjected = false,
+    }
 
     local function resetProgress()
         local stats = runtime.adapter.getStats()
@@ -1067,14 +1464,116 @@ function SimRunner.run(opts)
         lastProgressKills = runtime.enemyKills or 0
         lastProgressHeroDeaths = runtime.heroDeaths or 0
         bestDistSinceProgress = meanHeroEnemyDistance(runtime) or math.huge
-        oobSince = nil
-        emptyActiveSince = nil
+        liveTel.oobSince = nil
+        liveTel.emptyActiveSince = nil
+    end
+
+    function liveTel.track()
+        local densNow = runtime.getDensityTelemetry and runtime:getDensityTelemetry() or nil
+        if densNow then
+            local liveNow = tonumber(densNow.liveEnemies) or 0
+            local peakNow = tonumber(densNow.peakLiveEnemies) or liveNow
+            if peakNow > liveTel.peakGlobal then liveTel.peakGlobal = peakNow end
+            if curStage and curStage.kind == "fight" then
+                if peakNow > (liveTel.peakByStage[stageName] or 0) then
+                    liveTel.peakByStage[stageName] = peakNow
+                end
+            end
+        end
+        for pid = 0, 3 do
+            local h = runtime.team and runtime.team[pid]
+            if isValid(h) and isAlive(h) then
+                local p = getPos(h)
+                local hname = shortUnitName(h)
+                local prevP = liveTel.prevHeroPos[pid]
+                if hname == "puck" and prevP then
+                    local disp = dist2D(prevP, p)
+                    if disp >= 180 then
+                        liveTel.puckJauntDisplacements = liveTel.puckJauntDisplacements + 1
+                        emitEvent("cast", "h_" .. tostring(pid), string.format("wc_jaunt disp=%.0fu", disp))
+                    end
+                end
+                liveTel.prevHeroPos[pid] = { x = p.x, y = p.y, z = p.z }
+
+                -- Detect hero ability casts via cooldown jump
+                liveTel.prevHeroAbCd[pid] = liveTel.prevHeroAbCd[pid] or {}
+                if h.GetAbilityCount and h.GetAbilityByIndex then
+                    for i = 0, h:GetAbilityCount() - 1 do
+                        local ab = h:GetAbilityByIndex(i)
+                        if ab and (not ab.IsNull or not ab:IsNull()) and ab.GetAbilityName and ab.GetCooldownTimeRemaining then
+                            local nm = ab:GetAbilityName()
+                            local rem = tonumber(ab:GetCooldownTimeRemaining()) or 0
+                            local prev = liveTel.prevHeroAbCd[pid][nm] or 0
+                            if rem > 0.35 and prev <= 0.1 then
+                                if nm == "wc_orb" or nm == "puck_illusory_orb" then
+                                    liveTel.puckOrbCasts = liveTel.puckOrbCasts + 1
+                                end
+                                local k = tostring(pid) .. ":" .. nm
+                                if (not liveTel.lastCastEvAt[k]) or (elapsed - liveTel.lastCastEvAt[k]) >= 1.2 then
+                                    liveTel.lastCastEvAt[k] = elapsed
+                                    emitEvent("cast", "h_" .. tostring(pid), nm)
+                                end
+                            end
+                            liveTel.prevHeroAbCd[pid][nm] = rem
+                        end
+                    end
+                end
+
+                -- Detect active item uses via cooldown jump
+                liveTel.prevHeroItemCd[pid] = liveTel.prevHeroItemCd[pid] or {}
+                if h.GetItemInSlot then
+                    for s = 0, 5 do
+                        local it = h:GetItemInSlot(s)
+                        if it and (not it.IsNull or not it:IsNull()) and it.GetAbilityName and it.GetCooldownTimeRemaining then
+                            local nm = it:GetAbilityName()
+                            local rem = tonumber(it:GetCooldownTimeRemaining()) or 0
+                            local prev = liveTel.prevHeroItemCd[pid][nm] or 0
+                            if rem > 0.35 and prev <= 0.1 then
+                                emitEvent("item", "h_" .. tostring(pid), nm:gsub("^item_", ""))
+                            end
+                            liveTel.prevHeroItemCd[pid][nm] = rem
+                        end
+                    end
+                end
+            else
+                liveTel.prevHeroPos[pid] = nil
+            end
+        end
+
+        -- Track Chen tames & verify zero bosses/captains ever tamed (check Arena.foes AND heroGifts[pid].flock!)
+        local function checkTamed(u, keyFallback)
+            if not (isValid(u) and isEnemyTamed(u)) then return end
+            local eidx = u.entindex and u:entindex() or keyFallback
+            if liveTel.seenTamedEnts[eidx] then return end
+            liveTel.seenTamedEnts[eidx] = true
+            local cat = inferEnemyCategory(u)
+            local un = u.GetUnitName and u:GetUnitName() or shortUnitName(u)
+            if cat == "boss" or cat == "captain" or cat == "boss_summon" or u.boss then
+                liveTel.chenTamedIllegal = liveTel.chenTamedIllegal + 1
+                emitEvent("warn", unitTraceId(u), "ILLEGAL_TAME:" .. tostring(un) .. " (" .. cat .. ")")
+            else
+                liveTel.chenTamedSmallMedium = liveTel.chenTamedSmallMedium + 1
+                emitEvent("phase", unitTraceId(u), "tamed " .. tostring(un) .. " (" .. cat .. ")")
+            end
+        end
+        local foes = (runtime.modules and runtime.modules.Arena and runtime.modules.Arena.foes) or {}
+        for i = 1, #foes do
+            checkTamed(foes[i], i)
+        end
+        for pid = 0, 3 do
+            local mg = runtime.heroGifts and runtime.heroGifts[pid]
+            if mg and type(mg.flock) == "table" then
+                for fu in pairs(mg.flock) do
+                    checkTamed(fu, fu)
+                end
+            end
+        end
     end
 
     local function snapshotFrame(force)
         if not force and elapsed < nextFrameAt - 1e-6 then return end
         nextFrameAt = elapsed + frameDt
-        local frame = collectFrame(runtime, elapsed, stageName, pendingEvents, bridge)
+        local frame = collectFrame(runtime, elapsed, stageName, pendingEvents, bridge, liveTel.traceOpts)
         pendingEvents = {}
         -- Update deterministic replay hash even when trace frames aren't kept in memory
         local frameJson = json.encode(frame)
@@ -1206,7 +1705,7 @@ function SimRunner.run(opts)
                 local gained = awardRestEconomy(runtime, killRatio, lastBudgetIdx, releaseCampaign, fightDeaths)
                 goldAwarded = goldAwarded + gained
                 outcome = "VICTORY"
-                outcomeReason = releaseCampaign and "release_campaign_cleared" or ("scenario_cleared:" .. stageName)
+                outcomeReason = act1Campaign and "act1_campaign_cleared" or (releaseCampaign and "release_campaign_cleared" or ("scenario_cleared:" .. stageName))
                 emitEvent("stage", "victory", stageName .. " cleared! +" .. tostring(gained) .. "g")
             else
                 outcome = "VICTORY"
@@ -1313,17 +1812,16 @@ function SimRunner.run(opts)
     attachStageAIBridges(curStage, elapsed)
     resetProgress()
 
-    -- Optional synthetic softlock injector for --test-softlock
-    local softlockInjected = false
+    -- Optional synthetic softlock injector for --test-softlock (state stored in liveTel)
 
     local function runOneStep()
         totalTicks = totalTicks + 1
         local okTick, errTick = xpcall(function()
             if curStage.kind == "fight" then
-                if opts.injectSoftlock and stageName == "trolls" and not softlockInjected then
+                if opts.injectSoftlock and stageName == "trolls" and not liveTel.softlockInjected then
                     local _, aliveEnNow = countAliveForces(runtime)
                     if aliveEnNow > 0 then
-                        softlockInjected = true
+                        liveTel.softlockInjected = true
                         local foes = runtime.modules.Arena.foes or {}
                         for i = 1, #foes do
                             local u = foes[i]
@@ -1353,6 +1851,7 @@ function SimRunner.run(opts)
                 stepHeroes(stepDt)
                 local now = runtime:tick(stepDt)
                 elapsed = elapsed + stepDt
+                liveTel.track()
 
                 -- Optional AI Director v2 PPO live pacing step (normal fights only, before evacuation/reinf cancel, 2.0s cadence)
                 if directorBridge and directorBridge._attached and (not curStage.isBoss) and (not reinfCancelled) and elapsed >= nextDirectorDecisionAt - 1e-6 then
@@ -1374,7 +1873,6 @@ function SimRunner.run(opts)
                     bridge:stepRewardAndCollect(runtime, { includeDeadThisStep = true })
                     local bm = bridge:getEpisodeMetrics()
                     bridgeRewardAccum = bm.total_reward or 0
-                    bridgeSteps = bm.decisions or 0
                 end
 
                 if processRevivesAndWipe(now) then
@@ -1414,15 +1912,15 @@ function SimRunner.run(opts)
                 -- Check enemy stuck outside walkable map
                 local oobUnit, oobPos = checkEnemyOutOfBounds(runtime)
                 if oobUnit then
-                    oobSince = oobSince or elapsed
-                    if (elapsed - oobSince) >= 2.0 then
+                    liveTel.oobSince = liveTel.oobSince or elapsed
+                    if (elapsed - liveTel.oobSince) >= 2.0 then
                         outcome = "SOFTLOCK_HANG"
                         outcomeReason = "enemy_unreachable_oob:" .. shortUnitName(oobUnit) .. "@" .. math.floor(oobPos.x) .. "," .. math.floor(oobPos.y)
                         emitEvent("softlock", unitTraceId(oobUnit), outcomeReason)
                         return
                     end
                 else
-                    oobSince = nil
+                    liveTel.oobSince = nil
                 end
 
                 -- Stage completion checks
@@ -1459,15 +1957,15 @@ function SimRunner.run(opts)
                         enterNextStageAfterFight(stageKills)
                         return
                     elseif (not reinfActive) and aliveEnemies == 0 and pending == 0 then
-                        emptyActiveSince = emptyActiveSince or elapsed
-                        if (elapsed - emptyActiveSince) > 10.0 then
+                        liveTel.emptyActiveSince = liveTel.emptyActiveSince or elapsed
+                        if (elapsed - liveTel.emptyActiveSince) > 10.0 then
                             outcome = "SOFTLOCK_HANG"
                             outcomeReason = "encounter_empty_not_completing"
                             emitEvent("hang", stageName, outcomeReason)
                             return
                         end
                     else
-                        emptyActiveSince = nil
+                        liveTel.emptyActiveSince = nil
                     end
                 else
                     if runtime.manager:isComplete() then
@@ -1477,15 +1975,15 @@ function SimRunner.run(opts)
                         return
                     end
                     if aliveEnemies == 0 and pending == 0 then
-                        emptyActiveSince = emptyActiveSince or elapsed
-                        if (elapsed - emptyActiveSince) > 10.0 then
+                        liveTel.emptyActiveSince = liveTel.emptyActiveSince or elapsed
+                        if (elapsed - liveTel.emptyActiveSince) > 10.0 then
                             outcome = "SOFTLOCK_HANG"
                             outcomeReason = "boss_dead_encounter_not_completing"
                             emitEvent("hang", stageName, outcomeReason)
                             return
                         end
                     else
-                        emptyActiveSince = nil
+                        liveTel.emptyActiveSince = nil
                     end
                 end
 
@@ -1561,7 +2059,7 @@ function SimRunner.run(opts)
                         reinfCancelled = false
                         stageKillsAtStart = runtime.enemyKills or 0
                         stageDeathsAtStart = runtime.heroDeaths or 0
-                        runtime:startEncounter(curStage.id)
+                        runtime:startEncounter(curStage.id, { act = curStage.act or opts.act or 1 })
                         resetCombatBridgesForNextStage()
                         attachStageAIBridges(curStage, elapsed)
                         emitEvent("stage", stageName, (curStage.isBoss and "Boss encounter started!" or "Encounter started!"))
@@ -1618,7 +2116,7 @@ function SimRunner.run(opts)
                         reinfCancelled = false
                         stageKillsAtStart = runtime.enemyKills or 0
                         stageDeathsAtStart = runtime.heroDeaths or 0
-                        runtime:startEncounter(curStage.id)
+                        runtime:startEncounter(curStage.id, { act = curStage.act or opts.act or 1 })
                         resetCombatBridgesForNextStage()
                         attachStageAIBridges(curStage, elapsed)
                         emitEvent("stage", stageName, (curStage.isBoss and "Boss encounter started!" or "Encounter started!"))
@@ -1669,6 +2167,25 @@ function SimRunner.run(opts)
     bridge:detach()
     if heroBridge then heroBridge:detach() end
 
+    local finalBuild = {}
+    for pid = 0, 3 do
+        local h = runtime.team and runtime.team[pid]
+        if isValid(h) then
+            finalBuild[#finalBuild + 1] = {
+                id = "h_" .. tostring(pid),
+                hero = shortUnitName(h),
+                alive = isAlive(h),
+                hp = floorInt(h:GetHealth()),
+                max_hp = floorInt(h:GetMaxHealth()),
+                gold = h.GetGold and floorInt(h:GetGold()) or 0,
+                lives = (runtime.modules and runtime.modules.Run and runtime.modules.Run.hearts and runtime.runState) and (tonumber(runtime.modules.Run.hearts(runtime.runState, pid)) or 0) or 0,
+                items = json.array(collectHeroItems(h)),
+                gifts = json.array(collectHeroGiftIds(runtime, pid)),
+                snowflakes = json.array(collectHeroSnowflakeIds(runtime, pid)),
+            }
+        end
+    end
+
     local replayHash = hasher:hex()
     local summary = {
         outcome = outcome,
@@ -1676,6 +2193,13 @@ function SimRunner.run(opts)
         duration_s = round2(elapsed),
         replay_hash = replayHash,
         stages = json.array(stages),
+        peak_live_enemies = liveTel.peakGlobal,
+        peak_live_by_stage = liveTel.peakByStage,
+        puck_orb_casts = liveTel.puckOrbCasts,
+        puck_jaunt_displacements = liveTel.puckJauntDisplacements,
+        chen_tamed_small_medium = liveTel.chenTamedSmallMedium,
+        chen_tamed_illegal = liveTel.chenTamedIllegal,
+        final_build = json.array(finalBuild),
         total_ticks = totalTicks,
         hero_deaths = runtime.heroDeaths or 0,
         enemy_kills = runtime.enemyKills or 0,
@@ -1726,10 +2250,15 @@ function SimRunner.run(opts)
             economy_decisions = economyDecisionsTotal,
         },
     }
+    if act1Campaign then
+        summary.act1_completed = (outcome == "VICTORY")
+    end
 
     local trace = {
         meta = {
-            mode = releaseCampaign and "release_campaign" or (singleScenario and "scenario" or "demo"),
+            mode = act1Campaign and "act1_campaign" or (releaseCampaign and "release_campaign" or (singleScenario and "scenario" or "demo")),
+            act = act1Campaign and 1 or (opts.act or 1),
+            frame_dt = frameDt,
             seed = seed,
             policy = policyMode,
             horde_policy = policyMode,
@@ -1782,12 +2311,15 @@ local function parseArgs(argv)
         giftMode = nil,
         scenario = nil,
         releaseCampaign = false,
+        act1Campaign = false,
         densityMode = "pkg9",
         act = 1,
         orderCadence = 0.2,
         out = ROOT .. "/simulation/artifacts/demo_run_trace.json",
         episodes = 3,
-        trollsDuration = 35.0,
+        trollsDuration = nil,
+        normalDuration = nil,
+        frameDt = nil,
         maxStageTime = 120.0,
     }
     local i = 1
@@ -1799,6 +2331,7 @@ local function parseArgs(argv)
         elseif a == "--benchmark" then opts.mode = "benchmark"
         elseif a == "--release-campaign" then opts.releaseCampaign = true
         elseif a == "--full-campaign" then opts.fullCampaign = true; opts.releaseCampaign = true
+        elseif a == "--act1-campaign" then opts.act1Campaign = true; opts.releaseCampaign = true; opts.act = 1
         elseif a == "--scenario" and argv[i + 1] then opts.scenario = argv[i + 1]; i = i + 1
         elseif a == "--team-preset" and argv[i + 1] then opts.teamPreset = argv[i + 1]; i = i + 1
         elseif a == "--heroes" and argv[i + 1] then opts.heroes = argv[i + 1]; i = i + 1
@@ -1823,6 +2356,8 @@ local function parseArgs(argv)
         elseif a == "--order-cadence" and argv[i + 1] then opts.orderCadence = tonumber(argv[i + 1]) or 0.2; i = i + 1
         elseif a == "--episodes" and argv[i + 1] then opts.episodes = math.max(1, tonumber(argv[i + 1]) or 3); i = i + 1
         elseif a == "--trolls-duration" and argv[i + 1] then opts.trollsDuration = tonumber(argv[i + 1]) or 35.0; i = i + 1
+        elseif a == "--normal-duration" and argv[i + 1] then opts.normalDuration = tonumber(argv[i + 1]) or 28.0; i = i + 1
+        elseif a == "--frame-dt" and argv[i + 1] then opts.frameDt = tonumber(argv[i + 1]) or 0.2; i = i + 1
         elseif a == "--max-stage-time" and argv[i + 1] then opts.maxStageTime = tonumber(argv[i + 1]) or 120.0; i = i + 1
         end
         i = i + 1
@@ -1859,10 +2394,13 @@ if isMainScript() then
         scenario = opts.scenario,
         releaseCampaign = opts.releaseCampaign,
         fullCampaign = opts.fullCampaign,
+        act1Campaign = opts.act1Campaign,
         densityMode = opts.densityMode,
         act = opts.act,
         orderCadence = opts.orderCadence,
         trollsDuration = opts.trollsDuration,
+        normalDuration = opts.normalDuration,
+        frameDt = opts.frameDt,
         maxStageTime = opts.maxStageTime,
     }
     if opts.mode == "demo" then
@@ -1876,12 +2414,14 @@ if isMainScript() then
         fh:write(json.encode(trace))
         fh:close()
         print(string.format(
-            "[SIM][DEMO] outcome=%s (%s) dur=%.2fs frames=%d hash=%s kills=%d hero_deaths=%d dmg=%.1f gold=%d orphans=%d orders=%d hero_casts=%d drafts=%d wipes=%d revives=%d runtime_errors=%d wall=%.2fs out=%s",
+            "[SIM][DEMO] outcome=%s (%s) dur=%.2fs frames=%d hash=%s kills=%d hero_deaths=%d dmg=%.1f gold=%d orphans=%d orders=%d hero_casts=%d drafts=%d wipes=%d revives=%d peak_live=%d orb=%d jaunt=%d tamed_ok=%d tamed_bad=%d runtime_errors=%d wall=%.2fs out=%s",
             summary.outcome, summary.outcome_reason, summary.duration_s, #trace.frames,
             summary.replay_hash, summary.enemy_kills, summary.hero_deaths, summary.total_damage_dealt,
             summary.gold_awarded, summary.orphans_after_rest, summary.orders_sent, summary.hero_casts_sent,
-            #(summary.gift_drafts or {}), summary.wipes or 0, summary.revives or 0, summary.runtime_errors or 0,
-            wall, opts.out
+            #(summary.gift_drafts or {}), summary.wipes or 0, summary.revives or 0,
+            summary.peak_live_enemies or 0, summary.puck_orb_casts or 0, summary.puck_jaunt_displacements or 0,
+            summary.chen_tamed_small_medium or 0, summary.chen_tamed_illegal or 0,
+            summary.runtime_errors or 0, wall, opts.out
         ))
         local abParts = {}
         for k, v in pairs(botSum.casts_by_ability or {}) do
