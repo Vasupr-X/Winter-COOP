@@ -641,9 +641,9 @@ local function runSuite()
   Second.sync(giftsMod)
   assert(giftsMod.msSwap == true and nativeMs:IsHidden() and not msSwapAb:IsHidden() and msSwapAb:GetLevel() == 2,
    "Second.sync must swap drow_ranger_multishot -> wc_drow_slide_multishot with synced level")
-  assert(msSwapAb:GetChannelTime() == 2.5, "wc_drow_slide_multishot must report 2.5s channel time")
-  assert(msSwapAb:GetCooldown(2) == 21 and msSwapAb:GetManaCost(2) == 85 and msSwapAb:GetCastRange(nil, nil) == 0,
-   "wc_drow_slide_multishot must delegate GetCooldown/GetManaCost/GetCastRange to native drow_ranger_multishot")
+  assert(msSwapAb:GetChannelTime() == 1.75, "wc_drow_slide_multishot must report 1.75s native duration")
+  assert(msSwapAb:GetCooldown(2) == 21 and msSwapAb:GetManaCost(2) == 85 and msSwapAb:GetCastRange(nil, nil) == 1000,
+   "wc_drow_slide_multishot must delegate GetCooldown/GetManaCost and expose cast range 1000")
 
   -- Techies wcJump token isolation inside shared wc_cursor listener
   sdrow.wcJump = { id = "tech_tok", dest = makeVec(0, 0, 0), aimed = false }
@@ -701,15 +701,15 @@ local function runSuite()
   assert(#linearProjectiles == 8, "Wave 2 (at 0.85s) must bring total projectiles to 8, got " .. #linearProjectiles)
   assert(linearProjectiles[5].vVelocity.y > 1000, "Wave 2 projectiles must fire along steered +Y direction")
 
-  -- Finish waves 3 & 4 over full 2.5s channel
-  for _ = 1, 50 do
+  -- Finish native 3rd wave over full 1.75s steered slide (3 waves x 4 arrows = 12 projectiles)
+  for _ = 1, 35 do
    advance(0.03, 0.03, { sdrow })
    msSwapAb:OnChannelThink(0.03)
    local alive = activeFxCount() - 1
    if alive > maxTrailAlive then maxTrailAlive = alive end
   end
-  assert(#linearProjectiles == 16, "Full 2.5s steered Multishot must fire 4 waves x 4 arrows = 16 projectiles, got " .. #linearProjectiles)
-  assert(maxTrailAlive <= 6, "Steered Multishot trail FX must stay capped <= 6, got " .. tostring(maxTrailAlive))
+  assert(#linearProjectiles == 12, "Full 1.75s steered Multishot must fire 3 native waves x 4 arrows = 12 projectiles, got " .. #linearProjectiles)
+  assert(maxTrailAlive >= 1 and maxTrailAlive <= 21, "Steered Multishot continuous trail FX must stay capped <= 21 (1 follow + 20 patches), got " .. tostring(maxTrailAlive))
 
   -- Test OnProjectileHit_ExtraData: physical damage, per-wave dedup, Frost Arrows slow+stack, NO Marksmanship consume!
   local w1a1 = linearProjectiles[1].ExtraData
@@ -733,14 +733,16 @@ local function runSuite()
   assert(giftsMod.marks[markedFoe] ~= nil and D.bonus(giftsMod, markedFoe) == 400,
    "Steered Multishot MUST NEVER consume or clear 500% Marksmanship marks")
 
-  -- Natural OnChannelFinish cleans up wc_aim, wcDrowAim, sound, modifier, trail FX
-  local activeToken = sdrow.wcDrowAim.token
-  msSwapAb:OnChannelFinish(false)
+  -- Natural completion cleans up wc_aim, wcDrowAim, sound, modifier, trail FX
+  local activeToken = sdrow.wcDrowAim and sdrow.wcDrowAim.token
+  if activeToken then
+   msSwapAb:OnChannelFinish(false)
+  end
   assert(sdrow.wcDrowAim == nil and sdrow.wcDrowSlideSession == nil and not sdrow:HasModifier("modifier_wc_drow_slide") and sdrow._hmc == nil,
-   "OnChannelFinish must clear aim, session, modifier, and HMC")
+   "Completion/OnChannelFinish must clear aim, session, modifier, and HMC")
   local lastEv = sentPlayerEvents[#sentPlayerEvents]
-  assert(lastEv and lastEv.name == "wc_aim" and lastEv.payload.active == 0 and lastEv.payload.token == activeToken,
-   "OnChannelFinish must send wc_aim active=0 with matching token")
+  assert(lastEv and lastEv.name == "wc_aim" and lastEv.payload.active == 0 and (not activeToken or lastEv.payload.token == activeToken),
+   "Completion/OnChannelFinish must send wc_aim active=0 with matching token")
   local stoppedChannel = false
   for _, s in ipairs(sdrow._soundsStopped) do if s == "Hero_DrowRanger.Multishot.Channel" then stoppedChannel = true end end
   assert(stoppedChannel, "OnChannelFinish must stop channel sound")
@@ -877,9 +879,9 @@ local function runSuite()
   end
   local expectedSegs = cfg.segments + 6
   assert(sawBurst, "Wall creation must pop tusk_ice_shards_ground_burst.vpcf")
-  assert(shardModelCount == 0 and shardBaseCount == 0 and shardCrystalCount == expectedSegs,
-   "Expected verified shardCrystal alone on all 23 segments without broken shardBase/duplicate model FX (got " .. shardModelCount .. "/" .. shardBaseCount .. "/" .. shardCrystalCount .. ")")
-  assert(activeFxCount() == expectedSegs, "Expected 23 persistent shardCrystal FX alive, got " .. activeFxCount())
+  assert(shardModelCount == 1 and shardBaseCount == 1 and shardCrystalCount == expectedSegs,
+   "Expected native Tusk Ice Shards VFX (1 model + 1 base + 23 crystal, got " .. shardModelCount .. "/" .. shardBaseCount .. "/" .. shardCrystalCount .. ")")
+  assert(activeFxCount() == expectedSegs + 2, "Expected 25 persistent Ice Shards FX alive (base + model + 23 crystal), got " .. activeFxCount())
   advance(cfg.wallTime + 0.5, 0.05)
   for _, mdl in ipairs(createdUnits) do assert(mdl._removed, "All wall models must be removed on expiry") end
   for _, b in ipairs(spawnedBlocks) do assert(b._removed, "All blockers must be removed on expiry") end

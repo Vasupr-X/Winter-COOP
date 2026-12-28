@@ -19,11 +19,15 @@ function Y.precache(ctx)
  PrecacheModel("models/props_frostivus/frostivus_snowman.vmdl",ctx)
  PrecacheModel("models/particle/snowball.vmdl",ctx)
  PrecacheModel("models/heroes/crystal_maiden/crystal_maiden_ice.vmdl",ctx)
+ PrecacheModel("models/particle/ice_shards.vmdl",ctx)
  PrecacheResource("particle","particles/econ/events/frostivus/frostivus_snowman_cast.vpcf",ctx)
  PrecacheResource("particle","particles/hw_fx/snowball_summon_aoe_snow_burst.vpcf",ctx)
+ PrecacheResource("particle","particles/generic_gameplay/winter_effects_snow_kickup.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_jakiro/jakiro_ice_path_b.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_drow/drow_frost_arrow_explosion.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_crystalmaiden/maiden_frostbite.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_snowball_destroy.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_base.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_projectile.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_model.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_tusk/tusk_ice_shards_crystal.vpcf",ctx)
@@ -31,6 +35,7 @@ function Y.precache(ctx)
  PrecacheResource("particle","particles/units/heroes/hero_drow/drow_multishot_proj_linear_proj.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_drow/drow_multishot_proj_launch.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_drow/drow_multishot_proj_explosion.vpcf",ctx)
+ PrecacheResource("particle","particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker_model.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker_ring.vpcf",ctx)
  PrecacheResource("particle","particles/units/heroes/hero_lich/lich_ambient_ball_glow.vpcf",ctx)
@@ -310,65 +315,102 @@ local function recordHeroProfilerOrder(e)
   end
  end)
 end
+-- Named handler invoked by addon_game_mode.lua's unified SetExecuteOrderFilter (and standalone Y.init tests).
+function Y.ExecuteOrderFilter(e)
+ if type(e)~="table" then return true end
+ if e.order_type==DOTA_UNIT_ORDER_ATTACK_TARGET then
+  local target=(e.entindex_target or -1)>0 and EntIndexToHScript(e.entindex_target)
+  for _,idx in pairs(e.units or {}) do
+   local h=EntIndexToHScript(idx)
+   if h and h.wcLiftTarget and not h.wcLiftTarget:IsNull() and h.wcLiftTarget:entindex()==e.entindex_target then return false end
+   if X.valid(h) and X.live(target) and not h:HasModifier("modifier_wc_rage") then
+    L.onAttackOrder(h,target)
+   end
+  end
+ end
+ if require("winter.roster").bossOrder(e) or require("winter.roster").steer(e) then return false end
+ if (e.issuer_player_id_const or -1)>=0 and (
+  e.order_type==DOTA_UNIT_ORDER_CAST_TARGET or
+  e.order_type==DOTA_UNIT_ORDER_CAST_NO_TARGET or
+  e.order_type==DOTA_UNIT_ORDER_CAST_TOGGLE_AUTO
+ ) then
+  local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
+  if X.valid(a) and a.GetAbilityName and a:GetAbilityName()=="bounty_hunter_jinada" then
+   local okG,G=pcall(require,"winter.gifts")
+   local m=okG and G and G.mods and G.mods[e.issuer_player_id_const]
+   if m and m.bhWheelOpen and X.now()<=(m.bhWheelUntil or 0) then
+    return false
+   end
+  end
+ end
+ if isBlockedLichVitalOrder(e) then return false end
+ if e.order_type==DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION then
+  for _,idx in pairs(e.units or {}) do
+   local h=EntIndexToHScript(idx)
+   local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
+   if X.valid(h) and e.position_x and e.position_y then
+    local vec=Vector(e.position_x,e.position_y,e.position_z or 0)
+    local aName=X.valid(a) and a.GetAbilityName and a:GetAbilityName() or nil
+    if aName then
+     h.wcVectors=h.wcVectors or {}
+     h.wcVectors[aName]={ pos=vec, at=X.now() }
+    end
+    if h:FindAbilityByName("wc_snow") and (not aName or aName=="wc_snow") then
+     h.wcVector=vec h.wcVectorAt=X.now()
+     X.log("VECTOR_ORDER",h,nil,h.wcVector)
+    elseif aName then
+     X.log("VECTOR_ORDER",h,nil,aName,vec)
+    end
+   end
+  end
+ end
+ if (e.issuer_player_id_const or -1)<0 then return true end
+ -- Drow G3 sliding Multishot: right-click move/attack steers aim instead of cancelling; Stop/Hold cancels cleanly.
+ local ot=e.order_type
+ local oMoveP=rawget(_G,"DOTA_UNIT_ORDER_MOVE_TO_POSITION")
+ local oAtkM=rawget(_G,"DOTA_UNIT_ORDER_ATTACK_MOVE")
+ local oMoveT=rawget(_G,"DOTA_UNIT_ORDER_MOVE_TO_TARGET")
+ local oAtkT=rawget(_G,"DOTA_UNIT_ORDER_ATTACK_TARGET")
+ local oStop=rawget(_G,"DOTA_UNIT_ORDER_STOP")
+ local oHold=rawget(_G,"DOTA_UNIT_ORDER_HOLD_POSITION")
+ local isSteerOrder=(ot~=nil and (ot==oMoveP or ot==oAtkM or ot==oMoveT or ot==oAtkT))
+ local isCancelOrder=(ot~=nil and (ot==oStop or ot==oHold))
+ local steeredDrow=false
+ for _,idx in pairs(e.units or {}) do
+  local u=EntIndexToHScript(idx)
+  if X.valid(u) and u.HasModifier and not u.wcRageOrder and u:HasModifier("modifier_wc_rage") then return false end
+  if X.valid(u) and u.wcDrowSlideSession and not u.wcDrowSlideSession.cleaned then
+   if isCancelOrder then
+    local gm=u.FindModifierByName and u:FindModifierByName("modifier_winter_gifts") or nil
+    D.stopSlide(gm or {h=u},"interrupted")
+   elseif isSteerOrder then
+    local dest=nil
+    if (ot==oMoveT or ot==oAtkT) and (e.entindex_target or -1)>0 then
+     local tgt=EntIndexToHScript(e.entindex_target)
+     if X.valid(tgt) and tgt.GetAbsOrigin then dest=tgt:GetAbsOrigin() end
+    elseif e.position_x and e.position_y then
+     dest=Vector(e.position_x,e.position_y,e.position_z or 0)
+    end
+    if dest then
+     u.wcDrowAim={token=u.wcDrowSlideSession.token,targetPos=dest,updatedAt=X.now()}
+     steeredDrow=true
+    end
+   end
+  end
+ end
+ if steeredDrow then return false end
+ recordHeroProfilerOrder(e)
+ return true
+end
 function Y.init(mode)
  for _,name in ipairs({"gust_ice","inside","rage","pounce_rush","orbit","satellite","arrows","bite_ice"}) do
   LinkLuaModifier("modifier_wc_"..name,"wc_second",LUA_MODIFIER_MOTION_NONE)
  end
- mode:SetExecuteOrderFilter(function(_,e)
-  if e.order_type==DOTA_UNIT_ORDER_ATTACK_TARGET then
-   local target=(e.entindex_target or -1)>0 and EntIndexToHScript(e.entindex_target)
-   for _,idx in pairs(e.units or {}) do
-    local h=EntIndexToHScript(idx)
-    if h and h.wcLiftTarget and not h.wcLiftTarget:IsNull() and h.wcLiftTarget:entindex()==e.entindex_target then return false end
-    if X.valid(h) and X.live(target) and not h:HasModifier("modifier_wc_rage") then
-     L.onAttackOrder(h,target)
-    end
-   end
-  end
-  if require("winter.roster").bossOrder(e) or require("winter.roster").steer(e) then return false end
-  if (e.issuer_player_id_const or -1)>=0 and (
-   e.order_type==DOTA_UNIT_ORDER_CAST_TARGET or
-   e.order_type==DOTA_UNIT_ORDER_CAST_NO_TARGET or
-   e.order_type==DOTA_UNIT_ORDER_CAST_TOGGLE_AUTO
-  ) then
-   local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
-   if X.valid(a) and a.GetAbilityName and a:GetAbilityName()=="bounty_hunter_jinada" then
-    local okG,G=pcall(require,"winter.gifts")
-    local m=okG and G and G.mods and G.mods[e.issuer_player_id_const]
-    if m and m.bhWheelOpen and X.now()<=(m.bhWheelUntil or 0) then
-     return false
-    end
-   end
-  end
-  if isBlockedLichVitalOrder(e) then return false end
-  if e.order_type==DOTA_UNIT_ORDER_VECTOR_TARGET_POSITION then
-   for _,idx in pairs(e.units or {}) do
-    local h=EntIndexToHScript(idx)
-    local a=(e.entindex_ability or -1)>0 and EntIndexToHScript(e.entindex_ability)
-    if X.valid(h) and e.position_x and e.position_y then
-     local vec=Vector(e.position_x,e.position_y,e.position_z or 0)
-     local aName=X.valid(a) and a.GetAbilityName and a:GetAbilityName() or nil
-     if aName then
-      h.wcVectors=h.wcVectors or {}
-      h.wcVectors[aName]={ pos=vec, at=X.now() }
-     end
-     if h:FindAbilityByName("wc_snow") and (not aName or aName=="wc_snow") then
-      h.wcVector=vec h.wcVectorAt=X.now()
-      X.log("VECTOR_ORDER",h,nil,h.wcVector)
-     elseif aName then
-      X.log("VECTOR_ORDER",h,nil,aName,vec)
-     end
-    end
-   end
-  end
-  if (e.issuer_player_id_const or -1)<0 then return true end
-  for _,idx in pairs(e.units or {}) do
-   local u=EntIndexToHScript(idx)
-   if X.valid(u) and u.HasModifier and not u.wcRageOrder and u:HasModifier("modifier_wc_rage") then return false end
-  end
-  recordHeroProfilerOrder(e)
-  return true
- end,Y)
+ if mode and mode.SetExecuteOrderFilter then
+  mode:SetExecuteOrderFilter(function(_,e)
+   return Y.ExecuteOrderFilter(e)
+  end,Y)
+ end
 end
 local function swap(m,key,k,alt,enabled)
  local h=m.h
