@@ -36,9 +36,12 @@
 ---
 
 ## 4. Состояние тестирования и следующие действия
-- Базовый прогон `20446ae`: `test_bridge.ps1` `88/88 PASS`, `L1_STATIC=PASS`, `L2_MOCK_LUA=PASS (99/0/1)`.
-- **Следующие шаги после завершения текущей волны:**
-  1. Подтвердить расширенный `test_bridge.ps1` (включая бинарный mock VConsole2, `504 missing_vscript_ack`, `vconsole_pilot` блоки и `/capture/burst` + contact sheet) и `run_validators.ps1`.
-  2. После открытия следующей сессии Codex прогнать реальный `pilot_drow_g2` + `burst` contact sheet и проверить визуальное соответствие Drow G2.
-  3. Расширить аналогичные 3-фазные без-ложноположительных сценарии и burst-профили на 5 архетипов (`drow_full`, `et_spirits`, `ogre_duo`, `mass_encounter`, `complex_input`), затем подготовить шаблоны сценариев для всех 18 героев, 7 боссов и 9 стычек.
-  4. Подготовить скрипт переносимого клиента для CPU-сервера (PowerShell 7 / Linux `pwsh` или эквивалент curl/bash для подключения через SSH loopback tunnel / Tailscale при переезде с ноутбука Донялы).
+- **Проверенный коммит `e6e01b6dfb64c38498af77b45b8949d0de780e2f` (`feat/autonomous-dota-testing`):**
+  - `tools/dota_bridge/test_bridge.ps1`: **147 PASS / 0 FAIL** (включая бинарный mock VConsole2 `AINF 00 D4 / CMND`, `504 missing_vscript_ack`, `vconsole_pilot` и `strict_capture`, `/capture/burst` + `1280×966` contact sheet, in-process тесты `KillSwitch` `M2-1..M2-7` включая `ArmForTargetFocus` + Alt-Tab/click-to-focus + `WM_LBUTTONUP` + `Ctrl+Alt+F12`).
+  - `tools/run_validators.ps1`: **`L1_STATIC=PASS (12/0/1)`**, **`L2_MOCK_LUA=PASS (99/0/1)`** (0 правок игрового кода).
+  - Независимое Red-Team Security & Code Review: **`APPROVE_WITH_MINOR`**.
+- **Следующие шаги после открытия следующей сессии Codex:**
+  1. Прогнать реальный повторный `pilot_drow_g2` + `/capture/burst` contact sheet через loopback SSH-туннель, проверить визуально стену `Ice Shards` (WGC) и 3-фазное прохождение мобильного волка.
+  2. При обнаружении реальных игровых дефектов Drow G2 — исправить игровой код, прогнать `L1/L2`, переустановить и перепроверить непосредственно в Dota 2.
+  3. Проверить 5 архетипов (`drow_full`, `et_spirits`, `ogre_duo`, `mass_encounter`, `complex_input`), затем раздельно Package 8c и Package 9.
+  4. Подготовить кроссплатформенный клиент для переезда на CPU-сервер (`pwsh` 7 / curl).

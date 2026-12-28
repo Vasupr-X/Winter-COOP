@@ -1,6 +1,6 @@
 # Winter Coop — Сводный документ состояния проекта (`PROJECT_STATE.md`)
 
-**Последнее обновление:** 2026-12-29 00:35 MSK  
+**Последнее обновление:** 2026-12-29 00:46 MSK  
 **Точка входа:** Этот документ — главный сводный снимок состояния всего проекта (регламент: [docs/QUALITY_PROCESS.md](QUALITY_PROCESS.md) §11). Индивидуальные резюме агентов хранятся в `docs/handoffs/`.
 
 ---
@@ -24,7 +24,7 @@
 
 | Ветка | Актуальный SHA | Назначение и статус |
 |---|---|---|
-| **`feat/autonomous-dota-testing`** | В работе (обновляется после `69dc4ab`) | **ПРИОРИТЕТ №1.** Нативный C# мост `WcDotaBridge`, адаптация `bb816b5` + `vconsole.patch`, burst/contact-sheet захват, исправленный `autotest_bridge.lua`, регламент передачи контекста |
+| **`feat/autonomous-dota-testing`** | Проверенный код `e6e01b6dfb64c38498af77b45b8949d0de780e2f` | **ПРИОРИТЕТ №1 (ГОТОВ К ПОВТОРНОМУ ЖИВОМУ ПИЛОТУ 1).** Нативный C# мост `WcDotaBridge`, адаптация `bb816b5` (`SetWinEventHook`, `ArmForTargetFocus`, без `SetForegroundWindow`), `--pilot-policy vconsole_pilot`, бинарный VConsole2 `AINF 00 D4 / CMND` + маркерный ACK, `GET /capture/burst` + contact sheet, исправленный 3-фазный `drow_g2` (мобильный волк, выход из `lobby`, `SetCameraTarget`, 0 правок геймплея). `test_bridge.ps1` **147/147 PASS**, `L1=PASS (12/0/1)`, `L2=PASS (99/0/1)`, Red-Team `APPROVE_WITH_MINOR` |
 | `local/bridge-focus-20446ae` | `bb816b527f33aac0e347d6bc1126e4e7e61bf3e5` | Ветка локального Codex с жёсткими правками фокуса и паузы (переносятся и адаптируются в `feat/autonomous-dota-testing`) |
 | **`dev/r7-pkg9-dec28`** | `d58e54fd551673092050b484c015ebe914bcceda` (reviewed `40f4d4b`) | Накопительный Package 9 (дизайн-дельта 28.12: 7 боссов + ET 2.4с/спред/Cleave, Drow G1–G4 + хуки героев, 9 стычек + чисто-Lua `density_cfg.lua`). **Ждёт живой проверки через мост после Пилота 1** |
 | **`dev/r7-pkg8-l3fixes`** | `29bd6548809e66d6029b63fdc79cd37a4d785fb4` (reviewed `0f86449`) | Package 8c (`inner_3840`, 3 торговца + 7 NPC, Lich 15%/25% current, wearables). **Заморожен нетронутым для отдельной проверки 8c** |

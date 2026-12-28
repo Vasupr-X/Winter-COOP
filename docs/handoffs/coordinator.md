@@ -19,18 +19,15 @@
 ---
 
 ## 2. Состояние разработки
-- **Выполнено:**
+- **Выполнено (проверенный код `e6e01b6dfb64c38498af77b45b8949d0de780e2f`):**
   - Package 9 (`dev/r7-pkg9-dec28` @ `d58e54f`, reviewed `40f4d4b`): все 7 боссов + ET (`2.4s` windup, 1/2/4-hero спред, Cleave), Зеркальные копии, единый `ExecuteOrderFilter`, Drow G1–G4, все 9 обычных стычек + чисто-Lua `density_cfg.lua`, `L1=PASS (12/0/1)`, `L2=PASS (98/0/1)`, 2-поточное Red-Team `APPROVE_WITH_MINOR`, синк для Simulation Lab ([docs/SIMULATION_LAB_SYNC_PKG9.md](../SIMULATION_LAB_SYNC_PKG9.md)).
-  - Первая версия моста (`feat/autonomous-dota-testing` @ `20446ae`): C# `WcDotaBridge.exe`, VScript `autotest_bridge.lua`, 88/88 тестов моста, Red-Team Security `APPROVE_WITH_MINOR`.
-  - Создана роль `.agents/agents/wc-test-infra.md` (`69dc4ab`).
-  - Внедрён постоянный регламент передачи контекста (§11 `QUALITY_PROCESS.md`) и `docs/PROJECT_STATE.md`.
+  - Создана роль `.agents/agents/wc-test-infra.md` (`69dc4ab`), постоянный регламент передачи контекста (§11 `QUALITY_PROCESS.md`) и `docs/PROJECT_STATE.md`.
   - Проанализированы живые материалы от Codex в `C:\Users\RemoteWork\WinterCoop-Inbox-bridge-bb816b5\` (`REPORT.txt`, `HANDOFF.txt`, `pilot.log`, `vconsole.patch`, `bb816b5`, 6 реальных WGC-кадров).
-- **В процессе (2 параллельных worktree от `69dc4ab`):**
-  - `track/bridge-vconsole-sec` (`.worktrees/bridge-vconsole-sec`): адаптация `bb816b5` (фокус/пауза/отказ от focus-steal), `--pilot-policy vconsole_pilot`, бинарный VConsole2 `AINF 00 D4 / CMND` + маркерный ACK без утечки сырой консоли, `GET /capture/burst` + компактный contact sheet, step-aligned `remote_client.ps1`.
-  - `track/bridge-vscript-fix` (`.worktrees/bridge-vscript-fix`): фикс ложноположительного `drow_g2` (выход из `lobby` в `test_idle` + открытие ворот `H.open=true`, стабилизация позиции после `hero.switch`, `SetCameraTarget`, мобильный волк + 3-фазная проверка до/во время/после стены, опрос появления `wallBlocks > 0`, удаление неподдерживаемого `jpeg`).
-- **Не начато (следующие этапы):**
-  - Независимое Red-Team ревью обновлённой `feat/autonomous-dota-testing`, публикация на `origin`, запись `READY.txt` в инбокс Codex.
-  - Самостоятельное подключение к новой сессии Codex, повторный Пилот 1 (`drow_g2`), проверка 5 архетипов, раздельная проверка Package 8c и Package 9.
+  - Слиты и проверены оба трека (`e6e01b6`): адаптация `bb816b5` (`SetWinEventHook`, одноразовое окно `ArmForTargetFocus` с поддержкой Alt-Tab/click-to-focus, отказ от `SetForegroundWindow`, политика по умолчанию `--pilot-policy vconsole_pilot`), бинарный VConsole2 `AINF 00 D4 / CMND` + маркерный ACK по `console.log` (0 утечки сырого вывода, `504 missing_vscript_ack`), `GET /capture/burst` + компактный JPEG contact sheet, step-aligned `remote_client.ps1`, исправление всех 5 дефектов `drow_g2` (выход из `lobby` в `test_idle` + `H.open=true`, `stabilizeHeroAt`, `SetCameraTarget`, мобильный `npc_winter_wolf` с 3-фазной проверкой до/во время/после стены `> 780`, опрос `wallBlocks > 0`, удаление `jpeg`, 0 правок геймплея).
+  - Верификация `e6e01b6`: `test_bridge.ps1` **147 PASS / 0 FAIL**, `L1_STATIC=PASS (12/0/1)`, `L2_MOCK_LUA=PASS (99/0/1)`, независимое Red-Team Security & Code Review — **`APPROVE_WITH_MINOR`** (закрыты C1, M1, M2 и миноры).
+  - Ветка `feat/autonomous-dota-testing` опубликована на `origin`, записан `C:\Users\RemoteWork\WinterCoop-Inbox-bridge-bb816b5\READY.txt` (без секретов).
+- **Следующие этапы (ожидают открытия новой защищённой сессии Codex):**
+  - Самостоятельное подключение Antigravity через loopback SSH-туннель, повторный Пилот 1 (`drow_g2`) с реальным визуальным анализом Ice Shards и burst contact sheet, затем 5 архетипов и раздельная проверка Package 8c и Package 9.
 
 ---
 
