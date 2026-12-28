@@ -295,9 +295,12 @@ local function parseKvArgs(list, startIdx)
  return params, positional
 end
 
+local finishCase
+
 local function scheduleThink(run, delay, fn)
  local gm = getGameMode()
  if not gm or not gm.SetContextThink then
+  finishCase(run, false, "think_failed")
   return false
  end
  local thinkName = "wc_at_" .. tostring(run.id) .. "_" .. tostring(run.stepSeq)
@@ -323,7 +326,11 @@ local function scheduleThink(run, delay, fn)
   end
   return nil
  end, math.max(0, tonumber(delay) or 0))
- return ok
+ if not ok then
+  finishCase(run, false, "think_failed")
+  return false
+ end
+ return true
 end
 
 local function countEntitiesByName(name)
@@ -638,11 +645,13 @@ function Bridge.buildProbe(scope)
  local encState = (EM and EM.getState and EM:getState()) or nil
  local activeBoss = nil
  if EM and EM.bosses and EM.bosses.getBosses then
-  local list = EM.bosses:getBosses() or {}
-  for _, b in ipairs(list) do
-   if isAliveEnt(b.entity) then
-    activeBoss = b.id
-    break
+  local okB, list = pcall(EM.bosses.getBosses, EM.bosses)
+  if okB and type(list) == "table" then
+   for _, b in ipairs(list) do
+    if isAliveEnt(b.entity) then
+     activeBoss = b.id
+     break
+    end
    end
   end
  end
@@ -684,7 +693,7 @@ local function takeShot(caseName, stepName)
  sendConsole("jpeg")
 end
 
-local function finishCase(run, ok, extra)
+finishCase = function(run, ok, extra)
  if run.cancelled or state.activeRun ~= run then return end
  setTimescale(1)
  local details = "case=" .. sanitize(run.case, 48) .. " ok=" .. tostring(ok == true)
@@ -794,7 +803,7 @@ local function ensureHero(run, shortName, cb)
   cb(cur)
   return
  end
- scheduleThink(run, 0.15, poll)
+ if not scheduleThink(run, 0.15, poll) then return end
 end
 
 local function castAbilityOnPos(hero, abilityName, pos)
@@ -869,7 +878,8 @@ local function runDrowG2(run)
   local dummy = spawnDummyAt(dummyPos, hero)
 
   logLine("STEP", "case=drow_g2 step=01_precast")
-  Bridge.emitProbe("drow_g2")
+  local startPr = Bridge.emitProbe("drow_g2")
+  local startObs = (startPr and startPr.arena and startPr.arena.drow and startPr.arena.drow.obstructionEnts) or 0
   takeShot("drow_g2", "01_precast")
 
   local castOk, castMode = castAbilityOnPos(hero, "drow_ranger_wave_of_silence", dummyPos)
@@ -884,42 +894,56 @@ local function runDrowG2(run)
    if (dw.gustIceUnits or 0) > peakGustUnits then peakGustUnits = dw.gustIceUnits end
   end
 
-  scheduleThink(run, 0.4, function()
+  if not scheduleThink(run, 0.4, function()
    logLine("STEP", "case=drow_g2 step=02_wall_active")
    local pr = Bridge.emitProbe("drow_g2")
    recordPeaks(pr)
    takeShot("drow_g2", "02_wall_active")
 
-   scheduleThink(run, 1.1, function()
+   if not scheduleThink(run, 1.1, function()
     logLine("STEP", "case=drow_g2 step=03_blocked_path")
     local hPos = isValidEnt(hero) and hero.GetAbsOrigin and hero:GetAbsOrigin() or c
+    local dStartRaw = isValidEnt(dummy) and dummy.GetAbsOrigin and dummy:GetAbsOrigin() or nil
+    local dStartPos = dStartRaw and makeVec(dStartRaw.x, dStartRaw.y, dStartRaw.z) or nil
+    local dDistBefore = dStartPos and round(dist2D(dStartPos, hPos), 1) or -1
     local moved = moveUnitTo(dummy, hPos)
-    local dDist = (isValidEnt(dummy) and dummy.GetAbsOrigin) and round(dist2D(dummy:GetAbsOrigin(), hPos), 1) or -1
     local pr2 = Bridge.emitProbe("drow_g2")
     recordPeaks(pr2)
-    logLine("BLOCK_CHECK", "case=drow_g2 moved=" .. tostring(moved) .. " dummyDist=" .. tostring(dDist))
-    takeShot("drow_g2", "03_blocked_path")
 
-    scheduleThink(run, 4.0, function()
-     logLine("STEP", "case=drow_g2 step=04_cleanup")
-     local pr3 = Bridge.emitProbe("drow_g2")
-     local dw = pr3 and pr3.arena and pr3.arena.drow or {}
-     local endWalls = dw.wallCount or 0
-     local endModels = dw.wallModels or 0
-     local endBlocks = dw.wallBlocks or 0
-     local endGust = dw.gustIceUnits or 0
-     local endObs = dw.obstructionEnts or 0
-     takeShot("drow_g2", "04_cleanup")
-     local wallSeen = (peakModels > 0 or peakBlocks > 0 or peakGustUnits > 0)
-     local cleanEnd = (endWalls == 0 and endModels == 0 and endBlocks == 0 and endGust == 0 and endObs == 0)
-     local ok = castOk and wallSeen and cleanEnd
-     finishCase(run, ok, string.format(
-      "castOk=%s wallSeen=%s cleanEnd=%s peakModels=%d peakBlocks=%d endWalls=%d endBlocks=%d",
-      tostring(castOk), tostring(wallSeen), tostring(cleanEnd), peakModels, peakBlocks, endWalls, endBlocks
+    if not scheduleThink(run, 0.5, function()
+     local dEndPos = isValidEnt(dummy) and dummy.GetAbsOrigin and dummy:GetAbsOrigin() or nil
+     local dDistAfter = dEndPos and round(dist2D(dEndPos, hPos), 1) or -1
+     local dDisp = (dStartPos and dEndPos) and round(dist2D(dStartPos, dEndPos), 1) or -1
+     local blockedOk = (dStartPos ~= nil and dEndPos ~= nil and dDistAfter > 120)
+     local pr2b = Bridge.emitProbe("drow_g2")
+     recordPeaks(pr2b)
+     logLine("BLOCK_CHECK", string.format(
+      "case=drow_g2 moved=%s dummyDistBefore=%.1f dummyDist=%.1f dummyDisp=%.1f blockedOk=%s",
+      tostring(moved), dDistBefore, dDistAfter, dDisp, tostring(blockedOk)
      ))
-    end)
-   end)
-  end)
+     takeShot("drow_g2", "03_blocked_path")
+
+     if not scheduleThink(run, 3.5, function()
+      logLine("STEP", "case=drow_g2 step=04_cleanup")
+      local pr3 = Bridge.emitProbe("drow_g2")
+      local dw = pr3 and pr3.arena and pr3.arena.drow or {}
+      local endWalls = dw.wallCount or 0
+      local endModels = dw.wallModels or 0
+      local endBlocks = dw.wallBlocks or 0
+      local endGust = dw.gustIceUnits or 0
+      local endObs = dw.obstructionEnts or 0
+      takeShot("drow_g2", "04_cleanup")
+      local wallSeen = (peakModels > 0 or peakBlocks > 0 or peakGustUnits > 0)
+      local cleanEnd = (endWalls == 0 and endModels == 0 and endBlocks == 0 and endGust == 0 and endObs <= startObs)
+      local ok = castOk and wallSeen and blockedOk and cleanEnd
+      finishCase(run, ok, string.format(
+       "castOk=%s wallSeen=%s blockedOk=%s cleanEnd=%s peakModels=%d peakBlocks=%d endWalls=%d endBlocks=%d startObs=%d endObs=%d",
+       tostring(castOk), tostring(wallSeen), tostring(blockedOk), tostring(cleanEnd), peakModels, peakBlocks, endWalls, endBlocks, startObs, endObs
+      ))
+     end) then return end
+    end) then return end
+   end) then return end
+  end) then return end
  end)
 end
 
@@ -939,52 +963,85 @@ local function runDrowFull(run)
   local m = state.gifts and state.gifts.mods and state.gifts.mods[0] or nil
   local okD, Drow = pcall(require, "winter.second_drow")
 
+  local g1Seen, peakWallG2, g3Seen, g4Seen, bonus = false, 0, false, false, 0
+  local function recordG2(probe)
+   local dw = probe and probe.arena and probe.arena.drow
+   if not dw then return end
+   local cur = math.max(dw.wallCount or 0, dw.wallModels or 0, dw.wallBlocks or 0, dw.gustIceUnits or 0)
+   if cur > peakWallG2 then peakWallG2 = cur end
+  end
+  local function recordG3(probe)
+   local dw = probe and probe.arena and probe.arena.drow
+   if dw and (dw.sliding == true or (dw.slideTrailCount or 0) > 0) then
+    g3Seen = true
+   end
+   if isValidEnt(hero) then
+    if hero.wcDrowSlideSession ~= nil then g3Seen = true end
+    if hero.HasModifier and hero:HasModifier("modifier_wc_drow_slide") then g3Seen = true end
+   end
+  end
+
   logLine("STEP", "case=drow_full step=01_g1_snowman")
   if okD and Drow and Drow.stack and m and isValidEnt(dummy) then
    for _ = 1, 3 do pcall(Drow.stack, m, dummy) end
   end
-  Bridge.emitProbe("drow_full")
+  local pr1 = Bridge.emitProbe("drow_full")
+  local dw1 = pr1 and pr1.arena and pr1.arena.drow or {}
+  g1Seen = ((dw1.snowUnits or 0) > 0)
+   or (isValidEnt(dummy) and dummy.HasModifier and dummy:HasModifier("modifier_wc_drow_hypothermia") or false)
   takeShot("drow_full", "01_g1_snowman")
 
-  scheduleThink(run, 0.8, function()
+  if not scheduleThink(run, 0.8, function()
    logLine("STEP", "case=drow_full step=02_g2_wall")
    castAbilityOnPos(hero, "drow_ranger_wave_of_silence", dummyPos)
-   Bridge.emitProbe("drow_full")
+   recordG2(Bridge.emitProbe("drow_full"))
    takeShot("drow_full", "02_g2_wall")
 
-   scheduleThink(run, 1.0, function()
+   if not scheduleThink(run, 1.0, function()
     logLine("STEP", "case=drow_full step=03_g3_slide")
     local castSlide = castAbilityOnPos(hero, "wc_drow_slide_multishot", dummyPos)
     if not castSlide then castAbilityOnPos(hero, "drow_ranger_multishot", dummyPos) end
-    Bridge.emitProbe("drow_full")
+    local pr3 = Bridge.emitProbe("drow_full")
+    recordG2(pr3)
+    recordG3(pr3)
     takeShot("drow_full", "03_g3_slide")
 
-    scheduleThink(run, 1.2, function()
+    if not scheduleThink(run, 1.2, function()
      logLine("STEP", "case=drow_full step=04_g4_mark")
-     local bonus = 0
+     local g4Applied = false
      if okD and Drow and Drow.markTarget and m and isValidEnt(dummy) then
-      pcall(Drow.markTarget, m, dummy, 6)
+      local okM, resM = pcall(Drow.markTarget, m, dummy, 6)
+      local dmAfterMark = collectDrowMetrics(hero)
+      g4Applied = (okM and resM == true) or ((dmAfterMark and dmAfterMark.marks or 0) > 0)
       if Drow.procMark then
        local okP, b = pcall(Drow.procMark, m, dummy, {}, 100)
        if okP and isFiniteNumber(b) then bonus = b end
       end
      end
-     logLine("MARK_CHECK", "case=drow_full bonus=" .. tostring(bonus))
-     Bridge.emitProbe("drow_full")
+     g4Seen = g4Applied and (bonus > 0)
+     logLine("MARK_CHECK", "case=drow_full applied=" .. tostring(g4Applied) .. " bonus=" .. tostring(bonus))
+     local pr4 = Bridge.emitProbe("drow_full")
+     recordG2(pr4)
+     recordG3(pr4)
      takeShot("drow_full", "04_g4_mark")
 
-     scheduleThink(run, 4.5, function()
+     if not scheduleThink(run, 4.5, function()
       logLine("STEP", "case=drow_full step=05_cleanup")
       if okD and Drow and Drow.cleanup and m then pcall(Drow.cleanup, m, "autotest") end
       local pr = Bridge.emitProbe("drow_full")
       takeShot("drow_full", "05_cleanup")
       local dw = pr and pr.arena and pr.arena.drow or {}
+      local g2Seen = (peakWallG2 > 0)
       local clean = (dw.wallCount or 0) == 0 and (dw.snowUnits or 0) == 0 and not dw.sliding
-      finishCase(run, clean, "clean=" .. tostring(clean))
-     end)
-    end)
-   end)
-  end)
+      local ok = g1Seen and g2Seen and g3Seen and g4Seen and clean
+      finishCase(run, ok, string.format(
+       "g1=%s g2=%s g3=%s g4=%s bonus=%s clean=%s",
+       tostring(g1Seen), tostring(g2Seen), tostring(g3Seen), tostring(g4Seen), tostring(bonus), tostring(clean)
+      ))
+     end) then return end
+    end) then return end
+   end) then return end
+  end) then return end
  end)
 end
 
@@ -1005,30 +1062,54 @@ local function runEtSpirits(run)
  Bridge.emitProbe("et_spirits")
  takeShot("et_spirits", "01_start")
 
- scheduleThink(run, 0.6, function()
+ if not scheduleThink(run, 0.6, function()
   logLine("STEP", "case=et_spirits step=02_spirits_cast")
   local okCast, castMsg = TT:execute(0, "boss.cast_pattern", { bossId = "elder_titan", patternId = "astral_spirits" })
   logLine("CAST", "case=et_spirits pattern=astral_spirits ok=" .. tostring(okCast) .. " msg=" .. sanitize(castMsg, 80))
   Bridge.emitProbe("et_spirits")
   takeShot("et_spirits", "02_spirits_cast")
 
-  scheduleThink(run, 2.0, function()
+  if not scheduleThink(run, 2.0, function()
    logLine("STEP", "case=et_spirits step=03_spirits_active")
    local pr = Bridge.emitProbe("et_spirits")
    takeShot("et_spirits", "03_spirits_active")
    local etInfo = pr and pr.arena and pr.arena.bossState and pr.arena.bossState.et
    local spiritCount = etInfo and etInfo.spiritCount or 0
+   local windup = etInfo and etInfo.echoStompWindup or nil
+   local collapsedTiles = etInfo and etInfo.collapsedTiles or 0
 
-   scheduleThink(run, 4.0, function()
+   if not scheduleThink(run, 4.0, function()
     logLine("STEP", "case=et_spirits step=04_cleanup")
     TT:execute(0, "encounter.clear", {})
     local prEnd = Bridge.emitProbe("et_spirits")
     takeShot("et_spirits", "04_cleanup")
+    local windupOk = (windup ~= nil and math.abs(windup - 2.4) < 1e-3)
     local clean = (prEnd and prEnd.arena and prEnd.arena.activeEncounter == nil)
-    finishCase(run, okStart and clean, "spirits=" .. tostring(spiritCount) .. " clean=" .. tostring(clean))
-   end)
-  end)
- end)
+    local ok = okStart and okCast and (spiritCount > 0) and windupOk and clean
+    finishCase(run, ok, string.format(
+     "spirits=%d echoStompWindup=%s collapsedTiles=%d okCast=%s clean=%s",
+     spiritCount, tostring(windup), collapsedTiles, tostring(okCast), tostring(clean)
+    ))
+   end) then return end
+  end) then return end
+ end) then return end
+end
+
+local function findBossEntry(id)
+ local EM = getEncounters()
+ if EM and EM.bosses and EM.bosses.getBoss then
+  local okB, b = pcall(EM.bosses.getBoss, EM.bosses, id)
+  if okB and b then return b end
+ end
+ if EM and EM.bosses and EM.bosses.getBosses then
+  local okL, list = pcall(EM.bosses.getBosses, EM.bosses)
+  if okL and type(list) == "table" then
+   for _, b in ipairs(list) do
+    if b and b.id == id then return b end
+   end
+  end
+ end
+ return nil
 end
 
 local function runOgreDuo(run)
@@ -1048,7 +1129,7 @@ local function runOgreDuo(run)
  Bridge.emitProbe("ogre_duo")
  takeShot("ogre_duo", "01_start")
 
- scheduleThink(run, 0.6, function()
+ if not scheduleThink(run, 0.6, function()
   logLine("STEP", "case=ogre_duo step=02_frost_push")
   local okPush, pushMsg = TT:execute(0, "ogre.force_mage_push", {})
   if not okPush then
@@ -1058,7 +1139,14 @@ local function runOgreDuo(run)
   Bridge.emitProbe("ogre_duo")
   takeShot("ogre_duo", "02_frost_push")
 
-  scheduleThink(run, 1.5, function()
+  local waitStart = nil
+  local function waitForPushDone()
+   if not waitStart then waitStart = now() end
+   local mageBoss = findBossEntry("ogre_frostmage")
+   local busy = (mageBoss and mageBoss.activeAttack ~= nil)
+   if busy and (now() - waitStart) < 6.0 then
+    return 0.25
+   end
    logLine("STEP", "case=ogre_duo step=03_ice_proj")
    local okIce, iceMsg = TT:execute(0, "boss.cast_pattern", { bossId = "ogre_frostmage", patternId = "ice_projectile" })
    logLine("CAST", "case=ogre_duo pattern=ice_projectile ok=" .. tostring(okIce) .. " msg=" .. sanitize(iceMsg, 80))
@@ -1071,10 +1159,16 @@ local function runOgreDuo(run)
     local prEnd = Bridge.emitProbe("ogre_duo")
     takeShot("ogre_duo", "04_cleanup")
     local clean = (prEnd and prEnd.arena and prEnd.arena.activeEncounter == nil)
-    finishCase(run, okStart and clean, "clean=" .. tostring(clean))
+    local ok = okStart and okPush and okIce and clean
+    finishCase(run, ok, string.format(
+     "okPush=%s okIce=%s clean=%s",
+     tostring(okPush), tostring(okIce), tostring(clean)
+    ))
    end)
-  end)
- end)
+   return nil
+  end
+  if not scheduleThink(run, 2.0, waitForPushDone) then return end
+ end) then return end
 end
 
 local function runMassEncounter(run, opts)
@@ -1094,21 +1188,22 @@ local function runMassEncounter(run, opts)
  Bridge.emitProbe("mass_encounter")
  takeShot("mass_encounter", "01_start")
 
- scheduleThink(run, 1.5, function()
+ if not scheduleThink(run, 1.5, function()
   logLine("STEP", "case=mass_encounter step=02_wave_active")
   local pr = Bridge.emitProbe("mass_encounter")
   local foes = pr and pr.arena and pr.arena.foeCount or 0
   takeShot("mass_encounter", "02_wave_active")
 
-  scheduleThink(run, 3.5, function()
+  if not scheduleThink(run, 3.5, function()
    logLine("STEP", "case=mass_encounter step=03_cleanup")
    TT:execute(0, "encounter.clear", {})
    local prEnd = Bridge.emitProbe("mass_encounter")
    takeShot("mass_encounter", "03_cleanup")
    local clean = (prEnd and prEnd.arena and prEnd.arena.activeEncounter == nil)
-   finishCase(run, okStart and clean, "enc=" .. sanitize(encId, 32) .. " foes=" .. tostring(foes) .. " clean=" .. tostring(clean))
-  end)
- end)
+   local ok = okStart and (foes > 0) and clean
+   finishCase(run, ok, "enc=" .. sanitize(encId, 32) .. " foes=" .. tostring(foes) .. " clean=" .. tostring(clean))
+  end) then return end
+ end) then return end
 end
 
 local function runComplexInput(run, opts)
@@ -1138,9 +1233,9 @@ local function runComplexInput(run, opts)
   takeShot("complex_input", "01_setup")
   logLine("READY_FOR_INPUT", "case=complex_input hero=" .. shortHero .. " targetDist=350")
 
-  scheduleThink(run, 30.0, function()
+  if not scheduleThink(run, 30.0, function()
    finishCase(run, true, "hero=" .. shortHero .. " note=input_window_elapsed")
-  end)
+  end) then return end
  end)
 end
 

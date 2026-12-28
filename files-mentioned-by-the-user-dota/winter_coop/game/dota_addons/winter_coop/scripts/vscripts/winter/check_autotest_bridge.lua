@@ -247,13 +247,19 @@ local function run()
   _G.Say = function(_, msg)
    says[#says + 1] = msg
   end
+  local mockStaticObs = {}
   _G.Entities = {
    FindAllByName = function(_, name)
     if name == "npc_wc_gust_ice" then return gustUnits end
     return {}
    end,
    FindAllByClassname = function(_, cls)
-    if cls == "point_simple_obstruction" then return obsEnts end
+    if cls == "point_simple_obstruction" then
+     local combined = {}
+     for _, e in ipairs(mockStaticObs) do combined[#combined + 1] = e end
+     for _, e in ipairs(obsEnts) do combined[#combined + 1] = e end
+     return combined
+    end
     return {}
    end,
   }
@@ -468,6 +474,10 @@ local function run()
     giftMod.marks = {}
     gustUnits = {}
     obsEnts = {}
+    if team[0] and team[0].wcDrowSlideSession then
+     team[0].wcDrowSlideSession.cleaned = true
+     team[0].wcDrowSlideSession = nil
+    end
    end,
   }
 
@@ -475,21 +485,49 @@ local function run()
   local etState = nil
   local ogreCtx = nil
   local bosses = {}
+  local mockGetBossesThrow = false
+  local mockCastNoSpawn = false
+  local mockMassEmpty = false
+  local mockOgrePushBusyUntil = 0
+  local mockOgreIceOk = true
+  local mockOgreIceTime = nil
+  local mockOgrePushTime = nil
+  local mockDummyPassesWall = false
+  local mockDrowSlide = false
   local encMgr = {
    registry = {
     get = function(id)
      if id == "wolf" or id == "ghost" or id == "boss_elder_titan" or id == "ogre_duo" then
-      return { id = id, title = id, kind = id:find("^boss_") or id == "ogre_duo" and "boss" or "normal" }
+      return { id = id, title = id, kind = (id:find("^boss_") or id == "ogre_duo") and "boss" or "normal" }
      end
      return nil
     end,
    },
    getState = function() return activeEnc end,
    bosses = {
-    getBosses = function() return bosses end,
+    getBosses = function()
+     if mockGetBossesThrow then error("simulated_getBosses_boom") end
+     return bosses
+    end,
     getBoss = function(_, id)
      for _, b in ipairs(bosses) do if b.id == id then return b end end
      return nil
+    end,
+    executeAttack = function(_, bossId, patternId)
+     if bossId == "elder_titan" and patternId == "astral_spirits" then
+      if mockCastNoSpawn then return true, "noop_no_spirits" end
+      return false, "use_real_et_integration_test"
+     elseif bossId == "ogre_frostmage" and patternId == "ice_projectile" then
+      mockOgreIceTime = now
+      for _, b in ipairs(bosses) do
+       if b.id == "ogre_frostmage" and b.activeAttack ~= nil then
+        return false, "busy_active_attack"
+       end
+      end
+      if not mockOgreIceOk then return false, "ice_rejected" end
+      return true, "Cast ice_projectile"
+     end
+     return true, "Cast " .. tostring(patternId)
     end,
    },
   }
@@ -550,15 +588,28 @@ local function run()
      end
      return true, "Started " .. tostring(bid)
     elseif actionId == "boss.cast_pattern" then
-     if params.bossId == "elder_titan" and params.patternId == "astral_spirits" and etState then
-      etState.spirits = { { role = "pursuer", state = "seek", pos = makeVec(100, 100, 0) } }
-     end
-     return true, "Cast " .. tostring(params.patternId)
+     return encMgr.bosses:executeAttack(params.bossId, params.patternId, { forced = true, target = team[0] }, {})
     elseif actionId == "ogre.force_mage_push" then
+     mockOgrePushTime = now
+     if mockOgrePushBusyUntil > now then
+      for _, b in ipairs(bosses) do
+       if b.id == "ogre_frostmage" then
+        b.activeAttack = { id = "frost_push", startedAt = now }
+        gameMode:SetContextThink(DoUniqueString("mock_push_done"), function()
+         b.activeAttack = nil
+         return nil
+        end, mockOgrePushBusyUntil - now)
+       end
+      end
+     end
      return true, "Frost push"
     elseif actionId == "encounter.start" then
      activeEnc = { id = params.encounterId, active = true, kind = "normal" }
-     arena.foes = { { _alive = true, wc = "wolf", IsNull = function() return false end, IsAlive = function() return true end } }
+     if mockMassEmpty then
+      arena.foes = {}
+     else
+      arena.foes = { { _alive = true, wc = "wolf", IsNull = function() return false end, IsAlive = function() return true end } }
+     end
      return true, "Encounter " .. tostring(params.encounterId)
     elseif actionId == "encounter.clear" then
      activeEnc = nil
@@ -586,7 +637,19 @@ local function run()
   local wallShouldLeak = false
   _G.ExecuteOrderFromTable = function(ord)
    ordersIssued[#ordersIssued + 1] = ord
+   if ord.OrderType == _G.DOTA_UNIT_ORDER_MOVE_TO_POSITION and mockDummyPassesWall and dummyEnt then
+    -- Simulate dummy illegally passing through the wall straight onto the hero position.
+    dummyEnt:SetAbsOrigin(ord.Position)
+    return
+   end
    if ord.OrderType == _G.DOTA_UNIT_ORDER_CAST_POSITION then
+    if mockDrowSlide and ord.AbilityIndex and team[0] then
+     local ab = team[0]:FindAbilityByName("drow_ranger_multishot")
+     if ab and ab:entindex() == ord.AbilityIndex then
+      team[0].wcDrowSlideSession = { cleaned = false, trail = { { x = 1, y = 0 } } }
+      return
+     end
+    end
     local wallObj = {
      active = true,
      cleaned = false,
@@ -736,6 +799,133 @@ local function run()
   assert(hasLine(logs, "[WC][AUTOTEST] CASE_DONE case=mass_encounter"), "Auto-triggered mass_encounter must finish")
   assert(hasLine(consoleCmds, "quit"), "wc_autotest_quit=1 must send quit 2s after CASE_DONE")
 
+  -- 8b. Negative test: et_spirits MUST report ok=false if spiritCount == 0 (even when boss.cast_pattern returns true)
+  mockCastNoSpawn = true
+  logs = {}
+  consoleCmds = {}
+  registeredCmds.wc_autotest.fn("wc_autotest", "et_spirits")
+  advanceTo(now + 10.0)
+  assert(hasLine(logs, "CASE_DONE case=et_spirits ok=false"), "et_spirits must fail when spiritCount == 0; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "spirits=0"), "et_spirits failure log must report spirits=0")
+  mockCastNoSpawn = false
+
+  -- 8c. Negative test: mass_encounter MUST report ok=false if foes == 0
+  mockMassEmpty = true
+  logs = {}
+  consoleCmds = {}
+  registeredCmds.wc_autotest.fn("wc_autotest", "mass_encounter", "wolf")
+  advanceTo(now + 8.0)
+  assert(hasLine(logs, "CASE_DONE case=mass_encounter ok=false"), "mass_encounter must fail when foes == 0; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "foes=0"), "mass_encounter failure log must report foes=0")
+  mockMassEmpty = false
+
+  -- 8d. drow_g2 static map obstruction baseline (startObs=3) + wall-pass failure check
+  local sObs1 = { IsNull = function() return false end }
+  local sObs2 = { IsNull = function() return false end }
+  local sObs3 = { IsNull = function() return false end }
+  mockStaticObs = { sObs1, sObs2, sObs3 }
+  logs = {}
+  consoleCmds = {}
+  registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
+  advanceTo(now + 7.0)
+  assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=true"), "drow_g2 must pass when endObs <= startObs (3); logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "startObs=3 endObs=3"), "drow_g2 must log startObs=3 endObs=3")
+
+  -- 8d-ii. drow_g2 must fail if dummy passes straight through wall onto hero position
+  mockDummyPassesWall = true
+  logs = {}
+  consoleCmds = {}
+  registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
+  advanceTo(now + 7.0)
+  assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false"), "drow_g2 must fail when dummy crosses wall to hero; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "blockedOk=false"), "drow_g2 must log blockedOk=false when dummy passes through")
+  mockDummyPassesWall = false
+  mockStaticObs = {}
+
+  -- 8e. drow_full must fail when G3 slide never triggers, and pass when all 4 gifts + clean are observed
+  mockDrowSlide = false
+  logs = {}
+  consoleCmds = {}
+  registeredCmds.wc_autotest.fn("wc_autotest", "drow_full")
+  advanceTo(now + 10.0)
+  assert(hasLine(logs, "CASE_DONE case=drow_full ok=false"), "drow_full must fail when G3 slide is absent; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "g3=false"), "drow_full must report g3=false when slide never activated")
+
+  mockDrowSlide = true
+  logs = {}
+  consoleCmds = {}
+  registeredCmds.wc_autotest.fn("wc_autotest", "drow_full")
+  advanceTo(now + 10.0)
+  assert(hasLine(logs, "CASE_DONE case=drow_full ok=true"), "drow_full must pass when G1..G4 and clean succeed; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "g1=true g2=true g3=true g4=true"), "drow_full must confirm all 4 gifts; logs=" .. table.concat(logs, " | "))
+  if team[0] then team[0].wcDrowSlideSession = nil end
+  mockDrowSlide = false
+
+  -- 8f. ogre_duo must wait for frost_push activeAttack to clear (> 1.5s) before ice_projectile, and fail if ice fails
+  mockOgrePushBusyUntil = now + 0.6 + 3.3
+  mockOgreIceOk = true
+  mockOgrePushTime = nil
+  mockOgreIceTime = nil
+  logs = {}
+  consoleCmds = {}
+  registeredCmds.wc_autotest.fn("wc_autotest", "ogre_duo")
+  advanceTo(now + 12.0)
+  assert(hasLine(logs, "CASE_DONE case=ogre_duo ok=true"), "ogre_duo must wait for push finish and pass; logs=" .. table.concat(logs, " | "))
+  assert(mockOgrePushTime and mockOgreIceTime and (mockOgreIceTime - mockOgrePushTime) >= 3.2, "ogre_duo must wait until frost_push finishes before ice_projectile")
+
+  mockOgrePushBusyUntil = 0
+  mockOgreIceOk = false
+  logs = {}
+  registeredCmds.wc_autotest.fn("wc_autotest", "ogre_duo")
+  advanceTo(now + 12.0)
+  assert(hasLine(logs, "CASE_DONE case=ogre_duo ok=false"), "ogre_duo must fail when ice_projectile returns false; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(logs, "okIce=false"), "ogre_duo failure log must include okIce=false")
+  mockOgreIceOk = true
+
+  -- 8g. scheduleThink returning false must immediately restore host_timescale 1 and clear activeRun
+  local origSetCtxThink = gameMode.SetContextThink
+  gameMode.SetContextThink = function() error("simulated_think_failure") end
+  logs = {}
+  consoleCmds = {}
+  Bridge.runScenario("drow_g2")
+  assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false think_failed"), "throwing SetContextThink must emit think_failed; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(consoleCmds, "host_timescale 1"), "think_failed must restore host_timescale 1")
+  assert(Bridge.getState().activeRun == nil, "think_failed must clear activeRun")
+
+  gameMode.SetContextThink = nil
+  logs = {}
+  consoleCmds = {}
+  Bridge.runScenario("et_spirits")
+  assert(hasLine(logs, "CASE_DONE case=et_spirits ok=false think_failed"), "nil SetContextThink must emit think_failed; logs=" .. table.concat(logs, " | "))
+  assert(hasLine(consoleCmds, "host_timescale 1"), "nil SetContextThink must restore host_timescale 1")
+  assert(Bridge.getState().activeRun == nil, "nil SetContextThink must clear activeRun")
+  gameMode.SetContextThink = origSetCtxThink
+  fakeTT:execute(0, "encounter.clear", {})
+
+  -- 8h. wc_cmd stop and wc_cmd gifts with team[0] == nil must NOT throw nil errors
+  local savedHero = team[0]
+  team[0] = nil
+  local savedMod0 = gifts.mods[0]
+  gifts.mods[0] = giftMod
+  logs = {}
+  local stopOk, stopErr = pcall(GameRules.WinterDevExec, 0, "-wc stop", { fromConsole = true })
+  assert(stopOk, "wc_cmd stop with nil hero threw: " .. tostring(stopErr))
+  local giftsOk, giftsErr = pcall(GameRules.WinterDevExec, 0, "-wc gifts", { fromConsole = true })
+  assert(giftsOk, "wc_cmd gifts with nil hero threw: " .. tostring(giftsErr))
+  local giftsOnOk, giftsOnErr = pcall(GameRules.WinterDevExec, 0, "-wc gifts on", { fromConsole = true })
+  assert(giftsOnOk, "wc_cmd gifts on with nil hero threw: " .. tostring(giftsOnErr))
+  gifts.mods[0] = nil
+  local giftsNoModOk, giftsNoModErr = pcall(GameRules.WinterDevExec, 0, "-wc gifts", { fromConsole = true })
+  assert(giftsNoModOk, "wc_cmd gifts with nil hero & nil mod threw: " .. tostring(giftsNoModErr))
+  gifts.mods[0] = savedMod0
+  team[0] = savedHero
+
+  -- 8i. wc_probe safely guards EM.bosses.getBosses errors
+  mockGetBossesThrow = true
+  local probeOk, probeRes = pcall(Bridge.buildProbe, "safe_guard")
+  mockGetBossesThrow = false
+  assert(probeOk and type(probeRes) == "table" and probeRes.arena.activeBoss == nil, "buildProbe must guard throwing getBosses")
+
   assert(activeThinkCount() >= 0, "sanity")
  end)
 
@@ -800,6 +990,376 @@ local function run()
   assert(bootOk, "addon_game_mode Activate() crashed on autotest_bridge error: " .. tostring(bootErr))
   assert(dirRegistered, "Activate() must still register winter_director when autotest_bridge fails")
   assert(hasLine(bootLogs, "[WC] ERROR autotest_bridge") and hasLine(bootLogs, "simulated_bridge_crash"), "Activate() must log isolated bridge error; got: " .. table.concat(bootLogs, " | "))
+ end
+
+ -- 10. Real unmocked Elder Titan + BossPhase + Manager + AutotestBridge integration test.
+ -- Proves astral_spirits pattern actually spawns 8 real spirits on etState.spirits without mocking boss.cast_pattern,
+ -- clears boss.activeAttack cleanly after castPoint, and rejects repeat casts while spirits are active without sticking.
+ do
+  local function makeEtVec(x, y, z)
+   local v = { x = x or 0, y = y or 0, z = z or 0 }
+   local mt = {
+    __add = function(a, b) return makeEtVec(a.x + b.x, a.y + b.y, a.z + b.z) end,
+    __sub = function(a, b) return makeEtVec(a.x - b.x, a.y - b.y, a.z - b.z) end,
+    __mul = function(a, b)
+     if type(a) == "number" then return makeEtVec(a * b.x, a * b.y, a * b.z) end
+     if type(b) == "number" then return makeEtVec(a.x * b, a.y * b, a.z * b) end
+     return makeEtVec(a.x * b.x, a.y * b.y, a.z * b.z)
+    end,
+    __div = function(a, s) return makeEtVec(a.x / s, a.y / s, a.z / s) end,
+    __unm = function(a) return makeEtVec(-a.x, -a.y, -a.z) end,
+    __index = {
+     Length2D = function(s) return math.sqrt(s.x * s.x + s.y * s.y) end,
+     Length = function(s) return math.sqrt(s.x * s.x + s.y * s.y + s.z * s.z) end,
+     Normalized = function(s)
+      local l = s:Length()
+      if l < 1e-6 then return makeEtVec(0, 0, 0) end
+      return makeEtVec(s.x / l, s.y / l, s.z / l)
+     end,
+     Dot = function(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end,
+    },
+   }
+   return setmetatable(v, mt)
+  end
+
+  local etTrackedG = {
+   "print", "Vector", "class", "IsServer", "IsClient", "IsInToolsMode", "DoUniqueString",
+   "LinkLuaModifier", "PrecacheUnitByNameSync", "PrecacheResource", "GetGroundPosition",
+   "GetGroundHeight", "FindClearSpaceForUnit", "EmitSoundOnLocationWithCaster", "ScreenShake",
+   "DoEntFireByInstanceHandle", "SpawnEntityFromTableSynchronous", "UTIL_Remove",
+   "CreateUnitByName", "ApplyDamage", "GridNav", "Entities", "ParticleManager",
+   "GameRules", "PlayerResource", "Convars", "SendToServerConsole",
+   "DOTA_TEAM_GOODGUYS", "DOTA_TEAM_BADGUYS", "DOTA_TEAM_NEUTRALS",
+   "DAMAGE_TYPE_PHYSICAL", "DAMAGE_TYPE_MAGICAL",
+   "PATTACH_WORLDORIGIN", "PATTACH_ABSORIGIN_FOLLOW", "PATTACH_OVERHEAD_FOLLOW",
+   "LUA_MODIFIER_MOTION_NONE", "LUA_MODIFIER_MOTION_HORIZONTAL", "LUA_MODIFIER_MOTION_VERTICAL",
+   "MODIFIER_STATE_STUNNED", "MODIFIER_STATE_NO_UNIT_COLLISION",
+   "MODIFIER_STATE_COMMAND_RESTRICTED", "MODIFIER_STATE_DISARMED",
+   "MODIFIER_STATE_FLYING", "MODIFIER_STATE_ROOTED",
+   "ACT_DOTA_RUN", "ACT_DOTA_DISABLED", "ACT_DOTA_CAST_ABILITY_1", "ACT_DOTA_CAST_ABILITY_5",
+   "ACT_DOTA_ANCESTRAL_SPIRIT",
+  }
+  local etSavedG = {}
+  for _, k in ipairs(etTrackedG) do etSavedG[k] = rawget(_G, k) end
+  local etSavedLoaded = {}
+  for k, v in pairs(package.loaded) do etSavedLoaded[k] = v end
+
+  local etOk, etErr = pcall(function()
+   for k in pairs(package.loaded) do
+    if k:match("^winter%.") then package.loaded[k] = nil end
+   end
+   local etLogs = {}
+   local etNow = 20.0
+   local etUid = 0
+   local etEntSeq = 0
+   local etFxSeq = 0
+   local etBrushes = {}
+   local etUnitThinks = {}
+   local etGmThinks = {}
+   local etConvars = {}
+
+   local function makeEtUnit(name, pos, teamNum, isHero, pid)
+    etEntSeq = etEntSeq + 1
+    local eid = etEntSeq
+    local u = {
+     _id = eid, _name = name, _pos = makeEtVec(pos.x, pos.y, pos.z or -128),
+     _fwd = makeEtVec(0, 1, 0), _team = teamNum or 3, _isHero = isHero == true,
+     _pid = pid or -1, _alive = true, _null = false, _hp = 2000, _maxHp = 2000,
+     _mana = 500, _maxMana = 500, _mods = {}, _orders = {},
+    }
+    function u:entindex() return self._id end
+    function u:GetUnitName() return self._name end
+    function u:GetName() return self._name end
+    function u:GetAbsOrigin() return makeEtVec(self._pos.x, self._pos.y, self._pos.z) end
+    function u:SetAbsOrigin(p) self._pos = makeEtVec(p.x, p.y, p.z) end
+    function u:GetForwardVector() return makeEtVec(self._fwd.x, self._fwd.y, self._fwd.z) end
+    function u:SetForwardVector(v)
+     local n = makeEtVec(v.x, v.y, 0):Normalized()
+     if n:Length2D() > 0 then self._fwd = n end
+    end
+    function u:FaceTowards(p)
+     local d = makeEtVec(p.x - self._pos.x, p.y - self._pos.y, 0)
+     if d:Length2D() > 1 then self._fwd = d:Normalized() end
+    end
+    function u:GetTeamNumber() return self._team end
+    function u:GetPlayerOwnerID() return self._pid end
+    function u:IsHero() return self._isHero end
+    function u:IsRealHero() return self._isHero end
+    function u:IsNull() return self._null end
+    function u:IsAlive() return self._alive and not self._null end
+    function u:IsInvulnerable() return false end
+    function u:IsOutOfGame() return false end
+    function u:IsStunned() return false end
+    function u:IsHexed() return false end
+    function u:Interrupt() end
+    function u:GetHealth() return self._hp end
+    function u:GetMaxHealth() return self._maxHp end
+    function u:GetMana() return self._mana end
+    function u:GetMaxMana() return self._maxMana end
+    function u:SetHealth(v) self._hp = math.max(0, math.min(self._maxHp, v)) end
+    function u:SetMana(v) self._mana = v end
+    function u:GetHealthPercent() return self._maxHp > 0 and (self._hp / self._maxHp * 100) or 0 end
+    function u:GetAttackTarget() return nil end
+    function u:ForceKill() self._alive = false; self._hp = 0 end
+    function u:Stop() end
+    function u:MoveToPosition() end
+    function u:MoveToTargetToAttack() end
+    function u:EmitSound() end
+    function u:StopSound() end
+    function u:RemoveHorizontalMotionController() end
+    function u:StartGesture() end
+    function u:StartGestureWithPlaybackRate() end
+    function u:FadeGesture() end
+    function u:GetAbilityCount() return 0 end
+    function u:FindAllModifiers() return {} end
+    function u:AddNewModifier(_, _, mname, kv)
+     local mod = {
+      _name = mname, _stacks = 0, _null = false, kv = kv,
+      IsNull = function(s) return s._null end,
+      GetName = function(s) return s._name end,
+      GetStackCount = function(s) return s._stacks end,
+      SetStackCount = function(s, v) s._stacks = v end,
+      GetRemainingTime = function() return -1 end,
+      Destroy = function(s) s._null = true; self._mods[mname] = nil end,
+     }
+     self._mods[mname] = mod
+     return mod
+    end
+    function u:FindModifierByName(mname) return self._mods[mname] end
+    function u:HasModifier(mname) return self._mods[mname] ~= nil end
+    function u:RemoveModifierByName(mname) self._mods[mname] = nil end
+    function u:SetContextThink(key, fn, delay)
+     local k = tostring(self._id) .. ":" .. tostring(key)
+     if fn == nil then etUnitThinks[k] = nil; return end
+     etUnitThinks[k] = { fn = fn, nextAt = etNow + math.max(0, delay or 0) }
+    end
+    return u
+   end
+
+   local function advanceEt(dt, step)
+    local inc = step or 0.03
+    local target = etNow + dt
+    while etNow + 1e-6 < target do
+     etNow = math.min(target, etNow + inc)
+     for k, rec in pairs(etUnitThinks) do
+      if etUnitThinks[k] == rec and rec.nextAt and etNow >= rec.nextAt then
+       rec.nextAt = nil
+       local nd = rec.fn()
+       if type(nd) == "number" and nd >= 0 and etUnitThinks[k] == rec then
+        rec.nextAt = etNow + nd
+       elseif etUnitThinks[k] == rec then
+        etUnitThinks[k] = nil
+       end
+      end
+     end
+     for k, rec in pairs(etGmThinks) do
+      if etGmThinks[k] == rec and rec.nextAt and etNow >= rec.nextAt then
+       rec.nextAt = nil
+       local nd = rec.fn()
+       if type(nd) == "number" and nd >= 0 and etGmThinks[k] == rec then
+        rec.nextAt = etNow + nd
+       elseif etGmThinks[k] == rec then
+        etGmThinks[k] = nil
+       end
+      end
+     end
+    end
+   end
+
+   _G.print = function(...)
+    local parts = {}
+    for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
+    etLogs[#etLogs + 1] = table.concat(parts, "\t")
+   end
+   rawset(_G, "Vector", makeEtVec)
+   rawset(_G, "class", function(base) return base or {} end)
+   rawset(_G, "IsServer", function() return true end)
+   rawset(_G, "IsClient", function() return false end)
+   rawset(_G, "IsInToolsMode", function() return true end)
+   rawset(_G, "DoUniqueString", function(p) etUid = etUid + 1; return tostring(p or "u") .. "_" .. etUid end)
+   rawset(_G, "LinkLuaModifier", function() end)
+   rawset(_G, "PrecacheUnitByNameSync", function() end)
+   rawset(_G, "PrecacheResource", function() end)
+   rawset(_G, "GetGroundPosition", function(p) return makeEtVec(p.x, p.y, -128) end)
+   rawset(_G, "GetGroundHeight", function() return -128 end)
+   rawset(_G, "FindClearSpaceForUnit", function(u, p) if u and u.SetAbsOrigin then u:SetAbsOrigin(p) end end)
+   rawset(_G, "EmitSoundOnLocationWithCaster", function() end)
+   rawset(_G, "ScreenShake", function() end)
+   rawset(_G, "DoEntFireByInstanceHandle", function(ent, cmd)
+    if ent and cmd == "Disable" then ent._hidden = true end
+    if ent and cmd == "Enable" then ent._hidden = false end
+   end)
+   rawset(_G, "SpawnEntityFromTableSynchronous", function(_, kv)
+    return makeEtUnit("prop", kv and kv.origin or makeEtVec(0, 0, -128), 3, false, -1)
+   end)
+   rawset(_G, "UTIL_Remove", function(u) if u then u._null = true; u._alive = false end end)
+   rawset(_G, "CreateUnitByName", function(nm, pos, _, _, _, tm)
+    return makeEtUnit(nm, pos, tm or 3, false, -1)
+   end)
+   rawset(_G, "ApplyDamage", function(spec) return spec and spec.damage or 0 end)
+   rawset(_G, "GridNav", { IsTraversable = function() return true end, IsBlocked = function() return false end, CanFindPath = function() return true end })
+   rawset(_G, "Entities", {
+    FindByName = function(_, nm)
+     for _, b in ipairs(etBrushes) do if b:GetName() == nm then return b end end
+     return nil
+    end,
+    FindAllByClassname = function(_, cls)
+     if cls == "func_brush" then return etBrushes end
+     return {}
+    end,
+   })
+   rawset(_G, "ParticleManager", {
+    CreateParticle = function() etFxSeq = etFxSeq + 1; return etFxSeq end,
+    SetParticleControl = function() end,
+    SetParticleControlEnt = function() end,
+    SetParticleControlForward = function() end,
+    DestroyParticle = function() end,
+    ReleaseParticleIndex = function() end,
+   })
+   rawset(_G, "DOTA_TEAM_GOODGUYS", 2)
+   rawset(_G, "DOTA_TEAM_BADGUYS", 3)
+   rawset(_G, "DOTA_TEAM_NEUTRALS", 4)
+   rawset(_G, "DAMAGE_TYPE_PHYSICAL", 1)
+   rawset(_G, "DAMAGE_TYPE_MAGICAL", 2)
+   rawset(_G, "PATTACH_WORLDORIGIN", 0)
+   rawset(_G, "PATTACH_ABSORIGIN_FOLLOW", 1)
+   rawset(_G, "PATTACH_OVERHEAD_FOLLOW", 2)
+   rawset(_G, "LUA_MODIFIER_MOTION_NONE", 0)
+   rawset(_G, "LUA_MODIFIER_MOTION_HORIZONTAL", 1)
+   rawset(_G, "LUA_MODIFIER_MOTION_VERTICAL", 2)
+   rawset(_G, "MODIFIER_STATE_STUNNED", 1)
+   rawset(_G, "MODIFIER_STATE_NO_UNIT_COLLISION", 2)
+   rawset(_G, "MODIFIER_STATE_COMMAND_RESTRICTED", 3)
+   rawset(_G, "MODIFIER_STATE_DISARMED", 4)
+   rawset(_G, "MODIFIER_STATE_FLYING", 5)
+   rawset(_G, "MODIFIER_STATE_ROOTED", 6)
+   rawset(_G, "ACT_DOTA_RUN", 1502)
+   rawset(_G, "ACT_DOTA_DISABLED", 1507)
+   rawset(_G, "ACT_DOTA_CAST_ABILITY_1", 1510)
+   rawset(_G, "ACT_DOTA_CAST_ABILITY_5", 1514)
+   rawset(_G, "ACT_DOTA_ANCESTRAL_SPIRIT", 1520)
+   rawset(_G, "SendToServerConsole", function() end)
+   rawset(_G, "Convars", {
+    RegisterCommand = function() end,
+    RegisterConvar = function(_, nm, def) etConvars[nm] = def end,
+    GetStr = function(_, nm) return etConvars[nm] or "" end,
+   })
+
+   local etGm = {
+    SetContextThink = function(_, nm, fn, delay)
+     etGmThinks[nm] = { fn = fn, nextAt = etNow + math.max(0, delay or 0) }
+    end,
+   }
+   local etHero = makeEtUnit("npc_dota_hero_sven", makeEtVec(0, -480, -128), 2, true, 0)
+   local etTeam = { [0] = etHero }
+   local etArena = { center = makeEtVec(0, 0, -128), foes = {} }
+   etArena.clear = function() etArena.foes = {} end
+   local etRunMod = {
+    new = function() return { phase = "test_idle", round = 1, lives = { [0] = 3 } } end,
+    hearts = function() return 3 end,
+   }
+   rawset(_G, "PlayerResource", {
+    GetPlayerCountForTeam = function() return 1 end,
+    GetSelectedHeroEntity = function() return etTeam[0] end,
+   })
+   rawset(_G, "GameRules", {
+    GetGameTime = function() return etNow end,
+    IsGamePaused = function() return false end,
+    GetGameModeEntity = function() return etGm end,
+    State_Get = function() return 7 end,
+   })
+
+   -- Build 8x8 Hammer brush grid for inner_3840
+   for gx = 0, 7 do
+    for gy = 0, 7 do
+     local pos = makeEtVec((gx - 3.5) * 480, (gy - 3.5) * 480, -168)
+     local b = { _name = "et_tile_" .. gx .. "_" .. gy, _pos = pos, _null = false, _hidden = false }
+     function b:IsNull() return self._null end
+     function b:GetName() return self._name end
+     function b:GetAbsOrigin() return makeEtVec(self._pos.x, self._pos.y, self._pos.z) end
+     function b:SetAbsOrigin(p) self._pos = makeEtVec(p.x, p.y, p.z) end
+     function b:SetAbsAngles() end
+     function b:SetRenderColor() end
+     etBrushes[#etBrushes + 1] = b
+    end
+   end
+
+   local ArenaCfg = require("winter.arena_cfg")
+   ArenaCfg.ACTIVE_PROFILE = "inner_3840"
+   local Manager = require("winter.encounters.manager")
+   local ET = require("winter.bosses.elder_titan")
+   local mgr = Manager.new({ timeFn = function() return etNow end })
+   mgr:bind({ arena = etArena, run = etRunMod, runState = etRunMod.new(), team = etTeam })
+   ET.init()
+
+   local realTT = {
+    rules = { timescale = 1.0 },
+    execute = function(_, _, actionId, params)
+     if actionId == "boss.start" then
+      local started = mgr:start(params.bossId, 2, etNow)
+      return started ~= nil and started ~= false, "started=" .. tostring(started ~= nil and started ~= false)
+     elseif actionId == "boss.cast_pattern" then
+      local b = mgr.bosses:getBoss(params.bossId)
+      if not b then return false, "unknown_boss" end
+      if b.activeAttack then return false, "busy_active_attack" end
+      local world = mgr:getWorldSnapshot(true)
+      return mgr.bosses:executeAttack(b.id, params.patternId, { forced = true, target = etHero }, world)
+     elseif actionId == "encounter.clear" then
+      mgr:abort("autotest_clear")
+      return true, "cleared"
+     end
+     return false, "unknown:" .. tostring(actionId)
+    end,
+   }
+   _G.GameRules.WinterTestTools = realTT
+   _G.GameRules.WinterEncounters = mgr
+
+   local EtBridge = require("winter.autotest_bridge").init({
+    runState = etRunMod.new(), team = etTeam, arena = etArena,
+    encounters = mgr, testTools = realTT,
+   })
+
+   -- Run real et_spirits scenario end-to-end (zero mocking of boss.cast_pattern!)
+   local okStartScenario = EtBridge.runScenario("et_spirits")
+   assert(okStartScenario == true, "real et_spirits scenario failed to start")
+   advanceEt(0.65)
+   local etSt = mgr.active and mgr.active.etState
+   local bState = mgr.bosses:getBoss("elder_titan")
+   assert(etSt and #etSt.spirits == 8, "real astral_spirits pattern must spawn 8 spirits, got " .. tostring(etSt and #etSt.spirits) .. "; logs=" .. table.concat(etLogs, " | "))
+   assert(bState and bState.activeAttack and bState.activeAttack.id == "astral_spirits", "activeAttack should be astral_spirits during cast lock")
+
+   -- After castPoint (0.4s), frame(st) must finish astral_spirits so activeAttack never sticks forever
+   advanceEt(0.55)
+   assert(bState.activeAttack == nil, "elder_titan activeAttack stuck after castPoint expiry")
+
+   -- Rejected repeat cast while spirits are active must return false and leave activeAttack nil
+   local repOk, repErr = mgr.bosses:executeAttack("elder_titan", "astral_spirits", { forced = true, target = etHero }, mgr:getWorldSnapshot(true))
+   assert(repOk == false and tostring(repErr):find("astral_spirits_unavailable"), "repeat astral_spirits cast must fail honestly; got " .. tostring(repOk) .. "/" .. tostring(repErr))
+   assert(bState.activeAttack == nil, "rejected astral_spirits cast must not leave activeAttack stuck")
+
+   -- Finish full scenario cleanly
+   advanceEt(7.0)
+   assert(hasLine(etLogs, "CASE_DONE case=et_spirits ok=true"), "real et_spirits must finish ok=true; logs=" .. table.concat(etLogs, " | "))
+   assert(hasLine(etLogs, "spirits=8"), "real et_spirits must report spirits=8")
+   assert(hasLine(etLogs, "echoStompWindup=2.4"), "real et_spirits must report echoStompWindup=2.4")
+   assert(hasLine(etLogs, "clean=true"), "real et_spirits must report clean=true")
+   assert(mgr.active == nil, "real et_spirits must clean up active encounter")
+
+   -- Verify aborting during active 0.4s cast lock clears activeAttack cleanly
+   mgr:start("boss_elder_titan", 2, etNow)
+   local b2 = mgr.bosses:getBoss("elder_titan")
+   local ok2 = mgr.bosses:executeAttack("elder_titan", "astral_spirits", { forced = true, target = etHero }, mgr:getWorldSnapshot(true))
+   assert(ok2 == true and b2.activeAttack and b2.activeAttack.id == "astral_spirits")
+   mgr:abort("abort_during_cast_lock")
+   assert(b2.activeAttack == nil, "abort during astral_spirits cast lock must clear activeAttack")
+  end)
+
+  for k in pairs(package.loaded) do
+   if etSavedLoaded[k] == nil then package.loaded[k] = nil end
+  end
+  for k, v in pairs(etSavedLoaded) do package.loaded[k] = v end
+  for _, k in ipairs(etTrackedG) do rawset(_G, k, etSavedG[k]) end
+  if not etOk then error("real ET integration failed: " .. tostring(etErr), 0) end
  end
 
  return true

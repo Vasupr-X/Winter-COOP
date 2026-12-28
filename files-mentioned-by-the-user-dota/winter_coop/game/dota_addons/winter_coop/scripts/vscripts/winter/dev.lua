@@ -128,6 +128,7 @@ return function(s,team,A,G,R,H)
    return
   end
   if cmd=="stop" then
+   if not h then return end
    if h.wcJump and require("winter.pack_config").techies.stop then h.wcJump.stop=true end
    if h.wcPassenger and require("winter.pack_config").primal_beast.release then h.wcPassenger=nil end
    return
@@ -195,7 +196,7 @@ return function(s,team,A,G,R,H)
    return
   end
 
-  T.event("COMMAND",h,nil,cmd,arg,arg2)
+  if h then T.event("COMMAND",h,nil,cmd,arg,arg2) end
 
   if cmd=="next" then
    local cur=h:GetUnitName():sub(15)
@@ -214,7 +215,7 @@ return function(s,team,A,G,R,H)
    if not m then say("Нет модуля подарков") return end
    if cmd=="gifts" and arg=="" then
     say("gifts="..table.concat(m.on).." limit="..m.limit.." max="..Mode.maxGifts())
-    T.gifts(h,m)
+    if h then T.gifts(h,m) end
     return
    end
    if (cmd=="only" and (not n or not m.on[n] or n>m.limit)) or (cmd=="gifts" and arg~="on" and arg~="off") then return end
