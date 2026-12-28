@@ -486,19 +486,29 @@ namespace WinterCoop.DotaBridge
                 }
             }
 
-            // Any non-injected physical owner key press immediately pauses automation (and clears arming window).
-            if (!trippedNow && isDown && !injected)
+            // While armed (waiting for owner to Alt-Tab/click into Dota 2), _inputPaused is ALREADY true,
+            // so do not cancel the arming window on the owner's Alt-Tab keys! Once active, any owner key pauses immediately.
+            if (!trippedNow && isDown && !injected && !IsArmedForTargetFocus)
             {
                 PauseInputByHuman("owner_key");
             }
             return trippedNow;
         }
 
+        private static bool IsMousePressOrWheelMessage(int msg)
+        {
+            // Trigger on button-down / wheel events only so a trailing WM_LBUTTONUP from clicking Dota 2 to focus does not false-pause.
+            return msg == 0x0201 || msg == 0x0204 || msg == 0x0207 || msg == 0x020B || msg == 0x020A || msg == 0x020E;
+        }
+
         public void HandleMouseEvent(int msg, int x, int y, bool injected)
         {
             if (!injected && msg != WM_MOUSEMOVE)
             {
-                PauseInputByHuman("owner_mouse");
+                if (IsMousePressOrWheelMessage(msg) && !IsArmedForTargetFocus)
+                {
+                    PauseInputByHuman("owner_mouse");
+                }
                 return;
             }
 

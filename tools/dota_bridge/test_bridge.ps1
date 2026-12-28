@@ -767,15 +767,21 @@ try {
         $resumeDenied = (-not $ksDet.ResumeInput("try_after_kill"))
         Assert-Test ($trippedRet -and $ksDet.KillSwitchTripped -and $resumeDenied) "M2-6: Ctrl+Alt+F12 trips irreversible kill switch" "tripped=$($ksDet.KillSwitchTripped) resumeDenied=$resumeDenied reason=$($ksDet.KillReason)"
 
-        # 7. Mouse events: injected click stays active; physical click pauses (owner_mouse)
+        # 7. Mouse & Alt-Tab arming sequence: Alt-Tab or click-to-focus Dota activates cleanly (trailing WM_LBUTTONUP does not false-pause); subsequent physical click pauses!
         $ksDetMouse.TargetForegroundChecker = $fgChecker
         $ksDetMouse.ArmForTargetFocus(15)
-        $ksDetMouse.HandleForegroundEvent($dotaHwnd)
-        $ksDetMouse.HandleMouseEvent(0x0201, 100, 100, $true) # WM_LBUTTONDOWN injected
+        $null = $ksDetMouse.HandleKeyEvent(0xA4, $true, $false, $false) # Alt down while armed -> stays armed
+        $stillArmedAlt = ($ksDetMouse.IsArmedForTargetFocus -and $ksDetMouse.InputPausedByHuman)
+        $ksDetMouse.HandleMouseEvent(0x0201, 100, 100, $false) # WM_LBUTTONDOWN on Dota while armed -> stays armed
+        $stillArmedClick = ($ksDetMouse.IsArmedForTargetFocus -and $ksDetMouse.InputPausedByHuman)
+        $ksDetMouse.HandleForegroundEvent($dotaHwnd) # Dota becomes foreground -> ACTIVE!
+        $ksDetMouse.HandleMouseEvent(0x0202, 100, 100, $false) # trailing WM_LBUTTONUP -> stays active
+        $activeAfterClickFocus = (-not $ksDetMouse.InputPausedByHuman -and -not $ksDetMouse.IsArmedForTargetFocus)
+        $ksDetMouse.HandleMouseEvent(0x0201, 100, 100, $true) # WM_LBUTTONDOWN injected -> stays active
         $injMouseOk = (-not $ksDetMouse.InputPausedByHuman)
-        $ksDetMouse.HandleMouseEvent(0x0201, 100, 100, $false) # WM_LBUTTONDOWN physical
+        $ksDetMouse.HandleMouseEvent(0x0201, 100, 100, $false) # subsequent WM_LBUTTONDOWN physical -> pauses!
         $physMousePaused = ($ksDetMouse.InputPausedByHuman -and $ksDetMouse.InputPausedReason -eq "owner_mouse")
-        Assert-Test ($injMouseOk -and $physMousePaused) "M2-7: Injected click stays active; physical click pauses (owner_mouse)" "injOk=$injMouseOk physPaused=$physMousePaused reason=$($ksDetMouse.InputPausedReason)"
+        Assert-Test ($stillArmedAlt -and $stillArmedClick -and $activeAfterClickFocus -and $injMouseOk -and $physMousePaused) "M2-7: Alt-Tab/click-to-focus activates cleanly; injected stays active; subsequent physical click pauses (owner_mouse)" "alt=$stillArmedAlt clk=$stillArmedClick act=$activeAfterClickFocus injOk=$injMouseOk physPaused=$physMousePaused reason=$($ksDetMouse.InputPausedReason)"
     } finally {
         $ksDet.Dispose()
         $ksDetMouse.Dispose()
