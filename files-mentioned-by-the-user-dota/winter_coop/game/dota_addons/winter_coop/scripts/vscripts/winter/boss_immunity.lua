@@ -44,6 +44,8 @@ BossImmunity.SPECIAL_NPC_UNIT_NAMES = {
 }
 
 -- Boss self-state modifiers that must always remain allowed even if caster is nil / -1 / destroyed.
+-- Note (§3.1): modifier_wc_ogre_duo_stun and modifier_wc_razor_overload_stun are NOT unconditional
+-- self-states; they live in SOURCE_VERIFIED_EXCEPTION_MODIFIERS and require exact parent+caster pairs.
 BossImmunity.BOSS_SELF_STATE_MODIFIERS = {
  modifier_wc_boss_cc_immune = true,
  modifier_wc_aa_boss_disarm = true,
@@ -52,11 +54,9 @@ BossImmunity.BOSS_SELF_STATE_MODIFIERS = {
  modifier_wc_ogre_action_lock = true,
  modifier_wc_ogre_channel = true,
  modifier_wc_ogre_cold_embrace = true,
- modifier_wc_ogre_duo_stun = true,
  modifier_wc_ogre_enrage = true,
  modifier_wc_ogre_frost_shield = true,
  modifier_wc_razor_ball_flight = true,
- modifier_wc_razor_overload_stun = true,
  modifier_wc_treant_guise = true,
  modifier_wc_treant_living_armor = true,
  modifier_wc_et_cast_lock = true,
@@ -65,8 +65,118 @@ BossImmunity.BOSS_SELF_STATE_MODIFIERS = {
  modifier_wc_et_order_spirit = true,
 }
 
--- Explicit allowlist: non-CC debuffs, DoTs, slows, curses, marks, armor/MR shreds, and boss mechanics
--- that MUST NEVER be blocked on bosses.
+-- §3.1: Strictly source-verified boss mechanic CC exceptions.
+-- Allowed ONLY when BOTH parent unit name AND valid caster unit name match the exact boss mechanic.
+BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS = {
+ modifier_wc_ogre_duo_stun = {
+  parent = "npc_winter_ogre_frostmage",
+  casters = { npc_winter_ogre_brute = true },
+ },
+ modifier_wc_razor_overload_stun = {
+  parent = "npc_winter_razor_boss",
+  casters = {
+   npc_winter_razor_boss = true,
+   npc_winter_razor_generator = true,
+  },
+ },
+}
+
+-- §5 & §5.1: Fail-closed allowlist for Chen Holy Persuasion (wc_tame).
+-- Independent of boss CC immunity! Only explicitly categorized "small" and "medium" creeps may be tamed.
+BossImmunity.TAMEABLE_CATEGORIES = {
+ small = true,
+ medium = true,
+}
+
+-- Complete audit of ALL 67 unit definitions in scripts/npc/npc_units_custom.txt across all 9 encounters,
+-- 7 main bosses (8 unit defs), boss/encounter summons, projectiles, and special/hub NPCs.
+-- Borderline medium units with spells (wildwing_ripper, troll_healer, troll_net, golem_granite) match
+-- real codebase category="medium" tags and are flagged for owner confirmation in MAIN_TEAM_HANDOFF_PKG9_FIXES.md.
+BossImmunity.UNIT_TAME_CATEGORY = {
+ -- Allowed: "small" (11)
+ npc_winter_wolf = "small",
+ npc_winter_vhoul = "small",
+ npc_winter_ghost = "small",
+ npc_winter_troll_melee = "small",
+ npc_winter_golem_stone = "small",
+ npc_winter_wildwing_small = "small",
+ npc_winter_bear_small = "small",
+ npc_winter_meepo = "small",
+ npc_winter_gaoler = "small",
+ npc_winter_pinecone = "small",
+ npc_winter_mushroom = "small",
+
+ -- Allowed: "medium" (8)
+ npc_winter_alpha = "medium",
+ npc_winter_wraith = "medium",
+ npc_winter_troll_healer = "medium",
+ npc_winter_troll_net = "medium",
+ npc_winter_golem_granite = "medium",
+ npc_winter_wildwing_ripper = "medium",
+ npc_winter_bear_large = "medium",
+ npc_winter_clockwerk = "medium",
+
+ -- Forbidden: "captain" (9 encounter captains)
+ npc_winter_blood = "captain",
+ npc_winter_prophet = "captain",
+ npc_winter_troll_thief = "captain",
+ npc_winter_tiny = "captain",
+ npc_winter_hawk_main = "captain",
+ npc_winter_ursa = "captain",
+ npc_winter_megameepo = "captain",
+ npc_winter_tinker = "captain",
+ npc_winter_hoodwink = "captain",
+
+ -- Forbidden: "boss" (7 main bosses = 8 unit definitions)
+ npc_winter_ogre_brute = "boss",
+ npc_winter_ogre_frostmage = "boss",
+ npc_winter_treant_boss = "boss",
+ npc_winter_elder_titan_boss = "boss",
+ npc_winter_aa_boss = "boss",
+ npc_winter_jakiro_boss = "boss",
+ npc_winter_enigma_boss = "boss",
+ npc_winter_razor_boss = "boss",
+
+ -- Forbidden: "boss_summon" (boss/captain summons, structures & projectiles = 11)
+ npc_winter_treant_ent = "boss_summon",
+ npc_winter_enchanted_tree = "boss_summon",
+ npc_winter_et_spirit = "boss_summon",
+ npc_winter_aa_snowman = "boss_summon",
+ npc_winter_enigma_eidolon = "boss_summon",
+ npc_winter_enigma_greater_eidolon = "boss_summon",
+ npc_winter_razor_generator = "boss_summon",
+ npc_winter_hawk_minion = "boss_summon",
+ npc_winter_meepo_hole = "boss_summon",
+ npc_winter_cog_proj = "boss_summon",
+ npc_winter_missile_proj = "boss_summon",
+
+ -- Forbidden: "special_npc" (hub/shop/event NPCs, legacy props & helpers = 20)
+ npc_winter_greevil = "special_npc",
+ npc_winter_old_year = "special_npc",
+ npc_winter_merchant_west = "special_npc",
+ npc_winter_merchant_east = "special_npc",
+ npc_winter_merchant_bottom = "special_npc",
+ npc_winter_npc_master = "special_npc",
+ npc_winter_npc_oracle = "special_npc",
+ npc_winter_npc_mephisto = "special_npc",
+ npc_winter_npc_yaykin = "special_npc",
+ npc_winter_npc_timber = "special_npc",
+ npc_winter_npc_ogre_magi = "special_npc",
+ npc_winter_npc_phoenix = "special_npc",
+ npc_winter_phoenix_egg = "special_npc",
+ npc_winter_snow = "special_npc",
+ npc_winter_ice = "special_npc",
+ npc_wc_target = "special_npc",
+ npc_wc_gust_ice = "special_npc",
+ npc_wc_sticky_visual = "special_npc",
+ npc_wc_practice = "special_npc",
+ npc_wc_ball = "special_npc",
+}
+
+-- Explicit allowlist: non-CC debuffs, DoTs, marks, armor/MR shreds, heal reduction, and boss mechanics.
+-- Per Owner Mandate §3, ALL pure slow modifiers and slow-bearing modifiers listed in the Pkg9 mandate
+-- have been moved to BLOCKED_MODIFIERS. Borderline mixed modifiers (napalm, dilate, arcane_curse,
+-- curse_of_the_silent, last_word, wc_gas) are flagged for owner decision in MAIN_TEAM_HANDOFF_PKG9_FIXES.md.
 BossImmunity.ALLOWED_NON_CC_MODIFIERS = {
  modifier_silencer_curse_of_the_silent = true,
  modifier_silencer_arcane_curse = true,
@@ -79,27 +189,16 @@ BossImmunity.ALLOWED_NON_CC_MODIFIERS = {
  modifier_wc_gas = true,
  modifier_wc_poison = true,
  modifier_wc_poison_dot = true,
- modifier_wc_poison_slow = true,
  modifier_wc_poison_vuln = true,
- modifier_wc_slow3 = true,
- modifier_pudge_rot_slow = true,
- modifier_wc_rot_slow_bonus = true,
- modifier_wc_rockslow = true,
  modifier_wc_satellite = true,
  modifier_wc_dilate = true,
- modifier_drow_ranger_frost_arrows_slow = true,
- modifier_wc_frost_arrow_slow_bonus = true,
  modifier_wc_drow_hypothermia = true,
- modifier_wc_drow_hypothermia_slow = true,
  modifier_wc_arrows = true,
- modifier_chen_penitence = true,
  modifier_wc_mark = true,
  modifier_wc_vampiric_mark = true,
  modifier_rubick_fade_bolt_debuff = true,
  modifier_wc_curse9 = true,
  modifier_bounty_hunter_track = true,
- modifier_item_skadi_slow = true,
- modifier_shivas_guard_blast = true,
  modifier_desolator_buff = true,
  modifier_item_spirit_vessel_damage = true,
  modifier_slardar_amplify_damage = true,
@@ -233,6 +332,34 @@ BossImmunity.BLOCKED_MODIFIERS = {
  modifier_wc_ogre_push = true,
  modifier_wc_nap = true,
  modifier_wc_rage = true,
+
+ -- §3 Movement & Attack Slows (moved from ALLOWED_NON_CC_MODIFIERS + native slow debuffs)
+ modifier_wc_poison_slow = true,
+ modifier_wc_slow3 = true,
+ modifier_pudge_rot_slow = true,
+ modifier_wc_rot_slow_bonus = true,
+ modifier_wc_rockslow = true,
+ modifier_drow_ranger_frost_arrows_slow = true,
+ modifier_wc_frost_arrow_slow_bonus = true,
+ modifier_wc_drow_hypothermia_slow = true,
+ modifier_item_skadi_slow = true,
+ modifier_shivas_guard_blast = true,
+ modifier_chen_penitence = true,
+ modifier_wc_proxy_slow = true,
+ modifier_item_diffusal_blade_slow = true,
+ modifier_item_orb_of_venom_debuff_slow = true,
+ modifier_item_orb_of_frost_debuff = true,
+ modifier_item_orb_of_corrosion_debuff = true,
+ modifier_crystal_maiden_crystal_nova = true,
+ modifier_lich_frost_nova_slow = true,
+ modifier_ursa_earthshock = true,
+ modifier_viper_poison_attack_slow = true,
+ modifier_viper_corrosive_skin_slow = true,
+ modifier_enchantress_untouchable_slow = true,
+
+ -- §3.1 Spoofed boss-exception stuns (allowed ONLY for exact source-verified parent+caster pairs)
+ modifier_wc_ogre_duo_stun = true,
+ modifier_wc_razor_overload_stun = true,
 }
 
 -- Conservative pattern fallback for uncatalogued hostile CC modifiers.
@@ -245,6 +372,8 @@ local BLOCKED_TOKENS = {
  "silenced",
  "disarm",
  "root",
+ "slow",
+ "leash",
  "hex",
  "sheep",
  "cyclone",
@@ -382,9 +511,62 @@ function BossImmunity.apply(unit)
  return true
 end
 
+local function isSourceVerifiedBossException(modName, parent, caster)
+ local spec = BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS[modName]
+ if not spec then return false end
+ if not isValid(parent) or not isValid(caster) then return false end
+ if getUnitName(parent) ~= spec.parent then return false end
+ local casterName = getUnitName(caster)
+ return spec.casters[casterName] == true
+end
+
+function BossImmunity.getUnitTameCategory(unit)
+ if not isValid(unit) then return "unknown" end
+ if unit.wc == "mirror_copy" or unit.wcSparringBot or unit.wcDuelist then return "mirror_copy" end
+ if unit.wcPractice or unit.wcDummy or unit.wcGuardianGolem then return "special_npc" end
+ if unit.boss or unit.winterBoss or unit.wcCategory == "boss" or (unit.IsBoss and unit:IsBoss() == true) then
+  return "boss"
+ end
+ if (unit.IsRealHero and unit:IsRealHero() == true) or (unit.IsHero and unit:IsHero() == true) then
+  return "hero"
+ end
+ if unit.captain == true or unit.elite == true or unit.wcCategory == "captain" or unit.wcCategory == "elite" or unit.wcRole == "captain" then
+  return "captain"
+ end
+ local unitName = getUnitName(unit)
+ local mapped = BossImmunity.UNIT_TAME_CATEGORY[unitName]
+ if mapped then return mapped end
+ if BossImmunity.RAID_BOSS_UNIT_NAMES[unitName] then return "boss" end
+ if BossImmunity.BOSS_SUMMON_UNIT_NAMES[unitName] then return "boss_summon" end
+ if BossImmunity.SPECIAL_NPC_UNIT_NAMES[unitName] then return "special_npc" end
+ return "unknown"
+end
+
+-- Strict fail-closed eligibility check for Chen Holy Persuasion (wc_tame).
+-- Independent of boss CC immunity! Returns true ONLY for verified "small" and "medium" enemy creeps.
+function BossImmunity.isTameableByChen(unit, caster)
+ if not isValid(unit) then return false end
+ if unit.IsAlive and not unit:IsAlive() then return false end
+ if unit.wcTamed then return false end
+ if not unit.winterFoe then return false end
+ if caster and isValid(caster) and caster.GetTeamNumber and unit.GetTeamNumber and unit:GetTeamNumber() == caster:GetTeamNumber() then
+  return false
+ end
+ if unit.IsAncient and unit:IsAncient() == true then return false end
+ if unit.IsBuilding and unit:IsBuilding() == true then return false end
+ if unit.IsIllusion and unit:IsIllusion() == true then return false end
+ if unit.IsSummoned and unit:IsSummoned() == true then return false end
+ if unit.IsConsideredHero and unit:IsConsideredHero() == true then return false end
+ local cat = BossImmunity.getUnitTameCategory(unit)
+ return BossImmunity.TAMEABLE_CATEGORIES[cat] == true
+end
+
 function BossImmunity.classifyInterruptCC(modName)
  if type(modName) ~= "string" or modName == "" then return nil end
- if BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName] or BossImmunity.ALLOWED_NON_CC_MODIFIERS[modName] then
+ if BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName]
+  or BossImmunity.ALLOWED_NON_CC_MODIFIERS[modName]
+  or BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS[modName]
+ then
   return nil
  end
  local exact = INTERRUPT_CC_KIND[modName]
@@ -431,6 +613,10 @@ function BossImmunity.isBlockedModifier(modName, parent, caster)
  if type(modName) ~= "string" or modName == "" then return false end
  if modName == BossImmunity.MODIFIER_NAME then return false end
  if not BossImmunity.isBoss(parent) then return false end
+ -- §3.1: Enforce exact parent+caster match BEFORE generic same-team bypass for duo/overload stun exceptions.
+ if BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS[modName] then
+  return not isSourceVerifiedBossException(modName, parent, caster)
+ end
  if BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName] then return false end
  if BossImmunity.ALLOWED_NON_CC_MODIFIERS[modName] then return false end
  -- Self / same-team bypass applies ONLY when caster is valid (never fail open on nil / -1 / destroyed caster).

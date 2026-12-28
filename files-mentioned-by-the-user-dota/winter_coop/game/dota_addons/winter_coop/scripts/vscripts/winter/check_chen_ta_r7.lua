@@ -647,8 +647,8 @@ local function testChen(env)
     assert(exModInst.fx == nil and env.particles[exFx].destroyed and env.particles[exFx].released,
         "modifier_wc_excess:OnDestroy must destroy & release barrier FX")
 
-    -- (b8) wc_tame calls SetOwner(chen)
-    local tameTarget = env.makeUnit("npc_wc_creep_tame", Vector(200, 0, 128), env.enums.DOTA_TEAM_BADGUYS, { winterFoe = true, hp = 500, maxHp = 500 })
+    -- (b8) wc_tame calls SetOwner(chen) on allowlisted small/medium creep (§5.1)
+    local tameTarget = env.makeUnit("npc_winter_wolf", Vector(200, 0, 128), env.enums.DOTA_TEAM_BADGUYS, { winterFoe = true, hp = 500, maxHp = 500 })
     local tameOwnerSet = nil
     tameTarget.SetOwner = function(_, o) tameOwnerSet = o end
     tameTarget.Stop = function() end

@@ -707,19 +707,34 @@ function M.run()
   local Treant = require("winter.bosses.treant")
   require("wc_treant")
 
-  -- BossImmunity: all 7 new self-state modifiers remain allowed even with nil caster
+  -- BossImmunity: 5 pure self-state modifiers remain allowed even with nil caster;
+  -- 2 §3.1 exception stuns are strictly source-verified (nil/hero spoof blocked, exact boss source allowed)
   for _, modName in ipairs({
    "modifier_wc_ogre_cold_embrace",
    "modifier_wc_ogre_enrage",
-   "modifier_wc_ogre_duo_stun",
    "modifier_wc_aa_ice_blast_flight",
    "modifier_wc_jakiro_dive_flight",
    "modifier_wc_razor_ball_flight",
-   "modifier_wc_razor_overload_stun",
   }) do
    assert(BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName] == true, "Missing self-state modifier: " .. modName)
    local dummyBoss = env.makeUnit("npc_winter_razor_boss", makeVec(0, 0, 128), 3, false, nil)
    assert(BossImmunity.isBlockedModifier(modName, dummyBoss, nil) == false, modName .. " must not be blocked with nil caster")
+  end
+  do
+   assert(type(BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS.modifier_wc_ogre_duo_stun) == "table")
+   assert(type(BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS.modifier_wc_razor_overload_stun) == "table")
+   local brute = env.makeUnit("npc_winter_ogre_brute", makeVec(0, 0, 128), 3, false, nil)
+   local mage = env.makeUnit("npc_winter_ogre_frostmage", makeVec(100, 0, 128), 3, false, nil)
+   local razor = env.makeUnit("npc_winter_razor_boss", makeVec(0, 0, 128), 3, false, nil)
+   local gen = env.makeUnit("npc_winter_razor_generator", makeVec(100, 0, 128), 3, false, nil)
+   local hero = env.makeUnit("npc_dota_hero_sven", makeVec(200, 0, 128), 2, true, 0)
+   assert(BossImmunity.isBlockedModifier("modifier_wc_ogre_duo_stun", mage, brute) == false, "Ogre brute->mage stun exception must pass")
+   assert(BossImmunity.isBlockedModifier("modifier_wc_ogre_duo_stun", mage, nil) == true, "Ogre duo stun with nil caster must be blocked")
+   assert(BossImmunity.isBlockedModifier("modifier_wc_ogre_duo_stun", mage, hero) == true, "Ogre duo stun from hero spoof must be blocked")
+   assert(BossImmunity.isBlockedModifier("modifier_wc_razor_overload_stun", razor, razor) == false, "Razor self overload stun exception must pass")
+   assert(BossImmunity.isBlockedModifier("modifier_wc_razor_overload_stun", razor, gen) == false, "Razor generator overload stun exception must pass")
+   assert(BossImmunity.isBlockedModifier("modifier_wc_razor_overload_stun", razor, nil) == true, "Razor overload stun with nil caster must be blocked")
+   assert(BossImmunity.isBlockedModifier("modifier_wc_razor_overload_stun", razor, hero) == true, "Razor overload stun from hero spoof must be blocked")
   end
 
   -- C1: Razor Ball Lightning recovery callback error cleans state, restores visibility, unblocks all 7 nodes,

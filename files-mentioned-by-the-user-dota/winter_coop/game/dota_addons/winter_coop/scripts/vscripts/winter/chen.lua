@@ -1,4 +1,5 @@
 return function(R)
+local BossImmunity=require("winter.boss_immunity")
 local X,C=R.X,R.config.chen
 local M={} R.modules.chen=M
 X.fx.excessBarrier=X.fx.excessBarrier or "particles/items2_fx/medallion_of_courage_friend_shield.vpcf"
@@ -156,7 +157,7 @@ local function count(m)
  local n=0 for u in pairs(m.flock or {}) do if X.live(u) then n=n+1 end end return n
 end
 local tame=R.skill("tame","chen_holy_persuasion",function(m,a,o,h,u)
- if not X.ordinary(u) or count(m)>=(m.on[2]==1 and C.max or C.base) then a:EndCooldown() h:GiveMana(a:GetManaCost(math.max(0,a:GetLevel()-1))) return end
+ if not BossImmunity.isTameableByChen(u,h) or count(m)>=(m.on[2]==1 and C.max or C.base) then a:EndCooldown() h:GiveMana(a:GetManaCost(math.max(0,a:GetLevel()-1))) return end
  u:Stop() u:SetTeam(h:GetTeamNumber()) u:SetIdleAcquire(false)
  if u.SetOwner then u:SetOwner(h) end
  u.winterFoe=nil u.wcTamed=h u.wcChenState="FOLLOW"
@@ -170,10 +171,10 @@ if tame then
  function tame:GetCooldown(i) return sfCooldown(self,"chen_holy_persuasion","chen_6",i) end
 end
 function tame:CastFilterResultTarget(u)
- if IsServer() and (not X.ordinary(u) or u.wcTamed) then return UF_FAIL_CUSTOM end
+ if IsServer() and not BossImmunity.isTameableByChen(u,self:GetCaster()) then return UF_FAIL_CUSTOM end
  return UF_SUCCESS
 end
-function tame:GetCustomCastErrorTarget() return "Нужен обычный противник" end
+function tame:GetCustomCastErrorTarget() return "Можно приручать только малых и средних крипов" end
 local function clearBless(m)
  local u=m.bless
  if u and X.valid(u) then u:RemoveModifierByName("modifier_wc_favor_link") end

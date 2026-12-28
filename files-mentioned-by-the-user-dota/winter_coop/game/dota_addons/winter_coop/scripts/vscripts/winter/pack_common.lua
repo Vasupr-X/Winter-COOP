@@ -25,7 +25,21 @@ function X.precache(ctx)
 end
 function X.valid(u) return u and not u:IsNull() end
 function X.live(u) return X.valid(u) and u:IsAlive() end
-function X.ordinary(u) return u and u.winterFoe and not (u.captain or u.elite or BossImmunity.isBoss(u) or u:IsRealHero() or u:IsAncient()) end
+function X.canTame(u,caster)
+ return BossImmunity.isTameableByChen(u,caster)
+end
+function X.ordinary(u)
+ if not u or (u.IsNull and u:IsNull()) or not u.winterFoe or u.wcTamed then return false end
+ if u.captain or u.elite or u.boss or u.winterBoss or u.wcDuelist or u.wcSparringBot or u.wcPractice or u.wcDummy then return false end
+ if u.wc=="mirror_copy" or u.wcCategory=="boss" or u.wcCategory=="captain" or u.wcCategory=="elite" or u.wcRole=="captain" then return false end
+ if BossImmunity.isBoss(u) then return false end
+ local cls=BossImmunity.classifyUnit(u)
+ if cls=="raid_boss" or cls=="mirror_copy" or cls=="sparring_bot" or cls=="duelist" or cls=="boss_summon" or cls=="special_npc" or cls=="hero" or cls=="practice" or cls=="dummy" or cls=="guardian_golem" then return false end
+ local tameCat=BossImmunity.getUnitTameCategory(u)
+ if tameCat=="captain" or tameCat=="boss" or tameCat=="mirror_copy" or tameCat=="boss_summon" or tameCat=="special_npc" or tameCat=="hero" then return false end
+ if (u.IsRealHero and u:IsRealHero()) or (u.IsHero and u:IsHero()) or (u.IsAncient and u:IsAncient()) or (u.IsBuilding and u:IsBuilding()) then return false end
+ return true
+end
 function X.all(h,p,r,both)
  return FindUnitsInRadius(h:GetTeamNumber(),p,nil,r,both and DOTA_UNIT_TARGET_TEAM_BOTH or DOTA_UNIT_TARGET_TEAM_ENEMY,
  DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_CLOSEST,false)

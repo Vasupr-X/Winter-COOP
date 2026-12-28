@@ -177,6 +177,7 @@ local HERO_DEFS = {
             { "earth_spirit_boulder_smash", 4 },
             { "earth_spirit_rolling_boulder", 4 },
             { "earth_spirit_geomagnetic_grip", 4 },
+            { "earth_spirit_stone_caller", 1 },
             { "earth_spirit_magnetize", 3 },
         },
         wcAbilities = { "wc_rolling", "wc_gripstone" },
@@ -370,6 +371,7 @@ local function loadWinterModules(reusedList)
     M.Combat = req("winter.combat")
 
     -- Encounter infrastructure
+    M.DensityCfg = req("winter.encounters.density_cfg")
     M.Events = req("winter.encounters.events")
     M.Objects = req("winter.encounters.objects")
     M.WorldState = req("winter.encounters.world_state")
@@ -530,6 +532,8 @@ function Runtime.create(opts)
 
     local heroLoadouts = resolveHeroLoadouts(opts)
     local giftMode = resolveGiftMode(opts)
+    local densityMode = (opts.densityMode == "legacy") and "legacy" or "pkg9"
+    local initialAct = M.DensityCfg.getActProfile(opts.act or 1).act
 
     local self = setmetatable({
         root = root,
@@ -539,6 +543,9 @@ function Runtime.create(opts)
         modules = M,
         reusedModules = makeUniqueList(reusedList),
         seed = seed,
+        densityMode = densityMode,
+        act = initialAct,
+        peakLiveEnemies = 0,
         domainRand = opts.domainRand == true,
         basePhysics = basePhysics,
         orderCadence = tonumber(opts.orderCadence) or 0.2,
@@ -950,6 +957,12 @@ function Runtime:reset(opts)
         self.teamPreset = opts.teamPreset or self.teamPreset
         self.heroLoadouts = resolveHeroLoadouts(opts)
     end
+    if opts.densityMode ~= nil then
+        self.densityMode = (opts.densityMode == "legacy") and "legacy" or "pkg9"
+    end
+    if opts.act ~= nil then
+        self.act = M.DensityCfg.getActProfile(opts.act).act
+    end
     if opts.giftMode ~= nil or opts.releaseRules ~= nil then
         self.giftMode = resolveGiftMode({
             giftMode = opts.giftMode ~= nil and opts.giftMode or nil,
@@ -1059,6 +1072,7 @@ function Runtime:reset(opts)
 
     self.runState = M.Run.new()
     self.runState.phase = "fight"
+    self.runState.act = self.act or 1
     M.Third.B.state = self.runState
     M.Roster.game = self.runState
     M.Progression.buildCampaign(M.RNG.stream("director"))
@@ -1073,6 +1087,7 @@ function Runtime:reset(opts)
     self.encounterStartedAt = nil
     self.heroDeaths = 0
     self.enemyKills = 0
+    self.peakLiveEnemies = 0
     self.nextOrderAt = 0
 
     M.Arena.init()
@@ -1110,7 +1125,8 @@ function Runtime:reset(opts)
     return self
 end
 
-function Runtime:startEncounter(encId)
+function Runtime:startEncounter(encId, startOpts)
+    startOpts = startOpts or {}
     local canonical = ENCOUNTER_ALIASES[tostring(encId or "trolls")] or tostring(encId)
     local participants = 0
     for _, h in pairs(self.team) do
@@ -1119,11 +1135,60 @@ function Runtime:startEncounter(encId)
     participants = math.max(1, participants)
     local now = GameRules:GetGameTime()
     local M = self.modules
+    local reqAct = startOpts.act or (self.runState and self.runState.act) or self.act or 1
+    local actProf = M.DensityCfg.getActProfile(reqAct)
+    self.act = actProf.act
+    if startOpts.densityMode ~= nil then
+        self.densityMode = (startOpts.densityMode == "legacy") and "legacy" or "pkg9"
+    end
+    if self.runState then
+        self.runState.act = actProf.act
+    end
     if M and M.CommonGifts and type(M.CommonGifts.onFightStart) == "function" then
         pcall(M.CommonGifts.onFightStart, self.team)
     end
-    local state, err = self.manager:start(canonical, participants, now)
+    local def = M.Registry and M.Registry.get and M.Registry.get(canonical) or nil
+    local savedUseAct = nil
+    if def and self.densityMode == "legacy" then
+        savedUseAct = def.useActDensity
+        def.useActDensity = false
+    end
+    local okStart, state, err = pcall(self.manager.start, self.manager, canonical, participants, now)
+    if def and savedUseAct ~= nil then
+        def.useActDensity = savedUseAct
+    end
+    if not okStart then
+        error(state, 0)
+    end
     assert(state ~= nil, "Failed to start encounter '" .. tostring(canonical) .. "': " .. tostring(err))
+    if self.densityMode == "legacy" then
+        -- Legacy pre-Package-9 density profile (cap=64, pending=32, overlappingWaves=false) for paired-seed A/B experiments.
+        local legacyCap = 64
+        state.liveCap = legacyCap
+        state.useActDensity = false
+        if state.reinforcementPolicy then
+            state.reinforcementPolicy.useActDensity = false
+            state.reinforcementPolicy.cap = legacyCap
+        end
+        if self.manager.director and self.manager.director.setLimits then
+            self.manager.director:setLimits({ maxTotalEnemies = legacyCap, maxPendingSpawns = 32 })
+        end
+        if self.manager.world and self.manager.world.setAct then
+            self.manager.world:setAct(actProf.act, legacyCap)
+        end
+        if self.aiDirector and self.aiDirector.cfg then
+            self.aiDirector.cfg.overlappingWaves = false
+        end
+    else
+        local pkg9Cap = state.liveCap or actProf.liveCap
+        if self.manager.world and self.manager.world.setAct then
+            self.manager.world:setAct(actProf.act, pkg9Cap)
+        end
+        if self.aiDirector and self.aiDirector.cfg then
+            self.aiDirector.cfg.overlappingWaves = M.DensityCfg.flags.overlappingWavesEnabled
+        end
+    end
+    self.peakLiveEnemies = 0
     self.encounterId = canonical
     self.encounterStartedAt = now
     self.nextOrderAt = now
@@ -1451,6 +1516,18 @@ function Runtime:tick(dt)
         self:_syncHeroHazards(now)
     end
 
+    local foes = self.modules.Arena and self.modules.Arena.foes or {}
+    local curLive = 0
+    for i = 1, #foes do
+        local u = foes[i]
+        if u and not u:IsNull() and u:IsAlive() then
+            curLive = curLive + 1
+        end
+    end
+    if curLive > (self.peakLiveEnemies or 0) then
+        self.peakLiveEnemies = curLive
+    end
+
     return now
 end
 
@@ -1626,6 +1703,246 @@ function Runtime:getReusedModules()
     return out
 end
 
+function Runtime:getDensityTelemetry()
+    local M = self.modules
+    local w = self.manager and self.manager.world or nil
+    local st = self.manager and self.manager:getState() or nil
+    local act = (w and w.act) or (st and st.act) or self.act or 1
+    local prof = M.DensityCfg.getActProfile(act)
+    local foes = M.Arena and M.Arena.foes or {}
+    local live = 0
+    for i = 1, #foes do
+        local u = foes[i]
+        if u and not u:IsNull() and u:IsAlive() then live = live + 1 end
+    end
+    if live > (self.peakLiveEnemies or 0) then self.peakLiveEnemies = live end
+    local rejCopy = {}
+    if w and type(w.spawnRejections) == "table" then
+        for k, v in pairs(w.spawnRejections) do rejCopy[tostring(k)] = v end
+    end
+    local limits = self.manager and self.manager.director and self.manager.director.limits or {}
+    return {
+        densityMode = self.densityMode or "pkg9",
+        act = act,
+        actProfile = {
+            totalPrimaryMin = prof.totalPrimaryMin,
+            totalPrimaryMax = prof.totalPrimaryMax,
+            totalPrimaryTarget = prof.totalPrimaryTarget,
+            waveSizeMin = prof.waveSizeMin,
+            waveSizeMax = prof.waveSizeMax,
+            waveSizeTarget = prof.waveSizeTarget,
+            liveCap = prof.liveCap,
+            maxPendingSpawns = prof.maxPendingSpawns,
+        },
+        liveEnemies = live,
+        peakLiveEnemies = self.peakLiveEnemies or live,
+        pendingSpawns = #(M.Arena and M.Arena.pending or {}),
+        primarySpawned = (w and w.primarySpawned) or 0,
+        summonedSpawned = (w and w.summonedSpawned) or 0,
+        liveCap = (w and w.liveCap) or (st and st.liveCap) or limits.maxTotalEnemies or prof.liveCap,
+        maxPendingSpawns = limits.maxPendingSpawns or prof.maxPendingSpawns or M.DensityCfg.maxPendingSpawns,
+        spawnRejections = rejCopy,
+        overlappingWaves = self.aiDirector and self.aiDirector.cfg and (self.aiDirector.cfg.overlappingWaves == true) or false,
+    }
+end
+
+function Runtime:getHeroTelemetry(pid)
+    local h = self.team and self.team[pid]
+    if not h or h:IsNull() then return nil end
+    local M = self.modules
+    local p = h:GetAbsOrigin()
+    local items = {}
+    if h.GetItemInSlot then
+        for s = 0, 16 do
+            local it = h:GetItemInSlot(s)
+            if it and not it:IsNull() then
+                items[#items + 1] = {
+                    slot = s,
+                    name = it.GetAbilityName and it:GetAbilityName() or tostring(it._name or ""),
+                    charges = it.GetCurrentCharges and it:GetCurrentCharges() or 0,
+                    cd = it.GetCooldownTimeRemaining and it:GetCooldownTimeRemaining() or 0,
+                }
+            end
+        end
+    end
+    local abilities = {}
+    if h.GetAbilityCount and h.GetAbilityByIndex then
+        local cnt = h:GetAbilityCount()
+        for i = 0, cnt - 1 do
+            local ab = h:GetAbilityByIndex(i)
+            if ab and not ab:IsNull() then
+                local hidden = ab.IsHidden and ab:IsHidden() == true
+                if not hidden then
+                    abilities[#abilities + 1] = {
+                        name = ab.GetAbilityName and ab:GetAbilityName() or "",
+                        level = ab.GetLevel and ab:GetLevel() or 0,
+                        cd = ab.GetCooldownTimeRemaining and ab:GetCooldownTimeRemaining() or 0,
+                        activated = (ab.IsActivated == nil) or (ab:IsActivated() == true),
+                        ready = (ab.IsFullyCastable and ab:IsFullyCastable() == true) or false,
+                    }
+                end
+            end
+        end
+    end
+    local mg = self.heroGifts and self.heroGifts[pid]
+    local personalGifts = {}
+    if mg and type(mg.on) == "table" then
+        for i = 1, 4 do
+            if mg.on[i] == 1 then personalGifts[#personalGifts + 1] = i end
+        end
+    end
+    local commonGifts = {}
+    if M.CommonGifts and type(M.CommonGifts.getActive) == "function" then
+        local okC, listC = pcall(M.CommonGifts.getActive, pid)
+        if okC and type(listC) == "table" then commonGifts = listC end
+    end
+    local snowflakes = {}
+    if M.Snowflakes and type(M.Snowflakes.getPlayerSummary) == "function" then
+        local okS, sf = pcall(M.Snowflakes.getPlayerSummary, pid)
+        if okS and type(sf) == "table" then snowflakes = sf end
+    elseif M.Snowflakes and type(M.Snowflakes.state) == "table" and M.Snowflakes.state.players then
+        local ps = M.Snowflakes.state.players[pid]
+        if type(ps) == "table" then
+            snowflakes = { count = ps.count or 0, levels = ps.levels or {} }
+        end
+    end
+    local tgt = h.wcBotTarget
+    local tgtName = (tgt and not tgt:IsNull() and tgt.GetUnitName) and tgt:GetUnitName() or nil
+    return {
+        pid = pid,
+        name = h:GetUnitName(),
+        kind = (mg and mg.kind) or h:GetUnitName():gsub("^npc_dota_hero_", ""),
+        alive = h:IsAlive(),
+        hp = h:GetHealth(),
+        maxHp = h:GetMaxHealth(),
+        hpPct = h:GetHealthPercent(),
+        mana = h:GetMana(),
+        maxMana = h:GetMaxMana(),
+        gold = h.GetGold and h:GetGold() or 0,
+        pos = { x = p.x or 0, y = p.y or 0, z = p.z or 0 },
+        items = items,
+        abilities = abilities,
+        gifts = { personal = personalGifts, common = commonGifts },
+        snowflakes = snowflakes,
+        lastAction = h.wcBotAction or "IDLE",
+        lastDecisionReason = h.wcBotReason or h.wcBotAction or "IDLE",
+        lastTargetName = tgtName,
+    }
+end
+
+function Runtime:getEnemyTelemetry()
+    local M = self.modules
+    local out = {}
+    local foes = M.Arena and M.Arena.foes or {}
+    local HordeAI = M.HordeAI
+    local DensityCfg = M.DensityCfg
+    for i = 1, #foes do
+        local u = foes[i]
+        if u and not u:IsNull() and u:IsAlive() then
+            local p = u:GetAbsOrigin()
+            local tgt = (u.GetAttackTarget and u:GetAttackTarget()) or u.wcAiTarget
+            local role = (u.boss or u.wcCategory == "boss") and "boss" or (HordeAI and HordeAI.inferRole and HordeAI.inferRole(u) or "melee")
+            local isSummon = DensityCfg.isSummonCategory(u.wcCategory, role, u.tags)
+            out[#out + 1] = {
+                entindex = u:entindex(),
+                name = u:GetUnitName(),
+                role = role,
+                isBoss = (u.boss == true or u.wcCategory == "boss"),
+                category = u.wcCategory,
+                isSummon = isSummon,
+                hp = u:GetHealth(),
+                maxHp = u:GetMaxHealth(),
+                pos = { x = p.x or 0, y = p.y or 0, z = p.z or 0 },
+                targetName = (tgt and not tgt:IsNull() and tgt.GetUnitName) and tgt:GetUnitName() or nil,
+                tactic = u.wcAiTactic or u.wcTactic or u.wcState or (u._order or "idle"),
+            }
+        end
+    end
+    return out
+end
+
+function Runtime:getDirectorTelemetry()
+    local d = self.aiDirector
+    local st = self.manager and self.manager:getState() or nil
+    local lastDec = nil
+    local decCount = 0
+    if d and type(d.log) == "table" then
+        decCount = #d.log
+        lastDec = d.log[decCount]
+    elseif d and type(d.decisions) == "table" then
+        decCount = #d.decisions
+        lastDec = d.decisions[decCount]
+    end
+    return {
+        state = d and d.pacingState or nil,
+        motif = d and d.motif or nil,
+        intensity = d and d.lastIntensity or (self.manager and self.manager.world and self.manager.world.cached and self.manager.world.cached.telemetry and self.manager.world.cached.telemetry.intensity) or 0,
+        wave = st and st.wave or 0,
+        reason = (type(lastDec) == "table" and (lastDec.reason or lastDec.kind)) or (d and d.lastReason) or nil,
+        decisionsCount = decCount,
+        lastDecision = lastDec,
+    }
+end
+
+function Runtime:getProjectileTelemetry()
+    local raw = self.adapter.getActiveProjectiles and self.adapter.getActiveProjectiles() or { tracking = {}, linear = {} }
+    local track, lin = {}, {}
+    local tIds, lIds = {}, {}
+    for id in pairs(raw.tracking or {}) do tIds[#tIds + 1] = id end
+    for id in pairs(raw.linear or {}) do lIds[#lIds + 1] = id end
+    table.sort(tIds)
+    table.sort(lIds)
+    for i = 1, #tIds do
+        local p = raw.tracking[tIds[i]]
+        if p and p.pos then
+            track[#track + 1] = {
+                id = p.id,
+                x = p.pos.x or 0,
+                y = p.pos.y or 0,
+                speed = p.speed or 0,
+                source = (p.source and not p.source:IsNull() and p.source.GetUnitName) and p.source:GetUnitName() or nil,
+                target = (p.target and not p.target:IsNull() and p.target.GetUnitName) and p.target:GetUnitName() or nil,
+                ability = (p.ability and not p.ability:IsNull() and p.ability.GetAbilityName) and p.ability:GetAbilityName() or nil,
+            }
+        end
+    end
+    for i = 1, #lIds do
+        local p = raw.linear[lIds[i]]
+        if p and p.pos then
+            lin[#lin + 1] = {
+                id = p.id,
+                x = p.pos.x or 0,
+                y = p.pos.y or 0,
+                vx = p.vel and p.vel.x or 0,
+                vy = p.vel and p.vel.y or 0,
+                radius = p.startRadius or 0,
+                source = (p.source and not p.source:IsNull() and p.source.GetUnitName) and p.source:GetUnitName() or nil,
+                ability = (p.ability and not p.ability:IsNull() and p.ability.GetAbilityName) and p.ability:GetAbilityName() or nil,
+            }
+        end
+    end
+    return { tracking = track, linear = lin }
+end
+
+function Runtime:getViewerFrameTelemetry()
+    local heroes = {}
+    for pid = 0, 3 do
+        local ht = self:getHeroTelemetry(pid)
+        if ht then heroes[#heroes + 1] = ht end
+    end
+    local snap = self:getWorldSnapshot(false)
+    return {
+        time = self.adapter.getTime(),
+        encounterId = self.encounterId,
+        density = self:getDensityTelemetry(),
+        heroes = heroes,
+        enemies = self:getEnemyTelemetry(),
+        director = self:getDirectorTelemetry(),
+        projectiles = self:getProjectileTelemetry(),
+        hazards = (snap and snap.hazards) or {},
+    }
+end
+
 function Runtime:getMetrics()
     local aliveHeroes, aliveEnemies = 0, 0
     local heroHpSum, heroHpMaxSum = 0, 0
@@ -1645,13 +1962,21 @@ function Runtime:getMetrics()
             aliveEnemies = aliveEnemies + 1
         end
     end
+    local dens = self:getDensityTelemetry()
     return {
         time = self.adapter.getTime(),
         encounterId = self.encounterId,
+        act = dens.act,
+        densityMode = dens.densityMode,
         aliveHeroes = aliveHeroes,
         avgHeroHpPct = (heroHpMaxSum > 0) and (heroHpSum / heroHpMaxSum * 100) or 0,
         aliveEnemies = aliveEnemies,
-        pendingSpawns = #(self.modules.Arena.pending or {}),
+        peakLiveEnemies = dens.peakLiveEnemies,
+        pendingSpawns = dens.pendingSpawns,
+        primarySpawned = dens.primarySpawned,
+        summonedSpawned = dens.summonedSpawned,
+        liveCap = dens.liveCap,
+        spawnRejections = dens.spawnRejections,
         heroDeaths = self.heroDeaths,
         enemyKills = self.enemyKills,
         adapterStats = self.adapter.getStats(),

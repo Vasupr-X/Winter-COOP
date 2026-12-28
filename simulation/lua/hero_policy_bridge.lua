@@ -440,8 +440,10 @@ local function findAbilityReady(h, names)
         local ab = h:FindAbilityByName(name)
         if ab and (not ab.IsNull or not ab:IsNull()) then
             local hidden = (ab.IsHidden and ab:IsHidden()) == true
+            local passive = (ab.IsPassive and ab:IsPassive()) == true
+            local activated = (ab.IsActivated == nil) or (ab:IsActivated() == true)
             local lvl = (ab.GetLevel and ab:GetLevel()) or 0
-            if not hidden and lvl > 0 then
+            if not hidden and not passive and activated and lvl > 0 then
                 local ready = true
                 if ab.IsFullyCastable then
                     ready = ab:IsFullyCastable() == true
@@ -460,7 +462,80 @@ local function findAbilityReady(h, names)
     return nil, false, nil
 end
 
-local function inspectGiftMod(runtime, pid, h)
+local function isChenTameableEnemy(runtime, u)
+    if not isAlive(u) then return false end
+    local bi = runtime and runtime.modules and runtime.modules.BossImmunity
+    if not bi then
+        bi = package.loaded["winter.boss_immunity"]
+    end
+    if bi and type(bi.isTameableByChen) == "function" then
+        local okT, resT = pcall(bi.isTameableByChen, u)
+        if okT then return resT == true end
+    end
+    if u.boss or u.isBoss or u.wcBoss then return false end
+    if u.wcCategory == "boss" or u.wcCategory == "captain" then return false end
+    if u.captain or u.isCaptain then return false end
+    if u.wc == "mirror_copy" or u.wcMirror or u.mirrorCopy then return false end
+    if (u.IsHero and u:IsHero()) or (u.IsConsideredHero and u:IsConsideredHero()) or (u.IsRealHero and u:IsRealHero()) then
+        return false
+    end
+    if u.winterFoe ~= true then return false end
+    local uname = tostring((u.GetUnitName and u:GetUnitName()) or u._name or ""):lower()
+    if uname:find("boss", 1, true) or uname:find("captain", 1, true) or uname:find("mirror", 1, true)
+        or uname:find("ogre_brute", 1, true) or uname:find("ogre_frostmage", 1, true)
+        or uname:find("elder_titan", 1, true) or uname:find("aa_snowman", 1, true)
+        or uname:find("generator", 1, true) or uname:find("enchanted_tree", 1, true) then
+        return false
+    end
+    return true
+end
+
+local inspectGiftMod
+
+local function getActivePuckOrb(runtime, pid, h, now)
+    local m = inspectGiftMod(runtime, pid, h)
+    if m and m.orb and not m.orb.cancelled and m.orb.p and now < (m.orb.finish or 0) then
+        local p = m.orb.p
+        return { x = p.x or 0, y = p.y or 0, z = p.z or 0 }, m.orb, true
+    end
+    if h and h._nativePuckOrb and not h._nativePuckOrb.cancelled and h._nativePuckOrb.pos and now < (h._nativePuckOrb.finish or 0) then
+        local p = h._nativePuckOrb.pos
+        return { x = p.x or 0, y = p.y or 0, z = p.z or 0 }, h._nativePuckOrb, false
+    end
+    return nil, nil, false
+end
+
+local function isPosInsideHostileHazard(pos, hazards, h, extraMargin)
+    if not pos or type(hazards) ~= "table" then return false, nil end
+    local pad = tonumber(extraMargin) or 45.0
+    for i = 1, #hazards do
+        local hz = hazards[i]
+        if isHostileHazard(hz, h) then
+            local r = tonumber(hz.radius) or 160.0
+            if dist2D(pos, hz.pos) <= (r + pad) then
+                return true, hz
+            end
+        end
+    end
+    return false, nil
+end
+
+local function findCastableItem(h, itemName)
+    if not isAlive(h) or isSilencedOrCC(h) or not h.GetItemInSlot then return nil end
+    for slot = 0, 5 do
+        local it = h:GetItemInSlot(slot)
+        if it and (not it.IsNull or not it:IsNull()) then
+            local nm = (it.GetAbilityName and it:GetAbilityName()) or it._name
+            if nm == itemName then
+                local ready = (it.IsFullyCastable and it:IsFullyCastable() == true)
+                if ready then return it end
+            end
+        end
+    end
+    return nil
+end
+
+inspectGiftMod = function(runtime, pid, h)
     if runtime and runtime.heroGifts and runtime.heroGifts[pid] then
         return runtime.heroGifts[pid]
     end
@@ -700,6 +775,7 @@ function Bridge.new(opts)
         policyStatus = "unloaded",
         controlledHeroPids = controlledSet,
         controlledBackend = tostring(opts.controlledBackend or (opts.policyPath and "lua_policy" or "external")),
+        useBridgeScripted = opts.useBridgeScripted == true,
         obsNoiseStd = tonumber(opts.obsNoiseStd) or 0.0,
         orderInterval = tonumber(opts.orderInterval) or 0.25,
         castInterval = tonumber(opts.castInterval) or 0.30,
@@ -1086,6 +1162,10 @@ function Bridge:_heroState(pid)
         st = {
             lastOrderAt = -100,
             lastCastAt = -100,
+            lastItemAt = -100,
+            lastJauntAt = -100,
+            lastStoneAt = -100,
+            lastSummonMicroAt = -100,
             lastCastTransformed = false,
             lastCastCredited = false,
             castImpactPending = false,
@@ -1277,6 +1357,7 @@ function Bridge:_issueOrder(h, order, label, target, isTransformedCast)
         end
     end
     h.wcBotAction = label or h.wcBotAction or "IDLE"
+    h.wcBotReason = label or h.wcBotReason or "IDLE"
     h.wcBotTarget = target
     return ok == true
 end
@@ -1536,6 +1617,7 @@ function Bridge:buildHeroObs(pid, runtime, snap, applyNoise)
         prioEnemy = prioEnemy,
         hazardProx = worstProx,
         nearestHazard = nearestHz,
+        hazards = hazards,
         escVec = { x = escX, y = escY },
         now = now,
     }
@@ -1797,6 +1879,27 @@ function Bridge:_castPrimary(runtime, h, kind, st, meta)
             return self:_orderCastTarget(h, st, now, ab, target.unit, "PENIT", isTrans or meta.onFlags[1] == 1)
         end
     elseif kind == "earth_spirit" then
+        -- Place a Stone Remnant proactively near the target cluster if ready & no nearby remnant exists (throttled >= 2.0s)
+        local stoneCaller = ((now - (st.lastStoneAt or -100)) >= 2.0) and findAbilityReady(h, { "earth_spirit_stone_caller" }) or nil
+        if stoneCaller and target and dist2D(hPos, target.pos) <= getCastRange(stoneCaller, 1100) then
+            local hasNearbyStone = false
+            local placed = h._placedStones or {}
+            for si = #placed, 1, -1 do
+                local stUnit = placed[si]
+                if not isAlive(stUnit) then
+                    table.remove(placed, si)
+                elseif dist2D(getPos(stUnit), target.pos) <= 280 then
+                    hasNearbyStone = true
+                    break
+                end
+            end
+            if not hasNearbyStone then
+                if self:_orderCastPos(h, st, now, stoneCaller, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "STONE", target.unit, false) then
+                    st.lastStoneAt = now
+                    return true
+                end
+            end
+        end
         local ab, isTrans = findAbilityReady(h, { "wc_rolling", "earth_spirit_rolling_boulder", "earth_spirit_boulder_smash" })
         if ab and target and dist2D(hPos, target.pos) <= getCastRange(ab, 750) then
             local pt = clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z)
@@ -1926,6 +2029,16 @@ function Bridge:_castControlUlt(runtime, h, kind, st, meta)
             end
         end
     elseif kind == "brewmaster" then
+        -- Support Package 6 cyclic active R (wc_brew_earth_boulder / fire_fury / storm_tornado / void_pull)
+        local cyc, cycTrans = findAbilityReady(h, { "wc_brew_earth_boulder", "wc_brew_fire_fury", "wc_brew_storm_tornado", "wc_brew_void_pull" })
+        if cyc and target then
+            local nm = cyc:GetAbilityName()
+            if nm == "wc_brew_fire_fury" then
+                return self:_orderCastNoTarget(h, st, now, cyc, "BREW_FIRE", target.unit, true)
+            elseif dist2D(hPos, target.pos) <= getCastRange(cyc, 850) then
+                return self:_orderCastPos(h, st, now, cyc, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "BREW_CYC", target.unit, true)
+            end
+        end
         local ab = findAbilityReady(h, { "brewmaster_primal_split" })
         if ab and target and (ab.IsActivated == nil or ab:IsActivated()) then
             return self:_orderCastNoTarget(h, st, now, ab, "SPLIT", target.unit, meta.onFlags[4] == 1)
@@ -1977,6 +2090,10 @@ function Bridge:_castControlUlt(runtime, h, kind, st, meta)
             return self:_orderCastPos(h, st, now, rock, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "ROCK", target.unit, rTrans or meta.onFlags[3] == 1)
         end
     elseif kind == "batrider" then
+        local rel = findAbilityReady(h, { "wc_lasso_release" })
+        if rel then
+            return self:_orderCastNoTarget(h, st, now, rel, "LASSO_REL", target and target.unit or nil, true)
+        end
         local lasso = findAbilityReady(h, { "batrider_flaming_lasso" })
         if lasso and target and dist2D(hPos, target.pos) <= getCastRange(lasso, 240) then
             return self:_orderCastTarget(h, st, now, lasso, target.unit, "LASSO", meta.onFlags[4] == 1)
@@ -1998,12 +2115,268 @@ function Bridge:_castControlUlt(runtime, h, kind, st, meta)
     return false
 end
 
+-- Evaluate whether Puck should tactically recast Illusory Orb -> Ethereal Jaunt right now.
+-- Returns: shouldJaunt (bool), reason (string), orbPos (table|nil), jauntAb (ability|nil)
+function Bridge:evaluatePuckJaunt(runtime, pid, h, meta)
+    local now = meta.now or ((GameRules and GameRules.GetGameTime and GameRules:GetGameTime()) or 0)
+    local st = self:_heroState(pid)
+    if (now - (st.lastJauntAt or -100)) < 0.9 then
+        return false, "jaunt_hysteresis", nil, nil
+    end
+    local orbPos, orbObj, isWcOrb = getActivePuckOrb(runtime, pid, h, now)
+    if not orbPos or not orbObj then
+        return false, "no_active_orb", nil, nil
+    end
+    local jauntNames = isWcOrb and { "wc_jaunt", "puck_ethereal_jaunt" } or { "puck_ethereal_jaunt", "wc_jaunt" }
+    local jauntAb = findAbilityReady(h, jauntNames)
+    if not jauntAb then
+        return false, "jaunt_not_ready", orbPos, nil
+    end
+    local disp = dist2D(meta.origin, orbPos)
+    if disp < 240.0 then
+        return false, "orb_too_close", orbPos, jauntAb
+    end
+    -- HARD HAZARD GUARD: never Jaunt into a hostile enemy/boss AoE hazard!
+    local hazards = meta.hazards or self:_getHazards(runtime, nil)
+    if isPosInsideHostileHazard(orbPos, hazards, h, 45.0) then
+        return false, "hazard_at_orb", orbPos, jauntAb
+    end
+    local nearCntAtOrb = countEnemiesNear(meta.enemies or {}, orbPos, 220.0)
+    if (meta.hazardProx or 0) >= 0.35 then
+        return true, "escape_hazard", orbPos, jauntAb
+    end
+    local nearest = meta.nearestEnemy
+    if meta.hpPct < 0.62 and nearest then
+        local curThreatDist = dist2D(meta.origin, nearest.pos)
+        local orbThreatDist = dist2D(orbPos, nearest.pos)
+        if orbThreatDist >= curThreatDist + 180.0 then
+            return true, "escape_burst", orbPos, jauntAb
+        end
+    end
+    if disp >= 300.0 and nearCntAtOrb <= 2 then
+        if nearest and dist2D(meta.origin, nearest.pos) <= 280.0 and dist2D(orbPos, nearest.pos) >= 340.0 then
+            return true, "kite_reposition", orbPos, jauntAb
+        end
+        local prio = meta.prioEnemy
+        if prio and dist2D(meta.origin, prio.pos) > 580.0 and dist2D(orbPos, prio.pos) <= 580.0 and dist2D(orbPos, prio.pos) >= 220.0 then
+            return true, "flank_reposition", orbPos, jauntAb
+        end
+        if (orbObj.finish - now) <= 0.70 and disp >= 320.0 then
+            return true, "safe_end_of_flight", orbPos, jauntAb
+        end
+    end
+    return false, "hold_jaunt", orbPos, jauntAb
+end
+
+-- Tactical active/consumable item execution (strictly situational; no spam / no raw-cast reward).
+function Bridge:tryUseTacticalItem(runtime, h, pid, st, meta)
+    local now = meta.now
+    if (now - (st.lastItemAt or -100)) < 0.6 then return false end
+    if not isAlive(h) or isSilencedOrCC(h) then return false end
+    local hPos = meta.origin
+    local maxMana = math.max(1, (h.GetMaxMana and h:GetMaxMana()) or 1)
+    local manaPct = clamp(((h.GetMana and h:GetMana()) or 0) / maxMana, 0.0, 1.0)
+    local nearCnt = countEnemiesNear(meta.enemies or {}, hPos, 500)
+    local arch = Bridge.HERO_ARCHETYPE[meta.kind] or Bridge.HERO_ARCHETYPE.sven
+    local target = meta.prioEnemy or meta.nearestEnemy
+
+    local function castNoTgt(it, tag)
+        st.lastItemAt = now
+        return self:_orderCastNoTarget(h, st, now, it, "ITEM:" .. tag, target and target.unit or nil, false)
+    end
+    local function castTgt(it, tgtUnit, tag)
+        st.lastItemAt = now
+        return self:_orderCastTarget(h, st, now, it, tgtUnit, "ITEM:" .. tag, false)
+    end
+    local function castPos(it, posVec, tag)
+        st.lastItemAt = now
+        return self:_orderCastPos(h, st, now, it, posVec, "ITEM:" .. tag, target and target.unit or nil, false)
+    end
+
+    -- 1. Defensive / Survival
+    if (meta.hazardProx or 0) >= 0.65 or (meta.hpPct < 0.55 and nearCnt >= 2) then
+        local bkb = findCastableItem(h, "item_black_king_bar")
+        if bkb then return castNoTgt(bkb, "bkb") end
+    end
+    local wand = findCastableItem(h, "item_magic_wand")
+    if wand and (wand.GetCurrentCharges and wand:GetCurrentCharges() >= 5) and (meta.hpPct < 0.58 or manaPct < 0.35) then
+        return castNoTgt(wand, "magic_wand")
+    end
+    if meta.hpPct < 0.48 then
+        local hpPot = findCastableItem(h, "item_dark_carnival_health_potion")
+        if hpPot then return castNoTgt(hpPot, "hp_potion") end
+    end
+    if manaPct < 0.30 then
+        local mpPot = findCastableItem(h, "item_dark_carnival_mana_potion")
+        if mpPot then return castNoTgt(mpPot, "mana_potion") end
+    end
+    if meta.hpPct < 0.72 or (meta.lowAlly and meta.lowAlly.hpPct < 0.70 and dist2D(hPos, meta.lowAlly.pos) <= 1200) then
+        local mek = findCastableItem(h, "item_mekansm")
+        if mek then return castNoTgt(mek, "mekansm") end
+    end
+    if meta.hpPct < 0.58 or (meta.lowAlly and meta.lowAlly.hpPct < 0.50 and dist2D(hPos, meta.lowAlly.pos) <= 600) then
+        local glim = findCastableItem(h, "item_glimmer_cape")
+        if glim then
+            local dst = (meta.lowAlly and meta.lowAlly.hpPct < meta.hpPct and dist2D(hPos, meta.lowAlly.pos) <= 600) and meta.lowAlly.unit or h
+            return castTgt(glim, dst, "glimmer_cape")
+        end
+    end
+    if meta.hpPct < 0.48 and meta.nearEnemyDist <= 300 then
+        local ghost = findCastableItem(h, "item_ghost")
+        if ghost then return castNoTgt(ghost, "ghost") end
+    end
+    if (meta.hazardProx or 0) >= 0.65 or (meta.hpPct < 0.50 and meta.nearEnemyDist <= 280) then
+        local fs = findCastableItem(h, "item_force_staff")
+        if fs then return castTgt(fs, h, "force_staff") end
+    end
+    if meta.hpPct < 0.55 and meta.nearEnemyDist >= 380 and not (h.HasModifier and h:HasModifier("modifier_flask_healing")) then
+        local flask = findCastableItem(h, "item_flask")
+        if flask then return castTgt(flask, h, "flask") end
+    end
+    if manaPct < 0.40 and meta.nearEnemyDist >= 380 and not (h.HasModifier and h:HasModifier("modifier_clarity_potion")) then
+        local clar = findCastableItem(h, "item_clarity")
+        if clar then return castTgt(clar, h, "clarity") end
+    end
+
+    -- 2. Offensive / Mobility
+    if countEnemiesNear(meta.enemies or {}, hPos, 750) >= 2 then
+        local shiva = findCastableItem(h, "item_shivas_guard")
+        if shiva then return castNoTgt(shiva, "shivas") end
+    end
+    if target and not target.isBoss then
+        if dist2D(hPos, target.pos) <= 900 then
+            local orchid = findCastableItem(h, "item_orchid")
+            if orchid then return castTgt(orchid, target.unit, "orchid") end
+        end
+        if dist2D(hPos, target.pos) <= 1100 then
+            local atos = findCastableItem(h, "item_rod_of_atos")
+            if atos then return castTgt(atos, target.unit, "atos") end
+        end
+    end
+    if target and (meta.nearEnemyDist > (meta.atkRange + 140) or (arch.ranged and meta.nearEnemyDist < 260)) then
+        local pb = findCastableItem(h, "item_phase_boots")
+        if pb then return castNoTgt(pb, "phase_boots") end
+    end
+    if target and arch.melee and (now >= (h._lastBlinkLockAt or 0)) then
+        local td = dist2D(hPos, target.pos)
+        if td >= 450 and td <= 1150 then
+            local blink = findCastableItem(h, "item_blink")
+            if blink then
+                local pt = clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z)
+                if not isPosInsideHostileHazard({ x = pt.x, y = pt.y }, meta.hazards, h, 40) then
+                    return castPos(blink, pt, "blink")
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- Micro-control allied summons (Chen tamed flock & Lycan wolves) cleanly via real ExecuteOrderFromTable orders.
+function Bridge:microSummons(runtime, h, pid, st, meta)
+    local now = meta.now
+    if (now - (st.lastSummonMicroAt or -100)) < 0.45 then return 0 end
+    if #meta.enemies == 0 then return 0 end
+    local orders = 0
+    local peelTgt = (meta.lowAlly and meta.lowAlly.hpPct < 0.70) and self:_findBestAttackerOnAlly(meta.lowAlly, meta.enemies) or nil
+    local focusTgt = peelTgt or meta.prioEnemy or meta.nearestEnemy
+    if not focusTgt or not isAlive(focusTgt.unit) then return 0 end
+
+    if meta.kind == "chen" then
+        local m = inspectGiftMod(runtime, pid, h)
+        local flockUnits = {}
+        local seen = {}
+        if m and type(m.flock) == "table" then
+            for u in pairs(m.flock) do
+                if isAlive(u) and not seen[u] then seen[u] = true; flockUnits[#flockUnits + 1] = u end
+            end
+        end
+        if type(h._chenSummons) == "table" then
+            for i = 1, #h._chenSummons do
+                local u = h._chenSummons[i]
+                if isAlive(u) and not seen[u] then seen[u] = true; flockUnits[#flockUnits + 1] = u end
+            end
+        end
+        table.sort(flockUnits, function(a, b) return ((a.entindex and a:entindex()) or 0) < ((b.entindex and b:entindex()) or 0) end)
+        for i = 1, #flockUnits do
+            local su = flockUnits[i]
+            if ExecuteOrderFromTable then
+                local ok = ExecuteOrderFromTable({
+                    OrderType = DOTA_UNIT_ORDER_ATTACK_TARGET or 4,
+                    Units = { ["0"] = su:entindex() },
+                    TargetIndex = focusTgt.unit:entindex(),
+                    Issuer = pid,
+                })
+                if ok then orders = orders + 1 end
+            end
+        end
+    elseif meta.kind == "lycan" then
+        local wolves = {}
+        local seen = {}
+        if type(h._lycanWolves) == "table" then
+            for i = 1, #h._lycanWolves do
+                local u = h._lycanWolves[i]
+                if isAlive(u) and not seen[u] then seen[u] = true; wolves[#wolves + 1] = u end
+            end
+        end
+        if runtime and runtime.adapter and runtime.adapter.getUnits then
+            local allU = runtime.adapter.getUnits() or {}
+            local heroTeam = (h.GetTeamNumber and h:GetTeamNumber()) or 2
+            for i = 1, #allU do
+                local u = allU[i]
+                if isAlive(u) and not seen[u] and u.GetTeamNumber and u:GetTeamNumber() == heroTeam
+                    and u.GetPlayerOwnerID and u:GetPlayerOwnerID() == pid then
+                    local nm = (u.GetUnitName and u:GetUnitName()) or ""
+                    if nm:find("lycan_wolf", 1, true) or nm:find("spirit_wolf", 1, true) then
+                        seen[u] = true
+                        wolves[#wolves + 1] = u
+                    end
+                end
+            end
+        end
+        table.sort(wolves, function(a, b) return ((a.entindex and a:entindex()) or 0) < ((b.entindex and b:entindex()) or 0) end)
+        for i = 1, #wolves do
+            local w = wolves[i]
+            local tgtObj = (i % 2 == 0 and meta.prioEnemy and isAlive(meta.prioEnemy.unit)) and meta.prioEnemy or focusTgt
+            if ExecuteOrderFromTable then
+                local ok = ExecuteOrderFromTable({
+                    OrderType = DOTA_UNIT_ORDER_ATTACK_TARGET or 4,
+                    Units = { ["0"] = w:entindex() },
+                    TargetIndex = tgtObj.unit:entindex(),
+                    Issuer = pid,
+                })
+                if ok then orders = orders + 1 end
+            end
+        end
+    end
+    if orders > 0 then st.lastSummonMicroAt = now end
+    return orders
+end
+
 function Bridge:_castUtilityDefense(runtime, h, kind, st, meta)
     local now = meta.now
     local hPos = meta.origin
     local target = meta.nearestEnemy or meta.prioEnemy
 
     if kind == "wisp" then
+        -- Toggle Spirits In/Out dynamically based on enemy range
+        if meta.nearestEnemy then
+            local m = inspectGiftMod(runtime, meta.pid, h)
+            local spiritsOn = (m and m.rad ~= nil) or (h._nativeSpiritsActiveUntil and meta.now < h._nativeSpiritsActiveUntil)
+            if spiritsOn then
+                if meta.nearEnemyDist <= 400 then
+                    local sIn = findAbilityReady(h, { "wc_inward", "wisp_spirits_in" })
+                    if sIn and (not sIn.GetToggleState or not sIn:GetToggleState()) then
+                        return self:_orderCastNoTarget(h, st, now, sIn, "SPIRITS_IN", meta.nearestEnemy.unit, sIn:GetAbilityName() == "wc_inward")
+                    end
+                elseif meta.nearEnemyDist >= 480 then
+                    local sOut = findAbilityReady(h, { "wc_outward", "wisp_spirits_out" })
+                    if sOut and (not sOut.GetToggleState or not sOut:GetToggleState()) then
+                        return self:_orderCastNoTarget(h, st, now, sOut, "SPIRITS_OUT", meta.nearestEnemy.unit, sOut:GetAbilityName() == "wc_outward")
+                    end
+                end
+            end
+        end
         local oc = findAbilityReady(h, { "wisp_overcharge" })
         if oc then
             local ok = self:_orderCastNoTarget(h, st, now, oc, "OVERCHG", meta.lowAlly and meta.lowAlly.unit or nil, meta.onFlags[3] == 1)
@@ -2071,16 +2444,16 @@ function Bridge:_castUtilityDefense(runtime, h, kind, st, meta)
             return ok
         end
     elseif kind == "puck" then
+        -- Tactical Jaunt BEFORE Phase Shift when orb is safe & advantageous (and strictly holds Jaunt if orb is inside a hazard!)
+        local doJaunt, jReason, _, jauntAb = self:evaluatePuckJaunt(runtime, meta.pid, h, meta)
+        if doJaunt and jauntAb then
+            st.orbCastAt = -100
+            st.lastJauntAt = now
+            return self:_orderCastNoTarget(h, st, now, jauntAb, "JAUNT:" .. tostring(jReason), target and target.unit or nil, jauntAb:GetAbilityName() == "wc_jaunt")
+        end
         local phase, isTrans = findAbilityReady(h, { "wc_phase", "puck_phase_shift" })
         if phase then
             return self:_orderCastNoTarget(h, st, now, phase, "PHASE", target and target.unit or nil, isTrans or meta.onFlags[3] == 1)
-        end
-        if (now - st.orbCastAt) >= 0.4 and (now - st.orbCastAt) <= 1.6 then
-            local jaunt = findAbilityReady(h, { "wc_jaunt", "puck_ethereal_jaunt" })
-            if jaunt then
-                st.orbCastAt = -100
-                return self:_orderCastNoTarget(h, st, now, jaunt, "JAUNT", target and target.unit or nil, true)
-            end
         end
         local rift = findAbilityReady(h, { "puck_waning_rift" })
         if rift and target and dist2D(hPos, target.pos) <= 450 then
@@ -2145,6 +2518,14 @@ function Bridge:_castUtilityDefense(runtime, h, kind, st, meta)
         if brew and target and dist2D(hPos, target.pos) <= getCastRange(brew, 850) then
             return self:_orderCastPos(h, st, now, brew, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "BREW", target.unit, meta.onFlags[2] == 1)
         end
+        local brawler = findAbilityReady(h, { "brewmaster_drunken_brawler" })
+        if brawler then
+            local curStance = h._brewStance or 1
+            local wantStance = (meta.hpPct < 0.60) and 1 or ((meta.nearEnemyDist > 260) and 2 or 3)
+            if curStance ~= wantStance then
+                return self:_orderCastNoTarget(h, st, now, brawler, "STANCE", target and target.unit or nil, meta.onFlags[3] == 1)
+            end
+        end
     elseif kind == "chen" then
         local fav, isTrans = findAbilityReady(h, { "wc_favor", "chen_divine_favor" })
         if fav then
@@ -2156,9 +2537,16 @@ function Bridge:_castUtilityDefense(runtime, h, kind, st, meta)
             end
             return ok
         end
+        -- Strictly target ONLY valid tameable small/medium creeps (BossImmunity.isTameableByChen fail-closed!)
         local tame, tTrans = findAbilityReady(h, { "wc_tame", "chen_holy_persuasion" })
-        if tame and target and dist2D(hPos, target.pos) <= getCastRange(tame, 600) then
-            return self:_orderCastTarget(h, st, now, tame, target.unit, "TAME", tTrans or meta.onFlags[2] == 1)
+        if tame then
+            local cr = getCastRange(tame, 600)
+            for i = 1, #(meta.enemies or {}) do
+                local e = meta.enemies[i]
+                if dist2D(hPos, e.pos) <= cr and isChenTameableEnemy(runtime, e.unit) then
+                    return self:_orderCastTarget(h, st, now, tame, e.unit, "TAME", tTrans or meta.onFlags[2] == 1)
+                end
+            end
         end
     elseif kind == "earth_spirit" then
         local smash = findAbilityReady(h, { "earth_spirit_boulder_smash" })
@@ -2266,6 +2654,7 @@ function Bridge:_canCastPrimary(runtime, h, kind, meta)
         local ab = findAbilityReady(h, { "wc_pen", "chen_penitence" })
         return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 800)
     elseif kind == "earth_spirit" then
+        if findAbilityReady(h, { "earth_spirit_stone_caller" }) ~= nil and target and dist2D(hPos, target.pos) <= 1100 then return true end
         local ab = findAbilityReady(h, { "wc_rolling", "earth_spirit_rolling_boulder", "earth_spirit_boulder_smash" })
         return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 750)
     elseif kind == "templar_assassin" then
@@ -2324,6 +2713,8 @@ function Bridge:_canCastControlUlt(runtime, h, kind, meta)
         local ab = findAbilityReady(h, { "wc_techies_suicide", "techies_suicide", "techies_land_mines" })
         return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 900)
     elseif kind == "brewmaster" then
+        local cyc = findAbilityReady(h, { "wc_brew_earth_boulder", "wc_brew_fire_fury", "wc_brew_storm_tornado", "wc_brew_void_pull" })
+        if cyc and target and (cyc:GetAbilityName() == "wc_brew_fire_fury" or dist2D(hPos, target.pos) <= getCastRange(cyc, 850)) then return true end
         local ab = findAbilityReady(h, { "brewmaster_primal_split" })
         if ab and target and (ab.IsActivated == nil or ab:IsActivated()) then return true end
         local brew = findAbilityReady(h, { "brewmaster_cinder_brew" })
@@ -2348,6 +2739,7 @@ function Bridge:_canCastControlUlt(runtime, h, kind, meta)
         local rock = findAbilityReady(h, { "wc_primal_beast_rock_throw", "primal_beast_rock_throw" })
         return rock ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(rock, 1200)
     elseif kind == "batrider" then
+        if findAbilityReady(h, { "wc_lasso_release" }) ~= nil then return true end
         local lasso = findAbilityReady(h, { "batrider_flaming_lasso" })
         if lasso and target and dist2D(hPos, target.pos) <= getCastRange(lasso, 240) then return true end
         local air, isTrans = findAbilityReady(h, { "wc_airraid", "batrider_flamebreak" })
@@ -2393,8 +2785,8 @@ function Bridge:_canCastUtilityDefense(runtime, h, kind, st, meta)
         local ward = findAbilityReady(h, { "juggernaut_healing_ward" })
         return ward ~= nil and (meta.hpPct < 0.80 or (meta.lowAlly and meta.lowAlly.hpPct < 0.75))
     elseif kind == "puck" then
+        if self:evaluatePuckJaunt(runtime, meta.pid, h, meta) then return true end
         if findAbilityReady(h, { "wc_phase", "puck_phase_shift" }) ~= nil then return true end
-        if (now - st.orbCastAt) >= 0.4 and (now - st.orbCastAt) <= 1.6 and findAbilityReady(h, { "wc_jaunt", "puck_ethereal_jaunt" }) ~= nil then return true end
         local rift = findAbilityReady(h, { "puck_waning_rift" })
         return rift ~= nil and target ~= nil and dist2D(hPos, target.pos) <= 450
     elseif kind == "sven" then
@@ -2417,11 +2809,25 @@ function Bridge:_canCastUtilityDefense(runtime, h, kind, st, meta)
         return dist2D(hPos, target.pos) <= 420
     elseif kind == "brewmaster" then
         local brew = findAbilityReady(h, { "brewmaster_cinder_brew" })
-        return brew ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(brew, 850)
+        if brew and target and dist2D(hPos, target.pos) <= getCastRange(brew, 850) then return true end
+        local brawler = findAbilityReady(h, { "brewmaster_drunken_brawler" })
+        if brawler then
+            local curStance = h._brewStance or 1
+            local wantStance = (meta.hpPct < 0.60) and 1 or ((meta.nearEnemyDist > 260) and 2 or 3)
+            if curStance ~= wantStance then return true end
+        end
+        return false
     elseif kind == "chen" then
         if findAbilityReady(h, { "wc_favor", "chen_divine_favor" }) ~= nil then return true end
         local tame = findAbilityReady(h, { "wc_tame", "chen_holy_persuasion" })
-        return tame ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(tame, 600)
+        if tame then
+            local cr = getCastRange(tame, 600)
+            for i = 1, #(meta.enemies or {}) do
+                local e = meta.enemies[i]
+                if dist2D(hPos, e.pos) <= cr and isChenTameableEnemy(runtime, e.unit) then return true end
+            end
+        end
+        return false
     elseif kind == "earth_spirit" then
         local smash = findAbilityReady(h, { "earth_spirit_boulder_smash" })
         return smash ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(smash, 300)
@@ -2668,7 +3074,15 @@ function Bridge:_driveScriptedHero(runtime, h, pid, meta)
     local arch = Bridge.HERO_ARCHETYPE[kind] or Bridge.HERO_ARCHETYPE.sven
     local strat = self.heroStrategy
 
-    -- 1. Urgent hazard dodge
+    -- 1. Urgent hazard dodge (Puck evaluates tactical Jaunt FIRST before Phase Shift!)
+    if kind == "puck" then
+        local doJaunt, jReason, _, jauntAb = self:evaluatePuckJaunt(runtime, pid, h, meta)
+        if doJaunt and jauntAb then
+            st.orbCastAt = -100
+            st.lastJauntAt = now
+            return self:_orderCastNoTarget(h, st, now, jauntAb, "JAUNT:" .. tostring(jReason), meta.nearestEnemy and meta.nearestEnemy.unit or nil, jauntAb:GetAbilityName() == "wc_jaunt")
+        end
+    end
     if meta.nearestHazard and meta.hazardProx >= 0.72 then
         local esc = self:_computeHazardEscapePos(runtime, hPos, meta.nearestHazard, meta.escVec.x, meta.escVec.y)
         if kind == "puck" then
@@ -2678,8 +3092,12 @@ function Bridge:_driveScriptedHero(runtime, h, pid, meta)
             local dash = findAbilityReady(h, { "wc_dash" })
             if dash then return self:_orderCastPos(h, st, now, dash, esc, "DASH_ESC", nil, true) end
         end
+        if self:tryUseTacticalItem(runtime, h, pid, st, meta) then return true end
         return self:_orderMove(h, st, now, esc, "DODGE", meta.nearestEnemy and meta.nearestEnemy.unit or nil)
     end
+
+    -- 1b. Situational active/consumable item use (defensive survival & tactical engage)
+    if self:tryUseTacticalItem(runtime, h, pid, st, meta) then return true end
 
     -- 2. Emit realistic teammate ping in mixed mode when a hero is critically low or a boss/support is present
     if self.mode == "mixed" and not self:_isHeroControlled(pid) then
@@ -2705,6 +3123,10 @@ function Bridge:_driveScriptedHero(runtime, h, pid, meta)
                 local ok = self:_castControlUlt(runtime, h, kind, st, meta)
                 if ok then return true end
             end
+            local m = inspectGiftMod(runtime, pid, h)
+            if meta.nearestEnemy and ((m and m.rad ~= nil) or (h._nativeSpiritsActiveUntil and now < h._nativeSpiritsActiveUntil)) then
+                if self:_castUtilityDefense(runtime, h, kind, st, meta) then return true end
+            end
         elseif kind == "drow_ranger" then
             if meta.nearestEnemy and meta.nearEnemyDist <= 420 then
                 local ok = self:_castControlUlt(runtime, h, kind, st, meta)
@@ -2729,11 +3151,22 @@ function Bridge:_driveScriptedHero(runtime, h, pid, meta)
                 if self:_castUtilityDefense(runtime, h, kind, st, meta) then return true end
             end
             if meta.prioEnemy and self:_castPrimary(runtime, h, kind, st, meta) then return true end
+            -- Opportunistically tame a valid nearby creep (strictly filtered by isChenTameableEnemy!)
+            local tame = findAbilityReady(h, { "wc_tame", "chen_holy_persuasion" })
+            if tame then
+                local cr = getCastRange(tame, 600)
+                for i = 1, #(meta.enemies or {}) do
+                    local e = meta.enemies[i]
+                    if dist2D(hPos, e.pos) <= cr and isChenTameableEnemy(runtime, e.unit) then
+                        return self:_orderCastTarget(h, st, now, tame, e.unit, "TAME", tame:GetAbilityName() == "wc_tame")
+                    end
+                end
+            end
         else
-            -- Standard 4 heroes when invoked directly via Bridge:step
+            -- Standard & extended heroes when invoked directly via Bridge:step
             if meta.prioEnemy then
                 if self:_castPrimary(runtime, h, kind, st, meta) then return true end
-                if meta.hpPct < 0.65 and self:_castUtilityDefense(runtime, h, kind, st, meta) then return true end
+                if (meta.hpPct < 0.65 or kind == "brewmaster" or kind == "batrider" or kind == "lycan" or kind == "techies") and self:_castUtilityDefense(runtime, h, kind, st, meta) then return true end
                 if meta.prioEnemy.isBoss or #meta.enemies >= 2 then
                     if self:_castControlUlt(runtime, h, kind, st, meta) then return true end
                 end
@@ -2863,8 +3296,8 @@ function Bridge:step(runtime, dt)
     local snap = runtime.getWorldSnapshot and runtime:getWorldSnapshot(false) or nil
     local acted = 0
 
-    -- If pure scripted mode and all 4 heroes are baseline-4, delegate directly to HeroBots.
-    if self.mode == "scripted" and self.heroBots then
+    -- If pure scripted mode and all 4 heroes are baseline-4, delegate directly to HeroBots (unless useBridgeScripted is set).
+    if self.mode == "scripted" and self.heroBots and not self.useBridgeScripted then
         local allBase4 = true
         for pid = 0, 3 do
             local h = findTeamHeroByPid(runtime, pid)
@@ -2887,6 +3320,20 @@ function Bridge:step(runtime, dt)
             local obs, meta = self:buildHeroObs(pid, runtime, snap, drawNoiseNow)
             local st = self:_heroState(pid)
             local actionId = nil
+
+            -- Live cursor update for Package 9 Drow Ranger non-channeling sliding Multishot (G3)
+            if meta.kind == "drow_ranger" and (h.wcDrowSlideSession and h.wcDrowSlideSession.active and not h.wcDrowSlideSession.cleaned
+                or (h.HasModifier and h:HasModifier("modifier_wc_drow_slide"))) then
+                local pick = meta.prioEnemy or meta.nearestEnemy
+                if pick then
+                    updateDrowAimTarget(h, clampSafePos(runtime, pick.pos.x, pick.pos.y, pick.pos.z), meta.now)
+                end
+            end
+
+            -- Autonomous micro-commands for Chen's tamed flock & Lycan's wolves
+            if meta.kind == "chen" or meta.kind == "lycan" then
+                self:microSummons(runtime, h, pid, st, meta)
+            end
 
             -- Emit team emergency/focus pings consistently across all modes when an ally is critical.
             if meta.lowAlly and meta.lowAlly.hpPct < 0.35 and (self.teamPing.expiresAt < 0 or meta.now > self.teamPing.expiresAt) then

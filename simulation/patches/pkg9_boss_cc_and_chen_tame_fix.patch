@@ -1,0 +1,429 @@
+diff --git a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua
+index 66559f9..2c2bed4 100644
+--- a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua
++++ b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua
+@@ -44,6 +44,8 @@ BossImmunity.SPECIAL_NPC_UNIT_NAMES = {
+ }
+ 
+ -- Boss self-state modifiers that must always remain allowed even if caster is nil / -1 / destroyed.
++-- Note (§3.1): modifier_wc_ogre_duo_stun and modifier_wc_razor_overload_stun are NOT unconditional
++-- self-states; they live in SOURCE_VERIFIED_EXCEPTION_MODIFIERS and require exact parent+caster pairs.
+ BossImmunity.BOSS_SELF_STATE_MODIFIERS = {
+  modifier_wc_boss_cc_immune = true,
+  modifier_wc_aa_boss_disarm = true,
+@@ -52,11 +54,9 @@ BossImmunity.BOSS_SELF_STATE_MODIFIERS = {
+  modifier_wc_ogre_action_lock = true,
+  modifier_wc_ogre_channel = true,
+  modifier_wc_ogre_cold_embrace = true,
+- modifier_wc_ogre_duo_stun = true,
+  modifier_wc_ogre_enrage = true,
+  modifier_wc_ogre_frost_shield = true,
+  modifier_wc_razor_ball_flight = true,
+- modifier_wc_razor_overload_stun = true,
+  modifier_wc_treant_guise = true,
+  modifier_wc_treant_living_armor = true,
+  modifier_wc_et_cast_lock = true,
+@@ -65,8 +65,118 @@ BossImmunity.BOSS_SELF_STATE_MODIFIERS = {
+  modifier_wc_et_order_spirit = true,
+ }
+ 
+--- Explicit allowlist: non-CC debuffs, DoTs, slows, curses, marks, armor/MR shreds, and boss mechanics
+--- that MUST NEVER be blocked on bosses.
++-- §3.1: Strictly source-verified boss mechanic CC exceptions.
++-- Allowed ONLY when BOTH parent unit name AND valid caster unit name match the exact boss mechanic.
++BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS = {
++ modifier_wc_ogre_duo_stun = {
++  parent = "npc_winter_ogre_frostmage",
++  casters = { npc_winter_ogre_brute = true },
++ },
++ modifier_wc_razor_overload_stun = {
++  parent = "npc_winter_razor_boss",
++  casters = {
++   npc_winter_razor_boss = true,
++   npc_winter_razor_generator = true,
++  },
++ },
++}
++
++-- §5 & §5.1: Fail-closed allowlist for Chen Holy Persuasion (wc_tame).
++-- Independent of boss CC immunity! Only explicitly categorized "small" and "medium" creeps may be tamed.
++BossImmunity.TAMEABLE_CATEGORIES = {
++ small = true,
++ medium = true,
++}
++
++-- Complete audit of ALL 67 unit definitions in scripts/npc/npc_units_custom.txt across all 9 encounters,
++-- 7 main bosses (8 unit defs), boss/encounter summons, projectiles, and special/hub NPCs.
++-- Borderline medium units with spells (wildwing_ripper, troll_healer, troll_net, golem_granite) match
++-- real codebase category="medium" tags and are flagged for owner confirmation in MAIN_TEAM_HANDOFF_PKG9_FIXES.md.
++BossImmunity.UNIT_TAME_CATEGORY = {
++ -- Allowed: "small" (11)
++ npc_winter_wolf = "small",
++ npc_winter_vhoul = "small",
++ npc_winter_ghost = "small",
++ npc_winter_troll_melee = "small",
++ npc_winter_golem_stone = "small",
++ npc_winter_wildwing_small = "small",
++ npc_winter_bear_small = "small",
++ npc_winter_meepo = "small",
++ npc_winter_gaoler = "small",
++ npc_winter_pinecone = "small",
++ npc_winter_mushroom = "small",
++
++ -- Allowed: "medium" (8)
++ npc_winter_alpha = "medium",
++ npc_winter_wraith = "medium",
++ npc_winter_troll_healer = "medium",
++ npc_winter_troll_net = "medium",
++ npc_winter_golem_granite = "medium",
++ npc_winter_wildwing_ripper = "medium",
++ npc_winter_bear_large = "medium",
++ npc_winter_clockwerk = "medium",
++
++ -- Forbidden: "captain" (9 encounter captains)
++ npc_winter_blood = "captain",
++ npc_winter_prophet = "captain",
++ npc_winter_troll_thief = "captain",
++ npc_winter_tiny = "captain",
++ npc_winter_hawk_main = "captain",
++ npc_winter_ursa = "captain",
++ npc_winter_megameepo = "captain",
++ npc_winter_tinker = "captain",
++ npc_winter_hoodwink = "captain",
++
++ -- Forbidden: "boss" (7 main bosses = 8 unit definitions)
++ npc_winter_ogre_brute = "boss",
++ npc_winter_ogre_frostmage = "boss",
++ npc_winter_treant_boss = "boss",
++ npc_winter_elder_titan_boss = "boss",
++ npc_winter_aa_boss = "boss",
++ npc_winter_jakiro_boss = "boss",
++ npc_winter_enigma_boss = "boss",
++ npc_winter_razor_boss = "boss",
++
++ -- Forbidden: "boss_summon" (boss/captain summons, structures & projectiles = 11)
++ npc_winter_treant_ent = "boss_summon",
++ npc_winter_enchanted_tree = "boss_summon",
++ npc_winter_et_spirit = "boss_summon",
++ npc_winter_aa_snowman = "boss_summon",
++ npc_winter_enigma_eidolon = "boss_summon",
++ npc_winter_enigma_greater_eidolon = "boss_summon",
++ npc_winter_razor_generator = "boss_summon",
++ npc_winter_hawk_minion = "boss_summon",
++ npc_winter_meepo_hole = "boss_summon",
++ npc_winter_cog_proj = "boss_summon",
++ npc_winter_missile_proj = "boss_summon",
++
++ -- Forbidden: "special_npc" (hub/shop/event NPCs, legacy props & helpers = 20)
++ npc_winter_greevil = "special_npc",
++ npc_winter_old_year = "special_npc",
++ npc_winter_merchant_west = "special_npc",
++ npc_winter_merchant_east = "special_npc",
++ npc_winter_merchant_bottom = "special_npc",
++ npc_winter_npc_master = "special_npc",
++ npc_winter_npc_oracle = "special_npc",
++ npc_winter_npc_mephisto = "special_npc",
++ npc_winter_npc_yaykin = "special_npc",
++ npc_winter_npc_timber = "special_npc",
++ npc_winter_npc_ogre_magi = "special_npc",
++ npc_winter_npc_phoenix = "special_npc",
++ npc_winter_phoenix_egg = "special_npc",
++ npc_winter_snow = "special_npc",
++ npc_winter_ice = "special_npc",
++ npc_wc_target = "special_npc",
++ npc_wc_gust_ice = "special_npc",
++ npc_wc_sticky_visual = "special_npc",
++ npc_wc_practice = "special_npc",
++ npc_wc_ball = "special_npc",
++}
++
++-- Explicit allowlist: non-CC debuffs, DoTs, marks, armor/MR shreds, heal reduction, and boss mechanics.
++-- Per Owner Mandate §3, ALL pure slow modifiers and slow-bearing modifiers listed in the Pkg9 mandate
++-- have been moved to BLOCKED_MODIFIERS. Borderline mixed modifiers (napalm, dilate, arcane_curse,
++-- curse_of_the_silent, last_word, wc_gas) are flagged for owner decision in MAIN_TEAM_HANDOFF_PKG9_FIXES.md.
+ BossImmunity.ALLOWED_NON_CC_MODIFIERS = {
+  modifier_silencer_curse_of_the_silent = true,
+  modifier_silencer_arcane_curse = true,
+@@ -79,27 +189,16 @@ BossImmunity.ALLOWED_NON_CC_MODIFIERS = {
+  modifier_wc_gas = true,
+  modifier_wc_poison = true,
+  modifier_wc_poison_dot = true,
+- modifier_wc_poison_slow = true,
+  modifier_wc_poison_vuln = true,
+- modifier_wc_slow3 = true,
+- modifier_pudge_rot_slow = true,
+- modifier_wc_rot_slow_bonus = true,
+- modifier_wc_rockslow = true,
+  modifier_wc_satellite = true,
+  modifier_wc_dilate = true,
+- modifier_drow_ranger_frost_arrows_slow = true,
+- modifier_wc_frost_arrow_slow_bonus = true,
+  modifier_wc_drow_hypothermia = true,
+- modifier_wc_drow_hypothermia_slow = true,
+  modifier_wc_arrows = true,
+- modifier_chen_penitence = true,
+  modifier_wc_mark = true,
+  modifier_wc_vampiric_mark = true,
+  modifier_rubick_fade_bolt_debuff = true,
+  modifier_wc_curse9 = true,
+  modifier_bounty_hunter_track = true,
+- modifier_item_skadi_slow = true,
+- modifier_shivas_guard_blast = true,
+  modifier_desolator_buff = true,
+  modifier_item_spirit_vessel_damage = true,
+  modifier_slardar_amplify_damage = true,
+@@ -233,6 +332,34 @@ BossImmunity.BLOCKED_MODIFIERS = {
+  modifier_wc_ogre_push = true,
+  modifier_wc_nap = true,
+  modifier_wc_rage = true,
++
++ -- §3 Movement & Attack Slows (moved from ALLOWED_NON_CC_MODIFIERS + native slow debuffs)
++ modifier_wc_poison_slow = true,
++ modifier_wc_slow3 = true,
++ modifier_pudge_rot_slow = true,
++ modifier_wc_rot_slow_bonus = true,
++ modifier_wc_rockslow = true,
++ modifier_drow_ranger_frost_arrows_slow = true,
++ modifier_wc_frost_arrow_slow_bonus = true,
++ modifier_wc_drow_hypothermia_slow = true,
++ modifier_item_skadi_slow = true,
++ modifier_shivas_guard_blast = true,
++ modifier_chen_penitence = true,
++ modifier_wc_proxy_slow = true,
++ modifier_item_diffusal_blade_slow = true,
++ modifier_item_orb_of_venom_debuff_slow = true,
++ modifier_item_orb_of_frost_debuff = true,
++ modifier_item_orb_of_corrosion_debuff = true,
++ modifier_crystal_maiden_crystal_nova = true,
++ modifier_lich_frost_nova_slow = true,
++ modifier_ursa_earthshock = true,
++ modifier_viper_poison_attack_slow = true,
++ modifier_viper_corrosive_skin_slow = true,
++ modifier_enchantress_untouchable_slow = true,
++
++ -- §3.1 Spoofed boss-exception stuns (allowed ONLY for exact source-verified parent+caster pairs)
++ modifier_wc_ogre_duo_stun = true,
++ modifier_wc_razor_overload_stun = true,
+ }
+ 
+ -- Conservative pattern fallback for uncatalogued hostile CC modifiers.
+@@ -245,6 +372,8 @@ local BLOCKED_TOKENS = {
+  "silenced",
+  "disarm",
+  "root",
++ "slow",
++ "leash",
+  "hex",
+  "sheep",
+  "cyclone",
+@@ -382,9 +511,62 @@ function BossImmunity.apply(unit)
+  return true
+ end
+ 
++local function isSourceVerifiedBossException(modName, parent, caster)
++ local spec = BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS[modName]
++ if not spec then return false end
++ if not isValid(parent) or not isValid(caster) then return false end
++ if getUnitName(parent) ~= spec.parent then return false end
++ local casterName = getUnitName(caster)
++ return spec.casters[casterName] == true
++end
++
++function BossImmunity.getUnitTameCategory(unit)
++ if not isValid(unit) then return "unknown" end
++ if unit.wc == "mirror_copy" or unit.wcSparringBot or unit.wcDuelist then return "mirror_copy" end
++ if unit.wcPractice or unit.wcDummy or unit.wcGuardianGolem then return "special_npc" end
++ if unit.boss or unit.winterBoss or unit.wcCategory == "boss" or (unit.IsBoss and unit:IsBoss() == true) then
++  return "boss"
++ end
++ if (unit.IsRealHero and unit:IsRealHero() == true) or (unit.IsHero and unit:IsHero() == true) then
++  return "hero"
++ end
++ if unit.captain == true or unit.elite == true or unit.wcCategory == "captain" or unit.wcCategory == "elite" or unit.wcRole == "captain" then
++  return "captain"
++ end
++ local unitName = getUnitName(unit)
++ local mapped = BossImmunity.UNIT_TAME_CATEGORY[unitName]
++ if mapped then return mapped end
++ if BossImmunity.RAID_BOSS_UNIT_NAMES[unitName] then return "boss" end
++ if BossImmunity.BOSS_SUMMON_UNIT_NAMES[unitName] then return "boss_summon" end
++ if BossImmunity.SPECIAL_NPC_UNIT_NAMES[unitName] then return "special_npc" end
++ return "unknown"
++end
++
++-- Strict fail-closed eligibility check for Chen Holy Persuasion (wc_tame).
++-- Independent of boss CC immunity! Returns true ONLY for verified "small" and "medium" enemy creeps.
++function BossImmunity.isTameableByChen(unit, caster)
++ if not isValid(unit) then return false end
++ if unit.IsAlive and not unit:IsAlive() then return false end
++ if unit.wcTamed then return false end
++ if not unit.winterFoe then return false end
++ if caster and isValid(caster) and caster.GetTeamNumber and unit.GetTeamNumber and unit:GetTeamNumber() == caster:GetTeamNumber() then
++  return false
++ end
++ if unit.IsAncient and unit:IsAncient() == true then return false end
++ if unit.IsBuilding and unit:IsBuilding() == true then return false end
++ if unit.IsIllusion and unit:IsIllusion() == true then return false end
++ if unit.IsSummoned and unit:IsSummoned() == true then return false end
++ if unit.IsConsideredHero and unit:IsConsideredHero() == true then return false end
++ local cat = BossImmunity.getUnitTameCategory(unit)
++ return BossImmunity.TAMEABLE_CATEGORIES[cat] == true
++end
++
+ function BossImmunity.classifyInterruptCC(modName)
+  if type(modName) ~= "string" or modName == "" then return nil end
+- if BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName] or BossImmunity.ALLOWED_NON_CC_MODIFIERS[modName] then
++ if BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName]
++  or BossImmunity.ALLOWED_NON_CC_MODIFIERS[modName]
++  or BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS[modName]
++ then
+   return nil
+  end
+  local exact = INTERRUPT_CC_KIND[modName]
+@@ -431,6 +613,10 @@ function BossImmunity.isBlockedModifier(modName, parent, caster)
+  if type(modName) ~= "string" or modName == "" then return false end
+  if modName == BossImmunity.MODIFIER_NAME then return false end
+  if not BossImmunity.isBoss(parent) then return false end
++ -- §3.1: Enforce exact parent+caster match BEFORE generic same-team bypass for duo/overload stun exceptions.
++ if BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS[modName] then
++  return not isSourceVerifiedBossException(modName, parent, caster)
++ end
+  if BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName] then return false end
+  if BossImmunity.ALLOWED_NON_CC_MODIFIERS[modName] then return false end
+  -- Self / same-team bypass applies ONLY when caster is valid (never fail open on nil / -1 / destroyed caster).
+diff --git a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_chen_ta_r7.lua b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_chen_ta_r7.lua
+index 2a375a7..3caa547 100644
+--- a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_chen_ta_r7.lua
++++ b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_chen_ta_r7.lua
+@@ -647,8 +647,8 @@ local function testChen(env)
+     assert(exModInst.fx == nil and env.particles[exFx].destroyed and env.particles[exFx].released,
+         "modifier_wc_excess:OnDestroy must destroy & release barrier FX")
+ 
+-    -- (b8) wc_tame calls SetOwner(chen)
+-    local tameTarget = env.makeUnit("npc_wc_creep_tame", Vector(200, 0, 128), env.enums.DOTA_TEAM_BADGUYS, { winterFoe = true, hp = 500, maxHp = 500 })
++    -- (b8) wc_tame calls SetOwner(chen) on allowlisted small/medium creep (§5.1)
++    local tameTarget = env.makeUnit("npc_winter_wolf", Vector(200, 0, 128), env.enums.DOTA_TEAM_BADGUYS, { winterFoe = true, hp = 500, maxHp = 500 })
+     local tameOwnerSet = nil
+     tameTarget.SetOwner = function(_, o) tameOwnerSet = o end
+     tameTarget.Stop = function() end
+diff --git a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_drow_vertical_r7.lua b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_drow_vertical_r7.lua
+index 5caba96..883a5c6 100644
+--- a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_drow_vertical_r7.lua
++++ b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_drow_vertical_r7.lua
+@@ -1089,10 +1089,11 @@ local function runSuite()
+   assert(precachedParticles["particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker.vpcf"], "frostbound marker must be precached")
+   assert(precachedParticles["particles/generic_gameplay/winter_effects_snow_kickup.vpcf"], "snow kickup trail must be precached")
+   assert(precachedParticles["particles/units/heroes/hero_jakiro/jakiro_ice_path_b.vpcf"], "ice path trail patch must be precached")
+-  assert(BossImmunity.ALLOWED_NON_CC_MODIFIERS.modifier_wc_frost_arrow_slow_bonus == true,
+-   "BossImmunity must allow modifier_wc_frost_arrow_slow_bonus")
++  assert(BossImmunity.BLOCKED_MODIFIERS.modifier_wc_frost_arrow_slow_bonus == true,
++   "BossImmunity must block modifier_wc_frost_arrow_slow_bonus on main bosses (§3)")
+   assert(BossImmunity.ALLOWED_NON_CC_MODIFIERS.modifier_wc_drow_hypothermia == true)
+-  assert(BossImmunity.ALLOWED_NON_CC_MODIFIERS.modifier_wc_drow_hypothermia_slow == true)
++  assert(BossImmunity.BLOCKED_MODIFIERS.modifier_wc_drow_hypothermia_slow == true,
++   "BossImmunity must block modifier_wc_drow_hypothermia_slow on main bosses (§3)")
+ 
+   local fakeTT = {
+    registerUnit = function() end,
+diff --git a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_pkg9_bosses_b.lua b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_pkg9_bosses_b.lua
+index 723643d..3333710 100644
+--- a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_pkg9_bosses_b.lua
++++ b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_pkg9_bosses_b.lua
+@@ -707,20 +707,35 @@ function M.run()
+   local Treant = require("winter.bosses.treant")
+   require("wc_treant")
+ 
+-  -- BossImmunity: all 7 new self-state modifiers remain allowed even with nil caster
++  -- BossImmunity: 5 pure self-state modifiers remain allowed even with nil caster;
++  -- 2 §3.1 exception stuns are strictly source-verified (nil/hero spoof blocked, exact boss source allowed)
+   for _, modName in ipairs({
+    "modifier_wc_ogre_cold_embrace",
+    "modifier_wc_ogre_enrage",
+-   "modifier_wc_ogre_duo_stun",
+    "modifier_wc_aa_ice_blast_flight",
+    "modifier_wc_jakiro_dive_flight",
+    "modifier_wc_razor_ball_flight",
+-   "modifier_wc_razor_overload_stun",
+   }) do
+    assert(BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName] == true, "Missing self-state modifier: " .. modName)
+    local dummyBoss = env.makeUnit("npc_winter_razor_boss", makeVec(0, 0, 128), 3, false, nil)
+    assert(BossImmunity.isBlockedModifier(modName, dummyBoss, nil) == false, modName .. " must not be blocked with nil caster")
+   end
++  do
++   assert(type(BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS.modifier_wc_ogre_duo_stun) == "table")
++   assert(type(BossImmunity.SOURCE_VERIFIED_EXCEPTION_MODIFIERS.modifier_wc_razor_overload_stun) == "table")
++   local brute = env.makeUnit("npc_winter_ogre_brute", makeVec(0, 0, 128), 3, false, nil)
++   local mage = env.makeUnit("npc_winter_ogre_frostmage", makeVec(100, 0, 128), 3, false, nil)
++   local razor = env.makeUnit("npc_winter_razor_boss", makeVec(0, 0, 128), 3, false, nil)
++   local gen = env.makeUnit("npc_winter_razor_generator", makeVec(100, 0, 128), 3, false, nil)
++   local hero = env.makeUnit("npc_dota_hero_sven", makeVec(200, 0, 128), 2, true, 0)
++   assert(BossImmunity.isBlockedModifier("modifier_wc_ogre_duo_stun", mage, brute) == false, "Ogre brute->mage stun exception must pass")
++   assert(BossImmunity.isBlockedModifier("modifier_wc_ogre_duo_stun", mage, nil) == true, "Ogre duo stun with nil caster must be blocked")
++   assert(BossImmunity.isBlockedModifier("modifier_wc_ogre_duo_stun", mage, hero) == true, "Ogre duo stun from hero spoof must be blocked")
++   assert(BossImmunity.isBlockedModifier("modifier_wc_razor_overload_stun", razor, razor) == false, "Razor self overload stun exception must pass")
++   assert(BossImmunity.isBlockedModifier("modifier_wc_razor_overload_stun", razor, gen) == false, "Razor generator overload stun exception must pass")
++   assert(BossImmunity.isBlockedModifier("modifier_wc_razor_overload_stun", razor, nil) == true, "Razor overload stun with nil caster must be blocked")
++   assert(BossImmunity.isBlockedModifier("modifier_wc_razor_overload_stun", razor, hero) == true, "Razor overload stun from hero spoof must be blocked")
++  end
+ 
+   -- C1: Razor Ball Lightning recovery callback error cleans state, restores visibility, unblocks all 7 nodes,
+   --     and modifier_wc_razor_ball_flight uses a finite safety duration + OnDestroy RemoveNoDraw defense-in-depth
+diff --git a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/chen.lua b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/chen.lua
+index 79218ce..b0d1732 100644
+--- a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/chen.lua
++++ b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/chen.lua
+@@ -1,4 +1,5 @@
+ return function(R)
++local BossImmunity=require("winter.boss_immunity")
+ local X,C=R.X,R.config.chen
+ local M={} R.modules.chen=M
+ X.fx.excessBarrier=X.fx.excessBarrier or "particles/items2_fx/medallion_of_courage_friend_shield.vpcf"
+@@ -156,7 +157,7 @@ local function count(m)
+  local n=0 for u in pairs(m.flock or {}) do if X.live(u) then n=n+1 end end return n
+ end
+ local tame=R.skill("tame","chen_holy_persuasion",function(m,a,o,h,u)
+- if not X.ordinary(u) or count(m)>=(m.on[2]==1 and C.max or C.base) then a:EndCooldown() h:GiveMana(a:GetManaCost(math.max(0,a:GetLevel()-1))) return end
++ if not BossImmunity.isTameableByChen(u,h) or count(m)>=(m.on[2]==1 and C.max or C.base) then a:EndCooldown() h:GiveMana(a:GetManaCost(math.max(0,a:GetLevel()-1))) return end
+  u:Stop() u:SetTeam(h:GetTeamNumber()) u:SetIdleAcquire(false)
+  if u.SetOwner then u:SetOwner(h) end
+  u.winterFoe=nil u.wcTamed=h u.wcChenState="FOLLOW"
+@@ -170,10 +171,10 @@ if tame then
+  function tame:GetCooldown(i) return sfCooldown(self,"chen_holy_persuasion","chen_6",i) end
+ end
+ function tame:CastFilterResultTarget(u)
+- if IsServer() and (not X.ordinary(u) or u.wcTamed) then return UF_FAIL_CUSTOM end
++ if IsServer() and not BossImmunity.isTameableByChen(u,self:GetCaster()) then return UF_FAIL_CUSTOM end
+  return UF_SUCCESS
+ end
+-function tame:GetCustomCastErrorTarget() return "Нужен обычный противник" end
++function tame:GetCustomCastErrorTarget() return "Можно приручать только малых и средних крипов" end
+ local function clearBless(m)
+  local u=m.bless
+  if u and X.valid(u) then u:RemoveModifierByName("modifier_wc_favor_link") end
+diff --git a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/pack_common.lua b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/pack_common.lua
+index cad6946..a3ac9b9 100644
+--- a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/pack_common.lua
++++ b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/pack_common.lua
+@@ -25,7 +25,21 @@ function X.precache(ctx)
+ end
+ function X.valid(u) return u and not u:IsNull() end
+ function X.live(u) return X.valid(u) and u:IsAlive() end
+-function X.ordinary(u) return u and u.winterFoe and not (u.captain or u.elite or BossImmunity.isBoss(u) or u:IsRealHero() or u:IsAncient()) end
++function X.canTame(u,caster)
++ return BossImmunity.isTameableByChen(u,caster)
++end
++function X.ordinary(u)
++ if not u or (u.IsNull and u:IsNull()) or not u.winterFoe or u.wcTamed then return false end
++ if u.captain or u.elite or u.boss or u.winterBoss or u.wcDuelist or u.wcSparringBot or u.wcPractice or u.wcDummy then return false end
++ if u.wc=="mirror_copy" or u.wcCategory=="boss" or u.wcCategory=="captain" or u.wcCategory=="elite" or u.wcRole=="captain" then return false end
++ if BossImmunity.isBoss(u) then return false end
++ local cls=BossImmunity.classifyUnit(u)
++ if cls=="raid_boss" or cls=="mirror_copy" or cls=="sparring_bot" or cls=="duelist" or cls=="boss_summon" or cls=="special_npc" or cls=="hero" or cls=="practice" or cls=="dummy" or cls=="guardian_golem" then return false end
++ local tameCat=BossImmunity.getUnitTameCategory(u)
++ if tameCat=="captain" or tameCat=="boss" or tameCat=="mirror_copy" or tameCat=="boss_summon" or tameCat=="special_npc" or tameCat=="hero" then return false end
++ if (u.IsRealHero and u:IsRealHero()) or (u.IsHero and u:IsHero()) or (u.IsAncient and u:IsAncient()) or (u.IsBuilding and u:IsBuilding()) then return false end
++ return true
++end
+ function X.all(h,p,r,both)
+  return FindUnitsInRadius(h:GetTeamNumber(),p,nil,r,both and DOTA_UNIT_TARGET_TEAM_BOTH or DOTA_UNIT_TARGET_TEAM_ENEMY,
+  DOTA_UNIT_TARGET_BASIC+DOTA_UNIT_TARGET_HERO,DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,FIND_CLOSEST,false)

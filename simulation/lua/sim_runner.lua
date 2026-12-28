@@ -733,6 +733,7 @@ function SimRunner.run(opts)
     local defaultPreset = (rawHeroes == nil and releaseCampaign) and "v2_core" or "v1_classic"
     local teamPreset = opts.teamPreset or (rawHeroes == nil and defaultPreset or nil)
 
+    local densityMode = (opts.densityMode == "legacy") and "legacy" or "pkg9"
     local runtime = Runtime.create({
         repoRoot = ROOT,
         seed = seed,
@@ -743,6 +744,8 @@ function SimRunner.run(opts)
         heroes = rawHeroes,
         giftMode = giftMode,
         releaseRules = releaseCampaign or (giftMode == "draft"),
+        densityMode = densityMode,
+        act = opts.act or 1,
     })
 
     local heroBots = HeroBots.new({ strategy = strategy })
@@ -1162,7 +1165,7 @@ function SimRunner.run(opts)
                         reinfCancelled = false
                         stageKillsAtStart = runtime.enemyKills or 0
                         stageDeathsAtStart = runtime.heroDeaths or 0
-                        runtime:startEncounter(curStage.id)
+                        runtime:startEncounter(curStage.id, { act = curStage.act or opts.act or 1 })
                         resetCombatBridgesForNextStage()
                         attachStageAIBridges(curStage, elapsed)
                     end
@@ -1172,7 +1175,7 @@ function SimRunner.run(opts)
                     reinfCancelled = false
                     stageKillsAtStart = runtime.enemyKills or 0
                     stageDeathsAtStart = runtime.heroDeaths or 0
-                    runtime:startEncounter(curStage.id)
+                    runtime:startEncounter(curStage.id, { act = curStage.act or opts.act or 1 })
                     resetCombatBridgesForNextStage()
                     attachStageAIBridges(curStage, elapsed)
                     emitEvent("warn", stageName, "final boss 1st-wipe emergency retry started")
@@ -1306,7 +1309,7 @@ function SimRunner.run(opts)
     end
     stageKillsAtStart = runtime.enemyKills or 0
     stageDeathsAtStart = runtime.heroDeaths or 0
-    runtime:startEncounter(curStage.id)
+    runtime:startEncounter(curStage.id, { act = curStage.act or opts.act or 1 })
     attachStageAIBridges(curStage, elapsed)
     resetProgress()
 
@@ -1739,6 +1742,7 @@ function SimRunner.run(opts)
             team_preset = teamPreset or "custom",
             heroes = json.array(heroNamesOut),
             gift_mode = giftMode,
+            density_mode = densityMode,
             base_sha = readBaseSha(ROOT),
             arena = {
                 court_half = 1920,
@@ -1778,6 +1782,8 @@ local function parseArgs(argv)
         giftMode = nil,
         scenario = nil,
         releaseCampaign = false,
+        densityMode = "pkg9",
+        act = 1,
         orderCadence = 0.2,
         out = ROOT .. "/simulation/artifacts/demo_run_trace.json",
         episodes = 3,
@@ -1797,6 +1803,8 @@ local function parseArgs(argv)
         elseif a == "--team-preset" and argv[i + 1] then opts.teamPreset = argv[i + 1]; i = i + 1
         elseif a == "--heroes" and argv[i + 1] then opts.heroes = argv[i + 1]; i = i + 1
         elseif a == "--gift-mode" and argv[i + 1] then opts.giftMode = argv[i + 1]; i = i + 1
+        elseif a == "--density-mode" and argv[i + 1] then opts.densityMode = argv[i + 1]; i = i + 1
+        elseif a == "--act" and argv[i + 1] then opts.act = tonumber(argv[i + 1]) or 1; i = i + 1
         elseif a == "--out" and argv[i + 1] then opts.out = argv[i + 1]; i = i + 1
         elseif a == "--seed" and argv[i + 1] then opts.seed = tonumber(argv[i + 1]) or 42; i = i + 1
         elseif a == "--policy" and argv[i + 1] then opts.policy = argv[i + 1]; i = i + 1
@@ -1851,6 +1859,8 @@ if isMainScript() then
         scenario = opts.scenario,
         releaseCampaign = opts.releaseCampaign,
         fullCampaign = opts.fullCampaign,
+        densityMode = opts.densityMode,
+        act = opts.act,
         orderCadence = opts.orderCadence,
         trollsDuration = opts.trollsDuration,
         maxStageTime = opts.maxStageTime,

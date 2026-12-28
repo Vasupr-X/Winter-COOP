@@ -1057,6 +1057,16 @@ local BASE_ABILITY_KV = {
             radius = 180,
         },
     },
+    earth_spirit_stone_caller = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = 0,
+        manaCost = 0,
+        castRange = 1100,
+        maxLevel = 1,
+        specials = {
+            duration = 120.0,
+        },
+    },
     earth_spirit_magnetize = {
         behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
         abilityType = "ABILITY_TYPE_ULTIMATE",
@@ -1514,8 +1524,8 @@ function S2Adapter.new(opts)
         -- Tier 3 components
         item_relic              = { cost = 3400, dmg = 55 },
         item_sacred_relic       = { cost = 3400, dmg = 55 },
-        -- Combined / Special items
-        item_phase_boots        = { cost = 1500, ms = 50, dmg = 18, armor = 4 },
+        -- Combined / Special items (with active metadata for ExecuteOrderFromTable execution)
+        item_phase_boots        = { cost = 1500, ms = 50, dmg = 18, armor = 4, active = true, cooldown = 8, manaCost = 0, behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" },
         item_power_treads       = { cost = 1400, ms = 45, as = 25, str = 10, agi = 10, int = 10 },
         item_lesser_crit        = { cost = 2000, dmg = 38 },
         item_greater_crit       = { cost = 5100, dmg = 92 },
@@ -1525,12 +1535,12 @@ function S2Adapter.new(opts)
         item_maelstrom          = { cost = 2950, dmg = 38, as = 15 },
         item_mjollnir           = { cost = 5500, dmg = 42, as = 85 },
         item_vanguard           = { cost = 1700, hp = 275, hpRegen = 6, armor = 3 },
-        item_black_king_bar     = { cost = 4050, str = 12, dmg = 26, mr = 10 },
+        item_black_king_bar     = { cost = 4050, str = 12, dmg = 26, mr = 10, active = true, cooldown = 95, manaCost = 50, behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" },
         item_monkey_king_bar    = { cost = 4700, dmg = 65, as = 45 },
         item_butterfly          = { cost = 5450, agi = 35, dmg = 30, as = 35, armor = 5 },
         item_heart              = { cost = 5200, str = 40, hp = 300, hpRegen = 18 },
         item_assault            = { cost = 5125, armor = 15, as = 65 },
-        item_shivas_guard       = { cost = 5175, int = 25, armor = 16, hpRegen = 6 },
+        item_shivas_guard       = { cost = 5175, int = 25, armor = 16, hpRegen = 6, active = true, cooldown = 27, manaCost = 75, behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" },
         item_rapier             = { cost = 5950, dmg = 220 },
         item_sange              = { cost = 2000, str = 16, hpRegen = 4 },
         item_yasha              = { cost = 2000, agi = 16, as = 15, ms = 25 },
@@ -1539,6 +1549,20 @@ function S2Adapter.new(opts)
         item_ultimate_scepter   = { cost = 4200, str = 10, agi = 10, int = 10, hp = 175, mana = 175 },
         item_ultimate_scepter_2 = { cost = 4200, str = 10, agi = 10, int = 10, hp = 175, mana = 175 },
         item_aghanims_shard     = { cost = 1400 },
+        -- Active & Consumable items (Winter Coop Simulation Lab P2-B)
+        item_force_staff        = { cost = 2200, int = 10, hp = 175, active = true, cooldown = 19, manaCost = 150, castRange = 550, behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" },
+        item_blink              = { cost = 2250, active = true, cooldown = 15, manaCost = 0, castRange = 1200, behavior = "DOTA_ABILITY_BEHAVIOR_POINT" },
+        item_orchid             = { cost = 3275, as = 35, int = 10, manaRegen = 3.5, dmg = 20, active = true, cooldown = 18, manaCost = 100, castRange = 900, behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" },
+        item_rod_of_atos        = { cost = 2750, hp = 250, int = 12, active = true, cooldown = 18, manaCost = 50, castRange = 1100, behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" },
+        item_glimmer_cape       = { cost = 2150, mr = 25, active = true, cooldown = 12, manaCost = 90, castRange = 600, behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" },
+        item_mekansm            = { cost = 1775, armor = 4, active = true, cooldown = 45, manaCost = 150, behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" },
+        item_ghost              = { cost = 1500, str = 5, agi = 5, int = 5, active = true, cooldown = 22, manaCost = 0, behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" },
+        item_magic_wand         = { cost = 450, str = 3, agi = 3, int = 3, active = true, cooldown = 15, manaCost = 0, charges = 0, maxCharges = 20, chargeBased = true, behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" },
+        item_flask              = { cost = 100, active = true, cooldown = 0, manaCost = 0, castRange = 250, charges = 1, maxCharges = 1, consumable = true, behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" },
+        item_clarity            = { cost = 50, active = true, cooldown = 0, manaCost = 0, castRange = 250, charges = 1, maxCharges = 1, consumable = true, behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET" },
+        -- Winter Coop custom potions (winter/potions.lua)
+        item_dark_carnival_health_potion = { cost = 0, active = true, cooldown = 0, manaCost = 0, charges = 1, maxCharges = 1, consumable = true, behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" },
+        item_dark_carnival_mana_potion   = { cost = 0, active = true, cooldown = 0, manaCost = 0, charges = 1, maxCharges = 1, consumable = true, behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE" },
         item_wc_yaykin_egg      = { cost = 0 },
         item_wc_yaykin_egg_slot = { cost = 0 },
     }
@@ -1962,6 +1986,116 @@ function S2Adapter.new(opts)
                 IsDebuff = function() return true end,
                 CheckState = function() return { [MODIFIER_STATE_SILENCED] = true } end,
             }
+        -- Active item & stance proxy modifiers (Simulation Lab P2-B)
+        elseif name == "modifier_black_king_bar_immune" then
+            return {
+                IsDebuff = function() return false end,
+                CheckState = function()
+                    return {
+                        [MODIFIER_STATE_DEBUFF_IMMUNE] = true,
+                        [MODIFIER_STATE_MAGIC_IMMUNE] = true,
+                    }
+                end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS } end,
+                GetModifierMagicalResistanceBonus = function() return 60 end,
+            }
+        elseif name == "modifier_shivas_guard_blast" then
+            return {
+                IsDebuff = function() return true end,
+                DeclareFunctions = function()
+                    return {
+                        MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,
+                        MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT,
+                    }
+                end,
+                GetModifierMoveSpeedBonus_Percentage = function() return -40 end,
+                GetModifierAttackSpeedBonus_Constant = function() return -45 end,
+            }
+        elseif name == "modifier_orchid_malevolence_debuff" then
+            return {
+                IsDebuff = function() return true end,
+                CheckState = function() return { [MODIFIER_STATE_SILENCED] = true } end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE } end,
+                GetModifierIncomingDamage_Percentage = function() return 20 end,
+            }
+        elseif name == "modifier_rod_of_atos_debuff" then
+            return {
+                IsDebuff = function() return true end,
+                CheckState = function() return { [MODIFIER_STATE_ROOTED] = true } end,
+            }
+        elseif name == "modifier_item_glimmer_cape_fade" then
+            return {
+                IsDebuff = function() return false end,
+                OnCreated = function(s, kv) s._barrier = tonumber(kv and kv.barrier) or 300 end,
+                OnRefresh = function(s, kv) s._barrier = tonumber(kv and kv.barrier) or 300 end,
+                CheckState = function() return { [MODIFIER_STATE_INVISIBLE] = true } end,
+                DeclareFunctions = function()
+                    return {
+                        MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS,
+                        MODIFIER_PROPERTY_TOTAL_CONSTANT_BLOCK,
+                    }
+                end,
+                GetModifierMagicalResistanceBonus = function() return 40 end,
+                GetModifierTotal_ConstantBlock = function(s, ev)
+                    if not ev or ev.damage_type ~= DAMAGE_TYPE_MAGICAL or (s._barrier or 0) <= 0 then return 0 end
+                    local blk = math.min(s._barrier, ev.damage or 0)
+                    s._barrier = s._barrier - blk
+                    return blk
+                end,
+            }
+        elseif name == "modifier_item_mekansm_aura_armor" then
+            return {
+                IsDebuff = function() return false end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS } end,
+                GetModifierPhysicalArmorBonus = function() return 2 end,
+            }
+        elseif name == "modifier_ghost_state" then
+            return {
+                IsDebuff = function() return false end,
+                CheckState = function() return { [MODIFIER_STATE_ATTACK_IMMUNE] = true } end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE } end,
+                GetModifierIncomingDamage_Percentage = function(_, ev)
+                    if ev and ev.damage_type == DAMAGE_TYPE_MAGICAL then return 40 end
+                    return 0
+                end,
+            }
+        elseif name == "modifier_item_phase_boots_active" then
+            return {
+                IsDebuff = function() return false end,
+                CheckState = function() return { [MODIFIER_STATE_NO_UNIT_COLLISION] = true } end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function() return 20 end,
+            }
+        elseif name == "modifier_flask_healing" then
+            return {
+                IsDebuff = function() return false end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT } end,
+                GetModifierConstantHealthRegen = function() return 30 end,
+            }
+        elseif name == "modifier_clarity_potion" then
+            return {
+                IsDebuff = function() return false end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MANA_REGEN_CONSTANT } end,
+                GetModifierConstantManaRegen = function() return 6 end,
+            }
+        elseif name == "modifier_brewmaster_brawler_stance" then
+            return {
+                IsDebuff = function() return false end,
+                OnCreated = function(s, kv) s._stance = tonumber(kv and kv.stance) or 1 end,
+                OnRefresh = function(s, kv) s._stance = tonumber(kv and kv.stance) or s._stance or 1 end,
+                DeclareFunctions = function()
+                    return {
+                        MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS,
+                        MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BONUS,
+                        MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE,
+                        MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT,
+                    }
+                end,
+                GetModifierPhysicalArmorBonus = function(s) return (s._stance == 1) and 6 or 0 end,
+                GetModifierMagicalResistanceBonus = function(s) return (s._stance == 1) and 15 or 0 end,
+                GetModifierMoveSpeedBonus_Percentage = function(s) return (s._stance == 2) and 12 or 0 end,
+                GetModifierAttackSpeedBonus_Constant = function(s) return (s._stance == 3) and 35 or 0 end,
+            }
         elseif name == "modifier_kill" then
             return {
                 IsHidden = function() return true end,
@@ -2107,7 +2241,324 @@ function S2Adapter.new(opts)
         return true
     end
 
+    local function isChenTameable(cand)
+        if not cand or cand._null or not cand._alive then return false end
+        local bi = package.loaded["winter.boss_immunity"]
+        if not bi then
+            local okB, modB = pcall(require, "winter.boss_immunity")
+            if okB then bi = modB end
+        end
+        if bi and type(bi.isTameableByChen) == "function" then
+            local okT, resT = pcall(bi.isTameableByChen, cand)
+            if okT then return resT == true end
+        end
+        -- Fail-closed fallback matching BossImmunity §5.1 (never tame bosses, captains, heroes, mirror copies, or unknowns)
+        if cand.boss or cand.isBoss or cand.wcBoss then return false end
+        if cand.wcCategory == "boss" or cand.wcCategory == "captain" then return false end
+        if cand.captain or cand.isCaptain then return false end
+        if cand.wc == "mirror_copy" or cand.wcMirror or cand.mirrorCopy then return false end
+        if cand:IsHero() or cand:IsConsideredHero() or (cand.IsRealHero and cand:IsRealHero()) then return false end
+        if cand.winterFoe ~= true then return false end
+        local uname = tostring(cand._name or ""):lower()
+        if uname:find("boss", 1, true) or uname:find("captain", 1, true) or uname:find("mirror", 1, true)
+            or uname:find("ogre_brute", 1, true) or uname:find("ogre_frostmage", 1, true)
+            or uname:find("elder_titan", 1, true) or uname:find("aa_snowman", 1, true)
+            or uname:find("generator", 1, true) or uname:find("enchanted_tree", 1, true) then
+            return false
+        end
+        return true
+    end
+
+    local function cleanupNativePuckOrb(h)
+        local orb = h and h._nativePuckOrb
+        if not orb then return end
+        orb.cancelled = true
+        if orb.projId and ProjectileManager and ProjectileManager.DestroyLinearProjectile then
+            ProjectileManager:DestroyLinearProjectile(orb.projId)
+            orb.projId = nil
+        end
+        if h._nativePuckOrb == orb then h._nativePuckOrb = nil end
+        local jAb = h and not h._null and h:FindAbilityByName("puck_ethereal_jaunt")
+        if jAb then jAb:SetActivated(false) end
+    end
+
+    local ITEM_PROXIES = {
+        item_black_king_bar = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                h:Purge(false, true, false, false, false)
+                h:AddNewModifier(h, s, "modifier_black_king_bar_immune", { duration = 6.0 })
+            end,
+        },
+        item_phase_boots = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                h:AddNewModifier(h, s, "modifier_item_phase_boots_active", { duration = 3.0 })
+            end,
+        },
+        item_ghost = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                h:AddNewModifier(h, s, "modifier_ghost_state", { duration = 4.0 })
+            end,
+        },
+        item_shivas_guard = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, 900, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    local u = foes[i]
+                    if u and not u._null and u._alive then
+                        ApplyDamage({ victim = u, attacker = h, ability = s, damage = 200, damage_type = DAMAGE_TYPE_MAGICAL })
+                        u:AddNewModifier(h, s, "modifier_shivas_guard_blast", { duration = 4.0 })
+                    end
+                end
+            end,
+        },
+        item_mekansm = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                local allies = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, 1200, DOTA_UNIT_TARGET_TEAM_FRIENDLY, DOTA_UNIT_TARGET_HERO + DOTA_UNIT_TARGET_BASIC, 0, FIND_ANY_ORDER, false)
+                for i = 1, #allies do
+                    local a = allies[i]
+                    if a and not a._null and a._alive then
+                        a:Heal(275, s)
+                        a:AddNewModifier(h, s, "modifier_item_mekansm_aura_armor", { duration = 25.0 })
+                    end
+                end
+            end,
+        },
+        item_force_staff = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local tgt = s:GetCursorTarget() or h
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                local fwd = tgt:GetForwardVector()
+                local dx, dy = fwd.x or 1, fwd.y or 0
+                local len = math.sqrt(dx * dx + dy * dy)
+                if len < 1e-4 then dx, dy = 1, 0 else dx, dy = dx / len, dy / len end
+                local startP = tgt:GetAbsOrigin()
+                local destX = clamp(startP.x + dx * 600, -1820, 1820)
+                local destY = clamp(startP.y + dy * 600, -1820, 1820)
+                if mapNav and mapNav.clampWalkable then
+                    local cx, cy = mapNav:clampWalkable(destX, destY, 32)
+                    destX, destY = cx, cy
+                end
+                FindClearSpaceForUnit(tgt, newVector(destX, destY, groundZ(destX, destY)), true)
+            end,
+        },
+        item_blink = {
+            CastFilterResultLocation = function(s, pos)
+                local h = s:GetCaster()
+                if h and now < (h._lastBlinkLockAt or 0) then return UF_FAIL_CUSTOM end
+                return UF_SUCCESS
+            end,
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                if now < (h._lastBlinkLockAt or 0) then
+                    s:EndCooldown()
+                    return
+                end
+                local start = h:GetAbsOrigin()
+                local rawPt = s:GetCursorPosition() or start
+                local dx, dy = (rawPt.x or start.x) - start.x, (rawPt.y or start.y) - start.y
+                local dist = math.sqrt(dx * dx + dy * dy)
+                local maxRange = 1200
+                local tx, ty = rawPt.x or start.x, rawPt.y or start.y
+                if dist > maxRange and dist > 1e-4 then
+                    tx = start.x + (dx / dist) * (maxRange * 0.8)
+                    ty = start.y + (dy / dist) * (maxRange * 0.8)
+                end
+                tx = clamp(tx, -1820, 1820)
+                ty = clamp(ty, -1820, 1820)
+                if mapNav and mapNav.clampWalkable then
+                    local cx, cy = mapNav:clampWalkable(tx, ty, 32)
+                    tx, ty = cx, cy
+                end
+                ProjectileManager:ProjectileDodge(h)
+                FindClearSpaceForUnit(h, newVector(tx, ty, groundZ(tx, ty)), true)
+            end,
+        },
+        item_orchid = {
+            OnSpellStart = function(s)
+                local h, tgt = s:GetCaster(), s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                tgt:AddNewModifier(h, s, "modifier_orchid_malevolence_debuff", { duration = 5.0 })
+            end,
+        },
+        item_rod_of_atos = {
+            OnSpellStart = function(s)
+                local h, tgt = s:GetCaster(), s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                tgt:AddNewModifier(h, s, "modifier_rod_of_atos_debuff", { duration = 2.0 })
+            end,
+        },
+        item_glimmer_cape = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local tgt = s:GetCursorTarget() or h
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                tgt:AddNewModifier(h, s, "modifier_item_glimmer_cape_fade", { duration = 5.0, barrier = 300 })
+            end,
+        },
+        item_magic_wand = {
+            CastFilterResult = function(s)
+                if (s._charges or 0) <= 0 then return UF_FAIL_CUSTOM end
+                return UF_SUCCESS
+            end,
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local ch = s._charges or 0
+                if not h or h._null or not h._alive or ch <= 0 then
+                    s:EndCooldown()
+                    return
+                end
+                s._charges = 0
+                h:Heal(ch * 15, s)
+                h:GiveMana(ch * 15)
+            end,
+        },
+        item_flask = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local tgt = s:GetCursorTarget() or h
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                s._charges = math.max(0, (s._charges or 1) - 1)
+                tgt:AddNewModifier(h, s, "modifier_flask_healing", { duration = 13.0 })
+            end,
+        },
+        item_clarity = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local tgt = s:GetCursorTarget() or h
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                s._charges = math.max(0, (s._charges or 1) - 1)
+                tgt:AddNewModifier(h, s, "modifier_clarity_potion", { duration = 25.0 })
+            end,
+        },
+        item_dark_carnival_health_potion = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                s._charges = math.max(0, (s._charges or 1) - 1)
+                local pct = 0.45
+                local ccfg = package.loaded["winter.complex_cfg"]
+                if ccfg and ccfg.drink and tonumber(ccfg.drink.restore) then pct = tonumber(ccfg.drink.restore) end
+                if not (h.HasModifier and h:HasModifier("modifier_wc_blue")) then
+                    h:Heal(h:GetMaxHealth() * pct, s)
+                end
+            end,
+        },
+        item_dark_carnival_mana_potion = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                s._charges = math.max(0, (s._charges or 1) - 1)
+                local pct = 0.45
+                local ccfg = package.loaded["winter.complex_cfg"]
+                if ccfg and ccfg.drink and tonumber(ccfg.drink.restore) then pct = tonumber(ccfg.drink.restore) end
+                h:GiveMana(h:GetMaxMana() * pct)
+            end,
+        },
+    }
+
     local NATIVE_ABILITY_PROXIES = {
+        puck_illusory_orb = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                cleanupNativePuckOrb(h)
+                local startPos = h:GetAbsOrigin()
+                local rawPt = s:GetCursorPosition() or startPos
+                local dx, dy = (rawPt.x or startPos.x) - startPos.x, (rawPt.y or startPos.y) - startPos.y
+                local len = math.sqrt(dx * dx + dy * dy)
+                if len < 1e-3 then
+                    local fwd = h:GetForwardVector()
+                    dx, dy = fwd.x or 1, fwd.y or 0
+                else
+                    dx, dy = dx / len, dy / len
+                end
+                local speed = s:GetSpecialValueFor("orb_speed"); if speed <= 0 then speed = 650 end
+                local maxDist = s:GetSpecialValueFor("max_distance"); if maxDist <= 0 then maxDist = 1950 end
+                local radius = s:GetSpecialValueFor("radius"); if radius <= 0 then radius = 225 end
+                local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 150 end
+                local life = maxDist / speed
+                local orb = {
+                    pos = newVector(startPos.x, startPos.y, startPos.z),
+                    dir = newVector(dx, dy, 0),
+                    speed = speed,
+                    radius = radius,
+                    dmg = dmg,
+                    finish = now + life,
+                    last = now,
+                    seen = {},
+                    cancelled = false,
+                }
+                orb.projId = ProjectileManager:CreateLinearProjectile({
+                    Ability = s,
+                    Source = h,
+                    vSpawnOrigin = orb.pos + newVector(0, 0, 90),
+                    vVelocity = orb.dir * speed,
+                    fDistance = maxDist,
+                    fStartRadius = radius,
+                    fEndRadius = radius,
+                    bDeleteOnHit = false,
+                })
+                h._nativePuckOrb = orb
+                local jAb = h:FindAbilityByName("puck_ethereal_jaunt")
+                if jAb then jAb:SetActivated(true) end
+                local gm = GameRules and GameRules.GetGameModeEntity and GameRules:GetGameModeEntity()
+                if gm and gm.SetContextThink then
+                    gm:SetContextThink(DoUniqueString("s2_puck_orb_"), function()
+                        if orb.cancelled or h._nativePuckOrb ~= orb or h._null or not h._alive or now >= orb.finish then
+                            if h._nativePuckOrb == orb then cleanupNativePuckOrb(h) end
+                            return nil
+                        end
+                        local dtStep = math.max(0, now - orb.last)
+                        orb.last = now
+                        orb.pos = orb.pos + orb.dir * (orb.speed * dtStep)
+                        local foes = FindUnitsInRadius(h:GetTeamNumber(), orb.pos, nil, orb.radius, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                        for i = 1, #foes do
+                            local u = foes[i]
+                            if u and not u._null and u._alive and not orb.seen[u] then
+                                orb.seen[u] = true
+                                ApplyDamage({ victim = u, attacker = h, ability = s, damage = orb.dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                            end
+                        end
+                        return 0.03
+                    end, 0.03)
+                end
+            end,
+        },
+        puck_ethereal_jaunt = {
+            CastFilterResult = function(s)
+                local h = s:GetCaster()
+                local orb = h and h._nativePuckOrb
+                if not orb or orb.cancelled or now >= (orb.finish or 0) then return UF_FAIL_CUSTOM end
+                return UF_SUCCESS
+            end,
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local orb = h and h._nativePuckOrb
+                if not h or h._null or not h._alive or not orb or orb.cancelled or now >= (orb.finish or 0) then return end
+                local tx = clamp(orb.pos.x, -1820, 1820)
+                local ty = clamp(orb.pos.y, -1820, 1820)
+                if mapNav and mapNav.clampWalkable then
+                    local cx, cy = mapNav:clampWalkable(tx, ty, 32)
+                    tx, ty = cx, cy
+                end
+                local dest = newVector(tx, ty, groundZ(tx, ty))
+                cleanupNativePuckOrb(h)
+                ProjectileManager:ProjectileDodge(h)
+                FindClearSpaceForUnit(h, dest, true)
+            end,
+        },
         drow_ranger_frost_arrows = {
             OnSpellStart = function(s)
                 local h = s:GetCaster()
@@ -2389,10 +2840,18 @@ function S2Adapter.new(opts)
                 if not h or h._null then return end
                 local life = s:GetSpecialValueFor("wolf_duration"); if life <= 0 then life = 40 end
                 local pos = h:GetAbsOrigin()
+                h._lycanWolves = h._lycanWolves or {}
+                for i = #h._lycanWolves, 1, -1 do
+                    local oldW = h._lycanWolves[i]
+                    if not oldW or oldW._null or not oldW._alive then table.remove(h._lycanWolves, i) end
+                end
                 for i = 1, 2 do
                     local w = CreateUnitByName("npc_dota_lycan_wolf4", pos + newVector((i == 1 and -90 or 90), 40, 0), true, h, h, h:GetTeamNumber())
                     if w then
+                        w:SetOwner(h)
+                        w._playerId = h._playerId or 0
                         w:AddNewModifier(h, s, "modifier_kill", { duration = life })
+                        h._lycanWolves[#h._lycanWolves + 1] = w
                     end
                 end
             end,
@@ -2592,9 +3051,20 @@ function S2Adapter.new(opts)
             end,
         },
         chen_holy_persuasion = {
+            CastFilterResultTarget = function(s, tgt)
+                if not isChenTameable(tgt) then return UF_FAIL_CUSTOM end
+                return UF_SUCCESS
+            end,
             OnSpellStart = function(s)
                 local h = s:GetCaster()
                 if not h or h._null then return end
+                local explicitTgt = s:GetCursorTarget()
+                if explicitTgt ~= nil and not isChenTameable(explicitTgt) then
+                    -- Fail-closed on bosses, captains, heroes, mirror copies, or unknown units
+                    s:EndCooldown()
+                    s:RefundManaCost()
+                    return
+                end
                 h._chenSummons = h._chenSummons or {}
                 for i = #h._chenSummons, 1, -1 do
                     local su = h._chenSummons[i]
@@ -2602,50 +3072,46 @@ function S2Adapter.new(opts)
                         table.remove(h._chenSummons, i)
                     end
                 end
+                local victim = nil
+                if explicitTgt ~= nil and isChenTameable(explicitTgt) then
+                    victim = explicitTgt
+                else
+                    local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, 700, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_BASIC, 0, FIND_CLOSEST, false)
+                    for i = 1, #foes do
+                        local cand = foes[i]
+                        if isChenTameable(cand) then
+                            victim = cand
+                            break
+                        end
+                    end
+                end
+                if not victim then
+                    s:EndCooldown()
+                    s:RefundManaCost()
+                    return
+                end
                 while #h._chenSummons >= 2 do
                     local oldest = table.remove(h._chenSummons, 1)
                     if oldest and not oldest._null and oldest._alive then
                         oldest:ForceKill(false)
                     end
                 end
-                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, 700, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_BASIC, 0, FIND_CLOSEST, false)
-                local victim = nil
-                for i = 1, #foes do
-                    local cand = foes[i]
-                    if cand and not cand._null and cand._alive
-                        and not cand.boss and not cand.isBoss and not cand.wcBoss
-                        and not cand:IsHero() and not cand:IsConsideredHero()
-                        and not (cand._name and cand._name:find("boss", 1, true)) then
-                        victim = cand
-                        break
+                victim:SetTeam(h:GetTeamNumber())
+                victim:SetOwner(h)
+                victim._playerId = h._playerId or -1
+                victim.winterFoe = false
+                victim.wcTamed = h
+                victim:Stop()
+                local arenaMod = package.loaded["winter.arena"]
+                if arenaMod and type(arenaMod.foes) == "table" then
+                    for i = #arenaMod.foes, 1, -1 do
+                        if arenaMod.foes[i] == victim then table.remove(arenaMod.foes, i) end
                     end
                 end
-                local unit = nil
-                if victim then
-                    victim:SetTeam(h:GetTeamNumber())
-                    victim:SetOwner(h)
-                    victim._playerId = h._playerId or -1
-                    victim.winterFoe = false
-                    victim:Stop()
-                    local arenaMod = package.loaded["winter.arena"]
-                    if arenaMod and type(arenaMod.foes) == "table" then
-                        for i = #arenaMod.foes, 1, -1 do
-                            if arenaMod.foes[i] == victim then table.remove(arenaMod.foes, i) end
-                        end
-                    end
-                    victim:AddNewModifier(h, s, "modifier_kill", { duration = 40 })
-                    local nextFoe = FindUnitsInRadius(h:GetTeamNumber(), victim:GetAbsOrigin(), nil, 1200, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_CLOSEST, false)[1]
-                    if nextFoe then victim:MoveToTargetToAttack(nextFoe) end
-                    unit = victim
-                else
-                    unit = CreateUnitByName("npc_dota_neutral_centaur_khan", h:GetAbsOrigin() + newVector(100, 0, 0), true, h, h, h:GetTeamNumber())
-                    if unit then
-                        unit:AddNewModifier(h, s, "modifier_kill", { duration = 40 })
-                    end
-                end
-                if unit then
-                    h._chenSummons[#h._chenSummons + 1] = unit
-                end
+                victim:AddNewModifier(h, s, "modifier_kill", { duration = 40 })
+                local nextFoe = FindUnitsInRadius(h:GetTeamNumber(), victim:GetAbsOrigin(), nil, 1200, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_CLOSEST, false)[1]
+                if nextFoe then victim:MoveToTargetToAttack(nextFoe) end
+                h._chenSummons[#h._chenSummons + 1] = victim
             end,
         },
         chen_divine_favor = {
@@ -2768,7 +3234,7 @@ function S2Adapter.new(opts)
                 end
             end,
         },
-        earth_spirit_magnetize = {
+    earth_spirit_magnetize = {
             OnSpellStart = function(s)
                 local h = s:GetCaster()
                 if not h or h._null then return end
@@ -3127,6 +3593,62 @@ function S2Adapter.new(opts)
                 local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 180 end
                 ApplyDamage({ victim = tgt, attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
                 if not tgt.boss then tgt:AddNewModifier(h, s, "modifier_silence", { duration = 2.0 }) end
+            end,
+        },
+        wisp_spirits = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                h._nativeSpiritsActiveUntil = now + 19.0
+                h._nativeSpiritsRadius = 700
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, 700, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = 90, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        wisp_spirits_in = {
+            OnToggle = function(s)
+                local h = s:GetCaster()
+                if h and not h._null then h._nativeSpiritsRadius = 250 end
+            end,
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if h and not h._null then h._nativeSpiritsRadius = 250 end
+            end,
+        },
+        wisp_spirits_out = {
+            OnToggle = function(s)
+                local h = s:GetCaster()
+                if h and not h._null then h._nativeSpiritsRadius = 700 end
+            end,
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if h and not h._null then h._nativeSpiritsRadius = 700 end
+            end,
+        },
+        brewmaster_drunken_brawler = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                h._brewStance = ((h._brewStance or 0) % 3) + 1
+                h:AddNewModifier(h, s, "modifier_brewmaster_brawler_stance", { duration = -1, stance = h._brewStance })
+            end,
+        },
+        earth_spirit_stone_caller = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null or not h._alive then return end
+                local rawPt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local tx = clamp(rawPt.x or h._pos.x, -1820, 1820)
+                local ty = clamp(rawPt.y or h._pos.y, -1820, 1820)
+                local pt = newVector(tx, ty, groundZ(tx, ty))
+                local stone = CreateUnitByName("npc_dota_earth_spirit_stone", pt, false, h, h, h:GetTeamNumber())
+                if stone then
+                    stone:AddNewModifier(h, s, "modifier_kill", { duration = 60 })
+                    h._placedStones = h._placedStones or {}
+                    h._placedStones[#h._placedStones + 1] = stone
+                end
             end,
         },
         silencer_global_silence = {
@@ -3494,6 +4016,15 @@ function S2Adapter.new(opts)
         if actual > 0 and victim._name == "npc_dota_hero_primal_beast" and attacker ~= victim then
             victim._uproarStacks = math.min(5, (victim._uproarStacks or 0) + 1)
         end
+        if actual > 0 and victim._isHero and attacker and attacker ~= victim and not attacker._null then
+            if attacker._isHero or attacker.boss or attacker.wcBoss or attacker.wc == "mirror_copy" then
+                victim._lastBlinkLockAt = now + 3.0
+                if victim.RemoveModifierByName then
+                    victim:RemoveModifierByName("modifier_flask_healing")
+                    victim:RemoveModifierByName("modifier_clarity_potion")
+                end
+            end
+        end
 
         -- Update adapter stats
         stats.damageDealt = stats.damageDealt + actual
@@ -3662,6 +4193,10 @@ function S2Adapter.new(opts)
             local okF, code = pcall(ab.CastFilterResultLocation, ab, pos)
             if okF and code ~= UF_SUCCESS then return false end
         end
+        if not target and type(ab.CastFilterResult) == "function" then
+            local okC, codeC = pcall(ab.CastFilterResult, ab)
+            if okC and codeC ~= UF_SUCCESS then return false end
+        end
 
         ab._cursorTarget = target
         ab._cursorPos = pos and newVector(pos.x, pos.y, pos.z) or (target and target:GetAbsOrigin() or u:GetAbsOrigin())
@@ -3722,6 +4257,36 @@ function S2Adapter.new(opts)
                 stats.runtimeErrors = (stats.runtimeErrors or 0) + 1
                 print("[WC][S2Adapter] OnSpellStart error (" .. tostring(ab._name) .. "): " .. tostring(errS))
                 return false
+            end
+        end
+        -- Remove depleted consumable items after successful execution
+        if ab:IsItem() and ab._consumable and (ab._charges or 0) <= 0 then
+            u:RemoveItem(ab)
+        end
+        -- Magic Wand charge gain on visible enemy non-item casts within 1200u
+        if not ab:IsItem() and not u._null then
+            for i = 1, #unitList do
+                local other = unitList[i]
+                if other and not other._null and other._alive and other._isHero and other._team ~= u._team then
+                    local dx = other._pos.x - u._pos.x
+                    local dy = other._pos.y - u._pos.y
+                    if (dx * dx + dy * dy) <= (1200 * 1200) then
+                        local wand = other:FindItemInInventory("item_magic_wand")
+                        if wand and not wand._null and (wand._charges or 0) < (wand._maxCharges or 20) then
+                            wand._charges = (wand._charges or 0) + 1
+                        end
+                    end
+                end
+            end
+        end
+        -- [SIM_SHIM_FOR_WINTER_BUG] winter/mages.lua:204-242,536 only sets wc_jaunt:SetActivated(m.orb~=nil)
+        -- inside P.sync(), never on wc_orb cast or orb end. Mirror orb state onto wc_jaunt activation cleanly.
+        if ab._name == "wc_orb" and u._name == "npc_dota_hero_puck" then
+            local mg = u:FindModifierByName("modifier_winter_gifts")
+            local jAb = u:FindAbilityByName("wc_jaunt")
+            if jAb then
+                local hasOrb = (mg and mg.orb and not mg.orb.cancelled and now < (mg.orb.finish or 0)) == true
+                jAb:SetActivated(hasOrb)
             end
         end
         return true
@@ -4168,6 +4733,9 @@ function S2Adapter.new(opts)
         end
         function u:SetDeathXP() end
         function u:SetControllableByPlayer() end
+        function u:SetParent(parent) self._parent = parent end
+        function u:GetMoveParent() return self._parent end
+        function u:SetLocalOrigin(pos) self._localOrigin = pos and newVector(pos.x, pos.y, pos.z) or nil end
         function u:SetIdleAcquire() end
         function u:SetAcquisitionRange() end
         function u:StartGesture() end
@@ -4614,35 +5182,97 @@ function S2Adapter.new(opts)
         nextEntIdx = nextEntIdx + 1
         local idx = nextEntIdx
         local info = ITEM_DATA[itemName] or {}
+        local proxy = ITEM_PROXIES[itemName]
+        local behaviorInt = info.active and parseBehaviorString(info.behavior or "DOTA_ABILITY_BEHAVIOR_NO_TARGET") or (DOTA_ABILITY_BEHAVIOR_PASSIVE or 2)
         local it = {
             _idx = idx,
             _name = itemName,
             _owner = owner,
             _cost = tonumber(info.cost) or 500,
             _cdEnd = 0,
+            _level = 1,
+            _activated = true,
+            _hidden = false,
+            _behaviorInt = behaviorInt,
+            _manaCost = tonumber(info.manaCost) or 0,
+            _cooldown = tonumber(info.cooldown) or 0,
+            _castRange = tonumber(info.castRange) or 0,
+            _charges = tonumber(info.charges) or 0,
+            _maxCharges = tonumber(info.maxCharges) or 0,
+            _chargeBased = info.chargeBased == true,
+            _consumable = info.consumable == true,
+            _cursorPos = newVector(0, 0, 0),
+            _cursorTarget = nil,
+            _lastManaPaid = 0,
             _null = false,
         }
         function it:entindex() return self._idx end
         function it:GetEntityIndex() return self._idx end
         function it:GetAbilityName() return self._name end
         function it:GetName() return self._name end
+        function it:GetCaster() return self._owner end
+        function it:GetOwner() return self._owner end
+        function it:GetLevel() return self._level end
+        function it:SetLevel(l) self._level = math.max(0, math.floor(tonumber(l) or 0)) end
         function it:GetCost() return self._cost end
         function it:IsItem() return true end
-        function it:IsStackable() return false end
+        function it:IsHidden() return self._hidden end
+        function it:IsActivated() return self._activated end
+        function it:SetActivated(b) self._activated = (b == true) end
+        function it:IsPassive() return isBehaviorFlag(self._behaviorInt, DOTA_ABILITY_BEHAVIOR_PASSIVE) end
+        function it:IsToggle() return isBehaviorFlag(self._behaviorInt, DOTA_ABILITY_BEHAVIOR_TOGGLE) end
+        function it:IsStackable() return self._consumable or self._chargeBased end
+        function it:GetCurrentCharges() return self._charges or 0 end
+        function it:SetCurrentCharges(n) self._charges = math.max(0, math.floor(tonumber(n) or 0)) end
+        function it:SpendCharge()
+            self._charges = math.max(0, (self._charges or 0) - 1)
+            if self._consumable and self._charges <= 0 and self._owner and not self._owner._null then
+                self._owner:RemoveItem(self)
+            end
+        end
         function it:IsNull() return self._null end
         function it:EndCooldown() self._cdEnd = 0 end
-        function it:StartCooldown(d) self._cdEnd = now + math.max(0, tonumber(d) or 0) end
+        function it:StartCooldown(d) self._cdEnd = now + math.max(0, tonumber(d) or self._cooldown or 0) end
+        function it:GetCooldown() return self._cooldown or 0 end
+        function it:GetManaCost() return self._manaCost or 0 end
         function it:GetCooldownTimeRemaining() return math.max(0, self._cdEnd - now) end
         function it:IsCooldownReady() return now >= self._cdEnd - 1e-6 end
-        function it:IsFullyCastable() return (not self._null) and self:IsCooldownReady() end
-        function it:GetBehavior() return DOTA_ABILITY_BEHAVIOR_PASSIVE or 2 end
-        function it:GetBehaviorInt() return DOTA_ABILITY_BEHAVIOR_PASSIVE or 2 end
-        function it:GetCastRange() return 0 end
+        function it:IsFullyCastable()
+            if self._null or not self._activated or self:IsPassive() then return false end
+            if not self:IsCooldownReady() then return false end
+            if (self._consumable or self._chargeBased) and (self._charges or 0) <= 0 then return false end
+            if self._owner and (self._owner._mana or 0) < (self._manaCost or 0) then return false end
+            return true
+        end
+        function it:GetBehavior() return self._behaviorInt end
+        function it:GetBehaviorInt() return self._behaviorInt end
+        function it:GetCastRange() return self._castRange or 0 end
+        function it:GetCursorPosition() return self._cursorPos end
+        function it:SetCursorPosition(p) if p then self._cursorPos = newVector(p.x, p.y, p.z) end end
+        function it:GetCursorTarget() return self._cursorTarget end
+        function it:SetCursorTarget(t) self._cursorTarget = t end
+        function it:RefundManaCost()
+            if self._owner and not self._owner._null then
+                self._owner:GiveMana(self._lastManaPaid or self._manaCost or 0)
+            end
+        end
         function it:GetAbilityTargetTeam() return DOTA_UNIT_TARGET_TEAM_ENEMY or 2 end
         function it:GetSpecialValueFor() return 0 end
-        function it:CastFilterResult() return UF_SUCCESS or 0 end
-        function it:CastFilterResultTarget() return UF_SUCCESS or 0 end
-        function it:CastFilterResultLocation() return UF_SUCCESS or 0 end
+        function it:CastFilterResult()
+            if proxy and type(proxy.CastFilterResult) == "function" then return proxy.CastFilterResult(self) end
+            return UF_SUCCESS or 0
+        end
+        function it:CastFilterResultTarget(t)
+            if proxy and type(proxy.CastFilterResultTarget) == "function" then return proxy.CastFilterResultTarget(self, t) end
+            return UF_SUCCESS or 0
+        end
+        function it:CastFilterResultLocation(p)
+            if proxy and type(proxy.CastFilterResultLocation) == "function" then return proxy.CastFilterResultLocation(self, p) end
+            return UF_SUCCESS or 0
+        end
+        if proxy and type(proxy.OnSpellStart) == "function" then
+            it.OnSpellStart = proxy.OnSpellStart
+        end
         function it:RemoveSelf() self._null = true end
         entitiesByIdx[idx] = it
         return it
@@ -5187,6 +5817,23 @@ function S2Adapter.new(opts)
             end
         end
         stepHullSeparation()
+        -- [SIM_SHIM_FOR_WINTER_BUG] Keep Puck's wc_jaunt & native puck_ethereal_jaunt activation synced with live orb flight.
+        for i = 1, #unitsSnap do
+            local u = unitsSnap[i]
+            if u and not u._null and u._isHero and u._name == "npc_dota_hero_puck" then
+                local jWc = u:FindAbilityByName("wc_jaunt")
+                if jWc then
+                    local mg = u:FindModifierByName("modifier_winter_gifts")
+                    local liveWcOrb = (u._alive and mg and mg.orb and not mg.orb.cancelled and now < (mg.orb.finish or 0)) == true
+                    jWc:SetActivated(liveWcOrb)
+                end
+                local jNat = u:FindAbilityByName("puck_ethereal_jaunt")
+                if jNat then
+                    local liveNatOrb = (u._alive and u._nativePuckOrb and not u._nativePuckOrb.cancelled and now < (u._nativePuckOrb.finish or 0)) == true
+                    jNat:SetActivated(liveNatOrb)
+                end
+            end
+        end
     end
 
     local function step(dt)
@@ -5269,8 +5916,19 @@ function S2Adapter.new(opts)
         DOTA_ABILITY_BEHAVIOR_AOE = 32
         DOTA_ABILITY_BEHAVIOR_CHANNELLED = 128
         DOTA_ABILITY_BEHAVIOR_TOGGLE = 512
+        DOTA_ABILITY_BEHAVIOR_DIRECTIONAL = 1024
+        DOTA_ABILITY_BEHAVIOR_IMMEDIATE = 2048
         DOTA_ABILITY_BEHAVIOR_AUTOCAST = 4096
         DOTA_ABILITY_BEHAVIOR_INNATE_UI = 8192
+        DOTA_ABILITY_BEHAVIOR_AURA = 65536
+        DOTA_ABILITY_BEHAVIOR_ATTACK = 131072
+        DOTA_ABILITY_BEHAVIOR_DONT_RESUME_ATTACK = 262144
+        DOTA_ABILITY_BEHAVIOR_NOT_LEARNABLE = 524288
+        DOTA_ABILITY_BEHAVIOR_ROOT_DISABLES = 1048576
+        DOTA_ABILITY_BEHAVIOR_UNRESTRICTED = 2097152
+        DOTA_ABILITY_BEHAVIOR_IGNORE_BACKSWING = 4194304
+        DOTA_ABILITY_BEHAVIOR_VECTOR_TARGETING = 8388608
+        DOTA_ABILITY_BEHAVIOR_ALT_CASTABLE = 16777216
         DAMAGE_TYPE_PHYSICAL = 1
         DAMAGE_TYPE_MAGICAL = 2
         DAMAGE_TYPE_PURE = 4

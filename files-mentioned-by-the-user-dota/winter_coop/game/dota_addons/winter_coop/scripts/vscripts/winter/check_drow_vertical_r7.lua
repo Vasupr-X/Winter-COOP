@@ -1089,10 +1089,11 @@ local function runSuite()
   assert(precachedParticles["particles/units/heroes/hero_lich/lich_chain_frost_frostbound_marker.vpcf"], "frostbound marker must be precached")
   assert(precachedParticles["particles/generic_gameplay/winter_effects_snow_kickup.vpcf"], "snow kickup trail must be precached")
   assert(precachedParticles["particles/units/heroes/hero_jakiro/jakiro_ice_path_b.vpcf"], "ice path trail patch must be precached")
-  assert(BossImmunity.ALLOWED_NON_CC_MODIFIERS.modifier_wc_frost_arrow_slow_bonus == true,
-   "BossImmunity must allow modifier_wc_frost_arrow_slow_bonus")
+  assert(BossImmunity.BLOCKED_MODIFIERS.modifier_wc_frost_arrow_slow_bonus == true,
+   "BossImmunity must block modifier_wc_frost_arrow_slow_bonus on main bosses (§3)")
   assert(BossImmunity.ALLOWED_NON_CC_MODIFIERS.modifier_wc_drow_hypothermia == true)
-  assert(BossImmunity.ALLOWED_NON_CC_MODIFIERS.modifier_wc_drow_hypothermia_slow == true)
+  assert(BossImmunity.BLOCKED_MODIFIERS.modifier_wc_drow_hypothermia_slow == true,
+   "BossImmunity must block modifier_wc_drow_hypothermia_slow on main bosses (§3)")
 
   local fakeTT = {
    registerUnit = function() end,

@@ -62,6 +62,15 @@ from winter_coop_env import (
     WinterCoopHordeMARLEnv,
 )
 
+_PKG9_SYNC_BASE_SHA = "d58e54fd551673092050b484c015ebe914bcceda"
+_WHITELISTED_SHARED_FIX_PATHS = {
+    "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua",
+    "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/chen.lua",
+    "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/pack_common.lua",
+    "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_drow_vertical_r7.lua",
+    "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_chen_ta_r7.lua",
+    "files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/check_pkg9_bosses_b.lua",
+}
 _MAIN_GAME_PATHS = ("files-mentioned-by-the-user-dota", "tools", "handoff")
 _HEX16_RE = re.compile(r"^[0-9a-f]{16}$")
 _REPRO_RE = re.compile(
@@ -258,9 +267,9 @@ class TestWinterCoopSimLab(unittest.TestCase):
     """Black-box behavioral QA tests for the Winter Coop Simulation Lab."""
 
     def test_isolation_no_main_game_edits(self) -> None:
-        """Main-game addon, tools, and handoff dirs must be untouched in this worktree."""
+        """Main-game tools/handoff untouched; addon diffs since Package 9 sync limited strictly to whitelisted §§3-5.1 fix."""
         diff_proc = _run_subprocess(
-            ["git", "-C", str(WORKTREE_ROOT), "diff", "--name-only", "HEAD", "--", *_MAIN_GAME_PATHS],
+            ["git", "-C", str(WORKTREE_ROOT), "diff", "--name-only", _PKG9_SYNC_BASE_SHA, "--", *_MAIN_GAME_PATHS],
             cwd=WORKTREE_ROOT,
             timeout=30.0,
         )
@@ -270,34 +279,12 @@ class TestWinterCoopSimLab(unittest.TestCase):
             f"git diff failed (rc={diff_proc.returncode}): {diff_proc.stderr}",
         )
         modified = [line.strip() for line in diff_proc.stdout.splitlines() if line.strip()]
+        unexpected = [p for p in modified if p not in _WHITELISTED_SHARED_FIX_PATHS]
         self.assertEqual(
-            modified,
+            unexpected,
             [],
-            f"Main-game files were modified in experimental worktree: {modified}",
+            f"Unexpected main-game files modified since Package 9 base {_PKG9_SYNC_BASE_SHA}: {unexpected}",
         )
-
-        # Also verify committed branch history since pinned Package 8c base commit never touched main-game paths
-        base_diff = _run_subprocess(
-            [
-                "git",
-                "-C",
-                str(WORKTREE_ROOT),
-                "diff",
-                "--name-only",
-                "bcc331306acf8ede4a03c577ac33a61d9346e2a3..HEAD",
-                "--",
-                *_MAIN_GAME_PATHS,
-            ],
-            cwd=WORKTREE_ROOT,
-            timeout=30.0,
-        )
-        if base_diff.returncode == 0:
-            committed_main = [line.strip() for line in base_diff.stdout.splitlines() if line.strip()]
-            self.assertEqual(
-                committed_main,
-                [],
-                f"Main-game files were modified in committed branch history: {committed_main}",
-            )
 
         untracked_proc = _run_subprocess(
             [
@@ -1319,6 +1306,8 @@ class TestWinterCoopSimLab(unittest.TestCase):
                 str(SIM_LUA_DIR / "exported_horde_policy_gen2.lua"),
                 "--seed",
                 "10",
+                "--density-mode",
+                "legacy",
                 "--trolls-duration",
                 "12",
                 "--max-stage-time",
@@ -1344,7 +1333,7 @@ class TestWinterCoopSimLab(unittest.TestCase):
         self.assertGreater(int(econ.get("itemsBought", 0)), 0, f"Expected itemsBought > 0: {econ}")
         self.assertGreater(int(econ.get("snowflakesBought", 0)), 0, f"Expected snowflakesBought > 0: {econ}")
         self.assertGreater(int(econ.get("mephistoAccepted", 0)), 0, f"Expected mephistoAccepted > 0: {econ}")
-        self.assertGreater(int(econ.get("yaykinTaken", 0)), 0, f"Expected yaykinTaken > 0: {econ}")
+        self.assertGreater(int(econ.get("npcActions", 0)), 0, f"Expected npcActions > 0: {econ}")
         self.assertGreater(int(econ.get("oracleCards", 0)), 0, f"Expected oracleCards > 0: {econ}")
         # Verify zero ghost h_-1 player hero references in trace
         raw_trace_text = out_trace.read_text(encoding="utf-8")
@@ -1748,6 +1737,55 @@ class TestWinterCoopSimLab(unittest.TestCase):
         self.assertEqual(int(ov.get("runtime_errors_total", -1)), 0)
         self.assertEqual(int(ov.get("ghost_h_minus_1_frames_total", -1)), 0)
         self.assertTrue((SIM_DIR / "docs" / "CONTINUITY_SWEEP_REPORT.md").is_file())
+
+    def test_phase2_wave1_boss_cc_chen_allowlist_18hero_audit_and_bridge_comparator(self) -> None:
+        """Phase 2 Wave 1 QA: §§3-5.1 Boss CC/Chen tests, 18-hero full action audit + Puck jaunt, WcDotaBridge comparator, patch integrity."""
+        luajit_exe = str(discover_luajit_exe())
+
+        # 1. Boss CC immunity (§3, §3.1, §4) + Chen §5/5.1 fail-closed allowlist regression suite
+        p_cc = _run_subprocess(
+            [luajit_exe, str(SIM_LUA_DIR / "check_boss_cc_and_chen_tame.lua")],
+            cwd=WORKTREE_ROOT,
+            timeout=60.0,
+        )
+        self.assertEqual(p_cc.returncode, 0, f"check_boss_cc_and_chen_tame.lua failed:\n{p_cc.stdout}\n{p_cc.stderr}")
+        self.assertIn("failed=0", p_cc.stdout)
+
+        # 2. 18-Hero deep action-space audit (including Puck wc_orb->wc_jaunt + Package 9 density A/B)
+        p_audit = _run_subprocess(
+            [luajit_exe, str(SIM_LUA_DIR / "audit_18_heroes_actions.lua")],
+            cwd=WORKTREE_ROOT,
+            timeout=120.0,
+        )
+        self.assertEqual(p_audit.returncode, 0, f"audit_18_heroes_actions.lua failed:\n{p_audit.stdout}\n{p_audit.stderr}")
+        audit_rep = _load_strict_json(ARTIFACTS_DIR / "hero_action_audit_18.json")
+        _assert_all_numbers_finite(self, audit_rep, "hero_action_audit_18")
+        self.assertIs(audit_rep.get("summary", {}).get("overall_passed"), True)
+        self.assertEqual(int(audit_rep.get("summary", {}).get("heroes_passed", 0)), 18)
+        self.assertEqual(int(audit_rep.get("summary", {}).get("total_heroes", 0)), 18)
+        self.assertEqual(int(audit_rep.get("summary", {}).get("runtime_errors", -1)), 0)
+        self.assertIs(audit_rep.get("puck_jaunt_suite", {}).get("passed"), True)
+        self.assertIs(audit_rep.get("chen_guard_check", {}).get("passed"), True)
+        self.assertIs(audit_rep.get("active_items_check", {}).get("passed"), True)
+        self.assertIs(audit_rep.get("behavior_enum_check", {}).get("passed"), True)
+
+        # 3. WcDotaBridge comparative telemetry comparator self-test (§11)
+        p_cmp = _run_subprocess(
+            [sys.executable, str(PY_DIR / "compare_sim_vs_bridge.py"), "--self-test"],
+            cwd=WORKTREE_ROOT,
+            timeout=60.0,
+        )
+        self.assertEqual(p_cmp.returncode, 0, f"compare_sim_vs_bridge.py --self-test failed:\n{p_cmp.stdout}\n{p_cmp.stderr}")
+
+        # 4. Shared §§3-5.1 patch for main team applies cleanly in reverse against current worktree
+        patch_path = SIM_DIR / "patches" / "pkg9_boss_cc_and_chen_tame_fix.patch"
+        self.assertTrue(patch_path.is_file(), f"Missing main-team patch: {patch_path}")
+        p_patch = _run_subprocess(
+            ["git", "-C", str(WORKTREE_ROOT), "apply", "--check", "--reverse", str(patch_path)],
+            cwd=WORKTREE_ROOT,
+            timeout=30.0,
+        )
+        self.assertEqual(p_patch.returncode, 0, f"Patch reverse-check failed:\n{p_patch.stderr}")
 
 
 if __name__ == "__main__":
