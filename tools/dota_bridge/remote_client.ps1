@@ -33,7 +33,7 @@ param(
 
     # Launch / Console / Logs
     [string]$Addon = "winter_coop",
-    [string]$Map = "winter_coop",
+    [string]$Map = "winter_coliseum",
     [int]$Width = 1280,
     [int]$Height = 720,
     [int]$NetconPort = 0,
@@ -80,6 +80,68 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $BaseUrl = $BaseUrl.TrimEnd('/')
+
+function Assert-SafeBridgeBaseUrl {
+    param([string]$Url)
+    $uri = $null
+    if (-not [System.Uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref]$uri)) {
+        throw "Invalid BaseUrl: $Url"
+    }
+    if ($uri.Scheme -ne "http" -and $uri.Scheme -ne "https") {
+        throw "Refusing unsupported BaseUrl scheme '$($uri.Scheme)'. Only http/https allowed."
+    }
+    $ip = $null
+    if (-not [System.Net.IPAddress]::TryParse($uri.Host, [ref]$ip) -or $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+        throw "Refusing BaseUrl host '$($uri.Host)'. Must be literal IPv4 127.0.0.1 or Tailscale 100.64.0.0/10."
+    }
+    $b = $ip.GetAddressBytes()
+    $isLoopback = ($b[0] -eq 127 -and $b[1] -eq 0 -and $b[2] -eq 0 -and $b[3] -eq 1)
+    $isTailscale = ($b[0] -eq 100 -and $b[1] -ge 64 -and $b[1] -le 127)
+    if (-not ($isLoopback -or $isTailscale)) {
+        throw "Refusing to send Bearer token to non-local/non-Tailscale IP '$($uri.Host)'."
+    }
+}
+
+function Assert-SafeRelativePath {
+    param([string]$RelPath, [string]$DestDir)
+    if ([string]::IsNullOrWhiteSpace($RelPath)) { throw "Refusing empty artifact path" }
+    if ($RelPath.Contains(":") -or $RelPath.Contains("`0") -or $RelPath.Contains("%")) {
+        throw "Refusing unsafe artifact path: $RelPath"
+    }
+    $unified = $RelPath -replace '\\', '/'
+    if ($unified.StartsWith("/") -or $unified.EndsWith("/")) {
+        throw "Refusing rooted/trailing-slash artifact path: $RelPath"
+    }
+    $reserved = @("CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9")
+    foreach ($seg in ($unified -split '/')) {
+        if (-not $seg -or $seg -eq "." -or $seg -eq ".." -or $seg.Contains("..")) {
+            throw "Refusing traversal segment in artifact path: $RelPath"
+        }
+        if ($seg.EndsWith(" ") -or $seg.EndsWith(".")) {
+            throw "Refusing unsafe trailing char in artifact path: $RelPath"
+        }
+        $dot = $seg.IndexOf('.')
+        $stem = if ($dot -ge 0) { $seg.Substring(0, $dot) } else { $seg }
+        if ($reserved -contains $stem.TrimEnd(' ', '.').ToUpperInvariant()) {
+            throw "Refusing reserved device name in artifact path: $RelPath"
+        }
+        if ($seg.IndexOfAny([System.IO.Path]::GetInvalidFileNameChars()) -ge 0) {
+            throw "Refusing invalid filename char in artifact path: $RelPath"
+        }
+    }
+    $destFull = [System.IO.Path]::GetFullPath($DestDir)
+    if (-not $destFull.EndsWith([System.IO.Path]::DirectorySeparatorChar.ToString())) {
+        $destFull = $destFull + [System.IO.Path]::DirectorySeparatorChar
+    }
+    $localFull = [System.IO.Path]::GetFullPath((Join-Path $destFull ($unified -replace '/', '\')))
+    if (-not $localFull.StartsWith($destFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing artifact path escaping destination directory: $RelPath"
+    }
+    return $localFull
+}
+
+Assert-SafeBridgeBaseUrl -Url $BaseUrl
+
 if (-not $Token -and $TokenFile) {
     if (-not (Test-Path $TokenFile)) {
         Write-Error "TokenFile not found: $TokenFile"
@@ -103,6 +165,7 @@ function Invoke-BridgeRaw {
     $url = $BaseUrl + $PathAndQuery
     $req = [System.Net.HttpWebRequest]::Create($url)
     $req.Method = $Method
+    $req.AllowAutoRedirect = $false
     $req.Timeout = 45000
     $req.ReadWriteTimeout = 45000
     $req.Headers.Add("Authorization", "Bearer " + $Token)
@@ -206,7 +269,7 @@ function Download-RunArtifacts {
         $q = "/run/file?run_id=" + [Uri]::EscapeDataString($TargetRunId) + "&path=" + [Uri]::EscapeDataString($rel)
         $r = Invoke-BridgeRaw -Method "GET" -PathAndQuery $q
         if ($r.StatusCode -eq 200) {
-            $localPath = Join-Path $DestDir ($rel -replace '/', '\')
+            $localPath = Assert-SafeRelativePath -RelPath $rel -DestDir $DestDir
             $lp = Split-Path -Parent $localPath
             if ($lp -and -not (Test-Path $lp)) { New-Item -ItemType Directory -Path $lp -Force | Out-Null }
             [System.IO.File]::WriteAllBytes($localPath, $r.Bytes)
@@ -318,7 +381,7 @@ switch ($Action) {
             } else {
                 "capture_" + (Get-Date -Format "yyyyMMdd_HHmmss_fff") + $ext
             }
-            $savePath = Join-Path $OutDir $fname
+            $savePath = Assert-SafeRelativePath -RelPath $fname -DestDir $OutDir
             [System.IO.File]::WriteAllBytes($savePath, $resp.Bytes)
             $outObj = [ordered]@{
                 ok              = $true
@@ -409,26 +472,97 @@ switch ($Action) {
         $lData = $lr.Text | ConvertFrom-Json
         $activeLease = [string]$lData.lease_id
         $activeRun = ""
+        $dotaLaunched = $false
         try {
             $rsObj = @{ test_case = "drow_g2"; agent_id = $AgentId; note = "pilot_drow_g2" } | ConvertTo-Json -Compress
             $rs = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/run/start" -JsonBody $rsObj -ActiveLeaseId $activeLease
             if ($rs.StatusCode -ne 200) { throw "run/start failed: $($rs.Text)" }
-            $activeRun = [string](($rs.Text | ConvertFrom-Json).run_id)
+            $rsData = $rs.Text | ConvertFrom-Json
+            $activeRun = [string]$rsData.run_id
+            $logCursor = if ($rsData.PSObject.Properties.Name -contains "start_log_offset") { [long]$rsData.start_log_offset } else { 0 }
 
-            $probe = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/console" -JsonBody '{"command":"wc_probe","timeout_ms":500}' -ActiveLeaseId $activeLease
-            $capQ = "/capture?mode=" + [Uri]::EscapeDataString($CaptureMode) + "&run_id=" + [Uri]::EscapeDataString($activeRun) + "&name=drow_g2_pilot"
-            $cap = Invoke-BridgeRaw -Method "GET" -PathAndQuery $capQ -ActiveLeaseId $activeLease
+            $launchObj = @{
+                addon         = $Addon
+                map           = $Map
+                width         = $Width
+                height        = $Height
+                autotest_case = "drow_g2"
+                novid         = $true
+                nojoy         = $true
+            }
+            if ($NetconPort -gt 0) { $launchObj["netcon_port"] = $NetconPort }
+            if ($SvCheats) { $launchObj["sv_cheats"] = $true }
+            if ($HostTimescale -gt 0) { $launchObj["host_timescale"] = $HostTimescale }
+            if ($ExtraFlags.Count -gt 0) { $launchObj["extra_flags"] = @($ExtraFlags) }
+            $lRes = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/dota/launch" -JsonBody ($launchObj | ConvertTo-Json -Compress) -ActiveLeaseId $activeLease
+            if ($lRes.StatusCode -ne 200) { throw "dota/launch failed ($($lRes.StatusCode)): $($lRes.Text)" }
+            $dotaLaunched = $true
 
-            $finObj = @{ run_id = $activeRun; outcome = $(if ($cap.StatusCode -eq 200) { "captured" } else { "capture_failed" }); summary = "pilot_drow_g2 console=$($probe.StatusCode) capture=$($cap.StatusCode)" } | ConvertTo-Json -Compress
+            $deadline = (Get-Date).AddSeconds(60)
+            $lastHb = Get-Date
+            $capturedStart = $false
+            $capturedStep = $false
+            $capturedEnd = $false
+            $sawDone = $false
+            $luaErrTotal = 0
+            $fileOpenErrTotal = 0
+            $probeTotal = 0
+            $stepEvents = New-Object System.Collections.ArrayList
+
+            while ((Get-Date) -lt $deadline) {
+                if (((Get-Date) - $lastHb).TotalSeconds -ge 30) {
+                    $hbBody = @{ lease_id = $activeLease; extend_sec = 180 } | ConvertTo-Json -Compress
+                    $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/lease/heartbeat" -JsonBody $hbBody -ActiveLeaseId $activeLease
+                    $lastHb = Get-Date
+                }
+
+                $lg = Invoke-BridgeRaw -Method "GET" -PathAndQuery ("/logs?since_offset=$logCursor&max_bytes=65536")
+                if ($lg.StatusCode -eq 200) {
+                    $lgData = $lg.Text | ConvertFrom-Json
+                    if ($lgData.PSObject.Properties.Name -contains "next_offset") { $logCursor = [long]$lgData.next_offset }
+                    if ($lgData.PSObject.Properties.Name -contains "lua_errors") { $luaErrTotal += [int]$lgData.lua_errors }
+                    if ($lgData.PSObject.Properties.Name -contains "fileopen_errors") { $fileOpenErrTotal += [int]$lgData.fileopen_errors }
+                    if ($lgData.PSObject.Properties.Name -contains "probes" -and $lgData.probes) { $probeTotal += @($lgData.probes).Count }
+                    if ($lgData.PSObject.Properties.Name -contains "autotest_events" -and $lgData.autotest_events) {
+                        foreach ($ev in $lgData.autotest_events) {
+                            [void]$stepEvents.Add([string]$ev)
+                            if ([string]$ev -match '(?i)(done|completed|pass|fail|finished)') { $sawDone = $true }
+                        }
+                    }
+                }
+
+                if (-not $capturedStart -and $stepEvents.Count -gt 0) {
+                    $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/console" -JsonBody '{"command":"wc_probe","timeout_ms":500}' -ActiveLeaseId $activeLease
+                    $c1 = Invoke-BridgeRaw -Method "GET" -PathAndQuery ("/capture?mode=" + [Uri]::EscapeDataString($CaptureMode) + "&run_id=" + [Uri]::EscapeDataString($activeRun) + "&name=drow_g2_start") -ActiveLeaseId $activeLease
+                    if ($c1.StatusCode -eq 200) { $capturedStart = $true }
+                } elseif ($capturedStart -and -not $capturedStep -and $stepEvents.Count -ge 2) {
+                    $c2 = Invoke-BridgeRaw -Method "GET" -PathAndQuery ("/capture?mode=" + [Uri]::EscapeDataString($CaptureMode) + "&run_id=" + [Uri]::EscapeDataString($activeRun) + "&name=drow_g2_step") -ActiveLeaseId $activeLease
+                    if ($c2.StatusCode -eq 200) { $capturedStep = $true }
+                }
+
+                if ($sawDone) { break }
+                Start-Sleep -Seconds 2
+            }
+
+            $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/console" -JsonBody '{"command":"wc_probe","timeout_ms":500}' -ActiveLeaseId $activeLease
+            $cEnd = Invoke-BridgeRaw -Method "GET" -PathAndQuery ("/capture?mode=" + [Uri]::EscapeDataString($CaptureMode) + "&run_id=" + [Uri]::EscapeDataString($activeRun) + "&name=drow_g2_end") -ActiveLeaseId $activeLease
+            if ($cEnd.StatusCode -eq 200) { $capturedEnd = $true }
+
+            $outcome = if ($sawDone -and $luaErrTotal -eq 0 -and $capturedEnd) { "pass" } elseif (-not $sawDone) { "timeout" } else { "fail" }
+            $finSummary = "pilot_drow_g2 outcome=$outcome steps=$($stepEvents.Count) probes=$probeTotal lua_err=$luaErrTotal fileopen_err=$fileOpenErrTotal frames=start:$capturedStart,step:$capturedStep,end:$capturedEnd"
+            $finObj = @{ run_id = $activeRun; outcome = $outcome; summary = $finSummary } | ConvertTo-Json -Compress
             $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/run/finish" -JsonBody $finObj -ActiveLeaseId $activeLease
 
             $dl = Download-RunArtifacts -TargetRunId $activeRun -DestDir $OutDir
             Write-Output ($dl | ConvertTo-Json -Compress)
-            if ($cap.StatusCode -ne 200) { exit 1 }
+            if ($outcome -ne "pass") { exit 1 }
             exit 0
         } finally {
+            if ($dotaLaunched) {
+                try { $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/dota/stop" -JsonBody "{}" -ActiveLeaseId $activeLease } catch {}
+            }
             $relBody = @{ lease_id = $activeLease } | ConvertTo-Json -Compress
-            $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/lease/release" -JsonBody $relBody -ActiveLeaseId $activeLease
+            try { $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/lease/release" -JsonBody $relBody -ActiveLeaseId $activeLease } catch {}
         }
     }
 }

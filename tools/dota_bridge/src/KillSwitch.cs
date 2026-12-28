@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -99,8 +100,19 @@ namespace WinterCoop.DotaBridge
         [DllImport("kernel32.dll")]
         private static extern uint GetCurrentThreadId();
 
+        private sealed class PendingEvent
+        {
+            public bool IsKill;
+            public string Reason;
+        }
+
         private readonly bool _enableHooks;
+        private readonly bool _allowRemoteResume;
         private readonly object _stateLock = new object();
+        private readonly object _eventLock = new object();
+        private readonly Queue<PendingEvent> _eventQueue = new Queue<PendingEvent>();
+        private readonly AutoResetEvent _eventSignal = new AutoResetEvent(false);
+        private Thread _eventThread;
         private volatile bool _killTripped;
         private volatile bool _inputPaused;
         private string _killReason = "";
@@ -127,18 +139,29 @@ namespace WinterCoop.DotaBridge
         private LowLevelHookProc _mouseProc;
         private volatile bool _disposed;
         private volatile bool _hooksActive;
-        private string _hookError = "";
+        private volatile string _hookError = "";
 
         public Func<bool> ActiveLeaseCheck;
         public Func<string> ActiveLeaseIdGetter;
         public Action<string> OnKillTripped;
         public Action<string> OnInputPaused;
 
-        public KillSwitch(bool enableHooks)
+        public KillSwitch(bool enableHooks) : this(enableHooks, false)
+        {
+        }
+
+        public KillSwitch(bool enableHooks, bool allowRemoteResume)
         {
             _enableHooks = enableHooks;
+            _allowRemoteResume = allowRemoteResume;
             _kbdProc = new LowLevelHookProc(KeyboardHookCallback);
             _mouseProc = new LowLevelHookProc(MouseHookCallback);
+
+            _eventThread = new Thread(new ThreadStart(EventLoopMain));
+            _eventThread.IsBackground = true;
+            _eventThread.Priority = ThreadPriority.Highest;
+            _eventThread.Name = "WcKillSwitchEvents";
+            _eventThread.Start();
 
             if (_enableHooks)
             {
@@ -148,6 +171,49 @@ namespace WinterCoop.DotaBridge
                 _hookThread.SetApartmentState(ApartmentState.STA);
                 _hookThread.Start();
                 _hooksReady.Wait(3000);
+            }
+        }
+
+        public bool IsInputBlocked()
+        {
+            return _killTripped || _inputPaused;
+        }
+
+        private void EnqueueEvent(bool isKill, string reason)
+        {
+            PendingEvent ev = new PendingEvent();
+            ev.IsKill = isKill;
+            ev.Reason = reason;
+            lock (_eventLock)
+            {
+                _eventQueue.Enqueue(ev);
+            }
+            try { _eventSignal.Set(); } catch { }
+        }
+
+        private void EventLoopMain()
+        {
+            while (true)
+            {
+                try { _eventSignal.WaitOne(); } catch { break; }
+                while (true)
+                {
+                    PendingEvent ev = null;
+                    lock (_eventLock)
+                    {
+                        if (_eventQueue.Count > 0)
+                        {
+                            ev = _eventQueue.Dequeue();
+                        }
+                    }
+                    if (ev == null) break;
+                    Action<string> cb = ev.IsKill ? OnKillTripped : OnInputPaused;
+                    if (cb != null)
+                    {
+                        try { cb(ev.Reason); } catch { }
+                    }
+                }
+                if (_disposed) break;
             }
         }
 
@@ -187,46 +253,43 @@ namespace WinterCoop.DotaBridge
 
         public void Trip(string reason)
         {
+            string captured = string.IsNullOrEmpty(reason) ? "unspecified" : reason;
             bool newlyTripped = false;
             lock (_stateLock)
             {
                 if (!_killTripped)
                 {
                     _killTripped = true;
-                    _killReason = string.IsNullOrEmpty(reason) ? "unspecified" : reason;
+                    _killReason = captured;
                     _killedUtc = DateTime.UtcNow;
                     newlyTripped = true;
                 }
             }
             if (newlyTripped)
             {
-                Action<string> cb = OnKillTripped;
-                if (cb != null)
-                {
-                    string captured = string.IsNullOrEmpty(reason) ? "unspecified" : reason;
-                    ThreadPool.QueueUserWorkItem(delegate(object state)
-                    {
-                        try { cb(captured); } catch { }
-                    });
-                }
+                EnqueueEvent(true, captured);
             }
         }
 
         public void PauseInputByHuman(string reason)
         {
+            string captured = string.IsNullOrEmpty(reason) ? "physical_mouse_override" : reason;
+            // Read lock-free active lease snapshot BEFORE acquiring _stateLock (prevents AB-BA deadlock!)
+            string activeId = "";
+            Func<string> getter = ActiveLeaseIdGetter;
+            if (getter != null)
+            {
+                try { activeId = getter() ?? ""; } catch { }
+            }
+
             bool newlyPaused = false;
             lock (_stateLock)
             {
-                if (!_inputPaused)
+                if (!_killTripped && !_inputPaused)
                 {
                     _inputPaused = true;
-                    _pauseReason = string.IsNullOrEmpty(reason) ? "physical_mouse_override" : reason;
+                    _pauseReason = captured;
                     _pausedUtc = DateTime.UtcNow;
-                    string activeId = "";
-                    if (ActiveLeaseIdGetter != null)
-                    {
-                        try { activeId = ActiveLeaseIdGetter() ?? ""; } catch { }
-                    }
                     _pausedLeaseId = activeId;
                     _hasMouseAnchor = false;
                     newlyPaused = true;
@@ -234,15 +297,7 @@ namespace WinterCoop.DotaBridge
             }
             if (newlyPaused)
             {
-                Action<string> cb = OnInputPaused;
-                if (cb != null)
-                {
-                    string captured = string.IsNullOrEmpty(reason) ? "physical_mouse_override" : reason;
-                    ThreadPool.QueueUserWorkItem(delegate(object state)
-                    {
-                        try { cb(captured); } catch { }
-                    });
-                }
+                EnqueueEvent(false, captured);
             }
         }
 
@@ -263,6 +318,8 @@ namespace WinterCoop.DotaBridge
 
         public void NotifyNewLeaseGranted(string leaseId, string agentId)
         {
+            // When --allow-remote-resume is false (default), NEVER clear human-mouse pause on a new lease!
+            if (!_allowRemoteResume) return;
             lock (_stateLock)
             {
                 if (_killTripped || !_inputPaused) return;
@@ -441,6 +498,16 @@ namespace WinterCoop.DotaBridge
             {
                 PostThreadMessage(_hookThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
                 try { _hookThread.Join(2000); } catch { }
+            }
+            try { _eventSignal.Set(); } catch { }
+            bool eventExited = true;
+            if (_eventThread != null)
+            {
+                try { eventExited = _eventThread.Join(2000); } catch { eventExited = false; }
+            }
+            if (eventExited)
+            {
+                try { _eventSignal.Dispose(); } catch { }
             }
             _hooksReady.Dispose();
         }

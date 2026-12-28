@@ -25,6 +25,8 @@ function Find-TailscaleIpv4 {
     $nics = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
     foreach ($nic in $nics) {
         if ($nic.OperationalStatus -ne [System.Net.NetworkInformation.OperationalStatus]::Up) { continue }
+        $isTailscale = ($nic.Name -match '(?i)tailscale') -or ($nic.Description -match '(?i)tailscale')
+        if (-not $isTailscale) { continue }
         $props = $nic.GetIPProperties()
         foreach ($ua in $props.UnicastAddresses) {
             $addr = $ua.Address
@@ -32,13 +34,20 @@ function Find-TailscaleIpv4 {
             $bytes = $addr.GetAddressBytes()
             if ($bytes[0] -eq 100 -and $bytes[1] -ge 64 -and $bytes[1] -le 127) {
                 [void]$found.Add([pscustomobject]@{
-                    Interface = $nic.Name
-                    Ip = $addr.ToString()
+                    Interface            = $nic.Name
+                    InterfaceAlias       = $nic.Name
+                    InterfaceDescription = $nic.Description
+                    Ip                   = $addr.ToString()
                 })
             }
         }
     }
     return @($found)
+}
+
+function ConvertTo-PsSingleQuoted {
+    param([string]$Value)
+    return "'" + ($Value -replace "'", "''") + "'"
 }
 
 function Find-DotaRoot {
@@ -106,40 +115,75 @@ if ($dotaOk) {
     Write-Host "[WARN] Dota 2 executable not found automatically. Pass -DotaRoot <path> to start_bridge.ps1."
 }
 
-# 3. Detect Tailscale IPv4 (100.64.0.0/10)
+# 3. Detect Tailscale IPv4 (100.64.0.0/10) strictly on Tailscale adapters
 $tsAddrs = @(Find-TailscaleIpv4)
 $tsIp = ""
+$tsAlias = ""
 if ($tsAddrs.Count -gt 0) {
     $tsIp = $tsAddrs[0].Ip
-    Write-Host "[OK] Tailscale IPv4 detected: $tsIp ($($tsAddrs[0].Interface))"
+    $tsAlias = $tsAddrs[0].InterfaceAlias
+    Write-Host "[OK] Tailscale IPv4 detected: $tsIp (InterfaceAlias='$tsAlias', Desc='$($tsAddrs[0].InterfaceDescription)')"
     if ($tsAddrs.Count -gt 1) {
-        Write-Host "[INFO] Additional Tailscale IPs: $(($tsAddrs | Select-Object -Skip 1 | ForEach-Object { $_.Ip }) -join ', ')"
+        Write-Host "[INFO] Additional Tailscale IPs: $(($tsAddrs | Select-Object -Skip 1 | ForEach-Object { $_.Ip + ' (' + $_.InterfaceAlias + ')' }) -join ', ')"
     }
 } else {
-    Write-Host "[WARN] No active Tailscale IPv4 (100.64.0.0/10) detected. Localhost mode still works."
+    Write-Host "[WARN] No active Tailscale adapter with IPv4 (100.64.0.0/10) detected. Localhost mode still works."
 }
 
 # 4. Check Windows Firewall rule (read-only unless -ConfigureFirewall + Admin)
 $ruleName = "WinterCoopDotaBridge_Tailscale_$Port"
 $fwRuleExists = $false
+$fwRuleHealthy = $false
+$fwIssues = New-Object System.Collections.ArrayList
 try {
-    $existing = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
-    if ($existing) { $fwRuleExists = $true }
+    $existing = @(Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)
+    if ($existing.Count -gt 0) {
+        $fwRuleExists = $true
+        $rule = $existing[0]
+        if ([string]$rule.Enabled -ne "True") { [void]$fwIssues.Add("Enabled=$($rule.Enabled)") }
+        if ([string]$rule.Action -ne "Allow") { [void]$fwIssues.Add("Action=$($rule.Action)") }
+        if ([string]$rule.Direction -ne "Inbound") { [void]$fwIssues.Add("Direction=$($rule.Direction)") }
+        $addrFilter = $rule | Get-NetFirewallAddressFilter -ErrorAction SilentlyContinue
+        $appFilter = $rule | Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue
+        $portFilter = $rule | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue
+        $ifFilter = $rule | Get-NetFirewallInterfaceFilter -ErrorAction SilentlyContinue
+        $remoteAddrs = if ($addrFilter) { @($addrFilter.RemoteAddress) } else { @() }
+        $hasTsRange = ($remoteAddrs -contains "100.64.0.0/10") -or ($remoteAddrs -contains "100.64.0.0/255.192.0.0")
+        if (-not $hasTsRange) { [void]$fwIssues.Add("RemoteAddress=$($remoteAddrs -join ',')") }
+        if (-not $appFilter -or [string]$appFilter.Program -ine $OutExe) { [void]$fwIssues.Add("Program=$(if ($appFilter) { $appFilter.Program } else { '' })") }
+        if (-not $portFilter -or [string]$portFilter.LocalPort -ne "$Port") { [void]$fwIssues.Add("LocalPort=$(if ($portFilter) { $portFilter.LocalPort } else { '' })") }
+        if ($tsAlias) {
+            $ifAliases = if ($ifFilter) { @($ifFilter.InterfaceAlias) } else { @() }
+            if (-not ($ifAliases -contains $tsAlias)) {
+                [void]$fwIssues.Add("InterfaceAlias=$($ifAliases -join ',') (expected '$tsAlias')")
+            }
+        }
+        $fwRuleHealthy = ($fwIssues.Count -eq 0)
+    }
 } catch {
     Write-Host "[INFO] Unable to query Windows Firewall rules (non-admin or cmdlet unavailable)."
 }
 
-$fwCmd = "New-NetFirewallRule -DisplayName '$ruleName' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -RemoteAddress 100.64.0.0/10 -Program '$OutExe' -Profile Any"
+$aliasDisplay = if ($tsAlias) { $tsAlias } else { "<TailscaleInterfaceAlias>" }
+$fwCmd = "New-NetFirewallRule -DisplayName $(ConvertTo-PsSingleQuoted $ruleName) -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -RemoteAddress '100.64.0.0/10' -InterfaceAlias $(ConvertTo-PsSingleQuoted $aliasDisplay) -Program $(ConvertTo-PsSingleQuoted $OutExe) -Profile Any"
 
-if ($fwRuleExists) {
-    Write-Host "[OK] Firewall rule present: $ruleName"
+if ($fwRuleExists -and $fwRuleHealthy) {
+    Write-Host "[OK] Firewall rule verified: $ruleName (RemoteAddress=100.64.0.0/10, InterfaceAlias='$tsAlias', Program='$OutExe')"
+} elseif ($fwRuleExists) {
+    Write-Host "[WARN] Existing firewall rule '$ruleName' does not match strict settings: $($fwIssues -join '; ')" -ForegroundColor Yellow
+    Write-Host "       Review/remove it and re-run as Admin:"
+    Write-Host "         $fwCmd"
 } elseif ($ConfigureFirewall) {
+    if (-not $tsAlias) {
+        Write-Error "No active Tailscale adapter detected; refusing to create a broad Firewall rule without -InterfaceAlias."
+        exit 2
+    }
     if (-not (Test-IsAdmin)) {
         Write-Error "-ConfigureFirewall requires an elevated Administrator PowerShell session. Run this command as Admin:`n  $fwCmd"
         exit 2
     }
-    New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -RemoteAddress "100.64.0.0/10" -Program $OutExe -Profile Any | Out-Null
-    Write-Host "[OK] Created Tailscale-scoped inbound Firewall rule: $ruleName"
+    New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -RemoteAddress "100.64.0.0/10" -InterfaceAlias $tsAlias -Program $OutExe -Profile Any | Out-Null
+    Write-Host "[OK] Created Tailscale-scoped inbound Firewall rule: $ruleName (InterfaceAlias='$tsAlias')"
 } else {
     Write-Host "[INFO] Firewall rule '$ruleName' not configured (never modified silently)."
     Write-Host "       If remote Tailscale peers cannot connect, run ONE command in Admin PowerShell:"

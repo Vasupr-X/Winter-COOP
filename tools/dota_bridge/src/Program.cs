@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
 
@@ -8,10 +9,15 @@ namespace WinterCoop.DotaBridge
 {
     public static class Program
     {
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
         private static readonly ManualResetEventSlim ShutdownEvent = new ManualResetEventSlim(false);
 
         public static int Main(string[] args)
         {
+            try { SetProcessDPIAware(); } catch { }
+
             BridgeConfig config;
             try
             {
@@ -45,11 +51,11 @@ namespace WinterCoop.DotaBridge
                 LeaseQueue leases = new LeaseQueue();
                 DotaControl dota = new DotaControl(config);
                 CaptureManager capture = new CaptureManager(config, dota);
-                killSwitch = new KillSwitch(!config.NoHooks);
+                killSwitch = new KillSwitch(!config.NoHooks, config.AllowRemoteResume);
                 input = new InputController(capture, killSwitch);
 
-                killSwitch.ActiveLeaseCheck = delegate() { return leases.HasActiveLease(); };
-                killSwitch.ActiveLeaseIdGetter = delegate() { return leases.GetActiveLeaseIdForLog(); };
+                killSwitch.ActiveLeaseCheck = delegate() { return leases.HasActiveLeaseFast; };
+                killSwitch.ActiveLeaseIdGetter = delegate() { return leases.ActiveLeaseIdFast; };
                 leases.OnNewLeaseGranted = delegate(string leaseId, string agentId)
                 {
                     string prefix = agentId + ":" + leaseId.Substring(0, Math.Min(8, leaseId.Length));
@@ -71,7 +77,10 @@ namespace WinterCoop.DotaBridge
                 {
                     input.ReleaseAllHeldKeys();
                     Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.WriteLine("[PAUSE] Input paused by human (" + reason + "). Press Enter or R to resume (or start a new lease).");
+                    string hint = config.AllowRemoteResume
+                        ? "Press Enter or R to resume (or acquire a new lease)."
+                        : "Press Enter or R in local console to resume (remote resume disabled).";
+                    Console.WriteLine("[PAUSE] Input paused by human (" + reason + "). " + hint);
                     Console.ResetColor();
                 };
 
@@ -228,6 +237,10 @@ namespace WinterCoop.DotaBridge
                 {
                     c.AllowRemoteResume = true;
                 }
+                else if (a == "--allow-raw-console")
+                {
+                    c.AllowRawConsole = true;
+                }
                 else if (a == "--no-hooks")
                 {
                     c.NoHooks = true;
@@ -236,6 +249,11 @@ namespace WinterCoop.DotaBridge
                 {
                     c.TestTargetPid = ParseIntArg(RequireValue(args, ref i, a), a);
                     if (c.TestTargetPid <= 0) throw new ArgumentException("--test-target-pid must be > 0");
+                }
+                else if (a == "--test-netcon-pid")
+                {
+                    c.TestNetconPid = ParseIntArg(RequireValue(args, ref i, a), a);
+                    if (c.TestNetconPid <= 0) throw new ArgumentException("--test-netcon-pid must be > 0");
                 }
                 else
                 {
@@ -304,8 +322,10 @@ namespace WinterCoop.DotaBridge
             Console.WriteLine("  --token-file <path>     Session token path (outside Git repo)");
             Console.WriteLine("  --data-dir <path>       Runs/artifacts folder");
             Console.WriteLine("  --allow-remote-resume   Allow POST /input/resume over HTTP");
+            Console.WriteLine("  --allow-raw-console     Disable strict POST /console allowlist (local CLI only)");
             Console.WriteLine("  --no-hooks              Disable WH_KEYBOARD_LL/WH_MOUSE_LL hooks (CI/headless only)");
             Console.WriteLine("  --test-target-pid <pid> Allow capturing/input on exact test PID (self-test only)");
+            Console.WriteLine("  --test-netcon-pid <pid> Allow mock Netcon listener PID in self-test mode only");
         }
     }
 }

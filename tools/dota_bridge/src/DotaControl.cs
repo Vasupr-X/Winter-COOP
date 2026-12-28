@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -13,6 +14,7 @@ namespace WinterCoop.DotaBridge
     {
         public bool Ok;
         public bool Connected;
+        public int StatusCode;
         public string Command;
         public string Response;
         public int ElapsedMs;
@@ -38,6 +40,26 @@ namespace WinterCoop.DotaBridge
 
     public sealed class DotaControl
     {
+        private const int AF_INET = 2;
+        private const int TCP_TABLE_OWNER_PID_LISTENER = 3;
+        private const uint ERROR_INSUFFICIENT_BUFFER = 122;
+        private const uint LOOPBACK_NET_ORDER = 0x0100007F; // 127.0.0.1 in network byte order
+        private const long MAX_RUN_FILE_BYTES = 25L * 1024L * 1024L;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MIB_TCPROW_OWNER_PID
+        {
+            public uint dwState;
+            public uint dwLocalAddr;
+            public uint dwLocalPort;
+            public uint dwRemoteAddr;
+            public uint dwRemotePort;
+            public uint dwOwningPid;
+        }
+
+        [DllImport("iphlpapi.dll", SetLastError = true)]
+        private static extern uint GetExtendedTcpTable(IntPtr pTcpTable, ref int dwOutBufLen, bool sort, int ipVersion, int tblClass, uint reserved);
+
         private readonly BridgeConfig _config;
         private readonly object _lock = new object();
         private readonly string _runsRoot;
@@ -114,8 +136,10 @@ namespace WinterCoop.DotaBridge
             {
                 try
                 {
-                    Process p = Process.GetProcessById(pid);
-                    spawnedAlive = (!p.HasExited && string.Equals(p.ProcessName, "dota2", StringComparison.OrdinalIgnoreCase));
+                    using (Process p = Process.GetProcessById(pid))
+                    {
+                        spawnedAlive = (!p.HasExited && string.Equals(p.ProcessName, "dota2", StringComparison.OrdinalIgnoreCase));
+                    }
                 }
                 catch
                 {
@@ -167,13 +191,20 @@ namespace WinterCoop.DotaBridge
         {
             payload = new Dictionary<string, object>();
             if (netconPort <= 0) netconPort = _config.NetconPort;
+            if (netconPort != _config.NetconPort)
+            {
+                httpStatus = 400;
+                payload["ok"] = false;
+                payload["error"] = "netcon_port_override_forbidden";
+                return false;
+            }
             if (width <= 0) width = 1280;
             if (height <= 0) height = 720;
 
             string argString;
             string flagError;
             if (!SecurityManager.TryBuildSafeDotaArgs(
-                addon, map, width, height, netconPort, autotestCase, svCheats, hostTimescale, novid, nojoy, extraFlags,
+                addon, map, width, height, _config.NetconPort, autotestCase, svCheats, hostTimescale, novid, nojoy, extraFlags,
                 out argString, out flagError))
             {
                 httpStatus = 400;
@@ -181,20 +212,7 @@ namespace WinterCoop.DotaBridge
                 payload["error"] = flagError;
                 return false;
             }
-
-            // Re-extract effective netcon port if overridden via extraFlags
-            string[] tokens = argString.Split(' ');
-            for (int i = 0; i + 1 < tokens.Length; i++)
-            {
-                if (tokens[i] == "-netconport")
-                {
-                    int parsedPort;
-                    if (int.TryParse(tokens[i + 1], out parsedPort))
-                    {
-                        netconPort = parsedPort;
-                    }
-                }
-            }
+            netconPort = _config.NetconPort;
 
             string exePath = GetDotaExePath();
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
@@ -214,29 +232,32 @@ namespace WinterCoop.DotaBridge
                 psi.WorkingDirectory = Path.GetDirectoryName(exePath);
                 psi.UseShellExecute = false;
 
-                Process proc = Process.Start(psi);
-                if (proc == null)
+                using (Process proc = Process.Start(psi))
                 {
-                    httpStatus = 500;
-                    payload["ok"] = false;
-                    payload["error"] = "process_start_returned_null";
-                    return false;
-                }
+                    if (proc == null)
+                    {
+                        httpStatus = 500;
+                        payload["ok"] = false;
+                        payload["error"] = "process_start_returned_null";
+                        return false;
+                    }
 
-                lock (_lock)
-                {
-                    _spawnedPid = proc.Id;
-                    _launchUtc = DateTime.UtcNow;
-                    _lastLaunchArgs = argString;
-                    _activeNetconPort = netconPort;
-                }
+                    int startedPid = proc.Id;
+                    lock (_lock)
+                    {
+                        _spawnedPid = startedPid;
+                        _launchUtc = DateTime.UtcNow;
+                        _lastLaunchArgs = argString;
+                        _activeNetconPort = netconPort;
+                    }
 
-                httpStatus = 200;
-                payload["ok"] = true;
-                payload["pid"] = proc.Id;
-                payload["netcon_port"] = netconPort;
-                payload["args"] = argString;
-                return true;
+                    httpStatus = 200;
+                    payload["ok"] = true;
+                    payload["pid"] = startedPid;
+                    payload["netcon_port"] = netconPort;
+                    payload["args"] = argString;
+                    return true;
+                }
             }
             catch (Exception ex)
             {
@@ -262,28 +283,30 @@ namespace WinterCoop.DotaBridge
             {
                 try
                 {
-                    Process proc = Process.GetProcessById(pid);
-                    if (!proc.HasExited && string.Equals(proc.ProcessName, "dota2", StringComparison.OrdinalIgnoreCase))
+                    using (Process proc = Process.GetProcessById(pid))
                     {
-                        NetconResult qr = SendConsoleCommand("quit", 400);
-                        sentQuit = qr.Connected;
-
-                        exitedGracefully = proc.WaitForExit(5000);
-                        if (!exitedGracefully && !proc.HasExited)
+                        if (!proc.HasExited && string.Equals(proc.ProcessName, "dota2", StringComparison.OrdinalIgnoreCase))
                         {
-                            // Double check process name strictly before Kill()
-                            proc.Refresh();
-                            if (string.Equals(proc.ProcessName, "dota2", StringComparison.OrdinalIgnoreCase))
+                            NetconResult qr = SendConsoleCommand("quit", 400);
+                            sentQuit = qr.Connected;
+
+                            exitedGracefully = proc.WaitForExit(5000);
+                            if (!exitedGracefully && !proc.HasExited)
                             {
-                                proc.Kill();
-                                proc.WaitForExit(3000);
-                                killedForced = true;
+                                // Double check process name strictly before Kill()
+                                proc.Refresh();
+                                if (string.Equals(proc.ProcessName, "dota2", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    proc.Kill();
+                                    proc.WaitForExit(3000);
+                                    killedForced = true;
+                                }
                             }
                         }
-                    }
-                    else
-                    {
-                        exitedGracefully = true;
+                        else
+                        {
+                            exitedGracefully = true;
+                        }
                     }
                 }
                 catch (ArgumentException)
@@ -315,9 +338,122 @@ namespace WinterCoop.DotaBridge
             return res;
         }
 
+        private static int FindTcpListenerOwnerPid(int targetPort)
+        {
+            int bufSize = 0;
+            uint ret = GetExtendedTcpTable(IntPtr.Zero, ref bufSize, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+            if (ret != ERROR_INSUFFICIENT_BUFFER && ret != 0)
+            {
+                return -1;
+            }
+
+            int exactLoopbackPid = -1;
+            int wildcardPid = -1;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                if (bufSize <= 0) bufSize = 16384;
+                bufSize += 4096;
+                IntPtr buffer = Marshal.AllocHGlobal(bufSize);
+                try
+                {
+                    ret = GetExtendedTcpTable(buffer, ref bufSize, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+                    if (ret == ERROR_INSUFFICIENT_BUFFER) continue;
+                    if (ret != 0) return -1;
+
+                    int rowCount = Marshal.ReadInt32(buffer);
+                    int rowSize = Marshal.SizeOf(typeof(MIB_TCPROW_OWNER_PID));
+                    IntPtr rowPtr = IntPtr.Add(buffer, 4);
+                    for (int i = 0; i < rowCount; i++)
+                    {
+                        MIB_TCPROW_OWNER_PID row = (MIB_TCPROW_OWNER_PID)Marshal.PtrToStructure(rowPtr, typeof(MIB_TCPROW_OWNER_PID));
+                        rowPtr = IntPtr.Add(rowPtr, rowSize);
+                        int port = (int)(((row.dwLocalPort & 0xFF) << 8) | ((row.dwLocalPort >> 8) & 0xFF));
+                        if (port != targetPort) continue;
+
+                        if (row.dwLocalAddr == LOOPBACK_NET_ORDER)
+                        {
+                            exactLoopbackPid = (int)row.dwOwningPid;
+                            break;
+                        }
+                        if (row.dwLocalAddr == 0)
+                        {
+                            wildcardPid = (int)row.dwOwningPid;
+                        }
+                    }
+                    break;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            return exactLoopbackPid > 0 ? exactLoopbackPid : wildcardPid;
+        }
+
+        private bool VerifyNetconPortOwner(int port, out int statusCode, out string error)
+        {
+            statusCode = 200;
+            error = null;
+
+            int ownerPid = FindTcpListenerOwnerPid(port);
+            if (ownerPid <= 0)
+            {
+                statusCode = 502;
+                error = "netcon_not_listening";
+                return false;
+            }
+
+            try
+            {
+                using (Process p = Process.GetProcessById(ownerPid))
+                {
+                    if (p.HasExited)
+                    {
+                        statusCode = 502;
+                        error = "netcon_not_listening";
+                        return false;
+                    }
+                    if (_config.TestTargetPid > 0)
+                    {
+                        bool isTestMatch = (ownerPid == _config.TestTargetPid) ||
+                                           (_config.TestNetconPid > 0 && ownerPid == _config.TestNetconPid) ||
+                                           string.Equals(p.ProcessName, "dota2", StringComparison.OrdinalIgnoreCase);
+                        if (!isTestMatch)
+                        {
+                            statusCode = 403;
+                            error = "netcon_port_not_owned_by_dota";
+                            return false;
+                        }
+                        return true;
+                    }
+                    if (!string.Equals(p.ProcessName, "dota2", StringComparison.OrdinalIgnoreCase))
+                    {
+                        statusCode = 403;
+                        error = "netcon_port_not_owned_by_dota";
+                        return false;
+                    }
+                    return true;
+                }
+            }
+            catch
+            {
+                statusCode = 403;
+                error = "netcon_port_not_owned_by_dota";
+                return false;
+            }
+        }
+
         public bool ProbeNetconConnected()
         {
             int port = ActiveNetconPort;
+            int ownerStatus;
+            string ownerErr;
+            // Refuse to probe any localhost port not owned by dota2 (or allowed test mock)
+            if (!VerifyNetconPortOwner(port, out ownerStatus, out ownerErr))
+            {
+                lock (_lock) { _lastNetconConnected = false; }
+                return false;
+            }
             try
             {
                 using (TcpClient client = new TcpClient())
@@ -342,23 +478,15 @@ namespace WinterCoop.DotaBridge
             NetconResult res = new NetconResult();
             res.Command = command ?? "";
             res.Response = "";
+            res.StatusCode = 502;
 
-            if (string.IsNullOrWhiteSpace(command))
+            int valStatus;
+            string valError;
+            if (!SecurityManager.ValidateConsoleCommand(command, _config.AllowRawConsole, out valStatus, out valError))
             {
                 res.Ok = false;
-                res.Error = "command_empty";
-                return res;
-            }
-            if (command.Length > 1024)
-            {
-                res.Ok = false;
-                res.Error = "command_too_long";
-                return res;
-            }
-            if (command.IndexOf('\r') >= 0 || command.IndexOf('\n') >= 0 || command.IndexOf('\0') >= 0)
-            {
-                res.Ok = false;
-                res.Error = "command_contains_control_chars";
+                res.StatusCode = valStatus;
+                res.Error = valError;
                 return res;
             }
 
@@ -366,6 +494,18 @@ namespace WinterCoop.DotaBridge
             if (timeoutMs > 800) timeoutMs = 800;
 
             int port = ActiveNetconPort;
+            int ownerStatus;
+            string ownerError;
+            if (!VerifyNetconPortOwner(port, out ownerStatus, out ownerError))
+            {
+                lock (_lock) { _lastNetconConnected = false; }
+                res.Ok = false;
+                res.Connected = false;
+                res.StatusCode = ownerStatus;
+                res.Error = ownerError;
+                return res;
+            }
+
             Stopwatch sw = Stopwatch.StartNew();
 
             try
@@ -379,6 +519,7 @@ namespace WinterCoop.DotaBridge
                         lock (_lock) { _lastNetconConnected = false; }
                         res.Ok = false;
                         res.Connected = false;
+                        res.StatusCode = 502;
                         res.Error = "netcon_connect_timeout";
                         res.ElapsedMs = (int)sw.ElapsedMilliseconds;
                         return res;
@@ -422,6 +563,7 @@ namespace WinterCoop.DotaBridge
 
                     res.Response = Encoding.UTF8.GetString(ms.ToArray());
                     res.Ok = true;
+                    res.StatusCode = 200;
                     res.ElapsedMs = (int)sw.ElapsedMilliseconds;
                     return res;
                 }
@@ -431,6 +573,7 @@ namespace WinterCoop.DotaBridge
                 lock (_lock) { _lastNetconConnected = false; }
                 res.Ok = false;
                 res.Connected = false;
+                res.StatusCode = 502;
                 res.Error = "netcon_error: " + ex.Message;
                 res.ElapsedMs = (int)sw.ElapsedMilliseconds;
                 return res;
@@ -521,9 +664,57 @@ namespace WinterCoop.DotaBridge
             return res;
         }
 
+        private static bool PathHasReparsePoint(string path, string stopAtRoot)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            string rootNorm = string.IsNullOrEmpty(stopAtRoot)
+                ? ""
+                : Path.GetFullPath(stopAtRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string cur = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+            while (!string.IsNullOrEmpty(cur))
+            {
+                if (File.Exists(cur) || Directory.Exists(cur))
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(cur) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            return true;
+                        }
+                    }
+                    catch
+                    {
+                        return true;
+                    }
+                }
+                if (!string.IsNullOrEmpty(rootNorm) && string.Equals(cur, rootNorm, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+                string parent = Path.GetDirectoryName(cur);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, cur, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+                cur = parent.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            return false;
+        }
+
         private string GetRunDir(string runId)
         {
-            return Path.Combine(_runsRoot, runId);
+            string rootFull = Path.GetFullPath(_runsRoot);
+            if (!rootFull.EndsWith(Path.DirectorySeparatorChar.ToString()))
+            {
+                rootFull += Path.DirectorySeparatorChar;
+            }
+            string candidate = Path.GetFullPath(Path.Combine(rootFull, runId));
+            if (!candidate.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+            {
+                return "";
+            }
+            return candidate;
         }
 
         private long GetCurrentLogSize()
@@ -555,6 +746,13 @@ namespace WinterCoop.DotaBridge
             }
 
             string runDir = GetRunDir(runId);
+            if (string.IsNullOrEmpty(runDir) || PathHasReparsePoint(runDir, _runsRoot))
+            {
+                httpStatus = 403;
+                res["ok"] = false;
+                res["error"] = "invalid_or_reparse_run_dir";
+                return res;
+            }
             string framesDir = Path.Combine(runDir, "frames");
             Directory.CreateDirectory(framesDir);
 
@@ -608,9 +806,14 @@ namespace WinterCoop.DotaBridge
             }
 
             string runDir = GetRunDir(runId);
-            if (!Directory.Exists(runDir))
+            if (string.IsNullOrEmpty(runDir) || !Directory.Exists(runDir))
             {
                 error = "run_not_found";
+                return false;
+            }
+            if (PathHasReparsePoint(runDir, _runsRoot))
+            {
+                error = "reparse_point_blocked";
                 return false;
             }
 
@@ -619,6 +822,11 @@ namespace WinterCoop.DotaBridge
                 string framesDir = Path.Combine(runDir, "frames");
                 Directory.CreateDirectory(framesDir);
                 string fullPath = Path.Combine(framesDir, fileName);
+                if (PathHasReparsePoint(fullPath, _runsRoot))
+                {
+                    error = "reparse_point_blocked";
+                    return false;
+                }
                 File.WriteAllBytes(fullPath, imageBytes);
                 savedRelPath = "frames/" + fileName;
 
@@ -665,6 +873,13 @@ namespace WinterCoop.DotaBridge
             }
 
             string runDir = GetRunDir(runId);
+            if (string.IsNullOrEmpty(runDir) || PathHasReparsePoint(runDir, _runsRoot))
+            {
+                httpStatus = 403;
+                res["ok"] = false;
+                res["error"] = "reparse_point_blocked";
+                return res;
+            }
             string manifestPath = Path.Combine(runDir, "manifest.json");
             if (!Directory.Exists(runDir) || !File.Exists(manifestPath))
             {
@@ -773,14 +988,15 @@ namespace WinterCoop.DotaBridge
         {
             Dictionary<string, object> res = new Dictionary<string, object>();
             List<object> list = new List<object>();
-            if (Directory.Exists(_runsRoot))
+            if (Directory.Exists(_runsRoot) && !PathHasReparsePoint(_runsRoot, _runsRoot))
             {
                 string[] dirs = Directory.GetDirectories(_runsRoot);
                 Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
                 for (int i = dirs.Length - 1; i >= 0; i--)
                 {
+                    if (PathHasReparsePoint(dirs[i], _runsRoot)) continue;
                     string manifestPath = Path.Combine(dirs[i], "manifest.json");
-                    if (File.Exists(manifestPath))
+                    if (File.Exists(manifestPath) && !PathHasReparsePoint(manifestPath, _runsRoot))
                     {
                         try
                         {
@@ -809,10 +1025,16 @@ namespace WinterCoop.DotaBridge
                 return false;
             }
             string runDir = GetRunDir(runId);
-            if (!Directory.Exists(runDir))
+            if (string.IsNullOrEmpty(runDir) || !Directory.Exists(runDir))
             {
                 httpStatus = 404;
                 error = "run_not_found";
+                return false;
+            }
+            if (PathHasReparsePoint(runDir, _runsRoot))
+            {
+                httpStatus = 403;
+                error = "reparse_point_blocked";
                 return false;
             }
 
@@ -831,8 +1053,41 @@ namespace WinterCoop.DotaBridge
                 error = "file_not_found";
                 return false;
             }
+            if (PathHasReparsePoint(fullPath, _runsRoot))
+            {
+                httpStatus = 403;
+                error = "reparse_point_blocked";
+                return false;
+            }
 
-            bytes = File.ReadAllBytes(fullPath);
+            using (FileStream fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (fs.Length > MAX_RUN_FILE_BYTES)
+                {
+                    httpStatus = 413;
+                    error = "file_too_large";
+                    return false;
+                }
+                int len = (int)fs.Length;
+                byte[] buf = new byte[len];
+                int read = 0;
+                while (read < len)
+                {
+                    int n = fs.Read(buf, read, len - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+                if (read != len)
+                {
+                    byte[] exact = new byte[read];
+                    Array.Copy(buf, 0, exact, 0, read);
+                    bytes = exact;
+                }
+                else
+                {
+                    bytes = buf;
+                }
+            }
             string ext = Path.GetExtension(fullPath).ToLowerInvariant();
             if (ext == ".jpg" || ext == ".jpeg") contentType = "image/jpeg";
             else if (ext == ".png") contentType = "image/png";

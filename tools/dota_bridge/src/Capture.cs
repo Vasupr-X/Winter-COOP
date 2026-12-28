@@ -7,6 +7,7 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Graphics.Capture;
@@ -416,6 +417,11 @@ namespace WinterCoop.DotaBridge
 
         public bool CaptureFrame(string mode, string format, int quality, out CaptureResult result, out int httpStatus, out string error)
         {
+            return CaptureFrame(mode, format, quality, false, out result, out httpStatus, out error);
+        }
+
+        public bool CaptureFrame(string mode, string format, int quality, bool allowDotaJpegFallback, out CaptureResult result, out int httpStatus, out string error)
+        {
             result = null;
             error = null;
             if (string.IsNullOrWhiteSpace(mode)) mode = "auto";
@@ -552,6 +558,13 @@ namespace WinterCoop.DotaBridge
                 // Tier 3: Dota console 'jpeg' screenshot fallback
                 if (mode == "auto" || mode == "dota_jpeg")
                 {
+                    if (!allowDotaJpegFallback)
+                    {
+                        notes.Add("dota_jpeg:lease_required");
+                        httpStatus = 409;
+                        error = "lease_required_for_dota_jpeg: " + string.Join("; ", notes.ToArray());
+                        return false;
+                    }
                     string jpegErr = null;
                     CaptureResult djRes = TryCaptureDotaJpeg(format, quality, out jpegErr);
                     if (djRes != null)
@@ -599,6 +612,10 @@ namespace WinterCoop.DotaBridge
             IntPtr srcTexPtr = IntPtr.Zero;
             IntPtr stagingTexPtr = IntPtr.Zero;
 
+            IGraphicsCaptureItemInterop interop = null;
+            ID3D11Texture2D srcTex = null;
+            ID3D11Device d3dDev = null;
+            ID3D11DeviceContext d3dCtx = null;
             GraphicsCaptureItem item = null;
             IDirect3DDevice d3dWinrtDevice = null;
             Direct3D11CaptureFramePool framePool = null;
@@ -615,7 +632,7 @@ namespace WinterCoop.DotaBridge
                 hr = RoGetActivationFactory(hstring, ref interopIid, out factoryPtr);
                 if (hr < 0 || factoryPtr == IntPtr.Zero) { error = "RoGetActivationFactory_hr_0x" + hr.ToString("X8"); return null; }
 
-                IGraphicsCaptureItemInterop interop = (IGraphicsCaptureItemInterop)Marshal.GetObjectForIUnknown(factoryPtr);
+                interop = (IGraphicsCaptureItemInterop)Marshal.GetObjectForIUnknown(factoryPtr);
                 Guid itemIid = IID_IGraphicsCaptureItem;
                 itemPtr = interop.CreateForWindow(hwnd, ref itemIid);
                 if (itemPtr == IntPtr.Zero) { error = "CreateForWindow_null"; return null; }
@@ -653,37 +670,56 @@ namespace WinterCoop.DotaBridge
                 session = framePool.CreateCaptureSession(item);
                 TryDisableCursorCapture(session);
 
-                using (ManualResetEventSlim frameEvent = new ManualResetEventSlim(false))
+                TaskCompletionSource<Direct3D11CaptureFrame> tcs = new TaskCompletionSource<Direct3D11CaptureFrame>();
+                TypedEventHandler<Direct3D11CaptureFramePool, object> handler = delegate(Direct3D11CaptureFramePool sender, object args)
                 {
-                    Direct3D11CaptureFrame captured = null;
-                    TypedEventHandler<Direct3D11CaptureFramePool, object> handler = delegate(Direct3D11CaptureFramePool sender, object args)
-                    {
-                        if (captured == null)
-                        {
-                            Direct3D11CaptureFrame f = sender.TryGetNextFrame();
-                            if (f != null)
-                            {
-                                captured = f;
-                                frameEvent.Set();
-                            }
-                        }
-                    };
-
-                    framePool.FrameArrived += handler;
+                    Direct3D11CaptureFrame f = null;
                     try
                     {
-                        session.StartCapture();
-                        if (!frameEvent.Wait(1500))
+                        f = sender.TryGetNextFrame();
+                        if (f != null)
                         {
-                            error = "wgc_frame_timeout";
-                            return null;
+                            // No disposable wait handle => zero ObjectDisposedException on WinRT threadpool!
+                            if (!tcs.TrySetResult(f))
+                            {
+                                f.Dispose();
+                            }
                         }
-                        frame = captured;
                     }
-                    finally
+                    catch
                     {
-                        framePool.FrameArrived -= handler;
+                        if (f != null) { try { f.Dispose(); } catch { } }
                     }
+                };
+
+                framePool.FrameArrived += handler;
+                try
+                {
+                    session.StartCapture();
+                    if (!tcs.Task.Wait(1500))
+                    {
+                        tcs.TrySetCanceled();
+                        // Dispose any frame that raced in right before TrySetCanceled()
+                        if (tcs.Task.Status == TaskStatus.RanToCompletion)
+                        {
+                            try
+                            {
+                                Direct3D11CaptureFrame late = tcs.Task.Result;
+                                if (late != null) late.Dispose();
+                            }
+                            catch { }
+                        }
+                        error = "wgc_frame_timeout";
+                        return null;
+                    }
+                    if (tcs.Task.Status == TaskStatus.RanToCompletion)
+                    {
+                        frame = tcs.Task.Result;
+                    }
+                }
+                finally
+                {
+                    try { framePool.FrameArrived -= handler; } catch { }
                 }
 
                 if (frame == null || frame.Surface == null)
@@ -697,7 +733,7 @@ namespace WinterCoop.DotaBridge
                 srcTexPtr = access.GetInterface(ref texIid);
                 if (srcTexPtr == IntPtr.Zero) { error = "GetInterface_ID3D11Texture2D_null"; return null; }
 
-                ID3D11Texture2D srcTex = (ID3D11Texture2D)Marshal.GetObjectForIUnknown(srcTexPtr);
+                srcTex = (ID3D11Texture2D)Marshal.GetObjectForIUnknown(srcTexPtr);
                 D3D11_TEXTURE2D_DESC desc;
                 srcTex.GetDesc(out desc);
                 if (desc.Width == 0 || desc.Height == 0 || desc.Width > 7680 || desc.Height > 4320)
@@ -724,11 +760,11 @@ namespace WinterCoop.DotaBridge
                 stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
                 stagingDesc.MiscFlags = 0;
 
-                ID3D11Device d3dDev = (ID3D11Device)Marshal.GetObjectForIUnknown(d3dDevicePtr);
+                d3dDev = (ID3D11Device)Marshal.GetObjectForIUnknown(d3dDevicePtr);
                 hr = d3dDev.CreateTexture2D(ref stagingDesc, IntPtr.Zero, out stagingTexPtr);
                 if (hr < 0 || stagingTexPtr == IntPtr.Zero) { error = "CreateStagingTexture2D_hr_0x" + hr.ToString("X8"); return null; }
 
-                ID3D11DeviceContext d3dCtx = (ID3D11DeviceContext)Marshal.GetObjectForIUnknown(d3dContextPtr);
+                d3dCtx = (ID3D11DeviceContext)Marshal.GetObjectForIUnknown(d3dContextPtr);
                 d3dCtx.CopyResource(stagingTexPtr, srcTexPtr);
 
                 D3D11_MAPPED_SUBRESOURCE mapped;
@@ -740,34 +776,46 @@ namespace WinterCoop.DotaBridge
                     int w = (int)desc.Width;
                     int h = (int)desc.Height;
                     Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-                    BitmapData bmpData = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                    bool bmpTransferred = false;
                     try
                     {
-                        int rowBytes = w * 4;
-                        byte[] rowBuf = new byte[rowBytes];
-                        bool swapRB = (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM);
-                        for (int y = 0; y < h; y++)
+                        BitmapData bmpData = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                        try
                         {
-                            IntPtr srcRow = IntPtr.Add(mapped.pData, y * (int)mapped.RowPitch);
-                            IntPtr dstRow = IntPtr.Add(bmpData.Scan0, y * bmpData.Stride);
-                            Marshal.Copy(srcRow, rowBuf, 0, rowBytes);
-                            if (swapRB)
+                            int rowBytes = w * 4;
+                            byte[] rowBuf = new byte[rowBytes];
+                            bool swapRB = (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM);
+                            for (int y = 0; y < h; y++)
                             {
-                                for (int x = 0; x < rowBytes; x += 4)
+                                IntPtr srcRow = IntPtr.Add(mapped.pData, y * (int)mapped.RowPitch);
+                                IntPtr dstRow = IntPtr.Add(bmpData.Scan0, y * bmpData.Stride);
+                                Marshal.Copy(srcRow, rowBuf, 0, rowBytes);
+                                if (swapRB)
                                 {
-                                    byte r = rowBuf[x];
-                                    rowBuf[x] = rowBuf[x + 2];
-                                    rowBuf[x + 2] = r;
+                                    for (int x = 0; x < rowBytes; x += 4)
+                                    {
+                                        byte r = rowBuf[x];
+                                        rowBuf[x] = rowBuf[x + 2];
+                                        rowBuf[x + 2] = r;
+                                    }
                                 }
+                                Marshal.Copy(rowBuf, 0, dstRow, rowBytes);
                             }
-                            Marshal.Copy(rowBuf, 0, dstRow, rowBytes);
                         }
+                        finally
+                        {
+                            bmp.UnlockBits(bmpData);
+                        }
+                        bmpTransferred = true;
+                        return bmp;
                     }
                     finally
                     {
-                        bmp.UnlockBits(bmpData);
+                        if (!bmpTransferred)
+                        {
+                            try { bmp.Dispose(); } catch { }
+                        }
                     }
-                    return bmp;
                 }
                 finally
                 {
@@ -779,7 +827,12 @@ namespace WinterCoop.DotaBridge
                 if (frame != null) { try { frame.Dispose(); } catch { } }
                 if (session != null) { try { session.Dispose(); } catch { } }
                 if (framePool != null) { try { framePool.Dispose(); } catch { } }
+                if (item != null) { try { if (Marshal.IsComObject(item)) Marshal.ReleaseComObject(item); } catch { } }
                 if (d3dWinrtDevice != null) { try { d3dWinrtDevice.Dispose(); } catch { } }
+                if (d3dCtx != null) { try { if (Marshal.IsComObject(d3dCtx)) Marshal.ReleaseComObject(d3dCtx); } catch { } }
+                if (d3dDev != null) { try { if (Marshal.IsComObject(d3dDev)) Marshal.ReleaseComObject(d3dDev); } catch { } }
+                if (srcTex != null) { try { if (Marshal.IsComObject(srcTex)) Marshal.ReleaseComObject(srcTex); } catch { } }
+                if (interop != null) { try { if (Marshal.IsComObject(interop)) Marshal.ReleaseComObject(interop); } catch { } }
                 if (stagingTexPtr != IntPtr.Zero) Marshal.Release(stagingTexPtr);
                 if (srcTexPtr != IntPtr.Zero) Marshal.Release(srcTexPtr);
                 if (winrtDevicePtr != IntPtr.Zero) Marshal.Release(winrtDevicePtr);
@@ -824,54 +877,67 @@ namespace WinterCoop.DotaBridge
             }
 
             Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-            bool ok = false;
-            using (Graphics g = Graphics.FromImage(bmp))
+            bool bmpTransferred = false;
+            try
             {
-                IntPtr hdc = g.GetHdc();
-                try
+                bool ok = false;
+                using (Graphics g = Graphics.FromImage(bmp))
                 {
-                    ok = PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT);
+                    IntPtr hdc = g.GetHdc();
+                    try
+                    {
+                        ok = PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT);
+                    }
+                    finally
+                    {
+                        g.ReleaseHdc(hdc);
+                    }
                 }
-                finally
-                {
-                    g.ReleaseHdc(hdc);
-                }
-            }
 
-            if (ok && ComputeNonBlackRatio(bmp) > 0.01)
-            {
-                subNote = "printwindow_sub=renderfullcontent";
-                return bmp;
-            }
-
-            // Retry with flags=0 strictly on the same HWND
-            using (Graphics g = Graphics.FromImage(bmp))
-            {
-                IntPtr hdc = g.GetHdc();
-                try
+                if (ok && ComputeNonBlackRatio(bmp) > 0.01)
                 {
-                    ok = PrintWindow(hwnd, hdc, 0);
+                    subNote = "printwindow_sub=renderfullcontent";
+                    bmpTransferred = true;
+                    return bmp;
                 }
-                finally
-                {
-                    g.ReleaseHdc(hdc);
-                }
-            }
 
-            if (ok && ComputeNonBlackRatio(bmp) > 0.01)
-            {
+                // Retry with flags=0 strictly on the same HWND
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    IntPtr hdc = g.GetHdc();
+                    try
+                    {
+                        ok = PrintWindow(hwnd, hdc, 0);
+                    }
+                    finally
+                    {
+                        g.ReleaseHdc(hdc);
+                    }
+                }
+
+                if (ok && ComputeNonBlackRatio(bmp) > 0.01)
+                {
+                    subNote = "printwindow_sub=flags0";
+                    bmpTransferred = true;
+                    return bmp;
+                }
+
+                if (!ok)
+                {
+                    error = "PrintWindow_returned_false";
+                    return null;
+                }
                 subNote = "printwindow_sub=flags0";
+                bmpTransferred = true;
                 return bmp;
             }
-
-            if (!ok)
+            finally
             {
-                bmp.Dispose();
-                error = "PrintWindow_returned_false";
-                return null;
+                if (!bmpTransferred)
+                {
+                    try { bmp.Dispose(); } catch { }
+                }
             }
-            subNote = "printwindow_sub=flags0";
-            return bmp;
         }
 
         private CaptureResult TryCaptureDotaJpeg(string format, int quality, out string error)

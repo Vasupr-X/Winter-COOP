@@ -25,12 +25,15 @@ $tmpRoot = Join-Path $env:TEMP ("wc_bridge_test_" + [System.Guid]::NewGuid().ToS
 New-Item -ItemType Directory -Path $tmpRoot -Force | Out-Null
 
 $testExe = Join-Path $tmpRoot "WcDotaBridge.exe"
-$testDataDir = Join-Path $tmpRoot "data"
-$testTokenFile = Join-Path $tmpRoot "session.token"
-$testLogPath = Join-Path $tmpRoot "console.log"
-$mockDotaRoot = Join-Path $tmpRoot "mock_dota"
+$testDataDir = Join-Path $tmpRoot "data dir with spaces"
+$testTokenDir = Join-Path $tmpRoot "token dir with spaces"
+$testTokenFile = Join-Path $testTokenDir "session.token"
+$testLogDir = Join-Path $tmpRoot "log dir with spaces"
+$testLogPath = Join-Path $testLogDir "console.log"
+$mockDotaRoot = Join-Path $tmpRoot "mock dota beta"
 $mockShotsDir = Join-Path $mockDotaRoot "game\dota\screenshots"
-$downloadDir = Join-Path $tmpRoot "downloaded"
+$downloadDir = Join-Path $tmpRoot "downloaded artifacts"
+$runsEvilDir = Join-Path $testDataDir "runs_evil"
 $winScriptPath = Join-Path $tmpRoot "test_window.ps1"
 $winReadyPath = Join-Path $tmpRoot "test_window.pid"
 $winStopPath = Join-Path $tmpRoot "test_window.stop"
@@ -40,6 +43,10 @@ $netconStopPath = Join-Path $tmpRoot "mock_netcon.stop"
 $netconRxPath = Join-Path $tmpRoot "mock_netcon.rx.log"
 $bridgeOutPath = Join-Path $tmpRoot "bridge.out.log"
 $bridgeErrPath = Join-Path $tmpRoot "bridge.err.log"
+$bridge2OutPath = Join-Path $tmpRoot "bridge2.out.log"
+$bridge2ErrPath = Join-Path $tmpRoot "bridge2.err.log"
+$bridge2TokenFile = Join-Path $testTokenDir "session2.token"
+$bridge2DataDir = Join-Path $tmpRoot "data2"
 
 $passCount = 0
 $failCount = 0
@@ -50,6 +57,56 @@ $observedAutoNonBlack = 0.0
 $winProc = $null
 $netconProc = $null
 $bridgeProc = $null
+$bridge2Proc = $null
+
+function Format-Win32Arg {
+    param([string]$Value)
+    if ($null -eq $Value -or $Value.Length -eq 0) { return '""' }
+    if ($Value -notmatch '[\s"]') { return $Value }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $backslashes = 0
+    for ($i = 0; $i -lt $Value.Length; $i++) {
+        $ch = $Value[$i]
+        if ($ch -eq '\') {
+            $backslashes++
+        } elseif ($ch -eq '"') {
+            [void]$sb.Append('\', ($backslashes * 2) + 1)
+            [void]$sb.Append('"')
+            $backslashes = 0
+        } else {
+            if ($backslashes -gt 0) {
+                [void]$sb.Append('\', $backslashes)
+                $backslashes = 0
+            }
+            [void]$sb.Append($ch)
+        }
+    }
+    if ($backslashes -gt 0) {
+        [void]$sb.Append('\', $backslashes * 2)
+    }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+
+function Start-NativeProcess {
+    param(
+        [string]$FilePath,
+        [string[]]$ArgList,
+        [string]$StdOutPath = "",
+        [string]$StdErrPath = ""
+    )
+    $quoted = ($ArgList | ForEach-Object { Format-Win32Arg ([string]$_) }) -join ' '
+    $spArgs = @{
+        FilePath    = $FilePath
+        ArgumentList = $quoted
+        NoNewWindow = $true
+        PassThru    = $true
+    }
+    if ($StdOutPath) { $spArgs["RedirectStandardOutput"] = $StdOutPath }
+    if ($StdErrPath) { $spArgs["RedirectStandardError"] = $StdErrPath }
+    return Start-Process @spArgs
+}
 
 function Assert-Test {
     param([bool]$Condition, [string]$Name, [string]$Detail = "")
@@ -137,13 +194,19 @@ try {
     Write-Host ""
     Write-Host "=== 2. Fail-Closed Bind IP Rejections ==="
     foreach ($badIp in @("0.0.0.0", "8.8.8.8", "192.168.1.5", "100.127.254.254")) {
-        $p = Start-Process -FilePath $testExe -ArgumentList @("--bind", $badIp, "--port", "18899", "--no-hooks", "--token-file", $testTokenFile, "--data-dir", $testDataDir) -NoNewWindow -Wait -PassThru -RedirectStandardError (Join-Path $tmpRoot ("bad_" + ($badIp -replace '\.', '_') + ".err"))
-        Assert-Test ($p.ExitCode -ne 0) "Reject unsafe bind IP $badIp" "exit=$($p.ExitCode)"
+        $badArgs = @("--bind", $badIp, "--port", "18899", "--no-hooks", "--token-file", $testTokenFile, "--data-dir", $testDataDir)
+        $badQuoted = ($badArgs | ForEach-Object { Format-Win32Arg ([string]$_) }) -join ' '
+        $p = Start-Process -FilePath $testExe -ArgumentList $badQuoted -NoNewWindow -Wait -PassThru -RedirectStandardError (Join-Path $tmpRoot ("bad_" + ($badIp -replace '\.', '_') + ".err"))
+        Assert-Test ($p.ExitCode -eq 3) "Reject unsafe bind IP $badIp" "exit=$($p.ExitCode)"
     }
 
     Write-Host ""
     Write-Host "=== 3. Start Real Test Window, Mock Netcon TCP & Mock console.log ==="
     New-Item -ItemType Directory -Path $mockShotsDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $testTokenDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $testLogDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $runsEvilDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $runsEvilDir "secret.txt"), "TOP_SECRET_EVIL_SIBLING", (New-Object System.Text.UTF8Encoding($false)))
     [System.IO.File]::WriteAllText($testLogPath, "Boot line 0`r`n", (New-Object System.Text.UTF8Encoding($false)))
 
     $winScript = @'
@@ -183,7 +246,8 @@ $form.Add_Shown({
 [System.Windows.Forms.Application]::Run($form)
 '@
     [System.IO.File]::WriteAllText($winScriptPath, $winScript, (New-Object System.Text.UTF8Encoding($false)))
-    $winProc = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", $winScriptPath, "-ReadyPath", $winReadyPath, "-StopPath", $winStopPath) -PassThru -WindowStyle Normal
+    $winQuoted = (@("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", $winScriptPath, "-ReadyPath", $winReadyPath, "-StopPath", $winStopPath) | ForEach-Object { Format-Win32Arg ([string]$_) }) -join ' '
+    $winProc = Start-Process -FilePath "powershell.exe" -ArgumentList $winQuoted -PassThru -WindowStyle Normal
 
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline -and -not (Test-Path $winReadyPath)) { Start-Sleep -Milliseconds 100 }
@@ -246,6 +310,8 @@ try {
                 $stream.Write($rb, 0, $rb.Length)
                 $stream.Flush()
             }
+        } catch {
+            # Ignore client errors so mock listener stays alive
         } finally {
             $client.Close()
         }
@@ -255,7 +321,7 @@ try {
 }
 '@
     [System.IO.File]::WriteAllText($netconScriptPath, $netconScript, (New-Object System.Text.UTF8Encoding($false)))
-    $netconProc = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $netconScriptPath, "-Port", "$netconPort", "-ReadyPath", $netconReadyPath, "-StopPath", $netconStopPath, "-RxPath", $netconRxPath, "-ShotsDir", $mockShotsDir) -PassThru -NoNewWindow
+    $netconProc = Start-NativeProcess -FilePath "powershell.exe" -ArgList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $netconScriptPath, "-Port", "$netconPort", "-ReadyPath", $netconReadyPath, "-StopPath", $netconStopPath, "-RxPath", $netconRxPath, "-ShotsDir", $mockShotsDir)
 
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline -and -not (Test-Path $netconReadyPath)) { Start-Sleep -Milliseconds 100 }
@@ -273,26 +339,30 @@ try {
         "--data-dir", $testDataDir,
         "--token-file", $testTokenFile,
         "--test-target-pid", "$winPid",
+        "--test-netcon-pid", "$($netconProc.Id)",
         "--ttl-minutes", "10"
     )
-    $bridgeProc = Start-Process -FilePath $testExe -ArgumentList $bridgeArgs -PassThru -NoNewWindow -RedirectStandardOutput $bridgeOutPath -RedirectStandardError $bridgeErrPath
+    $bridgeProc = Start-NativeProcess -FilePath $testExe -ArgList $bridgeArgs -StdOutPath $bridgeOutPath -StdErrPath $bridgeErrPath
 
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline -and -not $bridgeProc.HasExited -and -not (Test-Path $testTokenFile)) {
         Start-Sleep -Milliseconds 100
     }
     if ($bridgeProc.HasExited) {
+        Start-Sleep -Milliseconds 100
         $errTxt = if (Test-Path $bridgeErrPath) { Get-Content -Path $bridgeErrPath -Raw } else { "" }
         throw "WcDotaBridge exited unexpectedly (code=$($bridgeProc.ExitCode)): $errTxt"
     }
     $token = (Get-Content -Path $testTokenFile -Raw).Trim()
     Assert-Test ($token.Length -eq 64) "256-bit ephemeral bearer token generated (64 hex)" "len=$($token.Length)"
 
-    # Verify restricted NTFS ACL on token file
+    # Verify restricted NTFS ACL on token file (and parent non-WinterCoopBridge dir was NOT stripped!)
     $acl = Get-Acl -Path $testTokenFile
     $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     $nonOwnerRules = @($acl.Access | Where-Object { $_.IdentityReference.Value -ne $currentUser })
     Assert-Test ($acl.AreAccessRulesProtected -and $nonOwnerRules.Count -eq 0) "Token file NTFS ACL restricted solely to current user" "owner=$currentUser extraRules=$($nonOwnerRules.Count)"
+    $parentAcl = Get-Acl -Path $testTokenDir
+    Assert-Test (-not $parentAcl.AreAccessRulesProtected) "Shared/custom parent token directory ACL preserved (not stripped)" "dir=$testTokenDir"
 
     Write-Host ""
     Write-Host "=== 4. Auth & Health ==="
@@ -308,7 +378,39 @@ try {
     Assert-Test ($hExit -eq 0 -and $healthObj.ok -eq $true -and $healthObj.netcon_connected -eq $true) "GET /health via remote_client.ps1 (netcon_connected=true)" "hooks=$($healthObj.hooks_active)"
 
     $rStatus = Invoke-HttpRaw -Url "$baseUrl/status" -Token $token
-    Assert-Test ($rStatus.StatusCode -eq 200) "GET /status -> 200"
+    $statusObj = $rStatus.Text | ConvertFrom-Json
+    Assert-Test ($rStatus.StatusCode -eq 200 -and $statusObj.dota.dota_root -eq $mockDotaRoot -and $statusObj.dota.console_log_path -eq $testLogPath) "GET /status -> 200 with exact paths containing spaces" "dota_root=$($statusObj.dota.dota_root)"
+
+    # Pre-auth Expect: 100-continue must return 401 immediately WITHOUT 100 Continue!
+    $tcpPreAuth = New-Object System.Net.Sockets.TcpClient
+    try {
+        $tcpPreAuth.ReceiveTimeout = 3000
+        $tcpPreAuth.Connect("127.0.0.1", $bridgePort)
+        $ns = $tcpPreAuth.GetStream()
+        $rawReq = "POST /console HTTP/1.1`r`nHost: 127.0.0.1`r`nExpect: 100-continue`r`nContent-Length: 2048`r`n`r`n"
+        $rb = [System.Text.Encoding]::ASCII.GetBytes($rawReq)
+        $ns.Write($rb, 0, $rb.Length)
+        $ns.Flush()
+        $respBuf = New-Object byte[] 4096
+        $rn = $ns.Read($respBuf, 0, $respBuf.Length)
+        $rawResp = [System.Text.Encoding]::ASCII.GetString($respBuf, 0, $rn)
+        $no100 = ($rawResp -notmatch '100 Continue')
+        $is401 = $rawResp.StartsWith("HTTP/1.1 401")
+        $firstLine = ($rawResp -split "\r\n")[0]
+        Assert-Test ($is401 -and $no100) "Pre-auth Expect: 100-continue rejected with 401 without 100 Continue" "firstLine=$firstLine"
+    } finally {
+        $tcpPreAuth.Close()
+    }
+
+    # Verify remote_client.ps1 rejects external BaseUrl before sending token
+    $extOut = ""
+    try {
+        $extOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl "http://8.8.8.8:17890" -Token $token -Action health 2>&1
+        $extExit = $LASTEXITCODE
+    } catch {
+        $extExit = 1
+    }
+    Assert-Test ($extExit -ne 0) "remote_client.ps1 refuses non-local/non-Tailscale BaseUrl" "exit=$extExit"
 
     Write-Host ""
     Write-Host "=== 5. FIFO Lease Queue & Ticket Promotion ==="
@@ -327,6 +429,11 @@ try {
     $qObj = $rQueue.Text | ConvertFrom-Json
     $ticketB = [string]$qObj.ticket_id
     Assert-Test ($rQueue.StatusCode -eq 202 -and $qObj.state -eq "queued" -and $qObj.position -eq 1 -and $ticketB.StartsWith("tkt_")) "Agent B queued FIFO -> 202 position=1" "ticketPrefix=$($ticketB.Substring(0,8))"
+
+    # Duplicate agent_b without ticket_id -> 409 agent_already_queued (no queue duplication, no ticket leak!)
+    $rDup = Invoke-HttpRaw -Url "$baseUrl/lease/acquire" -Method "POST" -Token $token -Body '{"agent_id":"agent_b","purpose":"dup","ttl_sec":120,"wait_sec":0}'
+    $dupObj = $rDup.Text | ConvertFrom-Json
+    Assert-Test ($rDup.StatusCode -eq 409 -and $dupObj.error -eq "agent_already_queued" -and $dupObj.queue_length -eq 1 -and ($rDup.Text -notmatch 'tkt_')) "Duplicate queued agent_id rejected without leaking ticket_id" "status=$($rDup.StatusCode) qlen=$($dupObj.queue_length)"
 
     # Heartbeat by Agent A
     $hbRaw = & powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -LeaseId $leaseA -ExtendSec 180 -Action lease_heartbeat
@@ -352,9 +459,13 @@ try {
 
     Write-Host ""
     Write-Host "=== 6. Real Window Capture Cascade (wgc -> printwindow -> dota_jpeg) ==="
+    # Unleased mode=dota_jpeg MUST be rejected (409) because it triggers Netcon!
+    $rUnleasedJpeg = Invoke-HttpRaw -Url "$baseUrl/capture?mode=dota_jpeg&format=jpeg" -Token $token
+    Assert-Test ($rUnleasedJpeg.StatusCode -eq 409) "Unleased GET /capture?mode=dota_jpeg -> 409" "status=$($rUnleasedJpeg.StatusCode)"
+
     $sessionId = (Get-Process -Id $PID).SessionId
     $capOutDir = Join-Path $tmpRoot "captures"
-    $capRaw = (& powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -CaptureMode "auto" -CaptureFormat "jpeg" -Quality 85 -OutDir $capOutDir -FrameName "auto_frame" -Action capture) -join "`n"
+    $capRaw = (& powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -LeaseId $leaseB -CaptureMode "auto" -CaptureFormat "jpeg" -Quality 85 -OutDir $capOutDir -FrameName "auto_frame" -Action capture) -join "`n"
     $capExit = $LASTEXITCODE
     $capObj = $null
     try { $capObj = $capRaw | ConvertFrom-Json } catch {}
@@ -417,11 +528,13 @@ try {
     Assert-Test ($lg3.truncated -eq $true -and $lg3.lines.Count -eq 1 -and $lg3.lines[0] -eq "Fresh launch line") "console.log truncation reset to offset 0"
 
     Write-Host ""
-    Write-Host "=== 9. Security Hard-Blocks (Hotkeys 403, Launch Flags 400, Traversal 403) ==="
+    Write-Host "=== 9. Security Hard-Blocks (Hotkeys 403, Launch Flags 400, Console 403, Port Owner 403, Traversal 403) ==="
     $hkCases = @(
         @{ label = "LWin"; body = '{"key":"lwin","action":"tap"}' },
         @{ label = "Alt+Tab"; body = '{"key":"tab","modifiers":["alt"],"action":"tap"}' },
         @{ label = "Alt+F4"; body = '{"key":"f4","modifiers":["alt"],"action":"tap"}' },
+        @{ label = "Alt+Space"; body = '{"key":"space","modifiers":["alt"],"action":"tap"}' },
+        @{ label = "Shift+F10"; body = '{"key":"f10","modifiers":["shift"],"action":"tap"}' },
         @{ label = "Ctrl+Alt+Del"; body = '{"key":"delete","modifiers":["ctrl","alt"],"action":"tap"}' },
         @{ label = "Ctrl+Alt+F12"; body = '{"key":"f12","modifiers":["ctrl","alt"],"action":"tap"}' }
     )
@@ -434,11 +547,156 @@ try {
         @{ label = "-vac"; body = '{"addon":"winter_coop","map":"winter_coop","extra_flags":["-vac"]}' },
         @{ label = "; calc.exe"; body = '{"addon":"winter_coop","map":"winter_coop","extra_flags":["; calc.exe"]}' },
         @{ label = "addon metachar"; body = '{"addon":"winter_coop;whoami","map":"winter_coop"}' },
-        @{ label = "+exec"; body = '{"addon":"winter_coop","map":"winter_coop","extra_flags":["+exec","evil.cfg"]}' }
+        @{ label = "+exec"; body = '{"addon":"winter_coop","map":"winter_coop","extra_flags":["+exec","evil.cfg"]}' },
+        @{ label = "netcon_port JSON override"; body = '{"addon":"winter_coop","map":"winter_coop","netcon_port":6379}' },
+        @{ label = "netcon_port extra_flags override"; body = '{"addon":"winter_coop","map":"winter_coop","extra_flags":["-netconport","6379"]}' },
+        @{ label = "+host_timescale NaN"; body = '{"addon":"winter_coop","map":"winter_coop","extra_flags":["+host_timescale","NaN"]}' },
+        @{ label = "+host_timescale Infinity"; body = '{"addon":"winter_coop","map":"winter_coop","extra_flags":["+host_timescale","Infinity"]}' }
     )
     foreach ($fc in $flagCases) {
         $rFl = Invoke-HttpRaw -Url "$baseUrl/dota/launch" -Method "POST" -Token $token -LeaseId $leaseB -Body $fc.body
         Assert-Test ($rFl.StatusCode -eq 400) "Rejected unsafe launch flag $($fc.label) -> 400" "resp=$($rFl.Text)"
+    }
+
+    $consoleBadCases = @(
+        @{ label = "semicolon chaining"; cmd = "wc_probe; calc.exe" },
+        @{ label = "pipe chaining"; cmd = "wc_probe | whoami" },
+        @{ label = "ampersand chaining"; cmd = "wc_probe & echo hi" },
+        @{ label = "bind"; cmd = "bind f1 quit" },
+        @{ label = "host_writeconfig"; cmd = "host_writeconfig evil" },
+        @{ label = "connect"; cmd = "connect 127.0.0.1:6379" },
+        @{ label = "exec"; cmd = "exec evil.cfg" },
+        @{ label = "alias"; cmd = "alias x y" },
+        @{ label = "con_logfile"; cmd = "con_logfile c:\evil.log" },
+        @{ label = "script_execute"; cmd = "script_execute evil" },
+        @{ label = "sv_cheats 2"; cmd = "sv_cheats 2" },
+        @{ label = "host_timescale 99"; cmd = "host_timescale 99" },
+        @{ label = "host_timescale NaN"; cmd = "host_timescale NaN" }
+    )
+    foreach ($cc in $consoleBadCases) {
+        $cBody = (@{ command = $cc.cmd } | ConvertTo-Json -Compress)
+        $rCc = Invoke-HttpRaw -Url "$baseUrl/console" -Method "POST" -Token $token -LeaseId $leaseB -Body $cBody
+        Assert-Test ($rCc.StatusCode -eq 403) "Blocked /console $($cc.label) -> 403" "resp=$($rCc.Text)"
+    }
+
+    # Verify HTTP POST /input/resume blocked when --allow-remote-resume is not passed
+    $rRes = Invoke-HttpRaw -Url "$baseUrl/input/resume" -Method "POST" -Token $token -LeaseId $leaseB -Body "{}"
+    Assert-Test ($rRes.StatusCode -eq 403) "POST /input/resume disabled by default -> 403" "resp=$($rRes.Text)"
+
+    # Non-dota port owner block: secondary bridge pointing at mock netcon WITHOUT --test-netcon-pid!
+    $bridge2Port = Get-FreeTcpPort
+    $baseUrl2 = "http://127.0.0.1:$bridge2Port"
+    $bridge2Args = @(
+        "--bind", "127.0.0.1",
+        "--port", "$bridge2Port",
+        "--netcon-port", "$netconPort",
+        "--data-dir", $bridge2DataDir,
+        "--token-file", $bridge2TokenFile,
+        "--no-hooks",
+        "--ttl-minutes", "5"
+    )
+    $bridge2Proc = Start-NativeProcess -FilePath $testExe -ArgList $bridge2Args -StdOutPath $bridge2OutPath -StdErrPath $bridge2ErrPath
+    $d2 = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $d2 -and -not $bridge2Proc.HasExited -and -not (Test-Path $bridge2TokenFile)) { Start-Sleep -Milliseconds 100 }
+    if ($bridge2Proc.HasExited -or -not (Test-Path $bridge2TokenFile)) {
+        Assert-Test $false "Secondary bridge started for non-dota port owner test"
+    } else {
+        $tok2 = (Get-Content -Path $bridge2TokenFile -Raw).Trim()
+        $h2 = Invoke-HttpRaw -Url "$baseUrl2/health" -Token $tok2
+        $h2Obj = $h2.Text | ConvertFrom-Json
+        Assert-Test ($h2.StatusCode -eq 200 -and $h2Obj.netcon_connected -eq $false) "Secondary bridge /health refuses to probe non-dota port owner" "netcon_connected=$($h2Obj.netcon_connected)"
+        $l2 = Invoke-HttpRaw -Url "$baseUrl2/lease/acquire" -Method "POST" -Token $tok2 -Body '{"agent_id":"sec_agent","ttl_sec":60,"wait_sec":0}'
+        $l2Id = [string](($l2.Text | ConvertFrom-Json).lease_id)
+        $c2 = Invoke-HttpRaw -Url "$baseUrl2/console" -Method "POST" -Token $tok2 -LeaseId $l2Id -Body '{"command":"wc_probe"}'
+        $c2Obj = $c2.Text | ConvertFrom-Json
+        Assert-Test ($c2.StatusCode -eq 403 -and $c2Obj.error -eq "netcon_port_not_owned_by_dota") "Non-dota Netcon port owner refused -> 403 netcon_port_not_owned_by_dota" "resp=$($c2.Text)"
+        try { $bridge2Proc.Kill(); $bridge2Proc.WaitForExit(2000) | Out-Null } catch {}
+        $bridge2Proc = $null
+    }
+
+    Write-Host ""
+    Write-Host "=== 9b. In-Process Regressions (M3 remote-resume lock + C1 deadlock stress) ==="
+    [void][System.Reflection.Assembly]::LoadFrom($testExe)
+
+    # M3: allowRemoteResume=false MUST NOT clear pause on release+acquire!
+    $lqNoResume = New-Object WinterCoop.DotaBridge.LeaseQueue
+    $ksNoResume = New-Object WinterCoop.DotaBridge.KillSwitch($false, $false)
+    $ksNoResume.ActiveLeaseCheck = [System.Delegate]::CreateDelegate([Func[bool]], $lqNoResume, "get_HasActiveLeaseFast")
+    $ksNoResume.ActiveLeaseIdGetter = [System.Delegate]::CreateDelegate([Func[string]], $lqNoResume, "get_ActiveLeaseIdFast")
+    $lqNoResume.OnNewLeaseGranted = [System.Delegate]::CreateDelegate([Action[string, string]], $ksNoResume, "NotifyNewLeaseGranted")
+    $la1 = $lqNoResume.Acquire("ag_one", "p1", 60, 0)
+    $ksNoResume.PauseInputByHuman("mouse_gt_80px")
+    $pausedAfterMouse = $ksNoResume.InputPausedByHuman
+    $null = $lqNoResume.Release($la1.GrantedLeaseId)
+    $la2 = $lqNoResume.Acquire("ag_two", "p2", 60, 0)
+    $stillPausedAfterNewLease = $ksNoResume.InputPausedByHuman
+    $null = $ksNoResume.ResumeInput("local_console")
+    $clearedByLocal = -not $ksNoResume.InputPausedByHuman
+    $null = $lqNoResume.Release($la2.GrantedLeaseId)
+    $ksNoResume.Dispose()
+    Assert-Test ($pausedAfterMouse -and $stillPausedAfterNewLease -and $clearedByLocal) "M3: --allow-remote-resume=false keeps human pause locked across release+acquire" "paused=$pausedAfterMouse afterNewLease=$stillPausedAfterNewLease clearedLocal=$clearedByLocal"
+
+    # M3 positive polarity: allowRemoteResume=true DOES clear pause on new lease
+    $lqAllow = New-Object WinterCoop.DotaBridge.LeaseQueue
+    $ksAllow = New-Object WinterCoop.DotaBridge.KillSwitch($false, $true)
+    $ksAllow.ActiveLeaseIdGetter = [System.Delegate]::CreateDelegate([Func[string]], $lqAllow, "get_ActiveLeaseIdFast")
+    $lqAllow.OnNewLeaseGranted = [System.Delegate]::CreateDelegate([Action[string, string]], $ksAllow, "NotifyNewLeaseGranted")
+    $lb1 = $lqAllow.Acquire("ag_one", "p1", 60, 0)
+    $ksAllow.PauseInputByHuman("mouse_gt_80px")
+    $null = $lqAllow.Release($lb1.GrantedLeaseId)
+    $lb2 = $lqAllow.Acquire("ag_two", "p2", 60, 0)
+    $clearedByNewLease = -not $ksAllow.InputPausedByHuman
+    $null = $lqAllow.Release($lb2.GrantedLeaseId)
+    $ksAllow.Dispose()
+    Assert-Test $clearedByNewLease "M3 polarity: allowRemoteResume=true clears pause on new lease"
+
+    # C1: Concurrent lock-order stress (LeaseQueue <-> KillSwitch) via real PS Runspaces + CLR delegates MUST finish cleanly with zero deadlock!
+    $lqStress = New-Object WinterCoop.DotaBridge.LeaseQueue
+    $ksStress = New-Object WinterCoop.DotaBridge.KillSwitch($false, $true)
+    $ksStress.ActiveLeaseCheck = [System.Delegate]::CreateDelegate([Func[bool]], $lqStress, "get_HasActiveLeaseFast")
+    $ksStress.ActiveLeaseIdGetter = [System.Delegate]::CreateDelegate([Func[string]], $lqStress, "get_ActiveLeaseIdFast")
+    $lqStress.OnNewLeaseGranted = [System.Delegate]::CreateDelegate([Action[string, string]], $ksStress, "NotifyNewLeaseGranted")
+
+    $psLease = [powershell]::Create()
+    $psPause = [powershell]::Create()
+    try {
+        [void]$psLease.AddScript({
+            param($lq)
+            for ($i = 0; $i -lt 250; $i++) {
+                $r = $lq.Acquire(("st_" + ($i % 5)), "stress", 60, 0)
+                if ($r.HttpStatus -eq 200 -and $r.GrantedLeaseId) {
+                    $null = $lq.Heartbeat($r.GrantedLeaseId, 60)
+                    $null = $lq.Release($r.GrantedLeaseId)
+                }
+            }
+        }).AddArgument($lqStress)
+
+        [void]$psPause.AddScript({
+            param($ks, $lq)
+            for ($i = 0; $i -lt 250; $i++) {
+                $null = $lq.HasActiveLeaseFast
+                $null = $lq.ActiveLeaseIdFast
+                $ks.PauseInputByHuman("stress_$i")
+                $null = $ks.ResumeInput("stress_$i")
+            }
+        }).AddArgument($ksStress).AddArgument($lqStress)
+
+        $arLease = $psLease.BeginInvoke()
+        $arPause = $psPause.BeginInvoke()
+        $waitLease = $arLease.AsyncWaitHandle.WaitOne(10000)
+        $waitPause = $arPause.AsyncWaitHandle.WaitOne(10000)
+        $stressDone = ($waitLease -and $waitPause)
+        $errCount = 0
+        if ($stressDone) {
+            try { $null = $psLease.EndInvoke($arLease) } catch { $errCount++ }
+            try { $null = $psPause.EndInvoke($arPause) } catch { $errCount++ }
+            $errCount += $psLease.Streams.Error.Count + $psPause.Streams.Error.Count
+        }
+        Assert-Test ($stressDone -and $errCount -eq 0) "C1: Concurrent LeaseQueue + KillSwitch stress completes without deadlock" "completed=$stressDone errs=$errCount"
+    } finally {
+        $ksStress.Dispose()
+        $psLease.Dispose()
+        $psPause.Dispose()
     }
 
     Write-Host ""
@@ -457,10 +715,15 @@ try {
     $rfObj = $rfRaw | ConvertFrom-Json
     Assert-Test ($rfObj.ok -eq $true -and $rfObj.manifest.status -eq "finished" -and $rfObj.manifest.probe_count -ge 1) "POST /run/finish extracts console.log + probes.jsonl" "probes=$($rfObj.manifest.probe_count)"
 
-    # Path traversal checks
-    foreach ($badPath in @("../../secret", "..%2f..%2fsecret", "C:\Windows\win.ini", "frames/../../session.token")) {
+    # Path traversal, sibling prefix (runs_evil), percent smuggling & Windows reserved device names
+    foreach ($badPath in @("../../secret", "..%2f..%2fsecret", "C:\Windows\win.ini", "frames/../../session.token", "../runs_evil/secret.txt", "..%252fruns_evil%252fsecret.txt", "CON", "NUL.txt", "frames/COM1.jpg", "frames/foo%25bar.jpg")) {
         $rTr = Invoke-HttpRaw -Url ("$baseUrl/run/file?run_id=run_selftest_01&path=" + $badPath) -Token $token
-        Assert-Test ($rTr.StatusCode -eq 400 -or $rTr.StatusCode -eq 403) "Path traversal blocked ($badPath) -> $($rTr.StatusCode)"
+        Assert-Test ($rTr.StatusCode -eq 400 -or $rTr.StatusCode -eq 403) "Path traversal/reserved blocked ($badPath) -> $($rTr.StatusCode)"
+    }
+    foreach ($badRunId in @("CON", "NUL", "runs_evil")) {
+        $rRid = Invoke-HttpRaw -Url ("$baseUrl/run/file?run_id=$badRunId&path=secret.txt") -Token $token
+        $noLeak = ($rRid.Text -notmatch 'TOP_SECRET_EVIL_SIBLING')
+        Assert-Test (($rRid.StatusCode -eq 400 -or $rRid.StatusCode -eq 404 -or $rRid.StatusCode -eq 403) -and $noLeak) "Reserved/sibling run_id blocked ($badRunId) -> $($rRid.StatusCode)"
     }
 
     # Download artifacts via remote_client.ps1
@@ -493,6 +756,9 @@ try {
 finally {
     Write-Host ""
     Write-Host "=== Cleanup ==="
+    if ($bridge2Proc -and -not $bridge2Proc.HasExited) {
+        try { $bridge2Proc.Kill(); $bridge2Proc.WaitForExit(2000) | Out-Null } catch {}
+    }
     if ($bridgeProc -and -not $bridgeProc.HasExited) {
         try { $bridgeProc.Kill(); $bridgeProc.WaitForExit(3000) | Out-Null } catch {}
     }

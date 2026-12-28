@@ -12,7 +12,7 @@ param(
     [int]$Port = 17890,
     [int]$TtlMinutes = 30,
     [string]$DotaRoot = "",
-    [int]$NetconPort = 2121,
+    [int]$NetconPort = 29000,
     [string]$AllowPeers = "",
     [switch]$AllowRemoteResume,
     [string]$ExePath = ""
@@ -28,19 +28,55 @@ if (-not $ExePath) {
     $ExePath = Join-Path $dataDir "WcDotaBridge.exe"
 }
 
-function Find-TailscaleIp {
+function Find-TailscaleAdapter {
     $nics = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
     foreach ($nic in $nics) {
         if ($nic.OperationalStatus -ne [System.Net.NetworkInformation.OperationalStatus]::Up) { continue }
+        $isTailscale = ($nic.Name -match '(?i)tailscale') -or ($nic.Description -match '(?i)tailscale')
+        if (-not $isTailscale) { continue }
         foreach ($ua in $nic.GetIPProperties().UnicastAddresses) {
             if ($ua.Address.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) { continue }
             $b = $ua.Address.GetAddressBytes()
             if ($b[0] -eq 100 -and $b[1] -ge 64 -and $b[1] -le 127) {
-                return $ua.Address.ToString()
+                return [pscustomobject]@{
+                    InterfaceAlias       = $nic.Name
+                    InterfaceDescription = $nic.Description
+                    Ip                   = $ua.Address.ToString()
+                }
             }
         }
     }
-    return ""
+    return $null
+}
+
+function Format-Win32Arg {
+    param([string]$Value)
+    if ($null -eq $Value -or $Value.Length -eq 0) { return '""' }
+    if ($Value -notmatch '[\s"]') { return $Value }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $backslashes = 0
+    for ($i = 0; $i -lt $Value.Length; $i++) {
+        $ch = $Value[$i]
+        if ($ch -eq '\') {
+            $backslashes++
+        } elseif ($ch -eq '"') {
+            [void]$sb.Append('\', ($backslashes * 2) + 1)
+            [void]$sb.Append('"')
+            $backslashes = 0
+        } else {
+            if ($backslashes -gt 0) {
+                [void]$sb.Append('\', $backslashes)
+                $backslashes = 0
+            }
+            [void]$sb.Append($ch)
+        }
+    }
+    if ($backslashes -gt 0) {
+        [void]$sb.Append('\', $backslashes * 2)
+    }
+    [void]$sb.Append('"')
+    return $sb.ToString()
 }
 
 function Find-DotaRootAuto {
@@ -73,11 +109,13 @@ if (-not (Test-Path $ExePath)) {
 }
 
 if ($BindMode -eq "Tailscale") {
-    $bindIp = Find-TailscaleIp
-    if (-not $bindIp) {
-        Write-Error "No active Tailscale IPv4 (100.64.0.0/10) found. Start Tailscale or pass -BindMode Localhost."
+    $tsInfo = Find-TailscaleAdapter
+    if (-not $tsInfo) {
+        Write-Error "No active Tailscale adapter with IPv4 (100.64.0.0/10) found. Start Tailscale or pass -BindMode Localhost."
         exit 2
     }
+    $bindIp = $tsInfo.Ip
+    Write-Host "[INFO] Bound to Tailscale adapter '$($tsInfo.InterfaceAlias)' ($bindIp)"
 } else {
     $bindIp = "127.0.0.1"
 }
@@ -108,7 +146,14 @@ if ($AllowRemoteResume) {
 }
 
 $baseUrl = "http://$bindIp`:$Port"
-$proc = Start-Process -FilePath $ExePath -ArgumentList $argList -NoNewWindow -PassThru
+$quotedArgs = ($argList | ForEach-Object { Format-Win32Arg ([string]$_) }) -join ' '
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $ExePath
+$psi.Arguments = $quotedArgs
+$psi.UseShellExecute = $false
+$proc = New-Object System.Diagnostics.Process
+$proc.StartInfo = $psi
+[void]$proc.Start()
 $deadline = (Get-Date).AddSeconds(5)
 while ((Get-Date) -lt $deadline -and -not $proc.HasExited -and -not (Test-Path $tokenFile)) {
     Start-Sleep -Milliseconds 100

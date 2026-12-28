@@ -27,6 +27,8 @@ namespace WinterCoop.DotaBridge
         public bool AllowRemoteResume;
         public bool NoHooks;
         public int TestTargetPid;
+        public int TestNetconPid;
+        public bool AllowRawConsole;
         public string DataDir;
         public string TokenFile;
 
@@ -42,6 +44,8 @@ namespace WinterCoop.DotaBridge
             AllowRemoteResume = false;
             NoHooks = false;
             TestTargetPid = 0;
+            TestNetconPid = 0;
+            AllowRawConsole = false;
 
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrEmpty(localAppData))
@@ -204,6 +208,18 @@ namespace WinterCoop.DotaBridge
         private static readonly Regex AlnumTokenRegex = new Regex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
         private static readonly Regex AutotestCaseRegex = new Regex("^[A-Za-z0-9_.-]{1,64}$", RegexOptions.Compiled);
         private static readonly char[] ForbiddenMetaChars = new char[] { ';', '&', '|', '`', '$', '"', '\'', '<', '>', '\r', '\n', '\0' };
+        private static readonly char[] ForbiddenConsoleMetaChars = new char[] { ';', '&', '|', '`', '$', '\r', '\n', '\0' };
+        private static readonly char[] ForbiddenConsoleArgChars = new char[] { ';', '&', '|', '`', '$', '"', '\'', '<', '>', '\\', '\r', '\n', '\0' };
+        private static readonly HashSet<string> ReservedDeviceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+        private static readonly HashSet<string> ExplicitForbiddenConsoleVerbs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "bind", "unbind", "unbindall", "alias", "exec", "con_logfile", "host_writeconfig", "connect"
+        };
 
         private readonly BridgeConfig _config;
         private readonly IPAddress _validatedBindIp;
@@ -395,15 +411,106 @@ namespace WinterCoop.DotaBridge
             }
             EnsureNotInsideGitRepo(dir);
 
+            bool createdDir = false;
             if (!Directory.Exists(dir))
             {
                 Directory.CreateDirectory(dir);
+                createdDir = true;
             }
-            RestrictDirectoryToCurrentUser(dir);
+            FileAttributes dirAttrs = File.GetAttributes(dir);
+            if ((dirAttrs & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new SecurityException(string.Format("HARD REFUSAL: token directory '{0}' is a reparse point", dir));
+            }
+            if (ShouldRestrictDirectoryAcl(dir, createdDir))
+            {
+                RestrictDirectoryToCurrentUser(dir);
+            }
 
-            File.WriteAllText(fullPath, _sessionTokenHex, new UTF8Encoding(false));
-            RestrictFileToCurrentUser(fullPath);
+            if (File.Exists(fullPath))
+            {
+                FileAttributes existingAttrs = File.GetAttributes(fullPath);
+                if ((existingAttrs & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new SecurityException(string.Format("HARD REFUSAL: token file '{0}' is a reparse point", fullPath));
+                }
+                File.Delete(fullPath);
+            }
+
+            FileSecurity fileSecurity = BuildCurrentUserFileSecurity();
+            byte[] tokenBytes = new UTF8Encoding(false).GetBytes(_sessionTokenHex);
+            using (FileStream fs = new FileStream(
+                fullPath,
+                FileMode.CreateNew,
+                FileSystemRights.FullControl,
+                FileShare.None,
+                4096,
+                FileOptions.None,
+                fileSecurity))
+            {
+                fs.Write(tokenBytes, 0, tokenBytes.Length);
+                fs.Flush();
+            }
             _tokenWritten = true;
+        }
+
+        private static bool ShouldRestrictDirectoryAcl(string dir, bool createdDir)
+        {
+            string full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string leaf = Path.GetFileName(full);
+            if (!string.Equals(leaf, "WinterCoopBridge", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            if (IsSharedSystemFolder(full))
+            {
+                return false;
+            }
+            // Dedicated WinterCoopBridge folder (created or already owned)
+            if (createdDir)
+            {
+                return true;
+            }
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(localAppData))
+            {
+                string expectedDefault = Path.GetFullPath(Path.Combine(localAppData, "WinterCoopBridge")).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.Equals(full, expectedDefault, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool IsSharedSystemFolder(string fullDir)
+        {
+            Environment.SpecialFolder[] shared = new Environment.SpecialFolder[]
+            {
+                Environment.SpecialFolder.Desktop,
+                Environment.SpecialFolder.DesktopDirectory,
+                Environment.SpecialFolder.MyDocuments,
+                Environment.SpecialFolder.UserProfile,
+                Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolder.ApplicationData,
+                Environment.SpecialFolder.CommonApplicationData,
+                Environment.SpecialFolder.Windows,
+                Environment.SpecialFolder.System
+            };
+            string norm = Path.GetFullPath(fullDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string tempNorm = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(norm, tempNorm, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(norm, Path.GetPathRoot(norm).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)) return true;
+            for (int i = 0; i < shared.Length; i++)
+            {
+                string p = Environment.GetFolderPath(shared[i]);
+                if (!string.IsNullOrEmpty(p))
+                {
+                    string sp = Path.GetFullPath(p).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if (string.Equals(norm, sp, StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            return false;
         }
 
         public void DeleteSessionTokenFile()
@@ -452,7 +559,7 @@ namespace WinterCoop.DotaBridge
             Directory.SetAccessControl(dir, security);
         }
 
-        private static void RestrictFileToCurrentUser(string filePath)
+        private static FileSecurity BuildCurrentUserFileSecurity()
         {
             SecurityIdentifier currentUser = WindowsIdentity.GetCurrent().User;
             FileSecurity security = new FileSecurity();
@@ -462,7 +569,7 @@ namespace WinterCoop.DotaBridge
                 FileSystemRights.FullControl,
                 AccessControlType.Allow);
             security.AddAccessRule(rule);
-            File.SetAccessControl(filePath, security);
+            return security;
         }
 
         public bool ValidateAuthorizationHeader(string authHeader)
@@ -503,11 +610,145 @@ namespace WinterCoop.DotaBridge
             return value.IndexOfAny(ForbiddenMetaChars) >= 0;
         }
 
+        public static bool IsReservedDeviceName(string segment)
+        {
+            if (string.IsNullOrEmpty(segment)) return false;
+            int dot = segment.IndexOf('.');
+            string stem = (dot >= 0 ? segment.Substring(0, dot) : segment).TrimEnd(' ', '.');
+            return ReservedDeviceNames.Contains(stem);
+        }
+
         public static bool IsValidSafeId(string id)
         {
             if (string.IsNullOrEmpty(id)) return false;
             if (id.Contains("..")) return false;
+            if (id.EndsWith(" ") || id.EndsWith(".")) return false;
+            if (IsReservedDeviceName(id)) return false;
             return SafeIdRegex.IsMatch(id);
+        }
+
+        public static bool ValidateConsoleCommand(string cmd, bool allowRawConsole, out int httpStatus, out string error)
+        {
+            httpStatus = 200;
+            error = null;
+
+            if (string.IsNullOrWhiteSpace(cmd))
+            {
+                httpStatus = 400;
+                error = "command_empty";
+                return false;
+            }
+            if (cmd.Length > 1024)
+            {
+                httpStatus = 400;
+                error = "command_too_long";
+                return false;
+            }
+            if (cmd.IndexOf('\r') >= 0 || cmd.IndexOf('\n') >= 0 || cmd.IndexOf('\0') >= 0)
+            {
+                httpStatus = 403;
+                error = "command_contains_control_chars";
+                return false;
+            }
+
+            if (allowRawConsole)
+            {
+                return true;
+            }
+
+            if (cmd.IndexOfAny(ForbiddenConsoleMetaChars) >= 0)
+            {
+                httpStatus = 403;
+                error = "command_forbidden_metachars";
+                return false;
+            }
+            for (int i = 0; i < cmd.Length; i++)
+            {
+                if (cmd[i] < 32 || cmd[i] > 126)
+                {
+                    httpStatus = 403;
+                    error = "command_contains_non_ascii_or_control";
+                    return false;
+                }
+            }
+
+            string trimmed = cmd.Trim();
+            string[] tokens = trimmed.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0)
+            {
+                httpStatus = 400;
+                error = "command_empty";
+                return false;
+            }
+
+            string verb = tokens[0].ToLowerInvariant();
+            if (ExplicitForbiddenConsoleVerbs.Contains(verb) || verb.StartsWith("script_", StringComparison.Ordinal))
+            {
+                httpStatus = 403;
+                error = "command_forbidden:" + verb;
+                return false;
+            }
+
+            if (verb == "jpeg" || verb == "status" || verb == "quit")
+            {
+                if (tokens.Length != 1)
+                {
+                    httpStatus = 403;
+                    error = "command_unexpected_args:" + verb;
+                    return false;
+                }
+                return true;
+            }
+            if (verb == "sv_cheats")
+            {
+                if (tokens.Length != 2 || (tokens[1] != "0" && tokens[1] != "1"))
+                {
+                    httpStatus = 403;
+                    error = "sv_cheats_only_0_or_1_allowed";
+                    return false;
+                }
+                return true;
+            }
+            if (verb == "host_timescale")
+            {
+                double ts;
+                if (tokens.Length != 2 ||
+                    !double.TryParse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture, out ts) ||
+                    double.IsNaN(ts) || double.IsInfinity(ts) || ts < 0.1 || ts > 4.0)
+                {
+                    httpStatus = 403;
+                    error = "host_timescale_out_of_range_0.1_4.0";
+                    return false;
+                }
+                return true;
+            }
+            if (verb == "dota_launch_custom_game")
+            {
+                if (tokens.Length != 3 || !IsValidAlnumToken(tokens[1]) || !IsValidAlnumToken(tokens[2]))
+                {
+                    httpStatus = 403;
+                    error = "invalid_dota_launch_custom_game_args";
+                    return false;
+                }
+                return true;
+            }
+            if (verb == "wc_tt" || verb == "wc_cmd" || verb == "wc_probe" || verb == "wc_autotest" || verb == "echo")
+            {
+                for (int i = 1; i < tokens.Length; i++)
+                {
+                    if (tokens[i].IndexOfAny(ForbiddenConsoleArgChars) >= 0)
+                    {
+                        httpStatus = 403;
+                        error = "command_forbidden_arg_chars";
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            httpStatus = 403;
+            error = "command_not_allowlisted:" + verb;
+            return false;
         }
 
         public static bool IsValidAlnumToken(string token)
@@ -552,7 +793,7 @@ namespace WinterCoop.DotaBridge
                 return false;
             }
 
-            if (ContainsForbiddenMetaChars(decoded) || decoded.Contains(":") || Path.IsPathRooted(decoded))
+            if (ContainsForbiddenMetaChars(decoded) || decoded.Contains("%") || decoded.Contains(":") || Path.IsPathRooted(decoded))
             {
                 error = "path_traversal_blocked";
                 return false;
@@ -572,6 +813,11 @@ namespace WinterCoop.DotaBridge
                 if (string.IsNullOrEmpty(seg) || seg == "." || seg == ".." || seg.Contains(".."))
                 {
                     error = "path_traversal_blocked";
+                    return false;
+                }
+                if (seg.EndsWith(" ") || seg.EndsWith(".") || IsReservedDeviceName(seg))
+                {
+                    error = "path_reserved_device_name";
                     return false;
                 }
                 if (seg.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
@@ -689,10 +935,13 @@ namespace WinterCoop.DotaBridge
                         }
                         if (low == "-w" && (num < 640 || num > 3840)) { error = "width_out_of_range_640_3840"; return false; }
                         if (low == "-h" && (num < 480 || num > 2160)) { error = "height_out_of_range_480_2160"; return false; }
-                        if (low == "-netconport" && (num < 1024 || num > 65535)) { error = "netcon_port_out_of_range_1024_65535"; return false; }
+                        if (low == "-netconport")
+                        {
+                            if (num < 1024 || num > 65535) { error = "netcon_port_out_of_range_1024_65535"; return false; }
+                            if (num != netconPort) { error = "netcon_port_override_forbidden"; return false; }
+                        }
                         if (low == "-w") width = num;
                         else if (low == "-h") height = num;
-                        else netconPort = num;
                         i += 2;
                     }
                     else if (low == "+sv_cheats")
@@ -709,7 +958,7 @@ namespace WinterCoop.DotaBridge
                     {
                         if (i + 1 >= extraFlags.Count) { error = "missing_value_for_host_timescale"; return false; }
                         double ts;
-                        if (!double.TryParse(extraFlags[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out ts) || ts < 0.1 || ts > 4.0)
+                        if (!double.TryParse(extraFlags[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out ts) || double.IsNaN(ts) || double.IsInfinity(ts) || ts < 0.1 || ts > 4.0)
                         {
                             error = "host_timescale_out_of_range_0.1_4.0";
                             return false;
