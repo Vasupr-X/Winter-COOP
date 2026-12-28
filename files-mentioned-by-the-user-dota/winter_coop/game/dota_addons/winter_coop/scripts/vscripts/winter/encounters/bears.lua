@@ -152,6 +152,41 @@ function Bears.getHibernationProfile(kind)
  else return H.smallRegen,H.smallWakeDmg end
 end
 
+-- §2.6: Compute the maximum HP a sleeping bear may restore via normal hibernation regen.
+function Bears.computeSleepHealCap(bear,kind)
+ local regen=Bears.getHibernationProfile(kind or (bear and bear.wc))
+ local maxHp=(bear and bear.GetMaxHealth and bear:GetMaxHealth()) or 0
+ local startHp=(bear and bear.wcSleepStartHp) or math.floor(maxHp*(C.hibernation.triggerHpPct/100))
+ local maxGain=regen*(C.hibernation.duration or 10.0)
+ return math.min(maxHp,startHp+maxGain)
+end
+
+-- §2.6: Large Bear Clap wakes sleeping allied bears inside radius and restores their HP up to
+-- (never exceeding) their normal sleep regen cap; NEVER heals awake bears.
+function Bears.wakeSleepingAlliesInClap(caster,clapCenter,radius,foes)
+ local woken=0
+ local list=foes or (E.getEM() and E.getEM().arena and E.getEM().arena.foes) or {}
+ for _,ally in ipairs(list) do
+  if ally~=caster and isBearAlive(ally) and (ally.wc=="bear_small" or ally.wc=="bear_large" or ally.wc=="ursa") then
+   local sleeping=(ally.HasModifier and ally:HasModifier("modifier_wc_bear_hibernation")) or (ally.wcSleeping==true)
+   if sleeping and E.dist2D(clapCenter,E.getPos(ally))<=radius then
+    local capHp=Bears.computeSleepHealCap(ally,ally.wc)
+    local curHp=ally.GetHealth and ally:GetHealth() or 0
+    if curHp<capHp and ally.SetHealth then
+     ally:SetHealth(capHp)
+    end
+    ally.wcSleepHealCap=capHp
+    ally.wcSleeping=false
+    if ally.RemoveModifierByName then
+     pcall(ally.RemoveModifierByName,ally,"modifier_wc_bear_hibernation")
+    end
+    woken=woken+1
+   end
+  end
+ end
+ return woken
+end
+
 -- Pure hibernation state transition check: triggers ONCE at <=15% HP, wakes only on accumulated dmg >= wakeDmg.
 -- Optional 4th arg curHealth guards dead bears (curHealth <= 0 never hibernates, heals, or wakes).
 function Bears.evaluateHibernation(state,hpPct,incomingDmg,curHealth)
@@ -271,6 +306,8 @@ function Bears.castFrontalClap(u,target)
     h:AddNewModifier(u,nil,"modifier_wc_bear_clap_slow",{duration=C.clap.slowDuration})
    end
   end
+  -- §2.6: Wake sleeping allied bears inside Clap radius (healing capped to sleep regen limit; never heals awake bears).
+  Bears.wakeSleepingAlliesInClap(u,clapCenter,C.clap.radius,EM and EM.arena and EM.arena.foes)
   return nil
  end,function(wasCancelled)
   if wasCancelled and not castRec.cleaned then
@@ -454,7 +491,15 @@ function Bears.buildDefinition()
      Bears.setupBear(u,u.wc)
      local st=Bears.runtime.states[u]
      local sleeping=u.HasModifier and u:HasModifier("modifier_wc_bear_hibernation")
-     if not sleeping and u.wcBusy and not hasActiveCastFor(u) then
+     if sleeping then
+      if not u.wcSleepStartHp and u.GetHealth then
+       u.wcSleepStartHp=u:GetHealth()
+       u.wcSleepHealCap=Bears.computeSleepHealCap(u,u.wc)
+      elseif u.wcSleepHealCap and u.GetHealth and u.SetHealth and u:GetHealth()>u.wcSleepHealCap then
+       -- Prevent sleep-heal abuse beyond the configured hibernation cap
+       u:SetHealth(u.wcSleepHealCap)
+      end
+     elseif not sleeping and u.wcBusy and not hasActiveCastFor(u) then
       E.releaseBusy(u,u.wcBusyToken)
      end
      if not E.isAiPaused(u) and not u.wcBusy and not sleeping then

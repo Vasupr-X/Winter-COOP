@@ -21,6 +21,14 @@ HordeAI.DEFAULTS = {
  rangedIdealDist = 520,
  rangedMaxDist = 660,
  kiteHysteresis = 90,
+ -- [TRIAL_PARAM] Dec 28 Design Delta §2.1 (Vhoul & Wolves) and §2.3 (Healer cluster)
+ vhoulKiteTrigger = 250,
+ vhoulRetreatDist = 350,
+ vhoulAttackRange = 550,
+ vhoulKiteHysteresis = 35,
+ wolfPackLeash = 380,
+ wolfCoverSearchRadius = 650,
+ healerClusterRadius = 250,
  casterIdealDist = 620,
  supportOrbitDist = 220,
  cellSize = 300,
@@ -154,6 +162,9 @@ function HordeAI.inferRole(u)
   return "caster"
  elseif k == "troll_healer" or k == "support" or k == "enchanter" then
   return "support"
+ elseif k == "ghost" or k == "wraith" then
+  -- §2.2: Ranged spirits keep collision and do NOT use Vhoul kiting.
+  return "ranged_stand"
  elseif k == "vhoul" or k == "archer" or k == "harpy" or k == "troll_archer" or k == "winged_ranged" then
   return "ranged"
  end
@@ -177,6 +188,7 @@ function HordeAI.new(opts)
   sliceCursor = 0,
   diagnostics = {}, -- [uKey] = last decision summary
   kiting = {}, -- [uKey] = true while backing off to exit hysteresis band
+  wolfLeaders = {}, -- [uKey] = assigned living alpha snapshot key (§2.1)
   overloaded = false,
  }, HordeAI)
 end
@@ -190,6 +202,7 @@ function HordeAI:reset()
  self.sliceCursor = 0
  self.diagnostics = {}
  self.kiting = {}
+ self.wolfLeaders = {}
  self.overloaded = false
 end
 
@@ -487,6 +500,66 @@ local function findNearestHazardEscape(uPos, world, unit)
  return nil
 end
 
+-- §2.1: Small wolves stay grouped around an assigned living Alpha and cleanly reassign when their Alpha dies.
+function HordeAI:assignWolfLeader(unit, world)
+ if not unit or not world or not world.enemies then return nil end
+ local uKey = unitKey(unit)
+ local curKey = self.wolfLeaders[uKey]
+ local uPos = getPos(unit)
+ local aliveCur = nil
+ local bestAlpha, bestKey, bestDist = nil, nil, math.huge
+ for _, e in ipairs(world.enemies) do
+  if e and e.alive and e.kind == "alpha" and isAlive(e.entity) then
+   local ek = unitKey(e.entity or e.entindex)
+   if curKey ~= nil and ek == curKey then
+    aliveCur = e
+   end
+   local d = dist2D(uPos, e.pos or getPos(e.entity))
+   if d < bestDist or (d == bestDist and (bestKey == nil or ek < bestKey)) then
+    bestDist = d
+    bestAlpha = e
+    bestKey = ek
+   end
+  end
+ end
+ if aliveCur then return aliveCur end
+ if bestAlpha then
+  self.wolfLeaders[uKey] = bestKey
+  return bestAlpha
+ end
+ self.wolfLeaders[uKey] = nil
+ return nil
+end
+
+function HordeAI:getWolfLeader(unit)
+ return self.wolfLeaders[unitKey(unit)]
+end
+
+local function findWolfCoverBiasDir(uPos, tPos, world, searchRadius)
+ if not world or not world.enemies then return nil end
+ local sumX, sumY, count = 0, 0, 0
+ local r = searchRadius or 650
+ for _, e in ipairs(world.enemies) do
+  if e and e.alive and (e.kind == "wolf" or e.kind == "alpha") and e.pos then
+   local dToUnit = dist2D(uPos, e.pos)
+   local dToHero = dist2D(tPos, e.pos)
+   if dToUnit <= r and dToHero < dist2D(uPos, tPos) + 180 then
+    sumX = sumX + e.pos.x
+    sumY = sumY + e.pos.y
+    count = count + 1
+   end
+  end
+ end
+ if count == 0 then return nil end
+ local cx, cy = sumX / count, sumY / count
+ -- Retreat behind the wolf pack centroid relative to the hero
+ local dx = cx - (tPos.x or 0)
+ local dy = cy - (tPos.y or 0)
+ local len = math.sqrt(dx * dx + dy * dy)
+ if len < 1 then return nil end
+ return dx / len, dy / len
+end
+
 function HordeAI:decide(unit, target, dist, world)
  if not self.enabled or not isAlive(unit) or not isAlive(target) then return nil end
  if unit.boss then return nil end -- Bosses use BossAI / Author Script
@@ -502,8 +575,33 @@ function HordeAI:decide(unit, target, dist, world)
  local reason = "default"
  local tokenGranted = nil
 
+ -- §2.1: Small wolves follow their assigned living Alpha and adopt its target when alive.
+ local effectiveTarget = target
+ if unit.wc == "wolf" then
+  local leader = self:assignWolfLeader(unit, world)
+  if leader then
+   local lPos = leader.pos or getPos(leader.entity)
+   if leader.target and isAlive(leader.target) then
+    effectiveTarget = leader.target
+    tPos = getPos(effectiveTarget)
+    dist = dist2D(uPos, tPos)
+   end
+   local lDist = dist2D(uPos, lPos)
+   if lDist > (self.cfg.wolfPackLeash or 380) then
+    local hash = 0
+    for i = 1, #uKey do hash = hash + string.byte(uKey, i) end
+    local ang = (hash % 8) * (math.pi * 2 / 8)
+    local dst = { x = (lPos.x or 0) + math.cos(ang) * 140, y = (lPos.y or 0) + math.sin(ang) * 140, z = lPos.z or 0 }
+    if isWalkable(dst) then
+     cmd = { action = "move", pos = toVec(dst) }
+     reason = "wolf_follow_alpha"
+    end
+   end
+  end
+ end
+
  -- Hazard sidestep for non-overloaded ranged/caster/support units
- if not self.overloaded and (role == "ranged" or role == "caster" or role == "support") then
+ if not cmd and not self.overloaded and (role == "ranged" or role == "caster" or role == "support") then
   local esc = findNearestHazardEscape(uPos, world, unit)
   if esc then
    cmd = { action = "move", pos = toVec(esc) }
@@ -513,41 +611,58 @@ function HordeAI:decide(unit, target, dist, world)
 
  if not cmd and role == "melee" then
   if dist <= self.cfg.nearZoneRadius then
-   local slot = self:acquireSlot(unit, target, world, now)
+   local slot = self:acquireSlot(unit, effectiveTarget, world, now)
    if slot then
     local slotDist = dist2D(uPos, slot.pos)
     if slot.ring == "inner" and dist <= self.cfg.innerRingRadius + 48 then
-     cmd = { action = "attack", target = target }
+     cmd = { action = "attack", target = effectiveTarget }
      reason = "slot_inner_attack"
     elseif slotDist > self.cfg.slotMoveTolerance then
      cmd = { action = "move", pos = toVec(slot.pos) }
      reason = "slot_" .. slot.ring .. "_move"
     else
-     cmd = { action = "attack", target = target }
+     cmd = { action = "attack", target = effectiveTarget }
      reason = "slot_hold_attack"
     end
    else
-    cmd = { action = "attack", target = target }
+    cmd = { action = "attack", target = effectiveTarget }
     reason = "slots_full_fallback"
    end
   else
-   -- Far zone: standard Dota pathing
+   -- Far zone: standard Dota pathing (or follow Alpha target when assigned)
    self:releaseSlot(unit)
+   if effectiveTarget ~= target then
+    cmd = { action = "attack", target = effectiveTarget }
+    reason = "wolf_alpha_target"
+   else
+    cmd = nil
+    reason = "far_zone_pathing"
+   end
+  end
+ elseif not cmd and role == "ranged_stand" then
+  -- §2.2: Ranged Ghosts & Wraiths keep collision and NEVER do infinite Vhoul kiting.
+  self.kiting[uKey] = nil
+  local atkR = getUnitAttackRange(unit) or (unit.wc == "wraith" and 520 or 450)
+  if dist <= atkR then
+   cmd = { action = "attack", target = target }
+   reason = "spirit_ranged_hold_attack"
+  else
    cmd = nil
-   reason = "far_zone_pathing"
+   reason = "spirit_ranged_advance"
   end
  elseif not cmd and (role == "ranged" or role == "caster") then
-  local minD = role == "caster" and (self.cfg.casterIdealDist - 140) or self.cfg.rangedMinDist
-  local maxD = role == "caster" and (self.cfg.casterIdealDist + 140) or self.cfg.rangedMaxDist
+  local isVhoul = (unit.wc == "vhoul")
+  local minD = role == "caster" and (self.cfg.casterIdealDist - 140) or (isVhoul and (self.cfg.vhoulKiteTrigger or 250) or self.cfg.rangedMinDist)
+  local maxD = role == "caster" and (self.cfg.casterIdealDist + 140) or (isVhoul and (self.cfg.vhoulAttackRange or 550) or self.cfg.rangedMaxDist)
   local atkR = getUnitAttackRange(unit)
   if atkR and atkR > 0 then
    maxD = math.min(maxD, atkR)
-   if minD > atkR * 0.8 then
+   if not isVhoul and minD > atkR * 0.8 then
     minD = math.max(160, atkR * 0.65)
    end
   end
-  local hyst = self.cfg.kiteHysteresis or 90
-  local kiteStop = math.min(maxD - 20, minD + hyst)
+  local hyst = isVhoul and (self.cfg.vhoulKiteHysteresis or 35) or (self.cfg.kiteHysteresis or 90)
+  local kiteStop = isVhoul and math.min(maxD - 20, self.cfg.vhoulRetreatDist or 350) or math.min(maxD - 20, minD + hyst)
   if kiteStop < minD then kiteStop = minD end
   local isKiting = self.kiting[uKey] == true
   if dist < minD or (isKiting and dist < kiteStop) then
@@ -555,14 +670,26 @@ function HordeAI:decide(unit, target, dist, world)
    local dx = (uPos.x or 0) - (tPos.x or 0)
    local dy = (uPos.y or 0) - (tPos.y or 0)
    local len = math.max(1, math.sqrt(dx * dx + dy * dy))
-   local desiredStep = math.min(240, kiteStop - dist)
+   local dirX, dirY = dx / len, dy / len
+   local usingWolfCover = false
+   if isVhoul then
+    local bx, by = findWolfCoverBiasDir(uPos, tPos, world, self.cfg.wolfCoverSearchRadius or 650)
+    if bx and by then
+     dirX = dirX * 0.45 + bx * 0.55
+     dirY = dirY * 0.45 + by * 0.55
+     local blen = math.max(1e-3, math.sqrt(dirX * dirX + dirY * dirY))
+     dirX, dirY = dirX / blen, dirY / blen
+     usingWolfCover = true
+    end
+   end
+   local desiredStep = math.min(isVhoul and 140 or 240, kiteStop - dist)
    local roomToMax = math.max(0, maxD - dist)
    local step = math.min(desiredStep, roomToMax)
    if step >= 24 then
-    local pt, usedAngle = pickWalkableOffset(uPos, dx / len, dy / len, step, FALLBACK_ANGLES_DEG)
+    local pt, usedAngle = pickWalkableOffset(uPos, dirX, dirY, step, FALLBACK_ANGLES_DEG)
     if pt then
      cmd = { action = "retreat", pos = toVec(pt) }
-     reason = role .. (usedAngle == 0 and "_kite_back" or "_kite_flank")
+     reason = isVhoul and (usingWolfCover and "vhoul_kite_behind_wolves" or "vhoul_kite_back") or (role .. (usedAngle == 0 and "_kite_back" or "_kite_flank"))
     else
      self.kiting[uKey] = nil
      cmd = { action = "attack", target = target }
@@ -615,18 +742,38 @@ function HordeAI:decide(unit, target, dist, world)
    reason = role .. "_advance"
   end
  elseif not cmd and role == "support" then
-  -- Stay near an ally captain or wounded ally when available
-  local anchor = nil
-  local nearby = self:queryNearbyEnemies(uPos, 900)
-  for _, ally in ipairs(nearby) do
-   if ally.entity ~= unit and (ally.category == "captain" or (ally.hpPct or 100) < 75) then
-    anchor = ally
-    break
+  -- §2.3: Move toward the densest wounded ally cluster (matching 250u Voodoo radius) rather than isolated backline.
+  local clusterR = self.cfg.healerClusterRadius or 250
+  local anchor, bestScore, bestDist = nil, 0, math.huge
+  local pool = (world and world.enemies) or self:queryNearbyEnemies(uPos, 900)
+  for _, ally in ipairs(pool) do
+   if ally.entity ~= unit and ally.alive and ally.pos and (ally.hpPct or 100) < 95 then
+    local woundedInR, missingPct = 0, 0
+    for _, other in ipairs(pool) do
+     if other.entity ~= unit and other.alive and other.pos and (other.hpPct or 100) < 95 then
+      if dist2D(ally.pos, other.pos) <= clusterR then
+       woundedInR = woundedInR + 1
+       missingPct = missingPct + (100 - (other.hpPct or 100))
+      end
+     end
+    end
+    local score = woundedInR * 100 + missingPct
+    local d = dist2D(uPos, ally.pos)
+    if score > bestScore or (score == bestScore and d < bestDist) then
+     bestScore = score
+     bestDist = d
+     anchor = ally
+    end
+   end
+  end
+  if not anchor then
+   for _, ally in ipairs(self:queryNearbyEnemies(uPos, 900)) do
+    if ally.entity ~= unit and ally.category == "captain" then anchor = ally break end
    end
   end
   if anchor and dist2D(uPos, anchor.pos) > self.cfg.supportOrbitDist and isWalkable(anchor.pos) then
    cmd = { action = "move", pos = toVec(anchor.pos) }
-   reason = "support_escort_ally"
+   reason = bestScore > 0 and "support_cluster_wounded" or "support_escort_ally"
   elseif dist < 340 then
    local dx = (uPos.x or 0) - (tPos.x or 0)
    local dy = (uPos.y or 0) - (tPos.y or 0)

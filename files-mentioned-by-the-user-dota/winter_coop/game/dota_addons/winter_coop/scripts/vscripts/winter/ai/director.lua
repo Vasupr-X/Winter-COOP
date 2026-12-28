@@ -4,6 +4,7 @@
 -- and R6 §16.4 weighted-random safe-room selection.
 local RNG = require("winter.rng")
 local Trace = require("winter.trace")
+local DensityCfg = require("winter.encounters.density_cfg")
 
 local AIDirector = {}
 AIDirector.__index = AIDirector
@@ -46,6 +47,11 @@ AIDirector.DEFAULTS = {
  hintTTL = 6.0,
  baseWaveCd = 9.5,
  minWaveCd = 6.5,
+ -- [TRIAL_PARAM] Overlapping wave parameters (Dec 28 Design Delta §1)
+ overlappingWaves = DensityCfg.flags.overlappingWavesEnabled,
+ overlapAliveRatio = DensityCfg.overlap.overlapAliveRatio,
+ overlapTimeSec = DensityCfg.overlap.overlapTimeSec,
+ minOverlapGapSec = DensityCfg.overlap.minOverlapGapSec,
  doorCampPenalty = 3.2, -- §16.4 lowers weight of camped doors without making them 0 [П]
  doorMinWeight = 0.15,
  maxLogEntries = 80,
@@ -169,6 +175,7 @@ function AIDirector.new(opts)
   lastTransitionAt = -100,
   lastDecisionAt = -100,
   lastWaveAt = -100,
+  lastWaveSize = 0,
   motif = "pressure",
   motifHistory = {},
   reservations = {}, -- [id] = { id, kind, count, threat, expiresAt, committed }
@@ -189,6 +196,7 @@ function AIDirector:reset()
  self.lastTransitionAt = -100
  self.lastDecisionAt = -100
  self.lastWaveAt = -100
+ self.lastWaveSize = 0
  self.motif = "pressure"
  self.motifHistory = {}
  self.reservations = {}
@@ -539,7 +547,9 @@ local function filterCandidates(self, candidates, ctx, world, now)
  now = finiteOr(now, 0)
  local legal, rejected = {}, {}
  local enc = world.encounter or {}
- local cap = math.max(0, finiteOr((ctx.definition and ctx.definition.cap) or (ctx.runConfig and ctx.runConfig.cap), 64))
+ local act = world.act or enc.act or (ctx.runState and ctx.runState.act) or 1
+ local actProf = DensityCfg.getActProfile(act)
+ local cap = math.max(0, finiteOr(world.liveCap or (ctx.definition and ctx.definition.cap) or (ctx.runConfig and ctx.runConfig.cap), actProf.liveCap))
  local curLoad = math.max(0, finiteOr(world.enemyCount, 0)) + math.max(0, finiteOr(world.pendingCount, 0)) + self:getReservedCount(now)
  local rawTel = world.telemetry or {}
  local sig = deriveTelemetrySignals(self, rawTel)
@@ -547,7 +557,22 @@ local function filterCandidates(self, candidates, ctx, world, now)
  local telReserve = finiteOr(rawTel.teamReserve, 1)
  local baseCd = (self.pacingState == AIDirector.STATES.CREST) and self.cfg.minWaveCd or self.cfg.baseWaveCd
  local waveCd = math.max(self.cfg.minWaveCd * 0.85, baseCd * (1.0 - 0.15 * sig.healSignal))
- local lastWave = finiteOr(self.lastWaveAt, -100)
+ local lastWave = finiteOr(enc.lastWaveAt or self.lastWaveAt, -100)
+ local useOverlap = (self.cfg.overlappingWaves ~= false) and DensityCfg.flags.overlappingWavesEnabled
+ local overlapAllowed = false
+ if useOverlap then
+  overlapAllowed = DensityCfg.shouldTriggerOverlap(act, {
+   now = now,
+   lastWaveAt = lastWave,
+   liveCount = world.enemyCount or 0,
+   pendingCount = (world.pendingCount or 0) + self:getReservedCount(now),
+   lastWaveSize = enc.lastWaveSize or self.lastWaveSize or 0,
+   primarySpawned = (ctx.definition and ctx.definition.useActDensity) and (world.primarySpawned or 0) or nil,
+   liveCap = cap,
+  })
+ end
+ local enforceBudget = ctx.definition and ctx.definition.useActDensity == true
+ local primarySpawned = finiteOr(world.primarySpawned, 0)
 
  for _, c in ipairs(candidates or {}) do
   local why = nil
@@ -558,7 +583,9 @@ local function filterCandidates(self, candidates, ctx, world, now)
     why = "drain_phase_window"
    elseif self.pacingState == AIDirector.STATES.SPACE then
     why = "breathing_space_window"
-   elseif now >= lastWave and (now - lastWave) < waveCd then
+   elseif enforceBudget and primarySpawned + math.max(0, finiteOr(c.count, 0)) > actProf.totalPrimaryMax then
+    why = "primary_budget_exhausted"
+   elseif (not overlapAllowed) and now >= lastWave and (now - lastWave) < waveCd then
     why = "wave_cooldown"
    elseif curLoad + math.max(0, finiteOr(c.count, 0)) > cap then
     why = "cap_exceeded"
@@ -649,6 +676,7 @@ function AIDirector:onEncounterStart(ctx, world)
  self.stateEnteredAt = now
  self.lastDecisionAt = now
  self.lastWaveAt = now
+ self.lastWaveSize = 0
  self._lastObserver = ctx.manager and ctx.manager.world and ctx.manager.world.observer or nil
 
  local def = ctx.definition
@@ -762,6 +790,7 @@ function AIDirector:onTick(ctx, world, dt)
     })
     self:commitReservation(res.id)
     self.lastWaveAt = now
+    self.lastWaveSize = res.count
     execNote = "spawned_" .. tostring(res.count)
    else
     self:cancelReservation(res.id)

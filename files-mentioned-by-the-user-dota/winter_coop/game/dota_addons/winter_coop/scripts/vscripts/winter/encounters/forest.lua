@@ -1,11 +1,13 @@
--- Normal Encounter #9: Forest Encounter (Лесное столкновение — latest approved composition in task §8).
+-- Normal Encounter #9: Forest Encounter (Лесная чаща — Dec 28 Design Delta §2.9).
 -- NO spruces and NO ents (reserved for Boss Treant!).
 -- Composition:
---   1. Pinecones (Шишки, Warpine Raider): normal melee attacks + ONCE per lifetime launches a bouncing pinecone
---      projectile that performs 3 bounces between heroes.
---   2. Mushrooms (Грибы, fungal_lord_shroomthing): larger & stronger than pinecones; on death leaves a 2.0s
---      gas cloud dealing damage and slow like Pudge Rot with exact visual radius match.
---   3. Hoodwink (Captain): launches a bouncing HEALING acorn between allied enemies (NOT damaging Acorn Shot).
+--   1. Pinecones (Шишки, Warpine Raider): normal melee attacks + ONCE per lifetime launches a non-homing
+--      fixed-direction linear bouncing pinecone that continues until the first miss (NO 3-bounce cap!).
+--   2. Mushrooms (Грибы, fungal_lord_shroomthing): ordinary melee creeps with ZERO abilities, visually smaller
+--      than Pinecones (ModelScale 0.78 vs 1.0). EXCLUDED [И]: NO death gas cloud, NO Bushwhack mushroom anchor!
+--   3. Hoodwink (Captain): Acorn Shot bounces heal allied enemies (never heroes) and point-cast spawns a REAL
+--      temporary tree (destroyable by heroes for counterplay). Bushwhack targets heroes near REAL trees only.
+local ArenaCfg=require("winter.arena_cfg")
 local E=require("winter.encounters.common")
 local Registry=require("winter.encounters.registry")
 
@@ -17,81 +19,67 @@ local Forest={
    pool={"pinecone","pinecone","mushroom"},
   },
   pinecone={
-   castRange=680,         -- П/В
-   bounces=3,             -- Утверждено заданием §8: 3 отскока между героями (1 раз за жизнь)
-   bounceRadius=620,      -- П/В
-   projSpeed=760,         -- П/В
-   damage=95,             -- П/В
-   slowDuration=1.5,      -- П/В
-  },
-  mushroom={
-   cloudDuration=2.0,     -- Утверждено заданием §8: газовое облако ровно 2 секунды после смерти
-   cloudRadius=235,       -- П/В: небольшое газовое облако, визуал == фактический радиус
-   cloudDps=65,           -- П/В: урон и замедление по принципу Pudge Rot
-   tickInterval=0.25,
+   castRange=680,          -- П/В
+   bounceRadius=650,       -- [TRIAL_PARAM] поиск следующего героя при отскоке
+   maxLineDistance=1200,   -- [TRIAL_PARAM] предел прямой линии до промаха
+   hitRadius=75,           -- [TRIAL_PARAM] радиус перехвата линейного снаряда героем
+   maxSafetyBounces=32,    -- [TRIAL_PARAM] защита от бесконечного цикла при наложении героев (не лимит 3!)
+   projSpeed=760,          -- П/В
+   damage=95,              -- П/В
+   slowDuration=1.5,       -- П/В
   },
   hoodwink={
-   acornCooldown=8.5,     -- П/В
-   acornCastRange=850,    -- П/В
-   acornBounces=4,        -- П/В: отскакивающий между союзными врагами лечащий жёлудь
-   acornBounceRadius=600, -- П/В
-   acornSpeed=840,        -- П/В
-   acornHeal=185,         -- П/В: лечение союзного врага (не атакующий Acorn Shot!)
+   acornCooldown=8.5,      -- П/В
+   acornCastRange=850,     -- П/В
+   acornBounces=4,         -- П/В: отскакивающий между союзными врагами лечащий жёлудь
+   acornBounceRadius=600,  -- П/В
+   acornSpeed=840,         -- П/В
+   acornHeal=185,          -- П/В: лечение союзного врага (не атакующий Acorn Shot!)
+   treeDuration=20.0,      -- [TRIAL_PARAM] длительность временного настоящего дерева от point-cast Acorn Shot
+   maxTempTrees=4,         -- [TRIAL_PARAM] ограничение временных деревьев от Hoodwink
+   treeModel="models/props_tree/tree_pine_01_heavysnow.vmdl",
+   bushwhackCooldown=11.0, -- [TRIAL_PARAM]
+   bushwhackWindup=0.35,   -- [TRIAL_PARAM]
+   bushwhackCastRange=850, -- [TRIAL_PARAM]
+   bushwhackTreeSearchRadius=275, -- [TRIAL_PARAM]
+   bushwhackRadius=265,    -- [TRIAL_PARAM]
+   bushwhackDamage=110,    -- [TRIAL_PARAM]
+   bushwhackStun=1.6,      -- [TRIAL_PARAM]
   },
   assets={
    units={"npc_winter_pinecone","npc_winter_mushroom","npc_winter_hoodwink"},
+   models={
+    "models/props_tree/tree_pine_01_heavysnow.vmdl",
+   },
    particles={
     -- Patch-7052 VPK paths verified by Coordinator; exact CP/visual layout remains L3-unverified.
-    pineconeProj="particles/neutral_fx/pine_cone_seed_shot_tracking.vpcf",
+    pineconeProj="particles/neutral_fx/pine_cone_seed_shot.vpcf",
     pineconeImpact="particles/neutral_fx/pine_cone_seed_shot.vpcf",
-    rotCloud="particles/units/heroes/hero_pudge/pudge_rot.vpcf",
     acornProj="particles/units/heroes/hero_hoodwink/hoodwink_acorn_shot_tracking.vpcf",
     healBurst="particles/generic_gameplay/generic_lifesteal.vpcf",
+    telegraph="particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
+    -- UNVERIFIED_L3: verify bushwhack VPCF path & CP bindings in local VPK.
+    bushwhack="particles/units/heroes/hero_hoodwink/hoodwink_bushwhack.vpcf",
    },
    soundfiles={
     "soundevents/game_sounds_heroes/game_sounds_hoodwink.vsndevts",
-    "soundevents/game_sounds_heroes/game_sounds_pudge.vsndevts",
     "soundevents/game_sounds_creeps.vsndevts",
    },
    sounds={
     pineconeCast="n_creep_warpine.SeedShot.Cast",
-    rotLoop="Hero_Pudge.Rot",
     acornCast="Hero_Hoodwink.AcornShot.Cast",
     acornBounce="Hero_Hoodwink.AcornShot.Bounce",
+    -- UNVERIFIED_L3: verify soundevents exist in game_sounds_hoodwink.vsndevts.
+    bushwhackCast="Hero_Hoodwink.Bushwhack.Cast",
+    bushwhackTarget="Hero_Hoodwink.Bushwhack.Target",
    },
   },
  },
- runtime={timers={},activeClouds={},activeProjectiles={},hoodNext={},eventTokens={}},
+ runtime={timers={},activeProjectiles={},activeBushwhacks={},tempTrees={},hoodNext={},bushwhackNext={},eventTokens={}},
 }
 
 local C=Forest.cfg
 local SESSION="forest"
-
-local function cleanupCloud(rec,reason)
- if not rec or rec.cleaned then return false end
- rec.cleaned=true
- rec.cleanReason=reason or "cleanup"
- Forest.runtime.activeClouds[rec]=nil
- if rec.cancel then pcall(rec.cancel) rec.cancel=nil end
- -- Stop looping rot sound BEFORE removing soundHost so StopSoundOn receives a live entity handle.
- if rec.soundRec then
-  E.stopTrackedSound(rec.soundRec)
-  rec.soundRec=nil
- elseif rec.soundHost then
-  E.stopSound(C.assets.sounds.rotLoop,rec.soundHost)
- end
- if rec.fx then E.cutParticle(rec.fx,true) rec.fx=nil end
- local EM=rec.manager or E.getEM()
- if rec.hzId and EM and EM.objects then
-  EM:removeHazard(rec.hzId,reason or "cloud_expired")
-  rec.hzId=nil
- end
- if rec.ownsHost and E.isValid(rec.soundHost) and UTIL_Remove then
-  pcall(UTIL_Remove,rec.soundHost)
- end
- rec.soundHost=nil
- return true
-end
 
 local function cleanupProjectile(projRec)
  if not projRec or projRec.cleaned then return false end
@@ -102,29 +90,51 @@ local function cleanupProjectile(projRec)
  return true
 end
 
-local function spawnCloudSoundHost(gp,teamNum,owner)
- local host=nil
- local owns=false
- if CreateUnitByName then
-  local ok,ent=pcall(CreateUnitByName,"npc_dota_thinker",gp,false,nil,nil,teamNum)
-  if ok and E.isValid(ent) then host=ent owns=true end
+local function cleanupBushwhack(rec)
+ if not rec or rec.cleaned then return false end
+ rec.cleaned=true
+ Forest.runtime.activeBushwhacks[rec]=nil
+ if rec.cancel then pcall(rec.cancel) rec.cancel=nil end
+ if rec.teleFx then E.cutParticle(rec.teleFx,true) rec.teleFx=nil end
+end
+
+local function isTreeAlive(tree)
+ if not tree then return false end
+ if tree.IsNull and tree:IsNull() then return false end
+ if tree.IsStanding then
+  local ok,st=pcall(tree.IsStanding,tree)
+  if ok and st==false then return false end
  end
- if not host and SpawnEntityFromTableSynchronous then
-  local ok,ent=pcall(SpawnEntityFromTableSynchronous,"info_target",{origin=gp})
-  if ok and E.isValid(ent) then host=ent owns=true end
+ if tree.alive==false or tree.cut==true then return false end
+ return true
+end
+
+local function removeTreeRec(rec)
+ if not rec or rec.removed then return end
+ rec.removed=true
+ if rec.entity and isTreeAlive(rec.entity) then
+  if rec.entity.CutDown then pcall(rec.entity.CutDown,rec.entity,-1)
+  elseif UTIL_Remove then pcall(UTIL_Remove,rec.entity) end
  end
- if not host and E.isValid(owner) then
-  host=owner
-  owns=false
+ rec.entity=nil
+end
+
+local function pruneTempTrees(now)
+ local list=Forest.runtime.tempTrees
+ for i=#list,1,-1 do
+  local rec=list[i]
+  if not rec or rec.removed or not isTreeAlive(rec.entity) or (rec.expiresAt and now>=rec.expiresAt) then
+   removeTreeRec(rec)
+   table.remove(list,i)
+  end
  end
- return host,owns
 end
 
 -- =========================================================================
 -- Pure / Testable Core Mechanics
 -- =========================================================================
 
--- Compute bouncing targets sequence (up to maxBounces hops after initial target, avoiding immediate self-rebounce).
+-- Compute nearest next target (avoiding immediate self-rebounce).
 function Forest.pickNextBounceTarget(currentTarget,candidates,bounceRadius)
  local origin=E.getPos(currentTarget)
  local best,bestD=nil,bounceRadius or 600
@@ -137,17 +147,182 @@ function Forest.pickNextBounceTarget(currentTarget,candidates,bounceRadius)
  return best
 end
 
+-- §2.9: Lock a fixed non-homing linear direction toward another living hero at bounce time.
+-- Returns { x = dx, y = dy, target = hero } or nil if no other hero is in bounceRadius.
+function Forest.pickLinearBounceDirection(fromPos,currentHitHero,candidates,bounceRadius)
+ local best,bestD=nil,bounceRadius or (C.pinecone.bounceRadius or 650)
+ for _,u in ipairs(candidates or {}) do
+  if u~=currentHitHero and E.isAlive(u) then
+   local d=E.dist2D(fromPos,E.getPos(u))
+   if d<=bestD and d>=1 then
+    bestD=d
+    best=u
+   end
+  end
+ end
+ if not best then return nil end
+ local dir=E.flatDir(fromPos,E.getPos(best))
+ return {x=dir.x,y=dir.y,target=best}
+end
+
+-- §2.9: Locate a REAL living tree near hero (NEVER uses mushrooms as anchors!).
+function Forest.findRealTreeNearHero(hero,searchRadius,tempTreesOverride)
+ if not E.isAlive(hero) then return nil,nil end
+ local hPos=E.getPos(hero)
+ local r=searchRadius or (C.hoodwink.bushwhackTreeSearchRadius or 275)
+ local bestTree,bestPos,bestD=nil,nil,r
+ local tempList=tempTreesOverride or Forest.runtime.tempTrees or {}
+ for _,rec in ipairs(tempList) do
+  local tEnt=rec and (rec.entity or rec)
+  if isTreeAlive(tEnt) then
+   local tp=rec.pos or E.getPos(tEnt)
+   local d=E.dist2D(hPos,tp)
+   if d<=bestD then
+    bestD=d
+    bestTree=tEnt
+    bestPos=tp
+   end
+  end
+ end
+ if not bestTree and GridNav and GridNav.GetAllTreesAroundPoint then
+  local ok,trees=pcall(GridNav.GetAllTreesAroundPoint,GridNav,E.toVector(hPos),r,false)
+  if ok and type(trees)=="table" then
+   for _,tEnt in ipairs(trees) do
+    if isTreeAlive(tEnt) then
+     local tp=E.getPos(tEnt)
+     local d=E.dist2D(hPos,tp)
+     if d<=bestD then
+      bestD=d
+      bestTree=tEnt
+      bestPos=tp
+     end
+    end
+   end
+  end
+ end
+ return bestTree,bestPos
+end
+
 -- =========================================================================
--- Runtime Abilities: Pinecone 3-Bounce Shot, Mushroom 2s Rot Cloud, Hoodwink Healing Acorn
+-- Runtime Abilities: Pinecone Linear Non-Homing Bounce, Hoodwink Temp Tree + Healing Acorn + Bushwhack
 -- =========================================================================
 
+function Forest.spawnTempTree(pos,duration)
+ local EM=E.getEM()
+ local center=(EM and EM.arena and EM.arena.center) or nil
+ local gp=E.groundPos(ArenaCfg.clampPointToCourt(center,pos),nil)
+ local dur=duration or (C.hoodwink.treeDuration or 20.0)
+ local now=E.now()
+ pruneTempTrees(now)
+ while #Forest.runtime.tempTrees>=(C.hoodwink.maxTempTrees or 4) do
+  local oldest=table.remove(Forest.runtime.tempTrees,1)
+  removeTreeRec(oldest)
+ end
+ local ent=nil
+ if CreateTempTreeWithModel then
+  local ok,t=pcall(CreateTempTreeWithModel,gp,dur,C.hoodwink.treeModel)
+  if ok and t then ent=t end
+ end
+ if not ent and CreateTempTree then
+  local ok,t=pcall(CreateTempTree,gp,dur)
+  if ok and t then ent=t end
+ end
+ if not ent then return nil end
+ local rec={entity=ent,pos={x=gp.x or 0,y=gp.y or 0,z=gp.z or 0},createdAt=now,expiresAt=now+dur,removed=false}
+ Forest.runtime.tempTrees[#Forest.runtime.tempTrees+1]=rec
+ return rec
+end
+
+-- Non-homing fixed-direction linear projectile for Pinecone (§2.9: continues straight until first miss).
+local function launchLinearPinecone(fromPos,dirX,dirY,ignoreHero,caster,teamNum,bounceCount,onChainEnd)
+ local startPos=E.toVector({x=fromPos.x or 0,y=fromPos.y or 0,z=(fromPos.z or 0)+65})
+ local speed=C.pinecone.projSpeed or 760
+ local maxDist=C.pinecone.maxLineDistance or 1200
+ local hitR=C.pinecone.hitRadius or 75
+ local EM=E.getEM()
+ local center=(EM and EM.arena and EM.arena.center) or {x=0,y=0}
+ local courtLim=ArenaCfg.courtLimit()
+ local fx=E.createParticle(C.assets.particles.pineconeProj,startPos,nil,nil,SESSION)
+ local projRec={
+  fx=fx,
+  dir={x=dirX,y=dirY},
+  pos={x=startPos.x or 0,y=startPos.y or 0,z=startPos.z or 0},
+  traveled=0,
+  bounceCount=bounceCount or 0,
+  cleaned=false,
+  cancel=nil,
+ }
+ Forest.runtime.activeProjectiles[projRec]=true
+ if fx and ParticleManager then
+  ParticleManager:SetParticleControl(fx,0,startPos)
+  ParticleManager:SetParticleControl(fx,1,E.toVector({x=startPos.x+dirX*maxDist,y=startPos.y+dirY*maxDist,z=startPos.z}))
+ end
+
+ projRec.cancel=E.scheduleTimer(Forest.runtime.timers,0.03,function()
+  if projRec.cleaned then return nil end
+  local step=speed*0.03
+  local nx=projRec.pos.x+dirX*step
+  local ny=projRec.pos.y+dirY*step
+  projRec.pos={x=nx,y=ny,z=projRec.pos.z}
+  projRec.traveled=projRec.traveled+step
+  if projRec.fx and ParticleManager then
+   ParticleManager:SetParticleControl(projRec.fx,0,E.toVector(projRec.pos))
+  end
+  -- Check linear interception against opposing heroes (direction NEVER changes mid-flight!).
+  local heroes=E.findOpposingHeroes(teamNum,E.toVector(projRec.pos),hitR)
+  local hitHero=nil
+  local bestD=hitR
+  for _,h in ipairs(heroes) do
+   if h~=ignoreHero and E.isAlive(h) then
+    local d=E.dist2D(projRec.pos,E.getPos(h))
+    if d<=bestD then bestD=d hitHero=h end
+   end
+  end
+  if hitHero then
+   local hitPos=E.getPos(hitHero)
+   cleanupProjectile(projRec)
+   E.popParticle(C.assets.particles.pineconeImpact,hitPos,hitHero,90)
+   E.playSound(C.assets.sounds.acornBounce,hitHero,hitPos)
+   local attacker=(E.isValid(caster) and caster) or hitHero
+   if ApplyDamage then
+    ApplyDamage({victim=hitHero,attacker=attacker,damage=C.pinecone.damage,damage_type=DAMAGE_TYPE_MAGICAL})
+   end
+   if E.isAlive(hitHero) and hitHero.AddNewModifier then
+    -- Reuse existing linked slow modifier (modifier_wc_mushroom_rot_slow is linked in normal_modifiers.lua).
+    hitHero:AddNewModifier((E.isValid(caster) and caster) or nil,nil,"modifier_wc_mushroom_rot_slow",{duration=C.pinecone.slowDuration})
+   end
+   -- Chain continues until first miss (no 3-bounce cap; safety limit guards stacked-hero infinite loops).
+   if (bounceCount or 0)<(C.pinecone.maxSafetyBounces or 32) then
+    local allHeroes=E.findOpposingHeroes(teamNum,E.toVector(hitPos),C.pinecone.bounceRadius)
+    local nextDir=Forest.pickLinearBounceDirection(hitPos,hitHero,allHeroes,C.pinecone.bounceRadius)
+    if nextDir then
+     launchLinearPinecone(hitPos,nextDir.x,nextDir.y,hitHero,caster,teamNum,(bounceCount or 0)+1,onChainEnd)
+     return nil
+    end
+   end
+   if onChainEnd then pcall(onChainEnd,"no_next_target",bounceCount or 0) end
+   return nil
+  end
+  -- Miss condition: exceeded max linear travel distance or left arena court bounds.
+  local outOfCourt=math.abs(nx-(center.x or 0))>courtLim or math.abs(ny-(center.y or 0))>courtLim
+  if projRec.traveled>=maxDist or outOfCourt then
+   cleanupProjectile(projRec)
+   if onChainEnd then pcall(onChainEnd,outOfCourt and "out_of_court" or "miss",bounceCount or 0) end
+   return nil
+  end
+  return 0.03
+ end,function()
+  cleanupProjectile(projRec)
+ end,SESSION)
+ return projRec
+end
+
+-- Tracking visual helper solely for Hoodwink healing acorn bounces between allied enemies.
 local function launchBouncingVisual(fromPos,targetUnit,speed,particlePath,onArrive)
  local startPos=E.toVector({x=fromPos.x or 0,y=fromPos.y or 0,z=(fromPos.z or 0)+65})
  local tpInit=E.getPos(targetUnit)
  local initDst=E.toVector({x=tpInit.x or 0,y=tpInit.y or 0,z=(tpInit.z or 0)+65})
  local fx=E.createParticle(particlePath,startPos,nil,nil,SESSION)
- -- vpcf_raw_meta_s2v.json confirms CP1 uses C_OP_AttractToControlPoint on both pinecone & acorn tracking VPCFs.
- -- Exact CP2/CP3/CP7 semantics remain L3-unverified.
  if fx and ParticleManager then
   ParticleManager:SetParticleControl(fx,1,initDst)
   ParticleManager:SetParticleControl(fx,2,E.toVector({x=speed,y=0,z=0}))
@@ -180,7 +355,7 @@ local function launchBouncingVisual(fromPos,targetUnit,speed,particlePath,onArri
  end,SESSION)
 end
 
--- Pinecone: ONCE per lifetime launches bouncing pinecone that does 3 bounces between heroes (task §8).
+-- Pinecone (§2.9): ONCE per lifetime launches a non-homing fixed-direction linear pinecone bouncing until first miss.
 function Forest.castPineconeBounce(caster,initialHero,ignoreOnceFlag)
  if not E.isAlive(caster) then return false,"Шишка мертва" end
  if caster.wcPineconeShotUsed and not ignoreOnceFlag then
@@ -191,105 +366,26 @@ function Forest.castPineconeBounce(caster,initialHero,ignoreOnceFlag)
  if not target then return false,"Нет героя в радиусе броска шишки" end
 
  caster.wcPineconeShotUsed=true
+ local origin=E.getPos(caster)
+ local dir=E.flatDir(origin,E.getPos(target))
  if caster.FaceTowards then caster:FaceTowards(E.toVector(E.getPos(target))) end
  if caster.StartGesture then pcall(function() caster:StartGesture(ACT_DOTA_CAST_ABILITY_1) end) end
- E.playSound(C.assets.sounds.pineconeCast,caster,E.getPos(caster))
+ E.playSound(C.assets.sounds.pineconeCast,caster,origin)
 
- local function hop(fromPos,curTarget,bouncesLeft)
-  launchBouncingVisual(fromPos,curTarget,C.pinecone.projSpeed,C.assets.particles.pineconeProj,function(hitHero,hitPos)
-   if not E.isAlive(hitHero) then return end
-   E.popParticle(C.assets.particles.pineconeImpact,hitPos,hitHero,90)
-   E.playSound(C.assets.sounds.acornBounce,hitHero,hitPos)
-   if ApplyDamage then
-    ApplyDamage({victim=hitHero,attacker=(E.isValid(caster) and caster) or hitHero,damage=C.pinecone.damage,damage_type=DAMAGE_TYPE_MAGICAL})
-   end
-   if E.isAlive(hitHero) and hitHero.AddNewModifier then
-    hitHero:AddNewModifier((E.isValid(caster) and caster) or nil,nil,"modifier_wc_mushroom_rot_slow",{duration=C.pinecone.slowDuration})
-   end
-   if bouncesLeft>0 then
-    local heroes=E.findOpposingHeroes(teamNum,hitPos,C.pinecone.bounceRadius)
-    local nextTarget=Forest.pickNextBounceTarget(hitHero,heroes,C.pinecone.bounceRadius)
-    if nextTarget then
-     hop(hitPos,nextTarget,bouncesLeft-1)
-    end
-   end
-  end)
- end
- hop(E.getPos(caster),target,C.pinecone.bounces)
- return true,"Шишка выпустила отскакивающий снаряд (3 отскока)"
+ local projRec=launchLinearPinecone(origin,dir.x,dir.y,nil,caster,teamNum,0)
+ return true,"Шишка выпустила линейный отскакивающий снаряд (до первого промаха)",projRec
 end
 
--- Mushroom: 2.0-second Pudge-Rot-like gas cloud on death (task §8).
--- Looping Hero_Pudge.Rot sound is ALWAYS bound to a thinker/unit host (NEVER unstopped world audio!)
--- and explicitly stopped via StopSoundOn on expiry, caster death (if spawned from living caster), and cleanup.
-function Forest.spawnMushroomCloud(pos,owner)
- local gp=E.groundPos(pos,nil)
- local r=C.mushroom.cloudRadius
- local dur=C.mushroom.cloudDuration
- local endsAt=E.now()+dur
- local teamNum=(E.isValid(owner) and owner.GetTeamNumber and owner:GetTeamNumber()) or DOTA_TEAM_BADGUYS
- local ownerWasAlive=E.isAlive(owner)
- local soundHost,ownsHost=spawnCloudSoundHost(gp,teamNum,owner)
- local fx=E.createParticle(C.assets.particles.rotCloud,gp,ownsHost and soundHost or nil,r,SESSION)
- if fx and ParticleManager then ParticleManager:SetParticleControl(fx,1,Vector(r,1,r)) end
- local soundRec=nil
- if soundHost then
-  soundRec=E.playSound(C.assets.sounds.rotLoop,soundHost,nil,SESSION,true)
- end
-
- local EM=E.getEM()
- local hzId=nil
- if EM and EM.objects then
-  local hz=EM:registerHazard({
-   kind="mushroom_rot_cloud",shape="circle",pos=gp,radius=r,owner=owner,
-   expiresAt=endsAt,dps=C.mushroom.cloudDps,severity=2,telegraph=false,tags={"forest","mushroom_rot"},
-  })
-  if hz then hzId=hz.id end
- end
- local tickDmg=C.mushroom.cloudDps*C.mushroom.tickInterval
- local cloudRec={
-  owner=owner,
-  ownerWasAlive=ownerWasAlive,
-  soundHost=soundHost,
-  ownsHost=ownsHost,
-  soundRec=soundRec,
-  fx=fx,
-  hzId=hzId,
-  manager=EM,
-  endsAt=endsAt,
-  cleaned=false,
-  cancel=nil,
- }
- Forest.runtime.activeClouds[cloudRec]=true
-
- cloudRec.cancel=E.scheduleTimer(Forest.runtime.timers,C.mushroom.tickInterval,function()
-  if cloudRec.cleaned then return nil end
-  if (cloudRec.soundHost and not E.isValid(cloudRec.soundHost))
-   or (cloudRec.ownerWasAlive and not E.isAlive(cloudRec.owner))
-   or E.now()>=endsAt then
-   cleanupCloud(cloudRec,cloudRec.ownerWasAlive and not E.isAlive(cloudRec.owner) and "caster_dead" or "cloud_expired")
-   return nil
-  end
-  for _,h in ipairs(E.findOpposingHeroes(teamNum,gp,r)) do
-   if ApplyDamage then ApplyDamage({victim=h,attacker=(E.isValid(owner) and owner) or h,damage=tickDmg,damage_type=DAMAGE_TYPE_MAGICAL}) end
-   if E.isAlive(h) and h.AddNewModifier then
-    h:AddNewModifier((E.isValid(owner) and owner) or nil,nil,"modifier_wc_mushroom_rot_slow",{duration=C.mushroom.tickInterval+0.25})
-   end
-  end
-  return C.mushroom.tickInterval
- end,function(wasCancelled)
-  if wasCancelled and not cloudRec.cleaned then
-   cleanupCloud(cloudRec,"cloud_cancelled")
-  end
- end,SESSION)
- return true,"Создано газовое облако гриба (2.0 с, R="..r..")",cloudRec
-end
-
--- Captain Hoodwink: bouncing HEALING acorn between allied enemies (NOT damaging Acorn Shot, task §8).
-function Forest.castHealingAcorn(hoodwink)
+-- Captain Hoodwink (§2.9): Acorn Shot bounces heal allied enemies (never heroes);
+-- point-cast spawns a real temporary tree (destroyable by heroes).
+function Forest.castHealingAcorn(hoodwink,pointPos)
  if not E.isAlive(hoodwink) then return false,"Hoodwink мертва" end
  local teamNum=hoodwink.GetTeamNumber and hoodwink:GetTeamNumber() or DOTA_TEAM_BADGUYS
  local origin=E.getPos(hoodwink)
+ local spawnedTree=nil
+ if pointPos and pointPos.x then
+  spawnedTree=Forest.spawnTempTree(pointPos,C.hoodwink.treeDuration)
+ end
 
  local function findAllies(center,radius)
   local out={}
@@ -300,7 +396,8 @@ function Forest.castHealingAcorn(hoodwink)
   return out
  end
 
- local allies=findAllies(origin,C.hoodwink.acornCastRange)
+ local searchOrigin=(pointPos and pointPos.x) and pointPos or origin
+ local allies=findAllies(searchOrigin,C.hoodwink.acornCastRange)
  local firstTarget=nil
  local lowestPct=101
  for _,a in ipairs(allies) do
@@ -327,21 +424,72 @@ function Forest.castHealingAcorn(hoodwink)
   end)
  end
  hopHeal(origin,firstTarget,C.hoodwink.acornBounces)
- return true,"Hoodwink запустила лечащий жёлудь (до "..C.hoodwink.acornBounces.." отскоков)"
+ return true,spawnedTree and "Hoodwink создала дерево и запустила лечащий жёлудь" or ("Hoodwink запустила лечащий жёлудь (до "..C.hoodwink.acornBounces.." отскоков)"),spawnedTree
+end
+
+-- Captain Hoodwink (§2.9): Bushwhack targets heroes near REAL trees only (never mushrooms).
+function Forest.castBushwhack(hoodwink,targetHero)
+ if not E.isAlive(hoodwink) then return false,"Hoodwink мертва" end
+ pruneTempTrees(E.now())
+ local hero=E.isAlive(targetHero) and targetHero or E.findNearestHero(hoodwink,C.hoodwink.bushwhackCastRange)
+ if not hero then return false,"Нет цели для Bushwhack" end
+ local tree,treePos=Forest.findRealTreeNearHero(hero,C.hoodwink.bushwhackTreeSearchRadius)
+ if not tree then return false,"Рядом с героем нет настоящего дерева для Bushwhack" end
+
+ if hoodwink.FaceTowards then hoodwink:FaceTowards(E.toVector(treePos)) end
+ if hoodwink.StartGesture then pcall(function() hoodwink:StartGesture(ACT_DOTA_CAST_ABILITY_2) end) end
+ E.playSound(C.assets.sounds.bushwhackCast,hoodwink,treePos)
+ local rec={
+  owner=hoodwink,
+  tree=tree,
+  pos=treePos,
+  teleFx=E.createParticle(C.assets.particles.telegraph,treePos,nil,C.hoodwink.bushwhackRadius,SESSION),
+  cleaned=false,
+  cancel=nil,
+ }
+ Forest.runtime.activeBushwhacks[rec]=true
+ local triggerAt=E.now()+(C.hoodwink.bushwhackWindup or 0.35)
+ local teamNum=hoodwink.GetTeamNumber and hoodwink:GetTeamNumber() or DOTA_TEAM_BADGUYS
+ rec.cancel=E.scheduleTimer(Forest.runtime.timers,0.05,function()
+  if rec.cleaned then return nil end
+  if not E.isAlive(hoodwink) or not isTreeAlive(tree) then
+   cleanupBushwhack(rec)
+   return nil
+  end
+  if E.now()<triggerAt then return 0.05 end
+  cleanupBushwhack(rec)
+  E.popParticle(C.assets.particles.bushwhack,treePos,nil,C.hoodwink.bushwhackRadius)
+  E.playSound(C.assets.sounds.bushwhackTarget,nil,treePos)
+  for _,h in ipairs(E.findOpposingHeroes(teamNum,E.toVector(treePos),C.hoodwink.bushwhackRadius)) do
+   if ApplyDamage then ApplyDamage({victim=h,attacker=hoodwink,damage=C.hoodwink.bushwhackDamage,damage_type=DAMAGE_TYPE_MAGICAL}) end
+   if E.isAlive(h) and h.AddNewModifier then
+    h:AddNewModifier(hoodwink,nil,"modifier_stunned",{duration=C.hoodwink.bushwhackStun})
+   end
+  end
+  return nil
+ end,function()
+  cleanupBushwhack(rec)
+ end,SESSION)
+ return true,"Hoodwink применила Bushwhack у настоящего дерева",rec
 end
 
 function Forest.clearAll()
- local clouds={}
- for rec in pairs(Forest.runtime.activeClouds) do clouds[#clouds+1]=rec end
- for i=1,#clouds do cleanupCloud(clouds[i],"clear_all") end
- Forest.runtime.activeClouds={}
  local projs={}
  for rec in pairs(Forest.runtime.activeProjectiles) do projs[#projs+1]=rec end
  for i=1,#projs do cleanupProjectile(projs[i]) end
  Forest.runtime.activeProjectiles={}
+ local bws={}
+ for rec in pairs(Forest.runtime.activeBushwhacks) do bws[#bws+1]=rec end
+ for i=1,#bws do cleanupBushwhack(bws[i]) end
+ Forest.runtime.activeBushwhacks={}
+ for i=#Forest.runtime.tempTrees,1,-1 do
+  removeTreeRec(Forest.runtime.tempTrees[i])
+ end
+ Forest.runtime.tempTrees={}
  E.cancelBucket(Forest.runtime.timers)
  E.clearSession(SESSION,true)
  Forest.runtime.hoodNext={}
+ Forest.runtime.bushwhackNext={}
  local EM=E.getEM()
  if EM and EM.events then
   for _,rec in ipairs(Forest.runtime.eventTokens) do EM.events:off(rec.kind,rec.token) end
@@ -364,15 +512,9 @@ function Forest.buildDefinition()
     local d=ev.data or {}
     if d.unit then
      Forest.runtime.hoodNext[d.unit]=nil
-     local clouds={}
-     for rec in pairs(Forest.runtime.activeClouds) do
-      if rec.ownerWasAlive and rec.owner==d.unit then clouds[#clouds+1]=rec end
-     end
-     for i=1,#clouds do cleanupCloud(clouds[i],"caster_dead") end
+     Forest.runtime.bushwhackNext[d.unit]=nil
     end
-    if d.kind=="mushroom" and d.unit then
-     Forest.spawnMushroomCloud(E.getPos(d.unit),d.unit)
-    end
+    -- §2.9 [И]: Mushroom death cloud is EXCLUDED — mushrooms are plain melee creeps with zero abilities.
    end)
    Forest.runtime.eventTokens[#Forest.runtime.eventTokens+1]={kind="unit_died",token=tok}
 
@@ -382,27 +524,33 @@ function Forest.buildDefinition()
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()
-   local clouds={}
-   for rec in pairs(Forest.runtime.activeClouds) do clouds[#clouds+1]=rec end
-   for i=1,#clouds do
-    local rec=clouds[i]
-    if (rec.ownerWasAlive and not E.isAlive(rec.owner)) or t>=rec.endsAt then
-     cleanupCloud(rec,rec.ownerWasAlive and not E.isAlive(rec.owner) and "caster_dead_tick" or "cloud_expired_tick")
-    end
-   end
+   pruneTempTrees(t)
    local deadHoods={}
    for hu in pairs(Forest.runtime.hoodNext) do
     if not E.isAlive(hu) then deadHoods[#deadHoods+1]=hu end
    end
-   for i=1,#deadHoods do Forest.runtime.hoodNext[deadHoods[i]]=nil end
+   for i=1,#deadHoods do
+    Forest.runtime.hoodNext[deadHoods[i]]=nil
+    Forest.runtime.bushwhackNext[deadHoods[i]]=nil
+   end
    for _,u in ipairs((manager.arena and manager.arena.foes) or {}) do
     if E.isAlive(u) and not E.isAiPaused(u) then
      if u.wc=="pinecone" and not u.wcPineconeShotUsed then
       local h,d=E.findNearestHero(u,C.pinecone.castRange)
       if h and d<=C.pinecone.castRange then Forest.castPineconeBounce(u,h,false) end
-     elseif u.wc=="hoodwink" and t>=(Forest.runtime.hoodNext[u] or 0) then
-      Forest.runtime.hoodNext[u]=t+C.hoodwink.acornCooldown
-      Forest.castHealingAcorn(u)
+     elseif u.wc=="hoodwink" then
+      if t>=(Forest.runtime.hoodNext[u] or 0) then
+       Forest.runtime.hoodNext[u]=t+C.hoodwink.acornCooldown
+       local targetHero=E.findNearestHero(u,C.hoodwink.acornCastRange)
+       local pointPos=targetHero and (#Forest.runtime.tempTrees<(C.hoodwink.maxTempTrees or 4)) and E.getPos(targetHero) or nil
+       Forest.castHealingAcorn(u,pointPos)
+      elseif t>=(Forest.runtime.bushwhackNext[u] or 0) then
+       local h=E.findNearestHero(u,C.hoodwink.bushwhackCastRange)
+       if h and Forest.findRealTreeNearHero(h,C.hoodwink.bushwhackTreeSearchRadius) then
+        Forest.runtime.bushwhackNext[u]=t+C.hoodwink.bushwhackCooldown
+        Forest.castBushwhack(u,h)
+       end
+      end
      end
     end
    end
@@ -415,15 +563,17 @@ function Forest.registerTestTools(TT)
  if not TT then return end
  TT:registerUnit({
   kind="pinecone",unitName="npc_winter_pinecone",title="Шишка (Warpine)",encounterId="forest",category="ordinary",
-  abilities={{id="seed_bounce",label="Отскакивающая шишка (3 отскока)",run=function(u,ctx) return Forest.castPineconeBounce(u,ctx.hero,true) end}},
+  abilities={{id="seed_bounce",label="Линейная шишка (до промаха)",run=function(u,ctx) return Forest.castPineconeBounce(u,ctx.hero,true) end}},
  })
  TT:registerUnit({
-  kind="mushroom",unitName="npc_winter_mushroom",title="Гриб (облако после смерти)",encounterId="forest",category="medium",
-  abilities={{id="rot_cloud",label="Вызвать газовое облако (2 с)",run=function(u) return Forest.spawnMushroomCloud(E.getPos(u),u) end}},
+  kind="mushroom",unitName="npc_winter_mushroom",title="Гриб (обычный крип без способностей)",encounterId="forest",category="ordinary",
  })
  TT:registerUnit({
-  kind="hoodwink",unitName="npc_winter_hoodwink",title="Капитан Hoodwink (Лечащий жёлудь)",encounterId="forest",category="captain",
-  abilities={{id="heal_acorn",label="Лечащий жёлудь (отскоки по союзникам)",run=function(u) return Forest.castHealingAcorn(u) end}},
+  kind="hoodwink",unitName="npc_winter_hoodwink",title="Капитан Hoodwink (Жёлудь + дерево + Bushwhack)",encounterId="forest",category="captain",
+  abilities={
+   {id="heal_acorn",label="Лечащий жёлудь (с деревом)",run=function(u,ctx) return Forest.castHealingAcorn(u,ctx.hero and E.getPos(ctx.hero)) end},
+   {id="bushwhack",label="Bushwhack (возле дерева)",run=function(u,ctx) return Forest.castBushwhack(u,ctx.hero) end},
+  },
  })
  TT:registerProvider({
   id="forest",title=C.encounter.title,category="encounters",kind="encounter",
@@ -434,9 +584,9 @@ function Forest.registerTestTools(TT)
    {id="forest.spawn_pinecone",label="Создать шишку",params={{name="count",type="number",default=1,min=1,max=10}},run=function(ctx,p) return ctx.tools:execute(ctx.playerId,"unit.spawn",{kind="pinecone",side="enemy",count=p.count or 1}) end},
    {id="forest.spawn_mushroom",label="Создать гриб",params={{name="count",type="number",default=1,min=1,max=10}},run=function(ctx,p) return ctx.tools:execute(ctx.playerId,"unit.spawn",{kind="mushroom",side="enemy",count=p.count or 1}) end},
    {id="forest.spawn_hoodwink",label="Создать капитана Hoodwink",params={{name="count",type="number",default=1,min=1,max=2}},run=function(ctx,p) return ctx.tools:execute(ctx.playerId,"unit.spawn",{kind="hoodwink",side="enemy",count=p.count or 1}) end},
-   {id="forest.cast_pinecone_shot",label="Шишка: бросок с 3 отскоками",isAvailable=function(ctx) return E.findUnitByKind(ctx,"pinecone")~=nil end,run=function(ctx) return Forest.castPineconeBounce(E.findUnitByKind(ctx,"pinecone"),ctx.hero,true) end},
-   {id="forest.trigger_mushroom_cloud",label="Гриб: газовое облако (2 с)",isAvailable=function(ctx) return E.findUnitByKind(ctx,"mushroom")~=nil end,run=function(ctx) local m=E.findUnitByKind(ctx,"mushroom") return Forest.spawnMushroomCloud(E.getPos(m),m) end},
-   {id="forest.cast_healing_acorn",label="Hoodwink: лечащий жёлудь",isAvailable=function(ctx) return E.findUnitByKind(ctx,"hoodwink")~=nil end,run=function(ctx) return Forest.castHealingAcorn(E.findUnitByKind(ctx,"hoodwink")) end},
+   {id="forest.cast_pinecone_shot",label="Шишка: линейный бросок до промаха",isAvailable=function(ctx) return E.findUnitByKind(ctx,"pinecone")~=nil end,run=function(ctx) return Forest.castPineconeBounce(E.findUnitByKind(ctx,"pinecone"),ctx.hero,true) end},
+   {id="forest.cast_healing_acorn",label="Hoodwink: лечащий жёлудь + дерево",isAvailable=function(ctx) return E.findUnitByKind(ctx,"hoodwink")~=nil end,run=function(ctx) return Forest.castHealingAcorn(E.findUnitByKind(ctx,"hoodwink"),ctx.hero and E.getPos(ctx.hero)) end},
+   {id="forest.cast_bushwhack",label="Hoodwink: Bushwhack у дерева",isAvailable=function(ctx) return E.findUnitByKind(ctx,"hoodwink")~=nil end,run=function(ctx) return Forest.castBushwhack(E.findUnitByKind(ctx,"hoodwink"),ctx.hero) end},
    {id="forest.clear_all",label="Очистить Лесное столкновение",run=function(ctx) Forest.clearAll() return ctx.tools:execute(ctx.playerId,"encounter.clear",{}) end},
   },
  })
@@ -444,6 +594,7 @@ end
 
 function Forest.precache(ctx)
  for _,u in ipairs(C.assets.units) do PrecacheUnitByNameSync(u,ctx) end
+ for _,m in ipairs(C.assets.models) do PrecacheResource("model",m,ctx) end
  for _,p in pairs(C.assets.particles) do PrecacheResource("particle",p,ctx) end
  for _,s in ipairs(C.assets.soundfiles) do PrecacheResource("soundfile",s,ctx) end
 end
