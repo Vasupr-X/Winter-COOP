@@ -41,6 +41,8 @@ Mirror.CFG = {
  selfBuffEnemyProximity = 1200,
  woundedAllyHpPct = 50,
  peelHpPct = 42,
+ antiExploitScanStashAndGround = true, -- [TRIAL_PARAM] Dec 28 Delta §3.8: scan stash 9..14 + owned ground drops
+ antiExploitGroundScanRadius = 6200, -- [TRIAL_PARAM] covers full +/-6144 map (prep room + arena)
 }
 
 -- Safe copy exclusion rules for build snapshots:
@@ -1054,11 +1056,78 @@ function Mirror.precache(ctx)
  return true
 end
 
+local function isItemOwnedByHero(phys, item, hero, playerId)
+ if not item or (item.IsNull and item:IsNull()) then return false end
+ if item.GetPurchaser then
+  local okP, purchaser = pcall(item.GetPurchaser, item)
+  if okP and purchaser ~= nil then
+   if purchaser == hero then return true end
+   if playerId ~= nil and purchaser.GetPlayerOwnerID then
+    local okPid, pPid = pcall(purchaser.GetPlayerOwnerID, purchaser)
+    if okPid and pPid == playerId then return true end
+   end
+   return false
+  end
+ end
+ if item.GetPlayerOwnerID and playerId ~= nil then
+  local okId, itPid = pcall(item.GetPlayerOwnerID, item)
+  if okId and type(itPid) == "number" and itPid >= 0 then
+   return itPid == playerId
+  end
+ end
+ if phys and phys.GetOwner then
+  local okO, owner = pcall(phys.GetOwner, phys)
+  if okO and owner ~= nil then
+   if owner == hero then return true end
+   if playerId ~= nil and owner.GetPlayerOwnerID then
+    local okOP, oPid = pcall(owner.GetPlayerOwnerID, owner)
+    if okOP and oPid == playerId then return true end
+   end
+   return false
+  end
+ end
+ if item.GetOwner then
+  local okO, owner = pcall(item.GetOwner, item)
+  if okO and owner ~= nil then
+   if owner == hero then return true end
+   return false
+  end
+ end
+ return false
+end
+
+local function scanGroundDroppedItems(hero, playerId)
+ local found = {}
+ if not Entities or not Entities.FindAllByClassname then return found end
+ local okList, drops = pcall(Entities.FindAllByClassname, Entities, "dota_item_physical")
+ if not okList or type(drops) ~= "table" then return found end
+ local maxR = Mirror.CFG.antiExploitGroundScanRadius or 6200
+ local refPos = (hero and hero.GetAbsOrigin) and getPos(hero) or { x = 0, y = 0, z = 0 }
+ for _, phys in ipairs(drops) do
+  if isValidEnt(phys) and phys.GetContainedItem then
+   local okDist = true
+   if phys.GetAbsOrigin then
+    okDist = dist2D(refPos, getPos(phys)) <= maxR
+   end
+   if okDist then
+    local okIt, item = pcall(phys.GetContainedItem, phys)
+    if okIt and item and isItemOwnedByHero(phys, item, hero, playerId) then
+     local name = getAbilityNameSafe(item)
+     if name ~= "" then
+      found[#found + 1] = name
+     end
+    end
+   end
+  end
+ end
+ return found
+end
+
 -- Layer 1: Pure Build Snapshot (copies values, NEVER entity handles or player ownership).
 function Mirror.captureBuildSnapshot(hero, playerId)
  local unitName = hero and (hero.GetUnitName and hero:GetUnitName() or hero.unitName) or "npc_dota_hero_sven"
  local level = hero and (hero.GetLevel and hero:GetLevel() or hero.level) or 18
- local abilities, items, backpack = {}, {}, {}
+ local abilities, items, backpack, stashItems, groundItems = {}, {}, {}, {}, {}
  local neutralItem = nil
  local hasScepter, hasShard = false, false
  if hero and hero.GetAbilityCount and hero.GetAbilityByIndex then
@@ -1122,6 +1191,34 @@ function Mirror.captureBuildSnapshot(hero, playerId)
    local nName = getAbilityNameSafe(nit)
    if nName ~= "" then neutralItem = nName end
   end
+  -- Dec 28 Delta §3.8 [Э] anti-exploit: read-only scan of stash (9..14) and player-owned physical drops
+  -- so stashing/dropping gear before entering the Mirror fight cannot cheese weak copies.
+  if Mirror.CFG.antiExploitScanStashAndGround ~= false then
+   for slot = 9, 14 do
+    local okSt, sit = pcall(hero.GetItemInSlot, hero, slot)
+    if okSt and sit and (not sit.IsNull or not sit:IsNull()) then
+     local sName = getAbilityNameSafe(sit)
+     if sName ~= "" then stashItems[#stashItems + 1] = sName end
+    end
+   end
+   groundItems = scanGroundDroppedItems(hero, playerId)
+   local function promoteAntiExploitItem(itemName)
+    if not itemName or itemName == "" then return end
+    if #items < 6 then
+     items[#items + 1] = itemName
+    elseif #backpack < 3 then
+     backpack[#backpack + 1] = itemName
+    end
+   end
+   for _, sName in ipairs(stashItems) do promoteAntiExploitItem(sName) end
+   for _, gName in ipairs(groundItems) do promoteAntiExploitItem(gName) end
+  end
+ elseif Mirror.CFG.antiExploitScanStashAndGround ~= false then
+  groundItems = scanGroundDroppedItems(hero, playerId)
+  for _, gName in ipairs(groundItems) do
+   if #items < 6 then items[#items + 1] = gName
+   elseif #backpack < 3 then backpack[#backpack + 1] = gName end
+  end
  end
  if hero then
   if hero.HasScepter and hero:HasScepter() then
@@ -1143,6 +1240,8 @@ function Mirror.captureBuildSnapshot(hero, playerId)
   abilities = abilities,
   items = items,
   backpack = backpack,
+  stashItems = stashItems,
+  groundItems = groundItems,
   neutralItem = neutralItem,
   hasScepter = hasScepter,
   hasShard = hasShard,

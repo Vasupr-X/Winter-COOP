@@ -66,7 +66,7 @@ function modifier_wc_enigma_malefice_debuff:OnCreated(kv)
  if not IsServer() then return end
  self.dmg = tonumber(kv and kv.damage) or 115
  self.stun = tonumber(kv and kv.stun) or 0.75
- self.tickRate = math.max(0.1, tonumber(kv and kv.tick_rate) or 1.8)
+ self.tickRate = math.max(0.1, tonumber(kv and kv.tick_rate) or 1.20)
  self.maxTicks = math.max(1, math.floor(tonumber(kv and kv.ticks) or 2))
  self.pushDist = tonumber(kv and kv.push_dist) or 300
  self.pushDur = math.max(0.05, tonumber(kv and kv.push_dur) or 0.25)
@@ -422,10 +422,11 @@ function modifier_wc_enigma_bh_victim:OnDestroy()
 end
 
 -- =========================================================================
--- 5. Scepter Gravity Pull During Eidolon Merge (§10.5): wide 2500u pull,
---    ~150 u/s resistible speed via 30 Hz OnIntervalThink (NO horizontal
---    motion controller so walking resists naturally!), ZERO damage,
---    ZERO stun/root/silence/lock!
+-- 5. Merge-Phase Outward Force Field (Dec 28 Delta §3.6 [У]): wide 2500u
+--    resistible push AWAY from Enigma at ~150 u/s via 30 Hz OnIntervalThink
+--    (NO horizontal motion controller so walking resists naturally!),
+--    ZERO damage, ZERO stun/root/silence/lock!
+--    Separate moving Black Holes still pull inward to their own centers.
 -- =========================================================================
 modifier_wc_enigma_scepter_pull = class({})
 function modifier_wc_enigma_scepter_pull:IsHidden() return false end
@@ -452,7 +453,8 @@ end
 
 function modifier_wc_enigma_scepter_pull:ApplyParams(kv)
  self.pullSpeed = math.max(0, tonumber(kv and kv.pull_speed) or 150)
- self.radius = math.max(100, tonumber(kv and kv.radius) or 3750)
+ self.radius = math.max(100, tonumber(kv and kv.radius) or 2500)
+ self.outward = (kv == nil or kv.outward == nil) and true or (tonumber(kv.outward) ~= 0)
  self.centerX = tonumber(kv and kv.center_x) or 0
  self.centerY = tonumber(kv and kv.center_y) or 0
  self.courtLimit = math.max(400, tonumber(kv and kv.court_limit) or 2780)
@@ -485,23 +487,35 @@ function modifier_wc_enigma_scepter_pull:OnIntervalThink()
  end
  local cur = me:GetAbsOrigin()
  local cPos = caster:GetAbsOrigin()
- local dx = cPos.x - cur.x
- local dy = cPos.y - cur.y
+ local rad = self.radius or 2500
+ local dx = cur.x - cPos.x
+ local dy = cur.y - cPos.y
  local dist = math.sqrt(dx * dx + dy * dy)
- if dist > (self.radius or 3750) then
+ if dist > rad then
   self:Destroy()
   return
  end
- if dist <= 40 then return end
- local step = math.min(dist - 40, (self.pullSpeed or 150) * dt)
- local nx = cur.x + (dx / dist) * step
- local ny = cur.y + (dy / dist) * step
+ local ux, uy
+ if dist > 1e-3 then
+  ux, uy = dx / dist, dy / dist
+ else
+  ux, uy = 1, 0
+ end
+ if not self.outward then
+  if dist <= 40 then return end
+  ux, uy = -ux, -uy
+ end
+ local maxStep = self.outward and math.max(0, rad - dist) or math.max(0, dist - 40)
+ local step = math.min(maxStep, (self.pullSpeed or 150) * dt)
+ if step <= 0 then return end
+ local nx = cur.x + ux * step
+ local ny = cur.y + uy * step
  local cx, cy, lim = self.centerX or 0, self.centerY or 0, self.courtLimit or 2780
  local curInside = math.abs(cur.x - cx) <= lim and math.abs(cur.y - cy) <= lim
  if curInside then
   nx, ny = clampCourt(nx, ny, cx, cy, lim)
  else
-  -- Never teleport a unit outside the court: only permit steps moving inward.
+  -- Never push a unit further outside the court.
   local curDistC = math.max(math.abs(cur.x - cx), math.abs(cur.y - cy))
   local nextDistC = math.max(math.abs(nx - cx), math.abs(ny - cy))
   if nextDistC > curDistC then
@@ -518,5 +532,40 @@ function modifier_wc_enigma_scepter_pull:OnDestroy()
  if not IsServer() then return end
  if self.StartIntervalThink then
   self:StartIntervalThink(-1)
+ end
+end
+
+-- =========================================================================
+-- 6. Normal Eidolon Attack-Count Splitting (Dec 28 Delta §3.6 [У]):
+--    Normal tier-0 Eidolons split into 2 after N attacks landed (capped).
+--    Merged / enhanced Eidolons NEVER receive this modifier and never split.
+-- =========================================================================
+modifier_wc_enigma_eidolon_split = class({})
+function modifier_wc_enigma_eidolon_split:IsHidden() return true end
+function modifier_wc_enigma_eidolon_split:IsPurgable() return false end
+function modifier_wc_enigma_eidolon_split:DeclareFunctions()
+ return { MODIFIER_EVENT_ON_ATTACK_LANDED }
+end
+function modifier_wc_enigma_eidolon_split:OnCreated(kv)
+ if not IsServer() then return end
+ self._attackCount = 0
+ self._splitThreshold = math.max(1, math.floor(tonumber(kv and kv.split_attacks) or 6))
+end
+function modifier_wc_enigma_eidolon_split:OnRefresh(kv)
+ if not IsServer() then return end
+ self._splitThreshold = math.max(1, math.floor(tonumber(kv and kv.split_attacks) or self._splitThreshold or 6))
+end
+function modifier_wc_enigma_eidolon_split:OnAttackLanded(e)
+ if not IsServer() then return end
+ local parent = self:GetParent()
+ if not parent or parent:IsNull() or not e or e.attacker ~= parent then return end
+ if parent.wcGreater or (parent.wcMergeTier or 0) > 0 then return end
+ self._attackCount = (self._attackCount or 0) + 1
+ local threshold = self._splitThreshold or 6
+ if self._attackCount >= threshold then
+  self._attackCount = 0
+  if type(parent.wcOnEidolonSplit) == "function" then
+   pcall(parent.wcOnEidolonSplit, parent)
+  end
  end
 end
