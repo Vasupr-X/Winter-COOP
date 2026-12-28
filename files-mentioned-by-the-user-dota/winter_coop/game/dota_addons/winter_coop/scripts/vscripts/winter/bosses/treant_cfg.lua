@@ -151,6 +151,30 @@ local C={
   spawnRegularEntOnDestroy=false,-- П/В (§2.4.2: уточнить у автора; особые энты не вводятся)
  },
 
+ -- Фаза Sprout Nature's Prophet: кольцо настоящих временных деревьев (НЕЛЬЗЯ зачаровывать).
+ -- При раннем разрушении ИЛИ истечении срока каждое дерево создаёт РОВНО ОДНОГО энта (entSpawned guard).
+ -- При очистке арены или гибели босса энты НЕ появляются.
+ sprout={
+  cooldown=16.0,         -- [TRIAL_PARAM]: перезарядка кольца Sprout
+  initialDelay=9.0,      -- [TRIAL_PARAM]: стартовая задержка перед первым Sprout
+  castDuration=0.45,     -- [TRIAL_PARAM]: короткая задержка/анимация каста
+  treeCount=8,           -- [TRIAL_PARAM]: число реальных деревьев в кольце
+  radius=150,            -- [TRIAL_PARAM]: радиус кольца вокруг цели
+  duration=5.0,          -- [TRIAL_PARAM]: время жизни деревьев Sprout до естественного истечения
+ },
+
+ -- Фаза Leech Seed: длительный дебафф на герое, радиус лечения движется вместе с заражённым героем.
+ -- Лечит Treant и всех живых энтов внутри движущегося радиуса носителя (НЕ вокруг босса!).
+ leechSeed={
+  cooldown=18.0,         -- [TRIAL_PARAM]: перезарядка Leech Seed
+  initialDelay=11.0,     -- [TRIAL_PARAM]: стартовая задержка перед первым Leech Seed
+  duration=6.0,          -- [TRIAL_PARAM]: длительность дебаффа на герое
+  tickInterval=1.0,      -- [TRIAL_PARAM]: интервал импульсов урона и лечения
+  radius=500,            -- [TRIAL_PARAM]: радиус вокруг движущегося носителя
+  pulseDamage=55,        -- [TRIAL_PARAM]: магический урон носителю за импульс
+  healAmount=180,        -- [TRIAL_PARAM]: лечение Treant и каждого живого энта в радиусе
+ },
+
  -- Ресурсы Source 2 (treant_cis.vmdl, furion_sprout_treant_spawn.vpcf и natures_prophet_treant_ambient.vpcf
  -- сверены с каталогом vpk_paths.txt:8471,88200,88321; параметры CP/attachment и визуал остаются L3/L4 открытыми)
  assets={
@@ -176,6 +200,8 @@ local C={
    enchantAura="particles/units/heroes/hero_treant/treant_overgrowth_cast.vpcf",
    enchantEyes="particles/units/heroes/hero_treant/treant_eyesintheforest.vpcf",
    tether="particles/units/heroes/hero_treant/treant_leech_seed.vpcf",
+   leechSeed="particles/units/heroes/hero_treant/treant_leech_seed.vpcf",
+   sproutRing="particles/units/heroes/hero_furion/furion_sprout_damage_aoe_ring.vpcf", -- [UNVERIFIED_L3] CP layout; path in assets.csv CURRENT_ASSET_MANIFEST
    telegraphRing="particles/econ/events/darkmoon_2017/darkmoon_generic_aoe.vpcf",
    entSpawn="particles/units/heroes/hero_furion/furion_sprout_treant_spawn.vpcf",
    entAmbient="particles/units/heroes/hero_furion/natures_prophet_treant_ambient.vpcf",
@@ -191,6 +217,9 @@ local C={
    vineCast="Hero_Treant.NaturesGrasp.Cast",
    treeBreak="Hero_Furion.ForceOfNature",
    enchantDestroy="Hero_Treant.LeechSeed.Target",
+   sproutCast="Hero_Furion.Sprout", -- [UNVERIFIED_L3] verify soundevent resolution in patch 7052
+   leechSeedCast="Hero_Treant.LeechSeed.Cast", -- [UNVERIFIED_L3] event_resolution_not_tested in resource_references.csv
+   leechSeedTarget="Hero_Treant.LeechSeed.Target",
   },
  },
 }
