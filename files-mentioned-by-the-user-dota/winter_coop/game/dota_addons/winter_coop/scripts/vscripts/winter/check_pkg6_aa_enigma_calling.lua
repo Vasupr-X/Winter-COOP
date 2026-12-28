@@ -625,12 +625,12 @@ local function testEnigma()
   local arena = { center = makeVec(0, 0, 128), foes = {}, pending = {}, units = {}, clear = function() end }
   arena.clear = function() arena.foes = {}; arena.pending = {}; arena.units = {} end
 
-  local heroIn = makeUnit("npc_dota_hero_sven", makeVec(3600, 0, 128), DOTA_TEAM_GOODGUYS, true, 0) -- 3600 <= 3750
-  local heroOut = makeUnit("npc_dota_hero_lina", makeVec(3900, 0, 128), DOTA_TEAM_GOODGUYS, true, 1) -- 3900 > 3750
+  local heroIn = makeUnit("npc_dota_hero_sven", makeVec(2300, 0, 128), DOTA_TEAM_GOODGUYS, true, 0) -- 2300 <= 2500
+  local heroOut = makeUnit("npc_dota_hero_lina", makeVec(2700, 0, 128), DOTA_TEAM_GOODGUYS, true, 1) -- 2700 > 2500
   local mgr = Manager.new({ timeFn = function() return env.now end })
   mgr:bind({ arena = arena, combat = Combat, run = Run, runState = Run.new(), team = { [0] = heroIn, [1] = heroOut } })
 
-  assert(Enigma.CFG.scepterPullRadius == 3750, "Enigma scepterPullRadius must be 3750")
+  assert(Enigma.CFG.scepterPullRadius == 2500, "Enigma scepterPullRadius must be 2500")
   assert(Enigma.CFG.scepterPullSpeed == 150, "Enigma scepterPullSpeed must be 150")
   assert(env.links.modifier_wc_enigma_scepter_pull.m == LUA_MODIFIER_MOTION_NONE, "scepter_pull must use LUA_MODIFIER_MOTION_NONE")
   assert(modifier_wc_enigma_scepter_pull.CheckState == nil, "scepter_pull must apply 0 disable states")
@@ -640,7 +640,7 @@ local function testEnigma()
   mgr:start("boss_enigma", 2, env.now)
   local st = assert(mgr.active.enigmaState)
   st.boss:SetAbsOrigin(makeVec(0, 0, 128))
-  -- Owner-approved: <5 pairs (<10 eidolons) must NOT start merge/gravity pull!
+  -- Owner-approved: <5 pairs (<10 eidolons) must NOT start merge/gravity push!
   Enigma.spawnEidolon(mgr, st, makeVec(-100, 0, 128), false)
   Enigma.spawnEidolon(mgr, st, makeVec(100, 0, 128), false)
   assert(not Enigma.tryEidolonMerge(mgr, st) and not st.merging, "Merge must NOT start with only 2 eidolons (1 pair)")
@@ -651,12 +651,12 @@ local function testEnigma()
   local started, planned = Enigma.tryEidolonMerge(mgr, st)
   assert(started == true and planned == 5 and st.merging == true, "10 tier-0 eidolons (5 pairs) must start merge")
   assert(Enigma.CFG.mergeCadence == 1.4, "Enigma mergeCadence must be 1.4s")
-  assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 3600u must be pulled (<=3750u)")
-  assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 3900u must NOT be pulled (>3750u)")
+  assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 2300u must be pushed (<=2500u)")
+  assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero at 2700u must NOT be pushed (>2500u)")
 
-  -- Patch-7052: enigma_gravity_effect[_rings].vpcf only bind CP0/CP7 (CP1 unused); perimeter FX clamps to min(3750, courtLimit)
+  -- Patch-7052: enigma_gravity_effect[_rings].vpcf only bind CP0/CP7 (CP1 unused); perimeter FX clamps to min(2500, courtLimit)
   local sawFieldFx, sawRingsFx, sawPerimCp = false, false, false
-  local wantPerimR = math.min(3750, ArenaCfg.courtLimit())
+  local wantPerimR = math.min(2500, ArenaCfg.courtLimit())
   for _, fx in ipairs(env.createdFx) do
    if fx.path == Enigma.ASSETS.scepterFieldFx then
     sawFieldFx = true
@@ -668,20 +668,20 @@ local function testEnigma()
     sawPerimCp = true
    end
   end
-  assert(sawFieldFx, "enigma_gravity_effect.vpcf must spawn during Scepter pull")
-  assert(sawRingsFx, "enigma_gravity_effect_rings.vpcf must spawn during Scepter pull")
-  assert(sawPerimCp, "Readable gravity pull perimeter FX CP1.x must match min(3750, courtLimit)")
+  assert(sawFieldFx, "enigma_gravity_effect.vpcf must spawn during merge push")
+  assert(sawRingsFx, "enigma_gravity_effect_rings.vpcf must spawn during merge push")
+  assert(sawPerimCp, "Readable merge push perimeter FX CP1.x must match min(2500, courtLimit)")
 
   -- Connector FX strictly only on heroIn (1 connector)
   local connCount = 0
   for _, fx in ipairs(env.createdFx) do
    if fx.path == Enigma.ASSETS.scepterConnectorFx then connCount = connCount + 1 end
   end
-  assert(connCount == 1, "Only hero at 3600u should get connector FX, got " .. connCount)
+  assert(connCount == 1, "Only hero at 2300u should get connector FX, got " .. connCount)
 
-  -- Exercise real modifier_wc_enigma_scepter_pull at 3600u (150 u/s, 0 dmg, yields to displacement)
+  -- Exercise real modifier_wc_enigma_scepter_pull at 2300u (150 u/s OUTWARD, 0 dmg, yields to displacement)
   local spKv = heroIn:FindModifierByName("modifier_wc_enigma_scepter_pull")._kv
-  assertNear(spKv.radius, 3750, 1e-3, "scepter_pull kv.radius must be 3750")
+  assertNear(spKv.radius, 2500, 1e-3, "scepter_pull kv.radius must be 2500")
   assertNear(spKv.pull_speed, 150, 1e-3, "scepter_pull kv.pull_speed must be 150")
   local spMod = setmetatable({
    _parent = heroIn, _caster = st.boss, _destroyed = false,
@@ -692,13 +692,12 @@ local function testEnigma()
   }, { __index = modifier_wc_enigma_scepter_pull })
   local savedNow = env.now
   spMod:OnCreated(spKv)
-  -- Pull for 1.0s (20 ticks of 0.05s? Modifier clamps dt<=0.1, so 30Hz ticks: 33 * 0.03 = 0.99s -> ~148.5u)
   for _ = 1, 20 do
    env.now = env.now + 0.03
    spMod:OnIntervalThink()
   end
-  assertNear(heroIn:GetAbsOrigin().x, 3600 - 20 * 0.03 * 150, 0.5, "Pull at 3600u must move at 150 u/s toward Enigma")
-  assert(#env.damageEvents == 0, "Enigma gravity pull must deal 0 damage")
+  assertNear(heroIn:GetAbsOrigin().x, 2300 + 20 * 0.03 * 150, 0.5, "Push at 2300u must move at 150 u/s AWAY from Enigma")
+  assert(#env.damageEvents == 0, "Enigma merge outward push must deal 0 damage")
 
   -- Yields to external displacement / motion modifiers
   local xBeforeBlock = heroIn:GetAbsOrigin().x

@@ -15,6 +15,9 @@ return {
   basicAoeRadius=235,         -- (П)
   basicAoeDamagePct=0.75,     -- secondary targets take 75% of attack damage (П)
   friendlyDamageFactor=1.0,   -- friendly-fire damage multiplier on Frostmage (П)
+  friendlyStunDuration=1.5,   -- [TRIAL_PARAM] Brute AoE smash friendly-fire stun on Frostmage (Dec 28 Delta §3.1)
+  enrageAttackSpeed=60,       -- [TRIAL_PARAM] permanent AS boost on Frostmage death (Dec 28 Delta §3.1)
+  enrageRockCount=2,          -- [TRIAL_PARAM] rocks hurled after Brute basic AoE smash impact when enraged
 
   -- 2. Slow leap to target area + 2 rocks per alive hero
   leapCooldown=13.0,          -- (В)
@@ -97,6 +100,30 @@ return {
   pushImpactRadius=140,       -- landing frost burst radius (П)
   pushSlowDuration=2.0,       -- brief chill after push (П)
 
+  -- 4. Slow dodgeable linear ice projectile (Dec 28 Delta §3.1)
+  iceProjCooldown=7.5,        -- [TRIAL_PARAM]
+  iceProjInitialDelay=3.5,    -- [TRIAL_PARAM]
+  iceProjWindup=0.75,         -- [TRIAL_PARAM]
+  iceProjSpeed=450,           -- [TRIAL_PARAM] slow dodgeable projectile speed (matches Enigma Malefice range 420-480)
+  iceProjTravelTime=2.6,      -- [TRIAL_PARAM] 450 * 2.6 = 1170u range
+  iceProjHitRadius=85,        -- [TRIAL_PARAM]
+  iceProjRange=1100,          -- [TRIAL_PARAM]
+  iceProjDamage=135,          -- [TRIAL_PARAM]
+  iceProjFrostbiteDuration=2.0, -- [TRIAL_PARAM] Frostbite root/disarm on hero hit
+
+  -- 5. Frostbite pulse (Brute hit by ice orb OR solo Frostmage every 2.5s)
+  frostbitePulseRadius=380,   -- [TRIAL_PARAM]
+  frostbitePulseDamage=110,   -- [TRIAL_PARAM]
+  frostbitePulseDuration=2.0, -- [TRIAL_PARAM]
+  soloPulseInterval=2.5,      -- [TRIAL_PARAM] autonomous pulse cadence after Brute death
+
+  -- 6. Auto Cold Embrace at <5% HP (no fixed CD; re-arms once healed above reset threshold)
+  coldEmbraceHpPct=5.0,       -- [У] trigger threshold (% max HP)
+  coldEmbraceResetHpPct=10.0, -- [TRIAL_PARAM] re-arm threshold (% max HP)
+  coldEmbraceDuration=3.0,    -- [У] 3.0s encasement (blocks physical ONLY; magical/pure damage still hits!)
+  coldEmbraceTotalHealPct=25.0, -- [У] 25% max HP total heal (~8.33%/s)
+  coldEmbraceTickInterval=0.25, -- [TRIAL_PARAM]
+
   globalAttackGap=2.2,        -- (П)
  },
  assets={
@@ -119,6 +146,9 @@ return {
   armorStatus="particles/status_fx/status_effect_frost_armor.vpcf",
   frostNova="particles/units/heroes/hero_lich/lich_frost_nova.vpcf",
   pushWave="particles/units/heroes/hero_magnataur/magnataur_shockwave.vpcf",
+  frostbiteFx="particles/units/heroes/hero_crystalmaiden/maiden_frostbite.vpcf",
+  coldEmbraceFx="particles/units/heroes/hero_winter_wyvern/wyvern_cold_embrace_buff.vpcf",
+  iceProjFx="particles/units/heroes/hero_lich/lich_chain_frost.vpcf", -- UNVERIFIED_L3: confirm linear projectile CP layout in live Dota 2
 
   -- Sounds
   soundFiles={"earthshaker","pugna","centaur","lich","primal_beast","magnataur"},

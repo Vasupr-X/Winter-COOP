@@ -5,9 +5,12 @@ local DEFAULT_CFG={
  shieldSlowMS=-25,
  shieldSlowAS=-25,
  shieldSlowDuration=3.0,
+ enrageAttackSpeed=60,
  armorStatus="particles/status_fx/status_effect_frost_armor.vpcf",
  frostShield="particles/neutral_fx/ogre_magi_frost_armor.vpcf",
  frostNova="particles/units/heroes/hero_lich/lich_frost_nova.vpcf",
+ frostbiteFx="particles/units/heroes/hero_crystalmaiden/maiden_frostbite.vpcf",
+ coldEmbraceFx="particles/units/heroes/hero_winter_wyvern/wyvern_cold_embrace_buff.vpcf",
  shieldHitSound="Hero_Lich.ChainFrostImpact.Hero",
 }
 local _serverCfg
@@ -118,6 +121,115 @@ function Chan:CheckState()
  }
 end
 
+-- 5. Permanent Brute Enrage after Frostmage death (Dec 28 Delta §3.1).
+modifier_wc_ogre_enrage=class({})
+local Enrage=modifier_wc_ogre_enrage
+function Enrage:IsHidden() return false end
+function Enrage:IsPurgable() return false end
+function Enrage:GetTexture() return "ogre_magi_bloodlust" end
+function Enrage:DeclareFunctions()
+ return {MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT}
+end
+function Enrage:GetModifierAttackSpeedBonus_Constant()
+ local c=getCfg()
+ return (c and c.brute and c.brute.enrageAttackSpeed) or DEFAULT_CFG.enrageAttackSpeed
+end
+
+-- 6. Frostbite debuff applied by Frostmage ice projectile and Frostbite pulses (2.0s [TRIAL_PARAM]).
+modifier_wc_ogre_frostbite=class({})
+local Fb=modifier_wc_ogre_frostbite
+function Fb:IsHidden() return false end
+function Fb:IsDebuff() return true end
+function Fb:IsPurgable() return true end
+function Fb:GetTexture() return "crystal_maiden_frostbite" end
+function Fb:GetEffectName()
+ local c=getCfg()
+ return (c and c.assets and c.assets.frostbiteFx) or DEFAULT_CFG.frostbiteFx
+end
+function Fb:GetEffectAttachType() return PATTACH_ABSORIGIN_FOLLOW end
+function Fb:CheckState()
+ return {
+  [MODIFIER_STATE_ROOTED]=true,
+  [MODIFIER_STATE_DISARMED]=true,
+ }
+end
+
+-- 7. Intentional duo friendly-fire stun on Frostmage from Brute AoE smash (Dec 28 Delta §3.1).
+modifier_wc_ogre_duo_stun=class({})
+local DuoStun=modifier_wc_ogre_duo_stun
+function DuoStun:IsHidden() return false end
+function DuoStun:IsDebuff() return true end
+function DuoStun:IsStunDebuff() return true end
+function DuoStun:IsPurgable() return false end
+function DuoStun:GetTexture() return "centaur_hoof_stomp" end
+function DuoStun:GetEffectName() return "particles/generic_gameplay/generic_stunned.vpcf" end
+function DuoStun:GetEffectAttachType() return PATTACH_OVERHEAD_FOLLOW end
+function DuoStun:CheckState()
+ return {[MODIFIER_STATE_STUNNED]=true}
+end
+
+-- 8. Auto Cold Embrace at <5% HP (3.0s, 25% max HP total heal = 8.33%/s, blocks PHYSICAL damage ONLY).
+modifier_wc_ogre_cold_embrace=class({})
+local CE=modifier_wc_ogre_cold_embrace
+function CE:IsHidden() return false end
+function CE:IsDebuff() return false end
+function CE:IsPurgable() return false end
+function CE:GetTexture() return "winter_wyvern_cold_embrace" end
+function CE:GetEffectName()
+ local c=getCfg()
+ return (c and c.assets and c.assets.coldEmbraceFx) or DEFAULT_CFG.coldEmbraceFx
+end
+function CE:GetEffectAttachType() return PATTACH_ABSORIGIN_FOLLOW end
+function CE:CheckState()
+ local states={}
+ local stunEnum=rawget(_G,"MODIFIER_STATE_STUNNED")
+ local frozenEnum=rawget(_G,"MODIFIER_STATE_FROZEN")
+ if stunEnum~=nil then states[stunEnum]=true end
+ if frozenEnum~=nil then states[frozenEnum]=true end
+ return states
+end
+function CE:DeclareFunctions()
+ local physBlock=rawget(_G,"MODIFIER_PROPERTY_ABSOLUTE_NO_DAMAGE_PHYSICAL")
+ if physBlock~=nil then return {physBlock} end
+ return {}
+end
+function CE:GetAbsoluteNoDamagePhysical() return 1 end
+function CE:OnCreated(kv)
+ if not IsServer() then return end
+ local c=getCfg()
+ self._duration=math.max(0.1,tonumber(kv and kv.duration) or (c and c.mage and c.mage.coldEmbraceDuration) or 3.0)
+ self._totalHealPct=math.max(0,tonumber(kv and kv.total_heal_pct) or (c and c.mage and c.mage.coldEmbraceTotalHealPct) or 25.0)
+ self._tickInterval=math.max(0.05,tonumber(kv and kv.tick_interval) or (c and c.mage and c.mage.coldEmbraceTickInterval) or 0.25)
+ self._elapsed=0
+ if self.StartIntervalThink then self:StartIntervalThink(self._tickInterval) end
+end
+function CE:OnIntervalThink()
+ if not IsServer() then return end
+ local parent=self:GetParent()
+ if not parent or (parent.IsNull and parent:IsNull()) or (parent.IsAlive and not parent:IsAlive()) then
+  if self.StartIntervalThink then self:StartIntervalThink(-1) end
+  if self.Destroy then self:Destroy() end
+  return
+ end
+ local dur=self._duration or 3.0
+ local step=math.min(self._tickInterval or 0.25,math.max(0,dur-(self._elapsed or 0)))
+ if step>0 then
+  self._elapsed=(self._elapsed or 0)+step
+  local maxHp=(parent.GetMaxHealth and parent:GetMaxHealth()) or 0
+  if maxHp>0 and parent.Heal then
+   local amt=maxHp*((self._totalHealPct or 25.0)/100)*(step/dur)
+   parent:Heal(amt,self:GetCaster() or parent)
+  end
+ end
+ if (self._elapsed or 0)>=dur-1e-6 then
+  if self.StartIntervalThink then self:StartIntervalThink(-1) end
+  if self.Destroy then self:Destroy() end
+ end
+end
+function CE:OnDestroy()
+ if IsServer() and self.StartIntervalThink then self:StartIntervalThink(-1) end
+end
+
 function M.init()
  local link=rawget(_G,"LinkLuaModifier") or LinkLuaModifier
  if type(link)~="function" then return end
@@ -130,6 +242,14 @@ function M.init()
   "modifier_wc_ogre_channel",
  }) do
   link(name,"wc_ogre_duo",motionNone)
+ end
+ for _,name in ipairs({
+  "modifier_wc_ogre_enrage",
+  "modifier_wc_ogre_frostbite",
+  "modifier_wc_ogre_duo_stun",
+  "modifier_wc_ogre_cold_embrace",
+ }) do
+  link(name,"winter/bosses/ogre_duo_modifiers",motionNone)
  end
 end
 

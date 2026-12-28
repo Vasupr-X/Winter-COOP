@@ -3,8 +3,8 @@ local Driver=require("winter.bosses.cast_driver")
 -- Dodgeable linear Malefice (2 procs, 300u knockback from live Enigma pos),
 -- overlapping Midnight Pulse (6s CD / 9s dur), smooth moving Black Hole dummy
 -- (single PATTACH_ABSORIGIN_FOLLOW vortex, dissolves at ArenaCfg.courtLimit()),
--- sequential pairwise Eidolon merges (>=5 pairs / 10 live eidolons, 1.4s cadence, ~7.0s+ continuous pull, max 14 live),
--- and wide 3750u resistible Scepter gravity pull during merge (0 dmg, 0 stun/root).
+-- sequential pairwise Eidolon merges (>=5 pairs / 10 live eidolons, 1.4s cadence, ~7.0s+ continuous outward push, max 14 live),
+-- and wide 2500u resistible outward push field during merge (0 dmg, 0 stun/root, Dec 28 Delta §3.6).
 local ArenaCfg = require("winter.arena_cfg")
 local Registry = require("winter.encounters.registry")
 local Trace = require("winter.trace")
@@ -16,6 +16,7 @@ if LinkLuaModifier then
  LinkLuaModifier("modifier_wc_enigma_bh_mover", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_HORIZONTAL or 1)
  LinkLuaModifier("modifier_wc_enigma_bh_victim", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_HORIZONTAL or 1)
  LinkLuaModifier("modifier_wc_enigma_scepter_pull", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_NONE or 0)
+ LinkLuaModifier("modifier_wc_enigma_eidolon_split", "winter/bosses/modifier_wc_enigma_motion", LUA_MODIFIER_MOTION_NONE or 0)
 end
 
 local Enigma = {}
@@ -25,27 +26,28 @@ Enigma.CFG = {
  eidolonUnitName = "npc_winter_enigma_eidolon",
  greaterEidolonUnitName = "npc_winter_enigma_greater_eidolon",
  duration = 300,
- maleficeTravelTime = 1.20, -- §10.1 dodgeable linear projectile (~1.20s flight)
- maleficeSpeed = 1050, -- 1050 * 1.20 = 1260u total travel
+ maleficeTravelTime = 2.80, -- [TRIAL_PARAM] 450 * 2.80 = 1260u total dodgeable travel
+ maleficeSpeed = 450, -- [TRIAL_PARAM] slow dodgeable speed matching Frostmage ice projectile (420-480)
  maleficeHitRadius = 85,
  maleficeDamage = 115,
  maleficeStun = 0.75,
- maleficeTickRate = 1.8,
+ maleficeTickRate = 1.20, -- [У] Dec 28 Delta §3.6 tick interval 1.20s (was 1.8s)
  maleficeTicks = 2, -- strictly 2 triggers (immediate + 2nd tick)
  maleficePushDistance = 300, -- 300u knockback from Enigma's CURRENT pos per trigger
  maleficePushDuration = 0.25,
- maleficeDuration = 2.65, -- covers 1.8s interval + 0.75s 2nd stun + 0.1s margin
+ maleficeDuration = 2.05, -- covers 1.20s interval + 0.75s 2nd stun + 0.1s margin
  pulseRadius = 560, -- [П]
  pulseCooldown = 6.0, -- §10.2 6s interval
  pulseDuration = 9.0, -- §10.2 9s duration (allows overlapping zones)
  pulseTick = 1.2, -- spawns 1 Eidolon per tick per hero standing inside
  pulseMaxEidolons = 14, -- hard cap of 14 live Eidolons total so >=5 pairs (10+) reliably accumulate
+ eidolonSplitAttacks = 6, -- [TRIAL_PARAM] normal tier-0 Eidolons split into 2 after 6 attacks landed (Dec 28 Delta §3.6)
  mergeThreshold = 2, -- pairwise merges (2 same-tier -> 1 next-tier)
- minMergePairs = 5, -- owner-approved: only trigger merge/gravity pull with >=5 mergeable pairs (>=10 live eidolons)
- mergeCadence = 1.4, -- owner-approved: sequential 1.4s cadence (5 merges = ~7.0s continuous pull)
+ minMergePairs = 5, -- owner-approved: only trigger merge/gravity push with >=5 mergeable pairs (>=10 live eidolons)
+ mergeCadence = 1.4, -- owner-approved: sequential 1.4s cadence (5 merges = ~7.0s continuous outward push)
  maxMergeTier = 2, -- cap re-merge tier to prevent unbounded stat overflow [П]
- scepterPullRadius = 3750, -- Pkg6 §4 wide resistible gravity pull radius (clamped to active ArenaCfg.courtLimit())
- scepterPullSpeed = 150, -- §10.5 matches Valve KV scepter_drag_speed = 150 [В]
+ scepterPullRadius = 2500, -- [У] Dec 28 Delta §3.6 outward push radius 2500 (clamped to active ArenaCfg.courtLimit())
+ scepterPullSpeed = 150, -- [TRIAL_PARAM] gentle resistible outward push speed (u/s)
  blackHoleWindup = 1.35,
  blackHoleDuration = 22.0, -- long enough to reach ArenaCfg.courtLimit() from center
  blackHoleCooldown = 20.0,
@@ -283,6 +285,29 @@ function Enigma.spawnEidolon(mgr, st, pos, greater, tier)
  mgr:trackEntity(e, e.wc)
  if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = e end
  st.eidolons[#st.eidolons + 1] = e
+ -- Dec 28 Delta §3.6 [У]: normal tier-0 Eidolons split into 2 after N attacks landed (capped);
+ -- merged / greater Eidolons NEVER split.
+ if not greater then
+  e.wcOnEidolonSplit = function(unit)
+   if not st or not isAlive(st.boss) or not isAlive(unit) then return nil end
+   if unit.wcGreater or (unit.wcMergeTier or 0) > 0 then return nil end
+   local aliveNow = pruneEidolons(st)
+   if #aliveNow >= Enigma.CFG.pulseMaxEidolons then return nil end
+   local offset = RandomVector and RandomVector(90) or Vector(90, 0, 0)
+   local childPos = clampToArena(mgr, unit:GetAbsOrigin() + offset, unit:GetAbsOrigin())
+   if unit.SetHealth and unit.GetMaxHealth then
+    unit:SetHealth(unit:GetMaxHealth())
+   end
+   return Enigma.spawnEidolon(mgr, st, childPos, false, 0)
+  end
+  if e.AddNewModifier then
+   e:AddNewModifier(st.boss, nil, "modifier_wc_enigma_eidolon_split", {
+    split_attacks = Enigma.CFG.eidolonSplitAttacks or 6,
+   })
+  end
+ else
+  e.wcOnEidolonSplit = nil
+ end
  return e
 end
 
@@ -476,8 +501,8 @@ function Enigma.castMidnightPulse(mgr, st, pos)
  return true
 end
 
--- §10.4 + §10.5 / Pkg6 §4 (owner-approved): Sequential pairwise Eidolon merge (>=5 pairs, 1.4s cadence, max 14 live)
--- paired with wide resistible Scepter gravity pull (clamped to active ArenaCfg.courtLimit(), 0 dmg, 0 stun/root, NO Black Hole).
+-- §10.4 + §10.5 / Dec 28 Delta §3.6 [У]: Sequential pairwise Eidolon merge (>=5 pairs, 1.4s cadence, max 14 live)
+-- paired with wide 2500u resistible OUTWARD push field away from Enigma (clamped to active ArenaCfg.courtLimit(), 0 dmg, 0 stun/root, NO Black Hole).
 function Enigma.tryEidolonMerge(mgr, st)
  if not st or not isAlive(st.boss) or st.merging then return false, 0 end
  local planned = countMergeablePairs(st)
@@ -533,6 +558,7 @@ function Enigma.tryEidolonMerge(mgr, st)
        duration = 0.25,
        pull_speed = Enigma.CFG.scepterPullSpeed,
        radius = pullR,
+       outward = 1,
        center_x = c.x,
        center_y = c.y,
        court_limit = lim,

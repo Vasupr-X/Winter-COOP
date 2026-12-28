@@ -526,14 +526,16 @@ local function runTests()
   assert(modifier_wc_enigma_malefice_push:GetMotionPriority() == (rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_HIGH") or 3))
   assert(modifier_wc_enigma_bh_mover:GetMotionPriority() == (rawget(_G, "DOTA_MOTION_CONTROLLER_PRIORITY_LOW") or 1))
 
-  -- Dodge test: sidestep off the linear cast path -> 0 debuff, clean projectile expiry at 1.20s
+  -- Dodge test: sidestep off the linear cast path -> 0 debuff, clean projectile expiry at maleficeTravelTime
   st.boss:SetAbsOrigin(makeVec(0, 650, 128))
   env.resetFx()
+  assert(Enigma.CFG.maleficeSpeed >= 420 and Enigma.CFG.maleficeSpeed <= 480, "Malefice speed must be slow dodgeable (420-480)")
+  assertNear(Enigma.CFG.maleficeTickRate, 1.20, 1e-4, "Malefice tick rate must be 1.20s")
   assert(Enigma.castMaleficeProjectile(mgr, st, hero) == true)
   assert(st.boss:HasGesture(ACT_DOTA_CAST_ABILITY_1), "Malefice must trigger ACT_DOTA_CAST_ABILITY_1")
   assert(env.hasSound(env.soundsEmitted, "Hero_Enigma.Malefice"), "Malefice must emit sound")
   hero:SetAbsOrigin(makeVec(400, 900, 128)) -- sidestep perpendicular off y=650
-  env.advance(1.30)
+  env.advance(Enigma.CFG.maleficeTravelTime + 0.15)
   assert(not hero:HasModifier("modifier_wc_enigma_malefice_debuff"), "Dodged linear Malefice must NOT hit sidestepping hero")
   local ambientAlive = st.ambientFx and #st.ambientFx or 0
   assert(env.liveFxCount() == ambientAlive, "Dodged Malefice projectile leaked FX")
@@ -542,10 +544,11 @@ local function runTests()
   hero:SetAbsOrigin(makeVec(420, 650, 128))
   env.resetFx()
   assert(Enigma.castMaleficeProjectile(mgr, st, hero) == true)
-  env.advance(0.60)
+  env.advance(420 / Enigma.CFG.maleficeSpeed + 0.25)
   assert(hero:HasModifier("modifier_wc_enigma_malefice_debuff"), "Linear Malefice must hit hero on path")
   assert(env.countFx("enigma_malefice.vpcf") == 1, "Expected 1 enigma_malefice.vpcf on hit")
   local debuffKv = hero:FindModifierByName("modifier_wc_enigma_malefice_debuff")._kv
+  assertNear(debuffKv.tick_rate, 1.20, 1e-4, "Malefice debuff kv.tick_rate must be 1.20s")
 
   -- Drive real modifier_wc_enigma_malefice_debuff + modifier_wc_enigma_malefice_push
   env.damageEvents = {}
@@ -783,9 +786,9 @@ local function runTests()
   local env = installEnv()
   local ArenaCfg = require("winter.arena_cfg")
   local lim = ArenaCfg.courtLimit()
-  local heroInStartX = math.min(1800, lim - 120)
-  local heroIn = env.makeUnit("npc_dota_hero_sven", makeVec(heroInStartX, 650, 128), 2, true, 0) -- inside courtLimit
-  local heroOut = env.makeUnit("npc_dota_hero_lina", makeVec(3900, 650, 128), 2, true, 1) -- 3900u > 3750u
+  local heroInStartX = math.min(1200, lim - 300)
+  local heroIn = env.makeUnit("npc_dota_hero_sven", makeVec(heroInStartX, 650, 128), 2, true, 0) -- inside 2500u & courtLimit
+  local heroOut = env.makeUnit("npc_dota_hero_lina", makeVec(2700, 650, 128), 2, true, 1) -- 2700u > 2500u
   local mgr = makeMgr(env, { [0] = heroIn, [1] = heroOut })
   local Enigma = require("winter.bosses.enigma")
   require("winter.bosses.modifier_wc_enigma_motion")
@@ -883,10 +886,10 @@ local function runTests()
     if ringsList[1] and cp.id == ringsList[1].id then sawRingsBadCp1 = true end
    end
   end
-  assert(sawPerimR, "Gravity pull perimeter FX radius must equal min(3750, courtLimit)=" .. tostring(wantPerimR))
+  assert(sawPerimR, "Outward push perimeter FX radius must equal min(2500, courtLimit)=" .. tostring(wantPerimR))
   assert(not sawFieldBadCp1 and not sawRingsBadCp1, "Patch-7052 enigma_gravity_effect[_rings].vpcf must NOT write unused CP1")
   local connList = env.findFx("enigma_black_hole_scepter_pull_debuff_connector.vpcf")
-  assert(#connList == 1, "Connector FX must only attach to heroIn (<=3750u)")
+  assert(#connList == 1, "Connector FX must only attach to heroIn (<=2500u)")
   assert(connList[1].attach == PATTACH_POINT_FOLLOW, "Connector FX must use PATTACH_POINT_FOLLOW")
   local bind0, bind1 = false, false
   for _, b in ipairs(env.entBinds or {}) do
@@ -894,8 +897,8 @@ local function runTests()
    if b.id == connList[1].id and b.cp == 1 and b.ent == st.boss and b.attach == PATTACH_POINT_FOLLOW and b.bone == "attach_hitloc" then bind1 = true end
   end
   assert(bind0 and bind1, "Connector FX must bind CP0 (hero) and CP1 (Enigma) via PATTACH_POINT_FOLLOW attach_hitloc")
-  assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero inside 3750u must receive Scepter pull")
-  assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero outside 3750u must NOT receive Scepter pull")
+  assert(heroIn:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero inside 2500u must receive outward push field")
+  assert(not heroOut:HasModifier("modifier_wc_enigma_scepter_pull"), "Hero outside 2500u must NOT receive outward push field")
 
   -- Verify Scepter pull is resistible (~150 u/s via 30 Hz OnIntervalThink, NO horizontal motion controller),
   -- 0 damage, 0 stun/root/silence/command-restriction, skips when externally controlled, never teleports outside court.
@@ -924,29 +927,29 @@ local function runTests()
    heroIn:RemoveModifierByName(blocker)
   end
 
-  -- Pull smoothly when free (10 ticks * 0.03s * 150 u/s = 45u)
+  -- Push smoothly AWAY from Enigma when free (10 ticks * 0.03s * 150 u/s = +45u outward)
   for _ = 1, 10 do
    env.now = env.now + 0.03
    spMod:OnIntervalThink()
   end
-  assertNear(heroIn:GetAbsOrigin().x, heroInStartX - 45, 0.5, "Scepter pull speed must be ~150 u/s toward Enigma via OnIntervalThink")
-  assert(#env.damageEvents == 0, "Scepter gravity pull must deal ZERO damage")
+  assertNear(heroIn:GetAbsOrigin().x, heroInStartX + 45, 0.5, "Merge field must push AWAY from Enigma at ~150 u/s via OnIntervalThink")
+  assert(#env.damageEvents == 0, "Merge outward push field must deal ZERO damage")
 
-  -- Clamp pull distance to dist - 40 (no overshoot through Enigma)
-  local closeHero = env.makeUnit("npc_dota_hero_sven", makeVec(42, 650, 128), 2, true, 4)
-  local closeSp = bindModInstance(modifier_wc_enigma_scepter_pull, closeHero, st.boss)
-  closeSp:OnCreated(spKv)
+  -- Stop at outer push radius (no overshoot beyond 2500u)
+  local edgePushHero = env.makeUnit("npc_dota_hero_sven", makeVec(wantPerimR - 2, 650, 128), 2, true, 4)
+  local edgePushSp = bindModInstance(modifier_wc_enigma_scepter_pull, edgePushHero, st.boss)
+  edgePushSp:OnCreated(spKv)
   env.now = env.now + 0.03
-  closeSp:OnIntervalThink()
-  assertNear(closeHero:GetAbsOrigin().x, 40, 0.5, "Scepter pull must stop at 40u from Enigma")
+  edgePushSp:OnIntervalThink()
+  assert(edgePushHero:GetAbsOrigin().x <= wantPerimR + 0.5, "Outward push must clamp at radius or courtLimit")
 
-  -- Outside court: pulling inward steps smoothly by step without teleporting to courtLimit
+  -- Outside court: outward push MUST NOT push further outside the court
   local outHero = env.makeUnit("npc_dota_hero_lina", makeVec(lim + 200, 650, 128), 2, true, 5)
   local outSp = bindModInstance(modifier_wc_enigma_scepter_pull, outHero, st.boss)
-  outSp:OnCreated({ pull_speed = 150, radius = lim + 1000, center_x = 0, center_y = 0, court_limit = lim })
+  outSp:OnCreated({ pull_speed = 150, radius = lim + 1000, outward = 1, center_x = 0, center_y = 0, court_limit = lim })
   env.now = env.now + 0.03
   outSp:OnIntervalThink()
-  assertNear(outHero:GetAbsOrigin().x, lim + 200 - 4.5, 0.5, "Unit outside court pulled inward must NOT teleport to courtLimit")
+  assertNear(outHero:GetAbsOrigin().x, lim + 200, 0.5, "Unit outside court must NOT be pushed further outside")
   env.now = savedNow
 
   -- At t=1.0s (< 1.4s cadence): still 10 eidolons, 0 merges done (not old 0.75s burst!)
@@ -997,6 +1000,27 @@ local function runTests()
   assert(env.liveFxCount() == (stK.ambientFx and #stK.ambientFx or 0) and #env.doubleDestroyed == 0)
   mgr:abort("enigma_merge_kill_done")
   assert(env.liveFxCount() == 0, "Abort after kill-stop must release Enigma ambient FX too")
+
+  -- Normal Eidolon splits into 2 after N attacks (capped at 14); merged/greater Eidolons NEVER split!
+  local stSplit = nil
+  mgr:start("boss_enigma", 2, env.now)
+  stSplit = assert(mgr.active.enigmaState)
+  stSplit.boss:SetAbsOrigin(makeVec(0, 650, 128))
+  local normalE = assert(Enigma.spawnEidolon(mgr, stSplit, makeVec(100, 650, 128), false))
+  assert(normalE:HasModifier("modifier_wc_enigma_eidolon_split"), "Normal Eidolon must receive split modifier")
+  local splitMod = bindModInstance(modifier_wc_enigma_eidolon_split, normalE, stSplit.boss)
+  splitMod:OnCreated({ split_attacks = Enigma.CFG.eidolonSplitAttacks })
+  normalE:SetHealth(100)
+  for _ = 1, Enigma.CFG.eidolonSplitAttacks - 1 do
+   splitMod:OnAttackLanded({ attacker = normalE })
+  end
+  assert(#stSplit.eidolons == 1, "Normal Eidolon must NOT split before threshold attacks")
+  splitMod:OnAttackLanded({ attacker = normalE })
+  assert(#stSplit.eidolons == 2, "Normal Eidolon must split into 2 after threshold attacks")
+  local greaterE = assert(Enigma.spawnEidolon(mgr, stSplit, makeVec(200, 650, 128), true, 1))
+  assert(not greaterE:HasModifier("modifier_wc_enigma_eidolon_split") and greaterE.wcOnEidolonSplit == nil,
+   "Merged/greater Eidolon must NEVER receive split modifier or split callback")
+  mgr:abort("enigma_split_done")
 
   -- Boss death mid-merge cleans up Scepter pull & all gravity/perimeter FX immediately
   mgr:start("boss_enigma", 2, env.now)

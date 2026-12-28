@@ -199,3 +199,75 @@ function modifier_wc_et_splitter_pull:OnDestroy()
   self.ownsMotion=false
  end
 end
+
+-- Dec 28 Design §3.3 [У]: Elder Titan basic-attack physical Cleave (pure trapezoid cone).
+-- Uses pure-data elder_titan_cfg values marked [TRIAL_PARAM]; Client-VM safe.
+modifier_wc_et_cleave=class({})
+function modifier_wc_et_cleave:IsHidden() return true end
+function modifier_wc_et_cleave:IsPurgable() return false end
+function modifier_wc_et_cleave:DeclareFunctions()
+ return {MODIFIER_EVENT_ON_ATTACK_LANDED}
+end
+function modifier_wc_et_cleave:OnAttackLanded(e)
+ if not IsServer() or self._cleaving then return end
+ local parent=self:GetParent()
+ if not parent or parent:IsNull() or not e or e.attacker~=parent then return end
+ local primary=e.target
+ if not primary or primary:IsNull() then return end
+ if primary.GetTeamNumber and parent.GetTeamNumber and primary:GetTeamNumber()==parent:GetTeamNumber() then return end
+ local pct=cfg.cleavePct or 45
+ if pct<=0 or not FindUnitsInRadius or not ApplyDamage then return end
+ local rStart=cfg.cleaveStartRadius or 150
+ local rEnd=cfg.cleaveEndRadius or 320
+ local maxDist=cfg.cleaveDistance or 520
+ if maxDist<=0 then return end
+ local origin=parent:GetAbsOrigin()
+ local pPos=primary:GetAbsOrigin()
+ local dx,dy=(pPos.x or 0)-(origin.x or 0),(pPos.y or 0)-(origin.y or 0)
+ local dLen=math.sqrt(dx*dx+dy*dy)
+ if dLen>0.01 then
+  dx,dy=dx/dLen,dy/dLen
+ else
+  local fwd=parent.GetForwardVector and parent:GetForwardVector() or Vector(1,0,0)
+  dx,dy=fwd.x or 1,fwd.y or 0
+  local fl=math.sqrt(dx*dx+dy*dy)
+  if fl>0.01 then dx,dy=dx/fl,dy/fl else dx,dy=1,0 end
+ end
+ local baseDmg=tonumber(e.original_damage) or tonumber(e.damage) or 0
+ if baseDmg<=0 and parent.GetAverageTrueAttackDamage then
+  baseDmg=tonumber(parent:GetAverageTrueAttackDamage(primary)) or 0
+ end
+ if baseDmg<=0 then return end
+ local cleaveDmg=baseDmg*(pct/100)
+ local units=FindUnitsInRadius(
+  parent:GetTeamNumber(),origin,nil,maxDist+rEnd,
+  DOTA_UNIT_TARGET_TEAM_ENEMY,
+  DOTA_UNIT_TARGET_HERO+DOTA_UNIT_TARGET_BASIC,
+  DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES,
+  FIND_ANY_ORDER,false
+ )
+ self._cleaving=true
+ local ok,err=pcall(function()
+  for _,v in ipairs(units or {}) do
+   if v and v~=primary and not v:IsNull() and (not v.IsAlive or v:IsAlive()) then
+    local vp=v:GetAbsOrigin()
+    local rx,ry=(vp.x or 0)-(origin.x or 0),(vp.y or 0)-(origin.y or 0)
+    local along=rx*dx+ry*dy
+    if along>=0 and along<=maxDist then
+     local lateral=math.abs(rx*(-dy)+ry*dx)
+     local maxLat=rStart+(rEnd-rStart)*(along/maxDist)
+     if lateral<=maxLat then
+      ApplyDamage({
+       victim=v,
+       attacker=parent,
+       damage=cleaveDmg,
+       damage_type=DAMAGE_TYPE_PHYSICAL,
+      })
+     end
+    end
+   end
+  end
+ end)
+ self._cleaving=false
+ if not ok then print("[WC][ET] cleave error: "..tostring(err)) end
+end

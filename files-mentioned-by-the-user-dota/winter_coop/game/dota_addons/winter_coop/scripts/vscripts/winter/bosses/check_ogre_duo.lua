@@ -49,11 +49,11 @@ return function()
  assert(ctx.shieldHolder=="ogre_frostmage")
  assert(M.events:count("ogre_shield_transferred")==2)
 
- -- Verify shield recipient selection heuristics and solo-survivor fallback
+ -- Verify shield recipient selection heuristics and Dec 28 Delta §3.1 rule (no shield if either ogre is dead)
  assert(OgreDuo.chooseShieldRecipient("ogre_brute",true,80,true,50,false,nil,C.mage)=="ogre_frostmage")
  assert(OgreDuo.chooseShieldRecipient("ogre_brute",true,80,true,90,true,nil,C.mage)=="ogre_frostmage")
- assert(OgreDuo.chooseShieldRecipient("ogre_brute",false,0,true,60,false,nil,C.mage)=="ogre_frostmage")
- assert(OgreDuo.chooseShieldRecipient("ogre_frostmage",true,60,false,0,false,nil,C.mage)=="ogre_brute")
+ assert(OgreDuo.chooseShieldRecipient("ogre_brute",false,0,true,60,false,nil,C.mage)==nil,"Dead Brute must disable shared shield")
+ assert(OgreDuo.chooseShieldRecipient("ogre_frostmage",true,60,false,0,false,nil,C.mage)==nil,"Dead Frostmage must disable shared shield")
  assert(OgreDuo.chooseShieldRecipient("ogre_brute",true,80,true,80,false,{targetBoss="ogre_frostmage"},C.mage)=="ogre_frostmage")
 
  -- 4. Verify Heal Beam interruption rules (Brute hit always interrupts; chip damage respects configurable threshold)

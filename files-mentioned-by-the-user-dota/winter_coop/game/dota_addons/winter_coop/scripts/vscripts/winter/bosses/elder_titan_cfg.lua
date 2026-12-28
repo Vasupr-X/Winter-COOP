@@ -15,11 +15,12 @@ return {
  spiritPursuerCount = 4, -- [У] pursuers assigned round-robin to living heroes
  spiritInterceptorCount = 4, -- [У] interceptors projecting hero velocity onto distinct intact tiles
  minSpiritSeparation = 380, -- [П] legacy separation reference
- minSpiritStompSeparation = 260, -- [П] anti-clustering distance between simultaneous stomps
+ minSpiritStompSeparation = 720, -- [У] anti-clustering distance between simultaneous stomps (1.5 * 480u tileSize, Dec 28)
  spiritMinSeekTime = 0.45, -- [П] minimum pursue seek duration before stomp
  spiritMaxChaseTime = 3.2, -- [П] cap chase duration to prevent infinite kiting
  spiritStompTriggerRange = 240, -- [П] hero proximity trigger range for pursue spirits
  spiritAnchorStagger = 0.15, -- [П] independent stagger delay across interceptor spirits
+ spiritAnchorMaxSepWait = 1.2, -- [TRIAL_PARAM] max extra wait for interceptor separation before fallback stomp
  spiritCooldown = 14.0, -- [У] astral_spirits pattern cooldown (mirrors ArenaCfg.active().et.spiritCooldown)
  spiritCastInterval = 14, -- [У] alias for spiritCooldown
  heroMotionWindow = 0.6, -- [П] rolling history window (s) for observed hero velocity (zero future knowledge)
@@ -43,7 +44,7 @@ return {
  pitSampleStep = 64, -- [П] fallback sampling step for segment pit checks
  pitWaypointReach = 96, -- [П] waypoint arrival threshold for pit detour steering
  pitRepathInterval = 0.25, -- [П] minimum A* repath interval while detouring around pits
- echoStompWindup = 1.6, -- [П] spirit Echo Stomp windup
+ echoStompWindup = 2.4, -- [У] spirit Echo Stomp windup (+50% from 1.6s, Dec 28 owner feedback)
  echoStompRadius = 380, -- [П] spirit Echo Stomp radius
  echoStompDamage = 240, -- [П] spirit Echo Stomp magical damage
  echoStompSleep = 2.6, -- [П] spirit Echo Stomp sleep duration
@@ -88,4 +89,10 @@ return {
  risePeakU = 0.76, -- [П] normalized time u at peak overshoot (remaining 0.24 = settle)
  screenShakeMinInterval = 0.12, -- [П] throttle window to avoid stacking 25 simultaneous shakes
  useNativeWearables = true, -- [П] pilot: use Creature.AttachWearables in npc_units_custom.txt (rollback requires removing AttachWearables KV too)
+ -- Basic-attack physical Cleave (Dec 28 Design §3.3 [У]; numeric params unapproved trial values)
+ cleavePct = 45, -- [TRIAL_PARAM] physical cleave % of attack damage in front cone
+ cleaveStartRadius = 150, -- [TRIAL_PARAM] near cone half-width
+ cleaveEndRadius = 320, -- [TRIAL_PARAM] far cone half-width
+ cleaveDistance = 520, -- [TRIAL_PARAM] cleave cone distance in front of Elder Titan
+ cleaveFx = nil, -- UNVERIFIED_L3: no base cleave .vpcf confirmed in assets.csv; clean physical cone only
 }
