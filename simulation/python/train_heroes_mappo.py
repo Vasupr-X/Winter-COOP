@@ -60,6 +60,24 @@ TEAM_PRESETS: dict[str, tuple[str, ...]] = {
         "npc_dota_hero_bounty_hunter",
         "npc_dota_hero_sven",
     ),
+    "v3_magic_summon": (
+        "npc_dota_hero_lich",
+        "npc_dota_hero_lycan",
+        "npc_dota_hero_techies",
+        "npc_dota_hero_brewmaster",
+    ),
+    "v4_control_burst": (
+        "npc_dota_hero_chen",
+        "npc_dota_hero_earth_spirit",
+        "npc_dota_hero_templar_assassin",
+        "npc_dota_hero_faceless_void",
+    ),
+    "v5_skirmish": (
+        "npc_dota_hero_primal_beast",
+        "npc_dota_hero_batrider",
+        "npc_dota_hero_silencer",
+        "npc_dota_hero_sven",
+    ),
 }
 
 DEFAULT_SCENARIOS: tuple[str, ...] = ("trolls", "forest", "bears", "ogre_duo", "enigma")

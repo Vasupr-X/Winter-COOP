@@ -1,18 +1,18 @@
--- MirrorCopies Imitation Demonstration Collector & Unseen Evaluator (Stage 6A-2)
+-- MirrorCopies Imitation Demonstration Collector & Unseen Evaluator (Track 6A-2 v2)
 -- Frozen contract: simulation/docs/STAGE6_CONTRACT.md (Track 6A-2)
 -- Modes:
---   --collect : Runs live Winter Coop LuaJIT combat episodes across all 7 heroes
---               (sven, drow_ranger, wisp, pudge, juggernaut, puck, bounty_hunter)
---               under 5 real hero controllers (balanced, deathball, kiting_split,
---               aggressive_focus, exported_hero_policy.lua) + 4 PlayerProfiler
---               SYNTHETIC_PROFILES driving live hero decision contexts.
+--   --collect : Runs live Winter Coop LuaJIT combat episodes across ALL 18 active beta heroes
+--               and ALL 5 team presets (v1_classic, v2_core, v3_magic_summon, v4_control_burst, v5_skirmish)
+--               under 6 real hero controllers (balanced, deathball, kiting_split, aggressive_focus,
+--               exported_hero_policy.lua, exported_hero_policy_gen2.lua) producing >= 75% real
+--               hero_controller demonstrations, plus <= 25% PlayerProfiler SYNTHETIC_PROFILES anchors.
 --               Writes JSONL tuples (obs_32, mask_8, target_action_0..7, profile_dist_8, style_id)
 --               with strictly disjoint seed splits:
 --                 train: 100..2999 | val: 6150..6165 | (test 6200..6215 NEVER touched!)
 --   --eval    : Runs live Act III mirror_copies combat episodes on strictly unseen seeds
 --               6200..6215 comparing unmodified baseline mirror_copies.lua vs trained
---               exported_mirror_policy.lua across all 4 distinct synthetic profiles
---               (same-hero distinguishability!) AND real hero-bot profiles.
+--               exported_mirror_policy.lua (deterministic-PRNG T=0.85 sampling + argmax)
+--               across BOTH real hero-bot profiles (all 5 presets / 18 heroes) AND 4 synthetic styles.
 
 local function detectRoot()
     local info = debug.getinfo(1, "S")
@@ -49,6 +49,14 @@ local HERO_CONTROLLERS = {
     "kiting_split",
     "aggressive_focus",
     "exported_hero_policy",
+    "exported_hero_policy_gen2",
+}
+local TEAM_PRESETS = {
+    "v1_classic",
+    "v2_core",
+    "v3_magic_summon",
+    "v4_control_burst",
+    "v5_skirmish",
 }
 local ALL_HEROES = {
     "sven",
@@ -58,23 +66,56 @@ local ALL_HEROES = {
     "juggernaut",
     "puck",
     "bounty_hunter",
+    "lich",
+    "lycan",
+    "techies",
+    "brewmaster",
+    "chen",
+    "earth_spirit",
+    "templar_assassin",
+    "faceless_void",
+    "primal_beast",
+    "batrider",
+    "silencer",
 }
-local COLLECT_ENCOUNTERS = { "trolls", "forest", "bears", "ogre_duo", "enigma", "jakiro", "mirror_copies" }
+local COLLECT_ENCOUNTERS = {
+    "trolls", "forest", "bears", "mechanical", "wolf",
+    "stone", "ogre_duo", "enigma", "jakiro", "mirror_copies",
+}
 
 local TRAIN_SEEDS_CTRL = {
-    101, 173, 251, 337, 419, 503, 593, 677, 761, 853,
-    941, 1031, 1123, 1217, 1307, 1409, 1511, 1613, 1721, 1823,
-    1931, 2039, 2143, 2251, 2357, 2467, 2579, 2689, 2801, 2917,
+    101, 131, 157, 181, 211, 241, 271, 307, 337, 367,
+    397, 431, 463, 491, 521, 557, 587, 617, 647, 677,
+    709, 739, 769, 809, 839, 877, 907, 941, 971, 1009,
+    1039, 1069, 1103, 1151, 1187, 1223, 1259, 1291, 1327, 1367,
+    1409, 1447, 1483, 1523, 1559, 1597, 1637, 1693, 1733, 1777,
+    1811, 1861, 1901, 1949, 1993, 2039, 2083, 2129, 2179, 2221,
 }
 local TRAIN_SEEDS_SYNTH = {
-    113, 197, 283, 373, 461, 557, 647, 739, 829, 929,
-    1021, 1117, 1213, 1319, 1423, 1523, 1627, 1733, 1847, 1951,
-    2063, 2179, 2287, 2393, 2497, 2609, 2719, 2833,
+    2267, 2309, 2347, 2383, 2423, 2459, 2503, 2543, 2579,
+    2621, 2663, 2699, 2741, 2789, 2833, 2879, 2917, 2963,
 }
 local VAL_SEEDS = {
     6150, 6151, 6152, 6153, 6154, 6155, 6156, 6157,
     6158, 6159, 6160, 6161, 6162, 6163, 6164, 6165,
 }
+local DEFAULT_EVAL_TEMP = MirrorPolicyBridge.DEFAULT_TEMPERATURE or 0.85
+
+local function resolveControllerConfig(controller, heroPolicyPath, heroPolicyGen2Path)
+    if controller == "exported_hero_policy_gen2" then
+        return "lua_policy", heroPolicyGen2Path or (ROOT .. "/simulation/lua/exported_hero_policy_gen2.lua"), "balanced"
+    elseif controller == "exported_hero_policy" then
+        return "lua_policy", heroPolicyPath or (ROOT .. "/simulation/lua/exported_hero_policy.lua"), "balanced"
+    end
+    return "scripted", heroPolicyPath, controller
+end
+
+local function sortedKeys(t)
+    local out = {}
+    for k in pairs(t or {}) do out[#out + 1] = tostring(k) end
+    table.sort(out)
+    return out
+end
 
 -- Deterministic local Park-Miller LCG (isolated from global math.random & adapter RNG)
 local function makeRng(seed)
@@ -199,6 +240,33 @@ local CONTROL_CAST_SET = {
     wc_reverse_hook = true,
     pudge_dismember = true,
     puck_waning_rift = true,
+    lich_sinister_gaze = true,
+    brewmaster_thunder_clap = true,
+    wc_clap = true,
+    brewmaster_cinder_brew = true,
+    chen_penitence = true,
+    wc_pen = true,
+    earth_spirit_boulder_smash = true,
+    earth_spirit_rolling_boulder = true,
+    wc_rolling = true,
+    earth_spirit_geomagnetic_grip = true,
+    wc_gripstone = true,
+    templar_assassin_psionic_trap = true,
+    faceless_void_time_dilation = true,
+    wc_dilate = true,
+    faceless_void_chronosphere = true,
+    wc_zone = true,
+    primal_beast_onslaught = true,
+    wc_momentum = true,
+    primal_beast_pulverize = true,
+    wc_primal_beast_pulverize = true,
+    primal_beast_rock_throw = true,
+    wc_primal_beast_rock_throw = true,
+    batrider_flamebreak = true,
+    wc_airraid = true,
+    batrider_flaming_lasso = true,
+    silencer_last_word = true,
+    silencer_global_silence = true,
 }
 
 local DEFENSIVE_CAST_SET = {
@@ -210,6 +278,20 @@ local DEFENSIVE_CAST_SET = {
     wisp_tether = true,
     wc_link = true,
     wisp_overcharge = true,
+    lich_frost_shield = true,
+    lycan_howl = true,
+    lycan_shapeshift = true,
+    techies_reactive_tazer = true,
+    wc_techies_reactive_tazer = true,
+    brewmaster_drunken_brawler = true,
+    chen_divine_favor = true,
+    wc_favor = true,
+    chen_hand_of_god = true,
+    templar_assassin_refraction = true,
+    faceless_void_time_walk = true,
+    primal_beast_uproar = true,
+    batrider_firefly = true,
+    wc_fire = true,
 }
 
 local ALLY_PEEL_CAST_SET = {
@@ -217,16 +299,48 @@ local ALLY_PEEL_CAST_SET = {
     sven_storm_bolt = true,
     wc_anchor = true,
     puck_dream_coil = true,
+    puck_waning_rift = true,
     drow_ranger_wave_of_silence = true,
+    pudge_dismember = true,
     juggernaut_healing_ward = true,
     wisp_tether = true,
     wc_link = true,
+    lich_sinister_gaze = true,
+    lich_frost_shield = true,
+    brewmaster_thunder_clap = true,
+    wc_clap = true,
+    chen_penitence = true,
+    wc_pen = true,
+    chen_divine_favor = true,
+    wc_favor = true,
+    chen_hand_of_god = true,
+    earth_spirit_boulder_smash = true,
+    earth_spirit_rolling_boulder = true,
+    wc_rolling = true,
+    earth_spirit_geomagnetic_grip = true,
+    wc_gripstone = true,
+    faceless_void_time_dilation = true,
+    wc_dilate = true,
+    faceless_void_chronosphere = true,
+    wc_zone = true,
+    primal_beast_pulverize = true,
+    wc_primal_beast_pulverize = true,
+    primal_beast_rock_throw = true,
+    wc_primal_beast_rock_throw = true,
+    batrider_flamebreak = true,
+    wc_airraid = true,
+    batrider_flaming_lasso = true,
+    silencer_last_word = true,
+    silencer_global_silence = true,
 }
 
-local function classifyHeroOrder(unit, order, targetDist, nearEnemy, prefRange, retreatHpPct, allyUnderFire, legal)
+local function classifyHeroOrder(unit, order, targetDist, nearEnemy, prefRange, retreatHpPct, allyUnderFire, legal, isRangedOverride)
     local ot = order.OrderType
     local hpPct = getHpPct(unit)
-    local isRanged = (unit._isRanged == true) or (unit.IsRangedAttacker and unit:IsRangedAttacker() == true)
+    local isRanged = isRangedOverride
+    if isRanged == nil then
+        isRanged = (unit._isRanged == true) or (unit.IsRangedAttacker and unit:IsRangedAttacker() == true)
+    end
     local castName = nil
     local action = nil
 
@@ -270,8 +384,10 @@ local function classifyHeroOrder(unit, order, targetDist, nearEnemy, prefRange, 
                 action = "engage_melee"
             end
         else
+            -- Already within melee attack envelope (150 range + hull radii ~= 220u): holding ground and trading blows.
+            -- Beyond 220u: closing distance / initiating melee engagement.
             if targetDist <= 220 then
-                action = "engage_melee"
+                action = "hold_attack"
             else
                 action = "engage_melee"
             end
@@ -373,19 +489,24 @@ local function collectHeroControllerEpisode(opts)
         giftMode = "all4",
     })
     local richProfiler = Profiler.new({ alpha = 6.0, minActionGap = 0.25 })
+    local ctrlMode, ctrlPolPath, ctrlStrat = resolveControllerConfig(opts.controller, opts.heroPolicyPath, opts.heroPolicyGen2Path)
     local heroBridge = HeroPolicyBridge.new({
-        mode = (opts.controller == "exported_hero_policy") and "lua_policy" or "scripted",
-        policyPath = opts.heroPolicyPath,
-        heroStrategy = (opts.controller == "exported_hero_policy") and "balanced" or opts.controller,
+        mode = ctrlMode,
+        policyPath = ctrlPolPath,
+        heroStrategy = ctrlStrat,
     })
     heroBridge:attach(rt, {
-        mode = (opts.controller == "exported_hero_policy") and "lua_policy" or "scripted",
-        policyPath = opts.heroPolicyPath,
-        heroStrategy = (opts.controller == "exported_hero_policy") and "balanced" or opts.controller,
+        mode = ctrlMode,
+        policyPath = ctrlPolPath,
+        heroStrategy = ctrlStrat,
     })
+    local rng = makeRng(opts.seed * 19 + 7)
 
     local records = {}
     local lastRecAt = {}
+    local teamBoard = {}
+    local reqCooldowns = { [0] = {}, [1] = {}, [2] = {}, [3] = {} }
+    local Mirror = rt.modules.MirrorCopies
     local origExecOrder = _G.ExecuteOrderFromTable
     _G.ExecuteOrderFromTable = function(order)
         if type(order) == "table" and order.Units then
@@ -398,12 +519,30 @@ local function collectHeroControllerEpisode(opts)
             if isAlive(unit) and unit.IsRealHero and unit:IsRealHero() then
                 local pid = unit:GetPlayerOwnerID()
                 local now = GameRules:GetGameTime()
-                local ctx = makeRichHeroContext(rt, unit, pid, richProfiler, {}, now)
+                -- Mirror live MirrorCopies peel_request teamBoard entries without altering hero actions or labels.
+                for i = #teamBoard, 1, -1 do
+                    if teamBoard[i].expiresAt <= now then table.remove(teamBoard, i) end
+                end
+                for apid = 0, 3 do
+                    local ah = rt.team and rt.team[apid]
+                    if isAlive(ah) and getHpPct(ah) < Mirror.CFG.peelHpPct then
+                        local cd = reqCooldowns[apid].peel_request or 0
+                        if now >= cd then
+                            reqCooldowns[apid].peel_request = now + Mirror.CFG.peelRequestCooldown
+                            teamBoard[#teamBoard + 1] = {
+                                fromId = "hero_" .. tostring(apid),
+                                kind = "peel_request",
+                                expiresAt = now + Mirror.CFG.requestTTL,
+                            }
+                        end
+                    end
+                end
+                local ctx = makeRichHeroContext(rt, unit, pid, richProfiler, teamBoard, now)
                 if ctx then
                     local action, castName = classifyHeroOrder(
                         unit, order, ctx.targetDist, ctx.nearEnemy,
                         ctx.info.prefRange, ctx.info.retreatHpPct,
-                        ctx.allyUnderFire, ctx.legal
+                        ctx.allyUnderFire, ctx.legal, ctx.info.isRanged
                     )
                     if action then
                         local prevRec = lastRecAt[pid] or -10
@@ -449,6 +588,17 @@ local function collectHeroControllerEpisode(opts)
 
     local okRun, errRun = pcall(function()
         rt:startEncounter(opts.encounter)
+        if opts.midBrawlHp then
+            -- Realistic mid-brawl HP snapshot so real hero controllers generate genuine
+            -- low-HP retreat, defensive-cast, and wounded-ally peel observations.
+            for pid = 0, 3 do
+                local h = rt.team[pid]
+                if isAlive(h) and h.SetHealth and h.GetMaxHealth then
+                    local frac = 0.24 + rng:next() * 0.56
+                    h:SetHealth(math.max(1, math.floor(h:GetMaxHealth() * frac)))
+                end
+            end
+        end
         local ticks = math.floor((opts.duration or 22.0) / 0.1 + 0.5)
         for _ = 1, ticks do
             local now = rt:tick(0.1)
@@ -549,6 +699,8 @@ local function collectSyntheticProfileEpisode(opts)
     local records = {}
     local teamBoard = {}
     local nextActAt = { [0] = 0, [1] = 0, [2] = 0, [3] = 0 }
+    local lastRecAt = { [0] = -10, [1] = -10, [2] = -10, [3] = -10 }
+    local synthRecordGap = tonumber(opts.recordGap) or 0.60
     local commitUntil = { [0] = 0, [1] = 0, [2] = 0, [3] = 0 }
     local lastAction = {}
     local reqCooldowns = { [0] = {}, [1] = {}, [2] = {}, [3] = {} }
@@ -603,7 +755,8 @@ local function collectSyntheticProfileEpisode(opts)
                         local chosenIdx1 = rng:sampleCategorical(pExec)
                         local action = ACTIONS[chosenIdx1]
 
-                        if (now - rt.encounterStartedAt) >= 0.6 then
+                        if (now - rt.encounterStartedAt) >= 0.6 and (now - lastRecAt[pid]) >= synthRecordGap then
+                            lastRecAt[pid] = now
                             records[#records + 1] = {
                                 split = opts.split,
                                 seed = opts.seed,
@@ -674,16 +827,22 @@ end
 local function runCollect(args)
     local outPath = args.out or (ROOT .. "/simulation/runs/mirror_demos.jsonl")
     local heroPolicyPath = args.heroPolicy or (ROOT .. "/simulation/lua/exported_hero_policy.lua")
+    local heroPolicyGen2Path = args.heroPolicyGen2 or (ROOT .. "/simulation/lua/exported_hero_policy_gen2.lua")
     local maxTrainCtrl = tonumber(args.maxTrainEps) or #TRAIN_SEEDS_CTRL
-    local maxTrainSynth = tonumber(args.maxTrainEps) or #TRAIN_SEEDS_SYNTH
+    local maxTrainSynth = tonumber(args.maxTrainSynthEps) or tonumber(args.maxTrainEps) or #TRAIN_SEEDS_SYNTH
     local maxVal = tonumber(args.maxValEps) or #VAL_SEEDS
     local ctrlDuration = tonumber(args.duration) or 22.0
-    local synthDuration = tonumber(args.synthDuration) or 20.0
+    local synthDuration = tonumber(args.synthDuration) or 18.0
+    local synthRecordGap = tonumber(args.synthRecordGap) or 0.65
 
     local allRecords = {}
     local totalErrors = 0
     local countsBySplit = { train = 0, val = 0 }
     local countsBySource = { hero_controller = 0, synthetic_live = 0 }
+    local countsBySplitSource = {
+        train = { hero_controller = 0, synthetic_live = 0 },
+        val = { hero_controller = 0, synthetic_live = 0 },
+    }
     local countsByHero = {}
     local countsByStyle = {}
     local countsByAction = {}
@@ -697,6 +856,7 @@ local function runCollect(args)
             allRecords[#allRecords + 1] = r
             countsBySplit[r.split] = (countsBySplit[r.split] or 0) + 1
             countsBySource[r.source] = (countsBySource[r.source] or 0) + 1
+            countsBySplitSource[r.split][r.source] = (countsBySplitSource[r.split][r.source] or 0) + 1
             countsByHero[r.hero] = (countsByHero[r.hero] or 0) + 1
             countsByStyle[r.style_id] = (countsByStyle[r.style_id] or 0) + 1
             local aName = ACTIONS[r.target_action + 1]
@@ -704,13 +864,12 @@ local function runCollect(args)
         end
     end
 
-    local presets = { "v1_classic", "v2_core" }
-    -- 1. Real hero controllers (train: seeds 100..2999)
+    -- 1. Real hero controllers across ALL 5 team presets (18/18 heroes) & ALL 6 controllers (train: seeds 100..2999)
     for i = 1, math.min(maxTrainCtrl, #TRAIN_SEEDS_CTRL) do
         local seed = TRAIN_SEEDS_CTRL[i]
         assert(seed >= 100 and seed <= 2999, "Train seed out of 100..2999: " .. tostring(seed))
-        local preset = presets[((i - 1) % #presets) + 1]
-        local ctrl = HERO_CONTROLLERS[((i - 1) % #HERO_CONTROLLERS) + 1]
+        local preset = TEAM_PRESETS[((i - 1) % #TEAM_PRESETS) + 1]
+        local ctrl = HERO_CONTROLLERS[(math.floor((i - 1) / #TEAM_PRESETS) % #HERO_CONTROLLERS) + 1]
         local enc = COLLECT_ENCOUNTERS[((i - 1) % #COLLECT_ENCOUNTERS) + 1]
         local recs, errs = collectHeroControllerEpisode({
             split = "train",
@@ -720,18 +879,19 @@ local function runCollect(args)
             encounter = enc,
             duration = ctrlDuration,
             heroPolicyPath = heroPolicyPath,
+            heroPolicyGen2Path = heroPolicyGen2Path,
+            midBrawlHp = ((i % 3) == 0),
         })
         appendRecs(recs, errs, "train", seed)
     end
 
-    -- 2. 4 PlayerProfiler.SYNTHETIC_PROFILES driving live hero decision contexts (train: seeds 100..2999)
+    -- 2. Bounded <= 25% synthetic extreme-style anchors across all 18 heroes (train: seeds 100..2999)
     for i = 1, math.min(maxTrainSynth, #TRAIN_SEEDS_SYNTH) do
         local seed = TRAIN_SEEDS_SYNTH[i]
         assert(seed >= 100 and seed <= 2999, "Train seed out of 100..2999: " .. tostring(seed))
         local hero = ALL_HEROES[((i - 1) % #ALL_HEROES) + 1]
         local enc = COLLECT_ENCOUNTERS[((i - 1) % #COLLECT_ENCOUNTERS) + 1]
         local heroes = { hero, hero, hero, hero }
-        -- Rotate style assignment across slots
         local styles = {}
         for s = 0, 3 do
             styles[s + 1] = SYNTHETIC_IDS[((s + i - 1) % #SYNTHETIC_IDS) + 1]
@@ -743,18 +903,22 @@ local function runCollect(args)
             styles = styles,
             encounter = enc,
             duration = synthDuration,
+            recordGap = synthRecordGap,
             midBrawlHp = ((i % 2) == 0),
         })
         appendRecs(recs, errs, "train", seed)
     end
 
-    -- 3. Validation split (strictly seeds 6150..6165) — mix of real hero controllers + synthetic live profiles
-    for i = 1, math.min(maxVal, #VAL_SEEDS) do
+    -- 3. Validation split (strictly seeds 6150..6165): 12 real hero_controller eps (all 5 presets / 18 heroes) + 4 synthetic anchors
+    local valN = math.min(maxVal, #VAL_SEEDS)
+    local valCtrlCount = math.max(1, math.floor(valN * 0.75 + 0.5))
+    if valN >= 16 then valCtrlCount = 12 end
+    for i = 1, valN do
         local seed = VAL_SEEDS[i]
         assert(seed >= 6150 and seed <= 6165, "Val seed out of 6150..6165: " .. tostring(seed))
-        if (i % 2) == 1 then
-            local preset = presets[((math.floor((i - 1) / 2)) % #presets) + 1]
-            local ctrl = HERO_CONTROLLERS[((math.floor((i - 1) / 2)) % #HERO_CONTROLLERS) + 1]
+        if i <= valCtrlCount then
+            local preset = TEAM_PRESETS[((i - 1) % #TEAM_PRESETS) + 1]
+            local ctrl = HERO_CONTROLLERS[(math.floor((i - 1) / #TEAM_PRESETS) % #HERO_CONTROLLERS) + 1]
             local enc = COLLECT_ENCOUNTERS[((i - 1) % #COLLECT_ENCOUNTERS) + 1]
             local recs, errs = collectHeroControllerEpisode({
                 split = "val",
@@ -764,14 +928,17 @@ local function runCollect(args)
                 encounter = enc,
                 duration = ctrlDuration,
                 heroPolicyPath = heroPolicyPath,
+                heroPolicyGen2Path = heroPolicyGen2Path,
+                midBrawlHp = ((i % 3) == 0),
             })
             appendRecs(recs, errs, "val", seed)
         else
-            local hero = ALL_HEROES[((math.floor((i - 1) / 2)) % #ALL_HEROES) + 1]
+            local si = i - valCtrlCount
+            local hero = ALL_HEROES[((si * 4 - 1) % #ALL_HEROES) + 1]
             local enc = COLLECT_ENCOUNTERS[((i - 1) % #COLLECT_ENCOUNTERS) + 1]
             local styles = {}
             for s = 0, 3 do
-                styles[s + 1] = SYNTHETIC_IDS[((s + i - 1) % #SYNTHETIC_IDS) + 1]
+                styles[s + 1] = SYNTHETIC_IDS[((s + si - 1) % #SYNTHETIC_IDS) + 1]
             end
             local recs, errs = collectSyntheticProfileEpisode({
                 split = "val",
@@ -780,7 +947,8 @@ local function runCollect(args)
                 styles = styles,
                 encounter = enc,
                 duration = synthDuration,
-                midBrawlHp = ((i % 4) == 0),
+                recordGap = synthRecordGap,
+                midBrawlHp = ((si % 2) == 0),
             })
             appendRecs(recs, errs, "val", seed)
         end
@@ -802,6 +970,10 @@ local function runCollect(args)
     for s in pairs(usedSeeds.val) do valSeedList[#valSeedList + 1] = s end
     table.sort(trainSeedList)
     table.sort(valSeedList)
+    local heroesCovered = sortedKeys(countsByHero)
+    local trTotal = math.max(1, countsBySplit.train)
+    local vaTotal = math.max(1, countsBySplit.val)
+    local totTotal = math.max(1, #allRecords)
 
     print(json.encode({
         ok = true,
@@ -810,6 +982,25 @@ local function runCollect(args)
         runtime_errors = totalErrors,
         splits = countsBySplit,
         sources = countsBySource,
+        source_counts = {
+            train = {
+                hero_controller = countsBySplitSource.train.hero_controller,
+                synthetic_live = countsBySplitSource.train.synthetic_live,
+                hero_controller_fraction = countsBySplitSource.train.hero_controller / trTotal,
+            },
+            val = {
+                hero_controller = countsBySplitSource.val.hero_controller,
+                synthetic_live = countsBySplitSource.val.synthetic_live,
+                hero_controller_fraction = countsBySplitSource.val.hero_controller / vaTotal,
+            },
+            total = {
+                hero_controller = countsBySource.hero_controller,
+                synthetic_live = countsBySource.synthetic_live,
+                hero_controller_fraction = countsBySource.hero_controller / totTotal,
+            },
+        },
+        hero_coverage_count = #heroesCovered,
+        heroes_covered = json.array(heroesCovered),
         heroes = countsByHero,
         styles = countsByStyle,
         actions = countsByAction,
@@ -926,7 +1117,7 @@ local function meanAndSE(values)
 end
 
 -- Same-hero 4-style live Act III mirror_copies evaluation on one seed
-local function evalSyntheticSeed(seed, heroKind, mode, policyPath, duration)
+local function evalSyntheticSeed(seed, heroKind, bridgeMode, policyPath, duration, samplingMode, temperature)
     local rt = Runtime.create({
         repoRoot = ROOT,
         seed = seed,
@@ -953,9 +1144,12 @@ local function evalSyntheticSeed(seed, heroKind, mode, policyPath, duration)
     heroBridge:attach(rt, { mode = "scripted", heroStrategy = "balanced" })
 
     local mirrorBridge = MirrorPolicyBridge.new({
-        mode = mode,
+        mode = bridgeMode,
         policyPath = policyPath,
         allowFallback = false,
+        samplingMode = samplingMode or "sample",
+        temperature = temperature or DEFAULT_EVAL_TEMP,
+        rngSeed = seed * 97 + 13,
         onDecision = function(ev)
             local cid = ev.copyState and ev.copyState.id
             local tr = cid and trackers[cid] or nil
@@ -981,7 +1175,7 @@ local function evalSyntheticSeed(seed, heroKind, mode, policyPath, duration)
     mirrorBridge:detach()
     local errs = (rt.adapter.getStats().runtimeErrors or 0) + (mirrorBridge.policyErrors or 0)
     if not okRun then
-        error("evalSyntheticSeed(" .. tostring(seed) .. "," .. mode .. ") failed: " .. tostring(errRun))
+        error("evalSyntheticSeed(" .. tostring(seed) .. "," .. bridgeMode .. ") failed: " .. tostring(errRun))
     end
 
     local perCopy = {}
@@ -1003,7 +1197,10 @@ local function evalSyntheticSeed(seed, heroKind, mode, policyPath, duration)
     return {
         seed = seed,
         hero = heroKind,
-        mode = mode,
+        heroes = json.array({ heroKind }),
+        mode = bridgeMode,
+        sampling_mode = (bridgeMode == "lua_policy") and (samplingMode or "sample") or "baseline",
+        temperature = (bridgeMode == "lua_policy" and (samplingMode or "sample") == "sample") and (temperature or DEFAULT_EVAL_TEMP) or nil,
         action_tvd = meanField(perCopy, "action_tvd"),
         action_cosine_sim = meanField(perCopy, "action_cosine_sim"),
         range_mae = meanField(perCopy, "range_mae"),
@@ -1020,7 +1217,7 @@ end
 -- Real hero-bot profile live Act III mirror_copies evaluation on one seed:
 -- Phase 1: run trolls fight so real hero controller populates PlayerProfiler with genuine orders & ranges.
 -- Phase 2: freeze those real profiles in Profiler.shared and run Act III mirror_copies against them.
-local function evalRealHeroSeed(seed, teamPreset, controller, heroPolicyPath, mode, policyPath, warmupDur, evalDur)
+local function evalRealHeroSeed(seed, teamPreset, controller, heroPolicyPath, heroPolicyGen2Path, bridgeMode, policyPath, warmupDur, evalDur, samplingMode, temperature)
     local rt = Runtime.create({
         repoRoot = ROOT,
         seed = seed,
@@ -1028,15 +1225,16 @@ local function evalRealHeroSeed(seed, teamPreset, controller, heroPolicyPath, mo
         giftMode = "all4",
     })
     local richProfiler = Profiler.new({ alpha = 6.0, minActionGap = 0.25 })
+    local ctrlMode, ctrlPolPath, ctrlStrat = resolveControllerConfig(controller, heroPolicyPath, heroPolicyGen2Path)
     local heroBridge = HeroPolicyBridge.new({
-        mode = (controller == "exported_hero_policy") and "lua_policy" or "scripted",
-        policyPath = heroPolicyPath,
-        heroStrategy = (controller == "exported_hero_policy") and "balanced" or controller,
+        mode = ctrlMode,
+        policyPath = ctrlPolPath,
+        heroStrategy = ctrlStrat,
     })
     heroBridge:attach(rt, {
-        mode = (controller == "exported_hero_policy") and "lua_policy" or "scripted",
-        policyPath = heroPolicyPath,
-        heroStrategy = (controller == "exported_hero_policy") and "balanced" or controller,
+        mode = ctrlMode,
+        policyPath = ctrlPolPath,
+        heroStrategy = ctrlStrat,
     })
 
     local origExecOrder = _G.ExecuteOrderFromTable
@@ -1053,7 +1251,7 @@ local function evalRealHeroSeed(seed, teamPreset, controller, heroPolicyPath, mo
                     local action, castName = classifyHeroOrder(
                         unit, order, ctx.targetDist, ctx.nearEnemy,
                         ctx.info.prefRange, ctx.info.retreatHpPct,
-                        ctx.allyUnderFire, ctx.legal
+                        ctx.allyUnderFire, ctx.legal, ctx.info.isRanged
                     )
                     if action then
                         richProfiler:recordOpportunity(pid, {
@@ -1078,6 +1276,11 @@ local function evalRealHeroSeed(seed, teamPreset, controller, heroPolicyPath, mo
 
     local mirrorBridge = nil
     local trackers = {}
+    local heroSet = {}
+    for pid = 0, 3 do
+        local h = rt.team[pid]
+        if isValid(h) then heroSet[heroKindFromUnit(h)] = true end
+    end
     local okRun, errRun = pcall(function()
         -- Phase 1: warmup trolls fight to populate real PlayerProfiler
         rt:startEncounter("trolls")
@@ -1124,9 +1327,12 @@ local function evalRealHeroSeed(seed, teamPreset, controller, heroPolicyPath, mo
         end
 
         mirrorBridge = MirrorPolicyBridge.new({
-            mode = mode,
+            mode = bridgeMode,
             policyPath = policyPath,
             allowFallback = false,
+            samplingMode = samplingMode or "sample",
+            temperature = temperature or DEFAULT_EVAL_TEMP,
+            rngSeed = seed * 101 + 29,
             onDecision = function(ev)
                 local cid = ev.copyState and ev.copyState.id
                 local tr = cid and trackers[cid] or nil
@@ -1152,7 +1358,7 @@ local function evalRealHeroSeed(seed, teamPreset, controller, heroPolicyPath, mo
     if mirrorBridge then mirrorBridge:detach() end
     local errs = (rt.adapter.getStats().runtimeErrors or 0) + (mirrorBridge and mirrorBridge.policyErrors or 0)
     if not okRun then
-        error("evalRealHeroSeed(" .. tostring(seed) .. "," .. mode .. ") failed: " .. tostring(errRun))
+        error("evalRealHeroSeed(" .. tostring(seed) .. "," .. bridgeMode .. ") failed: " .. tostring(errRun))
     end
 
     local perCopy = {}
@@ -1168,8 +1374,11 @@ local function evalRealHeroSeed(seed, teamPreset, controller, heroPolicyPath, mo
     return {
         seed = seed,
         team_preset = teamPreset,
+        heroes = json.array(sortedKeys(heroSet)),
         controller = controller,
-        mode = mode,
+        mode = bridgeMode,
+        sampling_mode = (bridgeMode == "lua_policy") and (samplingMode or "sample") or "baseline",
+        temperature = (bridgeMode == "lua_policy" and (samplingMode or "sample") == "sample") and (temperature or DEFAULT_EVAL_TEMP) or nil,
         action_tvd = meanField(perCopy, "action_tvd"),
         action_cosine_sim = meanField(perCopy, "action_cosine_sim"),
         range_mae = meanField(perCopy, "range_mae"),
@@ -1184,6 +1393,7 @@ end
 local function summarizeSuite(records, includeDistinguishability)
     local tvds, coss, maes, distTvds, probTvds, probCoss = {}, {}, {}, {}, {}, {}
     local actionDistSum = {}
+    local heroSet = {}
     for _, a in ipairs(ACTIONS) do actionDistSum[a] = 0.0 end
     local totalCopies = 0
     local totalDecisions = 0
@@ -1194,6 +1404,7 @@ local function summarizeSuite(records, includeDistinguishability)
         tvds[#tvds + 1] = r.action_tvd
         coss[#coss + 1] = r.action_cosine_sim
         maes[#maes + 1] = r.range_mae
+        for _, hName in ipairs(r.heroes or {}) do heroSet[hName] = true end
         if includeDistinguishability and r.style_distinguishability_tvd ~= nil then
             distTvds[#distTvds + 1] = r.style_distinguishability_tvd
         end
@@ -1220,10 +1431,13 @@ local function summarizeSuite(records, includeDistinguishability)
     local tvdM, tvdSE = meanAndSE(tvds)
     local cosM, cosSE = meanAndSE(coss)
     local maeM, maeSE = meanAndSE(maes)
+    local heroesCovered = sortedKeys(heroSet)
     local out = {
         episodes = #records,
         total_decisions = totalDecisions,
         runtime_errors = totalErrors,
+        hero_coverage_count = #heroesCovered,
+        heroes_covered = json.array(heroesCovered),
         action_tvd_mean = tvdM,
         action_tvd_se = tvdSE,
         action_cosine_sim_mean = cosM,
@@ -1283,15 +1497,37 @@ local function runEval(args)
     local seedEnd = tonumber(args.seedEnd) or 6215
     local policyPath = args.policy or (ROOT .. "/simulation/lua/exported_mirror_policy.lua")
     local heroPolicyPath = args.heroPolicy or (ROOT .. "/simulation/lua/exported_hero_policy.lua")
+    local heroPolicyGen2Path = args.heroPolicyGen2 or (ROOT .. "/simulation/lua/exported_hero_policy_gen2.lua")
     local evalMode = args.mode or "both"
     local duration = tonumber(args.duration) or 25.0
     local warmup = tonumber(args.warmup) or 18.0
+    local temperature = tonumber(args.temperature) or DEFAULT_EVAL_TEMP
 
-    local modes = (evalMode == "both") and { "baseline", "lua_policy" } or { evalMode }
-    local synthByMode = { baseline = {}, lua_policy = {} }
-    local realByMode = { baseline = {}, lua_policy = {} }
+    local evalSpecs = {}
+    if evalMode == "both" then
+        evalSpecs = {
+            { key = "baseline", bridgeMode = "baseline", samplingMode = "argmax" },
+            { key = "lua_policy", bridgeMode = "lua_policy", samplingMode = "sample" },
+            { key = "lua_policy_argmax", bridgeMode = "lua_policy", samplingMode = "argmax" },
+        }
+    elseif evalMode == "baseline" then
+        evalSpecs = { { key = "baseline", bridgeMode = "baseline", samplingMode = "argmax" } }
+    elseif evalMode == "lua_policy" then
+        evalSpecs = { { key = "lua_policy", bridgeMode = "lua_policy", samplingMode = args.samplingMode or "sample" } }
+    elseif evalMode == "lua_policy_argmax" then
+        evalSpecs = { { key = "lua_policy_argmax", bridgeMode = "lua_policy", samplingMode = "argmax" } }
+    else
+        error("Unsupported --mode: " .. tostring(evalMode))
+    end
+
+    local synthByKey = {}
+    local realByKey = {}
+    for _, sp in ipairs(evalSpecs) do
+        synthByKey[sp.key] = {}
+        realByKey[sp.key] = {}
+    end
     local totalErrors = 0
-    local presets = { "v1_classic", "v2_core" }
+    local allHeroesSeen = {}
 
     local seeds = {}
     for s = seedStart, seedEnd do seeds[#seeds + 1] = s end
@@ -1299,40 +1535,61 @@ local function runEval(args)
     for idx = 1, #seeds do
         local seed = seeds[idx]
         local hero = ALL_HEROES[((idx - 1) % #ALL_HEROES) + 1]
-        local preset = presets[((idx - 1) % #presets) + 1]
+        local preset = TEAM_PRESETS[((idx - 1) % #TEAM_PRESETS) + 1]
         local ctrl = HERO_CONTROLLERS[((idx - 1) % #HERO_CONTROLLERS) + 1]
 
-        for _, m in ipairs(modes) do
-            local sr = evalSyntheticSeed(seed, hero, m, policyPath, duration)
-            synthByMode[m][#synthByMode[m] + 1] = sr
+        for _, sp in ipairs(evalSpecs) do
+            local sr = evalSyntheticSeed(seed, hero, sp.bridgeMode, policyPath, duration, sp.samplingMode, temperature)
+            synthByKey[sp.key][#synthByKey[sp.key] + 1] = sr
             totalErrors = totalErrors + sr.runtime_errors
+            for _, hName in ipairs(sr.heroes or {}) do allHeroesSeen[hName] = true end
 
-            local rr = evalRealHeroSeed(seed, preset, ctrl, heroPolicyPath, m, policyPath, warmup, duration)
-            realByMode[m][#realByMode[m] + 1] = rr
+            local rr = evalRealHeroSeed(seed, preset, ctrl, heroPolicyPath, heroPolicyGen2Path, sp.bridgeMode, policyPath, warmup, duration, sp.samplingMode, temperature)
+            realByKey[sp.key][#realByKey[sp.key] + 1] = rr
             totalErrors = totalErrors + rr.runtime_errors
+            for _, hName in ipairs(rr.heroes or {}) do allHeroesSeen[hName] = true end
         end
     end
 
+    local heroesUnion = sortedKeys(allHeroesSeen)
     local result = {
         ok = (totalErrors == 0),
         seed_start = seedStart,
         seed_end = seedEnd,
         seed_count = #seeds,
         policy_path = policyPath,
+        sampling_mode = "sample",
+        sampling_temperature = temperature,
+        hero_coverage_count = #heroesUnion,
+        heroes_covered = json.array(heroesUnion),
         runtime_errors = totalErrors,
         synthetic_4style = {},
         real_hero_bots = {},
     }
-    for _, m in ipairs(modes) do
-        result.synthetic_4style[m] = summarizeSuite(synthByMode[m], true)
-        result.real_hero_bots[m] = summarizeSuite(realByMode[m], false)
+    for _, sp in ipairs(evalSpecs) do
+        local sSum = summarizeSuite(synthByKey[sp.key], true)
+        local rSum = summarizeSuite(realByKey[sp.key], false)
+        sSum.sampling_mode = (sp.bridgeMode == "lua_policy") and sp.samplingMode or "baseline"
+        rSum.sampling_mode = (sp.bridgeMode == "lua_policy") and sp.samplingMode or "baseline"
+        if sp.bridgeMode == "lua_policy" and sp.samplingMode == "sample" then
+            sSum.temperature = temperature
+            rSum.temperature = temperature
+        end
+        result.synthetic_4style[sp.key] = sSum
+        result.real_hero_bots[sp.key] = rSum
     end
     if evalMode == "both" then
         result.synthetic_4style.paired_delta_trained_minus_baseline = computePairedDeltas(
-            synthByMode.baseline, synthByMode.lua_policy, true
+            synthByKey.baseline, synthByKey.lua_policy, true
         )
         result.real_hero_bots.paired_delta_trained_minus_baseline = computePairedDeltas(
-            realByMode.baseline, realByMode.lua_policy, false
+            realByKey.baseline, realByKey.lua_policy, false
+        )
+        result.synthetic_4style.paired_delta_argmax_minus_baseline = computePairedDeltas(
+            synthByKey.baseline, synthByKey.lua_policy_argmax, true
+        )
+        result.real_hero_bots.paired_delta_argmax_minus_baseline = computePairedDeltas(
+            realByKey.baseline, realByKey.lua_policy_argmax, false
         )
     end
 
@@ -1357,13 +1614,18 @@ local function parseArgs(argv)
         elseif a == "--out" then i = i + 1; out.out = argv[i]
         elseif a == "--policy" then i = i + 1; out.policy = argv[i]
         elseif a == "--hero-policy" then i = i + 1; out.heroPolicy = argv[i]
+        elseif a == "--hero-policy-gen2" then i = i + 1; out.heroPolicyGen2 = argv[i]
         elseif a == "--mode" then i = i + 1; out.mode = argv[i]
+        elseif a == "--sampling-mode" then i = i + 1; out.samplingMode = argv[i]
+        elseif a == "--temperature" then i = i + 1; out.temperature = argv[i]
         elseif a == "--seed-start" then i = i + 1; out.seedStart = argv[i]
         elseif a == "--seed-end" then i = i + 1; out.seedEnd = argv[i]
         elseif a == "--duration" then i = i + 1; out.duration = argv[i]
         elseif a == "--synth-duration" then i = i + 1; out.synthDuration = argv[i]
+        elseif a == "--synth-record-gap" then i = i + 1; out.synthRecordGap = argv[i]
         elseif a == "--warmup" then i = i + 1; out.warmup = argv[i]
         elseif a == "--max-train-eps" then i = i + 1; out.maxTrainEps = argv[i]
+        elseif a == "--max-train-synth-eps" then i = i + 1; out.maxTrainSynthEps = argv[i]
         elseif a == "--max-val-eps" then i = i + 1; out.maxValEps = argv[i]
         else
             error("Unknown argument: " .. tostring(a))

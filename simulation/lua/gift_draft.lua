@@ -24,7 +24,7 @@ GiftDraft.CFG = {
     optionsPerOffer = 3,
 
     -- Personal gift slots that swap/transform base hero abilities in real Winter Coop scripts.
-    -- KB-confirmed: lich#4. Other 7 Stage-4 heroes derived from swap()/R.swap()/kit transformations.
+    -- KB-confirmed: lich#4. Other 17 active beta heroes derived from real swap()/R.swap()/kit transformations.
     TRANSFORMING_OR_SWAP_SLOTS = {
         juggernaut = { [1] = true, [2] = true, [4] = true },   -- wc_dash, wc_dance stances, Omnislash charges
         puck = { [1] = true, [3] = true, [4] = true },         -- wc_orb/wc_jaunt, wc_phase, wc_anchor
@@ -33,7 +33,17 @@ GiftDraft.CFG = {
         drow_ranger = { [2] = true, [3] = true },              -- Gust П-wall, wc_drow_slide_multishot
         wisp = { [1] = true, [2] = true, [4] = true },         -- wc_link multi-tether, wc_rotate big spirit, wc_move portals
         pudge = { [1] = true, [2] = true, [4] = true },        -- wc_reverse_hook alt-cast, Rot gas push, Pudge Junior companion
-        lich = { [4] = true },                                 -- KB-confirmed transforming gift ("Единая мана")
+        lich = { [1] = true, [3] = true, [4] = true },         -- wc_snow, wc_orbit, KB-confirmed "Единая мана"
+        lycan = { [4] = true },                                -- wc_lycan_pounce (swaps Feral Impulse)
+        techies = { [1] = true, [2] = true, [3] = true },      -- wc_techies_sticky_bomb, wc_techies_reactive_tazer, wc_techies_suicide
+        brewmaster = { [1] = true, [4] = true },               -- wc_clap, Primal Split Spirit Shells (75/50/25/5%)
+        chen = { [1] = true, [2] = true, [3] = true },         -- wc_pen, wc_tame, wc_favor
+        earth_spirit = { [1] = true, [3] = true, [4] = true }, -- ranged statue kick, wc_gripstone, wc_rolling
+        templar_assassin = {},                                 -- native kit with passive/hook enhancements
+        faceless_void = { [3] = true },                        -- wc_zone (slot 2 cancelled in R7)
+        primal_beast = { [1] = true, [2] = true, [3] = true, [4] = true }, -- wc_momentum, wc_primal_beast_trample, wc_primal_beast_rock_throw, wc_primal_beast_pulverize
+        batrider = { [2] = true, [3] = true },                 -- wc_airraid, wc_fire
+        silencer = { [2] = true },                             -- wc_vow (swaps Glaives of Wisdom)
     },
 
     COMMON_COMBAT = {
@@ -56,17 +66,30 @@ GiftDraft.CFG = {
         bounty_hunter = true,
         sven = true,
         pudge = true,
+        lycan = true,
+        brewmaster = true,
+        earth_spirit = true,
+        faceless_void = true,
+        primal_beast = true,
     },
 
     RANGED_HEROES = {
         puck = true,
         drow_ranger = true,
         wisp = true,
+        lich = true,
+        techies = true,
+        chen = true,
+        templar_assassin = true,
+        batrider = true,
+        silencer = true,
     },
 
     SUPPORT_HEROES = {
         wisp = true,
         sven = true,
+        lich = true,
+        chen = true,
     },
 
     BOSS_IDS = {

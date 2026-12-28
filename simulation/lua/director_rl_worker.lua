@@ -267,6 +267,10 @@ local function handleReset(req)
             alive_heroes = info.aliveHeroes,
             avg_hero_hp = info.avgHeroHp,
             min_hero_hp = info.minHeroHp,
+            max_hero_intensity = info.maxHeroIntensity,
+            state_dwell_s = info.stateDwell,
+            motif_dwell_s = info.motifDwell,
+            is_emergency = info.isEmergency,
         },
         metrics = collectFullMetrics(),
     }
@@ -328,6 +332,10 @@ local function handleStep(req)
             alive_heroes = info.aliveHeroes or 0,
             avg_hero_hp = info.avgHeroHp or 0.0,
             min_hero_hp = info.minHeroHp or 0.0,
+            max_hero_intensity = info.maxHeroIntensity or 0.0,
+            state_dwell_s = info.stateDwell or 0.0,
+            motif_dwell_s = info.motifDwell or 0.0,
+            is_emergency = info.isEmergency == true,
         },
         metrics = collectFullMetrics(),
     }

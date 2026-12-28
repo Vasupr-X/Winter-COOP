@@ -35,6 +35,7 @@ Bridge.HERO_ORDER = {
 }
 
 Bridge.HERO_INDEX = {
+    -- Original 7-D canonical hero/archetype basis (OBS_DIM stays 44 for exported_hero_policy.lua compatibility)
     sven = 1,
     drow_ranger = 2,
     wisp = 3,
@@ -42,6 +43,18 @@ Bridge.HERO_INDEX = {
     juggernaut = 5,
     puck = 6,
     bounty_hunter = 7,
+    -- 11 additional active beta heroes mapped to closest canonical role slot in 1..7
+    lycan = 1,
+    brewmaster = 1,
+    templar_assassin = 2,
+    silencer = 2,
+    chen = 3,
+    earth_spirit = 4,
+    primal_beast = 4,
+    faceless_void = 5,
+    lich = 6,
+    techies = 6,
+    batrider = 6,
 }
 
 Bridge.HERO_ARCHETYPE = {
@@ -52,6 +65,17 @@ Bridge.HERO_ARCHETYPE = {
     juggernaut = { melee = true, ranged = false, support = false, standoff = 150.0, kiteDist = 0.0 },
     puck = { melee = false, ranged = true, support = false, standoff = 560.0, kiteDist = 420.0 },
     bounty_hunter = { melee = true, ranged = false, support = false, standoff = 150.0, kiteDist = 0.0 },
+    lich = { melee = false, ranged = true, support = true, standoff = 540.0, kiteDist = 390.0 },
+    lycan = { melee = true, ranged = false, support = false, standoff = 150.0, kiteDist = 0.0 },
+    techies = { melee = false, ranged = true, support = false, standoff = 640.0, kiteDist = 450.0 },
+    brewmaster = { melee = true, ranged = false, support = false, standoff = 150.0, kiteDist = 0.0 },
+    chen = { melee = false, ranged = true, support = true, standoff = 560.0, kiteDist = 410.0 },
+    earth_spirit = { melee = true, ranged = false, support = false, standoff = 155.0, kiteDist = 0.0 },
+    templar_assassin = { melee = false, ranged = true, support = false, standoff = 260.0, kiteDist = 190.0 },
+    faceless_void = { melee = true, ranged = false, support = false, standoff = 150.0, kiteDist = 0.0 },
+    primal_beast = { melee = true, ranged = false, support = false, standoff = 155.0, kiteDist = 0.0 },
+    batrider = { melee = false, ranged = true, support = false, standoff = 400.0, kiteDist = 290.0 },
+    silencer = { melee = false, ranged = true, support = false, standoff = 580.0, kiteDist = 410.0 },
 }
 
 Bridge.ACTION_NAMES = {
@@ -123,6 +147,72 @@ local HERO_SLOT_SPECS = {
         { names = { "bounty_hunter_jinada" }, transformed = nil, passive = false },
         { names = { "bounty_hunter_wind_walk" }, transformed = nil, passive = false },
         { names = { "wc_track", "bounty_hunter_track" }, transformed = "wc_track", passive = false },
+    },
+    lich = {
+        { names = { "wc_snow", "lich_frost_nova" }, transformed = "wc_snow", passive = false },
+        { names = { "lich_frost_shield" }, transformed = nil, passive = false },
+        { names = { "wc_orbit", "lich_chain_frost" }, transformed = "wc_orbit", passive = false },
+        { names = { "lich_sinister_gaze" }, transformed = nil, passive = false },
+    },
+    lycan = {
+        { names = { "lycan_summon_wolves" }, transformed = nil, passive = false },
+        { names = { "lycan_howl" }, transformed = nil, passive = false },
+        { names = { "lycan_shapeshift" }, transformed = nil, passive = false },
+        { names = { "wc_lycan_pounce", "lycan_feral_impulse" }, transformed = "wc_lycan_pounce", passive = false },
+    },
+    techies = {
+        { names = { "wc_techies_sticky_bomb", "techies_sticky_bomb" }, transformed = "wc_techies_sticky_bomb", passive = false },
+        { names = { "wc_techies_reactive_tazer", "techies_reactive_tazer" }, transformed = "wc_techies_reactive_tazer", passive = false },
+        { names = { "wc_techies_suicide", "techies_suicide" }, transformed = "wc_techies_suicide", passive = false },
+        { names = { "techies_land_mines" }, transformed = nil, passive = false },
+    },
+    brewmaster = {
+        { names = { "wc_clap", "brewmaster_thunder_clap" }, transformed = "wc_clap", passive = false },
+        { names = { "brewmaster_cinder_brew" }, transformed = nil, passive = false },
+        { names = { "brewmaster_drunken_brawler" }, transformed = nil, passive = false },
+        { names = { "brewmaster_primal_split", "wc_element" }, transformed = nil, passive = false },
+    },
+    chen = {
+        { names = { "wc_pen", "chen_penitence" }, transformed = "wc_pen", passive = false },
+        { names = { "wc_tame", "chen_holy_persuasion" }, transformed = "wc_tame", passive = false },
+        { names = { "wc_favor", "chen_divine_favor" }, transformed = "wc_favor", passive = false },
+        { names = { "chen_hand_of_god" }, transformed = nil, passive = false },
+    },
+    earth_spirit = {
+        { names = { "earth_spirit_boulder_smash" }, transformed = nil, passive = false },
+        { names = { "earth_spirit_magnetize" }, transformed = nil, passive = false },
+        { names = { "wc_gripstone", "earth_spirit_geomagnetic_grip" }, transformed = "wc_gripstone", passive = false },
+        { names = { "wc_rolling", "earth_spirit_rolling_boulder" }, transformed = "wc_rolling", passive = false },
+    },
+    templar_assassin = {
+        { names = { "templar_assassin_refraction" }, transformed = nil, passive = false },
+        { names = { "templar_assassin_meld" }, transformed = nil, passive = false },
+        { names = { "templar_assassin_psionic_trap" }, transformed = nil, passive = false },
+        { names = { "templar_assassin_psi_blades" }, transformed = nil, passive = true },
+    },
+    faceless_void = {
+        { names = { "faceless_void_time_walk" }, transformed = nil, passive = false },
+        { names = { "wc_dilate", "faceless_void_time_dilation" }, transformed = "wc_dilate", passive = false },
+        { names = { "wc_zone", "faceless_void_chronosphere" }, transformed = "wc_zone", passive = false },
+        { names = { "faceless_void_time_lock" }, transformed = nil, passive = true },
+    },
+    primal_beast = {
+        { names = { "wc_momentum", "primal_beast_onslaught" }, transformed = "wc_momentum", passive = false },
+        { names = { "wc_primal_beast_trample", "primal_beast_trample" }, transformed = "wc_primal_beast_trample", passive = false },
+        { names = { "wc_primal_beast_rock_throw", "primal_beast_rock_throw" }, transformed = "wc_primal_beast_rock_throw", passive = false },
+        { names = { "wc_primal_beast_pulverize", "primal_beast_pulverize" }, transformed = "wc_primal_beast_pulverize", passive = false },
+    },
+    batrider = {
+        { names = { "batrider_sticky_napalm" }, transformed = nil, passive = false },
+        { names = { "wc_airraid", "batrider_flamebreak" }, transformed = "wc_airraid", passive = false },
+        { names = { "wc_fire", "batrider_firefly" }, transformed = "wc_fire", passive = false },
+        { names = { "batrider_flaming_lasso" }, transformed = nil, passive = false },
+    },
+    silencer = {
+        { names = { "silencer_curse_of_the_silent" }, transformed = nil, passive = false },
+        { names = { "wc_vow", "silencer_glaives_of_wisdom" }, transformed = "wc_vow", passive = false },
+        { names = { "silencer_last_word" }, transformed = nil, passive = false },
+        { names = { "silencer_global_silence" }, transformed = nil, passive = false },
     },
 }
 
@@ -222,6 +312,17 @@ local function heroKind(h)
     if name:find("juggernaut", 1, true) then return "juggernaut" end
     if name:find("puck", 1, true) then return "puck" end
     if name:find("bounty_hunter", 1, true) then return "bounty_hunter" end
+    if name:find("lich", 1, true) then return "lich" end
+    if name:find("lycan", 1, true) then return "lycan" end
+    if name:find("techies", 1, true) then return "techies" end
+    if name:find("brewmaster", 1, true) then return "brewmaster" end
+    if name:find("chen", 1, true) then return "chen" end
+    if name:find("earth_spirit", 1, true) then return "earth_spirit" end
+    if name:find("templar_assassin", 1, true) then return "templar_assassin" end
+    if name:find("faceless_void", 1, true) then return "faceless_void" end
+    if name:find("primal_beast", 1, true) then return "primal_beast" end
+    if name:find("batrider", 1, true) then return "batrider" end
+    if name:find("silencer", 1, true) then return "silencer" end
     return "sven"
 end
 
@@ -395,7 +496,7 @@ local function inspectAbilitySlots(h, kind, onFlags)
         if foundAb then
             local lvl = (foundAb.GetLevel and foundAb:GetLevel()) or 0
             if lvl > 0 then
-                if spec.passive then
+                if spec.passive or (foundAb.IsPassive and foundAb:IsPassive()) then
                     ready[slot] = 1.0
                 elseif foundAb.IsFullyCastable then
                     ready[slot] = foundAb:IsFullyCastable() and 1.0 or 0.0
@@ -1582,6 +1683,98 @@ function Bridge:_castPrimary(runtime, h, kind, st, meta)
         if ab and target and dist2D(hPos, target.pos) <= getCastRange(ab, 525) then
             return self:_orderCastTarget(h, st, now, ab, target.unit, "TOSS", isTrans or meta.onFlags[1] == 1)
         end
+    elseif kind == "lich" then
+        local ab, isTrans = findAbilityReady(h, { "wc_snow", "lich_frost_nova" })
+        if ab and target and dist2D(hPos, target.pos) <= getCastRange(ab, 600) then
+            if isTrans then
+                return self:_orderCastPos(h, st, now, ab, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "SNOWBALL", target.unit, true)
+            end
+            return self:_orderCastTarget(h, st, now, ab, target.unit, "NOVA", meta.onFlags[1] == 1)
+        end
+    elseif kind == "lycan" then
+        local ab, isTrans = findAbilityReady(h, { "wc_lycan_pounce" })
+        if ab and target and dist2D(hPos, target.pos) <= getCastRange(ab, 760) then
+            return self:_orderCastTarget(h, st, now, ab, target.unit, "POUNCE", isTrans or meta.onFlags[4] == 1)
+        end
+        local wolves = findAbilityReady(h, { "lycan_summon_wolves" })
+        if wolves then
+            return self:_orderCastNoTarget(h, st, now, wolves, "WOLVES", target and target.unit or nil, meta.onFlags[2] == 1)
+        end
+    elseif kind == "techies" then
+        -- Note: wc_techies_sticky_bomb is DOTA_ABILITY_BEHAVIOR_PASSIVE in npc_abilities_custom.txt (auto-attack replacement),
+        -- so findAbilityReady keeps it aligned while falling through to castable techies_sticky_bomb / techies_land_mines.
+        local ab, isTrans = findAbilityReady(h, { "wc_techies_sticky_bomb", "techies_sticky_bomb", "techies_land_mines" })
+        if ab and target then
+            local cr = getCastRange(ab, 1000)
+            local pick = selectBestClusterTarget(hPos, enemies, cr, 250, target)
+            if pick then
+                return self:_orderCastPos(h, st, now, ab, clampSafePos(runtime, pick.pos.x, pick.pos.y, pick.pos.z), "BOMB", pick.unit, isTrans or meta.onFlags[1] == 1)
+            end
+        end
+    elseif kind == "brewmaster" then
+        local ab, isTrans = findAbilityReady(h, { "wc_clap", "brewmaster_thunder_clap" })
+        if ab and target and dist2D(hPos, target.pos) <= 420 then
+            return self:_orderCastNoTarget(h, st, now, ab, "CLAP", target.unit, isTrans or meta.onFlags[1] == 1)
+        end
+        local brew = findAbilityReady(h, { "brewmaster_cinder_brew" })
+        if brew and target and dist2D(hPos, target.pos) <= getCastRange(brew, 850) then
+            return self:_orderCastPos(h, st, now, brew, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "BREW", target.unit, meta.onFlags[2] == 1)
+        end
+    elseif kind == "chen" then
+        local ab, isTrans = findAbilityReady(h, { "wc_pen", "chen_penitence" })
+        if ab and target and dist2D(hPos, target.pos) <= getCastRange(ab, 800) then
+            return self:_orderCastTarget(h, st, now, ab, target.unit, "PENIT", isTrans or meta.onFlags[1] == 1)
+        end
+    elseif kind == "earth_spirit" then
+        local ab, isTrans = findAbilityReady(h, { "wc_rolling", "earth_spirit_rolling_boulder", "earth_spirit_boulder_smash" })
+        if ab and target and dist2D(hPos, target.pos) <= getCastRange(ab, 750) then
+            local pt = clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z)
+            if ab:GetAbilityName() == "earth_spirit_boulder_smash" then
+                return self:_orderCastTarget(h, st, now, ab, target.unit, "SMASH", meta.onFlags[1] == 1)
+            end
+            return self:_orderCastPos(h, st, now, ab, pt, "ROLL", target.unit, isTrans or meta.onFlags[4] == 1)
+        end
+    elseif kind == "templar_assassin" then
+        local meld = findAbilityReady(h, { "templar_assassin_meld" })
+        if meld and target and dist2D(hPos, target.pos) <= math.max(300, meta.atkRange + 40) then
+            return self:_orderCastNoTarget(h, st, now, meld, "MELD", target.unit, meta.onFlags[2] == 1)
+        end
+        local trap = findAbilityReady(h, { "templar_assassin_psionic_trap" })
+        if trap and target and dist2D(hPos, target.pos) <= getCastRange(trap, 1200) then
+            return self:_orderCastPos(h, st, now, trap, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "TRAP", target.unit, meta.onFlags[3] == 1)
+        end
+    elseif kind == "faceless_void" then
+        local tw = findAbilityReady(h, { "faceless_void_time_walk" })
+        if tw and target and dist2D(hPos, target.pos) <= getCastRange(tw, 650) then
+            return self:_orderCastPos(h, st, now, tw, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "TIMEWLK", target.unit, meta.onFlags[1] == 1)
+        end
+    elseif kind == "primal_beast" then
+        local ab, isTrans = findAbilityReady(h, { "wc_primal_beast_trample", "primal_beast_trample", "primal_beast_onslaught" })
+        if ab and target then
+            local nm = ab:GetAbilityName()
+            if nm == "primal_beast_trample" then
+                if dist2D(hPos, target.pos) <= 320 then
+                    return self:_orderCastNoTarget(h, st, now, ab, "TRAMPLE", target.unit, meta.onFlags[2] == 1)
+                end
+            elseif nm == "wc_primal_beast_trample" then
+                if dist2D(hPos, target.pos) <= getCastRange(ab, 950) then
+                    return self:_orderCastPos(h, st, now, ab, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "PB_RUSH", target.unit, isTrans or meta.onFlags[2] == 1)
+                end
+            elseif dist2D(hPos, target.pos) <= getCastRange(ab, 950) then
+                return self:_orderCastPos(h, st, now, ab, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "PB_RUSH", target.unit, meta.onFlags[1] == 1)
+            end
+        end
+    elseif kind == "batrider" then
+        local nap = findAbilityReady(h, { "batrider_sticky_napalm" })
+        if nap and target and dist2D(hPos, target.pos) <= getCastRange(nap, 700) then
+            return self:_orderCastPos(h, st, now, nap, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "NAPALM", target.unit, meta.onFlags[1] == 1)
+        end
+    elseif kind == "silencer" then
+        local curse = findAbilityReady(h, { "silencer_curse_of_the_silent" })
+        if curse and target and dist2D(hPos, target.pos) <= getCastRange(curse, 1000) then
+            local pick = selectBestClusterTarget(hPos, enemies, getCastRange(curse, 1000), 425, target) or target
+            return self:_orderCastPos(h, st, now, curse, clampSafePos(runtime, pick.pos.x, pick.pos.y, pick.pos.z), "CURSE", pick.unit, meta.onFlags[1] == 1)
+        end
     end
     return false
 end
@@ -1641,6 +1834,94 @@ function Bridge:_castControlUlt(runtime, h, kind, st, meta)
         local ab, isTrans = findAbilityReady(h, { "wc_track", "bounty_hunter_track" })
         if ab and target and dist2D(hPos, target.pos) <= getCastRange(ab, 1000) then
             return self:_orderCastTarget(h, st, now, ab, target.unit, "TRACK", isTrans or meta.onFlags[4] == 1)
+        end
+    elseif kind == "lich" then
+        local ab, isTrans = findAbilityReady(h, { "wc_orbit", "lich_chain_frost" })
+        if ab and target and dist2D(hPos, target.pos) <= getCastRange(ab, 750) then
+            return self:_orderCastTarget(h, st, now, ab, target.unit, "CHFROST", isTrans or meta.onFlags[3] == 1)
+        end
+    elseif kind == "lycan" then
+        local ab = findAbilityReady(h, { "lycan_shapeshift" })
+        if ab and target then
+            return self:_orderCastNoTarget(h, st, now, ab, "SHAPESH", target.unit, meta.onFlags[4] == 1)
+        end
+    elseif kind == "techies" then
+        local ab, isTrans = findAbilityReady(h, { "wc_techies_suicide", "techies_suicide", "techies_land_mines" })
+        if ab and target then
+            local cr = getCastRange(ab, 900)
+            local pick = selectBestClusterTarget(hPos, enemies, cr, 380, target)
+            if pick then
+                return self:_orderCastPos(h, st, now, ab, clampSafePos(runtime, pick.pos.x, pick.pos.y, pick.pos.z), "BLAST", pick.unit, isTrans or meta.onFlags[3] == 1)
+            end
+        end
+    elseif kind == "brewmaster" then
+        local ab = findAbilityReady(h, { "brewmaster_primal_split" })
+        if ab and target and (ab.IsActivated == nil or ab:IsActivated()) then
+            return self:_orderCastNoTarget(h, st, now, ab, "SPLIT", target.unit, meta.onFlags[4] == 1)
+        end
+        local brew = findAbilityReady(h, { "brewmaster_cinder_brew" })
+        if brew and target and dist2D(hPos, target.pos) <= getCastRange(brew, 850) then
+            return self:_orderCastPos(h, st, now, brew, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "BREW", target.unit, meta.onFlags[2] == 1)
+        end
+    elseif kind == "chen" then
+        local ab = findAbilityReady(h, { "chen_hand_of_god" })
+        if ab and (meta.hpPct < 0.85 or (meta.lowAlly and meta.lowAlly.hpPct < 0.80)) then
+            local ok = self:_orderCastNoTarget(h, st, now, ab, "HANDGOD", meta.lowAlly and meta.lowAlly.unit or nil, false)
+            if ok then
+                self.ep.allyHealsOrPeels = self.ep.allyHealsOrPeels + 1
+                self.pendingAllyHeal[meta.pid] = (self.pendingAllyHeal[meta.pid] or 0) + 1.2
+            end
+            return ok
+        end
+    elseif kind == "earth_spirit" then
+        local mag = findAbilityReady(h, { "earth_spirit_magnetize" })
+        if mag and target and dist2D(hPos, target.pos) <= 360 then
+            return self:_orderCastNoTarget(h, st, now, mag, "MAGNET", target.unit, false)
+        end
+        local grip, isTrans = findAbilityReady(h, { "wc_gripstone", "earth_spirit_geomagnetic_grip" })
+        if grip and target and dist2D(hPos, target.pos) <= getCastRange(grip, 1000) then
+            return self:_orderCastPos(h, st, now, grip, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "GRIP", target.unit, isTrans or meta.onFlags[3] == 1)
+        end
+    elseif kind == "templar_assassin" then
+        local trap = findAbilityReady(h, { "templar_assassin_psionic_trap" })
+        if trap and target and dist2D(hPos, target.pos) <= getCastRange(trap, 1200) then
+            return self:_orderCastPos(h, st, now, trap, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "PSITRAP", target.unit, meta.onFlags[3] == 1)
+        end
+    elseif kind == "faceless_void" then
+        local ab, isTrans = findAbilityReady(h, { "wc_zone", "faceless_void_chronosphere" })
+        if ab and target then
+            local cr = getCastRange(ab, 550)
+            local pick = selectBestClusterTarget(hPos, enemies, cr, 450, target)
+            if pick then
+                return self:_orderCastPos(h, st, now, ab, clampSafePos(runtime, pick.pos.x, pick.pos.y, pick.pos.z), "CHRONO", pick.unit, isTrans or meta.onFlags[3] == 1)
+            end
+        end
+    elseif kind == "primal_beast" then
+        local pulv, isTrans = findAbilityReady(h, { "wc_primal_beast_pulverize", "primal_beast_pulverize" })
+        if pulv and target and dist2D(hPos, target.pos) <= getCastRange(pulv, 220) then
+            return self:_orderCastTarget(h, st, now, pulv, target.unit, "PULVER", isTrans or meta.onFlags[4] == 1)
+        end
+        local rock, rTrans = findAbilityReady(h, { "wc_primal_beast_rock_throw", "primal_beast_rock_throw" })
+        if rock and target and dist2D(hPos, target.pos) <= getCastRange(rock, 1200) then
+            return self:_orderCastPos(h, st, now, rock, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "ROCK", target.unit, rTrans or meta.onFlags[3] == 1)
+        end
+    elseif kind == "batrider" then
+        local lasso = findAbilityReady(h, { "batrider_flaming_lasso" })
+        if lasso and target and dist2D(hPos, target.pos) <= getCastRange(lasso, 240) then
+            return self:_orderCastTarget(h, st, now, lasso, target.unit, "LASSO", meta.onFlags[4] == 1)
+        end
+        local air, isTrans = findAbilityReady(h, { "wc_airraid", "batrider_flamebreak" })
+        if air and target then
+            if isTrans then
+                return self:_orderCastNoTarget(h, st, now, air, "AIRRAID", target.unit, true)
+            elseif dist2D(hPos, target.pos) <= getCastRange(air, 1200) then
+                return self:_orderCastPos(h, st, now, air, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "FLMBK", target.unit, meta.onFlags[2] == 1)
+            end
+        end
+    elseif kind == "silencer" then
+        local gs = findAbilityReady(h, { "silencer_global_silence" })
+        if gs and target then
+            return self:_orderCastNoTarget(h, st, now, gs, "GLOBAL", target.unit, meta.onFlags[4] == 1)
         end
     end
     return false
@@ -1753,6 +2034,105 @@ function Bridge:_castUtilityDefense(runtime, h, kind, st, meta)
         if jin and target and dist2D(hPos, target.pos) <= 220 then
             return self:_orderCastTarget(h, st, now, jin, target.unit, "JINADA", meta.onFlags[2] == 1)
         end
+    elseif kind == "lich" then
+        local fs = findAbilityReady(h, { "lich_frost_shield" })
+        if fs then
+            local ally = (meta.lowAlly and dist2D(hPos, meta.lowAlly.pos) <= getCastRange(fs, 800)) and meta.lowAlly.unit or h
+            local ok = self:_orderCastTarget(h, st, now, fs, ally, "FSHIELD", meta.onFlags[2] == 1)
+            if ok and ally ~= h then
+                self.ep.allyHealsOrPeels = self.ep.allyHealsOrPeels + 1
+                self.pendingAllyHeal[meta.pid] = (self.pendingAllyHeal[meta.pid] or 0) + 0.7
+            end
+            return ok
+        end
+        local gaze = findAbilityReady(h, { "lich_sinister_gaze" })
+        if gaze and target and dist2D(hPos, target.pos) <= getCastRange(gaze, 600) then
+            return self:_orderCastTarget(h, st, now, gaze, target.unit, "GAZE", false)
+        end
+    elseif kind == "lycan" then
+        local howl = findAbilityReady(h, { "lycan_howl" })
+        if howl then
+            return self:_orderCastNoTarget(h, st, now, howl, "HOWL", target and target.unit or nil, meta.onFlags[1] == 1)
+        end
+        local wolves = findAbilityReady(h, { "lycan_summon_wolves" })
+        if wolves then
+            return self:_orderCastNoTarget(h, st, now, wolves, "WOLVES", target and target.unit or nil, meta.onFlags[2] == 1)
+        end
+    elseif kind == "techies" then
+        local tz, isTrans = findAbilityReady(h, { "wc_techies_reactive_tazer", "techies_reactive_tazer" })
+        if tz and target then
+            if isTrans then
+                local cr = getCastRange(tz, 600)
+                local ally = (meta.lowAlly and dist2D(hPos, meta.lowAlly.pos) <= cr) and meta.lowAlly.unit or h
+                return self:_orderCastTarget(h, st, now, tz, ally, "TAZER", true)
+            elseif dist2D(hPos, target.pos) <= 420 then
+                return self:_orderCastNoTarget(h, st, now, tz, "TAZER", target.unit, meta.onFlags[2] == 1)
+            end
+        end
+    elseif kind == "brewmaster" then
+        local brew = findAbilityReady(h, { "brewmaster_cinder_brew" })
+        if brew and target and dist2D(hPos, target.pos) <= getCastRange(brew, 850) then
+            return self:_orderCastPos(h, st, now, brew, clampSafePos(runtime, target.pos.x, target.pos.y, target.pos.z), "BREW", target.unit, meta.onFlags[2] == 1)
+        end
+    elseif kind == "chen" then
+        local fav, isTrans = findAbilityReady(h, { "wc_favor", "chen_divine_favor" })
+        if fav then
+            local ally = (meta.lowAlly and dist2D(hPos, meta.lowAlly.pos) <= getCastRange(fav, 800)) and meta.lowAlly.unit or h
+            local ok = self:_orderCastTarget(h, st, now, fav, ally, "FAVOR", isTrans or meta.onFlags[3] == 1)
+            if ok then
+                self.ep.allyHealsOrPeels = self.ep.allyHealsOrPeels + 1
+                self.pendingAllyHeal[meta.pid] = (self.pendingAllyHeal[meta.pid] or 0) + 0.8
+            end
+            return ok
+        end
+        local tame, tTrans = findAbilityReady(h, { "wc_tame", "chen_holy_persuasion" })
+        if tame and target and dist2D(hPos, target.pos) <= getCastRange(tame, 600) then
+            return self:_orderCastTarget(h, st, now, tame, target.unit, "TAME", tTrans or meta.onFlags[2] == 1)
+        end
+    elseif kind == "earth_spirit" then
+        local smash = findAbilityReady(h, { "earth_spirit_boulder_smash" })
+        if smash and target and dist2D(hPos, target.pos) <= getCastRange(smash, 300) then
+            return self:_orderCastTarget(h, st, now, smash, target.unit, "SMASH", meta.onFlags[1] == 1)
+        end
+    elseif kind == "templar_assassin" then
+        local ref = findAbilityReady(h, { "templar_assassin_refraction" })
+        if ref then
+            return self:_orderCastNoTarget(h, st, now, ref, "REFRACT", target and target.unit or nil, meta.onFlags[1] == 1)
+        end
+    elseif kind == "faceless_void" then
+        local dil, isTrans = findAbilityReady(h, { "wc_dilate", "faceless_void_time_dilation" })
+        if dil and target and dist2D(hPos, target.pos) <= 775 then
+            return self:_orderCastNoTarget(h, st, now, dil, "DILATE", target.unit, isTrans)
+        end
+    elseif kind == "primal_beast" then
+        local up = findAbilityReady(h, { "primal_beast_uproar" })
+        if up then
+            return self:_orderCastNoTarget(h, st, now, up, "UPROAR", target and target.unit or nil, false)
+        end
+    elseif kind == "batrider" then
+        local ff, isTrans = findAbilityReady(h, { "wc_fire", "batrider_firefly" })
+        if ff then
+            if ff.IsToggle and ff:IsToggle() then
+                local on = (ff.GetToggleState and ff:GetToggleState()) == true
+                if (not on and meta.hpPct > 0.45 and target ~= nil) or (on and (meta.hpPct < 0.30 or target == nil)) then
+                    return self:_orderCastToggle(h, st, now, ff, on and "FIRE_OFF" or "FIRE_ON", target and target.unit or nil, isTrans or meta.onFlags[3] == 1)
+                end
+            else
+                return self:_orderCastNoTarget(h, st, now, ff, "FIREFLY", target and target.unit or nil, isTrans or meta.onFlags[3] == 1)
+            end
+        end
+    elseif kind == "silencer" then
+        local lw = findAbilityReady(h, { "silencer_last_word" })
+        if lw and target and dist2D(hPos, target.pos) <= getCastRange(lw, 900) then
+            return self:_orderCastTarget(h, st, now, lw, target.unit, "LASTWRD", meta.onFlags[3] == 1)
+        end
+        local vow, isTrans = findAbilityReady(h, { "wc_vow" })
+        if vow and vow.IsToggle and vow:IsToggle() then
+            local on = (vow.GetToggleState and vow:GetToggleState()) == true
+            if (not on and target ~= nil) then
+                return self:_orderCastToggle(h, st, now, vow, "VOW_ON", target.unit, isTrans or meta.onFlags[2] == 1)
+            end
+        end
     end
     return false
 end
@@ -1796,6 +2176,46 @@ function Bridge:_canCastPrimary(runtime, h, kind, meta)
     elseif kind == "bounty_hunter" then
         local ab = findAbilityReady(h, { "wc_toss", "bounty_hunter_shuriken_toss" })
         return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 525)
+    elseif kind == "lich" then
+        local ab = findAbilityReady(h, { "wc_snow", "lich_frost_nova" })
+        return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 600)
+    elseif kind == "lycan" then
+        local ab = findAbilityReady(h, { "wc_lycan_pounce" })
+        if ab and target and dist2D(hPos, target.pos) <= getCastRange(ab, 760) then return true end
+        return findAbilityReady(h, { "lycan_summon_wolves" }) ~= nil and target ~= nil
+    elseif kind == "techies" then
+        local ab = findAbilityReady(h, { "wc_techies_sticky_bomb", "techies_sticky_bomb", "techies_land_mines" })
+        return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 1000)
+    elseif kind == "brewmaster" then
+        local ab = findAbilityReady(h, { "wc_clap", "brewmaster_thunder_clap" })
+        if ab and target and dist2D(hPos, target.pos) <= 420 then return true end
+        local brew = findAbilityReady(h, { "brewmaster_cinder_brew" })
+        return brew ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(brew, 850)
+    elseif kind == "chen" then
+        local ab = findAbilityReady(h, { "wc_pen", "chen_penitence" })
+        return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 800)
+    elseif kind == "earth_spirit" then
+        local ab = findAbilityReady(h, { "wc_rolling", "earth_spirit_rolling_boulder", "earth_spirit_boulder_smash" })
+        return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 750)
+    elseif kind == "templar_assassin" then
+        local meld = findAbilityReady(h, { "templar_assassin_meld" })
+        if meld and target and dist2D(hPos, target.pos) <= math.max(300, meta.atkRange + 40) then return true end
+        local trap = findAbilityReady(h, { "templar_assassin_psionic_trap" })
+        return trap ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(trap, 1200)
+    elseif kind == "faceless_void" then
+        local tw = findAbilityReady(h, { "faceless_void_time_walk" })
+        return tw ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(tw, 650)
+    elseif kind == "primal_beast" then
+        local ab = findAbilityReady(h, { "wc_primal_beast_trample", "primal_beast_trample", "primal_beast_onslaught" })
+        if not ab or not target then return false end
+        if ab:GetAbilityName() == "primal_beast_trample" then return dist2D(hPos, target.pos) <= 320 end
+        return dist2D(hPos, target.pos) <= getCastRange(ab, 950)
+    elseif kind == "batrider" then
+        local nap = findAbilityReady(h, { "batrider_sticky_napalm" })
+        return nap ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(nap, 700)
+    elseif kind == "silencer" then
+        local curse = findAbilityReady(h, { "silencer_curse_of_the_silent" })
+        return curse ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(curse, 1000)
     end
     return false
 end
@@ -1824,6 +2244,48 @@ function Bridge:_canCastControlUlt(runtime, h, kind, meta)
     elseif kind == "bounty_hunter" then
         local ab = findAbilityReady(h, { "wc_track", "bounty_hunter_track" })
         return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 1000)
+    elseif kind == "lich" then
+        local ab = findAbilityReady(h, { "wc_orbit", "lich_chain_frost" })
+        return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 750)
+    elseif kind == "lycan" then
+        return findAbilityReady(h, { "lycan_shapeshift" }) ~= nil and target ~= nil
+    elseif kind == "techies" then
+        local ab = findAbilityReady(h, { "wc_techies_suicide", "techies_suicide", "techies_land_mines" })
+        return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 900)
+    elseif kind == "brewmaster" then
+        local ab = findAbilityReady(h, { "brewmaster_primal_split" })
+        if ab and target and (ab.IsActivated == nil or ab:IsActivated()) then return true end
+        local brew = findAbilityReady(h, { "brewmaster_cinder_brew" })
+        return brew ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(brew, 850)
+    elseif kind == "chen" then
+        local ab = findAbilityReady(h, { "chen_hand_of_god" })
+        return ab ~= nil and (meta.hpPct < 0.85 or (meta.lowAlly ~= nil and meta.lowAlly.hpPct < 0.80))
+    elseif kind == "earth_spirit" then
+        local mag = findAbilityReady(h, { "earth_spirit_magnetize" })
+        if mag and target and dist2D(hPos, target.pos) <= 360 then return true end
+        local grip = findAbilityReady(h, { "wc_gripstone", "earth_spirit_geomagnetic_grip" })
+        return grip ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(grip, 1000)
+    elseif kind == "templar_assassin" then
+        local trap = findAbilityReady(h, { "templar_assassin_psionic_trap" })
+        return trap ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(trap, 1200)
+    elseif kind == "faceless_void" then
+        local ab = findAbilityReady(h, { "wc_zone", "faceless_void_chronosphere" })
+        return ab ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(ab, 550)
+    elseif kind == "primal_beast" then
+        local pulv = findAbilityReady(h, { "wc_primal_beast_pulverize", "primal_beast_pulverize" })
+        if pulv and target and dist2D(hPos, target.pos) <= getCastRange(pulv, 220) then return true end
+        local rock = findAbilityReady(h, { "wc_primal_beast_rock_throw", "primal_beast_rock_throw" })
+        return rock ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(rock, 1200)
+    elseif kind == "batrider" then
+        local lasso = findAbilityReady(h, { "batrider_flaming_lasso" })
+        if lasso and target and dist2D(hPos, target.pos) <= getCastRange(lasso, 240) then return true end
+        local air, isTrans = findAbilityReady(h, { "wc_airraid", "batrider_flamebreak" })
+        if air and target then
+            return isTrans or dist2D(hPos, target.pos) <= getCastRange(air, 1200)
+        end
+        return false
+    elseif kind == "silencer" then
+        return findAbilityReady(h, { "silencer_global_silence" }) ~= nil and target ~= nil
     end
     return false
 end
@@ -1871,6 +2333,51 @@ function Bridge:_canCastUtilityDefense(runtime, h, kind, st, meta)
         if findAbilityReady(h, { "bounty_hunter_wind_walk" }) ~= nil then return true end
         local jin = findAbilityReady(h, { "bounty_hunter_jinada" })
         return jin ~= nil and target ~= nil and dist2D(hPos, target.pos) <= 220
+    elseif kind == "lich" then
+        if findAbilityReady(h, { "lich_frost_shield" }) ~= nil then return true end
+        local gaze = findAbilityReady(h, { "lich_sinister_gaze" })
+        return gaze ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(gaze, 600)
+    elseif kind == "lycan" then
+        return findAbilityReady(h, { "lycan_howl", "lycan_summon_wolves" }) ~= nil
+    elseif kind == "techies" then
+        local tz, isTrans = findAbilityReady(h, { "wc_techies_reactive_tazer", "techies_reactive_tazer" })
+        if not tz or not target then return false end
+        if isTrans then return true end
+        return dist2D(hPos, target.pos) <= 420
+    elseif kind == "brewmaster" then
+        local brew = findAbilityReady(h, { "brewmaster_cinder_brew" })
+        return brew ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(brew, 850)
+    elseif kind == "chen" then
+        if findAbilityReady(h, { "wc_favor", "chen_divine_favor" }) ~= nil then return true end
+        local tame = findAbilityReady(h, { "wc_tame", "chen_holy_persuasion" })
+        return tame ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(tame, 600)
+    elseif kind == "earth_spirit" then
+        local smash = findAbilityReady(h, { "earth_spirit_boulder_smash" })
+        return smash ~= nil and target ~= nil and dist2D(hPos, target.pos) <= getCastRange(smash, 300)
+    elseif kind == "templar_assassin" then
+        return findAbilityReady(h, { "templar_assassin_refraction" }) ~= nil
+    elseif kind == "faceless_void" then
+        local dil = findAbilityReady(h, { "wc_dilate", "faceless_void_time_dilation" })
+        return dil ~= nil and target ~= nil and dist2D(hPos, target.pos) <= 775
+    elseif kind == "primal_beast" then
+        return findAbilityReady(h, { "primal_beast_uproar" }) ~= nil
+    elseif kind == "batrider" then
+        local ff = findAbilityReady(h, { "wc_fire", "batrider_firefly" })
+        if not ff then return false end
+        if ff.IsToggle and ff:IsToggle() then
+            local on = (ff.GetToggleState and ff:GetToggleState()) == true
+            return (not on and meta.hpPct > 0.45 and target ~= nil) or (on and (meta.hpPct < 0.30 or target == nil))
+        end
+        return true
+    elseif kind == "silencer" then
+        local lw = findAbilityReady(h, { "silencer_last_word" })
+        if lw and target and dist2D(hPos, target.pos) <= getCastRange(lw, 900) then return true end
+        local vow = findAbilityReady(h, { "wc_vow" })
+        if vow and vow.IsToggle and vow:IsToggle() then
+            local on = (vow.GetToggleState and vow:GetToggleState()) == true
+            return (not on and target ~= nil)
+        end
+        return false
     end
     return false
 end
@@ -2128,6 +2635,12 @@ function Bridge:_driveScriptedHero(runtime, h, pid, meta)
                 if self:_castControlUlt(runtime, h, kind, st, meta) then return true end
                 if self:_castUtilityDefense(runtime, h, kind, st, meta) then return true end
             end
+        elseif kind == "chen" then
+            if meta.lowAlly and meta.lowAlly.hpPct < 0.85 then
+                if self:_castControlUlt(runtime, h, kind, st, meta) then return true end
+                if self:_castUtilityDefense(runtime, h, kind, st, meta) then return true end
+            end
+            if meta.prioEnemy and self:_castPrimary(runtime, h, kind, st, meta) then return true end
         else
             -- Standard 4 heroes when invoked directly via Bridge:step
             if meta.prioEnemy then
@@ -2603,4 +3116,5 @@ function Bridge:getEpisodeMetrics()
     }
 end
 
+Bridge.HERO_SLOT_SPECS = HERO_SLOT_SPECS
 return Bridge

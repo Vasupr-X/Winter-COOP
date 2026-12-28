@@ -114,11 +114,137 @@ local HERO_DEFS = {
         },
         wcAbilities = { "wc_reverse_hook" },
     },
+    lich = {
+        name = "npc_dota_hero_lich",
+        kind = "lich",
+        abilities = {
+            { "lich_frost_nova", 4 },
+            { "lich_frost_shield", 4 },
+            { "lich_sinister_gaze", 4 },
+            { "lich_chain_frost", 3 },
+        },
+        wcAbilities = { "wc_snow", "wc_orbit" },
+    },
+    lycan = {
+        name = "npc_dota_hero_lycan",
+        kind = "lycan",
+        abilities = {
+            { "lycan_summon_wolves", 4 },
+            { "lycan_howl", 4 },
+            { "lycan_feral_impulse", 4 },
+            { "lycan_shapeshift", 3 },
+        },
+        wcAbilities = { "wc_lycan_pounce" },
+    },
+    techies = {
+        name = "npc_dota_hero_techies",
+        kind = "techies",
+        abilities = {
+            { "techies_sticky_bomb", 4 },
+            { "techies_reactive_tazer", 4 },
+            { "techies_suicide", 4 },
+            { "techies_land_mines", 3 },
+        },
+        wcAbilities = { "wc_techies_sticky_bomb", "wc_techies_reactive_tazer", "wc_techies_suicide" },
+    },
+    brewmaster = {
+        name = "npc_dota_hero_brewmaster",
+        kind = "brewmaster",
+        abilities = {
+            { "brewmaster_thunder_clap", 4 },
+            { "brewmaster_cinder_brew", 4 },
+            { "brewmaster_drunken_brawler", 4 },
+            { "brewmaster_primal_split", 3 },
+        },
+        -- R7 §17.3.16 keeps native brewmaster_primal_split (never swaps legacy wc_element active).
+        wcAbilities = { "wc_clap" },
+    },
+    chen = {
+        name = "npc_dota_hero_chen",
+        kind = "chen",
+        abilities = {
+            { "chen_penitence", 4 },
+            { "chen_holy_persuasion", 4 },
+            { "chen_divine_favor", 4 },
+            { "chen_hand_of_god", 3 },
+        },
+        wcAbilities = { "wc_pen", "wc_tame", "wc_favor" },
+    },
+    earth_spirit = {
+        name = "npc_dota_hero_earth_spirit",
+        kind = "earth_spirit",
+        abilities = {
+            { "earth_spirit_boulder_smash", 4 },
+            { "earth_spirit_rolling_boulder", 4 },
+            { "earth_spirit_geomagnetic_grip", 4 },
+            { "earth_spirit_magnetize", 3 },
+        },
+        wcAbilities = { "wc_rolling", "wc_gripstone" },
+    },
+    templar_assassin = {
+        name = "npc_dota_hero_templar_assassin",
+        kind = "templar_assassin",
+        abilities = {
+            { "templar_assassin_refraction", 4 },
+            { "templar_assassin_meld", 4 },
+            { "templar_assassin_psi_blades", 4 },
+            { "templar_assassin_psionic_trap", 3 },
+        },
+        wcAbilities = {},
+    },
+    faceless_void = {
+        name = "npc_dota_hero_faceless_void",
+        kind = "faceless_void",
+        abilities = {
+            { "faceless_void_time_walk", 4 },
+            { "faceless_void_time_dilation", 4 },
+            { "faceless_void_time_lock", 4 },
+            { "faceless_void_chronosphere", 3 },
+        },
+        wcAbilities = { "wc_dilate", "wc_zone" },
+    },
+    primal_beast = {
+        name = "npc_dota_hero_primal_beast",
+        kind = "primal_beast",
+        abilities = {
+            { "primal_beast_onslaught", 4 },
+            { "primal_beast_trample", 4 },
+            { "primal_beast_uproar", 4 },
+            { "primal_beast_rock_throw", 1 },
+            { "primal_beast_pulverize", 3 },
+        },
+        wcAbilities = { "wc_momentum", "wc_primal_beast_trample", "wc_primal_beast_rock_throw", "wc_primal_beast_pulverize" },
+    },
+    batrider = {
+        name = "npc_dota_hero_batrider",
+        kind = "batrider",
+        abilities = {
+            { "batrider_sticky_napalm", 4 },
+            { "batrider_flamebreak", 4 },
+            { "batrider_firefly", 4 },
+            { "batrider_flaming_lasso", 3 },
+        },
+        wcAbilities = { "wc_airraid", "wc_fire" },
+    },
+    silencer = {
+        name = "npc_dota_hero_silencer",
+        kind = "silencer",
+        abilities = {
+            { "silencer_curse_of_the_silent", 4 },
+            { "silencer_glaives_of_wisdom", 4 },
+            { "silencer_last_word", 4 },
+            { "silencer_global_silence", 3 },
+        },
+        wcAbilities = { "wc_vow" },
+    },
 }
 
 local TEAM_PRESETS = {
     v1_classic = { "juggernaut", "puck", "bounty_hunter", "sven" },
     v2_core = { "sven", "drow_ranger", "wisp", "pudge" },
+    v3_magic_summon = { "lich", "lycan", "techies", "brewmaster" },
+    v4_control_burst = { "chen", "earth_spirit", "templar_assassin", "faceless_void" },
+    v5_skirmish = { "primal_beast", "batrider", "silencer", "sven" },
 }
 
 local SPAWN_OFFSETS = {
@@ -456,6 +582,7 @@ function Runtime:_initWorld()
     self.runState = M.Run.new()
     self.runState.phase = "fight"
     M.Third.B.state = self.runState
+    M.Roster.game = self.runState
 
     self.team = {}
     self.heroGifts = {}
@@ -716,12 +843,14 @@ function Runtime:_spawnHeroes()
             m.limit = 4
             m.on = (self.giftMode == "draft") and { 0, 0, 0, 0 } or { 1, 1, 1, 1 }
             m.arena = M.Arena
+            m.state = self.runState
             m.stance = 1
             m.marks = {}
             m.cheeses = nil
             m.clients = 0
             self.heroGifts[spec.pid] = m
             M.Gifts.mods[spec.pid] = m
+            M.Gifts.state = self.runState
         end
 
         if self.giftMode == "all4" then
@@ -734,6 +863,14 @@ function Runtime:_spawnHeroes()
                 M.Pack.sync(m)
             elseif spec.kind == "drow_ranger" or spec.kind == "pudge" then
                 M.Second.sync(m)
+            elseif spec.kind == "lich" or spec.kind == "lycan" then
+                M.Second.sync(m)
+                M.Roster.call(m, "sync", nil)
+            elseif spec.kind == "techies" or spec.kind == "primal_beast" then
+                M.Pack.sync(m)
+                M.Roster.call(m, "sync", nil)
+            else
+                M.Roster.call(m, "sync", nil)
             end
             for _, wcName in ipairs(spec.wcAbilities or {}) do
                 local wa = h:FindAbilityByName(wcName)
@@ -845,6 +982,7 @@ function Runtime:reset(opts)
     self.runState = M.Run.new()
     self.runState.phase = "fight"
     M.Third.B.state = self.runState
+    M.Roster.game = self.runState
     M.Progression.buildCampaign(M.RNG.stream("director"))
 
     for k in pairs(self.team) do self.team[k] = nil end
@@ -965,7 +1103,41 @@ function Runtime:_syncHeroHazards(now)
             local kind = m and m.kind or ""
 
             -- Detect fresh casts via cooldown transition (covers both ExecuteOrderFromTable and direct CastAbility* calls).
-            for _, abName in ipairs({ "wc_sven_storm_bolt", "sven_storm_bolt", "drow_ranger_wave_of_silence" }) do
+            local castHazardDefs = {
+                { name = "wc_sven_storm_bolt", idPrefix = "hero_hz_bolt_", mode = "bolt", radius = 255, dur = 1.2, telegraph = true, severity = 3 },
+                { name = "sven_storm_bolt", idPrefix = "hero_hz_bolt_", mode = "bolt", radius = 255, dur = 1.2, telegraph = true, severity = 3 },
+                { name = "drow_ranger_wave_of_silence", idPrefix = "hero_hz_gust_", mode = "gust", radius = 240, dur = 1.5, telegraph = true, severity = 2 },
+                -- Stage 6B 9 AoE hero hazard definitions (team=2 hostile to HordeAI)
+                { name = "wc_snow", idPrefix = "hero_hz_lich_nova_", mode = "cpos", radius = 250, dur = 1.2, telegraph = true, severity = 3 },
+                { name = "lich_frost_nova", idPrefix = "hero_hz_lich_nova_", mode = "cpos", radius = 250, dur = 1.2, telegraph = true, severity = 3 },
+                { name = "wc_orbit", idPrefix = "hero_hz_lich_cf_", mode = "cpos", radius = 300, dur = 1.8, telegraph = false, severity = 4 },
+                { name = "lich_chain_frost", idPrefix = "hero_hz_lich_cf_", mode = "cpos", radius = 300, dur = 1.8, telegraph = false, severity = 4 },
+                { name = "wc_techies_suicide", idPrefix = "hero_hz_tech_blast_", mode = "cpos", radius = 400, dur = 1.0, telegraph = true, severity = 4 },
+                { name = "techies_suicide", idPrefix = "hero_hz_tech_blast_", mode = "cpos", radius = 400, dur = 1.0, telegraph = true, severity = 4 },
+                { name = "wc_techies_sticky_bomb", idPrefix = "hero_hz_tech_bomb_", mode = "cpos", radius = 250, dur = 1.2, telegraph = true, severity = 3 },
+                { name = "techies_sticky_bomb", idPrefix = "hero_hz_tech_bomb_", mode = "cpos", radius = 250, dur = 1.2, telegraph = true, severity = 3 },
+                { name = "wc_zone", idPrefix = "hero_hz_chrono_", mode = "cpos", radius = 450, dur = 3.5, telegraph = false, severity = 4 },
+                { name = "faceless_void_chronosphere", idPrefix = "hero_hz_chrono_", mode = "cpos", radius = 450, dur = 3.5, telegraph = false, severity = 4 },
+                { name = "wc_clap", idPrefix = "hero_hz_brew_clap_", mode = "self", radius = 400, dur = 0.9, telegraph = true, severity = 3 },
+                { name = "brewmaster_thunder_clap", idPrefix = "hero_hz_brew_clap_", mode = "self", radius = 400, dur = 0.9, telegraph = true, severity = 3 },
+                { name = "brewmaster_cinder_brew", idPrefix = "hero_hz_brew_cinder_", mode = "cpos", radius = 400, dur = 2.0, telegraph = true, severity = 2 },
+                { name = "wc_airraid", idPrefix = "hero_hz_bat_fb_", mode = "cpos", radius = 400, dur = 1.2, telegraph = true, severity = 3 },
+                { name = "batrider_flamebreak", idPrefix = "hero_hz_bat_fb_", mode = "cpos", radius = 400, dur = 1.2, telegraph = true, severity = 3 },
+                { name = "batrider_sticky_napalm", idPrefix = "hero_hz_bat_napalm_", mode = "cpos", radius = 375, dur = 1.5, telegraph = true, severity = 2 },
+                { name = "silencer_curse_of_the_silent", idPrefix = "hero_hz_sil_curse_", mode = "cpos", radius = 425, dur = 2.5, telegraph = true, severity = 3 },
+                { name = "wc_vow", idPrefix = "hero_hz_sil_global_", mode = "self", radius = 700, dur = 1.5, telegraph = true, severity = 4 },
+                { name = "silencer_global_silence", idPrefix = "hero_hz_sil_global_", mode = "self", radius = 700, dur = 1.5, telegraph = true, severity = 4 },
+                { name = "earth_spirit_boulder_smash", idPrefix = "hero_hz_es_smash_", mode = "cpos", radius = 250, dur = 0.9, telegraph = true, severity = 3 },
+                { name = "earth_spirit_rolling_boulder", idPrefix = "hero_hz_es_roll_", mode = "cpos", radius = 180, dur = 0.9, telegraph = true, severity = 3 },
+                { name = "wc_rolling", idPrefix = "hero_hz_es_roll_", mode = "cpos", radius = 180, dur = 0.9, telegraph = true, severity = 3 },
+                { name = "primal_beast_trample", idPrefix = "hero_hz_trample_", mode = "self", radius = 260, dur = 1.5, telegraph = false, severity = 3 },
+                { name = "wc_primal_beast_trample", idPrefix = "hero_hz_trample_", mode = "self", radius = 260, dur = 1.5, telegraph = false, severity = 3 },
+                { name = "primal_beast_onslaught", idPrefix = "hero_hz_pb_rush_", mode = "cpos", radius = 220, dur = 1.2, telegraph = true, severity = 4 },
+                { name = "wc_momentum", idPrefix = "hero_hz_pb_rush_", mode = "cpos", radius = 220, dur = 1.2, telegraph = true, severity = 4 },
+            }
+            for ci = 1, #castHazardDefs do
+                local def = castHazardDefs[ci]
+                local abName = def.name
                 local ab = h.FindAbilityByName and h:FindAbilityByName(abName)
                 if ab and ab.GetCooldownTimeRemaining then
                     local cdRem = ab:GetCooldownTimeRemaining() or 0
@@ -975,22 +1147,22 @@ function Runtime:_syncHeroHazards(now)
                     if cdRem > prevCd + 0.5 then
                         local tgt = ab.GetCursorTarget and ab:GetCursorTarget() or nil
                         local cpos = (tgt and not tgt:IsNull() and tgt:GetAbsOrigin()) or (ab.GetCursorPosition and ab:GetCursorPosition()) or hp
-                        if abName == "wc_sven_storm_bolt" or abName == "sven_storm_bolt" then
+                        local hid = def.idPrefix .. tostring(pid)
+                        if def.mode == "bolt" then
                             local dx = (cpos.x or hp.x) - hp.x
                             local dy = (cpos.y or hp.y) - hp.y
                             local dist = math.sqrt(dx * dx + dy * dy)
                             local flightDur = math.max(0.25, math.min(1.2, dist / 1000.0))
-                            local hid = "hero_hz_bolt_" .. tostring(pid)
                             self._timedHazards[hid] = {
                                 kind = "wc_sven_storm_bolt",
                                 pos = Vector(cpos.x, cpos.y, cpos.z or hp.z),
-                                radius = 255,
+                                radius = def.radius,
                                 expiresAt = now + flightDur,
                                 owner = h,
-                                telegraph = true,
-                                severity = 3,
+                                telegraph = def.telegraph,
+                                severity = def.severity,
                             }
-                        elseif abName == "drow_ranger_wave_of_silence" then
+                        elseif def.mode == "gust" then
                             local dx = (cpos.x or hp.x) - hp.x
                             local dy = (cpos.y or hp.y) - hp.y
                             local len = math.sqrt(dx * dx + dy * dy)
@@ -1001,15 +1173,34 @@ function Runtime:_syncHeroHazards(now)
                                 local fwd = h:GetForwardVector()
                                 nx, ny = fwd.x or 1, fwd.y or 0
                             end
-                            local hid = "hero_hz_gust_" .. tostring(pid)
                             self._timedHazards[hid] = {
                                 kind = "drow_ranger_wave_of_silence",
                                 pos = Vector(hp.x + nx * 450, hp.y + ny * 450, hp.z),
-                                radius = 240,
-                                expiresAt = now + 1.5,
+                                radius = def.radius,
+                                expiresAt = now + def.dur,
                                 owner = h,
-                                telegraph = true,
-                                severity = 2,
+                                telegraph = def.telegraph,
+                                severity = def.severity,
+                            }
+                        elseif def.mode == "self" then
+                            self._timedHazards[hid] = {
+                                kind = abName,
+                                pos = Vector(hp.x, hp.y, hp.z),
+                                radius = def.radius,
+                                expiresAt = now + def.dur,
+                                owner = h,
+                                telegraph = def.telegraph,
+                                severity = def.severity,
+                            }
+                        else
+                            self._timedHazards[hid] = {
+                                kind = abName,
+                                pos = Vector(cpos.x or hp.x, cpos.y or hp.y, cpos.z or hp.z),
+                                radius = def.radius,
+                                expiresAt = now + def.dur,
+                                owner = h,
+                                telegraph = def.telegraph,
+                                severity = def.severity,
                             }
                         end
                     end
@@ -1080,6 +1271,51 @@ function Runtime:_syncHeroHazards(now)
             -- 7. Io Big Orbital Spirit (r=150u)
             if kind == "wisp" and h:HasModifier("modifier_wc_bigspirit") then
                 upsertHazard("hero_hz_spirit_" .. tostring(pid), "wc_rotate", hp, 150, now + 0.5, h, false, 3)
+            end
+
+            -- 8. Lich live Chain Frost bounce zone (r=300u)
+            if kind == "lich" and h._lastChainFrostTarget and h._lastChainFrostUntil and now < h._lastChainFrostUntil then
+                upsertHazard("hero_hz_lich_cf_live_" .. tostring(pid), "lich_chain_frost", h._lastChainFrostTarget, 300, h._lastChainFrostUntil, h, false, 4)
+            end
+
+            -- 9. Techies active proximity mines (up to 4)
+            if kind == "techies" and h._activeMines then
+                for i = 1, #h._activeMines do
+                    local mine = h._activeMines[i]
+                    if mine and not mine.expired and mine.pos and now < (mine.expiresAt or 0) then
+                        upsertHazard("hero_hz_mine_" .. tostring(pid) .. "_" .. tostring(i), "techies_land_mines", mine.pos, mine.radius or 500, mine.expiresAt, h, now < (mine.armedAt or 0), 3)
+                    end
+                end
+            end
+
+            -- 10. Faceless Void active Chronosphere zone (r=450u)
+            if kind == "faceless_void" and h._activeChronoZone and h._activeChronoZone.pos and now < (h._activeChronoZone.expiresAt or 0) then
+                upsertHazard("hero_hz_chrono_live_" .. tostring(pid), "faceless_void_chronosphere", h._activeChronoZone.pos, h._activeChronoZone.radius or 450, h._activeChronoZone.expiresAt, h, false, 4)
+            end
+
+            -- 11. Batrider active Firefly trail aura (r=200u)
+            if kind == "batrider" and (h:HasModifier("modifier_batrider_firefly") or h:HasModifier("modifier_wc_fire")) then
+                upsertHazard("hero_hz_firefly_" .. tostring(pid), "batrider_firefly", hp, 200, now + 0.5, h, false, 3)
+            end
+
+            -- 12. Earth Spirit active Rolling Boulder impact zone (r=180u)
+            if kind == "earth_spirit" and h._lastRollZone and h._lastRollZone.pos and now < (h._lastRollZone.expiresAt or 0) then
+                upsertHazard("hero_hz_es_roll_live_" .. tostring(pid), "earth_spirit_rolling_boulder", h._lastRollZone.pos, h._lastRollZone.radius or 180, h._lastRollZone.expiresAt, h, false, 3)
+            end
+
+            -- 13. Primal Beast active Trample modifier aura (r=250u)
+            if kind == "primal_beast" and h:HasModifier("modifier_primal_beast_trample") then
+                upsertHazard("hero_hz_trample_live_" .. tostring(pid), "primal_beast_trample", hp, 250, now + 0.5, h, false, 3)
+            end
+
+            -- 14. Templar Assassin active Psionic Traps (up to 4)
+            if kind == "templar_assassin" and h._activePsiTraps then
+                for i = 1, #h._activePsiTraps do
+                    local trap = h._activePsiTraps[i]
+                    if trap and not trap.expired and trap.pos and now < (trap.expiresAt or 0) then
+                        upsertHazard("hero_hz_psitrap_" .. tostring(pid) .. "_" .. tostring(i), "templar_assassin_psionic_trap", trap.pos, trap.radius or 400, trap.expiresAt, h, now < (trap.armedAt or 0), 3)
+                    end
+                end
             end
         end
     end

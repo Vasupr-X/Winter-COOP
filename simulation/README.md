@@ -51,7 +51,7 @@ $lj = "$env:USERPROFILE\tools\luajit\bin\luajit-cli.exe"
   simulation\.venv\Scripts\python.exe simulation\python\lab_server.py --host 127.0.0.1 --port 8765
   # Open http://127.0.0.1:8765/viewer/index.html
   ```
-  Use **Arena View** (with the Gift Drafts & Hero Builds panel), **Training & Eval** (HordeAI + Hero learning curves & Co-Evolution matchups), or **Interactive Lab** (configure 4-hero rosters from 7 heroes, gift modes, all 9 encounters, all 8 bosses, Short/Full Act I–III Campaign, Horde & Hero policy generations, and run live experiments).
+  Use **Arena View** (with the Gift Drafts & Hero Builds panel), **Training & Eval** (HordeAI + Hero learning curves & Co-Evolution matchups), or **Interactive Lab** (configure 4-hero rosters from **all 18/18 active beta heroes** across 5 presets, gift modes, all 9 encounters, all 8 bosses, Short/Full Act I–III Campaign, Horde & Hero policy generations, and run live experiments).
 
 ### D0. Stage 5 Command — Full Act I–III Release-Rules Playthrough (`Economy + Snowflakes + NPCs + Evacuation + Duels + Mirror Copies`)
 ```powershell
@@ -144,6 +144,20 @@ All metrics below are verified verbatim on disk in [`artifacts/coevolution_repor
 > - On `demo_stage4_*` release campaigns (`seed=7`, `v2_core`, `draft`), both scripted and trained heroes clear `trolls -> forest` with 0 errors and hit the `120s` stage timer in `ogre_duo` because item-less `v2_core` lacks DPS to out-damage Frostmage `heal_beam` — motivating Stage 5A (real `economy.lua` shop, items & snowflakes!).
 > - Single-encounter hero training trains Draft Stage 1; Draft Stages 2 & 3 run in campaigns and will train natively in Stage 5 multi-fight rollouts.
 > - Between `gen1_horde_lua` and `gen2_horde_lua`, reward difference is within `~1 SE` while `gen2` achieves much richer tactical diversity (`16.3% A2` flanking + `1.86% A7` evasion vs `0.7% A2` + `0.16% A7` in `gen1`), leaving further AoE hazard-exposure reduction as a target for Stage 5/6 training.
+
+---
+
+## 3C. Verified Stage 5 & Stage 6 (v2 Red-Team Hardened) Milestone Results
+
+All metrics below are verified verbatim on disk (`L2_MOCK_LUA` — NOT `L3`/`L4`) with **14/14** strict black-box QA tests (`test_sim_lab.py`) and `L1_STATIC=PASS` / `L2_MOCK_LUA=PASS`:
+
+| System / Milestone | Observed Unseen Result (`mean ± SE`, `0` runtime errors) |
+| :--- | :--- |
+| **Stage 5 Full Act I–III Release Campaign (`demo_stage5_full_campaign.json`, seed 10)** | **71** real Winter Coop modules: ALL 9 encounters, ALL 7 regular bosses, Evacuation + 16 Greevils + Old Year, Act II 3-Round PvP Duels (`5/6` lethal kills), Act III `MirrorCopies`, Economy/Shop/20 Components/Snowflakes/Rest NPCs -> `VICTORY` in `721.80s`, `194` kills, `12` gift drafts, `0` wipes, `goldSpent=119,075`, `snowflakesBought=71`, `oracleCards=36`, `mephistoAccepted=12`, `yaykinSettled=2`. |
+| **Stage 6A-1 `AI Director` v2 PPO (`exported_director_policy.lua`, `6100..6115`, `n=16`)** | Hard `6.0s` dwell gate (`motif_switches = 4.875/ep`, `avg_dwell_s = 7.73s`, `fast_state_switches = 0.0`, `max_abs_diff = 5.48e-6`, `py==lua` `0.0` diff): `drama_score = +0.2888` vs `+0.1785 ± 0.0232` (**`Δ = +0.1103 ± 0.0247`, `+4.5 SE`**), **`61.6%`** from `r_respite_fairness` (danger respite `62.2%` vs `1.1%`, wasted healthy `0.0%` vs `9.0%`), `28.4%` from `r_motif_variety`, `unfair_wipe_rate` `0.0625` vs `0.125`. |
+| **Stage 6A-2 `MirrorCopies` v2 IL (`exported_mirror_policy.lua`, `6200..6215`, `n=16`)** | **18/18 active heroes**, `80.0%` real hero-controller demos (`15,496` rows), `T=0.85` deterministic `act_sample` (`max_abs_diff = 1.43e-6`, `200/200`): `real_hero_bots` TVD `0.3132` vs `0.3957` (**`Δ = -0.0825 ± 0.0343`, `-2.40 SE`**; cosine `0.818` vs `0.821` flat); `synthetic_4style` TVD `0.2548` vs `0.5102` (**`Δ = -0.2554 ± 0.0197`, `-13.0 SE`**; cosine `0.879` vs `0.708`, `+6.8 SE`; `hold_attack = 0.0775`). |
+| **Stage 6A-3 `GreevilAI` v2 CTDE MAPPO (`exported_greevil_policy.lua`, `6400..6415`, `n=16`)** | `22-D` canonical escape frame + `unit_parity`/`unit_slot_norm`, **`live_decide` `0.0` fallbacks** (`max_abs_diff = 7.02e-7`, `0` violations, exact `0.0` `step_sync` parity): **`mean_step_reward = 0.2455` vs `0.2207` (`Δ = +0.0248 ± 0.0070`, `+3.57 SE`, beats baseline on all 3 safe rooms)**, `HARASS_RESCUER = 18.64%`, `r_rescuer_disrupt +3.45 SE`, `r_intercept_cutoff +8.91 SE`, `latches 45.0 vs 42.94`; caveat: `pack_angular_spread 0.474 vs 0.577`. |
+| **Stage 6B All 18/18 Beta Heroes & Gen-2 MAPPO (`exported_hero_policy_gen2.lua`, `6600..6609`, `n=200`)** | All **18/18** active beta heroes live across 5 presets + hostile AoE hazards (`0` errors across 200 unseen episodes on 10 scenarios `trolls..meepo, ogre_duo`): `mixed_2gen2_2scripted` beats scripted (**`Δrew = +0.01384 ± 0.00561`, `t = +2.47`**, `casts +7.60`, `t = +5.36`); 4-bot `gen2_heroes_lua` casts more (`+12.98, t = +7.65`) & kills more (`+1.22`) but is flat/slightly below scripted on reward (`Δrew = -0.00272 ± 0.0053, t = -0.51`, `win 18% vs 22%`, `haz +0.0153, t = +1.96`), motivating per-hero embeddings in Stage 7. |
 
 ---
 

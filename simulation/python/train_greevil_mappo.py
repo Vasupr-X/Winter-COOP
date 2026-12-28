@@ -1,8 +1,11 @@
 """PyTorch CTDE MAPPO trainer for Winter Coop GreevilAI Evacuation Pack Coordination (Track 6A-3).
 
-Trains a decentralized shared actor ``GreevilActor(20 -> 48 -> 48 -> 5, Tanh)`` paired
-with a training-only centralized critic ``CentralGreevilCritic([20 || 8] -> 48 -> 48 -> 1, Tanh)``
+Trains a decentralized shared actor ``GreevilActor(22 -> 48 -> 48 -> 5, Tanh)`` paired
+with a training-only centralized critic ``CentralGreevilCritic([22 || 8] -> 48 -> 48 -> 1, Tanh)``
 across parallel LuaJIT evacuation workers (``simulation/lua/greevil_rl_worker.lua``).
+
+Observation (22-D): STAGE6_CONTRACT.md 20-D base + C2 symmetry breaking
+(``obs[21]=unit_parity`` in {-1, +1}, ``obs[22]=unit_slot_norm`` in [-1, +1]).
 
 Implements Track 6A-3 from ``simulation/docs/STAGE6_CONTRACT.md``:
   - Train seeds: 100..2999
@@ -10,6 +13,8 @@ Implements Track 6A-3 from ``simulation/docs/STAGE6_CONTRACT.md``:
   - Strictly disjoint unseen test seeds: 6400..6415
   - Pure Lua 5.1 / LuaJIT export (zero FFI/I/O/GC) with numerical parity check
     (max_abs_diff < 1e-5, 200/200 argmax match).
+  - Evaluates baseline, trained_greevil_lua_live (live_decide, zero fallbacks),
+    trained_greevil_lua_step_sync, and trained_greevil_py (step_sync vs py parity).
 """
 
 from __future__ import annotations
@@ -37,7 +42,7 @@ try:
 except ImportError:
     from luajit_bridge import ParallelLuaJITPool, discover_luajit_exe
 
-OBS_DIM = 20
+OBS_DIM = 22
 GLOBAL_DIM = 8
 ACT_DIM = 5
 HIDDEN = (48, 48)
@@ -52,7 +57,7 @@ ACTION_NAMES: tuple[str, ...] = (
 
 TRAIN_SEED_MIN = 100
 TRAIN_SEED_MAX = 2999
-VAL_SEEDS: tuple[int, ...] = tuple(range(6300, 6309))
+VAL_SEEDS: tuple[int, ...] = tuple(range(6300, 6304))
 TEST_SEEDS: tuple[int, ...] = tuple(range(6400, 6416))
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -103,7 +108,7 @@ def _orthogonal_init_mlp(
 
 
 class GreevilActor(nn.Module):
-    """Decentralized shared actor: ``20 -> 48 [Tanh] -> 48 [Tanh] -> 5``."""
+    """Decentralized shared actor: ``22 -> 48 [Tanh] -> 48 [Tanh] -> 5``."""
 
     def __init__(
         self,
@@ -145,7 +150,7 @@ class GreevilActor(nn.Module):
 
 
 class CentralGreevilCritic(nn.Module):
-    """Training-only CTDE centralized critic: ``[local (20) || global (8)] -> 48 -> 48 -> 1``."""
+    """Training-only CTDE centralized critic: ``[local (22) || global (8)] -> 48 -> 48 -> 1``."""
 
     def __init__(
         self,
@@ -290,7 +295,7 @@ def export_greevil_actor_to_lua(
     output_lua_path: Path,
     metadata: Mapping[str, Any],
 ) -> Path:
-    """Export GreevilActor (20 -> 48 [tanh] -> 48 [tanh] -> 5) to zero-dependency pure Lua 5.1/LuaJIT."""
+    """Export GreevilActor (22 -> 48 [tanh] -> 48 [tanh] -> 5) to zero-dependency pure Lua 5.1/LuaJIT."""
     sd = actor.state_dict()
     w1 = sd["net.0.weight"].detach().cpu().to(torch.float32).numpy()
     b1 = sd["net.0.bias"].detach().cpu().to(torch.float32).numpy()
@@ -363,7 +368,7 @@ local _h1 = {{ {zeros_h1} }}
 local _h2 = {{ {zeros_h2} }}
 local _logits = {{ {zeros_out} }}
 
---- Compute action logits[1..5] from 1-based observation table obs[1..20].
+--- Compute action logits[1..5] from 1-based observation table obs[1..{OBS_DIM}].
 function M.forward(obs)
     local rowOffset = 0
     for j = 1, H1 do
@@ -597,13 +602,14 @@ def _evaluate_episodes(
     seeds: Sequence[int],
     *,
     mode: str,
+    sync_mode: str = "live_decide",
     actor: GreevilActor | None = None,
     critic: CentralGreevilCritic | None = None,
     policy_path: Path | None = None,
     decision_dt: float = 0.2,
     max_time: float = 35.0,
 ) -> dict[str, Any]:
-    """Evaluate a policy across exact paired seeds (baseline | external_py | lua_policy)."""
+    """Evaluate a policy across exact paired seeds (baseline | external | lua_policy)."""
     seed_list = [int(s) for s in seeds]
     episodes: list[dict[str, Any]] = []
     n_workers = len(pool)
@@ -611,12 +617,11 @@ def _evaluate_episodes(
     for start in range(0, len(seed_list), n_workers):
         chunk = seed_list[start : start + n_workers]
         if mode in ("baseline", "lua_policy"):
-            # Pad unused workers with harmless repeat? Better: call individual workers for exact chunk size.
             def _eval_one(i: int, s: int) -> dict[str, Any]:
                 kwargs: dict[str, Any] = {
                     "seed": s,
                     "policy_mode": mode,
-                    "sync_mode": "step_sync" if mode == "lua_policy" else "live_decide",
+                    "sync_mode": sync_mode if mode == "lua_policy" else "live_decide",
                     "decision_dt": decision_dt,
                     "max_time": max_time,
                     "spawn_scatter": True,
@@ -688,6 +693,7 @@ def _evaluate_episodes(
     # Aggregate statistics cleanly
     summary: dict[str, Any] = {
         "mode": mode,
+        "sync_mode": sync_mode if mode == "lua_policy" else "live_decide",
         "num_episodes": len(episodes),
         "seeds": seed_list,
     }
@@ -743,7 +749,8 @@ def _compute_paired_deltas(
 def _val_score(val_summary: Mapping[str, Any]) -> float:
     return (
         float(val_summary["mean_step_reward"]["mean"])
-        + 0.04 * float(val_summary["old_year_deliveries"]["mean"])
+        + 0.03 * float(val_summary["old_year_deliveries"]["mean"])
+        + 0.08 * float(val_summary["pack_angular_spread"]["mean"])
     )
 
 
@@ -763,10 +770,13 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     actor = GreevilActor(OBS_DIM, ACT_DIM, HIDDEN)
     critic = CentralGreevilCritic(OBS_DIM, GLOBAL_DIM, HIDDEN)
     optimizer = torch.optim.Adam(
-        list(actor.parameters()) + list(critic.parameters()),
-        lr=args.lr,
+        [
+            {"params": list(actor.parameters()), "lr": args.lr, "lr_mult": 1.0},
+            {"params": list(critic.parameters()), "lr": args.lr * 1.5, "lr_mult": 1.5},
+        ],
         eps=1e-5,
     )
+    team_reward_mix = float(args.team_reward_mix)
 
     n_workers = int(args.num_workers)
     steps_per_update = int(args.steps_per_update)
@@ -813,7 +823,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             ent_coef = args.ent_start + (args.ent_end - args.ent_start) * frac
             lr_now = args.lr * (1.0 - 0.7 * frac)
             for pg in optimizer.param_groups:
-                pg["lr"] = lr_now
+                pg["lr"] = lr_now * float(pg.get("lr_mult", 1.0))
 
             segments: list[tuple[list[StepRecord], float]] = []
             ep_rewards_upd: list[float] = []
@@ -841,23 +851,32 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
                     outcome = str(r.get("outcome", "running"))
                     raw_agents = r.get("agents") or {}
 
+                    step_rewards: list[tuple[str, float]] = []
                     for gid, ag in raw_agents.items():
                         gid_s = str(gid)
                         if bool(ag.get("has_reward", False)) and gid_s in worker_pending[wi]:
-                            prev = worker_pending[wi].pop(gid_s)
                             rew = float(ag.get("reward", 0.0))
                             if not math.isfinite(rew):
                                 raise RuntimeError(f"Non-finite reward for {gid_s}: {rew}")
-                            worker_trajs[wi].setdefault(gid_s, []).append(
-                                StepRecord(
-                                    obs=prev.obs,
-                                    global_obs=prev.global_obs,
-                                    action=prev.action,
-                                    log_prob=prev.log_prob,
-                                    reward=rew,
-                                    value=prev.value,
-                                )
+                            step_rewards.append((gid_s, rew))
+                    team_mean_r = (
+                        float(sum(rw for _, rw in step_rewards)) / float(len(step_rewards))
+                        if step_rewards
+                        else 0.0
+                    )
+                    for gid_s, rew in step_rewards:
+                        prev = worker_pending[wi].pop(gid_s)
+                        r_train = (1.0 - team_reward_mix) * rew + team_reward_mix * team_mean_r
+                        worker_trajs[wi].setdefault(gid_s, []).append(
+                            StepRecord(
+                                obs=prev.obs,
+                                global_obs=prev.global_obs,
+                                action=prev.action,
+                                log_prob=prev.log_prob,
+                                reward=r_train,
+                                value=prev.value,
                             )
+                        )
 
                     if done:
                         total_episodes += 1
@@ -1007,10 +1026,8 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
 
                     optimizer.zero_grad()
                     loss.backward()
-                    nn.utils.clip_grad_norm_(
-                        list(actor.parameters()) + list(critic.parameters()),
-                        max_norm=0.5,
-                    )
+                    nn.utils.clip_grad_norm_(actor.parameters(), max_norm=0.5)
+                    nn.utils.clip_grad_norm_(critic.parameters(), max_norm=0.5)
                     optimizer.step()
 
                     with torch.no_grad():
@@ -1140,6 +1157,11 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         export_meta = {
             "algorithm": "CTDE_MAPPO",
             "track": "6A-3_GreevilAI",
+            "obs_dim": OBS_DIM,
+            "global_dim": GLOBAL_DIM,
+            "act_dim": ACT_DIM,
+            "obs_frame": "canonical_escape_frame",
+            "obs_extra_features": ["unit_parity", "unit_slot_norm"],
             "seed": int(args.seed),
             "updates": total_updates,
             "best_update": best_update,
@@ -1163,6 +1185,17 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             pool,
             TEST_SEEDS,
             mode="baseline",
+            sync_mode="live_decide",
+            decision_dt=decision_dt,
+            max_time=max_time,
+        )
+        print("[EVAL] Running trained_greevil_lua_live (live_decide) on unseen seeds 6400..6415...", flush=True)
+        eval_lua_live = _evaluate_episodes(
+            pool,
+            TEST_SEEDS,
+            mode="lua_policy",
+            sync_mode="live_decide",
+            policy_path=export_path,
             decision_dt=decision_dt,
             max_time=max_time,
         )
@@ -1176,19 +1209,22 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             decision_dt=decision_dt,
             max_time=max_time,
         )
-        print("[EVAL] Running trained_greevil_lua on unseen seeds 6400..6415...", flush=True)
-        eval_lua = _evaluate_episodes(
+        print("[EVAL] Running trained_greevil_lua_step_sync (step_sync) on unseen seeds 6400..6415...", flush=True)
+        eval_lua_step_sync = _evaluate_episodes(
             pool,
             TEST_SEEDS,
             mode="lua_policy",
+            sync_mode="step_sync",
             policy_path=export_path,
             decision_dt=decision_dt,
             max_time=max_time,
         )
 
     deltas_py_vs_base = _compute_paired_deltas(eval_py, eval_baseline)
-    deltas_lua_vs_base = _compute_paired_deltas(eval_lua, eval_baseline)
-    deltas_lua_vs_py = _compute_paired_deltas(eval_lua, eval_py)
+    deltas_lua_live_vs_base = _compute_paired_deltas(eval_lua_live, eval_baseline)
+    deltas_lua_sync_vs_base = _compute_paired_deltas(eval_lua_step_sync, eval_baseline)
+    deltas_lua_sync_vs_py = _compute_paired_deltas(eval_lua_step_sync, eval_py)
+    deltas_lua_live_vs_py = _compute_paired_deltas(eval_lua_live, eval_py)
 
     wall_s = time.monotonic() - t0
     report = {
@@ -1197,6 +1233,10 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         "architecture": {
             "actor": f"{OBS_DIM}->{HIDDEN[0]}->{HIDDEN[1]}->{ACT_DIM} (Tanh)",
             "critic": f"{OBS_DIM + GLOBAL_DIM}->{HIDDEN[0]}->{HIDDEN[1]}->1 (Tanh)",
+            "obs_dim": OBS_DIM,
+            "global_dim": GLOBAL_DIM,
+            "act_dim": ACT_DIM,
+            "obs_extra_features": ["unit_parity", "unit_slot_norm"],
             "action_names": list(ACTION_NAMES),
         },
         "hard_rules": {
@@ -1205,6 +1245,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             "jumpFixedDist": 800,
             "perHeroJumpStagger": 0.65,
             "isNavFree": True,
+            "jumpMidAndDestNavAudited": True,
             "zero_future_input_cheating": True,
         },
         "config": {
@@ -1223,6 +1264,9 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             "ent_end": float(args.ent_end),
             "ppo_epochs": int(args.ppo_epochs),
             "minibatch_size": int(args.minibatch_size),
+            "team_reward_mix": float(team_reward_mix),
+            "separate_grad_clip_norm": 0.5,
+            "critic_lr_mult": 1.5,
         },
         "seed_splits": {
             "train_range": [TRAIN_SEED_MIN, TRAIN_SEED_MAX],
@@ -1246,13 +1290,16 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         "export_parity": parity,
         "test_evaluation": {
             "baseline": eval_baseline,
+            "trained_greevil_lua_live": eval_lua_live,
+            "trained_greevil_lua_step_sync": eval_lua_step_sync,
             "trained_greevil_py": eval_py,
-            "trained_greevil_lua": eval_lua,
         },
         "paired_deltas": {
+            "trained_lua_live_minus_baseline": deltas_lua_live_vs_base,
+            "trained_lua_step_sync_minus_baseline": deltas_lua_sync_vs_base,
             "trained_py_minus_baseline": deltas_py_vs_base,
-            "trained_lua_minus_baseline": deltas_lua_vs_base,
-            "trained_lua_minus_py": deltas_lua_vs_py,
+            "trained_lua_step_sync_minus_py": deltas_lua_sync_vs_py,
+            "trained_lua_live_minus_py": deltas_lua_live_vs_py,
         },
         "history": history,
     }
@@ -1266,9 +1313,11 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     print(f"[DONE] Saved metrics -> {metrics_path} (wall={wall_s:.1f}s)", flush=True)
     for label, summ in (
         ("baseline", eval_baseline),
+        ("trained_lua_live", eval_lua_live),
+        ("trained_lua_sync", eval_lua_step_sync),
         ("trained_greevil_py", eval_py),
-        ("trained_greevil_lua", eval_lua),
     ):
+        ad = summ["action_distribution"]
         print(
             f"  {label:20s}: "
             f"latches={summ['latches_per_ep']['mean']:.2f}±{summ['latches_per_ep']['se']:.2f}  "
@@ -1277,6 +1326,8 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             f"align={summ['intercept_alignment']['mean']:.3f}±{summ['intercept_alignment']['se']:.3f}  "
             f"spread={summ['pack_angular_spread']['mean']:.3f}±{summ['pack_angular_spread']['se']:.3f}  "
             f"r={summ['mean_step_reward']['mean']:.3f}±{summ['mean_step_reward']['se']:.3f}  "
+            f"fb={summ['unassigned_fallbacks']['mean']:.2f} "
+            f"p={ad['0']:.2f}/{ad['1']:.2f}/{ad['2']:.2f}/{ad['3']:.2f}/{ad['4']:.2f} "
             f"invar={summ['total_invariant_violations']} err={summ['total_runtime_errors']}",
             flush=True,
         )
@@ -1286,20 +1337,21 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Train GreevilAI Evacuation Pack Coordination CTDE MAPPO.")
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--updates", type=int, default=70)
+    p.add_argument("--updates", type=int, default=80)
     p.add_argument("--num-workers", type=int, default=6)
     p.add_argument("--steps-per-update", type=int, default=64)
     p.add_argument("--decision-dt", type=float, default=0.2)
     p.add_argument("--max-time", type=float, default=35.0)
-    p.add_argument("--lr", type=float, default=6e-4)
-    p.add_argument("--gamma", type=float, default=0.92)
-    p.add_argument("--gae-lambda", type=float, default=0.92)
+    p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--gamma", type=float, default=0.96)
+    p.add_argument("--gae-lambda", type=float, default=0.95)
     p.add_argument("--clip-eps", type=float, default=0.2)
     p.add_argument("--vf-coef", type=float, default=0.5)
-    p.add_argument("--ent-start", type=float, default=0.015)
+    p.add_argument("--ent-start", type=float, default=0.02)
     p.add_argument("--ent-end", type=float, default=0.002)
     p.add_argument("--ppo-epochs", type=int, default=4)
-    p.add_argument("--minibatch-size", type=int, default=256)
+    p.add_argument("--minibatch-size", type=int, default=512)
+    p.add_argument("--team-reward-mix", type=float, default=0.50)
     p.add_argument("--val-every", type=int, default=5)
     p.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     p.add_argument("--export-lua", type=Path, default=DEFAULT_EXPORT_LUA)

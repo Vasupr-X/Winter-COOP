@@ -202,6 +202,89 @@ local HERO_BASE_STATS = {
         projSpeed = 0, projModel = "", moveSpeed = 285, hull = 24,
         ranged = false, turnRate = 0.7, str = 116, agi = 34, int = 32,
     },
+    npc_dota_hero_lich = {
+        hp = 1520, hpRegen = 5.5, mana = 1320, manaRegen = 7.2,
+        armor = 9, mr = 25, dmgMin = 88, dmgMax = 96,
+        attackRate = 1.38, attackPoint = 0.46, attackRange = 550,
+        projSpeed = 900, projModel = "particles/units/heroes/hero_lich/lich_base_attack.vpcf",
+        moveSpeed = 305, hull = 24, ranged = true, turnRate = 0.7,
+        str = 50, agi = 42, int = 92,
+    },
+    npc_dota_hero_lycan = {
+        hp = 2120, hpRegen = 8.0, mana = 760, manaRegen = 3.8,
+        armor = 13, mr = 25, dmgMin = 116, dmgMax = 126,
+        attackRate = 1.25, attackPoint = 0.55, attackRange = 150,
+        projSpeed = 0, projModel = "", moveSpeed = 320, hull = 24,
+        ranged = false, turnRate = 0.6, str = 82, agi = 54, int = 44,
+    },
+    npc_dota_hero_techies = {
+        hp = 1600, hpRegen = 5.8, mana = 1180, manaRegen = 6.5,
+        armor = 11, mr = 25, dmgMin = 86, dmgMax = 94,
+        attackRate = 1.40, attackPoint = 0.50, attackRange = 700,
+        projSpeed = 900, projModel = "particles/units/heroes/hero_techies/techies_base_attack.vpcf",
+        moveSpeed = 300, hull = 24, ranged = true, turnRate = 0.6,
+        str = 54, agi = 42, int = 74,
+    },
+    npc_dota_hero_brewmaster = {
+        hp = 2380, hpRegen = 8.8, mana = 860, manaRegen = 4.2,
+        armor = 14, mr = 25, dmgMin = 120, dmgMax = 130,
+        attackRate = 1.32, attackPoint = 0.35, attackRange = 150,
+        projSpeed = 0, projModel = "", moveSpeed = 315, hull = 24,
+        ranged = false, turnRate = 0.6, str = 88, agi = 54, int = 50,
+    },
+    npc_dota_hero_chen = {
+        hp = 1680, hpRegen = 6.0, mana = 1240, manaRegen = 6.8,
+        armor = 10, mr = 25, dmgMin = 86, dmgMax = 96,
+        attackRate = 1.38, attackPoint = 0.50, attackRange = 600,
+        projSpeed = 1100, projModel = "particles/units/heroes/hero_chen/chen_base_attack.vpcf",
+        moveSpeed = 305, hull = 24, ranged = true, turnRate = 0.6,
+        str = 60, agi = 46, int = 82,
+    },
+    npc_dota_hero_earth_spirit = {
+        hp = 2280, hpRegen = 8.2, mana = 880, manaRegen = 4.4,
+        armor = 13, mr = 25, dmgMin = 112, dmgMax = 122,
+        attackRate = 1.35, attackPoint = 0.35, attackRange = 150,
+        projSpeed = 0, projModel = "", moveSpeed = 305, hull = 24,
+        ranged = false, turnRate = 0.6, str = 84, agi = 50, int = 52,
+    },
+    npc_dota_hero_templar_assassin = {
+        hp = 1680, hpRegen = 6.2, mana = 820, manaRegen = 4.2,
+        armor = 12, mr = 25, dmgMin = 118, dmgMax = 128,
+        attackRate = 1.15, attackPoint = 0.30, attackRange = 260,
+        projSpeed = 900, projModel = "particles/units/heroes/hero_templar_assassin/templar_assassin_base_attack.vpcf",
+        moveSpeed = 315, hull = 24, ranged = true, turnRate = 0.7,
+        str = 58, agi = 82, int = 46,
+    },
+    npc_dota_hero_faceless_void = {
+        hp = 1920, hpRegen = 7.2, mana = 780, manaRegen = 3.6,
+        armor = 14, mr = 25, dmgMin = 114, dmgMax = 124,
+        attackRate = 1.16, attackPoint = 0.50, attackRange = 150,
+        projSpeed = 0, projModel = "", moveSpeed = 310, hull = 24,
+        ranged = false, turnRate = 1.0, str = 64, agi = 80, int = 40,
+    },
+    npc_dota_hero_primal_beast = {
+        hp = 2850, hpRegen = 10.5, mana = 720, manaRegen = 3.5,
+        armor = 14, mr = 25, dmgMin = 132, dmgMax = 142,
+        attackRate = 1.48, attackPoint = 0.60, attackRange = 150,
+        projSpeed = 0, projModel = "", moveSpeed = 315, hull = 24,
+        ranged = false, turnRate = 0.6, str = 112, agi = 38, int = 38,
+    },
+    npc_dota_hero_batrider = {
+        hp = 1780, hpRegen = 6.8, mana = 1040, manaRegen = 5.6,
+        armor = 11, mr = 25, dmgMin = 92, dmgMax = 102,
+        attackRate = 1.30, attackPoint = 0.30, attackRange = 400,
+        projSpeed = 900, projModel = "particles/units/heroes/hero_batrider/batrider_base_attack.vpcf",
+        moveSpeed = 325, hull = 24, ranged = true, turnRate = 0.9,
+        str = 68, agi = 50, int = 68,
+    },
+    npc_dota_hero_silencer = {
+        hp = 1600, hpRegen = 5.5, mana = 1260, manaRegen = 6.8,
+        armor = 11, mr = 25, dmgMin = 100, dmgMax = 110,
+        attackRate = 1.24, attackPoint = 0.50, attackRange = 600,
+        projSpeed = 900, projModel = "particles/units/heroes/hero_silencer/silencer_base_attack.vpcf",
+        moveSpeed = 300, hull = 24, ranged = true, turnRate = 0.6,
+        str = 54, agi = 58, int = 92,
+    },
 }
 
 local HERO_DEFAULT_ABILITIES = {
@@ -250,6 +333,73 @@ local HERO_DEFAULT_ABILITIES = {
         { "bounty_hunter_jinada", 1 },
         { "bounty_hunter_wind_walk", 1 },
         { "bounty_hunter_track", 1 },
+    },
+    npc_dota_hero_lich = {
+        { "lich_frost_nova", 1 },
+        { "lich_frost_shield", 1 },
+        { "lich_sinister_gaze", 1 },
+        { "lich_chain_frost", 1 },
+    },
+    npc_dota_hero_lycan = {
+        { "lycan_summon_wolves", 1 },
+        { "lycan_howl", 1 },
+        { "lycan_feral_impulse", 1 },
+        { "lycan_shapeshift", 1 },
+    },
+    npc_dota_hero_techies = {
+        { "techies_sticky_bomb", 1 },
+        { "techies_reactive_tazer", 1 },
+        { "techies_suicide", 1 },
+        { "techies_land_mines", 1 },
+    },
+    npc_dota_hero_brewmaster = {
+        { "brewmaster_thunder_clap", 1 },
+        { "brewmaster_cinder_brew", 1 },
+        { "brewmaster_drunken_brawler", 1 },
+        { "brewmaster_primal_split", 1 },
+    },
+    npc_dota_hero_chen = {
+        { "chen_penitence", 1 },
+        { "chen_holy_persuasion", 1 },
+        { "chen_divine_favor", 1 },
+        { "chen_hand_of_god", 1 },
+    },
+    npc_dota_hero_earth_spirit = {
+        { "earth_spirit_boulder_smash", 1 },
+        { "earth_spirit_rolling_boulder", 1 },
+        { "earth_spirit_geomagnetic_grip", 1 },
+        { "earth_spirit_magnetize", 1 },
+    },
+    npc_dota_hero_templar_assassin = {
+        { "templar_assassin_refraction", 1 },
+        { "templar_assassin_meld", 1 },
+        { "templar_assassin_psi_blades", 1 },
+        { "templar_assassin_psionic_trap", 1 },
+    },
+    npc_dota_hero_faceless_void = {
+        { "faceless_void_time_walk", 1 },
+        { "faceless_void_time_dilation", 1 },
+        { "faceless_void_time_lock", 1 },
+        { "faceless_void_chronosphere", 1 },
+    },
+    npc_dota_hero_primal_beast = {
+        { "primal_beast_onslaught", 1 },
+        { "primal_beast_trample", 1 },
+        { "primal_beast_uproar", 1 },
+        { "primal_beast_rock_throw", 1 },
+        { "primal_beast_pulverize", 1 },
+    },
+    npc_dota_hero_batrider = {
+        { "batrider_sticky_napalm", 1 },
+        { "batrider_flamebreak", 1 },
+        { "batrider_firefly", 1 },
+        { "batrider_flaming_lasso", 1 },
+    },
+    npc_dota_hero_silencer = {
+        { "silencer_curse_of_the_silent", 1 },
+        { "silencer_glaives_of_wisdom", 1 },
+        { "silencer_last_word", 1 },
+        { "silencer_global_silence", 1 },
     },
 }
 
@@ -626,6 +776,552 @@ local BASE_ABILITY_KV = {
             strength_damage = { 0.3, 0.6, 0.9 },
             ticks = 6,
         },
+    },
+    -- Lich
+    lich_frost_nova = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = 7,
+        manaCost = { 110, 130, 150, 170 },
+        castRange = 600,
+        maxLevel = 4,
+        specials = {
+            radius = 200,
+            aoe_damage = { 80, 120, 160, 200 },
+            damage = { 40, 80, 120, 160 },
+            slow_movement_speed = -30,
+            duration = 4.0,
+        },
+    },
+    lich_frost_shield = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        cooldown = { 30, 25, 20, 15 },
+        manaCost = { 100, 110, 120, 130 },
+        castRange = 800,
+        maxLevel = 4,
+        specials = {
+            damage_reduction = { 30, 40, 50, 60 },
+            damage = { 20, 30, 40, 50 },
+            radius = 600,
+            duration = 6.0,
+        },
+    },
+    lich_sinister_gaze = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_CHANNELLED",
+        cooldown = { 24, 21, 18, 15 },
+        manaCost = { 50, 60, 70, 80 },
+        castRange = 600,
+        channelTime = { 1.3, 1.6, 1.9, 2.2 },
+        maxLevel = 4,
+        specials = { duration = { 1.3, 1.6, 1.9, 2.2 } },
+    },
+    lich_chain_frost = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 100, 80, 60 },
+        manaCost = { 180, 300, 420 },
+        castRange = 750,
+        maxLevel = 3,
+        specials = {
+            damage = { 250, 400, 550 },
+            jumps = { 10, 10, 10 },
+            jump_range = 600,
+            projectile_speed = 850,
+        },
+    },
+    -- Lycan
+    lycan_summon_wolves = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        cooldown = 30,
+        manaCost = { 115, 120, 125, 130 },
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            wolf_count = 2,
+            wolf_duration = 55,
+            wolf_damage = { 25, 36, 48, 60 },
+            wolf_hp = { 320, 380, 440, 500 },
+        },
+    },
+    lycan_howl = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        cooldown = { 22, 20, 18, 16 },
+        manaCost = { 35, 40, 45, 50 },
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            radius = 2000,
+            armor = { -4, -5, -6, -7 },
+            attack_damage_reduction = { -25, -30, -35, -40 },
+            duration = 8.0,
+        },
+    },
+    lycan_feral_impulse = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_PASSIVE",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 4,
+        specials = {
+            bonus_damage = { 14, 26, 38, 50 },
+            bonus_hp_regen = { 2, 4, 6, 8 },
+        },
+    },
+    lycan_shapeshift = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 110, 95, 80 },
+        manaCost = 100,
+        castRange = 0,
+        maxLevel = 3,
+        specials = {
+            duration = { 20, 24, 28 },
+            speed = 550,
+            bonus_health = { 200, 300, 400 },
+        },
+    },
+    -- Techies
+    techies_sticky_bomb = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = { 12, 10, 8, 6 },
+        manaCost = { 100, 115, 130, 145 },
+        castRange = 1000,
+        maxLevel = 4,
+        specials = {
+            damage = { 90, 160, 230, 300 },
+            radius = 250,
+            duration = 2.0,
+            slow = -25,
+        },
+    },
+    techies_reactive_tazer = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        cooldown = { 28, 24, 20, 16 },
+        manaCost = 60,
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            stun_radius = 400,
+            disarm_duration = { 2.4, 2.7, 3.0, 3.3 },
+            damage = { 75, 125, 175, 225 },
+            duration = 6.0,
+        },
+    },
+    techies_suicide = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = { 39, 36, 33, 30 },
+        manaCost = { 100, 125, 150, 175 },
+        castRange = 1000,
+        maxLevel = 4,
+        specials = {
+            damage = { 200, 300, 400, 500 },
+            radius = 400,
+            silence_duration = { 4, 5, 6, 7 },
+        },
+    },
+    techies_land_mines = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 19, 17, 15 },
+        manaCost = { 110, 140, 170 },
+        castRange = 400,
+        maxLevel = 3,
+        specials = {
+            damage = { 400, 575, 750 },
+            radius = 500,
+        },
+    },
+    -- Brewmaster
+    brewmaster_thunder_clap = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        cooldown = { 16, 15, 14, 13 },
+        manaCost = { 90, 100, 110, 120 },
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            radius = 400,
+            damage = { 90, 160, 230, 300 },
+            movement_slow = -25,
+            duration = 4.0,
+        },
+    },
+    brewmaster_cinder_brew = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = { 22, 19, 16, 13 },
+        manaCost = 80,
+        castRange = 850,
+        maxLevel = 4,
+        specials = {
+            radius = 400,
+            total_damage = { 80, 140, 200, 260 },
+            movement_slow = -24,
+            duration = 5.0,
+        },
+    },
+    brewmaster_drunken_brawler = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 4,
+        specials = { bonus_armor = { 1, 3, 5, 7 }, duration = 6.0 },
+    },
+    brewmaster_primal_split = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 120, 110, 100 },
+        manaCost = { 125, 150, 175 },
+        castRange = 0,
+        maxLevel = 3,
+        specials = { duration = { 16, 18, 20 } },
+    },
+    -- Chen
+    chen_penitence = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        cooldown = { 14, 13, 12, 11 },
+        manaCost = { 70, 75, 80, 85 },
+        castRange = 800,
+        maxLevel = 4,
+        specials = {
+            bonus_movement_speed = { -15, -20, -25, -30 },
+            bonus_attack_speed = { 25, 50, 75, 100 },
+            speed = 1200,
+            duration = 6.0,
+        },
+    },
+    chen_holy_persuasion = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        cooldown = 15,
+        manaCost = { 70, 90, 110, 130 },
+        castRange = 600,
+        maxLevel = 4,
+        specials = {
+            health_min = { 400, 550, 700, 850 },
+            damage_bonus = { 12, 20, 28, 36 },
+        },
+    },
+    chen_divine_favor = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        cooldown = { 18, 16, 14, 12 },
+        manaCost = 50,
+        castRange = 800,
+        maxLevel = 4,
+        specials = {
+            armor = { 6, 9, 12, 15 },
+            heal_rate = { 10, 15, 20, 25 },
+            aura_radius = 1200,
+            duration = 8.0,
+        },
+    },
+    chen_hand_of_god = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 140, 120, 100 },
+        manaCost = { 250, 350, 450 },
+        castRange = 0,
+        maxLevel = 3,
+        specials = {
+            heal_amount = { 200, 350, 500 },
+            hot_duration = 10,
+        },
+    },
+    -- Earth Spirit
+    earth_spirit_boulder_smash = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = { 22, 18, 14, 10 },
+        manaCost = 100,
+        castRange = 300,
+        maxLevel = 4,
+        specials = {
+            rock_damage = { 120, 180, 240, 300 },
+            rock_distance = 1200,
+            slow = -50,
+            duration = 2.0,
+        },
+    },
+    earth_spirit_rolling_boulder = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = { 16, 12, 8, 4 },
+        manaCost = 70,
+        castRange = 800,
+        maxLevel = 4,
+        specials = {
+            damage = { 60, 90, 120, 150 },
+            stun_duration = { 0.8, 1.0, 1.2, 1.4 },
+            distance = 750,
+            radius = 160,
+        },
+    },
+    earth_spirit_geomagnetic_grip = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = 13,
+        manaCost = 75,
+        castRange = 1100,
+        maxLevel = 4,
+        specials = {
+            rock_damage = { 50, 100, 150, 200 },
+            duration = { 2.0, 2.5, 3.0, 3.5 },
+            radius = 180,
+        },
+    },
+    earth_spirit_magnetize = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 100, 90, 80 },
+        manaCost = 100,
+        castRange = 0,
+        maxLevel = 3,
+        specials = {
+            cast_radius = 350,
+            damage_per_second = { 45, 85, 125 },
+            damage_duration = 6.0,
+        },
+    },
+    -- Templar Assassin
+    templar_assassin_refraction = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = 16,
+        manaCost = 85,
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            instances = { 3, 4, 5, 6 },
+            bonus_damage = { 25, 45, 65, 85 },
+            duration = 17.0,
+        },
+    },
+    templar_assassin_meld = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = { 11, 9, 7, 5 },
+        manaCost = { 35, 40, 45, 50 },
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            bonus_damage = { 70, 115, 160, 205 },
+            bonus_armor = { -3, -4.5, -6, -7.5 },
+            duration = 10.0,
+        },
+    },
+    templar_assassin_psi_blades = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_PASSIVE",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 4,
+        specials = {
+            bonus_attack_range = { 80, 130, 180, 230 },
+            attack_spill_range = { 550, 600, 650, 700 },
+            attack_spill_pct = 100,
+        },
+    },
+    templar_assassin_psionic_trap = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 11, 8, 5 },
+        manaCost = 15,
+        castRange = 1800,
+        maxLevel = 3,
+        specials = {
+            trap_radius = 400,
+            trap_bonus_damage = { 250, 350, 450 },
+            movement_speed_min = 30,
+        },
+    },
+    -- Faceless Void
+    faceless_void_time_walk = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = { 24, 18, 12, 6 },
+        manaCost = 40,
+        castRange = 650,
+        maxLevel = 4,
+        specials = { range = 650, speed = 2400 },
+    },
+    faceless_void_time_dilation = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        cooldown = { 28, 24, 20, 16 },
+        manaCost = { 60, 70, 80, 90 },
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            radius = 775,
+            duration = { 8, 9, 10, 11 },
+            dps = { 20, 30, 40, 50 },
+            slow = -12,
+        },
+    },
+    faceless_void_time_lock = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_PASSIVE",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 4,
+        specials = {
+            chance_pct = { 12, 16, 20, 24 },
+            bonus_damage = { 15, 25, 35, 45 },
+            duration = 0.65,
+        },
+    },
+    faceless_void_chronosphere = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 150, 130, 110 },
+        manaCost = { 150, 225, 300 },
+        castRange = 500,
+        maxLevel = 3,
+        specials = {
+            radius = 500,
+            duration = { 3.75, 4.25, 4.75 },
+        },
+    },
+    -- Primal Beast
+    primal_beast_onslaught = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = { 24, 21, 18, 15 },
+        manaCost = 100,
+        castRange = 1200,
+        maxLevel = 4,
+        specials = {
+            knockback_damage = { 100, 180, 260, 340 },
+            stun_duration = { 1.0, 1.3, 1.6, 1.9 },
+            chargeup_radius = 190,
+        },
+    },
+    primal_beast_trample = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        cooldown = { 28, 26, 24, 22 },
+        manaCost = { 90, 95, 100, 105 },
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            effect_radius = 250,
+            base_damage = { 30, 45, 60, 75 },
+            duration = 5.5,
+        },
+    },
+    primal_beast_uproar = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = 12,
+        manaCost = 0,
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            roar_duration = 7.0,
+            radius = 900,
+            bonus_damage_per_stack = { 10, 20, 30, 40 },
+            armor_per_stack = { 1, 2, 3, 4 },
+        },
+    },
+    primal_beast_rock_throw = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = 20,
+        manaCost = 100,
+        castRange = 1200,
+        maxLevel = 1,
+        specials = {
+            impact_radius = 250,
+            base_damage = 275,
+            stun_duration = 1.5,
+        },
+    },
+    primal_beast_pulverize = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_CHANNELLED",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 38, 34, 30 },
+        manaCost = { 100, 115, 130 },
+        castRange = 200,
+        channelTime = { 2.3, 2.3, 2.3 },
+        maxLevel = 3,
+        specials = {
+            damage = { 150, 215, 280 },
+            splash_radius = 600,
+            stun_duration = 1.0,
+        },
+    },
+    -- Batrider
+    batrider_sticky_napalm = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = 3,
+        manaCost = 20,
+        castRange = 700,
+        maxLevel = 4,
+        specials = {
+            radius = 375,
+            damage = { 6, 12, 18, 24 },
+            movement_speed_pct = { -2, -3, -4, -5 },
+            duration = 6.0,
+        },
+    },
+    batrider_flamebreak = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = { 18, 17, 16, 15 },
+        manaCost = 110,
+        castRange = 1300,
+        maxLevel = 4,
+        specials = {
+            explosion_radius = 400,
+            damage_impact = { 40, 70, 100, 130 },
+            damage_per_second = { 15, 20, 25, 30 },
+            damage_duration = 3.0,
+            knockback_distance = 120,
+            knockback_duration = 0.25,
+            knockback_height = 60,
+            speed = 1200,
+        },
+    },
+    batrider_firefly = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        cooldown = { 48, 43, 38, 33 },
+        manaCost = 125,
+        castRange = 0,
+        maxLevel = 4,
+        specials = {
+            damage_per_second = { 25, 45, 65, 85 },
+            radius = 200,
+            duration = 15.0,
+        },
+    },
+    batrider_flaming_lasso = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 100, 85, 70 },
+        manaCost = { 150, 175, 200 },
+        castRange = 200,
+        maxLevel = 3,
+        specials = { duration = { 2.5, 3.0, 3.5 } },
+    },
+    -- Silencer
+    silencer_curse_of_the_silent = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_AOE",
+        cooldown = { 20, 18, 16, 14 },
+        manaCost = { 125, 135, 145, 155 },
+        castRange = 1000,
+        maxLevel = 4,
+        specials = {
+            radius = 425,
+            damage = { 18, 28, 38, 48 },
+            movespeed = -15,
+            duration = 6.0,
+        },
+    },
+    silencer_glaives_of_wisdom = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_AUTOCAST | DOTA_ABILITY_BEHAVIOR_ATTACK",
+        cooldown = 0,
+        manaCost = 20,
+        castRange = 600,
+        maxLevel = 4,
+        specials = {
+            intellect_damage_pct = { 25, 45, 65, 85 },
+            bounce_range = 600,
+            bounce_count = 1,
+        },
+    },
+    silencer_last_word = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        cooldown = { 22, 18, 14, 10 },
+        manaCost = 100,
+        castRange = 900,
+        maxLevel = 4,
+        specials = {
+            damage = { 120, 160, 200, 240 },
+            int_multiplier = { 1.0, 1.5, 2.0, 2.5 },
+            duration = 4.0,
+        },
+    },
+    silencer_global_silence = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET",
+        abilityType = "ABILITY_TYPE_ULTIMATE",
+        cooldown = { 130, 115, 100 },
+        manaCost = { 250, 350, 450 },
+        castRange = 0,
+        maxLevel = 3,
+        specials = { duration = { 4.5, 5.25, 6.0 } },
     },
 }
 
@@ -1143,6 +1839,129 @@ function S2Adapter.new(opts)
             }
         elseif name == "modifier_drow_ranger_multishot" then
             return { IsHidden = function() return true end }
+        elseif name == "modifier_lich_frost_shield" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE } end,
+                GetModifierIncomingDamage_Percentage = function(s)
+                    local a = s:GetAbility()
+                    local dr = (a and a:GetSpecialValueFor("damage_reduction")) or 40
+                    return -math.abs(dr)
+                end,
+            }
+        elseif name == "modifier_lycan_howl" then
+            return {
+                IsDebuff = function() return true end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS, MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE } end,
+                GetModifierPhysicalArmorBonus = function(s) local a = s:GetAbility(); return (a and a:GetSpecialValueFor("armor")) or -5 end,
+                GetModifierBaseDamageOutgoing_Percentage = function(s) local a = s:GetAbility(); return (a and a:GetSpecialValueFor("attack_damage_reduction")) or -30 end,
+            }
+        elseif name == "modifier_lycan_shapeshift" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_ABSOLUTE, MODIFIER_PROPERTY_HEALTH_BONUS } end,
+                GetModifierMoveSpeed_Absolute = function() return 550 end,
+                GetModifierHealthBonus = function(s) local a = s:GetAbility(); return (a and a:GetSpecialValueFor("bonus_health")) or 300 end,
+            }
+        elseif name == "modifier_brewmaster_cinder_brew" then
+            return {
+                IsDebuff = function() return true end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function() return -24 end,
+            }
+        elseif name == "modifier_chen_penitence" then
+            return {
+                IsDebuff = function() return true end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function() return -20 end,
+            }
+        elseif name == "modifier_chen_divine_favor_armor" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS, MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT } end,
+                GetModifierPhysicalArmorBonus = function(s) local a = s:GetAbility(); return (a and a:GetSpecialValueFor("armor")) or 9 end,
+                GetModifierConstantHealthRegen = function(s) local a = s:GetAbility(); return (a and a:GetSpecialValueFor("heal_rate")) or 15 end,
+            }
+        elseif name == "modifier_templar_assassin_refraction_damage" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE } end,
+                GetModifierPreAttack_BonusDamage = function(s) local a = s:GetAbility(); return (a and a:GetSpecialValueFor("bonus_damage")) or 50 end,
+            }
+        elseif name == "modifier_primal_beast_uproar" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE, MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS } end,
+                GetModifierPreAttack_BonusDamage = function(s)
+                    local a = s:GetAbility()
+                    local per = (a and a:GetSpecialValueFor("bonus_damage_per_stack")) or 25
+                    return per * math.max(1, s:GetStackCount())
+                end,
+                GetModifierPhysicalArmorBonus = function(s)
+                    local a = s:GetAbility()
+                    local per = (a and a:GetSpecialValueFor("armor_per_stack")) or 2
+                    return per * math.max(1, s:GetStackCount())
+                end,
+            }
+        elseif name == "modifier_wc_proxy_slow" then
+            return {
+                IsDebuff = function() return true end,
+                OnCreated = function(s, kv) s._slow = tonumber(kv and kv.slow) or -30 end,
+                OnRefresh = function(s, kv) if kv and kv.slow ~= nil then s._slow = tonumber(kv.slow) or s._slow end end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function(s) return s._slow or -30 end,
+            }
+        elseif name == "modifier_wc_chrono_haste" then
+            return {
+                IsDebuff = function() return false end,
+                DeclareFunctions = function()
+                    return { MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT, MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE }
+                end,
+                GetModifierAttackSpeedBonus_Constant = function() return 80 end,
+                GetModifierMoveSpeedBonus_Percentage = function() return 35 end,
+            }
+        elseif name == "modifier_batrider_sticky_napalm" then
+            return {
+                IsDebuff = function() return true end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function() return -12 end,
+            }
+        elseif name == "modifier_batrider_firefly" then
+            return {
+                CheckState = function() return { [MODIFIER_STATE_FLYING_FOR_PATHING_PURPOSES_ONLY] = true } end,
+                OnCreated = function(s) s:StartIntervalThink(0.5) end,
+                OnIntervalThink = function(s)
+                    local p = s:GetParent()
+                    local a = s:GetAbility()
+                    if not p or p:IsNull() or not p:IsAlive() then s:Destroy(); return end
+                    local dps = (a and a:GetSpecialValueFor("damage_per_second")) or 45
+                    local r = (a and a:GetSpecialValueFor("radius")) or 200
+                    local foes = FindUnitsInRadius(p:GetTeamNumber(), p:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                    for i = 1, #foes do
+                        local u = foes[i]
+                        if u and not u:IsNull() and u:IsAlive() then
+                            ApplyDamage({ victim = u, attacker = p, ability = a, damage = dps * 0.5, damage_type = DAMAGE_TYPE_MAGICAL })
+                        end
+                    end
+                end,
+            }
+        elseif name == "modifier_silencer_curse_of_the_silent" then
+            return {
+                IsDebuff = function() return true end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function() return -15 end,
+                OnCreated = function(s) s:StartIntervalThink(1.0) end,
+                OnIntervalThink = function(s)
+                    local p = s:GetParent()
+                    local c = s:GetCaster()
+                    local a = s:GetAbility()
+                    if not p or p:IsNull() or not p:IsAlive() then s:Destroy(); return end
+                    local dmg = (a and a:GetSpecialValueFor("damage")) or 28
+                    if dmg > 0 and c and not c:IsNull() then
+                        ApplyDamage({ victim = p, attacker = c, ability = a, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                    end
+                end,
+            }
+        elseif name == "modifier_silencer_global_silence" then
+            return {
+                IsDebuff = function() return true end,
+                CheckState = function() return { [MODIFIER_STATE_SILENCED] = true } end,
+            }
         elseif name == "modifier_kill" then
             return {
                 IsHidden = function() return true end,
@@ -1480,6 +2299,847 @@ function S2Adapter.new(opts)
                 end
             end,
         },
+        -- Lich native proxies
+        lich_frost_nova = {
+            OnSpellStart = function(s)
+                local h, tgt = s:GetCaster(), s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 200 end
+                local aoeDmg = s:GetSpecialValueFor("aoe_damage"); if aoeDmg <= 0 then aoeDmg = 140 end
+                local tgtDmg = s:GetSpecialValueFor("damage"); if tgtDmg <= 0 then tgtDmg = 80 end
+                ApplyDamage({ victim = tgt, attacker = h, ability = s, damage = tgtDmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), tgt:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = aoeDmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        lich_frost_shield = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local tgt = s:GetCursorTarget() or h
+                if not h or h._null or not tgt or tgt._null then return end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 6.0 end
+                tgt:AddNewModifier(h, s, "modifier_lich_frost_shield", { duration = dur })
+            end,
+        },
+        lich_sinister_gaze = {
+            OnSpellStart = function(s)
+                local h, tgt = s:GetCaster(), s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                if not tgt.boss then
+                    tgt:AddNewModifier(h, s, "modifier_stunned", { duration = s:GetSpecialValueFor("duration") > 0 and s:GetSpecialValueFor("duration") or 1.6 })
+                end
+            end,
+        },
+        lich_chain_frost = {
+            OnSpellStart = function(s)
+                local h, tgt = s:GetCaster(), s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 350 end
+                local r = s:GetSpecialValueFor("jump_range"); if r <= 0 then r = 600 end
+                local slowDur = s:GetSpecialValueFor("slow_duration"); if slowDur <= 0 then slowDur = 1.5 end
+                local maxHits = 5
+                local curTarget = tgt
+                local hitsDone = 0
+                local gm = GameRules and GameRules.GetGameModeEntity and GameRules:GetGameModeEntity()
+                local thinkKey = DoUniqueString("s2_chain_frost_")
+                local function hitAndQueueNext()
+                    if not curTarget or curTarget._null or not curTarget._alive then
+                        return nil
+                    end
+                    hitsDone = hitsDone + 1
+                    local hitPos = curTarget:GetAbsOrigin()
+                    if h and not h._null then
+                        h._lastChainFrostTarget = newVector(hitPos.x, hitPos.y, hitPos.z)
+                        h._lastChainFrostUntil = now + 0.6
+                    end
+                    ApplyDamage({ victim = curTarget, attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                    if not curTarget._null and curTarget._alive then
+                        curTarget:AddNewModifier(h, s, "modifier_wc_proxy_slow", { duration = slowDur, slow = -30 })
+                    end
+                    if hitsDone >= maxHits or not h or h._null then
+                        return nil
+                    end
+                    local foes = FindUnitsInRadius(h:GetTeamNumber(), hitPos, nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_CLOSEST, false)
+                    local nextTarget = nil
+                    for i = 1, #foes do
+                        local cand = foes[i]
+                        if cand and cand ~= curTarget and not cand._null and cand._alive then
+                            nextTarget = cand
+                            break
+                        end
+                    end
+                    if not nextTarget then
+                        return nil
+                    end
+                    curTarget = nextTarget
+                    return 0.30
+                end
+                local nxt = hitAndQueueNext()
+                if nxt and gm and gm.SetContextThink then
+                    gm:SetContextThink(thinkKey, hitAndQueueNext, nxt)
+                end
+            end,
+        },
+        -- Lycan native proxies
+        lycan_summon_wolves = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local life = s:GetSpecialValueFor("wolf_duration"); if life <= 0 then life = 40 end
+                local pos = h:GetAbsOrigin()
+                for i = 1, 2 do
+                    local w = CreateUnitByName("npc_dota_lycan_wolf4", pos + newVector((i == 1 and -90 or 90), 40, 0), true, h, h, h:GetTeamNumber())
+                    if w then
+                        w:AddNewModifier(h, s, "modifier_kill", { duration = life })
+                    end
+                end
+            end,
+        },
+        lycan_howl = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 2000 end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 8.0 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    foes[i]:AddNewModifier(h, s, "modifier_lycan_howl", { duration = dur })
+                end
+            end,
+        },
+        lycan_shapeshift = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 20 end
+                h:AddNewModifier(h, s, "modifier_lycan_shapeshift", { duration = dur })
+            end,
+        },
+        -- Techies native proxies
+        techies_sticky_bomb = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local pt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 250 end
+                local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 200 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), pt, nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        techies_reactive_tazer = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local r = s:GetSpecialValueFor("stun_radius"); if r <= 0 then r = 400 end
+                local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 140 end
+                local dur = s:GetSpecialValueFor("disarm_duration"); if dur <= 0 then dur = 2.4 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                    if not foes[i].boss then foes[i]:AddNewModifier(h, s, "modifier_disarmed", { duration = dur }) end
+                end
+            end,
+        },
+        techies_suicide = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local range = s:GetCastRange()
+                if range <= 0 then range = 1000 end
+                local start = h:GetAbsOrigin()
+                local rawPt = s:GetCursorPosition() or start
+                local dx, dy = (rawPt.x or start.x) - start.x, (rawPt.y or start.y) - start.y
+                local dist = math.sqrt(dx * dx + dy * dy)
+                local tx, ty = rawPt.x or start.x, rawPt.y or start.y
+                if dist > range and dist > 1e-4 then
+                    tx = start.x + (dx / dist) * range
+                    ty = start.y + (dy / dist) * range
+                end
+                tx = clamp(tx, -1820, 1820)
+                ty = clamp(ty, -1820, 1820)
+                local pt = newVector(tx, ty, groundZ(tx, ty))
+                FindClearSpaceForUnit(h, pt)
+                local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 400 end
+                local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 320 end
+                local sil = s:GetSpecialValueFor("silence_duration"); if sil <= 0 then sil = 4.0 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                    if not foes[i].boss then foes[i]:AddNewModifier(h, s, "modifier_silence", { duration = sil }) end
+                end
+                if h:GetHealth() > 1 then
+                    ApplyDamage({ victim = h, attacker = h, ability = s, damage = math.min(h:GetHealth() - 1, h:GetMaxHealth() * 0.25), damage_type = DAMAGE_TYPE_PURE, damage_flags = DOTA_DAMAGE_FLAG_NON_LETHAL })
+                end
+            end,
+        },
+        techies_land_mines = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local rawPt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local tx = clamp(rawPt.x or h._pos.x, -1820, 1820)
+                local ty = clamp(rawPt.y or h._pos.y, -1820, 1820)
+                local pt = newVector(tx, ty, groundZ(tx, ty))
+                local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 500 end
+                local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 450 end
+                h._activeMines = h._activeMines or {}
+                for i = #h._activeMines, 1, -1 do
+                    if h._activeMines[i].expired then table.remove(h._activeMines, i) end
+                end
+                while #h._activeMines >= 4 do
+                    local oldest = table.remove(h._activeMines, 1)
+                    oldest.expired = true
+                    if oldest.ent and not oldest.ent._null then oldest.ent:RemoveSelf() end
+                end
+                local ent = CreateModifierThinker(h, s, "modifier_wc_proxy_slow", { duration = 12.5 }, pt, h:GetTeamNumber())
+                local entry = {
+                    ent = ent,
+                    pos = pt,
+                    radius = r,
+                    armedAt = now + 0.6,
+                    expiresAt = now + 12.0,
+                    expired = false,
+                    kind = "techies_land_mines",
+                }
+                h._activeMines[#h._activeMines + 1] = entry
+                local gm = GameRules and GameRules.GetGameModeEntity and GameRules:GetGameModeEntity()
+                if gm and gm.SetContextThink then
+                    gm:SetContextThink(DoUniqueString("s2_mine_"), function()
+                        if entry.expired or now >= entry.expiresAt or not h or h._null then
+                            entry.expired = true
+                            if entry.ent and not entry.ent._null then entry.ent:RemoveSelf() end
+                            for i = #h._activeMines, 1, -1 do
+                                if h._activeMines[i] == entry then table.remove(h._activeMines, i) end
+                            end
+                            return nil
+                        end
+                        if now >= entry.armedAt then
+                            local trig = FindUnitsInRadius(h:GetTeamNumber(), entry.pos, nil, 320, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                            if #trig > 0 then
+                                local blast = FindUnitsInRadius(h:GetTeamNumber(), entry.pos, nil, entry.radius, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                                for i = 1, #blast do
+                                    ApplyDamage({ victim = blast[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                                    if not blast[i]._null and blast[i]._alive then
+                                        blast[i]:AddNewModifier(h, s, "modifier_wc_proxy_slow", { duration = 1.5, slow = -25 })
+                                    end
+                                end
+                                entry.expired = true
+                                if entry.ent and not entry.ent._null then entry.ent:RemoveSelf() end
+                                for i = #h._activeMines, 1, -1 do
+                                    if h._activeMines[i] == entry then table.remove(h._activeMines, i) end
+                                end
+                                return nil
+                            end
+                        end
+                        return 0.2
+                    end, 0.2)
+                end
+            end,
+        },
+        -- Brewmaster native proxies
+        brewmaster_thunder_clap = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 400 end
+                local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 200 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        brewmaster_cinder_brew = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local pt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 400 end
+                local dmg = s:GetSpecialValueFor("total_damage"); if dmg <= 0 then dmg = 160 end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 5.0 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), pt, nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    foes[i]:AddNewModifier(h, s, "modifier_brewmaster_cinder_brew", { duration = dur })
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        brewmaster_primal_split = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 16 end
+                h:Heal(h:GetMaxHealth() * 0.25, s)
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, 400, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = 200, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        -- Chen native proxies
+        chen_penitence = {
+            OnSpellStart = function(s)
+                local h, tgt = s:GetCaster(), s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 6.0 end
+                tgt:AddNewModifier(h, s, "modifier_chen_penitence", { duration = dur })
+                ApplyDamage({ victim = tgt, attacker = h, ability = s, damage = 90, damage_type = DAMAGE_TYPE_MAGICAL })
+            end,
+        },
+        chen_holy_persuasion = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                h._chenSummons = h._chenSummons or {}
+                for i = #h._chenSummons, 1, -1 do
+                    local su = h._chenSummons[i]
+                    if not su or su._null or not su._alive then
+                        table.remove(h._chenSummons, i)
+                    end
+                end
+                while #h._chenSummons >= 2 do
+                    local oldest = table.remove(h._chenSummons, 1)
+                    if oldest and not oldest._null and oldest._alive then
+                        oldest:ForceKill(false)
+                    end
+                end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, 700, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_BASIC, 0, FIND_CLOSEST, false)
+                local victim = nil
+                for i = 1, #foes do
+                    local cand = foes[i]
+                    if cand and not cand._null and cand._alive
+                        and not cand.boss and not cand.isBoss and not cand.wcBoss
+                        and not cand:IsHero() and not cand:IsConsideredHero()
+                        and not (cand._name and cand._name:find("boss", 1, true)) then
+                        victim = cand
+                        break
+                    end
+                end
+                local unit = nil
+                if victim then
+                    victim:SetTeam(h:GetTeamNumber())
+                    victim:SetOwner(h)
+                    victim._playerId = h._playerId or -1
+                    victim.winterFoe = false
+                    victim:Stop()
+                    local arenaMod = package.loaded["winter.arena"]
+                    if arenaMod and type(arenaMod.foes) == "table" then
+                        for i = #arenaMod.foes, 1, -1 do
+                            if arenaMod.foes[i] == victim then table.remove(arenaMod.foes, i) end
+                        end
+                    end
+                    victim:AddNewModifier(h, s, "modifier_kill", { duration = 40 })
+                    local nextFoe = FindUnitsInRadius(h:GetTeamNumber(), victim:GetAbsOrigin(), nil, 1200, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_CLOSEST, false)[1]
+                    if nextFoe then victim:MoveToTargetToAttack(nextFoe) end
+                    unit = victim
+                else
+                    unit = CreateUnitByName("npc_dota_neutral_centaur_khan", h:GetAbsOrigin() + newVector(100, 0, 0), true, h, h, h:GetTeamNumber())
+                    if unit then
+                        unit:AddNewModifier(h, s, "modifier_kill", { duration = 40 })
+                    end
+                end
+                if unit then
+                    h._chenSummons[#h._chenSummons + 1] = unit
+                end
+            end,
+        },
+        chen_divine_favor = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local tgt = s:GetCursorTarget() or h
+                if not h or h._null or not tgt or tgt._null then return end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 8.0 end
+                tgt:AddNewModifier(h, s, "modifier_chen_divine_favor_armor", { duration = dur })
+                tgt:Heal(160, s)
+            end,
+        },
+        chen_hand_of_god = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local heal = s:GetSpecialValueFor("heal_amount"); if heal <= 0 then heal = 350 end
+                local allies = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, FIND_UNITS_EVERYWHERE, DOTA_UNIT_TARGET_TEAM_FRIENDLY, DOTA_UNIT_TARGET_HERO, 0, FIND_ANY_ORDER, false)
+                for i = 1, #allies do
+                    if allies[i] and not allies[i]._null and allies[i]._alive then
+                        allies[i]:Heal(heal, s)
+                    end
+                end
+            end,
+        },
+        -- Earth Spirit native proxies
+        earth_spirit_boulder_smash = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local tgt = s:GetCursorTarget()
+                local pt = (tgt and tgt:GetAbsOrigin()) or s:GetCursorPosition() or h:GetAbsOrigin()
+                local dmg = s:GetSpecialValueFor("rock_damage"); if dmg <= 0 then dmg = 200 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), pt, nil, 250, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        earth_spirit_rolling_boulder = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local start = h:GetAbsOrigin()
+                local rawPt = s:GetCursorPosition() or (start + h:GetForwardVector() * 400)
+                local dx, dy = (rawPt.x or start.x) - start.x, (rawPt.y or start.y) - start.y
+                local dist = math.sqrt(dx * dx + dy * dy)
+                local dirX, dirY
+                if dist > 1e-4 then
+                    dirX, dirY = dx / dist, dy / dist
+                else
+                    local fwd = h:GetForwardVector()
+                    dirX, dirY = fwd.x or 1, fwd.y or 0
+                end
+                local maxRoll = 750.0
+                local endX = clamp(start.x + dirX * maxRoll, -1820, 1820)
+                local endY = clamp(start.y + dirY * maxRoll, -1820, 1820)
+                local endPt = newVector(endX, endY, groundZ(endX, endY))
+                local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 110 end
+                local stun = s:GetSpecialValueFor("stun_duration"); if stun <= 0 then stun = 1.0 end
+                local lineFoes = FindUnitsInLine(h:GetTeamNumber(), start, endPt, nil, 160, DOTA_UNIT_TARGET_TEAM_ENEMY)
+                local firstDist = math.huge
+                local firstUnit = nil
+                local segX, segY = endX - start.x, endY - start.y
+                local segLen = math.sqrt(segX * segX + segY * segY)
+                if segLen > 1e-4 then
+                    local ux, uy = segX / segLen, segY / segLen
+                    for i = 1, #lineFoes do
+                        local f = lineFoes[i]
+                        if f and not f._null and f._alive then
+                            local proj = clamp((f._pos.x - start.x) * ux + (f._pos.y - start.y) * uy, 0, segLen)
+                            if proj < firstDist then
+                                firstDist = proj
+                                firstUnit = f
+                            end
+                        end
+                    end
+                end
+                local stopPos = endPt
+                if firstUnit and segLen > 1e-4 then
+                    local ux, uy = segX / segLen, segY / segLen
+                    local stopD = math.max(0, firstDist - 40)
+                    local sx = clamp(start.x + ux * stopD, -1820, 1820)
+                    local sy = clamp(start.y + uy * stopD, -1820, 1820)
+                    stopPos = newVector(sx, sy, groundZ(sx, sy))
+                end
+                FindClearSpaceForUnit(h, stopPos)
+                h._lastRollZone = { pos = newVector(stopPos.x, stopPos.y, stopPos.z), radius = 180, expiresAt = now + 0.8 }
+                local hitFoes = FindUnitsInLine(h:GetTeamNumber(), start, stopPos, nil, 160, DOTA_UNIT_TARGET_TEAM_ENEMY)
+                local hitSet = {}
+                for i = 1, #hitFoes do
+                    local f = hitFoes[i]
+                    if f and not hitSet[f] then
+                        hitSet[f] = true
+                        ApplyDamage({ victim = f, attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                        if not f.boss and not f._null and f._alive then
+                            f:AddNewModifier(h, s, "modifier_stunned", { duration = stun })
+                        end
+                    end
+                end
+                if firstUnit and not hitSet[firstUnit] and not firstUnit._null and firstUnit._alive then
+                    ApplyDamage({ victim = firstUnit, attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                    if not firstUnit.boss and not firstUnit._null and firstUnit._alive then
+                        firstUnit:AddNewModifier(h, s, "modifier_stunned", { duration = stun })
+                    end
+                end
+            end,
+        },
+        earth_spirit_geomagnetic_grip = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local tgt = s:GetCursorTarget()
+                local pt = (tgt and tgt:GetAbsOrigin()) or s:GetCursorPosition() or h:GetAbsOrigin()
+                local dmg = s:GetSpecialValueFor("rock_damage"); if dmg <= 0 then dmg = 120 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), pt, nil, 220, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                    if not foes[i].boss then foes[i]:AddNewModifier(h, s, "modifier_silence", { duration = 2.0 }) end
+                end
+            end,
+        },
+        earth_spirit_magnetize = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local r = s:GetSpecialValueFor("cast_radius"); if r <= 0 then r = 350 end
+                local dps = s:GetSpecialValueFor("damage_per_second"); if dps <= 0 then dps = 80 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dps * 2.0, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        -- Templar Assassin native proxies
+        templar_assassin_refraction = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 12.0 end
+                h:AddNewModifier(h, s, "modifier_templar_assassin_refraction_damage", { duration = dur })
+            end,
+        },
+        templar_assassin_meld = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local bonus = s:GetSpecialValueFor("bonus_damage"); if bonus <= 0 then bonus = 140 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, math.max(300, h:Script_GetAttackRange() + 60), DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_CLOSEST, false)
+                if foes[1] then
+                    ApplyDamage({ victim = foes[1], attacker = h, ability = s, damage = bonus, damage_type = DAMAGE_TYPE_PHYSICAL })
+                end
+            end,
+        },
+        templar_assassin_psionic_trap = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local rawPt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local tx = clamp(rawPt.x or h._pos.x, -1820, 1820)
+                local ty = clamp(rawPt.y or h._pos.y, -1820, 1820)
+                local pt = newVector(tx, ty, groundZ(tx, ty))
+                local r = s:GetSpecialValueFor("trap_radius"); if r <= 0 then r = 400 end
+                local dmg = s:GetSpecialValueFor("trap_bonus_damage"); if dmg <= 0 then dmg = 280 end
+                h._activePsiTraps = h._activePsiTraps or {}
+                for i = #h._activePsiTraps, 1, -1 do
+                    if h._activePsiTraps[i].expired then table.remove(h._activePsiTraps, i) end
+                end
+                while #h._activePsiTraps >= 4 do
+                    local oldest = table.remove(h._activePsiTraps, 1)
+                    oldest.expired = true
+                    if oldest.ent and not oldest.ent._null then oldest.ent:RemoveSelf() end
+                end
+                local ent = CreateModifierThinker(h, s, "modifier_wc_proxy_slow", { duration = 12.5 }, pt, h:GetTeamNumber())
+                local entry = {
+                    ent = ent,
+                    pos = pt,
+                    radius = r,
+                    armedAt = now + 0.6,
+                    expiresAt = now + 12.0,
+                    expired = false,
+                    kind = "templar_assassin_psionic_trap",
+                }
+                h._activePsiTraps[#h._activePsiTraps + 1] = entry
+                local gm = GameRules and GameRules.GetGameModeEntity and GameRules:GetGameModeEntity()
+                if gm and gm.SetContextThink then
+                    gm:SetContextThink(DoUniqueString("s2_psitrap_"), function()
+                        if entry.expired or now >= entry.expiresAt or not h or h._null then
+                            entry.expired = true
+                            if entry.ent and not entry.ent._null then entry.ent:RemoveSelf() end
+                            for i = #h._activePsiTraps, 1, -1 do
+                                if h._activePsiTraps[i] == entry then table.remove(h._activePsiTraps, i) end
+                            end
+                            return nil
+                        end
+                        if now >= entry.armedAt then
+                            local trig = FindUnitsInRadius(h:GetTeamNumber(), entry.pos, nil, 320, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                            if #trig > 0 then
+                                local blast = FindUnitsInRadius(h:GetTeamNumber(), entry.pos, nil, entry.radius, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                                for i = 1, #blast do
+                                    ApplyDamage({ victim = blast[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                                    if not blast[i]._null and blast[i]._alive then
+                                        blast[i]:AddNewModifier(h, s, "modifier_wc_proxy_slow", { duration = 3.0, slow = -35 })
+                                    end
+                                end
+                                entry.expired = true
+                                if entry.ent and not entry.ent._null then entry.ent:RemoveSelf() end
+                                for i = #h._activePsiTraps, 1, -1 do
+                                    if h._activePsiTraps[i] == entry then table.remove(h._activePsiTraps, i) end
+                                end
+                                return nil
+                            end
+                        end
+                        return 0.2
+                    end, 0.2)
+                end
+            end,
+        },
+        -- Faceless Void native proxies
+        faceless_void_time_walk = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local pt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local diff = pt - h:GetAbsOrigin(); diff.z = 0
+                local r = s:GetSpecialValueFor("range"); if r <= 0 then r = 650 end
+                if diff:Length2D() > r then pt = h:GetAbsOrigin() + diff:Normalized() * r end
+                FindClearSpaceForUnit(h, pt)
+                h:Heal(h:GetMaxHealth() * 0.12, s)
+            end,
+        },
+        faceless_void_time_dilation = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 775 end
+                local dps = s:GetSpecialValueFor("dps"); if dps <= 0 then dps = 30 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dps * 3.0, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        faceless_void_chronosphere = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local rawPt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local range = s:GetCastRange(); if range <= 0 then range = 600 end
+                local start = h:GetAbsOrigin()
+                local dx, dy = (rawPt.x or start.x) - start.x, (rawPt.y or start.y) - start.y
+                local dist = math.sqrt(dx * dx + dy * dy)
+                local tx, ty = rawPt.x or start.x, rawPt.y or start.y
+                if dist > range and dist > 1e-4 then
+                    tx = start.x + (dx / dist) * range
+                    ty = start.y + (dy / dist) * range
+                end
+                tx = clamp(tx, -1820, 1820)
+                ty = clamp(ty, -1820, 1820)
+                local pt = newVector(tx, ty, groundZ(tx, ty))
+                local r = 450
+                local dur = 3.5
+                local endAt = now + dur
+                local zone = { pos = pt, radius = r, expiresAt = endAt }
+                h._activeChronoZone = zone
+                local initFoes = FindUnitsInRadius(h:GetTeamNumber(), pt, nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #initFoes do
+                    ApplyDamage({ victim = initFoes[i], attacker = h, ability = s, damage = 140, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+                local gm = GameRules and GameRules.GetGameModeEntity and GameRules:GetGameModeEntity()
+                local function tickChrono()
+                    if not h or h._null or h._activeChronoZone ~= zone or now >= endAt then
+                        if h and not h._null and h._activeChronoZone == zone then
+                            h._activeChronoZone = nil
+                            h:RemoveModifierByName("modifier_wc_chrono_haste")
+                        end
+                        return nil
+                    end
+                    local units = FindUnitsInRadius(h:GetTeamNumber(), pt, nil, r, DOTA_UNIT_TARGET_TEAM_BOTH, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                    for i = 1, #units do
+                        local u = units[i]
+                        if u and not u._null and u._alive then
+                            if u == h then
+                                u:AddNewModifier(h, s, "modifier_wc_chrono_haste", { duration = 0.35 })
+                            elseif not u.boss then
+                                u:AddNewModifier(h, s, "modifier_stunned", { duration = 0.30 })
+                            end
+                        end
+                    end
+                    return 0.2
+                end
+                local nxt = tickChrono()
+                if nxt and gm and gm.SetContextThink then
+                    gm:SetContextThink(DoUniqueString("s2_chrono_"), tickChrono, nxt)
+                end
+            end,
+        },
+        -- Primal Beast native proxies
+        primal_beast_onslaught = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local start = h:GetAbsOrigin()
+                local rawPt = s:GetCursorPosition() or (start + h:GetForwardVector() * 450)
+                local range = s:GetCastRange()
+                if range <= 0 then range = 900 end
+                local dx, dy = (rawPt.x or start.x) - start.x, (rawPt.y or start.y) - start.y
+                local dist = math.sqrt(dx * dx + dy * dy)
+                local tx, ty = rawPt.x or start.x, rawPt.y or start.y
+                if dist > range and dist > 1e-4 then
+                    tx = start.x + (dx / dist) * range
+                    ty = start.y + (dy / dist) * range
+                end
+                tx = clamp(tx, -1820, 1820)
+                ty = clamp(ty, -1820, 1820)
+                local pt = newVector(tx, ty, groundZ(tx, ty))
+                local dmg = s:GetSpecialValueFor("knockback_damage"); if dmg <= 0 then dmg = 220 end
+                local stun = s:GetSpecialValueFor("stun_duration"); if stun <= 0 then stun = 1.2 end
+                local foes = FindUnitsInLine(h:GetTeamNumber(), start, pt, nil, 190, DOTA_UNIT_TARGET_TEAM_ENEMY)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                    if not foes[i].boss then foes[i]:AddNewModifier(h, s, "modifier_stunned", { duration = stun }) end
+                end
+                FindClearSpaceForUnit(h, pt)
+            end,
+        },
+        primal_beast_trample = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local r = s:GetSpecialValueFor("effect_radius"); if r <= 0 then r = 250 end
+                local dmg = (s:GetSpecialValueFor("base_damage") > 0 and s:GetSpecialValueFor("base_damage") or 45) * 3
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_PHYSICAL })
+                end
+            end,
+        },
+        primal_beast_uproar = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local dur = s:GetSpecialValueFor("roar_duration"); if dur <= 0 then dur = 7.0 end
+                local stacks = math.max(0, math.min(5, math.floor(tonumber(h._uproarStacks) or 0)))
+                h._uproarStacks = 0
+                local mod = h:AddNewModifier(h, s, "modifier_primal_beast_uproar", { duration = dur })
+                if mod and mod.SetStackCount then
+                    mod:SetStackCount(math.max(1, stacks))
+                end
+                if stacks > 0 then
+                    local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 375 end
+                    local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                    local bonusDmg = stacks * 45
+                    local slowPct = -math.min(50, stacks * 10)
+                    for i = 1, #foes do
+                        ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = bonusDmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                        if not foes[i]._null and foes[i]._alive then
+                            foes[i]:AddNewModifier(h, s, "modifier_wc_proxy_slow", { duration = 2.5, slow = slowPct })
+                        end
+                    end
+                end
+            end,
+        },
+        primal_beast_rock_throw = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local pt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local r = s:GetSpecialValueFor("impact_radius"); if r <= 0 then r = 250 end
+                local dmg = s:GetSpecialValueFor("base_damage"); if dmg <= 0 then dmg = 275 end
+                local stun = s:GetSpecialValueFor("stun_duration"); if stun <= 0 then stun = 1.5 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), pt, nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                    if not foes[i].boss then foes[i]:AddNewModifier(h, s, "modifier_stunned", { duration = stun }) end
+                end
+            end,
+        },
+        primal_beast_pulverize = {
+            OnSpellStart = function(s)
+                local h, tgt = s:GetCaster(), s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then s:EndChannel(true); return end
+                s._pulvTarget = tgt
+                s._pulvAcc = 0
+                if not tgt.boss then tgt:AddNewModifier(h, s, "modifier_stunned", { duration = 2.0 }) end
+            end,
+            OnChannelThink = function(s, dt)
+                local h, tgt = s:GetCaster(), s._pulvTarget
+                if not h or h._null or not h._alive or not tgt or tgt._null or not tgt._alive then s:EndChannel(true); return end
+                s._pulvAcc = (s._pulvAcc or 0) + (tonumber(dt) or 0)
+                if s._pulvAcc >= 0.7 - 1e-6 then
+                    s._pulvAcc = s._pulvAcc - 0.7
+                    local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 200 end
+                    local r = s:GetSpecialValueFor("splash_radius"); if r <= 0 then r = 600 end
+                    local foes = FindUnitsInRadius(h:GetTeamNumber(), tgt:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                    for i = 1, #foes do
+                        ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                    end
+                end
+            end,
+            OnChannelFinish = function(s)
+                local tgt = s._pulvTarget; s._pulvTarget = nil; s._pulvAcc = 0
+                if tgt and not tgt._null and not tgt.boss then tgt:RemoveModifierByName("modifier_stunned") end
+            end,
+        },
+        -- Batrider native proxies
+        batrider_sticky_napalm = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local pt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 375 end
+                local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 18 end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 6.0 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), pt, nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    foes[i]:AddNewModifier(h, s, "modifier_batrider_sticky_napalm", { duration = dur })
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        batrider_flamebreak = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local pt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local r = s:GetSpecialValueFor("explosion_radius"); if r <= 0 then r = 400 end
+                local dmg = s:GetSpecialValueFor("damage_impact"); if dmg <= 0 then dmg = 100 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), pt, nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    ApplyDamage({ victim = foes[i], attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                end
+            end,
+        },
+        batrider_firefly = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 15.0 end
+                h:AddNewModifier(h, s, "modifier_batrider_firefly", { duration = dur })
+            end,
+        },
+        batrider_flaming_lasso = {
+            OnSpellStart = function(s)
+                local h, tgt = s:GetCaster(), s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 2.5 end
+                if not tgt.boss then tgt:AddNewModifier(h, s, "modifier_stunned", { duration = dur }) end
+                ApplyDamage({ victim = tgt, attacker = h, ability = s, damage = 120, damage_type = DAMAGE_TYPE_MAGICAL })
+            end,
+        },
+        -- Silencer native proxies
+        silencer_curse_of_the_silent = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local pt = s:GetCursorPosition() or h:GetAbsOrigin()
+                local r = s:GetSpecialValueFor("radius"); if r <= 0 then r = 425 end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 6.0 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), pt, nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    foes[i]:AddNewModifier(h, s, "modifier_silencer_curse_of_the_silent", { duration = dur })
+                end
+            end,
+        },
+        silencer_glaives_of_wisdom = {
+            OnSpellStart = function(s)
+                local h, tgt = s:GetCaster(), s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                local pct = s:GetSpecialValueFor("intellect_damage_pct"); if pct <= 0 then pct = 45 end
+                local dmg = (h:GetIntellect(false) or 60) * pct / 100
+                ApplyDamage({ victim = tgt, attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_PURE })
+            end,
+        },
+        silencer_last_word = {
+            OnSpellStart = function(s)
+                local h, tgt = s:GetCaster(), s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then return end
+                local dmg = s:GetSpecialValueFor("damage"); if dmg <= 0 then dmg = 180 end
+                ApplyDamage({ victim = tgt, attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                if not tgt.boss then tgt:AddNewModifier(h, s, "modifier_silence", { duration = 2.0 }) end
+            end,
+        },
+        silencer_global_silence = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local dur = s:GetSpecialValueFor("duration"); if dur <= 0 then dur = 4.5 end
+                local foes = FindUnitsInRadius(h:GetTeamNumber(), h:GetAbsOrigin(), nil, FIND_UNITS_EVERYWHERE, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                for i = 1, #foes do
+                    if not foes[i].boss then foes[i]:AddNewModifier(h, s, "modifier_silencer_global_silence", { duration = dur }) end
+                end
+            end,
+        },
     }
 
     -- ========================================================================
@@ -1709,6 +3369,9 @@ function S2Adapter.new(opts)
             setmetatable(ab, { __index = cls })
             -- Ensure methods defined directly on cls (like OnSpellStart, GetCooldown, OnProjectileHit_ExtraData) are callable
             -- and missing base methods remain on ab.
+        else
+            -- Engine-native C++ abilities (e.g., TA Gift 1 borrowed shields) expose OnSpellStart directly.
+            ab.OnSpellStart = function() end
         end
         return ab
     end
@@ -1827,6 +3490,10 @@ function S2Adapter.new(opts)
         local newHp = math.max(minHp, oldHp - dmg)
         local actual = math.max(0, oldHp - newHp)
         victim._hp = newHp
+
+        if actual > 0 and victim._name == "npc_dota_hero_primal_beast" and attacker ~= victim then
+            victim._uproarStacks = math.min(5, (victim._uproarStacks or 0) + 1)
+        end
 
         -- Update adapter stats
         stats.damageDealt = stats.damageDealt + actual
@@ -2233,7 +3900,20 @@ function S2Adapter.new(opts)
         function u:ScriptLookupAttachment() return 1 end
         function u:GetAttachmentOrigin() return self:GetAbsOrigin() + newVector(0, 0, 80) end
         function u:SetCursorPosition(p) self._cursorPos = p and newVector(p.x, p.y, p.z) or nil end
+        function u:SetCursorCastTarget(t) self._cursorTarget = t end
+        function u:GetBaseAttackTime() return self._atkRate or 1.5 end
+        function u:SetBaseAttackTime(v) self._atkRate = math.max(0.2, tonumber(v) or self._atkRate or 1.5) end
+        function u:GetAttackAnimationPoint() return self._atkPoint or 0.33 end
         function u:IsRangedAttacker() return self._isRanged == true end
+        function u:GetAttackCapability() return self._isRanged and DOTA_UNIT_CAP_RANGED_ATTACK or DOTA_UNIT_CAP_MELEE_ATTACK end
+        function u:SetAttackCapability(cap)
+            if cap == DOTA_UNIT_CAP_RANGED_ATTACK then
+                self._isRanged = true
+                if (self._projSpeed or 0) <= 0 then self._projSpeed = 900 end
+            elseif cap == DOTA_UNIT_CAP_MELEE_ATTACK then
+                self._isRanged = false
+            end
+        end
         function u:SetOriginalModel(m) self._originalModel = m end
         function u:SetModel(m) self._model = m end
         function u:TriggerSpellAbsorb() return false end
@@ -2600,6 +4280,18 @@ function S2Adapter.new(opts)
             function mod:GetParent() return self._parent end
             function mod:GetCaster() return self._caster end
             function mod:GetAbility() return self._ability end
+            if type(cls.IsDebuff) ~= "function" then
+                function mod:IsDebuff() return false end
+            end
+            if type(cls.IsHidden) ~= "function" then
+                function mod:IsHidden() return false end
+            end
+            if type(cls.IsPurgable) ~= "function" then
+                function mod:IsPurgable() return true end
+            end
+            if type(cls.RemoveOnDeath) ~= "function" then
+                function mod:RemoveOnDeath() return true end
+            end
             function mod:GetElapsedTime() return math.max(0, now - self._createdAt) end
             function mod:GetRemainingTime() return self._endTime and math.max(0, self._endTime - now) or -1 end
             function mod:GetDuration() return self._endTime and math.max(0, self._endTime - self._createdAt) or -1 end
@@ -3545,10 +5237,18 @@ function S2Adapter.new(opts)
         DOTA_UNIT_TARGET_TEAM_ENEMY = 2
         DOTA_UNIT_TARGET_TEAM_BOTH = 3
         DOTA_UNIT_TARGET_HERO = 1
+        DOTA_UNIT_TARGET_CREEP = 2
+        DOTA_UNIT_TARGET_BUILDING = 4
         DOTA_UNIT_TARGET_BASIC = 18
         DOTA_UNIT_TARGET_ALL = 55
         DOTA_UNIT_TARGET_FLAG_NONE = 0
         DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES = 16
+        DOTA_UNIT_CAP_NO_ATTACK = 0
+        DOTA_UNIT_CAP_MELEE_ATTACK = 1
+        DOTA_UNIT_CAP_RANGED_ATTACK = 2
+        DOTA_UNIT_CAP_MOVE_NONE = 0
+        DOTA_UNIT_CAP_MOVE_GROUND = 1
+        DOTA_UNIT_CAP_MOVE_FLY = 2
         DOTA_UNIT_TARGET_FLAG_NOT_MAGIC_IMMUNE_ALLIES = 32
         DOTA_UNIT_TARGET_FLAG_INVULNERABLE = 64
         DOTA_UNIT_ORDER_MOVE_TO_POSITION = 1
@@ -3849,6 +5549,30 @@ function S2Adapter.new(opts)
             local u = CreateUnitByName(name, pos, findClear, owner, _, teamNum)
             if cb then cb(u) end
         end
+        CreateIllusions = function(owner, original, kv, numIllusions, padding, _, findClear)
+            local out = {}
+            if not original or original._null then return out end
+            kv = kv or {}
+            local count = math.max(1, math.floor(tonumber(numIllusions) or 1))
+            local dur = tonumber(kv.duration) or 0
+            local basePos = original:GetAbsOrigin()
+            local teamNum = (owner and not owner._null and owner:GetTeamNumber()) or original:GetTeamNumber()
+            local pad = tonumber(padding) or 0
+            for i = 1, count do
+                local pos = basePos + newVector((i - 1) * pad, 0, 0)
+                local illu = makeUnit(original:GetUnitName(), pos, teamNum, true, -1)
+                illu._isIllusion = true
+                illu._owner = owner
+                illu.IsIllusion = function() return true end
+                illu.IsRealHero = function() return false end
+                if findClear then FindClearSpaceForUnit(illu, illu._pos) end
+                if dur > 0 then
+                    illu:AddNewModifier(owner or original, nil, "modifier_kill", { duration = dur })
+                end
+                out[#out + 1] = illu
+            end
+            return out
+        end
         CreateModifierThinker = function(caster, ab, modName, kv, pos, teamNum)
             local u = makeUnit("npc_dota_thinker", pos, teamNum or (caster and caster:GetTeamNumber() or DOTA_TEAM_GOODGUYS), false, -1)
             u._owner = caster
@@ -3904,26 +5628,43 @@ function S2Adapter.new(opts)
             return (prefix or "u") .. tostring(nextEntIdx)
         end
 
+        local function matchesUnitTargetFilters(u, teamNum, targetTeam, targetType, targetFlags)
+            if not u or u._null or not u._alive then return false end
+            local okTeam = (targetTeam == DOTA_UNIT_TARGET_TEAM_BOTH)
+                or (targetTeam == DOTA_UNIT_TARGET_TEAM_ENEMY and u._team ~= teamNum)
+                or (targetTeam == DOTA_UNIT_TARGET_TEAM_FRIENDLY and u._team == teamNum)
+            if not okTeam then return false end
+            local flags = tonumber(targetFlags) or 0
+            local allowInvuln = isBehaviorFlag(flags, DOTA_UNIT_TARGET_FLAG_INVULNERABLE)
+            if not allowInvuln and u:IsInvulnerable() then return false end
+            local isEnemy = (u._team ~= teamNum)
+            local allowMagicImmune = isBehaviorFlag(flags, DOTA_UNIT_TARGET_FLAG_MAGIC_IMMUNE_ENEMIES)
+            if isEnemy and not allowMagicImmune and u:IsMagicImmune() then return false end
+            local ttype = tonumber(targetType) or 0
+            if ttype == 0 then
+                ttype = DOTA_UNIT_TARGET_HERO + DOTA_UNIT_TARGET_BASIC
+            end
+            local isHero = u:IsHero() or false
+            local isBuilding = u:IsBuilding() or false
+            local isBasic = (not isHero) and (not isBuilding)
+            local wantHero = bit.band(ttype, DOTA_UNIT_TARGET_HERO) ~= 0
+            local wantBasic = (bit.band(ttype, DOTA_UNIT_TARGET_BASIC) ~= 0) or (bit.band(ttype, DOTA_UNIT_TARGET_CREEP) ~= 0)
+            local wantBuilding = bit.band(ttype, DOTA_UNIT_TARGET_BUILDING) ~= 0
+            return (wantHero and isHero) or (wantBasic and isBasic) or (wantBuilding and isBuilding)
+        end
+
         FindUnitsInRadius = function(teamNum, pos, _, radius, targetTeam, targetType, targetFlags, order)
             local out = {}
             local r = tonumber(radius) or 0
             local everywhere = (r == FIND_UNITS_EVERYWHERE or r < 0)
             local px, py = pos and pos.x or 0, pos and pos.y or 0
-            local allowInvuln = isBehaviorFlag(targetFlags or 0, DOTA_UNIT_TARGET_FLAG_INVULNERABLE)
             for i = 1, #unitList do
                 local u = unitList[i]
-                if u and not u._null and u._alive then
-                    if allowInvuln or not u:IsInvulnerable() then
-                        local okTeam = (targetTeam == DOTA_UNIT_TARGET_TEAM_BOTH)
-                            or (targetTeam == DOTA_UNIT_TARGET_TEAM_ENEMY and u._team ~= teamNum)
-                            or (targetTeam == DOTA_UNIT_TARGET_TEAM_FRIENDLY and u._team == teamNum)
-                        if okTeam then
-                            local dx, dy = u._pos.x - px, u._pos.y - py
-                            local dSq = dx * dx + dy * dy
-                            if everywhere or dSq <= (r * r) then
-                                out[#out + 1] = u
-                            end
-                        end
+                if matchesUnitTargetFilters(u, teamNum, targetTeam, targetType, targetFlags) then
+                    local dx, dy = u._pos.x - px, u._pos.y - py
+                    local dSq = dx * dx + dy * dy
+                    if everywhere or dSq <= (r * r) then
+                        out[#out + 1] = u
                     end
                 end
             end
@@ -3938,7 +5679,7 @@ function S2Adapter.new(opts)
             return out
         end
 
-        FindUnitsInLine = function(teamNum, startPos, endPos, _, width, targetTeam)
+        FindUnitsInLine = function(teamNum, startPos, endPos, _, width, targetTeam, targetType, targetFlags)
             local out = {}
             local sx, sy = startPos.x or 0, startPos.y or 0
             local segX, segY = (endPos.x or 0) - sx, (endPos.y or 0) - sy
@@ -3946,20 +5687,15 @@ function S2Adapter.new(opts)
             local halfW = tonumber(width) or 0
             for i = 1, #unitList do
                 local u = unitList[i]
-                if u and not u._null and u._alive then
-                    local okTeam = (targetTeam == DOTA_UNIT_TARGET_TEAM_BOTH)
-                        or (targetTeam == DOTA_UNIT_TARGET_TEAM_ENEMY and u._team ~= teamNum)
-                        or (targetTeam == DOTA_UNIT_TARGET_TEAM_FRIENDLY and u._team == teamNum)
-                    if okTeam then
-                        local t = 0
-                        if segLenSq > 1e-6 then
-                            t = clamp(((u._pos.x - sx) * segX + (u._pos.y - sy) * segY) / segLenSq, 0, 1)
-                        end
-                        local dx = u._pos.x - (sx + segX * t)
-                        local dy = u._pos.y - (sy + segY * t)
-                        if (dx * dx + dy * dy) <= (halfW * halfW) then
-                            out[#out + 1] = u
-                        end
+                if matchesUnitTargetFilters(u, teamNum, targetTeam, targetType, targetFlags) then
+                    local t = 0
+                    if segLenSq > 1e-6 then
+                        t = clamp(((u._pos.x - sx) * segX + (u._pos.y - sy) * segY) / segLenSq, 0, 1)
+                    end
+                    local dx = u._pos.x - (sx + segX * t)
+                    local dy = u._pos.y - (sy + segY * t)
+                    if (dx * dx + dy * dy) <= (halfW * halfW) then
+                        out[#out + 1] = u
                     end
                 end
             end

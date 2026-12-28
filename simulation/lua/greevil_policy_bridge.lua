@@ -18,7 +18,7 @@ local json = require("json")
 local Bridge = {}
 Bridge.__index = Bridge
 
-Bridge.OBS_DIM = 20
+Bridge.OBS_DIM = 22
 Bridge.GLOBAL_DIM = 8
 Bridge.ACT_DIM = 5
 
@@ -186,8 +186,35 @@ local function clampToArena(ai, p, refPos)
     return { x = c.x + dx, y = c.y + dy, z = z }
 end
 
-local function pickNavSafeDest(ai, actionId, targetPos, safeRoomPos, flankVx, flankVy, unit)
+local COS60 = 0.5
+local SIN60 = 0.8660254037844386
+local RESCUER_APPROACH_DIST = 850.0
+local RESCUER_CLOSE_PEEL_DIST = 420.0
+local RESCUER_DISRUPT_DIST = 320.0
+local RESCUER_APPROACH_VEL_MIN = 20.0
+
+local function parseGreevilIndex(gid)
+    if type(gid) == "number" and isFiniteNum(gid) then return math.floor(gid) end
+    local s = tostring(gid or "")
+    local tail = s:match("(%d+)$")
+    if tail then
+        local n = tonumber(tail)
+        if isFiniteNum(n) then return math.floor(n) end
+    end
+    local sum = 0
+    for i = 1, #s do sum = sum + s:byte(i) end
+    return sum
+end
+
+local function rotate60(vx, vy, side)
+    local s = (side >= 0) and SIN60 or -SIN60
+    return vx * COS60 - vy * s, vx * s + vy * COS60
+end
+
+local function pickNavSafeDest(ai, actionId, targetPos, safeRoomPos, flankVx, flankVy, unit, distToTarget, trigDist)
     local z = finiteOr(targetPos.z, 0)
+    local d = finiteOr(distToTarget, math.huge)
+    local trig = finiteOr(trigDist, Bridge.HARD_RULES.jumpTriggerDist)
     local candidates = {}
     local function pushCand(x, y)
         local c = clampToArena(ai, { x = x, y = y, z = z }, targetPos)
@@ -195,20 +222,33 @@ local function pickNavSafeDest(ai, actionId, targetPos, safeRoomPos, flankVx, fl
     end
 
     if actionId == 1 and isValidPos(safeRoomPos) then
-        -- INTERCEPT_SAFE_ROOM: position ahead of hero on safe-room vector
+        -- INTERCEPT_SAFE_ROOM: cut off ahead when far; tighten into latch range once inside jump range
         local dx, dy = normalize2D(safeRoomPos.x - targetPos.x, safeRoomPos.y - targetPos.y)
-        pushCand(targetPos.x + dx * 380, targetPos.y + dy * 380)
-        pushCand(targetPos.x + dx * 210, targetPos.y + dy * 210)
-        pushCand(targetPos.x + (-dy) * 200, targetPos.y + dx * 200)
-        pushCand(targetPos.x + dy * 200, targetPos.y + (-dx) * 200)
+        if d > trig then
+            pushCand(targetPos.x + dx * 380, targetPos.y + dy * 380)
+            pushCand(targetPos.x + dx * 210, targetPos.y + dy * 210)
+            pushCand(targetPos.x + (-dy) * 200, targetPos.y + dx * 200)
+            pushCand(targetPos.x + dy * 200, targetPos.y + (-dx) * 200)
+        else
+            pushCand(targetPos.x + dx * 135, targetPos.y + dy * 135)
+            pushCand(targetPos.x + dx * 65, targetPos.y + dy * 65)
+        end
     elseif actionId == 2 or actionId == 3 then
-        -- FLANK_LEFT (+90 deg) / FLANK_RIGHT (-90 deg) relative to observed velocity / escape dir
+        -- FLANK_LEFT (+60 deg) / FLANK_RIGHT (-60 deg) relative to observed velocity / escape dir,
+        -- transitioning cleanly into latch-range approach once inside jump trigger distance.
         local side = (actionId == 2) and 1 or -1
-        local off = finiteOr(ai.cfg and ai.cfg.flankOffsetDist, Bridge.HARD_RULES.flankOffsetDist)
-        pushCand(targetPos.x + (-flankVy * side) * off, targetPos.y + (flankVx * side) * off)
-        pushCand(targetPos.x + (-flankVy * side) * (off * 0.5), targetPos.y + (flankVx * side) * (off * 0.5))
-        pushCand(targetPos.x + (flankVy * side) * off, targetPos.y + (-flankVx * side) * off)
-        pushCand(targetPos.x + (flankVy * side) * (off * 0.5), targetPos.y + (-flankVx * side) * (off * 0.5))
+        local off = math.max(400.0, finiteOr(ai.cfg and ai.cfg.flankOffsetDist, Bridge.HARD_RULES.flankOffsetDist))
+        local fx, fy = rotate60(flankVx, flankVy, side)
+        local ox, oy = rotate60(flankVx, flankVy, -side)
+        if d > trig then
+            pushCand(targetPos.x + fx * off, targetPos.y + fy * off)
+            pushCand(targetPos.x + fx * (off * 0.65), targetPos.y + fy * (off * 0.65))
+            pushCand(targetPos.x + ox * off, targetPos.y + oy * off)
+            pushCand(targetPos.x + ox * (off * 0.65), targetPos.y + oy * (off * 0.65))
+        elseif d > 240.0 then
+            pushCand(targetPos.x + fx * 180, targetPos.y + fy * 180)
+            pushCand(targetPos.x + fx * 95, targetPos.y + fy * 95)
+        end
     end
 
     pushCand(targetPos.x, targetPos.y)
@@ -230,11 +270,12 @@ local function loadExportedPolicy(root, explicitPath)
     local candidates = {}
     if explicitPath and #explicitPath > 0 then
         candidates[#candidates + 1] = explicitPath
+    else
+        if root and #root > 0 then
+            candidates[#candidates + 1] = root .. "/simulation/lua/exported_greevil_policy.lua"
+        end
+        candidates[#candidates + 1] = "simulation/lua/exported_greevil_policy.lua"
     end
-    if root and #root > 0 then
-        candidates[#candidates + 1] = root .. "/simulation/lua/exported_greevil_policy.lua"
-    end
-    candidates[#candidates + 1] = "simulation/lua/exported_greevil_policy.lua"
 
     for i = 1, #candidates do
         local p = candidates[i]
@@ -245,6 +286,9 @@ local function loadExportedPolicy(root, explicitPath)
             if chunk then
                 local ok, mod = pcall(chunk)
                 if ok and type(mod) == "table" and type(mod.act) == "function" then
+                    if mod.OBS_DIM ~= nil and mod.OBS_DIM ~= Bridge.OBS_DIM then
+                        return nil, "obs_dim_mismatch:expected_" .. tostring(Bridge.OBS_DIM) .. "_got_" .. tostring(mod.OBS_DIM)
+                    end
                     return mod, p
                 end
                 return nil, "load_error:" .. tostring(mod)
@@ -308,7 +352,10 @@ function Bridge:_makeEmptyEpisode()
         prevActiveGreevils = {},
         pendingHeroEscapes = 0,
         pendingDeliveries = 0,
-        pendingTeamLatches = 0,
+        pendingLatchEvents = {},
+        deliveredCreditedGids = {},
+        rescuerKeys = {},
+        prevRescDistByGreevil = {},
         -- Episode reward & behavioral metric sums
         rLatchSum = 0.0,
         rInterceptSum = 0.0,
@@ -393,6 +440,7 @@ function Bridge:setMode(mode, policyPath)
                 self.policy = nil
                 self.policyLoaded = false
                 self.policyStatus = tostring(info)
+                error("Failed to load Greevil Lua policy: " .. tostring(self.policyPath or "<default>") .. " (" .. tostring(info) .. ")")
             end
         end
     end
@@ -502,23 +550,35 @@ function Bridge:_hookCallbacks()
         onHeroLatched = function(payload)
             if payload then
                 local ep = bridge.ep
+                local now = payload.now or ep.lastNow
                 ep.latchesTotal = ep.latchesTotal + 1
-                ep.pendingTeamLatches = ep.pendingTeamLatches + 1
                 local cnt = tonumber(payload.latchedCount) or 1
                 if cnt > Bridge.HARD_RULES.maxLatchedPerHero then
                     ep.invariantViolations = ep.invariantViolations + 1
                 end
                 local gid = payload.greevilId
                 local hk = heroKey(payload.hero)
+                local wasRescuer = false
+                if hk ~= nil then
+                    wasRescuer = (ep.rescuerKeys and ep.rescuerKeys[hk] == true)
+                    if not wasRescuer and payload.hero and (now - finiteOr(payload.hero.wcLastRescueAt, -10)) < 1.5 then
+                        wasRescuer = true
+                    end
+                end
                 if hk ~= nil and gid ~= nil then
                     ep.latchedGreevilsByHero[hk] = ep.latchedGreevilsByHero[hk] or {}
-                    ep.latchedGreevilsByHero[hk][gid] = payload.now or ep.lastNow
-                    ep.lastLatchCreditAt[hk] = { now = payload.now or ep.lastNow, gids = ep.latchedGreevilsByHero[hk] }
+                    ep.latchedGreevilsByHero[hk][gid] = { at = now, detachedAt = nil }
+                    ep.lastLatchCreditAt[hk] = { now = now, gids = ep.latchedGreevilsByHero[hk] }
                 end
                 if gid ~= nil then
-                    -- Prefer spreading across distinct heroes (slot 1 = 1.00, slot 2 = 0.85, slot 3 = 0.70, slot 4 = 0.55)
-                    local slotBonus = math.max(0.45, 1.0 - 0.15 * math.max(0, cnt - 1))
-                    bridge:_addAgentReward(gid, slotBonus, 0.0, 0.0, 0.0)
+                    ep.pendingLatchEvents[#ep.pendingLatchEvents + 1] = {
+                        gid = gid,
+                        heroKey = hk,
+                        wasRescuer = wasRescuer,
+                    }
+                    -- Primary attribution (m5): +0.80 latch bonus to the Greevil achieving the latch;
+                    -- additional +0.50 rescuer disruption credit if interrupting an active rescuer.
+                    bridge:_addAgentReward(gid, 0.80, 0.0, 0.0, wasRescuer and 0.50 or 0.0)
                 end
             end
             return chain("onHeroLatched", payload)
@@ -532,9 +592,11 @@ function Bridge:_hookCallbacks()
                 local hk = heroKey(payload.hero)
                 local gid = payload.greevilId
                 if hk ~= nil and gid ~= nil and ep.latchedGreevilsByHero[hk] then
-                    -- Preserve recent latchers for delivery attribution if unstunned detach occurs right before Old Year kill.
                     if payload.stunned then
                         ep.latchedGreevilsByHero[hk][gid] = nil
+                    elseif type(ep.latchedGreevilsByHero[hk][gid]) == "table" then
+                        -- Preserve unstunned detach timestamp briefly for Old Year delivery attribution only.
+                        ep.latchedGreevilsByHero[hk][gid].detachedAt = payload.now or ep.lastNow
                     end
                 end
             end
@@ -543,6 +605,7 @@ function Bridge:_hookCallbacks()
         onOldYearDelivery = function(payload)
             if payload then
                 local ep = bridge.ep
+                local now = payload.now or ep.lastNow
                 ep.deliveriesTotal = ep.deliveriesTotal + 1
                 ep.pendingDeliveries = ep.pendingDeliveries + 1
                 local hk = heroKey(payload.hero)
@@ -550,8 +613,13 @@ function Bridge:_hookCallbacks()
                     ep.deliveredHeroes[hk] = true
                     local credit = ep.latchedGreevilsByHero[hk]
                     if credit then
-                        for gid in pairs(credit) do
-                            bridge:_addAgentReward(gid, 0.35, 0.0, 0.0, 0.65)
+                        for gid, rec in pairs(credit) do
+                            local detachedAt = (type(rec) == "table") and rec.detachedAt or nil
+                            if detachedAt == nil or (now - detachedAt) <= 0.5 then
+                                -- Clean attribution (m5): +0.50 to credited drag participants only.
+                                bridge:_addAgentReward(gid, 0.0, 0.0, 0.0, 0.50)
+                                ep.deliveredCreditedGids[gid] = true
+                            end
                         end
                         ep.latchedGreevilsByHero[hk] = nil
                     end
@@ -666,10 +734,16 @@ function Bridge:_gatherLiveInputs(runtime)
     return greevils, heroInfos, safeRoomPos, now, active
 end
 
--- Build deterministic activeHero / freeGreevil / rescuer / totalLatched lists.
+-- Build deterministic activeHero / freeGreevil / draggedHero / rescuer / totalLatched lists.
+-- Rescuers include heroes flagged isRescuing OR non-dragged active heroes within 850u of a dragged ally
+-- either moving toward them (observed velocity dot > 20 u/s) or inside close peel range (< 420u).
 function Bridge:_partitionEntities(ai, greevils, heroes, now)
     local activeHeroes = {}
+    local draggedHeroes = {}
+    local rescuerSet = {}
     local rescuers = {}
+    local nearbyNonDragged = {}
+    local nearbySet = {}
     local totalLatched = 0
     local safeCount = 0
     for _, h in ipairs(heroes or {}) do
@@ -677,14 +751,57 @@ function Bridge:_partitionEntities(ai, greevils, heroes, now)
             if h.inSafeRoom then
                 safeCount = safeCount + 1
             else
+                local latched = ai:getLatchedCount(h.key) or 0
                 activeHeroes[#activeHeroes + 1] = h
-                totalLatched = totalLatched + (ai:getLatchedCount(h.key) or 0)
-                if h.isRescuing then rescuers[#rescuers + 1] = h end
+                totalLatched = totalLatched + latched
+                if latched > 0 then
+                    draggedHeroes[#draggedHeroes + 1] = h
+                end
+                if h.isRescuing and not rescuerSet[h.key] then
+                    rescuerSet[h.key] = true
+                    rescuers[#rescuers + 1] = h
+                end
+            end
+        end
+    end
+    if #draggedHeroes > 0 then
+        for i = 1, #activeHeroes do
+            local h = activeHeroes[i]
+            if (ai:getLatchedCount(h.key) or 0) == 0 then
+                local vel = (ai.heroVelocity and ai.heroVelocity[h.key]) or { vx = 0, vy = 0 }
+                local vx, vy = finiteOr(vel.vx, 0.0), finiteOr(vel.vy, 0.0)
+                local nearAnyDragged = false
+                local approaching = false
+                for j = 1, #draggedHeroes do
+                    local dHero = draggedHeroes[j]
+                    local dx, dy, dist = normalize2D(dHero.pos.x - h.pos.x, dHero.pos.y - h.pos.y)
+                    if dist < RESCUER_APPROACH_DIST then
+                        nearAnyDragged = true
+                        local approachSpeed = vx * dx + vy * dy
+                        if dist < RESCUER_CLOSE_PEEL_DIST or approachSpeed > RESCUER_APPROACH_VEL_MIN then
+                            approaching = true
+                            break
+                        end
+                    end
+                end
+                if nearAnyDragged and not nearbySet[h.key] then
+                    nearbySet[h.key] = true
+                    nearbyNonDragged[#nearbyNonDragged + 1] = h
+                end
+                if approaching and not rescuerSet[h.key] then
+                    rescuerSet[h.key] = true
+                    rescuers[#rescuers + 1] = h
+                end
             end
         end
     end
     table.sort(activeHeroes, function(a, b) return tostring(a.key) < tostring(b.key) end)
+    table.sort(draggedHeroes, function(a, b) return tostring(a.key) < tostring(b.key) end)
     table.sort(rescuers, function(a, b) return tostring(a.key) < tostring(b.key) end)
+    table.sort(nearbyNonDragged, function(a, b) return tostring(a.key) < tostring(b.key) end)
+    if self.ep then
+        self.ep.rescuerKeys = rescuerSet
+    end
 
     local freeList = {}
     for _, g in ipairs(greevils or {}) do
@@ -694,10 +811,10 @@ function Bridge:_partitionEntities(ai, greevils, heroes, now)
         end
     end
     table.sort(freeList, function(a, b) return tostring(a.id) < tostring(b.id) end)
-    return activeHeroes, rescuers, freeList, totalLatched, safeCount
+    return activeHeroes, rescuers, freeList, totalLatched, safeCount, draggedHeroes, nearbyNonDragged
 end
 
--- 20-D per-free-Greevil observation strictly matching STAGE6_CONTRACT.md lines 67-72.
+-- 22-D per-free-Greevil observation (STAGE6_CONTRACT.md 20-D base + symmetry breaking [21..22]).
 -- Uses ONLY current positions + ai.heroVelocity (observed past positions — zero future-input cheating!).
 function Bridge:buildGreevilObs(ai, g, activeHeroes, rescuers, freeList, totalLatched, safeRoomPos, now)
     local obs = {}
@@ -740,21 +857,43 @@ function Bridge:buildGreevilObs(ai, g, activeHeroes, rescuers, freeList, totalLa
     local nearbyFree = 0
     local minSepDeg = 180.0
 
-    -- [1..2]: rel (dx, dy) / 1500 to nearest non-capped hero
+    -- Canonical escape-frame basis (fwd = dir(nearHero -> safeRoom), left = +90 deg)
+    -- so Left, Right, and Bottom safe rooms share identical rotation-invariant geometry
+    -- using ONLY observed positions (zero future-input cheating).
+    local basisFx, basisFy = 1.0, 0.0
+    if nearHero and safeRoom then
+        local ux, uy, uLen = normalize2D(safeRoom.x - nearHero.pos.x, safeRoom.y - nearHero.pos.y)
+        if uLen > 0.001 then
+            basisFx, basisFy = ux, uy
+        end
+    elseif safeRoom then
+        local ux, uy, uLen = normalize2D(safeRoom.x - g.pos.x, safeRoom.y - g.pos.y)
+        if uLen > 0.001 then
+            basisFx, basisFy = ux, uy
+        end
+    end
+    local function toEscapeFrame(vx, vy)
+        return vx * basisFx + vy * basisFy, -vx * basisFy + vy * basisFx
+    end
+
+    -- [1..2]: rel (fwd, left) / 1500 to nearest non-capped hero in canonical escape frame
     if nearHero then
-        obs[1] = clamp((nearHero.pos.x - g.pos.x) / 1500.0, -2.0, 2.0)
-        obs[2] = clamp((nearHero.pos.y - g.pos.y) / 1500.0, -2.0, 2.0)
+        local hf, hl = toEscapeFrame(nearHero.pos.x - g.pos.x, nearHero.pos.y - g.pos.y)
+        obs[1] = clamp(hf / 1500.0, -2.0, 2.0)
+        obs[2] = clamp(hl / 1500.0, -2.0, 2.0)
     end
-    -- [3..4]: rel (dx, dy) / 1500 to revealed safe room
+    -- [3..4]: rel (fwd, left) / 1500 to revealed safe room in canonical escape frame
     if safeRoom then
-        obs[3] = clamp((safeRoom.x - g.pos.x) / 1500.0, -2.0, 2.0)
-        obs[4] = clamp((safeRoom.y - g.pos.y) / 1500.0, -2.0, 2.0)
+        local sf, sl = toEscapeFrame(safeRoom.x - g.pos.x, safeRoom.y - g.pos.y)
+        obs[3] = clamp(sf / 1500.0, -2.0, 2.0)
+        obs[4] = clamp(sl / 1500.0, -2.0, 2.0)
     end
-    -- [5..11]: target hero observed velocity, dist, distToSafeRoom, latchedCount, canJumpNow, staggerReady
+    -- [5..11]: target hero observed velocity (canonical escape frame), dist, distToSafeRoom, latchedCount, canJumpNow, staggerReady
     if nearHero then
         local vel = (ai.heroVelocity and ai.heroVelocity[nearHero.key]) or { vx = 0, vy = 0 }
-        obs[5] = clamp(finiteOr(vel.vx, 0.0) / 600.0, -2.0, 2.0)
-        obs[6] = clamp(finiteOr(vel.vy, 0.0) / 600.0, -2.0, 2.0)
+        local vf, vl = toEscapeFrame(finiteOr(vel.vx, 0.0), finiteOr(vel.vy, 0.0))
+        obs[5] = clamp(vf / 600.0, -2.0, 2.0)
+        obs[6] = clamp(vl / 600.0, -2.0, 2.0)
         obs[7] = clamp(nearDist / 1000.0, 0.0, 2.0)
         local hRoomDist = safeRoom and dist2D(nearHero.pos, safeRoom) or 2000.0
         obs[8] = clamp(hRoomDist / 3000.0, 0.0, 2.0)
@@ -777,7 +916,7 @@ function Bridge:buildGreevilObs(ai, g, activeHeroes, rescuers, freeList, totalLa
         end
     end
 
-    -- [12..14]: anyRescuerVisible, rel (dx, dy) / 1500 to nearest rescuer
+    -- [12..14]: anyRescuerVisible, rel (fwd, left) / 1500 to nearest rescuer in canonical escape frame
     if #rescuers > 0 then
         obs[12] = 1.0
         local nearResc, bestRD = nil, math.huge
@@ -790,8 +929,9 @@ function Bridge:buildGreevilObs(ai, g, activeHeroes, rescuers, freeList, totalLa
             end
         end
         if nearResc then
-            obs[13] = clamp((nearResc.pos.x - g.pos.x) / 1500.0, -2.0, 2.0)
-            obs[14] = clamp((nearResc.pos.y - g.pos.y) / 1500.0, -2.0, 2.0)
+            local rf, rl = toEscapeFrame(nearResc.pos.x - g.pos.x, nearResc.pos.y - g.pos.y)
+            obs[13] = clamp(rf / 1500.0, -2.0, 2.0)
+            obs[14] = clamp(rl / 1500.0, -2.0, 2.0)
         end
     end
 
@@ -826,6 +966,11 @@ function Bridge:buildGreevilObs(ai, g, activeHeroes, rescuers, freeList, totalLa
     obs[18] = clamp(#activeHeroes / 4.0, 0.0, 1.0)
     obs[19] = elapsedFrac
     obs[20] = align
+
+    -- [21..22]: C2 symmetry-breaking identity features (deterministic from Greevil index/ID)
+    local gIdx = parseGreevilIndex(g.id)
+    obs[21] = (gIdx % 2 == 0) and 1.0 or -1.0
+    obs[22] = (gIdx % 4) / 1.5 - 1.0
 
     -- Final safety clamp
     for i = 1, Bridge.OBS_DIM do
@@ -876,7 +1021,7 @@ function Bridge:prepareSyncedLuaActions(runtime)
         return self.syncedLuaActions
     end
     if not (self.policyLoaded and self.policy and type(self.policy.act) == "function") then
-        return self.syncedLuaActions
+        error("GreevilPolicyBridge:prepareSyncedLuaActions invoked without a loaded policy")
     end
     local greevils, heroes, safeRoomPos, now, active = self:_gatherLiveInputs(runtime)
     if not active then return self.syncedLuaActions end
@@ -896,7 +1041,7 @@ function Bridge:prepareSyncedLuaActions(runtime)
     return self.syncedLuaActions
 end
 
-function Bridge:_pickTargetForAction(ai, g, actionId, activeHeroes, rescuers, assignedCount, safeRoom, maxLatch)
+function Bridge:_pickTargetForAction(ai, g, actionId, activeHeroes, rescuers, assignedCount, safeRoom, maxLatch, draggedHeroes, nearbyNonDragged)
     local openHeroes = {}
     for i = 1, #activeHeroes do
         local h = activeHeroes[i]
@@ -906,24 +1051,67 @@ function Bridge:_pickTargetForAction(ai, g, actionId, activeHeroes, rescuers, as
     end
     if #openHeroes == 0 then return nil end
 
-    if actionId == 4 and #rescuers > 0 then
-        -- HARASS_RESCUER: nearest open rescuer
-        local bestH, bestD = nil, math.huge
-        for i = 1, #rescuers do
-            local r = rescuers[i]
-            if (ai:getLatchedCount(r.key) or 0) < maxLatch then
-                local d = dist2D(g.pos, r.pos)
-                if d < bestD then
-                    bestD = d
-                    bestH = r
+    if actionId == 4 then
+        -- HARASS_RESCUER: when any hero is dragged, pursue nearest non-dragged rescuer with load-balancing
+        -- so the pack disrupts rescuers without single-file clumping all 16 Greevils on one target.
+        local hasDragged = draggedHeroes and #draggedHeroes > 0
+        if hasDragged and #rescuers > 0 then
+            local bestH, bestScore = nil, -1e9
+            for i = 1, #rescuers do
+                local r = rescuers[i]
+                local latched = ai:getLatchedCount(r.key) or 0
+                if latched == 0 then
+                    local d = dist2D(g.pos, r.pos)
+                    local load = assignedCount[r.key] or 0
+                    if load < maxLatch then
+                        local score = (3200.0 - d) * 0.6 - load * 420.0
+                        if score > bestScore then
+                            bestScore = score
+                            bestH = r
+                        end
+                    end
                 end
             end
+            if bestH then return bestH end
         end
-        if bestH then return bestH end
+        if #rescuers > 0 then
+            local bestH, bestScore = nil, -1e9
+            for i = 1, #rescuers do
+                local r = rescuers[i]
+                if (ai:getLatchedCount(r.key) or 0) < maxLatch then
+                    local d = dist2D(g.pos, r.pos)
+                    local load = assignedCount[r.key] or 0
+                    local score = (3200.0 - d) * 0.6 - load * 420.0
+                    if score > bestScore then
+                        bestScore = score
+                        bestH = r
+                    end
+                end
+            end
+            if bestH then return bestH end
+        end
+        if hasDragged and nearbyNonDragged and #nearbyNonDragged > 0 then
+            local bestH, bestScore = nil, -1e9
+            for i = 1, #nearbyNonDragged do
+                local h = nearbyNonDragged[i]
+                if (ai:getLatchedCount(h.key) or 0) == 0 then
+                    local d = dist2D(g.pos, h.pos)
+                    local load = assignedCount[h.key] or 0
+                    if load < maxLatch then
+                        local score = (3200.0 - d) * 0.6 - load * 420.0
+                        if score > bestScore then
+                            bestScore = score
+                            bestH = h
+                        end
+                    end
+                end
+            end
+            if bestH then return bestH end
+        end
     end
 
     if actionId == 1 or actionId == 4 then
-        -- INTERCEPT_SAFE_ROOM (or HARASS_RESCUER fallback): open hero closest to safe room
+        -- INTERCEPT_SAFE_ROOM (or HARASS_RESCUER fallback): open hero closest to safe room, load-balanced
         local bestH, bestScore = nil, -1e9
         for i = 1, #openHeroes do
             local h = openHeroes[i]
@@ -940,14 +1128,14 @@ function Bridge:_pickTargetForAction(ai, g, actionId, activeHeroes, rescuers, as
     end
 
     if actionId == 2 or actionId == 3 then
-        -- FLANK_LEFT / FLANK_RIGHT: spread load gently across open runners
+        -- FLANK_LEFT / FLANK_RIGHT: spread load cleanly across open runners
         local bestH, bestScore = nil, -1e9
         for i = 1, #openHeroes do
             local h = openHeroes[i]
             local dG = dist2D(g.pos, h.pos)
             local dRoom = safeRoom and dist2D(h.pos, safeRoom) or 2000.0
             local load = assignedCount[h.key] or 0
-            local score = (3200.0 - dG) * 0.55 + (4500.0 - dRoom) * 0.35 - load * 340.0
+            local score = (3200.0 - dG) * 0.55 + (4500.0 - dRoom) * 0.35 - load * 420.0
             if score > bestScore then
                 bestScore = score
                 bestH = h
@@ -982,6 +1170,17 @@ function Bridge:_auditCommand(ai, g, cmd, targetPos, now)
             self.ep.invariantViolations = self.ep.invariantViolations + 1
         end
         if math.abs(finiteOr(cmd.distance, -1) - fixedDist) > 1e-3 then
+            self.ep.invariantViolations = self.ep.invariantViolations + 1
+        end
+        if cmd.dir and isValidPos(g.pos) and isValidPos(cmd.dir) then
+            local jdx, jdy = normalize2D(cmd.dir.x, cmd.dir.y)
+            local gz = finiteOr(g.pos.z, 0)
+            local midPos = { x = g.pos.x + jdx * (fixedDist * 0.5), y = g.pos.y + jdy * (fixedDist * 0.5), z = gz }
+            local destPos = { x = g.pos.x + jdx * fixedDist, y = g.pos.y + jdy * fixedDist, z = gz }
+            if not isNavFree(midPos) or not isNavFree(destPos) then
+                self.ep.invariantViolations = self.ep.invariantViolations + 1
+            end
+        else
             self.ep.invariantViolations = self.ep.invariantViolations + 1
         end
     elseif cmd.action == "move" and cmd.pos then
@@ -1034,7 +1233,7 @@ function Bridge:_interceptPlanTick(ai, greevils, heroes, safeRoomPos, now)
 
     -- External or pure-Lua policy mode: strictly reuse GreevilAI:updateHeroVelocities (ZERO future input!)
     ai:updateHeroVelocities(heroes, now)
-    local activeHeroes, rescuers, freeList, totalLatched = self:_partitionEntities(ai, greevils, heroes, now)
+    local activeHeroes, rescuers, freeList, totalLatched, _, draggedHeroes, nearbyNonDragged = self:_partitionEntities(ai, greevils, heroes, now)
     local commands = {}
 
     -- Clean stale roles matching GreevilAI
@@ -1088,8 +1287,7 @@ function Bridge:_interceptPlanTick(ai, greevils, heroes, safeRoomPos, now)
                     actionId = 0
                 end
             else
-                self.ep.unassignedFallbacks = self.ep.unassignedFallbacks + 1
-                actionId = 0
+                error("GreevilPolicyBridge: lua_policy mode invoked without a loaded policy")
             end
         end
         actionId = math.floor(clamp(actionId or 0, 0, Bridge.ACT_DIM - 1))
@@ -1100,7 +1298,7 @@ function Bridge:_interceptPlanTick(ai, greevils, heroes, safeRoomPos, now)
         self.ep.lastActionByGreevil[g.id] = actionId
         self.ep.decisions = self.ep.decisions + 1
 
-        local targetH = self:_pickTargetForAction(ai, g, actionId, activeHeroes, rescuers, assignedCount, safeRoom, maxLatch)
+        local targetH = self:_pickTargetForAction(ai, g, actionId, activeHeroes, rescuers, assignedCount, safeRoom, maxLatch, draggedHeroes, nearbyNonDragged)
         if targetH then
             assignedCount[targetH.key] = (assignedCount[targetH.key] or 0) + 1
             local d = dist2D(g.pos, targetH.pos)
@@ -1116,6 +1314,7 @@ function Bridge:_interceptPlanTick(ai, greevils, heroes, safeRoomPos, now)
             local vx, vy = finiteOr(vel.vx, 0.0), finiteOr(vel.vy, 0.0)
             local vLen = math.sqrt(vx * vx + vy * vy)
 
+            local emittedJump = false
             if canJump then
                 local aimX, aimY = targetH.pos.x, targetH.pos.y
                 if actionId == 1 then
@@ -1134,29 +1333,36 @@ function Bridge:_interceptPlanTick(ai, greevils, heroes, safeRoomPos, now)
                     else
                         fvx, fvy = normalize2D(vx, vy)
                     end
-                    local lat = math.min(55.0, d * 0.10)
+                    local lat = math.min(35.0, d * 0.06)
                     aimX = aimX + vx * 0.22 + (-fvy * side) * lat
                     aimY = aimY + vy * 0.22 + (fvx * side) * lat
                 elseif actionId == 4 then
-                    aimX = aimX + vx * 0.20
-                    aimY = aimY + vy * 0.20
+                    aimX = aimX + vx * 0.22
+                    aimY = aimY + vy * 0.22
                 else
                     aimX = aimX + vx * 0.15
                     aimY = aimY + vy * 0.15
                 end
                 local dirX, dirY = normalize2D(aimX - g.pos.x, aimY - g.pos.y)
-                ai.heroLastJumpAt[targetH.key] = now
-                local cmd = {
-                    action = "jump",
-                    role = role,
-                    targetHeroKey = targetH.key,
-                    dir = { x = dirX, y = dirY, z = 0 },
-                    distance = fixedDist,
-                    windup = windup,
-                }
-                self:_auditCommand(ai, g, cmd, targetH.pos, now)
-                commands[g.id] = cmd
-            else
+                local gz = finiteOr(g.pos.z, 0)
+                local midPos = { x = g.pos.x + dirX * (fixedDist * 0.5), y = g.pos.y + dirY * (fixedDist * 0.5), z = gz }
+                local destPos = { x = g.pos.x + dirX * fixedDist, y = g.pos.y + dirY * fixedDist, z = gz }
+                if isNavFree(midPos) and isNavFree(destPos) then
+                    ai.heroLastJumpAt[targetH.key] = now
+                    local cmd = {
+                        action = "jump",
+                        role = role,
+                        targetHeroKey = targetH.key,
+                        dir = { x = dirX, y = dirY, z = 0 },
+                        distance = fixedDist,
+                        windup = windup,
+                    }
+                    self:_auditCommand(ai, g, cmd, targetH.pos, now)
+                    commands[g.id] = cmd
+                    emittedJump = true
+                end
+            end
+            if not emittedJump then
                 local fvx, fvy
                 if vLen >= 20.0 then
                     fvx, fvy = normalize2D(vx, vy)
@@ -1165,7 +1371,7 @@ function Bridge:_interceptPlanTick(ai, greevils, heroes, safeRoomPos, now)
                 else
                     fvx, fvy = 1.0, 0.0
                 end
-                local dest = pickNavSafeDest(ai, actionId, targetH.pos, safeRoom, fvx, fvy, g.unit)
+                local dest = pickNavSafeDest(ai, actionId, targetH.pos, safeRoom, fvx, fvy, g.unit, d, trigDist)
                 if dest then
                     local cmd = {
                         action = "move",
@@ -1229,10 +1435,8 @@ function Bridge:stepRewardAndCollect(runtime, opts)
 
     if includeRewards then
         ep.stepCount = ep.stepCount + 1
-        local teamLatchBonus = 0.15 * math.min(3, ep.pendingTeamLatches)
-        local progressTerm = clamp(deltaAvgDist / 120.0, -0.6, 0.8) * 0.5
+        local progressTerm = clamp(deltaAvgDist / 120.0, -0.6, 0.8) * 0.4
         local escapePenalty = -0.35 * ep.pendingHeroEscapes
-        local deliveryTeamBonus = 0.25 * ep.pendingDeliveries
 
         -- Track behavioral metrics & positioning rewards for free Greevils
         for i = 1, #freeList do
@@ -1242,6 +1446,31 @@ function Bridge:stepRewardAndCollect(runtime, opts)
             local align = meta.align or 0.0
             local rIc = 0.0
             local rSp = 0.0
+            local minRD = math.huge
+            if #rescuers > 0 then
+                for j = 1, #rescuers do
+                    local d = dist2D(g.pos, rescuers[j].pos)
+                    if d < minRD then minRD = d end
+                end
+            end
+
+            -- Clean attribution (m5): modest capped team latch bonus (+0.08 max) ONLY for other
+            -- free Greevils actively flanking/intercepting/disrupting (never double-credits latcher).
+            local otherLatches = 0
+            for ei = 1, #ep.pendingLatchEvents do
+                if ep.pendingLatchEvents[ei].gid ~= g.id then
+                    otherLatches = otherLatches + 1
+                end
+            end
+            local isCoordinating = nearHero ~= nil and meta.nearDist <= 1000.0 and (
+                (meta.nearbyFree > 0 and (meta.angularCrowding or 1.0) < 0.6)
+                or align > 0.2
+                or (#rescuers > 0 and minRD <= 650.0)
+            )
+            local teamLatchBonus = (otherLatches > 0 and isCoordinating) and 0.08 or 0.0
+
+            -- Clean attribution (m5): small team delivery bonus (+0.15 max) ONLY for non-participants.
+            local deliveryTeamBonus = (ep.pendingDeliveries > 0 and not ep.deliveredCreditedGids[g.id]) and 0.15 or 0.0
             local rResc = progressTerm + escapePenalty + deliveryTeamBonus
 
             if nearHero then
@@ -1273,16 +1502,20 @@ function Bridge:stepRewardAndCollect(runtime, opts)
                 end
             end
 
-            -- Rescuer harassment bonus
-            if meta.hasRescuer and #rescuers > 0 then
-                local minRD = math.huge
-                for j = 1, #rescuers do
-                    local d = dist2D(g.pos, rescuers[j].pos)
-                    if d < minRD then minRD = d end
+            -- Rescuer disruption reward: closing approach delta + clear +0.70 disruption inside 320u.
+            if #rescuers > 0 and minRD < math.huge then
+                local prevRD = ep.prevRescDistByGreevil[g.id]
+                if prevRD ~= nil and minRD < prevRD and minRD <= 900.0 then
+                    rResc = rResc + clamp((prevRD - minRD) / 140.0, 0.0, 0.35)
                 end
-                if minRD <= 650.0 then
-                    rResc = rResc + 0.60
+                if minRD <= RESCUER_DISRUPT_DIST then
+                    rResc = rResc + 0.70
+                elseif minRD <= 550.0 then
+                    rResc = rResc + 0.25 * (1.0 - (minRD - RESCUER_DISRUPT_DIST) / (550.0 - RESCUER_DISRUPT_DIST))
                 end
+                ep.prevRescDistByGreevil[g.id] = minRD
+            else
+                ep.prevRescDistByGreevil[g.id] = nil
             end
             rResc = clamp(rResc, -1.0, 1.5)
 
@@ -1290,7 +1523,8 @@ function Bridge:stepRewardAndCollect(runtime, opts)
         end
 
         -- Reset per-step counters after applying
-        ep.pendingTeamLatches = 0
+        ep.pendingLatchEvents = {}
+        ep.deliveredCreditedGids = {}
         ep.pendingHeroEscapes = 0
         ep.pendingDeliveries = 0
     end

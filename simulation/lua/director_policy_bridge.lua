@@ -9,10 +9,24 @@ Bridge.__index = Bridge
 Bridge.OBS_DIM = 24
 Bridge.ACT_DIM = 6
 Bridge.DECISION_CADENCE = 2.0
+Bridge.MIN_STATE_DWELL_S = 6.0
+Bridge.EMERGENCY_HP_RATIO = 0.38
+Bridge.EMERGENCY_ALIVE_COUNT = 2
 Bridge.HERO_OVERLOAD_THRESHOLD = 0.75
+Bridge.DANGER_HP_RATIO = 0.55
+Bridge.DANGER_OVERLOAD_THRESHOLD = 0.65
+Bridge.HEALTHY_HP_RATIO = 0.78
 Bridge.CREST_MIN_RESERVE = 0.45
 Bridge.CREST_MIN_ALIVE = 3
-Bridge.MOTIF_WINDOW = 5
+Bridge.MOTIF_MACRO_WINDOW = 8       -- 16s macro window at 2.0s decision cadence
+Bridge.MOTIF_BLOCK_HISTORY = 6      -- up to 6 completed sustained blocks (>= 6.0s each)
+Bridge.MOTIF_REPEAT_STALE_S = 20.0  -- gentle penalty for repeating same motif 20s+
+Bridge.FAST_SWITCH_PENALTY = -0.25  -- penalty for switching faster than MIN_STATE_DWELL_S
+Bridge.SMOOTH_TRANSITION_BONUS = 0.18
+Bridge.REVISIT_TRANSITION_BONUS = 0.08
+Bridge.MOTIF_WINDOW = Bridge.MOTIF_MACRO_WINDOW
+
+local DWELL_EPS = 1e-4
 
 Bridge.ACTION_NAMES = {
     [0] = "BUILD_PRESSURE",
@@ -54,6 +68,29 @@ local TENSION_BANDS = {
     CREST = { lo = 0.58, hi = 0.84 },
     DRAIN = { lo = 0.25, hi = 0.60 },
     SPACE = { lo = 0.18, hi = 0.45 },
+}
+
+-- Canonical pacing state max dwell steps (at 2.0s cadence) matching AIDirector.DEFAULTS
+local STATE_MAX_DWELL_STEPS = {
+    OPEN = 7,   -- 14s (openDuration = 14)
+    RISE = 12,  -- 24s (maxRiseTime = 26)
+    CREST = 10, -- 20s (maxCrestTime = 20)
+    DRAIN = 7,  -- 14s (maxDrainTime = 14)
+    SPACE = 6,  -- 12s (maxSpaceTime = 10)
+}
+
+local CANONICAL_NEXT_STATE = {
+    OPEN = { RISE = true },
+    RISE = { CREST = true },
+    CREST = { DRAIN = true },
+    DRAIN = { SPACE = true },
+    SPACE = { RISE = true },
+}
+
+local SOFT_NEXT_STATE = {
+    RISE = { DRAIN = true },
+    DRAIN = { RISE = true },
+    SPACE = { OPEN = true },
 }
 
 local LOG_5 = math.log(5)
@@ -133,9 +170,12 @@ local function deriveContext(self, runtime, forceSnap)
     local overloadThresh = (dir and dir.cfg and finiteOr(tonumber(dir.cfg.heroOverloadThreshold), Bridge.HERO_OVERLOAD_THRESHOLD))
         or Bridge.HERO_OVERLOAD_THRESHOLD
     local overloadedCount = 0
+    local maxHeroIntensity = 0.0
     local perHero = rawTel.perHeroIntensity or {}
     for _, v in pairs(perHero) do
-        if finiteOr(tonumber(v), 0.0) >= overloadThresh then
+        local fv = clamp(finiteOr(tonumber(v), 0.0), 0.0, 1.0)
+        if fv > maxHeroIntensity then maxHeroIntensity = fv end
+        if fv >= overloadThresh then
             overloadedCount = overloadedCount + 1
         end
     end
@@ -183,7 +223,12 @@ local function deriveContext(self, runtime, forceSnap)
     local pacingState = (dir and dir.pacingState) or "OPEN"
     local motif = (dir and dir.motif) or "pressure"
     local stateEnteredAt = (dir and finiteOr(tonumber(dir.stateEnteredAt), now)) or now
-    local dwell = math.max(0.0, now - stateEnteredAt)
+    local stateSwitchRef = math.max(stateEnteredAt, finiteOr(tonumber(self.lastStateSwitchAt), stateEnteredAt))
+    local motifSwitchRef = finiteOr(tonumber(self.lastMotifSwitchAt), stateEnteredAt)
+    local stateDwell = math.max(0.0, now - stateSwitchRef)
+    local motifDwell = math.max(0.0, now - motifSwitchRef)
+    local dwell = math.min(stateDwell, motifDwell)
+    local isEmergency = (avgHeroHp < Bridge.EMERGENCY_HP_RATIO) or (aliveHeroes <= Bridge.EMERGENCY_ALIVE_COUNT)
 
     return {
         now = now,
@@ -191,6 +236,7 @@ local function deriveContext(self, runtime, forceSnap)
         evacuationOpen = enc.evacuationOpen == true,
         pacingState = pacingState,
         motif = motif,
+        stateEnteredAt = stateEnteredAt,
         intensity = intensity,
         effectiveIntensity = effectiveIntensity,
         upcomingThreat = upcomingThreat,
@@ -199,22 +245,70 @@ local function deriveContext(self, runtime, forceSnap)
         minHeroHp = minHeroHp,
         aliveHeroes = aliveHeroes,
         overloadedCount = overloadedCount,
+        maxHeroIntensity = maxHeroIntensity,
         enemyCount = enemyCount,
         pendingCount = pendingCount,
         reservedCount = reservedCount,
         cap = cap,
         elapsed = elapsed,
         duration = duration,
+        stateDwell = stateDwell,
+        motifDwell = motifDwell,
         dwell = dwell,
+        isEmergency = isEmergency,
     }
 end
 
 local function pushRecentMotif(self, motif)
     local key = Bridge.MOTIF_TO_IDX[motif] and motif or "pressure"
     self.recentMotifs[#self.recentMotifs + 1] = key
-    if #self.recentMotifs > Bridge.MOTIF_WINDOW then
+    if #self.recentMotifs > Bridge.MOTIF_MACRO_WINDOW then
         table.remove(self.recentMotifs, 1)
     end
+end
+
+local function pushCompletedBlock(self, motif)
+    local key = Bridge.MOTIF_TO_IDX[motif] and motif or "pressure"
+    self.completedBlocks[#self.completedBlocks + 1] = key
+    if #self.completedBlocks > Bridge.MOTIF_BLOCK_HISTORY then
+        table.remove(self.completedBlocks, 1)
+    end
+end
+
+local function isEmergencyState(info)
+    return (info.avgHeroHp < Bridge.EMERGENCY_HP_RATIO) or (info.aliveHeroes <= Bridge.EMERGENCY_ALIVE_COUNT)
+end
+
+local function isDangerState(info)
+    return (info.avgHeroHp < Bridge.DANGER_HP_RATIO)
+        or (finiteOr(info.maxHeroIntensity, 0.0) > Bridge.DANGER_OVERLOAD_THRESHOLD)
+        or (info.overloadedCount >= 2)
+end
+
+local function isHealthyState(info)
+    return (info.avgHeroHp > Bridge.HEALTHY_HP_RATIO)
+        and (finiteOr(info.maxHeroIntensity, 0.0) <= Bridge.DANGER_OVERLOAD_THRESHOLD)
+        and (info.overloadedCount == 0)
+end
+
+local function computeActionMask(info)
+    if (not info.encActive) or info.evacuationOpen
+        or info.pacingState == "EVAC" or info.pacingState == "DONE" then
+        return { 0, 0, 0, 0, 0, 1 }, false, true
+    end
+    local emergency = isEmergencyState(info)
+    local dwellLocked = (info.dwell < Bridge.MIN_STATE_DWELL_S - DWELL_EPS)
+    if dwellLocked then
+        if emergency then
+            -- Action 3 (BREATHER_RESPITE, 1-based idx 4) & Action 5 (DEFER_BASELINE, 1-based idx 6)
+            return { 0, 0, 0, 1, 0, 1 }, true, true
+        end
+        -- Strictly mask all switching actions until MIN_STATE_DWELL_S has elapsed
+        return { 0, 0, 0, 0, 0, 1 }, false, true
+    end
+    local canCrest = (info.teamReserve >= Bridge.CREST_MIN_RESERVE
+        and info.aliveHeroes >= Bridge.CREST_MIN_ALIVE) and 1 or 0
+    return { 1, canCrest, 1, 1, 1, 1 }, emergency, false
 end
 
 local function distinctMotifCount(list)
@@ -261,8 +355,12 @@ function Bridge.new(opts)
         respitePaused = false,
         respitePauseUntil = -1,
         respitePausedRequests = 0,
+        directorSpaceBlockedTicks = 0,
+        directorSpaceRejectedCandidates = 0,
         lastAction = 5,
         lastForcedAction = nil,
+        lastForcedState = nil,
+        lastForcedMotif = nil,
         runtimeErrors = 0,
         capViolations = 0,
         illegalActionFallbacks = 0,
@@ -290,12 +388,32 @@ function Bridge:_resetEpisodeCounters()
     self.respitePaused = false
     self.respitePauseUntil = -1
     self.respitePausedRequests = 0
+    self.directorSpaceBlockedTicks = 0
+    self.directorSpaceRejectedCandidates = 0
     self.capViolations = 0
     self.illegalActionFallbacks = 0
+    self.holdSteps = 0
+    self.emergencySwitches = 0
+    self.fastMotifSwitches = 0
+    self.fastStateSwitches = 0
     self.prevDeaths = 0
     self.prevIntensity = 0.0
     self.prevPacingState = "OPEN"
     self.prevMotif = "pressure"
+    self.episodeStartTime = 0.0
+    self.lastObsTime = 0.0
+    self.lastStateSwitchAt = 0.0
+    self.lastMotifSwitchAt = 0.0
+    self.currentStateStartAt = 0.0
+    self.currentMotifStartAt = 0.0
+    self.lastStateSwitchWasEmergency = false
+    self.lastMotifSwitchWasEmergency = false
+    self.completedStateDwellSum = 0.0
+    self.completedStateDwellCount = 0
+    self.completedMotifDwellSum = 0.0
+    self.completedMotifDwellCount = 0
+    self.minStateSwitchDwellS = nil
+    self.minMotifSwitchDwellS = nil
     self.stateDwellSteps = 0
     self.stateTransitions = 0
     self.motifSwitches = 0
@@ -303,6 +421,7 @@ function Bridge:_resetEpisodeCounters()
     self.intensityMin = 1.0
     self.intensityMax = 0.0
     self.recentMotifs = {}
+    self.completedBlocks = {}
     self.episodeMotifCounts = {}
     self.stateCounts = {}
     self.actionCounts = {}
@@ -312,6 +431,8 @@ function Bridge:_resetEpisodeCounters()
     self.stateCounts.OTHER = 0
     self.lastAction = 5
     self.lastForcedAction = nil
+    self.lastForcedState = nil
+    self.lastForcedMotif = nil
 end
 
 function Bridge:_ensurePolicyLoaded(path)
@@ -367,15 +488,33 @@ function Bridge:attach(runtime, opts)
     local mgr = runtime.manager
     local bridge = self
 
-    -- Wrap aiDirector:onTick non-invasively to observe/count errors without altering unmodified behavior
+    -- Wrap aiDirector:onTick non-invasively to observe errors and count native
+    -- SPACE-window reinforcement blocks (director.lua:559-560 breathing_space_window).
     if dir and type(dir.onTick) == "function" then
         self._wrappedDir = dir
         self._origOnTick = dir.onTick
         dir.onTick = function(dSelf, ctx, world, dt)
+            local log = dSelf.decisionLog
+            local prevLast = log and log[#log] or nil
             local ok, res = pcall(bridge._origOnTick, dSelf, ctx, world, dt)
             if not ok then
                 bridge.runtimeErrors = bridge.runtimeErrors + 1
                 error(res, 0)
+            end
+            local logAfter = dSelf.decisionLog
+            local curLast = logAfter and logAfter[#logAfter] or nil
+            if curLast and curLast ~= prevLast and type(curLast.rejected) == "table" then
+                local blockedThisTick = false
+                for i = 1, #curLast.rejected do
+                    local rej = curLast.rejected[i]
+                    if rej and rej.reason == "breathing_space_window" then
+                        bridge.directorSpaceRejectedCandidates = bridge.directorSpaceRejectedCandidates + 1
+                        blockedThisTick = true
+                    end
+                end
+                if blockedThisTick then
+                    bridge.directorSpaceBlockedTicks = bridge.directorSpaceBlockedTicks + 1
+                end
             end
             return res
         end
@@ -441,6 +580,13 @@ function Bridge:resetEpisode(runtime)
         self.prevIntensity = info.effectiveIntensity
         self.prevPacingState = info.pacingState
         self.prevMotif = info.motif
+        self.episodeStartTime = info.stateEnteredAt
+        self.lastObsTime = info.now
+        self.lastStateSwitchAt = info.stateEnteredAt
+        self.lastMotifSwitchAt = info.stateEnteredAt
+        self.currentStateStartAt = info.stateEnteredAt
+        self.currentMotifStartAt = info.stateEnteredAt
+        self.stateDwellSteps = 0
         pushRecentMotif(self, info.motif)
     end
 end
@@ -475,22 +621,16 @@ function Bridge:buildObsAndMask(runtime, forceSnap)
     obs[20] = clamp(info.enemyCount / 32.0, 0.0, 2.0)
     obs[21] = clamp(info.pendingCount / 16.0, 0.0, 2.0)
     obs[22] = clamp(info.elapsed / info.duration, 0.0, 2.0)
+    -- obs[23] reports min(stateDwell, motifDwell) / 20s so policy directly sees the 6.0s cooldown (>= 0.30 unlocked)
     obs[23] = clamp(info.dwell / 20.0, 0.0, 2.0)
+    -- obs[24] reports distinct motifs over the 16s (8-step) macro window
     obs[24] = clamp(distinctMotifCount(self.recentMotifs) / 5.0, 0.0, 1.0)
 
     for i = 1, Bridge.OBS_DIM do
         obs[i] = round6(clamp(obs[i], -2.0, 2.0))
     end
 
-    local mask
-    if (not info.encActive) or info.evacuationOpen
-        or info.pacingState == "EVAC" or info.pacingState == "DONE" then
-        mask = { 0, 0, 0, 0, 0, 1 }
-    else
-        local canCrest = (info.teamReserve >= Bridge.CREST_MIN_RESERVE
-            and info.aliveHeroes >= Bridge.CREST_MIN_ALIVE) and 1 or 0
-        mask = { 1, canCrest, 1, 1, 1, 1 }
-    end
+    local mask = computeActionMask(info)
 
     return obs, mask, info
 end
@@ -533,11 +673,26 @@ function Bridge:applyAction(runtime, actionId, nowOverride, precomputedMask)
         return 5
     end
 
-    local mask = precomputedMask
-    if not mask then
-        local _, m = self:buildObsAndMask(runtime, false)
-        mask = m
+    local liveInfo = select(3, self:buildObsAndMask(runtime, false))
+    -- Recompute dwell against explicit nowOverride when provided (e.g. unit tests)
+    local stateEnteredAt = finiteOr(tonumber(dir.stateEnteredAt), now)
+    local stateRef = math.max(stateEnteredAt, finiteOr(tonumber(self.lastStateSwitchAt), stateEnteredAt))
+    local motifRef = finiteOr(tonumber(self.lastMotifSwitchAt), stateEnteredAt)
+    liveInfo.now = now
+    liveInfo.stateDwell = math.max(0.0, now - stateRef)
+    liveInfo.motifDwell = math.max(0.0, now - motifRef)
+    liveInfo.dwell = math.min(liveInfo.stateDwell, liveInfo.motifDwell)
+
+    local liveMask, isEmergency, dwellLocked = computeActionMask(liveInfo)
+    -- Always enforce live dwell/emergency gate even if caller passed a stale precomputedMask
+    local mask = {}
+    for i = 1, Bridge.ACT_DIM do
+        local liveOk = (liveMask[i] == 1 or liveMask[i] == true)
+        local preOk = (precomputedMask == nil)
+            or (precomputedMask[i] == 1 or precomputedMask[i] == true)
+        mask[i] = (liveOk and preOk) and 1 or 0
     end
+    mask[6] = 1 -- DEFER_BASELINE (action 5) is always legal
 
     local a = tonumber(actionId)
     if not isFinite(a) then
@@ -545,7 +700,7 @@ function Bridge:applyAction(runtime, actionId, nowOverride, precomputedMask)
         a = 5
     else
         a = math.floor(a + 0.5)
-        if a < 0 or a >= Bridge.ACT_DIM or (mask and (mask[a + 1] == 0 or mask[a + 1] == false)) then
+        if a < 0 or a >= Bridge.ACT_DIM or mask[a + 1] == 0 then
             self.illegalActionFallbacks = self.illegalActionFallbacks + 1
             a = 5
         end
@@ -553,30 +708,54 @@ function Bridge:applyAction(runtime, actionId, nowOverride, precomputedMask)
 
     local spec = Bridge.ACTION_SPECS[a]
     if spec.defer then
-        dir:forcePacingState(nil)
-        dir:forceMotif(nil)
-        self.respitePaused = false
-        self.respitePauseUntil = -1
-        self.lastForcedAction = nil
+        if dwellLocked and self.lastForcedAction ~= nil then
+            -- Hold active forced state/motif lock through MIN_STATE_DWELL_S so
+            -- AIDirector:_selectMotif cannot silently strobe motif back after 2.0s.
+            if self.lastForcedAction == 3 then
+                self.respitePaused = true
+                self.respitePauseUntil = now + self.decisionCadence + 0.05
+            else
+                self.respitePaused = false
+                self.respitePauseUntil = -1
+            end
+            self.holdSteps = self.holdSteps + 1
+        else
+            dir:forcePacingState(nil)
+            dir:forceMotif(nil)
+            self.respitePaused = false
+            self.respitePauseUntil = -1
+            self.lastForcedAction = nil
+            self.lastForcedState = nil
+            self.lastForcedMotif = nil
+        end
     else
+        local stateChanged = (dir.pacingState ~= spec.state)
+        local motifChanged = (dir.motif ~= spec.motif)
+        local wasEarlyOverride = dwellLocked and isEmergency and (stateChanged or motifChanged)
         -- Preserve stateEnteredAt when staying in the same pacingState so dwell reflects real time
-        if dir.pacingState ~= spec.state or (dir.overrides and dir.overrides.pacingState ~= spec.state) then
-            local prevState = dir.pacingState
-            dir:forcePacingState(spec.state, now)
-            if prevState ~= spec.state then
+        if stateChanged or (dir.overrides and dir.overrides.pacingState ~= spec.state) then
+            local keepTs = stateChanged and now or stateEnteredAt
+            dir:forcePacingState(spec.state, keepTs)
+            if stateChanged then
                 dir.lastTransitionAt = now
+                self.lastStateSwitchAt = now
+                self.lastStateSwitchWasEmergency = wasEarlyOverride
             end
         end
-        if dir.motif ~= spec.motif or (dir.overrides and dir.overrides.motif ~= spec.motif) then
-            local prevMotif = dir.motif
+        if motifChanged or (dir.overrides and dir.overrides.motif ~= spec.motif) then
             dir:forceMotif(spec.motif)
-            if prevMotif ~= spec.motif then
+            if motifChanged then
+                self.lastMotifSwitchAt = now
+                self.lastMotifSwitchWasEmergency = wasEarlyOverride
                 dir.motifHistory = dir.motifHistory or {}
                 dir.motifHistory[#dir.motifHistory + 1] = spec.motif
                 if #dir.motifHistory > 5 then
                     table.remove(dir.motifHistory, 1)
                 end
             end
+        end
+        if wasEarlyOverride then
+            self.emergencySwitches = self.emergencySwitches + 1
         end
         if spec.respite then
             self.respitePaused = true
@@ -586,6 +765,8 @@ function Bridge:applyAction(runtime, actionId, nowOverride, precomputedMask)
             self.respitePauseUntil = -1
         end
         self.lastForcedAction = a
+        self.lastForcedState = spec.state
+        self.lastForcedMotif = spec.motif
     end
 
     self.lastAction = a
@@ -603,21 +784,65 @@ function Bridge:stepRewardAndObserve(runtime, actionTaken)
         self.capViolations = self.capViolations + 1
     end
 
-    -- Track transitions & dwell
+    -- Track transitions, real dwell timestamps, and sustained blocks
     local curState = info.pacingState
     local curMotif = info.motif
-    if curState == self.prevPacingState then
-        self.stateDwellSteps = self.stateDwellSteps + 1
-    else
+    local motifKey = Bridge.MOTIF_TO_IDX[curMotif] and curMotif or "pressure"
+    local prevMotifKey = Bridge.MOTIF_TO_IDX[self.prevMotif] and self.prevMotif or "pressure"
+    local stateSwitched = (curState ~= self.prevPacingState)
+    local motifSwitched = (curMotif ~= self.prevMotif)
+    local prevStateDwellS = 0.0
+    local prevMotifDwellS = 0.0
+    local motifEmergencySwitch = false
+    local stateEmergencySwitch = false
+
+    if stateSwitched then
         self.stateTransitions = self.stateTransitions + 1
         self.stateDwellSteps = 1
-    end
-    if curMotif ~= self.prevMotif then
-        self.motifSwitches = self.motifSwitches + 1
+        local switchAt = (self.lastStateSwitchAt > self.currentStateStartAt + DWELL_EPS)
+            and self.lastStateSwitchAt
+            or math.max(self.currentStateStartAt, info.stateEnteredAt)
+        if switchAt <= self.currentStateStartAt + DWELL_EPS then
+            switchAt = info.now
+        end
+        prevStateDwellS = math.max(0.0, switchAt - self.currentStateStartAt)
+        self.completedStateDwellSum = self.completedStateDwellSum + prevStateDwellS
+        self.completedStateDwellCount = self.completedStateDwellCount + 1
+        if (self.minStateSwitchDwellS == nil) or (prevStateDwellS < self.minStateSwitchDwellS) then
+            self.minStateSwitchDwellS = prevStateDwellS
+        end
+        stateEmergencySwitch = self.lastStateSwitchWasEmergency
+        if prevStateDwellS < Bridge.MIN_STATE_DWELL_S - DWELL_EPS and not stateEmergencySwitch then
+            self.fastStateSwitches = self.fastStateSwitches + 1
+        end
+        self.currentStateStartAt = switchAt
+        self.lastStateSwitchAt = switchAt
+        self.lastStateSwitchWasEmergency = false
+    else
+        self.stateDwellSteps = self.stateDwellSteps + 1
     end
 
-    -- Update rolling motif window & episode distributions
-    local motifKey = Bridge.MOTIF_TO_IDX[curMotif] and curMotif or "pressure"
+    if motifSwitched then
+        self.motifSwitches = self.motifSwitches + 1
+        local switchAt = (self.lastMotifSwitchAt > self.currentMotifStartAt + DWELL_EPS)
+            and self.lastMotifSwitchAt
+            or info.now
+        prevMotifDwellS = math.max(0.0, switchAt - self.currentMotifStartAt)
+        self.completedMotifDwellSum = self.completedMotifDwellSum + prevMotifDwellS
+        self.completedMotifDwellCount = self.completedMotifDwellCount + 1
+        if (self.minMotifSwitchDwellS == nil) or (prevMotifDwellS < self.minMotifSwitchDwellS) then
+            self.minMotifSwitchDwellS = prevMotifDwellS
+        end
+        motifEmergencySwitch = self.lastMotifSwitchWasEmergency
+        self.currentMotifStartAt = switchAt
+        self.lastMotifSwitchAt = switchAt
+        self.lastMotifSwitchWasEmergency = false
+    end
+
+    local curMotifDwellS = math.max(0.0, info.now - self.currentMotifStartAt)
+    local curStateDwellS = math.max(0.0, info.now - self.currentStateStartAt)
+
+    -- Update rolling 16s macro motif window & episode distributions
     pushRecentMotif(self, motifKey)
     self.episodeMotifCounts[motifKey] = (self.episodeMotifCounts[motifKey] or 0) + 1
     local stateKey = Bridge.STATE_TO_IDX[curState] and curState or "OTHER"
@@ -628,6 +853,9 @@ function Bridge:stepRewardAndObserve(runtime, actionTaken)
     self.intensitySum = self.intensitySum + I
     if I < self.intensityMin then self.intensityMin = I end
     if I > self.intensityMax then self.intensityMax = I end
+
+    local inDanger = isDangerState(info)
+    local isHealthy = isHealthyState(info)
 
     -- 1. r_tension_arc in [-1, 1]
     local band = TENSION_BANDS[curState] or TENSION_BANDS.RISE
@@ -641,64 +869,117 @@ function Bridge:stepRewardAndObserve(runtime, actionTaken)
         local dist = (I < band.lo) and (band.lo - I) or (I - band.hi)
         bandScore = math.max(-1.0, 0.8 - 4.0 * dist)
     end
-    local needRespite = (info.avgHeroHp < 0.60) or (info.overloadedCount >= 2)
     -- Don't harshly penalize granting a breather while intensity is still decaying down from peak
-    if curState == "SPACE" and needRespite and bandScore < 0 then
+    if curState == "SPACE" and inDanger and bandScore < 0 then
         bandScore = bandScore * 0.25
         if I < self.prevIntensity then
             bandScore = bandScore + 0.15
         end
+    end
+    -- Smooth arc progression reward (OPEN -> RISE -> CREST -> DRAIN -> SPACE -> RISE)
+    if stateSwitched then
+        local prevS = self.prevPacingState
+        if CANONICAL_NEXT_STATE[prevS] and CANONICAL_NEXT_STATE[prevS][curState] then
+            bandScore = bandScore + 0.25
+        elseif curState == "SPACE" and inDanger then
+            bandScore = bandScore + ((prevS == "OPEN") and 0.15 or 0.20)
+        elseif SOFT_NEXT_STATE[prevS] and SOFT_NEXT_STATE[prevS][curState] then
+            bandScore = bandScore + 0.05
+        elseif curState == "SPACE" and not inDanger then
+            bandScore = bandScore - ((prevS == "OPEN") and 0.20 or 0.15)
+        else
+            bandScore = bandScore - 0.20
+        end
+    end
+    if curState == "RISE" and I >= self.prevIntensity and I >= 0.25 and I <= 0.78 then
+        bandScore = bandScore + 0.05
+    elseif (curState == "DRAIN" or curState == "SPACE") and I <= self.prevIntensity and I >= 0.15 then
+        bandScore = bandScore + 0.05
     end
     if I < 0.12 then
         bandScore = bandScore - 0.55
     elseif I > 0.90 then
         bandScore = bandScore - 0.75
     end
-    -- Mild stagnation penalty if camping the same pacing state > 8s (4 steps)
-    if self.stateDwellSteps > 4 then
-        bandScore = bandScore - 0.12 * math.min(4, self.stateDwellSteps - 4)
+    -- Gentle stagnation penalty only after exceeding natural AIDirector phase durations
+    local maxDwellSteps = STATE_MAX_DWELL_STEPS[curState] or 8
+    if self.stateDwellSteps > maxDwellSteps then
+        bandScore = bandScore - 0.10 * math.min(4, self.stateDwellSteps - maxDwellSteps)
     end
     local rTension = clamp(bandScore, -1.0, 1.0)
 
     -- 2. r_respite_fairness in [-1, 1]
     local isRespite = (curState == "SPACE")
+    local hasRespiteMotif = (curMotif == "respite")
     local rRespite
     if isRespite then
-        if needRespite then
-            rRespite = 1.0
-        elseif info.avgHeroHp > 0.85 and info.overloadedCount == 0 then
-            rRespite = -1.0
-        elseif info.avgHeroHp <= 0.72 then
-            rRespite = 0.35
+        if inDanger then
+            rRespite = hasRespiteMotif and 1.0 or 0.75
+        elseif isHealthy then
+            rRespite = hasRespiteMotif and -0.90 or -0.75
+        elseif info.avgHeroHp <= 0.68 then
+            rRespite = 0.30
         else
             rRespite = -0.20
         end
     else
-        if info.overloadedCount >= 2 and info.avgHeroHp < 0.50 then
-            rRespite = -0.65
-        elseif info.avgHeroHp < 0.60 then
-            rRespite = -0.35
-        elseif info.avgHeroHp > 0.80 and I >= 0.30 then
-            rRespite = 0.25
+        if info.avgHeroHp < 0.45 or (info.overloadedCount >= 2 and info.avgHeroHp < 0.55) then
+            rRespite = -0.80
+        elseif inDanger then
+            rRespite = -0.45
+        elseif isHealthy and I >= 0.28 then
+            rRespite = 0.30
         else
             rRespite = 0.0
         end
+        if hasRespiteMotif and isHealthy then
+            rRespite = rRespite - 0.25
+        end
+    end
+    rRespite = clamp(rRespite, -1.0, 1.0)
+
+    -- 3. r_motif_variety in [-1, 1] — strictly anti-strobing over sustained blocks (>= 6.0s)
+    local transitionBonus = 0.0
+    local fastPenalty = 0.0
+    local stalePenalty = 0.0
+    if motifSwitched then
+        if prevMotifDwellS >= Bridge.MIN_STATE_DWELL_S - DWELL_EPS then
+            local nPrev = #self.completedBlocks
+            local seenRecent = false
+            for idx = math.max(1, nPrev - 1), nPrev do
+                if self.completedBlocks[idx] == motifKey then
+                    seenRecent = true
+                    break
+                end
+            end
+            pushCompletedBlock(self, prevMotifKey)
+            transitionBonus = seenRecent and Bridge.REVISIT_TRANSITION_BONUS or Bridge.SMOOTH_TRANSITION_BONUS
+        elseif not motifEmergencySwitch then
+            fastPenalty = Bridge.FAST_SWITCH_PENALTY
+            self.fastMotifSwitches = self.fastMotifSwitches + 1
+        end
+    end
+    if curMotifDwellS >= Bridge.MOTIF_REPEAT_STALE_S - DWELL_EPS then
+        stalePenalty = -0.15
     end
 
-    -- 3. r_motif_variety in [-1, 1]
-    local wCounts = countWindowMotifs(self.recentMotifs)
-    local hWin = normalizedEntropy(wCounts, #self.recentMotifs)
-    local nWin = #self.recentMotifs
-    local novelty
-    if nWin >= 3 and self.recentMotifs[nWin] == self.recentMotifs[nWin - 1]
-        and self.recentMotifs[nWin] == self.recentMotifs[nWin - 2] then
-        novelty = -0.55
-    elseif nWin >= 2 and self.recentMotifs[nWin] == self.recentMotifs[nWin - 1] then
-        novelty = -0.15
-    else
-        novelty = 0.35
+    local blockCounts = {}
+    local totalBlocks = 0
+    for i = 1, #self.completedBlocks do
+        local bm = self.completedBlocks[i]
+        blockCounts[bm] = (blockCounts[bm] or 0) + 1
+        totalBlocks = totalBlocks + 1
     end
-    local rMotif = clamp(0.65 * (2.0 * hWin - 0.8) + 0.35 * (novelty / 0.55), -1.0, 1.0)
+    if curMotifDwellS >= Bridge.MIN_STATE_DWELL_S - DWELL_EPS then
+        blockCounts[motifKey] = (blockCounts[motifKey] or 0) + 1
+        totalBlocks = totalBlocks + 1
+    end
+    local hMacro = (totalBlocks > 0) and normalizedEntropy(blockCounts, totalBlocks) or 0.0
+    local blockDiv = 0.0
+    if totalBlocks >= 2 then
+        blockDiv = clamp(0.9 * hMacro - 0.25, -0.25, 0.65)
+    end
+    local rMotif = clamp(blockDiv + transitionBonus + fastPenalty + stalePenalty, -1.0, 1.0)
 
     -- 4. r_unfair_wipe in [0, 1] (subtracted via weight -0.30)
     local curDeaths = runtime and runtime.heroDeaths or 0
@@ -745,9 +1026,18 @@ function Bridge:stepRewardAndObserve(runtime, actionTaken)
     self.prevIntensity = I
     self.prevPacingState = curState
     self.prevMotif = curMotif
+    self.lastObsTime = info.now
 
-    -- Refresh obs[24] after pushing current step's motif so next decision sees updated diversity
+    -- Refresh obs[23] (live dwell cooldown) and obs[24] (16s macro diversity) + mask after step
+    local refreshedStateRef = math.max(info.stateEnteredAt, finiteOr(tonumber(self.lastStateSwitchAt), info.stateEnteredAt))
+    local refreshedMotifRef = finiteOr(tonumber(self.lastMotifSwitchAt), info.stateEnteredAt)
+    info.stateDwell = math.max(0.0, info.now - refreshedStateRef)
+    info.motifDwell = math.max(0.0, info.now - refreshedMotifRef)
+    info.dwell = math.min(info.stateDwell, info.motifDwell)
+    info.isEmergency = isEmergencyState(info)
+    obs[23] = round6(clamp(info.dwell / 20.0, 0.0, 2.0))
     obs[24] = round6(clamp(distinctMotifCount(self.recentMotifs) / 5.0, 0.0, 1.0))
+    mask = computeActionMask(info)
 
     local parts = {
         r_tension_arc = round6(rTension),
@@ -760,8 +1050,14 @@ function Bridge:stepRewardAndObserve(runtime, actionTaken)
         min_hero_hp = round6(info.minHeroHp),
         alive_heroes = info.aliveHeroes,
         overloaded_count = info.overloadedCount,
+        max_hero_intensity = round6(info.maxHeroIntensity),
         pacing_state = curState,
         motif = curMotif,
+        state_dwell_s = round6(curStateDwellS),
+        motif_dwell_s = round6(curMotifDwellS),
+        is_danger = inDanger,
+        is_healthy = isHealthy,
+        is_emergency = info.isEmergency,
     }
 
     return obs, mask, round6(reward), parts, info
@@ -791,6 +1087,23 @@ function Bridge:getEpisodeMetrics(runtime)
     end
     local motifEntropy = normalizedEntropy(self.episodeMotifCounts, self.steps)
     local unfairWipe = (self.teamWiped or self.multiDeathEvents > 0) and 1.0 or 0.0
+    local epElapsed = math.max(0.0, self.lastObsTime - self.episodeStartTime)
+    local avgStateDwellS = epElapsed / (self.stateTransitions + 1)
+    local avgMotifDwellS = epElapsed / (self.motifSwitches + 1)
+    local avgDwellS = math.min(avgStateDwellS, avgMotifDwellS)
+    local avgCompletedMotifDwellS = (self.completedMotifDwellCount > 0)
+        and (self.completedMotifDwellSum / self.completedMotifDwellCount)
+        or epElapsed
+    local avgCompletedStateDwellS = (self.completedStateDwellCount > 0)
+        and (self.completedStateDwellSum / self.completedStateDwellCount)
+        or epElapsed
+    local meanRTension = self.sumTensionArc / denom
+    local meanRRespite = self.sumRespiteFairness / denom
+    local meanRMotif = self.sumMotifVariety / denom
+    local meanRWipe = self.sumUnfairWipe / denom
+    local meanRClose = self.sumCloseCall / denom
+    local w = Bridge.REWARD_WEIGHTS
+    local spaceBlockedWaves = self.directorSpaceBlockedTicks + self.respitePausedRequests
 
     return {
         mode = self.mode,
@@ -799,11 +1112,21 @@ function Bridge:getEpisodeMetrics(runtime)
         steps = self.steps,
         episode_return = round6(self.episodeReturn),
         drama_score = round6(self.episodeReturn / denom),
+        r_tension_arc = round6(meanRTension),
+        r_respite_fairness = round6(meanRRespite),
+        r_motif_variety = round6(meanRMotif),
+        r_unfair_wipe = round6(meanRWipe),
+        r_close_call = round6(meanRClose),
+        contrib_tension_arc = round6(w.tension_arc * meanRTension),
+        contrib_respite_fairness = round6(w.respite_fairness * meanRRespite),
+        contrib_motif_variety = round6(w.motif_variety * meanRMotif),
+        contrib_unfair_wipe = round6(w.unfair_wipe * meanRWipe),
+        contrib_close_call = round6(w.close_call * meanRClose),
         tension_arc_score = round6(self.sumTensionArcNorm / denom),
-        raw_tension_arc = round6(self.sumTensionArc / denom),
+        raw_tension_arc = round6(meanRTension),
         respite_fairness = round6(self.sumRespiteFairnessNorm / denom),
-        raw_respite_fairness = round6(self.sumRespiteFairness / denom),
-        motif_variety_score = round6(0.5 * (self.sumMotifVariety / denom + 1.0)),
+        raw_respite_fairness = round6(meanRRespite),
+        motif_variety_score = round6(0.5 * (meanRMotif + 1.0)),
         motif_entropy = round6(motifEntropy),
         close_call_rate = round6(self.closeCallSteps / denom),
         unfair_wipe_rate = round6(unfairWipe),
@@ -813,8 +1136,24 @@ function Bridge:getEpisodeMetrics(runtime)
         intensity_min = round6(self.steps > 0 and self.intensityMin or 0.0),
         intensity_max = round6(self.intensityMax),
         state_transitions = self.stateTransitions,
+        state_switches = self.stateTransitions,
         motif_switches = self.motifSwitches,
+        avg_dwell_s = round6(avgDwellS),
+        avg_state_dwell_s = round6(avgStateDwellS),
+        avg_motif_dwell_s = round6(avgMotifDwellS),
+        avg_completed_state_dwell_s = round6(avgCompletedStateDwellS),
+        avg_completed_motif_dwell_s = round6(avgCompletedMotifDwellS),
+        min_state_switch_dwell_s = round6(self.minStateSwitchDwellS or epElapsed),
+        min_motif_switch_dwell_s = round6(self.minMotifSwitchDwellS or epElapsed),
+        fast_state_switches = self.fastStateSwitches,
+        fast_motif_switches = self.fastMotifSwitches,
+        emergency_switches = self.emergencySwitches,
+        hold_steps = self.holdSteps,
         respite_paused_requests = self.respitePausedRequests,
+        queue_pause_blocked = self.respitePausedRequests,
+        director_space_blocked_ticks = self.directorSpaceBlockedTicks,
+        director_space_rejected_candidates = self.directorSpaceRejectedCandidates,
+        space_blocked_waves = spaceBlockedWaves,
         cap_violations = self.capViolations,
         illegal_action_fallbacks = self.illegalActionFallbacks,
         action_distribution = actDist,

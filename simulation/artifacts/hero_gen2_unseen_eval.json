@@ -1,0 +1,280 @@
+{
+  "unseen_seeds": [
+    6600,
+    6601,
+    6602,
+    6603,
+    6604,
+    6605,
+    6606,
+    6607,
+    6608,
+    6609
+  ],
+  "presets": [
+    "v2_core",
+    "v1_classic",
+    "v3_magic_summon",
+    "v4_control_burst",
+    "v5_skirmish"
+  ],
+  "scenarios": [
+    "trolls",
+    "forest",
+    "bears",
+    "mechanical",
+    "wolf",
+    "ghost",
+    "stone",
+    "winged",
+    "meepo",
+    "ogre_duo"
+  ],
+  "episodes_per_mode": 50,
+  "wall_seconds": 123.81,
+  "summary": {
+    "scripted_heroes": {
+      "episodes": 50,
+      "runtime_errors": 0,
+      "mean_reward": {
+        "mean": 0.0779,
+        "se": 0.00674
+      },
+      "victory_rate": {
+        "mean": 0.22,
+        "se": 0.05918
+      },
+      "hero_deaths": {
+        "mean": 0.52,
+        "se": 0.16223
+      },
+      "enemy_kills": {
+        "mean": 22.38,
+        "se": 1.73414
+      },
+      "ability_casts": {
+        "mean": 26.98,
+        "se": 0.93917
+      },
+      "hazard_exposure": {
+        "mean": 0.08126,
+        "se": 0.00994
+      },
+      "action_distribution": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "gen1_heroes_lua": {
+      "episodes": 50,
+      "runtime_errors": 0,
+      "mean_reward": {
+        "mean": 0.07937,
+        "se": 0.00717
+      },
+      "victory_rate": {
+        "mean": 0.2,
+        "se": 0.05714
+      },
+      "hero_deaths": {
+        "mean": 0.52,
+        "se": 0.14912
+      },
+      "enemy_kills": {
+        "mean": 24.14,
+        "se": 1.82097
+      },
+      "ability_casts": {
+        "mean": 39.72,
+        "se": 1.49967
+      },
+      "hazard_exposure": {
+        "mean": 0.09913,
+        "se": 0.01175
+      },
+      "action_distribution": [
+        0.527,
+        0.0,
+        0.0141,
+        0.003,
+        0.02,
+        0.0,
+        0.1262,
+        0.3095,
+        0.0,
+        0.0002
+      ]
+    },
+    "gen2_heroes_lua": {
+      "episodes": 50,
+      "runtime_errors": 0,
+      "mean_reward": {
+        "mean": 0.07518,
+        "se": 0.00656
+      },
+      "victory_rate": {
+        "mean": 0.18,
+        "se": 0.05488
+      },
+      "hero_deaths": {
+        "mean": 0.54,
+        "se": 0.15442
+      },
+      "enemy_kills": {
+        "mean": 23.6,
+        "se": 1.44505
+      },
+      "ability_casts": {
+        "mean": 39.96,
+        "se": 1.51616
+      },
+      "hazard_exposure": {
+        "mean": 0.09656,
+        "se": 0.01169
+      },
+      "action_distribution": [
+        0.5639,
+        0.0,
+        0.0141,
+        0.0033,
+        0.018,
+        0.0,
+        0.1545,
+        0.2462,
+        0.0,
+        0.0
+      ]
+    },
+    "mixed_2gen2_2scripted": {
+      "episodes": 50,
+      "runtime_errors": 0,
+      "mean_reward": {
+        "mean": 0.09174,
+        "se": 0.00624
+      },
+      "victory_rate": {
+        "mean": 0.22,
+        "se": 0.05918
+      },
+      "hero_deaths": {
+        "mean": 0.54,
+        "se": 0.14346
+      },
+      "enemy_kills": {
+        "mean": 23.3,
+        "se": 1.55976
+      },
+      "ability_casts": {
+        "mean": 34.58,
+        "se": 1.05718
+      },
+      "hazard_exposure": {
+        "mean": 0.08927,
+        "se": 0.01102
+      },
+      "action_distribution": [
+        0.5474,
+        0.0,
+        0.0117,
+        0.0049,
+        0.0138,
+        0.0005,
+        0.1836,
+        0.238,
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "paired_deltas": {
+    "gen2_minus_scripted": {
+      "mean_reward": {
+        "mean": -0.00272,
+        "se": 0.0053,
+        "t_stat": -0.51
+      },
+      "hero_deaths": {
+        "mean": 0.02,
+        "se": 0.11245,
+        "t_stat": 0.18
+      },
+      "enemy_kills": {
+        "mean": 1.22,
+        "se": 1.05995,
+        "t_stat": 1.15
+      },
+      "ability_casts": {
+        "mean": 12.98,
+        "se": 1.69717,
+        "t_stat": 7.65
+      },
+      "hazard_exposure": {
+        "mean": 0.01529,
+        "se": 0.0078,
+        "t_stat": 1.96
+      }
+    },
+    "gen2_minus_gen1": {
+      "mean_reward": {
+        "mean": -0.0042,
+        "se": 0.0044,
+        "t_stat": -0.95
+      },
+      "hero_deaths": {
+        "mean": 0.02,
+        "se": 0.07279,
+        "t_stat": 0.27
+      },
+      "enemy_kills": {
+        "mean": -0.54,
+        "se": 0.87934,
+        "t_stat": -0.61
+      },
+      "ability_casts": {
+        "mean": 0.24,
+        "se": 0.62764,
+        "t_stat": 0.38
+      },
+      "hazard_exposure": {
+        "mean": -0.00257,
+        "se": 0.00931,
+        "t_stat": -0.28
+      }
+    },
+    "mixed_gen2_minus_scripted": {
+      "mean_reward": {
+        "mean": 0.01384,
+        "se": 0.00561,
+        "t_stat": 2.47
+      },
+      "hero_deaths": {
+        "mean": 0.02,
+        "se": 0.1355,
+        "t_stat": 0.15
+      },
+      "enemy_kills": {
+        "mean": 0.92,
+        "se": 1.20876,
+        "t_stat": 0.76
+      },
+      "ability_casts": {
+        "mean": 7.6,
+        "se": 1.41911,
+        "t_stat": 5.36
+      },
+      "hazard_exposure": {
+        "mean": 0.00801,
+        "se": 0.00755,
+        "t_stat": 1.06
+      }
+    }
+  }
+}

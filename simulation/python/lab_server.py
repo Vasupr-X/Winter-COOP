@@ -35,6 +35,7 @@ REPO_ROOT = SIM_DIR.parent
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 MAX_REQUEST_BYTES = 65_536
+MAX_STATIC_FILE_BYTES = 16 * 1024 * 1024
 MAX_RUN_TIMEOUT_S = 300.0
 
 TEAM_PRESETS: dict[str, list[str]] = {
@@ -50,6 +51,24 @@ TEAM_PRESETS: dict[str, list[str]] = {
         "npc_dota_hero_bounty_hunter",
         "npc_dota_hero_sven",
     ],
+    "v3_magic_summon": [
+        "npc_dota_hero_lich",
+        "npc_dota_hero_lycan",
+        "npc_dota_hero_techies",
+        "npc_dota_hero_brewmaster",
+    ],
+    "v4_control_burst": [
+        "npc_dota_hero_chen",
+        "npc_dota_hero_earth_spirit",
+        "npc_dota_hero_templar_assassin",
+        "npc_dota_hero_faceless_void",
+    ],
+    "v5_skirmish": [
+        "npc_dota_hero_primal_beast",
+        "npc_dota_hero_batrider",
+        "npc_dota_hero_silencer",
+        "npc_dota_hero_sven",
+    ],
 }
 
 SUPPORTED_HEROES: tuple[str, ...] = (
@@ -60,6 +79,17 @@ SUPPORTED_HEROES: tuple[str, ...] = (
     "npc_dota_hero_juggernaut",
     "npc_dota_hero_puck",
     "npc_dota_hero_bounty_hunter",
+    "npc_dota_hero_lich",
+    "npc_dota_hero_lycan",
+    "npc_dota_hero_techies",
+    "npc_dota_hero_brewmaster",
+    "npc_dota_hero_chen",
+    "npc_dota_hero_earth_spirit",
+    "npc_dota_hero_templar_assassin",
+    "npc_dota_hero_faceless_void",
+    "npc_dota_hero_primal_beast",
+    "npc_dota_hero_batrider",
+    "npc_dota_hero_silencer",
 )
 
 HERO_SHORT_TO_FULL: dict[str, str] = {
@@ -206,6 +236,25 @@ def build_catalog(sim_dir: Path = SIM_DIR) -> dict[str, Any]:
     }
 
 
+def _parse_bool(raw_value: Any, field_name: str) -> bool:
+    if isinstance(raw_value, bool):
+        return raw_value
+    if isinstance(raw_value, int):
+        if raw_value in (0, 1):
+            return bool(raw_value)
+        raise LabValidationError(f"{field_name} must be a boolean (0/1 or true/false).")
+    if isinstance(raw_value, str):
+        norm = raw_value.strip().lower()
+        if norm in ("true", "1", "yes"):
+            return True
+        if norm in ("false", "0", "no"):
+            return False
+        raise LabValidationError(
+            f"{field_name} must be a boolean string ('true'/'false'/'1'/'0'/'yes'/'no'), got {raw_value!r}."
+        )
+    raise LabValidationError(f"{field_name} must be a boolean.")
+
+
 def _resolve_whitelisted_policy(
     raw_value: Any,
     *,
@@ -213,6 +262,7 @@ def _resolve_whitelisted_policy(
     default_id: str,
     allowed_entries: list[dict[str, str]],
     sim_dir: Path,
+    preferred_filename: str | None = None,
 ) -> tuple[str, str | None]:
     if raw_value is None or raw_value == "":
         return default_id, None
@@ -222,15 +272,21 @@ def _resolve_whitelisted_policy(
     if val == default_id:
         return default_id, None
     if val == "lua_policy":
-        # Pick the canonical exported policy if present.
+        # Pick the explicit canonical exported policy file if present (never rely on sort order).
+        if preferred_filename:
+            for entry in allowed_entries:
+                if entry["id"] != default_id and entry["path"] and Path(entry["path"]).name == preferred_filename:
+                    return "lua_policy", str((sim_dir / entry["path"]).resolve())
         for entry in allowed_entries:
             if entry["id"] != default_id and entry["path"]:
                 return "lua_policy", str((sim_dir / entry["path"]).resolve())
         raise LabValidationError(f"No exported {kind} Lua file is available yet.")
 
     allowed_by_id = {e["id"]: e["path"] for e in allowed_entries if e["path"]}
-    if val in allowed_by_id:
-        resolved = (sim_dir / allowed_by_id[val]).resolve()
+    allowed_by_name = {Path(e["path"]).name: e["path"] for e in allowed_entries if e["path"]}
+    chosen_rel = allowed_by_id.get(val) or allowed_by_name.get(val)
+    if chosen_rel:
+        resolved = (sim_dir / chosen_rel).resolve()
         if _is_within_dir(resolved, sim_dir) and resolved.is_file():
             return "lua_policy", str(resolved)
 
@@ -284,21 +340,8 @@ def validate_experiment_request(
         heroes = list(TEAM_PRESETS[preset_name])
 
     # 2. Scenario, short release campaign, or full Act I-III campaign
-    raw_full_campaign = payload.get("full_campaign", False)
-    if isinstance(raw_full_campaign, str):
-        full_campaign = raw_full_campaign.strip().lower() in ("1", "true", "yes", "full")
-    elif isinstance(raw_full_campaign, bool):
-        full_campaign = raw_full_campaign
-    else:
-        raise LabValidationError("full_campaign must be a boolean.")
-
-    raw_campaign = payload.get("campaign", False)
-    if isinstance(raw_campaign, str):
-        campaign = raw_campaign.strip().lower() in ("1", "true", "yes", "release")
-    elif isinstance(raw_campaign, bool):
-        campaign = raw_campaign
-    else:
-        raise LabValidationError("campaign must be a boolean.")
+    full_campaign = _parse_bool(payload.get("full_campaign", False), "full_campaign")
+    campaign = _parse_bool(payload.get("campaign", False), "campaign")
 
     scenario: str | None = None
     raw_scenario = payload.get("scenario")
@@ -324,6 +367,7 @@ def validate_experiment_request(
         default_id="baseline",
         allowed_entries=catalog["horde_policies"],
         sim_dir=sim_dir,
+        preferred_filename="exported_horde_policy.lua",
     )
     hero_mode, hero_policy_path = _resolve_whitelisted_policy(
         payload.get("hero_policy"),
@@ -331,6 +375,7 @@ def validate_experiment_request(
         default_id="scripted",
         allowed_entries=catalog["hero_policies"],
         sim_dir=sim_dir,
+        preferred_filename="exported_hero_policy.lua",
     )
 
     # 4. Gift mode
@@ -412,10 +457,16 @@ def build_sim_runner_cmd(
         raise FileNotFoundError(f"sim_runner.lua not found: {sim_runner}")
     out_path = (out_trace_path or (sim_dir / "runs" / "lab_last_trace.json")).resolve()
 
-    cmd: list[str] = [
-        exe,
-        str(sim_runner),
-        "--demo",
+    cmd: list[str] = [exe, str(sim_runner)]
+    if params.get("full_campaign"):
+        cmd.append("--full-campaign")
+    elif params.get("campaign"):
+        cmd.append("--release-campaign")
+    elif params.get("scenario"):
+        cmd.extend(["--scenario", str(params["scenario"])])
+    else:
+        cmd.append("--demo")
+    cmd.extend([
         "--seed",
         str(int(params["seed"])),
         "--policy",
@@ -430,13 +481,7 @@ def build_sim_runner_cmd(
         str(float(params["max_stage_time"])),
         "--out",
         str(out_path),
-    ]
-    if params.get("full_campaign"):
-        cmd.append("--full-campaign")
-    elif params.get("campaign"):
-        cmd.append("--release-campaign")
-    elif params.get("scenario"):
-        cmd.extend(["--scenario", str(params["scenario"])])
+    ])
     if params.get("team_preset"):
         cmd.extend(["--team-preset", str(params["team_preset"])])
     elif params.get("heroes"):
@@ -500,8 +545,8 @@ class LabRequestHandler(SimpleHTTPRequestHandler):
             if _is_within_dir(idx, allowed_base) and idx.is_file():
                 return idx
             return None
-        # Never serve Python source, Lua source, or PyTorch binary checkpoints over HTTP static routes
-        if target.suffix.lower() in (".py", ".pyc", ".pt", ".pth", ".lua", ".ps1", ".exe", ".dll"):
+        # Never serve Python source, Lua source, JSONL dumps, or PyTorch binary checkpoints over HTTP static routes
+        if target.suffix.lower() in (".py", ".pyc", ".pt", ".pth", ".lua", ".ps1", ".exe", ".dll", ".jsonl"):
             return None
         return target if target.is_file() else None
 
@@ -533,6 +578,18 @@ class LabRequestHandler(SimpleHTTPRequestHandler):
             ctype = "text/html; charset=utf-8"
         elif not ctype:
             ctype = "application/octet-stream"
+
+        try:
+            file_size = target.stat().st_size
+        except OSError:
+            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
+            return
+        if file_size > MAX_STATIC_FILE_BYTES:
+            self._send_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                {"ok": False, "error": f"Static file exceeds maximum allowed size ({MAX_STATIC_FILE_BYTES} bytes)."},
+            )
+            return
 
         data = target.read_bytes()
         self.send_response(HTTPStatus.OK)

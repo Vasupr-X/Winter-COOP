@@ -26,17 +26,17 @@ Every system MUST:
   - `[12]` `intensity` (`0..1`), `[13]` `effectiveIntensity` (`0..1`), `[14]` `upcomingThreat` (`0..1`), `[15]` `teamReserve` (`0..1`)
   - `[16]` `avgHeroHpPct / 100`, `[17]` `minHeroHpPct / 100`, `[18]` `aliveHeroes / 4`, `[19]` `overloadedCount / 4`
   - `[20]` `enemyCount / 32`, `[21]` `pendingCount / 16`, `[22]` `elapsedFrac (t / duration)`, `[23]` `stateDwellFrac (dwell / 20)`, `[24]` `motifDiversityRatio (distinct recent motifs / 5)`
-- **Action Space (`6` discrete actions, `2.0s` cadence, non-rubber-banding):**
+- **Action Space (`6` discrete actions, `2.0s` cadence, hard `6.0s` dwell gate + emergency respite override, non-rubber-banding):**
   - `0`: `BUILD_PRESSURE` (`RISE` + `pressure`)
   - `1`: `ESCALATE_CREST` (`CREST` + `crisis`, legal when `teamReserve >= 0.45` and `aliveHeroes >= 3`)
   - `2`: `COOP_SYNERGY` (`RISE` + `cooperation`)
-  - `3`: `BREATHER_RESPITE` (`SPACE` + `respite`, pauses reinforcement spawns during respite)
+  - `3`: `BREATHER_RESPITE` (`SPACE` + `respite`; always legal during emergency `avgHeroHp < 0.38` or `aliveHeroes <= 2`; `AIDirector`'s `SPACE` gate blocks wave scheduling + `queueGroup` pause guard)
   - `4`: `TRIUMPH_SURGE` (`DRAIN` + `triumph`)
-  - `5`: `DEFER_BASELINE` (clears overrides; lets unmodified `AIDirector` decide)
-- **Reward (Dramaturgy, Anti-Wipe, Pro-Experience):**
-  - `+0.35 * r_tension_arc` (smooth wave: build-up `0.35..0.75`, crest `0.58..0.84`, breather `0.18..0.45`; penalize flat boredom `<0.12` and overload `>0.90`)
-  - `+0.25 * r_respite_fairness` (positive when granting breather under `avgHeroHp < 0.60` or `overloadedCount >= 2`, penalty if spamming respite at `avgHeroHp > 0.85`)
-  - `+0.25 * r_motif_variety` (entropy/novelty of motifs & non-repetition)
+  - `5`: `DEFER_BASELINE` (always legal; holds locked state/motif during `< 6.0s` dwell, clears overrides once dwell expires so unmodified `AIDirector` decides)
+- **Reward (Anti-Strobing Dramaturgy, Anti-Wipe, Pro-Experience):**
+  - `+0.35 * r_tension_arc` (smooth wave & arc progression; penalize flat boredom `<0.12` and overload `>0.90`)
+  - `+0.25 * r_respite_fairness` (positive when granting `SPACE + respite` under `avgHeroHp < 0.55` or `maxHeroIntensity > 0.65` or `overloadedCount >= 2`; penalized if wasting respite when healthy `avgHeroHp > 0.78`)
+  - `+0.25 * r_motif_variety` (sustained-block diversity over `>= 6.0s` blocks + `-0.25` fast-switch penalty + `-0.15` stale `20s+` penalty; never rewards 2-second oscillation)
   - `-0.30 * r_unfair_wipe` (penalty for multi-hero deaths in one window or team wipe)
   - `+0.15 * r_close_call` (drama bonus for `0.20 <= minHeroHp <= 0.55` with `aliveHeroes >= 3`)
 - **Seeds:** Train `100..2999`, Val `6000..6003`, Strictly Unseen Test `6100..6115` across encounters (`trolls, forest, bears, mechanical, wolf, stone`) and hero strategies.
@@ -51,7 +51,7 @@ Every system MUST:
   - **Observed Player Style Profile (`[17..32]`):** `[17..24]` `profiler:getActionDistribution(pid, coarseCtx, "std")` over the 8 `Profiler.ACTIONS`, `[25]` `summary.preferredRange/800`, `[26]` `summary.retreatHpPct/100`, `[27]` `summary.reactionDelay/0.5`, `[28..31]` `targetBias` one-hot (`nearest, lowest_hp, backline, peel_ally`), `[32]` `sampleConfidence = min(1, totalSamples/60)`
 - **Action Space (`8` discrete actions = exact `Profiler.ACTIONS` with strict 8-D legality mask):**
   - `1..8`: `engage_melee`, `kite_range`, `cast_damage`, `cast_control`, `cast_defensive`, `peel_ally`, `retreat_low_hp`, `hold_attack`
-- **Training Method:** Behavioral Cloning (masked Cross-Entropy on real collected hero demonstrations from live Winter Coop fights across 4 distinct hero styles + `exported_hero_policy.lua`) + KL style-distribution matching regularizer (`Loss = CE + 0.35 * KL(p_profile || p_policy)`).
+- **Training Method (v2 — All 18 Heroes, `>= 75%` Real Demos):** Behavioral Cloning with inverse-sqrt class weights (`[0.7, 2.0]`) on `>= 75%` real hero-controller demonstrations across all 18 active beta heroes / 5 presets / 6 controllers + gentler KL regularizer (`Loss = weighted_CE + 0.15 * KL(p_profile || p_policy)`) and deterministic-PRNG temperature-calibrated sampling (`T = 0.85`, exported via `M.act_sample(obs, mask, rng_u, temp)` alongside `M.act(obs, mask)`).
 - **Evaluation Metrics (Unseen Seeds `6200..6215` — Style Fidelity, NOT kill count!):**
   - `action_tvd` (Total Variation Distance between Mirror Copy action distribution and source hero's observed distribution — LOWER is better)
   - `action_cosine_sim` (Cosine similarity of 8-D action distributions — HIGHER is better)
@@ -64,12 +64,13 @@ Every system MUST:
 - **Files:** `simulation/lua/greevil_policy_bridge.lua`, `simulation/lua/greevil_rl_worker.lua`, `simulation/python/train_greevil_mappo.py`
 - **Artifacts:** `simulation/lua/exported_greevil_policy.lua`, `simulation/artifacts/greevil_policy_checkpoint.pt`, `simulation/artifacts/greevil_training_metrics.json`
 - **Hard Rule Invariants (NEVER violated):** `maxLatchedPerHero = 4`, `jumpTriggerDist = 600`, `jumpFixedDist = 800`, `perHeroJumpStagger = 0.65`, `isNavFree`, zero future-input cheating (uses ONLY observed hero positions & velocities from `GreevilAI:updateHeroVelocities`).
-- **Observation (`20-D` per free Greevil, `8-D` global critic state):**
-  - `[1..4]` relative `(dx, dy)/1500` to nearest non-capped hero & safe room
-  - `[5..6]` target hero observed velocity `(vx, vy)/600`
+- **Observation (`22-D` per free Greevil in canonical `hero -> safeRoom` escape frame, `8-D` global critic state):**
+  - `[1..4]` relative `(dx, dy)/1500` to nearest non-capped hero & safe room (rotated into canonical escape frame)
+  - `[5..6]` target hero observed velocity `(vx, vy)/600` (canonical escape frame)
   - `[7]` `distToHero/1000`, `[8]` `heroDistToSafeRoom/3000`, `[9]` `heroLatchedCount/4`, `[10]` `canJumpNow (0/1)`
   - `[11]` `staggerReady (0/1)`, `[12]` `anyRescuerVisible (0/1)`, `[13..14]` relative `(dx, dy)/1500` to nearest rescuer
   - `[15]` `nearbyFreeGreevils/6`, `[16]` `angularCrowding (0..1)`, `[17]` `totalLatchedTeam/12`, `[18]` `heroesRemaining/4`, `[19]` `evacElapsedFrac`, `[20]` `isInterceptAligned (-1..1)`
+  - `[21]` `unit_parity` (`-1.0` / `+1.0` deterministic symmetry breaker), `[22]` `unit_slot_norm` (`(idx % 4)/1.5 - 1.0`)
 - **Action Space (`5` discrete tactical intents):**
   - `0`: `PURSUE_NEAREST` (direct pursuit/leap on nearest open hero)
   - `1`: `INTERCEPT_SAFE_ROOM` (cut off hero closest to safe room along safe-room vector)

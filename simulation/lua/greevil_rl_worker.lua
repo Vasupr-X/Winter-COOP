@@ -204,6 +204,8 @@ local function handleReset(req)
     })
     return {
         ok = true,
+        obs_dim = GreevilBridge.OBS_DIM,
+        sync_mode = state.syncMode,
         time = math.floor(state.elapsed * 1000 + 0.5) / 1000,
         done = state.done,
         outcome = state.outcome,
@@ -258,6 +260,8 @@ local function handleStep(req)
     })
     return {
         ok = true,
+        obs_dim = GreevilBridge.OBS_DIM,
+        sync_mode = state.syncMode,
         time = math.floor(state.elapsed * 1000 + 0.5) / 1000,
         done = state.done,
         outcome = state.outcome,
@@ -297,6 +301,8 @@ local function handleEvalPolicy(req)
     metrics.team_preset = state.teamPreset
     return {
         ok = true,
+        obs_dim = GreevilBridge.OBS_DIM,
+        sync_mode = state.syncMode,
         time = math.floor(state.elapsed * 1000 + 0.5) / 1000,
         done = true,
         outcome = state.outcome,

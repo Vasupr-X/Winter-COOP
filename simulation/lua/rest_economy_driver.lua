@@ -35,10 +35,21 @@ local HERO_BUILD_ROLE = {
     drow_ranger = "carry",
     juggernaut = "carry",
     bounty_hunter = "carry",
+    lycan = "carry",
+    templar_assassin = "carry",
+    faceless_void = "carry",
+    silencer = "carry",
     sven = "frontline",
     pudge = "frontline",
+    brewmaster = "frontline",
+    earth_spirit = "frontline",
+    primal_beast = "frontline",
     wisp = "support",
     puck = "support",
+    lich = "support",
+    techies = "support",
+    chen = "support",
+    batrider = "support",
 }
 
 -- Component pairs strictly matching winter/economy.lua Economy.COMPONENTS & s2_adapter.lua ITEM_RECIPES

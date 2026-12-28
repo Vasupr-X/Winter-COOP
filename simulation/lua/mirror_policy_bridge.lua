@@ -14,6 +14,27 @@ Bridge.OBS_DIM = 32
 Bridge.ACT_DIM = 8
 Bridge.OBS_MIN = -2.0
 Bridge.OBS_MAX = 2.0
+Bridge.DEFAULT_TEMPERATURE = 0.85
+Bridge.SUPPORTED_HEROES = {
+    "sven",
+    "drow_ranger",
+    "wisp",
+    "pudge",
+    "juggernaut",
+    "puck",
+    "bounty_hunter",
+    "lich",
+    "lycan",
+    "techies",
+    "brewmaster",
+    "chen",
+    "earth_spirit",
+    "templar_assassin",
+    "faceless_void",
+    "primal_beast",
+    "batrider",
+    "silencer",
+}
 
 Bridge.ACTIONS = {
     "engage_melee",
@@ -296,7 +317,10 @@ function Bridge.buildObservation(copyState, worldCtx, profiler, teamBoard)
     return obs, mask, legal, info
 end
 
-function Bridge.softmaxMasked(logits, mask)
+function Bridge.softmaxMasked(logits, mask, temp)
+    local t = finiteOr(temp, 1.0)
+    if t < 1e-3 then t = 1e-3 end
+    local invT = 1.0 / t
     local maxVal = -1e30
     for i = 1, Bridge.ACT_DIM do
         local ok = (mask == nil) or (mask[i] == true) or (type(mask[i]) == "number" and mask[i] > 0.5)
@@ -311,7 +335,7 @@ function Bridge.softmaxMasked(logits, mask)
         local ok = (mask == nil) or (mask[i] == true) or (type(mask[i]) == "number" and mask[i] > 0.5)
         if ok then
             local v = finiteOr(logits and logits[i], -1e9)
-            local e = math.exp(clamp(v - maxVal, -60.0, 0.0))
+            local e = math.exp(clamp((v - maxVal) * invT, -60.0, 0.0))
             probs[i] = e
             sumExp = sumExp + e
         else
@@ -335,6 +359,33 @@ function Bridge.softmaxMasked(logits, mask)
         end
     end
     return probs
+end
+
+function Bridge.sampleFromProbs(probs, mask, rngU)
+    local u = clamp(finiteOr(rngU, 0.5), 0.0, 1.0 - 1e-12)
+    local acc = 0.0
+    local lastLegalIdx1 = nil
+    for i = 1, Bridge.ACT_DIM do
+        local ok = (mask == nil) or (mask[i] == true) or (type(mask[i]) == "number" and mask[i] > 0.5)
+        if ok then
+            local p = math.max(0.0, finiteOr(probs and probs[i], 0.0))
+            if p > 0.0 then
+                lastLegalIdx1 = i
+                acc = acc + p
+                if u < acc then
+                    return i - 1
+                end
+            end
+        end
+    end
+    if lastLegalIdx1 ~= nil then
+        return lastLegalIdx1 - 1
+    end
+    for i = Bridge.ACT_DIM, 1, -1 do
+        local ok = (mask == nil) or (mask[i] == true) or (type(mask[i]) == "number" and mask[i] > 0.5)
+        if ok then return i - 1 end
+    end
+    return 7 -- hold_attack safety fallback
 end
 
 function Bridge.maskAndNormalizeDist(rawDist, mask)
@@ -504,12 +555,28 @@ local function detectDefaultPolicyPath()
     return "simulation/lua/exported_mirror_policy.lua"
 end
 
+local function normalizeRngSeed(seed)
+    local s = math.floor(math.abs(finiteOr(tonumber(seed), 1337))) % 2147483647
+    if s == 0 then s = 1234567 end
+    return s
+end
+
 function Bridge.new(opts)
     opts = opts or {}
+    local samplingMode = tostring(opts.samplingMode or "sample")
+    assert(samplingMode == "sample" or samplingMode == "argmax", "Unsupported mirror samplingMode: " .. samplingMode)
+    local temp = finiteOr(tonumber(opts.temperature), Bridge.DEFAULT_TEMPERATURE)
+    if temp < 1e-3 then temp = 1e-3 end
+    local seed = normalizeRngSeed(opts.rngSeed or 1337)
     local self = setmetatable({
         mode = opts.mode or "baseline",
         policyPath = opts.policyPath or detectDefaultPolicyPath(),
         allowFallback = opts.allowFallback == true,
+        samplingMode = samplingMode,
+        temperature = temp,
+        rngSeed = seed,
+        _rngState = seed,
+        _rng = opts.rng,
         policy = nil,
         policyLoaded = false,
         policyLoadCount = 0,
@@ -523,6 +590,26 @@ function Bridge.new(opts)
         self:loadPolicy(self.policyPath)
     end
     return self
+end
+
+function Bridge:resetRng(seed)
+    local s = normalizeRngSeed(seed ~= nil and seed or self.rngSeed)
+    self.rngSeed = s
+    self._rngState = s
+    return self
+end
+
+function Bridge:_nextRng()
+    local r = self._rng
+    if type(r) == "function" then
+        return clamp(finiteOr(r(), 0.5), 0.0, 1.0 - 1e-12)
+    elseif type(r) == "table" and type(r.next) == "function" then
+        return clamp(finiteOr(r:next(), 0.5), 0.0, 1.0 - 1e-12)
+    end
+    -- Isolated deterministic Park-Miller LCG (never touches global math.random)
+    local state = (self._rngState * 48271) % 2147483647
+    self._rngState = state
+    return clamp(state / 2147483647.0, 0.0, 1.0 - 1e-12)
 end
 
 function Bridge:loadPolicy(policyPath)
@@ -619,11 +706,22 @@ function Bridge:scoreActions(copyState, worldCtx, profiler, teamBoard)
         error("MirrorPolicyBridge: lua_policy not loaded")
     end
 
+    local useSample = (self.samplingMode == "sample")
+    local rngU = useSample and self:_nextRng() or nil
+    local hasActSample = (type(self.policy.act_sample) == "function")
+    local hasAct = (type(self.policy.act) == "function")
+
     local okCall, idx0OrLogits, maybeLogits = pcall(function()
-        if type(self.policy.act) == "function" then
+        if useSample and hasActSample then
+            return self.policy.act_sample(obs, mask, rngU, self.temperature)
+        elseif not useSample and hasAct then
+            return self.policy.act(obs, mask)
+        elseif type(self.policy.forward) == "function" then
+            return self.policy.forward(obs)
+        elseif hasAct then
             return self.policy.act(obs, mask)
         end
-        return self.policy.forward(obs)
+        error("policy lacks forward/act/act_sample")
     end)
     if not okCall then
         self.policyErrors = self.policyErrors + 1
@@ -635,12 +733,20 @@ function Bridge:scoreActions(copyState, worldCtx, profiler, teamBoard)
 
     local logits = nil
     local idx0 = nil
-    if type(self.policy.act) == "function" then
+    if (useSample and hasActSample) or (not useSample and hasAct) then
         idx0 = tonumber(idx0OrLogits)
         logits = maybeLogits
-    else
+    elseif type(self.policy.forward) == "function" then
         logits = idx0OrLogits
-        idx0 = selectBestLegalFromLogits(logits, mask)
+        if useSample then
+            local pTmp = Bridge.softmaxMasked(logits, mask, self.temperature)
+            idx0 = Bridge.sampleFromProbs(pTmp, mask, rngU)
+        else
+            idx0 = selectBestLegalFromLogits(logits, mask)
+        end
+    else
+        idx0 = tonumber(idx0OrLogits)
+        logits = maybeLogits
     end
 
     if type(logits) ~= "table" then
@@ -651,14 +757,18 @@ function Bridge:scoreActions(copyState, worldCtx, profiler, teamBoard)
         end
     end
 
+    local evalTemp = useSample and self.temperature or 1.0
+    local probs = Bridge.softmaxMasked(logits, mask, evalTemp)
+
     -- Enforce legality strictly in case a policy ever ignores mask
     local chosenIdx1 = (idx0 ~= nil) and (math.floor(idx0) + 1) or nil
     if chosenIdx1 == nil or chosenIdx1 < 1 or chosenIdx1 > Bridge.ACT_DIM or mask[chosenIdx1] <= 0.5 then
-        local safeIdx0 = selectBestLegalFromLogits(logits, mask)
+        local safeIdx0 = useSample
+            and Bridge.sampleFromProbs(probs, mask, rngU)
+            or selectBestLegalFromLogits(logits, mask)
         chosenIdx1 = safeIdx0 + 1
     end
 
-    local probs = Bridge.softmaxMasked(logits, mask)
     local scores = {}
     for i = 1, Bridge.ACT_DIM do
         if mask[i] > 0.5 then
@@ -672,6 +782,9 @@ function Bridge:scoreActions(copyState, worldCtx, profiler, teamBoard)
     if self.onDecision then
         self.onDecision({
             mode = "lua_policy",
+            samplingMode = self.samplingMode,
+            temperature = evalTemp,
+            rngU = rngU,
             copyState = copyState,
             worldCtx = worldCtx,
             obs = obs,

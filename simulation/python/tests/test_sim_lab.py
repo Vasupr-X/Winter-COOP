@@ -1027,7 +1027,8 @@ class TestWinterCoopSimLab(unittest.TestCase):
         import lab_server
 
         catalog = lab_server.build_catalog()
-        self.assertEqual(len(catalog["heroes"]), 7, f"Expected 7 heroes, got {catalog['heroes']}")
+        self.assertEqual(len(catalog["heroes"]), 18, f"Expected 18 heroes, got {catalog['heroes']}")
+        self.assertEqual(len(catalog["team_presets"]), 5, f"Expected 5 presets, got {list(catalog['team_presets'].keys())}")
         self.assertEqual(len(catalog["encounters"]), 9, f"Expected 9 encounters, got {catalog['encounters']}")
         self.assertEqual(len(catalog["bosses"]), 8, f"Expected 8 bosses, got {catalog['bosses']}")
 
@@ -1218,6 +1219,38 @@ class TestWinterCoopSimLab(unittest.TestCase):
         self.assertEqual(p17.returncode, 0, f"All-17 scenarios check failed:\n{p17.stderr}\n{p17.stdout}")
         self.assertIn("ALL_17_SCENARIOS_OK", p17.stdout)
 
+        # 1b. All 5 team presets (covering all 18/18 active beta heroes!) boot, run 3x3 gift draft, and execute live combat with 0 runtimeErrors
+        lua_all18 = (
+            "package.path='simulation/lua/?.lua;'..package.path;"
+            "local Runtime=require('wc_runtime');"
+            "local GiftDraft=require('gift_draft');"
+            "local presets={'v1_classic','v2_core','v3_magic_summon','v4_control_burst','v5_skirmish'};"
+            "local seen={};"
+            "local rt=nil; local Bridge=nil;"
+            "for i,pr in ipairs(presets) do "
+            "  if i==1 then rt=Runtime.create({repoRoot='.',seed=1200+i,teamPreset=pr,giftMode='draft',trollsDuration=12}); Bridge=require('hero_policy_bridge') "
+            "  else rt:reset({seed=1200+i,teamPreset=pr,giftMode='draft',trollsDuration=12}) end;"
+            "  for pid=0,3 do local h=rt.team[pid]; seen[h:GetUnitName():sub(15)]=true end;"
+            "  for stg=1,3 do "
+            "    local evs=GiftDraft.runDraftStage(rt, stg);"
+            "    assert(#evs==4, 'expected 4 drafts in '..pr..' stg '..stg);"
+            "  end;"
+            "  local bridge=Bridge.new({mode='lua_policy',policyPath='simulation/lua/exported_hero_policy.lua'});"
+            "  bridge:attach(rt);"
+            "  assert(rt:startEncounter('trolls'), 'startEncounter failed for '..pr);"
+            "  for step=1,50 do rt:tick(0.1); bridge:step(rt, 0.1) end;"
+            "  local st=rt.adapter.getStats();"
+            "  assert(type(st.runtimeErrors)=='number' and st.runtimeErrors==0, 'runtimeErrors in '..pr..': '..tostring(st.runtimeErrors));"
+            "  bridge:detach();"
+            "end;"
+            "local cnt=0; for _ in pairs(seen) do cnt=cnt+1 end;"
+            "assert(cnt==18, 'expected 18 unique heroes across 5 presets, got '..cnt);"
+            "print('ALL_18_HEROES_5_PRESETS_OK count='..cnt)"
+        )
+        p18 = _run_subprocess([luajit_exe, "-e", lua_all18], cwd=WORKTREE_ROOT, timeout=120.0)
+        self.assertEqual(p18.returncode, 0, f"All-18 heroes 5-presets check failed:\n{p18.stderr}\n{p18.stdout}")
+        self.assertIn("ALL_18_HEROES_5_PRESETS_OK", p18.stdout)
+
         # 2. Evacuation + 16 Greevils + Old Year AND Act II 3-Round PvP Duels (assert genuine combat kills before timeout!)
         lua_special = (
             "package.path='simulation/lua/?.lua;'..package.path;"
@@ -1321,23 +1354,23 @@ class TestWinterCoopSimLab(unittest.TestCase):
         self.assertIn("mirror_copies", stages, f"Full campaign missing Act III mirror_copies: {stages}")
 
     def test_stage6a_specialized_ai_exports_and_reports(self) -> None:
-        """Stage 6A black-box QA: AI Director PPO, MirrorCopies Imitation, and GreevilAI MARL exports & reports."""
+        """Stage 6A black-box QA: AI Director v2 PPO, MirrorCopies v2 IL, and GreevilAI v2 MARL exports & reports."""
         luajit_exe = str(discover_luajit_exe())
-        forbidden_tokens = ("ffi", "io.open", "os.execute", "require(", "loadfile(", "dofile(")
+        forbidden_re = re.compile(r"\b(?:ffi|io|os|debug|package|require|loadfile|dofile|loadstring|load)\b\s*[\(\.]")
 
-        # 1. Verify all 3 pure-Lua exported policies exist, have zero forbidden deps, and execute in LuaJIT
+        # 1. Verify all 3 pure-Lua exported policies exist, have zero forbidden deps across ENTIRE file, and execute in LuaJIT
         specs = [
             ("exported_director_policy.lua", 24, 6, True),
             ("exported_mirror_policy.lua", 32, 8, True),
-            ("exported_greevil_policy.lua", 20, 5, False),
+            ("exported_greevil_policy.lua", 22, 5, False),
         ]
         for fname, obs_dim, act_dim, has_mask in specs:
             p = SIM_LUA_DIR / fname
             self.assertTrue(p.is_file(), f"Missing exported Stage 6A policy: {p}")
             code_lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("--")]
             code_body = "\n".join(code_lines)
-            for tok in forbidden_tokens:
-                self.assertNotIn(tok, code_body, f"{fname} contains forbidden dependency token {tok!r}")
+            self.assertIsNone(forbidden_re.search(code_body), f"{fname} matched forbidden dependency pattern")
+            self.assertNotIn("ffi", code_body, f"{fname} contains forbidden 'ffi' token")
             mask_arg = ", {" + ",".join(["1"] * act_dim) + "}" if has_mask else ""
             lua_check = (
                 "package.path='simulation/lua/?.lua;'..package.path;"
@@ -1351,38 +1384,143 @@ class TestWinterCoopSimLab(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, f"{fname} LuaJIT check failed:\n{proc.stderr}\n{proc.stdout}")
             self.assertIn("POLICY_OK", proc.stdout)
 
-        # 2. Verify all 3 Stage 6A evaluation reports are strictly finite, passed export parity, and logged 0 runtime errors
+        # 2. Verify AI Director v2 PPO: finite, parity, 0 errors/caps/fallbacks, NO motif-strobing, real dwell & respite gain
         dir_rep = _load_strict_json(ARTIFACTS_DIR / "director_training_metrics.json")
         _assert_all_numbers_finite(self, dir_rep, "director_training_metrics")
         self.assertIs(dir_rep.get("export_parity", {}).get("passed"), True)
         self.assertLess(float(dir_rep["export_parity"]["max_abs_diff"]), 1e-5)
+        self.assertGreater(len(dir_rep.get("training_history") or []), 0, "director_training_metrics missing training_history")
         dir_unseen = dir_rep.get("unseen_test_eval") or {}
-        self.assertEqual(int((dir_unseen.get("trained_director_lua") or {}).get("runtime_errors", -1)), 0)
-        self.assertEqual(int((dir_unseen.get("trained_director_lua") or {}).get("cap_violations", -1)), 0)
+        dir_lua = dir_unseen.get("trained_director_lua") or {}
+        self.assertEqual(int(dir_lua.get("runtime_errors", -1)), 0)
+        self.assertEqual(int(dir_lua.get("cap_violations", -1)), 0)
+        self.assertEqual(int(dir_lua.get("illegal_action_fallbacks", -1)), 0)
+        self.assertLessEqual(float((dir_lua.get("motif_switches") or {}).get("mean", 99.0)), 8.0, "AI Director motif strobing detected!")
+        self.assertGreaterEqual(float((dir_lua.get("avg_dwell_s") or {}).get("mean", 0.0)), 6.0, "AI Director dwell < 6.0s")
+        dir_contrib = dir_unseen.get("delta_contributions_lua_vs_baseline") or {}
+        self.assertLess(
+            float(dir_contrib.get("motif_variety_share_of_delta", 1.0)),
+            0.50,
+            f"AI Director gain still dominated by motif variety: {dir_contrib}",
+        )
+        self.assertLessEqual(float(dir_rep.get("py_vs_lua_max_episode_drama_diff", 1.0)), 1e-6)
         self.assertGreater(
             float(((dir_unseen.get("paired_delta_lua_vs_baseline") or {}).get("drama_score") or {}).get("mean", 0.0)),
             0.05,
             "Trained AI Director must improve dramaturgy score over baseline on unseen seeds",
         )
 
+        # 3. Verify MirrorCopies v2 IL: >=75% real demos, 18/18 hero coverage, parity, 0 errors, lower TVD, non-collapsed hold_attack
         mir_rep = _load_strict_json(ARTIFACTS_DIR / "mirror_imitation_report.json")
         _assert_all_numbers_finite(self, mir_rep, "mirror_imitation_report")
         self.assertIs(mir_rep.get("export_parity", {}).get("passed"), True)
         self.assertLess(float(mir_rep["export_parity"]["max_abs_diff"]), 1e-5)
+        self.assertEqual(int(mir_rep.get("hero_coverage_count", 0)), 18, "MirrorCopies v2 must cover all 18 active heroes")
+        tr_src = (mir_rep.get("source_counts") or {}).get("train") or {}
+        tr_real = int(tr_src.get("hero_controller", 0))
+        tr_tot = tr_real + int(tr_src.get("synthetic_live", 0))
+        self.assertGreater(tr_tot, 0)
+        self.assertGreaterEqual(tr_real / tr_tot, 0.75, f"MirrorCopies train real fraction < 75%: {tr_src}")
         unseen_m = mir_rep.get("unseen_evaluation") or {}
         for suite_key in ("real_hero_bots", "synthetic_4style"):
             sb = unseen_m.get(suite_key) or {}
             self.assertEqual(int((sb.get("lua_policy") or {}).get("runtime_errors", -1)), 0)
             tvd_delta = float(((sb.get("paired_delta_trained_minus_baseline") or {}).get("action_tvd_delta_mean", 1.0)))
             self.assertLess(tvd_delta, 0.0, f"MirrorCopies Imitation must lower action TVD on {suite_key}: {tvd_delta}")
+        synth_dist = ((unseen_m.get("synthetic_4style") or {}).get("lua_policy") or {}).get("action_distribution") or {}
+        self.assertGreater(float(synth_dist.get("hold_attack", 0.0)), 0.01, "MirrorCopies hold_attack collapsed on synthetic_4style")
 
+        # 4. Verify GreevilAI v2 MARL: parity, live_decide 0 fallbacks/errors/violations, beats baseline on reward, HARASS_RESCUER > 2%
         grv_rep = _load_strict_json(ARTIFACTS_DIR / "greevil_training_metrics.json")
         _assert_all_numbers_finite(self, grv_rep, "greevil_training_metrics")
         self.assertIs(grv_rep.get("export_parity", {}).get("passed"), True)
         self.assertLess(float(grv_rep["export_parity"]["max_abs_diff"]), 1e-5)
-        grv_lua = (grv_rep.get("test_evaluation") or {}).get("trained_greevil_lua") or {}
-        self.assertEqual(int(grv_lua.get("total_runtime_errors", -1)), 0)
-        self.assertEqual(int(grv_lua.get("total_invariant_violations", -1)), 0)
+        grv_live = (grv_rep.get("test_evaluation") or {}).get("trained_greevil_lua_live") or {}
+        self.assertEqual(int(grv_live.get("total_runtime_errors", -1)), 0)
+        self.assertEqual(int(grv_live.get("total_invariant_violations", -1)), 0)
+        self.assertEqual(float((grv_live.get("unassigned_fallbacks") or {}).get("mean", -1.0)), 0.0)
+        grv_delta = (grv_rep.get("paired_deltas") or {}).get("trained_lua_live_minus_baseline") or {}
+        self.assertGreater(
+            float((grv_delta.get("mean_step_reward") or {}).get("mean", -1.0)),
+            0.0,
+            f"GreevilAI v2 live_decide must beat baseline mean_step_reward: {grv_delta.get('mean_step_reward')}",
+        )
+        grv_act = grv_live.get("action_distribution") or {}
+        harass_rate = float(grv_act.get("HARASS_RESCUER", grv_act.get("4", 0.0)))
+        self.assertGreater(harass_rate, 0.02, f"GreevilAI HARASS_RESCUER collapsed: {grv_act}")
+        grv_sync_diff = (grv_rep.get("paired_deltas") or {}).get("trained_lua_step_sync_minus_py") or {}
+        self.assertLessEqual(
+            abs(float((grv_sync_diff.get("mean_step_reward") or {}).get("mean", 1.0))),
+            1e-9,
+            f"GreevilAI step_sync vs Py parity drift: {grv_sync_diff}",
+        )
+
+    def test_stage6b_18hero_gen2_export_and_unseen_eval(self) -> None:
+        """Stage 6B black-box QA: Gen-2 18-hero Lua export parity, purity, C4 slot contract, and 200-ep unseen report."""
+        gen2_lua = SIM_LUA_DIR / "exported_hero_policy_gen2.lua"
+        gen2_pt = ARTIFACTS_DIR / "generations" / "heroes_gen2_18hero_best.pt"
+        gen2_eval_json = ARTIFACTS_DIR / "hero_gen2_unseen_eval.json"
+        self.assertTrue(gen2_lua.is_file(), f"Missing {gen2_lua}")
+        self.assertTrue(gen2_pt.is_file(), f"Missing {gen2_pt}")
+        self.assertTrue(gen2_eval_json.is_file(), f"Missing {gen2_eval_json}")
+
+        # Pure-Lua hygiene check (regex across full non-comment code)
+        forbidden_re = re.compile(r"\b(?:ffi|io|os|debug|package|require|loadfile|dofile|loadstring|load)\b\s*[\(\.]")
+        code_lines = [ln for ln in gen2_lua.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("--")]
+        code_body = "\n".join(code_lines)
+        self.assertIsNone(forbidden_re.search(code_body), "exported_hero_policy_gen2.lua matched forbidden dependency pattern")
+        self.assertNotIn("ffi", code_body, "exported_hero_policy_gen2.lua contains forbidden 'ffi' token")
+
+        # Verify C4 HERO_SLOT_SPECS contract matches real winter/*.lua swaps across ALL 7 C4 heroes (all 4 slots each)
+        luajit_exe = str(discover_luajit_exe())
+        lua_slots = (
+            "package.path='simulation/lua/?.lua;files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/?.lua;'..package.path;"
+            "local Bridge=require('hero_policy_bridge');"
+            "local S=Bridge.HERO_SLOT_SPECS or {};"
+            "local function hasName(slot, n) for _,x in ipairs(slot.names or {}) do if x==n then return true end end return false end;"
+            "assert(S.lich[1].transformed=='wc_snow' and hasName(S.lich[2],'lich_frost_shield') and S.lich[3].transformed=='wc_orbit' and hasName(S.lich[4],'lich_sinister_gaze'), 'lich C4 mismatch');"
+            "assert(hasName(S.lycan[1],'lycan_summon_wolves') and hasName(S.lycan[2],'lycan_howl') and hasName(S.lycan[3],'lycan_shapeshift') and not hasName(S.lycan[3],'wc_lycan_pounce') and S.lycan[4].transformed=='wc_lycan_pounce' and hasName(S.lycan[4],'lycan_feral_impulse'), 'lycan C4 mismatch');"
+            "assert(S.techies[1].transformed=='wc_techies_sticky_bomb' and S.techies[2].transformed=='wc_techies_reactive_tazer' and S.techies[3].transformed=='wc_techies_suicide' and hasName(S.techies[4],'techies_land_mines'), 'techies C4 mismatch');"
+            "assert(hasName(S.earth_spirit[1],'earth_spirit_boulder_smash') and hasName(S.earth_spirit[2],'earth_spirit_magnetize') and S.earth_spirit[3].transformed=='wc_gripstone' and hasName(S.earth_spirit[3],'earth_spirit_geomagnetic_grip') and S.earth_spirit[4].transformed=='wc_rolling' and hasName(S.earth_spirit[4],'earth_spirit_rolling_boulder'), 'earth_spirit C4 mismatch');"
+            "assert(hasName(S.templar_assassin[1],'templar_assassin_refraction') and hasName(S.templar_assassin[2],'templar_assassin_meld') and hasName(S.templar_assassin[3],'templar_assassin_psionic_trap') and hasName(S.templar_assassin[4],'templar_assassin_psi_blades'), 'ta C4 mismatch');"
+            "assert(hasName(S.faceless_void[1],'faceless_void_time_walk') and S.faceless_void[2].transformed=='wc_dilate' and S.faceless_void[3].transformed=='wc_zone' and hasName(S.faceless_void[4],'faceless_void_time_lock'), 'void C4 mismatch');"
+            "assert(S.primal_beast[1].transformed=='wc_momentum' and S.primal_beast[2].transformed=='wc_primal_beast_trample' and S.primal_beast[3].transformed=='wc_primal_beast_rock_throw' and hasName(S.primal_beast[3],'primal_beast_rock_throw') and S.primal_beast[4].transformed=='wc_primal_beast_pulverize', 'pb C4 mismatch');"
+            "print('C4_SLOT_CONTRACT_OK')"
+        )
+        pslot = _run_subprocess([luajit_exe, "-e", lua_slots], cwd=WORKTREE_ROOT, timeout=20.0)
+        self.assertEqual(pslot.returncode, 0, f"C4 slot contract check failed:\n{pslot.stderr}\n{pslot.stdout}")
+        self.assertIn("C4_SLOT_CONTRACT_OK", pslot.stdout)
+
+        import torch
+        from train_heroes_mappo import GiftDraftNet, HeroActor, load_hero_checkpoint, verify_hero_python_lua_parity
+
+        ckpt = torch.load(gen2_pt, map_location="cpu", weights_only=True)
+        actor_sd = ckpt["actor_state_dict"]
+        draft_sd = ckpt["draft_state_dict"]
+        actor = HeroActor(
+            obs_dim=HERO_OBS_DIM,
+            act_dim=HERO_ACT_DIM,
+            hidden=(int(actor_sd["net.0.weight"].shape[0]), int(actor_sd["net.2.weight"].shape[0])),
+        )
+        draft_net = GiftDraftNet(feat_dim=HERO_DRAFT_FEAT_DIM, hidden=int(draft_sd["net.0.weight"].shape[0]))
+        load_hero_checkpoint(gen2_pt, actor=actor, draft_net=draft_net)
+        parity = verify_hero_python_lua_parity(actor, draft_net, gen2_lua, num_samples=200, atol=1e-5)
+        self.assertIs(parity["passed"], True, f"Gen-2 hero parity failed: {parity}")
+        self.assertLess(float(parity["max_abs_diff"]), 1e-5)
+        self.assertLess(float(parity["draft_max_abs_diff"]), 1e-5)
+        self.assertEqual(int(parity["argmax_matches"]), 200)
+        self.assertEqual(int(parity["draft_argmax_matches"]), 200)
+
+        # Verify 200-episode unseen 18-hero eval report
+        rep = _load_strict_json(gen2_eval_json)
+        _assert_all_numbers_finite(self, rep, "hero_gen2_unseen_eval")
+        self.assertEqual(len(rep.get("presets") or []), 5)
+        self.assertEqual(int(rep.get("episodes_per_mode", 0)), 50)
+        summary = rep.get("summary") or {}
+        for mode_name in ("scripted_heroes", "gen1_heroes_lua", "gen2_heroes_lua", "mixed_2gen2_2scripted"):
+            self.assertIn(mode_name, summary, f"Missing mode {mode_name} in hero_gen2_unseen_eval.json")
+            self.assertEqual(int(summary[mode_name].get("episodes", 0)), 50)
+            self.assertEqual(int(summary[mode_name].get("runtime_errors", -1)), 0)
 
 
 if __name__ == "__main__":

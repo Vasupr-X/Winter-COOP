@@ -48,6 +48,8 @@ ACT_DIM = 6
 HIDDEN_DIM = 64
 MAX_STEPS_DEFAULT = 22
 DECISION_DT_DEFAULT = 2.0
+MIN_STATE_DWELL_S = 6.0
+GRAD_CLIP_MAX_NORM = 0.5
 
 ENCOUNTERS = ("trolls", "forest", "bears", "mechanical", "wolf", "stone")
 HERO_STRATEGIES = ("balanced", "deathball", "kiting_split", "aggressive_focus")
@@ -708,6 +710,16 @@ def _aggregate_eval_records(records: list[dict[str, Any]]) -> dict[str, Any]:
     metric_keys = (
         "drama_score",
         "episode_return",
+        "r_tension_arc",
+        "r_respite_fairness",
+        "r_motif_variety",
+        "r_unfair_wipe",
+        "r_close_call",
+        "contrib_tension_arc",
+        "contrib_respite_fairness",
+        "contrib_motif_variety",
+        "contrib_unfair_wipe",
+        "contrib_close_call",
         "tension_arc_score",
         "raw_tension_arc",
         "respite_fairness",
@@ -722,8 +734,24 @@ def _aggregate_eval_records(records: list[dict[str, Any]]) -> dict[str, Any]:
         "intensity_min",
         "intensity_max",
         "state_transitions",
+        "state_switches",
         "motif_switches",
+        "avg_dwell_s",
+        "avg_state_dwell_s",
+        "avg_motif_dwell_s",
+        "avg_completed_state_dwell_s",
+        "avg_completed_motif_dwell_s",
+        "min_state_switch_dwell_s",
+        "min_motif_switch_dwell_s",
+        "fast_state_switches",
+        "fast_motif_switches",
+        "emergency_switches",
+        "hold_steps",
         "respite_paused_requests",
+        "queue_pause_blocked",
+        "director_space_blocked_ticks",
+        "director_space_rejected_candidates",
+        "space_blocked_waves",
     )
     summary: dict[str, Any] = {
         "num_episodes": len(records),
@@ -744,10 +772,12 @@ def _aggregate_eval_records(records: list[dict[str, Any]]) -> dict[str, Any]:
     state_counts = {"OPEN": 0, "RISE": 0, "CREST": 0, "DRAIN": 0, "SPACE": 0, "OTHER": 0}
     motif_counts = {"pressure": 0, "crisis": 0, "cooperation": 0, "triumph": 0, "respite": 0}
     total_steps = 0
-    low_hp_steps = 0
-    low_hp_respite_steps = 0
-    high_hp_steps = 0
-    high_hp_respite_steps = 0
+    danger_steps = 0
+    danger_space_steps = 0
+    danger_respite_motif_steps = 0
+    healthy_steps = 0
+    healthy_space_steps = 0
+    healthy_respite_motif_steps = 0
     for r in records:
         m = r["metrics"]
         total_steps += int(m.get("steps", 0))
@@ -757,10 +787,12 @@ def _aggregate_eval_records(records: list[dict[str, Any]]) -> dict[str, Any]:
             state_counts[str(k)] = state_counts.get(str(k), 0) + int(v)
         for k, v in (m.get("motif_distribution") or {}).items():
             motif_counts[str(k)] = motif_counts.get(str(k), 0) + int(v)
-        low_hp_steps += int(r.get("low_hp_steps", 0))
-        low_hp_respite_steps += int(r.get("low_hp_respite_steps", 0))
-        high_hp_steps += int(r.get("high_hp_steps", 0))
-        high_hp_respite_steps += int(r.get("high_hp_respite_steps", 0))
+        danger_steps += int(r.get("danger_steps", 0))
+        danger_space_steps += int(r.get("danger_space_steps", 0))
+        danger_respite_motif_steps += int(r.get("danger_respite_motif_steps", 0))
+        healthy_steps += int(r.get("healthy_steps", 0))
+        healthy_space_steps += int(r.get("healthy_space_steps", 0))
+        healthy_respite_motif_steps += int(r.get("healthy_respite_motif_steps", 0))
 
     denom = max(1, total_steps)
     summary["total_steps"] = total_steps
@@ -775,17 +807,30 @@ def _aggregate_eval_records(records: list[dict[str, Any]]) -> dict[str, Any]:
         k: {"count": v, "frac": round(v / denom, 6)} for k, v in motif_counts.items()
     }
     summary["conditional_respite"] = {
-        "when_low_hp_or_overloaded": {
-            "steps": low_hp_steps,
-            "respite_steps": low_hp_respite_steps,
-            "rate": round(low_hp_respite_steps / max(1, low_hp_steps), 6) if low_hp_steps > 0 else 0.0,
+        "thresholds": {
+            "danger": "avg_hero_hp < 0.55 or max_hero_intensity > 0.65 or overloaded_count >= 2",
+            "healthy": "avg_hero_hp > 0.78 and max_hero_intensity <= 0.65 and overloaded_count == 0",
         },
-        "when_high_hp_healthy": {
-            "steps": high_hp_steps,
-            "respite_steps": high_hp_respite_steps,
-            "rate": round(high_hp_respite_steps / max(1, high_hp_steps), 6) if high_hp_steps > 0 else 0.0,
+        "pacing_space_rate_danger": round(danger_space_steps / max(1, danger_steps), 6) if danger_steps > 0 else 0.0,
+        "pacing_space_rate_healthy": round(healthy_space_steps / max(1, healthy_steps), 6) if healthy_steps > 0 else 0.0,
+        "motif_respite_rate_danger": round(danger_respite_motif_steps / max(1, danger_steps), 6) if danger_steps > 0 else 0.0,
+        "motif_respite_rate_healthy": round(healthy_respite_motif_steps / max(1, healthy_steps), 6) if healthy_steps > 0 else 0.0,
+        "counts": {
+            "danger_steps": danger_steps,
+            "healthy_steps": healthy_steps,
+            "pacing_space_danger_steps": danger_space_steps,
+            "pacing_space_healthy_steps": healthy_space_steps,
+            "motif_respite_danger_steps": danger_respite_motif_steps,
+            "motif_respite_healthy_steps": healthy_respite_motif_steps,
         },
     }
+    summary["reinforcement_blocking_semantics"] = (
+        "director.lua:559-560 already rejects reinforce candidates during SPACE "
+        "(counted in director_space_blocked_ticks / director_space_rejected_candidates); "
+        "respite_paused_requests (alias queue_pause_blocked) counts direct manager:queueGroup "
+        "calls blocked by the bridge respite guard; space_blocked_waves = "
+        "director_space_blocked_ticks + respite_paused_requests."
+    )
     summary["per_episode"] = [
         {
             "seed": r["seed"],
@@ -795,19 +840,93 @@ def _aggregate_eval_records(records: list[dict[str, Any]]) -> dict[str, Any]:
             "steps": int(r["metrics"].get("steps", 0)),
             "drama_score": round(float(r["metrics"].get("drama_score", 0.0)), 6),
             "episode_return": round(float(r["metrics"].get("episode_return", 0.0)), 6),
+            "r_tension_arc": round(float(r["metrics"].get("r_tension_arc", 0.0)), 6),
+            "r_respite_fairness": round(float(r["metrics"].get("r_respite_fairness", 0.0)), 6),
+            "r_motif_variety": round(float(r["metrics"].get("r_motif_variety", 0.0)), 6),
+            "r_unfair_wipe": round(float(r["metrics"].get("r_unfair_wipe", 0.0)), 6),
+            "r_close_call": round(float(r["metrics"].get("r_close_call", 0.0)), 6),
             "tension_arc_score": round(float(r["metrics"].get("tension_arc_score", 0.0)), 6),
             "respite_fairness": round(float(r["metrics"].get("respite_fairness", 0.0)), 6),
+            "motif_variety_score": round(float(r["metrics"].get("motif_variety_score", 0.0)), 6),
             "motif_entropy": round(float(r["metrics"].get("motif_entropy", 0.0)), 6),
             "close_call_rate": round(float(r["metrics"].get("close_call_rate", 0.0)), 6),
             "unfair_wipe_rate": round(float(r["metrics"].get("unfair_wipe_rate", 0.0)), 6),
             "hero_deaths": int(r["metrics"].get("hero_deaths", 0)),
             "enemy_kills": int(r["metrics"].get("enemy_kills", 0)),
+            "motif_switches": int(r["metrics"].get("motif_switches", 0)),
+            "state_switches": int(r["metrics"].get("state_switches", r["metrics"].get("state_transitions", 0))),
+            "avg_dwell_s": round(float(r["metrics"].get("avg_dwell_s", 0.0)), 6),
+            "avg_state_dwell_s": round(float(r["metrics"].get("avg_state_dwell_s", 0.0)), 6),
+            "avg_motif_dwell_s": round(float(r["metrics"].get("avg_motif_dwell_s", 0.0)), 6),
+            "fast_state_switches": int(r["metrics"].get("fast_state_switches", 0)),
+            "fast_motif_switches": int(r["metrics"].get("fast_motif_switches", 0)),
+            "emergency_switches": int(r["metrics"].get("emergency_switches", 0)),
+            "respite_paused_requests": int(r["metrics"].get("respite_paused_requests", 0)),
+            "director_space_blocked_ticks": int(r["metrics"].get("director_space_blocked_ticks", 0)),
+            "space_blocked_waves": int(r["metrics"].get("space_blocked_waves", 0)),
             "runtime_errors": int(r["metrics"].get("runtime_errors", 0)),
             "cap_violations": int(r["metrics"].get("cap_violations", 0)),
         }
         for r in records
     ]
     return summary
+
+
+PAIRED_METRICS = (
+    "drama_score",
+    "episode_return",
+    "r_tension_arc",
+    "r_respite_fairness",
+    "r_motif_variety",
+    "r_unfair_wipe",
+    "r_close_call",
+    "tension_arc_score",
+    "respite_fairness",
+    "motif_variety_score",
+    "motif_entropy",
+    "close_call_rate",
+    "unfair_wipe_rate",
+    "hero_deaths",
+    "enemy_kills",
+    "motif_switches",
+    "state_switches",
+    "avg_dwell_s",
+    "avg_state_dwell_s",
+    "avg_motif_dwell_s",
+    "fast_state_switches",
+    "fast_motif_switches",
+    "space_blocked_waves",
+)
+
+
+def _compute_paired_comparison(
+    cand: Mapping[str, Any], base: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    deltas = {
+        k: _paired_delta_se(
+            [float(e[k]) for e in cand["per_episode"]],
+            [float(e[k]) for e in base["per_episode"]],
+        )
+        for k in PAIRED_METRICS
+    }
+    c_arc = 0.35 * deltas["r_tension_arc"]["mean"]
+    c_resp = 0.25 * deltas["r_respite_fairness"]["mean"]
+    c_motif = 0.25 * deltas["r_motif_variety"]["mean"]
+    c_wipe = -0.30 * deltas["r_unfair_wipe"]["mean"]
+    c_close = 0.15 * deltas["r_close_call"]["mean"]
+    total_d = deltas["drama_score"]["mean"]
+    motif_share = (c_motif / total_d) if abs(total_d) > 1e-9 else 0.0
+    contributions = {
+        "delta_contrib_tension_arc": round(c_arc, 6),
+        "delta_contrib_respite_fairness": round(c_resp, 6),
+        "delta_contrib_motif_variety": round(c_motif, 6),
+        "delta_contrib_unfair_wipe": round(c_wipe, 6),
+        "delta_contrib_close_call": round(c_close, 6),
+        "sum_delta_contrib": round(c_arc + c_resp + c_motif + c_wipe + c_close, 6),
+        "delta_drama_score": round(total_d, 6),
+        "motif_variety_share_of_delta": round(motif_share, 6),
+    }
+    return deltas, contributions
 
 
 def evaluate_policy_on_schedule(
@@ -839,10 +958,12 @@ def evaluate_policy_on_schedule(
         )
         mask = info["action_mask"]
         done = False
-        low_hp_steps = 0
-        low_hp_respite = 0
-        high_hp_steps = 0
-        high_hp_respite = 0
+        danger_steps = 0
+        danger_space_steps = 0
+        danger_respite_motif_steps = 0
+        healthy_steps = 0
+        healthy_space_steps = 0
+        healthy_respite_motif_steps = 0
         outcome = info.get("outcome", "running")
         metrics = info.get("metrics", {})
         while not done:
@@ -855,16 +976,24 @@ def evaluate_policy_on_schedule(
             mask = info["action_mask"]
             parts = info.get("reward_parts", {})
             avg_hp = float(parts.get("avg_hero_hp", 1.0))
+            max_hi = float(parts.get("max_hero_intensity", 0.0))
             ovl = int(parts.get("overloaded_count", 0))
+            in_danger = bool(parts.get("is_danger", (avg_hp < 0.55) or (max_hi > 0.65) or (ovl >= 2)))
+            is_healthy = bool(parts.get("is_healthy", (avg_hp > 0.78) and (max_hi <= 0.65) and (ovl == 0)))
             in_space = parts.get("pacing_state") == "SPACE"
-            if avg_hp < 0.60 or ovl >= 2:
-                low_hp_steps += 1
+            is_respite_motif = parts.get("motif") == "respite"
+            if in_danger:
+                danger_steps += 1
                 if in_space:
-                    low_hp_respite += 1
-            elif avg_hp > 0.85 and ovl == 0:
-                high_hp_steps += 1
+                    danger_space_steps += 1
+                if is_respite_motif:
+                    danger_respite_motif_steps += 1
+            elif is_healthy:
+                healthy_steps += 1
                 if in_space:
-                    high_hp_respite += 1
+                    healthy_space_steps += 1
+                if is_respite_motif:
+                    healthy_respite_motif_steps += 1
             done = term or trunc
             outcome = info["outcome"]
             metrics = info["metrics"]
@@ -876,10 +1005,12 @@ def evaluate_policy_on_schedule(
                 "hero_strategy": item["hero_strategy"],
                 "outcome": outcome,
                 "metrics": metrics,
-                "low_hp_steps": low_hp_steps,
-                "low_hp_respite_steps": low_hp_respite,
-                "high_hp_steps": high_hp_steps,
-                "high_hp_respite_steps": high_hp_respite,
+                "danger_steps": danger_steps,
+                "danger_space_steps": danger_space_steps,
+                "danger_respite_motif_steps": danger_respite_motif_steps,
+                "healthy_steps": healthy_steps,
+                "healthy_space_steps": healthy_space_steps,
+                "healthy_respite_motif_steps": healthy_respite_motif_steps,
             }
         )
     return _aggregate_eval_records(records)
@@ -940,6 +1071,8 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
     best_critic_sd = {k: v.detach().cpu().clone() for k, v in critic.state_dict().items()}
 
     history: list[dict[str, Any]] = []
+    lr_schedule: list[dict[str, Any]] = []
+    eval_history: list[dict[str, Any]] = []
     t_start = time.time()
 
     try:
@@ -948,13 +1081,32 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
             eval_env, val_schedule, mode="baseline",
             max_steps=args.max_steps, decision_dt=args.decision_dt, hero_mode=args.hero_mode,
         )
+        eval_history.append(
+            {
+                "update": 0,
+                "label": "baseline_val",
+                "elapsed_s": round(time.time() - t_start, 2),
+                "drama_score": val_base["drama_score"]["mean"],
+                "r_tension_arc": val_base["r_tension_arc"]["mean"],
+                "r_respite_fairness": val_base["r_respite_fairness"]["mean"],
+                "r_motif_variety": val_base["r_motif_variety"]["mean"],
+                "r_close_call": val_base["r_close_call"]["mean"],
+                "unfair_wipe_rate": val_base["unfair_wipe_rate"]["mean"],
+                "motif_switches": val_base["motif_switches"]["mean"],
+                "state_switches": val_base["state_switches"]["mean"],
+                "avg_dwell_s": val_base["avg_dwell_s"]["mean"],
+                "space_blocked_waves": val_base["space_blocked_waves"]["mean"],
+            }
+        )
         print(
             f"[VAL BASELINE seeds={VAL_SEEDS[0]}..{VAL_SEEDS[-1]}] "
-            f"drama={val_base['drama_score']['mean']:.4f} "
-            f"arc={val_base['tension_arc_score']['mean']:.4f} "
-            f"resp={val_base['respite_fairness']['mean']:.4f} "
-            f"H={val_base['motif_entropy']['mean']:.4f} "
-            f"cc={val_base['close_call_rate']['mean']:.4f} "
+            f"drama={val_base['drama_score']['mean']:+.4f} "
+            f"rArc={val_base['r_tension_arc']['mean']:+.4f} "
+            f"rResp={val_base['r_respite_fairness']['mean']:+.4f} "
+            f"rMot={val_base['r_motif_variety']['mean']:+.4f} "
+            f"mSw={val_base['motif_switches']['mean']:.2f} "
+            f"dwell={val_base['avg_dwell_s']['mean']:.2f}s "
+            f"spBlk={val_base['space_blocked_waves']['mean']:.1f} "
             f"wipe={val_base['unfair_wipe_rate']['mean']:.3f}",
             flush=True,
         )
@@ -982,6 +1134,13 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
             cur_ent = args.ent_coef + (args.ent_coef_end - args.ent_coef) * frac
             for pg in optimizer.param_groups:
                 pg["lr"] = cur_lr
+            lr_schedule.append(
+                {
+                    "update": int(upd),
+                    "lr": round(float(cur_lr), 8),
+                    "ent_coef": round(float(cur_ent), 8),
+                }
+            )
 
             ep_dramas: list[float] = []
             ep_wipes: list[float] = []
@@ -1063,6 +1222,7 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
             actor.train()
             critic.train()
             pg_losses, vf_losses, ent_vals, kl_vals = [], [], [], []
+            active_fracs, actor_gns, critic_gns = [], [], []
             for _ep in range(args.ppo_epochs):
                 np.random.shuffle(indices)
                 for start in range(0, batch_size, args.minibatch_size):
@@ -1070,23 +1230,36 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
                     mb_t = torch.from_numpy(mb).long()
                     dist = actor.masked_dist(b_obs[mb_t], b_mask[mb_t])
                     new_logp = dist.log_prob(b_act[mb_t])
-                    entropy = dist.entropy().mean()
                     log_ratio = new_logp - b_old_logp[mb_t]
                     ratio = torch.exp(torch.clamp(log_ratio, -10.0, 10.0))
-                    approx_kl = ((ratio - 1.0) - log_ratio).mean()
 
                     surr1 = ratio * b_adv[mb_t]
                     surr2 = torch.clamp(ratio, 1.0 - args.clip_eps, 1.0 + args.clip_eps) * b_adv[mb_t]
-                    pg_loss = -torch.min(surr1, surr2).mean()
+                    # Compute actor loss, entropy, and KL strictly over unlocked decision steps
+                    # (>1 legal action) so dwell-locked DEFER holds do not dilute gradients/entropy.
+                    multi_valid = b_mask[mb_t].sum(dim=-1) > 1.5
+                    active_fracs.append(float(multi_valid.float().mean().item()))
+                    if multi_valid.any():
+                        pg_loss = -torch.min(surr1[multi_valid], surr2[multi_valid]).mean()
+                        entropy = dist.entropy()[multi_valid].mean()
+                        approx_kl = ((ratio[multi_valid] - 1.0) - log_ratio[multi_valid]).mean()
+                    else:
+                        pg_loss = torch.zeros((), device=device)
+                        entropy = torch.zeros((), device=device)
+                        approx_kl = torch.zeros((), device=device)
+
                     v_pred = critic(b_obs[mb_t])
                     vf_loss = 0.5 * ((v_pred - b_ret[mb_t]) ** 2).mean()
                     loss = pg_loss + args.vf_coef * vf_loss - cur_ent * entropy
 
                     optimizer.zero_grad()
                     loss.backward()
-                    nn.utils.clip_grad_norm_(
-                        list(actor.parameters()) + list(critic.parameters()),
-                        max_norm=0.5,
+                    # Independent gradient clipping for actor and critic (m2)
+                    actor_gn = float(
+                        nn.utils.clip_grad_norm_(actor.parameters(), max_norm=GRAD_CLIP_MAX_NORM).item()
+                    )
+                    critic_gn = float(
+                        nn.utils.clip_grad_norm_(critic.parameters(), max_norm=GRAD_CLIP_MAX_NORM).item()
                     )
                     optimizer.step()
 
@@ -1094,13 +1267,15 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
                     vf_losses.append(float(vf_loss.item()))
                     ent_vals.append(float(entropy.item()))
                     kl_vals.append(float(approx_kl.item()))
+                    actor_gns.append(actor_gn)
+                    critic_gns.append(critic_gn)
 
             rec: dict[str, Any] = {
                 "update": upd,
                 "env_steps": total_env_steps,
                 "elapsed_s": round(time.time() - t_start, 2),
-                "lr": round(cur_lr, 6),
-                "ent_coef": round(cur_ent, 6),
+                "lr": round(cur_lr, 8),
+                "ent_coef": round(cur_ent, 8),
                 "train_step_reward": round(float(np.mean(buf_rew)), 5),
                 "train_ep_drama": round(float(np.mean(ep_dramas)), 5) if ep_dramas else 0.0,
                 "train_ep_wipe": round(float(np.mean(ep_wipes)), 4) if ep_wipes else 0.0,
@@ -1108,6 +1283,9 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
                 "vf_loss": round(float(np.mean(vf_losses)), 5),
                 "entropy": round(float(np.mean(ent_vals)), 5),
                 "approx_kl": round(float(np.mean(kl_vals)), 5),
+                "active_decision_frac": round(float(np.mean(active_fracs)), 5),
+                "actor_grad_norm": round(float(np.mean(actor_gns)), 5),
+                "critic_grad_norm": round(float(np.mean(critic_gns)), 5),
                 "train_runtime_errors": ep_errors,
             }
 
@@ -1124,31 +1302,63 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
                 val_drama = float(val_res["drama_score"]["mean"])
                 val_wipe = float(val_res["unfair_wipe_rate"]["mean"])
                 val_score = val_drama - 0.10 * val_wipe
+                is_new_best = val_score > best_val_score
+                if is_new_best:
+                    best_val_score = val_score
+                    best_update = upd
+                    best_actor_sd = {k: v.detach().cpu().clone() for k, v in actor.state_dict().items()}
+                    best_critic_sd = {k: v.detach().cpu().clone() for k, v in critic.state_dict().items()}
                 rec["val_drama_score"] = val_drama
+                rec["val_r_tension_arc"] = val_res["r_tension_arc"]["mean"]
+                rec["val_r_respite_fairness"] = val_res["r_respite_fairness"]["mean"]
+                rec["val_r_motif_variety"] = val_res["r_motif_variety"]["mean"]
+                rec["val_r_close_call"] = val_res["r_close_call"]["mean"]
                 rec["val_tension_arc_score"] = val_res["tension_arc_score"]["mean"]
                 rec["val_respite_fairness"] = val_res["respite_fairness"]["mean"]
                 rec["val_motif_entropy"] = val_res["motif_entropy"]["mean"]
                 rec["val_close_call_rate"] = val_res["close_call_rate"]["mean"]
                 rec["val_unfair_wipe_rate"] = val_wipe
-                if val_score > best_val_score:
-                    best_val_score = val_score
-                    best_update = upd
-                    best_actor_sd = {k: v.detach().cpu().clone() for k, v in actor.state_dict().items()}
-                    best_critic_sd = {k: v.detach().cpu().clone() for k, v in critic.state_dict().items()}
+                rec["val_motif_switches"] = val_res["motif_switches"]["mean"]
+                rec["val_state_switches"] = val_res["state_switches"]["mean"]
+                rec["val_avg_dwell_s"] = val_res["avg_dwell_s"]["mean"]
+                eval_history.append(
+                    {
+                        "update": int(upd),
+                        "label": "ppo_val",
+                        "elapsed_s": rec["elapsed_s"],
+                        "drama_score": val_drama,
+                        "val_score": round(val_score, 6),
+                        "is_best": bool(is_new_best),
+                        "r_tension_arc": val_res["r_tension_arc"]["mean"],
+                        "r_respite_fairness": val_res["r_respite_fairness"]["mean"],
+                        "r_motif_variety": val_res["r_motif_variety"]["mean"],
+                        "r_close_call": val_res["r_close_call"]["mean"],
+                        "unfair_wipe_rate": val_wipe,
+                        "motif_switches": val_res["motif_switches"]["mean"],
+                        "state_switches": val_res["state_switches"]["mean"],
+                        "avg_dwell_s": val_res["avg_dwell_s"]["mean"],
+                        "fast_motif_switches": val_res["fast_motif_switches"]["mean"],
+                        "space_blocked_waves": val_res["space_blocked_waves"]["mean"],
+                        "action_distribution": val_res["action_distribution"],
+                    }
+                )
                 print(
                     f"[UPD {upd:02d}/{args.updates}] {rec['elapsed_s']:5.1f}s "
                     f"r={rec['train_step_reward']:+.3f} ent={rec['entropy']:.3f} kl={rec['approx_kl']:.4f} "
-                    f"| VAL drama={val_drama:+.4f} arc={val_res['tension_arc_score']['mean']:.3f} "
-                    f"resp={val_res['respite_fairness']['mean']:.3f} H={val_res['motif_entropy']['mean']:.3f} "
-                    f"cc={val_res['close_call_rate']['mean']:.3f} wipe={val_wipe:.2f} "
-                    f"(best@{best_update}={best_val_score:+.4f})",
+                    f"gn=({rec['actor_grad_norm']:.2f},{rec['critic_grad_norm']:.2f}) "
+                    f"| VAL drama={val_drama:+.4f} rArc={val_res['r_tension_arc']['mean']:+.3f} "
+                    f"rResp={val_res['r_respite_fairness']['mean']:+.3f} rMot={val_res['r_motif_variety']['mean']:+.3f} "
+                    f"mSw={val_res['motif_switches']['mean']:.2f} dwell={val_res['avg_dwell_s']['mean']:.2f}s "
+                    f"wipe={val_wipe:.2f} (best@{best_update}={best_val_score:+.4f})",
                     flush=True,
                 )
-            elif upd % 2 == 0:
+            elif upd % 5 == 0:
                 print(
                     f"[UPD {upd:02d}/{args.updates}] {rec['elapsed_s']:5.1f}s "
                     f"r={rec['train_step_reward']:+.3f} ep_drama={rec['train_ep_drama']:+.3f} "
-                    f"pg={rec['pg_loss']:+.4f} vf={rec['vf_loss']:.4f} ent={rec['entropy']:.3f} kl={rec['approx_kl']:.4f}",
+                    f"pg={rec['pg_loss']:+.4f} vf={rec['vf_loss']:.4f} ent={rec['entropy']:.3f} "
+                    f"kl={rec['approx_kl']:.4f} af={rec['active_decision_frac']:.2f} "
+                    f"gn=({rec['actor_grad_norm']:.2f},{rec['critic_grad_norm']:.2f})",
                     flush=True,
                 )
 
@@ -1161,7 +1371,8 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
         critic.load_state_dict(best_critic_sd)
         torch.save(
             {
-                "algorithm": "PPO_MASKED_DIRECTOR",
+                "algorithm": "PPO_MASKED_DIRECTOR_V2",
+                "version": "v2_dwell_gated",
                 "obs_dim": OBS_DIM,
                 "act_dim": ACT_DIM,
                 "hidden": [HIDDEN_DIM, HIDDEN_DIM],
@@ -1170,6 +1381,9 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
                 "best_update": int(best_update),
                 "best_val_score": float(best_val_score),
                 "total_env_steps": int(total_env_steps),
+                "min_state_dwell_s": float(MIN_STATE_DWELL_S),
+                "separate_grad_clip": True,
+                "grad_clip_max_norm": float(GRAD_CLIP_MAX_NORM),
                 "gamma": float(args.gamma),
                 "gae_lambda": float(args.gae_lambda),
                 "clip_eps": float(args.clip_eps),
@@ -1181,13 +1395,17 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
 
         # Export best actor to zero-dependency pure Lua
         export_meta = {
-            "algorithm": "PPO_MASKED_DIRECTOR",
+            "algorithm": "PPO_MASKED_DIRECTOR_V2",
+            "version": "v2_dwell_gated",
             "seed": int(args.seed),
             "updates": int(args.updates),
             "best_update": int(best_update),
             "best_val_score": round(float(best_val_score), 6),
             "total_env_steps": int(total_env_steps),
             "decision_dt": float(args.decision_dt),
+            "min_state_dwell_s": float(MIN_STATE_DWELL_S),
+            "separate_grad_clip": True,
+            "grad_clip_max_norm": float(GRAD_CLIP_MAX_NORM),
             "max_steps": int(args.max_steps),
             "gamma": float(args.gamma),
             "gae_lambda": float(args.gae_lambda),
@@ -1229,40 +1447,18 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
             max_steps=args.max_steps, decision_dt=args.decision_dt, hero_mode=args.hero_mode,
         )
 
-        paired_metrics = (
-            "drama_score",
-            "episode_return",
-            "tension_arc_score",
-            "respite_fairness",
-            "motif_entropy",
-            "close_call_rate",
-            "unfair_wipe_rate",
-            "hero_deaths",
-            "enemy_kills",
-        )
-        deltas_lua_vs_base = {
-            k: _paired_delta_se(
-                [e[k] for e in test_lua["per_episode"]],
-                [e[k] for e in test_baseline["per_episode"]],
-            )
-            for k in paired_metrics
-        }
-        deltas_py_vs_base = {
-            k: _paired_delta_se(
-                [e[k] for e in test_py["per_episode"]],
-                [e[k] for e in test_baseline["per_episode"]],
-            )
-            for k in paired_metrics
-        }
+        deltas_lua_vs_base, contribs_lua_vs_base = _compute_paired_comparison(test_lua, test_baseline)
+        deltas_py_vs_base, contribs_py_vs_base = _compute_paired_comparison(test_py, test_baseline)
         py_lua_drama_diff = max(
             abs(a["drama_score"] - b["drama_score"])
             for a, b in zip(test_py["per_episode"], test_lua["per_episode"])
         )
 
         report: dict[str, Any] = {
-            "track": "6A-1_ai_director_ppo",
+            "track": "6A-1_ai_director_ppo_v2",
             "contract": "simulation/docs/STAGE6_CONTRACT.md",
-            "algorithm": "PPO_MASKED_DIRECTOR",
+            "algorithm": "PPO_MASKED_DIRECTOR_V2",
+            "version": "v2_dwell_gated",
             "architecture": {"obs_dim": OBS_DIM, "hidden": [HIDDEN_DIM, HIDDEN_DIM], "act_dim": ACT_DIM, "activation": "tanh"},
             "seed": int(args.seed),
             "hyperparams": {
@@ -1271,10 +1467,14 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
                 "steps_per_update": int(args.steps_per_update),
                 "total_env_steps": int(total_env_steps),
                 "decision_dt": float(args.decision_dt),
+                "min_state_dwell_s": float(MIN_STATE_DWELL_S),
                 "max_steps": int(args.max_steps),
                 "gamma": float(args.gamma),
                 "gae_lambda": float(args.gae_lambda),
                 "clip_eps": float(args.clip_eps),
+                "separate_grad_clip": True,
+                "grad_clip_max_norm": float(GRAD_CLIP_MAX_NORM),
+                "masked_active_step_actor_loss": True,
                 "lr_start": float(args.lr),
                 "lr_end": float(args.lr_end),
                 "ent_coef_start": float(args.ent_coef),
@@ -1307,7 +1507,11 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
                 "trained_director_lua": test_lua,
                 "paired_delta_lua_vs_baseline": deltas_lua_vs_base,
                 "paired_delta_py_vs_baseline": deltas_py_vs_base,
+                "delta_contributions_lua_vs_baseline": contribs_lua_vs_base,
+                "delta_contributions_py_vs_baseline": contribs_py_vs_base,
             },
+            "lr_schedule": lr_schedule,
+            "eval_history": eval_history,
             "training_history": history,
         }
 
@@ -1317,25 +1521,33 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
         metrics_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
         print(
-            f"[DONE] Saved metrics -> {metrics_path}\n"
+            f"[DONE] Saved metrics -> {metrics_path} (wall={report['training_wall_s']:.1f}s)\n"
             f"  UNSEEN BASELINE : drama={test_baseline['drama_score']['mean']:+.4f} +- {test_baseline['drama_score']['se']:.4f} | "
-            f"arc={test_baseline['tension_arc_score']['mean']:.4f} | resp={test_baseline['respite_fairness']['mean']:.4f} | "
-            f"H={test_baseline['motif_entropy']['mean']:.4f} | cc={test_baseline['close_call_rate']['mean']:.4f} | "
-            f"wipe={test_baseline['unfair_wipe_rate']['mean']:.3f} | err={test_baseline['runtime_errors']} | cap={test_baseline['cap_violations']}\n"
+            f"rArc={test_baseline['r_tension_arc']['mean']:+.4f} | rResp={test_baseline['r_respite_fairness']['mean']:+.4f} | "
+            f"rMot={test_baseline['r_motif_variety']['mean']:+.4f} | mSw={test_baseline['motif_switches']['mean']:.2f} | "
+            f"sSw={test_baseline['state_switches']['mean']:.2f} | dwell={test_baseline['avg_dwell_s']['mean']:.2f}s | "
+            f"spBlk={test_baseline['space_blocked_waves']['mean']:.1f} | wipe={test_baseline['unfair_wipe_rate']['mean']:.3f} | "
+            f"err={test_baseline['runtime_errors']} | cap={test_baseline['cap_violations']}\n"
             f"  UNSEEN PPO (PY) : drama={test_py['drama_score']['mean']:+.4f} +- {test_py['drama_score']['se']:.4f} | "
-            f"arc={test_py['tension_arc_score']['mean']:.4f} | resp={test_py['respite_fairness']['mean']:.4f} | "
-            f"H={test_py['motif_entropy']['mean']:.4f} | cc={test_py['close_call_rate']['mean']:.4f} | "
-            f"wipe={test_py['unfair_wipe_rate']['mean']:.3f} | err={test_py['runtime_errors']} | cap={test_py['cap_violations']}\n"
+            f"rArc={test_py['r_tension_arc']['mean']:+.4f} | rResp={test_py['r_respite_fairness']['mean']:+.4f} | "
+            f"rMot={test_py['r_motif_variety']['mean']:+.4f} | mSw={test_py['motif_switches']['mean']:.2f} | "
+            f"sSw={test_py['state_switches']['mean']:.2f} | dwell={test_py['avg_dwell_s']['mean']:.2f}s | "
+            f"spBlk={test_py['space_blocked_waves']['mean']:.1f} | wipe={test_py['unfair_wipe_rate']['mean']:.3f} | "
+            f"err={test_py['runtime_errors']} | cap={test_py['cap_violations']}\n"
             f"  UNSEEN PPO (LUA): drama={test_lua['drama_score']['mean']:+.4f} +- {test_lua['drama_score']['se']:.4f} | "
-            f"arc={test_lua['tension_arc_score']['mean']:.4f} | resp={test_lua['respite_fairness']['mean']:.4f} | "
-            f"H={test_lua['motif_entropy']['mean']:.4f} | cc={test_lua['close_call_rate']['mean']:.4f} | "
-            f"wipe={test_lua['unfair_wipe_rate']['mean']:.3f} | err={test_lua['runtime_errors']} | cap={test_lua['cap_violations']} | "
-            f"loads={test_lua['policy_load_count_max']}\n"
+            f"rArc={test_lua['r_tension_arc']['mean']:+.4f} | rResp={test_lua['r_respite_fairness']['mean']:+.4f} | "
+            f"rMot={test_lua['r_motif_variety']['mean']:+.4f} | mSw={test_lua['motif_switches']['mean']:.2f} | "
+            f"sSw={test_lua['state_switches']['mean']:.2f} | dwell={test_lua['avg_dwell_s']['mean']:.2f}s | "
+            f"spBlk={test_lua['space_blocked_waves']['mean']:.1f} | wipe={test_lua['unfair_wipe_rate']['mean']:.3f} | "
+            f"err={test_lua['runtime_errors']} | cap={test_lua['cap_violations']} | loads={test_lua['policy_load_count_max']}\n"
             f"  PAIRED DELTA (LUA-BASE): drama={deltas_lua_vs_base['drama_score']['mean']:+.4f} +- {deltas_lua_vs_base['drama_score']['se']:.4f}, "
-            f"arc={deltas_lua_vs_base['tension_arc_score']['mean']:+.4f}, "
-            f"resp={deltas_lua_vs_base['respite_fairness']['mean']:+.4f}, "
-            f"H={deltas_lua_vs_base['motif_entropy']['mean']:+.4f}, "
-            f"cc={deltas_lua_vs_base['close_call_rate']['mean']:+.4f}, "
+            f"rArc={deltas_lua_vs_base['r_tension_arc']['mean']:+.4f} ({contribs_lua_vs_base['delta_contrib_tension_arc']:+.4f}), "
+            f"rResp={deltas_lua_vs_base['r_respite_fairness']['mean']:+.4f} ({contribs_lua_vs_base['delta_contrib_respite_fairness']:+.4f}), "
+            f"rMot={deltas_lua_vs_base['r_motif_variety']['mean']:+.4f} ({contribs_lua_vs_base['delta_contrib_motif_variety']:+.4f}, "
+            f"share={contribs_lua_vs_base['motif_variety_share_of_delta']*100:.1f}%), "
+            f"rClose={deltas_lua_vs_base['r_close_call']['mean']:+.4f}, "
+            f"mSw={deltas_lua_vs_base['motif_switches']['mean']:+.2f}, "
+            f"sSw={deltas_lua_vs_base['state_switches']['mean']:+.2f}, "
             f"wipe={deltas_lua_vs_base['unfair_wipe_rate']['mean']:+.4f} | "
             f"py_vs_lua_max_drama_diff={py_lua_drama_diff:.6f}",
             flush=True,
@@ -1349,7 +1561,7 @@ def train_ppo(args: argparse.Namespace) -> dict[str, Any]:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Train AI Director Dramaturgy & Pacing PPO (Track 6A-1)")
     p.add_argument("--seed", type=int, default=601)
-    p.add_argument("--updates", type=int, default=40)
+    p.add_argument("--updates", type=int, default=50)
     p.add_argument("--num-workers", type=int, default=6)
     p.add_argument("--steps-per-update", type=int, default=66)
     p.add_argument("--max-steps", type=int, default=MAX_STEPS_DEFAULT)
@@ -1419,39 +1631,17 @@ def eval_only(args: argparse.Namespace) -> dict[str, Any]:
     finally:
         eval_env.close()
 
-    paired_metrics = (
-        "drama_score",
-        "episode_return",
-        "tension_arc_score",
-        "respite_fairness",
-        "motif_entropy",
-        "close_call_rate",
-        "unfair_wipe_rate",
-        "hero_deaths",
-        "enemy_kills",
-    )
-    deltas_lua_vs_base = {
-        k: _paired_delta_se(
-            [e[k] for e in test_lua["per_episode"]],
-            [e[k] for e in test_baseline["per_episode"]],
-        )
-        for k in paired_metrics
-    }
-    deltas_py_vs_base = {
-        k: _paired_delta_se(
-            [e[k] for e in test_py["per_episode"]],
-            [e[k] for e in test_baseline["per_episode"]],
-        )
-        for k in paired_metrics
-    }
+    deltas_lua_vs_base, contribs_lua_vs_base = _compute_paired_comparison(test_lua, test_baseline)
+    deltas_py_vs_base, contribs_py_vs_base = _compute_paired_comparison(test_py, test_baseline)
     py_lua_drama_diff = max(
         abs(a["drama_score"] - b["drama_score"])
         for a, b in zip(test_py["per_episode"], test_lua["per_episode"])
     )
     report: dict[str, Any] = {
-        "track": "6A-1_ai_director_ppo",
+        "track": "6A-1_ai_director_ppo_v2",
         "contract": "simulation/docs/STAGE6_CONTRACT.md",
-        "algorithm": str(ckpt.get("algorithm", "PPO_MASKED_DIRECTOR")),
+        "algorithm": str(ckpt.get("algorithm", "PPO_MASKED_DIRECTOR_V2")),
+        "version": "v2_dwell_gated",
         "architecture": {"obs_dim": OBS_DIM, "hidden": [HIDDEN_DIM, HIDDEN_DIM], "act_dim": ACT_DIM, "activation": "tanh"},
         "seed": int(ckpt.get("seed", args.seed)),
         "hyperparams": {
@@ -1460,10 +1650,13 @@ def eval_only(args: argparse.Namespace) -> dict[str, Any]:
             "steps_per_update": int(args.steps_per_update),
             "total_env_steps": int(ckpt.get("total_env_steps", 0)),
             "decision_dt": float(args.decision_dt),
+            "min_state_dwell_s": float(MIN_STATE_DWELL_S),
             "max_steps": int(args.max_steps),
             "gamma": float(ckpt.get("gamma", args.gamma)),
             "gae_lambda": float(ckpt.get("gae_lambda", args.gae_lambda)),
             "clip_eps": float(ckpt.get("clip_eps", args.clip_eps)),
+            "separate_grad_clip": True,
+            "grad_clip_max_norm": float(GRAD_CLIP_MAX_NORM),
             "hero_mode": str(args.hero_mode),
         },
         "best_update": int(ckpt.get("best_update", 0)),
@@ -1488,6 +1681,8 @@ def eval_only(args: argparse.Namespace) -> dict[str, Any]:
             "trained_director_lua": test_lua,
             "paired_delta_lua_vs_baseline": deltas_lua_vs_base,
             "paired_delta_py_vs_baseline": deltas_py_vs_base,
+            "delta_contributions_lua_vs_baseline": contribs_lua_vs_base,
+            "delta_contributions_py_vs_baseline": contribs_py_vs_base,
         },
     }
     _assert_finite(report)
@@ -1497,23 +1692,30 @@ def eval_only(args: argparse.Namespace) -> dict[str, Any]:
     print(
         f"[DONE] Saved metrics -> {metrics_path}\n"
         f"  UNSEEN BASELINE : drama={test_baseline['drama_score']['mean']:+.4f} +- {test_baseline['drama_score']['se']:.4f} | "
-        f"arc={test_baseline['tension_arc_score']['mean']:.4f} | resp={test_baseline['respite_fairness']['mean']:.4f} | "
-        f"H={test_baseline['motif_entropy']['mean']:.4f} | cc={test_baseline['close_call_rate']['mean']:.4f} | "
-        f"wipe={test_baseline['unfair_wipe_rate']['mean']:.3f} | err={test_baseline['runtime_errors']} | cap={test_baseline['cap_violations']}\n"
+        f"rArc={test_baseline['r_tension_arc']['mean']:+.4f} | rResp={test_baseline['r_respite_fairness']['mean']:+.4f} | "
+        f"rMot={test_baseline['r_motif_variety']['mean']:+.4f} | mSw={test_baseline['motif_switches']['mean']:.2f} | "
+        f"sSw={test_baseline['state_switches']['mean']:.2f} | dwell={test_baseline['avg_dwell_s']['mean']:.2f}s | "
+        f"spBlk={test_baseline['space_blocked_waves']['mean']:.1f} | wipe={test_baseline['unfair_wipe_rate']['mean']:.3f} | "
+        f"err={test_baseline['runtime_errors']} | cap={test_baseline['cap_violations']}\n"
         f"  UNSEEN PPO (PY) : drama={test_py['drama_score']['mean']:+.4f} +- {test_py['drama_score']['se']:.4f} | "
-        f"arc={test_py['tension_arc_score']['mean']:.4f} | resp={test_py['respite_fairness']['mean']:.4f} | "
-        f"H={test_py['motif_entropy']['mean']:.4f} | cc={test_py['close_call_rate']['mean']:.4f} | "
-        f"wipe={test_py['unfair_wipe_rate']['mean']:.3f} | err={test_py['runtime_errors']} | cap={test_py['cap_violations']}\n"
+        f"rArc={test_py['r_tension_arc']['mean']:+.4f} | rResp={test_py['r_respite_fairness']['mean']:+.4f} | "
+        f"rMot={test_py['r_motif_variety']['mean']:+.4f} | mSw={test_py['motif_switches']['mean']:.2f} | "
+        f"sSw={test_py['state_switches']['mean']:.2f} | dwell={test_py['avg_dwell_s']['mean']:.2f}s | "
+        f"spBlk={test_py['space_blocked_waves']['mean']:.1f} | wipe={test_py['unfair_wipe_rate']['mean']:.3f} | "
+        f"err={test_py['runtime_errors']} | cap={test_py['cap_violations']}\n"
         f"  UNSEEN PPO (LUA): drama={test_lua['drama_score']['mean']:+.4f} +- {test_lua['drama_score']['se']:.4f} | "
-        f"arc={test_lua['tension_arc_score']['mean']:.4f} | resp={test_lua['respite_fairness']['mean']:.4f} | "
-        f"H={test_lua['motif_entropy']['mean']:.4f} | cc={test_lua['close_call_rate']['mean']:.4f} | "
-        f"wipe={test_lua['unfair_wipe_rate']['mean']:.3f} | err={test_lua['runtime_errors']} | cap={test_lua['cap_violations']} | "
-        f"loads={test_lua['policy_load_count_max']}\n"
+        f"rArc={test_lua['r_tension_arc']['mean']:+.4f} | rResp={test_lua['r_respite_fairness']['mean']:+.4f} | "
+        f"rMot={test_lua['r_motif_variety']['mean']:+.4f} | mSw={test_lua['motif_switches']['mean']:.2f} | "
+        f"sSw={test_lua['state_switches']['mean']:.2f} | dwell={test_lua['avg_dwell_s']['mean']:.2f}s | "
+        f"spBlk={test_lua['space_blocked_waves']['mean']:.1f} | wipe={test_lua['unfair_wipe_rate']['mean']:.3f} | "
+        f"err={test_lua['runtime_errors']} | cap={test_lua['cap_violations']} | loads={test_lua['policy_load_count_max']}\n"
         f"  PAIRED DELTA (LUA-BASE): drama={deltas_lua_vs_base['drama_score']['mean']:+.4f} +- {deltas_lua_vs_base['drama_score']['se']:.4f}, "
-        f"arc={deltas_lua_vs_base['tension_arc_score']['mean']:+.4f}, "
-        f"resp={deltas_lua_vs_base['respite_fairness']['mean']:+.4f}, "
-        f"H={deltas_lua_vs_base['motif_entropy']['mean']:+.4f}, "
-        f"cc={deltas_lua_vs_base['close_call_rate']['mean']:+.4f}, "
+        f"rArc={deltas_lua_vs_base['r_tension_arc']['mean']:+.4f} ({contribs_lua_vs_base['delta_contrib_tension_arc']:+.4f}), "
+        f"rResp={deltas_lua_vs_base['r_respite_fairness']['mean']:+.4f} ({contribs_lua_vs_base['delta_contrib_respite_fairness']:+.4f}), "
+        f"rMot={deltas_lua_vs_base['r_motif_variety']['mean']:+.4f} ({contribs_lua_vs_base['delta_contrib_motif_variety']:+.4f}, "
+        f"share={contribs_lua_vs_base['motif_variety_share_of_delta']*100:.1f}%), "
+        f"mSw={deltas_lua_vs_base['motif_switches']['mean']:+.2f}, "
+        f"sSw={deltas_lua_vs_base['state_switches']['mean']:+.2f}, "
         f"wipe={deltas_lua_vs_base['unfair_wipe_rate']['mean']:+.4f} | "
         f"py_vs_lua_max_drama_diff={py_lua_drama_diff:.6f}",
         flush=True,
