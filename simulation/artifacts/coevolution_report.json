@@ -1,0 +1,986 @@
+{
+  "train_gen2_horde": {
+    "wall_time_s": 41.946,
+    "total_transitions": 47324,
+    "checkpoint": "E:\\Projects\\tempdoner\\.worktrees\\wc-simulation\\simulation\\artifacts\\horde_policy_gen2_checkpoint.pt",
+    "lua_policy": "E:\\Projects\\tempdoner\\.worktrees\\wc-simulation\\simulation\\lua\\exported_horde_policy_gen2.lua",
+    "parity": {
+      "num_samples": 200,
+      "seed": 12345,
+      "atol": 1e-05,
+      "max_abs_diff": 1.5501553498609155e-06,
+      "mean_abs_diff": 1.4584948318488715e-07,
+      "argmax_matches": 200,
+      "argmax_agreement": 1.0,
+      "passed": true
+    },
+    "history": [
+      {
+        "update": 1,
+        "transitions": 3420,
+        "entropy": 1.471431342618806,
+        "explained_var": 0.42648135700214673,
+        "completed_episodes": 0,
+        "mean_step_reward": null,
+        "hazard_exposure_rate": null
+      },
+      {
+        "update": 2,
+        "transitions": 3510,
+        "entropy": 1.4975069612264633,
+        "explained_var": 0.3416562012083362,
+        "completed_episodes": 5,
+        "mean_step_reward": 0.3968045659842633,
+        "hazard_exposure_rate": 0.18975302
+      },
+      {
+        "update": 3,
+        "transitions": 3407,
+        "entropy": 1.467598170042038,
+        "explained_var": 0.3221443592934573,
+        "completed_episodes": 3,
+        "mean_step_reward": 0.29135281542737873,
+        "hazard_exposure_rate": 0.044362366666666674
+      },
+      {
+        "update": 4,
+        "transitions": 2284,
+        "entropy": 1.462835258907742,
+        "explained_var": 0.433301855576984,
+        "completed_episodes": 5,
+        "mean_step_reward": 0.38356830833545896,
+        "hazard_exposure_rate": 0.14030234400000002
+      },
+      {
+        "update": 5,
+        "transitions": 3403,
+        "entropy": 1.4731737950018473,
+        "explained_var": 0.43679020846858396,
+        "completed_episodes": 2,
+        "mean_step_reward": 0.38245515666004903,
+        "hazard_exposure_rate": 0.06337885
+      },
+      {
+        "update": 6,
+        "transitions": 3565,
+        "entropy": 1.4866523146629333,
+        "explained_var": 0.39619116283484035,
+        "completed_episodes": 5,
+        "mean_step_reward": 0.3622747153003398,
+        "hazard_exposure_rate": 0.19308277999999998
+      },
+      {
+        "update": 7,
+        "transitions": 3521,
+        "entropy": 1.4735220053366251,
+        "explained_var": 0.35200488304929956,
+        "completed_episodes": 4,
+        "mean_step_reward": 0.33550238281321526,
+        "hazard_exposure_rate": 0.1952866825
+      },
+      {
+        "update": 8,
+        "transitions": 3110,
+        "entropy": 1.4349653056034675,
+        "explained_var": 0.4354585923983516,
+        "completed_episodes": 5,
+        "mean_step_reward": 0.32586614030990413,
+        "hazard_exposure_rate": 0.10183561999999999
+      },
+      {
+        "update": 9,
+        "transitions": 3613,
+        "entropy": 1.379195652405421,
+        "explained_var": 0.44466489090033334,
+        "completed_episodes": 2,
+        "mean_step_reward": 0.36860136585894426,
+        "hazard_exposure_rate": 0.13695174999999998
+      },
+      {
+        "update": 10,
+        "transitions": 3354,
+        "entropy": 1.3380193135568075,
+        "explained_var": 0.5550340155756942,
+        "completed_episodes": 5,
+        "mean_step_reward": 0.4020325119572581,
+        "hazard_exposure_rate": 0.11116466
+      },
+      {
+        "update": 11,
+        "transitions": 3349,
+        "entropy": 1.4010098831994193,
+        "explained_var": 0.5483436683535381,
+        "completed_episodes": 4,
+        "mean_step_reward": 0.28278004081069225,
+        "hazard_exposure_rate": 0.138103875
+      },
+      {
+        "update": 12,
+        "transitions": 2996,
+        "entropy": 1.4103985875844955,
+        "explained_var": 0.41598556558050137,
+        "completed_episodes": 3,
+        "mean_step_reward": 0.38601004359112556,
+        "hazard_exposure_rate": 0.28258253333333333
+      },
+      {
+        "update": 13,
+        "transitions": 2566,
+        "entropy": 1.4142204387621446,
+        "explained_var": 0.4500095494556733,
+        "completed_episodes": 3,
+        "mean_step_reward": 0.39801863731306497,
+        "hazard_exposure_rate": 0.06281596666666667
+      },
+      {
+        "update": 14,
+        "transitions": 2674,
+        "entropy": 1.424352158199657,
+        "explained_var": 0.4937611064768933,
+        "completed_episodes": 4,
+        "mean_step_reward": 0.378470286607579,
+        "hazard_exposure_rate": 0.054988675
+      },
+      {
+        "update": 15,
+        "transitions": 2552,
+        "entropy": 1.4371513038873673,
+        "explained_var": 0.3838068557685038,
+        "completed_episodes": 5,
+        "mean_step_reward": 0.4084183585618753,
+        "hazard_exposure_rate": 0.12739476
+      }
+    ]
+  },
+  "unseen_seeds": [
+    5200,
+    5201,
+    5202,
+    5203,
+    5204,
+    5205,
+    5206,
+    5207
+  ],
+  "note": "Sim physics perturbation (0.8s cadence + turn/speed/windup jitter) is L2 simulation robustness, NOT live Source 2 L3 transfer verification.",
+  "step_sync_behavioral_parity": {
+    "seed": 5201,
+    "external_step_sync": {
+      "steps": 165,
+      "replay_hash": "1a1cf6f9b4a74550",
+      "mean_reward": 0.310366,
+      "total_reward": 299.503,
+      "decisions": 965,
+      "baseline_fallbacks": 15
+    },
+    "lua_step_sync": {
+      "steps": 165,
+      "replay_hash": "1a1cf6f9b4a74550",
+      "mean_reward": 0.310366,
+      "total_reward": 299.503,
+      "decisions": 965,
+      "baseline_fallbacks": 15,
+      "policy_load_count": 1
+    },
+    "lua_live_decide": {
+      "steps": 165,
+      "mean_reward": 0.307432,
+      "total_reward": 473.752,
+      "decisions": 1541,
+      "baseline_fallbacks": 0,
+      "policy_load_count": 1
+    },
+    "step_sync_mean_reward_diff": 0.0,
+    "step_sync_total_reward_diff": 0.0,
+    "horde_cases": [
+      {
+        "seed": 5201,
+        "scenario": "trolls",
+        "team_preset": "v1_classic",
+        "gift_mode": "all4",
+        "external_hash": "1a1cf6f9b4a74550",
+        "lua_hash": "1a1cf6f9b4a74550",
+        "hash_match": true,
+        "mean_reward_diff": 0.0,
+        "total_reward_diff": 0.0,
+        "decisions": 965,
+        "exact_match": true
+      },
+      {
+        "seed": 5202,
+        "scenario": "trolls",
+        "team_preset": "v2_core",
+        "gift_mode": "draft",
+        "external_hash": "7c5aafd089cdcac4",
+        "lua_hash": "7c5aafd089cdcac4",
+        "hash_match": true,
+        "mean_reward_diff": 0.0,
+        "total_reward_diff": 0.0,
+        "decisions": 2033,
+        "exact_match": true
+      },
+      {
+        "seed": 5203,
+        "scenario": "forest",
+        "team_preset": "v2_core",
+        "gift_mode": "draft",
+        "external_hash": "3db07fcb12790a8f",
+        "lua_hash": "3db07fcb12790a8f",
+        "hash_match": true,
+        "mean_reward_diff": 0.0,
+        "total_reward_diff": 0.0,
+        "decisions": 1263,
+        "exact_match": true
+      }
+    ],
+    "hero_step_sync": {
+      "seed": 5201,
+      "scenario": "trolls",
+      "team_preset": "v2_core",
+      "gift_mode": "draft",
+      "external_hash": "f11b429cb3782257",
+      "lua_hash": "f11b429cb3782257",
+      "hash_match": true,
+      "mean_reward_diff": 0.0,
+      "decisions": 660,
+      "policy_load_count": 1,
+      "exact_match": true
+    },
+    "exact_behavioral_parity": true
+  },
+  "hero_evaluation": {
+    "scripted_heroes": {
+      "n_episodes": 40,
+      "mean_reward": {
+        "n": 40,
+        "mean": 0.07331523525,
+        "std": 0.0856952863653204,
+        "se": 0.013549614482739229
+      },
+      "victory_rate": {
+        "n": 40,
+        "mean": 0.2,
+        "std": 0.40509574683346666,
+        "se": 0.06405126152203486
+      },
+      "hero_deaths": {
+        "n": 40,
+        "mean": 1.2,
+        "std": 1.4710889042143456,
+        "se": 0.23259957889593028
+      },
+      "hazard_dodge_rate": {
+        "n": 40,
+        "mean": 0.07077236875000001,
+        "std": 0.08262475477873828,
+        "se": 0.01306412081068473
+      },
+      "hazard_exposure_rate": {
+        "n": 40,
+        "mean": 0.17951672999999999,
+        "std": 0.21272689043372042,
+        "se": 0.033635074666782026
+      },
+      "ability_casts": {
+        "n": 40,
+        "mean": 27.375,
+        "std": 9.150276722731618,
+        "se": 1.4467857832326463
+      },
+      "ally_heals_or_peels": {
+        "n": 40,
+        "mean": 3.2,
+        "std": 3.797435031769842,
+        "se": 0.6004271983453285
+      },
+      "action_distribution": {
+        "0": 0.0,
+        "1": 0.0,
+        "2": 0.0,
+        "3": 0.0,
+        "4": 0.0,
+        "5": 0.0,
+        "6": 0.0,
+        "7": 0.0,
+        "8": 0.0,
+        "9": 0.0
+      },
+      "runtime_errors": 0
+    },
+    "trained_heroes_lua": {
+      "n_episodes": 40,
+      "mean_reward": {
+        "n": 40,
+        "mean": 0.0955583265,
+        "std": 0.0472353339836131,
+        "se": 0.007468562071348598
+      },
+      "victory_rate": {
+        "n": 40,
+        "mean": 0.225,
+        "std": 0.42290206176626033,
+        "se": 0.06686668711812965
+      },
+      "hero_deaths": {
+        "n": 40,
+        "mean": 0.85,
+        "std": 1.2100010595460502,
+        "se": 0.19131796596912717
+      },
+      "hazard_dodge_rate": {
+        "n": 40,
+        "mean": 0.061610075,
+        "std": 0.06449790158408586,
+        "se": 0.010198013665354671
+      },
+      "hazard_exposure_rate": {
+        "n": 40,
+        "mean": 0.15042582499999999,
+        "std": 0.08132056976679251,
+        "se": 0.012857911054284603
+      },
+      "ability_casts": {
+        "n": 40,
+        "mean": 51.475,
+        "std": 16.574598266392695,
+        "se": 2.6206740912039583
+      },
+      "ally_heals_or_peels": {
+        "n": 40,
+        "mean": 349.5,
+        "std": 195.5026394995271,
+        "se": 30.911681469665336
+      },
+      "action_distribution": {
+        "0": 0.338,
+        "1": 0.0,
+        "2": 0.0118,
+        "3": 0.0024,
+        "4": 0.0261,
+        "5": 0.0002,
+        "6": 0.2543,
+        "7": 0.3137,
+        "8": 0.0531,
+        "9": 0.0003
+      },
+      "runtime_errors": 0
+    },
+    "mixed_2bot_2scripted": {
+      "n_episodes": 40,
+      "mean_reward": {
+        "n": 40,
+        "mean": 0.1208296475,
+        "std": 0.060147601549078084,
+        "se": 0.00951017083456793
+      },
+      "victory_rate": {
+        "n": 40,
+        "mean": 0.225,
+        "std": 0.42290206176626033,
+        "se": 0.06686668711812965
+      },
+      "hero_deaths": {
+        "n": 40,
+        "mean": 1.4,
+        "std": 1.5980757659905096,
+        "se": 0.25267796470241294
+      },
+      "hazard_dodge_rate": {
+        "n": 40,
+        "mean": 0.052981630999999994,
+        "std": 0.04922286842641089,
+        "se": 0.00778281885971233
+      },
+      "hazard_exposure_rate": {
+        "n": 40,
+        "mean": 0.141218855,
+        "std": 0.10014761163150801,
+        "se": 0.015834727749076835
+      },
+      "ability_casts": {
+        "n": 40,
+        "mean": 40.675,
+        "std": 15.694826029700492,
+        "se": 2.481569886697552
+      },
+      "ally_heals_or_peels": {
+        "n": 40,
+        "mean": 188.675,
+        "std": 136.03325149690613,
+        "se": 21.50874561243665
+      },
+      "action_distribution": {
+        "0": 0.407,
+        "1": 0.0,
+        "2": 0.007,
+        "3": 0.003,
+        "4": 0.0135,
+        "5": 0.0,
+        "6": 0.2455,
+        "7": 0.268,
+        "8": 0.0554,
+        "9": 0.0006
+      },
+      "runtime_errors": 0
+    }
+  },
+  "hero_paired_deltas_vs_scripted": {
+    "trained_heroes_lua": {
+      "mean_reward": {
+        "n": 40,
+        "mean": 0.022243091250000003,
+        "std": 0.08307120543915683,
+        "se": 0.01313471085817518
+      },
+      "victory_rate": {
+        "n": 40,
+        "mean": 0.025,
+        "std": 0.5304811555656397,
+        "se": 0.08387643536927646
+      },
+      "hero_deaths": {
+        "n": 40,
+        "mean": -0.35,
+        "std": 1.4420427107014477,
+        "se": 0.22800697245299206
+      },
+      "hazard_exposure_rate": {
+        "n": 40,
+        "mean": -0.029090905,
+        "std": 0.185552755612984,
+        "se": 0.029338466692881107
+      }
+    },
+    "mixed_2bot_2scripted": {
+      "mean_reward": {
+        "n": 40,
+        "mean": 0.04751441225,
+        "std": 0.08329035554300637,
+        "se": 0.013169361532056528
+      },
+      "victory_rate": {
+        "n": 40,
+        "mean": 0.025,
+        "std": 0.5304811555656397,
+        "se": 0.08387643536927646
+      },
+      "hero_deaths": {
+        "n": 40,
+        "mean": 0.2,
+        "std": 1.5884196306634224,
+        "se": 0.2511511956509924
+      },
+      "hazard_exposure_rate": {
+        "n": 40,
+        "mean": -0.038297875,
+        "std": 0.1833949982699564,
+        "se": 0.028997295300785084
+      }
+    }
+  },
+  "horde_evaluation": {
+    "gen0_baseline": {
+      "nominal": {
+        "n_episodes": 32,
+        "mean_reward": {
+          "n": 32,
+          "mean": 0.3927891875,
+          "std": 0.10029808629809685,
+          "se": 0.017730364240354457
+        },
+        "angular_spread": {
+          "n": 32,
+          "mean": 0.76656959375,
+          "std": 0.1077542000522214,
+          "se": 0.019048431389564396
+        },
+        "clumping_rate": {
+          "n": 32,
+          "mean": 0.229114125,
+          "std": 0.15166484010565384,
+          "se": 0.02681080922657032
+        },
+        "role_fidelity": {
+          "n": 32,
+          "mean": 0.79790328125,
+          "std": 0.11291885220847596,
+          "se": 0.019961421530103725
+        },
+        "hazard_exposure_rate": {
+          "n": 32,
+          "mean": 0.10663425625,
+          "std": 0.11093192627146192,
+          "se": 0.019610179329159212
+        },
+        "stall_rate": {
+          "n": 32,
+          "mean": 0.02391494375,
+          "std": 0.006582511381950515,
+          "se": 0.0011636346088537103
+        },
+        "action_distribution": null,
+        "runtime_errors": 0
+      },
+      "physics_perturbed": {
+        "n_episodes": 32,
+        "mean_reward": {
+          "n": 32,
+          "mean": 0.3918008125,
+          "std": 0.08168281479322535,
+          "se": 0.01443961806167362
+        },
+        "angular_spread": {
+          "n": 32,
+          "mean": 0.7827029062499999,
+          "std": 0.0828470903452158,
+          "se": 0.01464543484616916
+        },
+        "clumping_rate": {
+          "n": 32,
+          "mean": 0.16553745625,
+          "std": 0.13554159137062413,
+          "se": 0.023960594597746087
+        },
+        "role_fidelity": {
+          "n": 32,
+          "mean": 0.7727699375,
+          "std": 0.11003580895969876,
+          "se": 0.019451766672187613
+        },
+        "hazard_exposure_rate": {
+          "n": 32,
+          "mean": 0.099252704375,
+          "std": 0.08255692079509808,
+          "se": 0.014594139632023637
+        },
+        "stall_rate": {
+          "n": 32,
+          "mean": 0.049510321875,
+          "std": 0.012252691370805669,
+          "se": 0.0021659902890206455
+        },
+        "action_distribution": null,
+        "runtime_errors": 0
+      },
+      "sim_physics_retention_pct": 99.75
+    },
+    "gen1_horde_lua": {
+      "nominal": {
+        "n_episodes": 32,
+        "mean_reward": {
+          "n": 32,
+          "mean": 0.41972934375,
+          "std": 0.08837223382342747,
+          "se": 0.015622151451287185
+        },
+        "angular_spread": {
+          "n": 32,
+          "mean": 0.7972945625,
+          "std": 0.0817097886511483,
+          "se": 0.014444386411136639
+        },
+        "clumping_rate": {
+          "n": 32,
+          "mean": 0.16063411875,
+          "std": 0.10804289552626006,
+          "se": 0.019099466021412045
+        },
+        "role_fidelity": {
+          "n": 32,
+          "mean": 0.8008588125,
+          "std": 0.11449226040230066,
+          "se": 0.020239563430960707
+        },
+        "hazard_exposure_rate": {
+          "n": 32,
+          "mean": 0.1025933021875,
+          "std": 0.09411637833112871,
+          "se": 0.016637582334664936
+        },
+        "stall_rate": {
+          "n": 32,
+          "mean": 0.033287725,
+          "std": 0.020910362827987097,
+          "se": 0.003696464838185197
+        },
+        "action_distribution": [
+          0.7685171764023772,
+          0.00021742281490071024,
+          0.007211190027540223,
+          0.0005797941730685607,
+          0.03418973764313669,
+          3.623713581678504e-05,
+          0.0,
+          0.0015581968401217569,
+          0.18769024496303813
+        ],
+        "runtime_errors": 0
+      },
+      "physics_perturbed": {
+        "n_episodes": 32,
+        "mean_reward": {
+          "n": 32,
+          "mean": 0.40306178125000003,
+          "std": 0.07542554279070973,
+          "se": 0.01333347819549674
+        },
+        "angular_spread": {
+          "n": 32,
+          "mean": 0.80497353125,
+          "std": 0.05863892178077539,
+          "se": 0.010365994808163454
+        },
+        "clumping_rate": {
+          "n": 32,
+          "mean": 0.1338799503125,
+          "std": 0.10196622647495482,
+          "se": 0.018025252548110954
+        },
+        "role_fidelity": {
+          "n": 32,
+          "mean": 0.7648428125,
+          "std": 0.10950883859701432,
+          "se": 0.019358610592952987
+        },
+        "hazard_exposure_rate": {
+          "n": 32,
+          "mean": 0.0977995625,
+          "std": 0.09033711369571255,
+          "se": 0.01596949642176462
+        },
+        "stall_rate": {
+          "n": 32,
+          "mean": 0.056749128125,
+          "std": 0.01765415066844118,
+          "se": 0.0031208424134359447
+        },
+        "action_distribution": [
+          0.7952853598014888,
+          0.0,
+          0.008064516129032258,
+          0.00027570995312930797,
+          0.029432037496553626,
+          0.0,
+          0.0,
+          0.002136752136752137,
+          0.16480562448304384
+        ],
+        "runtime_errors": 0
+      },
+      "sim_physics_retention_pct": 96.03
+    },
+    "gen2_horde_lua": {
+      "nominal": {
+        "n_episodes": 32,
+        "mean_reward": {
+          "n": 32,
+          "mean": 0.40979078125,
+          "std": 0.09824114765134735,
+          "se": 0.017366745423954142
+        },
+        "angular_spread": {
+          "n": 32,
+          "mean": 0.79536509375,
+          "std": 0.0858920713676742,
+          "se": 0.015183716528560329
+        },
+        "clumping_rate": {
+          "n": 32,
+          "mean": 0.16886929375,
+          "std": 0.09963754169409511,
+          "se": 0.017613595348163005
+        },
+        "role_fidelity": {
+          "n": 32,
+          "mean": 0.79466271875,
+          "std": 0.11311600746713722,
+          "se": 0.019996273985190216
+        },
+        "hazard_exposure_rate": {
+          "n": 32,
+          "mean": 0.10954856624999999,
+          "std": 0.10559870321487028,
+          "se": 0.01866738978193511
+        },
+        "stall_rate": {
+          "n": 32,
+          "mean": 0.0341207875,
+          "std": 0.020417580756974626,
+          "se": 0.00360935245217018
+        },
+        "action_distribution": [
+          0.568630726962204,
+          0.002060592559590109,
+          0.16347367639414867,
+          0.0006311724957303038,
+          0.037666146877552535,
+          0.0,
+          0.0,
+          0.01858246083017747,
+          0.208955223880597
+        ],
+        "runtime_errors": 0
+      },
+      "physics_perturbed": {
+        "n_episodes": 32,
+        "mean_reward": {
+          "n": 32,
+          "mean": 0.39744303125,
+          "std": 0.0697325476329819,
+          "se": 0.012327089325173858
+        },
+        "angular_spread": {
+          "n": 32,
+          "mean": 0.79520040625,
+          "std": 0.07191966235965246,
+          "se": 0.012713720238789286
+        },
+        "clumping_rate": {
+          "n": 32,
+          "mean": 0.170357903125,
+          "std": 0.12558997711473247,
+          "se": 0.02220138111672266
+        },
+        "role_fidelity": {
+          "n": 32,
+          "mean": 0.77199090625,
+          "std": 0.12488595235844102,
+          "se": 0.022076925946898435
+        },
+        "hazard_exposure_rate": {
+          "n": 32,
+          "mean": 0.09990004625,
+          "std": 0.08656237059974128,
+          "se": 0.015302209811665022
+        },
+        "stall_rate": {
+          "n": 32,
+          "mean": 0.053553346875,
+          "std": 0.012928387142253667,
+          "se": 0.0022854375545231344
+        },
+        "action_distribution": [
+          0.6145202529942134,
+          0.0022877136320818194,
+          0.1616202395370744,
+          0.00026914278024491994,
+          0.03559413268739066,
+          0.0,
+          0.0,
+          0.011909568025837708,
+          0.17379895034315704
+        ],
+        "runtime_errors": 0
+      },
+      "sim_physics_retention_pct": 96.99
+    }
+  },
+  "horde_paired_deltas_vs_baseline": {
+    "gen1_horde_lua": {
+      "nominal": {
+        "mean_reward": {
+          "n": 32,
+          "mean": 0.026940156250000007,
+          "std": 0.08869965179882536,
+          "se": 0.01568003131895874
+        },
+        "angular_spread": {
+          "n": 32,
+          "mean": 0.030724968750000022,
+          "std": 0.08041424300036389,
+          "se": 0.014215364132385042
+        },
+        "clumping_rate": {
+          "n": 32,
+          "mean": -0.06848000625,
+          "std": 0.12552510768468422,
+          "se": 0.022189913713252955
+        },
+        "hazard_exposure_rate": {
+          "n": 32,
+          "mean": -0.0040409540624999985,
+          "std": 0.04220280083031372,
+          "se": 0.0074604716630450214
+        }
+      },
+      "physics_perturbed": {
+        "mean_reward": {
+          "n": 32,
+          "mean": 0.011260968750000003,
+          "std": 0.04453895834818017,
+          "se": 0.007873449868745847
+        },
+        "angular_spread": {
+          "n": 32,
+          "mean": 0.022270625000000016,
+          "std": 0.05993779304102741,
+          "se": 0.010595604977166584
+        },
+        "clumping_rate": {
+          "n": 32,
+          "mean": -0.0316575059375,
+          "std": 0.09452430487337156,
+          "se": 0.01670969424072641
+        },
+        "hazard_exposure_rate": {
+          "n": 32,
+          "mean": -0.0014531418750000033,
+          "std": 0.039885106847571274,
+          "se": 0.0070507573800669115
+        }
+      }
+    },
+    "gen2_horde_lua": {
+      "nominal": {
+        "mean_reward": {
+          "n": 32,
+          "mean": 0.017001593750000002,
+          "std": 0.0909220489256024,
+          "se": 0.016072899338667127
+        },
+        "angular_spread": {
+          "n": 32,
+          "mean": 0.02879550000000001,
+          "std": 0.08107649195189569,
+          "se": 0.014332434313500496
+        },
+        "clumping_rate": {
+          "n": 32,
+          "mean": -0.060244831250000005,
+          "std": 0.10192952195608379,
+          "se": 0.018018764044562482
+        },
+        "hazard_exposure_rate": {
+          "n": 32,
+          "mean": 0.0029143099999999976,
+          "std": 0.03385778493693585,
+          "se": 0.00598526733121577
+        }
+      },
+      "physics_perturbed": {
+        "mean_reward": {
+          "n": 32,
+          "mean": 0.005642218749999996,
+          "std": 0.0607567068660627,
+          "se": 0.01074036985688905
+        },
+        "angular_spread": {
+          "n": 32,
+          "mean": 0.012497500000000012,
+          "std": 0.06815885877338558,
+          "se": 0.012048897809149287
+        },
+        "clumping_rate": {
+          "n": 32,
+          "mean": 0.004820446874999997,
+          "std": 0.09931506169190273,
+          "se": 0.01755658839907618
+        },
+        "hazard_exposure_rate": {
+          "n": 32,
+          "mean": 0.000647341875,
+          "std": 0.03410099852614266,
+          "se": 0.0060282618257669835
+        }
+      }
+    }
+  },
+  "matchups": [
+    {
+      "group": "Allied Heroes (40 unseen ep, 5 scenarios, 3x3 draft)",
+      "policy": "scripted_heroes",
+      "regime": "nominal",
+      "mean_reward": 0.0733,
+      "se": 0.0135,
+      "victory_rate": 0.2,
+      "hero_deaths": 1.2,
+      "hazard_exposure": 0.1795
+    },
+    {
+      "group": "Allied Heroes (40 unseen ep, 5 scenarios, 3x3 draft)",
+      "policy": "trained_heroes_lua",
+      "regime": "nominal",
+      "mean_reward": 0.0956,
+      "se": 0.0075,
+      "victory_rate": 0.225,
+      "hero_deaths": 0.85,
+      "hazard_exposure": 0.1504
+    },
+    {
+      "group": "Allied Heroes (40 unseen ep, 5 scenarios, 3x3 draft)",
+      "policy": "mixed_2bot_2scripted",
+      "regime": "nominal",
+      "mean_reward": 0.1208,
+      "se": 0.0095,
+      "victory_rate": 0.225,
+      "hero_deaths": 1.4,
+      "hazard_exposure": 0.1412
+    },
+    {
+      "group": "HordeAI (32 unseen ep, 4 encounters, hero AoE hazards)",
+      "policy": "gen0_baseline",
+      "regime": "nominal",
+      "mean_reward": 0.3928,
+      "se": 0.0177,
+      "spread": 0.7666,
+      "clump": 0.2291,
+      "hazard_exposure": 0.1066,
+      "retention_pct": 99.75
+    },
+    {
+      "group": "HordeAI (32 unseen ep, 4 encounters, hero AoE hazards)",
+      "policy": "gen0_baseline",
+      "regime": "physics_perturbed",
+      "mean_reward": 0.3918,
+      "se": 0.0144,
+      "spread": 0.7827,
+      "clump": 0.1655,
+      "hazard_exposure": 0.0993,
+      "retention_pct": 99.75
+    },
+    {
+      "group": "HordeAI (32 unseen ep, 4 encounters, hero AoE hazards)",
+      "policy": "gen1_horde_lua",
+      "regime": "nominal",
+      "mean_reward": 0.4197,
+      "se": 0.0156,
+      "spread": 0.7973,
+      "clump": 0.1606,
+      "hazard_exposure": 0.1026,
+      "retention_pct": 96.03
+    },
+    {
+      "group": "HordeAI (32 unseen ep, 4 encounters, hero AoE hazards)",
+      "policy": "gen1_horde_lua",
+      "regime": "physics_perturbed",
+      "mean_reward": 0.4031,
+      "se": 0.0133,
+      "spread": 0.805,
+      "clump": 0.1339,
+      "hazard_exposure": 0.0978,
+      "retention_pct": 96.03
+    },
+    {
+      "group": "HordeAI (32 unseen ep, 4 encounters, hero AoE hazards)",
+      "policy": "gen2_horde_lua",
+      "regime": "nominal",
+      "mean_reward": 0.4098,
+      "se": 0.0174,
+      "spread": 0.7954,
+      "clump": 0.1689,
+      "hazard_exposure": 0.1095,
+      "retention_pct": 96.99
+    },
+    {
+      "group": "HordeAI (32 unseen ep, 4 encounters, hero AoE hazards)",
+      "policy": "gen2_horde_lua",
+      "regime": "physics_perturbed",
+      "mean_reward": 0.3974,
+      "se": 0.0123,
+      "spread": 0.7952,
+      "clump": 0.1704,
+      "hazard_exposure": 0.0999,
+      "retention_pct": 96.99
+    }
+  ]
+}

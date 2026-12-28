@@ -224,6 +224,7 @@ local function loadExportedPolicy(root, explicitPath)
                 if ok and type(mod) == "table" and type(mod.act) == "function" then
                     return mod, p
                 end
+                return nil, "load_error:" .. tostring(mod)
             end
             return nil, "load_error:" .. tostring(err)
         end
@@ -247,18 +248,24 @@ end
 
 function Bridge.new(opts)
     opts = opts or {}
+    local syncMode = tostring(opts.syncMode or "live_decide")
+    if syncMode ~= "live_decide" and syncMode ~= "step_sync" then
+        error("HordePolicyBridge.new invalid syncMode: " .. syncMode)
+    end
     return setmetatable({
         runtime = nil,
         hordeAI = nil,
         origDecide = nil,
         eventToken = nil,
         mode = opts.mode or "baseline",
+        syncMode = syncMode,
         policyPath = opts.policyPath,
         policy = nil,
         policyLoaded = false,
         policyStatus = "unloaded",
         obsNoiseStd = tonumber(opts.obsNoiseStd) or 0.0,
         externalActions = {},
+        syncedLuaActions = {},
         -- Per-episode telemetry & reward state
         prevUnitState = {},
         pendingDamageByUnit = {},
@@ -308,7 +315,11 @@ function Bridge:setMode(mode, policyPath)
     end
     local prevPath = self.policyPath
     self.mode = m
-    if policyPath ~= nil then self.policyPath = policyPath end
+    if policyPath ~= nil then
+        self.policyPath = policyPath
+    elseif m ~= "lua_policy" then
+        self.policyPath = nil
+    end
     if m == "lua_policy" then
         local pathChanged = (policyPath ~= nil and policyPath ~= prevPath)
         if not self.policyLoaded or pathChanged then
@@ -327,6 +338,59 @@ function Bridge:setMode(mode, policyPath)
         end
     end
     return self.policyLoaded
+end
+
+function Bridge:setSyncMode(mode)
+    local m = tostring(mode or "live_decide")
+    if m ~= "live_decide" and m ~= "step_sync" then
+        error("HordePolicyBridge:setSyncMode invalid syncMode: " .. m)
+    end
+    if self.syncMode ~= m then
+        self.syncMode = m
+        self.syncedLuaActions = {}
+    end
+    return self.syncMode
+end
+
+function Bridge:prepareSyncedLuaActions(runtime)
+    self.syncedLuaActions = {}
+    if self.mode ~= "lua_policy" or self.syncMode ~= "step_sync" then
+        return self.syncedLuaActions
+    end
+    if not (self.policyLoaded and self.policy and type(self.policy.act) == "function") then
+        return self.syncedLuaActions
+    end
+    runtime = runtime or self.runtime
+    if not runtime then return self.syncedLuaActions end
+
+    local applyNoise = (self.obsNoiseStd > 0)
+    local world = runtime:getWorldSnapshot(true)
+    local worldTime = world and world.time or nil
+    local foes = (runtime.modules and runtime.modules.Arena and runtime.modules.Arena.foes) or {}
+    local aliveList = {}
+    for i = 1, #foes do
+        local u = foes[i]
+        if isValid(u) and not u.boss and isAlive(u) then
+            aliveList[#aliveList + 1] = { uid = unitId(u), unit = u }
+        end
+    end
+    table.sort(aliveList, function(a, b) return a.uid < b.uid end)
+
+    for i = 1, #aliveList do
+        local item = aliveList[i]
+        local prev = self.prevUnitState[item.uid]
+        local obs
+        if applyNoise and prev and prev.lastObs and prev.lastObsTime == worldTime then
+            obs = prev.lastObs
+        else
+            obs = self:buildUnitObs(item.unit, world, applyNoise)
+        end
+        local ok, a = pcall(self.policy.act, obs)
+        if ok and type(a) == "number" then
+            self.syncedLuaActions[item.uid] = math.floor(clamp(a, 0, Bridge.ACT_DIM - 1))
+        end
+    end
+    return self.syncedLuaActions
 end
 
 function Bridge:setExternalActions(actionMap)
@@ -349,6 +413,7 @@ function Bridge:resetEpisode(runtime)
     if runtime then self.runtime = runtime end
     self:_resetStats()
     self.externalActions = {}
+    self.syncedLuaActions = {}
     if self.runtime and self.runtime.domainRand then
         self.obsNoiseStd = 0.02
     elseif self.runtime then
@@ -384,6 +449,9 @@ function Bridge:attach(runtime, opts)
         self.obsNoiseStd = 0.0
     end
 
+    if opts.syncMode ~= nil then
+        self:setSyncMode(opts.syncMode)
+    end
     self:setMode(opts.mode or self.mode or "baseline", opts.policyPath)
     self:resetEpisode(runtime)
 
@@ -931,7 +999,9 @@ function Bridge:_interceptDecide(aiSelf, unit, target, dist, world)
             return cmd
         end
     elseif self.mode == "lua_policy" then
-        if self.policyLoaded and self.policy then
+        if self.syncMode == "step_sync" then
+            actionId = self.syncedLuaActions[uid]
+        elseif self.policyLoaded and self.policy then
             local ok, a = pcall(self.policy.act, obs)
             if ok and type(a) == "number" then
                 actionId = math.floor(clamp(a, 0, Bridge.ACT_DIM - 1))
@@ -1110,13 +1180,13 @@ function Bridge:_computeUnitReward(u, uid, meta, prev)
     end
     rPressure = clamp(rPressure, -0.35, 0.25)
 
-    -- 4. r_survival_flow (+0.20 / -0.35)
+    -- 4. r_survival_flow (+0.30 / -0.45): strong hazard avoidance signal so HordeAI learns real AoE evasion
     local rSurv = 0.0
     local hazExposed = (meta.hazardProx or 0) >= 0.85
     if hazExposed then
-        rSurv = rSurv - 0.35
+        rSurv = rSurv - 0.45
     elseif prev and (prev.lastHazProx or 0) >= 0.85 and (meta.hazardProx or 0) < 0.5 then
-        rSurv = rSurv + 0.20
+        rSurv = rSurv + 0.30
     end
     local attacking = (u and u._atkState == "windup") or (prim ~= nil and d <= (meta.atkRange or 150) + 60)
     local disabled = (u and (u.wcBusy or (u.IsStunned and u:IsStunned()) or (u.IsRooted and u:IsRooted())))
@@ -1130,7 +1200,7 @@ function Bridge:_computeUnitReward(u, uid, meta, prev)
             rSurv = rSurv - 0.05
         end
     end
-    rSurv = clamp(rSurv, -0.35, 0.20)
+    rSurv = clamp(rSurv, -0.45, 0.30)
 
     -- 5. r_engagement_cap (+0.20 max)
     local dmgDelta = self.pendingDamageByUnit[uid] or 0
@@ -1227,6 +1297,7 @@ function Bridge:stepRewardAndCollect(runtime, opts)
                 prev.chosenAction = nil
             end
             prev.lastObs = obs
+            prev.lastObsTime = world and world.time or nil
             prev.role = meta.role
             self.seenUnits[uid] = true
 

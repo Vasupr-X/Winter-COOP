@@ -146,7 +146,7 @@ local function parseTableLevelValue(tblOrNum, level, defaultVal)
 end
 
 -- ============================================================================
--- Compact Base Dota 2 Data (4 v1 Heroes & Their Original Abilities)
+-- Compact Base Dota 2 Data (7 Stage-4 Heroes & Their Original Abilities)
 -- ============================================================================
 
 local HERO_BASE_STATS = {
@@ -178,6 +178,78 @@ local HERO_BASE_STATS = {
         attackRate = 1.35, attackPoint = 0.40, attackRange = 150,
         projSpeed = 0, projModel = "", moveSpeed = 335, hull = 24,
         ranged = false, turnRate = 0.7, str = 88, agi = 48, int = 36,
+    },
+    npc_dota_hero_drow_ranger = {
+        hp = 1460, hpRegen = 5.0, mana = 740, manaRegen = 3.5,
+        armor = 10, mr = 25, dmgMin = 108, dmgMax = 118,
+        attackRate = 1.12, attackPoint = 0.30, attackRange = 625,
+        projSpeed = 1250, projModel = "particles/units/heroes/hero_drow/drow_base_attack.vpcf",
+        moveSpeed = 300, hull = 24, ranged = true, turnRate = 0.7,
+        str = 48, agi = 88, int = 34,
+    },
+    npc_dota_hero_wisp = {
+        hp = 1720, hpRegen = 6.5, mana = 980, manaRegen = 5.5,
+        armor = 8, mr = 25, dmgMin = 78, dmgMax = 88,
+        attackRate = 1.25, attackPoint = 0.30, attackRange = 500,
+        projSpeed = 1200, projModel = "particles/units/heroes/hero_wisp/wisp_base_attack.vpcf",
+        moveSpeed = 320, hull = 24, ranged = true, turnRate = 0.7,
+        str = 64, agi = 46, int = 60,
+    },
+    npc_dota_hero_pudge = {
+        hp = 2950, hpRegen = 11.0, mana = 680, manaRegen = 3.2,
+        armor = 10, mr = 25, dmgMin = 124, dmgMax = 134,
+        attackRate = 1.45, attackPoint = 0.50, attackRange = 175,
+        projSpeed = 0, projModel = "", moveSpeed = 285, hull = 24,
+        ranged = false, turnRate = 0.7, str = 116, agi = 34, int = 32,
+    },
+}
+
+local HERO_DEFAULT_ABILITIES = {
+    npc_dota_hero_pudge = {
+        { "pudge_meat_hook", 0 },
+        { "pudge_rot", 0 },
+        { "pudge_flesh_heap", 0 },
+        { "pudge_dismember", 0 },
+    },
+    npc_dota_hero_drow_ranger = {
+        { "drow_ranger_frost_arrows", 1 },
+        { "drow_ranger_wave_of_silence", 1 },
+        { "drow_ranger_multishot", 1 },
+        { "drow_ranger_marksmanship", 1 },
+    },
+    npc_dota_hero_wisp = {
+        { "wisp_tether", 1 },
+        { "wisp_tether_break", 1 },
+        { "wisp_spirits", 1 },
+        { "wisp_spirits_in", 1 },
+        { "wisp_spirits_out", 1 },
+        { "wisp_overcharge", 1 },
+        { "wisp_relocate", 1 },
+    },
+    npc_dota_hero_sven = {
+        { "sven_storm_bolt", 1 },
+        { "sven_great_cleave", 1 },
+        { "sven_warcry", 1 },
+        { "sven_gods_strength", 1 },
+    },
+    npc_dota_hero_juggernaut = {
+        { "juggernaut_blade_fury", 1 },
+        { "juggernaut_blade_dance", 1 },
+        { "juggernaut_healing_ward", 1 },
+        { "juggernaut_omni_slash", 1 },
+    },
+    npc_dota_hero_puck = {
+        { "puck_illusory_orb", 1 },
+        { "puck_waning_rift", 1 },
+        { "puck_phase_shift", 1 },
+        { "puck_ethereal_jaunt", 1 },
+        { "puck_dream_coil", 1 },
+    },
+    npc_dota_hero_bounty_hunter = {
+        { "bounty_hunter_shuriken_toss", 1 },
+        { "bounty_hunter_jinada", 1 },
+        { "bounty_hunter_wind_walk", 1 },
+        { "bounty_hunter_track", 1 },
     },
 }
 
@@ -374,6 +446,187 @@ local BASE_ABILITY_KV = {
             gods_strength_damage = { 110, 150, 190 },
         },
     },
+    -- Drow Ranger
+    drow_ranger_frost_arrows = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_AUTOCAST | DOTA_ABILITY_BEHAVIOR_ATTACK",
+        cooldown = 0,
+        manaCost = 12,
+        castRange = 625,
+        castPoint = 0.0,
+        maxLevel = 4,
+        specials = {
+            frost_arrows_movement_speed = { -10, -25, -40, -55 },
+            duration = 1.5,
+            damage = { 6, 12, 18, 24 },
+            frost_arrows_frost_damage = { 6, 12, 18, 24 },
+            shard_stack_duration = 7,
+            shard_max_stacks = 7,
+            shard_bonus_damage_per_stack = 22,
+            shard_regen_reduction_pct_per_stack = 13,
+            shard_burst_radius = 650,
+            shard_burst_damage_per_stack = 70,
+            shard_burst_move_slow_pct = 40,
+            shard_burst_slow_duration = 2,
+        },
+    },
+    drow_ranger_wave_of_silence = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = { 16, 15, 14, 13 },
+        manaCost = 90,
+        castRange = 900,
+        castPoint = 0.25,
+        maxLevel = 4,
+        specials = {
+            wave_speed = 2000,
+            wave_width = 250,
+            wave_length = 900,
+            silence_duration = { 3.0, 4.0, 5.0, 6.0 },
+            knockback_distance_max = 450,
+            knockback_duration = 0.6,
+        },
+    },
+    drow_ranger_multishot = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT | DOTA_ABILITY_BEHAVIOR_CHANNELLED",
+        cooldown = { 26, 24, 22, 20 },
+        manaCost = { 50, 70, 90, 110 },
+        castRange = 0,
+        castPoint = 0.0,
+        channelTime = 1.75,
+        maxLevel = 4,
+        specials = {
+            wave_count = 3,
+            arrow_count_per_wave = 4,
+            arrow_angle = 50,
+            arrow_speed = 1300,
+            arrow_width = 90,
+            arrow_range_base = 475,
+            arrow_range_multiplier = 1,
+            arrow_damage_pct = { 80, 100, 120, 140 },
+        },
+    },
+    drow_ranger_marksmanship = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_PASSIVE",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 3,
+        specials = {
+            marksmanship_agility_bonus = { 30, 35, 40 },
+            chance = { 20, 30, 40 },
+            bonus_damage = { 50, 70, 90 },
+        },
+    },
+    -- Io (wisp)
+    wisp_tether = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET",
+        cooldown = 12,
+        manaCost = 40,
+        castRange = 1000,
+        castPoint = 0.01,
+        maxLevel = 4,
+        specials = {
+            radius = 1000,
+            tether_heal_amp = { 0.7, 0.9, 1.1, 1.3 },
+            movespeed = { 6, 8, 10, 12 },
+            latch_distance = 700,
+        },
+    },
+    wisp_tether_break = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE | DOTA_ABILITY_BEHAVIOR_HIDDEN",
+        cooldown = 1, manaCost = 0, castRange = 0, maxLevel = 1,
+        specials = {},
+    },
+    wisp_spirits = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = { 26, 24, 22, 20 },
+        manaCost = { 120, 130, 140, 150 },
+        castRange = 0, maxLevel = 4,
+        specials = {
+            spirit_duration = 15,
+            hero_hit_radius = 110,
+            hero_damage = { 25, 50, 75, 100 },
+            creep_damage = { 10, 20, 30, 40 },
+        },
+    },
+    wisp_spirits_in = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_TOGGLE | DOTA_ABILITY_BEHAVIOR_IMMEDIATE | DOTA_ABILITY_BEHAVIOR_HIDDEN",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 1,
+        specials = {},
+    },
+    wisp_spirits_out = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_TOGGLE | DOTA_ABILITY_BEHAVIOR_IMMEDIATE | DOTA_ABILITY_BEHAVIOR_HIDDEN",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 1,
+        specials = {},
+    },
+    wisp_overcharge = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = { 25, 22, 19, 16 },
+        manaCost = { 40, 50, 60, 70 },
+        castRange = 0, maxLevel = 4,
+        specials = {
+            bonus_attack_speed = { 50, 70, 90, 110 },
+            bonus_spell_amp = { 8, 10, 12, 14 },
+            hp_regen = { 0.5, 0.6, 0.7, 0.8 },
+            duration = 8.0,
+        },
+    },
+    wisp_relocate = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = { 100, 90, 80 },
+        manaCost = 175,
+        castRange = 0, maxLevel = 3,
+        specials = {
+            cast_delay = 3.5,
+            return_time = 12.0,
+        },
+    },
+    -- Pudge
+    pudge_meat_hook = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_POINT",
+        cooldown = { 18, 16, 14, 12 },
+        manaCost = 110,
+        castRange = { 1300, 1300, 1300, 1300 },
+        castPoint = 0.3,
+        maxLevel = 4,
+        specials = {
+            damage = { 150, 220, 290, 360 },
+            hook_speed = 1450,
+            hook_width = 100,
+            hook_distance = 1300,
+        },
+    },
+    pudge_rot = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_TOGGLE | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = 0, manaCost = 0, castRange = 0, maxLevel = 4,
+        specials = {
+            rot_radius = 250,
+            rot_slow = { -14, -20, -26, -32 },
+            rot_damage = { 30, 60, 90, 120 },
+            rot_tick = 0.2,
+        },
+    },
+    pudge_flesh_heap = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE",
+        cooldown = { 20, 18, 16, 14 },
+        manaCost = { 35, 40, 45, 50 },
+        castRange = 0, maxLevel = 4,
+        specials = {
+            damage_block = { 8, 14, 20, 26 },
+            duration = 6.0,
+            flesh_heap_strength_buff_amount = { 1.1, 1.4, 1.7, 2.0 },
+        },
+    },
+    pudge_dismember = {
+        behavior = "DOTA_ABILITY_BEHAVIOR_UNIT_TARGET | DOTA_ABILITY_BEHAVIOR_CHANNELLED",
+        cooldown = { 30, 25, 20 },
+        manaCost = { 100, 130, 170 },
+        castRange = 160,
+        castPoint = 0.3,
+        channelTime = { 2.75, 2.75, 2.75 },
+        maxLevel = 3,
+        specials = {
+            dismember_damage = { 80, 100, 120 },
+            strength_damage = { 0.3, 0.6, 0.9 },
+            ticks = 6,
+        },
+    },
 }
 
 local HULL_BY_NAME = {
@@ -523,7 +776,7 @@ function S2Adapter.new(opts)
     end
 
     -- Forward declarations
-    local makeUnit, makeAbility, fireGameEvent, getUnitModifiersSorted
+    local makeUnit, makeAbility, fireGameEvent, getUnitModifiersSorted, endChannelInternal
 
     -- Vector & QAngle implementation
     local VecMT = {}
@@ -650,6 +903,157 @@ function S2Adapter.new(opts)
                 DeclareFunctions = function() return { MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE } end,
                 GetModifierBaseDamageOutgoing_Percentage = function(s) local a = s:GetAbility(); return (a and a:GetSpecialValueFor("gods_strength_damage")) or 150 end,
             }
+        elseif name == "modifier_wc_gas" then
+            return {
+                OnCreated = function(s, kv) s._slow = tonumber(kv and kv.slow) or -24 end,
+                OnRefresh = function(s, kv) if kv and kv.slow ~= nil then s._slow = tonumber(kv.slow) or s._slow end end,
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function(s) return s._slow or -24 end,
+                IsDebuff = function() return true end,
+            }
+        elseif name == "modifier_drow_ranger_frost_arrows_slow" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function(s)
+                    local a = s:GetAbility()
+                    local v = a and a:GetSpecialValueFor("frost_arrows_movement_speed") or 0
+                    return (v ~= 0) and v or -25
+                end,
+                IsDebuff = function() return true end,
+            }
+        elseif name == "modifier_pudge_rot_slow" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function(s)
+                    local a = s:GetAbility()
+                    local v = a and a:GetSpecialValueFor("rot_slow") or 0
+                    return (v ~= 0) and v or -24
+                end,
+                IsDebuff = function() return true end,
+            }
+        elseif name == "modifier_pudge_rot" then
+            return {
+                IsDebuff = function() return false end,
+                OnCreated = function(s) s:StartIntervalThink(0.2) end,
+                OnIntervalThink = function(s)
+                    local p = s:GetParent()
+                    local a = s:GetAbility()
+                    if not p or p:IsNull() or not p:IsAlive() then s:Destroy(); return end
+                    local r = (a and a:GetSpecialValueFor("rot_radius")) or 250
+                    if r <= 0 then r = 250 end
+                    local dps = (a and a:GetSpecialValueFor("rot_damage")) or 60
+                    if dps <= 0 then dps = 60 end
+                    local foes = FindUnitsInRadius(p:GetTeamNumber(), p:GetAbsOrigin(), nil, r, DOTA_UNIT_TARGET_TEAM_ENEMY, DOTA_UNIT_TARGET_ALL, 0, FIND_ANY_ORDER, false)
+                    for i = 1, #foes do
+                        local u = foes[i]
+                        if u and not u:IsNull() and u:IsAlive() then
+                            ApplyDamage({ victim = u, attacker = p, ability = a, damage = dps * 0.2, damage_type = DAMAGE_TYPE_MAGICAL })
+                            u:AddNewModifier(p, a, "modifier_pudge_rot_slow", { duration = 0.4 })
+                        end
+                    end
+                    -- Non-lethal self rot damage on native base rot
+                    if p:GetHealth() > 1 then
+                        ApplyDamage({ victim = p, attacker = p, ability = a, damage = math.min(p:GetHealth() - 1, dps * 0.2), damage_type = DAMAGE_TYPE_MAGICAL, damage_flags = DOTA_DAMAGE_FLAG_NON_LETHAL })
+                    end
+                end,
+                OnDestroy = function(s)
+                    local p = s:GetParent()
+                    if p and not p:IsNull() and p.StopSound then p:StopSound("Hero_Pudge.Rot") end
+                end,
+            }
+        elseif name == "modifier_pudge_flesh_heap" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_TOTAL_CONSTANT_BLOCK } end,
+                GetModifierTotal_ConstantBlock = function(s)
+                    local a = s:GetAbility()
+                    local v = a and a:GetSpecialValueFor("damage_block") or 14
+                    return (v > 0) and v or 14
+                end,
+            }
+        elseif name == "modifier_wisp_tether_haste" then
+            return {
+                DeclareFunctions = function() return { MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE } end,
+                GetModifierMoveSpeedBonus_Percentage = function(s)
+                    local a = s:GetAbility()
+                    local v = a and a:GetSpecialValueFor("movespeed") or 8
+                    return (v > 0) and v or 8
+                end,
+            }
+        elseif name == "modifier_wisp_tether" then
+            return {
+                OnCreated = function(s, kv)
+                    s._target = kv and kv.target or nil
+                    s._guard = false
+                end,
+                OnRefresh = function(s, kv)
+                    if kv and kv.target then s._target = kv.target end
+                end,
+                DeclareFunctions = function() return { MODIFIER_EVENT_ON_HEALTH_GAINED, MODIFIER_EVENT_ON_MANA_GAINED } end,
+                OnHealthGained = function(s, ev)
+                    local p = s:GetParent()
+                    local tgt = s._target
+                    if s._guard or not ev or ev.unit ~= p or not tgt or tgt:IsNull() or not tgt:IsAlive() then return end
+                    local a = s:GetAbility()
+                    local amp = (a and a:GetSpecialValueFor("tether_heal_amp")) or 1.0
+                    if amp <= 0 then amp = 1.0 end
+                    local gain = (tonumber(ev.gain) or 0) * amp
+                    if gain > 0 then
+                        s._guard = true
+                        pcall(tgt.Heal, tgt, gain, a)
+                        s._guard = false
+                    end
+                end,
+                OnManaGained = function(s, ev)
+                    local p = s:GetParent()
+                    local tgt = s._target
+                    if s._guard or not ev or ev.unit ~= p or not tgt or tgt:IsNull() or not tgt:IsAlive() then return end
+                    local a = s:GetAbility()
+                    local amp = (a and a:GetSpecialValueFor("tether_heal_amp")) or 1.0
+                    if amp <= 0 then amp = 1.0 end
+                    local gain = (tonumber(ev.gain) or 0) * amp
+                    if gain > 0 then
+                        s._guard = true
+                        pcall(tgt.GiveMana, tgt, gain)
+                        s._guard = false
+                    end
+                end,
+                OnDestroy = function(s)
+                    local p = s:GetParent()
+                    if p and not p:IsNull() and p.StopSound then p:StopSound("Hero_Wisp.Tether") end
+                    if s._target and not s._target:IsNull() then
+                        s._target:RemoveModifierByName("modifier_wisp_tether_haste")
+                    end
+                end,
+            }
+        elseif name == "modifier_wisp_overcharge" then
+            return {
+                DeclareFunctions = function()
+                    return {
+                        MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT,
+                        MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE,
+                        MODIFIER_PROPERTY_HEALTH_REGEN_CONSTANT,
+                    }
+                end,
+                GetModifierAttackSpeedBonus_Constant = function(s)
+                    local a = s:GetAbility()
+                    local v = a and a:GetSpecialValueFor("bonus_attack_speed") or 70
+                    return (v > 0) and v or 70
+                end,
+                GetModifierSpellAmplify_Percentage = function(s)
+                    local a = s:GetAbility()
+                    local v = a and a:GetSpecialValueFor("bonus_spell_amp") or 10
+                    return (v > 0) and v or 10
+                end,
+                GetModifierConstantHealthRegen = function(s)
+                    local p = s:GetParent()
+                    local a = s:GetAbility()
+                    local pct = (a and a:GetSpecialValueFor("hp_regen")) or 0.6
+                    local maxHp = (p and p.GetMaxHealth and p:GetMaxHealth()) or 1000
+                    return maxHp * (pct / 100.0)
+                end,
+            }
+        elseif name == "modifier_drow_ranger_multishot" then
+            return { IsHidden = function() return true end }
         elseif name == "modifier_kill" then
             return {
                 IsHidden = function() return true end,
@@ -776,6 +1180,215 @@ function S2Adapter.new(opts)
     end
 
     -- ========================================================================
+    -- Channeling Helper & Minimal Native Ability Proxies
+    -- ========================================================================
+
+    endChannelInternal = function(u, bInterrupted)
+        if not u or u._null or not u._channel then return false end
+        local ch = u._channel
+        u._channel = nil
+        if u._activeAbility == ch.ab then u._activeAbility = nil end
+        local ab = ch.ab
+        if ab and not ab._null and type(ab.OnChannelFinish) == "function" then
+            local ok, err = pcall(ab.OnChannelFinish, ab, bInterrupted == true)
+            if not ok then
+                stats.runtimeErrors = (stats.runtimeErrors or 0) + 1
+                print("[WC][S2Adapter] OnChannelFinish error (" .. tostring(ab._name) .. "): " .. tostring(err))
+            end
+        end
+        return true
+    end
+
+    local NATIVE_ABILITY_PROXIES = {
+        drow_ranger_frost_arrows = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local tgt = s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive or tgt._team == h._team then return end
+                local bonusDmg = s:GetSpecialValueFor("damage")
+                if bonusDmg > 0 then
+                    ApplyDamage({ victim = tgt, attacker = h, ability = s, damage = bonusDmg, damage_type = DAMAGE_TYPE_PHYSICAL })
+                end
+                local dur = s:GetSpecialValueFor("duration")
+                tgt:AddNewModifier(h, s, "modifier_drow_ranger_frost_arrows_slow", { duration = (dur > 0) and dur or 1.5 })
+            end,
+        },
+        drow_ranger_wave_of_silence = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local startPos = h:GetAbsOrigin()
+                local cursor = s:GetCursorPosition() or (startPos + h:GetForwardVector() * 400)
+                local dir = cursor - startPos
+                dir.z = 0
+                if dir:Length2D() < 1 then dir = h:GetForwardVector() else dir = dir:Normalized() end
+                local len = s:GetSpecialValueFor("wave_length")
+                if len <= 0 then len = 900 end
+                local width = s:GetSpecialValueFor("wave_width")
+                if width <= 0 then width = 250 end
+                local silDur = s:GetSpecialValueFor("silence_duration")
+                if silDur <= 0 then silDur = 4.0 end
+                local kbMax = s:GetSpecialValueFor("knockback_distance_max")
+                if kbMax <= 0 then kbMax = 300 end
+                local foes = FindUnitsInLine(h:GetTeamNumber(), startPos, startPos + dir * len, nil, width, DOTA_UNIT_TARGET_TEAM_ENEMY)
+                for i = 1, #foes do
+                    local u = foes[i]
+                    if u and not u._null and u._alive then
+                        u:AddNewModifier(h, s, "modifier_silence", { duration = silDur })
+                        if not u.boss then
+                            local d = (u:GetAbsOrigin() - startPos):Length2D()
+                            local push = math.max(80, kbMax * (1 - clamp(d / len, 0, 0.75)))
+                            FindClearSpaceForUnit(u, u:GetAbsOrigin() + dir * push)
+                        end
+                    end
+                end
+            end,
+        },
+        wisp_tether = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local tgt = s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or tgt == h or tgt._team ~= h._team then return end
+                h:AddNewModifier(h, s, "modifier_wisp_tether", { duration = 12, target = tgt })
+                tgt:AddNewModifier(h, s, "modifier_wisp_tether_haste", { duration = 12 })
+                h:EmitSound("Hero_Wisp.Tether.Target")
+            end,
+        },
+        wisp_overcharge = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local dur = s:GetSpecialValueFor("duration")
+                if dur <= 0 then dur = 8.0 end
+                h:AddNewModifier(h, s, "modifier_wisp_overcharge", { duration = dur })
+                local tm = h:FindModifierByName("modifier_wisp_tether")
+                if tm and tm._target and not tm._target._null and tm._target._alive then
+                    tm._target:AddNewModifier(h, s, "modifier_wisp_overcharge", { duration = dur })
+                end
+                local mg = h:FindModifierByName("modifier_winter_gifts")
+                if mg and mg.links then
+                    for ally in pairs(mg.links) do
+                        if ally and not ally._null and ally._alive then
+                            ally:AddNewModifier(h, s, "modifier_wisp_overcharge", { duration = dur })
+                        end
+                    end
+                end
+            end,
+        },
+        pudge_meat_hook = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local startPos = h:GetAbsOrigin()
+                local cursor = h._cursorPos or s:GetCursorPosition() or (startPos + h:GetForwardVector() * 500)
+                h._cursorPos = nil
+                local dir = cursor - startPos
+                dir.z = 0
+                if dir:Length2D() < 1 then dir = h:GetForwardVector() else dir = dir:Normalized() end
+                local speed = s:GetSpecialValueFor("hook_speed")
+                if speed <= 0 then speed = 1450 end
+                local width = s:GetSpecialValueFor("hook_width")
+                if width <= 0 then width = 100 end
+                local dist = s:GetSpecialValueFor("hook_distance")
+                if dist <= 0 then dist = 1300 end
+                local dmg = s:GetSpecialValueFor("damage")
+                if dmg <= 0 then dmg = 220 end
+                h:EmitSound("Hero_Pudge.AttackHookExtend")
+                ProjectileManager:CreateLinearProjectile({
+                    Ability = s,
+                    Source = h,
+                    vSpawnOrigin = startPos,
+                    vVelocity = dir * speed,
+                    fDistance = dist,
+                    fStartRadius = width,
+                    fEndRadius = width,
+                    bDeleteOnHit = true,
+                    ExtraData = { hookDmg = dmg },
+                })
+            end,
+            OnProjectileHit_ExtraData = function(s, tgt, pos, extra)
+                if not tgt or tgt._null or not tgt._alive then return true end
+                local h = s:GetCaster()
+                if not h or h._null then return true end
+                local dmg = tonumber(extra and extra.hookDmg) or s:GetSpecialValueFor("damage")
+                if tgt._team ~= h._team then
+                    ApplyDamage({ victim = tgt, attacker = h, ability = s, damage = dmg, damage_type = DAMAGE_TYPE_PURE })
+                end
+                if not tgt.boss and tgt._alive then
+                    local dir = (tgt:GetAbsOrigin() - h:GetAbsOrigin())
+                    dir.z = 0
+                    local nDir = (dir:Length2D() > 1) and dir:Normalized() or h:GetForwardVector()
+                    FindClearSpaceForUnit(tgt, h:GetAbsOrigin() + nDir * 110)
+                end
+                h:EmitSound("Hero_Pudge.Hook.Landed")
+                return true
+            end,
+        },
+        pudge_rot = {
+            OnToggle = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                if s:GetToggleState() then
+                    h:AddNewModifier(h, s, "modifier_pudge_rot", {})
+                else
+                    h:RemoveModifierByName("modifier_pudge_rot")
+                end
+            end,
+        },
+        pudge_flesh_heap = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                if not h or h._null then return end
+                local dur = s:GetSpecialValueFor("duration")
+                if dur <= 0 then dur = 6.0 end
+                h:AddNewModifier(h, s, "modifier_pudge_flesh_heap", { duration = dur })
+            end,
+        },
+        pudge_dismember = {
+            OnSpellStart = function(s)
+                local h = s:GetCaster()
+                local tgt = s:GetCursorTarget()
+                if not h or h._null or not tgt or tgt._null or not tgt._alive then
+                    s:EndChannel(true)
+                    return
+                end
+                s._dismemberTarget = tgt
+                s._dismemberAcc = 0
+                if not tgt.boss then
+                    local dur = s:GetChannelTime()
+                    tgt:AddNewModifier(h, s, "modifier_stunned", { duration = (dur > 0) and dur or 2.75 })
+                end
+            end,
+            OnChannelThink = function(s, dt)
+                local h = s:GetCaster()
+                local tgt = s._dismemberTarget
+                if not h or h._null or not h._alive or not tgt or tgt._null or not tgt._alive then
+                    s:EndChannel(true)
+                    return
+                end
+                s._dismemberAcc = (s._dismemberAcc or 0) + (tonumber(dt) or 0)
+                if s._dismemberAcc >= 0.5 - 1e-6 then
+                    s._dismemberAcc = s._dismemberAcc - 0.5
+                    local base = s:GetSpecialValueFor("dismember_damage")
+                    if base <= 0 then base = 80 end
+                    local strMult = s:GetSpecialValueFor("strength_damage")
+                    local tickDmg = (base + (h:GetStrength() or 0) * strMult) * 0.5
+                    local dealt = ApplyDamage({ victim = tgt, attacker = h, ability = s, damage = tickDmg, damage_type = DAMAGE_TYPE_MAGICAL })
+                    if dealt > 0 then h:Heal(dealt, s) end
+                end
+            end,
+            OnChannelFinish = function(s)
+                local tgt = s._dismemberTarget
+                s._dismemberTarget = nil
+                s._dismemberAcc = 0
+                if tgt and not tgt._null and not tgt.boss then
+                    tgt:RemoveModifierByName("modifier_stunned")
+                end
+            end,
+        },
+    }
+
+    -- ========================================================================
     -- Ability Factory
     -- ========================================================================
 
@@ -790,6 +1403,9 @@ function S2Adapter.new(opts)
             local sf = customKV.ScriptFile:gsub("\\", "/"):gsub("/", "."):gsub("%.lua$", "")
             pcall(require, sf)
             cls = rawget(_G, name)
+        end
+        if not cls and NATIVE_ABILITY_PROXIES[name] then
+            cls = NATIVE_ABILITY_PROXIES[name]
         end
 
         local behaviorRaw = optsAb.behaviorInt or kv.AbilityBehavior or kv.behavior or 0
@@ -846,10 +1462,41 @@ function S2Adapter.new(opts)
             GetToggleState = function(s) return s._toggleState end,
             ToggleAbility = function(s)
                 s._toggleState = not s._toggleState
-                if type(s.OnToggle) == "function" then pcall(s.OnToggle, s) end
+                if type(s.OnToggle) == "function" then
+                    local okT, errT = pcall(s.OnToggle, s)
+                    if not okT then
+                        stats.runtimeErrors = (stats.runtimeErrors or 0) + 1
+                        print("[WC][S2Adapter] OnToggle error (" .. tostring(s._name) .. "): " .. tostring(errT))
+                    end
+                end
             end,
             GetAutoCastState = function(s) return s._autoCast end,
             SetAutoCastState = function(s, b) s._autoCast = (b == true) end,
+            ToggleAutoCast = function(s) s._autoCast = not s._autoCast end,
+            ShouldAltCast = function(s) return s._altCast == true end,
+            SetAltCastState = function(s, b) s._altCast = (b == true) end,
+            GetAbilityKeyValues = function(s) return s._kv or {} end,
+            GetAbilityType = function(s)
+                local raw = s._kv and (s._kv.AbilityType or s._kv.abilityType)
+                if type(raw) == "string" then
+                    return rawget(_G, raw) or 0
+                end
+                return tonumber(raw) or 0
+            end,
+            GetChannelTime = function(s)
+                local lvl = math.max(1, s._level)
+                if s._kv.AbilityChannelTime ~= nil then
+                    return parseLevelValue(s._kv.AbilityChannelTime, lvl, 0)
+                end
+                return parseTableLevelValue(s._kv.channelTime, lvl, 0)
+            end,
+            EndChannel = function(s, bInterrupted)
+                local o = s._owner
+                if o and not o._null and o._channel and o._channel.ab == s then
+                    return endChannelInternal(o, bInterrupted == true)
+                end
+                return false
+            end,
             IsCooldownReady = function(s) return now >= s._cdEnd - 1e-6 end,
             GetCooldownTimeRemaining = function(s) return math.max(0, s._cdEnd - now) end,
             StartCooldown = function(s, d)
@@ -996,6 +1643,8 @@ function S2Adapter.new(opts)
                 entindex_inflictor_const = (ability and not ability._null and ability.entindex) and ability:entindex() or -1,
                 damage = rawDmg,
                 damagetype_const = dmgType,
+                damage_flags = dmgFlags,
+                damage_flags_const = dmgFlags,
             }
             local okF, keep = pcall(damageFilterFn, damageFilterCtx, ft)
             if okF then
@@ -1055,9 +1704,25 @@ function S2Adapter.new(opts)
             target = victim,
             damage = dmg,
             damage_type = dmgType,
+            damage_flags = dmgFlags,
+            damage_flags_const = dmgFlags,
             inflictor = ability,
         })
         dmg = math.max(0, dmg * math.max(0, 1 + inPct / 100))
+
+        -- Constant damage block (e.g., pudge_flesh_heap)
+        if not isBehaviorFlag(dmgFlags, DOTA_DAMAGE_FLAG_BYPASSES_BLOCK) then
+            local block = maxModifierProp(victim, MODIFIER_PROPERTY_TOTAL_CONSTANT_BLOCK, "GetModifierTotal_ConstantBlock", {
+                attacker = attacker,
+                target = victim,
+                damage = dmg,
+                damage_type = dmgType,
+                inflictor = ability,
+            })
+            if block > 0 then
+                dmg = math.max(0, dmg - block)
+            end
+        end
 
         local minHp = maxModifierProp(victim, MODIFIER_PROPERTY_MIN_HEALTH, "GetMinHealth", spec)
         if isBehaviorFlag(dmgFlags, DOTA_DAMAGE_FLAG_NON_LETHAL) and minHp < 1 then
@@ -1096,6 +1761,8 @@ function S2Adapter.new(opts)
                 damage = actual,
                 original_damage = rawDmg,
                 damage_type = dmgType,
+                damage_flags = dmgFlags,
+                damage_flags_const = dmgFlags,
                 inflictor = ability,
                 record = spec.record,
             }
@@ -1112,6 +1779,7 @@ function S2Adapter.new(opts)
             victim._order = nil
             victim._atkState = "idle"
             victim._isMoving = false
+            endChannelInternal(victim, true)
             stats.kills = stats.kills + 1
             if victim._isHero then
                 stats.heroDeaths = stats.heroDeaths + 1
@@ -1224,7 +1892,11 @@ function S2Adapter.new(opts)
         local mc = ab:GetManaCost(lvlIdx) or 0
         if u._mana < mc then return false end
 
-        -- Optional custom cast filter check
+        -- Optional custom cast filter checks
+        if target and type(ab.CastFilterResultTarget) == "function" then
+            local okT, codeT = pcall(ab.CastFilterResultTarget, ab, target)
+            if okT and codeT ~= UF_SUCCESS then return false end
+        end
         if pos and type(ab.CastFilterResultLocation) == "function" then
             local okF, code = pcall(ab.CastFilterResultLocation, ab, pos)
             if okF and code ~= UF_SUCCESS then return false end
@@ -1246,6 +1918,11 @@ function S2Adapter.new(opts)
             if okP and proceed == false then return false end
         end
 
+        -- Interrupt any previous active channel before committing new cast
+        if u._channel then
+            endChannelInternal(u, true)
+        end
+
         -- Deduct mana & start cooldown
         ab._lastManaPaid = mc
         if mc > 0 then
@@ -1258,6 +1935,19 @@ function S2Adapter.new(opts)
         end
         stats.abilitiesCast = stats.abilitiesCast + 1
 
+        -- Start real channel state BEFORE OnSpellStart so EndChannel(true) inside OnSpellStart cancels cleanly
+        local chanDur = 0
+        if type(ab.GetChannelTime) == "function" then
+            local okCh, chVal = pcall(ab.GetChannelTime, ab)
+            if okCh and type(chVal) == "number" and chVal > 0 then
+                chanDur = chVal
+            end
+        end
+        if chanDur > 0 then
+            u._channel = { ab = ab, endTime = now + chanDur, elapsed = 0 }
+            u._activeAbility = ab
+        end
+
         dispatchEventAllUnits(MODIFIER_EVENT_ON_ABILITY_EXECUTED, "OnAbilityExecuted", {
             unit = u, ability = ab, target = target,
         })
@@ -1265,6 +1955,10 @@ function S2Adapter.new(opts)
         if type(ab.OnSpellStart) == "function" then
             local okS, errS = pcall(ab.OnSpellStart, ab)
             if not okS then
+                if u._channel and u._channel.ab == ab then
+                    endChannelInternal(u, true)
+                end
+                stats.runtimeErrors = (stats.runtimeErrors or 0) + 1
                 print("[WC][S2Adapter] OnSpellStart error (" .. tostring(ab._name) .. "): " .. tostring(errS))
                 return false
             end
@@ -1354,6 +2048,8 @@ function S2Adapter.new(opts)
             _scepter = false,
             _shard = false,
             _activeAbility = nil,
+            _channel = nil,
+            _cursorPos = nil,
             _modifiers = {},    -- [name] = mod (latest if multiple)
             _modOrder = {},     -- deterministic list of active modifier instances
             _hMotionMods = {},  -- active horizontal motion controller modifiers
@@ -1436,7 +2132,15 @@ function S2Adapter.new(opts)
         function u:IsInvisible() return unitHasState(self, MODIFIER_STATE_INVISIBLE) end
         function u:IsCommandRestricted() return unitHasState(self, MODIFIER_STATE_COMMAND_RESTRICTED) end
         function u:PassivesDisabled() return unitHasState(self, MODIFIER_STATE_PASSIVES_DISABLED) end
-        function u:IsChanneling() return self:HasModifier("modifier_wc_ogre_channel") end
+        function u:IsChanneling() return (self._channel ~= nil) or self:HasModifier("modifier_wc_ogre_channel") end
+        function u:FirstMoveChild() return nil end
+        function u:NextMovePeer() return nil end
+        function u:ScriptLookupAttachment() return 1 end
+        function u:GetAttachmentOrigin() return self:GetAbsOrigin() + newVector(0, 0, 80) end
+        function u:SetCursorPosition(p) self._cursorPos = p and newVector(p.x, p.y, p.z) or nil end
+        function u:IsRangedAttacker() return self._isRanged == true end
+        function u:SetOriginalModel(m) self._originalModel = m end
+        function u:SetModel(m) self._model = m end
         function u:TriggerSpellAbsorb() return false end
         function u:IsCurrentlyHorizontalMotionControlled() return #self._hMotionMods > 0 end
         function u:IsCurrentlyVerticalMotionControlled() return #self._vMotionMods > 0 end
@@ -1484,15 +2188,33 @@ function S2Adapter.new(opts)
             self._maxHp = nv
             self._hp = math.min(self._hp, nv)
         end
+        function u:SetBaseHealthRegen(v) self._hpRegen = tonumber(v) or self._hpRegen end
         function u:Heal(v)
             if not self._alive or self._null then return end
             local amt = math.max(0, tonumber(v) or 0)
+            local oldHp = self._hp
             self._hp = math.min(self._maxHp, self._hp + amt)
+            local gain = self._hp - oldHp
+            if gain > 0 then
+                dispatchModifierEvent(self, MODIFIER_EVENT_ON_HEALTH_GAINED, "OnHealthGained", { unit = self, gain = gain })
+            end
         end
         function u:GetMana() return self._mana end
         function u:GetMaxMana() return self._maxMana end
+        function u:GetManaRegen()
+            return self._manaRegen + sumModifierProp(self, MODIFIER_PROPERTY_MANA_REGEN_CONSTANT, "GetModifierConstantManaRegen")
+        end
         function u:SetMana(v) self._mana = clamp(tonumber(v) or 0, 0, self._maxMana) end
-        function u:GiveMana(v) self._mana = clamp(self._mana + math.max(0, tonumber(v) or 0), 0, self._maxMana) end
+        function u:GiveMana(v)
+            if not self._alive or self._null then return end
+            local amt = math.max(0, tonumber(v) or 0)
+            local oldMp = self._mana
+            self._mana = clamp(self._mana + amt, 0, self._maxMana)
+            local gain = self._mana - oldMp
+            if gain > 0 then
+                dispatchModifierEvent(self, MODIFIER_EVENT_ON_MANA_GAINED, "OnManaGained", { unit = self, gain = gain })
+            end
+        end
         function u:ReduceMana(v) self._mana = clamp(self._mana - math.max(0, tonumber(v) or 0), 0, self._maxMana) end
         function u:SpendMana(v, ab)
             local cost = math.max(0, tonumber(v) or 0)
@@ -1500,9 +2222,26 @@ function S2Adapter.new(opts)
             dispatchModifierEvent(self, MODIFIER_EVENT_ON_SPENT_MANA, "OnSpentMana", { unit = self, ability = ab, cost = cost })
         end
         function u:GetLevel() return self._level end
-        function u:GetStrength() return self._str + sumModifierProp(self, MODIFIER_PROPERTY_STATS_STRENGTH_BONUS, "GetModifierBonusStats_Strength") end
-        function u:GetAgility() return self._agi + sumModifierProp(self, MODIFIER_PROPERTY_STATS_AGILITY_BONUS, "GetModifierBonusStats_Agility") end
-        function u:GetIntellect() return self._int + sumModifierProp(self, MODIFIER_PROPERTY_STATS_INTELLECT_BONUS, "GetModifierBonusStats_Intellect") end
+        function u:HeroLevelUp()
+            self._level = (self._level or 1) + 1
+            self._str = (self._str or 20) + 2
+            self._agi = (self._agi or 15) + 1.5
+            self._int = (self._int or 15) + 1.5
+            self._maxHp = (self._maxHp or 500) + 45
+            self._hp = math.min(self._maxHp, (self._hp or 0) + 45)
+            self._maxMana = (self._maxMana or 0) + 24
+            self._mana = math.min(self._maxMana, (self._mana or 0) + 24)
+            self._dmgMin = (self._dmgMin or 30) + 2
+            self._dmgMax = (self._dmgMax or 35) + 2
+        end
+        function u:CalculateStatBonus()
+            self._hp = clamp(self._hp, 0, self._maxHp)
+            self._mana = clamp(self._mana, 0, self._maxMana)
+        end
+        function u:GetBaseStrength() return self._str or 20 end
+        function u:GetStrength() return (self._str or 0) + sumModifierProp(self, MODIFIER_PROPERTY_STATS_STRENGTH_BONUS, "GetModifierBonusStats_Strength") end
+        function u:GetAgility() return (self._agi or 0) + sumModifierProp(self, MODIFIER_PROPERTY_STATS_AGILITY_BONUS, "GetModifierBonusStats_Agility") end
+        function u:GetIntellect() return (self._int or 0) + sumModifierProp(self, MODIFIER_PROPERTY_STATS_INTELLECT_BONUS, "GetModifierBonusStats_Intellect") end
         function u:GetPlayerOwnerID() return self._playerId end
         function u:GetPlayerID() return self._playerId end
         function u:GetOwner() return self._owner end
@@ -1538,6 +2277,7 @@ function S2Adapter.new(opts)
                 + sumModifierProp(self, MODIFIER_PROPERTY_BASEATTACK_BONUSDAMAGE, "GetModifierBaseAttack_BonusDamage", target)
             return math.max(1, avg + bonus)
         end
+        function u:GetPhysicalArmorBaseValue() return self._armor or 2 end
         function u:GetPhysicalArmorValue()
             return self._armor + sumModifierProp(self, MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS, "GetModifierPhysicalArmorBonus")
         end
@@ -1592,6 +2332,9 @@ function S2Adapter.new(opts)
             self._isMoving = false
             self._atkState = "idle"
             self._atkSwingTarget = nil
+            if self._channel then
+                endChannelInternal(self, true)
+            end
         end
         function u:Interrupt() self:Stop() end
         function u:MoveToPosition(p)
@@ -1884,6 +2627,7 @@ function S2Adapter.new(opts)
                 local ok, nxt = pcall(th.fn)
                 if not ok then
                     thinkMap[th.key] = nil
+                    stats.runtimeErrors = (stats.runtimeErrors or 0) + 1
                     print("[WC][S2Adapter] " .. label .. " think error (" .. tostring(th.key) .. "): " .. tostring(nxt))
                 elseif type(nxt) == "number" then
                     if thinkMap[th.key] == th then
@@ -2258,6 +3002,37 @@ function S2Adapter.new(opts)
         end
     end
 
+    local function stepChannels(dt)
+        local unitsSnap = {}
+        for i = 1, #unitList do
+            local u = unitList[i]
+            if u and not u._null and u._channel then unitsSnap[#unitsSnap + 1] = u end
+        end
+        for i = 1, #unitsSnap do
+            local u = unitsSnap[i]
+            local ch = u._channel
+            if ch then
+                if not u._alive or u._null or u:IsStunned() or u:IsHexed() or u:IsSilenced() then
+                    endChannelInternal(u, true)
+                else
+                    ch.elapsed = ch.elapsed + dt
+                    local ab = ch.ab
+                    if ab and not ab._null and type(ab.OnChannelThink) == "function" then
+                        local ok, err = pcall(ab.OnChannelThink, ab, dt)
+                        if not ok then
+                            stats.runtimeErrors = (stats.runtimeErrors or 0) + 1
+                            print("[WC][S2Adapter] OnChannelThink error (" .. tostring(ab._name) .. "): " .. tostring(err))
+                            endChannelInternal(u, true)
+                        end
+                    end
+                    if u._channel == ch and now >= ch.endTime - 1e-6 then
+                        endChannelInternal(u, false)
+                    end
+                end
+            end
+        end
+    end
+
     local function stepSingleSubTick(dt)
         now = now + dt
         runSortedThinks(contextThinks, "mode")
@@ -2273,6 +3048,7 @@ function S2Adapter.new(opts)
             end
         end
         stepModifiers(dt)
+        stepChannels(dt)
         stepProjectiles(dt)
         for i = 1, #unitsSnap do
             local u = unitsSnap[i]
@@ -2447,6 +3223,8 @@ function S2Adapter.new(opts)
             "MODIFIER_PROPERTY_TURN_RATE_PERCENTAGE","MODIFIER_PROPERTY_INVISIBILITY_LEVEL",
             "MODIFIER_PROPERTY_VISUAL_Z_DELTA","MODIFIER_PROPERTY_PERSISTENT_INVISIBILITY",
             "MODIFIER_PROPERTY_PHYSICAL_ARMOR_BASE_PERCENTAGE","MODIFIER_PROPERTY_MAGICAL_RESISTANCE_BASE_REDUCTION",
+            "MODIFIER_PROPERTY_HEAL_AMPLIFY_PERCENTAGE_TARGET","MODIFIER_PROPERTY_HP_REGEN_AMPLIFY_PERCENTAGE",
+            "ABILITY_TYPE_ULTIMATE",
             "MODIFIER_EVENT_ON_ATTACK_LANDED","MODIFIER_EVENT_ON_ATTACK_START","MODIFIER_EVENT_ON_ATTACK",
             "MODIFIER_EVENT_ON_TAKEDAMAGE","MODIFIER_EVENT_ON_DEATH","MODIFIER_EVENT_ON_ABILITY_EXECUTED",
             "MODIFIER_EVENT_ON_ABILITY_FULLY_CAST","MODIFIER_EVENT_ON_UNIT_MOVED","MODIFIER_EVENT_ON_ORDER",
@@ -2461,6 +3239,8 @@ function S2Adapter.new(opts)
             "DOTA_ABILITY_BEHAVIOR_DONT_RESUME_ATTACK","DOTA_ABILITY_BEHAVIOR_NOT_LEARNABLE",
             "DOTA_ABILITY_BEHAVIOR_ROOT_DISABLES","DOTA_ABILITY_BEHAVIOR_UNRESTRICTED",
             "DOTA_ABILITY_BEHAVIOR_VECTOR_TARGETING","DOTA_ABILITY_BEHAVIOR_ALT_CASTABLE",
+            "DOTA_ABILITY_BEHAVIOR_AURA","DOTA_ABILITY_BEHAVIOR_ATTACK",
+            "DOTA_UNIT_ORDER_CAST_TOGGLE_AUTO","DOTA_DAMAGE_FLAG_NO_SPELL_LIFESTEAL",
             "DOTA_PROJECTILE_ATTACHMENT_ATTACK_1","DOTA_PROJECTILE_ATTACHMENT_ATTACK_2","DOTA_PROJECTILE_ATTACHMENT_NONE",
             "DOTA_PROJECTILE_ATTACHMENT_HITLOCATION","DOTA_DAMAGE_FLAG_HPLOSS","DOTA_DAMAGE_FLAG_REFLECTION",
             "DOTA_DAMAGE_FLAG_IGNORES_BASE_PHYSICAL_ARMOR","DOTA_DAMAGE_FLAG_BYPASSES_INVULNERABILITY",
@@ -2545,7 +3325,14 @@ function S2Adapter.new(opts)
 
         -- Entity & Unit globals
         CreateUnitByName = function(name, pos, findClear, owner, _, teamNum)
-            local u = makeUnit(name, pos, teamNum, false, -1)
+            local isHeroUnit = (type(name) == "string" and name:find("^npc_dota_hero_") ~= nil)
+            local u = makeUnit(name, pos, teamNum, isHeroUnit, -1)
+            if isHeroUnit and HERO_DEFAULT_ABILITIES[name] then
+                for _, pair in ipairs(HERO_DEFAULT_ABILITIES[name]) do
+                    local ab = u:AddAbility(pair[1], { level = pair[2] or 0 })
+                    if ab and (pair[2] or 0) > 0 then ab:SetLevel(pair[2]) end
+                end
+            end
             if owner then u._owner = owner end
             if findClear then FindClearSpaceForUnit(u, u._pos) end
             fireGameEvent("npc_spawned", { entindex = u:entindex() })
@@ -2955,6 +3742,7 @@ function S2Adapter.new(opts)
             kills = 0,
             heroDeaths = 0,
             enemyKills = 0,
+            runtimeErrors = 0,
             abilitiesCast = 0,
             attacksLanded = 0,
             projectilesFired = 0,

@@ -12,7 +12,7 @@
 - **Main Game Files Modified:** **NONE** (`files-mentioned-by-the-user-dota/`, `tools/`, `handoff/`, `main`, `dev/r7-trunk`, `dev/r7-pkg8-l3fixes` are 100% untouched).
 - **4-Tier Verification Status:**
   - `L1_STATIC`: **PASS** (`0 FAIL / 1 pre-existing WARN / 12 PASS` — main addon untouched)
-  - `L2_MOCK_LUA`: **PASS** (`96/96` main suite + `test_sim_lab.py` Simulation Lab QA suite)
+  - `L2_MOCK_LUA`: **PASS** (`96/96` main suite + **11/11** `test_sim_lab.py` black-box QA suite)
   - `L3_ENGINE_TECH`: **NOT RUN** (by design; no Source 2 / Codex / Steam / Dota 2 launch)
   - `L4_AUTHOR_PLAYTEST`: **NOT RUN** (owner playtest only after future approved integration)
 
@@ -38,36 +38,41 @@
   - Exported `v1-DR` to **zero-dependency pure Lua**: `simulation/lua/exported_horde_policy.lua` (`max_abs_diff = 1.22e-6 < 1e-5`, `200/200` argmax parity, `policy_load_count = 1` per worker, bit-exact replay hash `2dc61b2c2d97cb5a`). On the 48 unseen test episodes: Nominal `0.337` (`ΔClump -0.0291 ± 0.0143`), Stress `0.308` (`91.3%` retention, `ΔTact -0.0097 ± 0.0098` — within 1 SE of baseline `0.317`; differs from `rl_dr` because `lua_policy` evaluates live `_interceptDecide` observations with `0` baseline fallbacks rather than 1-step IPC hold).
   - Throughput (`baseline` microbenchmark): `132.7x` real-time (`6,480 agent steps/s`) across 8 parallel LuaJIT workers on 12-core CPU (excluding PyTorch inference).
 
+### Stage 4 — Trainable Allied Heroes, 3×3 Gift Draft, Co-Evolution, Exact `step_sync` Parity & Portable Lab
+- **Expanded Runtime (`50` real Winter Coop modules):** Added `drow_ranger`, `wisp`, `pudge` (`v2_core` roster alongside `v1_classic` + custom 4-hero rosters), 4 encounters (`trolls, forest, bears, mechanical`), 3 bosses (`ogre_duo, enigma, razor`), channeling engine, `GiftDraft` (`simulation/lua/gift_draft.lua`, real `common_gifts.lua` + `gifts.lua` + `rng.lua`, max 2 personal / 3 total, zero pre-draft `wc_*`), real **hostile hero AoE hazards (`team=2`)**, deterministic hazard & wall sorting, and `--release-campaign` (`3-heart` revive, 2-wipe defeat, no post-normal-fight heal, frozen rest CDs).
+- **Allied Hero MARL (`simulation/python/train_heroes_mappo.py` + `simulation/lua/hero_policy_bridge.lua`):** Shared `HeroActor (44->64->64->10)` with strict **10-action legality mask**, `CentralHeroCritic (54->64->64->1)`, and `GiftDraftNet (12->32->1)` REINFORCE with length- & hero-count-normalized returns. Trained **80 updates** (`45` initial + `35` resumed via `--resume-from`, verifying full checkpoint/best-weights/RNG resume), exported to zero-dependency `simulation/lua/exported_hero_policy.lua` (`actor_diff=4.02e-7`, `draft_diff=3.29e-8`, `200/200` argmax).
+  - Unseen Eval (`5200..5207 × 5 scenarios = 40` ep, 3×3 draft, `0` errors): `trained_heroes_lua` (`rew=0.0956±0.0075`, `win=22.5%`, `deaths=0.85` [-29%], `haz=0.150` [-16%], `casts=51.5` [+88%], diverse non-collapsed actions `33.8% A0 / 31.4% A7 / 25.4% A6 / 5.3% A8 / 4.0% A2..A4`) and `mixed_2bot_2scripted` (`rew=0.1208±0.0095`, `ΔRew=+0.0475±0.0132`, `t=+3.61`) vs `scripted_heroes` (`rew=0.0733±0.0135`, `win=20.0%`, `deaths=1.20`, `casts=27.4`).
+- **Co-Evolution Gen-2 `HordeAI` (`simulation/python/train_coevolution.py`):** Warm-started from Gen-1 across 4 encounters + hostile hero AoE hazards + scripted & learned Gen-1 Lua heroes (`60` total Gen-2 updates: 45 + 15 polish), exported to `simulation/lua/exported_horde_policy_gen2.lua` (`max_abs_diff=1.55e-6`, `200/200`).
+  - Unseen Eval (`5200..5207 × 4 encounters = 32` ep, `0` errors): `gen1_horde_lua` (`0.4197±0.0156`, `ΔClump=-0.0685±0.0222`) & `gen2_horde_lua` (`0.4098±0.0174`, `ΔClump=-0.0602±0.0180`, richer actions `56.9% A0 / 20.9% A8 / 16.3% A2 / 3.8% A4 / 1.86% A7` [6× more AoE evasion], `97.0%` physics-perturbed retention) vs `gen0_baseline` (`0.3928±0.0177`, `clump=0.229`).
+- **Exact `step_sync` Trajectory-Hash Parity (Req #7):** `exact_behavioral_parity = true`, `diff = 0.00e+00`, `policy_load_count = 1` across 3 HordeAI cases (`5201/trolls/v1/all4`, `5202/trolls/v2/draft`, `5203/forest/v2/draft`) AND masked Allied Heroes (`5201/trolls/v2/draft`).
+- **Portable Offline Author Viewer & Hardened Interactive Lab:** Built `simulation/dist/winter_coop_viewer_portable.zip` (`1.01 MB`, 4 unsubsampled traces, 4 metrics JSONs, offline `file://` zero-CORS) and `simulation/python/lab_server.py` (strict static allowlist, loopback `Origin` & `application/json` CSRF checks, non-blocking `429` lock).
+- **Red-Team Audit & Real Main-Game Findings:** Independent `wc-reviewer` audit caught 4 CRITICAL & 7 MAJOR issues (hero reward hacking, omnibus fallback action collapse, draft credit assignment, checkpoint resume, CSRF/static exposure, viewer co-evolution parsing) — ALL resolved and verified by **11/11** black-box QA tests. Surfaced 2 real main-game bugs in `simulation/docs/CONFIRMED_GAME_FINDINGS.md` without modifying `winter/`.
+
 ---
 
 ## 3. Artifact & Model Registry
 
 | Artifact | Purpose / Generation |
 | :--- | :--- |
-| `simulation/artifacts/horde_policy_checkpoint_best.pt` | Trained `HordeAI` CTDE MAPPO v1-DR (`seed=202`, `domain_rand=True`, `gamma=0.88`) |
-| `simulation/artifacts/horde_policy_nodr_best.pt` | Trained `HordeAI` CTDE MAPPO v1-NoDR ablation (`seed=202`, `domain_rand=False`) |
-| `simulation/lua/exported_horde_policy.lua` | Exported zero-dependency pure-Lua MLP actor (`28 -> 64 -> 64 -> 9`, tanh) from `v1-DR` |
-| `simulation/artifacts/training_metrics.json` / `training_metrics_nodr.json` | Full per-update & eval learning curves |
-| `simulation/artifacts/evaluation_report.json` | Held-out 12-seed Nominal vs Sim-to-Real Stress & 1/4/8-worker throughput benchmark |
-| `simulation/artifacts/demo_run_trace.json` | Seed-42 autonomous campaign trace (`trolls -> rest -> ogre_duo`) using pure-Lua `exported_horde_policy.lua` |
-| `simulation/artifacts/demo_baseline_trace.json` | Seed-42 paired baseline trace using unmodified Winter Coop `HordeAI` |
+| `simulation/artifacts/generations/horde_gen1_dr.pt` / `exported_horde_gen1.lua` | Gen-1 `HordeAI` CTDE MAPPO v1-DR (`seed=202`, `28->64->64->9`) |
+| `simulation/artifacts/generations/heroes_gen1_mappo.pt` / `exported_heroes_gen1.lua` | Gen-1 Allied Heroes CTDE MAPPO + `GiftDraftNet` (`44->64->64->10` masked + `12->32->1`) |
+| `simulation/artifacts/generations/horde_gen2_coevo.pt` / `exported_horde_gen2.lua` | Gen-2 Co-Evolved `HordeAI` across 4 encounters + hero AoEs + Gen-1 Lua heroes |
+| `simulation/artifacts/hero_training_metrics.json` & `coevolution_report.json` | Full Stage 4 training curves, unseen cross-generation matchups (`mean ± SE`), and multi-seed `step_sync` hashes |
+| `simulation/artifacts/demo_stage4_{scripted,trained_heroes}.json` | Paired seed-7 release-campaign traces (`v2_core`, `draft`, Gen-2 HordeAI) |
+| `simulation/dist/winter_coop_viewer_portable.zip` | Portable zero-dependency offline browser viewer bundle for author's PC (`1.01 MB`) |
+| `simulation/artifacts/horde_policy_checkpoint_best.pt` / `horde_policy_nodr_best.pt` | Stage 3 DR & NoDR checkpoints (`evaluation_report.json`, `demo_run_trace.json`, `demo_baseline_trace.json`) |
 
 ---
 
-## 4. Exact Continuation Plan (For Next Agent / Next Session)
+## 4. Exact Continuation Plan (Stage 5 In Progress -> Stage 6)
 
-### Next Immediate Milestone — Stage 4 (Stage E): Trainable Allied Heroes + 3×3 Gift Draft + Co-Evolution
-1. **Add Hero Adapter Bridges (`simulation/lua/s2_adapter.lua` + `wc_runtime.lua`):**
-   - Wire `Drow Ranger` (cursor-aim channel `h.wcDrowAim.targetPos` + Ice Shards), `Io` (`wisp_tether` proxy), and `Pudge` (`pudge_rot`/`pudge_meat_hook` + `PudgeJuniorAI`) alongside the existing `{Juggernaut, Puck, Bounty Hunter, Sven}` baseline team.
-2. **Add 3×3 Gift Draft Module (`simulation/lua/gift_draft.lua`):**
-   - Implement exact KB §1.2/§1.4 release rules: 3 drafts per run (before fight 1, after boss 1, after boss 2), 3 random eligible choices, max 2 personal gifts, transforming gifts prioritized while unowned, common gifts included.
-   - Surface offered 3 gifts + chosen gift + active transformation flags in `viewer/index.html` and hero observation vector.
-3. **Train Shared-Foundation Hero MARL Policy (`simulation/python/train_heroes_mappo.py`):**
-   - Shared tactical actor conditioned on `hero_id` + active ability/gift transform mask + optional human teammate ping channel (`follow`, `hold`, `retreat`, `focus`, `assist`).
-   - Strict fairness: heroes observe ONLY legally visible arena info (no future RNG or hidden state).
-   - Co-evolution league: train against mixed generations (`gen_0` baseline `HordeAI` + `gen_1` `exported_horde_policy.lua`) AND mixed teammate compositions (1–3 scripted teammates + 1–3 learned bots).
-   - Export trained allied hero policy to `simulation/lua/exported_hero_policy.lua` and verify side-by-side in `viewer/index.html`.
+### Next Immediate Milestone — Stage 5A (Economy, Shop, Items, Snowflakes & Rest NPCs — Spec in `docs/STAGE5_CONTRACT.md`)
+1. **Extend `simulation/lua/s2_adapter.lua`:** 15-slot inventory (`AddItemByName`, `RemoveItem`, `SwapItems`, `FindItemInInventory`), real component stats & auto-combine emitting `dota_item_combined`, `SpendGold`, `HasScepter`/`HasShard`, base stat mutators (`SetBaseStrength/Agility/Intellect/Damage/Armor/MR`), `CreateTempTree`/`GridNav:GetAllTreesAroundPoint`/`tree_cut`, stateful `CustomNetTables` & `PlayerResource`.
+2. **Create `simulation/lua/rest_economy_driver.lua`:** Wire real `winter/economy.lua`, `winter/snowflakes.lua`, `winter/npcs.lua` into every rest phase (shop generation, heart/Scepter/Shard/component/snowflake/defect-remover purchasing, Oracle/Mephistopheles/Yaykin/Master interactions, `Snowflakes.applyToHero`, structured trace events).
+3. **Verify Itemized `v2_core` Release Campaign:** Confirm itemized `v2_core` overcomes `ogre_duo` `heal_beam` under strict release rules (no test-mode buffs!).
 
-### Subsequent Milestones — Stages 5 & 6 (Stages F–H)
-- **Stage 5 (Full Release-Rules Playthrough):** Wire all 7+ normal encounters, all 7 regular bosses (`elder_titan` `et_tile_*` GridNav, `treant` temp trees, `enigma`, `razor`, `jakiro`, `aa`), strict Level-1 start, no post-normal-fight heal/frozen CDs, `run.lua` 3-heart individual revive & 2-wipe defeat, `economy.lua` component shop + snowflakes/defects, 7 Rest NPCs, `evacuation.lua` + `greevil_ai.lua`, `duels.lua`, and `mirror_copies.lua`.
-- **Stage 6 (Multi-System AI & Controlled Transfer):** Train `MirrorCopies` (Imitation Learning on `PlayerProfiler`), `AIDirector` (Gymnasium + PPO pacing/drama), `BossAI`, `GreevilAI`, `PudgeJuniorAI`; expand allied bots to 18 heroes; prepare owner-approved feature-flagged integration PR for `L3_ENGINE_TECH` / `L4_AUTHOR_PLAYTEST`.
+### Next Milestone — Stage 5B (All 9 Encounters, 7 Bosses, Evacuation/Greevils, Duels & Mirror Copies)
+- Wire `wolf`, `ghost` (`Combat.tick`), `stone`, `winged`, `meepo`; `treant` (temp trees), `boss_jakiro`, `boss_ancient_apparition` (6-hit Snowman), `boss_elder_titan` (64 `et_tile_0_0..7_7` `func_brush`); `evacuation.lua` + `old_year.lua` + `greevil_ai.lua` (1-hit detach); `duels.lua` + `mirror_copies.lua` (`boss_mirror_copies` 1-retry cap); run full 14-stage Act I -> Act III continuity sweeps.
+
+### Subsequent Milestone — Stage 6 (Multi-System AI & 18-Hero Expansion)
+- Train `AI Director` (pacing/drama PPO), `MirrorCopies` (Imitation Learning on `PlayerProfiler`), `GreevilAI` (MARL pack coordination), `BossAI`, `PudgeJuniorAI`, and multi-stage hero build/draft policies across all 18 heroes; keep updating portable viewer ZIP & pushing verified checkpoints.

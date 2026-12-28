@@ -19,6 +19,7 @@ import subprocess
 import sys
 import unittest
 from typing import Any
+import zipfile
 
 import numpy as np
 
@@ -28,6 +29,7 @@ SIM_DIR = PY_DIR.parent
 WORKTREE_ROOT = SIM_DIR.parent
 SIM_LUA_DIR = SIM_DIR / "lua"
 ARTIFACTS_DIR = SIM_DIR / "artifacts"
+DIST_DIR = SIM_DIR / "dist"
 
 SIM_RUNNER_LUA = SIM_LUA_DIR / "sim_runner.lua"
 RL_WORKER_LUA = SIM_LUA_DIR / "rl_worker.lua"
@@ -36,6 +38,16 @@ BEST_CHECKPOINT_PT = ARTIFACTS_DIR / "horde_policy_checkpoint_best.pt"
 DEMO_TRACE_JSON = ARTIFACTS_DIR / "demo_run_trace.json"
 TRAINING_METRICS_JSON = ARTIFACTS_DIR / "training_metrics.json"
 EVAL_REPORT_JSON = ARTIFACTS_DIR / "evaluation_report.json"
+EXPORTED_HERO_POLICY_LUA = SIM_LUA_DIR / "exported_hero_policy.lua"
+HERO_BEST_CHECKPOINT_PT = ARTIFACTS_DIR / "hero_policy_checkpoint_best.pt"
+HERO_TRAINING_METRICS_JSON = ARTIFACTS_DIR / "hero_training_metrics.json"
+COEVOLUTION_REPORT_JSON = ARTIFACTS_DIR / "coevolution_report.json"
+PORTABLE_VIEWER_ZIP = DIST_DIR / "winter_coop_viewer_portable.zip"
+
+HERO_OBS_DIM = 44
+HERO_GLOBAL_DIM = 10
+HERO_ACT_DIM = 10
+HERO_DRAFT_FEAT_DIM = 12
 
 if str(PY_DIR) not in sys.path:
     sys.path.insert(0, str(PY_DIR))
@@ -170,6 +182,78 @@ def _validate_global_obs(
     )
 
 
+def _parse_seed_set(raw: Any) -> set[int]:
+    if isinstance(raw, (list, tuple)):
+        seeds: set[int] = set()
+        for item in raw:
+            if isinstance(item, bool) or not isinstance(item, int):
+                raise ValueError(f"Seed must be an integer, got {item!r}")
+            seeds.add(item)
+        return seeds
+    if isinstance(raw, str):
+        spec = raw.strip()
+        if not spec:
+            return set()
+        if ".." in spec:
+            left, right = spec.split("..", 1)
+            start, end = int(left.strip()), int(right.strip())
+            if end < start:
+                raise ValueError(f"Invalid seed range: {spec!r}")
+            return set(range(start, end + 1))
+        return {int(tok.strip()) for tok in spec.split(",") if tok.strip()}
+    raise ValueError(f"Unsupported eval_seeds representation: {raw!r}")
+
+
+def _validate_hero_obs_vector(
+    testcase: unittest.TestCase,
+    raw_vec: Any,
+    label: str,
+) -> None:
+    testcase.assertIsInstance(raw_vec, list, f"{label} must be a list of floats")
+    testcase.assertEqual(len(raw_vec), HERO_OBS_DIM, f"{label} must have length {HERO_OBS_DIM}")
+    vals: list[float] = []
+    for idx, item in enumerate(raw_vec):
+        testcase.assertFalse(isinstance(item, bool), f"{label}[{idx}] must not be bool")
+        testcase.assertIsInstance(item, (int, float), f"{label}[{idx}] must be numeric")
+        fval = float(item)
+        testcase.assertTrue(math.isfinite(fval), f"{label}[{idx}] is non-finite: {item!r}")
+        testcase.assertGreaterEqual(fval, -2.0, f"{label}[{idx}] below -2.0: {fval}")
+        testcase.assertLessEqual(fval, 2.0, f"{label}[{idx}] above 2.0: {fval}")
+        vals.append(fval)
+    hero_onehot = vals[0:7]
+    testcase.assertAlmostEqual(
+        sum(hero_onehot),
+        1.0,
+        places=5,
+        msg=f"{label} hero_id_onehot must sum to 1.0, got {hero_onehot}",
+    )
+    for idx, oval in enumerate(hero_onehot):
+        testcase.assertIn(
+            round(oval, 5),
+            (0.0, 1.0),
+            f"{label} hero_id_onehot[{idx}] must be binary 0/1, got {oval}",
+        )
+    for idx, name in ((7, "hp_pct"), (8, "mana_pct")):
+        testcase.assertGreaterEqual(vals[idx], 0.0, f"{label} {name} < 0: {vals[idx]}")
+        testcase.assertLessEqual(vals[idx], 1.0001, f"{label} {name} > 1: {vals[idx]}")
+
+
+def _validate_hero_global_obs(
+    testcase: unittest.TestCase,
+    raw_gvec: Any,
+    label: str = "hero_global_obs",
+) -> None:
+    testcase.assertIsInstance(raw_gvec, list, f"{label} must be a list of floats")
+    testcase.assertEqual(len(raw_gvec), HERO_GLOBAL_DIM, f"{label} must have length {HERO_GLOBAL_DIM}")
+    for idx, item in enumerate(raw_gvec):
+        testcase.assertFalse(isinstance(item, bool), f"{label}[{idx}] must not be bool")
+        testcase.assertIsInstance(item, (int, float), f"{label}[{idx}] must be numeric")
+        fval = float(item)
+        testcase.assertTrue(math.isfinite(fval), f"{label}[{idx}] is non-finite: {item!r}")
+        testcase.assertGreaterEqual(fval, -2.0, f"{label}[{idx}] below -2.0: {fval}")
+        testcase.assertLessEqual(fval, 4.0, f"{label}[{idx}] above 4.0: {fval}")
+
+
 class TestWinterCoopSimLab(unittest.TestCase):
     """Black-box behavioral QA tests for the Winter Coop Simulation Lab."""
 
@@ -191,6 +275,29 @@ class TestWinterCoopSimLab(unittest.TestCase):
             [],
             f"Main-game files were modified in experimental worktree: {modified}",
         )
+
+        # Also verify committed branch history since pinned Package 8c base commit never touched main-game paths
+        base_diff = _run_subprocess(
+            [
+                "git",
+                "-C",
+                str(WORKTREE_ROOT),
+                "diff",
+                "--name-only",
+                "bcc331306acf8ede4a03c577ac33a61d9346e2a3..HEAD",
+                "--",
+                *_MAIN_GAME_PATHS,
+            ],
+            cwd=WORKTREE_ROOT,
+            timeout=30.0,
+        )
+        if base_diff.returncode == 0:
+            committed_main = [line.strip() for line in base_diff.stdout.splitlines() if line.strip()]
+            self.assertEqual(
+                committed_main,
+                [],
+                f"Main-game files were modified in committed branch history: {committed_main}",
+            )
 
         untracked_proc = _run_subprocess(
             [
@@ -675,6 +782,408 @@ class TestWinterCoopSimLab(unittest.TestCase):
                         [],
                         f"Final test seeds overlap with validation/model-selection seeds: {overlap}",
                     )
+
+    def test_stage4_hero_export_parity_and_execution(self) -> None:
+        """Stage 4 hero actor + gift draft Lua export matches PyTorch (<1e-5, 100%) and runs in rl_worker."""
+        if not HERO_BEST_CHECKPOINT_PT.is_file() or not EXPORTED_HERO_POLICY_LUA.is_file():
+            self.skipTest(
+                f"Skipping Stage 4 hero parity check; missing {HERO_BEST_CHECKPOINT_PT.name} "
+                f"or {EXPORTED_HERO_POLICY_LUA.name}"
+            )
+
+        import torch
+        from train_heroes_mappo import (
+            GiftDraftNet,
+            HeroActor,
+            load_hero_checkpoint,
+            verify_hero_python_lua_parity,
+        )
+
+        ckpt = torch.load(HERO_BEST_CHECKPOINT_PT, map_location="cpu", weights_only=True)
+        self.assertIsInstance(ckpt, dict)
+        self.assertIn("actor_state_dict", ckpt)
+        self.assertIn("draft_state_dict", ckpt)
+        actor_sd = ckpt["actor_state_dict"]
+        draft_sd = ckpt["draft_state_dict"]
+        self.assertEqual(int(actor_sd["net.0.weight"].shape[1]), HERO_OBS_DIM)
+        self.assertEqual(int(actor_sd["net.4.weight"].shape[0]), HERO_ACT_DIM)
+        self.assertEqual(int(draft_sd["net.0.weight"].shape[1]), HERO_DRAFT_FEAT_DIM)
+
+        h1 = int(actor_sd["net.0.weight"].shape[0])
+        h2 = int(actor_sd["net.2.weight"].shape[0])
+        dh = int(draft_sd["net.0.weight"].shape[0])
+        actor = HeroActor(obs_dim=HERO_OBS_DIM, act_dim=HERO_ACT_DIM, hidden=(h1, h2))
+        draft_net = GiftDraftNet(feat_dim=HERO_DRAFT_FEAT_DIM, hidden=dh)
+        load_hero_checkpoint(HERO_BEST_CHECKPOINT_PT, actor=actor, draft_net=draft_net)
+
+        parity = verify_hero_python_lua_parity(
+            actor,
+            draft_net,
+            EXPORTED_HERO_POLICY_LUA,
+            num_samples=200,
+            atol=1e-5,
+        )
+        self.assertIs(parity["passed"], True, f"Hero parity check did not pass: {parity}")
+        self.assertLess(float(parity["max_abs_diff"]), 1e-5)
+        self.assertLess(float(parity["draft_max_abs_diff"]), 1e-5)
+        self.assertEqual(float(parity["argmax_agreement"]), 1.0)
+        self.assertEqual(int(parity["argmax_matches"]), 200)
+        self.assertEqual(float(parity["draft_argmax_agreement"]), 1.0)
+        self.assertEqual(int(parity["draft_argmax_matches"]), 200)
+
+        # Pure-Lua hygiene check (ignore Lua comments starting with '--').
+        lua_src = EXPORTED_HERO_POLICY_LUA.read_text(encoding="utf-8")
+        lua_code = "\n".join(re.sub(r"--.*$", "", line) for line in lua_src.splitlines())
+        for forbidden in ('require("ffi")', "require('ffi')", "io.open", "os.execute", "os.exit"):
+            self.assertNotIn(
+                forbidden,
+                lua_code,
+                f"Forbidden construct {forbidden!r} in exported Lua hero policy",
+            )
+        self.assertIsNone(
+            re.search(r"\bffi\b", lua_code),
+            "Forbidden 'ffi' reference in exported Lua hero policy code",
+        )
+
+        with LuaJITWorker(RL_WORKER_LUA, workdir=WORKTREE_ROOT, request_timeout=90.0) as worker:
+            r_init = worker.reset(
+                seed=123,
+                train_side="heroes",
+                team_preset="v2_core",
+                gift_mode="draft",
+                hero_policy_mode="lua_policy",
+                hero_policy_path=str(EXPORTED_HERO_POLICY_LUA),
+                scenario="trolls",
+                hero_strategy="balanced",
+                domain_rand=False,
+                order_cadence=0.2,
+                max_time=45.0,
+            )
+            self.assertIs(r_init.get("ok"), True, f"Hero reset failed: {r_init}")
+            self.assertIs(
+                r_init.get("metrics", {}).get("policy_loaded"),
+                True,
+                f"Expected hero lua_policy loaded on reset: {r_init.get('metrics')}",
+            )
+            self.assertGreaterEqual(
+                int(r_init.get("metrics", {}).get("gift_draft_count", 0)),
+                1,
+                "Expected Stage 1 gift draft event(s) during reset with gift_mode='draft'",
+            )
+            _validate_hero_global_obs(self, r_init.get("global_obs"), "hero.reset.global_obs")
+            init_agents = r_init.get("agents")
+            self.assertIsInstance(init_agents, dict)
+            self.assertEqual(len(init_agents), 4, f"Expected 4 v2_core heroes, got {list(init_agents.keys())}")
+            for hid, entry in init_agents.items():
+                self.assertIsInstance(entry, dict)
+                _validate_hero_obs_vector(self, entry.get("obs"), f"hero.reset.obs[{hid}]")
+
+            last_step: dict[str, Any] = r_init
+            steps_run = 0
+            for step_idx in range(6):
+                r_step = worker.step({}, mode="lua_policy")
+                steps_run += 1
+                self.assertIs(r_step.get("ok"), True, f"Hero step {step_idx} failed: {r_step}")
+                self.assertEqual(
+                    int(r_step.get("metrics", {}).get("runtime_error_count", -1)),
+                    0,
+                    f"Runtime errors at hero step {step_idx}: {r_step.get('metrics')}",
+                )
+                _validate_hero_global_obs(self, r_step.get("global_obs"), f"hero.step[{step_idx}].global_obs")
+                step_agents = r_step.get("agents")
+                self.assertIsInstance(step_agents, dict)
+                self.assertGreater(len(step_agents), 0, f"Empty hero agents at step {step_idx}")
+                for hid, entry in step_agents.items():
+                    self.assertIsInstance(entry, dict)
+                    _validate_hero_obs_vector(self, entry.get("obs"), f"hero.step[{step_idx}].obs[{hid}]")
+                    self.assertIn("reward", entry, f"Missing reward for {hid} at step {step_idx}")
+                    rew = entry["reward"]
+                    self.assertFalse(isinstance(rew, bool), f"Bool reward for {hid} at step {step_idx}")
+                    self.assertIsInstance(rew, (int, float), f"Non-numeric reward for {hid} at step {step_idx}")
+                    self.assertTrue(
+                        math.isfinite(float(rew)),
+                        f"Non-finite reward for {hid} at step {step_idx}: {rew!r}",
+                    )
+                last_step = r_step
+                if r_step.get("done"):
+                    break
+
+            self.assertGreaterEqual(steps_run, 1)
+            self.assertEqual(
+                int(last_step.get("metrics", {}).get("policy_load_count", 0)),
+                1,
+                f"Expected hero lua_policy loaded once, got {last_step.get('metrics', {}).get('policy_load_count')}",
+            )
+
+    def test_stage4_coevolution_parity_and_disjoint_seeds(self) -> None:
+        """Stage 4 coevolution report obeys finite JSON, step_sync parity, disjoint seeds, and 0 errors."""
+        if not COEVOLUTION_REPORT_JSON.is_file():
+            self.skipTest(f"Skipping coevolution report check; {COEVOLUTION_REPORT_JSON} does not exist yet.")
+
+        rep = _load_strict_json(COEVOLUTION_REPORT_JSON)
+        self.assertIsInstance(rep, dict)
+        _assert_all_numbers_finite(self, rep, "coevolution_report")
+
+        parity = rep.get("step_sync_behavioral_parity")
+        self.assertIsInstance(parity, dict, "Missing step_sync_behavioral_parity block")
+        self.assertIsNotNone(
+            rep.get("train_gen2_horde"),
+            "coevolution_report.train_gen2_horde must be populated (not a --skip-train run)",
+        )
+        self.assertIs(
+            parity.get("exact_behavioral_parity"),
+            True,
+            f"step_sync exact_behavioral_parity must be True: {parity}",
+        )
+        self.assertIn("step_sync_mean_reward_diff", parity)
+        rew_diff = float(parity["step_sync_mean_reward_diff"])
+        self.assertGreaterEqual(rew_diff, 0.0)
+        self.assertLess(rew_diff, 1e-6, f"step_sync_mean_reward_diff too large: {rew_diff}")
+        horde_cases = parity.get("horde_cases") or []
+        self.assertGreaterEqual(len(horde_cases), 2, "Expected multi-seed horde_cases in step_sync_behavioral_parity")
+        for hc in horde_cases:
+            self.assertIs(hc.get("hash_match"), True, f"Horde step_sync hash mismatch: {hc}")
+            self.assertIs(hc.get("exact_match"), True, f"Horde step_sync exact mismatch: {hc}")
+        hero_sync = parity.get("hero_step_sync")
+        if hero_sync is not None:
+            self.assertIs(hero_sync.get("hash_match"), True, f"Hero step_sync hash mismatch: {hero_sync}")
+            self.assertIs(hero_sync.get("exact_match"), True, f"Hero step_sync exact mismatch: {hero_sync}")
+
+        raw_unseen = rep.get("unseen_seeds")
+        self.assertIsInstance(raw_unseen, list, "coevolution_report.unseen_seeds must be a list")
+        unseen_seeds = _parse_seed_set(raw_unseen)
+        self.assertEqual(
+            unseen_seeds,
+            set(range(5200, 5208)),
+            f"Expected unseen_seeds 5200..5207, got {sorted(unseen_seeds)}",
+        )
+        eval_rep_path = SIM_DIR / "artifacts" / "evaluation_report.json"
+        if eval_rep_path.is_file():
+            ev_rep = _load_strict_json(eval_rep_path)
+            stage3_seeds = _parse_seed_set(ev_rep.get("unseen_seeds") or [])
+            self.assertEqual(
+                sorted(unseen_seeds & stage3_seeds),
+                [],
+                f"Stage 4 unseen_seeds overlap Stage 3 evaluation_report seeds: {sorted(unseen_seeds & stage3_seeds)}",
+            )
+        for metrics_path in (TRAINING_METRICS_JSON, HERO_TRAINING_METRICS_JSON):
+            if metrics_path.is_file():
+                with self.subTest(disjoint_from=metrics_path.name):
+                    m_data = _load_strict_json(metrics_path)
+                    raw_eval_seeds = m_data.get("config", {}).get("eval_seeds")
+                    self.assertIsNotNone(raw_eval_seeds, f"{metrics_path.name} missing config.eval_seeds")
+                    eval_seeds = _parse_seed_set(raw_eval_seeds)
+                    self.assertGreater(len(eval_seeds), 0, f"{metrics_path.name} eval_seeds must be non-empty")
+                    overlap = sorted(unseen_seeds & eval_seeds)
+                    self.assertEqual(
+                        overlap,
+                        [],
+                        f"unseen_seeds overlap with {metrics_path.name} eval_seeds: {overlap}",
+                    )
+
+        hero_eval = rep.get("hero_evaluation")
+        self.assertIsInstance(hero_eval, dict)
+        self.assertGreater(len(hero_eval), 0, "hero_evaluation must be non-empty")
+        for mode_name, block in hero_eval.items():
+            self.assertIsInstance(block, dict, f"hero_evaluation[{mode_name}] must be a dict")
+            self.assertIn("action_distribution", block, f"hero_evaluation[{mode_name}] missing action_distribution")
+            self.assertIn("runtime_errors", block, f"hero_evaluation[{mode_name}] missing runtime_errors")
+            self.assertEqual(
+                int(block["runtime_errors"]),
+                0,
+                f"Non-zero runtime_errors in hero_evaluation[{mode_name}]: {block['runtime_errors']}",
+            )
+
+        horde_eval = rep.get("horde_evaluation")
+        self.assertIsInstance(horde_eval, dict)
+        self.assertGreater(len(horde_eval), 0, "horde_evaluation must be non-empty")
+        for gen_name, gen_data in horde_eval.items():
+            self.assertIsInstance(gen_data, dict, f"horde_evaluation[{gen_name}] must be a dict")
+            for regime in ("nominal", "physics_perturbed"):
+                self.assertIn(regime, gen_data, f"horde_evaluation[{gen_name}] missing regime {regime!r}")
+                r_block = gen_data[regime]
+                self.assertIsInstance(r_block, dict)
+                self.assertIn(
+                    "runtime_errors",
+                    r_block,
+                    f"horde_evaluation[{gen_name}][{regime}] missing runtime_errors",
+                )
+                self.assertEqual(
+                    int(r_block["runtime_errors"]),
+                    0,
+                    f"Non-zero runtime_errors in horde_evaluation[{gen_name}][{regime}]: {r_block['runtime_errors']}",
+                )
+            for extra_key, extra_val in gen_data.items():
+                if extra_key not in ("nominal", "physics_perturbed") and isinstance(extra_val, dict):
+                    if "runtime_errors" in extra_val:
+                        self.assertEqual(
+                            int(extra_val["runtime_errors"]),
+                            0,
+                            f"Non-zero runtime_errors in horde_evaluation[{gen_name}][{extra_key}]",
+                        )
+
+    def test_stage4_lab_server_security_and_portable_bundle(self) -> None:
+        """lab_server enforces catalog & whitelist security; portable ZIP is self-contained and offline."""
+        import lab_server
+
+        catalog = lab_server.build_catalog()
+        self.assertEqual(len(catalog["heroes"]), 7, f"Expected 7 heroes, got {catalog['heroes']}")
+        self.assertEqual(len(catalog["encounters"]), 4, f"Expected 4 encounters, got {catalog['encounters']}")
+        self.assertEqual(len(catalog["bosses"]), 3, f"Expected 3 bosses, got {catalog['bosses']}")
+
+        valid = lab_server.validate_experiment_request(
+            {
+                "team_preset": "v2_core",
+                "gift_mode": "draft",
+                "campaign": True,
+                "seed": 42,
+                "hero_strategy": "balanced",
+                "order_cadence": 0.2,
+            }
+        )
+        self.assertEqual(valid["team_preset"], "v2_core")
+        self.assertEqual(valid["gift_mode"], "draft")
+        self.assertIs(valid["campaign"], True)
+        self.assertEqual(len(valid["heroes"]), 4)
+        self.assertEqual(len(set(valid["heroes"])), 4)
+        self.assertAlmostEqual(float(valid["order_cadence"]), 0.2, places=6)
+
+        invalid_requests = {
+            "unknown_hero": {"heroes": ["sven", "drow_ranger", "wisp", "invoker"]},
+            "duplicate_heroes": {"heroes": ["sven", "sven", "drow_ranger", "wisp"]},
+            "horde_path_traversal": {"horde_policy": "../evil.lua"},
+            "hero_path_traversal": {"hero_policy": "../evil.lua"},
+            "non_whitelisted_scenario": {"scenario": "roshan_pit; rm -rf /"},
+            "nan_cadence": {"order_cadence": float("nan")},
+            "inf_cadence": {"order_cadence": float("inf")},
+        }
+        for case_name, bad_payload in invalid_requests.items():
+            with self.subTest(rejected_case=case_name):
+                with self.assertRaises(lab_server.LabValidationError):
+                    lab_server.validate_experiment_request(bad_payload)
+
+        if PORTABLE_VIEWER_ZIP.is_file():
+            with self.subTest(artifact=PORTABLE_VIEWER_ZIP.name):
+                with zipfile.ZipFile(PORTABLE_VIEWER_ZIP, "r") as zf:
+                    names = set(zf.namelist())
+                    for required in ("index.html", "portable_data.js", "VIEWER_README.txt"):
+                        self.assertIn(required, names, f"Portable ZIP missing {required!r}")
+                    trace_files = [n for n in names if n.startswith("traces/") and n.endswith(".json")]
+                    self.assertGreaterEqual(
+                        len(trace_files),
+                        2,
+                        f"Expected at least 2 traces/*.json files, got {sorted(trace_files)}",
+                    )
+                    portable_js = zf.read("portable_data.js").decode("utf-8")
+                    self.assertTrue(
+                        portable_js.startswith("window.WC_PORTABLE_BUNDLE ="),
+                        "portable_data.js must start with window.WC_PORTABLE_BUNDLE =",
+                    )
+                    self.assertIn("WC_PORTABLE_BUNDLE", portable_js)
+                    self.assertNotIn(
+                        "http://",
+                        portable_js,
+                        "portable_data.js must not contain http:// external references",
+                    )
+                    self.assertIsNone(
+                        re.search(r"<script[^>]+src=[\"']https?://", portable_js, re.IGNORECASE),
+                        "portable_data.js must not contain external script tags",
+                    )
+                    index_html = zf.read("index.html").decode("utf-8")
+                    self.assertIsNone(
+                        re.search(r"<script[^>]+src=[\"']https?://", index_html, re.IGNORECASE),
+                        "Bundled index.html must not contain external http(s) script tags",
+                    )
+
+    def test_stage4_gift_draft_release_rules_and_http_security(self) -> None:
+        """Black-box check of 3x3 gift draft release guardrails and lab_server HTTP security."""
+        import threading
+        import urllib.error
+        import urllib.request
+        import lab_server
+
+        # 1. Verify 3x3 GiftDraft release rules directly in LuaJIT
+        luajit_exe = str(discover_luajit_exe())
+        lua_check = (
+            "package.path='simulation/lua/?.lua;'..package.path;"
+            "local Runtime=require('wc_runtime');"
+            "local GiftDraft=require('gift_draft');"
+            "local rt=Runtime.create({repoRoot='.',seed=42,teamPreset='v2_core',giftMode='draft'});"
+            "for pid=0,3 do "
+            "  local m=rt.heroGifts[pid];"
+            "  for s=1,4 do assert(m.on[s]==0, 'pre-draft personal gift must be 0') end;"
+            "  local h=rt.team[pid];"
+            "  assert(not h:FindAbilityByName('wc_sven_storm_bolt'), 'no free wc_* before draft');"
+            "  assert(not h:FindAbilityByName('wc_link'), 'no free wc_link before draft');"
+            "end;"
+            "for stg=1,3 do "
+            "  for pid=0,3 do "
+            "    local opts=GiftDraft.generateOffer(rt, pid, stg);"
+            "    assert(#opts==3, 'must offer 3 options');"
+            "    local seen={};"
+            "    for _,o in ipairs(opts) do "
+            "      local k=tostring(o.kind)..':'..tostring(o.id);"
+            "      assert(not seen[k], 'duplicate draft option '..k); seen[k]=true;"
+            "    end;"
+            "    local res=GiftDraft.applyChoice(rt, pid, opts, 1, stg);"
+            "    assert(res and res.type=='gift_draft', 'applyChoice failed');"
+            "  end;"
+            "end;"
+            "for pid=0,3 do "
+            "  local m=rt.heroGifts[pid]; local p=0;"
+            "  for s=1,4 do if m.on[s]==1 then p=p+1 end end;"
+            "  local c=#(rt.modules.CommonGifts.listActive(pid) or {});"
+            "  assert(p<=2, 'max 2 personal violated: '..p);"
+            "  assert(p+c<=3, 'max 3 total violated: '..(p+c));"
+            "end;"
+            "print('GIFT_DRAFT_RULES_OK')"
+        )
+        proc = _run_subprocess([luajit_exe, "-e", lua_check], cwd=WORKTREE_ROOT, timeout=30.0)
+        self.assertEqual(proc.returncode, 0, f"GiftDraft Lua check failed:\n{proc.stderr}\n{proc.stdout}")
+        self.assertIn("GIFT_DRAFT_RULES_OK", proc.stdout)
+
+        # 2. Verify live HTTP static allowlist + CSRF Origin / Content-Type guards on lab_server
+        srv = lab_server.create_server("127.0.0.1", 0)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            base_url = f"http://127.0.0.1:{port}"
+            for forbidden_path in (
+                "/python/lab_server.py",
+                "/lua/wc_runtime.lua",
+                "/artifacts/hero_policy_checkpoint.pt",
+            ):
+                with self.subTest(blocked_static=forbidden_path):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(base_url + forbidden_path, timeout=5)
+                    self.assertEqual(ctx.exception.code, 404)
+
+            # Cross-origin POST must be rejected (403)
+            req_csrf = urllib.request.Request(
+                base_url + "/api/run_experiment",
+                data=b'{"seed":42}',
+                headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req_csrf, timeout=5)
+            self.assertEqual(ctx.exception.code, 403)
+
+            # text/plain simple POST must be rejected (415)
+            req_ct = urllib.request.Request(
+                base_url + "/api/run_experiment",
+                data=b'{"seed":42}',
+                headers={"Content-Type": "text/plain"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req_ct, timeout=5)
+            self.assertEqual(ctx.exception.code, 415)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join(timeout=5)
 
 
 if __name__ == "__main__":

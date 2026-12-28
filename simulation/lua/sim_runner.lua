@@ -24,9 +24,120 @@ local json = require("json")
 local Runtime = require("wc_runtime")
 local HeroBots = require("hero_bots")
 local HordePolicyBridge = require("horde_policy_bridge")
+local HeroPolicyBridge = require("hero_policy_bridge")
+local GiftDraft = require("gift_draft")
 local HordeAI = require("winter.ai.horde_ai")
 
 local SimRunner = {}
+
+local BOSS_SCENARIOS = {
+    ogre_duo = true,
+    boss_ogre_duo = true,
+    enigma = true,
+    boss_enigma = true,
+    razor = true,
+    boss_razor = true,
+}
+
+local ENCOUNTER_DISPLAY = {
+    boss_ogre_duo = "ogre_duo",
+    ogre = "ogre_duo",
+    ogre_duo = "ogre_duo",
+    boss_enigma = "enigma",
+    enigma = "enigma",
+    boss_razor = "razor",
+    razor = "razor",
+    trolls = "trolls",
+    forest = "forest",
+    bears = "bears",
+    mechanical = "mechanical",
+    mech = "mechanical",
+}
+
+local BASE_FOUR_HEROES = {
+    juggernaut = true,
+    puck = true,
+    bounty_hunter = true,
+    sven = true,
+}
+
+local function normalizeGiftMode(raw)
+    if raw == nil or raw == "" then
+        return "all4", false
+    end
+    local m = tostring(raw)
+    if m == "all" or m == "all4" then
+        return "all4", false
+    elseif m == "draft" then
+        return "draft", false
+    elseif m == "none" then
+        return "draft", true
+    end
+    error("Invalid gift mode: " .. m)
+end
+
+local function splitCsv(raw)
+    if type(raw) == "table" then return raw end
+    if type(raw) ~= "string" or #raw == 0 then return nil end
+    local out = {}
+    for tok in raw:gmatch("[^,]+") do
+        local t = tok:match("^%s*(.-)%s*$")
+        if #t > 0 then out[#out + 1] = t end
+    end
+    return (#out > 0) and out or nil
+end
+
+local function hasOnlyBaseFour(runtime)
+    local loadouts = runtime and runtime.heroLoadouts or {}
+    if #loadouts == 0 then return true end
+    for i = 1, #loadouts do
+        if not BASE_FOUR_HEROES[loadouts[i].kind] then
+            return false
+        end
+    end
+    return true
+end
+
+local function formatDraftEvent(ev)
+    if type(ev) ~= "table" then return ev end
+    return {
+        t = ev.t,
+        type = ev.type,
+        hero_id = ev.hero_id,
+        hero = ev.hero,
+        stage = ev.stage,
+        offered = json.array(ev.offered or {}),
+        chosen_idx = ev.chosen_idx,
+        chosen_kind = ev.chosen_kind,
+        chosen_id = ev.chosen_id,
+        chosen_title = ev.chosen_title,
+        owned_personal = json.array(ev.owned_personal or {}),
+        owned_common = json.array(ev.owned_common or {}),
+    }
+end
+
+local function runDraftStageAndRecord(runtime, stageIndex, nextEncId, heroBridge, pendingEvents, giftDraftEvents)
+    runtime.nextEncounterId = nextEncId
+    runtime.nextIsBoss = (BOSS_SCENARIOS[nextEncId] == true)
+    local chooserFn = nil
+    if heroBridge then
+        chooserFn = function(pid, _, offer)
+            local feats = {}
+            for i = 1, #offer do
+                feats[i] = offer[i].feat or GiftDraft.buildCandidateFeature(runtime, pid, offer[i], stageIndex)
+            end
+            local idx0 = heroBridge:pickGift(feats)
+            return math.max(1, math.min(#offer, (tonumber(idx0) or 0) + 1))
+        end
+    end
+    local events = GiftDraft.runDraftStage(runtime, stageIndex, chooserFn)
+    for i = 1, #events do
+        local formatted = formatDraftEvent(events[i])
+        pendingEvents[#pendingEvents + 1] = formatted
+        giftDraftEvents[#giftDraftEvents + 1] = formatted
+    end
+    return events
+end
 
 -- Exact 64-bit FNV-1a using four 16-bit limbs (no IEEE-754 rounding loss in Lua 5.1/LuaJIT).
 local function makeFnv1a64()
@@ -152,6 +263,68 @@ local function dist2D(a, b)
     local dx = (a.x or 0) - (b.x or 0)
     local dy = (a.y or 0) - (b.y or 0)
     return math.sqrt(dx * dx + dy * dy)
+end
+
+local function captureFrozenCooldowns(runtime)
+    local frozen = {}
+    for pid = 0, 3 do
+        local h = runtime.team and runtime.team[pid]
+        if isValid(h) and h.GetAbilityCount and h.GetAbilityByIndex then
+            local map = {}
+            for i = 0, h:GetAbilityCount() - 1 do
+                local ab = h:GetAbilityByIndex(i)
+                if ab and ab.GetAbilityName and ab.GetCooldownTimeRemaining then
+                    local rem = tonumber(ab:GetCooldownTimeRemaining()) or 0
+                    if rem > 0.01 then
+                        map[ab:GetAbilityName()] = rem
+                    end
+                end
+            end
+            frozen[pid] = map
+        end
+    end
+    return frozen
+end
+
+local function restoreFrozenCooldowns(runtime, frozen)
+    if not frozen then return end
+    for pid = 0, 3 do
+        local h = runtime.team and runtime.team[pid]
+        local map = frozen[pid]
+        if isValid(h) and map and h.FindAbilityByName then
+            for abName, rem in pairs(map) do
+                local ab = h:FindAbilityByName(abName)
+                if ab and ab.StartCooldown and rem > 0.01 then
+                    ab:StartCooldown(rem)
+                end
+            end
+        end
+    end
+end
+
+local function respawnHeroOnSpot(runtime, pid, resetCooldowns)
+    local h = runtime.team and runtime.team[pid]
+    if not isValid(h) then return false end
+    local M = runtime.modules
+    if not isAlive(h) then
+        local pos = getPos(h)
+        if h.RespawnHero then h:RespawnHero() end
+        if h.SetAbsOrigin then h:SetAbsOrigin(Vector(pos.x, pos.y, pos.z)) end
+    end
+    if resetCooldowns then
+        h:SetHealth(h:GetMaxHealth())
+        h:SetMana(h:GetMaxMana())
+        if h.GetAbilityCount and h.GetAbilityByIndex then
+            for i = 0, h:GetAbilityCount() - 1 do
+                local ab = h:GetAbilityByIndex(i)
+                if ab and ab.EndCooldown then ab:EndCooldown() end
+            end
+        end
+    end
+    if M and M.Run and M.Run.up then
+        M.Run.up(runtime.runState, pid)
+    end
+    return true
 end
 
 local function shortUnitName(u, fallback)
@@ -377,9 +550,10 @@ local function collectFrame(runtime, elapsed, stageName, pendingEvents, bridge)
     return frame
 end
 
-local function makeEventSink(pendingEvents, getElapsed)
+local function makeEventSink(getPendingEvents, getElapsed)
     return function(evType, src, detail)
-        pendingEvents[#pendingEvents + 1] = {
+        local buf = getPendingEvents()
+        buf[#buf + 1] = {
             t = round2(getElapsed()),
             type = tostring(evType),
             src = tostring(src or ""),
@@ -459,17 +633,21 @@ local function resetHeroCooldownsAndHeal(runtime)
     end
 end
 
-local function awardRestEconomy(runtime, killRatio)
+local function awardRestEconomy(runtime, killRatio, fightIndex, allowDeadZeroHeart, fightDeaths)
     local M = runtime.modules
+    local fIdx = fightIndex or 1
     local totalAwarded = 0
     local aliveHeroes = 0
+    local hasCommon = M.CommonGifts and type(M.CommonGifts.has) == "function"
+    local downs = tonumber(fightDeaths) or 0
+    local stars = (downs == 0) and 3 or ((downs == 1) and 2 or ((downs <= 3) and 1 or 0))
     for pid = 0, 3 do
         local h = runtime.team and runtime.team[pid]
-        if isAlive(h) then
-            aliveHeroes = aliveHeroes + 1
+        if isValid(h) and (allowDeadZeroHeart or isAlive(h)) then
+            if isAlive(h) then aliveHeroes = aliveHeroes + 1 end
             local hearts = M.Run.hearts(runtime.runState, pid)
-            local stars = math.max(1, math.min(3, 3 - (runtime.heroDeaths or 0)))
-            local gold = M.Economy.computeFightReward(1, stars, killRatio, hearts, false)
+            local hasHeritage = hasCommon and (M.CommonGifts.has(pid, "heritage") == true) or false
+            local gold = M.Economy.computeFightReward(fIdx, stars, killRatio, hearts, hasHeritage)
             if gold > 0 then
                 h:ModifyGold(gold, true, DOTA_ModifyGold_Unspecified)
                 totalAwarded = totalAwarded + gold
@@ -479,18 +657,32 @@ local function awardRestEconomy(runtime, killRatio)
     return totalAwarded, aliveHeroes
 end
 
--- Execute a complete multi-stage simulation run (trolls -> rest -> ogre_duo).
+-- Execute a complete simulation run:
+--   - default demo: trolls -> rest -> ogre_duo (preserves exact Stage 1-3 behavior/hashes)
+--   - releaseCampaign=true: DRAFT_1 -> trolls -> REST_NORMAL -> forest -> REST_NORMAL -> ogre_duo
+--       -> REST_BOSS+DRAFT_2 -> bears -> REST_NORMAL -> enigma -> REST_BOSS+DRAFT_3 -> mechanical
+--   - scenario=<id>: single encounter/boss run (with DRAFT_1 if giftMode=="draft")
 function SimRunner.run(opts)
     opts = opts or {}
     local seed = tonumber(opts.seed) or 42
     local policyMode = tostring(opts.policy or "baseline")
-    local strategy = tostring(opts.strategy or "balanced")
+    local heroPolicyMode = tostring(opts.heroPolicy or "scripted")
+    local strategy = tostring(opts.heroStrategy or opts.strategy or "balanced")
     local recordTrace = opts.recordTrace ~= false
     local frameDt = 0.2
     local stepDt = 0.1
     local trollsDuration = tonumber(opts.trollsDuration) or 35.0
     local maxStageTime = tonumber(opts.maxStageTime) or 120.0
     local noProgressLimit = tonumber(opts.noProgressLimit) or 18.0
+    local releaseCampaign = opts.releaseCampaign == true
+    local singleScenarioRaw = (not releaseCampaign and opts.scenario and #tostring(opts.scenario) > 0) and tostring(opts.scenario) or nil
+    local singleScenario = singleScenarioRaw and (ENCOUNTER_DISPLAY[singleScenarioRaw] or singleScenarioRaw) or nil
+
+    local defaultGift = releaseCampaign and "draft" or "all4"
+    local giftMode, skipDraft = normalizeGiftMode(opts.giftMode or defaultGift)
+    local rawHeroes = splitCsv(opts.heroes)
+    local defaultPreset = (rawHeroes == nil and releaseCampaign) and "v2_core" or "v1_classic"
+    local teamPreset = opts.teamPreset or (rawHeroes == nil and defaultPreset or nil)
 
     local runtime = Runtime.create({
         repoRoot = ROOT,
@@ -498,18 +690,47 @@ function SimRunner.run(opts)
         profile = opts.profile or "inner_3840",
         domainRand = opts.domainRand == true,
         orderCadence = opts.orderCadence or 0.2,
+        teamPreset = teamPreset or "custom",
+        heroes = rawHeroes,
+        giftMode = giftMode,
+        releaseRules = releaseCampaign or (giftMode == "draft"),
     })
 
     local heroBots = HeroBots.new({ strategy = strategy })
     local bridge = HordePolicyBridge.new({ mode = policyMode, policyPath = opts.policyPath })
     bridge:attach(runtime, { mode = policyMode, policyPath = opts.policyPath })
 
+    local useHeroBridge = releaseCampaign
+        or (singleScenario ~= nil)
+        or (heroPolicyMode ~= "scripted")
+        or (not hasOnlyBaseFour(runtime))
+    local heroBridge = nil
+    if useHeroBridge then
+        heroBridge = HeroPolicyBridge.new({
+            mode = heroPolicyMode,
+            policyPath = opts.heroPolicyPath,
+            heroStrategy = strategy,
+            heroBots = heroBots,
+        })
+        heroBridge:attach(runtime, {
+            mode = heroPolicyMode,
+            policyPath = opts.heroPolicyPath,
+            heroStrategy = strategy,
+        })
+    end
+
+    local heroNamesOut = {}
+    for i = 1, #(runtime.heroLoadouts or {}) do
+        heroNamesOut[i] = runtime.heroLoadouts[i].name
+    end
+
     local elapsed = 0.0
     local nextFrameAt = 0.0
     local pendingEvents = {}
+    local giftDraftEvents = {}
     local frames = {}
     local hasher = newHasher()
-    local emitEvent = makeEventSink(pendingEvents, function() return elapsed end)
+    local emitEvent = makeEventSink(function() return pendingEvents end, function() return elapsed end)
     local evTokens = bindTraceEvents(runtime, emitEvent)
 
     -- Track ability casts / hero hurts selectively without flooding events
@@ -526,18 +747,55 @@ function SimRunner.run(opts)
         end
     end, nil)
 
-    local stages = { "trolls", "rest", "ogre_duo" }
+    -- Build deterministic stage plan
+    local stagePlan = {}
+    local stages = {}
+    if releaseCampaign then
+        stagePlan = {
+            { kind = "fight", id = "trolls", isBoss = false, budgetIdx = 1 },
+            { kind = "rest_normal", id = "rest_normal", dur = 1.2 },
+            { kind = "fight", id = "forest", isBoss = false, budgetIdx = 2 },
+            { kind = "rest_normal", id = "rest_normal", dur = 1.2 },
+            { kind = "fight", id = "ogre_duo", isBoss = true, budgetIdx = 4 },
+            { kind = "rest_boss", id = "rest_boss", dur = 1.5, draftStage = 2, nextEncId = "bears" },
+            { kind = "fight", id = "bears", isBoss = false, budgetIdx = 5 },
+            { kind = "rest_normal", id = "rest_normal", dur = 1.2 },
+            { kind = "fight", id = "enigma", isBoss = true, budgetIdx = 8 },
+            { kind = "rest_boss", id = "rest_boss", dur = 1.5, draftStage = 3, nextEncId = "mechanical" },
+            { kind = "fight", id = "mechanical", isBoss = false, budgetIdx = 9 },
+        }
+        stages = { "trolls", "rest_normal", "forest", "rest_normal", "ogre_duo", "rest_boss", "bears", "rest_normal", "enigma", "rest_boss", "mechanical" }
+    elseif singleScenario then
+        stagePlan = {
+            { kind = "fight", id = singleScenario, isBoss = (BOSS_SCENARIOS[singleScenario] == true), budgetIdx = 1 },
+        }
+        stages = { singleScenario }
+    else
+        stagePlan = {
+            { kind = "fight", id = "trolls", isBoss = false, budgetIdx = 1 },
+            { kind = "rest_legacy", id = "rest", dur = 1.2 },
+            { kind = "fight", id = "ogre_duo", isBoss = true, budgetIdx = 4 },
+        }
+        stages = { "trolls", "rest", "ogre_duo" }
+    end
+
     local stageIndex = 1
-    local stageName = "trolls"
+    local curStage = stagePlan[1]
+    local stageName = curStage.id
     local stageStartedAt = 0.0
     local outcome = nil
     local outcomeReason = ""
     local goldAwarded = 0
     local orphansAfterRest = 0
     local restEndsAt = 0
-    local trollsReinfCancelled = false
-    local trollsKillsAtStart = 0
+    local frozenRestCds = nil
+    local reinfCancelled = false
+    local stageKillsAtStart = 0
+    local stageDeathsAtStart = 0
     local trollsHordeMetrics = nil
+    local lastBudgetIdx = 1
+    local reviveCount = 0
+    local wipeCount = 0
 
     -- Hang / Softlock detector state
     local lastProgressAt = 0.0
@@ -575,9 +833,167 @@ function SimRunner.run(opts)
         end
     end
 
-    -- Start Stage 1: Trolls
-    emitEvent("stage", "setup", "4 heroes (" .. strategy .. "), policy=" .. policyMode)
-    runtime:startEncounter("trolls")
+    local function stepHeroes(dt)
+        if heroBridge then
+            heroBridge:step(runtime, dt)
+        else
+            heroBots:step(runtime, dt)
+        end
+    end
+
+    local function processRevivesAndWipe(now)
+        local M = runtime.modules
+        local rs = runtime.runState
+        -- Individual 3-heart on-spot revive after 4s WITHOUT CD reset (winter/run.lua).
+        if releaseCampaign and rs and rs.waiting then
+            for pid = 0, 3 do
+                local waitAt = rs.waiting[pid]
+                if waitAt and now >= waitAt then
+                    local h = runtime.team and runtime.team[pid]
+                    if isValid(h) and not isAlive(h) then
+                        respawnHeroOnSpot(runtime, pid, false)
+                        reviveCount = reviveCount + 1
+                        emitEvent("phase", "h_" .. tostring(pid), "revived on spot (hearts=" .. tostring(M.Run.hearts(rs, pid)) .. ", CDs preserved)")
+                    else
+                        M.Run.up(rs, pid)
+                    end
+                end
+            end
+        end
+
+        local aliveHeroes = countAliveForces(runtime)
+        if not releaseCampaign then
+            if aliveHeroes == 0 then
+                outcome = "LEGITIMATE_WIPE"
+                outcomeReason = "all_heroes_dead_in_" .. stageName
+                emitEvent("death", "team", "LEGITIMATE_WIPE in " .. stageName)
+                return true
+            end
+            return false
+        end
+
+        if M.Run.wipe(rs, aliveHeroes) then
+            local rescued, wipeReason = M.Run.handleWipe(rs, { 0, 1, 2, 3 })
+            wipeCount = wipeCount + 1
+            if rescued then
+                emitEvent("warn", "team", "1st full wipe emergency rescue! (0 stars)")
+                if runtime.manager and runtime.manager:getState() and runtime.manager:getState().active then
+                    runtime.manager:finish("first_wipe_recovery")
+                end
+                for pid = 0, 3 do
+                    respawnHeroOnSpot(runtime, pid, true)
+                end
+                -- Advance past the failed fight with 0 stars
+                if stageIndex < #stagePlan then
+                    stageIndex = stageIndex + 1
+                    curStage = stagePlan[stageIndex]
+                    stageName = curStage.id
+                    stageStartedAt = elapsed
+                    if curStage.kind == "rest_normal" or curStage.kind == "rest_boss" then
+                        if curStage.kind == "rest_boss" and giftMode == "draft" and not skipDraft and curStage.draftStage then
+                            runDraftStageAndRecord(runtime, curStage.draftStage, curStage.nextEncId, heroBridge, pendingEvents, giftDraftEvents)
+                        end
+                        frozenRestCds = (curStage.kind == "rest_normal") and captureFrozenCooldowns(runtime) or nil
+                        restEndsAt = elapsed + (curStage.dur or 1.2)
+                    else
+                        reinfCancelled = false
+                        stageKillsAtStart = runtime.enemyKills or 0
+                        stageDeathsAtStart = runtime.heroDeaths or 0
+                        runtime:startEncounter(curStage.id)
+                        bridge:resetEpisode(runtime)
+                        if heroBridge then heroBridge:resetEpisode(runtime) end
+                    end
+                    resetProgress()
+                else
+                    outcome = "LEGITIMATE_WIPE"
+                    outcomeReason = "first_wipe_on_final_stage_" .. stageName
+                end
+                return true
+            else
+                outcome = "LEGITIMATE_WIPE"
+                outcomeReason = tostring(wipeReason or "second_wipe_defeat") .. "_in_" .. stageName
+                emitEvent("death", "team", "2nd full wipe -> LEGITIMATE_WIPE in " .. stageName)
+                return true
+            end
+        end
+        return false
+    end
+
+    local function enterNextStageAfterFight(fightKills)
+        local prevStage = curStage
+        lastBudgetIdx = prevStage.budgetIdx or 1
+        local _, remEnemiesNow = countAliveForces(runtime)
+        local killRatio = prevStage.isBoss and 1.0 or math.min(1.0, fightKills / math.max(1.0, fightKills + remEnemiesNow))
+        local fightDeaths = math.max(0, (runtime.heroDeaths or 0) - (stageDeathsAtStart or 0))
+
+        if stageIndex >= #stagePlan then
+            if releaseCampaign or singleScenario then
+                local gained = awardRestEconomy(runtime, killRatio, lastBudgetIdx, releaseCampaign, fightDeaths)
+                goldAwarded = goldAwarded + gained
+                outcome = "VICTORY"
+                outcomeReason = releaseCampaign and "release_campaign_cleared" or ("scenario_cleared:" .. stageName)
+                emitEvent("stage", "victory", stageName .. " cleared! +" .. tostring(gained) .. "g")
+            else
+                outcome = "VICTORY"
+                outcomeReason = "all_stages_cleared"
+                emitEvent("stage", "victory", "Ogre Duo defeated!")
+            end
+            return
+        end
+
+        stageIndex = stageIndex + 1
+        curStage = stagePlan[stageIndex]
+        stageName = curStage.id
+        stageStartedAt = elapsed
+        local gained, hAlive = awardRestEconomy(runtime, killRatio, lastBudgetIdx, curStage.kind == "rest_normal", fightDeaths)
+        goldAwarded = goldAwarded + gained
+
+        if curStage.kind == "rest_legacy" then
+            resetHeroCooldownsAndHeal(runtime)
+            local _, remEnemies, remPending = countAliveForces(runtime)
+            orphansAfterRest = remEnemies + remPending
+            assert(hAlive > 0, "REST invariant failed: no alive heroes")
+            assert(goldAwarded > 0, "REST invariant failed: zero gold awarded")
+            assert(orphansAfterRest == 0, "REST invariant failed: orphan enemies=" .. tostring(orphansAfterRest))
+            restEndsAt = elapsed + (curStage.dur or 1.2)
+            emitEvent("stage", "rest", "trolls cleared! +" .. tostring(gained) .. "g, healed & CDs reset")
+        elseif curStage.kind == "rest_normal" then
+            -- Release-rules normal rest: NO auto HP/mana refill, frozen cooldowns!
+            frozenRestCds = captureFrozenCooldowns(runtime)
+            local _, remEnemies, remPending = countAliveForces(runtime)
+            orphansAfterRest = remEnemies + remPending
+            assert(orphansAfterRest == 0, "REST_NORMAL invariant failed: orphan enemies=" .. tostring(orphansAfterRest))
+            restEndsAt = elapsed + (curStage.dur or 1.2)
+            emitEvent("stage", "rest_normal", prevStage.id .. " cleared! +" .. tostring(gained) .. "g (no heal, CDs frozen)")
+        elseif curStage.kind == "rest_boss" then
+            -- Release-rules boss rest: full HP/mana/CD reset + revive + Gift Draft 2/3!
+            for pid = 0, 3 do
+                respawnHeroOnSpot(runtime, pid, true)
+            end
+            frozenRestCds = nil
+            local _, remEnemies, remPending = countAliveForces(runtime)
+            orphansAfterRest = remEnemies + remPending
+            assert(orphansAfterRest == 0, "REST_BOSS invariant failed: orphan enemies=" .. tostring(orphansAfterRest))
+            restEndsAt = elapsed + (curStage.dur or 1.5)
+            emitEvent("stage", "rest_boss", prevStage.id .. " defeated! +" .. tostring(gained) .. "g, full restore")
+            if giftMode == "draft" and not skipDraft and curStage.draftStage then
+                runDraftStageAndRecord(runtime, curStage.draftStage, curStage.nextEncId, heroBridge, pendingEvents, giftDraftEvents)
+            end
+        end
+        resetProgress()
+    end
+
+    -- Start Stage 1 (with DRAFT_1 in release/draft mode)
+    emitEvent("stage", "setup", string.format(
+        "4 heroes (%s), gift=%s, horde=%s, hero=%s, strat=%s",
+        teamPreset or "custom", giftMode, policyMode, heroPolicyMode, strategy
+    ))
+    if giftMode == "draft" and not skipDraft then
+        runDraftStageAndRecord(runtime, 1, curStage.id, heroBridge, pendingEvents, giftDraftEvents)
+    end
+    stageKillsAtStart = runtime.enemyKills or 0
+    stageDeathsAtStart = runtime.heroDeaths or 0
+    runtime:startEncounter(curStage.id)
     resetProgress()
 
     -- Optional synthetic softlock injector for --test-softlock
@@ -586,7 +1002,7 @@ function SimRunner.run(opts)
     local function runOneStep()
         totalTicks = totalTicks + 1
         local okTick, errTick = xpcall(function()
-            if stageName == "trolls" or stageName == "ogre_duo" then
+            if curStage.kind == "fight" then
                 if opts.injectSoftlock and stageName == "trolls" and not softlockInjected then
                     local _, aliveEnNow = countAliveForces(runtime)
                     if aliveEnNow > 0 then
@@ -608,6 +1024,7 @@ function SimRunner.run(opts)
                             encSt.captainSpawned = true
                         end
                         heroBots.enabled = false
+                        if heroBridge then heroBridge.mode = "scripted" end
                         for pid = 0, 3 do
                             local h = runtime.team[pid]
                             if isAlive(h) then h:Stop() end
@@ -616,8 +1033,8 @@ function SimRunner.run(opts)
                     end
                 end
 
-                heroBots:step(runtime, stepDt)
-                runtime:tick(stepDt)
+                stepHeroes(stepDt)
+                local now = runtime:tick(stepDt)
                 elapsed = elapsed + stepDt
 
                 -- Collect periodic RL/behavioral metrics at 0.2s cadence
@@ -628,13 +1045,11 @@ function SimRunner.run(opts)
                     bridgeSteps = bm.decisions or 0
                 end
 
-                local aliveHeroes, aliveEnemies, pending = countAliveForces(runtime)
-                if aliveHeroes == 0 then
-                    outcome = "LEGITIMATE_WIPE"
-                    outcomeReason = "all_heroes_dead_in_" .. stageName
-                    emitEvent("death", "team", "LEGITIMATE_WIPE in " .. stageName)
+                if processRevivesAndWipe(now) then
                     return
                 end
+
+                local _, aliveEnemies, pending = countAliveForces(runtime)
 
                 -- Hang / softlock checks
                 local stats = runtime.adapter.getStats()
@@ -680,38 +1095,25 @@ function SimRunner.run(opts)
 
                 -- Stage completion checks
                 local stageElapsed = elapsed - stageStartedAt
-                if stageName == "trolls" then
+                if not curStage.isBoss then
                     local encSt = runtime.manager:getState()
-                    if not trollsReinfCancelled and stageElapsed >= trollsDuration then
-                        trollsReinfCancelled = true
+                    if not reinfCancelled and stageElapsed >= trollsDuration then
+                        reinfCancelled = true
                         runtime.manager:cancelReinforcements()
                         if encSt then
                             encSt.endsAt = GameRules:GetGameTime()
                         end
-                        emitEvent("phase", "trolls", "evacuation opened; reinforcements stopped, clear remaining foes")
+                        emitEvent("phase", stageName, "evacuation opened; reinforcements stopped, clear remaining foes")
                     end
                     local pol = encSt and encSt.reinforcementPolicy
                     local reinfActive = pol and pol.enabled == true
-                    if trollsReinfCancelled and aliveEnemies == 0 and pending == 0 then
-                        -- Transition to REST stage
-                        trollsHordeMetrics = bridge:getEpisodeMetrics()
-                        local trollsKills = math.max(0, (runtime.enemyKills or 0) - trollsKillsAtStart)
-                        runtime.manager:finish("trolls_cleared")
-                        local killRatio = math.min(1.0, trollsKills / 12.0)
-                        local gained, hAlive = awardRestEconomy(runtime, killRatio)
-                        goldAwarded = goldAwarded + gained
-                        resetHeroCooldownsAndHeal(runtime)
-                        local _, remEnemies, remPending = countAliveForces(runtime)
-                        orphansAfterRest = remEnemies + remPending
-                        assert(hAlive > 0, "REST invariant failed: no alive heroes")
-                        assert(goldAwarded > 0, "REST invariant failed: zero gold awarded")
-                        assert(orphansAfterRest == 0, "REST invariant failed: orphan enemies=" .. tostring(orphansAfterRest))
-                        stageIndex = 2
-                        stageName = "rest"
-                        stageStartedAt = elapsed
-                        restEndsAt = elapsed + 1.2
-                        emitEvent("stage", "rest", "trolls cleared! +" .. tostring(gained) .. "g, healed & CDs reset")
-                        resetProgress()
+                    if reinfCancelled and aliveEnemies == 0 and pending == 0 then
+                        if stageName == "trolls" then
+                            trollsHordeMetrics = bridge:getEpisodeMetrics()
+                        end
+                        local stageKills = math.max(0, (runtime.enemyKills or 0) - stageKillsAtStart)
+                        runtime.manager:finish(stageName .. "_cleared")
+                        enterNextStageAfterFight(stageKills)
                         return
                     elseif (not reinfActive) and aliveEnemies == 0 and pending == 0 then
                         emptyActiveSince = emptyActiveSince or elapsed
@@ -724,12 +1126,11 @@ function SimRunner.run(opts)
                     else
                         emptyActiveSince = nil
                     end
-                elseif stageName == "ogre_duo" then
+                else
                     if runtime.manager:isComplete() then
-                        runtime.manager:finish("ogre_duo_cleared")
-                        outcome = "VICTORY"
-                        outcomeReason = "all_stages_cleared"
-                        emitEvent("stage", "victory", "Ogre Duo defeated!")
+                        local stageKills = math.max(0, (runtime.enemyKills or 0) - stageKillsAtStart)
+                        runtime.manager:finish(stageName .. "_cleared")
+                        enterNextStageAfterFight(stageKills)
                         return
                     end
                     if aliveEnemies == 0 and pending == 0 then
@@ -737,7 +1138,7 @@ function SimRunner.run(opts)
                         if (elapsed - emptyActiveSince) > 10.0 then
                             outcome = "SOFTLOCK_HANG"
                             outcomeReason = "boss_dead_encounter_not_completing"
-                            emitEvent("hang", "ogre_duo", outcomeReason)
+                            emitEvent("hang", stageName, outcomeReason)
                             return
                         end
                     else
@@ -761,16 +1162,40 @@ function SimRunner.run(opts)
                     end
                 end
 
-            elseif stageName == "rest" then
-                runtime.adapter.step(stepDt)
+            else
+                -- rest_legacy | rest_normal | rest_boss
+                local now = runtime.adapter.step(stepDt)
                 elapsed = elapsed + stepDt
+                if curStage.kind == "rest_normal" and runtime.runState and runtime.runState.waiting then
+                    for pid = 0, 3 do
+                        local waitAt = runtime.runState.waiting[pid]
+                        if waitAt and now >= waitAt then
+                            local h = runtime.team and runtime.team[pid]
+                            if isValid(h) and not isAlive(h) then
+                                respawnHeroOnSpot(runtime, pid, false)
+                                reviveCount = reviveCount + 1
+                            else
+                                runtime.modules.Run.up(runtime.runState, pid)
+                            end
+                        end
+                    end
+                end
                 if elapsed >= restEndsAt then
-                    stageIndex = 3
-                    stageName = "ogre_duo"
+                    if curStage.kind == "rest_normal" and frozenRestCds then
+                        restoreFrozenCooldowns(runtime, frozenRestCds)
+                        frozenRestCds = nil
+                    end
+                    stageIndex = stageIndex + 1
+                    curStage = stagePlan[stageIndex]
+                    stageName = curStage.id
                     stageStartedAt = elapsed
-                    runtime:startEncounter("ogre_duo")
+                    reinfCancelled = false
+                    stageKillsAtStart = runtime.enemyKills or 0
+                    stageDeathsAtStart = runtime.heroDeaths or 0
+                    runtime:startEncounter(curStage.id)
                     bridge:resetEpisode(runtime)
-                    emitEvent("stage", "ogre_duo", "Boss encounter started!")
+                    if heroBridge then heroBridge:resetEpisode(runtime) end
+                    emitEvent("stage", stageName, (curStage.isBoss and "Boss encounter started!" or "Encounter started!"))
                     resetProgress()
                 end
             end
@@ -784,7 +1209,7 @@ function SimRunner.run(opts)
     end
 
     snapshotFrame(true)
-    local hardMaxSteps = math.ceil((maxStageTime * 3 + 30) / stepDt)
+    local hardMaxSteps = math.ceil((maxStageTime * math.max(3, #stagePlan) + 60) / stepDt)
     for _ = 1, hardMaxSteps do
         if outcome ~= nil then break end
         runOneStep()
@@ -795,7 +1220,7 @@ function SimRunner.run(opts)
         outcomeReason = "hard_step_limit"
     end
 
-    -- Cleanup listeners & bridge
+    -- Cleanup listeners & bridges
     StopListeningToGameEvent(hurtTok)
     unbindTraceEvents(runtime, evTokens)
     local hordeMetrics = bridge:getEpisodeMetrics()
@@ -804,8 +1229,10 @@ function SimRunner.run(opts)
         bridgeRewardAccum = trollsHordeMetrics.total_reward or bridgeRewardAccum
     end
     local botSummary = heroBots:getSummary()
+    local heroBridgeMetrics = heroBridge and heroBridge:getEpisodeMetrics() or nil
     local stats = runtime.adapter.getStats()
     bridge:detach()
+    if heroBridge then heroBridge:detach() end
 
     local replayHash = hasher:hex()
     local summary = {
@@ -821,9 +1248,9 @@ function SimRunner.run(opts)
         hero_damage_taken = round1(stats.heroDamageTaken or 0),
         gold_awarded = goldAwarded,
         orphans_after_rest = orphansAfterRest,
-        orders_sent = botSummary.orders_sent,
+        orders_sent = heroBridgeMetrics and heroBridgeMetrics.orders_sent or botSummary.orders_sent,
         abilities_cast = stats.abilitiesCast or 0,
-        hero_casts_sent = botSummary.casts_sent,
+        hero_casts_sent = heroBridgeMetrics and heroBridgeMetrics.ability_casts or botSummary.casts_sent,
         hero_dodges = botSummary.dodges_triggered,
         mean_angular_spread = round3(hordeMetrics.mean_angular_spread or 0),
         clumping_rate = round3(hordeMetrics.clumping_rate or 0),
@@ -834,13 +1261,24 @@ function SimRunner.run(opts)
         mean_reward = round3(hordeMetrics.mean_reward or 0),
         total_reward = round2(bridgeRewardAccum),
         policy_loaded = bridge.policyLoaded,
+        hero_policy_loaded = heroBridge and heroBridge.policyLoaded or false,
+        runtime_errors = stats.runtimeErrors or 0,
+        wipes = wipeCount,
+        revives = reviveCount,
+        gift_drafts = json.array(giftDraftEvents),
     }
 
     local trace = {
         meta = {
+            mode = releaseCampaign and "release_campaign" or (singleScenario and "scenario" or "demo"),
             seed = seed,
             policy = policyMode,
+            horde_policy = policyMode,
+            hero_policy = heroPolicyMode,
             hero_strategy = strategy,
+            team_preset = teamPreset or "custom",
+            heroes = json.array(heroNamesOut),
+            gift_mode = giftMode,
             base_sha = readBaseSha(ROOT),
             arena = {
                 court_half = 1920,
@@ -863,7 +1301,16 @@ local function parseArgs(argv)
         mode = "demo",
         seed = 42,
         policy = "baseline",
+        policyPath = nil,
+        heroPolicy = "scripted",
+        heroPolicyPath = nil,
         strategy = "balanced",
+        teamPreset = nil,
+        heroes = nil,
+        giftMode = nil,
+        scenario = nil,
+        releaseCampaign = false,
+        orderCadence = 0.2,
         out = ROOT .. "/simulation/artifacts/demo_run_trace.json",
         episodes = 3,
         trollsDuration = 35.0,
@@ -876,10 +1323,19 @@ local function parseArgs(argv)
         elseif a == "--repro-check" then opts.mode = "repro"
         elseif a == "--test-softlock" then opts.mode = "softlock"
         elseif a == "--benchmark" then opts.mode = "benchmark"
+        elseif a == "--release-campaign" then opts.releaseCampaign = true
+        elseif a == "--scenario" and argv[i + 1] then opts.scenario = argv[i + 1]; i = i + 1
+        elseif a == "--team-preset" and argv[i + 1] then opts.teamPreset = argv[i + 1]; i = i + 1
+        elseif a == "--heroes" and argv[i + 1] then opts.heroes = argv[i + 1]; i = i + 1
+        elseif a == "--gift-mode" and argv[i + 1] then opts.giftMode = argv[i + 1]; i = i + 1
         elseif a == "--out" and argv[i + 1] then opts.out = argv[i + 1]; i = i + 1
         elseif a == "--seed" and argv[i + 1] then opts.seed = tonumber(argv[i + 1]) or 42; i = i + 1
         elseif a == "--policy" and argv[i + 1] then opts.policy = argv[i + 1]; i = i + 1
-        elseif a == "--strategy" and argv[i + 1] then opts.strategy = argv[i + 1]; i = i + 1
+        elseif a == "--policy-path" and argv[i + 1] then opts.policyPath = argv[i + 1]; i = i + 1
+        elseif a == "--hero-policy" and argv[i + 1] then opts.heroPolicy = argv[i + 1]; i = i + 1
+        elseif a == "--hero-policy-path" and argv[i + 1] then opts.heroPolicyPath = argv[i + 1]; i = i + 1
+        elseif (a == "--strategy" or a == "--hero-strategy") and argv[i + 1] then opts.strategy = argv[i + 1]; i = i + 1
+        elseif a == "--order-cadence" and argv[i + 1] then opts.orderCadence = tonumber(argv[i + 1]) or 0.2; i = i + 1
         elseif a == "--episodes" and argv[i + 1] then opts.episodes = math.max(1, tonumber(argv[i + 1]) or 3); i = i + 1
         elseif a == "--trolls-duration" and argv[i + 1] then opts.trollsDuration = tonumber(argv[i + 1]) or 35.0; i = i + 1
         elseif a == "--max-stage-time" and argv[i + 1] then opts.maxStageTime = tonumber(argv[i + 1]) or 120.0; i = i + 1
@@ -897,16 +1353,26 @@ end
 
 if isMainScript() then
     local opts = parseArgs(arg)
+    local runBase = {
+        seed = opts.seed,
+        policy = opts.policy,
+        policyPath = opts.policyPath,
+        heroPolicy = opts.heroPolicy,
+        heroPolicyPath = opts.heroPolicyPath,
+        strategy = opts.strategy,
+        teamPreset = opts.teamPreset,
+        heroes = opts.heroes,
+        giftMode = opts.giftMode,
+        scenario = opts.scenario,
+        releaseCampaign = opts.releaseCampaign,
+        orderCadence = opts.orderCadence,
+        trollsDuration = opts.trollsDuration,
+        maxStageTime = opts.maxStageTime,
+    }
     if opts.mode == "demo" then
         local t0 = os.clock()
-        local trace, summary, botSum = SimRunner.run({
-            seed = opts.seed,
-            policy = opts.policy,
-            strategy = opts.strategy,
-            trollsDuration = opts.trollsDuration,
-            maxStageTime = opts.maxStageTime,
-            recordTrace = true,
-        })
+        runBase.recordTrace = true
+        local trace, summary, botSum = SimRunner.run(runBase)
         local wall = os.clock() - t0
         ensureParentDir(opts.out)
         local fh, err = io.open(opts.out, "wb")
@@ -914,10 +1380,11 @@ if isMainScript() then
         fh:write(json.encode(trace))
         fh:close()
         print(string.format(
-            "[SIM][DEMO] outcome=%s (%s) dur=%.2fs frames=%d hash=%s kills=%d hero_deaths=%d dmg=%.1f gold=%d orphans=%d orders=%d hero_casts=%d wall=%.2fs out=%s",
+            "[SIM][DEMO] outcome=%s (%s) dur=%.2fs frames=%d hash=%s kills=%d hero_deaths=%d dmg=%.1f gold=%d orphans=%d orders=%d hero_casts=%d drafts=%d wipes=%d revives=%d runtime_errors=%d wall=%.2fs out=%s",
             summary.outcome, summary.outcome_reason, summary.duration_s, #trace.frames,
             summary.replay_hash, summary.enemy_kills, summary.hero_deaths, summary.total_damage_dealt,
             summary.gold_awarded, summary.orphans_after_rest, summary.orders_sent, summary.hero_casts_sent,
+            #(summary.gift_drafts or {}), summary.wipes or 0, summary.revives or 0, summary.runtime_errors or 0,
             wall, opts.out
         ))
         local abParts = {}
@@ -929,22 +1396,9 @@ if isMainScript() then
         os.exit(summary.outcome == "SOFTLOCK_HANG" and 2 or 0)
 
     elseif opts.mode == "repro" then
-        local _, s1 = SimRunner.run({
-            seed = opts.seed,
-            policy = opts.policy,
-            strategy = opts.strategy,
-            trollsDuration = opts.trollsDuration,
-            maxStageTime = opts.maxStageTime,
-            recordTrace = false,
-        })
-        local _, s2 = SimRunner.run({
-            seed = opts.seed,
-            policy = opts.policy,
-            strategy = opts.strategy,
-            trollsDuration = opts.trollsDuration,
-            maxStageTime = opts.maxStageTime,
-            recordTrace = false,
-        })
+        runBase.recordTrace = false
+        local _, s1 = SimRunner.run(runBase)
+        local _, s2 = SimRunner.run(runBase)
         local matchHash = (s1.replay_hash == s2.replay_hash)
         local matchSummary = (json.encode(s1) == json.encode(s2))
         print(string.format("[SIM][REPRO] seed=%d hash1=%s hash2=%s hash_match=%s summary_match=%s outcome=%s",
@@ -981,14 +1435,9 @@ if isMainScript() then
         local totalTicks = 0
         local t0 = os.clock()
         for ep = 1, opts.episodes do
-            local _, summary = SimRunner.run({
-                seed = opts.seed + ep - 1,
-                policy = opts.policy,
-                strategy = opts.strategy,
-                trollsDuration = opts.trollsDuration,
-                maxStageTime = opts.maxStageTime,
-                recordTrace = false,
-            })
+            runBase.seed = opts.seed + ep - 1
+            runBase.recordTrace = false
+            local _, summary = SimRunner.run(runBase)
             totalSimSec = totalSimSec + (summary.duration_s or 0)
             totalTicks = totalTicks + (summary.total_ticks or 0)
         end

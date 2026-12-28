@@ -36,6 +36,68 @@ local json = require("json")
 local Runtime = require("wc_runtime")
 local HeroBots = require("hero_bots")
 local HordePolicyBridge = require("horde_policy_bridge")
+local HeroPolicyBridge = require("hero_policy_bridge")
+local GiftDraft = require("gift_draft")
+
+local BOSS_SCENARIOS = {
+    ogre_duo = true,
+    boss_ogre_duo = true,
+    enigma = true,
+    boss_enigma = true,
+    razor = true,
+    boss_razor = true,
+}
+
+local BASE_FOUR_HEROES = {
+    juggernaut = true,
+    puck = true,
+    bounty_hunter = true,
+    sven = true,
+}
+
+local function normalizeGiftMode(raw)
+    if raw == nil or raw == "" then
+        return "all4", false
+    end
+    local m = tostring(raw)
+    if m == "all" or m == "all4" then
+        return "all4", false
+    elseif m == "draft" then
+        return "draft", false
+    elseif m == "none" then
+        return "draft", true
+    end
+    error("Invalid gift_mode: " .. m)
+end
+
+local function hasOnlyBaseFourHeroes(runtime)
+    local loadouts = runtime and runtime.heroLoadouts or {}
+    if #loadouts == 0 then return true end
+    for i = 1, #loadouts do
+        if not BASE_FOUR_HEROES[loadouts[i].kind] then
+            return false
+        end
+    end
+    return true
+end
+
+local function formatDraftEvent(ev)
+    if type(ev) ~= "table" then return ev end
+    return {
+        t = ev.t,
+        type = ev.type,
+        hero_id = ev.hero_id,
+        hero = ev.hero,
+        stage = ev.stage,
+        offered = json.array(ev.offered or {}),
+        chosen_idx = ev.chosen_idx,
+        chosen_kind = ev.chosen_kind,
+        chosen_id = ev.chosen_id,
+        chosen_title = ev.chosen_title,
+        owned_personal = json.array(ev.owned_personal or {}),
+        owned_common = json.array(ev.owned_common or {}),
+    }
+end
 
 local function sendJson(obj)
     real_stdout:write(json.encode(obj) .. "\n")
@@ -96,12 +158,29 @@ local state = {
     runtime = nil,
     heroBots = nil,
     bridge = nil,
+    heroBridge = nil,
+    useHeroBridge = false,
+    trainSide = "horde",
     scenario = "trolls",
+    teamPreset = "v1_classic",
+    heroes = nil,
+    giftMode = "all4",
+    skipDraft = false,
     heroStrategy = "balanced",
     domainRand = false,
     orderCadence = 0.2,
     maxTime = 75.0,
+    syncMode = "live_decide",
     policyMode = "external",
+    policyPath = nil,
+    hordePolicyMode = "external",
+    hordePolicyPath = nil,
+    heroPolicyMode = "scripted",
+    heroPolicyPath = nil,
+    controlledHeroPids = nil,
+    controlledBackend = "external",
+    pendingDraft = {},
+    draftEvents = {},
     elapsed = 0.0,
     done = false,
     outcome = "init",
@@ -120,7 +199,7 @@ local function evaluateOutcome()
     if rt.manager and rt.manager:isComplete() then
         return true, "victory"
     end
-    if state.scenario == "trolls" then
+    if not BOSS_SCENARIOS[state.scenario] then
         local encState = rt.manager and rt.manager:getState()
         local pol = encState and encState.reinforcementPolicy
         local reinfActive = pol and pol.enabled == true
@@ -159,22 +238,169 @@ local function advanceSlice(dt)
     local sub = 0.1
     while remaining > 1e-6 do
         local chunk = math.min(sub, remaining)
-        state.heroBots:step(state.runtime, chunk)
+        if state.useHeroBridge and state.heroBridge then
+            state.heroBridge:step(state.runtime, chunk)
+        else
+            state.heroBots:step(state.runtime, chunk)
+        end
         state.runtime:tick(chunk)
         state.elapsed = state.elapsed + chunk
         remaining = remaining - chunk
     end
 end
 
+local function applyPendingDrafts(rawChoices)
+    if not state.pendingDraft or next(state.pendingDraft) == nil then
+        return
+    end
+    local choices = (type(rawChoices) == "table") and rawChoices or {}
+    local ids = {}
+    for hid in pairs(state.pendingDraft) do
+        ids[#ids + 1] = hid
+    end
+    table.sort(ids)
+    for i = 1, #ids do
+        local hid = ids[i]
+        local entry = state.pendingDraft[hid]
+        local rawPick = choices[hid]
+        if rawPick == nil then rawPick = choices[tostring(entry.pid)] end
+        local choice0 = tonumber(rawPick)
+        if choice0 == nil or choice0 ~= choice0 then
+            choice0 = (state.heroBridge and state.heroBridge:pickGift(entry.features)) or 0
+        else
+            choice0 = math.floor(choice0)
+        end
+        local choice1 = math.max(1, math.min(#entry.offer, choice0 + 1))
+        local ev = GiftDraft.applyChoice(state.runtime, entry.pid, entry.offer, choice1, entry.stage)
+        state.draftEvents[#state.draftEvents + 1] = formatDraftEvent(ev)
+        state.pendingDraft[hid] = nil
+    end
+end
+
+local function runInitialDraftStage()
+    state.pendingDraft = {}
+    state.draftEvents = {}
+    local pendingList = {}
+    if state.giftMode ~= "draft" or state.skipDraft then
+        return pendingList
+    end
+    state.runtime.nextEncounterId = state.scenario
+    state.runtime.nextIsBoss = (BOSS_SCENARIOS[state.scenario] == true)
+    for pid = 0, 3 do
+        local h = state.runtime.team and state.runtime.team[pid]
+        local m = state.runtime.heroGifts and state.runtime.heroGifts[pid]
+        if h and m and (not h.IsNull or not h:IsNull()) then
+            local offer = GiftDraft.generateOffer(state.runtime, pid, 1)
+            if #offer > 0 then
+                local feats = {}
+                for i = 1, #offer do
+                    local f = offer[i].feat or GiftDraft.buildCandidateFeature(state.runtime, pid, offer[i], 1)
+                    feats[i] = json.array(f)
+                end
+                local featsJson = json.array(feats)
+                local hid = "h_" .. tostring(pid)
+                local isExtControlled = (state.trainSide == "heroes")
+                    and state.heroBridge ~= nil
+                    and state.heroBridge:_isHeroControlled(pid)
+                    and state.heroBridge:_heroBackend(pid) == "external"
+                if isExtControlled then
+                    state.pendingDraft[hid] = {
+                        pid = pid,
+                        hid = hid,
+                        stage = 1,
+                        offer = offer,
+                        features = feats,
+                    }
+                    pendingList[#pendingList + 1] = {
+                        hero_id = hid,
+                        pid = pid,
+                        stage = 1,
+                        features = featsJson,
+                        candidates = featsJson,
+                    }
+                else
+                    local choice0 = (state.heroBridge and state.heroBridge:pickGift(feats)) or 0
+                    local choice1 = math.max(1, math.min(#offer, choice0 + 1))
+                    local ev = GiftDraft.applyChoice(state.runtime, pid, offer, choice1, 1)
+                    state.draftEvents[#state.draftEvents + 1] = formatDraftEvent(ev)
+                end
+            end
+        end
+    end
+    return pendingList
+end
+
+local function collectCurrentMetrics()
+    local stats = state.runtime.adapter.getStats()
+    local metrics
+    if state.trainSide == "heroes" and state.heroBridge then
+        metrics = state.heroBridge:getEpisodeMetrics()
+        metrics.horde_policy_mode = state.hordePolicyMode
+        metrics.horde_policy_loaded = state.bridge and state.bridge.policyLoaded or false
+        metrics.horde_policy_load_count = state.bridge and (state.bridge.policyLoadCount or 0) or 0
+        metrics.sync_mode = state.syncMode
+    else
+        metrics = state.bridge:getEpisodeMetrics()
+        metrics.sync_mode = state.syncMode
+    end
+    metrics.train_side = state.trainSide
+    metrics.team_preset = state.teamPreset
+    metrics.gift_mode = state.giftMode
+    metrics.gift_draft_count = #state.draftEvents
+    metrics.hero_strategy = state.heroStrategy
+    metrics.enemy_kills = state.runtime.enemyKills or 0
+    metrics.hero_deaths = state.runtime.heroDeaths or 0
+    metrics.total_damage_dealt = stats.damageDealt or 0
+    metrics.hero_damage_taken = stats.heroDamageTaken or 0
+    metrics.abilities_cast = stats.abilitiesCast or 0
+    metrics.runtime_error_count = stats.runtimeErrors or 0
+    metrics.outcome = state.outcome
+    return metrics
+end
+
 local function handleReset(req)
     local seed = tonumber(req.seed) or 42
+    local trainSide = tostring(req.train_side or "horde")
+    if trainSide ~= "horde" and trainSide ~= "heroes" then
+        error("Invalid train_side: " .. trainSide)
+    end
+    state.trainSide = trainSide
     state.scenario = tostring(req.scenario or "trolls")
     state.heroStrategy = tostring(req.hero_strategy or "balanced")
     state.domainRand = req.domain_rand == true
     state.orderCadence = math.max(0.05, tonumber(req.order_cadence) or 0.2)
     state.maxTime = math.max(1.0, tonumber(req.max_time) or 75.0)
-    state.policyMode = tostring(req.policy_mode or "external")
-    state.policyPath = req.policy_path
+    local syncMode = tostring(req.sync_mode or "live_decide")
+    if syncMode ~= "live_decide" and syncMode ~= "step_sync" then
+        error("Invalid sync_mode: " .. syncMode)
+    end
+    state.syncMode = syncMode
+
+    local defaultPreset = (trainSide == "heroes") and "v2_core" or "v1_classic"
+    state.teamPreset = tostring(req.team_preset or defaultPreset)
+    state.heroes = (type(req.heroes) == "table" and #req.heroes > 0) and req.heroes or nil
+
+    local giftMode, skipDraft = normalizeGiftMode(req.gift_mode)
+    state.giftMode = giftMode
+    state.skipDraft = skipDraft
+
+    if trainSide == "heroes" then
+        state.hordePolicyMode = tostring(req.horde_policy_mode or "baseline")
+        state.hordePolicyPath = req.horde_policy_path
+        state.heroPolicyMode = tostring(req.hero_policy_mode or req.policy_mode or "external")
+        state.heroPolicyPath = req.hero_policy_path or req.policy_path
+        state.policyMode = state.heroPolicyMode
+        state.policyPath = state.heroPolicyPath
+    else
+        state.hordePolicyMode = tostring(req.horde_policy_mode or req.policy_mode or "external")
+        state.hordePolicyPath = req.horde_policy_path or req.policy_path
+        state.heroPolicyMode = tostring(req.hero_policy_mode or "scripted")
+        state.heroPolicyPath = req.hero_policy_path
+        state.policyMode = state.hordePolicyMode
+        state.policyPath = state.hordePolicyPath
+    end
+    state.controlledHeroPids = (type(req.controlled_hero_pids) == "table") and req.controlled_hero_pids or nil
+    state.controlledBackend = tostring(req.controlled_backend or (state.heroPolicyPath and "lua_policy" or "external"))
 
     local phys = (type(req.physics) == "table") and req.physics or nil
 
@@ -187,10 +413,21 @@ local function handleReset(req)
             orderCadence = state.orderCadence,
             physics = phys,
             scenario = state.scenario,
+            teamPreset = state.teamPreset,
+            heroes = state.heroes,
+            giftMode = state.giftMode,
         })
         state.heroBots = HeroBots.new({ strategy = state.heroStrategy })
-        state.bridge = HordePolicyBridge.new({ mode = state.policyMode, policyPath = req.policy_path })
-        state.bridge:attach(state.runtime, { mode = state.policyMode, policyPath = req.policy_path })
+        state.bridge = HordePolicyBridge.new({
+            mode = state.hordePolicyMode,
+            syncMode = state.syncMode,
+            policyPath = state.hordePolicyPath,
+        })
+        state.bridge:attach(state.runtime, {
+            mode = state.hordePolicyMode,
+            syncMode = state.syncMode,
+            policyPath = state.hordePolicyPath,
+        })
     else
         state.runtime:reset({
             seed = seed,
@@ -198,10 +435,59 @@ local function handleReset(req)
             orderCadence = state.orderCadence,
             physics = phys,
             scenario = state.scenario,
+            teamPreset = state.teamPreset,
+            heroes = state.heroes,
+            giftMode = state.giftMode,
         })
         state.heroBots:reset({ strategy = state.heroStrategy })
-        state.bridge:setMode(state.policyMode, req.policy_path)
+        state.bridge:setSyncMode(state.syncMode)
+        state.bridge:setMode(state.hordePolicyMode, state.hordePolicyPath)
         state.bridge:resetEpisode(state.runtime)
+    end
+
+    state.useHeroBridge = (state.trainSide == "heroes")
+        or (state.heroPolicyMode ~= "scripted")
+        or (not hasOnlyBaseFourHeroes(state.runtime))
+
+    if state.useHeroBridge then
+        local heroOpts = {
+            mode = state.heroPolicyMode,
+            syncMode = state.syncMode,
+            policyPath = state.heroPolicyPath,
+            controlledHeroPids = state.controlledHeroPids or { 0, 1, 2, 3 },
+            controlledBackend = state.controlledBackend,
+            heroStrategy = state.heroStrategy,
+        }
+        if not state.heroBridge then
+            state.heroBridge = HeroPolicyBridge.new({
+                mode = state.heroPolicyMode,
+                syncMode = state.syncMode,
+                policyPath = state.heroPolicyPath,
+                controlledHeroPids = heroOpts.controlledHeroPids,
+                controlledBackend = state.controlledBackend,
+                heroStrategy = state.heroStrategy,
+                heroBots = state.heroBots,
+            })
+            state.heroBridge:attach(state.runtime, heroOpts)
+        else
+            if not state.heroBridge._attached then
+                state.heroBridge:attach(state.runtime, heroOpts)
+            else
+                state.heroBridge:setSyncMode(state.syncMode)
+                state.heroBridge:setMode(state.heroPolicyMode, state.heroPolicyPath, heroOpts)
+                state.heroBridge:resetEpisode(state.runtime)
+            end
+        end
+    elseif state.heroBridge and state.heroBridge._attached then
+        state.heroBridge:detach()
+    end
+
+    -- Apply Stage 1 3x3 gift draft before initial wave warmup.
+    local pendingDraftList = runInitialDraftStage()
+    -- If caller supplied gift_choices in reset (e.g. deterministic parity check), apply immediately before warmup!
+    if req.gift_choices and state.pendingDraft and next(state.pendingDraft) ~= nil then
+        applyPendingDrafts(req.gift_choices)
+        pendingDraftList = {}
     end
 
     state.elapsed = 0.0
@@ -212,12 +498,12 @@ local function handleReset(req)
     state.lastKills = 0
     state.oobSince = nil
 
-    -- Advance briefly until initial wave spawns so `agents` is non-empty on reset.
-    advanceSlice(0.6)
-    local guard = 0
-    while guard < 35 do
+    -- Warmup in exact 0.05s sub-ticks and stop on the VERY FIRST sub-tick where wave 0 spawns,
+    -- guaranteeing identical initial snapshots for "external" and "lua_policy"+"step_sync".
+    local warmGuard = 0
+    while warmGuard < 160 do
         local _, aliveEnemies, aliveBosses = countAlive(state.runtime)
-        if aliveEnemies > 0 or (state.scenario == "ogre_duo" and aliveBosses > 0) then
+        if aliveEnemies > 0 or aliveBosses > 0 then
             break
         end
         local doneNow, outNow = evaluateOutcome()
@@ -225,25 +511,25 @@ local function handleReset(req)
             state.done, state.outcome = doneNow, outNow
             break
         end
-        advanceSlice(0.2)
-        guard = guard + 1
+        advanceSlice(0.05)
+        warmGuard = warmGuard + 1
     end
 
     if not state.done then
         state.done, state.outcome = evaluateOutcome()
     end
 
-    local pack = state.bridge:stepRewardAndCollect(state.runtime, {
+    local activeBridge = (state.trainSide == "heroes") and state.heroBridge or state.bridge
+    local pack = activeBridge:stepRewardAndCollect(state.runtime, {
         includeRewards = false,
         includeDeadThisStep = false,
     })
-    local metrics = pack.metrics
-    metrics.hero_strategy = state.heroStrategy
-    metrics.enemy_kills = state.runtime.enemyKills or 0
-    metrics.hero_deaths = state.runtime.heroDeaths or 0
-    metrics.outcome = state.outcome
+    local metrics = collectCurrentMetrics()
+    for k, v in pairs(pack.metrics or {}) do
+        if metrics[k] == nil then metrics[k] = v end
+    end
 
-    return {
+    local resp = {
         ok = true,
         time = math.floor(state.elapsed * 1000 + 0.5) / 1000,
         done = state.done,
@@ -252,21 +538,63 @@ local function handleReset(req)
         agents = pack.agents,
         metrics = metrics,
     }
+    if state.trainSide == "heroes" and #pendingDraftList > 0 then
+        resp.pending_draft = json.array(pendingDraftList)
+    end
+    return resp
 end
 
 local function handleStep(req)
     assert(state.runtime ~= nil, "Worker must be reset before step")
-    if req.mode ~= nil and req.mode ~= "" then
-        local nextMode = tostring(req.mode)
-        local pathChanged = (req.policy_path ~= nil and req.policy_path ~= state.policyPath)
-        if nextMode ~= state.policyMode or pathChanged then
-            state.policyMode = nextMode
-            if req.policy_path ~= nil then state.policyPath = req.policy_path end
-            state.bridge:setMode(state.policyMode, req.policy_path)
+
+    if req.sync_mode ~= nil and req.sync_mode ~= "" then
+        local nextSync = tostring(req.sync_mode)
+        if nextSync ~= state.syncMode then
+            state.syncMode = nextSync
+            state.bridge:setSyncMode(state.syncMode)
+            if state.heroBridge then state.heroBridge:setSyncMode(state.syncMode) end
         end
     end
-    if state.policyMode == "external" then
-        state.bridge:setExternalActions(req.actions or {})
+
+    if state.trainSide == "heroes" then
+        if req.mode ~= nil and req.mode ~= "" then
+            local nextMode = tostring(req.mode)
+            local pathChanged = (req.policy_path ~= nil and req.policy_path ~= state.heroPolicyPath)
+            if nextMode ~= state.heroPolicyMode or pathChanged then
+                state.heroPolicyMode = nextMode
+                state.policyMode = nextMode
+                if req.policy_path ~= nil then
+                    state.heroPolicyPath = req.policy_path
+                    state.policyPath = req.policy_path
+                end
+                state.heroBridge:setMode(state.heroPolicyMode, state.heroPolicyPath)
+            end
+        end
+        if state.heroPolicyMode == "external" or (state.heroPolicyMode == "mixed" and state.controlledBackend == "external") then
+            state.heroBridge:setExternalActions(req.actions or {})
+        end
+    else
+        if req.mode ~= nil and req.mode ~= "" then
+            local nextMode = tostring(req.mode)
+            local pathChanged = (req.policy_path ~= nil and req.policy_path ~= state.hordePolicyPath)
+            if nextMode ~= state.hordePolicyMode or pathChanged then
+                state.hordePolicyMode = nextMode
+                state.policyMode = nextMode
+                if req.policy_path ~= nil then
+                    state.hordePolicyPath = req.policy_path
+                    state.policyPath = req.policy_path
+                end
+                state.bridge:setMode(state.hordePolicyMode, state.hordePolicyPath)
+            end
+        end
+        if state.hordePolicyMode == "external" then
+            state.bridge:setExternalActions(req.actions or {})
+        end
+    end
+
+    -- Apply any pending controlled-hero gift draft choices before advancing the first combat slice.
+    if state.pendingDraft and next(state.pendingDraft) ~= nil then
+        applyPendingDrafts(req.gift_choices)
     end
 
     local decisionDt = tonumber(req.dt)
@@ -280,37 +608,41 @@ local function handleStep(req)
     decisionDt = math.max(0.05, decisionDt)
 
     if not state.done then
+        -- Parity mode: evaluate exported pure-Lua policies at the exact same step boundary as Python external.
+        if state.hordePolicyMode == "lua_policy" and state.syncMode == "step_sync" then
+            state.bridge:prepareSyncedLuaActions(state.runtime)
+        end
+        if state.heroBridge and state.syncMode == "step_sync"
+            and (state.heroPolicyMode == "lua_policy" or (state.heroPolicyMode == "mixed" and state.controlledBackend == "lua_policy")) then
+            state.heroBridge:prepareSyncedLuaActions(state.runtime)
+        end
+
         advanceSlice(decisionDt)
         state.done, state.outcome = evaluateOutcome()
 
-        -- If between reinforcement waves in trolls (0 active Horde units, episode still running),
-        -- advance cleanly until the next wave spawns or episode terminates.
+        -- If between reinforcement waves in a normal encounter (0 active foes, episode still running),
+        -- advance cleanly in 0.05s sub-ticks until the next wave spawns or episode terminates.
         local waitGuard = 0
-        while not state.done and waitGuard < 60 do
+        while not state.done and waitGuard < 240 do
             local _, aliveEnemies, aliveBosses = countAlive(state.runtime)
-            if aliveEnemies > 0 or (state.scenario == "ogre_duo" and aliveBosses > 0) then
+            if aliveEnemies > 0 or (BOSS_SCENARIOS[state.scenario] and aliveBosses > 0) then
                 break
             end
-            advanceSlice(0.2)
+            advanceSlice(0.05)
             state.done, state.outcome = evaluateOutcome()
             waitGuard = waitGuard + 1
         end
     end
 
-    local pack = state.bridge:stepRewardAndCollect(state.runtime, {
+    local activeBridge = (state.trainSide == "heroes") and state.heroBridge or state.bridge
+    local pack = activeBridge:stepRewardAndCollect(state.runtime, {
         includeRewards = true,
         includeDeadThisStep = true,
     })
-    local metrics = pack.metrics
-    local stats = state.runtime.adapter.getStats()
-    metrics.hero_strategy = state.heroStrategy
-    metrics.enemy_kills = state.runtime.enemyKills or 0
-    metrics.hero_deaths = state.runtime.heroDeaths or 0
-    metrics.total_damage_dealt = stats.damageDealt or 0
-    metrics.hero_damage_taken = stats.heroDamageTaken or 0
-    metrics.abilities_cast = stats.abilitiesCast or 0
-    metrics.runtime_error_count = stats.runtimeErrors or 0
-    metrics.outcome = state.outcome
+    local metrics = collectCurrentMetrics()
+    for k, v in pairs(pack.metrics or {}) do
+        if metrics[k] == nil then metrics[k] = v end
+    end
     metrics.decision_dt = decisionDt
 
     return {
@@ -325,16 +657,33 @@ local function handleStep(req)
 end
 
 local function handleEvalPolicy(req)
-    local mode = tostring(req.policy_mode or "baseline")
+    local trainSide = tostring(req.train_side or "horde")
+    local mode
+    if trainSide == "heroes" then
+        mode = tostring(req.hero_policy_mode or req.policy_mode or "scripted")
+    else
+        mode = tostring(req.horde_policy_mode or req.policy_mode or "baseline")
+    end
     local resetReq = {
         seed = req.seed or 42,
+        train_side = trainSide,
         scenario = req.scenario or "trolls",
+        team_preset = req.team_preset,
+        heroes = req.heroes,
+        gift_mode = req.gift_mode,
         hero_strategy = req.hero_strategy or "balanced",
         domain_rand = req.domain_rand == true,
         order_cadence = req.order_cadence or 0.2,
         max_time = req.max_time or 75.0,
+        sync_mode = req.sync_mode or "live_decide",
         policy_mode = mode,
         policy_path = req.policy_path,
+        horde_policy_mode = req.horde_policy_mode,
+        horde_policy_path = req.horde_policy_path,
+        hero_policy_mode = req.hero_policy_mode,
+        hero_policy_path = req.hero_policy_path,
+        controlled_hero_pids = req.controlled_hero_pids,
+        controlled_backend = req.controlled_backend,
         physics = req.physics,
     }
     local resp = handleReset(resetReq)
@@ -342,20 +691,43 @@ local function handleEvalPolicy(req)
     local maxSteps = math.ceil((state.maxTime / 0.1) + 50)
     while not state.done and steps < maxSteps do
         steps = steps + 1
-        resp = handleStep({ mode = mode, policy_path = req.policy_path })
+        resp = handleStep({
+            mode = mode,
+            policy_path = (trainSide == "heroes") and state.heroPolicyPath or state.hordePolicyPath,
+            sync_mode = state.syncMode,
+        })
     end
     local stats = state.runtime.adapter.getStats()
     local botSum = state.heroBots:getSummary()
-    local metrics = state.bridge:getEpisodeMetrics()
-    metrics.enemy_kills = state.runtime.enemyKills or 0
-    metrics.hero_deaths = state.runtime.heroDeaths or 0
-    metrics.total_damage_dealt = stats.damageDealt or 0
-    metrics.hero_damage_taken = stats.heroDamageTaken or 0
-    metrics.abilities_cast = stats.abilitiesCast or 0
+    local activeBridge = (trainSide == "heroes") and state.heroBridge or state.bridge
+    local metrics = collectCurrentMetrics()
+    for k, v in pairs(activeBridge:getEpisodeMetrics() or {}) do
+        if metrics[k] == nil then metrics[k] = v end
+    end
     metrics.hero_casts_sent = botSum.casts_sent
     metrics.hero_dodges = botSum.dodges_triggered
     metrics.steps = steps
-    metrics.outcome = state.outcome
+
+    local summary = {
+        outcome = state.outcome,
+        duration_s = math.floor(state.elapsed * 100 + 0.5) / 100,
+        train_side = trainSide,
+        team_preset = state.teamPreset,
+        gift_mode = state.giftMode,
+        gift_draft_count = #state.draftEvents,
+        sync_mode = state.syncMode,
+        policy_mode = mode,
+        policy_loaded = activeBridge.policyLoaded,
+        horde_policy_mode = state.hordePolicyMode,
+        horde_policy_loaded = state.bridge.policyLoaded,
+        hero_policy_mode = state.heroPolicyMode,
+        hero_policy_loaded = state.heroBridge and state.heroBridge.policyLoaded or false,
+        hero_strategy = state.heroStrategy,
+        enemy_kills = state.runtime.enemyKills or 0,
+        hero_deaths = state.runtime.heroDeaths or 0,
+        total_damage_dealt = math.floor((stats.damageDealt or 0) * 10 + 0.5) / 10,
+        steps = steps,
+    }
 
     return {
         ok = true,
@@ -364,17 +736,7 @@ local function handleEvalPolicy(req)
         outcome = state.outcome,
         global_obs = resp.global_obs,
         metrics = metrics,
-        summary = {
-            outcome = state.outcome,
-            duration_s = math.floor(state.elapsed * 100 + 0.5) / 100,
-            policy_mode = mode,
-            policy_loaded = state.bridge.policyLoaded,
-            hero_strategy = state.heroStrategy,
-            enemy_kills = state.runtime.enemyKills or 0,
-            hero_deaths = state.runtime.heroDeaths or 0,
-            total_damage_dealt = math.floor((stats.damageDealt or 0) * 10 + 0.5) / 10,
-            steps = steps,
-        },
+        summary = summary,
     }
 end
 

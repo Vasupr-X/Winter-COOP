@@ -118,6 +118,49 @@
     border-radius: 4px;
     padding: 1px 6px;
   }
+  .proto-note.portable-ok {
+    color: #86efac;
+    background: rgba(34, 197, 94, 0.12);
+    border-color: rgba(34, 197, 94, 0.38);
+  }
+
+  /* Bundled demos strip (shown only when window.WC_PORTABLE_BUNDLE is loaded) */
+  .bundle-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 5px 14px;
+    background: #0b1420;
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px;
+  }
+  .bundle-label {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    margin-right: 2px;
+  }
+  .bundle-btn {
+    padding: 3px 9px;
+    font-size: 11.5px;
+    border-radius: 4px;
+    background: #132132;
+    border-color: #243b55;
+  }
+  .bundle-btn.preset-active {
+    background: #0c3552;
+    border-color: #38bdf8;
+    color: #e0f2fe;
+  }
+  .bundle-meta {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted);
+  }
 
   /* Active preset highlight */
   button.preset-active {
@@ -480,6 +523,156 @@
     color: #b9cae0;
   }
 
+  /* Gift Drafts & Hero Builds panel */
+  .gift-drafts-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 280px;
+    overflow-y: auto;
+  }
+  .gift-stage-group {
+    border: 1px solid #1a293c;
+    border-radius: 5px;
+    background: var(--panel-alt);
+    padding: 6px;
+  }
+  .gift-stage-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #d8b4fe;
+    margin-bottom: 5px;
+    font-weight: 600;
+  }
+  .gift-hero-card {
+    border: 1px solid #182638;
+    background: #0f1825;
+    border-radius: 4px;
+    padding: 5px 6px;
+    margin-bottom: 5px;
+  }
+  .gift-hero-card:last-child { margin-bottom: 0; }
+  .gift-hero-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #e0f2fe;
+    margin-bottom: 3px;
+  }
+  .gift-jump-btn {
+    padding: 1px 5px;
+    font-size: 10px;
+    font-family: var(--font-mono);
+    background: #142233;
+    border-color: #253b54;
+    color: var(--muted);
+    border-radius: 3px;
+  }
+  .gift-jump-btn:hover { color: #e0f2fe; border-color: var(--accent); }
+  .gift-offers {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-bottom: 4px;
+  }
+  .gift-opt {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 5px;
+    border-radius: 3px;
+    border: 1px solid #1a293a;
+    background: #0b121c;
+    font-size: 10.5px;
+    color: var(--muted);
+    line-height: 1.3;
+  }
+  .gift-opt.chosen {
+    border-color: rgba(34, 197, 94, 0.58);
+    background: rgba(34, 197, 94, 0.12);
+    color: #dcfce7;
+    font-weight: 500;
+  }
+  .gift-opt-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gift-tag {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 700;
+    padding: 0 4px;
+    border-radius: 3px;
+    flex-shrink: 0;
+    border: 1px solid transparent;
+  }
+  .gift-tag-p {
+    color: #bae6fd;
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.35);
+  }
+  .gift-tag-c {
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.35);
+  }
+  .gift-tag-trans {
+    color: #f5d0fe;
+    background: rgba(168, 85, 247, 0.22);
+    border-color: rgba(168, 85, 247, 0.5);
+  }
+  .gift-tag-pick {
+    color: #86efac;
+    background: rgba(34, 197, 94, 0.2);
+    border-color: rgba(34, 197, 94, 0.5);
+  }
+  .gift-owned-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: #93a8c0;
+  }
+  .gift-owned-pill {
+    padding: 1px 4px;
+    border-radius: 3px;
+    border: 1px solid #1e2d40;
+    background: #0b121b;
+  }
+  .gift-owned-pill.pers { border-color: rgba(56, 189, 248, 0.32); color: #bae6fd; }
+  .gift-owned-pill.comm { border-color: rgba(245, 158, 11, 0.32); color: #fde68a; }
+  .gift-empty-note {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .gift-hdr-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .gift-hdr-controls label {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    text-transform: none;
+    letter-spacing: 0;
+    cursor: pointer;
+    color: var(--muted);
+  }
+  .gift-hdr-controls input { accent-color: var(--accent); margin: 0; }
+
   /* Bottom playback bar */
   footer {
     background: var(--panel);
@@ -787,9 +980,186 @@
     font-family: var(--font-ui);
   }
 
+  /* Interactive Lab tab */
+  .lab-view {
+    overflow-y: auto;
+    min-height: 0;
+    padding: 14px 16px 28px;
+    background: radial-gradient(circle at 82% 0%, #0d1d2e 0%, #070b11 65%);
+  }
+  .lab-inner {
+    max-width: 1220px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .lab-banner {
+    padding: 10px 14px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .lab-banner code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--accent);
+    background: rgba(56, 189, 248, 0.08);
+    padding: 1px 5px;
+    border-radius: 3px;
+  }
+  .lab-banner.offline {
+    border-color: rgba(245, 158, 11, 0.45);
+    background: rgba(120, 53, 15, 0.28);
+    color: #fde68a;
+  }
+  .lab-banner.online {
+    border-color: rgba(34, 197, 94, 0.42);
+    background: rgba(20, 83, 45, 0.24);
+    color: #bbf7d0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .lab-banner.error {
+    border-color: #ef4444;
+    background: rgba(127, 29, 29, 0.72);
+    color: #fee2e2;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    white-space: pre-wrap;
+  }
+  .lab-grid {
+    display: grid;
+    grid-template-columns: 1.35fr 0.85fr;
+    gap: 14px;
+  }
+  .lab-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(210px, 1fr));
+    gap: 12px;
+  }
+  .lab-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .lab-field.span-2 { grid-column: span 2; }
+  .lab-field label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    font-family: var(--font-mono);
+  }
+  .lab-field select,
+  .lab-field input[type="number"] {
+    background: #0d1622;
+    color: var(--text);
+    border: 1px solid #24384f;
+    border-radius: 5px;
+    padding: 6px 8px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+  .lab-field select:disabled,
+  .lab-field input:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+  .lab-hero-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+    gap: 6px;
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--panel-alt);
+    border: 1px solid #1c2c3f;
+  }
+  .lab-hero-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .lab-hero-chk input { accent-color: var(--accent); margin: 0; }
+  .lab-quick-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+  }
+  .lab-mini-btn {
+    padding: 2px 7px;
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    border-radius: 4px;
+  }
+  .lab-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .spinner {
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(224, 242, 254, 0.25);
+    border-top-color: #38bdf8;
+    border-radius: 50%;
+    animation: lab-spin 0.75s linear infinite;
+    display: inline-block;
+  }
+  @keyframes lab-spin {
+    to { transform: rotate(360deg); }
+  }
+  .saved-traces-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 360px;
+    overflow-y: auto;
+  }
+  .saved-trace-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 5px;
+    border: 1px solid #1b2b3e;
+    background: var(--panel-alt);
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .saved-trace-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #cfe0f4;
+  }
+  .saved-trace-size {
+    color: var(--muted);
+    font-size: 10px;
+    margin-right: 6px;
+  }
+
   @media (max-width: 1120px) {
     .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-    .charts-grid, .tables-split { grid-template-columns: 1fr; }
+    .charts-grid, .tables-split, .lab-grid { grid-template-columns: 1fr; }
+    .lab-form-grid { grid-template-columns: 1fr; }
+    .lab-field.span-2 { grid-column: span 1; }
   }
   @media (max-width: 900px) {
     main { grid-template-columns: 1fr; grid-template-rows: 1fr 260px; }
@@ -810,6 +1180,7 @@
     <div class="view-tabs" role="tablist" aria-label="Observer views">
       <button id="tabArena" type="button" class="view-tab active" role="tab" aria-selected="true">Arena View</button>
       <button id="tabMetrics" type="button" class="view-tab" role="tab" aria-selected="false">Training &amp; Eval</button>
+      <button id="tabLab" type="button" class="view-tab" role="tab" aria-selected="false">Interactive Lab</button>
     </div>
 
     <div id="arenaHeaderControls" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -836,16 +1207,27 @@
     </div>
   </header>
 
-  <div class="prov-bar" id="provenanceBar">
-    <span class="prov-chip"><span class="pk">policy</span><span class="pv" id="provPolicy">-</span></span>
-    <span class="prov-chip"><span class="pk">seed</span><span class="pv" id="provSeed">-</span></span>
-    <span class="prov-chip"><span class="pk">hero_strategy</span><span class="pv" id="provHeroStrategy">-</span></span>
-    <span class="prov-chip"><span class="pk">outcome</span><span id="provOutcome" class="badge badge-neutral">IDLE</span></span>
-    <span class="prov-chip"><span class="pk">replay_hash</span><span class="pv" id="provReplayHash">-</span></span>
-    <span class="prov-chip"><span class="pk">duration_s</span><span class="pv" id="provDuration">-</span></span>
-    <div class="prov-right">
-      <span id="provSource">no trace loaded</span>
-      <span id="protoNotice" class="proto-note hidden">file:// mode: use file picker or drag/drop</span>
+  <div id="arenaTopStrip">
+    <div class="prov-bar" id="provenanceBar">
+      <span class="prov-chip"><span class="pk">policy</span><span class="pv" id="provPolicy">-</span></span>
+      <span class="prov-chip hidden" id="provHeroPolicyWrap"><span class="pk">hero_policy</span><span class="pv" id="provHeroPolicy">-</span></span>
+      <span class="prov-chip hidden" id="provTeamPresetWrap"><span class="pk">team_preset</span><span class="pv" id="provTeamPreset">-</span></span>
+      <span class="prov-chip hidden" id="provGiftModeWrap"><span class="pk">gift_mode</span><span class="pv" id="provGiftMode">-</span></span>
+      <span class="prov-chip"><span class="pk">seed</span><span class="pv" id="provSeed">-</span></span>
+      <span class="prov-chip"><span class="pk">hero_strategy</span><span class="pv" id="provHeroStrategy">-</span></span>
+      <span class="prov-chip"><span class="pk">outcome</span><span id="provOutcome" class="badge badge-neutral">IDLE</span></span>
+      <span class="prov-chip"><span class="pk">replay_hash</span><span class="pv" id="provReplayHash">-</span></span>
+      <span class="prov-chip"><span class="pk">duration_s</span><span class="pv" id="provDuration">-</span></span>
+      <div class="prov-right">
+        <span id="provSource">no trace loaded</span>
+        <span id="protoNotice" class="proto-note hidden">file:// mode: use file picker or drag/drop</span>
+      </div>
+    </div>
+
+    <div class="bundle-bar hidden" id="bundledDemosBar">
+      <span class="bundle-label">Bundled Demos:</span>
+      <div id="bundledDemosButtons" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap"></div>
+      <span class="bundle-meta" id="bundledDemosMeta"></span>
     </div>
   </div>
 
@@ -893,7 +1275,11 @@
         <div class="kv-grid">
           <div class="k">Seed</div><div class="v" id="metaSeed">-</div>
           <div class="k">Policy</div><div class="v" id="metaPolicy">-</div>
+          <div class="k">Hero Policy</div><div class="v" id="metaHeroPolicy">-</div>
+          <div class="k">Team Preset</div><div class="v" id="metaTeamPreset">-</div>
+          <div class="k">Gift Mode</div><div class="v" id="metaGiftMode">-</div>
           <div class="k">Hero Strategy</div><div class="v" id="metaHeroStrategy">-</div>
+          <div class="k">Scenario</div><div class="v" id="metaScenario">-</div>
           <div class="k">Base SHA</div><div class="v" id="metaSha">-</div>
           <div class="k">Duration</div><div class="v" id="metaDuration">-</div>
           <div class="k">Frames</div><div class="v" id="metaFrames">0</div>
@@ -918,6 +1304,21 @@
           <div class="stat-box"><div class="num" id="cntEnemies" style="color:#f97316">0/0</div><div class="lbl">Enemies</div></div>
           <div class="stat-box"><div class="num" id="cntBosses" style="color:#f43f5e">0</div><div class="lbl">Bosses</div></div>
           <div class="stat-box"><div class="num" id="cntHazards" style="color:#eab308">0</div><div class="lbl">Hazards</div></div>
+        </div>
+      </section>
+
+      <section class="sec" id="giftDraftsSec">
+        <h3>
+          <span>Gift Drafts &amp; Hero Builds</span>
+          <span class="gift-hdr-controls">
+            <label title="Show all drafts in trace instead of filtering up to current frame time t">
+              <input type="checkbox" id="tgGiftsShowAll"> All
+            </label>
+            <span id="giftDraftCount" style="font-family:var(--font-mono);color:var(--muted)">0</span>
+          </span>
+        </h3>
+        <div class="gift-drafts-body" id="giftDraftsBody">
+          <div class="gift-empty-note">No gift drafts recorded in this trace.</div>
         </div>
       </section>
 
@@ -956,6 +1357,18 @@
 
         <div class="metrics-toolbar-group">
           <label class="file-btn primary">
+            Load Hero Training JSON
+            <input type="file" id="fileInputHeroTraining" accept=".json,application/json">
+          </label>
+          <button id="btnLoadHeroTraining" type="button" title="Fetch ../artifacts/hero_training_metrics.json (requires local HTTP server)">
+            Quick: hero_training_metrics.json
+          </button>
+        </div>
+
+        <div class="metrics-divider"></div>
+
+        <div class="metrics-toolbar-group">
+          <label class="file-btn primary">
             Load Eval JSON
             <input type="file" id="fileInputEval" accept=".json,application/json">
           </label>
@@ -966,6 +1379,7 @@
 
         <div class="metrics-status-strip">
           <span class="metrics-pill" id="pillTraining">training: not loaded</span>
+          <span class="metrics-pill" id="pillHeroTraining">heroes: not loaded</span>
           <span class="metrics-pill" id="pillEval">eval: not loaded</span>
         </div>
       </div>
@@ -1041,6 +1455,48 @@
             <span class="chart-leg-item"><span class="swatch" style="background:#22c55e"></span>exported_lua</span>
             <span class="chart-leg-item"><span class="swatch" style="background:#f97316"></span>rl_nodr</span>
           </div>
+        </div>
+      </div>
+
+      <div class="card" id="heroLcCard">
+        <div class="card-head">
+          <div>
+            <h2>Allied Heroes Training Curve (MAPPO + Gift Draft)</h2>
+            <div class="card-sub" id="heroLcSubtitle">Load hero_training_metrics.json to plot mean_reward, victory_rate, hazard_dodge_rate, hero_deaths</div>
+          </div>
+          <div class="card-controls">
+            <select id="heroLcSourceSelect" title="Hero training curve source array">
+              <option value="auto" selected>Auto (eval preferred)</option>
+              <option value="eval_history">eval_history</option>
+              <option value="history">history (train episodes)</option>
+            </select>
+            <label class="toggle-lbl"><input type="checkbox" id="tgHeroLcAutoY"> Zoom Left Y</label>
+          </div>
+        </div>
+        <div class="chart-box" id="heroLcChartWrap">
+          <canvas id="heroLearningCurveCanvas"></canvas>
+          <div class="chart-tooltip" id="heroLcTooltip"></div>
+        </div>
+        <div class="chart-legend" id="heroLcLegend">
+          <span class="chart-leg-item"><span class="swatch" style="background:#22c55e"></span>victory_rate (L)</span>
+          <span class="chart-leg-item"><span class="swatch" style="background:#38bdf8"></span>hazard_dodge_rate (L)</span>
+          <span class="chart-leg-item"><span class="swatch" style="background:#a855f7"></span>mean_reward (R)</span>
+          <span class="chart-leg-item"><span class="swatch" style="background:#ef4444"></span>hero_deaths (R)</span>
+        </div>
+      </div>
+
+      <div class="card hidden" id="coevoCard">
+        <div class="card-head">
+          <div>
+            <h2>Co-Evolution Summary</h2>
+            <div class="card-sub" id="coevoSubtitle">Loaded from coevolution_report.json</div>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-tbl">
+            <thead id="coevoTableHead"></thead>
+            <tbody id="coevoTableBody"></tbody>
+          </table>
         </div>
       </div>
 
@@ -1134,6 +1590,128 @@
     </div>
   </section>
 
+  <section class="lab-view hidden" id="labView" aria-label="Interactive Simulation Lab">
+    <div class="lab-inner">
+      <div class="lab-banner offline" id="labOfflineBanner">
+        <strong>Offline Portable Mode:</strong> Live simulation runs require the local Python lab server (not reachable on <code>file://</code> or static servers).
+        Start <code>python simulation/python/lab_server.py</code> from the repository root and open its printed local viewer URL (<code>viewer/index.html</code>) to run custom experiments on demand.
+        You can still inspect bundled demos, drop JSON traces, and explore Training &amp; Eval charts offline.
+      </div>
+
+      <div class="lab-banner online hidden" id="labOnlineBanner">
+        <span id="labOnlineText">Connected to Interactive Lab server (/api/catalog loaded).</span>
+        <button id="btnLabRefreshCatalog" type="button" class="lab-mini-btn">Refresh Catalog</button>
+      </div>
+
+      <div class="lab-banner error hidden" id="labErrorBanner"></div>
+
+      <div class="lab-grid">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Experiment Runner</h2>
+              <div class="card-sub">Executes real Winter Coop LuaJIT simulation via POST /api/run_experiment and auto-plays result in Arena View</div>
+            </div>
+          </div>
+
+          <form id="labForm">
+            <div class="lab-form-grid">
+              <div class="lab-field">
+                <label for="labRunMode">Run Mode</label>
+                <select id="labRunMode">
+                  <option value="single" selected>Single Scenario</option>
+                  <option value="campaign">Release-Rules Campaign</option>
+                </select>
+              </div>
+
+              <div class="lab-field">
+                <label for="labScenario">Scenario</label>
+                <select id="labScenario"></select>
+              </div>
+
+              <div class="lab-field">
+                <label for="labTeamPreset">Team Preset</label>
+                <select id="labTeamPreset">
+                  <option value="v2_core" selected>v2_core (Sven / Drow / Io / Pudge)</option>
+                  <option value="v1_classic">v1_classic (Jugg / Puck / BH / Sven)</option>
+                  <option value="custom">Custom 4 Heroes...</option>
+                </select>
+              </div>
+
+              <div class="lab-field">
+                <label for="labGiftMode">Gift Mode</label>
+                <select id="labGiftMode"></select>
+              </div>
+
+              <div class="lab-field span-2 hidden" id="labCustomHeroesWrap">
+                <label>Custom Heroes (select exactly 4 — <span id="labCustomCount">0 / 4</span>)</label>
+                <div class="lab-hero-grid" id="labCustomHeroesGrid"></div>
+              </div>
+
+              <div class="lab-field">
+                <label for="labHordePolicy">Horde AI Policy</label>
+                <select id="labHordePolicy"></select>
+              </div>
+
+              <div class="lab-field">
+                <label for="labHeroPolicy">Hero AI Policy</label>
+                <select id="labHeroPolicy"></select>
+              </div>
+
+              <div class="lab-field">
+                <label for="labHeroStrategy">Hero Scripted Strategy</label>
+                <select id="labHeroStrategy"></select>
+              </div>
+
+              <div class="lab-field">
+                <label for="labSeed">Seed (0..2147483646)</label>
+                <input id="labSeed" type="number" min="0" max="2147483646" step="1" value="42">
+              </div>
+
+              <div class="lab-field">
+                <label for="labOrderCadence">Order Cadence (s)</label>
+                <input id="labOrderCadence" type="number" min="0.05" max="2.0" step="0.05" value="0.2">
+                <div class="lab-quick-row">
+                  <button type="button" class="lab-mini-btn" data-cadence="0.2">0.2s</button>
+                  <button type="button" class="lab-mini-btn" data-cadence="0.4">0.4s</button>
+                  <button type="button" class="lab-mini-btn" data-cadence="0.8">0.8s</button>
+                </div>
+              </div>
+
+              <div class="lab-field">
+                <label for="labMaxStageTime">Max Stage Time (s) / Trolls Dur (s)</label>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                  <input id="labMaxStageTime" type="number" min="5" max="240" step="5" value="90" title="max_stage_time">
+                  <input id="labTrollsDuration" type="number" min="5" max="120" step="5" value="30" title="trolls_duration">
+                </div>
+              </div>
+            </div>
+
+            <div class="lab-actions">
+              <button id="btnRunExperiment" type="submit" class="primary" disabled>
+                <span class="spinner hidden" id="labRunSpinner"></span>
+                <span id="labRunBtnText">Run Experiment</span>
+              </button>
+              <span id="labRunStatus" style="font-family:var(--font-mono);font-size:11.5px;color:var(--muted)">Idle</span>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>Saved Traces</h2>
+              <div class="card-sub">Traces discovered by lab_server.py in artifacts/ and runs/</div>
+            </div>
+          </div>
+          <div class="saved-traces-list" id="labSavedTraces">
+            <div class="gift-empty-note">Connect to lab_server.py to browse saved traces.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <footer id="arenaFooter">
     <button id="btnStart" type="button" title="Jump to start" disabled>|&lt;</button>
     <button id="btnPrev" type="button" title="Previous frame (Left Arrow)" disabled>&lt;</button>
@@ -1153,6 +1731,7 @@
   </footer>
 </div>
 
+<script src="./portable_data.js"></script>
 <script>
 (() => {
   "use strict";
@@ -1222,6 +1801,61 @@
     { key: "rl_nodr", label: "rl_nodr", color: "#f97316" }
   ];
 
+  const BUNDLE_DEMO_LABELS = {
+    demo_baseline_trace: "Baseline HordeAI",
+    demo_run_trace: "Trained HordeAI (Lua)",
+    demo_stage4_scripted: "Stage 4 Release Campaign (Scripted Heroes)",
+    demo_stage4_trained_heroes: "Stage 4 Release Campaign (Trained Heroes)"
+  };
+
+  const BUNDLE_DEMO_ORDER = [
+    "demo_baseline_trace",
+    "demo_run_trace",
+    "demo_stage4_scripted",
+    "demo_stage4_trained_heroes"
+  ];
+
+  const GIFT_MODE_LABELS = {
+    draft: "draft — 3×3 Release Rules",
+    all: "all — All 4 Legacy",
+    none: "none — No Gifts"
+  };
+
+  const HERO_LC_SERIES = [
+    {
+      key: "victory_rate",
+      label: "victory_rate",
+      axis: "left",
+      color: "#22c55e",
+      dash: [],
+      get: (s) => firstFinite(s.victory_rate, s.win_rate, s.metrics && s.metrics.victory)
+    },
+    {
+      key: "hazard_dodge_rate",
+      label: "hazard_dodge_rate",
+      axis: "left",
+      color: "#38bdf8",
+      dash: [],
+      get: (s) => firstFinite(s.hazard_dodge_rate, s.metrics && s.metrics.hazard_dodge_rate)
+    },
+    {
+      key: "mean_reward",
+      label: "mean_reward",
+      axis: "right",
+      color: "#a855f7",
+      dash: [5, 4],
+      get: (s) => firstFinite(s.mean_reward, s.mean_step_reward, s.mean_episode_reward, s.metrics && s.metrics.mean_reward)
+    },
+    {
+      key: "hero_deaths",
+      label: "hero_deaths",
+      axis: "right",
+      color: "#ef4444",
+      dash: [2, 3],
+      get: (s) => firstFinite(s.hero_deaths, s.metrics && s.metrics.hero_deaths)
+    }
+  ];
+
   const state = {
     activeTab: "arena",
     trace: null,
@@ -1246,18 +1880,33 @@
     dragCamX: 0,
     dragCamY: 0,
     dragMoved: false,
-    // Cumulative events precomputed with frameIndex
+    // Cumulative events & gift drafts precomputed with frameIndex
     eventIndex: [],
+    giftDrafts: [],
     // Training & evaluation artifacts
     training: null,
     trainingSource: "",
+    heroTraining: null,
+    heroTrainingSource: "",
+    heroLcSource: "auto",
+    heroLcHoverIdx: -1,
+    heroLcPoints: [],
+    coevolution: null,
+    coevolutionSource: "",
     evaluation: null,
     evaluationSource: "",
     actionRegime: "nominal",
     lcHoverIdx: -1,
     lcPoints: [],
     adHoverIdx: -1,
-    adGroups: []
+    adGroups: [],
+    // Portable bundle & Interactive Lab state
+    portableBundle: null,
+    labOnline: false,
+    labCatalog: null,
+    labRunning: false,
+    labTimerId: null,
+    labRunStartedMs: 0
   };
 
   // DOM helpers
@@ -1305,6 +1954,22 @@
     return Number.isFinite(n) ? n : null;
   }
 
+  function firstFinite() {
+    for (let i = 0; i < arguments.length; i++) {
+      const n = numOrNull(arguments[i]);
+      if (n !== null) return n;
+    }
+    return null;
+  }
+
+  function isHttpOrigin() {
+    return !!(window.location && (window.location.protocol === "http:" || window.location.protocol === "https:"));
+  }
+
+  function stripJsonExt(name) {
+    return String(name || "").replace(/\.json$/i, "");
+  }
+
   function fmtNum(v, digits = 3) {
     const n = numOrNull(v);
     return n === null ? "—" : n.toFixed(digits);
@@ -1336,20 +2001,26 @@
   }
 
   function setActiveTab(tab) {
-    state.activeTab = tab === "metrics" ? "metrics" : "arena";
+    state.activeTab = (tab === "metrics" || tab === "lab") ? tab : "arena";
     const isArena = state.activeTab === "arena";
+    const isMetrics = state.activeTab === "metrics";
+    const isLab = state.activeTab === "lab";
+
     el("tabArena").classList.toggle("active", isArena);
-    el("tabMetrics").classList.toggle("active", !isArena);
+    el("tabMetrics").classList.toggle("active", isMetrics);
+    el("tabLab").classList.toggle("active", isLab);
     el("tabArena").setAttribute("aria-selected", isArena ? "true" : "false");
-    el("tabMetrics").setAttribute("aria-selected", isArena ? "false" : "true");
+    el("tabMetrics").setAttribute("aria-selected", isMetrics ? "true" : "false");
+    el("tabLab").setAttribute("aria-selected", isLab ? "true" : "false");
 
     el("appRoot").classList.toggle("metrics-mode", !isArena);
     el("arenaHeaderControls").classList.toggle("hidden", !isArena);
     el("arenaToggles").classList.toggle("hidden", !isArena);
-    el("provenanceBar").classList.toggle("hidden", !isArena);
+    el("arenaTopStrip").classList.toggle("hidden", !isArena);
     el("arenaMain").classList.toggle("hidden", !isArena);
     el("arenaFooter").classList.toggle("hidden", !isArena);
-    el("metricsView").classList.toggle("hidden", isArena);
+    el("metricsView").classList.toggle("hidden", !isMetrics);
+    el("labView").classList.toggle("hidden", !isLab);
 
     if (!isArena && state.playing) {
       state.playing = false;
@@ -1359,9 +2030,10 @@
     window.requestAnimationFrame(() => {
       if (isArena) {
         resizeCanvas();
-      } else {
+      } else if (isMetrics) {
         drawLearningCurve();
         drawActionDistribution();
+        drawHeroLearningCurve();
       }
     });
   }
@@ -1369,6 +2041,13 @@
   function updatePresetButtons() {
     el("btnLoadDemoLua").classList.toggle("preset-active", state.activePreset === "lua");
     el("btnLoadDemoBaseline").classList.toggle("preset-active", state.activePreset === "baseline");
+    const bundleWrap = el("bundledDemosButtons");
+    if (bundleWrap) {
+      const btns = bundleWrap.querySelectorAll("button[data-preset-key]");
+      for (const b of btns) {
+        b.classList.toggle("preset-active", state.activePreset === b.dataset.presetKey);
+      }
+    }
   }
 
   function shortActionLabel(act) {
@@ -1429,26 +2108,106 @@
     frames.sort((a, b) => a.t - b.t);
 
     const eventIndex = [];
+    const giftDrafts = [];
+    const draftMap = new Map();
+
+    function normalizeGiftDraftRecord(d, frameIdx, fallbackT) {
+      if (!d || typeof d !== "object") return null;
+      const heroId = d.hero_id ? String(d.hero_id) : (d.pid !== undefined ? ("h_" + d.pid) : "");
+      const hero = d.hero ? String(d.hero) : heroId;
+      const stageNum = numOrNull(d.stage);
+      const stage = stageNum !== null ? stageNum : 1;
+      const tVal = numOrNull(d.t);
+      const offered = Array.isArray(d.offered) ? d.offered.map((o) => {
+        if (!o || typeof o !== "object") return { kind: "unknown", id: String(o), title: String(o), transforming: false };
+        return {
+          kind: o.kind ? String(o.kind) : "personal",
+          id: o.id !== undefined && o.id !== null ? o.id : "",
+          title: o.title ? String(o.title) : String(o.id !== undefined ? o.id : "gift"),
+          transforming: o.transforming === true
+        };
+      }) : [];
+      const chosenIdxNum = numOrNull(d.chosen_idx);
+      return {
+        frameIndex: frameIdx,
+        t: tVal !== null ? tVal : (fallbackT !== null ? fallbackT : 0),
+        hero_id: heroId || hero || "hero",
+        hero: hero || heroId || "hero",
+        stage,
+        offered,
+        chosen_idx: chosenIdxNum !== null ? Math.floor(chosenIdxNum) : null,
+        chosen_kind: d.chosen_kind ? String(d.chosen_kind) : "",
+        chosen_id: d.chosen_id !== undefined && d.chosen_id !== null ? d.chosen_id : null,
+        chosen_title: d.chosen_title ? String(d.chosen_title) : "",
+        owned_personal: Array.isArray(d.owned_personal) ? d.owned_personal.slice() : [],
+        owned_common: Array.isArray(d.owned_common) ? d.owned_common.slice() : []
+      };
+    }
+
+    function registerDraft(rec) {
+      if (!rec) return;
+      const key = rec.hero_id + "|" + rec.stage + "|" + String(rec.chosen_id) + "|" + rec.chosen_title;
+      const prev = draftMap.get(key);
+      if (!prev) {
+        draftMap.set(key, rec);
+        giftDrafts.push(rec);
+        return;
+      }
+      if (prev.frameIndex < 0 && rec.frameIndex >= 0) {
+        prev.frameIndex = rec.frameIndex;
+        prev.t = rec.t;
+      }
+      if (!prev.offered.length && rec.offered.length) prev.offered = rec.offered;
+      if (!prev.owned_personal.length && rec.owned_personal.length) prev.owned_personal = rec.owned_personal;
+      if (!prev.owned_common.length && rec.owned_common.length) prev.owned_common = rec.owned_common;
+      if (prev.chosen_idx === null && rec.chosen_idx !== null) prev.chosen_idx = rec.chosen_idx;
+    }
+
     for (let i = 0; i < frames.length; i++) {
       const f = frames[i];
       for (const ev of f.events) {
+        const evType = ev.type ? String(ev.type) : "info";
+        const isDraft = evType.toLowerCase() === "gift_draft";
+        let src = ev.src ? String(ev.src) : "";
+        let detail = ev.detail !== undefined && ev.detail !== null ? String(ev.detail) : "";
+        if (isDraft) {
+          const rec = normalizeGiftDraftRecord(ev, i, f.t);
+          registerDraft(rec);
+          if (!src && rec) src = rec.hero;
+          if (!detail && rec) {
+            detail = "Draft " + rec.stage + " -> " + (rec.chosen_title || String(rec.chosen_id || "?"));
+          }
+        }
         eventIndex.push({
           frameIndex: i,
           t: Number.isFinite(Number(ev.t)) ? Number(ev.t) : f.t,
-          type: ev.type ? String(ev.type) : "info",
-          src: ev.src ? String(ev.src) : "",
-          detail: ev.detail !== undefined && ev.detail !== null ? String(ev.detail) : ""
+          type: evType,
+          src,
+          detail
         });
       }
     }
 
+    const summaryObj = (raw.summary && typeof raw.summary === "object") ? raw.summary : {};
+    if (Array.isArray(summaryObj.gift_drafts)) {
+      for (const d of summaryObj.gift_drafts) {
+        registerDraft(normalizeGiftDraftRecord(d, -1, null));
+      }
+    }
+    giftDrafts.sort((a, b) => {
+      if (a.stage !== b.stage) return a.stage - b.stage;
+      if (a.t !== b.t) return a.t - b.t;
+      return a.hero_id.localeCompare(b.hero_id);
+    });
+
     return {
       raw,
       meta,
-      summary: (raw.summary && typeof raw.summary === "object") ? raw.summary : {},
+      summary: summaryObj,
       arena,
       frames,
-      eventIndex
+      eventIndex,
+      giftDrafts
     };
   }
 
@@ -1462,6 +2221,7 @@
       state.arena = parsed.arena;
       state.frames = parsed.frames;
       state.eventIndex = parsed.eventIndex;
+      state.giftDrafts = parsed.giftDrafts;
       state.frameIndex = 0;
       state.playbackTime = parsed.frames.length > 0 ? parsed.frames[0].t : 0;
       state.playing = false;
@@ -1503,10 +2263,22 @@
     const { meta, summary, frames } = state.trace;
     const seedText = meta.seed !== undefined && meta.seed !== null ? String(meta.seed) : "-";
     const policyText = meta.policy ? String(meta.policy) : "-";
+    const heroPolicyText = meta.hero_policy ? String(meta.hero_policy) : "";
+    const teamPresetText = meta.team_preset ? String(meta.team_preset) : "";
+    const giftModeText = meta.gift_mode ? String(meta.gift_mode) : "";
     const heroStrategyText = meta.hero_strategy ? String(meta.hero_strategy) : "-";
+    const scenarioText = meta.campaign === true
+      ? "release_campaign"
+      : (meta.scenario ? String(meta.scenario) : "-");
+
     el("metaSeed").textContent = seedText;
     el("metaPolicy").textContent = policyText;
+    el("metaHeroPolicy").textContent = heroPolicyText || "-";
+    el("metaHeroPolicy").title = heroPolicyText;
+    el("metaTeamPreset").textContent = teamPresetText || "-";
+    el("metaGiftMode").textContent = giftModeText || "-";
     el("metaHeroStrategy").textContent = heroStrategyText;
+    el("metaScenario").textContent = scenarioText;
     const shaEl = el("metaSha");
     shaEl.textContent = shortHash(meta.base_sha, 12);
     shaEl.title = meta.base_sha ? String(meta.base_sha) : "";
@@ -1526,6 +2298,13 @@
 
     // Header provenance bar
     el("provPolicy").textContent = policyText;
+    el("provHeroPolicyWrap").classList.toggle("hidden", !heroPolicyText);
+    el("provHeroPolicy").textContent = heroPolicyText || "-";
+    el("provHeroPolicy").title = heroPolicyText;
+    el("provTeamPresetWrap").classList.toggle("hidden", !teamPresetText);
+    el("provTeamPreset").textContent = teamPresetText || "-";
+    el("provGiftModeWrap").classList.toggle("hidden", !giftModeText);
+    el("provGiftMode").textContent = giftModeText || "-";
     el("provSeed").textContent = seedText;
     el("provHeroStrategy").textContent = heroStrategyText;
     el("provReplayHash").textContent = hashShort;
@@ -1539,7 +2318,7 @@
     // Summary key-value metrics (safe DOM creation, no raw innerHTML of JSON strings)
     const grid = el("summaryMetrics");
     grid.textContent = "";
-    const skipKeys = new Set(["stages", "outcome", "duration_s", "replay_hash"]);
+    const skipKeys = new Set(["stages", "outcome", "duration_s", "replay_hash", "gift_drafts"]);
     const entries = Object.entries(summary).filter(([k]) => !skipKeys.has(k));
     if (entries.length === 0) {
       const kDiv = document.createElement("div");
@@ -1599,6 +2378,160 @@
     el("hudStage").textContent = f.stage || "RUNNING";
   }
 
+  function isOfferedOptionChosen(draft, opt, optIdxZeroBased) {
+    if (draft.chosen_idx !== null && draft.chosen_idx === optIdxZeroBased + 1) return true;
+    if (draft.chosen_kind && draft.chosen_id !== null && opt.kind === draft.chosen_kind && String(opt.id) === String(draft.chosen_id)) {
+      return true;
+    }
+    if (draft.chosen_title && opt.title && opt.title === draft.chosen_title) return true;
+    return false;
+  }
+
+  function renderGiftDraftsPanel() {
+    const body = el("giftDraftsBody");
+    const countEl = el("giftDraftCount");
+    if (!body || !countEl) return;
+    body.textContent = "";
+
+    const all = state.giftDrafts || [];
+    if (!all.length) {
+      countEl.textContent = "0";
+      const note = document.createElement("div");
+      note.className = "gift-empty-note";
+      note.textContent = "No gift drafts recorded in this trace.";
+      body.appendChild(note);
+      return;
+    }
+
+    const showAll = el("tgGiftsShowAll") && el("tgGiftsShowAll").checked;
+    const visible = showAll
+      ? all
+      : all.filter((d) => d.frameIndex < 0 || d.frameIndex <= state.frameIndex);
+    const hiddenFuture = all.length - visible.length;
+    countEl.textContent = hiddenFuture > 0 ? (visible.length + "/" + all.length) : String(visible.length);
+
+    if (!visible.length) {
+      const note = document.createElement("div");
+      note.className = "gift-empty-note";
+      note.textContent = "No drafts occurred yet by this frame (" + hiddenFuture + " later — check 'All' or scrub forward).";
+      body.appendChild(note);
+      return;
+    }
+
+    const byStage = new Map();
+    for (const d of visible) {
+      const sk = d.stage;
+      if (!byStage.has(sk)) byStage.set(sk, []);
+      byStage.get(sk).push(d);
+    }
+
+    const stageKeys = Array.from(byStage.keys()).sort((a, b) => a - b);
+    for (const st of stageKeys) {
+      const grp = document.createElement("div");
+      grp.className = "gift-stage-group";
+
+      const hdr = document.createElement("div");
+      hdr.className = "gift-stage-hdr";
+      const hdrLeft = document.createElement("span");
+      hdrLeft.textContent = "Draft " + st;
+      const list = byStage.get(st);
+      const hdrRight = document.createElement("span");
+      hdrRight.textContent = list.length + " hero" + (list.length === 1 ? "" : "es");
+      hdr.append(hdrLeft, hdrRight);
+      grp.appendChild(hdr);
+
+      for (const d of list) {
+        const card = document.createElement("div");
+        card.className = "gift-hero-card";
+
+        const head = document.createElement("div");
+        head.className = "gift-hero-head";
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = d.hero + (d.hero_id && d.hero_id !== d.hero ? (" (" + d.hero_id + ")") : "");
+        head.appendChild(nameSpan);
+        if (d.frameIndex >= 0) {
+          const jBtn = document.createElement("button");
+          jBtn.type = "button";
+          jBtn.className = "gift-jump-btn";
+          jBtn.textContent = "t=" + d.t.toFixed(1) + "s";
+          jBtn.title = "Jump to frame " + (d.frameIndex + 1);
+          jBtn.addEventListener("click", () => {
+            state.playing = false;
+            setFrameIndex(d.frameIndex);
+            updateControlsEnabled();
+          });
+          head.appendChild(jBtn);
+        }
+        card.appendChild(head);
+
+        const offersWrap = document.createElement("div");
+        offersWrap.className = "gift-offers";
+        if (d.offered.length > 0) {
+          for (let oi = 0; oi < d.offered.length; oi++) {
+            const opt = d.offered[oi];
+            const chosen = isOfferedOptionChosen(d, opt, oi);
+            const row = document.createElement("div");
+            row.className = "gift-opt" + (chosen ? " chosen" : "");
+
+            const kindBadge = document.createElement("span");
+            kindBadge.className = "gift-tag " + (opt.kind === "common" ? "gift-tag-c" : "gift-tag-p");
+            kindBadge.textContent = opt.kind === "common" ? "C" : "P";
+            row.appendChild(kindBadge);
+
+            const tSpan = document.createElement("span");
+            tSpan.className = "gift-opt-title";
+            tSpan.textContent = opt.title;
+            tSpan.title = opt.title + (opt.id !== "" ? (" [" + opt.id + "]") : "");
+            row.appendChild(tSpan);
+
+            if (opt.transforming) {
+              const trBadge = document.createElement("span");
+              trBadge.className = "gift-tag gift-tag-trans";
+              trBadge.textContent = "TRANSFORM";
+              row.appendChild(trBadge);
+            }
+            if (chosen) {
+              const pkBadge = document.createElement("span");
+              pkBadge.className = "gift-tag gift-tag-pick";
+              pkBadge.textContent = "PICK";
+              row.appendChild(pkBadge);
+            }
+            offersWrap.appendChild(row);
+          }
+        } else {
+          const single = document.createElement("div");
+          single.className = "gift-opt chosen";
+          single.textContent = "Picked: " + (d.chosen_title || String(d.chosen_id || "?"));
+          offersWrap.appendChild(single);
+        }
+        card.appendChild(offersWrap);
+
+        const ownedRow = document.createElement("div");
+        ownedRow.className = "gift-owned-row";
+        const persPill = document.createElement("span");
+        persPill.className = "gift-owned-pill pers";
+        persPill.textContent = "P " + d.owned_personal.length + "/2" + (d.owned_personal.length ? (": [" + d.owned_personal.join(",") + "]") : "");
+        ownedRow.appendChild(persPill);
+
+        const commPill = document.createElement("span");
+        commPill.className = "gift-owned-pill comm";
+        commPill.textContent = "C " + d.owned_common.length + (d.owned_common.length ? (": [" + d.owned_common.join(",") + "]") : "");
+        ownedRow.appendChild(commPill);
+
+        card.appendChild(ownedRow);
+        grp.appendChild(card);
+      }
+      body.appendChild(grp);
+    }
+
+    if (hiddenFuture > 0) {
+      const more = document.createElement("div");
+      more.className = "gift-empty-note";
+      more.textContent = "+" + hiddenFuture + " later draft(s) — check 'All' or scrub forward.";
+      body.appendChild(more);
+    }
+  }
+
   function updateSidePanelForFrame() {
     const f = currentFrame();
     if (!f) {
@@ -1613,6 +2546,7 @@
       el("cntHazards").textContent = "0";
       el("eventsList").textContent = "";
       el("evCount").textContent = "0";
+      renderGiftDraftsPanel();
       return;
     }
 
@@ -1769,6 +2703,8 @@
       });
       evWrap.appendChild(row);
     }
+
+    renderGiftDraftsPanel();
   }
 
   function setFrameIndex(idx) {
@@ -2319,6 +3255,25 @@
   }
 
   // ---- Training & Eval loading & rendering ----
+  function isHeroTrainingJson(obj, sourceLabel) {
+    if (!obj || typeof obj !== "object") return false;
+    const cfg = (obj.config && typeof obj.config === "object") ? obj.config : {};
+    const algo = String(cfg.algorithm || "").toUpperCase();
+    if (algo.includes("HERO")) return true;
+    if (Array.isArray(cfg.team_presets) || cfg.draft_hidden_dim !== undefined) return true;
+    const sum = (obj.summary && typeof obj.summary === "object") ? obj.summary : {};
+    if (sum.lua_export && sum.lua_export.parity && sum.lua_export.parity.draft_argmax_agreement !== undefined) return true;
+    const src = String(sourceLabel || "").toLowerCase();
+    if (src.includes("hero_training") || src.includes("hero_mappo")) return true;
+    const sample = Array.isArray(obj.eval_history) && obj.eval_history[0] && obj.eval_history[0].summary;
+    if (sample && typeof sample === "object") {
+      if (sample.tactical_score === undefined && (sample.win_rate !== undefined || sample.victory_rate !== undefined || (sample.metrics && sample.metrics.hazard_dodge_rate !== undefined))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function loadTrainingObject(raw, sourceLabel) {
     if (!raw || typeof raw !== "object" || (!Array.isArray(raw.eval_history) && !Array.isArray(raw.history))) {
       showMetricsError("Invalid training metrics JSON (" + (sourceLabel || "file") + "): expected eval_history or history array.");
@@ -2329,6 +3284,25 @@
     state.trainingSource = sourceLabel || "local file";
     state.lcHoverIdx = -1;
     renderMetricsPanel();
+  }
+
+  function loadHeroTrainingObject(raw, sourceLabel) {
+    if (!raw || typeof raw !== "object" || (!Array.isArray(raw.eval_history) && !Array.isArray(raw.history))) {
+      showMetricsError("Invalid hero training metrics JSON (" + (sourceLabel || "file") + "): expected eval_history or history array.");
+      return;
+    }
+    clearMetricsError();
+    state.heroTraining = raw;
+    state.heroTrainingSource = sourceLabel || "local file";
+    state.heroLcHoverIdx = -1;
+    renderMetricsPanel();
+  }
+
+  function loadCoevolutionObject(raw, sourceLabel) {
+    if (!raw || typeof raw !== "object") return;
+    state.coevolution = raw;
+    state.coevolutionSource = sourceLabel || "coevolution_report.json";
+    renderCoevolutionCard();
   }
 
   function loadEvaluationObject(raw, sourceLabel) {
@@ -2355,13 +3329,27 @@
         setActiveTab("metrics");
         return;
       }
+      if (
+        Array.isArray(obj.generations)
+        || Array.isArray(obj.matchups)
+        || (obj.hero_evaluation && obj.horde_evaluation)
+        || (obj.coevolution && typeof obj.coevolution === "object")
+      ) {
+        loadCoevolutionObject(obj, sourceLabel);
+        setActiveTab("metrics");
+        return;
+      }
       if (Array.isArray(obj.eval_history) || Array.isArray(obj.history)) {
-        loadTrainingObject(obj, sourceLabel);
+        if (isHeroTrainingJson(obj, sourceLabel)) {
+          loadHeroTrainingObject(obj, sourceLabel);
+        } else {
+          loadTrainingObject(obj, sourceLabel);
+        }
         setActiveTab("metrics");
         return;
       }
     }
-    const msg = "Unrecognized JSON schema in " + sourceLabel + ". Expected trace ({frames[]}), training_metrics ({eval_history[]}), or evaluation_report ({policies{}}).";
+    const msg = "Unrecognized JSON schema in " + sourceLabel + ". Expected trace ({frames[]}), training_metrics ({eval_history[]}), hero_training_metrics, or evaluation_report ({policies{}}).";
     if (state.activeTab === "metrics") showMetricsError(msg);
     else showError(msg);
   }
@@ -2371,15 +3359,31 @@
     renderComparisonTable();
     renderRetentionTable();
     renderThroughputTable();
+    renderCoevolutionCard();
     if (state.activeTab === "metrics") {
       drawLearningCurve();
       drawActionDistribution();
+      drawHeroLearningCurve();
     }
   }
 
   function renderMetricsPillsAndKpis() {
     const pillTrain = el("pillTraining");
+    const pillHero = el("pillHeroTraining");
     const pillEval = el("pillEval");
+
+    if (state.heroTraining) {
+      const hCfg = (state.heroTraining.config && typeof state.heroTraining.config === "object") ? state.heroTraining.config : {};
+      const hSum = (state.heroTraining.summary && typeof state.heroTraining.summary === "object") ? state.heroTraining.summary : {};
+      const hUpd = Array.isArray(state.heroTraining.history) ? state.heroTraining.history.length : (hCfg.updates || 0);
+      pillHero.textContent = "heroes: " + hUpd + " upd" + (hSum.best_update !== undefined && hSum.best_update !== null ? ", best@" + hSum.best_update : "");
+      pillHero.title = state.heroTrainingSource;
+      pillHero.classList.add("ok");
+    } else {
+      pillHero.textContent = "heroes: not loaded";
+      pillHero.title = "";
+      pillHero.classList.remove("ok");
+    }
 
     if (state.training) {
       const cfg = (state.training.config && typeof state.training.config === "object") ? state.training.config : {};
@@ -2691,6 +3695,325 @@
       const latest = s.get(lastSum);
       item.append(sw, document.createTextNode(s.label + " (" + fmtNum(latest, 3) + ")"));
       leg.appendChild(item);
+    }
+  }
+
+  function extractHeroCurveEntries() {
+    if (!state.heroTraining || typeof state.heroTraining !== "object") return { entries: [], sourceName: "none" };
+    const pref = state.heroLcSource || "auto";
+    const evalRaw = Array.isArray(state.heroTraining.eval_history)
+      ? state.heroTraining.eval_history.filter((e) => e && typeof e === "object" && e.summary && typeof e.summary === "object")
+      : [];
+    const histRaw = Array.isArray(state.heroTraining.history)
+      ? state.heroTraining.history.filter((e) => e && typeof e === "object" && e.completed_episodes && typeof e.completed_episodes === "object" && (numOrNull(e.completed_episodes.num_episodes) || 0) > 0)
+      : [];
+
+    if (pref === "history" && histRaw.length) {
+      return {
+        sourceName: "history",
+        entries: histRaw.map((e, i) => ({
+          update: numOrNull(e.update) !== null ? Number(e.update) : (i + 1),
+          transitions: numOrNull(e.total_transitions !== undefined ? e.total_transitions : e.transitions),
+          summary: e.completed_episodes
+        }))
+      };
+    }
+    if ((pref === "eval_history" || pref === "auto") && evalRaw.length) {
+      return {
+        sourceName: "eval_history",
+        entries: evalRaw.map((e, i) => ({
+          update: numOrNull(e.update) !== null ? Number(e.update) : (i + 1),
+          transitions: numOrNull(e.total_transitions),
+          summary: e.summary
+        }))
+      };
+    }
+    if (histRaw.length) {
+      return {
+        sourceName: "history",
+        entries: histRaw.map((e, i) => ({
+          update: numOrNull(e.update) !== null ? Number(e.update) : (i + 1),
+          transitions: numOrNull(e.total_transitions !== undefined ? e.total_transitions : e.transitions),
+          summary: e.completed_episodes
+        }))
+      };
+    }
+    return { entries: [], sourceName: pref };
+  }
+
+  function drawHeroLearningCurve() {
+    const canvasEl = el("heroLearningCurveCanvas");
+    const wrapEl = el("heroLcChartWrap");
+    if (!canvasEl || !wrapEl) return;
+    const { c, w, h } = prepChartCanvas(canvasEl, wrapEl);
+    state.heroLcPoints = [];
+
+    const { entries, sourceName } = extractHeroCurveEntries();
+    if (!entries.length) {
+      el("heroLcSubtitle").textContent = "Load hero_training_metrics.json to plot mean_reward, victory_rate, hazard_dodge_rate, hero_deaths";
+      drawEmptyChartMessage(c, w, h, "No Hero Training Metrics", "Use Load Hero Training JSON or Quick: hero_training_metrics.json");
+      return;
+    }
+
+    const cfg = (state.heroTraining.config && typeof state.heroTraining.config === "object") ? state.heroTraining.config : {};
+    const sum = (state.heroTraining.summary && typeof state.heroTraining.summary === "object") ? state.heroTraining.summary : {};
+    const bestUpdate = numOrNull(sum.best_update);
+    const scenLabel = Array.isArray(cfg.scenarios) ? cfg.scenarios.join(",") : (cfg.scenario || "multi");
+    el("heroLcSubtitle").textContent =
+      "Source: " + sourceName +
+      " · scenarios: " + scenLabel +
+      " · " + entries.length + " checkpoints" +
+      (bestUpdate !== null ? " · best@" + bestUpdate : "");
+
+    const sorted = entries.slice().sort((a, b) => a.update - b.update);
+    const updates = sorted.map((e) => e.update);
+    const minU = Math.min(...updates);
+    const maxU = Math.max(...updates);
+    const spanU = Math.max(1, maxU - minU);
+
+    // Left Y range (rates: victory_rate, hazard_dodge_rate)
+    let yLMin = 0.0, yLMax = 1.0;
+    if (el("tgHeroLcAutoY") && el("tgHeroLcAutoY").checked) {
+      const lVals = [];
+      for (const e of sorted) {
+        for (const s of HERO_LC_SERIES) {
+          if (s.axis !== "left") continue;
+          const v = s.get(e.summary);
+          if (v !== null) lVals.push(v);
+        }
+      }
+      if (lVals.length) {
+        const lo = Math.min(...lVals), hi = Math.max(...lVals);
+        const pad = Math.max(0.05, (hi - lo) * 0.14);
+        yLMin = Math.max(0, Math.floor((lo - pad) * 20) / 20);
+        yLMax = Math.min(1.05, Math.ceil((hi + pad) * 20) / 20);
+        if (yLMax - yLMin < 0.1) yLMax = yLMin + 0.1;
+      }
+    }
+
+    // Right Y range (mean_reward, hero_deaths)
+    const rVals = [];
+    for (const e of sorted) {
+      for (const s of HERO_LC_SERIES) {
+        if (s.axis !== "right") continue;
+        const v = s.get(e.summary);
+        if (v !== null) rVals.push(v);
+      }
+    }
+    let yRMin = 0.0, yRMax = 1.0;
+    if (rVals.length) {
+      const lo = Math.min(...rVals), hi = Math.max(...rVals);
+      const span = Math.max(0.25, hi - lo);
+      const pad = span * 0.16;
+      yRMin = lo >= 0 ? Math.max(0, lo - pad) : lo - pad;
+      yRMax = hi + pad;
+      if (Math.abs(yRMax - yRMin) < 0.1) yRMax = yRMin + 0.5;
+    }
+
+    const padL = 48, padR = 52, padT = 18, padB = 30;
+    const plotW = Math.max(40, w - padL - padR);
+    const plotH = Math.max(40, h - padT - padB);
+    const xAt = (u) => sorted.length === 1 ? padL + plotW * 0.5 : padL + ((u - minU) / spanU) * plotW;
+    const yAtLeft = (v) => padT + plotH - ((v - yLMin) / (yLMax - yLMin)) * plotH;
+    const yAtRight = (v) => padT + plotH - ((v - yRMin) / (yRMax - yRMin)) * plotH;
+
+    // Grid & dual Y ticks
+    c.save();
+    c.font = "10px monospace";
+    c.lineWidth = 1;
+    const yTicks = 5;
+    for (let i = 0; i <= yTicks; i++) {
+      const frac = i / yTicks;
+      const py = padT + plotH - frac * plotH;
+      c.strokeStyle = i === 0 ? "#2e445e" : "rgba(72, 101, 135, 0.22)";
+      c.beginPath();
+      c.moveTo(padL, py);
+      c.lineTo(padL + plotW, py);
+      c.stroke();
+
+      const lv = yLMin + frac * (yLMax - yLMin);
+      c.fillStyle = "#86efac";
+      c.textAlign = "right";
+      c.textBaseline = "middle";
+      c.fillText((lv * 100).toFixed(0) + "%", padL - 6, py);
+
+      const rv = yRMin + frac * (yRMax - yRMin);
+      c.fillStyle = "#d8b4fe";
+      c.textAlign = "left";
+      c.fillText(Math.abs(rv) >= 10 ? rv.toFixed(1) : rv.toFixed(2), padL + plotW + 6, py);
+    }
+
+    // X ticks
+    c.textAlign = "center";
+    c.textBaseline = "top";
+    for (let i = 0; i < sorted.length; i++) {
+      const u = updates[i];
+      const px = xAt(u);
+      c.strokeStyle = "rgba(72, 101, 135, 0.14)";
+      c.beginPath();
+      c.moveTo(px, padT);
+      c.lineTo(px, padT + plotH);
+      c.stroke();
+      if (sorted.length <= 12 || i % Math.ceil(sorted.length / 10) === 0 || i === sorted.length - 1) {
+        c.fillStyle = "#7f93ad";
+        c.fillText(String(u), px, padT + plotH + 7);
+      }
+    }
+    c.fillStyle = "#6e849e";
+    c.fillText("training update (L: rates %, R: reward / deaths)", padL + plotW * 0.5, h - 13);
+
+    if (bestUpdate !== null && bestUpdate >= minU && bestUpdate <= maxU) {
+      const bx = xAt(bestUpdate);
+      c.save();
+      c.setLineDash([4, 4]);
+      c.strokeStyle = "rgba(250, 204, 21, 0.55)";
+      c.beginPath();
+      c.moveTo(bx, padT);
+      c.lineTo(bx, padT + plotH);
+      c.stroke();
+      c.setLineDash([]);
+      c.fillStyle = "#fde68a";
+      c.textAlign = bx > padL + plotW * 0.8 ? "right" : "left";
+      c.textBaseline = "bottom";
+      c.fillText("best@" + bestUpdate, bx + (bx > padL + plotW * 0.8 ? -4 : 4), padT + 10);
+      c.restore();
+    }
+
+    if (state.heroLcHoverIdx >= 0 && state.heroLcHoverIdx < sorted.length) {
+      const hx = xAt(updates[state.heroLcHoverIdx]);
+      c.strokeStyle = "rgba(226, 232, 240, 0.35)";
+      c.beginPath();
+      c.moveTo(hx, padT);
+      c.lineTo(hx, padT + plotH);
+      c.stroke();
+    }
+
+    for (const s of HERO_LC_SERIES) {
+      const yFn = s.axis === "left" ? yAtLeft : yAtRight;
+      c.save();
+      c.strokeStyle = s.color;
+      c.lineWidth = s.key === "mean_reward" || s.key === "victory_rate" ? 2.2 : 1.8;
+      c.setLineDash(s.dash);
+      let drawing = false;
+      c.beginPath();
+      for (let i = 0; i < sorted.length; i++) {
+        const v = s.get(sorted[i].summary);
+        if (v === null) { drawing = false; continue; }
+        const px = xAt(updates[i]);
+        const py = yFn(v);
+        if (!drawing) { c.moveTo(px, py); drawing = true; }
+        else { c.lineTo(px, py); }
+      }
+      c.stroke();
+      c.setLineDash([]);
+
+      for (let i = 0; i < sorted.length; i++) {
+        const v = s.get(sorted[i].summary);
+        if (v === null) continue;
+        const px = xAt(updates[i]);
+        const py = yFn(v);
+        const hovered = i === state.heroLcHoverIdx;
+        c.fillStyle = s.color;
+        c.beginPath();
+        c.arc(px, py, hovered ? 4.6 : 2.9, 0, Math.PI * 2);
+        c.fill();
+        if (hovered) {
+          c.strokeStyle = "#080d14";
+          c.lineWidth = 1.2;
+          c.stroke();
+        }
+      }
+      c.restore();
+    }
+    c.restore();
+
+    state.heroLcPoints = sorted.map((entry, i) => ({
+      x: xAt(updates[i]),
+      update: entry.update,
+      transitions: entry.transitions,
+      values: HERO_LC_SERIES.map((s) => ({ label: s.label, axis: s.axis, val: s.get(entry.summary) }))
+    }));
+
+    const lastSum = sorted[sorted.length - 1].summary;
+    const leg = el("heroLcLegend");
+    leg.textContent = "";
+    for (const s of HERO_LC_SERIES) {
+      const item = document.createElement("span");
+      item.className = "chart-leg-item";
+      const sw = document.createElement("span");
+      sw.className = "swatch";
+      sw.style.background = s.color;
+      const latest = s.get(lastSum);
+      const axisTag = s.axis === "left" ? "L" : "R";
+      const valTxt = s.axis === "left" && latest !== null ? (latest * 100).toFixed(1) + "%" : fmtNum(latest, 3);
+      item.append(sw, document.createTextNode(s.label + " [" + axisTag + "] (" + valTxt + ")"));
+      leg.appendChild(item);
+    }
+  }
+
+  function renderCoevolutionCard() {
+    const card = el("coevoCard");
+    const thead = el("coevoTableHead");
+    const tbody = el("coevoTableBody");
+    if (!card || !thead || !tbody) return;
+    if (!state.coevolution || typeof state.coevolution !== "object") {
+      card.classList.add("hidden");
+      return;
+    }
+    card.classList.remove("hidden");
+    thead.textContent = "";
+    tbody.textContent = "";
+
+    const rows = Array.isArray(state.coevolution.matchups)
+      ? state.coevolution.matchups
+      : (Array.isArray(state.coevolution.generations)
+        ? state.coevolution.generations
+        : (Array.isArray(state.coevolution.history) ? state.coevolution.history : null));
+    const parity = state.coevolution.step_sync_parity;
+    const parityTag = parity
+      ? (" · step_sync exact=" + String(Boolean(parity.exact_behavioral_parity))
+        + " (diff=" + (typeof parity.step_sync_mean_reward_diff === "number" ? parity.step_sync_mean_reward_diff.toExponential(1) : "—") + ")")
+      : "";
+    el("coevoSubtitle").textContent = state.coevolutionSource + (rows ? (" · " + rows.length + " matchup(s)") : "") + parityTag;
+
+    if (rows && rows.length > 0 && typeof rows[0] === "object") {
+      const cols = Object.keys(rows[0]).slice(0, 10);
+      const htr = document.createElement("tr");
+      for (const ck of cols) {
+        const th = document.createElement("th");
+        th.textContent = ck;
+        if (ck === "generation" || ck === "name" || ck === "phase" || ck === "label") th.className = "txt-left";
+        htr.appendChild(th);
+      }
+      thead.appendChild(htr);
+      for (const r of rows) {
+        const tr = document.createElement("tr");
+        for (const ck of cols) {
+          const val = r[ck];
+          const txt = typeof val === "number"
+            ? (Number.isInteger(val) ? String(val) : val.toFixed(4))
+            : (val && typeof val === "object" ? JSON.stringify(val) : (val === undefined || val === null ? "—" : String(val)));
+          tr.appendChild(makeCell(txt, (ck === "generation" || ck === "name" || ck === "phase" || ck === "label") ? "txt-left" : ""));
+        }
+        tbody.appendChild(tr);
+      }
+    } else {
+      const htr = document.createElement("tr");
+      const th1 = document.createElement("th");
+      th1.className = "txt-left";
+      th1.textContent = "Key";
+      const th2 = document.createElement("th");
+      th2.className = "txt-left";
+      th2.textContent = "Value";
+      htr.append(th1, th2);
+      thead.appendChild(htr);
+      for (const [k, v] of Object.entries(state.coevolution)) {
+        const tr = document.createElement("tr");
+        tr.appendChild(makeCell(k, "txt-left"));
+        const txt = typeof v === "object" ? JSON.stringify(v) : String(v);
+        tr.appendChild(makeCell(txt.length > 160 ? txt.slice(0, 160) + "..." : txt, "txt-left", txt));
+        tbody.appendChild(tr);
+      }
     }
   }
 
@@ -3103,6 +4426,8 @@
         const obj = JSON.parse(String(reader.result));
         if (targetKind === "training") {
           loadTrainingObject(obj, file.name);
+        } else if (targetKind === "hero_training") {
+          loadHeroTrainingObject(obj, file.name);
         } else if (targetKind === "evaluation") {
           loadEvaluationObject(obj, file.name);
         } else if (targetKind === "trace") {
@@ -3112,7 +4437,7 @@
         }
       } catch (err) {
         const msg = "Invalid JSON in " + file.name + ": " + err.message;
-        if (targetKind === "training" || targetKind === "evaluation" || state.activeTab === "metrics") {
+        if (targetKind === "training" || targetKind === "hero_training" || targetKind === "evaluation" || state.activeTab === "metrics") {
           showMetricsError(msg);
         } else {
           showError(msg);
@@ -3127,8 +4452,452 @@
     reader.readAsText(file, "utf-8");
   }
 
+  // ---- Portable Author Bundle (window.WC_PORTABLE_BUNDLE) ----
+  function resolveBundleDemoLabel(key, entry) {
+    if (entry && typeof entry === "object" && entry.label) return String(entry.label);
+    const metaMap = state.portableBundle && state.portableBundle.trace_meta;
+    if (metaMap && metaMap[key] && metaMap[key].label) return String(metaMap[key].label);
+    const stem = stripJsonExt(key);
+    return BUNDLE_DEMO_LABELS[stem] || stem.replace(/_/g, " ");
+  }
+
+  function resolveBundleTracePayload(entry) {
+    if (entry && typeof entry === "object" && Array.isArray(entry.frames)) return entry;
+    if (entry && typeof entry === "object" && entry.trace && Array.isArray(entry.trace.frames)) return entry.trace;
+    return null;
+  }
+
+  function initPortableBundle() {
+    const bundle = window.WC_PORTABLE_BUNDLE;
+    if (!bundle || typeof bundle !== "object") return;
+    state.portableBundle = bundle;
+
+    const proto = el("protoNotice");
+    if (proto) {
+      proto.textContent = "portable bundle loaded (offline, zero setup)";
+      proto.classList.remove("hidden");
+      proto.classList.add("portable-ok");
+    }
+
+    const metaParts = [];
+    if (bundle.branch) metaParts.push(String(bundle.branch));
+    if (bundle.base_sha) metaParts.push(shortHash(bundle.base_sha, 10));
+    if (bundle.built_at) metaParts.push(String(bundle.built_at).slice(0, 19).replace("T", " ") + "Z");
+    el("bundledDemosMeta").textContent = metaParts.join(" · ");
+
+    if (bundle.training_metrics && typeof bundle.training_metrics === "object") {
+      loadTrainingObject(bundle.training_metrics, "portable bundle: training_metrics.json");
+    }
+    if (bundle.hero_training_metrics && typeof bundle.hero_training_metrics === "object") {
+      loadHeroTrainingObject(bundle.hero_training_metrics, "portable bundle: hero_training_metrics.json");
+    }
+    if (bundle.evaluation_report && typeof bundle.evaluation_report === "object") {
+      loadEvaluationObject(bundle.evaluation_report, "portable bundle: evaluation_report.json");
+    }
+    if (bundle.coevolution_report && typeof bundle.coevolution_report === "object") {
+      loadCoevolutionObject(bundle.coevolution_report, "portable bundle: coevolution_report.json");
+    }
+
+    const tracesObj = (bundle.traces && typeof bundle.traces === "object") ? bundle.traces : null;
+    const btnWrap = el("bundledDemosButtons");
+    btnWrap.textContent = "";
+    const keys = tracesObj ? Object.keys(tracesObj) : [];
+    const sortedKeys = keys.slice().sort((a, b) => {
+      const ia = BUNDLE_DEMO_ORDER.indexOf(stripJsonExt(a));
+      const ib = BUNDLE_DEMO_ORDER.indexOf(stripJsonExt(b));
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
+
+    const loadableKeys = [];
+    for (const key of sortedKeys) {
+      const payload = resolveBundleTracePayload(tracesObj[key]);
+      if (!payload) continue;
+      loadableKeys.push(key);
+      const label = resolveBundleDemoLabel(key, tracesObj[key]);
+      const presetKey = "bundle:" + key;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "bundle-btn";
+      btn.dataset.presetKey = presetKey;
+      btn.textContent = label;
+      btn.title = "Load bundled trace: " + key;
+      btn.addEventListener("click", () => {
+        loadTraceObject(payload, "bundled: " + label, presetKey);
+      });
+      btnWrap.appendChild(btn);
+    }
+
+    if (loadableKeys.length > 0) {
+      el("bundledDemosBar").classList.remove("hidden");
+      // Prefer richest demo trace on initial open without auto-playing.
+      const preferredOrder = [
+        "demo_stage4_trained_heroes",
+        "demo_stage4_scripted",
+        "demo_run_trace",
+        "demo_baseline_trace"
+      ];
+      let firstKey = loadableKeys[0];
+      for (const stem of preferredOrder) {
+        const hit = loadableKeys.find((k) => stripJsonExt(k) === stem);
+        if (hit) { firstKey = hit; break; }
+      }
+      const firstLabel = resolveBundleDemoLabel(firstKey, tracesObj[firstKey]);
+      loadTraceObject(resolveBundleTracePayload(tracesObj[firstKey]), "bundled: " + firstLabel, "bundle:" + firstKey);
+    }
+  }
+
+  // ---- Interactive Lab (/api/catalog & /api/run_experiment) ----
+  function setLabOfflineState(msg) {
+    state.labOnline = false;
+    el("labOfflineBanner").classList.remove("hidden");
+    el("labOnlineBanner").classList.add("hidden");
+    el("btnRunExperiment").disabled = true;
+    if (msg) {
+      el("labRunStatus").textContent = msg;
+    }
+  }
+
+  function showLabError(msg) {
+    const box = el("labErrorBanner");
+    if (!msg) {
+      box.textContent = "";
+      box.classList.add("hidden");
+      return;
+    }
+    box.textContent = msg;
+    box.classList.remove("hidden");
+  }
+
+  function updateCustomHeroCount() {
+    const grid = el("labCustomHeroesGrid");
+    const checked = grid ? grid.querySelectorAll("input[type='checkbox']:checked") : [];
+    const n = checked.length;
+    el("labCustomCount").textContent = n + " / 4";
+    el("labCustomCount").style.color = n === 4 ? "#86efac" : "#fca5a5";
+  }
+
+  function syncCustomHeroesFromPreset(presetName) {
+    const cat = state.labCatalog;
+    if (!cat || !cat.team_presets || !cat.team_presets[presetName]) return;
+    const set = new Set(cat.team_presets[presetName].heroes || []);
+    const inputs = el("labCustomHeroesGrid").querySelectorAll("input[type='checkbox']");
+    for (const inp of inputs) {
+      inp.checked = set.has(inp.value);
+    }
+    updateCustomHeroCount();
+  }
+
+  function populateLabCatalog(cat) {
+    state.labCatalog = cat;
+    state.labOnline = true;
+    el("labOfflineBanner").classList.add("hidden");
+    el("labOnlineBanner").classList.remove("hidden");
+    el("labOnlineText").textContent =
+      "Connected to lab_server.py · " +
+      ((cat.scenarios && cat.scenarios.length) || 0) + " scenarios · " +
+      ((cat.horde_policies && cat.horde_policies.length) || 0) + " Horde policies · " +
+      ((cat.hero_policies && cat.hero_policies.length) || 0) + " Hero policies";
+
+    // Scenarios grouped by encounters & bosses
+    const scenSel = el("labScenario");
+    const prevScen = scenSel.value;
+    scenSel.textContent = "";
+    const encList = Array.isArray(cat.encounters) ? cat.encounters : [];
+    const bossList = Array.isArray(cat.bosses) ? cat.bosses : [];
+    if (encList.length) {
+      const og = document.createElement("optgroup");
+      og.label = "Normal Encounters";
+      for (const s of encList) {
+        const opt = document.createElement("option");
+        opt.value = s;
+        opt.textContent = s;
+        og.appendChild(opt);
+      }
+      scenSel.appendChild(og);
+    }
+    if (bossList.length) {
+      const og = document.createElement("optgroup");
+      og.label = "Bosses";
+      for (const s of bossList) {
+        const opt = document.createElement("option");
+        opt.value = s;
+        opt.textContent = s;
+        og.appendChild(opt);
+      }
+      scenSel.appendChild(og);
+    }
+    if (prevScen && Array.from(scenSel.options).some((o) => o.value === prevScen)) {
+      scenSel.value = prevScen;
+    }
+
+    // Gift modes from server whitelist
+    const gmSel = el("labGiftMode");
+    const prevGm = gmSel.value;
+    gmSel.textContent = "";
+    for (const gm of (Array.isArray(cat.gift_modes) ? cat.gift_modes : ["draft", "all", "none"])) {
+      const opt = document.createElement("option");
+      opt.value = gm;
+      opt.textContent = GIFT_MODE_LABELS[gm] || gm;
+      gmSel.appendChild(opt);
+    }
+    if (prevGm && Array.from(gmSel.options).some((o) => o.value === prevGm)) gmSel.value = prevGm;
+
+    // Horde AI policies
+    const hpSel = el("labHordePolicy");
+    const prevHp = hpSel.value;
+    hpSel.textContent = "";
+    for (const p of (Array.isArray(cat.horde_policies) ? cat.horde_policies : [])) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.label + (p.path ? (" (" + p.path + ")") : "");
+      hpSel.appendChild(opt);
+    }
+    if (prevHp && Array.from(hpSel.options).some((o) => o.value === prevHp)) hpSel.value = prevHp;
+
+    // Hero AI policies
+    const hrSel = el("labHeroPolicy");
+    const prevHr = hrSel.value;
+    hrSel.textContent = "";
+    for (const p of (Array.isArray(cat.hero_policies) ? cat.hero_policies : [])) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.label + (p.path ? (" (" + p.path + ")") : "");
+      hrSel.appendChild(opt);
+    }
+    if (prevHr && Array.from(hrSel.options).some((o) => o.value === prevHr)) hrSel.value = prevHr;
+
+    // Hero strategies
+    const stSel = el("labHeroStrategy");
+    const prevSt = stSel.value;
+    stSel.textContent = "";
+    for (const st of (Array.isArray(cat.hero_strategies) ? cat.hero_strategies : ["balanced"])) {
+      const opt = document.createElement("option");
+      opt.value = st;
+      opt.textContent = st;
+      stSel.appendChild(opt);
+    }
+    if (prevSt && Array.from(stSel.options).some((o) => o.value === prevSt)) stSel.value = prevSt;
+
+    // Team preset selector options (preserve custom)
+    const presetSel = el("labTeamPreset");
+    const prevPreset = presetSel.value || "v2_core";
+    presetSel.textContent = "";
+    if (cat.team_presets && typeof cat.team_presets === "object") {
+      for (const [pkey, pval] of Object.entries(cat.team_presets)) {
+        const opt = document.createElement("option");
+        opt.value = pkey;
+        const shortList = Array.isArray(pval.short_names) ? pval.short_names.join(" / ") : "";
+        opt.textContent = shortList ? (pkey + " (" + shortList + ")") : pkey;
+        presetSel.appendChild(opt);
+      }
+    }
+    const customOpt = document.createElement("option");
+    customOpt.value = "custom";
+    customOpt.textContent = "Custom 4 Heroes...";
+    presetSel.appendChild(customOpt);
+    if (Array.from(presetSel.options).some((o) => o.value === prevPreset)) {
+      presetSel.value = prevPreset;
+    }
+
+    // Custom hero checkboxes
+    const heroGrid = el("labCustomHeroesGrid");
+    const prevChecked = new Set(
+      Array.from(heroGrid.querySelectorAll("input[type='checkbox']:checked")).map((x) => x.value)
+    );
+    heroGrid.textContent = "";
+    const heroList = Array.isArray(cat.heroes) ? cat.heroes : [];
+    for (const h of heroList) {
+      const lbl = document.createElement("label");
+      lbl.className = "lab-hero-chk";
+      const inp = document.createElement("input");
+      inp.type = "checkbox";
+      inp.value = h.id;
+      inp.checked = prevChecked.size > 0 ? prevChecked.has(h.id) : false;
+      inp.addEventListener("change", updateCustomHeroCount);
+      lbl.append(inp, document.createTextNode(h.short || h.id));
+      heroGrid.appendChild(lbl);
+    }
+    if (prevChecked.size === 0 && cat.team_presets && cat.team_presets.v2_core) {
+      syncCustomHeroesFromPreset("v2_core");
+    } else {
+      updateCustomHeroCount();
+    }
+
+    // Saved traces list
+    const savedWrap = el("labSavedTraces");
+    savedWrap.textContent = "";
+    const savedList = Array.isArray(cat.saved_traces) ? cat.saved_traces : [];
+    if (!savedList.length) {
+      const note = document.createElement("div");
+      note.className = "gift-empty-note";
+      note.textContent = "No saved traces found yet.";
+      savedWrap.appendChild(note);
+    } else {
+      for (const st of savedList) {
+        const row = document.createElement("div");
+        row.className = "saved-trace-row";
+        const name = document.createElement("span");
+        name.className = "saved-trace-name";
+        name.textContent = st.id || st.label;
+        name.title = st.url || st.id;
+        const right = document.createElement("span");
+        right.style.display = "inline-flex";
+        right.style.alignItems = "center";
+        right.style.flexShrink = "0";
+        const sz = document.createElement("span");
+        sz.className = "saved-trace-size";
+        const kb = (numOrNull(st.size_bytes) || 0) / 1024;
+        sz.textContent = kb >= 1024 ? (kb / 1024).toFixed(2) + " MB" : Math.round(kb) + " KB";
+        const loadBtn = document.createElement("button");
+        loadBtn.type = "button";
+        loadBtn.className = "lab-mini-btn";
+        loadBtn.textContent = "Open";
+        loadBtn.addEventListener("click", () => {
+          fetchJsonArtifact(
+            st.url,
+            (data, url) => {
+              loadTraceObject(data, url, null);
+              setActiveTab("arena");
+            },
+            showLabError,
+            "'Load Trace JSON'"
+          );
+        });
+        right.append(sz, loadBtn);
+        row.append(name, right);
+        savedWrap.appendChild(row);
+      }
+    }
+
+    el("labScenario").disabled = el("labRunMode").value === "campaign";
+    el("labCustomHeroesWrap").classList.toggle("hidden", el("labTeamPreset").value !== "custom");
+    el("btnRunExperiment").disabled = state.labRunning;
+    el("labRunStatus").textContent = "Ready";
+  }
+
+  async function fetchLabCatalog(showErrOnHttpFail) {
+    if (!isHttpOrigin()) {
+      setLabOfflineState("Offline Portable Mode");
+      return;
+    }
+    try {
+      const resp = await fetch("/api/catalog", { cache: "no-store" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const cat = await resp.json();
+      if (!cat || typeof cat !== "object" || !Array.isArray(cat.scenarios)) {
+        throw new Error("Invalid /api/catalog response");
+      }
+      showLabError("");
+      populateLabCatalog(cat);
+    } catch (err) {
+      setLabOfflineState("lab_server.py not detected");
+      if (showErrOnHttpFail) {
+        showLabError("Could not reach /api/catalog (" + err.message + "). Start python simulation/python/lab_server.py.");
+      }
+    }
+  }
+
+  async function runLabExperiment(ev) {
+    ev.preventDefault();
+    if (!state.labOnline || state.labRunning) return;
+    showLabError("");
+
+    const campaign = el("labRunMode").value === "campaign";
+    const preset = el("labTeamPreset").value;
+    const payload = {
+      campaign,
+      gift_mode: el("labGiftMode").value,
+      horde_policy: el("labHordePolicy").value,
+      hero_policy: el("labHeroPolicy").value,
+      hero_strategy: el("labHeroStrategy").value,
+      seed: parseInt(el("labSeed").value, 10),
+      order_cadence: parseFloat(el("labOrderCadence").value),
+      max_stage_time: parseFloat(el("labMaxStageTime").value),
+      trolls_duration: parseFloat(el("labTrollsDuration").value)
+    };
+    if (!campaign) {
+      payload.scenario = el("labScenario").value;
+    }
+    if (preset === "custom") {
+      const picked = Array.from(el("labCustomHeroesGrid").querySelectorAll("input[type='checkbox']:checked")).map((x) => x.value);
+      if (picked.length !== 4) {
+        showLabError("Custom team requires exactly 4 distinct heroes (currently " + picked.length + ").");
+        return;
+      }
+      payload.heroes = picked;
+    } else {
+      payload.team_preset = preset;
+    }
+    if (!Number.isInteger(payload.seed) || payload.seed < 0 || payload.seed > 2147483646) {
+      showLabError("Seed must be an integer between 0 and 2147483646.");
+      return;
+    }
+    if (!Number.isFinite(payload.order_cadence) || payload.order_cadence < 0.05 || payload.order_cadence > 2.0) {
+      showLabError("Order cadence must be between 0.05 and 2.0 seconds.");
+      return;
+    }
+
+    state.labRunning = true;
+    state.labRunStartedMs = Date.now();
+    el("btnRunExperiment").disabled = true;
+    el("labRunSpinner").classList.remove("hidden");
+    el("labRunBtnText").textContent = "Running LuaJIT...";
+    el("labRunStatus").textContent = "Elapsed: 0.0s";
+    window.clearInterval(state.labTimerId);
+    state.labTimerId = window.setInterval(() => {
+      const s = (Date.now() - state.labRunStartedMs) / 1000;
+      el("labRunStatus").textContent = "Elapsed: " + s.toFixed(1) + "s";
+    }, 200);
+
+    try {
+      const resp = await fetch("/api/run_experiment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!resp.ok) {
+        let msg = "HTTP " + resp.status + " " + resp.statusText;
+        try {
+          const errObj = await resp.json();
+          if (errObj && errObj.error) msg = errObj.error;
+          if (errObj && errObj.stderr) msg += "\n" + String(errObj.stderr).slice(-400);
+        } catch (_) {
+          // keep HTTP status fallback
+        }
+        throw new Error(msg);
+      }
+      const trace = await resp.json();
+      const label = "lab: " + (campaign ? "campaign" : payload.scenario) + " seed=" + payload.seed;
+      const elapsedS = ((Date.now() - state.labRunStartedMs) / 1000).toFixed(1);
+      el("labRunStatus").textContent = "Done in " + elapsedS + "s";
+      loadTraceObject(trace, label, null);
+      setActiveTab("arena");
+      if (state.frames.length > 1) {
+        state.playing = true;
+        state.lastRafTs = 0;
+        updateControlsEnabled();
+      }
+      fetchLabCatalog(false);
+    } catch (err) {
+      showLabError("Experiment failed: " + err.message);
+      el("labRunStatus").textContent = "Failed";
+    } finally {
+      window.clearInterval(state.labTimerId);
+      state.labTimerId = null;
+      state.labRunning = false;
+      el("labRunSpinner").classList.add("hidden");
+      el("labRunBtnText").textContent = "Run Experiment";
+      el("btnRunExperiment").disabled = !state.labOnline;
+    }
+  }
+
   el("tabArena").addEventListener("click", () => setActiveTab("arena"));
   el("tabMetrics").addEventListener("click", () => setActiveTab("metrics"));
+  el("tabLab").addEventListener("click", () => setActiveTab("lab"));
+  el("tgGiftsShowAll").addEventListener("change", renderGiftDraftsPanel);
 
   el("fileInput").addEventListener("change", (ev) => {
     const f = ev.target.files && ev.target.files[0];
@@ -3139,6 +4908,12 @@
   el("fileInputTraining").addEventListener("change", (ev) => {
     const f = ev.target.files && ev.target.files[0];
     if (f) readJsonFile(f, "training");
+    ev.target.value = "";
+  });
+
+  el("fileInputHeroTraining").addEventListener("change", (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (f) readJsonFile(f, "hero_training");
     ev.target.value = "";
   });
 
@@ -3175,6 +4950,15 @@
     );
   });
 
+  el("btnLoadHeroTraining").addEventListener("click", () => {
+    fetchJsonArtifact(
+      "../artifacts/hero_training_metrics.json",
+      loadHeroTrainingObject,
+      showMetricsError,
+      "'Load Hero Training JSON'"
+    );
+  });
+
   el("btnLoadEval").addEventListener("click", () => {
     fetchJsonArtifact(
       "../artifacts/evaluation_report.json",
@@ -3185,11 +4969,38 @@
   });
 
   el("tgLcAutoY").addEventListener("change", drawLearningCurve);
+  el("tgHeroLcAutoY").addEventListener("change", drawHeroLearningCurve);
+  el("heroLcSourceSelect").addEventListener("change", (ev) => {
+    state.heroLcSource = ev.target.value || "auto";
+    state.heroLcHoverIdx = -1;
+    drawHeroLearningCurve();
+  });
   el("actionRegimeSelect").addEventListener("change", (ev) => {
     state.actionRegime = ev.target.value === "stress" ? "stress" : "nominal";
     state.adHoverIdx = -1;
     drawActionDistribution();
   });
+
+  // Lab controls
+  el("labRunMode").addEventListener("change", () => {
+    el("labScenario").disabled = el("labRunMode").value === "campaign";
+  });
+  el("labTeamPreset").addEventListener("change", () => {
+    const val = el("labTeamPreset").value;
+    el("labCustomHeroesWrap").classList.toggle("hidden", val !== "custom");
+    if (val === "custom") {
+      updateCustomHeroCount();
+    } else {
+      syncCustomHeroesFromPreset(val);
+    }
+  });
+  el("labForm").addEventListener("submit", runLabExperiment);
+  el("btnLabRefreshCatalog").addEventListener("click", () => fetchLabCatalog(true));
+  for (const b of document.querySelectorAll("button[data-cadence]")) {
+    b.addEventListener("click", () => {
+      el("labOrderCadence").value = b.dataset.cadence;
+    });
+  }
 
   // Chart hover tooltips
   el("learningCurveCanvas").addEventListener("mousemove", (ev) => {
@@ -3233,6 +5044,46 @@
     if (state.lcHoverIdx !== -1) {
       state.lcHoverIdx = -1;
       drawLearningCurve();
+    }
+  });
+
+  el("heroLearningCurveCanvas").addEventListener("mousemove", (ev) => {
+    if (!state.heroLcPoints.length) return;
+    const rect = ev.target.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    let best = -1, bestDist = Infinity;
+    for (let i = 0; i < state.heroLcPoints.length; i++) {
+      const d = Math.abs(state.heroLcPoints[i].x - mx);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    const tip = el("heroLcTooltip");
+    if (best >= 0 && bestDist <= 42) {
+      if (state.heroLcHoverIdx !== best) {
+        state.heroLcHoverIdx = best;
+        drawHeroLearningCurve();
+      }
+      const pt = state.heroLcPoints[best];
+      const lines = ["update: " + pt.update + (pt.transitions !== null ? " (" + fmtInt(pt.transitions) + " tr)" : "")];
+      for (const item of pt.values) {
+        const valStr = item.axis === "left" && item.val !== null ? (item.val * 100).toFixed(1) + "%" : fmtNum(item.val, 4);
+        lines.push(item.label + " [" + (item.axis === "left" ? "L" : "R") + "]: " + valStr);
+      }
+      tip.textContent = lines.join("\n");
+      tip.style.display = "block";
+      tip.style.left = Math.min(rect.width - 205, Math.max(8, mx + 12)) + "px";
+      tip.style.top = Math.min(rect.height - 96, Math.max(8, my - 10)) + "px";
+    } else if (state.heroLcHoverIdx !== -1) {
+      state.heroLcHoverIdx = -1;
+      tip.style.display = "none";
+      drawHeroLearningCurve();
+    }
+  });
+  el("heroLearningCurveCanvas").addEventListener("mouseleave", () => {
+    el("heroLcTooltip").style.display = "none";
+    if (state.heroLcHoverIdx !== -1) {
+      state.heroLcHoverIdx = -1;
+      drawHeroLearningCurve();
     }
   });
 
@@ -3405,13 +5256,17 @@
     new ResizeObserver(() => {
       if (state.activeTab === "metrics") drawActionDistribution();
     }).observe(el("adChartWrap"));
+    new ResizeObserver(() => {
+      if (state.activeTab === "metrics") drawHeroLearningCurve();
+    }).observe(el("heroLcChartWrap"));
   }
   window.addEventListener("resize", () => {
     if (state.activeTab === "arena") {
       resizeCanvas();
-    } else {
+    } else if (state.activeTab === "metrics") {
       drawLearningCurve();
       drawActionDistribution();
+      drawHeroLearningCurve();
     }
   });
 
@@ -3421,7 +5276,9 @@
 
   resizeCanvas();
   updateControlsEnabled();
+  initPortableBundle();
   renderMetricsPanel();
+  fetchLabCatalog(false);
   window.requestAnimationFrame(tick);
 })();
 </script>

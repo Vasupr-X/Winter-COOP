@@ -32,9 +32,8 @@ local function prependPackagePath(root)
     return addonRoot, vscripts
 end
 
-local HERO_LOADOUTS = {
-    {
-        pid = 0,
+local HERO_DEFS = {
+    juggernaut = {
         name = "npc_dota_hero_juggernaut",
         kind = "juggernaut",
         abilities = {
@@ -44,10 +43,8 @@ local HERO_LOADOUTS = {
             { "juggernaut_omni_slash", 3 },
         },
         wcAbilities = { "wc_dash", "wc_dance", "wc_steps" },
-        offset = { x = -180, y = -180 },
     },
-    {
-        pid = 1,
+    puck = {
         name = "npc_dota_hero_puck",
         kind = "puck",
         abilities = {
@@ -58,10 +55,8 @@ local HERO_LOADOUTS = {
             { "puck_dream_coil", 3 },
         },
         wcAbilities = { "wc_orb", "wc_jaunt", "wc_phase", "wc_anchor" },
-        offset = { x = 180, y = -260 },
     },
-    {
-        pid = 2,
+    bounty_hunter = {
         name = "npc_dota_hero_bounty_hunter",
         kind = "bounty_hunter",
         abilities = {
@@ -71,10 +66,8 @@ local HERO_LOADOUTS = {
             { "bounty_hunter_track", 3 },
         },
         wcAbilities = { "wc_toss", "wc_track", "wc_client" },
-        offset = { x = -220, y = 140 },
     },
-    {
-        pid = 3,
+    sven = {
         name = "npc_dota_hero_sven",
         kind = "sven",
         abilities = {
@@ -84,15 +77,109 @@ local HERO_LOADOUTS = {
             { "sven_gods_strength", 3 },
         },
         wcAbilities = { "wc_sven_storm_bolt" },
-        offset = { x = 200, y = 160 },
+    },
+    drow_ranger = {
+        name = "npc_dota_hero_drow_ranger",
+        kind = "drow_ranger",
+        abilities = {
+            { "drow_ranger_frost_arrows", 4 },
+            { "drow_ranger_wave_of_silence", 4 },
+            { "drow_ranger_multishot", 4 },
+            { "drow_ranger_marksmanship", 3 },
+        },
+        wcAbilities = { "wc_drow_slide_multishot" },
+    },
+    wisp = {
+        name = "npc_dota_hero_wisp",
+        kind = "wisp",
+        abilities = {
+            { "wisp_tether", 4 },
+            { "wisp_tether_break", 1 },
+            { "wisp_spirits", 4 },
+            { "wisp_spirits_in", 1 },
+            { "wisp_spirits_out", 1 },
+            { "wisp_overcharge", 4 },
+            { "wisp_relocate", 3 },
+        },
+        wcAbilities = { "wc_link", "wc_rotate", "wc_inward", "wc_outward", "wc_move" },
+    },
+    pudge = {
+        name = "npc_dota_hero_pudge",
+        kind = "pudge",
+        abilities = {
+            { "pudge_meat_hook", 4 },
+            { "pudge_rot", 4 },
+            { "pudge_flesh_heap", 4 },
+            { "pudge_dismember", 3 },
+        },
+        wcAbilities = { "wc_reverse_hook" },
     },
 }
+
+local TEAM_PRESETS = {
+    v1_classic = { "juggernaut", "puck", "bounty_hunter", "sven" },
+    v2_core = { "sven", "drow_ranger", "wisp", "pudge" },
+}
+
+local SPAWN_OFFSETS = {
+    [0] = { x = -180, y = -180 },
+    [1] = { x = 180, y = -260 },
+    [2] = { x = -220, y = 140 },
+    [3] = { x = 200, y = 160 },
+}
+
+local function resolveHeroLoadouts(opts)
+    local rawList = nil
+    if opts and type(opts.heroes) == "table" and #opts.heroes > 0 then
+        rawList = opts.heroes
+    else
+        local presetName = (opts and opts.teamPreset) or "v1_classic"
+        rawList = TEAM_PRESETS[presetName]
+        assert(rawList ~= nil, "Unknown teamPreset: " .. tostring(presetName))
+    end
+    local out = {}
+    for i = 1, #rawList do
+        local raw = tostring(rawList[i]):gsub("^npc_dota_hero_", "")
+        local def = HERO_DEFS[raw]
+        assert(def ~= nil, "Unsupported hero in Simulation Lab Stage 4: " .. tostring(rawList[i]))
+        local pid = i - 1
+        out[#out + 1] = {
+            pid = pid,
+            name = def.name,
+            kind = def.kind,
+            abilities = def.abilities,
+            wcAbilities = def.wcAbilities,
+            offset = SPAWN_OFFSETS[pid] or { x = (pid - 1.5) * 140, y = 0 },
+        }
+    end
+    return out
+end
+
+local function resolveGiftMode(opts)
+    if opts and opts.giftMode ~= nil then
+        local m = tostring(opts.giftMode)
+        assert(m == "all4" or m == "draft", "Invalid giftMode: " .. m)
+        return m
+    end
+    if opts and opts.releaseRules == true then
+        return "draft"
+    end
+    return "all4"
+end
 
 local ENCOUNTER_ALIASES = {
     boss_ogre_duo = "ogre_duo",
     ogre = "ogre_duo",
     ogre_duo = "ogre_duo",
+    boss_enigma = "boss_enigma",
+    enigma = "boss_enigma",
+    boss_razor = "boss_razor",
+    razor = "boss_razor",
     trolls = "trolls",
+    forest = "forest",
+    bears = "bears",
+    mechanical = "mechanical",
+    mech = "mechanical",
 }
 
 local function sampleDomainRandPhysics(rngStream)
@@ -152,19 +239,35 @@ local function loadWinterModules(reusedList)
 
     -- Real encounters / bosses + motion modifiers
     M.Trolls = req("winter.encounters.trolls")
+    M.Forest = req("winter.encounters.forest")
+    M.Bears = req("winter.encounters.bears")
+    M.Mechanical = req("winter.encounters.mechanical")
     M.OgreMotion = req("winter.bosses.modifier_wc_ogre_motion")
     M.OgreDuo = req("winter.bosses.ogre_duo")
+    M.EnigmaMotion = req("winter.bosses.modifier_wc_enigma_motion")
+    M.Enigma = req("winter.bosses.enigma")
+    M.Razor = req("winter.bosses.razor")
 
-    -- Real hero kits (loaded through real Winter Coop gift orchestration)
+    -- Real hero kits (all 7 Stage-4 heroes loaded through real Winter Coop orchestration)
     M.PackCommon = req("winter.pack_common")
     M.Roster = req("winter.roster")
-    reusedList[#reusedList + 1] = "winter.mages" -- loaded by winter.roster
+    reusedList[#reusedList + 1] = "winter.mages"      -- loaded by winter.roster
+    reusedList[#reusedList + 1] = "winter.support"    -- loaded by winter.roster
+    reusedList[#reusedList + 1] = "winter.companions" -- loaded by winter.roster
+    reusedList[#reusedList + 1] = "winter.momentum"   -- loaded by winter.roster
+    M.IoR7 = req("winter.io_r7")
+    M.PudgeJuniorAI = req("winter.ai.pudge_junior_ai")
+    M.Second = req("winter.second")
+    M.SecondDrow = req("winter.second_drow")
+    M.DrowSlideMod = req("winter.modifier_wc_drow_slide")
+    M.DrowHypoMod = req("winter.modifier_wc_drow_hypothermia")
+    M.SecondPudge = req("winter.second_pudge")
     M.Third = req("winter.third")
-    reusedList[#reusedList + 1] = "winter.swordsman" -- loaded by winter.third
-    reusedList[#reusedList + 1] = "winter.hunter" -- loaded by winter.third
+    reusedList[#reusedList + 1] = "winter.swordsman"  -- loaded by winter.third
+    reusedList[#reusedList + 1] = "winter.hunter"     -- loaded by winter.third
     M.BHPoisons = req("winter.modifier_wc_bh_poisons")
     M.Pack = req("winter.pack")
-    reusedList[#reusedList + 1] = "winter.pack_sven" -- loaded by winter.pack
+    reusedList[#reusedList + 1] = "winter.pack_sven"  -- loaded by winter.pack
     M.Gifts = req("winter.gifts")
 
     return M
@@ -237,8 +340,16 @@ function Runtime.create(opts)
     -- Initialize real Winter Coop subsystems once
     M.Combat.init()
     M.Trolls.init()
+    M.Forest.init()
+    M.Bears.init()
+    M.Mechanical.init()
     M.OgreDuo.init()
+    M.Enigma.init()
+    M.Razor.init()
     M.Arena.init()
+
+    local heroLoadouts = resolveHeroLoadouts(opts)
+    local giftMode = resolveGiftMode(opts)
 
     local self = setmetatable({
         root = root,
@@ -252,6 +363,10 @@ function Runtime.create(opts)
         basePhysics = basePhysics,
         orderCadence = tonumber(opts.orderCadence) or 0.2,
         nextOrderAt = 0,
+        teamPreset = opts.teamPreset or "v1_classic",
+        heroLoadouts = heroLoadouts,
+        giftMode = giftMode,
+        releaseRules = (opts.releaseRules == true) or (giftMode == "draft"),
         team = {},
         heroGifts = {},
         runState = nil,
@@ -265,6 +380,9 @@ function Runtime.create(opts)
         enemyKills = 0,
         _listenersWired = false,
         _initedGifts = false,
+        _heroHazards = {},
+        _lastCastCd = {},
+        _timedHazards = {},
     }, Runtime)
 
     self:_initWorld()
@@ -316,11 +434,32 @@ function Runtime:_initWorld()
     if manager.world and manager.world.setDoorPositions then
         manager.world:setDoorPositions(self.nav:getDoorPositions())
     end
+    -- Deterministically sort snap.hazards by id without modifying winter/encounters/world_state.lua
+    -- (eliminates pairs() iteration non-determinism in winter/ai/horde_ai.lua:findNearestHazardEscape).
+    if manager.world and type(manager.world.getSnapshot) == "function" and not manager.world._wcSimSortedWrap then
+        local origGetSnap = manager.world.getSnapshot
+        manager.world.getSnapshot = function(wsSelf, ctx, force)
+            local snap = origGetSnap(wsSelf, ctx, force)
+            if snap and type(snap.hazards) == "table" and #snap.hazards > 1 then
+                table.sort(snap.hazards, function(a, b)
+                    return tostring(a and a.id or "") < tostring(b and b.id or "")
+                end)
+            end
+            return snap
+        end
+        manager.world._wcSimSortedWrap = true
+    end
 
-    -- Ensure encounter registry retains trolls and ogre_duo after bind()
+    -- Ensure encounter & boss registry retains all Stage-4 modules after bind()
     M.Registry.register(M.Trolls.buildDefinition())
+    M.Registry.register(M.Forest.buildDefinition())
+    M.Registry.register(M.Bears.buildDefinition())
+    M.Registry.register(M.Mechanical.buildDefinition())
     M.Registry.register(M.OgreDuo.buildDefinition())
+    M.Enigma.init() -- Enigma registers id="boss_enigma" directly (no buildDefinition)
+    M.Razor.init()  -- Razor registers id="boss_razor" directly (no buildDefinition)
 
+    M.Gifts.mods = self.heroGifts
     M.Progression.buildCampaign(M.RNG.stream("director"))
     M.Economy.reset()
 end
@@ -333,6 +472,7 @@ function Runtime:_initGiftHooks()
     pcall(M.Roster.init, self.runState)
     pcall(M.Third.init, mode, self.runState, self.heroGifts)
     pcall(M.Pack.init, self.team)
+    M.Gifts.mods = self.heroGifts
 end
 
 function Runtime:_wireGameListeners()
@@ -341,9 +481,44 @@ function Runtime:_wireGameListeners()
     local M = self.modules
     local mode = GameRules:GetGameModeEntity()
 
-    -- Layer 1 real Boss CC immunity filter
+    -- Layer 1 real Boss CC immunity filter + Io Empathy modifier duration split filter
     mode:SetModifierGainedFilter(function(_, ft)
-        return M.BossImmunity.filterModifierGained(ft)
+        local allow = M.BossImmunity.filterModifierGained(ft)
+        if allow == false then return false end
+        for pid = 0, 3 do
+            local m = self.heroGifts[pid]
+            local modTbl = m and M.Roster.modules and M.Roster.modules[m.kind]
+            if modTbl and type(modTbl.filterModifierGained) == "function" then
+                local ok, res = pcall(M.Roster.call, m, "filterModifierGained", ft)
+                if not ok then
+                    local st = self.adapter.getStats()
+                    st.runtimeErrors = (st.runtimeErrors or 0) + 1
+                elseif res == false then
+                    return false
+                end
+            end
+        end
+        return true
+    end, self)
+
+    -- Real pre-damage Empathy / Roster damage filter (prevents fallback double-split via IoR7.damageFilterInstalled)
+    if M.IoR7 then M.IoR7.damageFilterInstalled = true end
+    mode:SetDamageFilter(function(_, ft)
+        if not ft then return true end
+        for pid = 0, 3 do
+            local m = self.heroGifts[pid]
+            local modTbl = m and M.Roster.modules and M.Roster.modules[m.kind]
+            if modTbl and type(modTbl.filterDamage) == "function" then
+                local ok, res = pcall(M.Roster.call, m, "filterDamage", ft)
+                if not ok then
+                    local st = self.adapter.getStats()
+                    st.runtimeErrors = (st.runtimeErrors or 0) + 1
+                elseif type(res) == "table" and res.allow == false then
+                    return false
+                end
+            end
+        end
+        return true
     end, self)
 
     -- Route hero orders to real PlayerProfiler
@@ -413,6 +588,9 @@ function Runtime:_wireGameListeners()
             local pid = victim:GetPlayerOwnerID()
             self.heroDeaths = self.heroDeaths + 1
             M.Run.down(self.runState, pid, now)
+            if M.CommonGifts and type(M.CommonGifts.onDeath) == "function" then
+                pcall(M.CommonGifts.onDeath, pid, victim)
+            end
             self.manager.world:recordHeroDown(pid, victim, M.Run.hearts(self.runState, pid))
         else
             if victim.winterFoe then
@@ -436,7 +614,8 @@ end
 function Runtime:_spawnHeroes()
     local M = self.modules
     local center = M.Arena.center or Vector(0, 0, -128)
-    for _, spec in ipairs(HERO_LOADOUTS) do
+    M.Gifts.mods = self.heroGifts
+    for _, spec in ipairs(self.heroLoadouts) do
         local pos = GetGroundPosition(Vector(center.x + spec.offset.x, center.y + spec.offset.y, center.z), nil)
         local h = self.adapter.createHero(spec.name, pos, DOTA_TEAM_GOODGUYS, spec.pid)
         h._wcArenaCenter = center
@@ -448,35 +627,43 @@ function Runtime:_spawnHeroes()
             if ab then ab:SetLevel(pair[2]) end
         end
 
-        -- Attach REAL modifier_winter_gifts with all 4 gifts enabled
+        -- Attach REAL modifier_winter_gifts (all4 legacy vs release-rules draft 0..2)
         local m = h:AddNewModifier(h, nil, "modifier_winter_gifts", {})
         if m then
             m.h = h
             m.kind = spec.kind
             m.limit = 4
-            m.on = { 1, 1, 1, 1 }
+            m.on = (self.giftMode == "draft") and { 0, 0, 0, 0 } or { 1, 1, 1, 1 }
             m.arena = M.Arena
             m.stance = 1
             m.marks = {}
             m.cheeses = nil
             m.clients = 0
             self.heroGifts[spec.pid] = m
+            M.Gifts.mods[spec.pid] = m
         end
 
-        -- Sync REAL Winter Coop hero gift abilities onto hero
-        if spec.kind == "juggernaut" or spec.kind == "bounty_hunter" then
-            M.Third.sync(m)
-        elseif spec.kind == "puck" then
-            M.Roster.call(m, "sync", nil)
-        elseif spec.kind == "sven" then
-            M.Pack.sync(m)
-        end
-
-        -- Ensure every wc_* ability exists and is leveled cleanly
-        for _, wcName in ipairs(spec.wcAbilities) do
-            local wa = h:FindAbilityByName(wcName)
-            if not wa then wa = h:AddAbility(wcName, { level = 1 }) end
-            if wa and wa:GetLevel() <= 0 then wa:SetLevel(1) end
+        if self.giftMode == "all4" then
+            -- Legacy Stage 1-3 compatibility: sync all 4 gifts & ensure wc_* abilities exist
+            if spec.kind == "juggernaut" or spec.kind == "bounty_hunter" then
+                M.Third.sync(m)
+            elseif spec.kind == "puck" or spec.kind == "wisp" then
+                M.Roster.call(m, "sync", nil)
+            elseif spec.kind == "sven" then
+                M.Pack.sync(m)
+            elseif spec.kind == "drow_ranger" or spec.kind == "pudge" then
+                M.Second.sync(m)
+            end
+            for _, wcName in ipairs(spec.wcAbilities or {}) do
+                local wa = h:FindAbilityByName(wcName)
+                if not wa then wa = h:AddAbility(wcName, { level = 1 }) end
+                if wa and wa:GetLevel() <= 0 then wa:SetLevel(1) end
+            end
+        else
+            -- Release-rules draft mode: ZERO unconditional wc_* grants; sync cleanly in {0,0,0,0} base state.
+            if m then
+                M.Gifts.sync(spec.pid, m)
+            end
         end
 
         self.team[spec.pid] = h
@@ -496,18 +683,43 @@ function Runtime:reset(opts)
     if opts.orderCadence ~= nil then
         self.orderCadence = tonumber(opts.orderCadence) or self.orderCadence
     end
+    if opts.teamPreset ~= nil or opts.heroes ~= nil then
+        self.teamPreset = opts.teamPreset or self.teamPreset
+        self.heroLoadouts = resolveHeroLoadouts(opts)
+    end
+    if opts.giftMode ~= nil or opts.releaseRules ~= nil then
+        self.giftMode = resolveGiftMode({
+            giftMode = opts.giftMode ~= nil and opts.giftMode or nil,
+            releaseRules = opts.releaseRules ~= nil and opts.releaseRules or self.releaseRules,
+        })
+        self.releaseRules = (opts.releaseRules == true) or (self.giftMode == "draft")
+    end
 
-    -- Cleanly abort active encounter & clear encounter modules
+    -- Cleanly abort active encounter & clear all encounter/boss modules
     if self.manager then
         pcall(self.manager.abort, self.manager, "sim_reset")
     end
     if M.Trolls and M.Trolls.clearAll then pcall(M.Trolls.clearAll) end
+    if M.Forest and M.Forest.clearAll then pcall(M.Forest.clearAll) end
+    if M.Bears and M.Bears.clearAll then pcall(M.Bears.clearAll) end
+    if M.Mechanical and M.Mechanical.clearAll then pcall(M.Mechanical.clearAll, "sim_reset") end
+    if M.OgreDuo and M.OgreDuo.clearAll then pcall(M.OgreDuo.clearAll) end
+    if M.Enigma and M.Enigma.clearAll then pcall(M.Enigma.clearAll) end
+    if M.Razor and M.Razor.clearAll then pcall(M.Razor.clearAll) end
     if M.Combat and M.Combat.clear then pcall(M.Combat.clear) end
     if M.Arena and M.Arena.clear then pcall(M.Arena.clear) end
 
-    -- Clear Pack/Third/Roster epoch so stale hero timers cancel cleanly
+    -- Clear Pack/Third/Roster/Io/CommonGifts stale state & cancel old hero timers
     if M.PackCommon then M.PackCommon.epoch = (M.PackCommon.epoch or 0) + 1 end
     if M.Gifts and M.Third and M.Third.J then M.Third.J.wards = {} end
+    if M.IoR7 then
+        if M.IoR7.clearPortals then M.IoR7.clearPortals() end
+        M.IoR7.empathyGuard = false
+        M.IoR7.empathyDepth = 0
+        M.IoR7.empathyModGuard = false
+        M.IoR7.damageFilterInstalled = true
+    end
+    if M.CommonGifts and M.CommonGifts.reset then pcall(M.CommonGifts.reset) end
 
     -- Compute fresh physics (with optional deterministic domain randomization)
     M.RNG.setSeed(self.seed)
@@ -525,6 +737,10 @@ function Runtime:reset(opts)
     self.adapter.reset(self.seed, nextPhysics)
 
     -- Reset Winter Coop AI / Run / Economy / Progression modules
+    if self.manager and self.manager.objects then
+        if self.manager.objects.clear then pcall(self.manager.objects.clear, self.manager.objects) end
+        if self.manager.objects.nextId ~= nil then self.manager.objects.nextId = 0 end
+    end
     if M.WorldState and self.manager and self.manager.world then self.manager.world:reset() end
     if self.aiDirector then self.aiDirector:reset() end
     if self.bossAI then self.bossAI:reset() end
@@ -539,6 +755,10 @@ function Runtime:reset(opts)
 
     for k in pairs(self.team) do self.team[k] = nil end
     for k in pairs(self.heroGifts) do self.heroGifts[k] = nil end
+    M.Gifts.mods = self.heroGifts
+    self._heroHazards = {}
+    self._lastCastCd = {}
+    self._timedHazards = {}
     self.encounterId = nil
     self.encounterStartedAt = nil
     self.heroDeaths = 0
@@ -554,15 +774,16 @@ function Runtime:reset(opts)
         team = self.team,
     })
     M.Registry.register(M.Trolls.buildDefinition())
+    M.Registry.register(M.Forest.buildDefinition())
+    M.Registry.register(M.Bears.buildDefinition())
+    M.Registry.register(M.Mechanical.buildDefinition())
     M.Registry.register(M.OgreDuo.buildDefinition())
+    M.Enigma.init() -- Enigma registers id="boss_enigma" directly (no buildDefinition)
+    M.Razor.init()  -- Razor registers id="boss_razor" directly (no buildDefinition)
     if self.manager.world and self.manager.world.setDoorPositions then
         self.manager.world:setDoorPositions(self.nav:getDoorPositions())
     end
-    -- Re-wire Third.init team/heroGifts references via fresh spawn
     self:_spawnHeroes()
-    if M.Pack and M.Pack.init then
-        -- Update Pack's listener team reference if needed (already uses table reference on first boot; safe)
-    end
 
     if opts.scenario then
         self:startEncounter(opts.scenario)
@@ -578,12 +799,209 @@ function Runtime:startEncounter(encId)
     end
     participants = math.max(1, participants)
     local now = GameRules:GetGameTime()
+    local M = self.modules
+    if M and M.CommonGifts and type(M.CommonGifts.onFightStart) == "function" then
+        pcall(M.CommonGifts.onFightStart, self.team)
+    end
     local state, err = self.manager:start(canonical, participants, now)
     assert(state ~= nil, "Failed to start encounter '" .. tostring(canonical) .. "': " .. tostring(err))
     self.encounterId = canonical
     self.encounterStartedAt = now
     self.nextOrderAt = now
     return state
+end
+
+-- Register/update hostile hero AoE hazards into real EM.objects with numeric team = DOTA_TEAM_GOODGUYS (2).
+-- HordeAI / HordePolicyBridge treat team=2 as hostile (2 ~= 3); HeroBots / HeroPolicyBridge treat them as friendly.
+function Runtime:_syncHeroHazards(now)
+    local mgr = self.manager
+    local objects = mgr and mgr.objects
+    if not objects or not objects.registerHazard then return end
+
+    local activeIds = {}
+    local changed = false
+    local heroTeam = DOTA_TEAM_GOODGUYS or 2
+
+    local function upsertHazard(id, kind, pos, radius, expiresAt, owner, telegraph, severity)
+        if not pos or not radius or radius <= 0 then return end
+        activeIds[id] = true
+        local existing = objects.hazards and objects.hazards[id]
+        if existing then
+            objects:updateHazard(id, {
+                pos = pos,
+                radius = radius,
+                expiresAt = expiresAt,
+                team = heroTeam,
+                telegraph = telegraph == true,
+                severity = severity or 2,
+            })
+        else
+            objects:registerHazard({
+                id = id,
+                kind = kind,
+                shape = "circle",
+                pos = pos,
+                radius = radius,
+                owner = owner,
+                team = heroTeam,
+                createdAt = now,
+                expiresAt = expiresAt,
+                severity = severity or 2,
+                telegraph = telegraph == true,
+            })
+        end
+        self._heroHazards[id] = true
+        changed = true
+    end
+
+    for pid = 0, 3 do
+        local h = self.team[pid]
+        local m = self.heroGifts[pid]
+        if h and (not h.IsNull or not h:IsNull()) and h:IsAlive() then
+            local hp = h:GetAbsOrigin()
+            local kind = m and m.kind or ""
+
+            -- Detect fresh casts via cooldown transition (covers both ExecuteOrderFromTable and direct CastAbility* calls).
+            for _, abName in ipairs({ "wc_sven_storm_bolt", "sven_storm_bolt", "drow_ranger_wave_of_silence" }) do
+                local ab = h.FindAbilityByName and h:FindAbilityByName(abName)
+                if ab and ab.GetCooldownTimeRemaining then
+                    local cdRem = ab:GetCooldownTimeRemaining() or 0
+                    local key = tostring(pid) .. ":" .. abName
+                    local prevCd = self._lastCastCd[key] or 0
+                    self._lastCastCd[key] = cdRem
+                    if cdRem > prevCd + 0.5 then
+                        local tgt = ab.GetCursorTarget and ab:GetCursorTarget() or nil
+                        local cpos = (tgt and not tgt:IsNull() and tgt:GetAbsOrigin()) or (ab.GetCursorPosition and ab:GetCursorPosition()) or hp
+                        if abName == "wc_sven_storm_bolt" or abName == "sven_storm_bolt" then
+                            local dx = (cpos.x or hp.x) - hp.x
+                            local dy = (cpos.y or hp.y) - hp.y
+                            local dist = math.sqrt(dx * dx + dy * dy)
+                            local flightDur = math.max(0.25, math.min(1.2, dist / 1000.0))
+                            local hid = "hero_hz_bolt_" .. tostring(pid)
+                            self._timedHazards[hid] = {
+                                kind = "wc_sven_storm_bolt",
+                                pos = Vector(cpos.x, cpos.y, cpos.z or hp.z),
+                                radius = 255,
+                                expiresAt = now + flightDur,
+                                owner = h,
+                                telegraph = true,
+                                severity = 3,
+                            }
+                        elseif abName == "drow_ranger_wave_of_silence" then
+                            local dx = (cpos.x or hp.x) - hp.x
+                            local dy = (cpos.y or hp.y) - hp.y
+                            local len = math.sqrt(dx * dx + dy * dy)
+                            local nx, ny
+                            if len > 1 then
+                                nx, ny = dx / len, dy / len
+                            else
+                                local fwd = h:GetForwardVector()
+                                nx, ny = fwd.x or 1, fwd.y or 0
+                            end
+                            local hid = "hero_hz_gust_" .. tostring(pid)
+                            self._timedHazards[hid] = {
+                                kind = "drow_ranger_wave_of_silence",
+                                pos = Vector(hp.x + nx * 450, hp.y + ny * 450, hp.z),
+                                radius = 240,
+                                expiresAt = now + 1.5,
+                                owner = h,
+                                telegraph = true,
+                                severity = 2,
+                            }
+                        end
+                    end
+                end
+            end
+
+            -- 1. Juggernaut Blade Fury / Dash ring (r=260u)
+            if kind == "juggernaut" and (h:HasModifier("modifier_wc_dash") or h:HasModifier("modifier_juggernaut_blade_fury")) then
+                upsertHazard("hero_hz_dash_" .. tostring(pid), "wc_dash", hp, 260, now + 0.5, h, false, 3)
+            end
+
+            -- 2. Puck Illusory Orb (r=225u)
+            if kind == "puck" and m and m.orb and not m.orb.cancelled and m.orb.p then
+                upsertHazard("hero_hz_orb_" .. tostring(pid), "wc_orb", m.orb.p, 225, m.orb.finish or (now + 0.5), h, false, 2)
+            end
+
+            -- 3. Puck Dream Coil (r=375u)
+            if kind == "puck" and m and m.coil and not m.coil.cancelled and m.coil.p and (not m.coil.t or now < m.coil.t) then
+                upsertHazard("hero_hz_anchor_" .. tostring(pid), "wc_anchor", m.coil.p, 375, m.coil.t or (now + 1.0), h, false, 4)
+            end
+
+            -- 4. Drow Backwards Sliding Multishot aim zone (r=260u ahead of Drow while channeling)
+            if kind == "drow_ranger" and ((h.wcDrowSlideSession and h.wcDrowSlideSession.active and not h.wcDrowSlideSession.cleaned) or (h:IsChanneling() and h:GetCurrentActiveAbility() and h:GetCurrentActiveAbility():GetAbilityName() == "wc_drow_slide_multishot")) then
+                local aim = (h.wcDrowSlideSession and h.wcDrowSlideSession.aimDir) or h:GetForwardVector()
+                local zonePos = Vector(hp.x + (aim.x or 1) * 300, hp.y + (aim.y or 0) * 300, hp.z)
+                upsertHazard("hero_hz_multishot_" .. tostring(pid), "wc_drow_slide_multishot", zonePos, 260, now + 0.5, h, true, 3)
+            end
+
+            -- 5. Drow Gust Ice Wall (r=240u while active; deterministically sorted before ID assignment)
+            if kind == "drow_ranger" and m and m.walls then
+                local sortedWalls = {}
+                for w in pairs(m.walls) do
+                    if w and w.active and not w.cleaned and w.cells and #w.cells > 0 then
+                        local mid = w.cells[math.max(1, math.floor(#w.cells * 0.5))]
+                        if mid then
+                            sortedWalls[#sortedWalls + 1] = {
+                                mid = mid,
+                                x = tonumber(mid.x) or 0,
+                                y = tonumber(mid.y) or 0,
+                            }
+                        end
+                    end
+                end
+                table.sort(sortedWalls, function(a, b)
+                    if a.x ~= b.x then return a.x < b.x end
+                    return a.y < b.y
+                end)
+                for wIdx = 1, #sortedWalls do
+                    upsertHazard("hero_hz_wall_" .. tostring(pid) .. "_" .. tostring(wIdx), "drow_ranger_wave_of_silence", sortedWalls[wIdx].mid, 240, now + 0.5, h, false, 2)
+                end
+            end
+
+            -- 6. Pudge Rot aura (r=250u) + stationary gas clouds (r>=380u, 6s)
+            if kind == "pudge" then
+                if h:HasModifier("modifier_wc_rot_self") or h:HasModifier("modifier_pudge_rot") then
+                    upsertHazard("hero_hz_rot_aura_" .. tostring(pid), "pudge_rot", hp, 250, now + 0.5, h, false, 2)
+                end
+                if m and m.gas then
+                    for i = 1, #m.gas do
+                        local c = m.gas[i]
+                        if c and c.p and (not c.at or now < c.at) then
+                            upsertHazard("hero_hz_rot_gas_" .. tostring(pid) .. "_" .. tostring(i), "pudge_rot", c.p, math.max(380, c.r or 380), c.at or (now + 0.5), h, false, 2)
+                        end
+                    end
+                end
+            end
+
+            -- 7. Io Big Orbital Spirit (r=150u)
+            if kind == "wisp" and h:HasModifier("modifier_wc_bigspirit") then
+                upsertHazard("hero_hz_spirit_" .. tostring(pid), "wc_rotate", hp, 150, now + 0.5, h, false, 3)
+            end
+        end
+    end
+
+    -- Emit active timed cast hazards (wc_sven_storm_bolt, drow_ranger_wave_of_silence)
+    for hid, spec in pairs(self._timedHazards) do
+        if now >= spec.expiresAt or not spec.owner or spec.owner:IsNull() then
+            self._timedHazards[hid] = nil
+        else
+            upsertHazard(hid, spec.kind, spec.pos, spec.radius, spec.expiresAt, spec.owner, spec.telegraph, spec.severity)
+        end
+    end
+
+    -- Remove stale hero hazards cleanly
+    for hid in pairs(self._heroHazards) do
+        if not activeIds[hid] then
+            self._heroHazards[hid] = nil
+            objects:removeHazard(hid, "hero_hazard_ended")
+            changed = true
+        end
+    end
+
+    if changed and mgr.world and mgr.world.invalidate then
+        mgr.world:invalidate()
+    end
 end
 
 function Runtime:tick(dt)
@@ -597,11 +1015,14 @@ function Runtime:tick(dt)
 
     if self.manager and self.manager:getState() and self.manager:getState().active then
         self.manager:update(now)
+        self:_syncHeroHazards(now)
         local shouldOrder = now >= (self.nextOrderAt - 1e-6)
         if shouldOrder then
             self.nextOrderAt = now + self.orderCadence
         end
         self.manager:stepEnemies(self.team, shouldOrder)
+    else
+        self:_syncHeroHazards(now)
     end
 
     return now

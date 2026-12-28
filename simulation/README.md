@@ -4,7 +4,7 @@ Autonomous headless simulation, multi-agent reinforcement learning (MARL), and i
 
 - **Branch:** `experiment/wc-simulation`
 - **Pinned Base Commit (Package 8c):** `bcc331306acf8ede4a03c577ac33a61d9346e2a3` (HEAD of `dev/r7-pkg8-l3fixes`, containing frozen reviewed game commit `1783ae7159c4e0f5fa004522020270e65413eebe`)
-- **Strict Isolation:** Zero modifications to `files-mentioned-by-the-user-dota/`, main branches, `tools/`, `handoff/`, or global agent settings. Reuses **38 real Winter Coop Lua modules** directly via LuaJIT.
+- **Strict Isolation:** Zero modifications to `files-mentioned-by-the-user-dota/`, main branches, `tools/`, `handoff/`, or global agent settings. Reuses **50 real Winter Coop Lua modules** directly via LuaJIT.
 
 ---
 
@@ -43,15 +43,31 @@ $lj = "$env:USERPROFILE\tools\luajit\bin\luajit-cli.exe"
 & $lj simulation\lua\sim_runner.lua --benchmark --episodes 3
 ```
 
-### C. Interactive 2D Observation Viewer (Works Locally Without Python/LuaJIT!)
-- **Option 1 (Direct Local File — Zero Setup on Author's Laptop):**
-  Open `simulation/viewer/index.html` directly in any modern browser and drag-and-drop any saved JSON artifact (`simulation/artifacts/demo_run_trace.json`, `demo_baseline_trace.json`, `training_metrics.json`, `evaluation_report.json`).
-- **Option 2 (Local HTTP for One-Click Preset Switching):**
+### C. Interactive 2D Observation Viewer, Portable Author ZIP & Interactive Lab
+- **Option 1 (Portable Offline ZIP — Zero Python, Zero LuaJIT, Zero CORS on Author's Laptop):**
+  Unzip [`simulation/dist/winter_coop_viewer_portable.zip`](dist/winter_coop_viewer_portable.zip) (`~1.01 MB`, unsubsampled `portable_data.js` with 4 bundled traces + 4 metrics JSONs + `VIEWER_README.txt`) anywhere and double-click `index.html`.
+- **Option 2 (Interactive Lab Server — Custom Hero Rosters, Gifts, Policies & Live Experiments):**
   ```powershell
-  simulation\.venv\Scripts\python.exe -m http.server 8765 --directory simulation
-  # Open http://localhost:8765/viewer/index.html
+  simulation\.venv\Scripts\python.exe simulation\python\lab_server.py --host 127.0.0.1 --port 8765
+  # Open http://127.0.0.1:8765/viewer/index.html
   ```
-  Use the top bar to switch between **Demo: Trained Lua** and **Demo: Baseline HordeAI**, or click the **Training & Eval** tab to inspect learning curves, action distributions (`A0..A8`), Sim-to-Real retention, and parallel throughput scaling.
+  Use **Arena View** (with the Gift Drafts & Hero Builds panel), **Training & Eval** (HordeAI + Hero learning curves & Co-Evolution matchups), or **Interactive Lab** (configure 4-hero rosters from 7 heroes, gift modes, encounters/bosses, Horde & Hero policy generations, and run live experiments).
+
+### D. Stage 4 Commands — Allied Hero MARL, Co-Evolution, Release Campaign & Portable ZIP
+```powershell
+$py = "simulation\.venv\Scripts\python.exe"
+$lj = "$env:USERPROFILE\tools\luajit\bin\luajit-cli.exe"
+# Train Allied Heroes (CTDE MAPPO + 10-action legality mask + GiftDraftNet REINFORCE, resumable):
+& $py simulation\python\train_heroes_mappo.py --updates 45 --num-workers 8 --steps-per-update 48 --eval-every 15 --domain-rand --horde-policy-path simulation\lua\exported_horde_policy.lua
+# Resume from checkpoint:
+& $py simulation\python\train_heroes_mappo.py --resume-from simulation\artifacts\hero_policy_checkpoint.pt --updates 35 --num-workers 8 --steps-per-update 48 --eval-every 15 --domain-rand --horde-policy-path simulation\lua\exported_horde_policy.lua
+# Co-evolve Gen-2 HordeAI against diverse scripted + learned Lua heroes & run unseen eval + step_sync parity:
+& $py simulation\python\train_coevolution.py --updates 45 --num-workers 8 --steps-per-update 48
+# Run release-rules campaign (3x3 Gift Draft, v2_core = Sven/Drow/Io/Pudge, 3-heart revive, no post-normal heal):
+& $lj simulation\lua\sim_runner.lua --release-campaign --team-preset v2_core --gift-mode draft --seed 7 --hero-policy lua_policy --hero-policy-path simulation\lua\exported_hero_policy.lua --policy lua_policy --policy-path simulation\lua\exported_horde_policy_gen2.lua --out simulation\artifacts\demo_stage4_trained_heroes.json
+# Rebuild portable offline viewer ZIP:
+& $py simulation\python\build_portable_viewer.py --out simulation\dist\winter_coop_viewer_portable.zip
+```
 
 ### D. Train Hybrid `HordeAI` with PyTorch CTDE MAPPO & Export to Pure Lua
 ```powershell
@@ -103,9 +119,34 @@ $py = "simulation\.venv\Scripts\python.exe"
 
 ---
 
+## 3B. Verified Stage 4 Milestone Results (Allied Heroes, 3×3 Gift Draft, Co-Evolution, Exact `step_sync` Parity & Portable Lab)
+
+All metrics below are verified verbatim on disk in [`artifacts/coevolution_report.json`](artifacts/coevolution_report.json) and [`artifacts/hero_training_metrics.json`](artifacts/hero_training_metrics.json) after independent Red-Team audit (`wc-reviewer`) fixes and **11/11** black-box QA tests (`test_sim_lab.py`):
+
+| Verification / Experiment | Observed Result (`L2_MOCK_LUA` — NOT `L3`/`L4`) |
+| :--- | :--- |
+| **Reused Real Winter Coop Modules** | **50** real modules (added `drow`, `support`, `second_pudge`, `pudge_junior_ai`, `utility_ai`, `common_gifts`, `forest`, `bears`, `mechanical`, `enigma`, `razor`, etc.) |
+| **Heroes & Scenarios Wired** | **7 heroes** (`v2_core`: `sven, drow_ranger, wisp, pudge`; `v1_classic`: `juggernaut, puck, bounty_hunter, sven`), **4 encounters** (`trolls, forest, bears, mechanical`), **3 bosses** (`ogre_duo, enigma, razor`), real **3×3 Gift Draft** (`gift_draft.lua`, max 2 personal / 3 total, zero free pre-draft `wc_*`), real **hostile hero AoE hazards (`team=2`)** |
+| **Exact `step_sync` Behavioral Parity (Req #7)** | **`exact_behavioral_parity = true`**, `mean_reward_diff = 0.00e+00`, `policy_load_count = 1`, exact canonical trajectory `sha256` match across **3 HordeAI cases** (`5201/trolls/v1/all4` `1a1cf6f9b4a74550`, `5202/trolls/v2/draft` `7c5aafd089cdcac4`, `5203/forest/v2/draft` `3db07fcb12790a8f`) **AND Allied Heroes** (`5201/trolls/v2/draft` `f11b429cb3782257`, `660` decisions)! |
+| **Pure-Lua Export Numerical Parity** | `exported_hero_policy.lua`: actor `max_abs_diff = 4.02e-7` (`200/200`), draft `3.29e-8` (`200/200`). `exported_horde_policy_gen2.lua`: `max_abs_diff = 1.55e-6` (`200/200`). |
+| **Allied Heroes Unseen Eval (`5200..5207 × 5 scenarios = 40` ep, 3×3 draft, zero reward hacking)** | `scripted_heroes`: `rew = 0.0733 ± 0.0135`, `win = 20.0%`, `deaths = 1.20`, `haz = 0.180`, `casts = 27.4` · **`trained_heroes_lua` (4 bots):** `rew = 0.0956 ± 0.0075` (`ΔRew +0.0222 ± 0.0131`), `win = 22.5%`, **`deaths = 0.85` (`-29%` fewer deaths)**, `haz = 0.150` (`-16%`), **`casts = 51.5` (`+88%`)**, non-collapsed actions (`33.8% A0, 31.4% A7, 25.4% A6, 5.3% A8, 4.0% A2/A3/A4`) · **`mixed_2bot_2scripted`:** **`rew = 0.1208 ± 0.0095`** (**`ΔRew +0.0475 ± 0.0132`, `t = +3.61`**), `win = 22.5%`, `haz = 0.141`, `casts = 40.7`. `0` errors. |
+| **HordeAI Co-Evolution Unseen Eval (`5200..5207 × 4 encounters = 32` ep, real hero AoE hazards)** | `gen0_baseline`: Nominal `0.3928 ± 0.0177` (`spread=0.767, clump=0.229, haz=0.1066`), Perturbed `0.3918 ± 0.0144` · `gen1_horde_lua`: Nominal `0.4197 ± 0.0156` (`ΔClump -0.0685 ± 0.0222`, `ΔSpread +0.0307 ± 0.0142`), Perturbed `0.4031 ± 0.0133` (`96.0%` ret) · `gen2_horde_lua`: Nominal `0.4098 ± 0.0174` (`ΔClump -0.0602 ± 0.0180`, `ΔSpread +0.0288 ± 0.0143`, richer actions: `56.9% A0, 20.9% A8, 16.3% A2, 3.8% A4, 1.86% A7` — 6× more `A7` evasion!), Perturbed `0.3974 ± 0.0123` (`97.0%` ret). `0` errors. |
+| **Portable Offline Viewer & Security** | [`dist/winter_coop_viewer_portable.zip`](dist/winter_coop_viewer_portable.zip) (`1.01 MB`, 4 unsubsampled traces, 4 metrics JSONs, zero external URLs); `lab_server.py` enforces strict static allowlist (blocks `.py`/`.lua`/`.pt`/`.venv`), loopback `Origin` & `application/json` CSRF checks, and non-blocking `429` lock. |
+
+> **Honest Stage 4 Scientific Notes:**
+> - **Sim physics perturbation is L2 simulation robustness, NOT live Source 2 L3 transfer verification.**
+> - On `demo_stage4_*` release campaigns (`seed=7`, `v2_core`, `draft`), both scripted and trained heroes clear `trolls -> forest` with 0 errors and hit the `120s` stage timer in `ogre_duo` because item-less `v2_core` lacks DPS to out-damage Frostmage `heal_beam` — motivating Stage 5A (real `economy.lua` shop, items & snowflakes!).
+> - Single-encounter hero training trains Draft Stage 1; Draft Stages 2 & 3 run in campaigns and will train natively in Stage 5 multi-fight rollouts.
+> - Between `gen1_horde_lua` and `gen2_horde_lua`, reward difference is within `~1 SE` while `gen2` achieves much richer tactical diversity (`16.3% A2` flanking + `1.86% A7` evasion vs `0.7% A2` + `0.16% A7` in `gen1`), leaving further AoE hazard-exposure reduction as a target for Stage 5/6 training.
+
+---
+
 ## 4. Key Documentation
 
-- [docs/ARCHITECTURE_AND_FEASIBILITY.md](docs/ARCHITECTURE_AND_FEASIBILITY.md) — Codebase reusability audit, RL/MARL ecosystem analysis, hybrid architecture, Stage 4–6 roadmap (Trainable Allied Heroes, 3×3 Gift Draft, Release-Rules Playthrough).
-- [docs/RL_CONTRACT.md](docs/RL_CONTRACT.md) — Frozen 28-dim localPerception obs, 9-action hybrid tactical space, 5-component design-aligned reward, IPC & Lua export contracts.
-- [docs/CONFORMANCE_AND_GAPS.md](docs/CONFORMANCE_AND_GAPS.md) — 6-status Conformance Registry (`Реестр соответствия`), Release Rules vs Test Mode audit, hero roster justification, unresolved game-design questions, and real Reward-Hacking case study.
-- [HANDOFF.md](HANDOFF.md) — Simulation Lab context handoff journal (model versions, exact continuation plan for Stage 4 & Stage 5).
+- [docs/ARCHITECTURE_AND_FEASIBILITY.md](docs/ARCHITECTURE_AND_FEASIBILITY.md) — Codebase reusability audit, RL/MARL ecosystem analysis, hybrid architecture, Stage 4–6 roadmap.
+- [docs/RL_CONTRACT.md](docs/RL_CONTRACT.md) — Stage 1–3 HordeAI RL contract (`OBS_DIM=28`, `ACT_DIM=9`).
+- [docs/STAGE4_CONTRACT.md](docs/STAGE4_CONTRACT.md) — Stage 4 frozen contract (7 heroes, 3×3 Gift Draft, Hero MARL `44->10` with legality mask, multi-seed `step_sync` parity).
+- [docs/STAGE5_CONTRACT.md](docs/STAGE5_CONTRACT.md) — Stage 5 contract (Full Release-Rules Economy/Shop/Snowflakes/NPCs + All 9 Encounters, 7 Bosses, Evacuation, Duels, Mirror Copies).
+- [docs/CONFORMANCE_AND_GAPS.md](docs/CONFORMANCE_AND_GAPS.md) — 6-status Conformance Registry, Release Rules vs Test Mode audit, and live RL Reward-Hacking case studies.
+- [docs/CONFIRMED_GAME_FINDINGS.md](docs/CONFIRMED_GAME_FINDINGS.md) — Real main-game bugs surfaced by Simulation Lab (reported honestly with `L2_MOCK_LUA` confidence; zero edits to `winter/`).
+- [HANDOFF.md](HANDOFF.md) — Simulation Lab context handoff journal & Stage 5 continuation plan.

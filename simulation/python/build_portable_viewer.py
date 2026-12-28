@@ -1,0 +1,438 @@
+"""Build a self-contained portable author viewer ZIP bundle for Winter Coop Simulation Lab.
+
+Pure Python standard library only (zero external dependencies).
+
+Archive layout (default ``simulation/dist/winter_coop_viewer_portable.zip``):
+  - ``index.html``          copied from ``simulation/viewer/index.html``
+  - ``portable_data.js``    ``window.WC_PORTABLE_BUNDLE = { ... };`` (works over ``file://`` with zero CORS)
+  - ``traces/*.json``       raw JSON copies of bundled demo traces
+  - ``VIEWER_README.txt``   concise Russian + English user guide
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import subprocess
+import sys
+from typing import Any
+import zipfile
+
+DEFAULT_SIM_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_OUT_ZIP = DEFAULT_SIM_DIR / "dist" / "winter_coop_viewer_portable.zip"
+DEFAULT_MAX_MB = 12.0
+
+# Canonical demo traces checked in simulation/artifacts/ (then simulation/runs/).
+DEMO_TRACE_SPECS: tuple[tuple[str, str], ...] = (
+    ("demo_baseline_trace.json", "Baseline HordeAI"),
+    ("demo_run_trace.json", "Trained HordeAI (Lua)"),
+    ("demo_stage4_scripted.json", "Stage 4 Release Campaign (Scripted Heroes)"),
+    ("demo_stage4_trained_heroes.json", "Stage 4 Release Campaign (Trained Heroes)"),
+)
+
+METRIC_ARTIFACTS: tuple[tuple[str, str], ...] = (
+    ("training_metrics", "training_metrics.json"),
+    ("hero_training_metrics", "hero_training_metrics.json"),
+    ("evaluation_report", "evaluation_report.json"),
+    ("coevolution_report", "coevolution_report.json"),
+)
+
+CRITICAL_EVENT_TYPES: frozenset[str] = frozenset(
+    {"gift_draft", "stage", "phase", "death", "softlock", "hang", "warn"}
+)
+
+
+def _git_value(cwd: Path, args: list[str], fallback: str = "unknown") -> str:
+    try:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            val = proc.stdout.strip()
+            if val:
+                return val
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return fallback
+
+
+def _reject_nonfinite(tok: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant in portable viewer asset: {tok}")
+
+
+def _load_json_if_present(path: Path) -> Any | None:
+    if not path.is_file():
+        return None
+    raw_text = path.read_text(encoding="utf-8")
+    return json.loads(raw_text, parse_constant=_reject_nonfinite)
+
+
+def _find_trace_file(sim_dir: Path, filename: str) -> Path | None:
+    for subdir in ("artifacts", "runs"):
+        candidate = (sim_dir / subdir / filename).resolve()
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _has_critical_event(frame: dict[str, Any]) -> bool:
+    events = frame.get("events")
+    if not isinstance(events, list) or not events:
+        return False
+    for ev in events:
+        if isinstance(ev, dict):
+            ev_type = str(ev.get("type", "")).lower()
+            if ev_type in CRITICAL_EVENT_TYPES:
+                return True
+    return False
+
+
+def _has_any_event(frame: dict[str, Any]) -> bool:
+    events = frame.get("events")
+    return isinstance(events, list) and len(events) > 0
+
+
+def subsample_trace(
+    trace: dict[str, Any],
+    stride: int,
+    *,
+    preserve_all_events: bool = True,
+) -> tuple[dict[str, Any], int, int]:
+    """Subsample ``trace['frames']`` keeping frame 0, last frame, and important event frames.
+
+    Any events on dropped frames are folded forward into the next kept frame so
+    zero ``gift_draft`` / ``stage`` / ``death`` events are ever lost.
+    """
+    frames = trace.get("frames")
+    if not isinstance(frames, list) or len(frames) <= 2 or stride <= 1:
+        total = len(frames) if isinstance(frames, list) else 0
+        return trace, total, total
+
+    n = len(frames)
+    kept: list[dict[str, Any]] = []
+    carry_events: list[Any] = []
+
+    for idx, frame in enumerate(frames):
+        if not isinstance(frame, dict):
+            continue
+        is_edge = idx == 0 or idx == n - 1
+        on_stride = (idx % stride) == 0
+        keep_event = (
+            _has_any_event(frame) if preserve_all_events else _has_critical_event(frame)
+        )
+        if is_edge or on_stride or keep_event:
+            if carry_events:
+                cloned = dict(frame)
+                cur_events = list(frame.get("events") or [])
+                cloned["events"] = carry_events + cur_events
+                carry_events = []
+                kept.append(cloned)
+            else:
+                kept.append(frame)
+        else:
+            ev_list = frame.get("events")
+            if isinstance(ev_list, list) and ev_list:
+                carry_events.extend(ev_list)
+
+    if carry_events and kept:
+        last_cloned = dict(kept[-1])
+        last_cloned["events"] = list(last_cloned.get("events") or []) + carry_events
+        kept[-1] = last_cloned
+
+    out = dict(trace)
+    out["frames"] = kept
+    return out, n, len(kept)
+
+
+def serialize_portable_js(bundle: dict[str, Any]) -> bytes:
+    """Serialize ``window.WC_PORTABLE_BUNDLE`` safely for inline ``<script src>`` loading."""
+    payload = json.dumps(bundle, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    # Prevent accidental </script> termination and ES5 line-separator hazards.
+    payload = (
+        payload.replace("</", "<\\/")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+    js_text = f"window.WC_PORTABLE_BUNDLE = {payload};\n"
+    return js_text.encode("utf-8")
+
+
+def _fit_traces_within_budget(
+    raw_traces: dict[str, dict[str, Any]],
+    trace_meta: dict[str, dict[str, Any]],
+    base_bundle: dict[str, Any],
+    max_bytes: int,
+) -> tuple[bytes, dict[str, dict[str, Any]], bool]:
+    """Subsample largest traces progressively if ``portable_data.js`` exceeds ``max_bytes``."""
+    working_traces: dict[str, dict[str, Any]] = dict(raw_traces)
+    strides: dict[str, int] = {k: 1 for k in working_traces}
+
+    def _build_bytes() -> bytes:
+        candidate = dict(base_bundle)
+        candidate["traces"] = working_traces
+        candidate["trace_meta"] = trace_meta
+        return serialize_portable_js(candidate)
+
+    js_bytes = _build_bytes()
+    if len(js_bytes) <= max_bytes or not working_traces:
+        return js_bytes, working_traces, False
+
+    was_subsampled = False
+    for preserve_all in (True, False):
+        for target_stride in (2, 3, 4, 5, 6, 8, 10, 12, 16):
+            # Subsample largest traces first until under budget.
+            keys_by_frames = sorted(
+                working_traces.keys(),
+                key=lambda k: len(raw_traces[k].get("frames") or []),
+                reverse=True,
+            )
+            for key in keys_by_frames:
+                if len(js_bytes) <= max_bytes:
+                    return js_bytes, working_traces, was_subsampled
+                if strides[key] >= target_stride and preserve_all:
+                    continue
+                sub_trace, total_n, kept_n = subsample_trace(
+                    raw_traces[key],
+                    target_stride,
+                    preserve_all_events=preserve_all,
+                )
+                working_traces[key] = sub_trace
+                strides[key] = target_stride
+                trace_meta[key]["total_frames"] = total_n
+                trace_meta[key]["kept_frames"] = kept_n
+                trace_meta[key]["stride"] = target_stride
+                trace_meta[key]["subsampled"] = kept_n < total_n
+                was_subsampled = was_subsampled or (kept_n < total_n)
+                js_bytes = _build_bytes()
+            if len(js_bytes) <= max_bytes:
+                return js_bytes, working_traces, was_subsampled
+
+    return js_bytes, working_traces, was_subsampled
+
+
+def build_readme_text(
+    *,
+    built_at: str,
+    branch: str,
+    base_sha: str,
+    bundled_traces: list[str],
+    bundled_metrics: list[str],
+) -> str:
+    traces_lines = "\n".join(f"  - {name}" for name in bundled_traces) or "  - (none)"
+    metrics_lines = "\n".join(f"  - {name}" for name in bundled_metrics) or "  - (none)"
+    return (
+        "Winter Coop Simulation Lab — Portable 2D Viewer Bundle\n"
+        "======================================================\n"
+        f"Built:  {built_at}\n"
+        f"Branch: {branch}\n"
+        f"Commit: {base_sha}\n"
+        "\n"
+        "--- RU (Инструкция для автора) ---\n"
+        "1. Распакуйте ВСЮ папку из архива (важно: index.html и portable_data.js должны лежать рядом!).\n"
+        "2. Дважды кликните index.html в любом современном браузере (Chrome, Edge, Firefox, Safari).\n"
+        "   Python, LuaJIT, Steam и Dota 2 НЕ требуются — всё работает локально через file:// без ошибок CORS.\n"
+        "3. Вкладки:\n"
+        "   - Arena View: 2D-реплей боёв, переключение встроенных демо (кнопки Bundled Demos),\n"
+        "     панель Gift Drafts & Hero Builds (3×3 драфт подарков, бейдж TRANSFORM, выбранные подарки),\n"
+        "     инспектор юнитов и лог событий. Можно перетаскивать любые JSON-трейсы из папки traces/.\n"
+        "   - Training & Eval: графики обучения HordeAI и Allied Heroes (MAPPO + Gift Draft),\n"
+        "     таблицы сравнения, sim-to-real удержание и бенчмарк.\n"
+        "   - Interactive Lab: офлайн-подсказка. Чтобы запускать живые кастомные эксперименты,\n"
+        "     запустите локально из корня репозитория: python simulation/python/lab_server.py\n"
+        "\n"
+        "--- EN (Author Quick Start) ---\n"
+        "1. Extract the ENTIRE archive to a folder (keep index.html and portable_data.js side by side).\n"
+        "2. Double-click index.html in any modern browser (Windows / macOS / Linux).\n"
+        "   ZERO Python, LuaJIT, Steam, or Dota 2 installation is required (works 100% offline via file://).\n"
+        "3. Tabs:\n"
+        "   - Arena View: interactive 2D replay, Bundled Demos buttons, Gift Drafts & Hero Builds sidebar,\n"
+        "     unit inspector, and event timeline. Drag-and-drop any JSON file from traces/ or elsewhere.\n"
+        "   - Training & Eval: HordeAI & Allied Heroes learning curves, baseline vs trained tables,\n"
+        "     sim-to-real retention, and throughput scaling.\n"
+        "   - Interactive Lab: explains offline portable mode; for live experiment execution from repo root,\n"
+        "     run: python simulation/python/lab_server.py\n"
+        "\n"
+        "Bundled traces (in portable_data.js and traces/):\n"
+        f"{traces_lines}\n"
+        "\n"
+        "Bundled metric reports (in portable_data.js):\n"
+        f"{metrics_lines}\n"
+    )
+
+
+def build_portable_bundle(
+    *,
+    sim_dir: Path = DEFAULT_SIM_DIR,
+    out_zip: Path = DEFAULT_OUT_ZIP,
+    max_mb: float = DEFAULT_MAX_MB,
+    extra_traces: list[Path] | None = None,
+) -> dict[str, Any]:
+    sim_dir = sim_dir.resolve()
+    repo_root = sim_dir.parent
+    viewer_html = sim_dir / "viewer" / "index.html"
+    if not viewer_html.is_file():
+        raise FileNotFoundError(f"Viewer HTML not found: {viewer_html}")
+    if max_mb <= 0:
+        raise ValueError("--max-mb must be positive.")
+
+    built_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    base_sha = _git_value(repo_root, ["rev-parse", "HEAD"], fallback="unknown")
+    branch = _git_value(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"], fallback="unknown")
+
+    raw_traces: dict[str, dict[str, Any]] = {}
+    raw_trace_bytes: dict[str, bytes] = {}
+    trace_meta: dict[str, dict[str, Any]] = {}
+
+    for filename, label in DEMO_TRACE_SPECS:
+        t_path = _find_trace_file(sim_dir, filename)
+        if t_path is None:
+            continue
+        file_bytes = t_path.read_bytes()
+        obj = json.loads(file_bytes.decode("utf-8"), parse_constant=_reject_nonfinite)
+        if not isinstance(obj, dict) or not isinstance(obj.get("frames"), list):
+            continue
+        raw_traces[filename] = obj
+        raw_trace_bytes[filename] = file_bytes
+        trace_meta[filename] = {
+            "label": label,
+            "filename": filename,
+            "total_frames": len(obj["frames"]),
+            "kept_frames": len(obj["frames"]),
+            "stride": 1,
+            "subsampled": False,
+        }
+
+    for extra_path in extra_traces or []:
+        ep = extra_path.expanduser().resolve()
+        if not ep.is_file():
+            raise FileNotFoundError(f"Extra trace not found: {ep}")
+        key = ep.name
+        if key in raw_traces:
+            continue
+        file_bytes = ep.read_bytes()
+        obj = json.loads(file_bytes.decode("utf-8"), parse_constant=_reject_nonfinite)
+        if not isinstance(obj, dict) or not isinstance(obj.get("frames"), list):
+            raise ValueError(f"Extra trace is not a valid trace JSON object: {ep}")
+        raw_traces[key] = obj
+        raw_trace_bytes[key] = file_bytes
+        trace_meta[key] = {
+            "label": ep.stem.replace("_", " "),
+            "filename": key,
+            "total_frames": len(obj["frames"]),
+            "kept_frames": len(obj["frames"]),
+            "stride": 1,
+            "subsampled": False,
+        }
+
+    base_bundle: dict[str, Any] = {
+        "built_at": built_at,
+        "base_sha": base_sha,
+        "branch": branch,
+    }
+    bundled_metrics: list[str] = []
+    for key, filename in METRIC_ARTIFACTS:
+        metric_path = sim_dir / "artifacts" / filename
+        data = _load_json_if_present(metric_path)
+        if data is not None:
+            base_bundle[key] = data
+            bundled_metrics.append(filename)
+        else:
+            base_bundle[key] = None
+
+    max_bytes = int(max_mb * 1024 * 1024)
+    portable_js_bytes, _, was_subsampled = _fit_traces_within_budget(
+        raw_traces, trace_meta, base_bundle, max_bytes
+    )
+
+    readme_text = build_readme_text(
+        built_at=built_at,
+        branch=branch,
+        base_sha=base_sha,
+        bundled_traces=list(raw_traces.keys()),
+        bundled_metrics=bundled_metrics,
+    )
+
+    out_zip = out_zip.expanduser().resolve()
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    index_bytes = viewer_html.read_bytes()
+
+    with zipfile.ZipFile(out_zip, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        zf.writestr("index.html", index_bytes)
+        zf.writestr("portable_data.js", portable_js_bytes)
+        for filename, f_bytes in raw_trace_bytes.items():
+            zf.writestr(f"traces/{filename}", f_bytes)
+        zf.writestr("VIEWER_README.txt", readme_text.encode("utf-8"))
+
+    zip_bytes = out_zip.stat().st_size
+    return {
+        "out_zip": str(out_zip),
+        "zip_bytes": zip_bytes,
+        "portable_js_bytes": len(portable_js_bytes),
+        "max_bytes": max_bytes,
+        "subsampled": was_subsampled,
+        "traces": list(trace_meta.values()),
+        "metrics": bundled_metrics,
+        "branch": branch,
+        "base_sha": base_sha,
+        "built_at": built_at,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Build portable zero-setup author ZIP bundle for Winter Coop 2D Viewer."
+    )
+    parser.add_argument(
+        "--sim-dir",
+        type=Path,
+        default=DEFAULT_SIM_DIR,
+        help="Path to simulation/ directory (default: auto-detected).",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=DEFAULT_OUT_ZIP,
+        help="Output ZIP path (default: simulation/dist/winter_coop_viewer_portable.zip).",
+    )
+    parser.add_argument(
+        "--max-mb",
+        type=float,
+        default=DEFAULT_MAX_MB,
+        help="Soft size budget in MiB for portable_data.js before frame subsampling (default: 12.0).",
+    )
+    parser.add_argument(
+        "--extra-trace",
+        type=Path,
+        action="append",
+        default=[],
+        help="Optional extra trace JSON file to bundle (may be specified multiple times).",
+    )
+    args = parser.parse_args(argv)
+
+    summary = build_portable_bundle(
+        sim_dir=args.sim_dir,
+        out_zip=args.out,
+        max_mb=args.max_mb,
+        extra_traces=args.extra_trace,
+    )
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    if summary["portable_js_bytes"] > summary["max_bytes"]:
+        print(
+            f"[PORTABLE] WARNING: portable_data.js ({summary['portable_js_bytes'] / (1024*1024):.2f} MiB) "
+            f"still exceeds budget ({args.max_mb:.2f} MiB) after subsampling.",
+            file=sys.stderr,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
