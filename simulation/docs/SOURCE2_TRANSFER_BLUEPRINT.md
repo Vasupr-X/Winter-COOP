@@ -29,7 +29,8 @@ Measured via [`simulation/lua/bench_policy_inference.lua`](../lua/bench_policy_i
 | `exported_horde_policy_gen2.lua` | `28->64->64->9` | 6,601 | 98.4 KB | YES | `11.80 µs` | `174.75 µs` | `0.00 B` |
 | `exported_horde_policy_gen3.lua` | `28->64->64->9` | 6,601 | 99.3 KB | YES | `10.25 µs` | `170.75 µs` | `0.00 B` |
 | `exported_hero_policy.lua` | `44->64->64->10` + Draft `12->32->1` | 8,139 | 123.0 KB | YES | `12.55 µs` | `205.40 µs` | `0.00 B` |
-| `exported_hero_policy_gen2.lua` | `44->64->64->10` + Draft `12->32->1` | 8,139 | 123.1 KB | YES | `12.45 µs` | `241.50 µs` | `0.00 B` |
+| `exported_hero_policy_gen2.lua` | `44->64->64->10` + Draft `12->32->1` | 8,139 | 123.1 KB | YES | `11.80 µs` | `246.50 µs` | `0.00 B` |
+| `exported_hero_policy_gen3.lua` | `55->96->96->10` + Draft `12->32->1` | 16,107 | 239.9 KB | YES | `24.40 µs` | `447.75 µs` | `0.00 B` |
 | `exported_director_policy.lua` | `24->64->64->6` (masked) | 6,150 | 93.5 KB | YES | `9.90 µs` | `194.60 µs` | `0.00 B` |
 | `exported_mirror_policy.lua` | `32->64->64->8` (`act` & `act_sample`) | 6,792 | 103.7 KB | YES | `10.60 µs` | `207.70 µs` | `0.00 B` |
 | `exported_greevil_policy.lua` | `22->48->48->5` | 3,701 | 56.4 KB | YES | `5.80 µs` | `112.45 µs` | `0.00 B` |

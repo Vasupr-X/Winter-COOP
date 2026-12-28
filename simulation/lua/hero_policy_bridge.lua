@@ -19,6 +19,7 @@ local Bridge = {}
 Bridge.__index = Bridge
 
 Bridge.OBS_DIM = 44
+Bridge.OBS_DIM_V3 = 55
 Bridge.GLOBAL_DIM = 10
 Bridge.ACT_DIM = 10
 Bridge.DRAFT_FEAT_DIM = 12
@@ -33,6 +34,35 @@ Bridge.HERO_ORDER = {
     "puck",
     "bounty_hunter",
 }
+
+-- Full lossless 18-hero order for Gen-3 55-D observations:
+--   heroes 1..7  -> obs[1..7]
+--   heroes 8..18 -> obs[45..55] (with obs[1..7] cleared to 0.0)
+Bridge.HERO_ORDER_18 = {
+    "sven",
+    "drow_ranger",
+    "wisp",
+    "pudge",
+    "juggernaut",
+    "puck",
+    "bounty_hunter",
+    "lich",
+    "lycan",
+    "techies",
+    "brewmaster",
+    "chen",
+    "earth_spirit",
+    "templar_assassin",
+    "faceless_void",
+    "primal_beast",
+    "batrider",
+    "silencer",
+}
+
+Bridge.HERO_ID_18 = {}
+for idx = 1, #Bridge.HERO_ORDER_18 do
+    Bridge.HERO_ID_18[Bridge.HERO_ORDER_18[idx]] = idx
+end
 
 Bridge.HERO_INDEX = {
     -- Original 7-D canonical hero/archetype basis (OBS_DIM stays 44 for exported_hero_policy.lua compatibility)
@@ -654,12 +684,15 @@ function Bridge.new(opts)
     opts = opts or {}
     local mode = tostring(opts.mode or "scripted")
     local controlledSet = normalizeControlledSet(opts.controlledHeroPids)
+    local isV3Obs = (opts.obsMode == "v3_55") or (opts.obsDim == Bridge.OBS_DIM_V3)
     local self = setmetatable({
         runtime = nil,
         heroBots = opts.heroBots,
         mode = mode,
         syncMode = tostring(opts.syncMode or "live_decide"),
         heroStrategy = tostring(opts.heroStrategy or (opts.heroBots and opts.heroBots.strategy) or "balanced"),
+        obsMode = isV3Obs and "v3_55" or "v1_44",
+        obsDim = isV3Obs and Bridge.OBS_DIM_V3 or Bridge.OBS_DIM,
         policyPath = opts.policyPath,
         policy = nil,
         policyLoaded = false,
@@ -768,6 +801,10 @@ function Bridge:setControlledHeroPids(pids, backend)
     end
 end
 
+function Bridge:getObsDim()
+    return self.obsDim or Bridge.OBS_DIM
+end
+
 function Bridge:setMode(mode, policyPath, opts)
     opts = opts or {}
     local m = tostring(mode or "scripted")
@@ -819,12 +856,36 @@ function Bridge:setMode(mode, policyPath, opts)
                 self.policy = pol
                 self.policyLoaded = true
                 self.policyStatus = tostring(info)
+                if pol.OBS_DIM == Bridge.OBS_DIM_V3 then
+                    self.obsDim = Bridge.OBS_DIM_V3
+                    self.obsMode = "v3_55"
+                else
+                    self.obsDim = Bridge.OBS_DIM
+                    self.obsMode = "v1_44"
+                end
             else
                 self.policy = nil
                 self.policyLoaded = false
                 self.policyStatus = tostring(info)
+                self.obsDim = Bridge.OBS_DIM
+                self.obsMode = "v1_44"
             end
+        elseif self.policy and self.policy.OBS_DIM == Bridge.OBS_DIM_V3 then
+            self.obsDim = Bridge.OBS_DIM_V3
+            self.obsMode = "v3_55"
+        else
+            self.obsDim = Bridge.OBS_DIM
+            self.obsMode = "v1_44"
         end
+    elseif opts.obsMode == "v3_55" or opts.obsDim == Bridge.OBS_DIM_V3 then
+        self.obsDim = Bridge.OBS_DIM_V3
+        self.obsMode = "v3_55"
+    elseif opts.obsMode == "v1_44" or opts.obsDim == Bridge.OBS_DIM then
+        self.obsDim = Bridge.OBS_DIM
+        self.obsMode = "v1_44"
+    elseif m == "external" or m == "scripted" or m == "mixed" then
+        self.obsDim = Bridge.OBS_DIM
+        self.obsMode = "v1_44"
     end
     return self.policyLoaded
 end
@@ -1286,12 +1347,13 @@ function Bridge:_orderCastToggle(h, st, now, ab, label, target, isTrans)
     }, label or "TOGGLE", target, isTrans)
 end
 
--- Build 44-float hero observation (1-based Lua 1..44 == contract 0..43).
+-- Build hero observation: 44-float legacy (v1_44) or 55-float lossless 18-hero identity (v3_55).
 function Bridge:buildHeroObs(pid, runtime, snap, applyNoise)
     runtime = runtime or self.runtime
     local h = findTeamHeroByPid(runtime, pid)
+    local obsDim = self.obsDim or Bridge.OBS_DIM
     local obs = {}
-    for i = 1, Bridge.OBS_DIM do obs[i] = 0.0 end
+    for i = 1, obsDim do obs[i] = 0.0 end
     if not isValid(h) then
         return obs, { pid = pid, alive = false, kind = "sven", hazards = {} }
     end
@@ -1306,9 +1368,18 @@ function Bridge:buildHeroObs(pid, runtime, snap, applyNoise)
     local maxMana = (h.GetMaxMana and h:GetMaxMana()) or 0
     local atkRange = getAttackRange(h)
 
-    -- 0..6 (1..7): hero_id_onehot
-    local hIdx = Bridge.HERO_INDEX[kind] or 1
-    obs[hIdx] = 1.0
+    -- 0..6 (1..7) [+ 44..54 (45..55) in v3_55]: hero_id_onehot
+    if obsDim == Bridge.OBS_DIM_V3 then
+        local id18 = Bridge.HERO_ID_18[kind] or 1
+        if id18 <= 7 then
+            obs[id18] = 1.0
+        else
+            obs[37 + id18] = 1.0
+        end
+    else
+        local hIdx = Bridge.HERO_INDEX[kind] or 1
+        obs[hIdx] = 1.0
+    end
 
     local allies = self:_collectAliveHeroes(runtime)
     local enemies = self:_collectEnemies(runtime, allies)
@@ -2392,7 +2463,7 @@ function Bridge:buildActionMask(runtime, h, kind, st, meta)
         self:_canCastControlUlt(runtime, h, kind, meta) and 1 or 0,                  -- 3: CAST_CONTROL_ULT
         self:_canCastUtilityDefense(runtime, h, kind, st, meta) and 1 or 0,          -- 4: CAST_UTILITY_DEFENSE
         hasNearest and 1 or 0,                                                       -- 5: KITE_SAFE_SPACE
-        ((meta.nearestHazard ~= nil and meta.hazardProx > 0.05) or (hasNearest and meta.hpPct < 0.45)) and 1 or 0, -- 6: EVADE_HAZARD
+        ((meta.nearestHazard ~= nil and meta.hazardProx > 0.05) or (hasNearest and meta.hpPct < 0.45 and meta.nearEnemyDist <= 500)) and 1 or 0, -- 6: EVADE_HAZARD
         (hasNearest and meta.lowAlly ~= nil and meta.lowAlly.hpPct < 0.85) and 1 or 0, -- 7: PEEL_LOW_ALLY
         1,                                                                           -- 8: REGROUP_TEAM (always legal; blind patrol if grouped & no visible enemy)
         hasPrio and 1 or 0,                                                          -- 9: FLANK_BACKLINE
@@ -2469,13 +2540,36 @@ function Bridge:_executeHeroAction(runtime, h, pid, actionId, meta)
 
     elseif actionId == 6 then
         -- EVADE_HAZARD
-        if meta.nearestHazard and meta.hazardProx > 0.05 then
+        local inHazard = (meta.nearestHazard ~= nil and meta.hazardProx > 0.05)
+        if inHazard then
             local esc = self:_computeHazardEscapePos(runtime, hPos, meta.nearestHazard, meta.escVec.x, meta.escVec.y)
             return self:_orderMove(h, st, now, esc, label, prio and prio.unit or nil)
         elseif nearest then
+            local center = (runtime and runtime.modules and runtime.modules.Arena and runtime.modules.Arena.center) or { x = 0, y = 0, z = hPos.z }
+            if meta.nearEnemyDist <= 420 then
+                -- Back off with center-pull + tangent so hero never pins itself in a corner.
+                local ux, uy = normalize2D(hPos.x - nearest.pos.x, hPos.y - nearest.pos.y)
+                local cx, cy = normalize2D((center.x or 0) - hPos.x, (center.y or 0) - hPos.y)
+                local ox, oy = -uy * st.orbitSign, ux * st.orbitSign
+                local kx, ky = normalize2D(ux * 0.45 + cx * 0.35 + ox * 0.40, uy * 0.45 + cy * 0.35 + oy * 0.40)
+                local esc = clampSafePos(runtime, hPos.x + kx * 220, hPos.y + ky * 220, hPos.z)
+                return self:_orderMove(h, st, now, esc, label, nearest.unit)
+            end
+            -- Zero active hazards and no threat within 420u: reposition toward center / safe attack range instead of corner-locking.
+            local safeMax = arch.ranged and (arch.standoff + 80) or 360
+            if meta.nearEnemyDist > safeMax then
+                if dist2D(hPos, center) > 420 then
+                    local cx, cy = normalize2D((center.x or 0) - hPos.x, (center.y or 0) - hPos.y)
+                    local pt = clampSafePos(runtime, hPos.x + cx * 240, hPos.y + cy * 240, hPos.z)
+                    return self:_orderMove(h, st, now, pt, label, nearest.unit)
+                end
+                return self:_orderAttack(h, st, now, nearest.unit, label)
+            end
             local ux, uy = normalize2D(hPos.x - nearest.pos.x, hPos.y - nearest.pos.y)
-            local esc = clampSafePos(runtime, hPos.x + ux * 220, hPos.y + uy * 220, hPos.z)
-            return self:_orderMove(h, st, now, esc, label, nearest.unit)
+            local cx, cy = normalize2D((center.x or 0) - hPos.x, (center.y or 0) - hPos.y)
+            local kx, ky = normalize2D(ux * 0.45 + cx * 0.55, uy * 0.45 + cy * 0.55)
+            local pt = clampSafePos(runtime, hPos.x + kx * 180, hPos.y + ky * 180, hPos.z)
+            return self:_orderMove(h, st, now, pt, label, nearest.unit)
         end
         return false
 
@@ -2503,14 +2597,8 @@ function Bridge:_executeHeroAction(runtime, h, pid, actionId, meta)
             elseif attacker then
                 local ok = false
                 if arch.melee then
-                    local ux, uy = normalize2D(attacker.pos.x - ally.pos.x, attacker.pos.y - ally.pos.y)
-                    local interceptDist = dist2D(hPos, attacker.pos)
-                    if interceptDist > 210 then
-                        local pt = clampSafePos(runtime, ally.pos.x + ux * 110, ally.pos.y + uy * 110, hPos.z)
-                        ok = self:_orderMove(h, st, now, pt, label, attacker.unit)
-                    else
-                        ok = self:_orderAttack(h, st, now, attacker.unit, label)
-                    end
+                    -- Intercept the threat directly when > 210u away instead of parking beside the ally in a corner.
+                    ok = self:_orderAttack(h, st, now, attacker.unit, label)
                 else
                     ok = self:_orderAttack(h, st, now, attacker.unit, label)
                 end
@@ -2690,6 +2778,84 @@ function Bridge:_driveScriptedHero(runtime, h, pid, meta)
     return self:_orderMove(h, st, now, clampSafePos(runtime, wp[1], wp[2], hPos.z), "PATROL", nil)
 end
 
+-- Look up temporary wc_orbit sub-abilities (wc_jump / wc_exit) without rejecting bitmask quirks on IsPassive().
+local function findOrbitAbility(h, name)
+    if not isAlive(h) or isSilencedOrCC(h) or not h.FindAbilityByName then return nil end
+    local ab = h:FindAbilityByName(name)
+    if not ab or (ab.IsNull and ab:IsNull()) then return nil end
+    if ab.IsHidden and ab:IsHidden() then return nil end
+    local lvl = (ab.GetLevel and ab:GetLevel()) or 0
+    if lvl <= 0 then return nil end
+    if ab.IsActivated and not ab:IsActivated() then return nil end
+    if ab.IsCooldownReady then
+        if not ab:IsCooldownReady() then return nil end
+    elseif ab.GetCooldownTimeRemaining and (tonumber(ab:GetCooldownTimeRemaining()) or 0) > 0.05 then
+        return nil
+    end
+    return ab
+end
+
+-- Prevent Lich from remaining stuck orbiting a corpse or idling forever inside wc_orbit.
+function Bridge:_tryHandleLichOrbit(runtime, h, pid, st, meta)
+    local isOrbiting = (h.wcOrbit ~= nil)
+        or (h.HasModifier and (h:HasModifier("modifier_wc_lich_orbit") or h:HasModifier("modifier_wc_orbit")))
+        or (h.IsInvulnerable and h:IsInvulnerable())
+    if not isOrbiting then
+        st.lichOrbitSince = nil
+        return false
+    end
+    local now = meta.now
+    if st.lichOrbitSince == nil then
+        st.lichOrbitSince = now
+    end
+    local orb = h.wcOrbit
+    local arrived = (orb == nil) or (orb.arrived ~= nil)
+    if not arrived then
+        return false
+    end
+    if (now - (st.lastOrderAt or -100)) < 0.25 then
+        return false
+    end
+    local curTarget = orb and orb.target or nil
+    local targetDead = (orb ~= nil) and (curTarget == nil or not isAlive(curTarget))
+    local noEnemyNear = (meta.nearestEnemy == nil) or (meta.nearEnemyDist > 450.0)
+    local staleOrbit = (now - st.lichOrbitSince) >= 2.0
+    if not (targetDead or noEnemyNear or staleOrbit) then
+        return false
+    end
+    local jumpAb = findOrbitAbility(h, "wc_jump")
+    if jumpAb and (orb == nil or (orb.left or 0) >= 1) then
+        local cr = getCastRange(jumpAb, 750)
+        local bestJump, bestDist = nil, math.huge
+        for i = 1, #meta.enemies do
+            local e = meta.enemies[i]
+            if e.unit ~= curTarget and isAlive(e.unit) then
+                local d = dist2D(meta.origin, e.pos)
+                if d <= cr and d < bestDist then
+                    bestDist = d
+                    bestJump = e
+                end
+            end
+        end
+        if bestJump then
+            local ok = self:_orderCastTarget(h, st, now, jumpAb, bestJump.unit, "JUMP", true)
+            if ok then
+                st.lichOrbitSince = now
+                return true
+            end
+        end
+    end
+    local exitAb = findOrbitAbility(h, "wc_exit")
+    if exitAb then
+        local ok = self:_orderCastNoTarget(h, st, now, exitAb, "ORBIT_EXIT", nil, true)
+        if ok then
+            st.lichOrbitSince = nil
+            return true
+        end
+    end
+    return false
+end
+
 -- Step all 4 heroes for the current tick (delegates baseline 4 heroes to HeroBots when in scripted mode).
 function Bridge:step(runtime, dt)
     runtime = runtime or self.runtime
@@ -2727,7 +2893,9 @@ function Bridge:step(runtime, dt)
                 self:setTeamPing(-1.0, meta.teamCentroid.x, meta.teamCentroid.y, 1.5)
             end
 
-            if backend == "external" then
+            if meta.kind == "lich" and not isSilencedOrCC(h) and self:_tryHandleLichOrbit(runtime, h, pid, st, meta) then
+                acted = acted + 1
+            elseif backend == "external" then
                 actionId = self.externalActions[heroIdStr(pid)]
                 if actionId == nil then actionId = self.externalActions[tostring(pid)] end
                 if actionId == nil then

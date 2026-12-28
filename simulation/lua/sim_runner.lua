@@ -25,6 +25,10 @@ local Runtime = require("wc_runtime")
 local HeroBots = require("hero_bots")
 local HordePolicyBridge = require("horde_policy_bridge")
 local HeroPolicyBridge = require("hero_policy_bridge")
+local DirectorPolicyBridge = require("director_policy_bridge")
+local MirrorPolicyBridge = require("mirror_policy_bridge")
+local GreevilPolicyBridge = require("greevil_policy_bridge")
+local EconomyPolicyBridge = require("economy_policy_bridge")
 local GiftDraft = require("gift_draft")
 local RestEconomy = require("rest_economy_driver")
 local HordeAI = require("winter.ai.horde_ai")
@@ -699,6 +703,18 @@ function SimRunner.run(opts)
     local seed = tonumber(opts.seed) or 42
     local policyMode = tostring(opts.policy or "baseline")
     local heroPolicyMode = tostring(opts.heroPolicy or "scripted")
+    local directorPolicyMode = tostring(opts.directorPolicy or "baseline")
+    local mirrorPolicyMode = tostring(opts.mirrorPolicy or "baseline")
+    local greevilPolicyMode = tostring(opts.greevilPolicy or "baseline")
+    local economyPolicyMode = tostring(opts.economyPolicy or "heuristic")
+    assert(directorPolicyMode == "baseline" or directorPolicyMode == "lua_policy", "Invalid directorPolicy: " .. directorPolicyMode)
+    assert(mirrorPolicyMode == "baseline" or mirrorPolicyMode == "lua_policy", "Invalid mirrorPolicy: " .. mirrorPolicyMode)
+    assert(greevilPolicyMode == "baseline" or greevilPolicyMode == "lua_policy", "Invalid greevilPolicy: " .. greevilPolicyMode)
+    assert(economyPolicyMode == "heuristic" or economyPolicyMode == "lua_policy" or economyPolicyMode == "no_spend", "Invalid economyPolicy: " .. economyPolicyMode)
+    local directorPolicyPath = (opts.directorPolicyPath and #tostring(opts.directorPolicyPath) > 0) and tostring(opts.directorPolicyPath) or (SIM_LUA .. "/exported_director_policy.lua")
+    local mirrorPolicyPath = (opts.mirrorPolicyPath and #tostring(opts.mirrorPolicyPath) > 0) and tostring(opts.mirrorPolicyPath) or (SIM_LUA .. "/exported_mirror_policy.lua")
+    local greevilPolicyPath = (opts.greevilPolicyPath and #tostring(opts.greevilPolicyPath) > 0) and tostring(opts.greevilPolicyPath) or (SIM_LUA .. "/exported_greevil_policy.lua")
+    local economyPolicyPath = (opts.economyPolicyPath and #tostring(opts.economyPolicyPath) > 0) and tostring(opts.economyPolicyPath) or (SIM_LUA .. "/exported_economy_policy.lua")
     local strategy = tostring(opts.heroStrategy or opts.strategy or "balanced")
     local recordTrace = opts.recordTrace ~= false
     local frameDt = 0.2
@@ -750,6 +766,56 @@ function SimRunner.run(opts)
             policyPath = opts.heroPolicyPath,
             heroStrategy = strategy,
         })
+    end
+
+    -- Optional Stage 8 full-stack specialized pure-Lua AI bridges (default modes leave existing runs 100% untouched)
+    local directorBridge = nil
+    local directorDecisionsTotal = 0
+    local nextDirectorDecisionAt = 0.0
+    local prevDirectorAction = nil
+    if directorPolicyMode == "lua_policy" then
+        directorBridge = DirectorPolicyBridge.new({
+            mode = "lua_policy",
+            policyPath = directorPolicyPath,
+        })
+    end
+
+    local mirrorBridge = nil
+    if mirrorPolicyMode == "lua_policy" then
+        mirrorBridge = MirrorPolicyBridge.new({
+            mode = "lua_policy",
+            policyPath = mirrorPolicyPath,
+            samplingMode = "sample",
+            rngSeed = seed + 303,
+        })
+    end
+
+    local greevilBridge = nil
+    local savedEvacHooks = nil
+    local greevilDecisionsTotal = 0
+    local greevilLatchesTotal = 0
+    local hordeDecisionsTotal = 0
+    local heroDecisionsTotal = 0
+    local heroOrdersTotal = 0
+    local heroCastsTotal = 0
+    if greevilPolicyMode == "lua_policy" then
+        greevilBridge = GreevilPolicyBridge.new({
+            mode = "lua_policy",
+            syncMode = "live_decide",
+            policyPath = greevilPolicyPath,
+        })
+    end
+
+    local economyBridge = nil
+    local economyDecisionsTotal = 0
+    if economyPolicyMode == "lua_policy" or economyPolicyMode == "no_spend" then
+        economyBridge = EconomyPolicyBridge.new({
+            mode = economyPolicyMode,
+            policyPath = economyPolicyPath,
+        })
+        if economyPolicyMode == "lua_policy" then
+            assert(economyBridge.policy ~= nil, "Failed to load economy Lua policy: " .. tostring(economyPolicyPath))
+        end
     end
 
     local heroNamesOut = {}
@@ -877,6 +943,97 @@ function SimRunner.run(opts)
             economyTotals[k] = v + (tonumber(s[k]) or 0)
         end
     end
+
+    local function detachDirectorIfActive()
+        if directorBridge and directorBridge._attached then
+            if prevDirectorAction ~= nil then
+                directorBridge:stepRewardAndObserve(runtime, prevDirectorAction)
+                prevDirectorAction = nil
+            end
+            directorBridge:detach()
+        end
+    end
+
+    local function attachStageAIBridges(stageDef, nowElapsed)
+        detachDirectorIfActive()
+        if stageDef and stageDef.kind == "fight" then
+            if (not stageDef.isBoss) and directorBridge then
+                directorBridge:attach(runtime, {
+                    mode = "lua_policy",
+                    policyPath = directorPolicyPath,
+                })
+                nextDirectorDecisionAt = nowElapsed
+                prevDirectorAction = nil
+            end
+            if stageDef.id == "mirror_copies" and mirrorBridge and runtime.modules and runtime.modules.MirrorCopies then
+                mirrorBridge:attach(runtime.modules.MirrorCopies)
+            end
+        end
+    end
+
+    local function resetCombatBridgesForNextStage()
+        local bm = bridge:getEpisodeMetrics()
+        hordeDecisionsTotal = hordeDecisionsTotal + (tonumber(bm and bm.decisions) or 0)
+        bridge:resetEpisode(runtime)
+        if heroBridge then
+            local hm = heroBridge:getEpisodeMetrics()
+            heroDecisionsTotal = heroDecisionsTotal + (tonumber(hm and hm.decisions) or 0)
+            heroOrdersTotal = heroOrdersTotal + (tonumber(hm and hm.orders_sent) or 0)
+            heroCastsTotal = heroCastsTotal + (tonumber(hm and hm.ability_casts) or 0)
+            heroBridge:resetEpisode(runtime)
+        end
+    end
+
+    local function finalizeGreevilBridgeIfActive()
+        if greevilBridge and greevilBridge._attached then
+            local gm = greevilBridge:getEpisodeMetrics()
+            greevilDecisionsTotal = greevilDecisionsTotal + (tonumber(gm and gm.decisions) or 0)
+            greevilLatchesTotal = greevilLatchesTotal + (tonumber(gm and gm.latches_per_ep) or 0)
+            local evac = runtime.modules and runtime.modules.Evacuation
+            greevilBridge:detach()
+            -- Evac.setHooks() iterates pairs(hooks), which skips nil keys in Lua; restore all 5 slots explicitly so wrappers never stack.
+            if evac and evac.hooks and savedEvacHooks then
+                for _, k in ipairs({ "onEvacStart", "onHeroLatched", "onHeroDetached", "onOldYearDelivery", "onEvacCleanup" }) do
+                    evac.hooks[k] = savedEvacHooks[k]
+                end
+            end
+            savedEvacHooks = nil
+        end
+    end
+
+    local function runConfiguredRest(restInfo)
+        if not economyBridge then
+            return RestEconomy.runRestPhase(runtime, restInfo)
+        end
+        local ctx = economyBridge:beginRestPhase(runtime, restInfo)
+        if economyPolicyMode == "no_spend" then
+            for pid = 0, 3 do
+                local h = runtime.team and runtime.team[pid]
+                if isValid(h) then
+                    economyDecisionsTotal = economyDecisionsTotal + 1
+                    economyBridge:finishHeroRest(runtime, pid, ctx)
+                end
+            end
+            return ctx.summary
+        end
+        for pid = 0, 3 do
+            local h = runtime.team and runtime.team[pid]
+            if isValid(h) then
+                for _ = 1, economyBridge.maxDecisionsPerHero do
+                    local obs, mask = economyBridge:buildObsAndMask(runtime, pid, ctx)
+                    local chosen = economyBridge:selectLuaAction(obs, mask)
+                    local executed = economyBridge:executeAction(runtime, pid, chosen, ctx, mask)
+                    economyDecisionsTotal = economyDecisionsTotal + 1
+                    if restInfo.emitEvent and executed ~= 6 then
+                        restInfo.emitEvent("shop", "h_" .. tostring(pid), "eco_rl:" .. tostring(EconomyPolicyBridge.ACTION_NAMES[executed] or executed))
+                    end
+                    if executed == 6 then break end
+                end
+                economyBridge:finishHeroRest(runtime, pid, ctx)
+            end
+        end
+        return ctx.summary
+    end
     local orphansAfterRest = 0
     local restEndsAt = 0
     local frozenRestCds = nil
@@ -967,6 +1124,8 @@ function SimRunner.run(opts)
             local rescued, wipeReason = M.Run.handleWipe(rs, { 0, 1, 2, 3 })
             wipeCount = wipeCount + 1
             if rescued then
+                detachDirectorIfActive()
+                finalizeGreevilBridgeIfActive()
                 emitEvent("warn", "team", "1st full wipe emergency rescue! (0 stars)")
                 if runtime.manager and runtime.manager:getState() and runtime.manager:getState().active then
                     runtime.manager:finish("first_wipe_recovery")
@@ -988,7 +1147,7 @@ function SimRunner.run(opts)
                         if curStage.kind == "rest_boss" and giftMode == "draft" and not skipDraft and curStage.draftStage then
                             runDraftStageAndRecord(runtime, curStage.draftStage, curStage.nextEncId, heroBridge, pendingEvents, giftDraftEvents)
                         end
-                        local restSum = RestEconomy.runRestPhase(runtime, {
+                        local restSum = runConfiguredRest({
                             act = curStage.act or 1,
                             normalIndex = curStage.normalIdx or 1,
                             isBossRest = (curStage.kind == "rest_boss"),
@@ -1004,8 +1163,8 @@ function SimRunner.run(opts)
                         stageKillsAtStart = runtime.enemyKills or 0
                         stageDeathsAtStart = runtime.heroDeaths or 0
                         runtime:startEncounter(curStage.id)
-                        bridge:resetEpisode(runtime)
-                        if heroBridge then heroBridge:resetEpisode(runtime) end
+                        resetCombatBridgesForNextStage()
+                        attachStageAIBridges(curStage, elapsed)
                     end
                     resetProgress()
                 else
@@ -1014,8 +1173,8 @@ function SimRunner.run(opts)
                     stageKillsAtStart = runtime.enemyKills or 0
                     stageDeathsAtStart = runtime.heroDeaths or 0
                     runtime:startEncounter(curStage.id)
-                    bridge:resetEpisode(runtime)
-                    if heroBridge then heroBridge:resetEpisode(runtime) end
+                    resetCombatBridgesForNextStage()
+                    attachStageAIBridges(curStage, elapsed)
                     emitEvent("warn", stageName, "final boss 1st-wipe emergency retry started")
                     resetProgress()
                     return false
@@ -1032,6 +1191,7 @@ function SimRunner.run(opts)
     end
 
     local function enterNextStageAfterFight(fightKills)
+        detachDirectorIfActive()
         local prevStage = curStage
         lastBudgetIdx = prevStage.budgetIdx or 1
         local _, remEnemiesNow = countAliveForces(runtime)
@@ -1064,6 +1224,21 @@ function SimRunner.run(opts)
             local prevStars = (fightDeaths == 0) and 3 or ((fightDeaths == 1) and 2 or ((fightDeaths <= 3) and 1 or 0))
             accumEconomy(RestEconomy.onFightComplete(runtime, { stars = prevStars, isBoss = false, emitEvent = emitEvent }))
             runtime:startEvacuation()
+            if greevilBridge and runtime.modules and runtime.modules.Evacuation and runtime.modules.Evacuation.state and runtime.modules.Evacuation.state.ai then
+                local evacHooks = runtime.modules.Evacuation.hooks or {}
+                savedEvacHooks = {
+                    onEvacStart = evacHooks.onEvacStart,
+                    onHeroLatched = evacHooks.onHeroLatched,
+                    onHeroDetached = evacHooks.onHeroDetached,
+                    onOldYearDelivery = evacHooks.onOldYearDelivery,
+                    onEvacCleanup = evacHooks.onEvacCleanup,
+                }
+                greevilBridge:attach(runtime, {
+                    mode = "lua_policy",
+                    syncMode = "live_decide",
+                    policyPath = greevilPolicyPath,
+                })
+            end
             emitEvent("stage", stageName, prevStage.id .. " cleared! +" .. tostring(gained) .. "g -> Evacuation (16 Greevils + Old Year)")
         elseif curStage.kind == "duels" then
             runtime:startDuels()
@@ -1081,7 +1256,7 @@ function SimRunner.run(opts)
             -- Release-rules normal rest: NO auto HP/mana refill, frozen cooldowns, real Shop + Snowflakes + Rest NPCs!
             local prevStars = (fightDeaths == 0) and 3 or ((fightDeaths == 1) and 2 or ((fightDeaths <= 3) and 1 or 0))
             accumEconomy(RestEconomy.onFightComplete(runtime, { stars = prevStars, isBoss = prevStage.isBoss == true, emitEvent = emitEvent }))
-            local restSum = RestEconomy.runRestPhase(runtime, {
+            local restSum = runConfiguredRest({
                 act = curStage.act or 1,
                 normalIndex = curStage.normalIdx or 1,
                 isBossRest = false,
@@ -1110,7 +1285,7 @@ function SimRunner.run(opts)
             if giftMode == "draft" and not skipDraft and curStage.draftStage then
                 runDraftStageAndRecord(runtime, curStage.draftStage, curStage.nextEncId, heroBridge, pendingEvents, giftDraftEvents)
             end
-            local restSum = RestEconomy.runRestPhase(runtime, {
+            local restSum = runConfiguredRest({
                 act = curStage.act or 2,
                 normalIndex = curStage.normalIdx or 3,
                 isBossRest = true,
@@ -1132,6 +1307,7 @@ function SimRunner.run(opts)
     stageKillsAtStart = runtime.enemyKills or 0
     stageDeathsAtStart = runtime.heroDeaths or 0
     runtime:startEncounter(curStage.id)
+    attachStageAIBridges(curStage, elapsed)
     resetProgress()
 
     -- Optional synthetic softlock injector for --test-softlock
@@ -1174,6 +1350,21 @@ function SimRunner.run(opts)
                 stepHeroes(stepDt)
                 local now = runtime:tick(stepDt)
                 elapsed = elapsed + stepDt
+
+                -- Optional AI Director v2 PPO live pacing step (normal fights only, 2.0s cadence)
+                if directorBridge and directorBridge._attached and (not curStage.isBoss) and elapsed >= nextDirectorDecisionAt - 1e-6 then
+                    local _, aliveEnDir = countAliveForces(runtime)
+                    if aliveEnDir > 0 then
+                        if prevDirectorAction ~= nil then
+                            directorBridge:stepRewardAndObserve(runtime, prevDirectorAction)
+                        end
+                        local dObs, dMask = directorBridge:buildObsAndMask(runtime, false)
+                        local dAct = directorBridge:selectLuaAction(dObs, dMask)
+                        prevDirectorAction = directorBridge:applyAction(runtime, dAct, runtime.adapter.getTime(), dMask)
+                        directorDecisionsTotal = directorDecisionsTotal + 1
+                        nextDirectorDecisionAt = elapsed + (directorBridge.decisionCadence or 2.0)
+                    end
+                end
 
                 -- Collect periodic RL/behavioral metrics at 0.2s cadence
                 if (totalTicks % 2) == 0 then
@@ -1308,6 +1499,7 @@ function SimRunner.run(opts)
                 end
                 local stageElapsed = elapsed - stageStartedAt
                 if evacDone or stageElapsed >= 45.0 then
+                    finalizeGreevilBridgeIfActive()
                     if not evacDone and runtime.modules.Evacuation and runtime.modules.Evacuation.cleanup then
                         pcall(runtime.modules.Evacuation.cleanup, "timeout")
                         runtime.runState.returning = false
@@ -1326,7 +1518,7 @@ function SimRunner.run(opts)
                         curStage = stagePlan[stageIndex]
                         stageName = curStage.id
                         stageStartedAt = elapsed
-                        local restSum = RestEconomy.runRestPhase(runtime, {
+                        local restSum = runConfiguredRest({
                             act = curStage.act or 1,
                             normalIndex = curStage.normalIdx or 1,
                             isBossRest = false,
@@ -1356,8 +1548,8 @@ function SimRunner.run(opts)
                         stageKillsAtStart = runtime.enemyKills or 0
                         stageDeathsAtStart = runtime.heroDeaths or 0
                         runtime:startEncounter(curStage.id)
-                        bridge:resetEpisode(runtime)
-                        if heroBridge then heroBridge:resetEpisode(runtime) end
+                        resetCombatBridgesForNextStage()
+                        attachStageAIBridges(curStage, elapsed)
                         emitEvent("stage", stageName, (curStage.isBoss and "Boss encounter started!" or "Encounter started!"))
                         resetProgress()
                     end
@@ -1413,8 +1605,8 @@ function SimRunner.run(opts)
                         stageKillsAtStart = runtime.enemyKills or 0
                         stageDeathsAtStart = runtime.heroDeaths or 0
                         runtime:startEncounter(curStage.id)
-                        bridge:resetEpisode(runtime)
-                        if heroBridge then heroBridge:resetEpisode(runtime) end
+                        resetCombatBridgesForNextStage()
+                        attachStageAIBridges(curStage, elapsed)
                         emitEvent("stage", stageName, (curStage.isBoss and "Boss encounter started!" or "Encounter started!"))
                     end
                     resetProgress()
@@ -1444,13 +1636,21 @@ function SimRunner.run(opts)
     -- Cleanup listeners & bridges
     StopListeningToGameEvent(hurtTok)
     unbindTraceEvents(runtime, evTokens)
+    detachDirectorIfActive()
+    finalizeGreevilBridgeIfActive()
+    if mirrorBridge then mirrorBridge:detach() end
     local hordeMetrics = bridge:getEpisodeMetrics()
+    local finalHordeDecisions = hordeDecisionsTotal + (tonumber(hordeMetrics and hordeMetrics.decisions) or 0)
     if (hordeMetrics.decisions or 0) == 0 and trollsHordeMetrics then
         hordeMetrics = trollsHordeMetrics
         bridgeRewardAccum = trollsHordeMetrics.total_reward or bridgeRewardAccum
     end
     local botSummary = heroBots:getSummary()
     local heroBridgeMetrics = heroBridge and heroBridge:getEpisodeMetrics() or nil
+    local finalHeroOrders = heroOrdersTotal + (tonumber(heroBridgeMetrics and heroBridgeMetrics.orders_sent) or 0)
+    local finalHeroCasts = heroCastsTotal + (tonumber(heroBridgeMetrics and heroBridgeMetrics.ability_casts) or 0)
+    local finalHeroDecisionsRaw = heroDecisionsTotal + (tonumber(heroBridgeMetrics and heroBridgeMetrics.decisions) or 0)
+    local finalHeroDecisions = (finalHeroDecisionsRaw > 0) and finalHeroDecisionsRaw or finalHeroOrders
     local stats = runtime.adapter.getStats()
     bridge:detach()
     if heroBridge then heroBridge:detach() end
@@ -1488,6 +1688,29 @@ function SimRunner.run(opts)
         revives = reviveCount,
         gift_drafts = json.array(giftDraftEvents),
         economy = economyTotals,
+        ai_stack = {
+            horde_policy = policyMode,
+            horde_policy_loaded = bridge.policyLoaded,
+            horde_decisions = finalHordeDecisions,
+            hero_policy = heroPolicyMode,
+            hero_policy_loaded = heroBridge and heroBridge.policyLoaded or false,
+            hero_decisions = finalHeroDecisions,
+            hero_orders = finalHeroOrders,
+            hero_casts = finalHeroCasts,
+            director_policy = directorPolicyMode,
+            director_policy_loaded = directorBridge and directorBridge.policyLoaded or false,
+            director_decisions = directorDecisionsTotal,
+            mirror_policy = mirrorPolicyMode,
+            mirror_policy_loaded = mirrorBridge and mirrorBridge.policyLoaded or false,
+            mirror_decisions = mirrorBridge and mirrorBridge.decisions or 0,
+            greevil_policy = greevilPolicyMode,
+            greevil_policy_loaded = greevilBridge and greevilBridge.policyLoaded or false,
+            greevil_decisions = greevilDecisionsTotal,
+            greevil_latches = greevilLatchesTotal,
+            economy_policy = economyPolicyMode,
+            economy_policy_loaded = (economyBridge and economyBridge.policy ~= nil) or false,
+            economy_decisions = economyDecisionsTotal,
+        },
     }
 
     local trace = {
@@ -1497,6 +1720,10 @@ function SimRunner.run(opts)
             policy = policyMode,
             horde_policy = policyMode,
             hero_policy = heroPolicyMode,
+            director_policy = directorPolicyMode,
+            mirror_policy = mirrorPolicyMode,
+            greevil_policy = greevilPolicyMode,
+            economy_policy = economyPolicyMode,
             hero_strategy = strategy,
             team_preset = teamPreset or "custom",
             heroes = json.array(heroNamesOut),
@@ -1526,6 +1753,14 @@ local function parseArgs(argv)
         policyPath = nil,
         heroPolicy = "scripted",
         heroPolicyPath = nil,
+        directorPolicy = "baseline",
+        directorPolicyPath = nil,
+        mirrorPolicy = "baseline",
+        mirrorPolicyPath = nil,
+        greevilPolicy = "baseline",
+        greevilPolicyPath = nil,
+        economyPolicy = "heuristic",
+        economyPolicyPath = nil,
         strategy = "balanced",
         teamPreset = nil,
         heroes = nil,
@@ -1557,6 +1792,14 @@ local function parseArgs(argv)
         elseif a == "--policy-path" and argv[i + 1] then opts.policyPath = argv[i + 1]; i = i + 1
         elseif a == "--hero-policy" and argv[i + 1] then opts.heroPolicy = argv[i + 1]; i = i + 1
         elseif a == "--hero-policy-path" and argv[i + 1] then opts.heroPolicyPath = argv[i + 1]; i = i + 1
+        elseif a == "--director-policy" and argv[i + 1] then opts.directorPolicy = argv[i + 1]; i = i + 1
+        elseif a == "--director-policy-path" and argv[i + 1] then opts.directorPolicyPath = argv[i + 1]; i = i + 1
+        elseif a == "--mirror-policy" and argv[i + 1] then opts.mirrorPolicy = argv[i + 1]; i = i + 1
+        elseif a == "--mirror-policy-path" and argv[i + 1] then opts.mirrorPolicyPath = argv[i + 1]; i = i + 1
+        elseif a == "--greevil-policy" and argv[i + 1] then opts.greevilPolicy = argv[i + 1]; i = i + 1
+        elseif a == "--greevil-policy-path" and argv[i + 1] then opts.greevilPolicyPath = argv[i + 1]; i = i + 1
+        elseif a == "--economy-policy" and argv[i + 1] then opts.economyPolicy = argv[i + 1]; i = i + 1
+        elseif a == "--economy-policy-path" and argv[i + 1] then opts.economyPolicyPath = argv[i + 1]; i = i + 1
         elseif (a == "--strategy" or a == "--hero-strategy") and argv[i + 1] then opts.strategy = argv[i + 1]; i = i + 1
         elseif a == "--order-cadence" and argv[i + 1] then opts.orderCadence = tonumber(argv[i + 1]) or 0.2; i = i + 1
         elseif a == "--episodes" and argv[i + 1] then opts.episodes = math.max(1, tonumber(argv[i + 1]) or 3); i = i + 1
@@ -1582,6 +1825,14 @@ if isMainScript() then
         policyPath = opts.policyPath,
         heroPolicy = opts.heroPolicy,
         heroPolicyPath = opts.heroPolicyPath,
+        directorPolicy = opts.directorPolicy,
+        directorPolicyPath = opts.directorPolicyPath,
+        mirrorPolicy = opts.mirrorPolicy,
+        mirrorPolicyPath = opts.mirrorPolicyPath,
+        greevilPolicy = opts.greevilPolicy,
+        greevilPolicyPath = opts.greevilPolicyPath,
+        economyPolicy = opts.economyPolicy,
+        economyPolicyPath = opts.economyPolicyPath,
         strategy = opts.strategy,
         teamPreset = opts.teamPreset,
         heroes = opts.heroes,
@@ -1617,6 +1868,16 @@ if isMainScript() then
         end
         table.sort(abParts)
         print("[SIM][DEMO] hero_abilities: " .. (#abParts > 0 and table.concat(abParts, ", ") or "none"))
+        local aiSt = summary.ai_stack or {}
+        print(string.format(
+            "[SIM][DEMO] ai_stack: horde=%s(%d) hero=%s(%d) director=%s(%d) mirror=%s(%d) greevil=%s(%d,latches=%d) economy=%s(%d)",
+            tostring(aiSt.horde_policy), tonumber(aiSt.horde_decisions) or 0,
+            tostring(aiSt.hero_policy), tonumber(aiSt.hero_decisions) or 0,
+            tostring(aiSt.director_policy), tonumber(aiSt.director_decisions) or 0,
+            tostring(aiSt.mirror_policy), tonumber(aiSt.mirror_decisions) or 0,
+            tostring(aiSt.greevil_policy), tonumber(aiSt.greevil_decisions) or 0, tonumber(aiSt.greevil_latches) or 0,
+            tostring(aiSt.economy_policy), tonumber(aiSt.economy_decisions) or 0
+        ))
         os.exit(summary.outcome == "SOFTLOCK_HANG" and 2 or 0)
 
     elseif opts.mode == "repro" then

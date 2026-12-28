@@ -32,6 +32,7 @@ DEMO_TRACE_SPECS: tuple[tuple[str, str], ...] = (
     ("demo_stage4_trained_heroes.json", "Stage 4 Release Campaign (Trained Heroes)"),
     ("demo_stage5_full_campaign.json", "Stage 5 Full Act I-III Campaign (Economy + NPCs + Duels + Mirrors)"),
     ("demo_stage7_18hero_campaign.json", "Stage 7 Full Act I-III Campaign (18-Hero Gen-2 Showcase)"),
+    ("demo_stage8_fullstack_all6_ai.json", "Stage 8 Full-Stack All-6-AI Release Campaign"),
 )
 
 # Keep Stage 1-4 traces unsubsampled in portable_data.js; subsample newer campaign traces first.
@@ -57,6 +58,8 @@ STAGE6_METRIC_ARTIFACTS: tuple[tuple[str, str], ...] = (
     ("mirror_imitation_report", "mirror_imitation_report.json"),
     ("greevil_training_metrics", "greevil_training_metrics.json"),
     ("hero_gen2_unseen_eval", "hero_gen2_unseen_eval.json"),
+    ("horde_gen3_report", "horde_gen3_report.json"),
+    ("economy_rl_report", "economy_rl_report.json"),
 )
 
 _PARITY_EXACT_KEYS: frozenset[str] = frozenset(
@@ -205,8 +208,35 @@ def _trim_stat_dict_noise(obj: Any) -> Any:
     return obj
 
 
+def _strip_bulk_lists(obj: Any) -> Any:
+    """Strip bulky ``per_episode``/``episodes`` lists without altering numeric precision."""
+    if isinstance(obj, dict):
+        return {
+            k: _strip_bulk_lists(v)
+            for k, v in obj.items()
+            if not (k in _BULK_LIST_KEYS and isinstance(v, list))
+        }
+    if isinstance(obj, list):
+        return [_strip_bulk_lists(x) for x in obj]
+    return obj
+
+
+_HORDE_GEN3_ENC_METRICS: frozenset[str] = frozenset(
+    {
+        "n_episodes",
+        "tactical_score",
+        "encirclement_spread",
+        "clump_rate",
+        "role_fidelity",
+        "hazard_exposure_rate",
+        "pressure_balance",
+        "stall_rate",
+    }
+)
+
+
 def _compact_stage6_metric(key: str, data: Any) -> Any:
-    """Build a compact portable-bundle summary (< 100 KB total) of a Stage 6A/6B metrics JSON."""
+    """Build a compact portable-bundle summary of a Stage 6A/6B/7 metrics JSON."""
     if not isinstance(data, dict):
         return data
     pruned = _strip_and_round_metric(data, preserve_exact=False, decimals=5)
@@ -245,6 +275,62 @@ def _compact_stage6_metric(key: str, data: Any) -> Any:
             pruned["test_evaluation"] = _trim_stat_dict_noise(pruned["test_evaluation"])
         if isinstance(pruned.get("paired_deltas"), dict):
             pruned["paired_deltas"] = _trim_stat_dict_noise(pruned["paired_deltas"])
+    elif key == "horde_gen3_report":
+        if isinstance(pruned.get("policies"), dict):
+            slim_policies: dict[str, Any] = {}
+            for p_name, p_val in pruned["policies"].items():
+                if not isinstance(p_val, dict):
+                    slim_policies[p_name] = p_val
+                    continue
+                slim_pol: dict[str, Any] = {}
+                for r_name, r_val in p_val.items():
+                    if not isinstance(r_val, dict):
+                        slim_pol[r_name] = r_val
+                        continue
+                    slim_reg: dict[str, Any] = {}
+                    if isinstance(r_val.get("summary"), dict):
+                        slim_reg["summary"] = _trim_stat_dict_noise(r_val["summary"])
+                    if isinstance(r_val.get("by_encounter"), dict):
+                        slim_be: dict[str, Any] = {}
+                        for enc_name, enc_val in r_val["by_encounter"].items():
+                            if isinstance(enc_val, dict):
+                                filtered = {
+                                    ek: ev
+                                    for ek, ev in enc_val.items()
+                                    if ek in _HORDE_GEN3_ENC_METRICS
+                                }
+                                slim_be[enc_name] = _trim_stat_dict_noise(filtered)
+                            else:
+                                slim_be[enc_name] = enc_val
+                        slim_reg["by_encounter"] = slim_be
+                    slim_pol[r_name] = slim_reg
+                slim_policies[p_name] = slim_pol
+            pruned["policies"] = slim_policies
+        if isinstance(pruned.get("paired_deltas"), dict):
+            pruned["paired_deltas"] = _trim_stat_dict_noise(pruned["paired_deltas"])
+        if isinstance(pruned.get("training"), dict):
+            tr = dict(pruned["training"])
+            tr.pop("best_checkpoint_metadata", None)
+            tr.pop("final_checkpoint_metadata", None)
+            for pk in ("best_checkpoint", "final_checkpoint"):
+                if isinstance(tr.get(pk), str):
+                    tr[pk] = Path(tr[pk]).name
+            pruned["training"] = tr
+        if isinstance(pruned.get("lua_export"), dict) and isinstance(pruned["lua_export"].get("lua_policy"), str):
+            le = dict(pruned["lua_export"])
+            le["lua_policy"] = Path(le["lua_policy"]).name
+            pruned["lua_export"] = le
+    elif key == "economy_rl_report":
+        if isinstance(pruned.get("strategies"), dict):
+            slim_strats: dict[str, Any] = {}
+            for s_name, s_val in pruned["strategies"].items():
+                if isinstance(s_val, dict):
+                    s_copy = dict(s_val)
+                    s_copy.pop("per_seed", None)
+                    slim_strats[s_name] = s_copy
+                else:
+                    slim_strats[s_name] = s_val
+            pruned["strategies"] = slim_strats
     return pruned
 
 
@@ -369,7 +455,7 @@ def _fit_traces_within_budget(
         if not group or len(js_bytes) <= max_bytes:
             continue
         for preserve_all in (True, False):
-            for target_stride in (2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24):
+            for target_stride in (2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32):
                 # Subsample largest traces first until under budget.
                 keys_by_frames = sorted(
                     group,
@@ -422,13 +508,15 @@ def build_readme_text(
         "2. Дважды кликните index.html в любом современном браузере (Chrome, Edge, Firefox, Safari).\n"
         "   Python, LuaJIT, Steam и Dota 2 НЕ требуются — всё работает локально через file:// без ошибок CORS.\n"
         "3. Вкладки:\n"
-        "   - Arena View: 2D-реплей боёв, переключение встроенных демо (кнопки Bundled Demos),\n"
-        "     панель Gift Drafts & Hero Builds (3×3 драфт подарков, бейдж TRANSFORM, выбранные подарки),\n"
-        "     инспектор юнитов и лог событий. Можно перетаскивать любые JSON-трейсы из папки traces/.\n"
-        "   - Training & Eval: графики обучения HordeAI и Allied Heroes (MAPPO + Gift Draft),\n"
-        "     карточки AI Director v2, MirrorCopies v2 (18/18), GreevilAI v2 CTDE MAPPO,\n"
-        "     18-Hero Gen-2 unseen eval, таблицы сравнения, sim-to-real удержание и бенчмарк.\n"
-        "   - Interactive Lab: офлайн-подсказка. Чтобы запускать живые кастомные эксперименты,\n"
+        "   - Arena View: 2D-реплей 7 встроенных демо (включая All-6-AI Full Stack с чипами\n"
+        "     состояния всех 6 AI-моделей), панель Gift Drafts & Hero Builds (3×3 драфт, бейдж TRANSFORM),\n"
+        "     инспектор юнитов и лог событий. Можно перетаскивать любые JSON-трейсы из traces/.\n"
+        "   - Training & Eval: 10 панелей метрик — HordeAI, Allied Heroes (MAPPO + Gift Draft),\n"
+        "     Evaluation Report (A0..A8, sim-to-real, throughput), Co-Evolution, AI Director v2 PPO,\n"
+        "     MirrorCopies v2 (18/18), GreevilAI v2 CTDE MAPPO, 18-Hero Gen-2 unseen eval,\n"
+        "     Gen-3 All-9-Encounter HordeAI и Learned Economy & Shop RL v1.\n"
+        "   - Interactive Lab: офлайн-подсказка. Чтобы запускать живые кастомные эксперименты\n"
+        "     со всеми 6 селекторами AI-политик (Horde/Heroes/Director/Mirror/Greevil/Economy),\n"
         "     запустите локально из корня репозитория: python simulation/python/lab_server.py\n"
         "\n"
         "--- EN (Author Quick Start) ---\n"
@@ -436,18 +524,21 @@ def build_readme_text(
         "2. Double-click index.html in any modern browser (Windows / macOS / Linux).\n"
         "   ZERO Python, LuaJIT, Steam, or Dota 2 installation is required (works 100% offline via file://).\n"
         "3. Tabs:\n"
-        "   - Arena View: interactive 2D replay, Bundled Demos buttons, Gift Drafts & Hero Builds sidebar,\n"
-        "     unit inspector, and event timeline. Drag-and-drop any JSON file from traces/ or elsewhere.\n"
-        "   - Training & Eval: HordeAI & Allied Heroes learning curves, AI Director v2,\n"
-        "     MirrorCopies v2 (18/18), GreevilAI v2 CTDE MAPPO, 18-Hero Gen-2 unseen eval,\n"
-        "     baseline vs trained tables, sim-to-real retention, and throughput scaling.\n"
-        "   - Interactive Lab: explains offline portable mode; for live experiment execution from repo root,\n"
-        "     run: python simulation/python/lab_server.py\n"
+        "   - Arena View: interactive 2D replay across 7 Bundled Demos (including All-6-AI Full Stack\n"
+        "     with active ai_stack status chips), Gift Drafts & Hero Builds sidebar, unit inspector,\n"
+        "     and event timeline. Drag-and-drop any JSON file from traces/ or elsewhere.\n"
+        "   - Training & Eval: 10 metrics panels — HordeAI & Allied Heroes learning curves,\n"
+        "     baseline vs trained evaluation (A0..A8, sim-to-real, throughput), Co-Evolution,\n"
+        "     AI Director v2 PPO, MirrorCopies v2 (18/18), GreevilAI v2 CTDE MAPPO,\n"
+        "     18-Hero Gen-2 unseen eval, Gen-3 All-9-Encounter HordeAI, and Economy & Shop RL v1.\n"
+        "   - Interactive Lab: explains offline portable mode; for live experiment execution with\n"
+        "     all 6 AI policy selectors (Horde/Heroes/Director/Mirror/Greevil/Economy),\n"
+        "     run from repo root: python simulation/python/lab_server.py\n"
         "\n"
-        "Bundled traces (in portable_data.js and traces/):\n"
+        f"Bundled traces ({len(bundled_traces)} in portable_data.js and traces/):\n"
         f"{traces_lines}\n"
         "\n"
-        "Bundled metric reports (in portable_data.js):\n"
+        f"Bundled metric reports ({len(bundled_metrics)} in portable_data.js):\n"
         f"{metrics_lines}\n"
     )
 
@@ -526,7 +617,7 @@ def build_portable_bundle(
         metric_path = sim_dir / "artifacts" / filename
         data = _load_json_if_present(metric_path)
         if data is not None:
-            base_bundle[key] = data
+            base_bundle[key] = _strip_bulk_lists(data)
             bundled_metrics.append(filename)
         else:
             base_bundle[key] = None
@@ -605,7 +696,7 @@ def main(argv: list[str] | None = None) -> int:
         "--max-mb",
         type=float,
         default=DEFAULT_MAX_MB,
-        help="Soft size budget in MiB for portable_data.js before frame subsampling (default: 12.0).",
+        help="Soft size budget in MiB for portable_data.js before frame subsampling (default: 11.4).",
     )
     parser.add_argument(
         "--extra-trace",

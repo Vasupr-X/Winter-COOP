@@ -1601,9 +1601,82 @@ class TestWinterCoopSimLab(unittest.TestCase):
         self.assertTrue((SIM_DIR / "docs" / "SOURCE2_TRANSFER_BLUEPRINT.md").is_file())
         bench = _load_strict_json(ARTIFACTS_DIR / "policy_inference_benchmark.json")
         _assert_all_numbers_finite(self, bench, "policy_inference_benchmark")
-        self.assertGreaterEqual(len(bench.get("policies") or []), 7)
+        self.assertGreaterEqual(len(bench.get("policies") or []), 9)
         for p_entry in bench.get("policies") or []:
             self.assertIs(p_entry.get("pure_lua_verified"), True, f"Policy failed purity check: {p_entry}")
+
+    def test_stage8_determinism_fullstack_and_gen3_heroes(self) -> None:
+        """Stage 8 black-box QA: Gen-3 55-D 18-hero policy, All-6-AI Full-Stack trace, and 6-system Lab catalog."""
+        luajit_exe = str(discover_luajit_exe())
+        forbidden_re = re.compile(r"\b(?:ffi|io|os|debug|package|require|loadfile|dofile|loadstring|load)\b\s*[\(\.]")
+
+        # 1. Pure-Lua Gen-3 55-D Hero Policy: purity + LuaJIT execution (55-D obs + 10-D mask + choose_gift)
+        gen3_lua = SIM_LUA_DIR / "exported_hero_policy_gen3.lua"
+        self.assertTrue(gen3_lua.is_file(), f"Missing {gen3_lua}")
+        code_body = "\n".join(
+            ln for ln in gen3_lua.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("--")
+        )
+        self.assertIsNone(forbidden_re.search(code_body), "exported_hero_policy_gen3.lua matched forbidden pattern")
+        self.assertNotIn("ffi", code_body)
+        lua_check = (
+            "package.path='simulation/lua/?.lua;'..package.path;"
+            "local M=require('exported_hero_policy_gen3');"
+            "assert(M.OBS_DIM==55 and M.ACT_DIM==10, 'bad dims');"
+            "local obs={}; for i=1,55 do obs[i]=(i%5-2)*0.2 end;"
+            "local mask={1,1,1,1,1,1,1,1,1,1};"
+            "local a=M.act(obs, mask);"
+            "assert(type(a)=='number' and a>=0 and a<10, 'bad act '..tostring(a));"
+            "local c={}; for k=1,3 do c[k]={}; for j=1,12 do c[k][j]=(j+k)*0.05 end end;"
+            "local g=M.pickGift(c);"
+            "assert(type(g)=='number' and g>=1 and g<=3, 'bad gift '..tostring(g));"
+            "print('GEN3_HERO_55D_OK '..a..' '..g)"
+        )
+        proc = _run_subprocess([luajit_exe, "-e", lua_check], cwd=WORKTREE_ROOT, timeout=20.0)
+        self.assertEqual(proc.returncode, 0, f"exported_hero_policy_gen3.lua check failed:\n{proc.stderr}\n{proc.stdout}")
+        self.assertIn("GEN3_HERO_55D_OK", proc.stdout)
+
+        # 2. Gen-3 240-ep 12x5 unseen eval report: finite, parity, 55-D equivalence, step_sync 0.0, 0 errors
+        g3h = _load_strict_json(ARTIFACTS_DIR / "hero_gen3_report.json")
+        _assert_all_numbers_finite(self, g3h, "hero_gen3_report")
+        ver3 = g3h.get("verification") or {}
+        ep3 = ver3.get("numerical_parity") or {}
+        self.assertLess(float(ep3.get("max_abs_diff", 1.0)), 1e-5)
+        self.assertLess(float(ep3.get("draft_max_abs_diff", 1.0)), 1e-5)
+        self.assertEqual(float((ver3.get("obs55_equivalence_and_legacy_compat") or {}).get("obs55_py_vs_lua_max_abs_diff", 1.0)), 0.0)
+        ss3 = ver3.get("step_sync_parity") or {}
+        self.assertGreaterEqual(len(ss3), 4)
+        for cname, cdata in ss3.items():
+            self.assertIs(cdata.get("passed"), True, f"step_sync failed on {cname}: {cdata}")
+            self.assertEqual(float(cdata.get("max_rew_diff", 1.0)), 0.0)
+        modes3 = (g3h.get("unseen_evaluation") or {}).get("summary") or {}
+        for mname in ("scripted_heroes", "gen2_heroes_lua", "gen3_heroes_lua", "mixed_2gen3_2scripted"):
+            self.assertIn(mname, modes3, f"Missing mode {mname} in hero_gen3_report.json")
+            self.assertEqual(int(modes3[mname].get("runtime_errors", -1)), 0)
+
+        # 3. Stage 8 Full-Stack All-6-AI Act I-III Campaign trace: VICTORY, 0 errors, 0 ghost h_-1, all 6 AI active
+        fs_path = ARTIFACTS_DIR / "demo_stage8_fullstack_all6_ai.json"
+        self.assertTrue(fs_path.is_file(), f"Missing {fs_path}")
+        raw_fs = fs_path.read_text(encoding="utf-8")
+        self.assertNotIn('"h_-1"', raw_fs, "Ghost h_-1 found in demo_stage8_fullstack_all6_ai.json")
+        fs = json.loads(raw_fs)
+        fs_sum = fs.get("summary") or {}
+        self.assertEqual(fs_sum.get("outcome"), "VICTORY")
+        self.assertEqual(int(fs_sum.get("runtime_errors", -1)), 0)
+        self.assertEqual(len(fs_sum.get("gift_drafts") or []), 12)
+        ai_stack = fs_sum.get("ai_stack") or {}
+        for k in ("horde_decisions", "hero_decisions", "director_decisions", "mirror_decisions", "greevil_decisions", "economy_decisions"):
+            self.assertGreater(int(ai_stack.get(k, 0)), 0, f"Full-stack trace missing active {k}: {ai_stack}")
+
+        # 4. Lab Server catalog exposes all 6 AI policy families + Gen-3 Horde & Gen-3 Heroes
+        import lab_server
+        cat = lab_server.build_catalog()
+        for cat_key in ("horde_policies", "hero_policies", "director_policies", "mirror_policies", "greevil_policies", "economy_policies"):
+            self.assertIn(cat_key, cat, f"Catalog missing {cat_key}")
+            self.assertGreaterEqual(len(cat[cat_key]), 2, f"Catalog {cat_key} too short: {cat[cat_key]}")
+        horde_paths = [str(x.get("path", "")) for x in cat["horde_policies"]]
+        hero_paths = [str(x.get("path", "")) for x in cat["hero_policies"]]
+        self.assertTrue(any("exported_horde_policy_gen3.lua" in p for p in horde_paths), f"Missing Horde Gen-3 in {horde_paths}")
+        self.assertTrue(any("exported_hero_policy_gen3.lua" in p for p in hero_paths), f"Missing Hero Gen-3 in {hero_paths}")
 
 
 if __name__ == "__main__":

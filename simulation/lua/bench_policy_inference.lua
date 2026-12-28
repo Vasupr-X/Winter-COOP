@@ -135,6 +135,18 @@ local SPECS = {
         params = (44*64 + 64 + 64*64 + 64 + 64*10 + 10) + (12*32 + 32 + 32*1 + 1),
     },
     {
+        id = "heroes_gen3",
+        module = "exported_hero_policy_gen3",
+        path = "simulation/lua/exported_hero_policy_gen3.lua",
+        system = "Allied Heroes + GiftDraft (Gen-3 55-D 18-Hero ID)",
+        obs_dim = 55,
+        act_dim = 10,
+        masked = true,
+        has_draft = true,
+        arch = "55->96->96->10 + Draft(12->32->1)",
+        params = (55*96 + 96 + 96*96 + 96 + 96*10 + 10) + (12*32 + 32 + 32*1 + 1),
+    },
+    {
         id = "director_v2",
         module = "exported_director_policy",
         path = "simulation/lua/exported_director_policy.lua",

@@ -147,6 +147,21 @@ def _rel_posix(path: Path, sim_dir: Path) -> str:
     return path.resolve().relative_to(sim_dir.resolve()).as_posix()
 
 
+def _human_policy_label(stem: str) -> str:
+    labels = {
+        "exported_horde_policy": "HordeAI Gen-1 (exported_horde_policy)",
+        "exported_horde_policy_gen2": "HordeAI Gen-2 (exported_horde_policy_gen2)",
+        "exported_horde_policy_gen3": "HordeAI Gen-3 (exported_horde_policy_gen3)",
+        "exported_hero_policy": "Allied Heroes Gen-1 (exported_hero_policy)",
+        "exported_hero_policy_gen2": "Allied Heroes Gen-2 (exported_hero_policy_gen2)",
+        "exported_director_policy": "AI Director v2 (exported_director_policy)",
+        "exported_mirror_policy": "MirrorCopies v2 (exported_mirror_policy)",
+        "exported_greevil_policy": "GreevilAI v2 (exported_greevil_policy)",
+        "exported_economy_policy": "Economy RL v1 (exported_economy_policy)",
+    }
+    return labels.get(stem, stem)
+
+
 def _discover_policy_files(sim_dir: Path, prefix: str) -> list[dict[str, str]]:
     """Discover safe .lua policy files matching ``prefix`` inside lua/ and artifacts/."""
     found: list[dict[str, str]] = []
@@ -169,7 +184,7 @@ def _discover_policy_files(sim_dir: Path, prefix: str) -> list[dict[str, str]]:
             found.append(
                 {
                     "id": rel,
-                    "label": p.stem,
+                    "label": _human_policy_label(p.stem),
                     "path": rel,
                 }
             )
@@ -213,6 +228,27 @@ def build_catalog(sim_dir: Path = SIM_DIR) -> dict[str, Any]:
     ]
     hero_policies.extend(_discover_policy_files(sim_dir, "exported_hero"))
 
+    director_policies: list[dict[str, str]] = [
+        {"id": "baseline", "label": "Baseline AI Director", "path": ""}
+    ]
+    director_policies.extend(_discover_policy_files(sim_dir, "exported_director"))
+
+    mirror_policies: list[dict[str, str]] = [
+        {"id": "baseline", "label": "Baseline MirrorCopies", "path": ""}
+    ]
+    mirror_policies.extend(_discover_policy_files(sim_dir, "exported_mirror"))
+
+    greevil_policies: list[dict[str, str]] = [
+        {"id": "baseline", "label": "Baseline GreevilAI", "path": ""}
+    ]
+    greevil_policies.extend(_discover_policy_files(sim_dir, "exported_greevil"))
+
+    economy_policies: list[dict[str, str]] = [
+        {"id": "heuristic", "label": "Heuristic RestEconomy Driver", "path": ""},
+        {"id": "no_spend", "label": "No-Spend Baseline", "path": ""},
+    ]
+    economy_policies.extend(_discover_policy_files(sim_dir, "exported_economy"))
+
     return {
         "team_presets": {
             preset: {
@@ -232,6 +268,10 @@ def build_catalog(sim_dir: Path = SIM_DIR) -> dict[str, Any]:
         "hero_strategies": list(HERO_STRATEGIES),
         "horde_policies": horde_policies,
         "hero_policies": hero_policies,
+        "director_policies": director_policies,
+        "mirror_policies": mirror_policies,
+        "greevil_policies": greevil_policies,
+        "economy_policies": economy_policies,
         "saved_traces": _discover_saved_traces(sim_dir),
     }
 
@@ -263,6 +303,7 @@ def _resolve_whitelisted_policy(
     allowed_entries: list[dict[str, str]],
     sim_dir: Path,
     preferred_filename: str | None = None,
+    extra_builtin_ids: tuple[str, ...] = (),
 ) -> tuple[str, str | None]:
     if raw_value is None or raw_value == "":
         return default_id, None
@@ -271,6 +312,8 @@ def _resolve_whitelisted_policy(
     val = raw_value.strip().replace("\\", "/")
     if val == default_id:
         return default_id, None
+    if val in extra_builtin_ids:
+        return val, None
     if val == "lua_policy":
         # Pick the explicit canonical exported policy file if present (never rely on sort order).
         if preferred_filename:
@@ -291,7 +334,7 @@ def _resolve_whitelisted_policy(
             return "lua_policy", str(resolved)
 
     raise LabValidationError(
-        f"Unsupported {kind} {raw_value!r}; allowed: {[default_id, 'lua_policy', *sorted(allowed_by_id.keys())]}"
+        f"Unsupported {kind} {raw_value!r}; allowed: {[default_id, *extra_builtin_ids, 'lua_policy', *sorted(allowed_by_id.keys())]}"
     )
 
 
@@ -377,6 +420,39 @@ def validate_experiment_request(
         sim_dir=sim_dir,
         preferred_filename="exported_hero_policy.lua",
     )
+    director_mode, director_policy_path = _resolve_whitelisted_policy(
+        payload.get("director_policy"),
+        kind="director_policy",
+        default_id="baseline",
+        allowed_entries=catalog["director_policies"],
+        sim_dir=sim_dir,
+        preferred_filename="exported_director_policy.lua",
+    )
+    mirror_mode, mirror_policy_path = _resolve_whitelisted_policy(
+        payload.get("mirror_policy"),
+        kind="mirror_policy",
+        default_id="baseline",
+        allowed_entries=catalog["mirror_policies"],
+        sim_dir=sim_dir,
+        preferred_filename="exported_mirror_policy.lua",
+    )
+    greevil_mode, greevil_policy_path = _resolve_whitelisted_policy(
+        payload.get("greevil_policy"),
+        kind="greevil_policy",
+        default_id="baseline",
+        allowed_entries=catalog["greevil_policies"],
+        sim_dir=sim_dir,
+        preferred_filename="exported_greevil_policy.lua",
+    )
+    economy_mode, economy_policy_path = _resolve_whitelisted_policy(
+        payload.get("economy_policy"),
+        kind="economy_policy",
+        default_id="heuristic",
+        allowed_entries=catalog["economy_policies"],
+        sim_dir=sim_dir,
+        preferred_filename="exported_economy_policy.lua",
+        extra_builtin_ids=("no_spend",),
+    )
 
     # 4. Gift mode
     raw_gift_mode = payload.get("gift_mode", "draft")
@@ -434,6 +510,14 @@ def validate_experiment_request(
         "horde_policy_path": horde_policy_path,
         "hero_policy_mode": hero_mode,
         "hero_policy_path": hero_policy_path,
+        "director_policy_mode": director_mode,
+        "director_policy_path": director_policy_path,
+        "mirror_policy_mode": mirror_mode,
+        "mirror_policy_path": mirror_policy_path,
+        "greevil_policy_mode": greevil_mode,
+        "greevil_policy_path": greevil_policy_path,
+        "economy_policy_mode": economy_mode,
+        "economy_policy_path": economy_policy_path,
         "gift_mode": gift_mode,
         "seed": int(raw_seed),
         "hero_strategy": hero_strategy,
@@ -494,6 +578,22 @@ def build_sim_runner_cmd(
         cmd.extend(["--hero-policy", str(params["hero_policy_mode"])])
     if params.get("hero_policy_path"):
         cmd.extend(["--hero-policy-path", str(params["hero_policy_path"])])
+    if params.get("director_policy_mode") and params["director_policy_mode"] != "baseline":
+        cmd.extend(["--director-policy", str(params["director_policy_mode"])])
+    if params.get("director_policy_path"):
+        cmd.extend(["--director-policy-path", str(params["director_policy_path"])])
+    if params.get("mirror_policy_mode") and params["mirror_policy_mode"] != "baseline":
+        cmd.extend(["--mirror-policy", str(params["mirror_policy_mode"])])
+    if params.get("mirror_policy_path"):
+        cmd.extend(["--mirror-policy-path", str(params["mirror_policy_path"])])
+    if params.get("greevil_policy_mode") and params["greevil_policy_mode"] != "baseline":
+        cmd.extend(["--greevil-policy", str(params["greevil_policy_mode"])])
+    if params.get("greevil_policy_path"):
+        cmd.extend(["--greevil-policy-path", str(params["greevil_policy_path"])])
+    if params.get("economy_policy_mode") and params["economy_policy_mode"] != "heuristic":
+        cmd.extend(["--economy-policy", str(params["economy_policy_mode"])])
+    if params.get("economy_policy_path"):
+        cmd.extend(["--economy-policy-path", str(params["economy_policy_path"])])
     return cmd
 
 

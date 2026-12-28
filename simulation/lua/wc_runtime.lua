@@ -639,6 +639,11 @@ function Runtime:_initWorld()
                     return tostring(a and a.id or "") < tostring(b and b.id or "")
                 end)
             end
+            if snap and type(snap.objects) == "table" and #snap.objects > 1 then
+                table.sort(snap.objects, function(a, b)
+                    return tostring(a and a.id or "") < tostring(b and b.id or "")
+                end)
+            end
             return snap
         end
         manager.world._wcSimSortedWrap = true
@@ -673,6 +678,46 @@ function Runtime:_initGiftHooks()
     local M = self.modules
     local mode = GameRules:GetGameModeEntity()
     pcall(M.Roster.init, self.runState)
+    -- Deterministically sort Chen's entity-keyed m.flock pairs() iteration inside chen.tick
+    -- without editing winter/chen.lua (prevents LuaJIT heap-address formation-slot flips across resets).
+    if M.Roster and M.Roster.modules and M.Roster.modules.chen and type(M.Roster.modules.chen.tick) == "function" and not M.Roster._wcSimChenSorted then
+        local origChenTick = M.Roster.modules.chen.tick
+        local baseEnv = getfenv(origChenTick)
+        local origPairs = baseEnv.pairs or pairs
+        local activeFlock = nil
+        local function sortedEntityPairs(tbl)
+            if tbl == activeFlock and tbl ~= nil then
+                local keys = {}
+                for k in origPairs(tbl) do
+                    keys[#keys + 1] = k
+                end
+                table.sort(keys, function(a, b)
+                    local ia = (a and a.entindex) and a:entindex() or 0
+                    local ib = (b and b.entindex) and b:entindex() or 0
+                    if ia ~= ib then return ia < ib end
+                    return tostring(a) < tostring(b)
+                end)
+                local idx = 0
+                return function()
+                    idx = idx + 1
+                    local k = keys[idx]
+                    if k ~= nil then return k, tbl[k] end
+                end
+            end
+            return origPairs(tbl)
+        end
+        local wrapEnv = setmetatable({ pairs = sortedEntityPairs }, { __index = baseEnv, __newindex = baseEnv })
+        setfenv(origChenTick, wrapEnv)
+        M.Roster.modules.chen.tick = function(m, e, h, on)
+            local prev = activeFlock
+            activeFlock = (m and m.flock) or nil
+            local ok, r1, r2 = pcall(origChenTick, m, e, h, on)
+            activeFlock = prev
+            if not ok then error(r1, 0) end
+            return r1, r2
+        end
+        M.Roster._wcSimChenSorted = true
+    end
     pcall(M.Third.init, mode, self.runState, self.heroGifts)
     pcall(M.Pack.init, self.team)
     M.Gifts.mods = self.heroGifts
@@ -924,6 +969,9 @@ function Runtime:reset(opts)
     if M.Stone and M.Stone.clearAll then pcall(M.Stone.clearAll) end
     if M.Winged and M.Winged.clearAll then pcall(M.Winged.clearAll) end
     if M.Meepo and M.Meepo.clearAll then pcall(M.Meepo.clearAll) end
+    if M.Meepo and M.Meepo.runtime then M.Meepo.runtime.holeSeq = 0 end
+    if M.Trolls and M.Trolls.runtime then M.Trolls.runtime.netSeq = 0 end
+    if M.Mechanical and M.Mechanical.runtime then M.Mechanical.runtime.seq = 0 end
     if M.OgreDuo and M.OgreDuo.clearAll then pcall(M.OgreDuo.clearAll) end
     if M.Treant and M.Treant.clearAll then pcall(M.Treant.clearAll) end
     if M.Enigma and M.Enigma.clearAll then pcall(M.Enigma.clearAll) end
@@ -936,9 +984,36 @@ function Runtime:reset(opts)
     if M.OldYear and M.OldYear.cleanup then pcall(M.OldYear.cleanup) end
     if M.Duels and M.Duels.stop then pcall(M.Duels.stop, "sim_reset") end
     if M.Combat and M.Combat.clear then pcall(M.Combat.clear) end
-    if M.Arena and M.Arena.clear then pcall(M.Arena.clear) end
+    if M.Arena then
+        if M.Arena.clear then pcall(M.Arena.clear) end
+        M.Arena.combatAllies = {}
+    end
 
-    -- Clear Pack/Third/Roster/Io/CommonGifts stale state & cancel old hero timers
+    -- Clear Pack/Third/Roster/Io/CommonGifts/Trace/EncCommon stale state & cancel old hero timers
+    if M.Roster and M.Roster.call then
+        for pid = 0, 3 do
+            local m = self.heroGifts[pid]
+            if m then
+                local modTbl = M.Roster.modules and M.Roster.modules[m.kind]
+                if modTbl and type(modTbl.cleanup) == "function" then
+                    pcall(M.Roster.call, m, "cleanup")
+                end
+            end
+        end
+    end
+    if M.EncCommon then
+        M.EncCommon._liveParticles = {}
+        M.EncCommon._cutUnregistered = {}
+        M.EncCommon._sessions = {}
+        M.EncCommon._busySeq = 0
+    end
+    if M.Trace then
+        M.Trace.seq = 0
+        M.Trace.entities = {}
+        M.Trace.particles = {}
+        M.Trace.history = {}
+        M.Trace.last = nil
+    end
     if M.PackCommon then M.PackCommon.epoch = (M.PackCommon.epoch or 0) + 1 end
     if M.Gifts and M.Third and M.Third.J then M.Third.J.wards = {} end
     if M.IoR7 then
@@ -950,10 +1025,11 @@ function Runtime:reset(opts)
     end
     if M.CommonGifts and M.CommonGifts.reset then pcall(M.CommonGifts.reset) end
 
-    -- Compute fresh physics (with optional deterministic domain randomization)
-    M.RNG.setSeed(self.seed)
+    -- Reset adapter first (clock -> 10.0, clears units/thinks/projectiles/particles/obstacles/stats, seeds RNG + winter.rng exactly once)
     local nextPhysics = {}
     for k, v in pairs(self.basePhysics) do nextPhysics[k] = v end
+    self.adapter.reset(self.seed, nextPhysics)
+    -- Compute fresh domain-randomized physics in the exact same RNG order as Runtime.create
     if self.domainRand then
         local randP = sampleDomainRandPhysics(M.RNG.stream("sim_domain"))
         for k, v in pairs(randP) do nextPhysics[k] = v end
@@ -961,14 +1037,16 @@ function Runtime:reset(opts)
     if opts.physics then
         for k, v in pairs(opts.physics) do nextPhysics[k] = v end
     end
-
-    -- Reset adapter (clock -> 10.0, clears units/thinks/projectiles/particles/obstacles/stats)
-    self.adapter.reset(self.seed, nextPhysics)
+    self.adapter.setPhysics(nextPhysics)
 
     -- Reset Winter Coop AI / Run / Economy / Progression modules
+    if self.manager and self.manager.events and self.manager.events.seq ~= nil then
+        self.manager.events.seq = 0
+    end
     if self.manager and self.manager.objects then
         if self.manager.objects.clear then pcall(self.manager.objects.clear, self.manager.objects) end
         if self.manager.objects.nextId ~= nil then self.manager.objects.nextId = 0 end
+        if self.manager.objects.seq ~= nil then self.manager.objects.seq = 0 end
     end
     if M.WorldState and self.manager and self.manager.world then self.manager.world:reset() end
     if self.aiDirector then self.aiDirector:reset() end

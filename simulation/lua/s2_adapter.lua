@@ -1458,7 +1458,7 @@ function S2Adapter.new(opts)
         math.randomseed(s)
         local rngMod = package.loaded["winter.rng"]
         if rngMod and rngMod.setSeed then
-            rngMod.setSeed(s)
+            rngMod.setSeed(seed)
         end
         return s
     end

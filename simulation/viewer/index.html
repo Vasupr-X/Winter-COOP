@@ -162,6 +162,67 @@
     color: var(--muted);
   }
 
+  /* Active All-6-AI stack status chip row */
+  .ai-stack-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 5px 14px;
+    background: #0a121c;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+  }
+  .ai-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: 1px solid #1d3147;
+    background: #0f1825;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #cfe0f4;
+  }
+  .ai-chip.loaded {
+    border-color: rgba(34, 197, 94, 0.48);
+    background: rgba(20, 83, 45, 0.24);
+  }
+  .ai-chip.baseline {
+    border-color: rgba(148, 163, 184, 0.32);
+    background: rgba(30, 41, 59, 0.38);
+  }
+  .ai-chip .ak {
+    color: var(--muted);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .ai-chip .av {
+    color: #86efac;
+    font-weight: 600;
+  }
+  .ai-chip.baseline .av {
+    color: #cbd5e1;
+  }
+  .ai-chip .ac {
+    color: #7dd3fc;
+    font-size: 10px;
+  }
+  .econ-bar-row {
+    display: grid;
+    grid-template-columns: 162px 1fr 94px;
+    gap: 8px;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 2px 0;
+  }
+  .chart-box.tall {
+    height: 274px;
+  }
+
   /* Active preset highlight */
   button.preset-active {
     background: #0d3a4a;
@@ -1349,6 +1410,9 @@
         Load Trace JSON
         <input type="file" id="fileInput" accept=".json,application/json">
       </label>
+      <button id="btnLoadDemoStage8" type="button" title="Fetch /artifacts/demo_stage8_fullstack_all6_ai.json (requires Lab Server or local HTTP)">
+        Demo: All-6-AI Full Stack
+      </button>
       <button id="btnLoadDemoStage7" type="button" title="Fetch /artifacts/demo_stage7_18hero_campaign.json (requires Lab Server or local HTTP)">
         Demo: 18-Hero Campaign
       </button>
@@ -1386,6 +1450,11 @@
         <span id="provSource">no trace loaded</span>
         <span id="protoNotice" class="proto-note hidden">file:// mode: use file picker or drag/drop</span>
       </div>
+    </div>
+
+    <div class="ai-stack-bar hidden" id="aiStackBar" aria-label="Active AI stack readout">
+      <span class="bundle-label">AI Stack:</span>
+      <div id="aiStackChips" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap"></div>
     </div>
 
     <div class="bundle-bar hidden" id="bundledDemosBar">
@@ -1549,6 +1618,8 @@
           <span class="metrics-pill" id="pillMirror">mirror: —</span>
           <span class="metrics-pill" id="pillGreevil">greevil: —</span>
           <span class="metrics-pill" id="pillHeroGen2">18-hero: —</span>
+          <span class="metrics-pill" id="pillHordeGen3">horde-g3: —</span>
+          <span class="metrics-pill" id="pillEconomyRl">economy: —</span>
         </div>
       </div>
 
@@ -1670,7 +1741,7 @@
 
       <div class="stage6-section-hdr" id="stage6Header">
         <div>
-          <h2>Stage 6A / 6B — Specialized AI Systems &amp; 18-Hero Gen-2 Roster</h2>
+          <h2>Stage 6A / 6B / 7 — Specialized AI Systems, 18-Hero Gen-2, HordeAI Gen-3 &amp; Economy RL</h2>
           <div class="stage6-section-sub">Auto-loaded offline from portable bundle (metrics[]) and online via /artifacts/&lt;name&gt; on lab_server.py</div>
         </div>
         <div class="card-controls">
@@ -1678,7 +1749,7 @@
             Load Stage 6/7 JSON
             <input type="file" id="fileInputStage6" accept=".json,application/json">
           </label>
-          <button id="btnLoadAllStage6" type="button" class="pill-btn primary" title="Fetch all 4 Stage 6A/6B reports from /artifacts/">
+          <button id="btnLoadAllStage6" type="button" class="pill-btn primary" title="Fetch all 6 Stage 6A/6B/7 reports from /artifacts/">
             Quick: Load All Stage 6/7
           </button>
         </div>
@@ -1882,6 +1953,110 @@
         <div class="caveat-box neutral hidden" id="heroGen2Caveats"></div>
       </div>
 
+      <!-- 5. Gen-3 All-9-Encounter HordeAI -->
+      <div class="card" id="hordeGen3Card">
+        <div class="card-head">
+          <div>
+            <h2>Gen-3 All-9-Encounter HordeAI (horde_gen3_report.json)</h2>
+            <div class="card-sub" id="hordeGen3Subtitle">Load horde_gen3_report.json</div>
+          </div>
+          <div class="card-controls">
+            <select id="hordeGen3RegimeSelect" title="Per-encounter chart regime">
+              <option value="physics_perturbed" selected>Physics-Perturbed (0.8s)</option>
+              <option value="nominal">Nominal (0.2s)</option>
+            </select>
+            <button id="btnLoadHordeGen3" type="button" class="pill-btn" title="Fetch /artifacts/horde_gen3_report.json">Quick: Load</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-tbl">
+            <thead>
+              <tr>
+                <th class="txt-left">Policy</th>
+                <th class="txt-left">Regime</th>
+                <th>Tactical (&plusmn;SE)</th>
+                <th>&Delta; vs Base (&plusmn;SE)</th>
+                <th>Spread</th>
+                <th>Clump</th>
+                <th>Role Fid.</th>
+                <th>Hazard</th>
+                <th>A8 Hold %</th>
+                <th>Errors</th>
+              </tr>
+            </thead>
+            <tbody id="hordeGen3TableBody">
+              <tr><td colspan="10" class="empty-tbl-cell">Waiting for horde_gen3_report.json</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="stage6-sub-title">Per-Encounter Tactical Score (All 9 Encounters: trolls..meepo)</div>
+        <div class="chart-box tall" id="hordeGen3EncWrap">
+          <canvas id="hordeGen3EncCanvas"></canvas>
+          <div class="chart-tooltip" id="hordeGen3EncTooltip"></div>
+        </div>
+        <div class="chart-legend" id="hordeGen3EncLegend">
+          <span class="chart-leg-item"><span class="swatch" style="background:#64748b"></span>gen0_baseline</span>
+          <span class="chart-leg-item"><span class="swatch" style="background:#a855f7"></span>gen1_horde_lua</span>
+          <span class="chart-leg-item"><span class="swatch" style="background:#38bdf8"></span>gen2_horde_lua</span>
+          <span class="chart-leg-item"><span class="swatch" style="background:#22c55e"></span>gen3_horde_lua</span>
+        </div>
+        <div class="caveat-box hidden" id="hordeGen3Caveats"></div>
+      </div>
+
+      <!-- 6. Learned Economy & Shop RL -->
+      <div class="card" id="economyRlCard">
+        <div class="card-head">
+          <div>
+            <h2>Learned Economy &amp; Shop RL (economy_rl_report.json)</h2>
+            <div class="card-sub" id="economyRlSubtitle">Load economy_rl_report.json</div>
+          </div>
+          <div class="card-controls">
+            <button id="btnLoadEconomyRl" type="button" class="pill-btn" title="Fetch /artifacts/economy_rl_report.json">Quick: Load</button>
+          </div>
+        </div>
+        <div class="stage6-split">
+          <div>
+            <div class="stage6-sub-title" style="margin-top:0">Validation Progression (training_history)</div>
+            <div class="chart-box compact" id="economyChartWrap">
+              <canvas id="economyCurveCanvas"></canvas>
+              <div class="chart-tooltip" id="economyTooltip"></div>
+            </div>
+            <div class="chart-legend" id="economyLegend">
+              <span class="chart-leg-item"><span class="swatch" style="background:#22c55e"></span>val_return (L)</span>
+              <span class="chart-leg-item"><span class="swatch" style="background:#38bdf8"></span>train_return (L)</span>
+              <span class="chart-leg-item"><span class="swatch" style="background:#a855f7"></span>val_stages_cleared (R)</span>
+              <span class="chart-leg-item"><span class="swatch" style="background:#f59e0b"></span>heuristic baseline</span>
+              <span class="chart-leg-item"><span class="swatch" style="background:#94a3b8"></span>no_spend baseline</span>
+            </div>
+          </div>
+          <div>
+            <div class="stage6-sub-title" style="margin-top:0">3-Way Strategy Comparison (Unseen Eval Seeds)</div>
+            <div class="table-scroll">
+              <table class="data-tbl">
+                <thead>
+                  <tr>
+                    <th class="txt-left">Strategy</th>
+                    <th>Return</th>
+                    <th>Stages</th>
+                    <th>Deaths</th>
+                    <th>Combined</th>
+                    <th>Defects Rem</th>
+                    <th>Gold Spent</th>
+                    <th>Errors</th>
+                  </tr>
+                </thead>
+                <tbody id="economyEvalBody">
+                  <tr><td colspan="8" class="empty-tbl-cell">Waiting for economy_rl_report.json</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="stage6-sub-title">7-Action Purchase Distribution (trained_economy_lua)</div>
+            <div id="economyActionBars"></div>
+            <div class="caveat-box hidden" id="economyCaveats"></div>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <div>
@@ -2045,6 +2220,26 @@
               </div>
 
               <div class="lab-field">
+                <label for="labDirectorPolicy">AI Director Policy</label>
+                <select id="labDirectorPolicy"></select>
+              </div>
+
+              <div class="lab-field">
+                <label for="labMirrorPolicy">MirrorCopies Policy</label>
+                <select id="labMirrorPolicy"></select>
+              </div>
+
+              <div class="lab-field">
+                <label for="labGreevilPolicy">GreevilAI Policy</label>
+                <select id="labGreevilPolicy"></select>
+              </div>
+
+              <div class="lab-field">
+                <label for="labEconomyPolicy">Economy Policy</label>
+                <select id="labEconomyPolicy"></select>
+              </div>
+
+              <div class="lab-field">
                 <label for="labHeroStrategy">Hero Scripted Strategy</label>
                 <select id="labHeroStrategy"></select>
               </div>
@@ -2193,7 +2388,8 @@
     demo_stage4_scripted: "Stage 4 Release Campaign (Scripted Heroes)",
     demo_stage4_trained_heroes: "Stage 4 Release Campaign (Trained Heroes)",
     demo_stage5_full_campaign: "Stage 5 Full Act I-III Campaign (Economy + NPCs + Duels + Mirrors)",
-    demo_stage7_18hero_campaign: "Stage 7 Full Act I-III Campaign (18-Hero Gen-2 Showcase)"
+    demo_stage7_18hero_campaign: "Stage 7 Full Act I-III Campaign (18-Hero Gen-2 Showcase)",
+    demo_stage8_fullstack_all6_ai: "Stage 8 Full-Stack All-6-AI Release Campaign"
   };
 
   const BUNDLE_DEMO_ORDER = [
@@ -2202,7 +2398,29 @@
     "demo_stage4_scripted",
     "demo_stage4_trained_heroes",
     "demo_stage5_full_campaign",
-    "demo_stage7_18hero_campaign"
+    "demo_stage7_18hero_campaign",
+    "demo_stage8_fullstack_all6_ai"
+  ];
+
+  const HORDE_GEN3_POLICIES = [
+    { key: "gen0_baseline", label: "gen0_baseline", color: "#64748b" },
+    { key: "gen1_horde_lua", label: "gen1_horde_lua", color: "#a855f7" },
+    { key: "gen2_horde_lua", label: "gen2_horde_lua", color: "#38bdf8" },
+    { key: "gen3_horde_lua", label: "gen3_horde_lua", color: "#22c55e" }
+  ];
+
+  const HORDE_GEN3_ENCOUNTERS = [
+    "trolls", "forest", "bears", "mechanical", "wolf", "ghost", "stone", "winged", "meepo"
+  ];
+
+  const ECONOMY_ACTION_NAMES = [
+    "BUY_ITEM_COMPONENT",
+    "BUY_HEART",
+    "BUY_SNOWFLAKE",
+    "REMOVE_DEFECT",
+    "BUY_SCEPTER_OR_SHARD",
+    "ACCEPT_NPC_DEAL",
+    "FINISH_SAVE_GOLD"
   ];
 
   const GIFT_MODE_LABELS = {
@@ -2305,6 +2523,16 @@
     grvPoints: [],
     heroGen2: null,
     heroGen2Source: "",
+    // Stage 7 reports (Gen-3 HordeAI & Economy RL)
+    hordeGen3: null,
+    hordeGen3Source: "",
+    hg3Regime: "physics_perturbed",
+    hg3HoverIdx: -1,
+    hg3Groups: [],
+    economyRl: null,
+    economyRlSource: "",
+    econHoverIdx: -1,
+    econPoints: [],
     // Portable bundle & Interactive Lab state
     portableBundle: null,
     labOnline: false,
@@ -2442,11 +2670,15 @@
         drawDirectorCurve();
         drawMirrorCurve();
         drawGreevilCurve();
+        drawHordeGen3EncChart();
+        drawEconomyCurve();
       }
     });
   }
 
   function updatePresetButtons() {
+    const s8 = el("btnLoadDemoStage8");
+    if (s8) s8.classList.toggle("preset-active", state.activePreset === "stage8");
     const s7 = el("btnLoadDemoStage7");
     if (s7) s7.classList.toggle("preset-active", state.activePreset === "stage7");
     el("btnLoadDemoLua").classList.toggle("preset-active", state.activePreset === "lua");
@@ -2724,11 +2956,12 @@
     el("provSource").title = state.traceSource || "";
 
     setOutcomeBadge(summary.outcome || (frames.length ? "LOADED" : "EMPTY"));
+    renderAiStackRow(summary);
 
     // Summary key-value metrics (safe DOM creation, no raw innerHTML of JSON strings)
     const grid = el("summaryMetrics");
     grid.textContent = "";
-    const skipKeys = new Set(["stages", "outcome", "duration_s", "replay_hash", "gift_drafts"]);
+    const skipKeys = new Set(["stages", "outcome", "duration_s", "replay_hash", "gift_drafts", "ai_stack"]);
     const entries = Object.entries(summary).filter(([k]) => !skipKeys.has(k));
     if (entries.length === 0) {
       const kDiv = document.createElement("div");
@@ -2764,6 +2997,87 @@
         stagesWrap.appendChild(chip);
       }
     }
+  }
+
+  function renderAiStackRow(summary) {
+    const bar = el("aiStackBar");
+    const wrap = el("aiStackChips");
+    if (!bar || !wrap) return;
+    wrap.textContent = "";
+    const stack = summary && summary.ai_stack && typeof summary.ai_stack === "object" ? summary.ai_stack : null;
+    if (!stack) {
+      bar.classList.add("hidden");
+      return;
+    }
+    const specs = [
+      {
+        label: "Horde",
+        policy: stack.horde_policy,
+        loaded: stack.horde_policy_loaded,
+        decisions: stack.horde_decisions,
+        extra: null
+      },
+      {
+        label: "Heroes",
+        policy: stack.hero_policy,
+        loaded: stack.hero_policy_loaded,
+        decisions: stack.hero_decisions,
+        extra: stack.hero_casts !== undefined ? ("casts=" + fmtInt(stack.hero_casts) + ", orders=" + fmtInt(stack.hero_orders)) : null
+      },
+      {
+        label: "Director",
+        policy: stack.director_policy,
+        loaded: stack.director_policy_loaded,
+        decisions: stack.director_decisions,
+        extra: null
+      },
+      {
+        label: "Mirror",
+        policy: stack.mirror_policy,
+        loaded: stack.mirror_policy_loaded,
+        decisions: stack.mirror_decisions,
+        extra: null
+      },
+      {
+        label: "Greevil",
+        policy: stack.greevil_policy,
+        loaded: stack.greevil_policy_loaded,
+        decisions: stack.greevil_decisions,
+        extra: stack.greevil_latches !== undefined ? ("latches=" + fmtInt(stack.greevil_latches)) : null
+      },
+      {
+        label: "Economy",
+        policy: stack.economy_policy,
+        loaded: stack.economy_policy_loaded,
+        decisions: stack.economy_decisions,
+        extra: null
+      }
+    ];
+    for (const sp of specs) {
+      const chip = document.createElement("span");
+      const isLua = sp.loaded === true || String(sp.policy || "").toLowerCase().includes("lua");
+      chip.className = "ai-chip " + (isLua ? "loaded" : "baseline");
+      const kSpan = document.createElement("span");
+      kSpan.className = "ak";
+      kSpan.textContent = sp.label;
+      const vSpan = document.createElement("span");
+      vSpan.className = "av";
+      vSpan.textContent = sp.policy ? String(sp.policy) : (isLua ? "lua_policy" : "baseline");
+      const cSpan = document.createElement("span");
+      cSpan.className = "ac";
+      const decNum = numOrNull(sp.decisions);
+      cSpan.textContent = decNum !== null ? (fmtInt(decNum) + " dec") : "0 dec";
+      chip.append(kSpan, vSpan, cSpan);
+      const titleParts = [
+        sp.label + ": " + String(sp.policy || "—"),
+        "loaded=" + String(Boolean(sp.loaded)),
+        "decisions=" + (decNum !== null ? fmtInt(decNum) : "—")
+      ];
+      if (sp.extra) titleParts.push(sp.extra);
+      chip.title = titleParts.join(" · ");
+      wrap.appendChild(chip);
+    }
+    bar.classList.remove("hidden");
   }
 
   function currentFrame() {
@@ -3770,11 +4084,43 @@
     renderHeroGen2Card();
   }
 
+  function loadHordeGen3Object(raw, sourceLabel) {
+    if (!raw || typeof raw !== "object" || !raw.policies || !raw.policies.gen3_horde_lua) {
+      showMetricsError("Invalid HordeAI Gen-3 JSON (" + (sourceLabel || "file") + "): expected policies.gen3_horde_lua.");
+      return;
+    }
+    state.hordeGen3 = raw;
+    state.hordeGen3Source = sourceLabel || "horde_gen3_report.json";
+    state.hg3HoverIdx = -1;
+    renderHordeGen3Card();
+  }
+
+  function loadEconomyRlObject(raw, sourceLabel) {
+    if (!raw || typeof raw !== "object" || !raw.strategies || !raw.strategies.trained_economy_lua) {
+      showMetricsError("Invalid Economy RL JSON (" + (sourceLabel || "file") + "): expected strategies.trained_economy_lua.");
+      return;
+    }
+    state.economyRl = raw;
+    state.economyRlSource = sourceLabel || "economy_rl_report.json";
+    state.econHoverIdx = -1;
+    renderEconomyRlCard();
+  }
+
   function loadAutoDetectedJson(obj, sourceLabel) {
     if (obj && typeof obj === "object") {
       if (Array.isArray(obj.frames)) {
         loadTraceObject(obj, sourceLabel, null);
         setActiveTab("arena");
+        return;
+      }
+      if (obj.policies && typeof obj.policies === "object" && obj.policies.gen3_horde_lua) {
+        loadHordeGen3Object(obj, sourceLabel);
+        setActiveTab("metrics");
+        return;
+      }
+      if (obj.strategies && obj.strategies.trained_economy_lua && Array.isArray(obj.training_history)) {
+        loadEconomyRlObject(obj, sourceLabel);
+        setActiveTab("metrics");
         return;
       }
       if (obj.policies && typeof obj.policies === "object") {
@@ -3841,6 +4187,8 @@
       drawDirectorCurve();
       drawMirrorCurve();
       drawGreevilCurve();
+      drawHordeGen3EncChart();
+      drawEconomyCurve();
     }
   }
 
@@ -3889,6 +4237,13 @@
         for (const r of rows) {
           const v = numOrNull(s.get(r));
           if (v !== null) vals.push(v);
+        }
+      }
+      if (Array.isArray(cfg.hLines)) {
+        for (const hl of cfg.hLines) {
+          if ((hl.axis || "left") !== axis) continue;
+          const hv = numOrNull(hl && hl.value);
+          if (hv !== null) vals.push(hv);
         }
       }
       if (!vals.length) return { min: 0, max: 1 };
@@ -3962,6 +4317,34 @@
       c.restore();
     }
 
+    // Optional horizontal baseline reference lines
+    if (Array.isArray(cfg.hLines)) {
+      for (const hl of cfg.hLines) {
+        const hv = numOrNull(hl && hl.value);
+        if (hv === null) continue;
+        const yFn = (hl.axis === "right" && bR) ? yAtR : yAtL;
+        const py = yFn(hv);
+        if (py < padT - 2 || py > padT + ph + 2) continue;
+        c.save();
+        c.strokeStyle = hl.color || "rgba(148, 163, 184, 0.55)";
+        c.lineWidth = 1.25;
+        c.setLineDash(hl.dash || [5, 4]);
+        c.beginPath();
+        c.moveTo(padL, py);
+        c.lineTo(padL + pw, py);
+        c.stroke();
+        c.setLineDash([]);
+        if (hl.label) {
+          c.fillStyle = hl.color || "#cbd5e1";
+          c.font = "9.5px monospace";
+          c.textAlign = "left";
+          c.textBaseline = "bottom";
+          c.fillText(hl.label, padL + 4, py - 2);
+        }
+        c.restore();
+      }
+    }
+
     // Hover guide
     if (cfg.hoverIdx >= 0 && cfg.hoverIdx < rows.length) {
       const hx = xAt(xs[cfg.hoverIdx]);
@@ -3983,7 +4366,10 @@
       c.beginPath();
       for (let i = 0; i < rows.length; i++) {
         const v = numOrNull(s.get(rows[i]));
-        if (v === null) { started = false; continue; }
+        if (v === null) {
+          if (!s.connectNulls) started = false;
+          continue;
+        }
         const px = xAt(xs[i]);
         const py = yFn(v);
         if (!started) { c.moveTo(px, py); started = true; }
@@ -3991,6 +4377,16 @@
       }
       c.stroke();
       c.setLineDash([]);
+      if (s.showMarkers) {
+        c.fillStyle = s.color;
+        for (let i = 0; i < rows.length; i++) {
+          const v = numOrNull(s.get(rows[i]));
+          if (v === null) continue;
+          c.beginPath();
+          c.arc(xAt(xs[i]), yFn(v), 3.0, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
       if (cfg.hoverIdx >= 0 && cfg.hoverIdx < rows.length) {
         const hv = numOrNull(s.get(rows[cfg.hoverIdx]));
         if (hv !== null) {
@@ -4070,6 +4466,8 @@
     renderMirrorCard();
     renderGreevilCard();
     renderHeroGen2Card();
+    renderHordeGen3Card();
+    renderEconomyRlCard();
   }
 
   function drawDirectorCurve() {
@@ -4592,13 +4990,409 @@
     cav.classList.remove("hidden");
   }
 
+  function drawHordeGen3EncChart() {
+    const canvasEl = el("hordeGen3EncCanvas");
+    const wrapEl = el("hordeGen3EncWrap");
+    if (!canvasEl || !wrapEl) return;
+    const { c, w, h } = prepChartCanvas(canvasEl, wrapEl);
+    state.hg3Groups = [];
+
+    const report = state.hordeGen3;
+    if (!report || !report.policies || typeof report.policies !== "object") {
+      drawEmptyChartMessage(c, w, h, "No HordeAI Gen-3 Data", "Auto-loads from portable bundle or /artifacts/horde_gen3_report.json");
+      return;
+    }
+
+    const reg = state.hg3Regime === "nominal" ? "nominal" : "physics_perturbed";
+    const encList = (report.eval_design && Array.isArray(report.eval_design.encounters) && report.eval_design.encounters.length)
+      ? report.eval_design.encounters
+      : HORDE_GEN3_ENCOUNTERS;
+    const pols = HORDE_GEN3_POLICIES.filter((p) => report.policies[p.key] && report.policies[p.key][reg] && report.policies[p.key][reg].by_encounter);
+    if (!pols.length) {
+      drawEmptyChartMessage(c, w, h, "Per-Encounter Data Unavailable", "No by_encounter breakdown for " + reg);
+      return;
+    }
+
+    let minVal = 0.0;
+    let maxVal = 0.25;
+    for (const p of pols) {
+      const be = report.policies[p.key][reg].by_encounter || {};
+      for (const enc of encList) {
+        const m = be[enc] ? statMean(be[enc].tactical_score) : null;
+        if (m !== null) {
+          if (m < minVal) minVal = m;
+          if (m > maxVal) maxVal = m;
+        }
+      }
+    }
+    const yMin = minVal < 0 ? Math.floor(minVal * 10) / 10 - 0.05 : 0;
+    const yMax = Math.ceil(maxVal * 10) / 10 + 0.05;
+    const ySpan = Math.max(0.1, yMax - yMin);
+
+    const padL = 44, padR = 12, padT = 18, padB = 46;
+    const plotW = Math.max(60, w - padL - padR);
+    const plotH = Math.max(40, h - padT - padB);
+    const groupW = plotW / encList.length;
+    const innerW = groupW * 0.78;
+    const barGap = 2;
+    const barW = Math.max(3, (innerW - barGap * (pols.length - 1)) / pols.length);
+    const yAt = (v) => padT + plotH - ((v - yMin) / ySpan) * plotH;
+    const yZero = yAt(0);
+
+    c.save();
+    c.font = "10px monospace";
+    for (let i = 0; i <= 5; i++) {
+      const val = yMin + (i / 5) * ySpan;
+      const py = yAt(val);
+      c.strokeStyle = Math.abs(val) < 1e-6 ? "#334863" : "rgba(72, 101, 135, 0.22)";
+      c.beginPath();
+      c.moveTo(padL, py);
+      c.lineTo(padL + plotW, py);
+      c.stroke();
+      c.fillStyle = "#7f93ad";
+      c.textAlign = "right";
+      c.textBaseline = "middle";
+      c.fillText(val.toFixed(2), padL - 6, py);
+    }
+
+    for (let ei = 0; ei < encList.length; ei++) {
+      const enc = encList[ei];
+      const gx = padL + ei * groupW;
+      const startX = gx + (groupW - innerW) * 0.5;
+      if (ei === state.hg3HoverIdx) {
+        c.fillStyle = "rgba(56, 189, 248, 0.08)";
+        c.fillRect(gx + 1, padT, groupW - 2, plotH);
+      }
+      const items = [];
+      for (let pi = 0; pi < pols.length; pi++) {
+        const p = pols[pi];
+        const rec = report.policies[p.key][reg].by_encounter[enc];
+        const val = rec ? statMean(rec.tactical_score) : null;
+        const se = rec ? statSe(rec.tactical_score) : null;
+        items.push({ label: p.label, val, se });
+        if (val === null) continue;
+        const bx = startX + pi * (barW + barGap);
+        const by = yAt(val);
+        const top = Math.min(by, yZero);
+        const bh = Math.max(1.5, Math.abs(by - yZero));
+        c.fillStyle = p.color;
+        c.fillRect(bx, top, barW, bh);
+      }
+
+      c.save();
+      c.translate(gx + groupW * 0.5, padT + plotH + 7);
+      c.rotate(-0.28);
+      c.fillStyle = ei === state.hg3HoverIdx ? "#e0f2fe" : "#93a8c0";
+      c.font = "10px monospace";
+      c.textAlign = "right";
+      c.textBaseline = "top";
+      c.fillText(enc, 12, 0);
+      c.restore();
+
+      state.hg3Groups.push({
+        x0: gx,
+        x1: gx + groupW,
+        title: enc + " (" + (reg === "nominal" ? "0.2s nominal" : "0.8s stress") + ")",
+        items
+      });
+    }
+    c.restore();
+  }
+
+  function renderHordeGen3Card() {
+    const pill = el("pillHordeGen3");
+    const r = state.hordeGen3;
+    if (!r) {
+      pill.textContent = "horde-g3: —";
+      pill.classList.remove("ok");
+      if (state.activeTab === "metrics") drawHordeGen3EncChart();
+      return;
+    }
+    const pols = r.policies || {};
+    const pds = r.paired_deltas || {};
+    const tr = r.training || {};
+    const le = r.lua_export || {};
+    const np = le.numerical_parity || {};
+    const sp = le.step_sync_trajectory_parity || {};
+    const g3Stress = pols.gen3_horde_lua && pols.gen3_horde_lua.physics_perturbed && pols.gen3_horde_lua.physics_perturbed.summary;
+    const g3Tac = g3Stress ? statMean(g3Stress.tactical_score) : null;
+
+    pill.textContent = "horde-g3: " + (g3Tac !== null ? g3Tac.toFixed(3) : "ok");
+    pill.title = state.hordeGen3Source;
+    pill.classList.add("ok");
+
+    el("hordeGen3Subtitle").textContent =
+      "best@" + (tr.best_update ?? "—")
+      + " · " + fmtInt(tr.total_env_steps) + " env steps / " + fmtInt(tr.total_transitions) + " trans"
+      + " · export parity " + (np.passed ? "PASS" : "FAIL")
+      + " (argmax " + fmtPctFromFrac(np.argmax_agreement, 0)
+      + ", maxDiff=" + (numOrNull(np.max_abs_diff) !== null ? np.max_abs_diff.toExponential(1) : "—") + ")"
+      + " · step_sync " + (sp.exact_behavioral_parity ? "EXACT" : "DIFF")
+      + (r.eval_wall_time_s ? " · eval " + Number(r.eval_wall_time_s).toFixed(0) + "s" : "");
+
+    const tb = el("hordeGen3TableBody");
+    tb.textContent = "";
+    const regimes = [
+      ["nominal", "nominal (0.2s)"],
+      ["physics_perturbed", "physics_perturbed (0.8s)"]
+    ];
+    const deltaKeyByPolicy = {
+      gen1_horde_lua: "gen1_minus_baseline",
+      gen2_horde_lua: "gen2_minus_baseline",
+      gen3_horde_lua: "gen3_minus_baseline"
+    };
+    for (const pDef of HORDE_GEN3_POLICIES) {
+      const pObj = pols[pDef.key];
+      if (!pObj) continue;
+      for (const [rKey, rLabel] of regimes) {
+        const regObj = pObj[rKey];
+        const s = regObj && regObj.summary;
+        if (!s) continue;
+        const trEl = document.createElement("tr");
+        const isTopNom = pDef.key === "gen2_horde_lua" && rKey === "nominal";
+        const isTopStr = pDef.key === "gen3_horde_lua" && rKey === "physics_perturbed";
+        if (isTopStr || isTopNom) trEl.className = "row-highlight";
+        else trEl.className = rKey === "physics_perturbed" ? "row-stress" : "row-nominal";
+
+        const pLabel = pDef.label + (isTopStr ? " (#1 0.8s)" : (isTopNom ? " (#1 0.2s)" : ""));
+        trEl.appendChild(makeCell(pLabel, "txt-left"));
+        trEl.appendChild(makeCell(rLabel, "txt-left"));
+        trEl.appendChild(makeCell(fmtMeanSe(s.tactical_score, 4)));
+
+        const dk = deltaKeyByPolicy[pDef.key];
+        const dObj = dk && pds[dk] && pds[dk][rKey] && pds[dk][rKey].deltas && pds[dk][rKey].deltas.tactical_score;
+        if (!dk) {
+          trEl.appendChild(makeCell("base", "val-muted"));
+        } else {
+          const dm = statMean(dObj);
+          const dse = statSe(dObj);
+          const txt = dm !== null ? ((dm >= 0 ? "+" : "") + dm.toFixed(4) + (dse !== null ? " ± " + dse.toFixed(4) : "")) : "—";
+          trEl.appendChild(makeCell(txt, dm === null ? "val-muted" : (dm > 0.005 ? "val-good" : (dm < -0.005 ? "val-bad" : "val-muted"))));
+        }
+
+        trEl.appendChild(makeCell(fmtNum(statMean(s.encirclement_spread), 3)));
+        trEl.appendChild(makeCell(fmtNum(statMean(s.clump_rate), 3)));
+        trEl.appendChild(makeCell(fmtNum(statMean(s.role_fidelity), 3)));
+        trEl.appendChild(makeCell(fmtNum(statMean(s.hazard_exposure_rate), 3)));
+        const a8 = Array.isArray(s.action_distribution) && s.action_distribution.length > 8
+          ? numOrNull(s.action_distribution[8])
+          : null;
+        trEl.appendChild(makeCell(a8 !== null ? (a8 * 100).toFixed(1) + "%" : "—", a8 !== null && a8 > 0.6 ? "val-warn" : ""));
+        trEl.appendChild(makeCell(String(s.runtime_errors ?? 0), (s.runtime_errors || 0) === 0 ? "val-good" : "val-bad"));
+        tb.appendChild(trEl);
+      }
+    }
+
+    const cav = el("hordeGen3Caveats");
+    const g3bStress = pds.gen3_minus_baseline && pds.gen3_minus_baseline.physics_perturbed && pds.gen3_minus_baseline.physics_perturbed.deltas && pds.gen3_minus_baseline.physics_perturbed.deltas.tactical_score;
+    const g3bStrRatio = (statMean(g3bStress) !== null && statSe(g3bStress)) ? (statMean(g3bStress) / statSe(g3bStress)) : null;
+    const g3g2Nom = pds.gen3_minus_gen2 && pds.gen3_minus_gen2.nominal && pds.gen3_minus_gen2.nominal.deltas && pds.gen3_minus_gen2.nominal.deltas.tactical_score;
+    const g3Nom = pols.gen3_horde_lua && pols.gen3_horde_lua.nominal && pols.gen3_horde_lua.nominal.summary;
+    const g2Nom = pols.gen2_horde_lua && pols.gen2_horde_lua.nominal && pols.gen2_horde_lua.nominal.summary;
+    const g3A8Nom = g3Nom && Array.isArray(g3Nom.action_distribution) ? numOrNull(g3Nom.action_distribution[8]) : null;
+    const g3A8Str = g3Stress && Array.isArray(g3Stress.action_distribution) ? numOrNull(g3Stress.action_distribution[8]) : null;
+    const g2A8Nom = g2Nom && Array.isArray(g2Nom.action_distribution) ? numOrNull(g2Nom.action_distribution[8]) : null;
+    const hon = r.honest_comparison_notes || {};
+    const rankNom = Array.isArray(hon.overall_tactical_score_ranking_nominal) && hon.overall_tactical_score_ranking_nominal[0];
+    const rankStr = Array.isArray(hon.overall_tactical_score_ranking_physics_perturbed) && hon.overall_tactical_score_ranking_physics_perturbed[0];
+    const notes = [
+      "Honest trade-off: " + (rankStr ? String(rankStr[0]) + " ranks #1 in physics_perturbed (0.8s) (" + fmtNum(rankStr[1], 4) + ")" : "Gen-3 leads 0.8s") + ", Δ vs base = "
+      + (statMean(g3bStress) !== null ? "+" + statMean(g3bStress).toFixed(4) : "—")
+      + (g3bStrRatio !== null ? " (" + (g3bStrRatio >= 0 ? "+" : "") + g3bStrRatio.toFixed(2) + " SE)" : "")
+      + "; " + (rankNom ? String(rankNom[0]) + " ranks #1 in nominal (0.2s) (" + fmtNum(rankNom[1], 4) + ")" : "Gen-2 leads 0.2s") + ".",
+      "Gen-3 − Gen-2 nominal Δ = " + (statMean(g3g2Nom) !== null ? statMean(g3g2Nom).toFixed(4) + " ± " + fmtNum(statSe(g3g2Nom), 4) : "—")
+      + " (lower on all 9 encounters at 0.2s): Gen-3 leans heavily on A8 COORDINATED_HOLD_STRIKE ("
+      + fmtPctFromFrac(g3A8Nom, 1) + " nominal / " + fmtPctFromFrac(g3A8Str, 1) + " stress vs Gen-2 "
+      + fmtPctFromFrac(g2A8Nom, 1) + " nominal), trading fast-cadence responsiveness for stability under 0.8s latency."
+    ];
+    cav.textContent = notes.join(" ");
+    cav.classList.remove("hidden");
+
+    if (state.activeTab === "metrics") drawHordeGen3EncChart();
+  }
+
+  function drawEconomyCurve() {
+    const e = state.economyRl;
+    if (!e || !Array.isArray(e.training_history)) {
+      state.econPoints = drawStage6MultiChart({
+        canvasId: "economyCurveCanvas", wrapId: "economyChartWrap",
+        rows: [], emptyTitle: "No Economy RL Data", emptySub: "Auto-loads from portable bundle or /artifacts/economy_rl_report.json"
+      });
+      return;
+    }
+    const vb = e.val_baselines || {};
+    const hLines = [];
+    if (numOrNull(vb.heuristic_mean_return) !== null) {
+      hLines.push({ value: vb.heuristic_mean_return, color: "#f59e0b", dash: [5, 4], label: "heuristic " + Number(vb.heuristic_mean_return).toFixed(2) });
+    }
+    if (numOrNull(vb.no_spend_mean_return) !== null) {
+      hLines.push({ value: vb.no_spend_mean_return, color: "#94a3b8", dash: [3, 4], label: "no_spend " + Number(vb.no_spend_mean_return).toFixed(2) });
+    }
+    state.econPoints = drawStage6MultiChart({
+      canvasId: "economyCurveCanvas",
+      wrapId: "economyChartWrap",
+      rows: e.training_history,
+      getX: (r) => r.update,
+      xLabel: "update",
+      bestX: e.best_update,
+      bestLabel: "best",
+      hasRightAxis: true,
+      hoverIdx: state.econHoverIdx,
+      includeZero: true,
+      hLines,
+      series: [
+        { label: "val_return", axis: "left", color: "#22c55e", width: 2.3, connectNulls: true, showMarkers: true, get: (r) => r.val_return },
+        { label: "train_return", axis: "left", color: "#38bdf8", width: 1.7, get: (r) => r.train_return },
+        { label: "val_stages_cleared", axis: "right", color: "#a855f7", dash: [4, 3], connectNulls: true, showMarkers: true, get: (r) => r.val_stages_cleared }
+      ]
+    });
+  }
+
+  function renderEconomyRlCard() {
+    const pill = el("pillEconomyRl");
+    const e = state.economyRl;
+    if (!e) {
+      pill.textContent = "economy: —";
+      pill.classList.remove("ok");
+      if (state.activeTab === "metrics") drawEconomyCurve();
+      return;
+    }
+    const strats = e.strategies || {};
+    const trained = strats.trained_economy_lua || {};
+    const heur = strats.heuristic_driver || {};
+    const ep = e.export_parity || {};
+    const e2e = e.end_to_end_parity || {};
+    const retVal = numOrNull(trained.mean_campaign_return);
+
+    pill.textContent = "economy: " + (retVal !== null ? retVal.toFixed(3) : "ok");
+    pill.title = state.economyRlSource;
+    pill.classList.add("ok");
+
+    el("economyRlSubtitle").textContent =
+      (e.obs_dim ?? 18) + "D->" + (e.act_dim ?? 7) + "A"
+      + " · best@" + (e.best_update ?? "—")
+      + " · " + fmtInt(e.total_env_steps) + " steps"
+      + " · export " + (ep.passed ? "PASS" : "FAIL")
+      + " (" + fmtPctFromFrac(ep.argmax_match_rate, 0)
+      + ", maxDiff=" + (numOrNull(ep.max_abs_diff) !== null ? ep.max_abs_diff.toExponential(1) : "—") + ")"
+      + " · e2e " + (e2e.passed ? "PASS" : "FAIL (jitter)")
+      + (e.total_wall_s ? " · " + Number(e.total_wall_s).toFixed(0) + "s" : "");
+
+    const tb = el("economyEvalBody");
+    tb.textContent = "";
+    const stratOrder = [
+      ["no_spend_baseline", "no_spend_baseline"],
+      ["heuristic_driver", "heuristic_driver"],
+      ["trained_economy_lua", "trained_economy_lua"]
+    ];
+    for (const [sKey, sLabel] of stratOrder) {
+      const s = strats[sKey];
+      if (!s) continue;
+      const tr = document.createElement("tr");
+      if (sKey === "trained_economy_lua") tr.className = "row-highlight";
+      tr.appendChild(makeCell(sLabel, "txt-left"));
+      tr.appendChild(makeCell(fmtNum(s.mean_campaign_return, 3)));
+      tr.appendChild(makeCell(fmtNum(s.mean_stages_cleared, 2)));
+      tr.appendChild(makeCell(fmtNum(s.mean_hero_deaths, 2)));
+      tr.appendChild(makeCell(fmtNum(s.mean_combined_items, 2)));
+      tr.appendChild(makeCell(fmtNum(s.mean_defects_removed, 2)));
+      tr.appendChild(makeCell(fmtInt(s.mean_gold_spent)));
+      const errCnt = s.total_runtime_errors ?? s.runtime_errors ?? 0;
+      tr.appendChild(makeCell(String(errCnt), errCnt === 0 ? "val-good" : "val-bad"));
+      tb.appendChild(tr);
+    }
+
+    const pdH = e.paired_deltas && e.paired_deltas.trained_vs_heuristic;
+    if (pdH) {
+      const dtr = document.createElement("tr");
+      dtr.className = "row-delta";
+      dtr.appendChild(makeCell("Δ trained − heuristic", "txt-left"));
+      const fmtDelta = (v, d) => {
+        const n = statMean(v);
+        return n === null ? "—" : (n >= 0 ? "+" : "") + n.toFixed(d);
+      };
+      const dRet = statMean(pdH.campaign_return);
+      const dStg = statMean(pdH.stages_cleared);
+      const dDeath = statMean(pdH.hero_deaths);
+      const dComb = statMean(pdH.combined_items);
+      const dDef = (numOrNull(trained.mean_defects_removed) !== null && numOrNull(heur.mean_defects_removed) !== null)
+        ? (trained.mean_defects_removed - heur.mean_defects_removed)
+        : null;
+      const dGold = statMean(pdH.gold_spent);
+      dtr.appendChild(makeCell(fmtDelta(pdH.campaign_return, 3), dRet > 0 ? "val-good" : (dRet < 0 ? "val-bad" : "")));
+      dtr.appendChild(makeCell(fmtDelta(pdH.stages_cleared, 2), dStg < 0 ? "val-warn" : (dStg > 0 ? "val-good" : "")));
+      dtr.appendChild(makeCell(fmtDelta(pdH.hero_deaths, 2), dDeath < 0 ? "val-good" : (dDeath > 0 ? "val-bad" : "")));
+      dtr.appendChild(makeCell(fmtDelta(pdH.combined_items, 2), dComb > 0 ? "val-good" : ""));
+      dtr.appendChild(makeCell(dDef !== null ? (dDef >= 0 ? "+" : "") + dDef.toFixed(2) : "—", dDef !== null && dDef > 0 ? "val-good" : ""));
+      dtr.appendChild(makeCell(dGold !== null ? (dGold >= 0 ? "+" : "") + Math.round(dGold).toLocaleString() : "—"));
+      dtr.appendChild(makeCell("—", "val-muted"));
+      tb.appendChild(dtr);
+    }
+
+    const bars = el("economyActionBars");
+    bars.textContent = "";
+    const actNames = Array.isArray(e.action_names) && e.action_names.length ? e.action_names : ECONOMY_ACTION_NAMES;
+    const actDist = trained.action_distribution || {};
+    const totalActs = actNames.reduce((acc, k) => acc + (numOrNull(actDist[k]) || 0), 0);
+    const maxCnt = Math.max(1, ...actNames.map((k) => numOrNull(actDist[k]) || 0));
+    const actColors = ["#38bdf8", "#ef4444", "#a855f7", "#22c55e", "#f59e0b", "#14b8a6", "#64748b"];
+    for (let i = 0; i < actNames.length; i++) {
+      const aKey = actNames[i];
+      const cnt = numOrNull(actDist[aKey]) || 0;
+      const pct = totalActs > 0 ? (cnt / totalActs) * 100 : 0;
+      const row = document.createElement("div");
+      row.className = "econ-bar-row";
+      const lbl = document.createElement("span");
+      lbl.textContent = aKey;
+      lbl.style.color = "#b9cae0";
+      const trk = document.createElement("div");
+      trk.className = "mini-bar-track";
+      const fl = document.createElement("div");
+      fl.className = "mini-bar-fill";
+      fl.style.width = ((cnt / maxCnt) * 100).toFixed(1) + "%";
+      fl.style.background = actColors[i % actColors.length];
+      trk.appendChild(fl);
+      const val = document.createElement("span");
+      val.style.textAlign = "right";
+      val.style.color = "#e0f2fe";
+      val.textContent = fmtInt(cnt) + " (" + pct.toFixed(1) + "%)";
+      row.append(lbl, trk, val);
+      bars.appendChild(row);
+    }
+
+    const cav = el("economyCaveats");
+    const mismatches = Array.isArray(e2e.per_seed)
+      ? e2e.per_seed.filter((ps) => ps && (Math.abs(ps.return_diff || 0) > 1e-6 || (ps.gold_spent_diff || 0) !== 0))
+      : [];
+    const totalSeeds = Array.isArray(e2e.seeds_checked) ? e2e.seeds_checked.length : 16;
+    const mismatchTxt = mismatches.length
+      ? mismatches.map((m) => "seed " + m.seed + " (Δret=" + fmtNum(m.return_diff, 2) + ", Δgold=" + m.gold_spent_diff + ", Δstg=" + m.stages_cleared_diff + ", Δdeath=" + m.hero_deaths_diff + ")").join(", ")
+      : ("max_return_diff=" + fmtNum(e2e.max_return_diff, 3));
+    cav.textContent =
+      "Honest trade-off: heuristic_driver clears " + fmtNum(heur.mean_stages_cleared, 2)
+      + " stages (boss " + fmtPctFromFrac(heur.mean_boss_clear_rate, 1) + ") vs trained_economy_lua "
+      + fmtNum(trained.mean_stages_cleared, 2) + " stages (boss " + fmtPctFromFrac(trained.mean_boss_clear_rate, 1)
+      + "), while trained_economy_lua improves campaign_return (" + fmtNum(trained.mean_campaign_return, 3) + " vs " + fmtNum(heur.mean_campaign_return, 3)
+      + "), combined_items (" + fmtNum(trained.mean_combined_items, 2) + " vs " + fmtNum(heur.mean_combined_items, 2)
+      + "), defects_removed (" + fmtNum(trained.mean_defects_removed, 2) + " vs " + fmtNum(heur.mean_defects_removed, 2)
+      + "), and hero_deaths (" + fmtNum(trained.mean_hero_deaths, 2) + " vs " + fmtNum(heur.mean_hero_deaths, 2)
+      + "). Note: heuristic_driver runs legacy rule logic (0 discrete RL head counts). "
+      + "Py/Lua end-to-end parity: " + (totalSeeds - mismatches.length) + "/" + totalSeeds
+      + " exact — " + mismatchTxt + " (stone.lua seed-6809 combat jitter; passed=" + String(Boolean(e2e.passed)) + ").";
+    cav.classList.remove("hidden");
+
+    if (state.activeTab === "metrics") drawEconomyCurve();
+  }
+
   async function tryAutoLoadStage6FromServer() {
     if (!isHttpOrigin() || state.portableBundle) return;
     const specs = [
       ["director_training_metrics.json", loadDirectorObject, () => state.director],
       ["mirror_imitation_report.json", loadMirrorObject, () => state.mirror],
       ["greevil_training_metrics.json", loadGreevilObject, () => state.greevil],
-      ["hero_gen2_unseen_eval.json", loadHeroGen2Object, () => state.heroGen2]
+      ["hero_gen2_unseen_eval.json", loadHeroGen2Object, () => state.heroGen2],
+      ["horde_gen3_report.json", loadHordeGen3Object, () => state.hordeGen3],
+      ["economy_rl_report.json", loadEconomyRlObject, () => state.economyRl]
     ];
     for (const [fn, loader, getter] of specs) {
       if (getter()) continue;
@@ -5761,6 +6555,14 @@
     if (hg2Data && typeof hg2Data === "object") {
       loadHeroGen2Object(hg2Data, "portable bundle: hero_gen2_unseen_eval.json");
     }
+    const hg3Data = getBundleMetric("horde_gen3_report");
+    if (hg3Data && typeof hg3Data === "object") {
+      loadHordeGen3Object(hg3Data, "portable bundle: horde_gen3_report.json");
+    }
+    const econData = getBundleMetric("economy_rl_report");
+    if (econData && typeof econData === "object") {
+      loadEconomyRlObject(econData, "portable bundle: economy_rl_report.json");
+    }
 
     const tracesObj = (bundle.traces && typeof bundle.traces === "object") ? bundle.traces : null;
     const btnWrap = el("bundledDemosButtons");
@@ -5798,6 +6600,7 @@
       el("bundledDemosBar").classList.remove("hidden");
       // Prefer richest demo trace on initial open without auto-playing.
       const preferredOrder = [
+        "demo_stage8_fullstack_all6_ai",
         "demo_stage7_18hero_campaign",
         "demo_stage5_full_campaign",
         "demo_stage4_trained_heroes",
@@ -5856,6 +6659,22 @@
     updateCustomHeroCount();
   }
 
+  function populatePolicySelect(selEl, entries, fallbackEntries) {
+    if (!selEl) return;
+    const prev = selEl.value;
+    selEl.textContent = "";
+    const list = (Array.isArray(entries) && entries.length) ? entries : (fallbackEntries || []);
+    for (const p of list) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.label + (p.path ? (" (" + p.path + ")") : "");
+      selEl.appendChild(opt);
+    }
+    if (prev && Array.from(selEl.options).some((o) => o.value === prev)) {
+      selEl.value = prev;
+    }
+  }
+
   function populateLabCatalog(cat) {
     state.labCatalog = cat;
     state.labOnline = true;
@@ -5864,8 +6683,12 @@
     el("labOnlineText").textContent =
       "Connected to lab_server.py · " +
       ((cat.scenarios && cat.scenarios.length) || 0) + " scenarios · " +
-      ((cat.horde_policies && cat.horde_policies.length) || 0) + " Horde policies · " +
-      ((cat.hero_policies && cat.hero_policies.length) || 0) + " Hero policies";
+      ((cat.horde_policies && cat.horde_policies.length) || 0) + " Horde · " +
+      ((cat.hero_policies && cat.hero_policies.length) || 0) + " Hero · " +
+      ((cat.director_policies && cat.director_policies.length) || 0) + " Dir · " +
+      ((cat.mirror_policies && cat.mirror_policies.length) || 0) + " Mirror · " +
+      ((cat.greevil_policies && cat.greevil_policies.length) || 0) + " Greevil · " +
+      ((cat.economy_policies && cat.economy_policies.length) || 0) + " Econ policies";
 
     // Scenarios grouped by encounters & bosses
     const scenSel = el("labScenario");
@@ -5911,29 +6734,26 @@
     }
     if (prevGm && Array.from(gmSel.options).some((o) => o.value === prevGm)) gmSel.value = prevGm;
 
-    // Horde AI policies
-    const hpSel = el("labHordePolicy");
-    const prevHp = hpSel.value;
-    hpSel.textContent = "";
-    for (const p of (Array.isArray(cat.horde_policies) ? cat.horde_policies : [])) {
-      const opt = document.createElement("option");
-      opt.value = p.id;
-      opt.textContent = p.label + (p.path ? (" (" + p.path + ")") : "");
-      hpSel.appendChild(opt);
-    }
-    if (prevHp && Array.from(hpSel.options).some((o) => o.value === prevHp)) hpSel.value = prevHp;
-
-    // Hero AI policies
-    const hrSel = el("labHeroPolicy");
-    const prevHr = hrSel.value;
-    hrSel.textContent = "";
-    for (const p of (Array.isArray(cat.hero_policies) ? cat.hero_policies : [])) {
-      const opt = document.createElement("option");
-      opt.value = p.id;
-      opt.textContent = p.label + (p.path ? (" (" + p.path + ")") : "");
-      hrSel.appendChild(opt);
-    }
-    if (prevHr && Array.from(hrSel.options).some((o) => o.value === prevHr)) hrSel.value = prevHr;
+    // All 6 AI policy dropdowns (including HordeAI Gen-3 automatically from /api/catalog)
+    populatePolicySelect(el("labHordePolicy"), cat.horde_policies, [
+      { id: "baseline", label: "Baseline HordeAI (Gen-0)", path: "" }
+    ]);
+    populatePolicySelect(el("labHeroPolicy"), cat.hero_policies, [
+      { id: "scripted", label: "Scripted HeroBots", path: "" }
+    ]);
+    populatePolicySelect(el("labDirectorPolicy"), cat.director_policies, [
+      { id: "baseline", label: "Baseline AI Director", path: "" }
+    ]);
+    populatePolicySelect(el("labMirrorPolicy"), cat.mirror_policies, [
+      { id: "baseline", label: "Baseline MirrorCopies", path: "" }
+    ]);
+    populatePolicySelect(el("labGreevilPolicy"), cat.greevil_policies, [
+      { id: "baseline", label: "Baseline GreevilAI", path: "" }
+    ]);
+    populatePolicySelect(el("labEconomyPolicy"), cat.economy_policies, [
+      { id: "heuristic", label: "Heuristic RestEconomy Driver", path: "" },
+      { id: "no_spend", label: "No-Spend Baseline", path: "" }
+    ]);
 
     // Hero strategies
     const stSel = el("labHeroStrategy");
@@ -6081,6 +6901,10 @@
       gift_mode: el("labGiftMode").value,
       horde_policy: el("labHordePolicy").value,
       hero_policy: el("labHeroPolicy").value,
+      director_policy: el("labDirectorPolicy").value || "baseline",
+      mirror_policy: el("labMirrorPolicy").value || "baseline",
+      greevil_policy: el("labGreevilPolicy").value || "baseline",
+      economy_policy: el("labEconomyPolicy").value || "heuristic",
       hero_strategy: el("labHeroStrategy").value,
       seed: parseInt(el("labSeed").value, 10),
       order_cadence: parseFloat(el("labOrderCadence").value),
@@ -6192,6 +7016,15 @@
     ev.target.value = "";
   });
 
+  el("btnLoadDemoStage8").addEventListener("click", () => {
+    fetchJsonArtifact(
+      "/artifacts/demo_stage8_fullstack_all6_ai.json",
+      (data, url) => loadTraceObject(data, url, "stage8"),
+      showError,
+      "'Load Trace JSON'"
+    );
+  });
+
   el("btnLoadDemoStage7").addEventListener("click", () => {
     fetchJsonArtifact(
       "/artifacts/demo_stage7_18hero_campaign.json",
@@ -6256,6 +7089,8 @@
     fetchJsonArtifact("/artifacts/mirror_imitation_report.json", loadMirrorObject, showMetricsError, "'Load Stage 6/7 JSON'");
     fetchJsonArtifact("/artifacts/greevil_training_metrics.json", loadGreevilObject, showMetricsError, "'Load Stage 6/7 JSON'");
     fetchJsonArtifact("/artifacts/hero_gen2_unseen_eval.json", loadHeroGen2Object, showMetricsError, "'Load Stage 6/7 JSON'");
+    fetchJsonArtifact("/artifacts/horde_gen3_report.json", loadHordeGen3Object, showMetricsError, "'Load Stage 6/7 JSON'");
+    fetchJsonArtifact("/artifacts/economy_rl_report.json", loadEconomyRlObject, showMetricsError, "'Load Stage 6/7 JSON'");
   });
   el("btnLoadDirector").addEventListener("click", () => {
     fetchJsonArtifact("/artifacts/director_training_metrics.json", loadDirectorObject, showMetricsError, "'Load Stage 6/7 JSON'");
@@ -6269,10 +7104,57 @@
   el("btnLoadHeroGen2").addEventListener("click", () => {
     fetchJsonArtifact("/artifacts/hero_gen2_unseen_eval.json", loadHeroGen2Object, showMetricsError, "'Load Stage 6/7 JSON'");
   });
+  el("btnLoadHordeGen3").addEventListener("click", () => {
+    fetchJsonArtifact("/artifacts/horde_gen3_report.json", loadHordeGen3Object, showMetricsError, "'Load Stage 6/7 JSON'");
+  });
+  el("btnLoadEconomyRl").addEventListener("click", () => {
+    fetchJsonArtifact("/artifacts/economy_rl_report.json", loadEconomyRlObject, showMetricsError, "'Load Stage 6/7 JSON'");
+  });
+  el("hordeGen3RegimeSelect").addEventListener("change", (ev) => {
+    state.hg3Regime = ev.target.value === "nominal" ? "nominal" : "physics_perturbed";
+    state.hg3HoverIdx = -1;
+    drawHordeGen3EncChart();
+  });
 
   bindStage6Hover("directorCurveCanvas", "directorTooltip", () => state.dirPoints, () => state.dirHoverIdx, (v) => { state.dirHoverIdx = v; }, drawDirectorCurve, "update");
   bindStage6Hover("mirrorCurveCanvas", "mirrorTooltip", () => state.mirPoints, () => state.mirHoverIdx, (v) => { state.mirHoverIdx = v; }, drawMirrorCurve, "epoch");
   bindStage6Hover("greevilCurveCanvas", "greevilTooltip", () => state.grvPoints, () => state.grvHoverIdx, (v) => { state.grvHoverIdx = v; }, drawGreevilCurve, "update");
+  bindStage6Hover("economyCurveCanvas", "economyTooltip", () => state.econPoints, () => state.econHoverIdx, (v) => { state.econHoverIdx = v; }, drawEconomyCurve, "update");
+
+  el("hordeGen3EncCanvas").addEventListener("mousemove", (ev) => {
+    if (!state.hg3Groups.length) return;
+    const rect = ev.target.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const idx = state.hg3Groups.findIndex((g) => mx >= g.x0 && mx <= g.x1);
+    const tip = el("hordeGen3EncTooltip");
+    if (idx >= 0) {
+      if (state.hg3HoverIdx !== idx) {
+        state.hg3HoverIdx = idx;
+        drawHordeGen3EncChart();
+      }
+      const g = state.hg3Groups[idx];
+      const lines = [g.title];
+      for (const it of g.items) {
+        lines.push(it.label + ": " + fmtNum(it.val, 4) + (it.se !== null ? " ± " + it.se.toFixed(4) : ""));
+      }
+      tip.textContent = lines.join("\n");
+      tip.style.display = "block";
+      tip.style.left = Math.min(rect.width - 210, Math.max(8, mx + 12)) + "px";
+      tip.style.top = Math.min(rect.height - 96, Math.max(8, my - 10)) + "px";
+    } else if (state.hg3HoverIdx !== -1) {
+      state.hg3HoverIdx = -1;
+      tip.style.display = "none";
+      drawHordeGen3EncChart();
+    }
+  });
+  el("hordeGen3EncCanvas").addEventListener("mouseleave", () => {
+    el("hordeGen3EncTooltip").style.display = "none";
+    if (state.hg3HoverIdx !== -1) {
+      state.hg3HoverIdx = -1;
+      drawHordeGen3EncChart();
+    }
+  });
 
   el("tgLcAutoY").addEventListener("change", drawLearningCurve);
   el("tgHeroLcAutoY").addEventListener("change", drawHeroLearningCurve);
@@ -6574,6 +7456,12 @@
     new ResizeObserver(() => {
       if (state.activeTab === "metrics") drawGreevilCurve();
     }).observe(el("greevilChartWrap"));
+    new ResizeObserver(() => {
+      if (state.activeTab === "metrics") drawHordeGen3EncChart();
+    }).observe(el("hordeGen3EncWrap"));
+    new ResizeObserver(() => {
+      if (state.activeTab === "metrics") drawEconomyCurve();
+    }).observe(el("economyChartWrap"));
   }
   window.addEventListener("resize", () => {
     if (state.activeTab === "arena") {
@@ -6585,6 +7473,8 @@
       drawDirectorCurve();
       drawMirrorCurve();
       drawGreevilCurve();
+      drawHordeGen3EncChart();
+      drawEconomyCurve();
     }
   });
 

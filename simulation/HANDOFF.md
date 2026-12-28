@@ -12,7 +12,7 @@
 - **Main Game Files Modified:** **NONE** (`files-mentioned-by-the-user-dota/`, `tools/`, `handoff/`, `main`, `dev/r7-trunk`, `dev/r7-pkg8-l3fixes` are 100% untouched).
 - **4-Tier Verification Status:**
   - `L1_STATIC`: **PASS** (`0 FAIL / 1 pre-existing WARN / 12 PASS` — main addon untouched)
-  - `L2_MOCK_LUA`: **PASS** (`96/96` main suite + **15/15** `test_sim_lab.py` strict black-box QA suite)
+  - `L2_MOCK_LUA`: **PASS** (`96/96` main suite + **16/16** `test_sim_lab.py` strict black-box QA suite)
   - `L3_ENGINE_TECH`: **NOT RUN** (by design; no Source 2 / Codex / Steam / Dota 2 launch)
   - `L4_AUTHOR_PLAYTEST`: **NOT RUN** (owner playtest only after future approved integration)
 
@@ -96,12 +96,31 @@
   - Built `simulation/lua/bench_policy_inference.lua` -> `policy_inference_benchmark.json` (JIT-ON: `5.95–13.70 µs/call`, `0.56 ms` / `1.69%` of 33.33 ms tick combined) and `policy_inference_benchmark_nojit.json` (conservative interpreter `--no-jit`: `101.85–228.80 µs/call`, **`0.00 B/call` GC**, `< 5%` tick budget with 4–6 enemy/tick stagger).
   - Published read-only integration spec in [`simulation/docs/SOURCE2_TRANSFER_BLUEPRINT.md`](docs/SOURCE2_TRANSFER_BLUEPRINT.md) (zero main-game edits; requires owner approval + L3/L4 gates).
 
+### Stage 8 — Cross-Episode Determinism, All-6-AI Full-Stack Campaign, Gen-3 55-D 18-Hero Identity MAPPO & Interactive Lab All-6-AI Controls
+- **Track 8A (Runtime Determinism, Continuity Diagnosis & Full-Stack All-6-AI Runner/Lab):**
+  - Fixed cross-episode `wc_runtime:reset()` determinism leak on `meepo` (`seed=6703`, `v4_control_burst`): resolved `s2_adapter.lua` double-normalized seed drift (`+1`/reset) and wrapped `winter/chen.lua:290-306` `pairs(m.flock)` with deterministic `entindex()` ordering (`FRESH == WARM == CROSS_ENC_WARM == cadbefbdbc207f73`, `diff = 0`).
+  - Diagnosed `v3_magic_summon` seed-14 softlock (3-part hero-bridge corner-lock + Lich `wc_orbit` cancel) and logged **Findings 3 & 4** (`winter/chen.lua` `pairs(m.flock)`, `winter/evacuation.lua` `Evac.setHooks` `nil` skip) in [`simulation/docs/CONFIRMED_GAME_FINDINGS.md`](docs/CONFIRMED_GAME_FINDINGS.md).
+  - Wired ALL 6 pure-Lua ML systems (`HordeAI Gen-3`, `Allied Heroes Gen-2/3`, `AI Director v2`, `MirrorCopies v2`, `GreevilAI v2`, `Economy RL v1`) into `sim_runner.lua` and `lab_server.py` (with strict allowlist validation) and recorded a **Full-Stack All-6-AI Act I–III `VICTORY`** in [`simulation/artifacts/demo_stage8_fullstack_all6_ai.json`](artifacts/demo_stage8_fullstack_all6_ai.json) (`seed=13`, `v2_core`, `776.70s`, `314` kills, `12` gift drafts, `0` wipes, **`0` runtime errors**, **`0` ghost `h_-1`**, zero Python runtime calls: `Horde=10,917`, `Heroes=15,189`, `Director=153`, `Mirror=136`, `Greevil=13,067`, `Economy=155` decisions).
+- **Track 8B (Hero-Bridge Continuity Fix & Gen-3 55-D 18-Hero Identity-Aware Allied Hero MAPPO):**
+  - Fixed all 3 `v3_magic_summon` seed-14 bugs in `hero_policy_bridge.lua` (Lich `wc_jump`/`wc_exit` orbit escape, `PEEL_LOW_ALLY` melee threat intercept, `EVADE_HAZARD` corner-sprint guard): `v3_magic_summon` seed-14 full campaign now clears **`VICTORY (release_campaign_cleared)`** in `944.3s` (`188` kills, `0` runtime errors, up from `54.7s` softlock!).
+  - Added backwards-compatible `OBS_DIM_V3 = 55` lossless 18-hero unique one-hot identity (`obs[1..7]` + `obs[45..55]`), preserving 100% compatibility with `44-D` Gen-1/Gen-2 policies (`obs55_py_vs_lua_max_abs_diff = 0.0` across all 18/18 heroes).
+  - Trained `train_heroes_gen3.py` (`55->96->96->10` masked + `Draft 12->32->1`, `70` updates, `20,160` steps) -> zero-dependency [`simulation/lua/exported_hero_policy_gen3.lua`](lua/exported_hero_policy_gen3.lua) (`actor_diff=1.42e-6`, `draft_diff=4.55e-8`, `200/200`, `sandbox_ok=true`, exact `0.0` `step_sync` parity on `v3/trolls`, `v4/enigma`, `v5/razor`, `v1/meepo`).
+  - **240-Episode Disjoint 12×5 Unseen Eval (`simulation/artifacts/hero_gen3_report.json`, seeds `6900..6911`, ALL 12 scenarios incl. `enigma` & `razor`, ALL 5 presets, `0` runtime errors across all 240 episodes):**
+    - **`mixed_2gen3_2scripted` vs `scripted_heroes`:** **`mean_reward = 0.10036 ± 0.00755` vs `0.06129 ± 0.00719` (`Δ = +0.03907 ± 0.00701, t = +5.58`!)**, `win = 36.7%` vs `31.7%`, `kills = 25.45` vs `24.27`.
+    - **`gen2_heroes_lua` (44-D, post-bridge-fix):** `mean_reward = 0.08159 ± 0.00784` (`+0.0203` vs scripted!), **`win = 41.7%`** (`+10.0%` vs scripted `31.7%`!), `casts = 45.53`, `haz = 0.114`.
+    - **`gen3_heroes_lua` (55-D):** **highest kills (`27.48`, `+3.22` vs scripted, `+1.37` vs Gen-2)**, `win = 38.3%` (`+6.7%` vs scripted), `casts = 43.58` (`+8.43, t = +4.08`), `mean_reward = 0.07109 ± 0.01045` (`+0.0098, t = +1.06` vs scripted; *honest caveat:* trails `gen2` `-0.0105, t = -1.64` with higher `haz = 0.168` vs `0.114` due to shorter `20k`-step budget on larger `96×96` net and `47.2%` `A7 PEEL_LOW_ALLY`).
+- **Track 8C (Viewer Interactive Lab All-6-AI Controls, Stage 7 Cards & Portable ZIP):**
+  - Upgraded `simulation/viewer/index.html` (`0` `innerHTML`, `0` external URLs, Node DOM+Canvas smoke PASS) with Interactive Lab dropdowns for ALL 6 AI systems, Arena View `Demo: All-6-AI Full Stack` + 6 `ai_stack` chips, and 2 new Stage 7 Canvas dashboards (`Gen-3 All-9 HordeAI` + `Economy & Shop RL`).
+  - Rebuilt [`simulation/dist/winter_coop_viewer_portable.zip`](dist/winter_coop_viewer_portable.zip) (`2.04 MB`, `portable_data.js = 11.94 MB < 12 MB`, **7 bundled traces** with Stage 1–4 strictly unsubsampled + **10 metrics JSONs** offline!).
+
 ---
 
 ## 3. Artifact & Model Registry
 
 | Artifact | Purpose / Generation |
 | :--- | :--- |
+| `simulation/lua/exported_hero_policy_gen3.lua` / `artifacts/generations/heroes_gen3_18hero_id_best.pt` / `artifacts/hero_gen3_report.json` | Stage 8B Gen-3 `55-D` 18-Hero Identity Allied Heroes (`55->96->96->10`, 240-ep 12×5 unseen eval: `mixed Δrew=+0.0391, t=+5.58`; highest kills `27.48`, `0` errors) |
+| `simulation/artifacts/demo_stage8_fullstack_all6_ai.json` | Stage 8A Full-Stack All-6-ML-Policies Act I–III Release Campaign Victory trace (zero Python calls, all 6 ML systems active, `314` kills, `0` errors) |
 | `simulation/lua/exported_horde_policy_gen3.lua` / `artifacts/generations/horde_gen3_all9_best.pt` / `artifacts/horde_gen3_report.json` | Stage 7B Gen-3 `HordeAI` across **all 9 encounters + 18-hero AoEs** (`#1` in `0.8s` live-cadence stress `0.4005`, `+2.97 SE` vs baseline; exact `0.0` `step_sync` parity) |
 | `simulation/lua/exported_economy_policy.lua` / `artifacts/economy_policy_checkpoint.pt` / `artifacts/economy_rl_report.json` | Stage 7C Contextual Shop/Item/Snowflake/NPC RL (`18->48->48->7` masked; `+1.571` vs heuristic `+1.050` / no-spend `+0.494`, all 7 actions active) |
 | `simulation/docs/SOURCE2_TRANSFER_BLUEPRINT.md` / `artifacts/policy_inference_benchmark{,_nojit}.json` | Stage 7D / Stage H Owner-Gated Source 2 transfer spec + JIT-ON & `--no-jit` CPU/GC frame-budget benchmarks (`0.00 B/call` GC) |
@@ -116,18 +135,17 @@
 | `simulation/artifacts/generations/horde_gen2_coevo.pt` / `exported_horde_gen2.lua` | Gen-2 Co-Evolved `HordeAI` across 4 encounters + hero AoEs + Gen-1 Lua heroes |
 | `simulation/artifacts/hero_training_metrics.json` & `coevolution_report.json` | Full Stage 4 training curves, unseen cross-generation matchups (`mean ± SE`), and multi-seed `step_sync` hashes |
 | `simulation/artifacts/demo_stage4_{scripted,trained_heroes}.json` | Paired seed-7 release-campaign traces (`v2_core`, `draft`, Gen-2 HordeAI) |
-| `simulation/dist/winter_coop_viewer_portable.zip` | Portable zero-dependency offline browser viewer bundle for author's PC (`1.56 MiB`, 6 demo traces incl. Stage 5 & Stage 7 18-hero full campaigns + 8 metrics JSONs) |
+| `simulation/dist/winter_coop_viewer_portable.zip` | Portable zero-dependency offline browser viewer bundle for author's PC (`2.04 MB`, 7 demo traces incl. Stage 5, Stage 7 18-hero & Stage 8 All-6-AI full campaigns + 10 metrics JSONs) |
 | `simulation/artifacts/horde_policy_checkpoint_best.pt` / `horde_policy_nodr_best.pt` | Stage 3 DR & NoDR checkpoints (`evaluation_report.json`, `demo_run_trace.json`, `demo_baseline_trace.json`) |
 
 ---
 
-## 4. Exact Continuation Plan (Stage 8 Next)
+## 4. Exact Continuation Plan (Stage 9 / Owner Return)
 
-1. **Runtime Determinism Hardening (`wc_runtime:reset()` + `v3_magic_summon` continuity audit):**
-   - Isolate and fix the cross-episode state leak in `wc_runtime:reset()` discovered on `meepo` + `v4_control_burst` during Track 7B.
-   - Diagnose the `v3_magic_summon` seed-14 softlock/timeout observed during Track 7A showcase sweeps (log confirmed main-game finding if upstream, or fix sim adapter if local).
-2. **Gen-3 18-Hero Allied Policy (Per-Hero Embeddings + Economy Policy Co-Execution):**
-   - Expand `HeroActor` with explicit 18-hero identity features (solving the Stage 6B 7-archetype basis collision) and train a longer multi-scenario curriculum (150–250 updates) paired with `exported_economy_policy.lua` and `exported_horde_policy_gen3.lua`.
-   - Wire `exported_economy_policy.lua` as a selectable option in `sim_runner.lua` & `lab_server.py` (alongside `horde_gen3`), and surface `horde_gen3_report.json` + `economy_rl_report.json` in `viewer/index.html`.
-3. **Owner-Gated Pilot Prep (Awaiting Owner Return):**
-   - Ready for owner inspection of `winter_coop_viewer_portable.zip` and review of `SOURCE2_TRANSFER_BLUEPRINT.md` before any L3/L4 pilot integration of `AI Director v2` or `MirrorCopies v2` into Winter Coop.
+1. **Ready for Owner Review & Playtest Package Inspection:**
+   - Unzip [`simulation/dist/winter_coop_viewer_portable.zip`](dist/winter_coop_viewer_portable.zip) (`2.04 MB`, offline zero-CORS) on author's laptop to inspect all 7 traces (incl. Stage 8 Full-Stack All-6-AI Act I–III Victory) and all 10 ML training/evaluation dashboards.
+   - Review [`simulation/docs/SOURCE2_TRANSFER_BLUEPRINT.md`](docs/SOURCE2_TRANSFER_BLUEPRINT.md) and [`simulation/docs/CONFIRMED_GAME_FINDINGS.md`](docs/CONFIRMED_GAME_FINDINGS.md) before approving any L3 Workshop Tools pilot (`AI Director v2` recommended first, then `MirrorCopies v2`, `GreevilAI v2`, `HordeAI Gen-2/3`, `Allied Bots`).
+2. **Next Autonomous Research Tracks (if continuing further):**
+   - Extended Gen-3 55-D Allied Hero curriculum (`150+` updates with stronger hazard-avoidance shaping) so 4-bot 55-D Gen-3 surpasses post-fix 44-D Gen-2 (`41.7%` win rate) on all 12×5 scenarios.
+   - BossAI hybrid tactical exploration (learning non-script-breaking positioning/target selection while strictly preserving telegraphs & counterplay) and Pudge Junior Utility AI weight/policy optimization.
+   - Multi-preset full-campaign continuity stress sweep (all 5 presets × 5 seeds = 25 full Act I–III runs) hunting any remaining main-game softlocks or economy anomalies.
