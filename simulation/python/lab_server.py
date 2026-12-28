@@ -152,13 +152,19 @@ def _human_policy_label(stem: str) -> str:
         "exported_horde_policy": "HordeAI Gen-1 (exported_horde_policy)",
         "exported_horde_policy_gen2": "HordeAI Gen-2 (exported_horde_policy_gen2)",
         "exported_horde_policy_gen3": "HordeAI Gen-3 (exported_horde_policy_gen3)",
+        "exported_horde_policy_pkg9_v1": "HordeAI Pkg9 v1 32-D (exported_horde_policy_pkg9_v1)",
         "exported_hero_policy": "Allied Heroes Gen-1 (exported_hero_policy)",
         "exported_hero_policy_gen2": "Allied Heroes Gen-2 44-D (exported_hero_policy_gen2)",
         "exported_hero_policy_gen3": "Allied Heroes Gen-3 55-D (exported_hero_policy_gen3)",
+        "exported_hero_policy_pkg9_v1": "Allied Heroes Pkg9 v1 55-D (exported_hero_policy_pkg9_v1)",
         "exported_director_policy": "AI Director v2 (exported_director_policy)",
+        "exported_director_policy_pkg9_v1": "AI Director Pkg9 v1 (exported_director_policy_pkg9_v1)",
+        "exported_boss_tactics_policy": "BossAI v1 16-D (exported_boss_tactics_policy)",
+        "exported_boss_tactics_pkg9_v1": "BossAI Pkg9 v1 28-D (exported_boss_tactics_pkg9_v1)",
         "exported_mirror_policy": "MirrorCopies v2 (exported_mirror_policy)",
         "exported_greevil_policy": "GreevilAI v2 (exported_greevil_policy)",
         "exported_economy_policy": "Economy RL v1 (exported_economy_policy)",
+        "exported_pudge_junior_weights": "PudgeJuniorAI CMA-ES (exported_pudge_junior_weights)",
     }
     return labels.get(stem, stem)
 
@@ -199,7 +205,11 @@ def _discover_saved_traces(sim_dir: Path) -> list[dict[str, Any]]:
         if not base.is_dir():
             continue
         seen_names: set[str] = set()
-        candidates = sorted(set(base.glob("*trace*.json")) | set(base.glob("demo_stage*.json")))
+        candidates = sorted(
+            set(base.glob("*trace*.json"))
+            | set(base.glob("demo_stage*.json"))
+            | set(base.glob("demo_act1_*.json"))
+        )
         for p in candidates:
             if not p.is_file() or not _is_within_dir(p, base) or p.name in seen_names:
                 continue
@@ -233,6 +243,11 @@ def build_catalog(sim_dir: Path = SIM_DIR) -> dict[str, Any]:
         {"id": "baseline", "label": "Baseline AI Director", "path": ""}
     ]
     director_policies.extend(_discover_policy_files(sim_dir, "exported_director"))
+
+    boss_policies: list[dict[str, str]] = [
+        {"id": "baseline", "label": "Baseline BossAI", "path": ""}
+    ]
+    boss_policies.extend(_discover_policy_files(sim_dir, "exported_boss"))
 
     mirror_policies: list[dict[str, str]] = [
         {"id": "baseline", "label": "Baseline MirrorCopies", "path": ""}
@@ -270,6 +285,7 @@ def build_catalog(sim_dir: Path = SIM_DIR) -> dict[str, Any]:
         "horde_policies": horde_policies,
         "hero_policies": hero_policies,
         "director_policies": director_policies,
+        "boss_policies": boss_policies,
         "mirror_policies": mirror_policies,
         "greevil_policies": greevil_policies,
         "economy_policies": economy_policies,

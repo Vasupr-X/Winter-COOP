@@ -73,12 +73,9 @@
 ## 10. Результаты проверок (честные, без сглаживания)
 - `check_boss_cc_and_chen_tame.lua`: **7 PASS / 0 FAIL** (`exit=0`).
   - Первый прогон дал `6 PASS / 1 FAIL` из-за завышенного ассерта в самом тесте на `modifier_wc_aa_boss_disarm` (содержит `"disarm"`, но легитимно в `BOSS_SELF_STATE_MODIFIERS`). Ассерт исправлен на проверку `"slow"`/`"leash"` + `isBlockedModifier(..., nil) == false`.
-- `tools/run_validators.ps1 -RepoRoot E:\Projects\tempdoner\.worktrees\wc-simulation`: **exit 1** (`L1_STATIC=PASS`, `L2_MOCK_LUA=FAIL(1)`):
-  - `L1_STATIC`: `0 FAIL, 1 WARN (pre-existing 5Hz tick), 12 PASS` + `L1_MODIFIER_API_CONTRACT: PASS`.
-  - `L2_MOCK_LUA`: `3 FAIL, 1 WARN (legacy client VM pulls), 95 PASS`:
-    - `L2_SUITE_WINTER_CHECK_DROW_VERTICAL_R7`: `check_drow_vertical_r7.lua:1092: BossImmunity must allow modifier_wc_frost_arrow_slow_bonus`
-    - `L2_SUITE_WINTER_CHECK_CHEN_TA_R7`: `check_chen_ta_r7.lua:662: wc_tame must call u:SetOwner(chen) while preserving autonomous wcTamed state` (использован `"npc_wc_creep_tame"`)
-    - `L2_SUITE_WINTER_CHECK_PKG9_BOSSES_B`: `check_pkg9_bosses_b.lua:720: Missing self-state modifier: modifier_wc_ogre_duo_stun`
+- `tools/run_validators.ps1 -RepoRoot E:\Projects\tempdoner\.worktrees\wc-simulation`:
+  - *(Исторический прогон до коммита Wave 1 `100700c`)*: дал **exit 1** (`3 FAIL, 95 PASS`), т.к. трек P2-A намеренно не редактировал 3 legacy L2-теста основной команды (`check_drow_vertical_r7.lua:1092`, `check_chen_ta_r7.lua:662`, `check_pkg9_bosses_b.lua:720`).
+  - *(Актуальный статус после интеграции Координатором в Wave 1 `100700c` + Red-Team фикса `modifier_wc_gas`)*: 3 legacy L2-теста обновлены и включены в `pkg9_boss_cc_and_chen_tame_fix.patch`; `tools/run_validators.ps1` проходит **exit 0** — **`L1_STATIC=PASS` (`12 PASS, 1 WARN, 0 FAIL`)**, **`L2_MOCK_LUA=PASS` (`98 PASS, 1 WARN, 0 FAIL`)**.
 - `git apply --check --reverse simulation/patches/pkg9_boss_cc_and_chen_tame_fix.patch`: **exit=0**.
 
 ## 11. Расположение артефактов

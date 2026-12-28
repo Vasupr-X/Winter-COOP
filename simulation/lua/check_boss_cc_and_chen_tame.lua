@@ -241,6 +241,7 @@ local ALL_CC_SAMPLES = {
     "modifier_shivas_guard_blast",
     "modifier_chen_penitence",
     "modifier_wc_proxy_slow",
+    "modifier_wc_gas",
     "modifier_item_diffusal_blade_slow",
     "modifier_enchantress_untouchable_slow",
     "modifier_custom_boss_attack_slow",

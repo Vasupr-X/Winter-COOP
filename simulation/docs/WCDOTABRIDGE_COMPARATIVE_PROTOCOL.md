@@ -2,8 +2,8 @@
 
 **Status:** Draft Specification (`P2-C`, Priority 8 / §11) — **NOT YET EXECUTED against live Dota 2 (`L3_ENGINE_TECH` pending)**  
 **Branch / Scope:** `experiment/wc-simulation` (read-only design & CLI spec; **zero modifications** to `files-mentioned-by-the-user-dota/`, `tools/dota_bridge/`, or `winter/autotest_bridge.lua`)  
-**Pinned Sim Lab Base:** `bcc331306acf8ede4a03c577ac33a61d9346e2a3` (Package 8c `dev/r7-pkg8-l3fixes` HEAD, reviewed gameplay `1783ae7159c4e0f5fa004522020270e65413eebe`)  
-**Main-Team Delta Reference:** Package 9 `dev/r7-pkg9-dec28` (`d58e54fd551673092050b484c015ebe914bcceda`, reviewed `40f4d4be6e7242888fafab662f392169ef041efc`) — pending import into Simulation Lab
+**Pinned Frozen Pkg8c Control Base:** `bcc331306acf8ede4a03c577ac33a61d9346e2a3` (tag `sim-lab/pkg8c-baseline-stage9` -> `c349f5f5d57e2c662aafac0fdefd02e81d91c7e8`)  
+**Synced Package 9 Main-Game Base:** `origin/dev/r7-pkg9-dec28` (`d58e54fd551673092050b484c015ebe914bcceda`, reviewed `40f4d4be6e7242888fafab662f392169ef041efc`) — **synced into `experiment/wc-simulation`** (with §§3–5.1 patch staged in `simulation/patches/pkg9_boss_cc_and_chen_tame_fix.patch`; `CMP-14` CPU reference updated to `simulation/artifacts/policy_inference_benchmark_pkg9.json`)
 
 > **Epistemic Notice:** Nothing in this protocol launches Dota 2 or Steam, creates a competing remote-control bridge, or treats simulation metrics as `L3_ENGINE_TECH` / `L4_AUTHOR_PLAYTEST` proof. All live captures execute exclusively through the main team's existing `WcDotaBridge` FIFO queue once approved and scheduled.
 

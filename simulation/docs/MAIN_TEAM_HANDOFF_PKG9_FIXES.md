@@ -99,7 +99,7 @@
 | `modifier_silencer_curse_of_the_silent` | **Временно оставлен разрешённым** (`ALLOWED_NON_CC_MODIFIERS`) | Смешанный эффект: DoT + замедление MS (в актуальной Dota 2 = Arcane Curse). Оставить DoT или заблокировать целиком? |
 | `modifier_silencer_arcane_curse` | **Временно оставлен разрешённым** (`ALLOWED_NON_CC_MODIFIERS`) | Смешанный эффект: DoT + замедление MS (также явно проверяется в `check_pkg61_boss_cc_immunity.lua:740`). |
 | `modifier_silencer_last_word` | **Временно оставлен разрешённым** (`ALLOWED_NON_CC_MODIFIERS`) | Таймер урона/триггер; сама часть disarm (`modifier_silencer_last_word_disarm`) уже жёстко заблокирована. |
-| **`modifier_wc_gas`** | **Временно оставлен разрешённым** *(найдено в `winter/combat.lua:124-129`!)* | **ВАЖНО:** в коде `winter/combat.lua:124-129` этот модификатор реализует **ТОЛЬКО `MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE`** (`-self:GetStackCount()`), сам урон наносится отдельно! Следует ли перенести его в `BLOCKED_MODIFIERS`? |
+| **`modifier_wc_gas`** | **Заблокирован** *(перенесён в `BLOCKED_MODIFIERS` после Red-Team аудита §13)* | В коде `winter/combat.lua:124-129` этот модификатор реализует **ТОЛЬКО `MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE`** (`-self:GetStackCount()`), сам урон облака Pudge наносится отдельно! Заблокирован по §3; подтвердить, если владелец хочет явное исключение. |
 
 ### B. Пограничные `medium`-юниты со способностями для приручения Chen (`UNIT_TAME_CATEGORY`)
 В реальном коде (`TestTools` `category="medium"` + `combat.lua` без флага `captain`) следующие 4 юнита помечены как `medium`, но обладают сильными способностями — подтвердить, должны ли они оставаться приручаемыми:

@@ -1,8 +1,8 @@
 # Winter Coop Mechanics Fidelity Matrix (§11)
 
-**Last Updated:** 2026-12-28  
-**Pinned Sim Lab Baseline:** `bcc331306acf8ede4a03c577ac33a61d9346e2a3` (Package 8c `dev/r7-pkg8-l3fixes` HEAD, reviewed gameplay `1783ae7159c4e0f5fa004522020270e65413eebe`)  
-**Main-Team Pending Delta:** Package 9 `dev/r7-pkg9-dec28` (`d58e54fd551673092050b484c015ebe914bcceda`, reviewed `40f4d4be6e7242888fafab662f392169ef041efc`) — **NOT yet imported** into `experiment/wc-simulation`  
+**Last Updated:** 2026-12-29  
+**Frozen Pkg8c Control Baseline:** `bcc331306acf8ede4a03c577ac33a61d9346e2a3` (tag `sim-lab/pkg8c-baseline-stage9` -> `c349f5f5d57e2c662aafac0fdefd02e81d91c7e8`)  
+**Synced Package 9 Main-Game Base:** `origin/dev/r7-pkg9-dec28` (`d58e54fd551673092050b484c015ebe914bcceda`, reviewed `40f4d4be6e7242888fafab662f392169ef041efc`) — **synced into `experiment/wc-simulation`** (Finding #5 Chen Mirror tame fixed in `experiment/wc-simulation` and staged in `simulation/patches/pkg9_boss_cc_and_chen_tame_fix.patch`, pending main-team merge; CPU reference `simulation/artifacts/policy_inference_benchmark_pkg9.json`)  
 **Paired Comparative Protocol:** [`WCDOTABRIDGE_COMPARATIVE_PROTOCOL.md`](WCDOTABRIDGE_COMPARATIVE_PROTOCOL.md)  
 **Detailed Sim Registry & Bugs:** [`CONFORMANCE_AND_GAPS.md`](CONFORMANCE_AND_GAPS.md), [`CONFIRMED_GAME_FINDINGS.md`](CONFIRMED_GAME_FINDINGS.md)
 

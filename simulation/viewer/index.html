@@ -6055,7 +6055,7 @@
       const pObj = pols[pDef.key];
       if (!pObj) continue;
       const rankNom = (r.honest_comparison_notes && Array.isArray(r.honest_comparison_notes.overall_tactical_score_ranking_nominal) && r.honest_comparison_notes.overall_tactical_score_ranking_nominal[0]) || "gen2_horde_lua";
-      const rankStr = (r.honest_comparison_notes && Array.isArray(r.honest_comparison_notes.overall_tactical_score_ranking_perturbed) && r.honest_comparison_notes.overall_tactical_score_ranking_perturbed[0]) || "gen3_horde_lua";
+      const rankStr = (r.honest_comparison_notes && Array.isArray(r.honest_comparison_notes.overall_tactical_score_ranking_physics_perturbed) && r.honest_comparison_notes.overall_tactical_score_ranking_physics_perturbed[0]) || "gen3_horde_lua";
       for (const [rKey, rLabel] of regimes) {
         const regObj = pObj[rKey];
         const s = regObj && regObj.summary;

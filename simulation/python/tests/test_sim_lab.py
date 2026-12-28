@@ -1787,6 +1787,235 @@ class TestWinterCoopSimLab(unittest.TestCase):
         )
         self.assertEqual(p_patch.returncode, 0, f"Patch reverse-check failed:\n{p_patch.stderr}")
 
+    def test_phase2_wave2_zeroshot_act1_demos_and_inspector_viewer(self) -> None:
+        """Phase 2 Wave 2 QA (#19): 728-ep zero-shot benchmark, 3 continuous Act I demos, and portable ZIP."""
+        # 1. Zero-shot control-group benchmark on Package 9 (728 episodes, 0 errors, 0 CC leaks, 0 illegal Chen tames)
+        zs = _load_strict_json(ARTIFACTS_DIR / "pkg9_zeroshot_benchmark.json")
+        _assert_all_numbers_finite(self, zs, "pkg9_zeroshot_benchmark")
+        zs_meta = zs.get("metadata") or {}
+        self.assertEqual(int(zs_meta.get("total_episodes", -1)), 728)
+        self.assertEqual(int(zs_meta.get("total_runtime_errors", -1)), 0)
+        for sec in ("horde", "hero", "director", "boss", "mirror", "greevil"):
+            self.assertEqual(int((zs.get(sec) or {}).get("runtime_errors_total", -1)), 0, f"Errors in {sec}")
+        self.assertEqual(int((zs.get("hero") or {}).get("boss_cc_leaked_total", -1)), 0)
+        self.assertEqual(int((zs.get("boss") or {}).get("boss_cc_leaked_total", -1)), 0)
+        self.assertEqual(int((zs.get("hero") or {}).get("chen_tame_illegal_succeeded_total", -1)), 0)
+        self.assertEqual(int((zs.get("boss") or {}).get("chen_tame_illegal_succeeded_total", -1)), 0)
+        self.assertEqual(int((zs.get("mirror") or {}).get("chen_tame_illegal_succeeded_total", -1)), 0)
+        self.assertEqual(int((zs.get("mirror") or {}).get("mirror_cc_blocked_total", -1)), 0)
+
+        # 2. All 3 continuous Act I demos: 0 errors, 0 ghost h_-1, peak_live >= 50, Puck orb/jaunt, Chen guard
+        act1_demos = (
+            "demo_act1_v1_classic_puck.json",
+            "demo_act1_v2_core_pkg9.json",
+            "demo_act1_v4_control_pkg9.json",
+        )
+        for fname in act1_demos:
+            fpath = ARTIFACTS_DIR / fname
+            self.assertTrue(fpath.is_file(), f"Missing Act I demo: {fpath}")
+            raw = fpath.read_text(encoding="utf-8")
+            self.assertNotIn('"h_-1"', raw, f"Ghost h_-1 found in {fname}")
+            doc = json.loads(raw, parse_constant=_reject_non_finite_json_constant)
+            _assert_all_numbers_finite(self, doc.get("summary") or {}, f"{fname}.summary")
+            summ = doc.get("summary") or {}
+            self.assertEqual(int(summ.get("runtime_errors", -1)), 0, f"runtime_errors in {fname}")
+            self.assertGreaterEqual(int(summ.get("peak_live_enemies", 0)), 50, f"low peak_live in {fname}")
+            self.assertGreaterEqual(len(doc.get("frames") or []), 100, f"too few frames in {fname}")
+            if fname == "demo_act1_v1_classic_puck.json":
+                self.assertGreater(int(summ.get("puck_orb_casts", 0)), 0, "Puck orb casts must be > 0 in v1")
+                self.assertGreater(int(summ.get("puck_jaunt_displacements", 0)), 0, "Puck jaunt displacements must be > 0 in v1")
+            if fname == "demo_act1_v4_control_pkg9.json":
+                self.assertGreater(int(summ.get("chen_tamed_small_medium", 0)), 0, "Chen tamed_ok must be > 0 in v4")
+                self.assertEqual(int(summ.get("chen_tamed_illegal", -1)), 0, "Chen tamed_bad must be 0 in v4")
+
+        # 3. Portable offline ZIP: 0 http(s):// references, all 3 Act I demos bundled with stride == 1
+        self.assertTrue(PORTABLE_VIEWER_ZIP.is_file(), f"Missing {PORTABLE_VIEWER_ZIP}")
+        url_re = re.compile(r"https?://", re.IGNORECASE)
+        with zipfile.ZipFile(PORTABLE_VIEWER_ZIP, "r") as zf:
+            names = set(zf.namelist())
+            self.assertIn("index.html", names)
+            self.assertIn("portable_data.js", names)
+            html_txt = zf.read("index.html").decode("utf-8")
+            pjs_txt = zf.read("portable_data.js").decode("utf-8")
+            self.assertIsNone(url_re.search(html_txt), "index.html must not contain http(s):// URLs")
+            self.assertIsNone(url_re.search(pjs_txt), "portable_data.js must not contain http(s):// URLs")
+            stripped = pjs_txt.strip()
+            prefix = "window.WC_PORTABLE_BUNDLE = "
+            self.assertTrue(stripped.startswith(prefix), "portable_data.js missing WC_PORTABLE_BUNDLE header")
+            bundle = json.loads(
+                stripped[len(prefix):].rstrip(";").strip(),
+                parse_constant=_reject_non_finite_json_constant,
+            )
+            trace_meta = bundle.get("trace_meta") or {}
+            traces = bundle.get("traces") or {}
+            for fname in act1_demos:
+                self.assertIn(f"traces/{fname}", names, f"ZIP missing traces/{fname}")
+                self.assertIn(fname, traces, f"portable_data.js missing trace {fname}")
+                meta_entry = trace_meta.get(fname) or {}
+                self.assertEqual(int(meta_entry.get("stride", -1)), 1, f"Expected stride==1 for {fname}: {meta_entry}")
+                self.assertIs(meta_entry.get("subsampled"), False, f"Expected subsampled==False for {fname}: {meta_entry}")
+
+    def test_phase2_wave3_pkg9_retrained_models_and_integration_proposals(self) -> None:
+        """Phase 2 Wave 3 QA (#20): 4 Pkg9 pure-Lua models, retrain reports, 16-policy bench, proposals & catalog."""
+        luajit_exe = str(discover_luajit_exe())
+        forbidden_re = re.compile(
+            r"\b(?:ffi|io|os|debug|package|require|loadfile|dofile|loadstring|load|getfenv|setfenv|coroutine)\b\s*[\(\.]"
+        )
+
+        # 1. Purity + LuaJIT execution check on all 4 new *_pkg9_v1.lua exports
+        pkg9_exports = (
+            ("exported_horde_policy_pkg9_v1", 32, 9, False, False),
+            ("exported_boss_tactics_pkg9_v1", 28, 5, False, False),
+            ("exported_director_policy_pkg9_v1", 24, 6, True, False),
+            ("exported_hero_policy_pkg9_v1", 55, 10, True, True),
+        )
+        for mod_name, exp_obs, exp_act, masked, has_draft in pkg9_exports:
+            lua_path = SIM_LUA_DIR / f"{mod_name}.lua"
+            self.assertTrue(lua_path.is_file(), f"Missing Pkg9 export: {lua_path}")
+            code_body = "\n".join(
+                ln for ln in lua_path.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("--")
+            )
+            self.assertIsNone(forbidden_re.search(code_body), f"{mod_name}.lua matched forbidden pattern")
+            self.assertNotIn("ffi", code_body, f"{mod_name}.lua references ffi")
+            mask_expr = f"{{ {', '.join(['1'] * exp_act)} }}" if masked else "nil"
+            draft_snippet = (
+                "local c={}; for k=1,3 do c[k]={}; for j=1,12 do c[k][j]=(j+k)*0.05 end end;"
+                "local g=M.pickGift(c); assert(type(g)=='number' and g>=1 and g<=3, 'bad gift');"
+                if has_draft else ""
+            )
+            lua_cmd = (
+                "package.path='simulation/lua/?.lua;'..package.path;"
+                f"local M=require('{mod_name}');"
+                f"assert(M.OBS_DIM=={exp_obs} and M.ACT_DIM=={exp_act}, 'dim mismatch');"
+                f"local obs={{}}; for i=1,{exp_obs} do obs[i]=((i*5)%9-4)*0.15 end;"
+                f"local a=M.act(obs, {mask_expr});"
+                f"assert(type(a)=='number' and a>=0 and a<{exp_act}, 'bad act '..tostring(a));"
+                f"{draft_snippet}"
+                "print('PKG9_EXPORT_OK '..a)"
+            )
+            proc = _run_subprocess([luajit_exe, "-e", lua_cmd], cwd=WORKTREE_ROOT, timeout=20.0)
+            self.assertEqual(proc.returncode, 0, f"{mod_name} LuaJIT check failed:\n{proc.stderr}\n{proc.stdout}")
+            self.assertIn("PKG9_EXPORT_OK", proc.stdout)
+
+        # 2. BossAI Pkg9 report: all 6 (boss, preset) cells beat baseline with 95% CI > 0, 0 violations, closed-loop 0.0
+        boss_rep = _load_strict_json(ARTIFACTS_DIR / "boss_tactics_pkg9_report.json")
+        _assert_all_numbers_finite(self, boss_rep, "boss_tactics_pkg9_report")
+        b_inv = boss_rep.get("strict_invariants") or {}
+        self.assertIs(b_inv.get("boss_hp_damage_cd_telegraph_modified"), False)
+        self.assertEqual(int(b_inv.get("telegraph_violations_total", -1)), 0)
+        self.assertEqual(int(b_inv.get("mutated_boss_stats_total", -1)), 0)
+        self.assertEqual(int(b_inv.get("boss_cc_leaks_total", -1)), 0)
+        self.assertEqual(int(b_inv.get("runtime_errors_total", -1)), 0)
+        per_cell = boss_rep.get("per_cell") or {}
+        self.assertEqual(len(per_cell), 6, f"Expected 6 (boss, preset) cells, got {list(per_cell.keys())}")
+        for cname, cdata in per_cell.items():
+            ds = ((cdata.get("pkg9_vs_baseline") or {}).get("dramatic_score") or {})
+            self.assertGreater(float(ds.get("ci95_lo", -1.0)), 0.0, f"Cell {cname} 95% CI lower bound <= 0: {ds}")
+        cl_per_boss = (boss_rep.get("closed_loop_parity") or {}).get("per_boss") or {}
+        self.assertEqual(len(cl_per_boss), 3)
+        for bname, bpar in cl_per_boss.items():
+            self.assertIs(bpar.get("passed"), True, f"Boss closed-loop parity failed on {bname}")
+            self.assertEqual(float(bpar.get("py_vs_lua_diff", 1.0)), 0.0, f"Non-zero closed-loop diff on {bname}")
+
+        # 3. HordeAI Pkg9 report: 10/10 unseen gates, step_sync == True, 0 runtime errors
+        horde_rep = _load_strict_json(ARTIFACTS_DIR / "horde_pkg9_report.json")
+        _assert_all_numbers_finite(self, horde_rep, "horde_pkg9_report")
+        self.assertEqual(int(horde_rep.get("unseen_gates_passed", -1)), 10)
+        self.assertEqual(int(horde_rep.get("unseen_gates_total", -1)), 10)
+        ss_h = ((horde_rep.get("lua_export") or {}).get("step_sync_trajectory_parity") or {})
+        self.assertIs(ss_h.get("exact_behavioral_parity"), True)
+        for pk, pv in (horde_rep.get("policies") or {}).items():
+            self.assertEqual(int(pv.get("runtime_errors", -1)), 0, f"Horde policy {pk} had runtime errors")
+
+        # 4. Director Pkg9 report: 0 cap violations, 0 fallbacks, motif_switches <= 8, dwell >= 6.0, py_vs_lua <= 1e-6
+        dir_rep = _load_strict_json(ARTIFACTS_DIR / "director_pkg9_report.json")
+        _assert_all_numbers_finite(self, dir_rep, "director_pkg9_report")
+        self.assertLessEqual(float(dir_rep.get("py_vs_lua_max_episode_drama_diff", 1.0)), 1e-6)
+        d_pkg9 = (dir_rep.get("unseen_test_eval") or {}).get("director_pkg9_v1") or {}
+        self.assertEqual(int(d_pkg9.get("cap_violations", -1)), 0)
+        self.assertEqual(int(d_pkg9.get("illegal_action_fallbacks", -1)), 0)
+        self.assertEqual(int(d_pkg9.get("runtime_errors", -1)), 0)
+        self.assertLessEqual(float((d_pkg9.get("motif_switches") or {}).get("max", 99.0)), 8.0)
+        self.assertGreaterEqual(float((d_pkg9.get("avg_dwell_s") or {}).get("mean", 0.0)), 6.0)
+
+        # 5. Hero Pkg9 report: 0 errors, obs55_diff == 0.0, step_sync == 0.0, 0 illegal Chen tames
+        hero_rep = _load_strict_json(ARTIFACTS_DIR / "hero_pkg9_report.json")
+        _assert_all_numbers_finite(self, hero_rep, "hero_pkg9_report")
+        h_ver = hero_rep.get("verification") or {}
+        self.assertEqual(
+            float((h_ver.get("obs55_equivalence_and_legacy_compat") or {}).get("obs55_py_vs_lua_max_abs_diff", 1.0)),
+            0.0,
+        )
+        for cname, cdata in (h_ver.get("step_sync_parity") or {}).items():
+            self.assertIs(cdata.get("passed"), True, f"Hero step_sync failed on {cname}")
+            self.assertEqual(float(cdata.get("max_obs_diff", 1.0)), 0.0)
+            self.assertEqual(float(cdata.get("max_rew_diff", 1.0)), 0.0)
+            self.assertEqual(float(cdata.get("max_glob_diff", 1.0)), 0.0)
+        for mname, mdata in ((hero_rep.get("unseen_evaluation") or {}).get("summary") or {}).items():
+            self.assertEqual(int(mdata.get("runtime_errors", -1)), 0, f"Hero mode {mname} had errors")
+            self.assertEqual(int(mdata.get("boss_cc_leaked_total", -1)), 0, f"Boss CC leak in hero mode {mname}")
+            self.assertEqual(
+                int((mdata.get("chen_focus_v4_control_burst") or {}).get("tame_illegal_succeeded_total", -1)),
+                0,
+                f"Illegal Chen tame in hero mode {mname}",
+            )
+
+        # 6. 16-Policy JIT & -joff CPU benchmark JSON
+        bench_pkg9 = _load_strict_json(ARTIFACTS_DIR / "policy_inference_benchmark_pkg9.json")
+        _assert_all_numbers_finite(self, bench_pkg9, "policy_inference_benchmark_pkg9")
+        self.assertEqual(int(bench_pkg9.get("policy_count", 0)), 16)
+        self.assertIs(bench_pkg9.get("all_pure_lua_verified"), True)
+        self.assertEqual(len(bench_pkg9.get("policies") or []), 16)
+        for pe in bench_pkg9.get("policies") or []:
+            self.assertIs(pe.get("pure_lua_verified"), True)
+            self.assertIn("jit_us_per_call", pe)
+            self.assertIn("joff_us_per_call", pe)
+            for nkey in ("N_80", "N_100", "N_120"):
+                self.assertIn(nkey, pe.get("projected_tick_cost_jit") or {})
+                self.assertIn(nkey, pe.get("projected_tick_cost_joff") or {})
+
+        # 7. Integration proposals document covers all 8 AI systems, verdicts & guardrails
+        prop_path = SIM_DIR / "docs" / "MODEL_INTEGRATION_PROPOSALS.md"
+        self.assertTrue(prop_path.is_file(), f"Missing {prop_path}")
+        prop_txt = prop_path.read_text(encoding="utf-8")
+        for token in (
+            "exported_boss_tactics_pkg9_v1.lua",
+            "exported_director_policy_pkg9_v1.lua",
+            "exported_horde_policy_pkg9_v1.lua",
+            "exported_hero_policy_pkg9_v1.lua",
+            "exported_mirror_policy.lua",
+            "exported_pudge_junior_weights.lua",
+            "exported_economy_policy.lua",
+            "exported_greevil_policy.lua",
+            "READY_FOR_L3_PILOT",
+            "SHADOW_PILOT_PENDING_CLEAN_ABLATION",
+            "SHADOW_PILOT_ONLY / NEEDS_OUTCOME_V2",
+            "READY_FOR_SHADOW_PILOT",
+            "NEEDS_TUNING",
+            "WinterAIConfig",
+            "pcall",
+        ):
+            self.assertIn(token, prop_txt, f"MODEL_INTEGRATION_PROPOSALS.md missing required token: {token}")
+
+        # 8. Lab Server catalog exposes all 4 new *_pkg9_v1.lua policies alongside frozen Pkg8c models + Act I demos
+        import lab_server
+        cat = lab_server.build_catalog()
+        expected_catalog_files = (
+            ("horde_policies", "exported_horde_policy_pkg9_v1.lua"),
+            ("hero_policies", "exported_hero_policy_pkg9_v1.lua"),
+            ("director_policies", "exported_director_policy_pkg9_v1.lua"),
+            ("boss_policies", "exported_boss_tactics_pkg9_v1.lua"),
+        )
+        for cat_key, fname in expected_catalog_files:
+            self.assertIn(cat_key, cat, f"Catalog missing {cat_key}")
+            paths = [str(x.get("path", "")) for x in cat[cat_key]]
+            self.assertTrue(any(fname in p for p in paths), f"Catalog {cat_key} missing {fname}: {paths}")
+        saved_labels = {str(x.get("label", "")) for x in (cat.get("saved_traces") or [])}
+        self.assertIn("demo_act1_v1_classic_puck.json", saved_labels)
+        self.assertIn("demo_act1_v2_core_pkg9.json", saved_labels)
+        self.assertIn("demo_act1_v4_control_pkg9.json", saved_labels)
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

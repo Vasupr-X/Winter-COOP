@@ -1,5 +1,5 @@
 diff --git a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua
-index 66559f9..2c2bed4 100644
+index 66559f9..37f9349 100644
 --- a/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua
 +++ b/files-mentioned-by-the-user-dota/winter_coop/game/dota_addons/winter_coop/scripts/vscripts/winter/boss_immunity.lua
 @@ -44,6 +44,8 @@ BossImmunity.SPECIAL_NPC_UNIT_NAMES = {
@@ -144,8 +144,11 @@ index 66559f9..2c2bed4 100644
  BossImmunity.ALLOWED_NON_CC_MODIFIERS = {
   modifier_silencer_curse_of_the_silent = true,
   modifier_silencer_arcane_curse = true,
-@@ -79,27 +189,16 @@ BossImmunity.ALLOWED_NON_CC_MODIFIERS = {
-  modifier_wc_gas = true,
+@@ -76,30 +186,18 @@ BossImmunity.ALLOWED_NON_CC_MODIFIERS = {
+  modifier_silencer_last_word = true,
+  modifier_batrider_sticky_napalm = true,
+  modifier_wc_bat_burn = true,
+- modifier_wc_gas = true,
   modifier_wc_poison = true,
   modifier_wc_poison_dot = true,
 - modifier_wc_poison_slow = true,
@@ -172,7 +175,7 @@ index 66559f9..2c2bed4 100644
   modifier_desolator_buff = true,
   modifier_item_spirit_vessel_damage = true,
   modifier_slardar_amplify_damage = true,
-@@ -233,6 +332,34 @@ BossImmunity.BLOCKED_MODIFIERS = {
+@@ -233,6 +331,35 @@ BossImmunity.BLOCKED_MODIFIERS = {
   modifier_wc_ogre_push = true,
   modifier_wc_nap = true,
   modifier_wc_rage = true,
@@ -190,6 +193,7 @@ index 66559f9..2c2bed4 100644
 + modifier_shivas_guard_blast = true,
 + modifier_chen_penitence = true,
 + modifier_wc_proxy_slow = true,
++ modifier_wc_gas = true, -- Verified pure MS slow in winter/combat.lua:124-129 (no DoT in modifier)
 + modifier_item_diffusal_blade_slow = true,
 + modifier_item_orb_of_venom_debuff_slow = true,
 + modifier_item_orb_of_frost_debuff = true,

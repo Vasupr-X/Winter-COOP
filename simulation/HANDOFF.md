@@ -1,165 +1,135 @@
-# Winter Coop Simulation Lab — Context Handoff Journal
+# Winter Coop Simulation Lab — Master Lab Context Handoff (§14)
 
-> **Scope:** Isolated experimental branch `experiment/wc-simulation` in worktree `E:\Projects\tempdoner\.worktrees\wc-simulation`. This handoff journal is strictly separate from the main team's root `HANDOFF.md`.
-
----
-
-## 1. Baseline & Isolation Provenance
-
-- **Experimental Branch:** `experiment/wc-simulation`
-- **Worktree Path:** `E:\Projects\tempdoner\.worktrees\wc-simulation`
-- **Pinned Base Commit SHA (Package 8c):** `bcc331306acf8ede4a03c577ac33a61d9346e2a3` (HEAD of `dev/r7-pkg8-l3fixes`, containing frozen reviewed game commit `1783ae7159c4e0f5fa004522020270e65413eebe`)
-- **Main Game Files Modified:** **NONE** (`files-mentioned-by-the-user-dota/`, `tools/`, `handoff/`, `main`, `dev/r7-trunk`, `dev/r7-pkg8-l3fixes` are 100% untouched).
-- **4-Tier Verification Status:**
-  - `L1_STATIC`: **PASS** (`0 FAIL / 1 pre-existing WARN / 12 PASS` — main addon untouched)
-  - `L2_MOCK_LUA`: **PASS** (`96/96` main suite + **17/17** `test_sim_lab.py` strict black-box QA suite)
-  - `L3_ENGINE_TECH`: **NOT RUN** (by design; no Source 2 / Codex / Steam / Dota 2 launch)
-  - `L4_AUTHOR_PLAYTEST`: **NOT RUN** (owner playtest only after future approved integration)
+> **Scope & Isolation:** Isolated experimental branch `experiment/wc-simulation` in worktree `E:\Projects\tempdoner\.worktrees\wc-simulation`. Separate from the main team's root `HANDOFF.md`. Zero credentials, tokens, or secrets stored anywhere in this document.
+> **Regulation:** [`simulation/docs/LAB_HANDOFF_REGULATION.md`](docs/LAB_HANDOFF_REGULATION.md)
 
 ---
 
-## 2. Completed Milestones (Stages 1, 2 & 3)
+## 1. Repository State, Synced Base & Control-Group Freeze
 
-### Stage 1 — Architecture, Conformance & RL/MARL Design
-- Audited Package 8c Lua codebase, map geometry (`inner_3840`), AI stack (`WorldState`, `Observer`, `AIDirector`, `HordeAI`, `BossAI`, `PlayerProfiler`, `GreevilAI`, `PudgeJuniorAI`, `MirrorCopies`), and RL/MARL stack (`LuaJIT`, `Gymnasium`, `PettingZoo`, `PyTorch CTDE MAPPO`, `SB3`, `RLlib`, pure-Lua export).
-- Published [docs/ARCHITECTURE_AND_FEASIBILITY.md](docs/ARCHITECTURE_AND_FEASIBILITY.md), [docs/RL_CONTRACT.md](docs/RL_CONTRACT.md), and [docs/CONFORMANCE_AND_GAPS.md](docs/CONFORMANCE_AND_GAPS.md).
-
-### Stage 2 — Headless Source 2 Adapter, Autonomous Campaign & 2D Viewer
-- `simulation/lua/{json,map_nav,s2_adapter,wc_runtime}.lua`: Deterministic `0.05s` sub-tick Source 2 API emulation layer loading **38 real Winter Coop Lua modules** with real `npc_units_custom.txt` / `npc_abilities_custom.txt` KVs, `inner_3840` nav & dynamic obstacles, finite turn rate, hull separation, lethal `ApplyDamage`, full Lua modifier lifecycle + motion controllers, active tracking/linear projectiles, and seeded PRNG.
-- `simulation/lua/{hero_bots,horde_policy_bridge,sim_runner,rl_worker}.lua`: 4 AI hero bots (`juggernaut`, `puck`, `bounty_hunter`, `sven`) across 4 strategies (`balanced`, `deathball`, `kiting_split`, `aggressive_focus`), real `trolls -> rest/economy -> ogre_duo` state machine, `VICTORY` / `LEGITIMATE_WIPE` / `SOFTLOCK_HANG` detector, bit-exact 64-bit FNV-1a replay hash, and clean stdout-isolated JSON IPC worker.
-- `simulation/viewer/index.html`: Zero-dependency local HTML5 Canvas 2D observer with `Arena View` (`Demo: Trained Lua` vs `Demo: Baseline HordeAI` presets, unit click-inspector, hazards, AI action labels, timeline scrub) and `Training & Eval` dashboard (learning curves, action distribution bars, Sim-to-Real & throughput tables). Works locally on author's laptop via drag-and-drop without Python/LuaJIT.
-
-### Stage 3 — Real CTDE MAPPO Training, Pure-Lua Export & Sim-to-Real Verification
-- `simulation/python/{luajit_bridge,winter_coop_env,train_horde_mappo,export_policy_lua,evaluate_and_benchmark}.py`:
-  - Implements both `PettingZoo ParallelEnv` (`WinterCoopHordeMARLEnv`) and `Gymnasium Env` (`WinterCoopHordeGymEnv`).
-  - Trained two 50-update CTDE MAPPO models (`seed=202`, 6 parallel LuaJIT workers, ~160k agent transitions each; validation seeds `5000..5003`):
-    - **v1-DR (`artifacts/horde_policy_checkpoint_best.pt`, wall `169.7s`):** Domain Randomization (`0.2s–0.8s` cadence, physics & obs jitter). On **48 strictly unseen test episodes (`5100..5111 × 4 strategies`)**: Nominal `0.343` (`ΔTact -0.0023 ± 0.0114` vs baseline `0.346`), Stress `0.328` (**`95.7%` retention**, `ΔTact +0.0111 ± 0.0102`, statistically significant **`ΔSpread +0.0251 ± 0.0091`** and **`ΔClump -0.0465 ± 0.0122`**!).
-    - **v1-NoDR (`artifacts/horde_policy_nodr_best.pt`, wall `110.9s`):** Ablation without DR. Unseen Nominal `0.344` (`ΔClump -0.0335 ± 0.0117`), Stress `0.318` (`92.5%` retention, `ΔTact +0.0010 ± 0.0097`, **`ΔClump -0.0306 ± 0.0125`**).
-  - Exported `v1-DR` to **zero-dependency pure Lua**: `simulation/lua/exported_horde_policy.lua` (`max_abs_diff = 1.22e-6 < 1e-5`, `200/200` argmax parity, `policy_load_count = 1` per worker, bit-exact replay hash `2dc61b2c2d97cb5a`). On the 48 unseen test episodes: Nominal `0.337` (`ΔClump -0.0291 ± 0.0143`), Stress `0.308` (`91.3%` retention, `ΔTact -0.0097 ± 0.0098` — within 1 SE of baseline `0.317`; differs from `rl_dr` because `lua_policy` evaluates live `_interceptDecide` observations with `0` baseline fallbacks rather than 1-step IPC hold).
-  - Throughput (`baseline` microbenchmark): `132.7x` real-time (`6,480 agent steps/s`) across 8 parallel LuaJIT workers on 12-core CPU (excluding PyTorch inference).
-
-### Stage 4 — Trainable Allied Heroes, 3×3 Gift Draft, Co-Evolution, Exact `step_sync` Parity & Portable Lab
-- **Expanded Runtime (`50` real Winter Coop modules):** Added `drow_ranger`, `wisp`, `pudge` (`v2_core` roster alongside `v1_classic` + custom 4-hero rosters), 4 encounters (`trolls, forest, bears, mechanical`), 3 bosses (`ogre_duo, enigma, razor`), channeling engine, `GiftDraft` (`simulation/lua/gift_draft.lua`, real `common_gifts.lua` + `gifts.lua` + `rng.lua`, max 2 personal / 3 total, zero pre-draft `wc_*`), real **hostile hero AoE hazards (`team=2`)**, deterministic hazard & wall sorting, and `--release-campaign` (`3-heart` revive, 2-wipe defeat, no post-normal-fight heal, frozen rest CDs).
-- **Allied Hero MARL (`simulation/python/train_heroes_mappo.py` + `simulation/lua/hero_policy_bridge.lua`):** Shared `HeroActor (44->64->64->10)` with strict **10-action legality mask**, `CentralHeroCritic (54->64->64->1)`, and `GiftDraftNet (12->32->1)` REINFORCE with length- & hero-count-normalized returns. Trained **80 updates** (`45` initial + `35` resumed via `--resume-from`, verifying full checkpoint/best-weights/RNG resume), exported to zero-dependency `simulation/lua/exported_hero_policy.lua` (`actor_diff=4.02e-7`, `draft_diff=3.29e-8`, `200/200` argmax).
-  - Unseen Eval (`5200..5207 × 5 scenarios = 40` ep, 3×3 draft, `0` errors): `trained_heroes_lua` (`rew=0.0956±0.0075`, `win=22.5%`, `deaths=0.85` [-29%], `haz=0.150` [-16%], `casts=51.5` [+88%], diverse non-collapsed actions `33.8% A0 / 31.4% A7 / 25.4% A6 / 5.3% A8 / 4.0% A2..A4`) and `mixed_2bot_2scripted` (`rew=0.1208±0.0095`, `ΔRew=+0.0475±0.0132`, `t=+3.61`) vs `scripted_heroes` (`rew=0.0733±0.0135`, `win=20.0%`, `deaths=1.20`, `casts=27.4`).
-- **Co-Evolution Gen-2 `HordeAI` (`simulation/python/train_coevolution.py`):** Warm-started from Gen-1 across 4 encounters + hostile hero AoE hazards + scripted & learned Gen-1 Lua heroes (`60` total Gen-2 updates: 45 + 15 polish), exported to `simulation/lua/exported_horde_policy_gen2.lua` (`max_abs_diff=1.55e-6`, `200/200`).
-  - Unseen Eval (`5200..5207 × 4 encounters = 32` ep, `0` errors): `gen1_horde_lua` (`0.4197±0.0156`, `ΔClump=-0.0685±0.0222`) & `gen2_horde_lua` (`0.4098±0.0174`, `ΔClump=-0.0602±0.0180`, richer actions `56.9% A0 / 20.9% A8 / 16.3% A2 / 3.8% A4 / 1.86% A7` [6× more AoE evasion], `97.0%` physics-perturbed retention) vs `gen0_baseline` (`0.3928±0.0177`, `clump=0.229`).
-- **Exact `step_sync` Trajectory-Hash Parity (Req #7):** `exact_behavioral_parity = true`, `diff = 0.00e+00`, `policy_load_count = 1` across 3 HordeAI cases (`5201/trolls/v1/all4`, `5202/trolls/v2/draft`, `5203/forest/v2/draft`) AND masked Allied Heroes (`5201/trolls/v2/draft`).
-- **Portable Offline Author Viewer & Hardened Interactive Lab:** Built `simulation/dist/winter_coop_viewer_portable.zip` (`1.01 MB`, 4 unsubsampled traces, 4 metrics JSONs, offline `file://` zero-CORS) and `simulation/python/lab_server.py` (strict static allowlist, loopback `Origin` & `application/json` CSRF checks, non-blocking `429` lock).
-- **Red-Team Audit & Real Main-Game Findings:** Independent `wc-reviewer` audit caught 4 CRITICAL & 7 MAJOR issues (hero reward hacking, omnibus fallback action collapse, draft credit assignment, checkpoint resume, CSRF/static exposure, viewer co-evolution parsing) — ALL resolved and verified by **11/11** black-box QA tests. Surfaced 2 real main-game bugs in `simulation/docs/CONFIRMED_GAME_FINDINGS.md` without modifying `winter/`.
-
-### Stage 5 — Full Act I–III Release-Rules Campaign, Economy/Shop/Snowflakes/Rest NPCs & All 17 Scenarios (Red-Team Audited)
-- **Expanded Runtime (`71` real Winter Coop modules):** Wired ALL 9 normal encounters (`trolls, forest, bears, mechanical, wolf, ghost, stone, winged, meepo`), ALL 7 regular bosses (`ogre_duo, treant, enigma, razor, jakiro, aa, et`), **Evacuation + 16 Greevils + Old Year** (`evacuation.lua`, `old_year.lua`, `greevil_ai.lua`), **Act II 3-Round PvP Duels** (`duels.lua`, verified `5/6` rounds settled by lethal combat kills before timeout), and **Act III Final Boss `MirrorCopies`** (`mirror_copies.lua`).
-- **Release Economy, Shop, Snowflakes & Rest NPCs (`simulation/lua/rest_economy_driver.lua` + `s2_adapter.lua`):** Full 15-slot inventory aligned with all 20 `Economy.COMPONENTS`, auto-combining recipes (`dota_item_combined`), Scepter/Shard, Snowflakes (`Snowflakes.getEligiblePool`/`reconcileInventory`/`applyToHero`), Defect Remover, Passive Amp, Oracle predictions + cards, Mephistopheles deals, Yaykin Eggs + Boss settle, and Master escrow.
-- **Full Act I–III Release-Rules Victory (`simulation/artifacts/demo_stage5_full_campaign.json`, seed 10, trained Lua heroes + Gen-2 Lua HordeAI):** `VICTORY (release_campaign_cleared)` in `721.80s`, `194` kills, `12` gift drafts, `0` wipes, **`0` runtime errors**, **`0` ghost `h_-1`**; `goldSpent=119,075`, `itemsBought=32`, `heartsBought=33`, `sceptersBought=1`, `shardsBought=4`, `snowflakesBought=71`, `defectsRemoved=5`, `mephistoAccepted=12`, `oracleCards=36`, `yaykinTaken=2`, `yaykinSettled=2`.
-- **Stage 5 Red-Team Audit & Fixes:** Independent `wc-reviewer` caught 3 CRITICAL + 3 MAJOR issues (Act II Duels field name `rounds[round]`/`activePairs`, 6 `rest_economy_driver.lua` API mismatches for Snowflakes/Oracle/Mephisto/Yaykin/Rerolls/Defects, dead `st.errors` QA check -> `st.runtimeErrors`, `Economy.COMPONENTS` recipe sync, `IsRealHero()` `pid >= 0` fixing ghost `h_-1`, final-boss 1-retry + evacuation wipe handling) — ALL fixed and verified by **12/12** strict black-box QA tests + deterministic `manager.objects:getHazards()` sorting + blind fog-of-war arena patrol.
-- **Updated Interactive Lab & Portable Viewer:** `lab_server.py` & `viewer/index.html` now expose all 9 encounters, all 8 bosses, and Full Act I–III Campaign mode; `simulation/dist/winter_coop_viewer_portable.zip` (`1.28 MB`) bundles all 4 unsubsampled Stage 1–4 traces + Stage 5 full Act I–III campaign trace.
-- **Confirmed Main-Game Finding 1 Recurrences:** Logged `stone` (seed 33) and `bears` (seed 22) alongside `forest` (seed 42) in `simulation/docs/CONFIRMED_GAME_FINDINGS.md`.
-
-### Stage 6A (v2 Red-Team Hardened) — Multi-System AI Training (`AI Director` v2 PPO, `MirrorCopies` v2 IL, `GreevilAI` v2 MARL)
-- **Track 6A-1 (`AI Director` v2 Anti-Strobing Dramaturgy PPO):** `director_policy_bridge.lua`, `director_rl_worker.lua`, `train_director_ppo.py` -> zero-dependency `exported_director_policy.lua` (`max_abs_diff=5.48e-6`, `200/200` argmax, **`py_vs_lua_max_episode_drama_diff=0.0`**, 50-update `training_history` + `lr_schedule` saved, separate actor/critic grad clipping).
-  - Hard `6.0s` state/motif dwell cooldown with action masking (`DEFER_BASELINE` + emergency `BREATHER_RESPITE` when `hp < 0.38 or alive <= 2`) eliminated v1 motif-strobing (`motif_switches` dropped from `22.0/ep` -> **`4.875/ep`**, `avg_dwell_s = 7.73s`, `fast_state_switches = 0.0`, `fast_motif_switches = 0.25` vs baseline `0.75`).
-  - Strictly disjoint unseen test (`6100..6115`, 16 paired episodes, `0` errors, `0` cap violations, `0` illegal fallbacks): `drama_score = +0.2888` vs baseline `+0.1785 ± 0.0232` (**`Δ = +0.1103 ± 0.0247`, `4.5 SE`**), with **`61.6%`** of the gain from `r_respite_fairness` (`+0.0679`, danger `SPACE` `62.2%` vs `14.4%`, danger `respite` motif `62.2%` vs `1.1%`, wasted healthy respite `0.0%` vs `9.0%`) and only `28.4%` from `r_motif_variety` (down from `85.2%`); `unfair_wipe_rate = 0.0625` vs `0.125`, `hero_deaths = 0.50` vs `0.8125`.
-  - *Honest caveats:* `r_tension_arc` delta is small (`+0.0032 ± 0.0326`); greedy actor never actively forces `BUILD_PRESSURE` or `ESCALATE_CREST` (`0%` — `RISE` `30.1%` and `CREST` `7.4%` occur via `DEFER_BASELINE` to unmodified `AIDirector`).
-- **Track 6A-2 (`MirrorCopies` v2 Real-Dominant 18-Hero Imitation Learning):** `mirror_policy_bridge.lua`, `mirror_demo_collector.lua`, `train_mirror_imitation.py` -> zero-dependency `exported_mirror_policy.lua` (`max_abs_diff=1.43e-6`, `200/200` argmax + `200/200` deterministic-PRNG `T=0.85` `act_sample` parity). Trained across **all 18/18 active beta heroes** on `15,496` rows (**`80.02%` real hero-controller train / `78.55%` val**, `19.98%` synthetic anchors) with clamped inverse-sqrt class weights `[0.7, 2.0]` and `0.15 * KL`.
-  - Strictly disjoint unseen test (`6200..6215`, 16 seeds, `0` errors, `18/18` hero union):
-    - `real_hero_bots` (`18/18` heroes, zero synthetic data): `action_tvd = 0.3132 ± 0.0204` vs baseline `0.3957 ± 0.0201` (**`Δ = -0.0825 ± 0.0343`, `-2.40 SE`**), `action_cosine_sim = 0.8179 ± 0.0189` vs `0.8209 ± 0.0204` (`Δ = -0.0030 ± 0.0316`, flat within noise), `range_mae = 370.6 ± 39.5` vs `363.7 ± 37.4` (`Δ = +6.9 ± 43.3`); `peel_ally` rose 8× (`0.0030` vs v1 `0.00038`, still `< 0.005` because peel is legal on `< 1.5%` of ticks).
-    - `synthetic_4style` (`16/18` heroes on 16 single-hero arenas): `action_tvd = 0.2548 ± 0.0194` vs `0.5102 ± 0.0192` (**`Δ = -0.2554 ± 0.0197`, `-13.0 SE`**), `action_cosine_sim = 0.8786 ± 0.0183` vs `0.7082 ± 0.0212` (**`+0.1704 ± 0.0251`, `+6.8 SE`**), `hold_attack = 0.0775` (fixed v1 `0.0` collapse), `peel_ally = 0.0100`, `range_mae = 304.0` vs `331.1` (`-27.1 ± 18.9`), `style_distinguishability_tvd = 0.4487 ± 0.0306` vs baseline `0.7124` (note ground-truth pairwise TVD of `SYNTHETIC_PROFILES` is `0.4117`; baseline exaggerates separation via argmax collapse at `2×` worse `action_tvd`).
-- **Track 6A-3 (`GreevilAI` v2 Evacuation Pack CTDE MAPPO — Canonical Frame + `live_decide`):** `greevil_policy_bridge.lua`, `greevil_rl_worker.lua`, `train_greevil_mappo.py` -> zero-dependency `exported_greevil_policy.lua` (`OBS_DIM=22` with `unit_parity`, `unit_slot_norm`, canonical escape frame; `max_abs_diff=7.02e-7`, `200/200` argmax, fail-fast load, jump midpoint/dest nav audit, separate actor/critic grad clipping).
-  - Unseen test (`6400..6415`, 16 episodes across all 3 safe rooms, `0` errors, `0` invariant violations, **`unassigned_fallbacks = 0.0`** in true **`live_decide`** mode; plus exact `0.0` `step_sync` Py-vs-Lua parity):
-    - `trained_greevil_lua_live` vs `baseline`: **`mean_step_reward = 0.2455 ± 0.0071` vs `0.2207 ± 0.0061` (`Δ = +0.0248 ± 0.0070`, `+3.57 SE`, beats baseline on all 3 safe rooms)**, **`HARASS_RESCUER = 18.64%`** (up from `0.0%`), **`r_rescuer_disrupt = +0.0602 ± 0.0175` (`+3.45 SE`)**, **`r_intercept_cutoff = +0.1233 ± 0.0138` (`+8.91 SE`)**, **`intercept_alignment = +0.1094 ± 0.0174` (`+6.30 SE`)**, `latches_per_ep = 45.0 ± 1.95` vs `42.94 ± 1.31` (`+2.06 ± 2.14`), `r_latch_success = +0.0019 ± 0.0013`.
-    - *Honest caveats:* `pack_angular_spread = 0.4739` vs baseline `0.5771` (`Δ = -0.1032 ± 0.0205`, improved over v1 `0.419` but still trailing with `FLANK_LEFT = 0.0%`), `avg_escape_delay_s = 20.23s` vs `20.62s` (`-0.39 ± 0.85s`), `old_year_deliveries = 3.9375` vs `4.0` (`-0.0625 ± 0.0625`).
-
-### Stage 6B (Red-Team Hardened) — Full 18/18 Active Beta Hero Roster & Gen-2 Multi-Scenario Allied Hero Training
-- **All 18/18 Active Winter Coop Beta Heroes Live & Audited:** Added the remaining 11 active beta heroes (`lich, lycan, techies, brewmaster, chen, earth_spirit, templar_assassin, faceless_void, primal_beast, batrider, silencer`) across `s2_adapter.lua` (with `targetType`/`targetFlags` filtering in `FindUnitsInRadius`/`FindUnitsInLine`, cast-range leap clamps, and upgraded bouncing `lich_chain_frost`, moving `earth_spirit_rolling_boulder`, persistent `3.5s` `faceless_void_chronosphere`, placed proximity `techies_land_mines` / `templar_assassin_psionic_trap`, capped/converting `chen_holy_persuasion`, and real damage-stacking `primal_beast_uproar`), `wc_runtime.lua` (all 5 presets, `M.Roster.game = self.runState`, and hostile `team=2` AoE hazards for all 9 new AoE heroes), `gift_draft.lua`, `hero_policy_bridge.lua` (verified C4 slot specs against real `winter/*.lua` swaps), `rest_economy_driver.lua`, `lab_server.py` (strict bool parsing, `.jsonl` blocklist, 16 MB cap), and `viewer/index.html`.
-- **Gen-2 18-Hero Multi-Scenario Allied Hero MAPPO (`exported_hero_policy_gen2.lua` / `artifacts/generations/heroes_gen2_18hero_best.pt`):** Warm-started from Gen-1 for 50 updates across all 5 presets (18 heroes) and 12 training scenarios (`trolls..meepo, ogre_duo, enigma, razor`) against Gen-2 HordeAI (`actor_diff=4.47e-7`, `draft_diff=3.92e-8`, `200/200` argmax).
-- **200-Episode Strictly Disjoint Unseen 18-Hero Eval (`simulation/artifacts/hero_gen2_unseen_eval.json`, evaluated prior to the final C4 `HERO_SLOT_SPECS` alignment on `earth_spirit`/`lycan`/`primal_beast`; seeds `6600..6609 × 5 presets × 4 modes` across 10 scenarios `trolls..meepo, ogre_duo` — note `enigma` & `razor` were not in this 10-scenario eval set; `0` runtime errors across all 200 episodes):**
-  - `mixed_2gen2_2scripted` vs `scripted_heroes`: `mean_reward = 0.09174 ± 0.00624` vs `0.07790 ± 0.00674` (**`Δ = +0.01384 ± 0.00561`, `t = +2.47`**), `ability_casts = 34.58` vs `26.98` (**`+7.60 ± 1.42`, `t = +5.36`**), `victory_rate = 22%` vs `22%`, `hero_deaths = 0.54` vs `0.52` (`+0.02`), `hazard_exposure = 0.0893` vs `0.0813` (`+0.0080 ± 0.0076`).
-  - `gen2_heroes_lua` (4 bots) vs `scripted_heroes` (*honest full deltas*): `ability_casts = 39.96 ± 1.52` (**`+12.98 ± 1.70`, `t = +7.65`**), `enemy_kills = 23.60` vs `22.38` (`+1.22 ± 1.06`), **but** `mean_reward = 0.07518 ± 0.00656` (`Δ = -0.00272 ± 0.00530`, `t = -0.51`), `victory_rate = 18%` vs `22%`, `hero_deaths = 0.54` vs `0.52` (`+0.02`), `hazard_exposure = 0.0966` vs `0.0813` (`+0.01529 ± 0.00780`, `t = +1.96` worse); vs `gen1_heroes_lua` (`0.07937 ± 0.00717`): `Δrew = -0.00420 ± 0.00440` (`t = -0.95`), `enemy_kills = -0.54`, `hero_deaths = +0.02`. Action distribution shows 4 unused actions (`A1/A5/A8/A9 = 0%`, `56.4% A0 / 24.6% A7 / 15.5% A6 / 3.5% A2..A4`) — motivating per-hero embeddings & longer Gen-3 training in Stage 7.
-
-### Stage 7 — Viewer Stage 6/7 Dashboard, 18-Hero Full Campaign, Gen-3 HordeAI, Learned Economy RL & Stage H Source 2 Blueprint
-- **Track 7A (Visual Observer Upgrade, 18-Hero Full Campaign Showcase & Portable Bundle):**
-  - Generated `simulation/artifacts/demo_stage7_18hero_campaign.json` (`v4_control_burst`: `chen, earth_spirit, templar_assassin, faceless_void`, seed `14`, Gen-2 Lua heroes + Gen-2 Lua HordeAI): **`VICTORY (release_campaign_cleared)`** in `613.40s`, `216` kills, `12` gift drafts, `0` wipes, **`0` runtime errors**, **`0` ghost `h_-1`** across all 9 normal encounters, evacuations, bosses (`jakiro, aa, mirror_copies`), and Act II `duels`.
-  - Upgraded `simulation/viewer/index.html` (`0` `innerHTML`, `0` external URLs, verified headless via Node DOM+Canvas smoke test) with 4 Retina Canvas dashboards (`AI Director v2`, `MirrorCopies v2`, `GreevilAI v2`, `18-Hero Gen-2 Unseen Eval`) + Arena View `Demo: 18-Hero Campaign` preset.
-  - Rebuilt `simulation/dist/winter_coop_viewer_portable.zip` (`1.56 MiB`, `portable_data.js = 11.94 MB < 12 MB`, 6 traces + 8 metrics JSONs offline).
-- **Track 7B (Gen-3 Co-Evolved `HordeAI` Across All 9 Normal Encounters + 18-Hero AoE Hazards):**
-  - Trained `simulation/python/train_horde_gen3.py` (`45` updates, warm-started from `horde_gen2_coevo.pt`, all 9 encounters × all 5 hero presets / 18 heroes × scripted + Gen-1 + Gen-2 Lua heroes + DR) -> `simulation/lua/exported_horde_policy_gen3.lua` (`max_abs_diff=1.58e-6`, `200/200` argmax, `SANDBOX_OK`, **exact `0.0` `step_sync` trajectory-hash parity** on `trolls`, `stone`, and `meepo`).
-  - Strictly disjoint unseen 9-encounter 4-way eval (`seeds 6700..6708`, `144` total episodes across Nominal `0.2s` & Perturbed `0.8s`, `0` errors):
-    - **`physics_perturbed` (`0.8s` live cadence) — Ranks #1 overall:** `0.4005 ± 0.0377` vs `gen2 0.3866` (`Δ = +0.0139 ± 0.0181`, `< 1 SE`), `gen1 0.3818`, `baseline 0.3492` (**`Δ = +0.0513 ± 0.0173`, `+2.97 SE`** vs baseline; beats baseline on `8/9` encounters, Gen-2 on `6/9`, lowest clump `0.1818` [`-0.0674`]; perturbed kills `28.39` vs Gen-2 `31.72`).
-    - *Honest `0.2s` nominal trade-off:* `0.3623 ± 0.0411` vs `gen2 0.4121` (`Δ = -0.0498 ± 0.0222`, `0/9` vs Gen-2, clump `0.2214` vs `0.1840`), because Gen-3 specialized heavily into `A8 COORDINATED_HOLD_STRIKE` (`71.8%/82.1%`), favoring `0.8s` live cadence over `0.2s` flanking. Also surfaced a real `wc_runtime:reset()` cross-episode leak on `meepo` + `v4_control_burst` (fixed in Stage 8A).
-- **Track 7C (Learned Shop / Item / Snowflake / NPC Purchasing RL Policy):**
-  - Built `economy_policy_bridge.lua`, `economy_rl_worker.lua`, `train_economy_rl.py` (Paired-Seed Stage-Centered GRPO/RLOO, `EconomyActor 18->48->48->7` masked + `EconomyCritic 18->48->48->1`, `0` errors) -> zero-dependency `simulation/lua/exported_economy_policy.lua` (`max_abs_diff=2.11e-7`, `200/200` argmax, `0` forbidden tokens).
-  - Strictly disjoint unseen multi-fight release-rules eval (`seeds 6800..6815`, `48` total episodes across all 5 presets, `0` errors):
-    - **`trained_economy_lua`: `campaign_return = +1.5713`** vs `heuristic_driver = +1.0500` (**`Δ = +0.5213`, `11W/1T/4L`**) and `no_spend_baseline = +0.4938` (**`Δ = +1.0775`, `12W/0T/4L`**); cuts hero deaths by `-1.0` (`6.69` vs `7.69`), builds `3×` more combined upgraded items (`4.06` vs `1.38`), removes `4.3×` more snowflake defects (`1.63` vs `0.38`), uses **all 7/7 masked actions** cleanly (`329` items, `169` NPC deals, `97` save-gold, `33` hearts, `30` snowflakes, `26` defect removals, `3` shards).
-    - *Honest caveats:* `heuristic_driver` cleared more stages (`3.0` vs `2.75`, boss clear `0.4375` vs `0.375`, `0` wipes vs `1`); the auxiliary `combinedItem` (`+0.538`) + `lowHeartReserve` (`+0.025`) terminal shaping terms exceed the `+0.521` `campaign_return` delta over heuristic; and `end_to_end_parity.passed = false` (`15/16` exact `0.0`, while `seed 6809` [`stone`] exhibited rare `winter/encounters/stone.lua:413` pointer-hash `pairs()` jitter, verified via repeat runs of the identical pure-Lua policy).
-- **Track 7D (Stage H Owner-Gated Source 2 Transfer Blueprint & LuaJIT CPU Benchmarks):**
-  - Built `simulation/lua/bench_policy_inference.lua` -> `policy_inference_benchmark.json` (10 policies JIT-ON: `5.65–24.40 µs/call`, `0.565 ms` / `1.70%` of 33.33 ms tick combined) and `policy_inference_benchmark_nojit.json` (conservative interpreter `--no-jit`: `138.50–447.75 µs/call`, **`0.00 B/call` GC**, `< 5%` tick budget with 4–6 enemy/tick stagger).
-  - Published read-only integration spec in [`simulation/docs/SOURCE2_TRANSFER_BLUEPRINT.md`](docs/SOURCE2_TRANSFER_BLUEPRINT.md) (zero main-game edits; requires owner approval + L3/L4 gates).
-
-### Stage 8 — Cross-Episode Determinism, All-6-AI Full-Stack Campaign, Gen-3 55-D 18-Hero Identity MAPPO & Interactive Lab All-6-AI Controls
-- **Track 8A (Runtime Determinism, Continuity Diagnosis & Full-Stack All-6-AI Runner/Lab):**
-  - Fixed cross-episode `wc_runtime:reset()` determinism leak on `meepo` (`seed=6703`, `v4_control_burst`): resolved `s2_adapter.lua` double-normalized seed drift (`+1`/reset) and wrapped `winter/chen.lua:290-306` `pairs(m.flock)` with deterministic `entindex()` ordering (`FRESH == WARM == CROSS_ENC_WARM == cadbefbdbc207f73`, `diff = 0`).
-  - Diagnosed `v3_magic_summon` seed-14 softlock (3-part hero-bridge corner-lock + Lich `wc_orbit` cancel) and logged **Findings 3 & 4** (`winter/chen.lua` `pairs(m.flock)`, `winter/evacuation.lua` `Evac.setHooks` `nil` skip) in [`simulation/docs/CONFIRMED_GAME_FINDINGS.md`](docs/CONFIRMED_GAME_FINDINGS.md).
-  - Wired ALL 6 pure-Lua ML systems (`HordeAI Gen-3`, `Allied Heroes Gen-2/3`, `AI Director v2`, `MirrorCopies v2`, `GreevilAI v2`, `Economy RL v1`) into `sim_runner.lua` and `lab_server.py` (with strict allowlist validation) and recorded a **Full-Stack All-6-AI Act I–III `VICTORY`** in [`simulation/artifacts/demo_stage8_fullstack_all6_ai.json`](artifacts/demo_stage8_fullstack_all6_ai.json) (`seed=13`, `v2_core`, `776.70s`, `314` kills, `12` gift drafts, `0` wipes, **`0` runtime errors**, **`0` ghost `h_-1`**, zero Python runtime calls: `Horde=10,917`, `Heroes=15,189`, `Director=153`, `Mirror=136`, `Greevil=13,067`, `Economy=155` decisions).
-- **Track 8B (Hero-Bridge Continuity Fix & Gen-3 55-D 18-Hero Identity-Aware Allied Hero MAPPO):**
-  - Fixed all 3 `v3_magic_summon` seed-14 bugs in `hero_policy_bridge.lua` (Lich `wc_jump`/`wc_exit` orbit escape, `PEEL_LOW_ALLY` melee threat intercept, `EVADE_HAZARD` corner-sprint guard): `v3_magic_summon` seed-14 full campaign now clears **`VICTORY (release_campaign_cleared)`** in `944.3s` (`188` kills, `0` runtime errors, up from `54.7s` softlock!).
-  - Added backwards-compatible `OBS_DIM_V3 = 55` lossless 18-hero unique one-hot identity (`obs[1..7]` + `obs[45..55]`), preserving 100% compatibility with `44-D` Gen-1/Gen-2 policies (`obs55_py_vs_lua_max_abs_diff = 0.0` across all 18/18 heroes).
-  - Trained `train_heroes_gen3.py` (`55->96->96->10` masked + `Draft 12->32->1`, `70` updates, `20,160` steps) -> zero-dependency [`simulation/lua/exported_hero_policy_gen3.lua`](lua/exported_hero_policy_gen3.lua) (`actor_diff=1.42e-6`, `draft_diff=4.55e-8`, `200/200`, `sandbox_ok=true`, exact `0.0` `step_sync` parity on `v3/trolls`, `v4/enigma`, `v5/razor`, `v1/meepo`).
-  - **240-Episode Disjoint 12×5 Unseen Eval (`simulation/artifacts/hero_gen3_report.json`, seeds `6900..6911`, ALL 12 scenarios incl. `enigma` & `razor`, ALL 5 presets, `0` runtime errors across all 240 episodes):**
-    - **`mixed_2gen3_2scripted` vs `scripted_heroes`:** **`mean_reward = 0.10036 ± 0.00755` vs `0.06129 ± 0.00719` (`Δ = +0.03907 ± 0.00701, t = +5.58`!)**, `win = 36.7%` vs `31.7%`, `kills = 25.45` vs `24.27`.
-    - **`gen2_heroes_lua` (44-D, post-bridge-fix):** `mean_reward = 0.08159 ± 0.00784` (`+0.0203` vs scripted!), **`win = 41.7%`** (`+10.0%` vs scripted `31.7%`!), `casts = 45.53`, `haz = 0.114`.
-    - **`gen3_heroes_lua` (55-D):** **highest kills (`27.48`, `+3.22` vs scripted, `+1.37` vs Gen-2)**, `win = 38.3%` (`+6.7%` vs scripted), `casts = 43.58` (`+8.43, t = +4.08`), `mean_reward = 0.07109 ± 0.01045` (`+0.0098, t = +1.06` vs scripted; *honest caveat:* trails `gen2` `-0.0105, t = -1.64` with statistically significant higher `hazard_exposure = 0.1677` vs `0.1137` [`+0.0540, t = +4.07`; `+0.0581, t = +3.81` vs scripted] due to shorter `20k`-step budget on larger `96×96` net and `47.2%` `A7 PEEL_LOW_ALLY`).
-- **Track 8C (Viewer Interactive Lab All-6-AI Controls, Stage 7 Cards & Portable ZIP):**
-  - Upgraded `simulation/viewer/index.html` (`0` `innerHTML`, `0` external URLs, Node DOM+Canvas smoke PASS) with Interactive Lab dropdowns for ALL 6 AI systems, Arena View `Demo: All-6-AI Full Stack` + 6 `ai_stack` chips, and 2 new Stage 7 Canvas dashboards (`Gen-3 All-9 HordeAI` + `Economy & Shop RL`).
-  - Rebuilt [`simulation/dist/winter_coop_viewer_portable.zip`](dist/winter_coop_viewer_portable.zip) (`2.04 MB`, `portable_data.js = 11.94 MB < 12 MB`, **7 bundled traces** with Stage 1–4 strictly unsubsampled + **10 metrics JSONs** offline!).
-
-### Stage 9 — `PudgeJuniorAI` CMA-ES, `BossAI` Hybrid PPO, 25-Seed Continuity Sweep & Stage 7+8 Red-Team Remediation
-- **Track 9A (`PudgeJuniorAI` Utility Optimization & `BossAI` Hybrid Tactical Policy — Completing Owner Mandate §5 Coverage):**
-  - **`PudgeJuniorAI` sep-CMA-ES (`pudge_junior_policy_bridge.lua`, `train_pudge_junior_cma.py` -> `exported_pudge_junior_weights.lua`, `max_abs_diff = 0.0`, `0` forbidden tokens, `0` errors):** Optimized 14 bounded real Utility AI weights without altering hook range/CD/owner bounds. Unseen paired eval (`seeds 7000..7015`, 16 ep, all 5/5 scenarios positive): **`fitness = 0.8460 ± 0.0110` vs `0.8130 ± 0.0116` (`Δ = +0.0329 ± 0.0105, t = +3.15`, `11/16` wins)**, `ally_peel_and_hook_value +0.0777 (t=+3.08)`, `peel_action_events +1.19 (t=+2.76)`, `hook_peel_hits 1 -> 4`, `son_kills +1.50 (t=+3.29)`, `son_hazard_ticks -2.56`, `son_deaths = 0`. *Honest trade-off:* lower `son_mean_hp_ratio` (`0.825` vs `0.881`, `t=-5.45`) from tighter `retreatHpPct 28->16`. Also flagged `s2_adapter.lua:5383` `ALT_CASTABLE` enum bit overlap on `wc_reverse_hook`.
-  - **`BossAI` Hybrid Tactical PPO (`boss_tactics_bridge.lua`, `train_boss_tactics_ppo.py` -> `exported_boss_tactics_policy.lua`, `16->48->48->5`, `max_abs_diff = 3.58e-7`, `200/200`, `py_vs_lua_diff = 0.0`, `0` telegraph/stat violations, `0` errors):** Controls ONLY non-cast target hints & free positioning while preserving 100% of author-defined boss abilities/telegraphs. Unseen (`seeds 7100..7114`, 15 ep across `ogre_duo, enigma, razor`): improves `ogre_duo` (`0.7217` vs `0.6950`, `+0.0267`, hit entropy `0.9974`) and `episode_target_entropy` (`0.833` vs `0.712`), **but trails overall** (`0.6874` vs `0.6998`, `Δ = -0.0123 ± 0.0105, t = -1.17`) because a shared 16-D head without boss-ID encoding hurts `razor` (`-0.0427`) and `enigma` (`-0.0210`) — cleanly motivating per-boss heads in future work.
-- **Track 9B (25-Seed All-5-Preset Full Act I–III Continuity & Balance Sweep — `continuity_sweep_25ep.json` & [`docs/CONTINUITY_SWEEP_REPORT.md`](docs/CONTINUITY_SWEEP_REPORT.md)):**
-  - Ran 25 full Act I–III campaigns (`5 presets × 5 seeds 7100..7104`, all 18/18 heroes, all 6 pure-Lua ML systems active simultaneously, **`0` runtime errors**, **`0` ghost `h_-1`**): `6 VICTORY`, `1 LEGITIMATE_WIPE`, `3 SOFTLOCK_HANG`, `15 TIMEOUT`.
-  - **Surfaced CRITICAL Main-Game Finding #5 (`CONFIRMED_GAME_FINDINGS.md`):** On `v4_control_burst` seed `7104` (Stage `32/33` `mirror_copies`), ally Chen cast `wc_tame` on Final Boss `mirror_1` (`winter/boss_immunity.lua:15` `INCLUDE_MIRROR_COPIES=false` + `winter/pack_common.lua:28` `X.ordinary(u)` missing boss/mirror/hero exclusions), taming the Final Boss to `GOODGUYS` and permanently softlocking the run!
-  - **Surfaced & Mitigated Finding #6 (`CONFIRMED_GAME_FINDINGS.md`):** `winter/ai/director.lua:336-350` checks `overrides.pacingState` before `evacuationOpen`, causing 10/15 timeouts when `sim_runner.lua` kept overriding past `cancelReinforcements()`. Fixed `sim_runner.lua` (`runtime.manager:getController()` `clearOverrides()` + `overrides.pacingState=nil`), verified live on `v2_core` seed `7101` (flipped from Stage-1 `winged` `TIMEOUT` to Full Act I–III **`VICTORY`** in `687.9s`, `213` kills, `0` errors!), and added the mandatory guard to `SOURCE2_TRANSFER_BLUEPRINT.md`.
-- **Track 9C (Independent Stage 7+8 Red-Team Audit & Full Remediation):**
-  - `wc-reviewer` audit reported **0 CRITICAL, 5 MAJOR** (all doc/benchmark-sync, `M.choose_gift -> M.pickGift` blueprint typo, Economy RL shaping decomposition & `paired_delta_stats` polarity, QA assertion tightening) — **ALL 5 MAJOR findings & key minors fixed**, portable ZIP rebuilt (`2.04 MB`), and verified by **17/17** QA tests!
-
----
-
-## 3. Artifact & Model Registry
-
-| Artifact | Purpose / Generation |
+| Field | Value |
 | :--- | :--- |
-| `simulation/lua/exported_pudge_junior_weights.lua` / `artifacts/pudge_junior_opt_report.json` | Stage 9A `PudgeJuniorAI` sep-CMA-ES Utility AI weights (`14` params, `max_abs_diff=0.0`, unseen `Δfitness=+0.0329, t=+3.15`, `5/5` scenarios positive) |
-| `simulation/lua/exported_boss_tactics_policy.lua` / `artifacts/boss_tactics_report.json` | Stage 9A `BossAI` Hybrid Tactical PPO (`16->48->48->5`, `0` telegraph violations, `py==lua 0.0`, `ogre_duo +0.0267` / overall `-0.0123`) |
-| `simulation/artifacts/continuity_sweep_25ep.json` / `docs/CONTINUITY_SWEEP_REPORT.md` | Stage 9B 25-Seed All-5-Preset (18/18 heroes) Full Act I–III continuity & economy balance sweep (surfaced CRITICAL Finding #5 Chen `wc_tame` Final Boss softlock & Finding #6 Director `EVAC` override) |
-| `simulation/lua/exported_hero_policy_gen3.lua` / `artifacts/generations/heroes_gen3_18hero_id_best.pt` / `artifacts/hero_gen3_report.json` | Stage 8B Gen-3 `55-D` 18-Hero Identity Allied Heroes (`55->96->96->10`, 240-ep 12×5 unseen eval: `mixed Δrew=+0.0391, t=+5.58`; highest kills `27.48`, `0` errors) |
-| `simulation/artifacts/demo_stage8_fullstack_all6_ai.json` | Stage 8A Full-Stack All-6-ML-Policies Act I–III Release Campaign Victory trace (zero Python calls, all 6 ML systems active, `314` kills, `0` errors) |
-| `simulation/lua/exported_horde_policy_gen3.lua` / `artifacts/generations/horde_gen3_all9_best.pt` / `artifacts/horde_gen3_report.json` | Stage 7B Gen-3 `HordeAI` across **all 9 encounters + 18-hero AoEs** (`#1` in `0.8s` live-cadence stress `0.4005`, `+2.97 SE` vs baseline; exact `0.0` `step_sync` parity) |
-| `simulation/lua/exported_economy_policy.lua` / `artifacts/economy_policy_checkpoint.pt` / `artifacts/economy_rl_report.json` | Stage 7C Contextual Shop/Item/Snowflake/NPC RL (`18->48->48->7` masked; `+1.571` vs heuristic `+1.050` / no-spend `+0.494`, all 7 actions active) |
-| `simulation/docs/SOURCE2_TRANSFER_BLUEPRINT.md` / `artifacts/policy_inference_benchmark{,_nojit}.json` | Stage 7D / Stage H Owner-Gated Source 2 transfer spec + JIT-ON & `--no-jit` CPU/GC frame-budget benchmarks (`0.00 B/call` GC) |
-| `simulation/artifacts/demo_stage7_18hero_campaign.json` | Stage 7A Full Act I–III Release Campaign Victory trace for `v4_control_burst` (`chen, earth_spirit, ta, faceless_void`, `216` kills, `0` errors) |
-| `simulation/lua/exported_hero_policy_gen2.lua` / `artifacts/generations/heroes_gen2_18hero_best.pt` / `artifacts/hero_gen2_unseen_eval.json` | Stage 6B Gen-2 Allied Heroes trained across **all 18 heroes & 12 scenarios** (200-ep 10-scenario unseen eval: `mixed Δrew=+0.0138, t=+2.47`; 4-bot `Δrew=-0.0027, t=-0.51`; `0` errors) |
-| `simulation/lua/exported_director_policy.lua` / `artifacts/director_training_metrics.json` | Stage 6A v2 `AI Director` Anti-Strobing Dwell-Gated PPO (`24->64->64->6`, unseen `Δdrama=+0.1103`, `4.88` switches/ep, `avg_dwell=7.73s`, `61.6%` respite fairness, `0` errors) |
-| `simulation/lua/exported_mirror_policy.lua` / `artifacts/mirror_imitation_report.json` | Stage 6A v2 `MirrorCopies` 18-Hero Real-Dominant (`80%` real) IL (`32->64->64->8`, `T=0.85` `act_sample`, unseen `real ΔTVD=-0.0825`, `synth ΔTVD=-0.2554`, `0` errors) |
-| `simulation/lua/exported_greevil_policy.lua` / `artifacts/greevil_training_metrics.json` | Stage 6A v2 `GreevilAI` Evacuation Pack CTDE MAPPO (`22->48->48->5`, canonical frame + parity, `live_decide` `0` fallbacks, `Δrew=+0.0248, +3.57 SE`, `HARASS_RESCUER=18.6%`, `0` violations) |
-| `simulation/artifacts/demo_stage5_full_campaign.json` | Stage 5 Full 14-Stage Act I–III Release Campaign Victory trace (trained Lua heroes + Gen-2 HordeAI, Economy/Snowflakes/NPCs/Duels/Mirrors) |
-| `simulation/artifacts/generations/horde_gen1_dr.pt` / `exported_horde_gen1.lua` | Gen-1 `HordeAI` CTDE MAPPO v1-DR (`seed=202`, `28->64->64->9`) |
-| `simulation/artifacts/generations/heroes_gen1_mappo.pt` / `exported_heroes_gen1.lua` | Gen-1 Allied Heroes CTDE MAPPO + `GiftDraftNet` (`44->64->64->10` masked + `12->32->1`) |
-| `simulation/artifacts/generations/horde_gen2_coevo.pt` / `exported_horde_gen2.lua` | Gen-2 Co-Evolved `HordeAI` across 4 encounters + hero AoEs + Gen-1 Lua heroes |
-| `simulation/artifacts/hero_training_metrics.json` & `coevolution_report.json` | Full Stage 4 training curves, unseen cross-generation matchups (`mean ± SE`), and multi-seed `step_sync` hashes |
-| `simulation/artifacts/demo_stage4_{scripted,trained_heroes}.json` | Paired seed-7 release-campaign traces (`v2_core`, `draft`, Gen-2 HordeAI) |
-| `simulation/dist/winter_coop_viewer_portable.zip` | Portable zero-dependency offline browser viewer bundle for author's PC (`2.04 MB`, 7 demo traces incl. Stage 5, Stage 7 18-hero & Stage 8 All-6-AI full campaigns + 10 metrics JSONs) |
-| `simulation/artifacts/horde_policy_checkpoint_best.pt` / `horde_policy_nodr_best.pt` | Stage 3 DR & NoDR checkpoints (`evaluation_report.json`, `demo_run_trace.json`, `demo_baseline_trace.json`) |
+| **Worktree** | `E:\Projects\tempdoner\.worktrees\wc-simulation` |
+| **Active Branch** | `experiment/wc-simulation` |
+| **Synced Package 9 Main-Game Base** | `origin/dev/r7-pkg9-dec28` @ `d58e54fd551673092050b484c015ebe914bcceda` (reviewed game commit `40f4d4be6e7242888fafab662f392169ef041efc`) |
+| **Frozen Package 8c Control-Group Tag** | `sim-lab/pkg8c-baseline-stage9` → `c349f5f5d57e2c662aafac0fdefd02e81d91c7e8` (SHA-256 manifest of `58` files in [`artifacts/baseline_pkg8c_manifest.json`](artifacts/baseline_pkg8c_manifest.json); zero frozen models overwritten!) |
+| **Untouched Root & Main Branches** | `E:\Projects\tempdoner` root checkout, `main`, `dev/r7-trunk`, `dev/r7-pkg8-l3fixes`, `dev/r7-pkg9-dec28`, `feat/autonomous-dota-testing` |
+| **Shared Fixes Staged for Main Team** | 3 game files + 3 updated L2 tests in [`patches/pkg9_boss_cc_and_chen_tame_fix.patch`](patches/pkg9_boss_cc_and_chen_tame_fix.patch) (reverse-check verified) |
+| **Current Runtimes** | LuaJIT 2.1 (`C:\Users\RemoteWork\tools\luajit\bin\luajit-cli.exe`), Python `.venv` (`simulation\.venv\Scripts\python.exe`), PowerShell 5.1 |
+
+### 4-Tier Verification Status (Never Conflate Levels)
+- **`L1_STATIC`:** **PASS** via `tools/run_validators.ps1 -RepoRoot E:\Projects\tempdoner\.worktrees\wc-simulation` (`0 FAIL, 1 pre-existing WARN, 12 PASS` + `L1_MODIFIER_API_CONTRACT: PASS`).
+- **`L2_MOCK_LUA`:** **PASS** (`98 PASS, 1 pre-existing WARN, 0 FAIL` in `tools/run_validators.ps1` after updating the 3 legacy main-team tests included in `pkg9_boss_cc_and_chen_tame_fix.patch`) + **20/20** `test_sim_lab.py` QA tests + `check_boss_cc_and_chen_tame.lua` (`7/7 PASS`) + `audit_18_heroes_actions.lua` (`18/18 PASS`) + `bench_policies_pkg9.lua` (16/16 pure-Lua with self-checked purity regex & GC-paused delta, `0.00 B/call`).
+- **`L3_ENGINE_TECH`:** **NOT_RUN** (no Dota 2 / Steam launch; awaiting owner-approved `WcDotaBridge` queue — see [`docs/WCDOTABRIDGE_COMPARATIVE_PROTOCOL.md`](docs/WCDOTABRIDGE_COMPARATIVE_PROTOCOL.md)).
+- **`L4_AUTHOR_PLAYTEST`:** **NOT_RUN** (owner-only in-game acceptance).
 
 ---
 
-## 4. Exact Continuation Plan (Stage 9 / Owner Return)
+## 2. Phase 2 Progress Summary (Waves 1, 2 & 3)
 
-1. **Ready for Owner Review & Playtest Package Inspection:**
-   - Unzip [`simulation/dist/winter_coop_viewer_portable.zip`](dist/winter_coop_viewer_portable.zip) (`2.04 MB`, offline zero-CORS) on author's laptop to inspect all 7 traces (incl. Stage 8 Full-Stack All-6-AI Act I–III Victory) and all 10 ML training/evaluation dashboards.
-   - Review [`simulation/docs/SOURCE2_TRANSFER_BLUEPRINT.md`](docs/SOURCE2_TRANSFER_BLUEPRINT.md) and [`simulation/docs/CONFIRMED_GAME_FINDINGS.md`](docs/CONFIRMED_GAME_FINDINGS.md) before approving any L3 Workshop Tools pilot (`AI Director v2` recommended first, then `MirrorCopies v2`, `GreevilAI v2`, `HordeAI Gen-2/3`, `Allied Bots`).
-2. **Next Autonomous Research Tracks (if continuing further):**
-   - Extended Gen-3 55-D Allied Hero curriculum (`150+` updates with stronger hazard-avoidance shaping) so 4-bot 55-D Gen-3 surpasses post-fix 44-D Gen-2 (`41.7%` win rate) on all 12×5 scenarios.
-   - BossAI hybrid tactical exploration (learning non-script-breaking positioning/target selection while strictly preserving telegraphs & counterplay) and Pudge Junior Utility AI weight/policy optimization.
-   - Multi-preset full-campaign continuity stress sweep (all 5 presets × 5 seeds = 25 full Act I–III runs) hunting any remaining main-game softlocks or economy anomalies.
+- **Baseline Freeze (Stage 9 Control Group):** Tagged `sim-lab/pkg8c-baseline-stage9` (`c349f5f`), wrote [`docs/BASELINE_FREEZE_PKG8C.md`](docs/BASELINE_FREEZE_PKG8C.md) and [`artifacts/baseline_pkg8c_manifest.json`](artifacts/baseline_pkg8c_manifest.json) (`58` frozen files).
+- **Wave 1 — Package 9 Sync, Boss CC/Slow Immunity (§§3–3.1), Mirror Copy CC (§4), Chen Fail-Closed Allowlist (§5.1), Density & 18-Hero Audit:**
+  - Enforced full CC + slow immunity on all 7 raid bosses (8 unit defs) with exactly 2 source-verified exceptions (`modifier_wc_ogre_duo_stun`, `modifier_wc_razor_overload_stun`); Mirror Copies keep hero CC (`INCLUDE_MIRROR_COPIES=false`); Chen `wc_tame` uses 67/67 fail-closed `UNIT_TAME_CATEGORY` allowlist (`small`/`medium` only).
+  - Synced `winter/encounters/density_cfg.lua` (`Act I 80 / Act II 100 / Act III 120`, `overlappingWaves=true`, `maxPendingSpawns=96`), fixed `DOTA_ABILITY_BEHAVIOR_*` bit overlap in `s2_adapter.lua`, added 15 active/consumable items, Puck `wc_orb → wc_jaunt` tactical control + `[SIM_SHIM_FOR_WINTER_BUG]`, Brewmaster cyclic R, Earth Spirit `stone_caller`, Drow G3 live aim, Chen/Lycan summon micro (`audit_18_heroes_actions.lua`: `18/18` heroes, `9/9` encounters, `8/8` bosses, `0` errors).
+  - Built [`python/compare_sim_vs_bridge.py`](python/compare_sim_vs_bridge.py) (`--self-test` PASS), [`docs/WCDOTABRIDGE_COMPARATIVE_PROTOCOL.md`](docs/WCDOTABRIDGE_COMPARATIVE_PROTOCOL.md), and [`docs/MECHANICS_FIDELITY_MATRIX.md`](docs/MECHANICS_FIDELITY_MATRIX.md).
+- **Wave 2 — Zero-Shot Benchmark, Continuous Act I Demos, §10 Inspector Viewer & Portable Bundle:**
+  - Ran **728 paired zero-shot episodes** of frozen Package 8c models on Package 9 ([`artifacts/pkg9_zeroshot_benchmark.json`](artifacts/pkg9_zeroshot_benchmark.json), [`docs/PKG9_ZEROSHOT_BENCHMARK.md`](docs/PKG9_ZEROSHOT_BENCHMARK.md)): `0` runtime errors, `0` boss CC leaks (`11,245` blocked), `0` illegal Chen tames (`250` blocked), `0` Mirror Copy CC blocks (`552` received).
+  - Recorded **3 continuous Act I demos** (`Draft 1 -> wolf -> evac -> rest -> ghost -> evac -> rest -> trolls -> evac -> rest -> ogre_duo`, `0` errors, `0` `"h_-1"`, `peak_live >= 67`):
+    - `demo_act1_v1_classic_puck.json` (`LEGITIMATE_WIPE`, `303.2s`, `peak=67`, `puck_orb=17`, `puck_jaunt=12`, `435` frames)
+    - `demo_act1_v2_core_pkg9.json` (`VICTORY`, `443.1s`, `peak=74`, `555` frames)
+    - `demo_act1_v4_control_pkg9.json` *(custom roster `[chen, batrider, earth_spirit, lich]`, distinct from `v4_control_burst`)* (`VICTORY`, `436.8s`, `peak=70`, `chen_tamed_ok=5, bad=0`, `399` frames)
+  - Upgraded [`viewer/index.html`](viewer/index.html) (§10 Density HUD, category shapes, projectile/orb rendering, Stage Ribbon, Unit/Director/Economy tabs) and rebuilt [`dist/winter_coop_viewer_portable.zip`](dist/winter_coop_viewer_portable.zip) (`2.42 MiB` / `2,540,813 B`, `portable_data.js = 10.82 MiB`, `0` `http(s)://`, all 3 Act I demos at **`stride: 1`**).
+- **Wave 3 — Targeted Package 9 Retraining (4 New `*_pkg9_v1.lua` Models), 16-Policy CPU Benchmark & Integration Proposals:**
+  - Trained & exported 4 new versioned models without touching frozen Pkg8c controls: `exported_boss_tactics_pkg9_v1.lua` (28-D Group-DRO), `exported_horde_policy_pkg9_v1.lua` (32-D anti-collapse MAPPO), `exported_director_policy_pkg9_v1.lua` (24-D dwell-gated PPO), `exported_hero_policy_pkg9_v1.lua` (55-D 18-hero identity MAPPO).
+  - Benchmarked **all 16/16 pure-Lua exports** in both JIT-ON and interpreter (`jit.off(); jit.flush()`) modes across `N = 80 / 100 / 120` concurrent enemies ([`lua/bench_policies_pkg9.lua`](lua/bench_policies_pkg9.lua) → [`artifacts/policy_inference_benchmark_pkg9.json`](artifacts/policy_inference_benchmark_pkg9.json)): `16/16 pure_lua_verified = true`, `0.00 B/call` GC.
+  - Authored [`docs/MODEL_INTEGRATION_PROPOSALS.md`](docs/MODEL_INTEGRATION_PROPOSALS.md) (Owner Mandate §12), registered `horde_pkg9_v1`, `hero_pkg9_v1`, `director_pkg9_v1` in [`python/lab_server.py`](python/lab_server.py) (plus `boss_policies` as **catalog-discovery-only**, not yet wired into `/api/run_experiment` or `sim_runner.lua`, and `demo_act1_*.json` in Saved Traces), and added Phase 2 QA Tests #19 & #20 in [`python/tests/test_sim_lab.py`](python/tests/test_sim_lab.py).
+  - **Independent Red-Team Audit (`wc-reviewer`, [`handoffs/reviewer.md`](handoffs/reviewer.md)):** Caught 5 `MAJOR` findings — all remediated before final push (`modifier_wc_gas` moved to `BLOCKED_MODIFIERS`, `bench_policies_pkg9.lua` purity regex fixed & self-checked, `boss_policies` accurately scoped as catalog-only + `demo_act1_*.json` discovered, and `BossAI pkg9_v1` & `HordeAI pkg9_v1` downgraded to shadow-pilot verdicts with full disclosure of `recentHitEvents` metric conflation, `curAct` shaping, and per-encounter collapses).
+
+---
+
+## 3. Complete 16-Model Registry (Frozen Pkg8c Controls + Phase 2 Pkg9 v1)
+
+All 16 files live in `simulation/lua/`, pass strict purity (zero `ffi`/`io`/`os`/`debug`/`require`/`load*`), and allocate `0.00 B/call` GC. Timings below are 3-trial medians from [`artifacts/policy_inference_benchmark_pkg9.json`](artifacts/policy_inference_benchmark_pkg9.json).
+
+| # | Policy File | Gen | Arch | `jit` / `joff` µs/call | Key Evidence / Status | Integration Verdict |
+| :---: | :--- | :---: | :--- | :---: | :--- | :--- |
+| 1 | `exported_horde_policy.lua` | Pkg8c | `28->64->64->9` | `11.53` / `220.00` | Control (Gen-1 DR; `A0` collapse in pkg9) | Control Only |
+| 2 | `exported_horde_policy_gen2.lua` | Pkg8c | `28->64->64->9` | `11.67` / `105.50` | Control (Gen-2 co-evolved; `obs[20]` saturation in pkg9) | Control Only |
+| 3 | `exported_horde_policy_gen3.lua` | Pkg8c | `28->64->64->9` | `11.53` / `243.00` | Control (Gen-3 all-9; `A8` collapse, `JSD=0.0466`) | Control Only |
+| 4 | `exported_hero_policy.lua` | Pkg8c | `44->64->64->10` + `pickGift` | `11.73` / `201.50` | Control (Gen-1, 7 heroes) | Control Only |
+| 5 | `exported_hero_policy_gen2.lua` | Pkg8c | `44->64->64->10` + `pickGift` | `12.73` / `230.00` | Control (Gen-2, 18 heroes; post-fix `41.7%` win) | Control Only |
+| 6 | `exported_hero_policy_gen3.lua` | Pkg8c | `55->96->96->10` + `pickGift` | `20.33` / `523.50` | Control (Gen-3, 55-D; `35.4%` wipe in pkg9) | Control Only |
+| 7 | `exported_director_policy.lua` | Pkg8c | `24->64->64->6` (masked) | `9.07` / `240.50` | Control (v2 dwell-gated; `drama +0.1979` on pkg9) | Control Only |
+| 8 | `exported_boss_tactics_policy.lua` | Pkg8c | `16->48->48->5` | `5.27` / `76.50` | Control (v1 16-D; degraded on Razor/Enigma `v2_core`) | Control Only |
+| 9 | `exported_mirror_policy.lua` | Pkg8c | `32->64->64->8` (`act_sample`) | `10.53` / `284.00` | Pkg9 ZS: TVD `0.721→0.465`, `6/6` wins, `0` CC blk, `0` Chen | **`READY_FOR_L3_PILOT`** |
+| 10 | `exported_greevil_policy.lua` | Pkg8c | `22->48->48->5` | `5.73` / `125.50` | Pkg9 ZS: `-0.0086` n.s., `FLANK_LEFT=0%` collapse | **`NEEDS_TUNING`** |
+| 11 | `exported_economy_policy.lua` | Pkg8c | `18->48->48->7` (masked) | `5.60` / `166.00` | `+1.571` vs heur `+1.050`; shaping caveats, rest-only | **`READY_FOR_SHADOW_PILOT`** |
+| 12 | `exported_pudge_junior_weights.lua` | Pkg8c | `14` table weights | `0.00` / `0.00` | `Δfitness=+0.0329 (t=+3.15)`, `0` runtime overhead | **`READY_FOR_L3_PILOT`** |
+| 13 | **`exported_horde_policy_pkg9_v1.lua`** | **Pkg9** | `32->64->64->9` | `10.00` / `214.00` | `10/10` gates, `H=0.819`, `JSD=0.3971`; **caveat:** `curAct` shaping, `ghost=96.9% KITE`, `dmg -24.6%` | **`SHADOW_PILOT_ONLY / NEEDS_OUTCOME_V2`** |
+| 14 | **`exported_boss_tactics_pkg9_v1.lua`** | **Pkg9** | `28->64->64->5` | `10.27` / `177.00` | `6/6` cells CI>0 vs base (`+0.0436`), `0` viol; **caveat:** `recentHitEvents` conflation, `feasible=false`, `DEFER+gate` ablation pending | **`SHADOW_PILOT_PENDING_CLEAN_ABLATION`** |
+| 15 | **`exported_director_policy_pkg9_v1.lua`** | **Pkg9** | `24->64->64->6` (masked) | `9.33` / `163.50` | `+0.1715 (t=+6.67)` vs base, wipe `83→46%`, `0` cap viol (`CREST=0%`, `min dwell=5.12s`) | **`READY_FOR_L3_PILOT`** |
+| 16 | **`exported_hero_policy_pkg9_v1.lua`** | **Pkg9** | `55->96->96->10` + `pickGift` | `24.73` / `479.00` | `dmg +8,299 (t=+3.75)`, **BUT wipe `33.3%` vs `22.9%`**, `haz 0.145` | **`NEEDS_TUNING`** |
+
+**30 Hz Frame Budget (`N = 120` enemies, `joff` worst-case):** Unstaggered 5 Hz pkg9+heroes = `4.608 ms/tick` (`13.8%`, spike `27.94 ms / 84%`!). Pilot-ready stack without heroes staggered to `2.0 Hz` = `1.721 ms/tick` (`5.2%`), or live `1.25 Hz` = `1.079 ms/tick` (`3.2%`). See [`docs/MODEL_INTEGRATION_PROPOSALS.md`](docs/MODEL_INTEGRATION_PROPOSALS.md).
+
+---
+
+## 4. Confirmed Main-Game Defects Handed Off (Do Not Fork Silently)
+
+Full patch & 67-unit table: [`docs/MAIN_TEAM_HANDOFF_PKG9_FIXES.md`](docs/MAIN_TEAM_HANDOFF_PKG9_FIXES.md) + historical log [`docs/CONFIRMED_GAME_FINDINGS.md`](docs/CONFIRMED_GAME_FINDINGS.md).
+
+1. **§§3–5.1 Boss CC/Slow Immunity & Chen Fail-Closed Allowlist (`patches/pkg9_boss_cc_and_chen_tame_fix.patch`):** Moves 12+10 slow modifiers **plus `modifier_wc_gas` (verified pure MS slow in `winter/combat.lua:124-129`)** to `BLOCKED_MODIFIERS`, adds `"slow"`/`"leash"` tokens, locks `ogre_duo_stun`/`razor_overload_stun` to exact `(parent, caster)`, preserves `INCLUDE_MIRROR_COPIES=false`, enforces 67/67 `UNIT_TAME_CATEGORY` allowlist in `boss_immunity.lua`, `pack_common.lua`, `chen.lua` (fixes Finding #5 Final Boss `mirror_1` tame softlock).
+2. **`winter/mages.lua:204-242,536` (Puck `wc_jaunt:SetActivated`):** `wc_orb` does not call `SetActivated(true)` on `wc_jaunt` upon cast or deactivate on expiry (currently mitigated by clearly marked `[SIM_SHIM_FOR_WINTER_BUG]` in `s2_adapter.lua`).
+3. **`winter/encounters/meepo.lua:221` (Density Cap Bypass):** Spawns `meepo_from_hole` with `{category="ordinary"}` directly via `EM:spawnUnit`, bypassing `liveCap = 120` (observed peaks up to `176`).
+4. **Earlier Confirmed Findings (#1–#4, #6):** `forest`/`stone`/`bears` edge cases, `winter/chen.lua:290-306` `pairs(m.flock)` determinism, `winter/evacuation.lua` `Evac.setHooks` `nil` skip, `winter/ai/director.lua:336-350` `overrides.pacingState` checked before `evacuationOpen`, plus `winter/combat.lua:124-129` `modifier_wc_gas` implementing only `MOVESPEED_BONUS_PERCENTAGE`.
+5. **Known Sim-Side Defect (for Wave 4):** `simulation/lua/hero_policy_bridge.lua:2940-2945` `A5 KITE_SAFE_SPACE` lacks center-pull/wall-avoidance; Chen `wc_tame` spam when `EndCooldown()` refunds illegal casts.
+
+---
+
+## 5. Individual Agent Handoff Index (`simulation/handoffs/`)
+
+| Resume File | Track / Role | Coverage |
+| :--- | :--- | :--- |
+| [`handoffs/coordinator.md`](handoffs/coordinator.md) | Coordinator | Branches, tags, wave status, blockers, resume point |
+| [`handoffs/env_sync.md`](handoffs/env_sync.md) | Track P2-A (`env_sync`) | §§3–5.1 Boss CC/slow immunity, Chen 67-unit allowlist, patch & main-team handoff |
+| [`handoffs/hero_audit.md`](handoffs/hero_audit.md) | Track P2-B (`hero_audit`) | Package 9 `density_cfg.lua`, `s2_adapter` enum/item fixes, Puck Jaunt, 18/18 hero audit |
+| [`handoffs/ml_training.md`](handoffs/ml_training.md) | Track P2-D (`ml_training`) | 728-episode zero-shot control-group benchmark of frozen Pkg8c models on Package 9 |
+| [`handoffs/viewer_lab.md`](handoffs/viewer_lab.md) | Track P2-E (`viewer_lab`) | `--act1-campaign`, 3 continuous Act I demos, §10 inspector UI, portable ZIP (`stride: 1`) |
+| [`handoffs/boss_ml.md`](handoffs/boss_ml.md) | Track P2-F1 (`boss_ml`) | 28-D `obsV2` Group-DRO `BossAI` Pkg9 v1 (`144` unseen eps, `6/6` cells CI > 0) |
+| [`handoffs/horde_ml.md`](handoffs/horde_ml.md) | Track P2-F2 (`horde_ml`) | 32-D `obsV2` anti-collapse `HordeAI` Pkg9 v1 (`10/10` gates, `JSD=0.3971`) |
+| [`handoffs/heroes_director_ml.md`](handoffs/heroes_director_ml.md) | Track P2-F3 (`heroes_director_ml`) | `AI Director` Pkg9 v1 (`24` eps) & `Allied Heroes` Pkg9 v1 (`240` eps, root-cause diagnosis) |
+| [`handoffs/reviewer.md`](handoffs/reviewer.md) | Independent Reviewer (`wc-reviewer`) | Phase 2 Red-Team Audit (5 `MAJOR` + 7 `MINOR` findings) & Coordinator remediation log |
+
+---
+
+## 6. Open Owner Decisions
+
+1. **11 Mixed/Borderline Debuffs on 7 Raid Bosses (`MAIN_TEAM_HANDOFF_PKG9_FIXES.md` §4A):** Confirm block vs split for `frost_arrows_slow`, `rot_slow`, `skadi_slow`, `shivas_guard_blast`, `chen_penitence`, `sticky_napalm`, `wc_dilate`, `curse_of_the_silent`, `arcane_curse`, `last_word`, and pure-MS-slow `modifier_wc_gas`.
+2. **4 Borderline `medium` Units for Chen `wc_tame` (`MAIN_TEAM_HANDOFF_PKG9_FIXES.md` §4B):** `wildwing_ripper` (Tornado), `troll_healer` (Voodoo Restoration), `troll_net` (AoE root), `golem_granite` (splits into 2).
+3. **`pack_common.X.ordinary(u)` Strictness (§4C):** Approve switching to strict `X.canTame(u)` after updating legacy mocks in `check_pack.lua` / `check_pkg61_boss_cc_immunity.lua`.
+4. **L3 Pilot Approval & `WcDotaBridge` Queue:** Confirm pilot order (`BossAI` / `Director` / `HordeAI` staggered / `MirrorCopies` / `PudgeJunior` / `Economy` shadow) once main team merges `pkg9_boss_cc_and_chen_tame_fix.patch`, `mages.lua`, and `meepo.lua:221`.
+5. **HordeAI Feel Check (`hero_deaths 3.37 → 2.11`):** Confirm in L4 whether active flanking/evasion improves combat readability and difficulty.
+
+---
+
+## 7. Exact Reproduction Commands
+
+All commands from `E:\Projects\tempdoner\.worktrees\wc-simulation` (PowerShell 5.1):
+```powershell
+$lj = "C:\Users\RemoteWork\tools\luajit\bin\luajit-cli.exe"
+$py = "simulation\.venv\Scripts\python.exe"
+
+# 1. Full 20-test black-box QA suite (includes Phase 2 Tests #19 & #20)
+& $py simulation\python\tests\test_sim_lab.py -v
+
+# 2. Re-run 16-policy JIT-ON & interpreter (-joff equivalent) benchmark
+& $lj simulation\lua\bench_policies_pkg9.lua --out "$env:TEMP\_b_jit.json"
+& $lj simulation\lua\bench_policies_pkg9.lua --no-jit --out "$env:TEMP\_b_joff.json"
+& $lj simulation\lua\bench_policies_pkg9.lua --merge "$env:TEMP\_b_jit.json" "$env:TEMP\_b_joff.json" --out simulation\artifacts\policy_inference_benchmark_pkg9.json
+
+# 3. Unified repo validator (L1_STATIC + L2_MOCK_LUA)
+powershell -ExecutionPolicy Bypass -File tools\run_validators.ps1 -RepoRoot E:\Projects\tempdoner\.worktrees\wc-simulation
+
+# 4. Interactive Lab server (exposes all 16 policies incl. 4 *_pkg9_v1.lua)
+& $py simulation\python\lab_server.py --host 127.0.0.1 --port 8765
+```
