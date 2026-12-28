@@ -22,7 +22,7 @@ import zipfile
 
 DEFAULT_SIM_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_OUT_ZIP = DEFAULT_SIM_DIR / "dist" / "winter_coop_viewer_portable.zip"
-DEFAULT_MAX_MB = 12.0
+DEFAULT_MAX_MB = 11.4  # Strictly < 12.0 MB decimal (11.95 MB) and < 12.0 MiB binary.
 
 # Canonical demo traces checked in simulation/artifacts/ (then simulation/runs/).
 DEMO_TRACE_SPECS: tuple[tuple[str, str], ...] = (
@@ -31,6 +31,17 @@ DEMO_TRACE_SPECS: tuple[tuple[str, str], ...] = (
     ("demo_stage4_scripted.json", "Stage 4 Release Campaign (Scripted Heroes)"),
     ("demo_stage4_trained_heroes.json", "Stage 4 Release Campaign (Trained Heroes)"),
     ("demo_stage5_full_campaign.json", "Stage 5 Full Act I-III Campaign (Economy + NPCs + Duels + Mirrors)"),
+    ("demo_stage7_18hero_campaign.json", "Stage 7 Full Act I-III Campaign (18-Hero Gen-2 Showcase)"),
+)
+
+# Keep Stage 1-4 traces unsubsampled in portable_data.js; subsample newer campaign traces first.
+PROTECTED_UNSUBSAMPLED_TRACES: frozenset[str] = frozenset(
+    {
+        "demo_baseline_trace.json",
+        "demo_run_trace.json",
+        "demo_stage4_scripted.json",
+        "demo_stage4_trained_heroes.json",
+    }
 )
 
 METRIC_ARTIFACTS: tuple[tuple[str, str], ...] = (
@@ -39,6 +50,28 @@ METRIC_ARTIFACTS: tuple[tuple[str, str], ...] = (
     ("evaluation_report", "evaluation_report.json"),
     ("coevolution_report", "coevolution_report.json"),
 )
+
+# Bundled compactly under bundle["metrics"][key] (bulky per_episode/episodes lists stripped in bundle ONLY).
+STAGE6_METRIC_ARTIFACTS: tuple[tuple[str, str], ...] = (
+    ("director_training_metrics", "director_training_metrics.json"),
+    ("mirror_imitation_report", "mirror_imitation_report.json"),
+    ("greevil_training_metrics", "greevil_training_metrics.json"),
+    ("hero_gen2_unseen_eval", "hero_gen2_unseen_eval.json"),
+)
+
+_PARITY_EXACT_KEYS: frozenset[str] = frozenset(
+    {
+        "export_parity",
+        "max_abs_diff",
+        "mean_abs_diff",
+        "probs_max_abs_diff",
+        "sampled_probs_max_abs_diff",
+        "tolerance",
+        "atol",
+    }
+)
+
+_BULK_LIST_KEYS: frozenset[str] = frozenset({"per_episode", "episodes"})
 
 CRITICAL_EVENT_TYPES: frozenset[str] = frozenset(
     {"gift_draft", "stage", "phase", "death", "softlock", "hang", "warn", "shop", "npc", "evacuation", "duels"}
@@ -75,6 +108,144 @@ def _load_json_if_present(path: Path) -> Any | None:
         return None
     raw_text = path.read_text(encoding="utf-8")
     return json.loads(raw_text, parse_constant=_reject_nonfinite)
+
+
+def _strip_and_round_metric(obj: Any, *, preserve_exact: bool = False, decimals: int = 5) -> Any:
+    """Strip bulky ``per_episode``/``episodes`` lists and round floats compactly.
+
+    Non-list fields named ``episodes`` (e.g. integer counts like ``"episodes": 50``)
+    and high-precision parity metrics under ``export_parity`` are preserved verbatim.
+    """
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            if k in _BULK_LIST_KEYS and isinstance(v, list):
+                continue
+            out[k] = _strip_and_round_metric(
+                v,
+                preserve_exact=preserve_exact or (k in _PARITY_EXACT_KEYS),
+                decimals=decimals,
+            )
+        return out
+    if isinstance(obj, list):
+        return [_strip_and_round_metric(x, preserve_exact=preserve_exact, decimals=decimals) for x in obj]
+    if isinstance(obj, float) and not preserve_exact:
+        return round(obj, decimals)
+    return obj
+
+
+_DIRECTOR_HIST_KEYS: frozenset[str] = frozenset(
+    {
+        "update",
+        "env_steps",
+        "train_ep_drama",
+        "train_step_reward",
+        "entropy",
+        "active_decision_frac",
+        "train_runtime_errors",
+        "val_drama_score",
+        "val_tension_arc_score",
+        "val_respite_fairness",
+        "val_motif_entropy",
+        "val_close_call_rate",
+        "val_unfair_wipe_rate",
+        "val_motif_switches",
+        "val_state_switches",
+        "val_avg_dwell_s",
+    }
+)
+_MIRROR_EPOCH_KEYS: frozenset[str] = frozenset(
+    {
+        "epoch",
+        "train_loss",
+        "train_ce",
+        "train_kl",
+        "train_acc",
+        "train_tvd",
+        "val_loss",
+        "val_ce",
+        "val_kl",
+        "val_acc",
+        "val_tvd",
+    }
+)
+_GREEVIL_HIST_KEYS: frozenset[str] = frozenset(
+    {
+        "update",
+        "transitions",
+        "entropy",
+        "train_step_reward",
+        "train_latches",
+        "train_align",
+        "train_spread",
+        "val_score",
+        "val_step_reward",
+        "val_latches",
+        "val_deliveries",
+        "val_align",
+        "val_spread",
+        "val_escape_delay_s",
+        "invariant_violations",
+        "runtime_errors",
+    }
+)
+
+
+def _trim_stat_dict_noise(obj: Any) -> Any:
+    """Drop redundant min/max/std on nested mean/se stat dicts inside portable summaries."""
+    if isinstance(obj, dict):
+        if "mean" in obj and "se" in obj and set(obj.keys()).issubset({"mean", "se", "std", "min", "max", "n"}):
+            out = {"mean": obj["mean"], "se": obj["se"]}
+            if "n" in obj:
+                out["n"] = obj["n"]
+            return out
+        return {k: _trim_stat_dict_noise(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_trim_stat_dict_noise(x) for x in obj]
+    return obj
+
+
+def _compact_stage6_metric(key: str, data: Any) -> Any:
+    """Build a compact portable-bundle summary (< 100 KB total) of a Stage 6A/6B metrics JSON."""
+    if not isinstance(data, dict):
+        return data
+    pruned = _strip_and_round_metric(data, preserve_exact=False, decimals=5)
+    if key == "director_training_metrics":
+        # lr_schedule is redundant with training_history; val_baseline is superseded by unseen_test_eval.
+        pruned.pop("lr_schedule", None)
+        pruned.pop("val_baseline", None)
+        if isinstance(pruned.get("training_history"), list):
+            pruned["training_history"] = [
+                {rk: rv for rk, rv in row.items() if rk in _DIRECTOR_HIST_KEYS}
+                for row in pruned["training_history"]
+                if isinstance(row, dict)
+            ]
+        if isinstance(pruned.get("unseen_test_eval"), dict):
+            pruned["unseen_test_eval"] = _trim_stat_dict_noise(pruned["unseen_test_eval"])
+    elif key == "mirror_imitation_report":
+        if isinstance(pruned.get("epoch_history"), list):
+            pruned["epoch_history"] = [
+                {rk: rv for rk, rv in row.items() if rk in _MIRROR_EPOCH_KEYS}
+                for row in pruned["epoch_history"]
+                if isinstance(row, dict)
+            ]
+        if isinstance(pruned.get("dataset_summary"), dict):
+            ds = dict(pruned["dataset_summary"])
+            ds.pop("train_seeds", None)
+            ds.pop("val_seeds", None)
+            pruned["dataset_summary"] = ds
+    elif key == "greevil_training_metrics":
+        if isinstance(pruned.get("history"), list):
+            pruned["history"] = [
+                {rk: rv for rk, rv in row.items() if rk in _GREEVIL_HIST_KEYS}
+                for row in pruned["history"]
+                if isinstance(row, dict)
+            ]
+        if isinstance(pruned.get("test_evaluation"), dict):
+            pruned["test_evaluation"] = _trim_stat_dict_noise(pruned["test_evaluation"])
+        if isinstance(pruned.get("paired_deltas"), dict):
+            pruned["paired_deltas"] = _trim_stat_dict_noise(pruned["paired_deltas"])
+    return pruned
 
 
 def _find_trace_file(sim_dir: Path, filename: str) -> Path | None:
@@ -188,34 +359,43 @@ def _fit_traces_within_budget(
         return js_bytes, working_traces, False
 
     was_subsampled = False
-    for preserve_all in (True, False):
-        for target_stride in (2, 3, 4, 5, 6, 8, 10, 12, 16):
-            # Subsample largest traces first until under budget.
-            keys_by_frames = sorted(
-                working_traces.keys(),
-                key=lambda k: len(raw_traces[k].get("frames") or []),
-                reverse=True,
-            )
-            for key in keys_by_frames:
+    # Pass 1: subsample non-protected traces only (keeps Stage 1-4 traces strictly unsubsampled).
+    # Pass 2: fallback only if budget is still exceeded after max subsampling of Stage 5+ traces.
+    protected_groups = (
+        [k for k in working_traces if k not in PROTECTED_UNSUBSAMPLED_TRACES],
+        [k for k in working_traces if k in PROTECTED_UNSUBSAMPLED_TRACES],
+    )
+    for group in protected_groups:
+        if not group or len(js_bytes) <= max_bytes:
+            continue
+        for preserve_all in (True, False):
+            for target_stride in (2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24):
+                # Subsample largest traces first until under budget.
+                keys_by_frames = sorted(
+                    group,
+                    key=lambda k: len(raw_traces[k].get("frames") or []),
+                    reverse=True,
+                )
+                for key in keys_by_frames:
+                    if len(js_bytes) <= max_bytes:
+                        return js_bytes, working_traces, was_subsampled
+                    if strides[key] >= target_stride and preserve_all:
+                        continue
+                    sub_trace, total_n, kept_n = subsample_trace(
+                        raw_traces[key],
+                        target_stride,
+                        preserve_all_events=preserve_all,
+                    )
+                    working_traces[key] = sub_trace
+                    strides[key] = target_stride
+                    trace_meta[key]["total_frames"] = total_n
+                    trace_meta[key]["kept_frames"] = kept_n
+                    trace_meta[key]["stride"] = target_stride
+                    trace_meta[key]["subsampled"] = kept_n < total_n
+                    was_subsampled = was_subsampled or (kept_n < total_n)
+                    js_bytes = _build_bytes()
                 if len(js_bytes) <= max_bytes:
                     return js_bytes, working_traces, was_subsampled
-                if strides[key] >= target_stride and preserve_all:
-                    continue
-                sub_trace, total_n, kept_n = subsample_trace(
-                    raw_traces[key],
-                    target_stride,
-                    preserve_all_events=preserve_all,
-                )
-                working_traces[key] = sub_trace
-                strides[key] = target_stride
-                trace_meta[key]["total_frames"] = total_n
-                trace_meta[key]["kept_frames"] = kept_n
-                trace_meta[key]["stride"] = target_stride
-                trace_meta[key]["subsampled"] = kept_n < total_n
-                was_subsampled = was_subsampled or (kept_n < total_n)
-                js_bytes = _build_bytes()
-            if len(js_bytes) <= max_bytes:
-                return js_bytes, working_traces, was_subsampled
 
     return js_bytes, working_traces, was_subsampled
 
@@ -246,7 +426,8 @@ def build_readme_text(
         "     панель Gift Drafts & Hero Builds (3×3 драфт подарков, бейдж TRANSFORM, выбранные подарки),\n"
         "     инспектор юнитов и лог событий. Можно перетаскивать любые JSON-трейсы из папки traces/.\n"
         "   - Training & Eval: графики обучения HordeAI и Allied Heroes (MAPPO + Gift Draft),\n"
-        "     таблицы сравнения, sim-to-real удержание и бенчмарк.\n"
+        "     карточки AI Director v2, MirrorCopies v2 (18/18), GreevilAI v2 CTDE MAPPO,\n"
+        "     18-Hero Gen-2 unseen eval, таблицы сравнения, sim-to-real удержание и бенчмарк.\n"
         "   - Interactive Lab: офлайн-подсказка. Чтобы запускать живые кастомные эксперименты,\n"
         "     запустите локально из корня репозитория: python simulation/python/lab_server.py\n"
         "\n"
@@ -257,8 +438,9 @@ def build_readme_text(
         "3. Tabs:\n"
         "   - Arena View: interactive 2D replay, Bundled Demos buttons, Gift Drafts & Hero Builds sidebar,\n"
         "     unit inspector, and event timeline. Drag-and-drop any JSON file from traces/ or elsewhere.\n"
-        "   - Training & Eval: HordeAI & Allied Heroes learning curves, baseline vs trained tables,\n"
-        "     sim-to-real retention, and throughput scaling.\n"
+        "   - Training & Eval: HordeAI & Allied Heroes learning curves, AI Director v2,\n"
+        "     MirrorCopies v2 (18/18), GreevilAI v2 CTDE MAPPO, 18-Hero Gen-2 unseen eval,\n"
+        "     baseline vs trained tables, sim-to-real retention, and throughput scaling.\n"
         "   - Interactive Lab: explains offline portable mode; for live experiment execution from repo root,\n"
         "     run: python simulation/python/lab_server.py\n"
         "\n"
@@ -349,6 +531,20 @@ def build_portable_bundle(
         else:
             base_bundle[key] = None
 
+    stage6_metrics: dict[str, Any] = {}
+    stage6_bytes = 0
+    for key, filename in STAGE6_METRIC_ARTIFACTS:
+        metric_path = sim_dir / "artifacts" / filename
+        data = _load_json_if_present(metric_path)
+        if data is not None:
+            compact = _compact_stage6_metric(key, data)
+            stage6_metrics[key] = compact
+            stage6_bytes += len(json.dumps(compact, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+            bundled_metrics.append(f"{filename} (compact)")
+        else:
+            stage6_metrics[key] = None
+    base_bundle["metrics"] = stage6_metrics
+
     max_bytes = int(max_mb * 1024 * 1024)
     portable_js_bytes, _, was_subsampled = _fit_traces_within_budget(
         raw_traces, trace_meta, base_bundle, max_bytes
@@ -378,6 +574,7 @@ def build_portable_bundle(
         "out_zip": str(out_zip),
         "zip_bytes": zip_bytes,
         "portable_js_bytes": len(portable_js_bytes),
+        "stage6_metrics_bytes": stage6_bytes,
         "max_bytes": max_bytes,
         "subsampled": was_subsampled,
         "traces": list(trace_meta.values()),

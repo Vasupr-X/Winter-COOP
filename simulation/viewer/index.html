@@ -1155,9 +1155,170 @@
     margin-right: 6px;
   }
 
+  /* Stage 6A/6B Specialized AI & 18-Hero panels */
+  .stage6-section-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    background: linear-gradient(90deg, rgba(14, 42, 68, 0.72), rgba(16, 24, 36, 0.92));
+    border: 1px solid #234361;
+    border-left: 4px solid var(--accent);
+    border-radius: 7px;
+  }
+  .stage6-section-hdr h2 {
+    margin: 0;
+    font-size: 12.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #e0f2fe;
+  }
+  .stage6-section-sub {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .stage6-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(120px, 1fr));
+    gap: 7px;
+    margin-bottom: 10px;
+  }
+  .stage6-kpi {
+    background: var(--panel-alt);
+    border: 1px solid #1b2c40;
+    border-radius: 5px;
+    padding: 6px 8px;
+  }
+  .stage6-kpi .skl {
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    font-family: var(--font-mono);
+  }
+  .stage6-kpi .skv {
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #edf5ff;
+    margin-top: 2px;
+  }
+  .stage6-kpi .sks {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 1px;
+    line-height: 1.25;
+  }
+  .stage6-split {
+    display: grid;
+    grid-template-columns: 0.96fr 1.14fr;
+    gap: 12px;
+    align-items: start;
+  }
+  .chart-box.compact {
+    height: 238px;
+  }
+  .stage6-sub-title {
+    margin: 10px 0 5px;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    font-family: var(--font-mono);
+  }
+  .prov-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 9px;
+  }
+  .prov-mini {
+    background: var(--panel-alt);
+    border: 1px solid #1d3147;
+    border-radius: 4px;
+    padding: 3px 7px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #cfe0f4;
+  }
+  .prov-mini strong { color: #e0f2fe; }
+  .caveat-box {
+    margin-top: 9px;
+    padding: 7px 10px;
+    border-radius: 5px;
+    border: 1px solid rgba(245, 158, 11, 0.38);
+    background: rgba(120, 53, 15, 0.19);
+    color: #fde68a;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.45;
+  }
+  .caveat-box.neutral {
+    border-color: rgba(56, 189, 248, 0.3);
+    background: rgba(12, 53, 82, 0.24);
+    color: #bae6fd;
+  }
+  .mini-bar-row {
+    display: grid;
+    grid-template-columns: 118px 1fr 48px 1fr 48px;
+    gap: 6px;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 2px 0;
+  }
+  .mini-bar-track {
+    height: 7px;
+    background: #08101a;
+    border: 1px solid #1c2c3f;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .mini-bar-fill {
+    height: 100%;
+    border-radius: 2px;
+  }
+  .val-warn { color: #fde68a; }
+  .pill-btn {
+    padding: 2px 7px;
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    border-radius: 4px;
+  }
+  .row-highlight td {
+    background: rgba(34, 197, 94, 0.08);
+  }
+  .row-highlight td:first-child {
+    border-left: 3px solid #22c55e;
+  }
+  .row-delta td {
+    background: rgba(56, 189, 248, 0.06);
+    border-top: 1px solid #26405c;
+  }
+  .action-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .action-chip {
+    background: var(--panel-alt);
+    border: 1px solid #1d2e42;
+    border-radius: 4px;
+    padding: 3px 7px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #b9cae0;
+  }
+
   @media (max-width: 1120px) {
-    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-    .charts-grid, .tables-split, .lab-grid { grid-template-columns: 1fr; }
+    .kpi-grid, .stage6-kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .charts-grid, .tables-split, .lab-grid, .stage6-split { grid-template-columns: 1fr; }
     .lab-form-grid { grid-template-columns: 1fr; }
     .lab-field.span-2 { grid-column: span 1; }
   }
@@ -1168,7 +1329,7 @@
 </style>
 </head>
 <body>
-<div class="drop-overlay" id="dropOverlay">Drop simulation trace, training_metrics, or evaluation_report JSON</div>
+<div class="drop-overlay" id="dropOverlay">Drop trace, training, eval, or Stage 6/7 metrics JSON</div>
 
 <div class="app" id="appRoot">
   <header>
@@ -1188,6 +1349,9 @@
         Load Trace JSON
         <input type="file" id="fileInput" accept=".json,application/json">
       </label>
+      <button id="btnLoadDemoStage7" type="button" title="Fetch /artifacts/demo_stage7_18hero_campaign.json (requires Lab Server or local HTTP)">
+        Demo: 18-Hero Campaign
+      </button>
       <button id="btnLoadDemoLua" type="button" title="Fetch ../artifacts/demo_run_trace.json (requires local HTTP server)">
         Demo: Trained Lua
       </button>
@@ -1381,6 +1545,10 @@
           <span class="metrics-pill" id="pillTraining">training: not loaded</span>
           <span class="metrics-pill" id="pillHeroTraining">heroes: not loaded</span>
           <span class="metrics-pill" id="pillEval">eval: not loaded</span>
+          <span class="metrics-pill" id="pillDirector">director: —</span>
+          <span class="metrics-pill" id="pillMirror">mirror: —</span>
+          <span class="metrics-pill" id="pillGreevil">greevil: —</span>
+          <span class="metrics-pill" id="pillHeroGen2">18-hero: —</span>
         </div>
       </div>
 
@@ -1498,6 +1666,220 @@
             <tbody id="coevoTableBody"></tbody>
           </table>
         </div>
+      </div>
+
+      <div class="stage6-section-hdr" id="stage6Header">
+        <div>
+          <h2>Stage 6A / 6B — Specialized AI Systems &amp; 18-Hero Gen-2 Roster</h2>
+          <div class="stage6-section-sub">Auto-loaded offline from portable bundle (metrics[]) and online via /artifacts/&lt;name&gt; on lab_server.py</div>
+        </div>
+        <div class="card-controls">
+          <label class="file-btn pill-btn">
+            Load Stage 6/7 JSON
+            <input type="file" id="fileInputStage6" accept=".json,application/json">
+          </label>
+          <button id="btnLoadAllStage6" type="button" class="pill-btn primary" title="Fetch all 4 Stage 6A/6B reports from /artifacts/">
+            Quick: Load All Stage 6/7
+          </button>
+        </div>
+      </div>
+
+      <div class="charts-grid" id="stage6TopGrid">
+        <!-- 1. AI Director v2 Anti-Strobing PPO -->
+        <div class="card" id="directorCard">
+          <div class="card-head">
+            <div>
+              <h2>AI Director v2 — Anti-Strobing PPO</h2>
+              <div class="card-sub" id="directorSubtitle">Load director_training_metrics.json</div>
+            </div>
+            <div class="card-controls">
+              <button id="btnLoadDirector" type="button" class="pill-btn" title="Fetch /artifacts/director_training_metrics.json">Quick: Load</button>
+            </div>
+          </div>
+          <div class="stage6-kpi-grid" id="directorKpis">
+            <div class="stage6-kpi"><div class="skl">Unseen Drama (Lua)</div><div class="skv">—</div><div class="sks">vs baseline</div></div>
+            <div class="stage6-kpi"><div class="skl">Pacing / Dwell</div><div class="skv">—</div><div class="sks">switches · avg dwell</div></div>
+            <div class="stage6-kpi"><div class="skl">Danger Respite</div><div class="skv">—</div><div class="sks">space / motif</div></div>
+            <div class="stage6-kpi"><div class="skl">Healthy Respite</div><div class="skv">—</div><div class="sks">space / motif</div></div>
+          </div>
+          <div class="chart-box compact" id="directorChartWrap">
+            <canvas id="directorCurveCanvas"></canvas>
+            <div class="chart-tooltip" id="directorTooltip"></div>
+          </div>
+          <div class="chart-legend" id="directorLegend">
+            <span class="chart-leg-item"><span class="swatch" style="background:#38bdf8"></span>train_ep_drama</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#22c55e"></span>val_drama_score</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#a855f7"></span>val_respite_fairness</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#f59e0b"></span>val_motif_entropy</span>
+          </div>
+          <div class="stage6-sub-title">Unseen Test Per-Component Contributions (Drama Breakdown)</div>
+          <div class="table-scroll">
+            <table class="data-tbl">
+              <thead>
+                <tr>
+                  <th class="txt-left">Component</th>
+                  <th>Baseline</th>
+                  <th>Director Lua</th>
+                  <th>&Delta; Contrib</th>
+                </tr>
+              </thead>
+              <tbody id="directorContribBody">
+                <tr><td colspan="4" class="empty-tbl-cell">Waiting for director_training_metrics.json</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="caveat-box hidden" id="directorCaveats"></div>
+        </div>
+
+        <!-- 2. MirrorCopies v2 18-Hero Imitation Learning -->
+        <div class="card" id="mirrorCard">
+          <div class="card-head">
+            <div>
+              <h2>MirrorCopies v2 — 18-Hero Imitation Learning</h2>
+              <div class="card-sub" id="mirrorSubtitle">Load mirror_imitation_report.json</div>
+            </div>
+            <div class="card-controls">
+              <button id="btnLoadMirror" type="button" class="pill-btn" title="Fetch /artifacts/mirror_imitation_report.json">Quick: Load</button>
+            </div>
+          </div>
+          <div class="prov-strip" id="mirrorProvenance">
+            <span class="prov-mini">Dataset provenance not loaded</span>
+          </div>
+          <div class="chart-box compact" id="mirrorChartWrap">
+            <canvas id="mirrorCurveCanvas"></canvas>
+            <div class="chart-tooltip" id="mirrorTooltip"></div>
+          </div>
+          <div class="chart-legend" id="mirrorLegend">
+            <span class="chart-leg-item"><span class="swatch" style="background:#38bdf8"></span>train_loss (L)</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#f59e0b"></span>val_loss (L)</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#22c55e"></span>val_tvd (R)</span>
+            <span class="chart-leg-item"><span class="swatch" style="background:#a855f7"></span>val_acc (R)</span>
+          </div>
+          <div class="stage6-sub-title">Unseen Evaluation: real_hero_bots vs synthetic_4style</div>
+          <div class="table-scroll">
+            <table class="data-tbl">
+              <thead>
+                <tr>
+                  <th class="txt-left">Suite</th>
+                  <th class="txt-left">Policy</th>
+                  <th>TVD (&darr;)</th>
+                  <th>Cosine (&uarr;)</th>
+                  <th>Range MAE</th>
+                  <th>Style TVD</th>
+                  <th>&Delta;TVD vs Base</th>
+                </tr>
+              </thead>
+              <tbody id="mirrorEvalBody">
+                <tr><td colspan="7" class="empty-tbl-cell">Waiting for mirror_imitation_report.json</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="stage6-sub-title">Action Distribution (Baseline vs Sampled Lua, real_hero_bots | synthetic_4style)</div>
+          <div id="mirrorActionBars"></div>
+          <div class="caveat-box neutral hidden" id="mirrorCaveats"></div>
+        </div>
+      </div>
+
+      <!-- 3. GreevilAI v2 Evacuation Pack CTDE MAPPO -->
+      <div class="card" id="greevilCard">
+        <div class="card-head">
+          <div>
+            <h2>GreevilAI v2 — Evacuation Pack CTDE MAPPO</h2>
+            <div class="card-sub" id="greevilSubtitle">Load greevil_training_metrics.json</div>
+          </div>
+          <div class="card-controls">
+            <button id="btnLoadGreevil" type="button" class="pill-btn" title="Fetch /artifacts/greevil_training_metrics.json">Quick: Load</button>
+          </div>
+        </div>
+        <div class="stage6-split">
+          <div>
+            <div class="chart-box compact" id="greevilChartWrap">
+              <canvas id="greevilCurveCanvas"></canvas>
+              <div class="chart-tooltip" id="greevilTooltip"></div>
+            </div>
+            <div class="chart-legend" id="greevilLegend">
+              <span class="chart-leg-item"><span class="swatch" style="background:#38bdf8"></span>train_step_reward</span>
+              <span class="chart-leg-item"><span class="swatch" style="background:#22c55e"></span>val_step_reward</span>
+              <span class="chart-leg-item"><span class="swatch" style="background:#a855f7"></span>val_align</span>
+              <span class="chart-leg-item"><span class="swatch" style="background:#f59e0b"></span>val_spread</span>
+            </div>
+          </div>
+          <div>
+            <div class="table-scroll">
+              <table class="data-tbl">
+                <thead>
+                  <tr>
+                    <th class="txt-left">Mode</th>
+                    <th>Fallbacks</th>
+                    <th>Step Rew</th>
+                    <th>HARASS_RESC</th>
+                    <th>r_disrupt</th>
+                    <th>r_intercept</th>
+                    <th>Latches/ep</th>
+                    <th>Spread</th>
+                  </tr>
+                </thead>
+                <tbody id="greevilEvalBody">
+                  <tr><td colspan="8" class="empty-tbl-cell">Waiting for greevil_training_metrics.json</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="action-chip-row" id="greevilActionChips"></div>
+            <div class="caveat-box hidden" id="greevilCaveats"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. All 18/18 Beta Heroes — Gen-2 Unseen Eval -->
+      <div class="card" id="heroGen2Card">
+        <div class="card-head">
+          <div>
+            <h2>All 18/18 Beta Heroes — Gen-2 Unseen Eval</h2>
+            <div class="card-sub" id="heroGen2Subtitle">Load hero_gen2_unseen_eval.json</div>
+          </div>
+          <div class="card-controls">
+            <button id="btnLoadHeroGen2" type="button" class="pill-btn" title="Fetch /artifacts/hero_gen2_unseen_eval.json">Quick: Load</button>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-tbl">
+            <thead>
+              <tr>
+                <th class="txt-left">Policy Mode</th>
+                <th>Ep</th>
+                <th>mean_reward</th>
+                <th>victory_rate</th>
+                <th>ability_casts</th>
+                <th>enemy_kills</th>
+                <th>hero_deaths</th>
+                <th>hazard_exposure</th>
+                <th>Errors</th>
+              </tr>
+            </thead>
+            <tbody id="heroGen2EvalBody">
+              <tr><td colspan="9" class="empty-tbl-cell">Waiting for hero_gen2_unseen_eval.json</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="stage6-sub-title">Paired Deltas: &Delta; &plusmn; SE (t-statistic)</div>
+        <div class="table-scroll">
+          <table class="data-tbl">
+            <thead>
+              <tr>
+                <th class="txt-left">Contrast</th>
+                <th>mean_reward</th>
+                <th>ability_casts</th>
+                <th>enemy_kills</th>
+                <th>hero_deaths</th>
+                <th>hazard_exposure</th>
+              </tr>
+            </thead>
+            <tbody id="heroGen2DeltaBody">
+              <tr><td colspan="6" class="empty-tbl-cell">Waiting for hero_gen2_unseen_eval.json</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="caveat-box neutral hidden" id="heroGen2Caveats"></div>
       </div>
 
       <div class="card">
@@ -1810,7 +2192,8 @@
     demo_run_trace: "Trained HordeAI (Lua)",
     demo_stage4_scripted: "Stage 4 Release Campaign (Scripted Heroes)",
     demo_stage4_trained_heroes: "Stage 4 Release Campaign (Trained Heroes)",
-    demo_stage5_full_campaign: "Stage 5 Full Act I-III Campaign (Economy + NPCs + Duels + Mirrors)"
+    demo_stage5_full_campaign: "Stage 5 Full Act I-III Campaign (Economy + NPCs + Duels + Mirrors)",
+    demo_stage7_18hero_campaign: "Stage 7 Full Act I-III Campaign (18-Hero Gen-2 Showcase)"
   };
 
   const BUNDLE_DEMO_ORDER = [
@@ -1818,7 +2201,8 @@
     "demo_run_trace",
     "demo_stage4_scripted",
     "demo_stage4_trained_heroes",
-    "demo_stage5_full_campaign"
+    "demo_stage5_full_campaign",
+    "demo_stage7_18hero_campaign"
   ];
 
   const GIFT_MODE_LABELS = {
@@ -1906,6 +2290,21 @@
     lcPoints: [],
     adHoverIdx: -1,
     adGroups: [],
+    // Stage 6A/6B specialized AI & 18-hero reports
+    director: null,
+    directorSource: "",
+    dirHoverIdx: -1,
+    dirPoints: [],
+    mirror: null,
+    mirrorSource: "",
+    mirHoverIdx: -1,
+    mirPoints: [],
+    greevil: null,
+    greevilSource: "",
+    grvHoverIdx: -1,
+    grvPoints: [],
+    heroGen2: null,
+    heroGen2Source: "",
     // Portable bundle & Interactive Lab state
     portableBundle: null,
     labOnline: false,
@@ -2040,11 +2439,16 @@
         drawLearningCurve();
         drawActionDistribution();
         drawHeroLearningCurve();
+        drawDirectorCurve();
+        drawMirrorCurve();
+        drawGreevilCurve();
       }
     });
   }
 
   function updatePresetButtons() {
+    const s7 = el("btnLoadDemoStage7");
+    if (s7) s7.classList.toggle("preset-active", state.activePreset === "stage7");
     el("btnLoadDemoLua").classList.toggle("preset-active", state.activePreset === "lua");
     el("btnLoadDemoBaseline").classList.toggle("preset-active", state.activePreset === "baseline");
     const bundleWrap = el("bundledDemosButtons");
@@ -3323,6 +3727,49 @@
     renderMetricsPanel();
   }
 
+  function loadDirectorObject(raw, sourceLabel) {
+    if (!raw || typeof raw !== "object" || (!Array.isArray(raw.training_history) && !raw.unseen_test_eval)) {
+      showMetricsError("Invalid AI Director JSON (" + (sourceLabel || "file") + "): expected training_history or unseen_test_eval.");
+      return;
+    }
+    state.director = raw;
+    state.directorSource = sourceLabel || "director_training_metrics.json";
+    state.dirHoverIdx = -1;
+    renderDirectorCard();
+  }
+
+  function loadMirrorObject(raw, sourceLabel) {
+    if (!raw || typeof raw !== "object" || (!Array.isArray(raw.epoch_history) && !raw.unseen_evaluation)) {
+      showMetricsError("Invalid MirrorCopies JSON (" + (sourceLabel || "file") + "): expected epoch_history or unseen_evaluation.");
+      return;
+    }
+    state.mirror = raw;
+    state.mirrorSource = sourceLabel || "mirror_imitation_report.json";
+    state.mirHoverIdx = -1;
+    renderMirrorCard();
+  }
+
+  function loadGreevilObject(raw, sourceLabel) {
+    if (!raw || typeof raw !== "object" || (!Array.isArray(raw.history) && !raw.test_evaluation)) {
+      showMetricsError("Invalid GreevilAI JSON (" + (sourceLabel || "file") + "): expected history or test_evaluation.");
+      return;
+    }
+    state.greevil = raw;
+    state.greevilSource = sourceLabel || "greevil_training_metrics.json";
+    state.grvHoverIdx = -1;
+    renderGreevilCard();
+  }
+
+  function loadHeroGen2Object(raw, sourceLabel) {
+    if (!raw || typeof raw !== "object" || !raw.summary || !raw.paired_deltas) {
+      showMetricsError("Invalid 18-Hero Gen-2 JSON (" + (sourceLabel || "file") + "): expected summary and paired_deltas.");
+      return;
+    }
+    state.heroGen2 = raw;
+    state.heroGen2Source = sourceLabel || "hero_gen2_unseen_eval.json";
+    renderHeroGen2Card();
+  }
+
   function loadAutoDetectedJson(obj, sourceLabel) {
     if (obj && typeof obj === "object") {
       if (Array.isArray(obj.frames)) {
@@ -3332,6 +3779,26 @@
       }
       if (obj.policies && typeof obj.policies === "object") {
         loadEvaluationObject(obj, sourceLabel);
+        setActiveTab("metrics");
+        return;
+      }
+      if (obj.unseen_test_eval && Array.isArray(obj.training_history)) {
+        loadDirectorObject(obj, sourceLabel);
+        setActiveTab("metrics");
+        return;
+      }
+      if (Array.isArray(obj.epoch_history) && obj.unseen_evaluation) {
+        loadMirrorObject(obj, sourceLabel);
+        setActiveTab("metrics");
+        return;
+      }
+      if (obj.test_evaluation && Array.isArray(obj.history)) {
+        loadGreevilObject(obj, sourceLabel);
+        setActiveTab("metrics");
+        return;
+      }
+      if (obj.summary && obj.paired_deltas && obj.summary.gen2_heroes_lua) {
+        loadHeroGen2Object(obj, sourceLabel);
         setActiveTab("metrics");
         return;
       }
@@ -3355,7 +3822,7 @@
         return;
       }
     }
-    const msg = "Unrecognized JSON schema in " + sourceLabel + ". Expected trace ({frames[]}), training_metrics ({eval_history[]}), hero_training_metrics, or evaluation_report ({policies{}}).";
+    const msg = "Unrecognized JSON schema in " + sourceLabel + ". Expected trace ({frames[]}), training_metrics, hero_training_metrics, evaluation_report, or Stage 6/7 report.";
     if (state.activeTab === "metrics") showMetricsError(msg);
     else showError(msg);
   }
@@ -3366,10 +3833,784 @@
     renderRetentionTable();
     renderThroughputTable();
     renderCoevolutionCard();
+    renderStage6Panels();
     if (state.activeTab === "metrics") {
       drawLearningCurve();
       drawActionDistribution();
       drawHeroLearningCurve();
+      drawDirectorCurve();
+      drawMirrorCurve();
+      drawGreevilCurve();
+    }
+  }
+
+  // ---- Stage 6A/6B Specialized AI & 18-Hero Rendering ----
+  function statMean(obj) {
+    if (obj && typeof obj === "object") return numOrNull(obj.mean);
+    return numOrNull(obj);
+  }
+  function statSe(obj) {
+    if (obj && typeof obj === "object") return numOrNull(obj.se);
+    return null;
+  }
+  function fmtMeanSe(obj, digits = 3) {
+    const m = statMean(obj);
+    if (m === null) return "—";
+    const se = statSe(obj);
+    return m.toFixed(digits) + (se !== null ? " ± " + se.toFixed(digits) : "");
+  }
+  function fmtPctFromFrac(v, digits = 1) {
+    const n = numOrNull(v);
+    return n === null ? "—" : (n * 100).toFixed(digits) + "%";
+  }
+
+  function drawStage6MultiChart(cfg) {
+    const canvasEl = el(cfg.canvasId);
+    const wrapEl = el(cfg.wrapId);
+    if (!canvasEl || !wrapEl) return [];
+    const { c, w, h } = prepChartCanvas(canvasEl, wrapEl);
+    const rows = Array.isArray(cfg.rows) ? cfg.rows : [];
+    if (!rows.length) {
+      drawEmptyChartMessage(c, w, h, cfg.emptyTitle || "No Data", cfg.emptySub || "Load JSON report");
+      return [];
+    }
+    const padL = 46, padR = cfg.hasRightAxis ? 42 : 16, padT = 16, padB = 28;
+    const pw = Math.max(40, w - padL - padR);
+    const ph = Math.max(40, h - padT - padB);
+    const xs = rows.map((r) => Number(cfg.getX(r)));
+    const xMin = Math.min.apply(null, xs);
+    const xMax = Math.max.apply(null, xs);
+    const xSpan = Math.max(1e-6, xMax - xMin);
+
+    function boundsForAxis(axis) {
+      const vals = [];
+      for (const s of cfg.series) {
+        if ((s.axis || "left") !== axis) continue;
+        for (const r of rows) {
+          const v = numOrNull(s.get(r));
+          if (v !== null) vals.push(v);
+        }
+      }
+      if (!vals.length) return { min: 0, max: 1 };
+      let mn = Math.min.apply(null, vals);
+      let mx = Math.max.apply(null, vals);
+      if (axis === "right" && cfg.rightFixed01) return { min: 0, max: 1 };
+      if (mn === mx) { mn -= 0.1; mx += 0.1; }
+      const pad = (mx - mn) * 0.1;
+      mn = Math.min(mn - pad, cfg.includeZero ? 0 : mn - pad);
+      mx = mx + pad;
+      if (mx <= mn) mx = mn + 1;
+      return { min: mn, max: mx };
+    }
+    const bL = boundsForAxis("left");
+    const bR = cfg.hasRightAxis ? boundsForAxis("right") : null;
+    const xAt = (x) => padL + ((x - xMin) / xSpan) * pw;
+    const yAtL = (v) => padT + ph - ((v - bL.min) / (bL.max - bL.min)) * ph;
+    const yAtR = (v) => padT + ph - ((v - bR.min) / (bR.max - bR.min)) * ph;
+
+    // Grid & axes
+    c.save();
+    c.strokeStyle = "#1a293a";
+    c.lineWidth = 1;
+    c.font = "10px monospace";
+    c.fillStyle = "#7f93ad";
+    const ticks = 4;
+    for (let i = 0; i <= ticks; i++) {
+      const f = i / ticks;
+      const py = padT + ph - f * ph;
+      c.beginPath();
+      c.moveTo(padL, py);
+      c.lineTo(padL + pw, py);
+      c.stroke();
+      const lv = bL.min + f * (bL.max - bL.min);
+      c.textAlign = "right";
+      c.textBaseline = "middle";
+      c.fillText(lv.toFixed(Math.abs(lv) < 10 ? 2 : 0), padL - 6, py);
+      if (bR) {
+        const rv = bR.min + f * (bR.max - bR.min);
+        c.textAlign = "left";
+        c.fillText(rv.toFixed(2), padL + pw + 5, py);
+      }
+    }
+    // X ticks
+    c.textAlign = "center";
+    c.textBaseline = "top";
+    const xSteps = Math.min(5, Math.max(1, rows.length - 1));
+    for (let i = 0; i <= xSteps; i++) {
+      const xv = xMin + (i / xSteps) * xSpan;
+      c.fillText(Math.round(xv).toString(), xAt(xv), padT + ph + 6);
+    }
+    c.fillStyle = "#627894";
+    c.textAlign = "right";
+    c.fillText(cfg.xLabel || "step", padL + pw, h - 12);
+
+    // Best marker
+    if (cfg.bestX !== null && cfg.bestX !== undefined && Number.isFinite(Number(cfg.bestX))) {
+      const bx = xAt(Number(cfg.bestX));
+      c.save();
+      c.strokeStyle = "rgba(34, 197, 94, 0.65)";
+      c.setLineDash([4, 4]);
+      c.beginPath();
+      c.moveTo(bx, padT);
+      c.lineTo(bx, padT + ph);
+      c.stroke();
+      c.setLineDash([]);
+      c.fillStyle = "#86efac";
+      c.textAlign = bx > w * 0.72 ? "right" : "left";
+      c.textBaseline = "top";
+      c.fillText((cfg.bestLabel || "best") + " @" + cfg.bestX, bx + (bx > w * 0.72 ? -4 : 4), padT + 2);
+      c.restore();
+    }
+
+    // Hover guide
+    if (cfg.hoverIdx >= 0 && cfg.hoverIdx < rows.length) {
+      const hx = xAt(xs[cfg.hoverIdx]);
+      c.strokeStyle = "rgba(226, 232, 240, 0.35)";
+      c.beginPath();
+      c.moveTo(hx, padT);
+      c.lineTo(hx, padT + ph);
+      c.stroke();
+    }
+
+    // Series lines
+    for (const s of cfg.series) {
+      const yFn = (s.axis === "right" && bR) ? yAtR : yAtL;
+      c.save();
+      c.strokeStyle = s.color;
+      c.lineWidth = s.width || 1.9;
+      c.setLineDash(s.dash || []);
+      let started = false;
+      c.beginPath();
+      for (let i = 0; i < rows.length; i++) {
+        const v = numOrNull(s.get(rows[i]));
+        if (v === null) { started = false; continue; }
+        const px = xAt(xs[i]);
+        const py = yFn(v);
+        if (!started) { c.moveTo(px, py); started = true; }
+        else { c.lineTo(px, py); }
+      }
+      c.stroke();
+      c.setLineDash([]);
+      if (cfg.hoverIdx >= 0 && cfg.hoverIdx < rows.length) {
+        const hv = numOrNull(s.get(rows[cfg.hoverIdx]));
+        if (hv !== null) {
+          c.fillStyle = s.color;
+          c.beginPath();
+          c.arc(xAt(xs[cfg.hoverIdx]), yFn(hv), 3.8, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+      c.restore();
+    }
+    c.restore();
+
+    return rows.map((r, i) => ({
+      x: xAt(xs[i]),
+      xVal: xs[i],
+      values: cfg.series.map((s) => ({ label: s.label, val: numOrNull(s.get(r)) }))
+    }));
+  }
+
+  function bindStage6Hover(canvasId, tooltipId, getPoints, getHover, setHover, redraw, xLabel) {
+    const cv = el(canvasId);
+    const tip = el(tooltipId);
+    if (!cv || !tip) return;
+    cv.addEventListener("mousemove", (ev) => {
+      const pts = getPoints();
+      if (!pts.length) return;
+      const rect = cv.getBoundingClientRect();
+      const mx = ev.clientX - rect.left;
+      const my = ev.clientY - rect.top;
+      let best = -1, bestDist = Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const d = Math.abs(pts[i].x - mx);
+        if (d < bestDist) { bestDist = d; best = i; }
+      }
+      if (best >= 0 && bestDist <= 38) {
+        if (getHover() !== best) { setHover(best); redraw(); }
+        const pt = pts[best];
+        const lines = [xLabel + ": " + pt.xVal];
+        for (const it of pt.values) {
+          lines.push(it.label + ": " + fmtNum(it.val, 4));
+        }
+        tip.textContent = lines.join("\n");
+        tip.style.display = "block";
+        tip.style.left = Math.min(rect.width - 175, Math.max(8, mx + 12)) + "px";
+        tip.style.top = Math.min(rect.height - 96, Math.max(8, my - 10)) + "px";
+      } else if (getHover() !== -1) {
+        setHover(-1);
+        tip.style.display = "none";
+        redraw();
+      }
+    });
+    cv.addEventListener("mouseleave", () => {
+      tip.style.display = "none";
+      if (getHover() !== -1) { setHover(-1); redraw(); }
+    });
+  }
+
+  function makeMiniKpi(label, val, sub, valClass) {
+    const box = document.createElement("div");
+    box.className = "stage6-kpi";
+    const kl = document.createElement("div");
+    kl.className = "skl";
+    kl.textContent = label;
+    const kv = document.createElement("div");
+    kv.className = "skv" + (valClass ? " " + valClass : "");
+    kv.textContent = val;
+    const ks = document.createElement("div");
+    ks.className = "sks";
+    ks.textContent = sub;
+    box.append(kl, kv, ks);
+    return box;
+  }
+
+  function renderStage6Panels() {
+    renderDirectorCard();
+    renderMirrorCard();
+    renderGreevilCard();
+    renderHeroGen2Card();
+  }
+
+  function drawDirectorCurve() {
+    const d = state.director;
+    if (!d || !Array.isArray(d.training_history)) {
+      state.dirPoints = drawStage6MultiChart({
+        canvasId: "directorCurveCanvas", wrapId: "directorChartWrap",
+        rows: [], emptyTitle: "No AI Director Data", emptySub: "Auto-loads from portable bundle or /artifacts/"
+      });
+      return;
+    }
+    state.dirPoints = drawStage6MultiChart({
+      canvasId: "directorCurveCanvas",
+      wrapId: "directorChartWrap",
+      rows: d.training_history,
+      getX: (r) => r.update,
+      xLabel: "update",
+      bestX: d.best_update,
+      bestLabel: "best",
+      hoverIdx: state.dirHoverIdx,
+      includeZero: true,
+      series: [
+        { label: "train_ep_drama", color: "#38bdf8", get: (r) => r.train_ep_drama },
+        { label: "val_drama_score", color: "#22c55e", width: 2.2, get: (r) => r.val_drama_score },
+        { label: "val_respite_fairness", color: "#a855f7", dash: [4, 3], get: (r) => r.val_respite_fairness },
+        { label: "val_motif_entropy", color: "#f59e0b", dash: [2, 3], get: (r) => r.val_motif_entropy }
+      ]
+    });
+  }
+
+  function renderDirectorCard() {
+    const pill = el("pillDirector");
+    const d = state.director;
+    if (!d) {
+      pill.textContent = "director: —";
+      pill.classList.remove("ok");
+      if (state.activeTab === "metrics") drawDirectorCurve();
+      return;
+    }
+    const ute = d.unseen_test_eval || {};
+    const base = ute.baseline || {};
+    const lua = ute.trained_director_lua || {};
+    const pd = ute.paired_delta_lua_vs_baseline || {};
+    const dc = ute.delta_contributions_lua_vs_baseline || {};
+    const ep = d.export_parity || {};
+    const hp = d.hyperparams || {};
+
+    pill.textContent = "director: " + (statMean(lua.drama_score) !== null ? statMean(lua.drama_score).toFixed(3) : "ok");
+    pill.title = state.directorSource;
+    pill.classList.add("ok");
+
+    el("directorSubtitle").textContent =
+      (d.version || d.algorithm || "PPO") + " · best@" + (d.best_update ?? "—")
+      + " · parity " + (ep.passed ? "PASS" : "FAIL")
+      + " (" + (numOrNull(ep.argmax_match_rate) !== null ? (ep.argmax_match_rate * 100).toFixed(0) + "%" : "—")
+      + ", maxDiff=" + (numOrNull(ep.max_abs_diff) !== null ? ep.max_abs_diff.toExponential(1) : "—")
+      + ") · Py/Lua diff=" + (d.py_vs_lua_max_episode_drama_diff ?? "—")
+      + (d.training_wall_s ? " · " + Number(d.training_wall_s).toFixed(0) + "s" : "");
+
+    const kpis = el("directorKpis");
+    kpis.textContent = "";
+    const dDrama = statMean(pd.drama_score);
+    kpis.appendChild(makeMiniKpi(
+      "Unseen Drama (Lua)",
+      fmtNum(statMean(lua.drama_score), 3) + (dDrama !== null ? " (" + (dDrama >= 0 ? "+" : "") + dDrama.toFixed(3) + ")" : ""),
+      "base " + fmtNum(statMean(base.drama_score), 3) + " · Δ=" + fmtMeanSe(pd.drama_score, 3),
+      dDrama !== null && dDrama > 0 ? "val-good" : ""
+    ));
+    kpis.appendChild(makeMiniKpi(
+      "Pacing / Dwell",
+      fmtNum(statMean(lua.motif_switches), 2) + " sw",
+      "base " + fmtNum(statMean(base.motif_switches), 2) + " · dwell " + fmtNum(statMean(lua.avg_dwell_s), 2) + "s (b " + fmtNum(statMean(base.avg_dwell_s), 2) + "s)"
+    ));
+    const crL = lua.conditional_respite || {};
+    const crB = base.conditional_respite || {};
+    kpis.appendChild(makeMiniKpi(
+      "Danger Respite",
+      fmtPctFromFrac(crL.pacing_space_rate_danger, 1),
+      "base " + fmtPctFromFrac(crB.pacing_space_rate_danger, 1) + " · motif " + fmtPctFromFrac(crL.motif_respite_rate_danger, 1),
+      "val-good"
+    ));
+    kpis.appendChild(makeMiniKpi(
+      "Healthy Respite",
+      fmtPctFromFrac(crL.pacing_space_rate_healthy, 1),
+      "base " + fmtPctFromFrac(crB.pacing_space_rate_healthy, 1) + " · motif " + fmtPctFromFrac(crL.motif_respite_rate_healthy, 1),
+      numOrNull(crL.pacing_space_rate_healthy) === 0 ? "val-good" : "val-warn"
+    ));
+
+    const tb = el("directorContribBody");
+    tb.textContent = "";
+    const comps = [
+      ["tension_arc", "contrib_tension_arc", "delta_contrib_tension_arc"],
+      ["respite_fairness", "contrib_respite_fairness", "delta_contrib_respite_fairness"],
+      ["motif_variety", "contrib_motif_variety", "delta_contrib_motif_variety"],
+      ["unfair_wipe", "contrib_unfair_wipe", "delta_contrib_unfair_wipe"],
+      ["close_call", "contrib_close_call", "delta_contrib_close_call"]
+    ];
+    for (const [label, key, dKey] of comps) {
+      const tr = document.createElement("tr");
+      tr.appendChild(makeCell(label, "txt-left"));
+      tr.appendChild(makeCell(fmtMeanSe(base[key], 4)));
+      tr.appendChild(makeCell(fmtMeanSe(lua[key], 4)));
+      const dv = numOrNull(dc[dKey]);
+      tr.appendChild(makeCell(
+        dv === null ? "—" : (dv >= 0 ? "+" : "") + dv.toFixed(4),
+        dv === null ? "val-muted" : (dv > 0.005 ? "val-good" : (dv < -0.005 ? "val-bad" : "val-muted"))
+      ));
+      tb.appendChild(tr);
+    }
+    const totRow = document.createElement("tr");
+    totRow.className = "row-delta";
+    totRow.appendChild(makeCell("TOTAL drama_score", "txt-left"));
+    totRow.appendChild(makeCell(fmtMeanSe(base.drama_score, 4)));
+    totRow.appendChild(makeCell(fmtMeanSe(lua.drama_score, 4)));
+    const totD = numOrNull(dc.delta_drama_score);
+    const mvShare = numOrNull(dc.motif_variety_share_of_delta);
+    totRow.appendChild(makeCell(
+      (totD === null ? "—" : (totD >= 0 ? "+" : "") + totD.toFixed(4))
+      + (mvShare !== null ? " (" + (mvShare * 100).toFixed(0) + "% var)" : ""),
+      "val-good"
+    ));
+    tb.appendChild(totRow);
+
+    const cav = el("directorCaveats");
+    const notes = [];
+    notes.push("Sample: n=" + (lua.num_episodes ?? "—") + " unseen episodes (cap_viol=" + (lua.cap_violations ?? 0) + ", err=" + (lua.runtime_errors ?? 0) + ", fallbacks=" + (lua.illegal_action_fallbacks ?? 0) + ").");
+    notes.push("Anti-strobing gate: min_state_dwell_s=" + (hp.min_state_dwell_s ?? "—") + "s; fast_state_sw=" + fmtNum(statMean(lua.fast_state_switches), 2) + ", fast_motif_sw=" + fmtNum(statMean(lua.fast_motif_switches), 2) + " (base " + fmtNum(statMean(base.fast_motif_switches), 2) + "), hold_steps=" + fmtNum(statMean(lua.hold_steps), 2) + ", emergency_sw=" + fmtNum(statMean(lua.emergency_switches), 2) + ".");
+    notes.push("Honest limits: unfair_wipe_rate " + fmtNum(statMean(base.unfair_wipe_rate), 3) + " -> " + fmtNum(statMean(lua.unfair_wipe_rate), 3) + " (Δ=" + fmtMeanSe(pd.unfair_wipe_rate, 3) + ", SE spans 0); tension_arc Δ=" + fmtMeanSe(pd.r_tension_arc, 3) + " (nearly flat — gain driven by respite fairness + motif variety).");
+    if (lua.reinforcement_blocking_semantics) {
+      notes.push("Semantics: " + String(lua.reinforcement_blocking_semantics));
+    }
+    cav.textContent = notes.join(" | ");
+    cav.classList.remove("hidden");
+
+    if (state.activeTab === "metrics") drawDirectorCurve();
+  }
+
+  function drawMirrorCurve() {
+    const m = state.mirror;
+    if (!m || !Array.isArray(m.epoch_history)) {
+      state.mirPoints = drawStage6MultiChart({
+        canvasId: "mirrorCurveCanvas", wrapId: "mirrorChartWrap",
+        rows: [], emptyTitle: "No MirrorCopies Data", emptySub: "Auto-loads from portable bundle or /artifacts/"
+      });
+      return;
+    }
+    const bv = m.best_validation || {};
+    state.mirPoints = drawStage6MultiChart({
+      canvasId: "mirrorCurveCanvas",
+      wrapId: "mirrorChartWrap",
+      rows: m.epoch_history,
+      getX: (r) => r.epoch,
+      xLabel: "epoch",
+      bestX: bv.best_epoch,
+      bestLabel: "best",
+      hasRightAxis: true,
+      rightFixed01: true,
+      hoverIdx: state.mirHoverIdx,
+      includeZero: false,
+      series: [
+        { label: "train_loss", axis: "left", color: "#38bdf8", get: (r) => r.train_loss },
+        { label: "val_loss", axis: "left", color: "#f59e0b", width: 2.2, get: (r) => r.val_loss },
+        { label: "val_tvd", axis: "right", color: "#22c55e", width: 2.0, get: (r) => r.val_tvd },
+        { label: "val_acc", axis: "right", color: "#a855f7", dash: [4, 3], get: (r) => r.val_acc }
+      ]
+    });
+  }
+
+  function renderMirrorCard() {
+    const pill = el("pillMirror");
+    const m = state.mirror;
+    if (!m) {
+      pill.textContent = "mirror: —";
+      pill.classList.remove("ok");
+      if (state.activeTab === "metrics") drawMirrorCurve();
+      return;
+    }
+    const sc = m.source_counts || {};
+    const scTrain = sc.train || {};
+    const scTot = sc.total || {};
+    const bv = m.best_validation || {};
+    const ep = m.export_parity || {};
+    const ue = m.unseen_evaluation || {};
+    const covCount = m.hero_coverage_count ?? (Array.isArray(m.heroes_covered) ? m.heroes_covered.length : 0);
+
+    pill.textContent = "mirror: " + covCount + "/18";
+    pill.title = state.mirrorSource;
+    pill.classList.add("ok");
+
+    el("mirrorSubtitle").textContent =
+      (m.architecture || "32->64->64->8") + " · best ep " + (bv.best_epoch ?? "—")
+      + " (val_loss=" + fmtNum(bv.best_val_loss, 4) + ") · parity "
+      + (ep.passed ? "PASS" : "FAIL") + " (argmax " + fmtPctFromFrac(ep.argmax_match_rate, 0)
+      + ", samp@" + (ep.sampled_temp ?? ue.sampling_temperature ?? "?") + " " + fmtPctFromFrac(ep.sampled_action_match_rate, 0)
+      + ", maxDiff=" + (numOrNull(ep.max_abs_diff) !== null ? ep.max_abs_diff.toExponential(1) : "—") + ")";
+
+    const prov = el("mirrorProvenance");
+    prov.textContent = "";
+    const items = [
+      ["Real hero controllers (train)", fmtPctFromFrac(scTrain.hero_controller_fraction, 1) + " (" + fmtInt(scTrain.hero_controller) + ")"],
+      ["Total dataset", fmtInt((m.dataset_summary && m.dataset_summary.total_records) || (scTot.hero_controller + scTot.synthetic_live)) + " recs"],
+      ["Heroes", covCount + "/18 covered"],
+      ["Sampling", String(ue.sampling_mode || "sample") + " T=" + (ue.sampling_temperature ?? "—")],
+      ["Errors", String(m.runtime_errors ?? ue.runtime_errors ?? 0)]
+    ];
+    for (const [k, v] of items) {
+      const sp = document.createElement("span");
+      sp.className = "prov-mini";
+      const st = document.createElement("strong");
+      st.textContent = v;
+      sp.append(document.createTextNode(k + ": "), st);
+      prov.appendChild(sp);
+    }
+
+    const tb = el("mirrorEvalBody");
+    tb.textContent = "";
+    const suites = [
+      ["real_hero_bots", "real_hero_bots"],
+      ["synthetic_4style", "synthetic_4style"]
+    ];
+    const modeDefs = [
+      ["baseline", "baseline", null],
+      ["lua_policy", "lua_sampled", "paired_delta_trained_minus_baseline"],
+      ["lua_policy_argmax", "lua_argmax", "paired_delta_argmax_minus_baseline"]
+    ];
+    for (const [sKey, sLabel] of suites) {
+      const grp = ue[sKey] || {};
+      const cov = (grp.baseline && grp.baseline.hero_coverage_count) ?? "—";
+      for (const [mKey, mLabel, pdKey] of modeDefs) {
+        const row = grp[mKey];
+        if (!row) continue;
+        const tr = document.createElement("tr");
+        if (mKey === "lua_policy") tr.className = "row-highlight";
+        tr.appendChild(makeCell(sLabel + " (" + cov + ")", "txt-left"));
+        tr.appendChild(makeCell(mLabel, "txt-left"));
+        tr.appendChild(makeCell(fmtNum(row.action_tvd_mean, 3) + (numOrNull(row.action_tvd_se) !== null ? "±" + row.action_tvd_se.toFixed(3) : "")));
+        tr.appendChild(makeCell(fmtNum(row.action_cosine_sim_mean, 3)));
+        tr.appendChild(makeCell(fmtNum(row.range_mae_mean, 1)));
+        tr.appendChild(makeCell(row.style_distinguishability_tvd_mean !== undefined ? fmtNum(row.style_distinguishability_tvd_mean, 3) : "—"));
+        const pd = pdKey ? grp[pdKey] : null;
+        const dTvd = pd ? numOrNull(pd.action_tvd_delta_mean) : null;
+        const dSe = pd ? numOrNull(pd.action_tvd_delta_se) : null;
+        tr.appendChild(makeCell(
+          dTvd === null ? "—" : (dTvd >= 0 ? "+" : "") + dTvd.toFixed(3) + (dSe !== null ? "±" + dSe.toFixed(3) : ""),
+          dTvd === null ? "val-muted" : (dTvd < -0.02 ? "val-good" : (dTvd > 0.02 ? "val-bad" : "val-muted"))
+        ));
+        tb.appendChild(tr);
+      }
+    }
+
+    const bars = el("mirrorActionBars");
+    bars.textContent = "";
+    const actions = ["engage_melee", "kite_range", "cast_damage", "cast_control", "cast_defensive", "peel_ally", "retreat_low_hp", "hold_attack"];
+    const rBase = (ue.real_hero_bots && ue.real_hero_bots.baseline && ue.real_hero_bots.baseline.action_distribution) || {};
+    const rLua = (ue.real_hero_bots && ue.real_hero_bots.lua_policy && ue.real_hero_bots.lua_policy.action_distribution) || {};
+    const sBase = (ue.synthetic_4style && ue.synthetic_4style.baseline && ue.synthetic_4style.baseline.action_distribution) || {};
+    const sLua = (ue.synthetic_4style && ue.synthetic_4style.lua_policy && ue.synthetic_4style.lua_policy.action_distribution) || {};
+    for (const act of actions) {
+      const rB = numOrNull(rBase[act]) || 0;
+      const rL = numOrNull(rLua[act]) || 0;
+      const sB = numOrNull(sBase[act]) || 0;
+      const sL = numOrNull(sLua[act]) || 0;
+      const row = document.createElement("div");
+      row.className = "mini-bar-row";
+      const lbl = document.createElement("span");
+      lbl.textContent = act;
+      lbl.style.color = "#b9cae0";
+      const mkBar = (v, color) => {
+        const trk = document.createElement("div");
+        trk.className = "mini-bar-track";
+        const fl = document.createElement("div");
+        fl.className = "mini-bar-fill";
+        fl.style.width = Math.min(100, v * 200).toFixed(1) + "%";
+        fl.style.background = color;
+        trk.appendChild(fl);
+        return trk;
+      };
+      const rTxt = document.createElement("span");
+      rTxt.style.color = "#86efac";
+      rTxt.textContent = (rL * 100).toFixed(0) + "/" + (rB * 100).toFixed(0) + "%";
+      rTxt.title = "real_hero_bots: lua_policy " + (rL * 100).toFixed(1) + "% vs baseline " + (rB * 100).toFixed(1) + "%";
+      const sTxt = document.createElement("span");
+      sTxt.style.color = "#bae6fd";
+      sTxt.textContent = (sL * 100).toFixed(0) + "/" + (sB * 100).toFixed(0) + "%";
+      sTxt.title = "synthetic_4style: lua_policy " + (sL * 100).toFixed(1) + "% vs baseline " + (sB * 100).toFixed(1) + "%";
+      row.append(lbl, mkBar(rL, "#22c55e"), rTxt, mkBar(sL, "#38bdf8"), sTxt);
+      bars.appendChild(row);
+    }
+
+    const rSet = new Set((ue.real_hero_bots && ue.real_hero_bots.baseline && ue.real_hero_bots.baseline.heroes_covered) || []);
+    const sSet = new Set((ue.synthetic_4style && ue.synthetic_4style.baseline && ue.synthetic_4style.baseline.heroes_covered) || []);
+    const missingSyn = Array.from(rSet).filter((h) => !sSet.has(h));
+    const cav = el("mirrorCaveats");
+    const rPdTvd = ue.real_hero_bots && ue.real_hero_bots.paired_delta_trained_minus_baseline ? numOrNull(ue.real_hero_bots.paired_delta_trained_minus_baseline.action_tvd_delta_mean) : null;
+    const sPdTvd = ue.synthetic_4style && ue.synthetic_4style.paired_delta_trained_minus_baseline ? numOrNull(ue.synthetic_4style.paired_delta_trained_minus_baseline.action_tvd_delta_mean) : null;
+    const cNotes = [
+      "Bars show lua_policy%/baseline% (scaled 2x cap 50%). Loss: " + (m.loss_formula || "weighted CE + KL") + ".",
+      "Sampled T=" + (ue.sampling_temperature ?? "0.85") + " TVD Δ vs baseline: " + (rPdTvd !== null ? rPdTvd.toFixed(3) : "—") + " real / " + (sPdTvd !== null ? sPdTvd.toFixed(3) : "—") + " synthetic.",
+      "Honest note: real_hero_bots covers " + rSet.size + "/18 heroes; synthetic_4style covers " + sSet.size + "/18" + (missingSyn.length ? " (omits: " + missingSyn.join(", ") + ")" : "") + "; style_distinguishability_tvd drops under imitation vs pure synthetic archetypes."
+    ];
+    cav.textContent = cNotes.join(" ");
+    cav.classList.remove("hidden");
+
+    if (state.activeTab === "metrics") drawMirrorCurve();
+  }
+
+  function drawGreevilCurve() {
+    const g = state.greevil;
+    if (!g || !Array.isArray(g.history)) {
+      state.grvPoints = drawStage6MultiChart({
+        canvasId: "greevilCurveCanvas", wrapId: "greevilChartWrap",
+        rows: [], emptyTitle: "No GreevilAI Data", emptySub: "Auto-loads from portable bundle or /artifacts/"
+      });
+      return;
+    }
+    const ts = g.training_summary || {};
+    state.grvPoints = drawStage6MultiChart({
+      canvasId: "greevilCurveCanvas",
+      wrapId: "greevilChartWrap",
+      rows: g.history,
+      getX: (r) => r.update,
+      xLabel: "update",
+      bestX: ts.best_update,
+      bestLabel: "best",
+      hoverIdx: state.grvHoverIdx,
+      includeZero: true,
+      series: [
+        { label: "train_step_reward", color: "#38bdf8", get: (r) => r.train_step_reward },
+        { label: "val_step_reward", color: "#22c55e", width: 2.2, get: (r) => r.val_step_reward },
+        { label: "val_align", color: "#a855f7", dash: [4, 3], get: (r) => r.val_align },
+        { label: "val_spread", color: "#f59e0b", dash: [2, 3], get: (r) => r.val_spread }
+      ]
+    });
+  }
+
+  function renderGreevilCard() {
+    const pill = el("pillGreevil");
+    const g = state.greevil;
+    if (!g) {
+      pill.textContent = "greevil: —";
+      pill.classList.remove("ok");
+      if (state.activeTab === "metrics") drawGreevilCurve();
+      return;
+    }
+    const arch = g.architecture || {};
+    const ep = g.export_parity || {};
+    const te = g.test_evaluation || {};
+    const pds = g.paired_deltas || {};
+    const live = te.trained_greevil_lua_live || {};
+    const base = te.baseline || {};
+    const pdLive = pds.trained_lua_live_minus_baseline || {};
+    const ts = g.training_summary || {};
+
+    pill.textContent = "greevil: " + (statMean(live.mean_step_reward) !== null ? statMean(live.mean_step_reward).toFixed(3) : "ok");
+    pill.title = state.greevilSource;
+    pill.classList.add("ok");
+
+    el("greevilSubtitle").textContent =
+      (g.algorithm || "CTDE_MAPPO") + " · actor " + (arch.actor || "22->48->48->5")
+      + " (canonical " + (arch.obs_dim ?? 22) + "-D) · best@" + (ts.best_update ?? "—")
+      + " · parity " + (ep.passed ? "PASS" : "FAIL")
+      + " (argmax " + fmtPctFromFrac(ep.argmax_agreement, 0)
+      + ", maxDiff=" + (numOrNull(ep.max_abs_diff) !== null ? ep.max_abs_diff.toExponential(1) : "—") + ")"
+      + (g.seed_splits && g.seed_splits.disjoint_verified ? " · disjoint seeds verified" : "");
+
+    const tb = el("greevilEvalBody");
+    tb.textContent = "";
+    const modes = [
+      ["baseline", "baseline"],
+      ["trained_greevil_lua_live", "trained_greevil_lua_live (live)"],
+      ["trained_greevil_lua_step_sync", "trained_greevil_lua_step_sync"],
+      ["trained_greevil_py", "trained_greevil_py"]
+    ];
+    for (const [mKey, label] of modes) {
+      const m = te[mKey];
+      if (!m) continue;
+      const tr = document.createElement("tr");
+      if (mKey === "trained_greevil_lua_live") tr.className = "row-highlight";
+      tr.appendChild(makeCell(label, "txt-left"));
+      const fb = statMean(m.unassigned_fallbacks);
+      tr.appendChild(makeCell(fmtNum(fb, 1), fb === 0 ? "val-good" : "val-warn"));
+      tr.appendChild(makeCell(fmtMeanSe(m.mean_step_reward, 3)));
+      const ad = m.action_distribution || {};
+      tr.appendChild(makeCell(fmtPctFromFrac(ad["4"], 1)));
+      tr.appendChild(makeCell(fmtMeanSe(m.r_rescuer_disrupt, 3)));
+      tr.appendChild(makeCell(fmtMeanSe(m.r_intercept_cutoff, 3)));
+      tr.appendChild(makeCell(fmtMeanSe(m.latches_per_ep, 2)));
+      tr.appendChild(makeCell(fmtMeanSe(m.pack_angular_spread, 3)));
+      tb.appendChild(tr);
+    }
+    const dtr = document.createElement("tr");
+    dtr.className = "row-delta";
+    dtr.appendChild(makeCell("Δ live − baseline", "txt-left"));
+    dtr.appendChild(makeCell("—", "val-muted"));
+    const dRew = statMean(pdLive.mean_step_reward);
+    dtr.appendChild(makeCell((dRew !== null && dRew >= 0 ? "+" : "") + fmtMeanSe(pdLive.mean_step_reward, 3), dRew > 0 ? "val-good" : "val-bad"));
+    const hBase = numOrNull(base.action_distribution && base.action_distribution["4"]);
+    const hLive = numOrNull(live.action_distribution && live.action_distribution["4"]);
+    dtr.appendChild(makeCell(hBase !== null && hLive !== null ? ((hLive - hBase) >= 0 ? "+" : "") + ((hLive - hBase) * 100).toFixed(1) + "pp" : "—", "val-good"));
+    dtr.appendChild(makeCell(fmtMeanSe(pdLive.r_rescuer_disrupt, 3), statMean(pdLive.r_rescuer_disrupt) > 0 ? "val-good" : ""));
+    dtr.appendChild(makeCell(fmtMeanSe(pdLive.r_intercept_cutoff, 3), statMean(pdLive.r_intercept_cutoff) > 0 ? "val-good" : ""));
+    dtr.appendChild(makeCell(fmtMeanSe(pdLive.latches_per_ep, 2)));
+    const dSp = statMean(pdLive.pack_angular_spread);
+    dtr.appendChild(makeCell(fmtMeanSe(pdLive.pack_angular_spread, 3), dSp !== null && dSp < 0 ? "val-warn" : ""));
+    tb.appendChild(dtr);
+
+    const chips = el("greevilActionChips");
+    chips.textContent = "";
+    const actNames = Array.isArray(arch.action_names) ? arch.action_names : ["PURSUE_NEAREST", "INTERCEPT_SAFE_ROOM", "FLANK_LEFT", "FLANK_RIGHT", "HARASS_RESCUER"];
+    for (let i = 0; i < actNames.length; i++) {
+      const ch = document.createElement("span");
+      ch.className = "action-chip";
+      const lv = live.action_distribution ? live.action_distribution[String(i)] : null;
+      const bv = base.action_distribution ? base.action_distribution[String(i)] : null;
+      ch.textContent = actNames[i] + ": " + fmtPctFromFrac(lv, 1) + " (base " + fmtPctFromFrac(bv, 1) + ")";
+      chips.appendChild(ch);
+    }
+
+    const cav = el("greevilCaveats");
+    const flankLeft = live.action_distribution ? numOrNull(live.action_distribution["2"]) : null;
+    const stepSyncFb = te.trained_greevil_lua_step_sync ? statMean(te.trained_greevil_lua_step_sync.unassigned_fallbacks) : null;
+    cav.textContent =
+      "Honest pack_angular_spread note: trained_greevil_lua_live reduces pack_angular_spread from "
+      + fmtNum(statMean(base.pack_angular_spread), 3) + " to " + fmtNum(statMean(live.pack_angular_spread), 3)
+      + " (Δ=" + fmtMeanSe(pdLive.pack_angular_spread, 3) + ", angular_crowding rises accordingly) and sets FLANK_LEFT="
+      + fmtPctFromFrac(flankLeft, 1) + " — pack clusters tighter onto rescuers/targets rather than fanning wide. "
+      + "old_year_deliveries: " + fmtNum(statMean(base.old_year_deliveries), 2) + " -> " + fmtNum(statMean(live.old_year_deliveries), 2)
+      + "; live_decide achieves 0.0 fallbacks (0 errors, 0 invariant violations), whereas step_sync/py log "
+      + fmtNum(stepSyncFb, 1) + " unassigned fallbacks due to external tick assignment ordering.";
+    cav.classList.remove("hidden");
+
+    if (state.activeTab === "metrics") drawGreevilCurve();
+  }
+
+  function renderHeroGen2Card() {
+    const pill = el("pillHeroGen2");
+    const h = state.heroGen2;
+    if (!h) {
+      pill.textContent = "18-hero: —";
+      pill.classList.remove("ok");
+      return;
+    }
+    const sum = h.summary || {};
+    const pd = h.paired_deltas || {};
+    const totalEp = Object.values(sum).reduce((acc, v) => acc + (Number(v && v.episodes) || 0), 0);
+    const totalErr = Object.values(sum).reduce((acc, v) => acc + (Number(v && v.runtime_errors) || 0), 0);
+
+    pill.textContent = "18-hero: " + totalEp + " ep";
+    pill.title = state.heroGen2Source;
+    pill.classList.add("ok");
+
+    el("heroGen2Subtitle").textContent =
+      totalEp + " unseen episodes · " + (Array.isArray(h.presets) ? h.presets.length : 0) + " presets ("
+      + (Array.isArray(h.presets) ? h.presets.join(", ") : "—") + ") · "
+      + (Array.isArray(h.scenarios) ? h.scenarios.length : 0) + " scenarios · "
+      + (Array.isArray(h.unseen_seeds) ? h.unseen_seeds.length : 0) + " unseen seeds · "
+      + totalErr + " errors" + (h.wall_seconds ? " · " + Number(h.wall_seconds).toFixed(1) + "s" : "");
+
+    const tb = el("heroGen2EvalBody");
+    tb.textContent = "";
+    const modes = ["scripted_heroes", "gen1_heroes_lua", "gen2_heroes_lua", "mixed_2gen2_2scripted"];
+    for (const mKey of modes) {
+      const m = sum[mKey];
+      if (!m) continue;
+      const tr = document.createElement("tr");
+      if (mKey === "gen2_heroes_lua" || mKey === "mixed_2gen2_2scripted") tr.className = "row-highlight";
+      tr.appendChild(makeCell(mKey, "txt-left"));
+      tr.appendChild(makeCell(String(m.episodes ?? "—")));
+      tr.appendChild(makeCell(fmtMeanSe(m.mean_reward, 4)));
+      const vr = statMean(m.victory_rate);
+      const vse = statSe(m.victory_rate);
+      tr.appendChild(makeCell(vr !== null ? (vr * 100).toFixed(1) + "%" + (vse !== null ? " ± " + (vse * 100).toFixed(1) + "%" : "") : "—"));
+      tr.appendChild(makeCell(fmtMeanSe(m.ability_casts, 2)));
+      tr.appendChild(makeCell(fmtMeanSe(m.enemy_kills, 2)));
+      tr.appendChild(makeCell(fmtMeanSe(m.hero_deaths, 2)));
+      tr.appendChild(makeCell(fmtMeanSe(m.hazard_exposure, 4)));
+      tr.appendChild(makeCell(String(m.runtime_errors ?? 0), (m.runtime_errors || 0) === 0 ? "val-good" : "val-bad"));
+      tb.appendChild(tr);
+    }
+
+    const dtb = el("heroGen2DeltaBody");
+    dtb.textContent = "";
+    const contrasts = ["gen2_minus_scripted", "gen2_minus_gen1", "mixed_gen2_minus_scripted"];
+    const metrics = ["mean_reward", "ability_casts", "enemy_kills", "hero_deaths", "hazard_exposure"];
+    for (const cKey of contrasts) {
+      const cObj = pd[cKey];
+      if (!cObj) continue;
+      const tr = document.createElement("tr");
+      tr.appendChild(makeCell(cKey, "txt-left"));
+      for (const mk of metrics) {
+        const entry = cObj[mk];
+        if (!entry) { tr.appendChild(makeCell("—", "val-muted")); continue; }
+        const m = numOrNull(entry.mean);
+        const se = numOrNull(entry.se);
+        const t = numOrNull(entry.t_stat);
+        const digits = mk === "mean_reward" || mk === "hazard_exposure" ? 4 : 2;
+        const txt = (m !== null ? (m >= 0 ? "+" : "") + m.toFixed(digits) : "—")
+          + (se !== null ? " ± " + se.toFixed(digits) : "")
+          + (t !== null ? " (t=" + t.toFixed(2) + ")" : "");
+        let cls = "val-muted";
+        if (t !== null && Math.abs(t) >= 2.0) {
+          const goodHigh = mk !== "hero_deaths" && mk !== "hazard_exposure";
+          cls = (goodHigh ? m > 0 : m < 0) ? "val-good" : "val-warn";
+        }
+        tr.appendChild(makeCell(txt, cls));
+      }
+      dtb.appendChild(tr);
+    }
+
+    const cav = el("heroGen2Caveats");
+    const g2s = pd.gen2_minus_scripted || {};
+    const mix = pd.mixed_gen2_minus_scripted || {};
+    cav.textContent =
+      "Honest readout: gen2_heroes_lua casts dramatically more abilities ("
+      + (g2s.ability_casts ? "+" + fmtNum(g2s.ability_casts.mean, 2) + ", t=" + fmtNum(g2s.ability_casts.t_stat, 2) : "—")
+      + "), while pure gen2 mean_reward vs scripted is statistically flat ("
+      + (g2s.mean_reward ? fmtNum(g2s.mean_reward.mean, 4) + " ± " + fmtNum(g2s.mean_reward.se, 4) + ", t=" + fmtNum(g2s.mean_reward.t_stat, 2) : "—")
+      + ") and hazard_exposure trends slightly higher. Mixed team (2 Gen-2 + 2 Scripted) achieves the highest mean_reward ("
+      + (mix.mean_reward ? "+" + fmtNum(mix.mean_reward.mean, 4) + ", t=" + fmtNum(mix.mean_reward.t_stat, 2) : "—") + ").";
+    cav.classList.remove("hidden");
+  }
+
+  async function tryAutoLoadStage6FromServer() {
+    if (!isHttpOrigin() || state.portableBundle) return;
+    const specs = [
+      ["director_training_metrics.json", loadDirectorObject, () => state.director],
+      ["mirror_imitation_report.json", loadMirrorObject, () => state.mirror],
+      ["greevil_training_metrics.json", loadGreevilObject, () => state.greevil],
+      ["hero_gen2_unseen_eval.json", loadHeroGen2Object, () => state.heroGen2]
+    ];
+    for (const [fn, loader, getter] of specs) {
+      if (getter()) continue;
+      try {
+        const resp = await fetch("/artifacts/" + fn, { cache: "no-store" });
+        if (resp.ok) {
+          const data = await resp.json();
+          loader(data, "/artifacts/" + fn);
+        }
+      } catch (_err) {
+        // Silent auto-load miss (user can still Quick-load or drop file).
+      }
     }
   }
 
@@ -4474,9 +5715,10 @@
   }
 
   function initPortableBundle() {
-    const bundle = window.WC_PORTABLE_BUNDLE;
+    const bundle = window.WC_PORTABLE_BUNDLE || window.WC_PORTABLE_DATA;
     if (!bundle || typeof bundle !== "object") return;
     state.portableBundle = bundle;
+    const getBundleMetric = (k) => (bundle.metrics && typeof bundle.metrics === "object" && bundle.metrics[k]) ? bundle.metrics[k] : bundle[k];
 
     const proto = el("protoNotice");
     if (proto) {
@@ -4502,6 +5744,22 @@
     }
     if (bundle.coevolution_report && typeof bundle.coevolution_report === "object") {
       loadCoevolutionObject(bundle.coevolution_report, "portable bundle: coevolution_report.json");
+    }
+    const dirData = getBundleMetric("director_training_metrics");
+    if (dirData && typeof dirData === "object") {
+      loadDirectorObject(dirData, "portable bundle: director_training_metrics.json");
+    }
+    const mirData = getBundleMetric("mirror_imitation_report");
+    if (mirData && typeof mirData === "object") {
+      loadMirrorObject(mirData, "portable bundle: mirror_imitation_report.json");
+    }
+    const grvData = getBundleMetric("greevil_training_metrics");
+    if (grvData && typeof grvData === "object") {
+      loadGreevilObject(grvData, "portable bundle: greevil_training_metrics.json");
+    }
+    const hg2Data = getBundleMetric("hero_gen2_unseen_eval");
+    if (hg2Data && typeof hg2Data === "object") {
+      loadHeroGen2Object(hg2Data, "portable bundle: hero_gen2_unseen_eval.json");
     }
 
     const tracesObj = (bundle.traces && typeof bundle.traces === "object") ? bundle.traces : null;
@@ -4540,6 +5798,7 @@
       el("bundledDemosBar").classList.remove("hidden");
       // Prefer richest demo trace on initial open without auto-playing.
       const preferredOrder = [
+        "demo_stage7_18hero_campaign",
         "demo_stage5_full_campaign",
         "demo_stage4_trained_heroes",
         "demo_stage4_scripted",
@@ -4933,6 +6192,15 @@
     ev.target.value = "";
   });
 
+  el("btnLoadDemoStage7").addEventListener("click", () => {
+    fetchJsonArtifact(
+      "/artifacts/demo_stage7_18hero_campaign.json",
+      (data, url) => loadTraceObject(data, url, "stage7"),
+      showError,
+      "'Load Trace JSON'"
+    );
+  });
+
   el("btnLoadDemoLua").addEventListener("click", () => {
     fetchJsonArtifact(
       "../artifacts/demo_run_trace.json",
@@ -4977,6 +6245,34 @@
       "'Load Eval JSON'"
     );
   });
+
+  el("fileInputStage6").addEventListener("change", (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (f) readJsonFile(f, "auto");
+    ev.target.value = "";
+  });
+  el("btnLoadAllStage6").addEventListener("click", () => {
+    fetchJsonArtifact("/artifacts/director_training_metrics.json", loadDirectorObject, showMetricsError, "'Load Stage 6/7 JSON'");
+    fetchJsonArtifact("/artifacts/mirror_imitation_report.json", loadMirrorObject, showMetricsError, "'Load Stage 6/7 JSON'");
+    fetchJsonArtifact("/artifacts/greevil_training_metrics.json", loadGreevilObject, showMetricsError, "'Load Stage 6/7 JSON'");
+    fetchJsonArtifact("/artifacts/hero_gen2_unseen_eval.json", loadHeroGen2Object, showMetricsError, "'Load Stage 6/7 JSON'");
+  });
+  el("btnLoadDirector").addEventListener("click", () => {
+    fetchJsonArtifact("/artifacts/director_training_metrics.json", loadDirectorObject, showMetricsError, "'Load Stage 6/7 JSON'");
+  });
+  el("btnLoadMirror").addEventListener("click", () => {
+    fetchJsonArtifact("/artifacts/mirror_imitation_report.json", loadMirrorObject, showMetricsError, "'Load Stage 6/7 JSON'");
+  });
+  el("btnLoadGreevil").addEventListener("click", () => {
+    fetchJsonArtifact("/artifacts/greevil_training_metrics.json", loadGreevilObject, showMetricsError, "'Load Stage 6/7 JSON'");
+  });
+  el("btnLoadHeroGen2").addEventListener("click", () => {
+    fetchJsonArtifact("/artifacts/hero_gen2_unseen_eval.json", loadHeroGen2Object, showMetricsError, "'Load Stage 6/7 JSON'");
+  });
+
+  bindStage6Hover("directorCurveCanvas", "directorTooltip", () => state.dirPoints, () => state.dirHoverIdx, (v) => { state.dirHoverIdx = v; }, drawDirectorCurve, "update");
+  bindStage6Hover("mirrorCurveCanvas", "mirrorTooltip", () => state.mirPoints, () => state.mirHoverIdx, (v) => { state.mirHoverIdx = v; }, drawMirrorCurve, "epoch");
+  bindStage6Hover("greevilCurveCanvas", "greevilTooltip", () => state.grvPoints, () => state.grvHoverIdx, (v) => { state.grvHoverIdx = v; }, drawGreevilCurve, "update");
 
   el("tgLcAutoY").addEventListener("change", drawLearningCurve);
   el("tgHeroLcAutoY").addEventListener("change", drawHeroLearningCurve);
@@ -5269,6 +6565,15 @@
     new ResizeObserver(() => {
       if (state.activeTab === "metrics") drawHeroLearningCurve();
     }).observe(el("heroLcChartWrap"));
+    new ResizeObserver(() => {
+      if (state.activeTab === "metrics") drawDirectorCurve();
+    }).observe(el("directorChartWrap"));
+    new ResizeObserver(() => {
+      if (state.activeTab === "metrics") drawMirrorCurve();
+    }).observe(el("mirrorChartWrap"));
+    new ResizeObserver(() => {
+      if (state.activeTab === "metrics") drawGreevilCurve();
+    }).observe(el("greevilChartWrap"));
   }
   window.addEventListener("resize", () => {
     if (state.activeTab === "arena") {
@@ -5277,6 +6582,9 @@
       drawLearningCurve();
       drawActionDistribution();
       drawHeroLearningCurve();
+      drawDirectorCurve();
+      drawMirrorCurve();
+      drawGreevilCurve();
     }
   });
 
@@ -5288,6 +6596,7 @@
   updateControlsEnabled();
   initPortableBundle();
   renderMetricsPanel();
+  tryAutoLoadStage6FromServer();
   fetchLabCatalog(false);
   window.requestAnimationFrame(tick);
 })();

@@ -1522,6 +1522,89 @@ class TestWinterCoopSimLab(unittest.TestCase):
             self.assertEqual(int(summary[mode_name].get("episodes", 0)), 50)
             self.assertEqual(int(summary[mode_name].get("runtime_errors", -1)), 0)
 
+    def test_stage7_gen3_economy_blueprint_and_showcase(self) -> None:
+        """Stage 7 black-box QA: Gen-3 HordeAI, Economy RL, 18-Hero Showcase, and Source 2 Transfer Blueprint."""
+        luajit_exe = str(discover_luajit_exe())
+        forbidden_re = re.compile(r"\b(?:ffi|io|os|debug|package|require|loadfile|dofile|loadstring|load)\b\s*[\(\.]")
+
+        # 1. Pure-Lua exported Gen-3 HordeAI & Economy RL policies: purity + LuaJIT execution
+        for fname, obs_dim, act_dim, has_mask in (
+            ("exported_horde_policy_gen3.lua", 28, 9, False),
+            ("exported_economy_policy.lua", 18, 7, True),
+        ):
+            p = SIM_LUA_DIR / fname
+            self.assertTrue(p.is_file(), f"Missing Stage 7 exported policy: {p}")
+            code_body = "\n".join(
+                ln for ln in p.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("--")
+            )
+            self.assertIsNone(forbidden_re.search(code_body), f"{fname} matched forbidden dependency pattern")
+            self.assertNotIn("ffi", code_body, f"{fname} contains forbidden 'ffi' token")
+            mask_arg = ", {" + ",".join(["1"] * act_dim) + "}" if has_mask else ""
+            lua_check = (
+                "package.path='simulation/lua/?.lua;'..package.path;"
+                f"local M=require('{fname[:-4]}');"
+                f"local obs={{}}; for i=1,{obs_dim} do obs[i]=(i%3-1)*0.25 end;"
+                f"local a=M.act(obs{mask_arg});"
+                f"assert(type(a)=='number' and a>=0 and a<{act_dim}, 'bad action '..tostring(a));"
+                "print('STAGE7_POLICY_OK '..tostring(a))"
+            )
+            proc = _run_subprocess([luajit_exe, "-e", lua_check], cwd=WORKTREE_ROOT, timeout=20.0)
+            self.assertEqual(proc.returncode, 0, f"{fname} LuaJIT check failed:\n{proc.stderr}\n{proc.stdout}")
+            self.assertIn("STAGE7_POLICY_OK", proc.stdout)
+
+        # 2. Gen-3 All-9-Encounter HordeAI report: finite, parity, step_sync exact, 0 runtime errors, #1 perturbed
+        g3 = _load_strict_json(ARTIFACTS_DIR / "horde_gen3_report.json")
+        _assert_all_numbers_finite(self, g3, "horde_gen3_report")
+        exp3 = g3.get("lua_export") or {}
+        self.assertIs((exp3.get("numerical_parity") or {}).get("passed"), True)
+        self.assertLess(float((exp3.get("numerical_parity") or {}).get("max_abs_diff", 1.0)), 1e-5)
+        self.assertIs((exp3.get("step_sync_trajectory_parity") or {}).get("exact_behavioral_parity"), True)
+        unseen3 = g3.get("policies") or {}
+        for pname in ("gen0_baseline", "gen1_horde_lua", "gen2_horde_lua", "gen3_horde_lua"):
+            self.assertIn(pname, unseen3, f"Missing {pname} in horde_gen3_report.json")
+            for reg in ("nominal", "physics_perturbed"):
+                rsum = (unseen3[pname].get(reg) or {}).get("summary") or {}
+                self.assertEqual(int(rsum.get("runtime_errors", -1)), 0)
+        g3_pert_delta = ((((g3.get("paired_deltas") or {}).get("gen3_minus_baseline") or {}).get("physics_perturbed") or {}).get("deltas") or {}).get("tactical_score") or {}
+        self.assertGreater(float(g3_pert_delta.get("mean", -1.0)), 0.0, f"Gen-3 must beat baseline in perturbed: {g3_pert_delta}")
+
+        # 3. Economy & Shop RL report: finite, parity, 0 errors, beats no_spend, >=5 active actions
+        econ_rep = _load_strict_json(ARTIFACTS_DIR / "economy_rl_report.json")
+        _assert_all_numbers_finite(self, econ_rep, "economy_rl_report")
+        self.assertIs((econ_rep.get("export_parity") or {}).get("passed"), True)
+        self.assertLess(float((econ_rep.get("export_parity") or {}).get("max_abs_diff", 1.0)), 1e-5)
+        self.assertEqual(int(econ_rep.get("runtime_errors", -1)), 0)
+        eval_e = econ_rep.get("strategies") or {}
+        trained_e = eval_e.get("trained_economy_lua") or {}
+        nospend_e = eval_e.get("no_spend_baseline") or {}
+        self.assertGreater(
+            float(trained_e.get("campaign_return", -999.0)),
+            float(nospend_e.get("campaign_return", 999.0)),
+            f"trained_economy_lua must beat no_spend_baseline: {trained_e.get('campaign_return')} vs {nospend_e.get('campaign_return')}",
+        )
+        act_dist = trained_e.get("action_distribution") or {}
+        nonzero_acts = sum(1 for v in act_dist.values() if float(v) > 0)
+        self.assertGreaterEqual(nonzero_acts, 5, f"Economy RL collapsed to {nonzero_acts} actions: {act_dist}")
+
+        # 4. Stage 7 18-Hero Full Campaign Showcase trace: VICTORY, 0 errors, 0 ghost h_-1
+        showcase_path = ARTIFACTS_DIR / "demo_stage7_18hero_campaign.json"
+        self.assertTrue(showcase_path.is_file(), f"Missing {showcase_path}")
+        raw_show = showcase_path.read_text(encoding="utf-8")
+        self.assertNotIn('"h_-1"', raw_show, "Ghost h_-1 found in demo_stage7_18hero_campaign.json")
+        show = json.loads(raw_show)
+        show_sum = show.get("summary") or {}
+        self.assertEqual(show_sum.get("outcome"), "VICTORY")
+        self.assertEqual(int(show_sum.get("runtime_errors", -1)), 0)
+        self.assertEqual(len(show_sum.get("gift_drafts") or []), 12)
+
+        # 5. Stage H Transfer Blueprint & Inference Benchmark
+        self.assertTrue((SIM_DIR / "docs" / "SOURCE2_TRANSFER_BLUEPRINT.md").is_file())
+        bench = _load_strict_json(ARTIFACTS_DIR / "policy_inference_benchmark.json")
+        _assert_all_numbers_finite(self, bench, "policy_inference_benchmark")
+        self.assertGreaterEqual(len(bench.get("policies") or []), 7)
+        for p_entry in bench.get("policies") or []:
+            self.assertIs(p_entry.get("pure_lua_verified"), True, f"Policy failed purity check: {p_entry}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
