@@ -1,0 +1,2079 @@
+{
+  "track": "6A-1_ai_director_ppo",
+  "contract": "simulation/docs/STAGE6_CONTRACT.md",
+  "algorithm": "PPO_MASKED_DIRECTOR",
+  "architecture": {
+    "obs_dim": 24,
+    "hidden": [
+      64,
+      64
+    ],
+    "act_dim": 6,
+    "activation": "tanh"
+  },
+  "seed": 601,
+  "hyperparams": {
+    "updates": 40,
+    "num_workers": 6,
+    "steps_per_update": 66,
+    "total_env_steps": 15840,
+    "decision_dt": 2.0,
+    "max_steps": 22,
+    "gamma": 0.96,
+    "gae_lambda": 0.95,
+    "clip_eps": 0.2,
+    "hero_mode": "scripted"
+  },
+  "best_update": 15,
+  "best_val_score": 0.24763,
+  "seed_splits": {
+    "train": [
+      100,
+      2999
+    ],
+    "val": [
+      6000,
+      6001,
+      6002,
+      6003
+    ],
+    "test_unseen": [
+      6100,
+      6101,
+      6102,
+      6103,
+      6104,
+      6105,
+      6106,
+      6107,
+      6108,
+      6109,
+      6110,
+      6111,
+      6112,
+      6113,
+      6114,
+      6115
+    ],
+    "encounters": [
+      "trolls",
+      "forest",
+      "bears",
+      "mechanical",
+      "wolf",
+      "stone"
+    ],
+    "hero_strategies": [
+      "balanced",
+      "deathball",
+      "kiting_split",
+      "aggressive_focus"
+    ]
+  },
+  "artifacts": {
+    "checkpoint_pt": "simulation/artifacts/director_policy_checkpoint.pt",
+    "exported_lua": "simulation/lua/exported_director_policy.lua"
+  },
+  "export_parity": {
+    "passed": true,
+    "num_samples": 200,
+    "max_abs_diff": 5.0067901611328125e-06,
+    "tolerance": 1e-05,
+    "argmax_matches": 200,
+    "argmax_match_rate": 1.0,
+    "forbidden_tokens": []
+  },
+  "py_vs_lua_max_episode_drama_diff": 0.0,
+  "val_baseline": {
+    "num_episodes": 4,
+    "cap_violations": 0,
+    "runtime_errors": 0,
+    "illegal_action_fallbacks": 0,
+    "policy_load_count_max": 0,
+    "drama_score": {
+      "mean": -0.067757,
+      "se": 0.044967,
+      "std": 0.089935,
+      "min": -0.156184,
+      "max": 0.057767,
+      "n": 4
+    },
+    "episode_return": {
+      "mean": -1.49065,
+      "se": 0.989284,
+      "std": 1.978568,
+      "min": -3.43605,
+      "max": 1.27088,
+      "n": 4
+    },
+    "tension_arc_score": {
+      "mean": 0.592753,
+      "se": 0.045055,
+      "std": 0.09011,
+      "min": 0.509298,
+      "max": 0.710832,
+      "n": 4
+    },
+    "raw_tension_arc": {
+      "mean": 0.185505,
+      "se": 0.09011,
+      "std": 0.180219,
+      "min": 0.018596,
+      "max": 0.421663,
+      "n": 4
+    },
+    "respite_fairness": {
+      "mean": 0.452557,
+      "se": 0.016587,
+      "std": 0.033174,
+      "min": 0.420455,
+      "max": 0.497727,
+      "n": 4
+    },
+    "raw_respite_fairness": {
+      "mean": -0.094886,
+      "se": 0.033174,
+      "std": 0.066349,
+      "min": -0.159091,
+      "max": -0.004545,
+      "n": 4
+    },
+    "motif_variety_score": {
+      "mean": 0.245257,
+      "se": 0.031032,
+      "std": 0.062063,
+      "min": 0.193625,
+      "max": 0.334461,
+      "n": 4
+    },
+    "motif_entropy": {
+      "mean": 0.587856,
+      "se": 0.076958,
+      "std": 0.153916,
+      "min": 0.469719,
+      "max": 0.7933,
+      "n": 4
+    },
+    "close_call_rate": {
+      "mean": 0.147727,
+      "se": 0.085794,
+      "std": 0.171587,
+      "min": 0.0,
+      "max": 0.318182,
+      "n": 4
+    },
+    "unfair_wipe_rate": {
+      "mean": 0.0,
+      "se": 0.0,
+      "std": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 4
+    },
+    "hero_deaths": {
+      "mean": 0.5,
+      "se": 0.5,
+      "std": 1.0,
+      "min": 0.0,
+      "max": 2.0,
+      "n": 4
+    },
+    "enemy_kills": {
+      "mean": 27.0,
+      "se": 0.816497,
+      "std": 1.632993,
+      "min": 25.0,
+      "max": 29.0,
+      "n": 4
+    },
+    "intensity_mean": {
+      "mean": 0.315191,
+      "se": 0.128107,
+      "std": 0.256214,
+      "min": 0.150316,
+      "max": 0.697402,
+      "n": 4
+    },
+    "intensity_min": {
+      "mean": 0.071498,
+      "se": 0.011753,
+      "std": 0.023506,
+      "min": 0.047048,
+      "max": 0.097981,
+      "n": 4
+    },
+    "intensity_max": {
+      "mean": 0.537483,
+      "se": 0.138506,
+      "std": 0.277012,
+      "min": 0.31977,
+      "max": 0.929601,
+      "n": 4
+    },
+    "state_transitions": {
+      "mean": 4.75,
+      "se": 0.25,
+      "std": 0.5,
+      "min": 4.0,
+      "max": 5.0,
+      "n": 4
+    },
+    "motif_switches": {
+      "mean": 3.25,
+      "se": 0.629153,
+      "std": 1.258306,
+      "min": 2.0,
+      "max": 5.0,
+      "n": 4
+    },
+    "respite_paused_requests": {
+      "mean": 0.0,
+      "se": 0.0,
+      "std": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 4
+    },
+    "total_steps": 88,
+    "action_distribution": {
+      "BUILD_PRESSURE": {
+        "count": 0,
+        "frac": 0.0
+      },
+      "ESCALATE_CREST": {
+        "count": 0,
+        "frac": 0.0
+      },
+      "COOP_SYNERGY": {
+        "count": 0,
+        "frac": 0.0
+      },
+      "BREATHER_RESPITE": {
+        "count": 0,
+        "frac": 0.0
+      },
+      "TRIUMPH_SURGE": {
+        "count": 0,
+        "frac": 0.0
+      },
+      "DEFER_BASELINE": {
+        "count": 88,
+        "frac": 1.0
+      }
+    },
+    "state_distribution": {
+      "OPEN": {
+        "count": 19,
+        "frac": 0.215909
+      },
+      "RISE": {
+        "count": 23,
+        "frac": 0.261364
+      },
+      "CREST": {
+        "count": 14,
+        "frac": 0.159091
+      },
+      "DRAIN": {
+        "count": 20,
+        "frac": 0.227273
+      },
+      "SPACE": {
+        "count": 12,
+        "frac": 0.136364
+      },
+      "OTHER": {
+        "count": 0,
+        "frac": 0.0
+      }
+    },
+    "motif_distribution": {
+      "pressure": {
+        "count": 42,
+        "frac": 0.477273
+      },
+      "crisis": {
+        "count": 4,
+        "frac": 0.045455
+      },
+      "cooperation": {
+        "count": 10,
+        "frac": 0.113636
+      },
+      "triumph": {
+        "count": 32,
+        "frac": 0.363636
+      },
+      "respite": {
+        "count": 0,
+        "frac": 0.0
+      }
+    },
+    "conditional_respite": {
+      "when_low_hp_or_overloaded": {
+        "steps": 19,
+        "respite_steps": 3,
+        "rate": 0.157895
+      },
+      "when_high_hp_healthy": {
+        "steps": 61,
+        "respite_steps": 6,
+        "rate": 0.098361
+      }
+    },
+    "per_episode": [
+      {
+        "seed": 6000,
+        "scenario": "trolls",
+        "hero_strategy": "balanced",
+        "outcome": "horizon",
+        "steps": 22,
+        "drama_score": -0.156184,
+        "episode_return": -3.43605,
+        "tension_arc_score": 0.509298,
+        "respite_fairness": 0.4375,
+        "motif_entropy": 0.469719,
+        "close_call_rate": 0.0,
+        "unfair_wipe_rate": 0.0,
+        "hero_deaths": 0,
+        "enemy_kills": 25,
+        "runtime_errors": 0,
+        "cap_violations": 0
+      },
+      {
+        "seed": 6001,
+        "scenario": "forest",
+        "hero_strategy": "deathball",
+        "outcome": "horizon",
+        "steps": 22,
+        "drama_score": 0.057767,
+        "episode_return": 1.27088,
+        "tension_arc_score": 0.710832,
+        "respite_fairness": 0.420455,
+        "motif_entropy": 0.7933,
+        "close_call_rate": 0.318182,
+        "unfair_wipe_rate": 0.0,
+        "hero_deaths": 2,
+        "enemy_kills": 29,
+        "runtime_errors": 0,
+        "cap_violations": 0
+      },
+      {
+        "seed": 6002,
+        "scenario": "bears",
+        "hero_strategy": "kiting_split",
+        "outcome": "horizon",
+        "steps": 22,
+        "drama_score": -0.087042,
+        "episode_return": -1.91492,
+        "tension_arc_score": 0.537675,
+        "respite_fairness": 0.497727,
+        "motif_entropy": 0.618686,
+        "close_call_rate": 0.272727,
+        "unfair_wipe_rate": 0.0,
+        "hero_deaths": 0,
+        "enemy_kills": 27,
+        "runtime_errors": 0,
+        "cap_violations": 0
+      },
+      {
+        "seed": 6003,
+        "scenario": "mechanical",
+        "hero_strategy": "aggressive_focus",
+        "outcome": "horizon",
+        "steps": 22,
+        "drama_score": -0.085569,
+        "episode_return": -1.88251,
+        "tension_arc_score": 0.613207,
+        "respite_fairness": 0.454545,
+        "motif_entropy": 0.469719,
+        "close_call_rate": 0.0,
+        "unfair_wipe_rate": 0.0,
+        "hero_deaths": 0,
+        "enemy_kills": 27,
+        "runtime_errors": 0,
+        "cap_violations": 0
+      }
+    ]
+  },
+  "unseen_test_eval": {
+    "baseline": {
+      "num_episodes": 16,
+      "cap_violations": 0,
+      "runtime_errors": 0,
+      "illegal_action_fallbacks": 0,
+      "policy_load_count_max": 0,
+      "drama_score": {
+        "mean": 0.001441,
+        "se": 0.027125,
+        "std": 0.108501,
+        "min": -0.187045,
+        "max": 0.150279,
+        "n": 16
+      },
+      "episode_return": {
+        "mean": 0.036994,
+        "se": 0.596208,
+        "std": 2.384833,
+        "min": -4.11499,
+        "max": 3.30613,
+        "n": 16
+      },
+      "tension_arc_score": {
+        "mean": 0.682386,
+        "se": 0.024105,
+        "std": 0.096422,
+        "min": 0.499671,
+        "max": 0.827349,
+        "n": 16
+      },
+      "raw_tension_arc": {
+        "mean": 0.364772,
+        "se": 0.048211,
+        "std": 0.192844,
+        "min": -0.000658,
+        "max": 0.654697,
+        "n": 16
+      },
+      "respite_fairness": {
+        "mean": 0.474389,
+        "se": 0.015032,
+        "std": 0.060126,
+        "min": 0.348864,
+        "max": 0.546591,
+        "n": 16
+      },
+      "raw_respite_fairness": {
+        "mean": -0.051222,
+        "se": 0.030063,
+        "std": 0.120253,
+        "min": -0.302273,
+        "max": 0.093182,
+        "n": 16
+      },
+      "motif_variety_score": {
+        "mean": 0.228015,
+        "se": 0.01603,
+        "std": 0.064121,
+        "min": 0.132669,
+        "max": 0.365425,
+        "n": 16
+      },
+      "motif_entropy": {
+        "mean": 0.574749,
+        "se": 0.046374,
+        "std": 0.185494,
+        "min": 0.114889,
+        "max": 0.899415,
+        "n": 16
+      },
+      "close_call_rate": {
+        "mean": 0.194034,
+        "se": 0.040902,
+        "std": 0.163609,
+        "min": 0.0,
+        "max": 0.454545,
+        "n": 16
+      },
+      "unfair_wipe_rate": {
+        "mean": 0.125,
+        "se": 0.085391,
+        "std": 0.341565,
+        "min": 0.0,
+        "max": 1.0,
+        "n": 16
+      },
+      "hero_deaths": {
+        "mean": 0.8125,
+        "se": 0.319097,
+        "std": 1.276388,
+        "min": 0.0,
+        "max": 4.0,
+        "n": 16
+      },
+      "enemy_kills": {
+        "mean": 30.125,
+        "se": 1.959751,
+        "std": 7.839005,
+        "min": 23.0,
+        "max": 50.0,
+        "n": 16
+      },
+      "intensity_mean": {
+        "mean": 0.361675,
+        "se": 0.048074,
+        "std": 0.192296,
+        "min": 0.144197,
+        "max": 0.70377,
+        "n": 16
+      },
+      "intensity_min": {
+        "mean": 0.060967,
+        "se": 0.010638,
+        "std": 0.04255,
+        "min": 0.0,
+        "max": 0.10009,
+        "n": 16
+      },
+      "intensity_max": {
+        "mean": 0.587792,
+        "se": 0.06452,
+        "std": 0.258081,
+        "min": 0.248068,
+        "max": 0.945163,
+        "n": 16
+      },
+      "state_transitions": {
+        "mean": 4.0,
+        "se": 0.223607,
+        "std": 0.894427,
+        "min": 2.0,
+        "max": 5.0,
+        "n": 16
+      },
+      "motif_switches": {
+        "mean": 3.0,
+        "se": 0.288675,
+        "std": 1.154701,
+        "min": 1.0,
+        "max": 5.0,
+        "n": 16
+      },
+      "respite_paused_requests": {
+        "mean": 0.0,
+        "se": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 16
+      },
+      "total_steps": 350,
+      "action_distribution": {
+        "BUILD_PRESSURE": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "ESCALATE_CREST": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "COOP_SYNERGY": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "BREATHER_RESPITE": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "TRIUMPH_SURGE": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "DEFER_BASELINE": {
+          "count": 350,
+          "frac": 1.0
+        }
+      },
+      "state_distribution": {
+        "OPEN": {
+          "count": 75,
+          "frac": 0.214286
+        },
+        "RISE": {
+          "count": 84,
+          "frac": 0.24
+        },
+        "CREST": {
+          "count": 71,
+          "frac": 0.202857
+        },
+        "DRAIN": {
+          "count": 83,
+          "frac": 0.237143
+        },
+        "SPACE": {
+          "count": 37,
+          "frac": 0.105714
+        },
+        "OTHER": {
+          "count": 0,
+          "frac": 0.0
+        }
+      },
+      "motif_distribution": {
+        "pressure": {
+          "count": 174,
+          "frac": 0.497143
+        },
+        "crisis": {
+          "count": 21,
+          "frac": 0.06
+        },
+        "cooperation": {
+          "count": 35,
+          "frac": 0.1
+        },
+        "triumph": {
+          "count": 119,
+          "frac": 0.34
+        },
+        "respite": {
+          "count": 1,
+          "frac": 0.002857
+        }
+      },
+      "conditional_respite": {
+        "when_low_hp_or_overloaded": {
+          "steps": 65,
+          "respite_steps": 9,
+          "rate": 0.138462
+        },
+        "when_high_hp_healthy": {
+          "steps": 183,
+          "respite_steps": 10,
+          "rate": 0.054645
+        }
+      },
+      "per_episode": [
+        {
+          "seed": 6100,
+          "scenario": "trolls",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.139259,
+          "episode_return": 3.0637,
+          "tension_arc_score": 0.76576,
+          "respite_fairness": 0.546591,
+          "motif_entropy": 0.580805,
+          "close_call_rate": 0.409091,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 31,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6101,
+          "scenario": "forest",
+          "hero_strategy": "deathball",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.004444,
+          "episode_return": 0.097769,
+          "tension_arc_score": 0.722898,
+          "respite_fairness": 0.348864,
+          "motif_entropy": 0.814449,
+          "close_call_rate": 0.272727,
+          "unfair_wipe_rate": 1.0,
+          "hero_deaths": 3,
+          "enemy_kills": 31,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6102,
+          "scenario": "bears",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": -0.18149,
+          "episode_return": -3.99279,
+          "tension_arc_score": 0.551809,
+          "respite_fairness": 0.431818,
+          "motif_entropy": 0.428106,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 25,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6103,
+          "scenario": "mechanical",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": -0.146259,
+          "episode_return": -3.21769,
+          "tension_arc_score": 0.522694,
+          "respite_fairness": 0.522727,
+          "motif_entropy": 0.114889,
+          "close_call_rate": 0.045455,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 25,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6104,
+          "scenario": "wolf",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": -0.187045,
+          "episode_return": -4.11499,
+          "tension_arc_score": 0.499671,
+          "respite_fairness": 0.431818,
+          "motif_entropy": 0.364073,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 31,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6105,
+          "scenario": "stone",
+          "hero_strategy": "deathball",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.068909,
+          "episode_return": 1.51599,
+          "tension_arc_score": 0.722135,
+          "respite_fairness": 0.461364,
+          "motif_entropy": 0.681708,
+          "close_call_rate": 0.363636,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 1,
+          "enemy_kills": 50,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6106,
+          "scenario": "trolls",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.088392,
+          "episode_return": 1.94462,
+          "tension_arc_score": 0.721074,
+          "respite_fairness": 0.536364,
+          "motif_entropy": 0.646971,
+          "close_call_rate": 0.454545,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 23,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6107,
+          "scenario": "forest",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "wipe",
+          "steps": 20,
+          "drama_score": -0.042401,
+          "episode_return": -0.848013,
+          "tension_arc_score": 0.664839,
+          "respite_fairness": 0.355,
+          "motif_entropy": 0.899415,
+          "close_call_rate": 0.15,
+          "unfair_wipe_rate": 1.0,
+          "hero_deaths": 4,
+          "enemy_kills": 28,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6108,
+          "scenario": "bears",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.124661,
+          "episode_return": 2.74255,
+          "tension_arc_score": 0.782252,
+          "respite_fairness": 0.535227,
+          "motif_entropy": 0.58214,
+          "close_call_rate": 0.227273,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 25,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6109,
+          "scenario": "mechanical",
+          "hero_strategy": "deathball",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.150279,
+          "episode_return": 3.30613,
+          "tension_arc_score": 0.827349,
+          "respite_fairness": 0.517045,
+          "motif_entropy": 0.610678,
+          "close_call_rate": 0.227273,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 1,
+          "enemy_kills": 37,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6110,
+          "scenario": "wolf",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.029414,
+          "episode_return": 0.647101,
+          "tension_arc_score": 0.754365,
+          "respite_fairness": 0.509091,
+          "motif_entropy": 0.618686,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 26,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6111,
+          "scenario": "stone",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.07793,
+          "episode_return": 1.71446,
+          "tension_arc_score": 0.751127,
+          "respite_fairness": 0.501136,
+          "motif_entropy": 0.519917,
+          "close_call_rate": 0.409091,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 2,
+          "enemy_kills": 46,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6112,
+          "scenario": "trolls",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": -0.019409,
+          "episode_return": -0.427,
+          "tension_arc_score": 0.713111,
+          "respite_fairness": 0.439773,
+          "motif_entropy": 0.407274,
+          "close_call_rate": 0.227273,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 28,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6113,
+          "scenario": "forest",
+          "hero_strategy": "deathball",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.0094,
+          "episode_return": 0.206791,
+          "tension_arc_score": 0.633933,
+          "respite_fairness": 0.481818,
+          "motif_entropy": 0.726041,
+          "close_call_rate": 0.272727,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 2,
+          "enemy_kills": 25,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6114,
+          "scenario": "bears",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": -0.089396,
+          "episode_return": -1.9667,
+          "tension_arc_score": 0.596813,
+          "respite_fairness": 0.492045,
+          "motif_entropy": 0.618686,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 25,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6115,
+          "scenario": "mechanical",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": -0.003637,
+          "episode_return": -0.080018,
+          "tension_arc_score": 0.688349,
+          "respite_fairness": 0.479545,
+          "motif_entropy": 0.58214,
+          "close_call_rate": 0.045455,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 26,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        }
+      ]
+    },
+    "trained_ppo_py": {
+      "num_episodes": 16,
+      "cap_violations": 0,
+      "runtime_errors": 0,
+      "illegal_action_fallbacks": 0,
+      "policy_load_count_max": 0,
+      "drama_score": {
+        "mean": 0.285301,
+        "se": 0.025167,
+        "std": 0.100667,
+        "min": 0.116442,
+        "max": 0.423207,
+        "n": 16
+      },
+      "episode_return": {
+        "mean": 6.276618,
+        "se": 0.553671,
+        "std": 2.214683,
+        "min": 2.56174,
+        "max": 9.31056,
+        "n": 16
+      },
+      "tension_arc_score": {
+        "mean": 0.704967,
+        "se": 0.022123,
+        "std": 0.088494,
+        "min": 0.559943,
+        "max": 0.821862,
+        "n": 16
+      },
+      "raw_tension_arc": {
+        "mean": 0.409934,
+        "se": 0.044247,
+        "std": 0.176987,
+        "min": 0.119887,
+        "max": 0.643725,
+        "n": 16
+      },
+      "respite_fairness": {
+        "mean": 0.519176,
+        "se": 0.005581,
+        "std": 0.022325,
+        "min": 0.478409,
+        "max": 0.556818,
+        "n": 16
+      },
+      "raw_respite_fairness": {
+        "mean": 0.038352,
+        "se": 0.011163,
+        "std": 0.044651,
+        "min": -0.043182,
+        "max": 0.113636,
+        "n": 16
+      },
+      "motif_variety_score": {
+        "mean": 0.711886,
+        "se": 0.013119,
+        "std": 0.052478,
+        "min": 0.637262,
+        "max": 0.798439,
+        "n": 16
+      },
+      "motif_entropy": {
+        "mean": 0.706497,
+        "se": 0.031588,
+        "std": 0.12635,
+        "min": 0.525317,
+        "max": 0.839589,
+        "n": 16
+      },
+      "close_call_rate": {
+        "mean": 0.213068,
+        "se": 0.049222,
+        "std": 0.196889,
+        "min": 0.0,
+        "max": 0.590909,
+        "n": 16
+      },
+      "unfair_wipe_rate": {
+        "mean": 0.125,
+        "se": 0.085391,
+        "std": 0.341565,
+        "min": 0.0,
+        "max": 1.0,
+        "n": 16
+      },
+      "hero_deaths": {
+        "mean": 0.75,
+        "se": 0.33541,
+        "std": 1.341641,
+        "min": 0.0,
+        "max": 4.0,
+        "n": 16
+      },
+      "enemy_kills": {
+        "mean": 30.6875,
+        "se": 2.138377,
+        "std": 8.553508,
+        "min": 20.0,
+        "max": 56.0,
+        "n": 16
+      },
+      "intensity_mean": {
+        "mean": 0.353802,
+        "se": 0.046154,
+        "std": 0.184618,
+        "min": 0.167485,
+        "max": 0.70102,
+        "n": 16
+      },
+      "intensity_min": {
+        "mean": 0.061108,
+        "se": 0.010671,
+        "std": 0.042685,
+        "min": 0.0,
+        "max": 0.100248,
+        "n": 16
+      },
+      "intensity_max": {
+        "mean": 0.574338,
+        "se": 0.063355,
+        "std": 0.253418,
+        "min": 0.268765,
+        "max": 0.971173,
+        "n": 16
+      },
+      "state_transitions": {
+        "mean": 19.3125,
+        "se": 0.497651,
+        "std": 1.990603,
+        "min": 16.0,
+        "max": 22.0,
+        "n": 16
+      },
+      "motif_switches": {
+        "mean": 22.0,
+        "se": 0.0,
+        "std": 0.0,
+        "min": 22.0,
+        "max": 22.0,
+        "n": 16
+      },
+      "respite_paused_requests": {
+        "mean": 0.0,
+        "se": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 16
+      },
+      "total_steps": 352,
+      "action_distribution": {
+        "BUILD_PRESSURE": {
+          "count": 131,
+          "frac": 0.372159
+        },
+        "ESCALATE_CREST": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "COOP_SYNERGY": {
+          "count": 63,
+          "frac": 0.178977
+        },
+        "BREATHER_RESPITE": {
+          "count": 36,
+          "frac": 0.102273
+        },
+        "TRIUMPH_SURGE": {
+          "count": 122,
+          "frac": 0.346591
+        },
+        "DEFER_BASELINE": {
+          "count": 0,
+          "frac": 0.0
+        }
+      },
+      "state_distribution": {
+        "OPEN": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "RISE": {
+          "count": 194,
+          "frac": 0.551136
+        },
+        "CREST": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "DRAIN": {
+          "count": 122,
+          "frac": 0.346591
+        },
+        "SPACE": {
+          "count": 36,
+          "frac": 0.102273
+        },
+        "OTHER": {
+          "count": 0,
+          "frac": 0.0
+        }
+      },
+      "motif_distribution": {
+        "pressure": {
+          "count": 131,
+          "frac": 0.372159
+        },
+        "crisis": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "cooperation": {
+          "count": 63,
+          "frac": 0.178977
+        },
+        "triumph": {
+          "count": 122,
+          "frac": 0.346591
+        },
+        "respite": {
+          "count": 36,
+          "frac": 0.102273
+        }
+      },
+      "conditional_respite": {
+        "when_low_hp_or_overloaded": {
+          "steps": 66,
+          "respite_steps": 22,
+          "rate": 0.333333
+        },
+        "when_high_hp_healthy": {
+          "steps": 190,
+          "respite_steps": 1,
+          "rate": 0.005263
+        }
+      },
+      "per_episode": [
+        {
+          "seed": 6100,
+          "scenario": "trolls",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.399613,
+          "episode_return": 8.79149,
+          "tension_arc_score": 0.821862,
+          "respite_fairness": 0.480682,
+          "motif_entropy": 0.839589,
+          "close_call_rate": 0.454545,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 33,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6101,
+          "scenario": "forest",
+          "hero_strategy": "deathball",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.280527,
+          "episode_return": 6.17159,
+          "tension_arc_score": 0.694104,
+          "respite_fairness": 0.478409,
+          "motif_entropy": 0.835543,
+          "close_call_rate": 0.318182,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 3,
+          "enemy_kills": 31,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6102,
+          "scenario": "bears",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.119187,
+          "episode_return": 2.62211,
+          "tension_arc_score": 0.559943,
+          "respite_fairness": 0.5,
+          "motif_entropy": 0.525317,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 26,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6103,
+          "scenario": "mechanical",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.182477,
+          "episode_return": 4.01448,
+          "tension_arc_score": 0.635437,
+          "respite_fairness": 0.517045,
+          "motif_entropy": 0.525317,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 27,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6104,
+          "scenario": "wolf",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.116442,
+          "episode_return": 2.56174,
+          "tension_arc_score": 0.560185,
+          "respite_fairness": 0.511364,
+          "motif_entropy": 0.525317,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 35,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6105,
+          "scenario": "stone",
+          "hero_strategy": "deathball",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.396451,
+          "episode_return": 8.72193,
+          "tension_arc_score": 0.813956,
+          "respite_fairness": 0.535227,
+          "motif_entropy": 0.839589,
+          "close_call_rate": 0.227273,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 1,
+          "enemy_kills": 56,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6106,
+          "scenario": "trolls",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.381889,
+          "episode_return": 8.40155,
+          "tension_arc_score": 0.724851,
+          "respite_fairness": 0.547727,
+          "motif_entropy": 0.785153,
+          "close_call_rate": 0.5,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 20,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6107,
+          "scenario": "forest",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.334457,
+          "episode_return": 7.35806,
+          "tension_arc_score": 0.712353,
+          "respite_fairness": 0.529545,
+          "motif_entropy": 0.808395,
+          "close_call_rate": 0.272727,
+          "unfair_wipe_rate": 1.0,
+          "hero_deaths": 3,
+          "enemy_kills": 32,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6108,
+          "scenario": "bears",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.34325,
+          "episode_return": 7.55151,
+          "tension_arc_score": 0.78761,
+          "respite_fairness": 0.511364,
+          "motif_entropy": 0.735638,
+          "close_call_rate": 0.136364,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 24,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6109,
+          "scenario": "mechanical",
+          "hero_strategy": "deathball",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.363462,
+          "episode_return": 7.99616,
+          "tension_arc_score": 0.791095,
+          "respite_fairness": 0.5375,
+          "motif_entropy": 0.785153,
+          "close_call_rate": 0.227273,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 32,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6110,
+          "scenario": "wolf",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.306206,
+          "episode_return": 6.73652,
+          "tension_arc_score": 0.781634,
+          "respite_fairness": 0.534091,
+          "motif_entropy": 0.612713,
+          "close_call_rate": 0.045455,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 24,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6111,
+          "scenario": "stone",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.423207,
+          "episode_return": 9.31056,
+          "tension_arc_score": 0.789108,
+          "respite_fairness": 0.538636,
+          "motif_entropy": 0.839589,
+          "close_call_rate": 0.590909,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 1,
+          "enemy_kills": 42,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6112,
+          "scenario": "trolls",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.252267,
+          "episode_return": 5.54987,
+          "tension_arc_score": 0.717177,
+          "respite_fairness": 0.511364,
+          "motif_entropy": 0.612713,
+          "close_call_rate": 0.045455,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 30,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6113,
+          "scenario": "forest",
+          "hero_strategy": "deathball",
+          "outcome": "wipe",
+          "steps": 22,
+          "drama_score": 0.284797,
+          "episode_return": 6.26553,
+          "tension_arc_score": 0.627379,
+          "respite_fairness": 0.556818,
+          "motif_entropy": 0.808395,
+          "close_call_rate": 0.409091,
+          "unfair_wipe_rate": 1.0,
+          "hero_deaths": 4,
+          "enemy_kills": 28,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6114,
+          "scenario": "bears",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.184326,
+          "episode_return": 4.05517,
+          "tension_arc_score": 0.618623,
+          "respite_fairness": 0.505682,
+          "motif_entropy": 0.644729,
+          "close_call_rate": 0.181818,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 25,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6115,
+          "scenario": "mechanical",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.196255,
+          "episode_return": 4.31762,
+          "tension_arc_score": 0.644156,
+          "respite_fairness": 0.511364,
+          "motif_entropy": 0.580805,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 26,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        }
+      ]
+    },
+    "trained_director_lua": {
+      "num_episodes": 16,
+      "cap_violations": 0,
+      "runtime_errors": 0,
+      "illegal_action_fallbacks": 0,
+      "policy_load_count_max": 1,
+      "drama_score": {
+        "mean": 0.285301,
+        "se": 0.025167,
+        "std": 0.100667,
+        "min": 0.116442,
+        "max": 0.423207,
+        "n": 16
+      },
+      "episode_return": {
+        "mean": 6.276618,
+        "se": 0.553671,
+        "std": 2.214683,
+        "min": 2.56174,
+        "max": 9.31056,
+        "n": 16
+      },
+      "tension_arc_score": {
+        "mean": 0.704967,
+        "se": 0.022123,
+        "std": 0.088494,
+        "min": 0.559943,
+        "max": 0.821862,
+        "n": 16
+      },
+      "raw_tension_arc": {
+        "mean": 0.409934,
+        "se": 0.044247,
+        "std": 0.176987,
+        "min": 0.119887,
+        "max": 0.643725,
+        "n": 16
+      },
+      "respite_fairness": {
+        "mean": 0.519176,
+        "se": 0.005581,
+        "std": 0.022325,
+        "min": 0.478409,
+        "max": 0.556818,
+        "n": 16
+      },
+      "raw_respite_fairness": {
+        "mean": 0.038352,
+        "se": 0.011163,
+        "std": 0.044651,
+        "min": -0.043182,
+        "max": 0.113636,
+        "n": 16
+      },
+      "motif_variety_score": {
+        "mean": 0.711886,
+        "se": 0.013119,
+        "std": 0.052478,
+        "min": 0.637262,
+        "max": 0.798439,
+        "n": 16
+      },
+      "motif_entropy": {
+        "mean": 0.706497,
+        "se": 0.031588,
+        "std": 0.12635,
+        "min": 0.525317,
+        "max": 0.839589,
+        "n": 16
+      },
+      "close_call_rate": {
+        "mean": 0.213068,
+        "se": 0.049222,
+        "std": 0.196889,
+        "min": 0.0,
+        "max": 0.590909,
+        "n": 16
+      },
+      "unfair_wipe_rate": {
+        "mean": 0.125,
+        "se": 0.085391,
+        "std": 0.341565,
+        "min": 0.0,
+        "max": 1.0,
+        "n": 16
+      },
+      "hero_deaths": {
+        "mean": 0.75,
+        "se": 0.33541,
+        "std": 1.341641,
+        "min": 0.0,
+        "max": 4.0,
+        "n": 16
+      },
+      "enemy_kills": {
+        "mean": 30.6875,
+        "se": 2.138377,
+        "std": 8.553508,
+        "min": 20.0,
+        "max": 56.0,
+        "n": 16
+      },
+      "intensity_mean": {
+        "mean": 0.353802,
+        "se": 0.046154,
+        "std": 0.184618,
+        "min": 0.167485,
+        "max": 0.70102,
+        "n": 16
+      },
+      "intensity_min": {
+        "mean": 0.061108,
+        "se": 0.010671,
+        "std": 0.042685,
+        "min": 0.0,
+        "max": 0.100248,
+        "n": 16
+      },
+      "intensity_max": {
+        "mean": 0.574338,
+        "se": 0.063355,
+        "std": 0.253418,
+        "min": 0.268765,
+        "max": 0.971173,
+        "n": 16
+      },
+      "state_transitions": {
+        "mean": 19.3125,
+        "se": 0.497651,
+        "std": 1.990603,
+        "min": 16.0,
+        "max": 22.0,
+        "n": 16
+      },
+      "motif_switches": {
+        "mean": 22.0,
+        "se": 0.0,
+        "std": 0.0,
+        "min": 22.0,
+        "max": 22.0,
+        "n": 16
+      },
+      "respite_paused_requests": {
+        "mean": 0.0,
+        "se": 0.0,
+        "std": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "n": 16
+      },
+      "total_steps": 352,
+      "action_distribution": {
+        "BUILD_PRESSURE": {
+          "count": 131,
+          "frac": 0.372159
+        },
+        "ESCALATE_CREST": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "COOP_SYNERGY": {
+          "count": 63,
+          "frac": 0.178977
+        },
+        "BREATHER_RESPITE": {
+          "count": 36,
+          "frac": 0.102273
+        },
+        "TRIUMPH_SURGE": {
+          "count": 122,
+          "frac": 0.346591
+        },
+        "DEFER_BASELINE": {
+          "count": 0,
+          "frac": 0.0
+        }
+      },
+      "state_distribution": {
+        "OPEN": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "RISE": {
+          "count": 194,
+          "frac": 0.551136
+        },
+        "CREST": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "DRAIN": {
+          "count": 122,
+          "frac": 0.346591
+        },
+        "SPACE": {
+          "count": 36,
+          "frac": 0.102273
+        },
+        "OTHER": {
+          "count": 0,
+          "frac": 0.0
+        }
+      },
+      "motif_distribution": {
+        "pressure": {
+          "count": 131,
+          "frac": 0.372159
+        },
+        "crisis": {
+          "count": 0,
+          "frac": 0.0
+        },
+        "cooperation": {
+          "count": 63,
+          "frac": 0.178977
+        },
+        "triumph": {
+          "count": 122,
+          "frac": 0.346591
+        },
+        "respite": {
+          "count": 36,
+          "frac": 0.102273
+        }
+      },
+      "conditional_respite": {
+        "when_low_hp_or_overloaded": {
+          "steps": 66,
+          "respite_steps": 22,
+          "rate": 0.333333
+        },
+        "when_high_hp_healthy": {
+          "steps": 190,
+          "respite_steps": 1,
+          "rate": 0.005263
+        }
+      },
+      "per_episode": [
+        {
+          "seed": 6100,
+          "scenario": "trolls",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.399613,
+          "episode_return": 8.79149,
+          "tension_arc_score": 0.821862,
+          "respite_fairness": 0.480682,
+          "motif_entropy": 0.839589,
+          "close_call_rate": 0.454545,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 33,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6101,
+          "scenario": "forest",
+          "hero_strategy": "deathball",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.280527,
+          "episode_return": 6.17159,
+          "tension_arc_score": 0.694104,
+          "respite_fairness": 0.478409,
+          "motif_entropy": 0.835543,
+          "close_call_rate": 0.318182,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 3,
+          "enemy_kills": 31,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6102,
+          "scenario": "bears",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.119187,
+          "episode_return": 2.62211,
+          "tension_arc_score": 0.559943,
+          "respite_fairness": 0.5,
+          "motif_entropy": 0.525317,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 26,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6103,
+          "scenario": "mechanical",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.182477,
+          "episode_return": 4.01448,
+          "tension_arc_score": 0.635437,
+          "respite_fairness": 0.517045,
+          "motif_entropy": 0.525317,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 27,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6104,
+          "scenario": "wolf",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.116442,
+          "episode_return": 2.56174,
+          "tension_arc_score": 0.560185,
+          "respite_fairness": 0.511364,
+          "motif_entropy": 0.525317,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 35,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6105,
+          "scenario": "stone",
+          "hero_strategy": "deathball",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.396451,
+          "episode_return": 8.72193,
+          "tension_arc_score": 0.813956,
+          "respite_fairness": 0.535227,
+          "motif_entropy": 0.839589,
+          "close_call_rate": 0.227273,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 1,
+          "enemy_kills": 56,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6106,
+          "scenario": "trolls",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.381889,
+          "episode_return": 8.40155,
+          "tension_arc_score": 0.724851,
+          "respite_fairness": 0.547727,
+          "motif_entropy": 0.785153,
+          "close_call_rate": 0.5,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 20,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6107,
+          "scenario": "forest",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.334457,
+          "episode_return": 7.35806,
+          "tension_arc_score": 0.712353,
+          "respite_fairness": 0.529545,
+          "motif_entropy": 0.808395,
+          "close_call_rate": 0.272727,
+          "unfair_wipe_rate": 1.0,
+          "hero_deaths": 3,
+          "enemy_kills": 32,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6108,
+          "scenario": "bears",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.34325,
+          "episode_return": 7.55151,
+          "tension_arc_score": 0.78761,
+          "respite_fairness": 0.511364,
+          "motif_entropy": 0.735638,
+          "close_call_rate": 0.136364,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 24,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6109,
+          "scenario": "mechanical",
+          "hero_strategy": "deathball",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.363462,
+          "episode_return": 7.99616,
+          "tension_arc_score": 0.791095,
+          "respite_fairness": 0.5375,
+          "motif_entropy": 0.785153,
+          "close_call_rate": 0.227273,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 32,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6110,
+          "scenario": "wolf",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.306206,
+          "episode_return": 6.73652,
+          "tension_arc_score": 0.781634,
+          "respite_fairness": 0.534091,
+          "motif_entropy": 0.612713,
+          "close_call_rate": 0.045455,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 24,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6111,
+          "scenario": "stone",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.423207,
+          "episode_return": 9.31056,
+          "tension_arc_score": 0.789108,
+          "respite_fairness": 0.538636,
+          "motif_entropy": 0.839589,
+          "close_call_rate": 0.590909,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 1,
+          "enemy_kills": 42,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6112,
+          "scenario": "trolls",
+          "hero_strategy": "balanced",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.252267,
+          "episode_return": 5.54987,
+          "tension_arc_score": 0.717177,
+          "respite_fairness": 0.511364,
+          "motif_entropy": 0.612713,
+          "close_call_rate": 0.045455,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 30,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6113,
+          "scenario": "forest",
+          "hero_strategy": "deathball",
+          "outcome": "wipe",
+          "steps": 22,
+          "drama_score": 0.284797,
+          "episode_return": 6.26553,
+          "tension_arc_score": 0.627379,
+          "respite_fairness": 0.556818,
+          "motif_entropy": 0.808395,
+          "close_call_rate": 0.409091,
+          "unfair_wipe_rate": 1.0,
+          "hero_deaths": 4,
+          "enemy_kills": 28,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6114,
+          "scenario": "bears",
+          "hero_strategy": "kiting_split",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.184326,
+          "episode_return": 4.05517,
+          "tension_arc_score": 0.618623,
+          "respite_fairness": 0.505682,
+          "motif_entropy": 0.644729,
+          "close_call_rate": 0.181818,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 25,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        },
+        {
+          "seed": 6115,
+          "scenario": "mechanical",
+          "hero_strategy": "aggressive_focus",
+          "outcome": "horizon",
+          "steps": 22,
+          "drama_score": 0.196255,
+          "episode_return": 4.31762,
+          "tension_arc_score": 0.644156,
+          "respite_fairness": 0.511364,
+          "motif_entropy": 0.580805,
+          "close_call_rate": 0.0,
+          "unfair_wipe_rate": 0.0,
+          "hero_deaths": 0,
+          "enemy_kills": 26,
+          "runtime_errors": 0,
+          "cap_violations": 0
+        }
+      ]
+    },
+    "paired_delta_lua_vs_baseline": {
+      "drama_score": {
+        "mean": 0.28386,
+        "se": 0.011971,
+        "n": 16
+      },
+      "episode_return": {
+        "mean": 6.239624,
+        "se": 0.260665,
+        "n": 16
+      },
+      "tension_arc_score": {
+        "mean": 0.022581,
+        "se": 0.010988,
+        "n": 16
+      },
+      "respite_fairness": {
+        "mean": 0.044787,
+        "se": 0.014586,
+        "n": 16
+      },
+      "motif_entropy": {
+        "mean": 0.131749,
+        "se": 0.03239,
+        "n": 16
+      },
+      "close_call_rate": {
+        "mean": 0.019034,
+        "se": 0.026323,
+        "n": 16
+      },
+      "unfair_wipe_rate": {
+        "mean": 0.0,
+        "se": 0.091287,
+        "n": 16
+      },
+      "hero_deaths": {
+        "mean": -0.0625,
+        "se": 0.170018,
+        "n": 16
+      },
+      "enemy_kills": {
+        "mean": 0.5625,
+        "se": 0.763592,
+        "n": 16
+      }
+    },
+    "paired_delta_py_vs_baseline": {
+      "drama_score": {
+        "mean": 0.28386,
+        "se": 0.011971,
+        "n": 16
+      },
+      "episode_return": {
+        "mean": 6.239624,
+        "se": 0.260665,
+        "n": 16
+      },
+      "tension_arc_score": {
+        "mean": 0.022581,
+        "se": 0.010988,
+        "n": 16
+      },
+      "respite_fairness": {
+        "mean": 0.044787,
+        "se": 0.014586,
+        "n": 16
+      },
+      "motif_entropy": {
+        "mean": 0.131749,
+        "se": 0.03239,
+        "n": 16
+      },
+      "close_call_rate": {
+        "mean": 0.019034,
+        "se": 0.026323,
+        "n": 16
+      },
+      "unfair_wipe_rate": {
+        "mean": 0.0,
+        "se": 0.091287,
+        "n": 16
+      },
+      "hero_deaths": {
+        "mean": -0.0625,
+        "se": 0.170018,
+        "n": 16
+      },
+      "enemy_kills": {
+        "mean": 0.5625,
+        "se": 0.763592,
+        "n": 16
+      }
+    }
+  }
+}

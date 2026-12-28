@@ -1320,6 +1320,70 @@ class TestWinterCoopSimLab(unittest.TestCase):
         self.assertIn("duels", stages, f"Full campaign missing Act II duels: {stages}")
         self.assertIn("mirror_copies", stages, f"Full campaign missing Act III mirror_copies: {stages}")
 
+    def test_stage6a_specialized_ai_exports_and_reports(self) -> None:
+        """Stage 6A black-box QA: AI Director PPO, MirrorCopies Imitation, and GreevilAI MARL exports & reports."""
+        luajit_exe = str(discover_luajit_exe())
+        forbidden_tokens = ("ffi", "io.open", "os.execute", "require(", "loadfile(", "dofile(")
+
+        # 1. Verify all 3 pure-Lua exported policies exist, have zero forbidden deps, and execute in LuaJIT
+        specs = [
+            ("exported_director_policy.lua", 24, 6, True),
+            ("exported_mirror_policy.lua", 32, 8, True),
+            ("exported_greevil_policy.lua", 20, 5, False),
+        ]
+        for fname, obs_dim, act_dim, has_mask in specs:
+            p = SIM_LUA_DIR / fname
+            self.assertTrue(p.is_file(), f"Missing exported Stage 6A policy: {p}")
+            code_lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if not ln.lstrip().startswith("--")]
+            code_body = "\n".join(code_lines)
+            for tok in forbidden_tokens:
+                self.assertNotIn(tok, code_body, f"{fname} contains forbidden dependency token {tok!r}")
+            mask_arg = ", {" + ",".join(["1"] * act_dim) + "}" if has_mask else ""
+            lua_check = (
+                "package.path='simulation/lua/?.lua;'..package.path;"
+                f"local M=require('{fname[:-4]}');"
+                f"local obs={{}}; for i=1,{obs_dim} do obs[i]=(i%3-1)*0.25 end;"
+                f"local a,logits=M.act(obs{mask_arg});"
+                f"assert(type(a)=='number' and a>=0 and a<{act_dim}, 'bad action '..tostring(a));"
+                "print('POLICY_OK '..tostring(a))"
+            )
+            proc = _run_subprocess([luajit_exe, "-e", lua_check], cwd=WORKTREE_ROOT, timeout=20.0)
+            self.assertEqual(proc.returncode, 0, f"{fname} LuaJIT check failed:\n{proc.stderr}\n{proc.stdout}")
+            self.assertIn("POLICY_OK", proc.stdout)
+
+        # 2. Verify all 3 Stage 6A evaluation reports are strictly finite, passed export parity, and logged 0 runtime errors
+        dir_rep = _load_strict_json(ARTIFACTS_DIR / "director_training_metrics.json")
+        _assert_all_numbers_finite(self, dir_rep, "director_training_metrics")
+        self.assertIs(dir_rep.get("export_parity", {}).get("passed"), True)
+        self.assertLess(float(dir_rep["export_parity"]["max_abs_diff"]), 1e-5)
+        dir_unseen = dir_rep.get("unseen_test_eval") or {}
+        self.assertEqual(int((dir_unseen.get("trained_director_lua") or {}).get("runtime_errors", -1)), 0)
+        self.assertEqual(int((dir_unseen.get("trained_director_lua") or {}).get("cap_violations", -1)), 0)
+        self.assertGreater(
+            float(((dir_unseen.get("paired_delta_lua_vs_baseline") or {}).get("drama_score") or {}).get("mean", 0.0)),
+            0.05,
+            "Trained AI Director must improve dramaturgy score over baseline on unseen seeds",
+        )
+
+        mir_rep = _load_strict_json(ARTIFACTS_DIR / "mirror_imitation_report.json")
+        _assert_all_numbers_finite(self, mir_rep, "mirror_imitation_report")
+        self.assertIs(mir_rep.get("export_parity", {}).get("passed"), True)
+        self.assertLess(float(mir_rep["export_parity"]["max_abs_diff"]), 1e-5)
+        unseen_m = mir_rep.get("unseen_evaluation") or {}
+        for suite_key in ("real_hero_bots", "synthetic_4style"):
+            sb = unseen_m.get(suite_key) or {}
+            self.assertEqual(int((sb.get("lua_policy") or {}).get("runtime_errors", -1)), 0)
+            tvd_delta = float(((sb.get("paired_delta_trained_minus_baseline") or {}).get("action_tvd_delta_mean", 1.0)))
+            self.assertLess(tvd_delta, 0.0, f"MirrorCopies Imitation must lower action TVD on {suite_key}: {tvd_delta}")
+
+        grv_rep = _load_strict_json(ARTIFACTS_DIR / "greevil_training_metrics.json")
+        _assert_all_numbers_finite(self, grv_rep, "greevil_training_metrics")
+        self.assertIs(grv_rep.get("export_parity", {}).get("passed"), True)
+        self.assertLess(float(grv_rep["export_parity"]["max_abs_diff"]), 1e-5)
+        grv_lua = (grv_rep.get("test_evaluation") or {}).get("trained_greevil_lua") or {}
+        self.assertEqual(int(grv_lua.get("total_runtime_errors", -1)), 0)
+        self.assertEqual(int(grv_lua.get("total_invariant_violations", -1)), 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -12,7 +12,7 @@
 - **Main Game Files Modified:** **NONE** (`files-mentioned-by-the-user-dota/`, `tools/`, `handoff/`, `main`, `dev/r7-trunk`, `dev/r7-pkg8-l3fixes` are 100% untouched).
 - **4-Tier Verification Status:**
   - `L1_STATIC`: **PASS** (`0 FAIL / 1 pre-existing WARN / 12 PASS` — main addon untouched)
-  - `L2_MOCK_LUA`: **PASS** (`96/96` main suite + **12/12** `test_sim_lab.py` strict black-box QA suite)
+  - `L2_MOCK_LUA`: **PASS** (`96/96` main suite + **13/13** `test_sim_lab.py` strict black-box QA suite)
   - `L3_ENGINE_TECH`: **NOT RUN** (by design; no Source 2 / Codex / Steam / Dota 2 launch)
   - `L4_AUTHOR_PLAYTEST`: **NOT RUN** (owner playtest only after future approved integration)
 
@@ -56,12 +56,25 @@
 - **Updated Interactive Lab & Portable Viewer:** `lab_server.py` & `viewer/index.html` now expose all 9 encounters, all 8 bosses, and Full Act I–III Campaign mode; `simulation/dist/winter_coop_viewer_portable.zip` (`1.28 MB`) bundles all 4 unsubsampled Stage 1–4 traces + Stage 5 full Act I–III campaign trace.
 - **Confirmed Main-Game Finding 1 Recurrences:** Logged `stone` (seed 33) and `bears` (seed 22) alongside `forest` (seed 42) in `simulation/docs/CONFIRMED_GAME_FINDINGS.md`.
 
+### Stage 6A — Multi-System AI Training (`AI Director` PPO, `MirrorCopies` Imitation Learning, `GreevilAI` MARL)
+- **Track 6A-1 (`AI Director` Dramaturgy & Pacing PPO):** `director_policy_bridge.lua`, `director_rl_worker.lua`, `train_director_ppo.py` -> zero-dependency `exported_director_policy.lua` (`max_abs_diff=5.01e-6`, `200/200` argmax, **`py_vs_lua_max_drama_diff=0.000000`**).
+  - Strictly disjoint unseen test (`6100..6115`, 16 paired episodes, `0` errors, `0` cap violations): `drama_score = +0.2853 ± 0.0252` vs baseline `+0.0014 ± 0.0271` (**`Δ = +0.2839 ± 0.0120`**, `16/16` improved), `tension_arc +0.0226`, `respite_fairness +0.0448`, `motif_entropy +0.1317`, `close_call +0.0190`, `hero_deaths 0.75 vs 0.81`. Closed-loop respite fires **2.4× more** when heroes are low-HP/overloaded (`33.3%` vs `13.8%`) and **10.4× less** when healthy (`0.5%` vs `5.5%`).
+- **Track 6A-2 (`MirrorCopies` Style-Conditioned Imitation Learning on `PlayerProfiler`):** `mirror_policy_bridge.lua`, `mirror_demo_collector.lua`, `train_mirror_imitation.py` -> zero-dependency `exported_mirror_policy.lua` (`max_abs_diff=9.54e-7`, `200/200` argmax). Trained `MirrorBCNet (32->64->64->8)` with `masked_CE + 0.35*KL` on `17,927` real multi-style hero demonstrations across all 7 heroes.
+  - Strictly disjoint unseen test (`6200..6215`, 16 seeds, `0` errors):
+    - `real_hero_bots`: `action_tvd = 0.2219 ± 0.0153` vs baseline `0.3102 ± 0.0206` (**`Δ = -0.0883 ± 0.0158`, `5.6 SE` better**), `cosine_sim = 0.9355` vs `0.8806` (**`+0.0549 ± 0.0115`**).
+    - `synthetic_4style` (4 personalities on same hero): `action_tvd = 0.4774 ± 0.0145` vs `0.5521` (**`Δ = -0.0747 ± 0.0127`, `5.9 SE` better**), `cosine_sim = 0.7949` vs `0.6843` (**`+0.1106 ± 0.0145`, `7.6 SE` better**), preserving high personality separation (`style_distinguishability_tvd = 0.7624`).
+- **Track 6A-3 (`GreevilAI` Evacuation Pack Coordination CTDE MAPPO):** `greevil_policy_bridge.lua`, `greevil_rl_worker.lua`, `train_greevil_mappo.py` -> zero-dependency `exported_greevil_policy.lua` (`max_abs_diff=1.95e-7`, `200/200` argmax, **exact `0.0 ± 0.0` Python-vs-Lua parity** across 16 unseen episodes, `0` invariant violations, `0` errors).
+  - Unseen test (`6400..6415`, 16 episodes across all 3 safe rooms): beats baseline on `latches_per_ep` (`44.56 ± 1.57` vs `42.94 ± 1.31`), `intercept_alignment` (`0.341` vs `0.304`), and `avg_escape_delay_s` (`21.16s` vs `20.62s`), while trailing on `pack_angular_spread` (`0.419` vs `0.577`) due to symmetric shared-actor flank selection (logged honestly for Stage 6B unit-parity symmetry fix).
+
 ---
 
 ## 3. Artifact & Model Registry
 
 | Artifact | Purpose / Generation |
 | :--- | :--- |
+| `simulation/lua/exported_director_policy.lua` / `artifacts/director_training_metrics.json` | Stage 6A `AI Director` Dramaturgy & Pacing PPO (`24->64->64->6`, unseen `Δdrama=+0.2839`, `0` errors) |
+| `simulation/lua/exported_mirror_policy.lua` / `artifacts/mirror_imitation_report.json` | Stage 6A `MirrorCopies` Style-Conditioned Imitation Learning (`32->64->64->8`, unseen `ΔTVD=-0.0883`, `0` errors) |
+| `simulation/lua/exported_greevil_policy.lua` / `artifacts/greevil_training_metrics.json` | Stage 6A `GreevilAI` Evacuation Pack CTDE MAPPO (`20->48->48->5`, exact `py==lua`, `0` invariant violations) |
 | `simulation/artifacts/demo_stage5_full_campaign.json` | Stage 5 Full 14-Stage Act I–III Release Campaign Victory trace (trained Lua heroes + Gen-2 HordeAI, Economy/Snowflakes/NPCs/Duels/Mirrors) |
 | `simulation/artifacts/generations/horde_gen1_dr.pt` / `exported_horde_gen1.lua` | Gen-1 `HordeAI` CTDE MAPPO v1-DR (`seed=202`, `28->64->64->9`) |
 | `simulation/artifacts/generations/heroes_gen1_mappo.pt` / `exported_heroes_gen1.lua` | Gen-1 Allied Heroes CTDE MAPPO + `GiftDraftNet` (`44->64->64->10` masked + `12->32->1`) |
