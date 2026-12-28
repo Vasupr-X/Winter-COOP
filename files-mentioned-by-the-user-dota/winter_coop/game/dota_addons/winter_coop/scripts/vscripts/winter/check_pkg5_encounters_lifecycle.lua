@@ -739,11 +739,28 @@ function M.run()
   assert(precached.particle["particles/neutral_fx/pine_cone_seed_shot.vpcf"])
   assert(Forest.spawnMushroomCloud == nil, "Dec 28 §2.9 [И]: excluded mushroom death cloud must be removed")
 
-  -- Pinecone uses verified linear pine_cone_seed_shot.vpcf and cleans up cleanly
+  -- Pinecone shows windup telegraph before launching verified linear pine_cone_seed_shot.vpcf, and cleans up cleanly
   local pine = makeUnit("npc_winter_pinecone", 3, makeVec(0, 0, 128), { wc = "pinecone" })
   local heroF = makeUnit("npc_dota_hero_test", 2, makeVec(250, 0, 128), { isHero = true })
   assert(Forest.castPineconeBounce(pine, heroF, false))
-  assert(#findParticlesByPath("particles/neutral_fx/pine_cone_seed_shot.vpcf") >= 1)
+  assert(#findParticlesByPath(Forest.cfg.assets.particles.telegraph) >= 1, "Pinecone must display windup telegraph FX")
+  assert(#findParticlesByPath("particles/neutral_fx/pine_cone_seed_shot.vpcf") == 0, "Pinecone projectile must wait until windup completes")
+  advanceTime((Forest.cfg.pinecone.windup or 0.55) + 0.05)
+  assert(#findParticlesByPath("particles/neutral_fx/pine_cone_seed_shot.vpcf") >= 1, "Pinecone must launch linear projectile after windup")
+
+  -- Dead pinecone during windup cancels telegraph cleanly with 0 leaked FX, 0 double-destroys, and NO projectile
+  Forest.clearAll()
+  advanceTime(0.5)
+  assertZeroDoubleAndZeroLeaks("forest_post_launch")
+  resetLogs()
+  local pineDead = makeUnit("npc_winter_pinecone", 3, makeVec(0, 0, 128), { wc = "pinecone" })
+  assert(Forest.castPineconeBounce(pineDead, heroF, true))
+  assert(#findParticlesByPath(Forest.cfg.assets.particles.telegraph) == 1)
+  pineDead._alive = false
+  Forest.onUnitDied(pineDead)
+  advanceTime((Forest.cfg.pinecone.windup or 0.55) + 0.5)
+  assert(#findParticlesByPath("particles/neutral_fx/pine_cone_seed_shot.vpcf") == 0, "Dead pinecone during windup must NOT launch projectile")
+  assertZeroDoubleAndZeroLeaks("forest_windup_cancel_death")
 
   -- Dead mushroom spawns NO cloud and emits NO Hero_Pudge.Rot world sound
   local deadMush = makeUnit("npc_winter_mushroom", 3, makeVec(100, 100, 128), { wc = "mushroom", hp = 0 })

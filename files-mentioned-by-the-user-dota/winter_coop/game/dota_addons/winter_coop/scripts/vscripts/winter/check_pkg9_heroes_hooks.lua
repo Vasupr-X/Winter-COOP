@@ -462,7 +462,10 @@ local function runSuite()
   }
   package.loaded["winter.pack"] = { init = noop, attack = noop, landed = noop, tick = noop }
   package.loaded["winter.io_r7"] = {}
-  package.loaded["winter.boss_immunity"] = { filterModifierGained = function() return true end }
+  package.loaded["winter.boss_immunity"] = {
+   filterModifierGained = function() return true end,
+   isBoss = function() return false end,
+  }
 
   -- Stub only unrelated roster sub-packs, keep REAL roster.block, roster.onTrackingProjectile, and earth_spirit.intercept!
   package.loaded["winter.lab"] = { init = noop }
@@ -635,29 +638,46 @@ local function runSuite()
   assert(ally._hp > hpBefore and ally._mana > manaBefore, "Puck G2 dome must restore HP and mana on block")
   Roster.domes = {}
 
-  -- Earth Spirit G3 Polarity intercepts projectile via trace.lua -> roster.intercept!
-  -- Verify directly through real earth_spirit.lua magnet table (via G3 skill or exposed R.intercept check)
-  local origIntercept = Roster.intercept
-  local interceptCalls = 0
-  Roster.intercept = function(k)
-   interceptCalls = interceptCalls + 1
-   return k and k.move_speed == 777
+  -- Earth Spirit G3 Polarity intercepts ranged enemy projectile end-to-end via REAL earth_spirit.lua!
+  if not Roster.modules.earth_spirit then
+   require("winter.earth_spirit")(Roster)
   end
+  foe._ranged = true
+  local esBaseGrip = esHero:AddAbility("earth_spirit_geomagnetic_grip", { caster = esHero, level = 4 })
+  esHero._mods.modifier_winter_gifts = { kind = "earth_spirit", h = esHero, on = { 1, 1, 1, 1 }, IsNull = function() return false end }
+  local gripCast = setmetatable({
+   GetCaster = function() return esHero end,
+   GetCursorTarget = function() return esHero end,
+   GetCursorPosition = function() return esHero:GetAbsOrigin() end,
+   IsNull = function() return false end,
+  }, { __index = _G.wc_gripstone })
+  gripCast:OnSpellStart()
+  assert(Roster.modules.earth_spirit.getMagnetState(esHero) ~= nil,
+   "Real wc_gripstone cast on esHero must register an active push magnet")
+  local fxBefore = createdFx
   assert(dispatchProj({
    entindex_source_const = foe:entindex(),
-   entindex_target_const = ally:entindex(),
+   entindex_target_const = esHero:entindex(),
    is_attack = 1,
    move_speed = 777,
-  }) == false and interceptCalls == 1, "TrackingProjectileFilter must dispatch Earth Spirit G3 R.intercept exactly once")
-  -- Also test roster.onTrackingProjectile(k) unified helper
-  interceptCalls = 0
+  }) == false, "TrackingProjectileFilter must block enemy projectile via REAL earth_spirit.intercept")
+  assert(createdFx > fxBefore, "Real earth_spirit.intercept must spawn replacement redirected projectile VFX")
+  -- Also test roster.onTrackingProjectile(k) unified helper directly with real earth_spirit.intercept
+  local fxBefore2 = createdFx
   assert(Roster.onTrackingProjectile({
    entindex_source_const = foe:entindex(),
-   entindex_target_const = ally:entindex(),
+   entindex_target_const = esHero:entindex(),
    is_attack = 1,
    move_speed = 777,
-  }) == false and interceptCalls == 1, "roster.onTrackingProjectile must dispatch R.intercept once")
-  Roster.intercept = origIntercept
+  }) == false and createdFx > fxBefore2, "roster.onTrackingProjectile must dispatch REAL earth_spirit.intercept")
+  -- Projectile toward unmagnetized ally must NOT be intercepted
+  local unmagAlly = makeUnit("npc_dota_hero_lina", makeVec(900, 900, 0), { team = 2, pid = 6, isRealHero = true })
+  assert(Roster.onTrackingProjectile({
+   entindex_source_const = foe:entindex(),
+   entindex_target_const = unmagAlly:entindex(),
+   is_attack = 1,
+   move_speed = 777,
+  }) == true, "Unmagnetized far ally projectile must pass through untouched")
 
   -- (k) SetModifierGainedFilter must NOT redundantly attach modifier_wc_frost_arrow_slow_bonus
   assert(#modFilters == 1, "Expected SetModifierGainedFilter registered")
@@ -704,6 +724,68 @@ local function runSuite()
   sm:OnIntervalThink()
   assert(#healed == 1 and math.abs(healed[1] - 0.03) < 1e-6,
    "Silencer OnIntervalThink must pass real elapsed dt=0.03 to healCurseAlly (got " .. tostring(healed[1]) .. ")")
+  -- Duplicate same-timestamp tick must yield thinkDt=0 (no double-tick burst)
+  sm:OnIntervalThink()
+  assert(#healed == 2 and healed[2] == 0,
+   "Same-timestamp OnIntervalThink must pass thinkDt=0 (got " .. tostring(healed[2]) .. ")")
+
+  -- Slow-walking Silencer (150 MS = 4.5u per 0.03s tick) over 315u must accumulate and extend Silent Army!
+  sil.IsCurrentlyHorizontalMotionControlled = function() return false end
+  sil:SetAbsOrigin(makeVec(0, 0, 0))
+  local muteRem = 4.0
+  local muteMod = {
+   GetRemainingTime = function() return muteRem end,
+   SetDuration = function(_, d) muteRem = d end,
+  }
+  local mutedFoe = makeUnit("npc_winter_wolf", makeVec(100, 0, 0), { team = 3, winterFoe = true })
+  mutedFoe._mods.modifier_winter_mute = muteMod
+  local origFoes = Roster.foes
+  Roster.foes = function(_, _, _, fn) fn(mutedFoe) end
+  local smWalk = setmetatable({
+   kind = "silencer", h = sil, on = { 0, 0, 0, 1 },
+   _thinkInterval = 0.03, _lastThinkAt = now,
+   global = now + 5.0, globalMoveDist = 0, globalExtUsed = 0,
+   globalLastPos = makeVec(0, 0, 0),
+   buff = {}, temp = {}, words = {},
+   has = modifier_winter_gifts.has,
+   record = function() end,
+  }, { __index = modifier_winter_gifts })
+  local baseGlobal = smWalk.global
+  for step = 1, 70 do
+   now = now + 0.03
+   sil:SetAbsOrigin(makeVec(step * 4.5, 0, 0))
+   smWalk:OnIntervalThink()
+  end
+  assert(math.abs(smWalk.globalExtUsed - 0.25) < 1e-6,
+   "Slow-walking Silencer (150 MS = 4.5u/tick over 315u) must extend Silent Army by 0.25s, got " .. tostring(smWalk.globalExtUsed))
+  assert(math.abs((smWalk.global - baseGlobal) - 0.25) < 1e-6,
+   "Silencer self.global must increase by 0.25s")
+  assert(math.abs(muteRem - 4.25) < 1e-6,
+   "modifier_winter_mute remaining duration must extend from 4.0s to 4.25s, got " .. tostring(muteRem))
+  Roster.foes = origFoes
+
+  -- Verify curseDpsBonus FIND_UNITS_EVERYWHERE scan is throttled by 0.2s accumulator
+  local cursedFoe = makeUnit("npc_winter_wolf", makeVec(100, 0, 0), { team = 3, winterFoe = true, hp = 1000, maxHp = 1000 })
+  cursedFoe._mods.modifier_silencer_curse_of_the_silent = { GetCaster = function() return sil end }
+  sfValues = { silencer_1 = 50 }
+  local foeScans = 0
+  Roster.foes = function(_, _, _, fn) foeScans = foeScans + 1; fn(cursedFoe) end
+  local smCurse = setmetatable({
+   kind = "silencer", h = sil, on = { 0, 0, 0, 0 },
+   _thinkInterval = 0.03, _lastThinkAt = now,
+   buff = {}, temp = {}, words = {},
+   has = modifier_winter_gifts.has,
+   record = function() end,
+  }, { __index = modifier_winter_gifts })
+  for _ = 1, 7 do
+   now = now + 0.03
+   smCurse:OnIntervalThink()
+  end
+  assert(foeScans == 1, "Curse bonus scan must throttle to ~0.2s (1 scan in 7x0.03s=0.21s), got " .. tostring(foeScans))
+  assert(math.abs((1000 - cursedFoe._hp) - (50 * 0.21)) < 1e-4,
+   "Throttled curse bonus scan must preserve full accumulated DPS damage (10.5), got " .. tostring(1000 - cursedFoe._hp))
+  Roster.foes = origFoes
+  sfValues = {}
  end
 
  -- -------------------------------------------------------------------------

@@ -867,7 +867,7 @@ local function run()
  end)
  restore(origG, origLoaded)
  if not ok then error(err) end
- print("[WC] check_pkg5_ghost_winged passed (The Calling maxR=3000/18 spirits/-15%/hold+shrink/cleanup, Spirit Siphon tether/cleanup, Alpha aura cleanup, Winged homing wildkin tornado/cyclone guards, Client-VM)")
+ print("[WC] check_pkg5_ghost_winged passed (The Calling maxR=2000/14 spirits/no shrink/cleanup, Spirit Siphon tether/cleanup, Alpha aura cleanup, Winged homing wildkin tornado/cyclone guards, Client-VM)")
 end
 
 -- Direct CLI invocation support (lua / luajit-cli.exe)

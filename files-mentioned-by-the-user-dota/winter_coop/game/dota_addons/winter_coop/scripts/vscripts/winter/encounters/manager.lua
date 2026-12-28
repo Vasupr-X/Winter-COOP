@@ -241,7 +241,11 @@ function Manager:start(defOrTrial,participants,t)
  local duration=def.duration or cfg.duration
  local act=(self.runState and self.runState.act) or def.act or 1
  local actProf=DensityCfg.getActProfile(act)
- local cap=def.cap or (def.limits and def.limits.maxTotalEnemies) or (def.useActDensity and actProf.liveCap) or cfg.cap
+ local useActDensity=def.useActDensity
+ if useActDensity==nil and def.trial and def.trial.useActDensity~=nil then
+  useActDensity=def.trial.useActDensity
+ end
+ local cap=def.cap or (useActDensity==true and actProf.liveCap) or (def.limits and def.limits.maxTotalEnemies) or cfg.cap
  local maxPending=math.max(DensityCfg.getMaxPendingSpawns(act),self.director.limits.maxPendingSpawns or 96)
  self.director:setLimits({
   maxTotalEnemies=cap,
@@ -258,6 +262,7 @@ function Manager:start(defOrTrial,participants,t)
   kind=def.kind or "normal",
   act=actProf.act,
   liveCap=cap,
+  useActDensity=(useActDensity==true),
   definition=def,
   active=true,
   participants=math.max(1,participants or 1),
@@ -369,11 +374,13 @@ function Manager:update(t)
   end
   if shouldSpawn then
    local want=(pol.baseCount or 4)+self.active.participants+math.floor(self.active.wave/2)
+   local overrideCaps={maxTotalEnemies=pol.cap or self.active.liveCap}
    if pol.useActDensity then
     local actProf=DensityCfg.getActProfile(self.active.act or 1)
     want=pol.waveSize or actProf.waveSizeTarget
+    overrideCaps.primaryBudgetRemaining=math.max(0,actProf.totalPrimaryMax-(world.primarySpawned or 0))
    end
-   local allowed,clampWhy=self.director:clampSpawnCount(nil,want,world,{maxTotalEnemies=pol.cap})
+   local allowed,clampWhy=self.director:clampSpawnCount(nil,want,world,overrideCaps)
    if allowed>0 then
     self.active.wave=self.active.wave+1
     local okQ,errQ=pcall(self.queueGroup,self,{
@@ -577,31 +584,40 @@ function Manager:queueGroup(spec)
   self.world:recordSpawnRejection(clampWhy or "clamped_by_limits",req-allowed)
  end
  local now=spec.time or self.timeFn()
+ local queuedCount=allowed
  if self.arena and self.arena.queue then
   local pseudoTrial={pool=spec.pool or {spec.unitKind}}
-  self.arena.queue(pseudoTrial,allowed,spec.waveIndex or 0,self.team,now,spec.unitKind,{
+  local res=self.arena.queue(pseudoTrial,allowed,spec.waveIndex or 0,self.team,now,spec.unitKind,{
    category=spec.category,
    role=spec.role,
    captain=spec.captain,
    groupId=spec.groupId,
    tags=spec.tags,
   })
+  if type(res)=="number" then
+   queuedCount=math.max(0,math.floor(res))
+  end
+ end
+ if queuedCount<allowed and self.world and self.world.recordSpawnRejection then
+  self.world:recordSpawnRejection("arena_queue_unplaced",allowed-queuedCount)
  end
  if self.world and self.world.recordSpawn then
-  local isSummon=spec.isSummon
-  if isSummon==nil then
-   isSummon=DensityCfg.isSummonCategory(spec.category,spec.role,spec.tags)
+  if queuedCount>0 then
+   local isSummon=spec.isSummon
+   if isSummon==nil then
+    isSummon=DensityCfg.isSummonCategory(spec.category,spec.role,spec.tags)
+   end
+   self.world:recordSpawn(isSummon,queuedCount)
   end
-  self.world:recordSpawn(isSummon,allowed)
  else
   self.world:invalidate()
  end
- if self.active and not spec.captain and spec.category~="captain" then
+ if self.active and queuedCount>0 and not spec.captain and spec.category~="captain" then
   self.active.lastWaveAt=now
-  self.active.lastWaveSize=allowed
+  self.active.lastWaveSize=queuedCount
  end
- self.events:emit("group_queued",{groupId=spec.groupId,count=allowed,kind=spec.unitKind,category=spec.category or "ordinary",waveIndex=spec.waveIndex or 0})
- return allowed
+ self.events:emit("group_queued",{groupId=spec.groupId,count=queuedCount,kind=spec.unitKind,category=spec.category or "ordinary",waveIndex=spec.waveIndex or 0})
+ return queuedCount
 end
 
 -- =========================================================================

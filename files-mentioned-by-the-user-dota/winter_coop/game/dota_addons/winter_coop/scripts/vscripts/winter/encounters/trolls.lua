@@ -657,7 +657,7 @@ Trolls.indexFoesForHeal=indexFoesForHeal
 
 function Trolls.buildDefinition()
  return {
-  id=C.encounter.id,title=C.encounter.title,kind="normal",
+  id=C.encounter.id,title=C.encounter.title,kind="normal",useActDensity=true,
   duration=C.encounter.duration,pool=C.encounter.pool,captain="troll_thief",captainAt=C.encounter.captainAt,
   limits={maxTotalEnemies=C.encounter.maxTotalEnemies,perKindCap={troll_thief=2,troll_healer=6}},
   onStart=function(manager,state)
@@ -698,7 +698,7 @@ function Trolls.buildDefinition()
 
    manager:queueGroup({groupId="trolls_start",waveIndex=0,count=C.encounter.initialWaveCount+(state.participants or 1),pool=C.encounter.pool,category="ordinary",telegraphed=true})
    manager:scheduleCaptain("troll_thief",C.encounter.captainAt)
-   manager:setReinforcementPolicy({enabled=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
+   manager:setReinforcementPolicy({enabled=true,useActDensity=true,baseCount=C.encounter.reinforceBase,interval=C.encounter.reinforceInterval,minInterval=C.encounter.reinforceMinInterval,cap=state.liveCap or C.encounter.maxTotalEnemies,pool=C.encounter.pool,firstDelay=C.encounter.reinforceInterval})
   end,
   onTick=function(manager,state,dt,world)
    local t=E.now()

@@ -591,19 +591,25 @@ local function runSuite()
   -- Stack 1: single snowball raised tangent to ground (~43u at 0.45 scale)
   D.stack(m, target)
   assert(target.wcSnowParts and #target.wcSnowParts == 1, "Stack 1 must spawn 1 base snowball")
-  assert(target.wcSnowParts[1].model == "models/particle/snowball.vmdl")
-  assert(math.abs(target.wcSnowParts[1].origin.z - C.snowBaseZ) < 1e-3, "Stack 1 snowball must sit at snowBaseZ=" .. tostring(C.snowBaseZ))
-  assert(math.abs(target.wcSnowParts[1].scale - C.snowBaseScale) < 1e-3)
+  local ball1 = target.wcSnowParts[1]
+  assert(ball1.model == "models/particle/snowball.vmdl")
+  assert(math.abs(ball1.origin.z - C.snowBaseZ) < 1e-3, "Stack 1 snowball must sit at snowBaseZ=" .. tostring(C.snowBaseZ))
+  assert(math.abs(ball1.scale - C.snowBaseScale) < 1e-3)
+  advance(0.10, 0.05)
+  assert(target.wcSnowParts and #target.wcSnowParts == 1 and not ball1._removed,
+   "Stack 1 snowball must remain valid and unremoved across ticks")
 
-  -- Stack 2: base + mid spheres raised properly (43u & 105u)
+  -- Stack 2: base + mid spheres raised properly (43u & 105u); superseded stack 1 timer must NOT delete ball 1!
   D.stack(m, target)
   assert(target.wcSnowParts and #target.wcSnowParts == 2, "Stack 2 must spawn 2 snowballs")
-  assert(math.abs(target.wcSnowParts[1].origin.z - C.snowBaseZ) < 1e-3)
-  assert(math.abs(target.wcSnowParts[2].origin.z - C.snowMidZ) < 1e-3)
-
-  -- Stack 3 (non-boss): MUST keep snowballs 1 & 2, add head snowball 3, and survive b:Destroy() -> OnDestroy()!
-  local ball1 = target.wcSnowParts[1]
   local ball2 = target.wcSnowParts[2]
+  assert(math.abs(ball1.origin.z - C.snowBaseZ) < 1e-3)
+  assert(math.abs(ball2.origin.z - C.snowMidZ) < 1e-3)
+  advance(0.10, 0.05)
+  assert(target.wcSnowParts and #target.wcSnowParts == 2 and not ball1._removed and not ball2._removed,
+   "Stack 2 snowballs must survive superseded stack 1 timer onEnd across ticks")
+
+  -- Stack 3 (non-boss): MUST keep snowballs 1 & 2, add head snowball 3, and survive b:Destroy() -> OnDestroy() & superseded timer onEnd!
   D.stack(m, target)
   assert(target:HasModifier("modifier_wc_bite_ice"), "Stack 3 on non-boss must apply modifier_wc_bite_ice")
   assert(not target:HasModifier("modifier_wc_arrows"), "Stack 3 must destroy modifier_wc_arrows")
@@ -614,6 +620,9 @@ local function runSuite()
   assert(target.wcSnowParts[3].origin.z > target.wcSnowParts[2].origin.z and target.wcSnowParts[2].origin.z > target.wcSnowParts[1].origin.z,
    "Snowman balls must stack strictly ascending in Z")
   local ball3 = target.wcSnowParts[3]
+  advance(0.10, 0.05)
+  assert(target.wcSnowParts and #target.wcSnowParts == 3 and not ball1._removed and not ball2._removed and not ball3._removed,
+   "All 3 stacked snowman balls must survive superseded stack 2 timer onEnd across ticks")
 
   -- Frostbite DoT derives from Frost Arrows damage (level 4 = 30 -> 30 per 0.5s tick), NOT Marksmanship M.dps (60*0.5=30 coincides at lv4, test lv1=12 -> 12!).
   local biteMod = target:FindModifierByName("modifier_wc_bite_ice")
@@ -652,20 +661,47 @@ local function runSuite()
   assert(boss.wcSnowParts == nil, "Boss must NEVER have orphaned wcSnowParts after stack 3")
   assert(#damageLog >= 1 and damageLog[#damageLog].damage == C.bossShatterDmg, "Boss stack 3 must deal bonus shatter damage")
 
-  -- Rapid multi-attack pendingArrows FIFO queue prevents self.arrow race condition
+  -- Single latest-windup record prevents cancelled stutter-step & OnAttackFail leaks onto normal arrows
   local practice2 = makeUnit("npc_wc_practice_2", makeVec(320, 0, 0), { wcPractice = true, winterFoe = false, hp = 20000 })
   local gmQ = setmetatable({
    kind = "drow_ranger", h = drow, on = { 1, 0, 0, 0 }, marks = {}, shots = {},
    has = modifier_winter_gifts.has,
   }, { __index = modifier_winter_gifts })
+  -- Case 1: Cancelled Frost Arrow windup overwritten by normal OnAttackStart (stutter-step without OnAttackFail)
   frostAb._autocast = true
   gmQ:OnAttackStart({ attacker = drow, target = practice2 })
   frostAb._autocast = false
   gmQ:OnAttackStart({ attacker = drow, target = practice2 })
   gmQ:OnAttack({ attacker = drow, target = practice2, record = 501 })
+  assert(gmQ.shots[501] and gmQ.shots[501].ice == false, "Cancelled Frost Arrow windup must NOT leak onto subsequent normal arrow")
+
+  -- Case 2: Frost Arrow OnAttackStart -> OnAttackFail -> normal OnAttackStart + OnAttack + OnAttackLanded => NO Snowman stack!
+  frostAb._autocast = true
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  gmQ:OnAttackFail({ attacker = drow, target = practice2 })
+  frostAb._autocast = false
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
   gmQ:OnAttack({ attacker = drow, target = practice2, record = 502 })
-  assert(gmQ.shots[501] and gmQ.shots[501].ice == true, "First queued attack must retain ice=true despite second OnAttackStart")
-  assert(gmQ.shots[502] and gmQ.shots[502].ice == false, "Second queued attack must retain ice=false")
+  gmQ:OnAttackLanded({ attacker = drow, target = practice2, record = 502 })
+  assert(gmQ.shots[502] and gmQ.shots[502].ice == false, "OnAttackFail must clear stale Frost Arrow windup")
+  assert(not practice2:HasModifier("modifier_wc_arrows") and practice2.wcSnowParts == nil,
+   "Normal arrow after failed Frost Arrow windup must NOT add Snowman stack")
+
+  -- Case 3: Launched back-to-back arrows keep independent shots[record].ice flags, and in-flight OnAttackFail preserves fresh windup
+  frostAb._autocast = true
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  gmQ:OnAttack({ attacker = drow, target = practice2, record = 503 })
+  frostAb._autocast = false
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  gmQ:OnAttack({ attacker = drow, target = practice2, record = 504 })
+  assert(gmQ.shots[503] and gmQ.shots[503].ice == true, "Launched Frost Arrow must retain ice=true")
+  assert(gmQ.shots[504] and gmQ.shots[504].ice == false, "Subsequent normal arrow must retain ice=false")
+  frostAb._autocast = true
+  gmQ:OnAttackStart({ attacker = drow, target = practice2 })
+  gmQ:OnAttackFail({ attacker = drow, target = practice2, record = 503 })
+  assert(gmQ.shots[503] == nil, "In-flight OnAttackFail must clear failed shot record")
+  gmQ:OnAttack({ attacker = drow, target = practice2, record = 505 })
+  assert(gmQ.shots[505] and gmQ.shots[505].ice == true, "In-flight OnAttackFail must NOT clear fresh active Frost Arrow windup")
   frostAb._autocast = true
 
   -- Practice dummy parity via gifts.lua OnAttackLanded + centralized D.applyFrostSlowBonus
