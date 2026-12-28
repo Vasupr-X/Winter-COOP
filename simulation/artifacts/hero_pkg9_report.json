@@ -1,0 +1,1913 @@
+{
+  "track": "P2-F3_allied_heroes_pkg9_v1",
+  "algorithm": "MAPPO_CTDE_HERO_GIFT_PKG9_V1_55D",
+  "warm_start_from": "simulation/artifacts/generations/heroes_gen3_18hero_id_best.pt",
+  "density_mode": "pkg9",
+  "architecture": {
+    "actor": "55->96->96->10 (Tanh)",
+    "critic": "65->96->96->1 (Tanh)",
+    "draft": "12->32->1 (Tanh)",
+    "obs_dim": 55,
+    "act_dim": 10,
+    "hero_order_18": [
+      "sven",
+      "drow_ranger",
+      "wisp",
+      "pudge",
+      "juggernaut",
+      "puck",
+      "bounty_hunter",
+      "lich",
+      "lycan",
+      "techies",
+      "brewmaster",
+      "chen",
+      "earth_spirit",
+      "templar_assassin",
+      "faceless_void",
+      "primal_beast",
+      "batrider",
+      "silencer"
+    ]
+  },
+  "reward_shaping": {
+    "combat_weight": 0.9,
+    "survival_dodge_weight": 1.65,
+    "teamwork_role_weight": 1.4,
+    "ability_impact_weight": 1.6,
+    "extra_death_penalty": -0.4,
+    "extra_wipe_penalty": -0.6,
+    "crowd_hp_preservation_bonus": 0.03,
+    "crowd_reposition_separation_scale": 0.1,
+    "crowd_close_lowhp_penalty": -0.08,
+    "ally_rescue_bonus": 0.06,
+    "raw_ability_cast_count_reward": 0.0
+  },
+  "training": {
+    "seed": 2027,
+    "updates": 24,
+    "steps_per_update": 64,
+    "num_workers": 3,
+    "max_time": 35.0,
+    "lr": 0.00025,
+    "draft_lr": 0.0015,
+    "ent_start": 0.025,
+    "ent_end": 0.004,
+    "total_env_steps": 4608,
+    "total_agent_transitions": 14184,
+    "wall_time_s": 798.19,
+    "best_update": 12,
+    "best_val_score": 0.62682,
+    "checkpoint_pt": "simulation/artifacts/generations/heroes_pkg9_v1.pt",
+    "exported_lua": "simulation/lua/exported_hero_policy_pkg9_v1.lua",
+    "train_scenarios_weighted": [
+      "wolf",
+      "wolf",
+      "wolf",
+      "ghost",
+      "ghost",
+      "ghost",
+      "trolls",
+      "trolls",
+      "ogre_duo",
+      "bears",
+      "bears"
+    ],
+    "train_presets_weighted": [
+      "v1_classic",
+      "v1_classic",
+      "v1_classic",
+      "v2_core",
+      "v2_core",
+      "v4_control_burst",
+      "v4_control_burst",
+      "v3_magic_summon",
+      "v5_skirmish"
+    ],
+    "horde_opponents": [
+      "baseline",
+      "exported_horde_policy_gen3.lua"
+    ],
+    "val_cases": [
+      {
+        "seed": 18501,
+        "preset": "v1_classic",
+        "scenario": "wolf",
+        "opp": "baseline"
+      },
+      {
+        "seed": 18502,
+        "preset": "v1_classic",
+        "scenario": "ghost",
+        "opp": "gen3"
+      },
+      {
+        "seed": 18503,
+        "preset": "v1_classic",
+        "scenario": "trolls",
+        "opp": "baseline"
+      },
+      {
+        "seed": 18504,
+        "preset": "v2_core",
+        "scenario": "wolf",
+        "opp": "gen3"
+      },
+      {
+        "seed": 18505,
+        "preset": "v2_core",
+        "scenario": "ghost",
+        "opp": "baseline"
+      },
+      {
+        "seed": 18506,
+        "preset": "v2_core",
+        "scenario": "bears",
+        "opp": "gen3"
+      },
+      {
+        "seed": 18507,
+        "preset": "v4_control_burst",
+        "scenario": "wolf",
+        "opp": "baseline"
+      },
+      {
+        "seed": 18508,
+        "preset": "v4_control_burst",
+        "scenario": "ghost",
+        "opp": "gen3"
+      },
+      {
+        "seed": 18509,
+        "preset": "v4_control_burst",
+        "scenario": "trolls",
+        "opp": "baseline"
+      }
+    ],
+    "val_history": [
+      {
+        "update": 0,
+        "label": "gen3_warmstart_val",
+        "episodes": 9,
+        "wipe_rate": 0.4444,
+        "hero_deaths": 2.667,
+        "enemy_kills": 65.0,
+        "damage_dealt": 57285.8,
+        "raw_mean_reward": 0.24713,
+        "hazard_exposure": 0.1267,
+        "runtime_errors": 0,
+        "chen_illegal_succeeded": 0,
+        "boss_cc_leaked": 0,
+        "action_dist": [
+          0.332,
+          0.0,
+          0.083,
+          0.037,
+          0.071,
+          0.0,
+          0.101,
+          0.376,
+          0.0,
+          0.0
+        ],
+        "val_score": 0.49103
+      },
+      {
+        "update": 4,
+        "is_best": true,
+        "episodes": 9,
+        "wipe_rate": 0.3333,
+        "hero_deaths": 2.778,
+        "enemy_kills": 62.78,
+        "damage_dealt": 57116.0,
+        "raw_mean_reward": 0.22882,
+        "hazard_exposure": 0.1497,
+        "runtime_errors": 0,
+        "chen_illegal_succeeded": 0,
+        "boss_cc_leaked": 0,
+        "action_dist": [
+          0.33,
+          0.0,
+          0.085,
+          0.037,
+          0.087,
+          0.0,
+          0.039,
+          0.422,
+          0.0,
+          0.0
+        ],
+        "val_score": 0.52852
+      },
+      {
+        "update": 8,
+        "is_best": false,
+        "episodes": 9,
+        "wipe_rate": 0.3333,
+        "hero_deaths": 2.778,
+        "enemy_kills": 63.11,
+        "damage_dealt": 56935.7,
+        "raw_mean_reward": 0.22866,
+        "hazard_exposure": 0.1641,
+        "runtime_errors": 0,
+        "chen_illegal_succeeded": 0,
+        "boss_cc_leaked": 0,
+        "action_dist": [
+          0.34,
+          0.0,
+          0.084,
+          0.039,
+          0.079,
+          0.0,
+          0.048,
+          0.41,
+          0.0,
+          0.0
+        ],
+        "val_score": 0.52724
+      },
+      {
+        "update": 12,
+        "is_best": true,
+        "episodes": 9,
+        "wipe_rate": 0.2222,
+        "hero_deaths": 2.667,
+        "enemy_kills": 69.22,
+        "damage_dealt": 58863.1,
+        "raw_mean_reward": 0.25324,
+        "hazard_exposure": 0.1285,
+        "runtime_errors": 0,
+        "chen_illegal_succeeded": 0,
+        "boss_cc_leaked": 0,
+        "action_dist": [
+          0.332,
+          0.0,
+          0.081,
+          0.034,
+          0.077,
+          0.0,
+          0.086,
+          0.389,
+          0.0,
+          0.0
+        ],
+        "val_score": 0.62682
+      },
+      {
+        "update": 16,
+        "is_best": false,
+        "episodes": 9,
+        "wipe_rate": 0.3333,
+        "hero_deaths": 2.333,
+        "enemy_kills": 66.22,
+        "damage_dealt": 57997.0,
+        "raw_mean_reward": 0.24543,
+        "hazard_exposure": 0.1163,
+        "runtime_errors": 0,
+        "chen_illegal_succeeded": 0,
+        "boss_cc_leaked": 0,
+        "action_dist": [
+          0.323,
+          0.0,
+          0.081,
+          0.035,
+          0.075,
+          0.0,
+          0.15,
+          0.336,
+          0.0,
+          0.0
+        ],
+        "val_score": 0.59603
+      },
+      {
+        "update": 20,
+        "is_best": false,
+        "episodes": 9,
+        "wipe_rate": 0.4444,
+        "hero_deaths": 2.444,
+        "enemy_kills": 60.11,
+        "damage_dealt": 57547.3,
+        "raw_mean_reward": 0.2354,
+        "hazard_exposure": 0.1064,
+        "runtime_errors": 0,
+        "chen_illegal_succeeded": 0,
+        "boss_cc_leaked": 0,
+        "action_dist": [
+          0.316,
+          0.0,
+          0.079,
+          0.034,
+          0.079,
+          0.0,
+          0.195,
+          0.297,
+          0.0,
+          0.0
+        ],
+        "val_score": 0.51357
+      },
+      {
+        "update": 24,
+        "is_best": false,
+        "episodes": 9,
+        "wipe_rate": 0.5556,
+        "hero_deaths": 2.556,
+        "enemy_kills": 60.78,
+        "damage_dealt": 57062.3,
+        "raw_mean_reward": 0.23648,
+        "hazard_exposure": 0.1147,
+        "runtime_errors": 0,
+        "chen_illegal_succeeded": 0,
+        "boss_cc_leaked": 0,
+        "action_dist": [
+          0.316,
+          0.0,
+          0.08,
+          0.033,
+          0.082,
+          0.0,
+          0.183,
+          0.306,
+          0.0,
+          0.0
+        ],
+        "val_score": 0.43643
+      }
+    ],
+    "history": [
+      {
+        "update": 1,
+        "elapsed_s": 33.54,
+        "update_s": 7.15,
+        "transitions": 484,
+        "lr": 0.00025,
+        "ent_coef": 0.025,
+        "completed_episodes": 1,
+        "train_wipe_rate": 1.0,
+        "train_hero_deaths": 4.0,
+        "train_raw_rew": 0.18857,
+        "draft_loss": 0.0,
+        "ppo": {
+          "policy_loss": -0.00372,
+          "value_loss": 1.31476,
+          "entropy": 1.01789,
+          "approx_kl": 0.00088,
+          "explained_var": 0.3394
+        }
+      },
+      {
+        "update": 2,
+        "elapsed_s": 44.78,
+        "update_s": 11.24,
+        "transitions": 561,
+        "lr": 0.000242,
+        "ent_coef": 0.02409,
+        "completed_episodes": 4,
+        "train_wipe_rate": 0.25,
+        "train_hero_deaths": 1.5,
+        "train_raw_rew": 0.16821,
+        "draft_loss": 0.1426,
+        "ppo": {
+          "policy_loss": -0.0081,
+          "value_loss": 2.27592,
+          "entropy": 1.11969,
+          "approx_kl": 0.00034,
+          "explained_var": 0.4316
+        }
+      },
+      {
+        "update": 3,
+        "elapsed_s": 50.99,
+        "update_s": 6.2,
+        "transitions": 354,
+        "lr": 0.000235,
+        "ent_coef": 0.02317,
+        "completed_episodes": 3,
+        "train_wipe_rate": 0.0,
+        "train_hero_deaths": 1.667,
+        "train_raw_rew": 0.19542,
+        "draft_loss": 0.0905,
+        "ppo": {
+          "policy_loss": -0.00443,
+          "value_loss": 2.00589,
+          "entropy": 1.06574,
+          "approx_kl": 0.00043,
+          "explained_var": 0.3353
+        }
+      },
+      {
+        "update": 4,
+        "elapsed_s": 58.43,
+        "update_s": 7.45,
+        "transitions": 594,
+        "lr": 0.000227,
+        "ent_coef": 0.02226,
+        "completed_episodes": 3,
+        "train_wipe_rate": 0.3333,
+        "train_hero_deaths": 3.333,
+        "train_raw_rew": 0.16164,
+        "draft_loss": -0.906,
+        "ppo": {
+          "policy_loss": -0.00266,
+          "value_loss": 3.17254,
+          "entropy": 1.16121,
+          "approx_kl": 0.00057,
+          "explained_var": 0.404
+        }
+      },
+      {
+        "update": 5,
+        "elapsed_s": 90.06,
+        "update_s": 5.39,
+        "transitions": 550,
+        "lr": 0.00022,
+        "ent_coef": 0.02135,
+        "completed_episodes": 2,
+        "train_wipe_rate": 1.0,
+        "train_hero_deaths": 4.0,
+        "train_raw_rew": 0.18578,
+        "draft_loss": -0.8204,
+        "ppo": {
+          "policy_loss": -0.0252,
+          "value_loss": 1.99201,
+          "entropy": 1.14064,
+          "approx_kl": 0.00057,
+          "explained_var": 0.5206
+        }
+      },
+      {
+        "update": 6,
+        "elapsed_s": 96.29,
+        "update_s": 6.23,
+        "transitions": 625,
+        "lr": 0.000212,
+        "ent_coef": 0.02043,
+        "completed_episodes": 3,
+        "train_wipe_rate": 0.0,
+        "train_hero_deaths": 2.0,
+        "train_raw_rew": 0.22916,
+        "draft_loss": 0.312,
+        "ppo": {
+          "policy_loss": 0.00112,
+          "value_loss": 1.46058,
+          "entropy": 1.17275,
+          "approx_kl": 0.00047,
+          "explained_var": 0.5371
+        }
+      },
+      {
+        "update": 7,
+        "elapsed_s": 104.25,
+        "update_s": 7.96,
+        "transitions": 718,
+        "lr": 0.000204,
+        "ent_coef": 0.01952,
+        "completed_episodes": 3,
+        "train_wipe_rate": 0.3333,
+        "train_hero_deaths": 2.0,
+        "train_raw_rew": 0.07601,
+        "draft_loss": 0.133,
+        "ppo": {
+          "policy_loss": 0.00041,
+          "value_loss": 2.09982,
+          "entropy": 1.26531,
+          "approx_kl": 0.00042,
+          "explained_var": 0.511
+        }
+      },
+      {
+        "update": 8,
+        "elapsed_s": 111.41,
+        "update_s": 7.16,
+        "transitions": 534,
+        "lr": 0.000197,
+        "ent_coef": 0.01861,
+        "completed_episodes": 3,
+        "train_wipe_rate": 0.3333,
+        "train_hero_deaths": 3.0,
+        "train_raw_rew": 0.23758,
+        "draft_loss": -0.6487,
+        "ppo": {
+          "policy_loss": -0.02526,
+          "value_loss": 1.59132,
+          "entropy": 1.23637,
+          "approx_kl": 0.00032,
+          "explained_var": 0.5343
+        }
+      },
+      {
+        "update": 9,
+        "elapsed_s": 144.01,
+        "update_s": 6.57,
+        "transitions": 569,
+        "lr": 0.000189,
+        "ent_coef": 0.0177,
+        "completed_episodes": 2,
+        "train_wipe_rate": 1.0,
+        "train_hero_deaths": 4.0,
+        "train_raw_rew": 0.24249,
+        "draft_loss": 0.0,
+        "ppo": {
+          "policy_loss": -0.00351,
+          "value_loss": 1.64794,
+          "entropy": 1.17625,
+          "approx_kl": 0.00031,
+          "explained_var": 0.5065
+        }
+      },
+      {
+        "update": 10,
+        "elapsed_s": 150.05,
+        "update_s": 6.04,
+        "transitions": 611,
+        "lr": 0.000182,
+        "ent_coef": 0.01678,
+        "completed_episodes": 2,
+        "train_wipe_rate": 0.0,
+        "train_hero_deaths": 0.5,
+        "train_raw_rew": 0.14412,
+        "draft_loss": 0.2493,
+        "ppo": {
+          "policy_loss": -0.0,
+          "value_loss": 2.37458,
+          "entropy": 1.19421,
+          "approx_kl": 0.0004,
+          "explained_var": 0.5049
+        }
+      },
+      {
+        "update": 11,
+        "elapsed_s": 156.95,
+        "update_s": 6.9,
+        "transitions": 489,
+        "lr": 0.000174,
+        "ent_coef": 0.01587,
+        "completed_episodes": 4,
+        "train_wipe_rate": 0.25,
+        "train_hero_deaths": 2.5,
+        "train_raw_rew": 0.113,
+        "draft_loss": -0.4385,
+        "ppo": {
+          "policy_loss": -0.00378,
+          "value_loss": 2.30615,
+          "entropy": 1.18027,
+          "approx_kl": 0.00014,
+          "explained_var": 0.3429
+        }
+      },
+      {
+        "update": 12,
+        "elapsed_s": 163.15,
+        "update_s": 6.2,
+        "transitions": 601,
+        "lr": 0.000166,
+        "ent_coef": 0.01496,
+        "completed_episodes": 2,
+        "train_wipe_rate": 0.5,
+        "train_hero_deaths": 3.5,
+        "train_raw_rew": 0.17864,
+        "draft_loss": -0.6216,
+        "ppo": {
+          "policy_loss": -0.00875,
+          "value_loss": 1.53617,
+          "entropy": 1.256,
+          "approx_kl": 0.00051,
+          "explained_var": 0.5634
+        }
+      },
+      {
+        "update": 13,
+        "elapsed_s": 197.04,
+        "update_s": 6.88,
+        "transitions": 446,
+        "lr": 0.000159,
+        "ent_coef": 0.01404,
+        "completed_episodes": 0,
+        "train_wipe_rate": null,
+        "train_hero_deaths": null,
+        "train_raw_rew": null,
+        "draft_loss": 0.0,
+        "ppo": {
+          "policy_loss": -0.0005,
+          "value_loss": 2.21729,
+          "entropy": 1.25749,
+          "approx_kl": 0.00012,
+          "explained_var": 0.6122
+        }
+      },
+      {
+        "update": 14,
+        "elapsed_s": 208.44,
+        "update_s": 11.4,
+        "transitions": 606,
+        "lr": 0.000151,
+        "ent_coef": 0.01313,
+        "completed_episodes": 4,
+        "train_wipe_rate": 0.25,
+        "train_hero_deaths": 3.0,
+        "train_raw_rew": 0.1688,
+        "draft_loss": -0.1059,
+        "ppo": {
+          "policy_loss": -0.00528,
+          "value_loss": 1.87201,
+          "entropy": 1.21317,
+          "approx_kl": 7e-05,
+          "explained_var": 0.4758
+        }
+      },
+      {
+        "update": 15,
+        "elapsed_s": 214.21,
+        "update_s": 5.77,
+        "transitions": 616,
+        "lr": 0.000143,
+        "ent_coef": 0.01222,
+        "completed_episodes": 3,
+        "train_wipe_rate": 0.0,
+        "train_hero_deaths": 1.667,
+        "train_raw_rew": 0.15697,
+        "draft_loss": 0.4515,
+        "ppo": {
+          "policy_loss": 0.0003,
+          "value_loss": 1.19953,
+          "entropy": 1.29679,
+          "approx_kl": 0.00011,
+          "explained_var": 0.4812
+        }
+      },
+      {
+        "update": 16,
+        "elapsed_s": 221.66,
+        "update_s": 7.45,
+        "transitions": 615,
+        "lr": 0.000136,
+        "ent_coef": 0.0113,
+        "completed_episodes": 4,
+        "train_wipe_rate": 0.5,
+        "train_hero_deaths": 2.5,
+        "train_raw_rew": 0.16766,
+        "draft_loss": -0.0847,
+        "ppo": {
+          "policy_loss": -0.00079,
+          "value_loss": 1.93718,
+          "entropy": 1.21623,
+          "approx_kl": 8e-05,
+          "explained_var": 0.465
+        }
+      },
+      {
+        "update": 17,
+        "elapsed_s": 255.89,
+        "update_s": 7.32,
+        "transitions": 641,
+        "lr": 0.000128,
+        "ent_coef": 0.01039,
+        "completed_episodes": 1,
+        "train_wipe_rate": 1.0,
+        "train_hero_deaths": 4.0,
+        "train_raw_rew": 0.22943,
+        "draft_loss": -0.532,
+        "ppo": {
+          "policy_loss": -0.03948,
+          "value_loss": 1.34585,
+          "entropy": 1.12172,
+          "approx_kl": 0.00037,
+          "explained_var": 0.7062
+        }
+      },
+      {
+        "update": 18,
+        "elapsed_s": 261.64,
+        "update_s": 5.75,
+        "transitions": 646,
+        "lr": 0.000121,
+        "ent_coef": 0.00948,
+        "completed_episodes": 3,
+        "train_wipe_rate": 0.3333,
+        "train_hero_deaths": 1.667,
+        "train_raw_rew": 0.19498,
+        "draft_loss": 0.4274,
+        "ppo": {
+          "policy_loss": -0.01214,
+          "value_loss": 1.69152,
+          "entropy": 1.30462,
+          "approx_kl": 0.0002,
+          "explained_var": 0.3978
+        }
+      },
+      {
+        "update": 19,
+        "elapsed_s": 266.38,
+        "update_s": 4.74,
+        "transitions": 649,
+        "lr": 0.000113,
+        "ent_coef": 0.00857,
+        "completed_episodes": 4,
+        "train_wipe_rate": 0.25,
+        "train_hero_deaths": 2.5,
+        "train_raw_rew": 0.14681,
+        "draft_loss": -0.2142,
+        "ppo": {
+          "policy_loss": 0.04909,
+          "value_loss": 1.44928,
+          "entropy": 1.25803,
+          "approx_kl": 8e-05,
+          "explained_var": 0.2596
+        }
+      },
+      {
+        "update": 20,
+        "elapsed_s": 274.08,
+        "update_s": 7.7,
+        "transitions": 751,
+        "lr": 0.000105,
+        "ent_coef": 0.00765,
+        "completed_episodes": 3,
+        "train_wipe_rate": 0.0,
+        "train_hero_deaths": 0.667,
+        "train_raw_rew": 0.15413,
+        "draft_loss": 0.1656,
+        "ppo": {
+          "policy_loss": -0.00214,
+          "value_loss": 2.46438,
+          "entropy": 1.31111,
+          "approx_kl": 0.00024,
+          "explained_var": 0.506
+        }
+      },
+      {
+        "update": 21,
+        "elapsed_s": 308.19,
+        "update_s": 6.32,
+        "transitions": 692,
+        "lr": 9.8e-05,
+        "ent_coef": 0.00674,
+        "completed_episodes": 2,
+        "train_wipe_rate": 1.0,
+        "train_hero_deaths": 4.0,
+        "train_raw_rew": 0.20665,
+        "draft_loss": -0.5921,
+        "ppo": {
+          "policy_loss": -0.00854,
+          "value_loss": 1.75224,
+          "entropy": 1.18128,
+          "approx_kl": 0.00021,
+          "explained_var": 0.3029
+        }
+      },
+      {
+        "update": 22,
+        "elapsed_s": 315.58,
+        "update_s": 7.39,
+        "transitions": 661,
+        "lr": 9e-05,
+        "ent_coef": 0.00583,
+        "completed_episodes": 3,
+        "train_wipe_rate": 0.3333,
+        "train_hero_deaths": 3.333,
+        "train_raw_rew": 0.19839,
+        "draft_loss": -0.169,
+        "ppo": {
+          "policy_loss": -0.01768,
+          "value_loss": 1.70769,
+          "entropy": 1.21032,
+          "approx_kl": 7e-05,
+          "explained_var": 0.3546
+        }
+      },
+      {
+        "update": 23,
+        "elapsed_s": 323.73,
+        "update_s": 8.16,
+        "transitions": 555,
+        "lr": 8.3e-05,
+        "ent_coef": 0.00491,
+        "completed_episodes": 4,
+        "train_wipe_rate": 0.5,
+        "train_hero_deaths": 3.0,
+        "train_raw_rew": 0.1707,
+        "draft_loss": -0.5785,
+        "ppo": {
+          "policy_loss": -0.00087,
+          "value_loss": 2.29582,
+          "entropy": 1.19441,
+          "approx_kl": 9e-05,
+          "explained_var": 0.6489
+        }
+      },
+      {
+        "update": 24,
+        "elapsed_s": 329.33,
+        "update_s": 5.6,
+        "transitions": 616,
+        "lr": 7.5e-05,
+        "ent_coef": 0.004,
+        "completed_episodes": 3,
+        "train_wipe_rate": 0.3333,
+        "train_hero_deaths": 1.667,
+        "train_raw_rew": 0.25942,
+        "draft_loss": -0.4001,
+        "ppo": {
+          "policy_loss": -0.00137,
+          "value_loss": 1.34941,
+          "entropy": 1.19965,
+          "approx_kl": 0.00013,
+          "explained_var": 0.4957
+        }
+      }
+    ]
+  },
+  "verification": {
+    "numerical_parity": {
+      "num_samples": 200,
+      "seed": 19991,
+      "atol": 1e-05,
+      "max_abs_diff": 1.2293154290077268e-06,
+      "mean_abs_diff": 8.745897496991416e-08,
+      "argmax_matches": 200,
+      "argmax_agreement": 1.0,
+      "draft_max_abs_diff": 3.5533140041454914e-08,
+      "draft_mean_abs_diff": 8.345305455773185e-09,
+      "draft_argmax_matches": 200,
+      "draft_argmax_agreement": 1.0,
+      "passed": true
+    },
+    "forbidden_tokens_and_sandbox": {
+      "forbidden_hits_raw": {},
+      "forbidden_hits_code": {},
+      "sandbox_ok": true
+    },
+    "obs55_equivalence_and_legacy_compat": {
+      "backwards_compat": {
+        "gen1_44d": {
+          "expected_dim": 44,
+          "observed_dims": {
+            "h_0": 44,
+            "h_1": 44,
+            "h_2": 44,
+            "h_3": 44
+          },
+          "ok": true
+        },
+        "gen2_44d": {
+          "expected_dim": 44,
+          "observed_dims": {
+            "h_0": 44,
+            "h_1": 44,
+            "h_2": 44,
+            "h_3": 44
+          },
+          "ok": true
+        },
+        "gen3_55d": {
+          "expected_dim": 55,
+          "observed_dims": {
+            "h_0": 55,
+            "h_1": 55,
+            "h_2": 55,
+            "h_3": 55
+          },
+          "ok": true
+        }
+      },
+      "heroes_checked": 18,
+      "obs55_py_vs_lua_max_abs_diff": 0.0,
+      "passed": true
+    },
+    "step_sync_parity": {
+      "v3_magic_summon/trolls": {
+        "seed": 6880,
+        "steps": 80,
+        "outcome": "running",
+        "max_obs_diff": 0.0,
+        "max_rew_diff": 0.0,
+        "max_glob_diff": 0.0,
+        "passed": true
+      },
+      "v4_control_burst/enigma": {
+        "seed": 6881,
+        "steps": 80,
+        "outcome": "running",
+        "max_obs_diff": 0.0,
+        "max_rew_diff": 0.0,
+        "max_glob_diff": 0.0,
+        "passed": true
+      },
+      "v5_skirmish/razor": {
+        "seed": 6882,
+        "steps": 80,
+        "outcome": "running",
+        "max_obs_diff": 0.0,
+        "max_rew_diff": 0.0,
+        "max_glob_diff": 0.0,
+        "passed": true
+      },
+      "v1_classic/meepo": {
+        "seed": 6883,
+        "steps": 80,
+        "outcome": "running",
+        "max_obs_diff": 0.0,
+        "max_rew_diff": 0.0,
+        "max_glob_diff": 0.0,
+        "passed": true
+      }
+    },
+    "v3_magic_summon_seed14_check": {
+      "seed": 14,
+      "preset": "v3_magic_summon",
+      "scenario": "trolls",
+      "outcome": "wipe",
+      "duration_s": 65.3,
+      "enemy_kills": 12,
+      "hero_deaths": 4,
+      "ability_casts": 39,
+      "runtime_errors": 0,
+      "passed": true
+    }
+  },
+  "unseen_evaluation": {
+    "unseen_seeds": [
+      19101,
+      19102,
+      19103,
+      19104
+    ],
+    "presets": [
+      "v1_classic",
+      "v2_core",
+      "v4_control_burst"
+    ],
+    "scenarios": [
+      "wolf",
+      "ghost",
+      "trolls",
+      "ogre_duo"
+    ],
+    "opponent": "baseline",
+    "gift_mode": "all4",
+    "max_time": 35.0,
+    "episodes_per_mode": 48,
+    "total_episodes": 240,
+    "wall_seconds": 422.2,
+    "summary": {
+      "scripted_heroes": {
+        "episodes": 48,
+        "runtime_errors": 0,
+        "wipe_rate": {
+          "mean": 0.22917,
+          "se": 0.06131,
+          "n": 48
+        },
+        "hero_deaths": {
+          "mean": 2.0625,
+          "se": 0.22755,
+          "n": 48
+        },
+        "enemy_kills": {
+          "mean": 29.79167,
+          "se": 3.48069,
+          "n": 48
+        },
+        "damage_dealt": {
+          "mean": 37428.00208,
+          "se": 3147.46784,
+          "n": 48
+        },
+        "ability_casts": {
+          "mean": 41.64583,
+          "se": 2.35172,
+          "n": 48
+        },
+        "hazard_exposure": {
+          "mean": 0.08101,
+          "se": 0.00851,
+          "n": 48
+        },
+        "mean_reward": {
+          "mean": 0.18715,
+          "se": 0.01257,
+          "n": 48
+        },
+        "peak_live_enemies": {
+          "mean": 56.4375,
+          "se": 4.63756,
+          "n": 48
+        },
+        "action_distribution": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "puck_focus_v1_classic": {
+          "n": 16,
+          "orb_casts_mean": 3.625,
+          "jaunt_casts_mean": 9.688,
+          "jaunt_total_disp_mean": 12837.4,
+          "jaunt_max_disp_mean": 2501.9
+        },
+        "chen_focus_v4_control_burst": {
+          "n": 16,
+          "tame_attempts_total": 32,
+          "tame_legal_attempts_total": 0,
+          "tame_illegal_attempts_total": 32,
+          "tame_legal_succeeded_mean": 2.0,
+          "tame_illegal_succeeded_total": 0
+        },
+        "boss_cc_blocked_total": 635,
+        "boss_cc_leaked_total": 0,
+        "by_preset": {
+          "v1_classic": {
+            "n": 16,
+            "wipe_rate": 0.4375,
+            "hero_deaths": 2.5,
+            "enemy_kills": 26.94,
+            "damage_dealt": 34571.6,
+            "mean_reward": 0.23141
+          },
+          "v2_core": {
+            "n": 16,
+            "wipe_rate": 0.0625,
+            "hero_deaths": 1.5,
+            "enemy_kills": 43.12,
+            "damage_dealt": 54135.3,
+            "mean_reward": 0.24504
+          },
+          "v4_control_burst": {
+            "n": 16,
+            "wipe_rate": 0.1875,
+            "hero_deaths": 2.188,
+            "enemy_kills": 19.31,
+            "damage_dealt": 23577.2,
+            "mean_reward": 0.08499
+          }
+        },
+        "by_scenario": {
+          "wolf": {
+            "n": 12,
+            "wipe_rate": 0.5833,
+            "hero_deaths": 3.417,
+            "enemy_kills": 44.5,
+            "damage_dealt": 38332.5,
+            "mean_reward": 0.18718
+          },
+          "ghost": {
+            "n": 12,
+            "wipe_rate": 0.3333,
+            "hero_deaths": 3.25,
+            "enemy_kills": 45.42,
+            "damage_dealt": 36470.6,
+            "mean_reward": 0.24009
+          },
+          "trolls": {
+            "n": 12,
+            "wipe_rate": 0.0,
+            "hero_deaths": 1.583,
+            "enemy_kills": 29.08,
+            "damage_dealt": 56984.0,
+            "mean_reward": 0.14351
+          },
+          "ogre_duo": {
+            "n": 12,
+            "wipe_rate": 0.0,
+            "hero_deaths": 0.0,
+            "enemy_kills": 0.17,
+            "damage_dealt": 17924.9,
+            "mean_reward": 0.17781
+          }
+        }
+      },
+      "gen2_pkg8c": {
+        "episodes": 48,
+        "runtime_errors": 0,
+        "wipe_rate": {
+          "mean": 0.29167,
+          "se": 0.0663,
+          "n": 48
+        },
+        "hero_deaths": {
+          "mean": 1.95833,
+          "se": 0.24725,
+          "n": 48
+        },
+        "enemy_kills": {
+          "mean": 41.47917,
+          "se": 4.52622,
+          "n": 48
+        },
+        "damage_dealt": {
+          "mean": 42222.22917,
+          "se": 2965.61285,
+          "n": 48
+        },
+        "ability_casts": {
+          "mean": 58.66667,
+          "se": 2.91248,
+          "n": 48
+        },
+        "hazard_exposure": {
+          "mean": 0.09877,
+          "se": 0.01218,
+          "n": 48
+        },
+        "mean_reward": {
+          "mean": 0.19815,
+          "se": 0.01143,
+          "n": 48
+        },
+        "peak_live_enemies": {
+          "mean": 56.72917,
+          "se": 4.65253,
+          "n": 48
+        },
+        "action_distribution": [
+          0.4337,
+          0.0,
+          0.0538,
+          0.0033,
+          0.0208,
+          0.0,
+          0.2231,
+          0.2654,
+          0.0,
+          0.0
+        ],
+        "puck_focus_v1_classic": {
+          "n": 16,
+          "orb_casts_mean": 3.375,
+          "jaunt_casts_mean": 8.562,
+          "jaunt_total_disp_mean": 11416.9,
+          "jaunt_max_disp_mean": 2341.9
+        },
+        "chen_focus_v4_control_burst": {
+          "n": 16,
+          "tame_attempts_total": 33,
+          "tame_legal_attempts_total": 0,
+          "tame_illegal_attempts_total": 33,
+          "tame_legal_succeeded_mean": 2.062,
+          "tame_illegal_succeeded_total": 0
+        },
+        "boss_cc_blocked_total": 672,
+        "boss_cc_leaked_total": 0,
+        "by_preset": {
+          "v1_classic": {
+            "n": 16,
+            "wipe_rate": 0.4375,
+            "hero_deaths": 2.062,
+            "enemy_kills": 37.5,
+            "damage_dealt": 40069.1,
+            "mean_reward": 0.23758
+          },
+          "v2_core": {
+            "n": 16,
+            "wipe_rate": 0.25,
+            "hero_deaths": 2.375,
+            "enemy_kills": 49.69,
+            "damage_dealt": 47369.7,
+            "mean_reward": 0.24167
+          },
+          "v4_control_burst": {
+            "n": 16,
+            "wipe_rate": 0.1875,
+            "hero_deaths": 1.438,
+            "enemy_kills": 37.25,
+            "damage_dealt": 39228.0,
+            "mean_reward": 0.1152
+          }
+        },
+        "by_scenario": {
+          "wolf": {
+            "n": 12,
+            "wipe_rate": 0.25,
+            "hero_deaths": 2.75,
+            "enemy_kills": 71.17,
+            "damage_dealt": 50123.6,
+            "mean_reward": 0.24494
+          },
+          "ghost": {
+            "n": 12,
+            "wipe_rate": 0.9167,
+            "hero_deaths": 3.917,
+            "enemy_kills": 41.42,
+            "damage_dealt": 35452.8,
+            "mean_reward": 0.20926
+          },
+          "trolls": {
+            "n": 12,
+            "wipe_rate": 0.0,
+            "hero_deaths": 1.167,
+            "enemy_kills": 53.08,
+            "damage_dealt": 65037.1,
+            "mean_reward": 0.16848
+          },
+          "ogre_duo": {
+            "n": 12,
+            "wipe_rate": 0.0,
+            "hero_deaths": 0.0,
+            "enemy_kills": 0.25,
+            "damage_dealt": 18275.5,
+            "mean_reward": 0.16992
+          }
+        }
+      },
+      "gen3_pkg8c": {
+        "episodes": 48,
+        "runtime_errors": 0,
+        "wipe_rate": {
+          "mean": 0.35417,
+          "se": 0.06976,
+          "n": 48
+        },
+        "hero_deaths": {
+          "mean": 2.14583,
+          "se": 0.25263,
+          "n": 48
+        },
+        "enemy_kills": {
+          "mean": 38.125,
+          "se": 4.22081,
+          "n": 48
+        },
+        "damage_dealt": {
+          "mean": 43215.81875,
+          "se": 2914.01456,
+          "n": 48
+        },
+        "ability_casts": {
+          "mean": 58.83333,
+          "se": 2.45858,
+          "n": 48
+        },
+        "hazard_exposure": {
+          "mean": 0.136,
+          "se": 0.01469,
+          "n": 48
+        },
+        "mean_reward": {
+          "mean": 0.20809,
+          "se": 0.01099,
+          "n": 48
+        },
+        "peak_live_enemies": {
+          "mean": 57.5625,
+          "se": 4.70249,
+          "n": 48
+        },
+        "action_distribution": [
+          0.4059,
+          0.0,
+          0.0533,
+          0.008,
+          0.0253,
+          0.0,
+          0.1203,
+          0.3873,
+          0.0,
+          0.0
+        ],
+        "puck_focus_v1_classic": {
+          "n": 16,
+          "orb_casts_mean": 3.312,
+          "jaunt_casts_mean": 9.25,
+          "jaunt_total_disp_mean": 12242.3,
+          "jaunt_max_disp_mean": 2346.6
+        },
+        "chen_focus_v4_control_burst": {
+          "n": 16,
+          "tame_attempts_total": 31,
+          "tame_legal_attempts_total": 0,
+          "tame_illegal_attempts_total": 31,
+          "tame_legal_succeeded_mean": 1.938,
+          "tame_illegal_succeeded_total": 0
+        },
+        "boss_cc_blocked_total": 854,
+        "boss_cc_leaked_total": 0,
+        "by_preset": {
+          "v1_classic": {
+            "n": 16,
+            "wipe_rate": 0.5625,
+            "hero_deaths": 2.5,
+            "enemy_kills": 40.31,
+            "damage_dealt": 44765.3,
+            "mean_reward": 0.26361
+          },
+          "v2_core": {
+            "n": 16,
+            "wipe_rate": 0.25,
+            "hero_deaths": 2.375,
+            "enemy_kills": 39.06,
+            "damage_dealt": 47547.7,
+            "mean_reward": 0.23381
+          },
+          "v4_control_burst": {
+            "n": 16,
+            "wipe_rate": 0.25,
+            "hero_deaths": 1.562,
+            "enemy_kills": 35.0,
+            "damage_dealt": 37334.5,
+            "mean_reward": 0.12683
+          }
+        },
+        "by_scenario": {
+          "wolf": {
+            "n": 12,
+            "wipe_rate": 0.5833,
+            "hero_deaths": 3.5,
+            "enemy_kills": 68.5,
+            "damage_dealt": 49856.3,
+            "mean_reward": 0.25847
+          },
+          "ghost": {
+            "n": 12,
+            "wipe_rate": 0.75,
+            "hero_deaths": 3.583,
+            "enemy_kills": 39.42,
+            "damage_dealt": 33940.3,
+            "mean_reward": 0.21984
+          },
+          "trolls": {
+            "n": 12,
+            "wipe_rate": 0.0833,
+            "hero_deaths": 1.5,
+            "enemy_kills": 44.58,
+            "damage_dealt": 68876.4,
+            "mean_reward": 0.16938
+          },
+          "ogre_duo": {
+            "n": 12,
+            "wipe_rate": 0.0,
+            "hero_deaths": 0.0,
+            "enemy_kills": 0.0,
+            "damage_dealt": 20190.3,
+            "mean_reward": 0.18465
+          }
+        }
+      },
+      "pkg9_v1": {
+        "episodes": 48,
+        "runtime_errors": 0,
+        "wipe_rate": {
+          "mean": 0.33333,
+          "se": 0.06876,
+          "n": 48
+        },
+        "hero_deaths": {
+          "mean": 2.22917,
+          "se": 0.24415,
+          "n": 48
+        },
+        "enemy_kills": {
+          "mean": 37.33333,
+          "se": 4.27805,
+          "n": 48
+        },
+        "damage_dealt": {
+          "mean": 45726.58333,
+          "se": 3593.96358,
+          "n": 48
+        },
+        "ability_casts": {
+          "mean": 59.3125,
+          "se": 2.52034,
+          "n": 48
+        },
+        "hazard_exposure": {
+          "mean": 0.14493,
+          "se": 0.01494,
+          "n": 48
+        },
+        "mean_reward": {
+          "mean": 0.2036,
+          "se": 0.011,
+          "n": 48
+        },
+        "peak_live_enemies": {
+          "mean": 57.0625,
+          "se": 4.67294,
+          "n": 48
+        },
+        "action_distribution": [
+          0.4105,
+          0.0,
+          0.0572,
+          0.008,
+          0.0255,
+          0.0,
+          0.1018,
+          0.3969,
+          0.0,
+          0.0
+        ],
+        "puck_focus_v1_classic": {
+          "n": 16,
+          "orb_casts_mean": 3.438,
+          "jaunt_casts_mean": 9.75,
+          "jaunt_total_disp_mean": 12542.5,
+          "jaunt_max_disp_mean": 2325.5
+        },
+        "chen_focus_v4_control_burst": {
+          "n": 16,
+          "tame_attempts_total": 30,
+          "tame_legal_attempts_total": 0,
+          "tame_illegal_attempts_total": 30,
+          "tame_legal_succeeded_mean": 1.875,
+          "tame_illegal_succeeded_total": 0
+        },
+        "boss_cc_blocked_total": 846,
+        "boss_cc_leaked_total": 0,
+        "by_preset": {
+          "v1_classic": {
+            "n": 16,
+            "wipe_rate": 0.5,
+            "hero_deaths": 2.562,
+            "enemy_kills": 40.75,
+            "damage_dealt": 44893.5,
+            "mean_reward": 0.25932
+          },
+          "v2_core": {
+            "n": 16,
+            "wipe_rate": 0.25,
+            "hero_deaths": 2.5,
+            "enemy_kills": 37.12,
+            "damage_dealt": 53269.6,
+            "mean_reward": 0.22717
+          },
+          "v4_control_burst": {
+            "n": 16,
+            "wipe_rate": 0.25,
+            "hero_deaths": 1.625,
+            "enemy_kills": 34.12,
+            "damage_dealt": 39016.6,
+            "mean_reward": 0.1243
+          }
+        },
+        "by_scenario": {
+          "wolf": {
+            "n": 12,
+            "wipe_rate": 0.5833,
+            "hero_deaths": 3.417,
+            "enemy_kills": 68.5,
+            "damage_dealt": 49809.9,
+            "mean_reward": 0.25298
+          },
+          "ghost": {
+            "n": 12,
+            "wipe_rate": 0.75,
+            "hero_deaths": 3.667,
+            "enemy_kills": 39.42,
+            "damage_dealt": 33814.3,
+            "mean_reward": 0.21339
+          },
+          "trolls": {
+            "n": 12,
+            "wipe_rate": 0.0,
+            "hero_deaths": 1.833,
+            "enemy_kills": 41.33,
+            "damage_dealt": 78992.7,
+            "mean_reward": 0.1633
+          },
+          "ogre_duo": {
+            "n": 12,
+            "wipe_rate": 0.0,
+            "hero_deaths": 0.0,
+            "enemy_kills": 0.08,
+            "damage_dealt": 20289.4,
+            "mean_reward": 0.18472
+          }
+        }
+      },
+      "mixed_2pkg9_2scripted": {
+        "episodes": 48,
+        "runtime_errors": 0,
+        "wipe_rate": {
+          "mean": 0.29167,
+          "se": 0.0663,
+          "n": 48
+        },
+        "hero_deaths": {
+          "mean": 2.04167,
+          "se": 0.24904,
+          "n": 48
+        },
+        "enemy_kills": {
+          "mean": 33.0625,
+          "se": 3.7599,
+          "n": 48
+        },
+        "damage_dealt": {
+          "mean": 37730.06458,
+          "se": 2417.01935,
+          "n": 48
+        },
+        "ability_casts": {
+          "mean": 50.95833,
+          "se": 2.56061,
+          "n": 48
+        },
+        "hazard_exposure": {
+          "mean": 0.10091,
+          "se": 0.01082,
+          "n": 48
+        },
+        "mean_reward": {
+          "mean": 0.22823,
+          "se": 0.01213,
+          "n": 48
+        },
+        "peak_live_enemies": {
+          "mean": 55.95833,
+          "se": 4.59194,
+          "n": 48
+        },
+        "action_distribution": [
+          0.4223,
+          0.0,
+          0.0544,
+          0.008,
+          0.0194,
+          0.0,
+          0.0861,
+          0.4098,
+          0.0,
+          0.0
+        ],
+        "puck_focus_v1_classic": {
+          "n": 16,
+          "orb_casts_mean": 3.5,
+          "jaunt_casts_mean": 9.812,
+          "jaunt_total_disp_mean": 12784.7,
+          "jaunt_max_disp_mean": 2433.7
+        },
+        "chen_focus_v4_control_burst": {
+          "n": 16,
+          "tame_attempts_total": 33,
+          "tame_legal_attempts_total": 0,
+          "tame_illegal_attempts_total": 33,
+          "tame_legal_succeeded_mean": 2.062,
+          "tame_illegal_succeeded_total": 0
+        },
+        "boss_cc_blocked_total": 817,
+        "boss_cc_leaked_total": 0,
+        "by_preset": {
+          "v1_classic": {
+            "n": 16,
+            "wipe_rate": 0.4375,
+            "hero_deaths": 2.312,
+            "enemy_kills": 33.25,
+            "damage_dealt": 36130.5,
+            "mean_reward": 0.27258
+          },
+          "v2_core": {
+            "n": 16,
+            "wipe_rate": 0.125,
+            "hero_deaths": 1.938,
+            "enemy_kills": 45.19,
+            "damage_dealt": 47370.2,
+            "mean_reward": 0.28602
+          },
+          "v4_control_burst": {
+            "n": 16,
+            "wipe_rate": 0.3125,
+            "hero_deaths": 1.875,
+            "enemy_kills": 20.75,
+            "damage_dealt": 29689.5,
+            "mean_reward": 0.1261
+          }
+        },
+        "by_scenario": {
+          "wolf": {
+            "n": 12,
+            "wipe_rate": 0.4167,
+            "hero_deaths": 3.417,
+            "enemy_kills": 52.83,
+            "damage_dealt": 42933.0,
+            "mean_reward": 0.22651
+          },
+          "ghost": {
+            "n": 12,
+            "wipe_rate": 0.75,
+            "hero_deaths": 3.75,
+            "enemy_kills": 40.75,
+            "damage_dealt": 33401.3,
+            "mean_reward": 0.22462
+          },
+          "trolls": {
+            "n": 12,
+            "wipe_rate": 0.0,
+            "hero_deaths": 1.0,
+            "enemy_kills": 38.5,
+            "damage_dealt": 55152.6,
+            "mean_reward": 0.20333
+          },
+          "ogre_duo": {
+            "n": 12,
+            "wipe_rate": 0.0,
+            "hero_deaths": 0.0,
+            "enemy_kills": 0.17,
+            "damage_dealt": 19433.4,
+            "mean_reward": 0.25848
+          }
+        }
+      }
+    },
+    "paired_deltas": {
+      "pkg9_v1_minus_scripted": {
+        "wiped": {
+          "mean": 0.10417,
+          "se": 0.05359,
+          "ci95_lo": -0.0035,
+          "ci95_hi": 0.21183,
+          "t_stat": 1.944,
+          "n": 48
+        },
+        "hero_deaths": {
+          "mean": 0.16667,
+          "se": 0.16931,
+          "ci95_lo": -0.17347,
+          "ci95_hi": 0.5068,
+          "t_stat": 0.984,
+          "n": 48
+        },
+        "damage_dealt": {
+          "mean": 8298.58125,
+          "se": 2212.13866,
+          "ci95_lo": 3854.39468,
+          "ci95_hi": 12742.76782,
+          "t_stat": 3.751,
+          "n": 48
+        },
+        "enemy_kills": {
+          "mean": 7.54167,
+          "se": 3.0934,
+          "ci95_lo": 1.32703,
+          "ci95_hi": 13.7563,
+          "t_stat": 2.438,
+          "n": 48
+        },
+        "ability_casts": {
+          "mean": 17.66667,
+          "se": 1.84154,
+          "ci95_lo": 13.96702,
+          "ci95_hi": 21.36631,
+          "t_stat": 9.593,
+          "n": 48
+        },
+        "hazard_exposure": {
+          "mean": 0.06392,
+          "se": 0.00862,
+          "ci95_lo": 0.04661,
+          "ci95_hi": 0.08124,
+          "t_stat": 7.417,
+          "n": 48
+        },
+        "mean_reward": {
+          "mean": 0.01645,
+          "se": 0.00746,
+          "ci95_lo": 0.00146,
+          "ci95_hi": 0.03144,
+          "t_stat": 2.204,
+          "n": 48
+        }
+      },
+      "pkg9_v1_minus_gen3": {
+        "wiped": {
+          "mean": -0.02083,
+          "se": 0.03634,
+          "ci95_lo": -0.09384,
+          "ci95_hi": 0.05217,
+          "t_stat": -0.573,
+          "n": 48
+        },
+        "hero_deaths": {
+          "mean": 0.08333,
+          "se": 0.10666,
+          "ci95_lo": -0.13095,
+          "ci95_hi": 0.29762,
+          "t_stat": 0.781,
+          "n": 48
+        },
+        "damage_dealt": {
+          "mean": 2510.76458,
+          "se": 1267.3915,
+          "ci95_lo": -35.42494,
+          "ci95_hi": 5056.95411,
+          "t_stat": 1.981,
+          "n": 48
+        },
+        "enemy_kills": {
+          "mean": -0.79167,
+          "se": 0.86703,
+          "ci95_lo": -2.53352,
+          "ci95_hi": 0.95019,
+          "t_stat": -0.913,
+          "n": 48
+        },
+        "ability_casts": {
+          "mean": 0.47917,
+          "se": 0.23631,
+          "ci95_lo": 0.00442,
+          "ci95_hi": 0.95391,
+          "t_stat": 2.028,
+          "n": 48
+        },
+        "hazard_exposure": {
+          "mean": 0.00893,
+          "se": 0.00311,
+          "ci95_lo": 0.00267,
+          "ci95_hi": 0.01518,
+          "t_stat": 2.867,
+          "n": 48
+        },
+        "mean_reward": {
+          "mean": -0.00449,
+          "se": 0.00178,
+          "ci95_lo": -0.00806,
+          "ci95_hi": -0.00092,
+          "t_stat": -2.524,
+          "n": 48
+        }
+      },
+      "pkg9_v1_minus_gen2": {
+        "wiped": {
+          "mean": 0.04167,
+          "se": 0.05121,
+          "ci95_lo": -0.06122,
+          "ci95_hi": 0.14455,
+          "t_stat": 0.814,
+          "n": 48
+        },
+        "hero_deaths": {
+          "mean": 0.27083,
+          "se": 0.1356,
+          "ci95_lo": -0.00158,
+          "ci95_hi": 0.54324,
+          "t_stat": 1.997,
+          "n": 48
+        },
+        "damage_dealt": {
+          "mean": 3504.35417,
+          "se": 1978.78917,
+          "ci95_lo": -471.03328,
+          "ci95_hi": 7479.74161,
+          "t_stat": 1.771,
+          "n": 48
+        },
+        "enemy_kills": {
+          "mean": -4.14583,
+          "se": 2.39902,
+          "ci95_lo": -8.96547,
+          "ci95_hi": 0.6738,
+          "t_stat": -1.728,
+          "n": 48
+        },
+        "ability_casts": {
+          "mean": 0.64583,
+          "se": 0.95904,
+          "ci95_lo": -1.28088,
+          "ci95_hi": 2.57255,
+          "t_stat": 0.673,
+          "n": 48
+        },
+        "hazard_exposure": {
+          "mean": 0.04617,
+          "se": 0.00709,
+          "ci95_lo": 0.03192,
+          "ci95_hi": 0.06041,
+          "t_stat": 6.509,
+          "n": 48
+        },
+        "mean_reward": {
+          "mean": 0.00545,
+          "se": 0.00485,
+          "ci95_lo": -0.0043,
+          "ci95_hi": 0.01519,
+          "t_stat": 1.123,
+          "n": 48
+        }
+      },
+      "mixed_minus_scripted": {
+        "wiped": {
+          "mean": 0.0625,
+          "se": 0.05495,
+          "ci95_lo": -0.0479,
+          "ci95_hi": 0.1729,
+          "t_stat": 1.137,
+          "n": 48
+        },
+        "hero_deaths": {
+          "mean": -0.02083,
+          "se": 0.1412,
+          "ci95_lo": -0.30451,
+          "ci95_hi": 0.26284,
+          "t_stat": -0.148,
+          "n": 48
+        },
+        "damage_dealt": {
+          "mean": 302.0625,
+          "se": 1896.73698,
+          "ci95_lo": -3508.4821,
+          "ci95_hi": 4112.6071,
+          "t_stat": 0.159,
+          "n": 48
+        },
+        "enemy_kills": {
+          "mean": 3.27083,
+          "se": 2.1294,
+          "ci95_lo": -1.00713,
+          "ci95_hi": 7.5488,
+          "t_stat": 1.536,
+          "n": 48
+        },
+        "ability_casts": {
+          "mean": 9.3125,
+          "se": 1.49886,
+          "ci95_lo": 6.30128,
+          "ci95_hi": 12.32372,
+          "t_stat": 6.213,
+          "n": 48
+        },
+        "hazard_exposure": {
+          "mean": 0.01991,
+          "se": 0.00511,
+          "ci95_lo": 0.00964,
+          "ci95_hi": 0.03017,
+          "t_stat": 3.897,
+          "n": 48
+        },
+        "mean_reward": {
+          "mean": 0.04109,
+          "se": 0.00619,
+          "ci95_lo": 0.02865,
+          "ci95_hi": 0.05352,
+          "t_stat": 6.639,
+          "n": 48
+        }
+      },
+      "gen3_minus_scripted": {
+        "wiped": {
+          "mean": 0.125,
+          "se": 0.04824,
+          "ci95_lo": 0.02809,
+          "ci95_hi": 0.22191,
+          "t_stat": 2.591,
+          "n": 48
+        },
+        "hero_deaths": {
+          "mean": 0.08333,
+          "se": 0.16533,
+          "ci95_lo": -0.24882,
+          "ci95_hi": 0.41548,
+          "t_stat": 0.504,
+          "n": 48
+        },
+        "damage_dealt": {
+          "mean": 5787.81667,
+          "se": 2270.00521,
+          "ci95_lo": 1227.3762,
+          "ci95_hi": 10348.25714,
+          "t_stat": 2.55,
+          "n": 48
+        },
+        "enemy_kills": {
+          "mean": 8.33333,
+          "se": 2.96542,
+          "ci95_lo": 2.3758,
+          "ci95_hi": 14.29087,
+          "t_stat": 2.81,
+          "n": 48
+        },
+        "ability_casts": {
+          "mean": 17.1875,
+          "se": 1.79481,
+          "ci95_lo": 13.58174,
+          "ci95_hi": 20.79326,
+          "t_stat": 9.576,
+          "n": 48
+        },
+        "hazard_exposure": {
+          "mean": 0.055,
+          "se": 0.00808,
+          "ci95_lo": 0.03876,
+          "ci95_hi": 0.07124,
+          "t_stat": 6.803,
+          "n": 48
+        },
+        "mean_reward": {
+          "mean": 0.02094,
+          "se": 0.00731,
+          "ci95_lo": 0.00626,
+          "ci95_hi": 0.03562,
+          "t_stat": 2.865,
+          "n": 48
+        }
+      }
+    }
+  }
+}

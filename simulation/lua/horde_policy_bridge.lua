@@ -12,10 +12,24 @@ local Bridge = {}
 Bridge.__index = Bridge
 
 Bridge.OBS_DIM = 28
+Bridge.OBS_DIM_V2 = 32
 Bridge.GLOBAL_DIM = 8
 Bridge.ACT_DIM = 9
 Bridge.VISION_RADIUS = 1350
 Bridge.ALLY_QUERY_RADIUS = 900
+Bridge.LOCAL_CONGESTION_RADIUS = 220
+
+local ENCOUNTER_SWARM_SCORE = {
+    wolf = 1.0,
+    meepo = 1.0,
+    forest = 1.0,
+    ghost = 0.5,
+    trolls = 0.5,
+    bears = 0.0,
+    stone = 0.0,
+    winged = 0.0,
+    mechanical = 0.0,
+}
 
 Bridge.ACTION_NAMES = {
     [0] = "ENGAGE_PRIMARY_DIRECT",
@@ -56,6 +70,30 @@ local ROLE_BAND = {
     caster = { min = 440, ideal = 600, max = 760 },
     support = { min = 280, ideal = 420, max = 620 },
 }
+
+local ROLE_BAND_V2 = {
+    melee = { min = 0, ideal = 125, max = 210 },
+    captain = { min = 0, ideal = 135, max = 220 },
+    ranged = { min = 340, ideal = 510, max = 680 },
+    ranged_stand = { min = 280, ideal = 440, max = 600 },
+    caster = { min = 440, ideal = 600, max = 760 },
+    support = { min = 280, ideal = 420, max = 620 },
+}
+
+local function resolveLiveCap(world, runtime)
+    local cap = (world and tonumber(world.liveCap))
+        or (world and world.encounter and tonumber(world.encounter.liveCap))
+        or (runtime and runtime.manager and runtime.manager.world and tonumber(runtime.manager.world.liveCap))
+        or 80
+    return math.max(10.0, cap)
+end
+
+local function resolveEncounterId(world, runtime)
+    local id = (world and world.encounter and world.encounter.id)
+        or (runtime and runtime.encounterId)
+        or ""
+    return string.lower(tostring(id))
+end
 
 local FALLBACK_ANGLES_DEG = { 0, 35, -35, 70, -70, 110, -110, 150, -150 }
 
@@ -252,6 +290,10 @@ function Bridge.new(opts)
     if syncMode ~= "live_decide" and syncMode ~= "step_sync" then
         error("HordePolicyBridge.new invalid syncMode: " .. syncMode)
     end
+    local obsVerExplicit = (opts.obsVersion ~= nil)
+    local obsVer = obsVerExplicit and ((tonumber(opts.obsVersion) == 2) and 2 or 1) or 1
+    local rewVerExplicit = (opts.rewardVersion ~= nil)
+    local rewVer = rewVerExplicit and ((tonumber(opts.rewardVersion) == 2) and 2 or 1) or obsVer
     return setmetatable({
         runtime = nil,
         hordeAI = nil,
@@ -263,6 +305,10 @@ function Bridge.new(opts)
         policy = nil,
         policyLoaded = false,
         policyStatus = "unloaded",
+        obsVersion = obsVer,
+        obsVersionExplicit = obsVerExplicit,
+        rewardVersion = rewVer,
+        rewardVersionExplicit = rewVerExplicit,
         obsNoiseStd = tonumber(opts.obsNoiseStd) or 0.0,
         externalActions = {},
         syncedLuaActions = {},
@@ -277,6 +323,40 @@ function Bridge.new(opts)
     }, Bridge)
 end
 
+function Bridge:isObsV2()
+    return self.obsVersion == 2
+end
+
+function Bridge:getObsDim()
+    return (self.obsVersion == 2) and Bridge.OBS_DIM_V2 or Bridge.OBS_DIM
+end
+
+function Bridge:setObsVersion(v)
+    if v == nil then
+        self.obsVersionExplicit = false
+        return self.obsVersion
+    end
+    local nv = (tonumber(v) == 2) and 2 or 1
+    self.obsVersion = nv
+    self.obsVersionExplicit = true
+    if not self.rewardVersionExplicit then
+        self.rewardVersion = nv
+    end
+    return self.obsVersion
+end
+
+function Bridge:setRewardVersion(v)
+    if v == nil then
+        self.rewardVersionExplicit = false
+        self.rewardVersion = self.obsVersion
+        return self.rewardVersion
+    end
+    local nv = (tonumber(v) == 2) and 2 or 1
+    self.rewardVersion = nv
+    self.rewardVersionExplicit = true
+    return self.rewardVersion
+end
+
 function Bridge:_resetStats()
     self.prevUnitState = {}
     self.pendingDamageByUnit = {}
@@ -289,6 +369,8 @@ function Bridge:_resetStats()
     self.ep = {
         decisions = 0,
         rewardSum = 0,
+        rewardV1Sum = 0,
+        rewardV2Sum = 0,
         rEncircleSum = 0,
         rRoleSum = 0,
         rPressureSum = 0,
@@ -297,10 +379,13 @@ function Bridge:_resetStats()
         angularSpreadSum = 0,
         angularSpreadCount = 0,
         clumpCount = 0,
+        congestionSum = 0,
         roleHitCount = 0,
         pressureOkCount = 0,
         pressureEvalCount = 0,
         hazardExpCount = 0,
+        hazardOppCount = 0,
+        hazardEvadeActCount = 0,
         stallCount = 0,
         totalHeroDmg = 0,
         heroDisplacement = 0,
@@ -330,11 +415,29 @@ function Bridge:setMode(mode, policyPath)
                 self.policy = pol
                 self.policyLoaded = true
                 self.policyStatus = tostring(info)
+                if not self.obsVersionExplicit then
+                    local detected = (tonumber(pol.OBS_DIM) == Bridge.OBS_DIM_V2) and 2 or 1
+                    self.obsVersion = detected
+                    if not self.rewardVersionExplicit then
+                        self.rewardVersion = detected
+                    end
+                end
             else
                 self.policy = nil
                 self.policyLoaded = false
                 self.policyStatus = tostring(info)
             end
+        elseif self.policy and not self.obsVersionExplicit then
+            local detected = (tonumber(self.policy.OBS_DIM) == Bridge.OBS_DIM_V2) and 2 or 1
+            self.obsVersion = detected
+            if not self.rewardVersionExplicit then
+                self.rewardVersion = detected
+            end
+        end
+    elseif not self.obsVersionExplicit then
+        self.obsVersion = 1
+        if not self.rewardVersionExplicit then
+            self.rewardVersion = 1
         end
     end
     return self.policyLoaded
@@ -449,6 +552,12 @@ function Bridge:attach(runtime, opts)
         self.obsNoiseStd = 0.0
     end
 
+    if opts.obsVersion ~= nil then
+        self:setObsVersion(opts.obsVersion)
+    end
+    if opts.rewardVersion ~= nil then
+        self:setRewardVersion(opts.rewardVersion)
+    end
     if opts.syncMode ~= nil then
         self:setSyncMode(opts.syncMode)
     end
@@ -494,7 +603,8 @@ function Bridge:detach()
     self._attached = false
 end
 
--- Build 28-float local observation strictly from unit state + Observer.localPerception(world, unit, 1350).
+-- Build local observation (28-D legacy bit-exact when obsVersion ~= 2, 32-D Package 9 obsV2 when obsVersion == 2)
+-- strictly from unit state + Observer.localPerception(world, unit, 1350) (+ wave context scalars in v2).
 function Bridge:buildUnitObs(unit, world, applyNoise)
     local runtime = self.runtime
     local hordeAI = self.hordeAI or resolveHordeAI(runtime)
@@ -503,10 +613,19 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
     local lp = Observer.localPerception(world, unit, Bridge.VISION_RADIUS)
     local uPos = lp.origin
     local role = HordeAI.inferRole(unit)
-    local rIdx = ROLE_INDEX[role] or 1
+    local isV2 = (self.obsVersion == 2)
+    local obsDim = isV2 and Bridge.OBS_DIM_V2 or Bridge.OBS_DIM
+    local rIdx = ROLE_INDEX[role]
+    if not rIdx then
+        if isV2 and role == "ranged_stand" then
+            rIdx = ROLE_INDEX.ranged
+        else
+            rIdx = 1
+        end
+    end
 
     local obs = {}
-    for i = 1, Bridge.OBS_DIM do obs[i] = 0.0 end
+    for i = 1, obsDim do obs[i] = 0.0 end
 
     -- 0..4 (1..5): role_onehot
     obs[rIdx] = 1.0
@@ -514,7 +633,8 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
     -- 5 (6): self_hp_pct
     local hp = (unit.GetHealth and unit:GetHealth()) or 1
     local maxHp = math.max(1, (unit.GetMaxHealth and unit:GetMaxHealth()) or 1)
-    obs[6] = clamp(hp / maxHp, 0.0, 1.0)
+    local selfHpPct = clamp(hp / maxHp, 0.0, 1.0)
+    obs[6] = selfHpPct
 
     -- 6 (7): self_dist_center
     obs[7] = clamp(dist2D(uPos, center) / 1920.0, 0.0, 1.5)
@@ -530,6 +650,7 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
     local attackersByHero = {}
     local visHeroes = lp.visibleHeroes or {}
     local nearbyAllies900 = {}
+    local alliesWithin220 = 0
     local minAllyDist = math.huge
     local woundedCount = 0
     local wSumX, wSumY = 0, 0
@@ -537,6 +658,9 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
     for i = 1, #(lp.nearbyAllies or {}) do
         local ally = lp.nearbyAllies[i]
         local d = ally.distance or dist2D(uPos, ally.pos)
+        if d <= Bridge.LOCAL_CONGESTION_RADIUS then
+            alliesWithin220 = alliesWithin220 + 1
+        end
         if d <= Bridge.ALLY_QUERY_RADIUS then
             nearbyAllies900[#nearbyAllies900 + 1] = ally
             if d < minAllyDist then minAllyDist = d end
@@ -570,6 +694,42 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
         end
     end
 
+    -- Wave-level density & archetype metadata (always computed for metrics/v2 reward; only written to obs in v2)
+    local liveCap = resolveLiveCap(world, runtime)
+    local encId = resolveEncounterId(world, runtime)
+    local worldEnemies = (world and world.enemies) or nil
+    local liveEnemies = 0
+    local rangedCasterCount = 0
+    if worldEnemies and #worldEnemies > 0 then
+        for i = 1, #worldEnemies do
+            local e = worldEnemies[i]
+            if e and e.alive ~= false then
+                liveEnemies = liveEnemies + 1
+                local er = e.role or (e.entity and HordeAI.inferRole(e.entity)) or "melee"
+                if er == "ranged" or er == "ranged_stand" or er == "caster" then
+                    rangedCasterCount = rangedCasterCount + 1
+                end
+            end
+        end
+    else
+        liveEnemies = 1 + #(lp.nearbyAllies or {})
+        if role == "ranged" or role == "ranged_stand" or role == "caster" then
+            rangedCasterCount = rangedCasterCount + 1
+        end
+        for i = 1, #(lp.nearbyAllies or {}) do
+            local al = lp.nearbyAllies[i]
+            local ar = al.role or (al.entity and HordeAI.inferRole(al.entity)) or "melee"
+            if ar == "ranged" or ar == "ranged_stand" or ar == "caster" then
+                rangedCasterCount = rangedCasterCount + 1
+            end
+        end
+    end
+    local rangedCasterFrac = (liveEnemies > 0) and clamp(rangedCasterCount / liveEnemies, 0.0, 1.0) or 0.0
+    local liveDensityRatio = clamp(liveEnemies / liveCap, 0.0, 1.5)
+    local localCongestion = clamp(alliesWithin220 / 8.0, 0.0, 1.0)
+    local swarmScore = ENCOUNTER_SWARM_SCORE[encId]
+    if swarmScore == nil then swarmScore = 0.0 end
+
     -- Select primary_hero (nearest visible) and alt_hero (least-pressured other visible)
     local primary, alt = nil, nil
     local bestPrimDist = math.huge
@@ -598,6 +758,8 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
         end
     end
 
+    local atkDenom = isV2 and math.max(6.0, liveCap * 0.25) or 6.0
+
     -- 9..13 (10..14): primary_hero
     if primary then
         local dx = primary.pos.x - uPos.x
@@ -607,7 +769,7 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
         obs[11] = clamp(dy / Bridge.VISION_RADIUS, -1.0, 1.0)
         obs[12] = clamp(d / Bridge.VISION_RADIUS, 0.0, 1.0)
         obs[13] = clamp((primary.hpPct or 100) / 100.0, 0.0, 1.0)
-        obs[14] = clamp((attackersByHero[primary.playerId] or 0) / 6.0, 0.0, 1.0)
+        obs[14] = clamp((attackersByHero[primary.playerId] or 0) / atkDenom, 0.0, 1.0)
     end
 
     -- 14..18 (15..19): alt_hero
@@ -619,11 +781,16 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
         obs[16] = clamp(dy / Bridge.VISION_RADIUS, -1.0, 1.0)
         obs[17] = clamp(d / Bridge.VISION_RADIUS, 0.0, 1.0)
         obs[18] = clamp((alt.hpPct or 100) / 100.0, 0.0, 1.0)
-        obs[19] = clamp((attackersByHero[alt.playerId] or 0) / 6.0, 0.0, 1.0)
+        obs[19] = clamp((attackersByHero[alt.playerId] or 0) / atkDenom, 0.0, 1.0)
     end
 
-    -- 19 (20): nearby_allies_norm
-    obs[20] = clamp(#nearbyAllies900 / 10.0, 0.0, 1.0)
+    -- 19 (20): nearby_allies_norm (v1 bit-exact /10.0; v2 smooth log1p scale so 50..120 never saturates)
+    if isV2 then
+        local logDenom = math.log(1.0 + math.max(40.0, liveCap))
+        obs[20] = clamp(math.log(1.0 + #nearbyAllies900) / logDenom, 0.0, 1.0)
+    else
+        obs[20] = clamp(#nearbyAllies900 / 10.0, 0.0, 1.0)
+    end
 
     -- 20 (21): nearest_ally_dist
     local minAllyNorm = (#nearbyAllies900 > 0) and clamp(minAllyDist / 400.0, 0.0, 1.0) or 1.0
@@ -649,7 +816,8 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
     obs[22] = angularCrowding
 
     -- 22 (23): wounded_allies_norm
-    obs[23] = clamp(woundedCount / 6.0, 0.0, 1.0)
+    local woundedDenom = isV2 and math.max(6.0, liveCap * 0.20) or 6.0
+    obs[23] = clamp(woundedCount / woundedDenom, 0.0, 1.0)
 
     -- 23..24 (24..25): wounded_centroid_rel
     local woundedCentroid = nil
@@ -708,15 +876,23 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
     obs[27] = clamp(escX, -1.0, 1.0)
     obs[28] = clamp(escY, -1.0, 1.0)
 
-    -- Optional observation noise during domain randomization (preserves role onehot & token flag).
+    -- 28..31 (29..32): Package 9 density & encounter-archetype context (obsV2 only)
+    if isV2 then
+        obs[29] = liveDensityRatio
+        obs[30] = swarmScore
+        obs[31] = rangedCasterFrac
+        obs[32] = localCongestion
+    end
+
+    -- Optional observation noise during domain randomization (preserves role onehot, token flag, and v2 archetype label).
     if applyNoise and self.obsNoiseStd > 0 then
         local std = self.obsNoiseStd
-        for i = 6, Bridge.OBS_DIM do
-            if i ~= 9 then
+        for i = 6, obsDim do
+            if i ~= 9 and not (isV2 and i == 30) then
                 local lo = (i == 6 or i == 7 or i == 8 or i == 12 or i == 13 or i == 14
                     or i == 17 or i == 18 or i == 19 or i == 20 or i == 21 or i == 22
-                    or i == 23 or i == 26) and 0.0 or -1.0
-                local hi = (i == 7) and 1.5 or 1.0
+                    or i == 23 or i == 26 or i == 29 or i == 31 or i == 32) and 0.0 or -1.0
+                local hi = (i == 7 or i == 29) and 1.5 or 1.0
                 obs[i] = clamp(obs[i] + deterministicNormal() * std, lo, hi)
             end
         end
@@ -725,11 +901,19 @@ function Bridge:buildUnitObs(unit, world, applyNoise)
     local meta = {
         role = role,
         origin = uPos,
+        selfHpPct = selfHpPct,
         primary = primary,
         alt = alt,
         visibleHeroes = visHeroes,
         attackersByHero = attackersByHero,
         nearbyAlliesCount = #nearbyAllies900,
+        alliesWithin220 = alliesWithin220,
+        localCongestion = localCongestion,
+        liveEnemies = liveEnemies,
+        liveCap = liveCap,
+        encounterId = encId,
+        swarmScore = swarmScore,
+        rangedCasterFrac = rangedCasterFrac,
         minAllyDist = (#nearbyAllies900 > 0) and minAllyDist or 9999,
         angularCrowding = angularCrowding,
         minAngularSepDeg = minAngularSepDeg,
@@ -777,11 +961,12 @@ function Bridge:buildGlobalObs(runtime, world)
     local meanSpread = (pairCount > 0) and (pairDistSum / pairCount) or 0
     local started = (runtime and runtime.encounterStartedAt) or 10.0
     local elapsed = math.max(0, (world.time or started) - started)
+    local enemyDenom = (self.obsVersion == 2) and math.max(16.0, resolveLiveCap(world, runtime)) or 16.0
 
     local g = json.array({
         clamp(aliveHeroes / 4.0, 0.0, 1.0),
         (hpMaxSum > 0) and clamp(hpSum / hpMaxSum, 0.0, 1.0) or 0.0,
-        clamp(aliveEnemies / 16.0, 0.0, 1.0),
+        clamp(aliveEnemies / enemyDenom, 0.0, 1.0),
         clamp(tonumber(tel.intensity) or 0.0, 0.0, 1.0),
         clamp(tonumber(tel.teamReserve) or 0.0, 0.0, 1.0),
         crisisFlag,
@@ -794,7 +979,8 @@ end
 function Bridge:_executeAction(aiSelf, unit, actionId, meta, fallbackTarget, world)
     local runtime = self.runtime
     local role = meta.role
-    local band = ROLE_BAND[role] or ROLE_BAND.melee
+    local bandTable = (self.obsVersion == 2) and ROLE_BAND_V2 or ROLE_BAND
+    local band = bandTable[role] or bandTable.melee
     local uPos = meta.origin
     local prim = meta.primary
     local targetEnt = (prim and prim.entity) or fallbackTarget
@@ -1208,17 +1394,133 @@ function Bridge:_computeUnitReward(u, uid, meta, prev)
     local activeStrikeBonus = (attacking and not disabled) and 0.06 or 0.0
     local rEngage = clamp(math.min(dmgDelta / 45.0, 1.0) * 0.20 + activeStrikeBonus, 0.0, 0.20)
 
-    local total = rEncircle + rRole + rPressure + rSurv + rEngage
+    local totalV1 = rEncircle + rRole + rPressure + rSurv + rEngage
 
-    -- Update episode behavioral aggregates
+    -- Density-scaled, role-diverse Package 9 reward (v2) computed identically for all policies when inspected.
+    local rEncV2, rRoleV2, rPresV2, rSurvV2, rEngV2 = rEncircle, rRole, rPressure, rSurv, rEngage
+    do
+        local engageR2 = (role == "melee" or role == "captain") and 520.0 or 780.0
+        local enc2 = 0.0
+        if prim and d <= engageR2 then
+            local sc2 = (d <= 520.0) and 0.32 or 0.24
+            enc2 = sc2 * (1.0 - (meta.angularCrowding or 0.0))
+            if (curAct == 1 or curAct == 2) and ((meta.angularCrowding or 0.0) > 0.25 or (meta.localCongestion or 0.0) > 0.30) then
+                enc2 = enc2 + 0.06
+            end
+        end
+        local cong = meta.localCongestion or 0.0
+        enc2 = enc2 - 0.18 * cong
+        if (meta.minAllyDist or 9999) < 65.0 then
+            enc2 = enc2 - 0.10
+        end
+        rEncV2 = clamp(enc2, -0.25, 0.35)
+
+        local role2 = rRole
+        if role == "ranged_stand" then
+            if d >= 280 and d <= 600 then
+                role2 = 0.35
+            elseif d < 200 then
+                role2 = -0.28
+            elseif d > 680 and (d - prevDist > 8.0) then
+                role2 = -0.15
+            elseif d > 600 and (prevDist - d > 8.0) then
+                role2 = 0.08
+            else
+                role2 = 0.0
+            end
+        elseif role == "support" and curAct == 6 and (meta.woundedCount or 0) > 0 then
+            role2 = clamp(role2 + 0.12, -0.25, 0.45)
+        elseif curAct == 6 and (meta.woundedCount or 0) >= 2 and meta.woundedCentroid then
+            local dw = dist2D(meta.origin, meta.woundedCentroid)
+            if dw <= 360 and d <= engageR2 and ((meta.selfHpPct or 1.0) < 0.72 or (meta.swarmScore or 0) >= 0.5) then
+                role2 = clamp(role2 + 0.08, -0.30, 0.40)
+            end
+        end
+        -- Slight encounter-aligned tactical nuance (never hard-coded action lock).
+        if (meta.swarmScore or 0) >= 1.0 and (curAct == 1 or curAct == 2 or curAct == 3) and d <= engageR2 then
+            role2 = clamp(role2 + 0.04, -0.30, 0.42)
+        elseif (meta.rangedCasterFrac or 0) >= 0.5 and (curAct == 4 or curAct == 5) and d >= 260 and d <= 760 then
+            role2 = clamp(role2 + 0.05, -0.30, 0.42)
+        end
+        rRoleV2 = role2
+
+        local pres2 = 0.0
+        if #meta.visibleHeroes >= 2 and tgtEnt then
+            local tgtPid2, tgtHpPct2 = nil, 100
+            for i = 1, #meta.visibleHeroes do
+                if meta.visibleHeroes[i].entity == tgtEnt then
+                    tgtPid2 = meta.visibleHeroes[i].playerId
+                    tgtHpPct2 = meta.visibleHeroes[i].hpPct or 100
+                    break
+                end
+            end
+            if tgtPid2 ~= nil then
+                local atkCnt2 = meta.attackersByHero[tgtPid2] or 0
+                local idealPerHero = math.max(4.0, (meta.liveEnemies or 16.0) / math.max(1.0, #meta.visibleHeroes))
+                local hasUnder2, hasHealthy2 = false, false
+                for i = 1, #meta.visibleHeroes do
+                    local h = meta.visibleHeroes[i]
+                    if h.playerId ~= tgtPid2 then
+                        if (meta.attackersByHero[h.playerId] or 0) <= idealPerHero * 0.85 then hasUnder2 = true end
+                        if (h.hpPct or 100) > 50 then hasHealthy2 = true end
+                    end
+                end
+                if atkCnt2 <= idealPerHero * 1.15 and d <= engageR2 then
+                    pres2 = pres2 + 0.22
+                elseif atkCnt2 > idealPerHero * 1.45 and hasUnder2 then
+                    pres2 = pres2 - 0.25
+                end
+                if tgtHpPct2 < 25 and hasHealthy2 then
+                    pres2 = pres2 - 0.20
+                end
+            end
+        end
+        rPresV2 = clamp(pres2, -0.35, 0.25)
+
+        local surv2 = 0.0
+        local hp2 = meta.hazardProx or 0.0
+        local prevHp2 = (prev and prev.lastHazProx) or 0.0
+        if hp2 >= 0.70 then
+            surv2 = surv2 - 0.50
+        elseif prevHp2 >= 0.35 and hp2 < prevHp2 - 0.08 then
+            surv2 = surv2 + 0.35
+        end
+        if hp2 >= 0.30 and curAct == 7 then
+            surv2 = surv2 + 0.16
+        elseif hp2 < 0.05 and curAct == 7 and (meta.selfHpPct or 1.0) > 0.35 then
+            surv2 = surv2 - 0.10
+        end
+        if stalled then
+            surv2 = surv2 - 0.08
+        end
+        if curAct ~= nil and prev and prev.lastAction ~= nil and prev.prevAction ~= nil then
+            if curAct ~= prev.lastAction and curAct == prev.prevAction then
+                surv2 = surv2 - 0.05
+            end
+        end
+        rSurvV2 = clamp(surv2, -0.50, 0.40)
+    end
+    local totalV2 = rEncV2 + rRoleV2 + rPresV2 + rSurvV2 + rEngV2
+
+    local useV2 = (self.rewardVersion == 2)
+    local total = useV2 and totalV2 or totalV1
+    local outEnc = useV2 and rEncV2 or rEncircle
+    local outRole = useV2 and rRoleV2 or rRole
+    local outPres = useV2 and rPresV2 or rPressure
+    local outSurv = useV2 and rSurvV2 or rSurv
+
+    -- Update episode behavioral aggregates (keep legacy behavioral definitions intact for apples-to-apples comparison)
     local ep = self.ep
     ep.decisions = ep.decisions + 1
     ep.rewardSum = ep.rewardSum + total
-    ep.rEncircleSum = ep.rEncircleSum + rEncircle
-    ep.rRoleSum = ep.rRoleSum + rRole
-    ep.rPressureSum = ep.rPressureSum + rPressure
-    ep.rSurvivalSum = ep.rSurvivalSum + rSurv
+    ep.rewardV1Sum = ep.rewardV1Sum + totalV1
+    ep.rewardV2Sum = ep.rewardV2Sum + totalV2
+    ep.rEncircleSum = ep.rEncircleSum + outEnc
+    ep.rRoleSum = ep.rRoleSum + outRole
+    ep.rPressureSum = ep.rPressureSum + outPres
+    ep.rSurvivalSum = ep.rSurvivalSum + outSurv
     ep.rEngageSum = ep.rEngageSum + rEngage
+    ep.congestionSum = ep.congestionSum + (meta.localCongestion or 0.0)
     if prim then
         ep.angularSpreadSum = ep.angularSpreadSum + (1.0 - (meta.angularCrowding or 0.0))
         ep.angularSpreadCount = ep.angularSpreadCount + 1
@@ -1230,18 +1532,27 @@ function Bridge:_computeUnitReward(u, uid, meta, prev)
         if pressureOk then ep.pressureOkCount = ep.pressureOkCount + 1 end
     end
     if hazExposed then ep.hazardExpCount = ep.hazardExpCount + 1 end
+    if (meta.hazardProx or 0) >= 0.30 then
+        ep.hazardOppCount = ep.hazardOppCount + 1
+        if curAct == 7 then ep.hazardEvadeActCount = ep.hazardEvadeActCount + 1 end
+    end
     if stalled then ep.stallCount = ep.stallCount + 1 end
 
     return total, {
-        r_encircle = rEncircle,
-        r_role = rRole,
-        r_pressure_balance = rPressure,
-        r_survival_flow = rSurv,
+        r_encircle = outEnc,
+        r_role = outRole,
+        r_pressure_balance = outPres,
+        r_survival_flow = outSurv,
         r_engagement_cap = rEngage,
+        r_v1_total = totalV1,
+        r_v2_total = totalV2,
         dmg_dealt = dmgDelta,
         clumped = clumped and 1 or 0,
+        local_congestion = meta.localCongestion or 0.0,
         role_hit = roleHit and 1 or 0,
         hazard_exposed = hazExposed and 1 or 0,
+        hazard_opp = ((meta.hazardProx or 0) >= 0.30) and 1 or 0,
+        hazard_evade_act = (((meta.hazardProx or 0) >= 0.30) and curAct == 7) and 1 or 0,
         stalled = stalled and 1 or 0,
         action_id = curAct,
     }, d
@@ -1327,7 +1638,8 @@ function Bridge:stepRewardAndCollect(runtime, opts)
             local lastObs = (prev and prev.lastObs) or nil
             if not lastObs then
                 lastObs = {}
-                for k = 1, Bridge.OBS_DIM do lastObs[k] = 0.0 end
+                local obsDim = self:getObsDim()
+                for k = 1, obsDim do lastObs[k] = 0.0 end
             end
             agents[uid] = {
                 obs = json.array(lastObs),
@@ -1361,20 +1673,29 @@ function Bridge:getEpisodeMetrics()
         decisions = ep.decisions,
         mean_angular_spread = (ep.angularSpreadCount > 0) and (ep.angularSpreadSum / ep.angularSpreadCount) or 0.0,
         clumping_rate = hasDecisions and (ep.clumpCount / n) or 0.0,
+        mean_local_congestion = hasDecisions and (ep.congestionSum / n) or 0.0,
         role_fidelity = hasDecisions and (ep.roleHitCount / n) or 0.0,
         pressure_balance = (ep.pressureEvalCount > 0) and (ep.pressureOkCount / ep.pressureEvalCount) or 1.0,
         hazard_exposure_rate = hasDecisions and (ep.hazardExpCount / n) or 0.0,
+        hazard_opp_count = ep.hazardOppCount,
+        hazard_evade_act_count = ep.hazardEvadeActCount,
+        hazard_evade_act_rate = (ep.hazardOppCount > 0) and (ep.hazardEvadeActCount / ep.hazardOppCount) or 0.0,
         stall_rate = hasDecisions and (ep.stallCount / n) or 0.0,
         action_counts = ac,
         total_hero_dmg = ep.totalHeroDmg,
         hero_displacement = ep.heroDisplacement,
         total_reward = ep.rewardSum,
         mean_reward = hasDecisions and (ep.rewardSum / n) or 0.0,
+        mean_reward_v1 = hasDecisions and (ep.rewardV1Sum / n) or 0.0,
+        mean_reward_v2 = hasDecisions and (ep.rewardV2Sum / n) or 0.0,
         r_encircle_mean = hasDecisions and (ep.rEncircleSum / n) or 0.0,
         r_role_mean = hasDecisions and (ep.rRoleSum / n) or 0.0,
         r_pressure_balance_mean = hasDecisions and (ep.rPressureSum / n) or 0.0,
         r_survival_flow_mean = hasDecisions and (ep.rSurvivalSum / n) or 0.0,
         r_engagement_cap_mean = hasDecisions and (ep.rEngageSum / n) or 0.0,
+        obs_dim = self:getObsDim(),
+        obs_version = self.obsVersion,
+        reward_version = self.rewardVersion,
         policy_mode = self.mode,
         policy_loaded = self.policyLoaded,
         policy_load_count = self.policyLoadCount or 0,

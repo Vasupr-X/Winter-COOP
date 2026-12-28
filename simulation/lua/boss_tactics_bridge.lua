@@ -14,6 +14,10 @@
 --   2 = SPLIT_TEAM_ZONE
 --   3 = PRESSURE_LOW_HP_SAFE
 --   4 = DEFER_BOSS_AI
+--
+-- Supports backwards-compatible 16-D obs (v1, frozen Stage 9 exported_boss_tactics_policy.lua)
+-- and 28-D boss-conditioned obs (v2, Package 9 exported_boss_tactics_pkg9_v1.lua).
+-- v2 auto-selects when loaded policy has M.OBS_DIM == 28 or opts.obsVersion == 2.
 
 local ArenaCfg = require("winter.arena_cfg")
 
@@ -21,6 +25,7 @@ local Bridge = {}
 Bridge.__index = Bridge
 
 Bridge.OBS_DIM = 16
+Bridge.OBS_DIM_V2 = 28
 Bridge.ACT_DIM = 5
 Bridge.DECISION_CADENCE = 1.0
 
@@ -47,6 +52,20 @@ local CLOSE_CALL_HI = 0.60
 
 local _ORIG_APPLY_DAMAGE = nil
 local _ACTIVE_BRIDGE = nil
+local _BOSS_IMMUNITY_MOD = nil
+
+local function getBossImmunity()
+    if _BOSS_IMMUNITY_MOD ~= nil then
+        return _BOSS_IMMUNITY_MOD or nil
+    end
+    local ok, mod = pcall(require, "winter.boss_immunity")
+    if ok and type(mod) == "table" then
+        _BOSS_IMMUNITY_MOD = mod
+        return mod
+    end
+    _BOSS_IMMUNITY_MOD = false
+    return nil
+end
 
 local function isFinite(v)
     return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
@@ -183,35 +202,162 @@ end
 
 function Bridge.new(opts)
     opts = opts or {}
+    local explicitV = (opts.obsVersion ~= nil)
+    local obsV = (tonumber(opts.obsVersion) == 2) and 2 or 1
     return setmetatable({
         mode = tostring(opts.mode or "baseline"), -- baseline | external | lua_policy
         policyPath = opts.policyPath,
         policy = nil,
+        obsVersion = obsV,
+        _explicitObsVersion = explicitV,
         runtime = nil,
         currentAction = 4, -- DEFER_BOSS_AI by default
         _origBossSelectAttack = nil,
         _origDirSelectTarget = nil,
         _origDirSelectBehavior = nil,
+        _origFilterMod = nil,
+        _wrappedFilterMod = nil,
         _hookedBossAI = nil,
         _hookedDir = nil,
         _active = false,
         _bossSnapshots = {},
         _stats = {},
         _obsScratch = {},
+        _bossOrderCooldowns = {},
+        _bossTargetCache = {},
     }, Bridge)
 end
 
-function Bridge:setMode(mode, policyPath)
+function Bridge:getObsDim()
+    return (self.obsVersion == 2) and Bridge.OBS_DIM_V2 or Bridge.OBS_DIM
+end
+
+function Bridge:setMode(mode, policyPath, opts)
     self.mode = tostring(mode or "baseline")
     if policyPath ~= nil then
         self.policyPath = policyPath
     end
+    if opts and opts.obsVersion ~= nil then
+        self._explicitObsVersion = true
+        self.obsVersion = (tonumber(opts.obsVersion) == 2) and 2 or 1
+    end
     if self.mode == "lua_policy" then
         assert(self.policyPath and #tostring(self.policyPath) > 0, "lua_policy mode requires policyPath")
         self.policy = loadLuaPolicyModule(self.policyPath)
+        if not (opts and opts.obsVersion ~= nil) then
+            if tonumber(self.policy.OBS_DIM) == Bridge.OBS_DIM_V2 then
+                self.obsVersion = 2
+            elseif not self._explicitObsVersion then
+                self.obsVersion = 1
+            end
+        end
     else
         self.policy = nil
+        if not (opts and opts.obsVersion ~= nil) and not self._explicitObsVersion then
+            self.obsVersion = 1
+        end
     end
+end
+
+function Bridge:_getEncState()
+    local mgr = self.runtime and self.runtime.manager
+    if mgr and mgr.getState then
+        local ok, st = pcall(mgr.getState, mgr)
+        if ok and type(st) == "table" then return st end
+    end
+    return nil
+end
+
+function Bridge:_identifyBossFamily()
+    local enc = self:_getEncState()
+    local encId = tostring((enc and enc.id) or "")
+    if encId == "ogre_duo" or encId == "boss_ogre_duo" or encId == "ogre" then
+        return "ogre_duo"
+    elseif encId == "boss_enigma" or encId == "enigma" then
+        return "enigma"
+    elseif encId == "boss_razor" or encId == "razor" then
+        return "razor"
+    end
+    local bosses = self:_getBosses()
+    for _, b in ipairs(bosses) do
+        local id = tostring((b and b.id) or "")
+        local kind = tostring((b and b.kind) or "")
+        local u = b and b.entity
+        if id == "ogre_brute" or id == "ogre_frostmage" or kind == "ogre_brute" or kind == "ogre_frostmage" or (isValid(u) and u.wcDuo) then
+            return "ogre_duo"
+        elseif id == "enigma" or kind == "enigma" or (isValid(u) and u.wc == "enigma") then
+            return "enigma"
+        elseif id == "razor" or kind == "razor" or (isValid(u) and u.wc == "razor") then
+            return "razor"
+        end
+    end
+    return "other"
+end
+
+function Bridge:_getBossMechanicFlags()
+    local enc = self:_getEncState()
+    local family = self:_identifyBossFamily()
+    local liveGens = 0
+    local liveEidolons = 0
+    local phaseOrRecovery = false
+    local razorActive = false
+    local enigmaActive = false
+    local ogreHealChannel = false
+
+    if enc and type(enc.razorState) == "table" then
+        local rs = enc.razorState
+        for _, g in ipairs(rs.generators or {}) do
+            if isAlive(g) then liveGens = liveGens + 1 end
+        end
+        local hasLinks = type(rs.activeLinks) == "table" and #rs.activeLinks > 0
+        local hasPlasma = type(rs.plasmaCasts) == "table" and #rs.plasmaCasts > 0
+        razorActive = (rs.recoveryActive == true) or hasLinks or hasPlasma
+        if razorActive then phaseOrRecovery = true end
+    end
+
+    if enc and type(enc.enigmaState) == "table" then
+        local es = enc.enigmaState
+        for _, e in ipairs(es.eidolons or {}) do
+            if isAlive(e) then liveEidolons = liveEidolons + 1 end
+        end
+        local hasHole = type(es.activeHoles) == "table" and next(es.activeHoles) ~= nil
+        enigmaActive = (es.merging == true) or hasHole
+        if enigmaActive then phaseOrRecovery = true end
+    end
+
+    if enc and type(enc.ogreCtx) == "table" then
+        local oc = enc.ogreCtx
+        ogreHealChannel = (oc.healBeam ~= nil)
+        if (oc.bruteEnraged == true) or (oc.mageSolo == true) or ogreHealChannel then
+            phaseOrRecovery = true
+        end
+    end
+
+    return {
+        family = family,
+        liveGenerators = liveGens,
+        liveEidolons = liveEidolons,
+        phaseOrRecovery = phaseOrRecovery,
+        razorActive = razorActive,
+        enigmaActive = enigmaActive,
+        ogreHealChannel = ogreHealChannel,
+    }
+end
+
+function Bridge:_isBossMechanicSafe(bossState, unit)
+    if isBossBusyOrCasting(bossState, unit) then return false end
+    local flags = self:_getBossMechanicFlags()
+    local bid = bossState and bossState.id or nil
+    if flags.family == "razor" and flags.razorActive then
+        return false
+    end
+    if flags.family == "enigma" and flags.enigmaActive then
+        return false
+    end
+    if flags.family == "ogre_duo" and flags.ogreHealChannel and bid == "ogre_frostmage" then
+        return false
+    end
+    return true
 end
 
 function Bridge:_resetStats()
@@ -242,6 +388,11 @@ function Bridge:_resetStats()
         bossAttackHints = 0,
         bossAttackHintsDeferred = 0,
         nonCastOrdersIssued = 0,
+        ccBlockedRecent = {},
+        ccBlockedTotal = 0,
+        ccLeakedTotal = 0,
+        safeTargetSwitches = 0,
+        mechanicOverridesBlocked = 0,
         telegraphViolations = 0,
         mutatedBossStats = 0,
         closeCallSteps = 0,
@@ -487,6 +638,16 @@ function Bridge:_installWrappers()
                 return patId, origHint
             end
 
+            -- v2 safety gate: never override attack target hints during signature mechanics/recovery/channel
+            if bridge.obsVersion == 2 and not bridge:_isBossMechanicSafe(bossState, ent) then
+                bridge._stats.mechanicOverridesBlocked = (bridge._stats.mechanicOverridesBlocked or 0) + 1
+                bridge._stats.bossAttackHintsDeferred = bridge._stats.bossAttackHintsDeferred + 1
+                if origHint and origHint.playerId ~= nil then
+                    bridge:_recordHeroTargetSelection(origHint.playerId)
+                end
+                return patId, origHint
+            end
+
             local bPos = posOf(ent)
             local pick, pickPos = bridge:_chooseTacticalHero(bPos, act)
             if not pick then
@@ -524,6 +685,29 @@ function Bridge:_installWrappers()
             if bridge.mode == "baseline" or act == 4 then
                 return bridge._origDirSelectTarget(selfDir, unit, candidates, ctx, world)
             end
+            -- v2 safety gate + per-boss switch cooldown to stop target ping-ponging mid-mechanic
+            if bridge.obsVersion == 2 then
+                if not bridge:_isBossMechanicSafe(bState, unit) then
+                    bridge._stats.mechanicOverridesBlocked = (bridge._stats.mechanicOverridesBlocked or 0) + 1
+                    return bridge._origDirSelectTarget(selfDir, unit, candidates, ctx, world)
+                end
+                local key = (bState and bState.id) or tostring(unit)
+                local nowT = bridge._stats.elapsed or 0.0
+                local cached = bridge._bossTargetCache[key]
+                if cached and cached.act == act and (nowT - cached.t) < 1.0 and isAlive(cached.entity) then
+                    return cached.entity
+                end
+                local pick = bridge:_chooseTacticalHero(posOf(unit), act)
+                if pick and isAlive(pick.entity) then
+                    if not cached or cached.entity ~= pick.entity then
+                        bridge._stats.safeTargetSwitches = (bridge._stats.safeTargetSwitches or 0) + 1
+                    end
+                    bridge._bossTargetCache[key] = { entity = pick.entity, pid = pick.pid, act = act, t = nowT }
+                    bridge:_recordHeroTargetSelection(pick.pid)
+                    return pick.entity
+                end
+                return bridge._origDirSelectTarget(selfDir, unit, candidates, ctx, world)
+            end
             local pick = bridge:_chooseTacticalHero(posOf(unit), act)
             if pick and isAlive(pick.entity) then
                 bridge:_recordHeroTargetSelection(pick.pid)
@@ -544,7 +728,28 @@ function Bridge:_installWrappers()
             if bridge.mode == "baseline" or act ~= 2 then
                 return bridge._origDirSelectBehavior(selfDir, unit, target, dist, ctx, world)
             end
-            -- SPLIT_TEAM_ZONE non-cast repositioning intent for Arena.step bosses (Enigma / Razor)
+            -- v2: never pull Enigma/Razor away from active mechanics; gate repositioning by safe idle window + cooldown
+            if bridge.obsVersion == 2 then
+                if not bridge:_isBossMechanicSafe(bState, unit) then
+                    return bridge._origDirSelectBehavior(selfDir, unit, target, dist, ctx, world)
+                end
+                local key = (bState and bState.id) or tostring(unit)
+                local nowT = bridge._stats.elapsed or 0.0
+                local lastOrd = bridge._bossOrderCooldowns[key] or -100.0
+                if (nowT - lastOrd) < 2.0 then
+                    return bridge._origDirSelectBehavior(selfDir, unit, target, dist, ctx, world)
+                end
+                if dist and dist > 260.0 then
+                    local zonePos = bridge:_computeSplitZonePos(posOf(unit))
+                    if zonePos then
+                        bridge._bossOrderCooldowns[key] = nowT
+                        bridge._stats.nonCastOrdersIssued = bridge._stats.nonCastOrdersIssued + 1
+                        return { action = "move", pos = zonePos }
+                    end
+                end
+                return bridge._origDirSelectBehavior(selfDir, unit, target, dist, ctx, world)
+            end
+            -- SPLIT_TEAM_ZONE non-cast repositioning intent for Arena.step bosses (Enigma / Razor) (v1 legacy)
             if dist and dist > 260.0 then
                 local zonePos = bridge:_computeSplitZonePos(posOf(unit))
                 if zonePos then
@@ -555,11 +760,38 @@ function Bridge:_installWrappers()
             return bridge._origDirSelectBehavior(selfDir, unit, target, dist, ctx, world)
         end
     end
+
+    -- Non-invasive stack-safe CC-blocked observer for obsV2 feature 28 (does not alter filter outcome!)
+    local BI = getBossImmunity()
+    if BI and type(BI.filterModifierGained) == "function" and not self._wrappedFilterMod then
+        self._origFilterMod = BI.filterModifierGained
+        local bridge = self
+        local wrapped = function(ft)
+            local allow = bridge._origFilterMod(ft)
+            if bridge._active and allow == false and ft and ft.entindex_parent_const and EntIndexToHScript then
+                local okP, parent = pcall(EntIndexToHScript, ft.entindex_parent_const)
+                if okP and isValid(parent) and BI.isBoss and BI.isBoss(parent) then
+                    local st = bridge._stats
+                    if st then
+                        st.ccBlockedTotal = (st.ccBlockedTotal or 0) + 1
+                        if st.ccBlockedRecent then
+                            st.ccBlockedRecent[#st.ccBlockedRecent + 1] = st.elapsed or 0.0
+                        end
+                    end
+                end
+            end
+            return allow
+        end
+        self._wrappedFilterMod = wrapped
+        BI.filterModifierGained = wrapped
+    end
 end
 
 function Bridge:attach(runtime)
     self.runtime = runtime
     self:_resetStats()
+    self._bossOrderCooldowns = {}
+    self._bossTargetCache = {}
     self.currentAction = 4
     self._active = true
     _ACTIVE_BRIDGE = self
@@ -583,11 +815,19 @@ function Bridge:detach()
         if self._origDirSelectTarget then self._hookedDir.selectTarget = self._origDirSelectTarget end
         if self._origDirSelectBehavior then self._hookedDir.selectUnitBehavior = self._origDirSelectBehavior end
     end
+    local BI = getBossImmunity()
+    if BI and self._wrappedFilterMod and BI.filterModifierGained == self._wrappedFilterMod and self._origFilterMod then
+        BI.filterModifierGained = self._origFilterMod
+    end
     self._hookedBossAI = nil
     self._hookedDir = nil
     self._origBossSelectAttack = nil
     self._origDirSelectTarget = nil
     self._origDirSelectBehavior = nil
+    self._origFilterMod = nil
+    self._wrappedFilterMod = nil
+    self._bossOrderCooldowns = {}
+    self._bossTargetCache = {}
 end
 
 function Bridge:applyAction(actionId)
@@ -599,37 +839,72 @@ function Bridge:applyAction(actionId)
 
     if self.mode == "baseline" or a == 4 then return a end
 
-    -- Apply strictly guarded non-cast repositioning for wcDuo bosses (ogre_duo) and free Arena bosses
+    -- Apply strictly guarded non-cast repositioning.
+    -- v2 (Pkg9): NEVER fire blind 1 Hz MoveToTargetToAttack on non-wcDuo bosses (Enigma / Razor);
+    --   those bosses are steered strictly via mechanic-safe bossAI.selectAttack & dir.selectTarget hooks.
+    --   For wcDuo (ogre_duo), gate MoveToPosition to safe non-channel windows with a per-boss cooldown.
+    -- v1 (legacy Stage 9): preserved verbatim for Stage 9 QA parity.
     for _, b in ipairs(self:_getBosses()) do
         local u = b and b.entity
         if b and b.alive and isValid(u) and isAlive(u) then
-            if not isBossBusyOrCasting(b, u) then
+            local canAct = (self.obsVersion == 2) and self:_isBossMechanicSafe(b, u) or (not isBossBusyOrCasting(b, u))
+            if canAct then
                 local bPos = posOf(u)
                 if bPos then
-                    if a == 2 and u.wcDuo and u.MoveToPosition then
-                        local zp = self:_computeSplitZonePos(bPos)
-                        if zp then
-                            u:MoveToPosition(zp)
-                            self._stats.nonCastOrdersIssued = self._stats.nonCastOrdersIssued + 1
+                    if self.obsVersion == 2 then
+                        if u.wcDuo and u.MoveToPosition then
+                            local key = b.id or tostring(u)
+                            local nowT = self._stats.elapsed or 0.0
+                            local lastOrd = self._bossOrderCooldowns[key] or -100.0
+                            if (nowT - lastOrd) >= 1.5 then
+                                if a == 2 then
+                                    local zp = self:_computeSplitZonePos(bPos)
+                                    if zp then
+                                        u:MoveToPosition(zp)
+                                        self._bossOrderCooldowns[key] = nowT
+                                        self._stats.nonCastOrdersIssued = self._stats.nonCastOrdersIssued + 1
+                                    end
+                                elseif a == 1 or a == 3 then
+                                    local pick, pickPos = self:_chooseTacticalHero(bPos, a)
+                                    if pick and pickPos and dist2D(bPos, pickPos) > 220.0 then
+                                        local center = (self.runtime and self.runtime.modules and self.runtime.modules.Arena and self.runtime.modules.Arena.center) or { x = 0, y = 0, z = 0 }
+                                        local clamped = ArenaCfg.clampPointToCourt(center, toVec(pickPos.x, pickPos.y, pickPos.z or 0))
+                                        u:MoveToPosition(clamped)
+                                        self._bossOrderCooldowns[key] = nowT
+                                        self._stats.nonCastOrdersIssued = self._stats.nonCastOrdersIssued + 1
+                                        self:_recordHeroTargetSelection(pick.pid)
+                                    end
+                                end
+                            end
                         end
-                    elseif (a == 1 or a == 3) and u.wcDuo and u.MoveToPosition then
-                        local pick, pickPos = self:_chooseTacticalHero(bPos, a)
-                        if pick and pickPos and dist2D(bPos, pickPos) > 220.0 then
-                            local center = (self.runtime and self.runtime.modules and self.runtime.modules.Arena and self.runtime.modules.Arena.center) or { x = 0, y = 0, z = 0 }
-                            local clamped = ArenaCfg.clampPointToCourt(center, toVec(pickPos.x, pickPos.y, pickPos.z or 0))
-                            u:MoveToPosition(clamped)
-                            self._stats.nonCastOrdersIssued = self._stats.nonCastOrdersIssued + 1
-                            self:_recordHeroTargetSelection(pick.pid)
-                        end
-                    elseif not u.wcDuo and (a == 0 or a == 1 or a == 3) and u.MoveToTargetToAttack then
-                        local pick = self:_chooseTacticalHero(bPos, a)
-                        if pick and isAlive(pick.entity) then
-                            u:MoveToTargetToAttack(pick.entity)
-                            self._stats.nonCastOrdersIssued = self._stats.nonCastOrdersIssued + 1
-                            self:_recordHeroTargetSelection(pick.pid)
+                    else
+                        if a == 2 and u.wcDuo and u.MoveToPosition then
+                            local zp = self:_computeSplitZonePos(bPos)
+                            if zp then
+                                u:MoveToPosition(zp)
+                                self._stats.nonCastOrdersIssued = self._stats.nonCastOrdersIssued + 1
+                            end
+                        elseif (a == 1 or a == 3) and u.wcDuo and u.MoveToPosition then
+                            local pick, pickPos = self:_chooseTacticalHero(bPos, a)
+                            if pick and pickPos and dist2D(bPos, pickPos) > 220.0 then
+                                local center = (self.runtime and self.runtime.modules and self.runtime.modules.Arena and self.runtime.modules.Arena.center) or { x = 0, y = 0, z = 0 }
+                                local clamped = ArenaCfg.clampPointToCourt(center, toVec(pickPos.x, pickPos.y, pickPos.z or 0))
+                                u:MoveToPosition(clamped)
+                                self._stats.nonCastOrdersIssued = self._stats.nonCastOrdersIssued + 1
+                                self:_recordHeroTargetSelection(pick.pid)
+                            end
+                        elseif not u.wcDuo and (a == 0 or a == 1 or a == 3) and u.MoveToTargetToAttack then
+                            local pick = self:_chooseTacticalHero(bPos, a)
+                            if pick and isAlive(pick.entity) then
+                                u:MoveToTargetToAttack(pick.entity)
+                                self._stats.nonCastOrdersIssued = self._stats.nonCastOrdersIssued + 1
+                                self:_recordHeroTargetSelection(pick.pid)
+                            end
                         end
                     end
                 end
+            elseif self.obsVersion == 2 then
+                self._stats.mechanicOverridesBlocked = (self._stats.mechanicOverridesBlocked or 0) + 1
             end
         end
     end
@@ -737,11 +1012,86 @@ function Bridge:buildObs()
     obs[15] = clamp((st.lastAction / 2.0) - 1.0, -2.0, 2.0)
     obs[16] = clamp(recentUptime * 2.0 - 1.0, -2.0, 2.0)
 
+    local outDim = self:getObsDim()
+    if outDim == Bridge.OBS_DIM_V2 then
+        local flags = self:_getBossMechanicFlags()
+        local fam = flags.family
+
+        -- Partner alive HP (for ogre_duo: min HP frac among pair when both alive, else 0.0)
+        local partnerAliveHp = 0.0
+        if fam == "ogre_duo" and aliveBosses >= 2 then
+            local minBossHp = 1.0
+            for _, b in ipairs(bosses) do
+                local u = b and b.entity
+                if b and isValid(u) and isAlive(u) then
+                    local hr = hpRatioOf(u)
+                    if hr < minBossHp then minBossHp = hr end
+                end
+            end
+            partnerAliveHp = minBossHp
+        end
+
+        -- Prune recent blocked CC events to last 1.5s window (covers previous 1.0s decision slice cleanly)
+        local keptCc = {}
+        local ccList = st.ccBlockedRecent or {}
+        for i = 1, #ccList do
+            if (st.elapsed - ccList[i]) <= 1.5 then
+                keptCc[#keptCc + 1] = ccList[i]
+            end
+        end
+        st.ccBlockedRecent = keptCc
+
+        local meleeAlive = math.max(0, aliveHeroes - rangedAlive)
+        local rangedRatio = (aliveHeroes > 0) and (rangedAlive / aliveHeroes) or 0.0
+
+        obs[17] = (fam == "ogre_duo") and 1.0 or 0.0
+        obs[18] = (fam == "enigma") and 1.0 or 0.0
+        obs[19] = (fam == "razor") and 1.0 or 0.0
+        obs[20] = (fam == "other") and 1.0 or 0.0
+        obs[21] = clamp(partnerAliveHp, 0.0, 1.0)
+        obs[22] = clamp(flags.liveGenerators / 7.0, 0.0, 1.2)
+        obs[23] = clamp(flags.liveEidolons / 12.0, 0.0, 1.2)
+        obs[24] = flags.phaseOrRecovery and 1.0 or 0.0
+        obs[25] = (busyBosses > 0) and 1.0 or 0.0
+        obs[26] = clamp(rangedRatio, 0.0, 1.0)
+        obs[27] = clamp(meleeAlive / 4.0, 0.0, 1.0)
+        obs[28] = clamp(#keptCc / 5.0, 0.0, 1.0)
+    end
+
     local copy = {}
-    for i = 1, Bridge.OBS_DIM do
-        copy[i] = round6(obs[i])
+    for i = 1, outDim do
+        copy[i] = round6(obs[i] or 0.0)
     end
     return copy
+end
+
+function Bridge:checkBossCcLeaks()
+    local BI = getBossImmunity()
+    if not BI or type(BI.isBlockedModifier) ~= "function" then return 0 end
+    local leaks = 0
+    for _, b in ipairs(self:_getBosses()) do
+        local u = b and b.entity
+        if isAlive(u) and u.FindAllModifiers then
+            local okM, mods = pcall(u.FindAllModifiers, u)
+            if okM and type(mods) == "table" then
+                for j = 1, #mods do
+                    local m = mods[j]
+                    if m and (not m.IsNull or not m:IsNull()) then
+                        local mName = (m.GetName and m:GetName()) or ""
+                        local caster = (m.GetCaster and m:GetCaster()) or nil
+                        local okBlk, blk = pcall(BI.isBlockedModifier, mName, u, caster)
+                        if okBlk and blk == true then
+                            leaks = leaks + 1
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if leaks > 0 then
+        self._stats.ccLeakedTotal = (self._stats.ccLeakedTotal or 0) + leaks
+    end
+    return leaks
 end
 
 function Bridge:stepReward(sliceDt)
@@ -750,6 +1100,7 @@ function Bridge:stepReward(sliceDt)
     st.steps = st.steps + 1
 
     self:_verifyBossInvariants()
+    self:checkBossCcLeaks()
 
     local heroes = self:_getAliveHeroes()
     local bosses = self:_getBosses()
@@ -942,6 +1293,13 @@ function Bridge:getEpisodeMetrics()
         boss_attack_hints = st.bossAttackHints,
         boss_attack_hints_deferred = st.bossAttackHintsDeferred,
         non_cast_orders_issued = st.nonCastOrdersIssued,
+        safe_target_switches = st.safeTargetSwitches or 0,
+        mechanic_overrides_blocked = st.mechanicOverridesBlocked or 0,
+        boss_cc_blocked_internal = st.ccBlockedTotal or 0,
+        boss_cc_blocked = st.ccBlockedTotal or 0,
+        boss_cc_leaked = st.ccLeakedTotal or 0,
+        obs_version = self.obsVersion,
+        obs_dim = self:getObsDim(),
         telegraph_violations = st.telegraphViolations,
         mutated_boss_stats = st.mutatedBossStats,
         action_distribution = actDist,
@@ -1005,6 +1363,7 @@ function Bridge.runWorker()
             local chunk = math.min(sub, remaining)
             if heroBridge then heroBridge:step(runtime, chunk) end
             runtime:tick(chunk)
+            bossBridge:checkBossCcLeaks()
             remaining = remaining - chunk
         end
     end
@@ -1036,12 +1395,22 @@ function Bridge.runWorker()
         local teamPreset = tostring(req.team_preset or "v2_core")
         local giftMode = tostring(req.gift_mode or "all4")
         local heroPolicyPath = req.hero_policy_path
+        local act = tonumber(req.act) or 1
+        local densityMode = tostring(req.density_mode or "pkg9")
+        local orderCadence = tonumber(req.order_cadence) or 0.2
+        local useBridgeScripted = (req.use_bridge_scripted == true)
 
         bossBridge:detach()
-        if epState.mode == "lua_policy" then
-            bossBridge:setMode("lua_policy", req.policy_path)
+        bossBridge._explicitObsVersion = (req.obs_version ~= nil)
+        if req.obs_version ~= nil then
+            bossBridge.obsVersion = (tonumber(req.obs_version) == 2) and 2 or 1
         else
-            bossBridge:setMode(epState.mode, nil)
+            bossBridge.obsVersion = 1
+        end
+        if epState.mode == "lua_policy" then
+            bossBridge:setMode("lua_policy", req.policy_path, req.obs_version and { obsVersion = req.obs_version } or nil)
+        else
+            bossBridge:setMode(epState.mode, nil, req.obs_version and { obsVersion = req.obs_version } or nil)
         end
 
         if not runtime then
@@ -1050,6 +1419,9 @@ function Bridge.runWorker()
                 scenario = epState.scenario,
                 teamPreset = teamPreset,
                 giftMode = giftMode,
+                act = act,
+                densityMode = densityMode,
+                orderCadence = orderCadence,
             })
         else
             runtime:reset({
@@ -1057,11 +1429,23 @@ function Bridge.runWorker()
                 scenario = epState.scenario,
                 teamPreset = teamPreset,
                 giftMode = giftMode,
+                act = act,
+                densityMode = densityMode,
+                orderCadence = orderCadence,
             })
         end
+        epState.teamPreset = teamPreset
+        epState.act = act
+        epState.densityMode = densityMode
 
         if not heroBridge then
-            heroBridge = HeroPolicyBridge.new({ mode = "scripted", heroStrategy = epState.heroStrategy })
+            heroBridge = HeroPolicyBridge.new({
+                mode = "scripted",
+                heroStrategy = epState.heroStrategy,
+                useBridgeScripted = useBridgeScripted,
+            })
+        else
+            heroBridge.useBridgeScripted = useBridgeScripted
         end
         heroBridge:attach(runtime)
         if epState.heroMode == "lua_policy" and heroPolicyPath then
@@ -1080,6 +1464,9 @@ function Bridge.runWorker()
         local m = bossBridge:getEpisodeMetrics()
         m.seed = seed
         m.scenario = epState.scenario
+        m.team_preset = epState.teamPreset
+        m.act = epState.act
+        m.density_mode = epState.densityMode
         m.hero_mode = epState.heroMode
         m.hero_strategy = epState.heroStrategy
         m.mode = epState.mode
@@ -1087,7 +1474,7 @@ function Bridge.runWorker()
         return m
     end
 
-    send({ ok = true, event = "ready", bridge = "boss_tactics_bridge", obs_dim = Bridge.OBS_DIM, act_dim = Bridge.ACT_DIM })
+    send({ ok = true, event = "ready", bridge = "boss_tactics_bridge", obs_dim = Bridge.OBS_DIM, obs_dim_v2 = Bridge.OBS_DIM_V2, act_dim = Bridge.ACT_DIM })
 
     while true do
         local line = io.stdin:read("*l")
