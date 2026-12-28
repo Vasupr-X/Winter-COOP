@@ -473,6 +473,147 @@ namespace WinterCoop.DotaBridge
             return false;
         }
 
+        public static byte[] BuildVConsole2CommandPacket(string command, byte versionLow)
+        {
+            if (command == null) throw new ArgumentNullException("command");
+            for (int i = 0; i < command.Length; i++)
+            {
+                if (command[i] < 32 || command[i] > 126)
+                {
+                    throw new ArgumentException("vconsole_command_non_ascii");
+                }
+            }
+            byte[] text = Encoding.ASCII.GetBytes(command);
+            int totalLen = 13 + text.Length;
+            if (totalLen > 65535)
+            {
+                throw new ArgumentException("vconsole_command_too_large");
+            }
+            byte[] packet = new byte[totalLen];
+            packet[0] = (byte)'C';
+            packet[1] = (byte)'M';
+            packet[2] = (byte)'N';
+            packet[3] = (byte)'D';
+            packet[4] = 0x00;
+            packet[5] = versionLow;
+            packet[6] = 0x00;
+            packet[7] = 0x00;
+            packet[8] = (byte)((totalLen >> 8) & 0xFF);
+            packet[9] = (byte)(totalLen & 0xFF);
+            packet[10] = 0x00;
+            packet[11] = 0x00;
+            Buffer.BlockCopy(text, 0, packet, 12, text.Length);
+            packet[totalLen - 1] = 0x00;
+            return packet;
+        }
+
+        private static void ReadExact(NetworkStream stream, byte[] buf, int offset, int count, DateTime deadlineUtc)
+        {
+            int got = 0;
+            while (got < count)
+            {
+                int remMs = (int)(deadlineUtc - DateTime.UtcNow).TotalMilliseconds;
+                if (remMs <= 0)
+                {
+                    throw new IOException("vconsole_read_timeout");
+                }
+                stream.ReadTimeout = remMs;
+                int n = stream.Read(buf, offset + got, count - got);
+                if (n <= 0)
+                {
+                    throw new IOException("vconsole_closed");
+                }
+                got += n;
+            }
+        }
+
+        private void ExecuteVConsole2Command(NetworkStream stream, string command, int timeoutMs, long logStart, NetconResult res, Stopwatch sw)
+        {
+            DateTime handshakeDeadline = DateTime.UtcNow.AddMilliseconds(Math.Max(timeoutMs, 500));
+            byte[] header = new byte[10];
+            ReadExact(stream, header, 0, header.Length, handshakeDeadline);
+            if (header[0] != (byte)'A' || header[1] != (byte)'I' || header[2] != (byte)'N' || header[3] != (byte)'F' ||
+                header[4] != 0x00 || header[5] != 0xD4)
+            {
+                throw new IOException("unexpected_vconsole_version");
+            }
+
+            int pktLen = ((int)header[8] << 8) | (int)header[9];
+            if (pktLen != 0 && pktLen < 10)
+            {
+                throw new IOException("invalid_vconsole_packet_length");
+            }
+            if (pktLen > 10)
+            {
+                int remaining = pktLen - 10;
+                byte[] drain = new byte[Math.Min(remaining, 4096)];
+                while (remaining > 0)
+                {
+                    int chunk = Math.Min(remaining, drain.Length);
+                    ReadExact(stream, drain, 0, chunk, handshakeDeadline);
+                    remaining -= chunk;
+                }
+            }
+
+            byte[] packet = BuildVConsole2CommandPacket(command, header[5]);
+            stream.Write(packet, 0, packet.Length);
+            stream.Flush();
+
+            // NEVER expose raw VConsole binary/text output.
+            res.Response = "";
+
+            string[] requiredMarkers;
+            if (SecurityManager.TryGetVScriptAckMarkers(command, out requiredMarkers) && requiredMarkers != null && requiredMarkers.Length > 0)
+            {
+                bool confirmed = false;
+                byte[] discard = new byte[2048];
+                DateTime ackDeadline = DateTime.UtcNow.AddMilliseconds(1500);
+                while (!confirmed)
+                {
+                    // Drain/discard any incoming VConsole bytes to prevent TCP backpressure without leaking them.
+                    int drained = 0;
+                    while (drained < 65536 && stream.DataAvailable)
+                    {
+                        int n = stream.Read(discard, 0, discard.Length);
+                        if (n <= 0) break;
+                        drained += n;
+                    }
+
+                    LogTailResult lt = ReadLogs(logStart, 65536, "", false);
+                    for (int i = 0; i < lt.Lines.Count && !confirmed; i++)
+                    {
+                        string line = lt.Lines[i];
+                        for (int m = 0; m < requiredMarkers.Length; m++)
+                        {
+                            if (line.Contains(requiredMarkers[m]))
+                            {
+                                confirmed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (confirmed || DateTime.UtcNow >= ackDeadline)
+                    {
+                        break;
+                    }
+                    Thread.Sleep(50);
+                }
+
+                if (!confirmed)
+                {
+                    res.Ok = false;
+                    res.StatusCode = 504;
+                    res.Error = "missing_vscript_ack";
+                    res.ElapsedMs = (int)sw.ElapsedMilliseconds;
+                    return;
+                }
+            }
+
+            res.Ok = true;
+            res.StatusCode = 200;
+            res.ElapsedMs = (int)sw.ElapsedMilliseconds;
+        }
+
         public NetconResult SendConsoleCommand(string command, int timeoutMs)
         {
             NetconResult res = new NetconResult();
@@ -492,6 +633,9 @@ namespace WinterCoop.DotaBridge
 
             if (timeoutMs < 200) timeoutMs = 200;
             if (timeoutMs > 800) timeoutMs = 800;
+
+            bool useVConsole2 = string.Equals(_config.GetEffectiveVConsoleProtocol(), "vconsole2", StringComparison.Ordinal);
+            long logStart = useVConsole2 ? GetCurrentLogSize() : 0;
 
             int port = ActiveNetconPort;
             int ownerStatus;
@@ -529,6 +673,12 @@ namespace WinterCoop.DotaBridge
                     res.Connected = true;
 
                     NetworkStream stream = client.GetStream();
+                    if (useVConsole2)
+                    {
+                        ExecuteVConsole2Command(stream, command.Trim(), timeoutMs, logStart, res, sw);
+                        return res;
+                    }
+
                     byte[] payload = Encoding.UTF8.GetBytes(command + "\r\n");
                     stream.Write(payload, 0, payload.Length);
                     stream.Flush();
@@ -568,11 +718,28 @@ namespace WinterCoop.DotaBridge
                     return res;
                 }
             }
+            catch (IOException ioEx)
+            {
+                lock (_lock) { _lastNetconConnected = false; }
+                res.Ok = false;
+                res.Connected = false;
+                res.Response = "";
+                res.StatusCode = 502;
+                res.Error = (ioEx.Message == "unexpected_vconsole_version" ||
+                             ioEx.Message == "invalid_vconsole_packet_length" ||
+                             ioEx.Message == "vconsole_closed" ||
+                             ioEx.Message == "vconsole_read_timeout")
+                    ? ioEx.Message
+                    : ("netcon_error: " + ioEx.Message);
+                res.ElapsedMs = (int)sw.ElapsedMilliseconds;
+                return res;
+            }
             catch (Exception ex)
             {
                 lock (_lock) { _lastNetconConnected = false; }
                 res.Ok = false;
                 res.Connected = false;
+                res.Response = "";
                 res.StatusCode = 502;
                 res.Error = "netcon_error: " + ex.Message;
                 res.ElapsedMs = (int)sw.ElapsedMilliseconds;
@@ -581,6 +748,11 @@ namespace WinterCoop.DotaBridge
         }
 
         public LogTailResult ReadLogs(long sinceOffset, int maxBytes, string filter)
+        {
+            return ReadLogs(sinceOffset, maxBytes, filter, false);
+        }
+
+        public LogTailResult ReadLogs(long sinceOffset, int maxBytes, string filter, bool wcLinesOnly)
         {
             LogTailResult res = new LogTailResult();
             res.Lines = new List<string>();
@@ -633,17 +805,19 @@ namespace WinterCoop.DotaBridge
                     string line = rawLines[i];
                     if (i == rawLines.Length - 1 && line.Length == 0) continue;
 
+                    bool isWcLine = (line.IndexOf("[WC]", StringComparison.Ordinal) >= 0);
+
                     if (line.IndexOf("Script Runtime Error", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         line.IndexOf("[WC] ERROR", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         line.IndexOf("[WC][ERROR]", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         res.LuaErrorCount++;
-                        if (res.LuaErrors.Count < 100) res.LuaErrors.Add(line);
+                        if ((!wcLinesOnly || isWcLine) && res.LuaErrors.Count < 100) res.LuaErrors.Add(line);
                     }
                     if (line.IndexOf("ERROR_FILEOPEN", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         res.FileOpenErrorCount++;
-                        if (res.FileOpenErrors.Count < 100) res.FileOpenErrors.Add(line);
+                        if ((!wcLinesOnly || isWcLine) && res.FileOpenErrors.Count < 100) res.FileOpenErrors.Add(line);
                     }
                     if (line.IndexOf("[WC][PROBE]", StringComparison.Ordinal) >= 0)
                     {
@@ -654,7 +828,8 @@ namespace WinterCoop.DotaBridge
                         res.AutotestEvents.Add(line);
                     }
 
-                    if (!hasFilter || line.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                    if ((!wcLinesOnly || isWcLine) &&
+                        (!hasFilter || line.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0))
                     {
                         res.Lines.Add(line);
                     }
@@ -906,9 +1081,10 @@ namespace WinterCoop.DotaBridge
             int luaErrors = 0;
             int fileOpenErrors = 0;
             long cursor = startOffset;
+            bool wcLinesOnly = string.Equals(_config.PilotPolicy, "vconsole_pilot", StringComparison.Ordinal);
             for (int chunk = 0; chunk < 4; chunk++)
             {
-                LogTailResult lt = ReadLogs(cursor, 262144, null);
+                LogTailResult lt = ReadLogs(cursor, 262144, null, wcLinesOnly);
                 if (!lt.Exists) break;
                 for (int i = 0; i < lt.Lines.Count; i++)
                 {

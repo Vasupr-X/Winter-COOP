@@ -24,7 +24,7 @@ param(
         "health", "status",
         "lease_acquire", "lease_heartbeat", "lease_release", "lease_status",
         "launch", "stop", "restart",
-        "console", "logs", "capture",
+        "console", "logs", "capture", "burst",
         "move", "click", "key", "hold",
         "run_start", "run_finish", "run_list", "run_download",
         "pilot_drow_g2", "kill"
@@ -47,10 +47,15 @@ param(
     [int]$MaxBytes = 65536,
     [string]$Filter = "",
 
-    # Capture / Run Artifacts
+    # Capture / Burst / Run Artifacts
     [string]$CaptureMode = "auto",
     [string]$CaptureFormat = "jpeg",
     [int]$Quality = 82,
+    [int]$BurstCount = 6,
+    [int]$BurstIntervalMs = 350,
+    [string]$FramePrefix = "burst",
+    [switch]$NoSheet,
+    [switch]$SkipLaunch,
     [string]$RunId = "",
     [string]$FrameName = "",
     [string]$Outcome = "completed",
@@ -399,6 +404,14 @@ switch ($Action) {
             exit 0
         }
     }
+    "burst" {
+        $sheetFlag = if ($NoSheet) { "0" } else { "1" }
+        $q = "/capture/burst?count=$BurstCount&interval_ms=$BurstIntervalMs&mode=" + [Uri]::EscapeDataString($CaptureMode) + "&quality=$Quality&prefix=" + [Uri]::EscapeDataString($FramePrefix) + "&sheet=$sheetFlag"
+        if ($RunId) {
+            $q += "&run_id=" + [Uri]::EscapeDataString($RunId)
+        }
+        $resp = Invoke-BridgeRaw -Method "GET" -PathAndQuery $q -ActiveLeaseId $LeaseId
+    }
     "move" {
         $obj = @{ focus = [bool]$Focus }
         if ($NX -ge 0 -and $NY -ge 0) { $obj["nx"] = $NX; $obj["ny"] = $NY }
@@ -463,6 +476,15 @@ switch ($Action) {
         $resp = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/kill" -JsonBody $body
     }
     "pilot_drow_g2" {
+        $healthResp = Invoke-BridgeRaw -Method "GET" -PathAndQuery "/health"
+        if ($healthResp.StatusCode -ne 200) {
+            Write-Output $healthResp.Text
+            exit 1
+        }
+        $healthData = $healthResp.Text | ConvertFrom-Json
+        $pilotPolicy = if ($healthData.PSObject.Properties.Name -contains "pilot_policy" -and $healthData.pilot_policy) { [string]$healthData.pilot_policy } else { "unknown" }
+        $skipLaunchNow = [bool]$SkipLaunch -or ($pilotPolicy -eq "vconsole_pilot") -or ($pilotPolicy -eq "strict_capture")
+
         $leaseObj = @{ agent_id = $AgentId; purpose = "pilot_drow_g2"; ttl_sec = 300; wait_sec = 10 } | ConvertTo-Json -Compress
         $lr = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/lease/acquire" -JsonBody $leaseObj
         if ($lr.StatusCode -ne 200) {
@@ -473,41 +495,49 @@ switch ($Action) {
         $activeLease = [string]$lData.lease_id
         $activeRun = ""
         $dotaLaunched = $false
+        $sawDone = $false
+        $caseDoneOk = $false
+        $focusLost = $false
         try {
-            $rsObj = @{ test_case = "drow_g2"; agent_id = $AgentId; note = "pilot_drow_g2" } | ConvertTo-Json -Compress
+            $rsObj = @{ test_case = "drow_g2"; agent_id = $AgentId; note = "pilot_drow_g2 policy=$pilotPolicy skip_launch=$skipLaunchNow" } | ConvertTo-Json -Compress
             $rs = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/run/start" -JsonBody $rsObj -ActiveLeaseId $activeLease
             if ($rs.StatusCode -ne 200) { throw "run/start failed: $($rs.Text)" }
             $rsData = $rs.Text | ConvertFrom-Json
             $activeRun = [string]$rsData.run_id
             $logCursor = if ($rsData.PSObject.Properties.Name -contains "start_log_offset") { [long]$rsData.start_log_offset } else { 0 }
 
-            $launchObj = @{
-                addon         = $Addon
-                map           = $Map
-                width         = $Width
-                height        = $Height
-                autotest_case = "drow_g2"
-                novid         = $true
-                nojoy         = $true
+            if (-not $skipLaunchNow) {
+                $launchObj = @{
+                    addon         = $Addon
+                    map           = $Map
+                    width         = $Width
+                    height        = $Height
+                    autotest_case = "drow_g2"
+                    novid         = $true
+                    nojoy         = $true
+                }
+                if ($NetconPort -gt 0) { $launchObj["netcon_port"] = $NetconPort }
+                if ($SvCheats) { $launchObj["sv_cheats"] = $true }
+                if ($HostTimescale -gt 0) { $launchObj["host_timescale"] = $HostTimescale }
+                if ($ExtraFlags.Count -gt 0) { $launchObj["extra_flags"] = @($ExtraFlags) }
+                $lRes = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/dota/launch" -JsonBody ($launchObj | ConvertTo-Json -Compress) -ActiveLeaseId $activeLease
+                if ($lRes.StatusCode -ne 200) { throw "dota/launch failed ($($lRes.StatusCode)): $($lRes.Text)" }
+                $dotaLaunched = $true
+            } else {
+                $startCmd = '{"command":"wc_autotest drow_g2","timeout_ms":800}'
+                $cStart = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/console" -JsonBody $startCmd -ActiveLeaseId $activeLease
+                if ($cStart.StatusCode -ne 200) { throw "wc_autotest drow_g2 failed ($($cStart.StatusCode)): $($cStart.Text)" }
             }
-            if ($NetconPort -gt 0) { $launchObj["netcon_port"] = $NetconPort }
-            if ($SvCheats) { $launchObj["sv_cheats"] = $true }
-            if ($HostTimescale -gt 0) { $launchObj["host_timescale"] = $HostTimescale }
-            if ($ExtraFlags.Count -gt 0) { $launchObj["extra_flags"] = @($ExtraFlags) }
-            $lRes = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/dota/launch" -JsonBody ($launchObj | ConvertTo-Json -Compress) -ActiveLeaseId $activeLease
-            if ($lRes.StatusCode -ne 200) { throw "dota/launch failed ($($lRes.StatusCode)): $($lRes.Text)" }
-            $dotaLaunched = $true
 
-            $deadline = (Get-Date).AddSeconds(60)
+            $pilotStartUtc = [DateTime]::UtcNow
+            $deadline = (Get-Date).AddSeconds(90)
             $lastHb = Get-Date
-            $capturedStart = $false
-            $capturedStep = $false
-            $capturedEnd = $false
-            $sawDone = $false
             $luaErrTotal = 0
             $fileOpenErrTotal = 0
             $probeTotal = 0
             $stepEvents = New-Object System.Collections.ArrayList
+            $capturedStepMap = @{}
+            $stepCaptures = New-Object System.Collections.ArrayList
 
             while ((Get-Date) -lt $deadline) {
                 if (((Get-Date) - $lastHb).TotalSeconds -ge 30) {
@@ -524,37 +554,97 @@ switch ($Action) {
                     if ($lgData.PSObject.Properties.Name -contains "fileopen_errors") { $fileOpenErrTotal += [int]$lgData.fileopen_errors }
                     if ($lgData.PSObject.Properties.Name -contains "probes" -and $lgData.probes) { $probeTotal += @($lgData.probes).Count }
                     if ($lgData.PSObject.Properties.Name -contains "autotest_events" -and $lgData.autotest_events) {
-                        foreach ($ev in $lgData.autotest_events) {
-                            [void]$stepEvents.Add([string]$ev)
-                            if ([string]$ev -match 'CASE_DONE') { $sawDone = $true }
+                        foreach ($evRaw in $lgData.autotest_events) {
+                            $ev = [string]$evRaw
+                            [void]$stepEvents.Add($ev)
+
+                            if ($ev -match '\[WC\]\[AUTOTEST\]\s+SHOT\s+case=drow_g2\s+step=([A-Za-z0-9_.-]+)') {
+                                $stepName = $Matches[1]
+                                if (-not $capturedStepMap.ContainsKey($stepName)) {
+                                    $capturedStepMap[$stepName] = $true
+                                    $tMs = [int][Math]::Round(([DateTime]::UtcNow - $pilotStartUtc).TotalMilliseconds)
+                                    $suffix = "_${tMs}ms"
+                                    $maxStepLen = [Math]::Max(1, 64 - $suffix.Length)
+                                    $safeStep = if ($stepName.Length -gt $maxStepLen) { $stepName.Substring(0, $maxStepLen) } else { $stepName }
+                                    $frameId = $safeStep + $suffix
+                                    $capQ = "/capture?mode=" + [Uri]::EscapeDataString($CaptureMode) + "&quality=$Quality&run_id=" + [Uri]::EscapeDataString($activeRun) + "&name=" + [Uri]::EscapeDataString($frameId)
+                                    $capRes = Invoke-BridgeRaw -Method "GET" -PathAndQuery $capQ -ActiveLeaseId $activeLease
+                                    [void]$stepCaptures.Add([ordered]@{
+                                        step       = $stepName
+                                        t_ms       = $tMs
+                                        status     = $capRes.StatusCode
+                                        tier       = $capRes.Headers["X-WC-Capture-Tier"]
+                                        non_black  = $capRes.Headers["X-WC-NonBlack-Ratio"]
+                                        saved_path = $capRes.Headers["X-WC-Saved-Path"]
+                                    })
+                                    if ($capRes.StatusCode -eq 423) {
+                                        $focusLost = $true
+                                        break
+                                    }
+                                }
+                            }
+
+                            if ($ev -match '\[WC\]\[AUTOTEST\]\s+CASE_DONE\s+case=drow_g2') {
+                                $sawDone = $true
+                                $caseDoneOk = ($ev -match '\bok=true\b')
+                            }
                         }
                     }
                 }
 
-                if (-not $capturedStart -and $stepEvents.Count -gt 0) {
-                    $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/console" -JsonBody '{"command":"wc_probe","timeout_ms":500}' -ActiveLeaseId $activeLease
-                    $c1 = Invoke-BridgeRaw -Method "GET" -PathAndQuery ("/capture?mode=" + [Uri]::EscapeDataString($CaptureMode) + "&run_id=" + [Uri]::EscapeDataString($activeRun) + "&name=drow_g2_start") -ActiveLeaseId $activeLease
-                    if ($c1.StatusCode -eq 200) { $capturedStart = $true }
-                } elseif ($capturedStart -and -not $capturedStep -and $stepEvents.Count -ge 2) {
-                    $c2 = Invoke-BridgeRaw -Method "GET" -PathAndQuery ("/capture?mode=" + [Uri]::EscapeDataString($CaptureMode) + "&run_id=" + [Uri]::EscapeDataString($activeRun) + "&name=drow_g2_step") -ActiveLeaseId $activeLease
-                    if ($c2.StatusCode -eq 200) { $capturedStep = $true }
-                }
-
-                if ($sawDone) { break }
-                Start-Sleep -Seconds 2
+                if ($focusLost -or $sawDone) { break }
+                Start-Sleep -Milliseconds 200
             }
 
-            $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/console" -JsonBody '{"command":"wc_probe","timeout_ms":500}' -ActiveLeaseId $activeLease
-            $cEnd = Invoke-BridgeRaw -Method "GET" -PathAndQuery ("/capture?mode=" + [Uri]::EscapeDataString($CaptureMode) + "&run_id=" + [Uri]::EscapeDataString($activeRun) + "&name=drow_g2_end") -ActiveLeaseId $activeLease
-            if ($cEnd.StatusCode -eq 200) { $capturedEnd = $true }
+            if (-not $focusLost) {
+                if ($sawDone) {
+                    try { $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/console" -JsonBody '{"command":"wc_probe","timeout_ms":800}' -ActiveLeaseId $activeLease } catch {}
+                } elseif ($skipLaunchNow) {
+                    try { $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/console" -JsonBody '{"command":"wc_autotest stop","timeout_ms":800}' -ActiveLeaseId $activeLease } catch {}
+                }
+            }
 
-            $outcome = if ($sawDone -and $luaErrTotal -eq 0 -and $capturedEnd) { "pass" } elseif (-not $sawDone) { "timeout" } else { "fail" }
-            $finSummary = "pilot_drow_g2 outcome=$outcome steps=$($stepEvents.Count) probes=$probeTotal lua_err=$luaErrTotal fileopen_err=$fileOpenErrTotal frames=start:$capturedStart,step:$capturedStep,end:$capturedEnd"
+            $allCapsOk = ($stepCaptures.Count -gt 0)
+            foreach ($sc in $stepCaptures) {
+                if ([int]$sc.status -ne 200) { $allCapsOk = $false }
+            }
+
+            $outcome = if ($sawDone -and $caseDoneOk -and $luaErrTotal -eq 0 -and -not $focusLost -and $allCapsOk) {
+                "pass"
+            } elseif (-not $sawDone -and -not $focusLost) {
+                "timeout"
+            } else {
+                "fail"
+            }
+            $finSummary = "pilot_drow_g2 outcome=$outcome policy=$pilotPolicy case_done_ok=$caseDoneOk focus_lost=$focusLost steps=$($stepEvents.Count) captured=$($stepCaptures.Count) probes=$probeTotal lua_err=$luaErrTotal fileopen_err=$fileOpenErrTotal"
             $finObj = @{ run_id = $activeRun; outcome = $outcome; summary = $finSummary } | ConvertTo-Json -Compress
             $null = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/run/finish" -JsonBody $finObj -ActiveLeaseId $activeLease
 
             $dl = Download-RunArtifacts -TargetRunId $activeRun -DestDir $OutDir
-            Write-Output ($dl | ConvertTo-Json -Compress)
+            $stepsJsonPath = Join-Path $dl.out_dir "pilot_steps.json"
+            Write-Utf8NoBom -Path $stepsJsonPath -Text (@{
+                ok            = ($outcome -eq "pass")
+                outcome       = $outcome
+                pilot_policy  = $pilotPolicy
+                case_done_ok  = $caseDoneOk
+                focus_lost    = $focusLost
+                lua_errors    = $luaErrTotal
+                fileopen_err  = $fileOpenErrTotal
+                step_captures = @($stepCaptures)
+            } | ConvertTo-Json -Depth 5)
+
+            $resultObj = [ordered]@{
+                ok            = ($outcome -eq "pass")
+                outcome       = $outcome
+                run_id        = $activeRun
+                out_dir       = $dl.out_dir
+                pilot_policy  = $pilotPolicy
+                case_done_ok  = $caseDoneOk
+                focus_lost    = $focusLost
+                step_captures = @($stepCaptures)
+                downloaded    = $dl.downloaded
+            }
+            Write-Output ($resultObj | ConvertTo-Json -Depth 5 -Compress)
             if ($outcome -ne "pass") { exit 1 }
             exit 0
         } finally {

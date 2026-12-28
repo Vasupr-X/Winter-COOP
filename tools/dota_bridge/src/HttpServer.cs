@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
@@ -513,15 +514,72 @@ namespace WinterCoop.DotaBridge
             return false;
         }
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        private bool LiveDotaForeground()
+        {
+            IntPtr hwnd;
+            int pid;
+            string name;
+            string error;
+            return _killSwitch.HooksActive &&
+                   !_killSwitch.InputPausedByHuman &&
+                   !_killSwitch.KillSwitchTripped &&
+                   _capture.ResolveTargetWindow(out hwnd, out pid, out name, out error) &&
+                   _capture.VerifyTargetWindow(hwnd, pid) &&
+                   GetForegroundWindow() == hwnd;
+        }
+
         private int RouteRequest(NetworkStream stream, HttpRequest req, out string note)
         {
             note = "";
             string p = req.Path.ToLowerInvariant();
             string m = req.Method;
+            string policy = _config.PilotPolicy ?? "vconsole_pilot";
+            bool isStrictCapture = string.Equals(policy, "strict_capture", StringComparison.Ordinal);
+            bool isVConsolePilot = string.Equals(policy, "vconsole_pilot", StringComparison.Ordinal);
             int status;
 
             try
             {
+                // --- Policy Gate: strict_capture (matches bb816b5) ---
+                if (isStrictCapture && p != "/health" && p != "/kill")
+                {
+                    if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
+                    if (!LiveDotaForeground())
+                    {
+                        _killSwitch.PauseInputByHuman("owner_or_focus");
+                        note = "owner_or_focus";
+                        SendJsonError(stream, 423, "owner_or_focus", null);
+                        return 423;
+                    }
+                    if (m != "GET" || p != "/capture" || _config.TestTargetPid != 0 ||
+                        GetQueryDecoded(req, "run_id", "") != "" ||
+                        GetQueryDecoded(req, "name", "") != "" ||
+                        (GetQueryDecoded(req, "mode", "auto") ?? "auto").Trim().ToLowerInvariant() == "dota_jpeg")
+                    {
+                        note = "pilot_read_only";
+                        SendJsonError(stream, 403, "pilot_read_only", null);
+                        return 403;
+                    }
+                }
+
+                // --- Policy Gate: vconsole_pilot (hard-block all OS input & process control) ---
+                if (isVConsolePilot)
+                {
+                    if (p.StartsWith("/input/", StringComparison.Ordinal) ||
+                        p == "/input" ||
+                        p == "/dota/launch" ||
+                        p == "/dota/stop" ||
+                        p == "/dota/restart")
+                    {
+                        note = "pilot_policy_denied";
+                        SendJsonError(stream, 403, "pilot_policy_denied", "disabled_by_vconsole_pilot");
+                        return 403;
+                    }
+                }
+
                 // --- Health / Status / Logs (Read-only, no lease required) ---
                 if (m == "GET" && p == "/health")
                 {
@@ -530,6 +588,8 @@ namespace WinterCoop.DotaBridge
                     res["ok"] = true;
                     res["bind_ip"] = _security.ValidatedBindIp.ToString();
                     res["port"] = _config.Port;
+                    res["pilot_policy"] = policy;
+                    res["vconsole_protocol"] = _config.GetEffectiveVConsoleProtocol();
                     res["netcon_connected"] = netconLive;
                     res["kill_switch_tripped"] = _killSwitch.KillSwitchTripped;
                     res["input_paused_by_human"] = _killSwitch.InputPausedByHuman;
@@ -550,6 +610,8 @@ namespace WinterCoop.DotaBridge
                     res["ttl_remaining_sec"] = Math.Max(0, Math.Round((_security.ExpiresUtc - DateTime.UtcNow).TotalSeconds, 1));
                     res["bind_ip"] = _security.ValidatedBindIp.ToString();
                     res["port"] = _config.Port;
+                    res["pilot_policy"] = policy;
+                    res["vconsole_protocol"] = _config.GetEffectiveVConsoleProtocol();
                     res["allow_remote_resume"] = _config.AllowRemoteResume;
                     res["test_target_pid"] = _config.TestTargetPid;
                     res["kill_switch_tripped"] = _killSwitch.KillSwitchTripped;
@@ -572,7 +634,7 @@ namespace WinterCoop.DotaBridge
                     long.TryParse(GetQueryDecoded(req, "since_offset", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out sinceOffset);
                     int.TryParse(GetQueryDecoded(req, "max_bytes", "65536"), NumberStyles.Integer, CultureInfo.InvariantCulture, out maxBytes);
                     string filter = GetQueryDecoded(req, "filter", "");
-                    LogTailResult lt = _dota.ReadLogs(sinceOffset, maxBytes, filter);
+                    LogTailResult lt = _dota.ReadLogs(sinceOffset, maxBytes, filter, isVConsolePilot);
 
                     Dictionary<string, object> res = new Dictionary<string, object>();
                     res["ok"] = true;
@@ -714,11 +776,35 @@ namespace WinterCoop.DotaBridge
                     string runId = GetQueryDecoded(req, "run_id", "");
                     string saveName = GetQueryDecoded(req, "name", "");
                     bool wantsSave = (!string.IsNullOrEmpty(saveName) || !string.IsNullOrEmpty(runId));
+
+                    if (isVConsolePilot || isStrictCapture)
+                    {
+                        if (mode == "dota_jpeg")
+                        {
+                            note = "pilot_policy_denied";
+                            SendJsonError(stream, 403, "pilot_policy_denied", "dota_jpeg_disabled_in_pilot");
+                            return 403;
+                        }
+                        if (mode != "wgc" && mode != "printwindow" && mode != "auto")
+                        {
+                            note = "invalid_capture_mode";
+                            SendJsonError(stream, 400, "invalid_capture_mode", null);
+                            return 400;
+                        }
+                        if (!LiveDotaForeground())
+                        {
+                            _killSwitch.PauseInputByHuman("owner_or_focus");
+                            note = "owner_or_focus";
+                            SendJsonError(stream, 423, "owner_or_focus", null);
+                            return 423;
+                        }
+                    }
+
                     if (wantsSave || mode == "dota_jpeg")
                     {
                         if (!RequireLease(stream, req, out status)) { note = "lease_denied"; return status; }
                     }
-                    bool allowDotaJpegFallback = _leases.MatchesActiveLease(GetHeader(req, "X-WC-Lease-Id"));
+                    bool allowDotaJpegFallback = !isVConsolePilot && !isStrictCapture && _leases.MatchesActiveLease(GetHeader(req, "X-WC-Lease-Id"));
 
                     CaptureResult cr;
                     string capErr;
@@ -727,6 +813,14 @@ namespace WinterCoop.DotaBridge
                         note = capErr;
                         SendJsonError(stream, status, capErr, null);
                         return status;
+                    }
+
+                    if ((isVConsolePilot || isStrictCapture) && !LiveDotaForeground())
+                    {
+                        _killSwitch.PauseInputByHuman("focus_lost");
+                        note = "focus_lost";
+                        SendJsonError(stream, 423, "focus_lost", null);
+                        return 423;
                     }
 
                     Dictionary<string, string> extraHeaders = new Dictionary<string, string>();
@@ -755,6 +849,212 @@ namespace WinterCoop.DotaBridge
 
                     note = "tier=" + cr.Tier + " nb=" + cr.NonBlackRatio.ToString("0.00", CultureInfo.InvariantCulture);
                     SendBinary(stream, 200, cr.ContentType, cr.Bytes, extraHeaders);
+                    return 200;
+                }
+
+                // --- Burst Capture + Contact Sheet (GET /capture/burst) ---
+                if (m == "GET" && p == "/capture/burst")
+                {
+                    if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
+                    string mode = (GetQueryDecoded(req, "mode", "auto") ?? "auto").Trim().ToLowerInvariant();
+                    if (mode == "dota_jpeg")
+                    {
+                        note = "pilot_policy_denied";
+                        SendJsonError(stream, 403, "pilot_policy_denied", "dota_jpeg_not_allowed_in_burst");
+                        return 403;
+                    }
+                    if (mode != "wgc" && mode != "printwindow" && mode != "auto")
+                    {
+                        note = "invalid_capture_mode";
+                        SendJsonError(stream, 400, "invalid_capture_mode", null);
+                        return 400;
+                    }
+
+                    int count = 6;
+                    int.TryParse(GetQueryDecoded(req, "count", "6"), NumberStyles.Integer, CultureInfo.InvariantCulture, out count);
+                    if (count < 2) count = 2;
+                    if (count > 12) count = 12;
+
+                    int intervalMs = 350;
+                    int.TryParse(GetQueryDecoded(req, "interval_ms", "350"), NumberStyles.Integer, CultureInfo.InvariantCulture, out intervalMs);
+                    if (intervalMs < 150) intervalMs = 150;
+                    if (intervalMs > 2000) intervalMs = 2000;
+
+                    int quality = 78;
+                    int.TryParse(GetQueryDecoded(req, "quality", "78"), NumberStyles.Integer, CultureInfo.InvariantCulture, out quality);
+
+                    if ((count - 1) * intervalMs > 10000)
+                    {
+                        note = "burst_budget_exceeded";
+                        SendJsonError(stream, 400, "burst_budget_exceeded", "total burst interval must be <= 10000ms");
+                        return 400;
+                    }
+
+                    string runId = GetQueryDecoded(req, "run_id", "");
+                    string prefix = GetQueryDecoded(req, "prefix", "burst");
+                    if (string.IsNullOrWhiteSpace(prefix)) prefix = "burst";
+                    if (!SecurityManager.IsValidSafeId(prefix) || prefix.Length > 48)
+                    {
+                        note = "invalid_prefix";
+                        SendJsonError(stream, 400, "invalid_prefix", null);
+                        return 400;
+                    }
+
+                    string sheetParam = (GetQueryDecoded(req, "sheet", "1") ?? "1").Trim().ToLowerInvariant();
+                    bool wantsSheet = (sheetParam != "0" && sheetParam != "false");
+                    bool saveToRun = !string.IsNullOrEmpty(runId);
+
+                    if (saveToRun)
+                    {
+                        if (!RequireLease(stream, req, out status)) { note = "lease_denied"; return status; }
+                        if (!SecurityManager.IsValidSafeId(runId))
+                        {
+                            note = "invalid_run_id";
+                            SendJsonError(stream, 400, "invalid_run_id", null);
+                            return 400;
+                        }
+                    }
+
+                    if (isVConsolePilot && !LiveDotaForeground())
+                    {
+                        _killSwitch.PauseInputByHuman("owner_or_focus");
+                        note = "owner_or_focus";
+                        SendJsonError(stream, 423, "owner_or_focus", null);
+                        return 423;
+                    }
+
+                    List<BurstFrameData> collected = new List<BurstFrameData>(count);
+                    List<object> frameManifest = new List<object>(count);
+                    DateTime burstStartUtc = DateTime.UtcNow;
+                    int prevTMs = -1;
+                    string lastTier = "";
+                    double nbSum = 0.0;
+
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (i > 0)
+                        {
+                            int targetMs = i * intervalMs;
+                            while (true)
+                            {
+                                if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
+                                if (isVConsolePilot && !LiveDotaForeground())
+                                {
+                                    _killSwitch.PauseInputByHuman("focus_lost");
+                                    note = "focus_lost";
+                                    SendJsonError(stream, 423, "focus_lost", null);
+                                    return 423;
+                                }
+                                int elapsedNow = (int)Math.Round((DateTime.UtcNow - burstStartUtc).TotalMilliseconds);
+                                if (elapsedNow >= targetMs || elapsedNow >= 10000) break;
+                                int sleepMs = Math.Min(25, targetMs - elapsedNow);
+                                if (sleepMs > 0) Thread.Sleep(sleepMs);
+                            }
+                            int budgetNow = (int)Math.Round((DateTime.UtcNow - burstStartUtc).TotalMilliseconds);
+                            if (budgetNow >= 10000 && collected.Count > 0) break;
+                        }
+
+                        if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
+                        if (isVConsolePilot && !LiveDotaForeground())
+                        {
+                            _killSwitch.PauseInputByHuman("focus_lost");
+                            note = "focus_lost";
+                            SendJsonError(stream, 423, "focus_lost", null);
+                            return 423;
+                        }
+
+                        CaptureResult cr;
+                        int capStatus;
+                        string capErr;
+                        if (!_capture.CaptureFrame(mode, "jpeg", quality, false, out cr, out capStatus, out capErr))
+                        {
+                            note = capErr;
+                            SendJsonError(stream, capStatus, capErr, null);
+                            return capStatus;
+                        }
+
+                        int tMs = (int)Math.Round((DateTime.UtcNow - burstStartUtc).TotalMilliseconds);
+                        if (tMs < 0) tMs = 0;
+                        if (tMs <= prevTMs) tMs = prevTMs + 1;
+                        prevTMs = tMs;
+
+                        if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
+                        if (isVConsolePilot && !LiveDotaForeground())
+                        {
+                            _killSwitch.PauseInputByHuman("focus_lost");
+                            note = "focus_lost";
+                            SendJsonError(stream, 423, "focus_lost", null);
+                            return 423;
+                        }
+
+                        string savedRel = "";
+                        if (saveToRun)
+                        {
+                            string frameName = string.Format(CultureInfo.InvariantCulture, "{0}_{1:D2}_{2}ms", prefix, i + 1, tMs);
+                            string saveErr;
+                            if (!_dota.SaveRunFrame(runId, frameName, cr.Bytes, cr.Extension, cr.Tier, cr.NonBlackRatio, out savedRel, out saveErr))
+                            {
+                                note = "save_failed:" + saveErr;
+                                SendJsonError(stream, 400, saveErr, null);
+                                return 400;
+                            }
+                        }
+
+                        BurstFrameData fd = new BurstFrameData();
+                        fd.Index = i + 1;
+                        fd.TMs = tMs;
+                        fd.Bytes = cr.Bytes;
+                        fd.Extension = cr.Extension;
+                        fd.Tier = cr.Tier;
+                        fd.NonBlackRatio = cr.NonBlackRatio;
+                        fd.SavedPath = savedRel;
+                        collected.Add(fd);
+
+                        Dictionary<string, object> fe = new Dictionary<string, object>();
+                        fe["index"] = fd.Index;
+                        fe["t_ms"] = fd.TMs;
+                        fe["non_black"] = Math.Round(fd.NonBlackRatio, 4);
+                        fe["path"] = savedRel;
+                        frameManifest.Add(fe);
+
+                        lastTier = cr.Tier;
+                        nbSum += cr.NonBlackRatio;
+                    }
+
+                    string sheetPath = "";
+                    if (wantsSheet && collected.Count > 0)
+                    {
+                        byte[] sheetBytes;
+                        int sheetW;
+                        int sheetH;
+                        string sheetErr;
+                        if (!CaptureManager.ComposeContactSheet(collected, quality, out sheetBytes, out sheetW, out sheetH, out sheetErr))
+                        {
+                            note = "sheet_failed:" + sheetErr;
+                            SendJsonError(stream, 500, "contact_sheet_failed", sheetErr);
+                            return 500;
+                        }
+                        if (saveToRun)
+                        {
+                            string saveErr;
+                            double avgNb = nbSum / (double)collected.Count;
+                            if (!_dota.SaveRunFrame(runId, prefix + "_sheet", sheetBytes, ".jpg", lastTier, avgNb, out sheetPath, out saveErr))
+                            {
+                                note = "sheet_save_failed:" + saveErr;
+                                SendJsonError(stream, 400, saveErr, null);
+                                return 400;
+                            }
+                        }
+                    }
+
+                    Dictionary<string, object> burstRes = new Dictionary<string, object>();
+                    burstRes["ok"] = true;
+                    burstRes["count"] = collected.Count;
+                    burstRes["tier"] = lastTier;
+                    burstRes["frames"] = frameManifest;
+                    burstRes["sheet_path"] = sheetPath;
+                    note = "burst=" + collected.Count + " tier=" + lastTier;
+                    SendJson(stream, 200, burstRes);
                     return 200;
                 }
 
@@ -806,21 +1106,36 @@ namespace WinterCoop.DotaBridge
                     return status;
                 }
 
-                // --- Netcon Console ---
+                // --- Netcon / VConsole2 Console ---
                 if (m == "POST" && p == "/console")
                 {
                     if (CheckKillBlocked(stream, out status)) { note = "kill_blocked"; return status; }
-                    if (!RequireLease(stream, req, out status)) { note = "lease_denied"; return status; }
                     Dictionary<string, object> body = ReadJsonBody(req);
                     string cmd = JsonUtil.GetString(body, "command", "");
                     int timeoutMs = JsonUtil.GetInt(body, "timeout_ms", 400);
+
+                    if (isVConsolePilot)
+                    {
+                        string canonicalCmd;
+                        int pStatus;
+                        string pErr;
+                        if (!SecurityManager.ValidatePilotConsoleCommand(cmd, out canonicalCmd, out pStatus, out pErr))
+                        {
+                            note = "pilot_policy_denied";
+                            SendJsonError(stream, pStatus == 400 ? 400 : 403, pStatus == 400 ? pErr : "pilot_policy_denied", pErr);
+                            return pStatus == 400 ? 400 : 403;
+                        }
+                        cmd = canonicalCmd;
+                    }
+
+                    if (!RequireLease(stream, req, out status)) { note = "lease_denied"; return status; }
                     NetconResult nc = _dota.SendConsoleCommand(cmd, timeoutMs);
 
                     Dictionary<string, object> res = new Dictionary<string, object>();
                     res["ok"] = nc.Ok;
                     res["connected"] = nc.Connected;
                     res["command"] = nc.Command;
-                    res["response"] = nc.Response;
+                    res["response"] = isVConsolePilot ? "" : nc.Response;
                     res["elapsed_ms"] = nc.ElapsedMs;
                     res["error"] = nc.Error;
                     status = nc.Ok ? 200 : (nc.StatusCode >= 400 ? nc.StatusCode : 502);
@@ -1024,6 +1339,7 @@ namespace WinterCoop.DotaBridge
                 case 431: return "Request Header Fields Too Large";
                 case 502: return "Bad Gateway";
                 case 503: return "Service Unavailable";
+                case 504: return "Gateway Timeout";
                 default: return "Error";
             }
         }

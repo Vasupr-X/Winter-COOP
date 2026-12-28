@@ -241,6 +241,14 @@ namespace WinterCoop.DotaBridge
                 {
                     c.AllowRawConsole = true;
                 }
+                else if (a == "--pilot-policy")
+                {
+                    c.PilotPolicy = RequireValue(args, ref i, a).Trim().ToLowerInvariant();
+                }
+                else if (a == "--vconsole-protocol")
+                {
+                    c.VConsoleProtocol = RequireValue(args, ref i, a).Trim().ToLowerInvariant();
+                }
                 else if (a == "--no-hooks")
                 {
                     c.NoHooks = true;
@@ -295,6 +303,8 @@ namespace WinterCoop.DotaBridge
             Console.WriteLine(string.Format("  Data / Runs  : {0}", c.DataDir));
             Console.WriteLine(string.Format("  Dota Root    : {0}", string.IsNullOrEmpty(c.DotaRoot) ? "(not set)" : c.DotaRoot));
             Console.WriteLine(string.Format("  Netcon Port  : 127.0.0.1:{0}", c.NetconPort));
+            Console.WriteLine(string.Format("  Pilot Policy : {0}", c.PilotPolicy));
+            Console.WriteLine(string.Format("  VConsole Pro : {0}", c.GetEffectiveVConsoleProtocol()));
             Console.WriteLine(string.Format("  Session TTL  : {0} min (expires {1:HH:mm:ss} UTC)", c.TtlMinutes, sec.ExpiresUtc));
             Console.WriteLine(string.Format("  Hooks Active : {0}{1}", ks.HooksActive, string.IsNullOrEmpty(ks.HookError) ? "" : (" (" + ks.HookError + ")")));
             if (c.TestTargetPid > 0)
@@ -304,7 +314,7 @@ namespace WinterCoop.DotaBridge
                 Console.ResetColor();
             }
             Console.WriteLine("  Kill Switch  : Ctrl+Alt+Pause  OR  Ctrl+Alt+F12  OR  Ctrl+C");
-            Console.WriteLine("  Human Yield  : Move physical mouse > 80px (Enter/R resumes)");
+            Console.WriteLine("  Human Yield  : Owner key / mouse click / move > 80px / focus change (Enter/R resumes)");
             Console.WriteLine("  Quit Bridge  : Type Q + Enter  OR  Ctrl+C");
             Console.WriteLine("------------------------------------------------------------");
         }
@@ -317,7 +327,9 @@ namespace WinterCoop.DotaBridge
             Console.WriteLine("  --ttl-minutes <1..180>  Auto-shutdown TTL (default 30)");
             Console.WriteLine("  --dota-root <path>      Dota 2 root (contains game\\bin\\win64\\dota2.exe)");
             Console.WriteLine("  --console-log <path>    Override console.log path (testing)");
-            Console.WriteLine("  --netcon-port <port>    Dota Netcon port (default 2121)");
+            Console.WriteLine("  --netcon-port <port>    Dota Netcon/VConsole2 port (default 29000)");
+            Console.WriteLine("  --pilot-policy <mode>   vconsole_pilot (default) | strict_capture | full");
+            Console.WriteLine("  --vconsole-protocol <p> vconsole2 (default live) | plaintext (default test PID)");
             Console.WriteLine("  --allow-peers <ips>     Optional comma-separated IP allowlist (127.0.0.1/Tailscale only)");
             Console.WriteLine("  --token-file <path>     Session token path (outside Git repo)");
             Console.WriteLine("  --data-dir <path>       Runs/artifacts folder");

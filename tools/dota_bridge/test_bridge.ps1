@@ -47,6 +47,22 @@ $bridge2OutPath = Join-Path $tmpRoot "bridge2.out.log"
 $bridge2ErrPath = Join-Path $tmpRoot "bridge2.err.log"
 $bridge2TokenFile = Join-Path $testTokenDir "session2.token"
 $bridge2DataDir = Join-Path $tmpRoot "data2"
+$bridge3OutPath = Join-Path $tmpRoot "bridge3.out.log"
+$bridge3ErrPath = Join-Path $tmpRoot "bridge3.err.log"
+$bridge3TokenFile = Join-Path $testTokenDir "session3.token"
+$bridge3DataDir = Join-Path $tmpRoot "data3"
+$bridge4OutPath = Join-Path $tmpRoot "bridge4.out.log"
+$bridge4ErrPath = Join-Path $tmpRoot "bridge4.err.log"
+$bridge4TokenFile = Join-Path $testTokenDir "session4.token"
+$bridge4DataDir = Join-Path $tmpRoot "data4"
+$vc2ScriptPath = Join-Path $tmpRoot "mock_vconsole2.ps1"
+$vc2ReadyPath = Join-Path $tmpRoot "mock_vconsole2.ready"
+$vc2StopPath = Join-Path $tmpRoot "mock_vconsole2.stop"
+$vc2RxPath = Join-Path $tmpRoot "mock_vconsole2.rx.log"
+$vc2LogPath = Join-Path $testLogDir "vc2_console.log"
+$vc2NoAckFlag = Join-Path $tmpRoot "mock_vconsole2.noack"
+$vc2BadVerFlag = Join-Path $tmpRoot "mock_vconsole2.badver"
+$burstDownloadDir = Join-Path $tmpRoot "burst downloaded"
 
 $passCount = 0
 $failCount = 0
@@ -56,8 +72,11 @@ $observedAutoNonBlack = 0.0
 
 $winProc = $null
 $netconProc = $null
+$vc2Proc = $null
 $bridgeProc = $null
 $bridge2Proc = $null
+$bridge3Proc = $null
+$bridge4Proc = $null
 
 function Format-Win32Arg {
     param([string]$Value)
@@ -340,6 +359,8 @@ try {
         "--token-file", $testTokenFile,
         "--test-target-pid", "$winPid",
         "--test-netcon-pid", "$($netconProc.Id)",
+        "--pilot-policy", "full",
+        "--vconsole-protocol", "plaintext",
         "--ttl-minutes", "10"
     )
     $bridgeProc = Start-NativeProcess -FilePath $testExe -ArgList $bridgeArgs -StdOutPath $bridgeOutPath -StdErrPath $bridgeErrPath
@@ -592,6 +613,8 @@ try {
         "--netcon-port", "$netconPort",
         "--data-dir", $bridge2DataDir,
         "--token-file", $bridge2TokenFile,
+        "--pilot-policy", "full",
+        "--vconsole-protocol", "plaintext",
         "--no-hooks",
         "--ttl-minutes", "5"
     )
@@ -734,6 +757,68 @@ try {
     Assert-Test ($dlObj.ok -eq $true -and (Test-Path (Join-Path $downloadDir "manifest.json")) -and (Test-Path (Join-Path $downloadDir "console.log")) -and (Test-Path (Join-Path $downloadDir "probes.jsonl")) -and $dlFrameOk) "remote_client.ps1 run_download retrieves all artifacts" "files=$($dlObj.downloaded -join ',')"
 
     Write-Host ""
+    Write-Host "=== 10b. Burst Capture + Compact Contact Sheet (GET /capture/burst) ==="
+    $brsStartRaw = & powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -LeaseId $leaseB -RunId "run_burst_01" -AutotestCase "burst_test" -Summary "burst e2e" -Action run_start
+    $brsStartObj = $brsStartRaw | ConvertFrom-Json
+    Assert-Test ($brsStartObj.ok -eq $true) "POST /run/start for burst capture"
+
+    $rBurstBudget = Invoke-HttpRaw -Url "$baseUrl/capture/burst?count=12&interval_ms=2000&mode=auto" -Token $token -LeaseId $leaseB
+    Assert-Test ($rBurstBudget.StatusCode -eq 400 -and $rBurstBudget.Text -match 'burst_budget_exceeded') "Burst budget > 10000ms rejected -> 400 burst_budget_exceeded" "resp=$($rBurstBudget.Text)"
+
+    $rBurstJpeg = Invoke-HttpRaw -Url "$baseUrl/capture/burst?count=2&interval_ms=200&mode=dota_jpeg" -Token $token -LeaseId $leaseB
+    Assert-Test ($rBurstJpeg.StatusCode -eq 403 -and $rBurstJpeg.Text -match 'pilot_policy_denied') "Burst mode=dota_jpeg rejected -> 403 pilot_policy_denied" "resp=$($rBurstJpeg.Text)"
+
+    $burstMode = if ($sessionId -eq 0) { "printwindow" } else { "auto" }
+    $burstRaw = (& powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -LeaseId $leaseB -RunId "run_burst_01" -BurstCount 4 -BurstIntervalMs 200 -FramePrefix "seq" -CaptureMode $burstMode -Quality 78 -Action burst) -join "`n"
+    $burstExit = $LASTEXITCODE
+    $burstObj = $null
+    try { $burstObj = $burstRaw | ConvertFrom-Json } catch {}
+    $hasBurstFrames = ($null -ne $burstObj) -and ($burstObj.PSObject.Properties.Name -contains "frames") -and ($null -ne $burstObj.frames)
+    $monoOk = $hasBurstFrames -and (@($burstObj.frames).Count -eq 4)
+    if ($monoOk) {
+        $bfArr = @($burstObj.frames)
+        for ($bi = 1; $bi -lt $bfArr.Count; $bi++) {
+            if ([int]$bfArr[$bi].t_ms -le [int]$bfArr[$bi - 1].t_ms) { $monoOk = $false }
+        }
+    }
+    $spanMs = if ($monoOk) { [int]@($burstObj.frames)[3].t_ms - [int]@($burstObj.frames)[0].t_ms } else { 0 }
+    $burstSheetPath = if ($burstObj -and ($burstObj.PSObject.Properties.Name -contains "sheet_path")) { [string]$burstObj.sheet_path } else { "" }
+    $burstDetail = if ($burstExit -eq 0 -and $hasBurstFrames) { "session=$sessionId mode=$burstMode span=${spanMs}ms tier=$($burstObj.tier) sheet=$burstSheetPath" } else { "raw=$burstRaw" }
+    Assert-Test ($burstExit -eq 0 -and $burstObj -and $burstObj.ok -eq $true -and $burstObj.count -eq 4 -and $monoOk -and $spanMs -ge 400 -and $burstSheetPath -eq "frames/seq_sheet.jpg") "GET /capture/burst returns 4 monotonic frames + sheet_path" $burstDetail
+
+    $null = & powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -LeaseId $leaseB -RunId "run_burst_01" -Outcome "pass" -Summary "burst ok" -Action run_finish
+    $bdlRaw = & powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -RunId "run_burst_01" -OutDir $burstDownloadDir -Action run_download
+    $bdlObj = $bdlRaw | ConvertFrom-Json
+    $allFramesMagicOk = $hasBurstFrames
+    if ($hasBurstFrames) {
+        foreach ($bf in @($burstObj.frames)) {
+            $bfLocal = Join-Path $burstDownloadDir (([string]$bf.path) -replace '/', '\')
+            if (-not (Test-Path $bfLocal)) { $allFramesMagicOk = $false; continue }
+            $bb = [System.IO.File]::ReadAllBytes($bfLocal)
+            if ($bb.Length -lt 4 -or $bb[0] -ne 0xFF -or $bb[1] -ne 0xD8 -or $bb[2] -ne 0xFF) { $allFramesMagicOk = $false }
+        }
+    }
+    Assert-Test ($bdlObj.ok -eq $true -and $allFramesMagicOk) "All 4 individual burst frames saved & downloaded with valid JPEG magic"
+
+    Add-Type -AssemblyName System.Drawing
+    $sheetLocal = Join-Path $burstDownloadDir "frames\seq_sheet.jpg"
+    $sheetValid = $false
+    $sheetInfo = ""
+    if (Test-Path $sheetLocal) {
+        $sb = [System.IO.File]::ReadAllBytes($sheetLocal)
+        if ($sb.Length -gt 100 -and $sb[0] -eq 0xFF -and $sb[1] -eq 0xD8 -and $sb[2] -eq 0xFF) {
+            $sBmp = New-Object System.Drawing.Bitmap($sheetLocal)
+            try {
+                $sheetValid = ($sBmp.Width -ge 1200 -and $sBmp.Width -le 1300 -and $sBmp.Height -ge 200)
+                $sheetInfo = "$($sBmp.Width)x$($sBmp.Height) bytes=$($sb.Length)"
+            } finally {
+                $sBmp.Dispose()
+            }
+        }
+    }
+    Assert-Test $sheetValid "Burst compact contact sheet seq_sheet.jpg valid JPEG (~1280px wide)" $sheetInfo
+
+    Write-Host ""
     Write-Host "=== 11. Kill-Switch Enforcement (POST /kill -> 503) ==="
     $killRaw = & powershell -NoProfile -ExecutionPolicy Bypass -File $remoteClient -BaseUrl $baseUrl -Token $token -KillReason "selftest_kill" -Action kill
     $killObj = $killRaw | ConvertFrom-Json
@@ -752,10 +837,268 @@ try {
     $hAfter = Invoke-HttpRaw -Url "$baseUrl/health" -Token $token
     $hAfterObj = $hAfter.Text | ConvertFrom-Json
     Assert-Test ($hAfter.StatusCode -eq 200 -and $hAfterObj.kill_switch_tripped -eq $true) "GET /health still 200 reporting kill_switch_tripped=true"
+
+    Write-Host ""
+    Write-Host "=== 12. Default vconsole_pilot Policy + Binary Mock VConsole2 (AINF 00 D4 / CMND) ==="
+    # Reject invalid --pilot-policy fail-closed
+    $badPolArgs = @("--bind", "127.0.0.1", "--port", "18898", "--pilot-policy", "bogus", "--no-hooks", "--token-file", $testTokenFile, "--data-dir", $testDataDir)
+    $badPolQuoted = ($badPolArgs | ForEach-Object { Format-Win32Arg ([string]$_) }) -join ' '
+    $pBadPol = Start-Process -FilePath $testExe -ArgumentList $badPolQuoted -NoNewWindow -Wait -PassThru -RedirectStandardError (Join-Path $tmpRoot "bad_pol.err")
+    Assert-Test ($pBadPol.ExitCode -eq 3) "Reject invalid --pilot-policy -> exit 3" "exit=$($pBadPol.ExitCode)"
+
+    # Static check: Input.cs must never invoke SetForegroundWindow
+    $inputCsText = [System.IO.File]::ReadAllText((Join-Path $scriptDir "src\Input.cs"))
+    Assert-Test ($inputCsText -notmatch 'SetForegroundWindow') "Input.cs contains zero SetForegroundWindow calls"
+
+    # Unit check: BuildVConsole2CommandPacket 16-bit big-endian length for 300-byte command (totalLen=313 => 0x01, 0x39)
+    $bigCmd = "echo " + ("A" * 295)
+    $bigPkt = [WinterCoop.DotaBridge.DotaControl]::BuildVConsole2CommandPacket($bigCmd, [byte]0xD4)
+    $bigMagic = [System.Text.Encoding]::ASCII.GetString($bigPkt, 0, 4)
+    $bigLenOk = ($bigPkt.Length -eq 313 -and $bigPkt[4] -eq 0x00 -and $bigPkt[5] -eq 0xD4 -and $bigPkt[8] -eq 0x01 -and $bigPkt[9] -eq 0x39 -and $bigPkt[312] -eq 0x00)
+    Assert-Test ($bigMagic -eq "CMND" -and $bigLenOk) "VConsole2 CMND 16-bit big-endian length encoding for 300-char cmd" "len=$($bigPkt.Length) b8=$($bigPkt[8]) b9=$($bigPkt[9])"
+
+    # Seed mock VConsole2 console.log
+    [System.IO.File]::WriteAllText($vc2LogPath, "Boot secret line`r`n", (New-Object System.Text.UTF8Encoding($false)))
+
+    $vc2Port = Get-FreeTcpPort
+    $vc2Script = @'
+param([int]$Port, [string]$ReadyPath, [string]$StopPath, [string]$RxPath, [string]$LogPath, [string]$NoAckFlag, [string]$BadVerFlag)
+function Read-ExactBytes($Stream, [byte[]]$Buf, [int]$Offset, [int]$Count) {
+    $got = 0
+    while ($got -lt $Count) {
+        $n = $Stream.Read($Buf, $Offset + $got, $Count - $got)
+        if ($n -le 0) { return $false }
+        $got += $n
+    }
+    return $true
+}
+$listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
+$listener.Start(16)
+[System.IO.File]::WriteAllText($ReadyPath, "READY", (New-Object System.Text.UTF8Encoding($false)))
+try {
+    while (-not (Test-Path $StopPath)) {
+        if (-not $listener.Pending()) {
+            Start-Sleep -Milliseconds 20
+            continue
+        }
+        $client = $listener.AcceptTcpClient()
+        try {
+            $client.ReceiveTimeout = 1000
+            $stream = $client.GetStream()
+            if (Test-Path $BadVerFlag) {
+                [byte[]]$bad = @(0x41, 0x49, 0x4E, 0x46, 0x00, 0xD5, 0x00, 0x00, 0x00, 0x0A)
+                $stream.Write($bad, 0, $bad.Length)
+                $stream.Flush()
+                Start-Sleep -Milliseconds 50
+                continue
+            }
+            # 10-byte AINF 00 D4 header with totalLen=14 + 4 payload bytes (proves bridge drains AINF payload!)
+            [byte[]]$ainf = @(0x41, 0x49, 0x4E, 0x46, 0x00, 0xD4, 0x00, 0x00, 0x00, 0x0E, 0xDE, 0xAD, 0xBE, 0xEF)
+            $stream.Write($ainf, 0, $ainf.Length)
+            $stream.Flush()
+
+            [byte[]]$hdr = New-Object byte[] 12
+            if (-not (Read-ExactBytes $stream $hdr 0 12)) { continue }
+            $magic = [System.Text.Encoding]::ASCII.GetString($hdr, 0, 4)
+            $pktLen = (([int]$hdr[8]) -shl 8) -bor ([int]$hdr[9])
+            if ($magic -ne "CMND" -or $hdr[4] -ne 0x00 -or $hdr[5] -ne 0xD4 -or $hdr[6] -ne 0x00 -or $hdr[7] -ne 0x00 -or $hdr[10] -ne 0x00 -or $hdr[11] -ne 0x00 -or $pktLen -lt 13) {
+                [System.IO.File]::AppendAllText($RxPath, ("BAD_HDR|" + $magic + "|" + $pktLen + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+                continue
+            }
+            $bodyLen = $pktLen - 12
+            [byte[]]$body = New-Object byte[] $bodyLen
+            if (-not (Read-ExactBytes $stream $body 0 $bodyLen)) { continue }
+            $nullOk = ($body[$bodyLen - 1] -eq 0x00)
+            $cmd = [System.Text.Encoding]::ASCII.GetString($body, 0, $bodyLen - 1)
+            [System.IO.File]::AppendAllText($RxPath, ("OK|" + $pktLen + "|" + $nullOk + "|" + $cmd + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+
+            # Always send sensitive raw console noise back over TCP to prove bridge NEVER exposes it!
+            [byte[]]$junk = [System.Text.Encoding]::ASCII.GetBytes("PRNT_RAW_SECRET_VCONSOLE_DO_NOT_LEAK`r`n")
+            $stream.Write($junk, 0, $junk.Length)
+            $stream.Flush()
+
+            if (-not (Test-Path $NoAckFlag)) {
+                if ($cmd -eq "wc_probe") {
+                    [System.IO.File]::AppendAllText($LogPath, "[WC][PROBE] {`"ok`":true,`"src`":`"vc2`"}`r`n", (New-Object System.Text.UTF8Encoding($false)))
+                } elseif ($cmd -eq "wc_autotest drow_g2") {
+                    [System.IO.File]::AppendAllText($LogPath, "[WC][AUTOTEST] CASE_START case=drow_g2`r`n", (New-Object System.Text.UTF8Encoding($false)))
+                } elseif ($cmd -eq "wc_autotest stop") {
+                    [System.IO.File]::AppendAllText($LogPath, "[WC][AUTOTEST] STOPPED`r`n", (New-Object System.Text.UTF8Encoding($false)))
+                }
+            }
+            Start-Sleep -Milliseconds 100
+        } catch {
+        } finally {
+            $client.Close()
+        }
+    }
+} finally {
+    $listener.Stop()
+}
+'@
+    [System.IO.File]::WriteAllText($vc2ScriptPath, $vc2Script, (New-Object System.Text.UTF8Encoding($false)))
+    $vc2Proc = Start-NativeProcess -FilePath "powershell.exe" -ArgList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $vc2ScriptPath, "-Port", "$vc2Port", "-ReadyPath", $vc2ReadyPath, "-StopPath", $vc2StopPath, "-RxPath", $vc2RxPath, "-LogPath", $vc2LogPath, "-NoAckFlag", $vc2NoAckFlag, "-BadVerFlag", $vc2BadVerFlag)
+    $dVc2 = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $dVc2 -and -not (Test-Path $vc2ReadyPath)) { Start-Sleep -Milliseconds 100 }
+    if (-not (Test-Path $vc2ReadyPath)) { throw "Mock VConsole2 server did not start." }
+    Assert-Test $true "Binary Mock VConsole2 server listening" "127.0.0.1:$vc2Port"
+
+    # Launch Bridge 3 WITHOUT --pilot-policy to prove vconsole_pilot is the REAL DEFAULT!
+    $bridge3Port = Get-FreeTcpPort
+    $baseUrl3 = "http://127.0.0.1:$bridge3Port"
+    $bridge3Args = @(
+        "--bind", "127.0.0.1",
+        "--port", "$bridge3Port",
+        "--netcon-port", "$vc2Port",
+        "--console-log", $vc2LogPath,
+        "--data-dir", $bridge3DataDir,
+        "--token-file", $bridge3TokenFile,
+        "--test-target-pid", "$winPid",
+        "--test-netcon-pid", "$($vc2Proc.Id)",
+        "--vconsole-protocol", "vconsole2",
+        "--no-hooks",
+        "--ttl-minutes", "5"
+    )
+    $bridge3Proc = Start-NativeProcess -FilePath $testExe -ArgList $bridge3Args -StdOutPath $bridge3OutPath -StdErrPath $bridge3ErrPath
+    $d3 = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $d3 -and -not $bridge3Proc.HasExited -and -not (Test-Path $bridge3TokenFile)) { Start-Sleep -Milliseconds 100 }
+    if ($bridge3Proc.HasExited -or -not (Test-Path $bridge3TokenFile)) { throw "Bridge 3 (default vconsole_pilot) failed to start." }
+    $tok3 = (Get-Content -Path $bridge3TokenFile -Raw).Trim()
+
+    $h3 = Invoke-HttpRaw -Url "$baseUrl3/health" -Token $tok3
+    $h3Obj = $h3.Text | ConvertFrom-Json
+    Assert-Test ($h3.StatusCode -eq 200 -and $h3Obj.pilot_policy -eq "vconsole_pilot" -and $h3Obj.vconsole_protocol -eq "vconsole2") "Default policy is vconsole_pilot with vconsole2 protocol" "policy=$($h3Obj.pilot_policy) proto=$($h3Obj.vconsole_protocol)"
+
+    $l3 = Invoke-HttpRaw -Url "$baseUrl3/lease/acquire" -Method "POST" -Token $tok3 -Body '{"agent_id":"pilot_agent","ttl_sec":120,"wait_sec":0}'
+    $lease3 = [string](($l3.Text | ConvertFrom-Json).lease_id)
+
+    # Hard-blocked endpoints in vconsole_pilot -> 403 pilot_policy_denied
+    foreach ($blk in @(
+        @{ m = "POST"; p = "/input/click"; b = '{"button":"left","nx":0.5,"ny":0.5}' },
+        @{ m = "POST"; p = "/input/key"; b = '{"key":"q","action":"tap"}' },
+        @{ m = "POST"; p = "/input/move"; b = '{"nx":0.5,"ny":0.5}' },
+        @{ m = "POST"; p = "/input/hold"; b = '{"key":"q","hold_ms":100}' },
+        @{ m = "POST"; p = "/input/resume"; b = '{}' },
+        @{ m = "POST"; p = "/dota/launch"; b = '{"addon":"winter_coop","map":"winter_coop"}' },
+        @{ m = "POST"; p = "/dota/stop"; b = '{}' },
+        @{ m = "POST"; p = "/dota/restart"; b = '{"addon":"winter_coop","map":"winter_coop"}' },
+        @{ m = "GET";  p = "/capture?mode=dota_jpeg"; b = "" },
+        @{ m = "GET";  p = "/capture/burst?count=2&interval_ms=200&mode=dota_jpeg"; b = "" }
+    )) {
+        $rB = Invoke-HttpRaw -Url ($baseUrl3 + $blk.p) -Method $blk.m -Token $tok3 -LeaseId $lease3 -Body $blk.b
+        Assert-Test ($rB.StatusCode -eq 403 -and $rB.Text -match 'pilot_policy_denied') "vconsole_pilot blocks $($blk.m) $($blk.p) -> 403 pilot_policy_denied" "status=$($rB.StatusCode)"
+    }
+
+    # Disallowed /console commands in vconsole_pilot -> 403 pilot_policy_denied
+    foreach ($badCon in @("echo secret", "status", "wc_tt spawn", "wc_cmd reset", "wc_probe extra", "wc_autotest", "wc_autotest drow_g2 extra", "wc_autotest ../evil")) {
+        $bcBody = (@{ command = $badCon } | ConvertTo-Json -Compress)
+        $rBc = Invoke-HttpRaw -Url "$baseUrl3/console" -Method "POST" -Token $tok3 -LeaseId $lease3 -Body $bcBody
+        Assert-Test ($rBc.StatusCode -eq 403 -and $rBc.Text -match 'pilot_policy_denied') "vconsole_pilot blocks /console '$badCon' -> 403 pilot_policy_denied" "status=$($rBc.StatusCode)"
+    }
+
+    # Without live foreground / hooks in vconsole_pilot, /capture MUST return 423 owner_or_focus
+    $rCapNoFg = Invoke-HttpRaw -Url "$baseUrl3/capture?mode=auto" -Token $tok3
+    Assert-Test ($rCapNoFg.StatusCode -eq 423) "vconsole_pilot /capture fails closed without live foreground/hooks -> 423" "status=$($rCapNoFg.StatusCode)"
+
+    # /logs in vconsole_pilot MUST filter strictly to [WC] lines (including error samples!)
+    $rs3 = Invoke-HttpRaw -Url "$baseUrl3/run/start" -Method "POST" -Token $tok3 -LeaseId $lease3 -Body '{"run_id":"pilot_log_test","test_case":"drow_g2"}'
+    $mixedLog = @(
+        "NON_WC_SECRET_LINE_1",
+        "Script Runtime Error: NON_WC_SECRET_ERR",
+        "ERROR_FILEOPEN: NON_WC_SECRET_FILE",
+        "[WC] allowed info line",
+        "[WC][PROBE] {`"ok`":true}",
+        "[WC][AUTOTEST] CASE_START case=drow_g2"
+    ) -join "`r`n"
+    [System.IO.File]::AppendAllText($vc2LogPath, ($mixedLog + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+
+    $plg = Invoke-HttpRaw -Url "$baseUrl3/logs?since_offset=0&max_bytes=65536" -Token $tok3
+    $plgObj = $plg.Text | ConvertFrom-Json
+    $noNonWcLeak = ($plg.Text -notmatch 'NON_WC_SECRET') -and ($plg.Text -notmatch 'Boot secret line')
+    Assert-Test ($plg.StatusCode -eq 200 -and $noNonWcLeak -and $plgObj.lines.Count -eq 3 -and $plgObj.lua_errors -eq 1 -and $plgObj.fileopen_errors -eq 1 -and $plgObj.lua_error_samples.Count -eq 0 -and $plgObj.fileopen_error_samples.Count -eq 0) "vconsole_pilot /logs strictly filters to [WC] lines with zero non-[WC] leakage" "lines=$($plgObj.lines.Count) luaCnt=$($plgObj.lua_errors) foCnt=$($plgObj.fileopen_errors)"
+
+    # /run/finish console.log artifact MUST also filter non-[WC] lines in vconsole_pilot
+    $null = Invoke-HttpRaw -Url "$baseUrl3/run/finish" -Method "POST" -Token $tok3 -LeaseId $lease3 -Body '{"run_id":"pilot_log_test","outcome":"pass"}'
+    $rfLog = Invoke-HttpRaw -Url "$baseUrl3/run/file?run_id=pilot_log_test&path=console.log" -Token $tok3
+    Assert-Test ($rfLog.StatusCode -eq 200 -and ($rfLog.Text -notmatch 'NON_WC_SECRET') -and ($rfLog.Text -match '\[WC\]\[PROBE\]')) "vconsole_pilot /run/finish console.log filters non-[WC] lines"
+
+    # Valid VConsole2 binary roundtrips: wc_probe, wc_autotest drow_g2, wc_autotest stop
+    foreach ($vcCmd in @("wc_probe", "wc_autotest drow_g2", "wc_autotest stop")) {
+        $vBody = (@{ command = $vcCmd; timeout_ms = 500 } | ConvertTo-Json -Compress)
+        $rVc = Invoke-HttpRaw -Url "$baseUrl3/console" -Method "POST" -Token $tok3 -LeaseId $lease3 -Body $vBody
+        $vcObj = $rVc.Text | ConvertFrom-Json
+        $emptyResp = ([string]$vcObj.response -eq "")
+        $noLeak = ($rVc.Text -notmatch 'RAW_SECRET_VCONSOLE')
+        Assert-Test ($rVc.StatusCode -eq 200 -and $vcObj.ok -eq $true -and $emptyResp -and $noLeak) "VConsole2 '$vcCmd' -> 200 with empty response (zero raw leak)" "elapsed=$($vcObj.elapsed_ms)ms"
+    }
+    $vcRxLines = @(Get-Content -Path $vc2RxPath | Where-Object { $_ -ne "" })
+    $allHdrOk = ($vcRxLines.Count -eq 3) -and (@($vcRxLines | Where-Object { $_ -notmatch '^OK\|\d+\|True\|' }).Count -eq 0)
+    Assert-Test $allHdrOk "Mock VConsole2 validated all 3 binary CMND headers + BE length + null terminator" "rx=$($vcRxLines -join '; ')"
+
+    # Missing VScript marker -> 504 missing_vscript_ack
+    [System.IO.File]::WriteAllText($vc2NoAckFlag, "1", (New-Object System.Text.UTF8Encoding($false)))
+    $rNoAck = Invoke-HttpRaw -Url "$baseUrl3/console" -Method "POST" -Token $tok3 -LeaseId $lease3 -Body '{"command":"wc_probe","timeout_ms":500}'
+    $noAckObj = $rNoAck.Text | ConvertFrom-Json
+    Assert-Test ($rNoAck.StatusCode -eq 504 -and $noAckObj.ok -eq $false -and $noAckObj.error -eq "missing_vscript_ack" -and [string]$noAckObj.response -eq "") "VConsole2 missing VScript marker -> 504 missing_vscript_ack" "resp=$($rNoAck.Text)"
+    Remove-Item -Force $vc2NoAckFlag -ErrorAction SilentlyContinue
+
+    # Bad AINF version header (00 D5) -> fail closed 502 unexpected_vconsole_version
+    [System.IO.File]::WriteAllText($vc2BadVerFlag, "1", (New-Object System.Text.UTF8Encoding($false)))
+    $rBadVer = Invoke-HttpRaw -Url "$baseUrl3/console" -Method "POST" -Token $tok3 -LeaseId $lease3 -Body '{"command":"wc_probe","timeout_ms":500}'
+    $badVerObj = $rBadVer.Text | ConvertFrom-Json
+    Assert-Test ($rBadVer.StatusCode -eq 502 -and $badVerObj.ok -eq $false -and $badVerObj.error -eq "unexpected_vconsole_version") "VConsole2 bad AINF header (00 D5) fails closed -> 502 unexpected_vconsole_version" "resp=$($rBadVer.Text)"
+    Remove-Item -Force $vc2BadVerFlag -ErrorAction SilentlyContinue
+
+    try { $bridge3Proc.Kill(); $bridge3Proc.WaitForExit(2000) | Out-Null } catch {}
+    $bridge3Proc = $null
+
+    Write-Host ""
+    Write-Host "=== 13. strict_capture Policy Spot Check (bb816b5 parity) ==="
+    $bridge4Port = Get-FreeTcpPort
+    $baseUrl4 = "http://127.0.0.1:$bridge4Port"
+    $bridge4Args = @(
+        "--bind", "127.0.0.1",
+        "--port", "$bridge4Port",
+        "--pilot-policy", "strict_capture",
+        "--data-dir", $bridge4DataDir,
+        "--token-file", $bridge4TokenFile,
+        "--test-target-pid", "$winPid",
+        "--no-hooks",
+        "--ttl-minutes", "5"
+    )
+    $bridge4Proc = Start-NativeProcess -FilePath $testExe -ArgList $bridge4Args -StdOutPath $bridge4OutPath -StdErrPath $bridge4ErrPath
+    $d4 = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $d4 -and -not $bridge4Proc.HasExited -and -not (Test-Path $bridge4TokenFile)) { Start-Sleep -Milliseconds 100 }
+    if ($bridge4Proc.HasExited -or -not (Test-Path $bridge4TokenFile)) { throw "Bridge 4 (strict_capture) failed to start." }
+    $tok4 = (Get-Content -Path $bridge4TokenFile -Raw).Trim()
+
+    $h4 = Invoke-HttpRaw -Url "$baseUrl4/health" -Token $tok4
+    $h4Obj = $h4.Text | ConvertFrom-Json
+    Assert-Test ($h4.StatusCode -eq 200 -and $h4Obj.pilot_policy -eq "strict_capture") "strict_capture /health -> 200"
+    foreach ($scEp in @(
+        @{ m = "GET"; p = "/logs"; b = "" },
+        @{ m = "GET"; p = "/status"; b = "" },
+        @{ m = "POST"; p = "/console"; b = '{"command":"wc_probe"}' },
+        @{ m = "POST"; p = "/input/click"; b = '{"button":"left"}' },
+        @{ m = "POST"; p = "/dota/launch"; b = '{"addon":"winter_coop","map":"winter_coop"}' },
+        @{ m = "GET"; p = "/capture?mode=auto"; b = "" },
+        @{ m = "GET"; p = "/capture/burst?count=2&interval_ms=200"; b = "" }
+    )) {
+        $rSc = Invoke-HttpRaw -Url ($baseUrl4 + $scEp.p) -Method $scEp.m -Token $tok4 -Body $scEp.b
+        Assert-Test ($rSc.StatusCode -eq 423 -or $rSc.StatusCode -eq 403) "strict_capture blocks $($scEp.m) $($scEp.p) -> $($rSc.StatusCode)"
+    }
+    try { $bridge4Proc.Kill(); $bridge4Proc.WaitForExit(2000) | Out-Null } catch {}
+    $bridge4Proc = $null
 }
 finally {
     Write-Host ""
     Write-Host "=== Cleanup ==="
+    if ($bridge4Proc -and -not $bridge4Proc.HasExited) {
+        try { $bridge4Proc.Kill(); $bridge4Proc.WaitForExit(2000) | Out-Null } catch {}
+    }
+    if ($bridge3Proc -and -not $bridge3Proc.HasExited) {
+        try { $bridge3Proc.Kill(); $bridge3Proc.WaitForExit(2000) | Out-Null } catch {}
+    }
     if ($bridge2Proc -and -not $bridge2Proc.HasExited) {
         try { $bridge2Proc.Kill(); $bridge2Proc.WaitForExit(2000) | Out-Null } catch {}
     }
@@ -764,12 +1107,16 @@ finally {
     }
     try { [System.IO.File]::WriteAllText($winStopPath, "stop") } catch {}
     try { [System.IO.File]::WriteAllText($netconStopPath, "stop") } catch {}
+    try { [System.IO.File]::WriteAllText($vc2StopPath, "stop") } catch {}
     Start-Sleep -Milliseconds 300
     if ($winProc -and -not $winProc.HasExited) {
         try { $winProc.Kill(); $winProc.WaitForExit(2000) | Out-Null } catch {}
     }
     if ($netconProc -and -not $netconProc.HasExited) {
         try { $netconProc.Kill(); $netconProc.WaitForExit(2000) | Out-Null } catch {}
+    }
+    if ($vc2Proc -and -not $vc2Proc.HasExited) {
+        try { $vc2Proc.Kill(); $vc2Proc.WaitForExit(2000) | Out-Null } catch {}
     }
     if (Test-Path $tmpRoot) {
         Remove-Item -Path $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue

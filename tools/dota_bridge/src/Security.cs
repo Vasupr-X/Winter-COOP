@@ -29,6 +29,8 @@ namespace WinterCoop.DotaBridge
         public int TestTargetPid;
         public int TestNetconPid;
         public bool AllowRawConsole;
+        public string PilotPolicy;
+        public string VConsoleProtocol;
         public string DataDir;
         public string TokenFile;
 
@@ -46,6 +48,8 @@ namespace WinterCoop.DotaBridge
             TestTargetPid = 0;
             TestNetconPid = 0;
             AllowRawConsole = false;
+            PilotPolicy = "vconsole_pilot";
+            VConsoleProtocol = "";
 
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrEmpty(localAppData))
@@ -54,6 +58,15 @@ namespace WinterCoop.DotaBridge
             }
             DataDir = Path.Combine(localAppData, "WinterCoopBridge");
             TokenFile = Path.Combine(DataDir, "session.token");
+        }
+
+        public string GetEffectiveVConsoleProtocol()
+        {
+            if (!string.IsNullOrEmpty(VConsoleProtocol))
+            {
+                return VConsoleProtocol;
+            }
+            return TestTargetPid == 0 ? "vconsole2" : "plaintext";
         }
     }
 
@@ -245,6 +258,25 @@ namespace WinterCoop.DotaBridge
             if (config.NetconPort < 1024 || config.NetconPort > 65535)
             {
                 throw new SecurityException("Netcon port must be between 1024 and 65535");
+            }
+
+            string policy = string.IsNullOrWhiteSpace(config.PilotPolicy) ? "vconsole_pilot" : config.PilotPolicy.Trim().ToLowerInvariant();
+            if (policy != "vconsole_pilot" && policy != "strict_capture" && policy != "full")
+            {
+                throw new SecurityException(string.Format("Invalid --pilot-policy '{0}' (expected vconsole_pilot, strict_capture, or full)", config.PilotPolicy));
+            }
+            config.PilotPolicy = policy;
+
+            string proto = string.IsNullOrWhiteSpace(config.VConsoleProtocol) ? "" : config.VConsoleProtocol.Trim().ToLowerInvariant();
+            if (proto != "" && proto != "vconsole2" && proto != "plaintext")
+            {
+                throw new SecurityException(string.Format("Invalid --vconsole-protocol '{0}' (expected vconsole2 or plaintext)", config.VConsoleProtocol));
+            }
+            config.VConsoleProtocol = proto;
+
+            if (config.AllowRawConsole && config.PilotPolicy != "full")
+            {
+                throw new SecurityException("--allow-raw-console is forbidden unless --pilot-policy full is explicitly set");
             }
 
             _validatedBindIp = ValidateBindIp(config.BindIp);
@@ -748,6 +780,90 @@ namespace WinterCoop.DotaBridge
 
             httpStatus = 403;
             error = "command_not_allowlisted:" + verb;
+            return false;
+        }
+
+        public static bool IsValidAutotestCase(string caseName)
+        {
+            if (string.IsNullOrEmpty(caseName)) return false;
+            if (ContainsForbiddenMetaChars(caseName) || caseName.Contains("..")) return false;
+            if (caseName.StartsWith(".") || caseName.EndsWith(".")) return false;
+            return AutotestCaseRegex.IsMatch(caseName);
+        }
+
+        public static bool ValidatePilotConsoleCommand(string cmd, out string canonicalCmd, out int httpStatus, out string error)
+        {
+            canonicalCmd = null;
+            if (!ValidateConsoleCommand(cmd, false, out httpStatus, out error))
+            {
+                return false;
+            }
+            string[] tokens = cmd.Trim().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 1 && string.Equals(tokens[0], "wc_probe", StringComparison.OrdinalIgnoreCase))
+            {
+                canonicalCmd = "wc_probe";
+                httpStatus = 200;
+                error = null;
+                return true;
+            }
+            if (tokens.Length == 2 && string.Equals(tokens[0], "wc_autotest", StringComparison.OrdinalIgnoreCase))
+            {
+                string arg = tokens[1];
+                if (string.Equals(arg, "stop", StringComparison.OrdinalIgnoreCase))
+                {
+                    canonicalCmd = "wc_autotest stop";
+                    httpStatus = 200;
+                    error = null;
+                    return true;
+                }
+                if (IsValidAutotestCase(arg))
+                {
+                    canonicalCmd = "wc_autotest " + arg;
+                    httpStatus = 200;
+                    error = null;
+                    return true;
+                }
+            }
+            httpStatus = 403;
+            error = "pilot_policy_denied";
+            return false;
+        }
+
+        public static bool TryGetVScriptAckMarkers(string command, out string[] markers)
+        {
+            markers = null;
+            if (string.IsNullOrWhiteSpace(command)) return false;
+            string[] tokens = command.Trim().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0) return false;
+            string verb = tokens[0].ToLowerInvariant();
+            if (verb == "wc_probe")
+            {
+                markers = new string[] { "[WC][PROBE] {" };
+                return true;
+            }
+            if (verb == "wc_autotest" && tokens.Length >= 2)
+            {
+                string arg = tokens[1];
+                if (string.Equals(arg, "stop", StringComparison.OrdinalIgnoreCase))
+                {
+                    markers = new string[] { "[WC][AUTOTEST] CASE_DONE", "[WC][AUTOTEST] STOPPED" };
+                }
+                else
+                {
+                    markers = new string[] { "[WC][AUTOTEST] CASE_START case=" + arg };
+                }
+                return true;
+            }
+            if (verb == "wc_tt" && tokens.Length >= 2)
+            {
+                markers = new string[] { "[WC][AUTOTEST] TT_RESULT" };
+                return true;
+            }
+            if (verb == "wc_cmd" && tokens.Length >= 2)
+            {
+                markers = new string[] { "[WC][AUTOTEST] CMD_DONE" };
+                return true;
+            }
             return false;
         }
 

@@ -25,12 +25,16 @@ namespace WinterCoop.DotaBridge
         private const uint VK_PAUSE = 0x13;
         private const uint VK_F12 = 0x7B;
 
+        private const uint LLKHF_LOWER_IL_INJECTED = 0x00000002;
+        private const uint LLKHF_INJECTED = 0x00000010;
         private const uint LLMHF_INJECTED = 0x00000001;
         private const uint LLMHF_LOWER_IL_INJECTED = 0x00000002;
+        private const uint EVENT_SYSTEM_FOREGROUND = 3;
+        private const uint WINEVENT_OUTOFCONTEXT = 0;
         private const double HUMAN_MOVE_THRESHOLD_PX = 80.0;
-        private const double REMOTE_INPUT_WINDOW_SEC = 30.0;
 
         private delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
+        private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT
@@ -75,6 +79,12 @@ namespace WinterCoop.DotaBridge
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
 
         [DllImport("user32.dll")]
         private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
@@ -135,8 +145,10 @@ namespace WinterCoop.DotaBridge
         private readonly ManualResetEventSlim _hooksReady = new ManualResetEventSlim(false);
         private IntPtr _kbdHook = IntPtr.Zero;
         private IntPtr _mouseHook = IntPtr.Zero;
+        private IntPtr _fgHook = IntPtr.Zero;
         private LowLevelHookProc _kbdProc;
         private LowLevelHookProc _mouseProc;
+        private WinEventDelegate _fgProc;
         private volatile bool _disposed;
         private volatile bool _hooksActive;
         private volatile string _hookError = "";
@@ -156,6 +168,7 @@ namespace WinterCoop.DotaBridge
             _allowRemoteResume = allowRemoteResume;
             _kbdProc = new LowLevelHookProc(KeyboardHookCallback);
             _mouseProc = new LowLevelHookProc(MouseHookCallback);
+            _fgProc = new WinEventDelegate(ForegroundEventCallback);
 
             _eventThread = new Thread(new ThreadStart(EventLoopMain));
             _eventThread.IsBackground = true;
@@ -334,23 +347,12 @@ namespace WinterCoop.DotaBridge
             }
         }
 
-        private bool IsRemoteWindowActive()
+        private void ForegroundEventCallback(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
         {
-            long ticks = Interlocked.Read(ref _lastRemoteInputTicks);
-            if (ticks > 0)
+            if (eventType == EVENT_SYSTEM_FOREGROUND)
             {
-                double elapsed = (DateTime.UtcNow - new DateTime(ticks, DateTimeKind.Utc)).TotalSeconds;
-                if (elapsed >= 0 && elapsed <= REMOTE_INPUT_WINDOW_SEC)
-                {
-                    return true;
-                }
+                PauseInputByHuman("foreground_changed");
             }
-            Func<bool> check = ActiveLeaseCheck;
-            if (check != null)
-            {
-                try { return check(); } catch { }
-            }
-            return false;
         }
 
         private void HookThreadMain()
@@ -361,11 +363,13 @@ namespace WinterCoop.DotaBridge
             {
                 _kbdHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbdProc, hMod, 0);
                 _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
-                if (_kbdHook == IntPtr.Zero || _mouseHook == IntPtr.Zero)
+                _fgHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _fgProc, 0, 0, WINEVENT_OUTOFCONTEXT);
+                if (_kbdHook == IntPtr.Zero || _mouseHook == IntPtr.Zero || _fgHook == IntPtr.Zero)
                 {
                     int err = Marshal.GetLastWin32Error();
-                    _hookError = string.Format("SetWindowsHookEx failed (kbd={0}, mouse={1}, win32={2})", _kbdHook != IntPtr.Zero, _mouseHook != IntPtr.Zero, err);
-                    _hooksActive = (_kbdHook != IntPtr.Zero || _mouseHook != IntPtr.Zero);
+                    _hookError = string.Format("Hook install failed (kbd={0}, mouse={1}, fg={2}, win32={3})",
+                        _kbdHook != IntPtr.Zero, _mouseHook != IntPtr.Zero, _fgHook != IntPtr.Zero, err);
+                    _hooksActive = false;
                 }
                 else
                 {
@@ -393,6 +397,11 @@ namespace WinterCoop.DotaBridge
             }
             finally
             {
+                if (_fgHook != IntPtr.Zero)
+                {
+                    UnhookWinEvent(_fgHook);
+                    _fgHook = IntPtr.Zero;
+                }
                 if (_kbdHook != IntPtr.Zero)
                 {
                     UnhookWindowsHookEx(_kbdHook);
@@ -414,13 +423,15 @@ namespace WinterCoop.DotaBridge
                 int msg = wParam.ToInt32();
                 KBDLLHOOKSTRUCT info = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
                 bool isDown = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
-                bool isUp = (msg == WM_KEYUP || msg == WM_SYSKEYUP);
+                bool injected = ((info.flags & LLKHF_INJECTED) != 0) || ((info.flags & LLKHF_LOWER_IL_INJECTED) != 0);
 
                 if (info.vkCode == VK_LCONTROL) { _lCtrlDown = isDown; }
                 else if (info.vkCode == VK_RCONTROL) { _rCtrlDown = isDown; }
                 else if (info.vkCode == VK_LMENU) { _lAltDown = isDown; }
                 else if (info.vkCode == VK_RMENU) { _rAltDown = isDown; }
 
+                // Check irreversible kill-switch hotkeys FIRST.
+                bool trippedNow = false;
                 if (isDown && (info.vkCode == VK_PAUSE || info.vkCode == VK_F12))
                 {
                     bool ctrlHeld = _lCtrlDown || _rCtrlDown || (GetAsyncKeyState((int)VK_CONTROL) < 0);
@@ -429,7 +440,14 @@ namespace WinterCoop.DotaBridge
                     {
                         string reason = info.vkCode == VK_PAUSE ? "hotkey_ctrl_alt_pause" : "hotkey_ctrl_alt_f12";
                         Trip(reason);
+                        trippedNow = true;
                     }
+                }
+
+                // Any non-injected physical owner key press immediately pauses automation.
+                if (!trippedNow && isDown && !injected)
+                {
+                    PauseInputByHuman("owner_key");
                 }
             }
             return CallNextHookEx(_kbdHook, nCode, wParam, lParam);
@@ -437,53 +455,64 @@ namespace WinterCoop.DotaBridge
 
         private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && wParam.ToInt32() == WM_MOUSEMOVE && lParam != IntPtr.Zero)
+            if (nCode >= 0 && lParam != IntPtr.Zero)
             {
+                int msg = wParam.ToInt32();
                 MSLLHOOKSTRUCT info = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
                 bool injected = ((info.flags & LLMHF_INJECTED) != 0) || ((info.flags & LLMHF_LOWER_IL_INJECTED) != 0);
-                if (injected)
+
+                if (!injected && msg != WM_MOUSEMOVE)
                 {
-                    // Reset physical mouse anchor to the injected cursor location to prevent false triggers
-                    lock (_stateLock)
-                    {
-                        _hasMouseAnchor = true;
-                        _anchorX = info.pt.x;
-                        _anchorY = info.pt.y;
-                    }
+                    PauseInputByHuman("owner_mouse");
                     return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
                 }
 
-                if (!_killTripped && !_inputPaused && IsRemoteWindowActive())
+                if (msg == WM_MOUSEMOVE)
                 {
-                    bool shouldPause = false;
-                    lock (_stateLock)
+                    if (injected)
                     {
-                        if (!_hasMouseAnchor)
+                        // Reset physical mouse anchor to the injected cursor location to prevent false triggers
+                        lock (_stateLock)
                         {
                             _hasMouseAnchor = true;
                             _anchorX = info.pt.x;
                             _anchorY = info.pt.y;
                         }
-                        else
+                        return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                    }
+
+                    if (!_killTripped && !_inputPaused)
+                    {
+                        bool shouldPause = false;
+                        lock (_stateLock)
                         {
-                            double dx = (double)(info.pt.x - _anchorX);
-                            double dy = (double)(info.pt.y - _anchorY);
-                            if (Math.Sqrt(dx * dx + dy * dy) > HUMAN_MOVE_THRESHOLD_PX)
+                            if (!_hasMouseAnchor)
                             {
-                                shouldPause = true;
+                                _hasMouseAnchor = true;
+                                _anchorX = info.pt.x;
+                                _anchorY = info.pt.y;
+                            }
+                            else
+                            {
+                                double dx = (double)(info.pt.x - _anchorX);
+                                double dy = (double)(info.pt.y - _anchorY);
+                                if (Math.Sqrt(dx * dx + dy * dy) > HUMAN_MOVE_THRESHOLD_PX)
+                                {
+                                    shouldPause = true;
+                                }
                             }
                         }
+                        if (shouldPause)
+                        {
+                            PauseInputByHuman("physical_mouse_moved_gt_80px");
+                        }
                     }
-                    if (shouldPause)
+                    else
                     {
-                        PauseInputByHuman("physical_mouse_moved_gt_80px");
-                    }
-                }
-                else
-                {
-                    lock (_stateLock)
-                    {
-                        _hasMouseAnchor = false;
+                        lock (_stateLock)
+                        {
+                            _hasMouseAnchor = false;
+                        }
                     }
                 }
             }
