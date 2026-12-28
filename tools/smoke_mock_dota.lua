@@ -1429,20 +1429,27 @@ do
 end
 
 -- ============================================================================
--- SMOKE 5: HordeAI Role Classification (Ghost melee range bug)
+-- SMOKE 5: HordeAI Role Classification (Dec 28 §2.2 Ghost/Wraith ranged_stand)
 -- ============================================================================
 do
     local env = installMockDota()
     local ok, err = pcall(function()
         local HordeAI = require("winter.ai.horde_ai")
         local ghost = env.makeUnit("npc_winter_ghost", Vector(100, 0, 128), DOTA_TEAM_BADGUYS, false, -1)
-        ghost._attackRange = 145
+        ghost._attackRange = 450
         ghost.wc = "ghost"
         local role = HordeAI.inferRole and HordeAI.inferRole(ghost) or nil
-        if role ~= "melee" then
-            error("Melee ghost (attackRange=145, wc='ghost') misclassified by HordeAI.inferRole as 'ranged' (causes infinite kiting away from heroes)")
+        if role ~= "ranged_stand" then
+            error("Ranged ghost (Dec 28 §2.2) must classify as 'ranged_stand' (not Vhoul kiter 'ranged'), got '" .. tostring(role) .. "'")
         end
-        record("PASS", "L2_HORDE_GHOST_ROLE", "HordeAI.inferRole classified melee ghost as '" .. tostring(role) .. "'")
+        local wraith = env.makeUnit("npc_winter_wraith", Vector(150, 0, 128), DOTA_TEAM_BADGUYS, false, -1)
+        wraith._attackRange = 520
+        wraith.wc = "wraith"
+        local wRole = HordeAI.inferRole and HordeAI.inferRole(wraith) or nil
+        if wRole ~= "ranged_stand" then
+            error("Ranged wraith (Dec 28 §2.2) must classify as 'ranged_stand', got '" .. tostring(wRole) .. "'")
+        end
+        record("PASS", "L2_HORDE_GHOST_ROLE", "HordeAI.inferRole classified ranged ghost/wraith as 'ranged_stand' (no Vhoul infinite kiting)")
     end)
     if not ok then
         record("FAIL", "L2_HORDE_GHOST_ROLE", tostring(err))
@@ -2873,6 +2880,8 @@ local suites = {
     { mod = "winter.check_pkg6_bh_wheel" },
     { mod = "winter.check_pkg6_oldyear_kringle" },
     { mod = "winter.check_pkg61_boss_cc_immunity" },
+    { mod = "winter.check_pkg9_bosses_b" },
+    { mod = "winter.check_pkg9_heroes_hooks" },
     { mod = "winter.check_test_tools" },
     { mod = "winter.check_gifts", pre = function() require("winter.gifts") end },
     { mod = "winter.check_pack" },

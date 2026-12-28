@@ -474,7 +474,18 @@ function M.run()
   assert(gn2.destroyed and gn2.released, "Ground net FX must be destroyed when rooted hero dispels/breaks root")
   assertZeroDoubleAndZeroLeaks("trolls_dispel")
 
-  -- (a3) Caster death mid-throw cancels projFx & teleFx
+  -- (a3) Dec 28 §2.3: Caster death during unlaunched windup cancels cleanly, while already-launched net survives caster death & cleans up on expiry
+  resetLogs(); allUnits = {}
+  local hero3w = makeUnit("npc_dota_hero_test", 2, makeVec(450, 0, 128), { isHero = true })
+  local troll3w = makeUnit("npc_winter_troll_net", 3, makeVec(0, 0, 128), { wc = "troll_net" })
+  Trolls.castGroundNet(troll3w, hero3w)
+  advanceTime(0.05) -- still in windup
+  troll3w:ForceKill()
+  Trolls.onUnitDied(troll3w)
+  advanceTime(2.0)
+  assert(#findParticlesByPath(Trolls.cfg.assets.particles.netRoot) == 0, "Caster killed during unlaunched windup must never land a ground net")
+  assertZeroDoubleAndZeroLeaks("trolls_caster_dead_windup")
+
   resetLogs(); allUnits = {}
   local hero3 = makeUnit("npc_dota_hero_test", 2, makeVec(450, 0, 128), { isHero = true })
   local troll3 = makeUnit("npc_winter_troll_net", 3, makeVec(0, 0, 128), { wc = "troll_net" })
@@ -484,12 +495,14 @@ function M.run()
   assert(proj3 and not proj3.destroyed)
   troll3:ForceKill()
   Trolls.onUnitDied(troll3)
-  assert(proj3.destroyed and proj3.released, "Net projectile FX must be destroyed immediately on caster death mid-throw")
-  advanceTime(2.0)
-  assert(#findParticlesByPath(Trolls.cfg.assets.particles.netRoot) == 0, "Dead caster must never land a ground net")
+  assert(not proj3.destroyed, "Dec 28 §2.3: already-launched net projectile must survive caster death")
+  advanceTime(1.2) -- lands & roots
+  assert(#findParticlesByPath(Trolls.cfg.assets.particles.netRoot) == 1 and hero3:HasModifier("modifier_wc_troll_net_root"), "Launched net must land & root even after caster dies")
+  advanceTime(Trolls.cfg.net.rootDuration + 0.5)
+  assert(not hero3:HasModifier("modifier_wc_troll_net_root"), "Root must expire cleanly after duration")
   assertZeroDoubleAndZeroLeaks("trolls_caster_dead_flight")
 
-  -- (a4) Caster death mid-root destroys ground net & strips root modifier
+  -- (a4) Dec 28 §2.3: Caster death mid-root keeps active ground net until natural expiry (zero leaks on expiry)
   resetLogs(); allUnits = {}
   local hero4 = makeUnit("npc_dota_hero_test", 2, makeVec(280, 0, 128), { isHero = true })
   local troll4 = makeUnit("npc_winter_troll_net", 3, makeVec(0, 0, 128), { wc = "troll_net" })
@@ -499,8 +512,10 @@ function M.run()
   assert(gn4 and not gn4.destroyed and hero4:HasModifier("modifier_wc_troll_net_root"))
   troll4:ForceKill()
   Trolls.onUnitDied(troll4)
-  assert(gn4.destroyed and gn4.released, "Ground net FX must be destroyed immediately on caster death mid-root")
-  assert(not hero4:HasModifier("modifier_wc_troll_net_root"), "Root modifier must be stripped on caster death mid-root")
+  assert(not gn4.destroyed and hero4:HasModifier("modifier_wc_troll_net_root"), "Dec 28 §2.3: active ground net must survive caster death")
+  advanceTime(Trolls.cfg.net.rootDuration + 0.5)
+  assert(gn4.destroyed and gn4.released, "Ground net FX must destroy+release cleanly on natural expiry after caster death")
+  assert(not hero4:HasModifier("modifier_wc_troll_net_root"), "Root modifier must expire cleanly after duration")
   assertZeroDoubleAndZeroLeaks("trolls_caster_dead_root")
 
   -- (a5) Healer channel cancelled on stun/death/clear + encounter clearAll cleans active nets
@@ -716,44 +731,27 @@ function M.run()
   assertZeroDoubleAndZeroLeaks("mechanical")
 
   -- =========================================================================
-  -- (c4) Forest: ZERO world Hero_Pudge.Rot leak + tracked pine_cone_seed_shot_tracking.vpcf
+  -- (c4) Forest (Dec 28 §2.9): linear non-homing pinecone + NO excluded [И] mushroom death cloud
   -- =========================================================================
   resetLogs(); allUnits = {}
   Forest.precache({})
-  assert(Forest.cfg.assets.particles.pineconeProj == "particles/neutral_fx/pine_cone_seed_shot_tracking.vpcf")
-  assert(precached.particle["particles/neutral_fx/pine_cone_seed_shot_tracking.vpcf"])
+  assert(Forest.cfg.assets.particles.pineconeProj == "particles/neutral_fx/pine_cone_seed_shot.vpcf")
   assert(precached.particle["particles/neutral_fx/pine_cone_seed_shot.vpcf"])
+  assert(Forest.spawnMushroomCloud == nil, "Dec 28 §2.9 [И]: excluded mushroom death cloud must be removed")
 
-  -- Pinecone uses verified tracking particle
+  -- Pinecone uses verified linear pine_cone_seed_shot.vpcf and cleans up cleanly
   local pine = makeUnit("npc_winter_pinecone", 3, makeVec(0, 0, 128), { wc = "pinecone" })
   local heroF = makeUnit("npc_dota_hero_test", 2, makeVec(250, 0, 128), { isHero = true })
   assert(Forest.castPineconeBounce(pine, heroF, false))
-  assert(#findParticlesByPath("particles/neutral_fx/pine_cone_seed_shot_tracking.vpcf") == 1)
+  assert(#findParticlesByPath("particles/neutral_fx/pine_cone_seed_shot.vpcf") >= 1)
 
-  -- Post-death mushroom cloud (owner already dead): sound bound to thinker host, NOT world origin!
+  -- Dead mushroom spawns NO cloud and emits NO Hero_Pudge.Rot world sound
   local deadMush = makeUnit("npc_winter_mushroom", 3, makeVec(100, 100, 128), { wc = "mushroom", hp = 0 })
   deadMush._alive = false
-  local okC1, _, cloud1 = Forest.spawnMushroomCloud(deadMush:GetAbsOrigin(), deadMush)
-  assert(okC1 and cloud1 and cloud1.soundHost ~= nil)
-  local host1 = cloud1.soundHost
-  assert(countOccurrences(worldSounds, function(e) return e.name == "Hero_Pudge.Rot" end) == 0, "Hero_Pudge.Rot must NEVER use unstopped world-location sound")
-  advanceTime(Forest.cfg.mushroom.cloudDuration + 0.3)
-  assert(countOccurrences(stopSoundOnLog, function(e) return e.name == "Hero_Pudge.Rot" and e.unit == host1 end) == 1, "Hero_Pudge.Rot must call StopSoundOn on expiry")
-  assert(host1._null == true, "Cloud sound host entity must be removed after StopSoundOn")
+  if type(Forest.onUnitDied) == "function" then Forest.onUnitDied(deadMush) end
+  assert(countOccurrences(worldSounds, function(e) return e.name == "Hero_Pudge.Rot" end) == 0, "Hero_Pudge.Rot must NEVER be emitted by removed mushroom death cloud")
 
-  -- Alive-caster cloud stops immediately on caster death
-  local liveMush = makeUnit("npc_winter_mushroom", 3, makeVec(100, 100, 128), { wc = "mushroom", hp = 500 })
-  local _, _, cloud2 = Forest.spawnMushroomCloud(liveMush:GetAbsOrigin(), liveMush)
-  local host2 = cloud2.soundHost
-  liveMush:ForceKill()
-  advanceTime(0.35)
-  assert(countOccurrences(stopSoundOnLog, function(e) return e.name == "Hero_Pudge.Rot" and e.unit == host2 end) == 1, "Hero_Pudge.Rot must call StopSoundOn on living caster death")
-
-  -- Active cloud stops cleanly on clearAll
-  local _, _, cloud3 = Forest.spawnMushroomCloud(makeVec(0, 0, 128), nil)
-  local host3 = cloud3.soundHost
   Forest.clearAll()
-  assert(countOccurrences(stopSoundOnLog, function(e) return e.name == "Hero_Pudge.Rot" and e.unit == host3 end) == 1, "Hero_Pudge.Rot must call StopSoundOn on clearAll")
   advanceTime(3.0)
   assertZeroDoubleAndZeroLeaks("forest")
 
@@ -781,7 +779,6 @@ function M.run()
    Mechanical.castRearm(uTinker)
    Mechanical.castRocket(uTinker, uHero:GetAbsOrigin())
    Forest.castPineconeBounce(uPine, uHero, true)
-   Forest.spawnMushroomCloud(makeVec(50, 50, 128), nil)
    advanceTime(0.2)
    Trolls.clearAll()
    Stone.clearAll()
