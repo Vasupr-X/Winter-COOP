@@ -1,6 +1,7 @@
 -- External controller / Director contract, safety limits, and decision dispatch.
 -- Allows swapping between the default ScriptedController and a future AI Director
 -- without modifying individual encounters, unit AI, or boss scripts.
+local DensityCfg=require("winter.encounters.density_cfg")
 local DirectorAPI={}
 DirectorAPI.__index=DirectorAPI
 
@@ -9,9 +10,10 @@ local function defaultTime()
  return 0
 end
 
+-- [TRIAL_PARAM] maxPendingSpawns raised 32 -> 96 for Dec 28 Design Delta §1 overlapping waves.
 local DEFAULT_LIMITS={
  maxTotalEnemies=64,
- maxPendingSpawns=32,
+ maxPendingSpawns=DensityCfg.maxPendingSpawns or 96,
  maxHazards=64,
  perKindCap={}, -- e.g. { tinker = 5, prophet = 2 }
 }
@@ -71,6 +73,10 @@ function DirectorAPI:clampSpawnCount(kind,requested,world,overrideCaps)
  local roomTotal=math.max(0,maxTotal-curTotal)
  local roomPending=math.max(0,maxPending-(world and world.pendingCount or 0))
  local allowed=math.min(count,roomTotal,roomPending)
+ local primaryRem=overrideCaps and overrideCaps.primaryBudgetRemaining
+ if primaryRem~=nil then
+  allowed=math.min(allowed,math.max(0,math.floor(primaryRem)))
+ end
  local perKind=(overrideCaps and overrideCaps.perKindCap and overrideCaps.perKindCap[kind]) or (self.limits.perKindCap and self.limits.perKindCap[kind])
  if perKind then
   local curKind=(world and world.enemyCountsByKind and world.enemyCountsByKind[kind]) or 0

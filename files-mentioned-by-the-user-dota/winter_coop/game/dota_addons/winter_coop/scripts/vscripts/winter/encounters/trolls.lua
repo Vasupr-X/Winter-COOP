@@ -26,6 +26,7 @@ local Trolls={
    windup=0.55,           -- П/В: видимая подготовка броска
    speed=620,             -- П/В: медленно летящая сетка в фиксированную область
    aoeRadius=210,         -- П/В
+   overlapAvoidScale=0.85,-- [TRIAL_PARAM] мягкий анти-наложение сетей (§2.3)
    rootDuration=2.4,      -- П/В
    missGroundDuration=0.6,-- П/В: если сетка никого не поймала, убирается быстро
    damage=60,             -- П/В
@@ -35,6 +36,8 @@ local Trolls={
    jinadaCooldown=9.0,    -- П/В: убегает до восстановления способности, затем повторяет
    stealGold=65,          -- П/В: золото, украденное при атаке
    killGoldReward=120,    -- П/В: гарантированная награда золотом при убийстве (§2.3.3)
+   minCoverAllies=5,      -- [TRIAL_PARAM] позиционное прикрытие союзниками между вором и героями (§2.3)
+   coverCorridorWidth=340,-- [TRIAL_PARAM] ширина коридора позиционного прикрытия
    fleeDistance=650,      -- П/В
    hitRange=175,
   },
@@ -92,6 +95,163 @@ function Trolls.stepThiefState(state,nowTime,inMeleeRange)
  end
  state.mode="hunt"
  return "hunt"
+end
+
+-- Soft anti-overlap net target selection (§2.3): prefers un-netted heroes outside active net AoEs;
+-- falls back to nearest hero when all candidates are already netted/covered.
+function Trolls.pickNetTarget(caster,heroes,activeNets)
+ local origin=E.getPos(caster)
+ local avoidR=(C.net.aoeRadius or 210)*(C.net.overlapAvoidScale or 0.85)
+ local bestClean,bestCleanD=nil,math.huge
+ local bestAny,bestAnyD=nil,math.huge
+ for _,h in ipairs(heroes or {}) do
+  if E.isAlive(h) then
+   local hp=E.getPos(h)
+   local d=E.dist2D(origin,hp)
+   if d<bestAnyD then bestAnyD=d bestAny=h end
+   local rooted=h.HasModifier and h:HasModifier("modifier_wc_troll_net_root")
+   local covered=false
+   if not rooted then
+    for rec in pairs(activeNets or {}) do
+     if not rec.cleaned and rec.dest and E.dist2D(hp,rec.dest)<avoidR then
+      covered=true
+      break
+     end
+    end
+   end
+   if not rooted and not covered and d<bestCleanD then
+    bestCleanD=d
+    bestClean=h
+   end
+  end
+ end
+ return bestClean or bestAny
+end
+
+-- Count living allied units positioned loosely between heroPos and candPos (§2.3 positional cover, not exact line).
+function Trolls.countAlliedCover(heroPos,candPos,allies,excludeUnit,corridorWidth)
+ local hx,hy=heroPos.x or 0,heroPos.y or 0
+ local cx,cy=candPos.x or 0,candPos.y or 0
+ local vx,vy=cx-hx,cy-hy
+ local segLen=math.sqrt(vx*vx+vy*vy)
+ if segLen<1 then return 0 end
+ local ux,uy=vx/segLen,vy/segLen
+ local halfW=corridorWidth or (C.thief.coverCorridorWidth or 340)
+ local count=0
+ for _,ally in ipairs(allies or {}) do
+  if ally~=excludeUnit and E.isAlive(ally) then
+   local ap=E.getPos(ally)
+   local ax,ay=(ap.x or 0)-hx,(ap.y or 0)-hy
+   local proj=ax*ux+ay*uy
+   if proj>20 and proj<segLen then
+    local perp=math.abs(ax*(-uy)+ay*ux)
+    if perp<=halfW then
+     count=count+1
+    end
+   end
+  end
+ end
+ return count
+end
+
+-- Position Thief behind >=5 allied cover units between Thief and hero (or max available cover if <5 allies exist).
+function Trolls.pickThiefCoverPosition(thief,hero,allies,desiredCoverCount,fleeDist,arenaCenter)
+ local wantCover=desiredCoverCount or C.thief.minCoverAllies or 5
+ local fDist=fleeDist or C.thief.fleeDistance or 650
+ local hPos=E.getPos(hero)
+ local uPos=E.getPos(thief)
+ local away=E.flatDir(hPos,uPos)
+ local fallback=ArenaCfg.clampPointToCourt(arenaCenter,{x=uPos.x+away.x*fDist,y=uPos.y+away.y*fDist,z=uPos.z})
+ local candidates={{pos=fallback,cover=Trolls.countAlliedCover(hPos,fallback,allies,thief)}}
+ local aliveAllies={}
+ local sumX,sumY=0,0
+ for _,ally in ipairs(allies or {}) do
+  if ally~=thief and E.isAlive(ally) then
+   local ap=E.getPos(ally)
+   aliveAllies[#aliveAllies+1]={ent=ally,pos=ap,distHero=E.dist2D(hPos,ap)}
+   sumX=sumX+(ap.x or 0)
+   sumY=sumY+(ap.y or 0)
+  end
+ end
+ if #aliveAllies>0 then
+  local cent={x=sumX/#aliveAllies,y=sumY/#aliveAllies,z=uPos.z or 0}
+  local cDir=E.flatDir(hPos,cent)
+  local behindAll=ArenaCfg.clampPointToCourt(arenaCenter,{x=cent.x+cDir.x*220,y=cent.y+cDir.y*220,z=uPos.z or 0})
+  candidates[#candidates+1]={pos=behindAll,cover=Trolls.countAlliedCover(hPos,behindAll,allies,thief)}
+  local maxProj=0
+  for i=1,#aliveAllies do
+   local ap=aliveAllies[i].pos
+   local proj=(ap.x-hPos.x)*cDir.x+(ap.y-hPos.y)*cDir.y
+   if proj>maxProj then maxProj=proj end
+  end
+  local deepPos=ArenaCfg.clampPointToCourt(arenaCenter,{x=hPos.x+cDir.x*(maxProj+220),y=hPos.y+cDir.y*(maxProj+220),z=uPos.z or 0})
+  candidates[#candidates+1]={pos=deepPos,cover=Trolls.countAlliedCover(hPos,deepPos,allies,thief)}
+  local step=math.max(1,math.floor(#aliveAllies/16))
+  for i=1,#aliveAllies,step do
+   local ap=aliveAllies[i].pos
+   local dir=E.flatDir(hPos,ap)
+   local p=ArenaCfg.clampPointToCourt(arenaCenter,{x=ap.x+dir.x*200,y=ap.y+dir.y*200,z=uPos.z or 0})
+   candidates[#candidates+1]={pos=p,cover=Trolls.countAlliedCover(hPos,p,allies,thief)}
+  end
+ end
+ local bestPos,bestCover,bestEff,bestDist=fallback,candidates[1].cover,math.min(candidates[1].cover,wantCover),E.dist2D(hPos,fallback)
+ for i=2,#candidates do
+  local c=candidates[i]
+  local eff=math.min(c.cover,wantCover)
+  local dHero=E.dist2D(hPos,c.pos)
+  if eff>bestEff or (eff==bestEff and (c.cover>bestCover or (c.cover==bestCover and dHero>bestDist))) then
+   bestEff=eff
+   bestCover=c.cover
+   bestDist=dHero
+   bestPos=c.pos
+  end
+ end
+ return bestPos,bestCover
+end
+
+-- Choose the densest injured ally cluster inside voodooRadius (§2.3: healer moves to wounded clusters).
+function Trolls.pickHealerClusterTarget(healer,healIndex,voodooRadius)
+ if not healIndex or (healIndex.injuredCount or 0)<=0 then return nil end
+ local r=voodooRadius or Trolls.getVoodooRadius()
+ local r2=r*r
+ local uPos=E.getPos(healer)
+ local best,bestCount,bestMissing,bestDist=nil,0,0,math.huge
+ for i=1,#healIndex.alive do
+  local a=healIndex.alive[i]
+  if a.injured and a.ent~=healer then
+   local cnt,missing=0,0
+   local cx=math.floor(a.x/healIndex.cellSize)
+   local cy=math.floor(a.y/healIndex.cellSize)
+   for dx=-1,1 do
+    local col=healIndex.cells[cx+dx]
+    if col then
+     for dy=-1,1 do
+      local cell=col[cy+dy]
+      if cell then
+       for j=1,#cell do
+        local b=cell[j]
+        if b.injured then
+         local rx,ry=b.x-a.x,b.y-a.y
+         if rx*rx+ry*ry<=r2 then
+          cnt=cnt+1
+          missing=missing+(1.0-(b.ratio or 1.0))
+         end
+        end
+       end
+      end
+     end
+    end
+   end
+   local d=E.dist2D(uPos,{x=a.x,y=a.y,z=0})
+   if cnt>bestCount or (cnt==bestCount and (missing>bestMissing or (missing==bestMissing and d<bestDist))) then
+    bestCount=cnt
+    bestMissing=missing
+    bestDist=d
+    best={x=a.x,y=a.y,z=0,injuredInRange=cnt,ent=a.ent}
+   end
+  end
+ end
+ return best
 end
 
 -- =========================================================================
@@ -176,7 +336,10 @@ function Trolls.onUnitDied(unit)
   local rec=nets[i]
   if not rec.cleaned then
    if rec.caster==unit then
-    cleanupNet(rec,"caster_dead",true)
+    -- §2.3: Active nets in flight or rooted do NOT cancel when the casting Troll dies; only unlaunched windups cancel.
+    if rec.state=="windup" then
+     cleanupNet(rec,"caster_dead",true)
+    end
    elseif rec.state=="rooted" and #(rec.rootedVictims or {})>0 then
     local kept={}
     local removedAny=false
@@ -278,6 +441,8 @@ function Trolls.castGroundNet(caster,targetPosOrHero)
   projFx=nil,
   groundFx=nil,
   hzId=nil,
+  dest=fixedDest,
+  teamNum=caster.GetTeamNumber and caster:GetTeamNumber() or DOTA_TEAM_BADGUYS,
   rootedVictims={},
   hadVictims=false,
   state="windup",
@@ -325,13 +490,10 @@ function Trolls.castGroundNet(caster,targetPosOrHero)
   local landAt=E.now()+travelTime
   E.scheduleTimer(netRec.timers,0.05,function()
    if netRec.cleaned then return nil end
-   if not E.isAlive(caster) then
-    cleanupNet(netRec,"caster_dead_flight",true)
-    return nil
-   end
    if E.now()<landAt then return 0.05 end
 
    -- Net landed: cut telegraph & projectile FX, create TRACKED ground net FX (never popParticle!).
+   -- §2.3: Net survives caster death once launched.
    if netRec.projFx then E.cutParticle(netRec.projFx,true) netRec.projFx=nil end
    if netRec.teleFx then E.cutParticle(netRec.teleFx,true) netRec.teleFx=nil end
    if netRec.hzId and EM and EM.objects then
@@ -342,12 +504,13 @@ function Trolls.castGroundNet(caster,targetPosOrHero)
    netRec.groundFx=E.createParticle(C.assets.particles.netRoot,fixedDest,nil,C.net.aoeRadius,SESSION)
    netRec.state="rooted"
 
-   local teamNum=caster.GetTeamNumber and caster:GetTeamNumber() or DOTA_TEAM_BADGUYS
+   local teamNum=netRec.teamNum or (E.isValid(caster) and caster.GetTeamNumber and caster:GetTeamNumber()) or DOTA_TEAM_BADGUYS
+   local attackerValid=E.isValid(caster)
    local victims={}
    for _,h in ipairs(E.findOpposingHeroes(teamNum,fixedDest,C.net.aoeRadius)) do
-    if ApplyDamage then ApplyDamage({victim=h,attacker=caster,damage=C.net.damage,damage_type=DAMAGE_TYPE_MAGICAL}) end
+    if ApplyDamage then ApplyDamage({victim=h,attacker=(attackerValid and caster) or h,damage=C.net.damage,damage_type=DAMAGE_TYPE_MAGICAL}) end
     if E.isAlive(h) and h.AddNewModifier then
-     local mod=h:AddNewModifier(caster,nil,"modifier_wc_troll_net_root",{duration=C.net.rootDuration})
+     local mod=h:AddNewModifier((attackerValid and caster) or nil,nil,"modifier_wc_troll_net_root",{duration=C.net.rootDuration})
      victims[#victims+1]={hero=h,mod=mod}
     end
    end
@@ -358,10 +521,6 @@ function Trolls.castGroundNet(caster,targetPosOrHero)
 
    E.scheduleTimer(netRec.timers,0.1,function()
     if netRec.cleaned then return nil end
-    if not E.isAlive(caster) then
-     cleanupNet(netRec,"caster_dead_root",true)
-     return nil
-    end
     if netRec.hadVictims then
      local kept={}
      for i=1,#netRec.rootedVictims do
@@ -512,7 +671,9 @@ function Trolls.buildDefinition()
       manager.hordeAI:releaseAttackToken(d.unit,"dangerous_ability")
      end
     end
-    if d.kind=="troll_thief" then
+    if d.kind=="troll_thief" and d.unit and not d.unit.wcBountyGranted then
+     -- §2.3: Single authoritative 120g bounty grant (KV BountyGoldMin/Max zeroed to prevent double 120g).
+     d.unit.wcBountyGranted=true
      local pos=E.getPos(d.unit)
      -- vpcf_raw_meta_s2v.json confirms lasthit_coins.vpcf binds CP1 via CreateWithinSphere/AttractToControlPoint (position, not radius).
      -- Exact CP1 coin-target behavior remains L3-unverified.
@@ -551,11 +712,11 @@ function Trolls.buildDefinition()
     local h=healers[i]
     if isCasterIncapacitated(h) then cleanupHealerFx(h,true) end
    end
-   -- Prune nets whose casters died without emitting unit_died
+   -- Prune unlaunched windup nets whose casters died without emitting unit_died; active nets survive (§2.3).
    local nets={}
    for rec in pairs(Trolls.runtime.activeNets) do nets[#nets+1]=rec end
    for i=1,#nets do
-    if not E.isAlive(nets[i].caster) then cleanupNet(nets[i],"caster_dead_tick",true) end
+    if nets[i].state=="windup" and not E.isAlive(nets[i].caster) then cleanupNet(nets[i],"caster_dead_tick",true) end
    end
    -- Prune dead thiefState / netNext entries in case unit_died was skipped
    for u in pairs(Trolls.runtime.thiefState) do
@@ -603,15 +764,24 @@ function Trolls.buildDefinition()
          local ally=nearby[j].ent
          if ally.Heal then ally:Heal(C.healer.healPerSec*dt,u) end
         end
-       elseif u.wcVoodooOn then
-        Trolls.setVoodooActive(u,false)
+       else
+        if u.wcVoodooOn then Trolls.setVoodooActive(u,false) end
+        -- §2.3: Move toward wounded ally clusters to maximize Voodoo Restoration coverage.
+        local cluster=Trolls.pickHealerClusterTarget(u,healIndex,voodooR)
+        if cluster and u.MoveToPosition then
+         u:MoveToPosition(E.groundPos(E.toVector(cluster),u))
+        end
        end
       elseif u.wcVoodooOn then
        Trolls.setVoodooActive(u,false)
       end
      elseif u.wc=="troll_net" and not u.wcBusy and t>=(Trolls.runtime.netNext[u] or 0) then
-      local h,d=E.findNearestHero(u,C.net.maxRange)
-      if h and d<=C.net.maxRange then
+      local teamNum=u.GetTeamNumber and u:GetTeamNumber() or DOTA_TEAM_BADGUYS
+      local uPos=E.getPos(u)
+      local heroes=E.findOpposingHeroes(teamNum,E.toVector(uPos),C.net.maxRange)
+      local h=Trolls.pickNetTarget(u,heroes,Trolls.runtime.activeNets)
+      if not h then h=E.findNearestHero(u,C.net.maxRange) end
+      if h and E.dist2D(uPos,E.getPos(h))<=C.net.maxRange then
        local allowed=true
        if manager and manager.hordeAI and manager.hordeAI.requestAttackToken then
         allowed=manager.hordeAI:requestAttackToken(u,"dangerous_ability",t)
@@ -631,10 +801,9 @@ function Trolls.buildDefinition()
         Trolls.triggerThiefSteal(u,h)
        elseif action=="flee" then
         u.wcBusy=true
-        local away=E.flatDir(E.getPos(h),E.getPos(u))
-        local uPos=E.getPos(u)
-        local rawFlee={x=uPos.x+away.x*C.thief.fleeDistance,y=uPos.y+away.y*C.thief.fleeDistance,z=uPos.z}
-        local fleePos=E.groundPos(ArenaCfg.clampPointToCourt(manager.arena and manager.arena.center,rawFlee),u)
+        -- §2.3: Position with >=5 allied cover units between Thief and heroes (or max available cover).
+        local coverPos=Trolls.pickThiefCoverPosition(u,h,foes,C.thief.minCoverAllies or 5,C.thief.fleeDistance,manager.arena and manager.arena.center)
+        local fleePos=E.groundPos(coverPos,u)
         if u.MoveToPosition then u:MoveToPosition(fleePos) end
        else
         u.wcBusy=false

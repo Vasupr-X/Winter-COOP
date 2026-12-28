@@ -1,9 +1,11 @@
 local ArenaCfg=require("winter.arena_cfg")
-local C={zones={},siphons={},alphaAuras={},packBuffed={},units={"wolf","alpha","vhoul","blood","ghost","wraith","prophet"}}
--- Experimental encounter tuning
-local cfg={captainAt=14,riteRadius=600,riteDelay=2.9,riteDamage=120,riteSilence=3,
- radius=340,maxRadius=3000,step=190,growth=100,shrink=90,limit=3000,duration=9,emptyFade=3.0,
- spirits=4,maxSpirits=18,speed=1.6,phaseBlendSpeed=2.5,
+local C={zones={},siphons={},alphaAuras={},packBuffed={},heroPosHistory={},units={"wolf","alpha","vhoul","blood","ghost","wraith","prophet"}}
+-- Dec 28 Design Delta §2.1 & §2.2 tuning ([TRIAL_PARAM] for experimental values)
+local cfg={captainAt=14,
+ riteRadius=600,riteDelay=2.9,riteDamage=120,riteSilence=3,
+ riteOverlapDist=260,stationaryMoveDist=110,stationaryWindow=2.0,bloodrageRange=900, -- [TRIAL_PARAM]
+ radius=500,maxRadius=2000,growth=150,limit=2000,duration=10.0,minDuration=3.0, -- §2.2 [TRIAL_PARAM]
+ spirits=4,maxSpirits=14,spiritGrowthPerSec=1.0,speed=1.6,phaseBlendSpeed=2.5, -- §2.2 [TRIAL_PARAM]
  hit=95,damage=65,silence=1.5,slow=-15,attackSlow=-30,period=12,
  siphonRange=480,siphonLeash=700,siphonDuration=5.0,siphonTick=0.25,siphonDps=40,siphonSlow=-15,siphonCd=10,
  aura=760,bonus=20,chance=25,weaken=-25,resist=-15,debuff=4}
@@ -142,8 +144,12 @@ function modifier_wc_bite:OnAttackLanded(e)
  if not IsServer() or not e or not e.attacker or e.attacker:IsNull() or e.attacker~=self:GetParent() then return end
  if not e.target or e.target:IsNull() or not e.target:IsAlive() or not (e.target.IsRealHero and e.target:IsRealHero()) then return end
  local k=e.attacker.wc
- if k=="wraith" or (k=="alpha" and RollPercentage(cfg.chance)) then
-  e.target:AddNewModifier(e.attacker,nil,k=="alpha" and "modifier_wc_bite" or "modifier_wc_frail",{duration=cfg.debuff})
+ if k=="wraith" then
+  -- §2.2: Wraith attacks apply BOTH standard slow (modifier_wc_chill) AND Magic Resistance reduction (modifier_wc_frail).
+  e.target:AddNewModifier(e.attacker,nil,"modifier_wc_frail",{duration=cfg.debuff})
+  e.target:AddNewModifier(e.attacker,nil,"modifier_wc_chill",{duration=cfg.debuff})
+ elseif k=="alpha" and RollPercentage(cfg.chance) then
+  e.target:AddNewModifier(e.attacker,nil,"modifier_wc_bite",{duration=cfg.debuff})
  end
 end
 modifier_wc_rest=class({})
@@ -213,7 +219,9 @@ local function zone(u,h,t)
   u:EmitSound("Hero_Muerta.Revenants.Cast")
   u:EmitSound("Hero_Muerta.Revenants")
  end
- local z={owner=u,pos=pos,r=radius,blood=blood,at=t,last=t,ends=blood and (t+cfg.riteDelay*1.5) or nil,
+ local ends=blood and (t+cfg.riteDelay*1.5) or (t+cfg.minDuration)
+ local maxEnds=(not blood) and (t+cfg.duration) or nil
+ local z={owner=u,pos=pos,r=radius,blood=blood,at=t,last=t,ends=ends,maxEnds=maxEnds,heroActiveTime=0,
   emptySince=nil,shrinking=false,baseAngle=0,fx=fx,indicatorFx=indicatorFx,spirits={},hits={},slowedHeroes={},silencedHeroes={},cleaned=false}
  table.insert(C.zones,z)
  if C.onZoneChange then pcall(C.onZoneChange,"created",z) end
@@ -310,6 +318,7 @@ function C.clear()
   removeMod(u,"modifier_wc_pack",nil)
  end
  C.packBuffed={}
+ C.heroPosHistory={}
 end
 local function strike(z,h)
  if not valid(h) then return end
@@ -358,7 +367,97 @@ local function divert(e,p,target,source)
   return .02
  end,function() remove(fx) remove(trail) end)
 end
-function C.tick(team,t)
+local function dist2DFlat(a,b)
+ local dx=(a.x or 0)-(b.x or 0)
+ local dy=(a.y or 0)-(b.y or 0)
+ return math.sqrt(dx*dx+dy*dy)
+end
+function C.trackHeroMotion(team,t)
+ for _,h in pairs(team or {}) do
+  if valid(h) and h.GetAbsOrigin then
+   local p=h:GetAbsOrigin()
+   local rec=C.heroPosHistory[h]
+   if not rec then
+    C.heroPosHistory[h]={ax=p.x,ay=p.y,anchorAt=t,lastAt=t}
+   else
+    local dx=(p.x or 0)-(rec.ax or 0)
+    local dy=(p.y or 0)-(rec.ay or 0)
+    if math.sqrt(dx*dx+dy*dy)>=(cfg.stationaryMoveDist or 110) then
+     rec.ax=p.x rec.ay=p.y rec.anchorAt=t
+    end
+    rec.lastAt=t
+   end
+  end
+ end
+ for h in pairs(C.heroPosHistory) do
+  if not valid(h) then C.heroPosHistory[h]=nil end
+ end
+end
+function C.isHeroStationary(h,t)
+ local rec=h and C.heroPosHistory[h]
+ if not rec then return false end
+ local win=(cfg.stationaryWindow or 2.0)*0.75
+ return (t-(rec.anchorAt or t))>=win
+end
+function C.isSpotCoveredByBloodRite(pos)
+ if not pos then return false end
+ local minSep=cfg.riteOverlapDist or 260
+ for _,z in ipairs(C.zones) do
+  if not z.cleaned and z.blood and z.pos and dist2DFlat(pos,z.pos)<minSep then
+   return true
+  end
+ end
+ return false
+end
+function C.pickBloodRiteTarget(caster,preferredHero,team,t)
+ if valid(preferredHero) and preferredHero.GetAbsOrigin then
+  local p=preferredHero:GetAbsOrigin()
+  if not C.isSpotCoveredByBloodRite(p) or C.isHeroStationary(preferredHero,t) then
+   return preferredHero
+  end
+ end
+ local pool=team or (GameRules and GameRules.WinterEncounters and GameRules.WinterEncounters.team) or {}
+ local best=nil
+ local bestDist=math.huge
+ local cPos=valid(caster) and caster.GetAbsOrigin and caster:GetAbsOrigin() or {x=0,y=0,z=0}
+ for _,h in pairs(pool) do
+  if valid(h) and h.GetAbsOrigin then
+   local hp=h:GetAbsOrigin()
+   if not C.isSpotCoveredByBloodRite(hp) then
+    local d=dist2DFlat(cPos,hp)
+    if d<bestDist then bestDist=d best=h end
+   end
+  end
+ end
+ return best
+end
+-- §2.1: Dedicated Alpha pack aura tick so HordeAI returning handled=true never lets modifier_wc_pack expire in melee.
+function C.tickAlphaAura(u,foes)
+ if not valid(u) or u.wc~="alpha" then return 0 end
+ local applied=0
+ local uPos=u:GetAbsOrigin()
+ for _,v in ipairs(foes or {}) do
+  if valid(v) and v.GetAbsOrigin and v.AddNewModifier and (v:GetAbsOrigin()-uPos):Length2D()<cfg.aura then
+   v:AddNewModifier(u,nil,"modifier_wc_pack",{duration=1.2})
+   C.packBuffed[v]=true
+   applied=applied+1
+  end
+ end
+ return applied
+end
+function C.tickPackAuras(foes)
+ local list=foes or (GameRules and GameRules.WinterEncounters and GameRules.WinterEncounters.arena and GameRules.WinterEncounters.arena.foes)
+ if not list then return 0 end
+ local total=0
+ for _,u in ipairs(list) do
+  if valid(u) and u.wc=="alpha" then
+   total=total+C.tickAlphaAura(u,list)
+  end
+ end
+ return total
+end
+function C.tick(team,t,foes)
+ C.trackHeroMotion(team,t)
  for wolf,afx in pairs(C.alphaAuras) do
   if not valid(wolf) then
    remove(afx)
@@ -368,6 +467,7 @@ function C.tick(team,t)
  for u in pairs(C.packBuffed) do
   if not valid(u) then C.packBuffed[u]=nil end
  end
+ C.tickPackAuras(foes)
  for i=#C.siphons,1,-1 do
   local s=C.siphons[i]
   local ownerAlive=valid(s.owner)
@@ -418,125 +518,133 @@ function C.tick(team,t)
       z.slowedHeroes[h]=nil
      end
     end
+    local dtTick=math.max(0,t-(z.last or t))
     if inside then
+     -- §2.2: Single-hero presence extends lifetime up to maxEnds (10.0s); multi-hero never multiplies!
+     z.heroActiveTime=(z.heroActiveTime or 0)+dtTick
+     local maxEnds=z.maxEnds or (z.at+cfg.duration)
+     z.ends=math.min(maxEnds,z.at+cfg.minDuration+z.heroActiveTime)
      z.emptySince=nil
      z.shrinking=false
-     z.ends=nil
     elseif not z.emptySince then
      z.emptySince=t
      z.shrinking=false
     end
    end
   end
-  if not valid(z.owner) or (z.ends and t>=z.ends) then
+  if not valid(z.owner) or (z.ends and t>=z.ends) or (z.maxEnds and t>=z.maxEnds) then
    clean(z)
    table.remove(C.zones,i)
   elseif not z.blood then
-   local dt=math.max(0,t-z.last)
+   local dt=math.max(0,t-(z.last or t))
    local maxR=callingMaxRadius()
-   if inside then
-    z.r=math.min(maxR,z.r+cfg.growth*dt)
-   elseif z.emptySince then
-    local emptyFor=t-z.emptySince
-    if emptyFor>=cfg.emptyFade then
-     z.shrinking=true
-     local shrinkDt=math.min(dt,emptyFor-cfg.emptyFade)
-     z.r=z.r-cfg.shrink*shrinkDt
-    end
-   end
+   local age=math.min(cfg.duration,math.max(0,t-z.at))
+   -- §2.2: Smooth radius growth +150/s from 500 -> 2000; NO shrinking on hero exit!
+   z.r=math.min(maxR,cfg.radius+cfg.growth*age)
+   z.shrinking=false
    z.last=t
-   if z.r<=0 then
-    clean(z)
-    table.remove(C.zones,i)
-   else
-    if C.onZoneChange and (math.abs(z.r-(z.lastSyncR or 0))>=12 or z.r==maxR) then
-     z.lastSyncR=z.r
-     pcall(C.onZoneChange,"updated",z)
-    end
-    pm:SetParticleControl(z.fx,1,Vector(z.r,z.r,z.r))
-    if z.indicatorFx then pm:SetParticleControl(z.indicatorFx,1,Vector(z.r,z.r,z.r)) end
-    local n=math.max(0,math.min(cfg.maxSpirits,cfg.spirits+math.floor((z.r-cfg.radius+1e-6)/cfg.step)))
-    while #z.spirits>n do
-     local old=table.remove(z.spirits)
-     if not old.hidden then remove(old.fx) remove(old.trail) old.fx=nil old.trail=nil old.hidden=true end
-    end
-    local baseAngle=(t-z.at)*cfg.speed
-    z.baseAngle=baseAngle
-    for j=1,n do
-     local e=z.spirits[j]
-     local targetPhase=(j-1)*(math.pi*2/n)
-     if not e then
-      local spawnAng=baseAngle+targetPhase
-      local spawnPos=GetGroundPosition(z.pos+Vector(math.cos(spawnAng),math.sin(spawnAng),0)*z.r,nil)
-      local spawnFwd=Vector(-math.sin(spawnAng),math.cos(spawnAng),0)
-      local sfx=effect("spirit",spawnPos)
-      local tfx=effect("trail",spawnPos)
-      -- Patch-7052 muerta_calling_trail.vpcf binds CP1 = C_OP_DistanceToTransform; anchor to zone center.
-      pm:SetParticleControl(tfx,1,z.pos)
-      pm:SetParticleControlForward(sfx,0,spawnFwd)
-      pm:SetParticleControlForward(tfx,0,spawnFwd)
-      e={fx=sfx,trail=tfx,phase=targetPhase,angle=spawnAng,delay=0,clock=t,prev=spawnPos}
-      z.spirits[j]=e
+   if C.onZoneChange and (math.abs(z.r-(z.lastSyncR or 0))>=12 or z.r==maxR) then
+    z.lastSyncR=z.r
+    pcall(C.onZoneChange,"updated",z)
+   end
+   pm:SetParticleControl(z.fx,1,Vector(z.r,z.r,z.r))
+   if z.indicatorFx then pm:SetParticleControl(z.indicatorFx,1,Vector(z.r,z.r,z.r)) end
+   -- §2.2: +1 spirit per second from 4 -> 14, uniformly redistributed along circumference.
+   local n=math.max(cfg.spirits,math.min(cfg.maxSpirits,cfg.spirits+math.floor(age*(cfg.spiritGrowthPerSec or 1.0)+1e-6)))
+   while #z.spirits>n do
+    local old=table.remove(z.spirits)
+    if not old.hidden then remove(old.fx) remove(old.trail) old.fx=nil old.trail=nil old.hidden=true end
+   end
+   local baseAngle=(t-z.at)*cfg.speed
+   z.baseAngle=baseAngle
+   for j=1,n do
+    local e=z.spirits[j]
+    local targetPhase=(j-1)*(math.pi*2/n)
+    if not e then
+     local spawnAng=baseAngle+targetPhase
+     local spawnPos=GetGroundPosition(z.pos+Vector(math.cos(spawnAng),math.sin(spawnAng),0)*z.r,nil)
+     local spawnFwd=Vector(-math.sin(spawnAng),math.cos(spawnAng),0)
+     local sfx=effect("spirit",spawnPos)
+     local tfx=effect("trail",spawnPos)
+     -- Patch-7052 muerta_calling_trail.vpcf binds CP1 = C_OP_DistanceToTransform; anchor to zone center.
+     pm:SetParticleControl(tfx,1,z.pos)
+     pm:SetParticleControlForward(sfx,0,spawnFwd)
+     pm:SetParticleControlForward(tfx,0,spawnFwd)
+     e={fx=sfx,trail=tfx,phase=targetPhase,angle=spawnAng,delay=0,clock=t,prev=spawnPos}
+     z.spirits[j]=e
+    else
+     local diff=angDiff(targetPhase,e.phase or targetPhase)
+     local maxStep=(cfg.phaseBlendSpeed or 2.5)*dt
+     if math.abs(diff)<=maxStep then
+      e.phase=targetPhase
      else
-      local diff=angDiff(targetPhase,e.phase or targetPhase)
-      local maxStep=(cfg.phaseBlendSpeed or 2.5)*dt
-      if math.abs(diff)<=maxStep then
-       e.phase=targetPhase
-      else
-       e.phase=(e.phase or targetPhase)+(diff>0 and maxStep or -maxStep)
+      e.phase=(e.phase or targetPhase)+(diff>0 and maxStep or -maxStep)
+     end
+    end
+    local approxPos=GetGroundPosition(z.pos+Vector(math.cos(baseAngle+e.phase),math.sin(baseAngle+e.phase),0)*z.r,nil)
+    local prev=e.prev or approxPos
+    local rate=require("winter.roster").timeRate(prev,t)
+    e.delay=(e.delay or 0)+(t-(e.clock or t))*(1-rate) e.clock=t
+    local a=baseAngle-e.delay*cfg.speed+e.phase
+    e.angle=a
+    local v=GetGroundPosition(z.pos+Vector(math.cos(a),math.sin(a),0)*z.r,nil)
+    local f=Vector(-math.sin(a),math.cos(a),0)
+    local target,source=require("winter.roster").redirect(e,prev,z.owner)
+    if target then divert(e,prev,target,source) end
+    e.prev=v
+    if e.spent and not e.hidden then
+     remove(e.fx) remove(e.trail) e.fx=nil e.trail=nil e.hidden=true
+    end
+    if not e.spent then
+     if pm then
+      if e.fx then pm:SetParticleControl(e.fx,0,v) pm:SetParticleControlForward(e.fx,0,f) end
+      if e.trail then pm:SetParticleControl(e.trail,0,v) pm:SetParticleControl(e.trail,1,z.pos) pm:SetParticleControlForward(e.trail,0,f) end
+     end
+     if not target then for _,h in pairs(team) do
+      if valid(h) and (z.hits[h] or 0)<=t and (h:GetAbsOrigin()-v):Length2D()<cfg.hit then
+       strike(z,h)
+       z.hits[h]=t+1
+       if not z.owner or z.owner:IsNull() then break end
       end
-     end
-     local approxPos=GetGroundPosition(z.pos+Vector(math.cos(baseAngle+e.phase),math.sin(baseAngle+e.phase),0)*z.r,nil)
-     local prev=e.prev or approxPos
-     local rate=require("winter.roster").timeRate(prev,t)
-     e.delay=(e.delay or 0)+(t-(e.clock or t))*(1-rate) e.clock=t
-     local a=baseAngle-e.delay*cfg.speed+e.phase
-     e.angle=a
-     local v=GetGroundPosition(z.pos+Vector(math.cos(a),math.sin(a),0)*z.r,nil)
-     local f=Vector(-math.sin(a),math.cos(a),0)
-     local target,source=require("winter.roster").redirect(e,prev,z.owner)
-     if target then divert(e,prev,target,source) end
-     e.prev=v
-     if e.spent and not e.hidden then
-      remove(e.fx) remove(e.trail) e.fx=nil e.trail=nil e.hidden=true
-     end
-     if not e.spent then
-      if pm then
-       if e.fx then pm:SetParticleControl(e.fx,0,v) pm:SetParticleControlForward(e.fx,0,f) end
-       if e.trail then pm:SetParticleControl(e.trail,0,v) pm:SetParticleControl(e.trail,1,z.pos) pm:SetParticleControlForward(e.trail,0,f) end
-      end
-      if not target then for _,h in pairs(team) do
-       if valid(h) and (z.hits[h] or 0)<=t and (h:GetAbsOrigin()-v):Length2D()<cfg.hit then
-        strike(z,h)
-        z.hits[h]=t+1
-        if not z.owner or z.owner:IsNull() then break end
-       end
-      end end
-     end
+     end end
     end
    end
   end
  end
 end
-function C.order(u,h,range,foes)
+function C.order(u,h,range,foes,team)
  local t=GameRules:GetGameTime()
  if u.wc=="alpha" then
-  for _,v in ipairs(foes) do
-   if valid(v) and (v:GetAbsOrigin()-u:GetAbsOrigin()):Length2D()<cfg.aura then
-    v:AddNewModifier(u,nil,"modifier_wc_pack",{duration=1})
-    C.packBuffed[v]=true
-   end
-  end
+  C.tickAlphaAura(u,foes)
  end
  if not u.captain or (u.wc~="blood" and u.wc~="prophet") then return false end
  if u:IsStunned() or u:IsSilenced() or u:IsChanneling() then return true end
  local blood=u.wc=="blood"
  if blood then
   local a=u:FindAbilityByName("bloodseeker_bloodrage")
-  if a and a:IsFullyCastable() and not u.raged and u:GetHealthPercent()<=50 then
-   u:CastAbilityOnTarget(u,a,-1)
-   u.raged=true u:EmitSound("hero_bloodseeker.bloodRage")
-   return true
+  -- §2.1: Reusable on cooldown — self when <=50% HP, otherwise buff a nearby living Alpha while healthy.
+  if a and a:IsFullyCastable() then
+   local rageTarget=nil
+   if u:GetHealthPercent()<=50 then
+    rageTarget=u
+   else
+    local uPos=u.GetAbsOrigin and u:GetAbsOrigin() or {x=0,y=0,z=0}
+    local bestD=cfg.bloodrageRange or 900
+    for _,ally in ipairs(foes or {}) do
+     if valid(ally) and ally.wc=="alpha" and ally~=u then
+      local alreadyRaged=ally.HasModifier and ally:HasModifier("modifier_bloodseeker_bloodrage")
+      if not alreadyRaged then
+       local d=dist2DFlat(uPos,ally:GetAbsOrigin())
+       if d<=bestD then bestD=d rageTarget=ally end
+      end
+     end
+    end
+   end
+   if rageTarget then
+    u:CastAbilityOnTarget(rageTarget,a,-1)
+    u:EmitSound("hero_bloodseeker.bloodRage")
+    return true
+   end
   end
  else
   local hasSiphon=false
@@ -546,7 +654,21 @@ function C.order(u,h,range,foes)
    return true
   end
  end
- if t>=u.nextSpell then zone(u,h,t) u.nextSpell=t+cfg.period end
+ if t>=u.nextSpell then
+  if blood then
+   local riteTarget=C.pickBloodRiteTarget(u,h,team,t)
+   if riteTarget then
+    zone(u,riteTarget,t)
+    u.nextSpell=t+cfg.period
+   else
+    -- Soft anti-stack backoff when all moving targets already have an overlapping Blood Rite telegraph
+    u.nextSpell=t+1.5
+   end
+  else
+   zone(u,h,t)
+   u.nextSpell=t+cfg.period
+  end
+ end
  return false
 end
 function C.forceZone(u,targetOrPos)

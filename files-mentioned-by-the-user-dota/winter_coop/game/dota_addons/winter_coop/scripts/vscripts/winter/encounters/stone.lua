@@ -5,6 +5,7 @@
 local E=require("winter.encounters.common")
 local Registry=require("winter.encounters.registry")
 local ArenaCfg=require("winter.arena_cfg")
+local DensityCfg=require("winter.encounters.density_cfg")
 
 local function linkTinyKnockback()
  if LinkLuaModifier then
@@ -41,6 +42,13 @@ local Stone={
    slamRadius=250,        -- П/В
    slamDamage=160,        -- П/В
    slamKnockback=280,     -- П/В
+   -- [TRIAL_PARAM] Dec 28 Design Delta §2.4: Grow-scaled non-recursive golem toss
+   slamGolemThrowByStage={[3]=1.00,[2]=0.75,[1]=0.50,[0]=0.25},
+   graniteTossMultiplier=DensityCfg.flags.graniteTossMultiplier or 0.5, -- [TRIAL_PARAM] [Э]
+   golemThrowBaseDistance=420,
+   golemThrowDuration=0.40,
+   golemImpactRadius=150,
+   golemImpactDamage=110,
    avalancheDamage=145,   -- П/В: автоматический Avalanche вокруг себя при снятии слоя
    avalancheStun=1.2,     -- П/В
    avalancheDuration=1.8, -- П/В: длительность визуала Avalanche с обязательным DestroyParticle(fx,false)
@@ -76,7 +84,7 @@ local Stone={
    },
   },
  },
- runtime={timers={},tinyState={},activeAvalanches={},activeSlams={},eventTokens={}},
+ runtime={timers={},tinyState={},activeAvalanches={},activeSlams={},activeLaunches={},eventTokens={}},
 }
 
 local C=Stone.cfg
@@ -156,6 +164,94 @@ end
 
 function Stone.getTinyAttackRange(stage)
  return (C.tiny.baseAttackRange or 175)+math.max(0,stage or 0)*45
+end
+
+-- §2.4: Throw distance scales by Tiny Grow stage (100/75/50/25%) and Granite multiplier (0.5 [TRIAL_PARAM]).
+function Stone.computeGolemThrowDistance(tinyStage,golemKind)
+ local stage=math.max(0,math.min(3,math.floor(tonumber(tinyStage) or 0)))
+ local stageMul=(C.tiny.slamGolemThrowByStage and C.tiny.slamGolemThrowByStage[stage]) or 0.25
+ local massMul=(golemKind=="golem_granite") and (C.tiny.graniteTossMultiplier or 0.5) or 1.0
+ return (C.tiny.golemThrowBaseDistance or 420)*stageMul*massMul
+end
+
+-- §2.4: Launch nearby golems along Tiny Slam direction (strictly non-recursive; launched golems damage heroes in flight/landing).
+function Stone.launchGolemsFromSlam(tiny,slamCenter,radius,dir,stage,foes,teamNum,manager)
+ if not tiny or not dir then return 0 end
+ local EM=manager or E.getEM()
+ local list=foes or (EM and EM.arena and EM.arena.foes) or {}
+ local center=(EM and EM.arena and EM.arena.center) or {x=0,y=0}
+ local courtLim=ArenaCfg.courtLimit()
+ local launched=0
+ for _,g in ipairs(list) do
+  if g~=tiny and E.isAlive(g) and (g.wc=="golem_stone" or g.wc=="golem_granite") and not g.wcBeingLaunched then
+   local gPos=E.getPos(g)
+   if E.dist2D(slamCenter,gPos)<=radius then
+    local throwDist=Stone.computeGolemThrowDistance(stage,g.wc)
+    local rawDest={x=gPos.x+dir.x*throwDist,y=gPos.y+dir.y*throwDist,z=gPos.z}
+    local clampedDest=ArenaCfg.clampPointToCourt(center,rawDest)
+    g.wcBeingLaunched=true
+    launched=launched+1
+    if g.AddNewModifier and not (g.IsInvulnerable and g:IsInvulnerable()) then
+     g:AddNewModifier(tiny,nil,"modifier_wc_tiny_knockback",{
+      duration=C.tiny.golemThrowDuration or 0.40,
+      dir_x=dir.x,
+      dir_y=dir.y,
+      distance=throwDist,
+      target_x=clampedDest.x,
+      target_y=clampedDest.y,
+      center_x=center.x or 0,
+      center_y=center.y or 0,
+      court_limit=courtLim,
+     })
+    end
+    local launchRec={
+     golem=g,
+     owner=tiny,
+     startPos=gPos,
+     dest=clampedDest,
+     distance=throwDist,
+     hitHeroes={},
+     endsAt=E.now()+(C.tiny.golemThrowDuration or 0.40),
+     cleaned=false,
+     timers={},
+    }
+    Stone.runtime.activeLaunches[launchRec]=true
+    local function checkImpact(pos)
+     for _,h in ipairs(E.findOpposingHeroes(teamNum,E.toVector(pos),C.tiny.golemImpactRadius or 150)) do
+      if E.isAlive(h) and not launchRec.hitHeroes[h] then
+       launchRec.hitHeroes[h]=true
+       if ApplyDamage then
+        ApplyDamage({victim=h,attacker=(E.isValid(tiny) and tiny) or g,damage=C.tiny.golemImpactDamage or 110,damage_type=DAMAGE_TYPE_PHYSICAL})
+       end
+      end
+     end
+    end
+    local function finishLaunch()
+     if launchRec.cleaned then return end
+     launchRec.cleaned=true
+     Stone.runtime.activeLaunches[launchRec]=nil
+     E.cancelBucket(launchRec.timers)
+     if E.isValid(g) then g.wcBeingLaunched=false end
+    end
+    launchRec.finish=finishLaunch
+    E.scheduleTimer(launchRec.timers,0.05,function()
+     if launchRec.cleaned then return nil end
+     if not E.isAlive(g) then finishLaunch() return nil end
+     local curPos=E.getPos(g)
+     checkImpact(curPos)
+     if E.now()>=launchRec.endsAt then
+      checkImpact(launchRec.dest)
+      finishLaunch()
+      return nil
+     end
+     return 0.05
+    end,function(wasCancelled)
+     if wasCancelled then finishLaunch() end
+    end,SESSION)
+   end
+  end
+ end
+ return launched
 end
 
 -- =========================================================================
@@ -328,6 +424,8 @@ function Stone.castTinySlam(u,target)
     })
    end
   end
+  -- §2.4: Also launch nearby Stone/Granite Golems non-recursively along the slam vector!
+  Stone.launchGolemsFromSlam(u,slamCenter,radius,dir,stage,EM and EM.arena and EM.arena.foes,teamNum,EM)
   return nil
  end,function(wasCancelled)
   if wasCancelled and not slamRec.cleaned then
@@ -372,6 +470,12 @@ end
 function Stone.clearAll()
  Stone.cleanupUnitAvalanches(nil,"clear_all")
  Stone.cleanupUnitSlams(nil,"clear_all")
+ local launches={}
+ for rec in pairs(Stone.runtime.activeLaunches) do launches[#launches+1]=rec end
+ for i=1,#launches do
+  if launches[i].finish then launches[i].finish() end
+ end
+ Stone.runtime.activeLaunches={}
  E.cancelBucket(Stone.runtime.timers)
  E.clearSession(SESSION,true)
  Stone.runtime.tinyState={}
