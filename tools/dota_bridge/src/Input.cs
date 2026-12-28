@@ -133,8 +133,6 @@ namespace WinterCoop.DotaBridge
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
-        [DllImport("user32.dll")]
-        private static extern bool SetForegroundWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
         private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
@@ -382,17 +380,9 @@ namespace WinterCoop.DotaBridge
 
             if (GetForegroundWindow() != hwnd)
             {
-                if (focus)
-                {
-                    SetForegroundWindow(hwnd);
-                    Thread.Sleep(60);
-                }
-                if (GetForegroundWindow() != hwnd)
-                {
-                    httpStatus = 409;
-                    error = "target_not_foreground";
-                    return false;
-                }
+                httpStatus = 409;
+                error = "target_not_foreground";
+                return false;
             }
 
             RECT rc;

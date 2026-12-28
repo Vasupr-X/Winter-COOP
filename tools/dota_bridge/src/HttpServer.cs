@@ -513,6 +513,18 @@ namespace WinterCoop.DotaBridge
             return false;
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        private bool LiveDotaForeground()
+        {
+            IntPtr hwnd; int pid; string name, error;
+            return _killSwitch.HooksActive && !_killSwitch.InputPausedByHuman &&
+                !_killSwitch.KillSwitchTripped &&
+                _capture.ResolveTargetWindow(out hwnd, out pid, out name, out error) &&
+                _capture.VerifyTargetWindow(hwnd,pid) && GetForegroundWindow() == hwnd;
+        }
+
         private int RouteRequest(NetworkStream stream, HttpRequest req, out string note)
         {
             note = "";
@@ -522,6 +534,24 @@ namespace WinterCoop.DotaBridge
 
             try
             {
+                // Local pilot safety policy: no OS input, process control, logs or raw console.
+                if (p != "/health" && p != "/kill")
+                {
+                    if (CheckKillBlocked(stream, out status)) return status;
+                    if (!LiveDotaForeground())
+                    {
+                        _killSwitch.PauseInputByHuman("owner_or_focus");
+                        SendJsonError(stream, 423, "owner_or_focus", null);
+                        return 423;
+                    }
+                    if (m != "GET" || p != "/capture" || _config.TestTargetPid != 0 ||
+                        GetQueryDecoded(req, "run_id", "") != "" ||
+                        GetQueryDecoded(req, "mode", "auto") == "dota_jpeg")
+                    {
+                        SendJsonError(stream, 403, "pilot_read_only", null);
+                        return 403;
+                    }
+                }
                 // --- Health / Status / Logs (Read-only, no lease required) ---
                 if (m == "GET" && p == "/health")
                 {
@@ -718,10 +748,11 @@ namespace WinterCoop.DotaBridge
                     {
                         if (!RequireLease(stream, req, out status)) { note = "lease_denied"; return status; }
                     }
-                    bool allowDotaJpegFallback = _leases.MatchesActiveLease(GetHeader(req, "X-WC-Lease-Id"));
+                    bool allowDotaJpegFallback = false;
 
                     CaptureResult cr;
                     string capErr;
+                    if (mode != "wgc" && mode != "printwindow" && mode != "auto") { SendJsonError(stream,403,"window_only",null); return 403; }
                     if (!_capture.CaptureFrame(mode, format, quality, allowDotaJpegFallback, out cr, out status, out capErr))
                     {
                         note = capErr;
@@ -754,6 +785,7 @@ namespace WinterCoop.DotaBridge
                     }
 
                     note = "tier=" + cr.Tier + " nb=" + cr.NonBlackRatio.ToString("0.00", CultureInfo.InvariantCulture);
+                    if (!LiveDotaForeground()) { SendJsonError(stream, 423, "focus_lost", null); return 423; }
                     SendBinary(stream, 200, cr.ContentType, cr.Bytes, extraHeaders);
                     return 200;
                 }

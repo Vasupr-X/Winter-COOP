@@ -353,6 +353,16 @@ namespace WinterCoop.DotaBridge
             return false;
         }
 
+        private delegate void ForegroundEvent(IntPtr handle, uint evt, IntPtr hwnd,
+            int obj, int child, uint thread, uint time);
+        private ForegroundEvent foregroundCallback;
+        private IntPtr foregroundHook;
+        [DllImport("user32.dll", SetLastError=true)]
+        private static extern IntPtr SetWinEventHook(uint first,uint last,IntPtr module,
+            ForegroundEvent callback,uint process,uint thread,uint flags);
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hook);
+
         private void HookThreadMain()
         {
             _hookThreadId = GetCurrentThreadId();
@@ -361,11 +371,13 @@ namespace WinterCoop.DotaBridge
             {
                 _kbdHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbdProc, hMod, 0);
                 _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
-                if (_kbdHook == IntPtr.Zero || _mouseHook == IntPtr.Zero)
+                foregroundCallback = delegate { PauseInputByHuman("foreground_changed"); };
+                foregroundHook = SetWinEventHook(3,3,IntPtr.Zero,foregroundCallback,0,0,0);
+                if (_kbdHook == IntPtr.Zero || _mouseHook == IntPtr.Zero || foregroundHook == IntPtr.Zero)
                 {
                     int err = Marshal.GetLastWin32Error();
                     _hookError = string.Format("SetWindowsHookEx failed (kbd={0}, mouse={1}, win32={2})", _kbdHook != IntPtr.Zero, _mouseHook != IntPtr.Zero, err);
-                    _hooksActive = (_kbdHook != IntPtr.Zero || _mouseHook != IntPtr.Zero);
+                    _hooksActive = false;
                 }
                 else
                 {
@@ -393,6 +405,7 @@ namespace WinterCoop.DotaBridge
             }
             finally
             {
+                if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
                 if (_kbdHook != IntPtr.Zero)
                 {
                     UnhookWindowsHookEx(_kbdHook);
@@ -416,6 +429,7 @@ namespace WinterCoop.DotaBridge
                 bool isDown = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
                 bool isUp = (msg == WM_KEYUP || msg == WM_SYSKEYUP);
 
+                if (isDown) PauseInputByHuman("owner_key");
                 if (info.vkCode == VK_LCONTROL) { _lCtrlDown = isDown; }
                 else if (info.vkCode == VK_RCONTROL) { _rCtrlDown = isDown; }
                 else if (info.vkCode == VK_LMENU) { _lAltDown = isDown; }
@@ -437,10 +451,11 @@ namespace WinterCoop.DotaBridge
 
         private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && wParam.ToInt32() == WM_MOUSEMOVE && lParam != IntPtr.Zero)
+            if (nCode >= 0 && lParam != IntPtr.Zero)
             {
                 MSLLHOOKSTRUCT info = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
                 bool injected = ((info.flags & LLMHF_INJECTED) != 0) || ((info.flags & LLMHF_LOWER_IL_INJECTED) != 0);
+                if (!injected && wParam.ToInt32() != WM_MOUSEMOVE) PauseInputByHuman("owner_mouse");
                 if (injected)
                 {
                     // Reset physical mouse anchor to the injected cursor location to prevent false triggers
@@ -453,7 +468,7 @@ namespace WinterCoop.DotaBridge
                     return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
                 }
 
-                if (!_killTripped && !_inputPaused && IsRemoteWindowActive())
+                if (!_killTripped && !_inputPaused)
                 {
                     bool shouldPause = false;
                     lock (_stateLock)
