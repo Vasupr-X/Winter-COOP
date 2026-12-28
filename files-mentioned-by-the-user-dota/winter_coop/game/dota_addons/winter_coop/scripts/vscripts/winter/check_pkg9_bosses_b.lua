@@ -696,6 +696,143 @@ function M.run()
   assert(env.liveFxCount() == 0 and #env.doubleDestroyed == 0)
  end)
 
+ -- 6. RT1 regressions: C1 Razor recovery error, M1 AA Big Ice Blast error/interrupt & OnDestroy RemoveNoDraw,
+ --    Jakiro dive error, Treant Sprout dead-boss/cap headroom, BossImmunity 7 self-state mods, AA crystal nova as_slow
+ test("RT1_C1_M1_AND_MINORS_REGRESSIONS", function(env)
+  require("wc_bosses_extra")
+  local BossImmunity = require("winter.boss_immunity")
+  local Razor = require("winter.bosses.razor")
+  local AA = require("winter.bosses.ancient_apparition")
+  local Jakiro = require("winter.bosses.jakiro")
+  local Treant = require("winter.bosses.treant")
+  require("wc_treant")
+
+  -- BossImmunity: all 7 new self-state modifiers remain allowed even with nil caster
+  for _, modName in ipairs({
+   "modifier_wc_ogre_cold_embrace",
+   "modifier_wc_ogre_enrage",
+   "modifier_wc_ogre_duo_stun",
+   "modifier_wc_aa_ice_blast_flight",
+   "modifier_wc_jakiro_dive_flight",
+   "modifier_wc_razor_ball_flight",
+   "modifier_wc_razor_overload_stun",
+  }) do
+   assert(BossImmunity.BOSS_SELF_STATE_MODIFIERS[modName] == true, "Missing self-state modifier: " .. modName)
+   local dummyBoss = env.makeUnit("npc_winter_razor_boss", makeVec(0, 0, 128), 3, false, nil)
+   assert(BossImmunity.isBlockedModifier(modName, dummyBoss, nil) == false, modName .. " must not be blocked with nil caster")
+  end
+
+  -- C1: Razor Ball Lightning recovery callback error cleans state, restores visibility, unblocks all 7 nodes,
+  --     and modifier_wc_razor_ball_flight uses a finite safety duration + OnDestroy RemoveNoDraw defense-in-depth
+  Razor.init()
+  local h = env.makeUnit("npc_dota_hero_sven", makeVec(1150, 0, 128), 2, true, 0)
+  local mgr = env.makeManager({ h })
+  mgr:start("boss_razor", 1, env.now)
+  local rst = assert(mgr.active.razorState)
+  assert(Razor.startRecoveryPhase(mgr, rst, { stayDuration = 1.0 }) == true)
+  local flightMod = assert(rst.boss:FindModifierByName("modifier_wc_razor_ball_flight"))
+  assert(flightMod._kv and type(flightMod._kv.duration) == "number" and flightMod._kv.duration > 0,
+   "modifier_wc_razor_ball_flight must have a finite positive safety duration")
+  local origSetPos = rst.boss.SetAbsOrigin
+  rst.boss.SetAbsOrigin = function() error("injected_razor_recovery_boom") end
+  env.advance(0.1, 0.05, mgr)
+  rst.boss.SetAbsOrigin = origSetPos
+  assert(rst.recoveryActive == false, "Razor recovery must abort cleanly on callback error")
+  assert(rst.boss._nodraw == false, "Razor must NOT stay invisible after recovery error")
+  assert(not rst.boss:HasModifier("modifier_wc_razor_ball_flight"), "Razor flight modifier must be removed on error")
+  assert(not rst.boss.wcBusy, "Razor wcBusy must be cleared on error")
+  local blockedAfter = 0
+  for _, g in ipairs(rst.generators) do
+   if g:HasModifier("modifier_wc_razor_gen_blocked") then blockedAfter = blockedAfter + 1 end
+  end
+  assert(blockedAfter == 0, "Other generators stayed blocked after Razor recovery error: " .. blockedAfter)
+  -- Defense-in-depth OnDestroy restores NoDraw directly
+  rst.boss:AddNoDraw()
+  local rMod2 = rst.boss:AddNewModifier(rst.boss, nil, "modifier_wc_razor_ball_flight", { duration = 2.0 })
+  assert(rst.boss._nodraw == true)
+  rMod2:Destroy()
+  assert(rst.boss._nodraw == false, "modifier_wc_razor_ball_flight:OnDestroy must call RemoveNoDraw()")
+  mgr:abort("rt1_razor_done")
+
+  -- M1: AA Big Ice Blast error, onInterrupt, OnDestroy RemoveNoDraw, and crystal nova kv.as_slow
+  AA.init()
+  local mgrAA = env.makeManager({ h })
+  mgrAA:start("boss_ancient_apparition", 1, env.now)
+  local ast = assert(mgrAA.active.aaState)
+  assert(AA.castBigIceBlast(mgrAA, ast, makeVec(400, 0, 128)) == true)
+  assert(ast.boss._nodraw == true and ast.boss.wcBusy == true)
+  local origAASetPos = ast.boss.SetAbsOrigin
+  ast.boss.SetAbsOrigin = function() error("injected_aa_blast_boom") end
+  env.advance(0.1, 0.05, mgrAA)
+  ast.boss.SetAbsOrigin = origAASetPos
+  assert(ast.bigBlastFlying == false and ast.boss._nodraw == false and not ast.boss.wcBusy,
+   "AA Big Ice Blast error must restore visibility and clear wcBusy")
+  assert(not ast.boss:HasModifier("modifier_wc_aa_ice_blast_flight"))
+  -- onInterrupt pattern callback
+  assert(AA.castBigIceBlast(mgrAA, ast, makeVec(400, 0, 128)) == true)
+  assert(ast.boss._nodraw == true)
+  local aaBoss = assert(mgrAA.bosses:getBoss("ancient_apparition"))
+  assert(type(aaBoss.patterns.big_ice_blast.onInterrupt) == "function", "big_ice_blast missing onInterrupt")
+  aaBoss.patterns.big_ice_blast.onInterrupt(aaBoss, "test_interrupt")
+  assert(ast.bigBlastFlying == false and ast.boss._nodraw == false and not ast.boss.wcBusy,
+   "AA big_ice_blast.onInterrupt must restore visibility and clear wcBusy")
+  -- Defense-in-depth OnDestroy restores NoDraw directly
+  ast.boss:AddNoDraw()
+  local aMod2 = ast.boss:AddNewModifier(ast.boss, nil, "modifier_wc_aa_ice_blast_flight", { duration = 2.0 })
+  aMod2:Destroy()
+  assert(ast.boss._nodraw == false, "modifier_wc_aa_ice_blast_flight:OnDestroy must call RemoveNoDraw()")
+  -- Crystal Nova respects kv.as_slow
+  local cnMod = h:AddNewModifier(ast.boss, nil, "modifier_wc_aa_crystal_nova_slow", { duration = 3.0, ms_slow = -22, as_slow = -45 })
+  assert(cnMod:GetModifierMoveSpeedBonus_Percentage() == -22)
+  assert(cnMod:GetModifierAttackSpeedBonus_Constant() == -45, "Expected -45 AS slow from kv.as_slow")
+  cnMod:OnRefresh({ ms_slow = -18, as_slow = -15 })
+  assert(cnMod:GetModifierAttackSpeedBonus_Constant() == -15, "Expected -15 AS slow after OnRefresh")
+  mgrAA:abort("rt1_aa_done")
+
+  -- Jakiro circular dive callback error cleans diveActive, wcBusy, and flight modifier
+  Jakiro.init()
+  local mgrJ = env.makeManager({ h })
+  mgrJ:start("boss_jakiro", 1, env.now)
+  local jst = assert(mgrJ.active.jakiroState)
+  assert(Jakiro.castCircularDiveRing(mgrJ, jst, "fire", { ignoreCooldown = true, center = makeVec(0, 0, 128), radius = 400 }) == true)
+  assert(jst.diveActive == true and jst.boss.wcBusy == true)
+  local origJSetPos = jst.boss.SetAbsOrigin
+  jst.boss.SetAbsOrigin = function() error("injected_jakiro_dive_boom") end
+  env.advance(0.1, 0.05, mgrJ)
+  jst.boss.SetAbsOrigin = origJSetPos
+  assert(jst.diveActive == false and not jst.boss.wcBusy and not jst.boss:HasModifier("modifier_wc_jakiro_dive_flight"),
+   "Jakiro circular dive error must release diveActive, wcBusy, and flight modifier")
+  mgrJ:abort("rt1_jakiro_done")
+
+  -- Treant Sprout dead-boss guard + headroom above 16 forest Ents
+  Treant.init()
+  local mgrT, arenaT = env.makeManager({ h })
+  local spawnedEnts = 0
+  arenaT.spawn = function(kind, _, _, _, pos)
+   if kind == "treant_ent" then spawnedEnts = spawnedEnts + 1 end
+   return env.makeUnit("npc_winter_" .. kind, pos, 3, false, nil)
+  end
+  mgrT:start("treant", 1, env.now)
+  local tctx = assert(mgrT.active.treantCtx)
+  -- Fill 16 ordinary forest Ents up to maxEnts cap
+  for i = 1, 16 do
+   local okOrd, eOrd = Treant.destroyOrdinaryTree(tctx, tctx.forestTrees[i], "cut", nil)
+   assert(okOrd and eOrd ~= nil, "Expected forest ent #" .. i)
+  end
+  assert(spawnedEnts == 16)
+  -- Sprout tree MUST still spawn guaranteed Ent above maxEnts=16 cap
+  local okSp, spTrees = Treant.castSprout(tctx, h)
+  assert(okSp and #spTrees == 8)
+  local okSpEnt, spEnt = Treant.destroyOrdinaryTree(tctx, spTrees[1], "cut", nil)
+  assert(okSpEnt and spEnt ~= nil, "Sprout tree must have headroom above maxEnts=16 cap!")
+  assert(spawnedEnts == 17)
+  -- Dead boss blocks Ent spawn from remaining Sprout tree
+  tctx.boss:ForceKill()
+  local okDead = Treant.destroyOrdinaryTree(tctx, spTrees[2], "cut", nil)
+  assert(okDead == false and spawnedEnts == 17, "Dead boss must block Sprout Ent spawning")
+  mgrT:abort("rt1_treant_done")
+ end)
+
  print(string.format("[WC] check_pkg9_bosses_b: %d PASSED, %d FAILED", passed, failed))
  if failed > 0 then error("check_pkg9_bosses_b failed: " .. failed) end
  return true

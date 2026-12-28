@@ -222,12 +222,11 @@ end
 -- Optional pressure table ({ogre_brute=number, ogre_frostmage=number}) tracks recent damage taken
 -- so the shield reacts to real focus-fire instead of mechanically ping-ponging every cooldown.
 function OgreDuo.chooseShieldRecipient(currentHolder,bruteAlive,bruteHpPct,mageAlive,mageHpPct,mageChanneling,hint,cfg,pressure)
+ if not bruteAlive or not mageAlive then return nil end
  local M=cfg or C.mage
  if hint and (hint.targetBoss=="ogre_brute" or hint.targetBoss=="ogre_frostmage") then
-  if hint.targetBoss=="ogre_brute" and bruteAlive then return "ogre_brute" end
-  if hint.targetBoss=="ogre_frostmage" and mageAlive then return "ogre_frostmage" end
+  return hint.targetBoss
  end
- if not bruteAlive or not mageAlive then return nil end
  if not currentHolder then
   return (mageHpPct<bruteHpPct) and "ogre_frostmage" or "ogre_brute"
  end
@@ -503,12 +502,20 @@ local function tryCheckColdEmbrace(ctx,bossId,unit)
  if hpPct>0 and hpPct<triggerPct then
   ctx.coldEmbraceArmed[bossId]=false
   local dur=M.coldEmbraceDuration or 3.0
+  local mod=nil
   if unit.AddNewModifier then
-   unit:AddNewModifier(unit,nil,"modifier_wc_ogre_cold_embrace",{
+   mod=unit:AddNewModifier(unit,nil,"modifier_wc_ogre_cold_embrace",{
     duration=dur,
     total_heal_pct=M.coldEmbraceTotalHealPct or 25.0,
     tick_interval=M.coldEmbraceTickInterval or 0.25,
    })
+  end
+  if mod and (not mod.IsNull or not mod:IsNull()) then
+   mod._wcOnDestroy=function()
+    if ctx and not ctx.cleaned and not ctx.shieldDisabled and ctx.coldEmbraceArmed then
+     ctx.coldEmbraceArmed[bossId]=true
+    end
+   end
   end
   if unit.EmitSound then unit:EmitSound(C.assets.shieldSound) end
   log("cold_embrace",bossId,string.format("%.2f%%",hpPct),dur)
@@ -765,12 +772,21 @@ local function executeBruteLeap(ctx,boss,hint,world)
   if boss.meta.cancelLeap then boss.meta.cancelLeap=nil end
   if isValid(brute) then
    brute:FadeGesture(ACT_DOTA_FLAIL)
-   if cancelled or aborted or ctx.cleaned then return end
-   if not settledByMotion and isAlive(brute) and FindClearSpaceForUnit then
-    FindClearSpaceForUnit(brute,GetGroundPosition(dest,brute),true)
-   end
   end
-  if aborted or cancelled or ctx.cleaned or not isAlive(brute) then return end
+  if aborted or cancelled or ctx.cleaned or not isAlive(brute) then
+   if not ctx.cleaned and (boss.activeAttack==atk or (isValid(brute) and (brute.wcBusy or (brute.HasModifier and brute:HasModifier("modifier_wc_ogre_action_lock"))))) then
+    if not boss.activeAttack or boss.activeAttack==atk then
+     release(boss)
+    end
+    if boss.activeAttack==atk and ctx.manager and ctx.manager.bosses and ctx.manager.bosses.finishAttack then
+     ctx.manager.bosses:finishAttack(boss.id,atk.id)
+    end
+   end
+   return
+  end
+  if isValid(brute) and not settledByMotion and FindClearSpaceForUnit then
+   FindClearSpaceForUnit(brute,GetGroundPosition(dest,brute),true)
+  end
 
   brute:StartGesture(ACT_DOTA_ATTACK)
   -- Landing smash (heroes + friendly fire to Frostmage)
@@ -1546,25 +1562,32 @@ local function executeMageIceProjectile(ctx,boss,hint,world)
   if cancelled or not execute(boss,atk) then return end
   if ctx.cleaned or not isAlive(mage) then return end
   recover(ctx,boss)
-  local cur=mage:GetAbsOrigin()+Vector(0,0,90)
-  local endPt=cur+dir*(speed*travelTime)
-  projFx=createParticle(ctx.manager,C.assets.iceProjFx,cur)
+  local startPos=mage:GetAbsOrigin()+Vector(0,0,90)
+  local cur=startPos
+  local endPt=startPos+dir*(speed*travelTime)
+  projFx=createParticle(ctx.manager,C.assets.iceProjFx,startPos)
   if projFx and ParticleManager then
-   ParticleManager:SetParticleControl(projFx,0,cur)
+   ParticleManager:SetParticleControl(projFx,0,startPos)
    ParticleManager:SetParticleControl(projFx,1,endPt)
    ParticleManager:SetParticleControl(projFx,2,Vector(speed,0,0))
+   ParticleManager:SetParticleControl(projFx,3,startPos)
   end
   if mage.EmitSound then mage:EmitSound(C.assets.pushSound) end
   local startedAt=now()
-  local expiresAt=startedAt+travelTime
-  local dt=0.05
+  local dt=0.03
   runTimer(ctx,0,function()
-   if cancelled or ctx.cleaned or not isAlive(mage) or now()>=expiresAt then
+   if cancelled or ctx.cleaned or not isAlive(mage) then
     return nil
    end
-   cur=cur+dir*(speed*dt)
+   local rawElapsed=now()-startedAt
+   if rawElapsed>=travelTime then
+    return nil
+   end
+   local elapsed=math.max(0,math.min(travelTime,rawElapsed))
+   cur=startPos+dir*(speed*elapsed)
    if projFx and ParticleManager then
     ParticleManager:SetParticleControl(projFx,0,cur)
+    ParticleManager:SetParticleControl(projFx,3,cur)
    end
    -- Check collision against living heroes (dodgeable linear path, zero homing).
    for _,h in pairs(ctx.manager.team or {}) do
@@ -1729,6 +1752,19 @@ local function setupOrders(ctx)
      if not actor.activeAttack then release(actor) end
     else
      u.wcBusy=nil
+    end
+   end
+  end
+  if not ctx.cleaned and not ctx.shieldDisabled and ctx.coldEmbraceArmed then
+   local resetPct=(C.mage and C.mage.coldEmbraceResetHpPct) or 10.0
+   for _,pair in ipairs({{"ogre_brute",b},{"ogre_frostmage",m}}) do
+    local bid,unit=pair[1],pair[2]
+    if isAlive(unit) then
+     local act=unit.HasModifier and unit:HasModifier("modifier_wc_ogre_cold_embrace")
+     local hpPct=unit.GetHealthPercent and unit:GetHealthPercent() or (unit.GetMaxHealth and unit:GetMaxHealth()>0 and (unit:GetHealth()/unit:GetMaxHealth()*100) or 100)
+     if not act and hpPct>=resetPct then
+      ctx.coldEmbraceArmed[bid]=true
+     end
     end
    end
   end

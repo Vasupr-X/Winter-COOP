@@ -603,7 +603,7 @@ check("Brute Leap real MOTION_BOTH arc, interrupt, and rejection fallback", func
   mgr:abort("done")
  end)
 
- -- Interrupt test: OnHorizontalMotionInterrupted skips landing impact & clear space
+ -- Interrupt test: OnHorizontalMotionInterrupted skips landing impact & clear space AND clears activeAttack/action_lock
  withEnv({ realMotion = true }, function(env)
   local OgreDuo = require("winter.bosses.ogre_duo")
   local C = require("winter.bosses.ogre_duo_cfg")
@@ -611,13 +611,17 @@ check("Brute Leap real MOTION_BOTH arc, interrupt, and rejection fallback", func
   local hero = env.makeUnit("npc_dota_hero_sven", makeVec(450, 120, 128), DOTA_TEAM_GOODGUYS, true)
   local mgr = env.makeManager({ [0] = hero })
   mgr:start("ogre_duo", 1, env.getTime())
-  local brute = mgr.bosses:getBoss("ogre_brute").entity
+  local bruteBoss = mgr.bosses:getBoss("ogre_brute")
+  local brute = bruteBoss.entity
   assert(mgr.bosses:executeAttack("ogre_brute", "leap_rocks", { pos = makeVec(450, 120, 128) }, mgr:getWorldSnapshot(true)) == true)
   env.advance(C.brute.leapWindup + 0.1)
   local mod = assert(brute:FindModifierByName("modifier_wc_ogre_leap_motion"))
+  assert(bruteBoss.activeAttack ~= nil and brute:HasModifier("modifier_wc_ogre_action_lock"))
   env.resetStats()
   mod:OnHorizontalMotionInterrupted()
   assert(not brute:HasModifier("modifier_wc_ogre_leap_motion"), "Interrupted leap must remove modifier")
+  assert(bruteBoss.activeAttack == nil, "Interrupted leap must clear boss.activeAttack (never strand Brute!)")
+  assert(not brute.wcBusy and not brute:HasModifier("modifier_wc_ogre_action_lock"), "Interrupted leap must clear action_lock and wcBusy")
   assert((brute._cleared or 0) == 0, "Interrupted leap must skip FindClearSpaceForUnit")
   assert(#env.damages() == 0, "Interrupted leap must NOT deal landing damage")
   local nonShieldLive = 0
@@ -1470,13 +1474,31 @@ check("Dec 28 Delta §3.1: shield death rule, enrage rocks, ice proj, push->brut
    "Cold Embrace must heal 25% max HP over 3.0s, healed=" .. tostring(brute:GetHealth() - hpBefore))
   assert(not brute:HasModifier("modifier_wc_ogre_cold_embrace"), "Cold Embrace must destroy itself at end of 3.0s")
 
-  -- Re-arm works after healing above 10%, then dropping below 5% triggers again
-  brute:SetHealth(brute:GetMaxHealth() * 0.15)
-  mgr.events:emit("unit_damaged", { unit = brute, source = hero, amount = 1 })
-  brute:SetHealth(brute:GetMaxHealth() * 0.04)
-  mgr.events:emit("unit_damaged", { unit = brute, source = hero, amount = 1 })
-  assert(emEvents == 2, "Cold Embrace must re-arm once healed above 10% and trigger again below 5%")
+  -- Re-arm works automatically when Cold Embrace ends (direct single-hit burst 29% -> 3%, NO intermediate 1-damage event!)
+  assert(brute:GetHealthPercent() >= 28, "Expected Cold Embrace to heal Brute from 4% to ~29%, got " .. tostring(brute:GetHealthPercent()))
+  brute:SetHealth(brute:GetMaxHealth() * 0.03)
+  mgr.events:emit("unit_damaged", { unit = brute, source = hero, amount = 520 })
+  assert(emEvents == 2, "Cold Embrace must auto re-arm on end and trigger on direct 29%->3% burst without intermediate hit")
   brute:RemoveModifierByName("modifier_wc_ogre_cold_embrace")
+
+  -- Minor checks: unified LinkLuaModifier path & chooseShieldRecipient dead-partner guard even with hint.targetBoss
+  assert(OgreDuo.chooseShieldRecipient("ogre_brute", false, 0, true, 50, false, { targetBoss = "ogre_frostmage" }, C.mage) == nil,
+   "chooseShieldRecipient must return nil when Brute is dead even if hint.targetBoss is set")
+  assert(OgreDuo.chooseShieldRecipient("ogre_frostmage", true, 50, false, 0, false, { targetBoss = "ogre_brute" }, C.mage) == nil,
+   "chooseShieldRecipient must return nil when Mage is dead even if hint.targetBoss is set")
+  for _, mName in ipairs({
+   "modifier_wc_ogre_action_lock",
+   "modifier_wc_ogre_frost_shield",
+   "modifier_wc_ogre_frost_slow",
+   "modifier_wc_ogre_channel",
+   "modifier_wc_ogre_enrage",
+   "modifier_wc_ogre_frostbite",
+   "modifier_wc_ogre_duo_stun",
+   "modifier_wc_ogre_cold_embrace",
+  }) do
+   assert(env.linked[mName] and env.linked[mName].file == "winter/bosses/ogre_duo_modifiers",
+    mName .. " must link to winter/bosses/ogre_duo_modifiers, got " .. tostring(env.linked[mName] and env.linked[mName].file))
+  end
 
   -- Verify shielded Frostmage also triggers Cold Embrace when <5% HP, and NEVER after Brute dies
   OgreDuo.applySingleShield(ctx, "ogre_frostmage")

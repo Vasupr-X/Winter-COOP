@@ -324,16 +324,18 @@ function Enigma.castMaleficeProjectile(mgr, st, target)
  if st.boss.FaceTowards then st.boss:FaceTowards(bossOrigin + dir * 300) end
  if st.boss.StartGesture then st.boss:StartGesture(ACT_DOTA_CAST_ABILITY_1) end
  if st.boss.EmitSound then st.boss:EmitSound(Enigma.ASSETS.soundMalefice) end
- local cur = bossOrigin + Vector(0, 0, 96)
- local maxDist = Enigma.CFG.maleficeSpeed * Enigma.CFG.maleficeTravelTime
- local endPt = cur + dir * maxDist
+ local startPos = bossOrigin + Vector(0, 0, 96)
+ local cur = startPos
+ local travelTime = Enigma.CFG.maleficeTravelTime
+ local maxDist = Enigma.CFG.maleficeSpeed * travelTime
+ local endPt = startPos + dir * maxDist
  local fx = nil
  if ParticleManager then
   fx = ParticleManager:CreateParticle(Enigma.ASSETS.maleficeProjFx, PATTACH_WORLDORIGIN, nil)
-  ParticleManager:SetParticleControl(fx, 0, cur)
+  ParticleManager:SetParticleControl(fx, 0, startPos)
   ParticleManager:SetParticleControl(fx, 1, endPt)
   ParticleManager:SetParticleControl(fx, 2, Vector(Enigma.CFG.maleficeSpeed, 0, 0))
-  ParticleManager:SetParticleControl(fx, 3, cur)
+  ParticleManager:SetParticleControl(fx, 3, startPos)
   mgr:trackParticle(fx)
  end
  local function releaseProj()
@@ -344,20 +346,25 @@ function Enigma.castMaleficeProjectile(mgr, st, target)
  end
  local active = true
  local startedAt = GameRules:GetGameTime()
- local expiresAt = startedAt + Enigma.CFG.maleficeTravelTime
  local c = arenaCenter(mgr)
  local lim = arenaLimit(mgr)
+ local dt = 0.03
  mgr:trackTimer(function()
   active = false
   releaseProj()
  end)
  Driver.think(mgr, st, uniqueId("enigma_malefice"), function()
-  if not active or not isAlive(st.boss) or GameRules:GetGameTime() >= expiresAt then
+  if not active or not isAlive(st.boss) then
    releaseProj()
    return nil
   end
-  local dt = 0.05
-  cur = cur + dir * (Enigma.CFG.maleficeSpeed * dt)
+  local rawElapsed = GameRules:GetGameTime() - startedAt
+  if rawElapsed >= travelTime then
+   releaseProj()
+   return nil
+  end
+  local elapsed = math.max(0, math.min(travelTime, rawElapsed))
+  cur = startPos + dir * (Enigma.CFG.maleficeSpeed * elapsed)
   -- Check collision against ANY alive hero along the linear path (dodgeable by sidestepping).
   local hitHero = nil
   for _, h in pairs(mgr.team or {}) do

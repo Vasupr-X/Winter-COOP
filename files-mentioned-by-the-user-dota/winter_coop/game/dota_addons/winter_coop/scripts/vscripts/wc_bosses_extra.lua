@@ -486,11 +486,15 @@ function modifier_wc_aa_crystal_nova_slow:OnCreated(kv)
  if not IsServer or not IsServer() then return end
  local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -30))
  self:SetStackCount(msSlow > 0 and msSlow or 30)
+ local rawAs = kv and tonumber(kv.as_slow)
+ self.asSlow = rawAs ~= nil and math.abs(math.floor(rawAs)) or 30
 end
 function modifier_wc_aa_crystal_nova_slow:OnRefresh(kv)
  if not IsServer or not IsServer() then return end
  local msSlow = math.abs(math.floor(tonumber(kv and kv.ms_slow) or -30))
  self:SetStackCount(msSlow > 0 and msSlow or 30)
+ local rawAs = kv and tonumber(kv.as_slow)
+ self.asSlow = rawAs ~= nil and math.abs(math.floor(rawAs)) or 30
 end
 function modifier_wc_aa_crystal_nova_slow:DeclareFunctions()
  return {
@@ -503,6 +507,9 @@ function modifier_wc_aa_crystal_nova_slow:GetModifierMoveSpeedBonus_Percentage()
  return s > 0 and -s or -30
 end
 function modifier_wc_aa_crystal_nova_slow:GetModifierAttackSpeedBonus_Constant()
+ if self.asSlow ~= nil then
+  return -self.asSlow
+ end
  return -30
 end
 
@@ -521,6 +528,14 @@ function modifier_wc_aa_ice_blast_flight:CheckState()
   [MODIFIER_STATE_ROOTED] = true,
   [MODIFIER_STATE_NO_UNIT_COLLISION] = true,
  }
+end
+function modifier_wc_aa_ice_blast_flight:OnDestroy()
+ if IsServer and IsServer() then
+  local parent = self:GetParent()
+  if parent and not parent:IsNull() and parent.RemoveNoDraw then
+   parent:RemoveNoDraw()
+  end
+ end
 end
 
 -- Runtime disarm for Jakiro boss so every basic attack is an alternating Fire/Ice projectile trail (Dec 28 §3.5).
@@ -584,6 +599,14 @@ function modifier_wc_razor_ball_flight:CheckState()
   [MODIFIER_STATE_ROOTED] = true,
   [MODIFIER_STATE_NO_UNIT_COLLISION] = true,
  }
+end
+function modifier_wc_razor_ball_flight:OnDestroy()
+ if IsServer and IsServer() then
+  local parent = self:GetParent()
+  if parent and not parent:IsNull() and parent.RemoveNoDraw then
+   parent:RemoveNoDraw()
+  end
+ end
 end
 
 -- Razor non-occupied generators blocked during Ball Lightning recovery phase (Dec 28 §3.7).

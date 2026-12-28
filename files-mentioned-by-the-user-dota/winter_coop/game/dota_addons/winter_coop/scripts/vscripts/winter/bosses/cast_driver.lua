@@ -102,7 +102,7 @@ function D.report(m,now)
   end
  end
 end
-function D.think(m,st,key,fn,delay)
+function D.think(m,st,key,fn,delay,onError)
  if not st or not st.boss or st.boss:IsNull() or not st.boss.SetContextThink then return end
  local b=m and m.bosses and m.bosses.getBoss and st.boss.wc and m.bosses:getBoss(st.boss.wc) or nil
  local first=true
@@ -115,6 +115,10 @@ function D.think(m,st,key,fn,delay)
    else d.errors=d.errors+1 d.lastError=tostring(res) log(b,"callback_error="..d.lastError) end
   end
   if ok then return res end
+  if type(onError)=="function" then
+   pcall(onError,res)
+  end
+  return nil
  end,delay)
 end
 function D.damage(spec)

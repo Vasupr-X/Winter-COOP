@@ -1006,83 +1006,92 @@ function Jakiro.castCircularDiveRing(mgr, st, ringKind, opts)
  local stepDist = (2 * math.pi * ringRadius) / segCount
 
  Driver.think(mgr, st, DoUniqueString("jakiro_ring_dive"), function()
-  if not active or not isAlive(st.boss) then
-   finishDive("boss_died", false)
-   return nil
-  end
-  local now = GameRules:GetGameTime()
-  if not ringFormed then
-   local frac = math.max(0, math.min(1, (now - startedAt) / diveDur))
-   local ang = startAng + frac * math.pi * 2
-   local cur = groundPos(Vector(ringCenter.x + math.cos(ang) * ringRadius, ringCenter.y + math.sin(ang) * ringRadius, ringCenter.z))
-   if st.boss.SetAbsOrigin then st.boss:SetAbsOrigin(cur) end
-   local tangent = Vector(-math.sin(ang), math.cos(ang), 0)
-   if st.boss.FaceTowards then st.boss:FaceTowards(cur + tangent * 200) end
-   local targetSegs = math.min(segCount, math.floor(frac * segCount))
-   while segsPlaced < targetSegs do
-    segsPlaced = segsPlaced + 1
-    local sAng = startAng + (segsPlaced - 1) * (math.pi * 2 / segCount)
-    local sPos = groundPos(Vector(ringCenter.x + math.cos(sAng) * ringRadius, ringCenter.y + math.sin(sAng) * ringRadius, ringCenter.z))
-    local sDir = Vector(-math.sin(sAng), math.cos(sAng), 0)
-    addTrailSegment(mgr, st, {
-     hazardPrefix = "jakiro_ring_" .. kind,
-     hazardKind = (kind == "fire") and "jakiro_macropyre" or "jakiro_ice_path",
-     trailKind = kind,
-     castId = castId,
-     seg = segsPlaced,
-     pos = sPos,
-     dir = sDir,
-     stepDist = stepDist,
-     radius = Jakiro.CFG.ringTrailRadius,
-     duration = ringDur,
-     severity = 3,
-     fx = (kind == "fire") and Jakiro.ASSETS.macroFx or Jakiro.ASSETS.iceFx,
-     dps = (kind == "fire") and Jakiro.CFG.macropyreDps or nil,
-     stun = (kind == "ice") and Jakiro.CFG.icePathStun or nil,
-     damage = (kind == "ice") and Jakiro.CFG.icePathDamage or nil,
-     frozenSet = sharedFrozen,
-    })
+  local ok, res = pcall(function()
+   if not active or not isAlive(st.boss) then
+    finishDive("boss_died", false)
+    return nil
    end
-   if frac >= 1 then
-    ringFormed = true
-    moveStartedAt = now
-    endEdgePos = cur
-    st.ringActiveKind = kind
-    st.ringExpiresAt = now + ringDur
-    st.nextRingAllowedAt = st.ringExpiresAt + Jakiro.CFG.ringGapAfterExpire
-    if mgr and mgr.events then
-     mgr.events:emit("jakiro_ring_formed", {
-      kind = kind,
-      center = ringCenter,
-      radius = ringRadius,
-      segments = segsPlaced,
-      expiresAt = st.ringExpiresAt,
-      nextAllowedAt = st.nextRingAllowedAt,
+   local now = GameRules:GetGameTime()
+   if not ringFormed then
+    local frac = math.max(0, math.min(1, (now - startedAt) / diveDur))
+    local ang = startAng + frac * math.pi * 2
+    local cur = groundPos(Vector(ringCenter.x + math.cos(ang) * ringRadius, ringCenter.y + math.sin(ang) * ringRadius, ringCenter.z))
+    if st.boss.SetAbsOrigin then st.boss:SetAbsOrigin(cur) end
+    local tangent = Vector(-math.sin(ang), math.cos(ang), 0)
+    if st.boss.FaceTowards then st.boss:FaceTowards(cur + tangent * 200) end
+    local targetSegs = math.min(segCount, math.floor(frac * segCount))
+    while segsPlaced < targetSegs do
+     segsPlaced = segsPlaced + 1
+     local sAng = startAng + (segsPlaced - 1) * (math.pi * 2 / segCount)
+     local sPos = groundPos(Vector(ringCenter.x + math.cos(sAng) * ringRadius, ringCenter.y + math.sin(sAng) * ringRadius, ringCenter.z))
+     local sDir = Vector(-math.sin(sAng), math.cos(sAng), 0)
+     addTrailSegment(mgr, st, {
+      hazardPrefix = "jakiro_ring_" .. kind,
+      hazardKind = (kind == "fire") and "jakiro_macropyre" or "jakiro_ice_path",
+      trailKind = kind,
+      castId = castId,
+      seg = segsPlaced,
+      pos = sPos,
+      dir = sDir,
+      stepDist = stepDist,
+      radius = Jakiro.CFG.ringTrailRadius,
+      duration = ringDur,
+      severity = 3,
+      fx = (kind == "fire") and Jakiro.ASSETS.macroFx or Jakiro.ASSETS.iceFx,
+      dps = (kind == "fire") and Jakiro.CFG.macropyreDps or nil,
+      stun = (kind == "ice") and Jakiro.CFG.icePathStun or nil,
+      damage = (kind == "ice") and Jakiro.CFG.icePathDamage or nil,
+      frozenSet = sharedFrozen,
      })
     end
+    if frac >= 1 then
+     ringFormed = true
+     moveStartedAt = now
+     endEdgePos = cur
+     st.ringActiveKind = kind
+     st.ringExpiresAt = now + ringDur
+     st.nextRingAllowedAt = st.ringExpiresAt + Jakiro.CFG.ringGapAfterExpire
+     if mgr and mgr.events then
+      mgr.events:emit("jakiro_ring_formed", {
+       kind = kind,
+       center = ringCenter,
+       radius = ringRadius,
+       segments = segsPlaced,
+       expiresAt = st.ringExpiresAt,
+       nextAllowedAt = st.nextRingAllowedAt,
+      })
+     end
+    end
+    return stepDt
+   end
+
+   local mFrac = math.max(0, math.min(1, (now - moveStartedAt) / moveTime))
+   local mPos = endEdgePos + (ringCenter - endEdgePos) * mFrac
+   if st.boss.SetAbsOrigin then st.boss:SetAbsOrigin(mPos) end
+   if mFrac >= 1 then
+    if st.boss.SetAbsOrigin then st.boss:SetAbsOrigin(ringCenter) end
+    finishDive("ring_complete", true)
+    st.sweepDir = -(st.sweepDir or -1)
+    local targetPt = ringCenter + Vector(math.cos(startAng), math.sin(startAng), 0) * Jakiro.CFG.dualBreathRange
+    Jakiro.castSweepingDualBreath(mgr, st, targetPt, {
+     windup = Jakiro.CFG.ringSweepWindup,
+     duration = Jakiro.CFG.ringSweepDuration,
+     arcRad = math.pi * 2,
+     sweepDir = st.sweepDir,
+     fromCenter = true,
+    })
+    return nil
    end
    return stepDt
+  end)
+  if not ok then
+   finishDive("dive_error", false)
+   error(res, 0)
   end
-
-  local mFrac = math.max(0, math.min(1, (now - moveStartedAt) / moveTime))
-  local mPos = endEdgePos + (ringCenter - endEdgePos) * mFrac
-  if st.boss.SetAbsOrigin then st.boss:SetAbsOrigin(mPos) end
-  if mFrac >= 1 then
-   if st.boss.SetAbsOrigin then st.boss:SetAbsOrigin(ringCenter) end
-   finishDive("ring_complete", true)
-   st.sweepDir = -(st.sweepDir or -1)
-   local targetPt = ringCenter + Vector(math.cos(startAng), math.sin(startAng), 0) * Jakiro.CFG.dualBreathRange
-   Jakiro.castSweepingDualBreath(mgr, st, targetPt, {
-    windup = Jakiro.CFG.ringSweepWindup,
-    duration = Jakiro.CFG.ringSweepDuration,
-    arcRad = math.pi * 2,
-    sweepDir = st.sweepDir,
-    fromCenter = true,
-   })
-   return nil
-  end
-  return stepDt
- end, stepDt)
+  return res
+ end, stepDt, function()
+  finishDive("dive_error", false)
+ end)
 
  Trace.log("boss", 2, "JAKIRO_CIRCULAR_DIVE_RING", "kind=" .. kind, "r=" .. math.floor(ringRadius))
  return true

@@ -787,51 +787,60 @@ function AA.castBigIceBlast(mgr, st, targetPosOverride)
  mgr:trackTimer(function() finishFlight("aa_big_blast_aborted", false) end)
 
  Driver.think(mgr, st, DoUniqueString("aa_big_blast_flight"), function()
-  if finished then return nil end
-  if not isAlive(boss) then
-   finishFlight("aa_boss_died", false)
-   return nil
-  end
-  local elapsed = GameRules:GetGameTime() - startedAt
-  if elapsed < flightTime then
-   local frac = math.max(0, math.min(1, elapsed / flightTime))
-   local cur = startPos + (destPos - startPos) * frac
-   if boss.SetAbsOrigin then boss:SetAbsOrigin(cur) end
-   if initFx and ParticleManager then
-    ParticleManager:SetParticleControl(initFx, 0, cur)
-    ParticleManager:SetParticleControl(initFx, 3, cur)
+  local ok, res = pcall(function()
+   if finished then return nil end
+   if not isAlive(boss) then
+    finishFlight("aa_boss_died", false)
+    return nil
    end
-   if finalFx and ParticleManager then
-    ParticleManager:SetParticleControl(finalFx, 0, cur)
-    ParticleManager:SetParticleControl(finalFx, 3, cur)
+   local elapsed = GameRules:GetGameTime() - startedAt
+   if elapsed < flightTime then
+    local frac = math.max(0, math.min(1, elapsed / flightTime))
+    local cur = startPos + (destPos - startPos) * frac
+    if boss.SetAbsOrigin then boss:SetAbsOrigin(cur) end
+    if initFx and ParticleManager then
+     ParticleManager:SetParticleControl(initFx, 0, cur)
+     ParticleManager:SetParticleControl(initFx, 3, cur)
+    end
+    if finalFx and ParticleManager then
+     ParticleManager:SetParticleControl(finalFx, 0, cur)
+     ParticleManager:SetParticleControl(finalFx, 3, cur)
+    end
+    return AA.CFG.miniBlastTick
    end
-   return AA.CFG.miniBlastTick
-  end
 
-  finishFlight("aa_big_blast_impact", true)
-  popImpactFx(AA.ASSETS.blastFx, destPos)
-  if EmitSoundOnLocationWithCaster then
-   EmitSoundOnLocationWithCaster(destPos, AA.ASSETS.soundBlast, boss)
-  elseif boss.EmitSound then
-   boss:EmitSound(AA.ASSETS.soundBlast)
-  end
-  for _, h in pairs(mgr.team or {}) do
-   if isAlive(h) and (h:GetAbsOrigin() - destPos):Length2D() <= radius then
-    Driver.damage({ victim = h, attacker = boss, damage = damage, damage_type = DAMAGE_TYPE_MAGICAL })
-    if isAlive(h) then
-     if h.AddNewModifier then
-      local nh = h:AddNewModifier(boss, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
-      if nh and nh.SetDuration then nh:SetDuration(AA.CFG.noHealDuration, true) end
+   finishFlight("aa_big_blast_impact", true)
+   popImpactFx(AA.ASSETS.blastFx, destPos)
+   if EmitSoundOnLocationWithCaster then
+    EmitSoundOnLocationWithCaster(destPos, AA.ASSETS.soundBlast, boss)
+   elseif boss.EmitSound then
+    boss:EmitSound(AA.ASSETS.soundBlast)
+   end
+   for _, h in pairs(mgr.team or {}) do
+    if isAlive(h) and (h:GetAbsOrigin() - destPos):Length2D() <= radius then
+     Driver.damage({ victim = h, attacker = boss, damage = damage, damage_type = DAMAGE_TYPE_MAGICAL })
+     if isAlive(h) then
+      if h.AddNewModifier then
+       local nh = h:AddNewModifier(boss, nil, "modifier_wc_aa_no_heal", { duration = AA.CFG.noHealDuration })
+       if nh and nh.SetDuration then nh:SetDuration(AA.CFG.noHealDuration, true) end
+      end
+      AA.addBoneChill(boss, h, AA.CFG.boneChillStacksPerHit)
      end
-     AA.addBoneChill(boss, h, AA.CFG.boneChillStacksPerHit)
     end
    end
+   if mgr and mgr.events then
+    mgr.events:emit("aa_big_ice_blast_landed", { pos = destPos, radius = radius })
+   end
+   return nil
+  end)
+  if not ok then
+   finishFlight("aa_big_blast_error", false)
+   error(res, 0)
   end
-  if mgr and mgr.events then
-   mgr.events:emit("aa_big_ice_blast_landed", { pos = destPos, radius = radius })
-  end
-  return nil
- end, AA.CFG.miniBlastTick)
+  return res
+ end, AA.CFG.miniBlastTick, function()
+  finishFlight("aa_big_blast_error", false)
+ end)
  Trace.log("boss", 2, "AA_BIG_ICE_BLAST", "dur=" .. tostring(flightTime), "r=" .. tostring(radius))
  return true
 end
@@ -882,7 +891,7 @@ function AA.init()
    mgr:trackEntity(boss, "boss_aa")
    if mgr.arena and mgr.arena.foes then mgr.arena.foes[#mgr.arena.foes + 1] = boss end
    local now = GameRules:GetGameTime()
-   encState.aaState = {
+   local st = {
     boss = boss,
     snowmen = {},
     blastHazardIds = {},
@@ -894,6 +903,7 @@ function AA.init()
     nextActionAt = now + 2.5,
     nextVortexTick = now + 0.5,
    }
+   encState.aaState = st
    Driver.register(mgr, {
     id = "ancient_apparition",
     kind = "ancient_apparition",
@@ -906,7 +916,8 @@ function AA.init()
     patterns = {
      { id = "snowman_vortex", cooldown = AA.PHASE_CFG.phase_1.vortexCooldown, priority = 1.8 },
      { id = "mini_ice_blast", cooldown = AA.PHASE_CFG.phase_1.blastCooldown, priority = 1.7, major = true, prefersRanged = true },
-     { id = "big_ice_blast", cooldown = AA.CFG.bigBlastCooldown, initialDelay = AA.CFG.bigBlastInitialDelay, priority = 1.6, major = true },
+     { id = "big_ice_blast", cooldown = AA.CFG.bigBlastCooldown, initialDelay = AA.CFG.bigBlastInitialDelay, priority = 1.6, major = true,
+       onInterrupt = function() if st.cancelBigBlast then st.cancelBigBlast("interrupted") end end },
     },
    })
   end,

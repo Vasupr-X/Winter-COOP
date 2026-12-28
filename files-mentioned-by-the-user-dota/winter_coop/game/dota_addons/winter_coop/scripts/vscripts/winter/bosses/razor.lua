@@ -672,8 +672,10 @@ function Razor.startRecoveryPhase(mgr, st, opts)
  st.recoveryNoDraw = false
  st.nextRecoveryAt = GameRules:GetGameTime() + Razor.CFG.recoveryCooldown
  boss.wcBusy = true
+ local maxFlightDur = math.max(1.0, (orbitRadius() * 2 + 600) / math.max(1, speed))
+ local safetyDur = flightsTotal * (stayDur + maxFlightDur) + 2.0
  if boss.AddNewModifier then
-  boss:AddNewModifier(boss, nil, "modifier_wc_razor_ball_flight", {})
+  boss:AddNewModifier(boss, nil, "modifier_wc_razor_ball_flight", { duration = safetyDur })
  end
  if boss.AddNoDraw then
   boss:AddNoDraw()
@@ -725,6 +727,16 @@ function Razor.startRecoveryPhase(mgr, st, opts)
   local d = (destPos - startPos):Length2D()
   flightDur = math.max(0.08, d / speed)
   phaseStart = GameRules:GetGameTime()
+  if boss.AddNewModifier then
+   local remainingFlights = math.max(1, flightsTotal - st.recoveryFlightIndex + 1)
+   local refreshDur = remainingFlights * (stayDur + math.max(flightDur, maxFlightDur)) + 2.0
+   local fMod = boss.FindModifierByName and boss:FindModifierByName("modifier_wc_razor_ball_flight") or nil
+   if fMod and not fMod:IsNull() and fMod.SetDuration then
+    fMod:SetDuration(refreshDur, true)
+   else
+    boss:AddNewModifier(boss, nil, "modifier_wc_razor_ball_flight", { duration = refreshDur })
+   end
+  end
   if st.recoveryFlightFx and mgr and mgr.releaseParticle then
    mgr:releaseParticle(st.recoveryFlightFx)
    st.recoveryFlightFx = nil
@@ -744,75 +756,84 @@ function Razor.startRecoveryPhase(mgr, st, opts)
  if not beginNextFlight(nil) then return false end
 
  Driver.think(mgr, st, DoUniqueString("razor_recovery"), function()
-  if not active then return nil end
-  if not isAlive(boss) then
-   cancelAll("boss_died", nil, false)
-   return nil
-  end
-  if not occupied or not isAlive(occupied) then
-   local ePos = (st.genPos and occupied and st.genPos[occupied]) or boss:GetAbsOrigin()
-   cancelAll("occupied_gen_destroyed", ePos, true)
-   return nil
-  end
-  local now = GameRules:GetGameTime()
-  if st.recoveryPhase == "flying" then
-   local frac = math.max(0, math.min(1, (now - phaseStart) / flightDur))
-   local cur = startPos + (destPos - startPos) * frac
-   if boss.SetAbsOrigin then boss:SetAbsOrigin(cur) end
-   if st.recoveryFlightFx and ParticleManager then
-    ParticleManager:SetParticleControl(st.recoveryFlightFx, 0, cur + Vector(0, 0, 96))
-    ParticleManager:SetParticleControl(st.recoveryFlightFx, 1, destPos + Vector(0, 0, 96))
-   end
-   if frac >= 1 then
-    st.recoveryPhase = "hosted"
-    phaseStart = now
-    nextNodeAtkAt = now + atkInterval * 0.5
-    if boss.SetAbsOrigin then boss:SetAbsOrigin(destPos) end
-    if st.recoveryFlightFx and mgr and mgr.releaseParticle then
-     mgr:releaseParticle(st.recoveryFlightFx)
-     st.recoveryFlightFx = nil
-    end
-   end
-   return stepDt
-  end
-
-  -- Hosted inside occupied node: fires faster Razor attacks while keeping its own abilities.
-  if now >= nextNodeAtkAt then
-   nextNodeAtkAt = now + atkInterval
-   local nearest, bestD = nil, math.huge
-   for _, h in ipairs(collectTargets(mgr)) do
-    local d = (h:GetAbsOrigin() - destPos):Length2D()
-    if d < bestD then bestD = d; nearest = h end
-   end
-   if nearest then
-    Razor.fireRazorBasicAttack(mgr, st, nearest, destPos, { skipPrimaryDamage = false })
-   end
-  end
-
-  if now - phaseStart >= stayDur then
-   -- Completed stay: heal stepped % max HP (strictly additive, NOT reset-to-25%!).
-   local pctList = Razor.CFG.recoveryHealPcts or { 6, 8, 10 }
-   local pct = pctList[st.recoveryFlightIndex] or pctList[#pctList]
-   local mx = boss:GetMaxHealth() or 1
-   local healAmt = math.floor(mx * pct / 100)
-   if isAlive(boss) and healAmt > 0 then
-    boss:SetHealth(math.min(mx, boss:GetHealth() + healAmt))
-   end
-   if mgr and mgr.events then
-    mgr.events:emit("razor_recovery_step_healed", {
-     flightIndex = st.recoveryFlightIndex,
-     pct = pct,
-     healAmount = healAmt,
-    })
-   end
-   if st.recoveryFlightIndex >= flightsTotal or Razor.countLiveGenerators(st) == 0 then
-    cancelAll("recovery_completed", destPos, false)
+  local ok, res = pcall(function()
+   if not active then return nil end
+   if not isAlive(boss) then
+    cancelAll("boss_died", nil, false)
     return nil
    end
-   if not beginNextFlight(occupied) then return nil end
+   if not occupied or not isAlive(occupied) then
+    local ePos = (st.genPos and occupied and st.genPos[occupied]) or boss:GetAbsOrigin()
+    cancelAll("occupied_gen_destroyed", ePos, true)
+    return nil
+   end
+   local now = GameRules:GetGameTime()
+   if st.recoveryPhase == "flying" then
+    local frac = math.max(0, math.min(1, (now - phaseStart) / flightDur))
+    local cur = startPos + (destPos - startPos) * frac
+    if boss.SetAbsOrigin then boss:SetAbsOrigin(cur) end
+    if st.recoveryFlightFx and ParticleManager then
+     ParticleManager:SetParticleControl(st.recoveryFlightFx, 0, cur + Vector(0, 0, 96))
+     ParticleManager:SetParticleControl(st.recoveryFlightFx, 1, destPos + Vector(0, 0, 96))
+    end
+    if frac >= 1 then
+     st.recoveryPhase = "hosted"
+     phaseStart = now
+     nextNodeAtkAt = now + atkInterval * 0.5
+     if boss.SetAbsOrigin then boss:SetAbsOrigin(destPos) end
+     if st.recoveryFlightFx and mgr and mgr.releaseParticle then
+      mgr:releaseParticle(st.recoveryFlightFx)
+      st.recoveryFlightFx = nil
+     end
+    end
+    return stepDt
+   end
+
+   -- Hosted inside occupied node: fires faster Razor attacks while keeping its own abilities.
+   if now >= nextNodeAtkAt then
+    nextNodeAtkAt = now + atkInterval
+    local nearest, bestD = nil, math.huge
+    for _, h in ipairs(collectTargets(mgr)) do
+     local d = (h:GetAbsOrigin() - destPos):Length2D()
+     if d < bestD then bestD = d; nearest = h end
+    end
+    if nearest then
+     Razor.fireRazorBasicAttack(mgr, st, nearest, destPos, { skipPrimaryDamage = false })
+    end
+   end
+
+   if now - phaseStart >= stayDur then
+    -- Completed stay: heal stepped % max HP (strictly additive, NOT reset-to-25%!).
+    local pctList = Razor.CFG.recoveryHealPcts or { 6, 8, 10 }
+    local pct = pctList[st.recoveryFlightIndex] or pctList[#pctList]
+    local mx = boss:GetMaxHealth() or 1
+    local healAmt = math.floor(mx * pct / 100)
+    if isAlive(boss) and healAmt > 0 then
+     boss:SetHealth(math.min(mx, boss:GetHealth() + healAmt))
+    end
+    if mgr and mgr.events then
+     mgr.events:emit("razor_recovery_step_healed", {
+      flightIndex = st.recoveryFlightIndex,
+      pct = pct,
+      healAmount = healAmt,
+     })
+    end
+    if st.recoveryFlightIndex >= flightsTotal or Razor.countLiveGenerators(st) == 0 then
+     cancelAll("recovery_completed", destPos, false)
+     return nil
+    end
+    if not beginNextFlight(occupied) then return nil end
+   end
+   return stepDt
+  end)
+  if not ok then
+   cancelAll("recovery_error", (boss and not boss:IsNull() and boss.GetAbsOrigin) and boss:GetAbsOrigin() or nil, false)
+   error(res, 0)
   end
-  return stepDt
- end, stepDt)
+  return res
+ end, stepDt, function()
+  cancelAll("recovery_error", (boss and not boss:IsNull() and boss.GetAbsOrigin) and boss:GetAbsOrigin() or nil, false)
+ end)
 
  Trace.log("boss", 2, "RAZOR_RECOVERY_START", "flights=" .. flightsTotal)
  return true
