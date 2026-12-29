@@ -22,9 +22,9 @@ if (-not $RepoRoot) {
     $RepoRoot = (Resolve-Path $RepoRoot).Path
 }
 
-$AddonRoot = Join-Path $RepoRoot "files-mentioned-by-the-user-dota\winter_coop\game\dota_addons\winter_coop"
-$NpcDir    = Join-Path $AddonRoot "scripts\npc"
-$Vscripts  = Join-Path $AddonRoot "scripts\vscripts"
+$AddonRoot = [System.IO.Path]::Combine($RepoRoot, "files-mentioned-by-the-user-dota", "winter_coop", "game", "dota_addons", "winter_coop")
+$NpcDir    = [System.IO.Path]::Combine($AddonRoot, "scripts", "npc")
+$Vscripts  = [System.IO.Path]::Combine($AddonRoot, "scripts", "vscripts")
 
 if (-not (Test-Path $Vscripts)) {
     Write-Error "Vscripts directory not found at: $Vscripts"
@@ -140,8 +140,10 @@ function Resolve-LuaRuntime([string]$Explicit) {
         $cmd = Get-Command $name -ErrorAction SilentlyContinue
         if ($cmd) { return $cmd.Source }
     }
-    $localCli = Join-Path $env:USERPROFILE "tools\luajit\bin\luajit-cli.exe"
-    if (Test-Path $localCli) { return $localCli }
+    if ($env:USERPROFILE) {
+        $localCli = Join-Path $env:USERPROFILE "tools\luajit\bin\luajit-cli.exe"
+        if (Test-Path $localCli) { return $localCli }
+    }
     return $null
 }
 
@@ -704,8 +706,8 @@ if ($bootFails -eq 0) {
 # ---------------------------------------------------------------------------
 # L1.9 Recorded Author Ruling Guardrail — Elder Titan (R7_AUDIT_RECONCILIATION.md) — FAIL-CLOSED
 # ---------------------------------------------------------------------------
-$etPath = Join-Path $Vscripts "winter\bosses\elder_titan.lua"
-$splitterPath = Join-Path $Vscripts "winter\bosses\titan_splitter.lua"
+$etPath = [System.IO.Path]::Combine($Vscripts, "winter", "bosses", "elder_titan.lua")
+$splitterPath = [System.IO.Path]::Combine($Vscripts, "winter", "bosses", "titan_splitter.lua")
 $etRulingFails = 0
 $forbiddenFloorPattern = '\b(collapseTile|setUnavailableZone)\b|\b[Ff]loor\.drop\b'
 
@@ -766,12 +768,12 @@ if ($parsedKv.ContainsKey("npc_heroes_custom.txt") -and $parsedKv["npc_heroes_cu
 }
 
 $wearableCacheInfo = $null
-$vpkCacheDir = Join-Path $RepoRoot "local_vpk_cache\auto-7052-v2"
+$vpkCacheDir = [System.IO.Path]::Combine($RepoRoot, "local_vpk_cache", "auto-7052-v2")
 if (-not (Test-Path $vpkCacheDir)) {
     $parentDir = Split-Path -Parent $RepoRoot
     if ($parentDir -and (Split-Path -Leaf $parentDir) -eq ".worktrees") {
         $mainRepo = Split-Path -Parent $parentDir
-        $candidate = Join-Path $mainRepo "local_vpk_cache\auto-7052-v2"
+        $candidate = [System.IO.Path]::Combine($mainRepo, "local_vpk_cache", "auto-7052-v2")
         if (Test-Path $candidate) { $vpkCacheDir = $candidate }
     }
 }

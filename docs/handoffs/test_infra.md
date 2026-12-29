@@ -40,8 +40,11 @@
   - `tools/dota_bridge/test_bridge.ps1`: **147 PASS / 0 FAIL** (включая бинарный mock VConsole2 `AINF 00 D4 / CMND`, `504 missing_vscript_ack`, `vconsole_pilot` и `strict_capture`, `/capture/burst` + `1280×966` contact sheet, in-process тесты `KillSwitch` `M2-1..M2-7` включая `ArmForTargetFocus` + Alt-Tab/click-to-focus + `WM_LBUTTONUP` + `Ctrl+Alt+F12`).
   - `tools/run_validators.ps1`: **`L1_STATIC=PASS (12/0/1)`**, **`L2_MOCK_LUA=PASS (99/0/1)`** (0 правок игрового кода).
   - Независимое Red-Team Security & Code Review: **`APPROVE_WITH_MINOR`**.
-- **Следующие шаги после открытия следующей сессии Codex:**
-  1. Прогнать реальный повторный `pilot_drow_g2` + `/capture/burst` contact sheet через loopback SSH-туннель, проверить визуально стену `Ice Shards` (WGC) и 3-фазное прохождение мобильного волка.
-  2. При обнаружении реальных игровых дефектов Drow G2 — исправить игровой код, прогнать `L1/L2`, переустановить и перепроверить непосредственно в Dota 2.
+- **Актуальная ветка Пилота 5:** `fix/piano-drow-baseline-977079b` @ `cc4af3c64ee1ab7d2267d847c6924d763007c2d5` (опубликована на `origin`, `L1/L2 PASS 99/0/1`: изоляция партнёров в `autotest_bridge.lua` + 23-сегментная П-стена `ice_spike_lrg.vmdl` + 2-pass `GridNav`).
+- **Перенос на Linux VPS (3.8 GiB RAM, 0 GPU):**
+  - `WcDotaBridge.exe` остаётся строго на Windows ПК владельца; на VPS запускается только клиент (`pwsh tools/dota_bridge/remote_client.ps1 -BaseUrl "http://127.0.0.1:17891" ...` или `curl`) через обратный SSH-туннель `127.0.0.1:17891` (требуется `Match User agy` с `PermitListen 127.0.0.1:17891` на VPS).
+  - `tools/run_validators.ps1` и `tools/validate_kv_and_static.ps1` обновлены для Linux `pwsh` (`[System.IO.Path]::GetTempPath()`, защита `$env:USERPROFILE`).
+- **Следующие шаги на VPS:**
+  1. Проверить подключение к `http://127.0.0.1:17891/health` после открытия обратного туннеля Codex и прогнать `pilot5` (`pilot_drow_g2`) + `/capture/burst` contact sheet.
+  2. Закрыть Пилот 1 после визуального подтверждения сплошной 23-сегментной П-стены (если в центре всё ещё виден край `shardBase`, согласовать правку `check_pkg5_drow_lich.lua`).
   3. Проверить 5 архетипов (`drow_full`, `et_spirits`, `ogre_duo`, `mass_encounter`, `complex_input`), затем раздельно Package 8c и Package 9.
-  4. Подготовить кроссплатформенный клиент для переезда на CPU-сервер (`pwsh` 7 / curl).

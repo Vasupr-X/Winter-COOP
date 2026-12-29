@@ -1,7 +1,7 @@
 # Winter Coop — Сводный документ состояния проекта (`PROJECT_STATE.md`)
 
-**Последнее обновление:** 2026-12-29 00:46 MSK  
-**Точка входа:** Этот документ — главный сводный снимок состояния всего проекта (регламент: [docs/QUALITY_PROCESS.md](QUALITY_PROCESS.md) §11). Индивидуальные резюме агентов хранятся в `docs/handoffs/`.
+**Последнее обновление:** 2026-12-29 19:45 MSK (подготовка к переносу команды с `piano` на VPS)  
+**Точка входа:** Этот документ — главный сводный снимок состояния всего проекта (регламент: [docs/QUALITY_PROCESS.md](QUALITY_PROCESS.md) §11). Чек-лист переезда: [docs/VPS_MIGRATION_CHECKLIST.md](VPS_MIGRATION_CHECKLIST.md). Индивидуальные резюме агентов хранятся в `docs/handoffs/`.
 
 ---
 
@@ -24,12 +24,13 @@
 
 | Ветка | Актуальный SHA | Назначение и статус |
 |---|---|---|
-| **`feat/autonomous-dota-testing`** | Проверенный код `e6e01b6dfb64c38498af77b45b8949d0de780e2f` | **ПРИОРИТЕТ №1 (ГОТОВ К ПОВТОРНОМУ ЖИВОМУ ПИЛОТУ 1).** Нативный C# мост `WcDotaBridge`, адаптация `bb816b5` (`SetWinEventHook`, `ArmForTargetFocus`, без `SetForegroundWindow`), `--pilot-policy vconsole_pilot`, бинарный VConsole2 `AINF 00 D4 / CMND` + маркерный ACK, `GET /capture/burst` + contact sheet, исправленный 3-фазный `drow_g2` (мобильный волк, выход из `lobby`, `SetCameraTarget`, 0 правок геймплея). `test_bridge.ps1` **147/147 PASS**, `L1=PASS (12/0/1)`, `L2=PASS (99/0/1)`, Red-Team `APPROVE_WITH_MINOR` |
-| `local/bridge-focus-20446ae` | `bb816b527f33aac0e347d6bc1126e4e7e61bf3e5` | Ветка локального Codex с жёсткими правками фокуса и паузы (переносятся и адаптируются в `feat/autonomous-dota-testing`) |
-| **`dev/r7-pkg9-dec28`** | `d58e54fd551673092050b484c015ebe914bcceda` (reviewed `40f4d4b`) | Накопительный Package 9 (дизайн-дельта 28.12: 7 боссов + ET 2.4с/спред/Cleave, Drow G1–G4 + хуки героев, 9 стычек + чисто-Lua `density_cfg.lua`). **Ждёт живой проверки через мост после Пилота 1** |
+| **`fix/piano-drow-baseline-977079b`** | `cc4af3c64ee1ab7d2267d847c6924d763007c2d5` | **АКТИВНАЯ ВЕТКА ПИЛОТА 5 (опубликована на `origin`!).** Поверх `977079b`: изоляция партнёров (`pilot2`/`pilot3`) + фикс сплошной 23-сегментной П-стены Drow G2 (`ice_spike_lrg.vmdl`, `iceWallZ=-140±8`, 2-pass `GridNav`, `L1/L2 PASS` `99/0/1`). Ждёт деплоя Codex и живого прогона `pilot5` с VPS |
+| **`feat/autonomous-dota-testing`** | Обновляется (проверенный код `e6e01b6` + фикс Linux `pwsh` валидаторов + VPS handoff) | Базовая ветка автономного моста (`WcDotaBridge`, VConsole2 `AINF 00 D4 / CMND`, `vconsole_pilot`, `ArmForTargetFocus`, `/capture/burst`, `wc-test-infra`, §10–§11 регламента). `test_bridge.ps1` **147/147 PASS**, `L1/L2=PASS`, Red-Team `APPROVE_WITH_MINOR` |
+| `local/bridge-focus-20446ae` | `bb816b527f33aac0e347d6bc1126e4e7e61bf3e5` | Историческая ветка локального Codex (правки перенесены и прошли ревью в `e6e01b6`) |
+| **`dev/r7-pkg9-dec28`** | `d58e54fd551673092050b484c015ebe914bcceda` (reviewed `40f4d4b`) | Накопительный Package 9 (дизайн-дельта 28.12: 7 боссов + ET 2.4с/спред/Cleave, Drow G1–G4 + хуки героев, 9 стычек + чисто-Lua `density_cfg.lua`). **Ждёт живой проверки через мост после Пилота 5** |
 | **`dev/r7-pkg8-l3fixes`** | `29bd6548809e66d6029b63fdc79cd37a4d785fb4` (reviewed `0f86449`) | Package 8c (`inner_3840`, 3 торговца + 7 NPC, Lich 15%/25% current, wearables). **Заморожен нетронутым для отдельной проверки 8c** |
 | `dev/r7-trunk` | `05a049a496121e74591aab890a3c8f8877753c14` | Базовая установленная сборка Package 7 |
-| `experiment/wc-simulation` | `c349f5f` (`.worktrees/wc-simulation`) | Отдельное направление Simulation Lab (**не трогать!**; передан [docs/SIMULATION_LAB_SYNC_PKG9.md](SIMULATION_LAB_SYNC_PKG9.md)) |
+| `experiment/wc-simulation` | `333c30b70752a817b8848a0b47f4208403cb674d` (Phase 2 Final, опубликован на `origin`) | Отдельное направление Simulation Lab (**не сливать целиком!**). После Пилота 5 — выборочно проверить `simulation/patches/pkg9_boss_cc_and_chen_tame_fix.patch` и `MAIN_TEAM_HANDOFF_PKG9_FIXES.md` в отдельном срезе с ревью |
 | `main` | `f38d2b796445f9e38dc33f10aef3b407de8aa69d` | Защищена (без изменений до одобрения владельца) |
 
 ---
@@ -50,21 +51,24 @@
 
 ---
 
-## 4. Очередь живого игрового тестирования Dota 2
+## 4. Очередь живого игрового тестирования Dota 2 (после переезда на VPS)
 
-1. **Пилот 1 (ПОВТОРНЫЙ, БЛОКИРУЮЩИЙ ПРИОРИТЕТ):** `drow_g2` (исправленный тест с мобильным волком: базовое движение → стена `Ice Shards` → реальная блокировка → очистка → восстановление проходимости + реальный визуальный анализ стены и исправление дефектов с повторной проверкой).
+1. **Пилот 5 (ЗАКРЫТИЕ ПИЛОТА 1 `drow_g2`):** Codex деплоит `fix/piano-drow-baseline-977079b` (`cc4af3c`) и открывает обратный SSH-туннель на `127.0.0.1:17891` на VPS → агент с VPS прогоняет `pilot_drow_g2` и визуально подтверждает сплошную 23-сегментную П-стену (`ice_spike_lrg.vmdl`, 0 щелей, 0 торчащего тёмного обломка, 3-фазный проход волка).
 2. **Проверка 5 архетипов механик:** `drow_full`, `et_spirits`, `ogre_duo`, `mass_encounter`, `complex_input` (с burst/contact-sheet последовательностями кадров).
-3. **Раздельная живая проверка Package 8c (`dev/r7-pkg8-l3fixes` @ `29bd654`).**
-4. **Раздельная живая проверка Package 9 (`dev/r7-pkg9-dec28` + `autotest_bridge.lua`):** все 18 героев (начиная с Drow Ranger), 7 боссов, зеркальные копии, 9 обычных стычек, плотность Актов I–III, Director + HordeAI.
+3. **Выборочный аудит и перенос находок Simulation Lab (`experiment/wc-simulation @ 333c30b`):** в отдельном срезе с ревью проверить `simulation/docs/MAIN_TEAM_HANDOFF_PKG9_FIXES.md`, `simulation/patches/pkg9_boss_cc_and_chen_tame_fix.patch` (иммунитет боссов с сохранением урона/не-CC, приручение Chen, телепортация Puck, лимит Meepo), `WCDOTABRIDGE_COMPARATIVE_PROTOCOL.md`, `MECHANICS_FIDELITY_MATRIX.md` (без слияния экспериментальной ветки и без интеграции моделей).
+4. **Раздельная живая проверка Package 8c (`dev/r7-pkg8-l3fixes` @ `29bd654`).**
+5. **Раздельная живая проверка Package 9 (`dev/r7-pkg9-dec28` + `autotest_bridge.lua`):** все 18 героев (начиная с Drow Ranger), 7 боссов, зеркальные копии, 9 обычных стычек, плотность Актов I–III, Director + HordeAI.
 
 ---
 
-## 5. Риски, зависимости и открытые решения владельца
+## 5. Перенос на VPS (3.8 GiB RAM, 0 GPU) — статус и ограничения
 
-- **Риски:**
-  - Отъезд Донялы 31.12 — перенос агентов на сервер (все резюме и конфиги держим в Git без секретов; мост совместим с любым узлом в Tailscale).
-  - Нельзя ослаблять политику безопасности моста: никакого удалённого OS-ввода без явного разрешения, никакого сырого вывода VConsole, мгновенная пауза при потере фокуса / вводе владельца / `Ctrl+Alt+F12`.
-  - В `pilot-view.jpg` визуально замечено мелкое наложение текста Chen `"Паства 0 · Дальность +0"` на нижние баффы — зафиксировано для живой проверки 18 героев.
+- **Готово на VPS:** Antigravity работает, авторизация активна, Hub доступен, восстановление контекста проверено.
+- **Текущие инфраструктурные задачи на VPS (выполняет Codex / оператор VPS, см. [docs/VPS_MIGRATION_CHECKLIST.md](VPS_MIGRATION_CHECKLIST.md)):**
+  1. **SSH Reverse Forwarding для пользователя `agy`:** разрешить `Match User agy` с `AllowTcpForwarding all`, `GatewayPorts no`, `PermitListen 127.0.0.1:17891` (сохраняет `-L` для Hub и запрещает публичные порты).
+  2. **Зависимости на VPS:** `git`, `luajit`, `pwsh` (PowerShell 7 для `run_validators.ps1` и `remote_client.ps1`; скрипты `run_validators.ps1` и `validate_kv_and_static.ps1` исправлены для Linux `[System.IO.Path]::GetTempPath()`), `nodejs`, `curl`.
+  3. **Ограничение RAM для Simulation Lab (3.8 GiB RAM, 0 GPU):** LuaJIT-симуляция, реплеи и бенчмарки работают легко (`<300 MiB RAM`), а тяжёлое обучение PyTorch CPU требует 2–4 GiB swap-файла + жёсткого ограничения потоков (`OMP_NUM_THREADS=1..2`, `MKL_NUM_THREADS=1..2`, по одному воркеру, никогда параллельно с активным Antigravity/валидаторами).
 - **Реестр индивидуальных резюме агентов (`docs/handoffs/`):**
   - [docs/handoffs/coordinator.md](handoffs/coordinator.md) — резюме управляющего агента.
   - [docs/handoffs/test_infra.md](handoffs/test_infra.md) — резюме `wc-test-infra`.
+  - [docs/VPS_MIGRATION_CHECKLIST.md](VPS_MIGRATION_CHECKLIST.md) — пошаговый чек-лист переезда и восстановления на VPS.
