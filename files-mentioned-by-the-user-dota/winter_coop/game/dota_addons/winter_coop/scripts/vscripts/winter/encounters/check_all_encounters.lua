@@ -283,7 +283,7 @@ return function()
    assert(kvVal(thiefB,"BountyGoldMin")=="0" and kvVal(thiefB,"BountyGoldMax")=="0","Thief KV bounty must be 0 to avoid double 120g")
    assert(tonumber(kvVal(unitBlock("npc_winter_mushroom"),"ModelScale"))<tonumber(kvVal(unitBlock("npc_winter_pinecone"),"ModelScale")),"Mushroom ModelScale must be smaller than Pinecone")
    assert(tonumber(kvVal(unitBlock("npc_winter_gaoler"),"ModelScale"))<tonumber(kvVal(unitBlock("npc_winter_clockwerk"),"ModelScale")),"Gaoler ModelScale must be smaller than Clockwerk")
-   assert(kvVal(unitBlock("npc_wc_gust_ice"),"Model")=="models/particle/ice_shards.vmdl","npc_wc_gust_ice must use models/particle/ice_shards.vmdl")
+   assert(kvVal(unitBlock("npc_wc_gust_ice"),"Model")=="models/props_winter/ice_spike_lrg.vmdl","npc_wc_gust_ice must use models/props_winter/ice_spike_lrg.vmdl")
   end
   assert(MechCfg.cog.distance>1050 and MechCfg.rocket.distance>1350,"Mechanical cog/rocket ranges must be increased")
  end

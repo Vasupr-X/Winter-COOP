@@ -406,6 +406,7 @@ local function run()
   local spawnedWolves = {}
   local mockBaselineStuck = false
   local mockBaselineShort = false
+  local mockBaselineAggroDrift = false
   local mockPostCleanupStuck = false
   local mockWolfPassesWall = false
   local mockHeroTeleport = false
@@ -426,6 +427,9 @@ local function run()
     _null = false,
     _speed = 310,
     _moveCap = true,
+    _idleAcquire = true,
+    _acqRange = 600,
+    _directMoveCalls = 0,
     winterFoe = true,
     wc = "wolf",
    }
@@ -439,6 +443,9 @@ local function run()
    function w:SetForwardVector(f) self._fwd = makeVec(f.x, f.y, f.z or 0) end
    function w:FaceTowards() end
    function w:Stop() self._orderGoal = nil end
+   function w:SetIdleAcquire(v) self._idleAcquire = (v == true) end
+   function w:SetAcquisitionRange(r) self._acqRange = tonumber(r) or 0 end
+   function w:GetAttackTarget() return nil end
    function w:GetHealth() return self._hp end
    function w:GetMaxHealth() return self._maxHp end
    function w:SetBaseMaxHealth(v) self._maxHp = v end
@@ -447,6 +454,7 @@ local function run()
    function w:HasMovementCapability() return self._moveCap end
    function w:GetIdealSpeed() return self._speed end
    function w:MoveToPosition(goal)
+    self._directMoveCalls = self._directMoveCalls + 1
     local isBaseline = (wallCleanedCount == 0 and next(giftMod.walls) == nil)
     local isPostCleanup = (wallCleanedCount > 0 and next(giftMod.walls) == nil)
     local hasWall = (next(giftMod.walls) ~= nil)
@@ -456,7 +464,10 @@ local function run()
     local target = makeVec(goal.x, goal.y, goal.z or 0)
     gameMode:SetContextThink(DoUniqueString("mock_wolf_move"), function()
      if not w:IsAlive() then return nil end
-     if hasWall and not mockWolfPassesWall then
+     if isBaseline and (mockBaselineAggroDrift or w._idleAcquire or w._acqRange > 0) then
+      -- Reproduce pilot2 aggro pull toward allied partner at (430, 430): startX=620 -> endX=523.9, disp=237.7
+      w._pos = makeVec(523.9, 217.4, target.z)
+     elseif hasWall and not mockWolfPassesWall then
       -- Blocked by active Ice Shards wall at x=760
       w._pos = makeVec(715, 0, target.z)
      elseif isBaseline and mockBaselineShort then
@@ -545,6 +556,8 @@ local function run()
 
   local dummyEnt = nil
   package.loaded["winter.partners"] = {
+   enabled = true,
+   units = {},
    dummy = nil,
    spawnDummy = function(A, pos)
     dummyEnt = {
@@ -896,6 +909,9 @@ local function run()
   assert(hasLine(logs, "heroStableOk=true baselineMoveOk=true castOk=true wallSeen=true wallBlockedOk=true cleanEnd=true postCleanupMoveOk=true"), "drow_g2 missing explicit proof flags; logs=" .. table.concat(logs, " | "))
   assert(Bridge.getState().activeRun == nil, "drow_g2 must clear activeRun")
   assert(#arena.foes == 0 and #spawnedWolves == 1 and spawnedWolves[1]._null, "drow_g2 must remove mobile test wolf on cleanup")
+  assert(spawnedWolves[1]._idleAcquire == false and spawnedWolves[1]._acqRange == 0, "drow_g2 must disable native auto-acquire on test wolf")
+  assert(spawnedWolves[1]._directMoveCalls >= 3, "drow_g2 must use direct MoveToPosition across all 3 movement phases")
+  assert(package.loaded["winter.partners"].enabled == true, "drow_g2 must restore partners.enabled=true on cleanup")
   assert(fakeTT.rules.enemyAiEnabled == true, "drow_g2 must restore enemyAiEnabled=true on cleanup")
   local sawCamLock, sawCamRelease = false, false
   for _, cc in ipairs(cameraCalls) do
@@ -943,6 +959,19 @@ local function run()
   advanceTo(now + 5.0)
   assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false baseline_unit_did_not_move"), "drow_g2 must fail when wolf stops at x=740 (<= 780); logs=" .. table.concat(logs, " | "))
   mockBaselineShort = false
+
+  -- 6c-iii. Negative regression 2c: Wolf drifts off-corridor toward partner (pilot2: x=620 -> 523.9, disp=237.7) -> ok=false
+  mockBaselineAggroDrift = true
+  logs = {}
+  consoleCmds = {}
+  spawnedWolves = {}
+  wallCleanedCount = 0
+  registeredCmds.wc_autotest.fn("wc_autotest", "drow_g2")
+  advanceTo(now + 5.0)
+  assert(hasLine(logs, "CASE_DONE case=drow_g2 ok=false baseline_unit_did_not_move"), "drow_g2 must fail on off-corridor aggro drift (endX=523.9, disp=237.7); logs=" .. table.concat(logs, " | "))
+  assert(#arena.foes == 0 and spawnedWolves[1] and spawnedWolves[1]._null, "aggro-drift baseline failure must remove test wolf")
+  assert(package.loaded["winter.partners"].enabled == true, "aggro-drift baseline failure must restore partners.enabled=true")
+  mockBaselineAggroDrift = false
 
   -- 6d. Negative regression 3: Wall leaks obstructions/models on cleanup -> ok=false (cleanEnd=false)
   wallShouldLeak = true

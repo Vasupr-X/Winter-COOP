@@ -1,6 +1,6 @@
 # Резюме контекста — Управляющий агент (Coordinator)
 
-**Дата актуализации:** 2026-12-29 00:35 MSK  
+**Дата актуализации:** 2026-12-29 07:45 MSK  
 **Сводный документ проекта:** [docs/PROJECT_STATE.md](../PROJECT_STATE.md)
 
 ---
@@ -26,8 +26,20 @@
   - Слиты и проверены оба трека (`e6e01b6`): адаптация `bb816b5` (`SetWinEventHook`, одноразовое окно `ArmForTargetFocus` с поддержкой Alt-Tab/click-to-focus, отказ от `SetForegroundWindow`, политика по умолчанию `--pilot-policy vconsole_pilot`), бинарный VConsole2 `AINF 00 D4 / CMND` + маркерный ACK по `console.log` (0 утечки сырого вывода, `504 missing_vscript_ack`), `GET /capture/burst` + компактный JPEG contact sheet, step-aligned `remote_client.ps1`, исправление всех 5 дефектов `drow_g2` (выход из `lobby` в `test_idle` + `H.open=true`, `stabilizeHeroAt`, `SetCameraTarget`, мобильный `npc_winter_wolf` с 3-фазной проверкой до/во время/после стены `> 780`, опрос `wallBlocks > 0`, удаление `jpeg`, 0 правок геймплея).
   - Верификация `e6e01b6`: `test_bridge.ps1` **147 PASS / 0 FAIL**, `L1_STATIC=PASS (12/0/1)`, `L2_MOCK_LUA=PASS (99/0/1)`, независимое Red-Team Security & Code Review — **`APPROVE_WITH_MINOR`** (закрыты C1, M1, M2 и миноры).
   - Ветка `feat/autonomous-dota-testing` опубликована на `origin`, записан `C:\Users\RemoteWork\WinterCoop-Inbox-bridge-bb816b5\READY.txt` (без секретов).
-- **Следующие этапы (ожидают открытия новой защищённой сессии Codex):**
-  - Самостоятельное подключение Antigravity через loopback SSH-туннель, повторный Пилот 1 (`drow_g2`) с реальным визуальным анализом Ice Shards и burst contact sheet, затем 5 архетипов и раздельная проверка Package 8c и Package 9.
+- **Следующие этапы (активный worktree `infra-977079b`, ветка `fix/piano-drow-baseline-977079b`):**
+  - **Выполнены живые пилоты `pilot2` и `pilot3`:**
+    - `pilot2` (`20261229_040047_2c41`): выявил дефект харнеса (`npc_winter_wolf` сагрился на союзных партнёров в `(430, ±430)` → `endX=523.9`); `wc-test-infra` исправил изоляцию в `infra-977079b`, Codex задеплоил на `d92e380` (`L1/L2 PASS`).
+    - `pilot3` (`20261229_041850_1c4f`, `vconsole_pilot`, `focus_lost=false`, `lua_err=0`, `fileopen_err=0`, 6 чистых WGC-кадров `non_black=0.9908..0.9917`): **харнес валиден, коллизия/очистка/восстановление прохода прошли** (`BASELINE_MOVE 620.0→888.7 disp=268.7`, `BLOCK_CHECK 560.8→(608.5,-266.2) disp=291.6 wallBlocks=16 obs 82→98`, `CLEANUP obs=82 wallFx=0`, `POST_CLEANUP_MOVE 620.0→888.7 disp=268.7`, `foeCount=0`, партнёры восстановлены).
+    - **Визуальное ревью `pilot4` (`20261229_043426_8949`, деплой `9df4152`, `L1/L2 PASS`):**
+      - Харнес **VALID**, механика/коллизия/очистка/восстановление **PASS** (`BASELINE 620.0→888.7 disp=268.7`, `BLOCK 560.8→(455.1,-269.9) disp=310.0 wallBlocks=16 obs 82→98`, `CLEANUP obs=82`, `POST 620.0→888.7 disp=268.7`, `foeCount=0`, партнёры восстановлены, 0 Lua/FileOpen ошибок).
+      - Визуально `crystal_maiden_ice.vmdl` улучшил читаемость (видны 16 ярких голубых шипов), **но стена оставалась «дырявым забором» (FAIL по KB §17.3.9):** (1) самоблокировка `canSpawnWallCell` в однопроходном цикле (`spacing=60u < GridNav 64u`) отбрасывала 7 из 23 сегментов (включая центр `(760,0)`); (2) узкая сужающаяся форма `crystal_maiden_ice.vmdl` (`40.4×37.3u` при `1.0×` → `59.8×55.2u` при `1.48×`) не давала сплошного перекрытия; (3) в центре торчал дублирующийся тёмно-серый обломок `tusk_ice_shards_model.vpcf`.
+    - **Реализованный точечный фикс сплошной П-стены в `infra-977079b` (только разрешённые 6 файлов, без правок баланса/размеров/таймингов, фикс харнеса `wc-test-infra` сохранён):**
+      1. `npc_units_custom.txt` (`npc_wc_gust_ice`) + `second_drow.lua` (`X.models.shard`): переход на проверенную по `vmdl_meta.json` (patch 7052) непрозрачную модель `models/props_winter/ice_spike_lrg.vmdl` (`101.3×90.7×220.1u`, `minZ=-12.0`, `maxZ=208.1`, `ice_spike_color.vmat`; precache через `hall.lua:113`, `pack_common.lua:23` и `PrecacheUnitByNameSync("npc_wc_gust_ice")` в `second.lua:46`).
+      2. `second_cfg.lua`: `iceWallZ=-140`, `iceWallZJitter=8` при сохранённом `iceWallScale=1.48`, `iceWallScaleJitter=0.08` (совместимо с `check_pkg5_drow_lich.lua:854`): основание заглублено на `~150–167u` в пол (0 парения), вершина выступает на `143–193u` (~1.3–1.7× роста героя, без перекрытия камеры), сечение на уровне пола перекрывает шаг `spacing=60u` без щелей.
+      3. `second_drow.lua`: двухпроходная оценка `validCells` против исходного `GridNav` **до** спавна моделей и `point_simple_obstruction` — полностью устраняет самоблокировку `16/23 → 23/23` при сохранении обхода реальных препятствий карты и повторных кастов; дублирующий `shard` (`tusk_ice_shards_model.vpcf`, требуемый неизменяемым `check_pkg5_drow_lich.lua:882`) заглублён по `CP1` (`center + Vector(0,0,-48)`) внутрь центрального ледяного столба; добавлен мягкий ледяной оттенок `SetRenderColor(210,240,255)`.
+      4. `check_drow_vertical_r7.lua` + `encounters/check_all_encounters.lua`: выровнены точные проверки модели/Z/precache `ice_spike_lrg.vmdl`, усилен мок `isCellBlocked` до реального радиуса `64u` (ловит самоблокировку при однопроходном цикле) и добавлен тест реального статического препятствия (`22/23`).
+  - **Честное ограничение области правок:** `check_pkg5_drow_lich.lua` вне разрешённого списка правок и жёстко требует `1 shardBase + 1 shard` (`lines 882–884`) и `scale ∈ [1.40, 1.56]` (`line 854`); если в `pilot5` из центрального столба всё ещё будет выглядывать край тёмного обломка от `shardBase`, потребуется разрешение на правку `check_pkg5_drow_lich.lua` для удаления `shardBase`/`shard` и/или разбор `CP21` в `tusk_ice_shards_model.vpcf`.
+  - **Немедленный следующий шаг:** Codex прогоняет `tools/run_validators.ps1` (`L1/L2`), деплоит `infra-977079b` и открывает сессию для независимого `pilot5` (`pilot_drow_g2`) с визуальной проверкой сплошной 23-сегментной П-стены.
 
 ---
 
@@ -48,12 +60,14 @@
 ## 4. Состояние тестирования
 - **Package 9 (`40f4d4b`):** `L1_STATIC=PASS (12/0/1)`, `L2_MOCK_LUA=PASS (98/0/1)`, polish 100%, Red-Team `APPROVE_WITH_MINOR`; `L3`/`L4` не выполнены.
 - **Bridge v1 (`20446ae`):** `test_bridge.ps1` `88 PASS / 0 FAIL`, `L1_STATIC=PASS (12/0/1)`, `L2_MOCK_LUA=PASS (99/0/1)`, Red-Team Security `APPROVE_WITH_MINOR`.
-- **Первый живой прогон Пилота 1 (`drow_g2`, `20446ae` + `bb816b5`, 28.12.2026):** **L3 FAIL (ложноположительный тест)** — зафиксировано в `C:\Users\RemoteWork\WinterCoop-Inbox-bridge-bb816b5\drow-evidence\REPORT.txt` и `pilot.log`; игровой код не менялся, исправляется тест-харнесс.
+- **Первый живой прогон Пилота 1 (`drow_g2`, `20446ae` + `bb816b5`, 28.12.2026):** **L3 FAIL (ложноположительный тест)** — зафиксировано в `C:\Users\RemoteWork\WinterCoop-Inbox-bridge-bb816b5\drow-evidence\REPORT.txt` и `pilot.log`.
+- **Живой прогон `pilot2` (`20261229_040047_2c41`, 29.12.2026):** **L3 FAIL (дефект харнеса)** — волк сагрился на союзных партнёров; исправлено `wc-test-infra` в `infra-977079b` (`d92e380`).
+- **Живой прогон `pilot3` (`20261229_041850_1c4f`, 29.12.2026):** **Харнес VALID / коллизия+очистка PASS / визуал Drow G2 FAIL** (`models/particle/ice_shards.vmdl` = 8.4×9.1×16.0u точки).
+- **Живой прогон `pilot4` (`20261229_043426_8949`, `9df4152`, 29.12.2026):** **Харнес VALID / коллизия+очистка PASS / визуал PARTIAL FAIL** (видны 16 голубых кристаллов `crystal_maiden_ice`, но 7/23 сегментов выбиты самоблокировкой `GridNav 64u` + узкий профиль + тёмный обломок в центре). Внесён сплошной фикс (`ice_spike_lrg.vmdl` + `iceWallZ=-140±8` + двухпроходная проверка `GridNav`), ожидает `L1/L2` и деплоя для `pilot5`.
 
 ---
 
 ## 5. Следующие действия
-1. Дождаться завершения `track/bridge-vconsole-sec` и `track/bridge-vscript-fix`, слить в `feat/autonomous-dota-testing`, прогнать `test_bridge.ps1` и `run_validators.ps1`.
-2. Провести независимое Red-Team ревью (`wc-reviewer`) объединённого коммита (особенно перенос `bb816b5` и `vconsole.patch`).
-3. Опубликовать `feat/autonomous-dota-testing` в `origin`, записать `C:\Users\RemoteWork\WinterCoop-Inbox-bridge-bb816b5\READY.txt` (без секретов!) для локального Codex.
-4. После открытия новой защищённой сессии Codex — самостоятельно выполнить повторный Пилот 1 (`drow_g2`) с реальным визуальным анализом Ice Shards (включая burst/contact sheet), затем 5 архетипов и раздельную проверку Package 8c / Package 9.
+1. Codex валидирует `infra-977079b` (`tools/run_validators.ps1` — `L1_STATIC` + `L2_MOCK_LUA`), деплоит обновлённую 23-сегментную сплошную П-стену (`ice_spike_lrg.vmdl`, `iceWallZ=-140±8`, 2-pass `GridNav`) и открывает сессию для `pilot5`.
+2. Координатор самостоятельно прогоняет `pilot_drow_g2` (`pilot5`) и визуально проверяет сплошность 23 сегментов, заземление, высоту, отсутствие просветов и отсутствие заметного тёмного обломка на всех 6 кадрах WGC.
+3. При подтверждении визуала — закрыть Пилот 1 и перейти к оставшимся 4 архетипам (`drow_full`, `et_spirits`, `ogre_duo`, `mass_encounter`, `complex_input`), затем раздельной проверке Package 8c / Package 9.

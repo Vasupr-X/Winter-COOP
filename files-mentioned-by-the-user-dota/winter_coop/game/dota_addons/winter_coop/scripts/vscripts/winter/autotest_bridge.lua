@@ -854,6 +854,36 @@ local function removeFromArray(arr, target)
  end
 end
 
+local function disableUnitAutoAcquire(u)
+ if not isValidEnt(u) then return end
+ if u.SetIdleAcquire then pcall(u.SetIdleAcquire, u, false) end
+ if u.SetAcquisitionRange then pcall(u.SetAcquisitionRange, u, 0) end
+end
+
+local function isUnitMotionLocked(u)
+ if not isValidEnt(u) then return false end
+ if u.IsCurrentlyHorizontalMotionControlled then
+  local okH, hmc = pcall(u.IsCurrentlyHorizontalMotionControlled, u)
+  if okH and hmc == true then return true end
+ end
+ if u.HasModifier then
+  local okM, hasKb = pcall(u.HasModifier, u, "modifier_drow_ranger_wave_of_silence_knockback")
+  if okM and hasKb == true then return true end
+ end
+ return false
+end
+
+local function getUnitAttackTargetName(u)
+ if not isValidEnt(u) or not u.GetAttackTarget then return "none" end
+ local okT, tgt = pcall(u.GetAttackTarget, u)
+ if not okT or not isValidEnt(tgt) then return "none" end
+ if tgt.GetUnitName then
+  local okN, nm = pcall(tgt.GetUnitName, tgt)
+  if okN and type(nm) == "string" and nm ~= "" then return sanitize(nm, 48) end
+ end
+ return "ent"
+end
+
 local function spawnMobileTestUnit(pos, hero)
  local spawnPos = groundPos(pos, hero)
  local u = nil
@@ -872,6 +902,7 @@ local function spawnMobileTestUnit(pos, hero)
  u.wcAiPaused = true
  u.wcTestUnit = true
  u.wcTestKind = "wolf"
+ disableUnitAutoAcquire(u)
  if u.Stop then pcall(u.Stop, u) end
  placeEntity(u, spawnPos, makeVec(1, 0, 0))
  return u
@@ -985,6 +1016,10 @@ end
 
 local function moveUnitTo(unit, pos)
  if not isValidEnt(unit) then return false end
+ if unit.MoveToPosition then
+  local ok = pcall(unit.MoveToPosition, unit, pos)
+  if ok then return true end
+ end
  if ExecuteOrderFromTable and DOTA_UNIT_ORDER_MOVE_TO_POSITION and unit.entindex then
   local ok = pcall(ExecuteOrderFromTable, {
    UnitIndex = unit:entindex(),
@@ -992,10 +1027,6 @@ local function moveUnitTo(unit, pos)
    Position = pos,
    Queue = false,
   })
-  if ok then return true end
- end
- if unit.MoveToPosition then
-  local ok = pcall(unit.MoveToPosition, unit, pos)
   if ok then return true end
  end
  return false
@@ -1026,6 +1057,27 @@ local function runDrowG2(run)
    for i = 1, (m.limit or 4) do m.on[i] = (i == 2) and 1 or 0 end
    if state.gifts.sync then state.gifts.sync(0, m) end
   end
+  local okP, Partners = pcall(require, "winter.partners")
+  if okP and type(Partners) == "table" and type(Partners.enabled) == "boolean" then
+   local prevPartnersEnabled = Partners.enabled
+   Partners.enabled = false
+   if type(Partners.units) == "table" then
+    local okTr, Trace = pcall(require, "winter.trace")
+    for idx, rec in pairs(Partners.units) do
+     if rec and isValidEnt(rec.unit) then
+      if okTr and Trace and Trace.entityRemove then
+       pcall(Trace.entityRemove, rec.unit, "autotest_partner_pause")
+      end
+      if UTIL_Remove then pcall(UTIL_Remove, rec.unit) end
+     end
+     Partners.units[idx] = nil
+    end
+   end
+   addCleanup(run, function()
+    Partners.enabled = prevPartnersEnabled
+   end)
+  end
+
   local c = arenaCenter()
   local fwd = makeVec(1, 0, 0)
   local heroHome = groundPos(makeVec(c.x, c.y, c.z), hero)
@@ -1090,197 +1142,238 @@ local function runDrowG2(run)
 
    local function resetWolfAtStart()
     if not isAliveEnt(wolf) then return false end
+    disableUnitAutoAcquire(wolf)
     if wolf.Stop then pcall(wolf.Stop, wolf) end
     placeEntity(wolf, corridorStart, fwd)
     if wolf.SetHealth and wolf.GetMaxHealth then pcall(wolf.SetHealth, wolf, wolf:GetMaxHealth()) end
     return true
    end
 
-   -- Phase 1: Baseline same-corridor movement with NO wall (timescale 1.0)
-   resetWolfAtStart()
-   local baseStart = copyVec(wolf:GetAbsOrigin())
-   logLine("STEP", "case=drow_g2 step=01_baseline_move")
-   Bridge.emitProbe("drow_g2")
-   takeShot("drow_g2", "01_baseline_move")
-   local baseMoved = moveUnitTo(wolf, corridorGoal)
-
-   scheduleThink(run, 0.8, function()
-    local baseEnd = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
-    local baseDisp = (baseStart and baseEnd) and round(dist2D(baseStart, baseEnd), 1) or -1
-    local baseEndX = baseEnd and round(baseEnd.x - c.x, 1) or -9999
-    local baselineMoveOk = (baseMoved == true and baseEnd ~= nil and baseDisp >= 100 and baseEndX > 780)
-    logLine("BASELINE_MOVE", string.format(
-     "case=drow_g2 moved=%s startX=%.1f endX=%.1f disp=%.1f speed=%.1f hasMoveCap=%s baselineMoveOk=%s",
-     tostring(baseMoved), baseStart and (baseStart.x - c.x) or -9999, baseEndX, baseDisp, idealSpeed, tostring(hasMoveCap), tostring(baselineMoveOk)
-    ))
-    if not baselineMoveOk then
-     finishCase(run, false, string.format("baseline_unit_did_not_move disp=%.1f endX=%.1f", baseDisp, baseEndX))
+   -- Phase 1: Wait 2 server ticks after spawn so Source 2 finishes creature init, then test baseline same-corridor movement with NO wall (timescale 1.0)
+   scheduleThink(run, 0.06, function()
+    if not isAliveEnt(wolf) then
+     finishCase(run, false, "mobile_unit_died_before_baseline")
      return nil
     end
-
-    local stillOk, drift = checkHeroStillStable()
-    if not stillOk then
-     finishCase(run, false, string.format("hero_position_unstable drift=%.1f", drift))
-     return nil
-    end
-
-    -- Phase 2: Reset, switch to timescale 0.5, cast Gust, poll until real wall forms
     resetWolfAtStart()
-    placeHero(stableHero, lockedHome, fwd)
-    snapCamera(0, wolf)
-    setTimescale(0.5)
-    logLine("STEP", "case=drow_g2 step=01_precast")
-    local startPr = Bridge.emitProbe("drow_g2")
-    local startObs = (startPr and startPr.arena and startPr.arena.drow and startPr.arena.drow.obstructionEnts) or 0
-    takeShot("drow_g2", "01_precast")
+    local baseStart = copyVec(wolf:GetAbsOrigin())
+    logLine("STEP", "case=drow_g2 step=01_baseline_move")
+    Bridge.emitProbe("drow_g2")
+    takeShot("drow_g2", "01_baseline_move")
+    local baseMoved = moveUnitTo(wolf, corridorGoal)
 
-    local castOk, castMode = castAbilityOnPos(stableHero, "drow_ranger_wave_of_silence", wallTarget)
-    logLine("CAST", "case=drow_g2 ability=drow_ranger_wave_of_silence ok=" .. tostring(castOk) .. " mode=" .. tostring(castMode))
-
-    local peakModels, peakBlocks, peakGustUnits = 0, 0, 0
-    local function recordPeaks(probe)
-     local dw = probe and probe.arena and probe.arena.drow
-     if not dw then return end
-     if (dw.wallModels or 0) > peakModels then peakModels = dw.wallModels end
-     if (dw.wallBlocks or 0) > peakBlocks then peakBlocks = dw.wallBlocks end
-     if (dw.gustIceUnits or 0) > peakGustUnits then peakGustUnits = dw.gustIceUnits end
-    end
-
-    local wallPollStart = now()
-    local wallSeen = false
-    local function runBlockedPhase()
-     local hOk, hDrift = checkHeroStillStable()
-     if not hOk then
-      finishCase(run, false, string.format("hero_position_unstable drift=%.1f", hDrift))
-      return
+    scheduleThink(run, 0.85, function()
+     local baseEnd = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
+     local baseDisp = (baseStart and baseEnd) and round(dist2D(baseStart, baseEnd), 1) or -1
+     local baseEndX = baseEnd and round(baseEnd.x - c.x, 1) or -9999
+     local baseStartY = baseStart and round(baseStart.y - c.y, 1) or -9999
+     local baseEndY = baseEnd and round(baseEnd.y - c.y, 1) or -9999
+     local baseAtkTarget = getUnitAttackTargetName(wolf)
+     local baselineMoveOk = (baseMoved == true and baseEnd ~= nil and baseDisp >= 100 and baseEndX > 780)
+     logLine("BASELINE_MOVE", string.format(
+      "case=drow_g2 moved=%s startX=%.1f startY=%.1f endX=%.1f endY=%.1f disp=%.1f speed=%.1f hasMoveCap=%s atkTarget=%s baselineMoveOk=%s",
+      tostring(baseMoved), baseStart and (baseStart.x - c.x) or -9999, baseStartY, baseEndX, baseEndY, baseDisp, idealSpeed, tostring(hasMoveCap), baseAtkTarget, tostring(baselineMoveOk)
+     ))
+     if not baselineMoveOk then
+      finishCase(run, false, string.format("baseline_unit_did_not_move disp=%.1f endX=%.1f endY=%.1f", baseDisp, baseEndX, baseEndY))
+      return nil
      end
-     if not isAliveEnt(wolf) then
-      finishCase(run, false, "mobile_unit_died_before_block_check")
-      return
+
+     local stillOk, drift = checkHeroStillStable()
+     if not stillOk then
+      finishCase(run, false, string.format("hero_position_unstable drift=%.1f", drift))
+      return nil
      end
-     -- Ensure wolf starts on the near side of the wall plane (x < 740)
-     local curWPos = copyVec(wolf:GetAbsOrigin())
-     local relX = curWPos.x - c.x
-     local relY = curWPos.y - c.y
-     if relX >= 740 or relX < 520 or math.abs(relY) > 60 then
-      resetWolfAtStart()
+
+     -- Phase 2: Reset, switch to timescale 0.5, cast Gust, poll until real wall forms
+     resetWolfAtStart()
+     placeHero(stableHero, lockedHome, fwd)
+     snapCamera(0, wolf)
+     setTimescale(0.5)
+     logLine("STEP", "case=drow_g2 step=01_precast")
+     local startPr = Bridge.emitProbe("drow_g2")
+     local startObs = (startPr and startPr.arena and startPr.arena.drow and startPr.arena.drow.obstructionEnts) or 0
+     takeShot("drow_g2", "01_precast")
+
+     local castOk, castMode = castAbilityOnPos(stableHero, "drow_ranger_wave_of_silence", wallTarget)
+     logLine("CAST", "case=drow_g2 ability=drow_ranger_wave_of_silence ok=" .. tostring(castOk) .. " mode=" .. tostring(castMode))
+
+     local peakModels, peakBlocks, peakGustUnits = 0, 0, 0
+     local function recordPeaks(probe)
+      local dw = probe and probe.arena and probe.arena.drow
+      if not dw then return end
+      if (dw.wallModels or 0) > peakModels then peakModels = dw.wallModels end
+      if (dw.wallBlocks or 0) > peakBlocks then peakBlocks = dw.wallBlocks end
+      if (dw.gustIceUnits or 0) > peakGustUnits then peakGustUnits = dw.gustIceUnits end
      end
-     local blockStartPos = copyVec(wolf:GetAbsOrigin())
-     local preDw = collectDrowMetrics(stableHero) or {}
-     local preWallBlocks = preDw.wallBlocks or 0
-     local moved = moveUnitTo(wolf, corridorGoal)
 
-     -- Phase 3: Wait 1.0s game time and verify wall actually blocked straight crossing
-     scheduleThink(run, 1.0, function()
-      logLine("STEP", "case=drow_g2 step=03_blocked_path")
-      local prBlock = Bridge.emitProbe("drow_g2")
-      recordPeaks(prBlock)
-      local midDw = prBlock and prBlock.arena and prBlock.arena.drow or {}
-      local midWallBlocks = midDw.wallBlocks or 0
-      local blockEndPos = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
-      local blockStartX = round(blockStartPos.x - c.x, 1)
-      local blockEndX = blockEndPos and round(blockEndPos.x - c.x, 1) or -9999
-      local blockEndY = blockEndPos and round(blockEndPos.y - c.y, 1) or -9999
-      local blockDisp = blockEndPos and round(dist2D(blockStartPos, blockEndPos), 1) or -1
-      local wallActiveDuringCheck = (preWallBlocks > 0 and midWallBlocks > 0)
-      local wallBlockedOk = (moved == true and blockEndPos ~= nil and wallActiveDuringCheck and (blockEndX < 755 or math.abs(blockEndY) > 140))
-      logLine("BLOCK_CHECK", string.format(
-       "case=drow_g2 moved=%s blockStartX=%.1f blockEndX=%.1f blockEndY=%.1f disp=%.1f preWallBlocks=%d wallBlocks=%d wallBlockedOk=%s",
-       tostring(moved), blockStartX, blockEndX, blockEndY, blockDisp, preWallBlocks, midWallBlocks, tostring(wallBlockedOk)
-      ))
-      takeShot("drow_g2", "03_blocked_path")
-
-      -- Phase 4: Poll until wall fully expires & cleans up (up to 6.0s game time)
-      local cleanPollStart = now()
-      local function pollCleanup()
-       local prChk = Bridge.buildProbe("drow_g2")
-       local dwChk = prChk and prChk.arena and prChk.arena.drow or {}
-       local curWalls = dwChk.wallCount or 0
-       local curModels = dwChk.wallModels or 0
-       local curBlocks = dwChk.wallBlocks or 0
-       local curFx = dwChk.wallFx or 0
-       local curGust = dwChk.gustIceUnits or 0
-       local curObs = dwChk.obstructionEnts or 0
-       local isClean = (curWalls == 0 and curModels == 0 and curBlocks == 0 and curFx == 0 and curGust == 0 and curObs <= startObs)
-       if not isClean and (now() - cleanPollStart) < 6.0 then
-        return 0.25
-       end
-
-       logLine("STEP", "case=drow_g2 step=04_cleanup")
-       local pr3 = Bridge.emitProbe("drow_g2")
-       local dw = pr3 and pr3.arena and pr3.arena.drow or {}
-       local endWalls = dw.wallCount or 0
-       local endModels = dw.wallModels or 0
-       local endBlocks = dw.wallBlocks or 0
-       local endFx = dw.wallFx or 0
-       local endGust = dw.gustIceUnits or 0
-       local endObs = dw.obstructionEnts or 0
-       takeShot("drow_g2", "04_cleanup")
-       local cleanEnd = (endWalls == 0 and endModels == 0 and endBlocks == 0 and endFx == 0 and endGust == 0 and endObs <= startObs)
-
-       -- Phase 5: Restore timescale 1.0 & prove same corridor is passable again
-       setTimescale(1.0)
-       resetWolfAtStart()
-       local postStart = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
-       local postMoved = moveUnitTo(wolf, corridorGoal)
-
-       scheduleThink(run, 0.8, function()
-        local postEnd = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
-        local postDisp = (postStart and postEnd) and round(dist2D(postStart, postEnd), 1) or -1
-        local postEndX = postEnd and round(postEnd.x - c.x, 1) or -9999
-        local postCleanupMoveOk = (postMoved == true and isAliveEnt(wolf) and postEnd ~= nil and postDisp >= 100 and postEndX > 780)
-        logLine("STEP", "case=drow_g2 step=05_post_cleanup_move")
-        Bridge.emitProbe("drow_g2")
-        logLine("POST_CLEANUP_MOVE", string.format(
-         "case=drow_g2 moved=%s startX=%.1f endX=%.1f disp=%.1f postCleanupMoveOk=%s",
-         tostring(postMoved), postStart and (postStart.x - c.x) or -9999, postEndX, postDisp, tostring(postCleanupMoveOk)
-        ))
-        takeShot("drow_g2", "05_post_cleanup_move")
-
-        checkHeroStillStable()
-        local ok = heroStableOk and baselineMoveOk and castOk and wallSeen and wallBlockedOk and cleanEnd and postCleanupMoveOk
-        finishCase(run, ok, string.format(
-         "heroStableOk=%s baselineMoveOk=%s castOk=%s wallSeen=%s wallBlockedOk=%s cleanEnd=%s postCleanupMoveOk=%s peakModels=%d peakBlocks=%d endWalls=%d endBlocks=%d endModels=%d endFx=%d startObs=%d endObs=%d",
-         tostring(heroStableOk), tostring(baselineMoveOk), tostring(castOk), tostring(wallSeen),
-         tostring(wallBlockedOk), tostring(cleanEnd), tostring(postCleanupMoveOk),
-         peakModels, peakBlocks, endWalls, endBlocks, endModels, endFx, startObs, endObs
-        ))
+     local wallPollStart = now()
+     local wallSeen = false
+     local function runBlockedPhase()
+      local kbWaitStart = now()
+      local function beginBlockedCheck()
+       local hOk, hDrift = checkHeroStillStable()
+       if not hOk then
+        finishCase(run, false, string.format("hero_position_unstable drift=%.1f", hDrift))
         return nil
-       end)
+       end
+       if not isAliveEnt(wolf) then
+        finishCase(run, false, "mobile_unit_died_before_block_check")
+        return nil
+       end
+       if isUnitMotionLocked(wolf) and (now() - kbWaitStart) < 0.9 then
+        return 0.06
+       end
+       local function launchBlockedWalk()
+        if not isAliveEnt(wolf) then
+         finishCase(run, false, "mobile_unit_died_before_block_check")
+         return nil
+        end
+        disableUnitAutoAcquire(wolf)
+        local blockStartPos = copyVec(wolf:GetAbsOrigin())
+        local preDw = collectDrowMetrics(stableHero) or {}
+        local preWallBlocks = preDw.wallBlocks or 0
+        local moved = moveUnitTo(wolf, corridorGoal)
+
+        -- Phase 3: Wait 1.0s game time and verify wall actually blocked straight crossing
+        scheduleThink(run, 1.0, function()
+         logLine("STEP", "case=drow_g2 step=03_blocked_path")
+         local prBlock = Bridge.emitProbe("drow_g2")
+         recordPeaks(prBlock)
+         local midDw = prBlock and prBlock.arena and prBlock.arena.drow or {}
+         local midWallBlocks = midDw.wallBlocks or 0
+         local blockEndPos = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
+         local blockStartX = round(blockStartPos.x - c.x, 1)
+         local blockEndX = blockEndPos and round(blockEndPos.x - c.x, 1) or -9999
+         local blockEndY = blockEndPos and round(blockEndPos.y - c.y, 1) or -9999
+         local blockDisp = blockEndPos and round(dist2D(blockStartPos, blockEndPos), 1) or -1
+         local wallActiveDuringCheck = (preWallBlocks > 0 and midWallBlocks > 0)
+         local wallBlockedOk = (moved == true and blockEndPos ~= nil and wallActiveDuringCheck and (blockEndX < 755 or math.abs(blockEndY) > 140))
+         logLine("BLOCK_CHECK", string.format(
+          "case=drow_g2 moved=%s blockStartX=%.1f blockEndX=%.1f blockEndY=%.1f disp=%.1f preWallBlocks=%d wallBlocks=%d wallBlockedOk=%s",
+          tostring(moved), blockStartX, blockEndX, blockEndY, blockDisp, preWallBlocks, midWallBlocks, tostring(wallBlockedOk)
+         ))
+         takeShot("drow_g2", "03_blocked_path")
+
+         -- Phase 4: Poll until wall fully expires & cleans up (up to 6.0s game time)
+         local cleanPollStart = now()
+         local function pollCleanup()
+          local prChk = Bridge.buildProbe("drow_g2")
+          local dwChk = prChk and prChk.arena and prChk.arena.drow or {}
+          local curWalls = dwChk.wallCount or 0
+          local curModels = dwChk.wallModels or 0
+          local curBlocks = dwChk.wallBlocks or 0
+          local curFx = dwChk.wallFx or 0
+          local curGust = dwChk.gustIceUnits or 0
+          local curObs = dwChk.obstructionEnts or 0
+          local isClean = (curWalls == 0 and curModels == 0 and curBlocks == 0 and curFx == 0 and curGust == 0 and curObs <= startObs)
+          if not isClean and (now() - cleanPollStart) < 6.0 then
+           return 0.25
+          end
+
+          logLine("STEP", "case=drow_g2 step=04_cleanup")
+          local pr3 = Bridge.emitProbe("drow_g2")
+          local dw = pr3 and pr3.arena and pr3.arena.drow or {}
+          local endWalls = dw.wallCount or 0
+          local endModels = dw.wallModels or 0
+          local endBlocks = dw.wallBlocks or 0
+          local endFx = dw.wallFx or 0
+          local endGust = dw.gustIceUnits or 0
+          local endObs = dw.obstructionEnts or 0
+          takeShot("drow_g2", "04_cleanup")
+          local cleanEnd = (endWalls == 0 and endModels == 0 and endBlocks == 0 and endFx == 0 and endGust == 0 and endObs <= startObs)
+
+          -- Phase 5: Restore timescale 1.0, let GridNav finish reopening (0.15s), & prove same corridor is passable again
+          setTimescale(1.0)
+          resetWolfAtStart()
+          scheduleThink(run, 0.15, function()
+           resetWolfAtStart()
+           local postStart = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
+           local postMoved = moveUnitTo(wolf, corridorGoal)
+
+           scheduleThink(run, 0.85, function()
+            local postEnd = isAliveEnt(wolf) and copyVec(wolf:GetAbsOrigin()) or nil
+            local postDisp = (postStart and postEnd) and round(dist2D(postStart, postEnd), 1) or -1
+            local postEndX = postEnd and round(postEnd.x - c.x, 1) or -9999
+            local postStartY = postStart and round(postStart.y - c.y, 1) or -9999
+            local postEndY = postEnd and round(postEnd.y - c.y, 1) or -9999
+            local postAtkTarget = getUnitAttackTargetName(wolf)
+            local postCleanupMoveOk = (postMoved == true and isAliveEnt(wolf) and postEnd ~= nil and postDisp >= 100 and postEndX > 780)
+            logLine("STEP", "case=drow_g2 step=05_post_cleanup_move")
+            Bridge.emitProbe("drow_g2")
+            logLine("POST_CLEANUP_MOVE", string.format(
+             "case=drow_g2 moved=%s startX=%.1f startY=%.1f endX=%.1f endY=%.1f disp=%.1f atkTarget=%s postCleanupMoveOk=%s",
+             tostring(postMoved), postStart and (postStart.x - c.x) or -9999, postStartY, postEndX, postEndY, postDisp, postAtkTarget, tostring(postCleanupMoveOk)
+            ))
+            takeShot("drow_g2", "05_post_cleanup_move")
+
+            checkHeroStillStable()
+            local ok = heroStableOk and baselineMoveOk and castOk and wallSeen and wallBlockedOk and cleanEnd and postCleanupMoveOk
+            finishCase(run, ok, string.format(
+             "heroStableOk=%s baselineMoveOk=%s castOk=%s wallSeen=%s wallBlockedOk=%s cleanEnd=%s postCleanupMoveOk=%s peakModels=%d peakBlocks=%d endWalls=%d endBlocks=%d endModels=%d endFx=%d startObs=%d endObs=%d",
+             tostring(heroStableOk), tostring(baselineMoveOk), tostring(castOk), tostring(wallSeen),
+             tostring(wallBlockedOk), tostring(cleanEnd), tostring(postCleanupMoveOk),
+             peakModels, peakBlocks, endWalls, endBlocks, endModels, endFx, startObs, endObs
+            ))
+            return nil
+           end)
+           return nil
+          end)
+          return nil
+         end
+         scheduleThink(run, 0.25, pollCleanup)
+         return nil
+        end)
+        return nil
+       end
+       -- Ensure wolf starts cleanly on the near side of the wall plane (x < 700)
+       local curWPos = copyVec(wolf:GetAbsOrigin())
+       local relX = curWPos.x - c.x
+       local relY = curWPos.y - c.y
+       if relX >= 700 or relX < 520 or math.abs(relY) > 60 then
+        resetWolfAtStart()
+        scheduleThink(run, 0.06, launchBlockedWalk)
+       else
+        launchBlockedWalk()
+       end
        return nil
       end
-      scheduleThink(run, 0.25, pollCleanup)
-      return nil
-     end)
-    end
+      if isUnitMotionLocked(wolf) then
+       scheduleThink(run, 0.06, beginBlockedCheck)
+      else
+       beginBlockedCheck()
+      end
+     end
 
-    local function pollWallActive()
-     local pr = Bridge.buildProbe("drow_g2")
-     recordPeaks(pr)
-     local dw = pr and pr.arena and pr.arena.drow or {}
-     local curBlocks = dw.wallBlocks or 0
-     local curModels = dw.wallModels or 0
-     if curBlocks > 0 and curModels > 0 then
-      wallSeen = true
-      logLine("STEP", "case=drow_g2 step=02_wall_active")
-      Bridge.emitProbe("drow_g2")
-      takeShot("drow_g2", "02_wall_active")
-      runBlockedPhase()
-      return nil
+     local function pollWallActive()
+      local pr = Bridge.buildProbe("drow_g2")
+      recordPeaks(pr)
+      local dw = pr and pr.arena and pr.arena.drow or {}
+      local curBlocks = dw.wallBlocks or 0
+      local curModels = dw.wallModels or 0
+      if curBlocks > 0 and curModels > 0 then
+       wallSeen = true
+       logLine("STEP", "case=drow_g2 step=02_wall_active")
+       Bridge.emitProbe("drow_g2")
+       takeShot("drow_g2", "02_wall_active")
+       runBlockedPhase()
+       return nil
+      end
+      if (now() - wallPollStart) >= 2.0 then
+       logLine("STEP", "case=drow_g2 step=02_wall_active")
+       Bridge.emitProbe("drow_g2")
+       takeShot("drow_g2", "02_wall_active")
+       finishCase(run, false, string.format(
+        "wall_did_not_form castOk=%s wallSeen=false peakModels=%d peakBlocks=%d",
+        tostring(castOk), peakModels, peakBlocks
+       ))
+       return nil
+      end
+      return 0.15
      end
-     if (now() - wallPollStart) >= 2.0 then
-      logLine("STEP", "case=drow_g2 step=02_wall_active")
-      Bridge.emitProbe("drow_g2")
-      takeShot("drow_g2", "02_wall_active")
-      finishCase(run, false, string.format(
-       "wall_did_not_form castOk=%s wallSeen=false peakModels=%d peakBlocks=%d",
-       tostring(castOk), peakModels, peakBlocks
-      ))
-      return nil
-     end
-     return 0.15
-    end
-    scheduleThink(run, 0.15, pollWallActive)
+     scheduleThink(run, 0.15, pollWallActive)
+     return nil
+    end)
     return nil
    end)
   end)

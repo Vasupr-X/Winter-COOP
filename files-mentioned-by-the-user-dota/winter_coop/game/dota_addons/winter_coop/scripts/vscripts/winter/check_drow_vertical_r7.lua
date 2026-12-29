@@ -4,9 +4,10 @@
 --      alive on non-boss stack 3, raises snowball.vmdl tangent to ground on stacks 1 & 2, boss shatter deals bonus
 --      damage without applying modifier_wc_bite_ice or leaving wcSnowParts, full cleanup on expire / death / Gift 1 OFF / D.cleanup,
 --      and practice dummy parity (u.wcPractice).
---   2. Gift 2 (Gust -> П-Wall): crystal_maiden_ice.vmdl Z=38(+/-6) & scale ~1.48, tusk_ice_shards_crystal + ground_burst
---      (NO tusk_ice_shards_base), drow_ranger_4 scales wallDistance + length, repeat cast over active own wall creates
---      0 gaps, Disable/SetEnabled(false,true) strictly BEFORE UTIL_Remove on expiry & D.cleanup, Hero_Tusk.IceShards(.Cast).
+--   2. Gift 2 (Gust -> П-Wall): ice_spike_lrg.vmdl Z=-140(+/-8) & scale ~1.48, 2-pass GridNav check (64u cell
+--      safe, preserves real static obstacles), tusk_ice_shards_crystal + ground_burst, drow_ranger_4 scales
+--      wallDistance + length, repeat cast over active own wall creates 0 gaps, Disable/SetEnabled(false,true)
+--      strictly BEFORE UTIL_Remove on expiry & D.cleanup, Hero_Tusk.IceShards(.Cast).
 --   3. Gift 3 (Sliding Multishot): KV DIRECTIONAL + AbilityChannelAnimation, NO wc_heavy/startSlideMultishot,
 --      NO_UNIT_COLLISION + DISABLE_TURNING, Frost Arrows base physical dmg + slow + drow_ranger_1/2 + D.stack +
 --      Hero_DrowRanger.Multishot.FrostArrows, Scepter Hypothermia stacks/bonus dmg + AoE burst on max stacks & OnDeath
@@ -109,7 +110,7 @@ local function runSuite()
  local function isCellBlocked(p)
   if staticBlocked(p) then return true end
   for _, b in ipairs(spawnedBlocks) do
-   if not b._removed and b._enabled and (b.origin - p):Length2D() <= 35 then
+   if not b._removed and b._enabled and (b.origin - p):Length2D() <= 64 then
     return true
    end
   end
@@ -721,7 +722,7 @@ local function runSuite()
  end
 
  -- =========================================================================
- -- 2. GIFT 2 — Gust -> П-Shaped Solid Ice Wall (crystal_maiden_ice, repeat cast, Disable before UTIL_Remove)
+ -- 2. GIFT 2 — Gust -> П-Shaped Solid Ice Wall (ice_spike_lrg, 2-pass GridNav, repeat cast, Disable before UTIL_Remove)
  -- =========================================================================
  do
   spawnedUnits = {}
@@ -744,10 +745,12 @@ local function runSuite()
   assert(sawCastSound, "D.wall must emit Hero_Tusk.IceShards.Cast")
   local expectedDist = C.wallDistance + 150
   advance(expectedDist / 1200 + 0.05, 0.03)
-  assert(#spawnedUnits == C.segments + 6, "Expected 23 crystal_maiden_ice units, got " .. #spawnedUnits)
+  assert(#spawnedUnits == C.segments + 6, "Expected 23 ice_spike_lrg units (2-pass avoids 64u GridNav self-blocking), got " .. #spawnedUnits)
   assert(math.abs(spawnedUnits[1].pos.x - expectedDist) < 1e-2, "drow_ranger_4 must scale wallDistance (+150)")
+  assert(C.iceWallZ == -140 and C.iceWallZJitter == 8,
+   "iceWallZ must be -140 (+/-8) to ground ice_spike_lrg.vmdl at 1.48x scale")
   assert(spawnedUnits[1].pos.z >= C.iceWallZ - C.iceWallZJitter - 0.1 and spawnedUnits[1].pos.z <= C.iceWallZ + C.iceWallZJitter + 0.1,
-   "Wall segments must sit at groundZ + 38 (+/-6)")
+   "Wall segments must sit at groundZ - 140 (+/-8)")
   assert(C.iceWallScale == 1.48 and C.iceWallScaleJitter == 0.08,
    "iceWallScale must be 1.48 (+/-0.08) to close visual gap at 60u spacing")
   assert(spawnedUnits[1].scale >= C.iceWallScale - C.iceWallScaleJitter - 1e-4 and spawnedUnits[1].scale <= C.iceWallScale + C.iceWallScaleJitter + 1e-4,
@@ -786,6 +789,18 @@ local function runSuite()
   assert(removedCount == (C.segments + 6) * 2, "D.cleanup must remove ALL blocks from both walls")
   for _, u in ipairs(spawnedUnits) do assert(u._removed, "D.cleanup must remove all npc_wc_gust_ice units") end
   assert(activeFxCount() == 0, "D.cleanup must destroy/release all wall FX")
+
+  -- Real static terrain obstacle MUST still be skipped by Pass 1 while adjacent cells spawn cleanly
+  spawnedUnits = {}
+  spawnedBlocks = {}
+  staticBlocked = function(p) return math.abs(p.x - expectedDist) < 15 and math.abs(p.y) < 15 end
+  D.wall(m, gust)
+  advance(expectedDist / 1200 + 0.05, 0.03)
+  staticBlocked = function() return false end
+  assert(#spawnedUnits == C.segments + 5 and #spawnedBlocks == C.segments + 5,
+   "Real static obstacle at center must skip exactly 1 cell (expected 22, got " .. #spawnedUnits .. "/" .. #spawnedBlocks .. ")")
+  D.cleanup(m, "cleanup")
+  assert(activeFxCount() == 0, "Static-obstacle wall cleanup must release all wall FX")
   sfValues = {}
  end
 
@@ -1076,9 +1091,11 @@ local function runSuite()
  -- =========================================================================
  do
   Second.precache({})
+  require("winter.pack_common").precache({})
   assert(precachedModels["models/particle/snowball.vmdl"], "snowball.vmdl must be precached")
   assert(precachedModels["models/props_frostivus/frostivus_snowman.vmdl"], "frostivus_snowman.vmdl must be precached")
   assert(precachedModels["models/heroes/crystal_maiden/crystal_maiden_ice.vmdl"], "crystal_maiden_ice.vmdl must be precached")
+  assert(precachedModels["models/props_winter/ice_spike_lrg.vmdl"], "ice_spike_lrg.vmdl must be precached")
   assert(precachedUnits["npc_wc_gust_ice"], "npc_wc_gust_ice must be precached")
   assert(precachedParticles["particles/units/heroes/hero_drow/drow_frost_arrow_explosion.vpcf"])
   assert(precachedParticles["particles/units/heroes/hero_crystalmaiden/maiden_frostbite.vpcf"])

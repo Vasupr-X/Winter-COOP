@@ -37,7 +37,7 @@ end
 local M=require("winter.complex_cfg").mark
 X.models.snowman="models/props_frostivus/frostivus_snowman.vmdl"
 X.models.snow=X.models.snow or "models/particle/snowball.vmdl"
-X.models.shard=X.models.shard or "models/particle/ice_shards.vmdl"
+X.models.shard="models/props_winter/ice_spike_lrg.vmdl"
 X.fx.snowForm="particles/econ/events/frostivus/frostivus_snowman_cast.vpcf"
 X.fx.snowBreak="particles/hw_fx/snowball_summon_aoe_snow_burst.vpcf"
 -- Verified in docs/reference/dota2/catalog/filter_manifest.json;
@@ -1039,7 +1039,7 @@ function wc_drow_slide_multishot:OnProjectileHit_ExtraData(u,p,extra)
 end
 
 -- =========================================================================
--- Gift 2: Gust -> П-Shaped Solid Ice Wall (ice_shards.vmdl)
+-- Gift 2: Gust -> П-Shaped Solid Ice Wall (ice_spike_lrg.vmdl)
 -- =========================================================================
 function D.wall(m,a)
  if not m or not X.live(m.h) then return end
@@ -1128,17 +1128,18 @@ function D.wall(m,a)
    X.timer(h,.12,function() probe("WALL_REOPEN",savedCells) end)
   end)
   -- R7 §17.3.9: П-shape solid Ice Shards wall using native Tusk Ice Shards VFX (base + model + crystal + ground_burst)
-  -- and npc_wc_gust_ice units (models/particle/ice_shards.vmdl updated by Implementer 4 in npc_units_custom.txt).
-  -- UNVERIFIED_L3: exact CP1/CP21 layout for tusk_ice_shards_base / tusk_ice_shards_model / tusk_ice_shards_crystal
-  -- and ground Z offset for models/particle/ice_shards.vmdl require live Particle Editor / L4 check.
+  -- and grounded overlapping npc_wc_gust_ice units (models/props_winter/ice_spike_lrg.vmdl: 101.3x90.7x220.1u,
+  -- minZ=-12.0, maxZ=208.1, opaque ice_spike_color.vmat, VERIFIED_VPK in patch-7052 vmdl_meta.json).
+  -- At iceWallScale=1.48+/-0.08 & iceWallZ=-140+/-8: grounded ~150-167u below floor, emerges ~143-193u tall with
+  -- overlapping mid-section >60u spacing (no gaps, no tower occlusion).
   local pts={}
   local segs=math.max(5,C.segments)
   local wingCount=C.iceWallWingCount or 3
   local wingLen=wingCount*C.spacing
   local halfW=(segs-1)/2*C.spacing
   local leftNormal=Vector(-side.x,-side.y,0)
-  local iceBaseZ=C.iceWallZ or 38
-  local iceZJitter=C.iceWallZJitter or 6
+  local iceBaseZ=C.iceWallZ or -140
+  local iceZJitter=C.iceWallZJitter or 8
   local iceBaseScale=C.iceWallScale or 1.48
   local iceScaleJitter=C.iceWallScaleJitter or 0.08
   X.pop("shardBurst",center)
@@ -1151,9 +1152,11 @@ function D.wall(m,a)
    end
   end
   if X.fx.shard then
+   -- Embed standalone shard model CP1 inside the grounded center pillar base so it does not visibly
+   -- double-stack a second dark rock chunk above shardBase's child tusk_ice_shards_model.vpcf.
    local modelFx=X.particle("shard",center)
    if modelFx~=nil then
-    ParticleManager:SetParticleControl(modelFx,1,center)
+    ParticleManager:SetParticleControl(modelFx,1,center+Vector(0,0,-48))
     ParticleManager:SetParticleControlForward(modelFx,0,dir)
     table.insert(wall.fx,modelFx)
    end
@@ -1165,38 +1168,49 @@ function D.wall(m,a)
    pts[#pts+1]={pos=center-side*halfW-dir*(w*C.spacing),normal=leftNormal}
    pts[#pts+1]={pos=center+side*halfW-dir*(w*C.spacing),normal=side}
   end
+  -- Pass 1: Evaluate all candidate cells against original terrain BEFORE spawning any models/blockers.
+  -- Prevents curWall's 64u GridNav point_simple_obstruction cells from self-blocking adjacent 60u cells
+  -- while still skipping real static obstacles and allowing zero-gap repeat casts over older own walls.
+  local validCells={}
   for i,entry in ipairs(pts) do
    local q=GetGroundPosition(entry.pos,h)
-   local nrm=entry.normal
    if canSpawnWallCell(m,wall,q) then
-    table.insert(wall.cells,q)
-    local zOff=iceBaseZ+((i%3)-1)*iceZJitter
-    local model=CreateUnitByName("npc_wc_gust_ice",q+Vector(0,0,zOff),false,nil,nil,DOTA_TEAM_NEUTRALS)
-    if X.valid(model) then
-     table.insert(wall.models,model)
-     model:AddNewModifier(h,a,"modifier_wc_gust_ice",{})
-     model:SetHullRadius(C.spacing/2+1)
-     model:SetAbsOrigin(q+Vector(0,0,zOff))
-     if model.SetModelScale then
-      model:SetModelScale(iceBaseScale+((i%3)-1)*iceScaleJitter)
-     end
-     local baseYaw=VectorToAngles(nrm).y
-     local yawJitter=((i%3)-1)*8
-     local pitchJitter=((i%2==0) and 1 or -1)*6
-     model:SetAngles(pitchJitter,baseYaw+yawJitter,0)
+    validCells[#validCells+1]={idx=i,q=q,nrm=entry.normal}
+   end
+  end
+  -- Pass 2: Spawn grounded overlapping wall segments, crystal FX, and nav blockers for approved cells.
+  for _,cell in ipairs(validCells) do
+   local i,q,nrm=cell.idx,cell.q,cell.nrm
+   table.insert(wall.cells,q)
+   local zOff=iceBaseZ+((i%3)-1)*iceZJitter
+   local model=CreateUnitByName("npc_wc_gust_ice",q+Vector(0,0,zOff),false,nil,nil,DOTA_TEAM_NEUTRALS)
+   if X.valid(model) then
+    table.insert(wall.models,model)
+    model:AddNewModifier(h,a,"modifier_wc_gust_ice",{})
+    model:SetHullRadius(C.spacing/2+1)
+    model:SetAbsOrigin(q+Vector(0,0,zOff))
+    if model.SetModelScale then
+     model:SetModelScale(iceBaseScale+((i%3)-1)*iceScaleJitter)
     end
-    -- UNVERIFIED_L3: exact CP1 semantics for tusk_ice_shards_crystal require Particle Editor check.
-    local segFx=X.particle("shardCrystal",q)
-    if segFx~=nil then
-     ParticleManager:SetParticleControl(segFx,1,q)
-     ParticleManager:SetParticleControlForward(segFx,0,nrm)
-     table.insert(wall.fx,segFx)
+    if model.SetRenderColor then
+     model:SetRenderColor(210,240,255)
     end
-    local b=SpawnEntityFromTableSynchronous("point_simple_obstruction",{origin=q,block_fow=0,enabled=1,BlockNav=1})
-    if b then
-     table.insert(wall.blocks,b)
-     DoEntFireByInstanceHandle(b,"Enable","",0,nil,nil)
-    end
+    local baseYaw=VectorToAngles(nrm).y
+    local yawJitter=((i%3)-1)*8
+    local pitchJitter=((i%2==0) and 1 or -1)*6
+    model:SetAngles(pitchJitter,baseYaw+yawJitter,0)
+   end
+   -- UNVERIFIED_L3: exact CP1 semantics for tusk_ice_shards_crystal require Particle Editor check.
+   local segFx=X.particle("shardCrystal",q)
+   if segFx~=nil then
+    ParticleManager:SetParticleControl(segFx,1,q)
+    ParticleManager:SetParticleControlForward(segFx,0,nrm)
+    table.insert(wall.fx,segFx)
+   end
+   local b=SpawnEntityFromTableSynchronous("point_simple_obstruction",{origin=q,block_fow=0,enabled=1,BlockNav=1})
+   if b then
+    table.insert(wall.blocks,b)
+    DoEntFireByInstanceHandle(b,"Enable","",0,nil,nil)
    end
   end
   EmitSoundOnLocationWithCaster(center,SOUND_GUST_WALL,h)

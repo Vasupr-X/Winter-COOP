@@ -260,8 +260,8 @@
  "npc_wc_gust_ice"
  {
   "BaseClass" "npc_dota_creature"
-  "Model" "models/particle/ice_shards.vmdl"
-  "ModelScale" "1.35"
+  "Model" "models/props_winter/ice_spike_lrg.vmdl"
+  "ModelScale" "1.48"
   "AttackCapabilities" "DOTA_UNIT_CAP_NO_ATTACK"
   "MovementCapabilities" "DOTA_UNIT_CAP_MOVE_NONE"
   "BoundsHullName" "DOTA_HULL_SIZE_REGULAR"
