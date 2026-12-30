@@ -513,7 +513,7 @@ switch ($Action) {
                     map           = $Map
                     width         = $Width
                     height        = $Height
-                    autotest_case = "drow_g2"
+                    autotest_case = "drow_g2_sync"
                     novid         = $true
                     nojoy         = $true
                 }
@@ -525,7 +525,7 @@ switch ($Action) {
                 if ($lRes.StatusCode -ne 200) { throw "dota/launch failed ($($lRes.StatusCode)): $($lRes.Text)" }
                 $dotaLaunched = $true
             } else {
-                $startCmd = '{"command":"wc_autotest drow_g2","timeout_ms":800}'
+                $startCmd = '{"command":"wc_autotest drow_g2_sync","timeout_ms":800}'
                 $cStart = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/console" -JsonBody $startCmd -ActiveLeaseId $activeLease
                 if ($cStart.StatusCode -ne 200) { throw "wc_autotest drow_g2 failed ($($cStart.StatusCode)): $($cStart.Text)" }
             }
@@ -559,8 +559,9 @@ switch ($Action) {
                             $ev = [string]$evRaw
                             [void]$stepEvents.Add($ev)
 
-                            if ($ev -match '\[WC\]\[AUTOTEST\]\s+SHOT\s+case=drow_g2\s+step=([A-Za-z0-9_.-]+)') {
+                            if ($ev -match '\[WC\]\[AUTOTEST\]\s+SHOT\s+case=drow_g2\s+step=([A-Za-z0-9_.-]+)(?:\s+capture=([0-9]+-[0-9]+))?') {
                                 $stepName = $Matches[1]
+                                $captureToken = if ($Matches.ContainsKey(2)) { $Matches[2] }
                                 if (-not $capturedStepMap.ContainsKey($stepName)) {
                                     $capturedStepMap[$stepName] = $true
                                     $tMs = [int][Math]::Round(([DateTime]::UtcNow - $pilotStartUtc).TotalMilliseconds)
@@ -580,6 +581,11 @@ switch ($Action) {
                                         non_black  = $capRes.Headers["X-WC-NonBlack-Ratio"]
                                         saved_path = $capRes.Headers["X-WC-Saved-Path"]
                                     })
+                                    if ($captureToken -and $capRes.StatusCode -eq 200 -and $capRes.Headers["X-WC-Saved-Path"]) {
+                                        $ack = @{ command = "wc_autotest capture_ack.$captureToken"; timeout_ms = 800 } | ConvertTo-Json -Compress
+                                        $ackRes = Invoke-BridgeRaw -Method "POST" -PathAndQuery "/console" -JsonBody $ack -ActiveLeaseId $activeLease
+                                        if ($ackRes.StatusCode -ne 200) { throw "Capture acknowledgement failed for $stepName ($($ackRes.StatusCode))" }
+                                    }
                                     if ($capRes.StatusCode -eq 423) {
                                         $focusLost = $true
                                         break
@@ -607,7 +613,8 @@ switch ($Action) {
                 }
             }
 
-            $allCapsOk = ($stepCaptures.Count -gt 0)
+            $requiredSteps = @("01_baseline_move", "01_precast", "02_wall_active", "03_blocked_path", "04_cleanup", "05_post_cleanup_move")
+            $allCapsOk = @($requiredSteps | Where-Object { !$capturedStepMap.ContainsKey($_) }).Count -eq 0
             foreach ($sc in $stepCaptures) {
                 if ([int]$sc.status -ne 200) { $allCapsOk = $false }
             }

@@ -848,6 +848,10 @@ namespace WinterCoop.DotaBridge
                 {
                     markers = new string[] { "[WC][AUTOTEST] CASE_DONE", "[WC][AUTOTEST] STOPPED" };
                 }
+                else if (Regex.IsMatch(arg, @"^capture_ack\.[0-9]+-[0-9]+$"))
+                {
+                    markers = new string[] { "[WC][AUTOTEST] CAPTURE_ACK token=" + arg.Substring("capture_ack.".Length) + " accepted" };
+                }
                 else
                 {
                     markers = new string[] { "[WC][AUTOTEST] CASE_START case=" + arg };

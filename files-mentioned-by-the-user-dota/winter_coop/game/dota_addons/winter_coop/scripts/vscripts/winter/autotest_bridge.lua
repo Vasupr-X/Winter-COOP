@@ -694,6 +694,25 @@ local function takeShot(caseName, stepName)
  logLine("SHOT", "case=" .. sanitize(caseName, 48) .. " step=" .. sanitize(stepName, 48) .. " t=" .. string.format("%.3f", now()))
 end
 
+-- Optional bridge barrier for screenshots that must precede an action.
+-- Manual and existing ungated scenarios keep their original sequencing.
+local function beforePilotAction(run, step, resume)
+ if not run.captureSync then
+  takeShot(run.case, step)
+  return resume()
+ end
+ local token = tostring(run.id) .. "-" .. tostring(run.stepSeq)
+ local request = { token = token, resume = resume }
+ run.captureRequest = request
+ logLine("SHOT", "case=" .. run.case .. " step=" .. step .. " capture=" .. token)
+ scheduleThink(run, 15, function()
+  if run.captureRequest == request then
+   run.captureRequest = nil
+   finishCase(run, false, "capture_timeout step=" .. step)
+  end
+ end)
+end
+
 local function addCleanup(run, fn)
  if not run or type(fn) ~= "function" then return end
  run.cleanups = run.cleanups or {}
@@ -1101,7 +1120,7 @@ local function runDrowG2(run)
    local baseStart = copyVec(wolf:GetAbsOrigin())
    logLine("STEP", "case=drow_g2 step=01_baseline_move")
    Bridge.emitProbe("drow_g2")
-   takeShot("drow_g2", "01_baseline_move")
+   beforePilotAction(run, "01_baseline_move", function()
    local baseMoved = moveUnitTo(wolf, corridorGoal)
 
    scheduleThink(run, 0.8, function()
@@ -1132,7 +1151,8 @@ local function runDrowG2(run)
     logLine("STEP", "case=drow_g2 step=01_precast")
     local startPr = Bridge.emitProbe("drow_g2")
     local startObs = (startPr and startPr.arena and startPr.arena.drow and startPr.arena.drow.obstructionEnts) or 0
-    takeShot("drow_g2", "01_precast")
+    beforePilotAction(run, "01_precast", function()
+     if not isAliveEnt(wolf) or not isAliveEnt(stableHero) then finishCase(run, false, "capture_subject_lost") return end
 
     local castOk, castMode = castAbilityOnPos(stableHero, "drow_ranger_wave_of_silence", wallTarget)
     logLine("CAST", "case=drow_g2 ability=drow_ranger_wave_of_silence ok=" .. tostring(castOk) .. " mode=" .. tostring(castMode))
@@ -1235,7 +1255,7 @@ local function runDrowG2(run)
          "case=drow_g2 moved=%s startX=%.1f endX=%.1f disp=%.1f postCleanupMoveOk=%s",
          tostring(postMoved), postStart and (postStart.x - c.x) or -9999, postEndX, postDisp, tostring(postCleanupMoveOk)
         ))
-        takeShot("drow_g2", "05_post_cleanup_move")
+        beforePilotAction(run, "05_post_cleanup_move", function()
 
         checkHeroStillStable()
         local ok = heroStableOk and baselineMoveOk and castOk and wallSeen and wallBlockedOk and cleanEnd and postCleanupMoveOk
@@ -1245,6 +1265,7 @@ local function runDrowG2(run)
          tostring(wallBlockedOk), tostring(cleanEnd), tostring(postCleanupMoveOk),
          peakModels, peakBlocks, endWalls, endBlocks, endModels, endFx, startObs, endObs
         ))
+        end)
         return nil
        end)
        return nil
@@ -1281,7 +1302,9 @@ local function runDrowG2(run)
      return 0.15
     end
     scheduleThink(run, 0.15, pollWallActive)
+    end)
     return nil
+   end)
    end)
   end)
  end)
@@ -1621,6 +1644,8 @@ function Bridge.stopActive(reason)
 end
 
 function Bridge.runScenario(caseName, opts)
+ local captureSync = caseName == "drow_g2_sync"
+ if captureSync then caseName = "drow_g2" end
  if caseName == "stop" then
   Bridge.stopActive("cmd_stop")
   return true
@@ -1637,12 +1662,13 @@ function Bridge.runScenario(caseName, opts)
  local run = {
   id = state.runSeq,
   case = caseName,
+  captureSync = captureSync,
   cancelled = false,
   stepSeq = 0,
   cleanups = {},
  }
  state.activeRun = run
- logLine("CASE_START", "case=" .. sanitize(caseName, 48))
+ logLine("CASE_START", "case=" .. (captureSync and "drow_g2_sync" or sanitize(caseName, 48)))
  local ok, err = pcall(fn, run, opts or {})
  if not ok then
   runCleanups(run)
@@ -1788,6 +1814,17 @@ local function registerConvars()
    local name = sanitize(caseName, 48)
    if name == "" then
     logLine("CASE_DONE", "case= ok=false err=missing_case_name")
+    return
+   end
+   local captureToken = name:match("^capture_ack%.(%d+%-%d+)$")
+   if captureToken then
+    local run = state.activeRun
+    local request = run and run.captureRequest
+    if request and request.token == captureToken then
+     run.captureRequest = nil
+     logLine("CAPTURE_ACK", "token=" .. captureToken .. " accepted")
+     scheduleThink(run, 0, request.resume)
+    end
     return
    end
    local rawArgs = { ... }

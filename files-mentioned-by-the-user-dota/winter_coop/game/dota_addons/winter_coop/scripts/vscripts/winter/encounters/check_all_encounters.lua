@@ -102,6 +102,8 @@ return function()
  do
   local origGR = _G.GameRules
   local origVec = _G.Vector
+  local origParticles = _G.ParticleManager
+  local origFindUnits = _G.FindUnitsInRadius
   local nowT = 100.0
   local function mkVec(x, y, z)
    local v = { x = x or 0, y = y or 0, z = z or 0 }
@@ -116,6 +118,16 @@ return function()
   end
   local okT, errT = pcall(function()
    _G.Vector = mkVec
+   -- The fixture supplies units itself and uses table-backed vectors.
+   _G.FindUnitsInRadius = function() return {} end
+   -- Keep its effects in the fixture, away from Source 2 native calls.
+   local particleId = -1
+   _G.ParticleManager = {
+    CreateParticle = function() particleId = particleId - 1; return particleId end,
+    SetParticleControl = function() end,
+    DestroyParticle = function() end,
+    ReleaseParticleIndex = function() end,
+   }
    _G.GameRules = { GetGameTime = function() return nowT end, IsGamePaused = function() return false end }
    local function mkFoe(kind, x, y, hp, maxHp, hpCallsRef)
     return {
@@ -206,6 +218,8 @@ return function()
   end)
   _G.GameRules = origGR
   _G.Vector = origVec
+  _G.ParticleManager = origParticles
+  _G.FindUnitsInRadius = origFindUnits
   if not okT then error(errT) end
  end
 
