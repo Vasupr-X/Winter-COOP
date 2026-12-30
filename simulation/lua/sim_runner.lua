@@ -1655,6 +1655,8 @@ function SimRunner.run(opts)
                             latch_ticks = evStW.latchTicks or 0,
                             self_rescue_orders = evStW.selfRescueOrders or 0,
                             ally_rescue_orders = evStW.allyRescueOrders or 0,
+                            evac_ability_casts = evStW.evacAbilityCasts or 0,
+                            evac_item_casts = evStW.evacItemCasts or 0,
                             old_year_deliveries = evStW.oldYearDeliveries or 0,
                             all_safe_detached = false,
                         }
@@ -2078,6 +2080,8 @@ function SimRunner.run(opts)
                             latch_ticks = evSt.latchTicks or 0,
                             self_rescue_orders = evSt.selfRescueOrders or 0,
                             ally_rescue_orders = evSt.allyRescueOrders or 0,
+                            evac_ability_casts = evSt.evacAbilityCasts or 0,
+                            evac_item_casts = evSt.evacItemCasts or 0,
                             old_year_deliveries = evSt.oldYearDeliveries or 0,
                             all_safe_detached = (evSt.allSafeDetached == true),
                         }

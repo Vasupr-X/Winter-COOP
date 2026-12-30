@@ -126,3 +126,5 @@ def test_r8_act1_campaign_live_evacuation_end_to_end(tmp_path: Path) -> None:
         assert ev.get("aborted_reason") is None, f"Unexpected evacuation abort: {ev}"
         assert ev.get("cleared") is True, f"Evacuation did not clear cleanly: {ev}"
         assert ev.get("all_safe_detached") is True, f"all_safe_detached must be True: {ev}"
+    total_evac_casts = sum(int(ev.get("evac_ability_casts", 0)) + int(ev.get("evac_item_casts", 0)) for ev in ev_stats)
+    assert total_evac_casts > 0, f"Expected heroes to cast meaningful abilities/items during live evacuation: {ev_stats}"

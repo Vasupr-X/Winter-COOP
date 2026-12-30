@@ -1566,6 +1566,10 @@ function Runtime:startEvacuation(opts)
         return nil
     end
     self.evacLiveEnemies = liveMode
+    for pid = 0, 3 do
+        local h = self.team and self.team[pid]
+        if h and not h:IsNull() then h._wcLastEvacCastAt = nil end
+    end
     self.evacStats = {
         mode = liveMode and "r8_live" or "legacy",
         startedAt = now,
@@ -1579,11 +1583,174 @@ function Runtime:startEvacuation(opts)
         latchTicks = 0,
         allyRescueOrders = 0,
         selfRescueOrders = 0,
+        evacAbilityCasts = 0,
+        evacItemCasts = 0,
         oldYearDeliveries = 0,
         allSafeDetached = false,
         abortedReason = nil,
     }
     return res
+end
+
+local EVAC_MOBILITY_POS_ABILITIES = {
+    "wc_orb", "puck_illusory_orb", "wc_dash", "wc_lycan_pounce",
+    "wc_rolling", "earth_spirit_rolling_boulder", "faceless_void_time_walk", "wc_momentum",
+}
+local EVAC_DEFENSIVE_NOTARGET_ABILITIES = {
+    "sven_warcry", "juggernaut_blade_fury", "bounty_hunter_wind_walk", "templar_assassin_refraction",
+}
+local EVAC_ALLY_SAVE_ABILITIES = {
+    "lich_frost_shield", "wisp_tether",
+}
+
+local function clampPosNav(nav, x, y, z)
+    if nav and nav.clampWalkable then
+        local cx, cy = nav:clampWalkable(x, y)
+        return Vector(cx or x, cy or y, z or 0)
+    end
+    return Vector(x, y, z or 0)
+end
+
+local function execGuardedCast(h, ab, castKind, targetOrPos)
+    local prevCd = (ab.GetCooldownTimeRemaining and ab:GetCooldownTimeRemaining()) or 0
+    local ok
+    if castKind == "notarget" then
+        ok = pcall(h.CastAbilityNoTarget, h, ab, -1)
+    elseif castKind == "target" then
+        ok = pcall(h.CastAbilityOnTarget, h, targetOrPos, ab, -1)
+    elseif castKind == "pos" then
+        ok = pcall(h.CastAbilityOnPosition, h, targetOrPos, ab, -1)
+    end
+    if not ok then return false end
+    local postCd = (ab.GetCooldownTimeRemaining and ab:GetCooldownTimeRemaining()) or 0
+    local stillCastable = (ab.IsFullyCastable and ab:IsFullyCastable()) == true
+    return (postCd > prevCd + 0.05) or (not stillCastable)
+end
+
+local function tryEvacAbilityOrItem(h, nav, roomPos, distToRoom, isDragged, nearbyHostiles, team, now, evacStats)
+    if (h._wcLastEvacCastAt or -99) > (now - 1.0) then return false end
+    if (h.IsStunned and h:IsStunned()) or (h.IsChanneling and h:IsChanneling()) then return false end
+    local hp = h:GetAbsOrigin()
+    local hpPct = (h.GetHealthPercent and h:GetHealthPercent()) or 100
+    local dx, dy = roomPos.x - hp.x, roomPos.y - hp.y
+    local dlen = math.sqrt(dx * dx + dy * dy)
+    local dirX, dirY = (dlen > 1) and (dx / dlen) or 0, (dlen > 1) and (dy / dlen) or 0
+
+    -- 1. Active items (meaningful use only, respecting mute)
+    local isMuted = (h.IsMuted and h:IsMuted()) == true
+    if not isMuted and h.GetItemInSlot then
+        for s = 0, 5 do
+            local it = h:GetItemInSlot(s)
+            if it and not it:IsNull() and it.IsFullyCastable and it:IsFullyCastable()
+                and (not it.IsHidden or not it:IsHidden())
+                and (it.IsActivated == nil or it:IsActivated() == true) then
+                local nm = it.GetAbilityName and it:GetAbilityName() or ""
+                if nm == "item_phase_boots" and distToRoom > 350 and not isDragged then
+                    if execGuardedCast(h, it, "notarget") then
+                        h._wcLastEvacCastAt = now
+                        if evacStats then evacStats.evacItemCasts = evacStats.evacItemCasts + 1 end
+                        return true
+                    end
+                elseif nm == "item_glimmer_cape" and (nearbyHostiles >= 2 or hpPct < 65) then
+                    if execGuardedCast(h, it, "target", h) then
+                        h._wcLastEvacCastAt = now
+                        if evacStats then evacStats.evacItemCasts = evacStats.evacItemCasts + 1 end
+                        return true
+                    end
+                elseif (nm == "item_blade_mail" or nm == "item_black_king_bar") and (nearbyHostiles >= 2 or hpPct < 65) then
+                    if execGuardedCast(h, it, "notarget") then
+                        h._wcLastEvacCastAt = now
+                        if evacStats then evacStats.evacItemCasts = evacStats.evacItemCasts + 1 end
+                        return true
+                    end
+                elseif nm == "item_shivas_guard" and nearbyHostiles >= 3 then
+                    if execGuardedCast(h, it, "notarget") then
+                        h._wcLastEvacCastAt = now
+                        if evacStats then evacStats.evacItemCasts = evacStats.evacItemCasts + 1 end
+                        return true
+                    end
+                elseif (nm == "item_blink" or nm == "item_swift_blink" or nm == "item_overwhelming_blink" or nm == "item_arcane_blink") and distToRoom > 550 and not isDragged and dlen > 1 then
+                    local step = math.min(1100, dlen)
+                    local dst = clampPosNav(nav, hp.x + dirX * step, hp.y + dirY * step, hp.z or 0)
+                    if execGuardedCast(h, it, "pos", dst) then
+                        h._wcLastEvacCastAt = now
+                        if evacStats then evacStats.evacItemCasts = evacStats.evacItemCasts + 1 end
+                        return true
+                    end
+                elseif (nm == "item_force_staff" or nm == "item_hurricane_pike") and distToRoom > 450 and not isDragged and dlen > 1 then
+                    local fwd = h.GetForwardVector and h:GetForwardVector() or nil
+                    local aligned = fwd and ((fwd.x * dirX + fwd.y * dirY) > 0.7)
+                    if aligned and execGuardedCast(h, it, "target", h) then
+                        h._wcLastEvacCastAt = now
+                        if evacStats then evacStats.evacItemCasts = evacStats.evacItemCasts + 1 end
+                        return true
+                    end
+                end
+            end
+        end
+    end
+
+    -- 2. Abilities (respecting silence, hidden, activated)
+    local isSilenced = (h.IsSilenced and h:IsSilenced()) == true
+    if not isSilenced and h.FindAbilityByName and team then
+        for _, aname in ipairs(EVAC_ALLY_SAVE_ABILITIES) do
+            local ab = h:FindAbilityByName(aname)
+            if ab and not ab:IsNull() and ab.IsFullyCastable and ab:IsFullyCastable()
+                and (not ab.IsHidden or not ab:IsHidden())
+                and (ab.IsActivated == nil or ab:IsActivated() == true) then
+                for pid = 0, 3 do
+                    local ally = team[pid]
+                    if ally and ally ~= h and not ally:IsNull() and ally:IsAlive() then
+                        local ap = ally:GetAbsOrigin()
+                        local ad = math.sqrt((ap.x - hp.x) ^ 2 + (ap.y - hp.y) ^ 2)
+                        local allyNeed = ally:HasModifier("modifier_wc_greevil_drag") or ((ally.GetHealthPercent and ally:GetHealthPercent() or 100) < 70)
+                        if allyNeed and ad <= 900 then
+                            if execGuardedCast(h, ab, "target", ally) then
+                                h._wcLastEvacCastAt = now
+                                if evacStats then evacStats.evacAbilityCasts = evacStats.evacAbilityCasts + 1 end
+                                return true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 3. Defensive self-buffs under pressure (Sven Warcry, Jugg Blade Fury, BH Wind Walk, TA Refraction)
+        if nearbyHostiles >= 1 or hpPct < 75 or isDragged then
+            for _, aname in ipairs(EVAC_DEFENSIVE_NOTARGET_ABILITIES) do
+                local ab = h:FindAbilityByName(aname)
+                if ab and not ab:IsNull() and ab.IsFullyCastable and ab:IsFullyCastable()
+                    and (not ab.IsHidden or not ab:IsHidden())
+                    and (ab.IsActivated == nil or ab:IsActivated() == true) then
+                    if execGuardedCast(h, ab, "notarget") then
+                        h._wcLastEvacCastAt = now
+                        if evacStats then evacStats.evacAbilityCasts = evacStats.evacAbilityCasts + 1 end
+                        return true
+                    end
+                end
+            end
+        end
+
+        -- 4. Positional mobility toward safe room when sprinting
+        if distToRoom > 550 and not isDragged and dlen > 1 then
+            for _, aname in ipairs(EVAC_MOBILITY_POS_ABILITIES) do
+                local ab = h:FindAbilityByName(aname)
+                if ab and not ab:IsNull() and ab.IsFullyCastable and ab:IsFullyCastable()
+                    and (not ab.IsHidden or not ab:IsHidden())
+                    and (ab.IsActivated == nil or ab:IsActivated() == true) then
+                    local step = math.min(800, dlen)
+                    local dst = clampPosNav(nav, hp.x + dirX * step, hp.y + dirY * step, hp.z or 0)
+                    if execGuardedCast(h, ab, "pos", dst) then
+                        h._wcLastEvacCastAt = now
+                        if evacStats then evacStats.evacAbilityCasts = evacStats.evacAbilityCasts + 1 end
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
 end
 
 function Runtime:getEvacuationStats()
@@ -1692,6 +1859,7 @@ function Runtime:tickEvacuation(dt)
                 h:MoveToTargetToAttack(latchedTarget)
             elseif distToRoom > 140 then
                 local moveTarget = roomPos
+                local nearbyHostiles = 0
                 if self.evacLiveEnemies and foes and #foes > 0 then
                     -- Density-scaled (un-normalized, capped) repulsion from hostile enemies, clamped to walkable nav
                     local dx, dy = roomPos.x - hp.x, roomPos.y - hp.y
@@ -1707,6 +1875,7 @@ function Runtime:tickEvacuation(dt)
                                 local up = u:GetAbsOrigin()
                                 local ex, ey = hp.x - up.x, hp.y - up.y
                                 local ed = math.sqrt(ex * ex + ey * ey)
+                                if ed < 420 then nearbyHostiles = nearbyHostiles + 1 end
                                 if ed > 1 and ed < 300 then
                                     local w = ((300 - ed) / 300) * 0.12
                                     rx = rx + (ex / ed) * w
@@ -1732,7 +1901,13 @@ function Runtime:tickEvacuation(dt)
                         end
                     end
                 end
-                h:MoveToPosition(moveTarget)
+                local didCast = false
+                if self.evacLiveEnemies then
+                    didCast = tryEvacAbilityOrItem(h, self.nav, roomPos, distToRoom, isDragged, nearbyHostiles, self.team, now, self.evacStats)
+                end
+                if not didCast then
+                    h:MoveToPosition(moveTarget)
+                end
             else
                 h:Stop()
             end
