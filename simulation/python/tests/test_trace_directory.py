@@ -26,4 +26,3 @@ class TraceDirectoryTest(unittest.TestCase):
             trace = json.loads(dest.read_text(encoding="utf-8"))
             self.assertTrue(trace["frames"])
             self.assertIn("replay_hash", trace["summary"])
-
