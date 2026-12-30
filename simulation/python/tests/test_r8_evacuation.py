@@ -128,3 +128,17 @@ def test_r8_act1_campaign_live_evacuation_end_to_end(tmp_path: Path) -> None:
         assert ev.get("all_safe_detached") is True, f"all_safe_detached must be True: {ev}"
     total_evac_casts = sum(int(ev.get("evac_ability_casts", 0)) + int(ev.get("evac_item_casts", 0)) for ev in ev_stats)
     assert total_evac_casts > 0, f"Expected heroes to cast meaningful abilities/items during live evacuation: {ev_stats}"
+
+
+def test_r8_artifacts_and_catalog_discovery() -> None:
+    """Verify R8 Act I comparison, chronicle, and live-evac replay are valid and exposed in lab_server catalog."""
+    import lab_server
+
+    comp = json.loads((SIM_DIR / "artifacts" / "r8_act1_evac_comparison.json").read_text(encoding="utf-8"))
+    assert int(comp.get("total_runtime_errors", -1)) == 0
+    assert len(comp.get("pairs") or []) == 3
+    chron = json.loads((SIM_DIR / "artifacts" / "r8_act1_chronicle.json").read_text(encoding="utf-8"))
+    assert len(chron.get("entries") or []) >= 1
+    cat = lab_server.build_catalog()
+    labels = {str(x.get("label", "")) for x in (cat.get("saved_traces") or [])}
+    assert "demo_r8_act1_v2_core_live_evac.json" in labels, f"Missing R8 replay in catalog: {labels}"

@@ -209,6 +209,7 @@ def _discover_saved_traces(sim_dir: Path) -> list[dict[str, Any]]:
             set(base.glob("*trace*.json"))
             | set(base.glob("demo_stage*.json"))
             | set(base.glob("demo_act1_*.json"))
+            | set(base.glob("demo_r8_*.json"))
         )
         for p in candidates:
             if not p.is_file() or not _is_within_dir(p, base) or p.name in seen_names:
